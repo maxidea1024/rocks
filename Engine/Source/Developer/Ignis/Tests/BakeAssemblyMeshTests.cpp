@@ -51,13 +51,6 @@ struct SavedAssemblyScene : SavedAssetFixture {
         ready = ready && Store(Span<const AssetId>(files, spec.displacedPart ? 3 : 2));
     }
 
-    // name의 파일을 다른 프로그램이 쥔 것처럼 한다. 비면 놓는다.
-    void Hold(const char* fileName) noexcept {
-        MemoryFaults& faults = fixture.project.files.faults;
-        faults.openRead = fileName != nullptr ? MemoryBusy : platform::FileStatus{};
-        faults.readSuffix = fileName;
-    }
-
     // 간직한 것을 쓴 추출이 처음부터 한 추출과 같다.
     bool Extract(BakeExtractResult& out) noexcept {
         return MatchesFresh(fixture.GetWorld(), fixture.Options(), fixture.cache, out);
@@ -89,25 +82,6 @@ bool SetExtension(Fixture& fixture, AssetId mesh, double size) noexcept {
         value.positiveBoundsExtension = Vec3d(size, 0.0, 0.0);
         value.negativeBoundsExtension = Vec3d(0.0, size * 0.5, 0.0);
     });
-}
-
-bool StopDisplacing(Fixture& fixture, AssetId mesh) noexcept {
-    auto target = MainObject(fixture.set, mesh);
-    if (!target) {
-        return false;
-    }
-
-    ObjectRegistry& registry = fixture.set.Registry();
-    bool isCleared = false;
-    return EditAsset<StaticMesh>(fixture, mesh,
-                                 [&](StaticMesh& value) noexcept {
-                                     isCleared =
-                                         registry
-                                             .ClearElements(fixture.set.Access(), target.Value(),
-                                                            value.displacementMaps)
-                                             .IsOk();
-                                 }) &&
-           isCleared;
 }
 
 } // namespace
@@ -333,7 +307,7 @@ TEST(BakeAssemblyMesh_HeldFiles) {
     }
 }
 
-// 없는 부품은 막고, 없는 높이 그림은 쿠킹처럼 밀지 않는다. 파일이 생기면 간직한 것을 버린다.
+// 없는 부품이나 높이 그림이 있으면 쿠킹처럼 실패해 막는다. 파일이 생기면 간직한 것을 버린다.
 TEST(BakeAssemblyMesh_MissingFiles) {
     AssemblyMeshSpec spec;
     spec.displacedPart = true;
@@ -342,28 +316,19 @@ TEST(BakeAssemblyMesh_MissingFiles) {
     BakeExtractResult whole;
     REQUIRE(scene.Extract(whole));
     REQUIRE(whole.status == BakeExtractStatus::Ok);
-    const usize triangles = TriangleCount(FindMesh(whole, scene.assets.root));
-    CHECK(triangles > CubeTriangles * 2);
+    CHECK(TriangleCount(FindMesh(whole, scene.assets.root)) > CubeTriangles * 2);
 
-    REQUIRE(scene.RemoveFile(AssemblyHeightName));
-    BakeExtractResult flat;
-    CHECK(scene.Extract(flat));
-    CHECK(flat.status == BakeExtractStatus::Ok);
-    CHECK(TriangleCount(FindMesh(flat, scene.assets.root)) == CubeTriangles * 2);
-    REQUIRE(scene.RestoreFile(AssemblyHeightName));
-    BakeExtractResult displaced;
-    CHECK(scene.Extract(displaced));
-    CHECK(TriangleCount(FindMesh(displaced, scene.assets.root)) == triangles);
-
-    REQUIRE(scene.RemoveFile(AssemblyPartName));
-    BakeExtractResult missing;
-    CHECK(scene.Extract(missing));
-    CHECK((missing.status == BakeExtractStatus::Blocked && !missing.hasPassingFailure));
-    REQUIRE(scene.RestoreFile(AssemblyPartName));
-    BakeExtractResult restored;
-    CHECK(scene.Extract(restored));
-    CHECK(restored.status == BakeExtractStatus::Ok);
-    CHECK(RevisionOf(restored) == RevisionOf(whole));
+    for (const StringView name : {AssemblyHeightName, AssemblyPartName}) {
+        REQUIRE(scene.RemoveFile(name));
+        BakeExtractResult missing;
+        CHECK(scene.Extract(missing));
+        CHECK((missing.status == BakeExtractStatus::Blocked && !missing.hasPassingFailure));
+        REQUIRE(scene.RestoreFile(name));
+        BakeExtractResult restored;
+        CHECK(scene.Extract(restored));
+        CHECK(restored.status == BakeExtractStatus::Ok);
+        CHECK(RevisionOf(restored) == RevisionOf(whole));
+    }
 }
 
 // 부품의 파일이 잠긴 동안 에디터가 연 메시는, 놓은 뒤에도 참조가 비어 있다. 부품 없이 굽지 않고,

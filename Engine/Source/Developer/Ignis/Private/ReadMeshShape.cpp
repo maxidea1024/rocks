@@ -1,4 +1,4 @@
-#include "ReadAssemblyMesh.h"
+#include "ReadMeshShape.h"
 
 #include "IgnisAllocator.h"
 #include "OpenPackages.h"
@@ -10,17 +10,19 @@
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
+#include <Mesh/StaticMesh/StaticMesh.h>
+#include <MeshTools/StaticMeshBakeDisplacement.h>
 #include <MeshTools/StaticMeshBakeOccluder.h>
 #include <Meta/GeneratedType.h>
 #include <Texture/Texture.generated.h>
 
 namespace rocks::detail {
 
-namespace ReadAssemblyMesh_cpp {
+namespace ReadMeshShape_cpp {
 
 namespace {
 
-// 펼친 모양이 읽는 종류의 참조인지다. 머티리얼은 모양을 바꾸지 않는다.
+// 모양이 읽는 종류의 참조인지다. 머티리얼은 모양을 바꾸지 않는다.
 bool IsShapeReference(const PackageUnresolvedImport& import) noexcept {
     return import.type == GeneratedType<StaticMesh>::Id() ||
            import.type == GeneratedType<Texture2D>::Id();
@@ -43,7 +45,7 @@ bool HasFile(const EditorPackageSet& packages, const PackageUnresolvedImport& im
            !entry->derived;
 }
 
-// 펼친 모양이 읽는 칸의 참조인지다. 자리를 모르면 그렇다고 본다.
+// 모양이 읽는 칸의 참조인지다. 자리를 모르면 그렇다고 본다.
 bool IsShapeField(const EditorUnresolvedReference& reference) noexcept {
     const StringView location = reference.location.View();
     return location.IsEmpty() || location.StartsWith("assembly") ||
@@ -71,16 +73,23 @@ Result<void> AddAsset(Array<AssetId>& assets, AssetId asset) noexcept {
     return assets.TryPushBack(asset);
 }
 
+// 열 때 찾지 못했고 아직 비어 있는 칸의 에셋이다.
+struct BlankAsset {
+    AssetId asset;
+    // 파일이 있어 열어 볼 수 있다.
+    bool hasFile = false;
+};
+
 // asset을 열 때 찾지 못한 메시와 텍스처를 dependencies에 더한다. 그 가운데 모양이 읽는 칸이 아직
-// 비어 있고 파일이 있는 것은 blanks에도 더한다.
+// 비어 있는 것은 blanks에도 더한다.
 Result<void> AddUnresolved(const EditorPackageSet& packages, AssetId asset,
-                           Array<AssetId>& dependencies, Array<AssetId>& blanks) noexcept {
+                           Array<AssetId>& dependencies, Array<BlankAsset>& blanks) noexcept {
     const EditorPackageInfo* info = packages.Find(asset);
     if (info == nullptr) {
         return Result<void>::Success();
     }
 
-    bool hasBlank = false;
+    bool isLost = false;
     for (const PackageUnresolvedImport& import : info->openUnresolved) {
         if (!IsShapeReference(import)) {
             continue;
@@ -90,10 +99,10 @@ Result<void> AddUnresolved(const EditorPackageSet& packages, AssetId asset,
             return Result<void>::Failure(added.Error());
         }
 
-        hasBlank = hasBlank || HasFile(packages, import);
+        isLost = true;
     }
 
-    if (!hasBlank) {
+    if (!isLost) {
         return Result<void>::Success();
     }
 
@@ -103,12 +112,12 @@ Result<void> AddUnresolved(const EditorPackageSet& packages, AssetId asset,
     }
 
     for (const EditorUnresolvedReference& reference : left) {
-        if (!IsShapeReference(reference.record) || !HasFile(packages, reference.record) ||
-            !IsShapeField(reference)) {
+        if (!IsShapeReference(reference.record) || !IsShapeField(reference)) {
             continue;
         }
 
-        if (auto added = AddAsset(blanks, reference.record.target); !added) {
+        const BlankAsset blank{reference.record.target, HasFile(packages, reference.record)};
+        if (auto added = blanks.TryPushBack(blank); !added) {
             return added;
         }
     }
@@ -116,14 +125,11 @@ Result<void> AddUnresolved(const EditorPackageSet& packages, AssetId asset,
     return Result<void>::Success();
 }
 
-} // namespace
-
-} // namespace ReadAssemblyMesh_cpp
-
-Result<void> ReadAssemblyMesh(EditorPackageSet& packages, AssetId asset, ObjectHandle mesh,
-                              const TargetProfile& profile, StaticMeshBakeOccluderInput& out,
-                              Array<AssetId>& dependencies) noexcept {
-    using namespace ReadAssemblyMesh_cpp;
+// 패키지 asset을 쿠킹하는 문맥으로 read(context, opened)를 부르고, 모양이 읽는 참조가 끊겼는지
+// 본다. read는 연 에셋의 id를 opened에 더한다.
+template <typename Fn>
+Result<void> ReadShape(EditorPackageSet& packages, AssetId asset, const TargetProfile* profile,
+                       Array<AssetId>& dependencies, Fn&& read) noexcept {
     const EditorPackageInfo* info = packages.Find(asset);
     if (info == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
@@ -138,13 +144,13 @@ Result<void> ReadAssemblyMesh(EditorPackageSet& packages, AssetId asset, ObjectH
     context.package = info->package;
     context.entry = FindEntry(packages, asset);
     context.index = packages.Index();
-    context.profile = &profile;
+    context.profile = profile;
     context.bulkSource = info->store;
     context.dependencies = &opener;
 
-    Array<AssetId> read(IgnisAllocator());
-    const Result<void> result = ReadStaticMeshBakeOccluder(context, mesh, out, read);
-    if (auto listed = dependencies.TryAppend(read.View()); !listed) {
+    Array<AssetId> opened(IgnisAllocator());
+    const Result<void> result = read(context, opened);
+    if (auto listed = dependencies.TryAppend(opened.View()); !listed) {
         return listed;
     }
 
@@ -152,25 +158,58 @@ Result<void> ReadAssemblyMesh(EditorPackageSet& packages, AssetId asset, ObjectH
         return Result<void>::Failure(result.Error());
     }
 
-    // 읽은 것이 가리키는 참조까지 본다. 찾지 못한 참조는 비어 있어, 읽기는 그것을 모른다.
-    if (auto added = read.TryPushBack(asset); !added) {
+    // 읽은 것이 가리키는 참조까지 본다. 끊긴 참조는 비어 있어, 읽기는 그것을 모른다.
+    if (auto added = opened.TryPushBack(asset); !added) {
         return added;
     }
 
-    Array<AssetId> blanks(IgnisAllocator());
-    for (const AssetId& one : read) {
+    Array<BlankAsset> blanks(IgnisAllocator());
+    for (const AssetId& one : opened) {
         if (auto added = AddUnresolved(packages, one, dependencies, blanks); !added) {
             return added;
         }
     }
 
-    for (const AssetId& blank : blanks) {
-        if (MayAppear(packages, blank)) {
+    for (const BlankAsset& blank : blanks) {
+        if (blank.hasFile && MayAppear(packages, blank.asset)) {
             return Result<void>::Failure(ErrorCode::DependencyFailed);
         }
     }
 
-    return result ? Result<void>::Success() : Result<void>::Failure(result.Error());
+    if (!result) {
+        return Result<void>::Failure(result.Error());
+    }
+
+    return blanks.IsEmpty() ? Result<void>::Success() : Result<void>::Failure(ErrorCode::NotFound);
+}
+
+} // namespace
+
+} // namespace ReadMeshShape_cpp
+
+bool HasDisplacementMaps(const StaticMesh& mesh) noexcept {
+    return mesh.assembly.IsEmpty() && !mesh.sourceLods.IsEmpty() && mesh.virtualGeometry.enabled &&
+           !mesh.displacementMaps.IsEmpty();
+}
+
+Result<void> ReadAssemblyMesh(EditorPackageSet& packages, AssetId asset, ObjectHandle mesh,
+                              const TargetProfile& profile, StaticMeshBakeOccluderInput& out,
+                              Array<AssetId>& dependencies) noexcept {
+    return ReadMeshShape_cpp::ReadShape(packages, asset, &profile, dependencies,
+                                        [&](CookContext& context, Array<AssetId>& opened) noexcept {
+                                            return ReadStaticMeshBakeOccluder(context, mesh, out,
+                                                                              opened);
+                                        });
+}
+
+Result<void> ReadMeshDisplacement(EditorPackageSet& packages, AssetId asset, ObjectHandle mesh,
+                                  StaticMeshBakeDisplacement& out,
+                                  Array<AssetId>& dependencies) noexcept {
+    return ReadMeshShape_cpp::ReadShape(packages, asset, nullptr, dependencies,
+                                        [&](CookContext& context, Array<AssetId>& opened) noexcept {
+                                            return ReadStaticMeshBakeDisplacement(context, mesh,
+                                                                                  out, opened);
+                                        });
 }
 
 } // namespace rocks::detail

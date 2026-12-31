@@ -15,7 +15,8 @@ namespace rocks::bake_extract {
 struct MeshBuild {
     explicit MeshBuild(Allocator& allocator) noexcept
         : lods(allocator), slotMaterials(allocator), checks(allocator), isChecked(allocator),
-          lodMismatch(allocator), isCompared(allocator), dependencies(allocator) {
+          lodMismatch(allocator), isCompared(allocator), reductionBase(allocator),
+          dependencies(allocator) {
     }
 
     MeshBuild(MeshBuild&&) noexcept = default;
@@ -40,6 +41,8 @@ struct MeshBuild {
     Array<StaticMeshBuildResult> lods;
     // 부품을 붙인 조립 메시다(14.8.9절). LOD는 부품까지 펼친 하나뿐이고 라이트맵을 받지 않는다.
     bool isAssembly = false;
+    // 높이 그림을 읽은 보통 메시다. LOD 0은 그것으로 민 모양이다(14.8.10절).
+    bool isDisplaced = false;
     // 머티리얼이 읽는 물체 경계다(런타임 컴포넌트의 지역 경계 — 메시는 LOD 0의 경계에 에셋의 bounds
     // 확장을 더한 것, 휜 모양은 곡선의 DeformBounds).
     MeshBuildBounds materialBounds;
@@ -60,6 +63,9 @@ struct MeshBuild {
     // LOD마다 LOD 0과 UV가 맞지 않는지와(공유 LOD — IGN009) 대조했는지다.
     Array<uint8> lodMismatch;
     Array<uint8> isCompared;
+    // 뒤 LOD가 줄인 메시가 LOD 0과 다르면(민 메시의 대체 메시) 그 메시다. 삼각형이 있으면 LOD 0
+    // 대신 이것과 대조한다.
+    StaticMeshBuildResult reductionBase;
     // 내용을 읽은 에셋이다. slotMaterials는 가리키기만 한다.
     Array<AssetId> dependencies;
 };

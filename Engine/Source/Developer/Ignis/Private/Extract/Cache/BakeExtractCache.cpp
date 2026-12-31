@@ -49,15 +49,27 @@ uint64 BytesOf(const Array<T>& values) noexcept {
     return static_cast<uint64>(values.Size()) * sizeof(T);
 }
 
+uint64 LodBytes(const StaticMeshBuildResult& lod) noexcept {
+    return BytesOf(lod.positions) + BytesOf(lod.normals) + BytesOf(lod.tangents) +
+           BytesOf(lod.binormalSigns) + BytesOf(lod.texCoords) + BytesOf(lod.colors) +
+           BytesOf(lod.indices);
+}
+
 uint64 LodBytes(const Array<StaticMeshBuildResult>& lods) noexcept {
     uint64 bytes = 0;
     for (const StaticMeshBuildResult& lod : lods) {
-        bytes += BytesOf(lod.positions) + BytesOf(lod.normals) + BytesOf(lod.tangents) +
-                 BytesOf(lod.binormalSigns) + BytesOf(lod.texCoords) + BytesOf(lod.colors) +
-                 BytesOf(lod.indices);
+        bytes += LodBytes(lod);
     }
 
     return bytes;
+}
+
+uint64 BuildBytes(const bake_extract::MeshBuild& mesh) noexcept {
+    return LodBytes(mesh.lods) + LodBytes(mesh.reductionBase);
+}
+
+uint64 BuildBytes(const bake_extract::BentMeshBuild& mesh) noexcept {
+    return LodBytes(mesh.lods);
 }
 
 // 먼저 버릴 것의 키와 크기, 그리고 모두 더한 크기다.
@@ -66,12 +78,12 @@ struct LargestItem {
     K key{};
     uint64 bytes = 0;
     uint64 total = 0;
-    // 부품까지 다시 지어야 해서 나중에 버릴 것이다.
+    // 다시 짓는 데 오래 걸려서 나중에 버릴 것이다.
     bool isCostly = false;
 };
 
 bool IsCostly(const bake_extract::MeshBuild& mesh) noexcept {
-    return mesh.isAssembly;
+    return mesh.isAssembly || mesh.isDisplaced;
 }
 
 // 휜 모양은 간직한 곧은 메시를 다시 휘기만 하면 된다.
@@ -87,7 +99,7 @@ template <typename K, typename V>
 LargestItem<K> FindLargest(const bake_extract::KeptItems<K, V>& items) noexcept {
     LargestItem<K> largest;
     items.Items().ForEach([&](const K& key, const V& value) noexcept {
-        const uint64 bytes = LodBytes(value.lods);
+        const uint64 bytes = BuildBytes(value);
         largest.total += bytes;
         const bool isCostly = IsCostly(value);
         if (bytes != 0 && (largest.bytes == 0 ||

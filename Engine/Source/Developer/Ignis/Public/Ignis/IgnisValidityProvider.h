@@ -15,6 +15,7 @@ namespace rocks {
 
 class EditorPackageSet;
 class StaticMesh;
+class StaticMeshBakeDisplacement;
 struct TargetProfile;
 
 // 구운 조명이 지금 편집 상태와 맞는지 판정하는 에디터 hook이다(Docs/Design/Ignis 14.9.10절). 저장된
@@ -119,15 +120,21 @@ private:
     void Postpone(AssetState& state, ErrorCode error) noexcept;
     // 에셋을 읽어 값을 바꾼다. 답이 달라질 수 있으면 참이다.
     bool Read(AssetState& state) noexcept;
-    // 아래 다섯은 성공할 때만 state를 바꾼다. parts에는 실패해도 그때까지 읽은 다른 에셋을 담는다.
+    // 아래 여섯은 성공할 때만 state를 바꾼다. parts에는 실패해도 그때까지 읽은 다른 에셋을 담는다.
     Result<void> ReadValue(AssetState& state, Array<StampedAsset>& parts) noexcept;
     Result<void> ReadPackage(AssetState& state, ObjectHandle package,
                              Array<StampedAsset>& parts) noexcept;
     Result<void> ReadMesh(AssetState& state, ObjectHandle mesh,
                           Array<StampedAsset>& parts) noexcept;
-    Result<void> ReadPlainMesh(AssetState& state, const StaticMesh& mesh) noexcept;
+    Result<void> ReadPlainMesh(AssetState& state, ObjectHandle mesh, bool hasDisplacementMaps,
+                               Array<StampedAsset>& parts) noexcept;
+    Result<void> ReadPlainShape(AssetState& state, const StaticMesh& mesh,
+                                const StaticMeshBakeDisplacement& displacement) noexcept;
     Result<void> ReadAssembly(AssetState& state, ObjectHandle mesh,
                               Array<StampedAsset>& parts) noexcept;
+    // 방금 읽어 아직 열려 있는 dependencies를 지금의 판과 함께 parts에 더한다.
+    Result<void> StampParts(const Array<AssetId>& dependencies,
+                            Array<StampedAsset>& parts) noexcept;
     // 마지막으로 읽은 뒤에 state나 그것이 기댄 에셋이 달라졌는지다.
     bool IsStale(const AssetState& state) const noexcept;
 

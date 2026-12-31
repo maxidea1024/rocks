@@ -12,6 +12,7 @@
 - [14.8.4 IG3 추출·진단·시험](14.8.4-IG3Extraction.ko.md)
 - [14.8.8 IG3 휘는 메시 추출](14.8.8-BentMeshes.ko.md)
 - [14.8.9 IG3 조립 메시 추출](14.8.9-AssemblyMeshes.ko.md)
+- [14.8.10 IG3 높이 그림으로 미는 메시 추출](14.8.10-DisplacedMeshes.ko.md)
 - [14.9 IG4 세부](14.9-IG4Details.ko.md)
 - [14.9.3 IG4 문맥 값·입력 공급](14.9.3-IG4ContextValues.ko.md)
 - [14.9.4 IG4 텍스처·표면 데이터·시험](14.9.4-IG4Surfaces.ko.md)

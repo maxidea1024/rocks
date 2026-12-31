@@ -95,6 +95,26 @@ inline bool DisplaceMesh(EditorPackageSet& packages, AssetId mesh, AssetId heigh
            isSet;
 }
 
+// mesh에서 높이 그림의 칸을 모두 없앤다.
+inline bool StopDisplacing(Fixture& fixture, AssetId mesh) noexcept {
+    auto target = MainObject(fixture.set, mesh);
+    if (!target) {
+        return false;
+    }
+
+    ObjectRegistry& registry = fixture.set.Registry();
+    bool isCleared = false;
+    return EditAsset<StaticMesh>(fixture, mesh,
+                                 [&](StaticMesh& value) noexcept {
+                                     isCleared =
+                                         registry
+                                             .ClearElements(fixture.set.Access(), target.Value(),
+                                                            value.displacementMaps)
+                                             .IsOk();
+                                 }) &&
+           isCleared;
+}
+
 // 칸마다 높이가 다른 그림이다.
 inline Result<AssetId> MakeHeightTexture(Fixture& fixture) noexcept {
     LinearColor texels[HeightSize * HeightSize];

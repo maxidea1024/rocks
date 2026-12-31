@@ -68,8 +68,10 @@ struct MeshTask {
 ErrorCode RunTask(ExtractState& state, const MeshTask& task) noexcept {
     MeshAsset& mesh = state.meshes[task.mesh];
     if (task.compare) {
-        auto mismatch = CompareSharedLodLightmapUvs(mesh.lods[0], mesh.lods[task.lod],
-                                                    mesh.lightmapChannel, mesh.resolution);
+        const StaticMeshBuildResult& base =
+            mesh.reductionBase.indices.IsEmpty() ? mesh.lods[0] : mesh.reductionBase;
+        auto mismatch = CompareSharedLodLightmapUvs(base, mesh.lods[task.lod], mesh.lightmapChannel,
+                                                    mesh.resolution);
         if (!mismatch) {
             // 채널이 없는 LOD는 대조하지 않는다(검사가 Missing으로 알린다).
             if (mismatch.Error() != ErrorCode::InvalidArgument) {

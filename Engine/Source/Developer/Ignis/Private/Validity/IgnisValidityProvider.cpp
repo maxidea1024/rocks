@@ -3,7 +3,7 @@
 #include "../Fingerprint/InstanceValues.h"
 #include "../IgnisAllocator.h"
 #include "../OpenPackages.h"
-#include "../ReadAssemblyMesh.h"
+#include "../ReadMeshShape.h"
 #include "AssetContentStamp.h"
 #include "PassingFailure.h"
 
@@ -14,6 +14,7 @@
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <Mesh/StaticMesh/StaticMeshLightmapRestrictions.h>
+#include <MeshTools/StaticMeshBakeDisplacement.h>
 #include <MeshTools/StaticMeshBakeOccluder.h>
 #include <MeshTools/StaticMeshBakeShapeKey.h>
 #include <MeshTools/StaticMeshLodAdjustment.h>
@@ -60,7 +61,7 @@ struct IgnisValidityProvider::AssetState {
     bool postponeWarned = false;
     // 마지막으로 읽은 내용의 판이다.
     bake_validity::AssetContentStamp stamp;
-    // 조립 메시가 기댄 부품과 높이 텍스처, 찾지 못한 참조의 판이다.
+    // 메시가 기댄 부품과 높이 텍스처, 찾지 못한 참조의 판이다.
     Array<StampedAsset> parts;
     // 조립 메시라 라이트맵을 받지 않는다.
     bool isAssembly = false;
@@ -315,6 +316,8 @@ Result<void> IgnisValidityProvider::ReadValue(AssetState& state,
 
 Result<void> IgnisValidityProvider::ReadMesh(AssetState& state, ObjectHandle mesh,
                                              Array<StampedAsset>& parts) noexcept {
+    bool isAssembly = false;
+    bool hasDisplacementMaps = false;
     {
         auto borrowed = packages_.Registry().Resolve<StaticMesh>(packages_.Access(), mesh);
         auto value =
@@ -323,17 +326,44 @@ Result<void> IgnisValidityProvider::ReadMesh(AssetState& state, ObjectHandle mes
             return Result<void>::Failure(value.Error());
         }
 
-        if (value.Value()->assembly.IsEmpty()) {
-            return ReadPlainMesh(state, *value.Value());
+        isAssembly = !value.Value()->assembly.IsEmpty();
+        hasDisplacementMaps = detail::HasDisplacementMaps(*value.Value());
+    }
+
+    // 부품이나 높이 텍스처의 패키지를 열 수 있으므로 메시를 놓고 부른다.
+    return isAssembly ? ReadAssembly(state, mesh, parts)
+                      : ReadPlainMesh(state, mesh, hasDisplacementMaps, parts);
+}
+
+Result<void> IgnisValidityProvider::ReadPlainMesh(AssetState& state, ObjectHandle mesh,
+                                                  bool hasDisplacementMaps,
+                                                  Array<StampedAsset>& parts) noexcept {
+    StaticMeshBakeDisplacement displacement(detail::IgnisAllocator());
+    if (hasDisplacementMaps) {
+        Array<AssetId> dependencies(detail::IgnisAllocator());
+        const Result<void> read =
+            detail::ReadMeshDisplacement(packages_, state.id, mesh, displacement, dependencies);
+        if (auto stamped = StampParts(dependencies, parts); !stamped) {
+            return stamped;
+        }
+
+        if (!read) {
+            return Result<void>::Failure(read.Error());
         }
     }
 
-    // 부품의 패키지를 열 수 있으므로 메시를 놓고 부른다.
-    return ReadAssembly(state, mesh, parts);
+    auto borrowed = packages_.Registry().Resolve<StaticMesh>(packages_.Access(), mesh);
+    auto value = borrowed ? borrowed.Value().Get() : Result<StaticMesh*>::Failure(borrowed.Error());
+    if (!value) {
+        return Result<void>::Failure(value.Error());
+    }
+
+    return ReadPlainShape(state, *value.Value(), displacement);
 }
 
-Result<void> IgnisValidityProvider::ReadPlainMesh(AssetState& state,
-                                                  const StaticMesh& mesh) noexcept {
+Result<void>
+IgnisValidityProvider::ReadPlainShape(AssetState& state, const StaticMesh& mesh,
+                                      const StaticMeshBakeDisplacement& displacement) noexcept {
     ObjectRegistry& registry = packages_.Registry();
     NamePool* names = registry.Names();
     if (names == nullptr) {
@@ -355,7 +385,8 @@ Result<void> IgnisValidityProvider::ReadPlainMesh(AssetState& state,
         adjustment = found.Value();
     }
 
-    auto key = ComputeStaticMeshBakeShapeKey(registry, packages_.Access(), mesh, adjustment);
+    auto key = ComputeStaticMeshBakeShapeKey(registry, packages_.Access(), mesh, adjustment,
+                                             &displacement);
     if (!key) {
         return Result<void>::Failure(key.Error());
     }
@@ -364,6 +395,18 @@ Result<void> IgnisValidityProvider::ReadPlainMesh(AssetState& state,
     state.shapeKey = key.Value();
     state.lightmapResolution =
         EnforceStaticMeshLightmapRestrictionsFromSource(mesh, *names).lightMapResolution;
+    return Result<void>::Success();
+}
+
+Result<void> IgnisValidityProvider::StampParts(const Array<AssetId>& dependencies,
+                                               Array<StampedAsset>& parts) noexcept {
+    for (const AssetId& asset : dependencies) {
+        const StampedAsset part{asset, bake_validity::ReadAssetContentStamp(packages_, asset)};
+        if (auto pushed = parts.TryPushBack(part); !pushed) {
+            return pushed;
+        }
+    }
+
     return Result<void>::Success();
 }
 
@@ -388,12 +431,8 @@ Result<void> IgnisValidityProvider::ReadAssembly(AssetState& state, ObjectHandle
         }
     }
 
-    // 아직 열려 있어 방금 읽은 내용의 판이다.
-    for (const AssetId& asset : dependencies) {
-        const StampedAsset part{asset, bake_validity::ReadAssetContentStamp(packages_, asset)};
-        if (auto pushed = parts.TryPushBack(part); !pushed) {
-            return pushed;
-        }
+    if (auto stamped = StampParts(dependencies, parts); !stamped) {
+        return stamped;
     }
 
     if (!read) {

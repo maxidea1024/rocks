@@ -32,6 +32,13 @@ struct SavedAssetFixture {
         return true;
     }
 
+    // 이름이 fileName으로 끝나는 파일을 다른 프로그램이 쥔 것처럼 한다. 비면 놓는다.
+    void Hold(const char* fileName) noexcept {
+        MemoryFaults& faults = fixture.project.files.faults;
+        faults.openRead = fileName != nullptr ? MemoryBusy : platform::FileStatus{};
+        faults.readSuffix = fileName;
+    }
+
     // 닫아 둔 에셋의 파일을 지운다. name은 /Game/Ignis/ 아래의 이름이다.
     bool RemoveFile(StringView name) noexcept {
         auto path = TryFormat(fixture.env.allocator, "Ignis/{}.rasset", name);
