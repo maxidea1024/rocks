@@ -1318,7 +1318,7 @@
 - **증상:** 글자를 확정할 때 도는 처리기(값이 바뀌었다는 알림 등)가 다른 입력란으로 초점을 옮기면 게임 스레드가 멈춘다. 이어서 키를 누르면 메인 스레드도 멈춘다.
 - **조건:** macOS만이다. Windows 창은 이 잠금이 없다.
 - **원인:** `MacWindow`가 재진입할 수 없는 잠금을 쥔 채 입력란의 함수를 불렀다. 처리기 안에서 창의 텍스트 함수가 다시 불리면 같은 잠금을 또 기다린다.
-- **확인한 방법:** 코드를 읽고 찾았다. 멈춤을 재현하지는 않았고, 고친 뒤의 macOS 빌드와 실행도 아직 확인하지 않았다. Windows에서는 공용 `TextInputSession`의 시험 셋(`PlatformWindow_TextInputSession…`)이 처리기 안의 호출과 다른 스레드의 기록을 본다. 실제 창은 Sandbox `--self-test`의 "window text input"이 macOS에서 본다.
+- **확인한 방법:** 코드를 읽고 찾았다. 멈춤을 재현하지는 않았고, 고친 뒤의 macOS 빌드와 실행도 아직 확인하지 않았다. Windows에서는 공용 `TextInputSession`의 시험 셋(`PlatformWindow_TextInputSession…`)이 처리기 안의 호출과 다른 스레드의 기록을 본다. 실제 창은 SandboxSource `--self-test`의 "window text input"이 macOS에서 본다(시험 전용 모듈을 쓰므로 게임 타깃인 Sandbox에는 이 시험이 없다).
 - **고침:** 잠금을 `TextInputSession` 안으로 옮겼다. 기록 하나를 글자까지 복사해 꺼낸 뒤, 잠금을 풀고 입력란의 함수를 부른다. 메인 스레드는 입력란을 부르지 않는다.
 - **스펙:** [UiToolkit 19.2절](../Design/UiToolkit/19-WindowInputContract.ko.md)
 
