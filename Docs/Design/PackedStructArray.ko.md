@@ -34,7 +34,7 @@ custom data(`Array<float>`)는 이미 `ValueArray`라 원소당 4 byte다. 여�
 
 `UInstancedStaticMeshComponent::Serialize`는 두 배열을 `BulkSerialize`로 쓴다(`InstancedStaticMesh.cpp` 3604–3605행 저장, 3583–3586행 읽기). `TArray::BulkSerialize`(`Array.h` 1832행)는 원소 크기를 먼저 적는다. 쿠킹 저장, 읽기, transaction에서는 배열 메모리를 한 덩어리로 다루고, 쿠킹이 아닌 저장과 byte swap에서는 원소마다 직렬화한다. 필드 구성은 적지 않아 읽을 때 원소 크기가 다르면 오류다. 원소 struct가 바뀌면 코드가 옛 형식을 따로 읽는다(같은 파일 3564–3572행).
 
-이 저장은 **소유 타입이 고른 배열에만** 쓰인다. 필드에 `SkipSerialization`을 달아 보통 저장에서 빼고(`InstancedStaticMeshComponent.h` 167행) `Serialize`에서 직접 부른다. 식생 인스턴스(`InstancedFoliage.cpp` 512행)와 스킨 메시 인스턴스의 custom data도 같다. 지정하지 않은 struct 배열은 원소마다 태그로 저장한다(`UScriptStruct::SerializeItem`의 `SerializeTaggedProperties`, `Class.cpp` 3420행). 직접 직렬화하거나 binary로 정한 struct와 쿠킹의 unversioned 저장은 따로다.
+이 저장은 **소유 타입이 고른 배열에만** 쓰인다. 필드에 `SkipSerialization`을 달아 보통 저장에서 빼고(`InstancedStaticMeshComponent.h` 167행) `Serialize`에서 직접 부른다. 스킨 메시 인스턴스의 custom data도 같다(`InstancedSkinnedMeshComponent.cpp` 208행). 식생의 에디터 인스턴스는 조금 다르다. undo에서만 `BulkSerialize`를 쓰고, 저장할 때는 소유 타입이 원소마다 태그 없이 직접 직렬화한다(`InstancedFoliage.cpp` 510–517행). 지정하지 않은 struct 배열은 원소마다 태그로 저장한다(`UScriptStruct::SerializeItem`의 `SerializeTaggedProperties`, `Class.cpp` 3420행). 직접 직렬화하거나 binary로 정한 struct와 쿠킹의 unversioned 저장은 따로다.
 
 ### 1.3 이미 있는 길
 
@@ -84,7 +84,9 @@ RF 결정 10은 "struct 값은 용량보다 유연성을 택해 모두 태그형
 3. 숫자 잎이 하나 이상이다. 저장할 값이 없는 struct는 원소 수를 byte로 검사할 수 없다.
 4. 구성 노드(3.1절)가 `MaxPackedLayoutNodes`(4,096) 이하이고 깊이가 `MaxStructDepth`(16) 이하다.
 
-`Array`가 아닌 필드(단일 값, 정적 배열, Map, Set, Optional, 숫자 배열)와 함수 칸에는 달 수 없다. 런타임의 타입 등록도 같은 검사를 한다. 스크립트 타입의 필드에는 지정자를 두지 않는다. UE 블루프린트도 `BulkSerialize`를 고를 수 없다. 네이티브 필드를 물려받은 스크립트 클래스는 네이티브 codec을 그대로 쓴다.
+실행 스키마에는 `FieldFlags::Packed`(524288)로 싣는다. 저장은 필드 자신의 `flags`만 보고 안쪽 멤버로 전파하지 않는다.
+
+`Array`가 아닌 필드(단일 값, 정적 배열, Map, Set, Optional, 숫자 배열)와 이벤트 필드, 함수 칸에는 달 수 없다. 참조 필드에만 다는 지정자(`Subobject` 등)와도 함께 쓸 수 없다. 런타임의 타입 등록도 같은 검사를 한다. 스크립트 타입의 필드에는 지정자를 두지 않는다. UE 블루프린트도 `BulkSerialize`를 고를 수 없다. 네이티브 필드를 물려받은 스크립트 클래스는 네이티브 codec을 그대로 쓴다.
 
 `Guid`·`AssetId`·`ClassReference`·`Digest256`은 폭이 고정이지만 받지 않는다. prefab과 복제가 저장 byte에서 Guid를 찾아 바꾸는데, Guid 걷기는 모르는 wire를 조용히 지나친다. 묶음 안에 Guid를 두면 참조가 옛 대상을 가리킨 채 남는다.
 
@@ -147,6 +149,8 @@ RF 결정 10은 "struct 값은 용량보다 유연성을 택해 모두 태그형
 
 올리지 않아도 옛 쿠킹 결과를 읽을 수는 있다. 그러나 같은 키에 두 가지 byte가 생겨 "같은 입력이면 같은 쿠킹 byte"가 깨지고, 콘텐츠 해시로 만드는 패치가 기계마다 달라진다. 바뀌는 것은 인스턴스가 든 레벨과 prefab뿐이지만, 키는 어떤 패키지에 지정한 배열이 들었는지 알 수 없어 그것만 골라 다시 쿠킹하지 못한다.
 
+앞으로 다른 필드에 `Packed`를 달거나 뗄 때도 쿠킹 byte가 바뀐다. 사람이 `CookerVersion`을 올리는 것을 잊지 않도록, 쿠킹 키에 드는 타입 표 지문(`HashTypeTable`)에 타입마다 `Packed` 필드의 ID를 넣는다. 지정한 필드가 없는 타입은 지금과 같은 입력을 쓴다.
+
 에디터 패키지는 다시 만들지 않는다. TestContent의 쿠킹 결과는 다시 만든다. 레벨 콘텐츠 해시는 본문 byte의 해시라 버전을 올리지 않아도 바뀐다.
 
 ## 4. 저장과 읽기
@@ -184,7 +188,7 @@ RF 결정 10은 "struct 값은 용량보다 유연성을 택해 모두 태그형
 
 구성에 대한 진단은 배열마다 한 번이고 경로는 배열 필드다(지금은 원소마다 `[f[i]]`로 나온다). 값 위반의 진단은 원소 번호를 그대로 가진다.
 
-읽기는 필드의 `Packed`를 보지 않는다. 지정자를 뗐거나 S에 문자열 멤버가 늘어 더는 지정할 수 없는 배열도 저장된 묶음을 위 규칙으로 읽는다. 네이티브 `Array<S>`가 아닌 자리(정적 배열, 스크립트 타입의 배열)가 묶음을 만나면 "형이 바뀐 필드"로 다룬다. 지정한 배열을 정적 배열로 바꾸려면 UE처럼 소유 타입이 옛 값을 옮겨야 한다.
+읽기는 필드의 `Packed`를 보지 않는다. 지정자를 뗐거나 S에 문자열 멤버가 늘어 더는 지정할 수 없는 배열도 저장된 묶음을 위 규칙으로 읽는다. 정적 배열 필드가 묶음을 만나면 "형이 바뀐 필드"로 다룬다. 스크립트 타입의 `Array<S>`는 스키마가 네이티브와 같아 wire만으로 가릴 수 없다. 스크립트 배열은 묶음을 쓰지 않으므로 손상된 파일에서만 만나며, decode가 정책과 무관하게 `TypeMismatch`로 끝낸다. 지정한 배열을 정적 배열로 바꾸려면 UE처럼 소유 타입이 옛 값을 옮겨야 한다.
 
 ### 4.3 이관
 
@@ -310,7 +314,7 @@ prefab 본문은 그래프라 묶인다. 원형 노드의 레코드는 본문 by
 | `ScanWire*`, `RewriteWire*` | `opaque`로 센다. 부르는 쪽 대부분은 이를 실패나 "읽지 못함"으로 다룬다 | 찾을 값(참조 번호, Guid, Soft, 문구)이 없다. 머리를 검사하고 지나간다. `opaque`로 세지 않는다 |
 | Guid 바꾸기 | 조용히 지나친다 | 같다. 대상에서 Guid를 뺐으므로 맞다 |
 | 참조 바꾸기·찾기(스키마를 따라 걷는다) | `TypeMismatch` | 배열을 걷기 전에 묶음이면 돌아간다. 원소를 `RecordList`로 읽으면 안 된다 |
-| `ScanWireRecords` | `opaque` | 원소를 하나씩 펼쳐 넘긴다. 부르는 쪽이 찾는 타입 ID가 구성에 없으면 펼치지 않고 지나간다 |
+| `ScanWireRecords` | `opaque` | 부르는 쪽이 "이 타입을 보는가"를 답하는 함수 `wants(user, type)`을 인자로 더한다. 구성에 참인 타입이 있을 때만 원소를 하나씩 펼쳐 넘긴다. 유일한 호출자 `LevelRecordTags.cpp`는 hook 표로 답한다 |
 | `RewriteWireRecords` | `opaque` | prefab override 값에만 쓰이고 그 값은 묶지 않는다. 그래도 만나면 `opaque`이고, 지금 `opaque`를 보지 않는 `PrefabPlatformValues.cpp` 279행을 실패로 고친다 |
 
 머리 검사가 실패하면 지금의 다른 wire처럼 `CorruptData`다.
@@ -330,7 +334,9 @@ prefab 본문은 그래프라 묶인다. 원형 노드의 레코드는 본문 by
 - 쓰는 곳: `EncodeObjectRecord`·`SaveStructRecord`·기본값 레코드의 byte가 바꾸기 전과 같음. 모든 등록 타입의 기본값 지문이 바꾸기 전 고정값과 같음.
 - 왕복과 옛 파일: 고정해 둔 버전 3 그래프 읽기, 다시 저장하면 버전 4, 묶음이 없으면 버전 3과 같은 byte, 버전 5는 `Unsupported`.
 - 차이 저장: 비어 있지 않은 기본값과 같으면 생략(필드 바로 아래, Map·Optional·Atomic struct 안의 배열), 원소 하나·원소 수가 다르면 저장.
-- 스키마 변화: 멤버 추가(기본값이 0이 아닌 멤버)·삭제·순서 바꿈·형 바꿈(정책 둘), `Packed`를 떼고 문자열 멤버를 더함, 정적 배열로 바꾸면 형이 바뀐 필드로 다룸(정책 둘), 버전 높음(정책 둘).
+- 스키마 변화: 멤버 추가(기본값이 0이 아닌 멤버)·삭제·순서 바꿈·형 바꿈(정책 둘), `Packed`를 떼고 문자열 멤버를 더함, 정적 배열로 바꾸면 형이 바뀐 필드로 다룸(정책 둘), 스크립트 배열이 묶음을 만나면 `TypeMismatch`(정책 둘), 버전 높음(정책 둘).
+- 플래그: `Packed`를 떼고 멤버에 `Transient`·`EditorOnly`·`DuplicateTransient`를 단 뒤 옛 묶음 읽기. 복제에서는 `DuplicateTransient` 멤버만 기본값.
+- 쿠킹 키: 필드에 `Packed`를 달면 타입 표 지문이 바뀌고, 지정한 필드가 없으면 바꾸기 전과 같음.
 - 이관: 바깥만·안쪽만·둘 다 낮음, 이관 없음, 건너뛴 열 아래의 낮은 버전, 결과가 대상이 아닌 형식, 일부 원소에만 필드를 쓰는 이관, 다른 struct 안에 든 배열, 레벨 한도의 가장 큰 배열이 이관·작업량 한도 안에 듦. 그래프·`StructRecord`·`PartialRecord` 세 문맥에서 같은 결과.
 - 손상: 4.4절의 항목마다 하나, 모든 자리에서 자르기, 원소 수만 크게 바꾼 머리와 1 byte 열·큰 struct가 할당 없이 실패.
 - 할당 실패: 저장·검증·적용·이관의 모든 할당 자리에서 실패해도 값과 그래프가 그대로.
@@ -362,7 +368,7 @@ prefab 본문은 그래프라 묶인다. 원형 노드의 레코드는 본문 by
 | PA-D4 | 잎의 폭은 단일 값의 wire와 같다. `int32`가 8 byte가 되지만 폭 확장 호환을 지킨다 |
 | PA-D5 | 원소 0개는 `RecordList` |
 | PA-D6 | 그래프 버전 4는 묶음이 든 그래프만. reader는 3과 4 |
-| PA-D7 | `CookerVersion`을 올려 전체를 한 번 다시 쿠킹한다 |
+| PA-D7 | `CookerVersion`을 올려 전체를 한 번 다시 쿠킹한다. 이후의 지정 변경은 타입 표 지문이 키에 반영한다 |
 | PA-D8 | Guid는 대상이 아니다 |
 | PA-D9 | 레벨 필드 값 한도를 256 MiB로 올린다 |
 | PA-D10 | 형식 버전이 있는 그래프에서만 쓴다. 그래프 밖 조각과 기본값 레코드는 태그형 그대로 두고, 읽기는 어디서나 둘 다 받는다 |
@@ -375,8 +381,8 @@ prefab 본문은 그래프라 묶인다. 원형 노드의 레코드는 본문 by
 |---|---|
 | PA1 | Serialization: wire 20, `PackedRecordsReader`·`Writer`, `WriteItemRecord`, 손상 시험 |
 | PA2 | 읽기: `FieldAcceptsWire`, 네 문맥의 `OpenPackedRecords`, 이관용 문맥 함수, 배열 decode, 이관, 걷기 함수, `SameWireValue`와 prefab의 비교 자리, 그래프 버전 3·4, 지문 상수 분리 |
-| PA3 | 한도: `MaxArrayElements`, 레벨·저장 검증 상수, 인스턴스 필드의 `MaxElements`, 진단 |
-| PA4 | 쓰기: `Packed` 지정자(MetaCompiler, descriptor, 런타임 등록), `PacksStructArrays`, 배열 인코딩, 인스턴스 필드 지정, `contentRevision` 견주기, `CookerVersion`, TestContent 재쿠킹, 레벨 시험 |
+| PA3 | 한도: `MaxArrayElements`, 레벨·저장 검증 상수, 인스턴스 필드의 `MaxElements` |
+| PA4 | 쓰기: `Packed` 지정자(MetaCompiler, descriptor, 런타임 등록), `PacksStructArrays`, 배열 인코딩, 인스턴스 필드 지정, `contentRevision` 견주기, `CookerVersion`과 타입 표 지문, TestContent 재쿠킹, 레벨 시험 |
 | PA5 | LevelBench 장면과 측정, 문서의 수치 갱신 |
 
 읽기를 먼저 넣고 쓰기를 마지막에 켠다. PA1–PA4는 한 묶음으로 올린다. MetaSchema와 ObjectRuntime의 공용 헤더가 바뀌어 거의 모든 모듈이 다시 컴파일된다.
@@ -391,7 +397,7 @@ prefab 본문은 그래프라 묶인다. 원형 노드의 레코드는 본문 by
 
 ## 12. 변경 이력
 
-- 개정 4(2026-12-31): 사용자 결정 "언리얼 방식을 따라"를 반영했다. 숫자 struct 배열을 모두 자동으로 묶던 것을 소유 타입이 `Packed`로 지정한 필드만 묶게 바꿨다(PA-D1·D2). 그 결과 저장·관찰 hook의 `WantsStruct`, 스크립트 타입의 중첩 값 주소 함수, 스크립트·정적 배열의 묶음 읽기, 구성마다 달라지는 대상 판정이 필요 없어져 뺐다.
+- 개정 4(2026-12-31): 사용자 결정 "언리얼 방식을 따라"를 반영했다. 숫자 struct 배열을 모두 자동으로 묶던 것을 소유 타입이 `Packed`로 지정한 필드만 묶게 바꿨다(PA-D1·D2). 그 결과 저장·관찰 hook의 `WantsStruct`, 스크립트 타입의 중첩 값 주소 함수, 스크립트·정적 배열의 묶음 읽기, 구성마다 달라지는 대상 판정이 필요 없어져 뺐다. 바뀐 부분을 다시 확인해 쿠킹 키, 플래그 비트, 스크립트 배열의 읽기, 걷기 함수의 인자, UE 식생 설명을 바로잡았다.
 - 개정 3(2026-12-31): 개정 2의 바뀐 부분을 다시 확인한 결과를 반영했다.
   - 모은 이관 값을 Record로 감싸 연다. 구성이 원소마다 다르면 `RecordList`로 모은다. 문맥 함수 셋을 정했다.
   - 런타임 struct의 중첩 값은 위치 숫자가 아니라 주소 함수로 찾는다.
