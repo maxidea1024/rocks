@@ -5,6 +5,7 @@
 
 #include "RendererMaterialDraw.h"
 #include "RendererMeshDraw.h"
+#include "RequestViewTime.h"
 #include "RowInstances.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -125,15 +126,10 @@ RendererGpu::BindSurfaceTraceView(SurfaceTraceFrame& frame,
         return Bound::Failure(ErrorCode::OutOfMemory);
     }
 
-    ViewConstants time;
-    time.time = request.time;
-    time.realTime = request.realTime;
-    time.deltaTime = request.deltaTime;
-    time.prevTime = request.time - request.deltaTime;
-    time.prevRealTime = request.realTime - request.realDeltaTime;
     ViewConstants constants;
     MakeRadiaCardViewConstants(MakeSurfaceTraceView(request.start, request.direction, range),
-                               SurfaceTraceTargetSize, 1.0f, time, constants);
+                               SurfaceTraceTargetSize, 1.0f, MakeRequestViewTime(request),
+                               constants);
     if (auto set = block.Value()->SetStruct(constants); !set) {
         return Bound::Failure(set.Error());
     }

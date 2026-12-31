@@ -194,7 +194,8 @@ TEST(WorldIntegration_SurfaceTraceCarriesTheSceneTime) {
     REQUIRE(trace.Begin());
     constexpr double FrameSeconds = 1.0 / 64.0;
     REQUIRE(trace.rig.world->Tick(FrameSeconds));
-    REQUIRE(trace.rig.world->Tick(FrameSeconds));
+    // 시간 배율은 게임 시간의 간격만 줄인다.
+    REQUIRE(trace.rig.world->Clock().SetTimeScale(0.5));
     REQUIRE(trace.Request() != 0);
     REQUIRE(trace.Send() == 1);
     const GameClock& clock = trace.rig.world->Clock();
@@ -202,10 +203,10 @@ TEST(WorldIntegration_SurfaceTraceCarriesTheSceneTime) {
     CHECK(trace.sent.time == static_cast<float>(clock.GameTimeSeconds()));
     CHECK(trace.sent.realTime == static_cast<float>(clock.UnscaledTimeSeconds()));
     // Send가 Tick을 한 번 더 돌므로 마지막 걸음의 길이다.
-    CHECK(trace.sent.deltaTime > 0.0f);
-    CHECK(trace.sent.realDeltaTime == trace.sent.deltaTime);
-    CHECK(trace.sent.deltaTime ==
-          static_cast<float>(trace.rig.world->LastStep().unscaledDeltaSeconds));
+    CHECK(trace.sent.realDeltaTime > 0.0f);
+    const double realDelta = trace.rig.world->LastStep().unscaledDeltaSeconds;
+    CHECK(trace.sent.realDeltaTime == static_cast<float>(realDelta));
+    CHECK(trace.sent.deltaTime == static_cast<float>(realDelta * 0.5));
 }
 
 // 맞지 않은 답, 모든 출력이 0 이하인 답, 이 요청에 없는 번호다.
