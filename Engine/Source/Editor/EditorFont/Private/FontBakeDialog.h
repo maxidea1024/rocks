@@ -95,6 +95,10 @@ public:
     // 지금 보이는 까닭이다. 열려 있을 때 부른다.
     const FontIssueNotes& Shown() const noexcept;
     // 설정 문서다. 열려 있지 않으면 null이다(시험).
+    // 글꼴 파일을 고르는 창을 연다(Font File 행의 단추). 열지 못하면 까닭을 창에 보인다. 닫힌
+    // 창이면 아무 일도 없다.
+    void Browse() noexcept;
+
     FontBakeDocument* Settings() const noexcept {
         return document_.Get();
     }
@@ -110,8 +114,9 @@ private:
     Result<void> BuildDialog(const FontBakeDialogArgs& args) noexcept;
     Result<void> Customize(InspectorLayoutBuilder& layout) noexcept;
     Result<SharedPtr<ui::Element>> MakeFileValue(Allocator& allocator) noexcept;
-    void Browse() noexcept;
     void OnPicked(const Result<bool>& chosen, Span<const String> files) noexcept;
+    // 글꼴 파일을 고르지 못한 까닭을 보인다.
+    void ShowPickFailure(ErrorCode error) noexcept;
     // 까닭과 Bake의 켜짐을 지금 설정에 맞춘다.
     Result<void> UpdateState() noexcept;
     void Finish(int32 result) noexcept;
@@ -121,6 +126,8 @@ private:
     BakeCallback bake_{};
     SharedPtr<ImportFileDialog> files_{};
     String file_;
+    // 마지막으로 파일을 고르지 못한 까닭이다. 다시 고르기 시작하면 지운다.
+    ErrorCode pickError_ = ErrorCode::None;
     bool fileExists_ = false;
     // file_이 임포트 기록의 파일 그대로인지다.
     bool isRecordedFile_ = false;

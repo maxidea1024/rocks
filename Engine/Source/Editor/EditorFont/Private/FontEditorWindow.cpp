@@ -4,13 +4,16 @@
 
 #include "FontEditorWindow.h"
 
+#include "CompositeFontEdits.h"
 #include "CompositeFontPanel.h"
 #include "CompositeFontView.h"
 #include "EditorFontLog.h"
 #include "FontBaking.h"
 #include "FontEditorCommands.h"
+#include "FontEditorSelfCheck.h"
 #include "FontFileImport.h"
 #include "FontPageFiles.h"
+#include "FontPageIssues.h"
 #include "FontPages.h"
 #include "FontPagesPanel.h"
 #include "FontPreviewPanel.h"
@@ -99,6 +102,7 @@ Result<void> FontEditorWindow::Build(const FontEditorWindowArgs& args) noexcept 
 
     shaper_ = editor.details.shaper;
     document_ = editor.details.document;
+    edits_ = editor.details.commands;
     packages_ = &editor.details.assets->Packages();
     font_ = editor.details.object;
     asset_ = asset->GetAssetId();
@@ -473,6 +477,7 @@ void FontEditorWindow::Release() noexcept {
     detailsLayout_.Detach();
     window_ = nullptr;
     packages_ = nullptr;
+    edits_ = nullptr;
     document_ = nullptr;
 }
 
@@ -524,7 +529,7 @@ void FontEditorWindow::OnTransactionEvent(const TransactionEvent& event) noexcep
     }
 }
 
-Result<void> FontEditorWindow::SyncPageAssets() noexcept {
+Result<void> FontEditorWindow::SyncPageAssets() const noexcept {
     const uint64 revision = document_->Revision();
     if (pageAssetsRevision_ == Optional<uint64>(revision)) {
         return Result<void>::Success();
@@ -648,7 +653,7 @@ bool FontEditorWindow::CanReimport() const noexcept {
 
 void FontEditorWindow::RequestReimport() noexcept {
     if (CanReimport()) {
-        baking_->RequestReimport(SharedPtr<ui::Element>(docks_), pagesPanel_->HasEditedPages());
+        baking_->RequestReimport(SharedPtr<ui::Element>(docks_), HasEditedPages());
     }
 }
 
@@ -658,7 +663,7 @@ bool FontEditorWindow::CanBake() const noexcept {
 
 void FontEditorWindow::RequestBake() noexcept {
     if (CanBake()) {
-        baking_->RequestBake(SharedPtr<ui::Element>(docks_), pagesPanel_->HasEditedPages());
+        baking_->RequestBake(SharedPtr<ui::Element>(docks_), HasEditedPages());
     }
 }
 
@@ -667,13 +672,21 @@ bool FontEditorWindow::HasPages() const noexcept {
         return false;
     }
 
-    for (const FontPageView& page : pagesPanel_->Pages()) {
-        if (!page.texture.IsNull()) {
-            return true;
-        }
+    // 패널의 목록은 탭이 닫혀 있으면 낡는다.
+    return SyncPageAssets() && !pageAssets_.IsEmpty();
+}
+
+bool FontEditorWindow::HasEditedPages() const noexcept {
+    const TransactionHistory& history = document_->History();
+    FontPageIssues issues(allocator_);
+    if (auto read = ReadFontPageIssues(history.Registry(), history.Access(), font_, issues);
+        !read) {
+        Log::Error(LogEditorFont, "The font pages could not be checked for edits ({Error})",
+                   ErrorCodeName(read.Error()));
+        return true;
     }
 
-    return false;
+    return issues.hasEditedPages;
 }
 
 bool FontEditorWindow::CanUpdatePage() const noexcept {
@@ -737,6 +750,28 @@ bool FontEditorWindow::SelfCheck(const PanelSelfCheckContext& context) const noe
         SelfExpect(preview_->RowCount() != 0 || (baked != nullptr && !baked->Glyphs().IsEmpty()) ||
                        !preview_->Problem().IsEmpty(),
                    "the preview shows text or why it cannot", passed);
+        if (context.scratchProject && !isPrebaked_) {
+            passed = SelfCheckEdit(context) && passed;
+        }
+    }
+
+    return passed;
+}
+
+bool FontEditorWindow::SelfCheckEdit(const PanelSelfCheckContext& context) const noexcept {
+    bool passed = true;
+    const usize rows = preview_->RowCount();
+    const auto added = AddSelfCheckEntry(allocator_, {document_, edits_, packages_, font_});
+    if (!added) {
+        Log::Error(LogEditorFont, "The font editor self check could not edit the font ({Error})",
+                   ErrorCodeName(added.Error()));
+        return false;
+    }
+
+    SelfExpect(context.drawFrames.Execute(), "the edited window draws", passed);
+    SelfExpect(preview_->RowCount() == rows + 1, "a new entry adds a preview row", passed);
+    for (usize row = 0; row < preview_->RowCount(); ++row) {
+        SelfExpect(preview_->RowProblem(row).IsEmpty(), "every preview row draws its text", passed);
     }
 
     return passed;

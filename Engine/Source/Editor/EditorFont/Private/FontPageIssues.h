@@ -6,9 +6,12 @@
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Font/FontIssue.h>
+#include <Object/ObjectHandle.h>
 
 namespace rocks {
 
+class ObjectRegistry;
+struct ObjectAccessContext;
 struct PrebakedFontData;
 
 } // namespace rocks
@@ -38,5 +41,10 @@ struct FontPageIssues {
 // 실패.
 Result<void> CollectFontPageIssues(Span<const FontIssue> issues, const PrebakedFontData& data,
                                    FontPageIssues& out) noexcept;
+
+// font(Font 에셋)를 지금 검사해 페이지에 보일 것을 모은다. 오류: font의 조회와 검사의 오류, 할당
+// 실패.
+Result<void> ReadFontPageIssues(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                ObjectHandle font, FontPageIssues& out) noexcept;
 
 } // namespace rocks::editor

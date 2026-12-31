@@ -163,7 +163,8 @@ public:
     }
 
     // 셸 self-test 내용 검사다: 그 종류의 탭이 모두 열려 있고, 패널이 typeface나 페이지를 보이고,
-    // 미리보기가 글자나 그릴 것이 없는 까닭을 보인다. 실패는 Error 로그와 거짓이다.
+    // 미리보기가 글자나 그릴 것이 없는 까닭을 보인다. scratchProject면 entry 하나를 더해 미리보기의
+    // 줄이 느는지도 본다(고친 글꼴은 저장하지 않는다). 실패는 Error 로그와 거짓이다.
     bool SelfCheck(const PanelSelfCheckContext& context) const noexcept;
 
 private:
@@ -189,13 +190,18 @@ private:
     bool UsesAnyPageOf(Span<const AssetId> packages) noexcept;
     bool UsesAnyFaceOf(Span<const AssetId> packages) const noexcept;
     // 페이지 에셋의 목록을 문서에 맞춘다.
-    Result<void> SyncPageAssets() noexcept;
+    Result<void> SyncPageAssets() const noexcept;
+    // 구운 뒤 손질한 페이지가 지금 있는지다. 탭이 닫혀 있으면 패널은 낡으므로 글꼴에서 바로 읽는다.
+    // 읽지 못하면 묻도록 참이다.
+    bool HasEditedPages() const noexcept;
     bool SelfCheckTabs() const noexcept;
+    bool SelfCheckEdit(const PanelSelfCheckContext& context) const noexcept;
     void InvalidateContent() noexcept;
 
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
     EditDocument* document_ = nullptr;
+    EditCommands* edits_ = nullptr;
     EditorPackageSet* packages_ = nullptr;
     ObjectHandle font_{};
     AssetId asset_{};
@@ -212,8 +218,8 @@ private:
     SharedPtr<FontPagesPanel> pagesPanel_;
     FontPageDetails pageDetails_;
     // 글꼴의 페이지 에셋과, 그것을 읽은 문서의 revision이다.
-    Array<AssetId> pageAssets_;
-    Optional<uint64> pageAssetsRevision_{};
+    mutable Array<AssetId> pageAssets_;
+    mutable Optional<uint64> pageAssetsRevision_{};
     SharedPtr<FontPreviewPanel> preview_;
     SharedPtr<FontBaking> baking_;
     SharedPtr<FontPageFiles> pageFiles_;

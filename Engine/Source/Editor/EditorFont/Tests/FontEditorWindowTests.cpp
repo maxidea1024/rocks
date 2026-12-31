@@ -159,6 +159,39 @@ TEST(FontEditorWindow_TabsAndColorCommands) {
           !commands.IsEnabled(editor::FontForegroundColorCommand));
 }
 
+// self-test 프로젝트에서는 entry를 더해 미리보기의 줄이 느는지까지 본다. 더할 수 없으면 실패다.
+TEST(FontEditorWindow_SelfCheckEditsTheSample) {
+    AssetEnv env;
+    WindowBench at(env, "font-editor-check", "font-editor-check-engine");
+    REQUIRE(at.ready);
+    editor::PanelSelfCheckContext context;
+    context.drawFrames = Delegate<bool()>::CreateLambda([&at]() noexcept {
+        at.Frames();
+        return true;
+    });
+    const uint64 before = at.font.document->Revision();
+    CHECK(at.window->SelfCheck(context) && at.font.document->Revision() == before);
+
+    context.scratchProject = true;
+    CHECK(at.window->SelfCheck(context) && at.window->Preview()->RowCount() == 2);
+    const editor::FontFamilyView& family = at.font.View().families[0];
+    REQUIRE(family.entries.Size() == 2);
+    CHECK(family.entries[1].face == family.entries[0].face && !family.entries[0].face.IsNull());
+
+    // 기본 typeface가 비면 더할 face가 없다.
+    editor::CompositeFontEdits edits(env.allocator, {.document = at.font.document,
+                                                     .commands = &at.font.faces.commands,
+                                                     .packages = &at.font.Packages(),
+                                                     .font = at.font.font});
+    for (uint32 index = 2; index > 0; --index) {
+        const editor::TypefaceEntryView seen = at.font.View().families[0].entries[index - 1];
+        REQUIRE(edits.RemoveEntry({.index = index - 1, .seen = seen}));
+    }
+
+    at.Frames();
+    CHECK(!at.window->SelfCheck(context));
+}
+
 // 편집과 실행 취소는 다음 프레임에 패널과 미리보기에 나타난다. 놓은 뒤의 편집은 닿지 않는다.
 TEST(FontEditorWindow_FollowsTheDocument) {
     AssetEnv env;

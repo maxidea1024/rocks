@@ -55,6 +55,8 @@ constexpr TextLiteral FileNeededText =
     Loc("FontEditor.Bake.FileNeeded", "Choose a font file to bake.");
 constexpr TextLiteral FileMissingText =
     Loc("FontEditor.Bake.FileMissing", "{Path} was not found. Choose a font file.");
+constexpr TextLiteral PickFailedText =
+    Loc("FontEditor.Bake.PickFailed", "The font file could not be chosen ({Error}).");
 constexpr TextLiteral EditedPagesText =
     Loc("FontEditor.Bake.EditedPages",
         "Some texture pages were edited after baking. Baking again replaces those edits.");
@@ -275,6 +277,7 @@ void FontBakeDialog::Browse() noexcept {
         return;
     }
 
+    pickError_ = ErrorCode::None;
     files_->SetOnPicked(
         ImportFileDialog::PickedCallback::CreateWeak(SharedFromThis(), &FontBakeDialog::OnPicked));
     // Directory는 드라이브의 루트를 잃는다("C:/x.ttf"가 "C:"가 된다).
@@ -284,8 +287,7 @@ void FontBakeDialog::Browse() noexcept {
                                                 .directory = folder ? folder.Value() : StringView{},
                                                 .outputType = ObjectTypeIdOf<Font>()});
     if (!opened) {
-        Log::Error(LogEditorFont, "The font file dialog could not open ({Error})",
-                   ErrorCodeName(opened.Error()));
+        ShowPickFailure(opened.Error());
     }
 }
 
@@ -297,8 +299,16 @@ void FontBakeDialog::OnPicked(const Result<bool>& chosen, Span<const String> fil
     const auto taken =
         chosen ? SetFontFile(files[0].View()) : Result<void>::Failure(chosen.Error());
     if (!taken) {
-        Log::Error(LogEditorFont, "The font file could not be chosen ({Error})",
-                   ErrorCodeName(taken.Error()));
+        ShowPickFailure(taken.Error());
+    }
+}
+
+void FontBakeDialog::ShowPickFailure(ErrorCode error) noexcept {
+    Log::Error(LogEditorFont, "The font file could not be chosen ({Error})", ErrorCodeName(error));
+    pickError_ = error;
+    if (const auto updated = UpdateState(); !updated) {
+        Log::Error(LogEditorFont, "The bake settings could not be checked ({Error})",
+                   ErrorCodeName(updated.Error()));
     }
 }
 
@@ -309,6 +319,7 @@ Result<void> FontBakeDialog::SetFontFile(StringView path) noexcept {
     }
 
     isRecordedFile_ = false;
+    pickError_ = ErrorCode::None;
     bool exists = false;
     const auto looked =
         platform::PhysicalFileSystem().FileExists(path.Data(), path.ByteCount(), exists);
@@ -332,6 +343,13 @@ Result<void> FontBakeDialog::UpdateState() noexcept {
 
     const bool isWrong = issue.Value().kind != PrebakedFontOptionIssue::Kind::None;
     FontIssueNotes notes;
+    if (pickError_ != ErrorCode::None) {
+        // 앞에서 고른 파일은 그대로이므로 굽는 데는 지장이 없다.
+        notes.Add(
+            Text::Format(PickFailedText, {{"Error", Text::FromValue(ErrorCodeName(pickError_))}}),
+            true);
+    }
+
     if (file_.IsEmpty()) {
         // 처음 여는 창이다. 아직 잘못한 것이 없다.
         notes.Add(Text(FileNeededText), false);

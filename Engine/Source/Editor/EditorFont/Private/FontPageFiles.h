@@ -99,6 +99,8 @@ private:
 
     Result<void> OpenFolder(const Text& title, void (FontPageFiles::*picked)(StringView)) noexcept;
     Result<void> OpenFile() noexcept;
+    // 파일이나 폴더를 고르는 창이 실패한 까닭을 알린다.
+    void ShowPickFailure(ErrorCode error) noexcept;
     // 지금 페이지들과, 고른 페이지(없으면 모두)의 번호를 읽는다. 끊긴 페이지는 뺀다. 오류: 다룰
     // 페이지가 없음 NotFound.
     Result<void> ReadChosen(Array<uint32>& chosen) noexcept;
@@ -116,6 +118,8 @@ private:
     WeakPtr<ui::Element> from_{};
     // 고른 페이지다. 비면 모두다.
     ObjectHandle page_{};
+    // 고르는 창을 연 까닭이 내보내기인지다(아니면 읽기).
+    bool isExport_ = false;
     Array<FontPageView> pages_;
     // 덮어쓸지 묻는 동안 들고 있는 파일들이다.
     Array<PageFile> exports_;

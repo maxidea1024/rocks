@@ -144,6 +144,50 @@ TEST(FontBaking_AsksBeforeReplacingEditedPages) {
     CHECK(bench.reimport.requests == 2 && bench.modals->open == 0);
 }
 
+// 닫힌 탭의 패널은 갱신되지 않는다. 묻기와 명령의 켜짐은 글꼴에서 바로 읽는다.
+TEST(FontBaking_SeesPagesWithTheTabClosed) {
+    AssetEnv env;
+    BakingBench bench(env, "font-baking-closed-tab", "font-baking-closed-tab-engine");
+    REQUIRE(bench.ready);
+    REQUIRE(bench.at.window->Docks()->CloseTab(editor::FontEditorTexturePagesTab));
+    bench.at.Frames();
+    REQUIRE(EditFirstPage(bench));
+    bench.at.Frames();
+    CHECK(!bench.at.Pages().HasEditedPages());
+    bench.at.window->RequestReimport();
+    REQUIRE(bench.Asks() && bench.Answer(1));
+    CHECK(bench.reimport.requests == 0);
+    bench.at.window->RequestBake();
+    REQUIRE(bench.Baking().Dialog() && bench.Dialog().IsOpen());
+    CHECK(!bench.Dialog().Shown().IsEmpty() && !bench.Dialog().Shown().hasError);
+    REQUIRE(bench.Press(FontBakeDialog::CancelButton));
+
+    // 탭을 닫은 배치로 다시 연 창이다. 패널은 한 번도 읽지 않았다.
+    bench.at.window->Release();
+    REQUIRE(bench.at.Build() &&
+            bench.at.window->Docks()->CloseTab(editor::FontEditorTexturePagesTab));
+    REQUIRE(bench.at.Show());
+    CHECK(bench.at.Pages().Pages().IsEmpty());
+    CHECK(bench.at.window->CanUpdateAllPages() && bench.at.window->CanExportAllPages());
+}
+
+// 파일을 고르는 창을 열지 못하면 까닭을 보인다. 앞에서 고른 파일로는 구울 수 있다.
+TEST(FontBaking_ShowsWhyTheFileCouldNotBeChosen) {
+    AssetEnv env;
+    BakingBench bench(env, "font-baking-browse", "font-baking-browse-engine");
+    REQUIRE(bench.ready);
+    bench.at.window->RequestBake();
+    REQUIRE(bench.Baking().Dialog() && bench.Dialog().IsOpen());
+    CHECK(bench.Dialog().Shown().IsEmpty() && bench.CanPressBake());
+    // 시스템 대화상자가 없는 앱이다.
+    bench.Dialog().Browse();
+    CHECK(bench.Dialog().Shown().hasError && bench.CanPressBake());
+
+    const String file = bench.at.baked.font.faces.scene.SourcePath("Title.ttf");
+    REQUIRE(bench.Dialog().SetFontFile(file.View()));
+    CHECK(bench.Dialog().Shown().IsEmpty() && bench.CanPressBake());
+}
+
 TEST(FontBaking_BakesOnlyUsableSettings) {
     AssetEnv env;
     BakingBench bench(env, "font-baking-settings", "font-baking-settings-engine");
@@ -155,9 +199,9 @@ TEST(FontBaking_BakesOnlyUsableSettings) {
     // 손질한 페이지가 있으면 사라진다고 알린다. 굽는 데는 지장이 없다.
     CHECK(bench.CanPressBake() && !bench.Dialog().Shown().IsEmpty() &&
           !bench.Dialog().Shown().hasError);
-    REQUIRE(font_test::SetBakeInteger(settings, env.allocator, "options.height", 1024) &&
+    REQUIRE(font_test::SetBakeBool(settings, env.allocator, "options.distanceFieldAlpha", true) &&
             font_test::SetBakeInteger(settings, env.allocator, "options.distanceFieldScale", 64) &&
-            font_test::SetBakeBool(settings, env.allocator, "options.distanceFieldAlpha", true));
+            font_test::SetBakeInteger(settings, env.allocator, "options.height", 1024));
     CHECK(!bench.CanPressBake() && bench.Dialog().Shown().hasError);
     CHECK(!bench.Press(FontBakeDialog::BakeButton) && bench.Dialog().IsOpen());
     REQUIRE(font_test::SetBakeBool(settings, env.allocator, "options.distanceFieldAlpha", false) &&

@@ -336,16 +336,7 @@ Result<void> FontPagesPanel::Update() noexcept {
 
 Result<void> FontPagesPanel::ReadIssues() noexcept {
     const TransactionHistory& history = args_.document->History();
-    Array<FontIssue> found(allocator_);
-    if (auto checked = ValidateFont(history.Registry(), history.Access(), args_.font, found);
-        !checked) {
-        return checked;
-    }
-
-    auto borrowed = history.Registry().Resolve<Font>(history.Access(), args_.font);
-    const auto font = borrowed ? borrowed.Value().Get() : Result<Font*>::Failure(borrowed.Error());
-    return font ? CollectFontPageIssues(found.View(), font.Value()->prebaked, issues_)
-                : Result<void>::Failure(font.Error());
+    return ReadFontPageIssues(history.Registry(), history.Access(), args_.font, issues_);
 }
 
 Result<void> FontPagesPanel::ShowTile(FontPageTile& tile, uint32 page) noexcept {

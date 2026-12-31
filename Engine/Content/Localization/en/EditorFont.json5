@@ -62,6 +62,9 @@
     "FontEditor.Bake.OutOfRange": {
       "source": "{Option} must be between {Minimum} and {Maximum}."
     },
+    "FontEditor.Bake.PickFailed": {
+      "source": "The font file could not be chosen ({Error})."
+    },
     "FontEditor.Bake.ScaleTooLarge": {
       "source": "{Option} is too large for this font height. The largest scale is {Maximum}."
     },

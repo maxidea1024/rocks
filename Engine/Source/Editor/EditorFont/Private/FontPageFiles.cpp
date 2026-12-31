@@ -165,6 +165,7 @@ Result<void> FontPageFiles::OpenFolder(const Text& title,
         folders_ = Move(made.Value());
     }
 
+    isExport_ = picked == &FontPageFiles::ExportTo;
     return FolderDialog::Open(folders_, *from, title,
                               FolderDialog::PickedCallback::CreateWeakLambda(
                                   SharedFromThis(), [this, picked](const Result<bool>& chosen,
@@ -173,10 +174,17 @@ Result<void> FontPageFiles::OpenFolder(const Text& title,
                                           Log::Error(LogEditorFont,
                                                      "The folder dialog failed ({Error})",
                                                      ErrorCodeName(chosen.Error()));
+                                          ShowPickFailure(chosen.Error());
                                       } else if (chosen.Value()) {
                                           (this->*picked)(folder);
                                       }
                                   }));
+}
+
+void FontPageFiles::ShowPickFailure(ErrorCode error) noexcept {
+    ShowError(Text(isExport_ ? ExportTitleText : UpdateTitleText),
+              Text::Format(isExport_ ? ExportNotReadyText : UpdateFailedText,
+                           {{"Error", ErrorText(error)}}));
 }
 
 Result<void> FontPageFiles::OpenFile() noexcept {
@@ -194,11 +202,13 @@ Result<void> FontPageFiles::OpenFile() noexcept {
         files_ = Move(made.Value());
     }
 
+    isExport_ = false;
     files_->SetOnPicked(ImportFileDialog::PickedCallback::CreateWeakLambda(
         SharedFromThis(), [this](const Result<bool>& chosen, Span<const String> files) noexcept {
             if (!chosen) {
                 Log::Error(LogEditorFont, "The image file dialog failed ({Error})",
                            ErrorCodeName(chosen.Error()));
+                ShowPickFailure(chosen.Error());
             } else if (chosen.Value() && !files.IsEmpty()) {
                 UpdateFromFile(files[0].View());
             }

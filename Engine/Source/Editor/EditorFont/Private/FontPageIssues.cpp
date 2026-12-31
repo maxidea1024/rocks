@@ -4,8 +4,12 @@
 
 #include <Core/Move.h>
 #include <Core/Optional.h>
+#include <Font/Font.generated.h>
+#include <Font/Font.h>
+#include <Font/FontValidation.h>
 #include <Font/PrebakedFontData.h>
 #include <Localization/Loc.h>
+#include <Object/ObjectRegistry.h>
 
 // Docs/Design/Font 17.10절.
 namespace rocks::editor {
@@ -110,6 +114,19 @@ Result<void> CollectFontPageIssues(Span<const FontIssue> issues, const PrebakedF
 
     AddReasons(Span<const uint32>(counts.Data() + pageCount * KindCount, KindCount), out.general);
     return Result<void>::Success();
+}
+
+Result<void> ReadFontPageIssues(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                ObjectHandle font, FontPageIssues& out) noexcept {
+    Array<FontIssue> found(out.pages.GetAllocator());
+    if (auto checked = ValidateFont(registry, access, font, found); !checked) {
+        return checked;
+    }
+
+    auto borrowed = registry.Resolve<Font>(access, font);
+    const auto value = borrowed ? borrowed.Value().Get() : Result<Font*>::Failure(borrowed.Error());
+    return value ? CollectFontPageIssues(found.View(), value.Value()->prebaked, out)
+                 : Result<void>::Failure(value.Error());
 }
 
 } // namespace rocks::editor

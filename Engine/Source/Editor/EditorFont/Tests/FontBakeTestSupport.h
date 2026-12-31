@@ -9,7 +9,6 @@
 #include <AssetDatabase/ImportRecord.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
-#include <EditorFont/EditorFont.module.generated.h>
 #include <EditorFont/FontBakeSettings.generated.h>
 #include <EditorFramework/Shell/AssetWindowReimport.h>
 #include <Object/PropertyPath.h>
@@ -21,6 +20,9 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 namespace rocks::font_test {
+
+// 편집기 모듈의 타입(굽기 설정)을 modules에 올린다. Font의 타입을 먼저 올린다.
+bool RegisterFontEditorTypes(ModuleRegistration& modules) noexcept;
 
 // 굽기 설정의 지금 값이다.
 inline const PrebakedFontImportOptions& BakeOptions(editor::FontBakeDocument& settings) noexcept {
@@ -137,7 +139,7 @@ struct BakingBench {
         : at(env, projectTag, engineTag), reimport(at.baked.font), dialogApp(env.allocator) {
         auto made = SharedPtr<ui::FakeModalService>::TryMake(env.allocator, env.allocator, at.app,
                                                              dialogApp);
-        if (!at.ready || !made || !generated::EditorFont::RegisterModuleTypes(env.modules)) {
+        if (!at.ready || !made || !RegisterFontEditorTypes(env.modules)) {
             return;
         }
 

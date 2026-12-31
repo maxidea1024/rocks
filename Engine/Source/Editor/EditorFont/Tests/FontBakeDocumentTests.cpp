@@ -21,7 +21,7 @@ using Kind = PrebakedFontOptionIssue::Kind;
 TEST(FontBakeDocument_KeepsRecordedSettings) {
     AssetEnv env;
     PrebakedBench at(env, "font-bake-document", "font-bake-document-engine");
-    REQUIRE(at.ready && generated::EditorFont::RegisterModuleTypes(env.modules));
+    REQUIRE(at.ready && font_test::RegisterFontEditorTypes(env.modules));
     REQUIRE(at.Switch("Title.ttf", "24") == ErrorCode::None);
     const auto recorded = font_test::RecordOf(at.font);
     REQUIRE(recorded);
@@ -59,7 +59,7 @@ TEST(FontBakeDocument_KeepsRecordedSettings) {
 TEST(FontBakeDocument_StartsFromDefaults) {
     AssetEnv env;
     REQUIRE(env.Ready() && RegisterFontTypes(env.modules) &&
-            generated::EditorFont::RegisterModuleTypes(env.modules));
+            font_test::RegisterFontEditorTypes(env.modules));
     // 기록이 없거나 다른 자료다.
     constexpr uint8 Garbage[] = {'n', 'o', 't', ' ', 'o', 'p', 't', 'i', 'o', 'n', 's'};
     for (const bool hasGarbage : {false, true}) {
@@ -75,12 +75,16 @@ TEST(FontBakeDocument_StartsFromDefaults) {
 TEST(FontBakeDocument_ChecksSettings) {
     AssetEnv env;
     REQUIRE(env.Ready() && RegisterFontTypes(env.modules) &&
-            generated::EditorFont::RegisterModuleTypes(env.modules));
+            font_test::RegisterFontEditorTypes(env.modules));
     FontBakeDocument settings(env.allocator);
     REQUIRE(settings.Start(env.types, {}));
+    // 거리장이 아니면 배율은 고칠 수 없다.
+    CHECK(!font_test::SetBakeInteger(settings, env.allocator, "options.distanceFieldScale", 64));
     // 높이 1024의 글자를 64배로 그릴 수는 없다. 거리장이 아니면 배율을 보지 않는다.
-    REQUIRE(font_test::SetBakeInteger(settings, env.allocator, "options.height", 1024) &&
-            font_test::SetBakeInteger(settings, env.allocator, "options.distanceFieldScale", 64));
+    REQUIRE(font_test::SetBakeBool(settings, env.allocator, "options.distanceFieldAlpha", true) &&
+            font_test::SetBakeInteger(settings, env.allocator, "options.distanceFieldScale", 64) &&
+            font_test::SetBakeBool(settings, env.allocator, "options.distanceFieldAlpha", false) &&
+            font_test::SetBakeInteger(settings, env.allocator, "options.height", 1024));
     auto issue = settings.Check();
     CHECK(issue && issue.Value().kind == Kind::None);
     REQUIRE(font_test::SetBakeBool(settings, env.allocator, "options.distanceFieldAlpha", true));

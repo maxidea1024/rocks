@@ -13,11 +13,15 @@
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/AssetWindowReimport.h>
+#include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <Object/NativeClass.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Docking/DockManager.h>
+#include <UiCore/ManualClock.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
+#include <UiFramework/Layout/Overlay.h>
 
 // FontFace 창이다(Docs/Design/Font 17.11절). 셸처럼 등록한 편집기의 공장으로 연다: 탭 둘과 명령,
 // 재임포트가 끝난 뒤의 세부, 여닫기를 되풀이해도 글꼴 소스가 하나인 것, 놓은 뒤의 명령.
@@ -173,6 +177,44 @@ TEST(FontFaceEditorWindow_SharesOneFontSource) {
 
     kept.Value().release.Execute();
     CHECK(source.AttachedWindows() == 0 && source.RowCount() == 0 && at.details.released == 11);
+}
+
+// self-test 프로젝트에서는 거리장을 켜고 미리보기가 따르는지까지 본다.
+TEST(FontFaceEditorWindow_SelfCheckEditsTheSample) {
+    AssetEnv env;
+    WindowBench at(env, "font-window-check", "font-window-check-engine");
+    REQUIRE(at.ready);
+    auto content = at.Open();
+    auto root = SharedPtr<ui::Overlay>::TryMake(env.allocator, env.allocator);
+    REQUIRE(content && root && root.Value()->TryAddChild(content.Value().element));
+    ui::ManualClock clock;
+    ui::Application app(env.allocator);
+    app.SetClock(clock.Function());
+    app.SetRoot(SharedPtr<ui::Element>(root.Value()));
+    const auto draw = [&]() noexcept {
+        for (int frame = 0; frame < 4; ++frame) {
+            clock.Advance(0.016);
+            (void)at.text.font.BeginFrame();
+            app.BeginFrame();
+            if (!app.PrepareLayout(ui::Geometry::Root({1200, 1200}, {}), 1)) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    editor::PanelSelfCheckContext context;
+    context.drawFrames = Delegate<bool()>::CreateLambda([&draw]() noexcept { return draw(); });
+    const TypeId type = ObjectTypeIdOf<FontFace>();
+    CHECK(at.extensions.RunAssetEditorSelfCheck(type, *content.Value().element, context) &&
+          !at.bench.Face()->distanceField.enabled);
+    context.scratchProject = true;
+    CHECK(at.extensions.RunAssetEditorSelfCheck(type, *content.Value().element, context) &&
+          at.bench.Face()->distanceField.enabled);
+
+    content.Value().release.Execute();
+    app.SetRoot({});
+    app.Shutdown();
 }
 
 // 재료가 모자라면 만들지 않고, 만들던 것도 남기지 않는다.
