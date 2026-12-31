@@ -39,7 +39,8 @@ constexpr ModuleTableRow Rows[RowCount] = {
     {"Game", &Entry<4>, WaterOnly, 1, LoadingPhase::Default, false},
 };
 
-// tree에 모듈 하나짜리 플러그인 name을 쓰고 읽는다.
+// tree의 name 폴더에 모듈 하나짜리 플러그인 name을 쓰고 읽는다(플러그인 이름은 폴더 이름과 같아야
+// 한다).
 bool ReadPlugin(const projects_test::ProjectTestTree& tree, StringView name,
                 PluginDescriptor& out) noexcept {
     char text[512];
@@ -53,7 +54,7 @@ bool ReadPlugin(const projects_test::ProjectTestTree& tree, StringView name,
                "\"friendlyName\": \"{}\", \"modules\": [ {{ \"name\": \"{}\", \"type\": "
                "\"Runtime\" }} ] }}",
                name, name) &&
-           relative.TryAppendFormat("{}.rocksplugin", name) &&
+           relative.TryAppendFormat("{}/{}.rocksplugin", name, name) && tree.MakeDirectory(name) &&
            tree.Write(relative.View(), body.View()) &&
            path.TryAppendFormat("{}/{}", tree.Root(), relative.View()) &&
            out.TryRead(path.View()).IsOk();
