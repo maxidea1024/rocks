@@ -307,6 +307,8 @@ prefab 본문은 그래프라 묶인다. 원형 노드의 레코드는 본문 by
 
 하나라도 빠지면 바꾸지 않은 배열이 override로 굳어 이후 원형의 변경을 받지 못한다. `PrefabOverrideMigrate.cpp` 532·610행은 양쪽이 모두 override 값이라 섞이지 않고, `PrefabRevertPlanner.cpp`와 `PrefabInheritedText.cpp`는 struct 배열의 byte를 보지 않는다.
 
+원형에서 바뀐 struct 배열을 받는 인스턴스는 저장 형식과 상관없이 다시 spawn한다. 되돌리기 재생이 struct 원소 배열을 받지 않기 때문이다(Prefab 16장 C3). 묶음이 바꾸는 동작이 아니다.
+
 `contentRevision`은 본문 byte의 해시다. 복제와 문구 재발급은 본문을 다시 인코딩해 저장된 해시와 다르면 낡은 것으로 보고 멈춘다(`PrefabAssetHooks.cpp` 1316행, `PrefabTextReissue.cpp` 372행). 옛 본문을 새 형식으로 다시 인코딩하면 늘 다르다. 저장된 본문의 그래프 버전이 3이면 `packStructArrays`를 끄고 인코딩해 견준다. 복제가 만드는 새 본문과 새 해시는 묶는다. 문구 재발급은 제자리 고침이라 새 본문과 새 해시도 원본의 형식을 따른다(레벨의 재발급도 같다). 형식을 바꾸면 고른 문구 id가 본문에 없을 때도 byte가 달라져 파일을 다시 쓴다. 묶을 배열이 없는 본문도 버전 3이지만, 묶지 않아도 같은 byte라 판정이 틀리지 않는다. `ComputePrefabNormalizedRevision`·`EncodePrefabBody`·`EncodeWorldBody`가 옵션 `packStructArrays`를 받고, 본문의 버전은 `PrefabBodyPacksArrays`(`ReadGraphFormatVersion`)가 읽는다.
 
 본문이 버전 4인데 저장한 뒤 어느 필드의 `Packed`를 달거나 떼면 다시 인코딩한 byte가 달라져 낡은 것으로 본다. 클래스에 필드를 더했을 때와 같은 동작이고, 오류도 "다시 저장하라"로 같다. 판정을 위해 필드마다의 형식을 따로 기억하지 않는다.
