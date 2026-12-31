@@ -5,13 +5,15 @@
 
 namespace rocks::render {
 
-// 렌더러가 한 장면의 스킨 메시를 Polyte로 그릴 수 있는가다. view의 렌더 경로는 게임 lane이
+// 렌더러가 한 장면에서 Polyte를 어디까지 쓰는가다. view의 렌더 경로는 게임 lane이
 // 안다(Docs/Design/Polyte 8.1.1절).
 struct RenderPolyteUse {
-    // 장치, 설정, 셰이더가 모두 허락한다.
+    // 스킨 메시를 그린다. 장치, 설정, 셰이더가 모두 허락한다.
     bool drawsSkinned = true;
     // Masked 머티리얼도 그린다.
     bool allowsMasked = true;
+    // 대체 머티리얼을 쓴다(12.4절). 거짓이면 게임 lane이 대체 머티리얼을 로드하지 않는다.
+    bool usesOverrides = true;
 
     bool operator==(const RenderPolyteUse&) const noexcept = default;
 };
@@ -28,9 +30,9 @@ struct RenderPolyteUse {
 class RenderPolyteReport {
 public:
     void Write(uint32 sceneIndex, RenderPolyteUse use) noexcept {
-        value_.Store<platform::MemoryOrder::Relaxed>(uint64{sceneIndex} << SceneShift | WrittenBit |
-                                                     (use.drawsSkinned ? SkinnedBit : 0) |
-                                                     (use.allowsMasked ? MaskedBit : 0));
+        value_.Store<platform::MemoryOrder::Relaxed>(
+            uint64{sceneIndex} << SceneShift | WrittenBit | (use.drawsSkinned ? SkinnedBit : 0) |
+            (use.allowsMasked ? MaskedBit : 0) | (use.usesOverrides ? OverridesBit : 0));
     }
 
     // 이 장면의 답이 아직 없으면 기본값(모두 그린다)이다.
@@ -40,7 +42,8 @@ public:
             return RenderPolyteUse{};
         }
 
-        return RenderPolyteUse{(value & SkinnedBit) != 0, (value & MaskedBit) != 0};
+        return RenderPolyteUse{(value & SkinnedBit) != 0, (value & MaskedBit) != 0,
+                               (value & OverridesBit) != 0};
     }
 
 private:
@@ -48,6 +51,7 @@ private:
     static constexpr uint64 WrittenBit = 1u << 0;
     static constexpr uint64 SkinnedBit = 1u << 1;
     static constexpr uint64 MaskedBit = 1u << 2;
+    static constexpr uint64 OverridesBit = 1u << 3;
 
     platform::Atomic<uint64> value_{0};
 };

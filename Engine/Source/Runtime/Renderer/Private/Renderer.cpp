@@ -454,6 +454,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     scene.VolumeLightmaps().Apply(packet.changes);
     areVolumeLightmapsApplied = true;
     scene.SetViewDistanceScale(viewDistanceScale_);
+    scene.SetPolyteOverrideRules(polyte_.OverrideRules());
     // 메시와 머티리얼은 장면들이 함께 쓴다. 다른 장면의 요청이 끝난 것도 이 packet이 지울 수 있다.
     for (UniquePtr<RenderScene>& each : scenes_) {
         each->ReleaseSettledMeshPrepares(meshes_, materials_);
@@ -2704,12 +2705,13 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
 
     undrawn += terrainEntries.Value();
 
-    // 투명(28.3절)은 view마다 뒤 → 앞이다.
-    auto translucent =
-        AppendTranslucentBatches(scene, gpuScene, result.VisibleDrawRows(), MeshPass::Translucent,
-                                 result.view.cameraLocation, maxInstanceIndices_, *allocator_,
-                                 instanceIndices_, result.translucentBatches, &instanceCandidates_,
-                                 RenderInstanceNoMainPass, &particles_, false, terrainBatches);
+    // 투명(28.3절)은 view마다 뒤 → 앞이다. 이 view가 Polyte로 그리는 행은 뺀다: 원래 머티리얼이
+    // 반투명이어도 대체 머티리얼로 이미 그렸다(Docs/Design/Polyte 12.3.1절). 아래의 물과 볼륨
+    // 안개도 같다.
+    auto translucent = AppendTranslucentBatches(
+        scene, gpuScene, result.MeshRows(), MeshPass::Translucent, result.view.cameraLocation,
+        maxInstanceIndices_, *allocator_, instanceIndices_, result.translucentBatches,
+        &instanceCandidates_, RenderInstanceNoMainPass, &particles_, false, terrainBatches);
     if (!translucent) {
         return Result<void>::Failure(translucent.Error());
     }
@@ -2717,7 +2719,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     undrawn += translucent.Value();
     // 굴절 누적(28.4절)도 같은 규칙이다.
     auto distortion = AppendTranslucentBatches(
-        scene, gpuScene, result.VisibleDrawRows(), MeshPass::Distortion, result.view.cameraLocation,
+        scene, gpuScene, result.MeshRows(), MeshPass::Distortion, result.view.cameraLocation,
         maxInstanceIndices_, *allocator_, instanceIndices_, result.distortionBatches,
         &instanceCandidates_, RenderInstanceNoMainPass, &particles_, false, terrainBatches);
     if (!distortion) {
@@ -2727,11 +2729,11 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     undrawn += distortion.Value();
     // 반투명 velocity(54.6절 TS5a)는 깊이를 쓰므로 historyReset view에도 있고 화면 크기 한계도
     // 없다.
-    auto translucentVelocity = AppendTranslucentBatches(
-        scene, gpuScene, result.VisibleDrawRows(), MeshPass::TranslucentVelocity,
-        result.view.cameraLocation, maxInstanceIndices_, *allocator_, instanceIndices_,
-        result.translucentVelocityBatches, &instanceCandidates_, RenderInstanceNoMainPass,
-        &particles_);
+    auto translucentVelocity =
+        AppendTranslucentBatches(scene, gpuScene, result.MeshRows(), MeshPass::TranslucentVelocity,
+                                 result.view.cameraLocation, maxInstanceIndices_, *allocator_,
+                                 instanceIndices_, result.translucentVelocityBatches,
+                                 &instanceCandidates_, RenderInstanceNoMainPass, &particles_);
     if (!translucentVelocity) {
         return Result<void>::Failure(translucentVelocity.Error());
     }
@@ -2740,11 +2742,11 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     // 앞층 반사의 표면(37.5r절 RD9c)이다.
     if (WantsRadiaFrontLayer(radia_.Settings(), result.view.post.radia,
                              result.view.indirectLighting)) {
-        auto frontLayer = AppendTranslucentBatches(
-            scene, gpuScene, result.VisibleDrawRows(), MeshPass::RadiaFrontLayer,
-            result.view.cameraLocation, maxInstanceIndices_, *allocator_, instanceIndices_,
-            result.radiaFrontLayerBatches, &instanceCandidates_, RenderInstanceNoMainPass,
-            &particles_);
+        auto frontLayer =
+            AppendTranslucentBatches(scene, gpuScene, result.MeshRows(), MeshPass::RadiaFrontLayer,
+                                     result.view.cameraLocation, maxInstanceIndices_, *allocator_,
+                                     instanceIndices_, result.radiaFrontLayerBatches,
+                                     &instanceCandidates_, RenderInstanceNoMainPass, &particles_);
         if (!frontLayer) {
             return Result<void>::Failure(frontLayer.Error());
         }
@@ -2754,10 +2756,9 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
 
     // 물(32.13절 RS9d3a)도 같은 규칙이다(깊이를 쓰지만 겹침이 드물어 정렬은 결과를 바꾸지 않는다).
     auto water = AppendTranslucentBatches(
-        scene, gpuScene, result.VisibleDrawRows(), MeshPass::SingleLayerWater,
-        result.view.cameraLocation, maxInstanceIndices_, *allocator_, instanceIndices_,
-        result.waterBatches, &instanceCandidates_, RenderInstanceNoMainPass, &particles_, false,
-        terrainBatches);
+        scene, gpuScene, result.MeshRows(), MeshPass::SingleLayerWater, result.view.cameraLocation,
+        maxInstanceIndices_, *allocator_, instanceIndices_, result.waterBatches,
+        &instanceCandidates_, RenderInstanceNoMainPass, &particles_, false, terrainBatches);
     if (!water) {
         return Result<void>::Failure(water.Error());
     }
@@ -2802,9 +2803,9 @@ Result<void> Renderer::AppendFogVoxelizeBatches(const RenderScene& scene, const 
     }
 
     auto voxelize = AppendInstanceBatches(
-        scene, gpuScene, result.VisibleDrawRows(), MeshPass::VolumetricFogVoxelize,
-        maxInstanceIndices_, *allocator_, instanceIndices_, result.volumetricFogVoxelizeBatches,
-        false, &instanceCandidates_, InstanceCandidateUnculledGroup, nullptr, 0, &particles_);
+        scene, gpuScene, result.MeshRows(), MeshPass::VolumetricFogVoxelize, maxInstanceIndices_,
+        *allocator_, instanceIndices_, result.volumetricFogVoxelizeBatches, false,
+        &instanceCandidates_, InstanceCandidateUnculledGroup, nullptr, 0, &particles_);
     if (!voxelize) {
         return Result<void>::Failure(voxelize.Error());
     }

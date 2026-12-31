@@ -104,7 +104,9 @@ Result<void> Renderer::BuildTranslucentShadows(const RenderScene& scene,
             continue;
         }
 
-        for (const uint32 row : view.visibleRows) {
+        // 이 view가 Polyte로 그리는 물체는 반투명으로 그리지 않는다. 원래 머티리얼이 반투명이고
+        // 대체 머티리얼이 불투명한 물체다(Docs/Design/Polyte 12.3.1절).
+        for (const uint32 row : view.MeshRows().rows) {
             // 인스턴스 묶음은 합친 경계로 그림자 하나를 갖는다(55.5절 RSI3a).
             if ((scene.Flags(row) & RenderInstanceCastVolumetricTranslucentShadow) != 0 &&
                 HasTranslucentDraw(scene, DrawRows({}, nullptr, lods), row)) {

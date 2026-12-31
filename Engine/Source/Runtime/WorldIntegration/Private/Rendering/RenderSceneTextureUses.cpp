@@ -150,9 +150,9 @@ void RenderSceneSubsystem::ReportTextureUseFailure(ErrorCode failure) noexcept {
 Result<void> RenderSceneSubsystem::WriteTextureUse(TextureUseRecorder& recorder,
                                                    Primitive& primitive) noexcept {
     NoteIndirectTextures(primitive);
-    // 그리는 메시, 지금 LOD 목록과 앞에 보낸 목록, 간접 메시와 렌더러가 갖고 있는 앞 간접 메시다.
-    // 카드에 찍히는 텍스처도 화면의 크기만큼 올린다.
-    TextureUserSections sections[3 + 2 * render::RenderMaxInstanceLods];
+    // 그리는 메시, 지금 LOD 목록과 앞에 보낸 목록, 간접 메시와 렌더러가 갖고 있는 앞 간접 메시,
+    // Polyte 대체 머티리얼이다. 카드에 찍히는 텍스처도 화면의 크기만큼 올린다.
+    TextureUserSections sections[4 + 2 * render::RenderMaxInstanceLods];
     // 실행 중 만든 메시는 밀도를 재지 않는다.
     sections[0].mesh = primitive.sceneMesh ? nullptr : &primitive.mesh;
     sections[0].materials = primitive.materials.View();
@@ -175,6 +175,15 @@ Result<void> RenderSceneSubsystem::WriteTextureUse(TextureUseRecorder& recorder,
         primitive, [&](const RenderMeshKey& mesh, Span<const SceneMaterialRef> materials) noexcept {
             add(mesh, materials, {});
         });
+    // 원래 머티리얼과 대체 가운데 무엇으로 그리는지는 view마다 다르므로 둘 다 적는다.
+    if (primitive.polyteOverrides != nullptr) {
+        sections[count].mesh = &primitive.mesh;
+        sections[count].materials = primitive.polyteOverrides->shown.View();
+        sections[count].drawn = primitive.polyteOverrides->ids.View();
+        sections[count].skipsUndrawn = true;
+        ++count;
+    }
+
     return WriteTextureUse(recorder, primitive.component, primitive.kind,
                            Span<const TextureUserSections>(sections, count), primitive.textures);
 }
@@ -319,6 +328,10 @@ Result<void> RenderSceneSubsystem::AddTextureUses(const TextureUserSections& sec
         const bool draws = sections.drawn.IsEmpty()
                                ? found && info.state != MaterialRenderState::Failed
                                : !sections.drawn[section].IsNull();
+        if (!draws && sections.skipsUndrawn) {
+            continue;
+        }
+
         if (!draws) {
             material = SceneMaterialRef(EngineDefaultSurfaceMaterialId);
             info = MaterialRenderInfo{};
@@ -495,11 +508,14 @@ bool RenderSceneSubsystem::AwaitsPreloadTextures(ObjectHandle component,
     // 다 기다린 뒤에도 적어 둔다. 바꿀 때까지 텍스처가 내려가지 않는다.
     preload.textures.usesDirty =
         preload.textures.usesDirty || HasChangedRuntimeTextures(preload.materials.View());
-    TextureUserSections sections;
-    sections.mesh = &preload.mesh;
-    sections.materials = preload.materials.View();
+    TextureUserSections sections[2];
+    sections[0].mesh = &preload.mesh;
+    sections[0].materials = preload.materials.View();
+    sections[1].mesh = &preload.mesh;
+    sections[1].materials = preload.polyteOverrides.View();
+    sections[1].skipsUndrawn = true;
     if (!WriteTextureUse(*recorder, component, render::RenderInstanceKind::SkinnedMesh,
-                         Span<const TextureUserSections>(&sections, 1), preload.textures)) {
+                         Span<const TextureUserSections>(sections, 2), preload.textures)) {
         return false;
     }
 

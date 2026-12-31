@@ -271,10 +271,19 @@ Result<void> Renderer::CollectUnmaskedReceivers(const RenderScene& scene,
         return Result<void>::Success();
     }
 
-    // 두 view에 보이는 물체는 두 번 들어간다. 답은 같다.
+    // 두 view에 보이는 물체는 두 번 들어갈 수 있다. 한 view라도 mask가 아닌 것을 읽으면 들어간다.
     for (const RenderViewResult& view : views) {
+        // Polyte로 그리는 행을 뺀 나머지이고 순서가 같다.
+        const Span<const uint32> meshRows = view.MeshRows().rows;
+        usize nextMeshRow = 0;
         for (const uint32 row : view.visibleRows) {
-            if (ReadsMaskEverywhere(scene, row)) {
+            const bool isMeshRow = nextMeshRow < meshRows.Size() && meshRows[nextMeshRow] == row;
+            nextMeshRow += isMeshRow ? 1 : 0;
+            // Polyte로 그리는 section은 반투명이 아니다. 원래 머티리얼은 반투명일 수
+            // 있다(Docs/Design/Polyte 12.3.1절).
+            const bool readsMask =
+                isMeshRow ? ReadsMaskEverywhere(scene, row) : scene.HasLightmap(row);
+            if (readsMask) {
                 continue;
             }
 

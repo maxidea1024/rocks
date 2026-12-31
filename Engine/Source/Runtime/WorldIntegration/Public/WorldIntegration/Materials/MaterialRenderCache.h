@@ -210,6 +210,8 @@ private:
         // 첫 SVT 파라미터의 유효 값이다(MaterialRenderInfo::firstSparseVolumeTexture).
         AssetId firstSparseVolumeTexture;
         material::PolyteMaterialSupport polyte = material::PolyteMaterialSupport::Opaque;
+        // MaterialRenderInfo::polyteOverride다.
+        AssetId polyteOverride;
         // MaterialRenderInfo::hasTexturedShape다.
         bool hasTexturedShape = false;
         // MaterialRenderInfo::drawsVirtualTextures다.

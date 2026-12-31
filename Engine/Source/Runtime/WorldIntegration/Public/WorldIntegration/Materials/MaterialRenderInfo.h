@@ -125,6 +125,10 @@ struct MaterialRenderInfo {
     // 이 머티리얼의 섹션을 Polyte로 그릴 수 있는지다(Docs/Design/Polyte 8.1.1절). desc가 있을 때만
     // 뜻이 있다.
     material::PolyteMaterialSupport polyte = material::PolyteMaterialSupport::Opaque;
+    // Polyte로 그릴 때 대신 쓸 머티리얼이다(ResolveMaterialPolyteOverride — Docs/Design/Polyte
+    // 12.4절). 없거나 자기 자신이면 null이다. 이 캐시는 그 머티리얼을 로드하지 않는다. 쓰는 쪽이
+    // 따로 잡는다.
+    AssetId polyteOverride;
     // 텍스처를 읽어 표면의 모양을 정할 수 있는가다(마스크, WPO, PDO, 변위). 텍스처의 큰 mip이
     // 올라오면 모양을 그려 둔 것(그림자 캐시, voxel)을 다시 그려야 한다(Docs/Design/
     // TextureStreaming 5.7.7절). 셰이더가 그 자리에 텍스처를 실제로 쓰는지는 보지 않는다. 쿠킹한

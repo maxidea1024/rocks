@@ -389,6 +389,7 @@ uint32 MaterialRenderCache::Advance(AssetId material, const Entry& entry,
         info.physicalMaterialOutputs = storage.physicalMaterialOutputs.View();
         info.firstSparseVolumeTexture = storage.firstSparseVolumeTexture;
         info.polyte = storage.polyte;
+        info.polyteOverride = storage.polyteOverride;
         info.hasTexturedShape = storage.hasTexturedShape;
         info.drawsVirtualTextures = storage.drawsVirtualTextures;
         info.worldOffsetReach = storage.worldOffsetReach;
@@ -938,6 +939,14 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
             return;
         }
 
+        auto polyteOverride = ResolveMaterialPolyteOverride(registry, access, object);
+        if (!polyteOverride) {
+            error = polyteOverride.Error();
+            return;
+        }
+
+        storage.polyteOverride =
+            polyteOverride.Value() != material ? polyteOverride.Value() : AssetId{};
         const material::MaterialDisplacementTraits& traits = displacement.Value();
         desc.displacement.magnitude = traits.magnitude;
         desc.displacement.center = traits.center;
