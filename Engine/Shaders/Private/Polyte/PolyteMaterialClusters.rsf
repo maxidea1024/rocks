@@ -47,7 +47,8 @@ bool PolyteListHas(uint flag) {
 
 // 섹션 구간이 드는 목록이다.
 uint PolyteRangeList(PolyteAddedCluster added, uint range) {
-    const uint state = PolyteSectionState(added.row, LoadPolyteRangeSection(polytePages, added.cluster, range));
+    const uint section = LoadPolyteRangeSection(polytePages, added.cluster, range);
+    const uint state = PolyteSectionState(added.row, added.flags, section);
     const uint columns = PolyteListColumns();
     const uint firstList = PolyteListHas(PolyteListSharedRows) ? 0u : added.view * columns;
     const bool everyBin = PolyteListHas(PolyteListEveryBin);

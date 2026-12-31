@@ -167,7 +167,7 @@ AppendInstanceBatches(const RenderScene& scene, const GpuScene& gpuScene, const 
 // 소속의 후보를 나란히 붙인다. cull이 없거나 판정할 수 없는 항목은 늘 뽑는다(27.10절). 입자는
 // cull이 있을 때만 항목을 둔다. 성공 값은 상한(maxIndices) 때문에 그리지 못한 인스턴스 수다.
 // hiddenFlags는 AppendInstanceBatches와 같고 particles도 같다. castersOnly면 그림자를 드리우는 입자
-// 묶음만 붙인다(물체별 반투명 그림자). 오류: 할당 실패.
+// 묶음과 메시 섹션만 붙인다(물체별 반투명 그림자). 오류: 할당 실패.
 ROCKS_RENDERER_API Result<uint32> AppendTranslucentBatches(
     const RenderScene& scene, const GpuScene& gpuScene, const DrawRows& rows, MeshPass pass,
     const Vec3d& cameraLocation, usize maxIndices, Allocator& scratch, Array<uint32>& indices,

@@ -53,6 +53,8 @@ struct ClusterInstance {
     // 0은 촘촘한 구(voxel 경우는 잎 다발), 1은 삼각형이 커서 하드웨어로 가는 구다.
     uint32 mesh = 0;
     uint32 states[ClusterSections] = {};
+    // culling 후보에 붙는 플래그다.
+    uint32 flags = 0;
 };
 
 constexpr ClusterInstance ClusterInstances[] = {
@@ -64,8 +66,13 @@ constexpr ClusterInstance ClusterInstances[] = {
     {700.0, 30.0, 1, {FixedState(1), FixedState(1)}},
     // 미는 섹션의 삼각형은 다른 목록이 그린다(9.4절). voxel은 밀지 않으므로 여기에 든다.
     {680.0, -260.0, 0, {MaterialState(6, layout::PolyteSectionDisplaced), MaterialState(3)}},
-    {1000.0, 300.0, 0, {MaterialState(6), MaterialState(3)}},
-    {1200.0, -500.0, 1, {MaterialState(2), MaterialState(3)}},
+    // 그림자를 끈 섹션은 그림자를 그리는 후보에서만 빠진다.
+    {1000.0,
+     300.0,
+     0,
+     {MaterialState(6, layout::PolyteSectionNoShadow), MaterialState(3)},
+     layout::PolyteDrawsShadow},
+    {1200.0, -500.0, 1, {MaterialState(2, layout::PolyteSectionNoShadow), MaterialState(3)}},
     {4000.0, 100.0, 0, {MaterialState(6), MaterialState(6)}}};
 constexpr usize ClusterInstanceCount = sizeof(ClusterInstances) / sizeof(ClusterInstances[0]);
 // 4와 5는 아무 섹션도 쓰지 않는다.
@@ -171,7 +178,9 @@ public:
             const bool material = (state & layout::PolyteSectionMaterialRaster) != 0;
             const bool displaced = (state & layout::PolyteSectionDisplaced) != 0;
             // 메인 view의 voxel은 고정 기능 래스터가 이미 그렸다(10.6.4절).
-            if ((state & layout::PolyteSectionHidden) != 0 ||
+            const bool noShadow = (state & layout::PolyteSectionNoShadow) != 0 &&
+                                  (item[0] & layout::PolyteDrawsShadow) != 0;
+            if ((state & layout::PolyteSectionHidden) != 0 || noShadow ||
                 (!drawn_.columns && (!material || voxels)) ||
                 (displaced && !voxels && !drawn_.everyBin)) {
                 continue;
@@ -296,7 +305,7 @@ bool PolyteMaterialClusterRun::AddScene() noexcept {
         if (!AppendPolyteInstance(scene_, Mat4d::Identity(),
                                   PolytePlace(instance.ahead, instance.side),
                                   renderer_.MeshRow(instance.mesh)) ||
-            !candidates_.TryPushBack(render::PolyteCullCandidate{row, 0}) ||
+            !candidates_.TryPushBack(render::PolyteCullCandidate{row | instance.flags, 0}) ||
             !sections_.TryAppend(Span<const uint32>(instance.states))) {
             return false;
         }

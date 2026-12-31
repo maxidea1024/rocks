@@ -292,6 +292,36 @@ TEST(RenderMeshPrepare_PathTracedViewsWaitForTransmission) {
     }
 }
 
+// 광선이 보지 않을 section의 테이블은 기다리지 않는다. 광선 추적에서 뺀 section과 끈 section의
+// 마스크, 그림자를 끈 section의 투과가 그렇다.
+TEST(RenderMeshPrepare_SectionSettingsNeedNoTable) {
+    constexpr RenderMeshId SettingMesh{SlotHandle{9, 1}};
+    for (uint32 setting = 0; setting < 4; ++setting) {
+        PrepareBench bench;
+        REQUIRE(bench.ready);
+        RenderMeshSection sections[3] = {{0, 12}, {12, 12}, {24, 12}};
+        sections[0].visibleInRayTracing = setting != 1;
+        sections[0].disabled = setting == 2;
+        sections[0].castShadow = setting != 3;
+        RenderMeshDesc mesh = bench.single.desc;
+        mesh.sections = sections;
+        REQUIRE(bench.meshes.Add(SettingMesh, mesh));
+        // 투과는 경로 추적 view에서만 필요하다.
+        for (const bool pathTraced : {false, true}) {
+            bench.pathTraced = pathTraced;
+            const RenderMaterialId used[3] = {
+                MaterialId(pathTraced ? TranslucentMaterial : MaskedMaterial),
+                MaterialId(OpaqueMaterial), MaterialId(OpaqueMaterial)};
+            const uint32 before = bench.opacity.TableCount();
+            const Prepare prepare = bench.Send(SettingMesh, used);
+            // 그림자를 끈 section도 마스크는 카메라 광선이 본다.
+            const bool needs = setting == 0 || (setting == 3 && !pathTraced);
+            REQUIRE(prepare);
+            CHECK(bench.opacity.TableCount() - before == (needs ? 1u : 0u));
+        }
+    }
+}
+
 // 머티리얼이 준비되지 않은 section은 바꾼 뒤에 그려지지 않으므로 기다린다.
 TEST(RenderMeshPrepare_WaitsForTheMaterials) {
     PrepareBench bench;

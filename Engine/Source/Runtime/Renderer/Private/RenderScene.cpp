@@ -251,29 +251,29 @@ bool AreMorphWeightsValid(Span<const float> weights, uint32 morphTargetCount) no
 RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
     : allocator_(&allocator), id_(id), generation_(allocator), alive_(allocator), mesh_(allocator),
       localBounds_(allocator), localToWorld_(allocator), previousLocalToWorld_(allocator),
-      actorWorldPosition_(allocator), flags_(allocator), wireframeColor_(allocator),
-      drawsBackFaces_(allocator), customDepth_(allocator), occlusionTest_(allocator),
-      staticLighting_(allocator), unbuiltLightmap_(allocator), staticLightingFrame_(allocator),
-      drawDistance_(allocator), distanceFieldSelfShadowBias_(allocator),
-      evaluateWorldOffset_(allocator), worldOffsetWritesVelocity_(allocator),
-      worldOffsetDisableDistance_(allocator), sortPriority_(allocator),
-      sortDistanceOffset_(allocator), meshBounds_(allocator), worldBounds_(allocator),
-      dirtyPending_(allocator), sectionsChanged_(allocator), negativeDeterminant_(allocator),
-      dirtyFrame_(allocator), shapeFrame_(allocator), materialRevision_(allocator),
-      transformFrame_(allocator), teleportFrame_(allocator), rows_(allocator), rowLods_(allocator),
-      instanceLods_(allocator), kind_(allocator), skins_(allocator), skinSlot_(allocator),
-      freeSkinSlots_(allocator), cloths_(allocator), groups_(allocator),
-      groupsMovedThis_(allocator), groupsMovedLast_(allocator), indirectRows_(allocator),
-      splines_(allocator), splinesMovedThis_(allocator), splinesMovedLast_(allocator),
-      keptMaterials_(allocator), keptStates_(allocator), clothScratchEntries_(allocator),
-      clothScratchValues_(allocator), dirtyRows_(allocator), removedRows_(allocator),
-      changedSectionRows_(allocator), movedThisFrame_(allocator), movedLastFrame_(allocator),
-      particleDrawRows_(allocator), lights_(allocator), captures_(allocator), decals_(allocator),
-      localFogVolumes_(allocator), heterogeneousVolumes_(allocator),
-      virtualTextureVolumes_(allocator), virtualTextureRows_(allocator),
-      virtualTexturePreloads_(allocator), meshPrepares_(allocator), terrains_(allocator),
-      terrainVirtualTextures_(allocator), volumeLightmaps_(allocator), lightmapTexels_(allocator),
-      idleMovables_(allocator) {
+      actorWorldPosition_(allocator), flags_(allocator), hiddenFlags_(allocator),
+      wireframeColor_(allocator), drawsBackFaces_(allocator), customDepth_(allocator),
+      occlusionTest_(allocator), staticLighting_(allocator), unbuiltLightmap_(allocator),
+      staticLightingFrame_(allocator), drawDistance_(allocator),
+      distanceFieldSelfShadowBias_(allocator), evaluateWorldOffset_(allocator),
+      worldOffsetWritesVelocity_(allocator), worldOffsetDisableDistance_(allocator),
+      sortPriority_(allocator), sortDistanceOffset_(allocator), meshBounds_(allocator),
+      worldBounds_(allocator), dirtyPending_(allocator), sectionsChanged_(allocator),
+      negativeDeterminant_(allocator), dirtyFrame_(allocator), shapeFrame_(allocator),
+      materialRevision_(allocator), transformFrame_(allocator), teleportFrame_(allocator),
+      rows_(allocator), rowLods_(allocator), instanceLods_(allocator), kind_(allocator),
+      skins_(allocator), skinSlot_(allocator), freeSkinSlots_(allocator), cloths_(allocator),
+      groups_(allocator), groupsMovedThis_(allocator), groupsMovedLast_(allocator),
+      indirectRows_(allocator), splines_(allocator), splinesMovedThis_(allocator),
+      splinesMovedLast_(allocator), keptMaterials_(allocator), keptStates_(allocator),
+      clothScratchEntries_(allocator), clothScratchValues_(allocator), dirtyRows_(allocator),
+      removedRows_(allocator), changedSectionRows_(allocator), movedThisFrame_(allocator),
+      movedLastFrame_(allocator), particleDrawRows_(allocator), lights_(allocator),
+      captures_(allocator), decals_(allocator), localFogVolumes_(allocator),
+      heterogeneousVolumes_(allocator), virtualTextureVolumes_(allocator),
+      virtualTextureRows_(allocator), virtualTexturePreloads_(allocator), meshPrepares_(allocator),
+      terrains_(allocator), terrainVirtualTextures_(allocator), volumeLightmaps_(allocator),
+      lightmapTexels_(allocator), idleMovables_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -341,6 +341,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ensure(previousLocalToWorld_, rows);
     ensure(actorWorldPosition_, rows);
     ensure(flags_, rows);
+    ensure(hiddenFlags_, rows);
     ensure(wireframeColor_, rows);
     ensure(drawsBackFaces_, rows);
     ensure(customDepth_, rows);
@@ -395,6 +396,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ResizeReserved(previousLocalToWorld_, rows);
     ResizeReserved(actorWorldPosition_, rows);
     ResizeReserved(flags_, rows);
+    ResizeReserved(hiddenFlags_, rows);
     ResizeReserved(wireframeColor_, rows);
     ResizeReserved(drawsBackFaces_, rows);
     ResizeReserved(customDepth_, rows);
@@ -930,7 +932,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
             const uint32 difference = (flags ^ value) & RenderSectionStateMask;
             changed = changed || difference != 0;
             hiddenChanged = hiddenChanged || (difference & RenderSectionHidden) != 0;
-            flags = static_cast<uint8>((flags & SectionDisabledByMesh) | value);
+            flags = static_cast<uint8>((flags & SectionMeshMask) | value);
         }
 
         // Polyte는 섹션 표에서 두 bit를 모두 읽는다.
@@ -2158,15 +2160,23 @@ void RenderScene::BuildSectionItems(uint32 row, uint32 order, RenderMeshId mesh,
             continue;
         }
 
+        // 그림자 depth(26.5절): 물체의 그림자 플래그는 caster 판정이 거른다. 메시가 그림자를 끈
+        // 섹션만 항목이 없다.
+        const auto addShadowItem = [&]() noexcept {
+            if (sections.states[section].CastsShadow()) {
+                (void)sections.items.TryPushBack(
+                    ShadowDepthMaterialNeeded(material->traits)
+                        ? DrawItemKey{MeshPass::ShadowMaterial, mesh, cull, id, section}
+                        : DrawItemKey{MeshPass::ShadowDepth, mesh, cull, {}, section});
+            }
+        };
+
         // 물 section(32.13절 RS9d3a)은 물 항목과 그림자 항목이다(UE SingleLayerWaterPass — depth
         // prepass·velocity·base pass에 오지 않는다).
         if (SingleLayerWaterPassNeeded(material->traits)) {
             (void)sections.items.TryPushBack(
                 withLightmap(DrawItemKey{MeshPass::SingleLayerWater, mesh, cull, id, section}));
-            (void)sections.items.TryPushBack(
-                ShadowDepthMaterialNeeded(material->traits)
-                    ? DrawItemKey{MeshPass::ShadowMaterial, mesh, cull, id, section}
-                    : DrawItemKey{MeshPass::ShadowDepth, mesh, cull, {}, section});
+            addShadowItem();
             (void)sections.items.TryPushBack(
                 WireframeItem(material->traits, mesh, cull, id, section));
             (void)sections.items.TryPushBack(
@@ -2208,11 +2218,7 @@ void RenderScene::BuildSectionItems(uint32 row, uint32 order, RenderMeshId mesh,
         // atlas가 null이라 base pass가 이 쌍을 읽지 않는다.
         base.lightmapTexCoordPair = LightmapTexCoordIndex(row) / TexCoordsPerVertexStream;
         (void)sections.items.TryPushBack(base);
-        // 그림자 depth(26.5절): 키는 늘 만들고 caster 판정이 그림자 플래그로 거른다.
-        (void)sections.items.TryPushBack(
-            ShadowDepthMaterialNeeded(material->traits)
-                ? DrawItemKey{MeshPass::ShadowMaterial, mesh, cull, id, section}
-                : DrawItemKey{MeshPass::ShadowDepth, mesh, cull, {}, section});
+        addShadowItem();
         (void)sections.items.TryPushBack(WireframeItem(material->traits, mesh, cull, id, section));
         (void)sections.items.TryPushBack(
             HitProxyItem(MeshPass::HitProxy, material->traits, mesh, cull, id, section));
@@ -2221,6 +2227,19 @@ void RenderScene::BuildSectionItems(uint32 row, uint32 order, RenderMeshId mesh,
     missingDefault_ += sections.missingDefault;
     waiting_ += sections.waiting;
     skySections_ += sections.sky;
+}
+
+uint32 RenderScene::UnsupportedFlagsOf(uint32 row) const noexcept {
+    const uint32 lods = 1 + static_cast<uint32>(CoarserLods(row).Size());
+    bool castsShadow = LodSectionStates(row, 0).IsEmpty();
+    for (uint32 order = 0; order < lods; ++order) {
+        for (const SectionState& state : LodSectionStates(row, order)) {
+            castsShadow = castsShadow || state.CastsShadow();
+        }
+    }
+
+    return castsShadow ? 0u
+                       : RenderInstanceCastShadow | RenderInstanceCastVolumetricTranslucentShadow;
 }
 
 bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materials) noexcept {
@@ -2247,13 +2266,15 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
     ++drawItemRebuilds_;
     const bool worldOffsetActive = totals.worldOffsetActive;
     const float extent = worldOffsetActive ? totals.worldOffsetExtent : 0.0f;
-    const bool changed = extent != sections.worldOffsetExtent ||
+    const uint32 hiddenFlags = UnsupportedFlagsOf(row);
+    const bool changed = hiddenFlags != hiddenFlags_[row] || extent != sections.worldOffsetExtent ||
                          totals.displacementReach != sections.displacementReach ||
                          worldOffsetActive != sections.worldOffsetActive ||
                          totals.worldOffsetAlways != sections.worldOffsetAlways ||
                          firstExtent != sections.firstLodWorldOffsetExtent ||
                          firstActive != sections.firstLodWorldOffsetActive ||
                          distanceField != sections.distanceField || polyte != sections.polyte;
+    hiddenFlags_[row] = hiddenFlags;
     sections.polyte = polyte;
     sections.distanceField = distanceField;
     sections.worldOffsetActive = worldOffsetActive;
@@ -2432,9 +2453,11 @@ void RenderScene::ApplyIndirectMeshes(const SceneChangeList& changes, RenderMesh
 
 uint8 RenderScene::SectionFlagsOf(const RenderMesh& mesh, Span<const uint8> states,
                                   usize section) noexcept {
-    return static_cast<uint8>(
-        (states.IsEmpty() ? 0u : uint32{states[section]}) |
-        (mesh.sections[section].disabled ? uint32{SectionDisabledByMesh} : 0u));
+    const RenderMeshSection& own = mesh.sections[section];
+    return static_cast<uint8>((states.IsEmpty() ? 0u : uint32{states[section]}) |
+                              (own.disabled ? uint32{SectionDisabledByMesh} : 0u) |
+                              (own.castShadow ? 0u : uint32{SectionCastsNoShadow}) |
+                              (own.visibleInRayTracing ? 0u : uint32{SectionHiddenFromRays}));
 }
 
 void RenderScene::ReleaseIndirectMesh(uint32 row, RenderMeshTable& meshes,

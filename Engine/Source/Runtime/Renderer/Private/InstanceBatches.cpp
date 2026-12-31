@@ -329,11 +329,15 @@ Result<uint32> AppendTranslucentBatches(const RenderScene& scene, const GpuScene
         for (RowLods lods(rows, row); !lods.IsDone(); lods.Next()) {
             const uint32 order = lods.Current().order;
             const Span<const DrawItemKey> items = scene.LodDrawItems(row, order);
+            const Span<const RenderScene::SectionState> states = scene.LodSectionStates(row, order);
             for (usize item = 0; item < items.Size(); ++item) {
-                if (items[item].pass != pass ||
-                    (particleRow &&
-                     (particles == nullptr ||
-                      (castersOnly && !particles->Draws()[items[item].section].castShadow)))) {
+                if (items[item].pass != pass || (particleRow && particles == nullptr)) {
+                    continue;
+                }
+
+                const uint32 section = items[item].section;
+                if (castersOnly && !(particleRow ? particles->Draws()[section].castShadow
+                                                 : states[section].CastsShadow())) {
                     continue;
                 }
 

@@ -203,7 +203,7 @@ void PolyteRasterSoftwareCompute(uint3 groupId : SV_GroupID, uint thread : SV_Gr
                             PolyteAttachmentIsMirrored(polyteScene, polyteAttachments, draw.row, draw.attachment));
         [loop]
         for (uint index = thread; index < cluster.triangleCount; index += PolyteRasterGroupSize) {
-            const uint state = PolyteSectionState(draw.row, LoadPolyteSection(polytePages, cluster, index));
+            const uint state = PolyteSectionState(draw.row, draw.flags, LoadPolyteSection(polytePages, cluster, index));
             const uint3 corners = LoadPolyteTriangle(polytePages, cluster, index);
             PolyteScreenTriangle tri;
             if (IsPolyteSectionFixedRaster(state) &&
@@ -214,7 +214,7 @@ void PolyteRasterSoftwareCompute(uint3 groupId : SV_GroupID, uint thread : SV_Gr
 
         [loop]
         for (uint brick = thread; brick < cluster.brickCount; brick += PolyteRasterGroupSize) {
-            const uint state = PolyteSectionState(draw.row, LoadPolyteSection(polytePages, cluster, brick));
+            const uint state = PolyteSectionState(draw.row, draw.flags, LoadPolyteSection(polytePages, cluster, brick));
             if ((state & PolyteSectionHidden) == 0u) {
                 FillPolyteBrick(draw, cluster, visible, brick);
             }

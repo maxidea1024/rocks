@@ -13,6 +13,8 @@ struct PolyteAddedCluster {
     // 보이는 목록의 자리다.
     uint visible;
     uint row;
+    // PolyteDrawCluster.flags다.
+    uint flags;
     uint view;
     PolyteCluster cluster;
 };
@@ -28,6 +30,7 @@ PolyteAddedCluster LoadPolyteAddedCluster(uint index, uint capacity) {
     added.visible = added.used ? place : 0u;
     const PolyteDrawCluster draw = LoadPolyteDrawCluster(added.visible);
     added.row = draw.row;
+    added.flags = draw.flags;
     added.view = draw.view;
     added.cluster = LoadPolyteCluster(polytePages, draw.place);
     return added;

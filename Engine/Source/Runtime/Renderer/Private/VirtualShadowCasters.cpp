@@ -125,6 +125,7 @@ Result<void> VirtualShadowCasters::Append(const Row& entry) noexcept {
     const bool twoSided =
         entry.polyte && (scene_->Flags(row) & RenderInstanceCastShadowTwoSided) != 0;
     const uint32 flags =
+        (entry.polyte ? polyte_layout::PolyteDrawsShadow : 0u) |
         (twoSided ? polyte_layout::PolyteDrawsTwoSided : 0u) |
         (scene_->HasUnboundedWorldOffset(row) ? polyte_layout::PolyteAlwaysVisible : 0u) |
         (state_->IsStatic(row) ? polyte_layout::PolyteDrawsStatic : 0u) |

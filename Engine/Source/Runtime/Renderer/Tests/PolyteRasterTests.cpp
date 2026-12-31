@@ -265,6 +265,32 @@ TEST(PolyteRasterReference_FollowsTheSectionStates) {
           ErrorCode::CorruptData);
 }
 
+// 그림자를 끈 섹션은 그림자를 그리는 cluster에서만 숨긴 섹션과 같다.
+TEST(PolyteRasterReference_ShadowsSkipSectionsWithoutShadow) {
+    SystemAllocator allocator;
+    RasterScene scene(allocator);
+    scene.Look(500.0f, Vec3(1.0f, 1.0f, 1.0f));
+    REQUIRE(scene.sections.TryResize(1 + RasterSections));
+    scene.cull.scene[GpuSceneWorldOffsetFloat4].w = 2.0f;
+    scene.sections[1] = polyte_layout::PolyteSectionHidden;
+    scene.Draw();
+    const uint32 hidden = scene.Compare().covered;
+    scene.sections[1] = polyte_layout::PolyteSectionNoShadow;
+    scene.Draw();
+    const PolyteRasterMismatch whole = scene.Compare();
+    CHECK(whole.IsMatch() && whole.covered > hidden);
+
+    // 같은 그림을 그림자의 것으로 보면 끈 섹션의 화소가 틀렸다.
+    for (usize item = 0; item < scene.visible.Size(); item += polyte_layout::PolyteItemWords) {
+        scene.visible[item] |= polyte_layout::PolyteDrawsShadow;
+    }
+
+    CHECK(!scene.Compare().IsMatch());
+    scene.Draw();
+    const PolyteRasterMismatch shadow = scene.Compare();
+    CHECK(shadow.IsMatch() && shadow.covered == hidden);
+}
+
 TEST(PolyteRasterReference_FindsWrongPixels) {
     SystemAllocator allocator;
     RasterScene scene(allocator);

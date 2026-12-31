@@ -72,6 +72,9 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteDeforms = 1u << 27u;
 // 끄는 거리가 있는 WPO만으로 변한다. 맵에 따라 위의 둘 가운데 하나만 맞으므로, 인스턴스 culling이 맵마다 고르고 이 bit를
 // 끈다(Docs/Design/VirtualShadows 9.7절).
 ROCKS_POLYTE_CULL_CONSTANT PolyteOffsetByDistance = 1u << 26u;
+// 그림자를 그린다. 섹션 상태의 PolyteSectionNoShadow가 선 섹션을 뺀다(PolyteDrawCluster.rsh). 보이는 목록까지 그대로
+// 넘긴다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteDrawsShadow = 1u << 25u;
 // 가상 그림자의 후보: 위의 행 | 플래그, 광원의 첫 view, 그릴 맵의 mask(지역 광원은 면, 방향광은 단계)다. 맵마다
 // view가 mip의 수만큼 이어져 있다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteMapCandidateWords = 3u;

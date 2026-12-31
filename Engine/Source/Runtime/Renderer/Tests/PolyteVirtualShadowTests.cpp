@@ -318,7 +318,8 @@ TEST(VirtualShadowCasters_SplitsAndFlags) {
                             polyte_layout::PolyteAlwaysVisible | polyte_layout::PolyteDeforms};
     for (usize index = 0; index < polyte.Size(); ++index) {
         const uint32 row = expected[index];
-        CHECK(polyte[index].row == (scene.gpu.GpuRowOf(row) | flags[index]));
+        CHECK(polyte[index].row ==
+              (scene.gpu.GpuRowOf(row) | flags[index] | polyte_layout::PolyteDrawsShadow));
         CHECK(polyte[index].maps == bench.BoundsMaps(bench.lights.lamp, row));
         CHECK(polyte[index].maps != 0);
     }
@@ -424,8 +425,8 @@ TEST(VirtualShadowCasters_WorldOffsetsStopPerLevel) {
         REQUIRE(bench.Collect(bench.lights.sun, rows));
         REQUIRE(bench.casters->Polyte().Size() == 1);
         const uint32 row = bench.casters->Polyte()[0].row;
-        const uint32 plain = row & PolyteRowMask;
-        CHECK(row == (plain | both | PolyteOffsetByDistance));
+        const uint32 plain = row & (PolyteRowMask | PolyteDrawsShadow);
+        CHECK((plain & PolyteDrawsShadow) != 0 && row == (plain | both | PolyteOffsetByDistance));
         const float squared = static_cast<float>(scene.scene.WorldOffsetDisableDistanceSquared(0));
         for (const double bias : biases) {
             bench.lights.maps.SetWorldOffsetShift(bench.lights.sun,

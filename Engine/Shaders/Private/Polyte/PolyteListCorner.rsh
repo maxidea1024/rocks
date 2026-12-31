@@ -38,7 +38,7 @@ PolyteListCorner LoadPolyteListCorner(uint vertexId, uint instanceId) {
     PolyteListCorner result = (PolyteListCorner)0;
     if (index < cluster.triangleCount) {
         const uint section = LoadPolyteSection(polytePages, cluster, index);
-        const uint state = PolyteSectionState(draw.row, section);
+        const uint state = PolyteSectionState(draw.row, draw.flags, section);
         if (IsPolyteListSection(state)) {
             const uint corner = LoadPolyteTriangle(polytePages, cluster, index)[vertexId % 3u];
             const PolyteTransform transform =

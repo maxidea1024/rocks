@@ -99,18 +99,35 @@ public:
         RenderMaterialVerdict verdict = RenderMaterialVerdict::Skip;
         RenderMaterialReason reason = RenderMaterialReason::NoMaterial;
         SectionMaterialChoice choice = SectionMaterialChoice::Wait;
-        // RenderSectionStateFlag bit와 메시가 끈 섹션(SectionDisabledByMesh)이다(49.10절 SP-RN2d).
+        // RenderSectionStateFlag bit와 메시가 정한 bit(SectionMeshMask)다(49.10절 SP-RN2d).
         // 그리지 않는 동안 위 셋은 마지막 값에 머문다(다시 보일 때 같은 로그를 되풀이하지 않는다).
         uint8 flags = 0;
 
         bool IsDrawn() const noexcept {
             return (flags & (RenderSectionHidden | SectionDisabledByMesh)) == 0;
         }
+
+        // 물체가 그림자를 드리울 때 이 섹션도 드리우는가다.
+        bool CastsShadow() const noexcept {
+            return (flags & SectionCastsNoShadow) == 0;
+        }
+
+        // 광선 추적 장면에 있는가다.
+        bool IsInRayScene() const noexcept {
+            return IsDrawn() && (flags & SectionHiddenFromRays) == 0;
+        }
     };
     // 메시가 끈 섹션이다(RenderMeshSection::disabled — 인스턴스 추가 때 정해지고 갱신이 지우지
     // 않는다).
     static constexpr uint8 SectionDisabledByMesh = 1u << 7;
-    static_assert((RenderSectionStateMask & SectionDisabledByMesh) == 0);
+    // 메시가 그림자를 끈 섹션이다(RenderMeshSection::castShadow가 거짓 — 26.5절). 위와 같이
+    // 인스턴스 갱신이 지우지 않는다.
+    static constexpr uint8 SectionCastsNoShadow = 1u << 6;
+    // 메시가 광선 추적에서 뺀 섹션이다(RenderMeshSection::visibleInRayTracing이 거짓).
+    static constexpr uint8 SectionHiddenFromRays = 1u << 5;
+    static constexpr uint8 SectionMeshMask =
+        SectionDisabledByMesh | SectionCastsNoShadow | SectionHiddenFromRays;
+    static_assert((RenderSectionStateMask & SectionMeshMask) == 0);
 
     RenderScene(const RenderScene&) = delete;
     RenderScene& operator=(const RenderScene&) = delete;
@@ -323,9 +340,10 @@ public:
     }
 
     // RenderInstanceFlagBits다. 런타임 가상 텍스처 때문에 주 pass에서 빠진 행은 게임이 숨긴 행처럼
-    // Visible이 꺼져 있다(UpdateVirtualTexturePrimitives).
+    // Visible이 꺼져 있다(UpdateVirtualTexturePrimitives). 그림자를 드리우는 섹션이 하나도 없는
+    // 행은 그림자의 bit가 꺼져 있다(26.5절).
     uint32 Flags(uint32 row) const noexcept {
-        return flags_[row];
+        return flags_[row] & ~hiddenFlags_[row];
     }
 
     // 편집 Wireframe 색(sRGB 8bit — 42.5c절 RN6c)이다.
@@ -1041,6 +1059,9 @@ private:
         bool maskedSection = false;
     };
 
+    // 메시의 어느 LOD도 받쳐 주지 못해 Flags가 빼는 bit다(26.5절).
+    uint32 UnsupportedFlagsOf(uint32 row) const noexcept;
+
     Span<const RowSections> CoarserLods(uint32 row) const noexcept {
         return row < rowLods_.Size() && rowLods_[row]
                    ? rowLods_[row]->lods.View().Slice(0, rowLods_[row]->count)
@@ -1165,6 +1186,8 @@ private:
     Array<Mat4d> previousLocalToWorld_;
     Array<Vec3d> actorWorldPosition_;
     Array<uint32> flags_;
+    // 메시가 뒷받침하지 못해 Flags가 빼는 bit다. 그림자를 드리우는 섹션이 없으면 그림자의 bit다.
+    Array<uint32> hiddenFlags_;
     Array<Color> wireframeColor_;
     Array<bool> drawsBackFaces_;
     Array<RenderCustomDepthDesc> customDepth_;
