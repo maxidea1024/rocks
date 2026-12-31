@@ -33,6 +33,28 @@
 3. 엔진 소유 번역 단위가 include하는 외부 헤더(manifest `adapterHeaders`)의 진단 억제는 그 헤더 안에서 같은 계열의 push/pop으로 닫혀야 하며, 엔진 소스는 adapter 헤더 외의 원본을 include하지 않는다(`third-party` 검사).
 4. 엔진·글루 소스·규칙·컴파일 인자로 억제를 추가하지 않는다. 단, upstream이 GNU 계열 컴파일러에서 기본으로 쓰는 속성을 그 라이브러리의 공식 가드 매크로로 다른 컴파일러에 재현하는 경우(zstd `MEM_STATIC=static __inline __attribute__((unused))`: clang-cl에는 `__GNUC__`가 없어 zstd가 `unused`를 빼므로 assert 전용 함수가 `-Wunused-function`이 된다)는 manifest `notes`에 사유를 기록하는 조건으로 허용한다. 현재 이 경우는 zstd `MEM_STATIC` 하나다.
 
+### 가려진 경고의 검토 기록 (2027-01-01 제안, 승인 전 — 구현하지 않음)
+
+위 2항의 검사를 끝까지 돌리자(EditorTests의 실제 인자, LLVM 22.1.8) 원본의 지시문이 가리는 경고가 다섯 라이브러리에서 나왔다. 범위 넘침이나 부호 변환 진단은 없다.
+
+| 라이브러리 | 가려진 경고 | 자리 | 판단 |
+|---|---|---|---|
+| Icu | `-Wunused-function` | 1 (`unistr.cpp`) | 원본이 소멸자를 이 오브젝트에 넣으려고 일부러 둔 함수다 |
+| OpenExr | CRT 폐기(`strncpy`) | 2 (`string.c`) | 길이를 정해 잡은 메모리에 그 길이만 복사한다 |
+| Vhacd | CRT 폐기(`fopen`) | 4 (`VHACD.h`) | 디버그용 OBJ 저장 함수다. 엔진은 부르지 않는다 |
+| Embree | `-Wunused-parameter` | 4 (`alloc.cpp`) | Windows 갈래에서 쓰지 않는 인자다 |
+| HarfBuzz | `-Wunused-parameter` | 288 | 템플릿의 빈 구현이 쓰지 않는 인자다. 원본도 `TODO fix`로 남겼다 |
+| HarfBuzz | `-Wmissing-field-initializers` | 48 | 적지 않은 필드는 언어 규칙대로 0으로 초기화된다 |
+
+- **Icu·OpenExr·Vhacd·Embree는 지금 규칙대로 추적 가능한 수정으로 고친다.** 네 파일의 11자리이고 네 라이브러리 모두 이미 `Rocks.patch`가 있다.
+- **HarfBuzz는 고치지 않고 검토 기록으로 두는 안이다.** 336자리를 고치면 버전을 올릴 때마다 큰 patch를 다시 만들어야 한다. 지금 규칙에는 이 길이 없어 아래 예외를 더해야 한다.
+  1. manifest에 `reviewedHiddenWarnings`를 둔다. 항목은 경고 이름, 자리 수, 까닭이다. 줄 번호는 적지 않는다(버전마다 바뀐다).
+  2. 적을 수 있는 경고는 `-Wunused-parameter`와 `-Wmissing-field-initializers` 둘뿐이다. 이 목록은 이 문서가 정하고, 늘리려면 다시 승인을 받는다. 변환, 초기화되지 않은 값, 범위, 형식 문자열, 폐기 경고는 적을 수 없다.
+  3. 검사는 전처럼 지시문을 지운 사본을 컴파일하고, 나온 경고의 이름과 자리 수가 기록과 정확히 같은지 본다. 하나라도 늘거나 줄거나 다른 경고가 나오면 실패한다. 그래서 새 버전에서는 반드시 다시 검토한다.
+  4. 엔진·글루 소스와 컴파일 인자에는 여전히 아무 억제도 더하지 않는다.
+- **다른 방법:** HarfBuzz도 336자리를 고친다. 규칙은 그대로지만 patch가 크다.
+- **아직 모르는 것:** OpenImageDenoise(EngineTests에만 있음)는 ISPC가 만든 헤더가 있는 빌드에서 다시 재야 한다. 자리 수는 타깃과 플랫폼마다 다를 수 있어, 기록을 구성마다 둘지는 EngineTests와 macOS의 값을 잰 뒤 정한다.
+
 ### Rocks 빌드가 컴파일하지 않는 미리 빌드한 바이너리 (2026-11-16 승인, 셰이더 시스템 결정 7)
 
 DXC·SPIRV-Cross·SPIRV-Tools처럼 예외·RTTI가 필요하거나(LLVM 기반 DXC는 예외 없이·이 경고 프로필로 빌드할 수 없다) 엔진 빌드 밖에서 만드는 도구는 manifest `kind: binary`로 등록하고 업스트림 빌드 설정(예외·RTTI·업스트림 경고 설정)으로 엔진 빌드 밖에서 컴파일한다. UE가 ShaderConductor·DXC를 UBT 밖 스크립트로 빌드해 External 모듈로 쓰는 것과 같다. 이 바이너리는 다음을 모두 만족할 때 둔다. 이는 엔진 컴파일의 경고 억제 예외가 아니다(엔진 번역 단위의 프로필은 그대로다).
