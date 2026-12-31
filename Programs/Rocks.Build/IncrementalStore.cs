@@ -197,10 +197,19 @@ internal sealed class IncrementalStore
 internal static class AtomicFiles
 {
     // 같은 디렉터리에서 replace한다. 실패한 compiler의 임시 출력은 이 경로에 도달하지 않는다.
-    public static void Write(string path, string content)
+    public static void Write(string path, string content) => Write(path, content, (_, action) => action());
+
+    // 다른 프로그램이 흔히 읽는 파일에 쓴다: 공유 위반이면 정해진 횟수로 짧게 다시 시도한다(SharingRetry). wait는 시험이 바꾼다.
+    public static void WriteShared(string path, string content, Action<TimeSpan>? wait = null) =>
+        Write(path, content, (file, action) => SharingRetry.Run(file, action, wait ?? Thread.Sleep));
+
+    // access는 path를 열거나 바꾸는 일을 감싼다. 임시 파일은 한 번만 쓴다.
+    private static void Write(string path, string content, Action<string, Action> access)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        if (File.Exists(path) && File.ReadAllText(path) == content)
+        bool same = false;
+        access(path, () => same = File.Exists(path) && File.ReadAllText(path) == content);
+        if (same)
         {
             return;
         }
@@ -209,7 +218,7 @@ internal static class AtomicFiles
         try
         {
             File.WriteAllText(temporary, content, new UTF8Encoding(false));
-            FileReplace.Move(temporary, path);
+            access(path, () => FileReplace.Move(temporary, path));
         }
         finally
         {

@@ -29,7 +29,7 @@
 `<루트>/<Lib>/<upstreamDirectory>/`(루트는 `Core/Source/ThirdParty`·`Engine/Source/ThirdParty`)에 릴리스 원본을 byte 그대로 둔 경우에 한해, 원본에 이미 있는 진단 지시문은 다음을 모두 만족할 때 둔다. 이는 경고 억제 예외가 아니다(지시문이 실제로 가리는 경고가 없음을 매 실행 증명한다). 배경과 대상 라이브러리는 [압축 설계](Compression.ko.md) 3절을 따른다.
 
 1. 파일·줄·원문을 `ThirdParty.json`의 `pragmaDirectives`에 빠짐없이 기록하고 정책 검사 `third-party`가 정확히 일치하는지 확인한다. 업그레이드로 새 지시문이 들어오면 실패한다(`Rocks.ToolTests third-party --write`로 다시 계산한 뒤 검토한다).
-2. 지원 toolchain·구성마다 진단 지시문을 지운 원본 사본도 실제 compile DB 인자로 경고 0임을 `Rocks.ToolTests native`의 `Native.ThirdPartyDirectivesHideNoWarnings`가 매 실행 확인한다(양성·음성 대조 `Native.ThirdPartyDirectiveProbeControls`). 실제로 경고를 가리면 호환 버전 선택이나 추적 가능한 수정으로 해결한다.
+2. 지원 toolchain·구성마다 진단 지시문을 지운 원본 사본도 실제 compile DB 인자로 경고 0임을 `Rocks.ToolTests native`의 `Native.ThirdPartyDirectivesHideNoWarnings`가 매 실행 확인한다(양성·음성 대조 `Native.ThirdPartyDirectiveProbeControls`). 실제로 경고를 가리면 호환 버전 선택이나 추적 가능한 수정으로 해결한다. 실패한 라이브러리가 있어도 나머지를 끝까지 보고 한꺼번에 보고한다.
 3. 엔진 소유 번역 단위가 include하는 외부 헤더(manifest `adapterHeaders`)의 진단 억제는 그 헤더 안에서 같은 계열의 push/pop으로 닫혀야 하며, 엔진 소스는 adapter 헤더 외의 원본을 include하지 않는다(`third-party` 검사).
 4. 엔진·글루 소스·규칙·컴파일 인자로 억제를 추가하지 않는다. 단, upstream이 GNU 계열 컴파일러에서 기본으로 쓰는 속성을 그 라이브러리의 공식 가드 매크로로 다른 컴파일러에 재현하는 경우(zstd `MEM_STATIC=static __inline __attribute__((unused))`: clang-cl에는 `__GNUC__`가 없어 zstd가 `unused`를 빼므로 assert 전용 함수가 `-Wunused-function`이 된다)는 manifest `notes`에 사유를 기록하는 조건으로 허용한다. 현재 이 경우는 zstd `MEM_STATIC` 하나다.
 

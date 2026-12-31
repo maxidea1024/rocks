@@ -168,6 +168,7 @@
 | 게임의 소리가 나지 않는다(로그에는 오류가 없다) | 7.83 |
 | 같은 그래프의 오류가 실행할 때마다 다른 노드에 표시된다 | 7.84 |
 | 접힌 노드의 출력을 자기 입력에 이었는데 순환 오류 없이 연결만 사라진다 | 7.85 |
+| `Native.ThirdPartyDirectivesHideNoWarnings`가 `upstream diagnostic directives hide warnings`로 실패한다 | 7.86 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -1239,6 +1240,15 @@
 - **원인:** 공용 펼치기(`FlattenCollapsedGraphs`)가 이미 뺀 접힌 노드를 간선의 소스로 남겼다. 머티리얼, 사운드, 애니메이션, Control Rig, 텍스처 그래프가 모두 이 함수를 쓴다.
 - **고침:** 출력의 실제 소스를 따라가 안쪽 고리로 남긴다. 계산하는 노드가 없는 고리는 문제 `Loop`로 알리고 다섯 컴파일러가 순환 오류로 보인다. 머티리얼과 Control Rig의 함수 안에 있으면 함수를 부르는 노드에도 난다.
 - **스펙:** [NodeGraph 10.1절](../Design/NodeGraph/10-NodeRegistration.ko.md)
+
+### 7.86 외부 라이브러리의 진단 지시문 검사가 실패한다
+
+- **증상:** 제품 빌드는 경고 없이 끝나는데 시험 타깃의 마지막 단계 `Rocks.ToolTests native`에서 `<라이브러리>: upstream diagnostic directives hide warnings`가 나온다.
+- **원인:** 원본에 있는 `#pragma warning(disable: …)`이 실제 경고를 가리고 있다. clang-cl은 MSVC 번호 일부를 따른다(4996은 `-Wdeprecated-declarations`, 4100은 `-Wunused-parameter`). 검사는 지시문을 지운 사본을 같은 인자로 컴파일해 이것을 찾는다.
+- **조건:** 그 라이브러리를 컴파일하는 타깃의 시험에서만 나온다. EditorTests의 도구 시험이 처음 돌기 전까지 NanoSvg의 `sscanf`·`strncpy`·`fopen`은 드러나지 않았다. 이 검사는 전에 첫 실패 라이브러리에서 멈춰 뒤의 라이브러리도 가렸다.
+- **확인한 방법:** NanoSvg는 고치기 전 오류 7개, 고친 뒤 0개다. 저장소의 SVG 435개와 만든 입력 144개를 읽은 결과가 고치기 전과 같다.
+- **고침:** 원본의 그 호출만 고치고 `Rocks.patch`와 `ThirdParty.json`의 `modifications`에 적는다. 해시와 지시문 줄은 `Rocks.ToolTests third-party --write`로 다시 계산한다. 억제 매크로나 시험의 예외 목록은 쓰지 않는다. 검사는 이제 모든 라이브러리를 보고 한꺼번에 알린다.
+- **스펙:** [CompilerDiagnostics](../Design/CompilerDiagnostics.ko.md) "외부 원본 내부 진단 지시문"
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 

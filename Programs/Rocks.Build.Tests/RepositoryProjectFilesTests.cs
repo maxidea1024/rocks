@@ -25,6 +25,9 @@ internal static class RepositoryProjectFilesTests
         Check(targets.Any(target => target.GetType() != target.RuleType), "the repository has a target that the rule loader wraps, so this test covers it");
         pass($"repository project files: the rule files of {targets.Count} targets");
 
+        CheckLaunchPrograms(targets);
+        pass("repository test targets: the Launch test programs");
+
         if (!OperatingSystem.IsWindows())
         {
             return;
@@ -33,6 +36,23 @@ internal static class RepositoryProjectFilesTests
         int code = await ProjectFilesCommand.RunAsync(["--root", repository, "--rules", rules, "--model-only", "on"], CancellationToken.None);
         Check(code == 0, "the Visual Studio project model of the repository has mismatches (see above)");
         pass("repository project files: the Visual Studio project model of every target");
+    }
+
+    // 시험 타깃은 Launch 시험 프로그램을 모두 만든다(Modular는 동반 타깃으로 — 내장 진입 프로그램은 없다). 빠지면 하니스가 그 시험을 등록하지
+    // 않으므로(Docs/Design/BuildTargets 3.8절 BS8d7) 여기서 막는다. EditorTests만 만들지 않는다.
+    private static void CheckLaunchPrograms(IReadOnlyList<TargetRules> targets)
+    {
+        string[] programs = ["LaunchProbe", "LaunchWindowedProbe", "LaunchEmbeddedHost"];
+        string[] modularPrograms = ["LaunchProbeModular", "LaunchWindowedProbeModular"];
+        TargetRules[] tests = [.. targets.Where(target => target.TestExecutable is not null)];
+        Check(tests.Any(target => target.Name == "EditorTests"), "the repository has the EditorTests target");
+        foreach (TargetRules target in tests)
+        {
+            bool modular = target.LinkType == NativeLinkType.Modular;
+            int built = modular ? target.TestPrograms.Intersect(modularPrograms).Count() : target.Modules.Intersect(programs).Count();
+            int expected = target.Name == "EditorTests" ? 0 : modular ? modularPrograms.Length : programs.Length;
+            Check(built == expected, $"test target {target.Name} builds {built} Launch test programs, expected {expected}");
+        }
     }
 
     private static void Check(bool condition, string message)

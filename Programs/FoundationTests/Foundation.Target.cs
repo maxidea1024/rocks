@@ -123,8 +123,9 @@ public sealed class FoundationModularTarget : TargetRules
     public override IReadOnlyList<string> TestPrograms => LaunchTestPrograms.ModularTargets;
 }
 
-// Launch test executables (Programs/LaunchTests). Every test target builds them so the native harness (Native.Launch.*) finds them next to
-// the test executable.
+// Launch test executables (Programs/LaunchTests). The Core, Foundation and EngineTests targets build them next to the test executable and the
+// native harness registers Native.Launch.* for the targets that build them (Docs/Design/BuildTargets section 3.8 BS8d7). EditorTests does not:
+// the launch layer has no editor code, so the runs of the other targets cover it.
 internal static class LaunchTestPrograms
 {
     public static readonly string[] Names = ["LaunchProbe", "LaunchWindowedProbe", "LaunchEmbeddedHost"];
