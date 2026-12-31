@@ -43,6 +43,8 @@ inline constexpr uint64 PlantMesh = 0x7f20;
 inline constexpr uint64 GrassType = 0x7f21;
 inline constexpr uint64 TreeType = 0x7f22;
 inline constexpr uint64 BushType = 0x7f23;
+inline constexpr uint64 LeafMesh = 0x7f24;
+inline constexpr uint64 PieceType = 0x7f25;
 inline constexpr uint64 MissingType = 0x7f2f;
 
 // 충돌 profile의 이름이다(Engine/Config/Engine.json5).
@@ -67,7 +69,6 @@ public:
     PlantAssets(const PlantAssets&) = delete;
     PlantAssets& operator=(const PlantAssets&) = delete;
 
-    // 번호가 큰 것을 나중에 부른다(매니페스트의 순서).
     template <class Fill>
     bool AddType(uint64 id, Fill&& fill) noexcept {
         ObjectRegistry& registry = *env.source;
@@ -107,6 +108,49 @@ public:
         return isFilled && cooked.Add(Move(package.Value()), id);
     }
 
+    // 정적 메시만 그리는 Actor 타입(staticMeshOnly)을 더한다. meshes마다 조각 하나이고 fill이
+    // 자리와 값을 채운다.
+    template <class Fill>
+    bool AddPieceType(uint64 id, Span<const ObjectHandle> meshes, Fill&& fill) noexcept {
+        ObjectRegistry& registry = *env.source;
+        auto package = NewPackage(registry, registry.OwnerAccess(), asset_test::FixedId(id),
+                                  PackageKind::Cooked);
+        if (!isReady || !package) {
+            return false;
+        }
+
+        const ObjectAccessContext access = registry.OwnerAccess();
+        const ObjectHandle type = asset_test::Make<FoliageTypeActor>(
+            registry, GeneratedType<FoliageTypeActor>::Id(), package.Value().Handle(), "");
+        const bool isFilled = asset_test::WithBorrow<FoliageTypeActor>(
+            registry, type, [&](FoliageTypeActor& value) noexcept {
+                value.actorClass = ClassRef<Actor>::Of<Actor>();
+                value.staticMeshOnly = true;
+                for (const ObjectHandle mesh : meshes) {
+                    auto index = registry.AddElement(access, type, value.pieces);
+                    if (!index ||
+                        !registry.SetElementReference(access, type, value.pieces, index.Value(),
+                                                      value.pieces[index.Value()].mesh, mesh)) {
+                        return false;
+                    }
+                }
+
+                fill(value);
+                return true;
+            });
+        return isFilled && cooked.Add(Move(package.Value()), id);
+    }
+
+    // 가로세로 20 cm, 높이 20 cm인 메시다. 충돌은 같은 크기의 상자다.
+    ObjectHandle Plant() const noexcept {
+        return mesh_;
+    }
+
+    // Plant와 같은 모양의 다른 메시를 더한다. 실패하면 null이다.
+    ObjectHandle AddLeafMesh() noexcept {
+        return AddMesh(LeafMesh, &FillPlantMesh);
+    }
+
     // 식생이 아닌 메시를 하나 더한다. fill은 메시와 그 핸들을 받아 성공했는지를 돌려준다. bulk는
     // Publish가 끝날 때까지 살아야 한다. 메시를 돌려주고 실패하면 null이다.
     template <class Fill>
@@ -130,18 +174,19 @@ public:
     bool isReady = false;
 
 private:
-    // 가로세로 20 cm, 높이 20 cm이고 충돌은 같은 크기의 상자다.
+    static bool FillPlantMesh(StaticMesh& value, ObjectHandle) noexcept {
+        value.renderData.box.min = Vec3d(-10.0, -10.0, 0.0);
+        value.renderData.box.max = Vec3d(10.0, 10.0, 20.0);
+        value.renderData.sphereRadius = 20.0;
+        CollisionBox box;
+        box.center = Vec3d(0.0, 0.0, 10.0);
+        box.size = Vec3d(20.0, 20.0, 20.0);
+        value.complexity = CollisionComplexity::SimpleAsComplex;
+        return value.simpleCollision.boxes.TryPushBack(box).IsOk();
+    }
+
     bool AddPlantMesh() noexcept {
-        mesh_ = AddMesh(PlantMesh, [](StaticMesh& value, ObjectHandle) noexcept {
-            value.renderData.box.min = Vec3d(-10.0, -10.0, 0.0);
-            value.renderData.box.max = Vec3d(10.0, 10.0, 20.0);
-            value.renderData.sphereRadius = 20.0;
-            CollisionBox box;
-            box.center = Vec3d(0.0, 0.0, 10.0);
-            box.size = Vec3d(20.0, 20.0, 20.0);
-            value.complexity = CollisionComplexity::SimpleAsComplex;
-            return value.simpleCollision.boxes.TryPushBack(box).IsOk();
-        });
+        mesh_ = AddMesh(PlantMesh, &FillPlantMesh);
         return !mesh_.IsNull();
     }
 
@@ -217,6 +262,9 @@ struct FoliageConfig {
 // 식생 Subsystem이 있는 World다. extra는 더 넣을 Subsystem이다(예: 물리). assets가 이 World보다
 // 오래 산다.
 struct FoliageWorldRig {
+    // 타입, 메시, 메시가 부르는 것의 순으로 읽는다. 넉넉히 둔 상한이다.
+    static constexpr uint32 MaxAssetRounds = 8;
+
     explicit FoliageWorldRig(PlantAssets& plants, WorldKind kind = WorldKind::Game,
                              Span<const WorldSubsystemType> extra = {}) noexcept
         : assets(plants) {
@@ -263,9 +311,25 @@ struct FoliageWorldRig {
         return world->Tick(ai_cooked::FrameSeconds).IsOk();
     }
 
-    // 요청한 에셋을 다 읽고 한 프레임을 돌린다.
+    // 새로 놓은 식생의 타입을 읽고 한 번 놓는다. 타입은 Tick이 요청하고, 읽은 에셋은 관리자의
+    // Pump가 알린다.
+    bool LoadAndPlace() noexcept {
+        return Tick() && assets.cooked.Settle() && Tick();
+    }
+
+    // 놓은 컴포넌트가 요청한 메시까지 다 읽는다.
     bool Settle() noexcept {
-        return assets.cooked.Settle() && Tick();
+        for (uint32 round = 0; round < MaxAssetRounds; ++round) {
+            if (!LoadAndPlace()) {
+                return false;
+            }
+
+            if (!world->GetSubsystem<ComponentAssetLoader>()->HasPendingAssets()) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // place에 칸을 놓고 FoliageCellComponent를 돌려준다.

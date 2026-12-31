@@ -162,7 +162,7 @@ TEST(Foliage_CollidingBlocksDoNotWaitForTheFrameBudget) {
     const uint32 grass = rig.AddPlants(first, GrassType, 5);
     REQUIRE(rig.AddPlants(second, GrassType, 5) == grass);
     const uint32 tree = rig.AddPlants(second, TreeType, 5);
-    REQUIRE(rig.Settle());
+    REQUIRE(rig.LoadAndPlace());
     // 묶음 하나는 한도를 넘어도 한 번에 만든다.
     CHECK(rig.Parts(first, grass).Size() == 1 && rig.Parts(second, grass).IsEmpty());
     CHECK(rig.Parts(second, tree).Size() == 1);

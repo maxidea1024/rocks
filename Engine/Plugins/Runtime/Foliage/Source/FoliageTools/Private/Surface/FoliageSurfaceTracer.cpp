@@ -6,6 +6,8 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "FoliagePlantMatch.h"
+
 #include <AssetRuntime/AssetManager.h>
 #include <Collision/CollisionProfileTable.h>
 #include <Core/Hash/TypeHash.h>
@@ -195,11 +197,12 @@ FoliageSurfaceTracer::Trace(const FoliageSurfaceQuery& query,
         return Out::Failure(traced.Error());
     }
 
+    const auto* foliage = world_->GetSubsystem<FoliageWorldSubsystem>();
     for (const HitResult& found : hits_) {
         FoliageSurfaceHit hit;
         hit.surface.component = found.component;
         hit.surface.item = found.item;
-        if (!query.self.component.IsNull() && hit.surface == query.self) {
+        if (!query.self.cell.IsNull() && FoliagePlantAt(foliage, hit.surface) == query.self) {
             continue;
         }
 

@@ -3,6 +3,34 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::FoliageActorPiece::firstMaterial",
+      "id": "5351a7a1b8d84681a7a6b6cd9840066d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageActorPiece::materialCount",
+      "id": "af0e323e7e704a8e8ef9db0dda5f491e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageActorPiece::mesh",
+      "id": "c3c5d060507a446e98aa312833207eeb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageActorPiece::transforms",
+      "id": "012ea264e72d42ecb2c2aa2140ed6f32",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::FoliageActorRef::actor",
       "id": "1018cd6d240447bf9c6fbcfeaab30e89",
       "aliases": [],
@@ -570,6 +598,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::FoliageTypeActor::pieceMaterials",
+      "id": "a17f2def59eb482dbe54142f6161ab19",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageTypeActor::pieces",
+      "id": "5e03156d28164e459dd83dbe3f3b45d4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageTypeActor::staticMeshOnly",
+      "id": "843c3325ce564beaa45fa4fe169f3dc4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::FoliageTypeStaticMesh::mesh",
       "id": "7bc8231fcb2b4f0aa5a2dc4d5426d7b8",
       "aliases": [],
@@ -642,6 +691,13 @@
       "kind": "subobject",
       "name": "rocks::FoliageDisplayActor::sceneRoot",
       "id": "459e3337e2c04046bbfd2ba45863203a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FoliageActorPiece",
+      "id": "0567574bc8af4910b04cb5d0ae12e886",
       "aliases": [],
       "retired": false
     },

@@ -16,7 +16,10 @@ namespace rocks {
 // 묶음 하나를 보이는 컴포넌트 하나다. 한 컴포넌트에 담을 수 있는 수를 넘으면 여럿이 된다.
 struct FoliageDisplayPart {
     ObjectHandle component;
-    // 컴포넌트의 인스턴스마다 그 식생의 묶음 안 번호다.
+    // 보이는 조각(FoliageTypeValues::pieces)의 번호다.
+    uint32 piece = 0;
+    // 컴포넌트의 인스턴스마다 그 식생의 묶음 안 번호다. 조각의 변환이 여럿이면 같은 번호가
+    // 잇따른다.
     Array<uint32> sources{FoliageAllocator()};
 #if ROCKS_WITH_EDITOR_DATA
     // 인스턴스마다 그 식생의 번호(FoliageInstance::id)다. 놓은 뒤에 칸의 편집 데이터가 바뀌어도

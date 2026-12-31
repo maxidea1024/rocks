@@ -25,8 +25,8 @@ class World;
 // 오류: World에 FoliageWorldSubsystem이 없음 DependencyFailed, sink의 오류, 할당 실패.
 
 // type으로 놓은 식생을 에셋의 지금 값에 맞춘다: Actor가 없거나 클래스가 다르면 다시 만들고,
-// attachToBase가 꺼져 있으면 기억한 바닥을 지운다. 다시 만들거나 바닥을 지운 식생의 수를 돌려준다.
-// 오류: 빈 클래스 InvalidArgument.
+// attachToBase가 꺼져 있으면 기억한 바닥을 지운다. staticMeshOnly를 켰으면 Actor를 모두 지운다.
+// 다시 만들거나 바닥이나 Actor를 지운 식생의 수를 돌려준다. 오류: 빈 클래스 InvalidArgument.
 //
 // 사용 예(에셋의 클래스를 바꾼 뒤):
 //   auto renewed = RespawnFoliageActors(world, bushRef, *bushAsset, sink);
@@ -44,7 +44,7 @@ ROCKS_FOLIAGETOOLS_API Result<usize> ExcludeFoliageActors(World& world,
 // 레벨에 놓인 actors를 type의 식생으로 넣는다(UE Include Actors). Actor는 그대로다. 클래스가
 // source.actorClass와 다르거나, 이미 식생이거나, 저장하지 않거나, 뿌리가 없는 것은 지나간다. 칸은
 // Actor의 Level, 스트리밍 격자, 월드 층을 따른다. gridSize는 칸의 크기다. 넣은 수를 돌려준다. 오류:
-// 빈 참조나 빈 클래스나 범위 밖의 gridSize InvalidArgument.
+// 빈 참조, 빈 클래스, staticMeshOnly, 범위 밖의 gridSize InvalidArgument.
 ROCKS_FOLIAGETOOLS_API Result<usize>
 IncludeFoliageActors(World& world, Span<const ObjectHandle> actors,
                      const SoftObjectRef<FoliageType>& type, const FoliageTypeActor& source,

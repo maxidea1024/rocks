@@ -50,11 +50,16 @@ public:
     AiCookedScene(const AiCookedScene&) = delete;
     AiCookedScene& operator=(const AiCookedScene&) = delete;
 
-    // 쿠킹 패키지를 넣는다(id 오름차순 — 매니페스트 순서). bulk 필드가 있는 에셋이면 bulk가 그
-    // byte를 준다(Publish가 끝날 때까지 살아야 한다).
+    // 쿠킹 패키지를 넣는다. 넣는 차례는 상관없다(매니페스트의 순서인 id 오름차순으로 끼워 넣는다).
+    // bulk 필드가 있는 에셋이면 bulk가 그 byte를 준다(Publish가 끝날 때까지 살아야 한다).
     bool Add(RootRef<Package> package, uint64 id, PackageBulkSource* bulk = nullptr) noexcept {
-        return packages_.TryPushBack(Move(package)).IsOk() && ids_.TryPushBack(id).IsOk() &&
-               bulks_.TryPushBack(bulk).IsOk();
+        usize at = ids_.Size();
+        while (at > 0 && ids_[at - 1] > id) {
+            --at;
+        }
+
+        return packages_.TryInsert(Move(package), at).IsOk() && ids_.TryInsert(id, at).IsOk() &&
+               bulks_.TryInsert(bulk, at).IsOk();
     }
 
     // Add한 패키지 id를 PrimaryAsset으로 한다. bundle이 비지 않으면 그 이름의 bundle에 members(id

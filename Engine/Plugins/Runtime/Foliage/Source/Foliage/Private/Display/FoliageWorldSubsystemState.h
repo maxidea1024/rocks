@@ -70,10 +70,11 @@ struct FoliageWorldSubsystem::State {
     Result<usize> TryPlaceBlock(const Placement& at) noexcept;
     // 놓을 식생의 번호를 kept에 담는다.
     Result<void> SelectInstances(const Placement& at) noexcept;
-    // parts의 index 번에 sources의 식생을 놓는다. 없으면 컴포넌트를 만든다.
-    Result<void> PlacePart(const Placement& at, usize index, Span<const uint32> sources) noexcept;
+    // parts의 index 번에 plants의 식생을 조각 piece로 놓는다. 없으면 컴포넌트를 만든다.
+    Result<void> PlacePart(const Placement& at, usize index, uint32 piece,
+                           Span<const uint32> plants) noexcept;
     Result<ObjectHandle> AddPart(const Placement& at, InstancedStaticMeshInstances&& instances,
-                                 uint32 part) noexcept;
+                                 uint32 part, uint32 piece) noexcept;
     Result<ObjectHandle> EnsureActor(FoliageDisplayCell& cell) noexcept;
     // 부분들을 first부터 끝까지 지운다.
     void DestroyParts(FoliageDisplayBlock& block, usize first) noexcept;
@@ -87,6 +88,8 @@ struct FoliageWorldSubsystem::State {
                                                      uint32 id) const noexcept;
 #endif
     Result<void> RemoveInstance(ObjectHandle component, int32 index) noexcept;
+    // 부분의 인스턴스 하나를 없앤다. 끝의 것이 그 자리로 온다.
+    Result<void> RemovePartInstance(FoliageDisplayPart& part, usize index) noexcept;
 #if ROCKS_WITH_EDITOR_DATA
     // Actor로 놓은 식생의 지금 자리다. 표를 만든 뒤에 지운 것이면 비움이다.
     Optional<FoliageInstancePlace> FindActorInstance(ObjectHandle actor) const noexcept;

@@ -108,11 +108,19 @@ struct CellCookScene {
             return false;
         }
 
+        return EditActorType([](FoliageTypeActor& type, ObjectHandle) noexcept {
+            type.actorClass = ClassRef<Actor>::Of<Actor>();
+        });
+    }
+
+    // Actor를 놓는 타입을 fn(type, 그 handle)로 고쳐 저장한다.
+    template <class Fn>
+    bool EditActorType(Fn&& fn) noexcept {
         const ObjectHandle asset = RepresentativeOf(*set, BushId);
         return !asset.IsNull() &&
                WithBorrow<FoliageTypeActor>(set->Registry(), asset,
-                                            [](FoliageTypeActor& type) noexcept {
-                                                type.actorClass = ClassRef<Actor>::Of<Actor>();
+                                            [&](FoliageTypeActor& type) noexcept {
+                                                fn(type, asset);
                                                 return true;
                                             }) &&
                set->MarkDirty(FixedId(BushId)).IsOk() &&

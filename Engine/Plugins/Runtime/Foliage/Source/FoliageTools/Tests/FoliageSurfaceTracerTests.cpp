@@ -260,18 +260,20 @@ TEST(FoliageTools_SurfaceOnFoliageInheritsItsBase) {
 TEST(FoliageTools_SurfaceSkipsOnlyTheInstanceItself) {
     SurfaceBench bench;
     const ObjectHandle plate = bench.AddPlate(0.0);
-    const ObjectHandle first = bench.rig.Part(bench.AddTree(Vec3d(0.0, 0.0, 0.0), plate), 0);
-    const ObjectHandle second = bench.rig.Part(bench.AddTree(Vec3d(0.0, 0.0, 40.0), plate, 1), 0);
+    const ObjectHandle firstCell = bench.AddTree(Vec3d(0.0, 0.0, 0.0), plate);
+    const ObjectHandle secondCell = bench.AddTree(Vec3d(0.0, 0.0, 40.0), plate, 1);
+    const ObjectHandle first = bench.rig.Part(firstCell, 0);
+    const ObjectHandle second = bench.rig.Part(secondCell, 0);
     FoliageSurfaceTracer tracer(bench.Current());
     FoliageSurfaceQuery query = SurfaceBench::Down(0.0, 0.0);
-    query.self = FoliageSurfaceItem{second, 0};
+    query.self = FoliageInstanceKey{secondCell, 0, 1};
     auto found = tracer.Trace(query);
     CHECK(found && found.Value() && found.Value()->surface.component == first);
-    query.self = FoliageSurfaceItem{first, 0};
+    query.self = FoliageInstanceKey{firstCell, 0, 1};
     found = tracer.Trace(query);
     CHECK(found && found.Value() && found.Value()->surface.component == second);
     // 번호가 다르면 다른 식생이다.
-    query.self = FoliageSurfaceItem{second, 1};
+    query.self = FoliageInstanceKey{secondCell, 0, 2};
     found = tracer.Trace(query);
     CHECK(found && found.Value() && found.Value()->surface.component == second);
 }

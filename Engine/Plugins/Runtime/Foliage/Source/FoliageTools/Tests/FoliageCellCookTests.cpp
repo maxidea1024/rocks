@@ -109,6 +109,20 @@ TEST(FoliageTools_CookDropsActorPlants) {
     CHECK(scene.warnings.IsEmpty());
 }
 
+// 정적 메시만 그리는 Actor 타입은 정적 메시 타입처럼 인스턴스를 쓴다. 값을 바꾸면 키도 바뀐다.
+TEST(FoliageTools_CookWritesInstancesOfStaticMeshOnlyActors) {
+    CellCookScene scene("foliage-cook-pieces");
+    REQUIRE(scene.ready && scene.UseGraphics() && scene.AddActorType() && scene.Plant(BushId, 3));
+    const ContentHash placed = scene.Key();
+    CHECK(scene.Cook(1).IsEmpty());
+    REQUIRE(scene.EditActorType(
+        [](FoliageTypeActor& type, ObjectHandle) noexcept { type.staticMeshOnly = true; }));
+    CHECK(scene.Key() != placed);
+    const Array<FoliageCookedBlock> blocks = scene.Cook(1);
+    REQUIRE(blocks.Size() == 1);
+    CHECK(blocks[0].instances.Size() == 3 && scene.warnings.IsEmpty());
+}
+
 // 키는 놓은 타입의 수정과 칸의 번호를 따른다. 놓지 않은 타입의 수정은 따르지 않는다.
 TEST(FoliageTools_CookKeyFollowsTypes) {
     CellCookScene scene("foliage-cook-key");

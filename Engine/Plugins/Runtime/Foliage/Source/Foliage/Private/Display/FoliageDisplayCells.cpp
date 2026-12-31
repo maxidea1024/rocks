@@ -317,7 +317,12 @@ void FoliageWorldSubsystem::State::ReceiveType(const ComponentAssetReady& ready)
     }
 
     if (values->placesActors) {
+        // 보이던 메시는 다음 Tick이 없앤다. 여기는 에셋 통지 안이다.
         block.state = FoliageDisplayState::Actors;
+        block.hasCollision = false;
+        block.isStale = false;
+        block.needsNewParts = false;
+        hasPending = hasPending || block.values;
         return;
     }
 

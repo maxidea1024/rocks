@@ -10,6 +10,7 @@
 #include <AssetDatabase/AssetTypeHookSetRegistry.h>
 #include <AssetRuntime/AssetBoundsExtension.h>
 #include <AssetRuntime/MemoryBulkSource.h>
+#include <Base/InitializerList.h>
 #include <Foliage/Cells/FoliageCellGrid.h>
 #include <Foliage/FoliageType.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
@@ -47,8 +48,8 @@ bool MoveBulk(EditorPackageSet& set, uint64 id, MemoryBulkSource& from, BulkData
     return staged.IsOk();
 }
 
-// 사각형 메시를 만들어 저장하고 나무 타입의 메시로 단다.
-bool GiveTreeAMesh(CellCookScene& scene) noexcept {
+// 사각형 메시(MeshId)를 만들어 저장한다.
+bool AddQuadMesh(CellCookScene& scene) noexcept {
     EditorPackageSet& set = *scene.set;
     ObjectRegistry& registry = set.Registry();
     auto path = ParseLogicalPath(scene.env.allocator, "/Game/Foliage/Trunk");
@@ -72,15 +73,37 @@ bool GiveTreeAMesh(CellCookScene& scene) noexcept {
     }
 
     const ObjectHandle mesh = RepresentativeOf(set, MeshId);
-    const ObjectHandle tree = RepresentativeOf(set, TreeId);
     return WithBorrow<StaticMesh>(registry, mesh,
                                   [&lod](StaticMesh& value) noexcept {
                                       return value.sourceLods.TryPushBack(Move(lod)).IsOk();
                                   }) &&
            set.MarkDirty(FixedId(MeshId)) &&
-           set.Save(FixedId(MeshId), scene.lock, EditorSaveOptions{}) &&
-           scene.EditType(TreeId, [&](FoliageTypeStaticMesh& type) noexcept {
-               CHECK(registry.SetReference(set.Access(), tree, type.mesh, mesh));
+           set.Save(FixedId(MeshId), scene.lock, EditorSaveOptions{});
+}
+
+// 나무 타입의 메시로 사각형을 단다.
+bool GiveTreeAMesh(CellCookScene& scene) noexcept {
+    EditorPackageSet& set = *scene.set;
+    return AddQuadMesh(scene) && scene.EditType(TreeId, [&](FoliageTypeStaticMesh& type) noexcept {
+        CHECK(set.Registry().SetReference(set.Access(), RepresentativeOf(set, TreeId), type.mesh,
+                                          RepresentativeOf(set, MeshId)));
+    });
+}
+
+// 정적 메시만 그리는 Actor 타입에 사각형 둘을 단다. 둘째는 +x로 offset만큼 떨어져 있다.
+bool GiveBushPieces(CellCookScene& scene, double offset) noexcept {
+    EditorPackageSet& set = *scene.set;
+    return AddQuadMesh(scene) && scene.AddActorType() &&
+           scene.EditActorType([&](FoliageTypeActor& type, ObjectHandle bush) noexcept {
+               type.staticMeshOnly = true;
+               ObjectRegistry& registry = set.Registry();
+               REQUIRE(registry.AddElement(set.Access(), bush, type.pieces));
+               FoliageActorPiece& piece = type.pieces[0];
+               CHECK(registry.SetElementReference(set.Access(), bush, type.pieces, 0, piece.mesh,
+                                                  RepresentativeOf(set, MeshId)));
+               CHECK(piece.transforms.TryPushBack(Transform{}) &&
+                     piece.transforms.TryPushBack(
+                         Transform(Quatd::Identity(), Vec3d(offset, 0.0, 0.0), Vec3d::One())));
            });
 }
 
@@ -148,6 +171,17 @@ TEST(FoliageTools_SavedCellSizeFollowsTheMesh) {
     CHECK(IsPlantedBox(*rows[0], PlantedCell, Grown));
 }
 
+// 메시가 여럿인 식생이면 메시를 모두 감싸는 크기다.
+TEST(FoliageTools_SavedCellSizeCoversEveryPiece) {
+    constexpr double Offset = 250.0;
+    CellCookScene scene("foliage-cell-pieces");
+    REQUIRE(scene.ready && GiveBushPieces(scene, Offset) && scene.Plant(BushId, 2) &&
+            scene.SaveLevelPackage());
+    const StreamingActorDescriptor* rows[2] = {};
+    REQUIRE(CellRows(scene, rows) == 1);
+    CHECK(IsPlantedBox(*rows[0], PlantedCell, Offset));
+}
+
 // 칸의 크기와 스트리밍 셀의 크기가 같으면 칸마다 셀 하나에 들고, 그 셀이 제 식생의 행을 갖는다.
 TEST(FoliageTools_StreamingCellsCarryOneFoliageCellEach) {
     CellCookScene scene("foliage-cell-streaming");
@@ -210,8 +244,10 @@ TEST(FoliageTools_PluginRegistersCookersAndBounds) {
     AssetTypeHookTable hooks(env.allocator, env.types);
     Array<AssetTypeHookRegistration> tokens(env.allocator);
     REQUIRE(RegisterPluginTypeHooks(modules, hooks, tokens));
-    CHECK(hooks.FindExtension(GeneratedType<FoliageTypeStaticMesh>::Id(), AssetBoundsExtension) !=
-          nullptr);
+    for (const TypeId type :
+         {GeneratedType<FoliageTypeStaticMesh>::Id(), GeneratedType<FoliageTypeActor>::Id()}) {
+        CHECK(hooks.FindExtension(type, AssetBoundsExtension) != nullptr);
+    }
 }
 
 } // namespace rocks::test::foliage_cell_streaming_tests_file

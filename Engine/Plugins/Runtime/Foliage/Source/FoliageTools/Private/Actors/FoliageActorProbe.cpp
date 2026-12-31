@@ -13,6 +13,10 @@
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
+#include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
+#include <WorldIntegration/Components/StaticMeshComponent.generated.h>
+#include <WorldIntegration/Components/StaticMeshComponent.h>
 
 namespace rocks {
 
@@ -29,6 +33,97 @@ FoliageFootprint FoliageFootprintOf(const ComponentBounds& bounds) noexcept {
 bool IsEditorOnlyFoliagePart(World& world, ObjectHandle component) noexcept {
     auto type = world.Objects().AcquireType(world.Access(), component);
     return !type || HasFlag(type.Value().Schema().flags, TypeFlags::EditorOnly);
+}
+
+// 미리보기 Actor는 뿌리가 원점에 있어, 컴포넌트의 월드 변환이 뿌리에 대한 변환이다. 그릴 것이
+// 없으면 piece는 빈 채다. 미리보기 Actor는 편집기에서 숨겨 두므로 IsVisible()을 보지 않는다.
+Result<void> ReadFoliageMesh(const StaticMeshComponent& component,
+                             CapturedFoliagePiece& piece) noexcept {
+    const Transform place = component.WorldTransformOrComponents();
+    if (component.GetStaticMesh().IsNull() || component.IsHiddenInGame() ||
+        !component.GetVisibleFlag() || !place.IsValid()) {
+        return Result<void>::Success();
+    }
+
+    if (auto copied = piece.mesh.TryAssign(component.GetStaticMesh()); !copied) {
+        return copied;
+    }
+
+    // 뒤쪽의 빈 칸은 메시의 재질과 같다.
+    usize count = component.NumOverrideMaterials();
+    while (count > 0 && component.OverrideMaterial(static_cast<int32>(count - 1))->IsNull()) {
+        --count;
+    }
+
+    for (usize slot = 0; slot < count; ++slot) {
+        SoftObjectRef<MaterialBase> material(FoliageAllocator());
+        auto copied = material.TryAssign(*component.OverrideMaterial(static_cast<int32>(slot)));
+        if (copied) {
+            copied = piece.materials.TryPushBack(Move(material));
+        }
+
+        if (!copied) {
+            return copied;
+        }
+    }
+
+    return piece.transforms.TryPushBack(place);
+}
+
+// ReadFoliageMesh가 읽은 piece의 변환을 인스턴스마다의 것으로 바꾼다.
+Result<void> ReadFoliageMeshInstances(const InstancedStaticMeshComponent& component,
+                                      CapturedFoliagePiece& piece) noexcept {
+    if (piece.mesh.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    piece.transforms.Clear();
+    for (int32 index = 0; index < component.GetInstanceCount(); ++index) {
+        auto place = component.GetInstanceTransform(index, true);
+        if (!place) {
+            return Result<void>::Failure(place.Error());
+        }
+
+        if (!place.Value().IsValid()) {
+            continue;
+        }
+
+        if (auto pushed = piece.transforms.TryPushBack(place.Value()); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool HasSameFoliageMesh(const CapturedFoliagePiece& left,
+                        const CapturedFoliagePiece& right) noexcept {
+    if (left.mesh != right.mesh || left.materials.Size() != right.materials.Size()) {
+        return false;
+    }
+
+    for (usize slot = 0; slot < left.materials.Size(); ++slot) {
+        if (left.materials[slot] != right.materials[slot]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+Result<void> MergeFoliagePiece(CapturedFoliagePiece&& piece,
+                               Array<CapturedFoliagePiece>& pieces) noexcept {
+    if (piece.transforms.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    for (CapturedFoliagePiece& kept : pieces) {
+        if (HasSameFoliageMesh(kept, piece)) {
+            return kept.transforms.TryAppend(piece.transforms.View());
+        }
+    }
+
+    return pieces.TryPushBack(Move(piece));
 }
 
 } // namespace
@@ -75,6 +170,31 @@ Result<FoliageActorProbe> FoliageActorProbe::Begin(World& world,
     return hidden ? Out::Success(Move(probe)) : Out::Failure(hidden.Error());
 }
 
+// 뿌리에 붙지 않은 컴포넌트도 Actor와 함께 그려지므로 붙은 나무를 따라가지 않는다(UE
+// GetComponents).
+Result<Array<ObjectHandle>> FoliageActorProbe::CollectParts() const noexcept {
+    using Out = Result<Array<ObjectHandle>>;
+    Array<ObjectHandle> components(FoliageAllocator());
+    auto copied = world_->With<Actor>(actor_, [&components](const Actor& value) noexcept {
+        return components.TryAppend(value.Components());
+    });
+    if (!copied) {
+        return Out::Failure(copied.Error());
+    }
+
+    Array<ObjectHandle> parts(FoliageAllocator());
+    for (const ObjectHandle component : components) {
+        auto added = world_->With<SceneComponent>(component, [&](const SceneComponent&) noexcept {
+            return parts.TryPushBack(component);
+        });
+        if (!added && added.Error() != ErrorCode::TypeMismatch) {
+            return Out::Failure(added.Error());
+        }
+    }
+
+    return Out::Success(Move(parts));
+}
+
 Result<FoliageFitShape> FoliageActorProbe::Measure() const noexcept {
     using Out = Result<FoliageFitShape>;
     const ComponentAssetLoader* loader = world_->GetSubsystem<ComponentAssetLoader>();
@@ -82,32 +202,24 @@ Result<FoliageFitShape> FoliageActorProbe::Measure() const noexcept {
         return Out::Failure(ErrorCode::NotReady);
     }
 
-    auto root = world_->With<Actor>(
-        actor_, [](const Actor& value) noexcept { return value.RootComponent(); });
-    if (!root) {
-        return Out::Failure(root.Error());
+    auto parts = CollectParts();
+    if (!parts) {
+        return Out::Failure(parts.Error());
     }
 
     FoliageFitShape shape;
-    Array<ObjectHandle> parts(FoliageAllocator());
-    if (!root.Value().IsNull()) {
-        if (auto pushed = parts.TryPushBack(root.Value()); !pushed) {
-            return Out::Failure(pushed.Error());
-        }
-    }
-
     bool isMeasured = false;
-    for (usize index = 0; index < parts.Size(); ++index) {
-        const ObjectHandle part = parts[index];
-        const bool isEditorOnly = IsEditorOnlyFoliagePart(*world_, part);
+    for (const ObjectHandle part : parts.Value()) {
+        if (IsEditorOnlyFoliagePart(*world_, part)) {
+            continue;
+        }
+
         auto read = world_->With<SceneComponent>(part, [&](const SceneComponent& value) noexcept {
-            if (!isEditorOnly && !value.IsHiddenInGame()) {
+            if (!value.IsHiddenInGame()) {
                 shape.bounds = isMeasured ? UnionBoxSphereBounds(shape.bounds, value.Bounds())
                                           : value.Bounds();
                 isMeasured = true;
             }
-
-            return parts.TryAppend(value.Children());
         });
         if (!read) {
             return Out::Failure(read.Error());
@@ -116,6 +228,44 @@ Result<FoliageFitShape> FoliageActorProbe::Measure() const noexcept {
 
     shape.footprint = FoliageFootprintOf(shape.bounds);
     return Out::Success(shape);
+}
+
+Result<Array<CapturedFoliagePiece>> FoliageActorProbe::CapturePieces() const noexcept {
+    using Out = Result<Array<CapturedFoliagePiece>>;
+    auto parts = CollectParts();
+    if (!parts) {
+        return Out::Failure(parts.Error());
+    }
+
+    Array<CapturedFoliagePiece> pieces(FoliageAllocator());
+    for (const ObjectHandle part : parts.Value()) {
+        if (IsEditorOnlyFoliagePart(*world_, part)) {
+            continue;
+        }
+
+        CapturedFoliagePiece piece;
+        auto read = world_->With<StaticMeshComponent>(
+            part, [&piece](const StaticMeshComponent& value) noexcept {
+                return ReadFoliageMesh(value, piece);
+            });
+        if (read) {
+            // 인스턴스 컴포넌트는 자신의 자리에 그리지 않는다.
+            read = world_->With<InstancedStaticMeshComponent>(
+                part, [&piece](const InstancedStaticMeshComponent& value) noexcept {
+                    return ReadFoliageMeshInstances(value, piece);
+                });
+        }
+
+        if (!read && read.Error() != ErrorCode::TypeMismatch) {
+            return Out::Failure(read.Error());
+        }
+
+        if (auto merged = MergeFoliagePiece(Move(piece), pieces); !merged) {
+            return Out::Failure(merged.Error());
+        }
+    }
+
+    return Out::Success(Move(pieces));
 }
 
 } // namespace rocks

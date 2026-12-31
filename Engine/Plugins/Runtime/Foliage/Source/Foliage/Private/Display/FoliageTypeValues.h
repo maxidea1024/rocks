@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Collision/BodySettings.h>
 #include <Core/Containers/Array.h>
+#include <Core/Math/Transform.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/String.h>
 #include <EngineAssets/ComponentAssetLoader.h>
@@ -18,6 +19,8 @@ namespace rocks {
 
 class FoliageInstancedStaticMeshComponent;
 class FoliageType;
+class FoliageTypeActor;
+class FoliageTypeStaticMesh;
 class World;
 
 // 타입 에셋을 읽지 못한 까닭이다.
@@ -25,6 +28,16 @@ struct FoliageTypeReadFailure {
     ErrorCode error = ErrorCode::None;
     // Warning에 적을 영어 문장이다.
     StringView reason;
+};
+
+// 식생마다 놓는 메시 하나다. 정적 메시 타입은 하나이고 변환도 하나(항등)다.
+struct FoliageMeshPiece {
+    SoftObjectRef<StaticMesh> mesh{FoliageAllocator()};
+    Array<SoftObjectRef<MaterialBase>> overrideMaterials{FoliageAllocator()};
+    // 식생의 원점에 대한 변환이다. 비어 있지 않다.
+    Array<Transform> transforms{FoliageAllocator()};
+    // transforms에 항등이 아닌 것이 있을 수 있다. 정적 메시 타입은 늘 false다.
+    bool hasOffsets = false;
 };
 
 // 식생 타입 에셋의 값을 옮긴 것이다(Docs/Design/Foliage 8.5절). 에셋 객체는 다른 Registry에 있고
@@ -44,15 +57,20 @@ struct FoliageTypeValues final : ComponentAssetShared {
     int32 ScaledStartCullDistance(float scale) const noexcept;
     int32 ScaledEndCullDistance(float scale) const noexcept;
 
-    // 새 컴포넌트에 값을 넣는다. 등록하기 전에 부른다. hasCollision은 HasCollision의 답이다. 오류:
-    // 컴포넌트 setter의 오류.
-    Result<void> Apply(FoliageInstancedStaticMeshComponent& component, bool hasCollision,
-                       float cullDistanceScale) const noexcept;
+    // pieces의 piece 번을 보일 새 컴포넌트에 값을 넣는다. 등록하기 전에 부른다. hasCollision은
+    // HasCollision의 답이다. 오류: 컴포넌트 setter의 오류.
+    Result<void> Apply(FoliageInstancedStaticMeshComponent& component, usize piece,
+                       bool hasCollision, float cullDistanceScale) const noexcept;
 
-    // Actor를 놓는 타입(FoliageTypeActor)인지다. 그러면 아래 값은 쓰지 않는다.
+    // 식생 하나를 인스턴스 하나로 보이는지다.
+    bool ShowsOneInstance() const noexcept {
+        return pieces.Size() == 1 && pieces[0].transforms.Size() == 1;
+    }
+
+    // Actor를 놓는 타입(FoliageTypeActor::PlacesActors)인지다. 그러면 아래 값은 쓰지 않는다.
     bool placesActors = false;
-    SoftObjectRef<StaticMesh> mesh{FoliageAllocator()};
-    Array<SoftObjectRef<MaterialBase>> overrideMaterials{FoliageAllocator()};
+    // 비어 있지 않다.
+    Array<FoliageMeshPiece> pieces{FoliageAllocator()};
     ComponentMobility mobility = ComponentMobility::Static;
     int32 startCullDistance = 0;
     int32 endCullDistance = 0;
@@ -83,6 +101,10 @@ struct FoliageTypeValues final : ComponentAssetShared {
 
 private:
     Result<void> CopyFrom(const FoliageType& type) noexcept;
+    Result<void> CopyPiece(const ComponentAssetReady& ready,
+                           const FoliageTypeStaticMesh& type) noexcept;
+    Result<void> CopyPieces(const ComponentAssetReady& ready,
+                            const FoliageTypeActor& type) noexcept;
     Result<void> ApplyRendering(FoliageInstancedStaticMeshComponent& component) const noexcept;
     Result<void> ApplyCollision(FoliageInstancedStaticMeshComponent& component,
                                 bool hasCollision) const noexcept;

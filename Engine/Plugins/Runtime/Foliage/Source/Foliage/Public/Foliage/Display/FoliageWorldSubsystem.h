@@ -73,9 +73,10 @@ public:
 
 #if ROCKS_WITH_EDITOR_DATA
     // 위의 반대다: 식생을 보이는 인스턴스다. cell은 FoliageCellComponent, id는
-    // FoliageInstance::id다. 아직 만들지 않았거나 보이지 않거나 편집 World가 아니면 비움이다.
+    // FoliageInstance::id다. 메시가 여럿인 식생(FoliageTypeActor::staticMeshOnly)이면 그 첫 것이다.
+    // 아직 만들지 않았거나 보이지 않거나 편집 World가 아니면 비움이다.
     //
-    // 예: 이미 놓은 나무의 바닥을 찾을 때 그 나무 자신에 맞지 않게 질의에서 뺀다.
+    // 예: 고른 나무의 자리에 표시를 그린다. 질의에서 자신을 뺄 때는 거꾸로 FindInstance로 견준다.
     Optional<FoliageDisplayedInstance> FindDisplayed(ObjectHandle cell, uint32 block,
                                                      uint32 id) const noexcept;
 
@@ -96,10 +97,11 @@ public:
     void ReleaseActor(ObjectHandle actor) noexcept;
 #endif
 
-    // 게임에서 식생 하나를 없앤다. 콘솔 변수로 밀도를 바꿔도 돌아오지 않고, 칸이 내려갔다 올라오면
-    // 돌아온다. 저장 게임에 남기는 것은 게임의 일이다. 그 컴포넌트의 다른 인스턴스의 번호가 바뀔 수
-    // 있다. 오류(그대로다): 게임이나 Tryout World가 아니면 Unsupported, 식생의 컴포넌트가 아니면
-    // NotFound, 번호가 범위 밖이면 InvalidArgument, 할당 실패 OutOfMemory.
+    // 게임에서 식생 하나를 없앤다. 메시가 여럿인 식생이면 모두 없앤다. 콘솔 변수로 밀도를 바꿔도
+    // 돌아오지 않고, 칸이 내려갔다 올라오면 돌아온다. 저장 게임에 남기는 것은 게임의 일이다. 그
+    // 컴포넌트의 다른 인스턴스의 번호가 바뀔 수 있다. 오류(그대로다): 게임이나 Tryout World가
+    // 아니면 Unsupported, 식생의 컴포넌트가 아니면 NotFound, 번호가 범위 밖이면 InvalidArgument,
+    // 할당 실패 OutOfMemory.
     Result<void> RemoveInstance(ObjectHandle component, int32 index) noexcept;
 
     // 등록된 칸(FoliageCellComponent)을 모두 등록한 차례로 out 뒤에 붙인다. 숨긴 칸과 옮긴 칸도

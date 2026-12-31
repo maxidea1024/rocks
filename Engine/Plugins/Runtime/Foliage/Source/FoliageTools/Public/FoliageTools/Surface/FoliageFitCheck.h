@@ -7,9 +7,9 @@
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Result.h>
+#include <FoliageTools/Search/FoliageInstanceKey.h>
 #include <FoliageTools/Surface/FoliageFootprint.h>
 #include <FoliageTools/Surface/FoliageSurfaceHit.h>
-#include <FoliageTools/Surface/FoliageSurfaceItem.h>
 #include <World/SceneComponent.h>
 
 namespace rocks {
@@ -33,8 +33,8 @@ struct FoliageFitPose {
     float zOffset = 0.0f;
     // 법선에 맞춰 기울인 식생인지다.
     bool alignToNormal = false;
-    // 이미 놓인 식생을 다시 볼 때 그 자신이다. 액터 식생이면 selfActor다.
-    FoliageSurfaceItem self;
+    // 이미 놓인 식생을 다시 볼 때 그 자신이다. 액터 식생이면 selfActor도 준다.
+    FoliageInstanceKey self;
     ObjectHandle selfActor;
 };
 

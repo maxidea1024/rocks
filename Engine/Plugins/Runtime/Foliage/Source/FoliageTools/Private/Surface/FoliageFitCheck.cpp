@@ -7,6 +7,8 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "FoliagePlantMatch.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Transform.h>
@@ -117,11 +119,14 @@ Result<bool> IsFoliageClear(FoliageSurfaceTracer& tracer, const FoliageSurfaceHi
         return Result<bool>::Failure(found.Error());
     }
 
+    const bool isOnFoliage = surface.kind == FoliageSurfaceKind::Foliage;
+    const auto touched =
+        isOnFoliage ? FoliagePlantAt(foliage, surface.surface) : Optional<FoliageInstanceKey>();
     for (const OverlapResult& overlap : overlaps) {
         const FoliageSurfaceItem item{overlap.component, overlap.item};
-        const bool isIgnored =
-            (!pose.self.component.IsNull() && item == pose.self) ||
-            (surface.kind == FoliageSurfaceKind::Foliage && item == surface.surface);
+        const auto plant = FoliagePlantAt(foliage, item);
+        const bool isIgnored = (plant && (*plant == pose.self || plant == touched)) ||
+                               (isOnFoliage && item == surface.surface);
         if (overlap.blockingHit && !isIgnored &&
             !world.IsActorTemporarilyHiddenInEditor(overlap.actor)) {
             return Result<bool>::Success(false);

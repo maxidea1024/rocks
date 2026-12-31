@@ -114,7 +114,8 @@ Result<FoliagePaintType> FoliagePaintType::CaptureActor(World& world,
     auto made = CaptureRules(type, source);
     if (made) {
         made.Value().SetShape(shape, source);
-        made.Value().actorClass_ = source.actorClass.Id();
+        // staticMeshOnly면 정적 메시 식생처럼 칸에 인스턴스만 놓는다.
+        made.Value().actorClass_ = source.PlacesActors() ? source.actorClass.Id() : TypeId{};
         made.Value().keepsBase_ = source.attachToBase;
     }
 

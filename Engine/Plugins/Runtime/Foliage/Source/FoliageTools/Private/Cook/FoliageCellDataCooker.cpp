@@ -88,36 +88,50 @@ bool IsCookedFoliageType(const LevelComponentCookInput& input, const AssetId& ty
     return derived && derived.Value();
 }
 
-// Actor를 놓는 타입인지다. 게임에는 레벨의 Actor만 있으므로 인스턴스를 쓰지 않는다.
-bool PlacesFoliageActors(const LevelComponentCookInput& input, const AssetId& type) noexcept {
-    auto entry = input.index->FindById(type);
-    return entry && entry.Value()->type == GeneratedType<FoliageTypeActor>::Id();
-}
-
-// 타입의 충돌이 확실히 꺼져 있는지다. 오류: 패키지를 열거나 읽지 못함.
-Result<bool> IsFoliageCollisionOff(CookContext& context, const AssetId& type) noexcept {
-    using Off = Result<bool>;
+// 타입 에셋을 열어 read(const Type&)의 답을 준다. 오류: 패키지를 열거나 읽지 못함.
+template <class Type, class Read>
+Result<bool> AskFoliageType(CookContext& context, const AssetId& type, Read&& read) noexcept {
+    using Out = Result<bool>;
     if (context.dependencies == nullptr || context.registry == nullptr) {
-        return Off::Failure(ErrorCode::NotReady);
+        return Out::Failure(ErrorCode::NotReady);
     }
 
     auto package = context.dependencies->Open(type, context.failure);
     if (!package) {
-        return Off::Failure(package.Error());
+        return Out::Failure(package.Error());
     }
 
     ObjectAccessScope scope(context.access);
     auto asset = context.registry->FindChild(context.access, package.Value(), StringView());
     if (!asset) {
-        return Off::Failure(asset.Error());
+        return Out::Failure(asset.Error());
     }
 
-    auto borrowed = context.registry->Resolve<FoliageType>(context.access, asset.Value());
-    auto found =
-        borrowed ? borrowed.Value().Get() : Result<FoliageType*>::Failure(borrowed.Error());
-    return found ? Off::Success(IsCollisionSurelyOff(found.Value()->collisionProfileName.View(),
-                                                     found.Value()->bodySettings.collisionEnabled))
-                 : Off::Failure(found.Error());
+    auto borrowed = context.registry->Resolve<Type>(context.access, asset.Value());
+    auto found = borrowed ? borrowed.Value().Get() : Result<Type*>::Failure(borrowed.Error());
+    return found ? Out::Success(read(static_cast<const Type&>(*found.Value())))
+                 : Out::Failure(found.Error());
+}
+
+// Actor를 놓는 타입인지다. 게임에는 레벨의 Actor만 있으므로 인스턴스를 쓰지 않는다. 답은 타입
+// 에셋의 값이고, 그 지문이 이 칸의 키에 들어 있다(WriteFoliageTypeKey).
+Result<bool> PlacesFoliageActors(CookContext& context, const LevelComponentCookInput& input,
+                                 const AssetId& type) noexcept {
+    auto entry = input.index->FindById(type);
+    if (!entry || entry.Value()->type != GeneratedType<FoliageTypeActor>::Id()) {
+        return Result<bool>::Success(false);
+    }
+
+    return AskFoliageType<FoliageTypeActor>(
+        context, type, [](const FoliageTypeActor& value) noexcept { return value.PlacesActors(); });
+}
+
+// 타입의 충돌이 확실히 꺼져 있는지다.
+Result<bool> IsFoliageCollisionOff(CookContext& context, const AssetId& type) noexcept {
+    return AskFoliageType<FoliageType>(context, type, [](const FoliageType& value) noexcept {
+        return IsCollisionSurelyOff(value.collisionProfileName.View(),
+                                    value.bodySettings.collisionEnabled);
+    });
 }
 
 // 편집 행을 읽는다. 바닥 번호는 쿠킹에 쓰지 않으므로 보지 않는다.
@@ -233,7 +247,12 @@ Result<void> CookFoliageCell(CookContext& context, const LevelComponentCookInput
             continue;
         }
 
-        if (PlacesFoliageActors(input, type)) {
+        auto isActor = PlacesFoliageActors(context, input, type);
+        if (!isActor) {
+            return Result<void>::Failure(isActor.Error());
+        }
+
+        if (isActor.Value()) {
             continue;
         }
 

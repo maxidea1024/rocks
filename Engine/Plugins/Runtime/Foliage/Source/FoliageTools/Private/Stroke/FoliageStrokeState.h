@@ -148,8 +148,7 @@ struct FoliageStroke::State {
         // 땅에 닿는 자리다. ground는 칸 공간, worldGround는 월드다.
         Vec3d ground{};
         Vec3d worldGround{};
-        // 식생 자신이다. 질의에서 뺀다. 액터 식생이면 selfActor다.
-        FoliageSurfaceItem self;
+        // 액터 식생이면 그 Actor다. 질의에서 뺀다.
         ObjectHandle selfActor;
         // 회전이 바뀌어 법선에 다시 맞춰야 하는지다.
         bool realigns = false;

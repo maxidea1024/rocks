@@ -2,8 +2,8 @@
 
 #include <Core/Containers/Span.h>
 #include <FoliageTools/Placement/FoliageTraceSegment.h>
+#include <FoliageTools/Search/FoliageInstanceKey.h>
 #include <FoliageTools/Surface/FoliageSurfaceFilter.h>
-#include <FoliageTools/Surface/FoliageSurfaceItem.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks {
@@ -15,8 +15,8 @@ struct FoliageSurfaceQuery {
     double radius = 0.0;
     // null이면 종류를 가리지 않는다.
     const FoliageSurfaceFilter* filter = nullptr;
-    // 지금 다루는 식생 자신이다.
-    FoliageSurfaceItem self;
+    // 지금 다루는 식생 자신이다. 그 식생의 메시는 모두 지나간다. cell이 null이면 없는 것이다.
+    FoliageInstanceKey self;
     // 보지 않을 Actor다. 이미 놓은 액터 식생을 다시 볼 때 그 Actor를 준다.
     Span<const ObjectHandle> ignoredActors;
 };

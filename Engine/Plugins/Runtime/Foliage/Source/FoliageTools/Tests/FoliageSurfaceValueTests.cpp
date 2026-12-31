@@ -268,9 +268,8 @@ TEST(FoliageTools_FitSeesWhatTheTreeOverlaps) {
 TEST(FoliageTools_FitIgnoresTheInstanceItself) {
     SurfaceBench bench;
     const ObjectHandle plate = bench.AddPlate(0.0);
-    const ObjectHandle first = bench.rig.Part(bench.AddTree(Vec3d(0.0, 0.0, 0.0), plate), 0);
     FoliageFitPose pose;
-    pose.self = FoliageSurfaceItem{first, 0};
+    pose.self = FoliageInstanceKey{bench.AddTree(Vec3d(0.0, 0.0, 0.0), plate), 0, 1};
     CHECK(Fit(bench, 0.0, TrunkShape(), pose).clear);
     (void)bench.AddTree(Vec3d(15.0, 0.0, 0.0), plate, 1);
     CHECK(!Fit(bench, 0.0, TrunkShape(), pose).clear);

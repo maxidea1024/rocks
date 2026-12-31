@@ -176,11 +176,6 @@ FoliageStroke::State::ReadTarget(const FoliageInstanceKey& key) noexcept {
             .TransformPoint(Vec3d(0.0, 0.0, -static_cast<double>(target.before.zOffset)));
     target.worldGround = target.cell.TransformPoint(target.ground);
     if (const auto* foliage = world.GetSubsystem<FoliageWorldSubsystem>()) {
-        if (const auto shown = foliage->FindDisplayed(key.cell, key.block, key.id)) {
-            target.self.component = shown->component;
-            target.self.item = shown->index;
-        }
-
         target.selfActor = foliage->FindActor(key.cell, key.block, key.id);
     }
 
@@ -248,7 +243,7 @@ FoliageStroke::State::ReapplySurface(const FoliagePaintType& type, ReapplyTarget
         Quatd(target.before.rotation).RotateVector(Vec3d(0.0, 0.0, 1.0)));
     FoliageSurfaceQuery query;
     query.segment = FoliageGroundSegment(target.worldGround, up);
-    query.self = target.self;
+    query.self = target.key;
     query.ignoredActors = OneFoliageActor(target.selfActor);
     auto traced = tracer.Trace(query);
     if (!traced) {
@@ -360,7 +355,7 @@ Result<bool> FoliageStroke::State::StillFits(const FoliagePaintType& type,
 
     FoliageSurfaceQuery query;
     query.segment = FoliageGroundSegment(target.worldGround, Vec3d(0.0, 0.0, 1.0));
-    query.self = target.self;
+    query.self = target.key;
     query.ignoredActors = OneFoliageActor(target.selfActor);
     auto traced = tracer.Trace(query);
     if (!traced) {
@@ -379,7 +374,7 @@ Result<bool> FoliageStroke::State::StillFits(const FoliagePaintType& type,
     pose.scale = Vector3<float>(target.cell.scale * Vec3d(target.after.scale));
     pose.zOffset = target.after.zOffset;
     pose.alignToNormal = (target.after.flags & FoliageInstance::AlignToNormal) != 0;
-    pose.self = target.self;
+    pose.self = target.key;
     pose.selfActor = target.selfActor;
     auto supported = IsFoliageSupported(tracer, hit, type.Shape(), pose);
     if (!supported || !supported.Value()) {

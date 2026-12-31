@@ -229,6 +229,16 @@ Result<FoliageBlockChange> PlanFoliageRespawn(World& world, ObjectHandle cell,
     }
 
     for (const FoliageInstanceActor& row : rows) {
+        if (!source.PlacesActors()) {
+            if (!(row.actor == Guid{})) {
+                if (auto pushed = change.actorsBefore.TryPushBack(row); !pushed) {
+                    return Out::Failure(pushed.Error());
+                }
+            }
+
+            continue;
+        }
+
         const ObjectHandle actor = ResolveFoliageActor(world, cell, row.actor);
         if (!actor.IsNull() && IsFoliageActorOfClass(world, actor, source.actorClass.Id())) {
             continue;
@@ -255,16 +265,19 @@ Result<FoliageBlockChange> PlanFoliageRespawn(World& world, ObjectHandle cell,
     return Out::Success(Move(change));
 }
 
-// 변화가 건드리는 식생의 수다. before와 actorsAfter는 모두 식생 번호 순이다.
+// 변화가 건드리는 식생의 수다. 줄은 모두 식생 번호 순이다. Actor를 놓지 않게 된 종류면 줄이
+// actorsBefore에만 있다.
 usize CountRenewedFoliage(const FoliageBlockChange& change) noexcept {
-    usize count = change.before.Size() + change.actorsAfter.Size();
+    const Array<FoliageInstanceActor>& rows =
+        change.actorsAfter.IsEmpty() ? change.actorsBefore : change.actorsAfter;
+    usize count = change.before.Size() + rows.Size();
     usize next = 0;
     for (const FoliageInstance& instance : change.before) {
-        while (next < change.actorsAfter.Size() && change.actorsAfter[next].id < instance.id) {
+        while (next < rows.Size() && rows[next].id < instance.id) {
             ++next;
         }
 
-        if (next < change.actorsAfter.Size() && change.actorsAfter[next].id == instance.id) {
+        if (next < rows.Size() && rows[next].id == instance.id) {
             --count;
         }
     }
@@ -614,8 +627,8 @@ Result<usize> IncludeFoliageActors(World& world, Span<const ObjectHandle> actors
                                    const FoliageTypeActor& source, FoliageChangeSink& sink,
                                    int32 gridSize) noexcept {
     using Out = Result<usize>;
-    if (type.IsNull() || source.actorClass.IsNull() || gridSize < FoliageSettings::MinGridSize ||
-        gridSize > FoliageSettings::MaxGridSize) {
+    if (type.IsNull() || source.actorClass.IsNull() || !source.PlacesActors() ||
+        gridSize < FoliageSettings::MinGridSize || gridSize > FoliageSettings::MaxGridSize) {
         return Out::Failure(ErrorCode::InvalidArgument);
     }
 
