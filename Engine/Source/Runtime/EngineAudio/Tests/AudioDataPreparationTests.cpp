@@ -499,12 +499,17 @@ TEST(EngineAudio_PrepareGraphReachesClipsAndBanks) {
     const WaveTableBankData* tables = bank->Data().Get();
     REQUIRE(scene.audio.audio->PrepareAudioData(assets, lease));
     CHECK(clip->PcmRevision() == revision && bank->Data().Get() == tables);
-    // 준비 기록이 있으면 의존을 다시 보지 않는다: 필드가 데이터와 어긋난 clip도 다시 올리려 하지
-    // 않는다(다시 보면 CorruptData다).
-    clip->frameCount = PreparationClipFrames - 1;
-    CHECK(!clip->HasCookedData());
-    CHECK(scene.audio.audio->PrepareAudioData(assets, lease));
-    clip->frameCount = PreparationClipFrames;
+    {
+        // 준비 기록이 있는 재생은 의존을 다시 보지 않는다: 쓸 수 없게 고정한 clip이 있어도 만든다.
+        // 준비를 직접 부르면 다시 보므로 Busy다.
+        auto pin = registry.PinForEncode(registry.OwnerAccess(), scene.rig.AssetObject(ClipAsset));
+        REQUIRE(pin);
+        CHECK(scene.audio.audio->MakeLoadedPlayable(assets, lease, env.allocator));
+        CHECK(scene.audio.audio->PrepareAudioData(assets, lease).Error() == ErrorCode::Busy);
+    }
+
+    REQUIRE(scene.audio.audio->PrepareAudioData(assets, lease));
+    CHECK(clip->PcmRevision() == revision && bank->Data().Get() == tables);
     // 그래프를 거치지 않고 clip을 준비해도 이미 올린 데이터를 다시 올리지 않는다.
     AssetLease direct = scene.Load(ClipAsset);
     REQUIRE(direct.IsValid());
@@ -549,6 +554,40 @@ TEST(EngineAudio_PrepareAgainAfterAReferenceChange) {
     CHECK(clip->PcmRevision() == revision);
 }
 
+// 재생 값을 스스로 만드는 코드(행동 트리)는 준비만 부른다. 준비한 뒤에 바꾼 참조도 다음 Pump 뒤에
+// 다시 부르면 새 clip이 올라와 스냅숏을 만들 수 있다.
+TEST(EngineAudio_PrepareFollowsCurrentReferences) {
+    AssetEnv env;
+    PreparationScene scene(env);
+    REQUIRE(scene.Prepare());
+    const AssetLease lease = scene.Load(GraphAsset);
+    const AssetLease next = scene.Load(KoreanClipAsset);
+    REQUIRE(lease.IsValid() && next.IsValid());
+    AssetManager& assets = *scene.rig.manager;
+    ObjectRegistry& registry = assets.Registry();
+    AudioEngineSubsystem& audio = *scene.audio.audio;
+    REQUIRE(audio.PrepareAudioData(assets, lease));
+    SoundGraph* graph = scene.Loaded<SoundGraph>(GraphAsset);
+    SoundClip* clip = scene.Loaded<SoundClip>(KoreanClipAsset);
+    REQUIRE(graph != nullptr && clip != nullptr);
+
+    REQUIRE(WithBorrow<SoundGraph>(registry, lease.Object(), [&](SoundGraph& asset) {
+        return registry
+            .SetReferenceAt(registry.OwnerAccess(), lease.Object(), asset.clips, 0, next.Object())
+            .IsOk();
+    }));
+    REQUIRE(scene.rig.Settle());
+    CHECK(!clip->HasCookedData());
+    CHECK(graph->MakePlayable(env.allocator, registry, registry.OwnerAccess()).Error() ==
+          ErrorCode::NotReady);
+
+    REQUIRE(audio.PrepareAudioData(assets, lease));
+    CHECK(clip->HasCookedData());
+    auto sound = graph->MakePlayable(env.allocator, registry, registry.OwnerAccess());
+    REQUIRE(sound);
+    CHECK(PlayFrames(scene.audio, sound.Value()).peak > PreparationAudibleLevel);
+}
+
 // 다시 준비해도 데이터가 없으면 NotReady이고, 다시 준비하다 실패하면 그 오류다. 어느 쪽이든 고치면
 // 다음 재생이 된다.
 TEST(EngineAudio_PrepareAgainFails) {
@@ -559,18 +598,22 @@ TEST(EngineAudio_PrepareAgainFails) {
     REQUIRE(lease.IsValid());
     AssetManager& assets = *scene.rig.manager;
     AudioEngineSubsystem& audio = *scene.audio.audio;
-    REQUIRE(audio.MakeLoadedPlayable(assets, lease, env.allocator));
     SoundClip* clip = scene.Loaded<SoundClip>(ClipAsset);
     REQUIRE(clip != nullptr);
+
+    // 데이터가 없는 clip은 처음 재생할 때도 NotReady이고, 데이터가 생기면 다음 재생이 된다.
+    const BulkDataRef cooked = clip->platformData;
+    clip->platformData = BulkDataRef{};
+    CHECK(audio.MakeLoadedPlayable(assets, lease, env.allocator).Error() == ErrorCode::NotReady);
+    clip->platformData = cooked;
+    REQUIRE(audio.MakeLoadedPlayable(assets, lease, env.allocator));
 
     // 필드가 올린 데이터와 어긋나면 재생 값이 NotReady이고, 다시 올리면 CorruptData다.
     clip->frameCount = PreparationClipFrames - 1;
     CHECK(audio.MakeLoadedPlayable(assets, lease, env.allocator).Error() == ErrorCode::CorruptData);
-    // 실패한 준비는 기록을 남기지 않는다.
     CHECK(audio.PrepareAudioData(assets, lease).Error() == ErrorCode::CorruptData);
 
     // 쿠킹 데이터가 없는 clip은 준비할 것이 없다. 되풀이해 불러도 같다.
-    const BulkDataRef cooked = clip->platformData;
     clip->platformData = BulkDataRef{};
     for (uint32 round = 0; round < 2; ++round) {
         CHECK(audio.MakeLoadedPlayable(assets, lease, env.allocator).Error() ==
