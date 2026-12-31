@@ -1,4 +1,4 @@
-// Renderer RS9d3b self-test material (Docs/Design/Renderer 32.13): M_Water with refraction IndexOfRefraction = (1.33, 0, 0) (material shading model SingleLayerWater). SingleLayerWater, opaque, base color (0.1, 0.2, 0.3), roughness 0.1, opacity (coverage over water) 0.2, scattering (0.002, 0.004, 0.005), absorption (0.005, 0.002, 0.001), phase g 0.3, color scale behind water (0.8, 0.9, 1.0).
+// Renderer RS9d3b self-test material (Docs/Design/Renderer 32.13): M_Water with refraction IndexOfRefraction = (1.33, 0, 0) (material shading model SingleLayerWater). SingleLayerWater, opaque, base color (0.1, 0.2, 0.3), roughness 0.1, opacity (coverage over water) 0.2, scattering (0.002, 0.004, 0.005), absorption (0.005, 0.002, 0.001), phase g 0.3, color scale behind water (0.8, 0.9, 1.0). Emissive = (SceneDepthWithoutWater - PixelDepth) * 0.001: how deep the water is along the view (32.13.6).
 {
   "format": "rocks.material-source",
   "formatVersion": 1,
@@ -146,6 +146,43 @@
                 }
               }
             }
+          },
+          {
+            "id": "00000000-0000-09d0-0004-000000000011",
+            "type": "Material.SceneDepthWithoutWater",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SceneDepthWithoutWaterProperties",
+              "value": {
+                "fallbackDepth": 1000000.0
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-09d0-0004-000000000012",
+            "type": "Material.PixelDepth",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-09d0-0004-000000000013",
+            "type": "Material.Subtract",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-09d0-0004-000000000014",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.001
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-09d0-0004-000000000015",
+            "type": "Material.Multiply",
+            "typeVersion": 1
           }
         ],
         "edges": [
@@ -237,6 +274,56 @@
             "to": [
               "00000000-0000-09d0-0004-000000000001",
               "Refraction"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-09d0-0004-000000000011",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09d0-0004-000000000013",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-09d0-0004-000000000012",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09d0-0004-000000000013",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-09d0-0004-000000000013",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09d0-0004-000000000015",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-09d0-0004-000000000014",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09d0-0004-000000000015",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-09d0-0004-000000000015",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09d0-0004-000000000002",
+              "EmissiveColor"
             ]
           }
         ],

@@ -534,8 +534,9 @@ void LoweringContext::NoteTexCoordManipulation() noexcept {
 }
 
 Result<void> LoweringContext::DeferError(IrValueId value, MaterialDiagnosticCode code,
-                                         StringView message) noexcept {
-    return translator_.DeferError(value, code, node_.id, message);
+                                         StringView message,
+                                         DeferredModelCondition models) noexcept {
+    return translator_.DeferError(value, code, node_.id, message, models);
 }
 
 Result<bool> LoweringContext::UseUserSceneTexture(StringView name, uint32& index) noexcept {

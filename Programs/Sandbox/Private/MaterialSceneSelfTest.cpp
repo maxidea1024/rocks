@@ -32484,6 +32484,8 @@ constexpr uint32 IndirectMinimumCubePixels = 100;
 constexpr uint32 WaterRefractionMinimumPixels = 256;
 // 장면 M Deferred sky 프레임에서 합성 반사(32.13절 RS9d3c)가 허용 오차보다 큰 픽셀 하한이다.
 constexpr uint32 WaterCompositeMinimumPixels = 256;
+// 재질이 물 없는 깊이를 읽은 것이 눈에 보이는 최소 픽셀 수다(32.13.6절).
+constexpr uint32 WaterDepthMinimumPixels = 256;
 constexpr uint32 IndirectMinimumVisiblePixels = 20;
 
 // 간접광 CPU 항이다(셰이더 ForwardSkyLighting·DeferredSkyLighting과 같은 식 — 반사 capture 없음:
@@ -32715,6 +32717,7 @@ void CheckWaterScene(const char* label, const ShadingModelSceneReadback& backdro
     uint32 behindVisible = 0;
     uint32 refractionVisible = 0;
     uint32 compositeVisible = 0;
+    uint32 depthVisible = 0;
     const int32 width = run.size.x;
     const int32 height = run.size.y;
     const auto viewDepthOf = [&](const Vec3d& position) noexcept {
@@ -32817,6 +32820,14 @@ void CheckWaterScene(const char* label, const ShadingModelSceneReadback& backdro
             water.envBrdf = SkyEnvBrdf(gf.View(), run.preintegratedGfFormat, Vec3d(f0, f0, f0),
                                        surface.roughness, noV);
             ++compared[cube - WaterCubeBackdropCount];
+            // 굴절 큐브의 emissive는 재질이 읽은 물 두께다(32.13.6절 — SceneDepthWithoutWater −
+            // PixelDepth). 재질은 굴절하지 않은 픽셀 자리를 읽는다.
+            const double depthRead =
+                cube == WaterCubeRefract
+                    ? (pixelBehindDepth - water.waterDepth) * WaterCubeDepthEmissiveScale
+                    : 0.0;
+            const Vec3d emissive(depthRead, depthRead, depthRead);
+            depthVisible += depthRead > 0.05 ? 1u : 0u;
             for (uint32 frame = 0; frame < 2; ++frame) {
                 Vec3d diffuse;
                 Vec3d specular;
@@ -32909,7 +32920,7 @@ void CheckWaterScene(const char* label, const ShadingModelSceneReadback& backdro
                                 : 0u;
                     }
 
-                    const Vec3d lit = diffuse * WaterCubeCoverage + specular +
+                    const Vec3d lit = diffuse * WaterCubeCoverage + specular + emissive +
                                       ExpectedWaterVolume(water) +
                                       (path == 0 ? skySpecular : composite);
                     const Vec3d want = lit * preExposure;
@@ -32937,13 +32948,15 @@ void CheckWaterScene(const char* label, const ShadingModelSceneReadback& backdro
     }
 
     printf("    %s scene M: compared %u %u, background %u, refraction moved %u, composite %u, "
-           "direct mismatches %u/%u, sky mismatches %u/%u\n",
+           "depth read %u, direct mismatches %u/%u, sky mismatches %u/%u\n",
            label, compared[0], compared[1], behindVisible, refractionVisible, compositeVisible,
-           mismatches[0][0], mismatches[0][1], mismatches[1][0], mismatches[1][1]);
+           depthVisible, mismatches[0][0], mismatches[0][1], mismatches[1][0], mismatches[1][1]);
     Check(refractionVisible >= WaterRefractionMinimumPixels,
           "scene M refraction moves the background behind the refracting water cube");
     Check(compositeVisible >= WaterCompositeMinimumPixels,
           "scene M deferred water composite adds a visible reflection");
+    Check(depthVisible >= WaterDepthMinimumPixels,
+          "scene M water material reads the scene depth behind the water");
     Check(compared[0] >= IndirectMinimumCubePixels && compared[1] >= IndirectMinimumCubePixels &&
               behindVisible >= IndirectMinimumCubePixels,
           "scene M compares both water cubes over a lit background");

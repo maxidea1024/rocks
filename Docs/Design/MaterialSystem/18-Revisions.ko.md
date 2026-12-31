@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 223 | 2026-12-31 | 6.10절·결정 MD15: SceneDepthWithoutWater를 Single Layer Water 재질에서 연다. 셰이딩 모델 조건을 번역 끝에 보고, 공급하지 않는 pass는 0 대신 노드의 fallback을 준다. 번역 규칙 버전 17(216–222는 다른 작업이 쓴다) |
 | 215 | 2026-12-30 | 21장: 머티리얼 그래프가 정한 물리 재질을 광선으로 묻는 기능의 설계(UE RenderTrace 플러그인). 노드와 요청 API는 플러그인, 그리기는 렌더러다. 물리 재질은 텍스처와 같은 Hard 참조 표로 갖는다. 코드는 없다 |
 | 214 | 2026-12-30 | 4장·12.8절·19장: Polyte 대체 머티리얼 `virtualizedGeometryOverride`를 Soft 참조로 바꾸고 인스턴스에 `overrideVirtualizedGeometry`를 더한다. 쿠킹이 더는 막지 않는다(설계 [Polyte 12장](../Polyte/12-MaterialOverride.ko.md), 구현 PY17) |
 | 213 | 2026-12-29 | 6.8절: 번역 규칙 버전 16. 런타임 가상 텍스처의 읽기가 adaptive 에셋을 받고(VirtualTexture 11장), 그 UV의 생성 원문이 달라짐. |

@@ -122,6 +122,8 @@ inline constexpr rocks::uint32 WaterCubeBackdropCount = 2;
 // 굴절 물 큐브(M_WaterRefract — IndexOfRefraction 1.33, RS9d3b)다. 다른 값은 M_Water와 같다.
 inline constexpr rocks::uint32 WaterCubeRefract = 3;
 inline constexpr double WaterCubeRefractionIor = 1.33;
+// 굴절 큐브 재질의 emissive = (SceneDepthWithoutWater − PixelDepth) × 이 값이다(M_WaterRefract).
+inline constexpr double WaterCubeDepthEmissiveScale = 0.001;
 inline constexpr rocks::uint32 WaterCubeCount = 4;
 inline constexpr double WaterCubeBaseColor[3] = {0.1, 0.2, 0.3};
 inline constexpr double WaterCubeRoughness = 0.1;

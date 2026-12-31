@@ -22,6 +22,7 @@
 
 #include "AggregateLayout.h"
 #include "CustomOutputState.h"
+#include "DeferredModelCondition.h"
 #include <NodeGraph/GraphFlatten.h>
 #include "FunctionOverrideHit.h"
 #include "FunctionSignature.h"
@@ -255,10 +256,10 @@ public:
     // 표면 값의 기록이다. 표면 값이 아니면 nullptr이다.
     const SurfaceRecord* FindSurface(IrValueId value) const noexcept;
 
-    // value가 결과에 닿을 때만 낼 오류를 둔다(지연 진단 — 6.10절 MS2c4). message는 번역이 끝날
-    // 때까지 살아 있어야 한다(문자열 상수).
+    // value가 결과에 닿고 models가 맞을 때만 낼 오류를 둔다(지연 진단 — 6.10절 MS2c4). message는
+    // 번역이 끝날 때까지 살아 있어야 한다(문자열 상수).
     Result<void> DeferError(IrValueId value, MaterialDiagnosticCode code, Guid node,
-                            StringView message) noexcept;
+                            StringView message, DeferredModelCondition models = {}) noexcept;
 
     // texcoord 조작 노드를 번역했다고 적는다(UE SetPotentiallyManipulateTexCoords — 결과
     // manipulatesTexCoords).
@@ -799,6 +800,7 @@ private:
         MaterialDiagnosticCode code = MaterialDiagnosticCode::UnsupportedCapability;
         Guid node;
         StringView message;
+        DeferredModelCondition models;
     };
 
     Array<DeferredError> deferred_;
