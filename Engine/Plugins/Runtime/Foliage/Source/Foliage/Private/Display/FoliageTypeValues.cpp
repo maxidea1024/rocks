@@ -13,6 +13,7 @@
 #include <Foliage/FoliageTypeStaticMesh.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/ValueCopy.h>
+#include <Object/ValueSame.h>
 #include <World/World.h>
 
 #include "FoliageTypeValues.h"
@@ -23,14 +24,13 @@ namespace {
 
 // 타입 에셋이 hard로 가리키는 object를 컴포넌트가 쓰는 soft 참조로 바꾼다. null이면 out이 빈다.
 template <class T>
-Result<void> CopyFoliageReference(const ComponentAssetReady& ready, ObjectHandle object,
+Result<void> CopyFoliageReference(const FoliageTypeOrigin& origin, ObjectHandle object,
                                   SoftObjectRef<T>& out) noexcept {
     if (object.IsNull()) {
         return out.TryAssign(AssetId{}, StringView());
     }
 
-    ObjectRegistry& registry = ready.manager->Registry();
-    auto package = OutermostPackageId(registry, registry.OwnerAccess(), object);
+    auto package = OutermostPackageId(origin.registry, origin.access, object);
     if (!package) {
         return Result<void>::Failure(package.Error());
     }
@@ -39,24 +39,29 @@ Result<void> CopyFoliageReference(const ComponentAssetReady& ready, ObjectHandle
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    // 언어별 판을 읽었으면 원본을 적는다. 컴포넌트가 요청할 때 다시 고른다.
-    auto source = ready.manager->SourceAssetOf(package.Value());
-    if (!source) {
-        return Result<void>::Failure(source.Error());
+    AssetId asset = package.Value();
+    if (origin.manager != nullptr) {
+        // 언어별 판을 읽었으면 원본을 적는다. 컴포넌트가 요청할 때 다시 고른다.
+        auto source = origin.manager->SourceAssetOf(asset);
+        if (!source) {
+            return Result<void>::Failure(source.Error());
+        }
+
+        asset = source.Value();
     }
 
     String path(FoliageAllocator());
-    if (auto named = registry.GetObjectPath(registry.OwnerAccess(), object, path); !named) {
+    if (auto named = origin.registry.GetObjectPath(origin.access, object, path); !named) {
         return named;
     }
 
-    return out.TryAssign(source.Value(), path.View());
+    return out.TryAssign(asset, path.View());
 }
 
-Result<void> AddFoliageMaterial(const ComponentAssetReady& ready, ObjectHandle material,
+Result<void> AddFoliageMaterial(const FoliageTypeOrigin& origin, ObjectHandle material,
                                 FoliageMeshPiece& piece) noexcept {
     auto added = piece.overrideMaterials.TryEmplaceBack(FoliageAllocator());
-    return added ? CopyFoliageReference(ready, material, *added.Value())
+    return added ? CopyFoliageReference(origin, material, *added.Value())
                  : Result<void>::Failure(added.Error());
 }
 
@@ -81,76 +86,85 @@ int32 ScaleFoliageDistance(int32 distance, bool isScaled, float scale) noexcept 
 
 SharedPtr<FoliageTypeValues> FoliageTypeValues::TryRead(const ComponentAssetReady& ready,
                                                         FoliageTypeReadFailure& failure) noexcept {
+    SharedPtr<FoliageTypeValues> values;
+    auto opened = ready.manager->With(*ready.lease, [&](ObjectHandle object) noexcept {
+        ObjectRegistry& registry = ready.manager->Registry();
+        values = TryReadObject({registry, registry.OwnerAccess(), ready.manager}, object, failure);
+    });
+    if (!opened) {
+        failure = {opened.Error(), "it could not be read"};
+    }
+
+    return values;
+}
+
+SharedPtr<FoliageTypeValues>
+FoliageTypeValues::TryReadObject(const FoliageTypeOrigin& origin, ObjectHandle type,
+                                 FoliageTypeReadFailure& failure) noexcept {
     failure = {ErrorCode::OutOfMemory, "there is not enough memory"};
     auto made = SharedPtr<FoliageTypeValues>::TryMake(FoliageAllocator());
     if (!made) {
         return {};
     }
 
-    FoliageTypeValues& values = *made.Value();
     failure = {ErrorCode::NotFound, "it could not be read"};
-    auto opened = ready.manager->With(*ready.lease, [&](ObjectHandle object) noexcept {
-        ObjectRegistry& registry = ready.manager->Registry();
-        Result<void> copied = Result<void>::Success();
-        if (auto actor = registry.Resolve<FoliageTypeActor>(registry.OwnerAccess(), object)) {
-            auto borrowed = actor.Value().Get();
-            if (!borrowed) {
-                failure.error = borrowed.Error();
-                return;
-            }
-
-            const FoliageTypeActor& type = *borrowed.Value();
-            if (type.PlacesActors()) {
-                // Actor가 스스로 보인다. 값이 틀려도 이미 놓은 Actor는 그대로다.
-                values.placesActors = true;
-                failure.error = ErrorCode::None;
-                return;
-            }
-
-            if (!CheckFoliageType(type, failure)) {
-                return;
-            }
-
-            copied = values.CopyFrom(type);
-            if (copied) {
-                copied = values.CopyPieces(ready, type);
-            }
+    FoliageTypeValues& values = *made.Value();
+    if (auto actor = origin.registry.Resolve<FoliageTypeActor>(origin.access, type)) {
+        auto borrowed = actor.Value().Get();
+        if (borrowed) {
+            values.Read(origin, *borrowed.Value(), failure);
         } else {
-            auto pointer = registry.Resolve<FoliageTypeStaticMesh>(registry.OwnerAccess(), object);
-            if (!pointer) {
-                failure = {pointer.Error(), "it places neither static meshes nor actors"};
-                return;
-            }
-
-            auto borrowed = pointer.Value().Get();
-            if (!borrowed) {
-                failure.error = borrowed.Error();
-                return;
-            }
-
-            const FoliageTypeStaticMesh& type = *borrowed.Value();
-            if (!CheckFoliageType(type, failure)) {
-                return;
-            }
-
-            copied = values.CopyFrom(type);
-            if (copied) {
-                copied = values.CopyPiece(ready, type);
-            }
+            failure.error = borrowed.Error();
         }
-
-        if (copied && values.pieces.IsEmpty()) {
-            failure = {ErrorCode::NotFound, "it has no mesh"};
-            return;
+    } else if (auto mesh = origin.registry.Resolve<FoliageTypeStaticMesh>(origin.access, type)) {
+        auto borrowed = mesh.Value().Get();
+        if (borrowed) {
+            values.Read(origin, *borrowed.Value(), failure);
+        } else {
+            failure.error = borrowed.Error();
         }
-
-        failure.error = copied ? ErrorCode::None : copied.Error();
-    });
-    if (!opened) {
-        failure.error = opened.Error();
+    } else {
+        failure = {mesh.Error(), "it places neither static meshes nor actors"};
     }
 
     return failure.error == ErrorCode::None ? Move(made.Value()) : SharedPtr<FoliageTypeValues>();
+}
+
+void FoliageTypeValues::Read(const FoliageTypeOrigin& origin, const FoliageTypeActor& type,
+                             FoliageTypeReadFailure& failure) noexcept {
+    if (type.PlacesActors()) {
+        // Actor가 스스로 보인다. 값이 틀려도 이미 놓은 Actor는 그대로다.
+        placesActors = true;
+        failure.error = ErrorCode::None;
+        return;
+    }
+
+    ReadShown(origin, type, failure);
+}
+
+void FoliageTypeValues::Read(const FoliageTypeOrigin& origin, const FoliageTypeStaticMesh& type,
+                             FoliageTypeReadFailure& failure) noexcept {
+    ReadShown(origin, type, failure);
+}
+
+template <class Type>
+void FoliageTypeValues::ReadShown(const FoliageTypeOrigin& origin, const Type& type,
+                                  FoliageTypeReadFailure& failure) noexcept {
+    if (!CheckFoliageType(type, failure)) {
+        return;
+    }
+
+    auto copied = CopyFrom(type);
+    if (copied) {
+        copied = CopyPieces(origin, type);
+    }
+
+    if (copied && pieces.IsEmpty()) {
+        failure = {ErrorCode::NotFound, "it has no mesh"};
+        return;
+    }
+
+    failure.error = copied ? ErrorCode::None : copied.Error();
 }
 
 Result<void> FoliageTypeValues::CopyFrom(const FoliageType& type) noexcept {
@@ -191,8 +205,8 @@ Result<void> FoliageTypeValues::CopyFrom(const FoliageType& type) noexcept {
     return detail::TryCopyValue(bodySettings, type.bodySettings, FoliageAllocator());
 }
 
-Result<void> FoliageTypeValues::CopyPiece(const ComponentAssetReady& ready,
-                                          const FoliageTypeStaticMesh& type) noexcept {
+Result<void> FoliageTypeValues::CopyPieces(const FoliageTypeOrigin& origin,
+                                           const FoliageTypeStaticMesh& type) noexcept {
     if (type.mesh.Handle().IsNull()) {
         return Result<void>::Success();
     }
@@ -203,15 +217,15 @@ Result<void> FoliageTypeValues::CopyPiece(const ComponentAssetReady& ready,
     }
 
     FoliageMeshPiece& piece = *added.Value();
-    auto copied = CopyFoliageReference(ready, type.mesh.Handle(), piece.mesh);
+    auto copied = CopyFoliageReference(origin, type.mesh.Handle(), piece.mesh);
     for (usize slot = 0; copied && slot < type.overrideMaterials.Size(); ++slot) {
-        copied = AddFoliageMaterial(ready, type.overrideMaterials[slot], piece);
+        copied = AddFoliageMaterial(origin, type.overrideMaterials[slot], piece);
     }
 
     return copied ? piece.transforms.TryPushBack(Transform{}) : Move(copied);
 }
 
-Result<void> FoliageTypeValues::CopyPieces(const ComponentAssetReady& ready,
+Result<void> FoliageTypeValues::CopyPieces(const FoliageTypeOrigin& origin,
                                            const FoliageTypeActor& type) noexcept {
     for (usize index = 0; index < type.pieces.Size(); ++index) {
         const FoliageActorPiece& source = type.pieces[index];
@@ -227,10 +241,10 @@ Result<void> FoliageTypeValues::CopyPieces(const ComponentAssetReady& ready,
 
         FoliageMeshPiece& piece = *added.Value();
         piece.hasOffsets = true;
-        auto copied = CopyFoliageReference(ready, source.mesh.Handle(), piece.mesh);
+        auto copied = CopyFoliageReference(origin, source.mesh.Handle(), piece.mesh);
         for (uint32 slot = 0; copied && slot < source.materialCount; ++slot) {
             copied =
-                AddFoliageMaterial(ready, type.pieceMaterials[source.firstMaterial + slot], piece);
+                AddFoliageMaterial(origin, type.pieceMaterials[source.firstMaterial + slot], piece);
         }
 
         if (copied) {
@@ -243,6 +257,65 @@ Result<void> FoliageTypeValues::CopyPieces(const ComponentAssetReady& ready,
     }
 
     return Result<void>::Success();
+}
+
+bool FoliageTypeValues::IsSame(const FoliageTypeValues& other) const noexcept {
+    if (placesActors || other.placesActors) {
+        return placesActors == other.placesActors;
+    }
+
+    return mobility == other.mobility && startCullDistance == other.startCullDistance &&
+           endCullDistance == other.endCullDistance && castShadow == other.castShadow &&
+           castDynamicShadow == other.castDynamicShadow &&
+           castContactShadow == other.castContactShadow &&
+           castShadowAsTwoSided == other.castShadowAsTwoSided &&
+           affectDynamicIndirectLighting == other.affectDynamicIndirectLighting &&
+           affectDistanceFieldLighting == other.affectDistanceFieldLighting &&
+           receivesDecals == other.receivesDecals &&
+           visibleInRayTracing == other.visibleInRayTracing &&
+           visibleInReflectionCaptures == other.visibleInReflectionCaptures &&
+           evaluateWorldPositionOffset == other.evaluateWorldPositionOffset &&
+           worldPositionOffsetDisableDistance == other.worldPositionOffsetDisableDistance &&
+           lightingChannels == other.lightingChannels &&
+           renderCustomDepth == other.renderCustomDepth &&
+           customDepthStencilWriteMask == other.customDepthStencilWriteMask &&
+           customDepthStencilValue == other.customDepthStencilValue &&
+           translucencySortPriority == other.translucencySortPriority &&
+           virtualTextures == other.virtualTextures &&
+           virtualTextureCullMips == other.virtualTextureCullMips &&
+           virtualTextureMainPass == other.virtualTextureMainPass &&
+           collisionProfileName.View() == other.collisionProfileName.View() &&
+           detail::SameValue(bodySettings, other.bodySettings) &&
+           enableDensityScaling == other.enableDensityScaling &&
+           enableCullDistanceScaling == other.enableCullDistanceScaling &&
+           enableDiscardOnLoad == other.enableDiscardOnLoad && HasSamePieces(other);
+}
+
+bool FoliageTypeValues::HasSamePieces(const FoliageTypeValues& other) const noexcept {
+    if (pieces.Size() != other.pieces.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < pieces.Size(); ++index) {
+        const FoliageMeshPiece& left = pieces[index];
+        const FoliageMeshPiece& right = other.pieces[index];
+        if (!(left.mesh == right.mesh) || !(left.overrideMaterials == right.overrideMaterials) ||
+            left.hasOffsets != right.hasOffsets ||
+            left.transforms.Size() != right.transforms.Size()) {
+            return false;
+        }
+
+        for (usize slot = 0; slot < left.transforms.Size(); ++slot) {
+            const Transform& from = left.transforms[slot];
+            const Transform& to = right.transforms[slot];
+            if (!(from.translation == to.translation) || !(from.rotation == to.rotation) ||
+                !(from.scale == to.scale)) {
+                return false;
+            }
+        }
+    }
+
+    return true;
 }
 
 bool FoliageTypeValues::HasCollision(const World& world) const noexcept {

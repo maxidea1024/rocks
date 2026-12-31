@@ -106,6 +106,20 @@ void FoliageWorldSubsystem::ReleaseActor(ObjectHandle actor) noexcept {
         state_->actorLinks.Release(actor);
     }
 }
+
+void FoliageWorldSubsystem::SetTypeSource(FoliageTypeSource* source) noexcept {
+    if (state_) {
+        state_->liveTypes.SetSource(source);
+        // 편집기가 가만히 있어도 다음 프레임이 돌게 한다.
+        state_->hasPending = true;
+    }
+}
+
+void FoliageWorldSubsystem::TypesChanged(Span<const AssetId> types) noexcept {
+    if (state_ && state_->liveTypes.Changed(types)) {
+        state_->hasPending = true;
+    }
+}
 #endif
 
 Result<void> FoliageWorldSubsystem::RemoveInstance(ObjectHandle component, int32 index) noexcept {

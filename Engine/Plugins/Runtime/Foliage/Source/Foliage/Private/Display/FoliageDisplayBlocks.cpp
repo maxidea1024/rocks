@@ -41,6 +41,9 @@ void FoliageWorldSubsystem::State::Tick() noexcept {
 
     retiredActors.Clear();
     hasPending = false;
+#if ROCKS_WITH_EDITOR_DATA
+    SyncLiveTypes();
+#endif
     if (cells.IsEmpty()) {
 #if ROCKS_WITH_EDITOR_DATA
         actorLinks.Sync(world, cells.View());
@@ -64,10 +67,13 @@ void FoliageWorldSubsystem::State::Tick() noexcept {
 
         for (usize index = 0; index < cell.blocks.Size(); ++index) {
             FoliageDisplayBlock& block = cell.blocks[index];
-            if (block.state == FoliageDisplayState::Actors && block.values) {
-                // 메시로 보이던 타입이 Actor를 놓는 타입으로 바뀌었다.
+            const bool isLeaving = block.state == FoliageDisplayState::Actors ||
+                                   block.state == FoliageDisplayState::Failed;
+            if (isLeaving && block.values) {
+                // 보이던 타입이 Actor를 놓는 타입이 되었거나, 저장한 적 없는 타입을 닫았다.
                 DestroyParts(block, 0);
                 block.values = {};
+                block.needsNewParts = false;
             }
 
             hasPending = hasPending || block.state == FoliageDisplayState::Loading;

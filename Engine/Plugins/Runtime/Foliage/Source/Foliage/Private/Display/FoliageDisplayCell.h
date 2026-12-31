@@ -40,11 +40,26 @@ enum class FoliageDisplayState : uint8 {
     Failed
 };
 
+#if ROCKS_WITH_EDITOR_DATA
+// 저장된 타입 에셋을 읽은 결과다. 편집하는 값이 보이는 동안 따로 둔다.
+struct FoliageCookedType {
+    FoliageDisplayState state = FoliageDisplayState::Empty;
+    SharedPtr<const FoliageTypeValues> values;
+    // state가 Failed일 때의 까닭이다.
+    FoliageTypeReadFailure failure;
+};
+#endif
+
 // 칸의 묶음 하나다. 번호는 칸의 타입 표와 같다.
 struct FoliageDisplayBlock {
     AssetId type;
     FoliageDisplayState state = FoliageDisplayState::Empty;
+    // 보이는 값이다. Actors나 Failed가 된 묶음에 남아 있으면 다음 Tick이 컴포넌트와 함께 지운다.
+    // Loading에서는 그때까지 보이던 값이다.
     SharedPtr<const FoliageTypeValues> values;
+#if ROCKS_WITH_EDITOR_DATA
+    FoliageCookedType cooked;
+#endif
     bool hasCollision = false;
     // 인스턴스를 다시 놓아야 한다.
     bool isStale = false;

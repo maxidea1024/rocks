@@ -14,6 +14,7 @@
 
 #include "FoliageActorLinks.h"
 #include "FoliageDisplayCell.h"
+#include "FoliageLiveTypes.h"
 
 namespace rocks {
 
@@ -58,6 +59,18 @@ struct FoliageWorldSubsystem::State {
     // ComponentAssetLoader의 통지다.
     static void OnTypeReady(const ComponentAssetReady& ready) noexcept;
     void ReceiveType(const ComponentAssetReady& ready) noexcept;
+    // block의 저장된 타입을 읽은 결과를 받는다. 편집하는 값이 있으면 적어 두기만 한다.
+    void SetCooked(FoliageDisplayBlock& block, FoliageDisplayState state,
+                   SharedPtr<const FoliageTypeValues> values,
+                   const FoliageTypeReadFailure& failure) noexcept;
+    // block이 values를 보이게 한다. 컴포넌트는 다음 Tick이 고친다. 지금과 같으면 다시 만들지
+    // 않는다.
+    void ShowType(FoliageDisplayBlock& block, FoliageDisplayState state,
+                  SharedPtr<const FoliageTypeValues> values) noexcept;
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집하는 타입이 바뀐 묶음을 고친다.
+    void SyncLiveTypes() noexcept;
+#endif
     void WarnType(const AssetId& type, const FoliageTypeReadFailure& failure) noexcept;
 
     // --- 인스턴스(FoliageDisplayBlocks.cpp) ---
@@ -112,6 +125,9 @@ struct FoliageWorldSubsystem::State {
     Array<ObjectHandle> retiredActors{FoliageAllocator()};
 #if ROCKS_WITH_EDITOR_DATA
     FoliageActorLinks actorLinks;
+    FoliageLiveTypes liveTypes;
+    // SyncLiveTypes가 한 번 쓰고 버리는 자리다.
+    Array<AssetId> scratchChanged{FoliageAllocator()};
 #endif
     // Warning을 남긴 타입이다. 읽히면 뺀다.
     Array<AssetId> warnedTypes{FoliageAllocator()};

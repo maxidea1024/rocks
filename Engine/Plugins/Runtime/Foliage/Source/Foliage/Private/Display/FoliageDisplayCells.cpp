@@ -241,9 +241,9 @@ void FoliageWorldSubsystem::State::ResetBlock(FoliageDisplayCell& cell, uint32 b
 
 void FoliageWorldSubsystem::State::RequestType(FoliageDisplayCell& cell, uint32 block) noexcept {
     FoliageDisplayBlock& target = cell.blocks[block];
-    target.state = FoliageDisplayState::Failed;
     if (target.type.IsNull()) {
-        WarnType(target.type, {ErrorCode::NotFound, "a cell names no asset"});
+        SetCooked(target, FoliageDisplayState::Failed, {},
+                  {ErrorCode::NotFound, "a cell names no asset"});
         return;
     }
 
@@ -257,17 +257,14 @@ void FoliageWorldSubsystem::State::RequestType(FoliageDisplayCell& cell, uint32 
                          "AssetManager");
         }
 
+        target.state = FoliageDisplayState::Failed;
         return;
     }
 
-    if (auto requested = loader->Request(cell.component, block, target.type,
-                                         GeneratedType<FoliageType>::Id(), &State::OnTypeReady);
-        !requested) {
-        WarnType(target.type, {requested.Error(), "it could not be loaded"});
-        return;
-    }
-
-    target.state = FoliageDisplayState::Loading;
+    auto requested = loader->Request(cell.component, block, target.type,
+                                     GeneratedType<FoliageType>::Id(), &State::OnTypeReady);
+    SetCooked(target, requested ? FoliageDisplayState::Loading : FoliageDisplayState::Failed, {},
+              {requested ? ErrorCode::None : requested.Error(), "it could not be loaded"});
 }
 
 void FoliageWorldSubsystem::State::OnTypeReady(const ComponentAssetReady& ready) noexcept {
@@ -297,15 +294,55 @@ void FoliageWorldSubsystem::State::ReceiveType(const ComponentAssetReady& ready)
         }
     }
 
-    if (!values) {
-        if (ready.refreshed && block.values) {
-            // 앞의 값으로 계속 보인다.
-            ready.loader->KeepCurrentVersion(ready, failure.error);
-            return;
+#if ROCKS_WITH_EDITOR_DATA
+    const bool hasEarlier = block.cooked.values.Get() != nullptr;
+#else
+    const bool hasEarlier = block.values.Get() != nullptr;
+#endif
+    if (!values && ready.refreshed && hasEarlier) {
+        // 앞의 값으로 계속 보인다.
+        ready.loader->KeepCurrentVersion(ready, failure.error);
+        return;
+    }
+
+    const FoliageDisplayState state = !values                ? FoliageDisplayState::Failed
+                                      : values->placesActors ? FoliageDisplayState::Actors
+                                                             : FoliageDisplayState::Ready;
+    SetCooked(block, state, Move(values), failure);
+}
+
+void FoliageWorldSubsystem::State::SetCooked(FoliageDisplayBlock& block, FoliageDisplayState state,
+                                             SharedPtr<const FoliageTypeValues> values,
+                                             const FoliageTypeReadFailure& failure) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    block.cooked = {state, values, failure};
+    if (const auto live = liveTypes.Find(block.type)) {
+        // 편집하는 값이 먼저다. 늦게 온 저장된 값이 덮지 않는다.
+        ShowType(block,
+                 live->placesActors ? FoliageDisplayState::Actors : FoliageDisplayState::Ready,
+                 live);
+        return;
+    }
+#endif
+    if (state == FoliageDisplayState::Failed) {
+        WarnType(block.type, failure);
+    }
+
+    ShowType(block, state, Move(values));
+}
+
+void FoliageWorldSubsystem::State::ShowType(FoliageDisplayBlock& block, FoliageDisplayState state,
+                                            SharedPtr<const FoliageTypeValues> values) noexcept {
+    block.state = state;
+    if (state != FoliageDisplayState::Ready) {
+        // 보이던 메시는 다음 Tick이 없앤다. 여기는 에셋 통지 안일 수 있다. 읽는 중이면 그대로
+        // 보인다.
+        const bool isLeaving = block.values && state != FoliageDisplayState::Loading;
+        hasPending = hasPending || isLeaving || state == FoliageDisplayState::Loading;
+        if (state != FoliageDisplayState::Loading) {
+            block.hasCollision = false;
         }
 
-        block.state = FoliageDisplayState::Failed;
-        WarnType(block.type, failure);
         return;
     }
 
@@ -316,23 +353,40 @@ void FoliageWorldSubsystem::State::ReceiveType(const ComponentAssetReady& ready)
         }
     }
 
-    if (values->placesActors) {
-        // 보이던 메시는 다음 Tick이 없앤다. 여기는 에셋 통지 안이다.
-        block.state = FoliageDisplayState::Actors;
-        block.hasCollision = false;
-        block.isStale = false;
-        block.needsNewParts = false;
-        hasPending = hasPending || block.values;
+    const bool isSame = block.values && block.values->IsSame(*values);
+    block.hasCollision = values->HasCollision(world);
+    block.values = Move(values);
+    if (isSame) {
+        hasPending = hasPending || block.isStale;
         return;
     }
 
-    block.hasCollision = values->HasCollision(world);
-    block.values = Move(values);
-    block.state = FoliageDisplayState::Ready;
     block.needsNewParts = !block.parts.IsEmpty();
     block.isStale = true;
     hasPending = true;
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+void FoliageWorldSubsystem::State::SyncLiveTypes() noexcept {
+    if (!liveTypes.Update(scratchChanged)) {
+        hasPending = true;
+        return;
+    }
+
+    for (const AssetId& type : scratchChanged) {
+        for (const UniquePtr<FoliageDisplayCell>& cell : cells) {
+            for (FoliageDisplayBlock& block : cell->blocks) {
+                if (block.state == FoliageDisplayState::Empty || !(block.type == type)) {
+                    continue;
+                }
+
+                const FoliageCookedType cooked = block.cooked;
+                SetCooked(block, cooked.state, cooked.values, cooked.failure);
+            }
+        }
+    }
+}
+#endif
 
 void FoliageWorldSubsystem::State::WarnType(const AssetId& type,
                                             const FoliageTypeReadFailure& failure) noexcept {

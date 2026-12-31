@@ -17,17 +17,28 @@
 
 namespace rocks {
 
+class AssetManager;
 class FoliageInstancedStaticMeshComponent;
 class FoliageType;
 class FoliageTypeActor;
 class FoliageTypeStaticMesh;
+class ObjectRegistry;
 class World;
+struct ObjectAccessContext;
 
 // 타입 에셋을 읽지 못한 까닭이다.
 struct FoliageTypeReadFailure {
     ErrorCode error = ErrorCode::None;
     // Warning에 적을 영어 문장이다.
     StringView reason;
+};
+
+// 타입 에셋이 있는 곳이다.
+struct FoliageTypeOrigin {
+    ObjectRegistry& registry;
+    const ObjectAccessContext& access;
+    // 쿠킹한 에셋의 관리자다. 편집하는 에셋이면 null이고, 그 패키지의 번호가 곧 에셋의 번호다.
+    AssetManager* manager = nullptr;
 };
 
 // 식생마다 놓는 메시 하나다. 정적 메시 타입은 하나이고 변환도 하나(항등)다.
@@ -47,6 +58,13 @@ struct FoliageTypeValues final : ComponentAssetShared {
     // 준비 통지의 에셋을 읽는다. 실패하면 null이고 failure를 채운다.
     static SharedPtr<FoliageTypeValues> TryRead(const ComponentAssetReady& ready,
                                                 FoliageTypeReadFailure& failure) noexcept;
+    // origin의 type(FoliageType)을 읽는다. 실패는 위와 같다.
+    static SharedPtr<FoliageTypeValues> TryReadObject(const FoliageTypeOrigin& origin,
+                                                      ObjectHandle type,
+                                                      FoliageTypeReadFailure& failure) noexcept;
+
+    // 보이는 것이 같은지다. 놓는 규칙(밀도 따위)은 여기에 없으므로 보지 않는다.
+    bool IsSame(const FoliageTypeValues& other) const noexcept;
 
     // 이 World의 충돌 프로필로 볼 때 부딪히거나 겹치는지다. 프로필이 표에 없으면 bodySettings의
     // 값을 본다(컴포넌트의 규칙과 같다).
@@ -101,10 +119,18 @@ struct FoliageTypeValues final : ComponentAssetShared {
 
 private:
     Result<void> CopyFrom(const FoliageType& type) noexcept;
-    Result<void> CopyPiece(const ComponentAssetReady& ready,
-                           const FoliageTypeStaticMesh& type) noexcept;
-    Result<void> CopyPieces(const ComponentAssetReady& ready,
-                            const FoliageTypeActor& type) noexcept;
+    // type의 값이 바르면 값과 조각을 옮긴다. 실패하면 failure를 채운다.
+    void Read(const FoliageTypeOrigin& origin, const FoliageTypeActor& type,
+              FoliageTypeReadFailure& failure) noexcept;
+    void Read(const FoliageTypeOrigin& origin, const FoliageTypeStaticMesh& type,
+              FoliageTypeReadFailure& failure) noexcept;
+    template <class Type>
+    void ReadShown(const FoliageTypeOrigin& origin, const Type& type,
+                   FoliageTypeReadFailure& failure) noexcept;
+    Result<void> CopyPieces(const FoliageTypeOrigin& origin,
+                            const FoliageTypeStaticMesh& type) noexcept;
+    Result<void> CopyPieces(const FoliageTypeOrigin& origin, const FoliageTypeActor& type) noexcept;
+    bool HasSamePieces(const FoliageTypeValues& other) const noexcept;
     Result<void> ApplyRendering(FoliageInstancedStaticMeshComponent& component) const noexcept;
     Result<void> ApplyCollision(FoliageInstancedStaticMeshComponent& component,
                                 bool hasCollision) const noexcept;

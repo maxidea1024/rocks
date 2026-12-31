@@ -3,18 +3,21 @@
 #include <Base/Compiler.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/TypeKey.h>
 #include <Foliage/Display/FoliageDisplayedInstance.h>
 #include <Foliage/Display/FoliageInstancePlace.h>
+#include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <World/World.h>
 
 namespace rocks {
 
 class FoliageCellComponent;
+class FoliageTypeSource;
 
 // 놓은 식생을 화면과 충돌로 만드는 World subsystem이다(Docs/Design/Foliage 8.5절, 8.7절). 등록된
 // FoliageCellComponent마다 타입 에셋을 읽고 인스턴스 컴포넌트를 만든다. 편집 World, Tryout, 게임이
@@ -95,6 +98,16 @@ public:
     // 예: 지우개가 숨긴 Actor를 획이 끝날 때까지 잡아 둔다.
     Result<void> HoldActor(ObjectHandle actor) noexcept;
     void ReleaseActor(ObjectHandle actor) noexcept;
+
+    // 편집하는 타입을 답할 소스다. 소스가 답하는 타입은 저장된 에셋보다 먼저 보인다. source를
+    // 빌리므로 사라지기 전에 null을 넣는다. 그러면 저장된 에셋으로 돌아간다.
+    void SetTypeSource(FoliageTypeSource* source) noexcept;
+
+    // 소스의 types가 바뀌었거나 닫혔다. 비었으면 모두 다시 본다. 다음 Tick이 읽고, 보이는 것이
+    // 달라진 타입만 다시 만든다.
+    //
+    // 예(편집기의 서비스): foliage->TypesChanged(packages);
+    void TypesChanged(Span<const AssetId> types) noexcept;
 #endif
 
     // 게임에서 식생 하나를 없앤다. 메시가 여럿인 식생이면 모두 없앤다. 콘솔 변수로 밀도를 바꿔도
