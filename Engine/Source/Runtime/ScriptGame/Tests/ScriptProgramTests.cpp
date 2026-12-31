@@ -6,6 +6,7 @@
 #include <ScriptGame/ScriptProgram.h>
 #include <ScriptGame/Tests/ScriptProgramTestFiles.h>
 #include <SparksVm/BytecodeFile.h>
+#include <SparksVm/Opcode.h>
 #include <TestSupport/Test.h>
 
 // ScriptProgram 시험이다(Docs/Design/ScriptRuntime/34-EI6e.ko.md 32.92절 e-D4·EI6e2 상세 e2-D3):
@@ -484,6 +485,21 @@ TEST(ScriptProgram_RefusesModuleFiles) {
     REQUIRE(scene.WriteReplaced(good.View(), hex.View()));
     CHECK(
         scene.RefusesWritten(ErrorCode::CorruptData, "the Sparks module 'Ping' could not be read"));
+
+    // 다른 형식 버전의 파일(hash는 맞다)은 손상이 아니라 다시 빌드할 파일이다. 앞 형식과 뒤 형식이
+    // 같다. 버전은 네 byte magic 뒤의 U32다.
+    REQUIRE(bytes[4] == sparks::BytecodeFormatVersion);
+    for (const int32 step : {-1, 1}) {
+        Array<uint8> stale(scene.allocator);
+        REQUIRE(ProgramModuleBytes(scene.allocator, "Ping", stale));
+        stale[4] = static_cast<uint8>(static_cast<int32>(stale[4]) + step);
+        REQUIRE(scene.files.Put("Game/Sparks/Modules/Ping.sparkc", stale.View()));
+        ProgramHex(stale.View(), hex);
+        REQUIRE(scene.WriteReplaced(good.View(), hex.View()));
+        CHECK(scene.RefusesWritten(ErrorCode::Unsupported,
+                                   "the Sparks module 'Ping' was built by another engine version"));
+        CHECK(scene.RefusesWritten(ErrorCode::Unsupported, "build the scripts again"));
+    }
 
     // 다른 경로의 모듈 파일(hash는 맞다).
     Array<uint8> other(scene.allocator);

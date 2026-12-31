@@ -1,0 +1,76 @@
+struct Tree {
+    var Value = 0;
+    var Kids: Array<Tree> = [];
+}
+
+struct Labels {
+    var Seen: Set<Tag>;
+}
+
+struct Notes {
+    var Lines: Array<string>? = null;
+}
+
+struct Loose {
+    var Names: Array<string> = [];
+}
+
+struct Tight {
+    @net(MaxCount: 8, MaxElementBytes: 32) var Names: Array<string> = [];
+    var Marks: Array<int> = [];
+}
+
+class Fits : ScriptableComponent {
+    @net var Numbers: Array<int> = [];
+    @net(MaxCount: 204) var MostNumbers: Array<int> = [];
+    @net(MaxCount: 1) var OneText: Array<string> = [];
+    @net(MaxCount: 8, MaxElementBytes: 32) var ByName: Map<string, vec3> = [];
+    @net var Held = Tight();
+    @net(MaxCount: 2) var Many: Array<Tight> = [];
+    @save var Local: Array<Array<int>> = [];
+}
+
+class Shapes : ScriptableComponent {
+    @net var OptionalList: Array<int>? = null;
+    @net var Nested: Array<Array<int>> = [];
+    @net var MaybeItems: Array<int?> = [];
+    @net var Sets: Map<int, Set<int>> = [];
+    @net var Tags: Set<Tag>;
+    @net var ByTag: Map<Tag, int> = [];
+    @net var Root = Tree();
+    @net var Seen = Labels();
+    @net var Written: Array<Notes> = [];
+
+    @rpc(Server) fn Send(values: Map<Tag, int>, tree: Tree, plain: Array<int>) {
+        _ = values;
+        _ = tree;
+        _ = plain;
+    }
+}
+
+class Sizes : ScriptableComponent {
+    @net var Texts: Array<string> = [];
+    @net(MaxCount: 2) var TwoTexts: Array<string> = [];
+    @net(MaxCount: 205) var Numbers: Array<int> = [];
+    @net(MaxElementBytes: 64) var Keys: Set<string>;
+    @net var Inside = Loose();
+    @net var ManyTight: Array<Tight> = [];
+}
+
+open class EightGroups : ScriptableComponent {
+    @net(Group: "G0") var F0 = 0;
+    @net(Group: "G1") var F1 = 0;
+    @net(Group: "G2") var F2 = 0;
+    @net(Group: "G3") var F3 = 0;
+    @net(Group: "G4") var F4 = 0;
+    @net(Group: "G5") var F5 = 0;
+    @net(Group: "G6") var F6 = 0;
+    @net(Group: "G7") var F7 = 0;
+    @net(Group: "G0") var Again = 0;
+}
+
+class NinthGroup : EightGroups {
+    @net(Group: "G7") var Known = 0;
+    @net(Group: "G8") var Extra = 0;
+    @net(Group: "G9") var Second = 0;
+}

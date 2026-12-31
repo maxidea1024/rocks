@@ -113,6 +113,8 @@ class3 = Lamp : ScriptableComponent s1 r2 b0 init Lamp.$init base 5a7e0000000000
   handler Owner.Ordered Lamp.on Owner.Ordered ref4 -> ref12
   handler Door.Respawned Lamp.on Door.Respawned ref14 -> ref13
   handler Other.Respawned Lamp.on Other.Respawned ref15 -> ref13
+net0 = Chest.Open everyone
+net1 = Gate.Up everyone
 
 function GoneRate  scalar=0/1 ref=0/0 buf=0/0 params=0/0/0 returns sx1
   body d818daad3294429703f76d28b0a08c67933ac4eeaf58700eeb887502a8c40e6a

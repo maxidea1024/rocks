@@ -460,6 +460,55 @@ struct BytecodeEditorButton {
     BytecodeStableId id{}; // FunctionId(발급 대기면 0)
 };
 
+// 복제 필드가 가는 연결이다(형식 27 — 엔진 NetFieldCondition과 같은 순서).
+enum class BytecodeNetCondition : uint8 {
+    None,
+    OwnerOnly,
+    SkipOwner,
+    InitialOnly,
+    Count
+};
+
+ROCKS_SPARKSVM_API const char* BytecodeNetConditionName(BytecodeNetCondition condition) noexcept;
+
+// 복제 필드 표지 비트다(형식 27).
+inline constexpr uint8 BytecodeNetPredicted = 1u << 0;
+inline constexpr uint8 BytecodeNetRange = 1u << 1; // rangeKind·min·max를 썼다
+inline constexpr uint8 BytecodeNetFlagMask = BytecodeNetPredicted | BytecodeNetRange;
+
+// `MaxCount:`·`MaxElementBytes:`의 상한이다(엔진 NetMaxElementCount와 같다).
+inline constexpr uint32 BytecodeNetMaxCount = 65'535;
+
+// 실수 범위를 정밀도로 나눈 칸 수다. 나누어떨어지는 범위가 계산 오차로 한 칸 늘지 않게, 정수에
+// 오차만큼 가까우면 그 정수다. 엔진 NetFixedRange와 같은 식이고 SparksNetLimitTests가 대조한다.
+// BytecodeNetRangeFits가 참인 값만 받는다.
+ROCKS_SPARKSVM_API uint64 BytecodeNetRangeSteps(double minimum, double maximum,
+                                                double precision) noexcept;
+
+// 엔진이 받는 실수 범위인지다: 모두 유한하고 minimum < maximum, precision > 0, 칸 수는 2^32 -
+// 1까지.
+ROCKS_SPARKSVM_API bool BytecodeNetRangeFits(double minimum, double maximum,
+                                             double precision) noexcept;
+
+// `@net` 필드 하나의 지정자다(형식 27 — ScriptRuntime 56장 7b-D5·D10, CLAS 구역 끝). host가 엔진의
+// FieldNetMeta로 옮긴다. `@net` 클래스 필드와 이 모듈이 선언한 struct의 `@net` 멤버마다 하나씩
+// 있고, owner(ClassField 먼저) 다음 field 번호 오름차순이다. 쓰지 않은 칸은 기본값이다. struct
+// 멤버는 값을 줄이는 칸(범위·정밀도·상한)만 쓴다.
+struct BytecodeNetField {
+    BytecodeEditOwner owner = BytecodeEditOwner::ClassField;
+    BytecodeNetCondition condition = BytecodeNetCondition::None;
+    uint8 flags = 0; // BytecodeNet* 표지
+    BytecodeEditNumberKind rangeKind = BytecodeEditNumberKind::Int;
+    uint32 field = NoBytecodeIndex;
+    uint32 group = NoBytecodeIndex; // 그룹 이름의 문자열 번호
+    // 범위의 두 끝이다(BytecodeEditRange와 같은 표현).
+    uint64 min = 0;
+    uint64 max = 0;
+    double precision = 0.0;
+    uint32 maxCount = 0;
+    uint32 maxElementBytes = 0;
+};
+
 struct BytecodeFunction {
     uint32 name = NoBytecodeIndex; // 표시 이름의 문자열 번호
     uint32 firstWord = 0;
@@ -497,8 +546,8 @@ public:
           handlerPaths(allocator), events(allocator), functions(allocator), words(allocator),
           locations(allocator), switches(allocator), cases(allocator), awaits(allocator),
           liveRanges(allocator), cvars(allocator), editRanges(allocator), classNatives(allocator),
-          classInterfaces(allocator), editorButtons(allocator), statements(allocator),
-          locals(allocator) {
+          classInterfaces(allocator), editorButtons(allocator), netFields(allocator),
+          statements(allocator), locals(allocator) {
     }
 
     BytecodeModule(BytecodeModule&&) noexcept = default;
@@ -550,6 +599,8 @@ public:
     Array<BytecodeStableId> classInterfaces;
     // 형식 26: `@editorButton` 함수 표(CLAS 구역 끝 classInterfaces 뒤 — 클래스·함수 순).
     Array<BytecodeEditorButton> editorButtons;
+    // 형식 27: 복제 필드 표(CLAS 구역 끝 editorButtons 뒤).
+    Array<BytecodeNetField> netFields;
     // 형식 25: 디버거 표(DBUG 구역 끝). 문장은 단어 번호 순(단어마다 하나까지), 지역 변수는
     // 함수·시작 주소·bank·레지스터 순이다.
     Array<BytecodeStatement> statements;

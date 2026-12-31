@@ -7,6 +7,7 @@
 #include <ScriptGame/ScriptProgram.h>
 #include <ScriptRuntime/ScriptModuleReferences.h>
 #include <SparksVm/Bytecode.h>
+#include <SparksVm/Opcode.h>
 
 // 레벨 cookKey의 Sparks 클래스 입력(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.129절 b2-D7).
 namespace rocks {
@@ -142,6 +143,8 @@ Result<bool> ScriptClassKeys::WriteClassKey(NuggetKeyWriter& writer, TypeId type
         closure[slot] = moving;
     }
 
+    // 형식이 오르면 같은 원문도 등록이 달라질 수 있으므로 다시 굽는다.
+    writer.WriteU32(sparks::BytecodeFormatVersion);
     writer.WriteU32(static_cast<uint32>(closure.Size()));
     for (const usize index : closure) {
         const sparks::BytecodeModule& module = program.Module(index);

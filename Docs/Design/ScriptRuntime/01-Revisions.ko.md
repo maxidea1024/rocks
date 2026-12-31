@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 441(2027-01-01): 56장 설계 — EI7b1 복제 필드 등록(bytecode 형식 27, `FieldNetMeta` 변환, S1012). attribute 인자로 쓴 다른 모듈 상수의 변화를 reload가 놓치던 것도 고친다(7b-D9).
 - 개정 440(2026-12-28): 32.128절 — 레벨 편집 session의 프로그램 변화 알림(`ShellSparksEditScripts::SetChangeListener`, `SparksProgramChange`). 정본은 [SparksLevelScriptCommands](../SparksLevelScriptCommands.ko.md) 3.4절.
 - 개정 439(2026-12-27): EI13b3 리뷰 반영(55.4절) — `ButtonPressResult::failure`로 실패한 단계를 갈라 알림의 원인을 고른다. 버튼만 있는 범주의 제목을 번역되는 범주 문구로, 행 tag를 순번 대신 묶음 경로로, 첫 측정 폭을 2000으로 바꾸고, 검색 글에 도움말을 더했다. 간격은 UE 값으로 적었다.
 - 개정 438(2026-12-27): EI13b3 상세 설계(55.4절 b3-D1–D8) — 버튼 줄을 배치 함수보다 먼저 적는 자리, 하위 묶음, 검색, 누르기, 실패 알림, 버튼을 두지 않는 문서.

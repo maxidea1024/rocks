@@ -120,4 +120,22 @@ inline bool EmptyLiteral(StringView source) noexcept {
     return !reader.Next(byte);
 }
 
+// 문자열 리터럴 원문의 값이 ASCII 식별자인지다(`Group:` — 엔진 등록의 규칙).
+inline bool IdentifierLiteral(StringView source) noexcept {
+    StringLiteralReader reader(source);
+    uint8 byte = 0;
+    bool first = true;
+    while (reader.Next(byte)) {
+        const bool letter =
+            (byte >= 'A' && byte <= 'Z') || (byte >= 'a' && byte <= 'z') || byte == '_';
+        if (!letter && (first || byte < '0' || byte > '9')) {
+            return false;
+        }
+
+        first = false;
+    }
+
+    return !first;
+}
+
 } // namespace rocks::sparks::detail

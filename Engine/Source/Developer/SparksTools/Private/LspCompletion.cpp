@@ -1176,6 +1176,8 @@ bool LspCompletionCollector::AddAttributeArguments() noexcept {
     }
 
     const bool isFirst = open + 1 == hole_;
+    const uint32 owner = EnclosingType();
+    const bool inStruct = owner != NoSymbol && SymbolAt(owner).kind == SymbolKind::Struct;
     for (const LanguageAttributeArgument& entry : LanguageAttributeArguments()) {
         if (entry.attribute == name && entry.stage + 1 > stage &&
             isWritten(labelOf(entry), false)) {
@@ -1194,7 +1196,7 @@ bool LspCompletionCollector::AddAttributeArguments() noexcept {
             (entry.needsFirst && isFirst) ||
             (!entry.firstWord.IsEmpty() && !isFirst && TokenText(open + 1) != entry.firstWord) ||
             (!entry.excludes.IsEmpty() && isWritten(entry.excludes, false)) ||
-            (core_ && entry.fullOnly)) {
+            (core_ && entry.fullOnly) || (inStruct && entry.classOnly)) {
             continue;
         }
 

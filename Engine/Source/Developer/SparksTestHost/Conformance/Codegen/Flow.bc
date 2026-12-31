@@ -75,6 +75,7 @@ class0 = Mover : ScriptableComponent s1 r1 b0 init Mover.$init base 5a7e00000000
   field Cue r0 x1 SoundAsset edit target 5a7e000000000000000000000000000e
   field Speed s0 x1 float net
   handler Owner.Damaged Mover.on Owner.Damaged await skipWhileBusy ref11 -> ref14
+net0 = Mover.Speed everyone
 
 function Wrap  scalar=8/8 ref=0/0 buf=0/0 params=1/0/0 returns sx4
   body c0e1db82d155596e2c3b6bf34caeb38de354ea2a9da5604e7a2607fd60064ba4

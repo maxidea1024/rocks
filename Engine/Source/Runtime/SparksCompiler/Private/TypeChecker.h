@@ -284,8 +284,30 @@ private:
     // Min ≤ Max인지다. 아니면 last(뒤에 쓴 인자)에 S0623을 내고 false다.
     bool CheckRangeOrder(const CheckContext& context, uint32 last, uint32 type,
                          const ConstantValue& minimum, const ConstantValue& maximum) noexcept;
-    void CheckNetArguments(const CheckContext& context, uint32 declaration,
+    void CheckNetArguments(const CheckContext& context, uint32 declaration, uint32 attribute,
                            Span<const uint32> arguments) noexcept;
+    // `@net`의 범위가 엔진이 받는 것인지다(두 끝이 다르고, 실수면 정밀도가 있고 칸 수가 상한
+    // 안 — ScriptRuntime 56장 7b-D1). 아니면 last에 S0623을 내고 false다.
+    bool CheckNetRange(const CheckContext& context, uint32 last, uint32 type,
+                       const ConstantValue& minimum, const ConstantValue& maximum,
+                       const ConstantValue& precision) noexcept;
+    // `@net` 인자의 값이다(쓰지 않은 칸은 기본값). group은 문자열 리터럴 원문이다(따옴표 포함).
+    // readable이 false면 읽지 못한 값이 있다(검사가 이미 알렸다).
+    struct NetFieldAttribute {
+        BytecodeNetCondition condition = BytecodeNetCondition::None;
+        bool predicted = false;
+        bool hasRange = false;
+        bool readable = true;
+        ConstantValue minimum;
+        ConstantValue maximum;
+        double precision = 0.0;
+        uint32 maxCount = 0;
+        uint32 maxElementBytes = 0;
+        StringView group;
+    };
+    // 필드 선언의 `@net` 인자를 out에 읽는다(type — 필드 타입). `@net`이 없으면 false다.
+    bool NetAttributeOf(uint32 module, uint32 declaration, uint32 type,
+                        NetFieldAttribute& out) noexcept;
     void CheckRpcArguments(const CheckContext& context, uint32 attribute,
                            Span<const uint32> arguments) noexcept;
     // 함수 선언의 `@rpc(Server, Validate: F)`에서 이름 F의 노드다(없으면 NoNode).
@@ -393,6 +415,48 @@ private:
     ExpressionValue RpcMember(const CheckContext& context, uint32 node, uint32 prefix,
                               StringView name) noexcept;
     void CheckNetwork(uint32 module) noexcept;
+
+    // ---- 복제 값의 모양과 상한(CheckNetLimits.cpp, ScriptRuntime 56장 7b-D3·D4) ----
+    enum class NetObstacle : uint8 {
+        None,
+        OptionalContainer, // `Array<T>?`
+        NestedContainer,   // 컨테이너가 바로 담은 컨테이너나 `T?` 값
+        KeyType,           // 키가 될 수 없는 타입
+        SelfReference      // 자기 자신을 담는 struct
+    };
+    enum class NetStructState : uint8 {
+        Unknown,
+        Computing,
+        Known
+    };
+    struct NetValueFacts {
+        uint64 bits = 0;    // 가장 클 때의 bit 수(모르는 타입은 0)
+        uint64 largest = 0; // 그 안의 가장 큰 컨테이너의 bit 수
+        NetObstacle obstacle = NetObstacle::None;
+        NetStructState state = NetStructState::Unknown; // netStructs_의 기억 표지
+        uint32 culprit = NoType;                        // obstacle을 만든 타입
+    };
+    bool IsNetContainer(uint32 value) const noexcept;
+    bool IsNetKey(uint32 type) const noexcept;
+    // null을 스스로 나타내는 참조인지다(`T?`여도 따로 보내는 bit가 없다).
+    bool IsNullableReference(uint32 value) const noexcept;
+    // count는 type이 컨테이너일 때의 원소 상한, textBytes는 문자열 하나의 byte 상한이다.
+    // predicted는 `Predicted` 필드 안인지다(엔진이 실수를 온전한 정밀도로 둔다 — struct 멤버까지
+    // 이어진다).
+    NetValueFacts NetFactsOf(uint32 type, uint32 count, uint32 textBytes, bool predicted) noexcept;
+    NetValueFacts NetPlainFacts(uint32 value, uint32 textBytes, bool predicted) noexcept;
+    // 필드나 struct 멤버 하나의 값이다(`@net` 인자의 상한·범위·정밀도를 쓴다).
+    NetValueFacts NetMemberFacts(uint32 type, const NetFieldAttribute& attribute,
+                                 bool predicted) noexcept;
+    NetValueFacts NetStructFacts(uint32 value, uint32 symbol, bool predicted) noexcept;
+    // 보낼 수 없는 모양이면 S1002를 내고 true다.
+    bool ReportNetObstacle(const CheckContext& context, uint32 at,
+                           const NetValueFacts& facts) noexcept;
+    // 저장 가능 판정을 지난 `@net` 필드의 모양(S1002)과 컨테이너 크기(S1012)다.
+    void CheckNetField(const CheckContext& context, uint32 declaration, uint32 at,
+                       uint32 type) noexcept;
+    // 클래스 사슬의 `@net` 필드 수와 그룹 수다(S1012 — 넘게 만든 클래스에서 한 번).
+    void CheckNetClassLimits(const CheckContext& context, uint32 symbol) noexcept;
     // 권한 시험(`Owner.HasAuthority`, Actor의 `HasAuthority`, 그것을 한 항으로 둔 `&&`)인지다.
     bool IsAuthorityTest(uint32 module, uint32 expression) const noexcept;
     // 부정 권한 시험(`!HasAuthority`, 그것을 한 항으로 둔 `||`)인지다: 거짓이면 권한이 있다.
@@ -771,6 +835,8 @@ private:
     Array<uint8> stripMarks_;
     // IsStorableType 기억 표(타입 × 객체 허용 여부 → StorableState).
     Array<uint8> storable_;
+    // NetStructFacts 기억 표(struct 심볼 번호 × 2 + predicted → 결과).
+    Array<NetValueFacts> netStructs_;
     Array<uint32> dispatchFirst_;
     Array<uint32> dispatchBodies_;
 };

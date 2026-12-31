@@ -171,6 +171,28 @@ class Ranged : WorldService {
 }
 )";
 
+// 복제 필드 표(형식 27 — ScriptRuntime 56장 7b-D5) 시험의 모듈이다. Local과 Gear.Weight는 `@net`이
+// 없다.
+constexpr StringView NetFieldProgram = R"(struct Gear {
+    @net(MaxCount: 16) var Label: string = "";
+    var Weight: int = 0;
+    @net(Min: 0, Max: 1, Precision: 0.5) var Fill: float32 = 0.0;
+}
+
+class Netted : WorldService {
+    @net var Plain: int = 0;
+    var Local: int = 0;
+    @net(OwnerOnly, Predicted) var Charge: float = 0.0;
+    @net(SkipOwner, Group: "Team") var Marked: bool = false;
+    @net(Min: -5, Max: 10) var Small: int8 = 0;
+    @net(Min: 1, Max: 9) var Count: uint64? = null;
+    @net(MaxCount: 4, MaxElementBytes: 24) var Names: Map<int, string> = [];
+    @net(InitialOnly, Precision: 0.1) var Spot: vec3 = vec3(0.0, 0.0, 0.0);
+    @net(MaxCount: 32) var Note: string? = null;
+    @net var Held: Gear = Gear();
+}
+)";
+
 // `@editorButton` 함수 표(형식 26 — ScriptRuntime 55장 55.4절) 시험의 모듈이다. 파생 class가 먼저
 // 선언돼도 기반 class가 앞 번호다. Panel은 초기화 본문, hook, handler와 버튼 아닌 메서드를 함께
 // 갖는다.
@@ -439,6 +461,11 @@ TEST(SparksBytecodeFile_FormatTampering) {
           BytecodeLoadError::BadMagic);
     CHECK(tampered([](Array<uint8>& bytes) noexcept { bytes[4] += 1; }) ==
           BytecodeLoadError::UnsupportedVersion);
+    // 앞 형식의 파일도 내용을 보기 전에 버전으로 거부한다.
+    CHECK(tampered([](Array<uint8>& bytes) noexcept {
+              CHECK(bytes[4] == BytecodeFormatVersion);
+              bytes[4] = static_cast<uint8>(BytecodeFormatVersion - 1);
+          }) == BytecodeLoadError::UnsupportedVersion);
     CHECK(tampered([](Array<uint8>& bytes) noexcept {
               static_cast<void>(bytes.TryResize(bytes.Size() - 1));
           }) == BytecodeLoadError::Truncated);
@@ -1342,6 +1369,201 @@ TEST(SparksBytecodeFile_EditRangeTable) {
             changed.editRanges[0].owner = static_cast<BytecodeEditOwner>(9);
         } else {
             changed.editRanges[0].kind = static_cast<BytecodeEditNumberKind>(9);
+        }
+
+        Array<uint8> bad(allocator);
+        REQUIRE(WriteBytecodeFile(changed, bad));
+        CHECK(ReadError(allocator, bad.View()) == Bad);
+    }
+}
+
+// 복제 필드 표(형식 27 — ScriptRuntime 56장 7b-D5): `@net` 클래스 필드가 인자가 없어도 하나씩 필드
+// 순으로, 그 뒤에 `@net` struct 멤버가 온다. 왕복이 같은 byte이고 덤프가 보인다. verifier는 정의 밖
+// 값, 순서·중복, 짝이 없는 항목과 빠진 항목, 컴파일러가 거부하는 인자 조합을, 읽기는 정의 밖 owner·
+// 조건·종류 byte를 거부한다.
+TEST(SparksBytecodeFile_NetFieldTable) {
+    SystemAllocator allocator;
+    Array<uint8> file(allocator);
+    REQUIRE(CompileFile(allocator, file, NetFieldProgram));
+    BytecodeModule loaded(allocator);
+    BytecodeRejection rejection;
+    REQUIRE(ReadBytecodeFile(file.View(), loaded, rejection));
+    enum Entry : usize {
+        Plain,
+        Charge,
+        Marked,
+        Small,
+        Count,
+        Names,
+        Spot,
+        Note,
+        Held,
+        Label,
+        Fill
+    };
+    REQUIRE(loaded.netFields.Size() == Fill + 1);
+    const auto nameOf = [&](usize at) noexcept {
+        const BytecodeNetField& net = loaded.netFields[at];
+        return loaded.String(net.owner == BytecodeEditOwner::ClassField
+                                 ? loaded.classFields[net.field].name
+                                 : loaded.typeFields[net.field].name);
+    };
+    CHECK(nameOf(Plain) == "Plain" && nameOf(Held) == "Held");
+    CHECK(nameOf(Label) == "Label" && nameOf(Fill) == "Fill");
+    CHECK(loaded.netFields[Plain].flags == 0);
+    CHECK(loaded.netFields[Plain].group == NoBytecodeIndex);
+    CHECK(loaded.netFields[Charge].condition == BytecodeNetCondition::OwnerOnly);
+    CHECK(loaded.netFields[Charge].flags == BytecodeNetPredicted);
+    CHECK(loaded.netFields[Marked].condition == BytecodeNetCondition::SkipOwner);
+    CHECK(loaded.String(loaded.netFields[Marked].group) == "Team");
+    CHECK(loaded.netFields[Small].flags == BytecodeNetRange);
+    CHECK(loaded.netFields[Small].rangeKind == BytecodeEditNumberKind::Int);
+    CHECK(static_cast<int64>(loaded.netFields[Small].min) == -5);
+    CHECK(loaded.netFields[Small].max == 10);
+    CHECK(loaded.netFields[Count].rangeKind == BytecodeEditNumberKind::UInt);
+    CHECK(loaded.netFields[Names].maxCount == 4);
+    CHECK(loaded.netFields[Names].maxElementBytes == 24);
+    CHECK(loaded.netFields[Spot].condition == BytecodeNetCondition::InitialOnly);
+    CHECK(loaded.netFields[Spot].precision == 0.1);
+    CHECK(loaded.netFields[Note].maxCount == 32);
+    CHECK(loaded.netFields[Label].owner == BytecodeEditOwner::StructMember);
+    CHECK(platform::BitCast<double>(loaded.netFields[Fill].max) == 1.0);
+
+    Array<uint8> again(allocator);
+    REQUIRE(WriteBytecodeFile(loaded, again));
+    REQUIRE(again.Size() == file.Size());
+    bool same = true;
+    for (usize index = 0; index < file.Size(); ++index) {
+        same = same && file[index] == again[index];
+    }
+
+    CHECK(same);
+    StringBuilder<16384> dump(allocator);
+    REQUIRE(AppendBytecodeDump(dump, loaded));
+    CHECK(dump.View().Contains("net0 = Netted.Plain everyone\n"));
+    CHECK(dump.View().Contains("net1 = Netted.Charge owner-only predicted\n"));
+    CHECK(dump.View().Contains("net2 = Netted.Marked skip-owner group=Team\n"));
+    CHECK(dump.View().Contains("net3 = Netted.Small everyone min=-5 max=10\n"));
+    CHECK(dump.View().Contains("net5 = Netted.Names everyone count=4 element-bytes=24\n"));
+    CHECK(dump.View().Contains("net9 = Gear.Label everyone count=16\n"));
+
+    auto verify = [&](auto&& change) noexcept {
+        BytecodeModule module(allocator);
+        BytecodeRejection read;
+        if (!ReadBytecodeFile(file.View(), module, read)) {
+            return BytecodeLoadError::Truncated;
+        }
+
+        change(module);
+        return VerifyBytecode(module).error;
+    };
+    constexpr BytecodeLoadError Bad = BytecodeLoadError::BadTable;
+    CHECK(verify([](BytecodeModule&) noexcept {}) == BytecodeLoadError::None);
+    // 항목 하나의 칸을 바꾼다.
+    auto withEntry = [&](usize at, auto&& change) noexcept {
+        return verify([&](BytecodeModule& m) noexcept { change(m.netFields[at]); });
+    };
+    using Net = BytecodeNetField;
+    CHECK(withEntry(Plain, [](Net& n) noexcept { n.owner = BytecodeEditOwner::Count; }) == Bad);
+    CHECK(withEntry(Plain, [](Net& n) noexcept { n.condition = BytecodeNetCondition::Count; }) ==
+          Bad);
+    CHECK(withEntry(Small, [](Net& n) noexcept { n.rangeKind = BytecodeEditNumberKind::Count; }) ==
+          Bad);
+    CHECK(withEntry(Plain, [](Net& n) noexcept { n.flags = 1u << 2; }) == Bad);
+    CHECK(withEntry(Held, [](Net& n) noexcept { n.field = 999; }) == Bad);
+    // 그룹 이름: 없는 문자열, 식별자가 아닌 문자열.
+    CHECK(withEntry(Marked, [](Net& n) noexcept { n.group = 9999; }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.netFields[Marked].group = m.classFields[m.netFields[Names].field].type;
+          }) == Bad);
+    // Predicted는 조건 없음이나 OwnerOnly뿐이고 그룹이 없다.
+    CHECK(withEntry(Marked, [](Net& n) noexcept { n.flags = BytecodeNetPredicted; }) == Bad);
+    CHECK(withEntry(Charge, [](Net& n) noexcept {
+              n.condition = BytecodeNetCondition::InitialOnly;
+          }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.netFields[Charge].group = m.netFields[Marked].group;
+          }) == Bad);
+    CHECK(withEntry(Charge, [](Net& n) noexcept { n.condition = BytecodeNetCondition::None; }) ==
+          BytecodeLoadError::None);
+    // 범위: 표지 없는 값, 같은 두 끝, 뒤집힘, 타입 밖, 다른 종류, 숫자가 아닌 필드.
+    CHECK(withEntry(Plain, [](Net& n) noexcept { n.max = 1; }) == Bad);
+    CHECK(withEntry(Small, [](Net& n) noexcept { n.max = n.min; }) == Bad);
+    CHECK(withEntry(Small, [](Net& n) noexcept { n.min = 11; }) == Bad);
+    CHECK(withEntry(Small, [](Net& n) noexcept { n.max = 128; }) == Bad);
+    CHECK(withEntry(Small, [](Net& n) noexcept {
+              n.rangeKind = BytecodeEditNumberKind::UInt;
+              n.min = 0;
+          }) == Bad);
+    CHECK(withEntry(Held, [](Net& n) noexcept {
+              n.flags = BytecodeNetRange;
+              n.max = 1;
+          }) == Bad);
+    // 실수 범위는 정밀도가 있어야 하고 칸 수가 2^32 - 1까지다.
+    CHECK(withEntry(Fill, [](Net& n) noexcept { n.precision = 0.0; }) == Bad);
+    CHECK(withEntry(Fill, [](Net& n) noexcept { n.precision = 1.0e-10; }) == Bad);
+    CHECK(withEntry(Fill, [](Net& n) noexcept {
+              n.max = platform::BitCast<uint64>(4294967295.0);
+              n.precision = 1.0;
+          }) == BytecodeLoadError::None);
+    CHECK(withEntry(Fill, [](Net& n) noexcept {
+              n.max = platform::BitCast<uint64>(4294967296.0);
+              n.precision = 1.0;
+          }) == Bad);
+    // 정밀도는 실수와 vec3, 음수와 비유한은 아니다.
+    CHECK(withEntry(Plain, [](Net& n) noexcept { n.precision = 1.0; }) == Bad);
+    CHECK(withEntry(Spot, [](Net& n) noexcept { n.precision = -1.0; }) == Bad);
+    CHECK(withEntry(Spot, [](Net& n) noexcept {
+              n.precision = NumericLimits<double>::Max() * 2.0;
+          }) == Bad);
+    // 상한: 값의 범위와 필드 타입.
+    CHECK(withEntry(Note, [](Net& n) noexcept { n.maxCount = BytecodeNetMaxCount; }) ==
+          BytecodeLoadError::None);
+    CHECK(withEntry(Note, [](Net& n) noexcept { n.maxCount = BytecodeNetMaxCount + 1; }) == Bad);
+    CHECK(withEntry(Names, [](Net& n) noexcept { n.maxElementBytes = BytecodeNetMaxCount + 1; }) ==
+          Bad);
+    CHECK(withEntry(Plain, [](Net& n) noexcept { n.maxCount = 1; }) == Bad);
+    CHECK(withEntry(Note, [](Net& n) noexcept { n.maxElementBytes = 1; }) == Bad);
+    // struct 멤버는 값 인자만, 하나 이상이다.
+    CHECK(withEntry(Label, [](Net& n) noexcept { n.maxCount = 0; }) == Bad);
+    CHECK(withEntry(Label,
+                    [](Net& n) noexcept { n.condition = BytecodeNetCondition::OwnerOnly; }) == Bad);
+    CHECK(withEntry(Label, [](Net& n) noexcept { n.flags = BytecodeNetPredicted; }) == Bad);
+    // 순서·중복, 빠진 항목, `@net` bit가 없는 필드의 항목.
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              const Net swapped = m.netFields[Plain];
+              m.netFields[Plain] = m.netFields[Charge];
+              m.netFields[Charge] = swapped;
+          }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              const Net swapped = m.netFields[Held];
+              m.netFields[Held] = m.netFields[Label];
+              m.netFields[Label] = swapped;
+          }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept { m.netFields[Charge] = m.netFields[Plain]; }) ==
+          Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              static_cast<void>(m.netFields.TryResize(m.netFields.Size() - 1));
+          }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.classFields[m.netFields[Plain].field].attributes &= ~BytecodeFieldNet;
+          }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.classFields[m.netFields[Plain].field + 1].attributes |= BytecodeFieldNet;
+          }) == Bad);
+
+    // 정의 밖 owner·조건·종류 byte는 읽기가 거부한다(쓰기는 값을 그대로 싣는다).
+    for (usize which = 0; which < 3; ++which) {
+        BytecodeModule changed(allocator);
+        BytecodeRejection read;
+        REQUIRE(ReadBytecodeFile(file.View(), changed, read));
+        Net& entry = changed.netFields[Plain];
+        if (which == 0) {
+            entry.owner = static_cast<BytecodeEditOwner>(9);
+        } else if (which == 1) {
+            entry.condition = static_cast<BytecodeNetCondition>(9);
+        } else {
+            entry.rangeKind = static_cast<BytecodeEditNumberKind>(9);
         }
 
         Array<uint8> bad(allocator);

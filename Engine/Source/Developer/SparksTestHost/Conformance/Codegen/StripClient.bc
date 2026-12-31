@@ -42,6 +42,7 @@ class0 = Chest : ScriptableComponent s2 r0 b0 init Chest.$init base 5a7e00000000
   field Local s1 x1 int
   hook Enable Chest.on Enable
   hook Tick Chest.on Tick
+net0 = Chest.Open everyone
 
 function GoneSound  scalar=0/1 ref=0/0 buf=0/0 params=0/0/0 returns sx1
   body ff52fab003c11fd6b1d5ee3b0f2670402d473caa6ac10fd3e42dceb7225b2ef5

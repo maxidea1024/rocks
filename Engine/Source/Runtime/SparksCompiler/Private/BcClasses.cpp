@@ -1,3 +1,4 @@
+#include "AttributeValues.h"
 #include "BcEncoder.h"
 #include "IrBuilder.h"
 #include "LanguageNames.h"
@@ -429,6 +430,13 @@ bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
                     return NoBytecodeIndex;
                 }
 
+                // 형식 27(ScriptRuntime 56장 7b-D5): 복제 필드 항목.
+                if ((field.attributes & BytecodeFieldNet) != 0 &&
+                    !AddNetField(memberSymbol, module_, member, BytecodeEditOwner::ClassField,
+                                 static_cast<uint32>(out_.classFields.Size()))) {
+                    return NoBytecodeIndex;
+                }
+
                 stored.slots[bank] = static_cast<uint16>(stored.slots[bank] + layout.slots);
                 if (!out_.classFields.TryPushBack(field)) {
                     Fail(ErrorCode::OutOfMemory);
@@ -644,6 +652,61 @@ bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
     return checker_.binder_.error_ == ErrorCode::None;
 }
 
+namespace {
+
+BytecodeEditNumberKind RangeKind(const NumericInfo& numeric) noexcept {
+    return numeric.kind == NumericKind::Signed     ? BytecodeEditNumberKind::Int
+           : numeric.kind == NumericKind::Unsigned ? BytecodeEditNumberKind::UInt
+                                                   : BytecodeEditNumberKind::Float;
+}
+
+// 범위 값의 bit다. 정수는 정확한 값(int64 bit·uint64), 실수는 double bit다(f3b-D3).
+uint64 RangeBits(BytecodeEditNumberKind kind, const ConstantValue& value) noexcept {
+    if (kind != BytecodeEditNumberKind::Float) {
+        return value.negative ? 0 - value.magnitude : value.magnitude;
+    }
+
+    return platform::BitCast<uint64>(BoundOf(value));
+}
+
+} // namespace
+
+bool BytecodeEncoder::AddNetField(uint32 symbol, uint32 module, uint32 declaration,
+                                  BytecodeEditOwner owner, uint32 field) noexcept {
+    const uint32 type = checker_.FieldType(symbol);
+    TypeChecker::NetFieldAttribute attribute;
+    if (!checker_.NetAttributeOf(module, declaration, type, attribute) || !attribute.readable) {
+        return Fail(ErrorCode::InvalidArgument); // 검사를 통과한 선언이다(계약 위반)
+    }
+
+    BytecodeNetField net;
+    net.owner = owner;
+    net.condition = attribute.condition;
+    net.field = field;
+    net.flags = attribute.predicted ? BytecodeNetPredicted : uint8(0);
+    if (attribute.hasRange) {
+        net.flags |= BytecodeNetRange;
+        net.rangeKind = RangeKind(checker_.Numeric(checker_.NonOptional(type)));
+        net.min = RangeBits(net.rangeKind, attribute.minimum);
+        net.max = RangeBits(net.rangeKind, attribute.maximum);
+    }
+
+    net.precision = attribute.precision;
+    net.maxCount = attribute.maxCount;
+    net.maxElementBytes = attribute.maxElementBytes;
+    if (!attribute.group.IsEmpty()) {
+        net.group = AddDecodedString(attribute.group, false);
+    }
+
+    Array<BytecodeNetField>& table =
+        owner == BytecodeEditOwner::ClassField ? out_.netFields : memberNets_;
+    if (auto pushed = table.TryPushBack(net); !pushed) {
+        return Fail(pushed.Error());
+    }
+
+    return checker_.binder_.error_ == ErrorCode::None;
+}
+
 bool BytecodeEncoder::AddEditRange(uint32 symbol, uint32 module, uint32 declaration,
                                    BytecodeEditOwner owner, uint32 field) noexcept {
     const NumericInfo numeric = checker_.Numeric(checker_.FieldType(symbol));
@@ -664,25 +727,11 @@ bool BytecodeEncoder::AddEditRange(uint32 symbol, uint32 module, uint32 declarat
     BytecodeEditRange range;
     range.owner = owner;
     range.field = field;
-    range.kind = numeric.kind == NumericKind::Signed     ? BytecodeEditNumberKind::Int
-                 : numeric.kind == NumericKind::Unsigned ? BytecodeEditNumberKind::UInt
-                                                         : BytecodeEditNumberKind::Float;
+    range.kind = RangeKind(numeric);
     range.flags = static_cast<uint8>((attribute.hasMin ? BytecodeEditMinSet : 0u) |
                                      (attribute.hasMax ? BytecodeEditMaxSet : 0u));
-    // 정수는 정확한 값(int64 bit·uint64), 실수는 double bit다(f3b-D3).
-    const auto bits = [&](const ConstantValue& value) noexcept -> uint64 {
-        if (range.kind != BytecodeEditNumberKind::Float) {
-            return value.negative ? 0 - value.magnitude : value.magnitude;
-        }
-
-        const double magnitude = static_cast<double>(value.magnitude);
-        const double number = value.kind == ConstantValue::Kind::Integer
-                                  ? (value.negative ? -magnitude : magnitude)
-                                  : value.real;
-        return platform::BitCast<uint64>(number);
-    };
-    range.min = attribute.hasMin ? bits(attribute.min) : 0;
-    range.max = attribute.hasMax ? bits(attribute.max) : 0;
+    range.min = attribute.hasMin ? RangeBits(range.kind, attribute.min) : 0;
+    range.max = attribute.hasMax ? RangeBits(range.kind, attribute.max) : 0;
     Array<BytecodeEditRange>& table =
         owner == BytecodeEditOwner::ClassField ? out_.editRanges : memberRanges_;
     if (auto pushed = table.TryPushBack(range); !pushed) {
@@ -732,12 +781,20 @@ bool BytecodeEncoder::AppendMemberRanges() noexcept {
         }
     }
 
+    for (const BytecodeNetField& net : memberNets_) {
+        if (auto pushed = out_.netFields.TryPushBack(net); !pushed) {
+            Fail(pushed.Error());
+            return false;
+        }
+    }
+
     memberRanges_.Clear();
+    memberNets_.Clear();
     return true;
 }
 
 bool BytecodeEncoder::MemberRangesFlushed() noexcept {
-    if (!memberRanges_.IsEmpty()) {
+    if (!memberRanges_.IsEmpty() || !memberNets_.IsEmpty()) {
         Fail(ErrorCode::InvalidArgument); // AppendMemberRanges 뒤에 붙은 범위다(계약 위반)
         return false;
     }
