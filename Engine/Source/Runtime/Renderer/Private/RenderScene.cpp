@@ -2087,6 +2087,8 @@ void RenderScene::BuildSectionItems(uint32 row, uint32 order, RenderMeshId mesh,
             (material->traits.usesWpo && material->traits.alwaysEvaluatesWpo);
         totals.worldOffsetExtent =
             math::Max(totals.worldOffsetExtent, material->maxWorldPositionOffset);
+        totals.animatesPixelShape =
+            totals.animatesPixelShape || material->traits.animatesPixelShape;
         // 대체 메시로 그릴 때는 밀지 않지만, 무엇으로 그릴지는 view마다 정한다.
         if (material->traits.usesDisplacement) {
             totals.displacementReach =
@@ -2257,6 +2259,7 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
     sections.firstLodWorldOffsetExtent = firstExtent;
     sections.displacementReach = totals.displacementReach;
     sections.pixelAnimation = totals.pixelAnimation;
+    sections.animatesPixelShape = totals.animatesPixelShape;
     if (changed) {
         UpdatePaddedBounds(row);
     }

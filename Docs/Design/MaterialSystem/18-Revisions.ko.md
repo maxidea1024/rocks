@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 224 | 2026-12-31 | 8.3절: 머티리얼 셰이더 특성 `animatesPixelShape`(버전 28. 27은 21.6절의 것이고 다른 브랜치에 있다). opacity mask나 pixel depth offset이 시간이나 카메라를 읽는지 IR에서 찾아, 그림자 캐시가 늘 다시 그릴 물체를 가려낸다([VirtualShadows](../VirtualShadows/09-CacheBuild.ko.md) 9.7절). 정규 바이트가 1 byte 늘어 모든 머티리얼을 다시 쿠킹한다 |
 | 215 | 2026-12-30 | 21장: 머티리얼 그래프가 정한 물리 재질을 광선으로 묻는 기능의 설계(UE RenderTrace 플러그인). 노드와 요청 API는 플러그인, 그리기는 렌더러다. 물리 재질은 텍스처와 같은 Hard 참조 표로 갖는다. 코드는 없다 |
 | 214 | 2026-12-30 | 4장·12.8절·19장: Polyte 대체 머티리얼 `virtualizedGeometryOverride`를 Soft 참조로 바꾸고 인스턴스에 `overrideVirtualizedGeometry`를 더한다. 쿠킹이 더는 막지 않는다(설계 [Polyte 12장](../Polyte/12-MaterialOverride.ko.md), 구현 PY17) |
 | 213 | 2026-12-29 | 6.8절: 번역 규칙 버전 16. 런타임 가상 텍스처의 읽기가 adaptive 에셋을 받고(VirtualTexture 11장), 그 UV의 생성 원문이 달라짐. |

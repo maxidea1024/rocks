@@ -436,6 +436,13 @@ public:
         return rows_[row].pixelAnimation;
     }
 
+    // 물체가 가만히 있어도 화소의 모양이 달라지는가다: opacity mask나 pixel depth offset이 시간이나
+    // 카메라를 읽는 머티리얼의 section이 하나라도 있다(MaterialShaderTraits::animatesPixelShape —
+    // Docs/Design/VirtualShadows 9.7절). LOD 목록이 있는 묶음은 모든 LOD를 본다.
+    bool AnimatesPixelShape(uint32 row) const noexcept {
+        return rows_[row].animatesPixelShape;
+    }
+
     // 머티리얼이 거리장에 넣을 수 있는 구성인가다(37.5b절 1 — UE StaticMeshSceneProxy):
     // 불투명·마스크 section이 하나 이상이고 하늘·Single Layer Water section이 없다. 바뀌면 변경
     // 행이 된다.
@@ -970,6 +977,8 @@ private:
         float firstLodWorldOffsetExtent = 0.0f;
         // 화소 애니메이션 머티리얼의 불투명 section이 있는가다(54.1절 5).
         bool pixelAnimation = false;
+        // 화소의 모양이 시간이나 카메라에 따라 달라지는 section이 있는가다.
+        bool animatesPixelShape = false;
         // 거리장에 넣을 수 있는 머티리얼 구성인가다(37.5b절 1).
         bool distanceField = false;
         PolyteMaterials polyte = PolyteMaterials::Unsupported;
@@ -1014,6 +1023,7 @@ private:
         bool worldOffsetAlways = false;
         float displacementReach = 0.0f;
         bool pixelAnimation = false;
+        bool animatesPixelShape = false;
         // 거리장 구성이다(37.5b절 1).
         bool opaqueSection = false;
         bool excludedSection = false;

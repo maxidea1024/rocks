@@ -622,6 +622,64 @@ TEST(VirtualShadowSceneState_AlwaysEvaluatedOffsetsStayDynamic) {
     bench.scene.scene.Clear(bench.scene.meshes, bench.scene.materials);
 }
 
+// 화소의 모양이 달라지는 머티리얼은 정적 층에 두지 않는다. WPO가 거리로 꺼지는 물체도, 꺼진
+// 단계에서 모양이 계속 달라지므로 어느 단계에서도 정적이 아니다.
+TEST(VirtualShadowSceneState_AnimatedShapesStayDynamic) {
+    StateBench bench;
+    const RenderMaterialId material = PolyteSceneBench::WorldOffsetId;
+    RenderInstanceAdd add = renderer_test::InstanceAddOf(0, renderer_test::TranslationOf(300.0));
+    add.desc.sectionMaterials = Span<const RenderMaterialId>(&material, 1);
+    add.desc.worldPositionOffsetDisableDistance = 2000.0;
+    SceneChangeList changes;
+    changes.adds = Span<const RenderInstanceAdd>(&add, 1);
+    REQUIRE(bench.scene.ready && bench.scene.Apply(changes));
+    REQUIRE(bench.scene.Add(1, PolyteSceneBench::MaskedId) && bench.Update());
+    CHECK(bench.state.IsStatic(0) && bench.state.IsOffsetByDistance(0));
+    CHECK(bench.state.IsStatic(1) && !bench.state.Deforms(1));
+
+    PolyteSceneBench::Options options;
+    options.blendMode = BlendMode::Masked;
+    options.usesOpacityMask = true;
+    options.animatesPixelShape = true;
+    options.shaderSet = 0x73;
+    renderer_test::TestMaterial blinking(bench.scene.allocator, options);
+    options.usesWpo = true;
+    options.shaderSet = 0x74;
+    renderer_test::TestMaterial blinkingOffset(bench.scene.allocator, options);
+    options = {};
+    options.blendMode = BlendMode::Masked;
+    options.usesOpacityMask = true;
+    options.shaderSet = 0x75;
+    renderer_test::TestMaterial steady(bench.scene.allocator, options);
+    RenderMaterialTable& table = bench.scene.materials.table;
+    REQUIRE(blinking.ready && blinkingOffset.ready && steady.ready);
+    REQUIRE(table.Replace(material, blinkingOffset.Desc()) &&
+            table.Replace(PolyteSceneBench::MaskedId, blinking.Desc()));
+    bench.scene.scene.ApplyMaterialChanges(table, false);
+    table.ClearChanged();
+    REQUIRE(bench.scene.Apply() && bench.Update());
+    // 정적 층에 그려 둔 것을 지운다.
+    CHECK(bench.HasChanges(2, true));
+    for (uint32 row = 0; row < 2; ++row) {
+        CHECK(!bench.state.IsStatic(row) && bench.state.Deforms(row));
+        CHECK(!bench.state.IsOffsetByDistance(row));
+    }
+
+    // 쉬어도 돌아오지 않는다.
+    REQUIRE(bench.Rest(VirtualShadowStillUpdates + 2));
+    CHECK(!bench.state.IsStatic(0) && !bench.state.IsStatic(1) && bench.state.Changes().IsEmpty());
+
+    // 달라지지 않는 머티리얼로 바꾸면 쉰 뒤에 정적이 된다.
+    REQUIRE(table.Replace(PolyteSceneBench::MaskedId, steady.Desc()));
+    bench.scene.scene.ApplyMaterialChanges(table, false);
+    table.ClearChanged();
+    REQUIRE(bench.scene.Apply() && bench.Update());
+    CHECK(!bench.state.Deforms(1) && !bench.state.IsStatic(1));
+    REQUIRE(bench.Rest(VirtualShadowStillUpdates));
+    CHECK(bench.state.IsStatic(1) && !bench.state.IsStatic(0));
+    bench.scene.scene.Clear(bench.scene.meshes, bench.scene.materials);
+}
+
 // 할당이 실패하면 오류를 돌려주고, 다시 부르면 이어서 쓸 수 있다.
 TEST(VirtualShadowSceneState_SurvivesAllocationFailures) {
     StateBench bench;

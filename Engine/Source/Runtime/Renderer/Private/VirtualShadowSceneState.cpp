@@ -35,7 +35,7 @@ uint64 Mix(uint64 hash, uint64 value) noexcept {
 // 거리로 꺼지는 WPO만으로 달라지는 물체인가다. 스킨 메시나 거리로 갈리는 묶음은 WPO가 꺼져도
 // 달라진다.
 bool ChangesOnlyByOffset(const RenderScene& scene, uint32 row) noexcept {
-    if (!scene.WorldOffsetStopsByDistance(row)) {
+    if (!scene.WorldOffsetStopsByDistance(row) || scene.AnimatesPixelShape(row)) {
         return false;
     }
 
@@ -456,7 +456,7 @@ VirtualShadowSceneState::ReadTerrain(const VirtualShadowStateInputs& inputs,
     now.revision = table.Revision(row);
     now.heightmapRevision = desc.heightmapRevision;
     now.unbounded = table.HasUnboundedWorldOffset(row);
-    now.still = !table.WorldOffsetActive(row);
+    now.still = !table.ShapeChanges(row);
     // LOD마다 머티리얼이 다를 수 있다. 어느 LOD를 그렸는지는 페이지마다 다르므로 모두 본다.
     now.materials = HashOffset;
     for (int32 lod = 0; lod <= desc.lastLodIndex; ++lod) {

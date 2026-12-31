@@ -37,6 +37,8 @@ struct TestMaterialOptions {
     bool castsRayTracedShadow = true;
     bool usesWpo = false;
     bool usesPdo = false;
+    // opacity mask나 pixel depth offset이 시간이나 카메라를 읽는다.
+    bool animatesPixelShape = false;
     // Polyte의 변위 머티리얼이다(Polyte 9장).
     bool usesDisplacement = false;
     render::RenderMaterialDisplacement displacement;
@@ -117,6 +119,7 @@ struct TestMaterial {
         traits.castsRayTracedShadow = options.castsRayTracedShadow;
         traits.usesWpo = options.usesWpo;
         traits.usesPdo = options.usesPdo;
+        traits.animatesPixelShape = options.animatesPixelShape;
         traits.usesDisplacement = options.usesDisplacement;
         displacement = options.displacement;
         traits.usesDistortion = options.usesDistortion;

@@ -97,7 +97,7 @@ bool AnyViewDrawsPolyte(Span<const RenderViewResult> views) noexcept {
 }
 
 bool ShadowCasterDeforms(const RenderScene& scene, uint32 row) noexcept {
-    if (scene.WorldOffsetActive(row)) {
+    if (scene.WorldOffsetActive(row) || scene.AnimatesPixelShape(row)) {
         return true;
     }
 

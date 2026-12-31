@@ -377,6 +377,48 @@ TEST(VirtualShadowCasters_SelectsTerrain) {
     CHECK(bench.casters->TerrainRows().IsEmpty());
 }
 
+// 화소의 모양이 달라지는 머티리얼의 지형은, 정점을 옮기지 않아도 늘 동적 층에 그린다.
+TEST(VirtualShadowCasters_AnimatedTerrainStaysDynamic) {
+    SystemAllocator allocator;
+    renderer_test::TestMaterialOptions options;
+    options.blendMode = BlendMode::Masked;
+    options.usesOpacityMask = true;
+    options.animatesPixelShape = true;
+    options.shaderSet = 0x72;
+    const renderer_test::TestMaterial blinking(allocator, options);
+    ViewDrawsBench bench;
+    constexpr RenderMaterialId BlinkingId{SlotHandle{13, 1}};
+    REQUIRE(bench.ready && blinking.ready &&
+            bench.scene.materials.table.Add(BlinkingId, blinking.Desc()));
+    const RenderMaterialId mixed[] = {DrawMaterialId, BlinkingId};
+    RenderTerrainAdd adds[] = {{Terrain(0), TerrainAt(0.0)}, {Terrain(1), TerrainAt(200.0)}};
+    adds[1].desc.materials = mixed;
+    REQUIRE(bench.AddTerrains(adds));
+    const RenderTerrainTable& table = bench.scene.scene.Terrains();
+    CHECK(!table.ShapeChanges(0) && table.ShapeChanges(1));
+    CHECK(!table.WorldOffsetActive(1) && !table.HasUnboundedWorldOffset(1));
+
+    VirtualShadowCasterRules rules;
+    rules.terrain = true;
+    REQUIRE(bench.Collect(bench.lights.lamp, {}, rules));
+    const Span<const VirtualShadowTerrainRow> rows = bench.casters->TerrainRows();
+    REQUIRE(rows.Size() == 2);
+    CHECK(rows[0].caster.row == (table.GpuRow(0) | polyte_layout::PolyteDrawsStatic));
+    CHECK(rows[1].caster.row == (table.GpuRow(1) | polyte_layout::PolyteDeforms));
+
+    VirtualShadowSceneState state(bench.scene.allocator);
+    const PolyteRowSource source(bench.scene.scene, bench.scene.gpu, bench.scene.meshes,
+                                 bench.scene.polyte);
+    VirtualShadowStateInputs inputs;
+    inputs.scene = &bench.scene.scene;
+    inputs.polyte = &source;
+    inputs.terrain = true;
+    inputs.materials = &bench.scene.materials.table;
+    inputs.scheduler = &bench.scheduler;
+    REQUIRE(state.Update(inputs) && state.Changes().Size() == 2);
+    CHECK(state.Changes()[0].touchesStatic && !state.Changes()[1].touchesStatic);
+}
+
 // 지형의 상태를 지난번과 견주는 시험이다(9.1절). 물체는 없다.
 struct TerrainStateBench {
     explicit TerrainStateBench(ViewDrawsBench& owner) : bench(owner), state(owner.scene.allocator) {

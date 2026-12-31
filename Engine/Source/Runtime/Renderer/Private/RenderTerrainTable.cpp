@@ -527,10 +527,12 @@ void RenderTerrainTable::UpdateWorldOffsets(const RenderMaterialTable& materials
         }
 
         bool active = false;
+        bool animated = false;
         bool bounded = true;
         float extent = 0.0f;
         for (const RenderMaterialId id : row.desc.materials) {
             const RenderMaterial* const material = id.IsNull() ? nullptr : materials.Find(id);
+            animated = animated || (material != nullptr && material->traits.animatesPixelShape);
             if (material == nullptr || !material->traits.usesWpo) {
                 continue;
             }
@@ -545,6 +547,7 @@ void RenderTerrainTable::UpdateWorldOffsets(const RenderMaterialTable& materials
         const bool changed = row.worldOffsetExtent != extent;
         row.worldOffsetActive = active;
         row.worldOffsetExtent = extent;
+        row.animatesPixelShape = animated;
         if (changed) {
             SyncGpuRow(row, gpuScene);
         }

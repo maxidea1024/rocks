@@ -234,6 +234,7 @@ TEST(MaterialShaderTraits_CanonicalBytes) {
     traits.castsRayTracedShadow = false;
     traits.virtualTextureOutputs = 0xA5;
     traits.usesVirtualTexture = true;
+    traits.animatesPixelShape = true;
     String bent(env.allocator);
     REQUIRE(bent.TryAssign("BentNormal"));
     REQUIRE(traits.customOutputs.TryPushBack(Move(bent)));
@@ -302,6 +303,7 @@ TEST(MaterialShaderTraits_CanonicalBytes) {
     CHECK(!fixed.castsRayTracedShadow && !read.castsRayTracedShadow);
     CHECK(fixed.virtualTextureOutputs == 0xA5 && read.virtualTextureOutputs == 0xA5);
     CHECK(fixed.usesVirtualTexture && read.usesVirtualTexture);
+    CHECK(fixed.animatesPixelShape && read.animatesPixelShape);
 
     // 버전(0번 byte)·domain(4번)·불 값(9번)·closure 표면의 모델
     // 집합(37–40번 — 버전 14)·decal 쓰기(41번)·decal 응답(42번 — 버전 4)·ClearCoat
@@ -316,7 +318,8 @@ TEST(MaterialShaderTraits_CanonicalBytes) {
     // 19, 54.6절)·앞층 반사(63번 — 버전 20, 37.5r절)·투과 합성(64번 — 버전 21, LayeredSurface
     // 10.3절)·grass weight(65번 — 버전 22, 55.7절)·변위(66번 — 버전 23, Polyte 9장)·광선의
     // 그림자(67번 — 버전 24, RayScene 1.4절)·가상 텍스처
-    // 읽기(69번 — 버전 26, VirtualTexture 7.6절)를 망가뜨리면 CorruptData, 잘린 바이트도 같다.
+    // 읽기(69번 — 버전 26, VirtualTexture 7.6절)·달라지는 화소의 모양(70번 — 버전 28,
+    // VirtualShadows 9.7절)을 망가뜨리면 CorruptData, 잘린 바이트도 같다.
     // 가상 텍스처의 출력(68번 — 버전 25, VirtualTexture 6.3절)은 여덟 bit가 모두 뜻이 있다.
     REQUIRE(bytes[41] == traits.decalWrites);
     REQUIRE(bytes[42] == static_cast<uint8>(traits.decalResponse));
@@ -345,8 +348,9 @@ TEST(MaterialShaderTraits_CanonicalBytes) {
     REQUIRE(bytes[67] == 0);
     REQUIRE(bytes[68] == 0xA5);
     REQUIRE(bytes[69] == 1);
-    const usize corruptAt[] = {0,  4,  9,  40, 41, 42, 43, 44, 49, 50, 51, 52, 53, 54,
-                               55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 69};
+    REQUIRE(bytes[70] == 1);
+    const usize corruptAt[] = {0,  4,  9,  40, 41, 42, 43, 44, 49, 50, 51, 52, 53, 54, 55,
+                               56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 69, 70};
     for (usize at : corruptAt) {
         Array<uint8> broken(env.allocator);
         REQUIRE(broken.TryAppend(bytes.View()));

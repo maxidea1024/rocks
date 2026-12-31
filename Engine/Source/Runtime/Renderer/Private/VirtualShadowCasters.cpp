@@ -189,8 +189,8 @@ Result<void> VirtualShadowCasters::SelectTerrain(Span<const VirtualShadowMap> ma
 
         const uint32 flags =
             (table.HasUnboundedWorldOffset(row) ? polyte_layout::PolyteAlwaysVisible : 0u) |
-            (table.WorldOffsetActive(row) ? polyte_layout::PolyteDeforms
-                                          : polyte_layout::PolyteDrawsStatic);
+            (table.ShapeChanges(row) ? polyte_layout::PolyteDeforms
+                                     : polyte_layout::PolyteDrawsStatic);
         if (auto pushed = terrainRows_.TryPushBack(
                 VirtualShadowTerrainRow{row, {table.GpuRow(row) | flags, touched}});
             !pushed) {
