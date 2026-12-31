@@ -1,5 +1,7 @@
 #pragma once
 
+#include "AssistantStyle.h"
+
 #include "AssistantParts.h"
 
 #include <Core/Memory/SharedPtr.h>
@@ -43,6 +45,10 @@ public:
     // caret 앞의 @로 시작하는 낱말이다. @ 앞은 처음이거나 빈칸이어야 한다(메일 주소가 아니다).
     Word MentionWord() const noexcept;
 
+    // 이만큼 커지고 그 뒤는 안에서 스크롤한다.
+    void SetMaxLines(usize lines) noexcept;
+    float LineHeight() const noexcept;
+
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Vec2 MeasureForWidth(float width) noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
@@ -54,6 +60,7 @@ private:
     Allocator& allocator_;
     SharedPtr<ui::EditableTextBox> box_;
     float arrangedHeight_ = 0;
+    usize maxLines_ = AssistantStyle::ComposerLines;
 };
 
 } // namespace rocks::editor

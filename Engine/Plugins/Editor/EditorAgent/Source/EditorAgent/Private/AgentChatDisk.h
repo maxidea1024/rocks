@@ -34,9 +34,13 @@ public:
     }
 
     // 파일 끝에 붙인다. 없으면 만든다.
-    void Append(StringView path, StringView bytes) noexcept;
-    // 파일을 통째로 바꾼다. 도중에 전원이 끊겨도 앞 내용이나 새 내용 가운데 하나다.
-    void Replace(StringView path, StringView bytes) noexcept;
+    void Append(StringView path, StringView text) noexcept;
+    // 파일을 통째로 바꾼다. 도중에 전원이 끊겨도 앞 내용이나 새 내용 가운데 하나다. IsDone에 물을
+    // 번호를 주고, 맡기지 못했으면 0이다.
+    uint64 Replace(StringView path, StringView text) noexcept;
+    uint64 Replace(StringView path, Span<const uint8> bytes) noexcept;
+    // 그 번호의 일이 끝났는지다. 실패해도 끝난 것이므로 파일을 보아야 한다.
+    bool IsDone(uint64 ticket) noexcept;
     // 폴더를 안의 것까지 지운다.
     void RemoveFolder(StringView path) noexcept;
     // 넣은 일이 모두 끝날 때까지 기다린다.
@@ -56,15 +60,17 @@ private:
         }
 
         Work work = Work::Append;
+        uint64 ticket = 0;
         String path;
-        String bytes;
+        // 그림도 담으므로 글(UTF-8)이 아닐 수 있다.
+        Array<uint8> bytes;
     };
 
     static void WorkThread(void* disk) noexcept;
     void Run() noexcept;
     Result<void> Do(const Job& job) noexcept;
     Result<void> DoAppend(const Job& job) noexcept;
-    void Put(Work work, StringView path, StringView bytes) noexcept;
+    uint64 Put(Work work, StringView path, Span<const uint8> bytes) noexcept;
     void Fail(ErrorCode error) noexcept;
 
     Allocator& allocator_;
@@ -73,6 +79,9 @@ private:
     platform::Mutex mutex_;
     platform::ConditionVariable changed_; // jobs_, busy_, stopping_이 바뀌었다
     Array<Job> jobs_;
+    // 일은 맡긴 차례대로 끝나므로 마지막으로 끝난 번호 하나면 된다.
+    uint64 lastTicket_ = 0;
+    uint64 doneTicket_ = 0;
     bool busy_ = false;
     bool stopping_ = false;
     ErrorCode failure_ = ErrorCode::None;

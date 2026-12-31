@@ -1,5 +1,7 @@
 #include <Base/InitializerList.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Lists/ListView.h>
@@ -23,7 +25,13 @@ public:
         return {100, height};
     }
 
+    // 참이면 높이가 그대로 넓이라 폭이 반이면 두 배가 된다(줄바꿈 글).
+    Vec2 MeasureForWidth(float width) noexcept override {
+        return wraps && width > 0 ? Vec2{width, height * 100.0f / width} : Vec2{100, height};
+    }
+
     float height = 0;
+    bool wraps = false;
 };
 
 class TallSource final : public TableRowSource {
@@ -45,6 +53,7 @@ public:
     Result<void> BindRow(Element& row, TableItem item) noexcept override {
         auto& tall = StaticElementCast<TallRow>(row);
         tall.height = HeightOf(item.key);
+        tall.wraps = wraps;
         tall.InvalidateLayout();
         return Result<void>::Success();
     }
@@ -58,6 +67,7 @@ public:
     uint64 skipped = 0;
     uint64 changed = 0;
     float changedHeight = 0;
+    bool wraps = false;
 };
 
 struct Bench {
@@ -80,8 +90,8 @@ struct Bench {
         app.SetRoot({});
     }
 
-    void Draw(float height = ViewHeight) noexcept {
-        REQUIRE(app.UpdatePaintCache(Geometry::Root({100, height}, {}), 1));
+    void Draw(float height = ViewHeight, float width = 100) noexcept {
+        REQUIRE(app.UpdatePaintCache(Geometry::Root({width, height}, {}), 1));
     }
 
     void Append(uint32 more) noexcept {
@@ -304,6 +314,102 @@ TEST(UiFramework_ListFollowBuildsOnlyVisibleRows) {
     }
 
     CHECK(bench.view->Stats().rowsCreated <= 12);
+}
+
+// 폭이 바뀌면 행의 줄 수가 달라진다. 행의 위 끝이 아니라 보던 글이 그 자리에 있다.
+TEST(UiFramework_ListKeepsTheReadLineWhenTheWidthChanges) {
+    Bench bench(0);
+    bench.source.wraps = true;
+    bench.source.changed = 20;
+    bench.source.changedHeight = 400;
+    bench.source.count = 40;
+    bench.view->RefreshItems();
+    bench.Draw();
+    REQUIRE(bench.view->ScrollIndexIntoView(19, ScrollIntoViewAlignment::Start));
+    bench.Draw();
+    REQUIRE(bench.view->SetScrollOffset(bench.view->ScrollOffset() + 100));
+    bench.Draw();
+    // 20번 행의 4분의 1을 지난 자리다.
+    REQUIRE(*bench.TopOf(20) == -100.0f);
+    bench.Draw(ViewHeight, 50);
+    CHECK(math::Abs(*bench.TopOf(20) + 200.0f) < 1);
+    bench.Draw(ViewHeight, 100);
+    CHECK(math::Abs(*bench.TopOf(20) + 100.0f) < 1);
+
+    // 폭은 그대로인데 행이 지나온 것보다 낮아지면 그 끝이 보인다.
+    bench.Resize(20, 30);
+    bench.Draw();
+    CHECK(math::Abs(*bench.TopOf(21)) < 1);
+}
+
+// 목록 위에 뜬 띠를 피한 자리에 보인다.
+TEST(UiFramework_ListRevealsBetweenInsets) {
+    Bench bench(40);
+    bench.Draw();
+    bench.view->SetRevealInsets(20, 10);
+    REQUIRE(bench.view->ScrollIndexIntoView(10, ScrollIntoViewAlignment::Start));
+    bench.Draw();
+    CHECK(math::Abs(*bench.TopOf(11) - 20.0f) < 1);
+    REQUIRE(bench.view->ScrollIndexIntoView(19, ScrollIntoViewAlignment::End));
+    bench.Draw();
+    CHECK(math::Abs(*bench.TopOf(20) + bench.source.HeightOf(20) - 90.0f) < 1);
+    // 이미 띠 사이에 다 보이면 움직이지 않는다.
+    const double before = bench.view->ScrollOffset();
+    REQUIRE(bench.view->ScrollIndexIntoView(19, ScrollIntoViewAlignment::Nearest));
+    bench.Draw();
+    CHECK(bench.view->ScrollOffset() == before);
+
+    // 띠가 목록보다 높거나 잘못된 값이면 없는 것과 같다.
+    bench.view->SetRevealInsets(80, 40);
+    REQUIRE(bench.view->ScrollIndexIntoView(10, ScrollIntoViewAlignment::Start));
+    bench.Draw();
+    REQUIRE(bench.TopOf(11));
+    CHECK(math::Abs(*bench.TopOf(11)) < 1);
+    bench.view->SetRevealInsets(-5, platform::PlatformMath::Infinity<float>());
+    REQUIRE(bench.view->ScrollIndexIntoView(12, ScrollIntoViewAlignment::Start));
+    bench.Draw();
+    REQUIRE(bench.TopOf(13));
+    CHECK(math::Abs(*bench.TopOf(13)) < 1);
+}
+
+// 행이 화면보다 높으면 행의 끝이 아니라 초점을 받은 요소가 보인다.
+TEST(UiFramework_ListRevealsTheElementInsideATallRow) {
+    Bench bench(0);
+    bench.source.changed = 5;
+    bench.source.changedHeight = 600;
+    bench.source.count = 10;
+    bench.view->RefreshItems();
+    bench.Draw();
+    REQUIRE(bench.view->ScrollIndexIntoView(4, ScrollIntoViewAlignment::Start));
+    bench.Draw();
+    REQUIRE(*bench.TopOf(5) == 0.0f);
+    Element* tall = nullptr;
+    for (usize row = 0; row < bench.view->RowCount(); ++row) {
+        tall = bench.view->ItemAtRow(row).key == 5 ? bench.view->ChildAt(row) : tall;
+    }
+
+    REQUIRE(tall != nullptr);
+    auto inside = SharedPtr<TallRow>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(inside && tall->TryAddChild(inside.Value()));
+    const auto place = [&](float at) noexcept {
+        inside.Value()->SetGeometry(
+            tall->GetGeometry().MakeChild({100, 20}, {1, 0, 0, 1, 0, at}, {}, {}));
+    };
+    bench.view->SetRevealInsets(20, 10);
+    place(300);
+    REQUIRE(bench.view->RevealDescendant(inside.Value()));
+    bench.Draw();
+    // 아래 끝이 띠 위(90)에 닿는 만큼만 옮긴다.
+    CHECK(math::Abs(*bench.TopOf(5) + 230.0f) < 1);
+    place(100);
+    REQUIRE(bench.view->RevealDescendant(inside.Value()));
+    bench.Draw();
+    CHECK(math::Abs(*bench.TopOf(5) + 80.0f) < 1);
+    // 이미 보이면 그대로다.
+    place(110);
+    REQUIRE(bench.view->RevealDescendant(inside.Value()));
+    bench.Draw();
+    CHECK(math::Abs(*bench.TopOf(5) + 80.0f) < 1);
 }
 
 } // namespace list_view_follow_tests_file

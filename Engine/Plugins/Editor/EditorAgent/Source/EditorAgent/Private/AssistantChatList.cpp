@@ -2,6 +2,7 @@
 
 #include <Core/Math/MathUtility.h>
 #include <UiCore/InputMetrics.h>
+#include <UiFramework/Application/Application.h>
 
 namespace rocks::editor {
 
@@ -37,6 +38,21 @@ void AssistantChatList::ScrollPage(bool down, float covered) noexcept {
     const double next = math::Clamp(ScrollOffset() + (down ? step : -step), 0.0, MaxScrollOffset());
     // 유한한 값이라 실패하지 않는다.
     static_cast<void>(SetScrollOffset(next));
+}
+
+void AssistantChatList::TakeFocus(uint32 user) noexcept {
+    ui::Application* const application = ui::Application::Find(*this);
+    if (application == nullptr) {
+        return;
+    }
+
+    holdsFocus_ = true;
+    holdsFocus_ = static_cast<bool>(application->SetFocus(user, *this));
+}
+
+void AssistantChatList::OnFocusLost(uint32 user) noexcept {
+    holdsFocus_ = false;
+    ListView::OnFocusLost(user);
 }
 
 ui::PointerReply AssistantChatList::OnPointerEvent(const ui::PointerEvent& event) noexcept {

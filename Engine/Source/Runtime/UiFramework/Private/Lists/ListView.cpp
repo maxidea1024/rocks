@@ -1546,7 +1546,22 @@ Result<void> ListView::FinishArrangement() noexcept {
     return Result<void>::Success();
 }
 
+void ListView::SetRevealInsets(float top, float bottom) noexcept {
+    revealTop_ = math::IsFinite(top) ? math::Max(0.0f, top) : 0.0f;
+    revealBottom_ = math::IsFinite(bottom) ? math::Max(0.0f, bottom) : 0.0f;
+}
+
 void ListView::AlignRequested(double top, double bottom, float viewHeight) noexcept {
+    // 가려진 띠를 뺀 자리에 맞춘다. 띠가 목록보다 높으면 없는 것으로 본다.
+    const float covered = revealTop_ + revealBottom_;
+    const float skipped = covered < viewHeight ? revealTop_ : 0.0f;
+    viewHeight -= covered < viewHeight ? covered : 0.0f;
+    offset_ += skipped;
+    AlignInView(top, bottom, viewHeight);
+    offset_ -= skipped;
+}
+
+void ListView::AlignInView(double top, double bottom, float viewHeight) noexcept {
     const double height = bottom - top;
     const ScrollIntoViewAlignment alignment =
         requestedAlignment_ ? *requestedAlignment_ : scrollAlignment_;
@@ -1721,6 +1736,14 @@ Result<void> ListView::ArrangeMeasured(const Geometry& geometry, uint32 count) n
                 continue;
             }
 
+            // 보던 행의 줄 수가 폭 때문에 바뀌었으면 같은 글을 비율로 찾는다. 행이 낮아졌으면 그
+            // 끝이다.
+            if (known && anchor && *anchor == first_ + static_cast<uint32>(i)) {
+                anchorDelta = rowWidth != measuredWidth_ && *known > 0
+                                  ? anchorDelta * height / *known
+                                  : math::Min(anchorDelta, static_cast<double>(height));
+            }
+
             const double previous = known ? *known : 0.0;
             const bool newlyMeasured = known == nullptr;
             const usize capacity = measured_.Capacity();
@@ -1739,6 +1762,7 @@ Result<void> ListView::ArrangeMeasured(const Geometry& geometry, uint32 count) n
         }
     }
 
+    measuredWidth_ = rowWidth;
     const float estimate = EstimatedRowHeight();
     if (!settled) {
         // 마지막으로 잰 높이까지 넣은 자리에 놓고, 모자란 행은 다음 배치가 채운다.

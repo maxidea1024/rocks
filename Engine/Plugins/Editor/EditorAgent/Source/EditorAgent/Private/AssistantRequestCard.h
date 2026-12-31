@@ -2,13 +2,16 @@
 
 #include "AssistantBlock.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
+#include <Core/Optional.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/String.h>
 
 namespace rocks::ui {
 
 class EditableTextBox;
+class ScrollView;
 
 } // namespace rocks::ui
 
@@ -35,9 +38,19 @@ public:
         return first_;
     }
 
+    // 뒤에 기다리는 물음의 수다. 머리의 오른쪽 끝에 보인다.
+    void SetWaiting(usize count) noexcept;
+    // 카드가 쓸 수 있는 높이다. 모자라면 내용이 안에서 스크롤하고 머리와 단추는 남는다.
+    void SetRoom(float height) noexcept;
+
+    Vec2 ComputeDesiredSize(float scale) const noexcept override;
+    Vec2 MeasureForWidth(float width) noexcept override;
+    Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
     ui::KeyReply OnKeyEvent(const ui::KeyEvent& key) noexcept override;
 
 private:
+    // 나타난 직후인지다. 다른 것을 누르려던 클릭이 새 물음에 답하지 않게 한다.
+    bool IsTooSoon() const noexcept;
     void AddDetail(const AgentChatRequest& request,
                    const SharedPtr<ui::VerticalStack>& column) noexcept;
     void AddQuestions(const AgentChatRequest& request,
@@ -69,6 +82,15 @@ private:
     bool hasReject_ = false;
     bool filled_ = false;
     bool answered_ = false;
+    float room_ = NumericLimits<float>::Max();
+    // 마지막으로 잰 높이다. 아직 재지 않았으면 0이다.
+    float measured_ = 0;
+    // 처음 놓인 때다(초).
+    Optional<double> shownAt_;
+    usize waitingCount_ = 0;
+    SharedPtr<ui::TextLabel> waiting_;
+    // 머리와 단추 사이에서 스크롤하는 내용이다. 없으면 비어 있다.
+    SharedPtr<ui::ScrollView> body_;
     String detail_;
     Array<Question> questions_;
     SharedPtr<ui::Element> first_;

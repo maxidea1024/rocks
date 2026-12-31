@@ -7,6 +7,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <UiCore/Geometry.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Lists/ListView.h>
 
 // 대화 본문의 시험이다(Docs/Design/EditorAgent 1.2.4절): 긴 대화에서 보이는 것만 만들기, 따라가기,
 // 펼칠 때 제자리, 다른 대화를 보고 돌아온 자리, 화면 밖의 말 찾기.
@@ -369,7 +370,7 @@ TEST(AssistantTranscript_FindsWhatIsNotShown) {
     CHECK(!scene.transcript->FindResult());
 }
 
-// 초점이 든 블록이 화면 밖으로 나가면 입력 칸이 초점을 받는다. 그래야 Esc가 답을 멈춘다.
+// 초점이 든 블록이 화면 밖으로 나가면 대화가 초점을 받는다. 그래야 Esc가 답을 멈춘다.
 TEST(AssistantTranscript_GivesFocusBackWhenABlockLeaves) {
     TranscriptScene scene;
     REQUIRE(TranscriptScene::Talk(scene.chat, 30));
@@ -384,7 +385,14 @@ TEST(AssistantTranscript_GivesFocusBackWhenABlockLeaves) {
     CHECK(scene.blocks.actions.inputFocuses == 0);
     scene.transcript->ScrollToStart();
     scene.Draw();
-    CHECK(scene.blocks.actions.inputFocuses == 1 && !scene.app.GetFocus(0));
+    // 입력 칸으로 튀지 않는다. 대화가 받으므로 PageUp과 End가 그대로 듣는다.
+    const SharedPtr<ui::Element> focus = scene.app.GetFocus(0);
+    CHECK(scene.blocks.actions.inputFocuses == 0);
+    REQUIRE(ui::ElementCast<ui::ListView>(focus.Get()) != nullptr);
+    CHECK(focus->SupportsKeyboardFocus());
+    // 다른 곳으로 가면 다시 초점을 받지 않는다. 빈 곳을 누르면 입력 칸이 받아야 하기 때문이다.
+    REQUIRE(scene.app.SetFocus(0, SharedPtr<ui::Element>()));
+    CHECK(!focus->SupportsKeyboardFocus());
 }
 
 } // namespace rocks::editor

@@ -165,8 +165,8 @@ bool AgentViewQueue::Finish(const Entry& entry, bool isComplete, AgentViewPainte
     }
 
     WriteAgentView(entry.shot, answer.text);
-    if (IsBlackAgentPicture(image)) {
-        // 까만 그림만 받으면 고장인지 어두운 것인지 알 수 없다.
+    if (isComplete && IsBlackAgentPicture(image)) {
+        // 까만 그림만 받으면 고장인지 어두운 것인지 알 수 없다. 덜 읽었으면 아직 모른다.
         answer.text.Append("\nThe picture is black: nothing lit is in view.");
     }
 

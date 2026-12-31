@@ -14,6 +14,10 @@ Result<void> ResultOf(platform::FileStatus status) noexcept {
     return status ? Result<void>::Success() : Result<void>::Failure(FileErrorCode(status));
 }
 
+Span<const uint8> BytesOf(StringView text) noexcept {
+    return {reinterpret_cast<const uint8*>(text.Data()), text.ByteCount()};
+}
+
 } // namespace
 
 AgentChatDisk::AgentChatDisk(Allocator& allocator, platform::FileSystem& files) noexcept
@@ -32,7 +36,8 @@ AgentChatDisk::~AgentChatDisk() noexcept {
     }
 }
 
-void AgentChatDisk::Append(StringView path, StringView bytes) noexcept {
+void AgentChatDisk::Append(StringView path, StringView text) noexcept {
+    const Span<const uint8> bytes = BytesOf(text);
     {
         platform::LockGuard<platform::Mutex> lock(mutex_);
         if (!jobs_.IsEmpty() && jobs_.Last().work == Work::Append &&
@@ -41,36 +46,50 @@ void AgentChatDisk::Append(StringView path, StringView bytes) noexcept {
         }
     }
 
-    Put(Work::Append, path, bytes);
+    static_cast<void>(Put(Work::Append, path, bytes));
 }
 
-void AgentChatDisk::Replace(StringView path, StringView bytes) noexcept {
+uint64 AgentChatDisk::Replace(StringView path, StringView text) noexcept {
+    return Replace(path, BytesOf(text));
+}
+
+uint64 AgentChatDisk::Replace(StringView path, Span<const uint8> bytes) noexcept {
     {
         platform::LockGuard<platform::Mutex> lock(mutex_);
         // 아직 쓰지 않은 앞 내용은 쓸 까닭이 없다.
         for (Job& job : jobs_) {
-            if (job.work == Work::Replace && job.path.View() == path &&
-                job.bytes.TryAssign(bytes)) {
-                return;
+            if (job.work != Work::Replace || job.path.View() != path) {
+                continue;
+            }
+
+            Array<uint8> copy(allocator_);
+            if (copy.TryAppend(bytes)) {
+                job.bytes = Move(copy);
+                return job.ticket;
             }
         }
     }
 
-    Put(Work::Replace, path, bytes);
+    return Put(Work::Replace, path, bytes);
 }
 
 void AgentChatDisk::RemoveFolder(StringView path) noexcept {
-    Put(Work::RemoveFolder, path, {});
+    static_cast<void>(Put(Work::RemoveFolder, path, {}));
 }
 
-void AgentChatDisk::Put(Work work, StringView path, StringView bytes) noexcept {
+bool AgentChatDisk::IsDone(uint64 ticket) noexcept {
+    platform::LockGuard<platform::Mutex> lock(mutex_);
+    return ticket <= doneTicket_;
+}
+
+uint64 AgentChatDisk::Put(Work work, StringView path, Span<const uint8> bytes) noexcept {
     if (!thread_.IsJoinable()) {
         platform::ThreadOptions options;
         options.name = "EditorAgentDisk";
         options.priority = platform::ThreadPriority::BelowNormal;
         if (thread_.Start(&WorkThread, this, options) != platform::ThreadStatus::Success) {
             Fail(ErrorCode::DependencyFailed);
-            return;
+            return 0;
         }
     }
 
@@ -78,20 +97,24 @@ void AgentChatDisk::Put(Work work, StringView path, StringView bytes) noexcept {
     job.work = work;
     Result<void> kept = job.path.TryAssign(path);
     if (kept) {
-        kept = job.bytes.TryAssign(bytes);
+        kept = job.bytes.TryAppend(bytes);
     }
 
+    uint64 ticket = 0;
     if (kept) {
         platform::LockGuard<platform::Mutex> lock(mutex_);
+        ticket = ++lastTicket_;
+        job.ticket = ticket;
         kept = jobs_.TryPushBack(Move(job));
     }
 
     if (!kept) {
         Fail(kept.Error());
-        return;
+        return 0;
     }
 
     changed_.NotifyAll();
+    return ticket;
 }
 
 void AgentChatDisk::Fail(ErrorCode error) noexcept {
@@ -142,6 +165,7 @@ void AgentChatDisk::Run() noexcept {
         {
             platform::LockGuard<platform::Mutex> lock(mutex_);
             busy_ = false;
+            doneTicket_ = job.ticket;
         }
 
         changed_.NotifyAll();
@@ -158,8 +182,7 @@ Result<void> AgentChatDisk::Do(const Job& job) noexcept {
     }
 
     const StringView folder = AgentPathFolder(path);
-    if (auto made = platform::MakeDirectoryTree(files_, folder.Data(), folder.ByteCount());
-        !made) {
+    if (auto made = platform::MakeDirectoryTree(files_, folder.Data(), folder.ByteCount()); !made) {
         return ResultOf(made);
     }
 
@@ -167,10 +190,8 @@ Result<void> AgentChatDisk::Do(const Job& job) noexcept {
         return DoAppend(job);
     }
 
-    const StringView bytes = job.bytes.View();
-    const auto written = WriteFileAtomically(
-        files_, allocator_, folder, AgentPathName(path),
-        Span<const uint8>(reinterpret_cast<const uint8*>(bytes.Data()), bytes.ByteCount()));
+    const auto written =
+        WriteFileAtomically(files_, allocator_, folder, AgentPathName(path), job.bytes.View());
     return written ? Result<void>::Success() : Result<void>::Failure(written.Error());
 }
 
@@ -180,7 +201,8 @@ Result<void> AgentChatDisk::DoAppend(const Job& job) noexcept {
     platform::FileStatus status =
         file.Open(files_, path.Data(), path.ByteCount(), platform::FileOpenMode::ReadWriteExisting);
     if (status.code == platform::FileCode::NotFound) {
-        status = file.Open(files_, path.Data(), path.ByteCount(), platform::FileOpenMode::CreateNew);
+        status =
+            file.Open(files_, path.Data(), path.ByteCount(), platform::FileOpenMode::CreateNew);
     }
 
     if (!status) {
@@ -190,7 +212,7 @@ Result<void> AgentChatDisk::DoAppend(const Job& job) noexcept {
     uint64 position = 0;
     status = file.Seek(0, platform::FileSeekOrigin::End, position);
     if (status) {
-        status = file.WriteAll(job.bytes.View().Data(), job.bytes.ByteCount()).status;
+        status = file.WriteAll(job.bytes.Data(), job.bytes.Size()).status;
     }
 
     const platform::FileStatus closed = file.Close();

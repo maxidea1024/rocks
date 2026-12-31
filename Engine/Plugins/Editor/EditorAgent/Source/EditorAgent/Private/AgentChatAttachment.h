@@ -30,7 +30,7 @@ struct AgentChatAttachment {
     // File의 글이다. 에이전트가 읽을 수 없는 프로젝트 밖의 파일만 갖는다. 보낸 뒤에는
     // 저장하지 않는다.
     String content;
-    // Image의 PNG다.
+    // Image의 PNG다. 디스크에 적은 그림은 비어 있고 AgentChat::CopyPicture로 얻는다.
     Array<uint8> image;
     AgentChatAttachmentKind kind = AgentChatAttachmentKind::Actor;
 };

@@ -20,7 +20,7 @@ namespace {
 
 constexpr float ChipsGap = 10.0f;
 constexpr float SelectionGap = 5.0f;
-// 빈 칸의 높이가 104가 되게 한다(여백 20·19 + 글 한 줄 + 사이 + 아래 줄 29).
+// 빈 칸의 높이가 104가 되게 한다(위 20 + 글 한 줄 + 사이 + 아래 줄 29 + 아래 13).
 constexpr float BarGap = 18.0f;
 // 아래 줄은 상자의 끝에 더 가깝고, 글은 그 줄의 첫 아이콘에 맞춘다.
 constexpr Vec4 BoxPadding{AssistantStyle::ComposerPadding - AssistantComposerBar::TextInset,

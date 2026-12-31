@@ -71,9 +71,11 @@ Result<void> AssistantBubble::Refresh(const AgentChat& chat) noexcept {
     AssistantParts& parts = view_.parts;
     if (!entry->attachments.IsEmpty()) {
         auto chips = parts.Column(ToolGap);
-        for (const AgentChatAttachment& attachment : entry->attachments) {
-            if (auto picture = attachment.kind == AgentChatAttachmentKind::Image
-                                   ? parts.Picture(attachment.image.View(), PictureSize)
+        for (usize index = 0; index < entry->attachments.Size(); ++index) {
+            const AgentChatAttachment& attachment = entry->attachments[index];
+            Array<uint8> png(parts.GetAllocator());
+            if (auto picture = chat.CopyPicture(entry_, index, png)
+                                   ? parts.Picture(png.View(), PictureSize)
                                    : SharedPtr<ui::Element>()) {
                 ui::StackSlot start;
                 start.alignment = ui::StackAlignment::Start;

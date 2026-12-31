@@ -19,14 +19,28 @@ public:
     // 한 화면을 넘긴다. 읽던 줄이 조금 남는다. covered는 떠 있는 것에 가려진 높이다.
     void ScrollPage(bool down, float covered) noexcept;
 
+    // 초점을 가진 블록이 화면 밖으로 나갔을 때 대신 받는다. 그래야 Esc, PageUp, End가 그대로
+    // 듣는다.
+    void TakeFocus(uint32 user) noexcept;
+
+    // 평소에는 받지 않는다. 대화의 빈 곳을 누르면 창이 입력 칸에 초점을 준다.
     bool SupportsKeyboardFocus() const noexcept override {
+        return holdsFocus_;
+    }
+
+    bool IsTabStop() const noexcept override {
         return false;
     }
+
+    void OnFocusLost(uint32 user) noexcept override;
 
     ui::PointerReply OnPointerEvent(const ui::PointerEvent& event) noexcept override;
     ui::KeyReply OnKeyEvent(const ui::KeyEvent& key) noexcept override;
     ui::NavigationBoundary OnNavigation(uint32 user,
                                         ui::FocusDirection direction) noexcept override;
+
+private:
+    bool holdsFocus_ = false;
 };
 
 } // namespace rocks::editor

@@ -60,7 +60,7 @@ Result<void> AssistantTurnTools::Refresh(const AgentChat& chat) noexcept {
                                     .icon = assistant_icons::Changes});
                 }
 
-                items.AddEntry(Loc("EditorAgent.Turn.RetryOnly", "Send again"),
+                items.AddEntry(Loc("EditorAgent.Turn.RetryOnly", "Send Again"),
                                {.execute = Delegate<void()>::CreateLambda(
                                     [this]() noexcept { view_.actions.Retry(turn_, false); }),
                                 .icon = assistant_icons::Retry});

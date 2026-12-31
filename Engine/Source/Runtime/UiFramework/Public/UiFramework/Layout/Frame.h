@@ -57,6 +57,9 @@ public:
     // 그대로다. 비우면 brush를 그대로 그린다. OnPaint를 다시 정의한 파생 요소(Button 등)는 따르지
     // 않는다. 오류: 잘못된 스타일 InvalidArgument(그대로다), 할당 실패.
     //
+    // 채움과 외곽선이 있는 상자(Color, RoundedBox)를 위한 것이다. 그림이나 머티리얼 brush의 그림은
+    // 그리지 않는다.
+    //
     // 사용 예(떠 있는 입력 칸):
     //   GlassStyle glass;
     //   glass.tint.a = 0.7f;

@@ -139,6 +139,14 @@ TEST(AgentChatProgram_TellsWhereItLooks) {
     CHECK(places.View().Contains(windows ? ".vscode\\extensions" : ".vscode/extensions"));
     CHECK(!places.View().EndsWith("\n"));
 
+    // 사용자 폴더의 이름은 어느 글자든 된다.
+    REQUIRE(scene.places.home.TryAssign("C:/Users/홍길동"));
+    StringBuilder<512> named(scene.folder.allocator);
+    editor::WriteClaudeCodePlaces(scene.places, named);
+    REQUIRE(named.Status());
+    CHECK(named.View().StartsWith(windows ? "C:\\Users\\홍길동\\.local\\bin\\claude.exe\n"
+                                          : "C:/Users/홍길동/.local/bin/claude\n"));
+
     String program(scene.folder.allocator);
     REQUIRE(editor::ReadAgentProgramName("\"C:/My Tools/agent.exe\" --acp", program));
     CHECK(program.View() == "C:/My Tools/agent.exe");

@@ -16,6 +16,9 @@ namespace rocks::editor {
 namespace assistant_glass_tests_file {
 
 constexpr float MinContrast = 4.5f;
+// 흐린 글은 본문보다 옅게 섞어 그린다(ColorSource::SubduedForeground).
+constexpr float MinDimContrast = 3.0f;
+constexpr float DimShare = 0.6f;
 
 float Encode(float linear) noexcept {
     return linear <= 0.0031308f ? linear * 12.92f
@@ -49,11 +52,19 @@ float Contrast(LinearColor text, LinearColor ground) noexcept {
     return (Luminance(text) + 0.05f) / (Luminance(ground) + 0.05f);
 }
 
+// 흐린 글이 ground 위에서 보이는 색이다.
+LinearColor Dimmed(LinearColor text, LinearColor ground) noexcept {
+    const auto channel = [](float over, float under) noexcept {
+        return Decode(Encode(under) + (Encode(over) - Encode(under)) * DimShare);
+    };
+    return {channel(text.r, ground.r), channel(text.g, ground.g), channel(text.b, ground.b), 1};
+}
+
 } // namespace assistant_glass_tests_file
 
 using namespace assistant_glass_tests_file;
 
-// 흰 그림이나 밝은 색이 뒤로 지나가도 본문 글의 대비가 남는다.
+// 흰 그림이나 밝은 색이 뒤로 지나가도 본문 글과 흐린 글의 대비가 남는다.
 TEST(AssistantGlass_KeepsTheTextReadable) {
     const ui::ThemeColors theme;
     const LinearColor text = theme.Get(ui::ThemeSlot::Foreground);
@@ -68,6 +79,10 @@ TEST(AssistantGlass_KeepsTheTextReadable) {
               MinContrast);
         CHECK(Contrast(text, SeenThrough(AssistantStyle::MenuGlass(), menu, behind)) >=
               MinContrast);
+        const LinearColor box = SeenThrough(AssistantStyle::PanelGlass(), panel, behind);
+        CHECK(Contrast(Dimmed(text, box), box) >= MinDimContrast);
+        const LinearColor list = SeenThrough(AssistantStyle::MenuGlass(), menu, behind);
+        CHECK(Contrast(Dimmed(text, list), list) >= MinDimContrast);
     }
 }
 

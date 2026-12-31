@@ -18,7 +18,6 @@ namespace rocks::editor {
 
 namespace {
 
-constexpr float RowGap = 9.0f;
 constexpr float LeftPadding = AssistantStyle::CardPadding + AssistantStyle::CardRowIndent;
 constexpr float RightPadding = AssistantStyle::CardPadding;
 constexpr float HeadMargin = 6.0f;
@@ -27,7 +26,7 @@ constexpr uint32 TitleLines = 2;
 // 시간의 끝과 꺽쇠의 그림 사이다. 꺽쇠의 그림은 제 칸보다 좁다.
 constexpr float ChevronGap = 4.0f;
 // 이름과 같은 자리에서 시작한다.
-constexpr float TitleLeft = LeftPadding + AssistantStyle::IconSize + RowGap;
+constexpr float TitleLeft = AssistantToolRow::TitleLeft;
 constexpr Vec4 FailurePadding{TitleLeft, 0, RightPadding, 9};
 constexpr Vec4 DetailsPadding{LeftPadding, 2, RightPadding, 12};
 constexpr float DetailsGap = 10.0f;
@@ -152,7 +151,7 @@ Result<void> AssistantToolRow::Refresh(const AgentChat& chat) noexcept {
         parts.SetText(failureText_, Text::FromValue(why), AssistantStyle::Small());
     }
 
-    ShowPicture(*entry);
+    ShowPicture(chat, *entry);
     if (details_) {
         stack_->RemoveSlot(*details_);
         details_ = {};
@@ -182,14 +181,15 @@ void AssistantToolRow::ShowHead() noexcept {
     }
 }
 
-void AssistantToolRow::ShowPicture(const AgentChatEntry& entry) noexcept {
+void AssistantToolRow::ShowPicture(const AgentChat& chat, const AgentChatEntry& entry) noexcept {
     // 도구 하나가 그림을 한 번만 준다.
-    if (picture_ || entry.attachments.IsEmpty() || entry.attachments[0].image.IsEmpty()) {
+    AssistantParts& parts = view_.parts;
+    Array<uint8> png(parts.GetAllocator());
+    if (picture_ || !chat.CopyPicture(entry.number, 0, png)) {
         return;
     }
 
-    AssistantParts& parts = view_.parts;
-    if (auto picture = parts.Picture(entry.attachments[0].image.View(), PictureSize)) {
+    if (auto picture = parts.Picture(png.View(), PictureSize)) {
         auto line = parts.Row();
         // 좁은 창에서는 그림이 줄어든다.
         parts.Add(line, picture,

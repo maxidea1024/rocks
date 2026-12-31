@@ -3,6 +3,7 @@
 #include "AgentChatMarkdown.h"
 #include "AssistantComposer.h"
 #include "AssistantFindBar.h"
+#include "AssistantInput.h"
 #include "AssistantMentionList.h"
 #include "AssistantRequestCard.h"
 #include "AssistantSetupCard.h"
@@ -36,6 +37,7 @@
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/VerticalStack.h>
+#include <UiFramework/Scrolling/ScrollView.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/RichText/RichText.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -47,15 +49,7 @@ namespace {
 constexpr float TitleGap = 8.0f;
 constexpr usize MaxTitleLetters = 120;
 constexpr float AsksGap = 10.0f;
-constexpr float FootGap = 10.0f;
-constexpr float HeadingGap = 32.0f;
-constexpr float TipGap = 13.0f;
 constexpr float HeadingLine = 1.07f;
-constexpr float MentionGap = 6.0f;
-// 찾기 칸은 대화의 오른쪽 위에 떠 있고 스크롤 막대를 가리지 않는다.
-constexpr float FindWidth = 340.0f;
-constexpr float FindMargin = 8.0f;
-constexpr float FindScrollBar = 10.0f;
 constexpr bool WrapsToWidth = true;
 // 문맥이 이만큼 차면 알린다. 그 전에는 할 일이 없으므로 보이지 않는다.
 constexpr uint32 ContextWarningPercent = 80;
@@ -83,8 +77,8 @@ AssistantPanel::AssistantPanel(const PanelContext& context, const Args& args) no
       agent_(context.allocator), view_{parts_, *this, {}},
       attachments_(context.allocator, args.tools.Ids(), context.levels, context.assets,
                    context.types),
-      navigator_(context, args.tools.Ids(), *this), requests_(context.allocator),
-      painted_(context.allocator), shownChat_(context.allocator), selection_(context.allocator) {
+      navigator_(context, args.tools.Ids(), *this), painted_(context.allocator),
+      shownChat_(context.allocator), selection_(context.allocator) {
 }
 
 AssistantPanel::~AssistantPanel() noexcept = default;
@@ -224,7 +218,8 @@ Result<void> AssistantPanel::Initialize() noexcept {
     ground_ = parts_.Box(ui::StyleBrush::Color(ui::ThemeSlot::Recessed), {}, {});
     edge_ = parts_.Box(ui::StyleBrush::Color(ui::ThemeSlot::Dropdown), {}, {});
     asks_ = parts_.Column(AsksGap);
-    foot_ = parts_.Column(FootGap);
+    floatStack_ = parts_.Column(AssistantLayout::FloatGap);
+    floats_ = parts_.Make<ui::ScrollView>();
     if (!parts_.IsGood()) {
         return parts_.Take();
     }
@@ -235,10 +230,12 @@ Result<void> AssistantPanel::Initialize() noexcept {
     parts_.Check(setup_->Build());
     parts_.Check(waiting_->Build());
     parts_.Check(composer_->Build());
-    parts_.Add(foot_, setup_);
-    parts_.Add(foot_, asks_);
-    parts_.Add(foot_, waiting_);
-    parts_.Add(foot_, composer_);
+    parts_.Add(floatStack_, setup_);
+    parts_.Add(floatStack_, asks_);
+    parts_.Add(floatStack_, waiting_);
+    parts_.Check(floats_->TryAddChild(floatStack_));
+    // 막대가 나와도 카드의 폭이 그대로다.
+    floats_->SetScrollBarPlacement(ui::ScrollBarPlacement::Overlay);
     if (!parts_.IsGood()) {
         return parts_.Take();
     }
@@ -250,8 +247,8 @@ Result<void> AssistantPanel::Initialize() noexcept {
     // 뒤의 것이 위에 그려진다. 좁을 때 옆줄이 대화를 덮는다.
     // Tab도 이 순서로 간다. 옆줄은 PlaceSidebar가 옮긴다.
     const SharedPtr<ui::Element> layers[] = {
-        ground_, titleBar_, transcript_,           find_, heading_,
-        tip_,    foot_,     composer_->Mentions(), edge_, sidebar_};
+        ground_, titleBar_, transcript_,           find_, heading_, tip_,
+        floats_, composer_, composer_->Mentions(), edge_, sidebar_};
     for (const SharedPtr<ui::Element>& layer : layers) {
         parts_.Check(TryAddChild(layer));
     }
@@ -277,8 +274,8 @@ void AssistantPanel::ApplyLook() noexcept {
     parts_.ApplyLook(*waiting_, glass);
     parts_.ApplyLook(*find_, glass);
     parts_.ApplyLook(*composer_->Mentions(), AssistantStyle::MenuGlass());
-    for (const SharedPtr<AssistantRequestCard>& card : requests_) {
-        parts_.ApplyLook(*card, glass);
+    if (request_) {
+        parts_.ApplyLook(*request_, glass);
     }
 
     titleBar_->ApplyLook(parts_);
@@ -288,17 +285,23 @@ void AssistantPanel::ApplyLook() noexcept {
 
 void AssistantPanel::ReadPaintOrder() noexcept {
     painted_.Clear();
+    bool isWhole = true;
     if (parts_.IsGlass()) {
         for (const SharedPtr<ui::Element>& child : Element::PaintChildren()) {
             if (child == titleBar_) {
                 continue;
             }
 
-            parts_.Check(painted_.TryPushBack(child));
+            isWhole = isWhole && painted_.TryPushBack(child);
             if (child == transcript_) {
-                parts_.Check(painted_.TryPushBack(titleBar_));
+                isWhole = isWhole && painted_.TryPushBack(titleBar_);
             }
         }
+    }
+
+    // 일부만 담으면 나머지가 보이지 않는다. 비면 요소의 차례대로 그린다.
+    if (!isWhole) {
+        painted_.Clear();
     }
 
     InvalidatePaintPlan();
@@ -429,11 +432,11 @@ void AssistantPanel::ShowChat(const AgentChatSession* session) noexcept {
         transcript_->GoTo(*session->place);
     }
 
-    while (asks_->ChildCount() > 0) {
-        asks_->RemoveSlot(*asks_->ChildAt(asks_->ChildCount() - 1));
+    if (request_) {
+        asks_->RemoveSlot(*request_);
+        request_ = {};
     }
 
-    requests_.Clear();
     if (another) {
         watchedTurn_ = 0;
         composer_->ReadDraft();
@@ -494,47 +497,33 @@ void AssistantPanel::ShowContext(const AgentChat* chat) noexcept {
 void AssistantPanel::ShowRequests(const AgentChat* chat) noexcept {
     const Span<const AgentChatRequest> wanted =
         chat != nullptr ? chat->Requests() : Span<const AgentChatRequest>();
-    for (usize index = requests_.Size(); index-- > 0;) {
-        bool open = false;
-        for (const AgentChatRequest& request : wanted) {
-            open = open || request.number == requests_[index]->Request();
-        }
-
-        if (!open) {
-            asks_->RemoveSlot(*requests_[index]);
-            static_cast<void>(requests_.TryRemoveAt(index));
-        }
+    // 모두 쌓으면 낮은 창에서 단추가 밀려 나가고 무엇에 답하는지 헷갈린다. 먼저 온 것부터 보인다.
+    if (request_ && (wanted.IsEmpty() || request_->Request() != wanted[0].number)) {
+        asks_->RemoveSlot(*request_);
+        request_ = {};
     }
 
-    for (const AgentChatRequest& request : wanted) {
-        bool shown = false;
-        for (const SharedPtr<AssistantRequestCard>& card : requests_) {
-            shown = shown || card->Request() == request.number;
-        }
-
-        if (shown) {
-            continue;
-        }
-
-        auto card = parts_.Make<AssistantRequestCard>(view_, request.number);
+    if (!request_ && !wanted.IsEmpty()) {
+        auto card = parts_.Make<AssistantRequestCard>(view_, wanted[0].number);
         if (card) {
             parts_.Check(card->Build());
             parts_.ApplyLook(*card, AssistantStyle::PanelGlass());
             parts_.Add(asks_, card);
-            parts_.Check(requests_.TryPushBack(card));
+            request_ = card;
             // 카드는 초점을 빼앗지 않으므로 보지 않는 사용자에게는 말로 알린다.
             if (const ui::Application* const application = ui::Application::Find(*this);
                 application != nullptr) {
-                application->Announce(AssistantText::RequestTitle(request, agent_.View()));
+                application->Announce(AssistantText::RequestTitle(wanted[0], agent_.View()));
             }
         }
     }
 
-    for (const SharedPtr<AssistantRequestCard>& card : requests_) {
-        parts_.Check(card->Refresh(*chat));
+    if (request_) {
+        parts_.Check(request_->Refresh(*chat));
+        request_->SetWaiting(wanted.Size() - 1);
     }
 
-    SetShown(asks_, !requests_.IsEmpty());
+    SetShown(asks_, static_cast<bool>(request_));
 }
 
 void AssistantPanel::WarmUp() noexcept {
@@ -578,8 +567,8 @@ void AssistantPanel::Refresh() noexcept {
     const bool fresh = chat == nullptr || chat->Entries().IsEmpty();
     fresh_ = fresh;
     SetShown(transcript_, !fresh);
-    SetShown(heading_, fresh);
-    SetShown(tip_, fresh);
+    SetShown(heading_, fresh && fitsHeading_);
+    SetShown(tip_, fresh && fitsTip_);
     ShowTitle(session);
     ShowContext(chat);
     parts_.Check(sidebar_->Refresh(!args_.preferences.ShowsChats(), DateTime::UtcNow()));
@@ -631,8 +620,47 @@ Vec2 AssistantPanel::ComputeDesiredSize(float) const noexcept {
 }
 
 bool AssistantPanel::Covers() const noexcept {
-    return args_.preferences.ShowsChats() &&
-           GetGeometry().size.x < AssistantStyle::SidebarWidth + AssistantStyle::MinChatWidth;
+    return AssistantLayout::ReadColumns(GetGeometry().size, args_.preferences.ShowsChats()).covers;
+}
+
+AssistantLayout::Heights AssistantPanel::MeasureHeights(Vec2 size, float column) noexcept {
+    const auto measure = [column](ui::Element& element) noexcept {
+        return element.GetVisibility() != ui::Visibility::Collapsed
+                   ? element.MeasureForWidth(column).y
+                   : 0.0f;
+    };
+    AssistantInput& input = composer_->Input();
+    const float line = input.LineHeight();
+    // 창이 낮으면 입력 칸이 덜 커진다. 한 줄일 때의 높이에서 센다.
+    input.SetMaxLines(1);
+    const float oneLine = composer_->MeasureForWidth(column).y;
+    input.SetMaxLines(AssistantLayout::InputLines(size.y, oneLine, line));
+
+    AssistantLayout::Heights heights;
+    heights.fresh = fresh_;
+    heights.glass = parts_.IsGlass();
+    heights.composer = composer_->MeasureForWidth(column).y;
+    if (fresh_) {
+        // 좁으면 제목도 줄을 바꾼다. 자리가 없어 감춘 동안에도 잰다.
+        heights.heading = heading_->MeasureForWidth(column).y;
+        heights.tip = tip_->MeasureForWidth(column).y;
+    }
+
+    const float setup = measure(*setup_);
+    const float waiting = measure(*waiting_);
+    if (request_) {
+        const float others =
+            setup + waiting + (setup > 0 && waiting > 0 ? AssistantLayout::FloatGap : 0.0f);
+        request_->SetRoom(AssistantLayout::CardRoom(size.y, heights.composer, others));
+    }
+
+    const float asks = measure(*asks_);
+    heights.floats = setup + asks + waiting > 0 ? floatStack_->MeasureForWidth(column).y : 0.0f;
+    heights.firstFloat = setup > 0 ? setup : asks > 0 ? asks : waiting;
+    heights.mentions = composer_->Mentions()->Count();
+    heights.mentionRow = AssistantMentionList::RowHeight;
+    heights.mentionPadding = AssistantMentionList::Padding;
+    return heights;
 }
 
 Result<void> AssistantPanel::Arrange(const ui::Geometry& geometry) noexcept {
@@ -641,91 +669,65 @@ Result<void> AssistantPanel::Arrange(const ui::Geometry& geometry) noexcept {
         return Result<void>::Success();
     }
 
-    // 폭이 바뀌어 덮거나 덮지 않게 됐으면 다음 Refresh가 순서를 옮긴다.
-    dirty_ = dirty_ || Covers() != isSidebarOnTop_;
     const Vec2 size = geometry.size;
-    const bool shows = args_.preferences.ShowsChats();
-    // 옆줄이 덮어도 닫는 단추는 보여야 한다.
-    const float sideWidth =
-        shows ? math::Min(AssistantStyle::SidebarWidth, size.x - AssistantStyle::TitleHeight)
-              : AssistantStyle::RailWidth;
-    const float left = Covers() ? AssistantStyle::RailWidth : sideWidth;
-    const float top = AssistantStyle::TitleHeight;
-    const float width = math::Max(0.0f, size.x - left);
-    const float height = math::Max(0.0f, size.y - top);
-    const float column = math::Max(0.0f, math::Min(width, AssistantStyle::MaxColumnWidth) -
-                                             AssistantStyle::ChatMargin * 2);
-    // 대화의 글과 같은 자리다(AssistantTranscriptRow).
-    const float columnLeft = left + math::Round((width - column) * 0.5f);
-
-    Result<void> placed = Place(sidebar_, geometry, {0, 0}, {sideWidth, size.y});
-    if (placed) {
-        placed = Place(ground_, geometry, {left, 0}, {width, size.y});
-    }
-
-    if (placed) {
-        placed = Place(titleBar_, geometry, {sideWidth, 0}, {size.x - sideWidth, top});
-    }
-
-    if (placed) {
-        placed = Place(edge_, geometry, {sideWidth, 0}, {AssistantStyle::Outline, size.y});
-    }
-
-    const float footHeight = foot_->MeasureForWidth(column).y;
-    float footTop = size.y - footHeight - AssistantStyle::ChatMargin;
+    const AssistantLayout::Columns columns =
+        AssistantLayout::ReadColumns(size, args_.preferences.ShowsChats());
+    const AssistantLayout::Heights heights = MeasureHeights(size, columns.column);
+    const AssistantLayout layout(size, columns, heights);
+    // 덮거나 덮지 않게 됐거나 제목의 자리가 생기고 없어졌으면 다음 Refresh가 맞춘다.
+    dirty_ = dirty_ || columns.covers != isSidebarOnTop_ ||
+             (fresh_ && (layout.showsHeading != fitsHeading_ || layout.showsTip != fitsTip_));
     if (fresh_) {
-        // 좁으면 제목도 줄을 바꾼다.
-        const float headingHeight = heading_->MeasureForWidth(column).y;
-        const float tipHeight = tip_->MeasureForWidth(column).y;
-        const float total = headingHeight + footHeight + tipHeight + HeadingGap + TipGap;
-        const float start = top + math::Max(AssistantStyle::ChatMargin, (height - total) * 0.5f);
-        footTop = math::Round(start + headingHeight + HeadingGap);
-        if (placed) {
-            placed = Place(heading_, geometry, {columnLeft, footTop - HeadingGap - headingHeight},
-                           {column, headingHeight});
-        }
-
-        if (placed) {
-            placed = Place(tip_, geometry, {columnLeft, footTop + footHeight + TipGap},
-                           {column, tipHeight});
-        }
-    } else if (placed) {
-        const float room = math::Max(0.0f, footTop - top - AssistantStyle::ChatMargin * 0.5f);
-        if (parts_.IsGlass()) {
-            // 대화가 떠 있는 것들 밑으로 지나간다. 입력 칸의 아래로는 나오지 않는다.
-            const float glassHeight =
-                size.y - AssistantStyle::ChatMargin - AssistantStyle::ComposerRadius;
-            transcript_->SetInsets(top, math::Max(0.0f, glassHeight - top - room));
-            placed = Place(transcript_, geometry, {left, 0}, {width, glassHeight});
-        } else {
-            transcript_->SetInsets(0, 0);
-            placed = Place(transcript_, geometry, {left, top}, {width, room});
-        }
-
-        if (placed) {
-            const float findWidth = math::Min(FindWidth, width - FindMargin * 2);
-            placed =
-                Place(find_, geometry,
-                      {left + width - findWidth - FindMargin - FindScrollBar, top + FindMargin},
-                      {findWidth, find_->GetDesiredSize().y});
-        }
-    }
-
-    if (placed) {
-        placed = Place(foot_, geometry, {columnLeft, footTop}, {column, footHeight});
-    }
-
-    if (!placed) {
-        return placed;
+        fitsHeading_ = layout.showsHeading;
+        fitsTip_ = layout.showsTip;
     }
 
     const SharedPtr<AssistantMentionList>& mentions = composer_->Mentions();
-    const float mentionHeight = mentions->GetDesiredSize().y;
-    const float composerTop = footTop + footHeight - composer_->GetGeometry().size.y;
-    // 위에 자리가 없으면(시작 화면) 입력 칸 아래에 놓는다.
-    const float above = composerTop - MentionGap - mentionHeight;
-    const float mentionTop = above >= top ? above : footTop + footHeight + MentionGap;
-    return Place(mentions, geometry, {columnLeft, mentionTop}, {column, mentionHeight});
+    mentions->SetRoom(layout.mentions);
+    transcript_->SetInsets(layout.coveredTop, layout.coveredBottom);
+    struct Spot {
+        const SharedPtr<ui::Element> element;
+        Vec2 at;
+        Vec2 size;
+    };
+    const float column = columns.column;
+    const float top = AssistantStyle::TitleHeight;
+    const Spot spots[] = {
+        {sidebar_, {0, 0}, {columns.side, size.y}},
+        {ground_, {columns.left, 0}, {columns.width, size.y}},
+        {titleBar_, {columns.side, 0}, {size.x - columns.side, top}},
+        {edge_, {columns.side, 0}, {AssistantStyle::Outline, size.y}},
+        {heading_, {columns.columnLeft, layout.headingTop}, {column, heights.heading}},
+        {tip_, {columns.columnLeft, layout.tipTop}, {column, heights.tip}},
+        {transcript_, {columns.left, layout.chatTop}, {columns.width, layout.chatHeight}},
+        {find_, {layout.findLeft, layout.findTop}, {layout.findWidth, find_->GetDesiredSize().y}},
+        {floats_, {columns.columnLeft, layout.floatsTop}, {column, layout.floatsHeight}},
+        {composer_, {columns.columnLeft, layout.composerTop}, {column, heights.composer}},
+        {mentions,
+         {columns.columnLeft, layout.mentionsTop},
+         {column,
+          heights.mentionPadding + heights.mentionRow * static_cast<float>(layout.mentions)}}};
+    for (const Spot& spot : spots) {
+        if (auto placed = Place(spot.element, geometry, spot.at, spot.size); !placed) {
+            return placed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+ui::PointerReply AssistantPanel::OnPointerEvent(const ui::PointerEvent& event) noexcept {
+    if (event.type == ui::PointerEventType::Wheel && !fresh_ && transcript_) {
+        // 옆줄의 휠은 옆줄의 것이다.
+        ui::AffineTransform2D inverse;
+        const bool isOverSidebar = sidebar_->GetGeometry().render.TryInverse(inverse) &&
+                                   inverse.Apply(event.position).x < sidebar_->GetGeometry().size.x;
+        if (!isOverSidebar) {
+            return transcript_->TakeWheel(event);
+        }
+    }
+
+    return Element::OnPointerEvent(event);
 }
 
 // ---- 찾기 ----

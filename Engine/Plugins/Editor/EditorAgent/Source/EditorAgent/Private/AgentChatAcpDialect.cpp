@@ -57,8 +57,9 @@ bool AsksToSignIn(JsonValue error) noexcept {
     const StringView message = AgentChatTextOf(error.Find("message")).TrimAscii();
     bool asks = message.IsEmpty();
     for (const StringView word :
-         {StringView("auth"), StringView("log in"), StringView("login"), StringView("sign in"),
-          StringView("signin"), StringView("credential"), StringView("api key")}) {
+         {StringView("auth"), StringView("log in"), StringView("logged in"), StringView("login"),
+          StringView("sign in"), StringView("signed in"), StringView("signin"),
+          StringView("credential"), StringView("api key")}) {
         for (usize at = 0; at + word.ByteCount() <= message.ByteCount() && !asks; ++at) {
             asks = EqualsIgnoringAsciiCase(message.SliceBytes(at, word.ByteCount()), word);
         }

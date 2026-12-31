@@ -5,6 +5,7 @@
 #include "EditorAgentLog.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Platform/SecureRandom.h>
 
@@ -446,6 +447,7 @@ void AgentChatLibrary::Update() noexcept {
 void AgentChatLibrary::UpdateChat(AgentChatSession& chat, uint64 now) noexcept {
     AgentChat& talk = *chat.Chat();
     talk.Update();
+    chat.DropSavedPictures();
     if (talk.IsWorking()) {
         chat.idleSince = 0;
         chat.wasWorking = true;
@@ -487,7 +489,8 @@ bool AgentChatLibrary::ShouldTellNoEditor(const AgentChatSession& chat, uint64 n
     const AgentChat* const talk = chat.Chat();
     return talk != nullptr && !talk->IsWorking() && chat.wasWorking && !chat.wasConnected &&
            !chat.toldNoEditor && !chat.Record().command.IsEmpty() && chat.idleSince != 0 &&
-           now - chat.idleSince >= ConnectWaitMilliseconds && HasFinished(*talk);
+           now - math::Max(chat.idleSince, chat.startedAt) >= ConnectWaitMilliseconds &&
+           HasFinished(*talk);
 }
 
 bool AgentChatLibrary::NeedsUpdate() const noexcept {
@@ -658,6 +661,7 @@ bool AgentChatLibrary::Connect(uint64 connection, StringView token) noexcept {
 
             chat->connection = connection;
             chat->wasConnected = true;
+            chat->reconnectedAt = 0;
             ++revision_;
             return true;
         }

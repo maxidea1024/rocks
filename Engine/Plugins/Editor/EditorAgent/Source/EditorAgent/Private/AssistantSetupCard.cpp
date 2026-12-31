@@ -228,7 +228,7 @@ void AssistantSetupCard::Fill(const Shown& shown) noexcept {
     }
 
     if (shown.problem != AgentChatProblem::None && !allows) {
-        offer(Loc("EditorAgent.Setup.Check", "Check again"), false,
+        offer(Loc("EditorAgent.Setup.Check", "Check Again"), false,
               Delegate<void()>::CreateLambda([this]() noexcept { buttons_.check.Execute(); }));
         if (!installs) {
             offer(Loc("EditorAgent.Setup.Log", "Output Log"), false,
@@ -237,7 +237,7 @@ void AssistantSetupCard::Fill(const Shown& shown) noexcept {
     }
 
     if (shown.problem == AgentChatProblem::None && shown.access == AgentChatAccess::OtherEditor) {
-        offer(Loc("EditorAgent.Setup.Check", "Check again"), false,
+        offer(Loc("EditorAgent.Setup.Check", "Check Again"), false,
               Delegate<void()>::CreateLambda([this]() noexcept { buttons_.takeOver.Execute(); }));
     }
 

@@ -55,13 +55,16 @@ public:
         return finder_.Result();
     }
 
-    // 지금 보는 자리다. 맨 아래를 따라가고 있으면 비어 있다.
+    // 지금 보는 자리다. 맨 아래를 따라가고 있으면 비어 있다. offset은 가려지지 않은 위 끝에서
+    // 재므로 가리는 높이가 달라져도 같은 줄이다.
     Optional<ui::ListPlace> Here() const noexcept;
     // Clear 뒤 첫 Refresh가 이 자리를 보인다. 없어진 항목이면 맨 위다.
     void GoTo(const ui::ListPlace& place) noexcept;
     // 맨 아래로 가서 새 글을 따라간다.
     void Follow() noexcept;
     bool IsFollowing() const noexcept;
+    // 대화의 어디도 아닌 곳에서 온 휠을 대화가 받는다.
+    ui::PointerReply TakeWheel(const ui::PointerEvent& event) noexcept;
     // 다음 Refresh에서 블록이 커지거나 작아져도 보던 자리가 움직이지 않는다. 카드를 펼치거나 접을
     // 때 부른다.
     void HoldPlace() noexcept;
@@ -138,6 +141,8 @@ private:
     // 고른 것이 보이지 않으면 스크롤한다. 옮겼으면 참이고, 배치한 뒤 다시 부른다.
     Result<bool> RevealFound() noexcept;
     void StartReveal() noexcept;
+    // Here가 준 자리를 지금 가려진 높이에 맞춰 보인다.
+    void ShowPlace(ui::ListPlace place) noexcept;
     // 창 좌표 y를 보이는 영역의 위 끝에서 잰다.
     Optional<float> FromTop(float y) const noexcept;
     void ShowToEnd() noexcept;

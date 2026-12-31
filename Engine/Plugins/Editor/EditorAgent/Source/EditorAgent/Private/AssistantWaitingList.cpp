@@ -9,6 +9,7 @@
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/VerticalStack.h>
+#include <UiFramework/Scrolling/ScrollView.h>
 #include <UiFramework/Text/TextLabel.h>
 
 namespace rocks::editor {
@@ -19,6 +20,8 @@ constexpr Vec4 BoxPadding{14, 8, 8, 8};
 constexpr float RowGap = 7.0f;
 constexpr float LineGap = 2.0f;
 constexpr float RowHeight = 24.0f;
+// 이만큼 보이고 나머지는 안에서 스크롤한다.
+constexpr float MaxRows = 3.0f;
 constexpr float ToolSize = 22.0f;
 constexpr float ToolIcon = 12.0f;
 constexpr usize MaxShownBytes = 200;
@@ -53,12 +56,16 @@ Result<void> AssistantWaitingList::Build() noexcept {
     parts_.Add(head, send_);
     list_ = parts_.Column(LineGap);
     parts_.Add(column, head);
-    parts_.Add(column, list_);
+    scroll_ = parts_.Make<ui::ScrollView>();
+    if (scroll_) {
+        parts_.Check(scroll_->TryAddChild(list_));
+        parts_.Add(column, scroll_, {.maxSize = MaxRows * (RowHeight + LineGap) - LineGap});
+    }
+
     if (parts_.IsGood()) {
-        parts_.Check(SetStyleBrush(ui::StyleBrush::RoundedBox(ui::ThemeSlot::Panel,
-                                                              AssistantStyle::CardRadius,
-                                                              ui::ThemeSlot::Dropdown,
-                                                              AssistantStyle::Outline)));
+        parts_.Check(SetStyleBrush(
+            ui::StyleBrush::RoundedBox(ui::ThemeSlot::Panel, AssistantStyle::CardRadius,
+                                       ui::ThemeSlot::Dropdown, AssistantStyle::Outline)));
         parts_.Check(SetPadding(BoxPadding));
         parts_.Check(TryAddChild(column));
         SetVisibility(ui::Visibility::Collapsed);
@@ -83,9 +90,8 @@ SharedPtr<ui::Element> AssistantWaitingList::MakeRow(const AgentChatWaiting& wai
     parts_.Add(row,
                parts_.IconButton(ui::icons::Edit, ToolIcon, ToolSize,
                                  Loc("EditorAgent.Waiting.Edit", "Edit this message"),
-                                 Delegate<void()>::CreateLambda([this, number]() noexcept {
-                                     actions_.EditWaiting(number);
-                                 })),
+                                 Delegate<void()>::CreateLambda(
+                                     [this, number]() noexcept { actions_.EditWaiting(number); })),
                middle);
     parts_.Add(row,
                parts_.IconButton(ui::icons::CloseSmall, ToolIcon, ToolSize,
@@ -109,6 +115,7 @@ Result<void> AssistantWaitingList::Refresh(const AgentChat* chat, bool held) noe
         return Result<void>::Success();
     }
 
+    const bool isNew = waiting.Size() > shown_.Size();
     drawn_ = true;
     held_ = held;
     shown_.Clear();
@@ -121,9 +128,15 @@ Result<void> AssistantWaitingList::Refresh(const AgentChat* chat, bool held) noe
         parts_.Add(list_, MakeRow(message));
     }
 
+    // 방금 적은 말이 보이게 한다.
+    if (isNew) {
+        scroll_->ScrollToEnd();
+    }
+
     parts_.SetText(title_,
-                   held ? Text(Loc("EditorAgent.Waiting.Held", "Not sent because the agent stopped"))
-                        : Text(Loc("EditorAgent.Waiting.Next", "Sent when the agent is done")),
+                   held
+                       ? Text(Loc("EditorAgent.Waiting.Held", "Not sent because the agent stopped"))
+                       : Text(Loc("EditorAgent.Waiting.Next", "Sent when the agent is done")),
                    AssistantStyle::Small());
     send_->SetVisibility(held ? ui::Visibility::Visible : ui::Visibility::Collapsed);
     SetVisibility(waiting.IsEmpty() ? ui::Visibility::Collapsed : ui::Visibility::Visible);

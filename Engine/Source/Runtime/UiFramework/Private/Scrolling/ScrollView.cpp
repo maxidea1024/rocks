@@ -41,6 +41,18 @@ Vec2 ScrollView::ComputeDesiredSize(float) const noexcept {
     return desired;
 }
 
+Vec2 ScrollView::MeasureForWidth(float width) noexcept {
+    Element* child = ChildAt(0);
+    if (direction_ != StackDirection::Vertical || !child ||
+        child->GetVisibility() == Visibility::Collapsed) {
+        return GetDesiredSize();
+    }
+
+    const float reserved = ReservedBarExtent(overflowing_);
+    const Vec2 size = child->MeasureForWidth(math::Max(0.0f, width - reserved));
+    return {size.x + reserved, size.y};
+}
+
 float ScrollView::ReservedBarExtent(bool overflowing) const noexcept {
     if (!showBar_ || thickness_ <= 0 || GetScrollBarPlacement() != ScrollBarPlacement::Reserve ||
         (!overflowing && visibility_ != ScrollBarVisibility::Always)) {

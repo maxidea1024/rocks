@@ -74,7 +74,10 @@ public:
     void SetCardFold(uint64, editor::AgentChatFold) noexcept override {
     }
 
-    void Answer(uint64, usize, StringView) noexcept override {
+    void Answer(uint64, usize answer, StringView note) noexcept override {
+        ++answers;
+        lastAnswer = answer;
+        hadNote = !note.IsEmpty();
     }
 
     void SetQuestionAnswer(uint64, usize, StringView) noexcept override {
@@ -180,6 +183,9 @@ public:
 
     const editor::AgentChat* chat = nullptr;
     uint32 inputFocuses = 0;
+    uint32 answers = 0;
+    usize lastAnswer = 0;
+    bool hadNote = false;
     uint32 reconnects = 0;
     editor::AgentChatEditorLink link = editor::AgentChatEditorLink::None;
     bool maySend = true;

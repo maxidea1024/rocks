@@ -14,8 +14,8 @@ namespace rocks::editor {
 
 namespace {
 
-constexpr Vec4 ListPadding{6, 6, 6, 6};
-constexpr float RowHeight = 28.0f;
+constexpr float ListEdge = AssistantMentionList::Padding * 0.5f;
+constexpr Vec4 ListPadding{ListEdge, ListEdge, ListEdge, ListEdge};
 constexpr float RowRadius = 6.0f;
 constexpr float RowGap = 8.0f;
 constexpr Vec4 RowPadding{8, 0, 8, 0};
@@ -43,9 +43,9 @@ AssistantMentionList::~AssistantMentionList() noexcept = default;
 Result<void> AssistantMentionList::Build() noexcept {
     list_ = parts_.Column();
     if (parts_.IsGood()) {
-        ui::StyleBrush box = ui::StyleBrush::RoundedBox(
-            ui::ThemeSlot::Dropdown, AssistantStyle::CardRadius, ui::ThemeSlot::DropdownOutline,
-            AssistantStyle::Outline);
+        ui::StyleBrush box =
+            ui::StyleBrush::RoundedBox(ui::ThemeSlot::Dropdown, AssistantStyle::CardRadius,
+                                       ui::ThemeSlot::DropdownOutline, AssistantStyle::Outline);
         parts_.Check(SetStyleBrush(box));
         parts_.Check(SetPadding(ListPadding));
         parts_.Check(TryAddChild(list_));
@@ -76,10 +76,10 @@ Result<void> AssistantMentionList::Show(Span<const AssistantMention> mentions) n
                    parts_.Icon(AssistantText::AttachmentIcon(mention.kind),
                                AssistantStyle::SmallIconSize, AssistantStyle::Dim()),
                    middle);
-        parts_.Add(row,
-                   parts_.Label(name, AssistantStyle::Body(),
-                                ui::ColorRef{ui::ColorSource::Foreground}),
-                   wide);
+        parts_.Add(
+            row,
+            parts_.Label(name, AssistantStyle::Body(), ui::ColorRef{ui::ColorSource::Foreground}),
+            wide);
         parts_.Add(row,
                    parts_.Label(Text::FromValue(mention.note.View()), AssistantStyle::Small(),
                                 AssistantStyle::Dim()),
@@ -102,8 +102,30 @@ Result<void> AssistantMentionList::Show(Span<const AssistantMention> mentions) n
     }
 
     chosen_ = 0;
-    SetVisibility(rows_.IsEmpty() ? ui::Visibility::Collapsed : ui::Visibility::Visible);
+    ShowRows();
     return parts_.Take();
+}
+
+void AssistantMentionList::SetRoom(usize rows) noexcept {
+    if (room_ == rows) {
+        return;
+    }
+
+    room_ = rows;
+    ShowRows();
+    if (chosen_ != 0 && chosen_ >= ShownRows()) {
+        Choose(0);
+    }
+}
+
+void AssistantMentionList::ShowRows() noexcept {
+    const usize shown = ShownRows();
+    for (usize index = 0; index < rows_.Size(); ++index) {
+        rows_[index]->SetVisibility(index < shown ? ui::Visibility::Visible
+                                                  : ui::Visibility::Collapsed);
+    }
+
+    SetVisibility(shown == 0 ? ui::Visibility::Collapsed : ui::Visibility::Visible);
 }
 
 void AssistantMentionList::Choose(usize index) noexcept {
@@ -115,8 +137,7 @@ void AssistantMentionList::Choose(usize index) noexcept {
 }
 
 void AssistantMentionList::Move(int32 step) noexcept {
-    if (!rows_.IsEmpty()) {
-        const usize count = rows_.Size();
+    if (const usize count = ShownRows(); count > 0) {
         Choose((chosen_ + count + static_cast<usize>(static_cast<int64>(count) + step)) % count);
     }
 }

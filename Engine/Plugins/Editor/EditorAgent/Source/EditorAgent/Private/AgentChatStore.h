@@ -6,6 +6,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
@@ -19,8 +20,8 @@ namespace rocks::editor {
 //   <사용자 데이터>/Rocks/Assistant/<프로젝트>/<대화>/{chat.json, log.jsonl,
 //       waiting.json, images/, lock}
 //
-// 읽기는 바로 하고 쓰기는 AgentChatDisk의 스레드가 한다. 읽기 전에 그 대화의 쓰기가 끝나 있어야
-// 하므로 같은 실행에서 쓴 것을 다시 읽지 않는다.
+// 읽기는 바로 하고 쓰기는 AgentChatDisk의 스레드가 한다. 읽기 전에 그 쓰기가 끝나 있어야 하므로
+// 같은 실행에서 쓴 것은 그림만 다시 읽는다(IsPictureSaved가 참인 뒤).
 //
 // 게임 스레드 전용이다. 열지 못했으면 모든 쓰기는 아무 일도 하지 않고 대화는 이번 실행에만 남는다.
 class AgentChatStore final {
@@ -46,7 +47,7 @@ public:
     // record.id의 chat.json을 다시 읽는다. 없으면 NotFound, 깨졌으면 CorruptData이고 record는
     // 그대로다.
     Result<void> Read(AgentChatRecord& record) noexcept;
-    // 붙인 그림까지 읽는다. 기록이 없으면 NotFound다.
+    // 그림은 읽지 않는다(ReadPicture). 기록이 없으면 NotFound다.
     Result<void> ReadLog(const AgentChatRecord& record, AgentChatLog& out) noexcept;
     // 대화를 이 에디터가 맡는다. 다른 에디터가 맡고 있으면 Busy다.
     Result<void> Lock(const AgentChatRecord& record, platform::FileLock& lock) noexcept;
@@ -58,7 +59,15 @@ public:
     // 보내지 못하고 남은 말이다. 없으면 비어 있다.
     Result<void> ReadWaiting(const AgentChatRecord& record, Array<AgentChatWaiting>& out) noexcept;
     void SaveWaiting(const AgentChatRecord& record, Span<const AgentChatWaiting> waiting) noexcept;
-    void SaveImages(const AgentChatRecord& record, const AgentChatEntry& entry) noexcept;
+    // entry 항목의 index번째 그림을 적는다. IsPictureSaved에 물을 번호를 주고, 적지 않으면 0이다.
+    uint64 SavePicture(const AgentChatRecord& record, uint64 entry, usize index,
+                       Span<const uint8> png) noexcept;
+    // 맡긴 쓰기가 아직이면 비어 있다. 끝났으면 파일이 그 크기로 있는지다.
+    Optional<bool> IsPictureSaved(const AgentChatRecord& record, uint64 entry, usize index,
+                                  uint64 ticket, usize byteCount) noexcept;
+    // 그림을 빈 out에 읽는다. 없으면 NotFound다.
+    Result<void> ReadPicture(const AgentChatRecord& record, uint64 entry, usize index,
+                             Array<uint8>& out) noexcept;
     void Remove(const AgentChatRecord& record) noexcept;
 
     Result<void> ReadOptions(Array<AgentChatKnownOptions>& out) noexcept;
@@ -67,6 +76,8 @@ public:
 private:
     // 대화 폴더 안의 경로를 만든다. file이 비면 폴더다.
     Result<void> PathOf(const AgentChatRecord& record, StringView file, String& out) const noexcept;
+    Result<void> PictureOf(const AgentChatRecord& record, uint64 entry, usize index,
+                           String& out) const noexcept;
     Result<void> ReadText(StringView path, uint64 limit, Array<uint8>& out) noexcept;
 
     Allocator& allocator_;

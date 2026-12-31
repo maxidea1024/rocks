@@ -38,7 +38,7 @@ AgentChatSession::AgentChatSession(Allocator& allocator, AgentChatStore& store,
                                    const AgentChatSessionHooks& hooks, AgentChatRecord&& record,
                                    bool isSaved) noexcept
     : allocator_(allocator), store_(store), hooks_(hooks), record_(Move(record)), token_(allocator),
-      words_(allocator), wordsRead_(!isSaved), saved_(isSaved) {
+      words_(allocator), saving_(allocator), wordsRead_(!isSaved), saved_(isSaved) {
 }
 
 AgentChatSession::~AgentChatSession() noexcept {
@@ -142,6 +142,7 @@ AgentChatProblem AgentChatSession::Prepare(AgentChatCommand& command) noexcept {
     connection = 0;
     wasConnected = false;
     toldNoEditor = false;
+    startedAt = hooks_.clock.milliseconds();
     MakeToken(token_);
     if (token_.IsEmpty() || !command.token.TryAssign(token_.View())) {
         return AgentChatProblem::Failed;
@@ -302,12 +303,43 @@ void AgentChatSession::OnEntry(const AgentChat&, const AgentChatEntry& entry) no
     StringBuilder<2048> line(allocator_);
     if (WriteAgentChatEntry(entry, keptFileBytes_ <= MaxKeptFileBytes, line)) {
         store_.AppendLog(record_, line.View());
-        store_.SaveImages(record_, entry);
+        SavePictures(entry);
     }
 
     if (wordsRead_) {
         AddWords(entry);
     }
+}
+
+void AgentChatSession::SavePictures(const AgentChatEntry& entry) noexcept {
+    for (usize index = 0; index < entry.attachments.Size(); ++index) {
+        const Span<const uint8> png = entry.attachments[index].image.View();
+        const uint64 ticket =
+            png.IsEmpty() ? 0 : store_.SavePicture(record_, entry.number, index, png);
+        if (ticket != 0) {
+            // 기억하지 못하면 그림이 메모리에 남을 뿐이다.
+            static_cast<void>(saving_.TryPushBack({.entry = entry.number,
+                                                   .ticket = ticket,
+                                                   .index = index,
+                                                   .byteCount = png.Size()}));
+        }
+    }
+}
+
+void AgentChatSession::DropSavedPictures() noexcept {
+    for (usize at = saving_.Size(); chat_ && at > 0; --at) {
+        const SavingPicture& picture = saving_[at - 1];
+        const Optional<bool> isSaved = store_.IsPictureSaved(record_, picture.entry, picture.index,
+                                                             picture.ticket, picture.byteCount);
+        // 적지 못한 그림은 메모리에 남긴다.
+        if (isSaved && (!*isSaved || chat_->DropPicture(picture.entry, picture.index))) {
+            static_cast<void>(saving_.TryRemoveAt(at - 1));
+        }
+    }
+}
+
+Result<void> AgentChatSession::ReadPicture(uint64 entry, usize index, Array<uint8>& out) noexcept {
+    return store_.ReadPicture(record_, entry, index, out);
 }
 
 void AgentChatSession::AddWords(const AgentChatEntry& entry) noexcept {

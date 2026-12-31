@@ -133,9 +133,20 @@ AssistantInput::Word AssistantInput::MentionWord() const noexcept {
     return {};
 }
 
+void AssistantInput::SetMaxLines(usize lines) noexcept {
+    if (maxLines_ != lines) {
+        maxLines_ = lines;
+        InvalidateLayout();
+    }
+}
+
+float AssistantInput::LineHeight() const noexcept {
+    return box_ ? Editor().Label().LineStride() : 0;
+}
+
 float AssistantInput::HeightFor(float width) const noexcept {
     const float line = Editor().Label().LineStride();
-    const float most = line * static_cast<float>(AssistantStyle::ComposerLines);
+    const float most = line * static_cast<float>(maxLines_);
     // 비었을 때는 힌트의 높이다. 좁은 창에서는 힌트도 줄을 바꾼다.
     const float text = Text().IsEmpty() ? math::Max(line, Editor().GetDesiredSize().y)
                                         : Editor().MeasureContentHeight(width);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AssistantBlock.h"
+#include "AssistantStyle.h"
 
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/String.h>
@@ -13,8 +14,18 @@ class AssistantToolRow final : public AssistantBlock {
     ROCKS_UI_ELEMENT(AssistantToolRow, AssistantBlock)
 
 public:
+    // 아이콘과 이름 사이다.
+    static constexpr float RowGap = 9.0f;
+    // 이름이 시작하는 자리다(카드의 안쪽 끝에서).
+    static constexpr float TitleLeft = AssistantStyle::CardPadding + AssistantStyle::CardRowIndent +
+                                       AssistantStyle::IconSize + RowGap;
+
     AssistantToolRow(Allocator& allocator, AssistantView& view, uint64 entry) noexcept;
     ~AssistantToolRow() noexcept override;
+
+    uint64 Entry() const noexcept {
+        return entry_;
+    }
 
     Result<void> Build() noexcept override;
     Result<void> Refresh(const AgentChat& chat) noexcept override;
@@ -24,7 +35,7 @@ public:
 private:
     void ShowHead() noexcept;
     // 에이전트가 본 그림이다. 접혀 있어도 보인다.
-    void ShowPicture(const AgentChatEntry& entry) noexcept;
+    void ShowPicture(const AgentChat& chat, const AgentChatEntry& entry) noexcept;
     void FillDetails(const AgentChatEntry& entry) noexcept;
 
     uint64 entry_;

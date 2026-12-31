@@ -348,6 +348,78 @@ TEST(AgentChatLibrary_KeepsChatsOnDisk) {
     CHECK(third.Titled("Tower") == nullptr);
 }
 
+// 그림은 디스크에 다 적힌 뒤 메모리에서 내려간다. 그림이 많은 대화가 메모리를 채우지 않는다.
+TEST(AgentChatLibrary_DropsPicturesOnDisk) {
+    TestFolder folder("library-pictures");
+    REQUIRE(folder.made);
+    SystemAllocator allocator;
+    constexpr uint8 Png[] = {0x89, 0, 0xFF, 7};
+    const auto send = [&](Editor& editor) noexcept {
+        AgentChatAttachment picture(allocator);
+        picture.kind = editor::AgentChatAttachmentKind::Image;
+        Array<AgentChatAttachment> attached(allocator);
+        return picture.image.TryAppend(Span<const uint8>(Png, 4)) &&
+               attached.TryPushBack(Move(picture)) && editor.library.Send("look", Move(attached));
+    };
+    const auto isWhole = [&](const AgentChat& chat) noexcept {
+        Array<uint8> read(allocator);
+        return chat.CopyPicture(chat.Entries()[0].number, 0, read) && read.Size() == 4 &&
+               read[0] == 0x89 && read[1] == 0 && read[2] == 0xFF && read[3] == 7;
+    };
+    const auto isHeld = [](const AgentChat& chat) noexcept {
+        return !chat.Entries()[0].attachments[0].image.IsEmpty();
+    };
+
+    {
+        Editor first(folder, "agent --acp");
+        first.library.New();
+        FakeLink* const link = first.last;
+        REQUIRE(send(first));
+        const AgentChat& chat = *first.library.Current()->Chat();
+        // 아직 보내지 않은 말의 그림은 적혔어도 남는다.
+        first.disk.Flush();
+        first.library.Update();
+        CHECK(isHeld(chat) && isWhole(chat));
+        const uint64 revision = chat.Entries()[0].revision;
+        first.Answer(*link, "s1", "Seen");
+        CHECK(!isHeld(chat) && isWhole(chat));
+        // 보이는 것은 그대로이므로 다시 그리지 않는다.
+        CHECK(chat.Entries()[0].revision == revision);
+        Array<uint8> none(allocator);
+        CHECK(!chat.CopyPicture(chat.Entries()[0].number, 1, none));
+        CHECK(!chat.CopyPicture(chat.Entries()[1].number, 0, none));
+        REQUIRE(first.library.Rename(*first.library.Current(), "Look"));
+        first.disk.Flush();
+    }
+
+    Editor second(folder, "agent --acp");
+    AgentChatSession* const look = second.Titled("Look");
+    REQUIRE(look != nullptr);
+    second.library.Select(*look);
+    REQUIRE(look->Chat() != nullptr && look->Chat()->Entries()[0].attachments.Size() == 1);
+    CHECK(!isHeld(*look->Chat()) && isWhole(*look->Chat()));
+
+    // 적지 못한 그림은 메모리에 남는다. 폴더의 자리에 파일이 있어 만들지 못한다.
+    second.library.New();
+    FakeLink* const link = second.last;
+    AgentChatSession* const blocked = second.library.Current();
+    StringBuilder<512> images(allocator);
+    images.Append(second.store.ProjectFolder())
+        .Append("/")
+        .Append(blocked->Record().id.View())
+        .Append("/images");
+    const StringView root = folder.At("");
+    REQUIRE(images.View().StartsWith(root));
+    String relative(allocator);
+    REQUIRE(relative.TryAssign(
+        images.View().SliceBytes(root.ByteCount(), images.View().ByteCount() - root.ByteCount())));
+    REQUIRE(folder.Write(relative.View(), "in the way"));
+    REQUIRE(send(second));
+    second.disk.Flush();
+    second.Answer(*link, "s2", "Seen");
+    CHECK(isHeld(*blocked->Chat()) && isWhole(*blocked->Chat()));
+}
+
 TEST(AgentChatLibrary_ReopensBypassInTheDefaultMode) {
     TestFolder folder("library-bypass");
     REQUIRE(folder.made);
@@ -623,11 +695,46 @@ TEST(AgentChatLibrary_ReconnectsAndTellsTheState) {
     CHECK(editor.library.Revision() != revision);
     CHECK(editor.library.EditorLink(chat) == AgentChatEditorLink::Connected);
 
-    // 끝내 이어지지 않으면 다시 누를 수 있다.
+    // 이어졌다가 끊긴 것은 기다리는 중이 아니다.
     editor.library.Disconnect(9);
+    CHECK(editor.library.EditorLink(chat) == AgentChatEditorLink::None);
+
+    // 끝내 이어지지 않으면 다시 누를 수 있다.
+    editor.library.Reconnect();
     CHECK(editor.library.EditorLink(chat) == AgentChatEditorLink::Connecting);
     FakeTime::Now() += AgentChatLibrary::ReconnectWaitMilliseconds;
     CHECK(editor.library.EditorLink(chat) == AgentChatEditorLink::None);
+}
+
+// 오래 쉬던 대화를 다시 이어도 이어지기를 처음부터 기다린다.
+TEST(AgentChatLibrary_WaitsAgainAfterReconnecting) {
+    TestFolder folder("library-wait-again");
+    REQUIRE(folder.made);
+    Editor editor(folder, "agent --acp");
+    FakeLink* const link = editor.Start("one");
+    editor.Say(*link, "{}", R"({"protocolVersion":1,"agentCapabilities":{}})");
+    editor.Say(*link, "{}", R"({"sessionId":"s1"})");
+    editor.Say(*link, "{}", R"({"stopReason":"end_turn"})");
+    AgentChat& chat = *editor.library.Current()->Chat();
+    const auto told = [&chat]() noexcept {
+        usize count = 0;
+        for (const editor::AgentChatEntry& entry : chat.Entries()) {
+            count += entry.kind == editor::AgentChatEntryKind::Notice ? 1 : 0;
+        }
+
+        return count;
+    };
+    FakeTime::Now() += AgentChatLibrary::ConnectWaitMilliseconds;
+    editor.library.Update();
+    REQUIRE(told() == 1);
+
+    FakeTime::Now() += 60000;
+    editor.library.Reconnect();
+    editor.library.Update();
+    CHECK(told() == 1);
+    FakeTime::Now() += AgentChatLibrary::ConnectWaitMilliseconds;
+    editor.library.Update();
+    CHECK(told() == 2);
 }
 
 TEST(AgentChatLibrary_LimitsWorkingChats) {

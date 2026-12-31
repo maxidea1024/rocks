@@ -16,6 +16,23 @@ constexpr StringView DroppedPicture = " (not sent; this program takes no picture
 // 저절로 정하는 제목의 길이다(글자 수).
 constexpr usize TitleCodePoints = 40;
 
+// 항목과 차례의 번호는 커지기만 한다. 긴 대화에서도 빨리 찾는다.
+template <typename T>
+const T* FindNumber(Span<const T> items, uint64 number) noexcept {
+    usize low = 0;
+    usize high = items.Size();
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        if (items[middle].number < number) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    return low < items.Size() && items[low].number == number ? &items[low] : nullptr;
+}
+
 StringView FirstLine(StringView text) noexcept {
     const usize end = text.Find("\n");
     const StringView line = (end == IndexNone ? text : text.SliceBytes(0, end)).TrimAscii();
@@ -495,6 +512,35 @@ void AgentChat::AddToolPicture(StringView tool, Span<const uint8> png) noexcept 
         ++shown->revision;
         ++revision_;
     }
+}
+
+Result<void> AgentChat::CopyPicture(uint64 entry, usize index, Array<uint8>& out) const noexcept {
+    const AgentChatEntry* const found = Entry(entry);
+    if (found == nullptr || index >= found->attachments.Size() ||
+        found->attachments[index].kind != AgentChatAttachmentKind::Image) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    const Array<uint8>& image = found->attachments[index].image;
+    if (!image.IsEmpty()) {
+        return out.TryAppend(image.View());
+    }
+
+    return journal_ != nullptr ? journal_->ReadPicture(entry, index, out)
+                               : Result<void>::Failure(ErrorCode::NotFound);
+}
+
+bool AgentChat::DropPicture(uint64 entry, usize index) noexcept {
+    if (entry == toSay_) {
+        return false;
+    }
+
+    if (AgentChatEntry* const found = FindEntry(entry);
+        found != nullptr && index < found->attachments.Size()) {
+        found->attachments[index].image = Array<uint8>(allocator_);
+    }
+
+    return true;
 }
 
 Result<void> AgentChat::CopyLevelTransactions(uint64 world, Array<uint64>& out) const noexcept {
@@ -1090,14 +1136,7 @@ const AgentChatOption* AgentChat::Option(StringView id) const noexcept {
 }
 
 const AgentChatEntry* AgentChat::Entry(uint64 number) const noexcept {
-    // 최근 것을 찾는 일이 많다.
-    for (usize index = entries_.Size(); number != 0 && index > 0; --index) {
-        if (entries_[index - 1].number == number) {
-            return &entries_[index - 1];
-        }
-    }
-
-    return nullptr;
+    return FindNumber(entries_.View(), number);
 }
 
 AgentChatEntry* AgentChat::FindEntry(uint64 number) noexcept {
@@ -1116,13 +1155,7 @@ AgentChatEntry* AgentChat::FindTool(StringView id) noexcept {
 }
 
 const AgentChatTurn* AgentChat::Turn(uint64 number) const noexcept {
-    for (usize index = turns_.Size(); index > 0; --index) {
-        if (turns_[index - 1].number == number) {
-            return &turns_[index - 1];
-        }
-    }
-
-    return nullptr;
+    return FindNumber(turns_.View(), number);
 }
 
 void AgentChat::SetFold(uint64 entry, AgentChatFold fold) noexcept {
@@ -1130,6 +1163,15 @@ void AgentChat::SetFold(uint64 entry, AgentChatFold fold) noexcept {
         found->fold = fold;
         ++found->revision;
         ++revision_;
+        // 줄을 펼쳐 읽는 카드가 차례가 끝날 때 저절로 접히면 안 된다.
+        while (found->tool && found != entries_.Data() && (found - 1)->tool) {
+            --found;
+        }
+
+        if (found->tool && fold == AgentChatFold::Open && found->cardFold == AgentChatFold::Auto) {
+            found->cardFold = AgentChatFold::Open;
+            ++found->revision;
+        }
     }
 }
 

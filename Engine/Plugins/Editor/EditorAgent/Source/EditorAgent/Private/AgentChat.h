@@ -104,6 +104,11 @@ public:
     // 도구가 에이전트에게 준 그림이다. 그 도구의 줄에 보인다. tool이 비면(에이전트가 ID를 알리지
     // 않았다) 아직 그림이 없는 첫 view다. 그런 도구가 없으면 아무 일도 없다.
     void AddToolPicture(StringView tool, Span<const uint8> png) noexcept;
+    // entry 항목의 index번째 그림(PNG)을 빈 out에 복사한다. 메모리에 없으면 디스크에서 읽는다.
+    // 그림이 아니거나 파일이 없으면 NotFound다.
+    Result<void> CopyPicture(uint64 entry, usize index, Array<uint8>& out) const noexcept;
+    // 디스크에 적은 그림을 메모리에서 내린다. 아직 보내지 않은 말의 것이면 거짓이고 그대로다.
+    bool DropPicture(uint64 entry, usize index) noexcept;
     // 이 대화가 그 World에서 한 거래를 이른 것부터 out 뒤에 붙인다. 실패는 할당 오류다.
     Result<void> CopyLevelTransactions(uint64 world, Array<uint64>& out) const noexcept;
     // Changes 항목을 되돌렸다고 적는다. 다시 한 것이면 거짓을 준다.

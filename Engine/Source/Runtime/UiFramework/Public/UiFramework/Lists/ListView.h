@@ -133,6 +133,13 @@ public:
     // 휠 한 칸이 옮기는 거리(논리 픽셀)다. 비우면 행 높이의 세 배다. 행마다 높이가 크게 다르면
     // 정한다. 0 이하이거나 유한하지 않으면 InvalidArgument다.
     Result<void> SetWheelStep(Optional<float> step) noexcept;
+    // 목록 위에 떠서 위와 아래를 가리는 높이다(논리 픽셀, 기본 0). ScrollIndexIntoView와 키보드로
+    // 옮긴 초점이 이 띠를 피한 자리에 보인다. 스크롤 범위는 바뀌지 않으므로 맨 처음과 끝 행의
+    // 여백은 쓰는 쪽이 둔다. 음수나 유한하지 않은 값은 0으로 본다.
+    //
+    // 사용 예(위에 유리 제목 줄이 떠 있는 목록):
+    //   list.SetRevealInsets(TitleHeight, 0);
+    void SetRevealInsets(float top, float bottom) noexcept;
     Result<void> SelectIndex(uint32 index) noexcept;
     Result<void> SetItemSelection(uint64 key, bool selected) noexcept;
     // 목록 스크롤 막대다(Docs/Design/UiToolkit 38장 LS1 — UE STableViewBase 막대, ScrollView 23.6과
@@ -405,6 +412,9 @@ private:
     Result<void> FinishArrangement() noexcept;
     // 요청 항목(top·bottom)이 보이게 offset_을 맞춘다(정렬 규칙 — ScrollIntoViewAlignment).
     void AlignRequested(double top, double bottom, float viewHeight) noexcept;
+    // 행 안의 child가 보이도록 가장 적게 옮긴다.
+    bool RevealInRow(const Element& child) noexcept;
+    void AlignInView(double top, double bottom, float viewHeight) noexcept;
     // Measured 배치다(보이는 행을 재고 앞 행 기준으로 스크롤 위치를 지킨다).
     Result<void> ArrangeMeasured(const Geometry& geometry, uint32 count) noexcept;
     // Measured에서 키 key 항목의 높이(잰 값 또는 추정)다. 번호 대신 키로 찾아 배치 중 원본이 줄어도
@@ -448,6 +458,10 @@ private:
     ListRowHeightMode heightMode_ = ListRowHeightMode::Fixed;
     // Measured: 항목 키별 잰 높이와 그 합·수(추정 높이), 항목 위치 누적이다.
     HashMap<uint64, float> measured_;
+    // measured_를 마지막으로 잰 행 폭이다.
+    float measuredWidth_ = 0;
+    float revealTop_ = 0;
+    float revealBottom_ = 0;
     double measuredSum_ = 0;
     // Measured: 항목 번호 위 누적(Fenwick) 트리 둘이다(1부터 — 칸 i는 항목 i−lowbit(i)..i−1을
     // 덮는다). 잰 높이 합 M과 잰 항목 수 C로 항목 i의 위 y = M(i) + 추정 × (i − C(i))다(추정이

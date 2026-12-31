@@ -10,6 +10,8 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
 #include <UiCore/Geometry.h>
+#include <UiCore/ManualClock.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
 
 // 대화의 카드들의 시험이다(Docs/Design/EditorAgent 1.1절의 치수).
@@ -174,6 +176,76 @@ TEST(AssistantActionsCard_NamesTheOnlyActionWhenClosed) {
     CHECK(FindLabel(*card, "Run ls") != nullptr && FindLabel(*card, "1 action") != nullptr);
 }
 
+// 도구 하나가 끝나고 다음 것이 오기 전에도 펼친 채다. 차례가 끝나면 접힌다.
+TEST(AssistantActionsCard_StaysOpenBetweenTools) {
+    CardScene bench;
+    REQUIRE(bench.chat.Send("go") && bench.chat.Ready());
+    REQUIRE(bench.Use("a", "ls", false, "ok"));
+    auto card = bench.scene.parts.Make<AssistantActionsCard>(bench.scene.view, bench.FirstTool());
+    REQUIRE(card && card->Build() && card->Refresh(bench.chat.chat));
+    CHECK(FindLabel(*card, "1 action") != nullptr && FindLabel(*card, "Run ls") != nullptr);
+    REQUIRE(bench.Use("b", "pwd", false, "ok") && card->Refresh(bench.chat.chat));
+    CHECK(FindLabel(*card, "2 actions") != nullptr && FindLabel(*card, "Run pwd") != nullptr);
+    REQUIRE(bench.chat.FinishTurn() && card->Refresh(bench.chat.chat));
+    CHECK(FindLabel(*card, "2 actions") != nullptr && FindLabel(*card, "Run pwd") == nullptr);
+}
+
+// 줄을 펼쳐 읽던 카드는 차례가 끝나도 접히지 않는다.
+TEST(AssistantActionsCard_StaysOpenWhileARowIsRead) {
+    CardScene bench;
+    REQUIRE(bench.chat.Send("go") && bench.chat.Ready());
+    REQUIRE(bench.Use("a", "ls", false, "ok") && bench.Use("b", "pwd", false, "ok"));
+    const uint64 first = bench.FirstTool();
+    auto card = bench.scene.parts.Make<AssistantActionsCard>(bench.scene.view, first);
+    REQUIRE(card && card->Build());
+    bench.chat.chat.SetFold(first + 1, AgentChatFold::Open);
+    REQUIRE(bench.chat.FinishTurn() && card->Refresh(bench.chat.chat));
+    CHECK(FindLabel(*card, "Run pwd") != nullptr);
+}
+
+// 도구가 많으면 최근 것만 보이고, 앞의 것은 누르면 나온다.
+TEST(AssistantActionsCard_ShowsTheLatestOfMany) {
+    CardScene bench;
+    REQUIRE(bench.chat.Send("go") && bench.chat.Ready());
+    REQUIRE(bench.Use("t0", "cmd0", false, "ok"));
+    const uint64 first = bench.FirstTool();
+    auto card = bench.scene.parts.Make<AssistantActionsCard>(bench.scene.view, first);
+    REQUIRE(card && card->Build());
+    for (usize index = 1; index < 30; ++index) {
+        StringBuilder<16> id(bench.chat.allocator);
+        StringBuilder<16> command(bench.chat.allocator);
+        id.AppendFormat("t{}", index);
+        command.AppendFormat("cmd{}", index);
+        REQUIRE(bench.Use(id.View(), command.View(), false, "ok"));
+        REQUIRE(card->Refresh(bench.chat.chat));
+    }
+
+    CHECK(FindLabel(*card, "30 actions") != nullptr);
+    CHECK(FindLabel(*card, "Run cmd29") != nullptr && FindLabel(*card, "Run cmd18") != nullptr);
+    CHECK(FindLabel(*card, "Run cmd17") == nullptr);
+    const float some = CardScene::Arrange(*card, Width);
+    CHECK(IsNear(some, AssistantStyle::CardHeadHeight + AssistantStyle::CardRowHeight * 13 + 2));
+    const ui::TextLabel* const more = FindLabel(*card, "Show 18 earlier actions");
+    const ui::TextLabel* const row = FindLabel(*card, "Run cmd20");
+    REQUIRE(more != nullptr && row != nullptr);
+    CHECK(IsNear(Place(*more).x, Place(*row).x));
+
+    ui::Application app(bench.chat.allocator);
+    app.SetRoot(card);
+    const Vec2 at = Place(*more) + Vec2{4, 4};
+    REQUIRE(app.RoutePointer({ui::PointerEventType::Down, at, 1}));
+    REQUIRE(app.RoutePointer({ui::PointerEventType::Up, at, 1}));
+    REQUIRE(card->Refresh(bench.chat.chat));
+    CHECK(FindLabel(*card, "Run cmd0") != nullptr && FindLabel(*card, "Run cmd29") != nullptr);
+    CHECK(FindLabel(*card, "Show 18 earlier actions") == nullptr);
+    const float all = CardScene::Arrange(*card, Width);
+    CHECK(IsNear(all, AssistantStyle::CardHeadHeight + AssistantStyle::CardRowHeight * 30 + 2));
+    const ui::TextLabel* const top = FindLabel(*card, "Run cmd0");
+    const ui::TextLabel* const next = FindLabel(*card, "Run cmd1");
+    REQUIRE(top != nullptr && next != nullptr);
+    CHECK(IsNear(Place(*next).y - Place(*top).y, AssistantStyle::CardRowHeight));
+}
+
 // 프로젝트의 파일은 그 폴더에서 시작하는 경로로 보인다. 밖의 파일은 전체 경로다.
 TEST(AssistantDiffView_ShowsThePathInTheProject) {
     CardScene bench;
@@ -221,6 +293,121 @@ TEST(AssistantRequestCard_NamesTheFileOnce) {
     REQUIRE(card && card->Build() && card->Refresh(bench.chat.chat));
     CHECK(FindLabel(*card, "Scripts/Door.spark") != nullptr);
     CHECK(request.title.IsEmpty() || FindLabel(*card, request.title.View()) == nullptr);
+}
+
+// 창에 놓인 허락 카드다. 명령이 길어 다 보이려면 창보다 높아야 한다.
+struct RequestScene {
+    explicit RequestScene(uint32 lines = 1) noexcept {
+        app.SetClock(clock.Function());
+        REQUIRE(bench.chat.Send("go") && bench.chat.Ready());
+        StringBuilder<1024> asked(bench.chat.allocator);
+        asked.Append(R"({"type":"control_request","request_id":"q1","request":{)")
+            .Append(R"("subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls)");
+        for (uint32 line = 1; line < lines; ++line) {
+            // 글꼴 대신 쓰는 것은 줄바꿈 문자를 모르므로 폭에서 접히게 길게 쓴다.
+            asked.Append(" --one-more-option=with-a-value-that-fills-the-whole-line-of-the-card");
+        }
+
+        asked.Append("\"}}}");
+        REQUIRE(bench.chat.Hear(asked.View()) && bench.chat.chat.Requests().Size() == 1);
+        card = bench.scene.parts.Make<AssistantRequestCard>(bench.scene.view,
+                                                            bench.chat.chat.Requests()[0].number);
+        REQUIRE(card && card->Build() && card->Refresh(bench.chat.chat));
+        app.SetRoot(card);
+        Draw();
+    }
+
+    ~RequestScene() noexcept {
+        app.SetRoot({});
+    }
+
+    float Draw(float room = 1000) noexcept {
+        card->SetRoom(room);
+        CHECK(card->Prepass(1));
+        const float height = card->MeasureForWidth(Width).y;
+        CHECK(app.UpdatePaintCache(ui::Geometry::Root({Width, height}, {}), 1));
+        // 스크롤 칸은 배치에서 잰 폭으로 한 번 더 놓인다.
+        CHECK(app.UpdatePaintCache(ui::Geometry::Root({Width, height}, {}), 1));
+        return height;
+    }
+
+    void Press(const ui::Element& element) noexcept {
+        const Vec2 at = Place(element) + element.GetGeometry().size * 0.5f;
+        CHECK(app.RoutePointer({ui::PointerEventType::Down, at, 1}));
+        CHECK(app.RoutePointer({ui::PointerEventType::Up, at, 1}));
+    }
+
+    void Escape(bool repeat) noexcept {
+        input::InputEvent key = input::InputEvent::KeyDown(input::Key::Escape);
+        key.repeat = repeat;
+        CHECK(app.RouteKey(0, key));
+    }
+
+    uint32 Answers() const noexcept {
+        return bench.scene.actions.answers;
+    }
+
+    CardScene bench;
+    ui::ManualClock clock{10};
+    ui::Application app{bench.scene.allocator};
+    SharedPtr<AssistantRequestCard> card;
+};
+
+// 다른 것을 누르려던 클릭이 방금 나타난 물음에 답하지 않는다.
+TEST(AssistantRequestCard_IgnoresAClickRightAfterAppearing) {
+    RequestScene scene;
+    REQUIRE(scene.card->FirstButton());
+    const ui::Element& reject = *scene.card->FirstButton();
+    scene.clock.Advance(0.4);
+    scene.Press(reject);
+    CHECK(scene.Answers() == 0);
+    scene.clock.Advance(0.2);
+    scene.Press(reject);
+    CHECK(scene.Answers() == 1);
+    // 사라지기 전에 한 번 더 눌러도 답은 하나다.
+    scene.Press(reject);
+    CHECK(scene.Answers() == 1);
+}
+
+// 누르고 있는 Esc는 답이 아니다. 까닭 칸을 닫은 Esc가 이어서 거절하면 안 된다.
+TEST(AssistantRequestCard_HeldEscapeIsNotAnAnswer) {
+    RequestScene scene;
+    scene.clock.Advance(1);
+    REQUIRE(scene.app.SetFocus(0, scene.card->FirstButton()));
+    scene.Escape(true);
+    CHECK(scene.Answers() == 0);
+    scene.Escape(false);
+    CHECK(scene.Answers() == 1 && !scene.bench.scene.actions.hadNote);
+}
+
+// 창이 낮으면 명령이 안에서 스크롤하고, 머리와 답하는 단추는 카드 안에 남는다.
+TEST(AssistantRequestCard_KeepsTheButtonsInALowWindow) {
+    RequestScene scene(40);
+    const float whole = scene.Draw();
+    const float low = scene.Draw(220);
+    CHECK(whole > 400 && IsNear(low, 220));
+    const ui::Element& button = *scene.card->FirstButton();
+    CHECK(Place(button).y + button.GetGeometry().size.y <= low);
+    CHECK(Place(button).y > 100);
+    // 더 낮아도 내용 몇 줄과 단추는 남는다.
+    const float least = scene.Draw(10);
+    CHECK(least > 80 && least < 220);
+    CHECK(Place(button).y + button.GetGeometry().size.y <= least);
+    // 자리가 다시 나면 돌아온다.
+    CHECK(IsNear(scene.Draw(), whole));
+}
+
+// 뒤에 기다리는 물음이 있으면 그 수가 보인다.
+TEST(AssistantRequestCard_TellsHowManyMoreWait) {
+    RequestScene scene;
+    scene.card->SetWaiting(2);
+    scene.Draw();
+    const ui::TextLabel* const more = FindLabel(*scene.card, "+2 more");
+    REQUIRE(more != nullptr);
+    CHECK(Place(*more).x + more->GetGeometry().size.x <= Width);
+    scene.card->SetWaiting(0);
+    scene.Draw();
+    CHECK(more->GetVisibility() == ui::Visibility::Collapsed);
 }
 
 // Reconnect는 잇는 동안과 이어진 뒤에 꺼지고 그 상태를 말한다. 강조하는 단추는 이것 하나다.

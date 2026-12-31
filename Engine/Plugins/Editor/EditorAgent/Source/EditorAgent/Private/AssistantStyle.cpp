@@ -35,8 +35,8 @@ constexpr float GlassRim = 0.35f;
 constexpr float GlassRimBack = 0.15f;
 constexpr float GlassRimWidth = 1.0f;
 // 뒤의 밝기를 이만큼으로 낮춘다. 바탕이 밝을수록 더 낮춰야 글과의 대비가 남는다.
-constexpr float PanelGlassBrightness = 0.7f;
-constexpr float MenuGlassBrightness = 0.5f;
+constexpr float PanelGlassBrightness = 0.5f;
+constexpr float MenuGlassBrightness = 0.3f;
 
 } // namespace
 

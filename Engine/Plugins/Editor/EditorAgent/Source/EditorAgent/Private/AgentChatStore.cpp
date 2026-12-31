@@ -168,28 +168,7 @@ Result<void> AgentChatStore::ReadLog(const AgentChatRecord& record, AgentChatLog
         read = ReadAgentChatLog(TextOf(bytes), out);
     }
 
-    if (!read) {
-        return read;
-    }
-
-    for (AgentChatEntry& entry : out.entries) {
-        for (usize index = 0; index < entry.attachments.Size(); ++index) {
-            AgentChatAttachment& attachment = entry.attachments[index];
-            if (attachment.kind != AgentChatAttachmentKind::Image) {
-                continue;
-            }
-
-            StringBuilder<64> name(allocator_);
-            name.AppendFormat("images/{}-{}.png", entry.number, index);
-            // 그림이 없어도 글은 보인다.
-            if (!PathOf(record, name.View(), path) ||
-                !ReadText(path.View(), MaxImageBytes, attachment.image)) {
-                attachment.image.Clear();
-            }
-        }
-    }
-
-    return Result<void>::Success();
+    return read;
 }
 
 Result<void> AgentChatStore::Lock(const AgentChatRecord& record,
@@ -265,21 +244,49 @@ void AgentChatStore::SaveWaiting(const AgentChatRecord& record,
     }
 }
 
-void AgentChatStore::SaveImages(const AgentChatRecord& record,
-                                const AgentChatEntry& entry) noexcept {
-    for (usize index = 0; IsOpen() && index < entry.attachments.Size(); ++index) {
-        const Array<uint8>& image = entry.attachments[index].image;
-        if (image.IsEmpty()) {
-            continue;
-        }
-
-        StringBuilder<64> name(allocator_);
-        name.AppendFormat("images/{}-{}.png", entry.number, index);
-        String path(allocator_);
-        if (PathOf(record, name.View(), path)) {
-            disk_.Replace(path.View(), TextOf(image));
-        }
+Result<void> AgentChatStore::PictureOf(const AgentChatRecord& record, uint64 entry, usize index,
+                                       String& out) const noexcept {
+    if (!IsOpen()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
     }
+
+    StringBuilder<64> name(allocator_);
+    name.AppendFormat("images/{}-{}.png", entry, index);
+    return PathOf(record, name.View(), out);
+}
+
+uint64 AgentChatStore::SavePicture(const AgentChatRecord& record, uint64 entry, usize index,
+                                   Span<const uint8> png) noexcept {
+    String path(allocator_);
+    return PictureOf(record, entry, index, path) ? disk_.Replace(path.View(), png) : 0;
+}
+
+Optional<bool> AgentChatStore::IsPictureSaved(const AgentChatRecord& record, uint64 entry,
+                                              usize index, uint64 ticket,
+                                              usize byteCount) noexcept {
+    if (!disk_.IsDone(ticket)) {
+        return {};
+    }
+
+    String path(allocator_);
+    platform::File file;
+    uint64 size = 0;
+    const bool isThere = PictureOf(record, entry, index, path) &&
+                         file.Open(disk_.Files(), path.View().Data(), path.View().ByteCount(),
+                                   platform::FileOpenMode::ReadExisting) &&
+                         file.Size(size) && size == byteCount;
+    if (file.IsOpen()) {
+        static_cast<void>(file.Close());
+    }
+
+    return isThere;
+}
+
+Result<void> AgentChatStore::ReadPicture(const AgentChatRecord& record, uint64 entry, usize index,
+                                         Array<uint8>& out) noexcept {
+    String path(allocator_);
+    const auto named = PictureOf(record, entry, index, path);
+    return named ? ReadText(path.View(), MaxImageBytes, out) : Result<void>::Failure(named.Error());
 }
 
 void AgentChatStore::Remove(const AgentChatRecord& record) noexcept {

@@ -116,6 +116,8 @@ Result<void> AssistantTranscript::PlanBlocks(const AgentChat& chat,
     bool answered = false;
     // 다시 보내는 단추들이 켜지고 꺼지는 때다.
     const uint64 may = view_.actions.MaySend() ? 1 : 0;
+    // 다시 잇는 단추가 말하는 상태다.
+    const uint64 link = static_cast<uint64>(view_.actions.EditorLink());
     for (usize index = 0; planned && index < entries.Size(); ++index) {
         const AgentChatEntry& entry = entries[index];
         Block block;
@@ -152,7 +154,7 @@ Result<void> AssistantTranscript::PlanBlocks(const AgentChat& chat,
             break;
         case AgentChatEntryKind::Notice:
             block.kind = Kind::Notice;
-            block.signature = HashCombine(entry.revision, may);
+            block.signature = HashCombine(HashCombine(entry.revision, may), link);
             break;
         case AgentChatEntryKind::Request:
             block.kind = Kind::Decision;
@@ -187,6 +189,11 @@ Result<void> AssistantTranscript::PlanBlocks(const AgentChat& chat,
         }
 
         answered = false;
+    }
+
+    // 도구 사이의 짧은 틈에 접혔다 펴지지 않도록 카드가 차례가 도는지를 본다.
+    if (planned && !out.IsEmpty() && out.Last().kind == Kind::Actions && chat.IsWorking()) {
+        out.Last().signature = HashCombine(out.Last().signature, 1);
     }
 
     return planned;
@@ -351,7 +358,7 @@ Result<void> AssistantTranscript::Refresh(const AgentChat& chat) noexcept {
     }
 
     if (place_) {
-        list_->SetPlace(*place_);
+        ShowPlace(*place_);
         place_.Reset();
     }
 
@@ -373,7 +380,29 @@ Result<void> AssistantTranscript::Refresh(const AgentChat& chat) noexcept {
 // ---- 자리 ----
 
 Optional<ui::ListPlace> AssistantTranscript::Here() const noexcept {
-    return IsFollowing() || plan_.IsEmpty() ? Optional<ui::ListPlace>{} : list_->GetPlace();
+    if (IsFollowing() || plan_.IsEmpty()) {
+        return {};
+    }
+
+    ui::ListPlace place = list_->GetPlace();
+    // 첫 행은 가려진 높이를 제 안에 여백으로 가진다.
+    if (place.key && *place.key != RootKey(0)) {
+        place.offset += insetTop_;
+    }
+
+    return place;
+}
+
+void AssistantTranscript::ShowPlace(ui::ListPlace place) noexcept {
+    if (place.key && *place.key != RootKey(0)) {
+        place.offset -= insetTop_;
+    }
+
+    list_->SetPlace(place);
+}
+
+ui::PointerReply AssistantTranscript::TakeWheel(const ui::PointerEvent& event) noexcept {
+    return list_->OnPointerEvent(event);
 }
 
 void AssistantTranscript::GoTo(const ui::ListPlace& place) noexcept {
@@ -425,13 +454,14 @@ void AssistantTranscript::SetInsets(float top, float bottom) noexcept {
     }
 
     // 목록의 위 끝이 가려진 만큼 창의 위로 옮겨 간다. 첫 행은 그만큼 커져 따로 맞출 것이 없다.
-    if (const Optional<ui::ListPlace> here = Here();
-        here && here->key && top != insetTop_ && *here->key != RootKey(0)) {
-        list_->SetPlace({.key = here->key, .offset = here->offset - (top - insetTop_)});
-    }
-
+    const Optional<ui::ListPlace> here = top != insetTop_ ? Here() : Optional<ui::ListPlace>{};
     insetTop_ = top;
     insetBottom_ = bottom;
+    if (here && here->key && *here->key != RootKey(0)) {
+        ShowPlace(*here);
+    }
+
+    list_->SetRevealInsets(top, bottom);
     AssistantParts& parts = view_.parts;
     parts.Check(list_->SetScrollbarPadding({}));
     if (top > 0 || bottom > 0) {
@@ -603,7 +633,7 @@ Result<void> AssistantTranscript::Arrange(const ui::Geometry& geometry) noexcept
         return Result<void>::Success();
     }
 
-    const ui::Application* const application = ui::Application::Find(*this);
+    ui::Application* const application = ui::Application::Find(*this);
     const bool hadFocus = application != nullptr && application->IsFocusWithin(*list_);
     const ui::Geometry area = geometry.MakeChild(geometry.size, {}, {}, {});
     auto arranged = root_->ArrangeIfNeeded(area);
@@ -626,9 +656,11 @@ Result<void> AssistantTranscript::Arrange(const ui::Geometry& geometry) noexcept
     }
 
     ShowToEnd();
-    // 누르고 있던 블록이 화면 밖으로 나가면 초점이 사라진다. 그러면 Esc로 멈출 수 없다.
-    if (hadFocus && !application->GetFocus(application->LastInputUser())) {
-        view_.actions.FocusInput();
+    // 누르고 있던 블록이 화면 밖으로 나가면 초점이 사라진다. 그러면 Esc로 멈출 수 없고 Ctrl+End가
+    // 듣지 않으므로 대화가 받는다.
+    if (const uint32 user = hadFocus ? application->LastInputUser() : 0;
+        hadFocus && !application->GetFocus(user)) {
+        list_->TakeFocus(user);
     }
 
     return Result<void>::Success();

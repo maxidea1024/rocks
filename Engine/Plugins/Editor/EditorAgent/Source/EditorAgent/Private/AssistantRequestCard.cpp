@@ -7,6 +7,7 @@
 #include "AssistantText.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 #include <Localization/Loc.h>
@@ -33,8 +34,10 @@ constexpr float CardGap = 9.0f;
 constexpr float HeadGap = 9.0f;
 constexpr Vec2 ButtonGap{6, 6};
 constexpr float DetailRadius = 6.0f;
-constexpr float DetailGap = 8.0f;
-constexpr float MaxDetailHeight = 260.0f;
+// 낮은 창에서도 이만큼은 내용이 보인다.
+constexpr float LeastBody = 40.0f;
+// 나타난 뒤 답을 받기까지다(초).
+constexpr double AnswerDelay = 0.5;
 constexpr Vec4 DetailPadding{8, 6, 8, 6};
 constexpr usize MaxShownBytes = usize{8} << 10;
 constexpr float ChoiceRadius = 6.0f;
@@ -112,14 +115,18 @@ Result<void> AssistantRequestCard::Refresh(const AgentChat& chat) noexcept {
         head,
         parts.Paragraph(title, AssistantStyle::Strong(), ui::ColorRef{ui::ColorSource::Foreground}),
         ui::Fill(1));
+    waiting_ = parts.Label(Text(), AssistantStyle::Small(), AssistantStyle::Dim());
+    parts.Add(head, waiting_);
     parts.Add(column, head);
-    AddDetail(*request, column);
+    // 긴 내용은 안에서 스크롤한다. 답하는 단추가 창 밖으로 밀리면 안 된다.
+    auto body = parts.Column(CardGap);
+    AddDetail(*request, body);
     if (request->kind == AgentChatRequestKind::Command) {
         // 상대 경로가 무엇을 가리키는지는 폴더를 알아야 안다.
         const bool told = !request->folder.IsEmpty();
         const Text folder = Text::FromValue(told ? request->folder.View() : chat.ProgramFolder());
         parts.Add(
-            column,
+            body,
             parts.Paragraph(
                 told ? Text::Format(Loc("EditorAgent.Request.Folder", "Runs in {Folder}"),
                                     {{"Folder", folder}})
@@ -128,9 +135,21 @@ Result<void> AssistantRequestCard::Refresh(const AgentChat& chat) noexcept {
                 AssistantStyle::Small(), AssistantStyle::Dim()));
     }
 
-    AddQuestions(*request, column);
+    AddQuestions(*request, body);
+    if (parts.IsGood() && body->ChildCount() > 0) {
+        body_ = parts.Make<ui::ScrollView>();
+        if (body_) {
+            parts.Check(body_->TryAddChild(body));
+            parts.Add(column, body_, ui::Fill(1));
+        }
+    }
+
     AddAnswers(*request, column);
     if (parts.IsGood()) {
+        const usize count = waitingCount_;
+        waitingCount_ = 0;
+        waiting_->SetVisibility(ui::Visibility::Collapsed);
+        SetWaiting(count);
         parts.Check(SetAccessibility(title, {}, ui::AccessibleBehavior::Custom,
                                      ui::AccessibleBehavior::Auto, true));
         parts.Check(TryAddChild(column));
@@ -140,17 +159,8 @@ Result<void> AssistantRequestCard::Refresh(const AgentChat& chat) noexcept {
 }
 
 void AssistantRequestCard::AddDetail(const AgentChatRequest& request,
-                                     const SharedPtr<ui::VerticalStack>& card) noexcept {
+                                     const SharedPtr<ui::VerticalStack>& column) noexcept {
     AssistantParts& parts = view_.parts;
-    // 긴 내용은 안에서 스크롤한다. 답하는 단추가 창 밖으로 밀리면 안 된다.
-    auto column = parts.Column(DetailGap);
-    auto scroll = parts.Make<ui::ScrollView>();
-    if (scroll) {
-        scroll->SetClipToBounds(true);
-        parts.Check(scroll->TryAddChild(column));
-        parts.Add(card, scroll, {.maxSize = MaxDetailHeight});
-    }
-
     for (const AgentChatFileChange& change : request.files) {
         auto diff = parts.Make<AssistantDiffView>(view_);
         if (diff) {
@@ -393,23 +403,87 @@ ui::KeyReply AssistantRequestCard::LeaveText(const ui::KeyEvent& key, bool isRea
     return ui::KeyReply::Handled();
 }
 
+void AssistantRequestCard::SetWaiting(usize count) noexcept {
+    if (!waiting_) {
+        waitingCount_ = count;
+        return;
+    }
+
+    if (waitingCount_ != count) {
+        waitingCount_ = count;
+        waiting_->SetVisibility(count > 0 ? ui::Visibility::HitTestInvisible
+                                          : ui::Visibility::Collapsed);
+        view_.parts.SetText(
+            waiting_,
+            Text::Format(Loc("EditorAgent.Request.Waiting", "+{Count} more"), {{"Count", count}}),
+            AssistantStyle::Small());
+    }
+}
+
+void AssistantRequestCard::SetRoom(float height) noexcept {
+    if (room_ != height) {
+        room_ = height;
+        InvalidateLayout();
+    }
+}
+
+Vec2 AssistantRequestCard::ComputeDesiredSize(float scale) const noexcept {
+    const Vec2 size = AssistantBlock::ComputeDesiredSize(scale);
+    return {size.x, measured_ > 0 ? math::Min(size.y, measured_) : size.y};
+}
+
+Vec2 AssistantRequestCard::MeasureForWidth(float width) noexcept {
+    const Vec2 size = AssistantBlock::MeasureForWidth(width);
+    const float body =
+        body_ ? body_->MeasureForWidth(math::Max(0.0f, width - CardPadding.x - CardPadding.z)).y
+              : 0.0f;
+    const float least = size.y - body + math::Min(body, LeastBody);
+    const float height = math::Min(size.y, math::Max(room_, least));
+    if (height != measured_) {
+        measured_ = height;
+        InvalidateLayout();
+    }
+
+    return {size.x, height};
+}
+
+Result<void> AssistantRequestCard::Arrange(const ui::Geometry& geometry) noexcept {
+    if (const ui::Application* const application = ui::Application::Find(*this);
+        application != nullptr && !shownAt_) {
+        shownAt_ = application->ReadClock();
+    }
+
+    return AssistantBlock::Arrange(geometry);
+}
+
+bool AssistantRequestCard::IsTooSoon() const noexcept {
+    const ui::Application* const application = ui::Application::Find(*this);
+    return application != nullptr &&
+           (!shownAt_ || application->ReadClock() - *shownAt_ < AnswerDelay);
+}
+
 void AssistantRequestCard::Reply(usize answer) noexcept {
     // 답한 카드는 다음 프레임에 사라진다. 그 사이에 한 번 더 눌러도 다른 물음에 답하지 않는다.
-    if (answered_) {
+    if (answered_ || IsTooSoon()) {
         return;
     }
 
     answered_ = true;
-    const bool rejects = hasReject_ && answer == reject_;
+    // 닫은 칸의 글은 보이지 않으므로 보내지 않는다.
+    const bool tells = hasReject_ && answer == reject_ && reason_ &&
+                       reason_->GetVisibility() != ui::Visibility::Collapsed;
     view_.actions.Answer(request_, answer,
-                         rejects && reasonBox_ ? reasonBox_->Editor().GetText().TrimAscii()
-                                               : StringView());
+                         tells ? reasonBox_->Editor().GetText().TrimAscii() : StringView());
 }
 
 ui::KeyReply AssistantRequestCard::OnKeyEvent(const ui::KeyEvent& key) noexcept {
     if (key.input.type == input::InputEventType::KeyDown && key.chord.key == input::Key::Escape &&
         hasReject_) {
-        Reply(reject_);
+        // 까닭 칸을 닫은 Esc를 계속 누르고 있는 것은 답이 아니다.
+        if (!key.input.repeat) {
+            Reply(reject_);
+        }
+
         return ui::KeyReply::Handled();
     }
 

@@ -1,5 +1,6 @@
 #include "GlassBackground.h"
 
+#include <Core/Math/MathUtility.h>
 #include <UiCore/GlassPaint.h>
 #include <UiCore/PaintList.h>
 
@@ -21,7 +22,8 @@ Vec4 CornerRadii(const Brush& brush, float height) noexcept {
 
 Result<void> AddGlassBackground(PaintList& list, const Geometry& geometry, const Brush& brush,
                                 const GlassStyle& style, LinearColor color, int32 layer) noexcept {
-    if (list.InheritedOpacity() <= 0) {
+    color.a = math::Clamp(color.a, 0.0f, 1.0f);
+    if (list.InheritedOpacity() <= 0 || color.a <= 0) {
         return Result<void>::Success();
     }
 

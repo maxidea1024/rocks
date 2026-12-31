@@ -19,6 +19,10 @@ public:
 
     using Pick = Delegate<void(usize)>;
 
+    static constexpr float RowHeight = 28.0f;
+    // 줄들의 위아래 여백을 더한 것이다.
+    static constexpr float Padding = 12.0f;
+
     AssistantMentionList(Allocator& allocator, AssistantParts& parts, Pick&& onPicked) noexcept;
     ~AssistantMentionList() noexcept override;
 
@@ -28,15 +32,29 @@ public:
     // 고른 줄을 옮긴다. 끝을 넘으면 처음으로 돈다.
     void Move(int32 step) noexcept;
 
+    // 고를 수 있는 줄이 있는지다. 자리가 없어 보이지 않으면 거짓이다.
     bool IsShown() const noexcept {
-        return !rows_.IsEmpty();
+        return ShownRows() > 0;
     }
+
+    // 찾은 줄의 수다. 자리가 모자라면 모두 보이지는 않는다.
+    usize Count() const noexcept {
+        return rows_.Size();
+    }
+
+    // 창에 들어가는 줄 수를 정한다. 나머지는 보이지도 골라지지도 않는다.
+    void SetRoom(usize rows) noexcept;
 
     usize Chosen() const noexcept {
         return chosen_;
     }
 
 private:
+    usize ShownRows() const noexcept {
+        return rows_.Size() < room_ ? rows_.Size() : room_;
+    }
+
+    void ShowRows() noexcept;
     void Choose(usize index) noexcept;
 
     AssistantParts& parts_;
@@ -44,6 +62,7 @@ private:
     SharedPtr<ui::VerticalStack> list_;
     Array<SharedPtr<ui::Button>> rows_;
     usize chosen_ = 0;
+    usize room_ = MaxShown;
 };
 
 } // namespace rocks::editor

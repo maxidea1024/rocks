@@ -59,6 +59,32 @@ Result<void> CloneAll(Span<const AgentChatAttachment> from, Allocator& allocator
     return Result<void>::Success();
 }
 
+// 보낸 말에 붙인 것을 다시 보낼 수 있게 복사한다. 그림은 디스크에서 읽고, 파일이 없는 것은 뺀다.
+Result<void> CloneSaid(const AgentChat& chat, const AgentChatEntry& said, Allocator& allocator,
+                       Array<AgentChatAttachment>& to) noexcept {
+    if (auto cloned = CloneAll(said.attachments.View(), allocator, to); !cloned) {
+        return cloned;
+    }
+
+    for (usize index = to.Size(); index > 0; --index) {
+        AgentChatAttachment& copy = to[index - 1];
+        if (copy.kind != AgentChatAttachmentKind::Image || !copy.image.IsEmpty()) {
+            continue;
+        }
+
+        auto read = chat.CopyPicture(said.number, index - 1, copy.image);
+        if (!read && read.Error() == ErrorCode::OutOfMemory) {
+            return read;
+        }
+
+        if (!read) {
+            static_cast<void>(to.TryRemoveAt(index - 1));
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 화면 요소를 묻기만 한 대화다. 한 말이 없는 대화도 그렇다.
 bool AsksOnlyAboutElements(const AgentChat& chat) noexcept {
     for (const AgentChatEntry& entry : chat.Entries()) {
@@ -211,8 +237,7 @@ void AssistantPanel::EditMessage(uint64 entry) noexcept {
 
     Array<AgentChatAttachment> attached(allocator_);
     AgentChatWaiting& draft = chat->Draft();
-    if (CloneAll(said->attachments.View(), allocator_, attached) &&
-        draft.text.TryAssign(said->text.View())) {
+    if (CloneSaid(*chat, *said, allocator_, attached) && draft.text.TryAssign(said->text.View())) {
         draft.attachments = Move(attached);
         composer_->ReadDraft();
         composer_->Focus();
@@ -261,7 +286,7 @@ void AssistantPanel::Retry(uint64 turn, bool undoFirst) noexcept {
     String text(allocator_);
     Array<AgentChatAttachment> attached(allocator_);
     if (said != nullptr && text.TryAssign(said->text.View()) &&
-        CloneAll(said->attachments.View(), allocator_, attached) &&
+        CloneSaid(*Chat(), *said, allocator_, attached) &&
         args_.library.Send(text.View(), Move(attached))) {
         transcript_->Follow();
     }
@@ -1124,14 +1149,10 @@ StringView AssistantPanel::SentMessage(usize back) const noexcept {
 
 bool AssistantPanel::FocusRequest(uint32 user) noexcept {
     ui::Application* const application = ui::Application::Find(*this);
-    for (const SharedPtr<AssistantRequestCard>& card : requests_) {
-        if (const SharedPtr<ui::Element> button = card->FirstButton();
-            button && application != nullptr) {
-            return static_cast<bool>(application->SetFocus(user, button));
-        }
-    }
-
-    return false;
+    const SharedPtr<ui::Element> button =
+        request_ ? request_->FirstButton() : SharedPtr<ui::Element>();
+    return button && application != nullptr &&
+           static_cast<bool>(application->SetFocus(user, button));
 }
 
 } // namespace rocks::editor

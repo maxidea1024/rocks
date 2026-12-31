@@ -6,6 +6,7 @@
 #include "AgentChatRecord.h"
 #include "AgentChatStore.h"
 
+#include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
@@ -93,6 +94,9 @@ public:
     // 프로그램을 끝내고 디스크에서 지운다. 다른 에디터가 쓰고 있으면 거짓이다.
     bool Erase() noexcept;
 
+    // 디스크에 다 적힌 그림을 메모리에서 내린다. 매 프레임 불러도 된다.
+    void DropSavedPictures() noexcept;
+
     // 지금 도는 프로그램의 토큰인지다.
     bool Owns(StringView token) const noexcept;
 
@@ -101,7 +105,9 @@ public:
     // 지금 프로그램이 도구 연결을 한 번이라도 했는지와, 하지 못한 것을 대화에 적었는지다.
     bool wasConnected = false;
     bool toldNoEditor = false;
-    // 사용자가 다시 잇게 한 때다(ms). 하지 않았으면 0이다.
+    // 지금 프로그램을 띄운 때다(ms).
+    uint64 startedAt = 0;
+    // 사용자가 다시 잇게 한 때다(ms). 하지 않았거나 이어졌으면 0이다.
     uint64 reconnectedAt = 0;
     // 사용자가 보던 자리다. 비면 맨 아래다. 저장하지 않는다.
     Optional<ui::ListPlace> place;
@@ -121,11 +127,21 @@ public:
     void ReadWords() noexcept;
 
 private:
+    // 디스크에 적는 중인 그림이다.
+    struct SavingPicture {
+        uint64 entry = 0;
+        uint64 ticket = 0;
+        usize index = 0;
+        usize byteCount = 0;
+    };
+
     AgentChatProblem Prepare(AgentChatCommand& command) noexcept;
     void OnEntry(const AgentChat& chat, const AgentChatEntry& entry) noexcept override;
     void OnTurn(const AgentChat& chat, const AgentChatTurn& turn) noexcept override;
     void OnInfo(const AgentChat& chat) noexcept override;
     void OnWaiting(const AgentChat& chat) noexcept override;
+    Result<void> ReadPicture(uint64 entry, usize index, Array<uint8>& out) noexcept override;
+    void SavePictures(const AgentChatEntry& entry) noexcept;
     // 디스크에 처음 적는다. 그 뒤로 다른 에디터가 맡지 못한다. 이미 적었으면 아무 일도 없다.
     void StartRecord(DateTime when) noexcept;
     void Save() noexcept;
@@ -147,6 +163,7 @@ private:
     String token_;
     // 찾기에 쓰는 글이다.
     String words_;
+    Array<SavingPicture> saving_;
     usize keptFileBytes_ = 0;
     bool wordsRead_ = false;
     bool saved_ = false;

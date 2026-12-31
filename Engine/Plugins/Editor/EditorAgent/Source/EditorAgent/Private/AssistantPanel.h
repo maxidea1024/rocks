@@ -4,6 +4,7 @@
 #include "AgentChatPreferences.h"
 #include "AgentChatSelection.h"
 #include "AgentTools.h"
+#include "AssistantLayout.h"
 #include "AssistantActions.h"
 #include "AssistantAttachments.h"
 #include "AssistantBlock.h"
@@ -26,6 +27,7 @@ class Frame;
 class InlineEditableText;
 class MessageDialog;
 class TextLabel;
+class ScrollView;
 class VerticalStack;
 
 } // namespace rocks::ui
@@ -120,14 +122,17 @@ public:
         return *setup_;
     }
 
-    Span<const SharedPtr<AssistantRequestCard>> Requests() const noexcept {
-        return requests_.View();
+    // 답을 기다리는 물음이다. 없으면 비어 있다.
+    const SharedPtr<AssistantRequestCard>& Request() const noexcept {
+        return request_;
     }
 
     // 창에 초점이 오면 입력 칸이 받는다.
     SharedPtr<ui::Element> FocusDelegate() const noexcept override;
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
+    // 뜬 것이 쓰지 않은 휠은 대화가 받는다.
+    ui::PointerReply OnPointerEvent(const ui::PointerEvent& event) noexcept override;
     // Esc는 창의 어디에 초점이 있든 답을 멈춘다. 메뉴나 카드가 쓴 Esc는 오지 않는다.
     ui::KeyReply OnKeyEvent(const ui::KeyEvent& key) noexcept override;
     bool OnPreviewKeyChord(uint32 user, const input::InputEvent& event,
@@ -148,6 +153,8 @@ private:
     bool IsFinding() const noexcept;
     // 옆줄이 대화를 밀 자리가 없어 그 위에 겹치는지다.
     bool Covers() const noexcept;
+    // 입력 칸 위에 뜨는 것들이 받을 높이를 나눈 뒤 모두의 높이를 잰다.
+    AssistantLayout::Heights MeasureHeights(Vec2 size, float column) noexcept;
     void ShowChat(const AgentChatSession* session) noexcept;
     void ShowTitle(const AgentChatSession* session) noexcept;
     void ShowContext(const AgentChat* chat) noexcept;
@@ -291,12 +298,15 @@ private:
     SharedPtr<AssistantFindBar> find_;
     SharedPtr<ui::Element> heading_;
     SharedPtr<ui::Element> tip_;
-    SharedPtr<ui::VerticalStack> foot_;
+    // 입력 칸 위에 뜨는 것들이다. 창이 아주 낮으면 통째로 스크롤한다.
+    SharedPtr<ui::ScrollView> floats_;
+    SharedPtr<ui::VerticalStack> floatStack_;
     SharedPtr<AssistantSetupCard> setup_;
     SharedPtr<ui::VerticalStack> asks_;
     SharedPtr<AssistantWaitingList> waiting_;
     SharedPtr<AssistantComposer> composer_;
-    Array<SharedPtr<AssistantRequestCard>> requests_;
+    // 먼저 온 물음 하나만 보인다.
+    SharedPtr<AssistantRequestCard> request_;
     SharedPtr<ui::MessageDialog> question_;
     SharedPtr<ImportFileDialog> files_;
 
@@ -312,7 +322,9 @@ private:
     uint64 changesSeen_ = 0;
     uint64 linksSeen_ = 0;
     AgentChatEditorLink linkSeen_ = AgentChatEditorLink::None;
-    float footHeight_ = 0;
+    // 시작 화면에서 자리가 모자라면 뺀다.
+    bool fitsHeading_ = true;
+    bool fitsTip_ = true;
     uint32 shownContext_ = 0;
     bool attachesSelection_ = false;
     bool wasQuiet_ = false;

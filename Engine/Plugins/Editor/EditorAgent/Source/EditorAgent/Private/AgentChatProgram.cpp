@@ -306,11 +306,16 @@ void WriteClaudeCodePlaces(const AgentChatProgramPlaces& places, StringBuilderBa
     const auto write = [&out](StringView folder, StringView rest) noexcept {
         out.Append(out.IsEmpty() ? "" : "\n");
         for (const StringView part : {folder, rest}) {
-            for (usize index = 0; index < part.ByteCount(); ++index) {
-                const char character = part.Data()[index];
-                out.Append(IsWindows() && character == '/' ? StringView("\\")
-                                                           : part.SliceBytes(index, 1));
+            // 글자가 여러 byte일 수 있어 '/' 사이를 통째로 붙인다.
+            usize begin = 0;
+            for (usize index = 0; IsWindows() && index < part.ByteCount(); ++index) {
+                if (part.Data()[index] == '/') {
+                    out.Append(part.SliceBytes(begin, index - begin)).Append("\\");
+                    begin = index + 1;
+                }
             }
+
+            out.Append(part.SliceBytes(begin, part.ByteCount() - begin));
         }
     };
     ForEachClaudePlace(places, write);
