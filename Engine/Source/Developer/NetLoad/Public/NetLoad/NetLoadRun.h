@@ -116,6 +116,10 @@ struct NetLoadTotals {
     uint64 storeBytes = 0;
     uint64 objectBytes = 0;
     uint64 connectionBytes = 0;
+    // 한 번에 너무 많이 바뀌어 바로 판정하지 못하고 다음 전체 판정에 맡긴 묶음이다.
+    // plaintextHash처럼 접속할 때부터 센다. 0이 아니면 보낸 내용이 바뀐 것을 적은 순서에 달려 있어,
+    // 그 순서를 바꾼 코드와는 plaintextHash가 다를 수 있다.
+    uint64 deferredJudgements = 0;
     // 연결 하나가 받는 객체의 평균이다.
     double meanScope = 0.0;
     // 여기까지다. 아래는 tick마다 본 것 가운데 가장 큰 것이다. 굶은 객체의 수(모든 연결의 합)와,

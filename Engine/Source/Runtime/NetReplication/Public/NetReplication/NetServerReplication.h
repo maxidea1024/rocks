@@ -414,7 +414,8 @@ public:
     // 붙은 곳을 아는 쪽이 패스마다 다 꺼내 다시 정한다. 어느 함수로 바꿨든 나온다. 새로 등록한 것은
     // 나오지 않는다.
     ROCKS_NETREPLICATION_API NetObjectId TakeAudienceChanged() noexcept;
-    // 그렇게 바뀐 횟수다. 앞에 읽은 답이 아직 맞는지를 값 하나로 안다.
+    // 그렇게 바뀐 횟수와 LostRegistrations가 는 횟수의 합이다. 앞에 읽은 답이 아직 맞는지를 값
+    // 하나로 안다.
     uint64 AudienceMarks() const noexcept {
         return audienceMarks_;
     }
@@ -1558,6 +1559,12 @@ private:
     void RefreshChanged(NetJobRunner* jobs) noexcept;
     // 자리는 언제나 있다. 실패하지 않는다.
     void NoteAudience(uint32 index) noexcept;
+    // 복제하던 것을 잃었다. 거기에 붙은 것이 가리킬 수 있는지도 달라진다.
+    void NoteLost() noexcept {
+        ++lostRegistrations_;
+        ++audienceMarks_;
+    }
+
     void SetPending(Connection& connection, uint32 index, bool on,
                     bool isLosing = false) const noexcept;
     // 너무 커서 보내지 못한다. 기다리던 RPC도 버린다.

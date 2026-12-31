@@ -413,6 +413,8 @@ void LoadRun::Finish() noexcept {
     const NetServerReplication& replication = *server_.Host().ServerReplication();
     const NetReplicationMemory memory = replication.Memory();
     totals.totalBytes = NetAllocationStats().liveBytes;
+    totals.deferredJudgements = server_.Host().ServerSession()->Endpoint().Stats().Host().Total(
+        StatInterestInstantDeferred);
     totals.storeBytes = memory.storeBytes;
     totals.connectionBytes = memory.connectionBytes;
     totals.objectBytes = replication.ObjectBytes();

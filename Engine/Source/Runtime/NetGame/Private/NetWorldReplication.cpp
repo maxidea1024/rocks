@@ -263,7 +263,7 @@ void NetWorldReplication::Capture(uint32 serverTick, const NetInterestPass& pass
     FollowAudiences();
     placements_.Update();
     interestSource_.Finish();
-    componentStates_.Update();
+    componentStates_.Update(followedMarks_ == replication_.AudienceMarks());
     JudgePlaced();
     auto captured = replication_.BeginPass(serverTick, Context(), jobs);
     replication_.JudgePass(pass, jobs); // 담지 못한 것이 있어도 받을 연결은 정한다
