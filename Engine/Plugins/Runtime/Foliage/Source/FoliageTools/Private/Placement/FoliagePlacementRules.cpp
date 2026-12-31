@@ -111,6 +111,16 @@ uint32 FoliagePlacementRules::DesiredCount(double area, double densityScale,
     return static_cast<double>(chance) < count ? 1u : 0u;
 }
 
+usize FoliagePlacementRules::KeptCount(double area, double densityScale) const noexcept {
+    const double count = area * static_cast<double>(density_) * densityScale / FoliageDensityArea;
+    if (!math::IsFinite(count) || !(count > 0.0)) {
+        return 0;
+    }
+
+    constexpr double Most = static_cast<double>(NumericLimits<uint32>::Max());
+    return static_cast<usize>(math::Round(math::Min(count, Most)));
+}
+
 float FoliagePlacementRules::Radius(bool singleInstance) const noexcept {
     return singleInstance ? singleInstanceRadius_ : radius_;
 }

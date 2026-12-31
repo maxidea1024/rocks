@@ -50,6 +50,10 @@ public:
     // 넓이와 배율은 0이다. 난수를 늘 한 번 쓴다.
     uint32 DesiredCount(double area, double densityScale, RandomStream& random) const noexcept;
 
+    // area(cm²)를 지울 때 남길 수다. densityScale은 붓의 지우기 밀도다. 음수이거나 유한하지 않은
+    // 넓이와 배율은 0이다.
+    usize KeptCount(double area, double densityScale) const noexcept;
+
     // 다른 인스턴스와 떨어져야 하는 거리(cm)다. 0이면 보지 않는다. singleInstance는 하나씩 놓을
     // 때다.
     float Radius(bool singleInstance) const noexcept;

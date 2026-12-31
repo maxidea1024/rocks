@@ -85,6 +85,22 @@ Result<void> FoliageWorldSubsystem::RemoveInstance(ObjectHandle component, int32
                   : Result<void>::Failure(ErrorCode::NotFound);
 }
 
+Result<void> FoliageWorldSubsystem::AppendCells(Array<ObjectHandle>& out) const noexcept {
+    if (!state_) {
+        return Result<void>::Success();
+    }
+
+    if (auto reserved = out.TryReserve(out.Size() + state_->cells.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const UniquePtr<FoliageDisplayCell>& cell : state_->cells) {
+        (void)out.TryPushBack(cell->component);
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> FoliageWorldSubsystem::AppendComponents(ObjectHandle cell, uint32 block,
                                                      Array<ObjectHandle>& out) const noexcept {
     const FoliageDisplayCell* found = state_ ? state_->Find(cell) : nullptr;

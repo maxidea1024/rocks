@@ -1,0 +1,60 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Containers/HashSet.h>
+#include <Core/Containers/Span.h>
+#include <Core/Hash/TypeHash.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <Foliage/Cells/FoliageInstance.h>
+#include <Foliage/FoliageAllocator.h>
+#include <FoliageTools/Stroke/FoliageBlockChange.h>
+#include <Object/ObjectHandle.h>
+
+namespace rocks {
+
+class FoliageInstanceSearch;
+class World;
+
+// 획이 칸을 고치는 길이다(Docs/Design/Foliage 9.7.3절). 고치면서 식생마다 처음 값을 기억하고 검색
+// 구조에 알린다. 여러 번 고친 식생도 처음 값은 하나다. 획 안에서 더했다가 지운 것은 남지 않는다.
+class FoliageStrokeEdits {
+public:
+    FoliageStrokeEdits(World& world, FoliageInstanceSearch& search) noexcept;
+
+    // 묶음에 instances를 더하고 새 식생 번호를 instances에 적는다. 오류(그대로다):
+    // FoliageCellComponent::AddInstances의 오류.
+    Result<void> Add(ObjectHandle cell, uint32 block, Span<FoliageInstance> instances) noexcept;
+
+    // 번호가 ids인 식생을 지운다. 오류(그대로다): FoliageCellComponent::RemoveInstances의 오류.
+    Result<void> Remove(ObjectHandle cell, uint32 block, Span<const uint32> ids) noexcept;
+
+    // 바뀐 묶음마다 하나를 out 뒤에 붙인다. 처음 값으로 돌아온 식생은 빠지고, 그래서 바뀐 것이 없는
+    // 묶음과 그사이 없어진 칸도 빠진다. 오류: 할당 실패.
+    Result<void> BuildChanges(Array<FoliageBlockChange>& out) const noexcept;
+
+    // 고친 것을 모두 처음 값으로 되돌린다. 되돌리지 못한 묶음은 Error를 남긴다.
+    void Revert() noexcept;
+
+private:
+    struct Edit {
+        ObjectHandle cell;
+        uint32 block = 0;
+        // 획을 시작할 때 있던 식생 가운데 고치거나 지운 것의 처음 값이다.
+        HashMap<uint32, FoliageInstance> originals{FoliageAllocator()};
+        // 획이 더했고 아직 있는 식생이다.
+        HashSet<uint32> added{FoliageAllocator()};
+    };
+
+    Result<Edit*> FindEdit(ObjectHandle cell, uint32 block) noexcept;
+    Result<void> BuildChange(const Edit& edit, FoliageBlockChange& out) const noexcept;
+
+    World* world_;
+    FoliageInstanceSearch* search_;
+    // 처음 고친 차례다.
+    Array<UniquePtr<Edit>> edits_{FoliageAllocator()};
+};
+
+} // namespace rocks

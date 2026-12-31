@@ -14,6 +14,8 @@
 #include <ProceduralMesh/ProceduralMeshComponent.generated.h>
 #include <ProceduralMesh/ProceduralMeshComponent.h>
 #include <ProceduralMesh/ProceduralMeshModule.h>
+#include <Terrain/TerrainModule.h>
+#include <Terrain/World/TerrainWorldSubsystem.h>
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/Primitives/BoxComponent.h>
 
@@ -28,18 +30,21 @@ inline bool IsNear(double left, double right) noexcept {
     return math::Abs(left - right) <= Tolerance;
 }
 
-// 식생 타입 둘(풀은 충돌이 없고 나무는 있다)과 편집 World다.
+// 식생 타입 둘(풀은 충돌이 없고 나무는 있다)과 편집 World다. grass는 풀의 값을 고친다.
 struct SurfaceBench {
-    SurfaceBench() noexcept
+    using EditGrass = void (*)(FoliageTypeStaticMesh&) noexcept;
+
+    explicit SurfaceBench(EditGrass grass = [](FoliageTypeStaticMesh&) noexcept {}) noexcept
         : isPublished(RegisterProceduralMeshTypes(plants.env.modules) &&
-                      plants.AddType(GrassType, [](FoliageTypeStaticMesh&) noexcept {}) &&
+                      RegisterTerrainTypes(plants.env.modules) &&
+                      plants.AddType(GrassType, grass) &&
                       plants.AddType(TreeType,
                                      [](FoliageTypeStaticMesh& type) noexcept {
                                          CHECK(type.collisionProfileName.TryAssign(TreeProfile));
                                      }) &&
                       plants.cooked.Publish()),
-          physics(PhysicsWorldSubsystem::Type()),
-          rig(plants, WorldKind::Editor, Span<const WorldSubsystemType>(&physics, 1)) {
+          subsystems{PhysicsWorldSubsystem::Type(), TerrainWorldSubsystem::Type()},
+          rig(plants, WorldKind::Editor, Span<const WorldSubsystemType>(subsystems)) {
         REQUIRE(isPublished && rig.isReady);
     }
 
@@ -178,7 +183,7 @@ struct SurfaceBench {
 
     PlantAssets plants{0x464f4c35ull};
     bool isPublished = false;
-    WorldSubsystemType physics;
+    WorldSubsystemType subsystems[2];
     FoliageWorldRig rig;
 };
 

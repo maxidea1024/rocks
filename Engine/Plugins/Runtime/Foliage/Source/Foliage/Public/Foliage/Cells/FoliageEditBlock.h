@@ -19,7 +19,7 @@ struct FoliageEditBlock {
     Array<FoliageInstance> instances{FoliageAllocator()};
     // 다음에 줄 식생 번호다. 저장하므로 레벨을 다시 열어도 지운 번호를 쓰지 않는다.
     uint32 nextId = FirstId;
-    // 묶음이 바뀔 때마다 커지는 수다. 저장하지 않는다. 보이는 쪽이 바뀐 묶음만 다시 만들 때 견준다.
+    // FoliageCellComponent::BlockRevision의 수다. 저장하지 않는다.
     uint64 revision = 0;
 };
 

@@ -1,20 +1,18 @@
 #include <FoliageTools/Surface/FoliageVertexColors.h>
 
+#include "FoliageMeshVertices.h"
+
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <AssetRuntime/AssetManager.h>
-#include <AssetRuntime/Package.generated.h>
-#include <AssetRuntime/Package.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Move.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <Foliage/FoliageAllocator.h>
-#include <Mesh/StaticMesh/StaticMesh.generated.h>
-#include <Mesh/StaticMesh/StaticMesh.h>
 #include <Mesh/StaticMesh/StaticMeshLodVertices.h>
 #include <MeshRepresentation/TriangleBvh.h>
 #include <Object/ObjectRegistry.h>
@@ -113,37 +111,6 @@ Result<void> CopyFoliageColorMesh(const StaticMeshLodVertices& lod, const Spline
 
     out.size = (high - low).Length();
     return out.triangles.Build(out.positions.View(), out.indices.View());
-}
-
-// With 안에서 연 메시 object의 LOD0으로 use를 부른다.
-template <class Use>
-Result<void> WithFoliageMeshVertices(ObjectRegistry& registry, ObjectHandle object,
-                                     Use use) noexcept {
-    using Out = Result<void>;
-    const ObjectAccessContext access = registry.OwnerAccess();
-    auto meshRef = registry.Resolve<StaticMesh>(access, object);
-    if (!meshRef) {
-        return Out::Failure(meshRef.Error());
-    }
-
-    auto outermost = registry.GetOutermost(access, object);
-    if (!outermost) {
-        return Out::Failure(outermost.Error());
-    }
-
-    auto packageRef = registry.Resolve<Package>(access, outermost.Value());
-    if (!packageRef) {
-        return Out::Failure(packageRef.Error());
-    }
-
-    auto mesh = meshRef.Value().Get();
-    auto package = packageRef.Value().Get();
-    if (!mesh || !package) {
-        return Out::Failure(mesh ? package.Error() : mesh.Error());
-    }
-
-    auto vertices = StaticMeshLodVertices::Open(*mesh.Value(), *package.Value(), 0);
-    return vertices ? use(vertices.Value()) : Out::Failure(vertices.Error());
 }
 
 } // namespace

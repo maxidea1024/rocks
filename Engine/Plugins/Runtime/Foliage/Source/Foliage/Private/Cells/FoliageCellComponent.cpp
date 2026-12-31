@@ -13,12 +13,23 @@
 #include <Foliage/Display/FoliageWorldSubsystem.h>
 #include <Foliage/FoliageAllocator.h>
 #include <Object/CookedLevelData.h>
+#include <Platform/Atomics.h>
 #include <World/World.h>
 #if ROCKS_WITH_EDITOR_DATA
 #include <Object/NativeEditData.h>
 #endif
 
 namespace rocks {
+
+#if ROCKS_WITH_EDITOR_DATA
+namespace {
+
+// 묶음이 바뀔 때마다 주는 수다. 프로세스 전체에서 늘기만 한다. 칸마다 세면, 지웠다 되살린 칸이 옛
+// 묶음과 같은 수를 가져 옛 내용을 기억한 쪽이 바뀐 줄 모른다.
+platform::Atomic<uint64> lastFoliageRevision{0};
+
+} // namespace
+#endif
 
 FoliageCellComponent::FoliageCellComponent(Allocator& allocator) noexcept
     : SceneComponent(allocator), types_(allocator),
@@ -154,7 +165,7 @@ FoliageEditBlock* FoliageCellComponent::FindBlock(uint32 block) noexcept {
 }
 
 void FoliageCellComponent::MarkBlockChanged(FoliageEditBlock& block) noexcept {
-    block.revision = ++revision_;
+    block.revision = lastFoliageRevision.FetchAdd<platform::MemoryOrder::Relaxed>(1) + 1;
     const usize index = static_cast<usize>(&block - blocks_.Data());
     if (index < removed_.Size()) {
         removed_[index].indices.Clear();

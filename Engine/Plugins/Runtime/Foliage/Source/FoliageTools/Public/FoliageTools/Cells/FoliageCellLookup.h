@@ -36,6 +36,24 @@ struct FoliageCellKey {
 ROCKS_FOLIAGETOOLS_API Result<ObjectHandle> FindFoliageCell(World& world,
                                                             const FoliageCellKey& key) noexcept;
 
+// key의 칸을 만들 값이다. 만드는 쪽(FoliageChangeSink)이 이 값으로 FoliageCellActor를 미뤄 만들고
+// PrepareFoliageCell로 채운 뒤 끝낸다. 이미 있는지는 보지 않는다. 오류: gridSize가 설정의 범위
+// 밖이면 InvalidArgument.
+//
+// 사용 예:
+//   auto params = FoliageCellSpawnParams(world, key);
+//   auto actor = world.SpawnActorDeferred<FoliageCellActor>(params.Value());
+//   auto filled = PrepareFoliageCell(world, actor.Value(), key);
+//   auto finished = world.FinishSpawning(actor.Value());
+ROCKS_FOLIAGETOOLS_API Result<SpawnParams>
+FoliageCellSpawnParams(World& world, const FoliageCellKey& key) noexcept;
+ROCKS_FOLIAGETOOLS_API Result<void> PrepareFoliageCell(World& world, ObjectHandle actor,
+                                                       const FoliageCellKey& key) noexcept;
+
+// 위의 셋을 차례로 한다. 기록하지 않는다. 오류: 위의 오류, Spawn의 오류(만든 것은 지운다).
+ROCKS_FOLIAGETOOLS_API Result<ObjectHandle> SpawnFoliageCell(World& world,
+                                                             const FoliageCellKey& key) noexcept;
+
 // FindFoliageCell로 찾고, 없으면 칸의 가운데에 새로 만든다. 편집 World에서 부른다. 오류:
 // FindFoliageCell의 오류, gridSize가 설정의 범위 밖 InvalidArgument, Spawn의 오류.
 ROCKS_FOLIAGETOOLS_API Result<ObjectHandle>

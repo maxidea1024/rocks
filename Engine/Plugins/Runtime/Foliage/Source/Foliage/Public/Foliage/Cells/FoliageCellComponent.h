@@ -55,7 +55,8 @@ public:
     // 않는다. 인스턴스가 없는 칸에는 불리지 않는다. 오류(묶음을 비운다): TryRead의 오류.
     Result<void> ReadCookedLevelData(CookedLevelDataReader& in) noexcept;
 
-    // 묶음이 바뀔 때마다 커지는 수다. 보이는 쪽이 견주어 바뀐 묶음만 다시 만든다. 표 밖이면 0이다.
+    // 묶음이 바뀔 때마다 커지는 수다. 보이는 쪽과 찾는 쪽이 견주어 바뀐 묶음만 다시 만든다. 다른 칸의
+    // 묶음과도, 지웠다 되살린 칸의 옛 묶음과도 겹치지 않는다. 표 밖이면 0이다.
     uint64 BlockRevision(uint32 block) const noexcept;
 
     // 묶음의 식생을 순서대로 out에 담는다(먼저 비운다). cell은 이 칸의
@@ -178,7 +179,6 @@ private:
     ROCKS_NATIVE() Array<FoliageEditBlock> blocks_;
     // 쿠킹한 레벨에서 읽은 묶음이다. 쿠킹하지 않은 칸은 비어 있다.
     ROCKS_NATIVE() Array<FoliageCookedBlock> cookedBlocks_;
-    ROCKS_NATIVE() uint64 revision_ = 0;
     ROCKS_NATIVE() Array<FoliageRemovedInstances> removed_;
 };
 

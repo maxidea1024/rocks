@@ -52,6 +52,13 @@ public:
     Result<Optional<FoliageSurfaceHit>> Trace(const FoliageSurfaceQuery& query,
                                               FoliageSurfaceVisitor* visitor = nullptr) noexcept;
 
+    // component의 종류다. 놓을 수 없는 면이어도 답한다. 오류: 할당 실패.
+    Result<FoliageSurfaceKind> KindOf(ObjectHandle component) noexcept;
+
+    // component 위에 놓인 식생을 filter로 다뤄도 되는지다. 충돌이 꺼지거나 숨긴 컴포넌트도 종류만
+    // 본다. 오류: 할당 실패.
+    Result<bool> Accepts(ObjectHandle component, const FoliageSurfaceFilter& filter) noexcept;
+
     // Trace(query)가 찾은 hit 둘레의 법선을 섞은 단위 법선이다. 같은 자리는 늘 같은 답을 준다.
     // 오류: 할당 실패.
     Result<Vec3d> AverageNormal(const FoliageSurfaceQuery& query, const FoliageSurfaceHit& hit,
@@ -70,6 +77,7 @@ private:
     };
 
     Result<Surface> SurfaceOf(ObjectHandle component, ObjectHandle actor) noexcept;
+    Result<Surface> SurfaceOfBase(ObjectHandle component) noexcept;
     Surface Classify(ObjectHandle component, ObjectHandle actor) noexcept;
     // 닿은 면의 바닥이다. 물려받을 바닥이 없는 식생이면 거짓이다.
     bool FindBase(const Surface& surface, FoliageSurfaceHit& hit) noexcept;

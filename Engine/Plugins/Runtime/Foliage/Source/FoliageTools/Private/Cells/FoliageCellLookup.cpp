@@ -1,6 +1,7 @@
 #include <FoliageTools/Cells/FoliageCellLookup.h>
 
 #include <Core/Containers/Array.h>
+#include <Core/Move.h>
 #include <Foliage/Cells/FoliageCellActor.generated.h>
 #include <Foliage/Cells/FoliageCellActor.h>
 #include <Foliage/Cells/FoliageCellGrid.h>
@@ -77,28 +78,21 @@ Result<ObjectHandle> FindFoliageCell(World& world, const FoliageCellKey& key) no
     return Out::Success(best);
 }
 
-Result<ObjectHandle> FindOrCreateFoliageCell(World& world, const FoliageCellKey& key) noexcept {
-    using Out = Result<ObjectHandle>;
+Result<SpawnParams> FoliageCellSpawnParams(World& world, const FoliageCellKey& key) noexcept {
     if (key.gridSize < FoliageSettings::MinGridSize ||
         key.gridSize > FoliageSettings::MaxGridSize) {
-        return Out::Failure(ErrorCode::InvalidArgument);
-    }
-
-    auto found = FindFoliageCell(world, key);
-    if (!found || !found.Value().IsNull()) {
-        return found;
+        return Result<SpawnParams>::Failure(ErrorCode::InvalidArgument);
     }
 
     Transform place;
     place.translation = FoliageCellGrid::Center(key.cell, key.gridSize);
-    auto spawned = world.SpawnActorDeferred<FoliageCellActor>(
-        SpawnParams::At(place, FoliageLevel(world, key)));
-    if (!spawned) {
-        return spawned;
-    }
+    return Result<SpawnParams>::Success(SpawnParams::At(place, FoliageLevel(world, key)));
+}
 
-    auto filled = world.With<FoliageCellActor>(
-        spawned.Value(), [&key](FoliageCellActor& cell) noexcept -> Result<void> {
+Result<void> PrepareFoliageCell(World& world, ObjectHandle actor,
+                                const FoliageCellKey& key) noexcept {
+    return world.With<FoliageCellActor>(
+        actor, [&key](FoliageCellActor& cell) noexcept -> Result<void> {
             cell.cell = key.cell;
             cell.gridSize = key.gridSize;
             if (auto grid = cell.SetRuntimeGrid(key.runtimeGrid); !grid) {
@@ -107,14 +101,36 @@ Result<ObjectHandle> FindOrCreateFoliageCell(World& world, const FoliageCellKey&
 
             return cell.SetWorldLayers(key.worldLayers);
         });
-    auto finished =
-        filled ? world.FinishSpawning(spawned.Value()) : Result<void>::Failure(filled.Error());
+}
+
+Result<ObjectHandle> SpawnFoliageCell(World& world, const FoliageCellKey& key) noexcept {
+    using Out = Result<ObjectHandle>;
+    auto params = FoliageCellSpawnParams(world, key);
+    if (!params) {
+        return Out::Failure(params.Error());
+    }
+
+    auto spawned = world.SpawnActorDeferred<FoliageCellActor>(params.Value());
+    if (!spawned) {
+        return spawned;
+    }
+
+    auto finished = PrepareFoliageCell(world, spawned.Value(), key);
+    if (finished) {
+        finished = world.FinishSpawning(spawned.Value());
+    }
+
     if (!finished) {
         (void)world.DestroyActor(spawned.Value());
         return Out::Failure(finished.Error());
     }
 
     return spawned;
+}
+
+Result<ObjectHandle> FindOrCreateFoliageCell(World& world, const FoliageCellKey& key) noexcept {
+    auto found = FindFoliageCell(world, key);
+    return !found || !found.Value().IsNull() ? Move(found) : SpawnFoliageCell(world, key);
 }
 
 } // namespace rocks

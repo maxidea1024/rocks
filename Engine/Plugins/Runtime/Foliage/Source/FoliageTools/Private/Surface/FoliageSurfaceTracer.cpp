@@ -28,6 +28,8 @@
 #include <Terrain/Grass/GrassInstancedStaticMeshComponent.h>
 #include <Terrain/Polyte/TerrainPolyteComponent.generated.h>
 #include <Terrain/Polyte/TerrainPolyteComponent.h>
+#include <World/Component.generated.h>
+#include <World/Component.h>
 #include <World/Materials/RenderMaterialScene.h>
 #include <World/Physics/WorldCollision.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
@@ -228,6 +230,27 @@ FoliageSurfaceTracer::Trace(const FoliageSurfaceQuery& query,
     return Out::Success(NullOpt);
 }
 
+Result<FoliageSurfaceTracer::Surface>
+FoliageSurfaceTracer::SurfaceOfBase(ObjectHandle component) noexcept {
+    auto owner = world_->With<Component>(
+        component, [](const Component& value) noexcept { return value.GetOwner(); });
+    return SurfaceOf(component, owner ? owner.Value() : ObjectHandle{});
+}
+
+Result<FoliageSurfaceKind> FoliageSurfaceTracer::KindOf(ObjectHandle component) noexcept {
+    auto surface = SurfaceOfBase(component);
+    return surface ? Result<FoliageSurfaceKind>::Success(surface.Value().kind)
+                   : Result<FoliageSurfaceKind>::Failure(surface.Error());
+}
+
+Result<bool> FoliageSurfaceTracer::Accepts(ObjectHandle component,
+                                           const FoliageSurfaceFilter& filter) noexcept {
+    auto surface = SurfaceOfBase(component);
+    return surface ? Result<bool>::Success(PassesFoliageFilter(filter, surface.Value().kind,
+                                                               surface.Value().translucent))
+                   : Result<bool>::Failure(surface.Error());
+}
+
 Result<Vec3d> FoliageSurfaceTracer::AverageNormal(const FoliageSurfaceQuery& query,
                                                   const FoliageSurfaceHit& hit,
                                                   const FoliageNormalSampling& sampling) noexcept {
@@ -291,10 +314,6 @@ FoliageSurfaceTracer::Surface FoliageSurfaceTracer::Classify(ObjectHandle compon
         });
     surface.rejected = !blocks || !blocks.Value() || IsFoliageObject<Volume>(world, actor) ||
                        world.IsActorTemporarilyHiddenInEditor(actor);
-    if (surface.rejected) {
-        return surface;
-    }
-
     surface.kind = FoliageKindOf(world, component);
     surface.translucent =
         (surface.kind == FoliageSurfaceKind::Mesh || surface.kind == FoliageSurfaceKind::Foliage) &&

@@ -1,26 +1,19 @@
 // 닿은 면에서 읽는 값의 시험이다(Docs/Design/Foliage 9.5절, 9.11절 FL2b): 밑동 반지름, 놓을 자리의
 // 충돌 검사, 정점 색, 지형 가중치.
 #include "FoliageSurfaceTestSupport.h"
+#include "FoliageTerrainTestSupport.h"
 
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 #include <AssetRuntime/MemoryBulkSource.h>
-#include <Collision/BodyMaterial.h>
 #include <FoliageTools/Surface/FoliageFitCheck.h>
 #include <FoliageTools/Surface/FoliageFootprint.h>
 #include <FoliageTools/Surface/FoliageTerrainWeights.h>
 #include <FoliageTools/Surface/FoliageVertexColors.h>
 #include <Mesh/Tests/StaticMeshLodTestSupport.h>
-#include <Terrain/Actors/Terrain.generated.h>
-#include <Terrain/Actors/TerrainProxy.generated.h>
-#include <Terrain/Components/TerrainCollisionComponent.generated.h>
-#include <Terrain/Components/TerrainCollisionData.h>
-#include <Terrain/Components/TerrainComponent.generated.h>
-#include <Terrain/Edit/TerrainComponentEditData.h>
 #include <Terrain/Tests/TerrainWorldTestSupport.h>
-#include <World/Physics/HeightfieldData.h>
 #include <WorldIntegration/Components/SplineMeshComponent.generated.h>
 #include <WorldIntegration/Components/SplineMeshComponent.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
@@ -31,18 +24,12 @@ namespace rocks::test::foliage_surface_value_tests_file {
 namespace {
 
 using namespace rocks::test::foliage_surface;
+using namespace rocks::test::foliage_terrain;
 using namespace static_mesh_lod_test_support;
 
 constexpr uint64 WallMesh = 0x7f31;
 constexpr uint64 BareMesh = 0x7f32;
 constexpr float WallSide = 100.0f;
-
-// 지형 component 한 변의 quad 수와 배율이다. quad 하나가 1 m다.
-constexpr int32 TerrainQuads = 7;
-constexpr double TerrainScale = 100.0;
-constexpr Guid TerrainId{0x464f4c5445525241ull, 1};
-constexpr AssetId GrassLayer{Guid{0x464f4c4c41594552ull, 1}};
-constexpr AssetId RockLayer{Guid{0x464f4c4c41594552ull, 2}};
 
 FoliageFitShape TrunkShape(double radius = 10.0) noexcept {
     FoliageFitShape shape;
@@ -193,108 +180,6 @@ bool IsColor(const Result<Optional<Color>>& read, int32 red, int32 green) noexce
     return read && read.Value() && math::Abs(static_cast<int32>(read.Value()->r) - red) <= 1 &&
            math::Abs(static_cast<int32>(read.Value()->g) - green) <= 1 && read.Value()->b == 7 &&
            read.Value()->a == 9;
-}
-
-usize TerrainVertex(int32 x, int32 y) noexcept {
-    return static_cast<usize>(y * (TerrainQuads + 1) + x);
-}
-
-// 원점에서 시작하는 평평한 지형이다. 풀 layer는 정점 (2, 1)이 1이고 바위 layer는 정점 (2, 1)이
-// 0.2이고 나머지는 0이다. weighted가 거짓이면 편집 데이터가 없어 가중치를 읽지 못한다.
-ObjectHandle SpawnTerrain(World& world, bool weighted) noexcept {
-    auto spawned = world.SpawnActorDeferred<Terrain>();
-    if (!spawned) {
-        return {};
-    }
-
-    const ObjectHandle actor = spawned.Value();
-    auto root = world.With<TerrainProxy>(actor, [](TerrainProxy& proxy) noexcept {
-        proxy.terrainGuid = TerrainId;
-        proxy.componentSizeQuads = TerrainQuads;
-        proxy.subsectionSizeQuads = TerrainQuads;
-        proxy.numSubsections = 1;
-        return proxy.SceneRootHandle();
-    });
-    const Transform place(Quatd::Identity(), Vec3d::Zero(),
-                          Vec3d(TerrainScale, TerrainScale, TerrainScale));
-    if (!root || !world.With<SceneComponent>(root.Value(), [&](SceneComponent& scene) noexcept {
-            return scene.SetRelativeTransform(place);
-        })) {
-        return {};
-    }
-
-    const Transform local(Quatd::Identity(),
-                          TerrainComponent::ExpectedRelativeLocation(IntVec2{0, 0}, IntVec2{0, 0}),
-                          Vec3d::One());
-    auto shown = world.AddComponent<TerrainComponent>(actor);
-    auto solid = world.AddComponent<TerrainCollisionComponent>(actor);
-    if (!shown || !solid) {
-        return {};
-    }
-
-    const bool filled =
-        world
-            .With<TerrainComponent>(
-                shown.Value(),
-                [&](TerrainComponent& component) noexcept -> Result<void> {
-                    if (auto placed = component.SetRelativeTransform(local); !placed || !weighted) {
-                        return placed;
-                    }
-
-                    auto data = TerrainComponentEditData::TryCreate(TerrainQuads);
-                    if (!data) {
-                        return Result<void>::Failure(data.Error());
-                    }
-
-                    for (const AssetId& layer : {GrassLayer, RockLayer}) {
-                        TerrainMergedWeights weights;
-                        weights.layerInfo = layer;
-                        if (auto sized =
-                                weights.weights.TryResize(TerrainVertex(0, TerrainQuads + 1));
-                            !sized) {
-                            return sized;
-                        }
-
-                        weights.weights[TerrainVertex(2, 1)] =
-                            static_cast<uint8>(layer == GrassLayer ? 255 : 51);
-                        if (auto pushed = data.Value().merged.weights.TryPushBack(Move(weights));
-                            !pushed) {
-                            return pushed;
-                        }
-                    }
-
-                    return component.SetEditData(Move(data.Value()));
-                })
-            .IsOk() &&
-        world.With<TerrainCollisionComponent>(solid.Value(),
-                                              [&](TerrainCollisionComponent& value) noexcept {
-                                                  return value.SetRelativeTransform(local);
-                                              }) &&
-        world.FinishSpawning(actor);
-    if (!filled) {
-        return {};
-    }
-
-    TerrainCollisionData data(FoliageAllocator());
-    data.collisionSizeQuads = TerrainQuads;
-    data.collisionScale = 1.0f;
-    data.cachedLocalBox =
-        Box<double>(Vec3d(0.0, 0.0, -1.0), Vec3d(TerrainQuads, TerrainQuads, 1.0));
-    CHECK(data.heights.TryResize(TerrainVertex(0, TerrainQuads + 1)) &&
-          data.cellMaterials.TryResize(static_cast<usize>(TerrainQuads) * TerrainQuads) &&
-          data.materials.TryPushBack(BodyMaterial{}));
-    for (uint16& height : data.heights) {
-        height = static_cast<uint16>(HeightfieldZeroHeight);
-    }
-
-    const bool set =
-        world
-            .With<TerrainCollisionComponent>(solid.Value(),
-                                             [&](TerrainCollisionComponent& value) noexcept {
-                                                 return value.SetCollisionData(Move(data));
-                                             })
-            .IsOk();
-    return set ? solid.Value() : ObjectHandle{};
 }
 
 } // namespace

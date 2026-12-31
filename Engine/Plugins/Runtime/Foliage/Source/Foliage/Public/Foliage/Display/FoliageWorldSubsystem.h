@@ -73,6 +73,10 @@ public:
     // NotFound, 번호가 범위 밖이면 InvalidArgument, 할당 실패 OutOfMemory.
     Result<void> RemoveInstance(ObjectHandle component, int32 index) noexcept;
 
+    // 등록된 칸(FoliageCellComponent)을 모두 등록한 차례로 out 뒤에 붙인다. 숨긴 칸과 옮긴 칸도
+    // 든다. 오류: 할당 실패(out은 그대로다).
+    Result<void> AppendCells(Array<ObjectHandle>& out) const noexcept;
+
     // 칸의 묶음 하나를 보이는 컴포넌트를 out 뒤에 붙인다. 아직 만들지 않았거나 없는 칸이면 붙이지
     // 않는다. 오류: 할당 실패(out은 그대로다).
     Result<void> AppendComponents(ObjectHandle cell, uint32 block,
