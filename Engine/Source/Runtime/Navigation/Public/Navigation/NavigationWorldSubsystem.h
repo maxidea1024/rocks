@@ -818,6 +818,10 @@ private:
     // 편입한 레벨의 형상을 고정하고 셀이면 영역을 쌓는다. 오류: FreezeElement의 오류.
     Result<void> FreezeAdoptedElement(const PrimitiveComponent& primitive,
                                       const navigation::NavNoticeOrigin& origin) noexcept;
+    // World 전체를 다시 고정하기를 기다리는 동안 온 형상의 영역을 쌓는다. 먼저 지은 이웃 셀의
+    // tile도 고정한 뒤 다시 짓는다. 셀이 아니면 아무것도 하지 않는다.
+    void PushAwaitingFreeze(const PrimitiveComponent& primitive,
+                            const navigation::NavNoticeOrigin& origin) noexcept;
     void WarnNotFrozen(ObjectHandle handle, ErrorCode error) const noexcept;
     // 고정한 뒤라 따라가지 않는 형상 바뀜을 처음 한 번 알린다.
     void NoteIgnoredGeometry(const PrimitiveComponent& primitive,

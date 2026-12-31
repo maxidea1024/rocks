@@ -2570,8 +2570,10 @@ void NavigationWorldSubsystem::OnNavigationElementChanged(PrimitiveComponent& pr
     // 등록·값 바뀜은 Static처럼 처음 한 번 알린다(재확인 L2).
     if (state.frozenIndex.IsActive() && kind == NavKind::Geometry) {
         kind = NavKind::None;
-        if (FreezesOnNotice(origin) && !state.geometryPending) {
-            if (Result<void> frozen = FreezeAdoptedElement(primitive, origin); !frozen) {
+        if (FreezesOnNotice(origin)) {
+            if (state.geometryPending) {
+                PushAwaitingFreeze(primitive, origin);
+            } else if (Result<void> frozen = FreezeAdoptedElement(primitive, origin); !frozen) {
                 WarnNotFrozen(handle, frozen.Error());
             }
         } else if (change != NavElementChange::Moved) {

@@ -79,6 +79,15 @@ NavigationWorldSubsystem::FreezeAdoptedElement(const PrimitiveComponent& primiti
     return Result<void>::Success();
 }
 
+void NavigationWorldSubsystem::PushAwaitingFreeze(
+    const PrimitiveComponent& primitive, const navigation::NavNoticeOrigin& origin) noexcept {
+    // 형상을 모으지 않았으므로 컴포넌트 bounds를 쓴다.
+    if (navigation::IsCellLevel(*world_, origin.adoptedLevel)) {
+        PushFrozenDirty(navigation::ElementBox(primitive), origin,
+                        navigation::NavDirtyFrozen::Added);
+    }
+}
+
 void NavigationWorldSubsystem::NoteIgnoredGeometry(
     const PrimitiveComponent& primitive, const navigation::NavNoticeOrigin& origin) noexcept {
     const bool cell =
@@ -108,8 +117,12 @@ void NavigationWorldSubsystem::QueueInstances(PrimitiveComponent& primitive,
                                               Span<const Transform> transforms) noexcept {
     navigation::NavDynamicState& state = *dynamic_;
     const ObjectHandle handle = primitive.Handle();
-    const bool freezes =
-        state.frozenIndex.IsActive() && !state.geometryPending && FreezesOnNotice(origin);
+    const bool adopts = state.frozenIndex.IsActive() && FreezesOnNotice(origin);
+    const bool freezes = adopts && !state.geometryPending;
+    if (adopts && !freezes) {
+        PushAwaitingFreeze(primitive, origin);
+    }
+
     navigation::NavPendingInstances* pending = state.instancePending.Find(handle);
     if (pending == nullptr) {
         navigation::NavPendingInstances added;
@@ -119,13 +132,8 @@ void NavigationWorldSubsystem::QueueInstances(PrimitiveComponent& primitive,
             // 고정한다.
             if (freezes) {
                 state.geometryPending = true;
-                // 먼저 지은 이웃 셀의 tile도 이 형상을 담아야 한다. 표면을 만들 수 없으므로
-                // 컴포넌트 bounds를 쓴다.
-                if (navigation::IsCellLevel(*world_, origin.adoptedLevel)) {
-                    PushFrozenDirty(navigation::ElementBox(primitive), origin,
-                                    navigation::NavDirtyFrozen::Added);
-                }
-            } else {
+                PushAwaitingFreeze(primitive, origin);
+            } else if (!adopts) {
                 RequestFullRebuild("instanced mesh queue", ErrorCode::OutOfMemory);
             }
 
@@ -240,6 +248,8 @@ NavigationWorldSubsystem::UpdateInstances(PrimitiveComponent& primitive,
             if (!frozen) {
                 WarnNotFrozen(handle, frozen.Error());
             }
+        } else {
+            PushAwaitingFreeze(primitive, item.frozenOrigin);
         }
     }
 
