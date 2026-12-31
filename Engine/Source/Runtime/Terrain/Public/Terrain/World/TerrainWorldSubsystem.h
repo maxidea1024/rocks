@@ -5,6 +5,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/Span.h>
+#include <Core/Delegate.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Transform.h>
 #include <Core/Math/Vector3.h>
@@ -24,6 +25,7 @@
 #include <Terrain/World/TerrainLodGroups.h>
 #include <Terrain/World/TerrainTargetArea.h>
 #if ROCKS_WITH_EDITOR_DATA
+#include <Terrain/World/TerrainHeightsChange.h>
 #include <Terrain/World/TerrainMergeBatch.h>
 #include <Terrain/World/TerrainMergeKind.h>
 #include <Terrain/World/TerrainRenderRequests.h>
@@ -504,6 +506,29 @@ public:
     // 못하면 그 오류(묶음은 버린다), 사본 임시 배열 할당 실패는 OutOfMemory(묶음은 버린다).
     Result<void> NotifyMergedDataChanged(const Guid& terrainGuid, ObjectHandle component,
                                          TerrainMergeKind kind) noexcept;
+
+    // 지형의 바닥(높이나 구멍)이 바뀌었다는 알림이다(6.7절). 땅 위에 놓은 것을 다시 붙이는 쪽이
+    // 받는다. 에디터의 병합 처리기가 획의 끝, undo, redo, 그 밖의 병합 뒤에 지형마다 한 번
+    // 부른다. 획을 끄는 동안에는 부르지 않는다. 받을 때 병합이 끝나 있어 질의는 새 높이를 준다.
+    //
+    // 지형을 옮긴 것과 지형 전체를 지운 것은 알리지 않는다: 바닥 Actor의 이동과 파괴로 다룬다.
+    // 받는 쪽은 알림 안에서 지형을 고치지 않는다.
+    //
+    // 사용 예:
+    //   auto added = subsystem->OnHeightsChanged().TryAddRaw(this, &Snapper::OnGroundChanged);
+    //   if (!added) { return added.Error(); }
+    //   handle_ = added.Value();
+    //   void Snapper::OnGroundChanged(const TerrainHeightsChange& change) noexcept {
+    //       if (change.kind == TerrainHeightsChangeKind::Restored) { return; }
+    //       for (const TerrainHeightsArea& area : change.areas) { SnapIn(change.terrainGuid, area);
+    //       }
+    //   }
+    //
+    // 수명: 받는 쪽은 사라지기 전에 OnHeightsChanged().Remove(handle_)로 뺀다. 게임 스레드
+    // 전용이다.
+    MulticastDelegate<void(const TerrainHeightsChange&)>& OnHeightsChanged() noexcept {
+        return heightsChanged_;
+    }
 #endif
 
 private:
@@ -721,6 +746,7 @@ private:
 #if ROCKS_WITH_EDITOR_DATA
     // 마지막으로 만든 색인의 번호다(TerrainInfo::Serial).
     uint64 lastInfoSerial_ = 0;
+    MulticastDelegate<void(const TerrainHeightsChange&)> heightsChanged_{TerrainAllocator()};
 #endif
 };
 

@@ -14,6 +14,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Guid.h>
+#include <Core/Move.h>
 #include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
@@ -38,6 +39,8 @@
 #include <Terrain/Splines/TerrainSplinesComponent.generated.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainSettings.generated.h>
+#include <Terrain/World/TerrainHeightsArea.h>
+#include <Terrain/World/TerrainHeightsChange.h>
 #include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainInfoLayer.h>
 #include <Terrain/World/TerrainMergeKind.h>
@@ -535,6 +538,7 @@ void TerrainEditorMerge::Detach() noexcept {
     restoredSerial_ = 0;
     propagation_.Clear();
     componentWatch_.Clear();
+    heightChanges_.Clear();
     groupWatch_.Clear();
     patchWatch_.Clear();
     brushes_.Clear();
@@ -560,7 +564,7 @@ Result<usize> TerrainEditorMerge::ProcessPending() noexcept {
         return Result<usize>::Success(0);
     }
 
-    (void)componentWatch_.Check();
+    (void)CheckComponents();
     (void)CheckGroups();
     (void)CheckPatches();
     (void)CheckBrushes();
@@ -598,6 +602,8 @@ Result<usize> TerrainEditorMerge::ProcessPending() noexcept {
     Array<Guid> groupTerrains(TerrainAllocator());
     options.groupTerrains = &groupTerrains;
     options.missingPatchLevels = &missingPatchLevels_;
+    // 받는 쪽이 없으면 병합이 앞의 값과 견주지 않게 한다.
+    options.heightChanges = subsystem->OnHeightsChanged().IsBound() ? &heightChanges_ : nullptr;
     const auto process = [&](const Guid& guid) noexcept {
         processing_ = true;
         auto merged = TerrainWorldMerge::Process(world_, guid, paintLayers_, collision_,
@@ -647,6 +653,64 @@ Result<usize> TerrainEditorMerge::ProcessPending() noexcept {
     }
 
     return Result<usize>::Success(processed);
+}
+
+bool TerrainEditorMerge::CheckComponents() noexcept {
+    return componentWatch_.Check(history_.IsOpen() ? &heightChanges_ : nullptr);
+}
+
+bool TerrainEditorMerge::HasHeightChanges() noexcept {
+    if (heightChanges_.IsEmpty()) {
+        return false;
+    }
+
+    auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
+    if (subsystem != nullptr && subsystem->OnHeightsChanged().IsBound()) {
+        return true;
+    }
+
+    heightChanges_.Clear();
+    return false;
+}
+
+void TerrainEditorMerge::PublishHeightChanges(TerrainHeightsChangeKind kind) noexcept {
+    // 받는 쪽이 부른 처리가 모은 것은 다음 때에 알린다.
+    const TerrainHeightChanges changes(Move(heightChanges_));
+    auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
+    Array<TerrainHeightsArea> areas(TerrainAllocator());
+    for (usize index = 0; subsystem != nullptr && index < changes.TerrainCount(); ++index) {
+        areas.Clear();
+        if (auto listed = changes.AppendAreas(index, areas); !listed) {
+            Log::Error(LogTerrainEditor,
+                       "Terrain {Terrain} changed areas could not be listed; objects placed on "
+                       "them keep their old place: {Error}",
+                       changes.TerrainAt(index), ErrorCodeName(listed.Error()));
+            continue;
+        }
+
+        if (!areas.IsEmpty()) {
+            subsystem->OnHeightsChanged().Broadcast(TerrainHeightsChange{
+                .terrainGuid = changes.TerrainAt(index), .kind = kind, .areas = areas.View()});
+        }
+    }
+}
+
+void TerrainEditorMerge::PublishOutsideTransaction(TerrainHeightsChangeKind kind) noexcept {
+    if (processing_ || history_.IsOpen() || history_.OpenEditCount() > 0 || !HasHeightChanges() ||
+        !CanProcessNow("for changed terrain heights")) {
+        return;
+    }
+
+    auto scope = history_.BeginUnrecorded();
+    if (!scope) {
+        Log::Debug(LogTerrainEditor,
+                   "Changed terrain heights are announced later: an unrecorded edit scope could "
+                   "not be opened: {Error}",
+                   ErrorCodeName(scope.Error()));
+        return;
+    }
+
+    PublishHeightChanges(kind);
 }
 
 bool TerrainEditorMerge::CheckGroups(bool retryFailed) noexcept {
@@ -1263,6 +1327,13 @@ void TerrainEditorMerge::OnTransactionEvent(const editor::TransactionEvent& even
         return;
     }
 
+    MergeAfterTransaction(event);
+    // 값이나 구조를 되돌린 적용만 contentChanged다.
+    PublishOutsideTransaction(event.contentChanged ? TerrainHeightsChangeKind::Restored
+                                                   : TerrainHeightsChangeKind::Unrecorded);
+}
+
+void TerrainEditorMerge::MergeAfterTransaction(const editor::TransactionEvent& event) noexcept {
     if (event.kind == editor::TransactionEventKind::Canceled) {
         // 그 Transaction의 주인 값이 되돌아가 region에 쓸 것이 없다.
         propagation_.ClearTransaction(event.id);
@@ -1280,7 +1351,7 @@ void TerrainEditorMerge::OnTransactionEvent(const editor::TransactionEvent& even
 
     // 값 사각형의 단계(TerrainRectChangeStep)는 관찰자를 지나지 않고 예약한다. 값을 바꾸지 않은
     // 빈 닫기에서는 실패해 남은 예약을 다시 하지 않는다.
-    if (componentWatch_.Check() || splines_.Check() || (event.contentChanged && AnyRequests())) {
+    if (CheckComponents() || splines_.Check() || (event.contentChanged && AnyRequests())) {
         newRequests_ = true;
     }
 
@@ -1321,10 +1392,19 @@ void TerrainEditorMerge::OnTransactionEvent(const editor::TransactionEvent& even
 void TerrainEditorMerge::OnTransactionClosing(editor::TransactionHistory& history,
                                               uint64 id) noexcept {
     (void)history;
-    constexpr const char* where = "at transaction closing";
     if (processing_) {
         return;
     }
+
+    MergeBeforeClosing(id);
+    // 받는 쪽이 고친 것도 이 Transaction에 든다. 끄는 도중이면 모은 것을 둔다.
+    if (HasHeightChanges() && CanProcessNow("for changed terrain heights")) {
+        PublishHeightChanges(TerrainHeightsChangeKind::Edited);
+    }
+}
+
+void TerrainEditorMerge::MergeBeforeClosing(uint64 id) noexcept {
+    constexpr const char* where = "at transaction closing";
 
     // 아래 검사들이 이 Transaction이 옮긴 자리를 본다.
     world_.FlushDeferredEditEffects();
@@ -1344,7 +1424,7 @@ void TerrainEditorMerge::OnTransactionClosing(editor::TransactionHistory& histor
         sockets_.FlushTransaction(id);
     }
 
-    if (componentWatch_.Check()) {
+    if (CheckComponents()) {
         newRequests_ = true;
     }
 
@@ -1383,6 +1463,7 @@ void TerrainEditorMerge::Tick() noexcept {
     }
 
     TickMerge();
+    PublishOutsideTransaction(TerrainHeightsChangeKind::Unrecorded);
     if (brushes_.Advance()) {
         newRequests_ = true;
     }
@@ -1434,7 +1515,7 @@ void TerrainEditorMerge::TickMerge() noexcept {
         return;
     }
 
-    if (componentWatch_.Check()) {
+    if (CheckComponents()) {
         newRequests_ = true;
     }
 
@@ -1541,6 +1622,11 @@ void TerrainEditorMerge::ProcessSaving(bool retriesFailed) noexcept {
                    ErrorCodeName(merged.Error()));
     }
 
+    // 위에 놓인 것이 새 높이로 저장되게 한다.
+    if (HasHeightChanges()) {
+        PublishHeightChanges(TerrainHeightsChangeKind::Unrecorded);
+    }
+
     MarkModifiedProxies();
 }
 
@@ -1584,7 +1670,7 @@ void TerrainEditorMerge::CheckOpenedTerrains() noexcept {
     }
 
     // 들어온 지형은 기준만 적고, 이미 있던 지형에서 없어진 칸은 놓치지 않는다.
-    if (componentWatch_.Check()) {
+    if (CheckComponents()) {
         newRequests_ = true;
     }
 
