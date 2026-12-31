@@ -112,6 +112,29 @@ TEST(ToolElements_SideDrawerSplitsTheContent) {
     CHECK(bench.side->Parent() == nullptr && !bench.area->Side());
 }
 
+// 창의 내용을 다시 만드는 쪽은 옛 내용을 먼저 빼고 새 것을 넣는다. 그동안 칸은 그대로다.
+TEST(ToolElements_SideDrawerContentCanBeReplaced) {
+    SideBench bench;
+    REQUIRE(bench.Make());
+    bench.area->SetWidth(SideWidth);
+    REQUIRE(bench.area->SetSide(bench.side));
+    REQUIRE(bench.Step(WideWindow));
+    const float width = bench.ContentWidth();
+
+    REQUIRE(bench.area->SetContent({}));
+    CHECK(bench.content->Parent() == nullptr);
+    REQUIRE(bench.Step(WideWindow));
+    CHECK(Near(bench.ShownWidth(), SideWidth));
+
+    auto next = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(next);
+    REQUIRE(bench.area->SetContent(next.Value()));
+    REQUIRE(bench.Step(WideWindow));
+    CHECK(next.Value()->Parent() == bench.area.Get());
+    CHECK(Near(next.Value()->GetGeometry().size.x, width));
+    CHECK(Near(bench.ShownWidth(), SideWidth));
+}
+
 TEST(ToolElements_SideDrawerHeadStandsAboveTheSide) {
     constexpr float HeadHeight = 26;
     SideBench bench;
