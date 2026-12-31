@@ -308,6 +308,9 @@ struct EditorPackageInfo {
     PackageFingerprint fingerprint{};
     // 더 새 타입·커스텀 버전·섹션, 다른 스키마·더 새 버전 ImportRecord로 읽기 전용이다.
     bool readOnly = false;
+    // 위의 까닭으로 처음부터 읽기 전용으로 열렸다. MarkReadOnly가 켠 것은 들지 않는다
+    // (ClearReadOnly가 가른다).
+    bool openedReadOnly = false;
     // 편집 정책으로 저장하지 않는 패키지다(MarkWriteProtected — 쓸 수 없는 콘텐츠 `/Engine`,
     // Docs/Design/MaterialEditor 5.7절 ME1b4). readOnly와 달리 내용은 파일과 같아 복제·굽기·
     // reimport·참조는 그대로 되고 저장만 거부된다(자동 저장 사본도 건너뛴다).
@@ -529,6 +532,16 @@ public:
     // 내용이 파일과 같지 않다고 판정할 때 쓴다(Docs/Design/LevelPackage 2.5절 — 모르는 타입을
     // 건너뛰고 연 레벨, 6.6절 LP-W9 — 편입이 원소를 정리한 레벨). 오류: 열리지 않음 NotFound.
     Result<void> MarkReadOnly(AssetId id) noexcept;
+    // MarkReadOnly가 켠 읽기 전용을 푼다. 사용자가 파일과 다른 지금 내용을 저장하기로 분명히 골랐을
+    // 때만 부른다(Docs/Design/BuildTargets 3.15절 BD65). dirty는 바꾸지 않는다. 읽기 전용이
+    // 아니면 할 일이 없다. 오류: 열리지 않음 NotFound, 파일이 더 새 형식이라 처음부터 읽기 전용인
+    // 패키지 Unsupported(풀 수 없다).
+    //
+    // 사용 예:
+    //   if (accepted && set.ClearReadOnly(levelId)) {
+    //       (void)set.MarkDirty(levelId);
+    //   }
+    Result<void> ClearReadOnly(AssetId id) noexcept;
     // 열린 패키지를 쓰기 보호한다(저장이 PermissionDenied로 거부한다 — 진단 코드 None, 자동 저장
     // 사본도 건너뛴다). 편집기가 고쳐 저장하면 안 되는 콘텐츠(`/Engine`)를 열 때 쓴다(Docs/Design/
     // MaterialEditor 5.7절 ME1b4 — 셸 에셋 창·레벨). MarkReadOnly와 달리 복제·굽기·참조는 막지
