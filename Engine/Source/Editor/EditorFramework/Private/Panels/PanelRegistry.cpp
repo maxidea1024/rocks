@@ -4,7 +4,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <UiCore/Styles/FontStyle.h>
-#include <UiFramework/Layout/HorizontalStack.h>
+#include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Text/PlainLabel.h>
 
@@ -17,8 +17,7 @@ constexpr StringView PanelGroup = "Panels";
 // 패널은 Window 메뉴 목록에 보이고 닫을 수 있다.
 constexpr bool PanelListed = true;
 constexpr bool PanelClosable = true;
-// 옆 칸 단추 줄 둘레의 여백이다(왼쪽은 이름 앞).
-constexpr float SideRowStart = 8.0f;
+// 옆 칸으로 옮기는 단추 줄 둘레의 여백이다.
 constexpr float SideRowGap = 4.0f;
 
 } // namespace
@@ -244,27 +243,27 @@ StringView PanelRegistry::StableId(StringView id) const noexcept {
 
 Result<SharedPtr<ui::Element>> PanelRegistry::MakeHosted(Entry& entry, Allocator& allocator,
                                                          StringView id) noexcept {
-    SharedPtr<ui::Element> buttons;
+    SharedPtr<ui::Element> button;
     if (sideHost_ != nullptr && entry.side.IsUsed()) {
-        auto made = sideHost_->MakeSideButtons(id);
+        auto made = sideHost_->MakeMoveToSideButton(id);
         if (!made) {
             Log::Error(LogEditorFramework,
-                       "The side panel buttons of '{Panel}' could not be created ({Error})", id,
+                       "The side panel button of '{Panel}' could not be created ({Error})", id,
                        ErrorCodeName(made.Error()));
             return made;
         }
 
-        buttons = Move(made.Value());
+        button = Move(made.Value());
     }
 
-    auto content = Build(entry, allocator, this, id, buttons);
+    auto content = Build(entry, allocator, this, id, button);
     if (!content) {
         return content;
     }
 
     entry.content = WeakPtr<ui::Element>(content.Value());
-    if (buttons && buttons->Parent() == nullptr) {
-        content = AddButtonRow(entry, allocator, id, buttons, content.Value());
+    if (button && button->Parent() == nullptr) {
+        content = AddButtonRow(allocator, button, content.Value());
     }
 
     if (content) {
@@ -275,50 +274,33 @@ Result<SharedPtr<ui::Element>> PanelRegistry::MakeHosted(Entry& entry, Allocator
 }
 
 Result<SharedPtr<ui::Element>>
-PanelRegistry::AddButtonRow(Entry& entry, Allocator& allocator, StringView id,
-                            const SharedPtr<ui::Element>& buttons,
+PanelRegistry::AddButtonRow(Allocator& allocator, const SharedPtr<ui::Element>& button,
                             const SharedPtr<ui::Element>& content) noexcept {
-    auto name = makeLabel_.IsBound()
-                    ? makeLabel_.Execute(entry.displayName, ui::FontStyle{})
-                    : Result<SharedPtr<ui::TextLabel>>::Failure(ErrorCode::NotReady);
-    auto row = SharedPtr<ui::HorizontalStack>::TryMake(allocator, allocator);
+    auto row = SharedPtr<ui::Frame>::TryMake(allocator, allocator);
     auto column = SharedPtr<ui::VerticalStack>::TryMake(allocator, allocator);
-    if (!name || !row || !column) {
-        return Result<SharedPtr<ui::Element>>::Failure(!name  ? name.Error()
-                                                       : !row ? row.Error()
-                                                              : column.Error());
+    if (!row || !column) {
+        return Result<SharedPtr<ui::Element>>::Failure(!row ? row.Error() : column.Error());
     }
 
-    const PanelSideHost* side = sideHost_;
-    Result<void> built = name.Value()->BindVisibility(
-        Delegate<ui::Visibility()>::CreateLambda([side, id]() noexcept {
-            return side->IsOpenInSide(id) ? ui::Visibility::HitTestInvisible
-                                          : ui::Visibility::Hidden;
-        }));
-    if (built) {
-        built = row.Value()->TryAddSlot(name.Value(),
-                                        ui::StackSlot{.rule = ui::StackSizeRule::Fill,
-                                                      .weight = 1.0f,
-                                                      .before = SideRowStart,
-                                                      .alignment = ui::StackAlignment::Center});
+    // 여백도 단추와 함께 사라진다.
+    const ui::Element* shown = button.Get();
+    row.Value()->SetContentAlignment(ui::StackAlignment::End, ui::StackAlignment::Center);
+    const Result<void> steps[] = {
+        row.Value()->SetStyleBrush(ui::StyleBrush::None()),
+        row.Value()->SetPadding({SideRowGap, SideRowGap, SideRowGap, SideRowGap}),
+        row.Value()->TryAddChild(button),
+        row.Value()->BindVisibility(Delegate<ui::Visibility()>::CreateLambda(
+            [shown]() noexcept { return shown->GetVisibility(); })),
+        column.Value()->TryAddSlot(row.Value(), {}),
+        column.Value()->TryAddSlot(content, ui::Fill(1)),
+    };
+    for (const Result<void>& step : steps) {
+        if (!step) {
+            return Result<SharedPtr<ui::Element>>::Failure(step.Error());
+        }
     }
 
-    if (built) {
-        built = row.Value()->TryAddSlot(
-            buttons, ui::StackSlot{.after = SideRowGap, .alignment = ui::StackAlignment::Center});
-    }
-
-    if (built) {
-        built = column.Value()->TryAddSlot(
-            row.Value(), ui::StackSlot{.before = SideRowGap, .after = SideRowGap});
-    }
-
-    if (built) {
-        built = column.Value()->TryAddSlot(content, ui::Fill(1));
-    }
-
-    return built ? Result<SharedPtr<ui::Element>>::Success(Move(column.Value()))
-                 : Result<SharedPtr<ui::Element>>::Failure(built.Error());
+    return Result<SharedPtr<ui::Element>>::Success(Move(column.Value()));
 }
 
 SharedPtr<ui::Element> PanelRegistry::Content(StringView id) const noexcept {
@@ -443,7 +425,16 @@ Result<void> PanelRegistry::OpenInSide(Entry& entry, SharedPtr<ui::Element> host
         hosted = Move(made.Value());
     }
 
-    return sideHost_->OpenInSide(id, entry.side, hosted);
+    auto name = makeLabel_.IsBound()
+                    ? makeLabel_.Execute(entry.TabName(), ui::FontStyle{})
+                    : Result<SharedPtr<ui::TextLabel>>::Failure(ErrorCode::NotReady);
+    if (!name) {
+        return Result<void>::Failure(name.Error());
+    }
+
+    // 이름을 바꾸면 이 레이블도 바뀐다(SetTitle).
+    entry.header = WeakPtr<ui::TextLabel>(name.Value());
+    return sideHost_->OpenInSide(id, entry.side, name.Value(), hosted);
 }
 
 Result<void> PanelRegistry::MoveToTab(StringView id) noexcept {

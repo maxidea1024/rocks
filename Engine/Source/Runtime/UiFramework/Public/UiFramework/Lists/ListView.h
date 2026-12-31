@@ -77,6 +77,7 @@ public:
     Result<void> SetEstimatedRowHeight(Optional<float> height) noexcept;
     // 잰 높이를 잊는다(행 내용이 높이를 바꿀 만큼 바뀌었을 때 — 다음 배치에서 다시 잰다).
     void InvalidateRowHeights() noexcept;
+    // 놓을 자리를 정한다. 0은 늘 첫 행의 위 끝이다.
     Result<void> SetScrollOffset(double offset) noexcept;
     double ScrollOffset() const noexcept;
     double MaxScrollOffset() const noexcept;
@@ -419,6 +420,8 @@ private:
     bool IsPinnedToEnd() const noexcept;
     // 배치가 정한 자리로 IsFollowingEnd를 다시 정한다.
     void SettleFollowing() noexcept;
+    // 휠과 끌기로 옮긴다. 가까우면 보던 행이 옮긴 만큼만 움직인다.
+    Result<void> MoveScrollOffset(double offset) noexcept;
     // 앞 p개의 높이 합이 limit 이하(strict면 미만)인 가장 큰 p다(0..항목 수 — 트리 내림 O(log N)).
     uint32 CountWithinTop(double limit, float estimate, bool strict) const noexcept;
     // 붙은 행과 같은 종류의 반납 행을 찾는다(없으면 spare_.Size()).

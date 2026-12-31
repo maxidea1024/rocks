@@ -24,8 +24,9 @@ Result<void> SideDrawerArea::SetContent(const SharedPtr<Element>& content) noexc
     return content_ ? TryAddChild(content_) : Result<void>::Success();
 }
 
-Result<void> SideDrawerArea::SetSide(const SharedPtr<Element>& side) noexcept {
-    if (side == side_) {
+Result<void> SideDrawerArea::SetSide(const SharedPtr<Element>& side,
+                                     const SharedPtr<Element>& head) noexcept {
+    if (side == side_ && head == head_) {
         return Result<void>::Success();
     }
 
@@ -37,16 +38,31 @@ Result<void> SideDrawerArea::SetSide(const SharedPtr<Element>& side) noexcept {
         RemoveChild(*side_);
     }
 
+    if (head_) {
+        RemoveChild(*head_);
+    }
+
     side_ = side;
+    head_ = side ? head : SharedPtr<Element>();
     SetHighlighted(false);
     InvalidateLayout();
     if (!side_) {
         return Result<void>::Success();
     }
 
-    Result<void> added = TryAddChild(side_);
+    // 머리가 먼저라 Tab도 머리부터 간다.
+    Result<void> added = head_ ? TryAddChild(head_) : Result<void>::Success();
+    if (added) {
+        added = TryAddChild(side_);
+    }
+
     if (!added) {
+        if (head_ && head_->Parent() == this) {
+            RemoveChild(*head_);
+        }
+
         side_.Reset();
+        head_.Reset();
     }
 
     return added;
@@ -83,7 +99,8 @@ Vec2 SideDrawerArea::ComputeDesiredSize(float) const noexcept {
     Vec2 size = content_ ? content_->GetDesiredSize() : Vec2{};
     if (HasSide()) {
         size.x += LineWidth + width_;
-        size.y = math::Max(size.y, side_->GetDesiredSize().y);
+        size.y = math::Max(size.y,
+                           side_->GetDesiredSize().y + (head_ ? head_->GetDesiredSize().y : 0.0f));
     }
 
     return size;
@@ -103,9 +120,21 @@ Result<void> SideDrawerArea::Arrange(const Geometry& geometry) noexcept {
         }
     }
 
-    return split ? side_->ArrangeIfNeeded(
-                       geometry.MakeChild({width, geometry.size.y}, {1, 0, 0, 1, left, 0}, {}, {}))
-                 : Result<void>::Success();
+    if (!split) {
+        return Result<void>::Success();
+    }
+
+    const float top = head_ ? math::Min(head_->GetDesiredSize().y, geometry.size.y) : 0.0f;
+    if (head_) {
+        auto arranged =
+            head_->ArrangeIfNeeded(geometry.MakeChild({width, top}, {1, 0, 0, 1, left, 0}, {}, {}));
+        if (!arranged) {
+            return arranged;
+        }
+    }
+
+    return side_->ArrangeIfNeeded(
+        geometry.MakeChild({width, geometry.size.y - top}, {1, 0, 0, 1, left, top}, {}, {}));
 }
 
 Result<void> SideDrawerArea::OnPaintOverlay(PaintList& list, int32 layer) const noexcept {

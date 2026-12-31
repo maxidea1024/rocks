@@ -257,13 +257,28 @@ void RichText::UpdateDecorations() noexcept {
             clusterLinks_[c] == MaxSize) {
             decorations[c].color = colors_[color].color;
         }
+    }
 
-        for (const TextByteRange& range : highlights_) {
-            if (range.begin < clusters[c].byteEnd && start < range.end) {
-                decorations[c].highlight = highlightColor_;
-                decorations[c].highlightRadius = 0;
+    // 강조가 많아도 구간마다 그 자리의 클러스터만 본다.
+    for (const TextByteRange& range : highlights_) {
+        usize low = 0;
+        usize high = clusters.Size();
+        while (low < high) {
+            const usize middle = low + (high - low) / 2;
+            if (clusters[middle].byteEnd <= range.begin) {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+
+        for (usize c = low; copied && c < decorations.Size() && c < clusters.Size(); ++c) {
+            if ((c == 0 ? 0 : clusters[c - 1].byteEnd) >= range.end) {
                 break;
             }
+
+            decorations[c].highlight = highlightColor_;
+            decorations[c].highlightRadius = 0;
         }
     }
 
@@ -285,7 +300,13 @@ Result<void> RichText::SetHighlightRanges(Span<const TextByteRange> ranges,
         }
     }
 
-    if (ranges.IsEmpty() && highlights_.IsEmpty()) {
+    bool isSame =
+        ranges.Size() == highlights_.Size() && (ranges.IsEmpty() || highlightColor_ == color);
+    for (usize i = 0; isSame && i < ranges.Size(); ++i) {
+        isSame = ranges[i].begin == highlights_[i].begin && ranges[i].end == highlights_[i].end;
+    }
+
+    if (isSame) {
         return Result<void>::Success();
     }
 

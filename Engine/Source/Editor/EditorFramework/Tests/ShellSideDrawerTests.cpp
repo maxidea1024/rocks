@@ -293,6 +293,11 @@ TEST(PanelRegistry_SidePanelOpensBesideTheLayout) {
     REQUIRE(chat);
     CHECK(scene.main.area->Side() == chat && scene.made == 2);
     CHECK(scene.main.area->Width() == ChatWidth);
+    // 머리 줄이 내용 위에 있고, 창을 옮기면 함께 간다.
+    const SharedPtr<ui::Element> head = scene.main.area->Head();
+    REQUIRE(head && scene.main.Step());
+    CHECK(head->GetGeometry().size.y > 0);
+    CHECK(chat->GetGeometry().size.y == WindowSize.y - head->GetGeometry().size.y);
     // 다시 열어도 새로 만들지 않는다.
     REQUIRE(panels.Open(ChatId));
     CHECK(scene.made == 2);
@@ -303,6 +308,7 @@ TEST(PanelRegistry_SidePanelOpensBesideTheLayout) {
     REQUIRE(panels.Open(ChatId));
     CHECK(scene.side->OpenArea() == scene.other.area.Get());
     CHECK(scene.other.area->Side() == chat && !scene.main.area->Side() && scene.made == 2);
+    CHECK(scene.other.area->Head() == head && !scene.main.area->Head());
     CHECK(panels.IsShownInUsedWindow(ChatId));
 
     // 옆 칸은 하나다. 다른 패널을 열면 앞 패널은 닫힌다.
@@ -367,10 +373,14 @@ TEST(PanelRegistry_SidePanelButtonsGetARowWhenTheContentIgnoresThem) {
     REQUIRE(panels.Open(ChatId));
     const SharedPtr<ui::Element> chat = panels.Content(ChatId);
     REQUIRE(chat && chat->Parent() != nullptr);
-    // 칸에는 단추 줄과 내용을 묶은 것이 들고, 옮길 때도 함께 간다.
+    // 칸에는 단추 줄과 내용을 묶은 것이 들고, 옮길 때도 함께 간다. 옆 칸에서는 줄의 자리가 없다.
     const SharedPtr<ui::Element> column = scene.main.area->Side();
     CHECK(column != chat && chat->Parent() == column.Get() && column->ChildCount() == 2);
+    REQUIRE(scene.main.Step());
+    CHECK(chat->GetGeometry().size.y == column->GetGeometry().size.y);
     REQUIRE(panels.MoveToTab(ChatId));
+    REQUIRE(scene.main.Step());
+    CHECK(chat->GetGeometry().size.y < column->GetGeometry().size.y);
     CHECK(panels.Content(ChatId) == chat && chat->Parent() == column.Get());
     CHECK(scene.docks->IsOpen(ChatId) && column->Parent() != nullptr);
 }

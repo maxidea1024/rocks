@@ -33,11 +33,17 @@ public:
 
     // 왼쪽의 내용을 바꾼다. 오류: 다른 부모가 있으면 TryAddChild의 오류.
     Result<void> SetContent(const SharedPtr<Element>& content) noexcept;
-    // 오른쪽 칸의 요소를 바꾼다. 비우면 칸이 없어진다. 실패하면 칸이 없다.
-    Result<void> SetSide(const SharedPtr<Element>& side) noexcept;
+    // 오른쪽 칸의 요소를 바꾼다. 비우면 칸이 없어진다. head는 그 위에 제 높이로 놓는 머리 줄이고
+    // 없어도 된다. 실패하면 칸이 없다.
+    Result<void> SetSide(const SharedPtr<Element>& side,
+                         const SharedPtr<Element>& head = {}) noexcept;
 
     const SharedPtr<Element>& Side() const noexcept {
         return side_;
+    }
+
+    const SharedPtr<Element>& Head() const noexcept {
+        return head_;
     }
 
     // 바라는 폭이다. 보이는 폭은 창의 크기에 맞춰 준다.
@@ -73,6 +79,7 @@ private:
 
     SharedPtr<Element> content_;
     SharedPtr<Element> side_;
+    SharedPtr<Element> head_;
     Delegate<void(float)> widthChanged_;
     float width_ = DefaultWidth;
     float minWidth_ = DefaultMinWidth;

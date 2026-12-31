@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Application/Application.h>
@@ -157,6 +158,10 @@ TEST(UiFramework_ListStopsFollowingWhenScrolledUp) {
     bench.Draw();
     CHECK(!bench.view->IsFollowingEnd());
     CHECK(bench.told == 0);
+    // 길이가 그대로인 배치가 이어져도 다시 붙지 않는다.
+    bench.Append(0);
+    bench.Append(0);
+    CHECK(!bench.view->IsFollowingEnd());
     const uint64 top = bench.view->ItemAtRow(0).key;
     const float before = *bench.TopOf(top);
     bench.Append(5);
@@ -257,6 +262,33 @@ TEST(UiFramework_ListScrollsUpOverUnmeasuredRowsWithoutJumps) {
 
     CHECK(bench.view->SetWheelStep(0.0f).Error() == ErrorCode::InvalidArgument);
     CHECK(bench.view->SetEstimatedRowHeight(-1.0f).Error() == ErrorCode::InvalidArgument);
+}
+
+// 한 화면 안에서 맨 위로 갈 때 위의 행이 추정보다 높아도 첫 행에 닿는다. 휠은 옮긴 만큼만 간다.
+TEST(UiFramework_ListReachesTheTopOverTallRows) {
+    for (const bool wheels : {false, true}) {
+        Bench bench(40);
+        bench.source.changed = 1;
+        bench.source.changedHeight = 900;
+        bench.view->SetFollowsEnd(false);
+        REQUIRE(bench.view->ScrollIndexIntoView(1, ScrollIntoViewAlignment::Start));
+        bench.Draw();
+        REQUIRE(bench.view->SetWheelStep(1000.0f));
+        REQUIRE(bench.view->ItemAtRow(0).key == 2);
+        const double before = bench.view->ScrollOffset();
+        REQUIRE(before > 0 && before < ViewHeight);
+        if (wheels) {
+            PointerEvent wheel{PointerEventType::Wheel, {50, 50}, 0};
+            wheel.wheel = 1;
+            REQUIRE(bench.app.RoutePointer(wheel));
+            bench.Draw();
+            CHECK(*bench.TopOf(2) == static_cast<float>(before));
+        } else {
+            REQUIRE(bench.view->SetScrollOffset(0));
+            bench.Draw();
+            CHECK(bench.view->ScrollOffset() == 0.0 && *bench.TopOf(1) == 0.0f);
+        }
+    }
 }
 
 // 만든 행은 보이는 수에 비례한다. 최소 높이가 1이어도 추정 높이가 첫 배치를 막는다.

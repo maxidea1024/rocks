@@ -263,7 +263,7 @@ private:
         WeakPtr<ui::Element> content;
         // 자리에 넣은 요소다(내용이거나, 단추 줄과 내용을 묶은 것 — 옆 칸 패널만).
         WeakPtr<ui::Element> hosted;
-        // 마지막으로 만든 탭 머리 레이블이다.
+        // 마지막으로 만든 탭 머리나 옆 칸 머리의 이름이다.
         WeakPtr<ui::TextLabel> header;
 
         const Text& TabName() const noexcept {
@@ -282,9 +282,9 @@ private:
     // 탭이나 옆 칸에 넣을 요소를 만든다(옆 칸 패널은 자리를 옮기는 단추를 함께 만든다).
     Result<SharedPtr<ui::Element>> MakeHosted(Entry& entry, Allocator& allocator,
                                               StringView id) noexcept;
-    // 단추 줄을 내용 위에 둔다(내용이 단추를 받지 않을 때). 이름은 옆 칸에 있을 때만 보인다.
-    Result<SharedPtr<ui::Element>> AddButtonRow(Entry& entry, Allocator& allocator, StringView id,
-                                                const SharedPtr<ui::Element>& buttons,
+    // 단추를 내용 위의 줄에 둔다(내용이 단추를 받지 않을 때). 줄은 단추가 보일 때만 자리가 있다.
+    Result<SharedPtr<ui::Element>> AddButtonRow(Allocator& allocator,
+                                                const SharedPtr<ui::Element>& button,
                                                 const SharedPtr<ui::Element>& content) noexcept;
     // 패널을 옆 칸에 연다. hosted가 비었으면 내용을 새로 만든다.
     Result<void> OpenInSide(Entry& entry, SharedPtr<ui::Element> hosted) noexcept;

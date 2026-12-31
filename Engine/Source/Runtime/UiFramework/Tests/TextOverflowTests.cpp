@@ -1,3 +1,4 @@
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiCore/PaintList.h>
@@ -121,6 +122,17 @@ struct OverflowBench {
 
     usize BoxCount() const noexcept {
         return paint.Boxes().Size();
+    }
+
+    // 글자의 불투명도다(없으면 0).
+    float LetterOpacity(usize index) const noexcept {
+        for (const PaintBox& box : paint.Boxes()) {
+            if (box.resource == SlotHandle{static_cast<uint32>(FirstLetterResource + index), 1}) {
+                return box.color.a;
+            }
+        }
+
+        return 0;
     }
 };
 
@@ -371,6 +383,55 @@ TEST(UiFramework_TextOverflowFullTextToolTipOnlyWhenTruncated) {
     // 끄면 툴팁 factory가 없다.
     REQUIRE(bench.label.SetFullTextToolTip(false));
     CHECK(!bench.label.HasToolTip());
+}
+
+// 줄 높이 12의 1.25배인 15 안에 가운데가 든 글자가 끝에 가까울수록 흐리다.
+TEST(UiFramework_TextOverflowFadeDimsTheEnd) {
+    OverflowBench bench;
+    REQUIRE(bench.Build(TextOverflow::Fade));
+    bench.label.SetEllipsisMarker({});
+    REQUIRE(bench.Paint({50, LineHeight}));
+    REQUIRE(bench.BoxCount() == 5);
+    CHECK(bench.LetterX(0) == 0 && bench.LetterX(4) == 40 && bench.LetterX(5) == -1);
+    CHECK(bench.LetterOpacity(2) == 1);
+    // D의 가운데는 끝에서 15, E는 5다.
+    CHECK(bench.LetterOpacity(3) == 1);
+    CHECK(bench.LetterOpacity(4) > 0.33f && bench.LetterOpacity(4) < 0.34f);
+    CHECK(bench.label.IsTruncated() && bench.label.IsElided());
+    CHECK(bench.label.VisibleRuns().Size() == 2);
+    CHECK(bench.label.HitText({45, 5}) >= 4);
+
+    // 다 들어가면 흐리지 않다.
+    REQUIRE(bench.Paint({100, LineHeight}));
+    CHECK(bench.BoxCount() == LetterCount && bench.LetterOpacity(9) == 1);
+    CHECK(!bench.label.IsElided());
+}
+
+// 오른쪽에서 왼쪽으로 쓰는 글은 왼쪽 끝이 흐리고, 바탕도 글자와 함께 흐리다.
+TEST(UiFramework_TextOverflowFadeFollowsDirection) {
+    OverflowBench bench;
+    REQUIRE(bench.Build(TextOverflow::Fade, true));
+    REQUIRE(bench.Paint({50, LineHeight}));
+    CHECK(bench.LetterX(0) == 40 && bench.LetterOpacity(0) == 1);
+    CHECK(bench.LetterX(4) == 0 && bench.LetterOpacity(4) < 0.34f);
+    CHECK(bench.LetterX(5) == -1);
+    CHECK(bench.MarkerX() == -1);
+
+    LabelDecoration marks[LetterCount];
+    for (LabelDecoration& mark : marks) {
+        mark.highlight = ColorRef::Specified({1, 0, 0, 1});
+    }
+
+    REQUIRE(bench.label.SetDecorations(marks));
+    REQUIRE(bench.Paint({50, LineHeight}));
+    float faintest = 1;
+    for (const PaintBox& box : bench.paint.Boxes()) {
+        if (box.color.r == 1 && box.color.g == 0) {
+            faintest = math::Min(faintest, box.color.a);
+        }
+    }
+
+    CHECK(faintest > 0.33f && faintest < 0.34f);
 }
 
 } // namespace rocks::ui

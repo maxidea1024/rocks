@@ -100,6 +100,7 @@ void AssistantTranscript::Clear() noexcept {
     holds_ = false;
     reveals_ = false;
     working_->SetVisibility(ui::Visibility::Collapsed);
+    list_->SetPlace({});
     Follow();
 }
 
@@ -434,7 +435,11 @@ void AssistantTranscript::Paint(const Kept& kept) noexcept {
 
 void AssistantTranscript::PaintAll() noexcept {
     for (const Kept& kept : kept_) {
-        Paint(kept);
+        // 떼어 둔 것은 다시 붙일 때 칠한다(Prepare). 찾기를 그만두면 그때 칠하지 않으므로 모두
+        // 지운다.
+        if (kept.left == 0 || !finder_.IsFinding()) {
+            Paint(kept);
+        }
     }
 }
 
@@ -503,6 +508,11 @@ Result<bool> AssistantTranscript::RevealFound() noexcept {
         }
 
         const Optional<Box2<float>> found = finder_.CurrentBounds(entry, parts.View());
+        if (!found && !parts.IsEmpty()) {
+            // 블록은 보이는데 자리를 모른다. 여기까지 데려온 것으로 충분하다.
+            return Revealed::Success(false);
+        }
+
         if (!found) {
             continue;
         }
@@ -562,6 +572,8 @@ Result<void> AssistantTranscript::Arrange(const ui::Geometry& geometry) noexcept
         }
     }
 
+    // 다 맞추지 못했어도 그만둔다. 남겨 두면 사용자가 스크롤할 때마다 되돌린다.
+    reveals_ = false;
     if (!arranged) {
         return arranged;
     }

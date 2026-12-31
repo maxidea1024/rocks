@@ -90,10 +90,11 @@ public:
     bool IsMainWindowInUse() const noexcept override;
     bool IsShownInUsedWindow(StringView id) const noexcept override;
     Result<void> OpenInSide(StringView id, const PanelSidePlace& place,
+                            const SharedPtr<ui::TextLabel>& name,
                             const SharedPtr<ui::Element>& content) noexcept override;
     Result<void> RevealInSide(StringView id) noexcept override;
     SharedPtr<ui::Element> TakeFromSide(StringView id) noexcept override;
-    Result<SharedPtr<ui::Element>> MakeSideButtons(StringView id) noexcept override;
+    Result<SharedPtr<ui::Element>> MakeMoveToSideButton(StringView id) noexcept override;
 
     // 열린 패널의 id와 그 칸이다(닫혀 있으면 빈 값·null — 시험·self-test).
     StringView OpenPanelId() const noexcept {
@@ -124,6 +125,11 @@ private:
     void Displace() noexcept;
     void TakeFocus() noexcept;
     void Forget() noexcept;
+    // 머리 줄의 단추 둘(탭으로 옮기기, 닫기)이다.
+    Result<SharedPtr<ui::Element>> MakeHeadButtons(StringView id) noexcept;
+    // 등록부에 id를 넘기는 단추의 동작이다. 실패는 로그로 남긴다.
+    Delegate<void()> Run(StringView id,
+                         Result<void> (PanelRegistry::*action)(StringView) noexcept) noexcept;
     void Explain(ui::Application& app) noexcept;
     void KeepWidth(float width) noexcept;
     void SaveOpenPanel() noexcept;
@@ -140,6 +146,7 @@ private:
     String openId_;
     PanelSidePlace openPlace_;
     SharedPtr<ui::Element> content_;
+    SharedPtr<ui::Element> head_;
     Window* openWindow_ = nullptr;
     Window* requested_ = nullptr;
     // 마지막에 옆 칸을 쓴 창과 패널이다.

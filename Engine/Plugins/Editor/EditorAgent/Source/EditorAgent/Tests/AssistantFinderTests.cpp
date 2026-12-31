@@ -206,6 +206,43 @@ TEST(AssistantFinder_MatchesTheAnswerOnScreen) {
     CHECK(chips == 4 && words == 7);
 }
 
+// 칩의 이름은 뒤에 오는 글과 겹쳐도 끝을 바르게 안다. 이름 안의 어디를 찾아도 그 칩이다.
+TEST(AssistantFinder_KnowsWhereEachChipEnds) {
+    constexpr StringView Markdown = "see [Main.cpp](/Source/Main.cpp:3). "
+                                    "[Directional Light](rocks:12) [Sky Light](rocks:13) sun";
+    FinderScene scene;
+    REQUIRE(scene.Say(AgentChatEntryKind::Answer, Markdown));
+    auto answer = scene.scene.parts.Make<AssistantAnswer>(scene.scene.view, uint64{1});
+    REQUIRE(answer && answer->Build());
+    ui::MarkdownView& view = static_cast<ui::MarkdownView&>(*answer->ChildAt(0));
+    REQUIRE(view.SetMarkdown(Text::FromValue(Markdown)));
+    Parts parts(scene.scene.allocator);
+    REQUIRE(answer->CollectSaid(parts) && parts.Size() == 1);
+    const ui::RichText& shown = *parts[0].shown;
+    // 찾는 글과 화면의 글에서 골라져야 하는 자리다.
+    const auto picks = [&](StringView wanted, usize begin, usize end) noexcept {
+        scene.finder.SetText(wanted);
+        usize from = 0;
+        usize to = 0;
+        if (!scene.Update(1)) {
+            return false;
+        }
+
+        scene.finder.Paint(1, parts.View());
+        shown.GetSelection(from, to);
+        return from == begin && to == end;
+    };
+
+    // "see C. C C sun"이고 칩(C)은 3 byte다.
+    CHECK(picks("cpp", 4, 7));
+    CHECK(picks("Main", 4, 7));
+    CHECK(picks(". ", 7, 9));
+    CHECK(picks("Directional", 9, 12));
+    CHECK(picks("Sky", 13, 16));
+    CHECK(picks("sun", 17, 20));
+    CHECK(picks("light sky", 9, 16));
+}
+
 // 같은 항목에서 화면 위로 지나간 것은 건너뛴다.
 TEST(AssistantFinder_SkipsWhatIsAboveTheView) {
     FinderScene scene;

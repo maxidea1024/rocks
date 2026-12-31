@@ -136,6 +136,16 @@ void ListView::InvalidateRowHeights() noexcept {
 }
 
 Result<void> ListView::SetScrollOffset(double offset) noexcept {
+    auto moved = MoveScrollOffset(offset);
+    if (moved && offset == 0) {
+        // 맨 위로 가라는 뜻이다. 위의 행이 추정보다 높아도 첫 행에 닿는다.
+        anchorKey_.Reset();
+    }
+
+    return moved;
+}
+
+Result<void> ListView::MoveScrollOffset(double offset) noexcept {
     if (!math::IsFinite(offset) || offset < 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -188,7 +198,8 @@ void ListView::SettleFollowing() noexcept {
     const double limit = scrolledUp_ ? FollowEndTolerance : FollowEndDistance;
     following_ = followsEnd_ && ScrollDistanceRemaining() <= limit;
     holdsPlace_ = false;
-    scrolledUp_ = false;
+    // 조금 올린 뒤에는 아래로 옮기거나 끝에 닿을 때까지 다시 붙지 않는다.
+    scrolledUp_ = scrolledUp_ && !following_;
 }
 
 ListPlace ListView::GetPlace() const noexcept {
@@ -2053,7 +2064,7 @@ PointerReply ListView::OnTouchPan(const PointerEvent& move, Vec2 origin) noexcep
     panPointer_ = move.pointerId;
     panStart_ = start;
     panOffset_ = offset_;
-    (void)SetScrollOffset(math::Clamp(panOffset_ + start - current, 0., maxOffset_));
+    (void)MoveScrollOffset(math::Clamp(panOffset_ + start - current, 0., maxOffset_));
     return {.handled = true, .capture = true};
 }
 
@@ -2171,7 +2182,7 @@ PointerReply ListView::OnPointerEvent(const PointerEvent& event) noexcept {
             AffineTransform2D inverse;
             if (GetGeometry().render.TryInverse(inverse)) {
                 const float current = inverse.Apply(event.position).y;
-                (void)SetScrollOffset(
+                (void)MoveScrollOffset(
                     math::Clamp(panOffset_ + panStart_ - current, 0., maxOffset_));
             }
         }
@@ -2232,7 +2243,7 @@ PointerReply ListView::OnPointerEvent(const PointerEvent& event) noexcept {
         return {};
     }
 
-    (void)SetScrollOffset(next);
+    (void)MoveScrollOffset(next);
     return {.handled = true};
 }
 

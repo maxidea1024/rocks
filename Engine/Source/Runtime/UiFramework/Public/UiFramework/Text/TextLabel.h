@@ -161,7 +161,7 @@ public:
     // 새 글리프로 다시 셰이핑한다(Docs/Design/Localization 9.3절 LZ3f4) — 묶이지 않은 표지는
     // 만든 쪽이 다시 셰이핑한다. 표지의 글꼴을 아직 읽는 중이면 줄이지 않고 자른다(Clip).
     void SetEllipsisMarker(SharedPtr<TextLabel> marker) noexcept;
-    // 넘침 정책이다(기본 Clip — UE와 같다). 표지가 없으면 정책과 상관없이 Clip이다.
+    // 넘침 정책이다(기본 Clip — UE와 같다). 표지가 없으면 Fade 말고는 정책과 상관없이 Clip이다.
     //
     // 사용 예(경로 — 끝이 중요한 글자):
     //   label->SetEllipsisMarker(MakeEllipsisMarker(allocator, shaper, fontSize).Value());
@@ -332,6 +332,9 @@ private:
     Result<void> ReflowCurrent() noexcept;
     // 지금 배치 영역으로 말줄임 표(visibleRuns_·markers_)를 다시 만든다(Arrange — 27.9절).
     Result<void> PlanElision() noexcept;
+    // 폭 width를 넘는 줄의 끝을 흐리는 표를 만든다(TextOverflow::Fade). 흐린 클러스터는 저마다 한
+    // 구간이다.
+    Result<void> PlanFade(float left, float width, usize visibleLines) noexcept;
     // 줄의 클러스터 중 visibleRuns_[firstRun..]에 없는 첫 논리 클러스터다. 모두 보이면 그 줄 다음
     // 클러스터다.
     usize FirstElidedCluster(const text::TextLine& line, usize firstRun) const noexcept;
@@ -358,24 +361,25 @@ private:
                                  const text::TextLine& line, usize first, usize count,
                                  LinearColor tint, int32 layer) const noexcept;
     // 줄의 시각 구간 [first, first + count)에서 드러난 조각의 phase 단계를 그린다. area는 이동량을
-    // 더한 레이블 영역이다.
+    // 더한 레이블 영역이고, opacity는 그 조각의 모든 색에 곱한다.
     Result<void> PaintSpan(PaintList& list, const Geometry& area, int32 layer,
                            const text::TextLine& line, usize first, usize count, LinearColor color,
-                           SpanPhase phase) const noexcept;
+                           float opacity, SpanPhase phase) const noexcept;
     // PaintSpan의 조각 하나다(모두 드러난 구간).
     Result<void> PaintRevealedSpan(PaintList& list, const Geometry& area, int32 layer,
                                    const text::TextLine& line, usize first, usize count,
-                                   LinearColor color, SpanPhase phase) const noexcept;
+                                   LinearColor color, float opacity,
+                                   SpanPhase phase) const noexcept;
     // 선택 바탕을 그린다(바탕 highlight 다음, 글리프 앞 — 27.8절).
     Result<void> PaintSelection(PaintList& list, const Geometry& area, int32 layer,
-                                const text::TextLine& line, usize firstIndex,
-                                usize count) const noexcept;
+                                const text::TextLine& line, usize firstIndex, usize count,
+                                float opacity) const noexcept;
     Result<void> PaintHighlights(PaintList& list, const Geometry& area, int32 layer,
-                                 const text::TextLine& line, usize first,
-                                 usize count) const noexcept;
+                                 const text::TextLine& line, usize first, usize count,
+                                 float opacity) const noexcept;
     Result<void> PaintGlyphSpans(PaintList& list, const Geometry& area, int32 layer,
                                  const text::TextLine& line, usize first, usize count,
-                                 LinearColor color) const noexcept;
+                                 LinearColor color, float opacity) const noexcept;
     // glyphs의 그림자를 tint로 그린다. geometry는 그림자 offset을 더한 자리다. 그림자에 외곽선을
     // 쓰면 외곽선 글리프로 그리고, 채움 분리일 때만 채움 글리프도 그린다(45.2절 9항).
     Result<void> PaintShadowGlyphs(PaintList& list, const Geometry& geometry,
@@ -383,11 +387,12 @@ private:
                                    int32 layer) const noexcept;
     // glyphs의 외곽선을 외곽선 색으로 그린다(외곽선이 없으면 아무것도 하지 않는다).
     Result<void> PaintOutlineGlyphs(PaintList& list, const Geometry& geometry,
-                                    Span<const PaintGlyph> glyphs, int32 layer) const noexcept;
+                                    Span<const PaintGlyph> glyphs, float opacity,
+                                    int32 layer) const noexcept;
     PaintGlyphOutline RasterOutline() const noexcept;
     Result<void> PaintDecorations(PaintList& list, const Geometry& area, int32 layer,
-                                  const text::TextLine& line, usize first,
-                                  usize count) const noexcept;
+                                  const text::TextLine& line, usize first, usize count,
+                                  float opacity) const noexcept;
     // 클러스터별 색·바탕이 있어 구간마다 나눠 그려야 하는지다.
     bool HasClusterPaint() const noexcept;
     float ParagraphBaseline() const noexcept;

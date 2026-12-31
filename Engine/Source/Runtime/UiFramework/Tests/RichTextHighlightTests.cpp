@@ -83,6 +83,23 @@ TEST(UiFramework_RichTextHighlightStaysWithLinkHover) {
 }
 
 // 글을 바꾸면 강조가 지워진다. 잘못된 구간은 거절하고 앞의 것을 남긴다.
+// 순서가 없거나 겹친 구간도 저마다 칠한다. 같은 구간을 다시 주면 아무것도 다시 그리지 않는다.
+TEST(UiFramework_RichTextHighlightTakesAnyOrder) {
+    HighlightTestBench bench;
+    REQUIRE(bench.Build("abcdefghij"));
+    const TextByteRange found[] = {{6, 8}, {1, 3}, {2, 4}, {5, 5}};
+    REQUIRE(bench.rich.rich->SetHighlightRanges(found, HighlightTestFound));
+    REQUIRE(bench.Update());
+    for (usize cluster = 0; cluster < 10; ++cluster) {
+        const bool isFound = (cluster >= 1 && cluster < 4) || cluster == 6 || cluster == 7;
+        CHECK(bench.Back(cluster).HasValue() == isFound);
+    }
+
+    const uint64 revision = bench.rich.rich->SubtreePaintRevision();
+    REQUIRE(bench.rich.rich->SetHighlightRanges(found, HighlightTestFound));
+    CHECK(bench.rich.rich->SubtreePaintRevision() == revision);
+}
+
 TEST(UiFramework_RichTextHighlightEndsWithTheText) {
     HighlightTestBench bench;
     REQUIRE(bench.Build("abcd"));

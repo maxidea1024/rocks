@@ -22,17 +22,13 @@ usize FindNext(StringView text, StringView wanted, usize from) noexcept {
 // 물어야 한다.
 class ShownPlace final {
 public:
-    ShownPlace(StringView text, StringView shown) noexcept
-        : text_(text), shown_(shown), same_(text == shown) {
+    explicit ShownPlace(const AssistantSaid::Part& part) noexcept
+        : rich_(*part.shown), shown_(rich_.GetPlainText()), same_(part.text == shown_) {
     }
 
     // at은 대화의 글의 자리다. 칩 안이면 ends에 따라 칩의 끝이나 처음이다.
     usize Of(usize at, bool ends) noexcept {
-        if (same_) {
-            return at;
-        }
-
-        while (from_ < shown_.ByteCount()) {
+        while (!same_) {
             const usize mark = shown_.Find(ObjectMark, StringComparison::CaseSensitive,
                                            StringSearchDirection::FromStart, from_);
             const usize literal = (mark == IndexNone ? shown_.ByteCount() : mark) - from_;
@@ -41,25 +37,10 @@ public:
                 break;
             }
 
-            // 칩의 이름은 다음 글이 다시 나오는 자리까지다.
+            // 글에 처음부터 있던 U+FFFC는 칩이 아니라 두 글에 똑같이 있다.
+            const usize name = rich_.ObjectAlternateAt(mark).ValueOr(ObjectMark).ByteCount();
             const usize after = mark + ObjectMark.ByteCount();
-            const usize next = shown_.Find(ObjectMark, StringComparison::CaseSensitive,
-                                           StringSearchDirection::FromStart, after);
-            const usize length = (next == IndexNone ? shown_.ByteCount() : next) - after;
-            const usize name = textFrom_ + literal;
-            usize resumed = text_.ByteCount();
-            if (length > 0) {
-                resumed =
-                    text_.Find(shown_.SliceBytes(after, length), StringComparison::CaseSensitive,
-                               StringSearchDirection::FromStart, name);
-            } else if (next != IndexNone) {
-                resumed = name;
-            }
-
-            if (resumed == IndexNone) {
-                break;
-            }
-
+            const usize resumed = textFrom_ + literal + name;
             if (at < resumed || (at == resumed && ends)) {
                 return ends ? after : mark;
             }
@@ -73,13 +54,24 @@ public:
     }
 
 private:
-    StringView text_;
+    const ui::RichText& rich_;
     StringView shown_;
     bool same_;
     // 맞춘 데까지다. 여기서부터 다음 ObjectMark까지는 두 글이 같다.
     usize textFrom_ = 0;
     usize from_ = 0;
 };
+
+// 화면의 글의 구간이 놓인 창 좌표다. 보이지 않으면 비어 있다.
+Optional<Box2<float>> BoundsOf(const ui::RichText& shown, usize begin, usize end) noexcept {
+    const Optional<Box2<float>> local = shown.RangeBounds(begin, end);
+    if (!local) {
+        return {};
+    }
+
+    const ui::AffineTransform2D& render = shown.GetGeometry().render;
+    return Box2<float>(render.Apply(local->min), render.Apply(local->max));
+}
 
 } // namespace
 
@@ -278,7 +270,7 @@ AssistantFinder::Locate(uint32 ordinal, Span<const AssistantSaid::Part> parts) c
                 continue;
             }
 
-            ShownPlace place(part.text, part.shown->GetPlainText());
+            ShownPlace place(part);
             const usize begin = place.Of(at, false);
             return {.part = &part, .begin = begin, .end = place.Of(at + text_.ByteCount(), true)};
         }
@@ -291,7 +283,7 @@ void AssistantFinder::Paint(uint64 entry, Span<const AssistantSaid::Part> parts)
     Array<ui::TextByteRange> found(allocator_);
     for (const AssistantSaid::Part& part : parts) {
         found.Clear();
-        ShownPlace place(part.text, part.shown->GetPlainText());
+        ShownPlace place(part);
         usize at = IsFinding() ? FindNext(part.text, text_.View(), 0) : IndexNone;
         while (at != IndexNone) {
             const usize begin = place.Of(at, false);
@@ -337,14 +329,7 @@ AssistantFinder::CurrentBounds(uint64 entry, Span<const AssistantSaid::Part> par
         return {};
     }
 
-    const Optional<Box2<float>> local =
-        current.part->shown->RangeBounds(current.begin, current.end);
-    if (!local) {
-        return {};
-    }
-
-    const auto& render = current.part->shown->GetGeometry().render;
-    return Box2<float>(render.Apply(local->min), render.Apply(local->max));
+    return BoundsOf(*current.part->shown, current.begin, current.end);
 }
 
 void AssistantFinder::SkipAbove(uint64 entry, Span<const AssistantSaid::Part> parts,
@@ -353,11 +338,22 @@ void AssistantFinder::SkipAbove(uint64 entry, Span<const AssistantSaid::Part> pa
         return;
     }
 
+    // 처음부터 한 번만 훑는다.
     const Pick first = *pick_;
-    for (; pick_->ordinal < said_[first.said].count; ++pick_->ordinal) {
-        const Optional<Box2<float>> bounds = CurrentBounds(entry, parts);
-        if (!bounds || bounds->max.y > top) {
-            return;
+    uint32 ordinal = 0;
+    for (const AssistantSaid::Part& part : parts) {
+        ShownPlace place(part);
+        usize at = FindNext(part.text, text_.View(), 0);
+        for (; at != IndexNone; ++ordinal) {
+            const usize begin = place.Of(at, false);
+            at += text_.ByteCount();
+            const Optional<Box2<float>> bounds = BoundsOf(*part.shown, begin, place.Of(at, true));
+            if (ordinal >= first.ordinal && (!bounds || bounds->max.y > top)) {
+                pick_->ordinal = ordinal;
+                return;
+            }
+
+            at = FindNext(part.text, text_.View(), at);
         }
     }
 

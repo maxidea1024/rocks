@@ -1,5 +1,7 @@
 #pragma once
 
+#include <UiCore/VectorImageKey.h>
+
 namespace rocks::editor {
 
 // 패널을 창 오른쪽의 옆 칸에 여는 자리다(Docs/Design/RocksStrata 20.13절). 폭은 논리 픽셀이다.
@@ -11,6 +13,8 @@ struct PanelSidePlace {
     float width = 0;
     // 사용자가 이보다 좁히지 못한다.
     float minWidth = 320;
+    // 옆 칸의 머리 줄 왼쪽에 보일 그림이다. 비면 없다.
+    ui::VectorImageKey icon{};
 
     bool IsUsed() const noexcept {
         return width > 0;

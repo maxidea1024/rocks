@@ -114,6 +114,14 @@ TEST(UiFramework_HorizontalStackMeasuresFillChildrenForTheirShare) {
     CHECK(row->MeasureForWidth(100).y == 20.0f);
     CHECK(row->MeasureForWidth(250).y == 5.0f);
     CHECK(row->MeasureForWidth(250).x == 150.0f);
+
+    // 칸의 최대·최소 폭과 내용에 따라 나누는 칸도 배치와 같다.
+    REQUIRE(row->SetSlotLayout(*row->ChildAt(1),
+                               {.rule = StackSizeRule::Fill, .weight = 1, .maxSize = 25}));
+    CHECK(row->MeasureForWidth(250).y == 40.0f);
+    REQUIRE(
+        row->SetSlotLayout(*row->ChildAt(1), {.rule = StackSizeRule::FillContent, .weight = 1}));
+    CHECK(row->MeasureForWidth(100).y == 20.0f);
 }
 
 } // namespace measure_for_width_tests_file

@@ -113,7 +113,6 @@ inline constexpr ui::VectorImageKey BadgeWorking =
     ui::VectorImageKey::FromPath("Assistant/BadgeWorking");
 inline constexpr ui::VectorImageKey Changes = ui::VectorImageKey::FromPath("Assistant/Changes");
 inline constexpr ui::VectorImageKey Clock = ui::VectorImageKey::FromPath("Assistant/Clock");
-inline constexpr ui::VectorImageKey Detach = ui::VectorImageKey::FromPath("Assistant/Detach");
 inline constexpr ui::VectorImageKey Done = ui::VectorImageKey::FromPath("Assistant/Done");
 inline constexpr ui::VectorImageKey Effort = ui::VectorImageKey::FromPath("Assistant/Effort");
 inline constexpr ui::VectorImageKey External = ui::VectorImageKey::FromPath("Assistant/External");

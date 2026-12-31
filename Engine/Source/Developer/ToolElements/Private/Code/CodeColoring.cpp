@@ -10,8 +10,10 @@ Result<void> ColorizeCode(const CodeTokenizer& tokenizer, StringView code,
                           const CodeSyntaxColors& colors, Array<RichTextColorRange>& out) noexcept {
     Array<CodeToken> tokens(out.GetAllocator());
     uint32 state = 0;
+    // 한 줄이 아주 길 수도 있어 줄이 아니라 글을 자른다.
+    code = code.LeftBytesAtCodePoint(CodeColoringByteLimit);
     const usize limit = code.ByteCount();
-    for (usize begin = 0; begin < limit && begin < CodeColoringByteLimit;) {
+    for (usize begin = 0; begin < limit;) {
         usize end = begin;
         while (end < limit && code.Data()[end] != '\n') {
             ++end;

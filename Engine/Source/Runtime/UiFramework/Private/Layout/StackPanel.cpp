@@ -284,52 +284,48 @@ Result<void> StackPanel::Arrange(const Geometry& geometry) noexcept {
     return Result<void>::Success();
 }
 
-Vec2 StackPanel::MeasureForWidth(float width) noexcept {
-    if (direction_ != StackDirection::Vertical) {
-        // 가로 쌓기는 배치(ArrangeStack)와 같은 규칙으로 잰다: Auto 칸은 원하는 폭 그대로이고,
-        // Fill 칸이 남는 폭을 가중치대로 나눠 그 폭에서 다시 잰다(Fill 칸이 없으면 원하는 크기
-        // 그대로). 넘치지 않아도 다시 잰다: 좁은 폭에 놓였던 글의 원하는 높이는 그 폭의 것이다.
-        const Vec2 desired = GetDesiredSize();
-
-        float fixed = 0;
-        float weights = 0;
-        usize visible = 0;
-        for (usize i = 0; i < slots_.Size() && i < ChildCount(); ++i) {
-            const Element* child = ChildAt(i);
-            if (child->GetVisibility() == Visibility::Collapsed) {
-                continue;
-            }
-
-            ++visible;
-            fixed += slots_[i].before + slots_[i].after;
-            if (slots_[i].rule == StackSizeRule::Fill) {
-                weights += slots_[i].weight;
-            } else {
-                fixed +=
-                    math::Clamp(child->SlotDesiredSize().x, slots_[i].minSize, slots_[i].maxSize);
-            }
+Vec2 StackPanel::MeasureRow(float width) noexcept {
+    // 배치와 같은 계산(ArrangeStack)으로 칸을 나누고 저마다의 폭에서 잰다. 넘치지 않아도 다시
+    // 잰다: 좁은 폭에 놓였던 글의 원하는 높이는 그 폭의 것이다.
+    const Vec2 desired = GetDesiredSize();
+    Array<StackSlot> slots(allocator_);
+    Array<Element*> children(allocator_);
+    bool hasFill = false;
+    for (usize i = 0; i < slots_.Size() && i < ChildCount(); ++i) {
+        Element* child = ChildAt(i);
+        if (child->GetVisibility() == Visibility::Collapsed) {
+            continue;
         }
 
-        if (weights <= 0) {
+        StackSlot slot = slots_[i];
+        slot.before += slots.IsEmpty() ? 0.0f : spacing_;
+        slot.desired = child->SlotDesiredSize().x;
+        hasFill = hasFill || slot.rule != StackSizeRule::Auto;
+        if (!slots.TryPushBack(slot) || !children.TryPushBack(child)) {
             return desired;
         }
+    }
 
-        fixed += visible > 1 ? spacing_ * static_cast<float>(visible - 1) : 0.0f;
-        const float remaining = math::Max(0.0f, width - fixed);
-        float height = 0;
-        for (usize i = 0; i < slots_.Size() && i < ChildCount(); ++i) {
-            Element* child = ChildAt(i);
-            if (child->GetVisibility() == Visibility::Collapsed) {
-                continue;
-            }
+    Array<StackPlacement> placements(allocator_);
+    if (!hasFill || !placements.TryResize(slots.Size()) ||
+        !ArrangeStack(slots.View(), placements.View(), math::Max(0.0f, width), allowShrink_)) {
+        return desired;
+    }
 
-            const Vec2 size = slots_[i].rule == StackSizeRule::Fill
-                                  ? child->MeasureInSlot(remaining * slots_[i].weight / weights)
-                                  : child->SlotDesiredSize();
-            height = math::Max(height, size.y + slots_[i].crossBefore + slots_[i].crossAfter);
-        }
+    float height = 0;
+    for (usize i = 0; i < slots.Size(); ++i) {
+        const Vec2 size = slots[i].rule == StackSizeRule::Auto
+                              ? children[i]->SlotDesiredSize()
+                              : children[i]->MeasureInSlot(placements[i].size);
+        height = math::Max(height, size.y + slots[i].crossBefore + slots[i].crossAfter);
+    }
 
-        return {math::Min(desired.x, width), height};
+    return {math::Min(desired.x, width), height};
+}
+
+Vec2 StackPanel::MeasureForWidth(float width) noexcept {
+    if (direction_ != StackDirection::Vertical) {
+        return MeasureRow(width);
     }
 
     float along = 0;

@@ -632,7 +632,8 @@ SharedPtr<AssistantFindBar> AssistantPanel::MakeFindBar() noexcept {
         parts_,
         AssistantFindBar::Args{
             .onText = Delegate<void(StringView)>::CreateLambda([this](StringView text) noexcept {
-                if (const AgentChat* const chat = Chat(); chat != nullptr) {
+                // 닫은 뒤에 늦게 온 글은 버린다. 다시 열면 칸의 글로 찾는다.
+                if (const AgentChat* const chat = Chat(); chat != nullptr && IsFinding()) {
                     parts_.Check(transcript_->Find(text, *chat));
                     find_->ShowResult(transcript_->FindResult());
                 }

@@ -201,6 +201,12 @@ Result<void> AssistantCode::FormatJson(StringView text, String& out) noexcept {
             }
         }
 
+        // 값마다 한 줄인 글(JSON Lines)은 값마다 줄을 나눈다.
+        if (depth == 0 && !isInline && value != ',' && value != ':' && next < text.ByteCount() &&
+            text.Data()[next] != ',' && text.Data()[next] != ':') {
+            made.Append("\n");
+        }
+
         at = next;
     }
 

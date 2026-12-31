@@ -112,6 +112,34 @@ TEST(ToolElements_SideDrawerSplitsTheContent) {
     CHECK(bench.side->Parent() == nullptr && !bench.area->Side());
 }
 
+TEST(ToolElements_SideDrawerHeadStandsAboveTheSide) {
+    constexpr float HeadHeight = 26;
+    SideBench bench;
+    REQUIRE(bench.Make());
+    auto head = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(head);
+    head.Value()->SetDesiredSize({0, HeadHeight});
+    bench.area->SetWidth(SideWidth);
+    REQUIRE(bench.area->SetSide(bench.side, head.Value()));
+    REQUIRE(bench.Step(WideWindow));
+    const Geometry& top = head.Value()->GetGeometry();
+    CHECK(Near(top.size.x, SideWidth) && Near(top.size.y, HeadHeight));
+    CHECK(Near(top.render.Apply({}).y, 0));
+    CHECK(Near(bench.side->GetGeometry().render.Apply({}).y, HeadHeight));
+    CHECK(Near(bench.side->GetGeometry().size.y, WideWindow.y - HeadHeight));
+    CHECK(bench.area->Head() == head.Value());
+
+    // 머리만 빼도 칸은 남는다.
+    REQUIRE(bench.area->SetSide(bench.side));
+    REQUIRE(bench.Step(WideWindow));
+    CHECK(head.Value()->Parent() == nullptr && !bench.area->Head());
+    CHECK(Near(bench.side->GetGeometry().size.y, WideWindow.y));
+
+    REQUIRE(bench.area->SetSide(bench.side, head.Value()));
+    REQUIRE(bench.area->SetSide({}));
+    CHECK(head.Value()->Parent() == nullptr && bench.side->Parent() == nullptr);
+}
+
 TEST(ToolElements_SideDrawerWidthFollowsTheDrag) {
     SideBench bench;
     REQUIRE(bench.Make());

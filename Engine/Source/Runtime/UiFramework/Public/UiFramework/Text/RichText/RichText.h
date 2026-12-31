@@ -64,6 +64,9 @@ public:
     const Text& GetText() const noexcept;
     // 태그를 벗긴 원문이다(인라인 객체 자리는 U+FFFC).
     StringView GetPlainText() const noexcept;
+    // 원문의 at byte에 놓인 인라인 객체의 대신 글이다(AccessibleText에 들어가는 글). 객체가 없으면
+    // 비어 있다. 원문에서 찾은 자리와 대신 글까지 든 글의 자리를 맞출 때 쓴다.
+    Optional<StringView> ObjectAlternateAt(usize at) const noexcept;
     // 기본 글꼴과 색을 바꾸고 다시 만든다. 실패하면 앞 스타일과 화면을 유지한다.
     Result<void> SetTextStyle(const TextStyle& style) noexcept;
     // 태그 없는 글자의 run 스타일이다(Docs/Design/UiToolkit 53.9.2절 5항). 값 있는 항목이

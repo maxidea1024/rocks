@@ -9,6 +9,7 @@
 namespace rocks::ui {
 
 class Element;
+class TextLabel;
 
 } // namespace rocks::ui
 
@@ -34,9 +35,11 @@ public:
     virtual bool IsMainWindowInUse() const noexcept = 0;
     // id가 사용자가 지금 쓰는 창의 옆 칸에 열려 있는지다.
     virtual bool IsShownInUsedWindow(StringView id) const noexcept = 0;
-    // content를 지금 창의 옆 칸에 보이고 초점을 준다. 다른 패널이 열려 있었으면 그 내용은 놓는다.
-    // 오류: 옆 칸이 있는 창이 없으면 NotReady, 요소를 넣지 못한 오류(칸은 닫힌 채다).
+    // content를 지금 창의 옆 칸에 보이고 초점을 준다. name은 머리 줄에 놓을 이름이다. 다른 패널이
+    // 열려 있었으면 그 내용은 놓는다. 오류: 옆 칸이 있는 창이 없으면 NotReady, 요소를 넣지 못한
+    // 오류(칸은 닫힌 채다).
     virtual Result<void> OpenInSide(StringView id, const PanelSidePlace& place,
+                                    const SharedPtr<ui::TextLabel>& name,
                                     const SharedPtr<ui::Element>& content) noexcept = 0;
     // 열려 있는 id를 지금 창으로 옮기고 초점을 준다. 오류: 열려 있지 않으면 NotFound, 요소를 옮기지
     // 못한 오류(칸은 닫힌다).
@@ -44,8 +47,9 @@ public:
     // id를 닫고 그 내용을 돌려준다(다른 자리로 옮길 때 — 받지 않으면 내용이 사라진다). 열려 있지
     // 않으면 null이다.
     virtual SharedPtr<ui::Element> TakeFromSide(StringView id) noexcept = 0;
-    // 탭과 옆 칸을 오가는 단추와 닫는 단추를 만든다. 지금 자리에 맞는 것만 보인다.
-    virtual Result<SharedPtr<ui::Element>> MakeSideButtons(StringView id) noexcept = 0;
+    // 탭이 된 패널을 옆 칸으로 돌리는 단추를 만든다. 옆 칸에 있는 동안에는 보이지 않는다. 옆 칸의
+    // 단추는 머리 줄에 있다.
+    virtual Result<SharedPtr<ui::Element>> MakeMoveToSideButton(StringView id) noexcept = 0;
 
 protected:
     ~PanelSideHost() = default;

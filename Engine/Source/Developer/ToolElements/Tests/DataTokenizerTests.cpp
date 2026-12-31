@@ -228,7 +228,7 @@ TEST(ToolElements_ColorizeCodeMakesRanges) {
         CHECK(ranges[i].color == *expected[i].color);
     }
 
-    // 큰 글은 앞부분만 칠한다. 넘는 줄은 시작하지 않는다.
+    // 큰 글은 앞부분만 칠한다.
     String large(json.allocator);
     while (large.ByteCount() < CodeColoringByteLimit + 1000) {
         REQUIRE(large.TryAppend("1,2\n"));
@@ -238,6 +238,16 @@ TEST(ToolElements_ColorizeCodeMakesRanges) {
     REQUIRE(ColorizeCode(*json.tokenizer, large.View(), colors, ranges));
     CHECK(ranges.Last().end <= CodeColoringByteLimit);
     CHECK(ranges.Last().end + 4 >= CodeColoringByteLimit);
+
+    // 줄바꿈이 없는 글도 같다.
+    String single(json.allocator);
+    while (single.ByteCount() < CodeColoringByteLimit + 1000) {
+        REQUIRE(single.TryAppend("1,2,"));
+    }
+
+    ranges.Clear();
+    REQUIRE(ColorizeCode(*json.tokenizer, single.View(), colors, ranges));
+    CHECK(ranges.Last().end == CodeColoringByteLimit);
 
     ranges.Clear();
     REQUIRE(ColorizeCode(*json.tokenizer, "", colors, ranges));

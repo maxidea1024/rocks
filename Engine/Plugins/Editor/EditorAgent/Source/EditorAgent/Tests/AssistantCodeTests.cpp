@@ -59,6 +59,12 @@ TEST(AssistantCode_FormatsJsonForReading) {
     CHECK(Formats("", ""));
 }
 
+// 값마다 한 줄인 결과(JSON Lines)는 줄을 붙이지 않는다.
+TEST(AssistantCode_KeepsJsonLinesApart) {
+    CHECK(Formats("{\"a\":1}\n{\"b\":2}\n", "{\"a\": 1}\n{\"b\": 2}"));
+    CHECK(Formats("[[1],[2]] []", "[\n  [1],\n  [2]\n]\n[]"));
+}
+
 TEST(AssistantCode_ColorsKnownLanguagesOnly) {
     SystemAllocator allocator;
     Array<ui::RichTextColorRange> colors(allocator);

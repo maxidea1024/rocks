@@ -2,6 +2,7 @@
 
 #include "ShellElementHelp.h"
 #include "ShellPanelButton.h"
+#include "ShellSidePanelHead.h"
 
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
@@ -31,7 +32,7 @@ namespace {
 constexpr StringView OpenPanelSetting = "Editor.SideDrawer.openPanel";
 constexpr StringView WidthSetting = "Editor.SideDrawer.width";
 constexpr StringView TabPanelsSetting = "Editor.SideDrawer.tabPanels";
-constexpr ui::VectorImageKey DockAsTabIcon = ui::VectorImageKey::FromPath("Toolbar/DockInLayout");
+constexpr ui::VectorImageKey DockAsTabIcon = ui::VectorImageKey::FromPath("Toolbar/DockAsTab");
 constexpr ui::VectorImageKey MoveToSideIcon = ui::VectorImageKey::FromPath("Toolbar/MoveToSide");
 constexpr ui::VectorImageKey CloseIcon = ui::VectorImageKey::FromPath("Common/Close");
 
@@ -346,6 +347,7 @@ ui::SideDrawerArea* ShellSideDrawer::OpenArea() const noexcept {
 }
 
 Result<void> ShellSideDrawer::OpenInSide(StringView id, const PanelSidePlace& place,
+                                         const SharedPtr<ui::TextLabel>& name,
                                          const SharedPtr<ui::Element>& content) noexcept {
     Window* window = Target();
     if (window == nullptr) {
@@ -363,6 +365,13 @@ Result<void> ShellSideDrawer::OpenInSide(StringView id, const PanelSidePlace& pl
         return named;
     }
 
+    auto buttons = MakeHeadButtons(id);
+    auto head = buttons ? MakeShellSidePanelHead(allocator_, place.icon, name, buttons.Value())
+                        : Result<SharedPtr<ui::Element>>::Failure(buttons.Error());
+    if (!head) {
+        return Result<void>::Failure(head.Error());
+    }
+
     if (openWindow_ != nullptr) {
         Displace();
     }
@@ -373,6 +382,7 @@ Result<void> ShellSideDrawer::OpenInSide(StringView id, const PanelSidePlace& pl
     lastId_ = Move(lastId);
     openPlace_ = place;
     content_ = content;
+    head_ = Move(head.Value());
     auto placed = Place(*window);
     if (!placed) {
         Forget();
@@ -421,7 +431,7 @@ Result<void> ShellSideDrawer::Place(Window& window) noexcept {
     ui::SideDrawerArea& area = *window.desc.area;
     area.SetMinWidth(openPlace_.minWidth);
     area.SetWidth(width_ > 0 ? width_ : openPlace_.width);
-    auto placed = area.SetSide(content_);
+    auto placed = area.SetSide(content_, head_);
     if (placed) {
         openWindow_ = &window;
         lastWindow_ = &window;
@@ -444,6 +454,7 @@ void ShellSideDrawer::TakeFocus() noexcept {
 void ShellSideDrawer::Forget() noexcept {
     openId_.Clear();
     content_.Reset();
+    head_.Reset();
     openWindow_ = nullptr;
 }
 
@@ -478,17 +489,20 @@ void ShellSideDrawer::SaveTabPanels() noexcept {
     (void)writer_.Write(TabPanelsSetting, list.View());
 }
 
-Result<SharedPtr<ui::Element>> ShellSideDrawer::MakeSideButtons(StringView id) noexcept {
-    const auto run = [this,
-                      id](Result<void> (PanelRegistry::*action)(StringView) noexcept) noexcept {
-        PanelRegistry* panels = &panels_;
-        return Delegate<void()>::CreateLambda([panels, id, action]() noexcept {
-            if (auto moved = (panels->*action)(id); !moved) {
-                Log::Warning(LogEditorFramework, "Panel '{Panel}' could not be moved ({Error})", id,
-                             ErrorCodeName(moved.Error()));
-            }
-        });
-    };
+Delegate<void()>
+ShellSideDrawer::Run(StringView id,
+                     Result<void> (PanelRegistry::*action)(StringView) noexcept) noexcept {
+    PanelRegistry* panels = &panels_;
+    return Delegate<void()>::CreateLambda([panels, id, action]() noexcept {
+        if (auto moved = (panels->*action)(id); !moved) {
+            Log::Warning(LogEditorFramework, "Panel '{Panel}' could not be moved ({Error})", id,
+                         ErrorCodeName(moved.Error()));
+        }
+    });
+}
+
+Result<SharedPtr<ui::Element>> ShellSideDrawer::MakeHeadButtons(StringView id) noexcept {
+    using Made = Result<SharedPtr<ui::Element>>;
     Text closeToolTip = CloseToolTipText;
     if (const ui::CommandInfo* command = mainFrame_.Find(MainFrameSidePanelCommand)) {
         const ui::KeyChord chord = bindings_.Chords(*command).primary;
@@ -500,43 +514,37 @@ Result<SharedPtr<ui::Element>> ShellSideDrawer::MakeSideButtons(StringView id) n
     }
 
     auto row = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
-    if (!row) {
-        return Result<SharedPtr<ui::Element>>::Failure(row.Error());
+    auto detach = MakeShellPanelButton(allocator_, shaper_, DockAsTabIcon, DockAsTabText,
+                                       DockAsTabToolTipText, Run(id, &PanelRegistry::MoveToTab));
+    auto close = MakeShellPanelButton(allocator_, shaper_, CloseIcon, CloseText, closeToolTip,
+                                      Run(id, &PanelRegistry::Close));
+    if (!row || !detach || !close) {
+        return Made::Failure(!row ? row.Error() : !detach ? detach.Error() : close.Error());
+    }
+
+    const ui::StackSlot middle{.alignment = ui::StackAlignment::Center};
+    Result<void> built = row.Value()->TryAddSlot(detach.Value(), middle);
+    if (built) {
+        built = row.Value()->TryAddSlot(close.Value(), middle);
+    }
+
+    return built ? Made::Success(Move(row.Value())) : Made::Failure(built.Error());
+}
+
+Result<SharedPtr<ui::Element>> ShellSideDrawer::MakeMoveToSideButton(StringView id) noexcept {
+    using Made = Result<SharedPtr<ui::Element>>;
+    auto button = MakeShellPanelButton(allocator_, shaper_, MoveToSideIcon, MoveToSideText,
+                                       MoveToSideToolTipText, Run(id, &PanelRegistry::MoveToSide));
+    if (!button) {
+        return Made::Failure(button.Error());
     }
 
     const ShellSideDrawer* self = this;
-    const auto add = [&](Result<SharedPtr<ui::Button>> button, bool inSide) noexcept {
-        if (!button) {
-            return Result<void>::Failure(button.Error());
-        }
-
-        auto bound = button.Value()->BindVisibility(
-            Delegate<ui::Visibility()>::CreateLambda([self, id, inSide]() noexcept {
-                return self->IsOpenInSide(id) == inSide ? ui::Visibility::Visible
-                                                        : ui::Visibility::Collapsed;
-            }));
-        return bound ? row.Value()->TryAddSlot(button.Value(),
-                                               {.alignment = ui::StackAlignment::Center})
-                     : Move(bound);
-    };
-    Result<void> built =
-        add(MakeShellPanelButton(allocator_, shaper_, DockAsTabIcon, DockAsTabText,
-                                 DockAsTabToolTipText, run(&PanelRegistry::MoveToTab)),
-            true);
-    if (built) {
-        built = add(MakeShellPanelButton(allocator_, shaper_, MoveToSideIcon, MoveToSideText,
-                                         MoveToSideToolTipText, run(&PanelRegistry::MoveToSide)),
-                    false);
-    }
-
-    if (built) {
-        built = add(MakeShellPanelButton(allocator_, shaper_, CloseIcon, CloseText, closeToolTip,
-                                         run(&PanelRegistry::Close)),
-                    true);
-    }
-
-    return built ? Result<SharedPtr<ui::Element>>::Success(Move(row.Value()))
-                 : Result<SharedPtr<ui::Element>>::Failure(built.Error());
+    auto bound = button.Value()->BindVisibility(
+        Delegate<ui::Visibility()>::CreateLambda([self, id]() noexcept {
+            return self->IsOpenInSide(id) ? ui::Visibility::Collapsed : ui::Visibility::Visible;
+        }));
+    return bound ? Made::Success(Move(button.Value())) : Made::Failure(bound.Error());
 }
 
 } // namespace rocks::editor
