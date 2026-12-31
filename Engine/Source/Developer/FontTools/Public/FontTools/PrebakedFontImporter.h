@@ -21,7 +21,8 @@ inline constexpr StringView PrebakedFontCharactersRole = "characters:";
 //   asset-import /Game/Fonts/Title Raw/Fonts/Roboto-Bold.ttf --importer=prebaked_font --height=48
 //
 // 재임포트는 구운 데이터와 페이지의 화소, 화소의 형식을 정하는 설정만 바꾼다. 사용자가 고친 나머지
-// 텍스처 설정과 Font의 cacheType은 둔다.
+// 텍스처 설정은 둔다. 있던 Font가 On Demand면 거부한다: 쓰지 않는 자료를 굽게 되기 때문이다. 그런
+// 글꼴은 편집기에서 종류를 바꾸며 굽는다(Docs/Design/Font 17.6절).
 //
 // 사용 예(제품 호스트):
 //   PrebakedFontImporter font;
@@ -43,7 +44,8 @@ public:
     // 에셋의 칸은 앞의 모든 일이 성공한 뒤에 쓰므로, 할당 실패가 아니면 실패한 재임포트는 에셋을
     // 바꾸지 않는다. 까닭은 로그에 적는다.
     //
-    // 오류: 굽기 함수 없음 Unsupported, 글꼴이 아님 Unsupported(UnsupportedSourceFormat), 손상된
+    // 오류: 굽기 함수 없음 Unsupported, 있던 Font가 On Demand임 Unsupported(FontNotPrebaked),
+    // 글꼴이 아님 Unsupported(UnsupportedSourceFormat), 손상된
     // 글꼴·UTF-8이 아닌 문자 파일 CorruptData(InvalidSource), 구울 문자가 글꼴에 하나도 없음
     // NotFound(InvalidSource), 옵션이 틀리거나 그 글꼴에 쓸 수 없음 InvalidArgument·Unsupported·
     // CapacityExceeded(InvalidImportOption), 사용자가 취소 Cancelled, Output·AddBulk의 오류, 할당

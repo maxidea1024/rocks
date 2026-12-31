@@ -551,7 +551,10 @@ enum class AssetDiagnosticCode : uint16 {
     PlumeRendererStaticValueStale,
     PlumeRendererStaticValueOutdated,
     PlumeCookOutTagStale,
-    PlumeRendererExcludedReferences
+    PlumeRendererExcludedReferences,
+    // 미리 구운 글꼴의 임포트가 On Demand인 Font를 거부했다(Docs/Design/Font 17.6절 — 오류). 구운
+    // 자료를 쓰지 않는 글꼴이라 종류를 Prebaked로 바꾼 뒤에 굽는다.
+    FontNotPrebaked
 };
 
 // 공개 헤더의 {}가 "진단 없음"이라는 약속이다.

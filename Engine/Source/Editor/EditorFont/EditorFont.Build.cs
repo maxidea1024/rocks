@@ -22,13 +22,13 @@ public sealed class EditorFont : EngineModuleRules
     // and the file dialogs. Inspector: the details rows and the asset boxes of the typeface entries. EditorBackend and AssetDatabase: the
     // asset document and the font file in its package. AssetRuntime: the package bulk store. Font, TextLayout and TextLayoutBackend: the asset
     // types, the font face description and the inspection of the font file. FontTools: the importer of the font files that the Font window
-    // adds. Config: the preview colors in the user settings. UiWindowHost: the shell text renderer that draws the preview. ToolElements,
-    // UiFramework and UiCore: the window content. PlatformWindow: the text box clipboard. PlatformBase: the exported file. Localization: the
-    // text.
+    // adds. Texture, ImageCodec and RasterCodec: the pages of prebaked fonts and their image files. Config: the preview colors in the user
+    // settings. UiWindowHost: the shell text renderer that draws the preview. ToolElements, UiFramework and UiCore: the window content.
+    // PlatformWindow: the text box clipboard. PlatformBase: the exported file. Localization: the text.
     protected override string[] PrivateDependencies =>
     [
         "ModuleLoader", "EditorShellApi", "EditorFramework", "Inspector", "EditorBackend", "AssetDatabase", "AssetRuntime", "Font",
-        "FontTools", "Config", "TextLayout", "TextLayoutBackend", "UiWindowHost", "ToolElements", "UiFramework", "UiCore",
-        "PlatformWindow", "PlatformBase", "Localization"
+        "FontTools", "Texture", "ImageCodec", "RasterCodec", "Config", "TextLayout", "TextLayoutBackend", "UiWindowHost", "ToolElements",
+        "UiFramework", "UiCore", "PlatformWindow", "PlatformBase", "Localization"
     ];
 }

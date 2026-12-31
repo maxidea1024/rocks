@@ -272,6 +272,9 @@
     "Import.Failure.FailedDiagnostic": {
       "source": "{Error}: {Diagnostic}"
     },
+    "Import.Failure.FontNotPrebaked": {
+      "source": "this font is On Demand; change its Font Type to Prebaked to bake it again"
+    },
     "Import.Failure.Locked": {
       "source": "another process has locked the project"
     },
