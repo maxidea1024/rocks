@@ -171,3 +171,4 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
 | 12 | 2026-12-25 | 세부 14: `Actor::IsListedInOutliner`와 공용 판정 `IsListedInEditor`(Terrain TN11c의 grass Actor) |
 | 13 | 2026-12-25 | 세부 15: 편집 World의 작업 스레드(Terrain TN11c 리뷰) |
 | 14 | 2026-12-25 | 세부 13: Actor가 정한 부모와 Actor 폴더의 순서, 놓기의 거절(지형 세션, 46장 병합) |
+| 15 | 2027-01-01 | Item Label과 Type 열은 남은 폭을 5:2로 나누고 끌어 바꾼다(UE와 같다). Type이 120으로 고정돼 있어서 패널이 좁으면 이름의 폭이 0이 되고 아이콘이 Type 위에 겹쳤다 |

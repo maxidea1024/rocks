@@ -1,5 +1,6 @@
 #include "AgentTools.h"
 
+#include "AgentArguments.h"
 #include "AgentFieldNames.h"
 #include "AgentLevelEdit.h"
 #include "AgentLevelEditSummary.h"
@@ -59,12 +60,12 @@ constexpr StringView AgentGuide =
     "Put related edits in one `edit` call: it is one undo step and applies fully or not at all. "
     "You cannot save; the user does.\n\n";
 
-// 정수 인자를 읽는다. 없거나 범위 밖이면 fallback이다.
+// 정수 인자를 읽는다. 없거나 음수면 fallback이고, limit을 넘으면 limit이다.
 int64 NumberArgument(JsonValue arguments, StringView key, int64 fallback, int64 limit) noexcept {
     const JsonValue value = arguments.IsValid() ? arguments.Find(key) : JsonValue();
     const auto number =
         value.IsNumber() ? value.TryGetInt64() : Result<int64>::Failure(ErrorCode::NotFound);
-    return number && number.Value() >= 0 && number.Value() <= limit ? number.Value() : fallback;
+    return number && number.Value() >= 0 ? math::Min(number.Value(), limit) : fallback;
 }
 
 StringView TextArgument(JsonValue arguments, StringView key) noexcept {
@@ -381,6 +382,10 @@ AgentCallStatus AgentTools::Call(const AgentCall& call, StringBuilderBase& out) 
     PullLog();
     if (entry->needsLevel && !open) {
         static_cast<void>(out.TryAppend("No level is open. Ask the user to open one."));
+        return AgentCallStatus::Failed;
+    }
+
+    if (!CheckAgentArguments(allocator_, entry->tool.schema, call.arguments, out)) {
         return AgentCallStatus::Failed;
     }
 

@@ -63,6 +63,8 @@ private:
     static Mark MarkOf(const AgentChatSession& chat) noexcept;
     void ShowMark(Mark mark) noexcept;
     void ShowMore() noexcept;
+    // 여백과 간격을 놓는다. 이름을 바꾸는 동안에는 칸이 왼쪽으로 넓어진다.
+    void ArrangeRow() noexcept;
     Result<void> FillMenu(ui::MenuBuilder& menu) noexcept;
     void StartRenaming() noexcept;
 

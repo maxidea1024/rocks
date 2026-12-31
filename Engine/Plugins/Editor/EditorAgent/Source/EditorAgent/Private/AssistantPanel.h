@@ -170,6 +170,8 @@ private:
     void ApplyLook() noexcept;
     // 유리면 제목 줄을 대화 위에 그린다. Tab의 순서는 그대로다.
     void ReadPaintOrder() noexcept;
+    // 대화를 덮고 펼쳐진 옆줄만 유리다. 자리를 나눠 선 옆줄 뒤에는 비칠 것이 없다.
+    void ApplySidebarLook() noexcept;
     Span<const SharedPtr<ui::Element>> PaintChildren() const noexcept override;
     // 에이전트가 오래 조용한지다. 시간만 지나도 바뀐다.
     bool IsQuiet() const noexcept;

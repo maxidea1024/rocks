@@ -11,6 +11,7 @@
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
+#include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Text/PlainLabel.h>
@@ -23,6 +24,8 @@ namespace {
 constexpr Vec4 RowPadding{8, 0, 3, 0};
 constexpr Vec4 NarrowPadding{7.5f, 0, 5, 0};
 constexpr float RowGap = 6.0f;
+// 이름을 바꾸는 칸의 안쪽 여백이다. 칸이 그만큼 왼쪽에서 시작해 글자가 제자리에 있다.
+constexpr float RenameInset = 6.0f;
 constexpr float NarrowRowGap = 1.0f;
 constexpr Vec4 RowMargin{AssistantStyle::SidebarMargin, 0, AssistantStyle::SidebarMargin, 0};
 constexpr Vec4 NarrowRowMargin{AssistantStyle::NarrowRowMargin, 0, AssistantStyle::NarrowRowMargin,
@@ -73,8 +76,18 @@ Result<void> AssistantChatRow::Build(StringView id) noexcept {
                          actions_.RenameChat(id_.View(), text.TrimAscii());
                      }
                  }),
-             .onExitEditingMode =
-                 Delegate<void()>::CreateLambda([this]() noexcept { name_->SetReadOnly(true); })}));
+             .onExitEditingMode = Delegate<void()>::CreateLambda([this]() noexcept {
+                 name_->SetReadOnly(true);
+                 ArrangeRow();
+                 ShowMore();
+             })}));
+        if (name_->Box() != nullptr) {
+            ui::EditableTextBoxStyle box = ui::DefaultEditableTextBoxStyle();
+            box.padding.x = RenameInset;
+            box.padding.z = RenameInset;
+            parts_.Check(name_->Box()->SetStyle(box));
+        }
+
         parts_.Check(ui::EnableEllipsis(*name_->Label(), parts_.GetAllocator(), parts_.Shaper(),
                                         AssistantStyle::Body()));
     }
@@ -154,8 +167,6 @@ Result<void> AssistantChatRow::Refresh(const AgentChatSession& chat, const Shown
     if (arranged) {
         shown_ = shown;
         parts_.Check(button_->SetStyle(RowStyle(shown.selected)));
-        parts_.Check(button_->SetContentPadding(shown.narrow ? NarrowPadding : RowPadding));
-        parts_.Check(row_->SetSpacing(shown.narrow ? NarrowRowGap : RowGap));
         parts_.Check(SetPadding(shown.narrow ? NarrowRowMargin : RowMargin));
         more_->SetDesiredSize({MoreSize, MoreSize});
         agent_->SetVisibility(shown.tellsAgent && !shown.narrow ? ui::Visibility::HitTestInvisible
@@ -174,7 +185,6 @@ Result<void> AssistantChatRow::Refresh(const AgentChatSession& chat, const Shown
     }
 
     drawn_ = true;
-    ShowMore();
     if (renames_) {
         renames_ = false;
         const ui::Application* const application = ui::Application::Find(*this);
@@ -184,7 +194,20 @@ Result<void> AssistantChatRow::Refresh(const AgentChatSession& chat, const Shown
         name_->SetReadOnly(!name_->IsInEditMode());
     }
 
+    ArrangeRow();
+    ShowMore();
     return parts_.Take();
+}
+
+void AssistantChatRow::ArrangeRow() noexcept {
+    Vec4 padding = shown_.narrow ? NarrowPadding : RowPadding;
+    float gap = shown_.narrow ? NarrowRowGap : RowGap;
+    if (IsRenaming() && !shown_.narrow) {
+        (mark_ == Mark::None ? padding.x : gap) -= RenameInset;
+    }
+
+    parts_.Check(button_->SetContentPadding(padding));
+    parts_.Check(row_->SetSpacing(gap));
 }
 
 void AssistantChatRow::ShowMark(Mark mark) noexcept {

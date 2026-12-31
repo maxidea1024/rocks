@@ -290,6 +290,8 @@ void AssistantSidebar::SetNarrow(bool narrow) noexcept {
     newName_->SetVisibility(agentName_->GetVisibility());
     searchName_->SetVisibility(agentName_->GetVisibility());
     searchBar_->SetVisibility(wideOnly);
+    // 접힌 줄에는 막대를 둘 폭이 없다. 막대가 이름과 ⋮의 자리를 차지한다. 휠은 그대로 듣는다.
+    scroll_->SetShowScrollbar(!narrow);
     searchButton_->SetVisibility(narrow ? ui::Visibility::Visible : ui::Visibility::Collapsed);
     new_->SetContentAlignment(narrow ? ui::StackAlignment::Center : ui::StackAlignment::Fill,
                               ui::StackAlignment::Center);

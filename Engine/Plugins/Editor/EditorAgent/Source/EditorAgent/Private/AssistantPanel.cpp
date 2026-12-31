@@ -280,7 +280,14 @@ void AssistantPanel::ApplyLook() noexcept {
 
     titleBar_->ApplyLook(parts_);
     transcript_->ApplyLook();
+    ApplySidebarLook();
     ReadPaintOrder();
+}
+
+void AssistantPanel::ApplySidebarLook() noexcept {
+    parts_.Check(sidebar_->SetGlass(parts_.IsGlass() && isSidebarOnTop_
+                                        ? Optional<ui::GlassStyle>(AssistantStyle::BarGlass())
+                                        : Optional<ui::GlassStyle>{}));
 }
 
 void AssistantPanel::ReadPaintOrder() noexcept {
@@ -348,6 +355,7 @@ void AssistantPanel::PlaceSidebar() noexcept {
         isSidebarOnTop_ = covers;
         const usize last = ChildCount() - 1;
         MoveChildWithin(covers ? 0 : last, covers ? last : 0);
+        ApplySidebarLook();
         ReadPaintOrder();
     }
 }

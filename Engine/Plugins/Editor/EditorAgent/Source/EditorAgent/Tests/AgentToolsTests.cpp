@@ -255,6 +255,33 @@ TEST(AgentTools_FailedEditChangesNothing) {
     CHECK(scene.ActorNamed("Lamp").IsNull());
 }
 
+// 모르는 인자를 넘겨 버리면 에이전트는 시킨 대로 됐다고 여긴다.
+TEST(AgentTools_RefusesArgumentsItDoesNotKnow) {
+    AssetEnv env;
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    const auto refuses = [&](StringView name, StringView arguments, StringView reason) noexcept {
+        return scene.Call(name, arguments) == AgentCallStatus::Failed && scene.Says(reason);
+    };
+    CHECK(refuses("view", R"({"from":[0,0,0],"size":256})",
+                  "no argument \"from\"; use focus, at, rot, size"));
+    CHECK(refuses("view", R"({"size":[900,900]})", "size must be an integer"));
+    CHECK(refuses("view", R"({"focus":["Ball"]})", "focus must be an object ID"));
+    CHECK(refuses("log", R"({"level":"fatal"})", "level must be one of info, warning, error"));
+    CHECK(refuses("get", R"({"ids":[1,true]})", "ids[1] must be an object ID"));
+    const uint64 before = scene.level.levels->Document()->Revision();
+    CHECK(refuses("edit",
+                  R"({"ops":[{"op":"spawn","type":"SaveActor","label":"Lamp"},)"
+                  R"({"op":"spawn","type":"SaveActor","position":[0,0,9]}]})",
+                  "ops[1]: no argument \"position\"; use op, "));
+    CHECK(refuses("edit", R"({"ops":[{"op":"move","id":1}]})", "ops[0].op must be one of set, "));
+    CHECK(scene.level.levels->Document()->Revision() == before);
+
+    // null은 주지 않은 것과 같고, 인자가 없는 도구는 무엇이 와도 답한다.
+    CHECK(scene.Did("find", R"({"name":null,"limit":100000})"));
+    CHECK(scene.Did("state", R"({"detail":"all"})"));
+}
+
 TEST(AgentTools_GetShowsOnlyChangedValues) {
     AssetEnv env;
     REQUIRE(env.Ready());

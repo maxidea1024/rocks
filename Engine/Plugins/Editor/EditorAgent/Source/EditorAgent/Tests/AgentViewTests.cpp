@@ -259,7 +259,7 @@ TEST(AgentView_FocusesAnObject) {
     CHECK(scene.Call("view", R"({"focus":"Ball"})") == AgentCallStatus::Failed);
     CHECK(scene.out.View().Contains("Ball is not an object ID"));
     CHECK(scene.Call("view", R"({"focus":["Ball"]})") == AgentCallStatus::Failed);
-    CHECK(scene.out.View().Contains("The value is not an object ID"));
+    CHECK(scene.out.View().Contains("focus must be an object ID (a number such as 12)"));
     CHECK(scene.Call("view", R"({"at":[1,2]})") == AgentCallStatus::Failed);
     CHECK(scene.Call("view", R"({"rot":"up"})") == AgentCallStatus::Failed);
 }
