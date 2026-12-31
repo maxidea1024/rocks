@@ -1,3 +1,4 @@
+#include "../Private/AssistantChips.h"
 #include "../Private/AssistantComposer.h"
 #include "../Private/AssistantComposerActions.h"
 #include "../Private/AssistantComposerBar.h"
@@ -239,6 +240,37 @@ TEST(AssistantComposer_AlignsTheTextWithTheFirstIcon) {
     CHECK(ComposerScene::Left(*input) == 20 && input->GetGeometry().size.x == 360);
     CHECK(ComposerScene::Left(*bar) == 20 - AssistantComposerBar::TextInset);
     CHECK(ComposerScene::Left(*bar) + bar->GetGeometry().size.x == 388);
+}
+
+// 고른 것과 붙인 것은 한 줄에 이어진다. ×의 순서도 이어진 순서다.
+TEST(AssistantComposer_ShowsTheSelectionAndTheAttachmentsInOneLine) {
+    ComposerScene scene;
+    REQUIRE(scene.Build());
+    const auto add = [&](Array<AgentChatAttachment>& out, StringView name) noexcept {
+        AgentChatAttachment made(scene.scene.allocator);
+        CHECK(made.name.TryAssign(name) && out.TryPushBack(Move(made)));
+    };
+    Array<AgentChatAttachment> selection(scene.scene.allocator);
+    add(selection, "Ball");
+    add(scene.chat.chat.Draft().attachments, "Crate");
+    auto composer = scene.scene.parts.Make<AssistantComposer>(scene.scene.parts, scene.actions);
+    REQUIRE(composer && composer->Build());
+    REQUIRE(
+        composer->Refresh({.chat = &scene.chat.chat, .selection = selection.View(), .open = true}));
+    REQUIRE(composer->Prepass(1));
+    const float height = composer->MeasureForWidth(400).y;
+    REQUIRE(composer->ArrangeIfNeeded(ui::Geometry::Root({400, height}, {})));
+    const ui::Element* const column = composer->ChildAt(0);
+    const ui::Element* chips = nullptr;
+    for (usize index = 0; index < column->ChildCount(); ++index) {
+        chips = column->ChildAt(index)->IsA<AssistantChips>() ? column->ChildAt(index) : chips;
+    }
+
+    REQUIRE(chips != nullptr && chips->ChildAt(0)->ChildCount() == 2);
+    const ui::Element& ball = *chips->ChildAt(0)->ChildAt(0);
+    const ui::Element& crate = *chips->ChildAt(0)->ChildAt(1);
+    CHECK(ball.GetGeometry().render.Apply(Vec2{}).y == crate.GetGeometry().render.Apply(Vec2{}).y);
+    CHECK(ComposerScene::Left(crate) == ComposerScene::Left(ball) + ball.GetGeometry().size.x + 5);
 }
 
 // 기다리는 말의 목록은 언제 가는지를 말한다: 이 차례가 끝나면, 다른 대화가 끝나면(이 대화는 쉬는데

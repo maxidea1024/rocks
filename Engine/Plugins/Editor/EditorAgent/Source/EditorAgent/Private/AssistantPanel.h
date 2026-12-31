@@ -160,6 +160,8 @@ private:
     void ShowContext(const AgentChat* chat) noexcept;
     void ShowRequests(const AgentChat* chat) noexcept;
     void ReadSelection() noexcept;
+    // 붙인 것과 겹치는 선택을 뺀다. 칩도 보내는 말도 한 번이다.
+    void DropRepeatedSelection() noexcept;
     void WarmUp() noexcept;
     // 일하던 차례가 끝났으면 낭독기에 한 번 알린다.
     void AnnounceEnd(const AgentChat* chat) noexcept;

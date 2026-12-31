@@ -29,10 +29,31 @@ namespace {
 constexpr StringView PathSeparator = "/";
 constexpr uint64 MaxPictureFileBytes = uint64{256} << 20;
 
+bool IsSame(const AgentChatAttachment& left, const AgentChatAttachment& right) noexcept {
+    if (left.object != 0 || right.object != 0) {
+        return left.object == right.object;
+    }
+
+    return left.kind == right.kind && left.detail.View() == right.detail.View() &&
+           (left.kind == AgentChatAttachmentKind::Asset ||
+            left.kind == AgentChatAttachmentKind::File);
+}
+
 bool Finish(AgentChatAttachment&& made, const StringBuilderBase& name,
             const StringBuilderBase& detail, Array<AgentChatAttachment>& out) noexcept {
-    return name.Status() && detail.Status() && made.name.TryAssign(name.View()) &&
-           made.detail.TryAssign(detail.View()) && out.TryPushBack(Move(made));
+    if (!name.Status() || !detail.Status() || !made.name.TryAssign(name.View()) ||
+        !made.detail.TryAssign(detail.View())) {
+        return false;
+    }
+
+    for (AgentChatAttachment& before : out) {
+        if (IsSame(before, made)) {
+            before = Move(made);
+            return true;
+        }
+    }
+
+    return static_cast<bool>(out.TryPushBack(Move(made)));
 }
 
 // 화면의 글이다. 여러 줄이면 한 줄로 잇는다. 레벨과 에셋의 이름이 들어 있을 수 있다.
@@ -66,9 +87,10 @@ void AssistantAttachments::AddSelection(Array<AgentChatAttachment>& out) noexcep
     const Span<const ObjectHandle> selected = levels_->Document()->Selection().Elements();
     const auto describe = [&](ObjectHandle object, StringBuilderBase& detail) noexcept {
         const bool actor = static_cast<bool>(world.With<Actor>(object, [](Actor&) noexcept {}));
-        detail.AppendFormat("selected #{} ",
-                            actor ? AgentActorId(world, ids_, object) : ids_.IdOf(object));
+        const uint32 id = actor ? AgentActorId(world, ids_, object) : ids_.IdOf(object);
+        detail.AppendFormat("selected #{} ", id);
         WriteAgentName(world, object, detail);
+        return id;
     };
     if (selected.Size() <= MaxSelectionChips) {
         for (const ObjectHandle object : selected) {
@@ -76,7 +98,7 @@ void AssistantAttachments::AddSelection(Array<AgentChatAttachment>& out) noexcep
             StringBuilder<128> name(allocator_);
             StringBuilder<256> detail(allocator_);
             WriteAgentLabel(world, object, name);
-            describe(object, detail);
+            made.object = describe(object, detail);
             static_cast<void>(Finish(Move(made), name, detail, out));
         }
 
@@ -89,7 +111,7 @@ void AssistantAttachments::AddSelection(Array<AgentChatAttachment>& out) noexcep
     name.AppendFormat("{} selected", selected.Size());
     for (usize index = 0; index < selected.Size() && index < MaxListedSelection; ++index) {
         detail.Append(index == 0 ? "" : "\n");
-        describe(selected[index], detail);
+        static_cast<void>(describe(selected[index], detail));
     }
 
     if (selected.Size() > MaxListedSelection) {
@@ -97,6 +119,18 @@ void AssistantAttachments::AddSelection(Array<AgentChatAttachment>& out) noexcep
     }
 
     static_cast<void>(Finish(Move(made), name, detail, out));
+}
+
+void AssistantAttachments::DropRepeated(Array<AgentChatAttachment>& selection,
+                                        Span<const AgentChatAttachment> attached) noexcept {
+    for (usize index = selection.Size(); index > 0; --index) {
+        for (const AgentChatAttachment& kept : attached) {
+            if (IsSame(selection[index - 1], kept)) {
+                static_cast<void>(selection.TryRemoveAt(index - 1));
+                break;
+            }
+        }
+    }
 }
 
 bool AssistantAttachments::AddActor(ObjectHandle actor, Array<AgentChatAttachment>& out) noexcept {
@@ -113,6 +147,7 @@ bool AssistantAttachments::AddActor(ObjectHandle actor, Array<AgentChatAttachmen
     StringBuilder<128> name(allocator_);
     StringBuilder<256> detail(allocator_);
     WriteAgentLabel(world, actor, name);
+    made.object = AgentActorId(world, ids_, actor);
     detail.Append("actor ");
     WriteAgentActorLine(world, ids_, actor, detail);
     return Finish(Move(made), name, detail, out);

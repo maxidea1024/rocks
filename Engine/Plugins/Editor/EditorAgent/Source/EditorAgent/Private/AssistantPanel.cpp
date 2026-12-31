@@ -412,6 +412,12 @@ void AssistantPanel::ReadSelection() noexcept {
     }
 }
 
+void AssistantPanel::DropRepeatedSelection() noexcept {
+    if (const Array<AgentChatAttachment>* const attached = Attached(); attached != nullptr) {
+        AssistantAttachments::DropRepeated(selection_, attached->View());
+    }
+}
+
 void AssistantPanel::ShowChat(const AgentChatSession* session) noexcept {
     const StringView id = session != nullptr ? session->Record().id.View() : StringView();
     const StringView agent =
@@ -446,6 +452,8 @@ void AssistantPanel::ShowChat(const AgentChatSession* session) noexcept {
     }
 
     if (another) {
+        // 앞 대화에서 뺀 선택은 이 대화의 것이 아니다. 다시 읽게 한다.
+        attachesSelection_ = !args_.preferences.AttachesSelection();
         watchedTurn_ = 0;
         composer_->ReadDraft();
         warmed_ = false;
@@ -563,6 +571,7 @@ void AssistantPanel::Refresh() noexcept {
     showsChats_ = args_.preferences.ShowsChats();
     PlaceSidebar();
     ReadSelection();
+    DropRepeatedSelection();
     // 화면에 붙어 있을 때만 본 것이고, 볼 때만 프로그램을 미리 띄운다.
     if (chat != nullptr && ui::Application::Find(*this) != nullptr) {
         chat->MarkSeen();

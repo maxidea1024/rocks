@@ -19,7 +19,6 @@ namespace rocks::editor {
 namespace {
 
 constexpr float ChipsGap = 10.0f;
-constexpr float SelectionGap = 5.0f;
 // 빈 칸의 높이가 104가 되게 한다(위 20 + 글 한 줄 + 사이 + 아래 줄 29 + 아래 13).
 constexpr float BarGap = 18.0f;
 // 아래 줄은 상자의 끝에 더 가깝고, 글은 그 줄의 첫 아이콘에 맞춘다.
@@ -44,11 +43,8 @@ AssistantComposer::~AssistantComposer() noexcept = default;
 
 Result<void> AssistantComposer::Build() noexcept {
     using Remove = AssistantChips::Remove;
-    selection_ = parts_.Make<AssistantChips>(
-        parts_,
-        Remove::CreateLambda([this](usize index) noexcept { actions_.RemoveAttachment(index); }));
     chips_ = parts_.Make<AssistantChips>(parts_, Remove::CreateLambda([this](usize index) noexcept {
-                                             actions_.RemoveAttachment(selectionCount_ + index);
+                                             actions_.RemoveAttachment(index);
                                          }));
     input_ = parts_.Make<AssistantInput>();
     bar_ = parts_.Make<AssistantComposerBar>(parts_, actions_);
@@ -58,17 +54,13 @@ Result<void> AssistantComposer::Build() noexcept {
         return parts_.Take();
     }
 
-    parts_.Check(selection_->Build());
     parts_.Check(chips_->Build());
     parts_.Check(input_->Build(parts_));
     parts_.Check(bar_->Build());
     parts_.Check(mentionList_->Build());
     auto column = parts_.Column();
-    ui::StackSlot text{.after = SelectionGap,
-                       .crossBefore = AssistantComposerBar::TextInset,
-                       .crossAfter = TextRight};
-    parts_.Add(column, selection_, text);
-    text.after = ChipsGap;
+    ui::StackSlot text{
+        .after = ChipsGap, .crossBefore = AssistantComposerBar::TextInset, .crossAfter = TextRight};
     parts_.Add(column, chips_, text);
     text.after = 0;
     parts_.Add(column, input_, text);
@@ -97,7 +89,6 @@ void AssistantComposer::ShowOutline() noexcept {
 
 Result<void> AssistantComposer::Refresh(const Shown& shown) noexcept {
     shown_ = shown;
-    selectionCount_ = shown.selection.Size();
     if (!hinted_ || shown.fresh != fresh_) {
         hinted_ = true;
         fresh_ = shown.fresh;
@@ -118,8 +109,7 @@ Result<void> AssistantComposer::Refresh(const Shown& shown) noexcept {
                                                          ? shown.chat->Draft().attachments.View()
                                                          : Span<const AgentChatAttachment>();
     input_->Editor().SetReadOnly(!shown.open);
-    parts_.Check(selection_->Show(shown.selection));
-    parts_.Check(chips_->Show(attached));
+    parts_.Check(chips_->Show(shown.selection, attached));
     const bool maySend =
         shown.open && (!input_->Text().TrimAscii().IsEmpty() || !attached.IsEmpty());
     parts_.Check(bar_->Refresh(shown.chat, maySend));

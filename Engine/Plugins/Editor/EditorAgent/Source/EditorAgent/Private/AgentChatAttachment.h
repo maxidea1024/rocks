@@ -32,6 +32,9 @@ struct AgentChatAttachment {
     String content;
     // Image의 PNG다. 디스크에 적은 그림은 비어 있고 AgentChat::CopyPicture로 얻는다.
     Array<uint8> image;
+    // 레벨 객체의 번호다(AgentObjectIds). 하나를 가리키지 않으면 0이다. 같은 것을 두 번 붙이지
+    // 않는 데 쓰고 저장하지 않는다.
+    uint32 object = 0;
     AgentChatAttachmentKind kind = AgentChatAttachmentKind::Actor;
 };
 

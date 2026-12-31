@@ -29,11 +29,11 @@ public:
     ~AssistantChips() noexcept override;
 
     Result<void> Build() noexcept;
-    // 같은 것이면 아무 일도 없다.
-    Result<void> Show(Span<const AgentChatAttachment> attachments) noexcept;
+    // first와 second를 이어서 보인다. 같은 것이면 아무 일도 없다.
+    Result<void> Show(Span<const AgentChatAttachment> first,
+                      Span<const AgentChatAttachment> second = {}) noexcept;
 
 private:
-    bool IsShown(Span<const AgentChatAttachment> attachments) const noexcept;
     SharedPtr<ui::Element> MakeChip(const AgentChatAttachment& attachment, usize index) noexcept;
 
     AssistantParts& parts_;
