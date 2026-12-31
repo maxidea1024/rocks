@@ -7,9 +7,12 @@
 #include <AssetDatabase/AssetIndex.h>
 #include <Base/InitializerList.h>
 #include <AssetRuntime/PackageTags.h>
+#include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 #include <Plume/PlumeBindingNames.h>
 #include <Plume/PlumeCompiledFormat.h>
+#include <Plume/PlumeCompiledStaticVariable.h>
+#include <Plume/PlumeEmitterSlot.h>
 #include <Plume/PlumeMeshRendererProperties.generated.h>
 #include <Plume/PlumeMeshRendererProperties.h>
 #include <Plume/PlumeParameterBindings.h>
@@ -51,6 +54,15 @@ void CookOutBind(SystemCookScene& scene, ObjectHandle renderer, Optional<bool> s
              .IsOk(),
          "binding was not named");
     value.resolvedStaticEnabled = saved;
+}
+
+// 쿠킹 대상 색인 항목에 id의 Soft 의존을 더한다(포트 soft 참조처럼 쿠킹이 Hard로 올릴 수 있는
+// 의존).
+void CookOutSoft(SystemCookScene& scene, AssetId id) noexcept {
+    PackageDependencyEntry dependency;
+    dependency.asset = id;
+    dependency.kind = PackageDependencyKind::Soft;
+    Need(scene.entry.dependencies.TryPushBack(dependency).IsOk(), "dependency was not added");
 }
 
 // 쿠킹 대상 색인 항목에 태그 하나를 더한다.
@@ -164,6 +176,29 @@ TEST(PlumeRendererCookOut_DisabledRenderer) {
     REQUIRE(names.Size() == 2);
     CHECK(names[0].View() == "First");
     CHECK(names[1].View() == "Last");
+    CHECK(CookOutWarnings(out, AssetDiagnosticCode::PlumeRendererExcludedReferences) == 0);
+}
+
+// 한 목록에 같은 꺼진 렌더러가 두 번 있으면 두 칸 모두 빠지고(빈 칸·참조 경고 없음) 에디터
+// 목록은 두 칸 그대로 되돌아온다.
+TEST(PlumeRendererCookOut_DuplicateInList) {
+    SystemCookScene scene;
+    REQUIRE(scene.ready);
+    scene.Build(CookOutShape(true));
+    const ObjectHandle first = CookOutRenderer(scene, scene.emitterVersion, "First");
+    const ObjectHandle off = CookOutRenderer(scene, scene.emitterVersion, "Off");
+    scene.AddRef(scene.emitterVersion, &PlumeEmitterVersion::renderers, off);
+    scene.At<PlumeRendererProperties>(off).enabled = false;
+    CookOutMarker(scene);
+
+    SystemCookOpener opener;
+    SystemCookOut out(scene.env.allocator);
+    REQUIRE(scene.Cook(out, &opener));
+    const ObjectHandle expected[] = {first, off, off};
+    CHECK(CookOutEditorList(scene, expected));
+    const Array<String> names = CookOutCookedNames(scene, out.sink.Bytes());
+    REQUIRE(names.Size() == 1);
+    CHECK(names[0].View() == "First");
     CHECK(CookOutWarnings(out, AssetDiagnosticCode::PlumeRendererExcludedReferences) == 0);
 }
 
@@ -338,6 +373,26 @@ TEST(PlumeRendererCookOut_TagStale) {
     }
 }
 
+// 저장 태그가 뺀다고 한 의존을 색인 항목이 Soft로도 적었으면(쿠킹이 포트 soft 참조를 Hard로 올림 —
+// 저장 태그가 알 수 없다) 남아도 낡음이 아니다.
+TEST(PlumeRendererCookOut_TagSoftPromoted) {
+    SystemCookScene scene;
+    REQUIRE(scene.ready);
+    SystemCookShape shape = CookOutShape(true);
+    shape.separateEmitter = true;
+    scene.Build(shape);
+    const AssetId emitter = SystemCookId(SystemCookEmitterLow);
+    CookOutMarker(scene);
+    CookOutAssetTag(scene, PlumeCookOutDisabledTagKey, emitter);
+    CookOutSoft(scene, emitter);
+    scene.profile.plumeCookOutStaticDisabledRenderers = false;
+
+    SystemCookOpener opener;
+    opener.Add(emitter, scene.emitterPackage.Handle());
+    SystemCookOut out(scene.env.allocator);
+    CHECK(static_cast<bool>(scene.Cook(out, &opener)));
+}
+
 // 의존 분류: 표지와 설정이 고른 키에 든 Hard 의존만 Skip이다.
 TEST(PlumeRendererCookOut_ClassifyDependency) {
     SystemCookScene scene;
@@ -371,6 +426,11 @@ TEST(PlumeRendererCookOut_ClassifyDependency) {
           CookDependencyRule::Default);
     CHECK(scene.processor.ClassifyCookDependency(scene.entry, profile, CookOutHard(disabled)) ==
           CookDependencyRule::Skip);
+
+    // 같은 에셋을 Soft로도 적었으면 쿠킹이 Hard로 올릴 수 있어 빼지 않는다.
+    CookOutSoft(scene, disabled);
+    CHECK(scene.processor.ClassifyCookDependency(scene.entry, profile, CookOutHard(disabled)) ==
+          CookDependencyRule::Default);
 }
 
 // 저장 칸 다시 고치기: --apply 없이는 바꾸지 않고 바뀜만 알린다. apply면 칸을 컴파일 값으로(묶이지
@@ -418,6 +478,57 @@ TEST(PlumeRendererCookOut_RefreshStaticValues) {
     REQUIRE(PlumeRefreshRendererStaticValues(scene.Objects(), scene.Access(), scene.system,
                                              compiled, true, changes));
     CHECK(changes.IsEmpty());
+}
+
+// 같은 사본을 두 slot이 가리키고 slot마다 static 값이 다르면 풀리지 않은 값(Conflict)으로 보아 저장
+// 칸을 비운다. 값이 같으면 그 값이다(손으로 만든 컴파일 기록 — 두 slot A·B).
+TEST(PlumeRendererCookOut_SharedSlotConflict) {
+    for (const bool differ : {true, false}) {
+        SystemCookScene scene;
+        REQUIRE(scene.ready);
+        scene.Build(CookOutShape(true));
+        const ObjectHandle shared = CookOutRenderer(scene, scene.emitterVersion, "Shared");
+        CookOutBind(scene, shared, Optional<bool>(true));
+        const ObjectHandle emitter =
+            scene.At<PlumeSystem>(scene.system).emitters[CookOutFirst].emitter.Handle();
+        scene.WithOwner<PlumeSystem>(scene.system, [&](PlumeSystem& value) noexcept {
+            auto added = scene.Objects().AddElement(scene.Access(), scene.system, value.emitters);
+            if (!added) {
+                return false;
+            }
+
+            PlumeEmitterSlot& slot = value.emitters[added.Value()];
+            slot.id = StageEmitterId(1);
+            slot.name = scene.env.Intern("B");
+            return scene.Objects()
+                .SetElementReference(scene.Access(), scene.system, value.emitters, added.Value(),
+                                     slot.emitter, emitter)
+                .IsOk();
+        });
+
+        PlumeCompiledSystemData compiled;
+        for (const StringView name : {StringView("A.Show"), StringView("B.Show")}) {
+            PlumeCompiledStaticVariable variable(scene.env.allocator);
+            variable.type = PlumeTypes::Bool;
+            variable.value = name == "B.Show" && differ ? 0 : 1;
+            REQUIRE(variable.name.TryAppend(name));
+            REQUIRE(compiled.staticVariables.TryPushBack(Move(variable)));
+        }
+
+        Array<PlumeRendererStaticValueChange> changes(scene.env.allocator);
+        REQUIRE(PlumeRefreshRendererStaticValues(scene.Objects(), scene.Access(), scene.system,
+                                                 compiled, true, changes));
+        if (differ) {
+            REQUIRE(changes.Size() == 1);
+            CHECK(changes[0].handle == shared);
+            CHECK(!changes[0].after.HasValue());
+            CHECK(!scene.At<PlumeRendererProperties>(shared).resolvedStaticEnabled.HasValue());
+        } else {
+            CHECK(changes.IsEmpty());
+            CHECK(scene.At<PlumeRendererProperties>(shared).resolvedStaticEnabled ==
+                  Optional<bool>(true));
+        }
+    }
 }
 
 } // namespace rocks::plume_renderer_cook_out_test

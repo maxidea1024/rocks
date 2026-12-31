@@ -1124,7 +1124,19 @@ CookDependencyRule PlumeSystemCookProcessor::ClassifyCookDependency(
         listed = id && id.Value() == dependency.asset;
     }
 
-    return marker && listed ? CookDependencyRule::Skip : CookDependencyRule::Default;
+    if (!marker || !listed) {
+        return CookDependencyRule::Default;
+    }
+
+    // 같은 에셋을 Soft로도 참조하면 쿠킹이 그 참조를 Hard로 올릴 수 있다(포트 로드 의존 —
+    // portLoadDependencies). 저장 태그는 그것을 모르므로 빼지 않는다(10.19.4.2절).
+    for (const PackageDependencyEntry& other : entry.dependencies) {
+        if (other.kind == PackageDependencyKind::Soft && other.asset == dependency.asset) {
+            return CookDependencyRule::Default;
+        }
+    }
+
+    return CookDependencyRule::Skip;
 }
 
 namespace {
@@ -1377,7 +1389,7 @@ Result<void> PlumeSystemCookProcessor::Cook(CookContext& context) const noexcept
     write.bulkSource = &bulk;
     write.excludedObjects = exclusion.Excluded();
     // 저장 태그 자기 확인은 모든 교환 뒤에 한다(포트 로드 의존까지 쓰기와 같은 Hard 의존을 본다).
-    Result<void> cooked = exclusion.CheckTags(context);
+    Result<void> cooked = exclusion.CheckTags(context, heldLoads.View());
     if (cooked) {
         cooked = WriteCookedPackage(write, 0);
     }

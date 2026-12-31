@@ -2,7 +2,6 @@
 
 #include <PlumeCook/PlumeRefreshRendererStaticValues.h>
 
-#include <Core/Text/NamePool.h>
 #include <Object/ObjectRegistry.h>
 #include <Plume/PlumeRendererProperties.generated.h>
 #include <Plume/PlumeRendererProperties.h>
@@ -27,39 +26,29 @@ PlumeRefreshRendererStaticValues(ObjectRegistry& registry, const ObjectAccessCon
 
     Allocator& allocator = changes.GetAllocator();
     Array<Name> slotNames(allocator);
-    if (auto collected = PlumeCollectSlotNames(registry, access, system, slotNames); !collected) {
-        return collected;
-    }
-
     Array<PlumeSystemRendererEntry> renderers(allocator);
-    if (auto collected = CollectPlumeSystemRenderers(registry, access, system, renderers);
-        !collected) {
-        return collected;
+    Array<PlumeRendererStaticState> states(allocator);
+    if (auto read = PlumeReadSystemRendererStaticStates(registry, access, system, compiled,
+                                                        slotNames, renderers, states);
+        !read) {
+        return read;
     }
 
-    for (const PlumeSystemRendererEntry& entry : renderers) {
+    for (usize at = 0; at < renderers.Size(); ++at) {
+        const PlumeSystemRendererEntry& entry = renderers[at];
+        const PlumeRendererStaticState& state = states[at];
+        // 같은 객체의 칸은 판정이 같다(slot마다 다르면 PlumeReadSystemRendererStaticStates가
+        // 비웠다). 처음 칸에서만 고친다.
         bool seen = false;
-        for (const PlumeRendererStaticValueChange& change : changes) {
-            seen = seen || change.handle == entry.handle;
+        for (usize before = 0; before < at; ++before) {
+            seen = seen || renderers[before].handle == entry.handle;
         }
 
         if (seen) {
             continue;
         }
 
-        auto lease = registry.Names()->Acquire(slotNames[entry.slot]);
-        if (!lease) {
-            return Result<void>::Failure(lease.Error());
-        }
-
-        PlumeRendererStaticState state;
-        if (auto read = PlumeReadRendererStaticState(registry, access, entry.handle, compiled,
-                                                     lease.Value().View(), state);
-            !read) {
-            return read;
-        }
-
-        // 묶이지 않은 렌더러의 칸은 쓰이지 않으므로 비운다(풀리지 않은 값과 같다).
+        // 묶이지 않은 렌더러·풀리지 않은 렌더러의 칸은 비운다.
         const Optional<bool> wanted = state.compiled;
         if (state.saved == wanted) {
             continue;

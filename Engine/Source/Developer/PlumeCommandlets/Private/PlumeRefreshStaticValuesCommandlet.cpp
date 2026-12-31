@@ -1,9 +1,11 @@
 #include <PlumeCommandlets/PlumeRefreshStaticValuesCommandlet.h>
 
 #include <AssetCommandlets/AssetCommandletSupport.h>
+#include <AssetCooker/CookTargets.h>
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/EditorPackageSet.h>
+#include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Text/StringBuilder.h>
 #include <Plume/PlumeCompiledFormat.h>
 #include <Plume/PlumeCompiledSystemData.h>
@@ -175,8 +177,22 @@ Result<void> RefreshSystem(CommandletOutput& output, EditSession& session,
     context.failure = &diagnostic;
     context.warnings = &warnings;
     Array<uint8> format(allocator);
-    if (auto compiled = processor.Compile(context, format); !compiled) {
-        return fail(compiled.Error());
+    const Result<void> compiledFormat = processor.Compile(context, format);
+    // 컴파일 경고(PlumeSystemCompileWarning 등)는 성공·실패 모두 `<명령>: <코드>: <대상>: warning`
+    // 줄로 쓴다.
+    for (const CookDiagnostic& warning : warnings) {
+        const char* code = warning.code != AssetDiagnosticCode::None
+                               ? AssetDiagnosticName(warning.code)
+                               : ErrorCodeName(warning.error);
+        auto written = Fail(output, allocator, PlumeRefreshStaticValuesName, 0,
+                            "{}: {}: warning (setting {})", code, argument, warning.setting);
+        if (!written) {
+            return Result<void>::Failure(written.Error());
+        }
+    }
+
+    if (!compiledFormat) {
+        return fail(compiledFormat.Error());
     }
 
     PlumeCompiledSystemData compiled;

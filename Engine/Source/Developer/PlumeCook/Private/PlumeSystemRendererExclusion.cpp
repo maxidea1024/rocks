@@ -6,6 +6,7 @@
 #include "PlumeReadRendererStaticState.h"
 
 #include <AssetDatabase/AssetIndex.h>
+#include <AssetRuntime/OutermostPackage.h>
 #include <AssetRuntime/PackageHardDependencies.h>
 #include <Core/Text/NamePool.h>
 #include <Object/ObjectRegistry.h>
@@ -106,31 +107,33 @@ Result<void> PlumeSystemRendererExclusion::Plan(const CookContext& context, Obje
     excluded_.Clear();
     entries_.Clear();
 
-    // slot 이름이다(이미터 이름공간 풀이).
+    // slot 이름(이미터 이름공간 풀이)·쿠킹 범위 렌더러·판정 입력이다.
     Array<Name> slotNames(*allocator_);
-    if (auto collected = PlumeCollectSlotNames(registry, access, system, slotNames); !collected) {
-        return ExclusionFail(context, AssetDiagnosticCode::None, collected.Error());
-    }
-
     Array<PlumeSystemRendererEntry> renderers(*allocator_);
-    if (auto collected = CollectPlumeSystemRenderers(registry, access, system, renderers);
-        !collected) {
-        return ExclusionFail(context, AssetDiagnosticCode::None, collected.Error());
+    Array<PlumeRendererStaticState> states(*allocator_);
+    if (auto read = PlumeReadSystemRendererStaticStates(registry, access, system, compiled,
+                                                        slotNames, renderers, states);
+        !read) {
+        return ExclusionFail(context, AssetDiagnosticCode::None, read.Error());
     }
 
     const AssetId asset = ExclusionAsset(context);
-    for (const PlumeSystemRendererEntry& entry : renderers) {
+    for (usize at = 0; at < renderers.Size(); ++at) {
+        const PlumeSystemRendererEntry& entry = renderers[at];
+        const PlumeRendererStaticState& renderer = states[at];
         auto lease = registry.Names()->Acquire(slotNames[entry.slot]);
         if (!lease) {
             return ExclusionFail(context, AssetDiagnosticCode::None, lease.Error());
         }
 
         const StringView emitterName = lease.Value().View();
-        PlumeRendererStaticState renderer;
-        if (auto read = PlumeReadRendererStaticState(registry, access, entry.handle, compiled,
-                                                     emitterName, renderer);
-            !read) {
-            return ExclusionFail(context, AssetDiagnosticCode::None, read.Error());
+        if (renderer.sharedConflict) {
+            Log::Warning(
+                LogPlumeCook,
+                "Plume system cook of {Asset}: renderer {Renderer} of emitter {Emitter} is "
+                "shared by slots whose static enabled values differ; its static value is "
+                "treated as unresolved and the renderer is not excluded by it",
+                asset, entry.renderer, emitterName);
         }
 
         const bool compiledFalse = renderer.compiled.HasValue() && !renderer.compiled.Value();
@@ -181,18 +184,27 @@ Result<void> PlumeSystemRendererExclusion::Plan(const CookContext& context, Obje
             continue;
         }
 
-        // 두 slot이 같은 사본을 가리키면 한 번만 뺀다.
-        bool seen = false;
+        // 쓰기에 줄 객체는 한 번이다. 목록 칸은 판·번호마다 한 번 뺀다(한 목록에 두 번 있는 객체는
+        // 두 칸 모두 빼고, 두 slot이 같은 사본을 가리켜 같은 칸이 두 번 나오면 한 번만 뺀다).
+        bool seenObject = false;
         for (const ObjectHandle known : excluded_) {
-            seen = seen || known == entry.handle;
+            seenObject = seenObject || known == entry.handle;
         }
 
-        if (seen) {
+        if (!seenObject) {
+            if (auto pushed = excluded_.TryPushBack(entry.handle); !pushed) {
+                return ExclusionFail(context, AssetDiagnosticCode::None, pushed.Error());
+            }
+        }
+
+        bool seenSlot = false;
+        for (const PlumeSystemRendererEntry& known : entries_) {
+            seenSlot =
+                seenSlot || (known.version == entry.version && known.renderer == entry.renderer);
+        }
+
+        if (seenSlot) {
             continue;
-        }
-
-        if (auto pushed = excluded_.TryPushBack(entry.handle); !pushed) {
-            return ExclusionFail(context, AssetDiagnosticCode::None, pushed.Error());
         }
 
         if (auto pushed = entries_.TryPushBack(entry); !pushed) {
@@ -215,7 +227,9 @@ Result<void> PlumeSystemRendererExclusion::Plan(const CookContext& context, Obje
 #endif
 }
 
-Result<void> PlumeSystemRendererExclusion::CheckTags(const CookContext& context) noexcept {
+Result<void>
+PlumeSystemRendererExclusion::CheckTags(const CookContext& context,
+                                        Span<const ObjectHandle> loadDependencies) noexcept {
 #if ROCKS_WITH_EDITOR_DATA
     if (!HasCookOutMarker(context) || context.profile == nullptr) {
         return Result<void>::Success();
@@ -241,6 +255,27 @@ Result<void> PlumeSystemRendererExclusion::CheckTags(const CookContext& context)
         return ExclusionFail(context, AssetDiagnosticCode::None, collected.Error());
     }
 
+    // 쿠킹이 Soft 참조를 Hard로 올린 에셋이다(포트 로드 의존 — 저장 태그가 알 수 없다).
+    Array<AssetId> promoted(*allocator_);
+    for (const ObjectHandle load : loadDependencies) {
+        auto id = OutermostPackageId(*context.registry, context.access, load);
+        if (!id) {
+            return ExclusionFail(context, AssetDiagnosticCode::None, id.Error());
+        }
+
+        if (auto pushed = promoted.TryPushBack(id.Value()); !pushed) {
+            return ExclusionFail(context, AssetDiagnosticCode::None, pushed.Error());
+        }
+    }
+
+    for (const PackageDependencyEntry& dependency : context.entry->dependencies) {
+        if (dependency.kind == PackageDependencyKind::Soft) {
+            if (auto pushed = promoted.TryPushBack(dependency.asset); !pushed) {
+                return ExclusionFail(context, AssetDiagnosticCode::None, pushed.Error());
+            }
+        }
+    }
+
     for (const PackageTag& tag : context.entry->tags) {
         if (tag.key.View() != key) {
             continue;
@@ -252,8 +287,13 @@ Result<void> PlumeSystemRendererExclusion::CheckTags(const CookContext& context)
                                  ErrorCode::CorruptData);
         }
 
+        bool soft = false;
+        for (const AssetId known : promoted) {
+            soft = soft || known == id.Value();
+        }
+
         for (const AssetId remaining : kept) {
-            if (!(remaining == id.Value())) {
+            if (soft || !(remaining == id.Value())) {
                 continue;
             }
 

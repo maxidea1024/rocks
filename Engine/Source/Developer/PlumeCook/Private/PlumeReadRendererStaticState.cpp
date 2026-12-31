@@ -2,6 +2,7 @@
 
 #include "PlumeReadRendererStaticState.h"
 
+#include <Core/Text/NamePool.h>
 #include <Object/ObjectRegistry.h>
 #include <Plume/PlumeEmitterSlot.h>
 #include <Plume/PlumeRendererProperties.generated.h>
@@ -75,6 +76,65 @@ Result<void> PlumeReadRendererStaticState(ObjectRegistry& registry,
     (void)emitterName;
     return Result<void>::Failure(ErrorCode::Unsupported);
 #endif
+}
+
+Result<void> PlumeReadSystemRendererStaticStates(
+    ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle system,
+    const PlumeCompiledSystemData& compiled, Array<Name>& slotNames,
+    Array<PlumeSystemRendererEntry>& renderers, Array<PlumeRendererStaticState>& states) noexcept {
+    renderers.Clear();
+    states.Clear();
+    if (registry.Names() == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto collected = PlumeCollectSlotNames(registry, access, system, slotNames); !collected) {
+        return collected;
+    }
+
+    if (auto collected = CollectPlumeSystemRenderers(registry, access, system, renderers);
+        !collected) {
+        return collected;
+    }
+
+    if (auto reserved = states.TryReserve(renderers.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const PlumeSystemRendererEntry& entry : renderers) {
+        auto lease = registry.Names()->Acquire(slotNames[entry.slot]);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        PlumeRendererStaticState state;
+        if (auto read = PlumeReadRendererStaticState(registry, access, entry.handle, compiled,
+                                                     lease.Value().View(), state);
+            !read) {
+            return read;
+        }
+
+        (void)states.TryPushBack(state);
+    }
+
+    // 같은 객체의 칸끼리 compiled를 견준다(렌더러 수가 작아 제곱 비교로 충분하다).
+    for (usize first = 0; first < renderers.Size(); ++first) {
+        for (usize other = first + 1; other < renderers.Size(); ++other) {
+            if (!(renderers[other].handle == renderers[first].handle) ||
+                states[other].compiled == states[first].compiled) {
+                continue;
+            }
+
+            for (usize index = 0; index < renderers.Size(); ++index) {
+                if (renderers[index].handle == renderers[first].handle) {
+                    states[index].compiled = Optional<bool>();
+                    states[index].sharedConflict = true;
+                }
+            }
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks
