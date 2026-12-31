@@ -49,7 +49,7 @@ Result<void> AssistantDecisionRow::Refresh(const AgentChat& chat) noexcept {
             decision.detail.IsEmpty() ? decision.title.View() : decision.detail.View();
         const StringView shown = what.TrimAscii().LeftBytesAtCodePoint(MaxDetailBytes);
         if (!shown.IsEmpty()) {
-            parts.Add(column, parts.Selectable(shown, AssistantStyle::Mono(), bright));
+            parts.Add(column, parts.Code(shown));
         }
     }
 

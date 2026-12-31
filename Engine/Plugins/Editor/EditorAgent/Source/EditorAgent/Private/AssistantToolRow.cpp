@@ -1,5 +1,6 @@
 #include "AssistantToolRow.h"
 
+#include "AssistantCode.h"
 #include "AssistantDiffView.h"
 #include "AssistantStyle.h"
 #include "AssistantText.h"
@@ -190,7 +191,7 @@ void AssistantToolRow::FillDetails(const AgentChatEntry& entry) noexcept {
     }
 
     const auto section = [&](const Text& title, const String& kept, bool isCut) noexcept {
-        const StringView text = kept.View();
+        const StringView text = kept.View().TrimAscii();
         if (text.IsEmpty()) {
             return;
         }
@@ -205,11 +206,19 @@ void AssistantToolRow::FillDetails(const AgentChatEntry& entry) noexcept {
                                              view_.actions.Copy(kept.View());
                                          })));
         parts.Add(box, head);
-        const StringView shown = ShownPart(text);
+        // JSON이면 줄을 나눠 보인다. 복사는 받은 그대로다.
+        String formatted(parts.GetAllocator());
+        const Result<bool> isJson = AssistantCode::LooksLikeJson(parts.GetAllocator(), text);
+        parts.Check(isJson ? Result<void>::Success() : Result<void>::Failure(isJson.Error()));
+        if (isJson && isJson.Value()) {
+            parts.Check(AssistantCode::FormatJson(text, formatted));
+        }
+
+        const StringView whole = formatted.IsEmpty() ? text : formatted.View();
+        const StringView shown = ShownPart(whole);
         auto lines = parts.Column(SectionGap);
-        parts.Add(lines, parts.Selectable(shown, AssistantStyle::Mono(),
-                                          ui::ColorRef{ui::ColorSource::Foreground}));
-        if (isCut || shown.ByteCount() < text.ByteCount()) {
+        parts.Add(lines, parts.Code(shown));
+        if (isCut || shown.ByteCount() < whole.ByteCount()) {
             parts.Add(lines, parts.Label(Loc("EditorAgent.ToolRow.Cut", "The rest is not shown"),
                                          AssistantStyle::Small(), AssistantStyle::Dim()));
         }

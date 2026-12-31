@@ -159,17 +159,16 @@ public:
     bool IsContextMenuOpen() const noexcept;
 
     // 원문 byte 구간들의 바탕을 color로 칠한다(찾은 글 강조 — 27.8a절). 코드 글자 같은 스타일의
-    // 바탕을 그 구간에서만 덮고, 고른 글과 링크 밑줄은 그대로다. 빈 ranges는 강조를 지운다. 글을
-    // 다시 만들면(SetText·Refresh) 지워진다. begin > end이거나 원문 밖이면 InvalidArgument다.
+    // 바탕을 그 구간에서만 덮고, 고른 글과 링크 밑줄은 그대로다. 빈 ranges는 강조를 지운다. 글자가
+    // 바뀌면 지워진다. begin > end이거나 원문 밖이면 InvalidArgument다.
     //
     // 사용 예(GetPlainText에서 찾은 두 곳):
     //   const TextByteRange found[] = {{0, 4}, {20, 24}};
     //   (void)rich.SetHighlightRanges(found, ColorRef::FromTheme(ThemeSlot::Highlight));
     Result<void> SetHighlightRanges(Span<const TextByteRange> ranges, ColorRef color) noexcept;
     // 원문 byte 구간마다 글자색을 덮는다(구문 색 — 27.8b절). 다시 셰이핑하지 않는다. 구간은
-    // 앞에서부터 겹치지 않아야 하고, 링크의 색은 덮지 않는다. 빈 colors는 지운다. 글을 다시
-    // 만들면(SetText·Refresh) 지워진다. 순서가 어긋나거나 원문 밖이면 InvalidArgument이고 앞의
-    // 색이 남는다.
+    // 앞에서부터 겹치지 않아야 하고, 링크의 색은 덮지 않는다. 빈 colors는 지운다. 글자가 바뀌면
+    // 지워진다. 순서가 어긋나거나 원문 밖이면 InvalidArgument이고 앞의 색이 남는다.
     //
     // 사용 예("if x"의 if):
     //   const RichTextColorRange colors[] = {{.begin = 0, .end = 2, .color = keyword}};

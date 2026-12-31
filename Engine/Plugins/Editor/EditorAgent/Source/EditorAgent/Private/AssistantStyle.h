@@ -21,7 +21,7 @@ struct AssistantStyle {
     static constexpr float CaptionSize = 8.25f;
     static constexpr float HeadingSize = 15.0f;
     static constexpr int32 CaptionSpacing = 100;
-    static constexpr float LineHeight = 1.35f;
+    static constexpr float LineHeight = 1.43f;
 
     // ---- 옆줄 ----
     static constexpr float RailWidth = 56.0f;

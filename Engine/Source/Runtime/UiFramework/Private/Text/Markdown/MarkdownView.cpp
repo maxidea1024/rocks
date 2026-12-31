@@ -197,9 +197,15 @@ const MarkdownDocument* MarkdownView::Document() const noexcept {
 }
 
 void MarkdownView::ChangeStyle(const MarkdownStyle& style) noexcept {
-    // 제목 비율·인용 글자색은 블록 RichText에 구워 두므로 다시 만든다(28.3절). 그 밖은 배치만 다시.
-    bool textChanged =
-        !(style.quoteText == style_.quoteText) || style.lineHeightScale != style_.lineHeightScale;
+    // 제목 비율·글자색·문장 안 코드의 모양은 블록 RichText에 구워 두므로 다시 만든다(28.3절). 그
+    // 밖은 배치만 다시.
+    bool textChanged = !(style.quoteText == style_.quoteText) ||
+                       style.lineHeightScale != style_.lineHeightScale ||
+                       !(style.inlineCode == style_.inlineCode) ||
+                       style.inlineCodeRadius != style_.inlineCodeRadius ||
+                       !(style.inlineCodeText == style_.inlineCodeText) ||
+                       style.tableHeaderBold != style_.tableHeaderBold ||
+                       !(style.tableHeaderText == style_.tableHeaderText);
     for (usize i = 0; i < MarkdownStyle::HeadingLevels; ++i) {
         textChanged = textChanged || style.headingScale[i] != style_.headingScale[i];
     }
@@ -281,6 +287,11 @@ void MarkdownView::SetPlatform(const Platform& platform) noexcept {
 void MarkdownView::SetCopiesCode(bool copies) noexcept {
     blocksStale_ = blocksStale_ || copiesCode_ != copies;
     copiesCode_ = copies;
+}
+
+void MarkdownView::SetCodeColorizer(CodeColorizer&& colorizer) noexcept {
+    codeColorizer_ = Move(colorizer);
+    blocksStale_ = true;
 }
 
 void MarkdownView::SetTableFooter(TableFooter&& footer) noexcept {
@@ -395,7 +406,8 @@ Result<SharedPtr<RichText>> MarkdownView::MakeBlockText(const MarkdownDocument& 
     case MarkdownBlockKind::TableCell:
         alignment = CellAlignment(block.alignment);
         if (block.header) {
-            style.font.typeface = Typeface::Bold;
+            style.font.typeface = style_.tableHeaderBold ? Typeface::Bold : style.font.typeface;
+            style.color = style_.tableHeaderText.ValueOr(style.color);
         }
 
         break;
@@ -417,10 +429,11 @@ Result<SharedPtr<RichText>> MarkdownView::MakeBlockText(const MarkdownDocument& 
     // 인라인 코드는 기울임 짝이 없는 Mono라 기울임을 끈다(기울인 코드에서 경고가 나지 않게
     // — 28.2절).
     if (ready) {
-        ready = text.Styles().Set(MarkdownCodeStyle,
-                                  {.typeface = Typeface::Mono,
-                                   .italic = false,
-                                   .highlight = ColorRef::FromTheme(ThemeSlot::Input)});
+        ready = text.Styles().Set(MarkdownCodeStyle, {.typeface = Typeface::Mono,
+                                                      .italic = false,
+                                                      .color = style_.inlineCodeText,
+                                                      .highlight = style_.inlineCode,
+                                                      .highlightRadius = style_.inlineCodeRadius});
     }
 
     for (usize i = 0; ready && i < decorators_.Size(); ++i) {
@@ -432,8 +445,9 @@ Result<SharedPtr<RichText>> MarkdownView::MakeBlockText(const MarkdownDocument& 
     }
 
     if (ready && style_.lineHeightScale != 1.0f && text.Label() != nullptr) {
-        ready = text.Label()->SetParagraphStyle({.lineHeightScale = style_.lineHeightScale}, {},
-                                                LinearColor{0, 0, 0, 0});
+        ready = text.Label()->SetParagraphStyle(
+            {.lineHeightScale = style_.lineHeightScale, .centersLines = true}, {},
+            LinearColor{0, 0, 0, 0});
     }
 
     // 이스케이프로 블록 마크업이 원문보다 커질 수 있어 상한을 넓힌다(" → &quot; 6배 등).
@@ -445,12 +459,34 @@ Result<SharedPtr<RichText>> MarkdownView::MakeBlockText(const MarkdownDocument& 
         return Result<SharedPtr<RichText>>::Failure(ready.Error());
     }
 
+    if (block.kind == MarkdownBlockKind::CodeBlock) {
+        ColorizeCodeBlock(text, document.Language(block));
+    }
+
     text.SetOnLinkClicked(RichText::LinkClickedHandler::CreateLambda(
         [this](const RichTextLink& link) noexcept { return HandleLink(link); }));
     text.SetSelectable(selectable_);
     text.SetSelectionTabStop(false);
     text.SetPlatform(platform_);
     return Result<SharedPtr<RichText>>::Success(Move(made.Value()));
+}
+
+void MarkdownView::ColorizeCodeBlock(RichText& text, StringView language) noexcept {
+    if (!codeColorizer_.IsBound() || language.IsEmpty()) {
+        return;
+    }
+
+    Array<RichTextColorRange> colors(allocator_);
+    auto colored = codeColorizer_.Execute(language, text.GetPlainText(), colors);
+    if (colored) {
+        colored = text.SetColorRanges(colors.View());
+    }
+
+    // 색은 꾸밈이라 못 입혀도 글은 보인다.
+    if (!colored) {
+        Log::Warning(LogMarkdownView, "A code block could not be colored: {Error}",
+                     ErrorCodeName(colored.Error()));
+    }
 }
 
 usize MarkdownView::CountKeptBlocks(const MarkdownDocument& document) const noexcept {
@@ -466,7 +502,8 @@ usize MarkdownView::CountKeptBlocks(const MarkdownDocument& document) const noex
                           now.task == old.task && now.header == old.header &&
                           now.delimiter == old.delimiter && now.number == old.number &&
                           now.column == old.column && now.alignment == old.alignment &&
-                          document.Markup(now) == document_->Markup(old);
+                          document.Markup(now) == document_->Markup(old) &&
+                          document.Language(now) == document_->Language(old);
         if (!same) {
             break;
         }

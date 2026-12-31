@@ -17,6 +17,7 @@ constexpr Vec4 MenuRow{8, 5, 10, 5};
 constexpr Vec4 MenuHeading{12, 5, 12, 5};
 constexpr float TableRowRadius = 6.0f;
 constexpr float CodeRadius = 6.0f;
+constexpr float InlineCodeRadius = 4.0f;
 
 } // namespace
 
@@ -46,9 +47,9 @@ ui::ButtonStyle AssistantStyle::FilledButton(ui::ThemeSlot fill, ui::ThemeSlot h
 
 ui::ButtonStyle AssistantStyle::CardButton(bool primary) noexcept {
     ui::ButtonStyle style =
-        primary ? FilledButton(ui::ThemeSlot::Primary, ui::ThemeSlot::PrimaryHover,
-                               CardButtonRadius)
-                : FilledButton(ui::ThemeSlot::Dropdown, ui::ThemeSlot::Hover, CardButtonRadius);
+        primary
+            ? FilledButton(ui::ThemeSlot::Primary, ui::ThemeSlot::PrimaryHover, CardButtonRadius)
+            : FilledButton(ui::ThemeSlot::Dropdown, ui::ThemeSlot::Hover, CardButtonRadius);
     if (primary) {
         style.pressed = ui::StyleBrush::RoundedBox(ui::ThemeSlot::PrimaryPress, CardButtonRadius);
         style.normalForeground = Slot(ui::ThemeSlot::White);
@@ -93,6 +94,10 @@ ui::MarkdownStyle AssistantStyle::Markdown() noexcept {
 
     style.codePadding = 12.0f;
     style.codeRadius = CodeRadius;
+    style.inlineCode = Slot(ui::ThemeSlot::Header);
+    style.inlineCodeRadius = InlineCodeRadius;
+    style.tableHeaderBold = false;
+    style.tableHeaderText = Dim();
     style.cellPadding = {14, 14, 14, 14};
     style.tableRows = true;
     style.tableRowRadius = TableRowRadius;

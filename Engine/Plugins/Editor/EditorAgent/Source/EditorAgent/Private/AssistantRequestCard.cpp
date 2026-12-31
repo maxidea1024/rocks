@@ -181,9 +181,7 @@ void AssistantRequestCard::AddDetail(const AgentChatRequest& request,
 
     parts.Add(column, parts.Box(ui::StyleBrush::RoundedBox(ui::ThemeSlot::Input, DetailRadius),
                                 DetailPadding,
-                                parts.Selectable(detail_.View().LeftBytesAtCodePoint(MaxShownBytes),
-                                                 AssistantStyle::Mono(),
-                                                 ui::ColorRef{ui::ColorSource::Foreground})));
+                                parts.Code(detail_.View().LeftBytesAtCodePoint(MaxShownBytes))));
     // 잘린 명령을 그대로 허락하면 안 되므로 남은 것이 있음을 말한다.
     if (detail_.ByteCount() > MaxShownBytes) {
         parts.Add(column, parts.Paragraph(Loc("EditorAgent.Request.Cut",

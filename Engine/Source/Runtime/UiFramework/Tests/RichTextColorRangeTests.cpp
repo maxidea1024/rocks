@@ -88,6 +88,20 @@ TEST(UiFramework_RichTextColorRangesRejectDisorderAndKeepLinks) {
     CHECK(!(bench.At(0).color == Optional<ColorRef>(ColorRangeTestKey)));
 }
 
+// 글자가 그대로인 채 다시 만들면(글꼴이 늦게 왔다) 색과 강조가 남는다.
+TEST(UiFramework_RichTextRangesSurviveARebuildOfTheSameText) {
+    ColorRangeTestBench bench;
+    REQUIRE(bench.Build("abcdef"));
+    const RichTextColorRange colors[] = {{0, 2, ColorRangeTestKey}};
+    const TextByteRange found[] = {{1, 4}};
+    REQUIRE(bench.rich.rich->SetColorRanges(colors));
+    REQUIRE(bench.rich.rich->SetHighlightRanges(found, ColorRangeTestMark));
+    REQUIRE(bench.rich.rich->Refresh());
+    CHECK(bench.At(1).color == Optional<ColorRef>(ColorRangeTestKey));
+    CHECK(bench.At(3).highlight == Optional<ColorRef>(ColorRangeTestMark));
+    CHECK(!bench.At(4).highlight.HasValue());
+}
+
 // 반경이 있는 바탕은 글자 높이만 덮고 양 끝을 2 내민다. 두 줄로 나뉘면 줄마다 하나이고 서로
 // 닿지 않는다. 찾은 글 강조는 그 위에서 줄 높이를 채운다.
 TEST(UiFramework_RichTextRoundHighlightHugsTheText) {

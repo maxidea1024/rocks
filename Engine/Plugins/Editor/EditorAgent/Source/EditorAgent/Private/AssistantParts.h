@@ -125,6 +125,8 @@ public:
     // 줄을 바꾸고 마우스로 골라 복사할 수 있다. text는 꾸밈이 없는 글이다.
     SharedPtr<ui::RichText> Selectable(StringView text, const ui::FontStyle& font,
                                        ui::ColorRef color) noexcept;
+    // 고정폭의 고를 수 있는 글이다. JSON이면 구문 색을 입힌다.
+    SharedPtr<ui::RichText> Code(StringView text) noexcept;
     void SetSelectable(const SharedPtr<ui::RichText>& target, StringView text) noexcept;
     // Label이나 Paragraph가 만든 것의 글을 바꾼다. font는 만들 때의 것이다.
     void SetText(const SharedPtr<ui::TextLabel>& label, const Text& text,

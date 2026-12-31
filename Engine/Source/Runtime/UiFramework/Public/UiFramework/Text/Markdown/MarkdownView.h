@@ -68,6 +68,22 @@ public:
     // 코드 블록마다 오른쪽 위에 내용을 복사하는 단추를 둔다(다음 Refresh·SetMarkdown부터).
     // platform에 클립보드가 있어야 한다.
     void SetCopiesCode(bool copies) noexcept;
+    // 코드 블록의 글자색을 정한다. language는 여는 울타리에 적힌 언어이고, 언어가 없는 블록에는
+    // 부르지 않는다. colors에 구간을 겹치지 않게 순서대로 더한다. 비워 두거나 실패하면 한 색이다.
+    // 다음 Refresh·SetMarkdown부터다.
+    //
+    // 사용 예(ToolElements의 토큰기를 잇는다):
+    //   view.SetCodeColorizer(MarkdownView::CodeColorizer::CreateLambda(
+    //       [&](StringView language, StringView code,
+    //           Array<RichTextColorRange>& colors) noexcept -> Result<void> {
+    //           auto tokenizer = MakeCodeTokenizer(allocator, language);
+    //           return tokenizer && tokenizer.Value()
+    //                      ? ColorizeCode(*tokenizer.Value(), code, syntax, colors)
+    //                      : Result<void>::Success();
+    //       }));
+    using CodeColorizer = Delegate<Result<void>(StringView language, StringView code,
+                                                Array<RichTextColorRange>& colors)>;
+    void SetCodeColorizer(CodeColorizer&& colorizer) noexcept;
     // 표마다 그 아래에 둘 요소를 만든다. links는 표 안 링크의 주소(적힌 순서)다. 빈 포인터를 주면
     // 두지 않는다. 실패하면 SetMarkdown이 그 오류를 돌려준다. 다음 Refresh·SetMarkdown부터다.
     //
@@ -147,6 +163,7 @@ private:
                               Array<BlockRecord>& records) noexcept;
     Result<SharedPtr<RichText>> MakeBlockText(const MarkdownDocument& document,
                                               const MarkdownBlock& block) noexcept;
+    void ColorizeCodeBlock(RichText& text, StringView language) noexcept;
     // 블록을 폭 width로 쌓는다. apply면 상자를 기록하고 자식을 배치한다. 크기(오른쪽 끝·높이)다.
     Vec2 LayoutBlocks(float width, bool apply) noexcept;
     float LayoutTable(usize table, float x, float y, float width, bool apply,
@@ -181,6 +198,7 @@ private:
     MarkdownDocument::ImageResolver imageResolver_;
     RichText::LinkClickedHandler onLinkClicked_;
     TableFooter tableFooter_;
+    CodeColorizer codeColorizer_;
     Platform platform_{};
     // 표 열 폭 계산 작업 배열이다(배치마다 다시 쓴다).
     Array<float> columnMin_;

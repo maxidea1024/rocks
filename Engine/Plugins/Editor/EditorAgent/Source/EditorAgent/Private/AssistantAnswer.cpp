@@ -1,5 +1,6 @@
 #include "AssistantAnswer.h"
 
+#include "AssistantCode.h"
 #include "AssistantLinkChip.h"
 #include "AssistantLinkDecorator.h"
 #include "AssistantStyle.h"
@@ -97,6 +98,8 @@ MakeAssistantMarkdown(AssistantView& view,
     markdown->SetStyle(AssistantStyle::Markdown());
     markdown->SetSelectable(true);
     markdown->SetCopiesCode(true);
+    markdown->SetCodeColorizer(
+        ui::MarkdownView::CodeColorizer::CreateStatic(&AssistantCode::Colorize));
     markdown->SetTableFooter(ui::MarkdownView::TableFooter::CreateLambda(
         [&view](Span<const StringView> hrefs) noexcept { return MakeSelectAll(view, hrefs); }));
     markdown->SetOnLinkClicked(ui::RichText::LinkClickedHandler::CreateLambda(

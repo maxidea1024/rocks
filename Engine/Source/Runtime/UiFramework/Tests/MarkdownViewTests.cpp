@@ -175,6 +175,75 @@ TEST(UiFramework_MarkdownTableFooterKeepsUpWithNewRows) {
     CHECK(bench.view->TableFooterElement(table).Get() == three.Get());
 }
 
+// 언어가 적힌 코드 블록만 칠한다. 언어만 바뀌어도 다시 칠하고, 앞쪽의 같은 블록은 다시 부르지
+// 않는다.
+TEST(UiFramework_MarkdownViewColorsCodeBlocks) {
+    MarkdownTestBench bench;
+    REQUIRE(bench.Make());
+    usize calls = 0;
+    bool fails = false;
+    const ColorRef key = ColorRef::FromTheme(ThemeSlot::Primary);
+    bench.view->SetCodeColorizer(MarkdownView::CodeColorizer::CreateLambda(
+        [&](StringView language, StringView code, Array<RichTextColorRange>& colors) noexcept {
+            ++calls;
+            CHECK(code == "a <b>");
+            return fails              ? Result<void>::Failure(ErrorCode::OutOfMemory)
+                   : language == "js" ? colors.TryPushBack({2, 5, key})
+                                      : Result<void>::Success();
+        }));
+    const auto colorAt = [&](usize block, usize cluster) noexcept {
+        return bench.view->BlockElement(block)->Label()->Decorations()[cluster].color;
+    };
+    const Optional<ColorRef> colored(key);
+    REQUIRE(bench.view->SetMarkdown(Text::FromValue("```js\na <b>\n```\n\n```\na <b>\n```")));
+    CHECK(calls == 1);
+    CHECK(!(colorAt(0, 1) == colored));
+    CHECK(colorAt(0, 2) == colored);
+    CHECK(!(colorAt(1, 2) == colored));
+
+    REQUIRE(bench.view->SetMarkdown(Text::FromValue("```js\na <b>\n```\n\n```json\na <b>\n```")));
+    CHECK(calls == 2);
+    CHECK(colorAt(0, 2) == colored);
+
+    // 색을 못 만들어도 글은 보인다.
+    fails = true;
+    REQUIRE(bench.view->Refresh());
+    CHECK(calls == 4);
+    CHECK(bench.view->BlockElement(0)->GetPlainText() == "a <b>");
+    CHECK(!(colorAt(0, 2) == colored));
+}
+
+// 문장 안 코드는 둥근 바탕이고, 표 머리의 굵기와 색은 스타일이 정한다.
+TEST(UiFramework_MarkdownViewStylesInlineCodeAndTableHeader) {
+    MarkdownTestBench bench;
+    REQUIRE(bench.Make());
+    MarkdownStyle style;
+    style.inlineCode = ColorRef::FromTheme(ThemeSlot::Header);
+    style.inlineCodeRadius = 5;
+    style.tableHeaderText = ColorRef::FromTheme(ThemeSlot::Success);
+    REQUIRE(bench.view->SetMarkdown(Text::FromValue("a`b`\n\n| h |\n|---|\n| c |")));
+    bench.view->SetStyle(style);
+    const LabelDecoration& code = bench.view->BlockElement(0)->Label()->Decorations()[1];
+    CHECK(code.highlight == Optional<ColorRef>(style.inlineCode));
+    CHECK(code.highlightRadius == 5.0f);
+    CHECK(!bench.view->BlockElement(0)->Label()->Decorations()[0].highlight.HasValue());
+
+    usize header = 0;
+    for (usize i = 0; i < bench.view->BlockCount(); ++i) {
+        const MarkdownBlock& block = bench.view->Document()->Blocks()[i];
+        header = block.kind == MarkdownBlockKind::TableCell && block.header ? i : header;
+    }
+
+    REQUIRE(header != 0);
+    CHECK(bench.view->BlockElement(header)->Label()->GetColor() == *style.tableHeaderText);
+    // 머리 칸만 있는 표로 마지막에 셰이핑한 글꼴을 본다.
+    REQUIRE(bench.view->SetMarkdown(Text::FromValue("| h |\n|---|")));
+    CHECK(bench.shaper->runs.Last().font.typeface == Typeface::Bold);
+    style.tableHeaderBold = false;
+    bench.view->SetStyle(style);
+    CHECK(bench.shaper->runs.Last().font.typeface == Typeface::Regular);
+}
+
 // 블록은 위에서 아래로 쌓이고(블록 간격·제목 위 간격), 코드 바탕·구분선은 줄 끝까지다.
 TEST(UiFramework_MarkdownViewStacksBlocks) {
     MarkdownTestBench bench;

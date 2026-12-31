@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Math/Vector4.h>
+#include <Core/Optional.h>
 #include <UiCore/ColorRef.h>
 
 namespace rocks::ui {
@@ -18,7 +19,10 @@ namespace rocks::ui {
 //   순서 없는 표지 도형 지름, 작업 항목 체크 상자 한 변.
 // - rule·ruleThickness: 구분선·제목 선·표 선 색과 두께.
 // - codeRadius: 코드 블록 바탕의 모서리 반경.
+// - inlineCode·inlineCodeRadius: 문장 안 코드의 바탕과 모서리 반경. 반경이 0이면 줄 높이를 채운다.
+// - inlineCodeText: 문장 안 코드의 글자색. 없으면 둘레 글의 색이다.
 // - cellPadding·tableHeader: 표 셀 안쪽 여백(왼쪽·위·오른쪽·아래), 머리 줄 바탕.
+// - tableHeaderBold·tableHeaderText: 머리 줄의 굵기와 글자색. 색이 없으면 본문의 색이다.
 // - tableRows: 켜면 칸의 선 대신 줄마다 둥근 바탕(tableRow, tableRowRadius)을 그리고 표를 줄 끝까지
 //   넓힌다. 머리 줄은 바탕이 없다. tableRowGap은 줄 사이 간격이다.
 struct MarkdownStyle {
@@ -34,6 +38,9 @@ struct MarkdownStyle {
     float codePadding = 8.0f;
     ColorRef codeBackground = ColorRef::FromTheme(ThemeSlot::Input);
     float codeRadius = 0.0f;
+    ColorRef inlineCode = ColorRef::FromTheme(ThemeSlot::Input);
+    float inlineCodeRadius = 3.0f;
+    Optional<ColorRef> inlineCodeText{};
     float quoteIndent = 12.0f;
     float quoteBarWidth = 3.0f;
     ColorRef quoteBar = ColorRef::FromTheme(ThemeSlot::White25);
@@ -46,6 +53,8 @@ struct MarkdownStyle {
     float ruleThickness = 1.0f;
     Vec4 cellPadding{6.0f, 4.0f, 6.0f, 4.0f};
     ColorRef tableHeader = ColorRef::FromTheme(ThemeSlot::Header);
+    bool tableHeaderBold = true;
+    Optional<ColorRef> tableHeaderText{};
     bool tableRows = false;
     ColorRef tableRow = ColorRef::FromTheme(ThemeSlot::Panel);
     float tableRowRadius = 0.0f;

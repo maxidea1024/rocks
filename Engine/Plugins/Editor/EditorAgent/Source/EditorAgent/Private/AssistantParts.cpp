@@ -1,5 +1,6 @@
 #include "AssistantParts.h"
 
+#include "AssistantCode.h"
 #include "AssistantPictureButton.h"
 #include "AssistantStyle.h"
 
@@ -174,6 +175,9 @@ SharedPtr<ui::TextLabel> AssistantParts::Paragraph(const Text& text, const ui::F
 
     label.Value()->SetColor(color);
     Check(label.Value()->SetLayoutOptions(0, rocks::text::TextAlignment::Left, WrapsToWidth));
+    Check(label.Value()->SetParagraphStyle(
+        {.lineHeightScale = AssistantStyle::LineHeight, .centersLines = true}, {},
+        LinearColor{0, 0, 0, 0}));
     return Move(label.Value());
 }
 
@@ -188,14 +192,36 @@ SharedPtr<ui::RichText> AssistantParts::Selectable(StringView text, const ui::Fo
     Check(rich->Initialize({.font = font, .color = color}));
     Check(rich->SetLayoutOptions(0, rocks::text::TextAlignment::Left, WrapsToWidth));
     if (rich->Label() != nullptr) {
-        Check(rich->Label()->SetParagraphStyle({.lineHeightScale = AssistantStyle::LineHeight}, {},
-                                               LinearColor{0, 0, 0, 0}));
+        Check(rich->Label()->SetParagraphStyle(
+            {.lineHeightScale = AssistantStyle::LineHeight, .centersLines = true}, {},
+            LinearColor{0, 0, 0, 0}));
     }
 
     rich->SetSelectable(true);
     // 대화가 길면 글마다 Tab이 서는 것이 짐이 된다. 마우스로 고르고 Copy 단추로도 복사한다.
     rich->SetSelectionTabStop(false);
     SetSelectable(rich, text);
+    return rich;
+}
+
+SharedPtr<ui::RichText> AssistantParts::Code(StringView text) noexcept {
+    auto rich = Selectable(text, AssistantStyle::Mono(), ui::ColorRef{ui::ColorSource::Foreground});
+    if (!rich) {
+        return {};
+    }
+
+    const Result<bool> isJson = AssistantCode::LooksLikeJson(allocator_, text);
+    if (!isJson) {
+        Fail(isJson.Error());
+        return {};
+    }
+
+    if (isJson.Value()) {
+        Array<ui::RichTextColorRange> colors(allocator_);
+        Check(AssistantCode::Colorize("json", text, colors));
+        Check(rich->SetColorRanges(colors.View()));
+    }
+
     return rich;
 }
 

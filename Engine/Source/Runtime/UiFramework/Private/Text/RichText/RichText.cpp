@@ -1025,6 +1025,8 @@ Result<void> RichText::BuildFrom(StringView source, bool& labelTouched) noexcept
         }
     }
 
+    // 글자가 그대로면(글꼴의 언어나 스타일만 바뀌었다) 구간의 자리도 그대로 맞는다.
+    const bool keepsRanges = plain_.View() == plain.View();
     plain_ = Move(plain);
     accessible_ = Move(accessible);
     altText_ = Move(altText);
@@ -1039,9 +1041,13 @@ Result<void> RichText::BuildFrom(StringView source, bool& labelTouched) noexcept
     // 마크업을 바꾸면 hover·누름을 지운다(툴팁도 다시 단다 — 앞 링크의 툴팁이 남지 않게).
     hoveredLink_ = MaxSize;
     pressedLink_ = MaxSize;
-    // 강조 구간은 앞 원문의 것이다.
-    highlights_.Clear();
-    colors_.Clear();
+    if (!keepsRanges) {
+        highlights_.Clear();
+        colors_.Clear();
+    } else if (!highlights_.IsEmpty() || !colors_.IsEmpty()) {
+        UpdateDecorations();
+    }
+
     // 선택도 지운다(레이블은 SetShapedText가 이미 지웠다 — 27.8절).
     selecting_ = false;
     selectionAnchor_ = 0;
