@@ -73,8 +73,8 @@ UE `PackedLightAndShadowMapTextureSize`(645 — 최상위, 비EditorOnly)는 Ign
 | Rocks 필드 | UE | 형 | 기본 | 소비자 | 단계 |
 | --- | --- | --- | --- | --- | --- |
 | `enableAiSystem`(AI, 고급) | `bEnableAISystem` 419 | bool | 참 | Ai 모듈(3.5절) | WT6 |
-| `navigationSystemConfig`(World, 고급) | `NavigationSystemConfig` 544 | 내비게이션 문서가 정하는 instanced 설정 | 내비게이션 기본 | Navigation(이 World에 내비게이션을 만들지·설정) | 내비게이션 후속 |
-| `navigationSystemConfigOverride`(World, 고급) | `NavigationSystemConfigOverride` 548 | `navigationSystemConfig`와 같은 형 | null | 같음(있으면 `navigationSystemConfig` 대신 — UE `GetNavigationSystemConfig` 886) | 내비게이션 후속 |
+| `navigation`(Navigation, 고급) | `NavigationSystemConfig` 544 | `WorldNavigationSettings`([Navigation 12장](../Navigation/12-MapConfig.ko.md)) | navigation 켬, 모든 agent | Navigation | WT7 |
+| 필드로 두지 않음 | `NavigationSystemConfigOverride` 548 | — | — | 플레이 중 덮은 값은 저장하지 않으므로 `NavigationWorldSubsystem`이 갖는다(WTD6, Navigation 12.7절) | NV12b |
 | 그 단계가 정함(UE `bUseAutomaticUGCNavigation`) | 424 | bool | 거짓 | UE scene graph UGC 내비게이션 — Rocks에 대응 기능이 생길 때 그 기능이 이름을 정한다 | — |
 
 **네트워크·스트리밍·편집기**

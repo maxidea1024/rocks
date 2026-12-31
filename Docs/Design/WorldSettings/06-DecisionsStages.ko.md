@@ -67,6 +67,7 @@
 | WT5c | World·Gameplay: `Actor::CheckStillInWorld`·`FellOutOfWorld`·`OutsideWorldBounds`, 발사체·경로 이동 컴포넌트 판정, 캐릭터·Floating 호출처, Pawn·PlayerController 재정의, 물리 body 판정(WTR3, 3.4.4절) | WT5a·WT5b | 3.4.6절 WT5c |
 | WT5d | Core·World: `GameClock::SetGameFrameTimeRange`, `World::SetTimeDilation`(3.4.5절) | WT5b | 3.4.6절 WT5d |
 | WT6 | World·Ai: 필드 `enableAiSystem`, `WorldSettingsValues::enableAiSystem`, `IsAiSystemEnabled`·`FindActiveAiSubsystem`(3.5절) | WT5b | 3.5절 |
+| WT7 | World·Navigation: 필드 `navigation`(`WorldNavigationSettings`), 맵별 agent·끄기·정적 전용·클라이언트([Navigation 12장](../Navigation/12-MapConfig.ko.md) NV12a) | WT6 | Navigation 12.9절 |
 
 - Ignis IG3(`BakeScene` 추출이 `lightBakeSettings`를 읽음)의 선행은 WT1·WT2다. 필드 `lightBakeSettings`·`forceNoPrecomputedLighting`·`forceVolumeLightmapsOnly`는 IG3가 더한다. WT4(패널)는 IG3 시험의 선행이 아니다(시험은 경로 쓰기로 값을 넣는다).
 - 오디오·렌더러·Polyte·AI·내비게이션·Networking·스트리밍 필드는 3장 표의 그 단계가 더한다.
@@ -152,3 +153,4 @@
 - 개정 13(2026-12-17): WT5d 착수 정정 — `World::SetTimeDilation`은 `ScriptCallable`이 아니다(World는 반사 클래스가 아니다. 스크립트 경로는 Sparks 내장 `Time.SetDilation`·`Time.Dilation` 요청 — WTR6, UE 블루프린트도 `UGameplayStatics` 정적 함수), `GameClock::SetGameFrameTimeRange`의 min 상한 60초(`TimeStepPolicy::MaxFrameDeltaSeconds` — 게임 delta가 넘치지 않게), WorldSettings `minUndilatedFrameTime` 60 초과는 60 + Warning. 구현 리뷰 반영: min > max 자르기는 UE 5.8 `FMath::Clamp`(`Max(Min(x, max), min)` — 늘 min, 개정 9의 "min보다 작을 때 min, 아니면 max"는 UE4 식이라 정정), `GameClock::ClampGameFrameSeconds` 공개(렌더 view delta도 자른 값 — UE `DeltaTimeSeconds`), 6.2절에 pause 중 delta·단일 스텝·배율 범위 읽는 때 세 줄.
 - 개정 14(2026-12-18): WTR6 끝 — Sparks `Time.SetDilation(value: float): float`·읽기 전용 속성 `Time.Dilation: float`(요청한 `Time.Dilation()` 함수 대신 다른 `Time` 읽기와 같은 속성 꼴), NaN 인자는 fault `NonFinite`(시계 그대로), 권한 검사 없음(UE와 같다 — WTR4), ScriptRuntime 26.6절(개정 400) 참조로 3.4.5절·6.5절 표 정정.
 - 개정 15(2026-12-31): WT6 — AI 스위치 `enableAiSystem`(3.5절, WTD13). `aiSystemClass`는 넣지 않는 필드로 옮김(3.3절).
+- 개정 16(2026-12-31): WT7 설계 — `navigationSystemConfig`를 값 구조체 `navigation`으로 정하고, 덮어쓰기는 필드로 두지 않음(Navigation 12장).
