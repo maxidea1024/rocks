@@ -677,10 +677,8 @@ TEST(NavMapConfig_StrictlyStaticReportsInvokers) {
     CHECK(warnings.Count() == 1u);
 }
 
-TEST(NavMapConfig_ReservedMainLevelReportsOnce) {
-    CapturedWarnings warnings("The new main level has different map navigation settings");
-    REQUIRE(warnings.ready);
-    LogInstallScope installed(warnings.logs);
+TEST(NavMapConfig_ReservedMainLevelWaitsForAdoption) {
+    // 플레이 중에 예약만 한 주 Level은 편입이 실패할 수 있으므로 보지 않는다.
     AttachFixture fixture{StringView(WalkerRunnerLayer)};
     REQUIRE(fixture.ready);
     World& world = *fixture.world;
@@ -697,12 +695,14 @@ TEST(NavMapConfig_ReservedMainLevelReportsOnce) {
                                       world.Access(), main.View(), loadOptions);
         REQUIRE(loaded);
         REQUIRE(world.ReserveMainLevel(loaded.Value().Handle()));
-        CHECK(warnings.Count() == 1u);
+        CHECK(fixture.Navigation().IsAgentEnabled(0));
         REQUIRE(world.AdoptLevel(Move(loaded.Value()), ConfiguredMainOptions({})));
     }
 
-    CHECK(warnings.Count() == 1u);
-    CHECK(fixture.Navigation().IsAgentEnabled(0));
+    CHECK(!fixture.Navigation().IsAgentEnabled(0));
+    CHECK(fixture.Navigation().IsAgentEnabled(1));
+    REQUIRE(TickTimes(fixture, 3));
+    CHECK(Crosses(fixture.Navigation()));
 }
 
 TEST(NavMapConfig_CrowdUsesAnEnabledAgent) {

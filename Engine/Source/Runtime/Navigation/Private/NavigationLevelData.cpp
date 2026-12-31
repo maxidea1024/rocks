@@ -306,10 +306,23 @@ void NavigationWorldSubsystem::OnLevelAdopting(ObjectHandle level,
     const Span<const uint8> bytes = data.Bytes();
     bool recorded = false;
     bool usedData = false;
-    if (BuildsOnBeginPlay(world_->Kind())) {
+    const bool newMap =
+        playing_ && BuildsOnBeginPlay(world_->Kind()) && level == world_->MainLevel();
+    if (newMap) {
+        // 새 맵이 데이터를 쓰는지 알고 바꾸도록 먼저 적는다(12.7.7절).
+        recorded = RecordLevel(level, data);
+        SwitchMainMap(level);
+        usedData = UsesLevelData(level);
+    } else if (BuildsOnBeginPlay(world_->Kind())) {
         ApplyMapSettings();
         usedData = UsesLevelData();
         recorded = RecordLevel(level, data);
+        if (level == world_->MainLevel()) {
+            mapLevel_ = level;
+        }
+    }
+
+    if (BuildsOnBeginPlay(world_->Kind())) {
         if (!levelData_ || !HasNavigation()) {
             // 앞 맵의 데이터를 뗄 것이 없으므로 장부만 바꾼다.
             if (level == world_->MainLevel()) {
@@ -326,6 +339,20 @@ void NavigationWorldSubsystem::OnLevelAdopting(ObjectHandle level,
         return;
     }
 
+    AttachAdoptedLevel(level, bytes, recorded, usedData, newMap);
+    if (newMap) {
+        if (!startPending_ && !UsesLevelData()) {
+            // 데이터가 있었지만 붙이지 못했다.
+            RestartNextTick();
+        }
+
+        ReleaseUnusedLevelBytes();
+    }
+}
+
+void NavigationWorldSubsystem::AttachAdoptedLevel(ObjectHandle level, Span<const uint8> bytes,
+                                                  bool recorded, bool usedData,
+                                                  bool newMap) noexcept {
     // 붙이기는 Tick 밖에서 navmesh를 바꾸므로 비동기 경로 작업을 먼저 멈춘다(6.5절 ND31).
     StopAsyncQueries();
 
@@ -385,7 +412,8 @@ void NavigationWorldSubsystem::OnLevelAdopting(ObjectHandle level,
 
     if (attached == LevelAttach::Attached) {
         ReleaseUnusedBytes(*entry);
-        if (!usedData) {
+        // 새 맵이면 바꿀 때 했다.
+        if (!usedData && !newMap) {
             OnLevelDataStarted();
         }
 
@@ -405,7 +433,7 @@ void NavigationWorldSubsystem::OnLevelAdopting(ObjectHandle level,
     // 전이면 기억한다(데이터가 먼저 붙으면 그때 알리고, 형상 빌드면 잊는다).
     if (usedData || entry == nullptr) {
         WarnLevelWithoutData(level);
-    } else if (built_ || geometryBuilt_) {
+    } else if (!newMap && (built_ || geometryBuilt_)) {
         if (!LevelAssetOf(*world_, level).IsNull()) {
             WarnLevelWithoutData(level);
         }

@@ -136,12 +136,15 @@ struct WalkerMap {
     explicit WalkerMap(const SplitLevel& split, const char* layer) noexcept
         : fixture(StringView(layer)) {
         using namespace nav_map_settings_test_support;
-        if (!fixture.ready || !SetMap(*fixture.world, OnlyAgent("Walker")) ||
-            !fixture.AddWideFloor()) {
+        if (!fixture.ready || !fixture.AddWideFloor()) {
             return;
         }
 
-        ready = !fixture.AdoptMain(split.main.View()).IsNull() && fixture.world->BeginPlay().IsOk();
+        World& world = *fixture.world;
+        const ObjectHandle main = fixture.AdoptMain(split.main.View());
+        ready = !main.IsNull() &&
+                WriteChoice(world, world.LevelWorldSettings(main), OnlyAgent("Walker")) &&
+                world.BeginPlay().IsOk();
     }
 
     // 덮어쓰기로 agent 하나를 더 켜거나 그것만 남긴다.

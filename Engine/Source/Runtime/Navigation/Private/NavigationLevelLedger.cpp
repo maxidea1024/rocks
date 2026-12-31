@@ -87,13 +87,13 @@ bool NavigationWorldSubsystem::RecordLevel(ObjectHandle level, LevelNavigationDa
     return true;
 }
 
-bool NavigationWorldSubsystem::UsesLevelData() const noexcept {
+bool NavigationWorldSubsystem::UsesLevelData(ObjectHandle except) const noexcept {
     if (!levelData_ || !ledger_) {
         return false;
     }
 
     for (const navigation::NavLedgerLevel& entry : ledger_->levels) {
-        if (entry.HasArea() && (entry.agents & enabledAgents_) != 0) {
+        if (entry.HasArea() && (entry.agents & enabledAgents_) != 0 && entry.level != except) {
             return true;
         }
     }
@@ -182,19 +182,22 @@ void NavigationWorldSubsystem::WarnWaitingLevels() noexcept {
     }
 }
 
-void NavigationWorldSubsystem::AttachRecordedLevels(uint32 agents) noexcept {
+void NavigationWorldSubsystem::AttachRecordedLevels(uint32 agents, ObjectHandle except) noexcept {
     if (!levelData_) {
         return;
     }
 
     // 붙이는 동안 장부에 레벨이 들고 나지 않는다.
     for (navigation::NavLedgerLevel& entry : ledger_->levels) {
-        if (entry.data == NavLedgerData::NoArea) {
+        if (entry.data == NavLedgerData::NoArea || entry.level == except) {
             continue;
         }
 
         const bool cell = entry.data == NavLedgerData::Cell;
-        const uint32 present = entry.agents & agents;
+        const uint32 had = entry.agents;
+        const uint32 present = had & agents;
+        // 알리기를 미룬 레벨은 계속 켜져 있던 agent에 대해서도 지금 알린다.
+        const uint32 told = entry.waiting ? enabledAgents_ : agents;
         const bool held = !entry.bytes.IsEmpty();
         if (present != 0 && held && cell) {
             AttachCell(entry.level, entry.bytes.Bytes(), present);
@@ -225,14 +228,14 @@ void NavigationWorldSubsystem::AttachRecordedLevels(uint32 agents) noexcept {
 
         for (usize i = 0; i < agents_.Size(); ++i) {
             const uint32 bit = uint32{1} << i;
-            if ((agents & bit) == 0) {
+            if ((told & bit) == 0) {
                 continue;
             }
 
             // 주 데이터가 붙지 않은 agent의 셀은 주 Level에서 알렸다. 셀에 몫이 없는 것은 tile이
             // 없는 것이다.
             const bool released = (present & bit) != 0 && !held;
-            const bool missing = (present & bit) == 0 && !cell;
+            const bool missing = (had & bit) == 0 && !cell;
             if (missing || (released && (!cell || StreamsCells(i)))) {
                 entry.waiting = false;
                 WarnLevelLacksAgent(entry.level, i, released);

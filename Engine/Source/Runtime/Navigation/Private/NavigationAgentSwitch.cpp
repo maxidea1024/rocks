@@ -4,6 +4,7 @@
 
 #include "NavDynamicState.h"
 #include "NavElementCollection.h"
+#include "NavLevelDataAccess.h"
 #include "NavLevelDataState.h"
 #include "NavLevelLedger.h"
 #include "NavLinkTable.h"
@@ -26,10 +27,13 @@ namespace rocks {
 using navigation::BuildsOnBeginPlay;
 
 void NavigationWorldSubsystem::SwitchNavigation(uint32 enabledAgents,
-                                                NavRuntimeGeneration generation) noexcept {
+                                                NavRuntimeGeneration generation,
+                                                ObjectHandle newMain) noexcept {
     // navmesh를 읽는 비동기 경로 작업을 먼저 멈춘다.
     StopAsyncQueries();
-    const bool usedData = UsesLevelData();
+    const bool newMap = !newMain.IsNull();
+    const bool overridden = playing_ && !newMap;
+    const bool usedData = UsesLevelData(newMain);
     const uint32 before = enabledAgents_;
     uint32 kept = before & enabledAgents;
     if (generation != runtimeGeneration_) {
@@ -46,18 +50,18 @@ void NavigationWorldSubsystem::SwitchNavigation(uint32 enabledAgents,
 
         // 두 방식이 모두 레벨 데이터를 붙이면 붙은 tile을 그대로 쓴다. 아니면 앞 방식의 tile 위에
         // 새 방식의 것이 쌓이지 않게 모두 비운다.
-        if (!playing_ && (!attached || !levelData_)) {
+        if (!overridden && (!attached || !levelData_)) {
             kept = 0;
             built_ = false;
             geometryBuilt_ = false;
         }
 
         // 플레이 중에는 갱신만 멈추고 지금 tile을 둔다. invoker 둘레만 지었으면 전체를 짓는다.
-        if (playing_ && activeTiles) {
+        if (overridden && activeTiles) {
             kept = 0;
         }
 
-        if (playing_ && !attached && enabledAgents != 0 && MainLevelStreams()) {
+        if (overridden && !attached && enabledAgents != 0 && MainLevelStreams()) {
             Log::Warning(navigation::LogNavigation,
                          "A navigation settings override stopped navmesh updates in a streamed "
                          "map; cells that load later get no navmesh");
@@ -65,6 +69,12 @@ void NavigationWorldSubsystem::SwitchNavigation(uint32 enabledAgents,
     }
 
     enabledAgents_ = enabledAgents;
+    if (newMap && geometryBuilt_ && !mapLevel_.IsNull() && UsesLevelData()) {
+        // 형상으로 지은 tile과 고정한 형상에는 앞 맵의 바닥도 들어 있다.
+        kept = 0;
+        DropFollowedElements();
+    }
+
     for (usize i = 0; i < agents_.Size(); ++i) {
         if (((before & ~kept) >> i & 1u) != 0) {
             TurnAgentOff(i);
@@ -96,6 +106,12 @@ void NavigationWorldSubsystem::SwitchNavigation(uint32 enabledAgents,
         return;
     }
 
+    if (!UsesLevelData() && (newMap || startPending_)) {
+        // 새 주 Level의 Actor는 아직 등록되지 않았다. 다음 Tick의 시작이 모두 짓는다.
+        RestartNextTick();
+        return;
+    }
+
     // navigation이 없거나 데이터를 쓰지 않던 동안 들어온 레벨은 아직 세지 않았다.
     if (!usedData && !playing_) {
         MarkLevelsWithoutData();
@@ -103,9 +119,10 @@ void NavigationWorldSubsystem::SwitchNavigation(uint32 enabledAgents,
 
     const uint32 on = enabledAgents & ~kept;
     // navigation이 없던 World를 플레이 중에 켠다. 형상으로 짓는 World는 시작이 모두 짓는다.
-    const bool starts = playing_ && (before == 0 || !built_);
+    const bool stopped = dynamic_ && !dynamic_->index.IsActive();
+    const bool starts = playing_ && (before == 0 || !built_ || stopped);
     if (on != 0 && (!starts || UsesLevelData())) {
-        TurnAgentsOn(on);
+        TurnAgentsOn(on, newMain);
     }
 
     // 아래에서 요청하는 전체 빌드까지 거두지 않게 먼저 한다.
@@ -115,11 +132,16 @@ void NavigationWorldSubsystem::SwitchNavigation(uint32 enabledAgents,
 
     if (starts) {
         // 꺼져 있던 동안 멈춘 색인도 여기서 다시 채운다.
+        startPending_ = false;
         StartNavigation();
     }
 
     if (playing_ && on != 0) {
         RequeueStoredTiles(on);
+    }
+
+    // 새 주 Level의 byte는 아직 붙이지 않았다. 붙인 뒤에 놓는다.
+    if (playing_ && !newMap) {
         ReleaseUnusedLevelBytes();
     }
 }
@@ -199,13 +221,66 @@ void NavigationWorldSubsystem::TurnAgentOff(usize agent) noexcept {
     state.agents[agent] = navigation::NavAgentLevelState();
 }
 
-void NavigationWorldSubsystem::TurnAgentsOn(uint32 agents) noexcept {
+void NavigationWorldSubsystem::SwitchMainMap(ObjectHandle main) noexcept {
+    // 비동기 경로 작업은 navmesh를 읽는다.
+    StopAsyncQueries();
+    // 앞 맵의 값과 내려간 덮어쓰기를 버리고 새 맵의 값에서 다시 시작한다. 아직 적용하지 않은 것도
+    // 남는 레벨의 것이면 등록된 목록에 있다.
+    ReadMapValue();
+    settingsValue_ = mapValue_;
+    newOverrides_.Clear();
+    for (const SettingsOverride& one : overrides_) {
+        if (!LeavesWithEarlierMap(one.source)) {
+            ApplyGameOverride(one);
+        }
+    }
+
+    // 원점과 지문이 같은 앞 맵의 셀은 새 맵에 붙을 수 있으므로 먼저 떼고 잊는다.
+    if (levelData_) {
+        DropStreamedData(main);
+        RetireEarlierLevels(main);
+    } else {
+        ForgetStreamedLevels(main);
+    }
+
+    UseSettingsValue();
+    SwitchNavigation(settingsValue_.agents, settingsValue_.generation, main);
+    mapLevel_ = main;
+}
+
+bool NavigationWorldSubsystem::LeavesWithEarlierMap(ObjectHandle source) const noexcept {
+    if (world_->IsPendingDestroy(source)) {
+        return true;
+    }
+
+    Result<ObjectHandle> level = world_->GetActorLevel(source);
+    if (!level) {
+        return true;
+    }
+
+    Result<bool> leaving = world_->IsLevelPendingDestroy(level.Value());
+    return !leaving || leaving.Value() || navigation::IsCellLevel(*world_, level.Value());
+}
+
+void NavigationWorldSubsystem::RestartNextTick() noexcept {
+    for (usize i = 0; i < navMeshes_.Size(); ++i) {
+        TurnAgentOff(i);
+    }
+
+    built_ = false;
+    geometryBuilt_ = false;
+    fullRebuildRequested_ = false;
+    buildRetrying_ = false;
+    startPending_ = true;
+}
+
+void NavigationWorldSubsystem::TurnAgentsOn(uint32 agents, ObjectHandle except) noexcept {
     // 형상이 아래, 레벨 데이터가 위다(처음부터 켜져 있던 agent와 같은 차례).
     if (geometryBuilt_) {
         BuildAgentsFromGeometry(agents);
     }
 
-    AttachRecordedLevels(agents);
+    AttachRecordedLevels(agents, except);
 }
 
 void NavigationWorldSubsystem::BuildAgentsFromGeometry(uint32 agents) noexcept {
@@ -291,10 +366,12 @@ Result<void> NavigationWorldSubsystem::CollectAgentGeometry(usize agent,
     for (const ObjectHandle handle : listed) {
         bool attaches = false;
         (void)world.With<Component>(handle, [&](Component& component) noexcept {
-            const navigation::NavLedgerLevel* entry =
-                levelData_ ? ledger_->Find(LevelOfComponent(component)) : nullptr;
+            const ObjectHandle level = LevelOfComponent(component);
+            const navigation::NavLedgerLevel* entry = levelData_ ? ledger_->Find(level) : nullptr;
             attaches = entry != nullptr && entry->HasArea() && (entry->agents & bit) != 0 &&
                        !entry->bytes.IsEmpty();
+            // 앞 맵에서 남은 레벨은 곧 내려간다.
+            attaches = attaches || IsRetiredLevel(level);
         });
         if (!attaches) {
             (void)components.TryPushBack(handle);

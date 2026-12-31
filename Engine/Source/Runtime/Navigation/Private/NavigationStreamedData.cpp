@@ -80,7 +80,7 @@ void NavigationWorldSubsystem::DropStreamedData(ObjectHandle main) noexcept {
     ForgetStreamedLevels(main);
 }
 
-void NavigationWorldSubsystem::ForgetEarlierMap(ObjectHandle main) noexcept {
+void NavigationWorldSubsystem::RetireEarlierLevels(ObjectHandle main) noexcept {
     navigation::NavLevelDataState& state = *levelData_;
     World& world = *world_;
     state.retiredLevels.Clear();
@@ -98,7 +98,11 @@ void NavigationWorldSubsystem::ForgetEarlierMap(ObjectHandle main) noexcept {
                      "(OutOfMemory); their removal may rebuild navmesh tiles that did not change",
                      navigation::LevelAssetOf(world, main));
     }
+}
 
+void NavigationWorldSubsystem::ForgetEarlierMap(ObjectHandle main) noexcept {
+    RetireEarlierLevels(main);
+    World& world = *world_;
     // 색인을 켜기 전에는 쌓인 통지가 없다. 채우기가 저장하지 않은 요소를 쌓는다.
     if (!dynamic_ || !dynamic_->index.IsActive()) {
         return;

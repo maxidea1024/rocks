@@ -1,6 +1,7 @@
 // 레벨에 놓는 내비게이션 설정 덮어쓰기다(Docs/Design/Navigation 12.7.2절 NV12b2).
 #include <Navigation/NavigationSettingsOverride.h>
 
+#include <Base/Compiler.h>
 #include <Navigation/NavigationWorldSubsystem.h>
 #include <World/Editor/EditorSpriteIds.h>
 #include <World/World.h>

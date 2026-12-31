@@ -1318,6 +1318,7 @@ void NavigationWorldSubsystem::OnWorldEndPlay(World&) noexcept {
     // 게임이 끝난 World는 더 짓지 않는다(4.10절 NV4a3b — 정리 중 해제가 영역·Warning을 내지 않게).
     playing_ = false;
     built_ = false;
+    startPending_ = false;
     fullRebuildRequested_ = false;
     invokers_.Clear();
     if (links_) {
@@ -1345,15 +1346,8 @@ void NavigationWorldSubsystem::OnWorldEndPlay(World&) noexcept {
 void NavigationWorldSubsystem::StopFollowingChanges() noexcept {
     // 짓는 중 job은 기다려 버리고(4.10절 NV4b) seed·invoker 위치·활성 집합도 비운다.
     DiscardTileJobs();
+    DropFollowedElements();
     navigation::NavDynamicState& state = *dynamic_;
-    state.index.Deactivate();
-    state.frozenIndex.Deactivate();
-    state.frozenRanges.Clear();
-    state.frozenByLevel.Clear();
-    state.frozenGeometry = NavGeometry();
-    state.frozenGarbage = 0;
-    state.frozenHeightfieldGarbage = 0;
-    state.geometryPending = false;
     state.adoptingLevels.Clear();
     state.dirtyAreas.Clear();
     state.seeds.Clear();
@@ -1364,6 +1358,22 @@ void NavigationWorldSubsystem::StopFollowingChanges() noexcept {
 
     state.boundsChanged = false;
     state.boundsRebuildScheduled = false;
+}
+
+void NavigationWorldSubsystem::DropFollowedElements() noexcept {
+    if (!dynamic_) {
+        return;
+    }
+
+    navigation::NavDynamicState& state = *dynamic_;
+    state.index.Deactivate();
+    state.frozenIndex.Deactivate();
+    state.frozenRanges.Clear();
+    state.frozenByLevel.Clear();
+    state.frozenGeometry = NavGeometry();
+    state.frozenGarbage = 0;
+    state.frozenHeightfieldGarbage = 0;
+    state.geometryPending = false;
 }
 
 void NavigationWorldSubsystem::RetryOnNextTick(const char* when, ErrorCode error) noexcept {
@@ -1441,6 +1451,12 @@ void NavigationWorldSubsystem::OnTick(World&, const TickContext& context) noexce
     StopAsyncQueries();
     DeliverAsyncPaths();
     PollMapSettings(context.unscaledDeltaSeconds);
+    if (startPending_) {
+        // 새 주 Level의 Actor가 등록되었고, 그 덮어쓰기도 위에서 적용했다.
+        startPending_ = false;
+        StartNavigation();
+    }
+
     // 이 레벨들의 Actor는 이미 시작했다. 더 기다려도 켜지지 않는 데이터를 알린다.
     if (playing_ && HasNavigation()) {
         WarnWaitingLevels();
@@ -2405,6 +2421,7 @@ Result<void> NavigationWorldSubsystem::RebuildNavMeshes() noexcept {
 
     // 이 빌드가 지금까지의 바뀜을 담는다.
     built_ = true;
+    startPending_ = false;
     fullRebuildRequested_ = false;
     mapRebuildPending_ = false;
     ++buildCount_;
