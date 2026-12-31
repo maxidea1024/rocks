@@ -1,6 +1,6 @@
 #include "SplineMeshCookTestSupport.h"
 
-#include <AssetRuntime/AssetDiagnosticCode.h>
+#include <AssetRuntime/AssetDiagnostic.h>
 #include <MeshTools/StaticMeshBoundsBuild.h>
 
 // 쿠킹하지 않고 구하는 정적 메시 상자의 시험이다(Docs/Design/Terrain 8.13.6절). 쿠킹한 메시를 실행

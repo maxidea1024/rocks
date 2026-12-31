@@ -1,6 +1,6 @@
 #include <MeshTools/StaticMeshBoundsBuild.h>
 
-#include <AssetRuntime/AssetDiagnosticCode.h>
+#include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Text/NamePool.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Object/ObjectAccessContext.h>
