@@ -54,6 +54,11 @@ bool NavigationWorldSubsystem::IsRetiredLevel(ObjectHandle level) const noexcept
     return levelData_ && levelData_->retiredLevels.Contains(level);
 }
 
+const HashSet<ObjectHandle>* NavigationWorldSubsystem::RetiredLevels() const noexcept {
+    return levelData_ && !levelData_->retiredLevels.IsEmpty() ? &levelData_->retiredLevels
+                                                              : nullptr;
+}
+
 bool NavigationWorldSubsystem::LeavesGeometryOut(ObjectHandle level) const noexcept {
     if (world_ == nullptr) {
         return false;

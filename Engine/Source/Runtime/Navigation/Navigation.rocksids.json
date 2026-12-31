@@ -808,6 +808,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::NavigationSettingsOverride::loadOnClient",
+      "id": "cfa5bb40ff7949359b261b98b40683b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavigationSettingsOverride::policy",
+      "id": "b5a1079ac9aa485690de90366112663c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavigationSettingsOverride::settings",
+      "id": "5f24820baf6c4b249af659b20f7d4eb3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SplineNavModifierComponent::attachedSpline",
       "id": "1d1b42b4e4f342c8b8435f3fc5d96b81",
       "aliases": [],
@@ -1067,8 +1088,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::NavigationOverridePolicy",
+      "id": "a55089bd7fe34516a1f63a40d59b6916",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::NavigationSettings",
       "id": "6aebe9606e2549839243bec15b9ef942",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavigationSettingsOverride",
+      "id": "7bdfbb40fb5d4ed997c4201c1c122ced",
       "aliases": [],
       "retired": false
     },

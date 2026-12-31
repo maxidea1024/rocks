@@ -873,7 +873,22 @@ Result<void> CollectNavElements(World& world, const PhysicsSettings& physics,
     return Result<void>::Success();
 }
 
-Result<void> CollectNavComponentHandles(World& world, Array<ObjectHandle>& out) noexcept {
+namespace {
+
+// actor가 levels에 든 레벨의 것인지다.
+bool IsInLevels(World& world, ObjectHandle actor, const HashSet<ObjectHandle>* levels) noexcept {
+    if (levels == nullptr) {
+        return false;
+    }
+
+    const Result<ObjectHandle> level = world.GetActorLevel(actor);
+    return level && levels->Contains(level.Value());
+}
+
+} // namespace
+
+Result<void> CollectNavComponentHandles(World& world, Array<ObjectHandle>& out,
+                                        const HashSet<ObjectHandle>* skippedLevels) noexcept {
     Array<ObjectHandle> actors(NavigationAllocator());
     bool listed = true;
     world.ForEachActor(
@@ -886,7 +901,7 @@ Result<void> CollectNavComponentHandles(World& world, Array<ObjectHandle>& out) 
     // 질의와 같은 순서라 증분 tile = 전체 빌드 tile).
     const usize start = out.Size();
     for (const ObjectHandle actor : actors) {
-        if (world.IsPendingDestroy(actor)) {
+        if (world.IsPendingDestroy(actor) || IsInLevels(world, actor, skippedLevels)) {
             continue;
         }
 
@@ -973,11 +988,13 @@ Result<void> AppendBoundsBoxes(World& world, Span<const ObjectHandle> boxes,
 
 } // namespace
 
-Result<void> CollectNavBounds(World& world, Array<Box<double>>& out) noexcept {
+Result<void> CollectNavBounds(World& world, Array<Box<double>>& out,
+                              const HashSet<ObjectHandle>* skippedLevels) noexcept {
     Array<ObjectHandle> boxes(NavigationAllocator());
     bool listed = true;
     world.ForEachActor([&](ObjectHandle actor) noexcept {
-        listed = listed && ListBoundsBox(world, actor, boxes);
+        listed = listed &&
+                 (IsInLevels(world, actor, skippedLevels) || ListBoundsBox(world, actor, boxes));
     });
     if (!listed) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);

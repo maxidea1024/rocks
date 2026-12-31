@@ -173,8 +173,9 @@ void NavigationWorldSubsystem::ReselectAsyncAgents() noexcept {
     }
 
     for (const UniquePtr<navigation::NavAsyncPathRequest>& request : asyncPaths_->requests) {
-        if (!request->finished && request->stage == navigation::NavAsyncPathStage::Queued &&
-            !IsAgentEnabled(request->agentIndex)) {
+        // 끝났지만 아직 전달하지 않은 결과는 비운 navmesh의 것이므로 다시 찾는다.
+        if (!request->finished && !IsAgentEnabled(request->agentIndex)) {
+            request->stage = navigation::NavAsyncPathStage::Queued;
             request->agentIndex = SelectAgent(request->agent);
         }
     }

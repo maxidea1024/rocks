@@ -49,7 +49,7 @@ UE 대조(5.8.4, 16.3절과 같은 clone): `FPropertyNode::PropagatePropertyChan
   - 구조 필드: setter 없는 ReadOnly(`attachParent`·`rootComponent`), 소유 목록 필드.
   - Event 필드.
   - 앵커 없는 최상위 root의 `relativeTransform`(되돌리기와 같은 거부 — 14.6절).
-  - 재생하지 못하는 값: 정적 배열, struct 원소, 참조 원소 컨테이너, 비지 않은 InstancedStruct(되돌리기 `Unsupported`와 같다).
+  - 재생하지 못하는 값: 정적 배열, struct 원소, 참조 원소 컨테이너, 비지 않은 InstancedStruct, 그런 멤버를 담은 매개변수 묶음(되돌리기 `Unsupported`와 같다). 그 밖의 매개변수 묶음은 제자리에서 쓴다(개정 195).
 
   Actor `entityGuid`와 소유 목록 필드는 차이에서 뺀다. spawn이 정하는 값이고 C1이 노드·선언 subobject를 이미 맞췄다. 복제 제외·Transient 필드는 본문에 없어 차이 후보가 아니다. 앵커 없이 뗀 root는 C4가 먼저 걸러 C3에 오지 않는다.
 

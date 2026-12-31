@@ -36,4 +36,15 @@ Result<void> CollectElementsInBox(World& world, const PhysicsSettings& physics,
                                   const Box<double>& box, Array<ObjectHandle>& handles,
                                   NavCollectWarnings& warnings, NavGeometry& geometry) noexcept;
 
+// 따라가는 색인과 고정 색인의 모든 요소를 handles 뒤에 더한다(차례는 정하지 않는다).
+Result<void> ListFollowedElements(const NavDynamicState& state,
+                                  Array<ObjectHandle>& handles) noexcept;
+
+// CollectElementsInBox와 같은 규칙으로, 찾는 대신 받은 handles를 모은다. handles는 handle 순으로
+// 정렬하고, 같은 handle은 한 번만 더한다. 고정 형상이 켜져 있어야 한다.
+Result<void> CollectListedElements(World& world, const PhysicsSettings& physics,
+                                   const NavAreaTable& areas, const NavDynamicState& state,
+                                   Array<ObjectHandle>& handles, NavCollectWarnings& warnings,
+                                   NavGeometry& geometry) noexcept;
+
 } // namespace rocks::navigation
