@@ -611,6 +611,13 @@ public:
         stages_ = clock;
     }
 
+    // 자리 쓰기를 나눠 돈 시간을 그 시계에 더한다. 자리는 NetGame이 쓴다.
+    void NotePrepareWork(const NetJobTimes& times) noexcept {
+        if (stages_ != nullptr) {
+            stages_->NoteWork(NetStage::SendPrepare, times);
+        }
+    }
+
     // 송신 패스를 연다: 순번을 올리고 바뀐 객체를 양자화한다. 오류: 순번이 다 찼으면
     // CapacityExceeded(세션을 새로 열어야 한다), NetStateCapture::Capture의 오류(그 앞의 객체는
     // 담겼고, 나머지는 다음 패스에 담는다). 등록을 풀지 않은 채 회수된 객체는 오류를 남기고, 처음

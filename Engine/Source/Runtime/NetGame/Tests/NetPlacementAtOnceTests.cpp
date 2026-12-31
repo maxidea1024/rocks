@@ -685,7 +685,7 @@ TEST(NetPlacementAtOnce_VelocityMayChangeWhatWasBorrowed) {
     REQUIRE(placements.Take());
     placements.Update();
     CHECK((change.calls != 0 && bed.server.Find(second) != before));
-    CHECK(placements.WrittenAtOnce() == atOnce + 1);
+    CHECK(placements.WrittenAtOnce() == atOnce); // 바꾼 것도 그 뒤의 것도 한 단계씩 쓴다
     CHECK(ValuesOf(bed.server, second).placement.location.x == 110.0);
     bed.Pass(2);
     CHECK(ValuesOf(bed.server, second).placement.location.x == 110.0);

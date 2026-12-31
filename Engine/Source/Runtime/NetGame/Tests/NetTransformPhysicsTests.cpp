@@ -2,6 +2,7 @@
 
 #include <Base/InitializerList.h>
 #include <NetGame/NetComponentState.generated.h>
+#include <NetGame/NetTransform.generated.h>
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
@@ -337,6 +338,16 @@ TEST(NetTransform_WeldedCratesStayWelded) {
 
     CHECK(ActorVelocity(server, rider).x > 200.0);
     CHECK(IsNear(ActorVelocity(client, mine), ActorVelocity(server, rider), 0.6));
+
+    // 합친 것의 속도는 부모의 것이다. 자리만 쓰는 길로 가도 보내지 않는다.
+    const NetPlacementWriter& placements = link.server.replication->Placements();
+    const uint64 before = placements.WrittenAtOnce();
+    server.MarkActorMoved(MovedActor{.actor = rider, .ownMoved = true});
+    REQUIRE(link.Step());
+    CHECK(placements.WrittenAtOnce() > before);
+    CHECK(server.With<NetTransform>(
+        placements.TransformOf(link.server.Find(rider)),
+        [](NetTransform& value) noexcept { CHECK(value.Velocity() == Vec3d()); }));
 
     OtherClient late(link.server, PhysicsTypes());
     REQUIRE(link.Step());

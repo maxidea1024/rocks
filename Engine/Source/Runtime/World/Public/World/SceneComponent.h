@@ -438,6 +438,11 @@ public:
         return rootMovedByServer_ || partMovedByServer_;
     }
 
+    // 앵커(World::SetComponentAnchor)가 있는지다. 있으면 배치를 읽는 데 World의 앵커 표가 든다.
+    bool HasAnchor() const noexcept {
+        return anchored_;
+    }
+
     // World::TrackActorTransform이 추적하는 Actor의 루트이면 그 범위다. 아니면 None이다.
     ActorTransformTracking PlacementTracking() const noexcept {
         return placementTracking_;

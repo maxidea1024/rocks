@@ -5,12 +5,17 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Transform.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
+#include <NetBase/NetJobRunner.h>
 #include <NetGame/NetTransform.h>
 #include <NetReplication/NetListTrim.h>
 #include <NetReplication/NetObjectId.h>
 #include <NetReplication/NetObjectReference.h>
+#include <Object/ObjectRefs.h>
 #include <World/ActorPlacement.h>
 
 namespace rocks {
@@ -76,8 +81,9 @@ public:
 
     // Take가 꺼낸 Actor의 배치를 쓴다. 꺼내지 않은 것은 쓰지 않는다. 받는 연결을 아직 맞추지 않은
     // 것이기 때문이다. 쓰지 못한 것은 다시 표시한다. NetServerReplication::BeginPass 앞에 부른다.
-    // 소유 연결이 정해진 뒤여야 한다.
-    void Update() noexcept;
+    // 소유 연결이 정해진 뒤여야 한다. 쓸 값을 구하는 일을 jobs로 나눈다. null이면 혼자 한다.
+    // 돌려주는 것은 나눠 돈 일의 시간이다.
+    NetJobTimes Update(NetJobRunner* jobs = nullptr) noexcept;
 
     // 복제를 끝내기 직전이다. 마지막 자리를 쓴다. 실패한 것은 마지막으로 쓴 값이 간다.
     void WriteLast(ObjectHandle actor) noexcept;
@@ -100,10 +106,13 @@ public:
         return readsAtOnce_;
     }
 
-    // WriteAtOnce로 쓴 횟수다.
+    // 빠른 길로 간 횟수다. 부모만 움직여 쓸 것이 없던 것도 센다.
     uint64 WrittenAtOnce() const noexcept {
         return writtenAtOnce_;
     }
+
+    // 한 번에 빌리는 묶음의 수를 줄인다. 시험이 적은 수로 묶음의 끝을 지날 때 쓴다.
+    void LimitBlocks(uint32 blocks) noexcept;
 
     // 등록한 딸린 Actor의 수다.
     usize CompanionCount() const noexcept {
@@ -137,15 +146,50 @@ private:
         Vec3d velocity{};
     };
 
-    // WriteAtOnce가 쓰는 객체의 주소다. Update가 여럿을 한 번에 빌려 얻는다. 값은 제 차례에
-    // 읽는다. 앞의 것을 쓰는 동안 바뀔 수 있다.
-    struct Located {
-        Actor* actor = nullptr;
-        // root는 빌릴 때의 루트다.
-        ObjectHandle rootHandle{};
-        SceneComponent* root = nullptr;
-        ObjectHandle transformHandle{};
-        NetTransform* transform = nullptr;
+    // 꺼낸 것 하나를 쓰는 길이다(7.48절).
+    enum class Path : uint8 {
+        Steps,    // Write가 한 단계씩 읽는다
+        Loose,    // 붙지 않았고 자리만 바뀌었다
+        Attached, // 붙은 곳은 그대로고 거기에 대한 자리가 바뀌었다
+        Carried,  // 붙은 채 부모만 움직였다. 쓸 것이 없다
+    };
+
+    // 꺼낸 것 하나에 쓸 값이다. 게임 스레드가 찾은 것에 worker가 길과 자리를 적는다.
+    struct Planned {
+        NetObjectId object{};
+        ObjectHandle root{};
+        ObjectHandle transform{};
+        Transform place{};
+        uint8 absolute = 0;
+        Path path = Path::Steps;
+    };
+
+    // 함께 빌려 한 작업이 읽는 것이다.
+    struct Block {
+        BorrowBatch<Actor> actors;
+        BorrowBatch<SceneComponent> roots;
+        BorrowBatch<NetTransform> transforms;
+        Planned items[BorrowBatch<Actor>::MaxCount];
+        bool isBorrowed = false;
+    };
+
+    static constexpr uint32 MaxBlocks = 32;
+    static constexpr uint32 BlockSize = BorrowBatch<Actor>::MaxCount;
+
+    // 읽어 둔 것이 아직 맞는지를 가리는 횟수다. World에 적힌 이동과 받는 연결의 변경이다.
+    struct Marks {
+        uint64 moves = 0;
+        uint64 audiences = 0;
+
+        bool operator==(const Marks&) const noexcept = default;
+    };
+
+    // 한 패스에 두 번 꺼냈을 수 있는 객체다.
+    struct Repeats {
+        Array<uint64> bits;
+        bool hasAny = false;
+        // 적을 메모리가 없었다. 어느 것인지 모른다.
+        bool isLost = false;
     };
 
     struct WriteRequest {
@@ -160,17 +204,40 @@ private:
         bool ownTeleported = false;
         // 끝내기 직전이다.
         bool last = false;
+        // 이미 읽은 속도다. null이면 읽는다. 게임이 재정의할 수 있어 하나에 한 번만 부른다.
+        const Vec3d* velocity = nullptr;
     };
 
-    // moved 하나하나를 쓴다. 한 번에 빌릴 수 있는 수를 넘지 않는다.
-    void UpdateBatch(Span<const MovedActor> moved) noexcept;
-    Result<ActorState> ReadActor(ObjectHandle actor) const noexcept;
-    Result<void> Write(const WriteRequest& request) noexcept;
-    // 대부분의 이동인, 붙지 않은 Actor의 자리만 바뀐 것을 한 번에 읽고
-    // 쓴다(Docs/Design/GameNetworking 7.34절). 참이면 다 썼고 location이 루트의 월드 위치다.
-    // 거짓이면 아무것도 바꾸지 않았으므로 Write를 부른다. Write가 쓸 값과 언제나 같다. at에 빌리지
-    // 못한 것이 있어도 거짓이다.
-    bool WriteAtOnce(const WriteRequest& request, const Located& at, Vec3d& location) noexcept;
+    Marks Now() const noexcept;
+    // 꺼낸 것을 적는다. 앞에 꺼낸 것이 아직 있을 때 부른다.
+    void NoteRepeats(Span<const MovedActor> moved) noexcept;
+    bool IsRepeated(NetObjectId object) const noexcept;
+    // count개를 빌릴 묶음을 잡는다. 모자라면 있는 만큼이고, 하나도 없으면 0이다.
+    usize ReserveBlocks(usize count) noexcept;
+    // moved를 빌려 worker가 읽고, 꺼낸 순서로 쓴다. blocks_의 자리를 넘지 않는다. 쓰는 동안 읽어 둔
+    // 것이 옛것이 되었으면 거짓이다. 그때부터는 한 단계씩 썼다.
+    bool UpdateBlocks(Span<const MovedActor> moved, NetJobRunner& runner,
+                      NetJobTimes& work) noexcept;
+    void Borrow(Block& block, Span<const MovedActor> moved) noexcept;
+    // 여러 스레드가 서로 다른 block으로 함께 부른다. 빌린 것을 읽기만 하고, 가상 함수와 World의
+    // 함수를 부르지 않는다.
+    static void Read(Block& block, Span<const MovedActor> moved) noexcept;
+    // 하나를 쓰고 거리에 알린다. block이 null이면 한 단계씩 쓴다. 그동안 게임이 무엇을 바꿨으면
+    // 거짓이다.
+    bool WriteOne(const MovedActor& moved, const Block* block, uint32 index) noexcept;
+    // velocity가 있으면 그것을 쓰고, 없으면 Actor::Velocity를 부른다.
+    Result<ActorState> ReadActor(ObjectHandle actor, const Vec3d* velocity) const noexcept;
+    // isMoving이 참이면 속도가 있다. 멈추는 순간에는 이동이 없으므로 부른 쪽이 다시 표시해야 0이
+    // 나간다.
+    Result<void> Write(const WriteRequest& request, bool& isMoving) noexcept;
+    // 스스로 움직인 것으로 표시한다. 자리만 바뀐 것이다.
+    void MarkMoving(ObjectHandle actor) noexcept;
+    // Read가 구한 것을 쓴다(Docs/Design/GameNetworking 7.48절). 거짓이면 아무것도 바꾸지 않았으므로
+    // Write를 부른다. Write가 쓸 값과 언제나 같다. 월드 위치를 알면 location에 넣고 hasLocation을
+    // 세운다. isMoving은 Write의 것이다. 거짓이어도 속도를 읽었으면 velocity에 있다.
+    bool WriteAtOnce(const MovedActor& moved, NetObjectId object, const Block& block, uint32 index,
+                     Vec3d& location, bool& hasLocation, bool& isMoving,
+                     Optional<Vec3d>& velocity) noexcept;
     // 배치를 쓰거나 거리를 재는 데 필요한 이동을 적게 한다. 둘 가운데 넓은 쪽이다. 이 뒤에 월드
     // 자리를 읽어야 부모의 다음 이동을 적는다.
     Result<void> Track(ObjectHandle actor, NetObjectId object, bool followsParent) noexcept;
@@ -214,7 +281,17 @@ private:
     Array<MovedActor> moved_;
     // World가 채우는 자리다. moved_가 비어 있었으면 둘을 바꾼다.
     Array<MovedActor> taken_;
+    // Update가 지금 쓰는 것이다. 그 안에서 게임이 복제를 끄면 Take가 불려 moved_가 바뀐다.
+    Array<MovedActor> writing_;
     NetListTrim movedTrim_;
+    // moved_와 writing_의 것이다.
+    Repeats repeats_;
+    Repeats writingRepeats_;
+    // 마지막으로 성공한 Take가 끝난 때다.
+    Marks takenMarks_{};
+    // 늘기만 하고 MaxBlocks를 넘지 않는다.
+    Array<UniquePtr<Block>> blocks_;
+    uint32 maxBlocks_ = MaxBlocks;
     // SendAllOnlyFirst가 쓰는 자리다.
     Array<Guid> fields_;
     // 등록한 딸린 Actor마다 마지막으로 쓴 붙은 곳이다.

@@ -22,6 +22,7 @@ extern ROCKS_NETGAME_API constinit NetStat StatTickStageMs[NetStageCount];
 // 했는지다.
 extern ROCKS_NETGAME_API constinit NetStat StatTickCaptureWorkMs;
 extern ROCKS_NETGAME_API constinit NetStat StatTickJudgeWorkMs;
+extern ROCKS_NETGAME_API constinit NetStat StatTickPrepareWorkMs;
 extern ROCKS_NETGAME_API constinit NetStat StatTickApplyWorkMs;
 extern ROCKS_NETGAME_API constinit NetStat StatTickWriteWorkMs;
 // 그 tick에 가장 많을 때 함께 일한 스레드의 수다. 게임 스레드도 센다.

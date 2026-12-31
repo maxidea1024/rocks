@@ -261,7 +261,7 @@ void NetWorldReplication::Prepare() noexcept {
 void NetWorldReplication::Capture(uint32 serverTick, const NetInterestPass& pass,
                                   NetJobRunner* jobs) noexcept {
     FollowAudiences();
-    placements_.Update();
+    replication_.NotePrepareWork(placements_.Update(jobs));
     interestSource_.Finish();
     componentStates_.Update(followedMarks_ == replication_.AudienceMarks());
     JudgePlaced();
