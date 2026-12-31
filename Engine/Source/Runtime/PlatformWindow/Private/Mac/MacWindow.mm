@@ -535,31 +535,23 @@ public:
     // view가 NSTextInputClient다. 활성 문맥이 IME를 받으면 keyDown을 입력기(NSTextInputContext)로
     // 넘기고, 입력기 콜백(setMarkedText·insertText·unmarkText)을 메인 스레드에서 TextInputSession에
     // 기록한 뒤 그 번호를 TextInputMethod 마커로 큐에 싣는다(Windows IMM 경로와 같은 기록). 게임
-    // lane이 표지 자리에서 ProcessTextInput으로 적용한다. 세션은 두 스레드가 쓰므로 textMutex_로
-    // 지킨다. textMutex_를 쥔 채 메인 스레드를 기다리지 않는다(메인 스레드도 그 잠금을 기다린다).
+    // lane이 표지 자리에서 ProcessTextInput으로 적용한다. 두 스레드가 나누는 기록은 세션이 자기
+    // 잠금으로 지킨다. 문맥의 함수는 게임 lane에서만, 잠금을 쥐지 않고 부른다. 확정의 처리기가
+    // 초점을 옮기면 아래 함수들이 그 안에서 다시 불리기 때문이다.
 
     void ActivateTextInput(TextInputClient& client) noexcept override {
-        TextInputClient* current = nullptr;
-        {
-            LockGuard guard(textMutex_);
-            current = textInput_.Active();
-        }
-
+        TextInputClient* current = textInput_.Active();
         if (current != nullptr && current != &client) {
             DeactivateTextInput(*current);
         }
 
-        const bool allows = client.AllowsInputMethod();
-        {
-            LockGuard guard(textMutex_);
-            if (textInput_.Active() != &client) {
-                textInput_.Activate(client);
-            }
-
-            inputMethodAllowed_ = allows;
+        if (textInput_.Active() != &client) {
+            textInput_.Activate(client);
+        } else {
+            textInput_.UpdateInputMethodAllowed();
         }
 
-        if (!allows) {
+        if (!textInput_.AcceptsInputMethod()) {
             // 비밀번호·읽기 전용이면 만들던 조합을 버린다(평문 조합이 남지 않게).
             RunOnMainThread(&DiscardCompositionOnMainThread, this);
         }
@@ -568,41 +560,34 @@ public:
     }
 
     void DeactivateTextInput(TextInputClient& client) noexcept override {
-        {
-            LockGuard guard(textMutex_);
-            if (textInput_.Active() != &client) {
-                return;
-            }
+        if (textInput_.Active() != &client) {
+            return;
         }
 
         // 만들던 글자를 확정한다(초점을 옮기면 조합이 확정되는 관례). 확정 기록은 Deactivate가 먼저
         // 처리한다.
         RunOnMainThread(&CommitCompositionOnMainThread, this);
-        LockGuard guard(textMutex_);
-        (void)textInput_.Deactivate(client);
-        inputMethodAllowed_ = false;
+        if (!textInput_.Deactivate(client)) {
+            // 확정의 처리기가 다른 칸을 켰다. 그 문맥의 caret을 지우지 않는다.
+            return;
+        }
+
+        LockGuard guard(caretMutex_);
         caretValid_ = false;
     }
 
     void CancelTextComposition(TextInputClient& client) noexcept override {
-        {
-            LockGuard guard(textMutex_);
-            if (textInput_.Active() != &client) {
-                return;
-            }
+        if (textInput_.Active() != &client) {
+            return;
         }
 
         RunOnMainThread(&DiscardCompositionOnMainThread, this);
-        LockGuard guard(textMutex_);
         (void)textInput_.Cancel(client);
     }
 
     void NotifyTextInputLayoutChanged(TextInputClient& client) noexcept override {
-        {
-            LockGuard guard(textMutex_);
-            if (textInput_.Active() != &client) {
-                return;
-            }
+        if (textInput_.Active() != &client) {
+            return;
         }
 
         UpdateCaret(client);
@@ -615,14 +600,8 @@ public:
     }
 
     void ProcessTextInput(uint32 record) noexcept override {
-        TextInputClient* client = nullptr;
-        {
-            LockGuard guard(textMutex_);
-            (void)textInput_.Process(record);
-            client = textInput_.Active();
-        }
-
-        if (client != nullptr) {
+        (void)textInput_.Process(record);
+        if (TextInputClient* client = textInput_.Active()) {
             UpdateCaret(*client);
         }
     }
@@ -1065,13 +1044,7 @@ public:
         const NSEventModifierFlags shortcut =
             NSEventModifierFlagCommand | NSEventModifierFlagControl;
         const bool shortcutKey = ([event modifierFlags] & shortcut) != 0;
-        bool useInputMethod = false;
-        {
-            LockGuard guard(textMutex_);
-            useInputMethod = inputMethodAllowed_ && textInput_.AcceptsInputMethod();
-        }
-
-        if (!useInputMethod || shortcutKey) {
+        if (!textInput_.AcceptsInputMethod() || shortcutKey) {
             if (key != input::Key::None) {
                 Push(input::InputEvent::KeyDown(key, [event isARepeat]));
             }
@@ -1192,7 +1165,7 @@ public:
         Box2<float> caret;
         bool valid = false;
         {
-            LockGuard guard(textMutex_);
+            LockGuard guard(caretMutex_);
             caret = caret_;
             valid = caretValid_;
         }
@@ -1408,7 +1381,6 @@ private:
         const NSUInteger length = text != nil ? [text length] : 0;
         TextInputRecordResult result;
         if (length > MaxTextInputCodeUnits) {
-            LockGuard guard(textMutex_);
             result = textInput_.RecordOverflow();
         } else {
             unichar units[MaxTextInputCodeUnits];
@@ -1416,7 +1388,6 @@ private:
                 [text getCharacters:units range:NSMakeRange(0, length)];
             }
 
-            LockGuard guard(textMutex_);
             result = textInput_.Record(
                 kind, Span<const char16_t>(reinterpret_cast<const char16_t*>(units), length),
                 cursor);
@@ -1466,7 +1437,7 @@ private:
         client.GetSelection(begin, length);
         Box2<float> caret;
         const bool valid = client.GetTextBounds(begin, 0, caret);
-        LockGuard guard(textMutex_);
+        LockGuard guard(caretMutex_);
         caret_ = caret;
         caretValid_ = valid;
     }
@@ -1887,8 +1858,8 @@ public:
 
 private:
     // 큐가 차서 넣지 못한 사건이 IME 마커면 가장 나중 번호를 기억한다. 다음 TakeEvents가 넣는다.
-    // 버리면 확정한 글자가 다음 IME 메시지까지 들어가지 않는다(Docs/Design/UiToolkit 19.2절). mutex_를
-    // 쥐고 부른다.
+    // 버리면 확정한 글자가 다음 IME 메시지까지 들어가지 않는다(Docs/Design/UiToolkit 19.2절).
+    // mutex_를 쥐고 부른다.
     void KeepMarker(const input::InputEvent& event) noexcept {
         if (event.type == input::InputEventType::TextInputMethod &&
             (!missedMarker_ ||
@@ -1943,11 +1914,11 @@ private:
     // 게임 lane만 만진다.
     OsFileDragSession dragSession_;
     OsFileDropHandler osFileDrop_;
-    // 텍스트 입력 세션과 caret이다(textMutex_ — 메인 스레드 기록, 게임 lane 적용). 잠금 순서:
-    // textMutex_ → mutex_(Push).
-    mutable Mutex textMutex_;
+    // 텍스트 입력 세션이다(메인 스레드 기록, 게임 lane 적용 — 자기 잠금이 있다).
     TextInputSession textInput_;
-    bool inputMethodAllowed_ = false;
+    // 게임 lane이 맞추고 메인 스레드가 후보 창 자리로 읽는 caret이다. 이 잠금을 쥔 채 문맥이나 다른
+    // 잠금을 부르지 않는다.
+    mutable Mutex caretMutex_;
     Box2<float> caret_;
     bool caretValid_ = false;
     // 메인 스레드만 만진다.

@@ -75,6 +75,10 @@ public sealed class SandboxProgram : ModuleRules
         // The Polyte culling self-test builds its own meshes with PolyteBuild (Developer), so it runs outside Release only
         // (Docs/Design/Polyte section 7.2).
         bool polyteBuild = !release;
+        // The window text input self-test sends input method text to a hidden window with PlatformWindowTestFixtures (Developer), so it runs on
+        // the desktop platforms outside Release only (Docs/Design/UiToolkit section 19.2).
+        bool windowTestFixtures = !release &&
+            (context.Platform == NativePlatform.Windows || context.Platform == NativePlatform.MacOS);
         // --editor-source=<project> reads assets from the editor asset source (EditorAssetSourceHost, Developer). Only the SandboxSource
         // module on the desktop platforms outside Release has it; the source cooks with the shader provider (Docs/Design/RocksStrata/
         // 39-EditorAssetSourceHost.ko.md section 39.3 item 3 — ES3).
@@ -113,6 +117,7 @@ public sealed class SandboxProgram : ModuleRules
                 $"SANDBOX_TRACE_ANALYSIS={(traceAnalysis ? 1 : 0)}",
                 $"SANDBOX_SPARKS_DICTIONARY_EXPORT={(sparksDictionaryExport ? 1 : 0)}",
                 $"SANDBOX_POLYTE_BUILD={(polyteBuild ? 1 : 0)}",
+                $"SANDBOX_WINDOW_TEST_FIXTURES={(windowTestFixtures ? 1 : 0)}",
                 $"SANDBOX_EDITOR_SOURCE={(editorSource ? 1 : 0)}"],
             PublicDependencies = ["Launch", "Localization", "TextCatalog", "Engine", "EngineAssets", "Texture", "TextureStreaming", "WorldIntegration", "AnimationDebug", "WorldSave", "WorldStreaming", "Collision", "Physics", "Cloth", "Navigation", "Gameplay", "HostConfig", "PlatformWindow", "SplashScreen", "RenderBase", "RenderGraph", "ShaderCore", "UiCore", "UiFramework", "UiRender", "UiWidget", "UiScreens", "UiWorld", "SubtitleUi", "UiWindowHost", "GameFonts", "UiInventorySample", "UiConversationSample", "InputActions", "LevelAssets", "Terrain", "RendererShaders", "Renderer", "StaticLighting", "D3D12Graphics",
                 "D3D11Graphics", "VulkanGraphics", "MetalGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "AudioAssets", "SoundGraph", "EngineAudio", "GameplayAudio", "RasterCodec",
@@ -121,6 +126,7 @@ public sealed class SandboxProgram : ModuleRules
                 .. (traceAnalysis ? ["TraceAnalysis"] : Array.Empty<string>()),
                 .. (sparksDictionaryExport ? ["SparksDictionaryExport"] : Array.Empty<string>()),
                 .. (polyteBuild ? ["PolyteBuild"] : Array.Empty<string>()),
+                .. (windowTestFixtures ? ["PlatformWindowTestFixtures"] : Array.Empty<string>()),
                 .. (editorSource ? ["AssetDatabase", "ContentHashing", "DynamicMesh", "DynamicMeshFramework", "EditorAssetSourceHost", "LevelAssetsEditor", "Material", "ProceduralMesh", "TerrainTools", "World"] : Array.Empty<string>())]
         };
     }
