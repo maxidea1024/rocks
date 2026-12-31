@@ -60,7 +60,7 @@ void EmitPolyteWindows(PolyteItem item, uint4 pages, uint2 counts) {
 
             // 그릴 페이지만 감싸게 줄인다.
             VirtualShadowDrawnPages drawn = NoVirtualShadowDrawnPages();
-            AddVirtualShadowDrawnPages(drawn, shadow.data, shadow.mip, covered, toStatic,
+            AddVirtualShadowDrawnPages(drawn, shadow.data, shadow.mip, covered, toStatic, true,
                                        PolyteCull.polyteShadowPool.x);
             if (drawn.low.x <= drawn.high.x) {
                 VirtualShadowWindow window;

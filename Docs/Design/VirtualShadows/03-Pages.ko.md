@@ -63,7 +63,7 @@ storage buffer 하나를 맵들이 나눠 쓴다. 맵은 자기의 가장 또렷
 | 지역 광원의 표와 플래그 | 가장 또렷한 point 하나에 1.1 MiB, 화면에서 1/8 크기면 18 KiB |
 | 표와 플래그의 상한 | 48 MiB(상수). 넘으면 먼 광원부터 가장 또렷한 mip을 하나씩 낮춘다. 낮춘 광원의 수를 통계에 적고 Warning을 한 번 낸다 |
 | Polyte 목록과 페이지 창 | atlas 그림자가 쓰는 목록(`polyteShadowLists_`)을 함께 쓴다. 작게 시작해 자란다 |
-| HZB(VS7) | 풀의 한 층의 1/3, 층 둘 |
+| HZB(VS7e, 11.1절) | 풀의 한 층의 1/3. 층 하나 |
 
 풀은 가상 그림자를 쓰는 광원이 처음 생길 때 만들고, 설정을 끄면 놓는다. 장치 메모리의 남은 몫(RenderBase 4.4절)이 풀보다 작으면 페이지 수를 반으로 줄여 다시 만들고 Warning을 한 번 낸다. 512보다 작아지면 그 장면은 atlas 그림자로 돌아가고 Error를 낸다.
 
@@ -78,6 +78,7 @@ storage buffer 하나를 맵들이 나눠 쓴다. 맵은 자기의 가장 또렷
 | `StaticClean`, `DynamicClean` | 초기화한 뒤 아무것도 그리지 않았다(3.6절) |
 | `DrawnDetail` | 그릴 때 `Detail`이었다 |
 | `StaticLodPending`, `DynamicLodPending`과 층마다 그때의 page 번호 | 덜 올라온 Polyte를 다시 그리기(4.5·9.6절) |
+| `HzbReady`, `HzbPrevious`, `HzbChanged` | HZB를 믿을 수 있는가(11.2절) |
 
 ## 3.4 요청
 

@@ -43,6 +43,13 @@ void AddVirtualShadowInitPage(uint page, uint mode) {
     virtualShadowInitPages.Store(place * 4u, page | (mode << VirtualShadowInitModeShift));
 }
 
+// HZB의 원본인 층을 지운다. 지난 HZB는 짐작에만 쓴다. 성긴 Polyte가 그려져 있던 층의 것은 짐작에도 쓰지 않는다. 자기의
+// 자세한 단계를 가려서 그 page를 요청하지 못하게 할 수 있다(11.2절).
+uint ClearedVirtualShadowHzb(uint hzb, bool lodPending) {
+    const bool built = (hzb & (VirtualShadowHzbReady | VirtualShadowHzbPrevious)) != 0u;
+    return built && !lodPending ? VirtualShadowHzbPrevious : 0u;
+}
+
 [numthreads(64, 1, 1)]
 void VirtualShadowPreparePagesCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
     const uint page = groupId.x * 64u + groupIndex;
@@ -90,6 +97,11 @@ void VirtualShadowPreparePagesCompute(uint3 groupId : SV_GroupID, uint groupInde
     }
 
     if (drawDynamic) {
+        if (drawStatic || !usesStatic) {
+            const uint pending = usesStatic ? VirtualShadowStaticLodPending : VirtualShadowDynamicLodPending;
+            record.hzb = ClearedVirtualShadowHzb(record.hzb, (record.state & pending) != 0u);
+        }
+
         // 받는 곳 mask로 거르면 읽지 않는 칸에 그리지 않으므로 다음 실행이 믿을 수 없다.
         const bool partial = VirtualShadowCullsByMask(map);
         record.state = partial ? record.state & ~VirtualShadowDynamicValid : record.state | VirtualShadowDynamicValid;

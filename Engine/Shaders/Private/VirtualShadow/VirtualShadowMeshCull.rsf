@@ -128,7 +128,7 @@ void PushMeshWindows(MeshCandidate candidate, uint mapNumber, VirtualShadowPageM
                 [loop] for (uint x = covered.x / bunch * bunch; x <= covered.z; x += bunch) {
                     const uint4 part = uint4(max(uint2(x, y), covered.xy), min(uint2(x, y) + (bunch - 1u), covered.zw));
                     if ((GatherVirtualShadowFlags(map, mip, part) & uncached) != 0u) {
-                        AddVirtualShadowDrawnPages(drawn, map, mip, part, toStatic,
+                        AddVirtualShadowDrawnPages(drawn, map, mip, part, toStatic, false,
                                                    VirtualShadowMeshes.virtualShadowMeshSizes.w);
                     }
                 }

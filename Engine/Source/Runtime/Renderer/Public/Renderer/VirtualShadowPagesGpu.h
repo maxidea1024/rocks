@@ -11,6 +11,7 @@
 #include <Renderer/PostShaderPass.h>
 #include <Renderer/SceneGpuFrame.h>
 #include <Renderer/StatsBoard.h>
+#include <Renderer/VirtualShadowHzbGpu.h>
 #include <Renderer/VirtualShadowInvalidation.h>
 #include <Renderer/VirtualShadowPageRun.h>
 #include <Renderer/VirtualShadowReads.h>
@@ -65,6 +66,8 @@ struct VirtualShadowPagesInputs {
     // 지금까지 올라온 Polyte page의 번호다. 이 프레임의 culling이 읽는 PolyteBinding::revision과
     // 같아야 한다. 바뀌면 성긴 단계로 그린 페이지를 차례로 다시 그린다(9.6절).
     uint32 polyteRevision = 0;
+    // 막는 물체의 HZB를 둔다(11장). 끄면 텍스처를 놓는다. 켜면 화면마다 BuildHzb를 부른다.
+    bool occlusion = false;
 };
 
 // 지금 화면의 자원이다. 배치는 Shared/VirtualShadowPageLayout.h다. 이 그래프에서만 쓴다.
@@ -82,6 +85,9 @@ struct VirtualShadowPageBuffers {
     GraphTexture depths;
     // 그릴 것의 목록을 GPU가 만드는 pass는 넘친 것을 여기에 적는다(9.6절). BeginView가 늘 채운다.
     const VirtualShadowRedrawGpu* redraw = nullptr;
+    // 막는 물체의 HZB다. 물체를 거르는 셰이더가 페이지 기록의 VirtualShadowHzb* bit와 함께 읽는다.
+    // 끄거나 만들지 못했으면 null이고, 모두 그리면 된다.
+    GraphTextureView hzb;
 };
 
 // 가상 그림자의 페이지 관리를 GPU에서 한다(Docs/Design/VirtualShadows 3장). 풀, 페이지 기록,
@@ -95,7 +101,9 @@ struct VirtualShadowPageBuffers {
 //       auto buffers = pages.BeginView(frame, view, VirtualShadowScreenOf(renderView, settings));
 //       ... buffers.requests에 요청을 적는 pass들 ...
 //       auto done = pages.FinishView(frame, coarseMarks, translucentCells);
-//       ... 표를 읽고 그리는 pass들 ...
+//       ... Polyte를 그리는 pass들 ...
+//       auto built = pages.BuildHzb(frame, true);      // occlusion을 켰으면
+//       ... 남은 것을 그리는 pass들 ...
 //       auto merged = pages.MergeView(frame);
 //   }
 //   auto ended = pages.EndFrame(frame);
@@ -138,6 +146,11 @@ public:
     ROCKS_RENDERER_API Result<void> FinishView(const SceneGpuFrame& frame,
                                                Span<const VirtualShadowPageMark> marks,
                                                Span<const VirtualShadowCellMark> cells) noexcept;
+
+    // Polyte를 그린 페이지의 HZB를 다시 만든다(11.4절). FinishView 뒤, MergeView 앞에 Polyte를 그린
+    // 뒤마다 부른다. last는 이 화면에서 더 부르지 않는다는 뜻이다. HZB가 없으면(buffers.hzb가 null)
+    // 아무 일도 하지 않는다. 오류: 때가 아니면 InvalidArgument, 그 밖에는 그래프와 할당 오류다.
+    ROCKS_RENDERER_API Result<void> BuildHzb(const SceneGpuFrame& frame, bool last) noexcept;
 
     // 새로 그린 정적 층을 읽는 층에 합친다(3.6절). FinishView가 준비한 페이지에 다 그린 뒤, 다음
     // BeginView 앞에 부른다. 오류: FinishView 뒤가 아니거나 두 번 부르면 InvalidArgument, 그 밖에는
@@ -196,6 +209,11 @@ public:
         return redraw_.Handle();
     }
 
+    // 막는 물체의 HZB다. EndFrame 뒤에 읽는다. 없으면 null이다.
+    RenderHandle Hzb() const noexcept {
+        return hzb_.Handle();
+    }
+
 private:
     struct Shaders {
         PostShaderPass mark;
@@ -244,6 +262,7 @@ private:
     Shaders shaders_;
     VirtualShadowRunCounter runs_;
     VirtualShadowRedrawGpu redraw_;
+    VirtualShadowHzbGpu hzb_;
 
     // 프레임 사이에 남는 것이다.
     RenderHandle recordsHandle_;

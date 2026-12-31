@@ -55,10 +55,12 @@ constexpr char BoardLabel[] = "VirtualShadowStats";
 // 셰이더의 thread group 크기다(VirtualShadow*.rsf).
 constexpr uint32 PageGroupThreads = 128;
 constexpr uint32 SmallGroupThreads = 64;
-// 셰이더의 VirtualShadowRunFirst, VirtualShadowRunReset, VirtualShadowRunRedraw다.
+// 셰이더의 VirtualShadowRunFirst, VirtualShadowRunReset, VirtualShadowRunRedraw,
+// VirtualShadowRunResetHzb다.
 constexpr uint32 RunFirst = 1;
 constexpr uint32 RunReset = 2;
 constexpr uint32 RunRedraw = 4;
+constexpr uint32 RunResetHzb = 8;
 // 통계 판의 가로 칸이다: 줄 수 있던 페이지, 표에 없던 요청, 받지 못한 요청, 초기화한 페이지.
 constexpr uint32 BoardWidth = 4;
 
@@ -279,7 +281,7 @@ Result<GraphBufferView> UploadInvalidations(RenderGraph& graph,
 } // namespace virtual_shadow_pages_gpu
 
 VirtualShadowPagesGpu::VirtualShadowPagesGpu(Allocator& allocator) noexcept
-    : allocator_(&allocator), redraw_(allocator),
+    : allocator_(&allocator), redraw_(allocator), hzb_(allocator),
       board_(allocator, virtual_shadow_pages_gpu::BoardLabel) {
 }
 
@@ -315,6 +317,10 @@ Result<void> VirtualShadowPagesGpu::Open(ShaderSet& shaders) noexcept {
 
     if (auto redraw = redraw_.Open(shaders); !redraw) {
         return redraw;
+    }
+
+    if (auto hzb = hzb_.Open(shaders); !hzb) {
+        return hzb;
     }
 
     shaders_ = Move(opened);
@@ -375,6 +381,7 @@ void VirtualShadowPagesGpu::Release(graphics::Device& device,
                                     Array<RenderHandle>& retired) noexcept {
     board_.Release(device, retired);
     ReleasePool(retired);
+    hzb_.Release(retired);
     step_ = Step::Idle;
     stats_ = VirtualShadowPageStats{};
 }
@@ -493,6 +500,10 @@ Result<void> VirtualShadowPagesGpu::BeginFrame(const SceneGpuFrame& frame,
         return planned;
     }
 
+    if (auto opened = hzb_.BeginFrame(frame, inputs.poolPages, inputs.occlusion); !opened) {
+        return opened;
+    }
+
     if (auto imported = ImportPreviousTable(frame); !imported) {
         return imported;
     }
@@ -606,6 +617,7 @@ VirtualShadowPagesGpu::BeginView(const SceneGpuFrame& frame, uint32 view,
     buffers.records = records_;
     buffers.depths = depths_;
     buffers.redraw = &redraw_;
+    buffers.hzb = hzb_.View();
     return Out::Success(buffers);
 }
 
@@ -700,7 +712,8 @@ Result<void> VirtualShadowPagesGpu::RecordRun(const SceneGpuFrame& frame,
     requestParameters->virtualShadowCounts.view = blockCounts.Value().write;
 
     const uint32 flags = (first ? RunFirst : 0u) | (first && reset_ ? RunReset : 0u) |
-                         (first && redraws ? RunRedraw : 0u);
+                         (first && redraws ? RunRedraw : 0u) |
+                         (first && hzb_.IsNew() ? RunResetHzb : 0u);
     VirtualShadowPageConstants constants{};
     constants.virtualShadowPool =
         shader::ShaderUint4{pages, VirtualShadowPoolRowPages(pages), blocks, markCount};
@@ -775,6 +788,15 @@ Result<void> VirtualShadowPagesGpu::FinishView(const SceneGpuFrame& frame,
     ++runIndex_;
     step_ = Step::Frame;
     return Result<void>::Success();
+}
+
+Result<void> VirtualShadowPagesGpu::BuildHzb(const SceneGpuFrame& frame, bool last) noexcept {
+    if (step_ != Step::Frame || run_.parameters == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return hzb_.IsReady() ? hzb_.Build(frame, {run_.maps, records_, depths_, last})
+                          : Result<void>::Success();
 }
 
 Result<void> VirtualShadowPagesGpu::MergeView(const SceneGpuFrame& frame) noexcept {

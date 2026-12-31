@@ -107,6 +107,8 @@ ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRecordStaticLodPage = 4u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRecordStaticDrawn = 5u;
 // VirtualShadowDynamicLodPending의 번호다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRecordDynamicLodPage = 6u;
+// 페이지의 HZB의 상태(VirtualShadowHzb*)다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRecordHzb = 7u;
 
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRecordPageYShift = 8u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRecordMipShift = 16u;
@@ -129,6 +131,14 @@ ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowGroupShift = 28u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowGroupMask = 3u << 28u;
 // 동적 층에 그린 물체의 VirtualShadowStaticLodPending이다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowDynamicLodPending = 1u << 30u;
+
+// 페이지의 HZB의 상태다(11.2절). 원본은 HZB를 만드는 층이다: 맵이 정적 층을 쓰면 정적 층, 아니면 동적 층이다.
+// HZB가 원본의 지금 내용보다 가깝지 않다. 이것으로 가려진 것은 버려도 된다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowHzbReady = 1u << 0u;
+// 원본을 지웠고, HZB에는 지우기 전의 것이 남아 있다. 짐작에만 쓴다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowHzbPrevious = 1u << 1u;
+// HZB를 만든 뒤 Polyte가 원본에 그렸다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowHzbChanged = 1u << 2u;
 
 // 페이지의 무리다. 앞의 둘이 새 요청에 줄 수 있는 페이지다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowGroupEmpty = 0u;
@@ -207,6 +217,24 @@ ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowInitCopyStatic = 2u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowInitTileTexels = 32u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowInitTiles = 16u;
 
+// ---- 막는 물체의 HZB(11.1절): 풀의 가로세로 절반인 텍스처다 ----
+// 페이지 하나가 mip 0에서 차지하는 한 변(texel)과 mip 수다. 가장 성긴 mip에서 페이지는 4 × 4 texel이다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowHzbPageTexels = 64u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowHzbMips = 5u;
+// 만들 페이지의 목록의 항목이다: 페이지 번호(0) | 원본의 층(24).
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowHzbLayerShift = 24u;
+// 만드는 thread group 하나가 맡는 원본 타일의 한 변(texel)과 페이지마다의 타일 수다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowHzbTileTexels = 32u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowHzbTiles = 16u;
+// 간접 dispatch 인자(타일 수, 페이지 수, 1)가 있는 버퍼의 크기다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowHzbStateWords = 4u;
+
+ROCKS_SHADER_STATIC_ASSERT(VirtualShadowHzbPageTexels * 2u == VirtualShadowPageTexels &&
+                               (VirtualShadowHzbTileTexels >> VirtualShadowHzbMips) == 1u,
+                           "one tile must make one texel of the coarsest HZB mip");
+ROCKS_SHADER_STATIC_ASSERT(VirtualShadowHzbTiles * VirtualShadowHzbTileTexels * VirtualShadowHzbTileTexels ==
+                               VirtualShadowPageTexels * VirtualShadowPageTexels,
+                           "the HZB tiles must cover the page");
 ROCKS_SHADER_STATIC_ASSERT(VirtualShadowMapRectWords ==
                                VirtualShadowMipCount * VirtualShadowRectKinds * VirtualShadowRectWords,
                            "the page rectangles must cover each mip and kind");

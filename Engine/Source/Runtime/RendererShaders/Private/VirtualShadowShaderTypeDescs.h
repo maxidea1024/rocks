@@ -37,6 +37,10 @@ inline constexpr shader::ShaderParameterLayout RedrawLayouts[] = {
     shader::ShaderParameterLayoutOf<VirtualShadowRedrawParameters>(),
     shader::ShaderParameterLayoutOf<VirtualShadowRedrawConstants>()};
 
+inline constexpr shader::ShaderParameterLayout HzbLayouts[] = {
+    shader::ShaderParameterLayoutOf<VirtualShadowHzbParameters>(),
+    shader::ShaderParameterLayoutOf<VirtualShadowHzbConstants>()};
+
 inline constexpr shader::ShaderParameterLayout MeshLayouts[] = {
     shader::ShaderParameterLayoutOf<VirtualShadowMeshParameters>(),
     shader::ShaderParameterLayoutOf<VirtualShadowMeshConstants>()};
@@ -87,6 +91,12 @@ inline constexpr shader::ShaderTypeDesc MergePagesDesc =
                  "/Engine/Private/VirtualShadow/VirtualShadowMergePages.rsf");
 inline constexpr shader::ShaderTypeDesc StatsDesc = MakePageType(
     VirtualShadowStatsComputeType, "/Engine/Private/VirtualShadow/VirtualShadowStats.rsf");
+inline constexpr shader::ShaderTypeDesc SelectHzbDesc =
+    MakePageType(VirtualShadowSelectHzbComputeType,
+                 "/Engine/Private/VirtualShadow/VirtualShadowSelectHzb.rsf", HzbLayouts);
+inline constexpr shader::ShaderTypeDesc BuildHzbDesc =
+    MakePageType(VirtualShadowBuildHzbComputeType,
+                 "/Engine/Private/VirtualShadow/VirtualShadowBuildHzb.rsf", HzbLayouts);
 inline constexpr shader::ShaderTypeDesc RequestDesc =
     MakePageType(VirtualShadowRequestComputeType,
                  "/Engine/Private/VirtualShadow/VirtualShadowRequest.rsf", RequestLayouts);

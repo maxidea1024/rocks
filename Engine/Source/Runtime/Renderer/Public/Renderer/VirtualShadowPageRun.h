@@ -87,6 +87,8 @@ struct VirtualShadowPageRun {
     Span<const VirtualShadowCellMark> cells = {};
     // 맵 자료를 만든 화면이다. 없는 페이지의 mask를 성긴 맵으로 옮길 때 넓히는 폭을 정한다.
     VirtualShadowScreen screen = {};
+    // HZB의 텍스처를 막 만들었다. 지난 페이지의 HZB를 믿지 않는다(11.2절). 프레임의 첫 실행만 본다.
+    bool resetHzb = false;
 };
 
 // 풀의 이어진 페이지들이다.

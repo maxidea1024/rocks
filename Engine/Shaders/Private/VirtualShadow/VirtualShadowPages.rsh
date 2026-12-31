@@ -21,6 +21,8 @@
 static const uint VirtualShadowRunFirst = 1u;
 static const uint VirtualShadowRunReset = 2u;
 static const uint VirtualShadowRunRedraw = 4u;
+// HZB의 텍스처를 막 만들었다. 모든 페이지의 VirtualShadowHzb* bit를 끈다(11.2절).
+static const uint VirtualShadowRunResetHzb = 8u;
 
 // 표의 칸 하나가 맵의 어디인지다.
 struct VirtualShadowCell {
@@ -39,6 +41,7 @@ struct VirtualShadowRecord {
     uint staticLodPage;
     uint staticDrawn;
     uint dynamicLodPage;
+    uint hzb;
 };
 
 // 묶음의 칸을 맵, mip, 페이지로 푼다.
@@ -73,18 +76,19 @@ VirtualShadowRecord LoadVirtualShadowRecord(uint page) {
     result.state = words.y;
     result.requested = words.z;
     result.drawn = words.w;
-    const uint3 rest = virtualShadowRecords.Load3(base + VirtualShadowRecordStaticLodPage * 4u);
+    const uint4 rest = virtualShadowRecords.Load4(base + VirtualShadowRecordStaticLodPage * 4u);
     result.staticLodPage = rest.x;
     result.staticDrawn = rest.y;
     result.dynamicLodPage = rest.z;
+    result.hzb = rest.w;
     return result;
 }
 
 void StoreVirtualShadowRecord(uint page, VirtualShadowRecord record) {
     const uint base = page * VirtualShadowRecordWords * 4u;
     virtualShadowRecords.Store4(base, uint4(record.map, record.state, record.requested, record.drawn));
-    virtualShadowRecords.Store3(base + VirtualShadowRecordStaticLodPage * 4u,
-                                uint3(record.staticLodPage, record.staticDrawn, record.dynamicLodPage));
+    virtualShadowRecords.Store4(base + VirtualShadowRecordStaticLodPage * 4u,
+                                uint4(record.staticLodPage, record.staticDrawn, record.dynamicLodPage, record.hzb));
 }
 
 uint2 VirtualShadowRecordPage(uint state) {

@@ -6,6 +6,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Memory/FrameArena.h>
+#include <Platform/Memory.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderBase/ShaderSet.h>
@@ -16,6 +17,7 @@
 #include <Renderer/LightGridGpu.h>
 #include <Renderer/PolyteGpu.h>
 #include <Renderer/SceneGpuFrame.h>
+#include <Renderer/VirtualShadowHzbReference.h>
 #include <Renderer/VirtualShadowInvalidation.h>
 #include <Renderer/VirtualShadowScreen.h>
 #include <Renderer/VirtualShadowMapList.h>
@@ -31,6 +33,7 @@ using namespace render::virtual_shadow_layout;
 using Reference = render::VirtualShadowPageReference;
 
 TraceScopeName RecordsCopyPass("SelfTest.VirtualShadowRecordsCopy");
+TraceScopeName HzbStatePass("SelfTest.VirtualShadowHzbStates");
 TraceScopeName PoolFillPass("SelfTest.VirtualShadowPoolFill");
 
 constexpr uint32 MaxViews = 2;
@@ -38,16 +41,36 @@ constexpr uint64 SunKey = 100;
 constexpr uint32 MarksPerView = 40;
 constexpr uint32 CellMarksPerView = 60;
 constexpr uint32 InvalidationsPerFrame = 12;
+// 화면마다 HZB의 상태를 고쳐 쓰는 페이지의 수와 그 간격이다. 풀의 크기와 서로소라 겹치지 않는다.
+constexpr uint32 HzbWritesPerView = 32;
+constexpr uint32 HzbWriteStride = 17;
 // 채우는 CS(VirtualShadowPool.rsf)의 그룹 한 변이다.
 constexpr uint32 FillGroupSide = 8;
 // 통계는 두 프레임 뒤에 온다: 다음 프레임이 요청하고 그다음 프레임이 읽는다.
 constexpr uint32 StatsDelay = 2;
-// 첫 전구와 해가 이만큼의 프레임마다 쉬지 않고 움직이다 멈춘다.
+// 첫 전구와 해가 이만큼의 목록마다 쉬지 않고 움직이다 멈춘다.
 constexpr uint32 MovingFrames = 6;
 
+// 풀을 채우는 CS(VirtualShadowPool.rsf)와 같은 값이다.
 uint32 PoolPattern(uint32 x, uint32 y, uint32 layer) noexcept {
-    return (layer + 1) << 28 | y << 14 | x;
+    return (layer + 1) << 28 | ((x * 0x9e3779b1u) ^ (y * 0x85ebca77u)) >> 4;
 }
+
+// 페이지 하나의 한 층에 든 것이다. 채우기와 초기화만 하므로 이 셋뿐이다.
+enum class LayerContent : uint8 {
+    Empty,
+    // 정적 층과 동적 층의 무늬다. 복사하면 동적 층에도 정적 층의 무늬가 든다.
+    StaticPattern,
+    DynamicPattern,
+};
+
+struct PageContent {
+    LayerContent fixed = LayerContent::Empty;
+    LayerContent moving = LayerContent::Empty;
+    // HZB를 만들 때 원본에 들어 있던 것이다. 만든 적이 없으면 hasHzb가 거짓이다.
+    LayerContent hzb = LayerContent::Empty;
+    bool hasHzb = false;
+};
 
 struct ViewMarks {
     explicit ViewMarks(Allocator& allocator) noexcept : marks(allocator), cells(allocator) {
@@ -55,6 +78,13 @@ struct ViewMarks {
 
     Array<render::VirtualShadowPageMark> marks;
     Array<render::VirtualShadowCellMark> cells;
+    // HZB를 만드는 차례와, 그것이 이 화면의 마지막인가다. 부르지 않거나 마지막을 알리지 않는
+    // 화면도 있다.
+    bool builds[2] = {};
+    uint32 buildCount = 0;
+    // 준비한 뒤에 그린 것처럼 고쳐 쓸 HZB의 상태와, 첫 페이지다.
+    uint32 hzbStates[HzbWritesPerView] = {};
+    uint32 hzbFirst = 0;
     render::VirtualShadowRunNumbers numbers;
     render::RenderHandle flags;
     render::RenderHandle state;
@@ -79,7 +109,9 @@ public:
           handles_(allocator), pool_(allocator, device), arena_(allocator),
           cache_(allocator, device), retired_(allocator), maps_(allocator), pages_(allocator),
           views_{ViewMarks(allocator), ViewMarks(allocator)}, records_(allocator),
-          words_(allocator), expectedStats_(allocator), invalidations_(allocator) {
+          words_(allocator), expectedStats_(allocator), invalidations_(allocator),
+          contents_(allocator), staticHzb_(allocator), dynamicHzb_(allocator),
+          hzbPages_(allocator) {
     }
 
     bool Open() noexcept;
@@ -111,6 +143,8 @@ private:
     bool BuildInvalidations() noexcept;
     bool Record(const CaseDesc& desc, bool restoreRecords, bool fill) noexcept;
     bool AddRecordsCopy(render::RenderGraph& graph, render::GraphBuffer records) noexcept;
+    bool AddHzbStates(render::RenderGraph& graph, render::GraphBuffer records,
+                      const ViewMarks& view, uint32 poolPages) noexcept;
     bool AddFill(render::RenderGraph& graph, render::GraphTexture depths,
                  uint32 poolPages) noexcept;
     bool AddNote(const render::SceneGpuFrame& frame,
@@ -118,6 +152,11 @@ private:
     bool Compare(const CaseDesc& desc, Reference& reference, bool fill) noexcept;
     bool CompareInit(const Reference& reference, ViewMarks& view, Array<uint32>& modes) noexcept;
     void ComparePool(uint32 poolPages, Span<const uint32> modes) noexcept;
+    // 이 화면이 초기화한 페이지와 HZB를 만든 페이지를 적는다.
+    bool FollowView(Reference& reference, const ViewMarks& view, bool firstView,
+                    bool fill) noexcept;
+    bool PreparePatternHzbs(uint32 poolPages) noexcept;
+    void CompareHzb(uint32 poolPages) noexcept;
     void CompareRecords(const Reference& reference) noexcept;
     void CompareOrder(const Reference& reference) noexcept;
     void CompareRedraw(const Reference& reference) noexcept;
@@ -146,6 +185,7 @@ private:
     Vec3d camera_;
     uint32 viewCount_ = 0;
     uint32 frame_ = 0;
+    uint32 listsBuilt_ = 0;
     uint32 failures_ = 0;
     ViewMarks views_[MaxViews];
     // 지난 프레임이 끝난 뒤의 기록이다. "그렸다"를 더해 다음 프레임에 되돌려 넣는다.
@@ -153,6 +193,23 @@ private:
     Array<uint32> words_;
     Array<render::VirtualShadowPageStats> expectedStats_;
     Array<render::VirtualShadowInvalidation> invalidations_;
+    // 풀의 페이지마다 지금 든 것이다.
+    Array<PageContent> contents_;
+    // 두 무늬로 채운 풀의 HZB다. 풀의 크기가 바뀔 때 다시 만든다.
+    render::VirtualShadowHzbReference staticHzb_;
+    render::VirtualShadowHzbReference dynamicHzb_;
+    uint32 patternPages_ = 0;
+    Array<Reference::HzbPage> hzbPages_;
+    // 다른 무작위 값의 차례를 바꾸지 않도록 따로 쓴다.
+    RandomStream hzbRandom_{97};
+    // 이 프레임에 HZB를 두는가와, 지금 있는 HZB 텍스처의 페이지 수(없으면 0)다.
+    bool occlusion_ = false;
+    bool newHzb_ = false;
+    uint32 hzbPoolPages_ = 0;
+    // HZB를 만든 페이지, 그 가운데 정적 층으로 만든 것, 지난 HZB만 남은 것으로 적힌 페이지의 수다.
+    uint32 hzbBuilt_ = 0;
+    uint32 hzbStaticBuilt_ = 0;
+    uint32 hzbPreviousSeen_ = 0;
     // 무효화가 버린 층과 낡았다고 적힌 페이지의 수다. 시험이 빈 채로 통과하지 않게 한다.
     uint32 staleSeen_ = 0;
     uint32 invalidationsUsed_ = 0;
@@ -178,6 +235,8 @@ private:
     render::RenderHandle tableHandle_;
     bool overflowed_ = false;
     bool copied_ = false;
+    // 이 프레임에 고쳐 쓴 HZB 상태의 수다.
+    uint32 hzbWritten_ = 0;
 };
 
 bool PagesTest::Check(bool condition, const char* what) noexcept {
@@ -210,8 +269,10 @@ bool PagesTest::BuildMaps(const CaseDesc& desc) noexcept {
     viewCount_ = 1 + random_.NextUInt32Below(MaxViews);
     maps_.Begin(settings);
     bool ok = true;
-    const bool lampMoves = frame_ / MovingFrames % 3 == 1;
-    const bool sunMoves = frame_ / MovingFrames % 3 == 2;
+    // 프레임 번호는 건너뛰기도 하므로, 이어서 만든 목록의 수로 움직이는 구간을 정한다.
+    const uint32 phase = listsBuilt_++ / MovingFrames % 3;
+    const bool lampMoves = phase == 1;
+    const bool sunMoves = phase == 2;
     lightTurn_ += lampMoves || sunMoves ? 1.0 : 0.0;
     lampShift_ = lampMoves ? lightTurn_ : lampShift_;
     sunTurn_ = sunMoves ? 0.6 + lightTurn_ * 0.001 : sunTurn_;
@@ -261,6 +322,17 @@ bool PagesTest::BuildMarks() noexcept {
     const Span<const render::VirtualShadowMap> maps = maps_.Maps();
     const uint32 mapCount = static_cast<uint32>(maps.Size());
     for (uint32 view = 0; view < viewCount_; ++view) {
+        // 0번: 부르지 않음, 1번: 마지막이 아닌 것 하나, 2번: 마지막 하나, 3번: 둘.
+        const uint32 order = hzbRandom_.NextUInt32Below(4);
+        views_[view].buildCount = order == 0 ? 0 : order == 3 ? 2 : 1;
+        views_[view].builds[0] = order == 2;
+        views_[view].builds[1] = true;
+        views_[view].hzbFirst = hzbRandom_.NextUInt32Below(render::VirtualShadowMinPages);
+        for (uint32& state : views_[view].hzbStates) {
+            state = hzbRandom_.NextUInt32Below(
+                (VirtualShadowHzbReady | VirtualShadowHzbPrevious | VirtualShadowHzbChanged) + 1);
+        }
+
         Array<render::VirtualShadowPageMark>& marks = views_[view].marks;
         marks.Clear();
         while (marks.Size() < MarksPerView) {
@@ -420,6 +492,47 @@ bool PagesTest::AddRecordsCopy(render::RenderGraph& graph, render::GraphBuffer r
         .IsOk();
 }
 
+// 페이지마다 기록의 word 하나를 바꾼다. 그 페이지를 쓰는지는 보지 않는다. 쓰지 않는 페이지의 값은
+// 새로 줄 때 지워져야 한다.
+bool PagesTest::AddHzbStates(render::RenderGraph& graph, render::GraphBuffer records,
+                             const ViewMarks& view, uint32 poolPages) noexcept {
+    graphics::BufferDesc desc;
+    desc.size = sizeof(view.hzbStates);
+    desc.usage = graphics::BufferUsage::ShaderRead;
+    auto source = graph.CreateBuffer(desc, "SelfTestHzbStates");
+    if (!source ||
+        !graph.UploadBuffer(source.Value(),
+                            Span<const uint8>(reinterpret_cast<const uint8*>(view.hzbStates),
+                                              sizeof(view.hzbStates)))) {
+        return false;
+    }
+
+    const render::GraphBuffer from = source.Value();
+    const uint32 first = view.hzbFirst;
+    render::GraphPassAccesses accesses(graph);
+    accesses.Buffer(from, graphics::ResourceAccess::CopySource)
+        .Buffer(records, graphics::ResourceAccess::CopyDestination);
+    uint32* const written = &hzbWritten_;
+    return graph
+        .AddPass(
+            HzbStatePass, render::GraphPassKind::Copy, render::GraphPassFlags::None, accesses,
+            [from, records, first, poolPages, written](render::GraphPassContext& pass) noexcept {
+                for (uint32 index = 0; index < HzbWritesPerView; ++index) {
+                    const uint32 page = (first + index * HzbWriteStride) % poolPages;
+                    const uint64 word =
+                        uint64{page} * VirtualShadowRecordWords + VirtualShadowRecordHzb;
+                    *written += pass.Commands()
+                                        .CopyBuffer(pass.Buffer(records), word * sizeof(uint32),
+                                                    pass.Buffer(from), index * sizeof(uint32),
+                                                    sizeof(uint32))
+                                        .IsOk()
+                                    ? 1u
+                                    : 0u;
+                }
+            })
+        .IsOk();
+}
+
 bool PagesTest::AddFill(render::RenderGraph& graph, render::GraphTexture depths,
                         uint32 poolPages) noexcept {
     graphics::TextureViewDesc desc;
@@ -505,6 +618,7 @@ bool PagesTest::Record(const CaseDesc& desc, bool restoreRecords, bool fill) noe
     inputs.invalidations = invalidations_.View();
     inputs.redrawAll = redrawAll_;
     inputs.polyteRevision = polyteRevision_;
+    inputs.occlusion = occlusion_;
     if (!Check(pages_.BeginFrame(frame, inputs).IsOk(), "the frame begins")) {
         return false;
     }
@@ -536,7 +650,13 @@ bool PagesTest::Record(const CaseDesc& desc, bool restoreRecords, bool fill) noe
 
         ok = ok && pages_.FinishView(frame, target.marks.View(), target.cells.View()).IsOk() &&
              AddNote(frame, *buffers.Value().redraw) &&
-             exportBuffer(buffers.Value().flags, target.flags) &&
+             buffers.Value().hzb.IsNull() == !occlusion_ &&
+             AddHzbStates(graph, buffers.Value().records, target, desc.poolPages);
+        for (uint32 build = 0; build < target.buildCount; ++build) {
+            ok = ok && pages_.BuildHzb(frame, target.builds[build]).IsOk();
+        }
+
+        ok = ok && exportBuffer(buffers.Value().flags, target.flags) &&
              exportBuffer(pages_.State(), target.state) &&
              exportBuffer(pages_.InitPages(), target.initPages);
         if (!Check(ok, "the page passes are recorded")) {
@@ -544,6 +664,7 @@ bool PagesTest::Record(const CaseDesc& desc, bool restoreRecords, bool fill) noe
         }
     }
 
+    hzbWritten_ = 0;
     const bool ended = pages_.EndFrame(frame).IsOk() && exportBuffer(table, tableHandle_);
     if (!Check(ended, "the frame ends")) {
         return false;
@@ -556,6 +677,8 @@ bool PagesTest::Record(const CaseDesc& desc, bool restoreRecords, bool fill) noe
     }
 
     return Check(executed.IsOk() && device_.WaitIdle().IsOk(), "the graph executes") &&
+           Check(hzbWritten_ == viewCount_ * HzbWritesPerView,
+                 "the occlusion states are written") &&
            Check(!restoreRecords || copied_, "the page records are copied back");
 }
 
@@ -695,6 +818,142 @@ void PagesTest::ComparePool(uint32 poolPages, Span<const uint32> modes) noexcept
     (void)Check(wrong == 0, "only the cleared pages change in the pool");
 }
 
+bool PagesTest::PreparePatternHzbs(uint32 poolPages) noexcept {
+    if (patternPages_ == poolPages) {
+        return true;
+    }
+
+    Array<float> depths(allocator_);
+    if (!Check(
+            staticHzb_.Resize(poolPages).IsOk() && dynamicHzb_.Resize(poolPages).IsOk() &&
+                depths.TryResize(usize{VirtualShadowPageTexels} * VirtualShadowPageTexels).IsOk(),
+            "the reference occlusion textures allocate")) {
+        return false;
+    }
+
+    const uint32 row = render::VirtualShadowPoolRowPages(poolPages);
+    for (uint32 page = 0; page < poolPages; ++page) {
+        const uint32 left = page % row * VirtualShadowPageTexels;
+        const uint32 top = page / row * VirtualShadowPageTexels;
+        for (uint32 layer = 0; layer < VirtualShadowPoolLayers; ++layer) {
+            for (uint32 texel = 0; texel < depths.Size(); ++texel) {
+                depths[texel] = platform::BitCast<float>(
+                    PoolPattern(left + texel % VirtualShadowPageTexels,
+                                top + texel / VirtualShadowPageTexels, layer));
+            }
+
+            (layer == VirtualShadowPoolStaticLayer ? staticHzb_ : dynamicHzb_)
+                .Build(page, depths.View());
+        }
+    }
+
+    patternPages_ = poolPages;
+    return true;
+}
+
+bool PagesTest::FollowView(Reference& reference, const ViewMarks& view, bool firstView,
+                           bool fill) noexcept {
+    if (firstView && fill) {
+        for (PageContent& page : contents_) {
+            page.fixed = LayerContent::StaticPattern;
+            page.moving = LayerContent::DynamicPattern;
+        }
+    }
+
+    for (const Reference::InitPage& page : reference.InitPages()) {
+        PageContent& content = contents_[page.page];
+        if (page.mode == VirtualShadowInitBoth) {
+            content.fixed = LayerContent::Empty;
+        }
+
+        content.moving =
+            page.mode == VirtualShadowInitCopyStatic ? content.fixed : LayerContent::Empty;
+    }
+
+    for (uint32 index = 0; index < HzbWritesPerView; ++index) {
+        const uint32 page =
+            (view.hzbFirst + index * HzbWriteStride) % static_cast<uint32>(contents_.Size());
+        const uint32 state = view.hzbStates[index];
+        reference.SetHzbState(page, (state & VirtualShadowHzbReady) != 0,
+                              (state & VirtualShadowHzbPrevious) != 0,
+                              (state & VirtualShadowHzbChanged) != 0);
+    }
+
+    // HZB를 끈 프레임에는 만들라고 해도 아무 일도 없다.
+    for (uint32 build = 0; occlusion_ && build < view.buildCount; ++build) {
+        hzbPages_.Clear();
+        if (!Check(reference.BuildHzbPages(maps_.Maps(), view.builds[build], hzbPages_).IsOk(),
+                   "the pages with a new occlusion texture are listed")) {
+            return false;
+        }
+
+        for (const Reference::HzbPage& page : hzbPages_) {
+            PageContent& content = contents_[page.page];
+            content.hzb = page.staticLayer ? content.fixed : content.moving;
+            content.hasHzb = true;
+            hzbStaticBuilt_ += page.staticLayer ? 1u : 0u;
+        }
+
+        hzbBuilt_ += static_cast<uint32>(hzbPages_.Size());
+    }
+
+    return true;
+}
+
+// 만든 페이지의 texel만 본다. 만들지 않은 페이지의 것은 정해지지 않았다.
+void PagesTest::CompareHzb(uint32 poolPages) noexcept {
+    const uint32 row = render::VirtualShadowPoolRowPages(poolPages);
+    const uint32 rows = (poolPages + row - 1) / row;
+    auto texture = handles_.Texture(pages_.Hzb());
+    if (!Check(texture.IsOk(), "the occlusion texture is kept")) {
+        return;
+    }
+
+    for (uint32 mip = 0; mip < VirtualShadowHzbMips; ++mip) {
+        const uint32 side = VirtualShadowHzbPageTexels >> mip;
+        const uint32 width = row * side;
+        if (!Check(words_.TryResize(usize{width} * rows * side).IsOk() &&
+                       device_
+                           .ReadTexture(texture.Value(), mip, 0,
+                                        Span<uint8>(reinterpret_cast<uint8*>(words_.Data()),
+                                                    words_.Size() * sizeof(uint32)))
+                           .IsOk(),
+                   "the occlusion texture reads back")) {
+            return;
+        }
+
+        uint32 wrong = 0;
+        for (uint32 page = 0; page < poolPages; ++page) {
+            const PageContent& content = contents_[page];
+            if (!content.hasHzb) {
+                continue;
+            }
+
+            for (uint32 texel = 0; texel < side * side; ++texel) {
+                const uint32 x = texel % side;
+                const uint32 y = texel / side;
+                float expected = 0.0f;
+                if (content.hzb == LayerContent::StaticPattern) {
+                    expected = staticHzb_.At(page, mip, x, y);
+                } else if (content.hzb == LayerContent::DynamicPattern) {
+                    expected = dynamicHzb_.At(page, mip, x, y);
+                }
+
+                const uint32 bits = platform::BitCast<uint32>(expected);
+                const uint32 found =
+                    words_[(usize{page / row} * side + y) * width + page % row * side + x];
+                if (found != bits && wrong++ == 0) {
+                    printf("    mip %u, texel (%u, %u) of page %u (content %u) holds 0x%08x, the "
+                           "reference 0x%08x\n",
+                           mip, x, y, page, static_cast<uint32>(content.hzb), found, bits);
+                }
+            }
+        }
+
+        (void)Check(wrong == 0, "the occlusion texture matches the reference");
+    }
+}
+
 void PagesTest::CompareRecords(const Reference& reference) noexcept {
     const Span<const Reference::Page> pages = reference.Pages();
     if (!ReadWords(pages_.Records(), pages.Size() * VirtualShadowRecordWords)) {
@@ -707,6 +966,9 @@ void PagesTest::CompareRecords(const Reference& reference) noexcept {
         const uint32* const row = words_.Data() + number * VirtualShadowRecordWords;
         bool same = row[VirtualShadowRecordMap] == (page.used ? page.map : VirtualShadowNone);
         uint32 state = 0;
+        const uint32 hzb = (page.hzbReady ? VirtualShadowHzbReady : 0u) |
+                           (page.hzbPrevious ? VirtualShadowHzbPrevious : 0u) |
+                           (page.hzbChanged ? VirtualShadowHzbChanged : 0u);
         if (page.used) {
             state = page.x | page.y << VirtualShadowRecordPageYShift |
                     page.mip << VirtualShadowRecordMipShift |
@@ -724,17 +986,20 @@ void PagesTest::CompareRecords(const Reference& reference) noexcept {
                    row[VirtualShadowRecordDrawn] == page.drawn &&
                    row[VirtualShadowRecordStaticDrawn] == page.staticDrawn &&
                    row[VirtualShadowRecordStaticLodPage] == page.staticLodPage &&
-                   row[VirtualShadowRecordDynamicLodPage] == page.dynamicLodPage;
+                   row[VirtualShadowRecordDynamicLodPage] == page.dynamicLodPage &&
+                   row[VirtualShadowRecordHzb] == hzb;
+            hzbPreviousSeen_ += page.hzbPrevious ? 1u : 0u;
         }
 
         staleSeen_ += page.used && page.dynamicStale ? 1u : 0u;
         if (!same && wrong++ == 0) {
-            printf("    page %zu: map %u, state 0x%08x, requested %u, drawn %u, static %u; the "
-                   "reference %u, 0x%08x, %u, %u, %u\n",
+            printf("    page %zu: map %u, state 0x%08x, requested %u, drawn %u, static %u, "
+                   "hzb %u; the reference %u, 0x%08x, %u, %u, %u, %u\n",
                    number, row[VirtualShadowRecordMap], row[VirtualShadowRecordState],
                    row[VirtualShadowRecordRequested], row[VirtualShadowRecordDrawn],
-                   row[VirtualShadowRecordStaticDrawn], page.used ? page.map : VirtualShadowNone,
-                   state, page.requested, page.drawn, page.staticDrawn);
+                   row[VirtualShadowRecordStaticDrawn], row[VirtualShadowRecordHzb],
+                   page.used ? page.map : VirtualShadowNone, state, page.requested, page.drawn,
+                   page.staticDrawn, hzb);
         }
     }
 
@@ -786,7 +1051,8 @@ void PagesTest::CompareRedraw(const Reference& reference) noexcept {
 }
 
 // 쓰고 있는 페이지의 일부에 무엇을 그린 것처럼 한다. 그러면 다음에 정적 층을 복사한다. 일부는
-// 변하는 물체가 그려진 것으로, 또는 page가 덜 올라와 성기게 그린 것으로 적는다.
+// 변하는 물체가 그려진 것으로, page가 덜 올라와 성기게 그린 것으로, 또는 Polyte를 그려 HZB를 다시
+// 만들어야 하는 것으로 적는다.
 void PagesTest::MarkDrawnPages(Reference& reference) noexcept {
     for (uint32 page = 0; page < reference.Pages().Size(); ++page) {
         if (!reference.Pages()[page].used || random_.NextUInt32Below(3) == 0) {
@@ -794,8 +1060,17 @@ void PagesTest::MarkDrawnPages(Reference& reference) noexcept {
         }
 
         const bool staticLayer = random_.NextUInt32Below(2) == 0;
-        reference.MarkDrawn(page, staticLayer);
         uint32* const record = &records_[usize{page} * VirtualShadowRecordWords];
+        if (hzbRandom_.NextUInt32Below(2) == 0) {
+            const bool usesStatic = maps_.Maps()[reference.Pages()[page].map].usesStaticLayer;
+            reference.MarkPolyteDrawn(page, staticLayer, usesStatic);
+            // HZB는 원본 층에 그렸을 때만 다시 만든다(11.2절).
+            record[VirtualShadowRecordHzb] |=
+                staticLayer || !usesStatic ? VirtualShadowHzbChanged : 0u;
+        } else {
+            reference.MarkDrawn(page, staticLayer);
+        }
+
         uint32& state = record[VirtualShadowRecordState];
         state &= ~(staticLayer ? VirtualShadowStaticClean : VirtualShadowDynamicClean);
         if (random_.NextUInt32Below(4) == 0) {
@@ -850,11 +1125,12 @@ bool PagesTest::Compare(const CaseDesc& desc, Reference& reference, bool fill) n
         ok = Check(reference
                        .Run({&maps_, view, target.marks.View(), target.numbers, frame_,
                              invalidations_.View(), camera_, redrawAll_, polyteRevision_,
-                             target.cells.View(), Screen()})
+                             target.cells.View(), Screen(), newHzb_})
                        .IsOk(),
                    "the reference runs");
         if (ok) {
             (void)CompareInit(reference, target, modes);
+            ok = FollowView(reference, target, view == 0, fill);
             (void)CompareWords(target.flags, reference.Flags(),
                                "the page flags and masks match the reference");
             const uint32 given = reference.NewRequests() - reference.FailedRequests();
@@ -881,6 +1157,9 @@ bool PagesTest::Compare(const CaseDesc& desc, Reference& reference, bool fill) n
         CompareOrder(reference);
         if (fill) {
             ComparePool(desc.poolPages, modes.View());
+            if (occlusion_) {
+                CompareHzb(desc.poolPages);
+            }
         }
     }
 
@@ -894,8 +1173,12 @@ void PagesTest::RunCase(const CaseDesc& desc) noexcept {
     constexpr uint32 FillEvery = 3;
     // 페이지를 모두 다시 그리는 프레임이다. 풀을 읽는 프레임과 읽지 않는 프레임에 번갈아 온다.
     constexpr uint32 RedrawEvery = 11;
+    // HZB를 끄는 프레임이다. 다음 프레임에 새 텍스처로 다시 켠다.
+    constexpr uint32 NoOcclusionEvery = 7;
     Reference reference(allocator_, desc.poolPages);
-    bool ok = true;
+    contents_.Clear();
+    bool ok = Check(contents_.TryResize(desc.poolPages).IsOk(), "the page contents allocate") &&
+              PreparePatternHzbs(desc.poolPages);
     for (uint32 index = 0; ok && index < desc.frames; ++index) {
         ++frame_;
         // 새 page가 없어도 오래된 페이지를 다시 그리는 프레임을 한 번 지난다.
@@ -905,6 +1188,13 @@ void PagesTest::RunCase(const CaseDesc& desc) noexcept {
         const bool fill = index % FillEvery == 0;
         listOverflowed_ = false;
         redrawAll_ = index % RedrawEvery == RedrawEvery - 1;
+        occlusion_ = index % NoOcclusionEvery != 4;
+        newHzb_ = occlusion_ && hzbPoolPages_ != desc.poolPages;
+        hzbPoolPages_ = occlusion_ ? desc.poolPages : 0;
+        for (PageContent& page : contents_) {
+            page.hasHzb = page.hasHzb && occlusion_ && !newHzb_;
+        }
+
         pages_.Collect(device_);
         CompareStats();
         ok = BuildMaps(desc) && BuildMarks() && BuildInvalidations() &&
@@ -954,6 +1244,8 @@ void PagesTest::Close() noexcept {
     (void)Check(idleSeen_ != 0 && uncachedSeen_ != 0, "some lights rest and some never stop");
     (void)Check(cellMarks_ > 100 && finerCellMarks_ > 100,
                 "cells are marked on given and on missing pages");
+    (void)Check(hzbStaticBuilt_ > 100 && hzbBuilt_ > hzbStaticBuilt_ + 20 && hzbPreviousSeen_ > 20,
+                "occlusion textures are built from both layers and get old");
     (void)Check(device_.WaitIdle().IsOk(), "the device finishes the frames");
     pages_.Release(device_, retired_);
     RetireAll();

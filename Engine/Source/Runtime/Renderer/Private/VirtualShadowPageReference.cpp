@@ -327,6 +327,12 @@ Result<void> VirtualShadowPageReference::UpdatePages(const VirtualShadowPageRun&
             page = Page{};
         }
 
+        if (first && run.resetHzb) {
+            page.hzbReady = false;
+            page.hzbPrevious = false;
+            page.hzbChanged = false;
+        }
+
         if (page.used && first && run.redrawAll) {
             page.staticValid = false;
             page.dynamicValid = false;
@@ -657,6 +663,15 @@ Result<void> VirtualShadowPageReference::Prepare(const VirtualShadowPageRun& run
             }
         }
 
+        // HZB의 원본을 지우면 지난 HZB는 짐작에만 쓴다. 성긴 Polyte가 그려져 있던 층의 것은 버린다.
+        if (map.usesStaticLayer ? drawStatic : drawDynamic) {
+            const bool lodPending =
+                map.usesStaticLayer ? page.staticLodPending : page.dynamicLodPending;
+            page.hzbPrevious = !lodPending && (page.hzbReady || page.hzbPrevious);
+            page.hzbReady = false;
+            page.hzbChanged = false;
+        }
+
         const bool wasDetail = page.drawnDetail;
         if (drawStatic) {
             if (auto pushed = init_.TryPushBack({number, layout::VirtualShadowInitBoth}); !pushed) {
@@ -691,6 +706,30 @@ Result<void> VirtualShadowPageReference::Prepare(const VirtualShadowPageRun& run
 
         entry |= drawStatic ? layout::VirtualShadowTableDrawStatic : 0u;
         entry |= drawDynamic ? layout::VirtualShadowTableDrawDynamic : 0u;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> VirtualShadowPageReference::BuildHzbPages(Span<const VirtualShadowMap> maps, bool last,
+                                                       Array<HzbPage>& out) noexcept {
+    for (uint32 number = 0; number < pages_.Size(); ++number) {
+        Page& page = pages_[number];
+        if (!page.used) {
+            continue;
+        }
+
+        if (page.hzbChanged) {
+            if (auto pushed = out.TryPushBack({number, maps[page.map].usesStaticLayer}); !pushed) {
+                return pushed;
+            }
+
+            page.hzbReady = true;
+            page.hzbPrevious = false;
+            page.hzbChanged = false;
+        } else if (last && !page.hzbReady) {
+            page.hzbPrevious = false;
+        }
     }
 
     return Result<void>::Success();

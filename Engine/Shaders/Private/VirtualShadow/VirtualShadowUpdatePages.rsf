@@ -14,6 +14,7 @@ VirtualShadowRecord EmptyVirtualShadowRecord() {
     record.staticLodPage = 0u;
     record.staticDrawn = 0u;
     record.dynamicLodPage = 0u;
+    record.hzb = 0u;
     return record;
 }
 
@@ -117,6 +118,7 @@ uint UpdateVirtualShadowPage(uint page) {
         record = LoadVirtualShadowRecord(page);
     }
 
+    record.hzb = (runFlags & VirtualShadowRunResetHzb) != 0u ? 0u : record.hzb;
     if (record.map != VirtualShadowNone && (runFlags & VirtualShadowRunFirst) != 0u) {
         record = RemapVirtualShadowRecord(record);
     }

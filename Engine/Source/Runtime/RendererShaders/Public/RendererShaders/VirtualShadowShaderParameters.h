@@ -75,6 +75,35 @@ struct alignas(16) VirtualShadowRedrawConstants {
     shader::ShaderUint4 virtualShadowOverflowLimits1;
 };
 
+// 막는 물체의 HZB를 만들 페이지를 고르고 만드는 CS들의 자원이다(11.4절). CS마다 저마다 일부만 쓴다.
+ROCKS_SHADER_PARAMETERS(Name = "VirtualShadowHzbResources")
+struct alignas(16) VirtualShadowHzbParameters {
+    // 맵 자료와 깊이의 풀이다.
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowMaps;
+    GraphTextureParameter<shader::ShaderTexture2DArray<uint32>> virtualShadowPool;
+    // 페이지 기록, 고른 페이지, 간접 dispatch 인자다.
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> virtualShadowRecords;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> virtualShadowHzbPages;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> virtualShadowHzbState;
+    // HZB의 mip마다 하나다.
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR32f>>
+        virtualShadowHzbMip0;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR32f>>
+        virtualShadowHzbMip1;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR32f>>
+        virtualShadowHzbMip2;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR32f>>
+        virtualShadowHzbMip3;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR32f>>
+        virtualShadowHzbMip4;
+};
+
+// 그 상수다(16 byte — 뜻은 VirtualShadow/VirtualShadowSelectHzb.rsf).
+ROCKS_SHADER_PARAMETERS(Name = "VirtualShadowHzb", RootConstants)
+struct alignas(16) VirtualShadowHzbConstants {
+    shader::ShaderUint4 virtualShadowHzbRun;
+};
+
 // 화면의 화소가 읽을 페이지를 요청하는 CS의 자원이다(3.4절 — 엔진 타입
 // VirtualShadowRequestCompute).
 ROCKS_SHADER_PARAMETERS(Name = "VirtualShadowRequestResources")

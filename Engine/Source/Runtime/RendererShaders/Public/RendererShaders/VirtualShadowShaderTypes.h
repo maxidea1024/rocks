@@ -19,6 +19,9 @@ ROCKS_SHADER_TYPE_NAME(VirtualShadowPreparePagesComputeType, "VirtualShadowPrepa
 ROCKS_SHADER_TYPE_NAME(VirtualShadowInitPagesComputeType, "VirtualShadowInitPagesCompute");
 ROCKS_SHADER_TYPE_NAME(VirtualShadowMergePagesComputeType, "VirtualShadowMergePagesCompute");
 ROCKS_SHADER_TYPE_NAME(VirtualShadowStatsComputeType, "VirtualShadowStatsCompute");
+// 막는 물체의 HZB(11.4절)다.
+ROCKS_SHADER_TYPE_NAME(VirtualShadowSelectHzbComputeType, "VirtualShadowSelectHzbCompute");
+ROCKS_SHADER_TYPE_NAME(VirtualShadowBuildHzbComputeType, "VirtualShadowBuildHzbCompute");
 // 화면 화소의 요청(3.4절)이다.
 ROCKS_SHADER_TYPE_NAME(VirtualShadowRequestComputeType, "VirtualShadowRequestCompute");
 // 화면 마스크(10장)다.
@@ -65,5 +68,10 @@ inline constexpr char VirtualShadowMeshInstancesName[] = "virtualShadowMeshInsta
 inline constexpr char VirtualShadowMeshStatsName[] = "virtualShadowMeshStats";
 inline constexpr char VirtualShadowDirectionalMaskName[] = "virtualShadowDirectionalMask";
 inline constexpr char VirtualShadowLocalMaskName[] = "virtualShadowLocalMask";
+inline constexpr char VirtualShadowHzbPagesName[] = "virtualShadowHzbPages";
+inline constexpr char VirtualShadowHzbStateName[] = "virtualShadowHzbState";
+inline constexpr char VirtualShadowHzbMipNames[][21] = {
+    "virtualShadowHzbMip0", "virtualShadowHzbMip1", "virtualShadowHzbMip2", "virtualShadowHzbMip3",
+    "virtualShadowHzbMip4"};
 
 } // namespace rocks::render
