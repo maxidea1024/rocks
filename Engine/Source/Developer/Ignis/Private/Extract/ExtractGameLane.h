@@ -159,4 +159,11 @@ private:
     platform::Atomic<bool> hasWork_{false};
 };
 
+// 앞의 일이 적어 둔 물체를 뒤의 일에서 읽지 못한 오류다. 그 사이에 물체가 사라졌으면 NotReady다.
+// 남은 물체만으로는 어느 때의 장면도 아니므로, 부른 쪽이 처음부터 다시 읽는다.
+constexpr ErrorCode ListedObjectError(ErrorCode error) noexcept {
+    return error == ErrorCode::StaleHandle || error == ErrorCode::Destroyed ? ErrorCode::NotReady
+                                                                            : error;
+}
+
 } // namespace rocks::bake_extract

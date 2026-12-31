@@ -80,7 +80,7 @@ Result<SplineMeshCurve> CurveOf(ExtractState& state, const MeshComponent& compon
             component.component,
             [&](SplineMeshComponent& value) noexcept { return value.CurveFor(mesh, source); });
         if (!found) {
-            return Result<void>::Failure(found.Error());
+            return Result<void>::Failure(ListedObjectError(found.Error()));
         }
 
         curve = found.Value();

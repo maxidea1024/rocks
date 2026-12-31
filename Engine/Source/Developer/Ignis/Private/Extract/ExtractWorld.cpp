@@ -25,6 +25,8 @@
 #include <World/Environment/VolumetricCloudComponent.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
+#include <World/Component.generated.h>
+#include <World/Component.h>
 #include <World/Level.generated.h>
 #include <World/Level.h>
 #include <World/LightBake/LightBakeImportanceVolumeComponent.generated.h>
@@ -628,11 +630,19 @@ Result<void> CollectNotBaked(ExtractState& state, World& world, const LevelScope
                          IgnisDiagnosticSeverity::Info, component, key.Value(), target);
 }
 
+// 지우는 중이 아닌 컴포넌트인지다.
+bool IsReadable(World& world, ObjectHandle component) noexcept {
+    return !component.IsNull() && !world.IsPendingDestroy(component) &&
+           IsA<Component>(world, component);
+}
+
 // 컴포넌트 하나를 종류에 따라 모은다(파생 먼저).
 Result<void> CollectComponent(ExtractState& state, World& world, const LevelScope& scope,
                               ObjectHandle actor, ObjectHandle component) noexcept {
-    if (component.IsNull() || world.IsPendingDestroy(component)) {
-        return Result<void>::Success();
+    // 목록에 적은 뒤로 사라졌다(다른 일 사이에 스크립트를 다시 읽는 등). 이 물체만 빼고 읽으면 어느
+    // 때의 장면도 아니므로, 처음부터 다시 읽게 한다.
+    if (world.IsPendingDestroy(actor) || !IsReadable(world, component)) {
+        return Result<void>::Failure(ErrorCode::NotReady);
     }
 
     if (IsA<TerrainComponent>(world, component)) {
@@ -741,6 +751,11 @@ Result<void> ListActor(World& world, ObjectHandle actor, uint32 scope, WorldList
 
     return world.With<Actor>(actor, [&](Actor& value) noexcept -> Result<void> {
         for (const ObjectHandle component : value.Components()) {
+            // 목록을 만들 때 이미 읽을 수 없는 것은 다시 읽어도 같으므로 여기서 뺀다.
+            if (!IsReadable(world, component)) {
+                continue;
+            }
+
             if (auto pushed = list.components.TryPushBack(ListedComponent{actor, component, scope});
                 !pushed) {
                 return pushed;
@@ -763,7 +778,7 @@ Result<void> ListLevel(World& world, uint32 scope, Allocator& allocator, WorldLi
             return actors.TryAppend(value.SpawnedActors());
         });
     if (!listed) {
-        return listed;
+        return Result<void>::Failure(ListedObjectError(listed.Error()));
     }
 
     for (const ObjectHandle actor : actors) {

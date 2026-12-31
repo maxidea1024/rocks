@@ -596,7 +596,7 @@ Result<void> SetIesBrightness(ExtractState& state, const Array<TextureJob>& jobs
             LightRecord& record = LightAt(state, lights[index]);
             auto brightness = LightBrightness(game.world, record.component, record.iesBrightness);
             if (!brightness) {
-                return Result<void>::Failure(brightness.Error());
+                return Result<void>::Failure(ListedObjectError(brightness.Error()));
             }
 
             record.light.brightness = brightness.Value();

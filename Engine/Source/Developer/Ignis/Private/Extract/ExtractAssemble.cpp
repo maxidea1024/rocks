@@ -2,6 +2,7 @@
 #include "BakeTargetLevelLess.h"
 #include "ExtractGameLane.h"
 #include "ExtractState.h"
+#include "IsComponent.h"
 #include "LightValues.h"
 
 #include <Base/NumericLimits.h>
@@ -10,6 +11,10 @@
 #include <IgnisCore/Scene/BakeShadowChannels.h>
 #include <Material/EngineMaterialIds.h>
 #include <StaticLighting/Lightmap/LightmapConstants.h>
+#include <World/Actor.generated.h>
+#include <World/Actor.h>
+#include <World/Component.generated.h>
+#include <World/Component.h>
 #include <World/World.h>
 #include <string.h>
 
@@ -211,6 +216,14 @@ Result<void> ListLightmapMeshes(const ExtractState& state, Span<const bool> isLi
     return Result<void>::Success();
 }
 
+// 적어 둔 물체의 참조를 만든다. 그 사이에 사라졌으면 NotReady다. 지운 물체는 메모리를 거두기 전까지
+// World 밖의 물체로 보이므로, 오류 대신 물체가 있는지를 본다.
+Result<EntityRef> ReferTo(World& world, Allocator& allocator, ObjectHandle object) noexcept {
+    auto reference = world.MakeEntityRef(allocator, object);
+    const bool isGone = !reference && !IsA<Component>(world, object) && !IsA<Actor>(world, object);
+    return isGone ? Result<EntityRef>::Failure(ErrorCode::NotReady) : Move(reference);
+}
+
 // 할당이 있는 컴포넌트의 참조를 만든다.
 Result<void> MakeBakedObjects(ExtractState& state, Span<const ObjectHandle> objects,
                               BakeExtractResult& out) noexcept {
@@ -220,8 +233,8 @@ Result<void> MakeBakedObjects(ExtractState& state, Span<const ObjectHandle> obje
 
     return state.lane.RunEach(ExtractJobKind::MakeEntityRef, objects.Size(),
                               [&](ExtractGame& game, usize index) noexcept -> Result<void> {
-                                  auto reference = game.world.MakeEntityRef(
-                                      out.bakedObjects.GetAllocator(), objects[index]);
+                                  auto reference = ReferTo(
+                                      game.world, out.bakedObjects.GetAllocator(), objects[index]);
                                   if (!reference) {
                                       return Result<void>::Failure(reference.Error());
                                   }
@@ -672,8 +685,7 @@ Result<void> FillDiagnostics(ExtractState& state, BakeExtractResult& out) noexce
                                       return Result<void>::Success();
                                   }
 
-                                  auto reference =
-                                      game.world.MakeEntityRef(allocator, pending.object);
+                                  auto reference = ReferTo(game.world, allocator, pending.object);
                                   if (!reference) {
                                       return Result<void>::Failure(reference.Error());
                                   }
