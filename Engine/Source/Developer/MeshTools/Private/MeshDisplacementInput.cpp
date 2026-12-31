@@ -128,6 +128,21 @@ Result<void> ReadTexture(CookContext& context, const SlotMap& map,
 
 } // namespace
 
+bool MayDisplace(const StaticMesh& mesh) noexcept {
+    if (!mesh.virtualGeometry.enabled || !(mesh.virtualGeometry.trimRelativeError > 0.0f)) {
+        return false;
+    }
+
+    for (usize slot = 0; slot < mesh.displacementMaps.Size(); ++slot) {
+        const MeshDisplacementMap& map = mesh.displacementMaps[slot];
+        if (!map.texture.Handle().IsNull() && map.magnitude != 0.0f) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 Result<void> CollectMeshDisplacement(CookContext& context, ObjectHandle mesh,
                                      const VirtualGeometrySettings& settings,
                                      Array<MeshDisplacementSource>& out) noexcept {

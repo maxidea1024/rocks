@@ -144,22 +144,6 @@ Result<void> ShapeTarget(CookContext& context, NamePool& names, const Referenced
     return Result<void>::Success();
 }
 
-// 높이 그림으로 밀 수 있는 메시인지다. CollectMeshDisplacement가 높이 그림을 주는 조건과 같다.
-bool MayDisplace(const StaticMesh& mesh) noexcept {
-    if (!mesh.virtualGeometry.enabled || !(mesh.virtualGeometry.trimRelativeError > 0.0f)) {
-        return false;
-    }
-
-    for (usize slot = 0; slot < mesh.displacementMaps.Size(); ++slot) {
-        const MeshDisplacementMap& map = mesh.displacementMaps[slot];
-        if (!map.texture.Handle().IsNull() && map.magnitude != 0.0f) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 // 만든 메시의 모양을 정하는 값만의 키다. 섹션의 그림자와 충돌은 모양을 바꾸지 않는다.
 Result<ContentHash> ModelKey(CookContext& context, NamePool& names, const LodInput& input,
                              const ReferencedMeshBuild& build) noexcept {

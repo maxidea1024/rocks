@@ -1,12 +1,16 @@
 #include <AssetNugget/NuggetKey.h>
 #include <Core/Text/NamePool.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
+#include <MeshTools/StaticMeshBakeDisplacement.h>
 #include <MeshTools/StaticMeshBakeShapeKey.h>
 #include <MeshTools/StaticMeshLodAdjustment.h>
 #include <Object/ObjectRegistry.h>
 
 #include "MeshBuildSettingsKey.h"
 #include "MeshCookCommon.h"
+#include "MeshDisplacementInput.h"
+#include "MeshSourceCopy.h"
+#include "StaticMeshBakeDisplacementData.h"
 #include "StaticMeshLodInputs.h"
 
 // 정적 메시 굽기 모양 키(Docs/Design/Ignis 14.9.10절).
@@ -73,16 +77,63 @@ Result<void> WriteLods(ObjectRegistry& registry, const ObjectAccessContext& acce
     return Result<void>::Success();
 }
 
+// 미는 메시의 LOD 0이 달라지게 하는 값을 적는다(14.8.10절). 슬롯이 높이 그림을 고르므로 섹션의
+// 슬롯도 든다. 섹션 정보에 없는 섹션은 슬롯을 이름으로 찾으므로 모든 이름을 순서대로 적는다.
+Result<void> WriteDisplacement(NamePool& names, const StaticMesh& mesh,
+                               const StaticMeshLodAdjustment& adjustment,
+                               const mesh_cook::StaticMeshBakeDisplacementData& displacement,
+                               NuggetKeyWriter& writer) noexcept {
+    Allocator& allocator = mesh.sourceLods.GetAllocator();
+    Array<mesh_cook::LodInput> inputs(allocator);
+    if (auto selected = mesh_cook::SelectLodInputs(mesh, Name(), adjustment, inputs, nullptr);
+        !selected || inputs.IsEmpty()) {
+        return selected;
+    }
+
+    Array<MeshBuildSectionInfo> sections(allocator);
+    Array<MeshSectionInfo> pack(allocator);
+    if (auto chosen =
+            mesh_cook::ChooseSections(mesh.sectionInfo.View(), inputs[0].sectionLod,
+                                      mesh_cook::InputGroupCount(mesh, inputs[0]), sections, pack);
+        !chosen) {
+        return chosen;
+    }
+
+    writer.WriteList(sections.Size());
+    for (const MeshBuildSectionInfo& section : sections) {
+        writer.WriteU32(section.materialIndex);
+    }
+
+    Array<String> slotNames(allocator);
+    if (auto copied = mesh_cook::CopySlotNames(mesh, names, slotNames); !copied) {
+        return copied;
+    }
+
+    writer.WriteList(slotNames.Size());
+    for (const String& name : slotNames) {
+        writer.WriteString(name.View());
+    }
+
+    mesh_cook::WriteBakeDisplacementKey(writer, displacement,
+                                        mesh_cook::IsReductionBase(inputs.View(), 0));
+    return Result<void>::Success();
+}
+
 } // namespace
 
 } // namespace StaticMeshBakeShapeKey_cpp
 
 Result<ContentHash>
 ComputeStaticMeshBakeShapeKey(ObjectRegistry& registry, const ObjectAccessContext& access,
-                              const StaticMesh& mesh,
-                              const StaticMeshLodAdjustment& adjustment) noexcept {
+                              const StaticMesh& mesh, const StaticMeshLodAdjustment& adjustment,
+                              const StaticMeshBakeDisplacement* displacement) noexcept {
     // 부품의 LOD 그룹과 높이 그림을 모르므로 맞는 키를 만들 수 없다.
     if (!mesh.assembly.IsEmpty()) {
+        return Result<ContentHash>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const bool pushes = !mesh.sourceLods.IsEmpty() && mesh_cook::MayDisplace(mesh);
+    if (pushes && (displacement == nullptr || displacement->IsEmpty())) {
         return Result<ContentHash>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -91,6 +142,12 @@ ComputeStaticMeshBakeShapeKey(ObjectRegistry& registry, const ObjectAccessContex
     writer.WriteI64(mesh.lightMapCoordinateIndex);
     auto written =
         StaticMeshBakeShapeKey_cpp::WriteLods(registry, access, mesh, adjustment, false, writer);
+    if (written && pushes) {
+        // WriteLods가 Name pool이 있는지 보았다.
+        written = StaticMeshBakeShapeKey_cpp::WriteDisplacement(*registry.Names(), mesh, adjustment,
+                                                                *displacement->Data(), writer);
+    }
+
     return written ? writer.Finish() : Result<ContentHash>::Failure(written.Error());
 }
 

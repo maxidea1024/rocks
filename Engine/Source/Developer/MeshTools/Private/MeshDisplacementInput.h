@@ -8,6 +8,12 @@
 #include <PolyteBuild/PolyteHeightMap.h>
 #include <Texture/TextureSource.h>
 
+namespace rocks {
+
+class StaticMesh;
+
+} // namespace rocks
+
 // 빌드할 때 굽는 변위의 입력이다: StaticMesh::displacementMaps를 읽고 높이 그림을
 // 푼다(Docs/Design/Polyte 9.8.2절, 9.8.4절).
 namespace rocks::mesh_cook {
@@ -31,6 +37,9 @@ struct MeshDisplacementMaps {
     Array<PolyteHeightMap> maps;
     Array<const PolyteHeightMap*> slots;
 };
+
+// 쿠킹이 mesh를 높이 그림으로 미는지다. CollectMeshDisplacement가 높이 그림을 주는 조건과 같다.
+bool MayDisplace(const StaticMesh& mesh) noexcept;
 
 // mesh가 굽는 높이 그림을 슬롯 번호 차례로 out에 모은다. 텍스처가 비었거나 magnitude가 0인 슬롯은
 // 뺀다. trimRelativeError가 0이면 경고하고 out이 빈다. sRGB가 켜진 텍스처는 경고한다. 의존 패키지를

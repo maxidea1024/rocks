@@ -578,6 +578,10 @@ void WritePolyteKey(NuggetKeyWriter& writer, const VirtualGeometrySettings& sett
     writer.WriteF32(settings.keepPercentTriangles);
     writer.WriteF32(settings.trimRelativeError);
     writer.WriteF32(settings.maxEdgeLengthFactor);
+    WriteVoxelKey(writer, settings);
+}
+
+void WriteVoxelKey(NuggetKeyWriter& writer, const VirtualGeometrySettings& settings) noexcept {
     const PolyteVoxelSettings voxels = MeshVoxelSettings(settings);
     if (voxels.enabled) {
         writer.WriteU32(voxels.level);

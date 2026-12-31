@@ -1,11 +1,11 @@
 #pragma once
 
-#include <AssetRuntime/BulkData.h>
 #include <Core/Containers/Array.h>
 #include <Core/Hash/ContentHash.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <MeshTools/StaticMeshBakeBulk.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 
@@ -23,12 +23,6 @@ namespace mesh_cook {
 struct StaticMeshBakeOccluderData;
 
 } // namespace mesh_cook
-
-// 빌드가 읽을 원본 하나와 그것을 담은 패키지다.
-struct StaticMeshBakeBulk {
-    AssetId package{};
-    BulkDataRef ref{};
-};
 
 // 조립 메시(StaticMesh::assembly)를 부품까지 펼치는 데 드는 값의 사본이다(Docs/Design/Ignis
 // 14.8.9절). 메시와 패키지를 가리키지 않으므로, 모두 닫은 뒤에 다른 스레드에서 빌드할 수 있다.

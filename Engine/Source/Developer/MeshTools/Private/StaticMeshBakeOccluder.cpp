@@ -14,6 +14,7 @@
 #include "RecordingDependencyOpener.h"
 #include "ReferencedMeshBuild.h"
 #include "RoundTexCoordsToHalf.h"
+#include "StaticMeshBakeDisplacementData.h"
 #include "StaticMeshCookReference.h"
 
 // 조립 메시의 굽기 모양(Docs/Design/Ignis 14.8.9절).
@@ -91,40 +92,18 @@ Result<ContentHash> MakeShapeKey(const ReferencedMeshBuild& build) noexcept {
     return writer.Finish();
 }
 
-Result<void> AddBulk(AssetId package, const BulkDataRef& ref,
-                     Array<StaticMeshBakeBulk>& out) noexcept {
-    for (const StaticMeshBakeBulk& bulk : out) {
-        if (bulk.package == package && bulk.ref == ref) {
-            return Result<void>::Success();
-        }
-    }
-
-    return out.TryPushBack(StaticMeshBakeBulk{package, ref});
-}
-
-Result<void> AddDisplacement(const Array<MeshDisplacementSource>& displacement,
-                             Array<StaticMeshBakeBulk>& out) noexcept {
-    for (const MeshDisplacementSource& source : displacement) {
-        if (auto added = AddBulk(source.asset, source.source.bulk, out); !added) {
-            return added;
-        }
-    }
-
-    return Result<void>::Success();
-}
-
 Result<void> AddMesh(const ReferencedMeshInput& mesh, Array<StaticMeshBakeBulk>& out) noexcept {
     if (mesh.chain[0].empty) {
         return Result<void>::Success();
     }
 
     const MeshSourceData& source = mesh.build->source;
-    if (auto added = AddBulk(mesh.asset, source.topology, out); !added) {
+    if (auto added = mesh_cook::AddBakeBulk(mesh.asset, source.topology, out); !added) {
         return added;
     }
 
     for (const MeshAttributeRecord& record : source.attributes) {
-        if (auto added = AddBulk(mesh.asset, record.data, out); !added) {
+        if (auto added = mesh_cook::AddBakeBulk(mesh.asset, record.data, out); !added) {
             return added;
         }
     }
@@ -204,7 +183,7 @@ Result<void> StaticMeshBakeOccluderInput::ListBulks(Array<StaticMeshBakeBulk>& o
         return added;
     }
 
-    if (auto added = occluder::AddDisplacement(build.displacement, out); !added) {
+    if (auto added = mesh_cook::AddBakeBulks(build.displacement.View(), out); !added) {
         return added;
     }
 
@@ -213,7 +192,7 @@ Result<void> StaticMeshBakeOccluderInput::ListBulks(Array<StaticMeshBakeBulk>& o
             return added;
         }
 
-        if (auto added = occluder::AddDisplacement(part.displacement, out); !added) {
+        if (auto added = mesh_cook::AddBakeBulks(part.displacement.View(), out); !added) {
             return added;
         }
     }
