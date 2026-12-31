@@ -227,14 +227,17 @@ bool NetComponentWriter::UpdateBatch(Span<const MovedComponent> moved, bool isAt
         // 부모의 GetSocketTransform은 게임이 재정의할 수 있고, 거기서 뒤의 것을 옮기거나 떼거나
         // 없앨 수 있다. 되돌려 적는 것은 이쪽이 한 일이라 견준 뒤에 한다.
         const Marks before = Now();
-        const auto done = Write(target, entry.teleported, true);
+        // 꺼낸 뒤에 순간이동했으면 지금 읽는 자리와 함께 나간다.
+        MovedComponent now = entry;
+        now.teleported = world_.TakeComponentTeleport(entry.component) || entry.teleported;
+        const auto done = Write(target, now.teleported, true);
         if (Now() != before) {
             isBorrowed = false;
             isAtOnce = false;
         }
 
         if (!done) {
-            world_.MarkComponentMoved(entry);
+            world_.MarkComponentMoved(now);
         }
     }
 

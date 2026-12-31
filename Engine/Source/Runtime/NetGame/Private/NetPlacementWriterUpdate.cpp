@@ -21,6 +21,34 @@ namespace {
 
 constexpr uint32 WordBits = 64;
 
+// bits가 늘 때마다 다시 잡지 않게 객체 4,096개씩 늘린다.
+usize WordsFor(NetObjectId object) noexcept {
+    constexpr usize GrowthWords = 64;
+    return (object.Index() / WordBits / GrowthWords + 1) * GrowthWords;
+}
+
+uint64 MaskOf(NetObjectId object) noexcept {
+    return uint64{1} << (object.Index() % WordBits);
+}
+
+// 자리가 없으면 거짓이다.
+bool IsMarked(const Array<uint64>& bits, NetObjectId object) noexcept {
+    const usize word = object.Index() / WordBits;
+    return word < bits.Size() && (bits[word] & MaskOf(object)) != 0;
+}
+
+void Mark(Array<uint64>& bits, NetObjectId object) noexcept {
+    if (const usize word = object.Index() / WordBits; word < bits.Size()) {
+        bits[word] |= MaskOf(object);
+    }
+}
+
+void ClearAll(Array<uint64>& bits) noexcept {
+    for (uint64& word : bits) {
+        word = 0;
+    }
+}
+
 template <typename T>
 void Exchange(T& left, T& right) noexcept {
     T kept(Move(left));
@@ -39,29 +67,71 @@ void NetPlacementWriter::LimitBlocks(uint32 blocks) noexcept {
 }
 
 void NetPlacementWriter::NoteRepeats(Span<const MovedActor> moved) noexcept {
-    // 늘릴 때마다 다시 잡지 않게 객체 4,096개씩 늘린다.
-    constexpr usize GrowthWords = 64;
     for (const MovedActor& entry : moved) {
         const NetObjectId object = replication_.Find(entry.actor);
         if (object.IsNull()) {
             continue;
         }
 
-        const usize word = object.Index() / WordBits;
-        if (!NetTryGrowTo(repeats_.bits, (word / GrowthWords + 1) * GrowthWords)) {
+        if (!NetTryGrowTo(repeats_.bits, WordsFor(object))) {
             repeats_.isLost = true;
             return;
         }
 
-        repeats_.bits[word] |= uint64{1} << (object.Index() % WordBits);
+        Mark(repeats_.bits, object);
         repeats_.hasAny = true;
     }
 }
 
 bool NetPlacementWriter::IsRepeated(NetObjectId object) const noexcept {
-    const usize word = object.Index() / WordBits;
-    return word < writingRepeats_.bits.Size() &&
-           (writingRepeats_.bits[word] >> (object.Index() % WordBits) & 1) != 0;
+    return IsMarked(writingRepeats_.bits, object);
+}
+
+void NetPlacementWriter::KeepMoving(ObjectHandle actor, NetObjectId object) noexcept {
+    if (IsMarked(nextMoving_.bits, object)) {
+        return;
+    }
+
+    // 썼는지를 적을 자리도 함께 잡는다. 그래서 moving_의 것은 언제나 적을 수 있다.
+    const usize words = WordsFor(object);
+    if (!NetTryGrowTo(written_, words) || !NetTryGrowTo(nextMoving_.bits, words) ||
+        !nextMoving_.objects.TryPushBack(object)) {
+        MarkMoving(actor);
+        return;
+    }
+
+    Mark(nextMoving_.bits, object);
+}
+
+void NetPlacementWriter::TakeLaterTeleport(MovedActor& moved) noexcept {
+    const MovedActor later = world_.TakeActorTeleport(moved.actor);
+    moved.teleported = moved.teleported || later.teleported;
+    moved.ownTeleported = moved.ownTeleported || later.ownTeleported;
+    // Update 안에서 꺼낸 것이다. 거의 언제나 비어 있다.
+    for (MovedActor& taken : moved_) {
+        if (taken.actor == moved.actor) {
+            moved.teleported = moved.teleported || taken.teleported;
+            moved.ownTeleported = moved.ownTeleported || taken.ownTeleported;
+            taken.teleported = false;
+            taken.ownTeleported = false;
+        }
+    }
+}
+
+void NetPlacementWriter::CollectStill(bool areAudiencesFollowed) noexcept {
+    for (const NetObjectId object : moving_.objects) {
+        const Span<const NetObjectPart> parts = replication_.Parts(object);
+        if (parts.IsEmpty() || IsMarked(written_, object)) {
+            continue; // 등록을 풀었거나 이미 썼다
+        }
+
+        const ObjectHandle actor = parts[0].object;
+        if (!areAudiencesFollowed) {
+            KeepMoving(actor, object);
+        } else if (!still_.TryPushBack(MovedActor{.actor = actor, .ownMoved = true})) {
+            MarkMoving(actor);
+        }
+    }
 }
 
 usize NetPlacementWriter::ReserveBlocks(usize count) noexcept {
@@ -76,7 +146,7 @@ usize NetPlacementWriter::ReserveBlocks(usize count) noexcept {
     return math::Min(blocks_.Size(), wanted);
 }
 
-NetJobTimes NetPlacementWriter::Update(NetJobRunner* jobs) noexcept {
+NetJobTimes NetPlacementWriter::Update(NetJobRunner* jobs, bool areAudiencesFollowed) noexcept {
     ROCKS_ASSERT(writing_.IsEmpty());
     Exchange(moved_, writing_);
     Exchange(repeats_, writingRepeats_);
@@ -86,29 +156,29 @@ NetJobTimes NetPlacementWriter::Update(NetJobRunner* jobs) noexcept {
     {
         // 빌린 주소는 이 문맥에서만 쓴다.
         const ObjectAccessScope scope(world_.Access());
-        const Span<const MovedActor> moved = writing_.View();
         // 꺼낸 뒤로 무엇이 바뀌었으면 읽어 둔 표시를 믿을 수 없다.
-        const bool canRead = readsAtOnce_ && !writingRepeats_.isLost && takenMarks_ == Now();
-        const usize blocks = canRead ? ReserveBlocks(moved.Size()) : 0;
-        usize from = 0;
-        for (bool isAtOnce = blocks != 0; isAtOnce && from < moved.Size();) {
-            const Span<const MovedActor> part = moved.Mid(from, blocks * BlockSize);
-            isAtOnce = UpdateBlocks(part, runner, work);
-            from += part.Size();
-        }
-
-        for (; from < moved.Size(); ++from) {
-            (void)WriteOne(moved[from], nullptr, 0);
-        }
+        bool isAtOnce = readsAtOnce_ && !writingRepeats_.isLost && takenMarks_ == Now();
+        WriteAll(writing_.View(), runner, work, isAtOnce);
+        // 속도가 있던 것은 이동이 적히지 않았어도 다시 읽는다. 멈췄으면 0이 나가야 한다.
+        CollectStill(areAudiencesFollowed);
+        WriteAll(still_.View(), runner, work, isAtOnce);
     }
 
+    const usize still = still_.Size();
+    still_.Clear();
+    stillTrim_.EndPass(still, still_);
+    // 목록 둘이 번갈아 비므로 저마다 센다.
+    const usize wasMoving = moving_.objects.Size();
+    moving_.objects.Clear();
+    moving_.trim.EndPass(wasMoving, moving_.objects);
+    ClearAll(moving_.bits);
+    ClearAll(written_);
+    Exchange(moving_, nextMoving_);
     const usize used = writing_.Size();
     writing_.Clear();
     taken_.Clear();
     if (writingRepeats_.hasAny) {
-        for (uint64& word : writingRepeats_.bits) {
-            word = 0;
-        }
+        ClearAll(writingRepeats_.bits);
     }
 
     writingRepeats_.hasAny = false;
@@ -123,6 +193,21 @@ NetJobTimes NetPlacementWriter::Update(NetJobRunner* jobs) noexcept {
     }
 
     return work;
+}
+
+void NetPlacementWriter::WriteAll(Span<const MovedActor> moved, NetJobRunner& runner,
+                                  NetJobTimes& work, bool& isAtOnce) noexcept {
+    const usize blocks = isAtOnce ? ReserveBlocks(moved.Size()) : 0;
+    usize from = 0;
+    while (blocks != 0 && isAtOnce && from < moved.Size()) {
+        const Span<const MovedActor> part = moved.Mid(from, blocks * BlockSize);
+        isAtOnce = UpdateBlocks(part, runner, work);
+        from += part.Size();
+    }
+
+    for (; from < moved.Size(); ++from) {
+        isAtOnce = WriteOne(moved[from], nullptr, 0) && isAtOnce;
+    }
 }
 
 bool NetPlacementWriter::UpdateBlocks(Span<const MovedActor> moved, NetJobRunner& runner,
@@ -165,7 +250,8 @@ void NetPlacementWriter::Borrow(Block& block, Span<const MovedActor> moved) noex
     for (uint32 index = 0; index < count; ++index) {
         const MovedActor& entry = moved[index];
         const NetObjectId object = replication_.Find(entry.actor);
-        block.items[index] = Planned{.object = object};
+        block.items[index] =
+            Planned{.object = object, .ownMoved = entry.ownMoved || IsMarked(moving_.bits, object)};
         // 딸린 것은 붙은 곳을 기억해야 하고, 순간이동은 횟수를 올려야 한다. 두 번 꺼낸 것은 앞의
         // 것을 쓴 뒤에 뒤의 것을 읽어야 한다.
         if (object.IsNull() || entry.teleported || entry.ownTeleported ||
@@ -234,7 +320,7 @@ void NetPlacementWriter::Read(Block& block, Span<const MovedActor> moved) noexce
         }
 
         Planned& item = block.items[index];
-        if (isAttached && !entry.ownMoved) {
+        if (isAttached && !item.ownMoved) {
             item.path = Path::Carried;
             continue;
         }
@@ -254,12 +340,18 @@ void NetPlacementWriter::Read(Block& block, Span<const MovedActor> moved) noexce
     }
 }
 
-bool NetPlacementWriter::WriteOne(const MovedActor& moved, const Block* block,
+bool NetPlacementWriter::WriteOne(const MovedActor& taken, const Block* block,
                                   uint32 index) noexcept {
-    const NetObjectId object = replication_.Find(moved.actor);
+    const NetObjectId object = replication_.Find(taken.actor);
     if (object.IsNull()) {
         return true;
     }
+
+    // 속도가 있던 것은 부모만 움직였어도 멈춘 뒤의 0을 써야 한다. 쓰지 못한 것도 그렇게 되돌린다.
+    // 되돌린 것은 World에 있으므로 이번 패스에 다시 쓰지 않는다. 다시 붙은 것일 수 있다.
+    MovedActor moved = taken;
+    moved.ownMoved = moved.ownMoved || IsMarked(moving_.bits, object);
+    Mark(written_, object);
 
     // 게임이 재정의한 Velocity와 부모의 GetSocketTransform이 이 안에서 불린다. 거기서 뒤 차례의
     // 것을 옮기거나 떼거나 없앨 수 있다. 되돌려 적는 것은 이쪽이 한 일이라 견준 뒤에 한다.
@@ -280,7 +372,8 @@ bool NetPlacementWriter::WriteOne(const MovedActor& moved, const Block* block,
                            .teleported = moved.teleported,
                            .ownMoved = moved.ownMoved,
                            .ownTeleported = moved.ownTeleported,
-                           .velocity = velocity ? &*velocity : nullptr},
+                           .velocity = velocity ? &*velocity : nullptr,
+                           .moved = &moved},
                           isMoving)
                         .IsOk();
     }
@@ -290,8 +383,7 @@ bool NetPlacementWriter::WriteOne(const MovedActor& moved, const Block* block,
     if (!isWritten) {
         world_.MarkActorMoved(moved);
     } else if (isMoving) {
-        // 멈추는 순간에는 이동이 없다. 한 번 더 읽어야 0이 나간다.
-        MarkMoving(moved.actor);
+        KeepMoving(moved.actor, object);
     }
 
     return isSame;

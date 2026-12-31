@@ -80,10 +80,12 @@ public:
     Result<Span<const MovedActor>> Take() noexcept;
 
     // Take가 꺼낸 Actor의 배치를 쓴다. 꺼내지 않은 것은 쓰지 않는다. 받는 연결을 아직 맞추지 않은
-    // 것이기 때문이다. 쓰지 못한 것은 다시 표시한다. NetServerReplication::BeginPass 앞에 부른다.
-    // 소유 연결이 정해진 뒤여야 한다. 쓸 값을 구하는 일을 jobs로 나눈다. null이면 혼자 한다.
-    // 돌려주는 것은 나눠 돈 일의 시간이다.
-    NetJobTimes Update(NetJobRunner* jobs = nullptr) noexcept;
+    // 것이기 때문이다. 앞 패스에 속도가 있던 것은 꺼내지 않았어도 다시 읽는다.
+    // areAudiencesFollowed가 거짓이면 받는 연결을 끝까지 맞추지 못한 패스라, 그것도 다음으로
+    // 미룬다. 쓰지 못한 것은 다시 표시한다. NetServerReplication::BeginPass 앞에 부른다. 소유
+    // 연결이 정해진 뒤여야 한다. 쓸 값을 구하는 일을 jobs로 나눈다. null이면 혼자 한다. 돌려주는
+    // 것은 나눠 돈 일의 시간이다.
+    NetJobTimes Update(NetJobRunner* jobs = nullptr, bool areAudiencesFollowed = true) noexcept;
 
     // 복제를 끝내기 직전이다. 마지막 자리를 쓴다. 실패한 것은 마지막으로 쓴 값이 간다.
     void WriteLast(ObjectHandle actor) noexcept;
@@ -109,6 +111,11 @@ public:
     // 빠른 길로 간 횟수다. 부모만 움직여 쓸 것이 없던 것도 센다.
     uint64 WrittenAtOnce() const noexcept {
         return writtenAtOnce_;
+    }
+
+    // 속도가 있어 다음 Update가 다시 읽을 것의 수다. 그사이 등록을 푼 것도 센다.
+    usize MovingCount() const noexcept {
+        return moving_.objects.Size();
     }
 
     // 한 번에 빌리는 묶음의 수를 줄인다. 시험이 적은 수로 묶음의 끝을 지날 때 쓴다.
@@ -159,6 +166,8 @@ private:
         NetObjectId object{};
         ObjectHandle root{};
         ObjectHandle transform{};
+        // 부모만 움직였어도 속도가 있던 것은 다시 읽는다.
+        bool ownMoved = false;
         Transform place{};
         uint8 absolute = 0;
         Path path = Path::Steps;
@@ -192,6 +201,14 @@ private:
         bool isLost = false;
     };
 
+    // 속도가 있던 객체다. 멈추는 순간에는 이동이 적히지 않으므로 다음 패스에 한 번 더 읽는다.
+    struct Moving {
+        Array<NetObjectId> objects;
+        // 자리의 번호로 찾는다. objects에 든 것이다.
+        Array<uint64> bits;
+        NetListTrim trim;
+    };
+
     struct WriteRequest {
         ObjectHandle actor{};
         // null이면 아직 등록하지 않았다.
@@ -206,6 +223,9 @@ private:
         bool last = false;
         // 이미 읽은 속도다. null이면 읽는다. 게임이 재정의할 수 있어 하나에 한 번만 부른다.
         const Vec3d* velocity = nullptr;
+        // null이 아니면 꺼낸 뒤에 더 적힌 순간이동을 여기에 더하고, 이것의 순간이동을 쓴다. 자리는
+        // 지금 것을 읽으므로 횟수도 함께 나가야 한다.
+        MovedActor* moved = nullptr;
     };
 
     Marks Now() const noexcept;
@@ -214,6 +234,12 @@ private:
     bool IsRepeated(NetObjectId object) const noexcept;
     // count개를 빌릴 묶음을 잡는다. 모자라면 있는 만큼이고, 하나도 없으면 0이다.
     usize ReserveBlocks(usize count) noexcept;
+    // 모두 쓰고 거리에 알린다. isAtOnce가 거짓이면 한 단계씩 쓴다. 쓰는 동안 읽어 둔 것을 믿을 수
+    // 없게 되면 거짓으로 바꾼다.
+    void WriteAll(Span<const MovedActor> moved, NetJobRunner& runner, NetJobTimes& work,
+                  bool& isAtOnce) noexcept;
+    // 앞 패스에 속도가 있었고 이번에 아직 쓰지 않은 것을 still_에 모은다.
+    void CollectStill(bool areAudiencesFollowed) noexcept;
     // moved를 빌려 worker가 읽고, 꺼낸 순서로 쓴다. blocks_의 자리를 넘지 않는다. 쓰는 동안 읽어 둔
     // 것이 옛것이 되었으면 거짓이다. 그때부터는 한 단계씩 썼다.
     bool UpdateBlocks(Span<const MovedActor> moved, NetJobRunner& runner,
@@ -224,12 +250,16 @@ private:
     static void Read(Block& block, Span<const MovedActor> moved) noexcept;
     // 하나를 쓰고 거리에 알린다. block이 null이면 한 단계씩 쓴다. 그동안 게임이 무엇을 바꿨으면
     // 거짓이다.
-    bool WriteOne(const MovedActor& moved, const Block* block, uint32 index) noexcept;
+    bool WriteOne(const MovedActor& taken, const Block* block, uint32 index) noexcept;
     // velocity가 있으면 그것을 쓰고, 없으면 Actor::Velocity를 부른다.
     Result<ActorState> ReadActor(ObjectHandle actor, const Vec3d* velocity) const noexcept;
     // isMoving이 참이면 속도가 있다. 멈추는 순간에는 이동이 없으므로 부른 쪽이 다시 표시해야 0이
     // 나간다.
     Result<void> Write(const WriteRequest& request, bool& isMoving) noexcept;
+    // 속도가 있다. 다음 패스에 다시 읽게 한다. 적을 메모리가 없으면 움직인 것으로 표시한다.
+    void KeepMoving(ObjectHandle actor, NetObjectId object) noexcept;
+    // 꺼낸 뒤에 더 적힌 moved.actor의 순간이동을 moved로 옮긴다.
+    void TakeLaterTeleport(MovedActor& moved) noexcept;
     // 스스로 움직인 것으로 표시한다. 자리만 바뀐 것이다.
     void MarkMoving(ObjectHandle actor) noexcept;
     // Read가 구한 것을 쓴다(Docs/Design/GameNetworking 7.48절). 거짓이면 아무것도 바꾸지 않았으므로
@@ -287,6 +317,14 @@ private:
     // moved_와 writing_의 것이다.
     Repeats repeats_;
     Repeats writingRepeats_;
+    // 앞 패스에 속도가 있던 것과 이번 패스에 있는 것이다.
+    Moving moving_;
+    Moving nextMoving_;
+    // 이번 Update가 쓰려 한 것이다. moving_의 것은 모두 적을 자리가 있다.
+    Array<uint64> written_;
+    // 이동이 적히지 않았지만 다시 읽을 것이다.
+    Array<MovedActor> still_;
+    NetListTrim stillTrim_;
     // 마지막으로 성공한 Take가 끝난 때다.
     Marks takenMarks_{};
     // 늘기만 하고 MaxBlocks를 넘지 않는다.

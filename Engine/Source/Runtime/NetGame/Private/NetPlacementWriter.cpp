@@ -26,7 +26,14 @@ NetPlacementWriter::NetPlacementWriter(World& world, NetServerReplication& repli
     : world_(world), replication_(replication), source_(source), interest_(interest),
       moved_(NetAllocator()), taken_(NetAllocator()), writing_(NetAllocator()),
       repeats_{.bits = Array<uint64>(NetAllocator())},
-      writingRepeats_{.bits = Array<uint64>(NetAllocator())}, blocks_(NetAllocator()),
+      writingRepeats_{.bits = Array<uint64>(NetAllocator())},
+      moving_{.objects = Array<NetObjectId>(NetAllocator()),
+              .bits = Array<uint64>(NetAllocator()),
+              .trim = {}},
+      nextMoving_{.objects = Array<NetObjectId>(NetAllocator()),
+                  .bits = Array<uint64>(NetAllocator()),
+                  .trim = {}},
+      written_(NetAllocator()), still_(NetAllocator()), blocks_(NetAllocator()),
       fields_(NetAllocator()), links_(NetAllocator()), recheck_(NetAllocator()),
       toldUnreachable_(NetAllocator()), toldInvalid_(NetAllocator()), toldSocket_(NetAllocator()),
       toldLoose_(NetAllocator()) {
@@ -280,6 +287,14 @@ Result<void> NetPlacementWriter::Write(const WriteRequest& request, bool& isMovi
         return Result<void>::Failure(state.Error());
     }
 
+    bool isTeleported = request.teleported;
+    bool isOwnTeleported = request.ownTeleported;
+    if (request.moved != nullptr) {
+        TakeLaterTeleport(*request.moved);
+        isTeleported = request.moved->teleported;
+        isOwnTeleported = request.moved->ownTeleported;
+    }
+
     auto known = world_.With<NetTransform>(
         transform, [](NetTransform& value) noexcept { return value.Placement(); });
     if (!known) {
@@ -297,7 +312,7 @@ Result<void> NetPlacementWriter::Write(const WriteRequest& request, bool& isMovi
     if (current.mode == NetPlacementMode::None && !follows && IsKeptInPlace(actor)) {
         // 받는 쪽에도 저장된 자리에 있다.
         next.teleports =
-            request.ownTeleported ? NetPlacement::NextCount(current.teleports) : current.teleports;
+            isOwnTeleported ? NetPlacement::NextCount(current.teleports) : current.teleports;
         auto written = world_.With<NetTransform>(
             transform, [&](NetTransform& value) noexcept { value.SetPlacement(next); });
         if (!written) {
@@ -316,8 +331,7 @@ Result<void> NetPlacementWriter::Write(const WriteRequest& request, bool& isMovi
     }
 
     // 월드 값으로 보내는 것만 부모와 함께 순간이동한다. 붙은 것의 상대 값은 이어진다.
-    const bool teleported =
-        next.mode == NetPlacementMode::World ? request.teleported : request.ownTeleported;
+    const bool teleported = next.mode == NetPlacementMode::World ? isTeleported : isOwnTeleported;
     next.teleports = teleported ? NetPlacement::NextCount(current.teleports) : current.teleports;
     bool repaired = NetPlacementSource::Repair(next, current);
     // 용접된 동안의 속도는 부모의 것이라 받는 쪽도 부모에서 읽는다. 끝낼 때는 부모가 없을 수 있다.

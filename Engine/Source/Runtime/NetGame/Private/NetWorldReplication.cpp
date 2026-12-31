@@ -242,7 +242,7 @@ Result<void> NetWorldReplication::RemoveGroup(NetGroupId group) noexcept {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    FollowAudiences();
+    (void)FollowAudiences();
     return replication_.RemoveGroup(group);
 }
 
@@ -260,8 +260,8 @@ void NetWorldReplication::Prepare() noexcept {
 
 void NetWorldReplication::Capture(uint32 serverTick, const NetInterestPass& pass,
                                   NetJobRunner* jobs) noexcept {
-    FollowAudiences();
-    replication_.NotePrepareWork(placements_.Update(jobs));
+    const bool areFollowed = FollowAudiences();
+    replication_.NotePrepareWork(placements_.Update(jobs, areFollowed));
     interestSource_.Finish();
     componentStates_.Update(followedMarks_ == replication_.AudienceMarks());
     JudgePlaced();
@@ -702,7 +702,7 @@ void NetWorldReplication::LeaveOnClients(ObjectHandle actor) noexcept {
     ROCKS_ASSERT(stopping_.IsNull()); // 끝내는 동안 게임 코드를 부르지 않는다
     stopping_ = actor;
     // 같은 프레임에 붙은 것은 아직 앞의 묶음과 필터다. 맞추지 않으면 붙은 값으로 나가지 않는다.
-    FollowAudiences();
+    (void)FollowAudiences();
     if (placements_.CompanionCount() != 0 || !waiting_.IsEmpty()) {
         StopCompanionsOf(actor);
     }
