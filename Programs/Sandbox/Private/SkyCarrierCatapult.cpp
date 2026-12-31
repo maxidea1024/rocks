@@ -93,7 +93,7 @@ SkyCarrierPose Launching(double seconds) noexcept {
 } // namespace
 
 double SkyCarrierDeckSecondsAt(double lapSeconds) noexcept {
-    const double cycle = SkyCarrierTourLapSeconds() / CyclesPerLap;
+    const double cycle = SkyCarrierDeckLapSeconds() / CyclesPerLap;
     // 두 주기를 더해 음수가 되지 않게 한다.
     return rocks::math::Fmod(rocks::math::Max(lapSeconds, 0.0) - TourLaunchSeconds +
                                  SkyCarrierCatapultSeconds + 2.0 * cycle,
@@ -101,7 +101,7 @@ double SkyCarrierDeckSecondsAt(double lapSeconds) noexcept {
 }
 
 bool SkyCarrierCatapultAt(double deckSeconds, SkyCarrierCatapultState& state) noexcept {
-    const double cycle = SkyCarrierTourLapSeconds() / CyclesPerLap;
+    const double cycle = SkyCarrierDeckLapSeconds() / CyclesPerLap;
     const double launched = deckSeconds - SkyCarrierCatapultSeconds;
     // 착함은 앞 주기의 끝에서 시작한다.
     const double landing =

@@ -151,7 +151,7 @@ SkyCarrierPose PoseOf(const Turn& turn, double dt) noexcept {
 
 bool SkyCarrierFlybyAt(const rocks::Vec3d& origin, rocks::uint32 wing, double lapSeconds,
                        SkyCarrierPose& pose) noexcept {
-    const double lap = SkyCarrierTourLapSeconds();
+    const double lap = SkyCarrierDeckLapSeconds();
     const double seconds = rocks::math::Fmod(rocks::math::Max(lapSeconds, 0.0), lap);
     for (const Turn& turn : Turns) {
         const double dt = seconds - turn.second;

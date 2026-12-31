@@ -128,6 +128,11 @@
 //                                  --capture를 주면 보기 모드, 선택, mask, 붓의 화면을 그 이름 뒤에
 //                                  말을 붙여 남기고 색을 판정한 뒤 스스로 끝낸다. 주지 않으면 콘솔
 //                                  변수 terrain.debug_view_mode의 보기 모드로 창을 열어 둔다.
+//                                  --showcase sky-carrier-valley는 공중 항모 데모의 골짜기다(Docs/
+//                                  Design/SkyCarrierGlide.ko.md — 받는 인자는 terrain-holes와
+//                                  같다).
+//                                  --capture를 주면 활공 경로와 물가의 화면을 그 이름 뒤에 번호를
+//                                  붙여 남기고 스스로 끝낸다.
 //                                  사용자가 주지 않았으면 --set=render.screen_percentage=100을
 //                                  넣는다(픽셀의 색을 계산과 견준다).
 //                                  --window-size <W>x<H>는 창의 client 영역 크기(픽셀)다(기본
@@ -293,6 +298,7 @@ int Usage() noexcept {
             "[--graphics-menu <1-10>] [--graphics-options-check] "
             "[--graphics-choice <option>=<value>]... | --showcase terrain-holes | "
             "--showcase terrain-mountain | --showcase terrain-display | "
+            "--showcase sky-carrier-valley | "
             "--showcase texture-streaming|texture-streaming-whole] [--radia-view <1-13>] "
             "[--sky hdri|atmosphere] [--editor-source=<project>] "
             "[--level=<path>[?<options>]] [--view-tag=<tag>] "
@@ -800,12 +806,13 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             } else if (Is(showcase, "texture-streaming-whole")) {
                 options.showcase = sandbox::SandboxShowcase::TextureStreamingWhole;
             } else if (Is(showcase, "terrain-holes") || Is(showcase, "terrain-mountain") ||
-                       Is(showcase, "terrain-display")) {
+                       Is(showcase, "terrain-display") || Is(showcase, "sky-carrier-valley")) {
 #if SANDBOX_EDITOR_SOURCE
                 options.showcase =
                     Is(showcase, "terrain-holes")      ? sandbox::SandboxShowcase::TerrainHoles
                     : Is(showcase, "terrain-mountain") ? sandbox::SandboxShowcase::TerrainMountain
-                                                       : sandbox::SandboxShowcase::TerrainDisplay;
+                    : Is(showcase, "terrain-display")  ? sandbox::SandboxShowcase::TerrainDisplay
+                                                       : sandbox::SandboxShowcase::SkyCarrierValley;
 #else
                 fprintf(stderr,
                         "error: --showcase %.*s needs the SandboxSource target outside Release "

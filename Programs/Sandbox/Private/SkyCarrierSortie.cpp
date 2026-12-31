@@ -1,6 +1,7 @@
 #include "SkyCarrierSortie.h"
 
 #include "SkyCarrierCourse.h"
+#include "SkyCarrierGlide.h"
 #include "SkyCarrierLayout.h"
 #include "SkyCarrierSpline.h"
 #include "SkyCarrierTunnel.h"
@@ -169,6 +170,15 @@ bool SkyCarrierSortieAt(const rocks::Vec3d& origin, rocks::uint32 index, SkyCarr
         return true;
     }
 
+    if (leg == SkyCarrierSortieLeg::Glide) {
+        if (index != 0) {
+            return false;
+        }
+
+        pose = SkyCarrierGlidePoseAt(seconds);
+        return true;
+    }
+
     const double length =
         leg == SkyCarrierSortieLeg::Launch ? SkyCarrierLaunchSeconds : SkyCarrierReturnSeconds;
     if (index >= SkyCarrierSortieAircraft || seconds < 0.0 || seconds > length) {
@@ -213,6 +223,10 @@ ShowcaseTourPose SkyCarrierSortieCameraAt(const rocks::Vec3d& origin, SkyCarrier
 
     if (leg == SkyCarrierSortieLeg::Tunnel) {
         return SkyCarrierTunnelCameraAt(origin, seconds);
+    }
+
+    if (leg == SkyCarrierSortieLeg::Glide) {
+        return SkyCarrierGlideCameraAt(seconds);
     }
 
     ShowcaseTourPose camera;

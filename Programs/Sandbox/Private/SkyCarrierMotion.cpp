@@ -3,6 +3,7 @@
 #include "SkyCarrierCatapult.h"
 #include "SkyCarrierCourse.h"
 #include "SkyCarrierFlyby.h"
+#include "SkyCarrierGlide.h"
 #include "SkyCarrierSortie.h"
 #include "SkyCarrierTour.h"
 #include "SkyCarrierTunnel.h"
@@ -327,7 +328,7 @@ void SkyCarrierMotion::UpdateDeck(const SkyCarrierPose& ship) noexcept {
 void SkyCarrierMotion::UpdateSortie(bool touring, const SkyCarrierPose& ship) noexcept {
     SkyCarrierSortieLeg leg = SkyCarrierSortieLeg::Launch;
     double legSeconds = 0.0;
-    const bool flying = touring && SkyCarrierTourSortieAt(lapSeconds_, leg, legSeconds);
+    const bool flying = touring && SkyCarrierTourSortieAt(tourSeconds_, leg, legSeconds);
     rocks::Vec3d target;
     bool targeted = false;
     for (rocks::uint32 index = 0; index < sortie_.Size(); ++index) {
@@ -336,8 +337,12 @@ void SkyCarrierMotion::UpdateSortie(bool touring, const SkyCarrierPose& ship) no
             continue;
         }
 
-        const auto poseAt = [this, index, leg](double seconds, SkyCarrierPose& pose) noexcept {
-            return SkyCarrierSortieAt(shipLocation_, index, leg, seconds, pose);
+        // 활공은 컷마다 경로가 따로라, 다른 컷의 자리로 가속을 셈하지 않는다.
+        const auto poseAt = [this, index, leg, legSeconds](double seconds,
+                                                           SkyCarrierPose& pose) noexcept {
+            return (leg != SkyCarrierSortieLeg::Glide ||
+                    SkyCarrierGlideCutAt(seconds) == SkyCarrierGlideCutAt(legSeconds)) &&
+                   SkyCarrierSortieAt(shipLocation_, index, leg, seconds, pose);
         };
         SkyCarrierPose pose;
         const bool shown = flying && poseAt(legSeconds, pose);

@@ -1,0 +1,749 @@
+#include "ValleyShowcase.h"
+
+#include "PngFile.h"
+#include "SandboxSpawn.h"
+#include "ScreenHost.h"
+#include "ShowcasePicture.h"
+#include "SkyCarrierGlide.h"
+#include "SkyCarrierGlidePath.h"
+#include "SkyCarrierSky.h"
+#include "TerrainShowcaseSupport.h"
+#include "ValleyFiles.h"
+
+#include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/EditorPackageSet.h>
+#include <AssetDatabase/LogicalPath.h>
+#include <AssetDatabase/ProjectLayout.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/Quaternion.h>
+#include <Core/Math/Rotator.h>
+#include <Core/Math/Transform.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/NamePool.h>
+#include <Core/Text/String.h>
+#include <Core/Text/StringBuilder.h>
+#include <Gameplay/PlayerController.generated.h>
+#include <Gameplay/PlayerController.h>
+#include <Terrain/Actors/Terrain.generated.h>
+#include <Terrain/TerrainHeightCodec.h>
+#include <TerrainTools/Edit/TerrainDiscardChangeSink.h>
+#include <TerrainTools/World/TerrainCreate.h>
+#include <TerrainTools/World/TerrainCreateParams.h>
+#include <World/Actor.generated.h>
+#include <World/Camera/CameraComponent.generated.h>
+#include <World/Environment/HeightFog.generated.h>
+#include <World/Environment/HeightFog.h>
+#include <World/Environment/HeightFogComponent.generated.h>
+#include <World/Environment/HeightFogComponent.h>
+#include <World/Environment/SphereReflectionCaptureComponent.generated.h>
+#include <World/Environment/SphereReflectionCaptureComponent.h>
+#include <World/World.h>
+#include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
+#include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
+
+namespace sandbox {
+
+using namespace rocks;
+
+namespace {
+
+constexpr LogCategory LogValley{"Sandbox.Valley"};
+
+constexpr double CentimetersPerMeter = 100.0;
+constexpr int32 SubsectionQuads = 63;
+constexpr int32 Subsections = 2;
+// 가장 거친 지형 LOD다. 심은 것의 높이를 이 단계까지 재서 정했다(valley_ground.py).
+constexpr int32 CoarsestLod = 2;
+// 물의 높이(m)다(valley_land.py WATER).
+constexpr double WaterHeight = 14.0;
+
+constexpr const char* LandFile = "/Sources/Export/Valley/valley.land";
+constexpr const char* PlantsFile = "/Sources/Export/Valley/valley.plants";
+constexpr const char* LayerNames[ValleyLayerCount] = {"Grass", "Scree", "Rock"};
+
+// 한 종류를 거리마다 다른 메시로 그리는 단계 하나다. 거리는 cm다. 앞 단계가 옅어지는 동안 다음
+// 단계가 이미 서 있도록 구간을 겹친다.
+struct PlantLevel {
+    // 메시의 번호다(SM_<종류>_<번호>).
+    int32 mesh;
+    int32 from;
+    int32 fade;
+    int32 to;
+    // 땅의 한 변을 나누는 구역 수다. 가까이서만 그리는 단계는 잘게 나눠 먼 구역을 통째로 건너뛴다.
+    int32 zones;
+    bool castsShadow;
+};
+
+constexpr PlantLevel TreeLevels[] = {{0, 0, 6000, 7200, 8, true},
+                                     {1, 5800, 24000, 27000, 8, true},
+                                     {2, 23500, 120000, 120000, 4, true},
+                                     {2, 120000, 1800000, 1800000, 4, false}};
+constexpr PlantLevel SmallTreeLevels[] = {{0, 0, 3600, 4300, 8, true},
+                                          {1, 3400, 14000, 16000, 8, true},
+                                          {2, 13500, 60000, 60000, 4, true},
+                                          {2, 60000, 700000, 800000, 4, false}};
+constexpr PlantLevel BushLevels[] = {{0, 0, 3500, 4300, 8, true}, {1, 3400, 35000, 42000, 8, true}};
+constexpr PlantLevel StoneLevels[] = {{0, 0, 6000, 7000, 8, true},
+                                      {1, 5500, 90000, 110000, 8, true}};
+constexpr PlantLevel ReedLevels[] = {{0, 0, 4000, 5000, 8, true},
+                                     {1, 3900, 45000, 52000, 8, false}};
+constexpr PlantLevel FlowerLevels[] = {{0, 0, 1500, 1900, 8, true},
+                                       {1, 1300, 22000, 28000, 8, false}};
+
+struct PlantRule {
+    const char* prefix;
+    Span<const PlantLevel> levels;
+};
+
+// 이름이 prefix로 시작하는 첫 줄을 쓴다.
+const PlantRule PlantRules[] = {{"Fir", TreeLevels},        {"Broad", TreeLevels},
+                                {"Small", SmallTreeLevels}, {"Sapling", SmallTreeLevels},
+                                {"Bush", BushLevels},       {"Stone", StoneLevels},
+                                {"Log", StoneLevels},       {"Reed", ReedLevels},
+                                {"Bloom", FlowerLevels},    {"Fern", FlowerLevels}};
+
+// 심은 것과 물의 머티리얼이다. 셰이더 공급이 가라앉기를 기다리는 데 쓴다.
+constexpr const char* PlantMaterials[] = {
+    "MI_Fir_Leaf_0",     "MI_Fir_Leaf_1",     "MI_Fir_Bark_0",
+    "MI_Fir_Bark_1",     "MI_Fir_Far",        "MI_Broad_Leaf_0",
+    "MI_Broad_Leaf_1",   "MI_Broad_Bark_0",   "MI_Broad_Bark_1",
+    "MI_Broad_Far",      "MI_Small_Leaf_0",   "MI_Small_Leaf_1",
+    "MI_Small_Bark_0",   "MI_Small_Bark_1",   "MI_Small_Far",
+    "MI_Sapling_Leaf_0", "MI_Sapling_Leaf_1", "MI_Sapling_Bark_0",
+    "MI_Sapling_Bark_1", "MI_Sapling_Far",    "MI_Bush_Leaf_0",
+    "MI_Bush_Leaf_1",    "MI_Plants_0",       "MI_Plants_1",
+    "MI_Stone1",         "MI_Stone2",         "MI_Log",
+    "M_ValleyWater",     "M_ValleyFar"};
+
+// 인스턴스 컴포넌트 하나가 담는 가장 많은 수다(렌더러의 한도는 65,536개).
+constexpr usize MaxInstances = 60000;
+
+// 반사 캡처의 자리(골짜기 m)와 미치는 반지름(cm)이다.
+constexpr Vec3d LakeCapture(4596.0, 4032.0, 44.0);
+constexpr float LakeCaptureRadius = 420000.0f;
+
+// 골짜기 바닥에 깔리는 안개다. 첫 겹은 산허리까지 옅게 퍼져 먼 능선을 겹겹이 떼어 놓고, 둘째 겹은
+// 물과 풀밭 위에 얇게 눕는다. 하늘의 빛을 받으므로 색은 따로 주지 않는다.
+constexpr float FogDensity = 0.014f;
+constexpr float FogFalloff = 0.045f;
+constexpr float MistDensity = 0.05f;
+constexpr float MistFalloff = 0.9f;
+constexpr float FogDistance = 60000.0f;
+constexpr float FogScattering = 0.55f;
+
+// 컷마다 찍는 자리(컷 길이에 대한 비율)다.
+constexpr double CutShares[] = {0.04, 0.35, 0.65, 0.96};
+
+// 땅에 가까이 서서 보는 자리다. 자리와 보는 점은 골짜기 m이고 높이는 그 자리의 땅(물 위면 물)에서
+// 잰다.
+struct CloseView {
+    double eyeX;
+    double eyeY;
+    double eyeHeight;
+    double targetX;
+    double targetY;
+    double targetHeight;
+    float fieldOfView;
+};
+
+constexpr CloseView CloseViews[] = {
+    // 물가의 꽃과 풀, 물과 땅의 경계.
+    {3577.0, 3472.0, 1.0, 3590.0, 3462.0, 0.2, 55.0f},
+    {3577.0, 3472.0, 1.7, 3560.0, 3490.0, 0.3, 60.0f},
+    // 숲의 가장자리와 나무 밑동.
+    {3520.0, 3560.0, 1.7, 3490.0, 3590.0, 2.5, 65.0f},
+    {3500.0, 3580.0, 1.7, 3492.0, 3588.0, 0.4, 60.0f},
+    // 물 위에서 본 건너편이다. 산이 물에 비친다.
+    {4300.0, 3900.0, 6.0, 5000.0, 3400.0, 60.0, 65.0f},
+};
+
+static_assert(sizeof(CloseViews) / sizeof(CloseViews[0]) == 5);
+
+// 카메라를 바꾸고 셰이더 공급이 가라앉은 뒤 화면을 남길 때까지 더 그리는 프레임 수다.
+constexpr uint64 SettleFrames = 150;
+constexpr uint32 ScratchSlot = 200;
+
+Result<void> SpawnFailed(ErrorCode error) noexcept {
+    return Result<void>::Failure(error);
+}
+
+const PlantRule* RuleOf(StringView name) noexcept {
+    for (const PlantRule& rule : PlantRules) {
+        if (name.StartsWith(StringView(rule.prefix))) {
+            return &rule;
+        }
+    }
+
+    return nullptr;
+}
+
+// 땅의 가장 가까운 정점의 높이(m)다. 물에 잠긴 곳은 물의 높이다.
+double GroundAt(const ValleyLand& land, double x, double y) noexcept {
+    const auto index = [&land](double metres) noexcept {
+        return static_cast<usize>(math::Clamp(metres / static_cast<double>(land.cell) + 0.5, 0.0,
+                                              static_cast<double>(land.size - 1)));
+    };
+    const usize vertex = index(y) * static_cast<usize>(land.size) + index(x);
+    const double height =
+        static_cast<double>(TerrainHeightCodec::ToLocalHeight(land.heights[vertex])) *
+        static_cast<double>(land.cell);
+    return math::Max(height, WaterHeight);
+}
+
+// 다 정한 뒤 스폰을 끝내는 인스턴스 컴포넌트 하나를 둔다.
+Result<void> SpawnInstances(World& world, AssetId mesh, const PlantLevel& level,
+                            Span<const Transform> places) noexcept {
+    auto actor = world.SpawnActorDeferred<Actor>(SpawnParams::At(Transform::Identity()));
+    if (!actor) {
+        return SpawnFailed(actor.Error());
+    }
+
+    auto component = world.AddComponent<InstancedStaticMeshComponent>(actor.Value());
+    if (!component) {
+        return SpawnFailed(component.Error());
+    }
+
+    SystemAllocator allocator;
+    SoftObjectRef<StaticMesh> reference(allocator);
+    reference.asset = mesh;
+    auto set = world.With<InstancedStaticMeshComponent>(
+        component.Value(), [&](InstancedStaticMeshComponent& value) noexcept -> Result<void> {
+            value.SetMobility(ComponentMobility::Static);
+            value.SetCastShadow(level.castsShadow);
+            value.SetAffectDistanceFieldLighting(false);
+            value.SetAffectDynamicIndirectLighting(false);
+            value.SetVisibleInRayTracing(false);
+            value.SetReceivesDecals(false);
+            value.SetGenerateOverlapEvents(false);
+            value.SetCanEverAffectNavigation(false);
+            value.SetInstanceMinDrawDistance(level.from);
+            value.SetCullDistances(level.fade, level.to);
+            if (auto off = value.SetDisableCollision(true); !off) {
+                return off;
+            }
+
+            if (auto off = value.SetCollisionEnabled(CollisionEnabled::NoCollision); !off) {
+                return off;
+            }
+
+            if (auto given = value.SetStaticMesh(reference); !given) {
+                return given;
+            }
+
+            return value.AddInstances(places);
+        });
+    if (!set) {
+        return set;
+    }
+
+    return world.FinishSpawning(actor.Value());
+}
+
+} // namespace
+
+ValleyShowcase::ValleyShowcase(Allocator& allocator, EditorPackageSet& packages,
+                               const char* capturePath) noexcept
+    : allocator_(allocator), packages_(packages), capturePath_(capturePath), supply_(allocator),
+      materials_(allocator), cameras_(allocator) {
+}
+
+Result<void> ValleyShowcase::Populate(World& world) noexcept {
+    ValleyLand land(allocator_);
+    Array<ValleyPlants> plants(allocator_);
+    String path(allocator_);
+    if (auto named = path.TryAppend(packages_.Layout().Root()); !named) {
+        return named;
+    }
+
+    const usize root = path.View().ByteCount();
+    if (auto named = path.TryAppend(LandFile); !named) {
+        return named;
+    }
+
+    if (auto read = ReadValleyLand(allocator_, path.View(), land); !read) {
+        return read;
+    }
+
+    String plantsPath(allocator_);
+    if (auto named = plantsPath.TryAppend(path.View().SliceBytes(0, root)); !named) {
+        return named;
+    }
+
+    if (auto named = plantsPath.TryAppend(PlantsFile); !named) {
+        return named;
+    }
+
+    const double extent = (land.size - 1) * static_cast<double>(land.cell);
+    if (extent != SkyCarrierValleyExtent) {
+        Log::Error(LogValley, "The land is {Extent} m wide, but the flight expects {Expected} m",
+                   extent, SkyCarrierValleyExtent);
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    if (auto read = ReadValleyPlants(allocator_, plantsPath.View(), extent, plants); !read) {
+        return read;
+    }
+
+    if (auto spawned = SpawnLand(world, land); !spawned) {
+        return spawned;
+    }
+
+    for (const ValleyPlants& kind : plants) {
+        if (auto planted = Plant(world, kind); !planted) {
+            return planted;
+        }
+    }
+
+    if (auto spawned = SpawnHorizon(world); !spawned) {
+        return spawned;
+    }
+
+    if (auto spawned = SpawnFog(world); !spawned) {
+        return spawned;
+    }
+
+    if (auto spawned = SpawnReflections(world); !spawned) {
+        return spawned;
+    }
+
+    if (auto collected = CollectTerrainMaterials(world, terrainGuid_, allocator_, materials_);
+        !collected) {
+        return collected;
+    }
+
+    for (const char* name : PlantMaterials) {
+        auto material = FindAsset("Materials", StringView(name));
+        if (!material) {
+            return Result<void>::Failure(material.Error());
+        }
+
+        if (auto added = materials_.TryPushBack(material.Value()); !added) {
+            return added;
+        }
+    }
+
+    // 가까운 화면의 높이는 땅을 알아야 정하므로 카메라의 자리를 지금 적어 둔다.
+    for (usize index = 0; index < CloseViewCount; ++index) {
+        const CloseView& view = CloseViews[index];
+        closeEyes_[index] = SkyCarrierValleyToWorld(
+            Vec3d(view.eyeX, view.eyeY, GroundAt(land, view.eyeX, view.eyeY) + view.eyeHeight));
+        closeTargets_[index] = SkyCarrierValleyToWorld(
+            Vec3d(view.targetX, view.targetY,
+                  GroundAt(land, view.targetX, view.targetY) + view.targetHeight));
+    }
+
+    return supply_.SetMaterials(materials_.View());
+}
+
+Result<AssetId> ValleyShowcase::FindAsset(const char* folder, StringView name) noexcept {
+    char text[160];
+    FixedStringBuilder path{Span<char>(text)};
+    if (!path.TryAppendFormat("/Game/SkyCarrier/Valley/{}/{}", StringView(folder), name)) {
+        return Result<AssetId>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    auto logical = ParseLogicalPath(allocator_, path.View());
+    if (!logical) {
+        return Result<AssetId>::Failure(logical.Error());
+    }
+
+    auto found = packages_.Index()->FindByPath(logical.Value());
+    if (!found) {
+        Log::Error(LogValley, "{Path} was not found ({Error}); run {Script}", path.View(),
+                   ErrorCodeName(found.Error()),
+                   StringView("SkyCarrierContent/Sources/Valley/make_valley_content.py"));
+        return Result<AssetId>::Failure(found.Error());
+    }
+
+    return Result<AssetId>::Success(found.Value()->id);
+}
+
+Result<void> ValleyShowcase::SpawnLand(World& world, const ValleyLand& land) noexcept {
+    constexpr int32 ComponentQuads = SubsectionQuads * Subsections;
+    if ((land.size - 1) % ComponentQuads != 0) {
+        Log::Error(LogValley, "A land of {Size} vertices does not fill whole terrain components",
+                   land.size);
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    TerrainCreateTargetLayer layers[ValleyLayerCount];
+    for (usize layer = 0; layer < ValleyLayerCount; ++layer) {
+        auto name = world.Objects().Names()->TryIntern(StringView(LayerNames[layer]));
+        if (!name) {
+            return Result<void>::Failure(name.Error());
+        }
+
+        char text[32];
+        FixedStringBuilder info{Span<char>(text)};
+        if (!info.TryAppendFormat("LI_{}", StringView(LayerNames[layer]))) {
+            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        auto asset = FindAsset("Ground", info.View());
+        if (!asset) {
+            return Result<void>::Failure(asset.Error());
+        }
+
+        layers[layer].name = name.Value();
+        layers[layer].layerInfo = asset.Value();
+        layers[layer].weights = land.weights[layer].View();
+    }
+
+    auto material = FindAsset("Materials", "M_ValleyGround");
+    if (!material) {
+        return Result<void>::Failure(material.Error());
+    }
+
+    // 세 축의 scale이 같아야 옆에서 투영한 텍스처가 찌그러지지 않는다.
+    const double scale = static_cast<double>(land.cell) * CentimetersPerMeter;
+    TerrainCreateParams params;
+    params.sizing.subsectionSizeQuads = SubsectionQuads;
+    params.sizing.numSubsections = Subsections;
+    params.sizing.componentCountX = (land.size - 1) / ComponentQuads;
+    params.sizing.componentCountY = params.sizing.componentCountX;
+    params.scale = Vec3d(scale, scale, scale);
+    params.material = material.Value();
+    params.targetLayers = Span<const TerrainCreateTargetLayer>(layers, ValleyLayerCount);
+    TerrainDiscardChangeSink sink;
+    auto terrain = CreateTerrain(world, params, land.heights.View(), sink);
+    if (!terrain) {
+        return Result<void>::Failure(terrain.Error());
+    }
+
+    auto guid = world.With<Terrain>(terrain.Value(), [](Terrain& value) noexcept {
+        value.maxLodLevel = CoarsestLod;
+        return value.terrainGuid;
+    });
+    if (!guid) {
+        return Result<void>::Failure(guid.Error());
+    }
+
+    terrainGuid_ = guid.Value();
+    return ProcessShowcaseTerrain(world, terrainGuid_, packages_);
+}
+
+Result<void> ValleyShowcase::Plant(World& world, const ValleyPlants& plants) noexcept {
+    const PlantRule* rule = RuleOf(plants.Name());
+    if (rule == nullptr) {
+        Log::Error(LogValley, "There is no rule for drawing plants of kind {Kind}", plants.Name());
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    uint32 components = 0;
+    Array<Transform> places(allocator_);
+    for (const PlantLevel& level : rule->levels) {
+        char text[48];
+        FixedStringBuilder name{Span<char>(text)};
+        if (!name.TryAppendFormat("SM_{}_{}", plants.Name(), level.mesh)) {
+            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        auto mesh = FindAsset("Meshes", name.View());
+        if (!mesh) {
+            return Result<void>::Failure(mesh.Error());
+        }
+
+        const double zone = SkyCarrierValleyExtent * CentimetersPerMeter / level.zones;
+        const auto zoneOf = [&](double at) noexcept {
+            return math::Clamp(
+                static_cast<int32>((at + SkyCarrierValleyExtent * CentimetersPerMeter * 0.5) /
+                                   zone),
+                0, level.zones - 1);
+        };
+        for (int32 wanted = 0; wanted < level.zones * level.zones; ++wanted) {
+            places.Clear();
+            for (const Transform& place : plants.places) {
+                if (zoneOf(place.translation.y) * level.zones + zoneOf(place.translation.x) !=
+                    wanted) {
+                    continue;
+                }
+
+                if (auto added = places.TryPushBack(place); !added) {
+                    return added;
+                }
+            }
+
+            for (usize first = 0; first < places.Size(); first += MaxInstances) {
+                const usize count = math::Min(MaxInstances, places.Size() - first);
+                if (auto spawned =
+                        SpawnInstances(world, mesh.Value(), level,
+                                       Span<const Transform>(places.Data() + first, count));
+                    !spawned) {
+                    return spawned;
+                }
+
+                ++components;
+            }
+        }
+    }
+
+    Log::Info(LogValley, "{Kind}: {Count} planted, {Components} instance components", plants.Name(),
+              plants.places.Size(), components);
+    return Result<void>::Success();
+}
+
+Result<void> ValleyShowcase::SpawnHorizon(World& world) noexcept {
+    auto water = FindAsset("Meshes", "SM_ValleyWater");
+    auto far = FindAsset("Meshes", "SM_ValleyFar");
+    if (!water || !far) {
+        return Result<void>::Failure(!water ? water.Error() : far.Error());
+    }
+
+    Transform at = Transform::Identity();
+    if (auto spawned = SpawnMesh(world, far.Value(), at); !spawned) {
+        return spawned;
+    }
+
+    at.translation.z = WaterHeight * CentimetersPerMeter;
+    return SpawnMesh(world, water.Value(), at);
+}
+
+Result<void> ValleyShowcase::SpawnReflections(World& world) noexcept {
+    Transform at = Transform::Identity();
+    at.translation = SkyCarrierValleyToWorld(LakeCapture);
+    auto actor = world.SpawnActorDeferred<Actor>(SpawnParams::At(at));
+    if (!actor) {
+        return SpawnFailed(actor.Error());
+    }
+
+    auto capture = world.AddComponent<SphereReflectionCaptureComponent>(actor.Value());
+    if (!capture) {
+        return SpawnFailed(capture.Error());
+    }
+
+    auto set = world.With<SphereReflectionCaptureComponent>(
+        capture.Value(), [](SphereReflectionCaptureComponent& value) noexcept {
+            return value.SetInfluenceRadius(LakeCaptureRadius);
+        });
+    if (!set) {
+        return set;
+    }
+
+    return world.FinishSpawning(actor.Value());
+}
+
+Result<void> ValleyShowcase::SpawnFog(World& world) noexcept {
+    Transform at = Transform::Identity();
+    at.translation.z = WaterHeight * CentimetersPerMeter;
+    auto actor = world.SpawnActorDeferred<HeightFog>(SpawnParams::At(at));
+    if (!actor) {
+        return SpawnFailed(actor.Error());
+    }
+
+    auto root = world.With<Actor>(actor.Value(),
+                                  [](Actor& value) noexcept { return value.RootComponent(); });
+    if (!root) {
+        return SpawnFailed(root.Error());
+    }
+
+    HeightFogSettings settings;
+    settings.fogDensity = FogDensity;
+    settings.fogHeightFalloff = FogFalloff;
+    settings.secondFogData.fogDensity = MistDensity;
+    settings.secondFogData.fogHeightFalloff = MistFalloff;
+    settings.enableVolumetricFog = true;
+    settings.volumetricFogDistance = FogDistance;
+    settings.volumetricFogScatteringDistribution = FogScattering;
+    auto set =
+        world.With<HeightFogComponent>(root.Value(), [&settings](HeightFogComponent& fog) noexcept {
+            return fog.SetSettings(settings);
+        });
+    if (!set) {
+        return set;
+    }
+
+    return world.FinishSpawning(actor.Value());
+}
+
+Result<void> ValleyShowcase::SpawnSurroundings(World& world) noexcept {
+    auto clouds = FindAsset("Materials", "M_ValleyClouds");
+    if (!clouds) {
+        return Result<void>::Failure(clouds.Error());
+    }
+
+    SkyCarrierSkyParts sky;
+    return SpawnSkyCarrierSky(world, SkyCarrierSkyKind::Valley, {AssetId{}, clouds.Value()}, sky);
+}
+
+Result<void> ValleyShowcase::SpawnCameras(World& world) noexcept {
+    const auto place = [&](const Vec3d& eye, const Rotator<double>& rotation,
+                           float fieldOfView) noexcept -> Result<void> {
+        Transform at = Transform::Identity();
+        at.translation = eye;
+        at.rotation = rotation.ToQuaternion();
+        auto actor = world.SpawnActor<Actor>();
+        if (!actor) {
+            return SpawnFailed(actor.Error());
+        }
+
+        auto camera = world.AddComponent<CameraComponent>(actor.Value());
+        if (!camera) {
+            return SpawnFailed(camera.Error());
+        }
+
+        auto set = world.With<CameraComponent>(
+            camera.Value(), [&](CameraComponent& value) noexcept -> Result<void> {
+                if (auto placed = value.SetRelativeTransform(at); !placed) {
+                    return placed;
+                }
+
+                return value.SetFieldOfView(fieldOfView);
+            });
+        if (!set) {
+            return set;
+        }
+
+        return cameras_.TryPushBack(actor.Value());
+    };
+
+    for (uint32 cut = 0; cut < SkyCarrierGlideCutCount; ++cut) {
+        const double start = SkyCarrierGlideCutStart(cut);
+        for (const double share : CutShares) {
+            const ShowcaseTourPose pose =
+                SkyCarrierGlideCameraAt(start + share * (SkyCarrierGlideCutStart(cut + 1) - start));
+            if (auto placed =
+                    place(pose.location, pose.rotation, static_cast<float>(pose.fieldOfView));
+                !placed) {
+                return placed;
+            }
+        }
+    }
+
+    for (usize index = 0; index < CloseViewCount; ++index) {
+        if (auto placed =
+                place(closeEyes_[index],
+                      Rotator<double>::FromDirection(closeTargets_[index] - closeEyes_[index]),
+                      CloseViews[index].fieldOfView);
+            !placed) {
+            return placed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool ValleyShowcase::Fail(const char* what, ErrorCode error) noexcept {
+    Log::Error(LogValley, "The valley showcase could not {What}: {Error}", StringView(what),
+               ErrorCodeName(error));
+    failed_ = true;
+    return true;
+}
+
+bool ValleyShowcase::Update(const SourceShowcaseFrame& frame) noexcept {
+    if (failed_ || (surrounded_ && shot_ == cameras_.Size())) {
+        return true;
+    }
+
+    if (!surrounded_) {
+        surrounded_ = true;
+        if (auto spawned = SpawnSurroundings(frame.world); !spawned) {
+            return Fail("light its land", spawned.Error());
+        }
+
+        if (auto spawned = SpawnCameras(frame.world); !spawned) {
+            return Fail("place its cameras", spawned.Error());
+        }
+
+        return false;
+    }
+
+    (void)supply_.Update(frame.connection, frame.shaders, frame.sourceBusy, frame.number);
+    if (supply_.IsSettled() && supply_.Counts().failed != 0) {
+        return Fail("draw its materials", ErrorCode::NotFound);
+    }
+
+    if (capturePath_ != nullptr) {
+        if (!captureRequested_) {
+            if (auto requested = frame.screen.RequestCapture(); !requested) {
+                return Fail("request screen captures", requested.Error());
+            }
+
+            captureRequested_ = true;
+        }
+
+        frame.screen.SetCaptureSlot(ScratchSlot);
+    }
+
+    if (captured_) {
+        // 앞 프레임에 이 화면을 남겼다.
+        captured_ = false;
+        viewFrame_ = 0;
+        if (++shot_ == cameras_.Size()) {
+            return true;
+        }
+    }
+
+    if (viewFrame_ == 0) {
+        if (frame.player.IsNull()) {
+            return false;
+        }
+
+        auto switched =
+            frame.world.With<PlayerController>(frame.player, [&](PlayerController& value) noexcept {
+                value.SetViewTargetWithBlend(cameras_[shot_]);
+            });
+        if (!switched) {
+            return Fail("switch its camera", switched.Error());
+        }
+
+        viewFrame_ = frame.number;
+        wait_.Restart();
+        return false;
+    }
+
+    // 화면을 찍지 않으면 첫 카메라에 머문다.
+    if (capturePath_ == nullptr || !supply_.IsSettled() ||
+        frame.number < math::Max(supply_.SettledFrame(), viewFrame_) + SettleFrames ||
+        !wait_.IsReady(frame.screen)) {
+        return false;
+    }
+
+    frame.screen.SetCaptureSlot(static_cast<uint32>(shot_));
+    captured_ = true;
+    return false;
+}
+
+bool ValleyShowcase::Finish(const screen::ScreenRenderer& renderer) noexcept {
+    if (capturePath_ == nullptr || failed_) {
+        return !failed_;
+    }
+
+    if (!surrounded_ || shot_ != cameras_.Size()) {
+        const ShowcaseSupplyCounts& counts = supply_.Counts();
+        Log::Error(LogValley,
+                   "The run ended before shot {Shot} of {Count} ({Compiling} material(s) "
+                   "compiling, {Loading} loading)",
+                   shot_ + 1, cameras_.Size(), counts.compiling, counts.loading);
+        return false;
+    }
+
+    constexpr StringView Extension = ".png";
+    StringView base(capturePath_);
+    if (base.EndsWith(Extension, StringComparison::IgnoreAsciiCase)) {
+        base = base.SliceBytes(0, base.ByteCount() - Extension.ByteCount());
+    }
+
+    // 첫 화면은 호스트가 쓴다.
+    for (usize shot = 1; shot < cameras_.Size(); ++shot) {
+        const ShowcasePicture picture = ShowcasePicture::Of(renderer, static_cast<uint32>(shot));
+        char text[512];
+        FixedStringBuilder path{Span<char>(text)};
+        // PNG 쓰기는 0으로 끝나는 경로를 받는다.
+        if (!picture.IsComplete() ||
+            !path.TryAppendFormat("{}_{}{}", base, static_cast<uint32>(shot), Extension) ||
+            !path.TryAppend(StringView("\0", 1)) ||
+            !WritePngFile(allocator_, text, picture.pixels, static_cast<uint32>(picture.width),
+                          static_cast<uint32>(picture.height))) {
+            Log::Error(LogValley, "Picture {Shot} could not be written", shot);
+            return false;
+        }
+    }
+
+    Log::Info(LogValley, "{Count} pictures written next to {Path}", cameras_.Size(),
+              StringView(capturePath_));
+    return true;
+}
+
+} // namespace sandbox

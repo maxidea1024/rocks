@@ -3,6 +3,7 @@
 #include "TerrainDisplayShowcase.h"
 #include "TerrainHolesShowcase.h"
 #include "TerrainMountainShowcase.h"
+#include "ValleyShowcase.h"
 
 #include <Core/Error.h>
 #include <Core/Move.h>
@@ -39,6 +40,9 @@ Result<UniquePtr<SourceShowcase>> CreateSourceShowcase(Allocator& allocator,
     case SandboxShowcase::TerrainDisplay:
         return AsSourceShowcase(UniquePtr<TerrainDisplayShowcase>::TryMake(allocator, allocator,
                                                                            packages, capturePath));
+    case SandboxShowcase::SkyCarrierValley:
+        return AsSourceShowcase(
+            UniquePtr<ValleyShowcase>::TryMake(allocator, allocator, packages, capturePath));
     case SandboxShowcase::None:
     case SandboxShowcase::Materials:
     case SandboxShowcase::SkyCarrier:

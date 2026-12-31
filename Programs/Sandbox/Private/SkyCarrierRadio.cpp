@@ -42,7 +42,7 @@ double SkyCarrierRadioTalkAt(double tourSeconds) noexcept {
         return 0.0;
     }
 
-    const double lap = rocks::math::Fmod(tourSeconds, SkyCarrierTourLapSeconds());
+    const double lap = SkyCarrierDeckLapSecondsAt(tourSeconds);
     double talk = 0.0;
     for (const SkyCarrierRadioLine& line : SkyCarrierRadioLines) {
         talk = rocks::math::Max(
@@ -60,7 +60,7 @@ SkyCarrierRadio::SkyCarrierRadio(rocks::Allocator& allocator) noexcept
 
 void SkyCarrierRadio::OnTick(const rocks::TickContext&) noexcept {
     const double tour = SkyCarrierTourSecondsIn(GetWorld(), tour_);
-    const double seconds = tour < 0.0 ? tour : rocks::math::Fmod(tour, SkyCarrierTourLapSeconds());
+    const double seconds = tour < 0.0 ? tour : SkyCarrierDeckLapSecondsAt(tour);
     if (!canvas_ && !failed_) {
         if (auto built = Build(); !built) {
             failed_ = true;

@@ -103,16 +103,21 @@ void SkyCarrierTrack::OnTick(const rocks::TickContext&) noexcept {
     bool held = false;
     (void)GetWorld().With<SkyCarrierTourCamera>(
         tour_, [&held](SkyCarrierTourCamera& camera) noexcept { held = camera.IsHeld(); });
-    if (held || (!music && tour < 0.0)) {
+    // 활공 동안 갑판의 시각이 멈추므로 무전도 멈췄다가 이어진다.
+    SkyCarrierSortieLeg leg = SkyCarrierSortieLeg::Launch;
+    double legSeconds = 0.0;
+    const bool paused = !music && tour >= 0.0 && SkyCarrierTourSortieAt(tour, leg, legSeconds) &&
+                        leg == SkyCarrierSortieLeg::Glide;
+    if (held || paused || (!music && tour < 0.0)) {
         Stop();
-        seconds_ = tour;
+        seconds_ = paused ? -1.0 : tour;
         return;
     }
 
     const double seconds = tour < 0.0 ? tour
                            : music    ? SkyCarrierMusicSecondsAt(tour)
-                                      : rocks::math::Fmod(tour, SkyCarrierTourLapSeconds());
-    // 새 바퀴나 터널 장면이거나 투어를 방금 켰으면 곡을 투어 시각에 다시 맞춘다.
+                                      : SkyCarrierDeckLapSecondsAt(tour);
+    // 새 바퀴나 활공·터널 장면이거나 투어를 방금 켰으면 곡을 투어 시각에 다시 맞춘다.
     const bool jumped = seconds >= 0.0 && seconds < seconds_ - JumpBack;
     const bool entered = seconds >= 0.0 && seconds_ < 0.0;
     const bool started = playback_.IsValid();

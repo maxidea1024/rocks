@@ -90,6 +90,8 @@ private:
         // 무전의 말소리가 들리는 정도(0–1)다.
         double radio = 0.0;
         bool cockpit = false;
+        // 골짜기를 활공하는 장면이다.
+        bool gliding = false;
         // 이함 장면이면 그 구간의 시각(초), 아니면 음수다.
         double launchSeconds = -1.0;
         // 링 코스면 그 구간의 시각(초), 아니면 음수다.

@@ -33,6 +33,9 @@ constexpr double MaxSentPitch = 2.0;
 // 구름 윗면이다(항모 제자리 기준 cm — M_CarrierClouds DeckAtShip). 이 사이에서 먹먹해진다.
 constexpr double CloudFull = -89000.0;
 constexpr double CloudGone = -81000.0;
+// 구름 아랫면이다(월드 cm — SkyCarrierShowcase.cpp CloudBottomKilometers). 이보다 낮으면 다시 맑다.
+constexpr double CloudBaseClear = 112000.0;
+constexpr double CloudBaseFull = 126000.0;
 // 맑은 하늘과 구름 속, 조종석 유리 안의 차단 주파수(Hz)다.
 constexpr double OpenCutoff = 20000.0;
 constexpr double CloudCutoff = 700.0;
@@ -55,6 +58,9 @@ constexpr double CockpitVolume = 0.9;
 // 링 코스와 터널에서 카메라가 바짝 쫓는 기체는 이만큼 줄여 종소리와 바람을 남긴다(거리는 cm).
 constexpr double ChaseLevel = 0.42;
 constexpr double ChaseDistance = 6000.0;
+// 활공에서는 기관을 줄이고 바람을 키운다.
+constexpr double GlideEngine = 0.5;
+constexpr double GlideWind = 1.35;
 // 링을 뚫는 굉음이다: 음량, 충격과 여운이 사라지는 빠르기(초), 마지막 링의 긴 여운이다.
 constexpr double BlastVolume = 1.0;
 constexpr double BlastHitDecay = 0.09;
@@ -201,6 +207,7 @@ SkyCarrierSound::Hearing SkyCarrierSound::Listen() noexcept {
     double legSeconds = 0.0;
     if (seconds >= 0.0 && SkyCarrierTourSortieAt(seconds, leg, legSeconds)) {
         hearing.cockpit = leg == SkyCarrierSortieLeg::Return;
+        hearing.gliding = leg == SkyCarrierSortieLeg::Glide;
         hearing.launchSeconds = leg == SkyCarrierSortieLeg::Launch ? legSeconds : -1.0;
         hearing.courseSeconds = leg == SkyCarrierSortieLeg::Course ? legSeconds : -1.0;
         hearing.tunnelSeconds = leg == SkyCarrierSortieLeg::Tunnel ? legSeconds : -1.0;
@@ -261,6 +268,10 @@ void SkyCarrierSound::UpdateEmitter(const Hearing& hearing, double deltaSeconds,
             ChaseLevel, 1.0, rocks::math::SmoothStep(ChaseDistance, 3.0 * ChaseDistance, distance));
     }
 
+    if (hearing.gliding) {
+        volume *= GlideEngine;
+    }
+
     Voice& voice = emitter.voice;
     Send(voice.playback, rocks::PlaybackParameter::Volume, voice.volume,
          static_cast<float>(volume));
@@ -302,7 +313,7 @@ void SkyCarrierSound::UpdateAmbience(const Hearing& hearing) noexcept {
     const double gust =
         hearing.tunnelSeconds >= 0.0 ? LampGust * SkyCarrierLampPulse(hearing.tunnelSeconds) : 0.0;
     Send(wind_.playback, rocks::PlaybackParameter::Volume, wind_.volume,
-         static_cast<float>(WindVolume * (1.0 + gust)));
+         static_cast<float>(WindVolume * (hearing.gliding ? GlideWind : 1.0) * (1.0 + gust)));
     SendGraph(wind_.playback, SkyCarrierWindStrength, wind_.first,
               static_cast<float>(hearing.cockpit ? WindInCockpit : 1.0));
     SendGraph(wind_.playback, SkyCarrierWindCloud, wind_.second, static_cast<float>(hearing.cloud));
@@ -332,7 +343,8 @@ void SkyCarrierSound::UpdateAmbience(const Hearing& hearing) noexcept {
 }
 
 double SkyCarrierSound::CloudAt(double worldZ) const noexcept {
-    return 1.0 - rocks::math::SmoothStep(CloudFull, CloudGone, worldZ - origin_.z);
+    return (1.0 - rocks::math::SmoothStep(CloudFull, CloudGone, worldZ - origin_.z)) *
+           rocks::math::SmoothStep(CloudBaseClear, CloudBaseFull, worldZ);
 }
 
 void SkyCarrierSound::Send(rocks::PlaybackHandle playback, rocks::PlaybackParameter parameter,

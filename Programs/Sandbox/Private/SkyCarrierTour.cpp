@@ -1,6 +1,8 @@
 #include "SkyCarrierTour.h"
 
 #include "SkyCarrierCourse.h"
+#include "SkyCarrierGlide.h"
+#include "SkyCarrierGlidePath.h"
 #include "SkyCarrierMotion.h"
 #include "SkyCarrierTunnel.h"
 
@@ -32,8 +34,8 @@ struct SceneSettings {
     bool fastCamera = false;
 };
 
-// SkyCarrierSortieLeg의 순서다: 이함, 조종석, 터널, 링 코스.
-constexpr SceneSettings LegSettings[] = {{}, {"3", false}, {"10", true}, {{}, true}};
+// SkyCarrierSortieLeg의 순서다: 이함, 활공, 조종석, 터널, 링 코스.
+constexpr SceneSettings LegSettings[] = {{}, {"10", true}, {"3", false}, {"10", true}, {{}, true}};
 constexpr rocks::int32 NoLeg = -1;
 
 struct TourKey {
@@ -229,8 +231,9 @@ constexpr TourShot Shots[] = {
 
 // 곡선으로 적은 장면 뒤에 출격 장면이 SkyCarrierSortieLeg의 순서로 온다.
 constexpr rocks::uint32 PathShotCount = sizeof(Shots) / sizeof(Shots[0]);
-constexpr double SortieSeconds[] = {SkyCarrierLaunchSeconds, SkyCarrierReturnSeconds,
-                                    SkyCarrierTunnelSeconds, SkyCarrierCourseSeconds};
+constexpr double SortieSeconds[] = {SkyCarrierLaunchSeconds, SkyCarrierGlideSeconds,
+                                    SkyCarrierReturnSeconds, SkyCarrierTunnelSeconds,
+                                    SkyCarrierCourseSeconds};
 constexpr rocks::uint32 ShotCount =
     PathShotCount + sizeof(SortieSeconds) / sizeof(SortieSeconds[0]);
 
@@ -248,13 +251,29 @@ constexpr double StartOf(rocks::uint32 shot) noexcept {
     return seconds;
 }
 
-constexpr double StartOf(SkyCarrierSortieLeg leg) noexcept {
-    return StartOf(PathShotCount + static_cast<rocks::uint32>(leg));
+constexpr rocks::uint32 GlideShot =
+    PathShotCount + static_cast<rocks::uint32>(SkyCarrierSortieLeg::Glide);
+
+// shot이 시작하는 갑판의 시각(초)이다: 활공을 뺀 앞 장면들의 길이다.
+constexpr double DeckStartOf(rocks::uint32 shot) noexcept {
+    double seconds = 0.0;
+    for (rocks::uint32 index = 0; index < shot; ++index) {
+        seconds += index == GlideShot ? 0.0 : SecondsOf(index);
+    }
+
+    return seconds;
 }
 
-// 링과 터널의 등은 곡의 박자에 놓여 있다: 앞 장면의 길이를 바꾸면 박자에서 어긋난다. 터널은 곡을
-// 자기 길이만큼 되돌리므로 링 코스는 터널이 시작할 때와 같은 곡의 위치에서 시작한다.
-static_assert(StartOf(SkyCarrierSortieLeg::Tunnel) == SkyCarrierCourseMusicStart);
+constexpr double DeckStartOf(SkyCarrierSortieLeg leg) noexcept {
+    return DeckStartOf(PathShotCount + static_cast<rocks::uint32>(leg));
+}
+
+// 링과 터널의 등은 곡의 박자에 놓여 있다: 앞 장면의 길이를 바꾸면 박자에서 어긋난다. 활공과 터널은
+// 곡을 자기 길이만큼 되돌리므로 세지 않는다. 그래서 링 코스는 터널이 시작할 때와 같은 곡의 위치에서
+// 시작한다.
+static_assert(DeckStartOf(SkyCarrierSortieLeg::Tunnel) == SkyCarrierCourseMusicStart);
+static_assert(sizeof(LegSettings) / sizeof(LegSettings[0]) ==
+              sizeof(SortieSeconds) / sizeof(SortieSeconds[0]));
 
 rocks::Vec3d At(const TourKey& key) noexcept {
     return rocks::Vec3d(key.x, key.y, key.z);
@@ -306,16 +325,40 @@ rocks::uint32 ShotOf(double& seconds) noexcept {
     return ShotCount - 1;
 }
 
+// 화면이 이어지는 토막의 번호다. 활공은 한 장면이 여러 컷이다.
+rocks::uint32 CutOf(double seconds) noexcept {
+    const rocks::uint32 shot = ShotOf(seconds);
+    return shot * SkyCarrierGlideCutCount + (shot == GlideShot ? SkyCarrierGlideCutAt(seconds) : 0);
+}
+
 } // namespace
 
 double SkyCarrierTourLapSeconds() noexcept {
     return StartOf(ShotCount);
 }
 
-double SkyCarrierMusicSecondsAt(double seconds) noexcept {
+double SkyCarrierDeckLapSeconds() noexcept {
+    return DeckStartOf(ShotCount);
+}
+
+double SkyCarrierDeckLapSecondsAt(double seconds) noexcept {
     const double lap =
         rocks::math::Fmod(rocks::math::Max(seconds, 0.0), SkyCarrierTourLapSeconds());
-    const double tunnel = lap - StartOf(SkyCarrierSortieLeg::Tunnel);
+    const double glide = lap - StartOf(GlideShot);
+    return glide < 0.0 ? lap
+                       : StartOf(GlideShot) + rocks::math::Max(glide - SkyCarrierGlideSeconds, 0.0);
+}
+
+double SkyCarrierMusicSecondsAt(double seconds) noexcept {
+    SkyCarrierSortieLeg leg = SkyCarrierSortieLeg::Launch;
+    double legSeconds = 0.0;
+    if (SkyCarrierTourSortieAt(seconds, leg, legSeconds) && leg == SkyCarrierSortieLeg::Glide) {
+        // 활공 앞의 마디를 되풀이한다.
+        return StartOf(GlideShot) - SkyCarrierGlideSeconds + legSeconds;
+    }
+
+    const double lap = SkyCarrierDeckLapSecondsAt(seconds);
+    const double tunnel = lap - DeckStartOf(SkyCarrierSortieLeg::Tunnel);
     if (tunnel < 0.0) {
         return lap;
     }
@@ -396,7 +439,8 @@ rocks::Result<ShowcaseTourPose> SkyCarrierTourCamera::PoseAt(double seconds) noe
         const rocks::Result<void> told = GetWorld().With<SkyCarrierMotion>(
             motion_, [rise, seconds](SkyCarrierMotion& motion) noexcept {
                 // 투어 시각은 바퀴가 돌아도 계속 커지지만 장면은 한 바퀴 안의 시각으로 정한다.
-                motion.SetTourSeconds(rise, rocks::math::Fmod(seconds, SkyCarrierTourLapSeconds()));
+                motion.SetTourSeconds(rise, rocks::math::Fmod(seconds, SkyCarrierTourLapSeconds()),
+                                      SkyCarrierDeckLapSecondsAt(seconds));
             });
         if (!told) {
             return rocks::Result<ShowcaseTourPose>::Failure(told.Error());
@@ -460,7 +504,7 @@ double SkyCarrierTourCamera::LapSeconds() const noexcept {
 }
 
 bool SkyCarrierTourCamera::CutsBetween(double from, double to) const noexcept {
-    return !still_ && SkyCarrierTourShotAt(from) != SkyCarrierTourShotAt(to);
+    return !still_ && CutOf(from) != CutOf(to);
 }
 
 bool SkyCarrierTourCamera::CutsOnStart(double seconds) const noexcept {

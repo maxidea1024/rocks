@@ -24,6 +24,10 @@ enum class SandboxShowcase : rocks::uint8 {
     TerrainMountain,
     // 지형 편집 표시 장면(`--showcase terrain-display` — Docs/Design/Terrain 7.8.6절)이다.
     TerrainDisplay,
+    // 공중 항모 데모가 활공하는 골짜기(`--showcase sky-carrier-valley` —
+    // Docs/Design/SkyCarrierGlide.ko.md)다.
+    // `--save-level`로 데모가 읽는 레벨을 만든다.
+    SkyCarrierValley,
 };
 
 // SkyCarrierContent 쿠킹과 그래픽스 옵션창을 쓰는 데모인가다.
@@ -41,7 +45,8 @@ constexpr bool IsTextureStreamingShowcase(SandboxShowcase showcase) noexcept {
 constexpr bool IsSourceShowcase(SandboxShowcase showcase) noexcept {
     return showcase == SandboxShowcase::TerrainHoles ||
            showcase == SandboxShowcase::TerrainMountain ||
-           showcase == SandboxShowcase::TerrainDisplay;
+           showcase == SandboxShowcase::TerrainDisplay ||
+           showcase == SandboxShowcase::SkyCarrierValley;
 }
 
 } // namespace sandbox

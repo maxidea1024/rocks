@@ -61,13 +61,15 @@ public:
         shipLocation_ = location;
     }
 
-    // 이번 프레임의 부상 시각과 투어 한 바퀴 안의 시각(초)을 정한다.
+    // 이번 프레임의 부상 시각과 투어 한 바퀴 안의 시각, 갑판의 시각(SkyCarrierDeckLapSecondsAt)을
+    // 정한다(초). 출격은 투어의 시각을, 갑판과 가로지르기는 갑판의 시각을 따른다.
     // 가로지르기(SkyCarrierFlyby.h)와 부상이 카메라와 맞도록 켜진 투어가 프레임마다, 이 액터의
     // OnTick보다 먼저 부른다(맵이 AddTickPrerequisite로 순서를 건다). 부르지 않은 프레임은 게임
     // 시간으로 이어진다: 항모는 제자리까지 올라간다. 처음 부상 시각은 끝난 상태(제자리)다.
-    void SetTourSeconds(double riseSeconds, double lapSeconds) noexcept {
+    void SetTourSeconds(double riseSeconds, double tourSeconds, double deckSeconds) noexcept {
         riseSeconds_ = riseSeconds;
-        lapSeconds_ = lapSeconds;
+        tourSeconds_ = tourSeconds;
+        lapSeconds_ = deckSeconds;
         tourDriven_ = true;
     }
 
@@ -172,6 +174,8 @@ private:
     rocks::Array<Visitor> rings_;
     rocks::Array<Turret> turrets_;
     double seconds_ = 0.0;
+    // 투어 한 바퀴 안의 시각과 갑판의 시각이다.
+    double tourSeconds_ = 0.0;
     double lapSeconds_ = 0.0;
     double riseSeconds_ = SkyCarrierSettledSeconds;
     // 투어가 이번 프레임의 시각을 정했는가다(OnTick이 쓰고 내린다).

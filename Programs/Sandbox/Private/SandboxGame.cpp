@@ -13,6 +13,7 @@
 #include "SkyCarrierShowcase.h"
 #include "SkyCarrierSound.h"
 #include "SkyCarrierTour.h"
+#include "SkyCarrierValley.h"
 #include "SkyCarrierTrack.h"
 #include "SkyCarrierTunnelScene.h"
 #include "SourceShowcase.h"
@@ -602,6 +603,11 @@ Result<void> RegisterSandboxTypes(TypeRegistry& types) noexcept {
     auto carrierTunnel = RegisterNativeClass<SkyCarrierTunnel>(types);
     if (!carrierTunnel) {
         return Result<void>::Failure(carrierTunnel.Error());
+    }
+
+    auto carrierValley = RegisterNativeClass<SkyCarrierValley>(types);
+    if (!carrierValley) {
+        return Result<void>::Failure(carrierValley.Error());
     }
 
     // 조명 확인용 방(Docs/Design/LightingRoom.ko.md)의 투어 카메라다.

@@ -7,11 +7,13 @@
 #include "SkyCarrierMotion.h"
 #include "SkyCarrierRadio.h"
 #include "SkyCarrierRig.h"
+#include "SkyCarrierSky.h"
 #include "SkyCarrierSound.h"
 #include "SkyCarrierSpawn.h"
 #include "SkyCarrierTour.h"
 #include "SkyCarrierTrack.h"
 #include "SkyCarrierTunnelScene.h"
+#include "SkyCarrierValley.h"
 #include "SandboxSpawn.h"
 
 #include <AssetRuntime/AssetManager.h>
@@ -28,24 +30,9 @@
 #include <World/Environment/DecalActor.generated.h>
 #include <World/Environment/DecalActor.h>
 #include <World/Environment/DecalComponent.generated.h>
-#include <World/Environment/SkyAtmosphere.generated.h>
-#include <World/Environment/SkyAtmosphere.h>
-#include <World/Environment/VolumetricCloud.generated.h>
-#include <World/Environment/VolumetricCloud.h>
-#include <World/Environment/VolumetricCloudComponent.generated.h>
-#include <World/Lights/DirectionalLight.generated.h>
-#include <World/Lights/DirectionalLight.h>
-#include <World/Lights/DirectionalLightComponent.generated.h>
-#include <World/Lights/DirectionalLightComponent.h>
 #include <World/Lights/Light.generated.h>
 #include <World/Lights/LightComponent.generated.h>
 #include <World/Lights/LightComponentBase.generated.h>
-#include <World/Lights/SkyLight.generated.h>
-#include <World/Lights/SkyLight.h>
-#include <World/Lights/SkyLightComponent.generated.h>
-#include <World/Lights/SkyLightComponent.h>
-#include <World/PostProcess/PostProcessComponent.generated.h>
-#include <World/PostProcess/PostProcessComponent.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
@@ -63,37 +50,6 @@ inline constexpr rocks::LogCategory LogSkyCarrier{"Sandbox.SkyCarrier"};
 
 // 항모 원점의 월드 위치다: 고도 3 km(대기·구름 층이 실제 고도로 계산된다).
 constexpr rocks::Vec3d ShipOrigin(0.0, 0.0, 300000.0);
-
-// 구름 층이다(km). 윗면은 머티리얼이 정한다: 아래쪽 1 km 남짓이 구름 바다이고 멀리서만 층
-// 꼭대기까지 솟는다(M_CarrierClouds — 그 LayerBottom이 이 아래 끝과 같아야 한다).
-constexpr float CloudBottomKilometers = 1.2f;
-constexpr float CloudHeightKilometers = 2.8f;
-constexpr float CloudTracingKilometers = 40.0f;
-// 뭉게 형태의 옆면과 골에 그늘이 지는 표본 수와 거리다. 기본값(15 km에 10개)은 간격이 1.5 km라 수십
-// m 굴곡의 그늘을 놓친다.
-constexpr float CloudViewSampleScale = 8.0f;
-constexpr float CloudShadowSampleScale = 2.4f;
-constexpr float CloudShadowTracingKilometers = 4.0f;
-// 구름이 배를 스쳐 뒤로 흐르는 속도(cm/s)다: M_CarrierClouds의 WindSpeed와 같아야 한다(그쪽은
-// 무늬를 +X로 읽어 나가 구름이 -X로 간다). 다르면 구름 가장자리에 자국이 끌린다.
-constexpr double CloudWindSpeed = 9000.0;
-
-// 해: 낮은 각도의 햇빛이 판 이음새와 덕트 깊이를 드러낸다. 우현 앞쪽에서 비춘다.
-constexpr double SunPitchDegrees = -17.0;
-constexpr double SunYawDegrees = -128.0;
-constexpr float SunIntensityLux = 10.0f;
-// 해 원반 휘도 배율이다. 원반이 64000 상한 아래라야 가장자리를 부드럽게 깎는 식이 살아 있고, 번진
-// 빛도 하늘을 덮지 않는다.
-constexpr float SunDiskScale = 0.22f;
-// 배 전체(218 m)와 갑판 그림자가 들어가는 그림자 거리(cm)다.
-constexpr float SunShadowDistance = 60000.0f;
-constexpr rocks::int32 SunShadowCascades = 4;
-constexpr float SunShaftScale = 0.12f;
-// 렌즈 플레어의 세기, 상의 크기(화면 폭 %), 상을 만드는 가장 낮은 밝기(노출 뒤 r + g + b)다. 해
-// 원반이 아주 밝아 세기가 1이면 상이 하얗게 포화되어 불투명한 공처럼 보인다.
-constexpr float LensFlareIntensity = 0.07f;
-constexpr float LensFlareBokehSize = 8.0f;
-constexpr float LensFlareThreshold = 8.0f;
 
 // 화면에 보이는 회전 속도(도/초)다. 한 프레임에 무늬 간격의 절반 가까이 돌면 멈추거나 거꾸로 도는
 // 것처럼 보이고 프레임 시간이 흔들릴 때마다 튄다. 그래서 30 fps에서도 간격의 1/3을 넘지 않게 둔다:
@@ -165,6 +121,7 @@ constexpr TrackPlacement Tracks[] = {
 };
 constexpr const char* EmblemPath = "/Game/SkyCarrier/Materials/M_CarrierEmblem";
 constexpr const char* CloudPath = "/Game/SkyCarrier/Materials/M_CarrierClouds";
+constexpr const char* ValleyCloudPath = "/Game/SkyCarrier/Valley/Materials/M_ValleyClouds";
 
 // 고정 시점이다(`--showcase-focus` — 항모 기준 cm).
 struct FocusView {
@@ -1123,208 +1080,6 @@ rocks::Result<rocks::ObjectHandle> SpawnShipAndAircraft(rocks::World& world,
     return Made::Success(motion.Value());
 }
 
-rocks::Result<void> SpawnClouds(rocks::World& world, const rocks::AssetManager& manager) noexcept {
-    const rocks::AssetId material = FindAsset(manager, CloudPath);
-    if (material.IsNull()) {
-        return rocks::Result<void>::Success();
-    }
-
-    auto clouds = world.SpawnActorDeferred<rocks::VolumetricCloud>(
-        rocks::SpawnParams::At(rocks::Transform::Identity()));
-    if (!clouds) {
-        return Fail(clouds.Error());
-    }
-
-    auto root = RootOf(world, clouds.Value());
-    if (!root) {
-        return Fail(root.Error());
-    }
-
-    rocks::SystemAllocator allocator;
-    rocks::SoftObjectRef<rocks::Object> reference(allocator);
-    reference.asset = material;
-    rocks::Result<void> set = world.With<rocks::VolumetricCloudComponent>(
-        root.Value(), [&reference](rocks::VolumetricCloudComponent& component) noexcept {
-            rocks::Result<void> result = component.SetLayerBottomAltitude(CloudBottomKilometers);
-            if (result) {
-                result = component.SetLayerHeight(CloudHeightKilometers);
-            }
-
-            if (result) {
-                result = component.SetTracingMaxDistance(CloudTracingKilometers);
-            }
-
-            if (result) {
-                result = component.SetViewSampleCountScale(CloudViewSampleScale);
-            }
-
-            if (result) {
-                result = component.SetShadowViewSampleCountScale(CloudShadowSampleScale);
-            }
-
-            if (result) {
-                result = component.SetShadowTracingDistance(CloudShadowTracingKilometers);
-            }
-
-            if (result) {
-                result = component.SetWindVelocity(rocks::Vec3d(-CloudWindSpeed, 0.0, 0.0));
-            }
-
-            if (result) {
-                result = component.SetMaterial(reference);
-            }
-
-            return result;
-        });
-    if (!set) {
-        return set;
-    }
-
-    return world.FinishSpawning(clouds.Value());
-}
-
-// 장면을 비추는 것 가운데 다른 액터가 바꾸는 컴포넌트다.
-struct Lighting {
-    rocks::ObjectHandle sun;
-    rocks::ObjectHandle skyLight;
-    rocks::ObjectHandle effects;
-};
-
-// 대기, 해, 하늘빛, 화면 효과다.
-rocks::Result<void> SpawnLighting(rocks::World& world, Lighting& made) noexcept {
-    if (auto sky = world.SpawnActor<rocks::SkyAtmosphere>(
-            rocks::SpawnParams::At(rocks::Transform::Identity()));
-        !sky) {
-        return Fail(sky.Error());
-    }
-
-    auto sun = world.SpawnActorDeferred<rocks::DirectionalLight>(
-        rocks::SpawnParams::At(Placed(ShipOrigin)));
-    if (!sun) {
-        return Fail(sun.Error());
-    }
-
-    auto sunRoot = RootOf(world, sun.Value());
-    if (!sunRoot) {
-        return Fail(sunRoot.Error());
-    }
-
-    const rocks::Quatd sunRotation =
-        rocks::Rotator<double>(SunPitchDegrees, SunYawDegrees, 0.0).ToQuaternion();
-    rocks::Result<void> lit = world.With<rocks::DirectionalLightComponent>(
-        sunRoot.Value(), [&sunRotation](rocks::DirectionalLightComponent& light) noexcept {
-            light.SetMobility(rocks::ComponentMobility::Movable);
-            rocks::Result<void> result = light.SetRelativeRotation(sunRotation);
-            if (result) {
-                result = light.SetIntensity(SunIntensityLux);
-            }
-
-            if (result) {
-                result = light.SetDynamicShadowDistanceMovableLight(SunShadowDistance);
-            }
-
-            if (result) {
-                result = light.SetDynamicShadowCascades(SunShadowCascades);
-            }
-
-            if (result) {
-                result = light.SetAtmosphereSunDiskColorScale(
-                    rocks::LinearColor(SunDiskScale, SunDiskScale, SunDiskScale));
-            }
-
-            // 배가 해를 가릴 때 가장자리로 햇살 줄기가 샌다.
-            if (result) {
-                result = light.SetEnableLightShaftBloom(true);
-            }
-
-            if (result) {
-                result = light.SetBloomScale(SunShaftScale);
-            }
-
-            return result;
-        });
-    if (!lit) {
-        return lit;
-    }
-
-    if (auto finished = world.FinishSpawning(sun.Value()); !finished) {
-        return finished;
-    }
-
-    made.sun = sunRoot.Value();
-
-    // sky light는 항모 자리에서 하늘과 구름을 찍는다. 아래쪽 반구도 살려 구름에서 올라오는 빛이 배
-    // 밑면을 채운다.
-    auto skyLight =
-        world.SpawnActorDeferred<rocks::SkyLight>(rocks::SpawnParams::At(Placed(ShipOrigin)));
-    if (!skyLight) {
-        return Fail(skyLight.Error());
-    }
-
-    auto skyRoot = RootOf(world, skyLight.Value());
-    if (!skyRoot) {
-        return Fail(skyRoot.Error());
-    }
-
-    made.skyLight = skyRoot.Value();
-    rocks::Result<void> captured = world.With<rocks::SkyLightComponent>(
-        skyRoot.Value(), [](rocks::SkyLightComponent& light) noexcept {
-            if (auto real = light.SetRealTimeCapture(true); !real) {
-                return real;
-            }
-
-            return light.SetLowerHemisphereIsBlack(false);
-        });
-    if (!captured) {
-        return captured;
-    }
-
-    if (auto finished = world.FinishSpawning(skyLight.Value()); !finished) {
-        return finished;
-    }
-
-    auto effects = world.SpawnActor<rocks::Actor>();
-    if (!effects) {
-        return Fail(effects.Error());
-    }
-
-    auto post = world.AddComponent<rocks::PostProcessComponent>(effects.Value());
-    if (!post) {
-        return Fail(post.Error());
-    }
-
-    made.effects = post.Value();
-    rocks::PostProcessSettings settings;
-    settings.overrideAutoExposureBias = true;
-    settings.autoExposureBias = 0.6f;
-    // 노출 범위(EV100)를 좁힌다. 흰 구름이 화면을 채우면 자동 노출이 구름을 회색으로, 배를 검게
-    // 만든다.
-    settings.overrideAutoExposureMinBrightness = true;
-    settings.autoExposureMinBrightness = 1.5f;
-    settings.overrideAutoExposureMaxBrightness = true;
-    settings.autoExposureMaxBrightness = 2.1f;
-    settings.overrideAmbientOcclusionIntensity = true;
-    settings.ambientOcclusionIntensity = 0.7f;
-    settings.overrideAmbientOcclusionRadius = true;
-    settings.ambientOcclusionRadius = 300.0f;
-    // 해가 화면에 들어올 때만 렌즈 플레어가 생기게 한다. 문턱은 햇빛 받은 구름보다 높다.
-    settings.overrideLensFlareIntensity = true;
-    settings.lensFlareIntensity = LensFlareIntensity;
-    settings.overrideLensFlareBokehSize = true;
-    settings.lensFlareBokehSize = LensFlareBokehSize;
-    settings.overrideLensFlareThreshold = true;
-    settings.lensFlareThreshold = LensFlareThreshold;
-    // 반사의 단계는 옵션(render.ssr.quality)만 정한다. 기본값 50이면 High와 Ultra도 Medium으로
-    // 돈다(픽셀마다 광선 하나라 점무늬가 보인다).
-    settings.overrideScreenSpaceReflectionQuality = true;
-    settings.screenSpaceReflectionQuality = 100.0f;
-    return world.With<rocks::PostProcessComponent>(
-        post.Value(), [&settings](rocks::PostProcessComponent& component) noexcept {
-            component.SetUnbound(true);
-            return component.SetSettings(settings);
-        });
-}
-
 rocks::Result<rocks::Transform> CameraStart(const char* focus) noexcept {
     const rocks::StringView wanted(focus == nullptr ? "wide" : focus);
     for (const FocusView& view : FocusViews) {
@@ -1375,13 +1130,12 @@ rocks::Result<void> PopulateSkyCarrier(rocks::World& world, bool tour, double to
         return Fail(spawned.Error());
     }
 
-    Lighting lighting;
-    if (auto lit = SpawnLighting(world, lighting); !lit) {
-        return lit;
-    }
-
-    if (auto clouds = SpawnClouds(world, *manager); !clouds) {
-        return clouds;
+    SkyCarrierSkyParts sky;
+    if (auto spawned = SpawnSkyCarrierSky(
+            world, SkyCarrierSkyKind::Ship,
+            {FindAsset(*manager, CloudPath), FindAsset(*manager, ValleyCloudPath)}, sky);
+        !spawned) {
+        return spawned;
     }
 
     auto sound = world.SpawnActorDeferred<SkyCarrierSound>();
@@ -1426,9 +1180,13 @@ rocks::Result<void> PopulateSkyCarrier(rocks::World& world, bool tour, double to
     }
 
     if (auto tunnel = SpawnSkyCarrierTunnel(world, *manager, ShipOrigin, camera.Value(),
-                                            lighting.effects, lighting.skyLight, lighting.sun);
+                                            sky.effects, sky.skyLight, sky.sun);
         !tunnel) {
         return tunnel;
+    }
+
+    if (auto valley = SpawnSkyCarrierValley(world, *manager, camera.Value(), sky); !valley) {
+        return valley;
     }
 
     if (auto set = world.With<SkyCarrierSound>(sound.Value(),
