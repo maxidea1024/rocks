@@ -481,8 +481,8 @@ internal static class IdeScriptsTests
                 RedirectStandardError = true,
                 WorkingDirectory = repository
             };
-            // Visual Studio가 Makefile 프로젝트에 넣는 변수를 일부러 다른 값으로 둔다. IdeBuild.ps1이 지우지 않으면 도구 모음 key가 달라져
-            // 뒤의 터미널 빌드가 0 action이 아니다(7.1절 환경 정리).
+            // Visual Studio가 Makefile 프로젝트에 넣는 변수를 일부러 다른 값으로 둔다. 이 값이 빌드에 들어가면 도구 모음 key가 달라져
+            // 뒤의 터미널 빌드가 0 action이 아니다(7.1절 환경 정리). IdeBuild.ps1과 빌드(WindowsBuildEnvironment)가 저마다 버린다.
             foreach (string name in new[] { "INCLUDE", "EXTERNAL_INCLUDE", "LIB", "LIBPATH" })
             {
                 start.Environment[name] = Path.Combine(repository, "out", "rocks-ide-environment-probe", name);

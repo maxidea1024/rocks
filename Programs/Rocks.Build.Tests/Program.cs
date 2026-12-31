@@ -207,6 +207,9 @@ try
             case "project-files":
                 await RepositoryProjectFilesTests.RunAsync(request, root, repository, Pass);
                 break;
+            case "windows-environment":
+                await WindowsEnvironmentTests.RunAsync(Pass);
+                break;
             case "android-package":
                 await AndroidPackageTests.RunAsync(request);
                 Pass("Android APK executables");
@@ -217,7 +220,7 @@ try
                 break;
             default:
                 throw new ArgumentException(
-                    $"Unknown test group '{group}'. Groups: core, dependency, step-records, file-identity, action-limits, unity, pch, dynamic, module-table, modular, buildinfo, ispc, plugins, ownership, action-order, record-checkpoints, publish, c-language, target-kinds, descriptors, unity-profile, windows-headers, ide-plan, project-files, android-package, ios-package.");
+                    $"Unknown test group '{group}'. Groups: core, dependency, step-records, file-identity, action-limits, unity, pch, dynamic, module-table, modular, buildinfo, ispc, plugins, ownership, action-order, record-checkpoints, publish, c-language, target-kinds, descriptors, unity-profile, windows-headers, ide-plan, project-files, windows-environment, android-package, ios-package.");
         }
 
         if (!coreOnly)
@@ -470,6 +473,7 @@ try
         await RepositoryProjectFilesTests.RunAsync(request, root, repository, Pass);
 
         await WindowsHeaderPairTests.RunAsync(request, root, repository, Pass);
+        await WindowsEnvironmentTests.RunAsync(Pass);
 
         // 묶음 크기 실측(unity-profile)의 조합·프로세스 계측·행 계산.
         await UnityProfileTests.RunAsync(request, root, Pass);

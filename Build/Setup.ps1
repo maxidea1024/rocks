@@ -361,8 +361,12 @@ function Get-RocksMsvcToolsDirectory($Instance) {
             Where-Object { ($_.Name + '.').StartsWith($pinned + '.') } | Sort-Object Name -Descending | Select-Object -First 1 -ExpandProperty FullName
     }
 
-    $defaultFile = Join-Path $Instance.installationPath 'VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt'
-    if (-not (Test-Path -LiteralPath $defaultFile)) { return $null }
+    # Same file as the build (WindowsBuildEnvironment.cs): the highest numbered default (v145), then the plain one.
+    $directory = Join-Path $Instance.installationPath 'VC\Auxiliary\Build'
+    $defaultFile = Get-ChildItem -LiteralPath $directory -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '^Microsoft\.VCToolsVersion\.(v\d+\.)?default\.txt$' } |
+        Sort-Object { if ($_.Name -match '\.v(\d+)\.') { [int] $Matches[1] } else { 0 } } -Descending | Select-Object -First 1 -ExpandProperty FullName
+    if (-not $defaultFile) { return $null }
     return Join-Path $msvc (Get-Content -LiteralPath $defaultFile -Raw).Trim()
 }
 

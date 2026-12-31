@@ -425,7 +425,7 @@ CLG1만으로도 Clang 22 빌드는 통과하지만 NATIVE 재귀가 조용히 �
 - **명시적 인스턴스화의 면제 범위.** 접근 검사 면제는 명시적 인스턴스화 선언의 이름에만 적용된다. 탐침 템플릿 본문(`RocksCanonBase`의 `static_assert`)은 템플릿 매개변수만 쓰므로 접근 문제가 없다.
 - **확인하지 못한 것.**
   - Android에서의 탐침(Android 빌드 CI가 없다). MSVC 14.52 STL + Clang 22와 Clang 22의 Debug·Asan·Release는 CLG1+CLG2 병합 뒤 CI의 LLVM 22 갈래가, macOS는 macOS 갈래가 확인했다(개정 9).
-  - `ROCKS_MSVC_TOOLSET`의 VsDevCmd `-vcvars_ver` 경로는 CLG4 뒤 CI에서 돌지 않는다(로컬에서 나란히 설치된 도구 모음을 고를 때만 쓴다). 값 형식과 만든 환경의 `VCToolsVersion` 불일치 판정은 Rocks.Build.Tests가 본다.
+  - `ROCKS_MSVC_TOOLSET`으로 도구 모음을 고르는 경로([Windows 빌드 환경](WindowsBuildEnvironment.ko.md) 4.2절)는 CLG4 뒤 CI에서 실제 설치로 돌지 않는다(로컬에서 나란히 설치된 도구 모음을 고를 때만 쓴다). 값 형식과 만든 환경의 `VCToolsVersion` 불일치 판정은 Rocks.Build.Tests가 본다.
   - 개정 2 방식(4.3절의 `TypeSpelling` 식별자·`IsSameV` 확인·2로 다시 묻기, 4.4절의 특수화 노드 색인·정규 철자 열쇠·`IsClassV` 거부·판정 형판 재사용)은 작은 시험 파일로만 확인했고 시제품에는 없다.
   - 리플렉션 타입에 같은 식별자 base가 둘인 경로: 시제품은 RMC2001로 멈출 뿐 2로 다시 묻는 것을 실제 헤더에서 재지 않았다(1.4절의 실측이 아니다).
   - 배열 원소 진단의 철자.

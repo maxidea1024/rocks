@@ -162,6 +162,7 @@
 | 도구 시험이 `were not built from the current sources`로 시작하지 않는다 | 7.69 |
 | 정책 검사가 맥에서만 `matches no declaration; remove it`으로 실패한다 | 7.70 |
 | `Native.ThirdPartyDirectivesHideNoWarnings`가 `upstream diagnostic directives hide warnings`로 실패한다 | 7.86 |
+| 빌드가 시작한 뒤 몇 분 동안 아무 출력이 없거나 `Process/pipe deadline expired: cmd.exe`로 실패한다 | 7.87 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -1180,6 +1181,15 @@
 - **확인한 방법:** NanoSvg는 고치기 전 오류 7개, 고친 뒤 0개다. 저장소의 SVG 435개와 만든 입력 144개를 읽은 결과가 고치기 전과 같다.
 - **고침:** 원본의 그 호출만 고치고 `Rocks.patch`와 `ThirdParty.json`의 `modifications`에 적는다. 해시와 지시문 줄은 `Rocks.ToolTests third-party --write`로 다시 계산한다. 억제 매크로나 시험의 예외 목록은 쓰지 않는다. 검사는 이제 모든 라이브러리를 보고 한꺼번에 알린다.
 - **스펙:** [CompilerDiagnostics](../Design/CompilerDiagnostics.ko.md) "외부 원본 내부 진단 지시문"
+
+### 7.87 바쁜 PC에서 빌드가 도구 모음을 찾다가 몇 분씩 걸리거나 실패한다
+
+- **증상:** 다른 빌드가 여럿 도는 동안 새 빌드가 첫 출력 전에 몇 분을 기다린다. 5분을 넘기면 `Process/pipe deadline expired: cmd.exe`로 실패한다. 끝의 `Build time:` 줄에는 `prepare.toolchain`이 길게 나온다.
+- **원인:** 빌드가 Visual Studio 환경을 `VsDevCmd.bat`으로 만들었다. 이 스크립트는 작은 프로세스를 차례로 띄우는데, 낮은 우선순위의 프로세스는 CPU가 꽉 차면 저마다 오래 기다린다.
+- **확인한 방법:** 한가할 때 1.2–1.5초, 바쁠 때 186초와 275초였다. 161초째에 본 `cmd`의 CPU 시간은 0.44초였다. 사용 통계를 보내는 PowerShell을 의심했지만 꺼도 똑같이 느렸다.
+- **고침:** `WindowsBuildEnvironment`가 설치 폴더와 레지스트리를 읽어 같은 값을 직접 만든다. 프로세스는 `vswhere` 하나만 남는다. 시간은 `prepare.toolchain.visual-studio`, `.compiler`, `.digests`로 나눠 남기고, 제한을 넘긴 오류에는 하던 일도 나온다.
+- **함께 달라진 것:** Visual Studio에 딸린 LLVM을 더는 찾지 않는다. `C++ compiler clang-cl not found`가 나오면 `Setup.bat`을 실행하고 새 터미널을 연다.
+- **스펙:** [Windows 빌드 환경](../Design/WindowsBuildEnvironment.ko.md)
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
