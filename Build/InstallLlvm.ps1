@@ -27,6 +27,8 @@ if (-not (Test-Path -LiteralPath $compiler)) {
     if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
     [IO.Directory]::CreateDirectory($staging) | Out-Null
     $archive = Join-Path $staging 'installer.exe'
+    # A few hundred megabytes without a progress bar when the output is piped (Build/Setup.ps1); say what is going on.
+    Write-Host "Downloading LLVM $version (several hundred MB) ..."
     try { Invoke-WebRequest -Uri $url -OutFile $archive }
     catch { throw "Could not download LLVM $version ($($_.Exception.Message)). Next: check the network or proxy (HTTPS_PROXY) and run the setup again." }
     if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne $sha256) { throw 'LLVM installer SHA256 mismatch.' }
@@ -36,6 +38,7 @@ if (-not (Test-Path -LiteralPath $compiler)) {
         if (-not (Test-Path -LiteralPath $installed)) { throw '7-Zip (7z) is required to unpack the LLVM installer.' }
         $sevenZip = $installed
     }
+    Write-Host "Unpacking LLVM $version ..."
     & $sevenZip x $archive "-o$staging/tree" -y | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "7-Zip failed with exit code $LASTEXITCODE." }
     if (Test-Path -LiteralPath $destination) { Remove-Item -LiteralPath $destination -Recurse -Force }

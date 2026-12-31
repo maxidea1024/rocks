@@ -1,5 +1,7 @@
 using System.Formats.Tar;
 using System.IO.Compression;
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -70,6 +72,7 @@ internal static class ThirdPartyStoreTests
         suite.Add("ThirdPartyStore.QuarantineAttribute", QuarantineAttribute);
         suite.Add("ThirdPartyStore.RecordBlake3", () => RecordBlake3());
         suite.Add("ThirdPartyStore.DownloadOrigin", () => DownloadOrigin());
+        suite.Add("ThirdPartyStore.DroppedConnection", () => DroppedConnection());
     }
 
     // download 출처(BuildTargets 3.5절 개정 45): 파일마다 받아 SHA-256·크기를 검사하고 manifest 경로에 둔다. 저장소 디렉터리 이름은
@@ -448,6 +451,10 @@ internal static class ThirdPartyStoreTests
 
         // 맞는 사본이 있으면 패키지를 받지 않는다(미러가 비어 있어도 된다).
         File.WriteAllBytes(file, dll);
+        ThirdPartyPending Pending(string root) =>
+            ThirdPartyStore.Pending(fixture.Root, Host, new() { StoreRoot = store, WindowsSdkRoot = root }, "FakePackageGood").Single();
+        Verify.That(Pending(sdk).DownloadBytes == 0 && Pending(fixture.FilePath("NoKits")).DownloadBytes == package.Binary!.Sdk!.Package!.Archive.Size,
+            "a matching SDK copy downloads nothing, and the package counts otherwise");
         Verify.That(await ThirdPartyStore.InstallAsync(package, Host, new() { StoreRoot = store, WindowsSdkRoot = sdk, Mirror = fixture.FilePath("empty") }) is
         { Status: ThirdPartyStoreStatus.Installed }, "a matching SDK copy needs no package");
 
@@ -479,6 +486,44 @@ internal static class ThirdPartyStoreTests
         Verify.That(message.Contains("--mirror", StringComparison.Ordinal) && message.Contains("Good.nupkg", StringComparison.Ordinal), "download failure must name the next step: " + message);
     }
 
+    // 받는 도중 연결이 끊기면 아무것도 설치하지 않고 다음에 할 일을 알려 준다. 서버는 알린 길이의 절반만 보내고 닫는다.
+    private static async Task DroppedConnection()
+    {
+        using TemporaryDirectory fixture = new();
+        (ThirdPartyManifest manifest, _) = WriteFixture(fixture);
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        ThirdPartyHost host = manifest.Binary!.Host(Host);
+        ThirdPartyArchive archive = host.Archive! with { Url = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/half.tar.gz" };
+        ThirdPartyManifest local = manifest with
+        {
+            Binary = manifest.Binary with { Hosts = new Dictionary<string, ThirdPartyHost>(StringComparer.Ordinal) { [Host] = host with { Archive = archive } } }
+        };
+        Task server = Task.Run(async () =>
+        {
+            using TcpClient client = await listener.AcceptTcpClientAsync();
+            await using NetworkStream stream = client.GetStream();
+            byte[] request = new byte[4096];
+            Verify.That(await stream.ReadAsync(request) > 0, "the client sends a request");
+            await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Length: {archive.Size}\r\n\r\n"));
+            await stream.WriteAsync(new byte[archive.Size / 2]);
+        });
+        string store = fixture.FilePath("store");
+        string message = "";
+        try
+        {
+            await ThirdPartyStore.InstallAsync(local, Host, new() { StoreRoot = store });
+        }
+        catch (InvalidOperationException error)
+        {
+            message = error.Message;
+        }
+
+        await server;
+        Verify.That(message.Contains("Next:", StringComparison.Ordinal) && message.Contains("half.tar.gz", StringComparison.Ordinal), "a dropped download must name the next step: " + message);
+        Verify.Equal(0, Directory.GetDirectories(store).Length, "a dropped download leaves nothing");
+    }
+
     private static async Task BootstrapRepository()
     {
         using TemporaryDirectory fixture = new();
@@ -488,11 +533,21 @@ internal static class ThirdPartyStoreTests
               "hosts": { "macos-arm64": { "files": [ { "path": "metal", "role": "tool" } ] } }, "notes": [ "fixture" ] }
             """);
         string store = fixture.FilePath("store");
-        IReadOnlyList<ThirdPartyStoreEntry> entries = await ThirdPartyStore.BootstrapAsync(fixture.Root, Host, new() { StoreRoot = store, Mirror = mirror });
+        long archive = new FileInfo(Directory.EnumerateFiles(mirror).Single()).Length;
+        Verify.That(ThirdPartyStore.Pending(fixture.Root, Host, new() { StoreRoot = store }).SequenceEqual([new ThirdPartyPending("FakeTool", archive)]) &&
+            !Directory.Exists(store), "an empty store needs the archive, and asking creates nothing");
+        List<string> lines = [];
+        IReadOnlyList<ThirdPartyStoreEntry> entries =
+            await ThirdPartyStore.BootstrapAsync(fixture.Root, Host, new() { StoreRoot = store, Mirror = mirror, Report = lines.Add });
+        Verify.That(lines.SequenceEqual(["FakeTool: downloading 1 MB"]), "bootstrap says what it downloads: " + string.Join("; ", lines));
         Verify.That(entries.Select(entry => (entry.Library, entry.Status)).SequenceEqual([("FakeTool", ThirdPartyStoreStatus.Installed)]),
             "bootstrap entries: " + string.Join(", ", entries));
         entries = await ThirdPartyStore.BootstrapAsync(fixture.Root, Host, new() { StoreRoot = store, Offline = true });
         Verify.That(entries.Single().Status == ThirdPartyStoreStatus.Present, "offline bootstrap from the store");
+        Verify.Equal(0, ThirdPartyStore.Pending(fixture.Root, Host, new() { StoreRoot = store }).Count, "nothing is pending after bootstrap");
+        await Verify.ThrowsAsync<FormatException>(() => Task.FromResult(ThirdPartyStore.Pending(fixture.Root, Host, new() { StoreRoot = store }, "Missing")));
+        File.AppendAllText(Directory.EnumerateFiles(store, "fake.dll", SearchOption.AllDirectories).Single(), "x");
+        await Verify.ThrowsAsync<InvalidOperationException>(() => Task.FromResult(ThirdPartyStore.Pending(fixture.Root, Host, new() { StoreRoot = store })));
         await Verify.ThrowsAsync<FormatException>(() => ThirdPartyStore.BootstrapAsync(fixture.Root, Host, new() { StoreRoot = store }, "Missing"));
     }
 
