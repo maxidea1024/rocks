@@ -415,6 +415,13 @@ Result<VmCallResult> VmExecution::MakeFault(VmFaultKind kind, uint32 word, uint6
         result.fault.location = module_->locations[word];
     }
 
+    // 상한을 넘긴 SETF는 바로 이 fault로 온다.
+    if (limitedField_ != NoBytecodeIndex) {
+        result.fault.limitedField = limitedField_;
+        result.fault.elementLimit = link_->localFields_[limitedField_].elementLimit;
+        limitedField_ = NoBytecodeIndex;
+    }
+
     // 디버거는 stack을 풀기 전에 멈춘다(SparksDebugger 4.4절). 결과는 바꾸지 않는다.
     if (debugger_ != nullptr) {
         debugger_->Fault(*this, kind, word);

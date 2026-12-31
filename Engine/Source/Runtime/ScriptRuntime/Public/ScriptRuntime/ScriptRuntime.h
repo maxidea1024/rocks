@@ -169,6 +169,9 @@ struct ScriptRuntimeListener {
 // Sparks 클래스가 선언한 `@net` 필드 하나다(ScriptRuntime::NetFields).
 struct ScriptNetField {
     Guid field{};
+    // 표준 복제 컨테이너(`NetArray<T>`…)면 그 종류다. 값 형식만으로는 보통 배열과 가릴 수 없다.
+    // net.maxCount가 0이면 1,024개까지다.
+    sparks::BytecodeNetContainer container = sparks::BytecodeNetContainer::None;
     // 엔진 복제 필드와 같은 지정자다. order는 이 클래스의 `@net` 필드 가운데 선언 순서(0부터)다.
     FieldNetMeta net{};
 };

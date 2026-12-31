@@ -166,6 +166,14 @@ bool R2SameButtons(const detail::ScriptClassRecord& left,
     }
 }
 
+// module의 field번째 클래스 필드의 표준 복제 컨테이너 종류다.
+sparks::BytecodeNetContainer R2NetContainer(const sparks::BytecodeModule& module,
+                                            uint32 field) noexcept {
+    const uint32 type = module.classFields[field].type;
+    return type == sparks::NoBytecodeIndex ? sparks::BytecodeNetContainer::None
+                                           : sparks::BytecodeNetContainerOf(module.String(type));
+}
+
 // 자기 `@net` 필드의 복제 지정자가 같은지다(56장 7b-D8). 기록의 값은 등록 때의 것이고 본문만 바뀐
 // reload는 기록을 두므로, 지금 모듈의 표를 비교한다.
 bool R2SameNetFields(const detail::ScriptClassRecord& left,
@@ -184,7 +192,9 @@ bool R2SameNetFields(const detail::ScriptClassRecord& left,
             detail::FindScriptFieldEntry(a.netFields, Owner, first.firstField + at);
         const sparks::BytecodeNetField* const y =
             detail::FindScriptFieldEntry(b.netFields, Owner, second.firstField + at);
-        if (!detail::SameScriptNetField(a, x, b, y)) {
+        // 컨테이너 종류는 엔진 값 형식에 나타나지 않는다(`Array`와 `NetArray` — 7b-D29).
+        if (!detail::SameScriptNetField(a, x, b, y) ||
+            R2NetContainer(a, first.firstField + at) != R2NetContainer(b, second.firstField + at)) {
             return false;
         }
     }

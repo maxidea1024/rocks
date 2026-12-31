@@ -3122,6 +3122,14 @@ void ScriptHost::OnFault(const sparks::VmFault& fault, uint64 instance) noexcept
                    ErrorCodeName(EditorScriptScope::Failure(*registry_)));
     }
 
+    if (fault.limitedField != sparks::NoBytecodeIndex && fault.module != nullptr) {
+        const sparks::BytecodeModule& bytecode = fault.module->Module();
+        Log::Error(LogSparks,
+                   "'{Field}' holds at most {Limit} elements (its MaxCount), so the added element "
+                   "was refused (the fault below)",
+                   bytecode.String(bytecode.refs[fault.limitedField].name), fault.elementLimit);
+    }
+
     if (instance == 0) {
         Log::Error(LogSparks, SparksFaultNoObjectTemplate, kind, module, fault.location.line,
                    fault.location.column, function);

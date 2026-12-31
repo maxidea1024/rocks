@@ -113,6 +113,10 @@ struct VmFault {
     uint32 function = NoBytecodeIndex;
     uint32 address = NoBytecodeIndex;
     BytecodeLocation location;
+    // 표준 복제 컨테이너 필드의 원소 수 상한을 넘긴 쓰기의 BudgetExceeded만 채운다: 필드
+    // 참조(module의 refs 번호)와 그 상한(`MaxCount:` — ScriptRuntime 56장 7b-D31).
+    uint32 limitedField = NoBytecodeIndex;
+    uint32 elementLimit = 0;
 };
 
 // 예산이다(SparksVm 4절). instructions는 이 호출이 실행할 수 있는 명령 수(EXTRA 단어는 세지
@@ -482,6 +486,8 @@ private:
     // 비우고, 호출이 성공으로 돌아오면 NoteIgnored로 기록한다. 실패·fault로 끝난 호출의 값은
     // 기록하지 않는다(fault 진단이 위치를 준다 — 42장 34.3절 ls3-D1).
     uint32 ignored_ = 0;
+    // 방금 원소 수 상한을 넘긴 SETF의 필드 참조다. 그 fault를 만드는 MakeFault가 싣고 비운다.
+    uint32 limitedField_ = NoBytecodeIndex;
     // 참이면 Call이 로그 기록을 지우지 않는다(session의 hook 사슬이 여러 호출의 기록을 모은다).
     bool keepLogs_ = false;
     // Call이 실행 중이다(host 콜백 안에서 같은 실행 문맥을 다시 부르면 바깥 frame·레지스터가 무효가

@@ -314,6 +314,7 @@ VmFaultKind VmExecution::CallHost(Opcode op, uint32 word, uint32 extra, const Ba
                 const uint32 before = buffers[0] == nullptr ? 0 : buffers[0]->count;
                 const uint32 after = banks.b[bb]->count;
                 if (after > local.elementLimit && after > before) {
+                    limitedField_ = DecodeAx(extra);
                     return VmFaultKind::BudgetExceeded;
                 }
             }
