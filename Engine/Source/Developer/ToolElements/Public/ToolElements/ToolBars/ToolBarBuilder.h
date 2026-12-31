@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <ToolElements/ToolBars/ToolBar.h>
+#include <ToolElements/ToolBars/ToolBarOverlay.h>
 
 namespace rocks::ui {
 
@@ -103,6 +104,16 @@ public:
     // 다음에 더하는 블록 하나의 겹침 아이콘이다(UE FSlateIcon overlay — 44.4.1 5). 아이콘 위에 같은
     // 크기로 color 색을 겹쳐 그린다. 빈 키면 겹침이 없다.
     void SetNextBlockOverlay(VectorImageKey icon, ColorRef color) noexcept;
+    // 다음에 더하는 단추 하나의 겹침 그림이 상태에 따라 바뀔 때 준다(SetNextBlockOverlay보다
+    // 먼저다). 툴바를 다시 짓지 않고 배지를 바꾼다. 콤보와 위젯은 무시한다.
+    //
+    // 사용 예:
+    //   bar.SetNextBlockLiveOverlay(Delegate<ToolBarOverlay()>::CreateLambda(
+    //       [jobs]() noexcept {
+    //           return jobs->IsRunning() ? ToolBarOverlay{.icon = RunningBadge} : ToolBarOverlay{};
+    //       }));
+    //   bar.AddButton(jobsText, jobsIcon, showJobs);
+    void SetNextBlockLiveOverlay(Delegate<ToolBarOverlay()>&& overlay) noexcept;
     // 다음에 더하는 블록 하나의 글자 보이기다(SetLabelVisibility보다 먼저다 — UE 콤보 블록
     // SetLabelVisibility). 비우면 툴바의 값을 따른다. 아이콘만 보이는 툴바에서 지금 고른 이름을
     // 보이는 콤보 하나에 쓴다.
@@ -156,6 +167,7 @@ private:
     String nextStyle_;
     VectorImageKey nextOverlay_{};
     ColorRef nextOverlayColor_{ColorSource::Foreground};
+    Delegate<ToolBarOverlay()> nextLiveOverlay_{};
     Optional<bool> nextLabelVisibility_{};
     bool nextDownArrow_ = true;
     // BeginSection 뒤 첫 블록 앞에 구분선을 넣을지다(UE bSectionNeedsToBeApplied).

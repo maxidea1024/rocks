@@ -47,4 +47,56 @@ TEST(UiFramework_HorizontalScrollUsesContentCoordinatesAndTracksCapturedDrag) {
     CHECK(!view.IsScrolling() && !app.HasMouseCapture(view, 0, 0));
     CHECK(view.GetViewFraction() == 0.375f && view.GetViewOffsetFraction() == 0.1875f);
 }
+
+namespace scroll_view_input_tests_file {
+
+// 폭이 반이면 높이가 두 배다(줄바꿈 글).
+class Wrapping final : public Element {
+    ROCKS_UI_ELEMENT(Wrapping, Element)
+
+public:
+    explicit Wrapping(Allocator& allocator) noexcept : Element(allocator) {
+    }
+
+    Vec2 ComputeDesiredSize(float) const noexcept override {
+        return {100, 40};
+    }
+
+    Vec2 MeasureForWidth(float width) noexcept override {
+        return {width, 4000.0f / width};
+    }
+};
+
+} // namespace scroll_view_input_tests_file
+
+using scroll_view_input_tests_file::Wrapping;
+
+TEST(UiFramework_ScrollViewMeasuresItsContentForAWidth) {
+    SystemAllocator allocator;
+    auto content = SharedPtr<Wrapping>::TryMake(allocator, allocator);
+    auto down = SharedPtr<ScrollView>::TryMake(allocator, allocator, StackDirection::Vertical);
+    auto across = SharedPtr<ScrollView>::TryMake(allocator, allocator, StackDirection::Horizontal);
+    REQUIRE(content && down && across);
+    ScrollView& view = *down.Value();
+    CHECK(view.MeasureForWidth(50) == Vec2{});
+    view.SetScrollBarPlacement(ScrollBarPlacement::Overlay);
+    REQUIRE(view.TryAddChild(content.Value()));
+    REQUIRE(view.Prepass(1));
+    CHECK(view.MeasureForWidth(50).y == 80 && view.MeasureForWidth(200).y == 20);
+    // 자리를 차지하는 막대가 늘 보이면 그만큼 좁은 폭에서 잰다.
+    view.SetScrollBarPlacement(ScrollBarPlacement::Reserve);
+    view.SetScrollBarVisibility(ScrollBarVisibility::Always);
+    CHECK(view.MeasureForWidth(50).y > 80 && view.MeasureForWidth(50).x == 50);
+    // 접힌 내용은 높이가 없다.
+    content.Value()->SetVisibility(Visibility::Collapsed);
+    REQUIRE(view.Prepass(1));
+    CHECK(view.MeasureForWidth(50).y == 0);
+
+    // 가로로 스크롤하면 폭이 높이를 바꾸지 않는다.
+    auto wide = SharedPtr<Wrapping>::TryMake(allocator, allocator);
+    REQUIRE(wide && across.Value()->TryAddChild(wide.Value()));
+    REQUIRE(across.Value()->Prepass(1));
+    CHECK(across.Value()->MeasureForWidth(50) == across.Value()->GetDesiredSize());
+}
+
 } // namespace rocks::ui

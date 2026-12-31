@@ -39,7 +39,7 @@
 
 - `MarkdownView`(UiFramework Element, 컨테이너 — 앱은 자식을 직접 더하지 않는다)가 문서를 블록 Element로 만든다. 글자 블록마다 `RichText` 하나(자동 줄바꿈 — 폭은 배치 폭 − 들여쓰기), 목록 표지·장식(코드 바탕·인용 막대·구분선·표 선·순서 없는 표지 도형·작업 항목 체크 상자)은 `MarkdownView`가 직접 그린다(순서 목록 번호만 작은 `RichText`).
 - 블록 RichText의 마크업은 `Text::FromValue`로 넣는다(원문은 `SetMarkdown`에서 이미 번역을 거쳤다 — 두 번 번역하지 않는다). 제목 크기는 `<H1>` 태그가 아니라 블록 RichText의 기본 `TextStyle`(크기·굵게)로 준다(빈 줄·기준선이 제목 글꼴을 따른다 — 27.5절).
-- 세로 흐름: 블록 사이 간격 `MarkdownStyle::blockSpacing`(8), 제목 위 간격 `headingSpacing`(12), 목록 항목 사이 `itemSpacing`(4), 빽빽한 항목 안 블록 사이 0. 값·글꼴 비율·색은 `MarkdownStyle`(앱 스타일 키 `"Markdown"` — 20.11절 방식, 없으면 내장 기본값).
+- 세로 흐름: 블록 사이 간격 `MarkdownStyle::blockSpacing`(8), 제목 위 간격 `headingSpacing`(12), 목록 항목 사이 `itemSpacing`(4), 빽빽한 항목 안 블록 사이 0. 빽빽한 목록은 앞 문단·제목과도 `itemSpacing`으로 붙지만, 바탕이나 선이 있는 블록(표·코드·구분선) 뒤에서는 `blockSpacing`이다. 값·글꼴 비율·색은 `MarkdownStyle`(앱 스타일 키 `"Markdown"` — 20.11절 방식, 없으면 내장 기본값).
 - 제목: 굵게 + 크기 비율 2.0·1.5·1.25·1.0·0.875·0.85(GitHub 기본), H1·H2는 아래 1 px 구분선(White25).
 - 코드 블록: 바탕 `Input` 슬롯, 안쪽 여백 8, 글자는 `Mono`, 자동 줄바꿈(가로 스크롤 대신 — 숨는 글이 없다. 폭보다 긴 토큰은 RichText 규칙대로 클러스터에서 나눈다). 인라인 코드는 RichText `Code` 스타일.
 - 인용: 들여쓰기 12, 왼쪽 막대 3 px(White25), 글자색 `Foreground` 슬롯(본문 기본색과 구별되는 UE 보조 글자 — 개정 1의 `White75`는 없는 슬롯). 중첩은 들여쓰기·막대가 쌓인다(깊이 상한까지).
@@ -53,8 +53,21 @@
 
 - `MarkdownView(Allocator&, SharedPtr<TextShaper>)`, `Initialize(const TextStyle&)`(기본 글꼴·색), `SetMarkdown(const Text&)`(원문 — `Element::ResolveDisplayText`로 그 창의 언어로 푼다, 언어가 바뀌면 다시 풀어 글자가 바뀌었을 때만 다시 만든다(Localization 9.2b절), 입력 검사·파싱·블록 Element를 모두 새로 만든 뒤 바꿔 끼운다 — 실패하면 앞 문서·화면을 그대로 둔다), `GetMarkdown`, `Refresh()`, `Document()`(마지막 문서 — 시험·진단).
 - `SetTextStyle(const TextStyle&)`(기본 글꼴·색을 바꾸고 다시 만든다), `SetStyle(const MarkdownStyle&)`(제목 비율·인용 글자색이 바뀌면 블록을 다시 만든다 — 앱 스타일 "Markdown"이 바뀔 때도 Prepass의 `ApplyStyles`에서 같다), `AddDecorator`(블록 RichText마다 단다 — `mdimage` 등 앱 객체), `SetImageResolver`, `SetOnLinkClicked`(RichText와 같은 모양 — 참이면 처리), `SetSelectable`·`SetPlatform`(블록마다 같은 값 — 28.6절).
-- 시험 접근: `BlockCount()`, `BlockKind(i)`, `BlockElement(i)`(그 블록의 RichText — 없으면 빈 포인터), `BlockBounds(i)`, `MarkerBounds(i)`, `HeadingSlug(i)`, `Document()`(Initialize 전 null). `ScrollToHeading(slug)`는 `#조각` 링크와 같다.
+- `SetMarkdown`은 앞 원문과 같은 앞쪽 블록의 요소를 그대로 둔다. 뒤에 덧붙이며 부르면(흘러오는 답) 고른 글과 초점이 남고, 바뀐 블록만 다시 만든다. 스타일이나 데코레이터가 바뀐 뒤에는 모두 다시 만든다.
+- `SetCopiesCode(bool)`: 코드 블록마다 오른쪽 위에 내용을 복사하는 단추를 둔다. 플랫폼에 클립보드가 있어야 한다.
+- `MarkdownStyle`의 `lineHeightScale`(글줄 간격의 배수), `codeRadius`(코드 바탕의 모서리), `tableRows`(칸의 선 대신 줄마다 바탕. 줄들이 한 덩어리로 보이게 첫 줄의 위와 마지막 줄의 아래 모서리만 둥글다. `tableRow`·`tableRowRadius`·`tableRowGap`이 모양을 정하고 표는 줄 끝까지 넓힌다). 기본값은 앞의 모양 그대로다.
+- `SetTableFooter(TableFooter&&)`: 표마다 그 아래에 앱의 요소를 둔다(예: 표가 가리키는 것을 한꺼번에 고르는 단추). 표 안 링크의 주소를 적힌 순서로 주고, 빈 포인터를 받으면 두지 않는다. 표와는 `itemSpacing`만큼 떨어지고 뒤 블록을 민다. 글이 덧붙어 표에 줄이 늘면 그 표의 것만 다시 만든다. 주소는 `MarkdownDocument::Links()`에 있다.
+- 시험 접근: `TableFooterElement(i)`, `BlockCount()`, `BlockKind(i)`, `BlockElement(i)`(그 블록의 RichText — 없으면 빈 포인터), `BlockBounds(i)`, `MarkerBounds(i)`, `HeadingSlug(i)`, `Document()`(Initialize 전 null). `ScrollToHeading(slug)`는 `#조각` 링크와 같다.
 - 뷰는 자기 경계로 잘라 그린다(넘친 표 — `SetClipToBounds`). 블록 마크업 Text 상한은 16 MiB다(이스케이프로 원문보다 커진다 — Text 기본 1 MiB). 원문을 바꿀 때 새 블록을 모두 붙인 뒤 앞 블록을 뗀다(붙이다 실패하면 새로 붙인 것만 뗀다).
+
+### 28.4a 구문 색, 문장 안 코드, 표(2026-12-31)
+
+- `SetCodeColorizer(MarkdownCodeColorizer)`: 코드 블록을 만들 때 `(언어, 코드, 색 구간 out)`으로 부른다. 돌려준 구간을 `RichText::SetColorRanges`로 입힌다. UiFramework는 언어를 모른다. 토큰기는 ToolElements에 있고(53.13.3a절) 쓰는 쪽이 잇는다. 정하지 않았거나 구간이 비면 지금처럼 한 색이다. 마크다운이 흘러오는 동안 바뀐 블록만 다시 부른다.
+- 언어가 없는 코드 블록에는 부르지 않는다. 색을 못 만들면 경고를 남기고 한 색으로 보인다.
+- 문장 안 코드(`` ` ``)는 27.8c절의 둥근 바탕이다. `MarkdownStyle`의 `inlineCode`(바탕)·`inlineCodeRadius`·`inlineCodeText`(글자색, 없으면 둘레 글의 색)로 정한다.
+- 표의 머리 칸은 `tableHeaderBold`(기본 참)와 `tableHeaderText`(없으면 본문의 색)로 정한다. Assistant는 UE처럼 굵지 않은 회색을 쓴다. 이미 있는 `tableHeader`는 머리 줄의 바탕이다.
+- 글은 모두 `centersLines`(27.5a절)다. 글머리표와 체크 상자는 첫 줄의 글자 가운데에 맞춘다.
+- 표 아래 요소(`SetTableFooter`)와 다음 블록 사이에도 블록 간격을 둔다.
 
 ### 28.5 링크
 

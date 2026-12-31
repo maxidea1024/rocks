@@ -34,8 +34,9 @@ namespace rocks::editor {
 
 namespace {
 
-// UE SSceneOutliner 수치다(견본과 같다).
-constexpr float OutlinerTypeColumnWidth = 120.0f;
+// 이름과 타입 열이 남은 폭을 나누는 무게다(UE FSceneOutlinerItemLabelColumn 5, FTypeInfoColumn 2).
+constexpr float OutlinerLabelColumnWeight = 5.0f;
+constexpr float OutlinerTypeColumnWeight = 2.0f;
 // 보이기 눈 열의 고정 폭이다(UE FSceneOutlinerGutter::ConstructHeaderRowColumn).
 constexpr float OutlinerVisibilityColumnWidth = 24.0f;
 constexpr Vec4 OutlinerBarPadding{4, 4, 4, 4};
@@ -270,16 +271,16 @@ Result<void> OutlinerView::BuildHeader() noexcept {
     }
 
     if (ready) {
-        auto added =
-            row.AddColumn({.id = "ItemLabel", .label = LabelColumnText, .hideable = false});
+        auto added = row.AddColumn({.id = "ItemLabel",
+                                    .label = LabelColumnText,
+                                    .width = OutlinerLabelColumnWeight,
+                                    .hideable = false});
         ready = added ? Result<void>::Success() : Result<void>::Failure(added.Error());
     }
 
     if (ready) {
-        auto added = row.AddColumn({.id = "Type",
-                                    .label = TypeColumnText,
-                                    .sizing = ui::HeaderColumnSizing::Fixed,
-                                    .width = OutlinerTypeColumnWidth});
+        auto added = row.AddColumn(
+            {.id = "Type", .label = TypeColumnText, .width = OutlinerTypeColumnWeight});
         ready = added ? Result<void>::Success() : Result<void>::Failure(added.Error());
     }
 

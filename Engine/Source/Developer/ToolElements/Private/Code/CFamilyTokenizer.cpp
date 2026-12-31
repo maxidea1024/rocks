@@ -1,4 +1,5 @@
 #include "CodeText.h"
+#include "CodeTokenScan.h"
 
 #include <ToolElements/Code/CFamilyTokenizer.h>
 
@@ -10,60 +11,6 @@ enum LineState : uint32 {
     Plain = 0,
     BlockComment = 1
 };
-
-bool IsDigit(char value) noexcept {
-    return value >= '0' && value <= '9';
-}
-
-bool IsSpace(char value) noexcept {
-    return value == ' ' || value == '\t';
-}
-
-// text의 at 자리에 pair가 있는지다.
-bool IsPair(StringView text, usize at, char first, char second) noexcept {
-    return at + 1 < text.ByteCount() && text.Data()[at] == first && text.Data()[at + 1] == second;
-}
-
-// 블록 주석이 끝난 다음 자리다. 끝나지 않으면 줄 끝이고 closed가 거짓이다.
-usize FindCommentEnd(StringView line, usize at, bool& closed) noexcept {
-    for (; at < line.ByteCount(); ++at) {
-        if (IsPair(line, at, '*', '/')) {
-            closed = true;
-            return at + 2;
-        }
-    }
-
-    closed = false;
-    return line.ByteCount();
-}
-
-usize FindStringEnd(StringView line, usize at) noexcept {
-    const char quote = line.Data()[at];
-    for (++at; at < line.ByteCount(); ++at) {
-        if (line.Data()[at] == '\\') {
-            ++at;
-        } else if (line.Data()[at] == quote) {
-            return at + 1;
-        }
-    }
-
-    return line.ByteCount();
-}
-
-usize FindNumberEnd(StringView line, usize at) noexcept {
-    const char* data = line.Data();
-    const bool hex = IsPair(line, at, '0', 'x') || IsPair(line, at, '0', 'X');
-    for (++at; at < line.ByteCount(); ++at) {
-        // 1e-3처럼 지수의 부호까지 숫자다. 16진수의 e는 자릿수다.
-        const bool exponent =
-            !hex && (data[at] == '+' || data[at] == '-') && (data[at - 1] | 0x20) == 'e';
-        if (!IsWordByte(data[at]) && data[at] != '.' && !exponent) {
-            break;
-        }
-    }
-
-    return at;
-}
 
 usize FindWordEnd(StringView line, usize at) noexcept {
     while (at < line.ByteCount() && IsWordByte(line.Data()[at])) {
@@ -90,16 +37,6 @@ bool ContainsSorted(const Array<StringView>& names, StringView name) noexcept {
     }
 
     return begin < names.Size() && names[begin] == name;
-}
-
-// 같은 종류가 이어지면 앞 조각을 늘린다.
-Result<void> Add(Array<CodeToken>& out, usize first, usize end, CodeTokenKind kind) noexcept {
-    if (out.Size() > first && out.Last().kind == kind) {
-        out.Last().end = end;
-        return Result<void>::Success();
-    }
-
-    return out.TryPushBack({end, kind});
 }
 
 } // namespace
@@ -150,30 +87,30 @@ Result<uint32> CFamilyTokenizer::TokenizeLine(StringView line, uint32 state,
     while (at < line.ByteCount()) {
         CodeTokenKind kind = CodeTokenKind::Text;
         usize end = at + 1;
-        if (state == BlockComment || IsPair(line, at, '/', '*')) {
+        if (state == BlockComment || IsCodePair(line, at, '/', '*')) {
             bool closed = false;
-            end = FindCommentEnd(line, state == BlockComment ? at : at + 2, closed);
+            end = FindBlockCommentEnd(line, state == BlockComment ? at : at + 2, closed);
             state = closed ? Plain : BlockComment;
             kind = CodeTokenKind::Comment;
-        } else if (IsSpace(data[at])) {
-            while (end < line.ByteCount() && IsSpace(data[end])) {
+        } else if (IsCodeSpace(data[at])) {
+            while (end < line.ByteCount() && IsCodeSpace(data[end])) {
                 ++end;
             }
-        } else if (IsPair(line, at, '/', '/')) {
+        } else if (IsCodePair(line, at, '/', '/')) {
             end = line.ByteCount();
             kind = CodeTokenKind::Comment;
         } else if (data[at] == '"' || data[at] == '\'') {
-            end = FindStringEnd(line, at);
+            end = FindQuotedEnd(line, at).end;
             kind = CodeTokenKind::String;
-        } else if (IsDigit(data[at]) ||
-                   (data[at] == '.' && at + 1 < line.ByteCount() && IsDigit(data[at + 1]))) {
-            end = FindNumberEnd(line, at);
+        } else if (IsCodeDigit(data[at]) ||
+                   (data[at] == '.' && at + 1 < line.ByteCount() && IsCodeDigit(data[at + 1]))) {
+            end = FindNumberEnd(line, at, /*separators*/ true);
             kind = CodeTokenKind::Number;
         } else if (IsWordByte(data[at])) {
             end = FindWordEnd(line, at);
             kind = WordKind(line.SliceBytes(at, end - at));
         } else if (preprocessor_ && lineStart && data[at] == '#') {
-            while (end < line.ByteCount() && IsSpace(data[end])) {
+            while (end < line.ByteCount() && IsCodeSpace(data[end])) {
                 ++end;
             }
 
@@ -183,8 +120,8 @@ Result<uint32> CFamilyTokenizer::TokenizeLine(StringView line, uint32 state,
             kind = CodeTokenKind::Operator;
         }
 
-        lineStart = lineStart && kind == CodeTokenKind::Text && IsSpace(data[at]);
-        if (auto added = Add(out, first, end, kind); !added) {
+        lineStart = lineStart && kind == CodeTokenKind::Text && IsCodeSpace(data[at]);
+        if (auto added = AddCodeToken(out, first, end, kind); !added) {
             return Result<uint32>::Failure(added.Error());
         }
 

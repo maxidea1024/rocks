@@ -211,10 +211,7 @@ Result<void> SubtreeRecord::DescribeEntries(DescribeMode mode) noexcept {
     return RebuildObjects();
 }
 
-Result<void> SubtreeRecord::Describe(SubtreeEntry& entry, DescribeMode mode) noexcept {
-    entry.nodes.Clear();
-    // 기록 밖(관찰자·스크립트의 직접 파괴)에서 없어진 루트는 이 기록이 다룰 수 없다 — 그 항목만
-    // 건너뛴다(나머지 항목의 적용을 막지 않는다).
+bool SubtreeRecord::IsRootLive(const SubtreeEntry& entry) const noexcept {
     // 파괴 요청만 되고 아직 정리되지 않은 루트는 lifecycle이 Alive라 World 상태도 본다(c2 재검토
     // 하 4).
     // 일반 하위 객체는 장부가 없다 — 루트부터 Actor까지의 자리를 본다(40.13절 2).
@@ -237,7 +234,14 @@ Result<void> SubtreeRecord::Describe(SubtreeEntry& entry, DescribeMode mode) noe
         break;
     }
 
-    if (!state || state.Value() != ObjectLifecycle::Alive || pending) {
+    return state && state.Value() == ObjectLifecycle::Alive && !pending;
+}
+
+Result<void> SubtreeRecord::Describe(SubtreeEntry& entry, DescribeMode mode) noexcept {
+    entry.nodes.Clear();
+    // 기록 밖(관찰자·스크립트의 직접 파괴)에서 없어진 루트는 이 기록이 다룰 수 없다 — 그 항목만
+    // 건너뛴다(나머지 항목의 적용을 막지 않는다).
+    if (!IsRootLive(entry)) {
         // 준비 때는 같은 Transaction의 앞 단계가 아직 되살리지 않았을 수 있다(만들고 지운 한
         // Transaction의 undo — 삭제 기록이 먼저 되살린다). 쓰기 직전에 다시 본다.
         if (mode == DescribeMode::Final && !entry.lost) {
@@ -1129,6 +1133,33 @@ void SubtreeRecord::VisitPackageAnchors(PackageAnchorVisitor& visitor) const noe
     }
 
     attach_.VisitPackageAnchors(visitor);
+}
+
+Result<void> SubtreeRecord::VisitClaims(StepClaimVisitor& visitor) const noexcept {
+    Array<ObjectHandle> now(allocator_);
+    for (const UniquePtr<SubtreeEntry>& entry : entries_) {
+        for (const ObjectHandle node : entry->nodes) {
+            visitor.Visit(StepClaim{node, {}, StepClaimKind::Exists});
+        }
+
+        // 기록한 뒤 안에 더한 객체도 함께 없어진다.
+        if (entry->present && !entry->lost && IsRootLive(*entry)) {
+            now.Clear();
+            if (auto collected = world_.CollectSubtree(entry->root, now); !collected) {
+                return collected;
+            }
+
+            for (const ObjectHandle node : now) {
+                visitor.Visit(StepClaim{node, {}, StepClaimKind::Exists});
+            }
+        }
+
+        if (!entry->owner.IsNull()) {
+            visitor.Visit(StepClaim{entry->owner, {}, StepClaimKind::Inside});
+        }
+    }
+
+    return attach_.VisitClaims(visitor);
 }
 
 } // namespace rocks::editor::detail

@@ -15,6 +15,7 @@ namespace rocks::ui {
 
 class ListView;
 class MenuAnchor;
+class MenuBuilder;
 class OutputLogRowSource;
 class SearchBox;
 class TextShaper;
@@ -68,6 +69,9 @@ class ROCKS_TOOLELEMENTS_API OutputLog final : public Element {
     ROCKS_UI_ELEMENT(OutputLog, Element)
 
 public:
+    // 메뉴를 채우는 쪽이 이 창을 찾는 이름이다(MenuFillContext).
+    static constexpr StringView MenuContextName = "OutputLog";
+
     struct Args {
         // 읽을 고리 sink다(필수). 이 부품보다 오래 산다(공유로 쥔다).
         SharedPtr<RingLogSink> sink{};
@@ -80,6 +84,9 @@ public:
         // 위 줄(검색·Filters) 오른쪽 끝에 둘 요소다(없으면 두지 않는다 — 서랍의 Dock in Layout
         // 단추, Docs/Design/RocksStrata 44.4.5절).
         SharedPtr<Element> barEnd{};
+        // 행 메뉴 끝에 묶음을 더한다. 메뉴를 열 때마다 부른다. 메뉴가 열려 있는 동안 이 창은 산다.
+        // 실패하면 경고하고 기본 항목만 보인다.
+        Delegate<Result<void>(MenuBuilder&, OutputLog&)> fillRowMenu{};
     };
 
     OutputLog(Allocator& allocator, SharedPtr<TextShaper> shaper, Platform platform) noexcept;
@@ -121,6 +128,8 @@ public:
     void ClearLog() noexcept;
     // 보이는 모든 줄을 고른다(행 메뉴 Select All).
     void SelectAllLines() noexcept;
+    // 고른 줄이 있는지다.
+    bool HasSelection() const noexcept;
     // 고른 줄을 보이는 순서로 줄바꿈으로 이어 out에 쓴다(Ctrl+C·Copy가 클립보드에 넣는 글자).
     Result<void> SelectedText(String& out) const noexcept;
     // 고른 줄을 클립보드에 넣는다(고른 줄이 없으면 아무것도 하지 않는다 — 클립보드가 없으면 경고).
@@ -236,6 +245,7 @@ private:
     Platform platform_;
     SharedPtr<RingLogSink> sink_;
     Delegate<void(StringView)> onCommand_;
+    Delegate<Result<void>(MenuBuilder&, OutputLog&)> fillRowMenu_;
     SharedPtr<OutputLogRowSource> rows_;
     SharedPtr<VerticalStack> stack_;
     SharedPtr<SearchBox> search_;

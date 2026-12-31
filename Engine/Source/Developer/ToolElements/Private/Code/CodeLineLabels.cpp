@@ -1,5 +1,7 @@
 #include "CodeLineLabels.h"
 
+#include "CodeSyntaxColor.h"
+
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -15,31 +17,6 @@ namespace {
 constexpr LogCategory LogCodeLines{"ToolElements.Code"};
 // 어느 줄도 맡지 않은 항목이다.
 constexpr usize NoCodeLine = NumericLimits<usize>::Max();
-
-const ColorRef& SyntaxColorOf(const CodeSyntaxColors& colors, CodeTokenKind kind) noexcept {
-    switch (kind) {
-    case CodeTokenKind::Text:
-        break;
-    case CodeTokenKind::Operator:
-        return colors.operators;
-    case CodeTokenKind::Keyword:
-        return colors.keyword;
-    case CodeTokenKind::Type:
-        return colors.type;
-    case CodeTokenKind::String:
-        return colors.string;
-    case CodeTokenKind::Number:
-        return colors.number;
-    case CodeTokenKind::Comment:
-        return colors.comment;
-    case CodeTokenKind::Preprocessor:
-        return colors.preprocessor;
-    case CodeTokenKind::Error:
-        return colors.error;
-    }
-
-    return colors.text;
-}
 
 } // namespace
 

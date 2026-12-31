@@ -157,8 +157,17 @@ WrapStack::Line WrapStack::MeasureLine(usize begin, float limit) const noexcept 
 }
 
 Vec2 WrapStack::ComputeDesiredSize(float) const noexcept {
+    return MeasureLines(useAllottedSize_ && hasAllottedExtent_ ? allottedExtent_
+                                                               : preferredExtent_);
+}
+
+Vec2 WrapStack::MeasureForWidth(float width) noexcept {
+    return useAllottedSize_ && direction_ == StackDirection::Horizontal ? MeasureLines(width)
+                                                                        : GetDesiredSize();
+}
+
+Vec2 WrapStack::MeasureLines(float limit) const noexcept {
     const bool vertical = direction_ == StackDirection::Vertical;
-    const float limit = useAllottedSize_ && hasAllottedExtent_ ? allottedExtent_ : preferredExtent_;
     double length = 0;
     double breadth = 0;
     for (usize begin = 0; begin < ChildCount();) {

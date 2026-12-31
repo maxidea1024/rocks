@@ -388,6 +388,8 @@ inline constexpr Vec4 MenuRowPadding{12.0f, 1.0f, 5.0f, 1.0f};
 inline constexpr float MenuIconSize = 14.0f;
 inline constexpr Vec4 MenuIconPadding{2.0f, 0.0f, 6.0f, 0.0f};
 inline constexpr Vec4 MenuLabelPadding{2.0f, 0.0f, 6.0f, 0.0f};
+// UE에 없는 값이다(이름 아래 설명 줄이 있는 항목의 위아래 — MenuStyle::description).
+inline constexpr float MenuDescriptionPadding = 6.0f;
 inline constexpr float MenuKeybindingGap = 25.0f;
 inline constexpr Vec4 MenuKeybindingPadding{16.0f, 0.0f, 4.0f, 0.0f};
 inline constexpr float MenuSubMenuGap = 7.0f;

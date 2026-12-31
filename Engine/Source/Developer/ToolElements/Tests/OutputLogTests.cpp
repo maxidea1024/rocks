@@ -13,6 +13,7 @@
 #include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Layout/StackPanel.h>
 #include <UiFramework/Lists/ListView.h>
+#include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Tests/BasicsBench.h>
 #include <UiFramework/Tests/TextContextTestSupport.h>
@@ -46,6 +47,8 @@ struct OutputLogBench {
     SharedPtr<RingLogSink> sink;
     SharedPtr<OutputLog> log;
     Array<String> commands{bench.allocator};
+    // Make 전에 준다.
+    Delegate<Result<void>(MenuBuilder&, OutputLog&)> fillRowMenu;
 
     bool Make(bool withInput = true, SharedPtr<RingLogSink> shared = {},
               SharedPtr<Element> barEnd = {}) noexcept {
@@ -71,6 +74,7 @@ struct OutputLogBench {
         log = view.Value();
         OutputLog::Args args{.sink = sink};
         args.barEnd = barEnd;
+        args.fillRowMenu = Move(fillRowMenu);
         if (withInput) {
             args.onCommand =
                 Delegate<void(StringView)>::CreateLambda([this](StringView text) noexcept {
@@ -325,6 +329,38 @@ TEST(ToolElements_OutputLogCopiesSelectsAllAndOpensMenu) {
 }
 
 // 거르기 옮기기는 수준·분류·검색 글자를 그대로 옮긴다(서랍 → 독 탭). 받는 쪽만 본 분류는 그대로다.
+// 앱이 행 메뉴 끝에 묶음을 더한다. 채우지 못해도 기본 항목은 나온다.
+TEST(ToolElements_OutputLogRowMenuTakesMoreEntries) {
+    OutputLogBench bench;
+    uint32 fills = 0;
+    bool fails = false;
+    String picked(bench.bench.allocator);
+    bench.fillRowMenu = Delegate<Result<void>(MenuBuilder&, OutputLog&)>::CreateLambda(
+        [&fills, &fails, &picked](MenuBuilder& menu, OutputLog& log) noexcept {
+            ++fills;
+            if (fails) {
+                return Result<void>::Failure(ErrorCode::NotFound);
+            }
+
+            menu.AddEntry(Text::FromValue("More"),
+                          {.execute = Delegate<void()>::CreateLambda([]() noexcept {})});
+            return log.HasSelection() ? log.SelectedText(picked) : Result<void>::Success();
+        });
+    REQUIRE(bench.Make(false));
+    REQUIRE(bench.Write(LogLevel::Error, "Engine", "broken"));
+    CHECK(!bench.log->HasSelection());
+    bench.log->SelectAllLines();
+    CHECK(bench.log->HasSelection());
+    REQUIRE(bench.log->RowMenu()->OpenAt({4, 4}));
+    CHECK(fills == 1 && picked.View() == "[Engine] broken");
+    bench.log->RowMenu()->Close();
+
+    fails = true;
+    REQUIRE(bench.log->RowMenu()->OpenAt({4, 4}));
+    CHECK(fills == 2 && bench.log->RowMenu()->IsOpen());
+    bench.log->RowMenu()->Close();
+}
+
 TEST(ToolElements_OutputLogCopiesFiltersFromAnotherView) {
     OutputLogBench drawer;
     REQUIRE(drawer.Make(false));

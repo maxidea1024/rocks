@@ -189,7 +189,7 @@ Result<void> SearchBox::Initialize(Args&& args) noexcept {
             HandleCommitted(text, reason);
         }));
     initialized_ = true;
-    ApplyBoxStyle();
+    RefreshBoxStyle();
     RefreshIcons();
     return Result<void>::Success();
 }
@@ -282,7 +282,7 @@ void SearchBox::SetSearchResult(Optional<SearchResultInfo> result) noexcept {
         next_->SetVisibility(shown);
     }
 
-    ApplyBoxStyle();
+    RefreshBoxStyle();
 }
 
 bool SearchBox::HasPendingChange() const noexcept {
@@ -359,7 +359,8 @@ void SearchBox::RefreshIcons() noexcept {
 
 void SearchBox::ApplyStyles(const UiHostServices& host) noexcept {
     const SearchBoxStyle* style = host.FindStyle<SearchBoxStyle>(SearchBoxStyleName);
-    const SearchBoxStyle& next = style ? *style : DefaultSearchBoxStyle();
+    const SearchBoxStyle& themed = style ? *style : DefaultSearchBoxStyle();
+    const SearchBoxStyle& next = styleExplicit_ ? style_ : themed;
     const Vec4 resultText = host.Metric(SearchBoxResultTextPaddingMetric);
     const float resultButton = host.Metric(SearchBoxResultButtonPaddingMetric);
     if (!(next == style_) || resultText != resultTextPadding_ ||
@@ -367,15 +368,46 @@ void SearchBox::ApplyStyles(const UiHostServices& host) noexcept {
         style_ = next;
         resultTextPadding_ = resultText;
         resultButtonPadding_ = resultButton;
-        ApplyBoxStyle();
+        RefreshBoxStyle();
     }
 }
 
-void SearchBox::ApplyBoxStyle() noexcept {
+Result<void> SearchBox::SetStyle(const SearchBoxStyle& style) noexcept {
+    if (!box_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (!math::IsFinite(style.imagePadding.x) || style.imagePadding.x < 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const SearchBoxStyle before = style_;
+    style_ = style;
+    if (auto applied = ApplyBoxStyle(); !applied) {
+        style_ = before;
+        return applied;
+    }
+
+    styleExplicit_ = true;
+    return Result<void>::Success();
+}
+
+const SearchBoxStyle& SearchBox::GetStyle() const noexcept {
+    return style_;
+}
+
+void SearchBox::RefreshBoxStyle() noexcept {
     if (!box_) {
         return;
     }
 
+    if (auto applied = ApplyBoxStyle(); !applied) {
+        Log::Warning(LogSearchBox, "The search box style could not be applied: {Error}",
+                     ErrorCodeName(applied.Error()));
+    }
+}
+
+Result<void> SearchBox::ApplyBoxStyle() noexcept {
     // 왼쪽 칸(결과 표시가 보이면 결과 글자·위·아래 단추, 그 뒤 여백 4 + 아이콘 14)만큼 글자 여백을
     // 넓힌다. 칸은 상자 왼쪽 끝부터이므로 글자는 아이콘 뒤에 상자 글자 여백만큼 떨어진다(UE
     // SSearchBox — 26.6절).
@@ -388,12 +420,8 @@ void SearchBox::ApplyBoxStyle() noexcept {
     EditableTextBoxStyle style = style_.textBox;
     style.padding.x += cells.textStart;
 
-    if (auto applied = box_->SetStyle(style); !applied) {
-        Log::Warning(LogSearchBox, "The search box style could not be applied: {Error}",
-                     ErrorCodeName(applied.Error()));
-    }
-
     InvalidateLayout();
+    return box_->SetStyle(style);
 }
 
 Vec2 SearchBox::ComputeDesiredSize(float) const noexcept {

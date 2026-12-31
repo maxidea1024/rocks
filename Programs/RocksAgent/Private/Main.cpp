@@ -14,6 +14,7 @@
 // 사용 예:
 //   RocksAgent                 // 하나뿐인 에디터에 붙는다
 //   RocksAgent --process 4242  // 여러 에디터 중 하나를 고른다
+//   RocksAgent --process 4242 --chat <토큰>  // 에디터의 대화 창이 띄운 에이전트가 쓴다
 //
 // 종료 코드: 에이전트가 입력을 닫으면 0, 에디터를 찾지 못하거나 연결이 끊기면 1, 인자가 틀리면 2다.
 namespace {
@@ -23,6 +24,8 @@ using namespace rocks;
 // EditorAgent 플러그인의 AgentChannelPrefix와 같다(플러그인을 링크하지 않는다).
 constexpr StringView ChannelPrefix = "rocks-agent";
 constexpr StringView ProcessOption = "--process";
+constexpr StringView ChatOption = "--chat";
+constexpr usize MaxTokenBytes = 128;
 constexpr usize MaxEditors = 64;
 constexpr uint32 ConnectMilliseconds = 5'000;
 constexpr usize CopyBytes = 16 * 1024;
@@ -89,10 +92,44 @@ bool FindEditor(Allocator& allocator, uint32& process) noexcept {
     return false;
 }
 
+// 토큰은 에디터가 만든 글자와 숫자다. JSON에 그대로 넣으므로 다른 글자는 받지 않는다.
+bool IsToken(StringView token) noexcept {
+    for (const char character : token) {
+        const bool letter = (character >= 'a' && character <= 'z') ||
+                            (character >= 'A' && character <= 'Z') ||
+                            (character >= '0' && character <= '9');
+        if (!letter) {
+            return false;
+        }
+    }
+
+    return !token.IsEmpty() && token.ByteCount() <= MaxTokenBytes;
+}
+
+// 이 연결이 어느 대화의 것인지 첫 줄로 알린다.
+bool TellChat(Allocator& allocator, platform::LocalConnection& connection,
+              StringView token) noexcept {
+    StringBuilder<256> line(allocator);
+    line.Append(R"({"jsonrpc":"2.0","method":"rocks/chat","params":{"token":")");
+    line.Append(token).Append("\"}}\n");
+    return line.Status() &&
+           connection.Write(line.View().Data(), line.View().ByteCount()).status;
+}
+
 int RunMain(launch::ApplicationContext& context) noexcept {
     const Span<const StringView> arguments = context.Arguments();
     uint32 process = 0;
-    if (arguments.Size() == 2 && arguments[0] == ProcessOption) {
+    StringView token;
+    if (arguments.Size() == 4 && arguments[2] == ChatOption) {
+        token = arguments[3];
+        if (!IsToken(token)) {
+            Report("RocksAgent: --chat needs a token from the editor\n");
+            return ExitBadArguments;
+        }
+    }
+
+    const usize expected = token.IsEmpty() ? 2 : 4;
+    if (arguments.Size() == expected && arguments[0] == ProcessOption) {
         const auto parsed = TryParseUInt32(arguments[1]);
         if (!parsed) {
             Report("RocksAgent: --process needs a process ID\n");
@@ -101,7 +138,7 @@ int RunMain(launch::ApplicationContext& context) noexcept {
 
         process = parsed.Value();
     } else if (!arguments.IsEmpty()) {
-        Report("Usage: RocksAgent [--process <id>]\n");
+        Report("Usage: RocksAgent [--process <id> [--chat <token>]]\n");
         return ExitBadArguments;
     } else if (!FindEditor(context.DefaultAllocator(), process)) {
         return ExitNoEditor;
@@ -111,6 +148,11 @@ int RunMain(launch::ApplicationContext& context) noexcept {
     if (!answers.connection.Connect(ChannelPrefix.Data(), ChannelPrefix.ByteCount(), process,
                                     ConnectMilliseconds)) {
         Report("RocksAgent: the editor did not accept the connection\n");
+        return ExitNoEditor;
+    }
+
+    if (!token.IsEmpty() && !TellChat(context.DefaultAllocator(), answers.connection, token)) {
+        Report("RocksAgent: the editor closed the connection\n");
         return ExitNoEditor;
     }
 

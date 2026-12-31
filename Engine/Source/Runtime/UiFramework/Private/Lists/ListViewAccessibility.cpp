@@ -144,6 +144,25 @@ bool ListView::PerformAccessibleChildAction(Element& child, AccessibleAction act
     return static_cast<bool>(changed);
 }
 
+bool ListView::RevealInRow(const Element& child) noexcept {
+    AffineTransform2D inverse;
+    if (!GetGeometry().render.TryInverse(inverse)) {
+        return false;
+    }
+
+    const Geometry& place = child.GetGeometry();
+    const float top = inverse.Apply(place.render.Apply(Vec2{})).y;
+    const float bottom = inverse.Apply(place.render.Apply(place.size)).y;
+    const float covered = revealTop_ + revealBottom_;
+    const bool fits = covered < GetGeometry().size.y;
+    const float viewTop = fits ? revealTop_ : 0.0f;
+    const float viewBottom = GetGeometry().size.y - (fits ? revealBottom_ : 0.0f);
+    const float down = math::Min(bottom - viewBottom, top - viewTop);
+    const float shift = top < viewTop ? top - viewTop : math::Max(0.0f, down);
+    return shift == 0 || static_cast<bool>(SetScrollOffset(
+                             math::Clamp(offset_ + static_cast<double>(shift), 0.0, maxOffset_)));
+}
+
 bool ListView::RevealDescendant(const SharedPtr<Element>& child) noexcept {
     // 배치 중이면 목록이 스스로 초점을 옮기는 것이고(FinishArrangement) 그 행은 방금 맞췄다. 여기서
     // 요청을 남기면 배치가 끝난 뒤에도 지워지지 않아 다음 방향키가 옛 행에서 출발한다.
@@ -154,6 +173,11 @@ bool ListView::RevealDescendant(const SharedPtr<Element>& child) noexcept {
     for (usize row = 0; child && row < items_.Size(); ++row) {
         if (!child->IsWithin(*ChildAt(row))) {
             continue;
+        }
+
+        // 높이가 제각각인 행은 화면보다 높을 수 있다. 행이 아니라 그 안의 요소를 보인다.
+        if (heightMode_ == ListRowHeightMode::Measured && child.Get() != ChildAt(row)) {
+            return RevealInRow(*child);
         }
 
         const Optional<uint32> index = RowIndex(row);
