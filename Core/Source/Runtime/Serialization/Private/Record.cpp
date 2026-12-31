@@ -26,17 +26,6 @@ bool IdLess(Guid left, Guid right) noexcept {
     return left.high != right.high ? left.high < right.high : left.low < right.low;
 }
 
-// n의 2진 자릿수(0이면 0)다. 이진 탐색 비교 횟수와 heap 정렬 비용의 상한에 쓴다.
-uint64 BitWidth(uint64 value) noexcept {
-    uint64 bits = 0;
-    while (value != 0) {
-        ++bits;
-        value >>= 1;
-    }
-
-    return bits;
-}
-
 } // namespace
 
 Result<RecordHeader> ReadRecordHeader(Span<const uint8> record) noexcept {
@@ -527,7 +516,7 @@ Result<RecordReader> RecordReader::OpenWith(Allocator& allocator, Span<const uin
     // 중복 id: id 순으로 정렬한 index에서 이웃만 비교한다(O(n log n)). heap 정렬 비교 횟수의 상한
     // 2·n·bitwidth(n)을 정렬 전에 청구한다. 같은 index는 Find의 이진 탐색에도 쓴다.
     const uint64 count = result.fields_.Size();
-    spent = result.archive_.Spend(2 * count * BitWidth(count) + count);
+    spent = result.archive_.Spend(2 * count * detail::BitWidth(count) + count);
     if (!spent) {
         return Result<RecordReader>::Failure(spent.Error());
     }
@@ -571,7 +560,7 @@ Result<FieldView> RecordReader::Find(Guid id) noexcept {
     }
 
     // 이진 탐색 비교 횟수의 상한을 먼저 청구한다(필드 수와 무관하게 log 비용).
-    auto spent = archive_.Spend(BitWidth(fields_.Size()) + 1);
+    auto spent = archive_.Spend(detail::BitWidth(fields_.Size()) + 1);
     if (!spent) {
         return Result<FieldView>::Failure(spent.Error());
     }

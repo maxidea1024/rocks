@@ -453,7 +453,7 @@ protected:
 ```
 offset size 필드
 0      8    magic "ROCKSGRF"
-8      4    formatVersion = 3           (그 밖은 Unsupported — 이전 형식은 읽지 않는다, 하위호환 없음)
+8      4    formatVersion = 3 또는 4    (4는 묶음 배열이 든 그래프 — PackedStructArray 3.3절. 그 밖은 Unsupported)
 12     4    flags: NodeTable(1) | BaseOuter(2)   (BaseOuter는 NodeTable과만, 정의되지 않은 비트는 InvalidArgument)
 16     4    nodeCount (1..maxObjects)
 20     4    externalCount (0..maxExternalReferences)

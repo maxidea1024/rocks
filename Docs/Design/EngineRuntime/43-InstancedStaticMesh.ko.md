@@ -25,7 +25,7 @@
 
 | 필드 | 기본 | 뜻·범위 |
 |---|---|---|
-| `perInstanceSmData` | 빈 배열 | 인스턴스 목록(`Array<InstancedStaticMeshInstanceData>`, UE `PerInstanceSMData` — EditAnywhere). 인스턴스 번호 = 배열 번호 |
+| `perInstanceSmData` | 빈 배열 | 인스턴스 목록(`Array<InstancedStaticMeshInstanceData>`, UE `PerInstanceSMData` — EditAnywhere). 인스턴스 번호 = 배열 번호. `Packed` 필드라 레벨·prefab 본문에 묶어 저장한다([PackedStructArray](../PackedStructArray.ko.md), UE `BulkSerialize`) |
 | `numCustomDataFloats` | 0 | 인스턴스마다의 custom float 수(UE `NumCustomDataFloats` — EditAnywhere). 음수 거부 |
 | `perInstanceSmCustomData` | 빈 배열 | custom data(`Array<float>`, 길이 = 인스턴스 수 × `numCustomDataFloats`, 인스턴스 순서대로 이어 붙임 — UE `PerInstanceSMCustomData`, `EditFixedSize`: 편집기에서 길이를 바꾸지 못한다) |
 | `instancingRandomSeed` | 0 | PerInstanceRandom seed(UE `InstancingRandomSeed`). 값은 저장·prefab에서 그대로 오간다(0도 값이다). 0의 해석(UE는 편집기가 채운다)은 렌더 단계 CM6a4가 정한다 |

@@ -8,8 +8,8 @@
 
 namespace rocks::detail {
 
-// 레벨에 저장할 수 있는 메시 하나의 byte다. 레벨의 필드 하나(MaxLevelValueBytes — 64 MiB)에서 다른
-// 값의 자리를 남긴다.
+// 저장할 수 있는 메시 하나의 byte다. 에셋의 필드 값 한도(그래프 기본 maxValueBytes — 64 MiB)에서
+// 다른 값의 자리를 남긴다. 레벨의 한도(MaxLevelValueBytes)는 더 크다.
 inline constexpr usize MaxLevelMeshBytes = usize{60} * 1024 * 1024;
 
 // mesh를 byte로 써서 조각으로 나눈다. blocks의 앞 내용은 버린다. 빈 메시라도 켠 층을 담는다. 오류:

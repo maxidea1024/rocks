@@ -217,18 +217,24 @@ TEST(BytesGraph_LimitsMatchArrayRules) {
                 value.small.Clear();
                 REQUIRE(Fill(value.payload, MaxArrayElements, 5));
             });
+            // 원소 누계의 기본값은 배열 하나의 상한보다 작다.
+            ObjectGraphSaveOptions save;
+            save.limits.maxTotalElements = NumericLimits<uint32>::Max();
+            ObjectGraphLoadOptions load;
+            load.limits.maxTotalElements = NumericLimits<uint32>::Max();
             auto atLimit =
-                SaveObjectGraph(allocator, source, source.OwnerAccess(), holder.Handle());
+                SaveObjectGraph(allocator, source, source.OwnerAccess(), holder.Handle(), save);
             REQUIRE(atLimit);
             auto loaded = LoadObjectGraph(allocator, target, types, target.OwnerAccess(),
-                                          atLimit.Value().View());
+                                          atLimit.Value().View(), load);
             REQUIRE(loaded);
             With(target, loaded.Value().Handle(), [](BytesHolder& value) noexcept {
                 CHECK(SamePattern(value.payload, MaxArrayElements, 5));
             });
             With(source, holder.Handle(),
                  [](BytesHolder& value) noexcept { REQUIRE(value.payload.TryPushBack(uint8{0})); });
-            auto over = SaveObjectGraph(allocator, source, source.OwnerAccess(), holder.Handle());
+            auto over =
+                SaveObjectGraph(allocator, source, source.OwnerAccess(), holder.Handle(), save);
             CHECK(!over && over.Error() == ErrorCode::CapacityExceeded);
         }
 
@@ -502,7 +508,11 @@ TEST(BytesGraph_LoadLimits) {
                 block[index] = 0x5A;
             }
 
-            ArchiveWriter writer(allocator);
+            // 블록 하나가 archive의 기본 값 한도보다 크다.
+            RecordLimits unbounded;
+            unbounded.archive.maxTotalBytes = NumericLimits<usize>::Max();
+            unbounded.archive.maxValueBytes = NumericLimits<usize>::Max();
+            ArchiveWriter writer(allocator, unbounded.archive);
             REQUIRE(writer.WriteBytes(block.View()));
             Array<uint8> payload = writer.TakeBytes();
             Guid payloadId;
@@ -513,7 +523,7 @@ TEST(BytesGraph_LoadLimits) {
             }
 
             RecordBuilder record(allocator, TypeIdOf<BytesHolder>(),
-                                 GeneratedType<BytesHolder>::Schema().version);
+                                 GeneratedType<BytesHolder>::Schema().version, unbounded);
             REQUIRE(
                 record.AddField(payloadId, static_cast<uint32>(WireType::Bytes), payload.View()));
             auto built = record.Build();
@@ -521,8 +531,10 @@ TEST(BytesGraph_LoadLimits) {
             auto graph =
                 test::graph::Single(allocator, TypeIdOf<BytesHolder>(), built.Value().View());
             REQUIRE(graph);
+            ObjectGraphLoadOptions wide;
+            wide.limits.maxTotalElements = NumericLimits<uint32>::Max();
             auto tooMany = LoadObjectGraph(allocator, target, types, target.OwnerAccess(),
-                                           graph.Value().View());
+                                           graph.Value().View(), wide);
             CHECK(!tooMany && tooMany.Error() == ErrorCode::CapacityExceeded);
             CHECK(target.Stats().liveObjects == 0);
         }

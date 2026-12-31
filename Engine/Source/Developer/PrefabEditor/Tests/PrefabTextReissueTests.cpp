@@ -8,6 +8,7 @@
 #include <Prefab/PrefabBody.h>
 #include <WorldTestFixtures/CommandContainerFixture.generated.h>
 #include <WorldTestFixtures/DuplicateTextFixture.generated.h>
+#include <WorldTestFixtures/PrefabOverrideFixture.generated.h>
 #include "PrefabSessionOneLevelTestScene.h"
 
 // Prefab 제자리 문구 재발급 hook 시험이다(Docs/Design/Localization/07-TranslationFiles/
@@ -33,6 +34,9 @@ constexpr Guid ReissueSharedSlot{0x52495353ull, 2};
 constexpr Guid ReissueEntriesNode{0x52495353ull, 3};
 // hook 문맥에 넘길 남의 id다(대표 id와 다름).
 constexpr uint64 ReissueStrangerId = 5863;
+// 묶음 전 형식으로 저장한 본문의 사본이다.
+constexpr uint64 ReissueLegacyCopyId = 5864;
+constexpr const char* ReissueLegacyCopyPath = "/Game/Prefabs/ReissueLegacyCopy";
 constexpr TextId ReissueTitleId{0x7e5b, 1};
 constexpr TextId ReissueLineId{0x7e5b, 2};
 constexpr TextId ReissueOverrideId{0x7e5b, 3};
@@ -379,6 +383,101 @@ TEST(PrefabAsset_ReissueChosenBodyTextIds) {
     CHECK(refused.Error() == ErrorCode::Unsupported);
     CHECK(stale.bulkCalls == 0 && stale.fields.Get() == nullptr);
     save.Asset(OuterId)->contentRevision.bytes[0] ^= 1;
+}
+
+// 묶음 전에 저장한 본문(Docs/Design/PackedStructArray.ko.md 6.2절): 숫자 struct 배열이 태그형인
+// 옛 본문도 낡은 것이 아니다. 확인은 태그형으로 인코딩해 저장된 contentRevision과 견준다. 재발급은
+// 태그형을 지켜 고른 id가 없으면 아무것도 바꾸지 않고, 복제가 새로 쓰는 본문은 묶음이며 그
+// revision은 묶음 본문의 해시다. revision이 정말 어긋난 옛 본문은 그대로 Unsupported다.
+TEST(PrefabAsset_BodySavedBeforePackedArraysIsNotStale) {
+    SaveScene save("prefab-body-before-packed");
+    REQUIRE(save.ready);
+    Allocator& allocator = save.scene.env.allocator;
+    World& world = *save.side.world;
+    const ObjectHandle texts = save.Spawn<DuplicateTextActor>();
+    const ObjectHandle points = save.Spawn<world_fixture::PrefabOverrideActor>();
+    REQUIRE((!texts.IsNull() && !points.IsNull()));
+    REQUIRE(world.With<DuplicateTextActor>(texts, [&](DuplicateTextActor& actor) noexcept {
+        actor.title = ReissueText(ReissueTitleId, "Title");
+    }));
+    auto filled = world.With<world_fixture::PrefabOverrideActor>(
+        points, [](world_fixture::PrefabOverrideActor& actor) noexcept {
+            return actor.points.TryPushBack(world_fixture::PrefabOverridePoint{1, 2}).IsOk() &&
+                   actor.points.TryPushBack(world_fixture::PrefabOverridePoint{3, 4}).IsOk();
+        });
+    REQUIRE((filled && filled.Value()));
+    const ObjectHandle roots[] = {texts, points};
+    REQUIRE(save.Save(save.Input({}, roots)));
+    PrefabBodyEncodeResult legacy(allocator);
+    REQUIRE(EncodePrefabBody(allocator, world.Objects(), save.scene.env.types, world.Access(),
+                             roots, {}, legacy, nullptr, {}, nullptr, false));
+    REQUIRE((world.DestroyActor(texts) && world.DestroyActor(points)));
+    REQUIRE(world.Settle());
+
+    PrefabAsset* asset = save.Asset(OuterId);
+    REQUIRE(asset != nullptr);
+    PackageBulkSource* store = ReissueStore(save, OuterId);
+    REQUIRE(store != nullptr);
+    {
+        auto saved = store->ReadBulk(asset->body);
+        REQUIRE(saved);
+        auto packs = PrefabBodyPacksArrays(saved.Value());
+        REQUIRE(packs);
+        CHECK(packs.Value());
+    }
+
+    auto old = PrefabBodyPacksArrays(legacy.bytes.View());
+    REQUIRE(old);
+    CHECK(!old.Value());
+    const ContentHash revision =
+        ComputePrefabContentRevision(legacy.bytes.View(), asset->nodeInfo.View());
+    CHECK(!(revision == asset->contentRevision));
+    auto staged = save.scene.set->StageBulk(FixedId(OuterId), Move(legacy.bytes));
+    REQUIRE(staged);
+    asset->body = staged.Value();
+    asset->contentRevision = revision;
+
+    const Guid missing[] = {Guid{0x7e57, 9}};
+    ReissueCapture untouched(allocator, *store);
+    REQUIRE(ReissueIn(save, OuterId, Span<const Guid>(missing), untouched));
+    CHECK((untouched.bulkCalls == 0 && untouched.fields.Get() == nullptr));
+
+    const Guid chosen[] = {ReissueTitleId};
+    ReissueCapture capture(allocator, *store);
+    REQUIRE(ReissueIn(save, OuterId, Span<const Guid>(chosen), capture));
+    REQUIRE((capture.bulkCalls == 1 && capture.fields.Get() != nullptr));
+    auto reissued = PrefabBodyPacksArrays(capture.bytes.View());
+    REQUIRE(reissued);
+    CHECK(!reissued.Value());
+    ObjectRegistry& registry = save.scene.set->Registry();
+    const ObjectAccessContext access = save.scene.set->Access();
+    const ObjectHandle representative = ReissueRepresentative(save, OuterId);
+    REQUIRE(capture.fields->Write(registry, access, representative));
+    CHECK(save.Asset(OuterId)->contentRevision ==
+          ComputePrefabContentRevision(capture.bytes.View(), asset->nodeInfo.View()));
+    capture.fields->Restore(registry, access, representative);
+    CHECK(save.Asset(OuterId)->contentRevision == revision);
+
+    auto path = ParseLogicalPath(allocator, ReissueLegacyCopyPath);
+    REQUIRE(path);
+    save.Asset(OuterId)->contentRevision.bytes[0] ^= 1;
+    auto refused = save.scene.set->Duplicate(FixedId(OuterId), path.Value(),
+                                             FixedId(ReissueLegacyCopyId), save.scene.lock);
+    REQUIRE(!refused);
+    CHECK(refused.Error() == ErrorCode::Unsupported);
+    save.Asset(OuterId)->contentRevision.bytes[0] ^= 1;
+    REQUIRE(save.scene.set->Duplicate(FixedId(OuterId), path.Value(), FixedId(ReissueLegacyCopyId),
+                                      save.scene.lock));
+    const PrefabAsset* copy = save.Asset(ReissueLegacyCopyId);
+    PackageBulkSource* copyStore = ReissueStore(save, ReissueLegacyCopyId);
+    REQUIRE((copy != nullptr && copyStore != nullptr));
+    auto copied = copyStore->ReadBulk(copy->body);
+    REQUIRE(copied);
+    auto copyPacks = PrefabBodyPacksArrays(copied.Value());
+    REQUIRE(copyPacks);
+    CHECK(copyPacks.Value());
+    CHECK(copy->contentRevision ==
+          ComputePrefabContentRevision(copied.Value(), copy->nodeInfo.View()));
 }
 
 // variant(본문 없음): 자기 override 집합 payload의 고른 id가 새 id이고 본문 bulk는 주지 않는다. 준
