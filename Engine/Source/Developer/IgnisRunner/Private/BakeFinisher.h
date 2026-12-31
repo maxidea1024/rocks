@@ -8,7 +8,6 @@
 #include <IgnisCore/Backend/BakeWorkSplitter.h>
 #include <IgnisCore/Backend/BakeWorkUnit.h>
 #include <IgnisCore/Lightmap/BakedAllocation.h>
-#include <IgnisCore/Lightmap/LightmapLayers.h>
 #include <IgnisCore/Lightmap/LightmapTexelValue.h>
 #include <IgnisCore/Scene/BakeScene.h>
 
@@ -106,7 +105,6 @@ private:
     ErrorCode Finish(uint32 allocation, BakeWorkSplitter& splitter) noexcept;
     ErrorCode Build(Work& work) noexcept;
     ErrorCode MakeKey(uint32 allocation, BakedAllocationKey& out) const noexcept;
-    LightmapLayers LayersOf() const noexcept;
     ErrorCode Resolve(Work& work) noexcept;
     ErrorCode ResolveUnit(Work& work, uint32 unit, uint32& covered, uint32& invalid) noexcept;
     // 할당 파일의 해시가 allocation인 texel 상태 파일을 쓴다.
@@ -118,8 +116,6 @@ private:
     ErrorCode EncodeShadows(Work& work, BakeShadowUnitData& shadows) noexcept;
     // 라이트맵을 두는 조건이다(UE bNeedsLightMap).
     bool NeedsLightmap(const Work& work, const BakeShadowUnitData& shadows) const noexcept;
-    // 단위 파일을 읽는다. 크기는 그 단위에서 나올 수 있는 만큼까지다.
-    ErrorCode ReadUnitBytes(uint32 unit, Array<uint8>& bytes) noexcept;
     uint64 TexelCountOf(uint32 allocation) const noexcept;
 
     Input input_;

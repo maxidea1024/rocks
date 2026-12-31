@@ -64,6 +64,14 @@ Result<String> BakeTexelMarkFileName(uint32 allocation, Allocator& allocator) no
     return TryFormat(allocator, "{:08x}{}", allocation, BakeTexelMarkFileExtension);
 }
 
+Result<String> BakePreviewTilesFileName(uint32 number, Allocator& allocator) noexcept {
+    return TryFormat(allocator, "{:08x}{}", number, BakePreviewTilesFileExtension);
+}
+
+Result<String> BakePreviewVolumeFileName(uint32 number, Allocator& allocator) noexcept {
+    return TryFormat(allocator, "{:08x}{}", number, BakePreviewVolumeFileExtension);
+}
+
 BakeNumberedFileMatch MatchBakeUnitFileName(StringView name) noexcept {
     return BakeWorkerFiles_cpp::MatchName(name, BakeUnitFileExtension);
 }
@@ -74,6 +82,14 @@ BakeNumberedFileMatch MatchBakeAllocationFileName(StringView name) noexcept {
 
 BakeNumberedFileMatch MatchBakeTexelMarkFileName(StringView name) noexcept {
     return BakeWorkerFiles_cpp::MatchName(name, BakeTexelMarkFileExtension);
+}
+
+BakeNumberedFileMatch MatchBakePreviewTilesFileName(StringView name) noexcept {
+    return BakeWorkerFiles_cpp::MatchName(name, BakePreviewTilesFileExtension);
+}
+
+BakeNumberedFileMatch MatchBakePreviewVolumeFileName(StringView name) noexcept {
+    return BakeWorkerFiles_cpp::MatchName(name, BakePreviewVolumeFileExtension);
 }
 
 bool IsBakeOutputTemporary(StringView name) noexcept {

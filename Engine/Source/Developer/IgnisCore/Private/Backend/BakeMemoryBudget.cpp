@@ -57,6 +57,12 @@ bool BakeMemoryBudget::WasRefused() const noexcept {
     return refused_.Load<platform::MemoryOrder::Relaxed>() != 0;
 }
 
+void BakeMemoryBudget::ForgetRefusal() noexcept {
+    refusedUsed_ = 0;
+    refusedRequest_ = 0;
+    refused_.Store<platform::MemoryOrder::Relaxed>(0);
+}
+
 void BakeMemoryBudget::RaisePeak(uint64 used) noexcept {
     (void)peak_.FetchMax<platform::MemoryOrder::Relaxed>(used);
 }

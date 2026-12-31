@@ -643,6 +643,15 @@ Text FormatBakeDiagnostic(const BakeDiagnostic& diagnostic) noexcept {
                                 "Lightmap Texel State view shows the level as unknown until its "
                                 "lighting is built again."),
                             {{"Error", ErrorText(detail)}});
+    case IgnisDiagnosticCode::PreviewStopped:
+        return Text::Format(diagnostic.values[0] == 0
+                                ? Loc("Ignis.Diagnostic.PreviewStopped",
+                                      "The lighting preview stopped ({Error}). The build continues "
+                                      "without it.")
+                                : Loc("Ignis.Diagnostic.PreviewVolumeStopped",
+                                      "The volume lightmap could not be previewed ({Error}). The "
+                                      "build continues."),
+                            {{"Error", ErrorText(detail)}});
     }
 
     const Text pattern = Loc("Ignis.Diagnostic.Unknown", "Unknown light bake diagnostic {Code}.");

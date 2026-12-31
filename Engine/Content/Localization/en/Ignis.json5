@@ -143,6 +143,12 @@
     "Ignis.Diagnostic.OldTexturesLeft": {
       "source": "The lighting was saved, but old lightmap textures could not be deleted (count: {Count})."
     },
+    "Ignis.Diagnostic.PreviewStopped": {
+      "source": "The lighting preview stopped ({Error}). The build continues without it."
+    },
+    "Ignis.Diagnostic.PreviewVolumeStopped": {
+      "source": "The volume lightmap could not be previewed ({Error}). The build continues."
+    },
     "Ignis.Diagnostic.PublishFailed": {
       "source": "The lighting of the level could not be saved ({Error}). The previous lighting is unchanged."
     },

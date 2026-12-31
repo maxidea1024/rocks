@@ -276,6 +276,14 @@ TEST(CpuBackend_SplittingKeepsBits) {
     REQUIRE(rig.Backend().Accumulate({0, Resolution}, 1, Samples - 1, resumed.Value(), {}));
     CHECK(MatchesWhole(resumed.Value(), whole.Value()));
 
+    // 고른 표본점을 남겨 두고 나눠도 같다.
+    auto kept = MakeBakeUnitData(room.Scene(), RoomScene::Whole(), allocator);
+    REQUIRE(kept);
+    REQUIRE(kept.Value().KeepOpenPoints() == ErrorCode::None);
+    REQUIRE(rig.Backend().Accumulate({0, Resolution}, 0, 1, kept.Value(), {}));
+    REQUIRE(rig.Backend().Accumulate({0, Resolution}, 1, Samples - 1, kept.Value(), {}));
+    CHECK(MatchesWhole(kept.Value(), whole.Value()));
+
     // 줄마다 스레드를 나눈다. 백엔드도 새로 만들어 BVH를 다시 만든다.
     const uint32 helperCounts[] = {1, WorkerCount};
     for (const uint32 helpers : helperCounts) {
@@ -477,6 +485,9 @@ TEST(CpuBackend_RejectsWrongCalls) {
     BackendRig cancelled(allocator);
     CHECK(cancelled.Backend().Prepare(room.Scene(), cancel.Value().Token()).Error() ==
           ErrorCode::Cancelled);
+    // 준비하지 못한 백엔드는 다시 준비할 수 있다.
+    CHECK(cancelled.Backend().Accumulate({0, 1}, 0, 1, data, {}).Error() == ErrorCode::NotReady);
+    CHECK(cancelled.Backend().Prepare(room.Scene(), {}));
 }
 
 // 볼륨 표본점의 값이 전수 교차 질의로 하나씩 더한 값과 같다. 방 안과 벽 너머, 벽 위의 점을 함께

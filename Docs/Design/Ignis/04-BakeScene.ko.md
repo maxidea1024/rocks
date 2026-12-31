@@ -155,4 +155,4 @@ chunk: Settings | Meshes | Instances | Allocations | MaterialCombos | MaterialSu
 | `IGN042` 볼륨의 셀을 키움 | Warning | 색인이나 거친 벽돌이 상한을 넘어 셀 크기를 두 배씩 키움. 까닭, 설정한 크기, 쓴 크기(14.18.3절) |
 | `IGN043` 주 Level의 볼륨과 맞지 않음 | Warning | detail 1 격자가 달라 게시하지 않음, 2 닿은 벽돌이 달라 이음매가 보일 수 있음, 3 주 Level을 다시 구워 그 Level의 옛 조각을 쓸 수 없음(14.18.8절). Level마다 |
 | `IGN044` texel 상태 파일을 쓰지 못함 | Warning | detail은 ErrorCode. 게시는 성공이다(14.19.6절). Level마다 |
-| `IGN045` 미리보기 스냅샷을 쓰지 못함 | Warning | detail은 ErrorCode. 미리보기만 멈추고 굽기는 계속한다(14.20.5절) |
+| `IGN045` 미리보기를 멈춤 | Warning | detail은 ErrorCode, values 0이 1이면 볼륨만 멈춤. 굽기는 계속한다(14.20.3절) |
