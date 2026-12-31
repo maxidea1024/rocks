@@ -602,6 +602,10 @@ Result<void> EditorPackageSet::CloseTemporary(Span<const AssetId> before) noexce
     return CloseNotIn(before, false);
 }
 
+Result<void> EditorPackageSet::DiscardOpened(Span<const AssetId> before) noexcept {
+    return CloseNotIn(before, false);
+}
+
 Result<void> EditorPackageSet::CloseNotIn(Span<const AssetId> before, bool guarded) noexcept {
     // 닫을 id(id 순)와 캐시 핸들 경로를 Discard 전에 모두 만든다.
     Array<AssetId> group(*allocator_);

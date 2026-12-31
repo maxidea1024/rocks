@@ -191,6 +191,9 @@
 | 글자를 그리다가 `ft_hash_num_lookup`에서 접근 위반으로 죽는다 | 8.20 |
 | UI Automation 클라이언트 여럿이 동시에 처음 붙으면 몇 개만 실패하거나 오래 기다린다 | 8.21 |
 | macOS에서 입력기로 글자를 확정하다가 프로그램이 멈춘다 | 8.22 |
+| 깨진 참조를 가진 객체를 지웠는데도 에셋 저장이 `MissingDependency`로 거부된다 | 8.23 |
+| 액터나 하위 객체의 삭제를 실행 취소해도 가끔 되살아나지 않거나, 지운 객체가 파일에 남는다 | 8.24 |
+| 에셋을 임포트하거나 복제하거나 새로 만들면 열려 있던 모든 창의 실행 취소 기록이 사라진다 | 8.25 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
 
@@ -1401,6 +1404,31 @@
 - **확인한 방법:** 코드를 읽고 찾았다. 멈춤을 재현하지는 않았고, 고친 뒤의 macOS 빌드와 실행도 아직 확인하지 않았다. Windows에서는 공용 `TextInputSession`의 시험 셋(`PlatformWindow_TextInputSession…`)이 처리기 안의 호출과 다른 스레드의 기록을 본다. 실제 창은 Sandbox `--self-test`의 "window text input"이 macOS에서 본다.
 - **고침:** 잠금을 `TextInputSession` 안으로 옮겼다. 기록 하나를 글자까지 복사해 꺼낸 뒤, 잠금을 풀고 입력란의 함수를 부른다. 메인 스레드는 입력란을 부르지 않는다.
 - **스펙:** [UiToolkit 19.2절](../Design/UiToolkit/19-WindowInputContract.ko.md)
+
+### 8.23 깨진 참조를 가진 객체를 지웠는데도 에셋 저장이 `MissingDependency`로 거부된다
+
+- **증상:** 대상 파일이 없는 참조를 가진 객체를 에셋에서 지웠다. 파일에 남는 깨진 참조는 없는데 저장이 계속 거부된다.
+- **원인:** 저장 전 검사(`EditorPackageSet`)가 읽을 수 없는 자리를 모두 "아직 깨져 있다"로 셌다. 지운 객체의 자리도 읽을 수 없는 자리였다.
+- **확인한 방법:** 코드를 읽고 찾았다. 시험 `EditorPackageUnresolved_DestroyedPartAsksAgainWhenRevived`를 더했다. 이 시험은 아직 실행하지 않았다.
+- **고침:** `IsObjectGone`을 더해 지운 객체의 자리는 세지 않는다. 자리의 기록은 남긴다. 실행 취소로 객체가 돌아오면 저장이 다시 막히고 원래 대상을 알려 준다.
+- **스펙:** [AssetSystem 7.33절](../Design/AssetSystem/07.33-UnresolvedSave.ko.md)
+
+### 8.24 액터나 하위 객체의 삭제를 실행 취소해도 가끔 되살아나지 않거나, 지운 객체가 파일에 남는다
+
+- **증상:** 삭제의 실행 취소나 생성의 다시 실행이 일부 객체를 되살리지 못한다. 그 뒤 실행 취소와 다시 실행을 되풀이하면, 지워졌어야 할 객체가 남는다.
+- **조건:** 첫째는 증분 회수가 끝나기 전에 실행 취소할 때다. 둘째는 한 편집에서 만들고 지운 객체의 되살리기가 한 번 실패한 뒤다.
+- **원인:** 둘이다. `InspectLifecycle`은 회수를 기다리는 객체와 회수가 끝난 슬롯을 모두 `Retired`로 주는데, 기록은 이것을 회수가 끝난 것으로 보았다. 그리고 한 번 없다고 본 객체를 뒤의 모든 적용에서 건너뛰었다.
+- **확인한 방법:** 코드를 읽고 찾았다. 시험 `SubobjectEdit_UndoDuringDeferredReclaim`과 `SubobjectEdit_FailedRestoreRecovers`를 더했다. 두 시험은 아직 실행하지 않았다.
+- **고침:** `HasRunningReclaim`이 참이면 되살리기 전에 회수를 끝낸다. 객체가 있는지는 적용할 때마다 다시 본다.
+- **스펙:** [RocksStrata 63.3절](../Design/RocksStrata/63-AssetSubobjects.ko.md)
+
+### 8.25 에셋을 임포트하거나 복제하거나 새로 만들면 열려 있던 모든 창의 실행 취소 기록이 사라진다
+
+- **증상:** 에셋 창에서 값을 고친 뒤 다른 에셋을 임포트, 복제, 고급 복사하거나 새로 만든다. 그러면 고친 창에서 실행 취소를 할 수 없다. 에셋 창이나 레벨을 열다가 실패해도 같다.
+- **원인:** 이 동작들은 패키지를 잠깐 열었다가 닫는다. 닫을 때 부른 `Close`와 `CloseOpened`가 닫기 guard(`AssetEditing`)에 알리고, guard는 무엇이 닫히든 실행 취소 기록을 모두 비운다.
+- **확인한 방법:** 코드를 읽고 찾았다. 시험 `AssetUndoKept_*` 넷과 `EditorPackageSave_DiscardOpened`, `EditorPackageSave_OpenedPackages`를 더했다. 이 시험들은 아직 실행하지 않았다.
+- **고침:** 한 호출이 연 패키지는 범위 객체 `OpenedPackages`가 닫는다. 이 객체는 guard에 묻지 않는 `DiscardOpened`를 부른다. 사용자가 볼 수 있는 패키지를 닫을 때는 지금처럼 묻는다. 임포트가 열려 있던 에셋을 직접 고쳤을 때는 앞의 기록이 맞지 않으므로 기록을 비운다(`OnContentReplaced`).
+- **스펙:** [RocksStrata 19.5절](../Design/RocksStrata/19-EditDocuments.ko.md)
 
 ## 3. 항목을 더하는 방법
 

@@ -65,12 +65,15 @@ public:
 private:
     // 기록이 이 에셋의 것인지다(패키지 세대가 바뀔 때만 다시 읽는다).
     bool OwnsRecord(const EditorPackageInfo& info) const noexcept;
+    // 기록이 없고 이 타입을 채우는 임포터가 있어 처음 넣을 수
+    // 있는지다(Docs/Design/AssetSystem 7.1절 32).
+    bool CanFill(const EditorPackageInfo& info) const noexcept;
     // status에서 재임포트가 여는 파일 하나를 고른다(고정 역할 원본, 없으면 null).
     const AssetImportSourceStatus* MainSource(const AssetImportStatus& status) const noexcept;
     Result<void> EnsureDialog() noexcept;
-    // 새 파일을 묻는다. directory는 처음 보일 폴더(모르면 빈 문자열), fileName은 기록된 원본의
-    // 이름이다. missing이면 원본이 없어 묻는 것이다. 여는 데 실패하면 실패 창이고 거짓이다.
-    bool AskFile(StringView directory, StringView fileName, bool missing) noexcept;
+    // 새 파일을 묻는다. directory는 처음 보일 폴더(모르면 빈 문자열)다. 여는 데 실패하면 실패
+    // 창이고 거짓이다.
+    bool AskFile(StringView directory, const Text& title) noexcept;
     void OnPicked(const Result<bool>& chosen, Span<const String> files) noexcept;
     // 재임포트한다. newSource가 비면 기록된 원본이다. 고쳤으면 참이다.
     bool Run(StringView newSource) noexcept;
@@ -98,6 +101,8 @@ private:
     SharedPtr<ImportFileDialog> dialog_;
     SharedPtr<Link> link_;
     bool running_ = false;
+    // 지금(또는 마지막) 요청이 기록 없는 에셋에 처음 넣는 것인지다(글이 다르다).
+    bool firstImport_ = false;
     bool released_ = false;
     bool progressWarned_ = false;
     // OwnsRecord의 답과 그때의 패키지 세대다.

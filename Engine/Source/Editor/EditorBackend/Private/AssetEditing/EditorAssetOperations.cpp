@@ -4,6 +4,7 @@
 #include <Core/FileError.h>
 #include <Core/Text/StringBuilder.h>
 #include <AssetDatabase/DuplicateNameSequence.h>
+#include <AssetDatabase/OpenedPackages.h>
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <EditorBackend/AssetEditing/EditableContent.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
@@ -740,14 +741,9 @@ Result<void> EditorAssetSession::CopyLocked(const AssetDatabaseLock& lock, const
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    // 호출 전에 열린 패키지(끝나면 이 호출이 연 것 — 원본 — 을 닫는다).
-    Array<AssetId> before(*allocator_);
-    if (auto reserved = before.TryReserve(Packages().Count()); !reserved) {
-        return reserved;
-    }
-
-    for (usize at = 0; at < Packages().Count(); ++at) {
-        (void)before.TryPushBack(Packages().At(at).id);
+    OpenedPackages opened(*allocator_, Packages());
+    if (auto begun = opened.Begin(); !begun) {
+        return begun;
     }
 
     DuplicateNameSequence names(baseName);
@@ -797,12 +793,7 @@ Result<void> EditorAssetSession::CopyLocked(const AssetDatabaseLock& lock, const
         break;
     }
 
-    if (auto closed = Packages().CloseOpened(before.View()); !closed) {
-        Log::Warning(LogEditorBackend,
-                     "The duplicate source opened for '{Path}' could not be closed ({Error}); it "
-                     "stays open",
-                     from.Text(), ErrorCodeName(closed.Error()));
-    }
+    opened.Close(from.Text());
 
     if (!outcome) {
         return outcome;
@@ -837,6 +828,12 @@ Result<void> EditorAssetSession::CreateAsset(StringView path, TypeId type,
     }
 
     EditorPackageSet& set = Packages();
+    // 저장하지 않은 새 패키지는 닫는 것으로 끝난다(파일이 없다). 실패해 돌아가면 저절로 닫힌다.
+    OpenedPackages opened(*allocator_, set);
+    if (auto begun = opened.Begin(); !begun) {
+        return begun;
+    }
+
     DuplicateNameSequence names(target.Value().Name());
     String name(*allocator_);
     String text(*allocator_);
@@ -886,21 +883,11 @@ Result<void> EditorAssetSession::CreateAsset(StringView path, TypeId type,
         }
 
         const AssetId id = owner.Value();
-        // 저장하지 않은 새 패키지는 닫는 것으로 끝난다(파일이 없다).
-        const auto discard = [&set, id, &candidate]() noexcept {
-            if (auto closed = set.Close(id); !closed) {
-                Log::Warning(LogEditorBackend,
-                             "The unsaved new asset '{Path}' could not be closed ({Error})",
-                             candidate.Value().Text(), ErrorCodeName(closed.Error()));
-            }
-        };
-
         if (init.IsBound()) {
             ObjectRegistry& registry = set.Registry();
             auto representative =
                 registry.FindChild(registry.OwnerAccess(), made.Value(), StringView());
             if (!representative) {
-                discard();
                 return Result<void>::Failure(representative.Error());
             }
 
@@ -908,7 +895,6 @@ Result<void> EditorAssetSession::CreateAsset(StringView path, TypeId type,
                 !filled) {
                 Log::Error(LogEditorBackend, "The new asset '{Path}' could not be filled ({Error})",
                            candidate.Value().Text(), ErrorCodeName(filled.Error()));
-                discard();
                 return filled;
             }
         }
@@ -916,16 +902,11 @@ Result<void> EditorAssetSession::CreateAsset(StringView path, TypeId type,
         if (auto saved = set.Save(id, scope.Value().Lock(), EditorSaveOptions{}, &report.warnings,
                                   &report.diagnostic);
             !saved) {
-            discard();
             return saved;
         }
 
         // 만든 에셋은 열린 채 두지 않는다(여는 쪽이 연다 — 복제 사본과 같다).
-        if (auto closed = set.Close(id); !closed) {
-            Log::Warning(LogEditorBackend,
-                         "The new asset '{Path}' could not be closed ({Error}); it stays open",
-                         candidate.Value().Text(), ErrorCodeName(closed.Error()));
-        }
+        opened.Close(candidate.Value().Text());
 
         report.id = id;
         if (auto assigned = report.path.TryAssign(candidate.Value().Text()); !assigned) {
@@ -1009,13 +990,9 @@ Result<void> EditorAssetSession::FillCopy(const AssetDatabaseLock& lock,
 
     EditorPackageSet& set = Packages();
     // 사본을 열면 의존 패키지도 열릴 수 있다. 끝에서 이 호출이 연 것만 닫는다.
-    Array<AssetId> before(*allocator_);
-    if (auto reserved = before.TryReserve(set.Count()); !reserved) {
-        return reserved;
-    }
-
-    for (usize at = 0; at < set.Count(); ++at) {
-        (void)before.TryPushBack(set.At(at).id);
+    OpenedPackages opened(*allocator_, set);
+    if (auto begun = opened.Begin(); !begun) {
+        return begun;
     }
 
     const auto fill = [&]() noexcept -> Result<void> {
@@ -1044,17 +1021,8 @@ Result<void> EditorAssetSession::FillCopy(const AssetDatabaseLock& lock,
         return set.Save(report.id, lock, EditorSaveOptions{}, &report.warnings, &report.diagnostic);
     };
     Result<void> filled = fill();
-    // 채우지 못한 사본은 dirty다. 지우기가 막히지 않게 버리고 닫는다.
-    if (!filled && set.Find(report.id) != nullptr) {
-        (void)set.Close(report.id);
-    }
-
-    if (auto closed = set.CloseOpened(before.View()); !closed) {
-        Log::Warning(LogEditorBackend,
-                     "The packages opened to fill '{Path}' could not be closed ({Error}); they "
-                     "stay open",
-                     report.path.View(), ErrorCodeName(closed.Error()));
-    }
+    // 채우지 못한 사본은 dirty다. 지우기가 막히지 않게 편집을 버리고 닫는다.
+    opened.Close(report.path.View());
 
     return filled;
 }

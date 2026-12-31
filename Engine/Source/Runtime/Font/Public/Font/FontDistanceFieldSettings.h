@@ -20,19 +20,21 @@ struct FontDistanceFieldSettings {
                           "supports it.")
     bool enabled = false;
     // Sdf와 SdfApproximation의 해상도다.
-    ROCKS_PROPERTY(Edit, Category = "Distance Field", DisplayName = "Single-channel Resolution",
-                   EnableIf = "enabled",
+    ROCKS_PROPERTY(Edit, Category = "Distance Field",
+                   DisplayName = "Single-Channel Distance Field Resolution (px/em)",
+                   ShowIf = "enabled",
                    Help = "Pixels per em of single-channel distance fields for each quality level.")
     FontDistanceFieldPpem sdfPpem{32, 48, 64};
-    ROCKS_PROPERTY(Edit, Category = "Distance Field", DisplayName = "Multi-channel Resolution",
-                   EnableIf = "enabled",
+    ROCKS_PROPERTY(Edit, Category = "Distance Field",
+                   DisplayName = "Multi-Channel Distance Field Resolution (px/em)",
+                   ShowIf = "enabled",
                    Help = "Pixels per em of multi-channel distance fields for each quality level.")
     FontDistanceFieldPpem msdfPpem{32, 40, 56};
     ROCKS_PROPERTY(Edit, Category = "Distance Field", DisplayName = "Override Platform Mode",
-                   EnableIf = "enabled",
+                   ShowIf = "enabled",
                    Help = "Replace the distance field mode the platform chose, for this face only.")
     bool overrideModes = false;
-    ROCKS_PROPERTY(Edit, Category = "Distance Field", EnableIf = "enabled && overrideModes")
+    ROCKS_PROPERTY(Edit, Category = "Distance Field", ShowIf = "enabled && overrideModes")
     FontRasterModeOverride modeOverride;
 
     friend bool operator==(const FontDistanceFieldSettings&,

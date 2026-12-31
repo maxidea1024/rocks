@@ -1,0 +1,37 @@
+#pragma once
+
+#include <Base/Guid.h>
+#include <Base/Types.h>
+#include <Core/Text/StringView.h>
+
+namespace rocks::editor {
+
+// 글꼴 편집기의 셸 등록 이름과 탭 id다(Docs/Design/Font 17장). 사용자 배치 파일
+// (`AssetEditor-FontFaceEditor`)과 메뉴 이름(`AssetEditor.FontFaceEditor.*`)이 가리키므로 바꾸지
+// 않는다. 다른 모듈이 이 편집기의 툴바·메뉴에 항목을 더할 때 쓴다.
+//
+// 사용 예(그 타입의 편집기가 FontFace 창인지 본다):
+//   if (extensions.AssetEditorName(type) == FontFaceEditorName) { … }
+inline constexpr StringView FontFaceEditorName = "FontFaceEditor";
+inline constexpr StringView FontFaceEditorDetailsTab = "FontFaceEditor.Details";
+inline constexpr StringView FontFaceEditorPreviewTab = "FontFaceEditor.Preview";
+
+// 툴바와 Asset 메뉴, 그 안의 묶음이다.
+inline constexpr StringView FontFaceEditorToolBarName = "AssetEditor.FontFaceEditor.ToolBar";
+inline constexpr StringView FontFaceEditorAssetMenuName =
+    "AssetEditor.FontFaceEditor.MainMenu.Asset";
+inline constexpr StringView FontFaceEditorFileSection = "FontFaceFile";
+
+// FontFace 창의 명령 셋이다. 사용자 단축키 파일이 id로 가리키므로 바꾸지 않는다.
+inline constexpr StringView FontFaceEditorCommandSetName = "Strata.FontFaceEditor";
+// 명령 id 영역이다("STRFONTF").
+inline constexpr uint64 FontFaceEditorCommandDomain = 0x535452464F4E5446ull;
+// 원본 파일을 다시 읽는다(기록이 없으면 파일을 묻는다).
+inline constexpr Guid FontFaceReimportCommand{FontFaceEditorCommandDomain, 1};
+// 다른 원본 파일을 골라 읽는다.
+inline constexpr Guid FontFaceReimportNewFileCommand{FontFaceEditorCommandDomain, 2};
+// 원본 파일을 그대로 내보낸다.
+inline constexpr Guid FontFaceExportCommand{FontFaceEditorCommandDomain, 3};
+inline constexpr uint32 FontFaceEditorCommandCount = 3;
+
+} // namespace rocks::editor
