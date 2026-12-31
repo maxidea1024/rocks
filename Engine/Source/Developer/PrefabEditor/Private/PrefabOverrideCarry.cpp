@@ -1,6 +1,7 @@
 #include "PrefabOverrideCarry.h"
 #include "PrefabOverrideOrder.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>

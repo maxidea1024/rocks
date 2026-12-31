@@ -3,6 +3,7 @@
 #include "StaticMeshCookScene.h"
 
 #include <AssetNugget/NuggetScc.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <Material/MaterialBase.generated.h>

@@ -151,6 +151,7 @@ TEST(Progress_CommandProgressWritesJsonlAndOwnsTheHub) {
     REQUIRE(progress.Start(allocator, options, desc));
     CHECK(progress.OwnsHub());
     CHECK(progress.Start(allocator, options, desc).Error() == ErrorCode::AlreadyExists);
+    CHECK(progress.SendExtension("ignis.preview", "3 volume"));
     {
         auto begun = BeginCommandTask("Compiling things");
         REQUIRE(begun);
@@ -165,6 +166,8 @@ TEST(Progress_CommandProgressWritesJsonlAndOwnsTheHub) {
 
     progress.Stop();
     progress.Stop();
+    CHECK(progress.SendExtension("a", "x").Error() == ErrorCode::Unsupported);
+    CHECK(collected.HasEvent("ext", "data", "3 volume"));
     CHECK(collected.HasEvent("begin", "title", "Compiling things"));
     CHECK(collected.HasFinalCount(3));
     CHECK(collected.HasEvent("end", "outcome", "succeeded"));
@@ -191,6 +194,7 @@ TEST(Progress_CommandProgressUsesTheRunningHubAndParentControl) {
         CommandProgress progress;
         REQUIRE(progress.Start(allocator, options, desc));
         CHECK(!progress.OwnsHub());
+        CHECK(progress.SendExtension("a", "x").Error() == ErrorCode::Unsupported);
         // cancel 줄을 준 뒤 다음 읽기가 오면 그 줄은 처리되었다(같은 수신 스레드).
         input.delivered.Wait();
         CHECK(task.Token().IsCancellationRequested());

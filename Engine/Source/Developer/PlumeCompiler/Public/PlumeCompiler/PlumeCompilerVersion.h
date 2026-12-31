@@ -64,6 +64,7 @@ namespace rocks {
 // 생성 link의 태그 합치기, 형식 판 10(CompileTags 구역), 메시지 code 하나 더함.
 // 27: 폐기 스크립트 호출 경고 ScriptDeprecated(09.21.14절 PUD393), 메시지 칸 detail·suggestion
 // (메시지 byte 판 3 — PUD397).
-inline constexpr uint32 PlumeCompilerVersion = 27;
+// 28: 합친 static 변수 기록의 scriptsDiffer(10.19.4.3절 PU6d2 — 형식 판 11).
+inline constexpr uint32 PlumeCompilerVersion = 28;
 
 } // namespace rocks

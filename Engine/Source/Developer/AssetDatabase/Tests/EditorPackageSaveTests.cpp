@@ -8,6 +8,7 @@
 #include <AssetDatabase/ImportRecord.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetDatabase/ScriptClassTags.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/Package.h>
 #include <AssetRuntime/PackageRangeReader.h>

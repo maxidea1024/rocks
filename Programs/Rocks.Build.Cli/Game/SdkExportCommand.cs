@@ -7,7 +7,8 @@ namespace Rocks.Build.Cli;
 /// (<c>out/dotnet-&lt;platform&gt;-&lt;target&gt;-&lt;구성&gt;</c>)과 증거를 쓴다. <c>--output</c>은 구성이 하나일 때만 받는다. 하나라도 실패하면 SDK를
 /// 만들지 않는다. <c>--register on</c>이면 게시한 뒤 등록한다(기본 off, 10.2절). <c>--variants Game+Editor</c>면 구성마다 Editor 타깃
 /// (<c>--editor-target</c>, 기본 RocksStrata)도 빌드해 Editor 변형으로 싣는다(Docs/Design/RocksStrata 30.4절 1, 기본은 Game만). <c>+Server</c>면
-/// Server 타깃(<c>--server-target</c>, 기본 EngineServer)을 빌드해 Server 변형으로 싣는다(Docs/Design/BuildTargets 3.7절 BS7b).
+/// Server 타깃(<c>--server-target</c>, 기본 EngineServer)을 빌드해 Server 변형으로 싣는다(Docs/Design/BuildTargets 3.7절 BS7b). <c>--header-checks</c>를
+/// 비롯한 빌드 옵션은 모든 구성과 변형의 빌드에 그대로 넘긴다.
 /// </summary>
 internal static class SdkExportCommand
 {

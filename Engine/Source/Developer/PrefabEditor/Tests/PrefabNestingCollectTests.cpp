@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <ObjectSerialization/ObjectGraph.h>

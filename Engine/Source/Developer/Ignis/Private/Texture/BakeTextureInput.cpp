@@ -1,6 +1,7 @@
 #include "BakeTextureInput.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
 #include <Object/ObjectRegistry.h>

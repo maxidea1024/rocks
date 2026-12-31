@@ -1,5 +1,6 @@
 #include "ExchangeImporterCommon.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/StringBuilder.h>
 #include <IkRig/IkRig.generated.h>

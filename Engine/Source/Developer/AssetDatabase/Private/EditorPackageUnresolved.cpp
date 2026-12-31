@@ -2,6 +2,7 @@
 #include "EditorPackageSetInternal.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Object/PathKey.h>
 #include <Object/PropertyPath.h>
 

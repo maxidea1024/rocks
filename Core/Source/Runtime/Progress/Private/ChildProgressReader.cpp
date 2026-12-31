@@ -6,6 +6,7 @@
 #include <Core/Text/Json.h>
 #include <Platform/Clock.h>
 #include <Platform/PlatformMath.h>
+#include <Progress/ChildControlSender.h>
 #include <Progress/ChildProgressReader.h>
 #include <Progress/ProgressHub.h>
 
@@ -16,7 +17,7 @@ namespace {
 // 한 번에 읽는 자식 출력 크기다.
 constexpr usize ChildReadChunkBytes = 4096;
 constexpr uint64 ChildNanosecondsPerMillisecond = 1'000'000;
-constexpr char ChildCancelLine[] = "cancel\n";
+constexpr StringView ChildCancelLine = "cancel\n";
 // 제목이 빈 자식 작업의 부모 쪽 제목이다.
 constexpr StringView ChildUntitledTask = "Child task";
 
@@ -106,11 +107,16 @@ bool ChildShape(StringView name, ProgressShape& out) noexcept {
     return true;
 }
 
+platform::FileTransfer WriteChildInput(void* context, const void* data, usize bytes) noexcept {
+    return static_cast<platform::Process*>(context)->WriteInput(data, bytes, 0);
+}
+
 } // namespace
 
 ChildProgressReader::ChildProgressReader(Allocator& allocator,
                                          const ChildProgressReaderDesc& desc) noexcept
-    : allocator_(allocator), desc_(desc), mirrors_(allocator), pending_(allocator) {
+    : allocator_(allocator), desc_(desc), mirrors_(allocator), pending_(allocator),
+      controlText_(allocator) {
 }
 
 ChildProgressReader::~ChildProgressReader() noexcept {
@@ -347,6 +353,21 @@ Result<void> ChildProgressReader::HandleAlive(const void* raw) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> ChildProgressReader::HandleExtension(const void* raw) noexcept {
+    const JsonValue& object = *static_cast<const JsonValue*>(raw);
+    const JsonValue data = object.Find("data");
+    const StringView name = ChildString(object, "name");
+    if (!detail::IsProgressExtensionName(name) || !data.IsValid() || !data.IsString()) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    if (desc_.extension != nullptr) {
+        desc_.extension(desc_.extensionContext, name, data.GetString());
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> ChildProgressReader::FeedLine(StringView line) noexcept {
     if (unsupported_) {
         stallNanoseconds_ = 0;
@@ -391,6 +412,8 @@ Result<void> ChildProgressReader::FeedLine(StringView line) noexcept {
         handled = HandleProgress(&root);
     } else if (event == StringView("end")) {
         handled = HandleEnd(&root);
+    } else if (event == StringView("ext")) {
+        handled = HandleExtension(&root);
     } else if (event == StringView("lost")) {
         WarnOnce(ChildWarnLost, "The child process dropped progress events");
     } else {
@@ -409,14 +432,8 @@ Result<void> ChildProgressReader::FeedLine(StringView line) noexcept {
 }
 
 void ChildProgressReader::CheckCancel(platform::Process& child) noexcept {
+    WriteControl(&WriteChildInput, &child);
     if (!sentCancel_) {
-        if (desc_.cancel.IsCancellationRequested()) {
-            sentCancel_ = true;
-            cancelSentNanoseconds_ = platform::MonotonicNanoseconds();
-            (void)child.WriteInput(ChildCancelLine, sizeof(ChildCancelLine) - 1,
-                                   ChildControlPollMilliseconds);
-        }
-
         return;
     }
 
@@ -425,6 +442,55 @@ void ChildProgressReader::CheckCancel(platform::Process& child) noexcept {
         platform::MonotonicNanoseconds() - cancelSentNanoseconds_ >=
             uint64{desc_.cancelGraceMilliseconds} * ChildNanosecondsPerMillisecond) {
         terminated_ = static_cast<bool>(child.Terminate());
+    }
+}
+
+bool ChildProgressReader::NextControlLine() noexcept {
+    controlWritten_ = 0;
+    controlLine_ = StringView();
+    if (sentCancel_) {
+        if (isCancelQueued_) {
+            return false;
+        }
+
+        isCancelQueued_ = true;
+        controlLine_ = ChildCancelLine;
+        return true;
+    }
+
+    if (desc_.control == nullptr || !desc_.control->TakeLine(controlText_)) {
+        return false;
+    }
+
+    controlLine_ = controlText_.View();
+    return true;
+}
+
+void ChildProgressReader::WriteControl(ChildControlWriter write, void* context) noexcept {
+    if (!sentCancel_ && desc_.cancel.IsCancellationRequested()) {
+        sentCancel_ = true;
+        cancelSentNanoseconds_ = platform::MonotonicNanoseconds();
+    }
+
+    // 확장 명령은 한 번에 한 줄만 쓴다. 쓰는 동안에는 자식의 출력을 읽지 못한다.
+    bool mayTakeExtension = true;
+    while (!isInputClosed_) {
+        if (controlWritten_ == controlLine_.ByteCount()) {
+            if ((!mayTakeExtension && !sentCancel_) || !NextControlLine()) {
+                return;
+            }
+
+            mayTakeExtension = false;
+        }
+
+        const platform::FileTransfer written = write(context, controlLine_.Data() + controlWritten_,
+                                                     controlLine_.ByteCount() - controlWritten_);
+        controlWritten_ += written.bytes;
+        if (written.status.code == platform::FileCode::NoProgress) {
+            return;
+        }
+
+        isInputClosed_ = !written.status;
     }
 }
 

@@ -109,6 +109,16 @@ bool DoBakeLightsReachEachOther(const BakeLight& left, const BakeLight& right) n
     constexpr double TouchSlack = 1.0e-4;
     const Vec3d offset = (Vec3d(right.position) - Vec3d(left.position)) +
                          (Vec3d(right.positionRemainder) - Vec3d(left.positionRemainder));
+    // 먼 쌍은 원뿔의 구를 구하지 않고 거른다. 구의 어느 점도 원뿔의 꼭짓점에서 길이의 √2배보다 멀지
+    // 않으므로 아래 판정과 답이 같다.
+    constexpr double FarthestInConeSphere = 1.4143;
+    const double farthest = static_cast<double>(left.attenuationRadius) +
+                            static_cast<double>(right.attenuationRadius) * FarthestInConeSphere +
+                            TouchSlack;
+    if (Dot(offset, offset) > SquareOf(farthest)) {
+        return false;
+    }
+
     const Vec3d origin;
     return DoesReachSphere(left, origin, SphereAt(right, offset), TouchSlack) &&
            DoesReachSphere(right, offset, SphereAt(left, origin), TouchSlack);

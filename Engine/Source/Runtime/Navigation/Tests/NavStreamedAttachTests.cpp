@@ -3,6 +3,7 @@
 // 도중의 셀·주 Level·레벨 인스턴스·새 맵, 뒤쪽 tile의 손상, 줄에 있는 동안의 바뀜, 데이터 byte의
 // 소유.
 #include "NavLevelAttachFixture.h"
+#include "NavMapSettingsTestSupport.h"
 #include "NavStreamedLevelFixture.h"
 #include "NavTestGeometry.h"
 
@@ -31,6 +32,11 @@ constexpr const char* LimitedModifiersOnlyLayer = R"({
 })";
 constexpr const char* LimitedWalkerRunnerLayer = R"({
   "Navigation": { "maxStreamedTilesPerTick": 3,
+                  "supportedAgents": [ { "name": "Walker" },
+                                       { "name": "Runner", "agent": { "radius": 60 } } ] }
+})";
+constexpr const char* LimitedWalkerRunnerModifiersLayer = R"({
+  "Navigation": { "runtimeGeneration": "DynamicModifiersOnly", "maxStreamedTilesPerTick": 3,
                   "supportedAgents": [ { "name": "Walker" },
                                        { "name": "Runner", "agent": { "radius": 60 } } ] }
 })";
@@ -124,6 +130,51 @@ SplitLevel TwoAgentFloor() noexcept {
     Result<Array<uint8>> bytes = writer.Finish();
     return bytes ? Split(Move(bytes.Value()), QuadrantChunk) : SplitLevel();
 }
+
+// 두 agent의 맵에서 Walker만 켜고 게임을 시작한다.
+struct WalkerMap {
+    explicit WalkerMap(const SplitLevel& split, const char* layer) noexcept
+        : fixture(StringView(layer)) {
+        using namespace nav_map_settings_test_support;
+        if (!fixture.ready || !fixture.AddWideFloor()) {
+            return;
+        }
+
+        World& world = *fixture.world;
+        const ObjectHandle main = fixture.AdoptMain(split.main.View());
+        ready = !main.IsNull() &&
+                WriteChoice(world, world.LevelWorldSettings(main), OnlyAgent("Walker")) &&
+                world.BeginPlay().IsOk() && !fixture.Navigation().IsAgentEnabled(1);
+    }
+
+    // 덮어쓰기로 agent 하나를 더 켜거나 그것만 남긴다.
+    bool Switch(StringView agent, NavigationOverridePolicy policy) noexcept {
+        using namespace nav_map_settings_test_support;
+        return !SpawnOverride(*fixture.world, OnlyAgent(agent), policy).IsNull();
+    }
+
+    usize TileCount(usize agent) noexcept {
+        return fixture.Navigation().AgentNavMesh(agent).TileCount();
+    }
+
+    // 줄이 빌 때까지 Tick한다.
+    bool Finish() noexcept {
+        for (int i = 0; i < MaxSettleTicks; ++i) {
+            if (!fixture.Tick()) {
+                return false;
+            }
+
+            if (!fixture.Navigation().HasPendingLevelTiles()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    AttachFixture fixture;
+    bool ready = false;
+};
 
 // 셀 데이터의 마지막 tile에서 Detour 표지를 깬다. 틀은 그대로라 편입할 때는 드러나지 않는다.
 bool DamageLastTile(Array<uint8>& cell) noexcept {
@@ -571,6 +622,110 @@ TEST(NavStreamedAttach_MainLeavesWhileAttaching) {
 }
 
 // 뒤쪽 tile의 손상은 붙일 차례에 드러난다. 한 번 알리고 셀을 모두 버린다. 한 번에 붙여도 끝이 같다.
+TEST(NavOverride_SwitchesAgentsWhileCellsAttach) {
+    const SplitLevel split = TwoAgentFloor();
+    REQUIRE(split.cells.Size() == QuadrantCount);
+    const usize cell = split.CellAt(SouthWest);
+    REQUIRE(cell < split.cells.Size());
+    // 처음부터 둘 다 켜고 한 번에 붙인 결과다.
+    Array<uint8> expected[2] = {Array<uint8>(NavigationAllocator()),
+                                Array<uint8>(NavigationAllocator())};
+    {
+        PlayingMap map(split, WalkerRunnerLayer);
+        REQUIRE(map.ready);
+        REQUIRE(!AdoptCellOf(map.fixture, split, cell).IsNull());
+        for (usize agent = 0; agent < 2; ++agent) {
+            expected[agent] = TileBytes(map.Navigation().AgentNavMesh(agent));
+            REQUIRE(!expected[agent].IsEmpty());
+        }
+    }
+
+    auto same = [&](WalkerMap& map, usize agent) noexcept {
+        const Array<uint8> bytes = TileBytes(map.fixture.Navigation().AgentNavMesh(agent));
+        return bytes.Size() == expected[agent].Size() &&
+               memcmp(bytes.Data(), expected[agent].Data(), bytes.Size()) == 0;
+    };
+
+    {
+        // Walker의 tile이 붙는 중에 Runner를 켠다.
+        WalkerMap map(split, LimitedWalkerRunnerLayer);
+        REQUIRE(map.ready);
+        const ObjectHandle level = AdoptCellOf(map.fixture, split, cell);
+        REQUIRE(!level.IsNull());
+        REQUIRE(map.fixture.Tick());
+        REQUIRE(map.fixture.Navigation().HasPendingLevelTiles());
+        REQUIRE(map.Switch("Runner", NavigationOverridePolicy::Append));
+        REQUIRE(map.Finish());
+        CHECK(same(map, 0));
+        CHECK(same(map, 1));
+        REQUIRE(map.fixture.world->DestroyLevel(level));
+        for (int i = 0; i < MaxSettleTicks && map.TileCount(0) + map.TileCount(1) != 0u; ++i) {
+            REQUIRE(map.fixture.Tick());
+        }
+
+        CHECK(map.TileCount(0) == 0u);
+        CHECK(map.TileCount(1) == 0u);
+    }
+
+    {
+        // Walker의 tile이 붙는 중에 Walker를 끄고 Runner를 켠다. 그 뒤 온 셀도 Runner만 붙는다.
+        WalkerMap map(split, LimitedWalkerRunnerLayer);
+        REQUIRE(map.ready);
+        REQUIRE(!AdoptCellOf(map.fixture, split, cell).IsNull());
+        REQUIRE(map.fixture.Tick());
+        REQUIRE(map.fixture.Navigation().HasPendingLevelTiles());
+        REQUIRE(map.Switch("Runner", NavigationOverridePolicy::Override));
+        REQUIRE(map.Finish());
+        CHECK(!map.fixture.Navigation().AgentNavMesh(0).IsValid());
+        CHECK(same(map, 1));
+        const usize tiles = map.TileCount(1);
+        REQUIRE(!AdoptCellOf(map.fixture, split, split.CellAt(NorthEast)).IsNull());
+        REQUIRE(map.Finish());
+        CHECK(!map.fixture.Navigation().AgentNavMesh(0).IsValid());
+        CHECK(map.TileCount(1) > tiles);
+    }
+
+    {
+        // 내려가는 셀의 tile을 떼는 중에 켜면, 그 셀은 새 agent에 붙지 않는다.
+        WalkerMap map(split, LimitedWalkerRunnerLayer);
+        REQUIRE(map.ready);
+        const ObjectHandle level = AdoptCellOf(map.fixture, split, cell);
+        REQUIRE(!level.IsNull());
+        REQUIRE(map.Finish());
+        REQUIRE(map.fixture.world->DestroyLevel(level));
+        REQUIRE(map.fixture.Tick());
+        REQUIRE(map.TileCount(0) != 0u);
+        REQUIRE(map.Switch("Runner", NavigationOverridePolicy::Append));
+        for (int i = 0; i < MaxSettleTicks && map.TileCount(0) != 0u; ++i) {
+            REQUIRE(map.fixture.Tick());
+        }
+
+        CHECK(map.TileCount(0) == 0u);
+        CHECK(map.TileCount(1) == 0u);
+    }
+}
+
+TEST(NavOverride_LaterCellsSeeEarlierModifiers) {
+    // agent를 켜기 전에 놓은 구멍은, 켠 뒤에 올라온 셀의 저장한 tile에도 있다.
+    const SplitLevel split = TwoAgentFloor();
+    REQUIRE(split.cells.Size() == QuadrantCount);
+    WalkerMap map(split, LimitedWalkerRunnerModifiersLayer);
+    REQUIRE(map.ready);
+    REQUIRE(!map.fixture.AddHole(SouthWest).IsNull());
+    REQUIRE(SettleTiles(map.fixture));
+    REQUIRE(map.Switch("Runner", NavigationOverridePolicy::Append));
+    REQUIRE(map.fixture.Tick());
+    REQUIRE(SettleTiles(map.fixture));
+    REQUIRE(!AdoptCellOf(map.fixture, split, split.CellAt(SouthWest)).IsNull());
+    REQUIRE(map.Finish());
+    REQUIRE(SettleTiles(map.fixture));
+    for (usize agent = 0; agent < 2; ++agent) {
+        NavMesh& navMesh = map.fixture.Navigation().AgentNavMesh(agent);
+        CHECK(!navMesh.ProjectPoint(SouthWest, PointExtent));
+        CHECK(navMesh.ProjectPoint(LastTilePoint, PointExtent));
+    }
+}
+
 TEST(NavStreamedAttach_DamagedTileDropsTheCell) {
     SplitLevel split = WideFloor();
     REQUIRE(split.ready);

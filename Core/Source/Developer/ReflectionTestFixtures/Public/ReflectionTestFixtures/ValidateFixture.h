@@ -127,6 +127,15 @@ struct ValidWrapper {
     ROCKS_PROPERTY() ValidNonEmpty item;
 };
 
+// 자기 hook은 없고 멤버 둘짜리 hook struct를 담는다(객체 밖 필드 되돌리기 — ExternalFieldRevert).
+ROCKS_STRUCT()
+struct ValidSpan {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() ValidRange range;
+    ROCKS_PROPERTY() int32 note = 0;
+};
+
 // 컨테이너·Optional·InstancedStruct를 담은 hook struct다(values ≤ 3개, 키 집합 map ≤ 2개 — l).
 // 경로의 원소 넣기· 지우기·비우기·키 넣기·지우기·Optional 만들기·비우기·형 바꾸기·비우기가 hook
 // 안을 바꾸는 경우다.

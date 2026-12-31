@@ -1,6 +1,7 @@
 #include "CookTestSupport.h"
 
 #include <AssetCooker/CookKeys.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/FileError.h>
 #include <Platform/Thread.h>
 #include <TestSupport/NFailAllocator.h>

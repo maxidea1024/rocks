@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Result.h>
 
 namespace rocks {

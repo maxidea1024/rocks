@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Prefab/PrefabArchetypeCache.h>
 #include <PrefabEditor/PrefabMakeVariant.h>
 #include <Serialization/Archive.h>

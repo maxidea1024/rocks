@@ -3,6 +3,7 @@
 
 #include <UnrealExchange/ExchangeImportOrder.h>
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Algorithms.h>
 #include <Core/Graph/StrongComponents.h>
 #include <Core/Text/Unicode.h>

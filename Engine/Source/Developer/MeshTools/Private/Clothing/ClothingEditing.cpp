@@ -2,6 +2,7 @@
 
 #include <Animation/AnimationDiagnostic.h>
 #include <Animation/BoneHierarchy.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothingData.generated.h>

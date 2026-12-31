@@ -5,6 +5,7 @@
 #include <AnimationRuntime/Composition/AnimationCompositionData.h>
 #include <AnimationRuntime/Composition/AnimationCompositionTimeline.h>
 #include <AnimationRuntime/PoseSkeleton.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Math/MathUtility.h>

@@ -1,5 +1,6 @@
 #include "LevelStreamingSplit.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Algorithms.h>

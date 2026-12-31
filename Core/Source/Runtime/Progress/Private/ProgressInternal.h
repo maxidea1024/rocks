@@ -14,6 +14,12 @@ namespace rocks::detail {
 
 inline constexpr LogCategory LogProgress{"Progress"};
 
+// 확장 명령 줄의 첫 낱말과 빈칸이다(10.4절).
+inline constexpr StringView ChildExtensionPrefix = "ext ";
+
+// 확장 줄의 이름으로 쓸 수 있는가다(10.4절).
+bool IsProgressExtensionName(StringView name) noexcept;
+
 // hub 켜짐 상태다.
 enum class ProgressHubPhase : uint32 {
     Uninitialized,

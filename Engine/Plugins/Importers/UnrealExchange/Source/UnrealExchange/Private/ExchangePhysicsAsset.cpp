@@ -1,5 +1,6 @@
 #include "ExchangePhysicsAsset.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Collision/BodySettings.generated.h>
 #include <Core/Math/Matrix4.h>
 #include <UnrealExchange/ExchangePhysicsAssetSettings.h>

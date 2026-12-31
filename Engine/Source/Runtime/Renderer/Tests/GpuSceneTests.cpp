@@ -722,15 +722,17 @@ TEST(GpuScene_VolumeLightmapRow) {
     render::VolumeLightmapLayout layout;
     layout.brickSize = 4;
     layout.bricks = IntVec3(32, 16, 3);
-    layout.indirectionDimensions = IntVec3(8, 20, 5);
+    const IntVec3 cellCounts(8, 20, 5);
     const Box<double> bounds{Vec3d(12345678.25, -300.5, 1000.0),
                              Vec3d(12345678.25 + 800.0, -300.5 + 1000.0, 1000.0 + 1000.0)};
+    const render::VolumeLightmapGrid grid{bounds, cellCounts};
+    layout.indirectionCells = grid.CellCount();
     shader::ShaderFloat4 row[render::GpuSceneInstanceFloat4Count];
     for (shader::ShaderFloat4& value : row) {
         value = {-1.0f, -1.0f, -1.0f, -1.0f};
     }
 
-    render::PackGpuSceneVolumeLightmapRow(bounds, layout, row);
+    render::PackGpuSceneVolumeLightmapRow(grid, layout, row);
     const shader::ShaderFloat4 high = row[render::GpuSceneVolumeLightmapOriginHighFloat4];
     const shader::ShaderFloat4 low = row[render::GpuSceneVolumeLightmapOriginLowFloat4];
     CHECK(high.w == static_cast<float>(render::GpuSceneInstanceFlagFree));

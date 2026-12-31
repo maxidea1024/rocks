@@ -1,6 +1,7 @@
 #include "ExternalAllocation.h"
 #include "ImageCodecInternal.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Math/Float16.h>
 #include <openexr.h>
 

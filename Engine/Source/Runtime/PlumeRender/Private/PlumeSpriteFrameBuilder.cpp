@@ -9,9 +9,11 @@
 #include <Plume/PlumeEmitterInstance.h>
 #include <Plume/PlumeLimits.h>
 #include <Plume/PlumeSystemInstance.h>
+#include <WorldIntegration/Materials/MaterialRenderInfo.h>
 
 #include "PlumeRenderLog.h"
 #include "PlumeRendererStates.h"
+#include "PlumeSpriteMaterials.h"
 
 // Sprite 묶음 만들기다(Docs/Design/Plume/10-Renderers/10.18-Pu6cRenderData.ko.md 10.18.5절 — UE
 // FNiagaraRendererSprites GenerateDynamicData NRS:1238–1290, CreateViewUniformBuffer NRS:535–852).
@@ -139,12 +141,13 @@ void SpriteFrameCopy(Span<T> out, uint32 first, uint32 component, uint32 count,
 } // namespace
 
 PlumeSpriteFrameBuilder::PlumeSpriteFrameBuilder(Allocator& allocator) noexcept
-    : planned_(allocator), inputs_(allocator) {
+    : planned_(allocator), inputs_(allocator), overrides_(allocator) {
 }
 
 void PlumeSpriteFrameBuilder::Clear() noexcept {
     planned_.Clear();
     inputs_.Clear();
+    overrides_.Clear();
 }
 
 Result<void> PlumeSpriteFrameBuilder::Add(const PlumeSpriteBatchInput& input) noexcept {
@@ -155,7 +158,7 @@ Result<void> PlumeSpriteFrameBuilder::Add(const PlumeSpriteBatchInput& input) no
         return Result<void>::Success();
     }
 
-    for (const PlumeRendererState& state : input.renderers) {
+    for (PlumeRendererState& state : input.renderers) {
         const PlumeRuntimeSpriteRenderer& sprite = data.spriteRenderers[state.sprite];
         const PlumeEmitterInstance& emitter = instance.Emitter(sprite.emitter);
         // 3. 이미터 완료.
@@ -189,7 +192,7 @@ Result<uint32> PlumeSpriteFrameBuilder::StoreInput(const PlumeSpriteBatchInput& 
 }
 
 Result<void> PlumeSpriteFrameBuilder::AddRenderer(const PlumeSpriteBatchInput& input,
-                                                  const PlumeRendererState& state,
+                                                  PlumeRendererState& state,
                                                   const PlumeRuntimeSpriteRenderer& sprite,
                                                   const ParticleBuffer* buffer, bool localSpace,
                                                   const Vec3& lwcTile) noexcept {
@@ -216,12 +219,37 @@ Result<void> PlumeSpriteFrameBuilder::AddRenderer(const PlumeSpriteBatchInput& i
         return Result<void>::Success();
     }
 
+    // 9. 머티리얼 준비 중(PUD426 — 바꾸는 동안은 장면이 옛 머티리얼을 Ready로 낸다). Failed·null은
+    // null 머티리얼(엔진 기본)로 그린다(Failed Warning은 장면이 칸마다 한 번 남긴다).
+    Planned plan;
+    plan.firstOverride = static_cast<uint32>(overrides_.Size());
+    if (input.scene != nullptr) {
+        const ParticleMaterialState material =
+            input.scene->ParticleMaterialOf(input.primitive, state.material.slot);
+        if (material.state == ParticleResourceState::Pending) {
+            return Result<void>::Success();
+        }
+
+        plan.material = material.id;
+        MaterialRenderInfo info;
+        if (material.state == ParticleResourceState::Ready && !material.id.IsNull() &&
+            input.scene->FindParticleMaterial(input.primitive, state.material.slot, info)) {
+            plan.hasBlend = PlumeSpriteMaterialBlend(info, plan.blend);
+            if (auto appended =
+                    PlumeAppendSpriteMaterialOverrides(sprite, state, info, lwcTile, *input.scene,
+                                                       input.primitive, input.system, overrides_);
+                !appended) {
+                return appended;
+            }
+        }
+    }
+
+    plan.overrideCount = static_cast<uint32>(overrides_.Size()) - plan.firstOverride;
     auto stored = StoreInput(input);
     if (!stored) {
         return Result<void>::Failure(stored.Error());
     }
 
-    Planned plan;
     plan.input = stored.Value();
     plan.state = &state;
     plan.sprite = &sprite;
@@ -255,6 +283,7 @@ Result<void> PlumeSpriteFrameBuilder::Write(FrameArena& arena, render::RenderPar
     out.values = Span<const float>();
     out.halfValues = Span<const uint16>();
     out.intValues = Span<const int32>();
+    out.materialOverrides = Span<const render::RenderParticleMaterialOverride>();
     out.batches = Span<const render::RenderParticleBatch>();
     // 프레임 상한: 묶음의 first*가 uint32라 원소 수가 limit를 넘으면 넘게 만드는 묶음부터 뺀다.
     uint64 floats = 0;
@@ -322,6 +351,22 @@ Result<void> PlumeSpriteFrameBuilder::Write(FrameArena& arena, render::RenderPar
         intValues = made.Value();
     }
 
+    // 남긴 묶음의 덮어쓰기는 계획 차례라 앞 구간이다.
+    const Planned& lastKept = planned_[kept - 1];
+    const usize overrideCount = static_cast<usize>(lastKept.firstOverride) + lastKept.overrideCount;
+    Span<render::RenderParticleMaterialOverride> overrides;
+    if (overrideCount > 0) {
+        auto made = arena.TryNewArray<render::RenderParticleMaterialOverride>(overrideCount);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        overrides = made.Value();
+        for (usize index = 0; index < overrideCount; ++index) {
+            overrides[index] = overrides_[index];
+        }
+    }
+
     uint32 firstValue = 0;
     uint32 firstHalf = 0;
     uint32 firstInt = 0;
@@ -350,6 +395,8 @@ Result<void> PlumeSpriteFrameBuilder::Write(FrameArena& arena, render::RenderPar
     out.values = Span<const float>(values.Data(), values.Size());
     out.halfValues = Span<const uint16>(halfValues.Data(), halfValues.Size());
     out.intValues = Span<const int32>(intValues.Data(), intValues.Size());
+    out.materialOverrides =
+        Span<const render::RenderParticleMaterialOverride>(overrides.Data(), overrides.Size());
     out.batches = Span<const render::RenderParticleBatch>(batches.Value().Data(), kept);
     return Result<void>::Success();
 }
@@ -368,6 +415,9 @@ void PlumeSpriteFrameBuilder::Fill(const Planned& plan, render::RenderParticleBa
 
     batch = render::RenderParticleBatch{};
     batch.object = input.object;
+    batch.material = plan.material;
+    batch.firstOverride = plan.firstOverride;
+    batch.overrideCount = plan.overrideCount;
     batch.shape = render::RenderParticleShape::Sprite;
     batch.firstValue = firstValue;
     batch.floatStride = count;
@@ -501,9 +551,10 @@ void PlumeSpriteFrameBuilder::Fill(const Planned& plan, render::RenderParticleBa
     out.localSpace = plan.localSpace;
     out.accurateMotion = particles && layout.PreciseMotionVectors();
     out.subImageBlend = settings.subImageBlend;
-    // c3 묶음에는 머티리얼이 없다(PU6c4 — Automatic은 꺼진다).
-    PlumeResolveSpritePixelCoverage(state.pixelCoverage, state.pixelCoverageBlend, nullptr,
-                                    out.pixelCoverage, out.pixelCoverageColorBlend);
+    // Automatic은 머티리얼 실효 blend로 푼다(머티리얼 정보가 없으면 끈다 — NRS:614–633).
+    PlumeResolveSpritePixelCoverage(state.pixelCoverage, state.pixelCoverageBlend,
+                                    plan.hasBlend ? &plan.blend : nullptr, out.pixelCoverage,
+                                    out.pixelCoverageColorBlend);
     out.removeHmdRoll = settings.removeHmdRollInVr;
     out.dynamicParameterMask = static_cast<uint16>(dynamicMask);
     out.worldOrigin = worldOrigin;

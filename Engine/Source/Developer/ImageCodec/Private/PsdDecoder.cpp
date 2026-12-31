@@ -1,5 +1,6 @@
 #include "ImageCodecInternal.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/Memory.h>
 

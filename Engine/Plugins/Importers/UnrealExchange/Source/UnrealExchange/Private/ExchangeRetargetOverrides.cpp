@@ -1,5 +1,6 @@
 #include "ExchangeRetargetOverrides.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <Object/ValueText.h>
 #include <PoseRetarget/AdditivePoseStepDefinition.generated.h>

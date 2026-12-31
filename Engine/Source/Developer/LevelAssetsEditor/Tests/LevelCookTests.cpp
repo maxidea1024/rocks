@@ -3,6 +3,7 @@
 
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetDatabase/AssetDatabaseLock.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>

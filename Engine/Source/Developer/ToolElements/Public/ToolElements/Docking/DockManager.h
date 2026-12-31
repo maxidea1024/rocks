@@ -193,9 +193,9 @@ public:
     // DockTabInfo::displayName과 같다).
     const Text* DisplayName(StringView id) const noexcept;
     // 탭을 연다(이미 열렸으면 앞으로). 닫힌 탭은 닫힌 자리(UE ETabState::ClosedTab)를 되살린다:
-    // CloseTab으로 닫힌 묶음이 먼저이고, 아니면 SetClosedPlace로 선언한 자리다(같은 자리를 선언한
-    // 탭이 그 자리에 있으면 그 묶음에, 아니면 기준 탭 옆 side에 연다). 되살릴 수
-    // 없으면(CanRestoreTab 거짓) 첫 묶음이다(Docs/Design/UiToolkit 33.19절). 오류: 모르는 id
+    // CloseTab으로 닫힌 묶음이 먼저이고, 아니면 SetClosedPlace·SetClosedEdge로 선언한 자리다(같은
+    // 자리를 선언한 탭이 그 자리에 있으면 그 묶음에, 아니면 기준 탭 옆이나 가장자리에 연다). 되살릴
+    // 수 없으면(CanRestoreTab 거짓) 첫 묶음이다(Docs/Design/UiToolkit 33.19절). 오류: 모르는 id
     // NotFound, 탭 생성 중 Busy, 그 밖은 배치 오류.
     Result<void> OpenTab(StringView id) noexcept;
     Result<void> ActivateTab(StringView id) noexcept;
@@ -221,8 +221,19 @@ public:
     // InvalidArgument, 탭 생성 중 Busy, 할당 실패 OutOfMemory.
     Result<void> SetClosedPlace(StringView id, StringView relativeTo, DockSide side,
                                 float share = 0.5f) noexcept;
+    // 닫힌 자리를 영역 가장자리로 정한다(기준 탭 없이 — 열면 DockAtEdge처럼 배치 전체 옆 side에
+    // 붙는다). 같은 쪽 가장자리를 정한 탭이 지금 그 가장자리에 있으면 한 묶음이 된다. 한 탭의
+    // 선언은 하나라 SetClosedPlace와 나중에 부른 것이 남는다.
+    //
+    // 사용 예:
+    //   (void)area.SetClosedEdge("AgentChat", DockSide::Right, 0.3f);
+    //   (void)area.OpenTab("AgentChat");   // 지금 배치 전체의 오른쪽
+    //
+    // 오류: 모르는 id NotFound, Center·범위 밖 side·0.05–0.95 밖 share InvalidArgument, 탭 생성 중
+    // Busy.
+    Result<void> SetClosedEdge(StringView id, DockSide side, float share = 0.5f) noexcept;
     // 닫힌 탭을 닫힌 자리에 되살릴 수 있는지다(닫힌 묶음이 있거나, 선언한 자리의 탭·기준 탭이 이
-    // 영역에 열린 적이 있어 그 묶음이 남아 있음).
+    // 영역에 열린 적이 있어 그 묶음이 남아 있거나, 가장자리를 선언함).
     // 열린 탭·모르는 id·자리 없음은 거짓이다.
     bool CanRestoreTab(StringView id) const noexcept;
     // 창 자체를 닫을 때는 개별 탭의 닫기 버튼 유무와 관계없이 모두 닫는다.
@@ -231,7 +242,7 @@ public:
     // 배치를 적기 전에 부른다(33.25절 2).
     void CloseTabsInPlace() noexcept;
     // 탭 id가 이 영역의 묶음에 자리가 있는지다: 열려 있거나, 사이드바에 접었거나, 닫힌 채 자리를
-    // 지킨다. SetClosedPlace로 선언만 한 자리와 모르는 id는 거짓이다.
+    // 지킨다. 선언만 한 자리(SetClosedPlace·SetClosedEdge)와 모르는 id는 거짓이다.
     bool KeepsPlace(StringView id) const noexcept;
     // 분할 도킹 시 새 탭이 차지할 초기 비율이다. 기존 배치를 복원하면 저장된 비율을 쓴다.
     Result<void> Dock(StringView id, StringView relativeTo, DockSide side,
@@ -446,8 +457,10 @@ private:
         Box2<float> headerBounds{};
         // 닫힌 동안 자리를 지키는 묶음이다(닫힌 적이 없거나 열려 있으면 null — 33.19절 개정 18).
         SlotHandle closedStack{};
-        // 선언한 닫힌 자리다(빈 placeAnchor는 자리 없음 — 33.19절).
+        // 선언한 닫힌 자리다: 기준 탭 옆이거나(placeAnchor) 영역 가장자리다(placeEdge). 둘 다
+        // 아니면 자리 없음이다(33.19절).
         String placeAnchor;
+        bool placeEdge = false;
         DockSide placeSide = DockSide::Center;
         float placeShare = 0.5f;
         // 사이드바에 접은 탭의 상태다(44.4.4절). 접은 동안 stack은 원래 묶음이고, Node::tabs에는
@@ -561,6 +574,8 @@ private:
     // 탭 tab의 묶음(LocationOf)이 지금 기준 탭 옆 그 side 자리에 있는지다(부모 분할 방향·가지 순서,
     // 다른 가지 안의 기준 탭 묶음).
     bool IsAtPlace(const Tab& tab) const noexcept;
+    // 가장자리를 선언한 탭의 묶음이 지금 그 가장자리에 있는지다(33.19절 개정 29).
+    bool IsAtEdge(const Tab& tab) const noexcept;
     Result<void> ArrangeNode(SlotHandle node, Vec2 origin, Vec2 size) noexcept;
     Vec2 MeasureNode(SlotHandle node) const noexcept;
     // 탭 줄 높이다. 모든 탭 머리(DockTabHeader — 탭 여백 포함)의 원하는 높이 중 가장 큰 값을 탭

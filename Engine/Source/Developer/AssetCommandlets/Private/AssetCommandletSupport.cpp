@@ -3,6 +3,7 @@
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetTypeHookSetRegistry.h>
 #include <AssetDatabase/ProjectPluginMounts.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Build/BuildInfo.h>
 #include <Core/FileError.h>
 #include <Core/Math/MathUtility.h>

@@ -1,5 +1,6 @@
 #include "MeshToolsTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Mesh/MeshBuildSettings.generated.h>
 #include <MeshSource/Tests/MeshSourceTestSupport.h>
 #include <Object/TypeRegistry.h>

@@ -200,7 +200,7 @@ ROCKS_ASSETCOOKER_API CookConfigFile ToCookConfigFile(TargetProfileFile file) no
 
 struct CookConfigFailure {
     // InvalidSetting(거부)이거나 None(읽기·할당 오류 — error).
-    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    AssetDiagnosticCode code{};
     ErrorCode error = ErrorCode::None;
     CookConfigFile file = CookConfigFile::None;
     CookConfigField field = CookConfigField::None;

@@ -7,6 +7,7 @@
 #include <AssetCooker/CookHeaderHashes.h>
 #include <AssetCooker/CookProject.h>
 #include <AssetDatabase/ProjectCookPluginMounts.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/LocalizedAssetCulture.h>
 #include <Base/NumericLimits.h>
 #include <Config/ConfigContext.h>

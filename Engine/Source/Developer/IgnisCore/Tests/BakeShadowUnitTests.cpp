@@ -125,6 +125,13 @@ TEST(BakeWorkUnits_ShadowUnitsFollowLightmaps) {
         CHECK(units.Value()[index].light == BakeNoIndex);
     }
 
+    auto lightmaps = ListBakeLightmapUnits(scene, allocator);
+    REQUIRE(lightmaps);
+    REQUIRE(lightmaps.Value().Size() == LightmapUnits);
+    for (uint32 index = 0; index < LightmapUnits; ++index) {
+        CHECK(lightmaps.Value()[index] == units.Value()[index]);
+    }
+
     const BakeWorkUnit& shadow = units.Value()[LightmapUnits];
     CHECK(shadow.index == LightmapUnits);
     CHECK(shadow.kind == BakeWorkUnitKind::StaticShadow);

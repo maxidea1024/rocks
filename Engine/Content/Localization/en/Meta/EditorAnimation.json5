@@ -4,6 +4,10 @@
   "culture": "en",
   "domain": "EditorAnimation",
   "texts": {
+    "03e335a8-cbb3-28dd-1fad-51542f26df38": {
+      "source": "How the animation graph editor shows running graphs.",
+      "context": "rocks::editor::AnimationGraphUserSettings Help"
+    },
     "096ad3d1-931b-6383-a370-36636480dcb7": {
       "source": "How the timeline of the animation editors shows and snaps time.",
       "context": "rocks::editor::AnimationTimelineUserSettings Help"
@@ -11,6 +15,10 @@
     "0d320008-62da-3008-c492-590a4dba6c0c": {
       "source": "Time Format",
       "context": "rocks::editor::AnimationTimelineUserSettings::timeFormat DisplayName"
+    },
+    "11c140ce-0bd2-be48-a238-1a0400af5812": {
+      "source": "Numbers the ends of ranged events in the Timing row.",
+      "context": "rocks::editor::AnimationTimelineUserSettings::showTimingEventEnds Help"
     },
     "2221022a-8b7e-de73-f847-79f00d191d37": {
       "source": "Moves dragged items to whole frames.",
@@ -28,17 +36,37 @@
       "source": "Seconds",
       "context": "rocks::editor::AnimationTimelineTimeFormat::Seconds DisplayName"
     },
+    "2ec2a5d1-5520-67ac-f017-9f8a2720cf91": {
+      "source": "Show Timing of Immediate Events",
+      "context": "rocks::editor::AnimationTimelineUserSettings::showTimingImmediateEvents DisplayName"
+    },
+    "3f6332f0-be62-8094-d423-d5294b106373": {
+      "source": "Show Timing Numbers in Tracks",
+      "context": "rocks::editor::AnimationTimelineUserSettings::showTimingInTracks DisplayName"
+    },
     "40f76f80-c946-7ac0-746b-bfb4f61afebb": {
       "source": "Time",
       "context": "Category Time"
+    },
+    "42d843fc-a729-9ec3-2c16-fe0d6644890b": {
+      "source": "Show Timing of Ranged Event Ends",
+      "context": "rocks::editor::AnimationTimelineUserSettings::showTimingEventEnds DisplayName"
     },
     "49f18e3e-2354-c3c1-06d5-3c2dbe02446a": {
       "source": "Snap to Sections",
       "context": "rocks::editor::AnimationTimelineUserSettings::snapToSections DisplayName"
     },
+    "4a828ea8-8548-f56b-1298-fb389f95395d": {
+      "source": "Watches the poses of the selected nodes while they are selected.",
+      "context": "rocks::editor::AnimationGraphUserSettings::watchSelectedNodes Help"
+    },
     "4b93e52c-93a5-8dae-65e4-d11003ebf74a": {
       "source": "Moves dragged items to the start of a nearby section.",
       "context": "rocks::editor::AnimationTimelineUserSettings::snapToSections Help"
+    },
+    "5c4de0c2-a4d0-650e-a25a-1e9353284509": {
+      "source": "Show Timing of Sections",
+      "context": "rocks::editor::AnimationTimelineUserSettings::showTimingSections DisplayName"
     },
     "6269b838-ccf6-e4e2-3c2f-a18705eb5965": {
       "source": "Animation Timeline",
@@ -47,6 +75,54 @@
     "65e4f3ec-5099-7937-c9f5-8809e63263d8": {
       "source": "Animation Timeline Time Format",
       "context": "rocks::editor::AnimationTimelineTimeFormat DisplayName"
+    },
+    "6bef9de3-4969-50c1-40dd-0ea96c1abfb5": {
+      "source": "Shows the timing number in front of the name of a section or an event.",
+      "context": "rocks::editor::AnimationTimelineUserSettings::showTimingInTracks Help"
+    },
+    "76d317e4-a8d9-4430-28b4-19efe6ff665b": {
+      "source": "Numbers the immediate events, and the starts of ranged ones, in the Timing row.",
+      "context": "rocks::editor::AnimationTimelineUserSettings::showTimingImmediateEvents Help"
+    },
+    "7d896fe0-d3b9-a587-4df9-56171bc0e1be": {
+      "source": "Show Timing of Events",
+      "context": "rocks::editor::AnimationTimelineUserSettings::showTimingEvents DisplayName"
+    },
+    "8a24afd3-0daf-c8c3-6b0f-b264c5d82ab5": {
+      "source": "Moves dragged items to a nearby event, or to its end if it has a duration.",
+      "context": "rocks::editor::AnimationTimelineUserSettings::snapToEvents Help"
+    },
+    "8cf0e4a4-e9ba-50c2-b872-666aa7ec75a9": {
+      "source": "Pose Watch",
+      "context": "Category Pose Watch"
+    },
+    "9b8a5a87-8cc1-0bdc-7ad4-ff0a07df3e4d": {
+      "source": "Numbers the sections in the Timing row.",
+      "context": "rocks::editor::AnimationTimelineUserSettings::showTimingSections Help"
+    },
+    "a9ef0369-dc4b-a808-c214-98c052c93c3f": {
+      "source": "Watch Selected Nodes",
+      "context": "rocks::editor::AnimationGraphUserSettings::watchSelectedNodes DisplayName"
+    },
+    "b938f1b3-cb63-0a1a-aa49-8f750c9461ba": {
+      "source": "Shows the keys on the curves of the timeline.",
+      "context": "rocks::editor::AnimationTimelineUserSettings::showCurveKeys Help"
+    },
+    "bffcb8f4-6034-1a5f-ad2a-2c65cd18c42d": {
+      "source": "Animation Graph Editor",
+      "context": "rocks::editor::AnimationGraphUserSettings DisplayName"
+    },
+    "c757763a-65ab-7322-ec32-a4857fb14cf5": {
+      "source": "Show Curve Keys",
+      "context": "rocks::editor::AnimationTimelineUserSettings::showCurveKeys DisplayName"
+    },
+    "ca6607b5-045b-1fa0-187c-bff736ce314d": {
+      "source": "Timing",
+      "context": "Category Timing"
+    },
+    "cc775078-d7d9-5776-b84f-683e939d0b42": {
+      "source": "Numbers the events, and the starts of ranged events, in the Timing row.",
+      "context": "rocks::editor::AnimationTimelineUserSettings::showTimingEvents Help"
     },
     "dd706309-81f2-d439-0557-9b2625897a82": {
       "source": "Frames",
@@ -63,6 +139,10 @@
     "f3602b89-bf2b-279d-c790-648def266246": {
       "source": "Moves dragged items to the start or the end of a nearby segment.",
       "context": "rocks::editor::AnimationTimelineUserSettings::snapToSegments Help"
+    },
+    "ffb8effa-d18f-6e54-2fe7-a34c512e5e71": {
+      "source": "Snap to Events",
+      "context": "rocks::editor::AnimationTimelineUserSettings::snapToEvents DisplayName"
     }
   }
 }

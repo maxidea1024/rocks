@@ -1,6 +1,7 @@
 #include "ApplyLightingData.h"
 
-#include <Base/Guid.h>
+#include "FindLevelByAsset.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <World/World.h>
 
@@ -12,25 +13,13 @@ namespace {
 
 constexpr LogCategory LogIgnisSession{"Ignis"};
 
-ObjectHandle FindLevel(World& world, AssetId asset) noexcept {
-    ObjectHandle found{};
-    world.ForEachLevel([&](ObjectHandle level) noexcept {
-        auto levelAsset = world.GetLevelAsset(level);
-        auto instance = world.GetLevelInstanceGuid(level);
-        if (levelAsset && instance && levelAsset.Value() == asset && instance.Value() == Guid{}) {
-            found = level;
-        }
-    });
-    return found;
-}
-
 } // namespace
 
 } // namespace ApplyLightingData_cpp
 
 bool ApplyLightingData(World& world, AssetId level, AssetId data) noexcept {
     using namespace ApplyLightingData_cpp;
-    const ObjectHandle handle = FindLevel(world, level);
+    const ObjectHandle handle = FindLevelByAsset(world, level);
     if (handle.IsNull()) {
         return true;
     }

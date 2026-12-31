@@ -1,5 +1,6 @@
 #include "ExchangeMeshTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Mesh/MeshBuildSettings.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/TypeRegistry.h>

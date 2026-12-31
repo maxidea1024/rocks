@@ -1,4 +1,5 @@
 #include "PrefabArchetypeFinish.h"
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Guid.h>
 #include <Core/Diagnostics/Log.h>
 #include <Prefab/PrefabAlias.h>

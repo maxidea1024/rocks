@@ -1,5 +1,6 @@
 #include <AssetCommandlets/AssetAliasCommandlet.h>
 #include <AssetCommandlets/AssetCommandletSupport.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 
 #include <AssetDatabase/AssetAliasTable.h>
 #include <AssetDatabase/AssetClock.h>

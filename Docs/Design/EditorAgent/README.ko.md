@@ -137,7 +137,7 @@ AgentChatPanel ── AgentChat ── AgentChatDialect(Claude Code 또는 ACP) 
 | `state` | 프로젝트, 레벨, 저장하지 않은 변경, 선택, Actor 목록. Actor가 40개를 넘으면 타입마다 센 수 |
 | `find` | 이름 조각과 타입으로 Actor 찾기. `types`를 주면 놓을 수 있는 타입 찾기 |
 | `get` | 기본값과 다른 값. `paths`를 주면 그 필드만 |
-| `edit` | `set`, `spawn`, `add`, `delete`를 순서대로. 하나라도 실패하면 아무것도 바뀌지 않는다 |
+| `edit` | `set`, `spawn`, `add`, `delete`를 순서대로. 하나라도 실패하면 아무것도 바뀌지 않는다. `add`는 인스펙터의 Add와 같은 코드(`ComponentActions::AddWithin`)로 컴포넌트를 `parent`에 붙이고, `label`이나 타입 이름으로 겹치지 않는 이름을 준다. `parent`는 같은 Actor의 scene 컴포넌트다. 없거나 `null`이거나 Actor 자신이면 루트다. 목록 필드는 `get`이 보이는 모양의 목록으로 통째로 바꾼다. Optional 필드는 담긴 값의 모양 그대로 쓰고 `null`이면 끈다 |
 | `select` | 객체를 선택해 사용자에게 보인다 |
 | `undo` | 되돌리기와 다시 하기 |
 | `assets` | 프로젝트 에셋 찾기 |

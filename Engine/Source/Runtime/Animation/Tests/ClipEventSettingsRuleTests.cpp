@@ -1,6 +1,7 @@
 #include "CompositionTestSupport.h"
 #include "EventSettingsTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 
 // 이벤트 설정의 규칙 시험이다(Docs/Design/AnimationComposition 8.8절): 등록과 해제, 파생 타입,

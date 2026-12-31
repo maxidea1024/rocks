@@ -1,5 +1,6 @@
 #include "MeshDisplacementInput.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Math/MathUtility.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Object/ObjectRegistry.h>

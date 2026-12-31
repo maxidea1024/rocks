@@ -1,5 +1,6 @@
 #include "AssetManagerInternal.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Checked.h>
 
 #include <Core/Algorithms.h>

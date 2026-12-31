@@ -3,6 +3,7 @@
 #include "ShellAssetEditing.h"
 #include "ShellReferenceLocation.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <EditorFramework/EditorFrameworkLog.h>
 
 #include <Core/Diagnostics/Log.h>

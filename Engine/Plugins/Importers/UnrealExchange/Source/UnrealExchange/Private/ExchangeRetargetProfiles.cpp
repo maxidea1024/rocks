@@ -1,5 +1,6 @@
 #include "ExchangeRetargetProfiles.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 
 // UE의 프로필과 오버라이드 묶음을 읽는다(Docs/Design/UnrealExchange 26.5절).

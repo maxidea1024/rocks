@@ -1,5 +1,6 @@
 #include "ImageFuzz.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <ImageCodec/ImageDecode.h>
 #include <Platform/Memory.h>

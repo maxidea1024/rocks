@@ -4,6 +4,7 @@
 #include <Core/Math/Color.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Result.h>
+#include <IgnisCore/Lightmap/LightmapPreviewTexel.h>
 #include <IgnisCore/Lightmap/LightmapQuantization.h>
 #include <IgnisCore/Lightmap/LightmapTexelInput.h>
 #include <IgnisCore/Lightmap/LightmapTexelValue.h>
@@ -36,6 +37,15 @@ ConvertLightmapTexel(const LightmapTexelInput& input) noexcept;
 ROCKS_IGNISCORE_API Result<void> QuantizeLightmap(Span<const LightmapTexelValue> texels,
                                                   Span<QuantizedLightmapTexel> out,
                                                   LightmapQuantization& range) noexcept;
+
+// texel을 양자화하지 않고 셰이더가 최종 라이트맵처럼 읽는 값으로
+// 바꾼다(Docs/Design/Ignis 14.20.4절, HQ만). 할당의 범위를 몰라도 되므로 굽는 중에 쓴다. 되돌리기
+// 값은 LightmapPreviewQuantization이다.
+ROCKS_IGNISCORE_API LightmapPreviewTexel
+EncodeLightmapPreviewTexel(const LightmapTexelValue& texel) noexcept;
+
+// EncodeLightmapPreviewTexel의 값을 되돌리는 값이다(HQ 계수 둘). 모든 할당이 같다.
+ROCKS_IGNISCORE_API LightmapQuantization LightmapPreviewQuantization() noexcept;
 
 // signed distance 그림자 값 하나(정규화 거리 또는 반그림자 폭, [0, 1])를 byte로 바꾼다(UE
 // FSignedDistanceFieldShadowMapData2D::Quantize — trunc(x × 255), [0, 255]로 자름, NaN은 0).

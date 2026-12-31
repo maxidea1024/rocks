@@ -64,8 +64,18 @@ public:
     ErrorCode LoadVolume(const BakedVolumeKey& key, uint32 maxBricks, Optional<ContentHash>& out,
                          Allocator& scratch) noexcept;
     ErrorCode WriteVolume(Span<const uint8> bytes, Allocator& scratch) noexcept;
+    // WriteVolume이 쓴 파일을 통째로 읽는다. 없거나 읽을 수 없으면 CorruptData다.
+    ErrorCode ReadVolume(uint32 maxBricks, Array<uint8>& bytes, Allocator& scratch) noexcept;
     // 볼륨이 없는 장면이면 옛 볼륨 파일을 지운다.
     ErrorCode RemoveVolume(Allocator& scratch) noexcept;
+
+    // 미리보기 폴더(Docs/Design/Ignis 14.20.5절)의 파일을 모두 지운다. 폴더가 없으면 아무 일도 하지
+    // 않는다. 폴더는 첫 WritePreview가 만든다. name은 BakePreviewTilesFileName이나
+    // BakePreviewVolumeFileName이다.
+    ErrorCode ClearPreviews(Allocator& scratch) noexcept;
+    ErrorCode WritePreview(StringView name, Span<const uint8> bytes, Allocator& scratch) noexcept;
+    // 부모가 아직 지우지 않았는지다. 알 수 없으면 참이다.
+    bool HasPreview(StringView name, Allocator& scratch) noexcept;
 
     ErrorCode WriteUnit(uint32 unit, Span<const uint8> bytes, Allocator& scratch) noexcept;
     ErrorCode WriteResult(Span<const uint8> bytes, Allocator& scratch) noexcept;

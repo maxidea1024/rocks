@@ -1,4 +1,5 @@
 #include "PrefabRowShape.h"
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Guid.h>
 #include <Core/Algorithms.h>
 #include <Meta/PropertyPathSchema.h>

@@ -2,6 +2,7 @@
 
 #include <AssetCooker/CookDerivedEdges.h>
 #include <AssetDatabase/AssetIndex.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/DerivedAsset.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>

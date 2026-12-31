@@ -3,6 +3,7 @@
 #include <AssetDatabase/DerivedAssetBuildContext.h>
 #include <AssetDatabase/DerivedAssetGenerator.h>
 #include <AssetDatabase/EditorPackageSet.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/DerivedAssetRecipe.h>
 #include <AssetRuntime/Package.h>
 #include <Core/Assert.h>

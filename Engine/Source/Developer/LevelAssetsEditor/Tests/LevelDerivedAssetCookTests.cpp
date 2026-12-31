@@ -14,6 +14,7 @@
 #include <AssetDatabase/DerivedAssetGenerator.h>
 #include <AssetDatabase/DerivedAssetGeneratorTable.h>
 #include <AssetDatabase/DerivedAssetResolve.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/DerivedAsset.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Base/InitializerList.h>

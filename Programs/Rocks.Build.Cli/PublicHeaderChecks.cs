@@ -15,7 +15,7 @@ internal static class PublicHeaderChecks
     public const string Prefix = "PublicHeaderChecks_";
 
     /// <summary>
-    /// build·test 명령의 옵션 이름이다: <c>--header-checks on|off</c>(기본 on, Docs/Design/BuildTargets 3.5절 BS1d). off면 검사 모듈을 만들지
+    /// build·test·sdk 명령의 옵션 이름이다: <c>--header-checks on|off</c>(기본 on, Docs/Design/BuildTargets 3.5절 BS1d). off면 검사 모듈을 만들지
     /// 않는다. 다른 모듈의 action은 그대로라 켜고 꺼도 다시 컴파일되지 않고, 앞서 통과한 검사의 결과도 출력에 남아 다시 켰을 때 쓴다.
     /// </summary>
     public const string Option = "header-checks";

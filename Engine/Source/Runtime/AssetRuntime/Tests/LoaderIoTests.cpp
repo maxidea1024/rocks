@@ -1,5 +1,6 @@
 #include "LoaderTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetTestFixtures/TestAssets.generated.h>
 #include <Core/ScopeExit.h>
 #include <Platform/AsyncFile.h>

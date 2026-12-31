@@ -38,6 +38,9 @@ ROCKS_PLUMESCHEMA_API void SortUniquePlumeCallScripts(Array<Guid>& ids) noexcept
 // 10.13-Pu6bCutoutBake.ko.md 10.13.5절 — 이미터 모든 버전과 시스템 slot 이미터 사본의 Sprite 렌더러
 // cutoutTexture, 빈 참조·자기 패키지·패키지 밖 제외). 자기 참조는 보고하지 않는다(컴파일이 재귀
 // 호출을 진단한다).
+// PlumeSystem에는 태그 hook도 등록한다: 쿠킹 범위(CollectPlumeSystemRenderers)에 켜진 Sprite
+// 렌더러가 있으면 머티리얼 사용 대상 유도 태그 `VertexInputType=PlumeSprite`를 낸다(Docs/Design/
+// Plume/10-Renderers/10.19-Pu6dMaterialContract.ko.md 10.19.3절 PU6d1).
 // 오류: 표의 등록 오류(이미 등록 AlreadyExists 등)·할당 실패. 실패하면 이번에 더한 handle은 놓는다.
 ROCKS_PLUMESCHEMA_API Result<void>
 RegisterPlumeAssetHooks(AssetTypeHookTable& table, Array<AssetTypeHookRegistration>& out) noexcept;

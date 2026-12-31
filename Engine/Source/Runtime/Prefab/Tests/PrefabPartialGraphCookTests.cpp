@@ -1,5 +1,6 @@
 #include "PrefabExpandTestScene.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 #include <Prefab/PrefabAsset.generated.h>
 #include <Prefab/PrefabCookFlatten.h>

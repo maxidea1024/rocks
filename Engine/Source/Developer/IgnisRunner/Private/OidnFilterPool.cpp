@@ -149,6 +149,17 @@ ErrorCode OidnFilterPool::PrepareBatch(const Demand& demand) noexcept {
     return ErrorCode::None;
 }
 
+void OidnFilterPool::Release() noexcept {
+    {
+        platform::LockGuard lock(mutex_);
+        idle_.Clear();
+    }
+
+    Shrink(0);
+    // 줄이는 것이라 실패하지 않는다.
+    (void)Reserve(0);
+}
+
 OidnFilterSet& OidnFilterPool::Lend() noexcept {
     platform::LockGuard lock(mutex_);
     while (idle_.IsEmpty()) {

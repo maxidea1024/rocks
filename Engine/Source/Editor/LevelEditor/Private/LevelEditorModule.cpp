@@ -30,6 +30,7 @@
 #include <EditorFramework/Shell/ShellPanelIds.h>
 #include <EditorFramework/Worlds/EditorWorldView.h>
 #include <EditorShellApi/EditorShell.h>
+#include <EditorViewport/EditorViewportViewFill.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAsset.h>
 #include <LevelEditor/LevelEditorIds.h>
@@ -536,6 +537,13 @@ private:
                  [viewports = &viewportTracker_]() noexcept {
                      const LevelViewportPanel* const panel = viewports->Current();
                      return panel != nullptr ? panel->Viewport().ShownTarget() : ui::NoUiTexture;
+                 }),
+             .camera = Delegate<bool(render::ViewDesc&)>::CreateLambda(
+                 [viewports = &viewportTracker_](render::ViewDesc& view) noexcept {
+                     const LevelViewportPanel* const panel = viewports->Current();
+                     return panel != nullptr &&
+                            FillEditorViewportCamera(panel->Viewport().Navigation().Camera(),
+                                                     panel->Viewport().PixelSize(), view);
                  }),
              .lease = lease});
         if (!token) {

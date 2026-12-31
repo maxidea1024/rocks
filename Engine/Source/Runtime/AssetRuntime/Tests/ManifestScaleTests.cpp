@@ -1,4 +1,5 @@
 #include "ManifestTestSupport.h"
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <ContentHashing/ContentHasher.h>
 
 // 쿠킹 매니페스트의 규모·조합·결정성·퍼징 시험이다(Docs/Design/AssetSystem 10.1절 A1b):

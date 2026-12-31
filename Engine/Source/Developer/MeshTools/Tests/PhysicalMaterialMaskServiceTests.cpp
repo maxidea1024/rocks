@@ -3,6 +3,7 @@
 #include "../../AssetDatabase/Tests/MemoryFileSystem.h"
 
 #include <AssetDatabase/AssetService.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Collision/MaterialMaskData.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>

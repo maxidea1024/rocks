@@ -3,6 +3,7 @@
 #include <AssetCooker/CookBulkSource.h>
 #include <AssetNugget/NuggetCache.h>
 #include <AssetNugget/NuggetScc.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Audio/AudioMixerTypes.h>
 #include <AudioAssets/SoundClip.generated.h>
 #include <AudioTools/AudioEncoder.h>

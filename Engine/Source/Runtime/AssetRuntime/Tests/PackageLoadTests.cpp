@@ -1,4 +1,5 @@
 #include "PackageEditing.h"
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <ContentHashing/ContentHasher.h>
 
@@ -529,5 +530,9 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::FontFaceNotScalable));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::FontCharactersMissing));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::ImportedMorphDropped));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeRendererStaticValueStale));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeRendererStaticValueOutdated));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeCookOutTagStale));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeRendererExcludedReferences));
 }
 } // namespace package_load_tests_file

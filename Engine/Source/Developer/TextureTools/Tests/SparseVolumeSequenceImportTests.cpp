@@ -1,5 +1,6 @@
 #include "SparseVolumeImportTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <Progress/ProgressBinding.h>
 #include <Progress/ProgressHub.h>

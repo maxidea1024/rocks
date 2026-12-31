@@ -1,6 +1,7 @@
 #include "AssetImportSceneTestSupport.h"
 
 #include <AssetDatabase/AssetReimportObserver.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 
 // 기록한 출력의 파일을 잃은 에셋의 재임포트 시험이다(Docs/Design/AssetSystem 7.1절 18). 주 출력이

@@ -102,7 +102,8 @@ struct ExchangeSettingRow {
 
 // 경고 하나다. key는 settings 문서를 가리킨다(문서가 살아 있는 동안 유효).
 struct ExchangeSettingWarning {
-    AssetDiagnosticCode code = AssetDiagnosticCode::UnsupportedSetting;
+    // 경고의 코드다. 만드는 곳이 꼭 채운다({}로 두면 임포트가 InvalidArgument로 실패한다).
+    AssetDiagnosticCode code{};
     // 최상위 표의 행 번호(struct 멤버의 경고는 그 struct 행 번호), 표에 없는 최상위 키는
     // ExchangeUnknownSettingDetail이다.
     uint64 detail = 0;

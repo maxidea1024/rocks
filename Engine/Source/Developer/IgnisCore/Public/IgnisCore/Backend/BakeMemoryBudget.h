@@ -45,6 +45,10 @@ public:
     // 계산 스레드가 모두 끝난 뒤에 읽는다.
     ROCKS_IGNISCORE_API bool WasRefused() const noexcept;
 
+    // 거절한 적을 지운다. 거절되어도 계속하는 일이 끝난 뒤에 부르면, 나중의 거절이 진단에 남는다.
+    // 다른 스레드가 쓰지 않을 때 부른다.
+    ROCKS_IGNISCORE_API void ForgetRefusal() noexcept;
+
     uint64 RefusedUsedBytes() const noexcept {
         return refusedUsed_;
     }

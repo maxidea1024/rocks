@@ -3,6 +3,7 @@
 #include <AnimationTools/AnimationBlendCook.h>
 #include <AnimationTools/AnimationClipCook.h>
 #include <AnimationTools/AnimationTypeHooks.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <AssetRuntime/PackageWriter.h>
 #include <Base/Compiler.h>

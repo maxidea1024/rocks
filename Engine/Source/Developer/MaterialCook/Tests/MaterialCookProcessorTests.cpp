@@ -3,6 +3,7 @@
 #include "MaterialCookProcessorTestSupport.h"
 #include "MaterialVariantSceneTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <MaterialCook/MaterialCookTarget.h>
 #include <MaterialCompiler/MaterialShaderTraitsBuilder.h>
 #include <MaterialCompiler/MaterialTranslationRuleVersion.h>

@@ -3,6 +3,7 @@
 #include "../../IgnisCore/Tests/BakeFileTestScene.h"
 #include "../../IgnisCore/Tests/BakeSerialSplitter.h"
 #include "../Private/BakeVolumeFinisher.h"
+#include "BakePreviewViewer.h"
 #include "BakeRunFolder.h"
 
 #include <Base/InitializerList.h>
@@ -450,6 +451,19 @@ TEST(FinishVolume_ChosenLevelMatchesWholeBake) {
             },
             count));
         CHECK(count > 0);
+
+        // 미리 보는 볼륨도 고른 Level의 벽돌만 담는다.
+        BakeRunFolder shown(allocator);
+        REQUIRE(shown.WriteScene(scene.Scene()));
+        BakePreviewViewer viewer(shown, scene.Scene(), allocator);
+        BakeRunDesc desc = DescOf(shown);
+        desc.preview = &viewer;
+        REQUIRE(RunBake(desc, allocator) == BakeWorkerExit::Success);
+        CHECK(BakeRunFolder::SameFile(folder, shown, VolumeName));
+        REQUIRE(viewer.volumeBricks.Size() == 2);
+        for (const usize bricks : viewer.volumeBricks) {
+            CHECK(bricks == part.Value().baked.bricks.Size());
+        }
     }
 }
 

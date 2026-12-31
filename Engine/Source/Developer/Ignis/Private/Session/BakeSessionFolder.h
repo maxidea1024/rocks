@@ -43,6 +43,9 @@ public:
     // 이번 revision의 폴더를 지운다. 지우지 못하면 로그만 남긴다.
     void Delete() noexcept;
 
+    // worker가 쓴 미리보기 파일만 지운다. 이어 구울 때 쓰지 않는다.
+    void DeletePreview() noexcept;
+
 private:
     void DeleteFolder(StringView path) noexcept;
     Result<void> DeleteOtherRevisions(StringView keep) noexcept;

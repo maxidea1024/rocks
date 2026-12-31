@@ -1,5 +1,6 @@
 #include "AnimationTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <TestSupport/NFailAllocator.h>
 
 // 본 계층·스켈레톤 시험이다(Docs/Design/MeshAnimationAssets 6.1·6.2·6.4절, 12절

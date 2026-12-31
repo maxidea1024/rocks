@@ -66,6 +66,11 @@ Result<void> LevelLightingRegistry::UpdateValidity() noexcept {
         return Result<void>::Success();
     }
 
+    // 끝난 굽기의 것은 게시한 판을 기다린다. 세션은 끝날 때 늘 자기 표지를 취소한다.
+    if (preview_.Get() != nullptr && !isPreviewFinishing_ && preview_->IsCancelled()) {
+        EndPreview();
+    }
+
     ++stats_.validityUpdates;
     LightingValidityProvider* provider = GetLightingValidityProvider();
     const uint64 serial = LightingValiditySerial();
@@ -89,6 +94,7 @@ Result<void> LevelLightingRegistry::UpdateValidity() noexcept {
         UpdateLightAnswers(*provider);
     }
 
+    UpdatePreviewPublishes();
     NotifyValidity();
 #endif
     return Result<void>::Success();

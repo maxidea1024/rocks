@@ -160,6 +160,7 @@
 | 바쁜 PC에서 컴파일이나 링크가 `exceeded its 5-minute time limit`(링크는 `20-minute`)으로 실패한다 | 7.66 |
 | 임포트로 만든 텍스처 파일을 지운 뒤 주 에셋을 재임포트하면 `MissingDependency`로 거부된다 | 7.67 |
 | 병합한 뒤 엔진 셰이더가 "no matching function for call to"로 실패한다 | 7.68 |
+| 도구 시험이 `were not built from the current sources`로 시작하지 않는다 | 7.69 |
 | WARP에서 광선이 TMin보다 가까운 삼각형에 막힌다 | 7.71 |
 | lavapipe에서 Polyte 장면이 접근 위반으로 끝난다 | 7.72 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
@@ -1171,6 +1172,13 @@
 - **원인:** 한쪽 브랜치가 셰이더 함수의 인자를 바꾸고, 다른 쪽 브랜치가 옛 인자로 부르는 파일을 새로 더했다. 고친 파일이 서로 달라 git은 충돌로 보지 않는다. 처음 본 것은 `EditorHitProxyOutput`에 LOD 인자를 더한 변경과, 그 함수를 두 인자로 부르는 새 `PolyteVoxelViewDepth.rsf`다.
 - **확인한 방법:** 부르는 곳의 인자를 맞춘 뒤 엔진 쿠킹이 끝까지 돈다(34개, 오류 0).
 - **고침:** 셰이더 함수의 인자를 바꾼 변경을 병합하면 쿠킹하기 전에 `git grep -n "<함수 이름>(" -- Engine Programs`로 부르는 곳을 모두 본다. 부르는 곳이 여러 줄에 걸치면 닫는 괄호까지 읽는다.
+
+### 7.69 도구 시험이 옛 DLL로 돌아 고친 코드를 보지 않는다
+
+- **증상:** 고친 뒤 시험이 통과했는데 새로 더한 시험이 결과에 없다. 지금은 시험 프로그램이 `The DLLs in ... were not built from the current sources`로 시작하지 않는다.
+- **원인:** `Programs/Rocks.Tools.csproj`는 `Rocks.Build.Tests`, `Rocks.Build.IntegrationTests`, `Rocks.Commandlet.Tests`를 빌드하지 않는다. 이것만 빌드하고 시험 DLL을 직접 돌리면 옛 DLL이 돈다.
+- **고침:** 네 시험 프로그램이 시작할 때 PDB에 적힌 소스 해시를 지금 파일과 견준다(`SourceFreshness`). 바뀌거나 없어지거나 새로 생긴 소스가 있으면 이름을 말하고 종료 코드 2로 끝난다. 오류에 적힌 `dotnet build <프로젝트> -c Debug`를 돌리고 다시 시험한다.
+- **아니었던 것:** 도구 빌드에 시험 프로젝트를 더하는 방법은 쓰지 않았다. 시험을 돌리지 않는 빌드까지 모두 느려진다.
 
 ### 7.71 WARP에서 광선이 TMin보다 가까운 삼각형에 막힌다
 

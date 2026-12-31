@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <ContentHashing/ContentHasher.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Memory/SystemAllocator.h>

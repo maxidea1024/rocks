@@ -1,5 +1,6 @@
 #include "LoaderTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetTestFixtures/TestAssets.generated.h>
 
 // 로더 단계 조합 시험이다(Docs/Design/AssetSystem 11.6절 4·6·7·16, 14절 완료 조건 2): 요청

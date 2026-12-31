@@ -1,5 +1,6 @@
 #include <AssetCommandlets/AssetIndexCommandlet.h>
 #include <AssetCommandlets/AssetCommandletSupport.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetIndexCache.h>

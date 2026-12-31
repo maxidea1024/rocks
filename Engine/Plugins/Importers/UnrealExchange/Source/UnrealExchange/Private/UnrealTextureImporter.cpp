@@ -1,5 +1,6 @@
 #include "ExchangeImporterCommon.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
 #include <UnrealExchange/ExchangeTextureSettings.h>

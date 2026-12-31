@@ -3,6 +3,7 @@
 #include "AnimationInternal.h"
 
 #include <Animation/ClipPlaybackAttribute.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Assert.h>
 #include <Core/Move.h>
 #include <Platform/Memory.h>

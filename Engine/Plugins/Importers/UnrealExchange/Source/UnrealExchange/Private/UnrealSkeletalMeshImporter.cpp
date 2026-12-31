@@ -1,5 +1,6 @@
 #include "ExchangeImporterCommon.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <MeshTools/SkeletalMeshImport.h>
 #include <UnrealExchange/ExchangeSkeletalMesh.h>

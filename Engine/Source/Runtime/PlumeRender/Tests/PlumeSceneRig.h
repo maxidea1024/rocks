@@ -131,7 +131,19 @@ struct PlumeSceneRig {
             return false;
         }
 
-        data = source.Make();
+        if (systemOverride != nullptr) {
+            PlumeSystemRuntimeInput input = source.Input();
+            input.system = systemOverride;
+            auto made = MakePlumeSystemRuntimeData(source.Compiled(), input, TestAllocator());
+            if (!made) {
+                return false;
+            }
+
+            data = SharedPtr<const PlumeSystemRuntimeData>(Move(made.Value()));
+        } else {
+            data = source.Make();
+        }
+
         return plumeScene != nullptr;
     }
 
@@ -233,6 +245,9 @@ struct PlumeSceneRig {
     PlumeSceneSubsystem* plumeScene = nullptr;
     RuntimeSource source;
     SharedPtr<const PlumeSystemRuntimeData> data;
+    // Begin 전에 두면 source.system 대신 이 시스템으로 실행 데이터를 만든다(객체 User 선언처럼
+    // Registry 안 시스템이 필요한 시험 — Begin 동안만 살아 있으면 된다).
+    const PlumeSystem* systemOverride = nullptr;
 };
 
 // packet의 Particles 추가 수다.

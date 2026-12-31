@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 #include <CoreTypeBindings/CoreValueTypes.generated.h>
 #include <Core/Encoding/ByteWriter.h>

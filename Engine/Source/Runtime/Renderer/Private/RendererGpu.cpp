@@ -6263,7 +6263,7 @@ Result<void> RendererGpu::UploadScene(graphics::Device& device, RenderHandleTabl
     SceneConstants sceneConstants = renderer_->LastSceneConstants();
     if (volumes->IsEnabled()) {
         shader::ShaderFloat4 row[GpuSceneInstanceFloat4Count];
-        PackGpuSceneVolumeLightmapRow(volumes->Bounds(), volumes->Layout(), row);
+        PackGpuSceneVolumeLightmapRow(volumes->Grid(), volumes->Layout(), row);
         const Span<const uint8> bytes(reinterpret_cast<const uint8*>(row), sizeof(row));
         if (auto updated = device.UpdateBuffer(deviceBuffer.Value(),
                                                buffers->capacity * GpuSceneEntryBytes, bytes);
@@ -10258,8 +10258,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         shader::ShaderFloat4 row[GpuSceneInstanceFloat4Count] = {};
         if (hasVolumeLightmap) {
-            PackGpuSceneVolumeLightmapRow(volumeLightmaps->Bounds(), volumeLightmaps->Layout(),
-                                          row);
+            PackGpuSceneVolumeLightmapRow(volumeLightmaps->Grid(), volumeLightmaps->Layout(), row);
             volumeLightmapStack = buffers.volumeLightmap.GraphStack();
             volumeLightmapAmbient = buffers.volumeLightmap.GraphAmbient();
         } else {

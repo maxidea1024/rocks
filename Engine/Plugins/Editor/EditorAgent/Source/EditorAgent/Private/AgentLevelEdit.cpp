@@ -9,6 +9,7 @@
 #include <EditorBackend/Commands/CommandScope.h>
 #include <EditorBackend/WorldEditing/ActorAttachCheck.h>
 #include <EditorBackend/WorldEditing/ActorLabels.h>
+#include <EditorBackend/WorldEditing/ComponentActions.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
@@ -291,12 +292,38 @@ bool AgentLevelEdit::Spawn(const Operation& operation) noexcept {
 bool AgentLevelEdit::AddComponent(const Operation& operation) noexcept {
     const ObjectHandle actor = ObjectOf(operation, operation.json.Find("id"));
     TypeId type;
-    if (actor.IsNull() || !FindType(operation, ObjectTypeIdOf<Component>(), type)) {
+    ObjectHandle parent;
+    if (actor.IsNull() || !FindType(operation, ObjectTypeIdOf<Component>(), type) ||
+        !FindAddParent(operation, actor, parent)) {
         return false;
     }
 
-    const CommandResult added = levels_.StructureCommands().AddComponent(header_, actor, type);
-    if (!Succeeded(operation, added) || !Set(operation, added.created)) {
+    const JsonValue label = operation.json.Find("label");
+    const StringView name = label.IsString() ? label.GetString() : StringView();
+    if (label.IsValid() && (name.IsEmpty() || name.ByteCount() > Component::MaxLabelBytes)) {
+        operation.why.Append("the label is empty or too long");
+        return false;
+    }
+
+    const CommandResult added = ComponentActions::AddWithin(
+        ComponentEditTarget{.allocator = &allocator_,
+                            .world = &world_,
+                            .document = levels_.Document(),
+                            .commands = &levels_.Commands(),
+                            .structure = &levels_.StructureCommands(),
+                            .selects = false},
+        header_, ComponentAddRequest{.actor = actor, .type = type, .parent = parent, .name = name});
+    if (!Succeeded(operation, added)) {
+        return false;
+    }
+
+    // at·rot·scale은 부모 기준이므로 붙인 뒤에 쓴다.
+    if (!parent.IsNull() && !IsSceneComponent(added.created)) {
+        operation.why.Append("this component has no place in the scene, so it takes no parent");
+        return false;
+    }
+
+    if (!Set(operation, added.created)) {
         return false;
     }
 
@@ -309,6 +336,37 @@ bool AgentLevelEdit::AddComponent(const Operation& operation) noexcept {
     operation.out.AppendFormat("created #{} ", ids_.IdOf(added.created));
     WriteAgentName(world_, added.created, operation.out);
     operation.out.Append("\n");
+    return true;
+}
+
+bool AgentLevelEdit::IsSceneComponent(ObjectHandle object) noexcept {
+    return static_cast<bool>(world_.With<SceneComponent>(object, [](SceneComponent&) noexcept {}));
+}
+
+bool AgentLevelEdit::FindAddParent(const Operation& operation, ObjectHandle actor,
+                                   ObjectHandle& parent) noexcept {
+    parent = {};
+    const JsonValue given = operation.json.Find("parent");
+    if (!given.IsValid() || given.IsNull()) {
+        return true;
+    }
+
+    const ObjectHandle found = ObjectOf(operation, given);
+    if (found.IsNull()) {
+        return false;
+    }
+
+    // Actor 자신은 그 루트다. 루트가 아직 없으면 새 컴포넌트가 루트가 된다.
+    if (found == actor) {
+        return true;
+    }
+
+    if (world_.GetOwningActor(found) != actor || !IsSceneComponent(found)) {
+        operation.why.Append("parent must be the actor or a scene component of the same actor");
+        return false;
+    }
+
+    parent = found;
     return true;
 }
 

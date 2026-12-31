@@ -2,6 +2,7 @@
 
 #include <AssetCooker/CookPublish.h>
 #include <AssetCooker/CookLocalizedVariants.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/AtomicFileWrite.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>

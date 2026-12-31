@@ -1,5 +1,6 @@
 #include <TextureTools/RuntimeVirtualTextureCook.h>
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Object/ObjectRegistry.h>
 #include <VirtualTextureTypes/RuntimeVirtualTexture.generated.h>
 #include <VirtualTextureTypes/RuntimeVirtualTexture.h>

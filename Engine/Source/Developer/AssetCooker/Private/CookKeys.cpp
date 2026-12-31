@@ -1,5 +1,6 @@
 #include <AssetCooker/CookKeys.h>
 #include <AssetCooker/CookHardEdges.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageFormat.h>
 #include <Core/Algorithms.h>
 #include <Core/Assert.h>

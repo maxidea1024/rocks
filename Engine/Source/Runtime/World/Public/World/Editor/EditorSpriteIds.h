@@ -26,6 +26,8 @@ inline constexpr AssetId SpotLight{Guid{0x701902b5c68a42deull, 0xb24ac81a6927453
 inline constexpr AssetId DirectionalLight{Guid{0xcf0344a45ed94a78ull, 0x9038133d8ac48ce4ull}};
 // Rect Light
 inline constexpr AssetId RectLight{Guid{0x1098530a27bc4808ull, 0xbcfde32f6d8c0522ull}};
+// 그림자 채널을 받지 못한 Stationary 광원(RocksStrata 45.9절 — 종류마다의 그림 대신 보인다)
+inline constexpr AssetId LightNoShadowChannel{Guid{0x7c004063b26a41b2ull, 0xb1fe0f00deef5f02ull}};
 // Sky Light
 inline constexpr AssetId SkyLight{Guid{0x7579764449ca4783ull, 0x837077fa0fc82ab5ull}};
 // Height Fog·Local Fog Volume
@@ -70,6 +72,7 @@ inline constexpr NamedSprite All[] = {
     {"S_SpotLight", SpotLight},
     {"S_DirectionalLight", DirectionalLight},
     {"S_RectLight", RectLight},
+    {"S_LightNoShadowChannel", LightNoShadowChannel},
     {"S_SkyLight", SkyLight},
     {"S_HeightFog", HeightFog},
     {"S_SkyAtmosphere", SkyAtmosphere},

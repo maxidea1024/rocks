@@ -1,5 +1,6 @@
 #include "MaterialVariantSceneTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 #include <MaterialCompiler/MaterialDiagnosticCode.h>
 

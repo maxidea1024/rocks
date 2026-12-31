@@ -1,5 +1,6 @@
 #include "PrefabBodyNodes.h"
 #include "PrefabRowShape.h"
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>

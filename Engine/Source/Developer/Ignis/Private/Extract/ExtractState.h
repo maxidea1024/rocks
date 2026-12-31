@@ -118,8 +118,8 @@ struct MeshAsset {
     ObjectHandle firstUser{};
     LightBakeKey firstUserKey;
     bool hasUser = false;
-    // ISM이 아닌 사용자 가운데 키가 가장 작은 것이다(메시 단위 라이트맵 진단 IGN003·IGN009·IGN031의
-    // object — ISM은 할당이 없어 후보가 아니다, IG3e1).
+    // ISM이 아닌 사용자 가운데 키가 가장 작은 것이다(메시 단위 라이트맵 진단 IGN002 detail
+    // 3·IGN003·IGN009·IGN031의 object — ISM은 할당이 없어 후보가 아니다, IG3e1).
     ObjectHandle firstLightmapUser{};
     LightBakeKey firstLightmapUserKey;
     bool hasLightmapUser = false;

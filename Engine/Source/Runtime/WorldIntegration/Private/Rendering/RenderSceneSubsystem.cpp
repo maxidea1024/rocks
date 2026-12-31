@@ -414,7 +414,7 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
             postProcessAssets_.Clear(*world_, *connection_);
         }
 
-        staticLighting_.Clear(*connection_);
+        staticLighting_.Clear(world_, *connection_);
         renderTargets_.Drawing().Detach(true);
 
         connection_->RemoveWorld(*this);
@@ -1556,8 +1556,7 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
     ResolveLights();
     for (Light& light : lights_) {
         const bool isAsked =
-            !light.bakedKnown || ((lighting.answers || light.transformDirty || light.valuesDirty) &&
-                                  !IsInLeavingLevel(light.component));
+            !light.bakedKnown || lighting.answers || light.transformDirty || light.valuesDirty;
         if (light.live && light.role == static_cast<uint8>(RenderLightRole::Light) && isAsked) {
             UpdateLightBaked(light);
         }
@@ -2045,9 +2044,13 @@ void RenderSceneSubsystem::SetUnbuiltLightmapQuery(
 void RenderSceneSubsystem::UpdateLighting(uint32 index) noexcept {
     Primitive& primitive = primitives_[index];
     // 파괴 대기 Level의 물체는 사라질 때까지 지금 라이트맵을 지킨다(RenderSceneStaticLighting이
-    // atlas를 쥐고 있다). 다시 물으면 그 한 프레임 동안 굽지 않은 모습이 된다.
-    if (IsInLeavingLevel(primitive.component) ||
-        FindLighting(primitive).IsSame(primitive.lighting)) {
+    // atlas를 쥐고 있다). 다시 물으면 그 한 프레임 동안 굽지 않은 모습이 된다. 굽는 중의 미리보기를
+    // 켜고 끄는 것은 World 전체가 함께 따른다(광원도 같다).
+    const RenderSceneInstanceLighting lighting = FindLighting(primitive);
+    const bool isKept = IsInLeavingLevel(primitive.component) &&
+                        !RenderSceneStaticLighting::IsPreviewed(primitive.lighting) &&
+                        !RenderSceneStaticLighting::IsPreviewed(lighting);
+    if (isKept || lighting.IsSame(primitive.lighting)) {
         return;
     }
 
@@ -3295,6 +3298,12 @@ void RenderSceneSubsystem::UpdateLightBaked(Light& light) noexcept {
     RenderSceneLightLighting lighting;
     if (mobility != ComponentMobility::Movable) {
         lighting = staticLighting_.FindLight(*world_, light.component);
+    }
+
+    // 파괴 대기 Level의 광원은 그 물체와 함께 사라질 때까지 지금 답을 지킨다(UpdateLighting).
+    if (light.bakedKnown && !light.lighting.isPreviewed && !lighting.isPreviewed &&
+        IsInLeavingLevel(light.component)) {
+        return;
     }
 
     const bool isBaked =

@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <PrefabEditor/PrefabOverrideMerge.h>
 #include <Serialization/Record.h>
 #include <TestSupport/Test.h>

@@ -12,7 +12,8 @@ class ShellLightBake;
 class ShellLightingPreferences;
 
 // Build 메뉴의 조명 항목이다(Docs/Design/Ignis 14.16.7절): Build Lighting, Lighting Quality 하위
-// 메뉴, Cancel Lighting Build. 메뉴 자체는 ShellMenus가 막대에 단다.
+// 메뉴, 굽는 중의 미리보기와 진행 막대의 체크 항목(14.20.8절), Cancel Lighting Build. 메뉴 자체는
+// ShellMenus가 막대에 단다.
 //
 // 예(셸 RunWindows):
 //   ShellLightingMenu lightingMenu(menus, lightBake, preferences);
@@ -37,6 +38,7 @@ public:
 private:
     Result<void> AddEntries() noexcept;
     Result<void> AddQualities() noexcept;
+    Result<void> AddPreviewChecks() noexcept;
 
     MenuRegistry& registry_;
     ShellLightBake& bake_;

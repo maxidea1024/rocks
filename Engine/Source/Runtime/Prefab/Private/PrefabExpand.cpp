@@ -4,6 +4,7 @@
 #include "PrefabOverrideMigrate.h"
 #include "PrefabRowShape.h"
 #include "PrefabRowWrite.h"
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/NumericLimits.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Containers/HashMap.h>

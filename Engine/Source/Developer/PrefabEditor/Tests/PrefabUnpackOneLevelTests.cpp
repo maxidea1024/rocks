@@ -1,5 +1,7 @@
 #include "PrefabUnpackOneLevelTestScene.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
+
 // 한 층 풀기 시험이다(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.8절 B11 PF7e3b2a): 본문 층
 // 노드는 레벨 본문이 되고 직속 중첩 층마다 남는 인스턴스 J가 같은 객체·Entity로 남는다. J 집합은 층
 // 사슬을 쌓은 merged이고 저장·다시 열기가 같은 상태를 낸다.

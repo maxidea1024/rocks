@@ -1,5 +1,6 @@
 #include "ExchangeMeshCommon.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Text/StringBuilder.h>
 #include <Mesh/Common/MeshUvDensity.generated.h>
 
