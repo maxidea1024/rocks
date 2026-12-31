@@ -1,5 +1,6 @@
 #include "AgentChat.h"
 
+#include "AgentChatLevelEdits.h"
 #include "AgentChatMode.h"
 #include "EditorAgentLog.h"
 
@@ -674,7 +675,7 @@ void AgentChat::Answer(uint64 number, usize answer, StringView note) noexcept {
             if (role == AgentChatAnswerRole::AllowInChat && IsClaude()) {
                 static_cast<void>(Choose(AgentChatMode::Option, AgentChatMode::Level));
             } else if (role == AgentChatAnswerRole::AllowInChat) {
-                asksLevel_ = false;
+                static_cast<void>(Choose(AgentChatLevelEdits::Option, AgentChatLevelEdits::Allow));
             }
 
             mine.answered.Execute(role, note);
@@ -792,7 +793,8 @@ bool AgentChat::Choose(StringView option, StringView value) noexcept {
 
     Want(option, value);
     ++revision_;
-    if (ready_) {
+    // 에디터의 선택은 에이전트의 답을 기다리지 않는다.
+    if (ready_ && option != AgentChatLevelEdits::Option) {
         static_cast<void>(TellWanted());
         return true;
     }
@@ -888,9 +890,26 @@ Result<void> AgentChat::CopyPicks(Array<AgentChatPick>& out) const noexcept {
     return Result<void>::Success();
 }
 
-void AgentChat::SetAsksLevel(bool asks) noexcept {
-    asksLevel_ = asks;
-    ++revision_;
+StringView AgentChat::WantedValue(StringView option) const noexcept {
+    for (const Wanted& wanted : wanted_) {
+        if (wanted.option.View() == option) {
+            return wanted.value.View();
+        }
+    }
+
+    return {};
+}
+
+void AgentChat::AddOwnOptions() noexcept {
+    if (IsClaude()) {
+        return;
+    }
+
+    const bool asks = WantedValue(AgentChatLevelEdits::Option) == AgentChatLevelEdits::Ask;
+    static_cast<void>(
+        Kept(AddAgentChatLevelEdits(asks ? AgentChatLevelEdits::Ask : AgentChatLevelEdits::Allow,
+                                    options_),
+             "A choice"));
 }
 
 AgentChatGate AgentChat::Gate() const noexcept {
@@ -899,7 +918,9 @@ AgentChatGate AgentChat::Gate() const noexcept {
     }
 
     const AgentChatOption* mode = ModeIn(options_);
-    AgentChatGate gate = asksLevel_ ? AgentChatGate::Ask : AgentChatGate::Edit;
+    AgentChatGate gate = WantedValue(AgentChatLevelEdits::Option) == AgentChatLevelEdits::Ask
+                             ? AgentChatGate::Ask
+                             : AgentChatGate::Edit;
     if (mode != nullptr) {
         gate = StricterGate(gate, GateOfMode(mode->current.View()));
         if (IsChoosing(mode->id.View())) {

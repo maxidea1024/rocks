@@ -59,6 +59,7 @@ void AgentChat::Apply(AgentChatSignal& signal) noexcept {
         break;
     case AgentChatSignalKind::Options:
         options_ = Move(signal.options);
+        AddOwnOptions();
         ++optionsRevision_;
         break;
     case AgentChatSignalKind::OptionSet:

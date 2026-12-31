@@ -1,3 +1,4 @@
+#include "../Private/AgentChatLevelEdits.h"
 #include "../Private/AgentChatMode.h"
 #include "AgentChatScene.h"
 
@@ -230,7 +231,7 @@ TEST(AgentChatAcp_ChoosesAndGates) {
     REQUIRE(scene.ReplyToAcp(R"({"protocolVersion":1})"));
     REQUIRE(scene.ReplyToAcp(
         R"({"sessionId":"s1","configOptions":[{"id":"m","name":"Mode","category":"mode","currentValue":"code","options":[{"value":"code","name":"Code"},{"value":"plan","name":"Plan"}]},{"id":"level","name":"Thinking","category":"thought_level","currentValue":"a","options":[{"name":"All","options":[{"value":"a"},{"value":"b"}]}]}]})"));
-    REQUIRE(scene.chat.Options().Size() == 2);
+    REQUIRE(scene.chat.Options().Size() == 3);
     CHECK(scene.chat.Options()[0].kind == AgentChatOptionKind::Mode);
     CHECK(scene.chat.Options()[1].choices.Size() == 2);
     CHECK(scene.chat.Gate() == AgentChatGate::Edit);
@@ -246,8 +247,34 @@ TEST(AgentChatAcp_ChoosesAndGates) {
     CHECK(scene.chat.Gate() == AgentChatGate::Edit);
     CHECK(scene.Last().fault == AgentChatFault::NotChanged);
     // 사용자가 묻게 정하면 묻는다.
-    scene.chat.SetAsksLevel(true);
+    using editor::AgentChatLevelEdits;
+    CHECK(scene.chat.Option(AgentChatLevelEdits::Option)->current.View() ==
+          AgentChatLevelEdits::Allow);
+    scene.link.sent.Clear();
+    REQUIRE(scene.chat.Choose(AgentChatLevelEdits::Option, AgentChatLevelEdits::Ask));
     CHECK(scene.chat.Gate() == AgentChatGate::Ask);
+    CHECK(scene.chat.Option(AgentChatLevelEdits::Option)->current.View() ==
+          AgentChatLevelEdits::Ask);
+    // 에디터의 일이라 에이전트에게 말하지 않는다.
+    CHECK(scene.link.sent.IsEmpty() && !scene.chat.IsChoosing(AgentChatLevelEdits::Option));
+    // 에이전트가 목록을 다시 줘도 남는다.
+    REQUIRE(scene.Hear(
+        R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"config_option_update","configOptions":[]}}})"));
+    REQUIRE(scene.chat.Options().Size() == 1);
+    CHECK(scene.chat.Options()[0].current.View() == AgentChatLevelEdits::Ask);
+    CHECK(scene.chat.Gate() == AgentChatGate::Ask);
+    // 허락 카드에서 이 대화 동안 허락하면 풀린다.
+    editor::AgentChatRequest request(scene.allocator);
+    request.kind = editor::AgentChatRequestKind::Level;
+    editor::AgentChatAnswer allow(scene.allocator);
+    allow.role = editor::AgentChatAnswerRole::AllowInChat;
+    REQUIRE(request.answers.TryPushBack(Move(allow)));
+    const uint64 number =
+        scene.chat.Ask(Move(request), editor::AgentChat::Answered::CreateLambda(
+                                          [](editor::AgentChatAnswerRole, StringView) noexcept {}));
+    REQUIRE(number != 0);
+    scene.chat.Answer(number, 0, {});
+    CHECK(scene.chat.Gate() == AgentChatGate::Edit);
 }
 
 TEST(AgentChatAcp_DropsPicturesTheAgentCannotTake) {

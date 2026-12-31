@@ -1,5 +1,6 @@
 #include "AssistantText.h"
 
+#include "AgentChatLevelEdits.h"
 #include "AssistantStyle.h"
 
 #include <Base/InitializerList.h>
@@ -350,6 +351,10 @@ Text AssistantText::OptionName(const AgentChatOption& option) noexcept {
         return SaidBy(option.name.View());
     }
 
+    if (option.id.View() == AgentChatLevelEdits::Option) {
+        return Loc("EditorAgent.Option.LevelEdits", "Level Edits");
+    }
+
     switch (option.kind) {
     case AgentChatOptionKind::Mode:
         return Loc("EditorAgent.Option.Mode", "Mode");
@@ -371,6 +376,12 @@ Text AssistantText::ChoiceName(const AgentChatOption& option,
     }
 
     const StringView value = choice.value.View();
+    if (option.id.View() == AgentChatLevelEdits::Option) {
+        return value == AgentChatLevelEdits::Ask
+                   ? Text(Loc("EditorAgent.LevelEdits.Ask", "Ask"))
+                   : Text(Loc("EditorAgent.LevelEdits.Allow", "Allow"));
+    }
+
     if (option.id.View() == AgentChatMode::Option) {
         if (value == AgentChatMode::Manual) {
             return Loc("EditorAgent.Mode.Manual", "Manual");
@@ -406,11 +417,17 @@ Text AssistantText::ChoiceNote(const AgentChatOption& option,
         return SaidBy(choice.note.View());
     }
 
+    const StringView value = choice.value.View();
+    if (option.id.View() == AgentChatLevelEdits::Option) {
+        return value == AgentChatLevelEdits::Ask
+                   ? Text(Loc("EditorAgent.LevelEditsNote.Ask", "Asks before each change"))
+                   : Text(Loc("EditorAgent.LevelEditsNote.Allow", "You can undo the changes"));
+    }
+
     if (option.id.View() != AgentChatMode::Option) {
         return Text();
     }
 
-    const StringView value = choice.value.View();
     if (value == AgentChatMode::Manual) {
         return Loc("EditorAgent.ModeNote.Manual", "Asks before each change");
     }

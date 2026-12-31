@@ -1,3 +1,4 @@
+#include "../Private/AgentChatLevelEdits.h"
 #include "../Private/AgentChatLibrary.h"
 #include "../Private/AgentChatMode.h"
 #include "AgentChatScene.h"
@@ -122,6 +123,33 @@ struct Editor {
     AgentChatStore store;
     AgentChatLibrary library;
 };
+
+// 레벨을 고칠지 묻는 것을 대화마다 고른다. 고른 대화의 제목은 "careful"이다.
+void AsksPerChat(Editor& editor) noexcept {
+    using rocks::editor::AgentChatGate;
+    using rocks::editor::AgentChatLevelEdits;
+    editor.library.New();
+    AgentChatSession* const chat = editor.library.Current();
+    REQUIRE(chat != nullptr && chat->Chat() != nullptr);
+    // 에이전트가 고를 것을 알리지 않아도 처음부터 있다.
+    REQUIRE(chat->Chat()->Option(AgentChatLevelEdits::Option) != nullptr);
+    CHECK(chat->Chat()->Gate() == AgentChatGate::Edit);
+    // 아직 말하지 않은 대화는 설정을 따른다.
+    editor.library.SetDefaultMode(AgentChatMode::Manual);
+    CHECK(chat->Chat()->Gate() == AgentChatGate::Ask);
+    editor.library.SetDefaultMode(AgentChatMode::Level);
+    CHECK(chat->Chat()->Gate() == AgentChatGate::Edit);
+
+    REQUIRE(chat->Chat()->Choose(AgentChatLevelEdits::Option, AgentChatLevelEdits::Ask));
+    FakeLink* const link = editor.last;
+    REQUIRE(editor.Send("careful"));
+    editor.Answer(*link, "s1", "done");
+    CHECK(chat->Chat()->Gate() == AgentChatGate::Ask);
+    // 새 대화는 앞 대화의 것을 이어받지 않는다.
+    editor.library.New();
+    REQUIRE(editor.library.Current() != chat);
+    CHECK(editor.library.Current()->Chat()->Gate() == AgentChatGate::Edit);
+}
 
 } // namespace
 
@@ -356,6 +384,27 @@ TEST(AgentChatLibrary_WaitsAfterFailure) {
     editor.library.Continue(*editor.library.Current());
     editor.library.Update();
     CHECK(chat.Waiting().IsEmpty() && chat.IsWorking());
+}
+
+TEST(AgentChatLibrary_AsksAboutLevelEditsPerChat) {
+    using editor::AgentChatGate;
+    using editor::AgentChatLevelEdits;
+    TestFolder folder("library-level-edits");
+    REQUIRE(folder.made);
+    {
+        Editor editor(folder, "agent --acp");
+        AsksPerChat(editor);
+    }
+
+    // 다시 켜도 그 대화는 묻는다.
+    Editor again(folder, "agent --acp");
+    AgentChatSession* const kept = again.Titled("careful");
+    REQUIRE(kept != nullptr);
+    again.library.Select(*kept);
+    REQUIRE(kept->Chat() != nullptr);
+    CHECK(kept->Chat()->Gate() == AgentChatGate::Ask);
+    CHECK(kept->Chat()->Option(AgentChatLevelEdits::Option)->current.View() ==
+          AgentChatLevelEdits::Ask);
 }
 
 TEST(AgentChatLibrary_ConnectsToolsByToken) {

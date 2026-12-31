@@ -1,5 +1,6 @@
 #include "AgentChatLibrary.h"
 
+#include "AgentChatLevelEdits.h"
 #include "AgentChatMode.h"
 #include "EditorAgentLog.h"
 
@@ -518,6 +519,8 @@ void AgentChatLibrary::ShowKnownOptions(AgentChatSession& chat, bool usePicks) n
 
         if (options.IsEmpty() && claude) {
             static_cast<void>(AddAgentChatModes(mode, true, options));
+        } else if (!claude) {
+            static_cast<void>(AddAgentChatLevelEdits(AgentChatLevelEdits::Allow, options));
         }
 
         talk->SetOptions(Move(options));
@@ -529,14 +532,20 @@ void AgentChatLibrary::ShowKnownOptions(AgentChatSession& chat, bool usePicks) n
 
     for (usize index = 0; known != nullptr && index < known->picks.Size(); ++index) {
         const AgentChatPick& pick = known->picks[index];
-        if (!claude || pick.option.View() != AgentChatMode::Option) {
+        if (pick.option.View() != (claude ? AgentChatMode::Option : AgentChatLevelEdits::Option)) {
             static_cast<void>(talk->Choose(pick.option.View(), pick.value.View()));
         }
     }
 
+    // 모드는 앞 대화에서 이어받지 않는다. 설정의 기본값에서 시작한다.
     if (claude) {
-        // 모드는 앞 대화에서 이어받지 않는다. 설정의 기본값에서 시작한다.
         static_cast<void>(talk->Choose(AgentChatMode::Option, mode));
+    } else {
+        // 에이전트의 모드로 옮길 수 없으므로 레벨을 묻지 않고 고쳐도 되는지만 따른다.
+        const bool asks = mode == AgentChatMode::Manual || mode == AgentChatMode::Plan;
+        static_cast<void>(
+            talk->Choose(AgentChatLevelEdits::Option,
+                         asks ? AgentChatLevelEdits::Ask : AgentChatLevelEdits::Allow));
     }
 }
 
