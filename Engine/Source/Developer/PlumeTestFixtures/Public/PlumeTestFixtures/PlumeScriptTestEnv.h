@@ -37,6 +37,8 @@
 #include <PlumeSchema/PlumeSchemaModule.h>
 #include <PlumeSchema/PlumeSelectNodeProperties.generated.h>
 #include <PlumeSchema/PlumeStaticSwitchNodeProperties.generated.h>
+#include <PlumeTools/PlumeGraphBuilder.h>
+#include <PlumeTools/PlumeGraphPinSpec.h>
 #include <stdio.h>
 
 // PU4b 그래프 앞단 시험 환경이다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.6절). Plume
@@ -53,11 +55,8 @@ inline constexpr Guid ScriptMainGraphId{0x504c554d45435047ull, 1};
 inline constexpr uint64 ScriptNodeIdHigh = 0x504c554d4543504eull;
 
 // 핀 목록 속성 원소 하나다(이름·타입 이름·static).
-struct ScriptPin {
-    StringView name;
-    StringView type;
-    bool isStatic = false;
-};
+// 시험 핀 서술이다(조립 API의 서술 그대로 — PUD452).
+using ScriptPin = PlumeGraphPinSpec;
 
 // 타입 등록 Registry·NamePool·노드 등록표·catalog다(멤버 선언 순서가 수명 순서).
 struct ScriptEnv {
@@ -105,17 +104,17 @@ struct ScriptEnv {
     }
 
     PlumeGraphPin Pin(const ScriptPin& spec) noexcept {
-        PlumeGraphPin pin;
-        pin.name = Intern(spec.name);
-        pin.type = Intern(spec.type);
-        pin.isStatic = spec.isStatic;
-        return pin;
+        Array<PlumeGraphPin> one(allocator);
+        Need(AppendPlumeGraphPins(names, one, Span<const PlumeGraphPinSpec>(&spec, 1)).IsOk(),
+             "pin failed");
+        return one[0];
     }
 
     void Pins(Array<PlumeGraphPin>& out, std::initializer_list<ScriptPin> specs) noexcept {
-        for (const ScriptPin& spec : specs) {
-            Need(static_cast<bool>(out.TryPushBack(Pin(spec))), "pin list failed");
-        }
+        Need(AppendPlumeGraphPins(names, out,
+                                  Span<const PlumeGraphPinSpec>(specs.begin(), specs.size()))
+                 .IsOk(),
+             "pin list failed");
     }
 
     SystemAllocator allocator;
@@ -151,147 +150,97 @@ inline Array<uint8> IntBytes(std::initializer_list<int32> values) noexcept {
     return bytes;
 }
 
-// 주 그래프 하나인 단계 문서다.
+// 주 그래프 하나인 단계 문서다. 노드 조립은 PlumeTools PlumeGraphBuilder가 한다(Docs/Design/Plume/
+// 10-Renderers/10.20-Pu6eSandboxScene.ko.md PUD452 — 장면 도구와 같은 구현). 여기 함수는 실패를
+// 시험 준비 실패(platform::Fatal)로 바꾼다.
 struct ScriptDoc {
     explicit ScriptDoc(ScriptEnv& environment) noexcept
-        : env(environment), document(environment.allocator) {
-        document.domain = env.Intern(PlumeSchemaDomainName);
-        document.mainGraph = ScriptMainGraphId;
-        nodegraph::Graph graph(env.allocator);
-        graph.id = ScriptMainGraphId;
-        Need(static_cast<bool>(document.graphs.TryPushBack(Move(graph))), "graph failed");
+        : env(environment), document(environment.allocator),
+          builder(environment.allocator, document, environment.names, environment.objects,
+                  environment.objects.OwnerAccess(), ScriptNodeIdHigh) {
+        Need(builder.Begin(ScriptMainGraphId).IsOk(), "graph failed");
     }
 
+    ScriptDoc(const ScriptDoc&) = delete;
+    ScriptDoc& operator=(const ScriptDoc&) = delete;
+
     nodegraph::Graph& Main() noexcept {
-        return document.graphs[0];
+        return builder.Main();
     }
 
     Guid Add(PlumeNodeKind kind, const Array<uint8>& properties) noexcept {
-        const Guid id{ScriptNodeIdHigh, ++nextId};
-        nodegraph::GraphNode node(env.allocator);
-        node.id = id;
-        node.type = env.Intern(PlumeNodeTypeName(kind));
-        node.typeSchemaVersion = 1;
-        Need(node.properties.bytes.TryAppend(properties.View()).IsOk() &&
-                 Main().nodes.TryPushBack(Move(node)).IsOk(),
-             "node failed");
-        return id;
+        return Made(builder.Add(kind, properties.View()), "node failed");
     }
 
     template <class S>
     Guid Add(PlumeNodeKind kind, const S& properties) noexcept {
-        return Add(kind, env.Save(properties));
+        return Made(builder.AddRecord(kind, properties), "node failed");
     }
 
     Guid AddReroute() noexcept {
-        const Guid id{ScriptNodeIdHigh, ++nextId};
-        nodegraph::GraphNode node(env.allocator);
-        node.id = id;
-        node.type = env.registry.RerouteType();
-        node.typeSchemaVersion = nodegraph::RerouteSchemaVersion;
-        Need(Main().nodes.TryPushBack(Move(node)).IsOk(), "reroute failed");
-        return id;
+        return Made(builder.AddReroute(env.registry), "reroute failed");
     }
 
     Guid Output(PlumeScriptRole role, Guid stageId = Guid()) noexcept {
-        PlumeOutputNodeProperties properties(env.allocator);
-        properties.role = role;
-        properties.stageId = stageId;
-        return Add(PlumeNodeKind::Output, properties);
+        return Made(builder.Output(role, stageId), "output node failed");
     }
 
     Guid MapGet(std::initializer_list<ScriptPin> outputs) noexcept {
-        PlumePinListProperties properties(env.allocator);
-        env.Pins(properties.outputs, outputs);
-        return Add(PlumeNodeKind::MapGet, properties);
+        return Made(builder.MapGet(Specs(outputs)), "map get failed");
     }
 
     Guid MapSet(std::initializer_list<ScriptPin> inputs) noexcept {
-        PlumePinListProperties properties(env.allocator);
-        env.Pins(properties.inputs, inputs);
-        return Add(PlumeNodeKind::MapSet, properties);
+        return Made(builder.MapSet(Specs(inputs)), "map set failed");
     }
 
     Guid Input(StringView name, StringView type, PlumeInputUsage usage, bool isStatic = false,
                const Array<uint8>* defaultValue = nullptr) noexcept {
-        PlumeInputNodeProperties properties(env.allocator);
-        properties.name = env.Intern(name);
-        properties.type = env.Intern(type);
-        properties.isStatic = isStatic;
-        properties.usage = usage;
-        if (defaultValue != nullptr) {
-            Need(properties.defaultValue.TryAppend(defaultValue->View()).IsOk(), "default failed");
-        }
-
-        return Add(PlumeNodeKind::Input, properties);
+        const Span<const uint8> value =
+            defaultValue != nullptr ? defaultValue->View() : Span<const uint8>();
+        return Made(builder.Input(name, type, usage, isStatic, value), "input node failed");
     }
 
     // 이벤트 쓰기·읽기 노드다(eventType·payload 핀 — PU5g2, 08.21.3절).
     Guid Event(PlumeNodeKind kind, StringView eventType,
                std::initializer_list<ScriptPin> variables) noexcept {
-        PlumeEventNodeProperties properties(env.allocator);
-        properties.eventType = env.Intern(eventType);
-        env.Pins(properties.variables, variables);
-        return Add(kind, properties);
+        return Made(builder.Event(kind, eventType, Specs(variables)), "event node failed");
     }
 
     Guid Op(StringView name) noexcept {
-        PlumeOpNodeProperties properties(env.allocator);
-        properties.op = env.Intern(name);
-        return Add(PlumeNodeKind::Op, properties);
+        return Made(builder.Op(name), "op node failed");
     }
 
     void Connect(Guid from, StringView fromPin, Guid to, StringView toPin) noexcept {
-        nodegraph::GraphEdge edge;
-        edge.fromNode = from;
-        edge.fromPin = env.Intern(fromPin);
-        edge.toNode = to;
-        edge.toPin = env.Intern(toPin);
-        Need(Main().edges.TryPushBack(edge).IsOk(), "edge failed");
+        Need(builder.Connect(from, fromPin, to, toPin).IsOk(), "edge failed");
     }
 
     nodegraph::GraphNode& Find(Guid id) noexcept {
-        for (nodegraph::GraphNode& node : Main().nodes) {
-            if (node.id == id) {
-                return node;
-            }
+        nodegraph::GraphNode* node = builder.Find(id);
+        if (node == nullptr) {
+            platform::Fatal("Plume script test node is missing");
         }
 
-        platform::Fatal("Plume script test node is missing");
-        return Main().nodes[0];
+        return *node;
     }
 
     // 입력 핀 값(PlumePinValue Record)을 둔다.
     void SetValue(Guid node, StringView pin, const Array<uint8>& bytes) noexcept {
-        PlumePinValue value(env.allocator);
-        Need(value.value.TryAppend(bytes.View()).IsOk(), "pin value failed");
-        nodegraph::PinValueEntry entry(env.allocator);
-        entry.pin = env.Intern(pin);
-        Need(entry.value.bytes.TryAppend(env.Save(value).View()).IsOk() &&
-                 Find(node).inputDefaults.TryPushBack(Move(entry)).IsOk(),
-             "pin value entry failed");
+        Need(builder.SetValue(node, pin, bytes.View()).IsOk(), "pin value entry failed");
     }
 
     // 입력 핀 값 자리에 PlumePinValue Record가 아닌 byte를 둔다(읽기 실패 시험).
     void SetRawValue(Guid node, StringView pin, std::initializer_list<uint8> bytes) noexcept {
-        nodegraph::PinValueEntry entry(env.allocator);
-        entry.pin = env.Intern(pin);
-        for (const uint8 value : bytes) {
-            Need(entry.value.bytes.TryPushBack(value).IsOk(), "raw pin value failed");
-        }
-
-        Need(Find(node).inputDefaults.TryPushBack(Move(entry)).IsOk(), "raw pin value failed");
+        Need(builder.SetRawValue(node, pin, Span<const uint8>(bytes.begin(), bytes.size())).IsOk(),
+             "raw pin value failed");
     }
 
     void Disable(Guid node) noexcept {
-        Find(node).enableState = nodegraph::NodeEnableState::Disabled;
+        Need(builder.Disable(node).IsOk(), "node was not disabled");
     }
 
     // 정규 순서로 정렬한다(다른 요청이 이 문서를 가리키기 전 — 이미터 그래프).
     void Canonicalize() noexcept {
-        Need(static_cast<bool>(
-                 nodegraph::CanonicalizeGraphDocument(document, nullptr, env.names, env.allocator)),
-             "document was not canonicalized");
+        Need(builder.Canonicalize().IsOk(), "document was not canonicalized");
     }
 
     // 정규 순서로 정렬하고 컴파일한다.
@@ -333,9 +282,20 @@ struct ScriptDoc {
         return Move(compiled.Value());
     }
 
+    // 핀 목록의 Span이다(목록은 부르는 동안 산다).
+    static Span<const PlumeGraphPinSpec> Specs(std::initializer_list<ScriptPin> pins) noexcept {
+        return Span<const PlumeGraphPinSpec>(pins.begin(), pins.size());
+    }
+
+    static Guid Made(Result<Guid> made, const char* message) noexcept {
+        Need(static_cast<bool>(made), message);
+        return made.Value();
+    }
+
     ScriptEnv& env;
     nodegraph::GraphDocument document;
-    uint64 nextId = 0;
+    // document를 채우는 조립이다(document 뒤에 선언 — document를 빌린다).
+    PlumeGraphBuilder builder;
     // 호출 대상 해석기다(PU4c — 없으면 호출은 ScriptNotFound).
     const PlumeScriptResolver* scripts = nullptr;
     // 즉시 상수 요청 값이다(PU4c2 — 6.12.7절 요청 더함).
