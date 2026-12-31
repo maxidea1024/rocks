@@ -269,8 +269,17 @@ public:
         return startNs_;
     }
 
+    // 마지막 패킷의 받은 시각이다(소켓에서 읽은 때이거나, 그보다 앞서 도착한 때). 연결을 닫을지는
+    // 이것이 아니라 SilenceNs로 정한다.
     uint64 LastReceiveNs() const noexcept {
         return lastReceiveNs_;
+    }
+
+    // 아무것도 받지 못한 채 지켜본 시간이다. 이쪽이 멈춰 있던 시간은 거의 세지 않는다: 갱신 한 번에
+    // 1초까지만 세고, 그 뒤에 한 번 더 읽어 봐도 받은 것이 없을 때 더한다. 그래서 갱신 하나만큼
+    // 늦다. timeout과 불안정 표시가 이것을 쓴다(Docs/Design/GameNetworking 3.9절).
+    uint64 SilenceNs() const noexcept {
+        return silenceNs_;
     }
 
     // 수신 없음 timeout을 바꾼다. 맵을 로드하는 상대에게 더 긴 값을 준다. 0이면 끈다.
@@ -355,6 +364,9 @@ private:
     bool HandleAck(const NetAckFrame& frame, uint64 receiveNs) noexcept;
     bool HandleClose(const NetFrameView& frame) noexcept;
 
+    // 앞 갱신에서 재어 둔 시간을 침묵에 더하고, 그 뒤로 지난 시간을 새로 재어 둔다. 받은 것이
+    // 있으면 0에서 다시 시작한다.
+    void WatchSilence(uint64 nowNs) noexcept;
     // 시간이 지나 생기는 일이다: 손실 시한, timeout, 불안정, 통계.
     void UpdateTime(uint64 nowNs, NetTick tick) noexcept;
     // 이번 송신의 패킷을 모두 만들어 봉인한 채 둔다. 작업에서 불리므로 이 연결의 것만 고친다.
@@ -451,7 +463,10 @@ private:
     NetAddress receiveAddress_; // 지금 처리하는 패킷이 온 주소
     uint64 violationStartNs_ = 0;
     uint64 receiveWindowNs_ = 0;
-    uint64 unstableSinceNs_ = 0;
+    uint64 silenceNs_ = 0;
+    uint64 unreadNs_ = 0;  // 지났으나 그 뒤로 아직 읽어 보지 않아 침묵에 더하지 않은 시간
+    uint64 watchedNs_ = 0; // 마지막 갱신의 시각
+    bool heard_ = false;   // 그 뒤로 받은 것이 있다
     uint64 unstableSecondsCounted_ = 0;
     uint32 violationCount_ = 0;
     uint32 windowPackets_ = 0;

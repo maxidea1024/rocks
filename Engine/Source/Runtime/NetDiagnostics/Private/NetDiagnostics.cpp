@@ -544,14 +544,15 @@ Result<void> NetDiagnostics::DescribeConnection(StringBuilderBase& out,
     const NetRttEstimator& rtt = connection.Rtt();
     if (auto written = out.TryAppendFormat(
             "{}:{} {} {} for {:.1f} s\n  rtt {:.1f} ms +- {:.1f} min {:.1f}, loss {:.1f}% (10 s "
-            "{:.1f}%), last receive {:.0f} ms ago\n",
+            "{:.1f}%), last receive {:.0f} ms ago, silent {:.0f} ms\n",
             name, connection.Id(), connection.RemoteAddress(), StateName(connection.State()),
             static_cast<double>(nowNs - connection.StartNs()) / DiagnosticsNanosecondsPerSecond,
             Milliseconds(rtt.SmoothedNs()), Milliseconds(rtt.VariationNs()),
             Milliseconds(rtt.MinimumNs()), stats.Value(StatConnLossPct),
             stats.Value(StatConnLossLongPct),
             Milliseconds(nowNs > connection.LastReceiveNs() ? nowNs - connection.LastReceiveNs()
-                                                            : 0));
+                                                            : 0),
+            Milliseconds(connection.SilenceNs()));
         !written) {
         return written;
     }
