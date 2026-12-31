@@ -20,7 +20,7 @@ namespace rocks::bake_extract {
 //   if (auto loaded = textures.Load(wanted.View()); !loaded) { return loaded; }
 //   const bake_texture::BakeTexture* texture = textures.Find(source);   // 다음 Load까지 유효
 //
-// 스레드: Load는 게임 스레드에서 부른다(패키지를 읽는다). Find는 Load 사이에 아무 스레드나 부른다.
+// 스레드: Load는 추출 스레드에서 부른다. Find는 Load 사이에 아무 스레드나 부른다.
 class SurfaceTextures {
 public:
     explicit SurfaceTextures(ExtractState& state) noexcept;
@@ -28,8 +28,8 @@ public:
     // 오류: 할당 실패.
     Result<void> Initialize() noexcept;
 
-    // wanted(겹치지 않는 번호)만 남긴다: 없는 것은 입력을 복사해 빌드하고 나머지는 버린다. 읽거나
-    // 빌드할 수 없는 텍스처는 Failure에 남기고 다시 시도하지 않는다. 오류: 할당 실패.
+    // wanted(겹치지 않는 번호)만 남긴다: 없는 것은 읽어 빌드하고 나머지는 버린다. 읽거나
+    // 빌드할 수 없는 텍스처는 Failure에 남기고 다시 시도하지 않는다. 오류: 할당 실패, 취소.
     Result<void> Load(Span<const uint32> wanted) noexcept;
 
     // 지금 있는 자료다(없거나 실패했으면 null).

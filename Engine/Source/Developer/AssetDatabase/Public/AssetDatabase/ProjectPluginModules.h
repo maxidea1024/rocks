@@ -16,7 +16,8 @@ class ProjectPluginSet;
 
 // ProjectPluginModules가 모을 모듈의 범위다.
 enum class PluginModuleScope : uint8 {
-    // 게임에 실리는 모듈만이다(쿠킹한 에셋을 여는 도구).
+    // 에셋의 형식과 노드를 정의하는 모듈만이다(에셋을 열기만 하는 도구). 게임에 실리는 모듈과, 쿠킹
+    // 전 에셋에만 있는 형식의 UncookedOnly 모듈이다.
     Runtime,
     // Developer 모듈까지다(편집 패키지를 고치거나 쿠킹하는 도구).
     RuntimeAndDeveloper,
@@ -26,9 +27,10 @@ enum class PluginModuleScope : uint8 {
 // 53.07-Uh3Design.ko.md 53.7.5절 6항 b, Docs/Design/BuildTargets 3.10절 2항): 플러그인이 정의한
 // 에셋 타입이 있어야 그 패키지를 열고 쿠킹한다. 프로젝트를 여는 도구(에셋 명령, 에디터 원천 세션)가
 // AssetTypeSession::SetExtraModules에 넘긴다. 문맥은 UE 쿠커(에디터 프로세스)처럼 Editor
-// 타깃·호스트 플랫폼·이 빌드의 구성이고, 형식은 Runtime·ClientOnly·ServerOnly다(Editor 모듈과
-// loadingPhase None은 뺀다). 패키지를 고치거나 쿠킹하는 도구는 Developer 모듈까지 모은다 — 에셋
-// 타입 hook과 쿠킹 처리기를 그 모듈이 올린다(Docs/Design/BuildTargets 3.13절).
+// 타깃·호스트 플랫폼·이 빌드의 구성이고, 형식은 Runtime·ClientOnly·ServerOnly와, 쿠킹 전 에셋에만
+// 있는 형식·노드의 UncookedOnly다(Editor 모듈과 loadingPhase None은 뺀다). 패키지를 고치거나
+// 쿠킹하는 도구는 Developer 모듈까지 모은다 — 에셋 타입 hook과 쿠킹 처리기를 그 모듈이
+// 올린다(Docs/Design/BuildTargets 3.13절).
 //
 // 사용 예:
 //   ProjectPluginModules plugins(allocator);

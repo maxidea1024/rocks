@@ -168,7 +168,6 @@ UE는 형식·플랫폼에 따라 갈리는 스위치를 플랫폼별 번역 때
 | `MPQ-ExternalTexture` | 외부(영상) 텍스처 자원 종류 | 핀 타입 `TextureExternal`(UE `MCT_TextureExternal`) | 미디어 단계 |
 | `MPQ-Font` | 미리 구운 Font 에셋·페이지 텍스처 | `FontSample`·`FontSampleParameter` | [글꼴](../../Font/07-Consumers.ko.md) FT7 |
 | `MPQ-NeuralProfile` | neural profile 에셋(`NeuralProfile.h:140`) | 머티리얼 속성 `neuralProfile`(19.9절) | 추론 백엔드 |
-| `MPQ-PhysicalMaterial` | RenderTrace 출력 노드 | 머티리얼 속성 `renderTracePhysicalMaterials`(`physicalMaterial`은 개정 66, 마스크와 색 칸은 물리 PH15c에서 구현) | [물리 모듈](../../PhysicsModule/README.ko.md) |
 
 충족되어 표에서 뺀 선행이다. 이름은 다시 쓰지 않는다.
 - `MPQ-ToonShading`(Toon shading model과 profile 에셋 — `SurfaceToon`): [ToonShading](../../ToonShading.ko.md)이 구현했다(개정 162).

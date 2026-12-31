@@ -7,6 +7,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <MaterialCompiler/MaterialLoweringContext.h>
 #include <MaterialCompiler/MaterialNodeModule.h>
+#include <MaterialSchema/MaterialAssetReferenceField.h>
 #include <MaterialSchema/Nodes/Constants/Constant4Properties.generated.h>
 #include <MaterialSchema/Nodes/Constants/Constant4Properties.h>
 #include <MaterialSchema/Nodes/Constants/ConstantProperties.generated.h>
@@ -30,6 +31,11 @@
 //   있고, visible이 거짓인 원소가 있으면 속성 검사가 오류를 낸다.
 // - Test.GlowOutput: 입력이 정해진 사용자 출력이다: Color(필수), Strength(기본 1), Shift(없으면
 //   만들지 않는다).
+//
+// 물리 재질 출력을 보는 시험은 따로 묶은 PhysicalOutputModule을 쓴다(MaterialSystem 21.4절):
+//
+// - Test.PhysicalOutput: 출력마다 물리 재질을 주는 사용자 출력이다. 속성 layers의 원소마다 핀
+//   Weight<번호>가 있고 원소의 layer가 그 출력의 물리 재질이다.
 namespace material_node_test_support {
 
 using namespace rocks;
@@ -40,6 +46,8 @@ inline constexpr StringView ChooseType = "Test.Choose";
 inline constexpr StringView CheckerType = "Test.Checker";
 inline constexpr StringView WeightsOutputType = "Test.WeightsOutput";
 inline constexpr StringView GlowOutputType = "Test.GlowOutput";
+inline constexpr StringView PhysicalOutputType = "Test.PhysicalOutput";
+inline constexpr StringView PhysicalAssetField = "layers[].layer";
 inline constexpr StringView HiddenWeightMessage = "Weight layer is hidden.";
 inline constexpr StringView LayerPinKeys[MaxIrComponents] = {"Layer0", "Layer1", "Layer2",
                                                              "Layer3"};
@@ -423,6 +431,57 @@ inline MaterialNodeModuleDesc TestNodeModule(ModuleLease lease = {}) noexcept {
     desc.lowerings = &TestLowerings;
     desc.lease = Move(lease);
     return desc;
+}
+
+// constexpr가 아니다: 모듈을 DLL로 나누면 다른 모듈의 Schema 주소가 상수식이 아니다.
+inline const MaterialAssetReferenceField TestPhysicalReferences[] = {
+    {PhysicalAssetField, MaterialAssetReferenceRole::PhysicalMaterial,
+     &GeneratedType<LayerStackLayer>::Schema},
+};
+inline const MaterialNodeDefinition TestPhysicalNodes[] = {
+    MaterialNode(PhysicalOutputType)
+        .Properties(&GeneratedType<LayerStackDefaults>::Schema)
+        .DynamicPins(&WeightsOutputPins)
+        .AssetReferences(TestPhysicalReferences)
+        .Menu("Physical Output", "Test", "", "Outputs one weight per physical material."),
+};
+
+// Test.PhysicalOutput의 출력 정의다. 연결하지 않은 핀은 0이다.
+constexpr MaterialCustomOutputKind TestPhysicalKind(
+    MaterialCustomOutputFrequency frequency = MaterialCustomOutputFrequency::Pixel) noexcept {
+    return MaterialDynamicCustomOutput(PhysicalOutputType, "TestPhysical", "TESTPHYSICAL", 1,
+                                       MaterialCustomOutputMissing::Zero, frequency)
+        .PhysicalMaterials(PhysicalAssetField);
+}
+
+inline constexpr MaterialCustomOutputKind TestPhysicalOutputs[] = {TestPhysicalKind()};
+inline constexpr Span<const MaterialNodeDefinition> TestPhysicalLists[] = {TestNodes,
+                                                                           TestPhysicalNodes};
+inline constexpr MaterialLoweringTable TestPhysicalLowerings{TestLoweringEntries, {}};
+
+// 물리 재질 출력이 든 묶음이다. TestNodeModule과 함께 등록하지 않는다(값 노드가 겹친다).
+inline MaterialNodeModuleDesc
+PhysicalOutputModule(Span<const MaterialCustomOutputKind> outputs = TestPhysicalOutputs) noexcept {
+    MaterialNodeModuleDesc desc;
+    desc.name = "TestPhysical";
+    desc.definitions = TestPhysicalLists;
+    desc.customOutputs = outputs;
+    desc.lowerings = &TestPhysicalLowerings;
+    return desc;
+}
+
+// 원소마다 물리 재질이 assets인 Test.PhysicalOutput 속성이다.
+inline bool MakePhysicalProperties(Allocator& allocator, Span<const Guid> assets,
+                                   LayerStackDefaults& out) noexcept {
+    for (const Guid& asset : assets) {
+        LayerStackLayer layer(allocator);
+        layer.layer.assetId = AssetId{asset};
+        if (!out.layers.TryPushBack(Move(layer))) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 // 사본 수를 세는 lease다(0이면 모듈을 내릴 수 있다).

@@ -9,7 +9,7 @@ namespace rocks::bake_validity {
 AssetStamp ReadAssetStamp(const EditorPackageSet& packages, AssetId asset) noexcept {
     AssetStamp stamp;
     if (const EditorPackageInfo* info = packages.Find(asset)) {
-        if (info->dirty || info->unsaved || info->missing) {
+        if (info->HasUnsavedContent()) {
             stamp.kind = AssetStamp::Kind::Edited;
             stamp.package = info->package;
             stamp.generation = info->generation;

@@ -235,6 +235,29 @@ TEST(SplineMeshCook_SkipsUnusedRows) {
     }));
     CHECK(cooksNothing(inherits));
 
+    // navmesh에 늘 형상을 내는 컴포넌트는 충돌이 꺼져 있어도 굽는다. 영향을 끄면 굽지 않는다.
+    const ObjectHandle exported = scene.AddSpline(RoadId);
+    REQUIRE(!exported.IsNull());
+    REQUIRE(scene.WithSpline(exported, [](SplineMeshComponent& component) noexcept {
+        CHECK(component.SetCollisionProfileName(StringView("NoCollision")));
+    }));
+    CHECK(cooksNothing(exported));
+    const ObjectHandle offSplines[] = {exported, inherits};
+    for (const ObjectHandle spline : offSplines) {
+        const ContentHash quiet = scene.Key(spline);
+        REQUIRE(scene.WithSpline(spline, [](SplineMeshComponent& component) noexcept {
+            CHECK(component.SetNavigationGeometryExport(NavigationGeometryExport::Always));
+        }));
+        CHECK(scene.Key(spline) != quiet);
+        REQUIRE(scene.Cook(spline, bytes));
+        CHECK(!bytes.IsEmpty());
+        REQUIRE(scene.WithSpline(spline, [](SplineMeshComponent& component) noexcept {
+            component.SetCanEverAffectNavigation(false);
+        }));
+        CHECK(scene.Key(spline) == quiet);
+        CHECK(cooksNothing(spline));
+    }
+
     // 휠 형상도 삼각형도 없는 메시다. SimpleAsComplex는 단순 형상이 있어야 삼각형을 뺀다.
     const ObjectHandle empty = scene.AddSpline(ComplexId);
     REQUIRE(!empty.IsNull());

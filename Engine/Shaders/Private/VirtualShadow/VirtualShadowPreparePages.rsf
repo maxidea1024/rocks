@@ -1,0 +1,122 @@
+// 이번 실행이 쓰는 페이지마다 무엇을 새로 그릴지 정한다(엔진 셰이더 타입 VirtualShadowPreparePagesCompute —
+// Docs/Design/VirtualShadows 3.2·3.6절): 표의 "그려도 된다" bit, 플래그와 mask의 피라미드, 페이지 사각형, 초기화할
+// 페이지의 목록.
+#include "/Engine/Private/VirtualShadow/VirtualShadowPages.rsh"
+
+void MarkVirtualShadowRect(uint map, uint mip, uint kind, uint2 page) {
+    const uint base =
+        (map * VirtualShadowMapRectWords + (mip * VirtualShadowRectKinds + kind) * VirtualShadowRectWords) * 4u;
+    virtualShadowFlags.InterlockedMax(base, VirtualShadowMapPages - page.x);
+    virtualShadowFlags.InterlockedMax(base + 4u, VirtualShadowMapPages - page.y);
+    virtualShadowFlags.InterlockedMax(base + 8u, page.x + 1u);
+    virtualShadowFlags.InterlockedMax(base + 12u, page.y + 1u);
+}
+
+// 플래그 피라미드의 모든 위 칸에 bits를 더한다.
+void MarkVirtualShadowFlags(VirtualShadowPageMap map, uint mip, uint2 page, uint bits) {
+    const uint base = VirtualShadowFlagsStart(map, mip);
+    [loop] for (uint level = mip; level < VirtualShadowMipCount; ++level) {
+        virtualShadowFlags.InterlockedOr((base + VirtualShadowCellOf(mip, level, page)) * 4u, bits);
+        page >>= 1u;
+    }
+}
+
+// 8 × 8칸의 mask를 가로세로 반으로 줄여(네 칸의 OR) 위 페이지의 네 조각 가운데 page의 자리에 놓는다.
+uint2 ReduceVirtualShadowMask(uint2 mask, uint2 page) {
+    uint reduced = 0u;
+    [loop] for (uint y = 0u; y < 4u; ++y) {
+        const uint word = y < 2u ? mask.x : mask.y;
+        const uint rows = (word >> (16u * (y & 1u))) & 0xFFFFu;
+        const uint pairs = (rows | (rows >> 8u)) & 0xFFu;
+        const uint joined = pairs | (pairs >> 1u);
+        const uint bits =
+            (joined & 1u) | ((joined >> 1u) & 2u) | ((joined >> 2u) & 4u) | ((joined >> 3u) & 8u);
+        reduced |= bits << (8u * y + 4u * (page.x & 1u));
+    }
+
+    return (page.y & 1u) == 0u ? uint2(reduced, 0u) : uint2(0u, reduced);
+}
+
+void MarkVirtualShadowMask(VirtualShadowPageMap map, uint2 page) {
+    if (map.mask == VirtualShadowNone) {
+        return;
+    }
+
+    uint2 mask = virtualShadowFlags.Load2((map.mask + VirtualShadowCellOf(0u, 0u, page) * 2u) * 4u);
+    [loop] for (uint level = 1u; level < VirtualShadowMipCount; ++level) {
+        mask = ReduceVirtualShadowMask(mask, page);
+        page >>= 1u;
+        const uint place = (map.mask + VirtualShadowCellOf(0u, level, page) * 2u) * 4u;
+        virtualShadowFlags.InterlockedOr(place, mask.x);
+        virtualShadowFlags.InterlockedOr(place + 4u, mask.y);
+    }
+}
+
+void AddVirtualShadowInitPage(uint page, uint mode) {
+    uint place = 0u;
+    virtualShadowState.InterlockedAdd(VirtualShadowStateInitPages * 4u, 1u, place);
+    virtualShadowInitPages.Store(place * 4u, page | (mode << VirtualShadowInitModeShift));
+}
+
+[numthreads(64, 1, 1)]
+void VirtualShadowPreparePagesCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint page = groupId.x * 64u + groupIndex;
+    if (page >= VirtualShadowPages.virtualShadowPool.x) {
+        return;
+    }
+
+    VirtualShadowRecord record = LoadVirtualShadowRecord(page);
+    const uint4 run = VirtualShadowPages.virtualShadowRun;
+    if (record.map == VirtualShadowNone || record.requested < run.y) {
+        return;
+    }
+
+    const uint mip = VirtualShadowRecordMip(record.state);
+    const uint2 place = VirtualShadowRecordPage(record.state);
+    const VirtualShadowPageMap map = LoadVirtualShadowMap(record.map);
+    const uint cell = (map.table + VirtualShadowCellOf(map.firstMip, mip, place)) * 4u;
+    const uint entry = virtualShadowTable.Load(cell) & ~(VirtualShadowTableDrawStatic | VirtualShadowTableDrawDynamic);
+    if (record.requested != run.x) {
+        // 이 프레임의 앞 실행만 읽었다. 이번에는 그리지 않는다.
+        virtualShadowTable.Store(cell, entry);
+        return;
+    }
+
+    const bool usesStatic = (map.flags & VirtualShadowMapStaticLayer) != 0u;
+    const bool detail = (record.state & VirtualShadowCoarseRequest) == 0u;
+    const bool drawStatic = usesStatic && (record.state & VirtualShadowStaticValid) == 0u;
+    const bool drawDynamic = drawStatic || (record.state & VirtualShadowDynamicValid) == 0u;
+    const uint pageFlags = VirtualShadowPageAllocated | (detail ? VirtualShadowPageDetail : 0u) |
+                           (drawStatic ? VirtualShadowPageStaticUncached : 0u) |
+                           (drawDynamic ? VirtualShadowPageDynamicUncached : 0u);
+    MarkVirtualShadowFlags(map, mip, place, pageFlags);
+    MarkVirtualShadowRect(record.map, mip, VirtualShadowRectAllocated, place);
+    MarkVirtualShadowMask(map, place);
+    if (drawDynamic) {
+        MarkVirtualShadowRect(record.map, mip, VirtualShadowRectDraw, place);
+    }
+
+    if (drawStatic) {
+        AddVirtualShadowInitPage(page, VirtualShadowInitBoth);
+        record.state |= VirtualShadowStaticClean | VirtualShadowDynamicClean | VirtualShadowStaticValid;
+    } else if (drawDynamic && (!usesStatic || (record.state & VirtualShadowDynamicClean) == 0u)) {
+        AddVirtualShadowInitPage(page, usesStatic ? VirtualShadowInitCopyStatic : VirtualShadowInitDynamic);
+        record.state |= VirtualShadowDynamicClean;
+    }
+
+    if (drawDynamic) {
+        // 받는 곳 mask를 쓰면 읽지 않는 칸에 그리지 않으므로 다음 실행이 믿을 수 없다. 거친 페이지는 모든 칸에 그린다.
+        const bool partial = map.mask != VirtualShadowNone && detail;
+        record.state = partial ? record.state & ~VirtualShadowDynamicValid : record.state | VirtualShadowDynamicValid;
+        // 지금의 모양으로 그린다. 제자리에서 변하는 물체는 이 뒤의 culling이 다시 적는다.
+        record.state &= ~VirtualShadowDynamicStale;
+        const bool wasDetail = (record.state & VirtualShadowDrawnDetail) != 0u;
+        const bool allDetail = detail && (drawStatic || !usesStatic || wasDetail);
+        record.state = allDetail ? record.state | VirtualShadowDrawnDetail : record.state & ~VirtualShadowDrawnDetail;
+        record.drawn = VirtualShadowPages.virtualShadowFrame.y;
+        StoreVirtualShadowRecord(page, record);
+    }
+
+    virtualShadowTable.Store(cell, entry | (drawStatic ? VirtualShadowTableDrawStatic : 0u) |
+                                       (drawDynamic ? VirtualShadowTableDrawDynamic : 0u));
+}

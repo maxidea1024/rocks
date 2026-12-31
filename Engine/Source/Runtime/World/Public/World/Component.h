@@ -341,6 +341,11 @@ public:
         return {};
     }
 
+    // World가 이 Component에서 적는 범위다(World::TrackComponentTransform).
+    ComponentTransformTracking TransformTracking() const noexcept {
+        return transformTracking_;
+    }
+
 protected:
     // 재생성(script hot reload R3) 뒤 반사 밖 native handle을 새 객체로 옮긴다(Docs/Design/
     // ScriptRuntime/28-EI6-Plan.ko.md 32.63절 c5d-D1·32.65절 c5d2-D1 — 반사 필드는
@@ -417,11 +422,6 @@ protected:
 
     // 복제 설정 setter의 Apply다. 관찰자에게 알린다(ActorNoticeKind::ComponentReplicationChanged).
     void OnReplicationAssigned() noexcept;
-
-    // World가 이 Component에서 적는 범위다(World::TrackComponentTransform).
-    ComponentTransformTracking TransformTracking() const noexcept {
-        return transformTracking_;
-    }
 
     // 배치와 함께 보내는 상태(켜짐, 보임)가 바뀐 뒤 부른다. 추적하면 적는다.
     void NoteStateChanged() noexcept;

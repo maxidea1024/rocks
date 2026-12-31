@@ -103,9 +103,9 @@ void PackExternalGpuSceneEntry(const GpuSceneExternalEntry& entry,
         255u + 255u * GpuSceneWireframeGreenScale + 255u * GpuSceneWireframeBlueScale;
     out[GpuSceneActorFloat4] = {static_cast<float>(actor.x), static_cast<float>(actor.y),
                                 static_cast<float>(actor.z), static_cast<float>(white)};
-    // 바깥 행은 WPO를 늘 평가하고 자르지 않는다(53.5절).
-    out[GpuSceneWorldOffsetFloat4] = {};
-    out[GpuSceneBoundsPadFloat4] = {};
+    // 바깥 행은 거리로 WPO를 끄지 않는다(53.5절).
+    out[GpuSceneWorldOffsetFloat4] = {entry.worldOffsetExtent, 0.0f, 0.0f, 0.0f};
+    out[GpuSceneBoundsPadFloat4] = {entry.worldOffsetExtent, 0.0f, 0.0f, 0.0f};
 }
 
 } // namespace
@@ -160,10 +160,13 @@ shader::ShaderFloat4 WorldOffsetFloat4(const RenderScene& scene, uint32 sceneRow
             static_cast<float>(polyteRow + 1u), static_cast<float>(sectionStart)};
 }
 
-shader::ShaderFloat4 BoundsPadFloat4(const RenderScene& scene, uint32 sceneRow) noexcept {
+shader::ShaderFloat4 BoundsPadFloat4(const RenderScene& scene, uint32 sceneRow,
+                                     const RenderMeshTable& meshes) noexcept {
+    const RenderMesh* const mesh = meshes.Find(scene.Mesh(sceneRow));
+    const uint32 attachments = mesh != nullptr ? mesh->polyteAttachments : 0u;
     // skin 헤더 자리가 없으면(NoSkinSlot) 더해서 0이 된다.
-    return {scene.BoundsPad(sceneRow), static_cast<float>(scene.SkinSlot(sceneRow) + 1u), 0.0f,
-            0.0f};
+    return {scene.BoundsPad(sceneRow), static_cast<float>(scene.SkinSlot(sceneRow) + 1u),
+            static_cast<float>(attachments), 0.0f};
 }
 
 } // namespace
@@ -203,7 +206,7 @@ void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMe
         splineElement != NoSplineMeshElement ? -static_cast<float>(splineElement + 1u) : 0.0f};
     out[GpuSceneActorFloat4] = ActorFloat4(scene, sceneRow, currentHigh);
     out[GpuSceneWorldOffsetFloat4] = WorldOffsetFloat4(scene, sceneRow, meshes, sections);
-    out[GpuSceneBoundsPadFloat4] = BoundsPadFloat4(scene, sceneRow);
+    out[GpuSceneBoundsPadFloat4] = BoundsPadFloat4(scene, sceneRow, meshes);
 }
 
 namespace {
@@ -252,7 +255,7 @@ GroupEntryContext MakeGroupContext(const RenderScene& scene, uint32 sceneRow,
     context.sphereRadius = static_cast<float>(bounds.sphereRadius);
     context.actor = ActorFloat4(scene, sceneRow, context.currentHigh);
     context.worldOffset = WorldOffsetFloat4(scene, sceneRow, meshes, sections);
-    context.boundsPad = BoundsPadFloat4(scene, sceneRow);
+    context.boundsPad = BoundsPadFloat4(scene, sceneRow, meshes);
     return context;
 }
 

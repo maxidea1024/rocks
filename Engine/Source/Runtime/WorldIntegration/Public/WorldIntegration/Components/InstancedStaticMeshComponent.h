@@ -273,6 +273,21 @@ public:
     // 않는다(Movable이면 Kinematic, 아니면 Static).
     PhysicsBodyHandle GetInstanceBodyHandle(int32 instance) const noexcept;
 
+    // --- navigation(Docs/Design/Navigation 13.2절) ---
+
+    // 인스턴스가 하나라도 있고 disableCollision이 거짓이어야 기반 규칙을 본다. 형상 내보내기 값이
+    // Always면 disableCollision을 보지 않는다.
+    bool IsNavigationRelevant() const noexcept override;
+
+    // 메시 충돌 형상을 인스턴스마다 놓는다.
+    bool HasNavigationInstances() const noexcept override {
+        return true;
+    }
+
+    // 인스턴스 월드 transform을 번호 차례로 out 끝에 더한다. 월드 scale이 거의 0인 빈 자리는 뺀다
+    // (인스턴스 body와 같은 규칙). 오류: 할당 실패.
+    Result<void> AppendNavigationInstances(Array<Transform>& out) const noexcept override;
+
     // --- 렌더러에 보낼 변경(43.12절 — RenderSceneSubsystem만 부른다) ---
 
     // 변경 모으기를 시작한다. 첫 Build가 모든 인스턴스를 싣는다.
@@ -445,6 +460,15 @@ private:
               TeleportMode teleport = TeleportMode::None,
               PrimitiveInstanceId instanceId = {}) noexcept;
 
+    // --- navigation 알림(InstancedStaticMeshNavigation.cpp, Docs/Design/Navigation 13.3절) ---
+
+    // 바뀐 자리를 count개까지 적을 준비를 한다. 데이터를 고치기 전에 부른다. 오류: 할당 실패.
+    Result<void> ReserveNavigationChanges(usize count) noexcept;
+    // 인스턴스의 지금 월드 transform을 적는다. 옮기기는 고치기 앞뒤에 한 번씩 부른다.
+    void NoteNavigationChange(int32 index) noexcept;
+    // 적은 것을 navigation system에 보내고 비운다.
+    void SendNavigationChanges() noexcept;
+
     // 월드 ↔ 컴포넌트 변환이다(UE GetComponentTransform — 회전·위치·scale 성분, shear 없음).
     Transform3d ComponentToWorld() const noexcept;
     Transform ToLocal(const Transform& transform, bool worldSpace) const noexcept;
@@ -488,9 +512,9 @@ private:
     // 컴포넌트 질의 기준 자세를 지금 컴포넌트 자세로 둔다(13.3절 6 — body와 맞춘 때).
     void RecordBodyReferencePose() noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "perInstanceSmData", Edit, Category = "Instances",
-                   Apply = "OnInstanceDataAssigned", DisplayName = "Instances",
-                   Help = "Instances of the mesh, in component space.")
+    ROCKS_PROPERTY(ReadOnly, Name = "perInstanceSmData", Edit, Category = "Instances", Packed,
+                   MaxElements = 16777216, Apply = "OnInstanceDataAssigned",
+                   DisplayName = "Instances", Help = "Instances of the mesh, in component space.")
     Array<InstancedStaticMeshInstanceData> perInstanceSmData_;
     ROCKS_SETTER(AssignPerInstanceSmData, perInstanceSmData_)
     ROCKS_PROPERTY(ReadOnly, Name = "numCustomDataFloats", Edit, Category = "Instances", Min = 0,
@@ -499,7 +523,8 @@ private:
     int32 numCustomDataFloats_ = 0;
     ROCKS_SETTER(AssignNumCustomDataFloats, numCustomDataFloats_)
     ROCKS_PROPERTY(ReadOnly, Name = "perInstanceSmCustomData", Edit, Category = "Instances",
-                   Apply = "OnCustomDataAssigned", DisplayName = "Custom Data",
+                   MaxElements = 16777216, Apply = "OnCustomDataAssigned",
+                   DisplayName = "Custom Data",
                    Help = "Custom values of all instances, one block per instance.")
     Array<float> perInstanceSmCustomData_;
     ROCKS_SETTER(AssignPerInstanceSmCustomData, perInstanceSmCustomData_)
@@ -549,6 +574,9 @@ private:
     ROCKS_NATIVE() uint32 pendingElementIndex_ = NoEditElement;
     // 통지 버퍼와 구독 목록(43.5절).
     ROCKS_NATIVE() Array<InstanceIndexUpdate> updates_;
+    // navigation에 알릴 바뀐 인스턴스의 앞·뒤 월드 transform이다(변경 API 하나 동안).
+    ROCKS_NATIVE() Array<Transform> navigationChanges_;
+    ROCKS_NATIVE() bool notesNavigationChanges_ = false;
     // 번호와 안정 id의 테이블이다(43.11절). 저장 데이터를 읽은 뒤 처음 쓸 때 수를 맞춘다.
     ROCKS_NATIVE() mutable InstanceIdTable ids_;
     // 렌더러에 아직 보내지 않은 변경이다(43.12절). mutable인 까닭은 ids_와 같다(MatchedIds).

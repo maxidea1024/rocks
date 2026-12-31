@@ -8,8 +8,11 @@
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetRuntime/AssetDiagnosticCode.h>
+#include <AssetTestFixtures/SubobjectAssets.generated.h>
+#include <AssetTestFixtures/SubobjectAssets.h>
 #include <Base/InitializerList.h>
 #include <Core/Containers/OrderedMap.h>
+#include <ObjectSerialization/ObjectGraph.h>
 
 // 고친 끊긴 참조의 저장 시험이다(Docs/Design/AssetSystem 7.1절 33): 로드가 비운 참조를 고치면 그냥
 // 저장되고, 되돌리거나 남은 것이 있으면 거부하며, 승인한 대상만 버린다.
@@ -22,6 +25,8 @@ using namespace rocks::editor_set_test;
 using asset_fixture::ComboAsset;
 using asset_fixture::ComboRefLink;
 using asset_fixture::ComboRequiredAsset;
+using asset_fixture::EditableOwnerAsset;
+using asset_fixture::EditableSubobject;
 
 namespace {
 
@@ -389,8 +394,8 @@ TEST(EditorPackageUnresolved_DroppedArrayItems) {
     CHECK(set.FirstUnresolved(test.Info()) != nullptr && !test.Save());
 }
 
-// 비울 수 없는 칸은 승인해도 저장할 수 없고, 그 사실이 목록에 보인다. 담은 객체를 버린 자리는
-// 이름 없이 남는다.
+// 비울 수 없는 칸은 승인해도 저장할 수 없고, 그 사실이 목록에 보인다. 담은 객체를
+// 지우면 저장을 막지 않고 기록만 남는다.
 TEST(EditorPackageUnresolved_RequiredAndLostObject) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -429,10 +434,187 @@ TEST(EditorPackageUnresolved_RequiredAndLostObject) {
     CHECK(scene.project.files.replaces == replaces && info->openUnresolved.Size() == 1);
 
     REQUIRE(set.Registry().Discard(set.Access(), RepresentativeOf(set, LinkId)));
-    CHECK(set.FirstUnresolved(*info) != nullptr);
+    // 없는 객체는 저장되지 않으므로 잃을 참조가 없다. 되살아나면 다시 묻도록 기록은 남는다.
+    CHECK(set.FirstUnresolved(*info) == nullptr);
     REQUIRE(set.ListUnresolved(*info, listed));
-    REQUIRE(listed.Size() == 1);
-    CHECK(listed[0].location.IsEmpty() && !listed[0].isRequired);
+    CHECK(listed.IsEmpty());
+    CHECK(info->openUnresolved.Size() == 1 && info->openUnresolvedSites.Size() == 1);
+}
+
+namespace {
+
+// 하위 객체 둘이 저마다 Base를 가리키던 에셋이다. Base가 없어진 뒤 다시 열어 둘 다 끊겨 있다.
+struct LostPartScene {
+    explicit LostPartScene(AssetEnv& env) noexcept
+        : allocator(env.allocator), sources(env.allocator), made(MakeSources(env, sources)),
+          scene(env, sources), set(env.allocator, scene.Config(env)), snapshot(env.allocator) {
+        auto path = ParseLogicalPath(env.allocator, LinkPath);
+        ready = made && scene.ready && path &&
+                scene.set.Create(path.Value(), IdOf<EditableOwnerAsset>(), FixedId(LinkId)) &&
+                scene.set.Open(FixedId(BaseId)) && AddPart("First") && AddPart("Second") &&
+                scene.set.Save(FixedId(LinkId), scene.lock, EditorSaveOptions{});
+        if (!ready) {
+            return;
+        }
+
+        scene.project.files.Remove("Base.rasset");
+        ready = scene.project.Rebuild() && set.Initialize() && set.Open(FixedId(LinkId));
+    }
+
+    bool AddPart(StringView name) noexcept {
+        ObjectRegistry& registry = scene.set.Registry();
+        const ObjectAccessContext access = scene.set.Access();
+        const ObjectHandle owner = RepresentativeOf(scene.set, LinkId);
+        const ObjectHandle part =
+            Make<EditableSubobject>(registry, IdOf<EditableSubobject>(), owner, name);
+        return !part.IsNull() &&
+               WithBorrow<EditableSubobject>(registry, part,
+                                             [&](EditableSubobject& value) noexcept {
+                                                 return registry
+                                                     .SetReference(
+                                                         access, part, value.link,
+                                                         RepresentativeOf(scene.set, BaseId))
+                                                     .IsOk();
+                                             }) &&
+               WithBorrow<EditableOwnerAsset>(
+                   registry, owner, [&](EditableOwnerAsset& value) noexcept {
+                       return registry.AddReference(access, owner, value.parts, part).IsOk();
+                   });
+    }
+
+    ObjectHandle Part(StringView name) noexcept {
+        auto found = set.Registry().FindChild(set.Access(), RepresentativeOf(set, LinkId), name);
+        return found ? found.Value() : ObjectHandle{};
+    }
+
+    const EditorPackageInfo& Info() noexcept {
+        return *set.Find(FixedId(LinkId));
+    }
+
+    // 목록에서 빼고 찍은 뒤 없앤다. 슬롯은 붙잡아 같은 handle로 되살릴 수 있다.
+    bool Remove(ObjectHandle part) noexcept {
+        ObjectRegistry& registry = set.Registry();
+        const ObjectAccessContext access = set.Access();
+        const ObjectHandle owner = RepresentativeOf(set, LinkId);
+        Array<ObjectHandle> nodes(allocator);
+        if (!nodes.TryPushBack(part) ||
+            !registry.CollectInners(access, part, InnerOrder::DepthFirst, nodes) ||
+            !WithBorrow<EditableOwnerAsset>(
+                registry, owner, [&](EditableOwnerAsset& value) noexcept {
+                    for (usize index = 0; index < value.parts.Size(); ++index) {
+                        if (value.parts[index] == part) {
+                            return registry.RemoveReferenceAt(access, owner, value.parts, index)
+                                .IsOk();
+                        }
+                    }
+
+                    return false;
+                })) {
+            return false;
+        }
+
+        ObjectGraphSaveOptions options;
+        options.writeNodeTable = true;
+        auto saved = SaveObjectGraphSet(allocator, registry, access, nodes.View(), options);
+        auto held = registry.HoldSlots(access, nodes.View());
+        if (!saved || !held) {
+            return false;
+        }
+
+        hold = Move(held.Value());
+        snapshot = saved.Value().TakeBytes();
+        return registry.Discard(access, part).IsOk();
+    }
+
+    // Remove로 없앤 객체를 같은 handle로 되살려 목록에 넣는다.
+    bool Revive(ObjectHandle part) noexcept {
+        ObjectRegistry& registry = set.Registry();
+        const ObjectAccessContext access = set.Access();
+        const ObjectHandle owner = RepresentativeOf(set, LinkId);
+        if (!registry.Collect(access)) {
+            return false;
+        }
+
+        ObjectAccessScope scope(access);
+        ObjectGraphLoadOptions options;
+        options.baseOuter = owner;
+        options.revive = &hold;
+        auto loaded = LoadObjectGraph(allocator, registry, registry.Types(), access,
+                                      snapshot.View(), Move(options));
+        return loaded && loaded.Value().Handle() == part &&
+               WithBorrow<EditableOwnerAsset>(
+                   registry, owner, [&](EditableOwnerAsset& value) noexcept {
+                       return registry.AddReference(access, owner, value.parts, part).IsOk();
+                   });
+    }
+
+    Allocator& allocator;
+    Sources sources;
+    bool made = false;
+    SaveScene scene;
+    EditorPackageSet set;
+    Array<uint8> snapshot;
+    ObjectSlotHold hold;
+    bool ready = false;
+};
+
+} // namespace
+
+// 끊긴 참조를 가진 하위 객체를 지우면 그 객체의 참조는 저장을 막지 않는다. 되살리면 다시 막고 원래
+// 대상을 그대로 댄다. 그 사이 다른 객체의 같은 대상을 버리고 저장해도 그렇다.
+TEST(EditorPackageUnresolved_DestroyedPartAsksAgainWhenRevived) {
+    for (const bool dropsOther : {false, true}) {
+        AssetEnv env;
+        REQUIRE(env.Ready());
+        LostPartScene test(env);
+        REQUIRE(test.ready);
+        EditorPackageSet& set = test.set;
+        const ObjectHandle first = test.Part("First");
+        const ObjectHandle second = test.Part("Second");
+        REQUIRE(!first.IsNull() && !second.IsNull());
+        Array<EditorUnresolvedReference> listed(env.allocator);
+        REQUIRE(set.ListUnresolved(test.Info(), listed));
+        REQUIRE(listed.Size() == 2);
+
+        REQUIRE(test.Remove(first));
+        // 남은 것은 두 번째 객체의 참조뿐이다.
+        REQUIRE(set.ListUnresolved(test.Info(), listed));
+        REQUIRE(listed.Size() == 1);
+        CHECK(listed[0].object == second);
+        if (dropsOther) {
+            const EditorApprovedDrop drop[] = {
+                {.package = FixedId(LinkId), .target = FixedId(BaseId)}};
+            EditorSaveOptions options;
+            options.approvedDrops = drop;
+            REQUIRE(set.Save(FixedId(LinkId), test.scene.lock, options));
+        } else {
+            CHECK(!set.Save(FixedId(LinkId), test.scene.lock, EditorSaveOptions{}));
+            REQUIRE(set.Registry().Discard(set.Access(), second));
+            REQUIRE(WithBorrow<EditableOwnerAsset>(
+                set.Registry(), RepresentativeOf(set, LinkId),
+                [&](EditableOwnerAsset& value) noexcept {
+                    return set.Registry()
+                        .RemoveReferenceAt(set.Access(), RepresentativeOf(set, LinkId), value.parts,
+                                           0)
+                        .IsOk();
+                }));
+            REQUIRE(set.Save(FixedId(LinkId), test.scene.lock, EditorSaveOptions{}));
+        }
+
+        CHECK(set.FirstUnresolved(test.Info()) == nullptr);
+
+        REQUIRE(test.Revive(first));
+        const PackageUnresolvedImport* lost = set.FirstUnresolved(test.Info());
+        REQUIRE(lost != nullptr);
+        CHECK(lost->target == FixedId(BaseId));
+        REQUIRE(set.ListUnresolved(test.Info(), listed));
+        REQUIRE(listed.Size() == 1);
+        CHECK(listed[0].object == first && listed[0].location.View() == StringView("link"));
+        AssetDiagnostic failure;
+        CHECK(!set.Save(FixedId(LinkId), test.scene.lock, EditorSaveOptions{}, nullptr, &failure));
+        CHECK(failure.code == AssetDiagnosticCode::MissingDependency &&
+              failure.related == FixedId(BaseId));
+    }
 }
 
 // Required 컨테이너의 원소도 비운 채로 저장할 수 없다. 배열, 맵, 정적 배열이 모두 그렇게 보인다.

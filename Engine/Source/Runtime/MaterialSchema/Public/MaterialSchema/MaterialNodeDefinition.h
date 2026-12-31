@@ -11,6 +11,7 @@
 #include <MaterialSchema/MaterialNodeTitleQuery.h>
 #include <MaterialSchema/MaterialParameterMetadata.h>
 #include <MaterialSchema/MaterialPinDefinition.h>
+#include <MaterialSchema/MaterialPinElementField.h>
 #include <MaterialSchema/MaterialPinType.h>
 #include <MaterialSchema/MaterialPrerequisite.h>
 #include <MaterialSchema/MaterialStageMask.h>
@@ -156,6 +157,9 @@ struct MaterialNodeDefinition {
     MaterialPrerequisite prerequisite = MaterialPrerequisite::None;
     // 속성의 에셋 참조 선언이다(19.4.3절 "참조 선언" — Build 의존 hook·쿠킹 입력 모으기).
     Span<const MaterialAssetReferenceField> assetReferences;
+    // 원소마다 핀을 만드는 배열 속성의 선언이다(dynamicPins가 있는 노드만). 편집기가 원소의 id와
+    // 이름을 맞출 때 쓴다.
+    Span<const MaterialPinElementField> pinElements;
     // lowering 규칙 버전이다(1 이상 — 규칙이 바뀌면 올린다, 번역 너겟 키, 12.2절).
     uint32 loweringVersion = 1;
     // 파라미터 노드의 값 hook이다(파라미터 노드만 — 번역 기본값과 쿠킹 파라미터 표가 함께 쓴다).
@@ -262,6 +266,13 @@ struct MaterialNodeDefinition {
     AssetReferences(Span<const MaterialAssetReferenceField> value) const noexcept {
         MaterialNodeDefinition copy = *this;
         copy.assetReferences = value;
+        return copy;
+    }
+
+    constexpr MaterialNodeDefinition
+    PinElements(Span<const MaterialPinElementField> value) const noexcept {
+        MaterialNodeDefinition copy = *this;
+        copy.pinElements = value;
         return copy;
     }
 

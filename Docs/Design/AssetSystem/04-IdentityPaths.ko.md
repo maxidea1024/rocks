@@ -37,6 +37,14 @@
 
 원본은 이름 있는 원본 루트 기준 상대 경로(`{Project}/SourceArt/Checker.png`)로 기록한다. 루트 목록은 `Config/AssetSources.json5`(이름 → 경로, 기본 `Project`). 프로젝트 밖 원본은 절대 경로로 기록하고 `AbsoluteSourcePath` 경고. 재임포트는 기록한 경로를 현재 루트로 풀고, 없으면 `MissingSource`로 실패·기존 보존. 재지정은 `--source=`(원본 하나) 또는 `--source.<역할>=`(원본 여러 개, 역할은 ImportRecord `sources[].role`)로 한다(13절).
 
+**저장소 에셋의 검사(개정 76).** 원본을 고치고 다시 가져오지 않으면 쿠킹은 옛 내용으로 잘되고 화면만 틀린다. EngineTests의 `AssetDatabase_RepositoryAssetsMatchTheirSources`가 쿠킹 없이 이것을 찾는다. 엔진과 `Programs/Sandbox`·`Programs/UiDemo` 아래 프로젝트의 `.rasset`마다 기록된 원본 해시를 지금 파일과 견주고, 어긋나면 파일 이름, 까닭, `asset-reimport` 명령을 적는다. 어긋난 것은 셋이다.
+
+- 원본이 가져온 뒤에 바뀌었다.
+- 원본이 그 자리에 없다. 스크립트로 다시 만들어 저장소에 두지 않는 원본(`TestContentSponza`의 `Sources/Sponza`)은 없어도 된다.
+- 원본이 절대 경로로 적혔다. 다른 컴퓨터에서 찾을 수 없으므로, 원본을 프로젝트 안에 두고 `--source`로 다시 가져온다.
+
+에셋을 저장소에 두지 않는 프로젝트(`SkyCarrierContent`)는 보지 않는다.
+
 ### 4.6 진단
 
 | 진단 | 뜻 |

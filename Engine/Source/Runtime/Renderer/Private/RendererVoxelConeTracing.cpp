@@ -1294,9 +1294,11 @@ Result<void> RendererGpu::AddVoxelAmbientOcclusion(
     const bool temporalOn = state->settings.temporalFilter;
     inputs.halfResolution =
         state->settings.halfResolution && voxelAmbientOcclusion_.upsampleEntry != NoShaderSetEntry;
-    const bool continues = temporalOn && !state->historyLighting.IsNull() &&
-                           !state->historySpecular.IsNull() && !state->historyDepth.IsNull() &&
-                           !view.historyReset && state->historyFrame + 1 == state->seenSceneFrame &&
+    // 지난 그래프가 실패했으면 history에 장치 자원이 없다(CanImport).
+    const bool continues = temporalOn && graph.CanImport(state->historyLighting) &&
+                           graph.CanImport(state->historySpecular) &&
+                           graph.CanImport(state->historyDepth) && !view.historyReset &&
+                           state->historyFrame + 1 == state->seenSceneFrame &&
                            state->historyExtent == view.view.bufferSize &&
                            state->historyRectMin == view.view.viewRectMin &&
                            state->historyRectSize == view.view.renderSize &&

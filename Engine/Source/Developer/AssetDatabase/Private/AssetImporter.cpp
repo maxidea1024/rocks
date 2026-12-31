@@ -147,6 +147,9 @@ AssetImporterTable::AssetImporterTable(Allocator& allocator, TypeRegistry& types
     : types_(&types), importers_(allocator) {
 }
 
+AssetImporterTable::AssetImporterTable(Allocator& allocator) noexcept : importers_(allocator) {
+}
+
 Result<void> AssetImporterTable::Validate(const AssetImporterInfo& info, Entry& entry) noexcept {
     auto invalid = []() noexcept { return Result<void>::Failure(ErrorCode::InvalidArgument); };
     // 태그 접두(A2f5)는 비면 이름이고, 있으면 이름과 같은 규칙이다.
@@ -249,6 +252,11 @@ Result<void> AssetImporterTable::Validate(const AssetImporterInfo& info, Entry& 
                 return invalid();
             }
         }
+    }
+
+    // 이름만 찾는 테이블은 타입을 보지 않는다.
+    if (types_ == nullptr) {
+        return Result<void>::Success();
     }
 
     // 주 출력: 추상 아닌 에셋 클래스.
@@ -395,7 +403,7 @@ AssetImporterTable::EntryOf(const AssetImporter& importer) const noexcept {
 
 const TypeLease* AssetImporterTable::OutputType(const AssetImporter& importer) const noexcept {
     const Entry* entry = EntryOf(importer);
-    return entry != nullptr ? &entry->output : nullptr;
+    return entry != nullptr && entry->output.IsValid() ? &entry->output : nullptr;
 }
 
 const TypeLease* AssetImporterTable::OptionsType(const AssetImporter& importer) const noexcept {

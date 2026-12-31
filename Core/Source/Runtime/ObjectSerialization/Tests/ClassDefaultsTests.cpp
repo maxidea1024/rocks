@@ -95,7 +95,7 @@ ContentHash ExpectedFingerprint(uint8 configuration, Span<const uint8> record) n
     ContentHasher hasher;
     hasher.Update(Span<const uint8>(reinterpret_cast<const uint8*>(Domain), sizeof(Domain) - 1));
     hasher.Update(Span<const uint8>(&configuration, 1));
-    const uint8 version[] = {static_cast<uint8>(ObjectGraphFormatVersion), 0, 0, 0};
+    const uint8 version[] = {static_cast<uint8>(ClassDefaultsFormatVersion), 0, 0, 0};
     hasher.Update(Span<const uint8>(version, 4));
     hasher.Update(record);
     return hasher.Finish();

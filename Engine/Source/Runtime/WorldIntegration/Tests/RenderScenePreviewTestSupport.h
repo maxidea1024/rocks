@@ -153,18 +153,50 @@ struct PreviewRig {
     // 닿는다. 굽는 Level은 주 Level 하나다.
     bool BeginPreview(LightBakeKey blocker = {}, uint32 width = PreviewWidth,
                       uint32 height = PreviewHeight) noexcept {
+        auto created = MakePreview(true, blocker, width, height);
+        lit.scene.registry->EndPreview();
+        return created && lit.scene.registry->BeginNextPreview(Move(created.Value())).IsOk();
+    }
+
+    // 화면의 미리보기를 이을 것을 시작한다(LevelLightingRegistry::BeginNextPreview). hasLamp가
+    // 거짓이면 굽는 장면에서 Static 광원이 빠졌다. 시작하지 못하면 null이다.
+    LightmapPreview* BeginNext(bool hasLamp = true, uint64 maximumBytes = 0,
+                               uint32 width = PreviewWidth,
+                               uint32 height = PreviewHeight) noexcept {
+        auto created = MakePreview(hasLamp, {}, width, height, maximumBytes);
+        auto begun = created ? lit.scene.registry->BeginNextPreview(Move(created.Value()))
+                             : Result<LightmapPreview*>::Failure(created.Error());
+        return begun ? begun.Value() : nullptr;
+    }
+
+    Result<UniquePtr<LightmapPreview>> MakePreview(bool hasLamp, LightBakeKey blocker, uint32 width,
+                                                   uint32 height,
+                                                   uint64 maximumBytes = 0) noexcept {
         LightmapPreviewDesc desc(lit.allocator);
         LightmapPreviewEntry entry(lit.allocator);
         entry.key = spec.instanceKey;
+        entry.mesh = MeshAsset;
         entry.coordinateScaleBias = Vec4(0.25f, 0.5f, 0.0f, 0.5f);
         desc.hasSkyOcclusion = true;
+        desc.maximumBytes = maximumBytes;
+        desc.cancel = cancel;
         const bool isFilled =
-            entry.staticLights.TryPushBack(spec.lightKey).IsOk() &&
+            (!hasLamp || (entry.staticLights.TryPushBack(spec.lightKey).IsOk() &&
+                          desc.staticLights.TryPushBack(spec.lightKey).IsOk())) &&
             (blocker.IsNull() || entry.staticLights.TryPushBack(blocker).IsOk()) &&
-            desc.entries.TryPushBack(Move(entry)).IsOk() && desc.levels.TryPushBack(level).IsOk() &&
-            desc.staticLights.TryPushBack(spec.lightKey).IsOk() &&
+            desc.entries.TryPushBack(Move(entry)).IsOk() &&
             desc.atlases.TryPushBack(LightmapPreviewDesc::AtlasSize{width, height}).IsOk();
-        return isFilled && lit.scene.registry->BeginPreview(Move(desc)).IsOk();
+        auto created = isFilled
+                           ? LightmapPreview::Create(lit.allocator, Move(desc))
+                           : Result<UniquePtr<LightmapPreview>>::Failure(ErrorCode::OutOfMemory);
+        if (created) {
+            if (auto listed = created.Value()->SetLevels(Span<const ObjectHandle>(&level, 1));
+                !listed) {
+                return Result<UniquePtr<LightmapPreview>>::Failure(listed.Error());
+            }
+        }
+
+        return created;
     }
 
     LightmapPreview* Preview() noexcept {
@@ -177,8 +209,13 @@ struct PreviewRig {
 
     // 모든 texel을 쓰고 초벌이 끝났다고 알린다.
     bool CompleteInitial(SharedPtr<const LightmapPreviewVolume> volume = {}) noexcept {
-        const bool isWritten = WriteWholePreview(*Preview());
-        Preview()->CompleteInitial(Move(volume));
+        return Complete(*Preview(), Move(volume));
+    }
+
+    static bool Complete(LightmapPreview& preview,
+                         SharedPtr<const LightmapPreviewVolume> volume = {}) noexcept {
+        const bool isWritten = WriteWholePreview(preview);
+        preview.CompleteInitial(Move(volume));
         return isWritten;
     }
 
@@ -291,6 +328,8 @@ struct PreviewRig {
     bool isPublishedLowQuality = false;
     // Begin 앞에 정한다.
     ComponentMobility skyMobility = ComponentMobility::Static;
+    // 앞으로 만드는 미리보기의 취소다.
+    CancelToken cancel;
     // 받은 볼륨을 바로 준비된 것으로 답한다.
     bool answersVolumes = true;
     RenderSceneFrame frame;

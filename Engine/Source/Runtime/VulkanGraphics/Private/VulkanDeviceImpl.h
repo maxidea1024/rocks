@@ -17,6 +17,7 @@
 #include <Graphics/SplitTransitionTracker.h>
 #include <Graphics/SubresourceStates.h>
 #include <Graphics/StagingPool.h>
+#include <Graphics/SubstituteTextures.h>
 #include <Graphics/TimestampRing.h>
 #include <Graphics/UploadRing.h>
 
@@ -272,6 +273,9 @@ struct PipelineBinding {
     uint32 stage = 0;
     // 자기 샘플러의 짝 텍스처 binding이다(PipelineSlotBinding::pair).
     uint32 pair = NoPairedSlot;
+    // 셰이더가 선언한 텍스처의 모양과 값의 종류다(묶지 않았을 때 대신할 것을 고른다).
+    shader::ShaderResourceShape shape = shader::ShaderResourceShape::None;
+    shader::ShaderComponentType component = shader::ShaderComponentType::None;
 };
 
 // 상수 버퍼 handle 저장소 page다(host-visible 버퍼 하나, 9.11절 2항).
@@ -681,8 +685,13 @@ private:
                             const SamplerDesc* sampler) noexcept override;
     Result<TextureViewInfo> GetTextureViewInfo(TextureHandle texture) noexcept override;
     Result<BufferViewInfo> GetBufferViewInfo(BufferViewHandle view) noexcept override;
-    // 단계·binding에 묶인 텍스처 기록이다(없거나 image view가 없으면 흰 텍스처).
-    const TextureRecord* BoundTexture(uint32 stage, uint32 slot) const noexcept;
+    // 텍스처 자리 binding에 묶인 텍스처다. 묶이지 않았거나 없어졌으면 그 자리의 모양과 값의 종류에
+    // 맞는 대체 텍스처이고, 대체가 없는 모양이면 null이다(그리기를 무시한다).
+    const TextureRecord* BoundTexture(uint32 stage, const PipelineBinding& binding) const noexcept;
+    // 짝 텍스처의 자리 pair에서 샘플러를 읽을 텍스처다. 묶이지 않았으면 대체 텍스처다.
+    const TextureRecord* SamplerTexture(uint32 stage, uint32 pair) const noexcept;
+    // 셰이더가 읽을 수 있는 묶인 텍스처다. 없으면 null이다.
+    const TextureRecord* ReadableTexture(uint32 stage, uint32 slot) const noexcept;
     void SetBufferView(uint32 slot, BufferViewHandle view) noexcept override;
     void SetConstantBuffer(ShaderStage stage, uint32 slot,
                            ConstantBufferHandle buffer) noexcept override;
@@ -1244,12 +1253,12 @@ private:
     bool presentOnEnd_ = false;
     // EndFrame이 낸 present 수다(PresentCount).
     uint64 presents_ = 0;
-    TextureHandle white_;
+    SubstituteTextures substitutes_;
     SlotHandle boundPipeline_;
     BoundVertexBuffer boundVertex_[MaxVertexStreams];
     BoundIndexBuffer boundIndex_;
     // 그리기 descriptor 입력(SetTexture·SetSampler·SetBufferView)이다. 단계·텍스처 binding마다
-    // SetTexture로 묶은 텍스처 기록(null이면 흰 텍스처)과 샘플러 binding마다 SetSampler로 준
+    // SetTexture로 묶은 텍스처 기록(null이면 대체 텍스처)과 샘플러 binding마다 SetSampler로 준
     // 값(장치 수명 동안 사는 캐시 객체, 없으면 VK_NULL_HANDLE)이다(9.13절).
     SlotHandle boundTextures_[ConstantBufferStageCount][MaxResourceSlots] = {};
     VkSampler boundSamplers_[ConstantBufferStageCount][MaxResourceSlots] = {};
@@ -1279,7 +1288,7 @@ private:
     // 프레임 descriptor pool이 바닥난 횟수다(첫 번째만 경고 로그).
     uint64 descriptorExhaustions_ = 0;
     uint64 ignoredDraws_ = 0;
-    // SetTexture가 흰 텍스처로 대신 묶은 수다(NullTextureBindings).
+    // SetTexture가 묶지 못한 수다(NullTextureBindings).
     uint64 nullTextureBindings_ = 0;
     uint32 markerDepth_ = 0;
     // GX5: 기록 중 프레임이 상태를 바꾼 텍스처와, 전이를 위해 닫은 render pass다.

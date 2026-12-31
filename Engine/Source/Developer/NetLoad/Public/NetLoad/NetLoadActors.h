@@ -32,6 +32,20 @@ public:
     ROCKS_PROPERTY(Replicated) Name title;
 };
 
+// 포탑이 도는 탈것이다. 둘째 component의 자리도 복제한다. Mixed 장면이 쓴다.
+ROCKS_CLASS()
+class NetLoadCarrier final : public Actor {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit NetLoadCarrier(Allocator& allocator) noexcept : Actor(allocator) {
+        PrimaryReplication().enabled = true;
+    }
+
+    ROCKS_PROPERTY(Subobject, Root) ObjectRef<SceneComponent> base;
+    ROCKS_PROPERTY(Subobject, AttachParent = "base") ObjectRef<SceneComponent> turret;
+};
+
 // 접속자의 Pawn이다. 이 자리의 둘레가 그 접속자에게 간다. 받는 봇은 RPC를 돌리지 않는다.
 ROCKS_CLASS()
 class NetLoadPawn final : public Pawn {

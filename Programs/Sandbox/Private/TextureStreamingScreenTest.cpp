@@ -1024,13 +1024,12 @@ uint32 CheckTextureStreamingScreen() noexcept {
 
     uint32 failures = 0;
     for (const char* listed : {"d3d12", "vulkan", "d3d11"}) {
-        const char* const device = ListedScreenGraphics(listed);
-        if (device == nullptr) {
-            printf("  [NOT RUN] engine host: texture streaming %s (not on this platform)\n",
-                   listed);
+        if (const char* const reason = ListedScreenSkipReason(listed); reason != nullptr) {
+            printf("  [NOT RUN] engine host: texture streaming %s (%s)\n", listed, reason);
             continue;
         }
 
+        const char* const device = ListedScreenGraphics(listed);
         DeviceCheck check(allocator, root.View(), device);
         failures += check.Run(StringView(device) == StringView("d3d11"));
     }

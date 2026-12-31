@@ -9,6 +9,11 @@ struct WorkerSlot {
     platform::Thread thread;
 };
 
+// 다시 쓰려고 쥐고 있는 WorkerRecord의 자리다. 기록은 파괴된 뒤다.
+struct KeptWorkerRecord {
+    KeptWorkerRecord* next = nullptr;
+};
+
 struct WorkerState {
     explicit WorkerState(Allocator& source) noexcept : allocator(&source) {
     }
@@ -31,6 +36,11 @@ struct WorkerState {
     // 고른다. queueBeyondLimit로 받은 작업도 여기에 이어지므로 inFlight가 capacity보다 클 수 있다.
     WorkerRecord* first = nullptr;
     WorkerRecord* last = nullptr;
+    // 쥐고 있는 빈 자리와 그 상한이다(WorkerSchedulerConfig::keptRecords). accepting인 동안에만
+    // 있다.
+    KeptWorkerRecord* kept = nullptr;
+    uint32 keptCount = 0;
+    uint32 keptLimit = 0;
 };
 
 struct WorkerRecord {
@@ -62,6 +72,7 @@ struct WorkerRecord {
 
 namespace rocks {
 namespace {
+using detail::KeptWorkerRecord;
 using detail::WorkerRecord;
 using detail::WorkerSlot;
 using detail::WorkerState;
@@ -82,12 +93,48 @@ void ReleaseState(WorkerState* state) noexcept {
         last = --state->references == 0;
     }
     if (last) {
-        ROCKS_ASSERT(state->workers == nullptr && state->first == nullptr);
+        ROCKS_ASSERT(state->workers == nullptr && state->first == nullptr &&
+                     state->kept == nullptr);
         Allocator* allocator = state->allocator;
         // 잠금·조건 변수는 파괴자가 없어(Docs/Design/Synchronization 8.1절) 상태는 trivially
         // destructible이다. 저장소를 돌려주면 수명이 끝난다.
         static_assert(IsTriviallyDestructibleV<WorkerState>);
         ROCKS_ASSERT(allocator->Deallocate(state));
+    }
+}
+
+// gate 안에서 부른다. 빈 자리를 쥔다.
+void KeepStorage(WorkerState& state, void* storage) noexcept {
+    auto* kept = InitializeAt<KeptWorkerRecord>(storage);
+    kept->next = state.kept;
+    state.kept = kept;
+    ++state.keptCount;
+}
+
+// gate 안에서 부른다. 쥐고 있던 자리 하나를 꺼낸다. 없으면 null이다.
+void* TakeKeptStorage(WorkerState& state) noexcept {
+    KeptWorkerRecord* kept = state.kept;
+    if (kept != nullptr) {
+        state.kept = kept->next;
+        --state.keptCount;
+    }
+    return kept;
+}
+
+// 쥐고 있던 자리를 모두 돌려준다. 더 쥐지 않게 된(accepting이 거짓인) 뒤에 부른다.
+void DropKeptStorage(WorkerState& state) noexcept {
+    KeptWorkerRecord* kept;
+    {
+        platform::LockGuard lock(state.gate);
+        ROCKS_ASSERT(!state.accepting);
+        kept = state.kept;
+        state.kept = nullptr;
+        state.keptCount = 0;
+    }
+    while (kept != nullptr) {
+        KeptWorkerRecord* next = kept->next;
+        ROCKS_ASSERT(state.allocator->Deallocate(kept));
+        kept = next;
     }
 }
 
@@ -106,6 +153,16 @@ void ReleaseRecord(WorkerRecord* record) noexcept {
         // 실행 자원은 terminal 게시 전에 정리된다. 결과 handle 해제는 capture를 실행하지 않는다.
         ROCKS_ASSERT(!record->body && record->dependencyCount == 0);
         DestroyAt(record);
+        {
+            platform::LockGuard lock(state->gate);
+            if (state->accepting && state->keptCount < state->keptLimit) {
+                KeepStorage(*state, record);
+                // 받는 동안에는 scheduler가 state를 쥐고 있어 마지막 참조가 아니다.
+                ROCKS_ASSERT(state->references > 1);
+                --state->references;
+                return;
+            }
+        }
         ROCKS_ASSERT(state->allocator->Deallocate(record));
         ReleaseState(state);
     }
@@ -503,7 +560,7 @@ Result<void> WorkerScheduler::Start(WorkerSchedulerConfig config) noexcept {
         return Result<void>::Failure(ErrorCode::WrongThread);
     }
     if (config.workerCount == 0 || config.workerCount > 64 || config.maxInFlight == 0 ||
-        config.maxInFlight > 65536 || config.maxDependencies > 64) {
+        config.maxInFlight > 65536 || config.maxDependencies > 64 || config.keptRecords > 65536) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
     WorkerState* state;
@@ -551,6 +608,17 @@ Result<void> WorkerScheduler::Start(WorkerSchedulerConfig config) noexcept {
     if (!workerMemory) {
         return finish(workerMemory.Error());
     }
+    // 아직 worker도 제출도 없으므로 잠금 없이 적어도 되지만, 읽는 쪽과 같은 규칙을 지킨다.
+    for (uint32 index = 0; index < config.keptRecords; ++index) {
+        auto storage = allocator_.Allocate(sizeof(WorkerRecord), alignof(WorkerRecord));
+        if (!storage) {
+            DropKeptStorage(*state);
+            ROCKS_ASSERT(allocator_.Deallocate(workerMemory.Value()));
+            return finish(storage.Error());
+        }
+        platform::LockGuard lock(state->gate);
+        KeepStorage(*state, storage.Value());
+    }
     auto* workers = static_cast<WorkerSlot*>(workerMemory.Value());
     for (uint32 index = 0; index < config.workerCount; ++index) {
         InitializeAt<WorkerSlot>(&workers[index]);
@@ -562,6 +630,7 @@ Result<void> WorkerScheduler::Start(WorkerSchedulerConfig config) noexcept {
         state->workerCount = config.workerCount;
         state->capacity = config.maxInFlight;
         state->maxDependencies = config.maxDependencies;
+        state->keptLimit = config.keptRecords;
         state->starting = true;
         state->stopping = false;
     }
@@ -600,6 +669,7 @@ Result<void> WorkerScheduler::Start(WorkerSchedulerConfig config) noexcept {
             state->workers = nullptr;
             state->workerCount = 0;
         }
+        DropKeptStorage(*state);
         DestroyWorkerStorage(*state, workers, config.workerCount);
         return finish(ErrorCode::DependencyFailed);
     }
@@ -620,6 +690,7 @@ Result<WorkerTaskHandle> WorkerScheduler::Submit(Function<void(WorkerTaskContext
     WorkerState* state;
     WorkerRecord* retained[64]{};
     uint32 count = 0;
+    void* storage = nullptr;
     {
         platform::LockGuard ownerLock(lifecycleGate_);
         state = state_;
@@ -668,18 +739,22 @@ Result<WorkerTaskHandle> WorkerScheduler::Submit(Function<void(WorkerTaskContext
         }
         ++state->references; // 예약에서 record로 이전할 control 수명
         ++state->reservations;
+        storage = TakeKeptStorage(*state);
     }
     SubmitScope scope(state);
-    auto memory = state->allocator->Allocate(sizeof(WorkerRecord), alignof(WorkerRecord));
-    if (!memory) {
-        for (uint32 index = 0; index < count; ++index) {
-            ReleaseRecord(retained[index]);
+    if (storage == nullptr) {
+        auto memory = state->allocator->Allocate(sizeof(WorkerRecord), alignof(WorkerRecord));
+        if (!memory) {
+            for (uint32 index = 0; index < count; ++index) {
+                ReleaseRecord(retained[index]);
+            }
+            EndReservation(*state);
+            ReleaseState(state);
+            return Result<WorkerTaskHandle>::Failure(memory.Error());
         }
-        EndReservation(*state);
-        ReleaseState(state);
-        return Result<WorkerTaskHandle>::Failure(memory.Error());
+        storage = memory.Value();
     }
-    WorkerRecord* record = InitializeAt<WorkerRecord>(memory.Value(), *state);
+    WorkerRecord* record = InitializeAt<WorkerRecord>(storage, *state);
     record->dependencyCount = count;
     record->lane = options.lane;
     for (uint32 index = 0; index < count; ++index) {
@@ -725,6 +800,7 @@ Result<WorkerTaskHandle> WorkerScheduler::Submit(Function<void(WorkerTaskContext
 
 Result<WorkerTaskEvent> WorkerScheduler::TryCreateEvent() noexcept {
     WorkerState* state;
+    void* storage = nullptr;
     {
         platform::LockGuard ownerLock(lifecycleGate_);
         state = state_;
@@ -743,16 +819,20 @@ Result<WorkerTaskEvent> WorkerScheduler::TryCreateEvent() noexcept {
         }
         ++state->references; // 예약에서 record로 이전할 control 수명
         ++state->reservations;
+        storage = TakeKeptStorage(*state);
     }
     // Submit과 같은 예약 절차다(할당은 gate 밖, 할당기 재진입 Shutdown 검사 포함).
     SubmitScope scope(state);
-    auto memory = state->allocator->Allocate(sizeof(WorkerRecord), alignof(WorkerRecord));
-    if (!memory) {
-        EndReservation(*state);
-        ReleaseState(state);
-        return Result<WorkerTaskEvent>::Failure(memory.Error());
+    if (storage == nullptr) {
+        auto memory = state->allocator->Allocate(sizeof(WorkerRecord), alignof(WorkerRecord));
+        if (!memory) {
+            EndReservation(*state);
+            ReleaseState(state);
+            return Result<WorkerTaskEvent>::Failure(memory.Error());
+        }
+        storage = memory.Value();
     }
-    WorkerRecord* record = InitializeAt<WorkerRecord>(memory.Value(), *state);
+    WorkerRecord* record = InitializeAt<WorkerRecord>(storage, *state);
     record->external = true;
     record->trace = TraceCreateTask();
     bool accepted = false;
@@ -951,6 +1031,7 @@ Result<void> WorkerScheduler::Shutdown(WorkerShutdownMode mode) noexcept {
             state->workers = nullptr;
             state->workerCount = 0;
         }
+        DropKeptStorage(*state);
         DestroyWorkerStorage(*state, workers, count);
     }
     {

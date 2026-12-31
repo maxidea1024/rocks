@@ -15,11 +15,13 @@ using namespace rocks;
 namespace static_mesh_cook_polyte_tests_file {
 
 using rocks::test::mesh_cook_nugget_test::NuggetScene;
+using rocks::test::static_mesh_cook_test::BuildSceneBounds;
 using rocks::test::static_mesh_cook_test::CookAndLoad;
 using rocks::test::static_mesh_cook_test::CookOut;
 using rocks::test::static_mesh_cook_test::CookScene;
 using rocks::test::static_mesh_cook_test::Loaded;
 using rocks::test::static_mesh_cook_test::SceneDependencies;
+using rocks::test::static_mesh_cook_test::SceneMeshDependencies;
 
 namespace {
 
@@ -486,6 +488,34 @@ TEST(StaticMeshCookPolyte_DisplacesTheMesh) {
     REQUIRE(mesh != nullptr);
     CHECK(unused.opens == 0 && !mesh->polyte.IsPresent());
     CHECK(Near(mesh->renderData.box.max.x, 50.0, 0.1));
+}
+
+// 쿠킹하지 않고 구한 상자도 민 모양을 담고 쿠킹한 값과 bit까지 같다(BuildStaticMeshBounds).
+TEST(StaticMeshCookPolyte_BuildsDisplacedBounds) {
+    CookScene scene;
+    REQUIRE(scene.ready && MakeDisplacedSphere(scene, 72, true));
+    StaticMeshCookProcessor processor;
+    for (const bool isPushed : {true, false}) {
+        REQUIRE(scene.Edit([&](StaticMesh& value) noexcept {
+            value.virtualGeometry.enabled = isPushed;
+            return true;
+        }));
+        SceneDependencies dependencies(scene);
+        CookOut out(scene.allocator);
+        Loaded loaded;
+        REQUIRE(scene.Cook(processor, out, nullptr, false, &dependencies) &&
+                scene.Load(out.sink.Bytes(), loaded));
+        const StaticMesh* mesh = scene.LoadedMesh(loaded);
+        REQUIRE(mesh != nullptr);
+
+        SceneMeshDependencies opener(scene, dependencies);
+        auto built = BuildSceneBounds(scene, opener);
+        REQUIRE(built);
+        const StaticMeshRenderData& data = mesh->renderData;
+        CHECK(built.Value().boxMin == data.box.min && built.Value().boxMax == data.box.max);
+        CHECK(built.Value().sphereRadius == data.sphereRadius);
+        CHECK((built.Value().boxMax.x > 50.5) == isPushed);
+    }
 }
 
 // 줄여서 만드는 뒤 LOD는 민 대체 메시를 줄이고, 자기 원본을 가진 LOD는 밀지 않는다. 장치가 없는

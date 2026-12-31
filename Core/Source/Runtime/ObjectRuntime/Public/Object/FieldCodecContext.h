@@ -368,6 +368,16 @@ public:
         frame_->index = index;
     }
 
+    // 안쪽 멤버 scope를 연 채로 원소 index를 바꾼다. 묶음 배열은 멤버 하나를 정해 두고 모든 원소를
+    // 도므로 원소가 안쪽에서 바뀐다. 원소가 아닌 것을 다루기 전에 ClearNested로 되돌린다.
+    void SetNested(uint32 index) noexcept {
+        frame_->index = index;
+    }
+
+    void ClearNested() noexcept {
+        frame_->index = FieldCodecFrame::NoIndex;
+    }
+
 private:
     FieldCodecContext& context_;
     FieldCodecFrame* frame_;

@@ -2,7 +2,6 @@
 
 #include "NetOriginWire.h"
 #include "NetReplicationLog.h"
-#include "NetStateWire.h"
 
 #include <Core/Text/NamePool.h>
 #include <NetBase/NetMemory.h>
@@ -15,113 +14,14 @@
 
 namespace rocks::net {
 
-namespace {
-
-constexpr uint32 KnownWordBits = 64;
-
-bool TestKnown(const Array<uint64>& known, uint32 number) noexcept {
-    const usize word = number / KnownWordBits;
-    return word < known.Size() && (known[word] >> (number % KnownWordBits) & 1) != 0;
-}
-
-Result<void> SetKnown(Array<uint64>& known, uint32 number) noexcept {
-    const usize word = number / KnownWordBits;
-    if (word >= known.Size()) {
-        if (auto grown = known.TryResize(word + 1); !grown) {
-            return grown;
-        }
-    }
-
-    known[word] |= uint64{1} << (number % KnownWordBits);
-    return Result<void>::Success();
-}
-
-} // namespace
-
 NetServerReferences::NetServerReferences(const NetServerReplication& replication,
                                          ObjectRegistry& registry,
                                          const ObjectAccessContext& access,
                                          const NetSchemaTable& table, NetPlacedDirectory* directory,
                                          uint32 indexBits, uint32 maxTokens) noexcept
     : NetPartialReferences(registry.Names()), replication_(&replication), registry_(&registry),
-      access_(access), table_(&table), tokens_(maxTokens), defined_(NetAllocator()),
-      inFrame_(NetAllocator()), warned_(NetAllocator()), directory_(directory),
-      indexBits_(indexBits) {
-}
-
-void NetServerReferences::MarkKnown(Array<uint64>& known, uint32 number) noexcept {
-    (void)SetKnown(known, number);
-}
-
-void NetServerReferences::BeginFrame(const Array<uint64>& known, NetStatBlock* stats) noexcept {
-    recordStart_ = 0;
-    RollBackRecord();
-    known_ = &known;
-    stats_ = stats;
-    definitionBits_ = 0;
-    BeginRecord(0);
-}
-
-void NetServerReferences::BeginRecord(usize maxDefinitions) noexcept {
-    recordStart_ = defined_.Size();
-    recordLimit_ = maxDefinitions;
-    recordStartBits_ = definitionBits_;
-}
-
-void NetServerReferences::RollBackRecord() noexcept {
-    for (const uint32 number : RecordDefinitions()) {
-        inFrame_[number / KnownWordBits] &= ~(uint64{1} << (number % KnownWordBits));
-    }
-
-    (void)defined_.TryResize(recordStart_); // 줄이기는 실패하지 않는다
-    definitionBits_ = recordStartBits_;
-}
-
-bool NetServerReferences::TryDefine(uint32 number) noexcept {
-    if (defined_.Size() - recordStart_ >= recordLimit_ ||
-        !defined_.TryEnsureCapacity(defined_.Size() + 1) || !SetKnown(inFrame_, number)) {
-        return false;
-    }
-
-    (void)defined_.TryPushBack(number);
-    return true;
-}
-
-void NetServerReferences::WriteToken(NetBitWriter& writer, const NetToken& token) noexcept {
-    const auto writeForm = [&](NetTokenForm form) noexcept {
-        writer.WriteBits(static_cast<uint8>(form), NetTokenFormBits);
-    };
-    if (token.kind == NetTokenKind::None) {
-        writeForm(NetTokenForm::Null);
-        return;
-    }
-
-    const uint32 number = tokens_.FindOrAdd(token);
-    if (number != 0 && (TestKnown(*known_, number) || TestKnown(inFrame_, number))) {
-        writeForm(NetTokenForm::Known);
-        writer.WriteVarUInt(number);
-        return;
-    }
-
-    if (number == 0 && stats_ != nullptr) {
-        stats_->Add(StatReplTokensFull);
-    }
-
-    const usize start = writer.BitPosition();
-    const bool defines = number != 0 && TryDefine(number);
-    writeForm(defines ? NetTokenForm::Define : NetTokenForm::Literal);
-    if (defines) {
-        writer.WriteVarUInt(number);
-    }
-
-    if (token.kind == NetTokenKind::Name) {
-        const NameLease text = TextOf(token.name);
-        WriteTokenContent(writer, token, text.View());
-    } else {
-        WriteTokenContent(writer, token, {});
-    }
-
-    definitionBits_ += writer.BitPosition() - start;
+      access_(access), table_(&table), tokens_(maxTokens), warned_(NetAllocator()),
+      directory_(directory), indexBits_(indexBits) {
 }
 
 Result<NetObjectReference> NetServerReferences::FindObject(ObjectHandle object,
@@ -140,6 +40,22 @@ Result<NetObjectReference> NetServerReferences::FindObject(ObjectHandle object,
     }
 
     return placed;
+}
+
+NetObjectReference NetServerReferences::FindNoted(ObjectHandle object) const noexcept {
+    return replication_->FindReference(object);
+}
+
+bool NetServerReferences::IsNotedName(Name name) const noexcept {
+    return tokens_.Find(NetToken::Of(name)) != 0;
+}
+
+bool NetServerReferences::IsNotedAsset(AssetId asset) const noexcept {
+    return tokens_.Find(NetToken::Of(NetTokenKind::Asset, asset.value)) != 0;
+}
+
+bool NetServerReferences::IsNotedClass(TypeId type) const noexcept {
+    return tokens_.Find(NetToken::Of(NetTokenKind::Class, type)) != 0;
 }
 
 Result<NetObjectReference> NetServerReferences::FindPlaced(ObjectHandle object) noexcept {
@@ -182,6 +98,8 @@ Result<NetObjectReference> NetServerReferences::FindPlaced(ObjectHandle object) 
     if (auto seen = placed_.See(number.Value(), object); !seen) {
         return Found::Failure(seen.Error());
     }
+
+    Note(NetToken::Of(name.Value()));
 
     return Found::Success(NetObjectReference{.part = number.Value()});
 }
@@ -305,41 +223,40 @@ void NetServerReferences::WarnUnreplicated(ObjectHandle object) noexcept {
                  NetTypeName(type.Value()));
 }
 
-void NetServerReferences::WriteObject(NetBitWriter& writer,
-                                      const NetObjectReference& reference) noexcept {
-    if (!reference.IsPlaced()) {
-        WriteObjectReference(writer, reference, indexBits_);
+Result<void> NetServerReferences::CheckName(Name name) noexcept {
+    const NetToken token = NetToken::Of(name);
+    if (tokens_.Find(token) != 0) {
+        return Result<void>::Success();
+    }
+
+    auto valid = ValidateNameFieldToken(names_, name, NetAllocator());
+    if (valid) {
+        Note(token);
+    }
+
+    return valid;
+}
+
+void NetServerReferences::Note(const NetToken& token) noexcept {
+    if (isChecking_ || token.kind == NetTokenKind::None) {
         return;
     }
 
-    // 자리 0은 쓰지 않으므로 표지로 쓴다. 번호로 가리키는 보통의 참조는 길어지지 않는다.
-    writer.WriteBool(true);
-    writer.WriteBits(0, indexBits_);
-    WriteToken(writer, NetToken::Of(placed_.At(reference.part).name));
+    if (tokens_.FindOrAdd(token) == 0 && stats_ != nullptr) {
+        stats_->Add(StatReplTokensFull);
+    }
 }
 
-Result<void> NetServerReferences::CheckName(Name name) noexcept {
-    return tokens_.Contains(NetToken::Of(name))
-               ? Result<void>::Success()
-               : ValidateNameFieldToken(names_, name, NetAllocator());
+void NetServerReferences::NoteAsset(AssetId asset) noexcept {
+    Note(NetToken::Of(NetTokenKind::Asset, asset.value));
 }
 
-void NetServerReferences::WriteName(NetBitWriter& writer, Name name) noexcept {
-    WriteToken(writer, NetToken::Of(name));
+void NetServerReferences::NoteClass(TypeId type) noexcept {
+    Note(NetToken::Of(NetTokenKind::Class, type));
 }
 
-void NetServerReferences::WriteAsset(NetBitWriter& writer, AssetId asset) noexcept {
-    WriteToken(writer, NetToken::Of(NetTokenKind::Asset, asset.value));
-}
-
-void NetServerReferences::WriteClass(NetBitWriter& writer, TypeId type) noexcept {
-    WriteToken(writer, NetToken::Of(NetTokenKind::Class, type));
-}
-
-void NetServerReferences::WriteOrigin(NetBitWriter& writer,
-                                      const NetObjectOrigin& origin) noexcept {
-    WriteToken(writer, PrefabToken(origin));
-    WriteOriginPlace(writer, origin);
+void NetServerReferences::NoteOrigin(const NetObjectOrigin& origin) noexcept {
+    Note(PrefabToken(origin));
 }
 
 } // namespace rocks::net

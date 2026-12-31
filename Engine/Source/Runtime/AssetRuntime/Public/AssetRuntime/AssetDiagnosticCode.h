@@ -552,6 +552,13 @@ enum class AssetDiagnosticCode : uint16 {
     PlumeRendererStaticValueOutdated,
     PlumeCookOutTagStale,
     PlumeRendererExcludedReferences,
+    // Polyte 메시의 쿠킹 경고 둘이다(Docs/Design/Polyte 3.6·11.3절 — 수는 로그). 조립 메시에서
+    // 부품의 붙임이 거친 단계로 합쳐지지 않아 멀리서도 부품마다 그린다(PolyteAssemblyPart, setting
+    // = 부품 번호. 0xFFFFFFFF면 아주 작은 부품이 지나치게 많아 메시에 굽지 못했다). 대체 메시를
+    // 설정대로 만들지 못했다(PolyteFallbackLimited, setting = 남긴 삼각형의 비율, %. 조립 메시가
+    // 너무 커서 상한까지 줄였을 때다. 0이면 모두 없어져 원본을 그대로 쓴다).
+    PolyteAssemblyPart,
+    PolyteFallbackLimited,
     // 쿠킹한 결과에 대상의 게임이 모르는 플러그인 타입이 들었다(오류 — Docs/Design/BuildTargets
     // 3.15절 BD66, related = AssetId{TypeId}). 에셋과 플러그인의 이름은 영어 로그로 남는다.
     TypeNotInGame

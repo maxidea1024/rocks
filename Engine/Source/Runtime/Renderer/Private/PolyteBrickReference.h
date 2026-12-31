@@ -38,6 +38,9 @@ public:
         const Transform& transform;
         const SkinPose& pose;
         const SplineMeshReference& bend;
+        // 조립 메시의 부품이면 붙임의 변환(AttachmentReference::Posed)이고, 아니면 null이다. 있으면
+        // pose를 쓰지 않는다.
+        const SkinMatrix* attachment = nullptr;
     };
 
     // index는 cluster.brickCount보다 작아야 한다. place는 목록 항목의 cluster 자리다. 오류: 본

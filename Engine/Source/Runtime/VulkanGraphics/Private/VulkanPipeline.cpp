@@ -377,6 +377,8 @@ PipelineBinding MapBinding(const PipelineSlotBinding& slot) noexcept {
     out.slot = slot.slot;
     out.stage = ConstantBufferStageIndex(slot.stage);
     out.pair = slot.pair;
+    out.shape = slot.shape;
+    out.component = slot.component;
     const bool typed = slot.shape == shader::ShaderResourceShape::TypedBuffer;
     switch (slot.role) {
     case PipelineSlotRole::Texture:

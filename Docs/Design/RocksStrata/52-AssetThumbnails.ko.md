@@ -106,7 +106,7 @@ AssetThumbnailService (EditorFramework, 셸이 하나 가짐)
 - 에셋 객체가 필요한 일감은 `AssetThumbnailArgs::assets`(viewport `AssetManager`)로 비동기 로드한다. 저장하지 않은 변경도 이 길로 보인다(50장).
 - 쿠킹 결과에 없는 원본이 필요한 일감은 `AssetThumbnailArgs::packages`(편집 패키지 집합)를 잠깐 연다. 열려 있지 않던 패키지는 같은 호출 안에서 `CloseTemporary`로 닫는다. 이미 열려 있으면 저장하지 않은 모습을 읽는다.
 - 오래 걸리는 읽기와 계산은 `AssetThumbnailArgs::work`로 서비스의 워커에 맡긴다. 워커는 처음 맡길 때 하나를 띄운다. 맡긴 함수는 일감을 가리키지 않고 재료를 나누어 쥔다. 일감을 놓으면 취소만 요청하고 기다리지 않는다. 그 함수가 부서질 때까지 서비스가 등록한 모듈의 lease를 쥔다. 편집기를 닫을 때는 취소하고 워커가 멈추기를 기다린다.
-- 에셋이나 폴더를 옮기기 전에도 맡긴 계산을 취소하고 기다린다(`EditorPackageSet::SetOutsideReadStop`). Windows는 안의 파일이 열려 있는 폴더의 이름을 바꾸지 못한다. 만들던 그림은 다음 Tick에 다시 시작한다.
+- 에셋이나 폴더를 옮기기 전에도 맡긴 계산을 취소하고 기다린다(`EditorPackageSet::AddOutsideReadStop`). Windows는 안의 파일이 열려 있는 폴더의 이름을 바꾸지 못한다. 만들던 그림은 다음 Tick에 다시 시작한다.
 - 워커를 쓴 일감이 실패했으면 색인이 바뀔 때 같은 키로도 다시 해 본다. 키는 경로를 보지 않으므로, 읽던 파일이 옮겨져 실패한 것을 내용만으로는 알 수 없다.
 - 편집본은 없지만 패키지에 저장하지 않은 변경이 있으면(편집본을 쓰지 못한 때) 그림을 파일에 쓰지 않는다.
 

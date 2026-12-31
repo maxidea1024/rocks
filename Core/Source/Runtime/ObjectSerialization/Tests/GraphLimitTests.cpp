@@ -12,6 +12,9 @@ using namespace rocks;
 
 namespace limit_fixture {
 
+// 배열 넷이 기본 원소 누계를 꼭 채우는 원소 수다.
+constexpr usize QuarterElements = ObjectGraphLimits{}.maxTotalElements / 4;
+
 // 원소 struct다(멤버 둘 — Record 하나에 TLV 둘).
 struct Pair {
     uint32 x = 0;
@@ -84,6 +87,7 @@ namespace {
 
 using limit_fixture::ArrayOf;
 using limit_fixture::Pair;
+using limit_fixture::QuarterElements;
 using limit_fixture::Scalar;
 
 constexpr TypeId TextNodeId{0x474c4d43ULL, 1};
@@ -383,7 +387,7 @@ Result<ObjectHandle> NewChain(ObjectRegistry& registry, Array<RootRef<CountsNode
     return Result<ObjectHandle>::Success(roots[0].Handle());
 }
 
-// 외부 참조 원소 상한 fixture다: 집합 밖 대상 target 하나와 RefsNode 넷(원소 MaxArrayElements개가
+// 외부 참조 원소 상한 fixture다: 집합 밖 대상 target 하나와 RefsNode 넷(원소 QuarterElements개가
 // 모두 target — 넷의 합이 maxTotalElements)을 한 트랜잭션으로 만들고 roots에 쥔다(roots[0] =
 // target, roots[1..4] = 노드).
 Result<void> NewExternalFixture(ObjectRegistry& registry, Allocator& allocator,
@@ -395,7 +399,7 @@ Result<void> NewExternalFixture(ObjectRegistry& registry, Allocator& allocator,
     }
 
     Array<ObjectHandle> targets(allocator);
-    if (auto resized = targets.TryResize(MaxArrayElements); !resized) {
+    if (auto resized = targets.TryResize(QuarterElements); !resized) {
         return resized;
     }
 
@@ -545,7 +549,7 @@ TEST(GraphLimit_ValueBytesBoundary) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-// 원소 상한을 채운 fixture(결정 5): bool 배열 넷 × MaxArrayElements = maxTotalElements가 기본
+// 원소 상한을 채운 fixture(결정 5): bool 배열 넷 × QuarterElements = maxTotalElements가 기본
 // 한도로 저장·복원된다.
 TEST(GraphLimit_MaximumElementsWithinDefaultWork) {
     SystemAllocator allocator;
@@ -564,12 +568,12 @@ TEST(GraphLimit_MaximumElementsWithinDefaultWork) {
                 FlagsNode& node = *borrowed.Value().Get().Value();
                 Array<bool>* arrays[] = {&node.a, &node.b, &node.c, &node.d};
                 for (Array<bool>* array : arrays) {
-                    REQUIRE(array->TryResize(MaxArrayElements));
-                    (*array)[MaxArrayElements - 1] = true;
+                    REQUIRE(array->TryResize(QuarterElements));
+                    (*array)[QuarterElements - 1] = true;
                 }
             }
 
-            CHECK(uint64{4} * MaxArrayElements == ObjectGraphLimits{}.maxTotalElements);
+            CHECK(uint64{4} * QuarterElements == ObjectGraphLimits{}.maxTotalElements);
             auto saved =
                 SaveObjectGraph(allocator, source, source.OwnerAccess(), made.Value().Handle());
             REQUIRE(saved);
@@ -580,7 +584,7 @@ TEST(GraphLimit_MaximumElementsWithinDefaultWork) {
                 target.Resolve<FlagsNode>(target.OwnerAccess(), loaded.Value().Handle());
             REQUIRE(borrowed);
             const FlagsNode& node = *borrowed.Value().Get().Value();
-            CHECK(node.d.Size() == MaxArrayElements && node.d[MaxArrayElements - 1] && !node.d[0]);
+            CHECK(node.d.Size() == QuarterElements && node.d[QuarterElements - 1] && !node.d[0]);
         }
 
         REQUIRE(source.Shutdown(source.OwnerAccess()));
@@ -649,7 +653,7 @@ TEST(GraphLimit_MaximumFieldsWithinDefaultWork) {
 }
 
 // 원소 상한을 외부 참조로 채운 fixture(결정 5 — Oe 위치 표 청구 포함): RefsNode 넷 ×
-// MaxArrayElements 원소 = maxTotalElements가 모두 집합 밖 대상 하나를 가리키는 그래프(외부 참조
+// QuarterElements 원소 = maxTotalElements가 모두 집합 밖 대상 하나를 가리키는 그래프(외부 참조
 // 4,194,304개 — 위치 표 16 MiB가 출력 약 16 MiB와 함께 바이트 누계에 든다)가 기본 한도로 저장되고,
 // 단계형 복원이 import 하나로 모든 원소를 잇는다.
 TEST(GraphLimit_MaximumExternalReferencesWithinDefaultWork) {
@@ -698,8 +702,8 @@ TEST(GraphLimit_MaximumExternalReferencesWithinDefaultWork) {
             REQUIRE(stage.ApplyFields(transaction, imports));
             auto last = transaction.Get<RefsNode>(stage.Nodes()[3]);
             REQUIRE(last);
-            CHECK(last.Value()->refs.Size() == MaxArrayElements &&
-                  last.Value()->refs[MaxArrayElements - 1] == imports[0]);
+            CHECK(last.Value()->refs.Size() == QuarterElements &&
+                  last.Value()->refs[QuarterElements - 1] == imports[0]);
         }
 
         REQUIRE(target.Shutdown(target.OwnerAccess()));

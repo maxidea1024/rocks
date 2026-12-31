@@ -1,7 +1,7 @@
 #pragma once
 
 // tile 입력을 Recast heightfield에 넣는다(Docs/Design/Navigation 2.3절 1, 11장): 삼각형,
-// heightfield의 tile 안 조각, 표면 아래 채우기.
+// 인스턴스 표면에서 tile에 닿는 인스턴스, heightfield의 tile 안 조각, 표면 아래 채우기.
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Error.h>
@@ -28,6 +28,9 @@ struct NavTileRasterInput {
     // 이 tile과 닿는 삼각형·heightfield 번호다.
     Span<const uint32> triangleNumbers;
     Span<const uint32> heightfieldNumbers;
+    // 이 tile과 닿는 인스턴스 칸 번호다(오름차순). geometry.instancedSurfaces의 칸을 차례로 이어
+    // 센다(13.2절).
+    Span<const uint32> cellNumbers;
 };
 
 // tile마다 다시 쓰는 작업 buffer다.
@@ -38,13 +41,15 @@ struct NavTileRasterBuffers {
     Array<unsigned char> areas;
     Array<float> sliceVertices;
     Array<int> sliceTriangles;
+    // 표면 하나에서 이 tile에 닿는 인스턴스 번호다.
+    Array<uint32> instances;
     // 채우기를 막은 칸이다(행 우선, 0이 아니면 막음).
     Array<uint8> fillMask;
 };
 
-// 입력을 solid(빈 heightfield — config의 크기·범위)에 넣는다. 차례는 채우지 않는 삼각형, 채우지
-// 않는 heightfield(번호 차례), 채우는 것이다(11.2절). 오류: OutOfMemory(할당 실패 — Recast 안의
-// 실패는 Recast 로그에도 남는다).
+// 입력을 solid(빈 heightfield — config의 크기·범위)에 넣는다. 차례는 채우지 않는 삼각형,
+// 인스턴스(번호 차례), heightfield(번호 차례), 채우는 것이다(11.2·13.2절). 오류: OutOfMemory(할당
+// 실패 — Recast 안의 실패는 Recast 로그에도 남는다).
 ErrorCode RasterizeTileInput(rcContext& context, const rcConfig& config,
                              const NavTileRasterInput& input, NavTileRasterBuffers& buffers,
                              rcHeightfield& solid) noexcept;

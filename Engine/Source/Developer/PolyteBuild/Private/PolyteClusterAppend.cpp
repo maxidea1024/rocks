@@ -14,7 +14,11 @@ namespace polyte_cluster_append {
 // cluster를 이보다 작게는 크기 때문에 나누지 않는다(2.3절).
 constexpr uint32 MinTriangles = 96;
 
-void MeasureCluster(const PolyteClusterSet& set, PolyteCluster& cluster) noexcept {
+} // namespace polyte_cluster_append
+
+} // namespace
+
+void MeasurePolyteCluster(const PolyteClusterSet& set, PolyteCluster& cluster) noexcept {
     const Span<const Vec3> positions = set.Positions(cluster);
     cluster.boxMin = positions[0];
     cluster.boxMax = positions[0];
@@ -29,6 +33,7 @@ void MeasureCluster(const PolyteClusterSet& set, PolyteCluster& cluster) noexcep
 
     cluster.sphere = EnclosePoints(positions);
     cluster.lodSphere = cluster.sphere;
+    cluster.surfaceArea = 0.0f;
     const Span<const uint8> triangles = set.Triangles(cluster);
     float edgeSquared = 0.0f;
     for (usize first = 0; first < triangles.Size(); first += 3) {
@@ -43,10 +48,6 @@ void MeasureCluster(const PolyteClusterSet& set, PolyteCluster& cluster) noexcep
 
     cluster.edgeLength = math::Sqrt(edgeSquared);
 }
-
-} // namespace polyte_cluster_append
-
-} // namespace
 
 MeshClusterLimits PolyteClusterLimits() noexcept {
     MeshClusterLimits limits;
@@ -128,7 +129,7 @@ Result<void> AppendPolyteClusters(const WorkMesh& work, const MeshClusterList& l
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
-        polyte_cluster_append::MeasureCluster(set, cluster);
+        MeasurePolyteCluster(set, cluster);
         if (!set.clusters.TryPushBack(cluster)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }

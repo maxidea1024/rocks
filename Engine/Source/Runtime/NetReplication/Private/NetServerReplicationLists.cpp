@@ -77,7 +77,7 @@ Result<void> NetServerReplication::DescribeScope(const NetObjectTextOptions& opt
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    if (sending_) {
+    if (IsSending()) {
         return out.TryAppend(NetJudgingText);
     }
 
@@ -212,7 +212,7 @@ Result<void> NetServerReplication::DescribeGrid(const NetObjectTextOptions& opti
     using net_lists_detail::Placed;
     using net_lists_detail::Ranked;
     constexpr uint32 MaxListed = 10;
-    if (sending_) {
+    if (IsSending()) {
         return out.TryAppend(NetJudgingText);
     }
 
@@ -382,7 +382,7 @@ Result<void> NetServerReplication::DescribeGrid(const NetObjectTextOptions& opti
 }
 
 Result<void> NetServerReplication::DescribeFilters(StringBuilderBase& out) const noexcept {
-    if (sending_) {
+    if (IsSending()) {
         return out.TryAppend(NetJudgingText);
     }
 

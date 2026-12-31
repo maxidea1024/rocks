@@ -10,6 +10,9 @@
 #include <RendererShaders/PolyteShaderParameters.shaderparams.h>
 #include <RendererShaders/PolyteShaderTypes.h>
 #include <RendererShaders/RendererShaderTypes.h>
+#include <RendererShaders/VirtualShadowShaderParameters.h>
+#include <RendererShaders/VirtualShadowShaderParameters.shaderparams.h>
+#include <RendererShaders/VirtualShadowShaderTypes.h>
 
 // 머티리얼 메시 pass의 그리기 묶기 도구다(RendererMaterialDraw.h).
 namespace rocks::render {
@@ -33,11 +36,20 @@ graphics::PipelineBindingNames MeshPassBindingNames() noexcept {
     names.bufferViews[InstanceCustomDataSlot] = "sceneResources_instanceCustomData";
     names.writableTextures[VirtualTextureFeedbackSlot] = VirtualTextureFeedbackBoardName;
     names.bufferViews[LightmapTexelMarksSlot] = "lightmapTexelMarks";
+    names.bufferViews[VirtualShadowPagesSlot] = "forwardLight_virtualShadowPages";
+    return names;
+}
+
+graphics::PipelineBindingNames ShadowMaterialBindingNames() noexcept {
+    graphics::PipelineBindingNames names = MeshPassBindingNames();
+    names.bufferViews[VirtualShadowMapsSlot] = VirtualShadowMapsName;
+    names.bufferViews[VirtualShadowTableSlot] = VirtualShadowTableName;
+    names.writableTextures[VirtualShadowDepthsSlot] = VirtualShadowDepthsName;
     return names;
 }
 
 graphics::PipelineBindingNames PolyteMeshPassBindingNames() noexcept {
-    graphics::PipelineBindingNames names = MeshPassBindingNames();
+    graphics::PipelineBindingNames names = ShadowMaterialBindingNames();
     names.bufferViews[PolytePagesSlot] = "polytePages";
     names.bufferViews[PolyteVisibleSlot] = "polyteVisibleRead";
     names.bufferViews[PolyteBinStateSlot] = "polyteBinStateRead";
@@ -45,6 +57,7 @@ graphics::PipelineBindingNames PolyteMeshPassBindingNames() noexcept {
     names.bufferViews[PolyteSectionsSlot] = PolyteSectionsName;
     names.bufferViews[PolyteTessellationReadSlot] = PolyteTessellationReadName;
     names.bufferViews[PolyteDisplacementSlot] = PolyteDisplacementName;
+    names.bufferViews[PolyteAttachmentsSlot] = PolyteAttachmentsName;
     // 다층 저장의 base pass는 이 자리를 자기 이미지로 바꾼다.
     names.writableTextures[0] = PolyteVisibilityName;
     return names;
@@ -82,6 +95,12 @@ bool IsStaticLightingResource(const shader::ShaderBindingResource& resource) noe
     return false;
 }
 
+bool IsShadowMaterialExternalResource(const shader::ShaderBindingResource& resource) noexcept {
+    return IsMeshPassExternalResource(resource) ||
+           resource.structId ==
+               shader::ShaderParameterLayoutOf<VirtualShadowDrawParameters>().structId;
+}
+
 bool IsPolyteMeshPassExternalResource(const shader::ShaderBindingResource& resource) noexcept {
     return IsMeshPassExternalResource(resource) ||
            resource.structId ==
@@ -90,6 +109,30 @@ bool IsPolyteMeshPassExternalResource(const shader::ShaderBindingResource& resou
                shader::ShaderParameterLayoutOf<PolyteMaterialRasterParameters>().structId ||
            resource.structId ==
                shader::ShaderParameterLayoutOf<PolyteClusterListParameters>().structId;
+}
+
+Result<UniquePtr<ShaderResourceMap>>
+BuildPassResourceMap(Allocator& allocator, const shader::ShaderParameterLayout& layout,
+                     Span<const shader::ShaderBindingLayout* const> stages,
+                     const graphics::PipelineBindingNames& names, const char** reason) noexcept {
+    using Out = Result<UniquePtr<ShaderResourceMap>>;
+    auto map = ShaderResourceMap::Build(
+        allocator, layout, stages, names, reason,
+        [](const shader::ShaderBindingResource&) noexcept { return true; });
+    if (!map) {
+        return Out::Failure(map.Error());
+    }
+
+    bool used = false;
+    for (usize index = 0; index < map.Value().Table().Size(); ++index) {
+        used = used || !map.Value().PlacementsOf(index).IsEmpty();
+    }
+
+    if (!used) {
+        return Out::Success(UniquePtr<ShaderResourceMap>());
+    }
+
+    return UniquePtr<ShaderResourceMap>::TryMake(allocator, Move(map.Value()));
 }
 
 uint32 SlotOrNone(Result<uint32> slot) noexcept {

@@ -105,6 +105,7 @@ Result<void> RendererGpu::AddPolyteMaterialRaster(
 
     radia_lighting::GraphViews views(graph);
     polyte->polytePages.view = inputs.view->meshes->pages;
+    polyte->polyteAttachments.view = drawn.culled.attachments;
     polyte->polyteVisibleRead.view = views.Read(drawn.culled.visible);
     polyte->polyteBinStateRead.view = views.Read(clusters.bins);
     polyte->polyteSections.view = inputs.view->sections;
@@ -140,9 +141,11 @@ Result<void> RendererGpu::AddPolyteMaterialRaster(
     record.viewport = inputs.viewport;
     record.scissor = inputs.scissor;
     record.passName = "material raster";
-    auto added = graph.AddPass(
-        polyte_material_raster::PassName, GraphPassKind::Raster, GraphPassFlags::None, accesses,
-        [record](GraphPassContext& context) noexcept { polyte_bins::Execute(context, record); });
+    auto added =
+        graph.AddPass(polyte_material_raster::PassName, GraphPassKind::Raster, GraphPassFlags::None,
+                      accesses, [record](GraphPassContext& context) noexcept {
+                          (void)polyte_bins::Execute(context, record);
+                      });
     return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
 }
 

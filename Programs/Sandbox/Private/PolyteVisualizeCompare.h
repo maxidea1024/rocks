@@ -34,6 +34,10 @@ struct PolyteVisualizeImage {
     // Polyte page의 word와, GPU Scene 행마다의 셰이딩 bin이다.
     rocks::Span<const rocks::uint32> pages;
     rocks::Span<const rocks::uint32> bins;
+    // GPU Scene 행이 조립 메시인가와, 그 메시의 붙임 표(Docs/Design/Polyte 11.4.1절)의 word다.
+    // 조립 메시는 하나뿐이다.
+    rocks::Span<const bool> assemblies;
+    rocks::Span<const rocks::uint32> attachments;
     // Fallback만 쓴다. render 픽셀마다 보통 메시의 상자 안이면 PolyteFallbackInside, 경계에
     // 가까우면 PolyteFallbackUnsure이고, 안의 색이 fallbackColor다.
     rocks::Span<const rocks::uint8> fallback;

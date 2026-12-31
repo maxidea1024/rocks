@@ -696,7 +696,7 @@ TEST(NetGame_StagesFollowTheTick) {
         NetStage::SendFlush,      NetStage::ReceiveProcess, NetStage::SendPrepare,
         NetStage::SendCapture,    NetStage::SendApply,      NetStage::SendJudge,
         NetStage::SendApply,      NetStage::SendWrite,      NetStage::SendFlush,
-        NetStage::SendWrite,      NetStage::SendFinish,
+        NetStage::SendFinish,
     };
     REQUIRE(trace.Size() == sizeof(Expected) / sizeof(Expected[0]));
     for (usize index = 0; index < trace.Size(); ++index) {
@@ -791,7 +791,7 @@ TEST(NetGame_ConnectsByNameWithAPassword) {
             REQUIRE(table.engine->RunFrame().IsOk());
             ++tick;
             REQUIRE(server.session.Receive(tick));
-            REQUIRE(server.session.Send(tick));
+            CHECK(server.session.Send(tick));
             platform::YieldThread();
         }
 

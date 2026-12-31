@@ -14,6 +14,8 @@ struct PolyteSettings {
     // 거짓이면 스킨 메시는 Polyte 데이터가 있어도 보통 메시로 그린다(8장, UE
     // r.Nanite.AllowSkinnedMeshes).
     bool allowSkinned = true;
+    // 거짓이면 Polyte로 그릴 때도 원래 머티리얼을 쓴다(12장, UE r.Nanite.MaterialOverrides).
+    bool materialOverrides = true;
     // 스트리밍 page가 쓰는 GPU 메모리(MiB)다. 루트 page는 여기에 넣지 않는다(UE
     // r.Nanite.Streaming.StreamingPoolSize).
     uint32 streamingPoolMb = 512;

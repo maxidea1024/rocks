@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using Rocks.Build;
 using Rocks.Tooling.Checks;
@@ -160,6 +161,12 @@ internal static partial class SelfTests
             NoFailures(UnicodeTables.Check(options.Root));
             // 생성기는 결정적이다(두 번 만든 결과가 같은 byte).
             Verify.Equal(UnicodeTables.Generate(options.Root), UnicodeTables.Generate(options.Root), "Unicode table generator is not deterministic");
+        });
+        suite.Add("Policy.RepositoryUnicodeBlockTable", () =>
+        {
+            NoFailures(UnicodeBlockTableGenerator.Check(options.Root));
+            Verify.Equal(UnicodeBlockTableGenerator.Generate(options.Root), UnicodeBlockTableGenerator.Generate(options.Root),
+                "Unicode block table generator is not deterministic");
         });
         suite.Add("Policy.RepositoryMathTables", () =>
         {
@@ -436,6 +443,57 @@ internal static partial class SelfTests
             NoFailures(UnicodeTables.Check(temporary.Root));
             File.AppendAllText(temporary.FilePath(UnicodeTables.OutputPath), "// edited\n");
             Verify.That(UnicodeTables.Check(temporary.Root).Count == 1, "edited generated tables escaped audit");
+        });
+        suite.Add("Policy.UnicodeBlockTableDetectsEditsAndContractBreaks", () =>
+        {
+            // 없는 파일과 손으로 고친 파일, 그리고 형식 계약을 어긴 원본(manifest 해시는 맞춘다)을 잡는다.
+            string library = Path.Combine(ThirdPartyManifest.CoreThirdPartyRoot, UnicodeTables.LibraryName);
+            using TemporaryDirectory temporary = new();
+            foreach (string file in Directory.EnumerateFiles(Path.Combine(options.Root, library), "*", SearchOption.AllDirectories))
+            {
+                string relative = Path.GetRelativePath(options.Root, file).Replace('\\', '/');
+                Directory.CreateDirectory(Path.GetDirectoryName(temporary.FilePath(relative))!);
+                File.Copy(file, temporary.FilePath(relative));
+            }
+
+            Verify.That(UnicodeBlockTableGenerator.Check(temporary.Root).Count == 1, "a missing block table escaped audit");
+            Verify.That(UnicodeBlockTableGenerator.Run(temporary.Root, write: true), "generator must write a missing block table");
+            NoFailures(UnicodeBlockTableGenerator.Check(temporary.Root));
+            File.AppendAllText(temporary.FilePath(UnicodeBlockTableGenerator.OutputPath), "// edited\n");
+            Verify.That(UnicodeBlockTableGenerator.Check(temporary.Root).Count == 1, "an edited block table escaped audit");
+
+            string blocks = temporary.FilePath(Path.Combine(library, "ucd-18.0.0", "Blocks.txt"));
+            string manifest = temporary.FilePath(Path.Combine(library, "ThirdParty.json"));
+            string original = File.ReadAllText(blocks);
+            string originalManifest = File.ReadAllText(manifest);
+            string originalHash = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(blocks)));
+
+            void Expect(string expected)
+            {
+                IReadOnlyList<CheckFailure> failures = UnicodeBlockTableGenerator.Check(temporary.Root);
+                Verify.That(failures.Count == 1 && failures[0].Message.Contains(expected, StringComparison.Ordinal),
+                    $"the check must fail with '{expected}' but gave: {string.Join(" | ", failures.Select(failure => failure.Message))}");
+            }
+
+            File.WriteAllText(blocks, original + "\n");
+            Expect("differs from the manifest SHA-256");
+
+            void ExpectBroken(string line, string replacement, string expected)
+            {
+                Verify.That(original.Contains(line, StringComparison.Ordinal), $"Blocks.txt has no line '{line}'");
+                File.WriteAllText(blocks, original.Replace(line, replacement, StringComparison.Ordinal));
+                string hash = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(blocks)));
+                File.WriteAllText(manifest, originalManifest.Replace(originalHash, hash, StringComparison.Ordinal));
+                Expect(expected);
+            }
+
+            const string supplement = "0080..00FF; Latin-1 Supplement";
+            ExpectBroken(supplement, "0070..00FF; Latin-1 Supplement", "overlaps or precedes");
+            ExpectBroken(supplement, "0080..00FE; Latin-1 Supplement", "does not cover whole columns");
+            ExpectBroken(supplement, "00FF..0080; Latin-1 Supplement", "is reversed");
+            ExpectBroken(supplement, "0080..00FF; Basic Latin", "is listed twice");
+            ExpectBroken(supplement, "0080..00FF; Latin\"1", "unexpected character");
+            ExpectBroken(supplement, "0080..00FF", "is not a 'first..last; name' line");
         });
         suite.Add("Policy.UnicodeScriptsRejectContractBreaks", () =>
         {
@@ -754,6 +812,7 @@ internal static partial class SelfTests
         RegisterPluginPolicy(suite, options);
         RegisterModuleTypePolicy(suite, options);
         RegisterTestOnlyPolicy(suite, options);
+        RegisterTargetReachPolicy(suite, options);
         suite.Add("Policy.RepositoryInitializerListDeductions",
             () => NoFailures(PolicyChecks.InitializerListDeductions(options.Root)));
         suite.Add("Policy.InitializerListDeductionControls", () =>

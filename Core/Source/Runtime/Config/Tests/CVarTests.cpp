@@ -182,6 +182,21 @@ TEST(CVar_RegisterAssignsOneProcessIndex) {
     CHECK(ValueOf(first, "game.threads").signedInteger == 4);
 }
 
+// 한 번에 넘기는 핸들 수에는 한계가 없다. 엔진 렌더러는 한 호출로 295개를 넘기는데, fold 식으로
+// 검사하면 식 중첩 한계가 256인 Apple clang에서 컴파일되지 않았다. 이 시험은 컴파일만으로 그것을
+// 본다.
+template <usize... Indices>
+Result<void> RegisterRepeated(ConfigContext& context, IndexSequence<Indices...>) noexcept {
+    return context.Register((static_cast<void>(Indices), ShadowDistance)...);
+}
+
+TEST(CVar_RegisterTakesHundredsOfHandles) {
+    ConfigFixture fixture;
+    REQUIRE(RegisterRepeated(fixture.Context(), MakeIndexSequence<600>{}));
+    REQUIRE(fixture.Context().Sync());
+    CHECK(ValueOf(fixture, "render.shadow.distance").float32 == 8000.f);
+}
+
 // 같은 이름을 다른 핸들이 쓰면 같은 타입 AlreadyExists, 다른 타입 TypeMismatch다(독립 콘솔 설정·
 // 설정 struct 필드와의 충돌도 같다). 영역 표에 없는 이름은 InvalidArgument다. 넘긴 핸들을 모두
 // 검사한 뒤 등록하므로 하나라도 거부되면 아무것도 등록되지 않는다.

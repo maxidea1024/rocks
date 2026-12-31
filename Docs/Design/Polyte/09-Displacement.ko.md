@@ -81,6 +81,8 @@ HZB로 patch를 다시 보지는 않는다. cluster가 이미 그 시험을 지�
 
 view나 목록 묶음에 변위 bin이 하나라도 있을 때만 `PolyteTessellateGpu`가 돈다. 메인 view는 Main과 Post마다 한 번, 목록(5.8.1절)은 `AddLists`마다 한 번이다. 줄의 번호는 cluster 목록과 같다(메인 view는 bin, 깊이만 그리는 view는 `view 번호 · 칸 수 + 칸`).
 
+가상 그림자의 목록은 view 여럿이 줄 하나를 쓴다(줄 번호는 칸이다). 이때 줄의 변위 값은 거리 1 cm의 1 cm가 픽셀 하나이고 가까운 깊이가 1인 view의 것이고, 셰이더가 patch의 view로 바꾼다(`PolyteDisplacementInView`). 화면 밖인지는 view의 창으로 본다.
+
 | pass | 하는 일 |
 |---|---|
 | 지우기 | 카운터와 줄 상태를 0으로 지운다(raw 버퍼 지우기) |

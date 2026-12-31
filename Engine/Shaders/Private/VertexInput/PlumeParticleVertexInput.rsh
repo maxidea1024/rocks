@@ -180,9 +180,7 @@ MaterialInputs VertexInputGetMaterialInputs(VertexInputVaryings varyings, bool i
     inputs.svPosition = varyings.position;
     // UE는 래스터 위치에서 되구한 값을 쓴다(구 불투명도가 이 깊이를 읽는다).
     inputs.screenPosition = GpuSceneClipPosition(raster);
-    const float3 viewForward =
-        float3(translatedWorldToView[0].z, translatedWorldToView[1].z, translatedWorldToView[2].z);
-    inputs.cameraVector = MaterialPassIsOrthographicView() ? -viewForward : normalize(-translated);
+    inputs.cameraVector = MaterialPassIsOrthographicView() ? -MaterialPassViewForward() : normalize(-translated);
     // 양면 머티리얼이면 정적 메시와 같은 부호다(UE는 모든 정점 팩토리의 값을 덮어쓴다 — MaterialTemplate.ush:4713–4728).
 #if MATERIAL_TWO_SIDED
     inputs.twoSidedSign = MaterialPassTwoSidedSign(isFrontFace);

@@ -139,6 +139,36 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 - **`--snapshot`**: self-test처럼 숨긴 창·WARP 장치·배율 1로 셸을 조립해 몇 프레임 그린 뒤 캡처해 `Saved/RocksStrata/Shell.ppm`(현재 폴더 기준 — UiDemo `Saved/UiDemo`와 같은 자리)에 원자 교체로 쓴다(`WriteFileAtomically`). 사람 확인 자료이고 통과 기준이 아니다. 쓰기 실패는 원인 이름과 Error, 종료 코드 `SnapshotFailed`(10).
 - **ShaderCompileWorker 찾기**: 출력을 지정한 빌드(CI `/p:NativeOutput=X`)는 선행 타깃을 `X-shadercompileworker`에 둔다(빌드 도구 `SeparateTargetOutput`). `FindShaderCompileWorker`가 이 자리도 찾는다(ST3e에서 드러남 — 시험 `ShaderWorkerLocation*`).
 
+### 16.15 self-test를 고르고 나누기(개정 12)
+
+self-test는 창이 늘면서 한 번에 60분이 넘게 걸린다. 끝의 창 하나가 실패해도 처음부터 다시 돌려야 한다. 그래서 검사마다 이름을 붙이고, 고르고, 나누어 따로 돌린다. 인자가 없으면 앞과 같이 전부, 같은 차례로 돈다.
+
+| 인자(`--self-test`와 함께) | 뜻 |
+|---|---|
+| `--self-test-only=<이름,…>` | 이 검사만 돈다 |
+| `--self-test-skip=<이름,…>` | 이 검사를 뺀다. only와 함께 쓰면 고른 것에서 뺀다 |
+| `--self-test-part=<k>/<n>` | 고른 것을 n으로 나눈 k번째(1부터)만 돈다. n개를 모두 돌리면 빠지는 검사가 없다 |
+| `--self-test-list` | 고른 검사의 이름과 걸리는 시간(초)을 도는 차례로 알리고 끝낸다. 창과 장치를 만들지 않는다 |
+| `--self-test-folder=<폴더>` | self-test 프로젝트와 캡처를 둘 폴더다. 없으면 `Saved/RocksStrata`다. 여러 개를 함께 돌리면 저마다 다른 폴더를 준다 |
+
+- **이름.** `Tryout`, `Level.Viewport`, `NewAsset.StaticMesh`처럼 점으로 묶는다. 끝에 `*`를 쓰면 앞이 같은 것 모두다(`NewAsset.*`). 대소문자는 가리지 않는다. 어느 검사와도 맞지 않는 이름이 하나라도 있거나, 고른 것이 없거나, 인자의 값이 비었으면 그 이름을 Error로 알리고 `InvalidArguments`로 끝낸다. 오타 하나로 아무것도 검사하지 않고 통과하면 안 된다.
+- **기대는 검사.** 앞 검사가 만든 것을 쓰는 검사는 표의 `needs`에 그 이름을 적는다(둘까지). 고르면 함께 돈다. 기대는 검사를 skip으로 뺐으면 오류다. 기대는 것이 없으면 건너뛰지 않고 실패한다. Save Content 물음은 앞의 머티리얼 창 검사가 열어 둔 사본을 썼는데, 자기 사본을 만들도록 바꿔 따로 돌 수 있다.
+
+| 검사 | 기대는 것 |
+|---|---|
+| `SampleAssets` | `NewAsset.SoundGraph`가 만든 소리 에셋 |
+| `Level.Tryout`, `Level.Viewport` | 레벨에 끌어다 놓는, `NewAsset.SoundGraph`가 만든 소리 에셋 |
+| `Level.Tryout`, `Level.Picture`, `Level.Viewport` | `Level`이 만들어 연 레벨 |
+| `MeshPreview.SkeletalMesh`, `Sample.*` | `MeshPreview.Import`가 임포트한 스킨 메시 |
+
+- **나누기.** 표의 `seconds`(잰 시간)로 오래 걸리는 것부터, 그것을 더했을 때 가장 적게 걸리는 몫에 넣는다. 기대는 검사가 그 몫에 없으면 그 시간도 더해 센다. 그래서 비싼 것에 기대는 검사는 같은 몫으로 모이고, 싼 준비는 몫마다 되풀이된다. 같은 인자는 늘 같은 몫을 준다. `seconds`는 나누는 데만 쓰므로 틀려도 검사 결과는 같다. 몫이 비면 오류다.
+- **빠진 것을 알림.** 표에 없는 이름으로 묻거나, 골랐는데 돌지 않은 검사가 있으면 self-test가 실패한다. 표와 코드가 어긋난 채 검사가 조용히 사라지지 않는다.
+- **늘 하는 것.** 셸 구조 검사와 끝의 "열린 레벨이 없다" 검사는 고르지 않아도 한다. 다른 검사가 모두 그 위에 선다.
+- **사용자 프로젝트.** 콘텐츠를 바꾸는 검사(`scratchOnly`)는 self-test가 만든 프로젝트에서만 있다. 프로젝트를 준 실행에서 그 이름을 고르면 맞는 것이 없다는 오류다.
+- **되풀이 없애기.** 에셋 새로 고침 검사(`AssetRefresh`)는 메시가 보일 때까지 기다리려고 메시 편집기의 창 검사를 통째로 한 번 더 돌았다(200초). 로드가 끝날 때까지 기다리는 것으로 바꾼다. 그 창 검사는 `MeshPreview.StaticMesh`가 한다.
+- **함께 돌릴 때.** self-test는 폴더의 `SelfTest.lock`을 잠그고 돈다. 같은 폴더를 쓰는 self-test가 이미 돌고 있으면 그 프로젝트를 지우지 않고 오류로 끝낸다. 프로젝트와 캡처 말고 나누어 쓰는 것은 엔진 콘텐츠와 셰이더 캐시인데, 에디터 여러 개가 함께 쓰는 자리라 그대로 둔다. WARP는 CPU를 모두 쓰므로 프로세스 수만큼 빨라지지는 않는다.
+- **시험.** 고르기(그대로, `*`, 대소문자, 맞지 않는 이름, 빈 항목), 빼기, 기대는 것 더하기와 뺀 것에 기대는 오류, 나누기(모두 모으면 전부, 몫마다 기대는 것이 있음, 같은 답, 빈 몫, 틀린 글), 표의 이름이 겹치지 않고 `needs`가 앞에 있음, 돌지 않은 것 찾기를 EditorTests가 장치 없이 본다.
+
 ### 16.11 개정 기록
 
 | 개정 | 내용 |
@@ -154,3 +184,4 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 | 9 | 셸의 시작 단계 넘기기(16.14절 — 사용자 보고 "스플래시가 5–7%에서 한참 멈춘다"): `EditorShellArgs::enterStartupStage`로 장치 생성 직전 Shaders, lane 시작 뒤 FirstFrame. 셰이더 컴파일이 FirstFrame 첫머리에 문구 없이 묻혀 있었다 |
 | 10 | 16.5절 1·16.6절 STD300(사용자 보고 "자동 시험 끝에 빨강·초록 화면이 잠깐 보인다", 종료 때 사용 중 GPU 자원 해제): self-test가 창을 하나도 띄우지 않음, 그래픽 검증을 늘 켜고 오류가 있으면 실패, `--graphics-validation`·`--gpu-validation` |
 | 11 | 16.7절 CI: Editor 빌드와 self-test를 따로 된 job으로 나누고 셰이더 도구 셋을 받게 함(도구가 없어 self-test가 시작하지 못했다) |
+| 12 | self-test를 고르고 나누기(16.15절, 리뷰 반영: 둘에 기대는 검사, 폴더 잠금, 빈 값 오류): 검사마다 이름, `--self-test-only`·`--self-test-skip`·`--self-test-part`·`--self-test-list`·`--self-test-folder`, 기대는 검사, 빠진 검사 알림, 에셋 새로 고침 검사의 되풀이 없애기 |

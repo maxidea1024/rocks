@@ -352,12 +352,12 @@ Result<bool> Translator::ReferenceUserSceneTexture(StringView name, uint32& inde
 }
 
 Result<void> Translator::DeferError(IrValueId value, MaterialDiagnosticCode code, Guid node,
-                                    StringView message) noexcept {
+                                    StringView message, DeferredModelCondition models) noexcept {
     if (value == NoIrValue) {
         return Result<void>::Success();
     }
 
-    return deferred_.TryPushBack(DeferredError{value, code, node, message});
+    return deferred_.TryPushBack(DeferredError{value, code, node, message, models});
 }
 
 Result<void> Translator::CheckDeferred() noexcept {
@@ -392,7 +392,8 @@ Result<void> Translator::CheckDeferred() noexcept {
     }
 
     for (const DeferredError& error : deferred_) {
-        if (error.value >= values.Size() || !reached[error.value]) {
+        if (error.value >= values.Size() || !reached[error.value] ||
+            !error.models.Holds(shadingModels_)) {
             continue;
         }
 
@@ -2436,6 +2437,7 @@ Result<void> Translator::Run() noexcept {
     out_.module.Clear();
     out_.diagnostics.items.Clear();
     out_.userSceneTextures.Clear();
+    out_.physicalMaterialOutputs.Clear();
     out_.virtualTextureOutputMask = 0;
     out_.decalWrites = 0;
     out_.clearCoatBottomNormal = false;

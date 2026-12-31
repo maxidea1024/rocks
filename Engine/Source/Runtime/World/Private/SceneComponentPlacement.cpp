@@ -75,13 +75,12 @@ void SceneComponent::OnPlacementMarked(bool fromParent) noexcept {
         world.MarkActorMoved(MovedActor{.actor = GetOwner(),
                                         .teleported = teleported,
                                         .ownMoved = !fromParent,
-                                        .ownTeleported = teleported && !fromParent,
-                                        .isLoose = parent_.IsNull()});
+                                        .ownTeleported = teleported && !fromParent});
     }
 
     if (TransformTracking() == ComponentTransformTracking::WithParent ||
         (TransformTracking() == ComponentTransformTracking::Own && !fromParent)) {
-        world.MarkComponentMoved(Handle(), teleported);
+        world.MarkComponentMoved(MovedComponent{.component = Handle(), .teleported = teleported});
     }
 
 #if !ROCKS_BUILD_RELEASE
@@ -94,14 +93,20 @@ void SceneComponent::OnPlacementMarked(bool fromParent) noexcept {
 
 void SceneComponent::MarkOwnerMoved() noexcept {
     if (placementTracking_ != ActorTransformTracking::None && HasWorld()) {
-        GetWorld().MarkActorMoved(
-            MovedActor{.actor = GetOwner(), .ownMoved = true, .isLoose = parent_.IsNull()});
+        GetWorld().MarkActorMoved(MovedActor{.actor = GetOwner(), .ownMoved = true});
     }
 }
 
-void SceneComponent::MarkWeldChanged() noexcept {
-    MarkOwnerMoved();
-    if (TransformTracking() >= ComponentTransformTracking::Own && HasWorld()) {
+void SceneComponent::MarkRelinked() noexcept {
+    if (!HasWorld()) {
+        return;
+    }
+
+    if (placementTracking_ != ActorTransformTracking::None) {
+        GetWorld().MarkActorMoved(GetOwner());
+    }
+
+    if (TransformTracking() >= ComponentTransformTracking::Own) {
         GetWorld().MarkComponentMoved(Handle());
     }
 }
@@ -133,6 +138,7 @@ void SceneComponent::UnlinkParent() noexcept {
     parent_ = {};
     attachParent_ = {};
     attachSocket_.Clear();
+    MarkRelinked();
     world.MarkAttachedMoved(self);
     NoteParentChanged();
 }
@@ -210,6 +216,11 @@ Result<void> SceneComponent::ApplyReceivedPlacement(const ReceivedPlacement& pla
         absoluteLocation_ = placement.absoluteLocation;
         absoluteRotation_ = placement.absoluteRotation;
         absoluteScale_ = placement.absoluteScale;
+        if (flagged) {
+            MarkRelinked();
+            GetWorld().MarkAttachedMoved(Handle());
+        }
+
         WritePlacement(placement.transform);
     }
 

@@ -1,5 +1,6 @@
 #include <Renderer/PolyteCullReference.h>
 
+#include "PolyteAttachmentReference.h"
 #include "PolyteReferenceTransform.h"
 #include "PolyteSkinReference.h"
 
@@ -134,10 +135,12 @@ private:
         uint32 node = 0;
         uint32 level = 0;
         PolyteCullAnswer answer = PolyteCullAnswer::No;
+        uint32 attachment = 0;
     };
 
     Result<void> VisitSlot(const Visit& visit, uint32 slot) noexcept;
-    Result<void> VisitCluster(uint32 place, PolyteCullAnswer answer) noexcept;
+    Result<void> VisitCluster(uint32 place, uint32 attachment, const AttachmentReference& placed,
+                              PolyteCullAnswer answer) noexcept;
     Result<void> RequestPages(uint32 range, PolyteCullAnswer answer) noexcept;
     Projected ProjectSphere(const Vec3d& center, double radius) const noexcept;
     // 메시 local 상자를 휘어 본다. TestBentBox는 이미 휜 상자를 본다.
@@ -154,6 +157,7 @@ private:
     // 지금 후보의 것이다.
     PolyteCullCandidate candidate_;
     const PolyteCullView* view_ = nullptr;
+    const shader::ShaderFloat4* row_ = nullptr;
     Object object_;
     SkinPose pose_;
     Box whole_;
@@ -180,6 +184,7 @@ Result<void> Selector::Run(const PolyteCullCandidate& candidate) noexcept {
         pixels * double{inputs_.settings.streamingQuality} / inputs_.settings.maxPixelsPerEdge;
     hardwareScale_ = pixels / inputs_.settings.minPixelsPerEdgeHardware;
     const shader::ShaderFloat4* row = &inputs_.scene[entry];
+    row_ = row;
     auto bend = LoadBend(row, inputs_.instanceCustomData);
     if (!bend) {
         return Result<void>::Failure(bend.Error());
@@ -249,16 +254,27 @@ Result<void> Selector::VisitSlot(const Visit& visit, uint32 slot) noexcept {
     const uint32 info =
         words[layout::PolyteNodeChildInfo + slot * layout::PolyteNodeChildInfoWords + 1];
     const bool interior = (info & layout::PolyteNodeInterior) != 0;
-    const bool loaded = interior || extent[3] != layout::PolyteNodeNotLoaded;
+    // 문은 안쪽 칸이지만 그 묶음의 page와 오차를 갖는 잎처럼 본다(11.4절).
+    const bool grouped = !interior || (info & layout::PolyteNodeGate) != 0;
+    const bool loaded = extent[3] != layout::PolyteNodeNotLoaded;
     if (info == 0 || (!loaded && requests_ == nullptr)) {
         return Result<void>::Success();
     }
 
+    const auto opened =
+        AttachmentReference::Open(row_, inputs_.tables.attachments, visit.attachment);
+    if (!opened) {
+        return Result<void>::Failure(opened.Error());
+    }
+
+    const AttachmentReference& placed = opened.Value();
     const Projected projected = ProjectSphere(
-        Vec3d(FloatOf(sphere[0]), FloatOf(sphere[1]), FloatOf(sphere[2])), FloatOf(sphere[3]));
-    const double threshold = lodScale_ * object_.smallestAxis * HalfOf(center[3] >> 16);
-    const PolyteCullAnswer coarse = GreaterScaled(
-        projected.scale * (interior ? InteriorScale : 1.0), threshold, inputs_.relativeTolerance);
+        placed.Point(Vec3d(FloatOf(sphere[0]), FloatOf(sphere[1]), FloatOf(sphere[2]))),
+        FloatOf(sphere[3]) * placed.Stretch());
+    const double threshold =
+        lodScale_ * object_.smallestAxis * HalfOf(center[3] >> 16) * placed.Stretch();
+    const PolyteCullAnswer coarse = GreaterScaled(projected.scale * (grouped ? 1.0 : InteriorScale),
+                                                  threshold, inputs_.relativeTolerance);
     const PolyteCullAnswer detailed =
         projected.uncertain ? PolyteCullAnswer::Maybe : Opposite(coarse);
     const uint32 bones =
@@ -270,12 +286,14 @@ Result<void> Selector::VisitSlot(const Visit& visit, uint32 slot) noexcept {
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
+    const Box bind{Vec3d(FloatOf(center[0]), FloatOf(center[1]), FloatOf(center[2])),
+                   Vec3d(FloatOf(extent[0]), FloatOf(extent[1]), FloatOf(extent[2]))};
     const auto posed =
-        pose_.Move(Box{Vec3d(FloatOf(center[0]), FloatOf(center[1]), FloatOf(center[2])),
-                       Vec3d(FloatOf(extent[0]), FloatOf(extent[1]), FloatOf(extent[2]))},
-                   whole_, boneCount, [&](uint32 index) noexcept {
-                       return ListedBone(inputs_.tables.hierarchy.Data() + bonePlace, index);
-                   });
+        placed.IsPlaced()
+            ? placed.Move(bind, pose_)
+            : pose_.Move(bind, whole_, boneCount, [&](uint32 index) noexcept {
+                  return ListedBone(inputs_.tables.hierarchy.Data() + bonePlace, index);
+              });
     if (!posed) {
         return Result<void>::Failure(posed.Error());
     }
@@ -286,19 +304,26 @@ Result<void> Selector::VisitSlot(const Visit& visit, uint32 slot) noexcept {
         return Result<void>::Success();
     }
 
-    if (interior) {
-        return stack_.TryPushBack(Visit{extent[3], visit.level + 1, answer});
+    if (requests_ != nullptr && grouped) {
+        auto requested = RequestPages(
+            words[layout::PolyteNodeChildInfo + slot * layout::PolyteNodeChildInfoWords], answer);
+        if (!requested || !interior || !loaded) {
+            return requested;
+        }
     }
 
-    if (requests_ != nullptr) {
-        return RequestPages(
-            words[layout::PolyteNodeChildInfo + slot * layout::PolyteNodeChildInfoWords], answer);
+    if (interior) {
+        // 붙임 칸이면 그 아래가 모두 그 붙임이다.
+        const uint32 own =
+            words[layout::PolyteNodeChildInfo + slot * layout::PolyteNodeChildInfoWords + 3];
+        return stack_.TryPushBack(
+            Visit{extent[3], visit.level + 1, answer, own != 0 ? own : visit.attachment});
     }
 
     const uint32 count = info & layout::PolyteNodeClusterCountMask;
     auto visited = Result<void>::Success();
     for (uint32 index = 0; visited && index < count; ++index) {
-        visited = VisitCluster(extent[3] + index, answer);
+        visited = VisitCluster(extent[3] + index, visit.attachment, placed, answer);
     }
 
     return visited;
@@ -319,7 +344,9 @@ Result<void> Selector::RequestPages(uint32 range, PolyteCullAnswer answer) noexc
     return Result<void>::Success();
 }
 
-Result<void> Selector::VisitCluster(uint32 place, PolyteCullAnswer answer) noexcept {
+Result<void> Selector::VisitCluster(uint32 place, uint32 attachment,
+                                    const AttachmentReference& placed,
+                                    PolyteCullAnswer answer) noexcept {
     const uint32 unit = place >> layout::PolytePlaceUnitShift;
     const uint32 cluster = place & layout::PolytePlaceClusterBits;
     const usize header = usize{unit} * layout::PolyteRootPageWords + layout::PolytePageHeaderWords +
@@ -335,8 +362,10 @@ Result<void> Selector::VisitCluster(uint32 place, PolyteCullAnswer answer) noexc
     const uint32* center = words + layout::PolyteClusterBoxCenter;
     const uint32* extent = words + layout::PolyteClusterBoxExtent;
     const Projected projected = ProjectSphere(
-        Vec3d(FloatOf(sphere[0]), FloatOf(sphere[1]), FloatOf(sphere[2])), FloatOf(sphere[3]));
-    const double threshold = lodScale_ * object_.smallestAxis * HalfOf(center[3]);
+        placed.Point(Vec3d(FloatOf(sphere[0]), FloatOf(sphere[1]), FloatOf(sphere[2]))),
+        FloatOf(sphere[3]) * placed.Stretch());
+    const double threshold =
+        lodScale_ * object_.smallestAxis * HalfOf(center[3]) * placed.Stretch();
     const bool leaf = (inputs_.tables.leaves[leafWord] >> (cluster % 32) & 1u) != 0;
     PolyteCullAnswer fine = GreaterScaled(projected.scale, threshold, inputs_.relativeTolerance);
     fine = projected.uncertain ? PolyteCullAnswer::Maybe : fine;
@@ -356,10 +385,12 @@ Result<void> Selector::VisitCluster(uint32 place, PolyteCullAnswer answer) noexc
 
     const Box bind{Vec3d(FloatOf(center[0]), FloatOf(center[1]), FloatOf(center[2])),
                    Vec3d(FloatOf(extent[0]), FloatOf(extent[1]), FloatOf(extent[2]))};
-    const auto posed =
-        (influenced ? pose_ : SkinPose{}).Move(bind, whole_, boneCount, [&](uint32 index) noexcept {
-            return ListedBone(inputs_.tables.pages.Data() + list, index);
-        });
+    const auto posed = placed.IsPlaced()
+                           ? placed.Move(bind, pose_)
+                           : (influenced ? pose_ : SkinPose{})
+                                 .Move(bind, whole_, boneCount, [&](uint32 index) noexcept {
+                                     return ListedBone(inputs_.tables.pages.Data() + list, index);
+                                 });
     if (!posed) {
         return Result<void>::Failure(posed.Error());
     }
@@ -369,6 +400,7 @@ Result<void> Selector::VisitCluster(uint32 place, PolyteCullAnswer answer) noexc
     choice.row = candidate_.row;
     choice.view = candidate_.view;
     choice.cluster = place;
+    choice.attachment = attachment;
     choice.chosen = Both(answer, Both(fine, box.visible));
     const double edge = object_.largestAxis * bend_.MaxStretch() *
                         (HalfOf(center[3] >> 16) * posed.Value().stretch + posed.Value().spread) *

@@ -128,7 +128,7 @@ TEST(MaterialReferenceCell_Types) {
     CHECK(filters->allowedTypes[1] == GeneratedType<SkeletalMesh>::Id());
     CHECK(editor::MaterialReferenceFilters(Guid{}) == nullptr);
     CHECK(!MaterialReferenceType(
-        FieldId(GeneratedType<Material>::Schema(), "renderTracePhysicalMaterials")));
+        FieldId(GeneratedType<Material>::Schema(), "referencedPhysicalMaterials")));
     CHECK(!MaterialReferenceType(Guid{}));
 }
 

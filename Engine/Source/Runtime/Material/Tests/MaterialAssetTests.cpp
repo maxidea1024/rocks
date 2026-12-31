@@ -1681,10 +1681,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
     const MaterialCase materialCases[] = {
         {[](Material& m) noexcept { m.traits.relaxVirtualTextureRestrictions = true; },
          MaterialPrerequisite::VirtualTexture, "traits.relaxVirtualTextureRestrictions"},
-        {[](Material& m) noexcept {
-             (void)m.renderTracePhysicalMaterials.TryPushBack(material::MaterialAssetReference{});
-         },
-         MaterialPrerequisite::PhysicalMaterial, "renderTracePhysicalMaterials"},
         {[](Material& m) noexcept { m.neuralProfile.assetId = asset_test::FixedId(1); },
          MaterialPrerequisite::NeuralProfile, "neuralProfile"},
     };

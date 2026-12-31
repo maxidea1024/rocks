@@ -91,6 +91,17 @@ constexpr double BrightnessFloor = 0.02;
 // 자리마다 최소 밝기와, A와 B 벽이 서로 다른 정도의 하한이다.
 constexpr double MinimumBrightness = 0.01;
 constexpr double MinimumContrast = 0.2;
+// Rect 실행의 rect light는 같은 자리의 point보다 이만큼 밝다. 그래서 rect light가 비춘 상자는
+// Dynamic 실행보다 밝고, 비추지 못하면 point의 몫이 빠져 어둡다. 밝기가 같으면 비춘 상자와 그러지
+// 못한 상자를 가를 수 없다.
+constexpr double RectBrightness = 4.0;
+// 상자가 밝아진 몫이 Rect 실행의 밝기에서 차지하는 비율의 하한이다. 두 저장을 견주는 평균 한도보다
+// 크다.
+constexpr double MinimumRectGain = 0.05;
+// Rect 실행의 rect light가 향하는 곳과 반너비·반높이(cm)다.
+constexpr Vec3d RectTarget(BoxDistance, 0.0, 60.0);
+constexpr double RectHalfWidth = 40.0;
+constexpr double RectHalfHeight = 30.0;
 // GBuffer C 알파의 간접 조도는 8 bit log2라 한 칸이 4.4 %이고 dither가 반 칸을 더한다.
 constexpr double IrradianceMeanTolerance = 0.03;
 constexpr double IrradiancePixelTolerance = 0.1;
@@ -680,6 +691,17 @@ void CheckBakedLayeredScene(const LayeredSceneImages& gbuffer, const LayeredScen
         check);
 }
 
+const char* LightingName(LayeredSceneLighting lighting) noexcept {
+    switch (lighting) {
+    case LayeredSceneLighting::Baked:
+        return "baked";
+    case LayeredSceneLighting::Rect:
+        return "rect";
+    default:
+        return "dynamic";
+    }
+}
+
 } // namespace
 
 LayeredSceneImages::LayeredSceneImages(Allocator& allocator) noexcept
@@ -783,6 +805,20 @@ render::RenderLightDesc LayeredSceneLight(uint32 index, LayeredSceneLighting lig
     desc.attenuationRadius = 2000.0;
     desc.sourceRadius = 3.0f;
     desc.color = baked ? BakedPointColor : Vec3d(60000.0, 65000.0, 70000.0);
+    if (lighting == LayeredSceneLighting::Rect) {
+        desc.kind = render::RenderLightKind::Rect;
+        // direction은 비추는 방향의 반대다.
+        desc.direction = (desc.position - RectTarget).TryNormalize().Value();
+        desc.tangent =
+            (Vec3d(0.0, 0.0, 1.0) - desc.direction * Dot(Vec3d(0.0, 0.0, 1.0), desc.direction))
+                .TryNormalize()
+                .Value();
+        desc.sourceRadius = static_cast<float>(RectHalfWidth);
+        desc.sourceLength = static_cast<float>(RectHalfHeight);
+        // point의 밝기에 배율을 곱하고 면적으로 나눈 휘도다.
+        desc.color = desc.color * (RectBrightness / (0.5 * 4.0 * RectHalfWidth * RectHalfHeight));
+    }
+
     return desc;
 }
 
@@ -818,6 +854,40 @@ Mat4d LayeredSceneDecalTransform(LayeredSceneDecal decal) noexcept {
            Mat4d::Translation(Vec3d(WallDistance, DecalY(decal), WallCenterZ));
 }
 
+void CheckRectLayeredScene(const LayeredSceneImages& point, const LayeredSceneImages& rect,
+                           LayeredSceneCheck check) noexcept {
+    const bool ready = ImagesReady(point, true) && ImagesReady(rect, true);
+    check(ready, "scene LS point and rect light frames read back");
+    if (!ready) {
+        return;
+    }
+
+    bool lit = true;
+    for (uint32 index = 0; index < LayeredSceneBoxCount; ++index) {
+        const LayeredSceneBox box = static_cast<LayeredSceneBox>(index);
+        if (box == LayeredSceneBox::Unlit) {
+            continue;
+        }
+
+        const Region region = BoxRegion(box);
+        const Difference difference =
+            CompareRegion(region, rect.walls[0], ColorsOf(point.walls[0]));
+        double before = 0.0;
+        double after = 0.0;
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            before += difference.expectedMean[channel];
+            after += difference.actualMean[channel];
+        }
+
+        const double gain = after > 0.0 ? (after - before) / after : 0.0;
+        printf("    scene LS rect light adds %.4f of the brightness of %s, %u pixels\n", gain,
+               region.name, difference.pixels);
+        lit = lit && difference.pixels != 0 && gain >= MinimumRectGain;
+    }
+
+    check(lit, "scene LS rect light lights every lit shading model");
+}
+
 void CheckLayeredScene(const LayeredSceneImages& gbuffer, const LayeredSceneImages& layered,
                        LayeredSceneLighting lighting, LayeredSceneCheck check) noexcept {
     const bool ready = ImagesReady(gbuffer, true) && ImagesReady(layered, true);
@@ -827,7 +897,8 @@ void CheckLayeredScene(const LayeredSceneImages& gbuffer, const LayeredSceneImag
     }
 
     const bool baked = lighting == LayeredSceneLighting::Baked;
-    printf("    scene LS with %s lighting\n", baked ? "baked" : "dynamic");
+    const bool rect = lighting == LayeredSceneLighting::Rect;
+    printf("    scene LS with %s lighting\n", LightingName(lighting));
     // 셰이딩 모델 상자는 모든 프레임이 같은 장면이라 첫 프레임만 본다.
     for (uint32 index = 0; index < LayeredSceneBoxCount; ++index) {
         const LayeredSceneBox box = static_cast<LayeredSceneBox>(index);
@@ -839,7 +910,9 @@ void CheckLayeredScene(const LayeredSceneImages& gbuffer, const LayeredSceneImag
                check);
     }
 
-    for (uint32 index = 0; index < WallRegionCount; ++index) {
+    // Rect는 decal이 없는 자리에서 slab 하나인 벽까지만 본다. 섞은 벽의 무게 합은 광원 종류와
+    // 무관하다.
+    for (uint32 index = rect ? LayeredSceneDecalCount : 0; index < WallRegionCount; ++index) {
         const Region region = WallRegion(index);
         const bool bare = index == LayeredSceneDecalCount;
         const struct {
@@ -868,7 +941,13 @@ void CheckLayeredScene(const LayeredSceneImages& gbuffer, const LayeredSceneImag
             }
         }
 
-        CheckLayeredWalls(layered, index, check);
+        if (!rect) {
+            CheckLayeredWalls(layered, index, check);
+        }
+    }
+
+    if (rect) {
+        return;
     }
 
     if (baked) {
@@ -897,7 +976,7 @@ void CheckForwardLayeredScene(const LayeredSceneImages& gbuffer, const LayeredSc
     // 금속은 거의 환경 반사뿐이라 반사 근사식의 차가 그대로 남으므로 뺀다. 정적 그림자를 한 경로만
     // 읽는 장치도 견주지 않는다.
     const bool baked = lighting == LayeredSceneLighting::Baked;
-    printf("    scene LS Forward+ with %s lighting\n", baked ? "baked" : "dynamic");
+    printf("    scene LS Forward+ with %s lighting\n", LightingName(lighting));
     const Region bare = WallRegion(LayeredSceneDecalCount);
     const struct {
         LayeredSceneWall wall;
@@ -917,6 +996,10 @@ void CheckForwardLayeredScene(const LayeredSceneImages& gbuffer, const LayeredSc
         Expect(single.name, bare,
                CompareRegion(bare, forward.At(single.wall), ColorsOf(gbuffer.At(single.wall))),
                single.meanTolerance, single.pixelTolerance, check);
+    }
+
+    if (lighting == LayeredSceneLighting::Rect) {
+        return;
     }
 
     if (closures) {

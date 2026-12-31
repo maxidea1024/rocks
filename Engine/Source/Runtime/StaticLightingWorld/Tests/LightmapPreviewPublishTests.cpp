@@ -49,6 +49,30 @@ struct PublishRig {
         return true;
     }
 
+    // 한 변이 side인 atlas 하나를 가진 미리보기를 만들어 다음 것으로 시작한다. maximumBytes는
+    // 등록부에 넣을 때 본다.
+    LightmapPreview* BeginNext(uint32 side = 4, uint64 maximumBytes = 0,
+                               const CancelToken& cancel = {}) noexcept {
+        LightmapPreviewDesc desc(scene.env.allocator);
+        desc.maximumBytes = maximumBytes;
+        desc.cancel = cancel;
+        if (!desc.atlases.TryPushBack(LightmapPreviewDesc::AtlasSize{side, side})) {
+            return nullptr;
+        }
+
+        auto created = LightmapPreview::Create(scene.env.allocator, Move(desc));
+        auto begun = created ? scene.registry->BeginNextPreview(Move(created.Value()))
+                             : Result<LightmapPreview*>::Failure(created.Error());
+        return begun ? begun.Value() : nullptr;
+    }
+
+    // 화면이 지금 미리보기를 쓰는지 적는다.
+    void NoteShown(bool isShown) noexcept {
+        LightmapPreviewDisplay display;
+        display.isShown = isShown;
+        scene.registry->Preview()->NoteDisplay(display);
+    }
+
     // published를 round번 구운 판으로 게시하고 끝낸다.
     void Finish(ObjectHandle published, uint64 round) noexcept {
         PublishedLevelLighting level;
@@ -133,6 +157,98 @@ TEST(StaticLightingWorld_RegistryHoldsOnePreview) {
     REQUIRE(registry.BeginPreview(Move(hidden)));
     rig.Finish(rig.level, 1);
     CHECK((registry.Preview() == nullptr && !registry.IsPreviewFinishing()));
+}
+
+// 화면이 쓰는 동안에만 다음 것을 따로 준비한다.
+TEST(StaticLightingWorld_RegistryPreparesNextPreview) {
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    PublishRig rig(env);
+    REQUIRE(rig.Begin());
+    LevelLightingRegistry& registry = *rig.scene.registry;
+    LightmapPreview* shown = registry.Preview();
+    CHECK(registry.BeginNextPreview({}).Error() == ErrorCode::InvalidArgument);
+    CHECK((registry.Preview() == shown && registry.NextPreview() == nullptr));
+
+    LightmapPreview* next = rig.BeginNext();
+    REQUIRE((next != nullptr && next != shown));
+    CHECK((registry.Preview() == shown && registry.NextPreview() == next));
+    CHECK((registry.FindPreview(shown->Serial()) == shown &&
+           registry.FindPreview(next->Serial()) == next && registry.FindPreview(0) == nullptr));
+
+    // 준비하는 동안 또 바꾸면 앞에 준비하던 것을 놓는다.
+    const uint64 droppedSerial = next->Serial();
+    next = rig.BeginNext();
+    REQUIRE(next != nullptr);
+    CHECK((registry.Preview() == shown && registry.NextPreview() == next));
+    CHECK(registry.FindPreview(droppedSerial) == nullptr);
+
+    const uint64 shownSerial = shown->Serial();
+    registry.SwitchPreview();
+    CHECK((registry.Preview() == next && registry.NextPreview() == nullptr));
+    CHECK(registry.FindPreview(shownSerial) == nullptr);
+
+    // 화면이 아직(또는 숨겨서) 쓰지 않으면 바로 바꾼다.
+    LightmapPreview* replacing = rig.BeginNext();
+    REQUIRE(replacing != nullptr);
+    CHECK((registry.Preview() == replacing && registry.NextPreview() == nullptr));
+
+    // 새 굽기의 BeginPreview와 EndPreview는 둘 다 놓는다.
+    rig.NoteShown(true);
+    REQUIRE((rig.BeginNext() != nullptr && registry.NextPreview() != nullptr && rig.Show()));
+    CHECK(registry.NextPreview() == nullptr);
+    REQUIRE((rig.BeginNext() != nullptr && registry.NextPreview() != nullptr));
+    registry.EndPreview();
+    CHECK((registry.Preview() == nullptr && registry.NextPreview() == nullptr));
+
+    // 앞의 것이 없으면 그것이 처음 것이다.
+    REQUIRE(rig.BeginNext() != nullptr);
+    CHECK((registry.Preview() != nullptr && registry.NextPreview() == nullptr));
+}
+
+// 다음 것이 켜지기 전에 굽기가 끝나면 화면의 것이 게시한 판을 기다린다.
+TEST(StaticLightingWorld_FinishDropsNextPreview) {
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    PublishRig rig(env);
+    REQUIRE(rig.Begin());
+    LevelLightingRegistry& registry = *rig.scene.registry;
+    LightmapPreview* shown = registry.Preview();
+    REQUIRE((rig.BeginNext() != nullptr && registry.NextPreview() != nullptr));
+    rig.Finish(rig.level, 1);
+    CHECK((registry.Preview() == shown && registry.NextPreview() == nullptr));
+    CHECK(registry.IsPreviewFinishing());
+
+    // 끝낸 것 위에 새로 시작하면 기다리지 않는다.
+    LightmapPreview* begun = rig.BeginNext();
+    CHECK((begun != nullptr && registry.Preview() == begun && !registry.IsPreviewFinishing()));
+
+    // 그사이 화면에서 숨겼으면 둘 다 놓는다.
+    rig.NoteShown(true);
+    REQUIRE((rig.BeginNext() != nullptr && registry.NextPreview() != nullptr));
+    rig.NoteShown(false);
+    rig.Finish(rig.level, 1);
+    CHECK((registry.Preview() == nullptr && registry.NextPreview() == nullptr));
+}
+
+// 둘의 그림이 상한을 넘으면 앞의 것을 먼저 놓는다.
+TEST(StaticLightingWorld_NextPreviewStaysWithinLimit) {
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    for (const bool isWithin : {false, true}) {
+        PublishRig rig(env);
+        REQUIRE(rig.Begin());
+        LevelLightingRegistry& registry = *rig.scene.registry;
+        registry.EndPreview();
+        REQUIRE(rig.BeginNext(8) != nullptr);
+        rig.NoteShown(true);
+        const uint64 shownBytes = LightmapPreview::ImageBytes(registry.Preview()->Desc());
+        const uint64 limit = shownBytes + shownBytes / 4 - (isWithin ? 0u : 1u);
+        LightmapPreview* next = rig.BeginNext(4, limit);
+        REQUIRE(next != nullptr);
+        CHECK((registry.Preview() == next) == !isWithin);
+        CHECK((registry.NextPreview() == next) == isWithin);
+    }
 }
 
 TEST(StaticLightingWorld_PublishedLightingArrives) {
@@ -250,6 +366,24 @@ TEST(StaticLightingWorld_CancelledBakeDropsPreview) {
         CHECK(registry.Preview() != nullptr);
         REQUIRE(registry.UpdateValidity());
         CHECK((registry.Preview() != nullptr) == isFinishing);
+    }
+
+    // 취소된 것만 놓는다. 앞의 것이 취소되면 다음 것이 그 자리에 온다.
+    registry.EndPreview();
+    for (const bool isShownCancelled : {false, true}) {
+        auto shown = CancelSource::Create(env.allocator);
+        auto next = CancelSource::Create(env.allocator);
+        REQUIRE((shown && next));
+        registry.EndPreview();
+        const LightmapPreview* first = rig.BeginNext(4, 0, shown.Value().Token());
+        rig.NoteShown(true);
+        const LightmapPreview* second = rig.BeginNext(4, 0, next.Value().Token());
+        REQUIRE((registry.UpdateValidity() && registry.Preview() == first &&
+                 registry.NextPreview() == second));
+        (isShownCancelled ? shown : next).Value().Cancel();
+        REQUIRE(registry.UpdateValidity());
+        CHECK((registry.Preview() == (isShownCancelled ? second : first) &&
+               registry.NextPreview() == nullptr));
     }
 
     auto other = rig.scene.NewWorld(2);

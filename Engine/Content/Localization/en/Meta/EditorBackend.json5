@@ -68,6 +68,10 @@
       "source": "Send gamepad input to the game after the focused one, so that one person can play with the keyboard and mouse and another with a gamepad.",
       "context": "rocks::editor::TryoutPlaySettings::routeGamepadToSecondPlayer Help"
     },
+    "3266b1c3-b0aa-a342-3e99-fdf65e960a37": {
+      "source": "Whether the level viewport shows the lighting while it is being built. If this is off when a build starts, that build has no preview.",
+      "context": "rocks::editor::LightingBuildUserSettings::showPreview Help"
+    },
     "338d00ae-b152-f15b-7dcd-67d87f4e9884": {
       "source": "Warning in Seconds",
       "context": "rocks::editor::LoadingSavingSettings::warningSeconds DisplayName"
@@ -156,6 +160,10 @@
       "source": "Editor Startup",
       "context": "rocks::editor::EditorStartupSettings DisplayName"
     },
+    "6c5f7962-40a7-56e7-d337-cb74b46865bf": {
+      "source": "Preview While Building",
+      "context": "rocks::editor::LightingBuildUserSettings::showPreview DisplayName"
+    },
     "6febaae2-61d4-cce6-a55e-ad41519c7253": {
       "source": "Whether the game plays sound in Tryout. Changes apply to the next Tryout.",
       "context": "rocks::editor::TryoutPlaySettings::enableGameSound Help"
@@ -168,9 +176,17 @@
       "source": "New Viewport Height",
       "context": "rocks::editor::TryoutPlaySettings::newWindowHeight DisplayName"
     },
+    "73e3082b-e488-2514-3a7d-ab2f6ef11012": {
+      "source": "Show Progress Bars",
+      "context": "rocks::editor::LightingBuildUserSettings::showProgressBars DisplayName"
+    },
     "76bd1917-377e-48b4-f264-1b14d200ef58": {
       "source": "Game Gets Mouse Control",
       "context": "rocks::editor::TryoutPlaySettings::gameGetsMouseControl DisplayName"
+    },
+    "7b959d97-21ea-b9c4-923a-2aa10719f8ef": {
+      "source": "Update While Editing",
+      "context": "rocks::editor::LightingBuildUserSettings::followEdits DisplayName"
     },
     "7c6d5a97-0745-fd35-3bb9-bf6884830d4e": {
       "source": "Solo Audio in First Player",
@@ -340,9 +356,17 @@
       "source": "Mouse Control Label Position",
       "context": "rocks::editor::TryoutPlaySettings::mouseControlLabelPosition DisplayName"
     },
+    "bfa3b73b-ff36-6836-2e5f-9296db3a3664": {
+      "source": "Whether a lighting build starts over with the new scene when you edit the level during the build. This needs Preview While Building.",
+      "context": "rocks::editor::LightingBuildUserSettings::followEdits Help"
+    },
     "c125ad3d-29e6-8f29-b047-d0cccdd47ff2": {
       "source": "Properties",
       "context": "rocks::editor::GraphNodeObject::properties DisplayName"
+    },
+    "c443a1a0-da0d-1886-486e-62c02fefc3f9": {
+      "source": "Whether the preview draws a green bar on each lightmap that shows how much of it is done.",
+      "context": "rocks::editor::LightingBuildUserSettings::showProgressBars Help"
     },
     "c64d8b0e-9321-2995-b44c-4c3985677371": {
       "source": "Stream Cells",

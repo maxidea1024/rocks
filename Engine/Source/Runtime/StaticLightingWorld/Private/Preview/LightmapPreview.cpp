@@ -8,6 +8,7 @@
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Platform/Atomics.h>
 #include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
 
@@ -19,6 +20,9 @@ namespace lightmap_preview_cpp {
 inline constexpr usize Halves = LightmapPreviewDesc::CoefficientCount;
 // 막대의 bit 하나가 texel 하나다.
 static_assert(LightmapPreview::BlockSize == 64);
+
+// 여러 World의 여러 스레드가 함께 센다.
+platform::Atomic<uint64> nextSerial(1);
 
 // (key, lod)의 차례다.
 struct EntryKey {
@@ -38,7 +42,8 @@ uint32 BlocksAcross(uint32 texels) noexcept {
 
 LightmapPreview::LightmapPreview(LightmapPreviewDesc&& desc, Allocator& allocator,
                                  uint64 serial) noexcept
-    : desc_(Move(desc)), images_(allocator), blocks_(allocator), bars_(allocator), serial_(serial) {
+    : desc_(Move(desc)), levels_(allocator), changedMeshes_(allocator), images_(allocator),
+      blocks_(allocator), bars_(allocator), serial_(serial) {
 }
 
 uint64 LightmapPreview::ImageBytes(const LightmapPreviewDesc& desc) noexcept {
@@ -78,8 +83,8 @@ bool LightmapPreview::IsValid(const LightmapPreviewDesc& desc) noexcept {
     return true;
 }
 
-Result<UniquePtr<LightmapPreview>>
-LightmapPreview::Create(Allocator& allocator, LightmapPreviewDesc&& desc, uint64 serial) noexcept {
+Result<UniquePtr<LightmapPreview>> LightmapPreview::Create(Allocator& allocator,
+                                                           LightmapPreviewDesc&& desc) noexcept {
     using Created = Result<UniquePtr<LightmapPreview>>;
     if (!IsValid(desc)) {
         return Created::Failure(ErrorCode::InvalidArgument);
@@ -89,6 +94,8 @@ LightmapPreview::Create(Allocator& allocator, LightmapPreviewDesc&& desc, uint64
         return Created::Failure(ErrorCode::CapacityExceeded);
     }
 
+    const uint64 serial =
+        lightmap_preview_cpp::nextSerial.FetchAdd<platform::MemoryOrder::Relaxed>(1);
     auto preview = UniquePtr<LightmapPreview>::TryMake(allocator, Move(desc), allocator, serial);
     if (!preview) {
         return Created::Failure(preview.Error());
@@ -177,6 +184,49 @@ Result<void> LightmapPreview::Write(const LightmapPreviewRegion& region, Span<co
 
     MarkChanged(region);
     return Result<void>::Success();
+}
+
+Result<void> LightmapPreview::SetLevels(Span<const ObjectHandle> levels) noexcept {
+    Array<ObjectHandle> copy(levels_.GetAllocator());
+    if (auto copied = copy.TryAppend(levels); !copied) {
+        return copied;
+    }
+
+    levels_ = Move(copy);
+    return Result<void>::Success();
+}
+
+Result<void> LightmapPreview::SetChangedMeshes(Span<const AssetId> meshes) noexcept {
+    bool isSame = meshes.Size() == changedMeshes_.Size();
+    for (usize index = 0; index < meshes.Size(); ++index) {
+        if (index != 0 && !GuidLess(meshes[index - 1].value, meshes[index].value)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        isSame = isSame && meshes[index] == changedMeshes_[index];
+    }
+
+    if (isSame) {
+        return Result<void>::Success();
+    }
+
+    Array<AssetId> copy(changedMeshes_.GetAllocator());
+    if (auto copied = copy.TryAppend(meshes); !copied) {
+        return copied;
+    }
+
+    changedMeshes_ = Move(copy);
+    ++changedMeshesRevision_;
+    return Result<void>::Success();
+}
+
+bool LightmapPreview::IsChangedMesh(const AssetId& mesh) const noexcept {
+    const Span<const AssetId> meshes = changedMeshes_.View();
+    const auto isBefore = [](const AssetId& left, const AssetId& right) noexcept {
+        return GuidLess(left.value, right.value);
+    };
+    const usize at = algo::LowerBound(meshes, mesh, isBefore);
+    return at < meshes.Size() && meshes[at] == mesh;
 }
 
 void LightmapPreview::CompleteInitial(SharedPtr<const LightmapPreviewVolume> volume) noexcept {

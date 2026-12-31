@@ -12,7 +12,7 @@ namespace rocks::polyte_build {
 uint32 ClusterVoxelLimit(const PolyteVertexFormat& format) noexcept;
 
 // brick 자리의 최솟값, 자료 크기, 상자, 본을 잰다.
-void MeasureBricks(const PolyteClusterSet& set, const PolyteCluster& cluster,
+void MeasureBricks(const PolyteClusterSet& set, const PolyteCluster& cluster, bool skinned,
                    ClusterCode& out) noexcept;
 
 // 0으로 채운 words(code.positionWords개)에 적는다.

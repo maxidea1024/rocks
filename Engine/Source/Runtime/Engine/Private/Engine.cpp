@@ -522,6 +522,9 @@ Result<void> Engine::Initialize(const EngineConfig& config) noexcept {
 
             WorkerSchedulerConfig schedulerConfig;
             schedulerConfig.workerCount = workers;
+            // 프레임마다 ParallelFor를 여러 번 부른다(GC 표식, 네트워크 송신). helper와 worker가
+            // 아직 놓지 않은 기록이 두 배, 함께 도는 다른 작업의 몫이 두 배다.
+            schedulerConfig.keptRecords = workers * 4;
             if (auto started = scheduler.Value()->Start(schedulerConfig); !started) {
                 return fail(InitStage::GcScheduler, started.Error());
             }

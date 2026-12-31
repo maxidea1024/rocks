@@ -151,6 +151,8 @@ protected:
 - 바꾸기: 기록부 `Reset`(STD27) → 그 패키지 문서 닫기(2–3) → `set.Close`.
 
 **닫기 guard**(19.9절) — 집합을 직접 닫는 공개 경로(`Close`·`CloseOpened` — 서비스·명령이 부른다)도 `AssetEditing`을 거친다. 한 호출 안에서 연 패키지를 그 호출이 되돌려 닫는 내부 경로(열기 실패·원본 재구성 hook 실패, `FixDuplicateId`가 연 패키지)는 묻지 않는다 — 호출 전에 없던 패키지라 기록·문서가 없다. `Relocate`는 닫지 않는다.
+- **잠깐 연 패키지는 묻지 않는 함수로 닫는다(개정 19).** 서비스와 세션도 한 호출 안에서 열고 닫는 것이 많다: 임포트·재임포트, 복제, 고급 복사, 새 에셋 만들기, 실패한 창·레벨 열기. 이것들이 `Close`·`CloseOpened`를 불러서, 에셋 하나를 임포트하거나 복제하기만 해도 열린 모든 창의 실행 취소 기록이 사라졌다. 읽기만 했으면 `EditorPackageSet::CloseTemporary`, 고쳤을 수 있으면 `EditorPackageSet::DiscardOpened`를 부른다. 둘은 바뀐 패키지를 만났을 때만 다르다. 앞의 것은 거부하고 뒤의 것은 편집을 버린다. 고치는 쪽은 `DiscardOpened`를 직접 부르지 않고 범위 객체 `OpenedPackages`(AssetDatabase)를 쓴다. 열기 전에 `Begin`을 부르면, 실패해 돌아가도 이번에 연 것이 모두 닫힌다. 창을 열었으면 `Keep`을 부른다. 메시 묶음 편집기 안에 있던 클래스를 옮겨 함께 쓴다.
+- `OnContentReplaced(AssetId)`: 전부터 열려 있던 패키지의 값을 기록 없이 바꿨다는 알림이다(임포트의 `EditAsset`과 전파). 앞의 기록을 되돌리면 새 값을 옛 값으로 덮으므로 기록부를 비운다(`RequestReset`). 기록 중이면 끝난 뒤에 비운다. 열린 채 재임포트는 값을 기록하므로 부르지 않는다.
 - `EditorPackageCloseGuard::CheckClose(Span<const AssetId>)`: 위 앞검사 중 기록부(열린 Transaction·적용·통지 중)·끌기 조건을 본다. 실패하면 집합이 아무것도 닫지 않고 그 오류를 돌려준다.
 - `OnClosed(Span<const AssetId>)`: 기록부 `Reset`(닫힌 패키지와 관계없이 늘 — UE `PackageTools` `bResetTransBuffer`, 다른 패키지 기록이 닫힌 객체를 고정·참조할 수 있다), 그 패키지 문서 닫기. 실패하지 않는다(앞검사에서 걸렀다).
 
@@ -320,6 +322,7 @@ protected:
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 19 | 2026-12-31 | 19.5절: 임포트·복제·만들기가 잠깐 연 패키지를 닫으며 모든 창의 실행 취소 기록을 지우던 결함을 고침(`DiscardOpened`, 범위 객체 `OpenedPackages`), 임포트가 열린 에셋을 고치면 `OnContentReplaced`로 알림 |
 | 18 | 2026-12-29 | 19.5절: 끊긴 참조 때문에 거부된 저장은 60장의 물음을 거쳐 승인한 대상만 버리고 저장한다 |
 | 17 | 2026-12-25 | `TransactionHistory::FindPackageState`(19.3절): 객체가 든 패키지의 dirty·`unsaved`·`saves` 조회. 지형 grass map의 저장 여부가 쓴다(Terrain TND34) |
 | 16 | 2026-12-14 | 38장 STD205: 설정 struct 이름 `LoadingSavingSettings`·파일 `LoadingSavingSettings.h`(19.7절) |

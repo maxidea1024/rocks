@@ -53,14 +53,17 @@ struct GraphDepthTarget {
 };
 
 // Raster pass의 렌더 타깃이다. Texture는 색 attachment colorCount개(0–MaxColorTargets)와 깊이
-// attachment 하나(hasDepth)를 장치 BeginPass로 붙이고, SwapChain은 스왑체인 백버퍼에 load 동작으로
-// 그린다(BeginFrame). attachment 전이는 장치가 낸다(RenderBase 8절 RG1 남은 것 A부).
+// attachment 하나(hasDepth)를 장치 BeginPass로 붙이고(둘 다 없으면 emptyExtent), SwapChain은
+// 스왑체인 백버퍼에 load 동작으로 그린다(BeginFrame). attachment 전이는 장치가 낸다(RenderBase 8절
+// RG1 남은 것 A부).
 struct GraphRenderTarget {
     GraphTargetKind kind = GraphTargetKind::None;
     GraphColorTarget colors[graphics::MaxColorTargets];
     uint32 colorCount = 0;
     GraphDepthTarget depth;
     bool hasDepth = false;
+    // 렌더 타깃 없이 그리는 범위다(graphics::PassDesc::emptyExtent). attachment가 있으면 0이다.
+    graphics::PassExtent emptyExtent;
     graphics::SwapChainHandle swapChain;
     // 스왑체인 백버퍼의 시작 동작과 clear 색이다.
     GraphLoadAction load = GraphLoadAction::Clear;
@@ -145,6 +148,15 @@ public:
 
     // 깊이 attachment를 정한다(다시 부르면 바꾼다).
     GraphPassAccesses& DepthTarget(const GraphDepthTarget& target) noexcept;
+
+    // 렌더 타깃 없이 extent 크기로 그린다. 픽셀 셰이더는 UavGraphics로 선언한 텍스처에만 쓴다.
+    // attachment와 함께 부르거나, 한 변이 0이거나, 장치 한도(DeviceLimits::emptyPassExtent)를
+    // 넘으면 AddPass가 거부한다.
+    //
+    // 사용 예(깊이를 텍스처에 InterlockedMax로 모은다):
+    //   accesses.Texture(pool, graphics::ResourceAccess::UavGraphics)
+    //       .EmptyTarget({4096, 4096});
+    GraphPassAccesses& EmptyTarget(const graphics::PassExtent& extent) noexcept;
 
     // 스왑체인 백버퍼를 렌더 타깃으로 정한다. load는 이 pass의 시작 동작이다: 같은 그래프의 앞
     // pass가 그린 백버퍼에 이어 그리려면 Load, 새로 그리려면 Clear(clear 색)·DontCare(백버퍼 전체를

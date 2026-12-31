@@ -1,0 +1,92 @@
+// 광선이 맞은 메시 표면에서 물리 재질 출력을 읽는다(머티리얼 셰이더 타입
+// SurfaceMaterialTraceVertex·SurfaceMaterialTracePixel — Docs/Design/MaterialSystem 21.6절, UE
+// PhysicalMaterialSampler.usf). View는 광선 방향을 보는 1 × 1 픽셀의 직교 view이고, 깊이 판정이 가장 가까운
+// 표면을 남긴다.
+//
+// 대상은 RGBA8Unorm이다. R과 G는 그리기 번호의 하위와 상위 byte, B는 가장 큰 출력의 번호 + 1(0은 없음), A는 255다. 지운
+// 값 0은 맞은 표면이 없다는 뜻이다(C++ RenderData DecodeSurfaceMaterialTrace). 그리기 번호는 hit proxy pass의 섹션 번호와
+// 같은 자리(MeshDraw.drawFlags의 위 bit)에 싣는다. 경로를 가리지 않는 pass라 렌더 경로 조건은 둘 다 거짓이다.
+
+#define RENDER_PATH_DEFERRED 0
+#define RENDER_PATH_FORWARD_PLUS 0
+#include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Shared/EditorPickLayout.h"
+
+VertexInputVaryings SurfaceMaterialTraceVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
+    return MeshPassMaterialVertex(input, instanceId);
+}
+
+// weight가 지금까지의 가장 큰 값보다 크면 그 번호로 바꾼다. 같으면 앞의 번호가 남고, 0 이하와 NaN은 고르지 않는다
+// (TerrainGrassPass.rsf와 같은 규칙이다).
+void SurfaceTraceCandidate(float weight, uint candidate, inout float best, inout uint number) {
+    if (weight > best) {
+        best = weight;
+        number = candidate;
+    }
+}
+
+#define SURFACE_TRACE_WEIGHT(index)                                                                                    \
+    SurfaceTraceCandidate(EvaluateMaterialCustomOutput_RenderTracePhysicalMaterial##index(inputs).x, index##u + 1u,    \
+                          best, number);
+
+// 가장 큰 출력의 번호 + 1이다. 모두 0 이하면 0이다(MaterialSchema MaxPhysicalMaterialOutputs = 16개까지).
+uint EvaluateSurfaceTraceOutput(MaterialInputs inputs) {
+    float best = 0.0;
+    uint number = 0u;
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_RENDER_TRACE_PHYSICAL_MATERIAL0)
+    SURFACE_TRACE_WEIGHT(0)
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_RENDER_TRACE_PHYSICAL_MATERIAL1)
+    SURFACE_TRACE_WEIGHT(1)
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_RENDER_TRACE_PHYSICAL_MATERIAL2)
+    SURFACE_TRACE_WEIGHT(2)
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_RENDER_TRACE_PHYSICAL_MATERIAL3)
+    SURFACE_TRACE_WEIGHT(3)
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_RENDER_TRACE_PHYSICAL_MATERIAL4)
+    SURFACE_TRACE_WEIGHT(4)
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_RENDER_TRACE_PHYSICAL_MATERIAL5)
+    SURFACE_TRACE_WEIGHT(5)
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_RENDER_TRACE_PHYSICAL_MATERIAL6)
+    SURFACE_TRACE_WEIGHT(6)
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_RENDER_TRACE_PHYSICAL_MATERIAL7)
+    SURFACE_TRACE_WEIGHT(7)
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_RENDER_TRACE_PHYSICAL_MATERIAL8)
+    SURFACE_TRACE_WEIGHT(8)
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_RENDER_TRACE_PHYSICAL_MATERIAL9)
+    SURFACE_TRACE_WEIGHT(9)
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_RENDER_TRACE_PHYSICAL_MATERIAL10)
+    SURFACE_TRACE_WEIGHT(10)
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_RENDER_TRACE_PHYSICAL_MATERIAL11)
+    SURFACE_TRACE_WEIGHT(11)
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_RENDER_TRACE_PHYSICAL_MATERIAL12)
+    SURFACE_TRACE_WEIGHT(12)
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_RENDER_TRACE_PHYSICAL_MATERIAL13)
+    SURFACE_TRACE_WEIGHT(13)
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_RENDER_TRACE_PHYSICAL_MATERIAL14)
+    SURFACE_TRACE_WEIGHT(14)
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_RENDER_TRACE_PHYSICAL_MATERIAL15)
+    SURFACE_TRACE_WEIGHT(15)
+#endif
+    return number;
+}
+
+float4 SurfaceMaterialTracePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
+    const MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
+    MeshPassClipMask(inputs);
+    const uint draw = MeshDraw.drawFlags >> EditorPickDrawSectionShift;
+    return float4(float3(uint3(draw & 0xFFu, draw >> 8, EvaluateSurfaceTraceOutput(inputs))) / 255.0, 1.0);
+}

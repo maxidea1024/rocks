@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Color.h>
+#include <Core/Math/Transform.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
@@ -300,6 +301,16 @@ public:
     // 구조(등록· 파괴)를 바꾸지 않는다.
     virtual void OnNavigationElementChanged(PrimitiveComponent& primitive,
                                             NavElementChange change) noexcept = 0;
+
+    // 인스턴스마다 형상을 놓는 Primitive(PrimitiveComponent::HasNavigationInstances)의 인스턴스
+    // 일부가 바뀌었다(Docs/Design/Navigation 13.3절). transforms는 바뀐 인스턴스의 앞·뒤 월드
+    // transform이고, 받는 쪽은 그 자리만 다시 지어도 된다. 비었으면 무엇이 바뀌었는지 모른다는
+    // 뜻이다. transforms는 호출 안에서만 유효하다. 기본 구현은 DataChanged로 받는다.
+    virtual void OnNavigationInstancesChanged(PrimitiveComponent& primitive,
+                                              Span<const Transform> transforms) noexcept {
+        (void)transforms;
+        OnNavigationElementChanged(primitive, NavElementChange::DataChanged);
+    }
 
     // 레벨이 편입된다(Docs/Design/Navigation 5.4절 NV5 — 레벨 navigation 데이터).
     // World::AdoptLevel이 편입이 확정된 뒤 Actor를 시작하기 전에 부른다. data는

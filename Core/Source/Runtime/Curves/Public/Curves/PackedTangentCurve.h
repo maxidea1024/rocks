@@ -167,7 +167,8 @@ private:
     ROCKS_PROPERTY(Name = "keyCount") uint32 keyCount_ = 0;
     ROCKS_PROPERTY(Name = "constantValue") float constantValue_ = 0.0f;
     ROCKS_PROPERTY(Name = "emptyDefault") Optional<float> emptyDefault_;
-    // 압축 byte다(Bytes wire — D18). 한도는 MaxArrayElements(1 MiB)다.
+    // 압축 byte다(Bytes wire — D18). 한도는 1 MiB다(PackedTangentCurve.cpp의 MaxPackedCurveBytes와
+    // 같다).
     ROCKS_PROPERTY(Name = "packed", MaxElements = 1048576) Array<uint8> packed_;
 };
 

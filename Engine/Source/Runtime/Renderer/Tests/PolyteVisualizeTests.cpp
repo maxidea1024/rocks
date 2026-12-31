@@ -37,6 +37,9 @@ TEST(PolyteVisualize_Labels) {
         case PolyteVisualization::Fallback:
             expected = 2;
             break;
+        case PolyteVisualization::AssemblyParts:
+            expected = 4;
+            break;
         case PolyteVisualization::Overview:
             // 첫 칸 뒤의 칸마다 이름이 있다.
             expected = 12;

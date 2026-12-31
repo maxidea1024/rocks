@@ -49,7 +49,7 @@ inline constexpr uint32 MaxPrefabPlacementsPerLevel = MaxLevelPlacements;
 //   9). 레벨 쿠커만 채운다(편집기 저장·prefab 안 중첩 배치는 비운다). 비지 않으면 펼친 Actor의
 //   Entity ID와 추적 열쇠를 그 레벨 인스턴스를 별도 Level로 읽었을 때와 같게 유도한다.
 //
-// 크기: 배치 기록 전체가 Level 레코드 하나라 레벨 값 한도(LevelBody MaxLevelValueBytes 64MB)를
+// 크기: 배치 기록 전체가 Level 레코드 하나라 레벨 값 한도(LevelBody MaxLevelValueBytes 256MB)를
 // 함께 쓴다 — override 없는 배치는 약 100byte라 한도는 override payload가 큰 레벨에서 먼저 닿는다.
 ROCKS_STRUCT()
 struct PrefabPlacement {

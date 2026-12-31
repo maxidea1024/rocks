@@ -65,12 +65,18 @@ struct TerrainRaySceneReadback {
     rocks::Array<Frame> frames;
 };
 
+// 픽셀 중심을 지나는 광선의 방향이다(길이는 1이 아니다).
+inline rocks::Vec3d TerrainRayDirection(const TerrainRaySceneReadback& run, rocks::int32 x,
+                                        rocks::int32 y) noexcept {
+    return rocks::Vec3d(1.0, (x + 0.5) / run.size * 2.0 - 1.0, 1.0 - (y + 0.5) / run.size * 2.0);
+}
+
 using TerrainRaySceneCheck = void (*)(bool, const char*) noexcept;
 
 // (a) heightmap을 기다리는 동안 지형은 광선에 없다. (b) 바뀐 것이 없는 프레임은 BLAS를 빌드하지도
 // 고치지도 않는다. (c) 픽셀마다 법선이 heightmap의 그 LOD로 편 삼각형을 CPU가 추적한 값과 같다.
-// (d) 히트에서 평가한 셰이딩 법선이 GBuffer와 같다. (e) 광선은 래스터가 비운 구멍을 지나간다. LOD가
-// 바뀐 첫 프레임부터 그렇다.
+// (d) 히트에서 평가한 셰이딩 법선이 heightmap에서 구한 값, 그리고 GBuffer와 같다. (e) 광선은
+// 래스터가 비운 구멍을 지나간다. LOD가 바뀐 첫 프레임부터 그렇다.
 void CheckTerrainRayScene(const TerrainRaySceneReadback& run, TerrainRaySceneCheck check) noexcept;
 
 } // namespace sandbox

@@ -29,6 +29,8 @@
 #include <EditorBackend/AssetEditing/ObjectValue.h>
 #include <EditorFramework/Shell/AssetEditorSampleArgs.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <EditorViewport/EditorPreviewViewport.h>
+#include <EditorViewport/EditorViewportView.h>
 #include <Object/NativeClass.h>
 #include <Platform/Clock.h>
 
@@ -184,6 +186,8 @@ private:
             return;
         }
 
+        // 원격 접속이면 미리보기가 Realtime을 끄고 시작해 시간이 흐르지 않는다.
+        Preview().Preview()->Viewport()->View().SetRealtime(true);
         const double length = window_.Edits().Stored().Length();
         const double middle = window_.Edits().Stored().SegmentStart(0, 1);
         // 고치기 전의 빈 판이 아니라 지금의 것을 보일 때까지다.

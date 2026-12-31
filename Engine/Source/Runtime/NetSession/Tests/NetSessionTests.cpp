@@ -109,7 +109,7 @@ struct ClientGame final : public NetSessionClientHandler {
     }
 
     // 입력처럼 tick마다 frame 하나를 보낸다.
-    bool WriteFrames(NetConnection&, NetPacketWriter& packet) noexcept override {
+    bool WriteFrames(NetConnection&, NetPacketWriter& packet, uint32) noexcept override {
         if (sendFrames) {
             NetBitWriter& bits = packet.BeginFrame(NetFrameKind::Datagram);
             bits.WriteBits(1, 8);

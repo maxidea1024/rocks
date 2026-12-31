@@ -295,6 +295,10 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "PlumeCookOutTagStale";
     case AssetDiagnosticCode::PlumeRendererExcludedReferences:
         return "PlumeRendererExcludedReferences";
+    case AssetDiagnosticCode::PolyteAssemblyPart:
+        return "PolyteAssemblyPart";
+    case AssetDiagnosticCode::PolyteFallbackLimited:
+        return "PolyteFallbackLimited";
     case AssetDiagnosticCode::TypeNotInGame:
         return "TypeNotInGame";
     case AssetDiagnosticCode::EncoderUnavailable:
@@ -487,6 +491,8 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::FontFaceCountReduced:
     case AssetDiagnosticCode::FontFaceNotScalable:
     case AssetDiagnosticCode::FontCharactersMissing:
+    case AssetDiagnosticCode::PolyteAssemblyPart:
+    case AssetDiagnosticCode::PolyteFallbackLimited:
     case AssetDiagnosticCode::PrefabReferenceToRemovedNode:
     case AssetDiagnosticCode::PrefabAddedNodeAbsorbed:
     case AssetDiagnosticCode::PrefabAddedNodeAddressChanged:

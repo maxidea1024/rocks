@@ -596,6 +596,8 @@ TEST(UnrealExchangeCommand_PluginDisabled) {
     CommandScene scene(env.allocator, "exchange-plugin-off");
     REQUIRE(scene.ready);
     REQUIRE(scene.WriteText("Scene.rocksproject", exchange_test::PlainProjectDescriptor));
+    // 명령 프로그램은 끈 플러그인의 모듈도 시작한다. 이 프로세스는 켠 것만 시작하므로 맞춘다.
+    REQUIRE(test::ProcessModules().Load("UnrealExchange").IsOk());
     const StringView create[] = {scene.bundle.View(), "--only=/Game/Textures/T_Rock.T_Rock",
                                  scene.project.View()};
     const StringView dryRun[] = {scene.bundle.View(), "--only=/Game/Textures/T_Rock.T_Rock",

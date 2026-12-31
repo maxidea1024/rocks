@@ -3,8 +3,10 @@
 #include "CookedSelfTestShaders.h"
 #include "CookedTextureLibrary.h"
 #include "EngineHostChild.h"
+#include "FirstScreenGate.h"
 #include "FrameGenerationScreenTest.h"
 #include "GraphicsDeviceTraits.h"
+#include "GraphicsSelfTest.h"
 #include "InputEventLog.h"
 #include "MaterialSceneSelection.h"
 #include "MaterialShowcaseExhibits.h"
@@ -113,6 +115,7 @@
 #endif
 #if SANDBOX_SPARKS_DICTIONARY_EXPORT
 #include <Core/Text/Path.h>
+#include <RenderBase/RenderLane.h>
 #include <SparksDictionaryExport/SparksDictionaryExport.h>
 #endif
 #include <Terrain/Polyte/TerrainPolyteGroupCounts.h>
@@ -217,10 +220,9 @@ constexpr usize InputQueueCapacity = 256;
 constexpr uint64 NanosecondsPerSecond = 1000000000ull;
 constexpr uint32 WindowFramesPerSecond = 60;
 
-// 스플래시에서 주 창으로 넘기는 프레임이다(Docs/Design/SplashScreen 9.4절): 첫 프레임을 낸 뒤 주
-// 창을 보이고(최소 표시 시간 ui.splash.min_seconds도 지나야 한다 — 9.7절), 보인 뒤 한 프레임을 더
-// 낸 다음 스플래시를 숨긴다.
-constexpr uint64 ShowWindowAfterFrames = 1;
+// 첫 프레임을 낸 뒤 첫 화면의 준비를 기다리는 상한이다(Docs/Design/SplashScreen 9.4절). 지나면
+// 준비되지 않아도 주 창을 보인다.
+constexpr uint64 MaxFirstContentWaitSeconds = 10;
 
 // 창 수명 시험의 창 크기다(client 영역 픽셀).
 constexpr uint32 TestWindowWidth = 1280;
@@ -339,7 +341,7 @@ public:
         platform::GamepadBackend* gamepads = nullptr;
         // 엔진 카메라를 읽을 게임 세션이다(렌더 view). hook보다 오래 산다.
         GameInstanceClient* client = nullptr;
-        // 시작 화면(선택)이다. 주 창은 숨긴 채 만들어져 있고, 첫 프레임이 끝나면 보이고 한 프레임을
+        // 시작 화면(선택)이다. 주 창은 숨긴 채 만들어져 있고, 첫 화면이 준비되면 보이고 한 프레임을
         // 더 그린 뒤 스플래시를 숨긴다(Docs/Design/SplashScreen 9.4절). hook보다 오래 산다.
         splash::SplashScreen* splash = nullptr;
         // 시작 진행(선택)이다. 스플래시를 숨기기 직전에 끝낸다(9.4절 4). hook보다 오래 산다.
@@ -802,7 +804,32 @@ public:
         return graphics != nullptr ? graphics->FrameLimit() : WindowFramesPerSecond;
     }
 
-    // 스플래시에서 주 창으로 넘긴다(Docs/Design/SplashScreen 9.4절): 첫 프레임을 낸 뒤 숨겨 둔 주
+    // 첫 화면을 더 기다리지 않는지다(Docs/Design/SplashScreen 9.4절): 컴포넌트·장면·UI가 읽는 것이
+    // 없는 프레임이 이어졌고 그 첫 프레임을 GPU가 마쳤다(슬롯을 다시 쓰는 프레임은 그 슬롯의 앞
+    // 프레임이 끝난 뒤에 나온다). 상한이 지나면 Warning을 한 번 남기고 참이다. SubmitFrame 뒤에
+    // 프레임마다 한 번 부른다.
+    bool IsFirstScreenReady() noexcept {
+        if (screen_ == nullptr || firstScreenDone_) {
+            return true;
+        }
+
+        const bool assets = options_.client == nullptr || ComponentAssetsReady();
+        const bool scene = screen_->LoadFreeFrames() != 0;
+        const FirstScreenGate::State state = firstScreen_.Update(
+            assets && scene && !brushesLoading_, platform::MonotonicNanoseconds());
+        firstScreenDone_ = state != FirstScreenGate::State::Waiting;
+        if (state == FirstScreenGate::State::TimedOut) {
+            Log::Warning(LogSandboxHost,
+                         "The window is shown before its first screen is ready: waited {Seconds} s "
+                         "(component assets ready {Assets}, scene ready {Scene}, UI assets loading "
+                         "{Loading})",
+                         MaxFirstContentWaitSeconds, assets, scene, brushesLoading_);
+        }
+
+        return firstScreenDone_;
+    }
+
+    // 스플래시에서 주 창으로 넘긴다(Docs/Design/SplashScreen 9.4절): 첫 화면이 준비된 뒤 숨겨 둔 주
     // 창을 보이고 앞으로 가져오고, 보인 뒤 한 프레임을 더 낸 다음 스플래시를 숨긴다(숨긴 창에 낸
     // 프레임이 보이는 순간 화면에 남는다는 보장이 없어서다). 최소 표시 시간(9.7절)이 지날 때까지는
     // 주 창을 숨긴 채 엔진 프레임을 계속 돈다.
@@ -811,8 +838,11 @@ public:
             return;
         }
 
-        ++handOffFrames_;
-        // 첫 프레임을 냈다 — 시작 일은 여기까지다(그 뒤 최소 표시 대기는 단계 시간에 넣지 않는다,
+        if (!IsFirstScreenReady()) {
+            return;
+        }
+
+        // 첫 화면이 준비됐다 — 시작 일은 여기까지다(그 뒤 최소 표시 대기는 단계 시간에 넣지 않는다,
         // Docs/Design/SplashScreen 8.2절).
         if (options_.startup != nullptr) {
             options_.startup->MarkReady();
@@ -826,7 +856,7 @@ public:
 
             options_.splash->Hide();
             options_.splash = nullptr;
-        } else if (handOffFrames_ >= ShowWindowAfterFrames && options_.splash->CanHide()) {
+        } else if (options_.splash->CanHide()) {
             if (options_.window != nullptr) {
                 options_.window->ShowAndActivate();
             }
@@ -1521,9 +1551,11 @@ private:
     AppLifecyclePump lifecycle_;
     // PumpEvents가 도는 동안의 엔진이다(PumpWindow가 이벤트를 전한다).
     Engine* pumping_ = nullptr;
-    // 스플래시 넘기기에서 끝난 프레임 수와 주 창을 보였는지다(보인 다음 프레임에 스플래시를
-    // 숨긴다).
-    uint64 handOffFrames_ = 0;
+    // 스플래시 넘기기다: 첫 화면의 판정과 그것이 끝났는지, 주 창을 보였는지(보인 다음 프레임에
+    // 스플래시를 숨긴다).
+    FirstScreenGate firstScreen_{render::MaxFrameSlots,
+                                 MaxFirstContentWaitSeconds* NanosecondsPerSecond};
+    bool firstScreenDone_ = false;
     bool windowShown_ = false;
     screen::ScreenHost* screen_ = nullptr;
     CookedTextureLibrary* textures_ = nullptr;
@@ -2791,7 +2823,11 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     }
 
     int exitCode = 0;
-    if (!engine.Run()) {
+    // 화면을 열지 못했으면 찍을 그림이 없다. 프레임 상한까지 빈 프레임을 돌리지 않고 끝낸다. 실패는
+    // 아래의 쓰는 자리가 남긴다.
+    if (capturing && !screenHost) {
+        exitCode = 1;
+    } else if (!engine.Run()) {
         exitCode = 1;
     }
 
@@ -3640,6 +3676,11 @@ int RunEngineHost(launch::ApplicationContext& context, const EngineHostOptions& 
 // 머티리얼도 없으므로 월드를 그리지 않는다(`--hud-only` — 기본 머티리얼의 묶음이 없으면 Fatal이다).
 // 스플래시를 띄울 수 없는 데스크톱(세션 끊김)이면 판정 불가다. 반환: 0 통과, 1 실패, 2 판정 불가.
 uint32 CheckStartupShaderStep() noexcept {
+    if (!SelfTestRunsScreenGraphics("opengl")) {
+        printf("    opengl is not the selected device\n");
+        return 2;
+    }
+
     if (platform::QueryDesktopSessionState() == platform::DesktopSessionState::Disconnected) {
         return 2;
     }
@@ -4020,9 +4061,9 @@ uint32 CheckWorldScreen() noexcept {
             return 1;
         }
 
-        if (!runs[index].isHere) {
-            printf("  [NOT RUN] engine host: world screen %s (not on this platform)\n",
-                   backend.name);
+        if (runs[index].skipReason != nullptr) {
+            printf("  [NOT RUN] engine host: world screen %s (%s)\n", backend.name,
+                   runs[index].skipReason);
             continue;
         }
 
@@ -4474,6 +4515,10 @@ bool JudgeStreamedCornell(const Array<StreamedCornellCapture>& captures) noexcep
 // 볼륨 라이트맵은 그 레벨의 물체에 쓰이지 않으므로 표본을 구로 보여 같은 것을 본다. TestContent
 // 쿠킹이 없으면 NOT RUN(2)이다. 통과 0, 실패 1이다.
 uint32 CheckStreamedCornellBox() noexcept {
+    if (!RunsOnMainScreenGraphics("streamed Cornell box")) {
+        return 2;
+    }
+
     SystemAllocator allocator;
     String root(allocator);
     if (!FindTestContentCook(root)) {
@@ -4553,6 +4598,10 @@ uint32 CountMismatchedTiles(const raster::RasterImage& left,
 // 레벨의 정적 메시를 묶은 prefab이 원본 레벨과 같은 그림인지 본다. 두 레벨은 광원과 PlayerStart가
 // 같다. TestContent 쿠킹이 없으면 NOT RUN(2)이다. 통과 0, 실패 1이다.
 uint32 CheckMeshBatch() noexcept {
+    if (!RunsOnMainScreenGraphics("mesh batch")) {
+        return 2;
+    }
+
     SystemAllocator allocator;
     String root(allocator);
     if (!FindTestContentCook(root)) {
@@ -4776,6 +4825,10 @@ StringView LogLineAfter(StringView log, StringView prefix) noexcept {
 // 있고 Error 줄이 없는지(찾지 못한 에셋·렌더 실패·탑승 경로 한계 넘음), 탑승 경로 검사 줄이 한계
 // 안인지, 전시물 색이 머티리얼대로인지 본다. 쿠킹이 없으면 NOT RUN(2)이고 실패 수(0·1)를 돌려준다.
 uint32 CheckMaterialShowcase() noexcept {
+    if (!RunsOnMainScreenGraphics("material showcase")) {
+        return 2;
+    }
+
     SystemAllocator allocator;
     String root(allocator);
     if (!FindTestContentCook(root)) {
@@ -4927,6 +4980,10 @@ double RegionBrightness(const raster::RasterImage& image, double fx, double fy) 
 // 가라앉아 있다(출구가 화면을 채워 가는 동안 자동 노출이 따라 내려감 — 볼륨은 밝기 하한만 건다).
 // 쿠킹이 없거나 자식 프로세스를 띄울 수 없으면 NOT RUN(2)이고 실패 수(0·1)를 돌려준다.
 uint32 CheckMaterialShowcaseTunnelExposure() noexcept {
+    if (!RunsOnMainScreenGraphics("material showcase tunnel exposure")) {
+        return 2;
+    }
+
     SystemAllocator allocator;
     String root(allocator);
     if (!FindTestContentCook(root)) {
@@ -5020,6 +5077,10 @@ double HdriRegionBrightness(const raster::RasterImage& image, double fx, double 
 // 실행해 capture하고, HDRI 하늘 로그 줄이 있고 Error 줄이 없는지, 하늘·해 쪽·그림자 기준을 본다.
 // 쿠킹이 없으면 NOT RUN(2)이고 실패 수(0·1)를 돌려준다.
 uint32 CheckHdriSky() noexcept {
+    if (!RunsOnMainScreenGraphics("HDRI sky")) {
+        return 2;
+    }
+
     SystemAllocator allocator;
     String root(allocator);
     if (!FindTestContentCook(root)) {
@@ -5249,6 +5310,10 @@ bool CheckSandboxHudHiddenKeys(StringView root) noexcept {
 // `ui.input.show_keys` 거짓 자식 실행은 SandboxHudReadyHidden인지 본다. 쿠킹이 없으면 NOT
 // RUN(2), 쿠킹에 HUD가 없으면(낡은 쿠킹) 자식이 실패해 FAIL이다. 실패 수(0·1)를 돌려준다.
 uint32 CheckSandboxHud() noexcept {
+    if (!RunsOnMainScreenGraphics("sandbox HUD")) {
+        return 2;
+    }
+
     SystemAllocator allocator;
     String root(allocator);
     if (!FindTestContentCook(root)) {
@@ -5374,6 +5439,10 @@ uint32 CountSandboxHudLines(StringView text, StringView needle) noexcept {
 // 띄워, UiOnly 동안 넣은 키는 pawn에 가지 않고 GameOnly로 돌린 뒤 넣은 키만 가는지 본다(로그 한
 // 줄). 쿠킹이 없으면 NOT RUN(2)이다.
 uint32 CheckHudUiOnlyInput() noexcept {
+    if (!RunsOnMainScreenGraphics("UI-only input keeps keys from the pawn")) {
+        return 2;
+    }
+
     SystemAllocator allocator;
     String root(allocator);
     if (!FindTestContentCook(root)) {
@@ -5533,6 +5602,10 @@ constexpr StringView HudPaintCacheUnusedLine =
 // 옮겨졌다)을, 캡처 실행은 메뉴가 열린 채 찍힌 캡처(SandboxPauseMenu.png — 그림은 사람이 본다)를
 // 본다. 쿠킹이 없으면 NOT RUN(2), 실패 수(0·1)다.
 uint32 CheckSandboxPauseMenu() noexcept {
+    if (!RunsOnMainScreenGraphics("sandbox pause menu")) {
+        return 2;
+    }
+
     SystemAllocator allocator;
     String root(allocator);
     if (!FindTestContentCook(root)) {
@@ -5658,6 +5731,10 @@ bool InventoryEntriesAreVirtual(StringView log, StringView line, uint64& entries
 // 화면 분량인지(1만 항목)를, 캡처 실행은 열린 채 찍힌 캡처(SandboxInventory.png — 그림은 사람이
 // 본다)를 본다. 쿠킹이 없으면 NOT RUN(2), 실패 수(0·1)다.
 uint32 CheckSandboxInventory() noexcept {
+    if (!RunsOnMainScreenGraphics("sandbox inventory")) {
+        return 2;
+    }
+
     SystemAllocator allocator;
     String root(allocator);
     if (!FindTestContentCook(root)) {
@@ -5903,6 +5980,10 @@ uint32 CheckConversation(StringView root, const ConversationCheck& check) noexce
 // 대화 견본 검사다(UH4d): TestContent 쿠킹으로 대화·채팅·자막을 차례로 돌린다. 쿠킹이 없으면
 // NOT RUN(2), 하나라도 실패하면 1이다.
 uint32 CheckSandboxConversations() noexcept {
+    if (!RunsOnMainScreenGraphics("sandbox conversations")) {
+        return 2;
+    }
+
     SystemAllocator allocator;
     String root(allocator);
     if (!FindTestContentCook(root)) {
@@ -5935,6 +6016,10 @@ constexpr int32 SandboxHudPixelTolerance = 4;
 // 찍어, 캡처가 UiDemo 기준 이미지와 표시줄 자리 밖에서 허용치 안인지 본다. 쿠킹이 없으면 NOT
 // RUN(2), 실패 수(0·1)다.
 uint32 CheckSandboxHudPixels() noexcept {
+    if (!RunsOnMainScreenGraphics("sandbox HUD pixels")) {
+        return 2;
+    }
+
     SystemAllocator allocator;
     String root(allocator);
     if (!FindTestContentCook(root)) {
@@ -6136,9 +6221,9 @@ uint32 CheckSandboxWorldPanel() noexcept {
         const ListedScreenRun here = ResolveListedScreenRun(run.name, run.graphics);
         run.name = here.name;
         run.graphics = here.graphics;
-        if (!here.isHere) {
-            printf("  [NOT RUN] engine host: sandbox world panel %s (not on this platform)\n",
-                   run.name);
+        if (here.skipReason != nullptr) {
+            printf("  [NOT RUN] engine host: sandbox world panel %s (%s)\n", run.name,
+                   here.skipReason);
             continue;
         }
 

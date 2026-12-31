@@ -40,6 +40,9 @@ struct PolyteListInputs {
     Span<const PolyteDisplacedColumn> displaced;
     // 그림자 깊이다. 약해지는 변위가 가장 안쪽으로 간다.
     bool isShadow = false;
+    // null이 아니면 가상 그림자의 풀에 그릴 목록이다(Docs/Design/VirtualShadows 5.4절).
+    // candidates를 보지 않고, 모든 view가 줄을 함께 쓴다(PolyteListOutput::RowOf(0, 칸)).
+    const PolyteVirtualShadowInputs* virtualShadows = nullptr;
     // 결과를 여러 프레임 쓴다. 넘침을 놓치지 않게 이 호출의 카운터를 읽는다(프레임마다 처음 하나).
     bool mustCount = false;
 };
@@ -88,6 +91,12 @@ public:
 
     // 엔진 셰이더에서 연다. 실패하면 닫힌 상태다. 오류: 집합에 없으면 NotFound, 할당 실패.
     Result<void> Open(ShaderSet& shaders) noexcept;
+
+    // 가상 그림자의 목록도 만들 수 있게 한다. Open 뒤에 부른다. 오류는
+    // PolyteCullGpu::OpenVirtualShadows와 같다.
+    Result<void> OpenVirtualShadows(ShaderSet& shaders) noexcept {
+        return culling_.OpenVirtualShadows(shaders);
+    }
 
     bool IsOpen() const noexcept {
         return open_;

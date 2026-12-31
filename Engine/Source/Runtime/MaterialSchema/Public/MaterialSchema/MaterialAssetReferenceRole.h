@@ -28,8 +28,9 @@ enum class MaterialAssetReferenceRole : uint8 {
     SparseVolumeTexture = 8,
     // toon profile(ToonProfile — Hard, 렌더러 profile 테이블 행 — ToonShading 4.2절).
     ToonProfile = 9,
-    // 물리 재질(PhysicalMaterial — Build 의존. 번역은 내용을 읽지 않는다. 지형 물리 재질 출력을
-    // 읽는 쪽이 출력 번호와 짝지운다, Docs/Design/Terrain 14.6.3절).
+    // 물리 재질(PhysicalMaterial — Hard, referencedPhysicalMaterials, 21.5절). 번역은 내용을 읽지
+    // 않고 출력 번호와 재질을 짝지운 목록만 만든다(MaterialCustomOutputKind::assetField). 지형 물리
+    // 재질 출력은 충돌 쿠킹이 노드를 직접 읽어 짝지운다(Docs/Design/Terrain 14.6.3절).
     PhysicalMaterial = 10,
     // specular profile(SpecularProfile — Hard, 렌더러 profile 테이블 행 — LayeredSurface 12.3절).
     SpecularProfile = 11,

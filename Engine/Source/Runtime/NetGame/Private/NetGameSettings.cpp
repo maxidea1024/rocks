@@ -263,6 +263,11 @@ constinit CVar<bool> FieldStatsVar =
     cvar::Var("net.stats.fields", false)
         .Help("Measure how many bits a server sends for every object and field. net.top shows "
               "them.");
+constinit CVar<bool> SendParallelVar =
+    cvar::Var("net.send.parallel", Defaults.sendParallel)
+        .Help("Let a server share the work of every connection with the worker threads of the "
+              "engine. What it sends is the same either way, so turn it off to find out whether a "
+              "problem comes from the threads.");
 
 } // namespace
 
@@ -282,7 +287,7 @@ Result<void> RegisterNetGameSettings(config::ConfigContext& context) noexcept {
     if (registered) {
         registered = context.Register(LodNearVar, LodMidVar, LodNearIntervalVar, LodMidIntervalVar,
                                       LodFarIntervalVar, PriorityCreateBoostVar,
-                                      PriorityRpcBoostVar, PriorityStarveVar);
+                                      PriorityRpcBoostVar, PriorityStarveVar, SendParallelVar);
     }
 
     if (!registered) {
@@ -354,6 +359,7 @@ NetReplicationSettings NetReplicationSetting() noexcept {
     settings.logRpc = LogRpcVar.Get();
 #endif
     settings.fieldStats = FieldStatsVar.Get();
+    settings.sendParallel = SendParallelVar.Get();
     settings.maxObjects = static_cast<uint32>(MaxObjectsVar.Get());
     settings.maxGroups = static_cast<uint32>(MaxGroupsVar.Get());
     settings.maxTokens = static_cast<uint32>(MaxTokensVar.Get());

@@ -20,6 +20,8 @@
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
 #include <Mesh/StaticMesh/StaticMeshValidation.h>
+#include <MeshTools/LightmapUvTexels.h>
+#include <MeshTools/StaticMeshLightmapRules.h>
 #include <Object/ObjectRegistry.h>
 
 namespace rocks::editor {
@@ -68,6 +70,24 @@ Optional<MeshDrawPolyte> ReadPolyte(const MeshPolyte& polyte) noexcept {
     }
 
     return read;
+}
+
+// 굽기가 lod에 쓸 라이트맵이다(Docs/Design/Ignis 14.19.7절). 쿠킹이 제약을 적용한 값을 읽는다.
+Optional<MeshDrawLightmap> ReadLightmap(const StaticMesh& mesh,
+                                        const StaticMeshRenderLod& lod) noexcept {
+    if (mesh.lightMapResolution <= 0 || mesh.lightMapCoordinateIndex < 0 ||
+        lod.lightmapLod >= StaticMeshMaxLods) {
+        return {};
+    }
+
+    const auto resolution = static_cast<uint32>(
+        StaticMeshLodLightmapResolution(mesh.lightMapResolution, lod.lightmapLod));
+    if (resolution > LightmapUvTexelsMaxResolution) {
+        return {};
+    }
+
+    return MeshDrawLightmap{.channel = static_cast<uint32>(mesh.lightMapCoordinateIndex),
+                            .resolution = resolution};
 }
 
 // 인스턴스 사슬에서 처음 정한 값이고, 없으면 바탕 머티리얼의 값이다.
@@ -126,7 +146,8 @@ Optional<MeshDrawInfo> PreviewMeshReader::Info() const noexcept {
                                 .uvChannels = CountUvChannels(lod),
                                 .bounds = bounds.box,
                                 .boundsRadius = bounds.sphereRadius,
-                                .polyte = ReadPolyte(mesh.value.polyte)};
+                                .polyte = ReadPolyte(mesh.value.polyte),
+                                .lightmap = ReadLightmap(mesh.value, lod)};
             return Result<void>::Success();
         }));
     return read ? info : Optional<MeshDrawInfo>();

@@ -61,6 +61,8 @@ graphics::PipelineBindingNames TranslucencyLightingVolumeInjectBindingNames() no
     names.bufferViews[2] = "translucencyVolumeInjectEntries";
     names.bufferViews[3] = HeterogeneousVolumeShadowAvsmName;
     names.bufferViews[4] = "volumeLightmapConstants";
+    // 5는 표지된 voxel 목록이다(간접 주입만).
+    names.bufferViews[6] = "forwardLight_virtualShadowPages";
     names.writableTextures[0] = "ambientTarget";
     names.writableTextures[1] = "directionalTarget";
     return names;
@@ -590,8 +592,8 @@ Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeInjectPa
         inputs.lightProfileAtlas.IsNull() || inputs.cloudShadowMaps[0].IsNull() ||
         inputs.cloudShadowMaps[1].IsNull() || inputs.heterogeneousVolumeShadowMaps.IsNull() ||
         inputs.heterogeneousVolumeShadowAvsm.IsNull() || inputs.volumeLightmapConstants.IsNull() ||
-        inputs.volumeLightmapStack.IsNull() || dim < TranslucencyLightingVolumeMinDim ||
-        dim > TranslucencyLightingVolumeMaxDim) {
+        inputs.volumeLightmapStack.IsNull() || inputs.virtualShadows.pages.IsNull() ||
+        dim < TranslucencyLightingVolumeMinDim || dim > TranslucencyLightingVolumeMaxDim) {
         return ResultType::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -746,6 +748,8 @@ Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeInjectPa
 
         parameters->forwardLight.lightData.view = inputs.lightData;
         parameters->forwardLight.shadowAtlas.texture = inputs.shadowAtlas;
+        parameters->forwardLight.virtualShadowPages.view = inputs.virtualShadows.pages;
+        parameters->forwardLight.virtualShadowPool.texture = inputs.virtualShadows.pool;
         parameters->forwardLight.lightProfileAtlas.texture = inputs.lightProfileAtlas;
         parameters->forwardLight.lightProfileAtlas.sampler =
             SamplerOverride::Of(LightProfileAtlasSampler());

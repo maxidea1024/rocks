@@ -22,9 +22,9 @@ class NamePool;
 
 // 형식 판이다(다르면 열기가 Unsupported — 다시 지어 저장한다).
 inline constexpr uint32 NavLevelDataVersion = 2;
-// tile 빌드 판이다. tile을 짓는 코드가 결과를 바꾸면 올린다(지문에 들어가 옛 데이터를 버린다 —
-// 5.2절 ND17).
-inline constexpr uint32 NavTileBuildVersion = 1;
+// tile 빌드 판이다. tile을 짓는 코드나 형상을 모으는 규칙이 결과를 바꾸면 올린다(지문에 들어가 옛
+// 데이터를 버린다 — 5.2절 ND17). 2: 인스턴스 정적 메시를 인스턴스마다 넣는다(13장).
+inline constexpr uint32 NavTileBuildVersion = 2;
 // 한 레벨 데이터의 byte 상한이다(LevelAssets MaxLevelBodyBytes와 같은 값).
 inline constexpr uint64 NavMaxLevelDataBytes = uint64{1} << 30;
 // tile 하나의 byte 상한이다.

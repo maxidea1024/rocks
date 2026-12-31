@@ -2193,7 +2193,12 @@ TEST(MaterialParticleSupply_Compile) {
                         job.options = shader::DefaultShaderCompileOptions(snapshot->definition);
                         job.options.warningsAsErrors = true;
                         job.parameterLayouts = type->parameterLayouts;
+                        // 그림자의 픽셀 셰이더처럼 형식에 따라 더 요구하는 기능도 쿠킹처럼 넣는다.
                         job.requiredFeatures = type->requiredFeatures;
+                        if (type->materialFeatures != nullptr) {
+                            job.requiredFeatures |= type->materialFeatures({}, input->id, 0, facts);
+                        }
+
                         job.vertexInputSource = input->sourcePath;
                         job.materialSource = material.supplied.View();
                         REQUIRE(jobs.TryPushBack(job));

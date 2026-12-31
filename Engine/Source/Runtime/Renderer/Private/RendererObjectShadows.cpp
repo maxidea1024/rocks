@@ -118,6 +118,17 @@ Result<void> Renderer::AddObjectShadows(const RenderScene& scene, usize firstVie
         }
     }
 
+    // 모든 화면이 해를 가상 그림자로 읽으면 전용 해상도가 필요 없다. 자기에게만 드리우는 그림자만
+    // 만든다(Docs/Design/VirtualShadows 6.5절).
+    bool onlySelfShadows = true;
+    for (usize index = 0; index < viewCount; ++index) {
+        onlySelfShadows =
+            onlySelfShadows &&
+            virtualShadows_.Reads(firstView + index,
+                                  ResolveLightShadowRule(sun, shadowSettings_.unbuilt,
+                                                         views[index].readsStaticShadows));
+    }
+
     // 볼륨 라이트맵이 켜져 있고 채널이 0이면 구운 물체는 모두 자기 mask를 읽는다. 아니면 라이트맵이
     // 없는 구운 물체의 화소가 preshadow를 받는다(30.6.6절).
     const bool castersReceive = sun.shadowMapChannel != 0 || !scene.VolumeLightmaps().IsEnabled();
@@ -162,7 +173,8 @@ Result<void> Renderer::AddObjectShadows(const RenderScene& scene, usize firstVie
     for (uint32 row = 0; row < scene.RowCount(); ++row) {
         // 지형은 물체별 그림자가 없다(지형 16.6절).
         if (!scene.IsRowAlive(row) || (scene.Flags(row) & RenderInstanceCastShadow) == 0 ||
-            (scene.Flags(row) & RenderInstancePolyteOnly) != 0 || !scene.HasInstances(row)) {
+            (scene.Flags(row) & RenderInstancePolyteOnly) != 0 || !scene.HasInstances(row) ||
+            (onlySelfShadows && (scene.Flags(row) & RenderInstanceSelfShadowOnly) == 0)) {
             continue;
         }
 
@@ -271,10 +283,19 @@ Result<void> Renderer::CollectUnmaskedReceivers(const RenderScene& scene,
         return Result<void>::Success();
     }
 
-    // 두 view에 보이는 물체는 두 번 들어간다. 답은 같다.
+    // 두 view에 보이는 물체는 두 번 들어갈 수 있다. 한 view라도 mask가 아닌 것을 읽으면 들어간다.
     for (const RenderViewResult& view : views) {
+        // Polyte로 그리는 행을 뺀 나머지이고 순서가 같다.
+        const Span<const uint32> meshRows = view.MeshRows().rows;
+        usize nextMeshRow = 0;
         for (const uint32 row : view.visibleRows) {
-            if (ReadsMaskEverywhere(scene, row)) {
+            const bool isMeshRow = nextMeshRow < meshRows.Size() && meshRows[nextMeshRow] == row;
+            nextMeshRow += isMeshRow ? 1 : 0;
+            // Polyte로 그리는 section은 반투명이 아니다. 원래 머티리얼은 반투명일 수
+            // 있다(Docs/Design/Polyte 12.3.1절).
+            const bool readsMask =
+                isMeshRow ? ReadsMaskEverywhere(scene, row) : scene.HasLightmap(row);
+            if (readsMask) {
                 continue;
             }
 

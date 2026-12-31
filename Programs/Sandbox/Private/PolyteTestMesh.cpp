@@ -1,8 +1,12 @@
 #include "PolyteTestMesh.h"
 
 #if SANDBOX_POLYTE_BUILD
+#include <Core/Math/MathUtility.h>
+#include <PolyteBuild/PolyteAssembly.h>
 #include <PolyteBuild/PolyteDag.h>
 #include <PolyteBuild/PolyteDisplace.h>
+
+#include "PolyteTestAssembly.h"
 
 namespace sandbox {
 
@@ -26,6 +30,25 @@ PolyteSourceVertices SourceVertices(const PolyteTestShape& shape) noexcept {
     vertices.texCoords = shape.texCoords.View();
     vertices.colors = shape.colors.View();
     return vertices;
+}
+
+// shape의 삼각형과, 본이 있으면 그 영향이다. shape가 사는 동안만 쓴다.
+PolyteDagInput DagInput(const PolyteTestShape& shape, bool explicitTangents,
+                        const PolyteVoxelSettings& voxels) noexcept {
+    PolyteDagInput input;
+    input.voxels = voxels;
+    input.vertices = SourceVertices(shape);
+    if (!shape.bones.IsEmpty()) {
+        input.vertices.influencesPerVertex = PolyteTestShape::InfluencesPerVertex;
+        input.vertices.boneCount = PolyteTestShape::BoneCount;
+        input.vertices.bones = shape.bones.View();
+        input.vertices.boneWeights = shape.boneWeights.View();
+    }
+
+    input.indices = shape.indices.View();
+    input.triangleSections = shape.sections.View();
+    input.explicitTangents = explicitTangents;
+    return input;
 }
 
 bool MakeHeightMap(PolyteHeightMap& map, Allocator& allocator) noexcept {
@@ -142,29 +165,47 @@ bool PolyteTestMesh::BuildVoxels(const PolyteTestShape& shape,
 
 bool PolyteTestMesh::Build(const PolyteTestShape& shape, bool explicitTangents,
                            const PolyteVoxelSettings& voxels) noexcept {
-    PolyteDagInput input;
-    input.voxels = voxels;
-    input.vertices = SourceVertices(shape);
-    if (!shape.bones.IsEmpty()) {
-        input.vertices.influencesPerVertex = PolyteTestShape::InfluencesPerVertex;
-        input.vertices.boneCount = PolyteTestShape::BoneCount;
-        input.vertices.bones = shape.bones.View();
-        input.vertices.boneWeights = shape.boneWeights.View();
+    return shape.MeasureUvDensities(uvDensities_) &&
+           Build(DagInput(shape, explicitTangents, voxels), PolyteTestShape::SectionCount,
+                 PolyteEncodeSettings{});
+}
+
+bool PolyteTestMesh::BuildAssembly(const PolyteTestAssembly& assembly, bool explicitTangents,
+                                   const PolyteVoxelSettings& voxels) noexcept {
+    Array<PolyteAssemblyPartInput> inputs(*allocator_);
+    for (const PolyteTestShape* const part : assembly.Parts()) {
+        PolyteAssemblyPartInput input;
+        input.vertices = SourceVertices(*part);
+        input.indices = part->indices.View();
+        input.triangleSections = part->sections.View();
+        if (!inputs.TryPushBack(input)) {
+            return false;
+        }
     }
 
-    input.indices = shape.indices.View();
-    input.triangleSections = shape.sections.View();
-    input.explicitTangents = explicitTangents;
-    return shape.MeasureUvDensities(uvDensities_) &&
-           Build(input, PolyteTestShape::SectionCount, PolyteEncodeSettings{});
+    PolyteAssemblyInput input;
+    input.mesh = DagInput(assembly.Base(), explicitTangents, voxels);
+    input.parts = inputs.View();
+    input.attachments = assembly.Attachments();
+    PolyteTestShape expanded(*allocator_);
+    PolyteDag dag(*allocator_);
+    return assembly.Expand(expanded) && expanded.MeasureUvDensities(uvDensities_) &&
+           BuildPolyteAssembly(input, dag) &&
+           Encode(dag, PolyteTestShape::SectionCount, PolyteEncodeSettings{}) &&
+           encoded_.attachments.Size() == input.attachments.Size() &&
+           (!voxels.enabled || encoded_.voxelClusterCount != 0);
 }
 
 bool PolyteTestMesh::Build(const PolyteDagInput& input, uint32 sectionCount,
                            const PolyteEncodeSettings& settings) noexcept {
-    sectionCount_ = sectionCount;
     PolyteDag dag(*allocator_);
-    if (!BuildPolyteDag(input, dag) || !EncodePolyteDag(dag, settings, encoded_) ||
-        !AppendPolyteTables(encoded_, tables_)) {
+    return BuildPolyteDag(input, dag) && Encode(dag, sectionCount, settings);
+}
+
+bool PolyteTestMesh::Encode(const PolyteDag& dag, uint32 sectionCount,
+                            const PolyteEncodeSettings& settings) noexcept {
+    sectionCount_ = sectionCount;
+    if (!EncodePolyteDag(dag, settings, encoded_) || !AppendPolyteTables(encoded_, tables_)) {
         return false;
     }
 

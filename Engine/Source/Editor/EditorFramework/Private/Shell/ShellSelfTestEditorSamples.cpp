@@ -4,6 +4,7 @@
 #include "ShellAssets.h"
 #include "ShellCapture.h"
 #include "ShellMenuBar.h"
+#include "ShellSelfTestPlan.h"
 
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
@@ -27,6 +28,8 @@ namespace shell_self_test_editor_samples {
 
 // 볼 편집기다. EditorFramework는 편집기 모듈에 의존하지 않으므로 이름으로 찾는다.
 struct EditorSample {
+    // 검사 이름이다(Docs/Design/RocksStrata 16.15절).
+    StringView check;
     StringView toolName;
     StringView editorName;
     StringView path;
@@ -35,10 +38,11 @@ struct EditorSample {
 };
 
 constexpr EditorSample EditorSamples[] = {
-    {"AnimationGraph", "AnimationGraphEditor", "/Game/SelfTest/AG_SelfTest",
-     "AnimationGraphWindow.ppm", "AnimationGraphWindowReopened.ppm"},
-    {"AnimationComposition", "AnimationCompositionEditor", "/Game/SelfTest/AC_SelfTestPlayed",
-     "AnimationCompositionWindowNew.ppm", "AnimationCompositionWindowReopened.ppm"}};
+    {"Sample.AnimationGraph", "AnimationGraph", "AnimationGraphEditor",
+     "/Game/SelfTest/AG_SelfTest", "AnimationGraphWindow.ppm", "AnimationGraphWindowReopened.ppm"},
+    {"Sample.AnimationComposition", "AnimationComposition", "AnimationCompositionEditor",
+     "/Game/SelfTest/AC_SelfTestPlayed", "AnimationCompositionWindowNew.ppm",
+     "AnimationCompositionWindowReopened.ppm"}};
 
 class EditorSampleCheck {
 public:
@@ -152,10 +156,15 @@ private:
 
 bool RunEditorSampleSelfTests(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
                               AssetKindRegistry& kinds, ShellAssetEditors& assetEditors,
-                              const ShellExtensions& extensions, AssetId mesh) noexcept {
+                              const ShellExtensions& extensions, AssetId mesh,
+                              ShellSelfTestPlan& plan) noexcept {
     using namespace shell_self_test_editor_samples;
     bool passed = true;
     for (const EditorSample& sample : EditorSamples) {
+        if (!plan.Begin(sample.check)) {
+            continue;
+        }
+
         passed =
             EditorSampleCheck(allocator, windows, assets, kinds, assetEditors, extensions, sample)
                 .Run(mesh) &&

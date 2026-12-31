@@ -45,7 +45,10 @@ enum class WireType : uint32 {
     Text = 18,
     // 매개변수 묶음: 필드 값 자리에서는 u8 형식 버전 + u32 서술 수 + 서술들 + (서술이 있으면) 값
     // Record 하나, 원소·Map 값 자리에서는 u64 길이 + 같은 내용. Serialization/PropertyBagWire.h.
-    PropertyBag = 19
+    PropertyBag = 19,
+    // 숫자 struct 배열 묶음: u8 형식 번호 + u32 원소 수 + 원소 구성 + 원소마다 이어 붙인 값. 필드
+    // 값 자리에만 온다. Serialization/PackedRecordsReader.h.
+    PackedRecords = 20
 };
 
 struct RecordLimits {

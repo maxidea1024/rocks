@@ -518,6 +518,12 @@
     "EditorViewport.Visualization.Polyte": {
       "source": "Polyte Visualization"
     },
+    "EditorViewport.Visualization.PolyteAssemblyParts": {
+      "source": "Assembly Parts"
+    },
+    "EditorViewport.Visualization.PolyteAssemblyPartsToolTip": {
+      "source": "Draws a color for each part of an assembled mesh"
+    },
     "EditorViewport.Visualization.PolyteClusters": {
       "source": "Clusters"
     },

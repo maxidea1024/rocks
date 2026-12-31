@@ -348,6 +348,13 @@ struct EditorPackageInfo {
     // fence다(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.3절 — 기록 뒤 저장했으면 undo한
     // 상태는 디스크와 다르다. UE FTransactionPackageDirtyFenceCounter).
     uint64 saves = 0;
+
+    // 내용이 파일과 다른지다: 새로 만들었거나, 파일이 사라졌거나, 연 뒤에 고쳤다. dirty만 보면 여는
+    // 동안 원본을 다시 지은 패키지도 고친 것으로 보인다. 그 패키지는 다시 열어도 같은 값이다.
+    bool HasUnsavedContent() const noexcept {
+        return unsaved || missing || (dirty && generation != openGeneration);
+    }
+
     // 이 패키지의 파일 bulk 저장소다(Package가 소유 — 저장의 bulk source·Rebind).
     FilePackageBulkStore* store = nullptr;
     // 이 패키지 객체들의 override 집합이다(Docs/Design/RuntimeClassMetadata.ko.md 'A5b' — 차이
@@ -840,7 +847,8 @@ public:
     const EditorPackageInfo* FindByPackage(ObjectHandle package) const noexcept;
 
     // info(열린 패키지)가 열 때 잃은 참조 가운데 아직 고치지 않은 첫 기록이다. 없으면 null이다.
-    // 지금 값을 읽어 판정하므로 undo로 다시 비면 다시 나온다. 읽을 수 없는 자리와 할당 실패는 남은
+    // 지금 값을 읽어 판정하므로 undo로 다시 비면 다시 나온다. 지워진 객체의 참조는 저장되지
+    // 않으므로 세지 않고, undo가 객체를 되살리면 다시 나온다. 읽을 수 없는 자리와 할당 실패는 남은
     // 것으로 본다. 결과는 info와 같은 동안 유효하다.
     //
     // 사용 예(쓰기 전 거부):
@@ -918,15 +926,23 @@ public:
     Result<void> DetachUnder(AssetMount mount, StringView fromFile,
                              AssetDiagnostic* failure = nullptr) noexcept;
 
-    // 집합 밖에서 패키지 파일을 읽는 쪽(ReadPackageBulkFile을 부르는 워커)을 멈출 함수를 건다(비면
-    // 뗀다). DetachUnder가 먼저 부른다. Windows는 안의 파일이 하나라도 열려 있으면 폴더의 이름을
-    // 바꾸지 못하기 때문이다. 받는 쪽은 돌아가기 전에 연 파일을 모두 닫는다. 하나만 건다(덮어쓴다).
-    // 거는 쪽이 자기 수명이 끝나기 전에 뗀다.
+    // 집합 밖에서 패키지 파일을 읽는 쪽(ReadPackageBulkFile을 부르는 스레드)을 멈출 함수를 건다.
+    // DetachUnder가 먼저 건 차례대로 부른다. Windows는 안의 파일이 하나라도 열려 있으면 폴더의
+    // 이름을 바꾸지 못하기 때문이다. 받는 쪽은 돌아가기 전에 연 파일을 모두 닫는다. 거는 쪽이 자기
+    // 수명이 끝나기 전에 뗀다. 오류: 바인딩 없는 stop InvalidArgument, 할당 실패.
     //
     // 사용 예:
-    //   set.SetOutsideReadStop(Delegate<void()>::CreateLambda([this]() noexcept { StopWork(); }));
-    void SetOutsideReadStop(Delegate<void()>&& stop) noexcept {
-        outsideReadStop_ = Move(stop);
+    //   auto added = set.AddOutsideReadStop(
+    //       Delegate<void()>::CreateLambda([this]() noexcept { StopWork(); }));
+    //   ...
+    //   set.RemoveOutsideReadStop(added.Value());
+    Result<DelegateHandle> AddOutsideReadStop(Delegate<void()>&& stop) noexcept {
+        return outsideReadStops_.TryAdd(Move(stop));
+    }
+
+    // 빈 handle이나 이미 뗀 것이면 아무것도 하지 않는다.
+    void RemoveOutsideReadStop(DelegateHandle handle) noexcept {
+        (void)outsideReadStops_.Remove(handle);
     }
 
     // `/Engine` 쓰기 구간을 연다·닫는다(4.7절 5 "EC1b 구현 세부" 1). 바깥 구간이 엔진 쓰기 잠금을
@@ -1011,6 +1027,19 @@ public:
     //   auto closed = set.CloseTemporary(before.View());
     Result<void> CloseTemporary(Span<const AssetId> before) noexcept;
 
+    // CloseTemporary와 같지만, 연 뒤에 바뀐 패키지도 편집을 버리고 닫는다. 고치려고 패키지를 열거나
+    // 만든 바로 그 호출이, 저장을 마쳤거나 실패한 뒤 뒷정리할 때 쓴다(임포트, 복제, 새 에셋
+    // 만들기). 닫기 guard에 묻지도 알리지도 않으므로 다른 창의 실행 취소 기록이 남는다. 호출 사이에
+    // 열려 있던 패키지에는 쓰지 않는다 — 그 편집과 기록은 사용자의 것이다. 오류는 CloseOpened와
+    // 같다(guard 오류는 없다).
+    //
+    // 사용 예:
+    //   Array<AssetId> before(allocator);
+    //   if (auto listed = set.CollectOpen(before); !listed) { return listed; }
+    //   auto filled = FillNewPackage(set, id);   // 열고 고치고 저장한다
+    //   auto closed = set.DiscardOpened(before.View());
+    Result<void> DiscardOpened(Span<const AssetId> before) noexcept;
+
     // 닫거나 버린 패키지의 객체가 아직 메모리에 남았는가다(7.1절 30 — 닫기는 객체를 조회에서 빼기만
     // 하고 메모리는 Reclaim이 돌려준다).
     bool NeedsReclaim() const noexcept;
@@ -1044,8 +1073,8 @@ public:
     // 공개 닫기(Close·CloseOpened)가 닫기 전에 묻고 닫은 뒤 알릴 guard를 건다(null이면 뗀다 —
     // Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.5절, AssetEditing이 건다). guard가 실패를
     // 돌려주면 그 닫기는 아무것도 닫지 않고 그 오류다(진단 None). 한 호출 안에서 연 패키지의
-    // 되돌리기 닫기와 CloseTemporary는 묻지 않는다. 하나만 건다(덮어쓴다 — 거는 쪽이 지금 값을
-    // 확인한다).
+    // 되돌리기 닫기와 CloseTemporary·DiscardOpened는 묻지 않는다. 하나만 건다(덮어쓴다 — 거는 쪽이
+    // 지금 값을 확인한다).
     //
     // 사용 예:
     //   if (set.CloseGuard() != nullptr) { return Result<void>::Failure(ErrorCode::Busy); }
@@ -1076,7 +1105,7 @@ public:
     uint64 RetainedBulkBytes(uint64 oldest) const noexcept;
     // 사용 예(서비스 — 일 전에 열린 id를 적어 두고 실패하면 그 뒤에 연 것을 닫는다):
     //   Array<AssetId> before(allocator);   // set.At(i).id를 차례로
-    //   if (!done) { (void)set.CloseOpened(before.View()); }
+    //   if (!done) { (void)set.DiscardOpened(before.View()); }
 
     // 열린 패키지 id의 ImportRecord를 bytes로, ImportOwner 의존을 owner(null이면 없음 — 소유
     // 기록)로 바꾸고 dirty로 표시한다(저장이 쓴다 — 7.1절 18 A2f). bytes는 WriteImportRecord가 만든
@@ -1356,8 +1385,8 @@ private:
     bool creating_ = false;
     // 공개 닫기의 guard다(SetCloseGuard — 없으면 null).
     EditorPackageCloseGuard* closeGuard_ = nullptr;
-    // 파일을 옮기기 전에 집합 밖의 읽기를 멈춘다(SetOutsideReadStop — 없으면 빈다).
-    Delegate<void()> outsideReadStop_;
+    // 파일을 옮기기 전에 집합 밖의 읽기를 멈춘다(AddOutsideReadStop).
+    MulticastDelegate<void()> outsideReadStops_;
     // 저장이 실행 취소 기록을 물을 곳이다(SetUndoRetention — 없으면 null).
     const EditorPackageUndoRetention* undoRetention_ = nullptr;
 };

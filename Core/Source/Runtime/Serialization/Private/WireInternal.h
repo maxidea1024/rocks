@@ -13,6 +13,17 @@ inline constexpr usize RecordHeaderBytes = 44;
 // 길이 prefix(u64)의 byte 수다(String·Bytes·RecordList 항목·원소 자리 길이 prefix Record).
 inline constexpr usize LengthPrefixBytes = 8;
 
+// n의 2진 자릿수(0이면 0)다. 이진 탐색 비교 횟수와 heap 정렬 비용의 상한에 쓴다.
+constexpr uint64 BitWidth(uint64 value) noexcept {
+    uint64 bits = 0;
+    while (value != 0) {
+        ++bits;
+        value >>= 1;
+    }
+
+    return bits;
+}
+
 // Archive·Record 내부에 닿는 통로다(ArchiveReader·ArchiveWriter·RecordReader의 friend).
 struct WireAccess {
     // reader의 지금 위치부터 끝까지의 byte다(청구하지 않는다).

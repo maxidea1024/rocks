@@ -29,7 +29,7 @@ namespace rocks::editor {
 
 namespace {
 
-// 홈 창 캡처 파일 이름이다(ShellSnapshotDirectory 안).
+// 홈 창 캡처 파일 이름이다(ShellOutputFolder() 안).
 constexpr StringView HomeWindowFileName = "HomeWindow.ppm";
 constexpr StringView HomeWindowEmptyFileName = "HomeWindowEmpty.ppm";
 constexpr StringView HomeWindowStartupFileName = "HomeWindowStartup.ppm";

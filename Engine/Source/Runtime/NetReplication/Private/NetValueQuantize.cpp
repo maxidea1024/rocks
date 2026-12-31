@@ -1,3 +1,4 @@
+#include "NetExactReals.h"
 #include "NetRealCell.h"
 #include "NetScalarCell.h"
 #include "NetTextCell.h"
@@ -68,6 +69,12 @@ RuntimeReferenceOwner& NetValueOps::Owner() noexcept {
     }
 
     return owner_;
+}
+
+void NetValueOps::NoteAsset(AssetId asset) noexcept {
+    if (context_.references != nullptr) {
+        context_.references->NoteAsset(asset);
+    }
 }
 
 Result<NetStateBlock*> NetValueOps::AllocateBlock(uint32 count, usize size) noexcept {
@@ -151,6 +158,36 @@ void NetValueOps::Initialize(const NetValueNode& node, uint8* cell) noexcept {
 
 Result<void> NetValueOps::Quantize(const NetValueNode& node, const void* value,
                                    uint8* cell) noexcept {
+    auto done = Result<void>::Success();
+    WithExactReals([&]() noexcept { done = QuantizeNode(node, value, cell); });
+    return done;
+}
+
+Result<void> NetValueOps::QuantizeObject(const NetValueNode& node, ObjectHandle object,
+                                         uint8* cell) noexcept {
+    NetObjectReference reference;
+    if (readsOnly_) {
+        reference = known_ != nullptr ? known_->FindNoted(object) : NetObjectReference{};
+        const Array<NetReferenceTarget>* const targets = context_.targets;
+        if (reference.IsNull() || targets == nullptr || targets->Size() == targets->Capacity()) {
+            return LeaveForTables();
+        }
+    } else {
+        const auto found = References().FindObject(object, !node.numberedObjects);
+        if (!found) {
+            return Result<void>::Failure(found.Error());
+        }
+
+        reference = found.Value();
+    }
+
+    Store(cell, reference);
+    return NoteTarget(NetReferenceTarget{.key = NetReferenceTarget::KeyOf(object),
+                                         .missing = reference.IsNull()});
+}
+
+Result<void> NetValueOps::QuantizeNode(const NetValueNode& node, const void* value,
+                                       uint8* cell) noexcept {
     switch (node.form) {
     case NetValueForm::None:
         break;
@@ -185,13 +222,39 @@ Result<void> NetValueOps::Quantize(const NetValueNode& node, const void* value,
         real_cell::Quantize(node, value, cell, clamped_);
         break;
     case NetValueForm::Guid:
+        platform::MemoryCopy(cell, value, sizeof(Guid));
+        break;
     case NetValueForm::Asset:
+        if (const auto asset = Load<AssetId>(value); !asset.IsNull()) {
+            if (!readsOnly_) {
+                NoteAsset(asset);
+            } else if (known_ == nullptr || !known_->IsNotedAsset(asset)) {
+                return LeaveForTables();
+            }
+        }
+
+        platform::MemoryCopy(cell, value, sizeof(Guid));
+        break;
     case NetValueForm::Class:
+        if (const auto type = Load<TypeId>(value); type != TypeId{}) {
+            if (readsOnly_ && (known_ == nullptr || !known_->IsNotedClass(type))) {
+                return LeaveForTables();
+            }
+
+            if (!readsOnly_ && context_.references != nullptr) {
+                context_.references->NoteClass(type);
+            }
+        }
+
         platform::MemoryCopy(cell, value, sizeof(Guid));
         break;
     case NetValueForm::Name: {
         const auto name = Load<rocks::Name>(value);
-        if (!name.IsNone()) {
+        if (!name.IsNone() && readsOnly_) {
+            if (known_ == nullptr || !known_->IsNotedName(name)) {
+                return LeaveForTables();
+            }
+        } else if (!name.IsNone()) {
             if (auto valid = References().CheckName(name); !valid) {
                 return valid;
             }
@@ -202,18 +265,7 @@ Result<void> NetValueOps::Quantize(const NetValueNode& node, const void* value,
     }
     case NetValueForm::Object: {
         const auto object = Load<ObjectHandle>(value);
-        if (object.IsNull()) {
-            break;
-        }
-
-        const auto reference = References().FindObject(object, !node.numberedObjects);
-        if (!reference) {
-            return Result<void>::Failure(reference.Error());
-        }
-
-        Store(cell, reference.Value());
-        return NoteTarget(NetReferenceTarget{.key = NetReferenceTarget::KeyOf(object),
-                                             .missing = reference.Value().IsNull()});
+        return object.IsNull() ? Result<void>::Success() : QuantizeObject(node, object, cell);
     }
     case NetValueForm::String: {
         const String& text = *static_cast<const String*>(value);
@@ -236,14 +288,15 @@ Result<void> NetValueOps::Quantize(const NetValueNode& node, const void* value,
         }
 
         Store(cell + offsetof(NetSoftCell, asset), soft.asset);
+        NoteAsset(soft.asset);
         return StoreBytes(AsBytes(soft.objectPath.View()), cell + offsetof(NetSoftCell, path));
     }
     case NetValueForm::Struct:
         for (uint32 index = 0; index < node.childCount; ++index) {
             const NetValueNode& member = Child(node, index);
             // 읽기만 한다. 주소 함수는 쓰기와 나눠 쓰는 하나뿐이다.
-            if (auto done = Quantize(member, member.address(const_cast<void*>(value)),
-                                     cell + member.stateOffset);
+            if (auto done = QuantizeNode(member, member.address(const_cast<void*>(value)),
+                                         cell + member.stateOffset);
                 !done) {
                 return done;
             }
@@ -292,7 +345,7 @@ struct NetValueOps::EntryVisit {
         for (uint32 child = 0; child < visit.node.childCount; ++child) {
             const NetValueNode& part = visit.ops.Child(visit.node, child);
             if (auto done =
-                    visit.ops.Quantize(part, parts[first + child], entry + part.stateOffset);
+                    visit.ops.QuantizeNode(part, parts[first + child], entry + part.stateOffset);
                 !done) {
                 visit.error = done.Error();
                 return false;

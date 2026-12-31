@@ -130,7 +130,8 @@ struct EditorPackageSet::Pending {
 EditorPackageSet::EditorPackageSet(Allocator& allocator,
                                    const EditorPackageSetConfig& config) noexcept
     : allocator_(&allocator), config_(config), open_(allocator), roots_(allocator),
-      packageIds_(allocator), edges_(allocator), pendingEdges_(allocator) {
+      packageIds_(allocator), edges_(allocator), pendingEdges_(allocator),
+      outsideReadStops_(allocator) {
 }
 
 EditorPackageSet::~EditorPackageSet() {
@@ -602,6 +603,10 @@ Result<void> EditorPackageSet::CloseTemporary(Span<const AssetId> before) noexce
     return CloseNotIn(before, false);
 }
 
+Result<void> EditorPackageSet::DiscardOpened(Span<const AssetId> before) noexcept {
+    return CloseNotIn(before, false);
+}
+
 Result<void> EditorPackageSet::CloseNotIn(Span<const AssetId> before, bool guarded) noexcept {
     // 닫을 id(id 순)와 캐시 핸들 경로를 Discard 전에 모두 만든다.
     Array<AssetId> group(*allocator_);
@@ -772,9 +777,7 @@ void EditorPackageSet::CommitRelocate(EditorRelocation& plan) noexcept {
 
 Result<void> EditorPackageSet::DetachUnder(AssetMount mount, StringView fromFile,
                                            AssetDiagnostic* failure) noexcept {
-    if (outsideReadStop_.IsBound()) {
-        outsideReadStop_.Execute();
-    }
+    outsideReadStops_.Broadcast();
 
     for (EditorPackageInfo& info : open_) {
         // 저장하지 않은 새 패키지는 파일이 없다. missing 패키지도 떼어 읽을 파일이 없다(읽지 않은
