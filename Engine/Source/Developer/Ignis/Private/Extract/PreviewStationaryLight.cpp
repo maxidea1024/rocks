@@ -1,5 +1,6 @@
 #include <Ignis/PreviewStationaryLight.h>
 
+#include <Base/Compiler.h>
 #include <Core/Algorithms.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Math/MathUtility.h>

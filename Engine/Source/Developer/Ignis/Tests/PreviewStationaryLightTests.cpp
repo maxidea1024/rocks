@@ -2,6 +2,7 @@
 // 추출이 주는 채널과 같음(겹친 광원 다섯, 원점에서 먼 광원), 광원 목록을 주는 형태.
 #include "IgnisExtractFixture.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Ignis/BakeExtractResult.h>
