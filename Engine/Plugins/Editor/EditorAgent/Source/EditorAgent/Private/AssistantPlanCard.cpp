@@ -77,11 +77,11 @@ Result<void> AssistantPlanCard::Refresh(const AgentChat& chat) noexcept {
             mark = ring;
         }
 
-        parts.Add(row, mark, {.alignment = ui::StackAlignment::Start});
         auto text = parts.Paragraph(Text::FromValue(step.text.View()),
                                     isActive ? AssistantStyle::Strong() : AssistantStyle::Body(),
                                     isDone ? AssistantStyle::Dim()
                                            : ui::ColorRef{ui::ColorSource::Foreground});
+        parts.AddBeside(row, mark, AssistantStyle::IconSize, text);
         parts.Add(row, text, ui::Fill(1));
         parts.Add(list, row);
     }

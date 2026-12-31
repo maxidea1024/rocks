@@ -312,7 +312,13 @@ Result<void> AssistantSidebar::Refresh(bool narrow, DateTime now) noexcept {
         const Text name = Text::FromValue(agents_.Chosen().name.View());
         parts_.SetText(agentName_, name, AssistantStyle::Strong());
         parts_.Name(agent_, name);
-        parts_.ToolTip(agent_, name);
+    }
+
+    // 이름이 다 보이면 같은 말을 툴팁으로 되풀이하지 않는다.
+    if (agentTip_ != agentsRevision_ || agentTipNarrow_ != narrow_) {
+        agentTip_ = agentsRevision_;
+        agentTipNarrow_ = narrow_;
+        parts_.ToolTip(agent_, narrow_ ? Text::FromValue(agents_.Chosen().name.View()) : Text());
     }
 
     Array<Line> lines(parts_.GetAllocator());

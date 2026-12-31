@@ -38,6 +38,8 @@ class VerticalStack;
 
 namespace rocks::editor {
 
+class AssistantPictureButton;
+
 // Assistant 창의 요소를 짓는다. 첫 오류를 기억하고, 그 뒤의 부름은 아무 일도 하지 않고 nullptr을
 // 돌려준다. nullptr을 받아도 되므로 하나하나 확인하지 않고 끝에서 Take로 한 번만 본다.
 //
@@ -85,7 +87,7 @@ public:
 
     // 누르면 크게 보이는 작은 그림이다. file은 그림 파일의 내용이다. 화면이 없거나 읽지 못하면
     // nullptr이고 오류로 기억하지 않는다.
-    SharedPtr<ui::Element> Picture(Span<const uint8> file, Vec2 maxSize) noexcept;
+    SharedPtr<AssistantPictureButton> Picture(Span<const uint8> file, Vec2 maxSize) noexcept;
 
     // 실패면 기억한다. 지금까지 실패가 없었으면 참이다.
     bool Check(Result<void> result) noexcept;
@@ -119,6 +121,11 @@ public:
     SharedPtr<ui::HorizontalStack> Row(float spacing = 0) noexcept;
     void Add(const SharedPtr<ui::StackPanel>& stack, const SharedPtr<ui::Element>& child,
              const ui::StackSlot& slot = {}) noexcept;
+    // 높이 height의 mark를 text의 첫 줄과 나란히 놓는다(세로 가운데). text가 여러 줄이어도 mark는
+    // 첫 줄에 있다. 여백까지 감싼 것을 돌려준다. 숨기려면 이것을 숨긴다.
+    SharedPtr<ui::Frame> AddBeside(const SharedPtr<ui::StackPanel>& row,
+                                   const SharedPtr<ui::Element>& mark, float height,
+                                   const SharedPtr<ui::TextLabel>& text) noexcept;
     SharedPtr<ui::Frame> Box(const ui::StyleBrush& brush, Vec4 padding,
                              const SharedPtr<ui::Element>& child) noexcept;
     // 여백만 준다.

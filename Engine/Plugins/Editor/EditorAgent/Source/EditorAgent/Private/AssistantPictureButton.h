@@ -29,6 +29,11 @@ public:
     // file은 그림 파일의 내용이고 복사해 둔다. 크기는 논리 픽셀이다. 읽지 못하면 실패다.
     Result<void> Build(Span<const uint8> file, Vec2 maxSize) noexcept;
 
+    // 작은 그림의 크기다. 배치하기 전에도 안다.
+    Vec2 PictureSize() const noexcept {
+        return size_;
+    }
+
 private:
     Result<SharedPtr<ui::Element>> MakeLarge() noexcept;
     Vec2 LargestSize() const noexcept;
@@ -36,6 +41,7 @@ private:
     Allocator& allocator_;
     ui::UiRenderer& renderer_;
     Array<uint8> file_;
+    Vec2 size_{};
 };
 
 } // namespace rocks::editor

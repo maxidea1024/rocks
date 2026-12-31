@@ -1,5 +1,6 @@
 #include "AssistantBubble.h"
 
+#include "AssistantPictureButton.h"
 #include "AssistantStyle.h"
 #include "AssistantText.h"
 
@@ -76,7 +77,7 @@ Result<void> AssistantBubble::Refresh(const AgentChat& chat) noexcept {
             Array<uint8> png(parts.GetAllocator());
             if (auto picture = chat.CopyPicture(entry_, index, png)
                                    ? parts.Picture(png.View(), PictureSize)
-                                   : SharedPtr<ui::Element>()) {
+                                   : SharedPtr<AssistantPictureButton>()) {
                 ui::StackSlot start;
                 start.alignment = ui::StackAlignment::Start;
                 parts.Add(chips, picture, start);
@@ -91,7 +92,10 @@ Result<void> AssistantBubble::Refresh(const AgentChat& chat) noexcept {
                       middle);
             auto name = parts.Label(Text::FromValue(attachment.name.View()),
                                     AssistantStyle::Small(), AssistantStyle::Dim());
-            parts.Add(row, name, middle);
+            // 이름이 길면 말풍선 안에서 줄인다.
+            ui::StackSlot wide = ui::Fill(1);
+            wide.alignment = ui::StackAlignment::Center;
+            parts.Add(row, name, wide);
             parts.Add(chips, row);
         }
 

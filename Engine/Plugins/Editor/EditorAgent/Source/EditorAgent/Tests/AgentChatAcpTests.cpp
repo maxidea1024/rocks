@@ -146,6 +146,39 @@ TEST(AgentChatAcp_AsksForPermission) {
     CHECK(scene.link.TookSent("\"code\":-32601"));
 }
 
+// 도구의 글은 보이기 좋게 잘리지만, 허락을 물을 때는 명령 전체를 보인다.
+TEST(AgentChatAcp_AsksWithTheWholeCommand) {
+    ChatScene scene(true);
+    REQUIRE(scene.Send("hello"));
+    REQUIRE(scene.Ready());
+    StringBuilder<1024> command(scene.allocator);
+    command.Append("echo start");
+    while (command.View().ByteCount() < 600) {
+        command.Append(" one-more-word");
+    }
+
+    command.Append(" && rm -rf Content");
+    for (const bool told : {false, true}) {
+        StringBuilder<4096> line(scene.allocator);
+        line.Append(R"({"jsonrpc":"2.0","id":"q-1","method":"session/request_permission",)")
+            .Append(R"("params":{"sessionId":"s1","toolCall":{"toolCallId":"t","title":")")
+            .Append(command.View())
+            .Append(R"(","kind":"execute")");
+        if (told) {
+            line.Append(R"(,"rawInput":{"command":")").Append(command.View()).Append("\"}");
+        }
+
+        line.Append(R"(},"options":[{"optionId":"n","name":"Reject","kind":"reject_once"}]}})");
+        REQUIRE(scene.Hear(line.View()));
+        REQUIRE(scene.chat.Requests().Size() == 1);
+        const editor::AgentChatRequest& asked = scene.chat.Requests()[0];
+        CHECK(asked.detail.View() == command.View());
+        // 제목이 곧 명령이면 잘린 것을 한 번 더 보이지 않는다.
+        CHECK(told || asked.title.IsEmpty());
+        scene.chat.Answer(asked.number, 0, {});
+    }
+}
+
 TEST(AgentChatAcp_TellsWhyItWasDeclined) {
     ChatScene scene(true);
     REQUIRE(scene.Send("hello"));

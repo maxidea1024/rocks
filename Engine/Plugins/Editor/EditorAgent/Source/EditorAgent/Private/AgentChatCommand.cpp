@@ -1,6 +1,7 @@
 #include "AgentChatCommand.h"
 
 #include "AgentChatJson.h"
+#include "AgentChatPath.h"
 
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
@@ -173,7 +174,7 @@ Result<void> UseLoginShell(AgentChatCommand& command) noexcept {
 
 Result<void> WriteShown(Span<const String> rest, AgentChatCommand& command) noexcept {
     StringBuilder<256> shown(command.program.GetAllocator());
-    shown.Append(command.found.View());
+    AppendAgentNativePath(shown, command.found.View());
     for (const String& argument : rest) {
         // 어디까지가 인자 하나인지 보여야 한다.
         const bool quoted = argument.IsEmpty() || argument.View().Contains(" ");

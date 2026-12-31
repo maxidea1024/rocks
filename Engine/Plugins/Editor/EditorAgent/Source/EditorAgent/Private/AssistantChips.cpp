@@ -1,12 +1,12 @@
 #include "AssistantChips.h"
 
+#include "AssistantPictureButton.h"
 #include "AssistantStyle.h"
 #include "AssistantText.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
 #include <Localization/Loc.h>
-#include <UiCore/Styles/CoreIcons.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/SizeBox.h>
@@ -25,7 +25,7 @@ constexpr Vec4 RemovablePadding{6, 0, 2, 0};
 constexpr float ChipIcon = 12.0f;
 constexpr float ChipHeight = 22.0f;
 constexpr float RemoveSize = 18.0f;
-constexpr float RemoveIcon = 10.0f;
+constexpr float RemoveIcon = 14.0f;
 constexpr float MaxNameWidth = 180.0f;
 constexpr Vec2 PictureSize{150, 84};
 constexpr Vec4 PicturePadding{4, 4, 4, 0};
@@ -85,7 +85,7 @@ SharedPtr<ui::Element> AssistantChips::MakeChip(const AgentChatAttachment& attac
     const bool removable = onRemove_.IsBound();
     if (removable) {
         parts_.Add(row,
-                   parts_.IconButton(ui::icons::CloseSmall, RemoveIcon, RemoveSize,
+                   parts_.IconButton(assistant_icons::Remove, RemoveIcon, RemoveSize,
                                      Text::Format(Loc("EditorAgent.Chip.Remove", "Remove {Name}"),
                                                   {{"Name", name}}),
                                      Delegate<void()>::CreateLambda([this, index]() noexcept {
@@ -97,7 +97,7 @@ SharedPtr<ui::Element> AssistantChips::MakeChip(const AgentChatAttachment& attac
     // 그림은 무엇인지 보고 알 수 있게 칩 위에 작게 보인다.
     if (auto picture = attachment.kind == AgentChatAttachmentKind::Image
                            ? parts_.Picture(attachment.image.View(), PictureSize)
-                           : SharedPtr<ui::Element>()) {
+                           : SharedPtr<AssistantPictureButton>()) {
         auto column = parts_.Column();
         ui::StackSlot start;
         start.alignment = ui::StackAlignment::Start;

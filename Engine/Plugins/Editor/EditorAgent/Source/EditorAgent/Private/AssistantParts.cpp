@@ -115,6 +115,19 @@ SharedPtr<ui::Frame> AssistantParts::Box(const ui::StyleBrush& brush, Vec4 paddi
     return frame;
 }
 
+SharedPtr<ui::Frame> AssistantParts::AddBeside(const SharedPtr<ui::StackPanel>& row,
+                                               const SharedPtr<ui::Element>& mark, float height,
+                                               const SharedPtr<ui::TextLabel>& text) noexcept {
+    if (!good_) {
+        return {};
+    }
+
+    const float above = math::Max(0.0f, (text->LineStride() - height) * 0.5f);
+    auto padded = Pad({0, above, 0, 0}, mark);
+    Add(row, padded, {.alignment = ui::StackAlignment::Start});
+    return padded;
+}
+
 SharedPtr<ui::Frame> AssistantParts::Pad(Vec4 padding,
                                          const SharedPtr<ui::Element>& child) noexcept {
     return Box(ui::StyleBrush::None(), padding, child);
@@ -303,7 +316,8 @@ void AssistantParts::SetIcon(const SharedPtr<ui::Frame>& icon, ui::VectorImageKe
     Check(icon->SetStyleBrush(brush));
 }
 
-SharedPtr<ui::Element> AssistantParts::Picture(Span<const uint8> file, Vec2 maxSize) noexcept {
+SharedPtr<AssistantPictureButton> AssistantParts::Picture(Span<const uint8> file,
+                                                          Vec2 maxSize) noexcept {
     if (renderer_ == nullptr || file.IsEmpty()) {
         return {};
     }

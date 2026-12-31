@@ -7,6 +7,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
+#include <UiCore/Rendering/NullUiRenderer.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
@@ -68,10 +69,12 @@ public:
         ++inputFocuses;
     }
 
-    void SetFold(uint64, editor::AgentChatFold) noexcept override {
+    void SetFold(uint64, editor::AgentChatFold fold) noexcept override {
+        rowFold = fold;
     }
 
-    void SetCardFold(uint64, editor::AgentChatFold) noexcept override {
+    void SetCardFold(uint64, editor::AgentChatFold fold) noexcept override {
+        cardFold = fold;
     }
 
     void Answer(uint64, usize answer, StringView note) noexcept override {
@@ -182,6 +185,8 @@ public:
     }
 
     const editor::AgentChat* chat = nullptr;
+    editor::AgentChatFold rowFold = editor::AgentChatFold::Auto;
+    editor::AgentChatFold cardFold = editor::AgentChatFold::Auto;
     uint32 inputFocuses = 0;
     uint32 answers = 0;
     usize lastAnswer = 0;
@@ -191,7 +196,7 @@ public:
     bool maySend = true;
 };
 
-// 블록의 요소를 만드는 데 필요한 것들이다. 화면은 없다.
+// 블록의 요소를 만드는 데 필요한 것들이다. 렌더러는 그리지 않는다.
 struct BlockScene {
     // 할당에 실패하면 nullptr이고, 글을 만드는 시험이 실패한다.
     static SharedPtr<ui::TextShaper> MakeShaper(Allocator& allocator) noexcept {
@@ -201,7 +206,8 @@ struct BlockScene {
 
     SystemAllocator allocator;
     FakeActions actions;
-    editor::AssistantParts parts{allocator, MakeShaper(allocator), ui::Platform{}};
+    ui::NullUiRenderer renderer{allocator};
+    editor::AssistantParts parts{allocator, MakeShaper(allocator), ui::Platform{}, &renderer};
     editor::AssistantView view{parts, actions, "Claude Code"};
 };
 

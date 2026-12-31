@@ -23,7 +23,7 @@ constexpr float RowHeight = 24.0f;
 // 이만큼 보이고 나머지는 안에서 스크롤한다.
 constexpr float MaxRows = 3.0f;
 constexpr float ToolSize = 22.0f;
-constexpr float ToolIcon = 12.0f;
+constexpr float ToolIcon = 14.0f;
 constexpr usize MaxShownBytes = 200;
 
 // 한 줄로 보인다.
@@ -94,7 +94,7 @@ SharedPtr<ui::Element> AssistantWaitingList::MakeRow(const AgentChatWaiting& wai
                                      [this, number]() noexcept { actions_.EditWaiting(number); })),
                middle);
     parts_.Add(row,
-               parts_.IconButton(ui::icons::CloseSmall, ToolIcon, ToolSize,
+               parts_.IconButton(assistant_icons::Remove, ToolIcon, ToolSize,
                                  Loc("EditorAgent.Waiting.Remove", "Remove this message"),
                                  Delegate<void()>::CreateLambda([this, number]() noexcept {
                                      actions_.RemoveWaiting(number);
@@ -104,9 +104,13 @@ SharedPtr<ui::Element> AssistantWaitingList::MakeRow(const AgentChatWaiting& wai
 }
 
 Result<void> AssistantWaitingList::Refresh(const AgentChat* chat, bool held) noexcept {
+    // 이 대화는 쉬는데도 기다리면 다른 대화들이 자리를 다 쓰는
+    // 것이다(AgentChatLibrary::MaxWorking).
+    const bool behindOthers = chat != nullptr && !held && !chat->IsWorking();
     const Span<const AgentChatWaiting> waiting =
         chat != nullptr ? chat->Waiting() : Span<const AgentChatWaiting>();
-    bool same = drawn_ && held == held_ && waiting.Size() == shown_.Size();
+    bool same =
+        drawn_ && held == held_ && behindOthers == behindOthers_ && waiting.Size() == shown_.Size();
     for (usize index = 0; same && index < waiting.Size(); ++index) {
         same = waiting[index].number == shown_[index];
     }
@@ -118,6 +122,7 @@ Result<void> AssistantWaitingList::Refresh(const AgentChat* chat, bool held) noe
     const bool isNew = waiting.Size() > shown_.Size();
     drawn_ = true;
     held_ = held;
+    behindOthers_ = behindOthers;
     shown_.Clear();
     while (list_->ChildCount() > 0) {
         list_->RemoveSlot(*list_->ChildAt(list_->ChildCount() - 1));
@@ -133,11 +138,12 @@ Result<void> AssistantWaitingList::Refresh(const AgentChat* chat, bool held) noe
         scroll_->ScrollToEnd();
     }
 
-    parts_.SetText(title_,
-                   held
-                       ? Text(Loc("EditorAgent.Waiting.Held", "Not sent because the agent stopped"))
+    parts_.SetText(
+        title_,
+        held           ? Text(Loc("EditorAgent.Waiting.Held", "Not sent because the agent stopped"))
+        : behindOthers ? Text(Loc("EditorAgent.Waiting.Others", "Sent when another chat is done"))
                        : Text(Loc("EditorAgent.Waiting.Next", "Sent when the agent is done")),
-                   AssistantStyle::Small());
+        AssistantStyle::Small());
     send_->SetVisibility(held ? ui::Visibility::Visible : ui::Visibility::Collapsed);
     SetVisibility(waiting.IsEmpty() ? ui::Visibility::Collapsed : ui::Visibility::Visible);
     return parts_.Take();

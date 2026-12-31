@@ -53,4 +53,21 @@ StringView AgentPathFolder(StringView path) noexcept {
                                     : path.SliceBytes(0, path.ByteCount() - name - 1);
 }
 
+void AppendAgentNativePath(StringBuilderBase& out, StringView path) noexcept {
+#if ROCKS_PLATFORM_WINDOWS
+    // 글자가 여러 byte일 수 있어 '/' 사이를 통째로 붙인다.
+    usize begin = 0;
+    for (usize index = 0; index < path.ByteCount(); ++index) {
+        if (path.Data()[index] == '/') {
+            out.Append(path.SliceBytes(begin, index - begin)).Append("\\");
+            begin = index + 1;
+        }
+    }
+
+    out.Append(path.SliceBytes(begin, path.ByteCount() - begin));
+#else
+    out.Append(path);
+#endif
+}
+
 } // namespace rocks::editor

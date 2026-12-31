@@ -40,10 +40,11 @@ Result<void> AssistantDecisionRow::Refresh(const AgentChat& chat) noexcept {
     const ui::ColorRef bright{ui::ColorSource::Foreground};
     auto row = parts.Row(RowGap);
     auto column = parts.Column(LineGap);
-    parts.Add(row, parts.Icon(mark.icon, AssistantStyle::IconSize, mark.color),
-              {.alignment = ui::StackAlignment::Start});
+    auto saidText = parts.Paragraph(said, AssistantStyle::Body(), AssistantStyle::Dim());
+    parts.AddBeside(row, parts.Icon(mark.icon, AssistantStyle::IconSize, mark.color),
+                    AssistantStyle::IconSize, saidText);
     parts.Add(row, column, ui::Fill(1));
-    parts.Add(column, parts.Paragraph(said, AssistantStyle::Body(), AssistantStyle::Dim()));
+    parts.Add(column, saidText);
     if (decision.questions.IsEmpty() && decision.kind != AgentChatRequestKind::Plan) {
         const StringView what =
             decision.detail.IsEmpty() ? decision.title.View() : decision.detail.View();

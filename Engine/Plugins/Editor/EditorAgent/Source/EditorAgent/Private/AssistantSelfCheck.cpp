@@ -4,6 +4,8 @@
 #include "AgentChatLibrary.h"
 #include "AgentChatPreferences.h"
 #include "AgentChatScript.h"
+#include "AgentPicture.h"
+#include "AssistantBlock.h"
 #include "AssistantComposer.h"
 #include "AssistantPanel.h"
 #include "AssistantRequestCard.h"
@@ -15,7 +17,9 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <RasterCodec/RasterDecode.h>
 #include <UiCore/Element.h>
+#include <UiFramework/Scrolling/ScrollView.h>
 
 namespace rocks::editor {
 
@@ -27,6 +31,7 @@ constexpr float LayoutTolerance = 1.0f;
 constexpr uint32 MaxScriptSteps = 32;
 constexpr StringView ChatTitle = "Lamp above the crate";
 constexpr StringView ChatFileName = "AssistantChat.ppm";
+constexpr StringView PictureFileName = "AssistantPicture.ppm";
 constexpr StringView RequestFileName = "AssistantRequest.ppm";
 constexpr StringView GlassFileName = "AssistantRequestGlass.ppm";
 
@@ -81,6 +86,56 @@ bool StaysInHeight(const ui::Element& element, const Box2<float>& room) noexcept
            bounds.max.y <= room.max.y + LayoutTolerance;
 }
 
+// 대화의 블록 안에서 보이는 것이 모두 제 부모의 높이 안에 있는지다. 넘치면 아래의 것과 겹쳐 보인다.
+bool NestsInHeight(const ui::Element& element, bool isInBlock) noexcept {
+    const Box2<float> room = BoundsOf(element);
+    const bool scrolls = ui::ElementCast<ui::ScrollView>(&element) != nullptr;
+    const bool isBlock = isInBlock || ui::ElementCast<AssistantBlock>(&element) != nullptr;
+    for (const SharedPtr<ui::Element>& child : element.ActiveChildren()) {
+        const ui::Visibility shown = child ? child->GetVisibility() : ui::Visibility::Collapsed;
+        if (shown == ui::Visibility::Collapsed || shown == ui::Visibility::Hidden) {
+            continue;
+        }
+
+        if (isBlock && !scrolls && !StaysInHeight(*child, room)) {
+            Log::Error(LogEditorAgent, "{Child} leaves the height of {Parent}",
+                       child->GetType().name, element.GetType().name);
+            return false;
+        }
+
+        if (!NestsInHeight(*child, isBlock)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 두 색이 갈마드는 PNG다.
+bool MakePicture(Allocator& allocator, Array<uint8>& png) noexcept {
+    constexpr uint32 Width = 320;
+    constexpr uint32 Height = 180;
+    constexpr uint32 Tile = 20;
+    raster::RasterImage image(allocator);
+    image.format = raster::PixelFormat::RGBA8;
+    image.width = Width;
+    image.height = Height;
+    if (!image.pixels.TryResize(usize{Width} * Height * 4)) {
+        return false;
+    }
+
+    for (usize index = 0; index < usize{Width} * Height; ++index) {
+        const bool odd = (index % Width / Tile + index / Width / Tile) % 2 != 0;
+        uint8* const pixel = image.pixels.Data() + index * 4;
+        pixel[0] = odd ? 255 : 0;
+        pixel[1] = 160;
+        pixel[2] = odd ? 0 : 255;
+        pixel[3] = 255;
+    }
+
+    return static_cast<bool>(WriteAgentPicture(allocator, image, AgentPictureMaxSide, png));
+}
+
 } // namespace
 
 bool CheckAssistantPanel(EditorAgentService& service, AssistantPanel& panel,
@@ -118,7 +173,8 @@ bool CheckAssistantPanel(EditorAgentService& service, AssistantPanel& panel,
     };
     const auto fits = [&panel]() noexcept {
         const Box2<float> room = BoundsOf(panel);
-        return StaysInWidth(panel.Transcript(), room) && StaysInWidth(panel.Composer(), room) &&
+        return StaysInWidth(panel.Transcript(), room) && NestsInHeight(panel.Transcript(), false) &&
+               StaysInWidth(panel.Composer(), room) &&
                (!panel.Request() ||
                 (StaysInWidth(*panel.Request(), room) && StaysInHeight(*panel.Request(), room)));
     };
@@ -158,6 +214,21 @@ bool CheckAssistantPanel(EditorAgentService& service, AssistantPanel& panel,
            "the answer and its actions are shown");
     expect(fits(), "the answer stays inside the Assistant");
     expect(capture(ChatFileName), "the Assistant is captured with an answer");
+
+    // 도구가 찍은 그림은 끝난 도구에도 붙는다. 펼친 줄의 자세한 내용이 그 아래에 있다.
+    Array<uint8> png(allocator);
+    if (expect(MakePicture(allocator, png), "a picture is made")) {
+        chat.AddToolPicture("t2", png.View());
+        for (const AgentChatEntry& entry : chat.Entries()) {
+            if (entry.tool) {
+                chat.SetFold(entry.number, AgentChatFold::Open);
+            }
+        }
+
+        panel.Transcript().HoldPlace();
+        expect(settle() && fits(), "the opened actions and their picture stay inside their card");
+        expect(capture(PictureFileName), "the Assistant is captured with a picture");
+    }
 
     if (expect(say("Check the lamps") && chat.Requests().Size() == 1 && panel.Request(),
                "the Assistant asks before a command runs")) {

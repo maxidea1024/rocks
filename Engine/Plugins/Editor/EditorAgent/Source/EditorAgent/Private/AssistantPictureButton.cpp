@@ -35,6 +35,7 @@ Result<void> AssistantPictureButton::Build(Span<const uint8> file, Vec2 maxSize)
 
     Result<void> made = small.Value()->Build(file, maxSize);
     if (made) {
+        size_ = small.Value()->Size();
         made = file_.TryAppend(file);
     }
 

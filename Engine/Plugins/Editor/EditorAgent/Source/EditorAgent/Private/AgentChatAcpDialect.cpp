@@ -2,6 +2,7 @@
 
 #include "AgentChatAcpReading.h"
 #include "AgentChatJson.h"
+#include "AgentChatToolReading.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
@@ -637,10 +638,16 @@ Result<void> AgentChatAcpDialect::ReadPermission(JsonValue root, AgentChatSignal
 
     if (tool.kind == AgentChatToolKind::Command) {
         request.kind = AgentChatRequestKind::Command;
-        // 명령줄을 따로 주지 않으면 제목이 명령줄이다.
+        // 도구의 글은 보이기 좋게 잘려 있다. 허락은 명령 전체를 보고 해야 하므로 받은 것에서 다시
+        // 읽는다. 명령줄을 따로 주지 않으면 제목이 명령줄이고, 그때는 제목으로 되풀이하지 않는다.
         if (read) {
-            read = request.detail.TryAssign(tool.subject.IsEmpty() ? tool.title.View()
-                                                                   : tool.subject.View());
+            const StringView command = AgentChatCommandOf(call.Find("rawInput")).TrimAscii();
+            const bool told = !command.IsEmpty();
+            read = request.detail.TryAssign(told ? command
+                                                 : AgentChatTextOf(call.Find("title")).TrimAscii());
+            if (read && !told) {
+                request.title.Clear();
+            }
         }
 
         if (read) {

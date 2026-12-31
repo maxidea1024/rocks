@@ -305,18 +305,8 @@ Result<void> FindClaudeCode(StringView project, const AgentChatProgramPlaces& pl
 void WriteClaudeCodePlaces(const AgentChatProgramPlaces& places, StringBuilderBase& out) noexcept {
     const auto write = [&out](StringView folder, StringView rest) noexcept {
         out.Append(out.IsEmpty() ? "" : "\n");
-        for (const StringView part : {folder, rest}) {
-            // 글자가 여러 byte일 수 있어 '/' 사이를 통째로 붙인다.
-            usize begin = 0;
-            for (usize index = 0; IsWindows() && index < part.ByteCount(); ++index) {
-                if (part.Data()[index] == '/') {
-                    out.Append(part.SliceBytes(begin, index - begin)).Append("\\");
-                    begin = index + 1;
-                }
-            }
-
-            out.Append(part.SliceBytes(begin, part.ByteCount() - begin));
-        }
+        AppendAgentNativePath(out, folder);
+        AppendAgentNativePath(out, rest);
     };
     ForEachClaudePlace(places, write);
     for (const StringView place : EditorExtensions) {

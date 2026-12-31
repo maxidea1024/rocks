@@ -1,7 +1,10 @@
 #include "../Private/AgentChatProgram.h"
+#include "../Private/AgentPicture.h"
 #include "../Private/AssistantActionsCard.h"
 #include "../Private/AssistantDiffView.h"
 #include "../Private/AssistantNoticeCard.h"
+#include "../Private/AssistantPictureButton.h"
+#include "../Private/AssistantPlanCard.h"
 #include "../Private/AssistantRequestCard.h"
 #include "../Private/AssistantStyle.h"
 #include "AgentChatScene.h"
@@ -9,6 +12,7 @@
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
+#include <RasterCodec/RasterDecode.h>
 #include <UiCore/Geometry.h>
 #include <UiCore/ManualClock.h>
 #include <UiFramework/Application/Application.h>
@@ -50,6 +54,20 @@ const ui::Button* FindButton(const ui::Element& root, StringView text) noexcept 
 
     for (usize index = 0; index < root.ChildCount(); ++index) {
         if (const ui::Button* const found = FindButton(*root.ChildAt(index), text)) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
+
+const AssistantPictureButton* FindPicture(const ui::Element& root) noexcept {
+    if (const auto* const picture = ui::ElementCast<AssistantPictureButton>(&root)) {
+        return picture;
+    }
+
+    for (usize index = 0; index < root.ChildCount(); ++index) {
+        if (const AssistantPictureButton* const found = FindPicture(*root.ChildAt(index))) {
             return found;
         }
     }
@@ -174,6 +192,68 @@ TEST(AssistantActionsCard_NamesTheOnlyActionWhenClosed) {
     bench.chat.chat.SetCardFold(first, AgentChatFold::Open);
     REQUIRE(card->Refresh(bench.chat.chat));
     CHECK(FindLabel(*card, "Run ls") != nullptr && FindLabel(*card, "1 action") != nullptr);
+}
+
+// 하나뿐인 도구의 카드를 펼치면 그 자세한 내용까지 한 번에 나온다. 여럿이면 줄만 나온다.
+TEST(AssistantActionsCard_OpensTheOnlyActionAtOnce) {
+    for (const bool alone : {true, false}) {
+        CardScene bench;
+        REQUIRE(bench.chat.Send("go") && bench.chat.Ready());
+        REQUIRE(bench.Use("a", "ls", false, "ok"));
+        REQUIRE(alone || bench.Use("b", "pwd", false, "ok"));
+        REQUIRE(bench.chat.FinishTurn());
+        auto card =
+            bench.scene.parts.Make<AssistantActionsCard>(bench.scene.view, bench.FirstTool());
+        REQUIRE(card && card->Build() && card->Refresh(bench.chat.chat));
+        CardScene::Arrange(*card, Width);
+        const ui::TextLabel* const head = FindLabel(*card, alone ? "Run ls" : "2 actions");
+        REQUIRE(head != nullptr);
+        ui::Application app(bench.chat.allocator);
+        app.SetRoot(card);
+        const Vec2 at = Place(*head) + Vec2{4, 4};
+        REQUIRE(app.RoutePointer({ui::PointerEventType::Down, at, 1}));
+        REQUIRE(app.RoutePointer({ui::PointerEventType::Up, at, 1}));
+        CHECK(bench.scene.actions.cardFold == AgentChatFold::Open);
+        CHECK(bench.scene.actions.rowFold == (alone ? AgentChatFold::Open : AgentChatFold::Auto));
+        app.SetRoot({});
+    }
+}
+
+// 도구가 찍은 그림은 제 크기로 보이고 카드가 그만큼 높다. 좁으면 비율을 지키며 줄어든다.
+TEST(AssistantActionsCard_ShowsThePicture) {
+    CardScene bench;
+    REQUIRE(bench.chat.Send("go") && bench.chat.Ready());
+    REQUIRE(bench.Use("a", "ls", false, "ok") && bench.chat.FinishTurn());
+    const uint64 first = bench.FirstTool();
+    auto card = bench.scene.parts.Make<AssistantActionsCard>(bench.scene.view, first);
+    REQUIRE(card && card->Build());
+    bench.chat.chat.SetCardFold(first, AgentChatFold::Open);
+    REQUIRE(card->Refresh(bench.chat.chat));
+    const float before = CardScene::Arrange(*card, Width);
+
+    raster::RasterImage image(bench.chat.allocator);
+    image.format = raster::PixelFormat::RGBA8;
+    image.width = 520;
+    image.height = 260;
+    REQUIRE(image.pixels.TryResize(usize{520} * 260 * 4));
+    Array<uint8> png(bench.chat.allocator);
+    REQUIRE(WriteAgentPicture(bench.chat.allocator, image, AgentPictureMaxSide, png));
+    bench.chat.chat.AddToolPicture("a", png.View());
+    REQUIRE(card->Refresh(bench.chat.chat));
+    const float wide = CardScene::Arrange(*card, Width);
+    const AssistantPictureButton* const picture = FindPicture(*card);
+    REQUIRE(picture != nullptr);
+    const Vec2 shown = picture->GetGeometry().size;
+    CHECK(IsNear(shown.x, 260) && IsNear(shown.y, 130));
+    CHECK(wide > before + 130);
+    CHECK(Place(*picture).y + shown.y <= wide);
+
+    CardScene::Arrange(*card, 220);
+    const float narrow = CardScene::Arrange(*card, 220);
+    const Vec2 small = picture->GetGeometry().size;
+    CHECK(small.x > 100 && Place(*picture).x + small.x <= 220);
+    CHECK(math::Abs(small.y - small.x * 0.5f) < 1.5f);
+    CHECK(narrow < wide);
 }
 
 // 도구 하나가 끝나고 다음 것이 오기 전에도 펼친 채다. 차례가 끝나면 접힌다.
@@ -397,6 +477,25 @@ TEST(AssistantRequestCard_KeepsTheButtonsInALowWindow) {
     CHECK(IsNear(scene.Draw(), whole));
 }
 
+// 제목이 여러 줄이어도 아이콘과 남은 수는 첫 줄의 가운데에 있다.
+TEST(AssistantRequestCard_KeepsTheMarksOnTheFirstLine) {
+    RequestScene scene;
+    scene.card->SetWaiting(2);
+    scene.Draw();
+    const ui::TextLabel* const title = FindLabel(*scene.card, "Claude Code wants to run a command");
+    const ui::TextLabel* const more = FindLabel(*scene.card, "+2 more");
+    REQUIRE(title != nullptr && more != nullptr);
+    const float line = title->LineStride();
+    CHECK(IsNear(line, 14.3f));
+    CHECK(IsNear(Place(*more).y + more->LineStride() * 0.5f, Place(*title).y + line * 0.5f));
+    // 남은 수가 없으면 제목이 그 자리까지 쓴다.
+    const float narrow = title->GetGeometry().size.x;
+    scene.card->SetWaiting(0);
+    scene.Draw();
+    CHECK(IsNear(Place(*title).x + title->GetGeometry().size.x, Width - 14));
+    CHECK(title->GetGeometry().size.x > narrow);
+}
+
 // 뒤에 기다리는 물음이 있으면 그 수가 보인다.
 TEST(AssistantRequestCard_TellsHowManyMoreWait) {
     RequestScene scene;
@@ -407,7 +506,7 @@ TEST(AssistantRequestCard_TellsHowManyMoreWait) {
     CHECK(Place(*more).x + more->GetGeometry().size.x <= Width);
     scene.card->SetWaiting(0);
     scene.Draw();
-    CHECK(more->GetVisibility() == ui::Visibility::Collapsed);
+    CHECK(FindLabel(*scene.card, "+2 more") == nullptr);
 }
 
 // Reconnect는 잇는 동안과 이어진 뒤에 꺼지고 그 상태를 말한다. 강조하는 단추는 이것 하나다.

@@ -8,6 +8,7 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
 #include <Localization/Loc.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiFramework/Controls/Button.h>
@@ -146,14 +147,14 @@ void AssistantSetupCard::Fill(const Shown& shown) noexcept {
     const bool installs = shown.problem == AgentChatProblem::NotInstalled;
     const Text title = Title(shown);
     auto head = parts_.Row(CardGap);
-    parts_.Add(head,
-               parts_.Icon(allows ? assistant_icons::Mode : ui::icons::Info,
-                           AssistantStyle::IconSize, AssistantStyle::Slot(ui::ThemeSlot::Warning)),
-               {.alignment = ui::StackAlignment::Start});
-    parts_.Add(head,
-               parts_.Paragraph(title, AssistantStyle::Strong(),
-                                ui::ColorRef{ui::ColorSource::Foreground}),
-               ui::Fill(1));
+    auto titleText = parts_.Paragraph(title, AssistantStyle::Strong(),
+                                      ui::ColorRef{ui::ColorSource::Foreground});
+    parts_.AddBeside(head,
+                     parts_.Icon(allows ? assistant_icons::Mode : ui::icons::Info,
+                                 AssistantStyle::IconSize,
+                                 AssistantStyle::Slot(ui::ThemeSlot::Warning)),
+                     AssistantStyle::IconSize, titleText);
+    parts_.Add(head, titleText, ui::Fill(1));
     parts_.Add(content_, head);
     const Text why = shown.problem != AgentChatProblem::None
                          ? AssistantText::Problem(shown.problem)
@@ -190,10 +191,13 @@ void AssistantSetupCard::Fill(const Shown& shown) noexcept {
     }
 
     if (allows && !shown.folder.IsEmpty()) {
+        StringBuilder<256> path(parts_.GetAllocator());
+        AppendAgentNativePath(path, shown.folder);
+        parts_.Check(path.Status());
         parts_.Add(content_,
                    parts_.Paragraph(
                        Text::Format(Loc("EditorAgent.Setup.Folder", "Project folder: {Folder}"),
-                                    {{"Folder", Text::FromValue(shown.folder)}}),
+                                    {{"Folder", Text::FromValue(path.View())}}),
                        AssistantStyle::Small(), AssistantStyle::Dim()));
     }
 

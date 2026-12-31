@@ -30,6 +30,7 @@ namespace rocks::editor {
 //   library.Update();   // 프레임마다
 class AgentChatLibrary final : public AgentChatConnections {
 public:
+    // 물음에 답하면 다시 일하므로 잠시 이보다 많을 수 있다.
     static constexpr usize MaxWorking = 3;
     // 켜 두는 프로그램의 수다. 도구 연결의 자리(AgentServer::MaxConnections)에서 밖의 몫을 뺀
     // 것이다.
@@ -105,7 +106,10 @@ public:
     void Update() noexcept;
     // Update가 할 일이 있는지다.
     bool NeedsUpdate() const noexcept;
+    // 차례가 끝나지 않은 대화의 수다. 사용자의 답을 기다리는 것도 센다.
     usize WorkingCount() const noexcept;
+    // MaxWorking의 자리를 쓰는 대화의 수다. 답을 기다리는 대화는 모델을 쓰지 않으므로 세지 않는다.
+    usize BusyCount() const noexcept;
 
     // 대화의 제목과 내용에서 찾는다. 읽지 않은 대화는 Update마다 조금씩 읽는다. 비면 모두 보인다.
     void SetSearch(StringView text) noexcept;

@@ -33,11 +33,19 @@ const T* FindNumber(Span<const T> items, uint64 number) noexcept {
     return low < items.Size() && items[low].number == number ? &items[low] : nullptr;
 }
 
-StringView FirstLine(StringView text) noexcept {
+// 첫 줄을 제목으로 쓴다. 길면 자르고 말줄임표를 붙인다.
+Result<void> WriteTitle(StringView text, String& out) noexcept {
     const usize end = text.Find("\n");
     const StringView line = (end == IndexNone ? text : text.SliceBytes(0, end)).TrimAscii();
     const auto cut = line.TryLeftCodePoints(TitleCodePoints);
-    return cut ? cut.Value() : line.LeftBytesAtCodePoint(TitleCodePoints);
+    const StringView left = cut ? cut.Value() : line.LeftBytesAtCodePoint(TitleCodePoints);
+    if (left.ByteCount() == line.ByteCount()) {
+        return out.TryAssign(line);
+    }
+
+    StringBuilder<256> title(out.GetAllocator());
+    title.Append(left.TrimAscii()).Append("…");
+    return title.HasFailed() ? title.Status() : out.TryAssign(title.View());
 }
 
 // 할당 실패를 로그로 남긴다. 대화는 이어 간다.
@@ -132,7 +140,7 @@ bool AgentChat::Enqueue(StringView text, Array<AgentChatAttachment>&& attachment
     }
 
     if (title_.IsEmpty()) {
-        static_cast<void>(title_.TryAssign(FirstLine(text)));
+        static_cast<void>(WriteTitle(text, title_));
         RecordInfo();
     }
 
@@ -249,7 +257,7 @@ bool AgentChat::Begin(StringView text, Array<AgentChatAttachment>&& attachments)
     said->attachments = Move(attachments);
     toSay_ = said->number;
     if (title_.IsEmpty()) {
-        static_cast<void>(title_.TryAssign(FirstLine(text)));
+        static_cast<void>(WriteTitle(text, title_));
         RecordInfo();
     }
 
@@ -1192,8 +1200,7 @@ void AgentChat::Rename(StringView title) noexcept {
         title_.Clear();
         for (const AgentChatEntry& entry : entries_) {
             if (entry.kind == AgentChatEntryKind::User) {
-                static_cast<void>(
-                    Kept(title_.TryAssign(FirstLine(entry.text.View())), "The title"));
+                static_cast<void>(Kept(WriteTitle(entry.text.View(), title_), "The title"));
                 break;
             }
         }

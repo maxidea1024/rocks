@@ -202,7 +202,7 @@ void AgentChatLibrary::New() noexcept {
     for (const UniquePtr<AgentChatSession>& chat : chats_) {
         if (!chat->IsSaved() && chat->Record().agent.View() == agent_.name.View() &&
             chat->Record().command.View() == agent_.command.View() && chat->Chat() != nullptr &&
-            chat->Chat()->Turns().IsEmpty()) {
+            chat->Chat()->Turns().IsEmpty() && chat->Chat()->Waiting().IsEmpty()) {
             current_ = chat.Get();
             ++revision_;
             return;
@@ -309,6 +309,15 @@ void AgentChatLibrary::Adopt(AgentChatSession& chat) noexcept {
     ++revision_;
 }
 
+usize AgentChatLibrary::BusyCount() const noexcept {
+    usize count = 0;
+    for (const UniquePtr<AgentChatSession>& chat : chats_) {
+        count += IsWorking(*chat) && chat->Chat()->Requests().IsEmpty() ? 1 : 0;
+    }
+
+    return count;
+}
+
 usize AgentChatLibrary::WorkingCount() const noexcept {
     usize count = 0;
     for (const UniquePtr<AgentChatSession>& chat : chats_) {
@@ -360,7 +369,7 @@ bool AgentChatLibrary::Send(StringView text, Array<AgentChatAttachment>&& attach
         return false;
     }
 
-    const bool waits = chat.IsWorking() || WorkingCount() >= MaxWorking || !MakeRoom(*current_);
+    const bool waits = chat.IsWorking() || BusyCount() >= MaxWorking || !MakeRoom(*current_);
     const bool sent =
         waits ? chat.Enqueue(text, Move(attachments)) : chat.Send(text, Move(attachments));
     current_->mayContinue = current_->mayContinue || sent;
@@ -475,7 +484,7 @@ void AgentChatLibrary::UpdateChat(AgentChatSession& chat, uint64 now) noexcept {
     }
 
     if (chat.mayContinue && !talk.IsWorking() && !talk.Waiting().IsEmpty() &&
-        WorkingCount() < MaxWorking && MakeRoom(chat)) {
+        BusyCount() < MaxWorking && MakeRoom(chat)) {
         chat.mayContinue = talk.SendWaiting();
         chat.idleSince = chat.mayContinue ? 0 : now;
     }
@@ -505,7 +514,7 @@ bool AgentChatLibrary::NeedsUpdate() const noexcept {
 
         if (talk != nullptr &&
             (talk->HasEvents() || (chat->mayContinue && !talk->IsWorking() &&
-                                   !talk->Waiting().IsEmpty() && WorkingCount() < MaxWorking))) {
+                                   !talk->Waiting().IsEmpty() && BusyCount() < MaxWorking))) {
             return true;
         }
 

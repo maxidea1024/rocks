@@ -21,11 +21,12 @@ constexpr float InnerRadius = AssistantStyle::CardInnerRadius;
 // 덧글의 끝과 꺽쇠의 그림 사이다. 꺽쇠의 그림은 제 칸보다 좁다.
 constexpr float ChevronGap = 4.0f;
 
-// 머리의 바탕이다. 펼치면 아래 모서리가 몸과 맞닿는다.
+// 머리의 바탕이다. 마우스를 올린 바탕은 체크가 묻히지 않게 조금만 밝다. 펼치면 아래 모서리가 몸과
+// 맞닿는다.
 ui::ButtonStyle HeadStyle(bool open) noexcept {
     const ui::ThemeSlot fill = open ? ui::ThemeSlot::Dropdown : ui::ThemeSlot::Panel;
     ui::ButtonStyle style = AssistantStyle::FilledButton(
-        fill, open ? ui::ThemeSlot::Hover : ui::ThemeSlot::Dropdown, InnerRadius);
+        fill, open ? ui::ThemeSlot::DropdownOutline : ui::ThemeSlot::Dropdown, InnerRadius);
     if (open) {
         const Vec4 top{InnerRadius, InnerRadius, 0, 0};
         style.normal.cornerRadii = top;

@@ -9,8 +9,8 @@ namespace rocks::editor {
 
 namespace {
 
-constexpr StringView LevelTools[] = {"state",  "find", "get",    "edit", "select",
-                                     "undo",   "view", "assets", "log"};
+constexpr StringView LevelTools[] = {"state", "find", "get",    "edit", "select",
+                                     "undo",  "view", "assets", "log"};
 constexpr StringView LevelToolMarks[] = {"rocks__", "rocks/", "rocks."};
 constexpr usize SubjectBytes = 240;
 
@@ -57,9 +57,9 @@ StringView LevelSubject(JsonValue input, AgentChatTool& tool) noexcept {
 }
 
 StringView SubjectOf(JsonValue input, AgentChatTool& tool) noexcept {
-    constexpr StringView PathKeys[] = {"file_path", "path", "filePath", "notebook_path", "abs_path"};
+    constexpr StringView PathKeys[] = {"file_path", "path", "filePath", "notebook_path",
+                                       "abs_path"};
     constexpr StringView SearchKeys[] = {"pattern", "query", "path"};
-    constexpr StringView CommandKeys[] = {"command", "cmd"};
     constexpr StringView FetchKeys[] = {"url", "query"};
     switch (tool.kind) {
     case AgentChatToolKind::Level:
@@ -72,7 +72,7 @@ StringView SubjectOf(JsonValue input, AgentChatTool& tool) noexcept {
     case AgentChatToolKind::Search:
         return FirstText(input, SearchKeys);
     case AgentChatToolKind::Command:
-        return FirstText(input, CommandKeys);
+        return AgentChatCommandOf(input);
     case AgentChatToolKind::Fetch:
         return FirstText(input, FetchKeys);
     case AgentChatToolKind::Think:
@@ -110,6 +110,11 @@ StringView AgentChatLevelToolOf(StringView name) noexcept {
     }
 
     return {};
+}
+
+StringView AgentChatCommandOf(JsonValue input) noexcept {
+    constexpr StringView Keys[] = {"command", "cmd"};
+    return FirstText(input, Keys);
 }
 
 Result<void> AgentChatReadToolInput(JsonValue input, AgentChatTool& tool) noexcept {

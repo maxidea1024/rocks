@@ -48,8 +48,12 @@ Result<void> AssistantActionsCard::Build() noexcept {
     card_ = parts.Make<AssistantCard>(parts);
     if (card_) {
         parts.Check(card_->Build(Delegate<void()>::CreateLambda([this]() noexcept {
-            view_.actions.SetCardFold(first_, card_->IsOpen() ? AgentChatFold::Closed
-                                                              : AgentChatFold::Open);
+            const bool opens = !card_->IsOpen();
+            view_.actions.SetCardFold(first_, opens ? AgentChatFold::Open : AgentChatFold::Closed);
+            // 하나뿐이면 접힌 머리가 이미 하는 일을 말했다. 바로 자세한 내용을 보인다.
+            if (opens && rows_.Size() == 1) {
+                view_.actions.SetFold(first_, AgentChatFold::Open);
+            }
         })));
         parts.Check(SetStyleBrush(ui::StyleBrush::None()));
         parts.Check(TryAddChild(card_));

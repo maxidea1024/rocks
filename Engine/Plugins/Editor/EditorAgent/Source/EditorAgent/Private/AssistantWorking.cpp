@@ -21,8 +21,7 @@ Result<void> AssistantWorking::Build() noexcept {
     AssistantParts& parts = view_.parts;
     auto row = parts.Row(WorkingGap);
     label_ = parts.Paragraph(Text(), AssistantStyle::Body(), AssistantStyle::Dim());
-    parts.Add(row, parts.Spinner(AssistantStyle::IconSize),
-              {.alignment = ui::StackAlignment::Start});
+    parts.AddBeside(row, parts.Spinner(AssistantStyle::IconSize), AssistantStyle::IconSize, label_);
     auto column = parts.Column(WorkingGap);
     auto choices = parts.Row(ChoiceGap);
     parts.Add(choices, parts.TextButton(Loc("EditorAgent.Working.KeepWaiting", "Keep Waiting"),

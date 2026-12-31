@@ -40,6 +40,7 @@ private:
     SharedPtr<ui::Element> send_;
     Array<uint64> shown_;
     bool held_ = false;
+    bool behindOthers_ = false;
     bool drawn_ = false;
 };
 

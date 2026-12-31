@@ -12,6 +12,9 @@ namespace rocks::editor {
 // 다르다: "mcp__rocks__edit", "rocks/edit", "rocks.edit", "edit (rocks MCP Server)".
 StringView AgentChatLevelToolOf(StringView name) noexcept;
 
+// 명령을 부르는 도구의 명령줄 전체다. 자르지 않는다. 없으면 빈 글이다.
+StringView AgentChatCommandOf(JsonValue input) noexcept;
+
 // 도구의 입력을 읽어 input, subject, count를 채운다. name과 kind를 먼저 채워야 한다.
 Result<void> AgentChatReadToolInput(JsonValue input, AgentChatTool& tool) noexcept;
 

@@ -259,6 +259,16 @@ TEST(AgentChat_RecordsFinishedEntriesOnce) {
     CHECK(scene.chat.Title() == "hi" && !scene.chat.IsTitleByUser());
 }
 
+// 긴 첫 줄은 잘렸다는 것이 보이게 말줄임표로 끝난다.
+TEST(AgentChat_ShortensALongTitle) {
+    ChatScene scene(false);
+    REQUIRE(scene.Send("  Put a warm lamp above every wooden crate in the hall\nand save"));
+    CHECK(scene.chat.Title() == "Put a warm lamp above every wooden crate…");
+    ChatScene exact(false);
+    REQUIRE(exact.Send("Put a warm lamp above every wooden crate"));
+    CHECK(exact.chat.Title() == "Put a warm lamp above every wooden crate");
+}
+
 TEST(AgentChat_RestoresWhereItStopped) {
     ChatScene scene(false);
     Array<AgentChatTurn> turns(scene.allocator);

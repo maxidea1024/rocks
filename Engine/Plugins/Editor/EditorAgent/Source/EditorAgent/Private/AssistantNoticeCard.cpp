@@ -57,16 +57,16 @@ Result<void> AssistantNoticeCard::Refresh(const AgentChat& chat) noexcept {
     const bool harmless = IsHarmless(entry->fault);
     auto row = parts.Row(NoticeGap);
     auto column = parts.Column(NoticeGap * 0.5f);
-    parts.Add(
+    const Text title = AssistantText::FaultTitle(*entry, view_.agent);
+    auto titleText =
+        parts.Paragraph(title, AssistantStyle::Strong(), ui::ColorRef{ui::ColorSource::Foreground});
+    parts.AddBeside(
         row,
         parts.Icon(harmless ? ui::icons::Info : assistant_icons::Failed, AssistantStyle::IconSize,
                    harmless ? AssistantStyle::Dim() : AssistantStyle::Slot(ui::ThemeSlot::Error)),
-        {.alignment = ui::StackAlignment::Start});
+        AssistantStyle::IconSize, titleText);
     parts.Add(row, column, ui::Fill(1));
-
-    const Text title = AssistantText::FaultTitle(*entry, view_.agent);
-    parts.Add(column, parts.Paragraph(title, AssistantStyle::Strong(),
-                                      ui::ColorRef{ui::ColorSource::Foreground}));
+    parts.Add(column, titleText);
     const Text help = AssistantText::FaultHelp(*entry, view_.agent);
     if (!help.IsEmpty()) {
         parts.Add(column, parts.Paragraph(help, AssistantStyle::Body(), AssistantStyle::Dim()));

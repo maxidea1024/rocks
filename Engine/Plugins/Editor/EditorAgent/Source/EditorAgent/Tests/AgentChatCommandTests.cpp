@@ -168,7 +168,10 @@ TEST(AgentChatCommand_StartsClaudeSafely) {
     CHECK(!command.acp && scene.Is(command.program, program));
     CHECK(command.found.View() == command.program.View());
     // 허락을 물을 때 에디터가 붙이는 인자는 보이지 않는다.
-    CHECK(command.shown.View() == command.found.View());
+    StringBuilder<512> native(scene.folder.allocator);
+    editor::AppendAgentNativePath(native, command.found.View());
+    CHECK(command.shown.View() == native.View());
+    CHECK(!IsWindows() || !command.shown.View().Contains("/"));
     CHECK(command.directory.View() == "/project");
     // 프로젝트의 설정을 읽지 않고, 묻는 것은 모두 에디터로 온다.
     CHECK(After(command, "--setting-sources") == "user");
@@ -213,7 +216,9 @@ TEST(AgentChatCommand_SplitsCommandLine) {
     CHECK(command.arguments[count - 3].View() == "--acp");
     CHECK(command.arguments[count - 2].IsEmpty());
     CHECK(command.arguments[count - 1].View() == "a;b");
-    CHECK(command.shown.View().StartsWith(command.found.View()));
+    // 구분자만 다르고 인자의 '/'는 그대로다.
+    CHECK(
+        command.shown.View().Contains(IsWindows() ? "my tools\\agent.exe" : "my tools/agent.exe"));
     CHECK(command.shown.View().EndsWith(" --acp \"\" a;b"));
     CHECK(command.introduction.View() == "Be brief.");
     CHECK(Find(command, "--mcp-config") == IndexNone);

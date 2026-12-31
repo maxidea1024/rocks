@@ -2,6 +2,7 @@
 
 #include "AssistantCode.h"
 #include "AssistantDiffView.h"
+#include "AssistantPictureButton.h"
 #include "AssistantStyle.h"
 #include "AssistantText.h"
 
@@ -193,7 +194,7 @@ void AssistantToolRow::ShowPicture(const AgentChat& chat, const AgentChatEntry& 
         auto line = parts.Row();
         // 좁은 창에서는 그림이 줄어든다.
         parts.Add(line, picture,
-                  {.rule = ui::StackSizeRule::Fill, .maxSize = picture->GetDesiredSize().x});
+                  {.rule = ui::StackSizeRule::Fill, .maxSize = picture->PictureSize().x});
         picture_ = parts.Pad(PicturePadding, line);
         parts.Add(stack_, picture_);
     }

@@ -1,5 +1,6 @@
 #include "AssistantRequestCard.h"
 
+#include "AgentChatPath.h"
 #include "AssistantAnswer.h"
 #include "AssistantLinkDecorator.h"
 #include "AssistantDiffView.h"
@@ -104,19 +105,20 @@ Result<void> AssistantRequestCard::Refresh(const AgentChat& chat) noexcept {
     auto head = parts.Row(HeadGap);
     const bool asks = request->kind == AgentChatRequestKind::Question;
     const bool plans = request->kind == AgentChatRequestKind::Plan;
-    parts.Add(head,
-              parts.Icon(asks    ? assistant_icons::Question
-                         : plans ? assistant_icons::Tasks
-                                 : assistant_icons::Mode,
-                         AssistantStyle::IconSize, AssistantStyle::Slot(ui::ThemeSlot::Warning)),
-              {.alignment = ui::StackAlignment::Start});
     const Text title = AssistantText::RequestTitle(*request, view_.agent);
-    parts.Add(
-        head,
-        parts.Paragraph(title, AssistantStyle::Strong(), ui::ColorRef{ui::ColorSource::Foreground}),
-        ui::Fill(1));
+    auto titleText =
+        parts.Paragraph(title, AssistantStyle::Strong(), ui::ColorRef{ui::ColorSource::Foreground});
+    parts.AddBeside(head,
+                    parts.Icon(asks    ? assistant_icons::Question
+                               : plans ? assistant_icons::Tasks
+                                       : assistant_icons::Mode,
+                               AssistantStyle::IconSize,
+                               AssistantStyle::Slot(ui::ThemeSlot::Warning)),
+                    AssistantStyle::IconSize, titleText);
+    parts.Add(head, titleText, ui::Fill(1));
     waiting_ = parts.Label(Text(), AssistantStyle::Small(), AssistantStyle::Dim());
-    parts.Add(head, waiting_);
+    waitingBox_ =
+        parts.AddBeside(head, waiting_, waiting_ ? waiting_->LineStride() : 0.0f, titleText);
     parts.Add(column, head);
     // 긴 내용은 안에서 스크롤한다. 답하는 단추가 창 밖으로 밀리면 안 된다.
     auto body = parts.Column(CardGap);
@@ -124,7 +126,10 @@ Result<void> AssistantRequestCard::Refresh(const AgentChat& chat) noexcept {
     if (request->kind == AgentChatRequestKind::Command) {
         // 상대 경로가 무엇을 가리키는지는 폴더를 알아야 안다.
         const bool told = !request->folder.IsEmpty();
-        const Text folder = Text::FromValue(told ? request->folder.View() : chat.ProgramFolder());
+        StringBuilder<256> path(parts.GetAllocator());
+        AppendAgentNativePath(path, told ? request->folder.View() : chat.ProgramFolder());
+        parts.Check(path.Status());
+        const Text folder = Text::FromValue(path.View());
         parts.Add(
             body,
             parts.Paragraph(
@@ -148,7 +153,7 @@ Result<void> AssistantRequestCard::Refresh(const AgentChat& chat) noexcept {
     if (parts.IsGood()) {
         const usize count = waitingCount_;
         waitingCount_ = 0;
-        waiting_->SetVisibility(ui::Visibility::Collapsed);
+        waitingBox_->SetVisibility(ui::Visibility::Collapsed);
         SetWaiting(count);
         parts.Check(SetAccessibility(title, {}, ui::AccessibleBehavior::Custom,
                                      ui::AccessibleBehavior::Auto, true));
@@ -411,8 +416,8 @@ void AssistantRequestCard::SetWaiting(usize count) noexcept {
 
     if (waitingCount_ != count) {
         waitingCount_ = count;
-        waiting_->SetVisibility(count > 0 ? ui::Visibility::HitTestInvisible
-                                          : ui::Visibility::Collapsed);
+        waitingBox_->SetVisibility(count > 0 ? ui::Visibility::HitTestInvisible
+                                             : ui::Visibility::Collapsed);
         view_.parts.SetText(
             waiting_,
             Text::Format(Loc("EditorAgent.Request.Waiting", "+{Count} more"), {{"Count", count}}),

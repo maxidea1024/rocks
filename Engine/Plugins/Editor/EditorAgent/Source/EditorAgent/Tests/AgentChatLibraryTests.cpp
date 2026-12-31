@@ -786,6 +786,41 @@ TEST(AgentChatLibrary_LimitsWorkingChats) {
     CHECK(!links[1]->running && editor.library.WorkingCount() == 0);
 }
 
+// 사용자의 답을 기다리는 대화는 자리를 쓰지 않는다. 물음 셋이 새 대화를 막으면 안 된다.
+TEST(AgentChatLibrary_AskingChatsLeaveRoom) {
+    TestFolder folder("library-asking");
+    REQUIRE(folder.made);
+    FakeTime::Now() = 1000;
+    Editor editor(folder, "agent --acp");
+    constexpr StringView Names[] = {"a", "b", "c"};
+    FakeLink* asking = nullptr;
+    for (const StringView name : Names) {
+        asking = editor.Start(name);
+    }
+
+    static_cast<void>(editor.library.Connect(1, editor.token.View()));
+    editor.Say(*asking, "{}", R"({"protocolVersion":1,"agentCapabilities":{}})");
+    editor.Say(*asking, "{}", R"({"sessionId":"s"})");
+    FakeLink* const next = editor.Start("d");
+    CHECK(next->starts == 0 && editor.library.BusyCount() == AgentChatLibrary::MaxWorking);
+    // 보내지 못한 말이 있는 대화는 빈 대화가 아니다. 새 대화는 따로 열린다.
+    AgentChatSession* const held = editor.library.Current();
+    editor.library.New();
+    CHECK(editor.library.Current() != held);
+    AgentChatSession* const blank = editor.library.Current();
+    editor.library.New();
+    CHECK(editor.library.Current() == blank);
+
+    REQUIRE(asking->Say(
+        R"({"jsonrpc":"2.0","id":7,"method":"session/request_permission","params":{"sessionId":"s","toolCall":{"toolCallId":"u","title":"u"},"options":[{"optionId":"z","name":"Ok","kind":"allow_once"}]}})"));
+    editor.library.Update();
+    editor.library.Update();
+    CHECK(next->starts == 1);
+    CHECK(editor.library.WorkingCount() == AgentChatLibrary::MaxWorking + 1);
+    CHECK(editor.library.BusyCount() == AgentChatLibrary::MaxWorking);
+    editor.library.EndAll();
+}
+
 // 에디터를 닫기 전이다. 멈춘 대화의 자리가 나도 기다리던 말은 가지 않는다.
 TEST(AgentChatLibrary_StopsEveryChat) {
     TestFolder folder("library-stop");

@@ -130,6 +130,9 @@ struct AssistantStyle {
 
 namespace assistant_icons {
 
+// 붙인 것과 기다리는 말을 지운다.
+inline constexpr ui::VectorImageKey Remove = ui::VectorImageKey::FromPath("Common/Close");
+
 inline constexpr ui::VectorImageKey Agent = ui::VectorImageKey::FromPath("Assistant/Agent");
 inline constexpr ui::VectorImageKey Asset = ui::VectorImageKey::FromPath("Assistant/Asset");
 inline constexpr ui::VectorImageKey Assistant = ui::VectorImageKey::FromPath("Assistant/Assistant");

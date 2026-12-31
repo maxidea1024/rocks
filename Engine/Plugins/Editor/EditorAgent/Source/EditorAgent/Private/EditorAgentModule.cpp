@@ -247,7 +247,7 @@ private:
                  service_->Library().StopAll();
                  return Result<void>::Success();
              }),
-             .confirm = Loc("EditorAgent.Exit.Stop", "Stop and Continue"),
+             .confirm = Loc("EditorAgent.Exit.Stop", "Stop Agent"),
              .title = Loc("EditorAgent.Exit.Title", "The Assistant Is Working"),
              .lease = context.Lease()});
         if (!exit) {

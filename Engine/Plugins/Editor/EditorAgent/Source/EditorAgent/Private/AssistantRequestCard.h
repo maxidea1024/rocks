@@ -89,6 +89,8 @@ private:
     Optional<double> shownAt_;
     usize waitingCount_ = 0;
     SharedPtr<ui::TextLabel> waiting_;
+    // waiting_을 제목의 첫 줄에 맞춘 여백이다. 함께 숨는다.
+    SharedPtr<ui::Frame> waitingBox_;
     // 머리와 단추 사이에서 스크롤하는 내용이다. 없으면 비어 있다.
     SharedPtr<ui::ScrollView> body_;
     String detail_;

@@ -91,6 +91,9 @@ private:
     // rows_와 나란하다.
     Array<AssistantChatGroup> groups_;
     uint64 agentsRevision_ = 0;
+    // 에이전트 단추의 툴팁을 마지막으로 정한 때의 값이다.
+    uint64 agentTip_ = 0;
+    bool agentTipNarrow_ = false;
     usize limit_ = RowStep;
     bool narrow_ = false;
     bool arranged_ = false;

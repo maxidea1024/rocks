@@ -5,6 +5,7 @@
 
 #include <Core/Math/MathUtility.h>
 #include <RasterCodec/RasterDecode.h>
+#include <UiCore/Geometry.h>
 #include <UiCore/Rendering/UiRenderer.h>
 
 namespace rocks::editor {
@@ -54,12 +55,29 @@ Result<void> AssistantPicture::Build(Span<const uint8> file, Vec2 maxSize) noexc
         LinearColor{1, 1, 1, 1}, AssistantStyle::ChipRadius, LinearColor{0, 0, 0, 0}, 0.0f);
     brush.resource = texture_;
     size_ = {math::Max(size.x, 1.0f), math::Max(size.y, 1.0f)};
-    SetDesiredSize(size_);
     return SetStyleBrush(brush);
 }
 
 Vec2 AssistantPicture::MeasureForWidth(float width) noexcept {
+    return SizeIn(width);
+}
+
+Vec2 AssistantPicture::SizeIn(float width) const noexcept {
     return size_.x > 0 ? size_ * math::Min(1.0f, math::Max(0.0f, width) / size_.x) : size_;
+}
+
+Vec2 AssistantPicture::ComputeDesiredSize(float) const noexcept {
+    return {size_.x, height_ > 0 ? height_ : size_.y};
+}
+
+Result<void> AssistantPicture::Arrange(const ui::Geometry& geometry) noexcept {
+    const float height = SizeIn(geometry.size.x).y;
+    if (height > 0 && height != height_) {
+        height_ = height;
+        InvalidateLayout();
+    }
+
+    return Frame::Arrange(geometry);
 }
 
 } // namespace rocks::editor
