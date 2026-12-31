@@ -137,7 +137,7 @@
     "common/simd/vfloat4_sse2.h": "482dba8b2d3146d0161a4f4c5df5f5c90b50fea39ac21eb0b5995c5127bd1abc",
     "common/simd/vint4_sse2.h": "43957c5f1ee422d63112b98df93215790d45fd2381ccd49e1e2ec4cd45cb2b18",
     "common/simd/vuint4_sse2.h": "32b57a8cab70f54f1aed91cca6da2bde233890fdb1af8bbfec0bb723b8752d43",
-    "common/sys/alloc.cpp": "cdfcf6fa017182015ff2a808087e54f9e6a7d01a7ac25d51cdf0ba77a9348760",
+    "common/sys/alloc.cpp": "760678098e4325704b7320be82af95f80975b475d7bd5d1f5ba93fd41f0fdada",
     "common/sys/alloc.h": "7924ced5fc2a387ddb331aab806b7e914cd6f0982c523aec1e006a930d92f1c4",
     "common/sys/array.h": "56fae2043e15f46ad0bd50edbf33740a1dc8246f12f920fe0fff932329ef12a8",
     "common/sys/atomic.h": "15f8a75fc0c2b73c51eda1bf2b860b35235ec056a35927ab3a03bc6d5234bd43",
@@ -876,7 +876,7 @@
     {
       "file": "common/sys/alloc.cpp",
       "upstreamSha256": "c6c60e9a72e9779029d67a1f796a8ef5678f1114cf4586f535d78380da9fe4ac",
-      "reason": "Guard WIN32_LEAN_AND_MEAN, which the engine build defines on the command line, and mark unused parameters with [[maybe_unused]]."
+      "reason": "Guard WIN32_LEAN_AND_MEAN, which the engine build defines on the command line, and mark unused parameters with [[maybe_unused]]. The Windows branch marks its unused parameters the same way (an upstream diagnostic line in another file hid them)."
     },
     {
       "file": "common/sys/alloc.h",
