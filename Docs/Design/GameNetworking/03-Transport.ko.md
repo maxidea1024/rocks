@@ -7,13 +7,14 @@
 ```cpp
 namespace rocks::net {   // NetSocket/NetSocket.h
 struct NetReceiveSlot { Span<uint8> buffer; NetAddress address; uint32 byteCount; uint64 receiveTimeNs; };
+struct NetReceived { uint32 count; bool isDrained; };   // isDrained: 소켓이 비었다고 답했다. count가 0이어도 거짓일 수 있다
 struct NetSendDatagram { NetAddress address; Span<const uint8> bytes; };
 enum class NetWaitOutcome : uint8 { Readable, TimedOut, Woken };
 
 class NetSocket {        // UDP 소켓 하나. move-only
 public:
     static Result<NetSocket> TryOpen(const NetSocketDesc& desc) noexcept;   // bind 주소, 버퍼 크기, backend
-    Result<uint32> TryReceive(Span<NetReceiveSlot> slots, NetStatBlock& stats) noexcept;          // 받은 개수. 없으면 0
+    Result<NetReceived> TryReceive(Span<NetReceiveSlot> slots, NetStatBlock& stats) noexcept;
     Result<uint32> TrySend(Span<const NetSendDatagram> datagrams, NetStatBlock& stats) noexcept;  // 처리한 개수
     Result<NetWaitOutcome> TryWaitReadable(uint32 timeoutMs) noexcept;      // 수신 lane의 대기
     void Wake() noexcept;                                                   // 다른 스레드에서 대기를 깨운다(lane 종료)
