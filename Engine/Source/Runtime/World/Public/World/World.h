@@ -4172,10 +4172,10 @@ private:
     void OnActorRootChanged(ObjectHandle actor, ObjectHandle previous, ObjectHandle root) noexcept;
     // HoldComponentStart로 미뤄 둔 component인지다.
     bool IsComponentStartHeld(ObjectHandle component) const noexcept;
-    // 이 World의 component의 레코드다. 없으면 null이다.
     // 꺼내지 않은 이동이 목록에 있으면 그것이다. 없으면 null이다.
     MovedActor* FindMove(const ActorRecord& record) noexcept;
     MovedComponent* FindMove(const ComponentRecord& record) noexcept;
+    // 이 World의 component의 레코드다. 없으면 null이다.
     ComponentRecord* FindComponentRecord(ObjectHandle component) noexcept;
     const ComponentRecord* FindComponentRecord(ObjectHandle component) const noexcept;
     // 받은 Actor의 루트나 배치를 받는 component가 받은 배치를 잃었다. TakeRerootedActors가 꺼낸다.

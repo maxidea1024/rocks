@@ -261,10 +261,18 @@ struct Moves {
     explicit Moves(Fixture& fixture) noexcept : owner(fixture), list(fixture.system) {
     }
 
+    // 이미 없어진 것도 나올 수 있다. 그것은 뺀다.
     usize Take() noexcept {
-        CHECK(owner.world->TakeMovedActors(list));
-        for (const MovedActor& moved : list) {
-            if (owner.world->HasActor(moved.actor) && !owner.Root(moved.actor).IsNull()) {
+        Array<MovedActor> taken(owner.system);
+        CHECK(owner.world->TakeMovedActors(taken));
+        list.Clear();
+        for (const MovedActor& moved : taken) {
+            if (!owner.world->HasActor(moved.actor)) {
+                continue;
+            }
+
+            CHECK(list.TryPushBack(moved));
+            if (!owner.Root(moved.actor).IsNull()) {
                 (void)owner.LocationOf(moved.actor);
             }
         }
@@ -656,7 +664,8 @@ TEST(WorldPlacement_RelinkedMovesAreToldApart) {
 
     // 같은 부모의 다른 socket으로 옮기고, 절대 플래그를 쓴다.
     CHECK(fixture.On(fixture.Root(rider), [&](SceneComponent& scene) noexcept {
-        CHECK(scene.AttachTo(fixture.Root(parent), StringView("Hand")));
+        CHECK(
+            scene.AttachTo(fixture.Root(parent), AttachmentRules::KeepRelativeTransform(), "Hand"));
     }));
     CHECK(is(true));
     CHECK(fixture.On(fixture.Root(rider), [&](SceneComponent& scene) noexcept {
@@ -783,9 +792,8 @@ TEST(WorldPlacement_RootsUnderTheirOwnComponentsAreRelinked) {
                      [&](SceneComponent& scene) noexcept { CHECK(scene.AttachTo(mount)); }));
     REQUIRE(world.TrackActorTransform(actor, ActorTransformTracking::Own));
     CHECK(moves.Take() == 0);
-    CHECK(fixture.On(mount, [&](SceneComponent& scene) noexcept {
-        CHECK(scene.AttachTo(fixture.Root(base)));
-    }));
+    CHECK(fixture.On(
+        mount, [&](SceneComponent& scene) noexcept { CHECK(scene.AttachTo(fixture.Root(base))); }));
     CHECK((moves.Only(actor) && moves.list[0].isRelinked));
 }
 
