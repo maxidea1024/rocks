@@ -193,7 +193,7 @@ VirtualShadowSample SampleVirtualShadow(uint firstMap, uint lightKind, VirtualSh
 |---|---|---|
 | 표면(x) | `P + N × 법선 치우침` | 막히지 않았으면 1, 막혔으면 0. sharpen과 제곱은 0과 1을 바꾸지 않으므로 생략한다. `lerp(1, 값, fade)` |
 | 투과가 없는 화소의 y | | spot과 방향광은 1, point와 rect는 x와 같다(지금 atlas의 값) |
-| 밀도로 재는 투과의 y(spot, 방향광) | `P` | `lerp(1, exp(−밀도 × 거리), fade)`. 막히지 않았으면 1이다. atlas의 값은 여기에 제곱이 더 있는데 PCF의 번짐을 되돌리는 것이라 쓰지 않는다. UE의 가상 그림자도 제곱하지 않는다 |
+| 밀도로 재는 투과의 y(spot, 방향광) | `P` | `lerp(1, exp(−밀도 × 거리)², fade)`. 막히지 않았으면 1이다. 제곱은 atlas와 같다. UE의 가상 그림자도 제곱한다(`VirtualShadowMapTransmissionCommon.ush:108`). 개정 27 전의 글과 코드는 제곱을 빠뜨렸고 VS7c에서 고친다 |
 | 밀도로 재는 투과의 y(point, rect) | | x와 같다(지금 atlas의 값) |
 | 광학 깊이의 y(spot, 방향광) | `shrunkPosition` | `od = 거리 × extinctionScale`에 지금의 `SubsurfaceOpticalDepth`(법선 배율, 0.15–5로 자름, 0.25 더하기)를 걸고 `1 − od / 5`로 부호화한다. `measuresThickness`가 아니면 제곱하고, fade로 섞는다. 제곱은 부호를 푸는 쪽과 짝이라 남긴다 |
 | 광학 깊이의 y(point, rect) | `P − N × normalScale` | 소광은 `extinctionScale × (measuresThickness ? 1 : SubsurfacePointExtinctionScale)`이고 제곱과 fade가 없다 |
