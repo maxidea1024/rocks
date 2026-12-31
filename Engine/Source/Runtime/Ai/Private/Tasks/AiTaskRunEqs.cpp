@@ -1,3 +1,4 @@
+#include <Ai/AiSystemSwitch.h>
 #include <Ai/Eqs/EnvQueryManager.h>
 #include <Ai/Eqs/EnvQueryRequest.h>
 #include <Ai/Eqs/EnvQueryResult.h>
@@ -69,6 +70,12 @@ void AiTaskRunEqs::Activate() noexcept {
                     }
                 }));
         if (queryId_ != EnvQueryInvalidId) {
+            return;
+        }
+
+        // AI를 끈 맵이면 manager가 까닭을 알렸다.
+        if (!IsAiSystemEnabled(GetWorld())) {
+            EndTask();
             return;
         }
 

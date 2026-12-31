@@ -270,6 +270,11 @@ struct ApplicationDescription {
     // 설정에 따라 달라지지 않게 한다). '='로 끝나는 것은 값이 붙는 옵션의 머리다(접두로 견준다).
     // 정적 배열이어야 한다. 예: {"--self-test", "--run="}.
     Span<const StringView> autoLoadSkipArguments{};
+    // opensProject 앱이 프로젝트가 켜지 않은 엔진 플러그인의 모듈까지 남기는 인자들이다(하나라도
+    // 있으면 아무 모듈도 빼지 않는다 — Docs/Design/BuildTargets 3.13절). 프로젝트가 아니라 엔진에
+    // 든 모든 플러그인을 다루는 명령이 쓴다. 견주는 규칙과 수명은 autoLoadSkipArguments와 같다.
+    // 예: {"--run=text-sync"}.
+    Span<const StringView> keepDisabledPluginArguments{};
     // Android APK가 Intent extra(rocks.args) 없이 시작했을 때의 프로그램 인자다(실행 파일 이름
     // 제외, Docs/Design/AndroidPlatform.ko.md 6절). 런처 아이콘으로 띄우면 extra가 없다. 다른
     // 플랫폼은 쓰지 않는다.

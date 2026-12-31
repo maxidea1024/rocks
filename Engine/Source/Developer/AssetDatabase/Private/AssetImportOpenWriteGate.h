@@ -17,6 +17,11 @@ public:
         : set_(set), observer_(observer), announced_(allocator) {
     }
 
+    // 끊겨 있어도 쓰기를 막지 않을 참조다(ImportRun::lostOutputs — 문보다 오래 산다).
+    void ApproveDrops(Span<const EditorApprovedDrop> approved) noexcept {
+        approved_ = approved;
+    }
+
     Result<void> OnBeforeWrite(AssetId package, ObjectHandle object) noexcept override {
         failure_ = AssetDiagnostic{};
         failure_.asset = package;
@@ -28,7 +33,7 @@ public:
 
         Result<void> step = announced_.TryReserve(announced_.Size() + 1);
         if (step) {
-            step = set_.CheckWritable(package, &failure_);
+            step = set_.CheckWritable(package, &failure_, approved_);
         }
 
         if (step) {
@@ -64,6 +69,7 @@ private:
     const EditorPackageSet& set_;
     AssetReimportObserver& observer_;
     Array<AssetId> announced_;
+    Span<const EditorApprovedDrop> approved_;
     AssetDiagnostic failure_;
     AssetDiagnostic refusal_;
     bool refused_ = false;

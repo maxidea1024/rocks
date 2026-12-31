@@ -504,10 +504,6 @@
       "source": "Preview",
       "context": "rocks::Material::preview DisplayName"
     },
-    "9c2d76c0-1456-0fb8-1321-35285ea70de8": {
-      "source": "Texture Sampling Scales",
-      "context": "rocks::MaterialBase::textureSamplingScales DisplayName"
-    },
     "9c73899e-439b-86de-6460-29a5a97df11c": {
       "source": "Graph",
       "context": "rocks::MaterialFunction::graph DisplayName"
@@ -551,6 +547,10 @@
     "a4a324ec-ec99-243c-6250-aa650007cc0a": {
       "source": "Cyan",
       "context": "rocks::MaskPhysicalMaterials::cyan DisplayName"
+    },
+    "a4bef780-0801-a28e-3460-a364e89c73bc": {
+      "source": "Override Virtualized Geometry",
+      "context": "rocks::MaterialInstance::overrideVirtualizedGeometry DisplayName"
     },
     "a5065d1d-1e98-c063-8c68-149bc874ba76": {
       "source": "Layer Specular Profiles",

@@ -1,4 +1,5 @@
 #include "AssetDatabaseInternal.h"
+#include "EditorPackageReferences.h"
 #include "EditorPackageSetInternal.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
@@ -116,15 +117,14 @@ Result<usize> EditorPackageSet::FindCopySource(AssetId id, StringView absolutePa
 
 Result<void> EditorPackageSet::CheckCopyReferences(const EditorPackageInfo& info,
                                                    AssetDiagnostic* failure) const noexcept {
-    const PackageUnresolvedImport* lost = FirstUnresolved(info);
-    if (lost == nullptr) {
-        return Result<void>::Success();
+    AssetDiagnostic diagnostic;
+    if (auto checked = editor_package_detail::CheckReferences(*allocator_, *registry_, Access(),
+                                                              info, {}, diagnostic);
+        !checked) {
+        return editor_package_detail::EditorFail<void>(failure, diagnostic);
     }
 
-    AssetDiagnostic diagnostic = editor_package_detail::EditorDiagnostic(
-        AssetDiagnosticCode::MissingDependency, ErrorCode::InvalidArgument, info.id);
-    diagnostic.related = lost->target;
-    return editor_package_detail::EditorFail<void>(failure, diagnostic);
+    return Result<void>::Success();
 }
 
 Result<void> EditorPackageSet::WriteCopyAs(AssetId id, AssetId alias, StringView absolutePath,

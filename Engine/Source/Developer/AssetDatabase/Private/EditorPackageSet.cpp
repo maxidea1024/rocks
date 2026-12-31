@@ -1,4 +1,5 @@
 #include "AssetDatabaseInternal.h"
+#include "EditorPackageReferences.h"
 #include "EditorPackageSetInternal.h"
 
 #include <AssetDatabase/AssetBundleTags.h>
@@ -1977,9 +1978,13 @@ Result<void> EditorPackageSet::Duplicate(AssetId source, const LogicalPath& targ
         return fail(AssetDiagnosticCode::NewerVersion, ErrorCode::Unsupported);
     }
 
-    if (const PackageUnresolvedImport* lost = FirstUnresolved(info); lost != nullptr) {
-        return fail(AssetDiagnosticCode::MissingDependency, ErrorCode::InvalidArgument,
-                    lost->target);
+    {
+        AssetDiagnostic lost;
+        if (auto checked = editor_package_detail::CheckReferences(*allocator_, *registry_, Access(),
+                                                                  info, {}, lost);
+            !checked) {
+            return fail(lost.code, lost.error, lost.related);
+        }
     }
 
     // 원본의 읽지 않은 bulk는 원본 파일에서 읽는다(사라졌거나 바뀌었으면 LostBulk — 19.6절).
@@ -2197,9 +2202,13 @@ Result<void> EditorPackageSet::FixDuplicateId(AssetMount mount, StringView fileN
         return fail(code, error, related);
     };
     EditorPackageInfo& info = open_[LowerBound(oldId)];
-    if (const PackageUnresolvedImport* lost = FirstUnresolved(info); lost != nullptr) {
-        return abandon(AssetDiagnosticCode::MissingDependency, ErrorCode::InvalidArgument,
-                       lost->target);
+    {
+        AssetDiagnostic lost;
+        if (auto checked = editor_package_detail::CheckReferences(*allocator_, *registry_, Access(),
+                                                                  info, {}, lost);
+            !checked) {
+            return abandon(lost.code, lost.error, lost.related);
+        }
     }
 
     SavePlan plan(allocator);

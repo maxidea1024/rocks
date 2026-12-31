@@ -34,9 +34,9 @@ inline bool IsOutsideWorldBounds(const BoxSphereBounds<double>& bounds) noexcept
 
 // World가 맡아 둔 유효 WorldSettings 값이다(Docs/Design/WorldSettings 3.4.2절 —
 // World::SettingsValues). KillZ 판정·게임 시계·중력 소비자는 WorldSettings Actor를 빌리지 않고 이
-// 값을 읽는다. World가 유효 WorldSettings가 바뀔 때·물리 장면 접점을 바꿀 때·프레임 시작(편집 효과
-// flush 뒤, 시계 진행 전)·RefreshWorldSettingsValues에서 다시 읽는다. 프레임 도중 필드를 써도 다음
-// 프레임 시작까지 그대로다.
+// 값을 읽는다. World가 유효 WorldSettings가 바뀔 때·물리 장면 접점을 바꿀 때·BeginPlay·프레임
+// 시작(편집 효과 flush 뒤, 시계 진행 전)·RefreshWorldSettingsValues에서 다시 읽는다. 프레임 도중
+// 필드를 써도 다음 프레임 시작까지 그대로다.
 //
 // 값은 이미 고친 값이다: 비유한 값은 필드 기본값, 음수 시간 값은 0(Warning은 World가 낸다).
 // 유효 WorldSettings가 없으면(Initialize 전·Shutdown 뒤) 기본값이다.
@@ -61,6 +61,9 @@ struct WorldSettingsValues {
     double minUndilatedFrameTime = DefaultMinUndilatedFrameTime;
     // 0 이상이고 +∞는 자르지 않음이다.
     double maxUndilatedFrameTime = DefaultMaxUndilatedFrameTime;
+    // 이 World가 AI 시스템을 쓰는지다(3.5절). 플레이 중인 게임·Tryout World에서는 유효
+    // WorldSettings가 다른 것으로 바뀔 때만 다시 읽는다.
+    bool enableAiSystem = true;
 };
 
 } // namespace rocks

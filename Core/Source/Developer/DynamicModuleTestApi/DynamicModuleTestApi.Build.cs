@@ -9,6 +9,8 @@ public sealed class DynamicModuleTestApi : CoreModuleRules
 
     protected override string ModuleName => "DynamicModuleTestApi";
 
+    protected override bool TestOnly => true;
+
     protected override string[] PublicDependencies => ["Core"];
 
     protected override bool HasSources => false;

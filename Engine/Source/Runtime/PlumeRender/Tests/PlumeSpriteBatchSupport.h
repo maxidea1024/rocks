@@ -139,7 +139,7 @@ inline bool SpriteBatchSetValue(const PlumeRuntimeSpriteRenderer& sprite, PlumeR
 }
 
 // 시험의 묶음 입력이다(물체 slot 1, build 번호 SpriteBatchBuild).
-inline PlumeSpriteBatchInput SpriteBatchInput(Span<const PlumeRendererState> renderers,
+inline PlumeSpriteBatchInput SpriteBatchInput(Span<PlumeRendererState> renderers,
                                               const Vec3d& origin = Vec3d()) noexcept {
     PlumeSpriteBatchInput input;
     input.object = render::RenderInstanceId{SlotHandle{1, 1}};

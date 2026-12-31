@@ -10,5 +10,7 @@ public sealed class DynamicModuleTestFixture : CoreModuleRules
 
     protected override string ModuleName => "DynamicModuleTestFixture";
 
+    protected override bool TestOnly => true;
+
     protected override string[] PublicDependencies => ["Core", "DynamicModuleTestApi"];
 }

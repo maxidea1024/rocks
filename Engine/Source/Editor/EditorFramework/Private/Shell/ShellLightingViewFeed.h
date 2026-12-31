@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <EditorFramework/Shell/ShellLightingViews.h>
 #include <Ignis/LightmapTexelMarkLoader.h>
+#include <Ignis/PreviewStationaryLight.h>
 #include <WorldIntegration/Rendering/RenderUnbuiltLightmapQuery.h>
 
 namespace rocks {
@@ -19,7 +20,10 @@ class EditorLevelSession;
 
 // 구운 조명을 보는 보기 모드(Lightmap Density, Stationary Light Overlap, Lightmap Texel State)의
 // 자료를 만들어 편집 World의 렌더 장면에 넘긴다(Docs/Design/Ignis 14.19.7절). 그 모드를 쓰는
-// viewport가 없으면 일하지 않는다. Tryout World에는 넘기지 않는다.
+// viewport가 없으면 넘기지 않는다. Tryout World에는 넘기지 않는다.
+//
+// 정적 그림자 채널은 보기 모드와 상관없이 배정한다. 채널을 받지 못한 광원에 표시를 켜서 뷰포트
+// 아이콘이 X 그림이 되게 한다(Docs/Design/RocksStrata 45.9절).
 //
 // 예(셸 RunWindows):
 //   ... 장면을 그리기 직전, 유효성 갱신 뒤: views.Update(validity.Provider());
@@ -65,22 +69,30 @@ private:
         render::RenderViewMode mode = render::RenderViewMode::Lit;
     };
 
-    // 넘긴 겹침 목록을 만든 때다.
-    struct OverlapInput {
+    // 그림자 채널을 계산한 때다.
+    struct ChannelInput {
         uint64 document = 0;
         uint64 lights = 0;
+        usize levels = 0;
 
-        bool operator==(const OverlapInput&) const noexcept = default;
+        bool operator==(const ChannelInput&) const noexcept = default;
     };
 
     bool IsUsed(render::RenderViewMode mode) const noexcept;
     // 앞 World에 넘긴 것을 잊는다.
     void Forget() noexcept;
     void UpdateTexelMarks(World& world, RenderSceneSubsystem& scene) noexcept;
-    void UpdateOverlap(World& world, RenderSceneSubsystem& scene) noexcept;
+    void UpdateChannels(World& world) noexcept;
+    // 광원 테이블이 없으면 만들고, 채널을 다시 배정해 광원의 표시를 고친다. 실패하면 앞의 결과와
+    // 표시가 남는다.
+    Result<void> AssignChannels(World& world) noexcept;
+    Result<void> BuildLightTable(World& world) noexcept;
+    bool HasStationaryLight(World& world) const noexcept;
+    Result<void> MarkLights(World& world, const Array<PreviewStationaryLight>& lights) noexcept;
+    void UpdateOverlap(RenderSceneSubsystem& scene) noexcept;
     void UpdateUnbuilt(RenderSceneSubsystem& scene) noexcept;
     Result<void> SendTexelMarks(RenderSceneSubsystem& scene) const noexcept;
-    Result<void> SendOverlap(World& world, RenderSceneSubsystem& scene) const noexcept;
+    Result<void> SendOverlap(RenderSceneSubsystem& scene) const noexcept;
     static RenderUnbuiltLightmap FindUnbuilt(void* context, World& world,
                                              ObjectHandle component) noexcept;
 
@@ -98,7 +110,16 @@ private:
     // 렌더 장면에 넘긴 texel 상태의 번호다.
     uint64 sentTexelMarks_ = 0;
     bool hasTexelMarks_ = false;
-    OverlapInput sentOverlap_;
+    // 편집 World의 LightComponent다. 광원이 새로 들어오거나 Level 수가 바뀔 때만 다시 만든다.
+    Array<ObjectHandle> lightTable_;
+    bool hasLightTable_ = false;
+    // 마지막으로 계산한 때와 결과다. 번호는 계산에 성공할 때마다 오르고 0은 결과가 없는 것이다.
+    ChannelInput channelInput_;
+    bool hasChannelInput_ = false;
+    Array<PreviewStationaryLight> channels_;
+    uint64 channelRevision_ = 0;
+    // 렌더 장면에 넘긴 겹침 목록의 channelRevision_이다.
+    uint64 sentOverlap_ = 0;
     bool hasOverlap_ = false;
     // 굽지 않은 물체를 마지막으로 묻게 한 때다.
     uint64 askedDocument_ = 0;

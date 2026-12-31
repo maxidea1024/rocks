@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AssetDatabase/PluginSetList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Module/HostServiceKey.h>
@@ -52,17 +53,11 @@ public:
 
     // 더한 묶음 수다.
     usize Count() const noexcept {
-        return sets_.Size();
+        return sets_.Count();
     }
 
 private:
-    struct Entry {
-        StringView name;
-        AssetImporterSetFunction registerSet = nullptr;
-        void* state = nullptr;
-    };
-
-    Array<Entry> sets_;
+    PluginSetList<AssetImporterSetFunction> sets_;
 };
 
 } // namespace rocks

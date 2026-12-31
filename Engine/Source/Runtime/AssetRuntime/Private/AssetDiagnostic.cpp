@@ -285,6 +285,16 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "FontFaceCountReduced";
     case AssetDiagnosticCode::FontFaceNotScalable:
         return "FontFaceNotScalable";
+    case AssetDiagnosticCode::FontCharactersMissing:
+        return "FontCharactersMissing";
+    case AssetDiagnosticCode::PlumeRendererStaticValueStale:
+        return "PlumeRendererStaticValueStale";
+    case AssetDiagnosticCode::PlumeRendererStaticValueOutdated:
+        return "PlumeRendererStaticValueOutdated";
+    case AssetDiagnosticCode::PlumeCookOutTagStale:
+        return "PlumeCookOutTagStale";
+    case AssetDiagnosticCode::PlumeRendererExcludedReferences:
+        return "PlumeRendererExcludedReferences";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:
@@ -466,12 +476,15 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::PolyteUnreducible:
     case AssetDiagnosticCode::PolyteDisplacement:
     case AssetDiagnosticCode::PlumePortDefaultUnused:
+    case AssetDiagnosticCode::PlumeRendererStaticValueOutdated:
+    case AssetDiagnosticCode::PlumeRendererExcludedReferences:
     case AssetDiagnosticCode::EmptyMesh:
     case AssetDiagnosticCode::ImportedMorphDropped:
     case AssetDiagnosticCode::UnknownMaskColors:
     case AssetDiagnosticCode::FontExtensionMismatch:
     case AssetDiagnosticCode::FontFaceCountReduced:
     case AssetDiagnosticCode::FontFaceNotScalable:
+    case AssetDiagnosticCode::FontCharactersMissing:
     case AssetDiagnosticCode::PrefabReferenceToRemovedNode:
     case AssetDiagnosticCode::PrefabAddedNodeAbsorbed:
     case AssetDiagnosticCode::PrefabAddedNodeAddressChanged:

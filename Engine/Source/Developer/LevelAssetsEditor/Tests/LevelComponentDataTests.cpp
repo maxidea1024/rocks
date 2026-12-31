@@ -955,10 +955,19 @@ TEST(LevelEditing_ComponentDataSkippedNodes) {
         UniquePtr<World> world = MakeBareWorld(bare, 71);
         REQUIRE(world.Get() != nullptr);
         logs.Reset();
-        auto opened = OpenLevel(allocator, set, *world, FixedId(DataLevelId));
+        Array<TypeId> skippedTypes(allocator);
+        auto opened =
+            OpenLevel(allocator, set, *world, FixedId(DataLevelId), nullptr, true, &skippedTypes);
         REQUIRE(opened);
         logs.Pump();
         CHECK(opened.Value().skippedObjects != 0 && opened.Value().actors == 1);
+        // 건너뛴 타입의 번호를 모두 돌려준다(어느 것도 등록돼 있지 않다).
+        CHECK(!skippedTypes.IsEmpty());
+        for (const TypeId& type : skippedTypes) {
+            auto lease = bare.types.Acquire(type);
+            CHECK(!lease && lease.Error() == ErrorCode::NotFound);
+        }
+
         CHECK(opened.Value().failedComponentData == 0 && opened.Value().readOnly);
         CHECK(logs.unregistered.count == DataRows && logs.notApplied.count == 0 &&
               logs.skippedActor.count == 0);

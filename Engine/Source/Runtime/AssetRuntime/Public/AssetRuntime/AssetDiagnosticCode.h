@@ -532,11 +532,26 @@ enum class AssetDiagnosticCode : uint16 {
     // 글꼴(Docs/Design/Font 14.4·14.5절): 쿠킹이 거부한 Font·FontFace(InvalidFontAsset — 오류, 어긴
     // 규칙은 로그), 글꼴 파일의 확장자가 내용과 다름(FontExtensionMismatch — 경고, detail =
     // text::FontFileKind 값), 재임포트에서 하위 face가 줄어듦(FontFaceCountReduced — 경고, detail =
-    // 새 수), 거리장을 만들 수 없는 하위 face(FontFaceNotScalable — 경고, detail = 하위 face 번호).
+    // 새 수), 거리장을 만들 수 없는 하위 face(FontFaceNotScalable — 경고, detail = 하위 face 번호),
+    // 미리 구울 문자로 이름을 대고 고른 것이 글꼴에 없음(FontCharactersMissing — 경고, detail = 수.
+    // 문자는 로그 — 16.4절).
     InvalidFontAsset,
     FontExtensionMismatch,
     FontFaceCountReduced,
-    FontFaceNotScalable
+    FontFaceNotScalable,
+    FontCharactersMissing,
+    // Plume 렌더러 쿠킹 제외(Docs/Design/Plume/10-Renderers/10.19-Pu6dMaterialContract.ko.md
+    // 10.19.4절): 저장 칸 resolvedStaticEnabled가 거짓인데 컴파일 값이 참이거나 풀리지 않는다
+    // (PlumeRendererStaticValueStale — 오류, detail = slot 번호 << 32 | 렌더러 번호), 저장 칸이
+    // 참이거나 비었는데 컴파일 값이 거짓이다(PlumeRendererStaticValueOutdated — 경고, 렌더러는
+    // 남는다, setting = slot 번호 << 16 | 렌더러 번호), 저장 태그가 쿠킹에서 뺀다고 한 의존이 남는
+    // 객체에서 참조된다(PlumeCookOutTagStale — 오류, related = 그 의존 id, 다시 저장하면 고쳐진다),
+    // 뺀 렌더러를 가리킨 참조를 null로 썼다(PlumeRendererExcludedReferences — 경고, setting = 그
+    // 수). 문구는 영어 로그로 남는다.
+    PlumeRendererStaticValueStale,
+    PlumeRendererStaticValueOutdated,
+    PlumeCookOutTagStale,
+    PlumeRendererExcludedReferences
 };
 
 // 공개 헤더의 {}가 "진단 없음"이라는 약속이다.

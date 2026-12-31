@@ -4,14 +4,17 @@
 #include "NavBoundsTiles.h"
 #include "NavBoxCorners.h"
 #include "NavBuildLimits.h"
+#include "NavRebuildPolicy.h"
 #include "NavCrowdManager.h"
 #include "NavDynamicState.h"
 #include "NavElementCollection.h"
 #include "NavLevelDataState.h"
+#include "NavLevelLedger.h"
 #include "NavCustomLinkTable.h"
 #include "NavLevelDataAccess.h"
 #include "NavLinkTable.h"
 #include "NavMeshState.h"
+#include "NavNames.h"
 #include "NavNoticeOrigin.h"
 #include "NavAsyncPathList.h"
 #include "NavPathWatchList.h"
@@ -57,6 +60,9 @@ ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::NavigationWorldSubsystem)
 
 namespace rocks {
 
+using navigation::BuildsOnBeginPlay;
+using navigation::NavBoundsRebuildDelay;
+
 namespace {
 
 // 내비게이션을 두는 World 종류다(Game·Tryout·Editor — Preview·Inactive 제외).
@@ -80,9 +86,6 @@ constexpr usize NavMaxBoundsTileRebuilds = 32;
 // Submit 역압력(scheduler 동시 작업 한도)이 짓는 중 job 없이 이만큼 이어지면 Warning이다(4.10절
 // NV4b 교차검증 L4 — 1초).
 constexpr uint32 NavSubmitStallWarningTicks = 60;
-// 고정 범위를 넘은 경계 바뀜의 전체 다시 짓기 지연(초)이다(4.10절 NV4a3b — 편집기 끌기 동안 한
-// 번만, 마지막 경계 바뀜부터 센다).
-constexpr double NavBoundsRebuildDelay = 0.5;
 
 // primitive가 navmesh에 무엇을 내는지다. volume 상자는 충돌 없음이라 관여가 아니어도 따라간다.
 NavKind ClassifyElement(PrimitiveComponent& primitive) noexcept {
@@ -427,11 +430,6 @@ void RunTileJob(navigation::NavTileJob& job) noexcept {
     }
 }
 
-// BeginPlay에서 짓는 World 종류다.
-bool BuildsOnBeginPlay(WorldKind kind) noexcept {
-    return kind == WorldKind::Game || kind == WorldKind::Tryout;
-}
-
 template <class T>
 const T* FindRegisteredSettings(World& world) noexcept {
     if (config::ConfigContext* context = world.Settings(); context != nullptr) {
@@ -452,16 +450,7 @@ Result<Span<const NavAreaDefinition>> ReinternAreaNames(Span<const NavAreaDefini
 
     for (usize i = 0; i < project.Size(); ++i) {
         renamed[i] = project[i];
-        if (project[i].name.IsNone()) {
-            continue;
-        }
-
-        auto lease = from.Acquire(project[i].name);
-        if (!lease) {
-            return Result<Span<const NavAreaDefinition>>::Failure(lease.Error());
-        }
-
-        auto interned = to.TryIntern(lease.Value().View());
+        Result<Name> interned = navigation::ReinternName(from, to, project[i].name);
         if (!interned) {
             return Result<Span<const NavAreaDefinition>>::Failure(interned.Error());
         }
@@ -474,9 +463,8 @@ Result<Span<const NavAreaDefinition>> ReinternAreaNames(Span<const NavAreaDefini
 }
 
 // 설정 area로 표를 만든다. 이름은 World registry pool로 해석한다 — 설정 문맥 pool이 다르면 project
-// area 이름을 World pool에 다시 넣는다(Warning — 설정 Name과 World Name을 직접 비교하는 다른
-// 소비자는 어긋날 수 있다). World pool이 없으면 이름으로 찾을 수 없다(Warning — 번호로 쓰는 기본
-// area만). 설정 area가 표를 만들지 못하면 기본 area만 쓴다.
+// area 이름을 World pool에 다시 넣는다(agent 이름은 AdoptAgentNames). World pool이 없으면 이름으로
+// 찾을 수 없다(Warning — 번호로 쓰는 기본 area만). 설정 area가 표를 만들지 못하면 기본 area만 쓴다.
 Result<NavAreaTable> CreateAreaTable(World& world, const NavigationSettings* settings) noexcept {
     NamePool* worldNames = world.Objects().Names();
     const config::ConfigContext* context = world.Settings();
@@ -489,9 +477,9 @@ Result<NavAreaTable> CreateAreaTable(World& world, const NavigationSettings* set
                      "The world object registry has no name pool; navigation areas cannot be "
                      "found by name");
     } else if (settingsNames != nullptr && settingsNames != worldNames) {
-        Log::Warning(navigation::LogNavigation,
-                     "The settings context uses a different name pool from the world object "
-                     "registry; navigation area names are interned again in the world pool");
+        Log::Debug(navigation::LogNavigation,
+                   "The settings context uses a different name pool from the world object "
+                   "registry; navigation names are interned again in the world pool");
         Result<Span<const NavAreaDefinition>> reinterned =
             ReinternAreaNames(project, *settingsNames, *worldNames, renamed);
         if (!reinterned) {
@@ -756,7 +744,9 @@ void DropUnqueuedTiles(navigation::NavPendingTiles& pending) noexcept {
 } // namespace
 
 NavigationWorldSubsystem::NavigationWorldSubsystem(Allocator& allocator) noexcept
-    : agents_(allocator), navMeshes_(allocator), invokers_(allocator), relevantOwners_(allocator) {
+    : agents_(allocator), navMeshes_(allocator), mapSettings_(allocator), overrides_(allocator),
+      newOverrides_(allocator), waitingSettings_(allocator), invokers_(allocator),
+      relevantOwners_(allocator) {
 }
 
 Result<void>
@@ -818,7 +808,7 @@ usize NavigationWorldSubsystem::ActiveTileCount(usize agent) const noexcept {
 }
 
 void NavigationWorldSubsystem::LogInvokerMode() noexcept {
-    if (activeTiles_ || invokerModeLogged_) {
+    if (activeTiles_ || invokerModeLogged_ || !HasNavigation()) {
         return;
     }
 
@@ -830,8 +820,8 @@ void NavigationWorldSubsystem::LogInvokerMode() noexcept {
                   "navmesh tiles here");
     } else if (runtimeGeneration_ == NavRuntimeGeneration::Static) {
         Log::Warning(navigation::LogNavigation,
-                     "Navigation invokers are registered but runtimeGeneration is Static; they "
-                     "have no effect");
+                     "Navigation invokers are registered but runtimeGeneration is Static (project "
+                     "settings, or strictlyStatic of the map); they have no effect");
     } else {
         Log::Warning(navigation::LogNavigation,
                      "Navigation invokers are registered but generateOnlyAroundInvokers is off; "
@@ -1135,9 +1125,10 @@ Result<void> NavigationWorldSubsystem::Initialize(World& world) noexcept {
     ignoredChangeLogged_ = false;
     buildRetrying_ = false;
     collectWarnings_.Clear();
-    runtimeGeneration_ = world.Kind() == WorldKind::Editor ? NavRuntimeGeneration::Dynamic
+    projectGeneration_ = world.Kind() == WorldKind::Editor ? NavRuntimeGeneration::Dynamic
                          : settings != nullptr             ? settings->runtimeGeneration
                                                            : NavRuntimeGeneration::Static;
+    allowClientSideNavigation_ = settings != nullptr && settings->allowClientSideNavigation;
     // 큰 영역 Warning은 Game·Tryout World만이다(UE GameMode — 편집은 큰 영역이 흔하다).
     dirtyAreaWarningSize_ = settings != nullptr && BuildsOnBeginPlay(world.Kind())
                                 ? settings->dirtyAreaWarningSizeThreshold
@@ -1154,10 +1145,7 @@ Result<void> NavigationWorldSubsystem::Initialize(World& world) noexcept {
     generateOnlyAroundInvokers_ = settings != nullptr && settings->generateOnlyAroundInvokers;
     invokerUpdateInterval_ = settings != nullptr ? settings->activeTilesUpdateInterval
                                                  : NavDefaultActiveTilesUpdateInterval;
-    activeTiles_ = generateOnlyAroundInvokers_ &&
-                   runtimeGeneration_ != NavRuntimeGeneration::Static &&
-                   BuildsOnBeginPlay(world.Kind());
-    if (generateOnlyAroundInvokers_ && runtimeGeneration_ == NavRuntimeGeneration::Static) {
+    if (generateOnlyAroundInvokers_ && projectGeneration_ == NavRuntimeGeneration::Static) {
         Log::Warning(navigation::LogNavigation,
                      "generateOnlyAroundInvokers needs a runtimeGeneration other than Static; "
                      "building the whole navmesh");
@@ -1168,6 +1156,12 @@ Result<void> NavigationWorldSubsystem::Initialize(World& world) noexcept {
             return added;
         }
     }
+
+    if (Result<void> named = AdoptAgentNames(world); !named) {
+        return named;
+    }
+
+    ResetMapSettings();
 
     navMeshes_.Clear();
     if (!navMeshes_.TryReserve(agents_.Size())) {
@@ -1185,6 +1179,12 @@ Result<void> NavigationWorldSubsystem::Initialize(World& world) noexcept {
     }
 
     links_ = Move(madeLinks.Value());
+    auto madeLedger = UniquePtr<navigation::NavLevelLedger>::TryMake(NavigationAllocator());
+    if (!madeLedger) {
+        return Result<void>::Failure(madeLedger.Error());
+    }
+
+    ledger_ = Move(madeLedger.Value());
     auto madeCustomLinks =
         UniquePtr<navigation::NavCustomLinkTable>::TryMake(NavigationAllocator());
     if (!madeCustomLinks) {
@@ -1205,50 +1205,15 @@ Result<void> NavigationWorldSubsystem::Initialize(World& world) noexcept {
 
     asyncPaths_ = Move(madePaths.Value());
 
-    // Static이 아니면 색인·dirty 영역·agent별 대기를 둔다(Static은 색인이 없다 — UE
-    // RequiresNavOctree).
-    dynamic_.Reset();
+    // 갱신 방식에 따라 갖는 것(색인·대기·레벨 데이터 상태)이다. 맵 설정은 맵을 읽은 뒤에
+    // ApplyMapSettings가 더한다(12.5절).
     tileRebuildCount_ = 0;
-    if (runtimeGeneration_ != NavRuntimeGeneration::Static) {
-        auto made = UniquePtr<navigation::NavDynamicState>::TryMake(NavigationAllocator());
-        if (!made) {
-            return Result<void>::Failure(made.Error());
-        }
-
-        dynamic_ = Move(made.Value());
-        if (!dynamic_->pending.TryReserve(agents_.Size())) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-
-        for (usize i = 0; i < agents_.Size(); ++i) {
-            (void)dynamic_->pending.TryPushBack(navigation::NavPendingTiles());
-        }
-    }
-
-    // 레벨 navigation 데이터는 Static·DynamicModifiersOnly Game·Tryout World만 붙인다(5.2절 ND19 —
-    // 활성 tile 모드 제외).
-    levelData_.Reset();
     geometryBuilt_ = false;
     geometryFreezeCount_ = 0;
     dataRequeueRetrying_ = false;
     freezeRetrying_ = false;
-    const bool attachesData =
-        runtimeGeneration_ == NavRuntimeGeneration::Static ||
-        (runtimeGeneration_ == NavRuntimeGeneration::DynamicModifiersOnly && !activeTiles_);
-    if (attachesData && BuildsOnBeginPlay(world.Kind())) {
-        auto made = UniquePtr<navigation::NavLevelDataState>::TryMake(NavigationAllocator());
-        if (!made) {
-            return Result<void>::Failure(made.Error());
-        }
-
-        levelData_ = Move(made.Value());
-        if (!levelData_->agents.TryReserve(agents_.Size())) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-
-        for (usize i = 0; i < agents_.Size(); ++i) {
-            (void)levelData_->agents.TryPushBack(navigation::NavAgentLevelState());
-        }
+    if (Result<void> configured = ConfigureGeneration(world, projectGeneration_); !configured) {
+        return configured;
     }
 
     // crowd 관리자는 Game·Tryout World에서 crowd.enabled일 때 만들고 엔진 단계 CrowdUpdate에
@@ -1275,14 +1240,18 @@ Result<void> NavigationWorldSubsystem::Initialize(World& world) noexcept {
         crowd_ = Move(madeCrowd.Value());
     }
 
-    const auto dropCrowd = [&]() noexcept {
-        if (crowd_) {
-            world.ClearEngineStage(EngineStage::CrowdUpdate);
-            crowd_.Reset();
-        }
+    // 유효 WorldSettings가 바뀌면 맵 설정을 다시 읽는다(12.5절).
+    if (auto listened = world.AddWorldSettingsListener(&OnWorldSettingsChanged, this); !listened) {
+        DropCrowd(world);
+        return listened;
+    }
+
+    const auto undo = [&]() noexcept {
+        (void)world.RemoveWorldSettingsListener(&OnWorldSettingsChanged, this);
+        DropCrowd(world);
     };
     if (auto plugged = world.SetNavigationSystem(this); !plugged) {
-        dropCrowd();
+        undo();
         return plugged;
     }
 
@@ -1290,7 +1259,7 @@ Result<void> NavigationWorldSubsystem::Initialize(World& world) noexcept {
     if (LineBatchSubsystem* lines = world.GetSubsystem<LineBatchSubsystem>()) {
         if (auto added = lines->AddSource(*this); !added) {
             (void)world.SetNavigationSystem(nullptr);
-            dropCrowd();
+            undo();
             return added;
         }
     }
@@ -1302,7 +1271,7 @@ Result<void> NavigationWorldSubsystem::Initialize(World& world) noexcept {
             }
 
             (void)world.SetNavigationSystem(nullptr);
-            dropCrowd();
+            undo();
             return added;
         }
     }
@@ -1316,43 +1285,40 @@ Result<void> NavigationWorldSubsystem::Initialize(World& world) noexcept {
     return Result<void>::Success();
 }
 
+void NavigationWorldSubsystem::DropCrowd(World& world) noexcept {
+    if (crowd_) {
+        world.ClearEngineStage(EngineStage::CrowdUpdate);
+        crowd_.Reset();
+    }
+}
+
 void NavigationWorldSubsystem::OnWorldBeginPlay(World& world) noexcept {
+    // 맵 설정은 여기까지만 받는다(12.5절 ND99). 이미 등록된 덮어쓰기는 짓기 전에 적용한다.
+    ApplyMapSettings();
+    if (BuildsOnBeginPlay(world.Kind()) && !overrides_.IsEmpty()) {
+        ApplyOverrides(overrides_.View());
+    }
+
     playing_ = true;
     if (!BuildsOnBeginPlay(world.Kind())) {
         return;
     }
 
-    // 레벨 데이터가 붙어 있으면 형상으로 짓지 않는다(5.2절 ND20 — navmesh는 붙은 tile이다).
-    if (levelData_ && !levelData_->levels.IsEmpty()) {
-        built_ = true;
-        Log::Info(navigation::LogNavigation,
-                  "Navmesh uses the navigation data of {Count} levels; it is not built from level "
-                  "geometry",
-                  levelData_->levels.Count());
-        // DynamicModifiersOnly는 modifier를 따라가도록 색인을 형상 없이 채운다(5.5절 NV5d — 실패는
-        // 다음 Tick 대체가 다시 채운다).
-        if (dynamic_) {
-            if (Result<void> filled = FillModifierIndex(); !filled) {
-                RequestFullRebuild("nav element index", filled.Error());
-            }
-        }
-
+    if (!HasNavigation()) {
+        LogNavigationOff();
+        ReleaseUnusedLevelBytes();
         return;
     }
 
-    if (levelData_) {
-        WarnPackageLevelsWithoutData();
-    }
-
-    if (Result<void> built = Rebuild(); !built) {
-        RetryOnNextTick("at BeginPlay", built.Error());
-    }
+    StartNavigation();
+    ReleaseUnusedLevelBytes();
 }
 
 void NavigationWorldSubsystem::OnWorldEndPlay(World&) noexcept {
     // 게임이 끝난 World는 더 짓지 않는다(4.10절 NV4a3b — 정리 중 해제가 영역·Warning을 내지 않게).
     playing_ = false;
     built_ = false;
+    startPending_ = false;
     fullRebuildRequested_ = false;
     invokers_.Clear();
     if (links_) {
@@ -1374,17 +1340,14 @@ void NavigationWorldSubsystem::OnWorldEndPlay(World&) noexcept {
         return;
     }
 
+    StopFollowingChanges();
+}
+
+void NavigationWorldSubsystem::StopFollowingChanges() noexcept {
     // 짓는 중 job은 기다려 버리고(4.10절 NV4b) seed·invoker 위치·활성 집합도 비운다.
     DiscardTileJobs();
+    DropFollowedElements();
     navigation::NavDynamicState& state = *dynamic_;
-    state.index.Deactivate();
-    state.frozenIndex.Deactivate();
-    state.frozenRanges.Clear();
-    state.frozenByLevel.Clear();
-    state.frozenGeometry = NavGeometry();
-    state.frozenGarbage = 0;
-    state.frozenHeightfieldGarbage = 0;
-    state.geometryPending = false;
     state.adoptingLevels.Clear();
     state.dirtyAreas.Clear();
     state.seeds.Clear();
@@ -1395,6 +1358,22 @@ void NavigationWorldSubsystem::OnWorldEndPlay(World&) noexcept {
 
     state.boundsChanged = false;
     state.boundsRebuildScheduled = false;
+}
+
+void NavigationWorldSubsystem::DropFollowedElements() noexcept {
+    if (!dynamic_) {
+        return;
+    }
+
+    navigation::NavDynamicState& state = *dynamic_;
+    state.index.Deactivate();
+    state.frozenIndex.Deactivate();
+    state.frozenRanges.Clear();
+    state.frozenByLevel.Clear();
+    state.frozenGeometry = NavGeometry();
+    state.frozenGarbage = 0;
+    state.frozenHeightfieldGarbage = 0;
+    state.geometryPending = false;
 }
 
 void NavigationWorldSubsystem::RetryOnNextTick(const char* when, ErrorCode error) noexcept {
@@ -1423,15 +1402,12 @@ void NavigationWorldSubsystem::Deinitialize(World& world) noexcept {
     }
 
     if (world_ != nullptr) {
+        (void)world.RemoveWorldSettingsListener(&OnWorldSettingsChanged, this);
         (void)world.SetNavigationSystem(nullptr);
     }
 
     // crowd는 navmesh보다 먼저 지운다(Detour crowd가 navmesh 포인터를 쥔다).
-    if (crowd_) {
-        world.ClearEngineStage(EngineStage::CrowdUpdate);
-        crowd_.Reset();
-    }
-
+    DropCrowd(world);
     if (dynamic_) {
         DiscardTileJobs();
     }
@@ -1455,11 +1431,14 @@ void NavigationWorldSubsystem::Deinitialize(World& world) noexcept {
     customLinks_.Reset();
     // 쌓기·미상주 집합은 World 종료 때 레벨 떼기 없이 비운다(5.4절).
     levelData_.Reset();
+    ledger_.Reset();
     playing_ = false;
     geometryBuilt_ = false;
     invokers_.Clear();
     relevantOwners_.Clear();
     activeTiles_ = false;
+    ResetMapSettings();
+    agentNames_ = nullptr;
     world_ = nullptr;
     buildCount_ = 0;
     tileRebuildCount_ = 0;
@@ -1471,6 +1450,19 @@ void NavigationWorldSubsystem::OnTick(World&, const TickContext& context) noexce
     // 비동기 경로 작업을 멈추고 끝난 결과를 전달한다(6.5절 ND31 — navmesh를 바꾸기 전).
     StopAsyncQueries();
     DeliverAsyncPaths();
+    PollMapSettings(context.unscaledDeltaSeconds);
+    if (startPending_) {
+        // 새 주 Level의 Actor가 등록되었고, 그 덮어쓰기도 위에서 적용했다.
+        startPending_ = false;
+        StartNavigation();
+        ReleaseUnusedLevelBytes();
+    }
+
+    // 이 레벨들의 Actor는 이미 시작했다. 더 기다려도 켜지지 않는 데이터를 알린다.
+    if (playing_ && HasNavigation()) {
+        WarnWaitingLevels();
+    }
+
     PaintDirtyCustomLinks();
     DropGoneRetiredLevels();
     // 셀 tile을 정한 수만큼 붙이고 뗀다(8.6.1절). 0이면 줄에 남는 것이 없다.
@@ -1487,7 +1479,7 @@ void NavigationWorldSubsystem::TickNavMeshes(const TickContext& context) noexcep
         dynamic_->adoptingLevels.Clear();
     }
 
-    if (!built_) {
+    if (!built_ || !HasNavigation()) {
         return;
     }
 
@@ -1529,8 +1521,8 @@ void NavigationWorldSubsystem::TickNavMeshes(const TickContext& context) noexcep
 
     if (fullRebuildRequested_) {
         Log::Info(navigation::LogNavigation,
-                  "Rebuilding the navmesh of every agent (navigation bounds changed or an update "
-                  "failed)");
+                  "Rebuilding the navmesh of every agent (navigation bounds or map settings "
+                  "changed, or an update failed)");
         if (Result<void> built = Rebuild(); !built) {
             RetryOnNextTick("on tick", built.Error());
         }
@@ -1709,7 +1701,7 @@ Result<void> NavigationWorldSubsystem::ListDirtyTiles(usize agent,
 bool NavigationWorldSubsystem::ApplyBoundsChange(Array<NavTileCoord>& tiles,
                                                  Array<usize>& tileEnds) noexcept {
     Array<Box<double>> bounds(NavigationAllocator());
-    if (Result<void> collected = CollectNavBounds(*world_, bounds); !collected) {
+    if (Result<void> collected = CollectNavBounds(*world_, bounds, RetiredLevels()); !collected) {
         RequestFullRebuild("navigation bounds", collected.Error());
         return false;
     }
@@ -1746,6 +1738,11 @@ bool NavigationWorldSubsystem::ApplyBoundsChange(Array<NavTileCoord>& tiles,
     }
 
     for (usize agent = 0; agent < navMeshes_.Size(); ++agent) {
+        if (!IsAgentEnabled(agent)) {
+            (void)tileEnds.TryPushBack(tiles.Size());
+            continue;
+        }
+
         const NavMesh& navMesh = navMeshes_[agent];
         if (!navMesh.IsValid()) {
             return schedule("an agent has no navmesh to update");
@@ -1781,8 +1778,13 @@ bool NavigationWorldSubsystem::ApplyBoundsChange(Array<NavTileCoord>& tiles,
     // 검사를 지났으면 바꾸기는 할당 실패뿐이다(그때는 다음 Tick 전체 다시 짓기가 모두를 덮는다).
     // 문맥 사본은 새 경계로 다시 잡는다(짓는 중 job은 이전 사본 — 4.10절 NV4b 교차검증 L1).
     ClearTileContexts();
-    for (NavMesh& navMesh : navMeshes_) {
-        if (Result<void> updated = NavMeshBuilder::UpdateBounds(navMesh, bounds.View()); !updated) {
+    for (usize agent = 0; agent < navMeshes_.Size(); ++agent) {
+        if (!IsAgentEnabled(agent)) {
+            continue;
+        }
+
+        if (Result<void> updated = NavMeshBuilder::UpdateBounds(navMeshes_[agent], bounds.View());
+            !updated) {
             return fail(updated.Error());
         }
     }
@@ -2317,9 +2319,17 @@ Result<void> NavigationWorldSubsystem::Rebuild() noexcept {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
+    ApplyMapSettings();
+    if (!HasNavigation()) {
+        // 편집 World는 다시 켤 때 지어야 하므로 지은 것으로 센다(12.5절).
+        DropNavigation();
+        built_ = built_ || !BuildsOnBeginPlay(world_->Kind());
+        return Result<void>::Success();
+    }
+
     // 붙은 레벨 tile과 쌓기가 어긋나므로 다시 짓지 않는다(5.5절 — 다시 짓고 싶으면 레벨을 다시
     // 편입한다).
-    if (levelData_ && !levelData_->levels.IsEmpty()) {
+    if (UsesLevelData()) {
         Log::Warning(navigation::LogNavigation,
                      "Navmesh rebuild rejected: navigation data of {Count} levels is attached; "
                      "adopt the levels again to rebuild their navigation",
@@ -2348,7 +2358,7 @@ Result<void> NavigationWorldSubsystem::Rebuild() noexcept {
 Result<void> NavigationWorldSubsystem::RebuildNavMeshes() noexcept {
     World& world = *world_;
     Array<Box<double>> bounds(NavigationAllocator());
-    if (auto collected = CollectNavBounds(world, bounds); !collected) {
+    if (auto collected = CollectNavBounds(world, bounds, RetiredLevels()); !collected) {
         return collected;
     }
 
@@ -2356,7 +2366,7 @@ Result<void> NavigationWorldSubsystem::RebuildNavMeshes() noexcept {
     collectWarnings_.Clear();
     const PhysicsSettings physics = WorldPhysicsSettings(world);
     Array<ObjectHandle> components(NavigationAllocator());
-    if (auto listed = CollectNavComponentHandles(world, components); !listed) {
+    if (auto listed = CollectNavComponentHandles(world, components, RetiredLevels()); !listed) {
         return listed;
     }
 
@@ -2412,7 +2422,9 @@ Result<void> NavigationWorldSubsystem::RebuildNavMeshes() noexcept {
 
     // 이 빌드가 지금까지의 바뀜을 담는다.
     built_ = true;
+    startPending_ = false;
     fullRebuildRequested_ = false;
+    mapRebuildPending_ = false;
     ++buildCount_;
     bool retry = false;
     // 새 navmesh로 바꾼 agent bit다(agent는 NavMaxSupportedAgents개까지).
@@ -2435,37 +2447,25 @@ Result<void> NavigationWorldSubsystem::RebuildNavMeshes() noexcept {
         const NavGeometry nothing;
         const NavGeometry& input = activeTiles_ ? nothing : geometry;
         for (usize i = 0; i < agents_.Size(); ++i) {
-            Result<NavMesh> built =
-                NavMeshBuilder::Build(input, bounds.View(), agents_[i].agent, agents_[i].generation,
-                                      areas_, world.GcScheduler(), static_cast<uint32>(i));
-            if (!built) {
-                // 쓰던 navmesh를 잃지 않게 이전 것을 둔다. 할당 실패는 다음 Tick에 다시 짓고(4.10절
-                // NV4a3a 리뷰 L1), 입력 오류는 다음 바뀜까지 둔다(같은 입력이면 같은 오류). 재시도
-                // 중 다시 모자라면 Warning을 되풀이하지 않는다(재확인 L3).
-                const bool transient = built.Error() == ErrorCode::OutOfMemory;
-                retry = retry || transient;
-                if (transient && buildRetrying_) {
-                    continue;
+            // 맵이 끈 agent는 짓지 않는다. 옛 tile을 다시 넣지 않게 바꾼 것으로 센다(12.3절).
+            if (!IsAgentEnabled(i)) {
+                navMeshes_[i] = NavMesh();
+                replaced |= uint64{1} << i;
+                if (activeTiles_) {
+                    dynamic_->pending[i].active.Clear();
                 }
 
-                Log::Warning(navigation::LogNavigation,
-                             "Navmesh of supported agent {Index} was not built: {Error}; keeping "
-                             "the previous navmesh ({Kept}){Retry}",
-                             i, ErrorCodeName(built.Error()),
-                             navMeshes_[i].IsValid() ? StringView("valid") : StringView("none"),
-                             transient ? StringView("; retrying on the next tick")
-                                       : StringView(""));
+                continue;
+            }
+
+            if (!BuildAgentNavMesh(i, input, bounds.View(), retry)) {
                 continue;
             }
 
             // 새 navmesh는 원점이 바뀔 수 있어 활성 집합을 비운다(4.10절 NV4c 리뷰 M1). 이전
             // navmesh를 둔 agent는 집합도 그대로 맞다(재리뷰 M1 — 비우면 옛 tile을 아무도 지우지
             // 않는다).
-            navMeshes_[i] = Move(built.Value());
             replaced |= uint64{1} << i;
-            // 새 tile의 smart link를 표와 맞춘다(6.11절 ND48).
-            PaintCustomLinks(i, {}, true);
-            navigation::WarnDroppedLinks(*links_, i, navMeshes_[i].DroppedLinks());
             if (activeTiles_) {
                 dynamic_->pending[i].active.Clear();
             }
@@ -2510,9 +2510,41 @@ Result<void> NavigationWorldSubsystem::RebuildNavMeshes() noexcept {
     return Result<void>::Success();
 }
 
+bool NavigationWorldSubsystem::BuildAgentNavMesh(usize agent, const NavGeometry& geometry,
+                                                 Span<const Box<double>> bounds,
+                                                 bool& retry) noexcept {
+    Result<NavMesh> built =
+        NavMeshBuilder::Build(geometry, bounds, agents_[agent].agent, agents_[agent].generation,
+                              areas_, world_->GcScheduler(), static_cast<uint32>(agent));
+    if (!built) {
+        // 쓰던 navmesh를 잃지 않게 이전 것을 둔다. 할당 실패는 다음 Tick에 다시 짓고(4.10절
+        // NV4a3a 리뷰 L1), 입력 오류는 다음 바뀜까지 둔다(같은 입력이면 같은 오류). 재시도
+        // 중 다시 모자라면 Warning을 되풀이하지 않는다(재확인 L3).
+        const bool transient = built.Error() == ErrorCode::OutOfMemory;
+        retry = retry || transient;
+        if (!transient || !buildRetrying_) {
+            Log::Warning(navigation::LogNavigation,
+                         "Navmesh of supported agent {Index} was not built: {Error}; keeping "
+                         "the previous navmesh ({Kept}){Retry}",
+                         agent, ErrorCodeName(built.Error()),
+                         navMeshes_[agent].IsValid() ? StringView("valid") : StringView("none"),
+                         transient ? StringView("; retrying on the next tick") : StringView(""));
+        }
+
+        return false;
+    }
+
+    navMeshes_[agent] = Move(built.Value());
+    // 새 tile의 smart link를 표와 맞춘다(6.11절 ND48).
+    PaintCustomLinks(agent, {}, true);
+    navigation::WarnDroppedLinks(*links_, agent, navMeshes_[agent].DroppedLinks());
+    return true;
+}
+
 NavAgentSelection
 NavigationWorldSubsystem::FindAgent(const NavAgentProperties& properties) const noexcept {
-    return SelectNavAgent(agents_.View(), properties, skipHeightCheck_);
+    return SelectNavAgent(agents_.View(), properties, skipHeightCheck_, enabledAgents_,
+                          defaultAgent_);
 }
 
 usize NavigationWorldSubsystem::SelectAgent(const NavAgentProperties& properties) noexcept {
@@ -2658,20 +2690,13 @@ Result<Vec3d> NavigationWorldSubsystem::ClosestPointOnPoly(uint32 agentIndex, Na
 }
 
 Name NavigationWorldSubsystem::AgentNameFor(const NavAgentProperties& agent) noexcept {
-    NamePool* const names = world_ != nullptr ? world_->Objects().Names() : nullptr;
-    const Name name = navMeshes_.IsEmpty() ? Name() : agents_[SelectAgent(agent)].name;
-    if (names == nullptr || name.IsNone()) {
+    // World에 이름 pool이 없으면 agent 이름은 설정의 pool에 있고, 부른 쪽은 읽을 수 없다.
+    const bool readable = world_ != nullptr && agentNames_ == world_->Objects().Names();
+    if (!readable || agents_.IsEmpty() || FindAgent(agent).none) {
         return {};
     }
 
-    // 설정의 이름은 설정 문맥의 pool에 있다. 부른 쪽은 World의 이름을 읽는다.
-    Name found;
-    (void)navigation::WithAgentName(*world_, name, [&](StringView text) noexcept {
-        if (const auto interned = names->TryIntern(text)) {
-            found = interned.Value();
-        }
-    });
-    return found;
+    return agents_[SelectAgent(agent)].name;
 }
 
 Result<Color> NavigationWorldSubsystem::PolyOutline(uint32 agentIndex, NavPolyRef poly,
@@ -3320,7 +3345,8 @@ Result<void> NavigationWorldSubsystem::FreezeWorldGeometry() noexcept {
     navigation::NavDynamicState& state = *dynamic_;
     World& world = *world_;
     Array<ObjectHandle> components(NavigationAllocator());
-    if (Result<void> listed = CollectNavComponentHandles(world, components); !listed) {
+    if (Result<void> listed = CollectNavComponentHandles(world, components, RetiredLevels());
+        !listed) {
         return listed;
     }
 

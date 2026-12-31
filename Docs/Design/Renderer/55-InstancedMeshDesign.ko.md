@@ -375,7 +375,7 @@ custom data는 `InstanceCustomData`(RGBA32Float typed buffer)에 있다. 자리�
 | 처음 512행에서 버퍼를 늘리는 묶음 | 묶음 | 모든 프레임이 bit까지 같음 |
 | 그림자 캐시를 끈 묶음 | 묶음 | 깊이와 velocity는 bit까지 같다. 그림자 atlas는 텍셀마다 D16 한 단계 + 이웃 텍셀과의 기울기 × 1/64까지다: 캐시와 atlas의 viewport 자리가 달라 꼭짓점이 1/256 텍셀 격자에 다르게 붙는다. 화면은 물체 경계의 화소(0.4 %) |
 | VCT를 켠 묶음(가운데 묶음은 동적 층) | VCT를 켠 낱개 메시 | 화면과 그림자 atlas(`VoxelSun` 포함)는 물체 경계의 화소(0.4 %). voxel은 page마다 대조해 opacity와 albedo가 다른 것이 채워진 voxel의 0.4 %까지. 한쪽에만 있는 brick은 비어 있어야 한다 |
-| LOD 목록이 있는 묶음(RSI5c, 원근 view만) | 정적 메시의 식(`SelectStaticMeshLod`)으로 고른 LOD의 메시를 쓰는 낱개 메시 | 첫 행과 같음 |
+| LOD 목록이 있는 묶음(RSI5c, 원근 view만) | 정적 메시의 식(`SelectStaticMeshLod`)과 정적 메시 컴포넌트의 경계 반지름(`TransformBoxSphereBounds`)으로 고른 LOD의 메시를 쓰는 낱개 메시 | 첫 행과 같음 |
 | custom data, random, fade를 색으로 내는 묶음과 낱개 메시 | CPU 식 | 0.002 |
 
 거리에 걸리는 인스턴스가 한도에서 0.01 cm 넘게 떨어져 있는지 먼저 확인한다. 물체가 움직인 프레임에 velocity 화소가 늘었는지, 버퍼가 실제로 늘었는지, 묶음의 그림자가 캐시에 담겨 그대로 쓰였는지도 본다. velocity는 이전 프레임이 있는 둘째 프레임부터 대조한다. 머티리얼은 `M_InstanceValues`와 `M_InstanceSpace`다. 뒤의 것은 정점 변위에 Local → World 변환과 `ObjectPosition`을 써서 MRD41을 확인한다. VCT run은 바뀐 것이 없는 둘째 프레임에 다시 만든 page가 0인지도 본다. 장치가 VCT를 받지 못하면 두 run을 건너뛴다.

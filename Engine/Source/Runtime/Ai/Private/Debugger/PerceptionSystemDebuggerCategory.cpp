@@ -1,5 +1,6 @@
 #include "PerceptionSystemDebuggerCategory.h"
 
+#include <Ai/AiSystemSwitch.h>
 #include <Ai/Perception/AiPerceptionSystem.h>
 #include <Ai/Perception/AiSense.h>
 #include <GameplayDebugger/GameplayDebuggerContext.h>
@@ -10,7 +11,7 @@ namespace rocks::detail {
 
 void PerceptionSystemDebuggerCategory::Collect(const GameplayDebuggerContext& context,
                                                GameplayDebuggerReport& out) noexcept {
-    const auto* const system = context.world.GetSubsystem<AiPerceptionSystem>();
+    const auto* const system = FindActiveAiSubsystem<AiPerceptionSystem>(context.world);
     if (system == nullptr) {
         out.Line().Text("Perception system: ").Value("none");
         return;

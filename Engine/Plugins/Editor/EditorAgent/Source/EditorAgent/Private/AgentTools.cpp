@@ -161,9 +161,11 @@ const AgentTools::Entry AgentTools::Entries[] = {
     {{.name = "edit",
       .description =
           "Apply edits in order as one undo step. op: `set` (default; id), `spawn` (type, label), "
-          "`add` a component (id, type), `delete` (ids). at [x,y,z], rot [pitch,yaw,roll] and "
+          "`add` a component (id, type, label; attached to `parent` or the root), `delete` (ids). "
+          "at [x,y,z], rot [pitch,yaw,roll] and "
           "scale are relative to `parent`; parent null detaches. `values` maps field paths to "
-          "values as `get` shows them; an actor also takes fields of its components. References "
+          "values as `get` shows them, null clears an optional; an actor also takes fields of its "
+          "components. References "
           "are \"#id\" or \"/Game/...\". `as` names a new object for later ops.",
       .schema =
           R"({"type":"object","properties":{"title":{"type":"string"},"ops":{"type":"array",)"

@@ -62,13 +62,15 @@ struct FontCookRig {
     bool ready = false;
 };
 
-// 사는 동안 FontTools의 Error 로그를 센다.
+// 사는 동안 FontTools의 Error와 Warning 로그를 따로 센다.
 class FontCookLogs {
 public:
     FontCookLogs() noexcept;
 
-    // 처음부터 지금까지 센 수다.
+    // 처음부터 지금까지 센 Error의 수다.
     uint32 Count() noexcept;
+    // 처음부터 지금까지 센 Warning의 수다.
+    uint32 Warnings() noexcept;
 
 private:
     class Counter final : public RuntimeLogSink {
@@ -76,6 +78,7 @@ private:
         Result<void> Write(const LogEvent& event) noexcept override;
 
         uint32 count = 0;
+        uint32 warnings = 0;
     };
 
     static LogSystemConfig Config() noexcept;

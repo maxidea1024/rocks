@@ -70,6 +70,10 @@ constexpr ShellAssetKindRow ShellAssetKindTable[] = {
     {"PhysicalMaterialMask", Loc("AssetKind.PhysicalMaterialMask", "Physical Material Mask"),
      KindIcon("AssetBrowser/PhysicsAsset"), ui::ThemeSlot::AccentBlue, AssetCategory::Physics,
      true},
+    // 스킨 메시의 몸과 관절이다(UE UPhysicsAsset). 전용 편집기가 생기기 전까지 일반 에셋 창으로
+    // 연다.
+    {"PhysicsAsset", Loc("AssetKind.PhysicsAsset", "Physics Asset"),
+     KindIcon("AssetBrowser/PhysicsAsset"), ui::ThemeSlot::AccentOrange, AssetCategory::Physics},
     {"WidgetAsset", Loc("AssetKind.WidgetAsset", "Widget"), KindIcon("AssetBrowser/WidgetAsset"),
      ui::ThemeSlot::AccentBlue, AssetCategory::UI},
     // 글꼴이다(Docs/Design/Font 14.6절). 빈 Font는 만들 수 있고(UE UFontFactory), FontFace는 글꼴

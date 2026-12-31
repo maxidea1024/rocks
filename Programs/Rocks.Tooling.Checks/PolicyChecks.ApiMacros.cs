@@ -40,6 +40,7 @@ public static partial class PolicyChecks
         "Core/Source/Runtime/Crypto/Private/SegmentStreamInternal.h",
         "Core/Source/Runtime/Launch/Private/AutoLoadChoice.h",
         "Core/Source/Runtime/Launch/Private/BuildIdentity.h",
+        "Core/Source/Runtime/Launch/Private/PluginExclusion.h",
         "Core/Source/Runtime/Launch/Private/TerminationRequest.h",
         "Core/Source/Runtime/ModuleLoader/Private/ModuleManifest.h",
         "Core/Source/Runtime/PlatformBase/Private/Common/CrashReportingInternal.h",
@@ -418,6 +419,9 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/EnginePlume/Private/SkeletalMeshPortRuntime.h",
         // 시험이 CollisionQuery 실행 객체를 실패하는 할당자로 직접 만들고 앞 tick·뒤 tick·프레임 끝을 부른다(Plume PU8g5b — 9.22.8절, 위와 같은 까닭).
         "Engine/Source/Runtime/EnginePlume/Private/CollisionQueryPortRuntime.h",
+        // 시험이 MousePosition 실행 객체와 서술을 직접 쓴다(Plume PU8h2 — 9.23.7절, 위와 같은 까닭).
+        "Engine/Plugins/Samples/PlumeMousePositionSample/Source/PlumeMousePositionSample/Private/MousePositionPortDesc.h",
+        "Engine/Plugins/Samples/PlumeMousePositionSample/Source/PlumeMousePositionSample/Private/MousePositionPortRuntime.h",
         "Engine/Source/Developer/TextureTools/Private/TextureBuildSteps.h",
         "Engine/Source/Developer/TextureTools/Private/TextureImportInternal.h",
         "Engine/Source/Developer/ToolElements/Private/Charts/ChartLegendItem.h",

@@ -622,6 +622,23 @@ TEST(TargetProfile_ControlRigDebugNodes) {
     CHECK(restored.controlRigDebugNodes);
 }
 
+// Plume static 거짓 렌더러 빼기는 기본으로 켜져 있고, 프로젝트 프로파일이 끈다(Docs/Design/Plume/
+// 10-Renderers/10.19-Pu6dMaterialContract.ko.md 10.19.4절).
+TEST(TargetProfile_PlumeCookOutStaticDisabledRenderers) {
+    ProfileScene scene;
+    REQUIRE(scene.Ready());
+    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json5", "{}"));
+    TargetProfile engine(scene.allocator);
+    TargetProfileFailure failure;
+    REQUIRE(scene.Read("Windows", engine, failure, false));
+    CHECK(engine.plumeCookOutStaticDisabledRenderers);
+    REQUIRE(scene.Write("Project/TargetProfiles/Windows.json5",
+                        "{\"plumeCookOutStaticDisabledRenderers\": false}"));
+    TargetProfile project(scene.allocator);
+    REQUIRE(scene.Read("Windows", project, failure));
+    CHECK(!project.plumeCookOutStaticDisabledRenderers);
+}
+
 // 설정 JSON 층 도우미: 없는 파일(existed false·성공), 크기 상한(File·CapacityExceeded), JSON
 // 문법(Json·위치), 대입 진단(Text), 성공(existed true).
 TEST(TargetProfile_ConfigJsonLayer) {

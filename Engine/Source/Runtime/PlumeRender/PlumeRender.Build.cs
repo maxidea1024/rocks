@@ -22,6 +22,10 @@ public sealed class PlumeRender : EngineModuleRules
     // scene side also reads the instance tick serial, emitter particle buffers and sprite layouts.
     protected override string[] PublicDependencies => ["World", "EnginePlume", "WorldIntegration", "RenderData", "Plume"];
 
-    // ModuleLoader: the module start context that finds the World subsystem catalog.
-    protected override string[] PrivateDependencies => ["ModuleLoader"];
+    // ModuleLoader: the module start context that finds the World subsystem catalog. Sprite materials (section 10.18.6): AssetRuntime,
+    // ObjectRuntime, EngineAssets, Material and Texture map a renderer material or texture object to its asset id through the World asset
+    // manager registry; MaterialSchema reads the material parameter table and shader traits (effective blend, texture slot kinds);
+    // GraphicsTypes compares the override texture dimension.
+    protected override string[] PrivateDependencies =>
+        ["ModuleLoader", "AssetRuntime", "ObjectRuntime", "EngineAssets", "Material", "Texture", "MaterialSchema", "GraphicsTypes"];
 }

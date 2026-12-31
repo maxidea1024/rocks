@@ -13,10 +13,10 @@ public sealed class RocksStrataTarget : TargetRules
 
     public override IReadOnlyList<string> Modules => ["RocksStrata"];
 
-    // The editor carries the engine importer plugins like UE's editor. UnrealExchange is off by default (enabledByDefault false); the editor turns it
-    // on so its importer and its reflection types are present (Docs/Design/RocksStrata section 40.14 item 7, text-sync metadata). The two UI samples
-    // are off by default as well. The editor turns them on so that text-sync finds their reflection types and writes their source texts, and so that
-    // it can open projects that enable them; without them the sample panels have no translatable names.
+    // The plugins this list turns on are carried by the editor executable. The open project decides which of them start: a plugin the project does
+    // not enable stays out of the module table (Docs/Design/BuildTargets section 3.13). UnrealExchange and the two UI samples are off by default
+    // (enabledByDefault false). They are listed so that projects can enable them, and so that text-sync, which starts every carried plugin, finds
+    // their reflection types and writes their source texts (Docs/Design/RocksStrata section 40.14 item 7).
     public override IReadOnlyList<PluginReference> Plugins =>
         [new("UnrealExchange", true), new("UiInventorySample", true), new("UiConversationSample", true)];
 

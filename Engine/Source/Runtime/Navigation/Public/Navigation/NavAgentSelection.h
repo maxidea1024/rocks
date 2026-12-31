@@ -14,6 +14,8 @@ struct NavAgentSelection {
     bool unknownName = false;
     // 반경·높이를 몰라(−1) 가장 가까운 agent를 골랐다(UE 비교식이 가장 작은 agent를 고른다).
     bool unknownSize = false;
+    // 고를 agent가 없다(켜진 agent가 없음 — 12.3절 규칙 1). index는 0이다.
+    bool none = false;
 };
 
 } // namespace rocks

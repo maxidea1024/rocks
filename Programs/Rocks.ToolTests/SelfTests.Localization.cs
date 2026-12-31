@@ -514,9 +514,10 @@ internal static partial class SelfTests
                                "private:\n    ROCKS_PROPERTY()\n    String hidden;\n};\n";
             temporary.Write("Engine/Source/Runtime/World/Public/World/Item.h", reflected);
             temporary.Write("Templates/Game/Source/Game/Public/Game/Item.h", reflected);
-            // 시험 소스·시험 fixture 모듈·Core 층·Developer는 LP2 대상이 아니다.
+            // 시험 소스·시험 전용 모듈·Core 층·Developer는 LP2 대상이 아니다.
             temporary.Write("Engine/Source/Runtime/World/Tests/Item.h", reflected);
             temporary.Write("Engine/Source/Runtime/WorldTestFixtures/Public/Item.h", reflected);
+            temporary.Write("Engine/Source/Runtime/WorldTestFixtures/WorldTestFixtures.Build.cs", TestOnlyRules);
             temporary.Write("Core/Source/Runtime/Core/Public/Core/Item.h", reflected);
             temporary.Write("Engine/Source/Developer/Tools/Public/Tools/Item.h", reflected);
             LocalizationPolicyResult result = PolicyChecks.LocalizationPolicy(temporary.Root);
@@ -540,10 +541,11 @@ internal static partial class SelfTests
                                 "// Text e = Text::FromValue(\"comment\");\n" +
                                 "void Show(const char* const label = \"Default\") {\n    Text f = Text::FromValue(label);\n}\n";
             temporary.Write("Engine/Source/Runtime/World/Private/Good.cpp", good);
-            // 시험 소스·시험 fixture·벤치 프로그램은 리터럴을 실행 중 값 대역으로 쓸 수 있다.
+            // 시험 소스·시험 전용 모듈·벤치 프로그램은 리터럴을 실행 중 값 대역으로 쓸 수 있다.
             const string literal = "Text t = Text::FromValue(\"Player One\");\n";
             temporary.Write("Engine/Source/Runtime/World/Tests/WorldTests.cpp", literal);
             temporary.Write("Engine/Source/Developer/WorldTestFixtures/Private/Fixture.cpp", literal);
+            temporary.Write("Engine/Source/Developer/WorldTestFixtures/WorldTestFixtures.Build.cs", TestOnlyRules);
             temporary.Write("Programs/TextBench/Private/Main.cpp", literal);
             temporary.Write("Programs/FoundationTests/Private/Main.cpp", literal);
             temporary.Write("Programs/LaunchTests/Private/Main.cpp", literal);

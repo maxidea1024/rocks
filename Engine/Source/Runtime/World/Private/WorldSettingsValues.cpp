@@ -105,6 +105,7 @@ void World::RefreshSettingsValues(bool sceneAttached) noexcept {
             raw.values.maxGlobalTimeDilation = value.maxGlobalTimeDilation;
             raw.values.minUndilatedFrameTime = value.minUndilatedFrameTime;
             raw.values.maxUndilatedFrameTime = value.maxUndilatedFrameTime;
+            raw.values.enableAiSystem = value.enableAiSystem;
         });
         if (!read) {
             // 유효 것은 살아 있는 WorldSettings라 빌리기가 실패하지 않는다(계약 위반). 실패하면
@@ -164,6 +165,13 @@ void World::RefreshSettingsValues(bool sceneAttached) noexcept {
     next.maxUndilatedFrameTime = time(NoteMaxUndilatedFrameTime, next.maxUndilatedFrameTime,
                                       DefaultMaxUndilatedFrameTime, true, noUpper);
 
+    // AI 스위치는 플레이 중에 고정한다(3.5절 — 편집 World는 바로 따른다).
+    if (kind_ != WorldKind::Editor && state_ == WorldState::Playing &&
+        settings == settingsValuesSource_) {
+        next.enableAiSystem = settingsValues_.enableAiSystem;
+    }
+
+    settingsValuesSource_ = settings;
     const double previousGravityZ = settingsValues_.gravityZ;
     settingsValues_ = next;
     ApplyFrameTimeRange();
@@ -195,6 +203,7 @@ double World::CheckSettingValue(usize field, double value, bool invalid,
 
 void World::ResetSettingsValues() noexcept {
     settingsValues_ = WorldSettingsValues{};
+    settingsValuesSource_ = {};
     for (SettingsNote& note : settingsNotes_) {
         note = SettingsNote{};
     }

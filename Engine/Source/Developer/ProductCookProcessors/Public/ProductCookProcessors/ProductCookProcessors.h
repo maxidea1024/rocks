@@ -33,8 +33,10 @@
 #include <MeshTools/SkeletalMeshCook.h>
 #include <MeshTools/StaticMeshCook.h>
 #include <PlumeCook/PlumeEmitterCook.h>
+#include <PlumeCook/PlumeStaticSwitchMaterial.h>
 #include <PlumeCook/PlumeSystemCook.h>
 #include <PrefabEditor/PrefabCook.h>
+#include <ProductCookProcessors/PluginCookProcessors.h>
 #include <SoundGraphTools/SoundGraphCook.h>
 #include <StaticLightingCook/LevelLightingDataCook.h>
 #include <Tags/TagDictionary.h>
@@ -66,6 +68,8 @@
 //   DefaultCookProcessor fallback;
 //   CookProcessorTable table(allocator, types, fallback);
 //   if (auto registered = RegisterProductCookProcessors(&cook, table); !registered) { ... }
+//   // 플러그인의 처리기(Docs/Design/BuildTargets 3.13절)
+//   if (auto registered = RegisterPluginCookProcessors(modules, cook, table); !registered) { ... }
 //
 // 수명: 묶음은 그것을 등록한 테이블보다 오래 산다. 등록한 테이블을 쓰는 동안 옮기거나 파괴하지
 // 않는다.
@@ -82,7 +86,7 @@ struct ProductCookProcessors {
           plumeSystem(allocator), level(allocator), prefab(allocator), tags(allocator),
           abilityEffect(allocator), abilityKit(allocator), abilityCue(allocator),
           material(allocator, {}, nullptr), splineMeshCollision(allocator), formats(allocator),
-          bundles(allocator) {
+          bundles(allocator), pluginSets(allocator) {
     }
 
     // 프로세스 설정 문맥이다(PhysicsModule 7.1.30절 PH6e3c — asset-cook은 쿠킹 프로젝트 층을 넣은
@@ -172,6 +176,9 @@ struct ProductCookProcessors {
     TerrainMaterialCombination terrainCombination;
     // 칠 layer 썸네일의 머티리얼을 만드는 파생 에셋 생성기다(Docs/Design/Terrain 14.5.2절).
     TerrainLayerPreview terrainLayerPreview;
+    // Plume 렌더러의 static bool 머티리얼을 만드는 파생 에셋 생성기다(Docs/Design/Plume/
+    // 10-Renderers/10.19-Pu6dMaterialContract.ko.md 10.19.5절).
+    PlumeStaticSwitchMaterial plumeStaticSwitch;
     // 지형의 Polyte 메시를 만드는 파생 에셋 생성기다(Docs/Design/Terrain 16.2절). Polyte를 켠
     // 대상에서만 쿠킹한다.
     TerrainPolyteGenerator terrainPolyte;
@@ -188,6 +195,9 @@ struct ProductCookProcessors {
     // 머티리얼 처리기가 빌리는 형식 사실과 실행 안 셰이더 묶음 테이블이다.
     Array<shader::ShaderFormatFacts> formats;
     MaterialShaderBundleTable bundles;
+    // 플러그인이 더한 처리기 묶음이다(RegisterPluginCookProcessors가 채운다 — Docs/Design/
+    // BuildTargets 3.13절). 위의 제품 처리기를 빌릴 수 있어 그 뒤에 둔다(먼저 사라진다).
+    Array<UniquePtr<PluginCookProcessorSet>> pluginSets;
     // 등록했는지다(묶음 하나는 테이블 하나에 한 번만 등록한다 — RegisterProductCookProcessors).
     bool registered = false;
 };
@@ -214,5 +224,10 @@ RegisterProductCookProcessors(void* state, CookProcessorTable& table) noexcept;
 ROCKS_PRODUCTCOOKPROCESSORS_API void
 SetProductScriptClassCookSource(ProductCookProcessors& processors,
                                 const ScriptClassCookSource* source) noexcept;
+
+// 처리기와 플러그인 묶음이 기억한 TypeLease를 놓는다. 묶음이 TypeRegistry보다 오래 사는 호스트(쿠킹
+// 명령)가 TypeRegistry를 없애기 전에 부른다.
+ROCKS_PRODUCTCOOKPROCESSORS_API void
+ReleaseProductCookTypes(ProductCookProcessors& processors) noexcept;
 
 } // namespace rocks

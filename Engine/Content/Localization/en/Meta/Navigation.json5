@@ -832,6 +832,10 @@
       "source": "Broadcast Radius",
       "context": "rocks::NavLinkCustomComponent::broadcastRadius DisplayName"
     },
+    "d4171b90-95d3-30b4-5866-ac660cacb2f9": {
+      "source": "Allow Client Side Navigation",
+      "context": "rocks::NavigationSettings::allowClientSideNavigation DisplayName"
+    },
     "d4468af1-8c78-2024-0684-e666103ffeb2": {
       "source": "Draw the way to the best node in red.",
       "context": "rocks::NavTestActor::showBestPath Help"
@@ -919,6 +923,10 @@
     "e9475bc5-37e2-603d-c9b2-d440f31b5bd5": {
       "source": "Early Reach Test Optimization",
       "context": "rocks::NavCrowdSettings::earlyReachTestOptimization DisplayName"
+    },
+    "e9612b0a-7dcd-2201-b397-0722aca802c5": {
+      "source": "Lets network clients build or load the navmesh. Needed when clients find paths themselves.",
+      "context": "rocks::NavigationSettings::allowClientSideNavigation Help"
     },
     "ed24b66c-d813-854d-9cd1-10e11d619c3a": {
       "source": "Angles",

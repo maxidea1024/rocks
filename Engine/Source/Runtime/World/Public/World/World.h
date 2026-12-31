@@ -2430,7 +2430,7 @@ public:
     }
 
     // 맡아 둔 유효 WorldSettings 값(중력·KillZ·시간 범위 — Docs/Design/WorldSettings 3.4.2절)이다.
-    // 유효 WorldSettings가 바뀔 때(listener보다 먼저)·물리 장면 접점을 바꿀 때·Tick 시작·
+    // 유효 WorldSettings가 바뀔 때(listener보다 먼저)·물리 장면 접점을 바꿀 때·BeginPlay·Tick 시작·
     // RefreshWorldSettingsValues·전체 정리(EndPlay·Shutdown) 끝에서 다시 읽는다. 유효 것이 없으면
     // 기본값이다. 예:
     //   const double killZ = world.SettingsValues().killZ;
@@ -4967,6 +4967,8 @@ private:
     // 맡아 둔 유효 WorldSettings 값(3.4.2절)과 비정상 값 Warning 기억(필드마다 마지막 값의
     // bit — 같은 값이 이어지는 동안 한 번)이다.
     WorldSettingsValues settingsValues_;
+    // settingsValues_를 읽은 WorldSettings다(플레이 중 고정하는 값이 새 설정인지 견준다).
+    ObjectHandle settingsValuesSource_;
     struct SettingsNote {
         uint64 bits = 0;
         bool active = false;

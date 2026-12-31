@@ -986,6 +986,9 @@ private:
     // 없음 — 7.1절 32).
     Result<void> MakeFirstRecord(ImportRun& run, TypeId type, const AssetImporter& importer,
                                  AssetDiagnostic* failure) noexcept;
+    // run.recorded의 출력 가운데 파일을 잃은 것을 run.lostOutputs에 모으고, 주 출력에 그 밖의 끊긴
+    // 참조가 있으면 막는다(MissingDependency / InvalidArgument — 저장할 수 없다).
+    Result<void> CheckRecordedReferences(ImportRun& run, AssetDiagnostic* failure) noexcept;
     Result<void> PrepareReimport(ImportRun& run, Span<const AssetId> before, bool open,
                                  Array<EditorWarning>* warnings, AssetDiagnostic* failure) noexcept;
     // 임포터가 원하면 주 원본(run.ordered의 처음)을 읽어 보이고, 맡을 임포터와 외부 원본을 정해

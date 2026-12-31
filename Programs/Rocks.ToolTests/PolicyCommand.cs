@@ -90,6 +90,8 @@ internal static class PolicyCommand
             () => new(PolicyChecks.PchHeaderIncludes(root, rulesAssembly)),
             // Windows SDK 헤더는 Windows 플랫폼의 모든 모듈에서 감싸서 include한다(같은 문서 6.1절 "매크로를 남기는 헤더").
             () => new(PolicyChecks.WindowsMacroLeaks(root, rulesAssembly)),
+            // 시험 전용 모듈의 선언은 규칙을 평가한 값과 소스로 읽은 값이 같다(Docs/Design/BuildTargets 3.3절 BD62).
+            () => new(PolicyChecks.TestOnlyDeclarations(root, rulesAssembly)),
             () => new(PolicyChecks.Runtime(root)),
             () => new(PolicyChecks.ReflectionAnnotations(root)),
             () => new(PolicyChecks.ModuleGeneratedHeaderIncludes(root)),

@@ -1,7 +1,8 @@
 // 미리보기 그림자 채널의 시험이다(Docs/Design/Ignis 14.19.4절 IG7g2): 후보의 규칙, 광원 값, 굽기의
-// 추출이 주는 채널과 같음(겹친 광원 다섯, 원점에서 먼 광원).
+// 추출이 주는 채널과 같음(겹친 광원 다섯, 원점에서 먼 광원), 광원 목록을 주는 형태.
 #include "IgnisExtractFixture.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Ignis/BakeExtractResult.h>
@@ -105,6 +106,24 @@ bool HasOneWithoutChannel(const Array<PreviewStationaryLight>& lights) noexcept 
     }
 
     return missing == 1 && used == StaticShadowChannelMaskBits;
+}
+
+// 두 결과의 광원과 채널이 순서까지 같은지다.
+bool AreSame(const Array<PreviewStationaryLight>& left,
+             const Array<PreviewStationaryLight>& right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (left[index].component != right[index].component ||
+            left[index].channel != right[index].channel ||
+            left[index].isCounted != right[index].isCounted) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 } // namespace
@@ -248,6 +267,75 @@ TEST(PreviewStationaryLight_ChannelsMatchTheBake) {
 
         CHECK(MatchesTheBake(fixture, lights));
     }
+}
+
+// 광원 목록을 주면 World를 훑은 결과와 같다. 목록의 순서와 상관없고, 두 번 든 광원은 한 번만 센다.
+// 죽은 handle과 광원이 아닌 것, 곧 없어질 컴포넌트·Actor·Level의 광원은 뺀다.
+TEST(PreviewStationaryLight_ListedLightsMatchTheWorld) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    CornellBoxOptions options;
+    options.guidSeed = Seed;
+    REQUIRE(fixture.Build(options));
+    World& world = fixture.GetWorld();
+    Array<ObjectHandle> listed(fixture.env.allocator);
+    // 모두 겹치는 여섯이다. 번호와 거꾸로 넣고 하나씩 두 번 넣는다.
+    constexpr uint64 LightCount = 6;
+    for (uint64 number = LightCount; number > 0; --number) {
+        const ObjectHandle light =
+            AddLight<PointLight>(fixture, number, Vec3d(10.0 * static_cast<double>(number), 0, 0),
+                                 ComponentMobility::Stationary);
+        REQUIRE(!light.IsNull());
+        REQUIRE(listed.TryPushBack(light));
+        REQUIRE(listed.TryPushBack(light));
+    }
+
+    REQUIRE(listed.TryPushBack(ObjectHandle{}));
+    REQUIRE(listed.TryPushBack(world.LevelWorldSettings(world.MainLevel())));
+    Array<PreviewStationaryLight> all(fixture.env.allocator);
+    Array<PreviewStationaryLight> some(fixture.env.allocator);
+    REQUIRE(AssignPreviewShadowChannels(world, all));
+    REQUIRE(AssignPreviewShadowChannels(world, listed.View(), some));
+    CHECK(all.Size() == LightCount && AreSame(all, some));
+
+    // 컴포넌트 하나와 Actor 하나를 없앤다. 넷이 남아 모두 채널을 받는다.
+    REQUIRE(world.DestroyComponent(listed[0]));
+    REQUIRE(world.DestroyActor(world.GetOwningActor(listed[2])));
+    REQUIRE(AssignPreviewShadowChannels(world, all));
+    REQUIRE(AssignPreviewShadowChannels(world, listed.View(), some));
+    CHECK(all.Size() == LightCount - 2 && AreSame(all, some));
+    for (const PreviewStationaryLight& light : some) {
+        CHECK(light.channel != NoShadowMapChannel);
+    }
+
+    // 실제로 없어진 뒤의 낡은 handle도 건너뛴다.
+    REQUIRE(world.Settle());
+    REQUIRE(AssignPreviewShadowChannels(world, listed.View(), some));
+    CHECK(AreSame(all, some));
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 끌어 놓기의 미리보기 Actor는 굽지 않으므로 두 형태 모두 뺀다.
+    SpawnParams dropped = SpawnParams::At(
+        Transform(Quatd::Identity(), Vec3d(15.0, 0.0, 0.0), Vec3d::One()), fixture.scene.level);
+    dropped.editorPreview = true;
+    auto preview = world.SpawnActor<PointLight>(dropped);
+    REQUIRE(preview);
+    auto previewLight = ignis_test::detail::LightComponentOf(world, preview.Value());
+    REQUIRE(previewLight);
+    REQUIRE(fixture.Edit<SceneComponent>(previewLight.Value(), [](SceneComponent& light) noexcept {
+        light.SetMobility(ComponentMobility::Stationary);
+    }));
+    REQUIRE(listed.TryPushBack(previewLight.Value()));
+    REQUIRE(AssignPreviewShadowChannels(world, all));
+    REQUIRE(AssignPreviewShadowChannels(world, listed.View(), some));
+    CHECK(all.Size() == LightCount - 2 && AreSame(all, some));
+#endif
+
+    // 파괴를 요청한 Level의 광원은 하나도 없다.
+    REQUIRE(world.DestroyLevel(fixture.scene.level));
+    REQUIRE(AssignPreviewShadowChannels(world, all));
+    REQUIRE(AssignPreviewShadowChannels(world, listed.View(), some));
+    CHECK(all.IsEmpty() && some.IsEmpty());
 }
 
 } // namespace preview_stationary_light_tests_file

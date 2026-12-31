@@ -2,6 +2,7 @@
 #include "BlackboardKeyRules.h"
 
 #include <Ai/AiSystem.h>
+#include <Ai/AiSystemSwitch.h>
 #include <Ai/AiTypes.h>
 #include <Ai/Blackboard/BlackboardComponent.generated.h>
 #include <Ai/Blackboard/BlackboardComponent.h>
@@ -189,6 +190,16 @@ BlackboardComponent::InitializeBlackboard(SharedPtr<const BlackboardLayout> layo
     // 같은 에셋이면 모은 값을 지킨다(UE).
     if (layout_ && layout_->Asset() == layout->Asset()) {
         return Result<void>::Success();
+    }
+
+    // AI를 끈 맵에서는 blackboard를 만들지 않는다. 맵이 고른 상태이므로 Warning이 아니다(UE도
+    // AISystem이 없으면 조용히 실패한다).
+    if (HasWorld() && !IsAiSystemEnabled(GetWorld())) {
+        Log::Info(LogBlackboard,
+                  "Blackboard {Asset} is not initialized: the AI system is disabled in World "
+                  "Settings",
+                  layout->AssetName());
+        return Result<void>::Failure(ErrorCode::NotReady);
     }
 
     UnregisterFromAiSystem();
@@ -558,6 +569,10 @@ void BlackboardComponent::ApplyLoadedDefaultBlackboard(
     }
 
     if (auto initialized = InitializeBlackboard(Move(layout)); !initialized) {
+        if (HasWorld() && !IsAiSystemEnabled(GetWorld())) {
+            return;
+        }
+
         Log::Warning(LogBlackboard, "Blackboard {Asset} can't initialize the component: {Error}",
                      requested, ErrorCodeName(initialized.Error()));
         return;

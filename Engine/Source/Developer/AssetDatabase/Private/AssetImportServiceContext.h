@@ -7,6 +7,7 @@
 #include "AssetImportOpenWriteGate.h"
 #include "AssetImportOutputs.h"
 #include "AssetImportProgressReport.h"
+#include "EditorPackageReferences.h"
 
 #include <AssetDatabase/AssetService.h>
 #include <AssetRuntime/AssetDiagnosticCode.h>
@@ -566,11 +567,13 @@ public:
             return refuse(AssetDiagnosticCode::None, ErrorCode::PermissionDenied, asset);
         }
 
-        const PackageUnresolvedImport* lost =
-            info != nullptr ? set_.FirstUnresolved(*info) : nullptr;
-        if (lost != nullptr) {
-            return refuse(AssetDiagnosticCode::MissingDependency, ErrorCode::InvalidArgument,
-                          lost->target);
+        if (info != nullptr) {
+            AssetDiagnostic lost;
+            if (auto checked = editor_package_detail::CheckReferences(allocator_, set_.Registry(),
+                                                                      access_, *info, {}, lost);
+                !checked) {
+                return refuse(lost.code, lost.error, lost.related.IsNull() ? asset : lost.related);
+            }
         }
 
         auto representative = set_.Registry().FindChild(access_, opened.Value(), "");

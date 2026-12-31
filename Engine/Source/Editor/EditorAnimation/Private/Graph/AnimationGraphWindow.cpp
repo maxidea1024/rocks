@@ -7,6 +7,7 @@
 #include "../AssetName.h"
 #include "../EditorAnimationLog.h"
 #include "../Preview/AnimationPreviewPanel.h"
+#include "../Preview/AnimationRelatedAssets.h"
 #include "../Slots/AnimationSlotManagerPanel.h"
 #include "AnimationGraphApplying.h"
 #include "AnimationGraphCommands.h"
@@ -65,6 +66,7 @@
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
 #include <PlatformWindow/Clipboard.h>
+#include <SkeletonView/RelatedAssetBar.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/Docking/DockTabSpawners.h>
 #include <UiCore/DragEvent.h>
@@ -238,6 +240,16 @@ Result<void> AnimationGraphWindow::Build(const AnimationGraphWindowArgs& args) n
 
     if (built) {
         poseDrawing_.Start(watching_, *preview_->Panel()->Skeleton());
+    }
+
+    if (built) {
+        auto related = MakeAnimationRelatedAssets(allocator_, *args.editor, args.relatedAssets,
+                                                  preview_->Panel());
+        if (related) {
+            relatedAssets_ = Move(related.Value());
+        } else {
+            built = Result<void>::Failure(related.Error());
+        }
     }
 
     if (!built) {
@@ -1138,6 +1150,10 @@ void AnimationGraphWindow::Release() noexcept {
     }
 
     released_ = true;
+    if (const SharedPtr<RelatedAssetBar> related = Move(relatedAssets_)) {
+        related->Release();
+    }
+
     // 세부 내용이 열린 끌기를 닫으며 문서에 쓸 수 있어 다른 것보다 먼저 놓는다(24.4절). 그동안의
     // 선택 알림은 released_가 막는다.
     if (actions_) {

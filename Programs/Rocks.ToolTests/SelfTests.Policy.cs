@@ -734,6 +734,7 @@ internal static partial class SelfTests
         RegisterLocalizationPolicy(suite, options);
         RegisterPluginPolicy(suite, options);
         RegisterModuleTypePolicy(suite, options);
+        RegisterTestOnlyPolicy(suite, options);
         suite.Add("Policy.RepositoryInitializerListDeductions",
             () => NoFailures(PolicyChecks.InitializerListDeductions(options.Root)));
         suite.Add("Policy.InitializerListDeductionControls", () =>

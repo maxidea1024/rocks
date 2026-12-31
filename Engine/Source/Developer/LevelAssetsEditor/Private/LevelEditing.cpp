@@ -1169,8 +1169,13 @@ namespace {
 // 읽기 전용·dirty 표시), 아니면 읽기만 하는 레벨 인스턴스(OpenLevelInstance)다.
 Result<LevelOpenResult> OpenLevelBody(Allocator& allocator, EditorPackageSet& set, World& world,
                                       AssetId asset, bool main, const LevelInstanceOpen* instance,
-                                      AssetDiagnostic* failure) noexcept {
+                                      AssetDiagnostic* failure,
+                                      Array<TypeId>* skippedTypes) noexcept {
     using Out = LevelOpenResult;
+    if (skippedTypes != nullptr) {
+        skippedTypes->Clear();
+    }
+
     auto package = OpenPackage(set, asset, failure);
     if (!package) {
         return Result<Out>::Failure(package.Error());
@@ -1276,6 +1281,12 @@ Result<LevelOpenResult> OpenLevelBody(Allocator& allocator, EditorPackageSet& se
 
     if (auto valid = ValidateWorldBody(*stage.Value()); !valid) {
         return LevelEditFail<Out>(failure, code, valid.Error(), asset);
+    }
+
+    if (skippedTypes != nullptr) {
+        if (auto copied = skippedTypes->TryAppend(stage.Value()->SkippedTypes()); !copied) {
+            return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, copied.Error(), asset);
+        }
     }
 
     // 편입 뒤에는 앞서 얻은 info(EditorPackageInfo — 다음 Open까지 유효)를 쓰지 않는다: 배치 spawn
@@ -1409,8 +1420,9 @@ Result<LevelOpenResult> OpenLevelBody(Allocator& allocator, EditorPackageSet& se
 } // namespace
 
 Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, World& world,
-                                  AssetId asset, AssetDiagnostic* failure, bool main) noexcept {
-    return OpenLevelBody(allocator, set, world, asset, main, nullptr, failure);
+                                  AssetId asset, AssetDiagnostic* failure, bool main,
+                                  Array<TypeId>* skippedTypes) noexcept {
+    return OpenLevelBody(allocator, set, world, asset, main, nullptr, failure, skippedTypes);
 }
 
 Result<LevelOpenResult> OpenLevelInstance(Allocator& allocator, EditorPackageSet& set, World& world,
@@ -1423,7 +1435,7 @@ Result<LevelOpenResult> OpenLevelInstance(Allocator& allocator, EditorPackageSet
                                               ErrorCode::InvalidArgument, asset);
     }
 
-    return OpenLevelBody(allocator, set, world, asset, false, &instance, failure);
+    return OpenLevelBody(allocator, set, world, asset, false, &instance, failure, nullptr);
 }
 
 Result<void> SyncLevelsForTryout(World& edit) noexcept {

@@ -46,21 +46,29 @@ bool CanWeldCollision(CollisionEnabled enabled) noexcept {
     return enabled != CollisionEnabled::QueryOnly && enabled != CollisionEnabled::NoCollision;
 }
 
-// root와 그 자손(깊이 우선, root 먼저)을 out 끝에 더한다. 오류: 할당 실패(out은 일부일 수 있다).
-Result<void> CollectSubtree(World& world, ObjectHandle root, Array<ObjectHandle>& out) noexcept {
-    if (auto pushed = out.TryPushBack(root); !pushed) {
-        return pushed;
-    }
-
-    Result<void> result = Result<void>::Success();
-    (void)world.With<SceneComponent>(root, [&](SceneComponent& scene) noexcept {
-        for (const ObjectHandle child : scene.Children()) {
-            if (result) {
-                result = CollectSubtree(world, child, out);
-            }
+// node의 자손 가운데 primitive마다 visit을 부른다(깊이 우선, 자식 차례). 용접을 잇고 푸는 일은
+// 계층을 바꾸지 않는다. 메모리가 없어도 빠뜨리지 않게 목록을 만들지 않는다. 빠뜨린 것은 지운 body에
+// 합쳐진 것으로 남는다.
+template <class Visit>
+void VisitPrimitivesBelow(World& world, ObjectHandle node, Visit& visit) noexcept {
+    (void)world.With<SceneComponent>(node, [&](SceneComponent& scene) noexcept {
+        for (usize index = 0; index < scene.Children().Size(); ++index) {
+            const ObjectHandle child = scene.Children()[index];
+            (void)world.With<PrimitiveComponent>(child, visit);
+            VisitPrimitivesBelow(world, child, visit);
         }
     });
-    return result;
+}
+
+// component가 root이거나 그 자손인지다.
+bool IsWithin(World& world, ObjectHandle component, ObjectHandle root) noexcept {
+    while (!component.IsNull() && component != root) {
+        auto parent = world.With<SceneComponent>(
+            component, [](SceneComponent& scene) noexcept { return scene.Parent(); });
+        component = parent ? parent.Value() : ObjectHandle{};
+    }
+
+    return !component.IsNull();
 }
 
 // node와 그 아래(깊이 우선·자식 차례)에서 weld 루트가 root이고 weld body가 body인 primitive를
@@ -87,16 +95,6 @@ Result<void> AppendWeldedPartsFrom(World& world, ObjectHandle node, ObjectHandle
         }
     });
     return result;
-}
-
-bool Contains(const Array<ObjectHandle>& handles, ObjectHandle handle) noexcept {
-    for (const ObjectHandle candidate : handles) {
-        if (candidate == handle) {
-            return true;
-        }
-    }
-
-    return false;
 }
 
 } // namespace
@@ -278,19 +276,17 @@ bool PrimitiveComponent::WeldInto(ObjectHandle root, PhysicsBodyHandle rootBody,
     // 내 body에 weld돼 있던 자손을 새 루트로 옮긴다(UE Weld — 상대의 ShapeToBodiesMap을 다시 weld,
     // BodyInstance.cpp:1990-2006). 내 body를 지우기 전에 한다.
     if (!bodyHandle_.IsNull()) {
-        Array<ObjectHandle> subtree(overlappingComponents_.GetAllocator());
-        (void)CollectSubtree(world, Handle(), subtree);
         const ObjectHandle self = Handle();
-        for (usize index = 1; index < subtree.Size(); ++index) {
-            (void)world.With<PrimitiveComponent>(
-                subtree[index], [&](PrimitiveComponent& child) noexcept {
-                    if (child.weldRoot_ == self) {
-                        child.weldRoot_ = {};
-                        child.weldBody_ = {};
-                        (void)child.WeldInto(root, rootBody, rootWorld);
-                    }
-                });
-        }
+        const auto move = [&](PrimitiveComponent& child) noexcept {
+            if (child.weldRoot_ == self) {
+                child.weldRoot_ = {};
+                child.weldBody_ = {};
+                if (!child.WeldInto(root, rootBody, rootWorld)) {
+                    child.MarkWeldChanged(); // 합친 것이 풀린 채로 남는다
+                }
+            }
+        };
+        VisitPrimitivesBelow(world, self, move);
 
         // 합쳤으면 자기 body를 지운다(UE Weld — ReleaseActor).
         scene->DestroyBody(bodyHandle_);
@@ -389,16 +385,12 @@ void PrimitiveComponent::UnWeldInternal(bool recreateBody) noexcept {
 
     // 이 컴포넌트 아래에서 같은 루트에 weld된 자손도 푼다(UE GetWeldedBodies — body 없는 중간
     // 컴포넌트를 거친 자손 포함. 자기 body를 다시 만든다: UE와 다른 점, 7.1.23절).
-    Array<ObjectHandle> subtree(overlappingComponents_.GetAllocator());
-    (void)CollectSubtree(world, Handle(), subtree);
-    for (usize index = 1; index < subtree.Size(); ++index) {
-        (void)world.With<PrimitiveComponent>(subtree[index],
-                                             [&](PrimitiveComponent& child) noexcept {
-                                                 if (child.weldRoot_ == root) {
-                                                     child.UnWeldInternal(true);
-                                                 }
-                                             });
-    }
+    const auto release = [&](PrimitiveComponent& child) noexcept {
+        if (child.weldRoot_ == root) {
+            child.UnWeldInternal(true);
+        }
+    };
+    VisitPrimitivesBelow(world, Handle(), release);
 
     // 이제 루트가 된 이 컴포넌트가 시뮬레이션하면 자손을 자기 body에 합친다(UE).
     if (recreateBody) {
@@ -449,17 +441,13 @@ void PrimitiveComponent::UnWeldFromThis() noexcept {
     }
 
     World& world = GetWorld();
-    Array<ObjectHandle> subtree(overlappingComponents_.GetAllocator());
-    (void)CollectSubtree(world, Handle(), subtree);
     const ObjectHandle self = Handle();
-    for (usize index = 1; index < subtree.Size(); ++index) {
-        (void)world.With<PrimitiveComponent>(subtree[index],
-                                             [&](PrimitiveComponent& child) noexcept {
-                                                 if (child.weldRoot_ == self) {
-                                                     child.UnWeldInternal(true);
-                                                 }
-                                             });
-    }
+    const auto release = [&](PrimitiveComponent& child) noexcept {
+        if (child.weldRoot_ == self) {
+            child.UnWeldInternal(true);
+        }
+    };
+    VisitPrimitivesBelow(world, self, release);
 }
 
 void PrimitiveComponent::ApplyWeldOnChildren() noexcept {
@@ -570,15 +558,14 @@ void PrimitiveComponent::OnDetachingFromParent() noexcept {
     // 떼는 부분 트리 안에서 루트가 그 밖에 있는 weld를 푼다(UE DetachFromComponent →
     // UnWeldFromParent — 자기가 weld가 아니어도 body 없는 이 컴포넌트를 거친 자손이 있다).
     World& world = GetWorld();
-    Array<ObjectHandle> subtree(overlappingComponents_.GetAllocator());
-    (void)CollectSubtree(world, Handle(), subtree);
-    for (const ObjectHandle member : subtree) {
-        (void)world.With<PrimitiveComponent>(member, [&](PrimitiveComponent& primitive) noexcept {
-            if (primitive.IsWelded() && !Contains(subtree, primitive.weldRoot_)) {
-                primitive.UnWeldFromParent();
-            }
-        });
-    }
+    const ObjectHandle self = Handle();
+    const auto release = [&](PrimitiveComponent& primitive) noexcept {
+        if (primitive.IsWelded() && !IsWithin(world, primitive.weldRoot_, self)) {
+            primitive.UnWeldFromParent();
+        }
+    };
+    release(*this);
+    VisitPrimitivesBelow(world, self, release);
 }
 
 void PrimitiveComponent::OnAttachedToParent(const AttachmentRules& rules) noexcept {

@@ -42,7 +42,9 @@
 #include <PlumeSchema/PlumeAssetHooks.h>
 #include <PlumeSchema/PlumeSchemaCatalog.h>
 #include <PlumeTools/PlumeMeshLodCache.h>
+#include <PlumeSchema/PlumeCookOutTags.h>
 #include <PlumeVm/PlumeVmProgram.h>
+#include <TargetProfiles/TargetProfile.h>
 
 #include "PlumeCookLog.h"
 #include "PlumeCookScriptResolver.h"
@@ -50,6 +52,8 @@
 #include "PlumeMeshLodCook.h"
 #include "PlumeNoStoreCompileCache.h"
 #include "PlumeNuggetCompileCache.h"
+#include "PlumeStaticSwitchCook.h"
+#include "PlumeSystemRendererExclusion.h"
 
 // PlumeSystem 쿠킹 처리기다(Docs/Design/Plume/08-Simulation/08.22-Pu5hWorldAndComponent.ko.md
 // 8.22.12절 PU5h3b2).
@@ -1096,18 +1100,67 @@ void PlumeSystemCookProcessor::WriteSettingsKey(NuggetKeyWriter& writer,
     WritePlumeSystemCookSettings(writer, CurrentPlumeSystemCookVersions());
 }
 
-Result<void> PlumeSystemCookProcessor::Cook(CookContext& context) const noexcept {
+CookDependencyRule PlumeSystemCookProcessor::ClassifyCookDependency(
+    const AssetIndexEntry& entry, const TargetProfile& profile,
+    const PackageDependencyEntry& dependency) const noexcept {
+    if (dependency.kind != PackageDependencyKind::Hard) {
+        return CookDependencyRule::Default;
+    }
+
+    const StringView key = profile.plumeCookOutStaticDisabledRenderers ? PlumeCookOutStaticTagKey
+                                                                       : PlumeCookOutDisabledTagKey;
+    bool marker = false;
+    bool listed = false;
+    for (const PackageTag& tag : entry.tags) {
+        const StringView tagKey = tag.key.View();
+        if (tagKey == PlumeCookOutVersionTagKey) {
+            marker = marker || tag.value.View() == PlumeCookOutVersionValue;
+            continue;
+        }
+
+        if (listed || tagKey != key) {
+            continue;
+        }
+
+        auto id = AssetId::TryParse(tag.value.View());
+        listed = id && id.Value() == dependency.asset;
+    }
+
+    if (!marker || !listed) {
+        return CookDependencyRule::Default;
+    }
+
+    // 같은 에셋을 Soft로도 참조하면 쿠킹이 그 참조를 Hard로 올릴 수 있다(포트 로드 의존 —
+    // portLoadDependencies). 저장 태그는 그것을 모르므로 빼지 않는다(10.19.4.2절).
+    for (const PackageDependencyEntry& other : entry.dependencies) {
+        if (other.kind == PackageDependencyKind::Soft && other.asset == dependency.asset) {
+            return CookDependencyRule::Default;
+        }
+    }
+
+    return CookDependencyRule::Skip;
+}
+
+namespace {
+
 #if ROCKS_WITH_EDITOR_DATA
+
+// 쿠킹과 다시 고치기 명령이 함께 쓰는 컴파일이다(1–6단계): 대표 에셋 확인, 노드 타입 등록표와
+// Plume schema, 이미터 검사, 해석기·요청·컴파일·메시지. asset에 대표 에셋, format에 결과 형식 byte,
+// versions에 해석기가 푼 스크립트 판을 둔다.
+Result<void> SystemCookCompileAsset(CookContext& context, Allocator& processorAllocator,
+                                    ObjectHandle& asset, Array<uint8>& format,
+                                    Array<PlumeCookResolvedVersion>& versions) noexcept {
     Allocator& allocator = *context.allocator;
     ObjectRegistry& registry = *context.registry;
     const ObjectAccessContext& access = context.access;
     // 1) 대표 에셋 타입과 문맥이다.
-    auto asset = registry.FindChild(access, context.package, "");
-    if (!asset) {
-        return SystemCookFail(context, AssetDiagnosticCode::None, asset.Error());
+    auto found = registry.FindChild(access, context.package, "");
+    if (!found) {
+        return SystemCookFail(context, AssetDiagnosticCode::None, found.Error());
     }
 
-    auto type = registry.AcquireType(access, asset.Value());
+    auto type = registry.AcquireType(access, found.Value());
     if (!type) {
         return SystemCookFail(context, AssetDiagnosticCode::None, type.Error());
     }
@@ -1116,31 +1169,29 @@ Result<void> PlumeSystemCookProcessor::Cook(CookContext& context) const noexcept
         return SystemCookFail(context, AssetDiagnosticCode::TypeMismatch, ErrorCode::TypeMismatch);
     }
 
-    if (registry.Names() == nullptr || context.bulkSource == nullptr ||
-        context.dependencies == nullptr) {
+    if (registry.Names() == nullptr || context.dependencies == nullptr) {
         return SystemCookFail(context, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
     }
 
+    asset = found.Value();
     // 2) 노드 타입 등록표와 Plume schema다(원본 가져오기와 같이 이 호출 동안 — 같은 lease).
-    nodegraph::NodeTypeRegistry types(*allocator_, *registry.Names());
+    nodegraph::NodeTypeRegistry types(processorAllocator, *registry.Names());
     if (auto initialized = types.Initialize(); !initialized) {
         return SystemCookFail(context, AssetDiagnosticCode::None, initialized.Error());
     }
 
-    PlumeSchemaCatalog catalog(*allocator_);
+    PlumeSchemaCatalog catalog(processorAllocator);
     if (auto registered = catalog.Register(types, ModuleLease()); !registered) {
         return SystemCookFail(context, AssetDiagnosticCode::None, registered.Error());
     }
 
     // 3) 이미터 검사와 호출 대상 모으기.
-    Array<uint8> format(allocator);
-    Array<PlumeCookResolvedVersion> versions(allocator);
     Result<void> compiled = Result<void>::Success();
     {
         SystemCookSlotCheck check;
         Array<Guid> roots(allocator);
         if (auto checked =
-                SystemCookCheckEmitters(registry, access, asset.Value(), allocator, check, roots);
+                SystemCookCheckEmitters(registry, access, asset, allocator, check, roots);
             !checked) {
             compiled = SystemCookFail(context, AssetDiagnosticCode::None, checked.Error());
         } else if (check.error == ErrorCode::OutOfMemory) {
@@ -1150,8 +1201,8 @@ Result<void> PlumeSystemCookProcessor::Cook(CookContext& context) const noexcept
                                       0, check.related);
         } else {
             // 4–6) 해석기 미리 열기·요청·컴파일·메시지.
-            compiled = SystemCookCompile(context, allocator, types, asset.Value(), roots.View(),
-                                         format, versions);
+            compiled =
+                SystemCookCompile(context, allocator, types, asset, roots.View(), format, versions);
         }
     }
 
@@ -1164,48 +1215,79 @@ Result<void> PlumeSystemCookProcessor::Cook(CookContext& context) const noexcept
         return SystemCookFail(context, AssetDiagnosticCode::None, unregistered.Error());
     }
 
-    // 7) slot 이미터 사본의 cutout 굽기(10.13.4절 — 시스템 패키지 하위 객체, 실패 진단은 공용
-    // 단계가 채운다).
-    PlumeCutoutCook cutouts(allocator);
-    if (auto collected = SystemCookCollectCutouts(context, asset.Value(), cutouts); !collected) {
-        return collected;
+    return Result<void>::Success();
+}
+
+#endif
+
+} // namespace
+
+Result<void> PlumeSystemCookProcessor::Compile(CookContext& context,
+                                               Array<uint8>& format) const noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    if (context.allocator == nullptr || context.registry == nullptr) {
+        return SystemCookFail(context, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
     }
 
-    if (auto baked = cutouts.Bake(context); !baked) {
-        return baked;
+    ObjectHandle asset;
+    Array<PlumeCookResolvedVersion> versions(*context.allocator);
+    format.Clear();
+    return SystemCookCompileAsset(context, *allocator_, asset, format, versions);
+#else
+    (void)format;
+    return SystemCookFail(context, AssetDiagnosticCode::None, ErrorCode::Unsupported);
+#endif
+}
+
+Result<void> PlumeSystemCookProcessor::Cook(CookContext& context) const noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    Allocator& allocator = *context.allocator;
+    ObjectRegistry& registry = *context.registry;
+    const ObjectAccessContext& access = context.access;
+    if (context.bulkSource == nullptr) {
+        return SystemCookFail(context, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
     }
 
-    // 8) slot 이미터 사본의 Mesh LOD 값(10.17.2절 — 컴파일 결과의 static 변수 기록).
+    // 1–6) 대표 에셋 확인과 컴파일.
+    ObjectHandle system;
+    Array<uint8> format(allocator);
+    Array<PlumeCookResolvedVersion> versions(allocator);
+    if (auto compiled = SystemCookCompileAsset(context, *allocator_, system, format, versions);
+        !compiled) {
+        return compiled;
+    }
+
+    // 7) 컴파일 결과 기록과 렌더러 쿠킹 제외 판정(10.19.4절 — 저장 칸과 컴파일 값 확인). 칸 빼기는
+    // 포트 객체 사본 뒤에 한다(렌더러 정보 포트가 고른 판 안 렌더러를 본다).
     PlumeCompiledSystemData compiledData;
     if (auto read = ReadPlumeCompiledSystemData(format.View(), compiledData); !read) {
         return SystemCookFail(context, AssetDiagnosticCode::None, read.Error());
     }
 
-    PlumeMeshLodCook lods(allocator);
-    if (auto collected = SystemCookCollectLods(context, asset.Value(), compiledData, lods);
-        !collected) {
-        return collected;
+    PlumeSystemRendererExclusion exclusion(allocator);
+    if (auto planned = exclusion.Plan(context, system, compiledData); !planned) {
+        return planned;
     }
 
-    // 9) 포트 객체 사본(시스템 하위 객체)과 기본값 표·User 포트 매개변수 검사(9.9.6절 — 모든 굽기
-    // 뒤, 교환 앞). 사본은 이 함수의 모든 반환 길에서 Discard한다.
+    // 8) 포트 객체 사본(시스템 하위 객체)과 기본값 표·User 포트 매개변수 검사(9.9.6절 — 교환 앞).
+    // 사본은 이 함수의 모든 반환 길에서 Discard한다.
     PlumePortObjects portObjects(allocator);
     {
-        const SystemCookOwners owners(registry, access, asset.Value(), versions.View());
-        if (auto made = PlumeMakePortObjects(registry, access, compiledData, owners, asset.Value(),
-                                             portObjects);
+        const SystemCookOwners owners(registry, access, system, versions.View());
+        if (auto made =
+                PlumeMakePortObjects(registry, access, compiledData, owners, system, portObjects);
             !made) {
             return SystemCookFail(context, AssetDiagnosticCode::None, made.Error());
         }
     }
 
-    if (auto checked = SystemCookPortIssues(context, asset.Value(), portObjects); !checked) {
+    if (auto checked = SystemCookPortIssues(context, system, portObjects); !checked) {
         SystemCookDiscardPorts(registry, access, portObjects);
         return checked;
     }
 
     Array<ObjectHandle> userPorts(allocator);
-    if (auto checked = SystemCookCheckUserPorts(context, asset.Value(), compiledData, userPorts);
+    if (auto checked = SystemCookCheckUserPorts(context, system, compiledData, userPorts);
         !checked) {
         SystemCookDiscardPorts(registry, access, portObjects);
         return checked;
@@ -1235,6 +1317,50 @@ Result<void> PlumeSystemCookProcessor::Cook(CookContext& context) const noexcept
         return collected;
     }
 
+    // 저장 태그 자기 확인에 줄 쿠킹 로드 의존의 사본이다(교환 뒤 heldLoads는 편집 값을 쥔다).
+    Array<ObjectHandle> cookedLoads(allocator);
+    for (const ObjectHandle load : heldLoads) {
+        if (auto pushed = cookedLoads.TryPushBack(load); !pushed) {
+            SystemCookDiscardPorts(registry, access, portObjects);
+            return SystemCookFail(context, AssetDiagnosticCode::None, pushed.Error());
+        }
+    }
+
+    // 남은 Sprite 렌더러의 static bool 머티리얼(10.19.5절 — 파생 instance를 연다). 칸을 빼기 전에
+    // 모아 진단의 렌더러 번호가 편집 목록 번호다. 교환은 다른 교환 뒤에 하고 가장 먼저 되돌린다
+    // (실패 길은 소멸자가 되돌린다).
+    PlumeStaticSwitchCook switches(allocator);
+    if (auto collected = switches.Collect(context, system, compiledData, exclusion.Excluded());
+        !collected) {
+        SystemCookDiscardPorts(registry, access, portObjects);
+        return collected;
+    }
+
+    // 9) 빠지는 렌더러 칸을 이미터 사본 목록에서 빼고(실패 길은 소멸자가 되돌린다), 남은 렌더러만
+    // cutout 굽기(10.13.4절 — 시스템 패키지 하위 객체, 실패 진단은 공용 단계가 채운다)와 Mesh LOD
+    // 값(10.17.2절 — 컴파일 결과의 static 변수 기록)을 모은다.
+    if (auto removed = exclusion.Remove(context); !removed) {
+        SystemCookDiscardPorts(registry, access, portObjects);
+        return removed;
+    }
+
+    PlumeCutoutCook cutouts(allocator);
+    if (auto collected = SystemCookCollectCutouts(context, system, cutouts); !collected) {
+        SystemCookDiscardPorts(registry, access, portObjects);
+        return collected;
+    }
+
+    if (auto baked = cutouts.Bake(context); !baked) {
+        SystemCookDiscardPorts(registry, access, portObjects);
+        return baked;
+    }
+
+    PlumeMeshLodCook lods(allocator);
+    if (auto collected = SystemCookCollectLods(context, system, compiledData, lods); !collected) {
+        SystemCookDiscardPorts(registry, access, portObjects);
+        return collected;
+    }
+
     // 10) 형식 byte·cutout·LOD 값·portObjects를 교환해 쓰고, 성공·실패 모두 역순으로 다시 교환한다.
     CookChainedBulkSource bulk(allocator, context.bulkSource);
     auto added = bulk.Add(format.View());
@@ -1244,54 +1370,93 @@ Result<void> PlumeSystemCookProcessor::Cook(CookContext& context) const noexcept
     }
 
     BulkDataRef held = added.Value();
-    if (auto swapped = SwapSystemCompiled(registry, access, asset.Value(), held); !swapped) {
+    if (auto swapped = SwapSystemCompiled(registry, access, system, held); !swapped) {
         SystemCookDiscardPorts(registry, access, portObjects);
         return SystemCookFail(context, AssetDiagnosticCode::None, swapped.Error());
     }
 
     if (auto exchanged = cutouts.Exchange(context); !exchanged) {
-        (void)SwapSystemCompiled(registry, access, asset.Value(), held);
+        (void)SwapSystemCompiled(registry, access, system, held);
         SystemCookDiscardPorts(registry, access, portObjects);
         return exchanged;
     }
 
     if (auto exchanged = lods.Exchange(context); !exchanged) {
         (void)cutouts.Restore(context);
-        (void)SwapSystemCompiled(registry, access, asset.Value(), held);
+        (void)SwapSystemCompiled(registry, access, system, held);
         SystemCookDiscardPorts(registry, access, portObjects);
         return exchanged;
     }
 
-    if (auto exchanged = SwapSystemPortObjects(registry, access, asset.Value(), heldPorts);
-        !exchanged) {
+    if (auto exchanged = SwapSystemPortObjects(registry, access, system, heldPorts); !exchanged) {
         (void)lods.Restore(context);
         (void)cutouts.Restore(context);
-        (void)SwapSystemCompiled(registry, access, asset.Value(), held);
+        (void)SwapSystemCompiled(registry, access, system, held);
         SystemCookDiscardPorts(registry, access, portObjects);
         return SystemCookFail(context, AssetDiagnosticCode::None, exchanged.Error());
     }
 
-    if (auto exchanged = SwapSystemLoadDependencies(registry, access, asset.Value(), heldLoads);
+    if (auto exchanged = SwapSystemLoadDependencies(registry, access, system, heldLoads);
         !exchanged) {
-        auto portsRestored = SwapSystemPortObjects(registry, access, asset.Value(), heldPorts);
+        auto portsRestored = SwapSystemPortObjects(registry, access, system, heldPorts);
         (void)lods.Restore(context);
         (void)cutouts.Restore(context);
-        (void)SwapSystemCompiled(registry, access, asset.Value(), held);
-        SystemCookReleasePorts(registry, access, asset.Value(), portsRestored.IsOk(), portObjects);
+        (void)SwapSystemCompiled(registry, access, system, held);
+        SystemCookReleasePorts(registry, access, system, portsRestored.IsOk(), portObjects);
         return SystemCookFail(context, AssetDiagnosticCode::None, exchanged.Error());
+    }
+
+    if (auto exchanged = switches.Exchange(context); !exchanged) {
+        auto loadsRestored = SwapSystemLoadDependencies(registry, access, system, heldLoads);
+        auto portsRestored = SwapSystemPortObjects(registry, access, system, heldPorts);
+        (void)loadsRestored;
+        (void)lods.Restore(context);
+        (void)cutouts.Restore(context);
+        (void)SwapSystemCompiled(registry, access, system, held);
+        SystemCookReleasePorts(registry, access, system, portsRestored.IsOk(), portObjects);
+        return exchanged;
     }
 
     CookContext write = context;
     write.bulkSource = &bulk;
-    Result<void> cooked = WriteCookedPackage(write, 0);
+    write.excludedObjects = exclusion.Excluded();
+    // 저장 태그 자기 확인은 모든 교환 뒤에 한다(포트 로드 의존까지 쓰기와 같은 Hard 의존을 본다).
+    Result<void> cooked = exclusion.CheckTags(context, cookedLoads.View());
+    if (cooked) {
+        cooked = WriteCookedPackage(write, 0);
+    }
+
+    if (cooked && write.excludedReferences != 0) {
+        Log::Warning(LogPlumeCook,
+                     "Plume system cook of {Asset}: {Count} references to renderers that are not "
+                     "cooked were written as null",
+                     SystemCookAsset(context), write.excludedReferences);
+        if (auto warned =
+                SystemCookWarn(context, AssetDiagnosticCode::PlumeRendererExcludedReferences,
+                               write.excludedReferences);
+            !warned) {
+            cooked = SystemCookFail(context, AssetDiagnosticCode::None, warned.Error());
+        }
+    }
+
     // 역순으로 모두 되돌린 뒤 사본을 놓는다. 되돌리기 실패는 에디터 객체에 쿠킹 값이 남은 것이라
     // 쓰기 오류보다 먼저 알린다.
-    auto loadsRestored = SwapSystemLoadDependencies(registry, access, asset.Value(), heldLoads);
-    auto portsRestored = SwapSystemPortObjects(registry, access, asset.Value(), heldPorts);
+    auto switchesRestored = switches.Restore(context);
+    auto loadsRestored = SwapSystemLoadDependencies(registry, access, system, heldLoads);
+    auto portsRestored = SwapSystemPortObjects(registry, access, system, heldPorts);
     auto lodsRestored = lods.Restore(context);
     auto cutoutsRestored = cutouts.Restore(context);
-    auto compiledRestored = SwapSystemCompiled(registry, access, asset.Value(), held);
-    SystemCookReleasePorts(registry, access, asset.Value(), portsRestored.IsOk(), portObjects);
+    auto compiledRestored = SwapSystemCompiled(registry, access, system, held);
+    auto renderersRestored = exclusion.Restore(context);
+    SystemCookReleasePorts(registry, access, system, portsRestored.IsOk(), portObjects);
+    if (!renderersRestored) {
+        return renderersRestored;
+    }
+
+    if (!switchesRestored) {
+        return switchesRestored;
+    }
+
     if (!compiledRestored) {
         return SystemCookFail(context, AssetDiagnosticCode::None, compiledRestored.Error());
     }

@@ -5,6 +5,7 @@
 #include "Script/EnvQueryScriptInstance.h"
 
 #include <Ai/AiSettings.h>
+#include <Ai/AiSystemSwitch.h>
 #include <Ai/Eqs/Contexts/EnvQueryContextRegistry.h>
 #include <Ai/Eqs/EnvQueryManager.h>
 #include <Ai/Eqs/EnvQueryRecord.h>
@@ -95,6 +96,17 @@ SharedPtr<EnvQueryInstance> EnvQueryManager::PrepareQueryInstance(const EnvQuery
                                                                   EnvQueryRunMode mode) noexcept {
     if (world_ == nullptr || shuttingDown_) {
         Log::Error(LogEqs, "EQS manager is not running; the query is not started");
+        return {};
+    }
+
+    if (!IsAiSystemEnabled(*world_)) {
+        // 맵이 고른 상태다. 되풀이해 내는 쪽이 있어도 World마다 한 번만 알린다.
+        if (!disabledLogged_) {
+            disabledLogged_ = true;
+            Log::Info(LogEqs, "Environment queries are not run: the AI system is disabled in World "
+                              "Settings");
+        }
+
         return {};
     }
 

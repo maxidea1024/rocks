@@ -22,6 +22,13 @@ if (args.Length != 0 && args[0] == "build" && Environment.GetEnvironmentVariable
     return await RunnerCancelSignalTests.ToolStandInAsync(cancelGate);
 }
 
+// 옛 소스로 만든 DLL로는 시험하지 않는다.
+if (SourceFreshness.StaleMessage(AppContext.BaseDirectory, "Programs/Rocks.Build.IntegrationTests") is { } stale)
+{
+    Console.Error.WriteLine(stale);
+    return 2;
+}
+
 // 묶음 규칙 마이크 opt-in만 본다(빠른 확인 — 전체 실행에도 들어 있다).
 if (args.Length == 1 && args[0] == "--package-microphone")
 {

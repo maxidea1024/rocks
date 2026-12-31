@@ -23,7 +23,8 @@ public:
 
     // 오류: Font가 아님 TypeMismatch, ValidateFont의 잘못이 있음 InvalidArgument(InvalidFontAsset,
     // detail = 첫 잘못의 FontIssue::Kind — 모두 Error 로그), 쓰기 오류, 할당 실패. 하위 face 수를
-    // 모르는 것(SubFaceCountUnknown)도 쿠킹에서는 잘못이다.
+    // 모르는 것(SubFaceCountUnknown)도 쿠킹에서는 잘못이다. 페이지의 화소가 구운 뒤에 바뀐 것
+    // (PageContentChanged)은 Warning 로그만 남긴다.
     Result<void> Cook(CookContext& context) const noexcept override;
 };
 

@@ -29,6 +29,13 @@ if (args.Contains("--fake-compiler"))
     return 0;
 }
 
+// 옛 소스로 만든 DLL로는 시험하지 않는다.
+if (SourceFreshness.StaleMessage(AppContext.BaseDirectory, "Programs/Rocks.Build.Tests") is { } stale)
+{
+    Console.Error.WriteLine(stale);
+    return 2;
+}
+
 string root = Path.Combine(Path.GetTempPath(), "Rocks Native Tests 한글 " + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(root);
 int passed = 0;
@@ -124,6 +131,13 @@ try
             case "step-records":
                 StepRecordTests.Run(root, Pass);
                 break;
+            case "file-identity":
+                FileIdentityTests.Run(root, Pass);
+                break;
+            case "action-limits":
+                await ActionTimeLimitTests.RunAsync(request, root);
+                Pass("action time limits");
+                break;
             case "unity":
                 await UnityTests.RunAsync(request, root, Pass);
                 break;
@@ -199,7 +213,7 @@ try
                 break;
             default:
                 throw new ArgumentException(
-                    $"Unknown test group '{group}'. Groups: core, dependency, step-records, unity, pch, dynamic, module-table, modular, buildinfo, ispc, plugins, ownership, action-order, record-checkpoints, publish, c-language, target-kinds, descriptors, unity-profile, windows-headers, ide-plan, android-package, ios-package.");
+                    $"Unknown test group '{group}'. Groups: core, dependency, step-records, file-identity, action-limits, unity, pch, dynamic, module-table, modular, buildinfo, ispc, plugins, ownership, action-order, record-checkpoints, publish, c-language, target-kinds, descriptors, unity-profile, windows-headers, ide-plan, android-package, ios-package.");
         }
 
         if (!coreOnly)
@@ -229,9 +243,6 @@ try
 
     await ExecutorCleanupTests.RunAsync(request, root);
     Pass("cleanup failures preserve diagnostics, cancellation, and cache safety");
-
-    await ActionTimeLimitTests.RunAsync(request, root);
-    Pass("link actions get a longer time limit and a timeout fails the action by name");
 
     await ActionDurationTests.RunAsync(request, root);
     Pass("action durations are recorded for executed actions, zero for cached ones, and stay out of action keys");
@@ -432,6 +443,9 @@ try
         DependencyScopeTests.Run(request, root, Pass);
         RedistributableFilesTests.Run(request, root, Pass);
         StepRecordTests.Run(root, Pass);
+        FileIdentityTests.Run(root, Pass);
+        await ActionTimeLimitTests.RunAsync(request, root);
+        Pass("link actions get a longer time limit and a timeout fails the action by name");
         await ModularLinkTests.RunAsync(request, root, Pass);
         await ModularManifestTests.RunAsync(request, root, Pass);
         await IncludeOwnershipTests.RunAsync(request, root, Pass);

@@ -519,6 +519,14 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         }
     }
 
+    // 맵이 쓰는 agent는 본문을 해석해야 안다.
+    if (navigationChecked_) {
+        if (auto warned = navigation.WarnMissing(streaming.mapNavigation, navigation_.View());
+            !warned) {
+            return LevelCookFail(context, AssetDiagnosticCode::None, warned.Error());
+        }
+    }
+
     // 본문 Soft 쓰임을 쿠킹 색인으로 다시 분류한다(2.4절 — 저장과 같은 규칙).
     level_detail::LevelCookReferenceReader reader(context);
     for (const UniquePtr<level_detail::LevelEmbedSource>& source : embedding.sources) {

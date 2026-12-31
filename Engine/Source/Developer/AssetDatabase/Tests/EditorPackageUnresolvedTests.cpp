@@ -562,4 +562,49 @@ TEST(EditorPackageUnresolved_CopyJudgesWrittenFields) {
     CHECK(test.Refuses(BaseId));
 }
 
+// 판정하다 할당이 실패하면 끊긴 참조가 아니라 할당 실패로 알린다. 고친 참조라 다시 하면 저장된다.
+TEST(EditorPackageUnresolved_JudgingAllocationFailures) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    UnresolvedScene test(env);
+    REQUIRE(test.ready && Link(test.scene.set, LinkPlace::MapValue, test.Target(BaseId)));
+    REQUIRE(test.Reopen({"Base.rasset"}));
+    TaggedFailAllocator failing(env.allocator);
+    EditorPackageSet set(failing, test.scene.Config(env));
+    REQUIRE(set.Initialize() && set.Open(FixedId(LinkId)) && set.Open(FixedId(LeafId)));
+    REQUIRE(Link(set, LinkPlace::MapValue, RepresentativeOf(set, LeafId)));
+    const auto countFailures = [&](auto run) noexcept {
+        uint32 failures = 0;
+        for (uint64 attempt = 1;; ++attempt) {
+            AssetDiagnostic failure;
+            failing.FailOnAttempt(attempt);
+            auto done = run(failure);
+            const bool failed = failing.Failed();
+            failing.DisableFailure();
+            if (done && !failed) {
+                return failures;
+            }
+
+            if (!done) {
+                CHECK(done.Error() == ErrorCode::OutOfMemory &&
+                      failure.code == AssetDiagnosticCode::None &&
+                      failure.error == ErrorCode::OutOfMemory && failure.asset == FixedId(LinkId));
+                ++failures;
+            }
+        }
+    };
+    CHECK(countFailures([&](AssetDiagnostic& failure) noexcept {
+              return set.CheckWritable(FixedId(LinkId), &failure);
+          }) > 0);
+    CHECK(countFailures([&](AssetDiagnostic& failure) noexcept {
+              return set.Save(FixedId(LinkId), test.scene.lock, {}, nullptr, &failure);
+          }) > 0);
+
+    // 오류를 돌려주지 않는 물음은 판정하지 못한 것을 남은 것으로 본다.
+    failing.FailOnAttempt(1);
+    const PackageUnresolvedImport* left = set.FirstUnresolved(*set.Find(FixedId(LinkId)));
+    failing.DisableFailure();
+    CHECK(left != nullptr && set.FirstUnresolved(*set.Find(FixedId(LinkId))) == nullptr);
+}
+
 } // namespace editor_package_unresolved_tests_file

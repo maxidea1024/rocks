@@ -14,9 +14,6 @@ namespace rocks {
 
 namespace {
 
-// 알려진 WireType 범위다(Serialization/Record.h — 1..Text).
-constexpr uint32 FirstOverrideWireType = static_cast<uint32>(WireType::Bool);
-constexpr uint32 LastOverrideWireType = static_cast<uint32>(WireType::Text);
 // 내용 byte 합의 칸 크기다(Guid·U32·bool·enum).
 constexpr usize OverrideGuidBytes = sizeof(Guid);
 constexpr usize OverrideU32Bytes = sizeof(uint32);
@@ -31,8 +28,32 @@ enum class OverrideFailure : uint8 {
     DuplicateNode
 };
 
+// 알려진 WireType인지다. default를 두지 않아 새 WireType을 더하면 컴파일러가 이 자리를 알린다.
 bool KnownOverrideWire(uint32 wire) noexcept {
-    return wire >= FirstOverrideWireType && wire <= LastOverrideWireType;
+    switch (static_cast<WireType>(wire)) {
+    case WireType::Bool:
+    case WireType::U32:
+    case WireType::U64:
+    case WireType::I64:
+    case WireType::F32:
+    case WireType::F64:
+    case WireType::Guid:
+    case WireType::String:
+    case WireType::Bytes:
+    case WireType::Record:
+    case WireType::RecordList:
+    case WireType::SoftObjectReference:
+    case WireType::ValueArray:
+    case WireType::Optional:
+    case WireType::Set:
+    case WireType::Map:
+    case WireType::InstancedStruct:
+    case WireType::Text:
+    case WireType::PropertyBag:
+        return true;
+    }
+
+    return false;
 }
 
 // Guid 사슬 사전 순 비교다(-1·0·1).

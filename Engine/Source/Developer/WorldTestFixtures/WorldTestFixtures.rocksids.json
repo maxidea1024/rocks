@@ -2089,6 +2089,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::PrefabRange::high",
+      "id": "fae08502da684562afb5377eee3e221c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabRange::low",
+      "id": "f6650060ba884ec0be859047bec20eda",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabRangeComponent::range",
+      "id": "5a8268520b744cc3bc39efa24b169db9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::PrefabSoftActor::editorOnly",
       "id": "71efbae348594670b8ed2bd1efcfc74a",
       "aliases": [],
@@ -4095,6 +4116,20 @@
       "kind": "type",
       "name": "rocks::world_fixture::PrefabOverrideTag",
       "id": "e595ea82987a494989dddebfc597a14c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PrefabRange",
+      "id": "45bd6afcf82c4f6d9b7364a567043c18",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PrefabRangeComponent",
+      "id": "7a340c1596074ff7bdbfece4bc730ba6",
       "aliases": [],
       "retired": false
     },

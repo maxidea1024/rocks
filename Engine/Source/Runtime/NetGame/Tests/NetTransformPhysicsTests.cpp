@@ -308,6 +308,94 @@ TEST(NetTransform_WeldedCratesStayWelded) {
     CHECK(Read(second, other).weldRoot.IsNull());
 }
 
+// 이미 합친 것이 있는 상자를 다른 것에 합치다가 어디서 메모리가 모자라도, 이쪽의 용접은 서버의
+// 것과 같다. 합치지 못한 아래의 것이 풀린 채로 남는 때가 있다.
+TEST(NetTransform_FailedWeldsAreTold) {
+    uint32 split = 0;
+    bool isWhole = false;
+    for (uint32 attempt = 1; attempt < 200 && !isWhole; ++attempt) {
+        PhysicsLink link;
+        World& server = link.Server();
+        ObjectHandle crates[3];
+        for (uint32 index = 0; index < 3; ++index) {
+            crates[index] = link.AddCrate(Vec3d(0.0, 3.0 * Apart * index, Height));
+            ChangeBox(server, crates[index],
+                      [](BoxComponent& box) noexcept { box.SetEnableGravity(false); });
+        }
+
+        link.Settle();
+        Attach(server, crates[2], crates[1], true);
+        link.Settle();
+        REQUIRE(Read(server, crates[2]).weldRoot == RootOf(server, crates[1]));
+        MoveActor(server, crates[1], Vec3d(0.0, Apart, Height));
+        AttachmentRules rules = AttachmentRules::KeepWorldTransform();
+        rules.weldSimulatedBodies = true;
+        const ObjectHandle parent = RootOf(server, crates[0]);
+        link.server.objects.FailFromAttempt(attempt);
+        (void)server.With<SceneComponent>(
+            RootOf(server, crates[1]),
+            [&](SceneComponent& root) noexcept { return root.AttachTo(parent, rules); });
+        isWhole = link.server.objects.Attempts() < attempt;
+        link.server.objects.DisableFailure();
+        const Crate middle = Read(server, crates[1]);
+        const Crate last = Read(server, crates[2]);
+        split += !middle.weldRoot.IsNull() && last.weldRoot.IsNull() ? 1 : 0;
+        link.Settle(4);
+        for (uint32 index = 1; index < 3; ++index) {
+            const ObjectHandle here = Read(link.Client(), link.Remote(crates[index])).weldRoot;
+            const ObjectHandle there = Read(server, crates[index]).weldRoot;
+            CHECK(here.IsNull() == there.IsNull());
+            CHECK((there.IsNull() ||
+                   here == RootOf(link.Client(), link.Remote(server.GetOwningActor(there)))));
+        }
+    }
+
+    // 그런 때가 정말 있었고, 끝까지 가 보았다.
+    CHECK((isWhole && split != 0));
+}
+
+// 합친 것이 있는 상자를 떼다가 어디서 메모리가 모자라도, 떼어 낸 것 아래의 것이 앞의 body에 합쳐진
+// 채로 남지 않는다. 이쪽의 용접도 서버의 것과 같다.
+TEST(NetTransform_FailedUnweldsLeaveNothingBehind) {
+    bool isWhole = false;
+    for (uint32 attempt = 1; attempt < 200 && !isWhole; ++attempt) {
+        PhysicsLink link;
+        World& server = link.Server();
+        ObjectHandle crates[3];
+        for (uint32 index = 0; index < 3; ++index) {
+            crates[index] = link.AddCrate(Vec3d(0.0, Apart * index, Height));
+            ChangeBox(server, crates[index],
+                      [](BoxComponent& box) noexcept { box.SetEnableGravity(false); });
+        }
+
+        link.Settle();
+        const ObjectHandle first = RootOf(server, crates[0]);
+        Attach(server, crates[1], crates[0], true);
+        Attach(server, crates[2], crates[1], true);
+        link.Settle();
+        REQUIRE((Read(server, crates[1]).weldRoot == first &&
+                 Read(server, crates[2]).weldRoot == first));
+        link.server.objects.FailFromAttempt(attempt);
+        (void)server.With<SceneComponent>(
+            RootOf(server, crates[1]), [](SceneComponent& root) noexcept { return root.Detach(); });
+        isWhole = link.server.objects.Attempts() < attempt;
+        link.server.objects.DisableFailure();
+        const ObjectHandle last = Read(server, crates[2]).weldRoot;
+        CHECK(Read(server, crates[1]).weldRoot.IsNull());
+        CHECK((last.IsNull() || last == RootOf(server, crates[1])));
+        link.Settle(4);
+        for (uint32 index = 1; index < 3; ++index) {
+            const ObjectHandle here = Read(link.Client(), link.Remote(crates[index])).weldRoot;
+            const ObjectHandle there = Read(server, crates[index]).weldRoot;
+            CHECK(here.IsNull() == there.IsNull());
+            CHECK((there.IsNull() ||
+                   here == RootOf(link.Client(), link.Remote(server.GetOwningActor(there)))));
+        }
+    }
+
+    CHECK(isWhole);
+}
+
 // 놓은 상자는 받은 속도로 이쪽에서 이어 떨어진다. 용접된 것은 합쳐진 채로 함께 떨어진다.
 TEST(NetTransform_ReleasedCratesKeepFalling) {
     for (const bool stops : {false, true}) {

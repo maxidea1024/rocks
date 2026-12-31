@@ -8,6 +8,7 @@
 #include "../Preview/AnimationPreview.h"
 #include "../Preview/AnimationPreviewMeshBar.h"
 #include "../Preview/AnimationPreviewPanel.h"
+#include "../Preview/AnimationRelatedAssets.h"
 #include "../Preview/AnimationSkeletonPreferences.h"
 #include "AnimationBlendCommands.h"
 #include "AnimationBlendCreate.h"
@@ -31,6 +32,7 @@
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <Localization/Loc.h>
 #include <Object/NativeClass.h>
+#include <SkeletonView/RelatedAssetBar.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiCore/ThemeColors.h>
 #include <UiCore/VectorImageKey.h>
@@ -74,6 +76,7 @@ Result<void> AnimationBlendRegistration::Register(const Shell& shell,
     extensions_ = &shell.extensions;
     platform_ = shell.platform;
     viewports_ = shell.viewports;
+    relatedAssets_ = shell.relatedAssets;
     skeletons_ = &shell.skeletons;
     Result<void> ready = RegisterKinds(shell, lease);
     if (ready) {
@@ -113,6 +116,7 @@ void AnimationBlendRegistration::Release() noexcept {
     kind_.Reset();
     windows_.Clear();
     skeletons_ = nullptr;
+    relatedAssets_ = nullptr;
     viewports_ = nullptr;
     extensions_ = nullptr;
 }
@@ -273,7 +277,8 @@ Result<AssetEditorContent> AnimationBlendRegistration::Make(const AssetEditorArg
                                         .platform = platform_,
                                         .commandSet = commandSet_,
                                         .viewports = viewports_,
-                                        .skeletons = skeletons_});
+                                        .skeletons = skeletons_,
+                                        .relatedAssets = relatedAssets_});
     if (built) {
         built = KeepWindow(window);
     }
@@ -289,6 +294,7 @@ Result<AssetEditorContent> AnimationBlendRegistration::Make(const AssetEditorArg
         {.element = SharedPtr<ui::Element>(window->Docks()),
          .commands = window->Commands(),
          .docks = window->Docks(),
+         .toolBarEnd = SharedPtr<ui::Element>(window->RelatedAssets()),
          .release = Move(release),
          .confirmSave = Delegate<Result<void>(AssetEditorCloseReply&&)>::CreateLambda(
              [window](AssetEditorCloseReply&& reply) noexcept {
@@ -359,7 +365,13 @@ Result<void> AnimationBlendRegistration::FillToolBar(ui::ToolBarBuilder& bar,
 bool AnimationBlendRegistration::SelfCheck(ui::Element& content,
                                            const PanelSelfCheckContext& context) noexcept {
     if (const SharedPtr<AnimationBlendWindow> window = FindWindow(&content)) {
-        return window->SelfCheck(context);
+        const bool passed = window->SelfCheck(context);
+        // 기록이 없는 셸에는 줄이 없다.
+        return (relatedAssets_ == nullptr ||
+                CheckAnimationRelatedAssets(window->RelatedAssets(), window->Preview()->Panel(),
+                                            RelatedAssetKind::Animation,
+                                            AnimationBlendEditorName)) &&
+               passed;
     }
 
     Log::Error(LogEditorAnimation, "The blend editor self check got content it did not make");
