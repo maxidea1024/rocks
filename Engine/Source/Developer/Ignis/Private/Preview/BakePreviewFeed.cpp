@@ -70,10 +70,6 @@ Result<void> BakePreviewFeed::Start(World& world, const ContentHash& sceneRevisi
         return laidOut;
     }
 
-    if (auto listed = ListLevels(world, desc); !listed) {
-        return listed;
-    }
-
     if (auto sized = isReceived_.TryResize(layout_.units.Size()); !sized) {
         return sized;
     }
@@ -97,25 +93,31 @@ Result<void> BakePreviewFeed::Start(World& world, const ContentHash& sceneRevisi
         return Result<void>::Failure(begun.Error());
     }
 
+    if (auto listed = SetLevels(world, *begun.Value()); !listed) {
+        registry->EndPreview();
+        return listed;
+    }
+
     cancel_ = Move(linked.Value());
     serial_ = begun.Value()->Serial();
     targetSamples_ = ignis::BakeTargetSamples(extracted_->scene.settings);
     return Result<void>::Success();
 }
 
-Result<void> BakePreviewFeed::ListLevels(World& world, LightmapPreviewDesc& desc) const noexcept {
+Result<void> BakePreviewFeed::SetLevels(World& world, LightmapPreview& preview) const noexcept {
+    Array<ObjectHandle> levels(detail::IgnisAllocator());
     for (const AssetId& asset : extracted_->publishLevels) {
         const ObjectHandle level = bake_session::FindLevelByAsset(world, asset);
         if (level.IsNull()) {
             continue;
         }
 
-        if (auto pushed = desc.levels.TryPushBack(level); !pushed) {
+        if (auto pushed = levels.TryPushBack(level); !pushed) {
             return pushed;
         }
     }
 
-    return Result<void>::Success();
+    return preview.SetLevels(levels.View());
 }
 
 void BakePreviewFeed::Connect(BakeWorkerRunDesc& desc) noexcept {

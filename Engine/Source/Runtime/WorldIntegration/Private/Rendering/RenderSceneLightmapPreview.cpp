@@ -93,7 +93,7 @@ Result<bool> RenderSceneLightmapPreview::PrepareImages(LightmapPreview& source,
                                                        RenderSceneConnection& connection) noexcept {
     const usize atlasCount = source.Desc().atlases.Size();
     if (levels_.IsEmpty()) {
-        if (auto copied = levels_.TryAppend(source.Desc().levels.View()); !copied) {
+        if (auto copied = levels_.TryAppend(source.Levels()); !copied) {
             return Result<bool>::Failure(copied.Error());
         }
     }

@@ -161,10 +161,12 @@ struct PreviewRig {
         const bool isFilled =
             entry.staticLights.TryPushBack(spec.lightKey).IsOk() &&
             (blocker.IsNull() || entry.staticLights.TryPushBack(blocker).IsOk()) &&
-            desc.entries.TryPushBack(Move(entry)).IsOk() && desc.levels.TryPushBack(level).IsOk() &&
+            desc.entries.TryPushBack(Move(entry)).IsOk() &&
             desc.staticLights.TryPushBack(spec.lightKey).IsOk() &&
             desc.atlases.TryPushBack(LightmapPreviewDesc::AtlasSize{width, height}).IsOk();
-        return isFilled && lit.scene.registry->BeginPreview(Move(desc)).IsOk();
+        auto begun = isFilled ? lit.scene.registry->BeginPreview(Move(desc))
+                              : Result<LightmapPreview*>::Failure(ErrorCode::OutOfMemory);
+        return begun && begun.Value()->SetLevels(Span<const ObjectHandle>(&level, 1)).IsOk();
     }
 
     LightmapPreview* Preview() noexcept {

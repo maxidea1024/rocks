@@ -96,7 +96,8 @@ private:
 
     Result<void> Start(World& world, const ContentHash& sceneRevision, StringView outDirectory,
                        const CancelToken& cancel) noexcept;
-    Result<void> ListLevels(World& world, LightmapPreviewDesc& desc) const noexcept;
+    // 굽는 Level을 preview에 알린다.
+    Result<void> SetLevels(World& world, LightmapPreview& preview) const noexcept;
     // world에 있는 이 굽기의 미리보기다. 없으면 null이다.
     LightmapPreview* Find(World* world) const noexcept;
     // batch_를 preview에 옮긴다. MaximumTexelsPerUpdate에서 멈추면 다음에 이어 간다.
