@@ -60,7 +60,9 @@ VS5에서 하는 일이다. 앞 장들이 만든 조각(맵 목록, 페이지 �
 - 표를 지우는 일은 프레임의 처음에 한 번이고 맵 자료를 복사하기 전이다.
 - 페이지를 관리하고 그리는 pass들은 지금처럼 따로 올린 맵 자료를 목록의 번호로 읽는다. 표에 쓰는 pass가 같은 버퍼를 읽는 자원으로 함께 묶을 수 없기 때문이다. 요청 pass는 표에 쓰지 않으므로 읽는 버퍼를 묶는다. 광원 자료에 있는 번호가 읽는 쪽 번호이기 때문이다.
 
-버퍼 이름의 자리는 `VirtualShadowPages`(22)와 `VirtualShadowPool`(23)이다. Forward 조명을 정점에서 셈하는 반투명이 있으므로 정점과 픽셀 두 단계에 묶는다. 가상 그림자를 쓰지 않는 화면에는 맵 하나보다 작은 빈 버퍼와 1 × 1 × 2 풀(`CreateEmptyShadowPool`)을 묶는다.
+읽는 자원 둘은 `VirtualShadowReads`(`Renderer/VirtualShadowReads.h`)로 묶어 pass마다 넘긴다. 메시 pass에서는 버퍼에만 이름의 자리가 필요하다(`VirtualShadowPagesSlot` = 22, `forwardLight_virtualShadowPages`). 풀은 텍스처라 파라미터의 이름으로 묶인다. Forward 조명을 정점에서 셈하는 반투명이 있으므로 정점과 픽셀 두 단계에 묶는다.
+
+가상 그림자를 쓰지 않는 화면에는 맵 하나보다 작은 빈 버퍼(`CreateEmptyVirtualShadowReads`)를 묶고 풀은 비워 둔다. 묶지 않은 텍스처는 장치가 1 × 1 대체 텍스처로 채우지만, 묶지 않은 버퍼는 그리기를 통째로 건너뛰게 하기 때문이다. 그래서 `pages`가 null이면 pass를 여는 함수가 InvalidArgument를 준다. 한 화면 안에서도 `addVirtualShadows`보다 먼저 여는 pass는 빈 것을 받는다.
 
 **없는 맵을 읽지 않기.** 읽는 함수는 먼저 버퍼의 크기(`GetDimensions`)로 그 맵 번호가 버퍼 안에 있는지 본다. 없으면 막히지 않음이다. 실패한 프레임(8.6절)에는 광원 자료의 음수가 남아 있는데 버퍼는 비어 있기 때문이다. 범위 밖의 읽기가 0이라는 약속은 장치마다 다르고 Vulkan에는 없다.
 
@@ -141,6 +143,8 @@ struct VirtualShadowQuery {
     float3 normal;
     // 화면의 깊이다. 화소의 크기를 구한다.
     float viewDepth;
+    // 점을 법선 쪽으로 법선 치우침만큼 민다. 투과를 재는 점은 밀지 않는다.
+    bool pushes;
     // 거친 페이지만 읽는다.
     bool coarse;
     // 단계를 고르는 점과 투영하는 점의 차이다(8.4절). 이번 화면의 표를 읽으면 0이다.
@@ -202,6 +206,8 @@ VirtualShadowSample SampleVirtualShadow(uint firstMap, uint lightKind, VirtualSh
 | 구름, 구름의 대기 원근, 하늘 대기(지금 화면) | 광선 위의 점 | 예 | `AtmosphereOpaqueShadow.rsh`를 넣는 pass의 파라미터 |
 | 대기의 화면별 LUT, 하늘빛 capture의 구름 | 광선 위의 점 | 예, 지난 표 | 같다 |
 
+- 반투명 조명 부피의 주입 항목은 가상 그림자를 읽는 광원마다 하나다(방향광도 단으로 나누지 않는다). 항목의 선택 bit 17(`TranslucencyLightingVolumeInjectEntryVirtualShadow`)이 그 표지이고 그림자 선택은 0이다. 이 광원은 묶음(batch)에 들지 않는다.
+- 이종 볼륨 그림자 맵은 atlas의 그림자 view에서 범위와 투영을 얻는다. 가상 그림자로 읽는 광원은 atlas에 view가 없으므로, 같은 식으로 만든 view를 atlas에 넣지 않고 넘긴다(`Renderer::AddVirtualShadowShapes`).
 - `AtmosphereOpaqueShadow`의 입력 `source`는 float4 하나다. x가 음수면 가상 그림자이고 값은 `−(읽는 쪽 번호 + 1)`이다. 이때 yz(거리 fade)는 0이다. 차이 둘(8.4절)을 더 받는다.
 - 머티리얼 셰이더의 반투명 갈래는 Forward+와 Deferred가 함께 쓴다. 셰이더를 나누지 않는다(VSD5).
 - Forward+의 불투명 pass도 머티리얼 셰이더지만 가상 그림자를 읽는 코드를 넣지 않는다(VSD3). pass가 정하는 매크로로 가른다.

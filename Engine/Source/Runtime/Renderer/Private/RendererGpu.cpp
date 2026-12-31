@@ -9424,6 +9424,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         return Result<void>::Success();
     };
+    // 지금 화면의 뒤쪽 pass가 묶는 가상 그림자의 표와 풀이다. 쓰지 않거나 그리지 못한 화면은 빈
+    // 것이다.
+    VirtualShadowReads emptyVirtualShadows;
+    VirtualShadowReads viewVirtualShadows;
+    if (auto empty = CreateEmptyVirtualShadowReads(graph); empty) {
+        emptyVirtualShadows = empty.Value();
+    } else {
+        return Result<void>::Failure(empty.Error());
+    }
+
     // 화면 하나의 가상 그림자다: 페이지를 요청하고, 새 페이지에 그리고, 화면을 닫는다. 실패하면 이
     // 프레임의 남은 화면도 그리지 않고 다음 프레임부터 그림자 atlas를 쓴다(8.6절).
     const auto addVirtualShadows = [&](uint32 number, const VirtualShadowViewInputs& inputs,
@@ -9452,7 +9462,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         if (!drawn) {
             virtualShadows_.Fail();
             renderer_->VirtualShadows().MarkUnavailable(stage, ErrorCodeName(drawn.Error()));
+            return;
         }
+
+        viewVirtualShadows.pages = target.Value().pool->virtualShadowTable.view;
+        viewVirtualShadows.pool = target.Value().pages.depths;
     };
     const auto addShadowGroup = [&](uint32 groupIndex) noexcept -> Result<void> {
         shadowAtlas = GraphTexture{};
@@ -9890,37 +9904,38 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             addPolyteShadows(shadowAtlas, polyteTiles.View());
+        }
 
-            // 물체별 반투명 그림자 깊이(52.12절 TLV6c2 — UE RenderTranslucencyShadowDepths):
-            // atlas마다 RGBA16F 두 장을 0으로 지우고 그림자마다 그 인스턴스의 반투명 section을 타일
-            // viewport에 덧셈으로 그린다. View 블록과 행렬은 view 0 카메라 기준이다.
-            const TranslucentShadowFrame& translucentFrame = renderer_->TranslucentShadows();
-            if (groupIndex == 0 && materials && translucentFrame.atlasCount > 0) {
-                auto viewZeroBlock = ViewConstantBlock(buffers, 0);
-                if (!viewZeroBlock) {
-                    return Result<void>::Failure(viewZeroBlock.Error());
-                }
+        // 물체별 반투명 그림자 깊이(52.12절 TLV6c2 — UE RenderTranslucencyShadowDepths):
+        // atlas마다 RGBA16F 두 장을 0으로 지우고 그림자마다 그 인스턴스의 반투명 section을 타일
+        // viewport에 덧셈으로 그린다. View 블록과 행렬은 view 0 카메라 기준이다. 광원이 모두 가상
+        // 그림자를 써서 atlas에 그릴 것이 없어도 돈다(Docs/Design/VirtualShadows 8.2절).
+        const TranslucentShadowFrame& translucentFrame = renderer_->TranslucentShadows();
+        if (groupIndex == 0 && materials && !views.IsEmpty() && translucentFrame.atlasCount > 0) {
+            auto viewZeroBlock = ViewConstantBlock(buffers, 0);
+            if (!viewZeroBlock) {
+                return Result<void>::Failure(viewZeroBlock.Error());
+            }
 
-                viewZeroCommitted = true;
-                // view 0 pass도 이 블록을 쓰므로 표본 수는 view 0 값이다(그림자 depth는 읽지
-                // 않는다).
-                ViewConstants viewZero = views[0].constants;
-                viewZero.msaaSampleCount = viewSampleCount(views[0]);
-                viewZeroSamples = viewZero.msaaSampleCount;
-                viewConstantSamples = viewZeroSamples;
-                if (auto set = viewZeroBlock.Value()->SetStruct(viewZero); !set) {
-                    return set;
-                }
+            viewZeroCommitted = true;
+            // view 0 pass도 이 블록을 쓰므로 표본 수는 view 0 값이다(그림자 depth는 읽지
+            // 않는다).
+            ViewConstants viewZero = views[0].constants;
+            viewZero.msaaSampleCount = viewSampleCount(views[0]);
+            viewZeroSamples = viewZero.msaaSampleCount;
+            viewConstantSamples = viewZeroSamples;
+            if (auto set = viewZeroBlock.Value()->SetStruct(viewZero); !set) {
+                return set;
+            }
 
-                if (auto committed = viewZeroBlock.Value()->Commit(device); !committed) {
-                    return committed;
-                }
+            if (auto committed = viewZeroBlock.Value()->Commit(device); !committed) {
+                return committed;
+            }
 
-                if (auto drawn = addTranslucentShadowDepth(viewZeroBlock.Value(),
-                                                           views[0].view.cameraLocation);
-                    !drawn) {
-                    return drawn;
-                }
+            if (auto drawn =
+                    addTranslucentShadowDepth(viewZeroBlock.Value(), views[0].view.cameraLocation);
+                !drawn) {
+                return drawn;
             }
         }
 
@@ -10152,6 +10167,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     skyCloudShadow.importedTextures = &importedTextures;
     skyCloudShadow.sceneParameters = parameters;
     skyCloudShadow.shadowAtlas = sampledAtlas;
+    skyCloudShadow.virtualShadows = emptyVirtualShadows;
 
     if (auto prepared = PrepareSkyLight(device, handles, graph, cache, scene, buffers, retired,
                                         skySceneLuts, skySceneLutsReady, skyCloudShadow, sky);
@@ -11001,6 +11017,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             sampledAtlas = screenSampledAtlas;
         }
 
+        viewVirtualShadows = emptyVirtualShadows;
         recordingCaptureView = view.reflectionCapture;
         if (view.reflectionCapture && view.captureFace == 0) {
             captureDrawsPending = false;
@@ -12676,6 +12693,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             skyCloudShadow.sampling = skySampling.Value();
             skyCloudShadow.opaqueLightData = lightGridOutput.lightDataView;
             skyCloudShadow.opaqueShadowAtlas = sampledAtlas;
+            skyCloudShadow.opaqueVirtualShadows = viewVirtualShadows;
             // 구름 렌더 값의 공중 원근 Mie·Rayleigh 시작 거리 > 0이면 AP CS가 분리 볼륨도
             // 쓴다(44.5f절 VC6a2 — Renderer가 SkyAtmosphere 상수 마커를 같이 켠다).
             const bool separateMieRayleigh = (view.skyAtmosphereConstants.atmosphereFlags.x &
@@ -14999,6 +15017,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             lighting.lightData = lightGridOutput.lightDataView;
             lighting.lightGrid = lightGridOutput.gridView;
             lighting.shadowAtlas = sampledAtlas;
+            lighting.virtualShadows = viewVirtualShadows;
             lighting.skyLightCube = sky.cube;
             lighting.skyIrradiance = sky.irradiance;
             lighting.preintegratedGf = sky.preintegratedGf;
@@ -15127,6 +15146,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     TranslucencyLightingVolumeInjectInputs inject;
                     inject.lightData = lighting.lightData;
                     inject.shadowAtlas = lighting.shadowAtlas;
+                    inject.virtualShadows = lighting.virtualShadows;
                     inject.lightProfileAtlas = lighting.lightProfileAtlas;
                     inject.cloudShadowMaps[0] = lighting.cloudShadowMaps[0];
                     inject.cloudShadowMaps[1] = lighting.cloudShadowMaps[1];
@@ -16148,6 +16168,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             fogLighting.lightData = lightGridOutput.lightDataView;
             fogLighting.lightGrid = lightGridOutput.gridView;
             fogLighting.shadowAtlas = sampledAtlas;
+            fogLighting.virtualShadows = viewVirtualShadows;
             fogLighting.skyLightCube = sky.cube;
             fogLighting.skyIrradiance = sky.irradiance;
             fogLighting.preintegratedGf = sky.preintegratedGf;
@@ -16347,6 +16368,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             waterParameters->forwardLight.lightData.view = lightGridOutput.lightDataView;
             waterParameters->forwardLight.lightGrid.view = lightGridOutput.gridView;
             waterParameters->forwardLight.shadowAtlas.texture = sampledAtlas;
+            waterParameters->forwardLight.virtualShadowPages.view = viewVirtualShadows.pages;
+            waterParameters->forwardLight.virtualShadowPool.texture = viewVirtualShadows.pool;
+            DeclareVirtualShadowReads(viewVirtualShadows, graphics::ResourceAccess::SrvGraphics,
+                                      waterAccesses);
             waterParameters->forwardLight.skyLightCube.texture = sky.cube;
             waterParameters->forwardLight.skyLightCube.sampler =
                 SamplerOverride::Of(SkyLightCubeSampler());
@@ -16486,6 +16511,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 lighting.lightData = lightGridOutput.lightDataView;
                 lighting.lightGrid = lightGridOutput.gridView;
                 lighting.shadowAtlas = sampledAtlas;
+                lighting.virtualShadows = viewVirtualShadows;
                 lighting.skyLightCube = sky.cube;
                 lighting.skyIrradiance = sky.irradiance;
                 lighting.preintegratedGf = sky.preintegratedGf;
@@ -16508,6 +16534,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 물 뒤에 하늘을 그린다). 물 픽셀은 깊이가 있어 하늘을 받지 않는다.
         if (skyPassWanted) {
             skyPass.sceneColor = output.sceneColor;
+            skyPass.opaqueVirtualShadows = viewVirtualShadows;
             if (auto added = AddSkyAtmospherePass(graph, cache, *shaders_, skyAtmosphere_, skyPass);
                 !added) {
                 return added;
@@ -16636,6 +16663,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             volumeInputs.sceneDepth = depth.Value();
             volumeInputs.lightData = lightGridOutput.lightDataView;
             volumeInputs.shadowAtlas = sampledAtlas;
+            volumeInputs.virtualShadows = viewVirtualShadows;
             volumeInputs.distantSkyLightLut = skyDistantLight;
             volumeInputs.volumetricFogIntegrated = volumetricFogIntegrated;
             volumeInputs.shadows = heterogeneousVolumeShadows;
@@ -16938,6 +16966,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 traceInputs.lightGrid = lightGridOutput.gridView;
                 traceInputs.localLights = view.volumetricCloudSettings.localLightsSampling;
                 traceInputs.shadowAtlas = sampledAtlas;
+                traceInputs.virtualShadows = viewVirtualShadows;
                 traceInputs.aerialPerspective = skyAerialPerspective;
                 // 대기가 없으면 분리 볼륨 자리도 빈 볼륨이다(셰이더가 읽지 않는다).
                 traceInputs.aerialPerspectiveSeparated = skyAerialPerspectiveSeparated.IsNull()
@@ -17000,6 +17029,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
                     aerialResources.opaqueLightData = lightGridOutput.lightDataView;
                     aerialResources.opaqueShadowAtlas = sampledAtlas;
+                    aerialResources.opaqueVirtualShadows = viewVirtualShadows;
                     auto aerial = AddVolumetricCloudAerialPerspectivePass(
                         graph, cache, *shaders_, volumetricCloud_, highQualityInputs,
                         aerialResources);
@@ -17558,6 +17588,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             translucentParameters->forwardLight.lightData.view = lightGridOutput.lightDataView;
             translucentParameters->forwardLight.lightGrid.view = lightGridOutput.gridView;
             translucentParameters->forwardLight.shadowAtlas.texture = sampledAtlas;
+            translucentParameters->forwardLight.virtualShadowPages.view = viewVirtualShadows.pages;
+            translucentParameters->forwardLight.virtualShadowPool.texture = viewVirtualShadows.pool;
+            DeclareVirtualShadowReads(viewVirtualShadows, graphics::ResourceAccess::SrvGraphics,
+                                      translucentAccesses);
             translucentParameters->forwardLight.skyLightCube.texture = sky.cube;
             translucentParameters->forwardLight.skyLightCube.sampler =
                 SamplerOverride::Of(SkyLightCubeSampler());

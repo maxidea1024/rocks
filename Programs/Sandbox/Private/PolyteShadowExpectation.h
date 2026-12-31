@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/IntVector.h>
@@ -49,10 +50,28 @@ struct PolyteShadowTally {
 class PolyteShadowExpectation {
 public:
     static constexpr rocks::usize MaxSpheres = 16;
+    // 구가 없는 깊이다. 어떤 깊이보다도 크다.
+    static constexpr double Empty = rocks::NumericLimits<double>::Max();
+    // 줄인 메시가 처음 메시에서 벗어난 만큼(texel)이다.
+    static constexpr double ReducedMeshTexels = 1.5;
 
-    // spheres는 MaxSpheres개까지다. 이 맵에 그리지 않거나 닿지 않는 구는 뺀다.
+    // 광선 하나에서 그려진 표면의 z(cm, 광원에서 멀수록 크다)가 있을 수 있는 자리다. 표면은
+    // front보다 앞일 수 없고, back과 thick보다 뒤일 수 없다. thick은 voxel인 구의 것이라 작은
+    // 구멍으로 빠질 수 있다. back이 Empty면 비어 있어도 된다.
+    struct Range {
+        double front = Empty;
+        double back = Empty;
+        double thick = Empty;
+    };
+
+    // spheres는 MaxSpheres개까지다. 이 맵에 그리지 않거나 닿지 않는 구는 뺀다. meshTexels는 그린
+    // 메시가 처음 메시에서 벗어난 만큼이다. 줄이지 않은 메시는 0이다.
     PolyteShadowExpectation(const rocks::render::VirtualShadowMap& map, rocks::uint32 mip,
-                            rocks::Span<const PolyteShadowSphere> spheres) noexcept;
+                            rocks::Span<const PolyteShadowSphere> spheres,
+                            double meshTexels = ReducedMeshTexels) noexcept;
+
+    // 맵의 ndc를 지나는 광선의 답이다. 가까운 면보다 앞인 표면은 그 면에 눌린다.
+    Range RangeAt(const rocks::Vec2d& ndc, bool onlyStill) const noexcept;
 
     // texels는 페이지의 왼쪽 위 texel이고 다음 줄은 rowTexels 뒤다. 처음 틀린 몇 개는 찍는다.
     void Compare(rocks::IntVec2 page, rocks::uint32 layer, const rocks::uint32* texels,
@@ -70,6 +89,8 @@ private:
 
     // 광선이 반지름 radius인 구에 처음 닿는 z(cm)다. 닿지 않으면 Empty다.
     double FrontOf(const Ball& ball, double radius, const rocks::Vec2d& ndc) const noexcept;
+    // 직교 맵의 가장 가까운 z다. 원근 맵은 0이다.
+    double Nearest() const noexcept;
     // 풀의 값에서 z(cm)를 구한다. 비었으면 Empty다.
     double DepthOf(rocks::uint32 word) const noexcept;
 

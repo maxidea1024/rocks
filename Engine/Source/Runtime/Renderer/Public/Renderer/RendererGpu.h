@@ -134,6 +134,7 @@
 #include <Renderer/StaticShadowCaps.h>
 #include <Renderer/VolumeLightmapGpu.h>
 #include <Renderer/LightmapTexelBuffer.h>
+#include <Renderer/VirtualShadowReads.h>
 #include <Renderer/VolumeLightmapSamplesGpu.h>
 #include <Renderer/VolumeLightmapUploadPlan.h>
 #include <ShaderCore/ShaderType.h>
@@ -2269,6 +2270,8 @@ private:
         Array<ImportedTexture>* importedTextures = nullptr;
         const MeshPassParameters* sceneParameters = nullptr;
         GraphTexture shadowAtlas;
+        // 그 그림자가 가상 그림자일 때 읽는 표와 풀이다(Docs/Design/VirtualShadows 8.4절).
+        VirtualShadowReads virtualShadows;
     };
     Result<void> PrepareSkyLight(graphics::Device& device, RenderHandleTable& handles,
                                  RenderGraph& graph, PipelineCache& cache, RenderSceneId scene,
@@ -3499,6 +3502,8 @@ private:
         GraphTexture sceneDepth;
         GraphBufferView lightData;
         GraphTexture shadowAtlas;
+        // 가상 그림자의 표와 풀이다(Docs/Design/VirtualShadows 8.8절). 없는 화면도 빈 것을 준다.
+        VirtualShadowReads virtualShadows;
         // 먼 하늘빛 LUT와 볼륨 안개 적분 볼륨이다(47.5d절 HV5 — 안개 평가, 없는 view는 검정 LUT·빈
         // 볼륨).
         GraphTexture distantSkyLightLut;

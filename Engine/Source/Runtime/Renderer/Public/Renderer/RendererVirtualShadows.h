@@ -156,6 +156,8 @@ public:
     // 장면의 광원 행이 이 화면에서 쓰는 맵 목록의 광원 번호다. 가상 그림자를 쓰지 않으면
     // NoVirtualShadow다.
     uint32 LightOf(uint32 lightRow, usize viewIndex) const noexcept;
+    // 장면의 광원 행을 가상 그림자로 읽는 화면이 하나라도 있는가다.
+    bool IsRead(uint32 lightRow) const noexcept;
     // 작은 광원이 사라지는 몫이다(1이면 온전하다). LightOf가 준 번호를 받는다.
     float FadeOf(uint32 light) const noexcept;
 

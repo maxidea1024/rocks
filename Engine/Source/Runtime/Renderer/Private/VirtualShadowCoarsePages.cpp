@@ -7,9 +7,15 @@
 #include <Renderer/RenderView.h>
 #include <Renderer/VirtualShadowMapList.h>
 #include <Renderer/VirtualShadowProjection.h>
+#include <Shared/VirtualShadowLayout.h>
 #include <Shared/VirtualShadowPageLayout.h>
 
 namespace rocks::render {
+
+// 셰이더의 단은 반지름 2 cm(단 0)부터 센다.
+static_assert(virtual_shadow_layout::VirtualShadowFirstCoarseStep ==
+                  static_cast<uint32>(VirtualShadowFirstCoarseLevel),
+              "the shaders and the CPU must agree on the first coarse clipmap level");
 
 namespace virtual_shadow_coarse_pages {
 

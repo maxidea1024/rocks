@@ -15,6 +15,7 @@
 #include <Renderer/AlphaHoldout.h>
 #include <Renderer/FullscreenPixelShader.h>
 #include <Renderer/SkyAtmosphere.h>
+#include <Renderer/VirtualShadowReads.h>
 #include <Renderer/VolumetricCloudShadow.h>
 
 // sky atmosphere의 그래프 쪽이다(Docs/Design/Renderer 28.5절 RS5d2). 장면마다 transmittance·다중
@@ -90,6 +91,8 @@ struct SkyAtmosphereCloudShadow {
     // 포함)는 불투명 그림자를 드리우지 않아 비워 둔다.
     GraphBufferView opaqueLightData;
     GraphTexture opaqueShadowAtlas;
+    // 그 광원이 가상 그림자를 쓸 때 읽는 표와 풀이다(Docs/Design/VirtualShadows 8.8절).
+    VirtualShadowReads opaqueVirtualShadows;
 };
 
 // view 하나의 하늘 pass 입력이다(그래프 자원 — 같은 그래프의 것).
@@ -108,6 +111,8 @@ struct SkyAtmospherePassInputs {
     // 대기 광원의 불투명 그림자(53.6절 — 같은 ray march)가 읽는 view 광원 데이터와 그림자 atlas다.
     GraphBufferView opaqueLightData;
     GraphTexture opaqueShadowAtlas;
+    // 그 광원이 가상 그림자를 쓸 때 읽는 표와 풀이다(Docs/Design/VirtualShadows 8.8절).
+    VirtualShadowReads opaqueVirtualShadows;
     // view 사각형(픽셀)이다.
     IntVec2 viewRectMin;
     IntVec2 renderSize;

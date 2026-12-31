@@ -500,6 +500,12 @@ struct TranslucencyVolumeShadowViews {
     uint32 first = 0;
     uint32 count = 0;
     uint32 placed = 0;
+    // 가상 그림자를 읽는 광원이다. atlas의 view가 없다.
+    bool isVirtual = false;
+
+    bool HasShadow() const noexcept {
+        return placed != 0 || isVirtual;
+    }
 };
 
 constexpr uint32 TranslucencyVolumeMaxShadowViews = 32;
@@ -515,7 +521,8 @@ TranslucencyVolumeDecodeShadowViews(Span<const shader::ShaderFloat4> lightData,
 
     const shader::ShaderFloat4& d6 = lightData.Data()[base + 6];
     views.first = static_cast<uint32>(d6.x + 0.5f);
-    // 음수는 가상 그림자의 맵 번호다. atlas의 view가 없다.
+    // 음수는 가상 그림자의 맵 번호다.
+    views.isVirtual = d6.y < 0.0f;
     views.count = math::Min(static_cast<uint32>(math::Max(d6.y, 0.0f) + 0.5f),
                             TranslucencyVolumeMaxShadowViews);
     for (uint32 view = 0; view < views.count; ++view) {
@@ -665,6 +672,15 @@ TranslucencyVolumeLightFunctionSample(uint32 lightIndex, const Vec3d& position,
                                       const TranslucencyVolumeInjectOptions& options) noexcept {
     return options.samplers.lightFunction != nullptr
                ? options.samplers.lightFunction(options.samplers.context, lightIndex, position)
+               : 1.0;
+}
+
+// 가상 그림자의 가시도(콜백, 없으면 1)다. 그 표지가 없는 항목은 1이다.
+double TranslucencyVolumeVirtualShadow(const uint32* entry, const Vec3d& position,
+                                       const TranslucencyVolumeInjectOptions& options) noexcept {
+    const bool reads = (entry[7] & TranslucencyLightingVolumeInjectEntryVirtualShadow) != 0;
+    return reads && options.samplers.virtualShadow != nullptr
+               ? options.samplers.virtualShadow(options.samplers.context, entry[0], position)
                : 1.0;
 }
 
@@ -836,7 +852,7 @@ BuildTranslucencyLightingVolumeInjection(const TranslucencyLightingVolumeBounds&
                           lightData](const TranslucencyLightingVolumeLight& light) noexcept {
         return settings.batch && !light.directional &&
                (!light.rect || settings.accurateRectLights) &&
-               TranslucencyVolumeDecodeShadowViews(lightData, light.lightIndex).placed == 0 &&
+               !TranslucencyVolumeDecodeShadowViews(lightData, light.lightIndex).HasShadow() &&
                !TranslucencyVolumeHasHeterogeneousRecord(lightData, light.lightIndex);
     };
     const auto push = [&out](uint32 index, const IntVec3& min, const IntVec3& max,
@@ -896,7 +912,8 @@ BuildTranslucencyLightingVolumeInjection(const TranslucencyLightingVolumeBounds&
                 const uint32 shadowItems =
                     views.placed == 0 || !light.directional ? 1u : views.count;
                 for (uint32 view = 0; view < shadowItems; ++view) {
-                    uint32 shadow = 0;
+                    uint32 shadow =
+                        views.isVirtual ? TranslucencyLightingVolumeInjectEntryVirtualShadow : 0u;
                     if (views.placed != 0) {
                         if (light.directional && (views.placed & (1u << view)) == 0) {
                             continue;
@@ -1013,6 +1030,10 @@ TranslucencyVolumeInjectSample TranslucencyLightingVolumeInjectVoxel(
                 shadow += (baked - shadow) * ratio * ratio;
             }
 
+            if (options.directionalCsm) {
+                shadow *= TranslucencyVolumeVirtualShadow(entry, lightingPosition, options);
+            }
+
             // 광원 함수·구름·HV는 그림자 항에 곱한다(그림자 없는 directional도 — 52.8절).
             shadow *=
                 TranslucencyVolumeSeparateShadowFactors(entry[0], light, lightingPosition, options);
@@ -1101,6 +1122,7 @@ TranslucencyVolumeInjectSample TranslucencyLightingVolumeInjectVoxel(
                                                    light.invRadius, lightingPosition, options);
         }
 
+        shadow *= TranslucencyVolumeVirtualShadow(entry, lightingPosition, options);
         if (!batchedEntry) {
             // 따로 항목: 광원 함수(fade 없음)·HV는 조명 위치에서 그림자 항에 곱한다(52.8절).
             shadow *=

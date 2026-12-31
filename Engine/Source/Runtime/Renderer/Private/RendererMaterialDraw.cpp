@@ -36,6 +36,7 @@ graphics::PipelineBindingNames MeshPassBindingNames() noexcept {
     names.bufferViews[InstanceCustomDataSlot] = "sceneResources_instanceCustomData";
     names.writableTextures[VirtualTextureFeedbackSlot] = VirtualTextureFeedbackBoardName;
     names.bufferViews[LightmapTexelMarksSlot] = "lightmapTexelMarks";
+    names.bufferViews[VirtualShadowPagesSlot] = "forwardLight_virtualShadowPages";
     return names;
 }
 

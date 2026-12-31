@@ -19,6 +19,7 @@
 #include <Renderer/VirtualShadowMapList.h>
 #include <Renderer/VirtualShadowPageRun.h>
 #include <Renderer/VirtualShadowPagesGpu.h>
+#include <Renderer/VirtualShadowScreen.h>
 
 #if SANDBOX_POLYTE_BUILD
 namespace sandbox {
@@ -88,6 +89,14 @@ public:
 
     const rocks::render::VirtualShadowMapList& Maps() const noexcept {
         return maps_;
+    }
+
+    // 맵 자료에 실은 화면의 값이다.
+    rocks::render::VirtualShadowScreen Screen() const noexcept;
+
+    // 이 프레임에 요청한 페이지다.
+    rocks::Span<const rocks::render::VirtualShadowPageMark> Marks() const noexcept {
+        return marks_.View();
     }
 
     // 맵 목록이 준 광원의 번호와 그 광원의 맵이다.

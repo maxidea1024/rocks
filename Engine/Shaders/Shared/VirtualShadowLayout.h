@@ -18,6 +18,8 @@ ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapPages = 128u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapTexels = 16384u;
 // 마지막 mip은 페이지 하나다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMipCount = 8u;
+// 방향광의 이 단계부터 거친 페이지를 늘 둔다(3.4절). 화면의 면이 아닌 곳은 이 단계부터 읽는다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowFirstCoarseStep = 15u;
 
 // ---- 받는 곳 mask: 페이지마다 8 × 8칸, 64 bit다 ----
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMaskCells = 8u;

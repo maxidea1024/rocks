@@ -324,10 +324,10 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     }
 
     if (inputs.lightData.IsNull() || inputs.shadowAtlas.IsNull() ||
-        inputs.aerialPerspective.IsNull() || inputs.aerialPerspectiveSeparated.IsNull() ||
-        inputs.volumetricFogIntegrated.IsNull() || inputs.transmittanceLut.IsNull() ||
-        inputs.localFogVolumeData.IsNull() || inputs.localFogVolumeTiles.IsNull() ||
-        (inputs.localLights && inputs.lightGrid.IsNull())) {
+        inputs.virtualShadows.pages.IsNull() || inputs.aerialPerspective.IsNull() ||
+        inputs.aerialPerspectiveSeparated.IsNull() || inputs.volumetricFogIntegrated.IsNull() ||
+        inputs.transmittanceLut.IsNull() || inputs.localFogVolumeData.IsNull() ||
+        inputs.localFogVolumeTiles.IsNull() || (inputs.localLights && inputs.lightGrid.IsNull())) {
         return ResultType::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -517,7 +517,10 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     // 대기 광원 0 불투명 그림자(44.5d절 VC4b2)는 광원 데이터의 cascade 칸과 그림자 atlas를 읽는다.
     parameters->forwardLight.lightData.view = inputs.lightData;
     parameters->forwardLight.shadowAtlas.texture = inputs.shadowAtlas;
+    parameters->forwardLight.virtualShadowPages.view = inputs.virtualShadows.pages;
+    parameters->forwardLight.virtualShadowPool.texture = inputs.virtualShadows.pool;
     accesses.BufferView(inputs.lightData, srv).Texture(inputs.shadowAtlas, srv);
+    DeclareVirtualShadowReads(inputs.virtualShadows, srv, accesses);
     // 공중 원근(44.5f절 VC6a)은 view의 카메라 AP 볼륨을 읽는다.
     parameters->aerialPerspectiveVolume.texture = inputs.aerialPerspective;
     parameters->aerialPerspectiveSeparated.texture = inputs.aerialPerspectiveSeparated;

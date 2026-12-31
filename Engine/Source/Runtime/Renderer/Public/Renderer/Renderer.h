@@ -1392,6 +1392,12 @@ private:
     // view마다 반투명 그림자 표를 광원 데이터 뒤에 붙이고 View 상수·광원 칸 10.z·w를 적는다
     // (52.12절 TLV6c3·c4 — BuildTranslucentShadows 끝).
     Result<void> AppendTranslucentShadowTables(const RenderLightTable& lights) noexcept;
+    // viewIndex 화면이 가상 그림자로 읽고 볼륨 그림자를 드리우는 광원마다, atlas를 쓸 때와 같은
+    // 모양의 그림자 view(방향광은 단마다, spot은 하나, point는 면 여섯)를 shapes 뒤에 더한다.
+    // atlas에 넣지 않고 이종 볼륨 그림자 맵의 범위와 투영만
+    // 정한다(Docs/Design/VirtualShadows 8.8절). 오류: 할당 실패.
+    Result<void> AddVirtualShadowShapes(const RenderLightTable& lights, usize viewIndex,
+                                        Array<ShadowViewSetup>& shapes) const noexcept;
     // view마다 HV 그림자 맵을 만들고 기록을 광원 데이터 뒤에 붙인다(47.5e절 HV6a —
     // RendererHeterogeneousVolumeShadow.cpp, BuildShadows 뒤).
     Result<void> BuildHeterogeneousVolumeShadows(const RenderScene& scene) noexcept;

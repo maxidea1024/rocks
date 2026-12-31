@@ -70,6 +70,9 @@ inline constexpr uint32 PolyteAttachmentsSlot = 19;
 // 가상 그림자의 풀에도 그리는 그림자 셰이더만 읽는다(Docs/Design/VirtualShadows 5.6절).
 inline constexpr uint32 VirtualShadowMapsSlot = 20;
 inline constexpr uint32 VirtualShadowTableSlot = 21;
+// 가상 그림자의 페이지 표다(ForwardLightResources::virtualShadowPages — 같은 문서 8.3절). 반투명,
+// 물, 구름, 이종 볼륨이 읽는다.
+inline constexpr uint32 VirtualShadowPagesSlot = 22;
 // 지형 정점 입력의 heightmap 텍스처·샘플러 이름이다(TerrainVertexFetch.rsh — 그리기마다 묶는다).
 inline constexpr StringView TerrainHeightmapName("TerrainHeightmap");
 inline constexpr StringView TerrainHeightmapSamplerName("TerrainHeightmapSampler");

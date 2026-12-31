@@ -56,21 +56,34 @@ Result<void> Renderer::BuildTranslucentShadows(const RenderScene& scene,
     const RenderLightTable& lights = scene.Lights();
     const Span<const RenderViewResult> views = Views();
 
-    // 그림자 광원(이번 프레임 배치된 그림자 view가 있는 광원 — 그림자 목록 순서, 중복 없음)이다.
+    // 그림자 광원(이번 프레임 배치된 그림자 view가 있는 광원 — 그림자 목록 순서, 중복 없음)이고, 그
+    // 뒤에 가상 그림자로만 읽는 광원(행 순)이다.
     Array<uint32> lightRows(*allocator_);
-    for (const ShadowViewSetup& setup : shadows_.GroupViews(0)) {
-        if (!setup.placed || !lights.Desc(setup.lightRow).castTranslucentShadows) {
-            continue;
+    const auto addLight = [&lights, &lightRows](uint32 lightRow) noexcept -> Result<void> {
+        if (!lights.Desc(lightRow).castTranslucentShadows) {
+            return Result<void>::Success();
         }
 
-        bool seen = false;
         for (const uint32 row : lightRows) {
-            seen = seen || row == setup.lightRow;
+            if (row == lightRow) {
+                return Result<void>::Success();
+            }
         }
 
-        if (!seen) {
-            if (auto pushed = lightRows.TryPushBack(setup.lightRow); !pushed) {
-                return pushed;
+        return lightRows.TryPushBack(lightRow);
+    };
+    for (const ShadowViewSetup& setup : shadows_.GroupViews(0)) {
+        if (setup.placed) {
+            if (auto added = addLight(setup.lightRow); !added) {
+                return added;
+            }
+        }
+    }
+
+    for (uint32 row = 0; virtualShadows_.HasReaders() && row < lights.RowCount(); ++row) {
+        if (lights.IsRowAlive(row) && virtualShadows_.IsRead(row)) {
+            if (auto added = addLight(row); !added) {
+                return added;
             }
         }
     }

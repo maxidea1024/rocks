@@ -845,12 +845,21 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
             shadow = shader::ShaderFloat4{0.0f, 0.0f, 0.0f, 0.0f};
         }
 
-        if (farCascadeFound) {
+        // 이 화면이 그 광원을 가상 그림자로 읽으면 단이 없다. 맵 번호를 적는다(음수 —
+        // Docs/Design/VirtualShadows 8.4절).
+        const uint32 virtualSun =
+            hasDirectional ? virtualShadows_.LightOf(chosen, viewIndex) : NoVirtualShadow;
+        if (virtualSun != NoVirtualShadow || farCascadeFound) {
             const ShadowDistanceFade fade = ComputeShadowDistanceFade(
                 ShadowedLight(lights.Desc(chosen), shadowSettings_, result), shadowSettings_);
-            const shader::ShaderFloat4 shadow{static_cast<float>(farCascadeAt),
-                                              static_cast<float>(fade.scale),
-                                              static_cast<float>(fade.offset), 1.0f};
+            const shader::ShaderFloat4 shadow =
+                virtualSun != NoVirtualShadow
+                    ? shader::ShaderFloat4{ForwardLightVirtualShadowValue(
+                                               virtualShadows_.Maps()->FirstReadMap(virtualSun)),
+                                           0.0f, 0.0f, 1.0f}
+                    : shader::ShaderFloat4{static_cast<float>(farCascadeAt),
+                                           static_cast<float>(fade.scale),
+                                           static_cast<float>(fade.offset), 1.0f};
             if (result.volumetricCloud && cloudOpaqueShadow) {
                 result.volumetricCloudConstants.cloudOpaqueShadow = shadow;
             }

@@ -38,6 +38,12 @@
 //                                             // 10.y ≥ 0인 광원 기여에 이종 볼륨 그림자 맵 표본을 곱한다,
 //                                             // Beer 텍스처 heterogeneousVolumeShadowMaps·짝 샘플러와 AVSM
 //                                             // 버퍼 heterogeneousVolumeShadowAvsm)
+//   #define DIRECT_LIGHTING_VIRTUAL_SHADOWS 1 // 가상 그림자의 광원을 읽는 pass(Docs/Design/VirtualShadows 8.8절). 풀에
+//                                             // 그리지 않는 형식에서는 켜도 읽지 않는다. 자원 이름 둘을 함께 정한다:
+//   #define DIRECT_LIGHTING_VIRTUAL_SHADOW_PAGES forwardLight_virtualShadowPages // 페이지 표와 맵 자료
+//   #define DIRECT_LIGHTING_VIRTUAL_SHADOW_POOL forwardLight_virtualShadowPool   // 깊이의 풀
+//   #define DIRECT_LIGHTING_SHADOW_VOLUME 1   // 면이 아니라 부피 속의 점을 비추는 pass만. 가상 그림자의 거친 페이지를
+//                                             // 읽고 면의 치우침을 쓰지 않는다
 //   #include "/Engine/Private/Lighting/DirectLighting.rsh"
 //
 // 사용 예(Deferred 조명 pass — 해독한 GBuffer 표면):
@@ -107,6 +113,18 @@
 #define DIRECT_LIGHTING_ATMOSPHERE_TRANSMITTANCE 0
 #endif
 
+#ifndef DIRECT_LIGHTING_VIRTUAL_SHADOWS
+#define DIRECT_LIGHTING_VIRTUAL_SHADOWS 0
+#endif
+
+#ifndef DIRECT_LIGHTING_SHADOW_VOLUME
+#define DIRECT_LIGHTING_SHADOW_VOLUME 0
+#endif
+
+#include "/Engine/Private/VirtualShadow/VirtualShadowFormat.rsh"
+// 이 셰이더가 가상 그림자를 읽는가다.
+#define DIRECT_LIGHTING_READS_VIRTUAL_SHADOWS (DIRECT_LIGHTING_VIRTUAL_SHADOWS && VIRTUAL_SHADOW_POOL_FORMAT)
+
 #if DIRECT_LIGHTING_ATMOSPHERE_TRANSMITTANCE
 #include "/Engine/Private/Lighting/AtmosphereTransmittance.rsh"
 #endif
@@ -172,6 +190,11 @@ static const float EyeSubsurfaceShadowDensity = 1.0;
 #include "/Engine/Private/Lighting/ForwardLightData.rsh"
 #include "/Engine/Private/Lighting/ForwardLightGrid.rsh"
 #include "/Engine/Private/Shadow/PointShadowFace.rsh"
+#if DIRECT_LIGHTING_READS_VIRTUAL_SHADOWS
+#define VIRTUAL_SHADOW_MAPS DIRECT_LIGHTING_VIRTUAL_SHADOW_PAGES
+#define VIRTUAL_SHADOW_POOL DIRECT_LIGHTING_VIRTUAL_SHADOW_POOL
+#include "/Engine/Private/VirtualShadow/VirtualShadowSampling.rsh"
+#endif
 
 // 그림자 view 데이터의 view당 float4 수다(Renderer/ShadowSetup.h ShadowViewFloat4Count — 26.7절).
 static const uint ShadowViewFloat4Count = 9u;
@@ -243,6 +266,10 @@ struct ForwardLight {
 #if DIRECT_LIGHTING_RAY_SHADOWS
     // 광선 추적 그림자 마스크의 층 + 1이다(0이면 그림자 맵을 읽는다).
     uint rayShadowLayer;
+#endif
+#if DIRECT_LIGHTING_READS_VIRTUAL_SHADOWS
+    // 가상 그림자의 첫 맵 번호 + 1이다. 0이면 그림자 atlas를 읽는다.
+    uint virtualShadow;
 #endif
 #if DIRECT_LIGHTING_VOLUMETRIC
     // 볼륨 안개 산란 배율(칸 10.x)과 볼륨 안개 그림자(표지 bit 2 — Renderer 40.5b절 VF2)다.
@@ -320,6 +347,9 @@ ForwardLight LoadForwardLight(uint index) {
 #endif
 #if DIRECT_LIGHTING_RAY_SHADOWS
     light.rayShadowLayer = ForwardLightRayShadowLayer(DIRECT_LIGHTING_LIGHT_DATA[base + 9u].w);
+#endif
+#if DIRECT_LIGHTING_READS_VIRTUAL_SHADOWS
+    light.virtualShadow = ForwardLightVirtualShadow(d6.y);
 #endif
 #if DIRECT_LIGHTING_VOLUMETRIC
     light.volumetricScatteringIntensity = DIRECT_LIGHTING_LIGHT_DATA[base + 10u].x;
@@ -1475,6 +1505,61 @@ ForwardStaticShadow EvaluateForwardStaticShadow(ForwardLight light, ShadingParam
     return result;
 }
 
+#if DIRECT_LIGHTING_READS_VIRTUAL_SHADOWS
+// 가상 그림자의 가시도다(Docs/Design/VirtualShadows 8.7절). x는 표면, y는 투과다. 투과는 atlas의 값과 뜻이 같다: opticalDepth면
+// 부호화한 광학 깊이, 밀도가 있으면 막은 물체까지의 투과율, 없으면 spot과 directional은 1이고 point와 rect는 x다.
+float2 ForwardVirtualShadowTerms(ForwardLight light, float3 P, float3 N, float viewDepth, float subsurfaceDensity,
+                                 ForwardProfileTransmission transmission, bool opticalDepth) {
+    const bool isPoint = light.kind == ForwardLightKindPoint || light.kind == ForwardLightKindRect;
+    // 두께는 표면과 다른 점에서 재므로 필요한 화소만 한 번 더 읽는다.
+    const bool measures = opticalDepth || (subsurfaceDensity >= 0.0 && !isPoint);
+    float2 visibility = float2(1.0, 1.0);
+    // 읽는 자리는 하나다. 함수를 부르는 자리마다 코드가 펼쳐진다.
+    [loop] for (uint index = 0u; index < (measures ? 2u : 1u); ++index) {
+        const bool isSurface = index == 0u;
+        VirtualShadowQuery query = MakeVirtualShadowQuery(P, float3(0.0, 0.0, 0.0), viewDepth);
+#if DIRECT_LIGHTING_SHADOW_VOLUME
+        query.coarse = true;
+#else
+        if (isSurface) {
+            query.normal = N;
+            query.pushes = true;
+        }
+#endif
+        if (!isSurface && opticalDepth) {
+            // atlas의 두께와 같은 점이다: 원근 그림자 한 장은 화면에서 줄인 위치, 여섯 면은 법선 안쪽이다.
+            query.position = isPoint ? P - N * transmission.normalScale : transmission.shrunkPosition;
+        }
+
+        const VirtualShadowSample found = SampleVirtualShadow(light.virtualShadow - 1u, light.kind, query);
+        if (isSurface) {
+            visibility.x = found.occluded ? 1.0 - light.shadowFade : 1.0;
+            visibility.y = isPoint ? visibility.x : 1.0;
+        } else if (!opticalDepth) {
+            visibility.y = lerp(1.0, exp(-found.distance * subsurfaceDensity), light.shadowFade);
+        } else if (found.found) {
+            const bool scales = isPoint && !transmission.measuresThickness;
+            const float extinction =
+                transmission.params.extinctionScale * (scales ? SubsurfacePointExtinctionScale : 1.0);
+            const float NoL = isPoint ? saturate(dot(normalize(P - light.position), N)) : 1.0;
+            // 막은 것이 없으면 atlas의 빈 texel과 같이 가장 얇은 값이다.
+            const float thinnest = SubsurfaceOpticalDepthMin + SubsurfaceOpticalDepthOffset;
+            const float depth = found.occluded ? SubsurfaceOpticalDepth(0.0, found.distance, extinction,
+                                                                        transmission.normalScale, NoL)
+                                               : thinnest;
+            const float encoded = 1.0 - depth / SubsurfaceMaxTransmissionProfileDistance;
+            visibility.y =
+                isPoint ? encoded
+                        : lerp(1.0, transmission.measuresThickness ? encoded : encoded * encoded, light.shadowFade);
+        } else {
+            visibility.y = 1.0;
+        }
+    }
+
+    return visibility;
+}
+#endif
+
 // 광원의 그림자 가시도다(26.7절 — x 표면, y SSS). directional은 view 깊이로 단을 고르고 전환 구간은 다음 단과
 // 섞으며(두 단 모두 sharpen·제곱·fade를 마친 값 — UE BlendFactor, SSS 값도 같은 섞기) 마지막 단은 FadePlane부터
 // 1로 사라진다. point는 주축으로 면을 고르고 SSS 값은 표면 그림자다(UE MainOnePassPointLightPS — point 광원
@@ -1493,11 +1578,22 @@ float3 ForwardLightShadowTerms(ForwardLight light, float3 P, float3 N, float vie
     const uint objects = objectReceiver != ObjectShadowReceiverNone ? light.objectShadowCount : 0u;
     const bool directional = light.kind == ForwardLightKindDirectional;
     const float missing = directional ? lerp(1.0, baked.shadow, baked.fade) : baked.shadow;
+    float2 shadow = float2(1.0, 1.0);
+#if DIRECT_LIGHTING_READS_VIRTUAL_SHADOWS
+    // 구운 mask를 쓰는 광원은 가상 그림자를 쓰지 않으므로 정적 항이 없다(VirtualShadows VSD4).
+    const bool isVirtual = light.virtualShadow != 0u;
+    if (isVirtual) {
+        shadow = ForwardVirtualShadowTerms(light, P, N, viewDepth, subsurfaceDensity, transmission, opticalDepth);
+    }
+
+    if (isVirtual && objects == 0u) {
+        return shadow.xyy;
+    }
+#endif
     if (light.shadowCount + objects == 0u) {
         return float3(missing, 1.0, missing);
     }
 
-    float2 shadow = float2(1.0, 1.0);
     // 정적 항이다(x 표면, y SSS). mask는 두께가 아니므로 thickness에 들지 않는다.
     float2 baseline = float2(baked.shadow, baked.shadow);
     float thickness = 1.0;

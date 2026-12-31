@@ -74,7 +74,7 @@ inline bool CollectFrameShaders(Array<const shader::ShaderTypeDesc*>& out) noexc
 // 셰이더 하나가 실제로 묶는 상수와 자원이다(root 상수도 적혀 있을 수 있다).
 struct ShaderResourceNames {
     StringView type;
-    StringView names[16];
+    StringView names[17];
 };
 
 // 파라미터 묶음 하나를 여럿이 나눠 쓰는 셰이더는 저마다 묶음의 일부만 읽는다. 실제 컴파일은
@@ -88,12 +88,13 @@ inline constexpr ShaderResourceNames CompiledResources[] = {
      {"View", "SkyAtmosphere", "cloudShadowMaps_map0Sampler", "cloudShadowMaps_map1Sampler",
       "cloudSkyAoMapSampler", "transmittanceLut", "multiScatteringLut", "cloudShadowMaps_map0",
       "cloudShadowMaps_map1", "cloudShadowSamplingData", "cloudSkyAoMap", "opaqueShadowLightData",
-      "opaqueShadowAtlas", "lutTarget"}},
+      "opaqueShadowAtlas", "opaqueShadowPages", "opaqueShadowPool", "lutTarget"}},
     {"SkyAerialPerspectiveVolumeCompute",
      {"View", "SkyAtmosphere", "cloudShadowMaps_map0Sampler", "cloudShadowMaps_map1Sampler",
       "cloudSkyAoMapSampler", "transmittanceLut", "multiScatteringLut", "cloudShadowMaps_map0",
       "cloudShadowMaps_map1", "cloudShadowSamplingData", "cloudSkyAoMap", "opaqueShadowLightData",
-      "opaqueShadowAtlas", "volumeTarget", "volumeTargetSeparated"}},
+      "opaqueShadowAtlas", "opaqueShadowPages", "opaqueShadowPool", "volumeTarget",
+      "volumeTargetSeparated"}},
     {"SkyDistantLightLutCompute",
      {"SkyAtmosphere", "transmittanceLut", "multiScatteringLut", "lutTarget"}},
     {"SkyCaptureCompute",

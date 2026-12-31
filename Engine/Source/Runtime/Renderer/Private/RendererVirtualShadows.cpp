@@ -132,6 +132,16 @@ uint32 RendererVirtualShadows::LightOf(uint32 lightRow, usize viewIndex) const n
     return NoVirtualShadow;
 }
 
+bool RendererVirtualShadows::IsRead(uint32 lightRow) const noexcept {
+    for (const Light& light : lights_) {
+        if (light.row == lightRow && light.readers != 0) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 float RendererVirtualShadows::FadeOf(uint32 light) const noexcept {
     return lights_[light].fade;
 }

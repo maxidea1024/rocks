@@ -1,6 +1,5 @@
 #include "PolyteShadowExpectation.h"
 
-#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
@@ -17,12 +16,10 @@ namespace polyte_shadow_expectation {
 
 using namespace render::virtual_shadow_layout;
 
-constexpr double Empty = NumericLimits<double>::Max();
 // 처음 메시가 구에서 벗어난 만큼(반지름의 비율)과 자리의 양자화(cm)다.
 constexpr double MeshErrorShare = 0.0015;
 constexpr double PlaceError = 0.02;
-// 줄인 메시의 오차(texel)다. voxel은 칸의 두께가 더해진다.
-constexpr double TriangleTexels = 1.5;
+// voxel의 오차(texel)다. 줄인 메시의 오차에 칸의 두께가 더해진다.
 constexpr double VoxelTexels = 4.0;
 // 직교 깊이를 float로 담아 잃는 정밀도다. 담는 깊이의 비율이다.
 constexpr double OrthographicShare = 2.5e-7;
@@ -33,7 +30,8 @@ constexpr uint32 MaxReported = 4;
 } // namespace polyte_shadow_expectation
 
 PolyteShadowExpectation::PolyteShadowExpectation(const render::VirtualShadowMap& map, uint32 mip,
-                                                 Span<const PolyteShadowSphere> spheres) noexcept
+                                                 Span<const PolyteShadowSphere> spheres,
+                                                 double meshTexels) noexcept
     : map_(map), mip_(mip) {
     using namespace polyte_shadow_expectation;
     const render::VirtualShadowProjection& projection = map.projection;
@@ -51,7 +49,7 @@ PolyteShadowExpectation::PolyteShadowExpectation(const render::VirtualShadowMap&
         const double texel = render::VirtualShadowTexelSize(projection, ball.center.z) *
                              static_cast<double>(1u << mip);
         const double error = sphere.radius * MeshErrorShare + PlaceError + sphere.slack +
-                             texel * (sphere.voxel ? VoxelTexels : TriangleTexels) +
+                             texel * (sphere.voxel ? VoxelTexels : meshTexels) +
                              (map.clipmap ? projection.depthRange * OrthographicShare : 0.0);
         ball.outer = sphere.radius + error;
         ball.inner = sphere.radius - error;
@@ -94,11 +92,36 @@ double PolyteShadowExpectation::DepthOf(uint32 word) const noexcept {
     return map_.clipmap ? (0.5 - depth) * 2.0 * projection.depthRange : projection.nearZ / depth;
 }
 
+double PolyteShadowExpectation::Nearest() const noexcept {
+    return map_.clipmap ? -map_.projection.depthRange : 0.0;
+}
+
+PolyteShadowExpectation::Range PolyteShadowExpectation::RangeAt(const Vec2d& ndc,
+                                                                bool onlyStill) const noexcept {
+    Range range;
+    for (usize index = 0; index < count_; ++index) {
+        const Ball& ball = balls_[index];
+        if (onlyStill && !ball.still) {
+            continue;
+        }
+
+        range.front = math::Min(range.front, FrontOf(ball, ball.outer, ndc));
+        double& far = ball.voxel ? range.thick : range.back;
+        far = math::Min(far, FrontOf(ball, ball.inner, ndc));
+    }
+
+    const double nearest = Nearest();
+    range.front = math::Max(range.front, nearest);
+    range.back = math::Max(range.back, nearest);
+    range.thick = math::Max(range.thick, nearest);
+    return range;
+}
+
 void PolyteShadowExpectation::Compare(IntVec2 page, uint32 layer, const uint32* texels,
                                       usize rowTexels, PolyteShadowTally& tally) const noexcept {
     using namespace polyte_shadow_expectation;
     const double side = static_cast<double>(VirtualShadowMapTexels >> mip_);
-    const double nearest = map_.clipmap ? -map_.projection.depthRange : 0.0;
+    const double nearest = Nearest();
     const bool onlyStill = layer == VirtualShadowPoolStaticLayer;
     const auto isEdge = [](uint32 at) noexcept {
         return at == 0 || at + 1 == VirtualShadowPageTexels;
@@ -112,26 +135,9 @@ void PolyteShadowExpectation::Compare(IntVec2 page, uint32 layer, const uint32* 
             const double placeX = page.x * static_cast<double>(VirtualShadowPageTexels) + x + 0.5;
             const double placeY = page.y * static_cast<double>(VirtualShadowPageTexels) + y + 0.5;
             const Vec2d ndc(placeX / side * 2.0 - 1.0, 1.0 - placeY / side * 2.0);
-            // 그려진 표면은 front보다 앞일 수 없고, back과 thick보다 뒤일 수 없다.
-            double front = Empty;
-            double back = Empty;
-            double thick = Empty;
-            for (usize index = 0; index < count_; ++index) {
-                const Ball& ball = balls_[index];
-                if (onlyStill && !ball.still) {
-                    continue;
-                }
-
-                front = math::Min(front, FrontOf(ball, ball.outer, ndc));
-                double& far = ball.voxel ? thick : back;
-                far = math::Min(far, FrontOf(ball, ball.inner, ndc));
-            }
-
-            // 가까운 면보다 앞은 그 면에 눌린다.
-            tally.clamped += back < nearest ? 1u : 0u;
-            front = math::Max(front, nearest);
-            back = math::Max(back, nearest);
-            thick = math::Max(thick, nearest);
+            const auto [front, back, thick] = RangeAt(ndc, onlyStill);
+            // 꼭 덮인 texel이 그 면에 눌렸다.
+            tally.clamped += back <= nearest ? 1u : 0u;
             const double depth = DepthOf(texels[usize{y} * rowTexels + x]);
             ++tally.texels;
             const bool mustCover = back != Empty;

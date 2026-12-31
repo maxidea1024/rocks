@@ -32,6 +32,8 @@ constexpr uint32 MaxMarkSide = 4;
 // 거친 페이지에서는 이보다 작은 물체(texel)가 빠질 수 있다(Docs/Design/VirtualShadows 5.2절). 문턱
 // 4에 여유를 둔다.
 constexpr double SmallCasterTexels = 8.0;
+// VirtualShadowSettings::normalBias다.
+constexpr float NormalBias = 0.5f;
 
 class SphereCheck final : public VirtualShadowPageCheck {
 public:
@@ -77,6 +79,10 @@ bool VirtualShadowTestStage::Open(render::ShaderSet& shaders) noexcept {
     return test_.Check(pages_.Open(shaders).IsOk(), "the page shaders open") &&
            test_.Check(viewBlock_.Initialize().IsOk() && bindings_.Bind("View", &viewBlock_).IsOk(),
                        "the view constants are bound");
+}
+
+render::VirtualShadowScreen VirtualShadowTestStage::Screen() const noexcept {
+    return render::VirtualShadowScreenOf(view_, virtual_shadow_test_stage::NormalBias);
 }
 
 bool VirtualShadowTestStage::BeginFrame(Span<const PolyteShadowSphere> spheres) noexcept {
@@ -204,7 +210,7 @@ VirtualShadowTestStage::AddPages(const render::SceneGpuFrame& frame) noexcept {
         return nullptr;
     }
 
-    auto buffers = pages_.BeginView(frame, 0, render::VirtualShadowScreenOf(view_, 0.5f));
+    auto buffers = pages_.BeginView(frame, 0, Screen());
     if (!test_.Check(buffers.IsOk() && pages_.FinishView(frame, marks_.View()).IsOk(),
                      "the pages are given")) {
         return nullptr;

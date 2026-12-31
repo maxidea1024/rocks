@@ -8,6 +8,7 @@
 #include "PolyteTestShape.h"
 #include "SandboxShaders.h"
 #include "VirtualShadowTestPass.h"
+#include "VirtualShadowTestReads.h"
 #include "VirtualShadowTestStage.h"
 
 #include <Core/Containers/Array.h>
@@ -135,14 +136,15 @@ public:
     MeshRun(PolyteTestLog& test, graphics::Device& device, Allocator& allocator,
             render::ShaderSet& shaders) noexcept
         : test_(test), shaders_(shaders), renderer_(test, device, allocator, shaders),
-          stage_(test, renderer_, allocator), pass_(test, allocator), meshes_(allocator),
-          shape_(allocator), scene_(allocator), candidates_(allocator), words_(allocator),
-          table_(allocator), flags_(allocator), items_(allocator), expected_(allocator) {
+          stage_(test, renderer_, allocator), pass_(test, allocator),
+          reads_(test, renderer_, allocator), meshes_(allocator), shape_(allocator),
+          scene_(allocator), candidates_(allocator), words_(allocator), table_(allocator),
+          flags_(allocator), items_(allocator), expected_(allocator) {
     }
 
     bool Open() noexcept;
-    // comparesDepth가 거짓이면 목록만 견준다. capacity가 0이 아니면 목록의 용량을 그만큼으로
-    // 줄인다.
+    // comparesDepth가 거짓이면 목록만 견주고 그림자를 읽지 않는다. capacity가 0이 아니면 목록의
+    // 용량을 그만큼으로 줄인다.
     bool RunFrame(bool comparesDepth, uint32 capacity = 0) noexcept;
     void CheckGrowth() noexcept;
     void Close() noexcept;
@@ -163,6 +165,7 @@ private:
     PolyteTestRenderer renderer_;
     VirtualShadowTestStage stage_;
     VirtualShadowTestPass pass_;
+    VirtualShadowTestReads reads_;
     render::VirtualShadowMeshGpu meshes_;
     PolyteTestShape shape_;
     Array<ShaderFloat4> scene_;
@@ -176,6 +179,7 @@ private:
     render::VirtualShadowMeshDrawView draws_;
     uint32 capacity_ = 0;
     uint32 drawFailures_ = 0;
+    bool readsShadows_ = false;
     // 그래프가 끝난 뒤에 읽는 것이다.
     render::RenderHandle argumentsHandle_;
     render::RenderHandle instancesHandle_;
@@ -363,7 +367,8 @@ bool MeshRun::AddPasses(const render::SceneGpuFrame& frame) noexcept {
     capacity_ = meshes_.Capacity();
     auto list = meshes_.AddView(frame, inputs);
     if (!test_.Check(list.IsOk(), "the mesh list is made") ||
-        !AddDraws(frame, *pages, scene.Value(), list.Value()) || !stage_.EndPages(frame)) {
+        !AddDraws(frame, *pages, scene.Value(), list.Value()) || !stage_.EndPages(frame) ||
+        (readsShadows_ && !reads_.AddPass(frame, *pages))) {
         return false;
     }
 
@@ -502,7 +507,10 @@ bool MeshRun::RunFrame(bool comparesDepth, uint32 capacity) noexcept {
     }
 
     drawFailures_ = 0;
-    bool ok = stage_.BeginFrame(Span<const PolyteShadowSphere>(spheres_)) && BuildCandidates();
+    readsShadows_ = comparesDepth;
+    const Span<const PolyteShadowSphere> spheres(spheres_);
+    bool ok = stage_.BeginFrame(spheres) && BuildCandidates() &&
+              (!readsShadows_ || reads_.Build(stage_, spheres));
     ok = ok && renderer_.RunFrame([this](const render::SceneGpuFrame& frame) noexcept {
         return AddPasses(frame);
     });
@@ -513,10 +521,11 @@ bool MeshRun::RunFrame(bool comparesDepth, uint32 capacity) noexcept {
 
     if (ok && comparesDepth) {
         PolyteShadowTally tally;
-        stage_.Compare(Span<const PolyteShadowSphere>(spheres_), tally);
+        stage_.Compare(spheres, tally);
         total_.covered += tally.covered;
         total_.coveredStatic += tally.coveredStatic;
         total_.clamped += tally.clamped;
+        reads_.Compare(stage_, spheres, table_.View());
     }
 
     render::RenderHandle* const handles[] = {&argumentsHandle_, &instancesHandle_, &tableHandle_,
@@ -541,6 +550,8 @@ void MeshRun::Close() noexcept {
                           total_.clamped > 1000,
                       "the spheres cover enough texels");
     (void)test_.Check(sizes_[0] != 0 && sizes_[1] != 0, "more than one window size is drawn");
+    reads_.CheckTotals();
+    reads_.Close();
     meshes_.Release(renderer_.Device(), renderer_.Retired());
     stage_.Close();
     renderer_.Close();
