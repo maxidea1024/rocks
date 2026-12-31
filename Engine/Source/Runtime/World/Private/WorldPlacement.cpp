@@ -28,11 +28,11 @@ Result<void> World::TrackActorTransform(ObjectHandle actor,
     record->transformTracking = tracking;
     tracksPlacements_ = tracksPlacements_ || tracking != ActorTransformTracking::None;
     if (tracking == ActorTransformTracking::None) {
-        // 목록에 남은 항목은 꺼낼 때 버린다.
-        record->moved = false;
-        record->teleported = false;
-        record->ownMoved = false;
-        record->ownTeleported = false;
+        if (MovedActor* move = FindMove(*record); move != nullptr) {
+            move->actor = {}; // 꺼낼 때 버린다
+        }
+
+        record->isMoveKept = false;
     }
 
     (void)With<SceneComponent>(RootOf(actor), [tracking](SceneComponent& root) noexcept {
@@ -61,8 +61,11 @@ Result<void> World::TrackComponentTransform(ObjectHandle component,
     record->transformTracking = tracking;
     tracksPlacements_ = tracksPlacements_ || tracking != ComponentTransformTracking::None;
     if (tracking == ComponentTransformTracking::None) {
-        record->moved = false;
-        record->teleported = false;
+        if (MovedComponent* move = FindMove(*record); move != nullptr) {
+            move->component = {};
+        }
+
+        record->isMoveKept = false;
     }
 
     (void)With<Component>(
@@ -70,26 +73,64 @@ Result<void> World::TrackComponentTransform(ObjectHandle component,
     return Result<void>::Success();
 }
 
+// 목록의 항목은 handle을 갖는다. 장부의 자리가 앞에 꺼낸 목록의 것이면 거기에는 다른 것이 있다.
+MovedActor* World::FindMove(const ActorRecord& record) noexcept {
+    const usize at = record.movedAt;
+    return at < movedActors_.Size() && movedActors_[at].actor == record.handle ? &movedActors_[at]
+                                                                               : nullptr;
+}
+
+MovedComponent* World::FindMove(const ComponentRecord& record) noexcept {
+    const usize at = record.movedAt;
+    return at < movedComponents_.Size() && movedComponents_[at].component == record.component
+               ? &movedComponents_[at]
+               : nullptr;
+}
+
 void World::MarkComponentMoved(ObjectHandle component, bool teleported) noexcept {
-    ComponentRecord* record = FindComponentRecord(component);
+    MarkComponentMoved(
+        MovedComponent{.component = component, .teleported = teleported, .isRelinked = true});
+}
+
+void World::MarkComponentMoved(const MovedComponent& moved) noexcept {
+    ComponentRecord* record = FindComponentRecord(moved.component);
     if (record == nullptr || record->transformTracking == ComponentTransformTracking::None) {
         return;
     }
 
-    record->teleported = record->teleported || teleported;
-    if (!record->moved) {
-        record->moved = true;
-        movedComponentsLost_ = !movedComponents_.TryPushBack(component) || movedComponentsLost_;
+    ++moveMarks_;
+    if (record->isMoveKept) {
+        record->keptTeleported = record->keptTeleported || moved.teleported;
+        record->keptRelinked = record->keptRelinked || moved.isRelinked;
+        return;
     }
+
+    if (MovedComponent* move = FindMove(*record); move != nullptr) {
+        move->teleported = move->teleported || moved.teleported;
+        move->isRelinked = move->isRelinked || moved.isRelinked;
+        return;
+    }
+
+    if (movedComponents_.TryPushBack(MovedComponent{.component = record->component,
+                                                    .actor = record->actor,
+                                                    .teleported = moved.teleported,
+                                                    .isRelinked = moved.isRelinked})) {
+        record->movedAt = static_cast<uint32>(movedComponents_.Size() - 1);
+        return;
+    }
+
+    record->isMoveKept = true;
+    record->keptTeleported = moved.teleported;
+    record->keptRelinked = moved.isRelinked;
+    movedComponentsLost_ = true;
 }
 
 Result<void> World::TakeMovedComponents(Array<MovedComponent>& out) noexcept {
     out.Clear();
     usize count = movedComponents_.Size();
     if (movedComponentsLost_) {
-        count = 0;
         componentRecords_.ForEach([&count](const uint32&, ComponentRecord& record) noexcept {
-            count += record.moved ? 1 : 0;
+            count += record.isMoveKept ? 1 : 0;
         });
     }
 
@@ -97,26 +138,23 @@ Result<void> World::TakeMovedComponents(Array<MovedComponent>& out) noexcept {
         return reserved;
     }
 
-    const auto take = [&out](ComponentRecord& record) noexcept {
-        // 자리는 위에서 잡았다.
-        (void)out.TryPushBack(MovedComponent{
-            .component = record.component, .actor = record.actor, .teleported = record.teleported});
-        record.moved = false;
-        record.teleported = false;
-    };
+    // 자리는 위에서 잡았다. 장부를 다시 찾지 않는다. 움직인 것이 많으면 그것이 비용의 대부분이다.
+    for (const MovedComponent& move : movedComponents_) {
+        if (!move.component.IsNull()) {
+            (void)out.TryPushBack(move);
+        }
+    }
+
     if (movedComponentsLost_) {
-        componentRecords_.ForEach([&take](const uint32&, ComponentRecord& record) noexcept {
-            if (record.moved) {
-                take(record);
+        componentRecords_.ForEach([&out](const uint32&, ComponentRecord& record) noexcept {
+            if (record.isMoveKept) {
+                (void)out.TryPushBack(MovedComponent{.component = record.component,
+                                                     .actor = record.actor,
+                                                     .teleported = record.keptTeleported,
+                                                     .isRelinked = record.keptRelinked});
+                record.isMoveKept = false;
             }
         });
-    } else {
-        for (const ObjectHandle component : movedComponents_) {
-            if (ComponentRecord* record = FindComponentRecord(component);
-                record != nullptr && record->moved) {
-                take(*record);
-            }
-        }
     }
 
     movedComponents_.Clear();
@@ -126,17 +164,28 @@ Result<void> World::TakeMovedComponents(Array<MovedComponent>& out) noexcept {
 
 bool World::TakeComponentTeleport(ObjectHandle component) noexcept {
     ComponentRecord* record = FindComponentRecord(component);
-    const bool teleported = record != nullptr && record->teleported;
-    if (teleported) {
-        record->teleported = false;
+    if (record == nullptr) {
+        return false;
     }
 
-    return teleported;
+    MovedComponent* const move = FindMove(*record);
+    const bool isKept = record->isMoveKept;
+    if (!isKept && move == nullptr) {
+        return false;
+    }
+
+    bool& teleported = isKept ? record->keptTeleported : move->teleported;
+    const bool taken = teleported;
+    teleported = false;
+    return taken;
 }
 
 void World::MarkActorMoved(ObjectHandle actor, bool teleported) noexcept {
-    MarkActorMoved(MovedActor{
-        .actor = actor, .teleported = teleported, .ownMoved = true, .ownTeleported = teleported});
+    MarkActorMoved(MovedActor{.actor = actor,
+                              .teleported = teleported,
+                              .ownMoved = true,
+                              .ownTeleported = teleported,
+                              .isRelinked = true});
 }
 
 void World::MarkActorMoved(const MovedActor& moved) noexcept {
@@ -145,24 +194,32 @@ void World::MarkActorMoved(const MovedActor& moved) noexcept {
         return;
     }
 
-    record->isLoose = moved.isLoose && (record->isLoose || !record->moved);
-    record->teleported = record->teleported || moved.teleported;
-    record->ownMoved = record->ownMoved || moved.ownMoved;
-    record->ownTeleported = record->ownTeleported || moved.ownTeleported;
-    if (!record->moved) {
-        record->moved = true;
-        // 표시는 레코드에 있다. 목록에 넣지 못하면 꺼낼 때 레코드를 모두 훑는다.
-        movedActorsLost_ = !movedActors_.TryPushBack(moved.actor) || movedActorsLost_;
+    ++moveMarks_;
+    if (MovedActor* move = record->isMoveKept ? &record->keptMove : FindMove(*record);
+        move != nullptr) {
+        move->teleported = move->teleported || moved.teleported;
+        move->ownMoved = move->ownMoved || moved.ownMoved;
+        move->ownTeleported = move->ownTeleported || moved.ownTeleported;
+        move->isRelinked = move->isRelinked || moved.isRelinked;
+        return;
     }
+
+    if (movedActors_.TryPushBack(moved)) {
+        record->movedAt = static_cast<uint32>(movedActors_.Size() - 1);
+        return;
+    }
+
+    record->isMoveKept = true;
+    record->keptMove = moved;
+    movedActorsLost_ = true;
 }
 
 Result<void> World::TakeMovedActors(Array<MovedActor>& out) noexcept {
     out.Clear();
     usize count = movedActors_.Size();
     if (movedActorsLost_) {
-        count = 0;
         for (const ActorRecord& record : actors_) {
-            count += record.moved ? 1 : 0;
+            count += record.isMoveKept ? 1 : 0;
         }
     }
 
@@ -170,28 +227,18 @@ Result<void> World::TakeMovedActors(Array<MovedActor>& out) noexcept {
         return reserved;
     }
 
-    const auto take = [&out](ActorRecord& record) noexcept {
-        // 자리는 위에서 잡았다.
-        (void)out.TryPushBack(MovedActor{.actor = record.handle,
-                                         .teleported = record.teleported,
-                                         .ownMoved = record.ownMoved,
-                                         .ownTeleported = record.ownTeleported,
-                                         .isLoose = record.isLoose});
-        record.moved = false;
-        record.teleported = false;
-        record.ownMoved = false;
-        record.ownTeleported = false;
-    };
+    // 자리는 위에서 잡았다. 장부를 다시 찾지 않는다. 움직인 것이 많으면 그것이 비용의 대부분이다.
+    for (const MovedActor& move : movedActors_) {
+        if (!move.actor.IsNull()) {
+            (void)out.TryPushBack(move);
+        }
+    }
+
     if (movedActorsLost_) {
         for (ActorRecord& record : actors_) {
-            if (record.moved) {
-                take(record);
-            }
-        }
-    } else {
-        for (const ObjectHandle actor : movedActors_) {
-            if (ActorRecord* record = FindActorRecord(actor); record != nullptr && record->moved) {
-                take(*record);
+            if (record.isMoveKept) {
+                (void)out.TryPushBack(record.keptMove);
+                record.isMoveKept = false;
             }
         }
     }
@@ -203,11 +250,17 @@ Result<void> World::TakeMovedActors(Array<MovedActor>& out) noexcept {
 
 MovedActor World::TakeActorTeleport(ObjectHandle actor) noexcept {
     MovedActor taken{.actor = actor};
-    if (ActorRecord* record = FindActorRecord(actor); record != nullptr) {
-        taken.teleported = record->teleported;
-        taken.ownTeleported = record->ownTeleported;
-        record->teleported = false;
-        record->ownTeleported = false;
+    ActorRecord* record = FindActorRecord(actor);
+    if (record == nullptr) {
+        return taken;
+    }
+
+    if (MovedActor* move = record->isMoveKept ? &record->keptMove : FindMove(*record);
+        move != nullptr) {
+        taken.teleported = move->teleported;
+        taken.ownTeleported = move->ownTeleported;
+        move->teleported = false;
+        move->ownTeleported = false;
     }
 
     return taken;
@@ -374,7 +427,9 @@ void World::MarkAttachedMoved(ObjectHandle component) noexcept {
     (void)With<SceneComponent>(component, [&](SceneComponent& scene) noexcept {
         for (const ObjectHandle child : scene.Children()) {
             MarkComponentMoved(child);
-            if (const ObjectHandle other = GetOwningActor(child); other != owner) {
+            // 루트가 자기 component에 붙은 Actor도 있다.
+            if (const ObjectHandle other = GetOwningActor(child);
+                other != owner || RootOf(other) == child) {
                 MarkActorMoved(other, false);
             }
 

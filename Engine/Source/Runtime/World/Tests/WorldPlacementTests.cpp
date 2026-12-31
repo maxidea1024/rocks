@@ -580,9 +580,8 @@ TEST(WorldPlacement_OwnMovesAreToldApart) {
     CHECK(is(false, false, false));
 }
 
-// 부모 없는 루트가 스스로 적은 것만으로 이루어진 이동을 가른다. 속도만 바뀐 것도 그렇다. 하나라도
-// 붙은 채였거나 handle로 적혔으면 아니다.
-TEST(WorldPlacement_LooseMovesAreToldApart) {
+// 자리나 속도만 바뀐 것과, 붙은 곳에서 구한 것을 다시 구해야 하는 것을 가른다. 섞이면 뒤의 것이다.
+TEST(WorldPlacement_RelinkedMovesAreToldApart) {
     Fixture fixture;
     REQUIRE(fixture.valid);
     World& world = *fixture.world;
@@ -614,81 +613,180 @@ TEST(WorldPlacement_LooseMovesAreToldApart) {
         CHECK(fixture.On(fixture.Root(rider),
                          [](SceneComponent& scene) noexcept { CHECK(scene.Detach()); }));
     };
-    const auto is = [&](bool loose) noexcept {
-        return moves.Only(rider) && moves.list[0].isLoose == loose;
+    const auto is = [&](bool relinked) noexcept {
+        return moves.Only(rider) && moves.list[0].isRelinked == relinked;
     };
     move(rider);
-    CHECK(is(true));
+    CHECK(is(false));
     accelerate();
-    CHECK(is(true));
+    CHECK(is(false));
     move(rider);
     accelerate();
     move(rider);
-    CHECK(is(true));
+    CHECK(is(false));
 
     // handle로 적은 것이 앞이든 뒤이든 섞이면 아니다. 다음 것은 다시 처음부터 본다.
     world.MarkActorMoved(rider);
-    CHECK(is(false));
+    CHECK(is(true));
     move(rider);
     world.MarkActorMoved(rider);
-    CHECK(is(false));
+    CHECK(is(true));
     world.MarkActorMoved(rider);
     move(rider);
-    CHECK(is(false));
+    CHECK(is(true));
     move(rider);
-    REQUIRE(is(true));
+    REQUIRE(is(false));
 
     // 꺼낸 것을 되돌려 적으면 그대로다.
     world.MarkActorMoved(moves.list[0]);
-    CHECK(is(true));
+    CHECK(is(false));
     world.MarkActorMoved(moves.list[0]);
     accelerate();
-    CHECK(is(true));
+    CHECK(is(false));
 
     move(rider);
     attach();
-    CHECK(is(false));
+    CHECK(is(true));
     move(rider);
     CHECK(is(false));
     accelerate();
     CHECK(is(false));
     move(parent);
+    CHECK((is(false) && !moves.list[0].ownMoved));
+
+    // 같은 부모의 다른 socket으로 옮기고, 절대 플래그를 쓴다.
+    CHECK(fixture.On(fixture.Root(rider), [&](SceneComponent& scene) noexcept {
+        CHECK(scene.AttachTo(fixture.Root(parent), StringView("Hand")));
+    }));
+    CHECK(is(true));
+    CHECK(fixture.On(fixture.Root(rider), [&](SceneComponent& scene) noexcept {
+        CHECK(scene.SetAbsolute(false, true, false));
+    }));
+    CHECK(is(true));
+    move(parent);
     CHECK(is(false));
 
-    // 떼면 부모가 없다. 뗀 것만으로는 참이고, 붙은 동안의 것과 섞이면 아니다.
+    // 부모 쪽의 절대 플래그도 붙은 것이 무엇을 따라가는지를 바꾼다.
+    CHECK(fixture.On(fixture.Root(parent), [&](SceneComponent& scene) noexcept {
+        CHECK(scene.SetAbsolute(true, false, false));
+    }));
+    CHECK(is(true));
+
     detach();
     CHECK(is(true));
     attach();
-    CHECK(is(false));
+    CHECK(is(true));
     move(parent);
     detach();
-    CHECK(is(false));
+    CHECK(is(true));
 
-    // 붙였다 뗀 것이 한 번에 나오면 아니다.
+    // 붙였다 뗀 것이 한 번에 나와도 그렇다.
     attach();
     detach();
-    CHECK(is(false));
+    CHECK(is(true));
 
-    // 부모가 없어져 떨어진 것도 뗀 것이다. 루트를 바꾸면 handle로 적힌다.
+    // 부모가 없어져 떨어진 것도 뗀 것이고, 루트를 바꾼 것도 그렇다.
     attach();
-    CHECK(is(false));
+    CHECK(is(true));
     REQUIRE(world.DestroyActor(parent) && fixture.Frames(1));
     CHECK(fixture.ParentOf(fixture.Root(rider)).IsNull());
-    CHECK(moves.Only(rider));
+    CHECK(is(true));
     const ObjectHandle second = fixture.Add(rider, At(7.0, 0.0, 0.0));
     move(rider);
     REQUIRE(world.With<Actor>(
         rider, [&](Actor& value) noexcept { return value.SetRootComponent(second); }));
-    CHECK(is(false));
-    move(rider);
     CHECK(is(true));
+    move(rider);
+    CHECK(is(false));
 
     // 끄면 지운다.
     world.MarkActorMoved(rider);
     REQUIRE(world.TrackActorTransform(rider, ActorTransformTracking::None));
     REQUIRE(world.TrackActorTransform(rider, ActorTransformTracking::Own));
     move(rider);
-    CHECK(is(true));
+    CHECK(is(false));
+}
+
+// 장부가 아니라 목록에 적는다. 껐다 켜거나, 다른 것이 앞에 있거나, 앞에 꺼낸 자리를 다른 것이
+// 쓰고 있어도 저마다의 것이 섞이지 않는다. 적은 횟수와 파괴 요청은 센다.
+TEST(WorldPlacement_EntriesBelongToTheirActor) {
+    Fixture fixture;
+    REQUIRE(fixture.valid);
+    World& world = *fixture.world;
+    Moves moves(fixture);
+    ObjectHandle actors[3];
+    for (ObjectHandle& actor : actors) {
+        actor = fixture.Spawn();
+        REQUIRE(!actor.IsNull());
+        REQUIRE(world.TrackActorTransform(actor, ActorTransformTracking::Own));
+    }
+
+    const auto nudge = [&](ObjectHandle actor) noexcept {
+        world.MarkActorMoved(MovedActor{.actor = actor, .ownMoved = true});
+    };
+    // 첫 꺼내기에서 [0]은 0번 자리였다. 다음에는 [1]이 그 자리에 있다.
+    nudge(actors[0]);
+    CHECK((moves.Take() == 1 && moves.list[0].actor == actors[0]));
+    nudge(actors[1]);
+    world.MarkActorMoved(actors[0], true);
+    REQUIRE(moves.Take() == 2);
+    CHECK((moves.list[0].actor == actors[1] && !moves.list[0].teleported));
+    CHECK((moves.list[1].actor == actors[0] && moves.list[1].ownTeleported));
+
+    // 끈 것은 나오지 않는다. 다시 켜고 적은 것은 앞의 것과 합치지 않는다.
+    world.MarkActorMoved(actors[2], true);
+    nudge(actors[1]);
+    REQUIRE(world.TrackActorTransform(actors[2], ActorTransformTracking::None));
+    REQUIRE(world.TrackActorTransform(actors[2], ActorTransformTracking::Own));
+    CHECK(!world.TakeActorTeleport(actors[2]).teleported);
+    nudge(actors[2]);
+    REQUIRE(moves.Take() == 2);
+    CHECK((moves.list[0].actor == actors[1] && moves.list[1].actor == actors[2]));
+    CHECK((!moves.list[1].teleported && !moves.list[1].isRelinked));
+
+    // 메모리가 없어 장부에 적힌 것도 끄면 지워진다.
+    REQUIRE(moves.Take() == 0);
+    fixture.failing.FailFromAttempt(1);
+    Array<MovedActor> starved(fixture.failing);
+    for (uint32 index = 0; index < 64; ++index) {
+        world.MarkActorMoved(actors[0], true);
+        world.MarkActorMoved(actors[2], true);
+    }
+
+    REQUIRE(world.TrackActorTransform(actors[2], ActorTransformTracking::None));
+    fixture.failing.DisableFailure();
+    REQUIRE(world.TrackActorTransform(actors[2], ActorTransformTracking::Own));
+    CHECK(moves.Only(actors[0], true));
+
+    const uint64 before = world.MoveMarks();
+    nudge(actors[0]);
+    nudge(actors[0]);
+    CHECK(world.MoveMarks() == before + 2);
+    world.MarkActorMoved(ObjectHandle{});
+    CHECK(world.MoveMarks() == before + 2);
+    REQUIRE(world.DestroyActor(actors[1]));
+    CHECK(world.MoveMarks() > before + 2);
+}
+
+// 루트가 자기 Actor의 다른 component에 붙은 것도 그 component가 다시 붙으면 다시 정해야 한다.
+TEST(WorldPlacement_RootsUnderTheirOwnComponentsAreRelinked) {
+    Fixture fixture;
+    REQUIRE(fixture.valid);
+    World& world = *fixture.world;
+    Moves moves(fixture);
+    const ObjectHandle base = fixture.Spawn();
+    const ObjectHandle actor = fixture.Spawn();
+    REQUIRE((!base.IsNull() && !actor.IsNull()));
+    const ObjectHandle mount = fixture.Add(actor, At(5.0, 0.0, 0.0));
+    CHECK(fixture.On(mount, [](SceneComponent& scene) noexcept { CHECK(scene.Detach()); }));
+    CHECK(fixture.On(fixture.Root(actor),
+                     [&](SceneComponent& scene) noexcept { CHECK(scene.AttachTo(mount)); }));
+    REQUIRE(world.TrackActorTransform(actor, ActorTransformTracking::Own));
+    CHECK(moves.Take() == 0);
+    CHECK(fixture.On(mount, [&](SceneComponent& scene) noexcept {
+        CHECK(scene.AttachTo(fixture.Root(base)));
+    }));
+    CHECK((moves.Only(actor) && moves.list[0].isRelinked));
 }
 
 // 목록에 넣을 메모리가 없어도 순간이동까지 남는다. 꺼낼 메모리가 없으면 그대로 있다.

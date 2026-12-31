@@ -641,9 +641,10 @@ protected:
         (void)welded;
     }
 
-    // 용접이 바뀐 뒤 부른다. 자리는 그대로지만 배치와 함께 보낸다. 추적하는 루트면 소유 Actor를,
-    // 추적하는 component면 자기를 움직인 것으로 적는다.
-    void MarkWeldChanged() noexcept;
+    // 용접, 부모, socket, 절대 플래그가 바뀐 뒤 부른다. 추적하는 루트면 소유 Actor를, 추적하는
+    // component면 자기를 다시 붙은 것으로 적는다(MovedActor::isRelinked). 자리만 바뀐 것으로 적으면
+    // 복제가 앞의 부모와 용접을 그대로 보낸다.
+    void MarkRelinked() noexcept;
 
     // 생성자에서 SetReplicateTransform의 클래스 기본값을 정한다(통지 없이).
     void InitializeReplicateTransform(bool replicated) noexcept {

@@ -36,9 +36,9 @@ NetServerReplication::NetServerReplication(ObjectRegistry& registry,
     : registry_(&registry), access_(access), table_(&table),
       capture_(registry, access, schemas, store_), slots_(NetAllocator()), customs_(NetAllocator()),
       indexOf_(NetAllocator()), connections_(NetAllocator()), writers_(NetAllocator()),
-      changedObjects_(NetAllocator()), touched_(NetAllocator()), switching_(NetAllocator()),
-      untouchedCandidates_(NetAllocator()), message_(NetAllocator()), traffic_(NetAllocator()),
-      allowedMissing_(NetAllocator()) {
+      changedObjects_(NetAllocator()), audienceChanged_(NetAllocator()), touched_(NetAllocator()),
+      switching_(NetAllocator()), untouchedCandidates_(NetAllocator()), message_(NetAllocator()),
+      traffic_(NetAllocator()), allowedMissing_(NetAllocator()) {
 }
 
 NetServerReplication::~NetServerReplication() {
@@ -376,7 +376,7 @@ Result<void> NetServerReplication::TryCoverSlots(uint32 needed, uint32 limit) no
         return covered;
     }
 
-    for (Array<uint64>* bits : {&customs_, &changedObjects_}) {
+    for (Array<uint64>* bits : {&customs_, &changedObjects_, &audienceChanged_}) {
         if (auto grown = NetTryGrowTo(*bits, (slotCount + WordBits - 1) / WordBits); !grown) {
             return grown;
         }
@@ -1206,6 +1206,7 @@ Result<void> NetServerReplication::SetOwner(NetObjectId id, uint32 connection) n
     }
 
     slot->owner = connection;
+    NoteAudience(id.Index());
     interest_.SetOwner(id.Index(), connection);
     NoteTouch(id.Index(), NetTouch::Owner);
     for (const uint32 number : {previous, connection}) {
@@ -1416,6 +1417,7 @@ Result<bool> NetServerReplication::ApplyAudience(NetObjectId id, const NetObject
     slot->group = audience.group;
     slot->custom = custom ? custom.Value() : 0;
     slot->customData = audience.custom.data;
+    NoteAudience(index);
     interest_.SetOwner(index, audience.owner);
     FollowFilter(index, before);
     if (refiltered || isRenamed || isRevalued || !(judge == slot->judgeAs)) {
@@ -1477,6 +1479,7 @@ Result<void> NetServerReplication::SetObjectGroup(NetObjectId id, NetGroupId gro
     }
 
     slot->group = group;
+    NoteAudience(index);
     NoteTouch(index, NetTouch::Group);
     if (!previous.IsNull() && !HasFieldGroup(*slot, previous)) {
         groups_.RemoveUser(previous, index);
@@ -1708,6 +1711,32 @@ void NetServerReplication::EndUntouched(Slot& slot, NetTouch why) noexcept {
     }
 }
 
+void NetServerReplication::NoteAudience(uint32 index) noexcept {
+    audienceChanged_[index / WordBits] |= uint64{1} << (index % WordBits);
+    hasAudienceChanged_ = true;
+    ++audienceMarks_;
+}
+
+NetObjectId NetServerReplication::TakeAudienceChanged() noexcept {
+    RequireNotSending();
+    for (; hasAudienceChanged_ && audienceNext_ < audienceChanged_.Size(); ++audienceNext_) {
+        uint64& word = audienceChanged_[audienceNext_];
+        while (word != 0) {
+            const uint32 index = static_cast<uint32>(audienceNext_ * WordBits) +
+                                 platform::PlatformMath::CountTrailingZeros64(word);
+            word &= word - 1;
+            // 켠 뒤에 등록이 풀렸으면 붙은 것에는 그때 알렸다.
+            if (const NetObjectId id = IdAt(index); IsRegistered(id)) {
+                return id;
+            }
+        }
+    }
+
+    audienceNext_ = 0;
+    hasAudienceChanged_ = false;
+    return NetObjectId{};
+}
+
 void NetServerReplication::NoteTouch(uint32 index, NetTouch why) noexcept {
     Slot& slot = slots_[index];
     if (slot.maybeUntouched) {
@@ -1848,7 +1877,8 @@ usize NetServerReplication::ObjectBytes() const noexcept {
     const usize numbers = indexOf_.Capacity() + touched_.Capacity() + switching_.Capacity() +
                           untouchedCandidates_.Capacity();
     usize bytes = slots_.Capacity() * sizeof(Slot) +
-                  (customs_.Capacity() + changedObjects_.Capacity()) * sizeof(uint64) +
+                  (customs_.Capacity() + changedObjects_.Capacity() + audienceChanged_.Capacity()) *
+                      sizeof(uint64) +
                   numbers * sizeof(uint32) + interest_.ObjectBytes();
     for (const Slot& slot : slots_) {
         bytes += slot.parts.Capacity() * sizeof(NetObjectPart);
@@ -1960,7 +1990,11 @@ void NetServerReplication::RemoveConnection(uint32 connection) noexcept {
     for (uint32 index = 1; index < slots_.Size(); ++index) {
         Slot& slot = slots_[index];
         // 끝내는 중인 객체에도 남기지 않는다. 다음 연결이 이 번호를 쓴다.
-        slot.owner = slot.owner == connection ? 0 : slot.owner;
+        if (slot.owner == connection) {
+            slot.owner = 0;
+            NoteAudience(index);
+        }
+
         slot.controller = slot.controller == connection ? 0 : slot.controller;
 
         if (FindRecord(*removed, index)->state != NetRecordState::None) {

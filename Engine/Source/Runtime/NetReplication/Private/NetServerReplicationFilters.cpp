@@ -104,6 +104,10 @@ Result<void> NetServerReplication::SetObjectFilterData(NetObjectId id, uint32 da
 
     const bool isChanged = slot->customData != data;
     slot->customData = data;
+    if (isChanged) {
+        NoteAudience(id.Index());
+    }
+
     if (slot->filter != NetObjectFilter::Custom) {
         return Result<void>::Success();
     }
@@ -143,26 +147,29 @@ void NetServerReplication::NotePlace(NetObjectId id, const Vec3d* place, bool is
 
 bool NetServerReplication::FollowJudgement(NetObjectId id, NetObjectId above) noexcept {
     RequireNotSending();
-    Slot* slot = SlotOf(id);
-    if (slot == nullptr || slot->filter != NetObjectFilter::Custom) {
-        return false;
-    }
-
-    NetObjectId judge = id;
-    if (IsRegistered(above) && !IsCompanion(above)) {
-        const Slot& outer = slots_[above.Index()];
-        if (outer.filter == NetObjectFilter::Custom && outer.custom == slot->custom &&
-            outer.customData == slot->customData) {
-            judge = outer.judgeAs;
-        }
-    }
-
-    if (judge == slot->judgeAs) {
+    const NetObjectId judge = JudgeUnder(id, above);
+    if (judge == JudgeOf(id)) {
         return false;
     }
 
     SetJudge(id.Index(), judge);
     return true;
+}
+
+NetObjectId NetServerReplication::JudgeUnder(NetObjectId id, NetObjectId above) const noexcept {
+    if (FilterOf(id) != NetObjectFilter::Custom) {
+        return NetObjectId{};
+    }
+
+    if (!IsRegistered(above) || IsCompanion(above)) {
+        return id;
+    }
+
+    const Slot& slot = slots_[id.Index()];
+    const Slot& outer = slots_[above.Index()];
+    const bool isAlike = outer.filter == NetObjectFilter::Custom && outer.custom == slot.custom &&
+                         outer.customData == slot.customData;
+    return isAlike ? outer.judgeAs : id;
 }
 
 NetObjectId NetServerReplication::JudgeOf(NetObjectId id) const noexcept {
@@ -196,6 +203,7 @@ void NetServerReplication::SetJudge(uint32 index, NetObjectId judge) noexcept {
     const bool wasBorrowing = slot.judgeAs.Index() != index;
     slot.awaitsPlace = judge.Index() == index && (slot.awaitsPlace || wasBorrowing);
     slot.judgeAs = judge;
+    NoteAudience(index);
     AskAgain(index);
 }
 

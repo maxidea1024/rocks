@@ -177,7 +177,7 @@ void NetComponentWriter::Update() noexcept {
         }
 
         if (!Write(target, moved.teleported, true)) {
-            world_.MarkComponentMoved(moved.component, moved.teleported);
+            world_.MarkComponentMoved(moved);
         }
     }
 

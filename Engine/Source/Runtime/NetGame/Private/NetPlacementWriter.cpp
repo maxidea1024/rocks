@@ -176,8 +176,8 @@ Result<Span<const MovedActor>> NetPlacementWriter::Take() noexcept {
     }
 
     if (auto kept = moved_.TryAppend(taken_.View()); !kept) {
-        // 그대로 되돌린다. 그사이 붙은 것은 이미 isLoose를 거짓으로 적었고, 하나라도 거짓이면
-        // 거짓이다.
+        // 그대로 되돌린다. 그사이 붙은 것은 이미 isRelinked를 참으로 적었고, 하나라도 참이면
+        // 참이다.
         for (const MovedActor& moved : taken_) {
             world_.MarkActorMoved(moved);
         }
@@ -355,10 +355,9 @@ bool NetPlacementWriter::WriteAtOnce(const WriteRequest& request, const Located&
     location = root.WorldLocation();
     at.transform->SetPlacement(next);
     at.transform->SetVelocity(velocity);
-    // Write의 끝과 같다. 멈춘 뒤의 0이 한 번 더 나가야 한다. 루트에 부모가 없는 것을 방금 보았다.
+    // Write의 끝과 같다. 멈춘 뒤의 0이 한 번 더 나가야 한다.
     if (velocity != Vec3d()) {
-        world_.MarkActorMoved(
-            MovedActor{.actor = request.actor, .ownMoved = true, .isLoose = true});
+        world_.MarkActorMoved(MovedActor{.actor = request.actor, .ownMoved = true});
     }
 
     return true;
@@ -478,7 +477,7 @@ Result<void> NetPlacementWriter::Write(const WriteRequest& request) noexcept {
 
     // 멈추는 순간에는 이동이 없다. 한 번 더 읽어야 0이 나간다.
     if (velocity != Vec3d()) {
-        world_.MarkActorMoved(actor, false);
+        world_.MarkActorMoved(MovedActor{.actor = actor, .ownMoved = true});
     }
 
     return Result<void>::Success();
