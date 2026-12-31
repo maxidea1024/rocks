@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Error.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks {
@@ -21,9 +22,16 @@ struct TerrainGrassSection {
     uint64 job = 0;
     uint64 jobRevision = 0;
     uint64 jobBoxes = 0;
+    // 마지막 시도가 실패한 까닭이다. 성공하면 None이 된다.
+    ErrorCode error = ErrorCode::None;
     // 마지막으로 유지 거리 안에 있던 때다.
     double lastNearTime = 0.0;
     uint64 lastNearFrame = 0;
+
+    // 나뉜 뒤로 한 번이라도 놓았다. 입력이 바뀌어 다시 놓는 중이어도 앞의 것이 보인다.
+    bool WasPlaced() const noexcept {
+        return placedRevision != 0;
+    }
 
     bool IsPlaced(uint64 revision) const noexcept {
         return placedRevision == revision && placedBoxes == boxes;

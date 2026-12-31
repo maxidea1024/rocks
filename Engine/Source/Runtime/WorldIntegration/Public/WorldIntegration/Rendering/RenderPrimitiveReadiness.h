@@ -37,7 +37,9 @@ struct RenderPrimitiveReadiness {
     // 중이다. Drawn일 때만 본다.
     bool lodsPending = false;
 
-    // 더 기다려도 나아질 것이 없는가다. 장면에 없는 것은 기다릴 것이 있는지 알 수 없어 거짓이다.
+    // 준비가 끝났는가다. 이번에 준비하지 못한 것도 참이다. 메모리가 모자랐던 것은 다음 프레임에
+    // 다시 하므로 뒤에 다시 물으면 답이 바뀔 수 있다. 장면에 없는 것은 기다릴 것이 있는지 알 수
+    // 없어 거짓이다.
     bool IsSettled() const noexcept {
         return state == RenderPrimitiveReadinessState::Unavailable ||
                (state == RenderPrimitiveReadinessState::Drawn && !lodsPending);
