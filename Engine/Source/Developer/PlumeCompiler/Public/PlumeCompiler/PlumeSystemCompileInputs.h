@@ -58,6 +58,8 @@ struct ROCKS_PLUMECOMPILER_API PlumeSystemCompileInputs {
     Array<String> emitterNames;
     // 이미터마다 처리기 요청이다(emitters[i].eventHandlers가 가리킨다 — 08.21.2절).
     Array<Array<PlumeSystemCompileEventHandler>> eventHandlers;
+    // 이미터마다 시뮬레이션 단계 요청이다(emitters[i].simStages가 가리킨다 — 08.32.3절).
+    Array<Array<PlumeSystemCompileSimStage>> simStages;
     // 이미터마다 렌더러가 묶은 입자 속성·이전 값 속성 이름이다(emitters[i].rendererAttributes·
     // rendererPreviousAttributes가 가리킨다 — 10.12.4절).
     Array<Array<Name>> rendererAttributes;

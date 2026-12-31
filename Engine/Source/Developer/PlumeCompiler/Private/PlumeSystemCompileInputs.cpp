@@ -17,7 +17,7 @@ PlumeSystemCompileInputs::PlumeSystemCompileInputs(
     const nodegraph::NodeTypeRegistry& registryIn) noexcept
     : registry(&registryIn), emitters(detail::PlumeCompilerAllocator()),
       emitterNames(detail::PlumeCompilerAllocator()),
-      eventHandlers(detail::PlumeCompilerAllocator()),
+      eventHandlers(detail::PlumeCompilerAllocator()), simStages(detail::PlumeCompilerAllocator()),
       rendererAttributes(detail::PlumeCompilerAllocator()),
       rendererPreviousAttributes(detail::PlumeCompilerAllocator()),
       userParameters(detail::PlumeCompilerAllocator()),

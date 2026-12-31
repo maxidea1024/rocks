@@ -7,6 +7,7 @@
 #include "PlumeSystemEvents.h"
 #include "PlumeSystemGpuKernels.h"
 #include "PlumeSystemPorts.h"
+#include "PlumeSystemSimStageChecks.h"
 #include "PlumeSystemStatics.h"
 
 #include <Base/InitializerList.h>
@@ -129,9 +130,10 @@ bool SystemCompileCopyMessages(const PlumeCompiledScript& compiled, PlumeCompile
 }
 
 // 이미터 검사다(PU4e2 순서 1): 이름 꼴·겹침(PU4e1 — 비활성 포함), 활성 이미터의 문서 없음·Gpu·
-// 이벤트 처리기(08.21.2절). 오류가 있으면 valid가 거짓이다. false는 할당 실패뿐이다.
-bool SystemCompileCheckEmitters(const PlumeSystemCompileRequest& request,
-                                PlumeCompiledSystem& result, bool& valid) noexcept {
+// 이벤트 처리기(08.21.2절)·시뮬레이션 단계(08.32.4절). 오류가 있으면 valid가 거짓이다. 실패는
+// OutOfMemory와 InvalidArgument(단계·묶음 이름이 요청 pool 밖)다.
+Result<void> SystemCompileCheckEmitters(const PlumeSystemCompileRequest& request,
+                                        PlumeCompiledSystem& result, bool& valid) noexcept {
     valid = true;
     for (usize index = 0; index < request.emitters.Size(); ++index) {
         const PlumeSystemCompileEmitter& emitter = request.emitters[index];
@@ -139,7 +141,7 @@ bool SystemCompileCheckEmitters(const PlumeSystemCompileRequest& request,
             valid = false;
             if (!SystemCompileAddMessage(result, PlumeCompileMessageCode::InvalidEmitterName,
                                          emitter.name, emitter.id)) {
-                return false;
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
 
             continue;
@@ -155,7 +157,7 @@ bool SystemCompileCheckEmitters(const PlumeSystemCompileRequest& request,
             valid = false;
             if (!SystemCompileAddMessage(result, PlumeCompileMessageCode::DuplicateEmitter,
                                          emitter.name, emitter.id)) {
-                return false;
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
         }
 
@@ -167,7 +169,7 @@ bool SystemCompileCheckEmitters(const PlumeSystemCompileRequest& request,
             valid = false;
             if (!SystemCompileAddMessage(result, PlumeCompileMessageCode::OutputNodeMissing,
                                          emitter.name, emitter.id)) {
-                return false;
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
         }
 
@@ -177,16 +179,21 @@ bool SystemCompileCheckEmitters(const PlumeSystemCompileRequest& request,
             valid = false;
             if (!SystemCompileAddMessage(result, PlumeCompileMessageCode::UnsupportedTarget,
                                          emitter.name, emitter.id)) {
-                return false;
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
         }
 
-        if (!detail::PlumeCheckEventHandlers(request, index, result, valid)) {
-            return false;
+        if (auto checked = detail::PlumeCheckEventHandlers(request, index, result, valid);
+            !checked) {
+            return checked;
+        }
+
+        if (auto checked = detail::PlumeCheckSimStages(request, index, result, valid); !checked) {
+            return checked;
         }
     }
 
-    return true;
+    return Result<void>::Success();
 }
 
 // 같은 이름 매개변수 검사다(PU4e4 리뷰 반영 — 키는 이름 순이라 같은 이름 원소의 입력 순서를
@@ -889,8 +896,8 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
     }
 
     bool valid = true;
-    if (!SystemCompileCheckEmitters(request, result, valid)) {
-        return Out::Failure(ErrorCode::OutOfMemory);
+    if (auto checked = SystemCompileCheckEmitters(request, result, valid); !checked) {
+        return Out::Failure(checked.Error());
     }
 
     if (auto checked = SystemCompileCheckParameters(request, result, valid); !checked) {

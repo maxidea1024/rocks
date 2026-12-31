@@ -171,9 +171,19 @@ TEST(PlumeCompiler_CompileMessageFormatPortSourceText) {
         CHECK(PlumeCompileMessageSeverity(entry.code) == PlumeCompileSeverity::Error);
     }
 
-    // 포트 code 뒤에는 폐기 호출 경고(ScriptDeprecated — 09.21.14절 PUD393)와 GPU 실행 전 경고
-    // (GpuSimulationNotAvailable — 08.27.1절)만 있다.
-    CHECK(PlumeCompileMessageCodeCount == static_cast<uint32>(Code::GpuSimulationNotAvailable) + 1);
+    // 포트 code 뒤에는 폐기 호출 경고(ScriptDeprecated — 09.21.14절 PUD393), GPU 실행 전 경고
+    // (GpuSimulationNotAvailable — 08.27.1절), 시뮬레이션 단계 code 다섯(08.32.4절)만 있다.
+    CHECK(PlumeCompileMessageCodeCount == static_cast<uint32>(Code::InvalidSimStageLoop) + 1);
+    CHECK(static_cast<uint32>(Code::InvalidSimStageLoop) ==
+          static_cast<uint32>(Code::IterationPortUnsupported) + 1);
+    CHECK(static_cast<uint32>(Code::IterationPortUnsupported) ==
+          static_cast<uint32>(Code::IterationPortMissing) + 1);
+    CHECK(static_cast<uint32>(Code::IterationPortMissing) ==
+          static_cast<uint32>(Code::TooManySimulationStages) + 1);
+    CHECK(static_cast<uint32>(Code::TooManySimulationStages) ==
+          static_cast<uint32>(Code::SimulationStagesNotSupportedOnCpu) + 1);
+    CHECK(static_cast<uint32>(Code::SimulationStagesNotSupportedOnCpu) ==
+          static_cast<uint32>(Code::GpuSimulationNotAvailable) + 1);
     CHECK(static_cast<uint32>(Code::GpuSimulationNotAvailable) ==
           static_cast<uint32>(Code::ScriptDeprecated) + 1);
     CHECK(static_cast<uint32>(Code::ScriptDeprecated) ==
@@ -188,6 +198,38 @@ TEST(PlumeCompiler_CompileMessageFormatGpuSimulationNotAvailable) {
     CHECK(FormatResolved(Code::GpuSimulationNotAvailable, "Sparks").View() ==
           "Emitter Sparks uses GPU simulation, which does not run yet; the emitter is disabled at "
           "run time");
+}
+
+TEST(PlumeCompiler_CompileMessageFormatSimStages) {
+    // 시뮬레이션 단계 code 다섯의 문구 golden이다(08.32.4절 — 모두 Error). 묶음 오류는 {Detail}에
+    // 이유가 들어간다.
+    using Code = PlumeCompileMessageCode;
+    struct StageText {
+        Code code;
+        StringView subject;
+        StringView text;
+    };
+
+    constexpr StageText expected[] = {
+        {Code::SimulationStagesNotSupportedOnCpu, "Pressure",
+         "Simulation stages are not supported on CPU; disable simulation stage Pressure or use "
+         "GPU simulation"},
+        {Code::TooManySimulationStages, "Fluid",
+         "Emitter Fluid has more than 100 enabled simulation stages"},
+        {Code::IterationPortMissing, "Pressure",
+         "Simulation stage Pressure iterates over a data port, but no data port is bound"},
+        {Code::IterationPortUnsupported, "Grid",
+         "Data port Grid can't be iterated by a simulation stage"},
+    };
+
+    for (const StageText& entry : expected) {
+        CHECK(FormatResolved(entry.code, entry.subject).View() == entry.text);
+        CHECK(PlumeCompileMessageSeverity(entry.code) == PlumeCompileSeverity::Error);
+    }
+
+    CHECK(PlumeCompileMessageSeverity(Code::InvalidSimStageLoop) == PlumeCompileSeverity::Error);
+    CHECK(FormatResolved(Code::InvalidSimStageLoop, "Pressure", "end before start").View() ==
+          "Simulation stage loop starting at Pressure is invalid: end before start");
 }
 
 } // namespace rocks::plume_compiler_test

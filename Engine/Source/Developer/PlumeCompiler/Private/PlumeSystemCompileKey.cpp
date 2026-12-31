@@ -797,6 +797,98 @@ private:
         return true;
     }
 
+    // 이름(None이면 빈 글과 거짓 표지)이다.
+    bool WriteOptionalName(CompileKeyWriter& writer, Name name) noexcept {
+        NameLease lease;
+        StringView text;
+        const bool named = !name.IsNone();
+        return (!named || NameText(name, lease, text)) && writer.Bool(named) && writer.Text(text);
+    }
+
+    static bool WriteAttributeBinding(CompileKeyWriter& writer,
+                                      const PlumeAttributeBinding& binding) noexcept {
+        return writer.Text(binding.rootName.View()) && writer.Text(binding.type.View()) &&
+               writer.U32(static_cast<uint32>(binding.source));
+    }
+
+    static bool WriteValueBinding(CompileKeyWriter& writer,
+                                  const PlumeParameterBindingWithValue& binding) noexcept {
+        return writer.Text(binding.binding.name.View()) &&
+               writer.Text(binding.binding.type.View()) && writer.Bytes(binding.value.View());
+    }
+
+    // 시뮬레이션 단계(요청 차례 — 차례가 단계 실행 차례다)와 묶음 반복이다(08.32.3절). 꺼진 단계는
+    // 표지와 id만 쓴다(그 값은 결과에 닿지 않는다). 꺼진 묶음도 같다.
+    bool WriteSimStages(CompileKeyWriter& writer,
+                        const PlumeSystemCompileEmitter& emitter) noexcept {
+        if (!writer.U32(static_cast<uint32>(emitter.simStages.Size()))) {
+            return false;
+        }
+
+        for (const PlumeSystemCompileSimStage& entry : emitter.simStages) {
+            const PlumeSimulationStage* stage = entry.stage;
+            if (!writer.Id(entry.output) || !writer.Bool(stage != nullptr)) {
+                return false;
+            }
+
+            if (stage == nullptr) {
+                continue;
+            }
+
+            if (!writer.Bool(stage->enabled) || !writer.Id(stage->id)) {
+                return false;
+            }
+
+            if (!stage->enabled) {
+                continue;
+            }
+
+            if (!WriteOptionalName(writer, stage->name) ||
+                !writer.Text(stage->enabledBinding.name.View()) ||
+                !writer.Text(stage->enabledBinding.type.View()) ||
+                !writer.U32(static_cast<uint32>(stage->iterationSource)) ||
+                !WriteValueBinding(writer, stage->numIterations) ||
+                !writer.U32(static_cast<uint32>(stage->executeBehavior)) ||
+                !writer.Bool(stage->disablePartialParticleUpdate) ||
+                !writer.Text(stage->dataPort.View()) ||
+                !writer.Bool(stage->particleIterationStateEnabled) ||
+                !WriteAttributeBinding(writer, stage->particleIterationStateBinding) ||
+                !writer.I32(stage->particleIterationStateRange.x) ||
+                !writer.I32(stage->particleIterationStateRange.y) ||
+                !writer.Bool(stage->gpuDispatchForceLinear) ||
+                !writer.Bool(stage->overrideGpuDispatchNumThreads) ||
+                !WriteValueBinding(writer, stage->overrideGpuDispatchNumThreadsX) ||
+                !WriteValueBinding(writer, stage->overrideGpuDispatchNumThreadsY) ||
+                !WriteValueBinding(writer, stage->overrideGpuDispatchNumThreadsZ) ||
+                !writer.U32(static_cast<uint32>(stage->directDispatchType)) ||
+                !writer.U32(static_cast<uint32>(stage->directDispatchElementType)) ||
+                !WriteValueBinding(writer, stage->elementCountX) ||
+                !WriteValueBinding(writer, stage->elementCountY) ||
+                !WriteValueBinding(writer, stage->elementCountZ)) {
+                return false;
+            }
+        }
+
+        if (!writer.U32(static_cast<uint32>(emitter.simStageLoops.Size()))) {
+            return false;
+        }
+
+        for (const PlumeSimStageLoop& loop : emitter.simStageLoops) {
+            if (!writer.Bool(loop.enabled)) {
+                return false;
+            }
+
+            if (loop.enabled &&
+                (!WriteOptionalName(writer, loop.numLoopsBinding) || !writer.I32(loop.numLoops) ||
+                 !WriteOptionalName(writer, loop.stageNameStart) ||
+                 !WriteOptionalName(writer, loop.stageNameEnd))) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     bool WriteEmitters(CompileKeyWriter& writer) noexcept {
         if (!writer.U32(static_cast<uint32>(request_.emitters.Size()))) {
             return false;
@@ -832,7 +924,7 @@ private:
                 !writer.Bool(emitter.persistentIds) ||
                 !writer.U32(static_cast<uint32>(emitter.interpolatedSpawn)) ||
                 !writer.Bool(emitter.localSpace) || !writer.Bool(emitter.determinism) ||
-                !WriteEventHandlers(writer, emitter) ||
+                !WriteEventHandlers(writer, emitter) || !WriteSimStages(writer, emitter) ||
                 !WriteNames(writer, emitter.rendererPreviousAttributes)) {
                 return false;
             }

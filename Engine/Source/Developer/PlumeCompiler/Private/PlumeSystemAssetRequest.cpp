@@ -358,6 +358,30 @@ Result<void> AssetRequestEventHandlers(const nodegraph::NodeTypeRegistry& regist
     return Result<void>::Success();
 }
 
+// 이미터 버전의 시뮬레이션 단계를 요청 꼴로 옮긴다(08.32.3절 — 꺼진 단계 포함). output은
+// stageId가 단계 id인 ParticleSimulationStage 출력 노드다(없으면 빈 id — 검사가 OutputNodeMissing을
+// 낸다).
+Result<void> AssetRequestSimStages(const nodegraph::NodeTypeRegistry& registry,
+                                   const PlumeEmitterVersion& version,
+                                   Array<PlumeSystemCompileSimStage>& out) noexcept {
+    for (const PlumeSimulationStage& stage : version.simStages) {
+        auto output = AssetRequestOutput(version.graph, registry,
+                                         PlumeScriptRole::ParticleSimulationStage, &stage.id);
+        if (!output) {
+            return Result<void>::Failure(output.Error());
+        }
+
+        PlumeSystemCompileSimStage request;
+        request.output = output.Value();
+        request.stage = &stage;
+        if (!out.TryPushBack(request)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // name을 겹침 없이 out에 더한다.
 Result<void> AssetRequestAddUnique(Name name, Array<Name>& out) noexcept {
     for (const Name existing : out) {
@@ -496,6 +520,7 @@ Result<PlumeSystemCompileEmitter> AssetRequestEmitter(const nodegraph::NodeTypeR
     emitter.determinism = version.determinism;
     emitter.attributesToPreserve = version.attributesToPreserve.View();
     emitter.emitterDependencies = version.emitterDependencies.View();
+    emitter.simStageLoops = version.simStageLoops.View();
     return Out::Success(emitter);
 }
 
@@ -605,6 +630,15 @@ Result<void> AssetRequestBuild(ObjectRegistry& objects, ObjectHandle systemHandl
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
+        Array<PlumeSystemCompileSimStage> stages(detail::PlumeCompilerAllocator());
+        if (auto moved = AssetRequestSimStages(registry, data, stages); !moved) {
+            return moved;
+        }
+
+        if (!out.simStages.TryPushBack(Move(stages))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
         if (auto text = AssetRequestNameText(names, slot.name, out.emitterNames); !text) {
             return text;
         }
@@ -643,6 +677,7 @@ Result<void> AssetRequestBuild(ObjectRegistry& objects, ObjectHandle systemHandl
     for (usize index = 0; index < out.emitters.Size(); ++index) {
         out.emitters[index].name = out.emitterNames[index].View();
         out.emitters[index].eventHandlers = out.eventHandlers[index].View();
+        out.emitters[index].simStages = out.simStages[index].View();
         out.emitters[index].rendererAttributes = out.rendererAttributes[index].View();
         out.emitters[index].rendererPreviousAttributes =
             out.rendererPreviousAttributes[index].View();

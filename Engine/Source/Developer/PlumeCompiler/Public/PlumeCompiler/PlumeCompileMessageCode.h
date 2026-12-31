@@ -174,10 +174,26 @@ enum class PlumeCompileMessageCode : uint16 {
     // GPU 이미터는 kernel까지 컴파일되지만 GPU 실행(PU9c) 전이라 런타임이 Disabled로 둔다
     // (Docs/Design/Plume/08-Simulation/08.27-Pu9b1GpuCompileFormat.ko.md 8.27.1절 8항 — subject는
     // 이미터 이름, Warning). PU9c가 GPU 실행을 열 때 이 code를 내지 않는다.
-    GpuSimulationNotAvailable
+    GpuSimulationNotAvailable,
+    // CPU 이미터에 켜진 시뮬레이션 단계가 있음(Docs/Design/Plume/08-Simulation/
+    // 08.32-Pu10aSimulationStages.ko.md 8.32.4절 1항, PUD501 — UE 스택 Error "Simulation stages are
+    // not supported on CPU"): subject는 단계 이름(비면 id 글).
+    SimulationStagesNotSupportedOnCpu,
+    // 켜진 시뮬레이션 단계가 100을 넘음(8.32.4절 3항 — UE SimulationStageBodyMax): subject는
+    // 이미터 이름.
+    TooManySimulationStages,
+    // DataPort 원천 단계에 반복 포트 이름이 없음(8.32.4절 5항 — UE "An data interface must be bound
+    // to a data interface iteration stage"): subject는 단계 이름(비면 id 글).
+    IterationPortMissing,
+    // DataPort 원천 단계의 포트가 반복을 서술하지 않거나 없음(8.32.4절 5항, PUD503): subject는
+    // 포트 매개변수 이름, detail은 없을 때 "not found".
+    IterationPortUnsupported,
+    // 단계 묶음 반복이 잘못됨(8.32.5절, PUD502): subject는 묶음 시작 이름, detail은 "not found"·
+    // "end before start"·"overlap"·"ambiguous"·"loop count" 가운데 하나.
+    InvalidSimStageLoop
 };
 
-inline constexpr uint32 PlumeCompileMessageCodeCount = 108;
+inline constexpr uint32 PlumeCompileMessageCodeCount = 113;
 
 // code의 영어 문구 틀(Loc 원문 — ICU 서식이라 따옴표로 싼 '{Name}'은 ''{Name}''로 쓰여 있다)이다.
 // 표시용이 아니다(화면 문구는 FormatPlumeCompileMessage). 모르는 값이면 빈 문자열이다.

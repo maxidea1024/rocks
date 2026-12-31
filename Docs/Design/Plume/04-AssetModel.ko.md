@@ -158,7 +158,7 @@ PU3은 둘로 나눈다. PU3a는 이 장의 자산 클래스와 저장 형식이
 | `PlumeSystem.platforms`·`scaleOverrides`, `EmitterVersion.platforms`·`scaleOverrides`, `PlumeScaleProfile.systemSettings`·`emitterSettings`·`performanceBaseline` | PU12 | `PlatformFilter`(11.2절)·규모 설정 묶음(11.4절)은 판정 로직과 함께 정한다 |
 | `PlumeSystem.bakerSettings`, `PlumeRecording` 프레임·포트 데이터 | PU13 | 기록 형식(13.1절) |
 | `EmitterVersion.eventHandlers` | PU5 | 이벤트 실행(8.7절) |
-| `EmitterVersion.simStages`·`simStageLoops` | PU10 | 시뮬레이션 단계 클래스(8.8절) |
+| `EmitterVersion.simStages`·`simStageLoops` | PU10a1 | 시뮬레이션 단계 struct·묶음 반복(8.32절) |
 | 렌더러 구체 클래스 | PU6·PU7·PU15 | 이 단계는 추상 기반 `PlumeRendererProperties`만(PU6a 공통 필드 — 10.12.2절) |
 | `EmitterSlot` 해석 이미터 참조, `AnalyticEmitterTemplate.modules` | PU14 | 해석 모듈 27종(14장) |
 | `PlumeChannel` 처리기 설정 | PU11 | 처리기 넷(12.4절) |

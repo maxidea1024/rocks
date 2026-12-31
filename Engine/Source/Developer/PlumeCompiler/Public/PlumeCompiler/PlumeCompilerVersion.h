@@ -70,6 +70,8 @@ namespace rocks {
 // 바뀌면 이 판을 함께 올린다.
 // 30: 포트 GPU 함수(08.28절 PU9g1 — 커브·curl noise 외부 호출, 원문 정의 PLUME_USES_PORTS·
 // PLUME_PORT_WORDS·포트 include, 형식 판 13 포트 구역, 컴파일 키에 포트 GPU 서술).
-inline constexpr uint32 PlumeCompilerVersion = 30;
+// 31: 시뮬레이션 단계 요청(08.32절 PU10a1 — 이미터 요청 simStages·simStageLoops와 키 칸, 단계
+// 검사 메시지 code 다섯 더함).
+inline constexpr uint32 PlumeCompilerVersion = 31;
 
 } // namespace rocks

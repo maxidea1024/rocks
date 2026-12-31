@@ -12,6 +12,8 @@ namespace {
 
 // 문구 틀의 subject 자리다.
 constexpr StringView CompileMessageNameArgument = "{Name}";
+// {Detail}이 있는 틀은 {Name}도 함께 가진다(ScriptDeprecated 밖 — InvalidSimStageLoop).
+constexpr StringView CompileMessageDetailArgument = "{Detail}";
 
 // code의 문구다(키 Plume.Compile.<code>, 원문은 영어 틀 — ICU 서식이라 '{Name}'은 ''{Name}''로
 // 쓴다). 모르는 code면 빈 값이다.
@@ -439,6 +441,28 @@ Optional<TextLiteral> CompileMessageLiteral(PlumeCompileMessageCode code) noexce
                    "Emitter {Name} uses GPU simulation, which does not run yet; the emitter is "
                    "disabled at run time",
                    {.note = "Plume compile message. Name is the emitter name."});
+    case PlumeCompileMessageCode::SimulationStagesNotSupportedOnCpu:
+        return Loc("Plume.Compile.SimulationStagesNotSupportedOnCpu",
+                   "Simulation stages are not supported on CPU; disable simulation stage {Name} or "
+                   "use GPU simulation",
+                   {.note = "Plume compile message. Name is the simulation stage name."});
+    case PlumeCompileMessageCode::TooManySimulationStages:
+        return Loc("Plume.Compile.TooManySimulationStages",
+                   "Emitter {Name} has more than 100 enabled simulation stages",
+                   {.note = "Plume compile message. Name is the emitter name."});
+    case PlumeCompileMessageCode::IterationPortMissing:
+        return Loc("Plume.Compile.IterationPortMissing",
+                   "Simulation stage {Name} iterates over a data port, but no data port is bound",
+                   {.note = "Plume compile message. Name is the simulation stage name."});
+    case PlumeCompileMessageCode::IterationPortUnsupported:
+        return Loc("Plume.Compile.IterationPortUnsupported",
+                   "Data port {Name} can't be iterated by a simulation stage",
+                   {.note = "Plume compile message. Name is the data port parameter name."});
+    case PlumeCompileMessageCode::InvalidSimStageLoop:
+        return Loc("Plume.Compile.InvalidSimStageLoop",
+                   "Simulation stage loop starting at {Name} is invalid: {Detail}",
+                   {.note = "Plume compile message. Name is the first stage name of the loop; "
+                            "Detail is the reason in English."});
     case PlumeCompileMessageCode::StaticVariableScriptsDiffer:
         return Loc("Plume.Compile.StaticVariableScriptsDiffer",
                    "Static variable {Name} has different values in system spawn and system update; "
@@ -617,6 +641,11 @@ Text FormatPlumeCompileMessage(const PlumeCompileMessage& message) noexcept {
 
     if (message.code == PlumeCompileMessageCode::ScriptDeprecated) {
         return FormatScriptDeprecated(*literal, message);
+    }
+
+    if (literal->Source().Contains(CompileMessageDetailArgument, StringComparison::CaseSensitive)) {
+        return literal->Format({{"Name", Text::FromValue(message.subject.View())},
+                                {"Detail", Text::FromValue(message.detail.View())}});
     }
 
     if (literal->Source().Contains(CompileMessageNameArgument, StringComparison::CaseSensitive)) {

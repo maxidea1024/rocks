@@ -84,7 +84,8 @@ UE는 월드 관리자가 tick 그룹마다 tick 함수를 걸고, 컴포넌트 
 - 반복 원천: Particles(살아 있는 입자 전부), DataPort(격자·렌더 타깃 등 포트가 정한 원소 수와 차원), DirectSet(사용자 정한 원소 수 1–3D).
 - 반복 횟수(binding 가능), 실행 조건(Always·OnSimulationReset·NotOnSimulationReset), 사용 여부 binding, 부분 갱신 끄기(쓰지 않은 속성 복사 생략 금지), 입자 반복 상태 범위(속성 값이 범위에 있는 입자만), dispatch 차원·thread 수 override, 강제 선형 dispatch.
 - 단계 묶음 반복(UE `SimStageExecutionLoops`): 여러 단계를 N번 되풀이(유체 압력 반복 등).
-- GPU가 기본 대상이다. CPU 이미터의 단계는 Particles 원천만 지원하고(UE도 DataInterface 반복은 GPU 전용), 그 밖은 컴파일 오류다.
+- GPU 이미터에서만 돈다. CPU 이미터에 켜진 단계가 있으면 컴파일 오류다(UE 5.8도 CPU 단계를 지원하지 않는다 — 스택 Error "Simulation stages are not supported on CPU", NiagaraStackSimulationStageGroup.cpp:113–149. UE는 단계 없이 돌리지만 Plume은 막는다 — PUD501). 개정 228 전의 "CPU는 Particles 원천만 지원"은 사실 오류였다(8.32절).
+- PU10 나눔·자산 필드·검사·kernel 단계 함수는 [8.32절](08-Simulation/08.32-Pu10aSimulationStages.ko.md)에 있다.
 
 ## 8.9 공간
 
@@ -152,3 +153,4 @@ GPU 경로는 Renderer의 compute·간접 dispatch·async compute 규칙을 따�
 - [8.29 PU9g2 렌더러 정보·MousePosition 포트 GPU 함수](08-Simulation/08.29-Pu9g2InfoPortsGpu.ko.md)
 - [8.30 PU9g3a 배열 포트 GPU 읽기](08-Simulation/08.30-Pu9g3ArrayPortsGpuRead.ko.md)
 - [8.31 PU9g4 EmitterPropertiesPort GPU 함수](08-Simulation/08.31-Pu9g4EmitterPropertiesGpu.ko.md)
+- [8.32 PU10a 시뮬레이션 단계 — 자산·컴파일·kernel 단계 함수](08-Simulation/08.32-Pu10aSimulationStages.ko.md)
