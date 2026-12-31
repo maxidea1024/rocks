@@ -6,7 +6,8 @@
 //   virtualShadowRun = (이 실행의 번호, 이 프레임 첫 실행의 번호, 지난 프레임 첫 실행의 번호, 이 번호보다 전에
 //                       요청된 페이지는 놓는다)
 //   virtualShadowFrame = (화면, 프레임 번호, 지난 맵의 수, 플래그 VirtualShadowRun*)
-//   virtualShadowCache = (무효화 항목의 수, 이번에 다시 그릴 거친 페이지의 차례, 0, 0)
+//   virtualShadowCache = (무효화 항목의 수, 이번에 다시 그릴 거친 페이지의 차례, 지금까지 올라온 Polyte page의 번호,
+//                         더 자세한 단계를 기다리는지 볼 페이지 VirtualShadowLodWindow*)
 #pragma once
 
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
@@ -34,8 +35,9 @@ struct VirtualShadowRecord {
     uint state;
     uint requested;
     uint drawn;
-    uint lodPage;
+    uint staticLodPage;
     uint staticDrawn;
+    uint dynamicLodPage;
 };
 
 // 묶음의 칸을 맵, mip, 페이지로 푼다.
@@ -70,16 +72,18 @@ VirtualShadowRecord LoadVirtualShadowRecord(uint page) {
     result.state = words.y;
     result.requested = words.z;
     result.drawn = words.w;
-    const uint2 rest = virtualShadowRecords.Load2(base + VirtualShadowRecordLodPage * 4u);
-    result.lodPage = rest.x;
+    const uint3 rest = virtualShadowRecords.Load3(base + VirtualShadowRecordStaticLodPage * 4u);
+    result.staticLodPage = rest.x;
     result.staticDrawn = rest.y;
+    result.dynamicLodPage = rest.z;
     return result;
 }
 
 void StoreVirtualShadowRecord(uint page, VirtualShadowRecord record) {
     const uint base = page * VirtualShadowRecordWords * 4u;
     virtualShadowRecords.Store4(base, uint4(record.map, record.state, record.requested, record.drawn));
-    virtualShadowRecords.Store2(base + VirtualShadowRecordLodPage * 4u, uint2(record.lodPage, record.staticDrawn));
+    virtualShadowRecords.Store3(base + VirtualShadowRecordStaticLodPage * 4u,
+                                uint3(record.staticLodPage, record.staticDrawn, record.dynamicLodPage));
 }
 
 uint2 VirtualShadowRecordPage(uint state) {

@@ -33,8 +33,9 @@ void VirtualShadowAllocatePagesCompute(uint3 groupId : SV_GroupID, uint groupInd
                            (request.detail ? 0u : VirtualShadowCoarseRequest);
             record.requested = VirtualShadowPages.virtualShadowRun.x;
             record.drawn = 0u;
-            record.lodPage = 0u;
+            record.staticLodPage = 0u;
             record.staticDrawn = 0u;
+            record.dynamicLodPage = 0u;
             StoreVirtualShadowRecord(page, record);
             virtualShadowTable.Store(request.place * 4u, VirtualShadowTableEntry(page));
         }

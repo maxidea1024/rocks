@@ -8,6 +8,7 @@
 #include <Core/Math/Vector4.h>
 #include <Core/Move.h>
 #include <RenderData/RenderLightDesc.h>
+#include <Renderer/PolyteGpu.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/VirtualShadowScreen.h>
 #include <Renderer/VirtualShadowCasters.h>
@@ -51,6 +52,16 @@ public:
     }
 
     void Check(const VirtualShadowTestPage& page) noexcept override {
+        // 동적 층은 정적 층을 복사해 시작한다.
+        const bool fixed = page.layer == VirtualShadowPoolStaticLayer;
+        const uint32 coarse =
+            VirtualShadowStaticLodPending | (fixed ? 0u : VirtualShadowDynamicLodPending);
+        if ((page.state & coarse) != 0) {
+            ++tally_.coarse;
+            tally_.coarseStatic += fixed ? 1u : 0u;
+            return;
+        }
+
         const PolyteShadowExpectation expected(page.map, page.mip, spheres_);
         expected.Compare(page.page, page.layer, page.texels, page.rowTexels, tally_);
     }
@@ -96,7 +107,7 @@ render::VirtualShadowScreen VirtualShadowTestStage::Screen() const noexcept {
 
 bool VirtualShadowTestStage::BeginFrame(Span<const PolyteShadowSphere> spheres) noexcept {
     pages_.Collect(renderer_.Device());
-    return BuildLights() && BuildMarks(spheres) && CommitView();
+    return BuildLights() && (holdsMarks_ || BuildMarks(spheres)) && CommitView();
 }
 
 bool VirtualShadowTestStage::BuildLights() noexcept {
@@ -218,6 +229,8 @@ VirtualShadowTestStage::AddPages(const render::SceneGpuFrame& frame) noexcept {
     inputs.maxPageAge = virtual_shadow_test_stage::MaxPageAge;
     inputs.frame = test_.frame;
     inputs.scans = &scans_;
+    const render::PolyteBinding* const meshes = renderer_.Binding();
+    inputs.polyteRevision = meshes == nullptr ? 0u : meshes->revision;
     if (!test_.Check(render::PrepareLightGridPipelines(frame.shaders, frame.cache, scans_).IsOk(),
                      "the scan pipelines are created") ||
         !test_.Check(pages_.BeginFrame(frame, inputs).IsOk(), "the page frame begins")) {
@@ -239,15 +252,47 @@ bool VirtualShadowTestStage::EndPages(const render::SceneGpuFrame& frame) noexce
                        "the page frame ends");
 }
 
+bool VirtualShadowTestStage::ReadRecords() noexcept {
+    using namespace virtual_shadow_test_stage;
+    return records_.TryResize(usize{PoolPages} * VirtualShadowRecordWords).IsOk() &&
+           renderer_.ReadWords(pages_.Records(), 0, Span<uint32>(records_.Data(), records_.Size()));
+}
+
+bool VirtualShadowTestStage::WaitsForDetail() noexcept {
+    using namespace virtual_shadow_test_stage;
+    if (!test_.Check(ReadRecords(), "the page records read back")) {
+        return false;
+    }
+
+    for (uint32 page = 0; page < PoolPages; ++page) {
+        const uint32* const record = &records_[usize{page} * VirtualShadowRecordWords];
+        const uint32 state = record[VirtualShadowRecordState];
+        if (record[VirtualShadowRecordMap] == VirtualShadowNone ||
+            (state & (VirtualShadowStaticLodPending | VirtualShadowDynamicLodPending)) == 0) {
+            continue;
+        }
+
+        const uint32 x = state & 0xffu;
+        const uint32 y = state >> VirtualShadowRecordPageYShift & 0xffu;
+        const uint32 mip = state >> VirtualShadowRecordMipShift & 0xfu;
+        for (const render::VirtualShadowPageMark& mark : marks_) {
+            if (mark.map == record[VirtualShadowRecordMap] && mark.mip == mip && x >= mark.firstX &&
+                x <= mark.lastX && y >= mark.firstY && y <= mark.lastY) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 uint32 VirtualShadowTestStage::VisitPages(VirtualShadowPageCheck& check) noexcept {
     using namespace virtual_shadow_test_stage;
     const uint32 row = render::VirtualShadowPoolRowPages(PoolPages);
     const usize width = usize{row} * VirtualShadowPageTexels;
     const usize layerTexels = width * ((PoolPages + row - 1) / row) * VirtualShadowPageTexels;
     const bool read =
-        records_.TryResize(usize{PoolPages} * VirtualShadowRecordWords).IsOk() &&
-        depths_.TryResize(layerTexels * VirtualShadowPoolLayers).IsOk() &&
-        renderer_.ReadWords(pages_.Records(), 0, Span<uint32>(records_.Data(), records_.Size())) &&
+        ReadRecords() && depths_.TryResize(layerTexels * VirtualShadowPoolLayers).IsOk() &&
         renderer_.ReadTexture(pages_.Depths(), Span<uint8>(reinterpret_cast<uint8*>(depths_.Data()),
                                                            depths_.Size() * sizeof(uint32)));
     if (!test_.Check(read, "the pool reads back")) {
@@ -298,7 +343,7 @@ uint32 VirtualShadowTestStage::VisitPages(VirtualShadowPageCheck& check) noexcep
                 &depths_[layerTexels * layer + usize{page / row} * VirtualShadowPageTexels * width +
                          usize{page % row} * VirtualShadowPageTexels];
             check.Check({maps[number], mip, IntVec2(static_cast<int32>(x), static_cast<int32>(y)),
-                         layer, texels, width});
+                         layer, texels, width, state});
         }
     }
 
@@ -312,9 +357,9 @@ void VirtualShadowTestStage::Compare(Span<const PolyteShadowSphere> spheres,
     const uint32 used = VisitPages(check);
 
     printf("    %s %s: %u pages, %u texels, %u covered (%u static), %u voxels with %u holes, "
-           "%u in front of the near plane, wrong %u\n",
+           "%u in front of the near plane, %u coarse layers (%u static), wrong %u\n",
            test_.backend, test_.area, used, tally.texels, tally.covered, tally.coveredStatic,
-           tally.voxels, tally.holes, tally.clamped, tally.wrong);
+           tally.voxels, tally.holes, tally.clamped, tally.coarse, tally.coarseStatic, tally.wrong);
     (void)test_.Check(tally.wrong == 0, "the depth of each page matches the spheres");
 }
 

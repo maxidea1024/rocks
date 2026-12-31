@@ -7122,6 +7122,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     virtualShadowInputs.shadows = &renderer_->VirtualShadows();
     virtualShadowInputs.polyte =
         PolyteShadowSettingsOf(renderer_->Polyte().Settings(), renderer_->ShadowConfig());
+    virtualShadowInputs.polyteRevision =
+        static_cast<uint32>(renderer_->Polyte().Streaming().Revision());
     virtualShadowInputs.scans = &lightGrid_;
     if (auto begun = virtualShadows_.BeginFrame(sceneFrame, virtualShadowInputs); !begun) {
         renderer_->VirtualShadows().MarkUnavailable("page pool", ErrorCodeName(begun.Error()));

@@ -61,6 +61,11 @@ public:
         bool dynamicClean = false;
         bool drawnDetail = false;
         bool coarseRequest = false;
+        bool staticLodPending = false;
+        bool dynamicLodPending = false;
+        // 위의 둘을 적을 때까지 올라온 Polyte page의 번호다.
+        uint32 staticLodPage = 0;
+        uint32 dynamicLodPage = 0;
     };
 
     // 초기화할 페이지다. mode는 VirtualShadowInitBoth, VirtualShadowInitDynamic,
@@ -87,6 +92,13 @@ public:
     // 제자리에서 변하는 물체가 덮은 것으로 적는다(9.4절). 시험이 culling 대신 부른다.
     void MarkStale(uint32 page) noexcept {
         pages_[page].dynamicStale = true;
+    }
+
+    // page가 덜 올라와 성기게 그린 것으로 적는다(9.6절). 시험이 culling 대신 부른다.
+    void MarkLodPending(uint32 page, bool staticLayer, uint32 revision) noexcept {
+        Page& target = pages_[page];
+        (staticLayer ? target.staticLodPending : target.dynamicLodPending) = true;
+        (staticLayer ? target.staticLodPage : target.dynamicLodPage) = revision;
     }
 
     // 이 프레임에 그림자의 목록이 넘친 것으로 적는다(9.6절). 그 프레임의 첫 Run 뒤에 부른다.
@@ -134,6 +146,11 @@ public:
         return failed_;
     }
 
+    // 더 자세한 단계를 기다리다 마지막 Run이 다시 그리기로 한 층의 수다(9.6절).
+    uint32 RefinedLayers() const noexcept {
+        return refinedLayers_;
+    }
+
 private:
     // 요청된 칸이다. 표와 같은 자리에 있다.
     struct Request {
@@ -160,6 +177,7 @@ private:
     uint32 free_ = 0;
     uint32 wanted_ = 0;
     uint32 failed_ = 0;
+    uint32 refinedLayers_ = 0;
 };
 
 } // namespace rocks::render

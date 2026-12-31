@@ -687,9 +687,13 @@ Result<void> VirtualShadowPagesGpu::RecordRun(const SceneGpuFrame& frame,
                                                      numbers_.previousFrameFirst, numbers_.expired};
     constants.virtualShadowFrame = shader::ShaderUint4{
         run_.view, inputs_.frame, static_cast<uint32>(inputs_.maps->Remaps().Size()), flags};
+    const VirtualShadowPageWindow lodWindow =
+        VirtualShadowLodWindowOf(pages, inputs_.maps->Serial());
     constants.virtualShadowCache = shader::ShaderUint4{
         static_cast<uint32>(stale.Size()),
-        static_cast<uint32>(inputs_.maps->Serial() % layout::VirtualShadowTurnCount), 0, 0};
+        static_cast<uint32>(inputs_.maps->Serial() % layout::VirtualShadowTurnCount),
+        inputs_.polyteRevision,
+        lodWindow.first | lodWindow.count << layout::VirtualShadowLodWindowCountShift};
     auto kept = graph.Arena().TryNew<VirtualShadowPageConstants>(constants);
     if (!kept) {
         return Result<void>::Failure(kept.Error());

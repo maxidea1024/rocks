@@ -95,10 +95,12 @@ ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRecordState = 1u;
 // 마지막으로 요청된 실행, 마지막으로 그린 프레임이다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRecordRequested = 2u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRecordDrawn = 3u;
-// LodPending을 적을 때까지 올라온 Polyte page의 번호다(4.5절).
-ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRecordLodPage = 4u;
+// 정적 층에 VirtualShadowStaticLodPending을 적을 때까지 올라온 Polyte page의 번호다(9.6절).
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRecordStaticLodPage = 4u;
 // 정적 층을 마지막으로 그린 프레임이다. 방향광은 읽는 층을 매 프레임 다시 그리므로 VirtualShadowRecordDrawn으로는 모른다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRecordStaticDrawn = 5u;
+// VirtualShadowDynamicLodPending의 번호다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRecordDynamicLodPage = 6u;
 
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRecordPageYShift = 8u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRecordMipShift = 16u;
@@ -110,7 +112,8 @@ ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowStaticClean = 1u << 22u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowDynamicClean = 1u << 23u;
 // 화소가 직접 읽는 페이지로 그렸다. 아니면 작은 물체가 빠져 있다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowDrawnDetail = 1u << 24u;
-ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowLodPending = 1u << 25u;
+// 정적 층에 page가 덜 올라와 성기게 그린 Polyte가 있다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowStaticLodPending = 1u << 25u;
 // 마지막 요청이 거친 페이지였다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowCoarseRequest = 1u << 26u;
 // 읽는 층의 움직이는 물체가 낡았다(9.4절). 그 페이지를 요청하는 화면의 다음 실행이 DynamicValid를 끄는 것으로 바꾼다.
@@ -118,6 +121,8 @@ ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowDynamicStale = 1u << 27u;
 // 이번 실행의 무리(아래)다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowGroupShift = 28u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowGroupMask = 3u << 28u;
+// 동적 층에 그린 물체의 VirtualShadowStaticLodPending이다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowDynamicLodPending = 1u << 30u;
 
 // 페이지의 무리다. 앞의 둘이 새 요청에 줄 수 있는 페이지다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowGroupEmpty = 0u;
@@ -153,6 +158,15 @@ ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRedrawMinPages = 16u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRedrawMaxPages = 256u;
 // VirtualShadowNoteOverflowCompute가 한 번에 보는 수의 개수다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowOverflowLists = 8u;
+
+// ---- 성기게 그린 Polyte를 다시 그리는 차례(9.6절) ----
+// 프레임마다 풀의 이 몫만, 적어도 이만큼의 페이지를 본다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowLodTurns = 32u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowLodMinPages = 64u;
+// 새로 올라온 page가 없어도 그린 지 이만큼의 프레임이 지나면 다시 그린다. page의 요청은 그릴 때만 나간다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowLodRetryFrames = 64u;
+// 이번에 볼 페이지를 셰이더에 주는 word다: 첫 페이지(0), 페이지 수(16).
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowLodWindowCountShift = 16u;
 
 // ---- 거친 페이지의 차례(9.4절) ----
 // 이 단계부터 거친 페이지의 낡은 동적 층을 프레임마다 두 단계씩만 다시 그린다.

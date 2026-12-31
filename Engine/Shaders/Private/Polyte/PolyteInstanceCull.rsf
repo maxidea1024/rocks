@@ -7,7 +7,7 @@
 #include "/Engine/Private/Scene/InstanceDrawDistance.rsh"
 #include "/Engine/Shared/InstanceGroupLayout.h"
 #if POLYTE_VIRTUAL_SHADOWS
-#include "/Engine/Private/VirtualShadow/VirtualShadowStale.rsh"
+#include "/Engine/Private/VirtualShadow/VirtualShadowPageNotes.rsh"
 #endif
 
 // 묶음의 인스턴스가 그리기 거리 안에 있는가다(Docs/Design/Renderer 55.5절, UE NaniteCullingCommon.ush의 DrawDistance).

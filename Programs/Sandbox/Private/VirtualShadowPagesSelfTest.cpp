@@ -156,6 +156,9 @@ private:
     bool listOverflowed_ = false;
     uint32 listOverflows_ = 0;
     uint32 redrawFrames_ = 0;
+    // 지금까지 올라온 Polyte page의 번호로 넘기는 값과, 성기다고 적혀 다시 그린 층의 수다.
+    uint32 polyteRevision_ = 1;
+    uint32 refinedLayers_ = 0;
     render::RenderHandle tableHandle_;
     bool overflowed_ = false;
     bool copied_ = false;
@@ -428,6 +431,7 @@ bool PagesTest::Record(const CaseDesc& desc, bool restoreRecords, bool fill) noe
     inputs.scans = &scans_;
     inputs.invalidations = invalidations_.View();
     inputs.discardAll = discardAll_;
+    inputs.polyteRevision = polyteRevision_;
     if (!Check(pages_.BeginFrame(frame, inputs).IsOk(), "the frame begins")) {
         return false;
     }
@@ -639,11 +643,15 @@ void PagesTest::CompareRecords(const Reference& reference) noexcept {
                     (page.staticClean ? VirtualShadowStaticClean : 0u) |
                     (page.dynamicClean ? VirtualShadowDynamicClean : 0u) |
                     (page.drawnDetail ? VirtualShadowDrawnDetail : 0u) |
-                    (page.coarseRequest ? VirtualShadowCoarseRequest : 0u);
+                    (page.coarseRequest ? VirtualShadowCoarseRequest : 0u) |
+                    (page.staticLodPending ? VirtualShadowStaticLodPending : 0u) |
+                    (page.dynamicLodPending ? VirtualShadowDynamicLodPending : 0u);
             same = same && (row[VirtualShadowRecordState] & ~VirtualShadowGroupMask) == state &&
                    row[VirtualShadowRecordRequested] == page.requested &&
                    row[VirtualShadowRecordDrawn] == page.drawn &&
-                   row[VirtualShadowRecordStaticDrawn] == page.staticDrawn;
+                   row[VirtualShadowRecordStaticDrawn] == page.staticDrawn &&
+                   row[VirtualShadowRecordStaticLodPage] == page.staticLodPage &&
+                   row[VirtualShadowRecordDynamicLodPage] == page.dynamicLodPage;
         }
 
         staleSeen_ += page.used && page.dynamicStale ? 1u : 0u;
@@ -705,7 +713,7 @@ void PagesTest::CompareRedraw(const Reference& reference) noexcept {
 }
 
 // 쓰고 있는 페이지의 일부에 무엇을 그린 것처럼 한다. 그러면 다음에 정적 층을 복사한다. 일부는
-// 변하는 물체가 그려진 것으로 적는다.
+// 변하는 물체가 그려진 것으로, 또는 page가 덜 올라와 성기게 그린 것으로 적는다.
 void PagesTest::MarkDrawnPages(Reference& reference) noexcept {
     for (uint32 page = 0; page < reference.Pages().Size(); ++page) {
         if (!reference.Pages()[page].used || random_.NextUInt32Below(3) == 0) {
@@ -714,12 +722,20 @@ void PagesTest::MarkDrawnPages(Reference& reference) noexcept {
 
         const bool staticLayer = random_.NextUInt32Below(2) == 0;
         reference.MarkDrawn(page, staticLayer);
-        records_[usize{page} * VirtualShadowRecordWords + VirtualShadowRecordState] &=
-            ~(staticLayer ? VirtualShadowStaticClean : VirtualShadowDynamicClean);
+        uint32* const record = &records_[usize{page} * VirtualShadowRecordWords];
+        uint32& state = record[VirtualShadowRecordState];
+        state &= ~(staticLayer ? VirtualShadowStaticClean : VirtualShadowDynamicClean);
         if (random_.NextUInt32Below(4) == 0) {
             reference.MarkStale(page);
-            records_[usize{page} * VirtualShadowRecordWords + VirtualShadowRecordState] |=
-                VirtualShadowDynamicStale;
+            state |= VirtualShadowDynamicStale;
+        }
+
+        if (random_.NextUInt32Below(3) == 0) {
+            const bool toStatic = random_.NextUInt32Below(2) == 0;
+            reference.MarkLodPending(page, toStatic, polyteRevision_);
+            state |= toStatic ? VirtualShadowStaticLodPending : VirtualShadowDynamicLodPending;
+            record[toStatic ? VirtualShadowRecordStaticLodPage
+                            : VirtualShadowRecordDynamicLodPage] = polyteRevision_;
         }
     }
 }
@@ -760,7 +776,7 @@ bool PagesTest::Compare(const CaseDesc& desc, Reference& reference, bool fill) n
         ViewMarks& target = views_[view];
         ok = Check(reference
                        .Run({&maps_, view, target.marks.View(), target.numbers, frame_,
-                             invalidations_.View(), camera_, discardAll_})
+                             invalidations_.View(), camera_, discardAll_, polyteRevision_})
                        .IsOk(),
                    "the reference runs");
         if (ok) {
@@ -770,6 +786,7 @@ bool PagesTest::Compare(const CaseDesc& desc, Reference& reference, bool fill) n
             const uint32 given = reference.NewRequests() - reference.FailedRequests();
             stats.newPages += given;
             stats.failedRequests += reference.FailedRequests();
+            refinedLayers_ += reference.RefinedLayers();
             stats.initializedPages += static_cast<uint32>(reference.InitPages().Size());
             stats.usedPages = desc.poolPages - reference.FreePages() + given;
         }
@@ -807,6 +824,10 @@ void PagesTest::RunCase(const CaseDesc& desc) noexcept {
     bool ok = true;
     for (uint32 index = 0; ok && index < desc.frames; ++index) {
         ++frame_;
+        // 새 page가 없어도 오래된 페이지를 다시 그리는 프레임을 한 번 지난다.
+        const bool late = index == desc.frames / 2;
+        frame_ += late ? VirtualShadowLodRetryFrames : 0u;
+        polyteRevision_ += !late && random_.NextUInt32Below(3) == 0 ? 1u : 0u;
         const bool fill = index % FillEvery == 0;
         listOverflowed_ = false;
         discardAll_ = index % DiscardEvery == DiscardEvery - 1;
@@ -855,6 +876,7 @@ void PagesTest::Close() noexcept {
     (void)Check(staleSeen_ != 0 && invalidationsUsed_ > 100,
                 "changed boxes and changing objects reach the pages");
     (void)Check(listOverflows_ > 3 && redrawFrames_ > 6, "full lists make pages redraw");
+    (void)Check(refinedLayers_ > 20, "coarsely drawn layers are drawn again");
     (void)Check(idleSeen_ != 0 && uncachedSeen_ != 0, "some lights rest and some never stop");
     (void)Check(device_.WaitIdle().IsOk(), "the device finishes the frames");
     pages_.Release(device_, retired_);

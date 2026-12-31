@@ -108,8 +108,9 @@ void VirtualShadowPreparePagesCompute(uint3 groupId : SV_GroupID, uint groupInde
         // 받는 곳 mask를 쓰면 읽지 않는 칸에 그리지 않으므로 다음 실행이 믿을 수 없다. 거친 페이지는 모든 칸에 그린다.
         const bool partial = map.mask != VirtualShadowNone && detail;
         record.state = partial ? record.state & ~VirtualShadowDynamicValid : record.state | VirtualShadowDynamicValid;
-        // 지금의 모양으로 그린다. 제자리에서 변하는 물체는 이 뒤의 culling이 다시 적는다.
-        record.state &= ~VirtualShadowDynamicStale;
+        // 지금의 모양으로 그린다. 제자리에서 변하는 물체와 성긴 Polyte는 이 뒤의 culling이 다시 적는다.
+        record.state &= ~(VirtualShadowDynamicStale | VirtualShadowDynamicLodPending |
+                          (drawStatic ? VirtualShadowStaticLodPending : 0u));
         const bool wasDetail = (record.state & VirtualShadowDrawnDetail) != 0u;
         const bool allDetail = detail && (drawStatic || !usesStatic || wasDetail);
         record.state = allDetail ? record.state | VirtualShadowDrawnDetail : record.state & ~VirtualShadowDrawnDetail;

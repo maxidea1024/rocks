@@ -229,9 +229,11 @@ ROCKS_POLYTE_CONSTANT PolyteRequestPrimary = 1u << 30u;
 ROCKS_POLYTE_CONSTANT PolyteStreamingPageUnits = 4u;
 ROCKS_POLYTE_CONSTANT PolytePlaceUnitShift = 12u;
 ROCKS_POLYTE_CONSTANT PolytePlaceClusterBits = (1u << 12u) - 1u;
-// PolyteLeaves: 자리 하나에 이만큼의 word를 둔다. cluster의 bit는 (자리 × 이 수) word부터 page 안
-// 번호만큼 뒤다. bit가 서면 더 자세한 cluster가 올라와 있지 않으므로 오차가 커도 그린다.
+// PolyteLeaves: 자리 하나에 PolyteLeafUnitWords개의 word를 둔다. 앞의 PolyteLeafWordsPerUnit개가 "지금은 잎" bit이고
+// cluster의 bit는 page 안 번호만큼 뒤다. bit가 서면 더 자세한 cluster가 올라와 있지 않으므로 오차가 커도 그린다. 나머지
+// word는 같은 차례의 "더 자세한 cluster는 오지 않는다" bit다. 읽지 못해 포기한 page를 기다리는 cluster에 선다.
 ROCKS_POLYTE_CONSTANT PolyteLeafWordsPerUnit = 11u;
+ROCKS_POLYTE_CONSTANT PolyteLeafUnitWords = 22u;
 // PolyteMeshes: 메시마다 uint4 하나 — 계층의 첫 노드, 계층 깊이(0이면 올라오지 않았다), 대체 메시의
 // 오차(cm, float의 bit), 형식이다. 형식은 위치 정밀도 + 20(0) | 법선 bit 수(6) | tangent 각 bit 수(10) | UV 채널 수(14) |
 // 색 있음(18)이다.
@@ -258,6 +260,8 @@ ROCKS_SHADER_STATIC_ASSERT(PolyteStreamingPageWords ==
                            "a streaming page is a whole number of units");
 ROCKS_SHADER_STATIC_ASSERT(PolyteRootPageWords <= PolyteLeafWordsPerUnit * 32u * PolyteClusterWords,
                            "every cluster of a page needs a leaf bit");
+ROCKS_SHADER_STATIC_ASSERT(PolyteLeafUnitWords == PolyteLeafWordsPerUnit * 2u,
+                           "a unit has one word of each kind for the same clusters");
 ROCKS_SHADER_STATIC_ASSERT(PolyteStreamingPageWords <= PolyteOffsetMask + 1u,
                            "a page offset must reach the whole page");
 ROCKS_SHADER_STATIC_ASSERT(PolyteTriangleBits ==

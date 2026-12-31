@@ -7,7 +7,7 @@
 #include "/Engine/Private/VirtualShadow/VirtualShadowDrawnPages.rsh"
 #include "/Engine/Private/VirtualShadow/VirtualShadowMeshWindow.rsh"
 #include "/Engine/Private/VirtualShadow/VirtualShadowOverlap.rsh"
-#include "/Engine/Private/VirtualShadow/VirtualShadowStale.rsh"
+#include "/Engine/Private/VirtualShadow/VirtualShadowPageNotes.rsh"
 #include "/Engine/Shared/GpuSceneLayout.h"
 #include "/Engine/Shared/InstanceGroupLayout.h"
 

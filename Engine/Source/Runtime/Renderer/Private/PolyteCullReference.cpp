@@ -351,7 +351,7 @@ Result<void> Selector::VisitCluster(uint32 place, uint32 attachment,
     const uint32 cluster = place & layout::PolytePlaceClusterBits;
     const usize header = usize{unit} * layout::PolyteRootPageWords + layout::PolytePageHeaderWords +
                          usize{cluster} * layout::PolyteClusterWords;
-    const usize leafWord = usize{unit} * layout::PolyteLeafWordsPerUnit + cluster / 32;
+    const usize leafWord = usize{unit} * layout::PolyteLeafUnitWords + cluster / 32;
     if (header + layout::PolyteClusterWords > inputs_.tables.pages.Size() ||
         leafWord >= inputs_.tables.leaves.Size()) {
         return Result<void>::Failure(ErrorCode::CorruptData);

@@ -16,6 +16,8 @@ struct VirtualShadowTestPage {
     // 페이지의 왼쪽 위 texel이고 다음 줄은 rowTexels 뒤다. 값은 float bit(0이면 비었다)다.
     const rocks::uint32* texels = nullptr;
     rocks::usize rowTexels = 0;
+    // 페이지 기록의 상태 word(VirtualShadowRecordState)다.
+    rocks::uint32 state = 0;
 };
 
 // VirtualShadowTestStage::VisitPages가 풀의 페이지마다 부른다.

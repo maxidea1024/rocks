@@ -37,6 +37,8 @@ struct VirtualShadowFrameInputs {
     const RendererVirtualShadows* shadows = nullptr;
     // PolyteShadowSettingsOf의 결과다.
     PolyteSettings polyte;
+    // 이 프레임의 PolyteGpu::Prepare 뒤의 PolytePageStreaming::Revision이다.
+    uint32 polyteRevision = 0;
     // 앞쪽 합을 구하는 CS들이다.
     const LightGridPipelines* scans = nullptr;
 };

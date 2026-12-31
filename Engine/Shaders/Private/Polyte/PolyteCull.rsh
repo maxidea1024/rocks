@@ -6,8 +6,8 @@
 // 수)이다.
 //
 // POLYTE_VIRTUAL_SHADOWS면 가상 그림자의 view(맵과 mip의 짝 — Docs/Design/VirtualShadows 5.2절)를 고른다. 단계는 늘
-// PolyteCullAll이고, 후보는 PolyteMapCandidateWords, 상자는 그릴 페이지와의 겹침까지 본다. polyteShadowPool.x는 풀의
-// 가로 페이지 수다.
+// PolyteCullAll이고, 후보는 PolyteMapCandidateWords, 상자는 그릴 페이지와의 겹침까지 본다. polyteShadowPool = (풀의 가로
+// 페이지 수, 지금까지 올라온 Polyte page의 번호, 0, 0)이다.
 #pragma once
 
 #include "/Engine/Private/Common/ShaderPrelude.rsh"

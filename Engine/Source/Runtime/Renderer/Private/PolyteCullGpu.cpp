@@ -474,7 +474,8 @@ Result<void> PolyteCullGpu::AddPhase(const SceneGpuFrame& frame, uint32 phase,
     constants.polyteCapacity =
         shader::ShaderUint4{lists_.capacity.nodes, lists_.capacity.clusters,
                             lists_.capacity.visible, lists_.meshes->requests.count};
-    constants.polyteShadowPool = shader::ShaderUint4{lists_.shadowRowPages, 0u, 0u, 0u};
+    constants.polyteShadowPool =
+        shader::ShaderUint4{lists_.shadowRowPages, lists_.meshes->revision, 0u, 0u};
     PolyteCullRecorder recorder(frame, parameters, constants);
     if (phase == layout::PolyteCullPost) {
         recorder.DispatchCounted(shaders_.arguments, layout::PolyteArgsPostInstances, true,

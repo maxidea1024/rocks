@@ -59,6 +59,9 @@ struct VirtualShadowPagesInputs {
     // 지난 페이지를 모두 버리고 빈 풀에서 시작한다. 지난 프레임의 그리기가 실행할 때에야 실패해
     // 무엇이 빠졌는지 모를 때 쓴다(9.6절). Previous는 그대로다.
     bool discardAll = false;
+    // 지금까지 올라온 Polyte page의 번호다. 이 프레임의 culling이 읽는 PolyteBinding::revision과
+    // 같아야 한다. 바뀌면 성긴 단계로 그린 페이지를 차례로 다시 그린다(9.6절).
+    uint32 polyteRevision = 0;
 };
 
 // 지금 화면의 자원이다. 배치는 Shared/VirtualShadowPageLayout.h다. 이 그래프에서만 쓴다.

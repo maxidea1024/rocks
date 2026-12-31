@@ -171,6 +171,7 @@ Result<void> VirtualShadowPageReference::Run(const VirtualShadowPageRun& run) no
     requests_.Clear();
     flags_.Clear();
     init_.Clear();
+    refinedLayers_ = 0;
     if (auto sized = requests_.TryResize(cells); !sized) {
         return sized;
     }
@@ -277,6 +278,8 @@ Result<void> VirtualShadowPageReference::UpdatePages(const VirtualShadowPageRun&
     using namespace virtual_shadow_page_reference;
     const Span<const VirtualShadowMap> maps = run.maps->Maps();
     const bool first = run.numbers.run == run.numbers.frameFirst;
+    const VirtualShadowPageWindow lodWindow =
+        VirtualShadowLodWindowOf(pageCount_, run.maps->Serial());
     Array<uint32> groups[layout::VirtualShadowGroupCount] = {Array<uint32>(order_.GetAllocator()),
                                                              Array<uint32>(order_.GetAllocator()),
                                                              Array<uint32>(order_.GetAllocator())};
@@ -323,6 +326,22 @@ Result<void> VirtualShadowPageReference::UpdatePages(const VirtualShadowPageRun&
             if (first) {
                 page.staticValid = page.staticValid && !redraw_.Redraws(number, page.staticDrawn);
                 page.dynamicValid = page.dynamicValid && !redraw_.Redraws(number, page.drawn);
+                // 성기게 그린 층은 새 page가 올라왔거나 오래됐으면 다시 그린다.
+                const auto refines = [&](uint32 lodPage, uint32 drawn) noexcept {
+                    return number >= lodWindow.first &&
+                           number < lodWindow.first + lodWindow.count &&
+                           (lodPage != run.polyteRevision ||
+                            run.frame - drawn >= layout::VirtualShadowLodRetryFrames);
+                };
+                if (page.staticLodPending && refines(page.staticLodPage, page.staticDrawn)) {
+                    page.staticValid = false;
+                    ++refinedLayers_;
+                }
+
+                if (page.dynamicLodPending && refines(page.dynamicLodPage, page.drawn)) {
+                    page.dynamicStale = true;
+                    ++refinedLayers_;
+                }
             }
 
             // 낡은 동적 층은 이 페이지를 맡은 실행이 다시 그린다. 성긴 거친 페이지는 세 프레임에 한
@@ -573,6 +592,8 @@ Result<void> VirtualShadowPageReference::Prepare(const VirtualShadowPageRun& run
             // 받는 곳 mask는 화소가 읽는 페이지만 덜 그리게 한다.
             page.dynamicValid = map.mask == layout::VirtualShadowNone || page.coarseRequest;
             page.dynamicStale = false;
+            page.staticLodPending = page.staticLodPending && !drawStatic;
+            page.dynamicLodPending = false;
             page.drawnDetail =
                 !page.coarseRequest && (drawStatic || !map.usesStaticLayer || wasDetail);
             page.drawn = run.frame;

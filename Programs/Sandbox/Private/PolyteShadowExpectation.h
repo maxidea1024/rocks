@@ -37,6 +37,9 @@ struct PolyteShadowTally {
     rocks::uint32 holes = 0;
     // 가까운 면보다 앞이라 그 면에 눌린 texel이다.
     rocks::uint32 clamped = 0;
+    // page가 덜 올라와 성기게 그렸다고 적혀 견주지 않은 층과, 그 가운데 정적 층의 수다.
+    rocks::uint32 coarse = 0;
+    rocks::uint32 coarseStatic = 0;
     rocks::uint32 wrong = 0;
 };
 

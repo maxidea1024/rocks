@@ -77,7 +77,7 @@ storage buffer 하나를 맵들이 나눠 쓴다. 맵은 자기의 가장 또렷
 | `StaticValid`, `DynamicValid` | 그 층의 내용을 믿을 수 있다 |
 | `StaticClean`, `DynamicClean` | 초기화한 뒤 아무것도 그리지 않았다(3.6절) |
 | `DrawnDetail` | 그릴 때 `Detail`이었다 |
-| `LodPending`과 그때의 page 번호 | 4.5절 |
+| `StaticLodPending`, `DynamicLodPending`과 층마다 그때의 page 번호 | 덜 올라온 Polyte를 다시 그리기(4.5·9.6절) |
 
 ## 3.4 요청
 

@@ -69,7 +69,17 @@ public:
     bool EndPages(const rocks::render::SceneGpuFrame& frame) noexcept;
 
     // 풀을 읽어 페이지마다 구의 깊이와 견준다. 그래프를 실행한 뒤, 프레임을 끝내기 전에 부른다.
+    // 성기게 그렸다고 적힌 층은 견주지 않고 센다.
     void Compare(rocks::Span<const PolyteShadowSphere> spheres, PolyteShadowTally& tally) noexcept;
+
+    // 이 뒤로는 마지막 프레임과 같은 페이지를 요청한다. 맵이 더 움직이지 않을 때 부른다.
+    void HoldMarks() noexcept {
+        holdsMarks_ = true;
+    }
+
+    // 요청한 페이지 가운데 더 자세한 Polyte를 기다리는 것이 있는가다. 부르는 때는 Compare와 같고,
+    // 페이지의 기록만 읽는다. 읽지 못하면 실패로 적고 거짓이다.
+    bool WaitsForDetail() noexcept;
 
     // 풀을 읽어 페이지의 층마다 check를 부른다. 요청한 페이지가 모두 풀에 있는지도 본다. 부르는
     // 때는 Compare와 같다. 정적 층을 쓰지 않는 맵의 정적 층은 부르지 않는다. 쓰인 페이지의 수를
@@ -121,6 +131,7 @@ private:
     bool BuildLights() noexcept;
     bool BuildMarks(rocks::Span<const PolyteShadowSphere> spheres) noexcept;
     bool CommitView() noexcept;
+    bool ReadRecords() noexcept;
 
     float Next(float low, float high) noexcept {
         return random_.NextFloatInRange(low, high);
@@ -138,6 +149,7 @@ private:
     rocks::RandomStream random_{9173};
     rocks::uint32 frames_ = 0;
     rocks::uint32 uncachedPages_ = 0;
+    bool holdsMarks_ = false;
     rocks::uint32 lights_[VirtualShadowTestLightCount] = {};
     rocks::Array<rocks::render::VirtualShadowPageMark> marks_;
     rocks::Array<rocks::uint32> records_;

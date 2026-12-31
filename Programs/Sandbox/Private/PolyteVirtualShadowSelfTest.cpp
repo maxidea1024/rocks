@@ -37,6 +37,9 @@ using shader::ShaderFloat4;
 constexpr uint32 ShadowFrames = VirtualShadowTestStage::MinFrames;
 // voxel의 구멍은 이만큼에 하나보다 드물다.
 constexpr uint32 HoleShare = 50;
+// page를 요청으로 올리는 시험이 이만큼의 프레임 안에 모두 자세해져야 한다. 단계마다 요청이 돌아오는
+// 몇 프레임과 풀을 한 바퀴 보는 여덟 프레임이 걸린다.
+constexpr uint32 MaxLoadingFrames = 240;
 
 // 가운데는 PolytePlace(0, 0)에서 잰 자리(cm)다.
 struct ShadowInstance {
@@ -75,16 +78,20 @@ public:
                    Array<render::VirtualShadowCaster>(allocator)} {
     }
 
-    bool Open(render::ShaderSet& shaders, PolyteTestMesh& triangles,
-              PolyteTestMesh& voxels) noexcept;
+    // loadsOnDemand면 그림자가 요청한 page만 올린다. 아니면 모두 올린 뒤에 시작한다.
+    bool Open(render::ShaderSet& shaders, PolyteTestMesh& triangles, PolyteTestMesh& voxels,
+              bool loadsOnDemand) noexcept;
     bool RunFrame() noexcept;
+    // 같은 페이지를 요청하며 더 자세해질 것이 없을 때까지 그린 뒤 견준다.
+    bool RunUntilDetailed() noexcept;
     void Close() noexcept;
 
 private:
     bool AddScene() noexcept;
     bool BuildCasters() noexcept;
     bool AddPasses(const render::SceneGpuFrame& frame) noexcept;
-    void Compare() noexcept;
+    bool Draw() noexcept;
+    PolyteShadowTally Compare() noexcept;
 
     PolyteTestLog& test_;
     PolyteTestRenderer renderer_;
@@ -96,14 +103,21 @@ private:
     PolyteShadowTally total_;
     // 자원을 묶지 못해 건너뛴 그리기 수다.
     uint32 drawFailures_ = 0;
+    bool loadsOnDemand_ = false;
 };
 
 bool PolyteVirtualShadowRun::Open(render::ShaderSet& shaders, PolyteTestMesh& triangles,
-                                  PolyteTestMesh& voxels) noexcept {
+                                  PolyteTestMesh& voxels, bool loadsOnDemand) noexcept {
+    loadsOnDemand_ = loadsOnDemand;
+    if (loadsOnDemand) {
+        renderer_.SetSettings(render::PolyteSettings{});
+    }
+
     return test_.Check(shadows_.Open(shaders, shaders::Host().SharedConstantSlots()).IsOk(),
                        "the virtual shadow raster shaders open") &&
            stage_.Open(shaders) && renderer_.Track(0, triangles) && renderer_.Track(1, voxels) &&
-           renderer_.LoadEveryPage() && test_.Check(AddScene(), "the instances are written");
+           (loadsOnDemand || renderer_.LoadEveryPage()) &&
+           test_.Check(AddScene(), "the instances are written");
 }
 
 bool PolyteVirtualShadowRun::AddScene() noexcept {
@@ -197,7 +211,7 @@ bool PolyteVirtualShadowRun::AddPasses(const render::SceneGpuFrame& frame) noexc
            stage_.EndPages(frame);
 }
 
-void PolyteVirtualShadowRun::Compare() noexcept {
+PolyteShadowTally PolyteVirtualShadowRun::Compare() noexcept {
     PolyteShadowTally tally;
     stage_.Compare(Span<const PolyteShadowSphere>(spheres_), tally);
     (void)test_.Check(drawFailures_ == 0, "each draw binds its resources");
@@ -206,25 +220,63 @@ void PolyteVirtualShadowRun::Compare() noexcept {
     total_.coveredStatic += tally.coveredStatic;
     total_.voxels += tally.voxels;
     total_.clamped += tally.clamped;
+    total_.coarse += tally.coarse;
+    total_.coarseStatic += tally.coarseStatic;
+    return tally;
+}
+
+bool PolyteVirtualShadowRun::Draw() noexcept {
+    return stage_.BeginFrame(Span<const PolyteShadowSphere>(spheres_)) && BuildCasters() &&
+           renderer_.RunFrame(
+               [this](const render::SceneGpuFrame& frame) noexcept { return AddPasses(frame); });
 }
 
 bool PolyteVirtualShadowRun::RunFrame() noexcept {
-    bool ok = stage_.BeginFrame(Span<const PolyteShadowSphere>(spheres_)) && BuildCasters();
-    ok = ok && renderer_.RunFrame([this](const render::SceneGpuFrame& frame) noexcept {
-        return AddPasses(frame);
-    });
+    const bool ok = Draw();
     if (ok) {
-        Compare();
+        (void)Compare();
     }
 
     return test_.Check(renderer_.EndFrame(), "the arena resets") && ok;
 }
 
+bool PolyteVirtualShadowRun::RunUntilDetailed() noexcept {
+    stage_.HoldMarks();
+    bool ok = true;
+    bool waits = true;
+    uint32 frames = 0;
+    for (; ok && waits && frames < MaxLoadingFrames; ++frames) {
+        ok = Draw();
+        waits = ok && stage_.WaitsForDetail();
+        if (ok && !waits) {
+            // 견주는 층은 마지막에 요청한 페이지만이 아니다. 앞 프레임의 페이지는 성긴 채일 수
+            // 있다.
+            const PolyteShadowTally tally = Compare();
+            (void)test_.Check(tally.covered > 10000 && tally.coveredStatic > 5000,
+                              "the detailed spheres cover enough texels");
+        }
+
+        ok = test_.Check(renderer_.EndFrame(), "the arena resets") && ok;
+    }
+
+    printf("    %s %s: %u frames until the requested pages are detailed, %u Polyte pages\n",
+           test_.backend, test_.area, frames,
+           renderer_.Polyte().Streaming().Stats().streamingPages);
+    return test_.Check(!waits, "the requested pages become detailed") && ok;
+}
+
 void PolyteVirtualShadowRun::Close() noexcept {
     // 시험이 빈 채로 통과하지 않는다.
-    (void)test_.Check(total_.covered > 100000 && total_.coveredStatic > 50000 &&
-                          total_.voxels > 1000 && total_.clamped > 1000,
-                      "the spheres cover enough texels");
+    if (loadsOnDemand_) {
+        (void)test_.Check(total_.coarseStatic != 0 && total_.coarse > total_.coarseStatic,
+                          "both layers wait for pages at first");
+    } else {
+        (void)test_.Check(total_.covered > 100000 && total_.coveredStatic > 50000 &&
+                              total_.voxels > 1000 && total_.clamped > 1000,
+                          "the spheres cover enough texels");
+        (void)test_.Check(total_.coarse == 0, "no page waits when every page is loaded");
+    }
+
     shadows_.Release(renderer_.Device(), renderer_.Retired());
     stage_.Close();
     renderer_.Close();
@@ -261,13 +313,18 @@ uint32 RunPolyteVirtualShadowChecks(const char* name, graphics::Device& device,
         return test.failures;
     }
 
-    {
+    static constexpr bool LoadModes[] = {false, true};
+    for (const bool loadsOnDemand : LoadModes) {
+        test.area =
+            loadsOnDemand ? "Polyte virtual shadows while pages load" : "Polyte virtual shadows";
         PolyteVirtualShadowRun run(test, device, allocator, *set);
-        if (run.Open(*set, triangles, voxels)) {
+        if (run.Open(*set, triangles, voxels, loadsOnDemand)) {
             bool ok = true;
             for (uint32 frame = 0; ok && frame < ShadowFrames; ++frame) {
                 ok = run.RunFrame();
             }
+
+            (void)(ok && loadsOnDemand && run.RunUntilDetailed());
         }
 
         run.Close();

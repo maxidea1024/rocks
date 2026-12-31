@@ -494,6 +494,122 @@ TEST(VirtualShadowPages_RedrawsOverflownFrames) {
     CHECK(frame(3) == 0b1000);
 }
 
+// 이어진 프레임이 풀을 빠짐없이 본다.
+TEST(VirtualShadowPages_LodWindowCoversThePool) {
+    static constexpr uint64 Starts[] = {0, 7, uint64{1} << 40};
+    static constexpr uint32 Pools[] = {1, 63, 64, 65, 512, 2048, 2049, 4096, 10000, 16384};
+    for (const uint32 pool : Pools) {
+        for (const uint64 start : Starts) {
+            uint32 seen = 0;
+            uint32 next = VirtualShadowLodWindowOf(pool, start).first;
+            for (uint32 turn = 0; turn < VirtualShadowLodTurns; ++turn) {
+                const VirtualShadowPageWindow window = VirtualShadowLodWindowOf(pool, start + turn);
+                CHECK(window.first == next && window.first < pool);
+                CHECK(window.count >= VirtualShadowLodMinPages &&
+                      window.count < 1u << (32 - VirtualShadowLodWindowCountShift));
+                CHECK(window.count <=
+                      math::Max(VirtualShadowLodMinPages, pool / VirtualShadowLodTurns + 1));
+                next = window.first + window.count < pool ? window.first + window.count : 0;
+                seen += math::Min(window.count, pool - window.first);
+            }
+
+            CHECK(seen >= pool);
+        }
+    }
+}
+
+// page가 덜 올라와 성기게 그린 층은 새 page가 올라오거나 오래되면 다시 그린다. 정적 층과 동적 층을
+// 따로 본다(9.6절).
+TEST(VirtualShadowPages_RefinesCoarseLayers) {
+    constexpr uint32 PoolPages = 512;
+    // 이만큼의 프레임이면 풀을 모두 본다.
+    constexpr uint32 Turns = PoolPages / VirtualShadowLodMinPages;
+    SystemAllocator allocator;
+    VirtualShadowMapList maps(allocator);
+    VirtualShadowPageReference pages(allocator, PoolPages);
+    VirtualShadowRunCounter runs;
+    const VirtualShadowPageMark marks[] = {One(0, 3, 5, 6, true), One(0, 3, 9, 9, true)};
+    uint32 number = 0;
+    uint32 revision = 5;
+    uint32 refined = 0;
+    uint32 places[2] = {};
+    // 그린 층을 페이지마다 두 bit(정적, 동적)로 돌려준다.
+    const auto frame = [&]() noexcept -> uint32 {
+        ++number;
+        maps.Begin(SmallSettings());
+        if (!maps.AddLocalLight(1, Lamp(Vec3d()), 2.0, 10.0) || !maps.Finish()) {
+            return NumericLimits<uint32>::Max();
+        }
+
+        runs.BeginFrame(1, 1000);
+        VirtualShadowPageRun run{&maps, 0, Span<const VirtualShadowPageMark>(marks), runs.Next(),
+                                 number};
+        run.polyteRevision = revision;
+        if (!pages.Run(run)) {
+            return NumericLimits<uint32>::Max();
+        }
+
+        refined += pages.RefinedLayers();
+        uint32 drawn = 0;
+        for (uint32 index = 0; index < 2; ++index) {
+            const VirtualShadowPageMark& mark = marks[index];
+            const uint32 entry =
+                pages.Table()[CellOf(maps.Maps()[mark.map], mark.mip, mark.firstX, mark.firstY)];
+            places[index] = PageOf(entry, VirtualShadowPoolRowPages(PoolPages));
+            drawn |= ((entry & VirtualShadowTableDrawStatic) != 0 ? 1u : 0u) << (index * 2);
+            drawn |= ((entry & VirtualShadowTableDrawDynamic) != 0 ? 2u : 0u) << (index * 2);
+        }
+
+        return drawn;
+    };
+    const auto turn = [&]() noexcept {
+        uint32 drawn = 0;
+        for (uint32 count = 0; count < Turns; ++count) {
+            drawn |= frame();
+        }
+
+        return drawn;
+    };
+    CHECK(frame() == 0b1111);
+    CHECK(turn() == 0);
+    // 첫 페이지는 정적 층, 둘째는 동적 층이 성기다. 그 뒤로 올라온 page가 없으면 그대로 쓴다.
+    pages.MarkLodPending(places[0], true, revision);
+    pages.MarkLodPending(places[1], false, revision);
+    CHECK(turn() == 0 && refined == 0);
+    // 정적 층을 다시 그리면 그것을 복사한 동적 층도 다시 만든다.
+    ++revision;
+    CHECK(turn() == 0b1011 && refined == 2);
+    CHECK(!pages.Pages()[places[0]].staticLodPending &&
+          !pages.Pages()[places[1]].dynamicLodPending);
+    ++revision;
+    CHECK(turn() == 0 && refined == 2);
+
+    // 다시 그린 층이 또 성기면 그때의 번호와 견준다. 다른 층의 표시는 건드리지 않는다.
+    pages.MarkLodPending(places[0], true, revision);
+    pages.MarkLodPending(places[0], false, revision - 1);
+    CHECK(turn() == 0b10 && refined == 3);
+    CHECK(pages.Pages()[places[0]].staticLodPending && !pages.Pages()[places[0]].dynamicLodPending);
+
+    // 새 page가 없어도 그린 지 오래되면 다시 그린다.
+    pages.MarkLodPending(places[1], false, revision);
+    const uint32 drawnAt[] = {pages.Pages()[places[0]].staticDrawn, pages.Pages()[places[1]].drawn};
+    uint32 waits[2] = {};
+    for (uint32 count = 0; count < VirtualShadowLodRetryFrames * 2; ++count) {
+        const uint32 drawn = frame();
+        for (uint32 index = 0; index < 2; ++index) {
+            const bool now = (drawn >> (index * 2) & (index == 0 ? 1u : 2u)) != 0;
+            CHECK(!now || waits[index] == 0);
+            waits[index] = now ? number - drawnAt[index] : waits[index];
+        }
+    }
+
+    for (const uint32 wait : waits) {
+        CHECK(wait >= VirtualShadowLodRetryFrames && wait < VirtualShadowLodRetryFrames + Turns);
+    }
+
+    CHECK(refined == 5);
+}
+
 // 거친 페이지를 화소가 읽게 되면 다시 그린다. 화소가 읽던 페이지가 거칠어지면 그대로 쓴다.
 TEST(VirtualShadowPages_RedrawsCoarsePagesForPixels) {
     SystemAllocator allocator;
