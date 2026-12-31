@@ -23,6 +23,7 @@
 #include "Shell/ShellAutosave.h"
 #include "Shell/ShellBoot.h"
 #include "Shell/ShellCommandletRun.h"
+#include "Shell/ShellPluginIcons.h"
 #include "Shell/ShellPlugins.h"
 #include "Shell/ShellContent.h"
 #include "Shell/ShellExit.h"
@@ -283,6 +284,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     const ProjectPluginSet& plugins = shellPlugins.Set();
     assets.Session().SetPlugins(plugins, *args.modules);
+    (void)RegisterPluginIcons(icons, platform::PhysicalFileSystem(), plugins);
 
     // 에디터 에셋 소스다(39.3절 4 ES4a): 에셋 재료 바로 뒤, 레벨 재료(편집 World)·Tryout보다 먼저
     // 만들어 그 둘보다 나중에 부순다. 시작은 셸 알림 서비스가 붙은 뒤다(실패 알림이 보이게).
