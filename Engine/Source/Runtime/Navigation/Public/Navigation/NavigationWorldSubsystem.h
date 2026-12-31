@@ -377,6 +377,9 @@ public:
     // 고정 형상이 담은 heightfield 수다(버린 것 포함).
     usize FrozenStoredHeightfieldCount() const noexcept;
 
+    // 고정 형상에서 쓰는 인스턴스 표면 수다(버린 것 제외 — 13.2절).
+    usize FrozenInstancedCount() const noexcept;
+
     // link 표의 투영한 off-mesh link 수다(6.3.2절 — 투영 대기는 세지 않는다).
     usize NavLinkCount() const noexcept;
 

@@ -38,7 +38,7 @@ UE 근거:
 
 **칸.** 인스턴스가 1,024개 이하면 인스턴스마다 한 칸이다. 넘으면 상자 중심의 수평 범위를 32 × 32로 나눈다. 한 축의 폭이 0이면 그 축은 한 칸이고, 칸 번호는 범위 안으로 자른다. 빈 칸은 두지 않는다. tile 나누기, tile에 닿는지 보기, 다시 지을 영역이 모두 이 칸을 쓴다.
 
-**빼는 인스턴스.** 상자가 비유한이면 그 인스턴스만 빼고 컴포넌트마다 한 번 Warning을 남긴다. transform이 유한해도 scale이 아주 크면 상자가 넘칠 수 있으므로 transform이 아니라 상자를 본다.
+**빼는 인스턴스.** 상자가 비유한이거나 1e30 cm보다 멀면(원점을 뺀 float 좌표가 넘친다) 그 인스턴스만 빼고 컴포넌트마다 한 번 Warning을 남긴다. transform이 유한해도 scale이 아주 크면 상자가 넘칠 수 있으므로 transform이 아니라 상자를 본다.
 
 **World 접점.** `PrimitiveComponent`에 가상 함수 둘을 더한다.
 
@@ -53,9 +53,9 @@ UE 근거:
 
 **rasterize.** 인스턴스마다 `vertices`를 월드로 옮긴 뒤 Recast 좌표로 바꾼다. 원소를 월드로 펴는 길과 같은 식이라 꼭짓점이 같다. scale 곱이 음수면 감김을 뒤집는다. 뒤집을 때는 지금처럼 둘째와 셋째 번호를 바꾼다(첫 꼭짓점이 그대로여야 두 길의 byte가 같다). 차례는 삼각형 전부, 인스턴스, heightfield이고, 채우는 것(11.3절)도 그 안에서 같은 차례다.
 
-**색인.** 요소(`NavIndexedElement`)가 `SharedPtr<const NavInstancedSurface>`를 쥔다. 요소의 월드 상자와 컴포넌트 공간 상자도 이 값의 `boxes`로 구한다. tile을 모을 때 인스턴스 요소는 World에서 다시 모으지 않고 이 값을 `NavGeometry`에 넣는다. 고정 색인이 꺼진 길(`CollectElementsInBox`)도 같다. 칸 상자가 하나도 tile 상자에 닿지 않으면 넣지 않는다. 그래서 흩어진 인스턴스 사이의 빈 tile은 worker 자리를 쓰지 않는다. 게임 스레드가 tile마다 하는 일은 칸 상자 견주기(1,024개까지)와 포인터 복사뿐이다. 고정 형상(`DynamicModifiersOnly`)은 요소 범위에 `firstInstanced`·`instancedEnd`를 더하고 같은 포인터를 쥔다. 버린 것을 거두는 판정에 인스턴스 표면 수를 따로 센다.
+**색인.** 요소(`NavIndexedElement`)가 `SharedPtr<const NavInstancedSurface>`를 쥔다. 요소의 월드 상자는 이 값의 `bounds`다. 컴포넌트가 움직이면 인스턴스마다 월드 상자가 바뀌므로 컴포넌트 공간 상자는 두지 않고 표면을 새로 모은다. tile을 모을 때 인스턴스 요소는 World에서 다시 모으지 않고 이 값을 `NavGeometry`에 넣는다. 고정 색인이 꺼진 길(`CollectElementsInBox`)도 같다. 칸 상자가 하나도 tile 상자에 닿지 않으면 넣지 않는다. 그래서 흩어진 인스턴스 사이의 빈 tile은 worker 자리를 쓰지 않는다. 게임 스레드가 tile마다 하는 일은 칸 상자 견주기(1,024개까지)와 포인터 복사뿐이다. 고정 형상(`DynamicModifiersOnly`)은 요소 범위에 `firstInstanced`·`instancedEnd`를 더하고 같은 포인터를 쥔다. 버린 것을 거두는 판정에 인스턴스 표면 수를 따로 센다.
 
-**저장 데이터.** 레벨 navigation 데이터를 만드는 길(5장)과 셀 나누기(8장)도 같은 수집·빌드를 쓰므로 따로 할 일이 없다. 인스턴스 메시가 있는 맵은 데이터를 다시 저장해야 새 결과를 얻는다.
+**저장 데이터.** 레벨 navigation 데이터를 만드는 길(5장)과 셀 나누기(8장)도 같은 수집·빌드를 쓰므로 따로 할 일이 없다. 인스턴스 메시가 있는 맵은 데이터를 다시 저장해야 새 결과를 얻는다. 옛 데이터를 조용히 쓰지 않도록 `NavTileBuildVersion`을 2로 올린다. 이 값은 빌드 지문(5.2절 ND17)에 들어가므로 옛 데이터는 붙일 때 버리고 Warning을 남기며, 쿠킹도 같은 지문으로 알린다. 저장소에서 인스턴스 메시가 든 맵은 시험용 `MeshBatchYard` 하나이고 navmesh 경계 volume이 있는 맵은 없으므로(2026-12-31) 다시 저장할 것은 없다.
 
 **디버그 표시.** 모은 형상 그리기(9장)는 상자가 면 거리 안에 드는 인스턴스의 삼각형을 그린다.
 
@@ -164,18 +164,18 @@ virtual void OnNavigationInstancesChanged(PrimitiveComponent& primitive,
 
 | 단계 | 내용 | 상태 |
 | --- | --- | --- |
-| NV13a | `NavInstancedSurface`, 수집·나누기·rasterize·색인·고정 형상·디버그 표시, World 접점, 관여 | 설계 |
+| NV13a | `NavInstancedSurface`, 수집·나누기·rasterize·색인·고정 형상·디버그 표시, World 접점, 관여, 빌드 판 올리기 | 구현, 빌드 전 |
 | NV13b | 앞·뒤 transform 알림, 대기와 Tick 처리, 영역 만들기 | 설계 |
 | NV13c | `navigationGeometryExport` | 설계 |
 | NV13d | 65,536개에서 표면 만들기·tile 하나 짓기·전체 빌드 시간 재기 | 설계 |
 
-NV13a 시험:
+NV13a 시험(`NavInstancedSurfaceTests.cpp`, `NavInstancedMeshTests.cpp`, `MeshBatchNavigationTests.cpp`). 결함을 되살리는 시험 둘(일반 메시와 같은지, 묶기 앞뒤가 같은지)을 먼저 넣었다:
 
 - 인스턴스로 넣은 형상과 인스턴스마다 삼각형으로 편 형상의 tile byte가 같다: 여러 tile에 걸침, 회전, 거울, 고르지 않은 scale, 상자·구·convex 섞임, 아래 채우기, 1,024개를 넘어 칸으로 묶임, 모든 중심이 한 줄에 놓임, scheduler 있음과 없음.
 - tile 하나를 다시 지은 결과가 전체 빌드의 그 tile과 같다.
-- World: 컴포넌트를 옮기고 돌리고 거울로 뒤집어도 인스턴스 자리에 구멍이 나고 컴포넌트 원점에는 나지 않는다. 인스턴스 0개, 0에 가까운 scale, 상자가 넘치는 scale(나머지 인스턴스는 남는다), 메시를 읽기 전, `disableCollision`.
+- World: 떨어진 인스턴스의 tile byte가 같은 자리에 놓은 일반 메시와 같다. 컴포넌트를 옮기고 돌리고 거울로 뒤집어도 인스턴스 자리에 구멍이 나고 컴포넌트 원점에는 나지 않는다. 인스턴스 0개, 0에 가까운 scale, 상자가 넘치는 scale(나머지 인스턴스는 남는다), 메시를 읽기 전, `disableCollision`.
 - 흩어진 인스턴스 사이의 tile은 형상 없는 tile로 짓는다(작업을 내지 않는다).
-- 묶은 레벨과 묶지 않은 레벨의 길이 같다. 충돌을 끈 Actor도 같다.
+- 묶은 레벨과 묶지 않은 레벨의 tile byte가 같다. 충돌을 끈 Actor도 같다.
 - 레벨 navigation 데이터로 저장하고 붙인 navmesh가 바로 지은 것과 같다.
 - `DynamicModifiersOnly`: 고정한 인스턴스 형상이 tile을 다시 지을 때 남고, 레벨을 내리면 거둬진다.
 

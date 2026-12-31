@@ -958,6 +958,10 @@ Result<void> PrimitiveComponent::BuildNavigationGeometry(BodyGeometry& geometry)
     return BuildBodyGeometry(geometry);
 }
 
+Result<void> PrimitiveComponent::AppendNavigationInstances(Array<Transform>&) const noexcept {
+    return Result<void>::Success();
+}
+
 bool PrimitiveComponent::IsZeroExtent() const noexcept {
     return false;
 }

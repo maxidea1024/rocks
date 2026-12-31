@@ -799,6 +799,27 @@ public:
     // 넘긴 뒤 바꾸지 않는다. 오류: BuildBodyGeometry와 같다.
     virtual Result<void> BuildNavigationGeometry(BodyGeometry& geometry) const noexcept;
 
+    // navmesh 형상을 여러 자리에 놓는지다(UE
+    // FNavigationRelevantData::NavDataPerInstanceTransformDelegate —
+    // Docs/Design/Navigation 13.2절). 참이면 BuildNavigationGeometry의 형상을 컴포넌트 월드
+    // transform이 아니라 AppendNavigationInstances가 준 transform마다 놓는다. 기본은 거짓이다.
+    virtual bool HasNavigationInstances() const noexcept {
+        return false;
+    }
+
+    // 형상을 놓을 월드 transform을 인스턴스 번호 차례로 out 끝에 더한다. body를 만들지 않는
+    // 인스턴스(scale이 거의 0)는 뺀다. HasNavigationInstances가 참인 파생이 재정의하고, 게임
+    // 스레드에서 부른다. 기본은 아무것도 더하지 않는다. 오류: 할당 실패(out은 더하던 중일 수
+    // 있다).
+    //
+    // 사용 예(파생):
+    //   for (const Transform& local : instances_) {
+    //       if (!out.TryPushBack(Compose(local))) {
+    //           return Result<void>::Failure(ErrorCode::OutOfMemory);
+    //       }
+    //   }
+    virtual Result<void> AppendNavigationInstances(Array<Transform>& out) const noexcept;
+
     // 형상 크기가 0인지다(UE IsZeroExtent — 기본 거짓, Box·Sphere·Capsule이 재정의). 컴포넌트
     // sweep이 line trace로 바뀐다(UE ComponentSweepMultiByChannel).
     virtual bool IsZeroExtent() const noexcept;

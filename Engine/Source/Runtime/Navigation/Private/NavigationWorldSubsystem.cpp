@@ -182,16 +182,20 @@ struct NavCollectedRange {
     usize modifierEnd = 0;
     usize firstHeightfield = 0;
     usize heightfieldEnd = 0;
+    usize firstInstanced = 0;
+    usize instancedEnd = 0;
     usize firstFillMask = 0;
     usize fillMaskEnd = 0;
 
-    // 지을 표면(삼각형이나 heightfield)을 냈는지다.
+    // 지을 표면(삼각형, heightfield, 인스턴스 표면)을 냈는지다.
     bool HasSurface() const noexcept {
-        return indexEnd != firstIndex || heightfieldEnd != firstHeightfield;
+        return indexEnd != firstIndex || heightfieldEnd != firstHeightfield ||
+               instancedEnd != firstInstanced;
     }
 
     navigation::NavFrozenRange FrozenRange() const noexcept {
-        return {firstIndex, indexEnd, firstHeightfield, heightfieldEnd};
+        return {firstIndex,     indexEnd,       firstHeightfield,
+                heightfieldEnd, firstInstanced, instancedEnd};
     }
 };
 
@@ -203,6 +207,7 @@ NavCollectedRange BeginRange(ObjectHandle handle, const NavGeometry& geometry) n
     range.firstIndex = geometry.indices.Size();
     range.firstModifier = geometry.modifiers.Size();
     range.firstHeightfield = geometry.heightfields.Size();
+    range.firstInstanced = geometry.instancedSurfaces.Size();
     range.firstFillMask = geometry.fillMasks.Size();
     return range;
 }
@@ -213,6 +218,7 @@ void EndRange(NavCollectedRange& range, const NavGeometry& geometry) noexcept {
     range.indexEnd = geometry.indices.Size();
     range.modifierEnd = geometry.modifiers.Size();
     range.heightfieldEnd = geometry.heightfields.Size();
+    range.instancedEnd = geometry.instancedSurfaces.Size();
     range.fillMaskEnd = geometry.fillMasks.Size();
 }
 
@@ -227,6 +233,14 @@ navigation::NavIndexedElement MakeElement(const PrimitiveComponent& primitive, N
     element.kind = kind;
     const Transform toWorld = ComponentToWorld(primitive);
     element.scale = toWorld.scale;
+    // 인스턴스마다 놓은 형상은 표면을 쥔다. 옮기면 인스턴스마다 월드 상자가 바뀌므로 늘 다시
+    // 모은다(localBounds 없음 — 13.2절).
+    if (range.instancedEnd != range.firstInstanced) {
+        element.instanced = geometry.instancedSurfaces[range.firstInstanced];
+        element.bounds = element.instanced->bounds;
+        return element;
+    }
+
     Box<double> world = Box<double>::Empty();
     Box<double> local = Box<double>::Empty();
     bool localValid = true;
@@ -563,6 +577,7 @@ Result<void> FillIndex(World& world, NavRuntimeGeneration generation,
     state.frozenGeometry = NavGeometry();
     state.frozenGarbage = 0;
     state.frozenHeightfieldGarbage = 0;
+    state.frozenInstancedGarbage = 0;
     state.geometryPending = false;
     state.relevantPending.Clear();
     state.frozenIndex.Deactivate();
@@ -1373,6 +1388,7 @@ void NavigationWorldSubsystem::DropFollowedElements() noexcept {
     state.frozenGeometry = NavGeometry();
     state.frozenGarbage = 0;
     state.frozenHeightfieldGarbage = 0;
+    state.frozenInstancedGarbage = 0;
     state.geometryPending = false;
 }
 
@@ -3129,6 +3145,12 @@ usize NavigationWorldSubsystem::FrozenStoredHeightfieldCount() const noexcept {
     return dynamic_ ? dynamic_->frozenGeometry.heightfields.Size() : 0;
 }
 
+usize NavigationWorldSubsystem::FrozenInstancedCount() const noexcept {
+    return dynamic_ ? dynamic_->frozenGeometry.instancedSurfaces.Size() -
+                          dynamic_->frozenInstancedGarbage
+                    : 0;
+}
+
 usize NavigationWorldSubsystem::FrozenStoredIndexCount() const noexcept {
     return dynamic_ ? dynamic_->frozenGeometry.indices.Size() : 0;
 }
@@ -3356,6 +3378,7 @@ Result<void> NavigationWorldSubsystem::FreezeWorldGeometry() noexcept {
         state.frozenGeometry = NavGeometry();
         state.frozenGarbage = 0;
         state.frozenHeightfieldGarbage = 0;
+        state.frozenInstancedGarbage = 0;
         state.frozenIndex.Deactivate();
         return state.frozenIndex.Activate();
     };
@@ -3426,7 +3449,10 @@ void NavigationWorldSubsystem::CompactFrozenGeometryIfWasteful() noexcept {
     const usize liveIndices = state.frozenGeometry.indices.Size() - state.frozenGarbage;
     const usize liveHeightfields =
         state.frozenGeometry.heightfields.Size() - state.frozenHeightfieldGarbage;
-    if (state.frozenGarbage > liveIndices || state.frozenHeightfieldGarbage > liveHeightfields) {
+    const usize liveInstanced =
+        state.frozenGeometry.instancedSurfaces.Size() - state.frozenInstancedGarbage;
+    if (state.frozenGarbage > liveIndices || state.frozenHeightfieldGarbage > liveHeightfields ||
+        state.frozenInstancedGarbage > liveInstanced) {
         CompactFrozenGeometry();
     }
 }
@@ -3436,17 +3462,18 @@ void NavigationWorldSubsystem::CompactFrozenGeometry() noexcept {
     NavGeometry compacted;
     HashMap<ObjectHandle, navigation::NavFrozenRange> ranges(NavigationAllocator());
     bool ok = true;
-    state.frozenRanges.ForEach(
-        [&](const ObjectHandle& handle, const navigation::NavFrozenRange& range) noexcept {
-            if (!ok) {
-                return;
-            }
+    state.frozenRanges.ForEach([&](const ObjectHandle& handle,
+                                   const navigation::NavFrozenRange& range) noexcept {
+        if (!ok) {
+            return;
+        }
 
-            NavCollectedRange copied = BeginRange(handle, compacted);
-            ok = navigation::AppendFrozenSurface(state.frozenGeometry, range, compacted).IsOk();
-            EndRange(copied, compacted);
-            ok = ok && ranges.Insert(handle, copied.FrozenRange()).IsOk();
-        });
+        NavCollectedRange copied = BeginRange(handle, compacted);
+        ok =
+            navigation::AppendFrozenSurface(state.frozenGeometry, range, nullptr, compacted).IsOk();
+        EndRange(copied, compacted);
+        ok = ok && ranges.Insert(handle, copied.FrozenRange()).IsOk();
+    });
     // 할당에 실패하면 지금 형상을 둔다(다음 빼기 때 다시 한다 — 쓰레기는 쓰임에 영향이 없다).
     if (!ok) {
         return;
@@ -3456,6 +3483,7 @@ void NavigationWorldSubsystem::CompactFrozenGeometry() noexcept {
     state.frozenRanges = Move(ranges);
     state.frozenGarbage = 0;
     state.frozenHeightfieldGarbage = 0;
+    state.frozenInstancedGarbage = 0;
 }
 
 void NavigationWorldSubsystem::BumpAttachStamp(usize agent) noexcept {

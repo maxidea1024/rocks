@@ -267,6 +267,20 @@ public:
     // 않는다(Movable이면 Kinematic, 아니면 Static).
     PhysicsBodyHandle GetInstanceBodyHandle(int32 instance) const noexcept;
 
+    // --- navigation(Docs/Design/Navigation 13.2절) ---
+
+    // 인스턴스가 하나라도 있고 disableCollision이 거짓이어야 기반 규칙을 본다.
+    bool IsNavigationRelevant() const noexcept override;
+
+    // 메시 충돌 형상을 인스턴스마다 놓는다.
+    bool HasNavigationInstances() const noexcept override {
+        return true;
+    }
+
+    // 인스턴스 월드 transform을 번호 차례로 out 끝에 더한다. 월드 scale이 거의 0인 빈 자리는 뺀다
+    // (인스턴스 body와 같은 규칙). 오류: 할당 실패.
+    Result<void> AppendNavigationInstances(Array<Transform>& out) const noexcept override;
+
     // --- 렌더러에 보낼 변경(43.12절 — RenderSceneSubsystem만 부른다) ---
 
     // 변경 모으기를 시작한다. 첫 Build가 모든 인스턴스를 싣는다.
