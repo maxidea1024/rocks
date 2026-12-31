@@ -1186,7 +1186,7 @@
 
 - **증상:** 다른 빌드가 여럿 도는 동안 새 빌드가 첫 출력 전에 몇 분을 기다린다. 5분을 넘기면 `Process/pipe deadline expired: cmd.exe`로 실패한다. 끝의 `Build time:` 줄에는 `prepare.toolchain`이 길게 나온다.
 - **원인:** 빌드가 Visual Studio 환경을 `VsDevCmd.bat`으로 만들었다. 이 스크립트는 작은 프로세스를 차례로 띄우는데, 낮은 우선순위의 프로세스는 CPU가 꽉 차면 저마다 오래 기다린다.
-- **확인한 방법:** 한가할 때 1.2–1.5초, 바쁠 때 186초와 275초였다. 161초째에 본 `cmd`의 CPU 시간은 0.44초였다. 사용 통계를 보내는 PowerShell을 의심했지만 꺼도 똑같이 느렸다.
+- **확인한 방법:** 한가할 때 1.2–1.5초, 바쁠 때 186초와 275초였다. 실제 묶음 빌드에서는 이 단계가 144초와 267초였고, 다른 하나는 5분 제한을 넘어 실패했다. 161초째에 본 `cmd`의 CPU 시간은 0.44초였다. 사용 통계를 보내는 PowerShell을 의심했지만 꺼도 똑같이 느렸다.
 - **고침:** `WindowsBuildEnvironment`가 설치 폴더와 레지스트리를 읽어 같은 값을 직접 만든다. 프로세스는 `vswhere` 하나만 남는다. 시간은 `prepare.toolchain.visual-studio`, `.compiler`, `.digests`로 나눠 남기고, 제한을 넘긴 오류에는 하던 일도 나온다.
 - **함께 달라진 것:** Visual Studio에 딸린 LLVM을 더는 찾지 않는다. `C++ compiler clang-cl not found`가 나오면 `Setup.bat`을 실행하고 새 터미널을 연다.
 - **스펙:** [Windows 빌드 환경](../Design/WindowsBuildEnvironment.ko.md)

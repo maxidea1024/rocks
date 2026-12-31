@@ -1,6 +1,6 @@
 # Windows 빌드 환경을 직접 만들기
 
-기준일: 2027-01-01, 개정 2(방향 승인, WE1·WE2 구현). 빌드의 첫 단계 `prepare.toolchain`이 바쁜 PC에서 몇 분씩 걸리고, 제한 시간 5분을 넘겨 빌드를 실패하게 한 문제를 다룬다. 환경 위생 규칙은 [리플렉션 기반](ReflectionFoundations.ko.md) 8.1절, 도구 모음 버전은 [Clang 버전 지원](ClangVersionSupport.ko.md) 6절이 정하고, 이 문서는 바꾸지 않는다.
+기준일: 2027-01-01, 개정 3(실제 빌드에서 잰 값 추가). 개정 2(방향 승인, WE1·WE2 구현). 빌드의 첫 단계 `prepare.toolchain`이 바쁜 PC에서 몇 분씩 걸리고, 제한 시간 5분을 넘겨 빌드를 실패하게 한 문제를 다룬다. 환경 위생 규칙은 [리플렉션 기반](ReflectionFoundations.ko.md) 8.1절, 도구 모음 버전은 [Clang 버전 지원](ClangVersionSupport.ko.md) 6절이 정하고, 이 문서는 바꾸지 않는다.
 
 ## 1. 결정 요약
 
@@ -19,6 +19,8 @@
 | `VsDevCmd.bat`, 한가할 때 | 1.2–1.5초 |
 | `VsDevCmd.bat`, 다른 빌드 여럿이 도는 동안 두 번 | 186초, 275초 |
 | 느린 실행 하나를 161초째에 들여다본 값 | 그때까지 `cmd`가 쓴 CPU는 0.44초. 스레드는 실행 대기(Ready) 상태 |
+| 렌더 묶음 빌드의 `prepare.toolchain` 전체, EngineTests와 RocksStrata | 144초, 267초 |
+| 같은 묶음의 Sandbox | `VsDevCmd.bat`이 5분 제한을 넘어 `Process/pipe deadline expired: cmd.exe`로 실패(07:12:36–07:17:51). 다시 돌렸을 때도 이 단계가 4분 20초쯤 걸렸다(CPU 87% 안팎) |
 
 - 멈춘 것이 아니라 CPU를 얻지 못한 것이다. 측정한 셸과 자식 프로세스는 낮은 우선순위(BelowNormal)였고 PC 사용률은 100%였다.
 - **아니었던 것:** 이 스크립트는 끝에 사용 통계를 보내는 PowerShell을 백그라운드로 띄운다. 이것이 출력 파이프를 물려받아 빌드가 기다린다고 짐작했지만, `VSCMD_SKIP_SENDTELEMETRY`로 꺼도 275초가 걸렸다.
@@ -117,3 +119,4 @@ UE도 `VsDevCmd.bat`을 쓰지 않고 `VCEnvironment.SetupEnvironment`에서 폴
 |---|---|---|
 | 1 | 2027-01-01 | 처음 씀(제안) |
 | 2 | 2027-01-01 | 방향 승인. `VsDevCmd.bat`을 끝까지 읽어 4절을 바로잡음: SDK 폴더의 레지스트리 키, 레지스트리를 보는 순서, 번호가 붙은 기본 버전 파일, UCRT 버전을 따로 고르는 것. 물려받은 `INCLUDE` 등을 버리는 규칙, CI와 `Setup.bat`의 LLVM 확인 결과, 컴파일러를 못 찾는 오류를 더함 |
+| 3 | 2027-01-01 | 2절에 렌더 묶음 빌드 셋의 값을 더함(고치기 전 도구로 잰 것) |
