@@ -1,6 +1,7 @@
 #include "SkyCarrierValley.h"
 
 #include "SandboxView.h"
+#include "SkyCarrierGlide.h"
 #include "SkyCarrierSpawn.h"
 #include "SkyCarrierTour.h"
 
@@ -47,7 +48,8 @@ constexpr rocks::StringView GrassSettingsTag = "sky-carrier-valley";
 } // namespace
 
 SkyCarrierValley::SkyCarrierValley(rocks::Allocator& allocator) noexcept
-    : Actor(allocator), parts_(allocator), fogs_(allocator), captures_(allocator) {
+    : Actor(allocator), parts_(allocator), fogs_(allocator), captures_(allocator),
+      airs_(allocator) {
     PrimaryTick().tick = true;
     // 카메라가 이번 프레임의 자리에 놓인 뒤다.
     PrimaryTick().phase = rocks::TickPhase::PreRender;
@@ -99,6 +101,9 @@ void SkyCarrierValley::OnTick(const rocks::TickContext& context) noexcept {
     }
 
     SetSky(below ? SkyCarrierSkyKind::Valley : SkyCarrierSkyKind::Ship);
+    SetLook(!below    ? SkyCarrierGlideNoLook
+            : roaming ? SkyCarrierGlideRoamingLook
+                      : SkyCarrierGlideCutAt(legSeconds));
     ShowAir(below, context.deltaSeconds);
 }
 
@@ -114,6 +119,9 @@ void SkyCarrierValley::Collect() noexcept {
     parts_.Clear();
     fogs_.Clear();
     captures_.Clear();
+    airs_.Clear();
+    // 새 안개에 지금의 빛을 다시 넣는다.
+    look_ = SkyCarrierGlideNoLook;
     done_ = 0;
     // 막 읽은 레벨은 보인다.
     shown_ = true;
@@ -132,10 +140,15 @@ void SkyCarrierValley::Collect() noexcept {
             return;
         }
 
-        const bool fog = !world.FindComponent<rocks::HeightFogComponent>(actor).IsNull();
+        const rocks::ObjectHandle air = world.FindComponent<rocks::HeightFogComponent>(actor);
+        const bool fog = !air.IsNull();
         const bool capture =
             !world.FindComponent<rocks::ReflectionCaptureComponent>(actor).IsNull();
-        if (!(fog ? fogs_ : capture ? captures_ : parts_).TryPushBack(actor)) {
+        if (!(fog       ? fogs_
+              : capture ? captures_
+                        : parts_)
+                 .TryPushBack(actor) ||
+            (fog && !airs_.TryPushBack(air))) {
             Report("list the actors of its valley", rocks::ErrorCode::OutOfMemory);
         }
     });
@@ -154,6 +167,17 @@ void SkyCarrierValley::SetSky(SkyCarrierSkyKind kind) noexcept {
     skyKind_ = kind;
     if (auto set = SetSkyCarrierSky(GetWorld(), sky_, kind); !set) {
         Report("change its sky", set.Error());
+    }
+}
+
+void SkyCarrierValley::SetLook(rocks::uint32 look) noexcept {
+    if (look == look_) {
+        return;
+    }
+
+    look_ = look;
+    if (auto set = SetSkyCarrierGlideLook(GetWorld(), sky_, airs_.View(), look); !set) {
+        Report("change the light of its valley", set.Error());
     }
 }
 

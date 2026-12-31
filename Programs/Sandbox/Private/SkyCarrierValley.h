@@ -1,5 +1,6 @@
 #pragma once
 
+#include "SkyCarrierGlideLook.h"
 #include "SkyCarrierSky.h"
 
 #include <Core/Containers/Array.h>
@@ -23,6 +24,7 @@ namespace sandbox {
 //   초에 나눠서 보이고 숨긴다. 투어를 활공 가운데에서 시작하면 기다릴 틈이 없으므로 한 번에 보인다.
 // - 하늘은 활공의 첫 컷과 끝에서 바꾼다(화면을 자르는 프레임이다). 자유 이동 중에는 카메라가 구름
 //   아랫면보다 낮으면 골짜기의 하늘이다.
+// - 컷마다 빛과 색을 바꾼다(SkyCarrierGlideLook.h). 항모의 하늘로 돌아가면 색 보정을 끈다.
 // - 레벨의 안개는 하늘과 함께 켜고 끈다. 반사 캡처는 장면에 들어올 때 한 번 찍으므로 골짜기가 다
 //   보이고 하늘이 바뀐 뒤 잠깐 기다렸다가 들인다. 바꾼 구름의 셰이더가 준비되고 하늘빛을 새로 찍을
 //   때까지다. 바로 들이면 구름 없는 하늘이 물에 비친다.
@@ -56,6 +58,8 @@ private:
     // 하늘과 함께 켜는 액터를 맞춘다. 반사 캡처는 늦게 켜고 바로 끈다. seconds는 이번 프레임의
     // 길이다.
     void ShowAir(bool shown, double seconds) noexcept;
+    // 컷의 빛과 색이다. 이미 그것이면 무동작이다.
+    void SetLook(rocks::uint32 look) noexcept;
     void Show(rocks::ObjectHandle actor, bool shown) noexcept;
     // 앞의 count개를 더 맞춘다.
     void Advance(rocks::usize count) noexcept;
@@ -66,12 +70,15 @@ private:
     rocks::ObjectHandle instance_;
     SkyCarrierSkyParts sky_;
     SkyCarrierSkyKind skyKind_ = SkyCarrierSkyKind::Ship;
+    rocks::uint32 look_ = SkyCarrierGlideNoLook;
     // 모은 레벨과 그 액터다.
     rocks::ObjectHandle level_;
     rocks::Array<rocks::ObjectHandle> parts_;
     // 하늘과 함께 켜는 액터다.
     rocks::Array<rocks::ObjectHandle> fogs_;
     rocks::Array<rocks::ObjectHandle> captures_;
+    // 안개의 HeightFogComponent다.
+    rocks::Array<rocks::ObjectHandle> airs_;
     // 골짜기의 하늘이 된 뒤 흐른 시간(초)이다.
     double airSeconds_ = 0.0;
     // 보임이 shown_과 맞는 앞쪽 액터의 수다.

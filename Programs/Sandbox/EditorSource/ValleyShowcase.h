@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MaterialShowcaseSupply.h"
+#include "SkyCarrierSky.h"
 #include "SourceShowcase.h"
 #include "TerrainPictureWait.h"
 
@@ -84,6 +85,9 @@ private:
     rocks::Vec3d closeTargets_[CloseViewCount];
     rocks::Guid terrainGuid_;
     rocks::ObjectHandle terrain_;
+    // 안개의 컴포넌트와 하늘이다. 컷의 빛과 색을 바꾼다.
+    rocks::ObjectHandle fog_;
+    SkyCarrierSkyParts sky_;
     rocks::usize shot_ = 0;
     // 지금 카메라로 바꾼 프레임이다(0이면 아직 바꾸지 않았다).
     rocks::uint64 viewFrame_ = 0;

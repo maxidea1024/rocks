@@ -121,6 +121,16 @@ def stretch(v):
     return np.clip((v - lo) / (hi - lo), 0, 1)
 
 
+def lens_bokeh(n=256, fine=4):
+    """T_LensBokeh: the opening of a lens with six blades, thin inside with a bright rim. Red is a little wider than blue, so colours part at the rim."""
+    y, x = np.abs((np.mgrid[0:n * fine, 0:n * fine] + .5) / (n * fine) * 2 - 1); part = []
+    for size in (.80, .775, .75):
+        corner = .16; side = size - corner; fold = 2 * np.minimum(-3**.5 / 2 * y + .5 * x, 0); u, v = y + fold * 3**.5 / 2, x - fold * .5
+        u = u - np.clip(u, -side / 3**.5, side / 3**.5); v = v - side; far = np.hypot(u, v) * np.sign(v) - corner                      # signed distance to a hexagon with round corners
+        part.append((1 - np.clip(far / .024 + .5, 0, 1)) * (.30 + .70 * np.exp(-((far + .075) / .055)**2)))
+    sheet = np.stack(part, -1).reshape(n, fine, n, fine, 3).mean((1, 3)); Image.fromarray((sheet * 255 + .5).astype(np.uint8)).save(HERE / "Textures/T_LensBokeh.png")
+
+
 def cloud_textures():
     """Only large, round forms. A cell of a few texels reads as frosted glass once it covers the whole deck."""
     rng = np.random.default_rng(7)
@@ -773,7 +783,7 @@ def imports(only):
     textures += [("T_Emblem_BaseColor", []), ("T_Emblem_ORM", mask),
                  ("T_CockpitGlyphs", ["--compressionSettings=Grayscale", "--srgb=false", "--mipGenSettings=NoMipmaps"])]
     normal = ["--compressionSettings=Normalmap", "--flipGreenChannel=true"]
-    textures += [("T_CrewWeave_Normal", normal)]
+    textures += [("T_CrewWeave_Normal", normal), ("T_LensBokeh", ["--compressionSettings=BC7", "--srgb=false"])]
     for sheet in CREW_SHEETS:
         textures += [(f"T_Crew{sheet}_ORM", mask), (f"T_Crew{sheet}_Normal", normal), *((f"T_Crew{sheet}_{role}_BaseColor", []) for role in CREW_ROLES)]
     for name, options in textures:
@@ -902,6 +912,7 @@ def main():
     ring_mesh()
     cockpit_displays.glyph_sheet(CONDENSED_FONT, HERE / "Textures/T_CockpitGlyphs.png")
     make_crew_weave()
+    lens_bokeh()
     material_sources()
     if "--skip-import" in sys.argv:
         return

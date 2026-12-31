@@ -121,6 +121,15 @@ constexpr float SunShaftScale = 0.12f;
 constexpr float LensFlareIntensity = 0.07f;
 constexpr float LensFlareBokehSize = 8.0f;
 constexpr float LensFlareThreshold = 8.0f;
+// 상 여덟 개의 색과 자리다. 자리(알파) 0.5가 화면의 가운데이고, 작으면 해의 맞은편, 크면 해 쪽이다.
+// 가운데에서 멀수록 상이 크다. 맞은편에 큰 청록 하나와 호박색 둘, 해 쪽에 옅은 보라를 두고 사이를
+// 고르지 않게 띄운다: 크기와 간격이 비슷하면 줄 세운 단추처럼 보인다.
+constexpr rocks::usize LensFlareCount = 8;
+constexpr rocks::LinearColor LensFlares[LensFlareCount] = {
+    rocks::LinearColor(0.22f, 0.62f, 0.66f, 0.06f), rocks::LinearColor(1.00f, 0.62f, 0.24f, 0.21f),
+    rocks::LinearColor(0.95f, 0.72f, 0.40f, 0.26f), rocks::LinearColor(0.30f, 0.55f, 0.95f, 0.36f),
+    rocks::LinearColor(0.70f, 0.85f, 0.45f, 0.41f), rocks::LinearColor(1.00f, 0.80f, 0.55f, 0.57f),
+    rocks::LinearColor(0.55f, 0.42f, 0.90f, 0.66f), rocks::LinearColor(0.40f, 0.30f, 0.62f, 0.78f)};
 
 const Look& LookOf(SkyCarrierSkyKind kind) noexcept {
     return Looks[static_cast<rocks::usize>(kind)];
@@ -130,7 +139,7 @@ rocks::Result<void> SpawnClouds(rocks::World& world, SkyCarrierSkyKind kind,
                                 SkyCarrierSkyParts& made) noexcept {
     // 구름은 처음 하늘의 머티리얼이 있을 때만 둔다.
     const rocks::AssetId first =
-        kind == SkyCarrierSkyKind::Ship ? made.materials.ship : made.materials.valley;
+        kind == SkyCarrierSkyKind::Ship ? made.assets.shipClouds : made.assets.valleyClouds;
     if (first.IsNull()) {
         return rocks::Result<void>::Success();
     }
@@ -260,13 +269,26 @@ rocks::Result<void> SpawnLighting(rocks::World& world, SkyCarrierSkyParts& made)
     settings.lensFlareBokehSize = LensFlareBokehSize;
     settings.overrideLensFlareThreshold = true;
     settings.lensFlareThreshold = LensFlareThreshold;
+    settings.overrideLensFlareTints = true;
+    for (rocks::usize index = 0; index < LensFlareCount; ++index) {
+        settings.lensFlareTints[index] = LensFlares[index];
+    }
+
     // 반사의 단계는 옵션(render.ssr.quality)만 정한다. 기본값 50이면 High와 Ultra도 Medium으로
     // 돈다(픽셀마다 광선 하나라 점무늬가 보인다).
     settings.overrideScreenSpaceReflectionQuality = true;
     settings.screenSpaceReflectionQuality = 100.0f;
+    rocks::SystemAllocator allocator;
+    rocks::PostProcessAssets assets(allocator);
+    assets.overrideLensFlareBokehShape = !made.assets.lensBokeh.IsNull();
+    assets.lensFlareBokehShape.asset = made.assets.lensBokeh;
     return world.With<rocks::PostProcessComponent>(
-        post.Value(), [&settings](rocks::PostProcessComponent& component) noexcept {
+        post.Value(), [&settings, &assets](rocks::PostProcessComponent& component) noexcept {
             component.SetUnbound(true);
+            if (auto shaped = component.SetAssets(assets); !shaped) {
+                return shaped;
+            }
+
             return component.SetSettings(settings);
         });
 }
@@ -343,9 +365,9 @@ rocks::Result<void> SetSun(rocks::DirectionalLightComponent& sun, const Look& lo
 } // namespace
 
 rocks::Result<void> SpawnSkyCarrierSky(rocks::World& world, SkyCarrierSkyKind kind,
-                                       const SkyCarrierCloudMaterials& materials,
+                                       const SkyCarrierSkyAssets& assets,
                                        SkyCarrierSkyParts& parts) noexcept {
-    parts.materials = materials;
+    parts.assets = assets;
     if (auto lit = SpawnLighting(world, parts); !lit) {
         return lit;
     }
@@ -386,7 +408,7 @@ rocks::Result<void> SetSkyCarrierSky(rocks::World& world, const SkyCarrierSkyPar
     }
 
     const rocks::AssetId material =
-        kind == SkyCarrierSkyKind::Ship ? parts.materials.ship : parts.materials.valley;
+        kind == SkyCarrierSkyKind::Ship ? parts.assets.shipClouds : parts.assets.valleyClouds;
     if (parts.clouds.IsNull() || material.IsNull()) {
         return rocks::Result<void>::Success();
     }

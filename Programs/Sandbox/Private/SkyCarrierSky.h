@@ -23,10 +23,13 @@ enum class SkyCarrierSkyKind : rocks::uint8 {
     Valley
 };
 
-// 구름 머티리얼이다. null이면 그 하늘에는 구름을 바꾸지 않는다.
-struct SkyCarrierCloudMaterials {
-    rocks::AssetId ship;
-    rocks::AssetId valley;
+// 하늘이 쓰는 에셋이다.
+struct SkyCarrierSkyAssets {
+    // 구름 머티리얼이다. null이면 그 하늘에는 구름을 바꾸지 않는다.
+    rocks::AssetId shipClouds;
+    rocks::AssetId valleyClouds;
+    // 렌즈 플레어 상의 모양(T_LensBokeh)이다. null이면 엔진의 둥근 모양이다.
+    rocks::AssetId lensBokeh;
 };
 
 // 하늘을 이루는 컴포넌트다. 구름 머티리얼이 둘 다 null이면 clouds는 null이다.
@@ -35,12 +38,12 @@ struct SkyCarrierSkyParts {
     rocks::ObjectHandle skyLight;
     rocks::ObjectHandle effects;
     rocks::ObjectHandle clouds;
-    SkyCarrierCloudMaterials materials;
+    SkyCarrierSkyAssets assets;
 };
 
 // 하늘을 둔다. 오류: 액터 생성 실패, 설정 실패.
 rocks::Result<void> SpawnSkyCarrierSky(rocks::World& world, SkyCarrierSkyKind kind,
-                                       const SkyCarrierCloudMaterials& materials,
+                                       const SkyCarrierSkyAssets& assets,
                                        SkyCarrierSkyParts& parts) noexcept;
 
 // 놓인 하늘을 kind로 바꾼다. 화면을 자르는 프레임에 부른다(구름의 모양이 통째로 바뀐다). 오류:

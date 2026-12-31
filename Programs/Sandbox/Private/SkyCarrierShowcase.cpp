@@ -122,6 +122,7 @@ constexpr TrackPlacement Tracks[] = {
 };
 constexpr const char* EmblemPath = "/Game/SkyCarrier/Materials/M_CarrierEmblem";
 constexpr const char* CloudPath = "/Game/SkyCarrier/Materials/M_CarrierClouds";
+constexpr const char* LensBokehPath = "/Game/SkyCarrier/Textures/T_LensBokeh";
 constexpr const char* ValleyCloudPath = "/Game/SkyCarrier/Valley/Materials/M_ValleyClouds";
 
 // 고정 시점이다(`--showcase-focus` — 항모 기준 cm).
@@ -1132,9 +1133,11 @@ rocks::Result<void> PopulateSkyCarrier(rocks::World& world, bool tour, double to
     }
 
     SkyCarrierSkyParts sky;
-    if (auto spawned = SpawnSkyCarrierSky(
-            world, SkyCarrierSkyKind::Ship,
-            {FindAsset(*manager, CloudPath), FindAsset(*manager, ValleyCloudPath)}, sky);
+    if (auto spawned = SpawnSkyCarrierSky(world, SkyCarrierSkyKind::Ship,
+                                          {FindAsset(*manager, CloudPath),
+                                           FindAsset(*manager, ValleyCloudPath),
+                                           FindAsset(*manager, LensBokehPath)},
+                                          sky);
         !spawned) {
         return spawned;
     }

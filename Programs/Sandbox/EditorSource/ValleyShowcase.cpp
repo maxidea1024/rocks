@@ -5,6 +5,7 @@
 #include "ScreenHost.h"
 #include "ShowcasePicture.h"
 #include "SkyCarrierGlide.h"
+#include "SkyCarrierGlideLook.h"
 #include "SkyCarrierGlidePath.h"
 #include "SkyCarrierSky.h"
 #include "TerrainShowcaseSupport.h"
@@ -67,6 +68,8 @@ constexpr double WaterHeight = 14.0;
 
 constexpr StringView FilesFolder = "/Sources/Export/Valley";
 constexpr const char* LayerNames[ValleyLayerCount] = {"Grass", "Scree", "Rock", "Track"};
+
+constexpr StringView LensBokehPath = "/Game/SkyCarrier/Textures/T_LensBokeh";
 
 // 심은 종류 하나를 그리는 규칙이다. 거리마다의 모양은 메시의 LOD이고, 렌더러가 인스턴스마다 화면
 // 크기로 고른다(make_valley_content.py PLANTS).
@@ -642,6 +645,7 @@ Result<void> ValleyShowcase::SpawnFog(World& world) noexcept {
         return set;
     }
 
+    fog_ = root.Value();
     return world.FinishSpawning(actor.Value());
 }
 
@@ -651,8 +655,16 @@ Result<void> ValleyShowcase::SpawnSurroundings(World& world) noexcept {
         return Result<void>::Failure(clouds.Error());
     }
 
-    SkyCarrierSkyParts sky;
-    return SpawnSkyCarrierSky(world, SkyCarrierSkyKind::Valley, {AssetId{}, clouds.Value()}, sky);
+    // 모양 에셋은 데모의 것이라 이 폴더 밖에 있다. 없으면 둥근 모양이다.
+    SkyCarrierSkyAssets assets;
+    assets.valleyClouds = clouds.Value();
+    if (auto path = ParseLogicalPath(allocator_, LensBokehPath)) {
+        if (auto bokeh = packages_.Index()->FindByPath(path.Value())) {
+            assets.lensBokeh = bokeh.Value()->id;
+        }
+    }
+
+    return SpawnSkyCarrierSky(world, SkyCarrierSkyKind::Valley, assets, sky_);
 }
 
 Result<void> ValleyShowcase::SpawnCameras(World& world) noexcept {
@@ -774,6 +786,17 @@ bool ValleyShowcase::Update(const SourceShowcaseFrame& frame) noexcept {
             });
         if (!switched) {
             return Fail("switch its camera", switched.Error());
+        }
+
+        // 활공의 카메라가 앞에, 컷마다 같은 수로 있다.
+        const usize cut = shot_ / (sizeof(CutShares) / sizeof(CutShares[0]));
+        const ObjectHandle fogs[] = {fog_};
+        if (auto lit =
+                SetSkyCarrierGlideLook(frame.world, sky_, fogs,
+                                       cut < SkyCarrierGlideCutCount ? static_cast<uint32>(cut)
+                                                                     : SkyCarrierGlideRoamingLook);
+            !lit) {
+            return Fail("change its light", lit.Error());
         }
 
         viewFrame_ = frame.number;
