@@ -148,7 +148,13 @@ internal sealed class IncrementalStore
         }
 
         // 여기부터는 출력과 연 파일이 모두 기록대로다. include 결과만 남았다.
-        string? difference = precise ? check!.Difference(action, dependencies!, cached.Includes!) : null;
+        string? difference = null;
+        if (precise)
+        {
+            difference = check!.Difference(action, dependencies!, cached.Includes!);
+            check.Report.Compare(action.Id);
+        }
+
         if (check is { Mode: NativeIncludeCheck.Shadow } && listed && difference is not null)
         {
             check.Report.Strict(action.Id, difference);
@@ -177,6 +183,7 @@ internal sealed class IncrementalStore
             if (migrated)
             {
                 migrations[action.Id] = true;
+                check!.Report.Adopt(action.Id);
             }
         }
 

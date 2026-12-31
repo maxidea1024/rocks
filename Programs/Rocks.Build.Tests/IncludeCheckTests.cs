@@ -435,8 +435,21 @@ internal static class IncludeCheckTests
         IncludeCheckReport report = shadow.IncludeCheck!;
         Check(project.Compiled(shadow).Length == Project.Sources.Length && report.Avoidable == Project.Sources.Length - 1 && report.Differences.Count == 0 && report.Stricter.Count == 0,
             $"shadow counts what it could have reused: {report.Avoidable}, {string.Join(", ", report.Differences)}, {string.Join(", ", report.Stricter)}");
+        // main.cpp도 컴파일 액션이다.
+        int compiles = Project.Sources.Length + 1;
         string log = Path.Combine(project.Request.OutputDirectory, IncludeCheck.LogFileName);
-        Check(File.ReadAllLines(log)[^1].Contains($"Include check (shadow): avoidable={Project.Sources.Length - 1} ", StringComparison.Ordinal), "the log keeps one line for each build: " + File.ReadAllText(log));
+        Check(File.ReadAllLines(log)[^1].Contains($"Include check (shadow): compared={compiles} of {compiles}; avoidable={Project.Sources.Length - 1} ",
+            StringComparison.Ordinal), "the log keeps one line for each build: " + File.ReadAllText(log));
+
+        // 문제가 없는 빌드도 견준 수를 남긴다. 검증이 돌지 않은 빌드와 구별된다.
+        NativeBuildResult quiet = await project.BuildAsync(NativeIncludeCheck.Shadow);
+        Check(quiet.ExecutedActions == 0 && quiet.IncludeCheck!.Compared == compiles && quiet.IncludeCheck.Adopted == 0 &&
+            File.ReadAllLines(log)[^1].EndsWith($"compared={compiles} of {compiles}; avoidable=0 (0.0 s of compiling); wrong=0; stricter=0", StringComparison.Ordinal),
+            "a build without findings still says what it compared: " + File.ReadAllLines(log)[^1]);
+        Edit(cache, records => records.ForEach(record => record.Remove("Includes")));
+        NativeBuildResult adopting = await project.BuildAsync(NativeIncludeCheck.Shadow);
+        Check(adopting.IncludeCheck!.Compared == 0 && adopting.IncludeCheck.Adopted == compiles &&
+            File.ReadAllLines(log)[^1].Contains("had no include results", StringComparison.Ordinal), "old records say why nothing was compared: " + File.ReadAllLines(log)[^1]);
 
         // 새 방식만 다시 돌리라고 하는 경우다.
         string plain = project.Write("x/first/plain", "4\n");

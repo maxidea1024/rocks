@@ -28,6 +28,9 @@ internal sealed class IncludeCheck
     private static readonly string[] OtherSearchArguments =
         ["-isystem", "-iquote", "-idirafter", "-iprefix", "-iwithprefix", "-iframework", "-ivfsoverlay", "-F", "/imsvc", "-imsvc", "/external:", "-external:", "/clang:-i"];
 
+    // 견줄 수 있는 종류의 액션 수다(Applies).
+    private readonly int applicable;
+
     private readonly Lazy<IncludeInventory> inventory;
 
     private readonly Lazy<ToolchainHeaders> toolchainHeaders;
@@ -44,6 +47,7 @@ internal sealed class IncludeCheck
     {
         Mode = mode;
         this.readText = readText ?? File.ReadAllText;
+        applicable = plan.Actions.Count(Applies);
         inventory = new(() =>
         {
             string[] generated = [.. plan.Actions.Where(action => action.Kind == "Ispc").SelectMany(action => action.Outputs)];
@@ -68,6 +72,7 @@ internal sealed class IncludeCheck
     {
         if (mode == NativeIncludeCheck.Off)
         {
+            Console.WriteLine($"Include check (off): not run in this build ({NativeIncludeChecks.Variable})");
             return null;
         }
 
@@ -92,17 +97,17 @@ internal sealed class IncludeCheck
     }
 
     /// <summary>
-    /// 견준 결과를 알린다: 한 줄 요약, 새 판정이 틀린 액션(표준 오류), 그리고 빌드마다 쌓이는 <c>&lt;출력&gt;/include-check.log</c>. 견준 것이 없으면
-    /// 아무것도 하지 않는다. <paramref name="stable"/>이 거짓이면 도는 중에 입력이 바뀐 빌드라 차이가 판정 때문인지 알 수 없다.
+    /// 견준 결과를 알린다: 한 줄 요약, 새 판정이 틀린 액션(표준 오류), 그리고 빌드마다 쌓이는 <c>&lt;출력&gt;/include-check.log</c>. 문제가 없어도 견준
+    /// 수를 알린다. 검증이 돌지 않은 빌드와 구별하기 위해서다. 견줄 종류의 액션이 없는 빌드에서만 아무것도 하지 않는다. <paramref name="stable"/>이 거짓이면 도는 중에 입력이 바뀐 빌드라 차이가 판정 때문인지 알 수 없다.
     /// </summary>
     public void Announce(string output, bool stable)
     {
-        if (Report.Avoidable == 0 && Report.Differences.Count == 0 && Report.Stricter.Count == 0)
+        if (applicable == 0)
         {
             return;
         }
 
-        string summary = Report.Summary(Mode) + (stable ? "" : "; not counted because the inputs changed during the build");
+        string summary = Report.Summary(Mode, applicable) + (stable ? "" : "; not counted because the inputs changed during the build");
         Console.WriteLine(summary);
         string[] wrong = [.. Report.Differences.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => $"wrong: {pair.Key}: {pair.Value}")];
         if (stable)
