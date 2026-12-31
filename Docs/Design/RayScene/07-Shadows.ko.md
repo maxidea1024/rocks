@@ -81,6 +81,8 @@ Polyte 표면은 화면에 맞춰 고른 cluster로 그리고, 광선은 대체 
 | 변위, 먼 메시의 WPO, 깊이를 미는 머티리얼 | 광선은 밀지 않은 모양을 본다 |
 | 그린 표면이 BLAS의 바깥에 있고 빛이 비스듬할 때 | 이웃한 앞면에 막힌다 |
 
+첫 줄에 걸리는 것은 Polyte를 켠 메시의 양면 머티리얼 섹션이고, 그린 cluster나 대체 메시가 원본과 어긋난 만큼 어두워진다. 잎, 천, 얇은 판이 대표적이다. 단계 RT6c(6.1절)가 풀 때까지 이런 메시는 Polyte를 끄거나 머티리얼을 단면으로 둔다. SkyCarrier 데모에서는 갑판 승무원 `SK_CarrierCrew`의 옷과 장비가 해당한다(양면, Polyte 켬). 대체 메시가 삼각형을 모두 가지므로 줄인 cluster를 그릴 때만 어긋난다. 얼마나 보이는지는 아직 재지 않았다. 골짜기의 나무와 풀은 양면이지만 Polyte를 쓰지 않아 해당하지 않는다.
+
 UE와 다른 점: UE는 고정 거리를 쓴다(그림자 `r.RayTracing.Shadows.AvoidSelfIntersectionTraceDistance` 1 cm, Lumen `r.Lumen.HardwareRayTracing.SkipBackFaceHitDistance` 5 cm, 양면은 `.SkipTwoSidedHitDistance` 1 cm). `r.RayTracing.Nanite.Mode`를 켜면 Nanite의 형상으로 BLAS를 만들어 어긋남 자체를 줄인다. 그 방식은 이 개정의 범위가 아니다.
 
 이 절은 그림자 마스크만 바꾼다. Radia의 화면 광선은 이미 뒷면 5 cm, 양면 1 cm를 건너뛴다(5.2절). Radia의 카드 직접광 광선(5.4절)은 뒷면에 막히므로 같은 어긋남이 있을 수 있고, 지금은 시작 치우침이 가린다. 둘 다 재 본 뒤에 정한다.
