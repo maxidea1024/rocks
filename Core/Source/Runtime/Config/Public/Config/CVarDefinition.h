@@ -401,6 +401,20 @@ struct HandleAccess {
 template <class Handle>
 inline constexpr bool IsHandle = false;
 
+// 모두 핸들 타입인지다. fold 식은 인자 하나마다 식이 한 겹 깊어지는데, 컴파일러의 한계가 Apple
+// clang에서 256이라 한 번에 수백 개를 넘기는 등록이 실패한다. 배열은 깊어지지 않는다.
+template <class... Handles>
+consteval bool AreHandles() noexcept {
+    const bool results[] = {true, IsHandle<Handles>...};
+    for (const bool isHandle : results) {
+        if (!isHandle) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 // 템플릿 인자에 의존하는 거짓이다(쓰는 순간에만 실패하는 static_assert용).
 template <class... Types>
 inline constexpr bool DependentFalse = false;

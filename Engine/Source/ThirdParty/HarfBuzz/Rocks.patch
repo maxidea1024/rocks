@@ -1,3 +1,25 @@
+diff --git a/src/hb-blob.cc b/src/hb-blob.cc
+index f5d4efd..d9528c4 100644
+--- a/src/hb-blob.cc
++++ b/src/hb-blob.cc
+@@ -485,7 +485,7 @@ hb_blob_t::try_make_writable ()
+     return true;
+ 
+ 
+-  DEBUG_MSG_FUNC (BLOB, this, "current data is -> %p\n", this->data);
++  DEBUG_MSG_FUNC (BLOB, this, "current data is -> %p\n", (const void *) this->data);
+ 
+   char *new_data;
+ 
+@@ -493,7 +493,7 @@ hb_blob_t::try_make_writable ()
+   if (unlikely (!new_data))
+     return false;
+ 
+-  DEBUG_MSG_FUNC (BLOB, this, "dupped successfully -> %p\n", this->data);
++  DEBUG_MSG_FUNC (BLOB, this, "dupped successfully -> %p\n", (const void *) this->data);
+ 
+   hb_memcpy (new_data, this->data, this->length);
+   this->destroy_user_data ();
 diff --git a/src/hb-ft.cc b/src/hb-ft.cc
 index ffd3a4f..d258d4c 100644
 --- a/src/hb-ft.cc
@@ -37,6 +59,83 @@ index b476a55..6d41b61 100644
        buf[len] = '\0';
        return true;
      }
+diff --git a/src/hb-sanitize.hh b/src/hb-sanitize.hh
+index 20a0725..4536287 100644
+--- a/src/hb-sanitize.hh
++++ b/src/hb-sanitize.hh
+@@ -238,7 +238,7 @@ struct hb_sanitize_context_t :
+ 
+     DEBUG_MSG_LEVEL (SANITIZE, start, 0, +1,
+ 		     "start [%p..%p] (%lu bytes)",
+-		     this->start, this->end,
++		     (const void *) this->start, (const void *) this->end,
+ 		     (unsigned long) (this->end - this->start));
+   }
+ 
+@@ -246,7 +246,7 @@ struct hb_sanitize_context_t :
+   {
+     DEBUG_MSG_LEVEL (SANITIZE, this->start, 0, -1,
+ 		     "end [%p..%p]",
+-		     this->start, this->end);
++		     (const void *) this->start, (const void *) this->end);
+ 
+     hb_blob_destroy (this->blob);
+     this->blob = nullptr;
+@@ -280,8 +280,8 @@ struct hb_sanitize_context_t :
+     DEBUG_MSG_LEVEL (SANITIZE, p, this->debug_depth+1, 0,
+ 		     "check_range [%p..%p]"
+ 		     " (%u bytes) in [%p..%p] -> %s",
+-		     p, p + len, len,
+-		     this->start, this->end,
++		     (const void *) p, (const void *) (p + len), len,
++		     (const void *) this->start, (const void *) this->end,
+ 		     ok ? "OK" : "OUT-OF-RANGE");
+ 
+     return likely (ok);
+@@ -299,8 +299,8 @@ struct hb_sanitize_context_t :
+     DEBUG_MSG_LEVEL (SANITIZE, p, this->debug_depth+1, 0,
+ 		     "check_range_fast [%p..%p]"
+ 		     " (%u bytes) in [%p..%p] -> %s",
+-		     p, p + len, len,
+-		     this->start, this->end,
++		     (const void *) p, (const void *) (p + len), len,
++		     (const void *) this->start, (const void *) this->end,
+ 		     ok ? "OK" : "OUT-OF-RANGE");
+ 
+     return likely (ok);
+@@ -317,8 +317,8 @@ struct hb_sanitize_context_t :
+     DEBUG_MSG_LEVEL (SANITIZE, p, this->debug_depth+1, 0,
+ 		     "check_point [%p]"
+ 		     " in [%p..%p] -> %s",
+-		     p,
+-		     this->start, this->end,
++		     (const void *) p,
++		     (const void *) this->start, (const void *) this->end,
+ 		     ok ? "OK" : "OUT-OF-RANGE");
+ 
+     return likely (ok);
+diff --git a/src/hb-serialize.hh b/src/hb-serialize.hh
+index 5ff928e..fb38fc7 100644
+--- a/src/hb-serialize.hh
++++ b/src/hb-serialize.hh
+@@ -321,7 +321,7 @@ struct hb_serialize_context_t
+   {
+     DEBUG_MSG_LEVEL (SERIALIZE, this->start, 0, +1,
+ 		     "start [%p..%p] (%lu bytes)",
+-		     this->start, this->end,
++		     (const void *) this->start, (const void *) this->end,
+ 		     (unsigned long) (this->end - this->start));
+ 
+     assert (!current);
+@@ -331,7 +331,7 @@ struct hb_serialize_context_t
+   {
+     DEBUG_MSG_LEVEL (SERIALIZE, this->start, 0, -1,
+ 		     "end [%p..%p] serialized %u bytes; %s",
+-		     this->start, this->end,
++		     (const void *) this->start, (const void *) this->end,
+ 		     (unsigned) (this->head - this->start),
+ 		     successful () ? "successful" : "UNSUCCESSFUL");
+ 
 diff --git a/src/hb-shape-plan.cc b/src/hb-shape-plan.cc
 index 19a8413..7f12fe3 100644
 --- a/src/hb-shape-plan.cc

@@ -168,6 +168,7 @@
 | 잎사귀 카드가 많은 메시를 줄이면 카드가 메시의 한쪽에만 남는다 | 7.75 |
 | 광선이 맞은 지형 능선의 법선이 래스터와 다르다 | 7.76 |
 | 광선을 잠깐 쉰 view가 다시 쏘면 지형 BLAS를 모두 다시 빌드한다 | 7.77 |
+| 맥 빌드만 `exceeded expression nesting limit of 256`이나 `format specifies type 'void *'`로 실패한다 | 7.78 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -1239,6 +1240,16 @@
 - **증상:** 광선 추적을 쓰지 않는 프레임이 하나라도 끼면, 다음에 쏘는 프레임의 `RaySceneStats`에서 지형의 빌드 수가 component 수만큼 나온다. 바뀐 것이 없으면 0이어야 한다. 장면 RT의 `waits for the heightmap and builds terrain only when its LOD changes`가 실패했다.
 - **원인:** `RaySceneTerrain::BeginUpdate`가 이번 프레임에 광선을 쏘지 않은 view의 상태를 바로 지웠다. BLAS 캐시는 120프레임 동안 남기지만, 칸의 번호를 잃어 새로 빌드했다.
 - **고침:** view의 상태도 마지막으로 쏜 프레임부터 120프레임 동안 남긴다(RayScene 4.8절).
+
+### 7.78 맥 빌드만 `exceeded expression nesting limit of 256`이나 `format specifies type 'void *'`로 실패한다
+
+- **식 중첩 한계:** fold 식(`(조건<T> && ...)`)은 인자 하나마다 식이 한 겹 깊어진다. 한계가 Apple clang은 256이고 우리가 Windows에서 쓰는 clang 22는 더 크다. 렌더러가 `ConfigContext::Register` 한 번에 핸들 295개를 넘겨 맥에서만 실패했다.
+  - **고침:** 결과를 배열에 담아 돌며 확인한다(`cvar::detail::AreHandles`). 한계를 올리는 옵션은 쓰지 않는다. 인자 수가 계속 느는 함수에는 fold 식을 쓰지 않는다.
+  - **Windows에서 재현:** `compile_commands.json`의 명령에 `/Zs /clang:-fbracket-depth=256`을 더한다.
+- **`%p` 경고(HarfBuzz):** 원본의 printf 속성은 `__GNUC__`가 있을 때만 붙어 clang-cl에서는 형식을 검사하지 않는다. Apple clang은 `%p`에 `char *`를 넘겨도 `-Wformat-pedantic`으로 거부한다. clang 20 이상은 `char *`를 받아들이므로 Windows와 Android에서는 보이지 않는다.
+  - **고침:** 인자를 `(const void *)`로 바꾼다. 외부 원본이라 `Rocks.patch`와 `ThirdParty.json`의 `modifications`에 적는다. 경고를 끄는 인자는 쓰지 않는다([경고 정책](../Design/CompilerDiagnostics.ko.md)).
+  - **빠진 자리 찾기:** 맥 로그는 오류 20개에서 끊긴다. 원본의 임시 복사본에서 `%p`를 `%d`로 바꾸고 `/clang:-fgnuc-version=4.2.1 -Wformat /clang:-ferror-limit=0`으로 문법만 검사하면, `%p`에 넘긴 모든 인자의 타입이 나온다. `void *`가 아닌 것을 고친다.
+- **참고:** Git Bash는 `/`로 시작하는 인자를 파일 경로로 바꾼다. 위 옵션을 넘길 때 `MSYS2_ARG_CONV_EXCL='*'`를 지정한다.
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
