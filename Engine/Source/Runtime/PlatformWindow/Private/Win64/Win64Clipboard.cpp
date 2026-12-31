@@ -1,4 +1,4 @@
-#include "../ClipboardDib.h"
+#include "../Common/ClipboardDib.h"
 
 #include <Core/ScopeExit.h>
 #include <Platform/Win64/WideString.h>

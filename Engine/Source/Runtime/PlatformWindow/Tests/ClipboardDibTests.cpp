@@ -1,4 +1,4 @@
-#include "../Private/ClipboardDib.h"
+#include "../Private/Common/ClipboardDib.h"
 
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
