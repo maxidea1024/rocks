@@ -147,12 +147,12 @@ Result<SharedPtr<ui::CommandList>> ShellSideDrawer::MakeCommands(ui::Application
              return !self->openId_.IsEmpty() || !self->panels_.FirstSidePanel().IsEmpty();
          })});
     if (mapped) {
-        mapped = list.Value()->Map(
-            MainFrameExplainCommand,
-            {.execute = Delegate<void()>::CreateLambda(
-                 [self, window]() noexcept { self->Explain(*window); }),
-             .canExecute = Delegate<bool()>::CreateLambda(
-                 [self]() noexcept { return self->extensions_.HasElementHelp(); })});
+        mapped = list.Value()->Map(MainFrameExplainCommand,
+                                   {.execute = Delegate<void()>::CreateLambda(
+                                        [self, window]() noexcept { self->Explain(*window); }),
+                                    .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
+                                        return self->extensions_.HasElementHelp();
+                                    })});
     }
 
     return mapped ? Move(list) : Result<SharedPtr<ui::CommandList>>::Failure(mapped.Error());
@@ -238,8 +238,8 @@ void ShellSideDrawer::AttachSettings(config::ConfigContext& settings) noexcept {
     Result<void> copied = restoreId_.TryAssign(stored.openPanel.View());
     for (const String& id : stored.tabPanels) {
         auto copy = copied ? id.TryClone(allocator_) : Result<String>::Failure(copied.Error());
-        copied = copy ? tabPanels_.TryPushBack(Move(copy.Value()))
-                      : Result<void>::Failure(copy.Error());
+        copied =
+            copy ? tabPanels_.TryPushBack(Move(copy.Value())) : Result<void>::Failure(copy.Error());
     }
 
     if (!copied) {
@@ -291,9 +291,8 @@ Result<void> ShellSideDrawer::Toggle(const ui::Application& app) noexcept {
 
 void ShellSideDrawer::Explain(ui::Application& app) noexcept {
     const Window* window = Find(app);
-    const Text title = window != nullptr && window->desc.title.IsBound()
-                           ? window->desc.title.Execute()
-                           : Text();
+    const Text title =
+        window != nullptr && window->desc.title.IsBound() ? window->desc.title.Execute() : Text();
     if (auto asked = ExplainHoveredElement(app, title, extensions_, allocator_); !asked) {
         Log::Warning(LogEditorFramework, "The item under the cursor could not be read ({Error})",
                      ErrorCodeName(asked.Error()));
@@ -480,8 +479,8 @@ void ShellSideDrawer::SaveTabPanels() noexcept {
 }
 
 Result<SharedPtr<ui::Element>> ShellSideDrawer::MakeSideButtons(StringView id) noexcept {
-    const auto run = [this, id](Result<void> (PanelRegistry::*action)(StringView)
-                                    noexcept) noexcept {
+    const auto run = [this,
+                      id](Result<void> (PanelRegistry::*action)(StringView) noexcept) noexcept {
         PanelRegistry* panels = &panels_;
         return Delegate<void()>::CreateLambda([panels, id, action]() noexcept {
             if (auto moved = (panels->*action)(id); !moved) {
@@ -531,8 +530,8 @@ Result<SharedPtr<ui::Element>> ShellSideDrawer::MakeSideButtons(StringView id) n
     }
 
     if (built) {
-        built = add(MakeShellPanelButton(allocator_, shaper_, CloseIcon, CloseText,
-                                         closeToolTip, run(&PanelRegistry::Close)),
+        built = add(MakeShellPanelButton(allocator_, shaper_, CloseIcon, CloseText, closeToolTip,
+                                         run(&PanelRegistry::Close)),
                     true);
     }
 

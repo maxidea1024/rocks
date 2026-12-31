@@ -148,8 +148,8 @@ public:
     Result<void> ClosePanel(StringView id) noexcept;
 
     // 패널을 닫거나 연다(상태 표시줄 단추 — RocksStrata 20.13절 10). 지금 보고 있는 자리에 열려
-    // 있으면 닫고, 닫혔거나 다른 탭 뒤거나 다른 창에 있으면 앞으로 낸다. 오류는 OpenPanel·ClosePanel과
-    // 같다.
+    // 있으면 닫고, 닫혔거나 다른 탭 뒤거나 다른 창에 있으면 앞으로 낸다. 오류는
+    // OpenPanel·ClosePanel과 같다.
     Result<void> TogglePanel(StringView id) noexcept;
 
     // 열린 탭의 이름을 바꾼다(51장 51.7절 — 편집 모드 이름). Window 메뉴의 이름은 그대로다. 닫혔다

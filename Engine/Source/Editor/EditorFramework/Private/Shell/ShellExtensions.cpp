@@ -11,8 +11,8 @@ ShellExtensions::ShellExtensions(Allocator& allocator) noexcept
     : allocator_(allocator), entries_(allocator), pages_(allocator), galleryListeners_(allocator),
       drawerHosts_(allocator), editors_(allocator), windowCommands_(allocator),
       detaching_(allocator), preSaveHooks_(allocator), preSaves_(allocator), thumbnails_(allocator),
-      frames_(allocator), unsaved_(allocator), elementHelp_(allocator),
-      commandlets_(allocator), tryouts_(allocator) {
+      frames_(allocator), unsaved_(allocator), elementHelp_(allocator), commandlets_(allocator),
+      tryouts_(allocator) {
 }
 
 ShellExtensions::~ShellExtensions() noexcept {
@@ -23,9 +23,8 @@ ShellExtensions::~ShellExtensions() noexcept {
         (textPickerHandle_ != 0 ? 1u : 0u) + (activeViewportHandle_ != 0 ? 1u : 0u);
     if (!entries_.IsEmpty() || !pages_.IsEmpty() || factories != 0 || !preSaves_.IsEmpty() ||
         !editors_.IsEmpty() || !windowCommands_.IsEmpty() || !thumbnails_.IsEmpty() ||
-        stageHandle_ != 0 || !frames_.IsEmpty() || !unsaved_.IsEmpty() ||
-        !elementHelp_.IsEmpty() || !commandlets_.IsEmpty() ||
-        !tryouts_.IsEmpty()) {
+        stageHandle_ != 0 || !frames_.IsEmpty() || !unsaved_.IsEmpty() || !elementHelp_.IsEmpty() ||
+        !commandlets_.IsEmpty() || !tryouts_.IsEmpty()) {
         Log::Error(
             LogEditorFramework,
             "The shell extension registry is destroyed with {Count} panel extension(s), "
@@ -35,7 +34,8 @@ ShellExtensions::~ShellExtensions() noexcept {
             "window command "
             "list(s), {PreSaves} pre-save hook(s), {Thumbnails} asset thumbnail(s), {Frames} "
             "frame extension(s), {Unsaved} unsaved work question(s), {Help} element help "
-            "extension(s), {Commandlets} commandlet(s) and {Tryouts} Tryout extension(s) still registered",
+            "extension(s), {Commandlets} commandlet(s) and {Tryouts} Tryout extension(s) still "
+            "registered",
             entries_.Size(), pages_.Size(), factories, editors_.Size(), windowCommands_.Size(),
             preSaves_.Size(), thumbnails_.Size() + (stageHandle_ != 0 ? 1 : 0), frames_.Size(),
             unsaved_.Size(), elementHelp_.Size(), commandlets_.Size(), tryouts_.Size());

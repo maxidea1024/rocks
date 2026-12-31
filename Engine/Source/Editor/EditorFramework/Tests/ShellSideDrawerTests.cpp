@@ -62,6 +62,15 @@ public:
 
 class WindowProbe final : public ui::CursorService {
 public:
+    WindowProbe() noexcept = default;
+
+    Result<void> LockPointer(Vec2) noexcept override {
+        return Result<void>::Success();
+    }
+
+    void UnlockPointer(Vec2) noexcept override {
+    }
+
     bool IsWindowActive() const noexcept override {
         return active;
     }
@@ -156,8 +165,14 @@ struct SideScene {
         side = Move(drawer.Value());
         panels->SetSideHost(side.Get());
         extensions.Attach(*panels);
-        if (addWindows && (!side->AddWindow({.app = &main.app, .area = main.area}) ||
-                           !side->AddWindow({.app = &other.app, .area = other.area}))) {
+        if (addWindows &&
+            (!side->AddWindow(
+                 {.app = &main.app, .area = main.area, .scope = {}, .reveal = {}, .title = {}}) ||
+             !side->AddWindow({.app = &other.app,
+                               .area = other.area,
+                               .scope = {},
+                               .reveal = {},
+                               .title = {}}))) {
             return false;
         }
 
@@ -211,8 +226,7 @@ struct SideScene {
 
 // 옆 칸 설정이 든 문맥이다.
 struct SettingsScene {
-    SettingsScene() noexcept
-        : types(allocator), registration(types, allocator), names(allocator) {
+    SettingsScene() noexcept : types(allocator), registration(types, allocator), names(allocator) {
     }
 
     bool Start() noexcept {
@@ -444,9 +458,9 @@ TEST(ShellSideDrawer_ToggleCommandWorksInTheWindowThatGotTheKey) {
     SideScene scene;
     REQUIRE(scene.Start());
     // 처음에는 처음 등록한 옆 칸 패널을 연다.
-    CHECK(!scene.main.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftAlt)));
+    REQUIRE(scene.main.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftAlt)));
     CHECK(scene.main.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::F1)));
-    CHECK(!scene.main.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftAlt)));
+    REQUIRE(scene.main.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftAlt)));
     CHECK(scene.main.area->Side() && scene.side->OpenPanelId() == ChatId);
     // 다른 창에서 누르면 그 창으로 옮기고, 다시 누르면 닫는다.
     REQUIRE(scene.side->Toggle(scene.other.app));
@@ -507,11 +521,13 @@ TEST(ShellExtensions_ElementHelpDescribesWhatIsUnderTheCursor) {
     REQUIRE(token);
 
     // 커서 밑에 아무것도 없고 초점도 없으면 묻지 않는다.
-    CHECK(scene.other.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::F1)));
+    REQUIRE(scene.other.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::F1)));
+    REQUIRE(scene.other.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::F1)));
     CHECK(asked.count == 0);
     REQUIRE(scene.other.app.RoutePointer({ui::PointerEventType::Move, {200, 200}}));
     CHECK(scene.other.app.HoveredElement() == button.Value());
-    CHECK(scene.other.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::F1)));
+    REQUIRE(scene.other.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::F1)));
+    REQUIRE(scene.other.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::F1)));
     CHECK(asked.count == 1);
     CHECK(asked.name.View() == "Bake" && asked.owner.View() == "Lighting");
 

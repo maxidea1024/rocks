@@ -90,8 +90,10 @@ Result<void> ExplainHoveredElement(ui::Application& app, const Text& windowTitle
     }
 
     String window(allocator);
-    if (auto resolved = element->ResolveDisplayText(windowTitle, window); !resolved) {
-        return resolved;
+    if (windowTitle.IsValid()) {
+        if (auto resolved = element->ResolveDisplayText(windowTitle, window); !resolved) {
+            return resolved;
+        }
     }
 
     extensions.ExplainElement({.name = name.View(),

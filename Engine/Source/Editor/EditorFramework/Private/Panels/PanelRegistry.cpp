@@ -296,11 +296,11 @@ PanelRegistry::AddButtonRow(Entry& entry, Allocator& allocator, StringView id,
                                           : ui::Visibility::Hidden;
         }));
     if (built) {
-        built = row.Value()->TryAddSlot(
-            name.Value(), ui::StackSlot{.rule = ui::StackSizeRule::Fill,
-                                        .weight = 1.0f,
-                                        .before = SideRowStart,
-                                        .alignment = ui::StackAlignment::Center});
+        built = row.Value()->TryAddSlot(name.Value(),
+                                        ui::StackSlot{.rule = ui::StackSizeRule::Fill,
+                                                      .weight = 1.0f,
+                                                      .before = SideRowStart,
+                                                      .alignment = ui::StackAlignment::Center});
     }
 
     if (built) {

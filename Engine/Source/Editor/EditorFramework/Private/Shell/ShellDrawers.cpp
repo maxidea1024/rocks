@@ -493,10 +493,10 @@ Result<SharedPtr<ui::Button>> ShellDrawers::MakeDockButton(const Entry& entry,
                                                            const Text& description) noexcept {
     ShellDrawers* self = this;
     const Entry* target = &entry;
-    return MakeShellPanelButton(
-        allocator_, shaper_, icon, name, description, Delegate<void()>::CreateLambda([self, target]() noexcept {
-            (void)self->DockInLayout(target->id.View());
-        }));
+    return MakeShellPanelButton(allocator_, shaper_, icon, name, description,
+                                Delegate<void()>::CreateLambda([self, target]() noexcept {
+                                    (void)self->DockInLayout(target->id.View());
+                                }));
 }
 
 Result<SharedPtr<ui::Element>> ShellDrawers::MakeDockBar(Entry& entry) noexcept {

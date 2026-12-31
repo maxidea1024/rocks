@@ -1637,13 +1637,14 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ShellSideDrawer sideDrawer(allocator, panels, extensions, shellCommands.MainFrame(),
                                commands.Bindings(), shaper.Value());
     const ui::UiWindow* mainWindow = primary.Value();
-    if (auto added = sideDrawer.AddWindow(
-            {.app = &primary.Value()->App(),
-             .area = content.Value().side,
-             .scope = content.Value().level,
-             .reveal = showLevel(),
-             .title = Delegate<Text()>::CreateLambda(
-                 [mainWindow]() noexcept { return mainWindow->Title().Clone(); })});
+    if (auto added =
+            sideDrawer.AddWindow({.app = &primary.Value()->App(),
+                                  .area = content.Value().side,
+                                  .scope = content.Value().level,
+                                  .reveal = showLevel(),
+                                  .title = Delegate<Text()>::CreateLambda([mainWindow]() noexcept {
+                                      return mainWindow->Title().Clone();
+                                  })});
         !added) {
         Log::Error(LogEditorFramework, "The side panel could not be set up ({Error})",
                    ErrorCodeName(added.Error()));

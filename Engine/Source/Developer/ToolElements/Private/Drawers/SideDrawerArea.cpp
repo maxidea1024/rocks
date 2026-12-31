@@ -103,8 +103,8 @@ Result<void> SideDrawerArea::Arrange(const Geometry& geometry) noexcept {
         }
     }
 
-    return split ? side_->ArrangeIfNeeded(geometry.MakeChild({width, geometry.size.y},
-                                                             {1, 0, 0, 1, left, 0}, {}, {}))
+    return split ? side_->ArrangeIfNeeded(
+                       geometry.MakeChild({width, geometry.size.y}, {1, 0, 0, 1, left, 0}, {}, {}))
                  : Result<void>::Success();
 }
 
@@ -134,10 +134,8 @@ bool SideDrawerArea::IsOnEdge(Vec2 position, Vec2& local) const noexcept {
            local.y <= GetGeometry().size.y;
 }
 
-bool SideDrawerArea::IsResizedBy(PointerSource source, uint32 user,
-                                 uint32 pointer) const noexcept {
-    return resizing_ && source == resizeSource_ && user == resizeUser_ &&
-           pointer == resizePointer_;
+bool SideDrawerArea::IsResizedBy(PointerSource source, uint32 user, uint32 pointer) const noexcept {
+    return resizing_ && source == resizeSource_ && user == resizeUser_ && pointer == resizePointer_;
 }
 
 void SideDrawerArea::SetHighlighted(bool highlighted) noexcept {

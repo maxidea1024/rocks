@@ -128,8 +128,8 @@ public:
     Result<void> Unregister(StringView id) noexcept;
 
     // 패널을 연다(Docs/Design/RocksStrata 20.12절 STD167 — UE InvokeTab): 주 독 영역에 열려 있으면
-    // 앞으로, 떠 있는 창에 열려 있으면 그 탭과 창을 앞으로, 옆 칸 패널이면(PanelDesc::side — 사용자가
-    // 탭으로 바꾸지 않았을 때) 지금 창의 옆 칸에(20.13절), 닫힌 자리가 있으면
+    // 앞으로, 떠 있는 창에 열려 있으면 그 탭과 창을 앞으로, 옆 칸 패널이면(PanelDesc::side —
+    // 사용자가 탭으로 바꾸지 않았을 때) 지금 창의 옆 칸에(20.13절), 닫힌 자리가 있으면
     // (DockManager::CanRestoreTab) 그 자리에, 아니면 새 창(windowSize)에 연다. 창 자리가 없으면
     // 마지막 경우는 독 영역 첫 묶음이다. 오류: 모르는 id NotFound, 그 밖은 독 영역·창 자리의 오류.
     Result<void> Open(StringView id) noexcept;
