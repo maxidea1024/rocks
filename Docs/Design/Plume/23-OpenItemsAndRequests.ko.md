@@ -13,7 +13,8 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUR18·PUR19 | PU8g5a 구현과 같은 커밋에서 Plume이 문서 줄을 더하고 물리 세션·엔진 런타임 계획 세션에 알림 |
 | PUR20 | 트렁크 616361e08e에 들어옴(2026-12-30 — `PlayerController::GetMousePosition`·`GetViewportSize`, 값은 `GameInstance::SetGameScreen`, EngineRuntime ERD266). PU8h2가 소비함(개정 207 — 24.180절) |
 | PUR21 | PU6c1 구현과 같은 커밋에서 Plume이 Renderer 23.7절 줄을 더하고 push 때 렌더링 세션에 알림 |
-| PUR22 | PU6e 전에 렌더링 세션에 보냄 |
+| PUR22 | 렌더링 세션이 끝냄(2026-12-31): (2)는 답만(경계 갱신은 정적 그림자 캐시를 무효로 하지 않음), (1)·(3)은 render-ts3 304615ff02(Renderer 27.10절, 개정 924 — `AddParticlePrimitive` 셋째 인자 `RenderOcclusionTest`, 기본 Automatic이라 Plume 변경 없음, sprite Additive·Modulate는 정렬 안 함). 렌더 묶음 다음 묶음에 트렁크로 들어옴 |
+| PUR24 | PU6e3 때 렌더링 세션에 보냄(2026-12-31) |
 | PUR23 | PU6d3 공용 함수 이동 커밋과 함께 지형 세션·Materials 세션에 알림 |
 | PUR6 | **닫힘** — UiToolkit 15장 4절 G16·1.8절 `SColorGradientEditor`(UT6과 함께), RocksStrata 9.3절 `EditorCurve` 줄(3791a9f9a) |
 | PUR7 | **닫힘** — SparksTools 개정 21, 13절(ef782beea). 엔진이 User 매개변수 테이블을 사전으로 내보낸다(EI5h 틀). 스크립트 쪽 효과 API는 PU15 전에 Sparks 세션에 알린다 |
@@ -46,6 +47,7 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUR21 | Renderer 23.7절(RS0b4b 렌더 장면) | 입자 행 `AddParticlePrimitive`·`SetParticleBounds`·`ParticleInstanceOf`, 행 자원 `SetParticleResources`·`ParticleMaterialOf`·`FindParticleMaterial`·`FindParticleTexture`, 프레임 공급자 `RenderParticleSource`·`SetParticleSource`(View 뒤·단순 요소 앞), `PrimitiveComponent` 공용 행 값 읽기와 모든 행의 투명 정렬 값, `WantsRenderScenePrimitive`(10.18.3절 — Plume이 구현하고 줄을 더함) | PU6c1 |
 | PUR22 | Renderer | 인스턴스 "가림 판정 제외"·"늘 가림 판정" 플래그(UE `CanBeOccluded`, NC:537–548), Particles 행 경계 갱신이 그림자 캐시를 매번 무효로 만드는지 확인(UE `bHasDeformableMesh = false`, NC:282), 반투명 정렬 판단 blend 집합을 UE(Translucent·AlphaComposite·AlphaHoldout)와 맞춤(10.18.4·10.18.5절) | PU6e |
 | PUR23 | Terrain·MaterialCook(지형 세션·Materials 세션) | 지형 변형 함수(`DescribeTerrainVariant`·`LinkTerrainVariant`·`UseOnlyVertexInput`·`SyncTerrainVariant`) 가운데 지형과 무관한 부분을 MaterialCook 공개 `MaterialDerivedInstance.h`로 옮김(이동 커밋, 동작 같음, 지형 전용 EmptyWeightmap 의존은 남김 — 10.19.5절) | PU6d3 |
+| PUR24 | Renderer(렌더링 세션) | 입자 CPU 정렬 결과 관찰: 켜면 프레임마다 view별로 입자 묶음(행 component·묶음 차례로 가림)의 정렬 결과(그린 입자 인덱스 차례)와 정렬했는지를 시험·도구가 받는다. 꺼져 있으면 복사·할당이 없다. Sandbox 레벨 검사가 같은 단계의 덤프를 두 번 실행에서 byte로 비교한다(10.20.4절 PUD453) | PU6e3 |
 
 ## 23.2 열린 항목
 
