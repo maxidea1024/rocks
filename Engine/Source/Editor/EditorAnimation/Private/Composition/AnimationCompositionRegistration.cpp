@@ -8,10 +8,12 @@
 #include "../Preview/AnimationPreview.h"
 #include "../Preview/AnimationPreviewMeshBar.h"
 #include "../Preview/AnimationPreviewPanel.h"
+#include "../Preview/AnimationRelatedAssets.h"
 #include "../Preview/AnimationSkeletonPreferences.h"
 #include "../Timeline/AnimationTimelinePreferences.h"
 #include "AnimationCompositionCommands.h"
 #include "AnimationCompositionCreate.h"
+#include "AnimationCompositionPlayCheck.h"
 #include "AnimationCompositionWindow.h"
 #include "Preview/AnimationCompositionPreview.h"
 
@@ -28,12 +30,14 @@
 #include <EditorFramework/Shell/AssetCategory.h>
 #include <EditorFramework/Shell/AssetContextMenuContext.h>
 #include <EditorFramework/Shell/AssetEditorMenuContext.h>
+#include <EditorFramework/Shell/AssetEditorSampleArgs.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <Localization/Loc.h>
 #include <Object/NativeClass.h>
 #include <Platform/File.h>
+#include <SkeletonView/RelatedAssetBar.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiCore/ThemeColors.h>
 #include <UiCore/VectorImageKey.h>
@@ -127,6 +131,7 @@ Result<void> AnimationCompositionRegistration::Register(const Shell& shell,
     preferences_ = &shell.preferences;
     platform_ = shell.platform;
     viewports_ = shell.viewports;
+    relatedAssets_ = shell.relatedAssets;
     skeletons_ = &shell.skeletons;
     auto ready = RegisterKinds(shell, lease);
     if (ready) {
@@ -138,7 +143,7 @@ Result<void> AnimationCompositionRegistration::Register(const Shell& shell,
     }
 
     if (ready) {
-        ready = RegisterEditor(lease);
+        ready = RegisterEditor(shell, lease);
     }
 
     if (!ready) {
@@ -165,6 +170,7 @@ void AnimationCompositionRegistration::Release() noexcept {
     kind_.Reset();
     windows_.Clear();
     skeletons_ = nullptr;
+    relatedAssets_ = nullptr;
     viewports_ = nullptr;
     preferences_ = nullptr;
     extensions_ = nullptr;
@@ -299,8 +305,12 @@ Result<void> AnimationCompositionRegistration::RegisterMenus(const Shell& shell,
              })});
 }
 
-Result<void> AnimationCompositionRegistration::RegisterEditor(const ModuleLease& lease) noexcept {
+Result<void> AnimationCompositionRegistration::RegisterEditor(const Shell& shell,
+                                                              const ModuleLease& lease) noexcept {
     using namespace animation_composition_registration;
+    const SkeletonAssetCreateServices services{.allocator = allocator_,
+                                               .extensions = shell.extensions,
+                                               .notifications = shell.notifications};
     auto editor = extensions_->RegisterAssetEditor(
         ObjectTypeIdOf<AnimationComposition>(),
         {.name = AnimationCompositionEditorName,
@@ -311,6 +321,10 @@ Result<void> AnimationCompositionRegistration::RegisterEditor(const ModuleLease&
          .selfCheck = AssetEditorSelfCheck::CreateLambda(
              [this](ui::Element& content, const PanelSelfCheckContext& context) noexcept {
                  return SelfCheck(content, context);
+             }),
+         .makeSample = AssetEditorSampleMaker::CreateLambda(
+             [services](const AssetEditorSampleArgs& args) noexcept {
+                 return MakeAnimationCompositionSample(services, args);
              }),
          .lease = lease});
     if (!editor) {
@@ -342,7 +356,8 @@ AnimationCompositionRegistration::Make(const AssetEditorArgs& args) noexcept {
                                 .preferences = preferences_,
                                 .commandSet = commandSet_,
                                 .viewports = viewports_,
-                                .skeletons = skeletons_});
+                                .skeletons = skeletons_,
+                                .relatedAssets = relatedAssets_});
     if (built) {
         built = KeepWindow(window);
     }
@@ -358,6 +373,7 @@ AnimationCompositionRegistration::Make(const AssetEditorArgs& args) noexcept {
         {.element = SharedPtr<ui::Element>(window->Docks()),
          .commands = window->WindowCommands(),
          .docks = window->Docks(),
+         .toolBarEnd = SharedPtr<ui::Element>(window->RelatedAssets()),
          .release = Move(release),
          .confirmSave = Delegate<Result<void>(AssetEditorCloseReply&&)>::CreateLambda(
              [window](AssetEditorCloseReply&& reply) noexcept {
@@ -428,7 +444,13 @@ AnimationCompositionRegistration::FillToolBar(ui::ToolBarBuilder& bar,
 bool AnimationCompositionRegistration::SelfCheck(ui::Element& content,
                                                  const PanelSelfCheckContext& context) noexcept {
     if (const SharedPtr<AnimationCompositionWindow> window = FindWindow(&content)) {
-        return window->SelfCheck(context);
+        const bool passed = window->SelfCheck(context);
+        // 기록이 없는 셸에는 줄이 없다.
+        return (relatedAssets_ == nullptr ||
+                CheckAnimationRelatedAssets(window->RelatedAssets(), window->Preview()->Panel(),
+                                            RelatedAssetKind::Animation,
+                                            AnimationCompositionEditorName)) &&
+               passed;
     }
 
     Log::Error(LogEditorAnimation, "The composition editor self check got content it did not make");

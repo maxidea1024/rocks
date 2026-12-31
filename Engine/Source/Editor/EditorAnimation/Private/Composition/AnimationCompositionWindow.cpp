@@ -6,6 +6,8 @@
 
 #include "../Curves/AnimationCurveEditorPanel.h"
 #include "../EditorAnimationLog.h"
+#include "../Preview/AnimationPreviewPanel.h"
+#include "../Preview/AnimationRelatedAssets.h"
 #include "../Slots/AnimationSlotManagerPanel.h"
 #include "../Timeline/AnimationTimelineReveal.h"
 #include "../Timeline/AnimationTimelinePreferences.h"
@@ -40,6 +42,7 @@
 #include <EditorViewport/PreviewSceneTab.h>
 #include <Localization/Loc.h>
 #include <Object/NativeClass.h>
+#include <SkeletonView/RelatedAssetBar.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/Docking/DockTabSpawners.h>
 #include <ToolElements/Time/TrackLaneView.h>
@@ -233,6 +236,16 @@ AnimationCompositionWindow::Build(const AnimationCompositionWindowArgs& args) no
 
     if (built) {
         ConnectPreviewScene();
+    }
+
+    if (built) {
+        auto related = MakeAnimationRelatedAssets(allocator_, *args.editor, args.relatedAssets,
+                                                  preview_->Panel());
+        if (related) {
+            relatedAssets_ = Move(related.Value());
+        } else {
+            built = Result<void>::Failure(related.Error());
+        }
     }
 
     if (!built) {
@@ -633,6 +646,10 @@ void AnimationCompositionWindow::Release() noexcept {
     }
 
     isReleased_ = true;
+    if (const SharedPtr<RelatedAssetBar> related = Move(relatedAssets_)) {
+        related->Release();
+    }
+
     watch_.Reset();
     refreshClips_.Unbind();
     clips_.Reset();

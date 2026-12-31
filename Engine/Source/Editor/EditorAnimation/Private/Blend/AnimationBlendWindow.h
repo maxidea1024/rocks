@@ -43,6 +43,8 @@ class AnimationSkeletonTreeTab;
 class AssetKindRegistry;
 class EditorViewportModuleApi;
 class PreviewSceneTab;
+class RelatedAssetBar;
+class RelatedAssetHistory;
 class ShellAssetBrowsing;
 class ShellExtensions;
 struct PanelSelfCheckContext;
@@ -60,6 +62,8 @@ struct AnimationBlendWindowArgs {
     EditorViewportModuleApi* viewports = nullptr;
     // 스켈레톤 보기의 사용자 설정이다. 없으면 처음 값만 보이고 고칠 수 없다.
     AnimationSkeletonPreferences* skeletons = nullptr;
+    // 연 에셋의 기록이다. 없으면 관련 에셋 줄이 없다.
+    RelatedAssetHistory* relatedAssets = nullptr;
 };
 
 // 블렌드 편집기 창의 내용이다(Docs/Design/AnimationBlend 10.2, 10.11.5절 — UE
@@ -117,6 +121,12 @@ public:
     // Build 전이면 null이다. 놓은 뒤에는 장면이 없다.
     const SharedPtr<AnimationBlendPreview>& Preview() const noexcept {
         return preview_;
+    }
+
+    // 툴바 오른쪽 끝에 놓는 관련 에셋 줄이다(Docs/Design/AnimationBlend 10.11.7절). 기록이나 종류
+    // 등록부가 없거나, Build 전이거나 Release 뒤면 null이다.
+    const SharedPtr<RelatedAssetBar>& RelatedAssets() const noexcept {
+        return relatedAssets_;
     }
 
     // Skeleton Tree 탭이다. Release 뒤에도 요소는 남지만 비어 있다.
@@ -188,6 +198,8 @@ private:
     SharedPtr<AnimationBlendPreview> preview_;
     SharedPtr<PreviewSceneTab> previewScene_;
     SharedPtr<AnimationSkeletonTreeTab> skeletonTree_;
+    // preview_의 화면을 읽는다. Release가 먼저 놓는다.
+    SharedPtr<RelatedAssetBar> relatedAssets_;
     SharedPtr<ui::CommandList> windowCommands_;
     AssetDetailsContent details_{};
     SharedPtr<ui::Element> clips_;
