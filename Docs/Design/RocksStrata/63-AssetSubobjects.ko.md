@@ -1,0 +1,115 @@
+# Rocks Strata — 63. 에셋 안 객체의 기록 생성과 삭제(상세 설계)
+
+[목차](README.ko.md)
+
+## 63. 에셋 안 객체의 기록 생성과 삭제(AS1 상세 설계)
+
+에셋 편집기가 에셋 패키지 안에 객체를 만들고 지우며 실행 취소까지 하는 진입점 둘이다. World의 짝은 [40장](40-PeerRequests.ko.md) 40.13절(`NewSubobjectRecorded`·`DestroySubobjectsRecorded`)이고, 구조 기록의 규칙은 [17장](17-StructuralChanges.ko.md)이다.
+
+상태: 개정 1(2026-12-31 — 첫 판. 글꼴 편집기([Font](../Font/README.ko.md) 17장)가 처음 쓴다).
+
+### 63.1 왜 필요한가
+
+에셋에는 자기 안에 객체를 두고 `ObjectRefArray`로 잇는 타입이 여럿이다. 글꼴의 보조 typeface(`FontSubTypeface`), 어빌리티 효과의 modifier와 rule, 행동 트리의 노드, EQS의 option과 test가 그렇다. 지금 편집기는 이런 객체를 실행 취소할 수 있게 만들거나 지우지 못한다.
+
+| 사실 | 근거 |
+|---|---|
+| 기록 생성·삭제 진입점은 World만 받는다. 자리 검사가 "Outer 사슬이 이 World의 Actor에 닿는가"다 | `StructuralEdits.cpp` `NewSubobjectRecorded`, `SubtreeRecord.cpp` `CheckSubobjectPlace` |
+| 패키지 저장은 Outer 사슬이 패키지에 닿는 객체를 **모두** 쓴다. 참조를 따라가지 않는다 | [AssetSystem 5장](../AssetSystem/05-PackageFormat.ko.md) export 집합 |
+| 패키지 정책 Registry에서는 Outer가 Inner를 살린다. 소속 객체는 `Discard`로만 죽는다 | `ObjectRegistry.h` 79–83행 |
+| 그래서 배열에서 빼기만 하면 끊긴 객체가 파일에 남고, 다시 열어도 남는다 | 위 둘 |
+| UE는 배열에서 빼기만 한다. 저장은 참조로 닿는 객체만 쓰고, 실행 취소는 버퍼가 쥔 객체를 되돌린다 | `FTransaction::AddReferencedObjects`, 40.13절의 UE 근거 |
+
+Rocks는 40.13절과 같은 답을 쓴다. 지울 때 스냅샷을 뜨고 `Discard`하며, 되돌릴 때 같은 handle로 되살린다.
+
+### 63.2 진입점
+
+`EditorBackend/AssetEditing/AssetSubobjectEdits.h`에 둔다.
+
+```text
+Result<ObjectHandle> NewAssetSubobjectRecorded(TransactionHistory&, EditorPackageSet&,
+                                               ObjectHandle outer, TypeId type, StringView name);
+template <class T> …                                 // type = ObjectTypeIdOf<T>()
+Result<void> DestroyAssetSubobjectsRecorded(TransactionHistory&, EditorPackageSet&,
+                                            Span<const ObjectHandle> objects);
+```
+
+사용 예(글꼴에 보조 typeface 더하기 — undo 하나):
+
+```text
+commands.BeginTransaction(header, "Add Sub-Font Family");
+auto made = NewAssetSubobjectRecorded<FontSubTypeface>(history, packages, font, name);
+commands.EditFields(…, {compositeFont}, [&](object, …) { 배열 끝에 made를 넣는다 });
+commands.EndTransaction(header);
+```
+
+- **AS1-D1 열린 Transaction이 있어야 한다.** 없으면 NotFound다(`RecordObject`와 같다). World 진입점은 기록 없는 편집도 받지만, 에셋 편집기의 편집은 모두 명령을 지나므로 그런 경로를 두지 않는다. 경로가 하나 줄고, 기록 없는 지우기가 남기는 끊긴 참조도 없다.
+- **AS1-D2 삭제는 참조를 먼저 뺀 객체만 받는다.** 부분 트리 밖에서 그 안을 강한 참조로 가리키는 객체가 있으면 Unsupported와 Warning이고 아무것도 바꾸지 않는다. 주인 목록에서 원소를 빼는 일은 그 에셋을 아는 편집기가 한다. 진입점이 대신 null로 끊으면 `ObjectRefArray`에 null 원소가 남아 에셋이 잘못된 상태가 된다. 약한 참조와 Soft 참조는 세지 않는다.
+- **AS1-D3 이름은 부르는 쪽이 정한다.** 이미 쓰는 이름은 AlreadyExists다. 이름을 고르는 도우미는 두지 않는다. `FindChild`·`IsNameTaken`으로 고르는 일이 이미 있는 곳(`AssetNameChoice`)과 규칙이 다르고, 쓰는 곳이 하나뿐이다.
+
+생성의 검사 순서와 오류다. 실패하면 Registry와 기록부는 그대로다.
+
+1. 기록부: `CheckStructuralEntry`의 오류(열린 Transaction 없음 NotFound, 적용 중·열린 편집 Busy).
+2. outer: 살아 있는 객체(아니면 그 조회 오류), 가장 바깥이 이 집합의 열린 패키지(아니면 NotFound). outer가 패키지 자신이면 InvalidArgument다. 패키지 바로 아래는 대표 에셋의 자리다.
+3. 패키지: 읽기 전용이거나 저장할 수 없으면 PermissionDenied(`EditRecorded`와 같은 판정을 함께 쓴다).
+4. 타입: 등록되지 않은 타입은 그 조회 오류. `Asset`의 파생이면 Unsupported와 Warning이다(패키지마다 대표 에셋 하나 — AssetSystem 4장). World 장부 타입(Actor·Component·Level)도 Unsupported다. 저장하지 않는 클래스(Transient·Deprecated)도 Unsupported다. 만들면 저장에서 빠지고, 그 객체를 가리킨 배열이 저장되지 않는다.
+5. 이름: 빈 이름 InvalidArgument, 쓰는 이름 AlreadyExists.
+6. 기록 자리 확보(`ReserveStructural`)의 오류.
+
+만들기는 `ConstructionContext`로 한다. 타입이 선언한 subobject도 같은 생성에서 만든다(40.13절 5와 같다). 기록에 실패하면 만든 객체를 `Discard`하고 그 오류를 준다.
+
+삭제의 검사는 위의 1·2·3을 객체마다 하고 다음을 더한다. 빈 목록·중복·한 객체가 다른 객체의 부분 트리 안이면 InvalidArgument, 대표 에셋과 패키지는 Unsupported, 선언 subobject(`ObjectOrigin::ClassSubobject`)도 Unsupported, 회수할 수 없는 때(`CheckCollectSafepoint`) Busy, 바깥의 강한 참조는 AS1-D2다. 여러 패키지의 객체를 한 번에 줘도 된다.
+
+### 63.3 기록 `AssetSubobjectStep`
+
+`EditorBackend/Private/AssetEditing/AssetSubobjectStep.h`의 `StructuralStep`이다. `SubtreeRecord`를 넓히지 않고 새로 둔다. `SubtreeRecord`의 대부분은 World 장부(Level 목록의 위치, 부착, 자식 순서, 루트 사이 참조 끊기)의 몫이라 에셋에는 필요 없다.
+
+항목마다 드는 것: 루트 handle, owner(Outer), 부분 트리의 노드 목록, 스냅샷 byte, 부가 byte(NP1 hook), import 목록과 강한 import의 고정, 슬롯 묶음(`ObjectSlotHold`), 있음 표시.
+
+- **AS1-D4 있음 고정이 없다.** World에서는 기록이 "있음" 객체를 `RootRef`로 쥐어야 했다(40.13절 3). 패키지 정책 Registry는 Outer가 Inner를 살리므로 필요 없다.
+- **없애기.** 노드 목록을 다시 구하고 → 모든 항목을 스냅샷 → 강한 import 고정 → `HoldSlots` → `Discard`. 스냅샷이 하나라도 실패하면 아무것도 바꾸지 않는다. `Discard`는 이름 색인과 자식 고리에서 바로 빼므로 그 뒤의 저장에 나오지 않고 이름도 다시 쓸 수 있다.
+- **되살리기.** 회수되지 않은 노드가 있으면 먼저 회수한다 → `LoadObjectGraph`(`baseOuter` = owner, `revive` = 슬롯 묶음, import 목록) → 루트 handle과 Outer가 기록과 같은지 본다. 다르면 로드한 것을 버리고 InvalidArgument다. 그다음 부가 byte를 읽는다(실패는 `LastNativeData`로 센다).
+- **AS1-D5 회수는 되살리기 직전에만 한다.** World 기록은 지울 때마다 동기 회수한다(17.3절). 에셋 Registry는 열린 에셋 모두를 한 Registry에 두므로 지울 때마다 도는 전체 회수가 크다. 슬롯 묶음은 평소의 GC가 나중에 회수해도 그 슬롯을 붙잡는다. 되살릴 때 아직 회수되지 않았으면 그때 회수하고, 그래도 남으면(누군가 빌리고 있다) 그 항목의 오류다. 다시 undo하면 다시 해 본다.
+- **스냅샷 한도와 바깥 참조.** 40.13절과 같은 설정이다(`MakeStructuralGraphLimits`, `ImportAllExternals`, `UnsaveablePolicy::Keep`). 바깥 대상은 살아 있는 객체라 같은 handle로 이어진다. "없음" 동안 강한 import를 고정하는 까닭도 같다: 지운 객체만 가리키던 다른 패키지의 객체가 그동안 사라지지 않게 한다.
+- **AS1-D6 import 고정은 한 곳에 둔다.** 고정을 쥐고, 덮인 것을 놓고, 다시 쥐는 코드를 `detail::ImportPins`로 새로 두고 이 기록이 쓴다. `SubtreeRecord`에도 같은 코드가 있지만 지금은 고치지 않는다(다른 세션의 변경이 있다 — `wip/assistant`). 병합한 뒤 `SubtreeRecord`도 `ImportPins`를 쓰게 바꾼다(63.6절 AS1b).
+- **패키지 기준**(`VisitPackageAnchors`)은 owner다. 기록부가 owner의 패키지를 dirty로 두고, 그 패키지의 문서만 revision을 올린다.
+- **reload remap**(`RemapObjects`)은 `SubtreeRecord`와 같은 규칙이다. 루트·owner·import가 끝난 객체면 Destroyed이고 아무것도 바꾸지 않는다.
+- **패키지 닫기.** 집합이 패키지를 닫으면 기록부가 비므로(19.5절 STD27) 기록이 닫힌 패키지를 가리킬 일이 없다.
+- **bulk.** 하위 객체가 `BulkDataRef`를 담으면 스냅샷에는 참조만 든다. 저장이 그 bulk를 버리지 않는 것은 패키지 기록의 id 범위로 정해지고(`EditorPackageUndoRetention`), 이 기록도 패키지를 적으므로 함께 지켜진다.
+
+### 63.4 고른 거래를 거꾸로 쓰기
+
+에이전트의 Undo([15장](15-Transactions.ko.md) 15.16절 — `wip/assistant`에 있고 아직 트렁크에 없다)는 단계가 건드리는 자리(`StructuralStep::VisitClaims`)로 뒤의 거래와 부딪히는지 본다. 이 기록의 자리는 `SubtreeRecord`와 같다.
+
+- 노드마다 `Exists`. 기록한 뒤 안에 더한 객체가 있으면 그것도 `Exists`다(함께 없어진다).
+- owner에 `Inside`.
+
+따로 구현하지 않으면 기본 구현이 패키지 기준 객체(owner)를 통째로 건드린다고 본다. 그때도 틀리지 않는다. 뒤의 거래가 owner를 고쳤으면 되돌리기를 거절할 뿐이다. 이 기록이 `wip/assistant`보다 먼저 들어가면 그쪽이 병합할 때 위의 구현을 더한다. 늦게 들어가면 이 기록이 구현해서 들어간다.
+
+### 63.5 시험(EditorTests — `AssetSubobjectEditTests`)
+
+고정물: 하위 객체 목록을 가진 에셋 타입, 하위 객체 타입(다른 에셋을 강한 참조로 가리키는 필드, 선언 subobject 하나, 부가 byte hook), 두 패키지를 연 집합.
+
+- 생성: 목록에 넣고 undo하면 이름과 객체가 없고 목록도 앞과 같다. redo하면 같은 handle·이름·Outer·필드 값이다. 세 번 되풀이한다.
+- 삭제: 목록에서 빼고 지우면 저장한 파일의 export에 없다(파일을 다시 읽어 센다). undo하면 같은 handle·값·부가 byte·선언 subobject이고, 저장하면 export에 다시 있다.
+- 삭제하지 않고 목록에서 빼기만 하면 export에 남는다(이 기능이 필요한 까닭을 적는 시험이다).
+- 한 Transaction에서 만들고 지우기: undo와 redo를 두 번씩.
+- 지운 이름으로 다시 만들기: 새 객체가 그 이름을 쓰는 동안 앞의 undo는 새 객체를 먼저 없앤 뒤 되살린다.
+- 지운 하위 객체만 가리키던 다른 패키지의 객체가 회수 뒤에도 살고, undo 뒤 참조가 같은 handle이다.
+- 지운 뒤 GC를 돌리지 않은 undo, 돌린 undo 둘 다 되살린다. 지운 객체를 빌린 채 undo하면 오류이고, 놓은 뒤 다시 undo하면 된다.
+- 거부: 열린 Transaction 없음, 집합 밖의 객체, 읽기 전용 패키지, 패키지 자신 아래, `Asset` 파생 타입, Actor 타입, Transient 클래스, 빈 이름, 쓰는 이름, 빈 목록, 중복, 중첩, 대표 에셋, 선언 subobject, 바깥 강한 참조가 남은 객체. 모두 객체 수·기록·dirty가 그대로다.
+- 할당 실패: 생성과 삭제의 할당마다 실패시켜 앞 상태 그대로인지 본다.
+- dirty와 revision: 두 패키지 가운데 고친 쪽만 dirty이고 그 문서의 revision만 오른다. undo로 저장 때 상태에 돌아오면 깨끗하다.
+
+### 63.6 단계
+
+| 단계 | 내용 |
+|---|---|
+| AS1a | 63.2·63.3절과 63.5절 시험 |
+| AS1b | `SubtreeRecord`가 `ImportPins`를 쓰게 바꿈, `VisitClaims`(63.4절). `wip/assistant`가 트렁크에 들어간 뒤 |
+
+### 63.7 개정 이력
+
+| 개정 | 날짜 | 내용 |
+|---|---|---|
+| 1 | 2026-12-31 | 첫 판(글꼴 편집기의 선행 작업) |

@@ -51,3 +51,4 @@ UE 근거는 UE 5.8.4(`release`, 로컬 클론 `C:\github\UnrealEngine`)다. 경
 - [14. FT4 세부 설계(임포트와 쿠킹)](14-Ft4Design.ko.md)
 - [15. FT7 세부 설계(게임의 기본 글꼴)](15-Ft7Design.ko.md)
 - [16. FT5 세부 설계(미리 구운 글꼴 임포터)](16-Ft5Design.ko.md)
+- [17. 글꼴 편집기 세부 설계](17-FontEditor.ko.md)
