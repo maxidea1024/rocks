@@ -29,6 +29,9 @@ internal static class ShaderToolPolicyTests
         suite.Add("Policy.RepositoryCookerModuleSet",
             () => NoFailures(CookerModuleSet.Check(options.Root, ReleaseExclusion.DefaultRulesAssembly(options.Root))));
         suite.Add("Policy.CookerModuleSetControls", CookerControls);
+        suite.Add("Policy.RepositoryShaderTypeRegistrations", () => RepositoryShaderTypeModules(options.Root));
+        suite.Add("Policy.ShaderTypeSourceControls", ShaderTypeSourceControls);
+        suite.Add("Policy.ShaderTypeModuleControls", ShaderTypeModuleControls);
     }
 
     // 저장소의 셰이더 도구 표에는 이 다섯만 있다(Docs/Design/ShaderSystem 9절). 셰이더와 상관없는 binary 라이브러리를 더했는데 여기서 걸리면, 그
@@ -81,6 +84,139 @@ internal static class ShaderToolPolicyTests
         NoFailures(CookerModuleSet.Analyze(modules, ["FullCooker"], [("Game", ["Game"], plugin)], NativePlatform.Windows));
         Verify.That(Throws(() => CookerModuleSet.Analyze(modules, ["Missing"], [], NativePlatform.Windows)),
             "an unknown cooker module must be an argument error");
+    }
+
+    // 저장소에서 셰이더 타입을 등록하는 모듈이다. 소스에서 찾는 방법이 아무것도 못 찾게 되면 cooker-module-set의 셰이더 규칙이 조용히 비므로, 엔진의
+    // 셋이 늘 있는지 본다.
+    private static void RepositoryShaderTypeModules(string root)
+    {
+        NoFailures(PolicyChecks.ShaderTypeRegistrations(root));
+        IReadOnlyList<string> names = PolicyChecks.ShaderTypeModuleNames(root);
+        foreach (string name in new[] { "RenderBase", "RendererShaders", "UiRender" })
+        {
+            Verify.That(names.Contains(name), $"the shader type module {name} was not found: " + string.Join(", ", names));
+        }
+
+        Verify.That(!names.Contains("ShaderCore") && !names.Contains("ShaderCompiler"),
+            "a module that only defines or mentions the registration is not a shader type module: " + string.Join(", ", names));
+    }
+
+    // 소스에서 셰이더 타입 모듈과 등록부 직접 호출을 찾는 검사의 양성·음성 대조다(Docs/Design/ShaderSystem 16.7절 SSD111).
+    private static void ShaderTypeSourceControls()
+    {
+        using TemporaryDirectory temporary = new();
+        const string registration = "class M { shader::ShaderTypeModuleRegistration shaders_{Types()}; };\n";
+        temporary.Write("Engine/Source/Runtime/Sky/Private/SkyModule.cpp", registration);
+        temporary.Write("Engine/Plugins/Editor/Paint/Source/PaintGpu/Private/PaintGpuModule.cpp", registration);
+
+        // 정의하는 모듈, 주석과 문자열, 시험, 실행 파일은 셰이더 타입 모듈이 아니다. 거기(와 등록부가 아닌 것)의 Register도 위반이 아니다.
+        temporary.Write("Engine/Source/Runtime/ShaderCore/Private/ShaderTypeRegistry.cpp",
+            "Result<void> ShaderTypeModuleRegistration::Startup() { ShaderTypeRegistry* registry = services.Find<ShaderTypeRegistry>();\n" +
+            "registry->Register(types_); registry->RegisterVertexInputTypes(inputs_); }\n");
+        temporary.Write("Engine/Source/Developer/Notes/Private/Notes.cpp",
+            "// ShaderTypeModuleRegistration; registry.RegisterVertexInputTypes(x)\nconst char* text = \"ShaderTypeModuleRegistration\";\n");
+        temporary.Write("Engine/Source/Runtime/Water/Tests/WaterTests.cpp",
+            registration + "ShaderTypeRegistry registry(allocator); registry.Register(types); registry.RegisterVertexInputTypes(inputs);\n");
+        temporary.Write("Engine/Plugins/Editor/Paint/Source/Paint/Tests/PaintTests.cpp", registration + "host.Registry().Register(types);\n");
+        temporary.Write("Programs/Viewer/Private/Viewer.cpp", registration + "host.Registry().Register(types);\n");
+        temporary.Write("Engine/Source/Runtime/Host/Private/Host.cpp",
+            "auto created = UniquePtr<ShaderTypeRegistry>::TryMake(allocator); services.Register(*created.Value()); services.Register(registry_);\n" +
+            "cvars.Register(entry); const ShaderTypeRegistry& registry = host.Registry(); registry.Find(hash);\n");
+        temporary.Write("Engine/Source/Runtime/Host/Private/Assets.cpp", "AssetTypes& registry = assets; registry.Register(type);\n");
+        IReadOnlyList<string> names = PolicyChecks.ShaderTypeModuleNames(temporary.Root);
+        Verify.That(names.SequenceEqual(["PaintGpu", "Sky"], StringComparer.Ordinal), "shader type modules: " + string.Join(", ", names));
+        NoFailures(PolicyChecks.ShaderTypeRegistrations(temporary.Root));
+
+        // 엔진과 플러그인의 모듈이 등록부를 직접 부르는 모양이다. 마지막은 멤버가 헤더에 있는 경우다.
+        temporary.Write("Engine/Source/Runtime/Sky/Private/Direct.h", "class Direct { UniquePtr<shader::ShaderTypeRegistry> owned_; };\n");
+        foreach (string source in new[]
+        {
+            "auto* found = services.Find<shader::ShaderTypeRegistry>(); found->Register(Types());",
+            "Result<void> Add(ShaderTypeRegistry& registry) { return registry.Register(Types()); }",
+            "Result<void> Add(ShaderTypeRegistry* const registry) { return registry->Register(Types()); }",
+            "ShaderTypeRegistry local{allocator}; local\n    .Register(Types());",
+            "(void)host.Registry().Register(Types());",
+            "(void)shaders_.Registry()->Register(Types());",
+            "anything.RegisterVertexInputTypes(Inputs());",
+            "owned_->Register(Types());"
+        })
+        {
+            foreach (string file in new[] { "Engine/Source/Runtime/Sky/Private/Direct.cpp", "Engine/Plugins/Editor/Paint/Source/PaintGpu/Private/Direct.cpp" })
+            {
+                bool member = source.StartsWith("owned_", StringComparison.Ordinal);
+                if (member && file.StartsWith("Engine/Plugins/", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                temporary.Write(file, "// first line\n" + source + "\n");
+                IReadOnlyList<CheckFailure> failures = PolicyChecks.ShaderTypeRegistrations(temporary.Root);
+                Verify.That(failures.Count == 1 && failures[0].Path == file && failures[0].Line == 2 && failures[0].Rule == "shader-type-registration",
+                    $"a direct shader registry call escaped audit in {file}: {source}\n" + string.Join('\n', failures));
+                temporary.Write(file, "// clean\n");
+            }
+        }
+    }
+
+    // 셰이더 타입 모듈의 종류·단계와 쿠커·출시 타깃의 집합 규칙의 양성·음성 대조다(같은 절 규칙 1–4).
+    private static void ShaderTypeModuleControls()
+    {
+        const Rocks.Build.Descriptors.ModuleType runtime = Rocks.Build.Descriptors.ModuleType.Runtime;
+        const Rocks.Build.Descriptors.ModuleType clientOnly = Rocks.Build.Descriptors.ModuleType.ClientOnly;
+        const Rocks.Build.Descriptors.ModuleType editor = Rocks.Build.Descriptors.ModuleType.Editor;
+        const Rocks.Build.Descriptors.LoadingPhase normal = Rocks.Build.Descriptors.LoadingPhase.Default;
+        const Rocks.Build.Descriptors.LoadingPhase late = Rocks.Build.Descriptors.LoadingPhase.PostEngineInit;
+        static void One(IReadOnlyList<CheckFailure> failures, string part, string what) => Verify.That(
+            failures.Count == 1 && failures[0].Rule == "cooker-module-set" && failures[0].Message.Contains(part, StringComparison.Ordinal),
+            what + ": " + string.Join('\n', failures));
+
+        // 규칙과 기술자에서 찾기: 플러그인 모듈은 기술자의 종류·단계·플랫폼이고, 규칙이 없는 모듈은 실패다.
+        Rocks.Build.Descriptors.PluginDescriptor plugin = new("Paint", "Engine/Plugins/Editor/Paint/Paint.rocksplugin", 1, 1, "1.0", "Paint", "", "Editor",
+            false, [new("PaintGpu", editor, late, null), new("PaintWind", clientOnly, normal, [NativePlatform.Windows, NativePlatform.Android])], [])
+        {
+            Platforms = [NativePlatform.Windows, NativePlatform.MacOS]
+        };
+        NativeModuleInput[] rules = [new() { Name = "Sky", Type = clientOnly }, new() { Name = "PaintGpu" }, new() { Name = "PaintWind" }];
+        List<CheckFailure> unknown = [];
+        IReadOnlyList<ShaderTypeModule> found = ShaderTypeModules.Describe(["PaintGpu", "PaintWind", "Sky", "Stray"], rules, [plugin], unknown);
+        One(unknown, "module Stray registers shader types but has no build rule", "a shader type module without a rule must fail");
+        Verify.That(found.Count == 3 && found[0] is { Plugin: "Paint", Type: Rocks.Build.Descriptors.ModuleType.Editor, LoadingPhase: late } &&
+                    found[1].SupportsPlatform(NativePlatform.Windows) && !found[1].SupportsPlatform(NativePlatform.MacOS) &&
+                    !found[1].SupportsPlatform(NativePlatform.Android) && found[0].SupportsPlatform(NativePlatform.MacOS) &&
+                    found[2] is { Plugin: null, Type: Rocks.Build.Descriptors.ModuleType.ClientOnly } && found[2].SupportsPlatform(NativePlatform.IOS),
+            "shader type modules take the plugin descriptor values: " + string.Join('\n', found));
+
+        // 규칙 1·2: 단계와 종류.
+        NoFailures(ShaderTypeModules.CheckDeclarations([new("A", runtime, normal), new("B", clientOnly, Rocks.Build.Descriptors.LoadingPhase.None),
+            new("C", editor, normal, "Paint"), new("D", runtime, Rocks.Build.Descriptors.LoadingPhase.PostDefault, "Paint")]));
+        One(ShaderTypeModules.CheckDeclarations([new("A", runtime, late)]), "starts at PostEngineInit", "an engine module after the freeze must fail");
+        One(ShaderTypeModules.CheckDeclarations([new("C", editor, late, "Paint")]), "starts at PostEngineInit", "a plugin module after the freeze must fail");
+        One(ShaderTypeModules.CheckDeclarations([new("A", editor, normal)]), "is a Editor module; use Runtime or ClientOnly", "an engine Editor module must fail");
+        One(ShaderTypeModules.CheckDeclarations([new("A", Rocks.Build.Descriptors.ModuleType.Developer, normal)]), "is a Developer module",
+            "an engine Developer module must fail");
+        One(ShaderTypeModules.CheckDeclarations([new("A", Rocks.Build.Descriptors.ModuleType.ServerOnly, normal)]), "is a ServerOnly module",
+            "an engine ServerOnly module must fail");
+        One(ShaderTypeModules.CheckDeclarations([new("C", Rocks.Build.Descriptors.ModuleType.Developer, normal, "Paint")]), "Runtime, ClientOnly or Editor",
+            "a plugin Developer module must fail");
+
+        // 규칙 3: 엔진의 집합은 양쪽이 같다. 셰이더 타입 모듈이 없는 타깃은 보지 않고, 셰이더와 상관없는 모듈은 달라도 된다.
+        ShaderTypeModule[] engine = [new("Sky", runtime, normal), new("Water", runtime, normal)];
+        static IReadOnlySet<string> Set(params string[] names) => names.ToHashSet(StringComparer.Ordinal);
+        NoFailures(ShaderTypeModules.CheckClosures(engine, Set("Sky", "Water", "Tools"),
+            [("Game", Set("Sky", "Water", "Core")), ("Engine", Set("Core"))], NativePlatform.Windows));
+        One(ShaderTypeModules.CheckClosures(engine, Set("Sky"), [("Game", Set("Sky", "Water"))], NativePlatform.Windows),
+            "Water is linked into Game but not into Commandlet", "a shipping shader type module the cooker does not link must fail");
+        One(ShaderTypeModules.CheckClosures(engine, Set("Sky", "Water"), [("Game", Set("Sky", "Water")), ("Small", Set("Sky"))], NativePlatform.Windows),
+            "Water is linked into Commandlet but not into Small", "a shader type module only the cooker links must fail");
+
+        // 규칙 4: 이 플랫폼을 지원하는 플러그인의 게임용 모듈만 쿠커에 있어야 한다. 플러그인 모듈은 규칙 3의 대상이 아니다.
+        ShaderTypeModule wind = new("PaintWind", runtime, normal, "Paint", [NativePlatform.Windows]);
+        ShaderTypeModule[] plugins = [.. engine, wind, new("PaintGpu", editor, normal, "Paint")];
+        IReadOnlySet<string> both = Set("Sky", "Water");
+        One(ShaderTypeModules.CheckClosures(plugins, both, [("Game", both)], NativePlatform.Windows),
+            "PaintWind of plugin Paint is not linked into the Commandlet", "a plugin shader type module the cooker does not link must fail");
+        NoFailures(ShaderTypeModules.CheckClosures(plugins, both, [("Game", both)], NativePlatform.MacOS));
+        NoFailures(ShaderTypeModules.CheckClosures(plugins, Set("Sky", "Water", "PaintWind"), [("Game", both)], NativePlatform.Windows));
     }
 
     private static bool Throws(Action action)

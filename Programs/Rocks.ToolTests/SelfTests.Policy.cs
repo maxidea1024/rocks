@@ -661,7 +661,26 @@ internal static partial class SelfTests
             temporary.Write("Core/Source/Runtime/Core/Tests/ProbeTests.cpp", "uint32 x = 0xffffffffu; usize y = SIZE_MAX;\n");
             temporary.Write("Core/Source/Runtime/PlatformBase/Public/Platform/Math/VectorRegisterSse.h",
                 "return _mm_and_ps(a, _mm_castsi128_ps(_mm_set1_epi32(0x7fffffff)));\n");
+            // HLSL과 함께 쓰는 헤더: 엔진과 엔진 플러그인의 Shaders/Shared.
+            temporary.Write("Engine/Shaders/Shared/Layout.h", "ROCKS_CONST uint None = ~0u;\n");
+            temporary.Write("Engine/Plugins/Editor/Paint/Shaders/Shared/Layout.h", "ROCKS_CONST uint None = ~0u;\n");
+            temporary.Write("Engine/Plugins/Paint/Shaders/Shared/Layout.h", "ROCKS_CONST uint None = ~0u;\n");
             NoFailures(PolicyChecks.RawLimitLiterals(temporary.Root));
+
+            // 그 폴더라도 ~0u만 된다. 이름이 비슷한 폴더와 플러그인 모듈의 소스는 보통 소스다.
+            foreach ((string file, string source) in new[]
+            {
+                ("Engine/Plugins/Editor/Paint/Shaders/Shared/Layout.h", "ROCKS_CONST uint None = 0xffffffffu;"),
+                ("Engine/Plugins/Editor/Paint/Shaders/Private/Layout.h", "ROCKS_CONST uint None = ~0u;"),
+                ("Engine/Plugins/Editor/Paint/Source/Paint/Shaders/Shared/Layout.h", "ROCKS_CONST uint None = ~0u;"),
+                ("Programs/Sandbox/Shaders/Shared/Layout.h", "ROCKS_CONST uint None = ~0u;")
+            })
+            {
+                temporary.Write(file, source + "\n");
+                var failures = PolicyChecks.RawLimitLiterals(temporary.Root);
+                Verify.That(failures.Count == 1 && failures[0].Path == file, $"raw limit literal escaped audit in {file}: {source}");
+                temporary.Write(file, "// clean\n");
+            }
 
             // 날 철자는 런타임·도구 소스 어디서든 위반이다. 허용 파일이라도 등록하지 않은 철자는 위반이다. &&·||의
             // 피연산자는 비트 마스크가 아니다.
