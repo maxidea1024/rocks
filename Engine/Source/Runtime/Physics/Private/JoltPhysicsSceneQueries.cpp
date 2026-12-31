@@ -645,8 +645,9 @@ bool JoltPhysicsScene::IsExcludedPart(const BodyPart& part, const QueryParams& p
     }
 
     if (exclusion.sweptBody != nullptr) {
+        // 꺼진 부분(unweld 실패)의 Actor는 이미 떨어졌으므로 빼지 않는다.
         for (const BodyPart& swept : exclusion.sweptBody->parts) {
-            if (!swept.actor.IsNull() && part.actor == swept.actor) {
+            if (!swept.detached && !swept.actor.IsNull() && part.actor == swept.actor) {
                 return true;
             }
         }

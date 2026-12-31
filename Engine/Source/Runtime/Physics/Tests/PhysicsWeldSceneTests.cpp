@@ -498,6 +498,12 @@ TEST(Physics_UnweldFailureTurnsThePartOff) {
     REQUIRE(scene.TraceDown(Vec3d::Zero(), hit));
     CHECK(hit.component == Handle(RootComponentSlot));
     CHECK(!sweeps());
+    // 떨어진 자식 Actor의 body는 이제 루트의 sweep을 막는다.
+    const PhysicsBodyHandle wall = scene.AddAt(
+        BodyShapeElement::Box(Vec3d(ChildHalf, ChildHalf, ChildHalf)), Handle(ChildComponentSlot),
+        Handle(ChildActorSlot), Vec3d(NearTargetX, 0.0, 0.0), BodyMotion::Static);
+    CHECK(sweeps());
+    scene.scene->DestroyBody(wall);
 
     // 뗀 자식의 body가 남은 원소와 겹친 채로 제자리에 있다.
     const PhysicsBodyHandle child = scene.AddAt(
