@@ -1,6 +1,7 @@
 #include "../Private/EditedFontSource.h"
 #include "FontFaceTestBench.h"
 
+#include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Text/PlainLabel.h>

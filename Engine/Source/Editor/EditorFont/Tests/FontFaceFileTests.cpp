@@ -3,6 +3,7 @@
 #include "../Private/FontFaceSource.h"
 #include "FontFaceTestBench.h"
 
+#include <Base/Compiler.h>
 #include <EditorFramework/Shell/AssetWindowReimport.h>
 #include <TestSupport/Test.h>
 

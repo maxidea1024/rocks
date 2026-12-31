@@ -107,6 +107,8 @@ private:
     AssetWindowReimport* reimport_ = nullptr;
     // 세부 보기가 부른다 — 세부 내용보다 먼저 선언해 나중에 부순다.
     FontFaceDetailsLayout detailsLayout_;
+    // 세부 보기가 빌려 다시 지을 때마다 읽는다. 세부 내용보다 먼저 선언해 나중에 부순다.
+    InspectorInstanceLayout detailsLayouts_[1]{};
     AssetDetailsContent details_{};
     SharedPtr<FontFacePreviewPanel> preview_;
     SharedPtr<FontFaceExport> export_;

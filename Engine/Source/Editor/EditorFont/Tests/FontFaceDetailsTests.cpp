@@ -2,6 +2,7 @@
 #include "../Private/FontFaceDetailsLayout.h"
 #include "FontFaceTestBench.h"
 
+#include <Base/Compiler.h>
 #include <Inspector/InspectorLayoutBuilder.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -105,9 +106,11 @@ TEST(FontFaceDetails_ListsTheFaces) {
     auto file = at.files.Open(at.bench.Packages(), at.bench.asset, at.bench.Face()->sourceData);
     REQUIRE(file && file.Value()->faces.Size() == 2);
     CHECK(file.Value()->faces[1].family.View() == "Noto Naskh Arabic");
+    // 수는 문화권의 자릿수 묶음으로 보인다.
+    CHECK(file.Value()->faces[1].glyphCount == 1719);
     auto expected =
-        TryFormat(env.allocator, "{} {} ({} glyphs)", file.Value()->faces[1].family.View(),
-                  file.Value()->faces[1].style.View(), file.Value()->faces[1].glyphCount);
+        TryFormat(env.allocator, "{} {} (1,719 glyphs)", file.Value()->faces[1].family.View(),
+                  file.Value()->faces[1].style.View());
     REQUIRE(expected);
     CHECK(at.ValueShows(3, expected.Value().View()));
 

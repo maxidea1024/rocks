@@ -33,8 +33,8 @@ struct EditedFontFile;
 //
 // 사용 예:
 //   layout.Attach({…});
-//   const InspectorInstanceLayout layouts[] = {layout.MakeLayout()};
-//   args.instanceLayouts = layouts;          // 세부를 만드는 동안만 읽는다
+//   layouts_[0] = layout.MakeLayout();       // 멤버 배열 — 보기가 빌려 다시 지을 때마다 읽는다
+//   args.instanceLayouts = layouts_;
 //
 // 수명: 세부 보기가 놓일 때까지 산다(보기가 이 객체를 부른다). UI 스레드 전용이다.
 class FontFaceDetailsLayout final {

@@ -5,6 +5,7 @@
 #include "../../../Runtime/UiWindowHost/Tests/FontTextTestSupport.h"
 #include "../../EditorBackend/Tests/EditorAssetImportTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Move.h>
 #include <EditorBackend/AssetEditing/AssetDocument.h>

@@ -1,6 +1,7 @@
 #include "../Private/FontFacePreviewRows.h"
 #include "FontFaceTestBench.h"
 
+#include <Base/Compiler.h>
 #include <TestSupport/Test.h>
 
 // FontFace 미리보기 줄의 규칙이다(Docs/Design/Font 17.8절): 줄마다의 방식과 해상도, 처음 고른 줄,

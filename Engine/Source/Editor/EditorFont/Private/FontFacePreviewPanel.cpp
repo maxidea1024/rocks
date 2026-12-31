@@ -188,6 +188,8 @@ void FontFacePreviewPanel::Release() noexcept {
     sampleShaper_ = {};
     file_ = {};
     if (attached_) {
+        // 다른 창이 소스를 계속 쓰면 이 창의 글꼴이 다음 글리프 비움까지 남으므로 지금 놓는다.
+        args_.text->ReleaseUnusedFonts();
         args_.source->Detach();
         attached_ = false;
     }

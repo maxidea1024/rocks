@@ -3,6 +3,7 @@
 #include "../Private/FontFacePreviewPanel.h"
 #include "FontFaceTestBench.h"
 
+#include <Base/Compiler.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Text/TextLabel.h>
 

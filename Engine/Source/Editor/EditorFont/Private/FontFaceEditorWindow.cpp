@@ -149,9 +149,9 @@ Result<void> FontFaceEditorWindow::BuildDetails(const FontFaceEditorWindowArgs& 
                            .asset = asset,
                            .packages = &args.editor->details.assets->Packages(),
                            .files = args.files});
-    const InspectorInstanceLayout layouts[] = {detailsLayout_.MakeLayout()};
+    detailsLayouts_[0] = detailsLayout_.MakeLayout();
     AssetDetailsArgs detailsArgs = args.editor->details;
-    detailsArgs.instanceLayouts = layouts;
+    detailsArgs.instanceLayouts = detailsLayouts_;
     auto details = args.extensions->MakeAssetDetails(detailsArgs);
     if (!details) {
         return Result<void>::Failure(details.Error());

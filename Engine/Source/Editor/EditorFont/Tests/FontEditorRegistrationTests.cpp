@@ -1,6 +1,7 @@
 #include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
 #include "../Private/FontEditorRegistration.h"
 
+#include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <EditorFont/FontEditorIds.h>

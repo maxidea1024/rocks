@@ -5,6 +5,7 @@
 #include "../Private/FontFacePreviewPanel.h"
 #include "FontFaceTestBench.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <EditorFont/FontEditorIds.h>
 #include <EditorFramework/Commands/EditorCommands.h>
@@ -72,7 +73,7 @@ struct PlainDetails {
                             return Made::Failure(element.Error());
                         }
 
-                        self->layouts = args.instanceLayouts.Size();
+                        self->layouts = args.instanceLayouts;
                         editor::AssetDetailsContent content;
                         content.element = SharedPtr<ui::Element>(element.Value());
                         content.release =
@@ -82,7 +83,8 @@ struct PlainDetails {
                 .lease = {}};
     }
 
-    usize layouts = 0;
+    // 보기처럼 빌려 두고 창을 다 지은 뒤에 읽는다.
+    Span<const editor::InspectorInstanceLayout> layouts{};
     int released = 0;
 };
 
@@ -148,7 +150,9 @@ TEST(FontFaceEditorWindow_TabsAndCommands) {
     CHECK(window.element.Get() == static_cast<ui::Element*>(window.docks.Get()));
     CHECK(window.docks->IsOpen(editor::FontFaceEditorDetailsTab) &&
           window.docks->IsOpen(editor::FontFaceEditorPreviewTab));
-    CHECK(at.details.layouts == 1);
+    REQUIRE(at.details.layouts.Size() == 1);
+    CHECK(at.details.layouts[0].type == ObjectTypeIdOf<FontFace>() &&
+          at.details.layouts[0].customize.IsBound());
 
     ui::CommandList& list = *window.commands;
     CHECK(list.IsEnabled(editor::FontFaceReimportCommand) &&
