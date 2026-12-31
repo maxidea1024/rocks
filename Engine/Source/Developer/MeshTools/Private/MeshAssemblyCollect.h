@@ -19,6 +19,9 @@
 // 빌드한다(Docs/Design/Polyte 11.2절·11.3.1절·11.6.1절·11.7절).
 namespace rocks::mesh_cook {
 
+// 결과가 바뀌면 올린다(너겟 키와 설정 키). 펼친 메시의 오차와 삼각형 상한도 여기에 든다.
+inline constexpr uint32 MeshAssemblyVersion = 1;
+
 // 부품 하나다. 같은 메시라도 머티리얼 대응이 다르면 따로 있다.
 struct MeshAssemblyPartInput {
     explicit MeshAssemblyPartInput(Allocator& allocator) noexcept
