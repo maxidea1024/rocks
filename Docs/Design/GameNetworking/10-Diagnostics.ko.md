@@ -61,7 +61,7 @@ public:
 
 | 영역 | 이름(`net.` 생략) | 범위·단계 |
 | --- | --- | --- |
-| 소켓 | `socket.recv_datagrams`·`recv_bytes`·`sent_datagrams`·`sent_bytes`, `socket.send_blocked`(송신 버퍼 참), `socket.send_failed`(그 datagram만의 실패), `socket.recv_overflow`(OS 버림), `socket.recv_truncated`(buffer보다 김), `socket.batch_size`(히스토그램), `socket.send_dropped`(송신 버퍼가 풀리지 않아 끝점이 버림), `socket.sim_dropped`(조건 시뮬레이터가 버림), `socket.unknown_type`, `socket.unknown_index`, `socket.recv_queue_full`(수신 lane의 줄이 차서 버림, 7.40절) | L·0 |
+| 소켓 | `socket.recv_datagrams`·`recv_bytes`·`sent_datagrams`·`sent_bytes`, `socket.send_blocked`(송신 버퍼 참), `socket.send_failed`(그 datagram만의 실패), `socket.recv_overflow`(OS 버림), `socket.recv_truncated`(buffer보다 김), `socket.batch_size`(히스토그램), `socket.send_dropped`(송신 버퍼가 풀리지 않아 끝점이 버림), `socket.sim_dropped`(조건 시뮬레이터가 버림), `socket.unknown_type`, `socket.unknown_index`, `socket.recv_queue_full`(줄이 차서 수신 lane이 읽기를 멈춘 횟수, 7.52절) | L·0 |
 | handshake | `handshake.hello`·`cookie_sent`·`cookie_forced`·`welcome`·`completed`, `handshake.dropped.rate`·`.format`·`.half_open_full`·`.bad_key`·`.full`(연결 수 상한), `handshake.time_ms`(히스토그램) | H·0 |
 | 암호 | `crypto.seal_ns`·`open_ns`(표본 측정), `crypto.open_failed`, `crypto.replay_rejected` | L·1 |
 | 패킷 | `packet.sent`·`recv`·`sent_bytes`·`recv_bytes`·`lost`·`late`·`duplicate`, `packet.ack_unknown`, `packet.record_pool_full`, `packet.size`(히스토그램), `packet.wasted_bits`(NW5 — bit 단위로 채우는 frame이 생길 때), `packet.per_tick`(히스토그램) | C·0 |
@@ -286,7 +286,7 @@ wire가 달라지는 `record_guards`와 `checksum`은 서버가 정하고 접속
 - `net.metrics.interval`(기본 10 s)마다 한 묶음: 단계 0 호스트 집계, 연결 사이 분포(RTT·손실·rate·굶음의 p50·p95·최댓값), tick 시간 p50·p99·최댓값과 넘침 수, 프로세스 전체와 네트워크 단계별 CPU 시간, 메모리, 송수신 byte(UDP·IP 머리 포함)와 패킷 수, 종료 사유별 수. 용량 산정표(11.7절)와 같은 항목·단위다.
 - 내보내는 곳: (a) 로그 한 줄 JSON(`LogNetMetrics`) (b) `--net-metrics-file <경로>` JSON lines (c) `net.metrics.statsd <주소:port>` statsd 형식 UDP. 서버가 HTTP endpoint를 열지는 않는다(수집기 쪽에서 변환한다).
 - 60 s마다 사람이 읽는 요약 한 줄을 `LogNet`에 쓴다.
-- 경보로 삼을 값: `tick.overrun`·`tick.dropped` 증가, `priority.starved` > 0 지속, `session.close.reliable_overflow`·`timeout` 급증, `handshake.dropped.*` 급증, `socket.recv_overflow` > 0.
+- 경보로 삼을 값: `tick.overrun`·`tick.dropped` 증가, `priority.starved` > 0 지속, `session.close.reliable_overflow`·`timeout` 급증, `handshake.dropped.*` 급증, `socket.recv_queue_full`·`socket.recv_overflow` > 0.
 
 ## 10.15 봇 클라이언트
 

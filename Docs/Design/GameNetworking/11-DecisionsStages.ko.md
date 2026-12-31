@@ -194,6 +194,7 @@
 | NWD184 | 바뀐 것을 연결에 알리는 일(`RefreshChanged`)을 연결로 나눈다(7.49절) | 연결의 것만 고치는 일이고, 접속이 몰린 장면에서 apply의 대부분이다 |
 | NWD185 | 받는 연결이 바뀐 객체를 번호마다 1 bit로 적고, 다음 패스가 붙은 것에 옮겨 적는다(7.47절) | 공개 함수로 바로 바꾸면 붙은 것이 모른다. 콜백은 게임이 그 Actor를 빌린 채 불릴 수 있다 |
 | NWD186 | 보낼 순서의 간격과 몫은 거리표(`NetSendTable`)로 셈하고, 레코드·거리·부분의 상태는 한 번만 찾고, bit는 8 byte씩 쓴다(7.38절) | 연결 작업에서 가장 큰 일이 순서를 정하는 셈이었다. 나가는 byte는 그대로다 |
+| NWD187 | 수신 lane은 datagram의 자리를 미리 잡고 번호만 한 쌍 줄 둘로 주고받는다. 자리가 없으면 읽기를 멈춘다. 멈출 때는 소켓을 한 번 더 비우고 loop 작업을 끝낸다. 도착 시각은 재는 데만 쓰고 시한은 처리한 시각으로 적는다. 시험용으로 스레드 없이 줄을 지나는 방식(`Stepped`)을 둔다(7.52절) | 1,200 byte의 복사 두 번을 없앤다. 줄에 더해 OS 버퍼까지 쓰므로 lane이 없을 때보다 적게 견디는 일이 없다. 멈춘 시간이 시한을 먹지 않는다. 시험이 시각에 기대지 않고 lane이 읽은 상태를 만든다 |
 
 ## 11.2 UE와 다른 점
 
@@ -239,7 +240,7 @@
 | NW6 | 복제 핵심: 등록부, `LevelBlock`, 생성·파괴, subobject, 참조·토큰, 조건·그룹, 역할, `State` frame, 확정·손실, 프레임워크 객체 복제, 초기 동기화. 필터는 `Always`·`OwnerOnly`. 여섯으로 나눈다: NW6a 레코드와 확정, NW6b 그룹·필드 문·큰 레코드, NW6c 참조·토큰, NW6d World 연결, NW6e `LevelBlock`, NW6f 프레임워크 객체와 초기 동기화(6.17절) | `net.object`, `record_guards`, `checksum`, 타입별 byte, `net.top` |
 | NW7 | RPC(8장), 치트 전달. 넷으로 나눈다: NW7a 선언·생성·표·갈래, NW7b 클라이언트 → 서버, NW7c 서버 → 클라이언트와 큰 인자, NW7d 엔진이 쓰는 RPC와 진단(8.9절) | `rpc.*`, `net.rpcs` |
 | NW8 | 관심 격자, 필터 단계, 떠남 지연, 스트리밍 연동, 우선순위, 예산 배분, 송신 주기 단계. NW8a–NW8f로 나눈다(7.22절) | `net.why`, `net.scope`, `net.grid`, `net.filters`, `interest.*`·`priority.*` |
-| NW9 | 병렬과 규모([7d장](07d-ParallelDesign.ko.md)·[7e장](07e-ParallelStages.ko.md)·[7f장](07f-PrepareDesign.ko.md), NW9a–NW9g): 재는 도구와 기준 숫자, 한 스레드의 구조와 메모리, 상태 나누기와 토큰의 새 규칙, 판정·연결 작업의 병렬, 양자화의 병렬, 수신 lane, `NetBot`(store), 규모 시험(11.4절), 게임 서버의 용량 로컬 측정(11.7절). 재고 나서 정하는 것: Registered I/O·GSO, 송신 lane(공통 레코드는 재고 뺌) | `tick.stage.*`, `mem.*`, 필드별 bit(주석 sink), 운영 지표, 단계별 비용 측정 |
+| NW9 | 병렬과 규모([7d장](07d-ParallelDesign.ko.md)·[7e장](07e-ParallelStages.ko.md)·[7f장](07f-PrepareDesign.ko.md)·[7g장](07g-ReceiveLane.ko.md), NW9a–NW9g): 재는 도구와 기준 숫자, 한 스레드의 구조와 메모리, 상태 나누기와 토큰의 새 규칙, 판정·연결 작업의 병렬, 양자화의 병렬, 수신 lane, `NetBot`(store), 규모 시험(11.4절), 게임 서버의 용량 로컬 측정(11.7절). 재고 나서 정하는 것: Registered I/O·GSO, 송신 lane(공통 레코드는 재고 뺌) | `tick.stage.*`, `mem.*`, 필드별 bit(주석 sink), 운영 지표, 단계별 비용 측정 |
 | NW10 | delta 압축(`NetDelta`) | `delta.*` |
 | NW11 | tick 시계, 입력 stream, 예측 틀(`NetStep`·보정·재실행·`Once`), 화면 표현, 관찰 객체 보간 | `clock.*`·`input.*`·`predict.*`·`interp.*`, overlay 2·3, 보정 기록, `draw_prediction` |
 | NW12 | 캐릭터 이동 예측(엔진 런타임 35장 CR28), 이동 애니메이션과 클립 하나의 `NetAnimation`(9.15절), 용량 로컬 측정 다시 하기(11.7절) | 입력 timeline |
