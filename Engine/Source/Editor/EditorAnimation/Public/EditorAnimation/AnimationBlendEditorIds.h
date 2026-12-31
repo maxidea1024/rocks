@@ -10,6 +10,7 @@ namespace rocks::editor {
 // 않는다. 다른 모듈이 이 편집기의 툴바나 메뉴에 항목을 더할 때 쓴다.
 inline constexpr StringView AnimationBlendEditorName = "AnimationBlendEditor";
 inline constexpr StringView AnimationBlendGridTab = "AnimationBlendEditor.Grid";
+inline constexpr StringView AnimationBlendSkeletonTreeTab = "AnimationBlendEditor.SkeletonTree";
 inline constexpr StringView AnimationBlendDetailsTab = "AnimationBlendEditor.Details";
 inline constexpr StringView AnimationBlendAssetBrowserTab = "AnimationBlendEditor.AssetBrowser";
 inline constexpr StringView AnimationBlendViewportTab = "AnimationBlendEditor.Viewport";

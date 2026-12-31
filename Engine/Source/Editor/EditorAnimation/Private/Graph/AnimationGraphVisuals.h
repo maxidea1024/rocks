@@ -1,15 +1,16 @@
 #pragma once
 
+#include <AnimationGraph/AnimationNodeType.h>
 #include <AnimationGraph/AnimationPinType.h>
 #include <Core/Math/Color.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <GraphView/GraphNodeShape.h>
 
 namespace rocks {
 
 class AnimationGraphCatalog;
-struct AnimationNodeType;
 
 } // namespace rocks
 
@@ -24,7 +25,12 @@ LinearColor AnimationGraphPinColor(AnimationPinType type) noexcept;
 // 검정이고 값 노드는 순수 함수의 색이다. 게임이 더한 노드도 이 규칙을 따른다.
 LinearColor AnimationGraphTitleColor(const AnimationNodeType& type) noexcept;
 
-// catalog에 든 노드의 색을 담은 등록부를 만든다. catalog는 등록을 마친 것이다. 오류: 할당 실패.
+// 노드의 꼴이다. 상태 기계의 노드는 테두리 노드와 연결 노드이고, 나머지는 보통 상자다
+// (Docs/Design/AnimationGraph 25.2절).
+GraphNodeShape AnimationGraphNodeShape(AnimationNodeKind kind) noexcept;
+
+// catalog에 든 노드의 색과 꼴을 담은 등록부를 만든다. catalog는 등록을 마친 것이다. 오류: 할당
+// 실패.
 //
 // 사용 예:
 //   auto visuals = MakeAnimationGraphVisuals(allocator, nodes.Catalog());

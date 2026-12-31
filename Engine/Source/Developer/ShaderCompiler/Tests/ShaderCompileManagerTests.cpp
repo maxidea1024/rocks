@@ -1,13 +1,17 @@
 #include "ShaderManagerTestSupport.h"
 
 #include <AssetNugget/NuggetCache.h>
+#include <AssetNugget/SharedShaderNuggets.h>
 #include <Base/NumericLimits.h>
 #include <Core/FileRead.h>
+#include <Core/ScopeExit.h>
+#include <Core/Text/Path.h>
 #include <Core/Text/String.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
 #include <Platform/File.h>
+#include <Platform/Path.h>
 #include <Platform/Process.h>
 #include <ShaderCompiler/ShaderCompileCommandlet.h>
 #include <ShaderCompiler/ShaderCompileManager.h>
@@ -591,6 +595,74 @@ TEST(ShaderCompileManager_UsesWarmNuggetCache) {
     }
 
     cache.Shutdown(0);
+    REQUIRE(scheduler.Shutdown());
+}
+
+// 프로젝트 둘(worktree 둘)이 셰이더 폴더를 함께 쓰면 둘째는 워커를 띄우지 않고 모두 적중하며 코드가
+// 같다(Docs/Design/AssetSystem 9.2.7절).
+TEST(ShaderCompileManager_SharesCompiledShadersBetweenProjects) {
+    ManagerCase test;
+    const char* skip = nullptr;
+    if (!test.Make("managershared", skip)) {
+        if (skip != nullptr) {
+            printf("[SKIP] ShaderCompileManager_SharesCompiledShadersBetweenProjects: %s\n", skip);
+        }
+
+        return;
+    }
+
+    char shared[ManagerPathBytes];
+    REQUIRE(test.fixture.Child("Shared", shared, sizeof(shared)));
+    static char working[32 * 1024];
+    usize workingBytes = 0;
+    REQUIRE(platform::GetStandardDirectory(platform::StandardDirectory::Working, working,
+                                           sizeof(working), workingBytes));
+    auto folder =
+        Path::MakeAbsolute(TestAllocator(), StringView(working, workingBytes), StringView(shared));
+    REQUIRE(folder.IsOk());
+    REQUIRE(SetSharedShaderNuggetPath(folder.Value().View()));
+    ROCKS_ON_SCOPE_EXIT {
+        (void)SetSharedShaderNuggetPath(StringView());
+    };
+    Array<ShaderCompileJob> jobs(TestAllocator());
+    test.Jobs(jobs);
+    NuggetSystemClock clock;
+    WorkerScheduler scheduler(TestAllocator());
+    REQUIRE(scheduler.Start(WorkerSchedulerConfig{2}));
+    Array<ShaderCompileJobResult> results[2] = {Array<ShaderCompileJobResult>(TestAllocator()),
+                                                Array<ShaderCompileJobResult>(TestAllocator())};
+    const char* const projects[2] = {"First", "Second"};
+    for (usize at = 0; at < 2; ++at) {
+        char settings[ManagerPathBytes];
+        snprintf(settings, sizeof(settings), "%s/Config/AssetNuggets.json5", projects[at]);
+        REQUIRE(test.fixture.Write(settings, NuggetSettings));
+        char project[ManagerPathBytes];
+        REQUIRE(test.fixture.Child(projects[at], project, sizeof(project)));
+        NuggetCache cache(TestAllocator(), platform::PhysicalFileSystem(), clock);
+        REQUIRE(OpenShaderNuggetCache(cache, TestAllocator(), platform::PhysicalFileSystem(),
+                                      StringView(project), nullptr));
+        CHECK(cache.HasSharedShaders());
+        ShaderCompileManagerConfig config = test.Config(at == 0 ? "WorkFirst" : "WorkSecond");
+        config.cache = &cache;
+        config.scheduler = &scheduler;
+        config.workerCount = 2;
+        ShaderCompileManager manager(config);
+        REQUIRE(manager.Start());
+        REQUIRE(manager.Compile(jobs.View(), results[at]));
+        PrintFailures(results[at], results[at].Size());
+        const ShaderCompileProgress progress = manager.Progress();
+        CHECK(progress.cacheHits == (at == 0 ? 0 : jobs.Size()) && progress.conflicts == 0);
+        CHECK((progress.workersStarted == 0) == (at == 1));
+        manager.Shutdown();
+        cache.Shutdown(0);
+    }
+
+    for (usize index = 0; index < jobs.Size(); ++index) {
+        CHECK(results[1][index].status == ShaderCompileStatus::Success);
+        CHECK(results[1][index].key == results[0][index].key &&
+              SameCode(results[1][index], results[0][index]));
+    }
+
     REQUIRE(scheduler.Shutdown());
 }
 

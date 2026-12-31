@@ -2,11 +2,11 @@
 
 #include "../MeshSettingsServices.h"
 
-#include <Base/Types.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
-#include <EditorMesh/SkeletonViewSettings.h>
+#include <SkeletonView/SkeletonViewFlag.h>
+#include <SkeletonView/SkeletonViewSettings.h>
 
 namespace rocks {
 
@@ -21,14 +21,6 @@ class ConfigContext;
 } // namespace rocks::config
 
 namespace rocks::editor {
-
-// 뒤집을 수 있는 보기 옵션이다.
-enum class SkeletonViewFlag : uint8 {
-    FlattenWhenFiltering,
-    HideParentsWhenFiltering,
-    ShowBoneIndex,
-    MultiColorBones
-};
 
 // 스켈레톤 보기의 사용자 설정을 읽고 고친다(Docs/Design/MeshEditor 17.2절 MXD40). Skeleton 탭과
 // viewport의 메뉴가 함께 쓴다. 설정 서비스가 없는 창(시험·도구)에서는 처음 값만 읽힌다. 소유 스레드

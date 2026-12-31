@@ -149,7 +149,7 @@ UI 모듈과 UiDemo의 C++ 헤더 및 소스 377개가 저장소의 `clang-forma
 | `UIFramework` | `UUIFrameworkButtonWidget` · `UUIFrameworkCustomButtonWidget` · `UUIFrameworkTouchActionWrapperWidget` | UE 플러그인의 네트워크 복제 UI 모델 및 터치 액션 래퍼를 확인해야 한다. Rocks ButtonWidget의 일반 입력·클릭만으로 복제 수명을 지원할 수 없다. |
 | `VCamCore` | `UVCamStateSwitcherWidget` · `UVCamWidget` (추상) | 가상 카메라 컴포넌트, 연결 지점·상태별 입력과 라이브 카메라 연동이 필요하다. WidgetSwitcherWidget은 페이지 전환을 담당할 수 있다. |
 | `VPUtilities` | `UVPAssetThumbnailWrapperWidget` | 에셋 미리보기 텍스처를 얻고 수명을 보장하는 썸네일 서비스가 필요하다. ImageWidget은 전달된 리소스를 표시한다. |
-| `WebBrowserWidget` | `UWebBrowser` | 탐색, 문서·자바스크립트 통신, 팝업과 IME를 제공하는 플랫폼별 브라우저 엔진이 필요하다. NativeWidgetHost는 네이티브 UI Element를 받아 붙인다. |
+| `WebBrowserWidget` | `UWebBrowser` | 구현했다: `UiWebBrowser` 모듈의 `WebBrowserWidget`([설계 54장](../Design/UiToolkit/54-WebBrowser.ko.md), Windows x64·macOS arm64). |
 | `XRCreative` | `UXRCreativePalette` · `UXRCreativePaletteTab` · `UXRCreativePaletteToolTab` | XR 도구 등록과 월드 공간 팔레트, 컨트롤러 포인터·레이 입력이 필요하다. 탭과 일반 패널은 UI 레이아웃 단계만 맡을 수 있다. |
 
 에디터 모듈에서도 같은 상속 계층이 쓰인다. 인게임 대응 수를 계산할 때 다음 형식은 별도로 집계한다.

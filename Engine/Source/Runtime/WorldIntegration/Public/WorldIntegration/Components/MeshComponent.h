@@ -180,12 +180,6 @@ public:
     // 재정의한 값이 바뀌면 MarkRenderStateDirtyIfPresent를 부른다.
     virtual SceneMaterialRef RenderMaterial(uint32 slot) const noexcept;
 
-    // 렌더 등록이 싣는 Actor 자리다(머티리얼의 Actor Position 노드). 다른 Actor의 표면을 대신
-    // 그리는 컴포넌트가 그 Actor의 자리로 재정의한다.
-    virtual Vec3d ActorLocationForSceneProxy() const noexcept {
-        return WorldLocation();
-    }
-
     // --- 편집 Wireframe 색(Renderer 42.5c절 RN6c) ---
 
     // mobility별 색이다(UE MeshComponent.cpp:746–767).
@@ -198,7 +192,7 @@ public:
     // 물리 시뮬레이션 중인 Movable, 그 밖의 Movable 순으로 위 색이다. StaticMeshComponent는 재정의
     // 색을 먼저 본다(UE UStaticMeshComponent::GetWireframeColor). 색이 바뀌는 setter(mobility·
     // 재정의)는 render state를 다시 만든다.
-    virtual Color WireframeColorForSceneProxy() const noexcept;
+    Color WireframeColorForSceneProxy() const noexcept override;
 
     // 머티리얼이 양면이 아니어도 뒷면을 그리는가다(UE bDisableBackfaceCulling). 뒷면의 법선은
     // 앞면과 같다. 답이 바뀌면 render state를 다시 만든다.
@@ -332,8 +326,9 @@ protected:
     void MarkRenderPrimitiveSplineMeshDirty() noexcept;
     // 프리미티브의 변환을 다음 packet에 보낸다. 재정의하면 이것을 먼저 부른다.
     void OnTransformUpdated() noexcept override;
-    // 프리미티브가 있으면 그릴 LOD를 다시 보게 한다(RenderSceneSubsystem::MarkLodDirty).
-    void MarkRenderPrimitiveLodDirty() noexcept;
+    // 프리미티브가 있으면 그릴 LOD를 다시 보게 한다(RenderSceneSubsystem::MarkLodDirty). LOD를
+    // 정하는 필드의 Apply다. 재정의하면 이것을 먼저 부른다.
+    virtual void MarkRenderPrimitiveLodDirty() noexcept;
 
     // 등록 때 낸 override 머티리얼 요청을 기다리는 중인지다(받으면 물리 상태를 만든다). 물리 판정을
     // 따로 하는 파생(SkeletalMeshComponent 래그돌 — PhysicsModule 9.9.12절)이 쓴다.

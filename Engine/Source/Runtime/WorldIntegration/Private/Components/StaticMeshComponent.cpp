@@ -1412,6 +1412,17 @@ bool StaticMeshComponent::SelectsLodByScreenSize() const noexcept {
            loadedMesh_.lodScreenSizes.Size() > 1 && render_lod_settings::ForcedLod() < 0;
 }
 
+uint32 StaticMeshComponent::InstanceLodCount() const noexcept {
+    if (RuntimeMesh() || forcedLodModel_ > 0 || loadedMesh_.hasPolyte) {
+        return 0;
+    }
+
+    const uint32 first = static_cast<uint32>(ComputeMinLod());
+    const uint32 count = static_cast<uint32>(loadedMesh_.renderLodCount);
+    return first + 1 < count ? math::Min(count - first, static_cast<uint32>(StaticMeshMaxLods))
+                             : 0u;
+}
+
 Result<void> StaticMeshComponent::SetMinLod(int32 lod) noexcept {
     if (lod < 0) {
         return component_checks::Invalid();

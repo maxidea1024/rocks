@@ -173,6 +173,12 @@ float4 ShadingFloatProbePixel(float4 position : SV_Position) : SV_Target0 {
         return float4(SampleGgxVisibleNormal(view, vndfAlpha, u), 0.0);
     }
 
+    // SGGX: 분포의 축마다의 값은 values[1].xyz다.
+    if (f == ProbeSggxSample) {
+        const float2 u = float2(ProbeUnit(c, 0u), ProbeUnit(c, 1u));
+        return float4(SampleSggxVisibleNormal(view, Probe.values[1].xyz, u), 0.0);
+    }
+
     // ProbeVndfPdfGrid
     const float3 h = ProbeHemisphereGridDirection(c, (uint)Probe.parameters.z);
     const float distribution = DistributionGgxAniso(vndfAlpha.x, vndfAlpha.y, h.z, h.x, h.y);

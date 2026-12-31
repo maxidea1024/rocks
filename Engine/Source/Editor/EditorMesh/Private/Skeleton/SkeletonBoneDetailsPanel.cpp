@@ -6,11 +6,11 @@
 
 #include "../EditorMeshLog.h"
 #include "SkeletonBonePose.h"
-#include "SkeletonSelection.h"
 #include "SkeletonState.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <SkeletonView/SkeletonSelection.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 
 namespace rocks::editor {

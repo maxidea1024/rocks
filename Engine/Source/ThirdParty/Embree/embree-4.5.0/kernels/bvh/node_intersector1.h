@@ -9,9 +9,8 @@
 #define __FMA_X4__
 #endif
 
-#if defined(EMBREE_ARM64)
-#define __FMA_X4__
-#endif
+// Rocks: Arm64 does not define __FMA_X4__. (bound - org) * rdir is exactly 0 for a ray that starts on a flat bound, as in the SSE2 build,
+// while bound * rdir - org * rdir with FMA leaves a rounding error, and the top level of an instanced scene then misses that box.
 
 
 namespace embree
@@ -287,7 +286,7 @@ namespace embree
     }
     
     template<int N>
-    __forceinline size_t pointQueryNodeSphere(const typename BVHN<N>::OBBNode* node, const TravPointQuery<N>& query, vfloat<N>& dist)
+    __forceinline size_t pointQueryNodeSphere(const typename BVHN<N>::OBBNode* node [[maybe_unused]], const TravPointQuery<N>& query [[maybe_unused]], vfloat<N>& dist)
     {
       // TODO: point query - implement
       const vbool<N> vmask = vbool<N>(true);
@@ -297,7 +296,7 @@ namespace embree
     }
     
     template<int N>
-    __forceinline size_t pointQueryNodeSphere(const typename BVHN<N>::OBBNodeMB* node, const TravPointQuery<N>& query, const float time, vfloat<N>& dist)
+    __forceinline size_t pointQueryNodeSphere(const typename BVHN<N>::OBBNodeMB* node [[maybe_unused]], const TravPointQuery<N>& query [[maybe_unused]], const float time [[maybe_unused]], vfloat<N>& dist)
     {
       // TODO: point query - implement
       const vbool<N> vmask = vbool<N>(true);
@@ -400,7 +399,7 @@ namespace embree
     }
     
     template<int N>
-    __forceinline size_t pointQueryNodeAABB(const typename BVHN<N>::OBBNode* node, const TravPointQuery<N>& query, vfloat<N>& dist)
+    __forceinline size_t pointQueryNodeAABB(const typename BVHN<N>::OBBNode* node [[maybe_unused]], const TravPointQuery<N>& query [[maybe_unused]], vfloat<N>& dist)
     {
       // TODO: point query - implement
       const vbool<N> vmask = vbool<N>(true);
@@ -410,7 +409,7 @@ namespace embree
     }
     
     template<int N>
-    __forceinline size_t pointQueryNodeAABB(const typename BVHN<N>::OBBNodeMB* node, const TravPointQuery<N>& query, const float time, vfloat<N>& dist)
+    __forceinline size_t pointQueryNodeAABB(const typename BVHN<N>::OBBNodeMB* node [[maybe_unused]], const TravPointQuery<N>& query [[maybe_unused]], const float time [[maybe_unused]], vfloat<N>& dist)
     {
       // TODO: point query - implement
       const vbool<N> vmask = vbool<N>(true);
@@ -454,12 +453,9 @@ namespace embree
       const vfloat4 tFarZ  = (vfloat4::load((float*)((const char*)&node->lower_x+ray.farZ )) - ray.org.z) * ray.rdir.z;
 #endif
 
-#if defined(EMBREE_ARM64)
-      const vfloat4 tNear = maxi(tNearX, tNearY, tNearZ, ray.tnear);
-      const vfloat4 tFar = mini(tFarX, tFarY, tFarZ, ray.tfar);
-      const vbool4 vmask = asInt(tNear) <= asInt(tFar);
-      const size_t mask = movemask(vmask);
-#elif defined(__SSE4_1__) && !defined(__AVX512F__) // up to HSW
+      // Rocks: Arm64 compares floats like the SSE2 build. As integers, a far distance of -0 is below a near distance of 0, so a ray that
+      // starts on a flat bound misses it.
+#if defined(__SSE4_1__) && !defined(__AVX512F__) && !defined(EMBREE_ARM64) // up to HSW
       const vfloat4 tNear = maxi(tNearX,tNearY,tNearZ,ray.tnear);
       const vfloat4 tFar  = mini(tFarX ,tFarY ,tFarZ ,ray.tfar);
       const vbool4 vmask = asInt(tNear) > asInt(tFar);
@@ -774,7 +770,7 @@ namespace embree
       const vfloat4 tFarZ  = (upper_z - ray.org.z) * ray.rdir.z;
 #endif
       
-#if (defined(EMBREE_ARM64)) || defined(__SSE4_1__) && !defined(__AVX512F__) // up to HSW
+#if defined(__SSE4_1__) && !defined(__AVX512F__) && !defined(EMBREE_ARM64) // up to HSW
       const vfloat4 tNear = maxi(tNearX,tNearY,tNearZ,ray.tnear);
       const vfloat4 tFar  = mini(tFarX ,tFarY ,tFarZ ,ray.tfar);
       const vbool4 vmask = asInt(tNear) > asInt(tFar);
@@ -1095,7 +1091,7 @@ namespace embree
     template<int N>
     struct BVHNNodePointQuerySphere1<N, BVH_AN1>
     {
-      static __forceinline bool pointQuery(const typename BVHN<N>::NodeRef& node, const TravPointQuery<N>& query, float time, vfloat<N>& dist, size_t& mask)
+      static __forceinline bool pointQuery(const typename BVHN<N>::NodeRef& node, const TravPointQuery<N>& query, float time [[maybe_unused]], vfloat<N>& dist, size_t& mask)
       {
         if (unlikely(node.isLeaf())) return false;
         mask = pointQueryNodeSphere(node.getAABBNode(), query, dist);
@@ -1128,7 +1124,7 @@ namespace embree
     template<int N>
     struct BVHNNodePointQuerySphere1<N, BVH_AN1_UN1>
     {
-      static __forceinline bool pointQuery(const typename BVHN<N>::NodeRef& node, const TravPointQuery<N>& query, float time, vfloat<N>& dist, size_t& mask)
+      static __forceinline bool pointQuery(const typename BVHN<N>::NodeRef& node, const TravPointQuery<N>& query, float time [[maybe_unused]], vfloat<N>& dist, size_t& mask)
       {
         if (likely(node.isAABBNode()))          mask = pointQueryNodeSphere(node.getAABBNode(), query, dist);
         else if (unlikely(node.isOBBNode())) mask = pointQueryNodeSphere(node.ungetAABBNode(), query, dist);
@@ -1164,7 +1160,7 @@ namespace embree
     template<int N>
     struct BVHNNodePointQuerySphere1<N, BVH_QN1>
     {
-      static __forceinline bool pointQuery(const typename BVHN<N>::NodeRef& node, const TravPointQuery<N>& query, float time, vfloat<N>& dist, size_t& mask)
+      static __forceinline bool pointQuery(const typename BVHN<N>::NodeRef& node, const TravPointQuery<N>& query, float time [[maybe_unused]], vfloat<N>& dist, size_t& mask)
       {
         if (unlikely(node.isLeaf())) return false;
         mask = pointQueryNodeSphere((const typename BVHN<N>::QuantizedNode*)node.quantizedNode(), query, dist);
@@ -1193,7 +1189,7 @@ namespace embree
     template<int N>
     struct BVHNNodePointQueryAABB1<N, BVH_AN1>
     {
-      static __forceinline bool pointQuery(const typename BVHN<N>::NodeRef& node, const TravPointQuery<N>& query, float time, vfloat<N>& dist, size_t& mask)
+      static __forceinline bool pointQuery(const typename BVHN<N>::NodeRef& node, const TravPointQuery<N>& query, float time [[maybe_unused]], vfloat<N>& dist, size_t& mask)
       {
         if (unlikely(node.isLeaf())) return false;
         mask = pointQueryNodeAABB(node.getAABBNode(), query, dist);
@@ -1226,7 +1222,7 @@ namespace embree
     template<int N>
     struct BVHNNodePointQueryAABB1<N, BVH_AN1_UN1>
     {
-      static __forceinline bool pointQuery(const typename BVHN<N>::NodeRef& node, const TravPointQuery<N>& query, float time, vfloat<N>& dist, size_t& mask)
+      static __forceinline bool pointQuery(const typename BVHN<N>::NodeRef& node, const TravPointQuery<N>& query, float time [[maybe_unused]], vfloat<N>& dist, size_t& mask)
       {
         if (likely(node.isAABBNode()))          mask = pointQueryNodeAABB(node.getAABBNode(), query, dist);
         else if (unlikely(node.isOBBNode())) mask = pointQueryNodeAABB(node.ungetAABBNode(), query, dist);
@@ -1262,7 +1258,7 @@ namespace embree
     template<int N>
     struct BVHNNodePointQueryAABB1<N, BVH_QN1>
     {
-      static __forceinline bool pointQuery(const typename BVHN<N>::NodeRef& node, const TravPointQuery<N>& query, float time, vfloat<N>& dist, size_t& mask)
+      static __forceinline bool pointQuery(const typename BVHN<N>::NodeRef& node, const TravPointQuery<N>& query, float time [[maybe_unused]], vfloat<N>& dist, size_t& mask)
       {
         if (unlikely(node.isLeaf())) return false;
         mask = pointQueryNodeAABB((const typename BVHN<N>::QuantizedNode*)node.quantizedNode(), query, dist);
@@ -1296,7 +1292,7 @@ namespace embree
     template<int N>
     struct BVHNNodeIntersector1<N, BVH_AN1, false>
     {
-      static __forceinline bool intersect(const typename BVHN<N>::NodeRef& node, const TravRay<N,false>& ray, float time, vfloat<N>& dist, size_t& mask)
+      static __forceinline bool intersect(const typename BVHN<N>::NodeRef& node, const TravRay<N,false>& ray, float time [[maybe_unused]], vfloat<N>& dist, size_t& mask)
       {
         if (unlikely(node.isLeaf())) return false;
         mask = intersectNode(node.getAABBNode(), ray, dist);
@@ -1307,7 +1303,7 @@ namespace embree
     template<int N>
     struct BVHNNodeIntersector1<N, BVH_AN1, true>
     {
-      static __forceinline bool intersect(const typename BVHN<N>::NodeRef& node, const TravRay<N,true>& ray, float time, vfloat<N>& dist, size_t& mask)
+      static __forceinline bool intersect(const typename BVHN<N>::NodeRef& node, const TravRay<N,true>& ray, float time [[maybe_unused]], vfloat<N>& dist, size_t& mask)
       {
         if (unlikely(node.isLeaf())) return false;
         mask = intersectNodeRobust(node.getAABBNode(), ray, dist);
@@ -1362,7 +1358,7 @@ namespace embree
     template<int N>
     struct BVHNNodeIntersector1<N, BVH_AN1_UN1, false>
     {
-      static __forceinline bool intersect(const typename BVHN<N>::NodeRef& node, const TravRay<N,false>& ray, float time, vfloat<N>& dist, size_t& mask)
+      static __forceinline bool intersect(const typename BVHN<N>::NodeRef& node, const TravRay<N,false>& ray, float time [[maybe_unused]], vfloat<N>& dist, size_t& mask)
       {
         if (likely(node.isAABBNode()))          mask = intersectNode(node.getAABBNode(), ray, dist);
         else if (unlikely(node.isOBBNode())) mask = intersectNode(node.ungetAABBNode(), ray, dist);
@@ -1374,7 +1370,7 @@ namespace embree
     template<int N>
     struct BVHNNodeIntersector1<N, BVH_AN1_UN1, true>
     {
-      static __forceinline bool intersect(const typename BVHN<N>::NodeRef& node, const TravRay<N,true>& ray, float time, vfloat<N>& dist, size_t& mask)
+      static __forceinline bool intersect(const typename BVHN<N>::NodeRef& node, const TravRay<N,true>& ray, float time [[maybe_unused]], vfloat<N>& dist, size_t& mask)
       {
         if (likely(node.isAABBNode()))          mask = intersectNodeRobust(node.getAABBNode(), ray, dist);
         else if (unlikely(node.isOBBNode())) mask = intersectNode(node.ungetAABBNode(), ray, dist);
@@ -1434,7 +1430,7 @@ namespace embree
     template<int N>
     struct BVHNNodeIntersector1<N, BVH_QN1, false>
     {
-      static __forceinline bool intersect(const typename BVHN<N>::NodeRef& node, const TravRay<N,false>& ray, float time, vfloat<N>& dist, size_t& mask)
+      static __forceinline bool intersect(const typename BVHN<N>::NodeRef& node, const TravRay<N,false>& ray, float time [[maybe_unused]], vfloat<N>& dist, size_t& mask)
       {
         if (unlikely(node.isLeaf())) return false;
         mask = intersectNode((const typename BVHN<N>::QuantizedNode*)node.quantizedNode(), ray, dist);
@@ -1445,7 +1441,7 @@ namespace embree
     template<int N>
     struct BVHNNodeIntersector1<N, BVH_QN1, true>
     {
-      static __forceinline bool intersect(const typename BVHN<N>::NodeRef& node, const TravRay<N,true>& ray, float time, vfloat<N>& dist, size_t& mask)
+      static __forceinline bool intersect(const typename BVHN<N>::NodeRef& node, const TravRay<N,true>& ray, float time [[maybe_unused]], vfloat<N>& dist, size_t& mask)
       {
         if (unlikely(node.isLeaf())) return false;
         mask = intersectNodeRobust((const typename BVHN<N>::QuantizedNode*)node.quantizedNode(), ray, dist);

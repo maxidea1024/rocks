@@ -1,6 +1,7 @@
 #include "ResidencyTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <Base/NumericLimits.h>
 
 using namespace rocks;
 // 예산 배분과 전송 요청 시험이다(Docs/Design/TextureStreaming 4.5·4.7·4.10절).
@@ -8,18 +9,6 @@ namespace texture_streaming_budget_tests_file {
 
 using namespace rocks::streaming;
 using namespace rocks::streaming::residency_test;
-
-namespace {
-
-// 여유분 없이 풀 바이트를 그대로 예산으로 쓰는 설정이다.
-ResidencySettings PoolOf(uint64 bytes) noexcept {
-    ResidencySettings settings;
-    settings.poolBytes = bytes;
-    settings.marginBytes = 0;
-    return settings;
-}
-
-} // namespace
 
 TEST(TextureStreaming_BudgetDropsLowestPriorityFirst) {
     Fixture fixture;
@@ -131,6 +120,33 @@ TEST(TextureStreaming_TerrainAndHlodAreNeverDropped) {
     CHECK(fixture.Get(hlodTexture).budgetedMips == 11);
     // 강제 상주는 마지막까지 지키지만 풀이 없으면 깎인다.
     CHECK(fixture.Get(forcedTexture).budgetedMips == 1);
+}
+
+// 큰 것을 깎고 남은 예산은 그 앞에 깎은 작은 것에 돌아간다. 처음 올리는 것이든 다 올라와 있던
+// 것이든 같다. 그러지 않으면 같은 자리에서 본 그림이 그때까지의 이력에 달린다.
+TEST(TextureStreaming_DroppedMipsReturnRegardlessOfResidency) {
+    const StreamingTextureDesc small = SquareTexture(10, 1);
+    const StreamingTextureDesc large = SquareTexture(11, 1);
+    for (const bool wasResident : {false, true}) {
+        Fixture fixture;
+        // 우선순위가 같으면 번호가 작은 것부터 깎는다.
+        const auto first = fixture.Add(small, wasResident ? 10 : 1);
+        const auto second = fixture.Add(large, wasResident ? 11 : 1);
+        fixture.Use(first, UseToward(Front, 512.0f));
+        fixture.Use(second, UseToward(Front, 1024.0f));
+        fixture.Look(Front);
+        REQUIRE((fixture.Get(first).idealMips == 10 && fixture.Get(second).idealMips == 11));
+        REQUIRE(fixture.Get(first).retentionPriority == fixture.Get(second).retentionPriority);
+
+        // 작은 것을 깎아도 모자라 큰 것까지 깎는다. 큰 것의 자리에 작은 것이 도로 들어간다.
+        fixture.Configure(PoolOf(small.BytesFor(9) + large.BytesFor(11) - 1));
+        fixture.Run();
+        CHECK(fixture.Get(first).budgetedMips == 10);
+        CHECK(fixture.Get(second).budgetedMips == 10);
+        CHECK(fixture.planner.Stats().budgetedBytes == small.BytesFor(10) + large.BytesFor(10));
+        CHECK(fixture.planner.Stats().droppedMips == 1);
+        CHECK(fixture.planner.Stats().keptMips == 0);
+    }
 }
 
 TEST(TextureStreaming_ResidentMipsAreKeptWhileTheyFit) {
@@ -268,6 +284,139 @@ TEST(TextureStreaming_SmallBudgetGrowthReturnsAfterASecond) {
     fixture.Configure(settings);
     CHECK(budget(50, 0) == 46 && growing() == 0);
     CHECK(budget(49, 60) == 46 && growing() == 1);
+}
+
+// 풀을 장치에 남은 메모리에 맞춘다(5.10.1절). 장치에 자리가 넉넉하면 비스트리밍의 몫을 빼지 않고,
+// 모자라면 limitToDevice일 때만 줄인다.
+TEST(TextureStreaming_PoolFollowsTheDevice) {
+    Fixture fixture;
+    ResidencySettings settings;
+    settings.poolBytes = 1000 * Mebibyte;
+    settings.marginBytes = 5 * Mebibyte;
+    settings.temporaryBytes = 50 * Mebibyte;
+    const auto budget = [&](uint64 device, bool limits, uint64 fixed = 0) noexcept {
+        // 앞 계산의 몫이 남지 않게 계획을 새로 만든다.
+        ResidencyPlanner planner(fixture.allocator);
+        settings.limitToDevice = limits;
+        CHECK(planner.SetSettings(settings));
+        ResidencyInput input;
+        input.nonStreamingBytes = 300 * Mebibyte;
+        input.fixedBytes = fixed * Mebibyte;
+        input.deviceBytes = device;
+        CHECK(planner.Begin(input));
+        while (planner.IsRunning()) {
+            CHECK(planner.Advance());
+        }
+
+        return planner.Stats().effectiveBudgetBytes / Mebibyte;
+    };
+    for (const bool limits : {false, true}) {
+        CHECK(budget(UnknownDeviceBytes, limits) == 695);
+        CHECK(budget(805 * Mebibyte, limits) == 800);
+        // 풀보다 크게 쓰지는 않는다.
+        CHECK(budget(5000 * Mebibyte, limits) == 1000);
+        CHECK(budget(5000 * Mebibyte, limits, 40) == 960);
+    }
+
+    CHECK(budget(205 * Mebibyte, false) == 695);
+    CHECK(budget(205 * Mebibyte, true) == 200);
+    CHECK(budget(205 * Mebibyte, true, 40) == 160);
+    CHECK(budget(3 * Mebibyte, true) == 0);
+    CHECK(budget(0, true) == 0);
+    // 풀에 끝이 없으면 장치를 보지 않는다.
+    settings.poolBytes = NumericLimits<uint64>::Max();
+    CHECK(budget(205 * Mebibyte, true) > 1000000);
+}
+
+// 장치의 자리가 줄면 바로 줄고, 조금 늘면 1초 기다린다. 줄일지를 바꾸면 바로 새로 정한다.
+TEST(TextureStreaming_DeviceBytesGrowSlowly) {
+    Fixture fixture;
+    ResidencySettings settings;
+    settings.poolBytes = 1000 * Mebibyte;
+    settings.marginBytes = 0;
+    settings.temporaryBytes = 50 * Mebibyte;
+    settings.limitToDevice = true;
+    fixture.Configure(settings);
+    const auto budget = [&fixture](uint64 device, uint32 frames) noexcept {
+        fixture.input.deviceBytes = device * Mebibyte;
+        fixture.input.elapsedFrames = frames;
+        fixture.Run();
+        return fixture.planner.Stats().effectiveBudgetBytes / Mebibyte;
+    };
+    CHECK(budget(500, 0) == 500);
+    CHECK(budget(400, 0) == 400);
+    CHECK(budget(440, 0) == 400);
+    CHECK(budget(440, 59) == 400);
+    CHECK(budget(440, 1) == 440);
+    CHECK(budget(600, 0) == 600);
+    settings.limitToDevice = false;
+    fixture.Configure(settings);
+    CHECK(budget(600, 0) == 1000);
+    settings.limitToDevice = true;
+    fixture.Configure(settings);
+    CHECK(budget(600, 0) == 600);
+    settings.limitToDevice = false;
+    fixture.Configure(settings);
+    CHECK(budget(640, 0) == 1000);
+}
+
+namespace {
+
+// 작은 mip 다섯이 할당 단위 하나에 들어가는 텍스처다.
+StreamingTextureDesc SteppedTexture() noexcept {
+    StreamingTextureDesc desc = SquareTexture(8);
+    const uint64 sizes[8] = {64, 64, 64, 64, 64, 128, 128, 512};
+    for (uint32 index = 0; index < 8; ++index) {
+        desc.mipBytes[index] = sizes[index];
+    }
+
+    return desc;
+}
+
+} // namespace
+
+// 바이트가 그대로인 mip은 깎지 않는다. 깎을 때는 줄어드는 데까지 한 번에 깎고, 그 크기로 가질 수
+// 있는 mip은 모두 남긴다.
+TEST(TextureStreaming_FreeMipsAreNotDropped) {
+    const auto budgeted = [](uint64 pool, float texels, uint32 resident) noexcept {
+        Fixture fixture;
+        const auto texture = fixture.Add(SteppedTexture(), resident);
+        fixture.Use(texture, FixedUse(texels));
+        fixture.Configure(PoolOf(pool));
+        fixture.Run();
+        return fixture.Get(texture).budgetedMips;
+    };
+    CHECK(budgeted(512, 128.0f, 1) == 8);
+    CHECK(budgeted(511, 128.0f, 1) == 7);
+    CHECK(budgeted(128, 128.0f, 1) == 7);
+    CHECK(budgeted(127, 128.0f, 1) == 5);
+    // 더 줄일 것이 없으면 풀이 없어도 그대로다.
+    CHECK(budgeted(0, 128.0f, 1) == 5);
+    CHECK(budgeted(0, 4.0f, 1) == 3);
+    // 필요 없지만 이미 있는 mip도 값이 없으면 내리지 않는다. 바이트가 드는 것은 내린다.
+    CHECK(budgeted(0, 4.0f, 4) == 4);
+    CHECK(budgeted(0, 4.0f, 8) == 5);
+}
+
+// 깎아도 얻는 것이 없는 텍스처는 건너뛰고 다른 것을 깎는다. 끝없이 돌지도 않는다.
+TEST(TextureStreaming_BudgetSkipsTexturesThatSaveNothing) {
+    Fixture fixture;
+    StreamingTextureDesc flat = SquareTexture(8);
+    for (uint64& bytes : flat.mipBytes) {
+        bytes = 64;
+    }
+
+    const auto fixed = fixture.Add(flat);
+    const auto large = fixture.Add(SteppedTexture());
+    fixture.Use(fixed, FixedUse(128.0f));
+    fixture.Use(large, FixedUse(128.0f));
+    fixture.Configure(PoolOf(64 + 128));
+    fixture.Run();
+    CHECK(fixture.Get(fixed).budgetedMips == 8 && fixture.Get(large).budgetedMips == 7);
+    CHECK(fixture.planner.Stats().budgetedBytes == 64 + 128);
+    fixture.Configure(PoolOf(0));
+    fixture.Run();
+    CHECK(fixture.Get(fixed).budgetedMips == 8 && fixture.Get(large).budgetedMips == 5);
 }
 
 TEST(TextureStreaming_SmallPoolIsUsedFromTheStart) {

@@ -1,9 +1,11 @@
 #include "GraphToolsTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <NodeGraph/GraphPasteContext.h>
 #include <NodeGraph/Tests/NodeGraphMachineTestSupport.h>
 #include <NodeGraphTools/GraphActions.h>
 #include <NodeGraphTools/GraphBreakLinks.h>
+#include <NodeGraphTools/GraphFragmentPlacement.h>
 #include <NodeGraphTools/GraphPaste.h>
 
 // 하위 그래프를 가진 노드의 도구 시험이다(Docs/Design/NodeGraph 10.2절): 여러 층의 복사·붙여넣기와
@@ -208,6 +210,135 @@ TEST(GraphSubgraphPaste_AdjustsInnerNodes) {
     const GraphNode* alias = NodeById(*machine, SubgraphMapped(result.subgraphNodes, MachineAlias));
     REQUIRE(alias != nullptr);
     CHECK(SameBytes(alias->properties.bytes, adjusted));
+}
+
+// 붙인 노드를 고칠 때 노드마다 놓일 그래프와 함께 붙는 그래프를 안다(11.4.23절 GD-V176).
+TEST(GraphSubgraphPaste_TellsWhereNodesGo) {
+    SubgraphEnv s;
+    REQUIRE(s.ready);
+    TestEnv& env = s.Env();
+    struct Seen {
+        const GraphPasteResult* result = nullptr;
+        bool isSourceGraph = false;
+        uint32 calls = 0;
+        uint32 inner = 0;
+    };
+
+    Seen seen;
+    env.schema.pasteContextUser = &seen;
+    env.schema.onPasteContext = [](void* user, const GraphPasteContext& context) noexcept {
+        Seen& out = *static_cast<Seen*>(user);
+        ++out.calls;
+        out.isSourceGraph = context.isSourceGraph;
+        out.inner = 0;
+        const GraphPasteResult& result = *out.result;
+        REQUIRE(context.ids.Size() == context.nodeGraphs.Size());
+        CHECK(context.subgraphs.Size() == result.graphs.Size());
+        for (usize index = 0; index < context.ids.Size(); ++index) {
+            const bool isInner = !(context.nodeGraphs[index] == context.graph);
+            out.inner += isInner ? 1 : 0;
+            CHECK((SubgraphMapped(result.nodes, context.ids[index].from) == Guid{}) == isInner);
+        }
+
+        const auto graphOf = [&](Guid old) noexcept {
+            for (usize index = 0; index < context.ids.Size(); ++index) {
+                if (context.ids[index].from == old) {
+                    return context.nodeGraphs[index];
+                }
+            }
+
+            return Guid{};
+        };
+        const Guid machine = SubgraphMapped(result.graphs, MachineGraph);
+        const Guid condition = SubgraphMapped(result.graphs, MachineCondition);
+        CHECK(graphOf(MachineTransition) == machine && graphOf(MachineAlias) == machine);
+        CHECK(graphOf(MachineConditionOutput) == condition);
+        bool foundMachine = false;
+        bool foundCondition = false;
+        for (const GraphPasteSubgraph& each : context.subgraphs) {
+            if (each.graph == machine) {
+                foundMachine = true;
+                CHECK(each.role == GraphRole::DomainDefined && each.domainRole == MachineRole);
+                CHECK(each.ownerNode == SubgraphMapped(result.nodes, MachineHost));
+                CHECK(each.ownerGraph == context.graph);
+            } else if (each.graph == condition) {
+                foundCondition = true;
+                CHECK(each.domainRole == ConditionRole);
+                CHECK(each.ownerNode == SubgraphMapped(result.subgraphNodes, MachineTransition));
+                CHECK(each.ownerGraph == machine);
+            }
+        }
+
+        CHECK(foundMachine && foundCondition);
+    };
+
+    GraphFragment fragment(env.allocator);
+    REQUIRE(s.Copy(SampleMain, Span<const Guid>(&MachineHost, 1), fragment));
+    GraphPasteResult same(env.allocator);
+    seen.result = &same;
+    REQUIRE(s.Build(fragment, SampleMain, same));
+    CHECK(seen.calls == 1 && seen.isSourceGraph && seen.inner == 11);
+
+    // 같은 문서의 다른 그래프와 다른 문서의 같은 그래프는 조각이 나온 곳이 아니다.
+    GraphPasteResult folded(env.allocator);
+    seen.result = &folded;
+    REQUIRE(s.Build(fragment, SampleCollapsed, folded));
+    CHECK(seen.calls == 2 && !seen.isSourceGraph);
+    GraphPasteResult other(env.allocator);
+    seen.result = &other;
+    REQUIRE(s.Build(fragment, SampleMain, other, SubgraphOtherAsset));
+    CHECK(seen.calls == 3 && !seen.isSourceGraph);
+}
+
+// 양 끝이 있어야 하는 노드의 자리는 기준점에 들지 않는다(11.4.23절 GD-V169).
+TEST(GraphSubgraphPaste_LinksDoNotMoveTheOrigin) {
+    SubgraphEnv s;
+    REQUIRE(s.ready);
+    TestEnv& env = s.Env();
+    const Guid selected[] = {MachineStateA, MachineStateB, MachineTransition};
+    GraphFragment fragment(env.allocator);
+    REQUIRE(s.Copy(MachineGraph, Span<const Guid>(selected, 3), fragment));
+    for (GraphFragmentNode& entry : fragment.nodes) {
+        entry.layout.position = entry.node.id == MachineStateA   ? Vec2(100.0f, 200.0f)
+                                : entry.node.id == MachineStateB ? Vec2(300.0f, 100.0f)
+                                                                 : Vec2(-5000.0f, -9000.0f);
+    }
+
+    const auto placement = MeasureGraphFragment(fragment, env.registry);
+    REQUIRE(placement);
+    CHECK(placement->topLeft == Vec2(100.0f, 100.0f) && placement->center == Vec2(200.0f, 150.0f));
+    GraphPasteResult result(env.allocator);
+    REQUIRE(s.Build(fragment, MachineGraph, result));
+    REQUIRE(s.m.Run(result.commands));
+    const NodeLayout* state = SubgraphLayout(s.m.sample.layout, MachineGraph,
+                                             SubgraphMapped(result.nodes, MachineStateA));
+    REQUIRE(state != nullptr);
+    CHECK(state->position == Vec2(1000.0f, 2100.0f));
+
+    // 주석은 왼쪽 위에는 들고, 노드가 있으면 평균에는 들지 않는다.
+    auto comment = fragment.comments.TryEmplaceBack(env.allocator);
+    REQUIRE(comment);
+    comment.Value()->position = Vec2(0.0f, 500.0f);
+    const auto commented = MeasureGraphFragment(fragment, env.registry);
+    REQUIRE(commented);
+    CHECK(commented->topLeft == Vec2(0.0f, 100.0f) && commented->center == Vec2(200.0f, 150.0f));
+
+    // 셀 노드가 없으면 주석, 주석도 없으면 양 끝이 있어야 하는 노드다.
+    for (usize at = fragment.nodes.Size(); at > 0; --at) {
+        if (!(fragment.nodes[at - 1].node.id == MachineTransition)) {
+            REQUIRE(fragment.nodes.TryRemoveAt(at - 1));
+        }
+    }
+
+    const auto commentOnly = MeasureGraphFragment(fragment, env.registry);
+    REQUIRE(commentOnly);
+    CHECK(commentOnly->topLeft == Vec2(0.0f, 500.0f) && commentOnly->center == Vec2(0.0f, 500.0f));
+    fragment.comments.Clear();
+    const auto linkOnly = MeasureGraphFragment(fragment, env.registry);
+    REQUIRE(linkOnly);
+    CHECK(linkOnly->topLeft == Vec2(-5000.0f, -9000.0f));
+    fragment.nodes.Clear();
+    CHECK(!MeasureGraphFragment(fragment, env.registry));
 }
 
 // 붙인 것을 다시 복사해 접힌 그래프 안에 붙인다.

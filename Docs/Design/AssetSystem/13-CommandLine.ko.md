@@ -33,7 +33,7 @@ ui-inventory-content [--replace]   (견본 inventory 화면 /Game/Ui/W_Inventory
 ui-conversation-content [--replace]   (견본 대화·채팅 화면 /Game/Ui/W_Conversation·W_Chat과 엔트리·대본·스타일 시트·입력 에셋 — 프로젝트가 UiConversationSample 플러그인을 켜야 한다(NotEnabled), 정의는 UiToolkit 53.9.5절 17항, 플러그인 모듈 UiConversationSampleTools)
 level-mesh-batch (--level=<레벨> --prefab=<prefab> | --update-of=<레벨|prefab>) [--check]   (레벨의 정적 메시를 묶어 prefab에 저장 — Prefab 16.43.8절)
 clip-retarget --retarget=<에셋> --source-mesh=<에셋> --target-mesh=<에셋> <에셋|폴더>… [--folder=<폴더>] [--prefix=<글>] [--suffix=<글>] [--replace-from=<글> [--replace-to=<글>]] [--profile=<이름>]… [--game-value=<이름>=<값>]… [--keep-all-bones] [--overwrite] [--check]   (클립과 컴포지션을 다른 메시의 새 에셋으로 만든다 — PoseRetarget 6.5절)
-nugget-gc --max-bytes=<n> --unused-days=<n>   (Rockpile backend면 `rockpile gc`로 위임 — --max-bytes → maxBytes, --unused-days → maxUnusedDays)
+nugget-gc --max-bytes=<n> --unused-days=<n> [--shared-shaders]   (Rockpile backend면 `rockpile gc`로 위임 — --max-bytes → maxBytes, --unused-days → maxUnusedDays)
 공통 옵션: --project=<dir>(기본: 현재 디렉터리에서 위로 *.rocksproject 탐색), --wait=<초>(쓰기 잠금 대기, 기본 0),
   --engine-dir=<dir>(호스트 공통 — 명령 앞 어느 자리든, 프로세스 전역 엔진 디렉터리 재정의: `/Engine` 콘텐츠·셰이더·설정이 모두 따른다, 빈 값·4095 byte 초과는 종료 2 — 4.7절 1)
 ```
@@ -76,7 +76,9 @@ A6은 남은 명령 둘(`asset-load-cooked`·`nugget-gc`)과 문서다. 검증 �
    - 끝에 AssetManager Shutdown → scheduler·IO 종료(EngineAssets 6절 순서)를 한다.
 6. 쿠킹 루트·매니페스트 읽기 실패는 `<오류>: <루트>: cannot read the cooked manifest`, 매니페스트 손상은 그 진단 코드 줄이다.
 
-**`nugget-gc --max-bytes=<n> --unused-days=<n> [--project=<dir>]`**(9.1절 9·16):
+**`nugget-gc --max-bytes=<n> --unused-days=<n> [--project=<dir> | --shared-shaders]`**(9.1절 9·16):
+- `--shared-shaders`는 프로젝트를 열지 않고 환경 변수 `ROCKS_SHADER_NUGGET_PATH`의 공유 폴더를 정리한다([9.2.5절](09.2-SharedShaderNuggets.ko.md)). 변수가 없거나 `--project`와 함께 쓰면 사용법 오류 2다. 아래 2는 건너뛰고 4–6은 같다.
+- 그 밖에는 프로젝트의 로컬 backend만 정리한다. 공유 폴더는 건드리지 않는다.
 1. 두 옵션 모두 필수다(값은 10진 정수 — `--max-bytes`는 u64, `--unused-days`는 u32). 빠지거나 문법 위반이면 사용법 오류 2다.
 2. 프로젝트 너겟 설정(`ReadNuggetCacheSettings`)을 읽는다.
    - backend `off`면 `nugget-gc: the nugget cache is off` 한 줄, 종료 코드 0이다.

@@ -45,9 +45,6 @@ constexpr TextLiteral PolyteCategoryText =
     Loc("MeshEditor.Details.Polyte.Category", "Polyte Settings");
 constexpr TextLiteral ReductionGroupText =
     Loc("MeshEditor.Details.LodSettings.ReductionGroup", "Reduction Settings");
-constexpr TextLiteral VoxelNoticeText =
-    Loc("MeshEditor.Details.Polyte.VoxelNotice",
-        "Voxels are not supported yet. The mesh is built with Preserve Area instead.");
 constexpr TextLiteral SizesNotReadyText =
     Loc("MeshEditor.Details.LodSettings.SizesNotReady",
         "The LOD distances are not known yet. Try again when the mesh has finished building.");
@@ -56,10 +53,9 @@ constexpr TextLiteral HeaderTrianglesFormat =
 constexpr TextLiteral HeaderVerticesFormat =
     Loc("MeshEditor.Details.Lod.Vertices", "Vertices: {Count}");
 
-// 행 구성에서 보이는 행 뒤의 bit다. Polyte 행의 켜짐과 알림 행은 다시 지어야 바뀐다.
+// 행 구성에서 보이는 행 뒤의 bit다. Polyte 행의 켜짐은 다시 지어야 바뀐다.
 constexpr uint32 PolyteEnabledBit = 1u << 31;
-constexpr uint32 VoxelNoticeBit = 1u << 30;
-static_assert(MeshSettingMaxRows <= 30);
+static_assert(MeshSettingMaxRows <= 31);
 
 constexpr StringView PolyteEnabledField = "enabled";
 // 이 행 뒤에 Displacement Maps 묶음이 온다(UE NaniteLayout.h).
@@ -68,11 +64,6 @@ constexpr StringView BaseLodField = "baseLod";
 
 ui::CheckState SettingCheckState(bool on) noexcept {
     return on ? ui::CheckState::Checked : ui::CheckState::Unchecked;
-}
-
-bool ShowsVoxelNotice(MeshSettingGroup group, const MeshSettingValues& values) noexcept {
-    return group == MeshSettingGroup::Polyte && values.polyte.enabled &&
-           values.polyte.shapePreservation == VirtualGeometryShapePreservation::Voxelize;
 }
 
 // 지금 값의 행 구성이다.
@@ -87,7 +78,7 @@ uint32 SettingLayoutOf(MeshSettingGroup group, const MeshSettingValues& values) 
         layout |= PolyteEnabledBit;
     }
 
-    return ShowsVoxelNotice(group, values) ? layout | VoxelNoticeBit : layout;
+    return layout;
 }
 
 // 콤보의 항목이다. 콤보의 두 함수가 함께 쥔다.
@@ -762,7 +753,7 @@ usize MeshDetailsLayout::SettingRowCount(uint32 target) const noexcept {
         count += IsMeshSettingShown(row, *now) ? 1 : 0;
     }
 
-    return count + (ShowsVoxelNotice(GroupOf(target), *now) ? 1 : 0);
+    return count;
 }
 
 Result<void> MeshDetailsLayout::AppendSettingRows(uint32 target,
@@ -817,36 +808,6 @@ Result<void> MeshDetailsLayout::AppendSettingRows(uint32 target,
                               : Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
             });
         if (auto added = rows.TryPushBack(Move(row)); !added) {
-            return added;
-        }
-    }
-
-    if (ShowsVoxelNotice(group, *now)) {
-        InspectorCustomRow notice;
-        notice.tag = "VoxelNotice";
-        notice.name = Text(VoxelNoticeText);
-        notice.makeWholeRow =
-            InspectorRowFactory::CreateLambda([weak](Allocator& allocator) noexcept {
-                using ElementResult = Result<SharedPtr<ui::Element>>;
-                const SharedPtr<MeshDetailsLayout> layout = weak.Lock();
-                if (!layout) {
-                    return ElementResult::Failure(ErrorCode::NotReady);
-                }
-
-                const InspectorRowUi& ui = layout->rowUi_;
-                auto label =
-                    ui::MakePlainLabel(allocator, ui.shaper, Text(VoxelNoticeText), ui.fontSize);
-                if (!label) {
-                    return ElementResult::Failure(label.Error());
-                }
-
-                // 좁은 패널에서는 끝을 줄이고 전체 글을 툴팁으로 보인다.
-                auto ellipsis =
-                    ui::EnableEllipsis(*label.Value(), allocator, ui.shaper, ui.fontSize);
-                return ellipsis ? ElementResult::Success(label.Value())
-                                : ElementResult::Failure(ellipsis.Error());
-            });
-        if (auto added = rows.TryPushBack(Move(notice)); !added) {
             return added;
         }
     }

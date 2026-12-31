@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Selection/LevelDuplication.h"
 #include "OutlinerActions.h"
 #include "OutlinerFolderCandidate.h"
 #include "OutlinerFolderDropCheck.h"
@@ -20,6 +21,8 @@ class OutlinerFolderActions final {
 public:
     // 폴더와 함께 지우는 범위 제목이다(Actor만 지우는 범위와 같다).
     static constexpr StringView DeleteTitle = "Delete";
+    // 폴더 안의 것까지 복제하는 범위 제목이다(UE "Duplicate Folders Hierarchy").
+    static constexpr StringView DuplicateHierarchyTitle = "Duplicate Folders Hierarchy";
 
     // actors와 folders의 공통 폴더 안에 새 폴더를 만들고 그것들을 넣는다(ActorFolders::Create).
     // 새 폴더를 고를 수 있게 문서 선택을 같은 기록에서 비운다(폴더는 문서 선택에 없다).
@@ -38,6 +41,17 @@ public:
     // 않은 것은 남는다(STD290). 고른 것이 없으면 폴더만 지운다.
     static CommandResult Delete(const OutlinerEditTarget& target, uint64 revision,
                                 Span<const Guid> folders) noexcept;
+
+    // actors를 offset(cm)만큼 옮겨 복제하고 folders를 같은 부모 아래에 복제해, folders에 든 사본을
+    // 새 폴더로 옮긴다(Docs/Design/RocksStrata/61-DuplicateCommand.ko.md 61.6절). 기록 하나이고
+    // 이름은 title이다. 사본을 고르고, 사본이 없으면 문서 선택을 비운다. 복제할 수 없는 Actor는
+    // 빼고 out.refused에 담는다(남은 Actor가 없어도 폴더는 복제한다). created는 folders와 같은
+    // 차례의 새 폴더 id다. 실패면 아무것도 바꾸지 않고 out.copies와 created가 비어 있다.
+    // folders가 비면 Rejected·NoTargets다(LevelDuplication::Run을 쓴다).
+    static CommandResult Duplicate(const OutlinerEditTarget& target, uint64 revision,
+                                   Span<const Guid> folders, Span<const ObjectHandle> actors,
+                                   const Vec3d& offset, StringView title,
+                                   LevelDuplicationOutcome& out, Array<Guid>& created) noexcept;
 
     // folder(영이면 없앤다)를 새 Actor가 들어갈 현재 폴더로 한다(ActorFolders::SetCurrent
     // — 46.6절).

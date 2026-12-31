@@ -36,6 +36,12 @@ struct MeshLodView {
     double halfHeight = 0.0;
     // Polyte를 그리는 view다(Docs/Design/Polyte 8.1.1절). LOD를 고르는 데는 쓰지 않는다.
     bool drawsPolyte = false;
+    // 경로 추적 view다. 메시가 바뀌면 쌓은 그림을 버리므로 교체를 모은다(EngineRuntime 30.9.7절).
+    // LOD를 고르는 데는 쓰지 않는다.
+    bool isPathTraced = false;
+    // 간접 조명이 메시의 표면을 읽는 view다. 있으면 간접 메시를 올린다(EngineRuntime 30.9.7절).
+    // LOD를 고르는 데는 쓰지 않는다.
+    bool readsIndirectMeshes = false;
 };
 
 // view 하나도 고르지 못했다는 값이다(view가 없다).
@@ -83,5 +89,18 @@ ROCKS_WORLDINTEGRATION_API int32 SelectSkinnedMeshLod(Span<const MeshLodView> vi
                                                       const Vec3d& center, double radius,
                                                       Span<const SkinnedMeshLodThreshold> lods,
                                                       int32 currentLod, float radiusScale) noexcept;
+
+// 간접 조명이 표면을 읽을 때 그릴 LOD다(UE LumenSceneCardCapture.cpp). view와 상관없다.
+//
+// screenSizes는 LOD 0부터의 문턱이고 없는 LOD는 0으로 본다. [firstLod, lodCount) 가운데 문턱이
+// targetScreenSize 이상인 LOD 중 번호가 가장 큰 것이고, 그런 LOD가 없으면 firstLod다. firstLod는
+// lodCount보다 작아야 한다.
+//
+// 사용 예:
+//   const float sizes[] = {1.0f, 0.5f, 0.1f};
+//   const uint32 lod = SelectIndirectMeshLod(sizes, 0, 3, 0.15f);  // 1
+ROCKS_WORLDINTEGRATION_API uint32 SelectIndirectMeshLod(Span<const float> screenSizes,
+                                                        uint32 firstLod, uint32 lodCount,
+                                                        float targetScreenSize) noexcept;
 
 } // namespace rocks

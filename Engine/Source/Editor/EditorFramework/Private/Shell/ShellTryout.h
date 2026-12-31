@@ -273,7 +273,8 @@ public:
         return players_.Primary().RunInSession(run);
     }
 
-    Result<void> RunInEverySession(const Delegate<void(Engine&)>& run) noexcept override {
+    Result<void> RunInEverySession(
+        const Delegate<void(Engine&, const ShellTryoutSession&)>& run) noexcept override {
         return players_.RunInEverySession(run);
     }
 

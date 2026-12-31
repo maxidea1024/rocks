@@ -209,6 +209,8 @@ private:
         material::PolyteMaterialSupport polyte = material::PolyteMaterialSupport::Opaque;
         // MaterialRenderInfo::hasTexturedShape다.
         bool hasTexturedShape = false;
+        // MaterialRenderInfo::drawsVirtualTextures다.
+        bool drawsVirtualTextures = false;
         // MaterialRenderInfo의 같은 이름이다.
         float worldOffsetReach = 0.0f;
         float displacementReach = 0.0f;

@@ -1,6 +1,6 @@
-// 장면 거리장 표의 배치다(Docs/Design/Renderer 37.5b절 3.4). 채우는 쪽은 MeshDistanceFieldStreaming(에셋)과
-// DistanceFieldScene(객체), 읽는 쪽은 DistanceField/DistanceFieldSceneCommon.rsh다. 칸은 모두 float이고 정수는
-// 정수값 float이다.
+// 장면 거리장 표의 배치다(Docs/Design/Renderer 37.5b절 3.4). 채우는 쪽은
+// MeshDistanceFieldStreaming(에셋)과 DistanceFieldScene(객체), 읽는 쪽은
+// DistanceField/DistanceFieldSceneCommon.rsh다. 칸은 모두 float이고 정수는 정수값 float이다.
 #pragma once
 
 #include "ShaderStaticAssert.h"
@@ -64,7 +64,8 @@ ROCKS_DISTANCE_FIELD_CONSTANT DistanceFieldObjectVisible = 16u;
 // 숨어도 간접 조명에 기여한다.
 ROCKS_DISTANCE_FIELD_CONSTANT DistanceFieldObjectIndirectWhileHidden = 32u;
 
-ROCKS_SHADER_STATIC_ASSERT(DistanceFieldAssetFloat4Count == DistanceFieldAssetMips * DistanceFieldAssetMipFloat4Count,
+ROCKS_SHADER_STATIC_ASSERT(DistanceFieldAssetFloat4Count ==
+                               DistanceFieldAssetMips * DistanceFieldAssetMipFloat4Count,
                            "asset rows hold every mip");
 
 #undef ROCKS_DISTANCE_FIELD_CONSTANT

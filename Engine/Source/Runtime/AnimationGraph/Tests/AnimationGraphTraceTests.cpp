@@ -200,6 +200,28 @@ TEST(AnimationGraphTrace_BlendPlaybacks) {
     CHECK(trace.nodes[playback.node].node == 1 && playback.weight == 1.0f);
     // 1초 클립의 비율이다.
     CHECK(Near(playback.position, 0.25, 1.0e-6) && playback.length == 1.0);
+    CHECK(!playback.followsComposition);
+}
+
+// 그리는 쪽이 노드가 준 입력과 가중을 정한 입력을 함께 본다.
+TEST(AnimationGraphTrace_BlendInputs) {
+    PlayScene scene;
+    REQUIRE(scene.ready && scene.AddSlide(0.0f, 8.0f) && scene.clips.AddSample(0) &&
+            scene.clips.AddSample(0));
+    const AnimationValueRef zero = scene.t.Constant(0.0f);
+    (void)scene.t.Pose(AnimationOutputNodeKey, {1});
+    (void)scene.t.Pose(AnimationBlendNodeKey, {},
+                       {scene.t.Constant(0.5f), zero, scene.t.Constant(1.0f), zero});
+    scene.Properties<AnimationBlendNodeProperties>([](NodePropertyWriter& writer) noexcept {
+        return writer.WriteGuid("blend", BlendGuid).IsOk();
+    });
+    REQUIRE(scene.Start() && scene.Update(0.25));
+    AnimationGraphTrace trace(scene.Memory());
+    Collect(scene, trace);
+    REQUIRE(trace.playbacks.Size() == 1);
+    CHECK(trace.playbacks[0].blendInput == Vec2d(0.5, 0.0));
+    // 첫 갱신은 입력에서 시작한다.
+    CHECK(Near(trace.playbacks[0].blendSmoothed.x, 0.5, 1.0e-6));
 }
 
 // 무작위 재생이 섞는 동안에는 노드 하나에 재생이 둘이다.

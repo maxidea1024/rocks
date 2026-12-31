@@ -24,7 +24,7 @@ namespace embree
     virtual size_t getGeometryDataDeviceByteSize() const override;
     virtual void convertToDeviceRepresentation(size_t offset, char* data_host, char* data_device) const override;
 
-    __forceinline float projectedPrimitiveArea(const size_t i) const { return 0.0f; }
+    __forceinline float projectedPrimitiveArea(const size_t i [[maybe_unused]]) const { return 0.0f; }
   };
 
   namespace isa

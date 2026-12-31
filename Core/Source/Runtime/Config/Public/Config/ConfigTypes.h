@@ -89,8 +89,8 @@ inline constexpr StringView ConsoleSettingsSection = "Settings";
 //   IsConsoleSettingName("render.graph.immediate");  // true
 //   IsConsoleSettingName("Render.Graph");            // false(대문자)
 //
-// constexpr이라 CVar 빌더가 컴파일 때 같은 함수로 이름을 검사한다(Docs/Design/CVarSystem/README.ko.md
-// 4.3절).
+// constexpr이라 CVar 빌더가 컴파일 때 같은 함수로 이름을
+// 검사한다(Docs/Design/CVarSystem/README.ko.md 4.3절).
 constexpr bool IsConsoleSettingName(StringView name) noexcept {
     usize segments = 0;
     bool start = true;

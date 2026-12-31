@@ -161,7 +161,8 @@ public:
     }
 
     // 장면 행의 라이트맵 GPU 행이다(30.6.3절). 인스턴스 행의 바로 다음이다. 라이트맵이 없지만 굽기
-    // 전 해상도가 있으면 그 값의 행이다. 둘 다 없거나 기다리는 행이면 NoGpuSceneRow다.
+    // 전 해상도가 있으면 그 값의 행이다. 둘 다 없거나 기다리는 행이면 NoGpuSceneRow다. 메시를 바꿔
+    // 둘 다 없어진 행은 자리를 그대로 두므로 옛 번호가 남는다.
     uint32 LightmapRowOf(uint32 sceneRow) const noexcept {
         return InstanceRowCount(sceneRow) == 2 ? gpuRowOf_[sceneRow] + 1 : NoGpuSceneRow;
     }
@@ -289,6 +290,8 @@ private:
     bool HoldsGroup(const RenderInstanceGroup& group, const GpuInstanceGroupRows& held,
                     uint64 frame) const noexcept;
     void ResyncRows(const RenderScene& scene, uint64 frame) noexcept;
+    // 가진 GPU 행을 놓고 다시 잡는가다. 자리가 남는 행은 전체를 다시 맞출 때만 줄인다.
+    bool MustMoveInstance(uint32 held, uint32 needed) const noexcept;
     void PlaceInstance(const RenderScene& scene, uint32 sceneRow, bool isDirty,
                        uint64 frame) noexcept;
     void PlaceGroup(const RenderScene& scene, uint32 sceneRow, uint64 frame) noexcept;

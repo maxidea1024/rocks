@@ -8,8 +8,6 @@
 
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/AnimationClip.h>
-#include <Animation/Blend/AnimationBlend.generated.h>
-#include <Animation/Blend/AnimationBlend.h>
 #include <AnimationGraph/AnimationGraph.generated.h>
 #include <AnimationGraph/AnimationGraph.h>
 #include <AssetDatabase/AssetIndex.h>
@@ -106,8 +104,7 @@ bool UsesAnimationSkeleton(EditorPackageSet& packages, AssetId asset, AssetId sk
         const auto object = OpenAssetObject(packages, asset);
         ObjectHandle found;
         const bool isRead =
-            object && (ReadSkeleton<AnimationClip>(packages, object.Value(), found) ||
-                       ReadSkeleton<AnimationBlend>(packages, object.Value(), found) ||
+            object && (ReadSkeleton<AnimationAsset>(packages, object.Value(), found) ||
                        ReadSkeleton<AnimationGraph>(packages, object.Value(), found) ||
                        ReadSkeleton<SkeletalMesh>(packages, object.Value(), found));
         const auto owner = isRead && !found.IsNull()
@@ -151,6 +148,39 @@ Result<bool> CallsAnimationGraph(EditorPackageSet& packages, AssetId root, Asset
     }
 
     return added ? Result<bool>::Success(false) : Result<bool>::Failure(added.Error());
+}
+
+AnimationGraphAssetFit FitAnimationGraphAsset(EditorPackageSet& packages, AssetId asset,
+                                              bool isGraph, const AnimationGraphAssetUser& user,
+                                              Allocator& allocator) noexcept {
+    if (!UsesAnimationSkeleton(packages, asset, user.skeleton)) {
+        const AssetIndex* const index = packages.Index();
+        const bool isKnown =
+            packages.Find(asset) != nullptr || (index != nullptr && index->FindById(asset));
+        return isKnown ? AnimationGraphAssetFit::OtherSkeleton : AnimationGraphAssetFit::Missing;
+    }
+
+    if (!isGraph) {
+        return AnimationGraphAssetFit::Fits;
+    }
+
+    const auto calls = CallsAnimationGraph(packages, asset, user.graph, allocator);
+    if (!calls) {
+        return AnimationGraphAssetFit::Unreadable;
+    }
+
+    return calls.Value() ? AnimationGraphAssetFit::Recursive : AnimationGraphAssetFit::Fits;
+}
+
+AssetId ReadAnimationGraphSkeleton(EditorPackageSet& packages, ObjectHandle graph) noexcept {
+    ObjectHandle skeleton{};
+    if (!animation_graph_asset_match::ReadSkeleton<AnimationGraph>(packages, graph, skeleton) ||
+        skeleton.IsNull()) {
+        return {};
+    }
+
+    const auto owner = AssetOfObject(packages, skeleton);
+    return owner ? owner.Value() : AssetId{};
 }
 
 } // namespace rocks::editor

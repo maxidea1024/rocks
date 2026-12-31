@@ -1465,7 +1465,8 @@ bool AssetBrowserView::SelfCheck(const PanelSelfCheckContext& context) noexcept 
     }
 
     if (context.sampleAssets) {
-        return CheckPreview(context);
+        const bool filtered = CheckTypeFilterBrowse(true);
+        return CheckPreview(context) && filtered;
     }
 
     // 처음 상태를 적어 둔다(22.5절 ST8a4 12 — 끝에 되돌린다). 이력·필터는 옮겨 두고 빈 채로 본다.

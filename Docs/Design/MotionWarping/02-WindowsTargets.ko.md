@@ -31,14 +31,17 @@ struct RootMotionScaleEventSettings : ClipEventSettings {
 | `warpTranslation` | 참 | 이동을 맞춘다 | `bWarpTranslation` |
 | `ignoreHeight` | 참 | 높이는 애니메이션 그대로 둔다 | `bIgnoreZAxis` |
 | `alignFeet` | 참 | 참이면 발(메시의 원점)을, 거짓이면 Actor의 높이를 목표에 맞춘다 | `bWarpToFeetLocation` |
-| `addedTranslationEasing`, `addedTranslationCurve` | `Hermite`, 비어 있음 | 곡선을 따라가는 구간(3.3절)의 곡선. `Custom`이면 설정에 담은 `TangentCurve`의 값을 0과 1 사이로 잘라 쓴다 | `AddTranslationEasingFunc`, `AddTranslationEasingCurve` |
+| `translationPace` | `Automatic`, `Hermite`, 0–1 | 이동의 오차를 고치는 빠르기(3.8절). `Automatic`은 애니메이션의 움직임을 따라가고, 따라갈 수 없으면(3.3절) `easing`의 곡선을 쓴다. `Custom`이면 설정에 담은 `TangentCurve`의 값을 0과 1 사이로 잘라 쓴다 | `AddTranslationEasingFunc`, `AddTranslationEasingCurve`, `TranslationWarpingCurve` |
+| `separatesSideways`, `sidewaysPace` | 거짓, 위와 같음 | 옆 방향의 빠르기를 따로 정한다(3.8절) | `bSeparateTranslationCurves`, `TranslationWarpingCurve_OutOfMovementDirection` |
 | `maxSpeedRatio` | 0 | 원래 이동 속도의 몇 배까지 허용하는지. 0은 제한 없음 | `MaxSpeedClampRatio` |
 | `warpRotation` | 참 | 방향을 맞춘다 | `bWarpRotation` |
 | `rotationType` | `Target` | `Target`은 목표의 방향, `Facing`은 목표를 바라보는 방향 | `RotationType` |
 | `rotationMethod` | `Slerp` | 3.4절 | `RotationMethod` |
-| `rotationTimeRatio` | 1 | 맞추기 시작한 자리부터 구간의 끝까지에서 이 비율 안에 회전을 마친다. (0, 1] | `WarpRotationTimeMultiplier` |
+| `rotationPace` | `Easing`, `Linear`, 0–1 | 회전의 오차를 고치는 빠르기(3.8절). `endRatio`는 맞추기 시작한 자리부터 구간의 끝까지에서 회전을 마칠 비율이다. `Slerp`와 `ClampedSlerp`만 쓴다 | `WarpRotationTimeMultiplier`, `RotationWarpingCurve` |
 | `maxRotationRate` | 0 | 회전 속도의 상한(도/초, 애니메이션 시간) | `WarpMaxRotationRate` |
 | `rotationOffset` | 0 | 목표 방향에 더하는 회전(World의 축) | `AdditionalRotationOffset` |
+| `ignoresTilt` | 거짓 | Actor가 끝에서 볼 방향에서 기울기를 뺀다(3.8절) | `bForceTargetTransformUpright` |
+| `turnsTowardMovement`, `turnSmoothingMs`, `maxTurnAngle` | 거짓, 100, 135 | 고친 이동이 가는 쪽으로 몸을 돌린다(3.8절) | `bEnableSteering`, `SmoothStiffness`·`SmoothDamping`, `AngleThreshold` |
 | `arriveAtAnimationEnd` | 거짓 | 구간의 끝이 아니라 애니메이션의 움직임이 끝나는 자리에서 목표에 닿게 한다(2.3절) | `bSubtractRemainingRootMotion` |
 
 기본 곡선 `Hermite`는 UE의 기본값(`UE::Anim::DefaultBlendOption` = `HermiteCubic`)과 같다. 커브는 에셋을 가리키지 않고 값으로 담는다. 재생하기 전에 누가 로드할지 정할 일이 없다. UE는 커브 에셋을 가리키고, `Custom`인데 비어 있으면 말없이 Linear를 쓴다.
@@ -54,9 +57,9 @@ struct RootMotionScaleEventSettings : ClipEventSettings {
 | `pointSource`가 `Bone`인데 `pointBone`이 비어 있음 | 늘 |
 | `pointSource`가 `Bone`인데 `pointBone`이 스켈레톤의 본과 가상 본에 없음 | 스켈레톤을 알 때 |
 | `pointSource`가 `Fixed`인데 `pointTransform`이 유한하지 않거나 회전이 정규화되지 않음 | 늘 |
-| `rotationTimeRatio`가 (0, 1] 밖, `maxSpeedRatio`나 `maxRotationRate`가 음수이거나 유한하지 않음, `rotationOffset`이나 배율 구간의 `scale`이 유한하지 않음 | 늘 |
+| 빠르기의 비율이 `0 ≤ startRatio ≤ endRatio ≤ 1`이 아님, 쓸 수 없는 빠르기의 조합(3.8절의 검증), `maxSpeedRatio`나 `maxRotationRate`가 음수이거나 유한하지 않음, `rotationOffset`이나 배율 구간의 `scale`이 유한하지 않음 | 늘 |
 | `ConstantRate`나 `ClampedSlerp`인데 `maxRotationRate`가 0 | 방향을 맞출 때 |
-| `Custom`인데 커브에 키가 없거나 마지막 키의 값이 1이 아님(0.0001까지 받는다). 첫 키의 값이 1 이상임(구간에 들어서는 순간 거리를 다 옮긴다) | 이동을 맞출 때 |
+| 빠르기의 `easing`이 `Custom`인데 커브에 키가 없거나 마지막 키의 값이 1이 아님(0.0001까지 받는다). 첫 키의 값이 1 이상임(구간에 들어서는 순간 거리를 다 옮긴다) | 그 빠르기를 쓸 때 |
 | 열거형 필드의 값이 정해진 것이 아님 | 늘 |
 
 - 규칙은 `RegisterClipEventSettingsRule`(AnimationComposition 8.8절)로 넣는다. 모듈이 시작할 때 넣고 끝날 때 뺀다. 에셋 도구가 이 모듈을 올리도록 `AssetTypeModules`에 넣었다.
@@ -152,3 +155,61 @@ G = 목표의 자리 − A(scale · P의 자리) − E(scale · M의 이동)
 계산은 마지막으로 구한 `G`와 `E`를 `MotionWarpStep::goal`에 적는다. 높이를 맞추지 않는 구간에서도 높이가 들어 있다. 컴포넌트가 경고(4.1절)와 디버그 표시(4.5절)에 쓴다.
 
 목표가 없으면 그 구간은 `NoTarget`이 되고 애니메이션 그대로 움직인다. 구간 도중에 목표를 주면 그때부터 맞춘다. UE는 한 번 꺼진 구간을 다시 켜지 않는다.
+
+## 2.4 목표의 규칙
+
+게임이 정한 조건이 맞으면 목표를 그만 따라가거나, 구간을 끄거나, 잠시 멈춘다(MW9a, UE의 `MotionWarpingSwitchOffCondition`). 예: 잡기 동작의 상대가 3m 넘게 달아나면 따라가지 않는다. C++ 게임은 `beforeUpdate`에서 스스로 재고 목표를 고쳐도 된다. Sparks에는 그 알림이 없으므로(4.3절) 규칙이 필요하다.
+
+```cpp
+// MotionWarpingWorld/MotionWarpCondition.h
+struct MotionWarpCondition {
+    MotionWarpMeasure measure = MotionWarpMeasure::Distance;
+    MotionWarpComparison comparison = MotionWarpComparison::Greater;
+    double value = 0.0;                      // cm 또는 도
+    double margin = 0.0;                     // 풀릴 때 더 지나야 하는 양
+    bool measuresComponent = false;          // 거짓이면 목표의 자리를 잰다
+    WeakObjectRef<SceneComponent> component;
+};
+
+// 사용 예: 상대가 3m 넘게 달아나면 그 자리까지만 간다.
+MotionWarpCondition far;
+far.measuresComponent = true;
+far.component = opponentRoot;
+far.value = 300.0;
+warping.RemoveTargetRules(names.opponent);   // 앞 상대에게 단 규칙
+auto added = warping.AddTargetRule(names.opponent, MotionWarpRuleEffect::StopFollowing,
+                                   Span<const MotionWarpCondition>(&far, 1));
+```
+
+| `measure` | 재는 것 |
+|---|---|
+| `Distance`, `HorizontalDistance`, `Height` | Actor의 자리에서 재는 자리까지의 거리. 위의 방향은 `RootMotionModifierContext::up`이다. `Height`는 절댓값이다 |
+| `Angle`, `HorizontalAngle` | Actor의 앞 방향과 재는 자리를 향하는 방향 사이의 각(0–180도). 수평이면 두 방향에서 위의 성분을 뺀다. 거리(수평이면 수평 거리)가 1cm보다 짧거나 앞 방향이 바로 위면 맞지 않은 것으로 본다 |
+
+Actor의 자리는 root의 자리다. 캐릭터는 캡슐의 중심이라 바닥의 목표와는 캡슐의 절반만큼 높이가 다르다. 바닥의 목표에는 `HorizontalDistance`를 쓴다. 목표의 자리는 `locationOffset`을 더한 것이다. 상대와의 거리를 재려면 예처럼 상대의 컴포넌트를 준다. `value`와 같으면 맞지 않은 것이다.
+
+| `effect` | 맞으면 | UE |
+|---|---|---|
+| `StopFollowing` | 따라가는 목표를 이번에 읽은 자리에 고정한다(`follows`를 끈다). 게임이 목표를 다시 줄 때까지 그대로다 | `CancelFollow` |
+| `DisableWindow` | 그 목표를 쓰는 지나는 구간을 끈다. 구간을 벗어날 때까지 다시 켜지지 않고 `windowEnded`(게임이 끔)가 나온다. 목표와 규칙은 남아서 다음 구간에도 쓴다 | `CancelWarping`(목표와 규칙을 없앤다) |
+| `KeepAnimation`, `Hold` | 맞는 동안 목표의 `mode`가 그 값인 것처럼 계산한다(2.2절) | `PauseWarping`, `PauseRootMotion` |
+
+- 한 규칙의 조건은 모두 맞아야 하고, 한 목표의 규칙이 여럿이면 저마다 적용한다. 그래서 AND와 OR를 모두 쓸 수 있다. UE는 조건 둘을 묶는 객체(`CompositeCondition`)를 겹쳐 쓴다.
+- 이번 진행이 지나는, 끄지 않은 구간이 쓰는 목표만 본다. 때는 `beforeUpdate` 뒤 움직임을 계산하기 전이고, 재는 자리는 이번 움직임을 쓰기 전의 Actor다. 목표마다 한 번만 보므로 여러 구간이나 재생이 같은 목표를 써도 같은 답을 쓴다. 목표가 없으면 보지 않는다. `Everything`에서 전체를 대신하지 않는 재생의 구간도 보지 않는다. UE는 구간 밖의 목표에도 적용해서, 아직 시작하지 않은 구간의 목표가 없어진다.
+- 멈춤이 풀리면 구간은 남은 부분에서 다시 맞추기 시작한다. 문턱에서 맞았다 풀렸다 하면 매번 다시 시작해서 움직임이 구간의 끝으로 몰린다. `margin`을 주면 맞은 규칙은 값이 `margin`만큼 되돌아간 뒤에야 풀린다. 예: `Greater`, 300, `margin` 20이면 300을 넘을 때 멈추고 280 이하에서 풀린다. `margin`은 바로 앞 진행에서 맞았을 때만 쓴다. 구간에 새로 들어서는 진행과, 규칙을 보지 않은 진행(맞추기를 끔, 다른 재생이 전체를 대신함) 바로 뒤에는 쓰지 않는다.
+- 재생의 자리를 옮기거나 섹션을 반복해서 벗어난 구간에 다시 들어서면 새로 들어서는 것이다. `DisableWindow`가 맞는 동안 들어서는 구간은 시작도 끝도 알리지 않고 꺼진 채로 지난다. 한 진행에서 구간을 마치고 다시 들어서도 규칙은 한 번만 보고, 그 답을 두 번 모두 쓴다.
+- `KeepAnimation`과 `Hold`가 함께 맞으면 `Hold`다. 목표의 `mode`는 바꾸지 않고 둘 가운데 더 멈추는 쪽을 쓴다. UE는 조건이 있는 목표의 멈춤 값을 매번 덮어써서 게임이 준 값이 사라진다.
+- 조건의 컴포넌트가 사라졌으면 그 규칙은 맞지 않은 것으로 본다(UE와 같다). 그 컴포넌트에는 Tick 순서를 걸지 않으므로 한 프레임 늦은 자리일 수 있다. 액터를 다시 만들면 목표의 컴포넌트처럼 새 것을 가리키게 바꾼다.
+- `StopFollowing`은 조건이 다른 컴포넌트를 재더라도 목표의 자리에 고정한다. UE는 목표를 그 Actor의 자리로 옮기고, 목표 자신을 잰 조건이면 목표를 만들 때의 자리로 되돌린다.
+- UE는 Actor가 재는 자리에 있으면 각을 90도로 본다. 여기서는 방향을 알 수 없으므로 맞지 않은 것으로 본다. 각은 작은 각에서도 정확하게 `atan2`로 구한다.
+
+| 함수(컴포넌트) | 하는 일 |
+|---|---|
+| `AddTargetRule(target, effect, conditions)` | 규칙을 더한다. 목표보다 먼저 더해도 되고, 똑같은 규칙이 이미 있으면 그대로 둔다 |
+| `RemoveTargetRules(target)` | 그 목표의 규칙을 모두 없앤다. 없어도 된다 |
+
+`AddTargetRule`은 다음이면 `InvalidArgument`이고 앞의 규칙이 남는다: 이름이나 조건이 비었다. `value`나 `margin`이 유한하지 않거나 음수이거나, 각인데 180을 넘는다. 맞은 뒤 풀릴 수 없는 `margin`이다(`Greater`는 `margin`이 0이 아니면 `value`보다 작아야 하고, 각의 `Less`는 `value + margin`이 180보다 작아야 한다). `measuresComponent`인데 컴포넌트가 없거나 등록되지 않았다. 거짓인데 컴포넌트를 줬다.
+
+같은 이름의 목표를 다시 줘도 규칙은 남는다. 그래서 상대를 바꿀 때는 예처럼 먼저 지운다. `RemoveTarget`과 `RemoveAllTargets`는 규칙도 없앤다(UE와 같다). `RemoveTarget`은 목표와 규칙이 둘 다 없을 때만 `NotFound`다.
+
+재기와 판정은 `MotionWarping`의 순수 함수(`MeasureMotionWarp`, `MeetsMotionWarpThreshold`, `MotionWarpRuleOutcome`)다. 예측 이동도 같은 함수를 쓴다(4.4절). UE의 `BlueprintableCondition`은 두지 않는다. 직접 재는 게임은 목표를 고치면 된다.

@@ -79,8 +79,20 @@ UiLaneRenderer::SetWindowPresentMode(UiWindowSurfaceId id, graphics::Device& dev
                      window->width, window->height, ErrorCodeName(ready.Error()));
     }
 
-    if (auto changed = change(graphics::SwapChainPresentMode::Direct); !changed) {
-        return ModeResult::Failure(changed.Error());
+    auto direct = change(graphics::SwapChainPresentMode::Direct);
+    if (window->needsRebuild) {
+        // 방식을 바꾸지도 되돌리지도 못한 스왑체인에는 이번 프레임을 그릴 수 없다. 그대로 두면
+        // 그래프가 실패해 렌더 lane이 멈추므로 여기서 한 번 더 만든다.
+        if (auto rebuilt = ResizeWindowSurface(id, window->width, window->height, device);
+            !rebuilt) {
+            return ModeResult::Failure(rebuilt.Error());
+        }
+
+        direct = change(graphics::SwapChainPresentMode::Direct);
+    }
+
+    if (!direct) {
+        return ModeResult::Failure(direct.Error());
     }
 
     return ModeResult::Success(graphics::SwapChainPresentMode::Direct);

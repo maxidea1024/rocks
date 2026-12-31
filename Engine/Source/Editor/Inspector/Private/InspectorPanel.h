@@ -136,9 +136,15 @@ private:
     // ComponentTreeHost다(InspectorPanelComponents.cpp).
     ComponentEditTarget EditTarget() noexcept override;
     bool CanEdit() const noexcept override;
+    void DuplicateComponents(Span<const ObjectHandle> components) noexcept override;
     const EditorCommands* ShellCommands() const noexcept override;
     void FrameObject(ObjectHandle object) noexcept override;
     bool ProcessLevelKey(const ui::KeyChord& chord, bool repeat) noexcept override;
+
+    // 방금 만든 actor의 created를 보인다. 잠긴 탭이면 자기 고름을 바꾸고, 하나면 이름 편집을,
+    // 여럿이면 첫 행으로 스크롤한다.
+    void ShowCreatedComponents(const ComponentEditTarget& target, ObjectHandle actor,
+                               Span<const ObjectHandle> created) noexcept;
 
     // 이름 줄에 더하기 단추를 단다. 오류: 부품·할당 오류.
     Result<void> BuildAddButton() noexcept;

@@ -19,10 +19,10 @@ namespace embree
 
       struct Precalculations {
         __forceinline Precalculations() {}
-        __forceinline Precalculations (const Ray& ray, const void *ptr) {}
+        __forceinline Precalculations (const Ray& ray [[maybe_unused]], const void *ptr [[maybe_unused]]) {}
       };
       
-      static __forceinline void intersect(const Precalculations& pre, RayHit& ray, RayQueryContext* context, const Primitive& prim) 
+      static __forceinline void intersect(const Precalculations& pre [[maybe_unused]], RayHit& ray, RayQueryContext* context, const Primitive& prim) 
       {
         AccelSet* accel = (AccelSet*) context->scene->get(prim.geomID());
 
@@ -35,7 +35,7 @@ namespace embree
         accel->intersect(ray,prim.geomID(),prim.primID(),context);
       }
       
-      static __forceinline bool occluded(const Precalculations& pre, Ray& ray, RayQueryContext* context, const Primitive& prim)
+      static __forceinline bool occluded(const Precalculations& pre [[maybe_unused]], Ray& ray, RayQueryContext* context, const Primitive& prim)
       {
         AccelSet* accel = (AccelSet*) context->scene->get(prim.geomID());
         /* perform ray mask test */
@@ -52,7 +52,7 @@ namespace embree
         return occluded(pre,ray,context,prim);
       }
 
-      static __forceinline void intersect(unsigned int k, const Precalculations& pre, RayHit& ray, RayQueryContext* context, const Primitive& prim) 
+      static __forceinline void intersect(unsigned int k, const Precalculations& pre [[maybe_unused]], RayHit& ray, RayQueryContext* context, const Primitive& prim) 
       {
         AccelSet* accel = (AccelSet*) context->scene->get(prim.geomID());
 
@@ -65,7 +65,7 @@ namespace embree
         accel->intersect(k,ray,prim.geomID(),prim.primID(),context);
       }
       
-      static __forceinline bool occluded(unsigned int k, const Precalculations& pre, Ray& ray, RayQueryContext* context, const Primitive& prim)
+      static __forceinline bool occluded(unsigned int k, const Precalculations& pre [[maybe_unused]], Ray& ray, RayQueryContext* context, const Primitive& prim)
       {
         AccelSet* accel = (AccelSet*) context->scene->get(prim.geomID());
         /* perform ray mask test */
@@ -91,13 +91,13 @@ namespace embree
       }
       
       template<int K>
-      static __forceinline void intersectK(const vbool<K>& valid, /* PrecalculationsK& pre, */ RayHitK<K>& ray, RayQueryContext* context, const Primitive* prim, size_t num, size_t& lazy_node)
+      static __forceinline void intersectK(const vbool<K>& valid [[maybe_unused]], /* PrecalculationsK& pre, */ RayHitK<K>& ray [[maybe_unused]], RayQueryContext* context [[maybe_unused]], const Primitive* prim [[maybe_unused]], size_t num [[maybe_unused]], size_t& lazy_node [[maybe_unused]])
       {
         assert(false);
       }
 
       template<int K>
-      static __forceinline vbool<K> occludedK(const vbool<K>& valid, /* PrecalculationsK& pre, */ RayK<K>& ray, RayQueryContext* context, const Primitive* prim, size_t num, size_t& lazy_node)
+      static __forceinline vbool<K> occludedK(const vbool<K>& valid, /* PrecalculationsK& pre, */ RayK<K>& ray [[maybe_unused]], RayQueryContext* context [[maybe_unused]], const Primitive* prim [[maybe_unused]], size_t num [[maybe_unused]], size_t& lazy_node [[maybe_unused]])
       {
         assert(false);
         return valid;
@@ -110,10 +110,10 @@ namespace embree
       typedef Object Primitive;
       
       struct Precalculations {
-        __forceinline Precalculations (const vbool<K>& valid, const RayK<K>& ray) {}
+        __forceinline Precalculations (const vbool<K>& valid [[maybe_unused]], const RayK<K>& ray [[maybe_unused]]) {}
       };
       
-      static __forceinline void intersect(const vbool<K>& valid_i, const Precalculations& pre, RayHitK<K>& ray, RayQueryContext* context, const Primitive& prim)
+      static __forceinline void intersect(const vbool<K>& valid_i, const Precalculations& pre [[maybe_unused]], RayHitK<K>& ray, RayQueryContext* context, const Primitive& prim)
       {
         vbool<K> valid = valid_i;
         AccelSet* accel = (AccelSet*) context->scene->get(prim.geomID());
@@ -126,7 +126,7 @@ namespace embree
         accel->intersect(valid,ray,prim.geomID(),prim.primID(),context);
       }
 
-      static __forceinline vbool<K> occluded(const vbool<K>& valid_i, const Precalculations& pre, RayK<K>& ray, RayQueryContext* context, const Primitive& prim)
+      static __forceinline vbool<K> occluded(const vbool<K>& valid_i, const Precalculations& pre [[maybe_unused]], RayK<K>& ray, RayQueryContext* context, const Primitive& prim)
       {
         vbool<K> valid = valid_i;
         AccelSet* accel = (AccelSet*) context->scene->get(prim.geomID());

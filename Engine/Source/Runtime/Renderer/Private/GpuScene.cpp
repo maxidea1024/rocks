@@ -697,9 +697,9 @@ GpuScene::UpdateBounds GpuScene::BoundsOf(const RenderScene& scene) const noexce
             bounds.takenRows += needed;
             ++bounds.spans;
             bounds.uploadRows += needed;
-            // 라이트맵이 생기거나 없어진 행은 옛 구간을 놓고 새로 잡는다.
+            // 자리가 모자란 행은 옛 구간을 놓고 새로 잡는다.
             const uint32 held = isAddedAgain ? 0u : InstanceRowCount(row);
-            const bool isMoved = held != 0 && held != needed;
+            const bool isMoved = MustMoveInstance(held, needed);
             if (isMoved) {
                 release(row);
             }
@@ -798,15 +798,23 @@ void GpuScene::ResyncRows(const RenderScene& scene, uint64 frame) noexcept {
     }
 }
 
+bool GpuScene::MustMoveInstance(uint32 held, uint32 needed) const noexcept {
+    return held != 0 && (resync_ ? held != needed : held < needed);
+}
+
 void GpuScene::PlaceInstance(const RenderScene& scene, uint32 sceneRow, bool isDirty,
                              uint64 frame) noexcept {
     const uint32 needed = InstanceRowsNeeded(scene, sceneRow);
-    if (const uint32 held = InstanceRowCount(sceneRow); held != 0 && held != needed) {
+    const uint32 held = InstanceRowCount(sceneRow);
+    if (MustMoveInstance(held, needed)) {
         ReleaseSceneRow(sceneRow, frame);
     }
 
-    // 라이트맵 값은 인스턴스를 다시 추가할 때만 바뀐다. 가진 행을 고칠 때는 인스턴스 행만 올린다.
-    uint32 uploadRows = resync_ ? needed : 1u;
+    // 라이트맵이 없어져도 두 행을 그대로 둔다. LOD마다 라이트맵이 있고 없는 물체가 LOD를 바꿀
+    // 때마다 자리를 옮기지 않는다(53.14.5절). 인스턴스 행이 다음 행을 가리키지 않으므로 남은 행은
+    // 읽지 않는다. 라이트맵 행은 값이 바뀐 프레임에만 함께 올린다.
+    const bool isLightingChanged = scene.StaticLightingFrame(sceneRow) == scene.LastFrame();
+    uint32 uploadRows = resync_ || isLightingChanged ? needed : 1u;
     if (gpuRowOf_[sceneRow] == NoGpuSceneRow) {
         // 곡선 자리가 없는 스플라인 메시를 곧은 메시로 그리지 않는다. 행과 자리를 함께 잡는다.
         const bool isSpline = scene.SplineMesh(sceneRow) != nullptr;

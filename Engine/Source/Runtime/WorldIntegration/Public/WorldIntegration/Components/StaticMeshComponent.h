@@ -148,6 +148,10 @@ public:
     // 메시면 아니다.
     bool SelectsLodByScreenSize() const noexcept;
 
+    // 렌더러가 LOD를 고르게 목록으로 보낼 LOD 수다. ComputeMinLod()부터다. LOD를 고정했거나, Polyte
+    // 메시거나, LOD가 하나뿐이거나, 실행 중 만든 메시면 0이다.
+    uint32 InstanceLodCount() const noexcept;
+
     // 렌더 장면이 화면 크기로 고른 LOD다(기본 0). 부른 쪽이 렌더 장면에 LOD를 다시 보게 한다.
     void SetDesiredLodFromRender(int32 lod) noexcept {
         desiredLodFromRender_ = lod;

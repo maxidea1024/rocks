@@ -44,6 +44,8 @@ public:
 
 private:
     Result<SharedPtr<ui::Element>> MakeMenu() noexcept;
+    // 대신 쓰이는 에셋의 이름은 흐리게 보인다.
+    void SyncColor() noexcept;
 
     Allocator& allocator_;
     SharedPtr<InspectorAssetMenu> menu_;

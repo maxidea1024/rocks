@@ -1,0 +1,67 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <Core/Text/Json.h>
+#include <Core/Text/String.h>
+#include <Core/Text/StringView.h>
+
+namespace rocks::editor {
+
+enum class AgentChatSignalKind : uint8 {
+    Started,    // text는 대화 ID다
+    Fragment,   // text는 답의 다음 조각이다
+    Message,    // text는 다 쓴 답 하나다. 앞서 온 조각을 대신한다
+    Tool,       // text는 부른 도구다
+    Retry,      // 모델에 다시 묻는 중이다
+    Permission, // 사용자의 허락을 기다린다. text는 하려는 일, options는 고를 것이다
+    Problem,    // 차례는 이어지지만 사용자가 알아야 한다. fault가 있다
+    Finished    // 차례가 끝났다. fault가 None이 아니면 실패다
+};
+
+// 대화에 보일 문제의 종류다. 글은 창이 언어에 맞게 짓는다.
+enum class AgentChatFault : uint8 {
+    None,
+    Reported,     // text가 에이전트가 말한 까닭이다
+    NoEditor,     // 에이전트가 이 에디터와 잇지 못했다
+    Forgot,       // 앞 대화를 이어 가지 못해 새로 시작했다
+    SignIn,       // 로그인이 필요하다. text는 에이전트의 말이다
+    StoppedEarly, // 끝까지 답하지 않았다. text는 까닭이다
+    NotStarted,   // 대화를 시작하기 전에 프로그램이 끝났다. text는 오류 출력이다
+    Ended         // 답하던 프로그램이 끝났다. text는 오류 출력이다
+};
+
+// 에이전트 프로그램이 쓴 줄에서 대화 창이 보일 것만 뽑은 것이다.
+struct AgentChatSignal {
+    explicit AgentChatSignal(Allocator& allocator) noexcept : text(allocator), options(allocator) {
+    }
+
+    AgentChatSignalKind kind = AgentChatSignalKind::Fragment;
+    AgentChatFault fault = AgentChatFault::None;
+    // Finished에서만 쓴다. 참이면 프로그램을 끝내야 다음 말을 할 수 있다.
+    bool restart = false;
+    String text;
+    // Permission의 단추 이름이다.
+    Array<String> options;
+    // Finished의 토큰 수다. 읽은 것에는 캐시에서 읽은 것이 들어 있다. 모르면 0이다.
+    uint64 tokensRead = 0;
+    uint64 tokensCached = 0;
+    uint64 tokensWritten = 0;
+};
+
+// 신호를 뒤에 붙인다. 규격들이 함께 쓴다.
+struct AgentChatSignalWriter {
+    Allocator& allocator;
+    Array<AgentChatSignal>& signals;
+
+    // 돌려준 포인터는 다음 Add까지 유효하다. 실패는 할당 오류다.
+    Result<AgentChatSignal*> Add(AgentChatSignalKind kind, StringView text) noexcept;
+    Result<void> Put(AgentChatSignalKind kind, StringView text,
+                     AgentChatFault fault = AgentChatFault::None) noexcept;
+};
+
+// 문자열이 아니면 빈 글이다.
+StringView AgentChatTextOf(JsonValue value) noexcept;
+
+} // namespace rocks::editor

@@ -597,6 +597,17 @@ struct ObjectGraphInput {
     // 양립하는지만 보고(한쪽이 다른 쪽의 native 파생), ApplyFields가 실제 대상이 선언 타입의
     // 파생인지와 기록한 기대 형식을 만족하는지를 판정한다. 배열은 Validate 동안 유효해야 한다.
     Span<const TypeId> importTypes;
+    // 선택 — NodeTable의 기준 Outer 바로 아래 노드(outer 0)에 쓸 이름이다(노드 순서). 표의 이름
+    // 대신 쓴다. 같은 Outer 안에 복제할 때 원래 이름이 이미 쓰이므로 새 이름을 준다(Docs/Design/
+    // RocksStrata/62-ComponentDuplicate.ko.md STD443). 그 아래 노드의 이름은 그대로다. 비지 않은데
+    // NodeTable이 없거나 hasBase가 아니거나 수가 outer 0 노드 수와 다르면 InvalidArgument다. 배열은
+    // Validate 동안, 이름 byte는 Stage 수명 동안 유효해야 한다(Stage가 빌린다).
+    //
+    // 사용 예:
+    //   const StringView names[] = {"Light_2"};
+    //   input.hasBase = true;
+    //   input.baseNames = names;
+    Span<const StringView> baseNames{};
 };
 
 // Validate가 읽은 노드 하나의 요약이다(레벨 본문 타입 표 — Docs/Design/LevelPackage/

@@ -61,7 +61,7 @@ constexpr uint64 HashStringBytes(StringView value) noexcept {
 
 // ASCII 대문자를 소문자로 접은 byte에 돌린 64비트 FNV-1a다(섞지 않은 원값 — 해시 표에는 필요하면
 // MixHash를 더 씌운다). ASCII가 아닌 byte는 그대로다. 대소문자만 다른 두 문자열은 값이 같으므로
-// ASCII 대소문자 무시 같음과 짝이 맞는 해시다. Name pool의 bucket 해시(번호 접미를 뗀 base)와
+// ASCII 대소문자 무시 같음과 짝이 맞는 해시다. Name pool의 해시(번호 접미를 뗀 base)와
 // TypeRegistry의 타입 도구 이름 색인이 같이 쓴다. 실행 중 분포용이며 영속 식별자가 아니다.
 //
 // constexpr이라 컴파일 타임 키에도 쓴다(LogCategory의 점 접두사 해시).
@@ -118,7 +118,9 @@ struct Hash<Name> {
             return MixHash(value.domain ^ MixHash(value.id) ^ MixHash(value.displayId) ^
                            MixHash(value.number) ^ MixHash(static_cast<uint8>(value.kind)));
         }
-        return MixHash(value.domain ^ MixHash(value.id) ^ MixHash(value.number));
+        // id와 번호는 둘 다 1부터의 작은 수라 순서 없이 섞으면 서로 지운다((3, 5)와 (5, 3), (4,
+        // 4)).
+        return HashCombine(MixHash(value.domain ^ MixHash(value.id)), value.number);
     }
 };
 

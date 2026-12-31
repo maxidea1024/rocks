@@ -1,4 +1,5 @@
 #include <EditorBackend/WorldEditing/ComponentActions.h>
+#include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/StringBuilder.h>
@@ -6,6 +7,7 @@
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/EditorBackendLog.h>
+#include <EditorBackend/WorldEditing/ComponentDuplicate.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <Object/ObjectOrigin.h>
 #include <Object/PropertyPath.h>
@@ -536,6 +538,40 @@ CommandResult ComponentActions::Delete(const ComponentEditTarget& target, uint64
     return FinishCommandScope(*target.commands, target.document->Id(), begun.transactionId, last,
                               "delete components");
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+bool ComponentActions::CanDuplicate(World& world, Span<const ObjectHandle> components) noexcept {
+    ObjectHandle actor{};
+    for (const ObjectHandle component : components) {
+        const ObjectHandle owner =
+            component.IsNull() ? ObjectHandle{} : world.GetOwningActor(component);
+        // Actor의 주인은 자기다.
+        if (owner.IsNull() || owner == component || (!actor.IsNull() && owner != actor)) {
+            return false;
+        }
+
+        actor = owner;
+        auto refusal = CheckComponentDuplicate(world, component);
+        if (!refusal || refusal.Value() != ComponentDuplicateRefusal::None) {
+            return false;
+        }
+    }
+
+    return !components.IsEmpty();
+}
+
+CommandResult ComponentActions::Duplicate(const ComponentEditTarget& target, uint64 revision,
+                                          Span<const ObjectHandle> components,
+                                          Array<ObjectHandle>& copies) noexcept {
+    copies.Clear();
+    if (!target.IsValid()) {
+        return ComponentRejected(target, CommandIssue::UnknownDocument);
+    }
+
+    return target.structure->DuplicateComponents(ComponentHeader(target, revision), components,
+                                                 target.selects, copies);
+}
+#endif
 
 CommandResult ComponentActions::Drop(const ComponentEditTarget& target, uint64 revision,
                                      Span<const ObjectHandle> dragged, ObjectHandle onto) noexcept {

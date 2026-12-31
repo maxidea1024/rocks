@@ -89,7 +89,7 @@ public:
     // 노드는 붙인 선언을 가리키고, 선언·함수 입력·함수 출력은 문서와 겹치지 않는 이름을 받으며,
     // 함수 입출력은 새 id도 받는다. 파라미터는 원본과 같은 파라미터로 남는다(MED71).
     Result<void> AdjustPastedNodes(const nodegraph::GraphReadView& view,
-                                   Span<const nodegraph::GraphIdMapping> ids,
+                                   const nodegraph::GraphPasteContext& context,
                                    nodegraph::GraphIdSource& source, Allocator& allocator,
                                    Span<nodegraph::GraphNode> nodes) const noexcept override;
 

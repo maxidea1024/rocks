@@ -554,7 +554,7 @@ void GlesDevice::ReleaseReadback(ReadbackHandle handle) noexcept {
     RetiredObject entry;
     entry.kind = RetiredKind::Buffer;
     entry.objects[0] = record->buffer;
-    Defer(entry);
+    Defer(Move(entry));
     auto removed = readbacks_.TryRemove(handle.slot);
     (void)removed;
 }
@@ -736,7 +736,7 @@ Result<void> GlesDevice::ReadTexture(TextureHandle handle, uint32 mipLevel, uint
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const TextureRecord record = *found;
+    const TextureRecord& record = *found;
     const uint32 width = MipExtent(record.width, mipLevel);
     const uint32 height = MipExtent(record.height, mipLevel);
     const uint64 image = PixelFormatPlaneImageBytes(record.format, plane, width, height);

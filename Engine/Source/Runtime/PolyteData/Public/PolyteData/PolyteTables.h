@@ -23,7 +23,8 @@ struct PolytePageRecord {
     // 이 page에 든 조각이다. page의 cluster 차례와 같다.
     uint32 firstPart = 0;
     uint32 partCount = 0;
-    // 먼저 올라와 있어야 하는 page다. 늘 자기보다 작은 번호이고 루트 page는 적지 않는다.
+    // 먼저 올라와 있어야 하는 page다. 이 page에 든 묶음의 부모가 있는 묶음의 page 모두다. 늘
+    // 자기보다 작은 번호이고 루트 page는 적지 않는다.
     uint32 firstDependency = 0;
     uint32 dependencyCount = 0;
 };
@@ -118,6 +119,8 @@ private:
 
     bool CheckPages() const noexcept;
     bool CheckGroups() const noexcept;
+    // 묶음의 page가 모두 부모의 묶음 전체보다 뒤에 올라오는지 본다. 조각 표를 먼저 검사해야 한다.
+    bool CheckParentGroups(const PolyteGroupRecord& group) const noexcept;
     // 노드를 보면서 깊이도 센다.
     bool CheckNodes() noexcept;
     // 노드 칸의 본 목록이 구간 안이고 오름차순인지 본다. info는 칸의 정보다.

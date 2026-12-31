@@ -23,6 +23,8 @@ static const float PolyteVisualizeDimScale = 0.25;
 static const float PolyteVisualizeMinShade = 0.35;
 static const float3 PolyteSoftwareColor = float3(0.05, 0.25, 0.9);
 static const float3 PolyteHardwareColor = float3(1.0, 0.35, 0.02);
+static const float3 PolyteSoftwareVoxelColor = float3(0.0, 0.7, 0.75);
+static const float3 PolyteHardwareVoxelColor = float3(0.95, 0.85, 0.05);
 static const float3 PolyteMaskColor = float3(0.0, 1.0, 0.0);
 static const float3 PolyteFixedRasterColor = float3(0.1, 0.0, 0.3);
 // 덮은 삼각형 하나가 색 지도에서 가는 정도다(1 − 2^(−n × 이 값)).
@@ -100,11 +102,16 @@ float3 PolyteVisualizeColor(PolyteSurface surface, uint mode) {
         color = PolyteMaskColor;
     } else if (mode == PolyteVisualizeRasterMode) {
         const uint view = polyteVisibleRead.Load((surface.visible * PolyteItemWords + 2u) * 4u);
-        color = (view & PolyteItemHardware) != 0u ? PolyteHardwareColor : PolyteSoftwareColor;
+        const bool hardware = (view & PolyteItemHardware) != 0u;
+        const bool voxels = LoadPolyteCluster(polytePages, draw.place).brickCount != 0u;
+        color = voxels ? (hardware ? PolyteHardwareVoxelColor : PolyteSoftwareVoxelColor)
+                       : (hardware ? PolyteHardwareColor : PolyteSoftwareColor);
     } else if (mode == PolyteVisualizeRasterBins) {
         const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
         const uint state = PolyteVisualizeSection(draw, cluster, surface.triangleIndex);
-        color = (state & PolyteSectionMaterialRaster) != 0u ? color : PolyteFixedRasterColor;
+        // voxel은 머티리얼이 깊이를 정하는 섹션도 고정 기능으로 그린다(10.6.4절).
+        const bool material = (state & PolyteSectionMaterialRaster) != 0u && cluster.brickCount == 0u;
+        color = material ? color : PolyteFixedRasterColor;
     }
 
     return color;

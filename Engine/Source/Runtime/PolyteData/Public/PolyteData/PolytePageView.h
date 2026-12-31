@@ -16,17 +16,37 @@ inline constexpr uint32 PolytePageMaxSectionRanges = 128;
 // 정점 하나의 본 영향 수 상한이다.
 inline constexpr uint32 PolytePageMaxInfluences = 8;
 
-// 섹션이 같은 삼각형 구간이다.
+// 섹션이 같은 삼각형 구간이다. voxel cluster에서는 삼각형 대신 brick을 센다.
 struct PolyteSectionRange {
     uint32 section = 0;
     uint32 firstTriangle = 0;
     uint32 triangleCount = 0;
 };
 
+// voxel cluster의 brick 하나다. voxel 칸 번호는 x + 4·y + 16·z다.
+struct PolytePageBrick {
+    // 채운 칸이다(0이 아니다).
+    uint64 mask = 0;
+    // 첫 칸이다. 칸 c는 메시 공간의 [c, c + 1) × voxelSize를 덮는다.
+    int32 min[3] = {};
+    // 축마다의 칸 수다(1–4).
+    uint32 size[3] = {1, 1, 1};
+    // 첫 칸의 voxel 번호다. 나머지는 채운 칸의 차례로 이어진다.
+    uint32 firstVoxel = 0;
+};
+
 // cluster 머리를 푼 것이다. 자리(Place)는 page 처음부터 센 word 번호다.
 struct PolytePageCluster {
+    // voxel cluster면 정점 하나가 voxel 하나이고 삼각형이 없다.
     uint32 vertexCount = 0;
     uint32 triangleCount = 0;
+    // 0이면 삼각형 cluster다.
+    uint32 brickCount = 0;
+    // voxel 한 변(cm)이다.
+    float voxelSize = 0.0f;
+    // voxel마다 법선이 흩어진 정도와 가리는 비율이 있는지다.
+    bool voxelRoughness = false;
+    bool voxelCoverage = false;
     uint32 level = 0;
     uint32 group = 0;
     // 더 자세한 cluster가 메시에 없다.
@@ -57,7 +77,7 @@ struct PolytePageCluster {
     uint32 attributePlace = 0;
     uint32 uvInfoPlace = 0;
 
-    // 정점마다의 본 영향 수다. 0이면 본이 움직이지 않는 메시다.
+    // 정점(voxel cluster는 brick)마다의 본 영향 수다. 0이면 본이 움직이지 않는 메시다.
     uint32 influences = 0;
     uint32 boneIndexBits = 0;
     // 영향이 하나뿐이면 0이고 그 가중치는 1이다.
@@ -80,6 +100,10 @@ struct PolytePageVertex {
     // 색이 없는 메시는 흰색이다.
     Vec4 color{};
     Vec2 uv[PolytePageMaxUvChannels] = {};
+    // voxel의 법선이 흩어진 정도다: 0은 평면, 128은 고름, 255는 줄기다.
+    uint8 voxelRoughness = 128;
+    // voxel이 가리는 비율이다(255가 전부).
+    uint8 voxelCoverage = 255;
 };
 
 // page 하나를 읽는다. Open이 모든 자리와 번호를 검사하므로 그 뒤의 읽기는 실패하지 않는다.
@@ -98,7 +122,8 @@ public:
     // words를 검사하고 연다. 오류: 배치에 맞지 않으면 CorruptData다 — 크기나 자리가 page를 벗어남,
     // bit 수가 한도를 넘음, 정점 번호가 정점 수 이상, 창(앞서 쓴 가장 큰 번호에서 32칸)을 벗어난
     // 정점, sectionCount 이상인 섹션, 이어지지 않는 섹션 구간, 유한하지 않은 상자나 구, boneCount
-    // 이상인 본, 합이 1이 아닌 가중치, 정점이 쓰는 본이 빠진 본 목록.
+    // 이상인 본, 합이 1이 아닌 가중치, 정점이 쓰는 본이 빠진 본 목록, 빈 brick, 채운 칸과 크기가
+    // 다른 brick, 이어지지 않는 voxel 번호, 양수가 아닌 voxel 크기.
     //
     // boneCount는 본이 움직이지 않는 메시면 0이다. 그때 영향이 있는 cluster는 틀린 것이다.
     ROCKS_POLYTEDATA_API static Result<PolytePageView>
@@ -116,7 +141,11 @@ public:
     ROCKS_POLYTEDATA_API void Triangle(const PolytePageCluster& cluster, uint32 triangle,
                                        uint32 (&vertices)[3]) const noexcept;
 
-    // 메시 공간 위치(cm)다. 같은 격자점이면 cluster가 달라도 bit까지 같다.
+    // voxel cluster의 brick이다(index는 cluster.brickCount 미만).
+    ROCKS_POLYTEDATA_API PolytePageBrick Brick(const PolytePageCluster& cluster,
+                                               uint32 index) const noexcept;
+
+    // 메시 공간 위치(cm)다. 삼각형 cluster에만 쓴다. 같은 격자점이면 cluster가 달라도 bit까지 같다.
     ROCKS_POLYTEDATA_API Vec3 Position(const PolytePageCluster& cluster,
                                        uint32 vertex) const noexcept;
 
@@ -126,7 +155,8 @@ public:
     // cluster가 쓰는 index번째 본이다(cluster.boneCount 미만, 오름차순).
     ROCKS_POLYTEDATA_API uint32 Bone(const PolytePageCluster& cluster, uint32 index) const noexcept;
 
-    // 정점의 영향이다(influence는 cluster.influences 미만). 가중치가 큰 것부터이고 남는 칸은 0이다.
+    // 정점(voxel cluster는 brick)의 영향이다(influence는 cluster.influences 미만). 가중치가 큰
+    // 것부터이고 남는 칸은 0이다.
     ROCKS_POLYTEDATA_API PolytePageInfluence Influence(const PolytePageCluster& cluster,
                                                        uint32 vertex,
                                                        uint32 influence) const noexcept;
@@ -136,6 +166,8 @@ private:
     }
 
     bool CheckCluster(uint32 index, uint32 sectionCount) const noexcept;
+    bool CheckBricks(const PolytePageCluster& cluster) const noexcept;
+    bool CheckTriangles(const PolytePageCluster& cluster) const noexcept;
     bool CheckSkin(uint32 index, uint32 boneCount) const noexcept;
     uint32 Header(uint32 cluster, uint32 word) const noexcept;
     float HeaderFloat(uint32 cluster, uint32 word) const noexcept;

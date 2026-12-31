@@ -56,9 +56,6 @@
     "TranslationEditor.Command.RevertToolTip": {
       "source": "Discards the changes that are not saved and shows the saved translation."
     },
-    "TranslationEditor.Command.Save": {
-      "source": "Save"
-    },
     "TranslationEditor.Command.SaveAll": {
       "source": "Save All"
     },

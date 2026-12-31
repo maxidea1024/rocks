@@ -10,6 +10,8 @@ namespace rocks::editor {
 // 캔버스 몸짓 규칙이다(Docs/Design/NodeGraph 11.4절 NG5c — UE FGraphSelectionManager·
 // FMarqueeOperation·SNodePanel 그대로인 순수 함수). 캔버스가 부르고 시험이 직접 확인한다.
 
+// 두 번 누르기 횟수다(PointerEvent::clickCount). 세 번째 누름은 다시 부르지 않는다.
+inline constexpr uint8 GraphDoubleClickCount = 2;
 // 노드 drag 격자 칸이다(그래프 단위 — UE UEditorStyleSettings::GridSnapSize 기본).
 inline constexpr float GraphSnapGridSize = 16.0f;
 // 가장자리 자동 pan(UE SNodePanel::ComputeEdgePanAmount): 가장자리에서 이 거리(패널 px) 안이면

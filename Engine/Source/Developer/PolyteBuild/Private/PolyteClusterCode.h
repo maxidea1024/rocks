@@ -17,9 +17,16 @@ struct ClusterPiece {
     uint32 next = PolyteNoGroup;
     uint32 vertexCount = 0;
     uint32 triangleCount = 0;
+    // voxel cluster다. 정점은 cluster의 차례 그대로이고 아래 배열은 쓰지 않는다.
+    bool voxels = false;
     uint8 vertices[PolyteClusterMaxVertices] = {};
     uint8 sources[PolyteClusterMaxTriangles] = {};
     uint8 corners[PolyteClusterMaxTriangles][3] = {};
+
+    // 적는 차례 index의 정점이 cluster에서 몇 번째인지다.
+    uint32 VertexAt(uint32 index) const noexcept {
+        return voxels ? index : vertices[index];
+    }
 };
 
 struct CodeFormat {
@@ -43,12 +50,13 @@ struct ClusterCode {
     uint32 sectionRanges = 0;
     // 섹션 구간을 머리에 적지 못해 표를 쓴다.
     bool sectionTable = false;
-    // 정점마다의 영향 수(0이면 스킨 자료가 없다)와 본 번호·가중치의 bit 수다.
+    // 정점(voxel cluster는 brick)마다의 영향 수(0이면 스킨 자료가 없다)와 본 번호·가중치의 bit
+    // 수다.
     uint32 influences = 0;
     uint32 boneIndexBits = 0;
     uint32 boneWeightBits = 0;
     BoneSet bones;
-    // UV 범위와 섹션 표, 삼각형, 위치, 속성, 스킨 자료의 크기(word)다.
+    // UV 범위와 섹션 표, 삼각형, 위치(voxel cluster는 brick), 속성, 스킨 자료의 크기(word)다.
     uint32 infoWords = 0;
     uint32 triangleWords = 0;
     uint32 positionWords = 0;

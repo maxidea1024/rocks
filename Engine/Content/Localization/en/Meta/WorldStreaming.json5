@@ -36,6 +36,10 @@
       "source": "Target Grids",
       "context": "rocks::StreamingSourceComponent::targetGrids_ DisplayName"
     },
+    "a06584c5-b0fe-d069-91c3-1b5636dae8ca": {
+      "source": "Default Visualizer Loading Range",
+      "context": "rocks::StreamingSourceComponent::defaultVisualizerLoadingRange_ DisplayName"
+    },
     "a5a65f8c-e7e8-a961-6e7b-dda0c33f1f25": {
       "source": "Streaming Source Component",
       "context": "rocks::StreamingSourceComponent DisplayName"
@@ -55,6 +59,10 @@
     "e74f9c10-b7c8-90cc-b24c-3ed419fc0a5f": {
       "source": "Target State",
       "context": "rocks::StreamingSourceComponent::targetState_ DisplayName"
+    },
+    "fa122bdc-0206-4ec0-e3ad-12b063a6517a": {
+      "source": "Radius drawn in the editor for areas that use the loading range of the grid. It does not change which cells are loaded.",
+      "context": "rocks::StreamingSourceComponent::defaultVisualizerLoadingRange_ Help"
     }
   }
 }

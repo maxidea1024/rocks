@@ -147,6 +147,7 @@ TEST(StaticMeshCookPolyte_LoadsTheCookedData) {
     }
 
     CHECK(clusters == polyte.clusterCount);
+    CHECK(polyte.fallbackError > 0.0f && polyte.fallbackError < 5.0f);
     const uint32 fallback = Triangles(*mesh);
     CHECK(fallback <= SphereTriangles / 4 && fallback >= SphereTriangles / 5);
     CHECK(mesh->renderData.lods[0].sections.Size() == 1 &&
@@ -164,6 +165,7 @@ TEST(StaticMeshCookPolyte_LoadsTheCookedData) {
     mesh = CookAndLoad(scene, processor, whole, wholeLoaded);
     REQUIRE(mesh != nullptr);
     CHECK(mesh->polyte.IsPresent() && Triangles(*mesh) == SphereTriangles);
+    CHECK(mesh->polyte.fallbackError == 0.0f);
 }
 
 // Polyte는 렌더 데이터와 다른 너겟이다. Polyte 설정만 바꾸면 LOD 너겟은 적중하고, 이때 LOD 0을 다시
@@ -206,6 +208,120 @@ TEST(StaticMeshCookPolyte_Nuggets) {
     CookOut back(scene.allocator);
     REQUIRE(scene.Cook(processor, back, nuggets.cache.Get()));
     CHECK(processor.PolyteBuilds() == 4 && SamePackage(first, back));
+}
+
+// Voxelize로 쿠킹한 메시를 로드한다. 설정 여섯은 Voxelize일 때만 너겟의 키에 들고, 틀린 값은 진단을
+// 남기고 실패한다(Docs/Design/Polyte 10.5절).
+TEST(StaticMeshCookPolyte_Voxels) {
+    CookScene scene;
+    REQUIRE(scene.ready && MakePolyteSphere(scene, 76));
+    scene.profile.polyte = true;
+    NuggetScene nuggets(scene.allocator, "static-mesh-cook-voxels");
+    REQUIRE(nuggets.ready);
+    StaticMeshCookProcessor processor;
+    using Settings = VirtualGeometrySettings;
+    const auto change = [&](void (*edit)(Settings&) noexcept) noexcept {
+        return scene.Edit([&](StaticMesh& value) noexcept {
+            edit(value.virtualGeometry);
+            return true;
+        });
+    };
+    const auto cook = [&](CookOut& out) noexcept {
+        return scene.Cook(processor, out, nuggets.cache.Get());
+    };
+    void (*const edits[])(Settings&) noexcept = {
+        [](Settings& value) noexcept { value.voxelLevel = 1; },
+        [](Settings& value) noexcept { value.numRays = 16; },
+        [](Settings& value) noexcept { value.separable = true; },
+        [](Settings& value) noexcept { value.rayBackUp = 1.0f; },
+        [](Settings& value) noexcept { value.voxelNdf = false; },
+        [](Settings& value) noexcept { value.voxelOpacity = true; },
+    };
+
+    // 다른 값이면 여섯 가운데 무엇을 바꿔도 같은 너겟이다.
+    CookOut plain(scene.allocator);
+    REQUIRE(cook(plain));
+    CHECK(processor.PolyteBuilds() == 1);
+    for (const auto edit : edits) {
+        REQUIRE(change(edit));
+    }
+
+    CookOut unused(scene.allocator);
+    REQUIRE(cook(unused));
+    CHECK(processor.PolyteBuilds() == 1 && SamePackage(plain, unused));
+
+    REQUIRE(change([](Settings& value) noexcept {
+        value.shapePreservation = VirtualGeometryShapePreservation::Voxelize;
+        value.voxelLevel = 0;
+        value.numRays = 32;
+        value.separable = false;
+        value.rayBackUp = 0.0f;
+        value.voxelNdf = true;
+        value.voxelOpacity = false;
+    }));
+    uint64 builds = processor.PolyteBuilds();
+    CookOut voxelized(scene.allocator);
+    REQUIRE(cook(voxelized));
+    CHECK(processor.PolyteBuilds() == ++builds);
+    for (const auto edit : edits) {
+        REQUIRE(change(edit));
+        CookOut out(scene.allocator);
+        REQUIRE(cook(out));
+        CHECK(processor.PolyteBuilds() == ++builds);
+    }
+
+    // 광선 수는 맞춘 값이 키다.
+    REQUIRE(change([](Settings& value) noexcept { value.numRays = 9; }));
+    CookOut rounded(scene.allocator);
+    REQUIRE(cook(rounded));
+    CHECK(processor.PolyteBuilds() == builds);
+
+    // 너겟에서 온 것도 로드한 것도 같은 수를 가진다. 대체 메시는 삼각형이다.
+    CookOut out(scene.allocator);
+    Loaded loaded;
+    const StaticMesh* const mesh = CookAndLoad(scene, processor, out, loaded);
+    const Package* const package = scene.LoadedPackage(loaded);
+    REQUIRE(mesh != nullptr && package != nullptr);
+    CHECK(SamePackage(rounded, out));
+    const MeshPolyte& polyte = mesh->polyte;
+    REQUIRE(polyte.IsPresent());
+    CHECK(polyte.HasVoxels() && polyte.voxelClusterCount < polyte.clusterCount);
+    CHECK(polyte.triangleCount == SphereTriangles);
+    CHECK(Triangles(*mesh) != 0 && Triangles(*mesh) <= SphereTriangles / 4);
+    uint32 bricks = 0;
+    for (const BulkDataRef& ref : polyte.pages) {
+        Array<uint32> words(scene.allocator);
+        REQUIRE(ReadWords(*package, ref, words));
+        auto page = PolytePageView::Open(words.View(), polyte.sectionCount);
+        REQUIRE(page);
+        for (uint32 index = 0; index < page.Value().ClusterCount(); ++index) {
+            const PolytePageCluster cluster = page.Value().Cluster(index);
+            bricks += cluster.brickCount;
+            // voxelNdf는 끄고 voxelOpacity는 켰다.
+            CHECK(cluster.brickCount == 0 || (!cluster.voxelRoughness && cluster.voxelCoverage));
+        }
+    }
+
+    CHECK(bricks != 0 && bricks == polyte.brickCount);
+
+    void (*const breaks[])(Settings&) noexcept = {
+        [](Settings& value) noexcept { value.voxelLevel = -1; },
+        [](Settings& value) noexcept {
+            value.voxelLevel = 1;
+            value.numRays = -1;
+        },
+        [](Settings& value) noexcept {
+            value.numRays = 16;
+            value.rayBackUp = -1.0f;
+        },
+        [](Settings& value) noexcept { value.rayBackUp = mesh_source_test::TestInfinity(); },
+    };
+    for (const auto edit : breaks) {
+        REQUIRE(change(edit));
+        CookOut failed(scene.allocator);
+        CHECK(!cook(failed) && failed.failure.code == AssetDiagnosticCode::InvalidSetting &&
+              failed.failure.error == ErrorCode::InvalidArgument);
+    }
 }
 
 // 섹션 정보와 머티리얼 슬롯은 대체 메시에도 남는다.

@@ -42,6 +42,29 @@ inline constexpr rocks::usize MaxChildArguments = 64;
 ChildRun RunChild(rocks::Span<const rocks::platform::ProcessArgument> arguments, char* errorText,
                   rocks::usize errorCapacity) noexcept;
 
+// 화면 검사가 기준으로 삼는 이 플랫폼의 backend다: Windows는 D3D12, macOS는 Metal, 그 밖은
+// Vulkan이다.
+// `--graphics`의 값과 같은 이름이다.
+const char* MainScreenGraphics() noexcept;
+
+// `--graphics=<MainScreenGraphics()>`다.
+rocks::platform::ProcessArgument MainScreenGraphicsArgument() noexcept;
+
+// 검사 목록은 Windows의 이름으로 적는다. "d3d12"는 이 플랫폼의 기준 backend로 바꾸고, 다른 것은
+// Windows 에서만 그대로 돌려준다. 이 플랫폼에서 돌지 않는 것은 null이다.
+const char* ListedScreenGraphics(const char* listed) noexcept;
+
+// 목록에 적은 실행을 이 플랫폼의 것으로 바꾼 것이다. 이름 앞의 backend도 함께 바뀐다.
+struct ListedScreenRun {
+    char name[64] = {};
+    char graphics[32] = {};
+    // 이 플랫폼에서 돈다.
+    bool isHere = false;
+};
+
+// name은 `<backend>` 또는 `<backend>-<까닭>`이고 graphics는 `--graphics=<backend>`다.
+ListedScreenRun ResolveListedScreenRun(const char* name, const char* graphics) noexcept;
+
 // path의 PNG를 RGBA8로 읽는다. 파일이 없거나 RGBA8이 아니면 거짓이다.
 bool LoadPng(rocks::Allocator& allocator, const char* path,
              rocks::raster::DecodeResult& out) noexcept;

@@ -54,6 +54,8 @@ inline constexpr uint64 EditorPickReadbackTag = 0x4B434950u;
 inline constexpr uint32 EditorPickMaxElementProxies = 1u << 20;
 // EditorPickResult::sections에서 섹션이 없는 칸(빈 칸·편집 요소)의 값이다.
 inline constexpr uint32 EditorPickNoSection = 0xFFFF'FFFFu;
+// EditorPickResult::lods에서 LOD가 없는 칸의 값이다.
+inline constexpr uint8 EditorPickNoLod = 0xFF;
 
 struct EditorPickRequest {
     // 같은 packet의 에디터 view(ViewDesc::editorView)다.
@@ -86,7 +88,7 @@ ROCKS_RENDERDATA_API uint32 EditorPickResultHeight(uint32 capacity) noexcept;
 struct EditorPickResult {
     explicit EditorPickResult(Allocator& allocator) noexcept
         : instances(allocator), instanceSlots(allocator), elements(allocator), terrains(allocator),
-          sections(allocator) {
+          sections(allocator), lods(allocator) {
     }
 
     uint64 request = 0;
@@ -116,8 +118,9 @@ struct EditorPickResult {
     Array<RenderTerrainId> terrains;
     // 그 칸 인스턴스의 렌더 메시 섹션 번호다(49.10절 SP-RN2d — UE HActor::SectionIndex). Point:
     // instances와 같은 칸 수의 지도(섹션이 없으면 EditorPickNoSection, 비면 섹션 자료 없음), Rect:
-    // 늘 비었다. 렌더 메시는 LOD 하나라 LOD 번호는 없다. 결과가 오는 사이 LOD가 바뀌면 인스턴스가
-    // 다시 추가돼 generation이 다르므로 옛 섹션 번호를 쓰지 않는다.
+    // 늘 비었다. 어느 LOD의 섹션인지는 lods가 말한다. lods에 값이 없는 인스턴스는 컴포넌트가 고른
+    // LOD 하나로 그린 것이다. 결과가 오는 사이 그 LOD가 바뀌어도 인스턴스 id는 그대로일 수 있어,
+    // 렌더 장면이 frame으로 가린다(RenderSceneSubsystem::FindPickedInstanceLod).
     //
     // 사용 예(클릭한 자리의 섹션 — 가운데 칸):
     //   const usize center = static_cast<usize>(clickY - result.origin.y) * result.size.x +
@@ -125,6 +128,9 @@ struct EditorPickResult {
     //   if (center < result.sections.Size() &&
     //       result.sections[center] != EditorPickNoSection) { ... }
     Array<uint32> sections;
+    // 그 칸을 그린 LOD 번호다. 카메라가 인스턴스마다 LOD를 고르는 묶음(55.6절)만 있다. Point:
+    // instances와 같은 칸 수의 지도(없으면 EditorPickNoLod, 비면 LOD 자료 없음), Rect: 늘 비었다.
+    Array<uint8> lods;
     // Point: 점 픽셀에 hit proxy 값이 있었는가(인스턴스·요소 — 해석하지 못한 값도 참이다)와 그
     // 픽셀의 hit proxy 깊이(view 거리 cm — UE SceneDepth, 요소면 요소 깊이)다.
     bool depthValid = false;
@@ -137,10 +143,12 @@ struct EditorPickResult {
 // elements, terrains를 잇는다. 다음이면 InvalidArgument다(할당 실패는 그 오류다):
 //   - 항목 수가 형식 상한(uint32 texel)을 넘는다.
 //   - instanceSlots가 비지 않았는데 instances와 칸 수가 다르거나, null 인스턴스에 자리가 있다.
-//   - Point의 elements·terrains·sections가 비지 않았는데 instances와 칸 수가 다르거나, 한 칸에 두
+//   - Point의 elements·terrains·sections·lods가 비지 않았는데 instances와 칸 수가 다르거나, 한 칸에
+//   두
 //     종류가 있다.
 //   - 요소 id가 상한 밖(Rect는 0도)이거나, 지형 id가 null(Rect)이거나 마커 비트와 겹친다.
-//   - 인스턴스가 없는 칸에 섹션이 있거나 섹션 번호가 65534를 넘거나, Rect에 sections가 있다.
+//   - 인스턴스가 없는 칸에 섹션이나 LOD가 있거나, 섹션 번호가 65534를 넘거나, LOD 번호가
+//     RenderMaxInstanceLods 이상이거나, Rect에 sections나 lods가 있다.
 //
 // 사용 예(호스트 시험 — 가짜 picking 결과):
 //   EditorPickResult fake(allocator);
@@ -152,9 +160,9 @@ ROCKS_RENDERDATA_API Result<void> EncodeEditorPickResult(const EditorPickResult&
                                                          Array<uint8>& out) noexcept;
 
 // readback blob(결과 텍스처 RGBA8 전체 — Docs/Design/Renderer 49.4·49.8·49.10·45.2.13·55.5절, 형식
-// 5)을 푼다. 요소 generation 항목은 elements로, 지형 마커가 선 항목은 terrains로 간다(Point는 다섯
+// 6)을 푼다. 요소 generation 항목은 elements로, 지형 마커가 선 항목은 terrains로 간다(Point는 여섯
 // 지도를 칸마다 채운다). 실패: magic·형식 번호(앞 형식 포함)·종류·상태·크기·항목 수·요소 id
-// 범위·섹션 값이 맞지 않거나, 지형 항목의 generation이 0이거나, 인스턴스가 아닌 항목에 자리가
+// 범위·섹션과 LOD 값이 맞지 않거나, 지형 항목의 generation이 0이거나, 인스턴스가 아닌 항목에 자리가
 // 있으면 CorruptData, 할당 실패는 그 오류다. 실패하면 out은 바뀌었을 수 있다.
 ROCKS_RENDERDATA_API Result<void> DecodeEditorPickResult(Span<const uint8> bytes,
                                                          EditorPickResult& out) noexcept;

@@ -264,6 +264,22 @@ void AnimationCompositionDraft::FitSections(State& state, double length) const n
     }
 }
 
+void AnimationCompositionDraft::FollowTimeStretchCurve(State& state) noexcept {
+    if (state.timeStretchCurveId == AnimationCurveDraft::NoId) {
+        return;
+    }
+
+    for (uint32 index = 0; index < state.curves.CurveCount(); ++index) {
+        if (state.curves.CurveId(index) == state.timeStretchCurveId) {
+            state.timeStretchCurve = state.curves.Curve(index)->name;
+            return;
+        }
+    }
+
+    state.timeStretchCurve = Name{};
+    state.timeStretchCurveId = AnimationCurveDraft::NoId;
+}
+
 Result<void> AnimationCompositionDraft::CompactClips(State& state) const noexcept {
     constexpr uint32 Unused = NumericLimits<uint32>::Max();
     const usize count = state.clips.Size();
@@ -391,6 +407,7 @@ Result<void> AnimationCompositionDraft::Finish() noexcept {
     }
 
     next.events.Sort();
+    FollowTimeStretchCurve(next);
     if (auto compacted = CompactClips(next); !compacted) {
         return compacted;
     }

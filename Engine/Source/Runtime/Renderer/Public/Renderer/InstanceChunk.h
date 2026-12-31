@@ -28,6 +28,8 @@ struct InstanceChunk {
     Vec3 localMax;
     // 가장 큰 인스턴스의 world 경계 구 반지름(cm)이다.
     float largestRadius = 0.0f;
+    // 가장 작은 인스턴스의 반지름(cm)이다. LOD를 인스턴스마다 고르는 묶음만 갖는다(55.6절).
+    float smallestRadius = 0.0f;
 };
 
 } // namespace rocks::render

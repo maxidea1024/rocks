@@ -171,7 +171,7 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
    - **Post Process Overrides.** 바탕이 후처리 도메인일 때만 보이고 처음에는 접힌 채다. Blendable Location, Blendable Priority, User Scene Texture Inputs 묶음(이름마다 새 이름 한 줄), User Scene Texture Output 순이다.
    - Material Property Overrides의 줄은 Optional이다. 끈 줄에는 부모의 값이 보인다. 지금 Inspector는 빈 Optional에 값을 보이지 않으므로, 이 분류는 대리 객체로 짓는다.
    - Subsurface Profile, Specular Profile, Toon Profile은 바탕이 그 표면을 쓸 때만 보인다. Specular와 Toon은 그래프에 profile이 없어도 자기나 조상이 profile로 덮었으면 보인다(UE `ShouldShowSpecularProfile`·`ShouldShowToonProfile`). 안 보이면 남은 override를 끌 수 없다. None으로 덮은 것은 치지 않는다.
-   - 끝에 Polyte Override Material이다(`virtualizedGeometryOverride`, UE Nanite Override Material).
+   - 끝에 Polyte Override Material이다(`overrideVirtualizedGeometry`와 `virtualizedGeometryOverride`, UE Nanite Override Material). 다른 속성과 달리 Soft 참조라 새 값을 쓰기 전에 에셋을 열어 머티리얼인지 본다. 머티리얼이 아니면 쓰지 않고 앞 값으로 돌린다. 지워진 에셋은 막지 않는다.
    - **줄의 모양.** 이름은 파라미터의 이름이다(겹치면 MED104). 툴팁은 "설명, 빈 줄 없이 다음 줄에 Found in: 경로"다. 함수 안의 파라미터면 호출 경로가 한 줄 더 있다. 슬라이더는 노드의 최댓값이 최솟값보다 클 때만 범위를 갖는다. 벡터와 마스크의 성분은 노드가 준 채널 이름으로 보인다. 텍스처의 채널 이름은 이름 아래에 적는다. 커브 atlas의 행은 그 atlas의 커브만 고를 수 있다. 사용 대상의 이름은 표로 정한다("Skeletal Mesh", "Morph Targets"). 표에 없는 정점 입력은 제 이름이다. 줄을 저장하는 이름은 파라미터의 키라서 이름을 바꿔도 펼침이 남는다. 레이어의 파라미터는 Layer Parameters 탭(15.8절)에만 있다.
    - Inspector에 더하는 것: 필드 행 뒤에 오는 맞춤 줄, 처음에 접힌 분류, 흐린 이름, 이름 아래 글(RocksStrata 29장 ST6d13).
    - 새 필드가 필요한 것: Refraction Depth Bias(`MaterialTraitOverrides::refractionDepthBias`), Enumeration Objects. 앞의 것은 바탕이 굴절을 쓰는 반투명일 때만 보인다. 셰이더에 상수로 들어가므로 static 변형을 만든다. 뒤의 것은 Rocks의 열거 파라미터가 노드에 열거를 갖고 있어 두지 않는다.

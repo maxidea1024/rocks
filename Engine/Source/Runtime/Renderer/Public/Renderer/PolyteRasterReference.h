@@ -8,7 +8,8 @@
 #include <ShaderCore/ShaderParameterTypes.h>
 
 // Polyte 래스터의 CPU 기준이다(Docs/Design/Polyte 5.5절·7.2절 — 셰이더는 Polyte/PolyteRaster*.rsf).
-// 배정밀도로 계산한다. 시험과 진단에만 쓴다.
+// 배정밀도로 계산한다. voxel cluster의 brick도 같은 방식으로 그리고 견준다(10.6.3절). 시험과
+// 진단에만 쓴다.
 namespace rocks::render {
 
 // GPU 버퍼의 CPU 사본이다.
@@ -36,11 +37,13 @@ struct PolyteRasterReferenceInputs {
 struct PolyteRasterMismatch {
     // 무엇인가가 그려진 픽셀이다.
     uint32 covered = 0;
-    // 가리키는 삼각형이 없거나, 그 픽셀을 덮지 않거나, 버려야 할 삼각형이다.
+    // covered 가운데 voxel cluster의 brick을 가리키는 픽셀이다.
+    uint32 voxels = 0;
+    // 가리키는 삼각형이나 brick이 없거나, 그 픽셀을 덮지 않거나, 버려야 할 삼각형이다.
     uint32 wrongSurface = 0;
-    // 삼각형은 맞지만 깊이가 다르다.
+    // 삼각형이나 brick은 맞지만 깊이가 다르다.
     uint32 wrongDepth = 0;
-    // 더 앞에 있는 삼각형을 놓쳤다.
+    // 더 앞에 있는 삼각형이나 voxel을 놓쳤다.
     uint32 missing = 0;
 
     bool IsMatch() const noexcept {
@@ -48,7 +51,7 @@ struct PolyteRasterMismatch {
     }
 };
 
-// 픽셀 중심을 덮는 가장 앞의 삼각형을 out(view 크기의 행 차례)에 적는다. 부호화는
+// 픽셀 중심을 덮는 가장 앞의 삼각형이나 voxel을 out(view 크기의 행 차례)에 적는다. 부호화는
 // Shared/PolyteVisibilityLayout.h다. 오류: 크기가 다르면 InvalidArgument, 표의 번호가 범위를
 // 벗어나거나 page가 깨졌으면 CorruptData, 할당 실패.
 ROCKS_RENDERER_API Result<void> DrawPolyteReference(const PolyteRasterReferenceInputs& inputs,

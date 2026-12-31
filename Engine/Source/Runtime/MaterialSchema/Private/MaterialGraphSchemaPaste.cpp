@@ -13,6 +13,7 @@
 #include <NodeGraph/GraphIdMapping.h>
 #include <NodeGraph/GraphIdSource.h>
 #include <NodeGraph/GraphReadView.h>
+#include <NodeGraph/GraphPasteContext.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <NodeGraph/NodePropertyWriter.h>
 #include <NodeGraph/UniqueNodeName.h>
@@ -133,7 +134,7 @@ Result<void> RedirectPastedUsage(const MaterialNodeDefinition& definition,
 
 Result<void>
 MaterialGraphSchema::AdjustPastedNodes(const nodegraph::GraphReadView& view,
-                                       Span<const nodegraph::GraphIdMapping> ids,
+                                       const nodegraph::GraphPasteContext& context,
                                        nodegraph::GraphIdSource& source, Allocator& allocator,
                                        Span<nodegraph::GraphNode> nodes) const noexcept {
     for (nodegraph::GraphNode& node : nodes) {
@@ -143,7 +144,7 @@ MaterialGraphSchema::AdjustPastedNodes(const nodegraph::GraphReadView& view,
         }
 
         if (auto redirected =
-                RedirectPastedUsage(*definition, ids, allocator, node.properties.bytes);
+                RedirectPastedUsage(*definition, context.ids, allocator, node.properties.bytes);
             !redirected) {
             return redirected;
         }

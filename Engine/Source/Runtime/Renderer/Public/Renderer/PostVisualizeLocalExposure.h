@@ -39,8 +39,8 @@ inline constexpr double LocalExposureVisualizeStripePeriod = 32.0;
 // Overview 칸 격자(UE MaxTilesX·MaxTilesY 4)와 칸 수 상한(Fusion 여섯)이다.
 inline constexpr int32 VisualizeBufferTilesPerSide = 4;
 inline constexpr uint32 LocalExposureOverviewMaxTiles = 6;
-// 칸 테두리(UE PostProcessVisualizeBuffer.usf Border1 10·Border2 8 — 칸 안쪽 Border1 사각형까지 거리
-// d로 d > Border2면 흐려지고 d > Border1이면 투명)다.
+// 칸 테두리(UE PostProcessVisualizeBuffer.usf Border1 10·Border2 8 — 칸 안쪽 Border1 사각형까지
+// 거리 d로 d > Border2면 흐려지고 d > Border1이면 투명)다.
 inline constexpr int32 VisualizeBufferBorderInset = 10;
 inline constexpr int32 VisualizeBufferBorderFade = 8;
 // 칸 이름 위치(UE TileLabel — x = 8 + tx × 폭, y = (ty + 1) × 높이 − 19)와 색(노랑)이다.
@@ -73,9 +73,8 @@ ROCKS_RENDERER_API IntVec2 VisualizeBufferTileSize(IntVec2 outputSize) noexcept;
 // 배율), "Thresholds (H=%.2f / S=%.2f)", Fusion "Shadows"·"Base"·"Highlights"·"Weights", 아니면
 // "Base Luminance"·"Detail Luminance"). 값은 float로 바꾼 뒤 C printf %.2f와 같은 10진
 // 반올림이다. 넣은 줄 수를 돌려준다.
-ROCKS_RENDERER_API uint32 AddLocalExposureOverviewLabels(PostCanvasText& canvas,
-                                                         IntVec2 outputSize,
-                                                         const LocalExposureParameters& local) noexcept;
+ROCKS_RENDERER_API uint32 AddLocalExposureOverviewLabels(
+    PostCanvasText& canvas, IntVec2 outputSize, const LocalExposureParameters& local) noexcept;
 
 // 칸 안 픽셀(칸 왼쪽 위 기준)의 테두리 거리다(UE ComputeDistanceToRect — 칸 안쪽 Border1 사각형까지
 // 유클리드 거리, 안이면 0).

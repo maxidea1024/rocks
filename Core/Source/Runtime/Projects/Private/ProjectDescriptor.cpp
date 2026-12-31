@@ -10,8 +10,8 @@ namespace rocks {
 
 namespace {
 
-constexpr StringView ProjectKeys[] = {"fileVersion", "engineVersion", "engineAssociation",
-                                      "description", "modules",       "plugins",
+constexpr StringView ProjectKeys[] = {"fileVersion",    "engineVersion", "engineAssociation",
+                                      "description",    "modules",       "plugins",
                                       "targetPlatforms"};
 // engineVersion 각 자리의 최대값이다(C# ushort).
 constexpr uint32 MaxEngineVersionPart = 65535;
@@ -127,7 +127,8 @@ bool ProjectDescriptor::ReadContent() noexcept {
     const JsonValue root = document_.Root();
     StringView engineText;
     if (!reader.RequireKeys(root, "project", Span<const StringView>(ProjectKeys)) ||
-        !reader.ReadFileVersion(root) || !reader.RequiredString(root, "engineVersion", engineText)) {
+        !reader.ReadFileVersion(root) ||
+        !reader.RequiredString(root, "engineVersion", engineText)) {
         return failed();
     }
 

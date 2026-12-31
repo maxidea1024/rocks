@@ -5,7 +5,9 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <D3D12Graphics/D3D12Device.h>
+#include <DxgiGraphics/DxgiAdapter.h>
 #include <DxgiGraphics/DxgiSwapChain.h>
+#include <Graphics/CountedDeviceMemory.h>
 #include <Graphics/DeviceOwnership.h>
 #include <Graphics/FenceTimeline.h>
 #include <Graphics/GpuPageAllocator.h>
@@ -200,6 +202,8 @@ struct BufferRecord {
     // placed 버퍼(CreatePlacedBuffer)면 그 transient heap이다. 메모리는 heap 소유이고, 회수 뒤
     // heap의 placed 수를 줄인다(GX12).
     SlotHandle heap;
+    // 차지하는 장치 메모리다. placed 버퍼는 heap이 세므로 비어 있다.
+    CountedDeviceMemory counted;
 };
 
 // 버퍼 view(GX2)다. 버퍼 자원 참조를 쥐므로 버퍼를 먼저 놓아도 산다. descriptor는 CPU 전용
@@ -286,6 +290,8 @@ struct TextureRecord {
     // placed 텍스처(CreatePlacedTexture)면 그 transient heap이다(BufferRecord::heap, view는 비어
     // 있다).
     SlotHandle heap;
+    // 차지하는 장치 메모리다. placed 텍스처와 view는 비어 있다.
+    CountedDeviceMemory counted;
 };
 
 // 기록에서 되찾은 텍스처 설정이다(공용 검사에 넘긴다 — 용도와 샘플러는 넣지 않는다).
@@ -461,6 +467,8 @@ struct Retired {
     // placed 자원·placed 버퍼 view의 heap이다. 자원을 놓은 뒤 heap의 placed 수를 줄인다
     // (ReleasePlacement, GX12).
     SlotHandle heap;
+    // 이 기록이 사라질 때 장치 메모리의 합에서 빠진다.
+    CountedDeviceMemory counted;
 };
 
 // transient heap 안 placed 자원 하나의 구간과 aliasing 활성 여부다(GX12). 획득이 자원을 활성으로
@@ -487,6 +495,7 @@ struct TransientHeapRecord {
     bool retirePending = false;
     // 살아 있는(Retire 전) placed 자원의 구간이다.
     Array<PlacedRange> ranges;
+    CountedDeviceMemory counted;
 };
 
 // 고정 용량 descriptor 힙의 빈 칸 관리다.
@@ -900,6 +909,10 @@ public:
     CreateTransientHeap(const TransientHeapDesc& desc) noexcept override;
     void RetireTransientHeap(TransientHeapHandle heap) noexcept override;
     // 스레드 안전하다(장치 생성 뒤 바뀌지 않는 표와 GetResourceAllocationInfo만 쓴다).
+    Result<uint64> TextureAllocationBytes(const TextureDesc& desc) const noexcept override;
+    DeviceMemoryUsage QueryMemoryUsage() const noexcept override;
+    uint64 QueryMemoryBudget() const noexcept override;
+
     Result<TransientPlacement> GetTexturePlacement(const TextureDesc& desc) const noexcept override;
     Result<TransientPlacement> GetBufferPlacement(const BufferDesc& desc) const noexcept override;
     Result<TextureHandle> CreatePlacedTexture(TransientHeapHandle heap, uint64 offset,
@@ -924,6 +937,9 @@ private:
 
     // CreateTexture와 placement 질의가 함께 쓰는 desc 검사다(잠금 밖, 스레드 안전).
     TextureDescCheck CheckTextureDesc(const TextureDesc& desc, usize pixelBytes) const noexcept;
+
+    // 자원이 committed로 차지하는 바이트를 센다(잠금과 상관없다).
+    CountedDeviceMemory CountMemory(const D3D12_RESOURCE_DESC& resource, bool isStreamed) noexcept;
 
     // 텍스처 desc의 D3D12 자원 설정이다(committed·placed·placement 질의가 같은 값을 쓴다).
     static D3D12_RESOURCE_DESC TextureResourceFor(const TextureDesc& desc) noexcept;
@@ -1337,15 +1353,15 @@ private:
     // 모든 D3D 인터페이스는 IUnknown을 단일 상속하므로 포인터 변환이 안전하다.
     // heap은 placed 자원·view의 transient heap이다(회수 뒤 ReleasePlacement).
     template <class T>
-    void Defer(ComRef<T>&& object, int64 srv, int64 rtv, int64 dsv = -1,
-               SlotHandle heap = {}) noexcept {
+    void Defer(ComRef<T>&& object, int64 srv, int64 rtv, int64 dsv = -1, SlotHandle heap = {},
+               CountedDeviceMemory&& counted = {}) noexcept {
         ComRef<IUnknown> unknown;
         unknown.Attach(object.Detach());
-        RetireObject(Move(unknown), srv, rtv, dsv, heap);
+        RetireObject(Move(unknown), srv, rtv, dsv, heap, Move(counted));
     }
 
     void RetireObject(ComRef<IUnknown>&& object, int64 srv, int64 rtv, int64 dsv = -1,
-                      SlotHandle heap = {}) noexcept;
+                      SlotHandle heap = {}, CountedDeviceMemory&& counted = {}) noexcept;
 
     // 살아 있는 자원이 모두 retire되어도 목록이 자라지 않도록 용량을 확보한다. Retire가 할당 실패로
     // GPU 사용 중인 자원을 놓는 경로를 없앤다.
@@ -1502,6 +1518,9 @@ private:
     Result<NativeCommands> BeginNativeCommands() noexcept override;
     void EndNativeCommands() noexcept override;
 
+    // 만든 자원이 차지하는 장치 메모리다(QueryMemoryUsage). 자원 기록들이 가리키므로 표보다 먼저
+    // 선언한다.
+    DeviceMemoryCounter memoryCounter_;
     String adapterName_;
     String lastError_;
     SlotArray<BufferRecord> buffers_;
@@ -1527,6 +1546,7 @@ private:
     // AnisotropicPoint를 AnisotropicLinear로 만든 일을 로그에 남겼다(한 번만).
     bool anisotropicPointReported_ = false;
     ComRef<IDXGIFactory4> factory_;
+    ComRef<IDXGIAdapter1> adapter_;
     dxgi::DisplayQuery displays_;
     // 수직 동기화를 끈 표시가 화면 갱신을 기다리지 않아도 된다(IDXGIFactory5).
     bool allowTearing_ = false;

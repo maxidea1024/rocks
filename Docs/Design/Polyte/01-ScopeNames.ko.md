@@ -13,7 +13,9 @@
 | 스킨 메시 | PY11([8장](08-Skinned.ko.md)) |
 | 변위 tessellation | PY12([9장](09-Displacement.ko.md)) |
 | 스플라인 메시 | 그린다(Renderer 56.10절 CM6b5) |
-| voxel, assembly, 반투명 | PY14–PY16(1.4절) |
+| voxel | PY14([10장](10-Voxel.ko.md)) |
+| 조립 메시(assembly) | PY15([11장](11-Assembly.ko.md)) |
+| 반투명 | PY16(1.4절) |
 
 | 넣지 않는 것 | 이유 |
 |---|---|
@@ -47,7 +49,7 @@
 4. 컴포넌트: `disallowNanite`·`forceDisableNanite`가 거짓이다.
 5. 머티리얼(모든 섹션): 도메인 Surface, 블렌드 Opaque 또는 Masked, 셰이딩 모델에 Single Layer Water가 없고, 하늘(Is Sky) 머티리얼이 아니다. 하늘은 Rocks에서 자기 pass로 그리기 때문이다(UE 조건에는 없는 이름 붙인 차이). 머티리얼이 아직 준비되지 않은 섹션이 있으면 준비될 때까지 거짓이다. Masked는 `render.polyte.allow_masked`(기본 켬)이거나 컴포넌트의 `forceNaniteForMasked`가 참이다.
 
-`virtualizedGeometryOverride` 머티리얼이 있으면 Polyte로 그릴 때 그 머티리얼을 쓴다(UE `NaniteOverrideMaterial`). 5번 판정도 그 머티리얼로 한다.
+`virtualizedGeometryOverride` 머티리얼이 있으면 Polyte로 그릴 때 그 머티리얼을 쓴다(UE `NaniteOverrideMaterial`). 5번 판정도 그 머티리얼로 한다. 자세한 규칙은 [12장](12-MaterialOverride.ko.md)이다.
 
 한 view에서 어떤 인스턴스가 Polyte인지는 view와 무관한 조건(1·3·4·5)과 view 조건(2)으로 나눈다. 같은 프레임에 Deferred view는 Polyte로, Forward+ view는 대체 메시로 같은 인스턴스를 그릴 수 있다. 그래서 GPU Scene 항목에는 두 표현이 함께 있고, CPU 가시성 V1과 보통 메시 그리기 목록은 view마다 Polyte 인스턴스를 뺀다.
 
@@ -58,8 +60,8 @@
 | 항목 | 전제 |
 |---|---|
 | 변위 tessellation | [9장](09-Displacement.ko.md). 변위 텍스처를 빌드 때 굽는 `DisplacementMaps`도 PY12f에서 한다 |
-| Voxel(`Voxelize`) | brick 인코딩과 래스터. 그 전에는 `Voxelize` 설정을 `PreserveArea`로 빌드하고 Info를 한 번 낸다 |
-| Assembly | 인스턴스화된 부품 계층 |
+| Voxel(`Voxelize`) | [10장](10-Voxel.ko.md) |
+| 조립 메시 | [11장](11-Assembly.ko.md) |
 | 반투명 | UE도 기본 끔 |
 | 가상 그림자 | 별도 스펙. Polyte의 다중 view culling(5.2절)이 그 입력이다 |
 

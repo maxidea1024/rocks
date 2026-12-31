@@ -2,14 +2,23 @@
 
 #include "../Private/Composition/AnimationCompositionCommands.h"
 #include "../Private/Composition/AnimationCompositionDropTarget.h"
+#include "../Private/Composition/AnimationCompositionCurveEditing.h"
+#include "../Private/Composition/AnimationCompositionEventEditing.h"
+#include "../Private/Composition/AnimationCompositionRows.h"
 #include "../Private/Composition/AnimationCompositionTracks.h"
+#include "../Private/Curves/AnimationCurveTracks.h"
+#include "../Private/Details/AnimationNamePicker.h"
+#include "../Private/Events/AnimationEventTracks.h"
+#include "../Private/Timeline/AnimationTimelineRowStack.h"
 #include "../Private/Timeline/AnimationTimelineTrackArea.h"
 #include "../Private/Timeline/AnimationTimelineView.h"
 #include "AnimationCompositionEditorTestBench.h"
 
 #include <EditorAnimation/AnimationCompositionEditorIds.h>
+#include <ToolElements/Dialogs/MessageDialog.h>
 #include <ToolElements/Time/TimeScale.h>
 #include <ToolElements/Time/TrackLaneView.h>
+#include <UiFramework/Menus/MenuRow.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 
 // 실제 컴포지션 에셋에 타임라인 화면, 명령, 끌어 놓기를 이은 장면이다(Docs/Design/
@@ -17,16 +26,21 @@
 namespace rocks::editor::animation_composition_commands_test_support {
 
 using namespace animation_composition_editor_test_support;
-using Kind = AnimationCompositionItemKind;
+using Kind = AnimationTimelineItemKind;
 
-// 줄의 번호다: 머리, DefaultSlot, UpperBody.
+// 줄의 번호다: 머리, DefaultSlot, UpperBody, Events 머리, Combat, Curves 머리.
 inline constexpr usize Header = 0;
 inline constexpr usize Base = 1;
 inline constexpr usize Upper = 2;
+inline constexpr usize EventsHeader = 3;
+inline constexpr usize Combat = 4;
+inline constexpr usize CurvesHeader = 5;
 
 struct CommandsBench {
     CommandsBench() noexcept
-        : ownSet(screen.allocator), shell(screen.allocator), tracks(assets.edits) {
+        : ownSet(screen.allocator), shell(screen.allocator), tracks(assets.edits),
+          eventEditing(assets.edits), eventTracks(eventEditing), curveEditing(assets.edits),
+          curveTracks(curveEditing), rows(screen.allocator) {
         TestClipboard::Get().Reset();
         ready = assets.ready && shell.ready && Make();
     }
@@ -45,7 +59,7 @@ struct CommandsBench {
         auto madeCommands = SharedPtr<AnimationCompositionCommands>::TryMake(allocator, allocator);
         auto madeDrops = SharedPtr<AnimationCompositionDropTarget>::TryMake(allocator, allocator);
         auto own =
-            DefineAnimationCompositionCommands(ownSet)
+            DefineAnimationCompositionCommands(ownSet, allocator)
                 ? shell.commands.RegisterSet(AnimationCompositionEditorCommandSetName, ownSet)
                 : Result<CommandSetToken>::Failure(ErrorCode::NotReady);
         if (!madeView || !madeModals || !madeCommands || !madeDrops || !own) {
@@ -60,9 +74,13 @@ struct CommandsBench {
         view->SetOnOptionsChanged(AnimationTimelineView::OptionsHandler::CreateLambda(
             [this](const AnimationTimelineOptions& options) noexcept {
                 tracks.SetTimeDisplay(options.display);
+                eventTracks.SetTimeDisplay(options.display);
+                curveTracks.SetShowsKeys(options.showsCurveKeys);
             }));
-        return view->Initialize({.source = &tracks,
-                                 .listener = &tracks,
+        return ConnectAnimationCompositionRows(rows, assets.edits, tracks, eventTracks,
+                                               curveTracks) &&
+               view->Initialize({.source = &rows,
+                                 .listener = &rows,
                                  .shaper = screen.MakeShaper(),
                                  .platform = BlendWindowBench::Clipboard(),
                                  .preferences = &preferences}) &&
@@ -74,6 +92,11 @@ struct CommandsBench {
     AnimationCompositionWorkspace Workspace() noexcept {
         return {.edits = &assets.edits,
                 .tracks = &tracks,
+                .eventEditing = &eventEditing,
+                .eventTracks = &eventTracks,
+                .curveEditing = &curveEditing,
+                .curveTracks = &curveTracks,
+                .rows = &rows,
                 .packages = &assets.Packages(),
                 .timeline = view,
                 .shaper = screen.MakeShaper(),
@@ -100,7 +123,9 @@ struct CommandsBench {
                     }
                 }),
                 .browseAsset =
-                    AssetHandler::CreateLambda([this](AssetId clip) noexcept { browsed = clip; })};
+                    AssetHandler::CreateLambda([this](AssetId clip) noexcept { browsed = clip; }),
+                .editCurve = Delegate<void(uint32)>::CreateLambda(
+                    [this](uint32 curve) noexcept { editedCurve = Optional<uint32>(curve); })};
     }
 
     // 창이 닫힐 때처럼 부품을 떼고 놓는다.
@@ -151,10 +176,10 @@ struct CommandsBench {
             static_cast<float>((time - range.min) / (range.max - range.min)) * geometry.size.x;
         float y = static_cast<float>(-Lanes().ScrollOffset());
         for (usize above = 0; above < lane; ++above) {
-            y += tracks.LaneAt(above).height;
+            y += rows.LaneAt(above).height;
         }
 
-        return geometry.render.Apply({x, y + tracks.LaneAt(lane).height * height});
+        return geometry.render.Apply({x, y + rows.LaneAt(lane).height * height});
     }
 
     // 트랙의 줄 아래 빈 곳이다.
@@ -168,6 +193,10 @@ struct CommandsBench {
 
     ui::TrackItemId Segment(uint32 track, uint32 index) const noexcept {
         return ToTrackItemId(Kind::Segment, assets.edits.SegmentNumber(track, index));
+    }
+
+    ui::TrackItemId Event(uint32 index) const noexcept {
+        return ToTrackItemId(Kind::Event, assets.edits.EventNumber(index));
     }
 
     ui::TrackItemId Section(uint32 index) const noexcept {
@@ -257,11 +286,34 @@ struct CommandsBench {
         return FindIn<T>(root, skip);
     }
 
-    // 항목의 이름 상자의 가운데(창 좌표)다.
-    Vec2 PlaceOf(ui::TrackItemId id) const noexcept {
-        const auto box = Lanes().NameBox(id);
-        CHECK(box);
-        return Lanes().GetGeometry().render.Apply(box ? (box->min + box->max) * 0.5f : Vec2());
+    // 떠 있는 물음에 답한다. Yes, No 순서다.
+    bool Answer(usize button) noexcept {
+        auto* const dialog = ui::ElementCast<ui::MessageDialog>(modals->content.Get());
+        return modals->isOpen && dialog != nullptr && dialog->ButtonCount() == 2 &&
+               dialog->PressButton(button) && !modals->isOpen && Refresh();
+    }
+
+    // 하위 메뉴 row를 열고 그 안의 이름 목록을 찾는다.
+    AnimationNamePicker* OpenPicker(StringView row) noexcept {
+        ui::MenuRow* const found = Row(row);
+        if (found == nullptr || !found->IsEnabled() || !found->HasSubMenu() ||
+            !found->OpenSubMenuFocused(0) || !screen.Paint()) {
+            return nullptr;
+        }
+
+        return Find<AnimationNamePicker>(view->Parent());
+    }
+
+    // 항목의 이름 상자의 가운데(창 좌표)다. 좁아서 이름이 보이지 않으면 항목의 시작이다.
+    Vec2 PlaceOf(ui::TrackItemId id) noexcept {
+        if (const auto box = Lanes().NameBox(id)) {
+            return Lanes().GetGeometry().render.Apply((box->min + box->max) * 0.5f);
+        }
+
+        ui::TrackItem item;
+        const auto lane = rows.FindItem(id, item);
+        CHECK(lane);
+        return lane ? At(item.start, lane.Value(), 0.5f) : Vec2();
     }
 
     // 초점을 가진 칸의 글을 text로 바꾸고 Enter를 누른다.
@@ -308,6 +360,11 @@ public:
     TestShellCommands shell;
     CommandSetToken ownToken;
     AnimationCompositionTracks tracks;
+    AnimationCompositionEventEditing eventEditing;
+    AnimationEventTracks eventTracks;
+    AnimationCompositionCurveEditing curveEditing;
+    AnimationCurveTracks curveTracks;
+    AnimationTimelineRowStack rows;
     AnimationTimelinePreferences preferences;
     SharedPtr<RecordingModals> modals;
     SharedPtr<AnimationTimelineView> view;
@@ -315,6 +372,7 @@ public:
     SharedPtr<AnimationCompositionDropTarget> drops;
     AssetId opened{};
     AssetId browsed{};
+    Optional<uint32> editedCurve{};
     Text lastNotice;
     int32 notices = 0;
     bool closesOnNotice = false;

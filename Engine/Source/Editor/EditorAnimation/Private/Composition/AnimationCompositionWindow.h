@@ -2,14 +2,24 @@
 
 #include "../Details/AnimationCells.h"
 #include "AnimationCompositionEdits.h"
-#include "AnimationCompositionItem.h"
+#include "../Curves/AnimationCurveTracks.h"
+#include "../Events/AnimationEventTracks.h"
+#include "../Slots/AnimationSlotSaveQuestion.h"
+#include "../Timeline/AnimationTimelineItem.h"
+#include "../Timeline/AnimationTimelineRowStack.h"
+#include "AnimationCompositionCurveEditing.h"
+#include "AnimationCompositionEventEditing.h"
 #include "AnimationCompositionStatus.h"
+#include "AnimationCompositionTimingNumbers.h"
+#include "AnimationCompositionTimingTracks.h"
 #include "AnimationCompositionTracks.h"
+#include "Preview/AnimationCompositionDragFollower.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <Core/Text/Name.h>
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
 #include <EditorFramework/Shell/AssetPickerConfig.h>
@@ -19,11 +29,14 @@
 
 namespace rocks::ui {
 
+class CommandList;
+class CommandSet;
 class DockManager;
 class Element;
 class MenuBuilder;
 class TextShaper;
 class ToolBarBuilder;
+struct TrackHit;
 class UiTimer;
 
 } // namespace rocks::ui
@@ -34,12 +47,21 @@ class AnimationCompositionCommands;
 class AnimationCompositionDetails;
 class AnimationCompositionDropTarget;
 class AnimationCompositionItemDetails;
+class AnimationCompositionPreview;
+class AnimationCompositionSectionsPanel;
+class AnimationCurveEditorPanel;
+class AnimationSlotManagerPanel;
 struct AnimationCompositionWorkspace;
+struct AnimationTimelineOptions;
+class AnimationSkeletonPreferences;
+class AnimationSkeletonTreeTab;
 class AnimationTimelinePreferences;
 class AnimationTimelineView;
 class AssetEditorWindow;
 class AssetKindRegistry;
 class EditorAssetSession;
+class EditorViewportModuleApi;
+class PreviewSceneTab;
 class ShellAssetBrowsing;
 class ShellExtensions;
 struct PanelSelfCheckContext;
@@ -53,11 +75,18 @@ struct AnimationCompositionWindowArgs {
     ui::Platform platform{};
     // 붙을 곳과 시간의 표시다. 열린 창이 나눠 쓴다.
     AnimationTimelinePreferences* preferences = nullptr;
+    // DefineAnimationCompositionCommands를 한 셋이다.
+    SharedPtr<ui::CommandSet> commandSet{};
+    // 미리 보기의 조명 설정을 맡은 모듈이다. 없으면 Preview Scene Settings 탭이 없다.
+    EditorViewportModuleApi* viewports = nullptr;
+    // 스켈레톤 보기의 사용자 설정이다. 없으면 처음 값만 보이고 고칠 수 없다.
+    AnimationSkeletonPreferences* skeletons = nullptr;
 };
 
 // 컴포지션 편집기 창의 내용이다(Docs/Design/AnimationComposition 13.3, 13.14절 — UE
-// FAnimationEditor). 독 영역에 Asset Details, 타임라인, 고른 것의 Details, 놓을 수 있는 클립의
-// Asset Browser를 두고 편집 클래스와 트랙을 잇는다. UI 스레드 전용이다.
+// FAnimationEditor). 독 영역에 미리 보기, 타임라인과 재생 줄, Asset Details, 고른 것의 Details,
+// Preview Scene Settings, 놓을 수 있는 클립의 Asset Browser, Composition Sections를 두고 편집
+// 클래스와 트랙을 잇는다. Curve Editor와 Slot Manager 탭은 처음에 닫혀 있다. UI 스레드 전용이다.
 //
 // 수명: 독 영역과 탭 내용은 셸 창이 쥔다. 이 객체는 host가 부를 release가 쥐고, 그 뒤 부서진다.
 //
@@ -86,7 +115,8 @@ public:
 
     // 상태 아이콘을 더한다. 놓였으면 아무것도 더하지 않는다.
     Result<void> FillToolBar(ui::ToolBarBuilder& bar) noexcept;
-    // 재생할 수 없는 컴포지션이면 알린 뒤 저장하게 한다(AssetEditorContent::confirmSave).
+    // 재생할 수 없는 컴포지션이면 알리고, 쓰는 슬롯이 스켈레톤의 파일에 아직 없으면 그것을 먼저
+    // 저장할지 묻는다(AssetEditorContent::confirmSave).
     Result<void> AskBeforeSave(AssetEditorCloseReply&& reply) noexcept;
 
     const SharedPtr<ui::DockManager>& Docks() const noexcept {
@@ -101,6 +131,18 @@ public:
         return tracks_;
     }
 
+    AnimationEventTracks& EventTracks() noexcept {
+        return eventTracks_;
+    }
+
+    AnimationCompositionTimingTracks& TimingTracks() noexcept {
+        return timingTracks_;
+    }
+
+    AnimationTimelineRowStack& Rows() noexcept {
+        return rows_;
+    }
+
     // Build가 성공한 뒤에만 부른다.
     AnimationTimelineView& Timeline() const noexcept {
         return *timeline_;
@@ -111,11 +153,45 @@ public:
         return commands_.Get();
     }
 
+    // 창 전체가 듣는 명령 목록이다(미리 보기의 재생). 놓은 뒤에는 모든 명령이 꺼져 있다.
+    const SharedPtr<ui::CommandList>& WindowCommands() const noexcept {
+        return windowCommands_;
+    }
+
+    const SharedPtr<AnimationCompositionPreview>& Preview() const noexcept {
+        return preview_;
+    }
+
+    // Skeleton Tree 탭이다. Release 뒤에도 요소는 남지만 비어 있다.
+    AnimationSkeletonTreeTab* SkeletonTree() const noexcept {
+        return skeletonTree_.Get();
+    }
+
+    // Composition Sections 탭의 내용이다. 요소는 Release 뒤에도 남는다.
+    const SharedPtr<AnimationCompositionSectionsPanel>& Sections() const noexcept {
+        return sections_;
+    }
+
+    // Curve Editor 탭의 내용이다. 요소는 Release 뒤에도 남는다.
+    const SharedPtr<AnimationCurveEditorPanel>& CurveEditor() const noexcept {
+        return curveEditor_;
+    }
+
+    // Slot Manager 탭의 내용이다. 요소는 Release 뒤에도 남는다.
+    const SharedPtr<AnimationSlotManagerPanel>& SlotManager() const noexcept {
+        return slotManager_;
+    }
+
+    // 저장 전의 물음이다.
+    AnimationSlotSaveQuestion& SaveQuestion() noexcept {
+        return saveQuestion_;
+    }
+
     // Release 뒤에는 Empty다.
     AnimationCompositionStatus Status() noexcept;
 
-    // 문제가 있는 자리로 간다(13.14.9절). 세그먼트와 섹션은 고르고 첫째가 보이게 옮긴다. 줄은
-    // 보이게 넘긴다. 고칠 자리가 없으면 아무 일도 하지 않고, 나머지는 Asset Details를 보인다.
+    // 문제가 있는 자리로 간다(13.14.9절). 세그먼트와 섹션과 이벤트는 고르고 첫째가 보이게 옮긴다.
+    // 줄은 보이게 넘긴다. 고칠 자리가 없으면 아무 일도 하지 않고, 나머지는 Asset Details를 보인다.
     void ShowProblem(const AnimationCompositionProblem& problem) noexcept;
 
     // 프레임마다 하는 일이다(시험이 바로 부른다): 길이와 상태와 클립 목록을 에셋에 맞춘다.
@@ -127,10 +203,43 @@ public:
 
 private:
     Result<void> BuildTimeline(const AnimationCompositionWindowArgs& args) noexcept;
+    // 타임라인의 Options로 고른 것을 줄에 넘긴다.
+    void ApplyTimelineOptions(const AnimationTimelineOptions& options) noexcept;
+    Result<void> BuildCurveEditor(const AnimationCompositionWindowArgs& args) noexcept;
+    // Curve Editor를 열거나 앞으로 가져와 커브를 보인다.
+    void EditCurve(uint32 curve) noexcept;
+    Result<void> BuildSlotManager(const AnimationCompositionWindowArgs& args) noexcept;
+    // Slot Manager를 열거나 앞으로 가져와 슬롯을 고른다. None이면 고르지 않는다.
+    void OpenSlotManager(Name slot) noexcept;
+
+    // ---- 미리 보기(AnimationCompositionWindowPreview.cpp) ----
+
+    Result<void> BuildPreview(const AnimationCompositionWindowArgs& args) noexcept;
+    // Skeleton Tree 탭을 등록한다.
+    Result<void> BuildSkeletonTree(const AnimationCompositionWindowArgs& args,
+                                   ui::DockManager& area) noexcept;
+    Result<void> BuildPreviewScene(const AnimationCompositionWindowArgs& args,
+                                   ui::DockManager& area) noexcept;
+    void ConnectPreviewScene() noexcept;
+    // 명령을 지은 뒤에 부른다.
+    Result<void> BuildSections() noexcept;
+    // 타임라인에서 누른 섹션을 미리 본다.
+    void OnItemClicked(const ui::TrackHit& hit) noexcept;
+    // 미리 보기를 문서에 맞추고 그 시간을 눈금에 보인다.
+    void UpdatePreview() noexcept;
+    void ShowPreviewTime() noexcept;
+    // 문서의 길이와 frame rate를 눈금에 준다.
+    void UpdateTimeline() noexcept;
+    // 타임라인과 미리 보기가 서로 부르지 않게 한다.
+    void DisconnectPreview() noexcept;
+    void ReleasePreview() noexcept;
+
+    // ---- 화면 ----
+
     // 타임라인의 명령, 메뉴, 끌어 놓기다.
     Result<void> BuildCommands(const AnimationCompositionWindowArgs& args) noexcept;
     AnimationCompositionWorkspace MakeWorkspace(const ui::Platform& platform) noexcept;
-    // 에셋의 속성 화면과, 고른 섹션과 세그먼트의 속성 화면이다.
+    // 에셋의 속성 화면과, 고른 섹션과 세그먼트와 이벤트의 속성 화면이다.
     Result<void> BuildDetails(const AnimationCompositionWindowArgs& args) noexcept;
     // 고른 것과 바뀐 값을 두 속성 화면에 맞춘다.
     void UpdateDetails(bool isChanged) noexcept;
@@ -139,14 +248,13 @@ private:
     void ReleaseDetails() noexcept;
     // 놓을 수 있는 클립만 보이는 에셋 선택기다.
     Result<void> BuildClips() noexcept;
-    Result<void> BuildDocks() noexcept;
+    Result<void> BuildDocks(const AnimationCompositionWindowArgs& args) noexcept;
     Result<void> RegisterTabs(ui::DockManager& area) noexcept;
-    Result<void> PlaceTabs(ui::DockManager& area) noexcept;
+    Result<void> PlaceTabs(const AnimationCompositionWindowArgs& args,
+                           ui::DockManager& area) noexcept;
 
     void StartWatching() noexcept;
     Result<void> FillStatusMenu(ui::MenuBuilder& menu) noexcept;
-    bool HasNotice() const noexcept;
-    usize SegmentTotal() const noexcept;
 
     // 클립의 문제면 그 클립을 쓰는 세그먼트 모두다.
     Result<void> CollectProblemItems(const AnimationCompositionProblem& problem,
@@ -171,7 +279,30 @@ private:
     // 트랙과 화면이 빌린다. 먼저 선언해 나중에 부순다.
     AnimationCompositionEdits edits_;
     AnimationCompositionTracks tracks_;
+    AnimationCompositionEventEditing eventEditing_;
+    AnimationEventTracks eventTracks_;
+    AnimationCompositionCurveEditing curveEditing_;
+    AnimationCurveTracks curveTracks_;
+    AnimationCompositionTimingNumbers timingNumbers_;
+    AnimationCompositionTimingTracks timingTracks_;
+    // 화면이 보이는 소스다.
+    AnimationTimelineRowStack rows_;
+    // 화면이 편집 묶음을 알리는 곳이다. rows_에 전한다.
+    AnimationCompositionDragFollower follower_;
     SharedPtr<AnimationTimelineView> timeline_;
+    SharedPtr<AnimationCurveEditorPanel> curveEditor_;
+    SharedPtr<AnimationSlotManagerPanel> slotManager_;
+    AnimationSlotSaveQuestion saveQuestion_;
+    SharedPtr<AnimationCompositionPreview> preview_;
+    SharedPtr<PreviewSceneTab> previewScene_;
+    SharedPtr<AnimationSkeletonTreeTab> skeletonTree_;
+    SharedPtr<AnimationCompositionSectionsPanel> sections_;
+    SharedPtr<ui::CommandList> windowCommands_;
+    // 눈금에 마지막으로 준 미리 보기의 시간이다. 같으면 다시 주지 않아 눈금만 옮길 수 있다.
+    Optional<double> followedTime_;
+    uint32 followedMoves_ = 0;
+    // 그때의 눈금의 시간이다. 달라졌으면 사용자가 눈금만 옮긴 것이다.
+    double shownTime_ = 0.0;
     SharedPtr<AnimationCompositionCommands> commands_;
     SharedPtr<AnimationCompositionDropTarget> drops_;
     // 두 속성 화면의 칸이다. 화면을 놓기 전에 비운다.

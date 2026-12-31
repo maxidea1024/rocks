@@ -6,6 +6,7 @@
 
 #include <Base/Compiler.h>
 #include <Core/Delegate.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/UniquePtr.h>
@@ -23,8 +24,11 @@
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelEditor/LevelEditorIds.h>
 #include <Localization/Loc.h>
+#include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Application/Commands.h>
+#include <World/Actor.generated.h>
+#include <World/SceneComponent.generated.h>
 #include <World/World.h>
 #include <WorldIntegration/WorldIntegrationTypes.h>
 
@@ -124,6 +128,9 @@ struct ViewportPanelScene {
         if (!generic.Add(GenericDeleteCommand, Invariant("Delete"), Invariant("Deletes"),
                          {.primary = {.key = input::Key::Delete}, .secondary = {}},
                          Invariant("Test")) ||
+            !generic.Add(GenericDuplicateCommand, Invariant("Duplicate"), Invariant("Duplicates"),
+                         {.primary = {.key = input::Key::D, .control = true}, .secondary = {}},
+                         Invariant("Test")) ||
             !generic.Add(GenericSelectAllCommand, Invariant("Select All"), Invariant("Selects"),
                          {.primary = {.key = input::Key::A, .control = true}, .secondary = {}},
                          Invariant("Test")) ||
@@ -178,6 +185,31 @@ struct ViewportPanelScene {
     LevelViewportTracker tracker;
     UniquePtr<EditorLevelSession> levels;
 };
+
+// 위치·크기 비교 허용치다(cm·비).
+inline constexpr double ViewportPanelGizmoTolerance = 1.0e-6;
+
+// actor의 루트 컴포넌트다(읽지 못하면 null).
+inline ObjectHandle ViewportPanelRoot(World& world, ObjectHandle actor) noexcept {
+    auto root =
+        world.With<Actor>(actor, [](Actor& value) noexcept { return value.RootComponent(); });
+    return root ? root.Value() : ObjectHandle();
+}
+
+// 루트의 world 위치다(읽지 못하면 유한하지 않은 값). 편집은 다음 갱신 때 world 변환에 반영되므로
+// 그것부터 한다.
+inline Vec3d ViewportPanelWorldLocation(World& world, ObjectHandle root) noexcept {
+    world.FlushDeferredEditEffects();
+    auto location = world.With<SceneComponent>(
+        root, [](SceneComponent& scene) noexcept { return scene.WorldLocation(); });
+    return location ? location.Value() : Vec3d::Splat(platform::PlatformMath::QuietNaN<double>());
+}
+
+inline bool ViewportPanelNear(const Vec3d& left, const Vec3d& right) noexcept {
+    return math::Abs(left.x - right.x) <= ViewportPanelGizmoTolerance &&
+           math::Abs(left.y - right.y) <= ViewportPanelGizmoTolerance &&
+           math::Abs(left.z - right.z) <= ViewportPanelGizmoTolerance;
+}
 
 } // namespace rocks::level_viewport_test
 

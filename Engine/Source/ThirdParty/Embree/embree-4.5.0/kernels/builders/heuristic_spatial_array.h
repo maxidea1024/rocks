@@ -135,7 +135,7 @@ namespace embree
         }
 
         /*! move ranges */
-        __noinline void moveExtentedRange(const PrimInfoExtRange& set, const PrimInfoExtRange& lset, PrimInfoExtRange& rset)
+        __noinline void moveExtentedRange(const PrimInfoExtRange& set [[maybe_unused]], const PrimInfoExtRange& lset, PrimInfoExtRange& rset)
         {
           const size_t left_ext_range_size = lset.ext_range_size();
           const size_t right_size = rset.size();
@@ -262,7 +262,7 @@ namespace embree
 
 
         /*! subdivides primitives based on a spatial split */
-        __noinline void create_spatial_splits(PrimInfoExtRange& set, const SpatialSplit& split, const SpatialBinMapping<SPATIAL_BINS> &mapping)
+        __noinline void create_spatial_splits(PrimInfoExtRange& set, const SpatialSplit& split, const SpatialBinMapping<SPATIAL_BINS> &mapping [[maybe_unused]])
         {
           assert(set.has_ext_range());
           const size_t max_ext_range_size = set.ext_range_size();

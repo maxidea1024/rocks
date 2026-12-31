@@ -21,7 +21,8 @@
 // 목록(R32Uint)을 이어 붙인다. 묶음 순서는 (메시 index·generation, 컬 방향, 머티리얼
 // index·generation, section), 묶음 안 순서는 장면 행 순이다. GPU 행이 없는(대기 중) 행은 그리지
 // 않는다. 인스턴스 묶음 행(55.5절)은 보이는 chunk의 자리마다 GPU 행을 넣고, 음수 scale 자리는 컬
-// 방향을 뒤집은 묶음으로 나눈다. 목록 합계가 상한을 넘으면 넘는 부분을 자르고 그리지 못한 인스턴스
+// 방향을 뒤집은 묶음으로 나눈다. 카메라가 LOD를 고른 묶음 행은 LOD마다 그 LOD의 항목으로 나눈다
+// (55.6절). 목록 합계가 상한을 넘으면 넘는 부분을 자르고 그리지 못한 인스턴스
 // 수를 돌려준다(렌더러가 Log Error).
 //
 // 사용 예(view마다, pass마다):
@@ -112,6 +113,9 @@ struct InstanceBatch {
     // pass와 라이트맵이 없는 묶음은 null·0이다.
     RenderLightmapAtlasId lightmapAtlas = {};
     uint32 lightmapTexCoordPair = 0;
+    // 편집 hit proxy 묶음의 LOD 번호 + 1이다(49.10절 — 묶음 키에 들어간다). 카메라가 LOD를 고르지
+    // 않은 행과 다른 pass는 0이다.
+    uint32 hitProxyLod = 0;
 };
 
 // 화면에서 너무 작은 인스턴스를 묶음에서 빼는 한도다(51.6.7절 PP3c — velocity pass, UE
@@ -133,13 +137,17 @@ struct InstanceScreenSizeLimit {
 // 묶음이 RenderInstanceNoMainPass를 준다 — Renderer 53.2절). particles가 있으면 Particles 행의
 // 항목도 그 표의 색인으로 묶음을 만든다(그 표의 BeginView 뒤 — 없으면 입자 행은 빠진다).
 // skippedSectionStates의 RenderSectionStateFlag 하나라도 켠 섹션의 항목은 넣지 않는다(선택 외곽선
-// 묶음이 RenderSectionNotOutlined를 준다 — 49.10절). 오류: 할당 실패.
-ROCKS_RENDERER_API Result<uint32> AppendInstanceBatches(
-    const RenderScene& scene, const GpuScene& gpuScene, const DrawRows& rows, MeshPass pass,
-    usize maxIndices, Allocator& scratch, Array<uint32>& indices, Array<InstanceBatch>& batches,
-    bool movingOnly = false, Array<uint32>* candidates = nullptr, uint32 candidateGroup = 0,
-    const InstanceScreenSizeLimit* sizeLimit = nullptr, uint32 hiddenFlags = 0,
-    ParticleDrawTable* particles = nullptr, uint32 skippedSectionStates = 0) noexcept;
+// 묶음이 RenderSectionNotOutlined를 준다 — 49.10절). indirectMeshes면 DrawItems 대신
+// RenderScene::IndirectDrawItems를 묶는다(카드 캡처와 voxel화 — 53.14.7절, pass는 BasePass이고
+// skippedSectionStates는 0, rows.lods는 null이어야 한다). 오류: 할당 실패.
+ROCKS_RENDERER_API Result<uint32>
+AppendInstanceBatches(const RenderScene& scene, const GpuScene& gpuScene, const DrawRows& rows,
+                      MeshPass pass, usize maxIndices, Allocator& scratch, Array<uint32>& indices,
+                      Array<InstanceBatch>& batches, bool movingOnly = false,
+                      Array<uint32>* candidates = nullptr, uint32 candidateGroup = 0,
+                      const InstanceScreenSizeLimit* sizeLimit = nullptr, uint32 hiddenFlags = 0,
+                      ParticleDrawTable* particles = nullptr, uint32 skippedSectionStates = 0,
+                      bool indirectMeshes = false) noexcept;
 
 // 투명 묶음을 붙인다(28.3절 RS5b): rows의 pass(Translucent·Distortion — 28.4절) 항목마다 묶음
 // 하나(인스턴스 1 — 인스턴스 묶음 행은 자리 순서로 모두, 음수 scale 자리가 있으면 그 묶음이 뒤에

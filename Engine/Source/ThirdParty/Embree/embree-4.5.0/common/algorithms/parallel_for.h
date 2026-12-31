@@ -152,7 +152,7 @@ namespace embree
   };
 
   template<typename Index, typename Func>
-    __forceinline void parallel_for_affinity( const Index N, const Func& func, affinity_partitioner& ap) 
+    __forceinline void parallel_for_affinity( const Index N, const Func& func, affinity_partitioner& ap [[maybe_unused]]) 
   {
     parallel_for(N,func);
   }

@@ -50,7 +50,7 @@ uint32 KindRank(OutlinerItemKind kind) noexcept {
 OutlinerModel::OutlinerModel(Allocator& allocator) noexcept
     : allocator_(allocator), folders_(allocator), items_(allocator), roots_(allocator),
       keyIndex_(allocator), actorIndex_(allocator), folderIndex_(allocator), query_(allocator),
-      worldLabel_(allocator) {
+      worldLabel_(allocator), keptFolders_(allocator) {
 }
 
 void OutlinerModel::Clear() noexcept {
@@ -401,7 +401,8 @@ bool OutlinerModel::Precedes(uint32 a, uint32 b) const noexcept {
 Result<void> OutlinerModel::ApplyView() noexcept {
     const StringView query = query_.View();
     for (OutlinerItem& item : items_) {
-        const bool hiddenEmpty = hideEmptyFolders_ && item.empty && item.folder != keptFolder_;
+        const bool hiddenEmpty =
+            hideEmptyFolders_ && item.empty && !keptFolders_.Contains(item.folder);
         item.included =
             !hiddenEmpty && (query.IsEmpty() ||
                              item.label.View().Contains(query, StringComparison::IgnoreAsciiCase));
@@ -459,12 +460,19 @@ Result<void> OutlinerModel::SetFilter(StringView query) noexcept {
 
 Result<void> OutlinerModel::SetHideEmptyFolders(bool hide) noexcept {
     hideEmptyFolders_ = hide;
-    keptFolder_ = Guid{};
+    keptFolders_.Clear();
     return ApplyView();
 }
 
-void OutlinerModel::KeepFolder(const Guid& folder) noexcept {
-    keptFolder_ = folder;
+Result<void> OutlinerModel::KeepFolders(Span<const Guid> folders) noexcept {
+    keptFolders_.Clear();
+    for (const Guid& folder : folders) {
+        if (auto kept = keptFolders_.Add(folder); !kept) {
+            return Result<void>::Failure(kept.Error());
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 bool OutlinerModel::IsFiltering() const noexcept {

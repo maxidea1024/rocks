@@ -531,6 +531,11 @@ TEST(WorldIntegration_RuntimeMaterialCacheReachChanges) {
     bench.resources.Ensure(ParentAsset).displacementReach = 3.0f;
     CHECK((refresh() && bench.Info().displacementReach == 3.0f));
     CHECK(!refresh());
+    // 가상 텍스처에 그리는 출력이 생기거나 없어져도 알린다.
+    const bool draws = bench.Info().drawsVirtualTextures;
+    bench.resources.Ensure(ParentAsset).drawsVirtualTextures = !draws;
+    CHECK((refresh() && bench.Info().drawsVirtualTextures == !draws));
+    CHECK(!refresh());
     bench.cache.Release(bench.id);
 }
 

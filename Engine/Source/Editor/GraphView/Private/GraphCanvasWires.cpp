@@ -78,6 +78,7 @@ void GraphCanvas::UpdateWireLook(const nodegraph::GraphEdge& edge) noexcept {
     const GraphVisualRegistry& visuals = Visuals();
     const PinSlot from = FindPinSlot(SourcePin(edge));
     const PinSlot to = FindPinSlot(TargetPin(edge));
+    wire->isDisabled = false;
     if (from.node == nullptr || to.node == nullptr) {
         // 끝 핀이 없는 선은 그리지 않는다(배치가 경고를 남긴다).
         wireLayer_->SetLook(*wire, ComputeWireLook(visuals.DefaultPinColor(nodesDomain_),
@@ -107,6 +108,7 @@ void GraphCanvas::UpdateWireLook(const nodegraph::GraphEdge& edge) noexcept {
     // BlueprintConnectionDrawingPolicy).
     const bool disabledEnd = (source.disabledBanner && !output.passThrough) ||
                              (target.disabledBanner && !input.passThrough);
+    wire->isDisabled = disabledEnd;
     // 관련 없거나 쓰이지 않는 노드에 닿은 선이다(UE MaterialGraphConnectionDrawingPolicy).
     const bool unused = IsFaded(edge.fromNode) || IsFaded(edge.toNode) || IsUnused(edge.fromNode) ||
                         IsUnused(edge.toNode);
@@ -181,6 +183,12 @@ void GraphCanvas::UpdateWirePlace(const nodegraph::GraphEdge& edge) noexcept {
     }
 
     ++wirePlaceCount_;
+    if (IsArrowEdge(edge)) {
+        // 화살표가 대신 보인다(11.4.23절 GD-V170). 표에는 남아 핀이 이어진 것으로 보인다.
+        wireLayer_->UnplaceWire(*wire);
+        return;
+    }
+
     const Optional<Vec2> start = PinGraphEndpoint(SourcePin(edge));
     const Optional<Vec2> end = PinGraphEndpoint(TargetPin(edge));
     if (start && end) {

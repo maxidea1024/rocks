@@ -5,7 +5,7 @@ namespace Rocks.Tooling.Common;
 
 /// <summary>
 /// 셰이더 도구 표의 생성 번역 단위를 만든다(Docs/Design/ShaderSystem 9절). 입력은 Engine 루트(<see cref="ThirdPartyManifest.EngineThirdPartyRoot"/>)의
-/// <c>kind: binary</c> manifest이고, 출력은 <c>Engine/Source/Developer/ShaderToolTable/Public/ShaderToolTable/ShaderToolTable.h</c>가 선언한
+/// <c>kind: binary</c> manifest 가운데 셰이더 도구(<see cref="ThirdPartyManifest.IsShaderTool"/>)이고, 출력은 <c>Engine/Source/Developer/ShaderToolTable/Public/ShaderToolTable/ShaderToolTable.h</c>가 선언한
 /// <c>rocks::shader::ShaderToolHostKey</c>·<c>ShaderTools</c>의 정의다. 모듈 규칙(ShaderToolTable.Build.cs)이 이 텍스트를
 /// <c>NativeModuleInput.GeneratedSources</c>로 넘기고 빌드가 <c>&lt;out&gt;/GeneratedSources/ShaderToolTable/</c>에 쓴다(BuildInfo와 같은 방식).
 /// <list type="bullet">
@@ -50,8 +50,7 @@ public static class ShaderToolTableSource
                 }
 
                 ThirdPartyManifest manifest = ThirdPartyManifest.Read(library);
-                // download 출처(링크하는 SDK — 예: NVIDIA DLSS)는 셰이더 도구가 아니다.
-                if (manifest.Kind == ThirdPartyKind.Binary && manifest.Binary!.Origin != ThirdPartyBinaryOrigin.Download)
+                if (manifest.IsShaderTool)
                 {
                     manifests.Add(manifest);
                 }

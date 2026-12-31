@@ -70,4 +70,16 @@ Result<void> PlaceAnimationCompositionSegments(Span<const AnimationCompositionSe
     return Result<void>::Success();
 }
 
+void FitAnimationCompositionEvents(Span<ClipEvent> events, float length) noexcept {
+    for (ClipEvent& event : events) {
+        event.time = math::Min(event.time, length);
+        event.duration = math::Min(event.duration, length - event.time);
+        // 뺄셈의 반올림 때문에 끝이 다시 길이를 넘을 수 있다. 오차는 구간의 마지막 자리 안이다.
+        if (static_cast<double>(event.time) + static_cast<double>(event.duration) >
+            static_cast<double>(length)) {
+            event.duration = math::NextDown(event.duration);
+        }
+    }
+}
+
 } // namespace rocks::animation_composition_detail

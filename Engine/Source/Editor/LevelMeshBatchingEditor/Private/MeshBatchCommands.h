@@ -39,11 +39,16 @@ enum class MeshBatchOffReason : uint8 {
 // 전용이다.
 //
 // 사용 예:
-//   MeshBatchCommands commands(allocator, Move(services), notifications, prompts);
-//   if (!commands.LevelToBatch(selected).IsNull()) { commands.CreateFrom(level, owner); }
+//   auto commands = SharedPtr<MeshBatchCommands>::TryMake(allocator, allocator, Move(services),
+//                                                         notifications, prompts);
+//   if (!commands.Value()->LevelToBatch(selected).IsNull()) {
+//       commands.Value()->CreateFrom(level, owner);
+//   }
 //
-// 수명: 모듈이 쥔다. 열린 물음이 이 객체를 가리키므로 셸 실행이 끝난 뒤에 부순다.
-class MeshBatchCommands final {
+// 수명: 모듈이 SharedPtr로 쥔다. 열린 물음은 약하게 가리키므로, 부순 뒤에 온 답은 아무것도 하지
+// 않는다. 물음은 allocator의 메모리를 붙들므로 allocator와 모듈보다 먼저 닫혀야 한다(셸은 모듈을
+// 내리기 전에 창과 대화상자를 닫는다).
+class MeshBatchCommands final : public EnableSharedFromThis<MeshBatchCommands> {
 public:
     // 셸 재료를 준다. 셸이 실행 중이 아니면 null이다.
     using ServicesSource = Delegate<const PanelServices*()>;

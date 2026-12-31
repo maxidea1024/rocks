@@ -7,6 +7,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Transform.h>
 #include <Core/Move.h>
+#include <EnginePlume/PlumeSceneBridge.h>
 #include <Plume/PlumeEmitterSimSettings.h>
 #include <Plume/PlumePortCallContext.h>
 #include <Plume/PlumePortDeferredCalls.h>
@@ -736,9 +737,11 @@ Result<void> PlumeWorldSubsystem::TickSoloEffect(PlumeEffectHandle effect, Plume
     // 완료 함수가 효과 표를 바꿀 수 있으므로 기록을 다시 보지 않는다. 포트 앞 tick은 이 효과의
     // phase를 지금 phase로 본다(9.21.5절 tick 3 — 공유 skinning 부탁).
     soloPhase_ = static_cast<int32>(record->phase);
+    const ObjectHandle component = record->owner.component;
     auto ticked = PlumeTickAgeDriver(*host_, *record->instance, driver, deltaTime);
     soloPhase_ = -1;
     (void)DeliverDeferredCalls();
+    NotifyEffectTicked(component);
     return ticked;
 }
 
@@ -753,8 +756,10 @@ Result<void> PlumeWorldSubsystem::AdvanceEffect(PlumeEffectHandle effect, int32 
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
+    const ObjectHandle component = record->owner.component;
     auto advanced = host_->AdvanceSimulation(*record->instance, ticks, deltaTime);
     (void)DeliverDeferredCalls();
+    NotifyEffectTicked(component);
     return advanced;
 }
 
@@ -769,8 +774,10 @@ Result<void> PlumeWorldSubsystem::AdvanceEffectByTime(PlumeEffectHandle effect, 
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
+    const ObjectHandle component = record->owner.component;
     auto advanced = host_->AdvanceSimulationByTime(*record->instance, seconds, deltaTime);
     (void)DeliverDeferredCalls();
+    NotifyEffectTicked(component);
     return advanced;
 }
 
@@ -1022,6 +1029,19 @@ void PlumeWorldSubsystem::DispatchNotices() noexcept {
     dispatching_ = false;
 }
 
+void PlumeWorldSubsystem::NotifyInstancesTicked() noexcept {
+    // 호스트가 없어졌으면(완료 처리기가 정리를 일으킴) 부르지 않는다.
+    if (sceneBridge_ != nullptr && host_) {
+        sceneBridge_->OnInstancesTicked();
+    }
+}
+
+void PlumeWorldSubsystem::NotifyEffectTicked(ObjectHandle component) noexcept {
+    if (sceneBridge_ != nullptr && host_) {
+        sceneBridge_->OnEffectTicked(component);
+    }
+}
+
 void PlumeWorldSubsystem::RunPhase(uint32 phase, const TickContext& context) noexcept {
     if (phase == 0) {
         frameIndex_ = context.frameIndex;
@@ -1076,6 +1096,12 @@ void PlumeWorldSubsystem::RunPhase(uint32 phase, const TickContext& context) noe
     }
 
     DispatchNotices();
+    if (!host_) {
+        return;
+    }
+
+    // 이 phase에 tick한 효과의 렌더 경계를 장면 표현이 갱신한다(10.18.4절).
+    NotifyInstancesTicked();
     if (!host_) {
         return;
     }

@@ -301,6 +301,11 @@ bool DockWindowController::Entry::FlashTab(StringView id) noexcept {
     return found != nullptr && found->area->FlashTab(id);
 }
 
+DockManager* DockWindowController::Entry::FindTabArea(StringView id) noexcept {
+    const Entry* found = owner.FindTab(this, id, false);
+    return found != nullptr ? found->area.Get() : nullptr;
+}
+
 SharedPtr<DockManager> DockWindowController::FindArea(Entry& source, Vec2 point,
                                                       Vec2& clientPoint) noexcept {
     auto desktop = DesktopPoint(source.window->NativeWindow(), point);

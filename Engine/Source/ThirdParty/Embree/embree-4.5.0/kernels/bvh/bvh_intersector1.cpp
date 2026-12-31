@@ -299,17 +299,17 @@ namespace embree
     /* disable point queries for not yet supported geometry types */
     template<int N, int types, bool robust>
     struct PointQueryDispatch<N, types, robust, VirtualCurveIntersector1> {
-      static __forceinline bool pointQuery(const Accel::Intersectors* This, PointQuery* query, PointQueryContext* context) { return false; }
+      static __forceinline bool pointQuery(const Accel::Intersectors* This [[maybe_unused]], PointQuery* query [[maybe_unused]], PointQueryContext* context [[maybe_unused]]) { return false; }
     };
     
     template<int N, int types, bool robust>
     struct PointQueryDispatch<N, types, robust, SubdivPatch1Intersector1> {
-      static __forceinline bool pointQuery(const Accel::Intersectors* This, PointQuery* query, PointQueryContext* context) { return false; }
+      static __forceinline bool pointQuery(const Accel::Intersectors* This [[maybe_unused]], PointQuery* query [[maybe_unused]], PointQueryContext* context [[maybe_unused]]) { return false; }
     };
     
     template<int N, int types, bool robust>
     struct PointQueryDispatch<N, types, robust, SubdivPatch1MBIntersector1> {
-      static __forceinline bool pointQuery(const Accel::Intersectors* This, PointQuery* query, PointQueryContext* context) { return false; }
+      static __forceinline bool pointQuery(const Accel::Intersectors* This [[maybe_unused]], PointQuery* query [[maybe_unused]], PointQueryContext* context [[maybe_unused]]) { return false; }
     };
 
     template<int N, int types, bool robust, typename PrimitiveIntersector1>

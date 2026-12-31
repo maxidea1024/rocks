@@ -51,6 +51,14 @@ public:
         SharedPtr<ui::TextShaper> shaper{};
         // 이 창의 미리보기 장면이다(값을 끄는 동안 따라간다 — PreviewSceneSettingsArgs::scene).
         Delegate<EditorPreviewScene*()> scene{};
+        // 설정을 창의 요소와 함께 놓는다(없어도 된다). 설정의 요소를 받아 탭의 내용을 돌려준다.
+        // 내용을 처음 만들 때 한 번 부른다. 고칠 설정이 없어 안내 글만 있는 탭에도 부른다.
+        //
+        // 사용 예(설정 위에 창의 줄을 놓는다):
+        //   .wrap = ... [rows](const SharedPtr<ui::Element>& settings) noexcept {
+        //       return StackAbove(rows, settings);
+        //   }
+        Delegate<Result<SharedPtr<ui::Element>>(const SharedPtr<ui::Element>&)> wrap{};
     };
 
     PreviewSceneTab() noexcept;
@@ -76,8 +84,12 @@ public:
     PreviewSceneSettings* Settings() const noexcept;
 
 private:
+    Result<SharedPtr<PreviewSceneSettings>> MakeSettings() noexcept;
+
     StartArgs args_{};
     SharedPtr<PreviewSceneSettings> settings_;
+    // 탭에 놓은 요소다. wrap이 없으면 settings_와 같다.
+    SharedPtr<ui::Element> content_;
     bool started_ = false;
 };
 

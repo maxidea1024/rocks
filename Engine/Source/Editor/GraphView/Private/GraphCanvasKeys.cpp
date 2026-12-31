@@ -64,7 +64,7 @@ void GraphCanvas::SetNodeKeySource(NodeKeySource&& source) noexcept {
 
 void GraphCanvas::TrackNodeKey(const ui::KeyEvent& key) noexcept {
     if (key.input.type == input::InputEventType::KeyDown) {
-        if (nodeKeySource_.IsBound() && model_.Get() != nullptr && !model_->IsReadOnly()) {
+        if (nodeKeySource_.IsBound() && !IsReadOnly()) {
             heldChord_ = key.chord;
             heldKeyUser_ = key.user;
         }
@@ -99,6 +99,17 @@ void GraphCanvas::OnFocusLost(uint32 userId) noexcept {
     Element::OnFocusLost(userId);
 }
 
+void GraphCanvas::SetOnFocusEntered(Delegate<void()>&& handler) noexcept {
+    onFocusEntered_ = Move(handler);
+}
+
+void GraphCanvas::OnFocusWithinChanged(uint32 user, bool within) noexcept {
+    Element::OnFocusWithinChanged(user, within);
+    if (within) {
+        onFocusEntered_.ExecuteIfBound();
+    }
+}
+
 void GraphCanvas::OnFocusHolderEnabledChanged(uint32 user, bool enabled) noexcept {
     if (!enabled) {
         ForgetNodeKey(user);
@@ -108,8 +119,7 @@ void GraphCanvas::OnFocusHolderEnabledChanged(uint32 user, bool enabled) noexcep
 }
 
 bool GraphCanvas::PlaceNodeByClick(Vec2 local, uint32 user) noexcept {
-    if (!nodeKeySource_.IsBound() || !heldChord_ || heldKeyUser_ != user ||
-        model_.Get() == nullptr || model_->IsReadOnly()) {
+    if (!nodeKeySource_.IsBound() || !heldChord_ || heldKeyUser_ != user || IsReadOnly()) {
         return false;
     }
 
@@ -132,7 +142,7 @@ bool GraphCanvas::PlaceNodeByClick(Vec2 local, uint32 user) noexcept {
 bool GraphCanvas::PlaceNodeOnWire(const ui::KeyEvent& key) noexcept {
     if (leftGesture_ != LeftGesture::Connect || connectPins_.Size() != 1 || key.input.repeat ||
         key.user != pressUser_ || !nodeKeySource_.IsBound() || model_.Get() == nullptr ||
-        model_->IsReadOnly()) {
+        IsReadOnly()) {
         return false;
     }
 
@@ -170,7 +180,7 @@ bool GraphCanvas::PlaceNodeOnWire(const ui::KeyEvent& key) noexcept {
     }
 
     // 옮기기를 확정하는 동안 통지를 받은 쪽이 모델이나 그래프를 바꿨을 수 있다.
-    if (model_.Get() != model.Get() || graph_ != graph || model->IsReadOnly()) {
+    if (model_.Get() != model.Get() || graph_ != graph || IsReadOnly()) {
         return true;
     }
 

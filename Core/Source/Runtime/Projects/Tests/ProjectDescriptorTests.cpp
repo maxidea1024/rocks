@@ -260,8 +260,8 @@ TEST(ProjectDescriptor_RejectsMalformedContent) {
         CHECK(descriptor.Name().IsEmpty() && descriptor.ModuleCount() == 0 &&
               descriptor.PluginCount() == 0);
         CHECK(descriptor.ErrorText().Contains(test.reason, StringComparison::CaseSensitive));
-        CHECK(descriptor.ErrorText().Contains("Bad.rocksproject: ",
-                                              StringComparison::CaseSensitive));
+        CHECK(
+            descriptor.ErrorText().Contains("Bad.rocksproject: ", StringComparison::CaseSensitive));
     }
 }
 

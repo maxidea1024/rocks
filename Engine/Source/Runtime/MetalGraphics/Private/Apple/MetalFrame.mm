@@ -397,6 +397,7 @@ Result<void> MetalDevice::BeginRecording(const Target& target,
     renderOpened_ = false;
     target_ = target;
     recording_ = true;
+    nativeOpen_ = false;
     markerDepth_ = 0;
     boundPipeline_ = {};
     for (BoundVertexBuffer& bound : boundVertex_) {

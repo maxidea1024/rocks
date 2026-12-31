@@ -3,10 +3,12 @@
 // 입체각 측도(sr⁻¹)다. 세계 좌표로는 Math/VectorMath BuildOrthonormalBasis로 옮긴다.
 // 근거: Shirley, Chiu, "A Low Distortion Map Between Disk and Square", JGT 2(3) 1997(동심원 사상),
 // Malley 방법(코사인 반구 = 디스크 위로 투영), Heitz, "Sampling the GGX Distribution of Visible
-// Normals", JCGT 7(4) 2018(VNDF), Pharr, Jakob, Humphreys, PBRT 3판 13.6절(구·반구·원뿔 사상과 pdf).
+// Normals", JCGT 7(4) 2018(VNDF), Heitz, Dupuy, Crassin, Dachsbacher, "The SGGX Microflake Distribution",
+// ACM TOG 34(4) 2015, Pharr, Jakob, Humphreys, PBRT 3판 13.6절(구·반구·원뿔 사상과 pdf).
 #pragma once
 
 #include "/Engine/Private/Math/ScalarMath.rsh"
+#include "/Engine/Private/Math/VectorMath.rsh"
 
 // 정사각형 [0, 1)² → 단위 디스크(동심원 사상, 면적 보존·연속)다. 결과 pdf는 1/π(면적)다.
 float2 ConcentricSquareToDisk(float2 u) {
@@ -123,4 +125,18 @@ float3 SampleGgxVisibleNormal(float3 view, float2 alpha, float2 u) {
 // l = reflect(−v, h)의 pdf는 이 값 / (4 v·h)다.
 float GgxVisibleNormalPdf(float maskingG1, float viewDotHalf, float distribution, float viewZ) {
     return maskingG1 * max(viewDotHalf, 0.0) * distribution / viewZ;
+}
+
+// SGGX 분포에서 보이는 법선을 고른다(Heitz 외 2015 4.2절). 좌표축이 분포의 고유 벡터이고 axes는 고윳값의 제곱근(모두
+// 0보다 크다, 배율은 상관없다), view는 표면에서 눈 쪽 단위 벡터다. 결과 n은 늘 dot(n, view) >= 0이고 pdf는
+// dot(n, view) · D(n) / |axes · view|다.
+float3 SampleSggxVisibleNormal(float3 view, float3 axes, float2 u) {
+    const float3 stretched = normalize(view * axes);
+    float3 tangent;
+    float3 bitangent;
+    BuildOrthonormalBasis(stretched, tangent, bitangent);
+    // 반구의 가장자리에서 길이가 0이 되지 않게 한다.
+    const float3 local = CosineHemisphere(u);
+    const float3 sampled = tangent * local.x + bitangent * local.y + stretched * max(local.z, 1.0e-4);
+    return normalize(sampled * axes);
 }

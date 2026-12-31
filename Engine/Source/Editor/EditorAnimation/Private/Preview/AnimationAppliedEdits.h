@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <EditorFramework/Shell/AppliedEditsHold.h>
@@ -66,6 +67,10 @@ public:
     // 않는다.
     AssetId ShownAsset() const noexcept;
 
+    // ShownAsset이 주는 에셋에 마지막으로 쓴 편집의 번호다. ShownAsset은 처음 한 번만 바뀌므로, 새
+    // 판을 썼는지는 이것으로 안다. 쓴 것이 없으면 비어 있다.
+    Optional<uint64> WrittenRevision() const noexcept;
+
     // 미리 보기 에셋을 쓸 수 없는 까닭이다. 붙잡지 않았으면 None이다.
     UnshownEditsReason WhyNoPreview() const noexcept {
         return hold_.WhyNoPreview();
@@ -86,6 +91,8 @@ private:
     AssetId preview_{};
     AppliedEditsHold hold_;
     uint64 seenRevision_ = 0;
+    // 미리 보기 에셋에 쓴 편집의 번호다.
+    Optional<uint64> writtenRevision_;
     // 미리 보기 에셋에 쓸 편집이 있다.
     bool needsPreview_ = false;
     // 미리 보기 에셋에 문제가 없는 판이 들어 있다.

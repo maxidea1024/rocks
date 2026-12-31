@@ -25,7 +25,7 @@ namespace embree
   };
   
   template<typename SizeFunc, typename Index, typename Value, typename Func, typename Reduction>
-    __forceinline Value parallel_for_for_prefix_sum0_( ParallelForForPrefixSumState<Value>& state, Index minStepSize, 
+    __forceinline Value parallel_for_for_prefix_sum0_( ParallelForForPrefixSumState<Value>& state, Index minStepSize [[maybe_unused]], 
                                                        const SizeFunc& getSize, const Value& identity, const Func& func, const Reduction& reduction)
   {
     /* calculate number of tasks to use */
@@ -64,7 +64,7 @@ namespace embree
   }
 
   template<typename SizeFunc, typename Index, typename Value, typename Func, typename Reduction>
-    __forceinline Value parallel_for_for_prefix_sum1_( ParallelForForPrefixSumState<Value>& state, Index minStepSize, 
+    __forceinline Value parallel_for_for_prefix_sum1_( ParallelForForPrefixSumState<Value>& state, Index minStepSize [[maybe_unused]], 
                                                        const SizeFunc& getSize, 
                                                        const Value& identity, const Func& func, const Reduction& reduction)
   {

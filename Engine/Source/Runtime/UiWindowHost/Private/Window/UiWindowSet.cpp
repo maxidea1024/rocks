@@ -479,30 +479,41 @@ Result<SharedPtr<TextLabel>> UiWindowSet::MakeTitle(const Text& text,
     return makeTitle_.Execute(text, font);
 }
 
-Result<void> UiWindowSet::AttachMenuRow(UiWindow& host, const MainMenuFactory& makeMenu) noexcept {
-    // OS 테두리 창(직접 그린 테두리를 못 쓰는 플랫폼)은 내용 위 줄에 주 메뉴를 둔다(UW7c R11).
-    // 루트는 메뉴가 팝업을 열 수 있게 Overlay(팝업 호스트)다.
-    auto menu = makeMenu.Execute(host.app_, *host.window_);
-    if (!menu) {
-        return Result<void>::Failure(menu.Error());
-    }
-
+Result<void> UiWindowSet::AttachPlainRoot(UiWindow& host,
+                                          const MainMenuFactory* makeMenu) noexcept {
+    // OS 테두리 창(직접 그린 테두리를 못 쓰는 플랫폼)의 루트도 WindowChrome처럼 Overlay(팝업
+    // 호스트)다 — 주 메뉴가 없는 창도 콤보·문맥 메뉴가 팝업을 연다.
     auto root = SharedPtr<Overlay>::TryMake(allocator_, allocator_);
-    auto stack = SharedPtr<VerticalStack>::TryMake(allocator_, allocator_);
-    if (!root || !stack) {
-        return Result<void>::Failure(!root ? root.Error() : stack.Error());
+    if (!root) {
+        return Result<void>::Failure(root.Error());
     }
 
-    auto added = stack.Value()->TryAddSlot(menu.Value(), Auto);
-    if (added) {
-        added = stack.Value()->TryAddSlot(host.content_, Fill(1));
+    SharedPtr<Element> body = host.content_;
+    if (makeMenu != nullptr) {
+        // 주 메뉴는 내용 위 줄에 둔다(UW7c R11).
+        auto menu = makeMenu->Execute(host.app_, *host.window_);
+        if (!menu) {
+            return Result<void>::Failure(menu.Error());
+        }
+
+        auto stack = SharedPtr<VerticalStack>::TryMake(allocator_, allocator_);
+        if (!stack) {
+            return Result<void>::Failure(stack.Error());
+        }
+
+        auto added = stack.Value()->TryAddSlot(menu.Value(), Auto);
+        if (added) {
+            added = stack.Value()->TryAddSlot(host.content_, Fill(1));
+        }
+
+        if (!added) {
+            return added;
+        }
+
+        body = Move(stack.Value());
     }
 
-    if (added) {
-        added = root.Value()->TryAddChild(stack.Value());
-    }
-
-    if (!added) {
+    if (auto added = root.Value()->TryAddChild(body); !added) {
         return added;
     }
 
@@ -521,7 +532,7 @@ Result<void> UiWindowSet::AttachChrome(UiWindow& host, bool modal,
     }
 
     if (host.window_->Frame() != platform::WindowFrame::Custom) {
-        return makeMenu != nullptr ? AttachMenuRow(host, *makeMenu) : Result<void>::Success();
+        return AttachPlainRoot(host, makeMenu);
     }
 
     auto bar = SharedPtr<WindowTitleBar>::TryMake(allocator_, allocator_);
@@ -657,6 +668,12 @@ Result<UiWindow*> UiWindowSet::AddWindow(UniquePtr<platform::Window> window,
 
     if (auto chromed = AttachChrome(host, modal, makeMenu); !chromed) {
         return Result<UiWindow*>::Failure(chromed.Error());
+    }
+
+    if (modal) {
+        // 요소 초점이 없어도 대화상자가 Enter·Escape를 받는다(20.7절 창 키 대상 — UE 대화상자는
+        // SWindow 자신이다).
+        host.app_.SetWindowKeyTarget(host.content_);
     }
 
     host.app_.SetVectorImageResolver(&icons_);

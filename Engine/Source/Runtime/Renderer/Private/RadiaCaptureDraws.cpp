@@ -155,7 +155,8 @@ Result<void> BuildRadiaCaptureDraws(const RadiaScene& radiaScene, const RenderSc
 
         auto skipped = AppendInstanceBatches(
             scene, gpuScene, DrawRows(Span<const uint32>(&row.instance.row, 1), &only),
-            MeshPass::BasePass, DefaultMaxInstanceIndices, scratch, out.indices, out.batches);
+            MeshPass::BasePass, DefaultMaxInstanceIndices, scratch, out.indices, out.batches, false,
+            nullptr, 0, nullptr, 0, nullptr, 0, true);
         if (!skipped) {
             return Result<void>::Failure(skipped.Error());
         }

@@ -372,6 +372,10 @@ public:
     // 없으면 Error와 거짓, 검사가 없으면 참(할 것이 없다)이다.
     bool RunAssetEditorSelfCheck(TypeId type, ui::Element& content,
                                  const PanelSelfCheckContext& context) const noexcept;
+    // type 편집기의 self-test가 볼 에셋을 만든다(AssetEditorDesc::makeSample). 오류: 편집기
+    // 등록이나 그 함수가 없음 NotFound, 만드는 함수의 오류.
+    Result<AssetId> MakeAssetEditorSample(TypeId type,
+                                          const AssetEditorSampleArgs& args) const noexcept;
 
     // 편집기 등록이 빠지기 직전 알림을 받는 쪽이다(셸 에셋 편집기 host 하나 — null이면 뗀다).
     // 받는 쪽은 이 등록부보다 먼저 null로 뗀다.

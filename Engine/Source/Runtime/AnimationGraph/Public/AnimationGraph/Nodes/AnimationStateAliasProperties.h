@@ -17,9 +17,10 @@ struct AnimationStateAliasProperties {
     }
 
     // 화면에만 쓴다.
-    ROCKS_PROPERTY(Edit, Category = "Alias") Name name;
+    ROCKS_PROPERTY(Edit, Category = "State Alias") Name name;
     // 모든 상태와 분기점을 가리킨다. 켜면 states를 보지 않는다.
-    ROCKS_PROPERTY(Edit, Category = "Alias", DisplayName = "All States") bool allStates = false;
+    ROCKS_PROPERTY(Edit, Category = "State Alias", DisplayName = "All States")
+    bool allStates = false;
     // 가리키는 상태와 분기점의 노드 id다. 같은 상태 기계의 것만 가리킨다.
     ROCKS_PROPERTY() Array<Guid> states;
 };

@@ -119,12 +119,12 @@ struct ModuleStartObserver {
 //   loader->ShutdownGroup(ModuleGroup::Host);             // 엔진 호스트
 //   loader->ShutdownGroup(ModuleGroup::Process);          // Launch 정리
 //
-// 스레드: Load·StartPhase·엔진 묶음·ShutdownGroup·Services·Changed 구독은 로더를 만든 스레드(로더
-// 스레드)에서만 한다. Load·StartPhase·StartEngineGroup은 다른 스레드에서 부르면 WrongThread
-// report이고, ShutdownGroup·ShutdownEngineGroup은 Fatal이다.
-// IsStarted·State·Find·LeaseCount는 어느 스레드에서든 부를 수 있다(상태 칸을 원자적으로 읽는다).
-// 다른 스레드에서 얻은 수명 객체 포인터는 그 모듈이 내려가기 전까지만 유효하며, 내리는 시점과의
-// 동기화는 호출자 책임이다.
+// 스레드: Load·StartPhase·엔진 묶음·ShutdownGroup·Services·Changed 구독은 로더 스레드에서만 한다.
+// 로더 스레드는 로더를 만든 스레드이고 AdoptCurrentThread로만 바뀐다.
+// Load·StartPhase·StartEngineGroup은 다른 스레드에서 부르면 WrongThread report이고,
+// ShutdownGroup·ShutdownEngineGroup은 Fatal이다. IsStarted·State·Find·LeaseCount는 어느
+// 스레드에서든 부를 수 있다(상태 칸을 원자적으로 읽는다). 다른 스레드에서 얻은 수명 객체 포인터는
+// 그 모듈이 내려가기 전까지만 유효하며, 내리는 시점과의 동기화는 호출자 책임이다.
 //
 // 재진입: 모듈 Startup 안에서 다른 모듈을 Load할 수 있다. Load가 진행 중일 때(모듈 Startup, 중첩
 // Load, Changed 구독자 안)나 묶음 종료 콜백(PreUnload·Shutdown) 안에서 ShutdownGroup을 부르면
@@ -387,6 +387,17 @@ public:
     // Fatal이다.
     void DetachTypeRegistrar(ModuleTypeRegistrar& registrar) noexcept;
 
+    // 부른 스레드를 로더 스레드로 바꾼다. 로더를 만든 스레드와 본문을 도는 스레드가 다른
+    // 실행(Launch의 메인 스레드 호스트 — Docs/Design/ModuleLoader 3.17절)만 쓴다. 이전 로더
+    // 스레드가 로더를 더 쓰지 않는다는 것과 두 스레드의 순서(스레드 시작·Join)는 호출자가 보장한다.
+    // 이미 로더 스레드면 바뀌는 것이 없다. Load 진행 중이거나 묶음 종료 콜백 안이면 Fatal이다.
+    //
+    // 사용 예:
+    //   // 새로 띄운 게임 스레드의 첫 동작. 메인 스레드는 Join까지 로더를 쓰지 않는다.
+    //   loader.AdoptCurrentThread();
+    //   ModuleLoadReport boot = loader.StartPhase(LoadingPhase::EarliestPossible);
+    void AdoptCurrentThread() noexcept;
+
     // 지금 붙어 있는 타입 등록기 수다.
     usize TypeRegistrarCount() const noexcept;
 
@@ -466,6 +477,7 @@ private:
     Array<Record> records_;
     // 모든 행의 의존 색인을 이어 둔 배열이다. 행마다 [dependencyStart, dependencyStart + count)다.
     Array<usize> dependencies_;
+    // 로더 스레드의 id다. 다른 스레드가 조회(Find)에서 원자적으로 읽는다.
     uint64 loaderThread_;
     ModuleGroup currentGroup_ = ModuleGroup::Process;
     // 아직 다 돌지 않은 첫 단계다(LoadingPhase 값 순서). None이면 모든 단계를 돌았다.

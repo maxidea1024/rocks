@@ -255,6 +255,8 @@ Result<void> AnimationCompositionDetails::Customize(InspectorLayoutBuilder& layo
     refresh_ = layout.RefreshRequest();
     const StringView order[] = {BlendCategory, AnimationCategory, StretchCategory, SyncCategory};
     auto done = layout.SortCategories(order);
+    // 이벤트는 타임라인에서 고르고 Details 탭에서 고친다.
+    done = done ? layout.HideField("events") : Move(done);
     // 이 범주에는 다시 놓은 행만 남아 이름을 따로 줘야 한다.
     done = done ? layout.EditCategory(StretchCategory, InspectorCategoryPriority::Default,
                                       Text(StretchCategoryText))

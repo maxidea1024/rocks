@@ -132,9 +132,11 @@ enum class TemporalUpscalerMethod : uint8 {
     Dlss = 2,
     // Intel XeSS Super Resolution(UP4)이다.
     XeSS = 3,
+    // Apple MetalFX temporal scaler(UP6)다.
+    MetalFx = 4,
     // 엔진의 temporal super resolution(54장)이다. AA 방식이 고르는 값이라 PostSettings에는 쓰지
     // 않는다(view 검사가 거부한다).
-    SuperResolution = 4
+    SuperResolution = 5
 };
 
 // 외부 업스케일러 품질 모드다(50.2절 D2). Custom이면 화면 비율(render.screen_percentage)이고 그

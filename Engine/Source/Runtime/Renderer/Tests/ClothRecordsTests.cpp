@@ -316,6 +316,26 @@ TEST(RenderScene_ClothUpdates) {
     CHECK(!scene->IsSkinMoving(0));
     CHECK(scene->ShapeFrame(0) == scene->LastFrame());
 
+    // 메시를 바꾸면 천 결과를 비운다. 같은 packet의 천 갱신은 새 메시의 것이고 이전 =
+    // 현재다(53.14절).
+    render::RenderInstanceMeshUpdate swap;
+    swap.id = ClothInstance(0);
+    swap.mesh = ClothMeshId(1);
+    swap.sectionMaterials = TwoNullMaterials;
+    RendererFramePacket toPlain = ClothPacket();
+    toPlain.changes.meshUpdates = Span<const render::RenderInstanceMeshUpdate>(&swap, 1);
+    REQUIRE(renderer.ApplyFrame(toPlain, renderer.FrameNumber() + 1));
+    CHECK(scene->ClothSlotCount(0) == 0 && scene->ClothBlendWeight(0) == 1.0f);
+    swap.mesh = ClothMeshId(0);
+    const RenderClothUpdate swapped[] = {{ClothInstance(0), second}};
+    RendererFramePacket toCloth = ClothPacket();
+    toCloth.changes.meshUpdates = Span<const render::RenderInstanceMeshUpdate>(&swap, 1);
+    toCloth.changes.clothUpdates = swapped;
+    REQUIRE(renderer.ApplyFrame(toCloth, renderer.FrameNumber() + 1));
+    REQUIRE(scene->ClothSlotCount(0) == 1);
+    CHECK(scene->PreviousClothSlot(0, 0, scene->LastFrame()).positions[0].x == 20.0f);
+    CHECK(!scene->IsSkinMoving(0));
+
     // 정점 수가 바뀐 자료는 처음 받은 자료처럼 이전 = 현재다.
     const ClothValues longer(40.0f, ClothSimVertices + 1);
     const RenderClothData longerData[] = {longer.Data()};

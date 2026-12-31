@@ -1,0 +1,61 @@
+// Polyte의 custom depth, 집기, 선택 깊이의 voxel 칸이다(엔진 셰이더 타입 PolyteVoxelViewDepthVertex·
+// PolyteVoxelViewDepthPixel·PolyteVoxelHitProxyPixel·PolyteVoxelEditorSelectionPixel — Docs/Design/Polyte 10.6.5절).
+// 머티리얼과 상관없이 모든 voxel을 그린다. 삼각형의 짝은 PolyteViewDepth.rsf이고 View 상수와 대상의 값이 같다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/PolyteListDrawConstants.rsh"
+#include "/Engine/Generated/RendererShaders/PolyteListDrawParameters.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Private/Editor/EditorPickCommon.rsh"
+#include "/Engine/Private/Polyte/PolyteListBrick.rsh"
+#include "/Engine/Private/Polyte/PolyteVoxelSurface.rsh"
+
+struct PolyteVoxelViewVaryings {
+    float4 position : SV_Position;
+    PolyteListBrickVaryings list;
+};
+
+PolyteVoxelViewVaryings PolyteVoxelViewDepthVertex(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID) {
+    const PolyteBrickProjection projection = MakePolyteBrickProjection(translatedWorldToClip);
+    const PolyteListBrick brick = LoadPolyteListBrick(vertexId, instanceId, translatedWorldToClip, projection);
+    PolyteVoxelViewVaryings varyings;
+    varyings.position = asfloat(0x7FC00000u).xxxx;
+    varyings.list = brick.varyings;
+    if (brick.visible) {
+        const float depth = PolyteBrickDeviceDepth(brick.frame, projection, brick.nearest);
+        varyings.position = depth >= 0.0 ? float4(brick.varyings.ndc, depth, 1.0) : varyings.position;
+    }
+
+    return varyings;
+}
+
+// 맞은 칸의 device Z다. 맞지 않으면 픽셀을 버린다.
+float PolyteVoxelViewDepth(PolyteVoxelViewVaryings varyings) {
+    const PolyteBrickProjection projection = MakePolyteBrickProjection(translatedWorldToClip);
+    const PolyteBrickHit hit = TracePolyteListBrick(varyings.list, projection, varyings.position.xy);
+    const float depth =
+        PolyteBrickDeviceDepth(UnpackPolyteBrickFrame(varyings.list.brick), projection, hit.depth);
+    if (!hit.found || depth < 0.0) {
+        discard;
+    }
+
+    return depth;
+}
+
+float PolyteVoxelViewDepthPixel(PolyteVoxelViewVaryings varyings) : SV_Depth {
+    return PolyteVoxelViewDepth(varyings);
+}
+
+EditorHitProxyTargets PolyteVoxelHitProxyPixel(PolyteVoxelViewVaryings varyings, out float depth : SV_Depth) {
+    depth = PolyteVoxelViewDepth(varyings);
+    return EditorHitProxyOutput(varyings.list.source.y, varyings.list.source.z + 1u, 0u);
+}
+
+float4 PolyteVoxelEditorSelectionPixel(PolyteVoxelViewVaryings varyings, out float depth : SV_Depth) : SV_Target0 {
+    depth = PolyteVoxelViewDepth(varyings);
+    // 외곽선에서 뺀 섹션이다.
+    if ((varyings.list.source.w & PolyteSectionNotOutlined) != 0u) {
+        discard;
+    }
+
+    return EditorSelectionCodeColor(PolyteInstanceFlags(varyings.list.source.y));
+}

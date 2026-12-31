@@ -11,6 +11,7 @@
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
+#include <Core/Text/Name.h>
 #include <CurveAssets/FloatCurveAsset.h>
 #include <NodeGraph/GraphDocument.h>
 #include <Object/ObjectRefs.h>
@@ -48,6 +49,10 @@ public:
     // 편집기가 보여 줄 SkeletalMesh다. 비어 있거나 스켈레톤이 다르면 편집기가 고른다. 프로그램에는
     // 들어가지 않는다.
     ROCKS_PROPERTY(EditorOnly) SoftObjectRef<Object> previewMesh;
+    // 편집기가 이 그래프를 끼워 재생할 바깥 그래프와 그 안의 Layer 노드의 경로("Upper/Aim")다. 비어
+    // 있으면 혼자 재생한다(27.5절). 프로그램에는 들어가지 않는다.
+    ROCKS_PROPERTY(EditorOnly) SoftObjectRef<AnimationGraph> previewOuterGraph;
+    ROCKS_PROPERTY(EditorOnly) Name previewLayer;
 #endif
 
     // --- 문서에서 나온 것. 손으로 고치지 않는다 ---

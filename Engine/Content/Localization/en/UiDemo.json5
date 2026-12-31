@@ -104,14 +104,8 @@
     "Gallery.EditorBasics.AlignRight": {
       "source": "Align right"
     },
-    "Gallery.EditorBasics.Cancel": {
-      "source": "Cancel"
-    },
     "Gallery.EditorBasics.Center": {
       "source": "Center"
-    },
-    "Gallery.EditorBasics.Delete": {
-      "source": "Delete"
     },
     "Gallery.EditorBasics.Documentation": {
       "source": "Documentation"
@@ -139,9 +133,6 @@
     },
     "Gallery.EditorBasics.Right": {
       "source": "Right"
-    },
-    "Gallery.EditorBasics.Save": {
-      "source": "Save"
     },
     "Gallery.EditorBasics.Transform": {
       "source": "Transform"
@@ -503,9 +494,6 @@
     },
     "UiDemo.Menu.CopyToolTip": {
       "source": "Copies the selection"
-    },
-    "UiDemo.Menu.Cut": {
-      "source": "Cut"
     },
     "UiDemo.Menu.CutToolTip": {
       "source": "Cuts the selection"

@@ -240,27 +240,25 @@ private:
         return Result<void>::Success();
     }
 
-    // page에 든 묶음의 부모가 있는 page가 먼저 올라와야 한다.
+    // page에 든 묶음의 부모가 있는 묶음이 통째로 먼저 올라와야 한다(UE
+    // CalculatePageDependenciesAndFixups). 부모의 page만 기다리면, 부모의 묶음이 두 page에 걸쳐
+    // 있을 때 뒤 page가 늦는 동안 그 위의 거친 cluster와 이 묶음이 겹쳐 그려진다.
     Result<void> LinkPages() noexcept {
         for (uint32 number = 0; number < out_.pages.Size(); ++number) {
             PolyteEncodedPage& page = out_.pages[number];
             page.firstDependency = static_cast<uint32>(out_.pageDependencies.Size());
             for (uint32 index = 0; index < page.partCount; ++index) {
-                const PolyteGroupRecord& group =
-                    out_.groups[out_.parts[page.firstPart + index].group];
+                const PolyteClusterGroup& group =
+                    dag_.groups[out_.parts[page.firstPart + index].group];
+                uint32 before = PolyteNoGroup;
                 for (uint32 parent = 0; parent < group.parentCount; ++parent) {
-                    const uint32 needed =
-                        out_.groupParents[group.firstParent + parent] >> PolytePlacePageShift;
-                    if (needed == number || needed < out_.rootPageCount) {
+                    const uint32 above = dag_.set.clusters[group.firstParent + parent].group;
+                    if (above == before) {
                         continue;
                     }
 
-                    // 거친 단계를 먼저 놓았으므로 부모는 늘 앞에 있다.
-                    if (needed > number) {
-                        return Result<void>::Failure(ErrorCode::CycleDetected);
-                    }
-
-                    if (auto added = AddDependency(page, needed); !added) {
+                    before = above;
+                    if (auto added = DependOnGroup(number, above); !added) {
                         return added;
                     }
                 }
@@ -268,6 +266,27 @@ private:
 
             algo::Sort(
                 out_.pageDependencies.View().Slice(page.firstDependency, page.dependencyCount));
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> DependOnGroup(uint32 number, uint32 above) noexcept {
+        const PolyteGroupRecord& group = out_.groups[above];
+        for (uint32 index = 0; index < group.partCount; ++index) {
+            const uint32 needed = out_.parts[group.firstPart + index].page;
+            if (needed == number || needed < out_.rootPageCount) {
+                continue;
+            }
+
+            // 거친 단계를 먼저 놓았으므로 부모의 묶음은 늘 앞에 있다.
+            if (needed > number) {
+                return Result<void>::Failure(ErrorCode::CycleDetected);
+            }
+
+            if (auto added = AddDependency(out_.pages[number], needed); !added) {
+                return added;
+            }
         }
 
         return Result<void>::Success();

@@ -5,7 +5,9 @@
 #include <Core/Hash/TypeHash.h>
 #include <Core/Memory/Allocator.h>
 #include <Task/WorkerScheduler.h>
+#include <TextureStreaming/DeviceMemoryBudget.h>
 #include <TextureStreaming/ResidencyPlanner.h>
+#include <TextureStreaming/TextureGroupLimits.h>
 #include <WorldIntegration/Textures/TextureStreamerTypes.h>
 #include <WorldIntegration/Textures/TextureUseRecorder.h>
 
@@ -50,7 +52,8 @@ namespace rocks {
 //
 // 결정성: 계산은 시작한 뒤 framesPerUpdate번째 Tick에서 거둔다. 사용 기록이 10만 개를 넘으면 10만
 // 개마다 한 Tick 늦다. worker의 빠르기와 수, 등록한 순서는 결과를 바꾸지 않는다. 전송이 끝나는
-// 프레임은 IO와 장치에 달려 있다.
+// 프레임은 IO와 장치에 달려 있다. 풀을 장치 메모리에 맞추면(TextureStreamingSettings::vramPercent)
+// 예산도 장치가 지금 쓰는 양에 달려 있다. 같은 결과가 필요한 시험은 vramPercent를 0으로 둔다.
 //
 // 스레드: 모든 함수는 게임 lane(RenderLane을 시작한 스레드)에서 부른다.
 // 수명: scheduler, lane, device, provider, allocator는 streamer보다 오래 산다. 계산은 worker에서
@@ -73,7 +76,7 @@ public:
     //
     //   textures.Streamer().ApplySettings(render::TextureStreamingSettingsFromCVars());
     //
-    // 아래의 SetSettings, SetEnabled, SetMipBias, SetBoost를 한 번에 부르는 것과 같다. 오류: 값의
+    // 아래의 Set 함수를 한 번에 부르는 것과 같다. 오류: 값의
     // 범위가 틀리면 InvalidArgument이고 아무것도 바꾸지 않는다. 처음 한 번은 로그에도 적는다.
     Result<void> ApplySettings(const render::TextureStreamingSettings& settings) noexcept;
 
@@ -94,9 +97,23 @@ public:
     // 모든 등록에서 빼는 위쪽 mip의 수다. 처음 값은 0이다. 지형 맵과 HierarchicalLOD 그룹, 고정
     // 목표인 등록에서는 빼지 않는다.
     void SetMipBias(uint32 mipBias) noexcept;
+    // 그룹의 최대 크기를 고르는 등급이다(Docs/Design/TextureStreaming 5.10.2절). 처음 값은 아무것도
+    // 줄이지 않는다. 고정 목표인 등록에도 듣는다. 상한이 내려가면 계획이 정하는 등록은 내리고,
+    // 고정 목표인 등록은 이미 올린 mip을 그대로 둔다. 오류: 범위 밖이면 InvalidArgument이고
+    // 그대로다.
+    Result<void> SetGroupLevels(const streaming::TextureGroupLevels& levels) noexcept;
+    const streaming::TextureGroupLevels& GroupLevels() const noexcept {
+        return groupLevels_;
+    }
     // 관찰 지점의 배율에 곱하는 값이다. 처음 값은 1이다. 오류: 0보다 크고 100 이하가 아니면
     // InvalidArgument.
     Result<void> SetBoost(float boost) noexcept;
+
+    // 한 Tick에 렌더 lane으로 넘기는 올림의 상한이다(Docs/Design/TextureStreaming 5.10.3절).
+    // 처음에는 없다. 고정 목표의 올림도 센다.
+    void SetUploadLimits(const streaming::MipTransferLimits& limits) noexcept {
+        transfers_.SetLimits(limits);
+    }
 
     // SetEnabled가 값을 바꾼 횟수다. 적어 둔 값과 다르면 그 사이에 켜져 있던 때가 있다.
     uint32 EnabledChanges() const noexcept {
@@ -139,12 +156,31 @@ public:
     // mip과, 고정 목표로 올리다 읽지 못한 선택 mip은 세지 않는다. 계획이 올리다 읽지 못한 것은
     // 모자란 것으로 본다. 고정 목표가 생기면 그 mip을 다시 읽어 보기 때문이다. 죽은 id는 거짓이다.
     bool HasAllMips(StreamedTextureId texture) const noexcept;
+    // 선택 mip을 뺀 mip 수다. 그룹의 상한이 더 작으면 그 수다. 죽은 id는 0이다.
+    uint32 RequiredMips(StreamedTextureId texture) const noexcept;
     // 고정 목표에 닿았는지, 닿지 못하고 멈췄는지다. 고정 목표가 없거나 죽은 id면 둘 다 거짓이다.
     bool HasReachedFixedMips(StreamedTextureId texture) const noexcept;
     bool HasFixedFailed(StreamedTextureId texture) const noexcept;
 
-    // 실패한 전송을 모두 잊고 다시 시도하게 한다(장치를 다시 만든 뒤).
+    // 실패한 전송과 배운 장치 메모리의 상한을 모두 잊고 다시 시도하게 한다(장치를 다시 만든 뒤).
     void ClearFailures() noexcept;
+
+    // ---- pin(Docs/Design/TextureStreaming 5.10.4절) ----
+
+    // 화면에 아직 보이지 않는 텍스처의 mip을 미리 올리고 지킨다. 게임은 TextureRenderCache의 같은
+    // 함수를 쓴다: 스트리밍하지 않는 텍스처는 여기에 없어 PinStatus가 늘 Waiting이다.
+    //
+    // 자리가 있는지는 상주 계산이 정한다. 계획이 정하는 등록만 예산을 쓴다. 고정 목표인 등록은 그
+    // 목표까지의 요구를 바로 받아들이고, 그보다 큰 요구는 Rejected다.
+    // 오류: texture가 null이거나 mips가 0 InvalidArgument, Shutdown 뒤 ShuttingDown, 할당 실패
+    // OutOfMemory.
+    Result<TexturePinId> Pin(const TexturePinDesc& desc) noexcept;
+    // 죽은 id는 무시한다.
+    void Unpin(TexturePinId pin) noexcept;
+    // 마지막으로 거둔 계산이 정한 것과 지금 상주하는 mip으로 답한다. 계산을 기다리지 않는다.
+    TexturePinStatus PinStatus(TexturePinId pin) const noexcept;
+    // pin을 만들 때 준 값이다. 죽은 id면 null이다. 다음 Pin, Unpin, Tick까지 유효하다.
+    const TexturePinDesc* FindPin(TexturePinId pin) const noexcept;
 
     // ---- 사용 기록(TextureUseRecorder) ----
 
@@ -161,6 +197,10 @@ public:
     // 죽은 id는 무시한다.
     void RemoveUser(TextureUserId user) noexcept override;
     bool IsUserSettled(TextureUserId user, TextureUserId replaced) noexcept override;
+    bool TakeSharperTextures(TextureUserId user) noexcept override;
+    uint64 SharperRevision() const noexcept override {
+        return sharperRevision_;
+    }
 
     // 자리를 모르는 사용자(데칼, 후처리, UI 머티리얼 등)를 하나 더하고 뺀다. 하나라도 있으면 그
     // 텍스처는 늘 보이는 것으로 치고 모든 mip을 요구한다. 관찰 지점이 없어도 같다. 오류: null
@@ -184,7 +224,8 @@ public:
 
     // 더 바뀔 것이 없는지다: 진행 중인 전송과 넣지 않은 변경이 없고, 고정 목표에 모두 닿았고(실패한
     // 것은 뺀다), 마지막 변경과 마지막 Tick의 관찰 지점으로 한 계산이 새 요청을 내지 않았고, 곧
-    // 숨은 것으로 바뀔 물체도 곧 돌아올 예산도 없다. 화면이 멈춘 뒤 30여 프레임(비스트리밍 메모리가
+    // 숨은 것으로 바뀔 물체도 곧 돌아올 예산도 없고, 관찰 지점이 있는 World에 다시 그려야 하는
+    // 사용자(TakeSharperTextures)도 없다. 화면이 멈춘 뒤 30여 프레임(비스트리밍 메모리가
     // 줄었으면 70여 프레임) 안에 참이 된다. 화면 시험과 썸네일이
     // 이것을 기다린다. 카메라나 물체가 움직이면 끝내 참이 되지 않을 수 있으므로 기다리는 쪽이
     // 상한을 둔다. 움직이는 장면에서는 SettlingTextures를 쓴다.
@@ -202,6 +243,9 @@ public:
     // world를 주면 그 World가 쓰는 것과, 자리를 모르는 사용자가 쓰는 것을 센다. 그 World에 아직
     // 관찰 지점이 없으면 필요한 크기를 모르므로 계속 센다. 인자가 없으면 관찰 지점이 있는 모든
     // World를 센다(하나도 없으면 모든 World). 한 텍스처를 여러 World가 쓰면 World마다 센다.
+    //
+    // 정해진 크기로 그리는 사용자(TextureUseKind::FixedSize)가 텍스처를 기다리거나 아직 다시 그리지
+    // 않았으면 하나로 더 센다.
     uint32 SettlingTextures() const noexcept;
     uint32 SettlingTextures(uint32 world) const noexcept;
 
@@ -249,6 +293,24 @@ private:
         Failed
     };
 
+    // 장치 메모리가 모자라 실패한 올림과 내림이다. 읽지 못한 mip의 실패와 따로 둔다: 이것은
+    // 메모리가 돌아오면 풀린다.
+    struct MemoryShortage {
+        // 실패한 올림의 가장 작은 목표다. 0이면 없다.
+        uint32 growthMips = 0;
+        // 이어서 실패한 수와, 다시 해 볼 때까지 남은 Tick 수다. 수가 MaxGrowthFailures가 되면
+        // 상한을 올릴 때까지 다시 하지 않는다.
+        uint32 growthFailures = 0;
+        uint32 growthRest = 0;
+        uint32 shrinkFailures = 0;
+        uint32 shrinkRest = 0;
+        // 고정 목표의 실패(fixedFailed, optionalFailed)가 이것 때문이다.
+        bool stopsFixed = false;
+        bool stopsOptional = false;
+        // shortTextures_에 들어 있다.
+        bool listed = false;
+    };
+
     // 등록 하나다.
     struct TextureRow {
         StreamedTextureDesc desc;
@@ -268,6 +330,8 @@ private:
         uint32 failedMips = 0;
         // 계획이 적어 둔 실패도 지워야 한다.
         bool forgetsPlanFailures = false;
+        // 장치 메모리가 모자라 못 한 일이다.
+        MemoryShortage shortage;
         // 계획에 등록한 핸들이다. planned가 참일 때만 뜻이 있다.
         streaming::StreamingTextureHandle planHandle;
         bool planned = false;
@@ -277,8 +341,9 @@ private:
         bool dirty = false;
         // 등록한 뒤 desc(재지 않는 사용자 포함)가 바뀌었다.
         bool descChanged = false;
-        // fixedBytes_에 더해 둔 바이트다.
+        // fixedBytes_와 tailBytes_에 더해 둔 바이트다.
         uint64 countedBytes = 0;
+        uint64 countedTailBytes = 0;
     };
 
     // 등록이나 기록이 가리키는 에셋 하나다. 둘 다 없으면 지운다.
@@ -290,8 +355,10 @@ private:
         // 자리를 모르는 사용자와, 모든 mip을 요구하는 쓰임의 수다.
         uint32 unmeasured = 0;
         uint32 fullMips = 0;
-        // 둘의 합이 0에서 늘어난 때의 changeSerial_이다. 이보다 앞선 계산은 모든 mip을 요구하지
-        // 않았다.
+        // 크기를 정한 쓰임(FixedSize)의 수다.
+        uint32 fixedSizes = 0;
+        // unmeasured와 fullMips의 합이 0에서 늘어난 때의 changeSerial_이다. 이보다 앞선 계산은 모든
+        // mip을 요구하지 않았다.
         uint64 wholeSerial = 0;
         uint32 firstUse = NoIndex;
         // 이 에셋을 쓰는 World마다 하나다(AssetWorldRow).
@@ -333,6 +400,10 @@ private:
         bool settled = false;
         // settled가 되려면 상주해야 하는 mip 수다. 0이면 아직 모른다. 줄기만 한다.
         uint32 wantedMips = 0;
+        // FixedSize일 때만 뜻이 있다. 마지막으로 그린 때의 mip 수와, 그 뒤로 가장 적었던 수다. 자기
+        // 크기로 자르지 않은 값이다: 크기는 나중에 바뀔 수 있다.
+        uint32 drawnMips = 0;
+        uint32 lowestMips = 0;
         bool dirty = false;
         // 계획에 넣은 기록과 그 텍스처다. planned가 참일 때만 뜻이 있다.
         bool planned = false;
@@ -352,6 +423,30 @@ private:
         uint64 usesSerial = 0;
         // watchedUsers_에 들어 있다.
         bool watched = false;
+        // 아래 둘은 크기를 정한 쓰임(FixedSize)이 있는 사용자만 쓴다. 참인 동안 watched도 참이다.
+        // 텍스처가 자리 잡기를 기다린다.
+        bool settling = false;
+        // 자리 잡았고, 전에 그린 것보다 선명해졌다. TakeSharperTextures가 가져간다.
+        bool sharper = false;
+    };
+
+    struct PinRow {
+        TexturePinDesc desc;
+        // 남은 Tick 수다. desc.frames가 0이면 쓰지 않는다.
+        uint32 framesLeft = 0;
+        // 아래의 결정이 본 등록이다. 지금의 primary 등록과 다르면 아직 정하지 않은 것이다.
+        StreamedTextureId decided;
+        uint32 mips = 0;
+        // 다음 계산은 이것을 보고, 우선순위가 같으면 이미 승인된 것을 먼저 승인한다.
+        bool approved = false;
+        bool failed = false;
+        bool wasApproved = false;
+    };
+
+    // 도는 계산에 넣은 pin이다.
+    struct CyclePin {
+        TexturePinId pin;
+        StreamedTextureId texture;
     };
 
     // 큐가 진행하는 전송 하나다. 등록을 지운 뒤에도 결과를 받을 때까지 남는다.
@@ -360,6 +455,8 @@ private:
         // 고정 목표의 전송이 끝날 때까지 새 텍스처와 함께 있는 옛 텍스처의 바이트다. 계획의
         // 전송이면 0이다.
         uint64 fixedBytes = 0;
+        // 시작할 때의 DeviceMemoryPressure::Generation이다.
+        uint32 pressureGeneration = 0;
     };
 
     // ---- 표 ----
@@ -394,9 +491,31 @@ private:
     // 도는 동안에는 계획을 읽지 못하므로 거짓일 수 있다.
     bool HasReached(const TextureRow& row, uint64 serial, uint32& wantedMips) const noexcept;
     bool IsUseSettled(UseRow& use, const UserRow& user) const noexcept;
-    bool SettleUses(const UserRow& user) noexcept;
+    bool SettleUses(UserRow& user) noexcept;
     // 계산을 거둔 뒤에 부른다. 기다리는 사용자를 새 결정과 견준다.
     void SettleWatchedUsers() noexcept;
+    // IsUserSettled가 거짓이었거나, 크기를 정한 쓰임을 기다리는 사용자를 지켜본다.
+    void WatchUser(uint32 user) noexcept;
+
+    static bool HasViewpoint(Span<const streaming::StreamingViewpoint> viewpoints,
+                             uint64 world) noexcept;
+
+    // ---- 정해진 크기로 그리는 사용자(TextureStreamerFixedSize.cpp) ----
+    // mips 가운데 use의 크기에 드는 mip 수다.
+    static uint32 UsefulMips(const TextureRow& row, const UseRow& use, uint32 mips) noexcept;
+    // 목록을 새로 받은 사용자다. 크기를 정한 쓰임이 있으면 기다린다.
+    void StartFixedSizes(uint32 user) noexcept;
+    // 등록의 상주 mip 수가 previousMips에서 바뀌었다.
+    void NoteFixedSizeMips(const TextureRow& row, uint32 previousMips) noexcept;
+    // 에셋의 등록이 바뀌었다. 내용이 다른 텍스처이므로 그린 적이 없는 것으로 친다.
+    void ForgetDrawnMips(uint32 asset) noexcept;
+    // 사용자의 텍스처를 모두 다시 기다린다. 이미 기다리는 중이면 그대로다.
+    void WaitForFixedSizes(uint32 user) noexcept;
+    bool HasSharperTextures(const UserRow& user) const noexcept;
+    // 기다리거나 다시 그려야 하는 사용자의 수다. 인자가 없으면 관찰 지점이 있는 World를 모두 센다
+    // (하나도 없으면 모든 World).
+    uint32 FixedSizeUsersLeft() const noexcept;
+    uint32 FixedSizeUsersLeft(uint32 world) const noexcept;
     static bool HasUses(const AssetRow& asset) noexcept;
     // World 하나가 에셋을 새로 쓰기 시작했거나, 쓰던 에셋의 등록이 바뀌었다. 다 올라올 때까지
     // 지켜본다. 이미 지켜보는 중이고 그 계산이 시작했으면, 그것이 끝난 뒤 한 번 더 본다.
@@ -409,12 +528,13 @@ private:
     void SettleWatchedWorlds() noexcept;
     // 메모리가 모자라 언제 올라올지 모르는가다.
     bool IsShort() const noexcept {
-        return shortTicks_ != 0 || planFailureLogged_;
+        return shortTicks_ != 0 || planFailureLogged_ || deviceLost_;
     }
 
     // ---- 목표 ----
-    static uint32 RequiredMips(const TextureRow& row) noexcept;
-    static uint32 AvailableMips(const TextureRow& row) noexcept;
+    // 둘 다 그룹의 상한에서 자른 값이다.
+    uint32 RequiredMips(const TextureRow& row) const noexcept;
+    uint32 AvailableMips(const TextureRow& row) const noexcept;
     // 전에 실패해 멈춘 mip을 다시 시도하게 한다. 계획이 적어 둔 것은 다음 계산을 시작할 때 지운다.
     static void ForgetFailures(TextureRow& row) noexcept;
     // 진행 중인 전송이 끝나도 남아 있을 mip 수다.
@@ -424,16 +544,58 @@ private:
     // 목표의 방법이나 값이 바뀐 뒤 부른다.
     void UpdateTarget(uint32 index) noexcept;
 
+    // ---- pin ----
+    // pin이 가리키는 에셋의 primary 등록이다. 없으면 NoIndex다.
+    uint32 PinnedTexture(const PinRow& pin) const noexcept;
+    // 고정 목표인 등록의 pin을 바로 정한다. 나머지는 그대로다.
+    void DecideFixedPin(PinRow& pin) const noexcept;
+    // Tick마다 부른다. 기한이 지난 pin을 지우고, 고정 목표인 등록의 것을 정한다.
+    void StepPins() noexcept;
+    // 도는 계산의 입력을 만든다. 할당에 실패하면 거짓이다.
+    bool ListCyclePins() noexcept;
+    void CollectPins() noexcept;
+
+    // ---- 장치 메모리(TextureStreamerMemory.cpp) ----
+    // 이어서 이만큼 실패하면 내릴 것이 더 없다고 보고 그만 올린다.
+    static constexpr uint32 MaxGrowthFailures = 3;
+    // 스트리밍 텍스처가 쓸 수 있는 장치 메모리다. 앞의 것은 배운 상한을 넣지 않은 값이다.
+    streaming::StreamingRoom PlannedRoom() const noexcept;
+    streaming::StreamingRoom Room() const noexcept;
+    // 전송하는 동안의 상한이다.
+    uint64 MemoryCeiling() const noexcept;
+    // 장치가 새 텍스처를 만들지 못했다. 상한을 낮추고, 쉬었다가 다시 하게 한다.
+    void NoteDeviceFull(uint32 index, const streaming::MipTransferResult& result,
+                        uint32 generation) noexcept;
+    void NoteGrowthFailure(uint32 index, uint32 targetMips) noexcept;
+    void NoteShrinkFailure(TextureRow& row, uint32 targetMips) noexcept;
+    // 등록의 장치 메모리 실패를 잊는다.
+    static void ForgetShortage(TextureRow& row) noexcept;
+    static void ForgetShrinkFailure(TextureRow& row) noexcept;
+    // 전송이 성공했다. 그만큼은 된다는 뜻이다.
+    void SettleShortage(TextureRow& row) noexcept;
+    // 계획에 줄 값이다.
+    static streaming::TextureMemoryLimit MemoryLimitOf(const TextureRow& row) noexcept;
+    // Tick마다 부른다. 쉬는 때를 세고, 한동안 실패가 없으면 상한을 올린다.
+    void StepShortages() noexcept;
+    // 실패한 내림이 아직 필요한지 새 계획으로 다시 본다. 쓸 데가 없어진 실패는 잊는다.
+    void FindStuckShrinks() noexcept;
+    // 장치를 잃었는지 본다. 처음 알았을 때 한 번 적는다.
+    bool CheckDeviceLost() noexcept;
+
     // ---- 전송 ----
     void CollectTransfers() noexcept;
+    // 메모리에 자리가 있어 전송을 시작해도 되는지다(Docs/Design/TextureStreaming 5.10.3절).
+    bool Admits(const TextureRow& row, uint32 targetMips, bool fixed) noexcept;
     // fixed는 고정 목표의 전송이다. urgent면 다른 텍스처의 읽기보다 먼저 읽는다.
     TransferStart StartTransfer(uint32 index, uint32 targetMips, bool fixed, bool urgent) noexcept;
     void ReportChange(uint32 index, ErrorCode error) noexcept;
     TransferStart FailTransfer(uint32 index, uint32 targetMips, ErrorCode error) noexcept;
-    // 거짓이면 staging이나 메모리가 모자라 멈췄거나 쉬는 중이다.
+    // 거짓이면 staging이나 메모리가 모자라 멈췄거나 쉬는 중이다. 내리지 못한 텍스처가 있으면
+    // 새로 올리지 않는다.
     bool StartFixedTransfers() noexcept;
     void CancelRequested() noexcept;
-    void StartRequests(Span<const streaming::MipTransferRequest> requests) noexcept;
+    // 모두 시작했으면 참이다. 그 사이 뜻이 없어진 요청은 시작한 것으로 친다.
+    bool StartRequests(Span<const streaming::MipTransferRequest> requests) noexcept;
     // 계획의 핸들이 가리키는 등록이다. 그 사이 지웠거나 고정 목표가 되었으면 NoIndex다.
     uint32 FindPlanned(streaming::StreamingTextureHandle texture) const noexcept;
 
@@ -449,6 +611,8 @@ private:
     // 바뀐 것이 없어도 프레임이 지나는 것만으로 마지막 계산의 결과가 바뀌는지다.
     bool ChangesWithTime() const noexcept;
     void StartCycle(const TextureStreamerInput& input) noexcept;
+    // 쓸 수 있는 장치 메모리를 새로 구한다. 바뀌었으면 변경으로 센다.
+    void UpdateDeviceBytes() noexcept;
     // 모아 둔 변경을 계획에 넣는다. 메모리가 모자라면 거짓이고, 넣지 못한 것은 다음에 다시 한다.
     bool SyncPlan() noexcept;
     bool SyncTexture(uint32 index) noexcept;
@@ -461,10 +625,12 @@ private:
     Allocator& allocator_;
     WorkerScheduler* scheduler_ = nullptr;
     render::RenderLane& lane_;
+    graphics::Device& device_;
     TextureMipProvider& provider_;
     streaming::ResidencySettings settings_;
     float boost_ = 1.0f;
     uint32 mipBias_ = 0;
+    streaming::TextureGroupLevels groupLevels_;
     // 계산 작업이 도는 동안(cycleRunning_)에는 만지지 않는다.
     streaming::ResidencyPlanner planner_;
     streaming::MipTransferQueue transfers_;
@@ -475,6 +641,7 @@ private:
     SlotArray<UserRow> users_;
     SlotArray<UseRow> uses_;
     HashMap<AssetId, uint32, AssetIdHash> assetIndices_;
+    SlotArray<PinRow> pins_;
 
     // 계획에 넣을 변경이다. 등록이나 기록을 더할 때 자리를 미리 잡으므로 넣는 일은 실패하지 않는다.
     Array<uint32> dirtyTextures_;
@@ -483,7 +650,9 @@ private:
     Array<streaming::TextureUseHandle> removedUses_;
     // 고정 목표에 닿지 못한 등록이다(들어온 순서).
     Array<StreamedTextureId> waitingFixed_;
-    // IsUserSettled가 거짓이었던 사용자다.
+    // 장치 메모리가 모자라 못 한 일이 있는 등록이다.
+    Array<StreamedTextureId> shortTextures_;
+    // IsUserSettled가 거짓이었거나, 정해진 크기로 그리면서 기다리거나 다시 그려야 하는 사용자다.
     Array<TextureUserId> watchedUsers_;
     // 지켜보는 AssetWorldRow다.
     Array<SlotHandle> watchedWorlds_;
@@ -498,6 +667,15 @@ private:
     Array<streaming::StreamingViewpoint> viewpoints_;
     uint64 nonStreamingBytes_ = 0;
 
+    // 풀을 장치 메모리에 맞추는 값이다.
+    streaming::DeviceBudgetSettings deviceSettings_;
+    streaming::DeviceMemoryBudget deviceBudget_;
+    // 마지막으로 물은 값과, 다시 물을 때까지 남은 Tick 수다.
+    uint64 deviceBudgetBytes_ = 0;
+    uint32 deviceBudgetTicks_ = 0;
+    // 계획에 줄 값이다.
+    uint64 deviceBytes_ = streaming::UnknownDeviceBytes;
+
     // 마지막 계산을 시작한 뒤로 지난 Tick 수와, 도는 계산에 준 수다. 계산을 쉬는 동안은 세지
     // 않는다.
     uint32 elapsedFrames_ = 0;
@@ -506,6 +684,9 @@ private:
     // 도는 계산의 입력이다. 그동안의 Tick이 viewpoints_를 바꾸므로 따로 둔다.
     Array<streaming::StreamingViewpoint> cycleViewpoints_;
     streaming::ResidencyInput cycleInput_;
+    // 순서가 같다.
+    Array<streaming::ResidencyPin> cyclePins_;
+    Array<CyclePin> cyclePinOwners_;
     // 작업이 없는데 cycleRunning_이면 거두는 Tick이 바로 계산한다.
     WorkerTaskHandle cycleTask_;
     // 계산을 거둘 때까지 남은 Tick 수다.
@@ -525,10 +706,26 @@ private:
     streaming::ResidencyStats planStats_;
     // 계획에 등록된 텍스처의 수다.
     usize plannedTextures_ = 0;
-    // 고정 목표인 등록이 쓰는 바이트의 합이다. 계산할 때마다 등록을 모두 훑지 않게 바뀔 때 고친다.
+    // 고정 목표인 등록을 목표까지 올린 바이트의 합이다. 계산할 때마다 등록을 모두 훑지 않게 바뀔 때
+    // 고친다.
     uint64 fixedBytes_ = 0;
     // ActiveTransfer::fixedBytes의 합이다(지운 등록의 것도 끝날 때까지 센다).
     uint64 fixedTransferBytes_ = 0;
+    // fixedBytes_가 마지막으로 는 때의 changeSerial_이다.
+    uint64 fixedSerial_ = 0;
+    // 계획이 정하는 등록의 꼬리를 합친 바이트다. 계획이 아무리 줄여도 남는다.
+    uint64 tailBytes_ = 0;
+    // 장치가 실제로 받아 준 양에서 배운 상한이다.
+    streaming::DeviceMemoryPressure pressure_;
+    uint64 deviceMemoryFailures_ = 0;
+    // 쉬었다가 다시 올릴 등록의 수다.
+    usize memoryRests_ = 0;
+    // 장치 메모리가 모자라 실패했고 아직 필요한 내림이 있다. 성공할 때까지 새로 올리지 않는다.
+    bool isShrinkStuck_ = false;
+    // 마지막 계산의 내림이 남았다: 시작하지 못했거나, 계산이 상한 때문에 다음으로 미뤘다.
+    bool shrinksLeft_ = false;
+    // 마지막으로 본 TextureStreamingSettings::retryRequests다.
+    uint32 retryRequests_ = 0;
     // 메모리 부족으로 끝난 전송 뒤에 새 올림을 쉬는, 남은 Tick 수다.
     uint32 retryTicks_ = 0;
     // 전송의 메모리가 모자란 적이 있는 뒤로 남은 Tick 수다. 이 동안은 언제 올라올지 모르므로
@@ -536,12 +733,16 @@ private:
     uint32 shortTicks_ = 0;
     // 마지막으로 준 AssetRow::settledRevision이다.
     uint64 settledRevision_ = 0;
+    uint64 sharperRevision_ = 0;
     uint32 enabledChanges_ = 0;
     bool enabled_ = false;
     bool shutDown_ = false;
     bool planFailureLogged_ = false;
     bool transferFailureLogged_ = false;
     bool settingsFailureLogged_ = false;
+    bool deviceBudgetFailureLogged_ = false;
+    bool tailFailureLogged_ = false;
+    bool deviceLost_ = false;
 };
 
 } // namespace rocks

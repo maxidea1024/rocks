@@ -41,6 +41,27 @@ TEST(EditorAnimation_BlendGridSelects) {
     CHECK(!view.Selected() && changed == 6);
 }
 
+// 겹치는 이름은 빼고, 고른 표본의 이름은 늘 있다.
+TEST(EditorAnimation_BlendGridNamesDoNotOverlap) {
+    GridViewBench bench;
+    REQUIRE(bench.blend.TwoAxes() && bench.blend.Add({300, 0}) && bench.blend.Add({312, 0}) &&
+            bench.blend.Add({0, 180}) && bench.MakeView());
+    AnimationBlendGridView& view = *bench.view;
+    CHECK(!view.IsNameShown(0));
+    view.SetOptions({.showsTriangles = true, .showsNames = true, .stretches = true});
+    REQUIRE(bench.Refresh());
+    CHECK(view.IsNameShown(0) && !view.IsNameShown(1) && view.IsNameShown(2));
+    view.Select(Optional<uint32>(1));
+    REQUIRE(bench.Refresh());
+    CHECK(!view.IsNameShown(0) && view.IsNameShown(1) && view.IsNameShown(2));
+    view.Select({});
+    REQUIRE(bench.Refresh());
+    CHECK(view.IsNameShown(0) && !view.IsNameShown(1));
+    view.SetOptions({.showsTriangles = true, .showsNames = false, .stretches = true});
+    REQUIRE(bench.Refresh());
+    CHECK(!view.IsNameShown(0) && !view.IsNameShown(1) && !view.IsNameShown(2));
+}
+
 TEST(EditorAnimation_BlendGridPicksNearestSample) {
     GridViewBench bench;
     REQUIRE(bench.blend.TwoAxes() && bench.blend.Add({300, 0}) && bench.blend.Add({312, 0}) &&
@@ -358,6 +379,21 @@ TEST(EditorAnimation_BlendGridReadOnlyIgnoresInput) {
     CHECK(!view.Selected() && bench.blend.begun == 0 && !view.SupportsKeyboardFocus());
     CHECK(view.Hint() == AnimationBlendGridHint::None && !view.HasToolTip());
     CHECK(bench.PaintedBoxes() > 0 && view.TriangleCount() == 4);
+}
+
+// 그리기만 하는 화면은 프레임마다 소스를 보지 않는다. 쓰는 쪽이 부를 때 다시 읽는다.
+TEST(EditorAnimation_BlendGridReadOnlyWaits) {
+    GridViewBench bench;
+    REQUIRE(bench.Make(true) && bench.view->TriangleCount() == 4);
+    REQUIRE(bench.blend.Add({150, 0}));
+    for (int32 frame = 0; frame < 3; ++frame) {
+        bench.app.BeginFrame();
+        REQUIRE(bench.Paint());
+    }
+
+    CHECK(bench.view->TriangleCount() == 4);
+    REQUIRE(bench.Refresh());
+    CHECK(bench.view->TriangleCount() > 4);
 }
 
 TEST(EditorAnimation_BlendGridShowsPlaybackWeights) {

@@ -20,6 +20,7 @@
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Popups/TextToolTip.h>
+#include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -39,7 +40,6 @@ constexpr TextLiteral MessageLogShowToolTipText =
 constexpr TextLiteral MessageLogErrorsText = Loc("Shell.MessageLog.Errors", "Errors");
 constexpr TextLiteral MessageLogWarningsText = Loc("Shell.MessageLog.Warnings", "Warnings");
 constexpr TextLiteral MessageLogInfoText = Loc("Shell.MessageLog.Info", "Info");
-constexpr TextLiteral MessageLogCopyText = Loc("Shell.MessageLog.Copy", "Copy");
 constexpr TextLiteral MessageLogOpenSourceText = Loc("Shell.MessageLog.OpenSource", "Open Source");
 
 ui::StackSlot MessageListPaddedSlot() noexcept {
@@ -488,7 +488,7 @@ Result<SharedPtr<ui::Element>> MessageLogListView::MakeRowMenu() noexcept {
     MessageLogListView* self = this;
     ui::MenuBuilder menu(context.Value(), rowMenu_.Get());
     menu.AddEntry(
-        Text(MessageLogCopyText),
+        Text(ui::CommonText::Copy),
         {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->CopySelected(); }),
          .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
              return self->IsCurrent() && !self->messages_->SelectedKeys().IsEmpty();

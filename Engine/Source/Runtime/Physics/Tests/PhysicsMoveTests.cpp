@@ -235,29 +235,46 @@ TEST(PhysicsMove_InitialOverlapDirection) {
     CHECK(scene.X(stuck) == Overlapping);
 }
 
-// 벽에 맞닿은 상자는 벽에서 떠난다. 벽을 따라가는 이동이 막히면 법선은 벽의 것이다(sweep을 마주
-// 보는 방향이 아니다 — 4.5.3절).
+// 벽에 맞닿은 상자는 벽 쪽으로 못 가고 벽에서는 떠난다. 벽을 따라가는 이동은 끝까지 가거나
+// 제자리이고, 막히면 법선은 벽의 것이다(sweep을 마주 보는 방향이 아니다 — 4.5.3절). 간격이
+// 조금 있거나 조금 겹쳐도 같다.
 TEST(PhysicsMove_LeavesTouchingWall) {
-    constexpr double AwayDistance = 50.0;
+    constexpr double Distance = 50.0;
     constexpr double NormalTolerance = 5.0e-3;
+    constexpr double Gaps[] = {0.0, 0.005, -0.005}; // cm, 음수는 겹침이다
+    // 벽을 따라간 뒤에도 벽 앞이다.
+    static_assert(Distance < TallWallHalf);
     const Vec3d awayFromWall(-1.0, 0.0, 0.0);
-    MoveWorld scene;
-    REQUIRE(scene.started);
-    scene.Box(WallX);
-    const ObjectHandle mover = scene.Box(WallX - 2.0 * BoxHalf);
-    HitResult hit;
-    auto moved = scene.Move(mover, Vec3d(0.0, AwayDistance, 0.0), true, &hit);
-    REQUIRE(moved);
-    CHECK(moved.Value() == !hit.blockingHit);
-    CHECK(!hit.blockingHit || (hit.normal - awayFromWall).Length() <= NormalTolerance);
+    for (const double gap : Gaps) {
+        MoveWorld scene;
+        REQUIRE(scene.started);
+        const ObjectHandle wall = scene.TallWall();
+        const ObjectHandle mover = scene.Box(WallX - 2.0 * BoxHalf - gap);
+        REQUIRE(!wall.IsNull() && !mover.IsNull());
+        const double start = scene.X(mover);
 
-    const double start = scene.X(mover);
-    hit = HitResult{};
-    moved = scene.Move(mover, awayFromWall * AwayDistance, true, &hit);
-    REQUIRE(moved);
-    CHECK(moved.Value());
-    CHECK(!hit.blockingHit);
-    CHECK(math::Abs(scene.X(mover) - (start - AwayDistance)) <= MoveTolerance);
+        HitResult hit;
+        REQUIRE(scene.Move(mover, awayFromWall * -Distance, true, &hit));
+        CHECK(hit.blockingHit);
+        CHECK((hit.normal - awayFromWall).Length() <= NormalTolerance);
+        CHECK(Near(scene.X(mover), start, MoveTolerance));
+
+        hit = HitResult{};
+        auto moved = scene.Move(mover, Vec3d(0.0, 0.0, Distance), true, &hit);
+        REQUIRE(moved);
+        CHECK(moved.Value() == !hit.blockingHit);
+        CHECK(!hit.blockingHit || (hit.normal - awayFromWall).Length() <= NormalTolerance);
+        const Vec3d along = scene.fixture.ComponentPose(mover).translation;
+        CHECK(Near(along.z, moved.Value() ? Distance : 0.0, MoveTolerance));
+        CHECK(Near(along.x, start, MoveTolerance));
+
+        hit = HitResult{};
+        moved = scene.Move(mover, awayFromWall * Distance, true, &hit);
+        REQUIRE(moved);
+        CHECK(moved.Value());
+        CHECK(!hit.blockingHit);
+        CHECK(Near(scene.X(mover), along.x - Distance, MoveTolerance));
+    }
 }
 
 // hit 발행(UE DispatchBlockingHit): 자기 Actor가 먼저(selfMoved 참, 맞은 면 법선), 그다음 상대

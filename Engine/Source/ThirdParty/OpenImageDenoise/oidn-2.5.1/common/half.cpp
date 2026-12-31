@@ -14,7 +14,7 @@ OIDN_NAMESPACE_BEGIN
     {
       uint u;
       float f;
-      struct
+      __extension__ struct
       {
         uint Mantissa : 23;
         uint Exponent : 8;
@@ -25,7 +25,7 @@ OIDN_NAMESPACE_BEGIN
     union FP16
     {
       unsigned short u;
-      struct
+      __extension__ struct
       {
         uint Mantissa : 10;
         uint Exponent : 5;

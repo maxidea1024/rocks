@@ -56,6 +56,7 @@
 #include <UiCore/ThemeColors.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Notifications/NotificationInfo.h>
+#include <UiFramework/Text/CommonText.h>
 
 namespace rocks::editor {
 
@@ -96,7 +97,6 @@ constexpr TextLiteral BlendInstanceCreateMenuText =
 constexpr TextLiteral FunctionInstanceCreateMenuToolTip =
     Loc("MaterialEditor.FunctionInstance.CreateMenuToolTip",
         "Creates a parameterized function using this function as a base.");
-constexpr TextLiteral InstanceApplyText = Loc("MaterialEditor.Commands.Apply", "Apply");
 constexpr TextLiteral InstanceApplyToolTip =
     Loc("MaterialEditor.FunctionInstance.ApplyToolTip",
         "Apply the changes to the materials that use this function instance");
@@ -270,7 +270,7 @@ Result<void> MaterialInstanceRegistration::RegisterCommands(const ModuleLease& l
         }
 
         if (auto added =
-                made.Value()->Add(MaterialInstanceEditorApplyCommand, InstanceApplyText,
+                made.Value()->Add(MaterialInstanceEditorApplyCommand, ui::CommonText::Apply,
                                   InstanceApplyToolTip, ui::CommandChords{}, InstanceEditorText);
             !added) {
             return added;
@@ -382,6 +382,7 @@ Result<void> MaterialInstanceRegistration::RegisterMenus(const ModuleLease& leas
 }
 
 void MaterialInstanceRegistration::Release() noexcept {
+    naming_.Reset();
     // 편집기 등록을 먼저 놓는다(host가 창 내용을 놓는다).
     editor_.Reset();
     preSave_.Reset();
@@ -663,7 +664,7 @@ void MaterialInstanceRegistration::CreateFrom(Span<const AssetId> parents, TypeI
         Result<void> done = SuggestMaterialInstancePath(*session, parent, folder, name);
         if (done && parents.Size() == 1 && browsing != nullptr) {
             MaterialInstanceRegistration* self = this;
-            done = browsing->BeginCreate(
+            auto begun = browsing->BeginCreate(
                 {.folder = folder.View(),
                  .name = name.View(),
                  .type = type,
@@ -671,6 +672,11 @@ void MaterialInstanceRegistration::CreateFrom(Span<const AssetId> parents, TypeI
                      [self, parent, type](const AssetCreateArgs& args) noexcept {
                          return self->Create(args, parent, type);
                      })});
+            if (begun) {
+                naming_ = Move(begun.Value());
+            } else {
+                done = Result<void>::Failure(begun.Error());
+            }
         } else if (done) {
             done = folder.TryAppend("/");
             if (done) {
