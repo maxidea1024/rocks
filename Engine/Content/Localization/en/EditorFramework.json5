@@ -104,6 +104,9 @@
     "AssetKind.PhysicalMaterialMask": {
       "source": "Physical Material Mask"
     },
+    "AssetKind.PhysicsAsset": {
+      "source": "Physics Asset"
+    },
     "AssetKind.PrefabAsset": {
       "source": "Prefab"
     },

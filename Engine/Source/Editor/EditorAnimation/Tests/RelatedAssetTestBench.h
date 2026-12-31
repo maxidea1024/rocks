@@ -65,12 +65,15 @@ struct RelatedBench : EditsBench {
 
     // 저장하지 않는다.
     bool SetBody(uint64 mesh, uint64 body) noexcept {
-        return Change<SkeletalMesh>(Asset(mesh), [&](SkeletalMesh& value) noexcept {
-            return Packages()
-                .Registry()
-                .SetReference(Packages().Access(), Asset(mesh), value.physicsAsset, Asset(body))
-                .IsOk();
-        });
+        return Change<SkeletalMesh>(Asset(mesh),
+                                    [&](SkeletalMesh& value) noexcept {
+                                        return Packages()
+                                            .Registry()
+                                            .SetReference(Packages().Access(), Asset(mesh),
+                                                          value.physicsAsset, Asset(body))
+                                            .IsOk();
+                                    }) &&
+               Packages().MarkDirty(FixedId(mesh)).IsOk();
     }
 
     // skeleton이 with와 호환된다고 적고 저장한다.
