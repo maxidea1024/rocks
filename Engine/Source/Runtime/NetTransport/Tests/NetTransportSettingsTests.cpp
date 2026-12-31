@@ -58,6 +58,7 @@ TEST(NetTransportSettings_DefaultsMatchTheStructures) {
     CHECK(desc.stats.role == NetStatRole::Client);
     CHECK(desc.receiveMode == NetReceiveMode::Inline);
     CHECK(desc.receiveQueueCapacity == NetEndpointDesc().receiveQueueCapacity);
+    CHECK(desc.stallLimitMs == NetEndpointDesc().stallLimitMs);
     CHECK(NetSimulationSetting() == NetSimulationConditions{});
 
     auto id = crypto::TryNewKeyId();
@@ -85,6 +86,7 @@ TEST(NetTransportSettings_ValuesReachTheDescription) {
     REQUIRE(Set(settings, "net.conn.keep_alive", "400"));
     REQUIRE(Set(settings, "net.conn.timeout", "0"));
     REQUIRE(Set(settings, "net.conn.handshake_timeout", "2.5"));
+    REQUIRE(Set(settings, "net.conn.stall_limit", "7.5"));
     REQUIRE(Set(settings, "net.handshake.cookie_threshold", "7"));
     REQUIRE(Set(settings, "net.socket.recv_buffer", "64"));
     REQUIRE(Set(settings, "net.capture.ring_bytes", "8192"));
@@ -95,6 +97,7 @@ TEST(NetTransportSettings_ValuesReachTheDescription) {
     ApplyNetTransportSettings(desc);
     CHECK(desc.connection.keepAliveMs == 400 && desc.connection.timeoutMs == 0);
     CHECK(desc.connection.handshakeTimeoutMs == 2'500);
+    CHECK(desc.stallLimitMs == 7'500);
     CHECK(desc.handshake.halfOpenMs == 2'500 && desc.handshake.cookieHalfOpen == 7);
     CHECK(desc.socket.receiveBufferBytes == 64 * 1024);
     CHECK(desc.connection.captureBytes == 8192 && NetCaptureRingBytesSetting() == 8192);

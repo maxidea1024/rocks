@@ -47,6 +47,8 @@ Result<void> NetConnectionBed::TryInitialize(const NetConnectionBedDesc& desc,
         endpointDesc.maxConnections = desc.maxConnections;
         endpointDesc.receiveMode = desc.receiveMode;
         endpointDesc.receiveQueueCapacity = desc.receiveQueueCapacity;
+        endpointDesc.stallPingMs = desc.stallPingMs;
+        endpointDesc.stallLimitMs = desc.stallLimitMs;
         if (!isServer && desc.areClientsPatient) {
             endpointDesc.connection.timeoutMs = 0;
         }

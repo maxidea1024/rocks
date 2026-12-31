@@ -14,6 +14,7 @@
 #include <Platform/Clock.h>
 
 #include "NetHandshakeClient.h"
+#include "NetLaneKeepAlive.h"
 #include "NetReceivedPacket.h"
 #include "NetTransportLog.h"
 #include "NetWire.h"
@@ -41,6 +42,10 @@ constexpr uint64 RttSpikeMinimumNs = 20'000'000;
 constexpr uint32 CryptoSampleInterval = 64;
 // 난수 하나만 든 확인 패킷의 크기다: 머리, 종류 1, 난수 8, tag.
 constexpr usize PathPacketBytes = NetTransportHeaderBytes + 1 + 8 + crypto::DatagramTagBytes;
+// 수신 lane이 보내는 keep-alive다. 경로 확인과 모양이 같고 난수가 0이다.
+constexpr usize LanePingBodyBytes = 1 + 8;
+constexpr usize LanePingBytes = PathPacketBytes;
+static_assert(LanePingBytes <= NetLanePingRoom);
 // 한 번의 송신이 만드는 경로 확인의 수다: 답 하나와 확인 하나.
 constexpr uint32 PathPacketsPerSend = 2;
 
@@ -140,6 +145,7 @@ void NetConnection::AttachSession(crypto::ChannelSession session, uint32 remoteI
                                   uint64 receiveNs, uint64 nowNs) noexcept {
     nowNs_ = nowNs;
     session_ = Move(session);
+    nextNumber_.Store<platform::MemoryOrder::Release>(session_.send.NextCounter());
     remoteIndex_ = remoteIndex;
     startNs_ = nowNs;
     lastReceiveNs_ = receiveNs;
@@ -613,7 +619,7 @@ bool NetConnection::HandleControlFrame(const NetFrameView& frame, uint64 receive
 }
 
 bool NetConnection::HandleAck(const NetAckFrame& frame, uint64 receiveNs) noexcept {
-    const NetAckResult result = ledger_.ProcessAck(frame, session_.send.NextCounter(), *this);
+    const NetAckResult result = ledger_.ProcessAck(frame, NextPacketNumber(), *this);
     if (result.outcome == NetAckOutcome::Invalid) {
         ReportViolation(NetViolation::InvalidAck, frame.largest);
         return false;
@@ -981,6 +987,7 @@ bool NetConnection::SealPacket(const NetPacketWriter& packet, const NetAddress& 
     }
 
     ROCKS_ASSERT(sealed.Value() == number);
+    nextNumber_.Store<platform::MemoryOrder::Release>(number + 1);
     if (timed) {
         sealSampleNs_ = platform::MonotonicNanoseconds() - begin;
     }
@@ -1012,6 +1019,47 @@ bool NetConnection::SealPacket(const NetPacketWriter& packet, const NetAddress& 
     entry.datagram.bytes = Span<const uint8>(datagram.Data(), datagramBytes);
     entry.number = number;
     return true;
+}
+
+usize NetConnection::SealLanePing(uint32 remoteIndex, Span<uint8> datagram) noexcept {
+    ROCKS_ASSERT(datagram.Size() >= LanePingBytes);
+    if (session_.send.IsExhausted()) {
+        return 0;
+    }
+
+    const uint64 number = session_.send.NextCounter();
+    datagram[0] = static_cast<uint8>(NetDatagramKind::Transport);
+    StoreLittleEndian<uint32>(datagram.Data() + NetTransportIndexOffset, remoteIndex);
+    StoreLittleEndian<uint64>(datagram.Data() + NetTransportCounterOffset, number);
+    // 난수가 0이면 keep-alive다.
+    constexpr uint8 Body[LanePingBodyBytes] = {static_cast<uint8>(NetFrameKind::Ping)};
+    auto sealed = session_.send.TrySeal(Span<const uint8>(datagram.Data(), NetTransportHeaderBytes),
+                                        Span<const uint8>(Body),
+                                        Span<uint8>(datagram.Data() + NetTransportHeaderBytes,
+                                                    datagram.Size() - NetTransportHeaderBytes));
+    if (!sealed) {
+        return 0; // 게임 스레드의 다음 봉인이 같은 까닭으로 연결을 끝낸다
+    }
+
+    nextNumber_.Store<platform::MemoryOrder::Release>(number + 1);
+    return LanePingBytes;
+}
+
+uint32 NetConnection::CollectLanePings(uint64 nowNs, uint64 stallNs) noexcept {
+    const uint32 count = lanePingCount_;
+    if (count == 0) {
+        return 0;
+    }
+
+    lanePingCount_ = 0;
+    stats_.Add(StatPacketSent, count);
+    stats_.Add(StatPacketSentBytes, uint64{count} * LanePingBytes);
+    if (stallNs >= NetLoggedStallNs) {
+        nowNs_ = math::Max(nowNs_, nowNs);
+        AddEvent(NetConnectionEventKind::KeptAlive, ToWholeMilliseconds(stallNs), count);
+    }
+
+    return count;
 }
 
 bool NetConnection::BuildPacket(uint32 worker, bool isDetailed, bool& more) noexcept {

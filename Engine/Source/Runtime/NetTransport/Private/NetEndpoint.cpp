@@ -11,8 +11,10 @@
 
 #include "NetHandshakeClient.h"
 #include "NetHandshakeServer.h"
+#include "NetLaneKeepAlive.h"
 #include "NetReceiveLane.h"
 #include "NetReceivedPacket.h"
+#include "NetSendBacklog.h"
 #include "NetTransportLog.h"
 #include "NetWire.h"
 
@@ -21,8 +23,6 @@ namespace {
 
 // 한 번의 Receive가 처리하는 datagram 수의 상한이다. 홍수가 와도 tick이 끝난다.
 constexpr uint32 EndpointMaxReceiveCount = 4096;
-// 송신 버퍼가 찼을 때 다음 Send까지 들고 있는 datagram 수다.
-constexpr uint32 EndpointBacklogCount = 64;
 // 한 번의 Receive가 읽어 보는 Welcome 수다. 서버 주소로 위조한 것이 와도 키 합의에 시간을 다 쓰지
 // 않는다.
 constexpr uint32 EndpointMaxWelcomes = 32;
@@ -41,10 +41,32 @@ constexpr usize PlainCloseFrameBytes = 3;
 struct NetEndpoint::Buffers {
     NetReceiveSlot slots[BatchCount];
     NetSendDatagram sends[BatchCount];
-    NetSendDatagram backlog[EndpointBacklogCount];
     uint8 receiveBytes[BatchCount][NetMaxDatagramBytes];
     uint8 sendBytes[BatchCount][NetMaxDatagramBytes];
-    uint8 backlogBytes[EndpointBacklogCount][NetMaxDatagramBytes];
+
+    // 송신 문이다. 연결의 봉인, backlog, 소켓 송신, 살릴 목록을 지킨다. 연결 알림과 로그는 문
+    // 밖에서 부른다: 거듭 쥘 수 없다.
+    platform::Mutex gate;
+    bool isGateHeld = false; // 게임 스레드가 쥐고 있다. 게임 스레드만 본다
+    NetSendBacklog backlog;
+};
+
+class NetEndpoint::GateGuard {
+public:
+    explicit GateGuard(Buffers& buffers) noexcept : buffers_(buffers), lock_(buffers.gate) {
+        buffers_.isGateHeld = true;
+    }
+
+    ~GateGuard() noexcept {
+        buffers_.isGateHeld = false;
+    }
+
+    GateGuard(const GateGuard&) = delete;
+    GateGuard& operator=(const GateGuard&) = delete;
+
+private:
+    Buffers& buffers_;
+    platform::LockGuard<platform::Mutex> lock_;
 };
 
 NetEndpoint::NetEndpoint() noexcept
@@ -74,7 +96,7 @@ Result<void> NetEndpoint::TryInitialize(NetEndpointDesc desc,
     }
 
     if (desc.maxConnections == 0 || desc.connection.receiveQueueCapacity == 0 ||
-        desc.connection.maxPacketsPerSend == 0) {
+        desc.connection.maxPacketsPerSend == 0 || desc.stallPingMs == 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -112,6 +134,17 @@ Result<void> NetEndpoint::TryInitialize(NetEndpointDesc desc,
         return ready;
     }
 
+    // 클라이언트가 연 연결은 살리지 않는다.
+    UniquePtr<NetLaneKeepAlive> keepAlive;
+    if (desc.receiveMode == NetReceiveMode::Lane && !desc.serverKey.IsEmpty()) {
+        auto made = UniquePtr<NetLaneKeepAlive>::TryMake(NetAllocator());
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        keepAlive = Move(made.Value());
+    }
+
     if (desc.receiveMode != NetReceiveMode::Inline) {
         auto lane = UniquePtr<NetReceiveLane>::TryMake(NetAllocator(), NetAllocator());
         if (!lane) {
@@ -121,6 +154,13 @@ Result<void> NetEndpoint::TryInitialize(NetEndpointDesc desc,
         NetReceiveLaneDesc laneDesc;
         laneDesc.slotCount = desc.receiveQueueCapacity;
         laneDesc.isThreaded = desc.receiveMode == NetReceiveMode::Lane;
+        if (keepAlive) {
+            laneDesc.workContext = keepAlive.Get();
+            laneDesc.work = [](void* context, NetStatBlock& stats) noexcept {
+                return static_cast<NetLaneKeepAlive*>(context)->Run(stats);
+            };
+        }
+
         if (auto ready = lane.Value()->TryInitialize(laneDesc); !ready) {
             return ready;
         }
@@ -167,6 +207,21 @@ Result<void> NetEndpoint::TryInitialize(NetEndpointDesc desc,
     maxConnections_ = desc.maxConnections;
     maskAddresses_ = desc.maskAddresses;
     socket_ = Move(socket.Value());
+    if (keepAlive) {
+        auto ready = keepAlive->TryInitialize({.maxConnections = desc.maxConnections,
+                                               .intervalMs = desc.stallPingMs,
+                                               .limitMs = desc.stallLimitMs,
+                                               .socket = socket_.Get(),
+                                               .gate = &buffers_->gate,
+                                               .backlog = &buffers_->backlog});
+        if (!ready) {
+            socket_.Reset();
+            return ready;
+        }
+
+        keepAlive_ = Move(keepAlive);
+    }
+
     if (receiveLane_) {
         if (auto started = receiveLane_->TryStart(*socket_); !started) {
             socket_.Reset();
@@ -271,6 +326,7 @@ Result<NetConnection*> NetEndpoint::TryAddConnection(uint32 localIndex,
 
 Result<NetConnection*> NetEndpoint::TryConnect(const NetAddress& address,
                                                const crypto::ChannelPublicKey& serverKey) noexcept {
+    NetJobRunner::RequireOutsideJob("NetEndpoint was asked to connect while packets are written");
     if (!IsReady() || !address.IsValid()) {
         return Result<NetConnection*>::Failure(ErrorCode::InvalidArgument);
     }
@@ -336,6 +392,7 @@ void NetEndpoint::ReturnPacket(NetReceivedPacket* packet) noexcept {
 }
 
 Result<uint32> NetEndpoint::Receive(NetTick tick) noexcept {
+    NetJobRunner::RequireOutsideJob("NetEndpoint was asked to receive while packets are written");
     if (!IsReady()) {
         return Result<uint32>::Failure(ErrorCode::InvalidArgument);
     }
@@ -343,6 +400,8 @@ Result<uint32> NetEndpoint::Receive(NetTick tick) noexcept {
     welcomeCount_ = 0;
     (void)stages_.Enter(NetStage::ReceiveSocket);
     const uint32 total = receiveLane_ ? ReceiveQueued() : ReceiveInline();
+    // 처리하는 동안 게임이 멈춰도 방금 열린 연결까지 산다.
+    RewriteKept();
     (void)stages_.Enter(NetStage::ReceiveProcess);
     const uint64 nowNs = socket_->NowNs();
     for (usize index = 0; index < connections_.Size(); ++index) {
@@ -351,6 +410,7 @@ Result<uint32> NetEndpoint::Receive(NetTick tick) noexcept {
 
     Flush();
     RemoveClosed(socket_->NowNs());
+    NoteActive();
     if (socketError_ != ErrorCode::None) {
         return Result<uint32>::Failure(socketError_);
     }
@@ -678,6 +738,7 @@ void NetEndpoint::ProcessQueue(NetConnection& connection, uint64 nowNs, NetTick 
 }
 
 Result<uint32> NetEndpoint::Send(NetTick tick) noexcept {
+    NetJobRunner::RequireOutsideJob("NetEndpoint::Send was called while packets are written");
     if (!IsReady()) {
         return Result<uint32>::Failure(ErrorCode::InvalidArgument);
     }
@@ -696,21 +757,32 @@ Result<uint32> NetEndpoint::Send(NetTick tick) noexcept {
     (void)stages_.Enter(NetStage::SendWrite);
     const bool isDetailed = lane_.Detail() >= NetStatDetailed;
     const bool isTimed = isDetailed && stages_.IsRunning();
-    jobs_.Run(connections_.Size(), [&](usize index, uint32 worker) noexcept {
-        NetConnection& connection = *connections_[index];
-        const uint64 begin = isTimed ? platform::MonotonicNanoseconds() : 0;
-        connection.BuildPackets(worker, isDetailed);
-        connection.buildNs_ = isTimed ? platform::MonotonicNanoseconds() - begin : 0;
-    });
-    stages_.NoteWork(NetStage::SendWrite, jobs_.LastTimes());
+    NetLaneKeepAliveReport kept;
+    {
+        const GateGuard guard(*buffers_);
+        kept = RewriteKeptHeld();
+        jobs_.Run(connections_.Size(), [&](usize index, uint32 worker) noexcept {
+            NetConnection& connection = *connections_[index];
+            const uint64 begin = isTimed ? platform::MonotonicNanoseconds() : 0;
+            connection.BuildPackets(worker, isDetailed);
+            connection.buildNs_ = isTimed ? platform::MonotonicNanoseconds() - begin : 0;
+        });
+        stages_.NoteWork(NetStage::SendWrite, jobs_.LastTimes());
+        FlushSealed();
+        if (keepAlive_) {
+            // 문을 놓은 바로 뒤에 잡은 lane이 이 송신을 본다.
+            keepAlive_->NoteSent(socket_->NowNs());
+        }
+    }
 
-    FlushSealed();
+    LogStall(kept);
     (void)stages_.Enter(NetStage::SendFinish);
     FinishConnections(isTimed);
     // 작업이 센 것을 합친 뒤에 게시한다. 그래야 같은 송신의 패킷 수와 함께 나간다.
     client_->OnFramesWritten();
     RemoveClosed(nowNs);
     (void)publisher_.Update(nowNs);
+    NoteActive();
     if (socketError_ != ErrorCode::None) {
         return Result<uint32>::Failure(socketError_);
     }
@@ -741,6 +813,12 @@ void NetEndpoint::UpdateConnection(NetConnection& connection, uint64 nowNs, NetT
     }
 }
 
+void NetEndpoint::NoteActive() noexcept {
+    if (keepAlive_) {
+        keepAlive_->NoteActive(socket_->NowNs());
+    }
+}
+
 void NetEndpoint::FlushSealed() noexcept {
     (void)stages_.Enter(NetStage::SendFlush);
     // 왕복 시간에 만드는 시간이 섞이지 않게, 보낸 때는 소켓에 내기 바로 앞에 읽는다.
@@ -748,7 +826,7 @@ void NetEndpoint::FlushSealed() noexcept {
     for (UniquePtr<NetConnection>& connection : connections_) {
         for (uint32 index = 0; index < connection->sealedCount_; ++index) {
             if (sendCount_ == BatchCount) {
-                Flush();
+                FlushHeld();
                 sentNs = socket_->NowNs();
             }
 
@@ -760,7 +838,7 @@ void NetEndpoint::FlushSealed() noexcept {
         connection->sealedCount_ = 0;
     }
 
-    Flush();
+    FlushHeld();
 }
 
 void NetEndpoint::FinishConnections(bool isTimed) noexcept {
@@ -798,19 +876,6 @@ void NetEndpoint::CommitSend(const NetAddress& address, usize byteCount) noexcep
     ++sendCount_;
 }
 
-bool NetEndpoint::PushBacklog(const NetAddress& address, Span<const uint8> datagram) noexcept {
-    if (backlogCount_ == EndpointBacklogCount) {
-        return false;
-    }
-
-    uint8* bytes = buffers_->backlogBytes[backlogCount_];
-    platform::MemoryCopy(bytes, datagram.Data(), datagram.Size());
-    buffers_->backlog[backlogCount_].address = address;
-    buffers_->backlog[backlogCount_].bytes = Span<const uint8>(bytes, datagram.Size());
-    ++backlogCount_;
-    return true;
-}
-
 uint32 NetEndpoint::SendDatagrams(Span<const NetSendDatagram> datagrams) noexcept {
     if (datagrams.IsEmpty() || socketError_ != ErrorCode::None) {
         return 0;
@@ -826,35 +891,28 @@ uint32 NetEndpoint::SendDatagrams(Span<const NetSendDatagram> datagrams) noexcep
     return sent.Value();
 }
 
-bool NetEndpoint::FlushBacklog() noexcept {
-    const uint32 sent =
-        SendDatagrams(Span<const NetSendDatagram>(buffers_->backlog, backlogCount_));
-    // 남은 것을 앞으로 당긴다.
-    for (uint32 index = sent; index < backlogCount_; ++index) {
-        const uint32 target = index - sent;
-        if (target != index) {
-            const Span<const uint8> bytes = buffers_->backlog[index].bytes;
-            platform::MemoryCopy(buffers_->backlogBytes[target], bytes.Data(), bytes.Size());
-            buffers_->backlog[target].address = buffers_->backlog[index].address;
-            buffers_->backlog[target].bytes =
-                Span<const uint8>(buffers_->backlogBytes[target], bytes.Size());
-        }
-    }
-
-    backlogCount_ -= sent;
-    return backlogCount_ == 0;
+void NetEndpoint::Flush() noexcept {
+    const GateGuard guard(*buffers_);
+    FlushHeld();
 }
 
-void NetEndpoint::Flush() noexcept {
+void NetEndpoint::FlushHeld() noexcept {
+    ROCKS_ASSERT(buffers_->isGateHeld);
     const NetStage previous = stages_.Enter(NetStage::SendFlush);
+    if (socketError_ == ErrorCode::None) {
+        auto sent = buffers_->backlog.TrySend(*socket_, lane_);
+        socketError_ = sent ? ErrorCode::None : sent.Error();
+        sentThisCall_ += sent ? sent.Value() : 0;
+    }
+
     uint32 sent = 0;
-    if (FlushBacklog()) {
+    if (buffers_->backlog.IsEmpty()) {
         sent = SendDatagrams(Span<const NetSendDatagram>(buffers_->sends, sendCount_));
     }
 
     // 송신 버퍼가 찼다. 들고 있다가 다음에 보내고, 자리가 없으면 손실로 둔다.
     for (; sent < sendCount_; ++sent) {
-        if (!PushBacklog(buffers_->sends[sent].address, buffers_->sends[sent].bytes)) {
+        if (!buffers_->backlog.TryPush(buffers_->sends[sent])) {
             lane_.Add(StatSocketSendDropped, sendCount_ - sent);
             break;
         }
@@ -864,7 +922,37 @@ void NetEndpoint::Flush() noexcept {
     (void)stages_.Enter(previous);
 }
 
+NetLaneKeepAliveReport NetEndpoint::RewriteKeptHeld() noexcept {
+    ROCKS_ASSERT(buffers_->isGateHeld);
+    return keepAlive_ ? keepAlive_->Rewrite(connections_.View(), socket_->NowNs())
+                      : NetLaneKeepAliveReport{};
+}
+
+void NetEndpoint::RewriteKept() noexcept {
+    if (!keepAlive_) {
+        return;
+    }
+
+    NetLaneKeepAliveReport report;
+    {
+        const GateGuard guard(*buffers_);
+        report = RewriteKeptHeld();
+    }
+
+    LogStall(report);
+}
+
+void NetEndpoint::LogStall(const NetLaneKeepAliveReport& report) const noexcept {
+    if (report.pingCount != 0 && report.stallNs >= NetLoggedStallNs) {
+        Log::Warning(LogNetConn,
+                     "Nothing was sent for {Ms} ms; the receive thread kept {Count} connections "
+                     "alive with {Pings} pings",
+                     report.stallNs / NetMsToNs(1), report.connectionCount, report.pingCount);
+    }
+}
+
 Result<void> NetEndpoint::TryRebind() noexcept {
+    NetJobRunner::RequireOutsideJob("NetEndpoint was asked to rebind while packets are written");
     if (!IsReady()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -889,12 +977,14 @@ Result<void> NetEndpoint::TryRebind() noexcept {
 }
 
 void NetEndpoint::PauseReceiving() noexcept {
+    NetJobRunner::RequireOutsideJob("NetEndpoint was asked to pause while packets are written");
     if (receiveLane_) {
         receiveLane_->Pause();
     }
 }
 
 Result<void> NetEndpoint::TryResumeReceiving() noexcept {
+    NetJobRunner::RequireOutsideJob("NetEndpoint was asked to resume while packets are written");
     return receiveLane_ ? receiveLane_->Resume() : Result<void>::Success();
 }
 
@@ -945,6 +1035,7 @@ void NetEndpoint::RecordClosed(NetConnection& connection, uint64 nowNs) noexcept
 }
 
 void NetEndpoint::RemoveClosed(uint64 nowNs) noexcept {
+    RewriteKept();
     usize index = 0;
     while (index < connections_.Size()) {
         NetConnection& connection = *connections_[index];
@@ -953,6 +1044,12 @@ void NetEndpoint::RemoveClosed(uint64 nowNs) noexcept {
             continue;
         }
 
+        if (connection.isKept_) {
+            // 앞의 알림에서 닫혔다. lane이 보고 있는 것을 없애지 않는다.
+            RewriteKept();
+        }
+
+        ROCKS_ASSERT(!connection.isKept_);
         for (NetReceivedPacket* packet : connection.queue_) {
             ReturnPacket(packet);
         }

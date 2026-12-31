@@ -1,7 +1,9 @@
 #include "NetReceiveLane.h"
 
 #include <Core/Function.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <NetBase/NetTime.h>
 #include <NetTransport/NetTransportStats.h>
 #include <Platform/Fatal.h>
 
@@ -49,6 +51,8 @@ Result<void> NetReceiveLane::TryInitialize(const NetReceiveLaneDesc& desc) noexc
     isThreaded_ = desc.isThreaded;
     launch_ = desc.launch;
     launchContext_ = desc.launchContext;
+    work_ = desc.work;
+    workContext_ = desc.workContext;
     for (uint32 slot = 0; slot < count; ++slot) {
         ReturnSlot(slot);
     }
@@ -178,8 +182,11 @@ NetReceiveLane::ReadOutcome NetReceiveLane::ReadBatch() noexcept {
         ++heldCount_;
     }
 
-    if (heldCount_ == 0) {
-        stats_.Add(StatSocketRecvQueueFull);
+    // 찬 채로 거듭 깨도 한 번 멈춘 것이다.
+    const bool wasFull = isFull_;
+    isFull_ = heldCount_ == 0;
+    if (isFull_) {
+        stats_.Add(StatSocketRecvQueueFull, wasFull ? 0 : 1);
         return ReadOutcome::Full;
     }
 
@@ -220,6 +227,11 @@ void NetReceiveLane::ReadUntilAsked() noexcept {
     for (;;) {
         // 읽기 앞에 본다. 그래야 요청 앞에 와 있던 것을 읽은 뒤에 끝난다.
         const bool isAsked = isAsked_.Load<platform::MemoryOrder::Acquire>();
+        uint32 timeoutMs = platform::InfiniteTimeout;
+        if (work_ != nullptr && !RunWork(timeoutMs)) {
+            return;
+        }
+
         const ReadOutcome outcome = ReadBatch();
         if (outcome == ReadOutcome::Some) {
             continue;
@@ -230,22 +242,35 @@ void NetReceiveLane::ReadUntilAsked() noexcept {
         }
 
         if (outcome == ReadOutcome::Full) {
-            WaitForSlots();
+            WaitForSlots(timeoutMs);
             continue;
         }
 
-        if (auto waited = socket_->TryWaitReadable(platform::InfiniteTimeout); !waited) {
+        if (auto waited = socket_->TryWaitReadable(timeoutMs); !waited) {
             error_.Store<platform::MemoryOrder::Release>(waited.Error());
             return;
         }
     }
 }
 
-void NetReceiveLane::WaitForSlots() noexcept {
+bool NetReceiveLane::RunWork(uint32& timeoutMs) noexcept {
+    auto next = work_(workContext_, stats_);
+    if (!next) {
+        error_.Store<platform::MemoryOrder::Release>(next.Error());
+        return false;
+    }
+
+    // 먼저 깨서 다시 재지 않도록 올림한다.
+    const uint64 waitMs = next.Value() / NetMsToNs(1) + (next.Value() % NetMsToNs(1) != 0 ? 1 : 0);
+    timeoutMs = static_cast<uint32>(math::Min(waitMs, uint64{platform::InfiniteTimeout} - 1));
+    return true;
+}
+
+void NetReceiveLane::WaitForSlots(uint32 timeoutMs) noexcept {
     // 내린 뒤에 다시 본다. 그 뒤에 돌아온 자리나 요청은 신호를 다시 올린다.
     slotsReturned_.Reset();
     if (free_.IsEmpty() && !isAsked_.Load<platform::MemoryOrder::Acquire>()) {
-        (void)slotsReturned_.Wait();
+        (void)slotsReturned_.Wait(timeoutMs);
     }
 }
 

@@ -15,8 +15,8 @@ struct NetConnectionBedDesc {
     // 클라이언트 소켓마다 이 조건을 건다(NetTestBedDesc와 같다).
     uint64 seed = 1;
     NetSimulationConditions conditions = {};
-    NetConnectionSettings connection;
-    NetHandshakeLimits handshake;
+    NetConnectionSettings connection = {};
+    NetHandshakeLimits handshake = {};
     uint32 maxConnections = 128;
     // 서버는 이만큼의 tick마다 한 번만 돈다(tick rate가 다른 상대).
     uint32 serverInterval = 1;
@@ -24,6 +24,9 @@ struct NetConnectionBedDesc {
     // 읽으므로 결과가 스레드의 때에 달리지 않는다.
     NetReceiveMode receiveMode = NetReceiveMode::Inline;
     uint32 receiveQueueCapacity = 4096;
+    // NetEndpointDesc의 것과 같다.
+    uint32 stallPingMs = 250;
+    uint32 stallLimitMs = 60'000;
     // 클라이언트는 서버가 말이 없어도 닫지 않는다(서버가 오래 멈추는 시험).
     bool areClientsPatient = false;
 };

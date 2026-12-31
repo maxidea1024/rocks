@@ -214,6 +214,18 @@ struct Offender final : public NetConnectionClient {
         } else if (scenario == "raw") {
             const uint8 raw[] = {200, 1};
             (void)endpoint->TrySendRaw(endpoint->LocalAddress(), Span<const uint8>(raw));
+        } else if (scenario == "receive") {
+            (void)endpoint->Receive(NetTick{1});
+        } else if (scenario == "send") {
+            (void)endpoint->Send(NetTick{1});
+        } else if (scenario == "connect") {
+            (void)endpoint->TryConnect(endpoint->LocalAddress(), endpoint->PublicKey());
+        } else if (scenario == "rebind") {
+            (void)endpoint->TryRebind();
+        } else if (scenario == "pause") {
+            endpoint->PauseReceiving();
+        } else if (scenario == "resume") {
+            (void)endpoint->TryResumeReceiving();
         } else if (scenario == "nested") {
             endpoint->Jobs().Run(1, [](usize, uint32) noexcept {});
         }
@@ -491,6 +503,12 @@ TEST(NetConnectionJobs_ForbiddenCallsAreFatal) {
     CheckFatal("later", "NetConnection::CloseAfterMessages was called while packets are written");
     CheckFatal("rate", "NetConnection::SetMaxSendRate was called while packets are written");
     CheckFatal("raw", "NetEndpoint was asked to send while packets are written");
+    CheckFatal("receive", "NetEndpoint was asked to receive while packets are written");
+    CheckFatal("send", "NetEndpoint::Send was called while packets are written");
+    CheckFatal("connect", "NetEndpoint was asked to connect while packets are written");
+    CheckFatal("rebind", "NetEndpoint was asked to rebind while packets are written");
+    CheckFatal("pause", "NetEndpoint was asked to pause while packets are written");
+    CheckFatal("resume", "NetEndpoint was asked to resume while packets are written");
     CheckFatal("worker", "another worker");
     CheckFatal("nested", "NetJobRunner::Run was called from the body of another run");
 }

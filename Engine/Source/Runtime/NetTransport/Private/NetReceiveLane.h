@@ -19,6 +19,10 @@ struct NetReceiveLaneDesc {
     uint32 slotCount = 4096;
     // 거짓이면 스레드를 만들지 않고 Step이 읽는다.
     bool isThreaded = true;
+    // 스레드가 바퀴마다 읽기 앞에 부른다. 다음에 부를 때까지의 ns(1 이상)를 돌려준다. 오류는 읽기의
+    // 오류와 같이 다룬다. 스레드가 없으면 부르지 않는다.
+    Result<uint64> (*work)(void* context, NetStatBlock& stats) noexcept = nullptr;
+    void* workContext = nullptr;
     // 시험이 스레드 생성의 실패를 만든다(DedicatedLaneConfig와 같다).
     DedicatedLaneLauncher launch = nullptr;
     void* launchContext = nullptr;
@@ -136,7 +140,9 @@ private:
     // 아래는 읽는 쪽이다.
     ReadOutcome ReadBatch() noexcept;
     void ReadUntilAsked() noexcept;
-    void WaitForSlots() noexcept;
+    // desc.work를 부르고 다음까지 기다릴 ms를 돌려준다. 실패하면 Error에 남기고 거짓이다.
+    bool RunWork(uint32& timeoutMs) noexcept;
+    void WaitForSlots(uint32 timeoutMs) noexcept;
     void FillQueue() noexcept;
 
     Allocator& allocator_;
@@ -147,6 +153,8 @@ private:
     bool isRunning_ = false;
     DedicatedLaneLauncher launch_ = nullptr;
     void* launchContext_ = nullptr;
+    Result<uint64> (*work_)(void* context, NetStatBlock& stats) noexcept = nullptr;
+    void* workContext_ = nullptr;
     BoundedSpscQueue<Received> received_; // 읽는 쪽이 넣는다
     BoundedSpscQueue<uint32> free_;       // 만든 스레드가 넣는다
     platform::Atomic<bool> isAsked_{false};
@@ -158,6 +166,7 @@ private:
     NetReceiveSlot slots_[BatchCount];
     uint32 held_[BatchCount] = {}; // 꺼냈지만 아직 채우지 않은 자리
     uint32 heldCount_ = 0;
+    bool isFull_ = false; // 자리가 없어 읽지 못하고 있다
     NetStatBlock stats_;
 };
 
