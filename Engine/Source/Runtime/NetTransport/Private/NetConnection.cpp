@@ -29,6 +29,8 @@ constexpr uint64 OpenRepeatNs = 100'000'000;
 constexpr uint32 CloseSendCount = 3;
 // CloseAfterMessages가 도착을 기다리는 시간이다.
 constexpr uint64 CloseFlushNs = 2'000'000'000;
+// 침묵에 한 번에 더하는 가장 긴 시간이다. 이보다 오래 갱신하지 못했으면 이쪽이 멈춰 있던 것이다.
+constexpr uint64 MaxWatchedStepNs = 1'000'000'000;
 constexpr uint32 LossBurstLength = 3;
 // 이만큼 이어서 받지 못하면 알린다.
 constexpr uint32 RetriesBeforeWarning = 16;
@@ -140,6 +142,7 @@ void NetConnection::AttachSession(crypto::ChannelSession session, uint32 remoteI
     remoteIndex_ = remoteIndex;
     startNs_ = nowNs;
     lastReceiveNs_ = nowNs;
+    heard_ = true; // 여는 응답을 받은 것이다
     violationStartNs_ = nowNs;
     receiveWindowNs_ = nowNs;
     // 열리기 전에 정한 상한은 지킨다.
@@ -399,12 +402,13 @@ void NetConnection::ProcessPacket(const NetReceivedPacket& packet, NetTick tick)
 
     if (unstable_) {
         unstable_ = false;
-        AddEvent(NetConnectionEventKind::Stable,
-                 ToWholeMilliseconds(packet.receiveNs - lastReceiveNs_));
+        AddEvent(NetConnectionEventKind::Stable, ToWholeMilliseconds(silenceNs_));
         client_->OnStabilityChanged(*this, false);
     }
 
     lastReceiveNs_ = packet.receiveNs;
+    silenceNs_ = 0;
+    heard_ = true;
     stats_.Add(StatPacketRecv);
     stats_.Add(StatPacketRecvBytes, packet.datagramBytes);
     receivedWindow_.Add(packet.receiveNs, packet.datagramBytes);
@@ -718,6 +722,22 @@ void NetConnection::OnPacketFate(const NetPacketFate& fate) noexcept {
     }
 }
 
+void NetConnection::WatchSilence(uint64 nowNs) noexcept {
+    const uint64 passed = nowNs > watchedNs_ ? nowNs - watchedNs_ : 0;
+    watchedNs_ = nowNs;
+    // 받은 것을 처리한 뒤의 첫 갱신이다. 그 앞의 시간은 받기 전에 지난 것이다.
+    if (heard_) {
+        heard_ = false;
+        unreadNs_ = 0;
+        return;
+    }
+
+    // 방금 지난 시간은 다음 갱신에서 더한다. 받기와 갱신 사이에서 멈췄으면 그동안 온 것이 아직
+    // 소켓에 있으므로, 한 번 더 읽어 본 뒤에 센다.
+    silenceNs_ += unreadNs_;
+    unreadNs_ = math::Min(passed, MaxWatchedStepNs);
+}
+
 void NetConnection::UpdateTime(uint64 nowNs, NetTick tick) noexcept {
     nowNs_ = nowNs;
     tick_ = tick;
@@ -731,8 +751,8 @@ void NetConnection::UpdateTime(uint64 nowNs, NetTick tick) noexcept {
 
     // 메모리가 없으면 다음에 다시 한다. 그동안 차면 결말을 알아야 하는 것을 싣지 않는다.
     (void)ledger_.TryGrowItems();
-    const uint64 silence = nowNs > lastReceiveNs_ ? nowNs - lastReceiveNs_ : 0;
-    if (settings_.timeoutMs != 0 && silence >= NetMsToNs(settings_.timeoutMs)) {
+    WatchSilence(nowNs);
+    if (settings_.timeoutMs != 0 && silenceNs_ >= NetMsToNs(settings_.timeoutMs)) {
         // 닫는 중이면 남은 Close를 마저 보낸다.
         if (state_ == NetConnectionState::Open) {
             FinishLater(NetCloseReason::Timeout);
@@ -741,16 +761,15 @@ void NetConnection::UpdateTime(uint64 nowNs, NetTick tick) noexcept {
         return;
     }
 
-    if (!unstable_ && silence >= NetMsToNs(settings_.unstableAfterMs)) {
+    if (!unstable_ && silenceNs_ >= NetMsToNs(settings_.unstableAfterMs)) {
         unstable_ = true;
-        unstableSinceNs_ = lastReceiveNs_;
         unstableSecondsCounted_ = 0;
-        AddEvent(NetConnectionEventKind::Unstable, ToWholeMilliseconds(silence));
+        AddEvent(NetConnectionEventKind::Unstable, ToWholeMilliseconds(silenceNs_));
         client_->OnStabilityChanged(*this, true);
     }
 
     if (unstable_) {
-        const uint64 seconds = (nowNs - unstableSinceNs_) / ConnectionNanosecondsPerSecond;
+        const uint64 seconds = silenceNs_ / ConnectionNanosecondsPerSecond;
         stats_.Add(StatConnUnstableSeconds, seconds - unstableSecondsCounted_);
         unstableSecondsCounted_ = seconds;
     }

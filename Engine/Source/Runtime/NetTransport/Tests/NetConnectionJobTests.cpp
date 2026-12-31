@@ -368,6 +368,13 @@ TEST(NetConnectionJobs_SilentConnectionsStopWritingBeforeTheyFinish) {
     REQUIRE(bed.RunUntil([&]() noexcept { return IsEveryoneOpen(bed); }, 6 * TicksPerSecond));
     server.isWriting = true;
     bed.Run(TicksPerSecond);
+    // 받지 않고 보내기만 한다. 침묵은 받은 뒤의 첫 갱신부터 재고, 그다음 갱신에서 더한다.
+    for (uint32 turn = 0; turn < 2; ++turn) {
+        bed.Network().Advance(2 * Millisecond);
+        CHECK(bed.Server().Send(bed.Tick()));
+    }
+
+    REQUIRE(server.closed[3] == 0);
     bed.Server().FindConnection(3)->SetTimeout(1);
     const uint32 written = server.written[3];
     bed.Network().Advance(2 * Millisecond);
