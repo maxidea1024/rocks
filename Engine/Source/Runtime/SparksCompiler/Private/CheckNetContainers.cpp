@@ -25,7 +25,7 @@ void TypeChecker::ReportNetStart(const CheckContext& context, uint32 at, uint32 
     AppendDisplayType(fix, NonOptional(type));
     fix.Append("()'.");
     if (binder_.Succeeded(message) && binder_.Succeeded(fix)) {
-        Report(context, DiagnosticCode::NetContainerPlace, at, message.View(),
+        Report(context, DiagnosticCode::NetTypePlace, at, message.View(),
                "Its elements get their ids when they are added, so nothing else can be its first "
                "value.",
                fix.View());
@@ -83,7 +83,7 @@ void TypeChecker::CheckNetContainers(uint32 module) noexcept {
         }
 
         if (binder_.Succeeded(message) && binder_.Succeeded(fix)) {
-            Report(context, DiagnosticCode::NetContainerPlace, at, message.View(),
+            Report(context, DiagnosticCode::NetTypePlace, at, message.View(),
                    "Its elements are replicated one by one, so one field holds it for the whole "
                    "life of the object.",
                    fix.View());
@@ -155,8 +155,11 @@ void TypeChecker::CheckNetContainers(uint32 module) noexcept {
         }
 
         if (entry.kind == SyntaxKind::Call) {
-            // 함수가 돌려준 값은 그 반환 타입 표기에서 알렸다.
-            if (isConstruction(node)) {
+            // 함수가 돌려준 값은 그 반환 타입 표기에서 알렸고, 대입은 `let`이나 타입 오류로 알렸다.
+            const uint32 parent = parents[node];
+            const bool assigned =
+                parent != NoNode && tree.Node(parent).kind == SyntaxKind::Assignment;
+            if (isConstruction(node) && !assigned) {
                 reportPlace(node, type, StringView());
             }
 
@@ -181,9 +184,11 @@ void TypeChecker::CheckNetContainers(uint32 module) noexcept {
             ((around == SyntaxKind::Member || around == SyntaxKind::Index) &&
              tree.Child(parent, 0) == value) ||
             (around == SyntaxKind::For && tree.Child(parent, ForSourceChild) == value);
-        // 대입의 대상은 `let`이라 이미 알렸다. 디버거의 식은 값을 보여 주기만 한다.
+        // 대입의 대상은 `let`이라, 연산과 보간은 타입 때문에 이미 알렸다. 디버거의 식은 값을 보여
+        // 주기만 한다.
+        const bool reported = around == SyntaxKind::Binary || around == SyntaxKind::Interpolation;
         const bool target = around == SyntaxKind::Assignment && tree.Child(parent, 0) == value;
-        if (reads || target || IsProbe(module, parent)) {
+        if (reads || target || reported || IsProbe(module, parent)) {
             continue;
         }
 
@@ -193,7 +198,7 @@ void TypeChecker::CheckNetContainers(uint32 module) noexcept {
                              c.symbols_[SymbolOf(type)].name);
         fix.AppendFormat("Copy the elements you need into a new '{}'.", CollectionOf(type).plain);
         if (binder_.Succeeded(message) && binder_.Succeeded(fix)) {
-            Report(context, DiagnosticCode::NetContainerPlace, node, message.View(),
+            Report(context, DiagnosticCode::NetTypePlace, node, message.View(),
                    "Read it through its members, its elements or 'for'.", fix.View());
         }
     }

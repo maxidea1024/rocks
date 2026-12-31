@@ -1,5 +1,5 @@
 module "Main"
-compiler "sparks 0.5.0"
+compiler "sparks 0.6.0"
 profile full
 content 57efa38a2a8dd16e06fce30ab9321633fbb92c84006682d54bc3d35d5ea539e3
 interface 2de9d6894378784a5f1729f1091c36728a2f30718dae6ca30d2368a5d9dc6f64
@@ -28,7 +28,7 @@ t21 = "ScriptableComponent"
 t22 = "Open"
 t23 = "bool"
 t24 = "Local"
-t25 = "sparks 0.5.0"
+t25 = "sparks 0.6.0"
 t26 = "Main"
 ref0 = field Component.Owner args ">x" id 5a7e0000000000000000000000000131 owner 5a7e0000000000000000000000000005
 ref1 = field Actor.HasAuthority args ">b" id 5a7e0000000000000000000000000102 owner 5a7e0000000000000000000000000001

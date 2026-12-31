@@ -63,7 +63,7 @@ VM 레지스터는 bank 셋이다(SL §11): **Scalar**(태그 없는 64비트), 
 | 이벤트 | `EMIT ev, args`, `EMITX target, ev, args`(확장 이벤트) | 발행 큐(LC6) |
 | 대기 | `AWAIT wait`(대기 값), `AWAITCALL fn`(async 함수), `MKWAIT…`(Delay·NextTick·이벤트·로드 요청) | `AWAIT`는 블록 끝 명령. 재개 블록과 살아 있는 레지스터 목록을 둔다(SL §11 "await 지점별 레지스터 형태") |
 | Result | `TRY r, fail`(오류면 함수에서 그 오류로 반환) | `try`·`try await` |
-| 생성 | `NEWS`(struct Buf), `NEWC`(component 생성), `NEWA/NEWM/NEWSET`(컨테이너) | |
+| 생성 | `NEWS`(struct Buf), `NEWC`(component 생성), `NEWA/NEWNA/NEWM/NEWSET`(컨테이너) | |
 | 문자열 | `CONCAT`(보간 조각), `TOSTR.<w>` | |
 | 자원 | `RELEASE r`(지역 유지 자원의 블록 끝·대입 해제 — SL §7.1 규칙 2) | 블록을 떠나는 모든 경로에 내린다(D5) |
 
@@ -148,7 +148,7 @@ bytecode 형식(opcode 번호·명령 모양·함수 표·상수 표)은 새 모
 | Result | `TRY.S` A B C(slot 수) `TRY.B` A B C(값 bank << 5 \| slot 수) + EXTRA(부호 있는 24비트 거리) | 성공이면 값을 A에 두고 다음 명령, 오류면 EXTRA 거리(EXTRA 다음 단어 기준)의 실패 블록으로 |
 | | `RETERR.S` A B(slot 수) `RETERR.B` A | Result의 오류를 이 함수의 Result로 반환(함수 표의 반환 모양 — Result 함수에만) |
 | | `ENDEXEC.S` A B(slot 수) `ENDEXEC.B` A | Result가 아닌 함수·handler의 `try` 실패: 현재 실행을 끝내고 오류를 기록(끝 명령) |
-| 생성 | `NEWS` A Bx(struct 타입 — 기본값), `NEWC` A Bx(component — 초기값 캡처 중에만 실행해 초안을 만든다, 캡처 밖은 ContractViolation, ScriptRuntime 12절 EI2f9), `NEWA`·`NEWSET` A Bx(원소 타입), `NEWM` A Bx(Map 타입), `APPEND` A B, `PUT` A B C, `NEWLIT` A + EXTRA(리터럴 참조 16비트 \| 인자 수 6비트 << 16 \| 결과 bank << 22), `OK` A B + EXTRA(값 bank·slot), `ERR` A B(`Error` case 번호 — Scalar Result의 코드 case + 1은 VM이 만든다) | 구조체 생성은 `NEWS` 뒤에 필드마다 `SETSF`. 생성 결과 레지스터는 피연산자 값과 겹치지 않는다(할당이 결과를 읽기 위치부터 살린다 — early clobber). 리터럴 참조의 이름은 결과 타입(`Tag`·`Soft<DataAsset>`·하드 참조 `DataAsset`…), 글자는 보조 번호, 이름 지정 인자(`Loc`)는 인자 표 `이름=bank 글자 쓰임;…`(창에 놓는 순서 — 쓰임은 Scalar의 `i8`–`i64`·`u8`–`u64`·`f32`·`f64`, Buf의 `s`(string)·`t`(Text). 링크가 원문 인자 자리와 대조한다). `Loc`의 글자는 `키 + 줄바꿈 + 원문`이다(ScriptRuntime 23.2절 b-D3). 인자가 있으면 VM이 결과를 결과 bank 창 0번에 받아 A로 옮기므로 컴파일러는 창이 결과 slot을 담게 잡는다(인자가 모두 다른 bank여도 — EI5b2에서 고침) |
+| 생성 | `NEWS` A Bx(struct 타입 — 기본값), `NEWC` A Bx(component — 초기값 캡처 중에만 실행해 초안을 만든다, 캡처 밖은 ContractViolation, ScriptRuntime 12절 EI2f9), `NEWA`·`NEWNA`(`NetArray`·`NetList` — 형식 28)·`NEWSET` A Bx(원소 타입), `NEWM` A Bx(Map 타입), `APPEND` A B, `PUT` A B C, `NEWLIT` A + EXTRA(리터럴 참조 16비트 \| 인자 수 6비트 << 16 \| 결과 bank << 22), `OK` A B + EXTRA(값 bank·slot), `ERR` A B(`Error` case 번호 — Scalar Result의 코드 case + 1은 VM이 만든다) | 구조체 생성은 `NEWS` 뒤에 필드마다 `SETSF`. 생성 결과 레지스터는 피연산자 값과 겹치지 않는다(할당이 결과를 읽기 위치부터 살린다 — early clobber). 리터럴 참조의 이름은 결과 타입(`Tag`·`Soft<DataAsset>`·하드 참조 `DataAsset`…), 글자는 보조 번호, 이름 지정 인자(`Loc`)는 인자 표 `이름=bank 글자 쓰임;…`(창에 놓는 순서 — 쓰임은 Scalar의 `i8`–`i64`·`u8`–`u64`·`f32`·`f64`, Buf의 `s`(string)·`t`(Text). 링크가 원문 인자 자리와 대조한다). `Loc`의 글자는 `키 + 줄바꿈 + 원문`이다(ScriptRuntime 23.2절 b-D3). 인자가 있으면 VM이 결과를 결과 bank 창 0번에 받아 A로 옮기므로 컴파일러는 창이 결과 slot을 담게 잡는다(인자가 모두 다른 bank여도 — EI5b2에서 고침) |
 | 문자열 | `CONCAT` A B C | Buf A ← 창의 B부터 C개 조각 |
 | 자원 | `RELEASE` A | Ref A의 유지 자원을 해제(null이면 아무것도 안 함) |
 | fault | `FAULT` Ax | fault 종류 Ax: 1 도달하지 않는 경로, 2 시작 hook 안의 `try` 실패, 3 없는 원소, 4 실행부가 없는 형태(`ContractViolation`), 5 대상 빌드에서 뺀 코드(`StrippedCode` — SL 14.7절). 모르는 번호는 1로 본다 |

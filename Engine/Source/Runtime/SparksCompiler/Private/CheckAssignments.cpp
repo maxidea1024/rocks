@@ -152,8 +152,10 @@ void TypeChecker::CheckWritablePath(const CheckContext& context, uint32 path,
             reason = DiagnosticCode::StructSelfWrite;
         } else if ((entry.flags & SymbolFlags::Let) != 0) {
             // 표준 복제 컨테이너의 `let`은 다시 대입하는 것만 막는다(ScriptRuntime 56장 7b-D17).
-            reason = steps.IsEmpty() || !IsNetCollection(entry.type) ? DiagnosticCode::LetWrite
-                                                                     : WritablePath;
+            // 변경 메서드는 수신자 경로를 넘기므로 필드 이름뿐이어도 대입이 아니다.
+            const bool assigned = steps.IsEmpty() && path == reportNode;
+            reason =
+                assigned || !IsNetCollection(entry.type) ? DiagnosticCode::LetWrite : WritablePath;
         } else if (entry.node != NoNode && HasAttribute(entry.module, entry.node, "cvar")) {
             // CVar의 World 범위 값 거울이다(ScriptRuntime 21장 25.9절 d4-D1).
             reason = DiagnosticCode::ReadOnlyProperty;

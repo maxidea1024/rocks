@@ -773,12 +773,15 @@ void TypeChecker::CheckAttributeList(const CheckContext& context, uint32 declara
     }
 
     const Span<const uint32> list = tree.Children(attributes);
-    // 표준 복제 컨테이너 필드인지다(SL 14.2절 — `@net let`만, 편집기의 초기값은 없다).
+    // 표준 복제 컨테이너 필드인지다(SL 14.5절 — `@net let`만, 편집기의 초기값은 없다).
     const uint32 field = tree.Node(declaration).kind == SyntaxKind::Field
                              ? compilation_.NodeSymbol(context.module, tree.Child(declaration, 2))
                              : NoSymbol;
     const bool netCollection =
         field != NoSymbol && IsNetCollection(compilation_.symbols_[field].type);
+    // 타입을 해석하지 못한 필드는 앞에서 알렸다. `let`이 맞는지 알 수 없다.
+    const bool netLet =
+        netCollection || (field != NoSymbol && compilation_.symbols_[field].type == NoType);
     bool contextSeen = false;
     for (usize index = 0; index < list.Size(); ++index) {
         const uint32 attribute = list[index];
@@ -848,7 +851,7 @@ void TypeChecker::CheckAttributeList(const CheckContext& context, uint32 declara
                                  (!noParameters || !HasButtonShape(context.module, declaration));
         const bool allowed =
             !rpcOverride && !wrongButton && (rule->places & place) != 0 &&
-            (!rule->varOnly || isVar || (netCollection && name == "net")) &&
+            (!rule->varOnly || isVar || (netLet && name == "net")) &&
             !(netCollection && name == "edit") && !(rule->context && contextSeen) &&
             ((name != "cheat" && name != "test") || noParameters) &&
             (name != "cvar" || worldServiceVar) &&

@@ -1,0 +1,184 @@
+class Shelf : Actor {
+    @net let Items = NetArray<int>();
+    @net let Rows = NetList<int>();
+    var Kid: Copy?;
+
+    fn Put(item: int) {
+        Items.Add(item);
+        Rows.Insert(0, item);
+    }
+
+    fn Take(at: int) {
+        Items.RemoveAt(at);
+        Rows.RemoveAt(at);
+    }
+
+    fn Show(reader: Reader) {
+        Put(1);
+        Put(2);
+        reader.Watch(this);
+        Put(3);
+        Take(0);
+        reader.Load();
+    }
+
+    fn Swap(reader: Reader, other: Shelf) {
+        Put(7);
+        reader.Watch(other);
+        Take(0);
+        reader.Watch(this);
+        Put(8);
+    }
+
+    fn Hire() {
+        Kid = World.Spawn() as? Copy;
+        if (let hired = Kid) {
+            hired.Push(20);
+            hired.Drop();
+            hired.Push(30);
+        }
+    }
+
+    fn Teach() {
+        if (let hired = Kid) {
+            hired.Push(40);
+            Log.Info(hired.Dump());
+        }
+    }
+
+    fn Dump(): string {
+        var text = "";
+        for (item in Items) {
+            text = "${text} ${item}";
+        }
+
+        return text;
+    }
+}
+
+class Reader : Actor {
+    var Source: Shelf?;
+    var Items: Array<int> = [];
+    var Rows: Array<int> = [];
+
+    fn Watch(shelf: Shelf) {
+        Source = shelf;
+    }
+
+    fn Load() {
+        Items = [];
+        Rows = [];
+        if (let shelf = Source) {
+            for (item in shelf.Items) {
+                Items.Add(item);
+            }
+
+            for (item in shelf.Rows) {
+                Rows.Add(item);
+            }
+        }
+    }
+
+    fn Matches(): bool {
+        if (let shelf = Source) {
+            var same = shelf.Items.Count == Items.Count && shelf.Rows.Count == Rows.Count;
+            for (item in shelf.Items) {
+                same = same && Items.Contains(item);
+            }
+
+            for (item in shelf.Rows) {
+                same = same && Rows.Contains(item);
+            }
+
+            return same;
+        }
+
+        return false;
+    }
+
+    on Enable() {
+        Load();
+    }
+
+    on Source.Items.Reset() {
+        Log.Info("items reset");
+        Load();
+    }
+
+    on Source.Rows.Reset() {
+        Log.Info("rows reset");
+        Load();
+    }
+
+    on Source.Items.ItemAdded(item: int) {
+        Log.Info("item ${item}");
+        Items.Add(item);
+    }
+
+    on Source.Items.ItemRemoved(item: int) {
+        Log.Info("item gone ${item}");
+        _ = Items.Remove(item);
+    }
+
+    on Source.Rows.ItemAdded(item: int) {
+        Rows.Add(item);
+    }
+
+    on Source.Rows.ItemRemoved(item: int) {
+        _ = Rows.Remove(item);
+    }
+}
+
+class Copy : Actor {
+    @net let Items = NetArray<int>();
+    var Seen: Array<int> = [];
+
+    fn Push(item: int) {
+        Items.Add(item);
+    }
+
+    fn Drop() {
+        Items.RemoveAt(0);
+    }
+
+    fn Dump(): string {
+        var text = "";
+        for (item in Items) {
+            text = "${text} ${item}";
+        }
+
+        for (item in Seen) {
+            text = "${text} s${item}";
+        }
+
+        return text;
+    }
+
+    on Awake() {
+        if (HasAuthority) {
+            Items.Add(10);
+        }
+    }
+
+    on Enable() {
+        for (item in Items) {
+            Seen.Add(item);
+        }
+
+        if (HasAuthority) {
+            Items.Add(15);
+        }
+
+        Seen.Add(15);
+    }
+
+    on Items.ItemAdded(item: int) {
+        Log.Info("copy ${item}");
+        Seen.Add(item);
+    }
+
+    on Items.ItemRemoved(item: int) {
+        Log.Info("copy gone ${item}");
+        _ = Seen.Remove(item);
+    }
+}

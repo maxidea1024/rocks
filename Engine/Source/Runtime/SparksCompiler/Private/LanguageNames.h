@@ -45,7 +45,7 @@ enum class CollectionKind : uint8 {
 
 struct CollectionInfo {
     CollectionKind kind = CollectionKind::None;
-    bool net = false; // 원소마다 복제하는 표준 복제 컨테이너(SL 14.2절)
+    bool net = false; // 원소마다 복제하는 표준 복제 컨테이너(SL 14.5절)
     StringView plain; // 같은 모양의 보통 컨테이너(`NetMap` → `Map`)
 };
 

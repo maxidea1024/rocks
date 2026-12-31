@@ -5,7 +5,7 @@ struct Item {
 class Bag : ScriptableComponent {
     @net let Items = NetArray<Item>();
     @net(MaxCount: 4) let Order = NetList<int>();
-    @net let Score = NetMap<string, int>();
+    @net(MaxElementBytes: 64) let Score = NetMap<string, int>();
     @net let Marks = NetSet<int>();
 
     fn Use() {

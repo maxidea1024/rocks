@@ -1085,6 +1085,7 @@ NetArray 7 4NetArray | type NetArray<T>
 NetList 7 4NetList | type NetList<T>
 NetMap 7 4NetMap | type NetMap<K, V>
 NetSet 7 4NetSet | type NetSet<T>
+NetRpcTime 22 5NetRpcTime | struct Rocks.NetRpcTime
 )";
 
 } // namespace

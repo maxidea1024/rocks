@@ -8,7 +8,7 @@ class Bag : ScriptableComponent {
     @net let Items = NetArray<Item>();
     @net(MaxCount: 2) let Order = NetList<int>();
     @net let Turned = NetList<int>();
-    @net let Score = NetMap<string, Item>();
+    @net(MaxElementBytes: 64) let Score = NetMap<string, Item>();
 
     fn Fill() {
         Items.Add(Item(Id: 4, Count: 40));

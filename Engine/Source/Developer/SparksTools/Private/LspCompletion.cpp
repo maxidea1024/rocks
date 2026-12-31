@@ -426,7 +426,7 @@ StringView LspCompletionCollector::PreludeNameOf(uint32 type) const noexcept {
 }
 
 // `on 필드.Changed`를 쓸 수 있는 필드인지다: Sparks `var` 필드, 내용이 바뀌는 `let` 복제 컨테이너
-// 필드(SL 14.2절), schema `changed`가 있는 엔진 필드(SL 3.12절 — 그 밖의 `let` 필드·언어 멤버에는
+// 필드(SL 14.5절), schema `changed`가 있는 엔진 필드(SL 3.12절 — 그 밖의 `let` 필드·언어 멤버에는
 // 없다).
 bool LspCompletionCollector::HasChanged(uint32 field) const noexcept {
     const Symbol& entry = SymbolAt(field);

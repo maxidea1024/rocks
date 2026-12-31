@@ -1,5 +1,5 @@
 module "Main"
-compiler "sparks 0.5.0"
+compiler "sparks 0.6.0"
 profile full
 content d1fb25380719e67dceb9187dcd4638b6a8a7fef9ef5bb943f44dc87893225f65
 interface 180167736f2e0e4a28f0e8227e2f363881ed2933665acc5bff4d5b89480e67c0
@@ -30,7 +30,7 @@ t22 = "ScriptableComponent"
 t23 = "Interact"
 t24 = "Squeeze"
 t25 = "Relister"
-t26 = "sparks 0.5.0"
+t26 = "sparks 0.6.0"
 t27 = "Main"
 class0 = Pane : Gauge s0 r0 b0 base 5a7e0000000000000000000000000040
   native override owner 5a7e0000000000000000000000000040 function 5a7e0000000000000000000000000401 -> Pane.Reading "x>f32"

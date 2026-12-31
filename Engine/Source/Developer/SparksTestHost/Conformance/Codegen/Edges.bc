@@ -1,5 +1,5 @@
 module "Main"
-compiler "sparks 0.5.0"
+compiler "sparks 0.6.0"
 profile full
 content 64c1552319af65d64411b04031c5870bc2dcdc72c09c9616cc710f68b0a38448
 interface 8796365100043798e411229e1e56ddc12cc6142ad5e5b9b539ff89904bf24733
@@ -75,7 +75,7 @@ t64 = "SoundAsset"
 t65 = "Target"
 t66 = "Actor?"
 t67 = "Pinged"
-t68 = "sparks 0.5.0"
+t68 = "sparks 0.6.0"
 t69 = "Main"
 ref0 = context World
 ref1 = field World.Audio args ">x" id 5a7e0000000000000000000000000161 owner 5a7e0000000000000000000000000010

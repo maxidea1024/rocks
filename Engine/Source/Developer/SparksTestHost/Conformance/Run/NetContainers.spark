@@ -36,7 +36,9 @@ class Bag : ScriptableComponent {
     }
 
     fn SameValue() {
-        Items[0] = Items[0];
+        if (let held = Items[0]) {
+            Items[0] = held;
+        }
     }
 
     fn ClearItems() {
@@ -78,6 +80,11 @@ class Bag : ScriptableComponent {
         Near.Add(other);
     }
 
+    fn Lose(other: Actor) {
+        Near.Add(other);
+        other.RequestDestroy();
+    }
+
     fn Part() {
         Near.Clear();
     }
@@ -92,8 +99,8 @@ class Bag : ScriptableComponent {
             total += value;
         }
 
-        for (mark in Marks) {
-            total += mark;
+        for (value in Marks) {
+            total += value;
         }
 
         return total;
@@ -176,15 +183,21 @@ class Starter : ScriptableComponent {
     @net let Items = NetArray<int>();
 
     on Awake() {
-        Items.Add(1);
+        if (Owner.HasAuthority) {
+            Items.Add(1);
+        }
     }
 
     on Enable() {
-        Items.Add(2);
+        if (Owner.HasAuthority) {
+            Items.Add(2);
+        }
     }
 
     on Disable() {
-        Items.Add(3);
+        if (Owner.HasAuthority) {
+            Items.Add(3);
+        }
     }
 
     on Items.ItemAdded(item: int) {
@@ -212,7 +225,7 @@ class Crowd : ScriptableComponent {
     }
 
     fn FillFew(count: int) {
-        for (index in 0..<count) {
+        for (_ in 0..<count) {
             Few.Add(true);
         }
     }

@@ -1,0 +1,74 @@
+# Handlers that start in the middle of a fragment (ScriptRuntime 56.6 7b-D33): a copy that reads the list when it starts and
+# then applies the element events always equals the list, because an event only goes to handlers that were active before it.
+new #1 Shelf -> ok (5 steps)
+new #2 Reader -> ok (5 steps)
+new #3 Shelf -> ok (5 steps)
+hook #1 Enable -> ok (0 steps)
+hook #2 Enable -> ok (11 steps)
+hook #3 Enable -> ok (0 steps)
+Shelf.Show(#1, #2) -> void (175 steps)
+  log info "items reset"
+  log info "rows reset"
+  deliver #2 Reader.on Source.Items.Reset -> ok (82 steps)
+  deliver #2 Reader.on Source.Rows.Reset -> ok (82 steps)
+Reader.Matches(#2) -> true (102 steps)
+Shelf.Put(#1, 4) -> void (19 steps)
+  log info "item 4"
+  deliver #2 Reader.on Source.Items.ItemAdded -> ok (16 steps)
+  deliver #2 Reader.on Source.Rows.ItemRemoved -> ok (10 steps)
+  deliver #2 Reader.on Source.Rows.ItemRemoved -> ok (10 steps)
+  deliver #2 Reader.on Source.Rows.ItemAdded -> ok (9 steps)
+  deliver #2 Reader.on Source.Rows.ItemAdded -> ok (9 steps)
+  deliver #2 Reader.on Source.Rows.ItemAdded -> ok (9 steps)
+Shelf.Take(#1, 1) -> void (17 steps)
+  log info "item gone 2"
+  deliver #2 Reader.on Source.Items.ItemRemoved -> ok (17 steps)
+  deliver #2 Reader.on Source.Rows.ItemRemoved -> ok (10 steps)
+Reader.Matches(#2) -> true (102 steps)
+Shelf.Swap(#1, #2, #3) -> void (80 steps)
+  log info "item gone 3"
+  log info "item 7"
+  log info "item 8"
+  deliver #2 Reader.on Source.Items.ItemRemoved -> ok (17 steps)
+  deliver #2 Reader.on Source.Items.ItemAdded -> ok (16 steps)
+  deliver #2 Reader.on Source.Items.ItemAdded -> ok (16 steps)
+  deliver #2 Reader.on Source.Rows.ItemRemoved -> ok (10 steps)
+  deliver #2 Reader.on Source.Rows.ItemRemoved -> ok (10 steps)
+  deliver #2 Reader.on Source.Rows.ItemAdded -> ok (9 steps)
+  deliver #2 Reader.on Source.Rows.ItemAdded -> ok (9 steps)
+  deliver #2 Reader.on Source.Rows.ItemAdded -> ok (9 steps)
+Reader.Matches(#2) -> true (134 steps)
+hook #2 Disable -> ok (0 steps)
+Shelf.Put(#1, 5) -> void (19 steps)
+Shelf.Take(#1, 0) -> void (17 steps)
+hook #2 Enable -> ok (107 steps)
+Reader.Matches(#2) -> true (134 steps)
+Shelf.Put(#1, 6) -> void (19 steps)
+  log info "item 6"
+  deliver #2 Reader.on Source.Items.ItemAdded -> ok (16 steps)
+  deliver #2 Reader.on Source.Rows.ItemRemoved -> ok (10 steps)
+  deliver #2 Reader.on Source.Rows.ItemRemoved -> ok (10 steps)
+  deliver #2 Reader.on Source.Rows.ItemRemoved -> ok (10 steps)
+  deliver #2 Reader.on Source.Rows.ItemAdded -> ok (9 steps)
+  deliver #2 Reader.on Source.Rows.ItemAdded -> ok (9 steps)
+  deliver #2 Reader.on Source.Rows.ItemAdded -> ok (9 steps)
+  deliver #2 Reader.on Source.Rows.ItemAdded -> ok (9 steps)
+Reader.Matches(#2) -> true (166 steps)
+Shelf.Dump(#1) -> " 5 4 8 6" (63 steps)
+spawns Copy -> ok
+Shelf.Hire(#1) -> void (105 steps)
+  log info "copy gone 10"
+  log info "copy 20"
+  log info "copy 30"
+  host spawn #5 -> ok
+  deliver #5 Copy.on Items.ItemRemoved -> ok (17 steps)
+  deliver #5 Copy.on Items.ItemAdded -> ok (16 steps)
+  deliver #5 Copy.on Items.ItemAdded -> ok (16 steps)
+Shelf.Teach(#1) -> void (132 steps)
+  log info " 20 15 30 40 s15 s20 s30"
+  log info "copy 40"
+  deliver #5 Copy.on Items.ItemAdded -> ok (16 steps)
+detach #1 -> ok
+detach #2 -> ok
+detach #3 -> ok
+close -> ok (ledger 0 buffers)

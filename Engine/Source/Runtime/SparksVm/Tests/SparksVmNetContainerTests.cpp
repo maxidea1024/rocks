@@ -399,10 +399,11 @@ TEST(SparksVmNetContainer_AllocationFailureKeepsTheList) {
             }
 
             CHECK(lists.Apply(list, lists.insert, {1, 9}) == VmFaultKind::None);
-            allocator.DisableFailure();
             if (failAt == 0) {
                 attempts = allocator.Attempts() - used;
             }
+
+            allocator.DisableFailure(); // 횟수도 0으로 되돌린다
 
             if (lists.failed) {
                 ++failures;

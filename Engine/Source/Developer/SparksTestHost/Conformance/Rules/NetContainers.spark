@@ -9,7 +9,7 @@ struct Pack {
 
 event Actor.Shared(items: NetArray<int>);
 
-const Fixed = NetArray<int>();
+const Shared2: NetArray<int> = 1;
 
 class Good : ScriptableComponent {
     @net let Items = NetArray<Item>();
@@ -44,9 +44,9 @@ class Good : ScriptableComponent {
             Total += mark;
         }
 
-        Total += Items.Count + Order.IndexOf(3) + Near.SlotCount;
+        Total += Items.Count + Near.SlotCount + (Order.IndexOf(3) ?? 0);
         if (Order.Contains(3) && ByName.ContainsKey("a") && Marks.Contains(4)) {
-            Total += Order[0];
+            Total += Order[0] ?? 0;
         }
     }
 
@@ -85,7 +85,7 @@ class Good : ScriptableComponent {
 
     on Near.ItemAdded(other: Actor?) {
         if (let found = other) {
-            Total += found.Components.Count;
+            _ = found;
         }
     }
 }
@@ -123,7 +123,7 @@ class Places : ScriptableComponent {
         Fine.Sort();
         Fine.Reverse();
         Fine.Insert(0, 1);
-        _ = Fine is Actor;
+        _ = Fine as? Actor;
     }
 }
 
@@ -144,7 +144,7 @@ class Attributes : ScriptableComponent {
 class Handlers : ScriptableComponent {
     @net let Items = NetArray<int>();
     @net let Marks = NetSet<int>();
-    @net let Rows = NetMap<int, string>();
+    @net(MaxCount: 16) let Rows = NetMap<int, string>();
     @net let Near = NetList<Actor>();
     var Plain: Array<int> = [];
     let Fixed: Array<int> = [];

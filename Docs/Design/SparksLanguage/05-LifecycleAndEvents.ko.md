@@ -69,6 +69,7 @@ class HealthBar : WidgetController {
 | 경로 | 예 | 의미 | 재진입 판정의 발행자 |
 |---|---|---|---|
 | 자기 필드 | `on State.Changed()` | 필드 값이 바뀐 뒤 | 해당 없음(await 불가) |
+| 표준 복제 컨테이너 필드 | `on Items.ItemAdded(item)` | (EI7b2) 원소가 더해지고 지워지고 바뀐 뒤. `Reset`은 목록을 다시 읽어야 할 때 온다(§14.5) | 해당 없음(await 불가) |
 | 객체 필드 | `on Target.Died()` | 필드가 가리키는 객체의 이벤트. 필드 값이 바뀌면 다시 연결 | 가리키는 객체 |
 | 배열 필드 | `on Guards.Died(guard)` | 배열의 서로 다른 객체마다 한 번 연결. 첫 인자는 발행한 원소이고 이벤트 인자가 뒤따른다 | 원소 객체 |
 | `Owner` | `on Owner.Interacted(actor)` | 소유 Actor의 이벤트와 Actor 확장 이벤트 | 소유 Actor |

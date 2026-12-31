@@ -11,7 +11,7 @@ namespace rocks::sparks::detail {
 namespace {
 
 constexpr uint64 MaxContainerBits = 16 * 1024;
-// 표준 복제 컨테이너(SL 14.2절)의 기록 하나와 필드 전체다.
+// 표준 복제 컨테이너(SL 14.5절)의 기록 하나와 필드 전체다.
 constexpr uint64 MaxNetElementBits = 16 * 1024;
 constexpr uint64 MaxNetFieldBits = 2 * 1024 * 1024;
 constexpr uint64 ElementIdBits = 40;
@@ -357,6 +357,13 @@ bool TypeChecker::ReportNetObstacle(const CheckContext& context, uint32 at,
 
 void TypeChecker::CheckNetField(const CheckContext& context, uint32 declaration, uint32 at,
                                 uint32 type) noexcept {
+    // 표준 복제 컨테이너의 `T?`와 다른 컨테이너에 담은 것은 자리의 오류다(S1011).
+    if (IsNetCollection(type) ? IsOptional(type)
+                              : IsCollection(type) && (IsNetCollection(Argument(type, 0)) ||
+                                                       IsNetCollection(Argument(type, 1)))) {
+        return;
+    }
+
     NetFieldAttribute attribute;
     const bool readable =
         NetAttributeOf(context.module, declaration, type, attribute) && attribute.readable;

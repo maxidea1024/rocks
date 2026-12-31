@@ -923,6 +923,11 @@ FakeFieldValue* FakeHost::FieldOf(FakeObject& object, uint64 binding,
         added.slots[0] = NewObject(name.View());
     }
 
+    // 혼자 도는 프로그램이다: 모든 객체에 권한이 있다(SL 14.2절의 권한 구역이 돈다).
+    if (field.kind == BytecodeRefKind::Field && field.name.View().EndsWith(".HasAuthority")) {
+        added.slots[0] = 1;
+    }
+
     // non-null 문자열·컨테이너 필드는 그 타입의 0 값(빈 글자·빈 컨테이너 — SL 3.2절)에서
     // 시작한다(필드 기본값 식은 instance 생성 — LC6).
     const StringView descriptor = field.descriptor.View();

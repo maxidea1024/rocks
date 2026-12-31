@@ -1,10 +1,10 @@
 struct Wide {
-    @net(MaxCount: 200) var Text: string = "";
+    @net(MaxCount: 200) var Label: string = "";
 }
 
 class Fits : ScriptableComponent {
     @net let Default = NetArray<int>();
-    @net(MaxCount: 65535) let Most = NetArray<bool>();
+    @net(MaxCount: 51149) let Most = NetArray<bool>();
     @net(MaxCount: 1044) let Largest = NetMap<int, vec3>();
     @net(MaxCount: 127) let Texts = NetArray<string>();
     @net(MaxElementBytes: 200) let Short = NetArray<string>();

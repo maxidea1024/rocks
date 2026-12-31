@@ -142,7 +142,7 @@ constexpr PreludeMember Members[] = {
     {"Set", "Contains", F::Method, "(value: T): bool"},
     {"Set", "Clear", F::Method, "()"},
 
-    // 표준 복제 컨테이너(SL 14.2절): 원소 ID의 뜻을 깨는 멤버(`Sort`·`Reverse`)가 없다.
+    // 표준 복제 컨테이너(SL 14.5절): 원소 ID의 뜻을 깨는 멤버(`Sort`·`Reverse`)가 없다.
     {"NetArray", "Add", F::Method, "(value: T)"},
     {"NetArray", "RemoveAt", F::Method, "(index: int)"},
     {"NetArray", "Clear", F::Method, "()"},

@@ -223,7 +223,7 @@ private:
     // package가 dependency에 (전이로) 의존하는지다.
     bool DependsOn(uint32 package, uint32 dependency) noexcept;
     bool HasChanged(uint32 field) const noexcept;
-    // 필드 field의 이벤트 이름 name이 원소 이벤트(`ItemAdded` 등, SL 14.2절)이면 그 종류다. 표준
+    // 필드 field의 이벤트 이름 name이 원소 이벤트(`ItemAdded` 등, SL 14.5절)이면 그 종류다. 표준
     // 복제 컨테이너 필드에만 있다.
     BytecodeElementEvent ElementEventOf(uint32 field, StringView name) const noexcept;
     // 검사를 마친 handler 경로의 원소 이벤트 종류다(다른 이벤트는 None).
@@ -711,6 +711,11 @@ private:
     void ReportMismatch(const CheckContext& context, uint32 node, uint32 from, uint32 to) noexcept;
 
     // ---- 멤버·호출(CheckCalls.cpp) ----
+    // 후위 사슬 spine(바깥 → 안쪽)의 spine[at - 1]이 container의 원소를 읽어 그 안을 쓰는지다: 대입
+    // 대상이거나 변경 메서드의 수신자이고, 원소부터 값 타입만 지난다(SL 4.4절). 쓰는 경로의
+    // 원소는 있어야 하므로(없으면 IndexOutOfRange) `T?`가 아니라 T로 이어진다.
+    bool WritesInsideElement(const CheckContext& context, Span<const uint32> spine, usize at,
+                             uint32 container) noexcept;
     // 받는 값을 검사한 뒤의 멤버 판정이다(CheckPostfix가 사슬마다 부른다).
     ExpressionValue MemberOf(const CheckContext& context, uint32 node,
                              const ExpressionValue& receiver) noexcept;
@@ -832,6 +837,8 @@ private:
     // 지금 Check하는 이름이 `?.` 아닌 멤버 읽기의 받는 쪽인지다(CheckPostfix가 잎 이름 하나에만
     // 세운다 — 문맥 `Time`은 그 자리에서만 쓴다, 3.10절·ScriptRuntime 22장 e-D1).
     bool memberReceiver_ = false;
+    // 검사 중인 대입의 대상 노드다(`Items[0].Count = 1` — WritesInsideElement).
+    uint32 writeTarget_ = NoNode;
     // 확장 이벤트 심볼(심볼 번호 순)이다.
     Array<uint32> extensionEvents_;
     // 효과 분석(3.13절)의 본문·자리와 함수 심볼 → 본문 번호(NoLocalIndex 없음)다.

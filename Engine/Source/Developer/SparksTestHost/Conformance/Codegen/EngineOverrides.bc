@@ -1,5 +1,5 @@
 module "Main"
-compiler "sparks 0.5.0"
+compiler "sparks 0.6.0"
 profile full
 content 81ff1596f321883138a025d404b3ae32f7c2b360fa8904a9b94af956b837a5d0
 interface 3906afad01796f907431b48c6bea13363c4bf56f0b69254a2f8bb72951ed8435
@@ -23,7 +23,7 @@ t16 = "x,x>void"
 t17 = "Interact"
 t18 = "ScriptableComponent"
 t19 = "x,b>s"
-t20 = "sparks 0.5.0"
+t20 = "sparks 0.6.0"
 t21 = "Main"
 class0 = Mover : Pawn s0 r0 b0 base 5a7e0000000000000000000000000002
   native override owner 5a7e0000000000000000000000000002 function 5a7e0000000000000000000000000213 -> Mover.CanMove "x>b"

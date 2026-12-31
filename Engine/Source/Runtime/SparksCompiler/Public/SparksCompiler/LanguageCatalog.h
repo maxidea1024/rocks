@@ -106,7 +106,7 @@ ROCKS_SPARKSCOMPILER_API StringView LanguageOwnedNameAt(uint32 index) noexcept;
 ROCKS_SPARKSCOMPILER_API uint32 ReservedNameCount() noexcept;
 ROCKS_SPARKSCOMPILER_API StringView ReservedNameAt(uint32 index) noexcept;
 
-// 표준 복제 컨테이너 타입(`NetArray` 등)의 원소 이벤트 이름이다(`ItemAdded` — SL 14.2절). index가
+// 표준 복제 컨테이너 타입(`NetArray` 등)의 원소 이벤트 이름이다(`ItemAdded` — SL 14.5절). index가
 // 끝을 넘었거나 다른 타입이면 빈 글자다.
 //   for (uint32 at = 0; !ElementEventAt("NetMap", at).IsEmpty(); ++at) { ... }
 ROCKS_SPARKSCOMPILER_API StringView ElementEventAt(StringView typeName, uint32 index) noexcept;
