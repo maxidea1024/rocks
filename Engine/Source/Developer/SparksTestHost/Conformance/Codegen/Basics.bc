@@ -1,5 +1,5 @@
 module "Main"
-compiler "sparks 0.4.0"
+compiler "sparks 0.5.0"
 profile full
 content d598083323531be80c914da2b4513810784ec1beb9758514da0164dbf34a19c1
 interface 189e9e421de6bd5528a5f1cad7295394cb13a76091b9c16e8289157a6a04ee9a
@@ -30,7 +30,7 @@ t21 = " x"
 t22 = "name"
 t23 = "string"
 t24 = "n"
-t25 = "sparks 0.4.0"
+t25 = "sparks 0.5.0"
 t26 = "Main"
 
 function Add  scalar=3/3 ref=0/0 buf=0/0 params=2/0/0 returns sx1

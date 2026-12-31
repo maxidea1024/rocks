@@ -107,9 +107,9 @@ TEST(AnimationCallDiagnostics_InputPoseNames) {
     {
         // 이어지지 않은 입력 pose도 부르는 쪽의 핀이 된다.
         GraphScene scene(env);
-        (void)ShowInput(scene, "Base");
+        const Guid first = ShowInput(scene, "Base");
         const Guid second = scene.Add(AnimationInputPoseNodeKey, InputPoseName(env, "Base"));
-        CHECK(scene.FailsOnlyWith(Code::DuplicateInputPose, second));
+        CHECK(scene.FailsOnlyAt(Code::DuplicateInputPose, {{first}, {second}}));
     }
 
     {
@@ -144,9 +144,7 @@ TEST(AnimationCallDiagnostics_Names) {
         scene.Connect(first, CallOutputPin, blend, "A");
         scene.Connect(second, CallOutputPin, blend, "B");
         scene.Show(blend);
-        CHECK(!scene.Compile());
-        REQUIRE(scene.diagnostics.items.Size() == 1);
-        CHECK(scene.diagnostics.items[0].code == static_cast<uint32>(Code::DuplicateCall));
+        CHECK(scene.FailsOnlyAt(Code::DuplicateCall, {{first}, {second}}));
     }
 
     {
@@ -306,12 +304,12 @@ TEST(AnimationCallDiagnostics_InnerGraphs) {
     REQUIRE(env.ready);
     {
         GraphScene scene(env);
-        (void)ShowInput(scene, "Base");
+        const Guid first = ShowInput(scene, "Base");
         const Guid collapsed = scene.Add(nodegraph::CollapsedNodeTypeName);
         (void)scene.AddCollapsed(collapsed, InnerGraphId, "In", "Out");
         const Guid second =
             scene.AddTo(InnerGraphId, AnimationInputPoseNodeKey, InputPoseName(env, "Base"));
-        CHECK(scene.FailsOnlyWith(Code::DuplicateInputPose, second, InnerGraphId));
+        CHECK(scene.FailsOnlyAt(Code::DuplicateInputPose, {{first}, {second, InnerGraphId}}));
     }
 
     CallDocument scene(env);

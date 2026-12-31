@@ -90,7 +90,7 @@ Result<void> AnimationGraphCompilation::OpenMachine(uint32 index) noexcept {
     machine.aliases.first = static_cast<uint32>(machineAliases_.Size());
     nodes_[index].machineItem = static_cast<uint32>(machines_.Size());
     Name name;
-    if (auto read = ReadMachineName(index, machineNames_, nodes_[index].machineItem, name); !read) {
+    if (auto read = ReadMachineName(index, machineNames_, name); !read) {
         return read;
     }
 
@@ -174,7 +174,7 @@ Result<void> AnimationGraphCompilation::OpenState(Machine& machine, uint32 index
     MachineState state;
     state.node = index;
     state.isJunction = KindOf(index) == AnimationNodeKind::StateJunction;
-    if (auto read = ReadMachineName(index, stateNames_, machine.states.count, state.name); !read) {
+    if (auto read = ReadMachineName(index, stateNames_, state.name); !read) {
         return read;
     }
 
@@ -267,7 +267,7 @@ Result<void> AnimationGraphCompilation::ReachOwnedResult(uint32 index,
 }
 
 Result<void> AnimationGraphCompilation::ReadMachineName(uint32 index, HashMap<Name, uint32>& used,
-                                                        uint32 item, Name& out) noexcept {
+                                                        Name& out) noexcept {
     const Node& node = nodes_[index];
     auto text = ReadAnimationNodeName(*node.graph, *node.type, allocator_);
     if (!text) {
@@ -294,18 +294,19 @@ Result<void> AnimationGraphCompilation::ReadMachineName(uint32 index, HashMap<Na
     }
 
     out = name.Value();
-    auto added = used.FindOrAdd(name.Value(), uint32(item));
+    auto added = used.FindOrAdd(name.Value(), uint32(index));
     if (!added) {
         return Result<void>::Failure(added.Error());
     }
 
-    return added.Value().outcome != InsertOutcome::AlreadyPresent
+    const uint32 first = *added.Value().value;
+    return first == index
                ? Result<void>::Success()
-               : ReportFormat(Code::DuplicateName, index, Name(),
-                              KindOf(index) == AnimationNodeKind::StateMachine
-                                  ? StringView("Another state machine is also named '{}'")
-                                  : StringView("Another state is also named '{}'"),
-                              text.Value());
+               : ReportSameName(Code::DuplicateName, first, index,
+                                KindOf(index) == AnimationNodeKind::StateMachine
+                                    ? StringView("Another state machine is also named '{}'")
+                                    : StringView("Another state is also named '{}'"),
+                                text.Value());
 }
 
 Result<void> AnimationGraphCompilation::ResolveAlias(Machine& machine, uint32 index) noexcept {

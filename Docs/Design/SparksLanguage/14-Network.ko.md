@@ -50,13 +50,17 @@ class Weapon : ScriptableComponent {
 | `Group: "이름"` | 그 객체의 그룹 인스턴스에 든 연결에만 | `NetGroup` |
 | `Predicted` (full) | 예측 대상 필드(§14.6) | `Predicted` |
 | `Min:`·`Max:` | 숫자 필드의 전송 범위. bit 수와 수신 검사에 쓴다 | `NetRange` |
-| `Precision:` | 실수·벡터의 양자화 단위 | `NetPrecision` |
-| `MaxCount:` | 문자열 byte·컨테이너 원소의 상한 | `NetMaxCount` |
+| `Precision:` | 실수·`vec3`의 양자화 단위 | `NetPrecision` |
+| `MaxCount:` | 문자열 byte·컨테이너 원소의 상한(65,535까지) | `NetMaxCount` |
+| `MaxElementBytes:` | 컨테이너에 든 문자열 하나의 byte 상한(65,535까지. 생략하면 1,024) | `NetMaxElementBytes` |
 
 - 자리는 조건, `Predicted`, 이름 지정 인자 순이다. `T?` 필드에는 `T`의 규칙을 쓴다(`null`인지는 따로 보내므로 범위·정밀도·상한은 값이 있을 때만 쓰인다).
 - 조건 셋은 하나만 쓴다. `Group:`은 조건과 함께 쓸 수 있고, 둘 다 만족하는 연결에만 간다.
 - `Predicted`는 `SkipOwner`·`InitialOnly`·`Group:`과 함께 쓸 수 없다. 조종하는 연결이 매 송신마다 값을 받아야 하기 때문이다(GN 9.4절). 표준 복제 타입(§14.5)에도 첫 단계에는 쓸 수 없다.
-- 그룹 이름은 보간 없는 문자열 리터럴이다. 클래스 사슬 하나에 서로 다른 그룹은 8개까지다(GN 6.10절).
+- 전송 범위의 두 끝은 달라야 하고, 실수 필드의 범위에는 `Precision:`이 있어야 한다. 칸 수(범위 ÷ 정밀도)는 2^32 − 1까지다.
+- 컨테이너 필드 자체는 `?`일 수 없다(`Array<int>?` — S1002). 빈 컨테이너로 나타내거나 struct로 감싼다. 컨테이너의 원소·키·값에 바로 컨테이너나 `T?` 값을 둘 수도 없다(S1002). struct로 감싸면 된다. `Set`의 원소와 `Map`의 키는 bool·정수·enum·`string`·`Soft<T>`·`Class<T>`·`InputAction`이다. RPC 인자도 같다.
+- struct의 `var` 필드에는 값을 줄이는 인자(`Min:`·`Max:`·`Precision:`·`MaxCount:`·`MaxElementBytes:`)만 쓴다(SD92). 예: `struct ItemStack { @net(MaxCount: 32) var Name = ""; var Count = 0; }`. 그 struct를 복제할 때 쓰인다. 받는 연결을 정하는 인자는 class 필드에만 쓴다.
+- 그룹 이름은 보간 없는 문자열 리터럴이고 ASCII 식별자다. 클래스 사슬 하나에 서로 다른 그룹은 8개까지다(GN 6.10절).
 - 전송 범위를 벗어난 값을 권한 측이 쓰면 필드의 값은 그대로이고 전송 값만 범위로 잘린다. 개발 빌드가 필드 이름과 함께 경고한다(GN 6.3절). `@edit(Min:, Max:)`의 편집 범위와는 따로다.
 - `MaxCount:`(생략하면 문자열 1,024 byte, 보통 컨테이너 원소 64개, 표준 복제 타입 원소 1,024개 — GN 6.12·6.15절)를 넘긴 값을 권한 측이 쓰면 필드의 값은 그대로이고 **그 필드를 보내지 않는다**. 받는 쪽은 마지막으로 받은 값을 유지하고, 권한 측은 위치별로 보고한다. 앞부분만 잘라 보내면 받는 쪽이 온전한 값으로 오해한다. 표준 복제 타입은 넘치는 추가 자체가 실패한다.
 - 양자화한 값이 그대로면 보내지 않는다. 받는 쪽 값은 양자화된 값이므로 권한 측 값과 그 단위만큼 다를 수 있다.
@@ -157,7 +161,7 @@ class Inventory : ScriptableComponent {
 - `NetTimer`·`NetStopwatch`의 `Changed`는 연산(시작·멈춤·재개)에만 간다. 시간이 흐르는 것은 변경이 아니다.
 - 원소 타입은 복제 타입이어야 한다(S1002). 멤버의 정확한 시그니처는 binding schema가 정한다.
 - `@save`와 함께 쓸 수 없다(첫 단계). 저장할 값은 `@save` 필드에 옮겨 담는다.
-- **보통 컨테이너:** `@net var X: Array<T>`·`Map<K, V>`·`Set<T>`는 지금처럼 쓸 수 있다. 한 원소만 바뀌어도 필드 전체를 보낸다. 최대 크기(`MaxCount:` × 원소의 최대 bit)가 4,096 bit를 넘으면 schema를 만들 수 없다(GN 6.12절) — 컴파일러가 S1012로 알린다(EI7b). 작은 목록에 맞고, 자주 바뀌거나 큰 목록은 표준 복제 타입을 쓴다.
+- **보통 컨테이너:** `@net var X: Array<T>`·`Map<K, V>`·`Set<T>`는 지금처럼 쓸 수 있다. 한 원소만 바뀌어도 필드 전체를 보낸다. 최대 크기(`MaxCount:` × 원소의 최대 bit)가 16,384 bit를 넘으면 schema를 만들 수 없다(GN 6.12절) — 컴파일러가 S1012로 알린다(EI7b). 작은 목록에 맞고, 자주 바뀌거나 큰 목록은 표준 복제 타입을 쓴다.
 
 ### 14.6 예측과 `@deterministic`(full)
 
@@ -228,7 +232,9 @@ class Dash : ScriptableComponent, NetSteppable {
 | 단계 | 내용 | 선행 |
 |---|---|---|
 | EI7a (완료 — 2026-12-22) | 컴파일러의 진단: `@net`·`@rpc` 인자(S0623, 인자 `Predicted`의 S1113), S1009, 재정의의 `@rpc` 금지와 `Caller`, `RpcTime`·`FromNetwork`의 이름·타입 판정(시험 schema), `?` 없는 `@net` 객체 필드의 S1002, `on Disable`·`on Destroy`의 RPC 금지, 진입 본문에 엔진 interface 구현 추가, 언어 서버 완성·hover | 없음. `RpcTime`·`FromNetwork`의 코드 생성은 EI7d다. 그때까지 읽는 자리에서 `ContractViolation`으로 멈춘다. 엔진 schema에 `SessionPlayer`·`NetRpcTime`이 생기기 전에는 `Caller`·`RpcTime`이 S0321이다(지금 문맥 이름은 객체 참조만 낼 수 있고 `NetRpcTime`은 값 struct다) |
-| EI7b | 컴파일러: 표준 복제 타입(S1011), `NetSteppable`·예측 필드(S1010), schema 절과 S1012 | GN NW5(schema·직렬화기)·NW11(`NetSteppable`)의 형식 확정 |
+| EI7b1 | 복제 필드 등록: 인자 검사 보강, `MaxElementBytes:`, S1012, bytecode 형식 27, `FieldNetMeta` 변환([ScriptRuntime 56장](../ScriptRuntime/56-EI7b.ko.md)) | 없음 |
+| EI7b2 | 표준 복제 타입(S1011)과 원소 이벤트 | EI7b1 |
+| EI7b3 | 컴파일러: `NetSteppable`·예측 필드(S1010) | GN NW11 |
 | EI7c (완료 — 2026-12-22) | 컴파일러·도구·적재: `CodeStrip`(§14.7) | BuildTargets의 `ROCKS_WITH_SERVER_CODE`(있음). 설치 SDK로 하는 게임 빌드는 아직 Game·Editor 타깃만 받으므로(`GamePlanning`), 실제 Client·Server 게임 빌드는 SDK가 그 변형을 실을 때부터다 |
 | EI7d | 실행부 `ScriptNet`: 복제·RPC·수신 단계·`RpcTime`·R4(GN NW15의 몫). 클래스를 등록할 때 복제 필드와 RPC를 TypeRegistry에 함께 알려 `World::IsReplicatedClass`가 Sparks 복제 클래스를 세게 한다. 그전에는 클라이언트가 만든 Sparks 복제 클래스 Actor의 `HasAuthority`가 참이므로, §14.7로 본문을 뺀 클라이언트 빌드는 이 단계 뒤에만 낸다 | GN NW5–NW7 |
 | EI7e | 실행부: 예측(장부·난수·`Changed` 묶기) | EI7d, GN NW11 |
@@ -243,7 +249,7 @@ GN 8.8절의 답(2026-12-22)으로 모두 정해졌다. 위 절들에 반영하�
 | Q2 | `Caller`는 플레이어이고 없을 수 있다. 네트워크로 온 호출인지는 `FromNetwork`가 알린다 | §14.4, GN 8.4절 |
 | Q3 | 권한 구역은 복제 클래스에서만 뺀다. 클라이언트에 있는 복제 클래스 instance의 `HasAuthority`는 언제나 거짓이다 | §14.7, GN 6.14절 |
 | Q4 | 초기 적용은 BeginPlay 앞이고 변경 통지를 내지 않는다. 통지 문맥에 적용 종류와 `beforeBeginPlay`가 있다 | §14.3, GN 7.11절 |
-| Q5 | 보통 컨테이너는 필드 전체 직렬화기를 쓴다. 원소 상한의 기본은 64, 필드 크기 상한은 4,096 bit | §14.2·§14.5, GN 6.12절 |
+| Q5 | 보통 컨테이너는 필드 전체 직렬화기를 쓴다. 원소 상한의 기본은 64, 필드 크기 상한은 16,384 bit | §14.2·§14.5, GN 6.12절 |
 | Q6 | `NetRpcTime`의 멤버는 `Tick`·`Fraction`·`ViewTime` | §14.4 |
 | Q7 | 재실행 중의 통지는 미루고 `NetReconcile` 끝에 필드마다 한 번 | §14.6, GN 9.5절 |
 | Q8 | 정적 토큰 표는 쿠킹 대상과 무관한 입력(본문 제거 전)으로 만든다 | §14.7, GN 6.9절 |

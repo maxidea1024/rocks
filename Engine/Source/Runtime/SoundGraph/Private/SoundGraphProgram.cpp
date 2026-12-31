@@ -88,8 +88,9 @@ SoundGraphBuilder::SoundGraphBuilder(Allocator& allocator) noexcept
 
 Result<void> SoundGraphBuilder::Fail(SoundGraphBuildCode code, ErrorCode error, uint32 node,
                                      uint32 pin) noexcept {
+    lastError_ = SoundGraphBuildError{code, node, pin};
     if (firstError_.code == SoundGraphBuildCode::None) {
-        firstError_ = SoundGraphBuildError{code, node, pin};
+        firstError_ = lastError_;
     }
 
     return Result<void>::Failure(error);

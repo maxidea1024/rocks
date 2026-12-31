@@ -320,10 +320,10 @@ Result<bool> SoundGraphCompilation::ResolveVariable(uint32 index) noexcept {
     case VariableResolve::Failed:
         return Result<bool>::Success(false);
     case VariableResolve::Resolving:
+        // ReportCycles가 먼저 찾는다. 놓친 고리에서 끝없이 돌지 않게 막는 방어다.
         variable.resolve = VariableResolve::Failed;
-        return Diagnosed(
-            Report(SoundGraphDiagnosticCode::Cycle, variable.setNode, Name(),
-                   "The variable value depends on itself (use Get Delayed for feedback)"));
+        return Diagnosed(Report(SoundGraphDiagnosticCode::Cycle, variable.setNode, Name(),
+                                BuildDiagnosticMessage(SoundGraphBuildCode::Cycle)));
     case VariableResolve::Pending:
         break;
     }
