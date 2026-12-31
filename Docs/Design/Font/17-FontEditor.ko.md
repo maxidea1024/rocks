@@ -205,7 +205,14 @@ class AssetReimportEdits {      // 같은 거래 안에서 임포트 앞뒤로 �
 - 하위 face가 여럿이면 UE는 첫 face만 보인다. 여기서는 크기 옆에 하위 face 콤보를 둔다(하나면 없다).
 - 거리장 글자는 처음에 자리표시로 그려졌다가 다음 프레임에 바뀐다(6.8절). 미리보기도 같다.
 
-**썸네일**(`Font`): On Demand는 에셋 이름을 entry마다 한 줄씩 28pt로 256×256에 그린다. Prebaked는 첫 페이지다. 이 글자는 CPU 비트맵 래스터로 그린다(`AssetThumbnailPixelJob`): `ResolvedCompositeFont`와 `ShapeText`, 글리프 비트맵을 바로 화소에 섞는다. UI 렌더러의 글리프 atlas를 쓰지 않으므로 썸네일이 atlas를 밀어내지 않는다. `DefaultStyle`이거나 entry가 없는 글꼴은 그림이 없다(Unsupported — 아이콘).
+**썸네일**(`Font`): 그리는 일은 모두 썸네일 워커가 한다. UI 스레드는 어느 파일의 어느 자리인지만 읽는다.
+
+- On Demand는 에셋 이름을 기본 typeface의 entry마다 한 줄씩 28pt로 256×256에 그린다. 검은 바탕에 흰 글자다. 왼쪽 위에서 시작하고, 이름이 오른쪽부터 읽는 글이면 오른쪽에 맞춘다. 넘치는 글자와 줄은 잘린다(UE와 같다). 그림의 최대 크기가 256이 아니면 글자도 그 비율로 바뀐다.
+- 글자는 CPU 비트맵 래스터로 그린다. 워커가 자기 `TextBackend`와 `FontFaceCache`를 만들고, 줄마다 그 face 하나만 든 조합 글꼴로 셰이핑해 글리프 비트맵을 화소에 섞는다. UI 렌더러의 글리프 atlas를 쓰지 않으므로 썸네일이 atlas를 밀어내지 않는다.
+- 비었거나 읽지 못하는 face의 줄은 건너뛴다. 다른 글꼴로 바꿔 그리지 않는다. 한 줄도 그리지 못하면 그림이 없고 까닭을 Warning으로 남긴다.
+- Prebaked는 첫 페이지다. 알파가 글자이므로 검은 바탕에 알파만큼 흰색을 놓는다. 거리장 페이지는 원래 크기에서 글자의 경계를 먼저 구한다: 진하기 = (알파 − 0.5) × 2 × `distanceFieldRadius` + 0.5를 0과 1 사이로 자른 값. 그림의 최대 크기보다 크면 비율을 지켜 줄이고(`raster::ShrinkRgba8`), 작으면 그대로다. 그림의 비율은 페이지와 같다.
+- `DefaultStyle`이거나, entry가 없거나, 첫 페이지가 끊긴 글꼴은 그림이 없다(Unsupported — 종류 아이콘).
+- 그림에 이름이 들어가므로 이름을 바꾸면 새로 만든다(`AssetThumbnailExtension::showsName` — [Strata 52.4절](../RocksStrata/52-AssetThumbnails.ko.md) 2).
 
 ### 17.9 저장 전 글꼴로 글자를 그리는 길
 
@@ -317,7 +324,7 @@ face가 entry 안에서는 멀쩡해도 face 자신이 잘못일 수 있다(`Val
 7. **조합 패널**: 17.5절의 편집마다 값, undo·redo, 거래 제목, 한 번에 undo 하나. 이름 거절 셋. "Sub-Font Family #1"을 그대로 확정하면 빈 이름. 칸의 수가 그대로인 편집 뒤 키 초점과 스크롤이 남음. 이름을 고치는 동안 undo로 목록이 바뀌면 버림. 구간의 글자 칸에 U+1F600, 결합 문자 둘이 든 글, 빈 글, `0x110000`. Cultures의 빈 항목과 중복. 보조 typeface를 지우고 저장한 파일에 그 객체가 없음. 다른 창이 고친 것이 패널에 나옴.
 8. **Preview**: entry 하나에 없는 글자가 다른 face로 넘어가지 않음, 읽지 못하는 face의 줄이 까닭을 보임, 편집이 저장 없이 보임, 이름만 고친 편집은 `Revision`을 올리지 않음, 창을 열 번 여닫아도 소스가 하나, FontFace 문서의 편집이 Font 창에 보임.
 9. **페이지와 종류**: 내보내고 그대로 읽으면 화소가 같음(마스크와 거리장, 알파 0인 화소의 RGB), 크기가 다른 파일과 알파 없는 파일 거절, 여럿 가운데 하나가 잘못이면 아무것도 안 바뀜, undo, `PageContentChanged` 표시, 종류 바꾸기 양쪽과 취소·undo·redo(보조 typeface가 둘인 글꼴로), 종류를 되돌린 글꼴의 브라우저 Reimport 거부, 다시 Prebaked로 바꾸면 같은 페이지 에셋을 씀.
-10. **화면**: Strata self-test에서 두 창을 열고 글자가 그려졌는지 본다(빈 창과 다름). 스냅샷을 직접 확인한다: On Demand(보조 typeface 둘, 잘못 하나), Prebaked(마스크와 거리장), Bake Settings, FontFace(거리장 켬), 좁은 폭, 읽기 전용. 창을 여는 시험은 숨은 데스크톱에서 돌린다.
+10. **화면**: Strata self-test에서 두 창을 열고 글자가 그려졌는지 본다. 여는 에셋은 엔진 글꼴 Roboto와 그 Regular face의 사본이다(`AssetEditorDesc::makeSample` — 셸의 `ShellSelfTestEditorSamples` 순서: 열기 → 창 검사 → Save → 패키지를 닫고 다시 열기). 창 검사는 self-test 프로젝트에서만 편집도 한다. Font 창은 entry를 하나 더해 미리보기의 줄이 느는지 보고, FontFace 창은 거리장을 켜서 미리보기가 줄 고르기나 프로젝트 설정 안내를 보이는지 본다. 스냅샷을 직접 확인한다: On Demand(보조 typeface 둘, 잘못 하나), Prebaked(마스크와 거리장), Bake Settings, FontFace(거리장 켬), 좁은 폭, 읽기 전용. 창을 여는 시험은 숨은 데스크톱에서 돌린다.
 
 ### 17.15 UE와 다른 점
 
@@ -342,3 +349,5 @@ face가 entry 안에서는 멀쩡해도 face 자신이 잘못일 수 있다(`Val
 | 4 | 2026-12-31 | UT4f5 구현 반영: entry 이름은 셸 글꼴, 칸을 맞추는 방식, metric 자리, 색 고르기 |
 | 5 | 2026-12-31 | UT4f5 리뷰 반영: 닫힌 블록 콤보의 키, 지운 보조 typeface의 편집, 가져온 face를 넣지 못한 까닭 |
 | 6 | 2027-01-01 | UT4f6 구현 반영: Font Type 행과 되돌리기, Bake Settings의 대리 문서와 옵션 읽기·검사의 공개 함수, 페이지 텍스처와 줄의 재사용, 가로 스크롤, Page Details 문서의 수명, 파일이 모자란 Update All, `EditorQuestion`의 자리 |
+| 7 | 2027-01-01 | 썸네일의 세부(17.8절): 워커가 읽고 그림, 바탕과 정렬, 거리장 페이지, 건너뛰는 줄, 이름과 키 |
+| 8 | 2027-01-01 | self-test가 두 창을 엔진 글꼴의 사본으로 열고 고쳐 저장한 뒤 다시 연다(17.14절 10) |

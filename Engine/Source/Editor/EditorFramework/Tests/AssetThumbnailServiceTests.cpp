@@ -3,6 +3,7 @@
 #include <Base/Compiler.h>
 #include <Core/Function.h>
 #include <Core/Lifetime/ModuleLease.h>
+#include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <Platform/Atomics.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
@@ -84,6 +85,28 @@ TEST(AssetThumbnailKey_FollowsSoftWhenAsked) {
         MakeAssetThumbnailKey(rig.Index(), FixedId(OuterId), 1, closure, {.followsSoft = true});
     REQUIRE(changed);
     CHECK(!(followed.Value() == changed.Value()));
+}
+
+// 이름을 그리는 종류만 이름을 바꾸면 키가 바뀐다. 폴더만 옮기면 그대로다.
+TEST(AssetThumbnailKey_FollowsNameWhenShown) {
+    ThumbnailRig rig;
+    REQUIRE(rig.Prepare());
+    Array<AssetId> closure(rig.env.allocator);
+    const auto keyOf = [&rig, &closure](bool showsName) noexcept {
+        auto key = MakeAssetThumbnailKey(rig.Index(), FixedId(WheelId), 1, closure,
+                                         {.showsName = showsName});
+        CHECK(key);
+        return key ? key.Value() : ContentHash{};
+    };
+    const ContentHash named = keyOf(true);
+    const ContentHash plain = keyOf(false);
+    CHECK(!(named == plain) && plain == rig.KeyOf(WheelId));
+
+    editor::AssetOperationReport report(rig.env.allocator);
+    REQUIRE(rig.scene.session.Move("/Game/Kit/Wheel", "/Game/Other/Wheel", report));
+    CHECK(named == keyOf(true) && plain == keyOf(false));
+    REQUIRE(rig.scene.session.Rename("/Game/Other/Wheel", "Tire", report));
+    CHECK(!(named == keyOf(true)) && plain == keyOf(false));
 }
 
 // 찍어 두는 그림의 키는 내용이 바뀌어도 같다.

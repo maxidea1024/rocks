@@ -302,9 +302,10 @@ AssetThumbnailService::MakeKey(Entry& entry, const AssetThumbnailExtension& exte
         subject = found.Value();
     }
 
-    auto key = MakeAssetThumbnailKey(
-        sources_.index, entry.asset, extension.version, closure_,
-        {.subject = subject, .followsSoft = extension.followsSoftDependencies});
+    auto key = MakeAssetThumbnailKey(sources_.index, entry.asset, extension.version, closure_,
+                                     {.subject = subject,
+                                      .followsSoft = extension.followsSoftDependencies,
+                                      .showsName = extension.showsName});
     if (key) {
         // 실패하면 앞의 키가 그대로이므로 그 키의 대상도 그대로 둔다.
         entry.subject = subject;

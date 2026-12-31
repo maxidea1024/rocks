@@ -38,7 +38,10 @@ constexpr EditorSample EditorSamples[] = {
     {"AnimationGraph", "AnimationGraphEditor", "/Game/SelfTest/AG_SelfTest",
      "AnimationGraphWindow.ppm", "AnimationGraphWindowReopened.ppm"},
     {"AnimationComposition", "AnimationCompositionEditor", "/Game/SelfTest/AC_SelfTestPlayed",
-     "AnimationCompositionWindowNew.ppm", "AnimationCompositionWindowReopened.ppm"}};
+     "AnimationCompositionWindowNew.ppm", "AnimationCompositionWindowReopened.ppm"},
+    {"Font", "FontEditor", "/Game/SelfTest/F_SelfTest", "FontWindow.ppm", "FontWindowReopened.ppm"},
+    {"FontFace", "FontFaceEditor", "/Game/SelfTest/FF_SelfTest", "FontFaceWindow.ppm",
+     "FontFaceWindowReopened.ppm"}};
 
 class EditorSampleCheck {
 public:
@@ -59,13 +62,13 @@ public:
         type_ = type.Value().Schema().id;
         const auto made = extensions_.MakeAssetEditorSample(
             type_, AssetEditorSampleArgs{.path = sample_.path, .skeletalMesh = mesh});
-        if (!Expect(made.IsOk(), "an asset is made for the skinned mesh")) {
+        if (!Expect(made.IsOk(), "the sample asset is made")) {
             return false;
         }
 
         asset_ = made.Value();
         if (Open(sample_.openedCapture)) {
-            Expect(CheckContent(/*isNew*/ true), "the editor fills and plays the asset");
+            Expect(CheckContent(/*isNew*/ true), "the editor edits and shows the asset");
             Save();
         }
 

@@ -25,8 +25,8 @@ class MenuRegistry;
 class ShellExtensions;
 
 // 글꼴 편집기 모듈의 셸 등록이다(Docs/Design/Font 17.3절): 명령 셋 둘, 툴바와 Asset 메뉴, 글꼴 종류
-// 둘, Font와 FontFace의 편집기를 올리고 놓는다. 모든 창이 나누는 글꼴과 사용자 설정도 쥔다. 소유
-// 스레드 전용이다.
+// 둘, Font와 FontFace의 편집기, Font의 썸네일을 올리고 놓는다. 모든 창이 나누는 글꼴과 사용자
+// 설정도 쥔다. 소유 스레드 전용이다.
 //
 // 사용 예(모듈 Startup·Shutdown):
 //   (void)registration.Register({.extensions = shell->Extensions(), .kinds = shell->AssetKinds(),
@@ -78,6 +78,7 @@ private:
     Result<void> RegisterCommands(const Shell& shell, const ModuleLease& lease) noexcept;
     Result<void> RegisterMenus(const Shell& shell, const ModuleLease& lease) noexcept;
     Result<void> RegisterEditors(const Shell& shell, const ModuleLease& lease) noexcept;
+    Result<void> RegisterThumbnails(const Shell& shell, const ModuleLease& lease) noexcept;
     Result<AssetEditorContent> MakeFaceWindow(const AssetEditorArgs& args) noexcept;
     Result<AssetEditorContent> MakeFontWindow(const AssetEditorArgs& args) noexcept;
     bool SelfCheck(ui::Element& content, const PanelSelfCheckContext& context) noexcept;
@@ -99,6 +100,7 @@ private:
     FontAssetKinds kinds_;
     ShellExtensionToken faceEditor_;
     ShellExtensionToken fontEditor_;
+    ShellExtensionToken fontThumbnail_;
     MenuOwnerToken menuOwner_;
     CommandSetToken faceCommandsToken_;
     CommandSetToken fontCommandsToken_;

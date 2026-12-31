@@ -3,6 +3,7 @@
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Core/Containers/Span.h>
+#include <Core/Text/Path.h>
 #include <ContentHashing/ContentHasher.h>
 
 namespace rocks::editor {
@@ -123,6 +124,19 @@ Result<ContentHash> MakeAssetThumbnailKey(const AssetIndex& index, AssetId asset
     if (!stored) {
         closure.Clear();
         return Result<ContentHash>::Failure(stored.Error());
+    }
+
+    if (options.showsName) {
+        const auto name = Path::FileName(target.Value()->path.View(), PathStyle::Posix);
+        if (!name) {
+            closure.Clear();
+            return Result<ContentHash>::Failure(name.Error());
+        }
+
+        const StringView text = name.Value();
+        HashInteger(hasher, static_cast<uint64>(text.ByteCount()));
+        hasher.Update(
+            Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount()));
     }
 
     HashInteger(hasher, options.subject.value.high);

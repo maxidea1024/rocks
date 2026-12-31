@@ -1,5 +1,6 @@
 #include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
 #include "../Private/FontEditorRegistration.h"
+#include "../Private/FontEditorSelfCheck.h"
 
 #include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -10,6 +11,7 @@
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Shell/AssetCategory.h>
 #include <EditorFramework/Shell/AssetCreateArgs.h>
+#include <EditorFramework/Shell/AssetEditorSampleArgs.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <Font/Font.generated.h>
@@ -84,6 +86,7 @@ struct FontEditorTestShell {
                kinds.FindExact(ObjectTypeIdOf<FontFace>()) == nullptr &&
                extensions.AssetEditorName(ObjectTypeIdOf<FontFace>()).IsEmpty() &&
                extensions.AssetEditorName(ObjectTypeIdOf<Font>()).IsEmpty() &&
+               extensions.FindAssetThumbnail(ObjectTypeIdOf<Font>()) == nullptr &&
                commands.FindSet(FontFaceEditorCommandSetName) == nullptr &&
                commands.FindSet(editor::FontEditorCommandSetName) == nullptr;
     }
@@ -143,6 +146,10 @@ TEST(FontEditor_RegistersKindsAndEditors) {
     CHECK(shell.extensions.AssetEditorName(font) == editor::FontEditorName);
     REQUIRE(shell.extensions.AssetEditorDisplayName(font) != nullptr);
     CHECK(shell.extensions.AssetEditorDisplayName(font)->SourcePattern() == "Font Editor");
+    const editor::AssetThumbnailExtension* const thumbnail =
+        shell.extensions.FindAssetThumbnail(font);
+    REQUIRE(thumbnail != nullptr);
+    CHECK(thumbnail->showsName && shell.extensions.FindAssetThumbnail(face) == nullptr);
     const ui::CommandSet* const fontSet = shell.commands.FindSet(editor::FontEditorCommandSetName);
     REQUIRE(fontSet != nullptr);
     CHECK(fontSet == registration.FontCommandSet() &&
@@ -244,6 +251,31 @@ TEST(FontEditor_CreatesFonts) {
     CHECK(entry != nullptr && entry->id == made.Value());
     shell.extensions.AttachAssetSession(nullptr);
     registration.Release();
+}
+
+// 셸 self-test가 여는 에셋은 원본의 사본이다. 원본과 세션이 없으면 만들지 않는다.
+TEST(FontEditor_MakesSelfCheckSamples) {
+    AssetEnv env;
+    REQUIRE(env.Ready() && RegisterFontTypes(env.modules));
+    editor_session_test::SessionScene scene(env, "font-sample", "font-sample-engine");
+    REQUIRE(scene.Prepare(env, nullptr) && scene.Open(env));
+    editor::ShellExtensions extensions(env.allocator);
+    const editor::AssetEditorSampleArgs args{.path = "/Game/SelfTest/F_Sample"};
+    CHECK(editor::MakeFontEditorSample(env.allocator, extensions, "/Game/Text", args).Error() ==
+          ErrorCode::NotReady);
+
+    extensions.AttachAssetSession(&scene.session);
+    CHECK(editor::MakeFontEditorSample(env.allocator, extensions, "/Game/Text", args).Error() ==
+          ErrorCode::NotFound);
+    editor::AssetOperationReport report(env.allocator);
+    REQUIRE(scene.session.CreateAsset("/Game/Text", ObjectTypeIdOf<Font>(), {}, report));
+    const auto made = editor::MakeFontEditorSample(env.allocator, extensions, "/Game/Text", args);
+    REQUIRE(made);
+    const AssetIndexEntry* const entry = scene.Entry("/Game/SelfTest/F_Sample");
+    REQUIRE(entry != nullptr);
+    CHECK(entry->id == made.Value() && !(entry->id == report.id) &&
+          entry->type == ObjectTypeIdOf<Font>());
+    extensions.AttachAssetSession(nullptr);
 }
 
 } // namespace font_editor_registration_tests_file

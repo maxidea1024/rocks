@@ -26,11 +26,11 @@ public sealed class EditorFont : EngineModuleRules
     // adds. Texture, ImageCodec and RasterCodec: the pages of prebaked fonts and their image files. Config: the preview colors in the user
     // settings. UiWindowHost: the shell text renderer that draws the preview. ToolElements, UiFramework and UiCore: the window content.
     // PlatformWindow: the text box clipboard. PlatformBase: the exported file. Localization: the text. ReflectionText: the bake settings as
-    // import options.
+    // import options. Task: the worker that draws the thumbnails.
     protected override string[] PrivateDependencies =>
     [
         "ModuleLoader", "EditorShellApi", "EditorFramework", "Inspector", "EditorBackend", "AssetDatabase", "AssetRuntime",
         "FontTools", "Texture", "ImageCodec", "RasterCodec", "Config", "TextLayout", "TextLayoutBackend", "UiWindowHost", "ToolElements",
-        "UiFramework", "UiCore", "PlatformWindow", "PlatformBase", "Localization", "ReflectionText"
+        "UiFramework", "UiCore", "PlatformWindow", "PlatformBase", "Localization", "ReflectionText", "Task"
     ];
 }

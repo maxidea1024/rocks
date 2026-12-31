@@ -20,6 +20,8 @@ struct AssetThumbnailKeyOptions {
     AssetId subject{};
     // 대상과 같은 타입인 에셋은 Soft 의존도 따른다.
     bool followsSoft = false;
+    // 대상의 파일 이름도 넣는다. 지문은 경로를 보지 않는다.
+    bool showsName = false;
     // 내용과 의존을 넣지 않는다. 에셋 id와 판 번호만의 키이고 closure는 빈다.
     bool isSnapshot = false;
 };

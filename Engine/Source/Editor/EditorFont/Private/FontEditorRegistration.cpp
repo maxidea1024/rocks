@@ -6,9 +6,11 @@
 
 #include "EditorFontLog.h"
 #include "FontEditorCommands.h"
+#include "FontEditorSelfCheck.h"
 #include "FontEditorWindow.h"
 #include "FontFaceEditorCommands.h"
 #include "FontFaceEditorWindow.h"
+#include "FontThumbnail.h"
 
 #include <Core/Delegate.h>
 #include <Core/Diagnostics/Log.h>
@@ -16,6 +18,8 @@
 #include <EditorFont/FontEditorIds.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
+#include <EditorFramework/Thumbnails/AssetThumbnailExtension.h>
+#include <Font/EngineFontAssets.h>
 #include <Font/Font.generated.h>
 #include <Font/Font.h>
 #include <Font/FontFace.generated.h>
@@ -137,6 +141,10 @@ Result<void> FontEditorRegistration::Register(const Shell& shell, ModuleLease le
         ready = RegisterEditors(shell, lease);
     }
 
+    if (ready) {
+        ready = RegisterThumbnails(shell, lease);
+    }
+
     if (!ready) {
         ReleaseTokens();
         return ready;
@@ -152,6 +160,7 @@ void FontEditorRegistration::Release() noexcept {
 }
 
 void FontEditorRegistration::ReleaseTokens() noexcept {
+    fontThumbnail_.Reset();
     // 편집기 등록을 먼저 놓는다(host가 그 창 내용을 놓는다).
     fontEditor_.Reset();
     faceEditor_.Reset();
@@ -215,6 +224,13 @@ Result<void> FontEditorRegistration::RegisterEditors(const Shell& shell,
                 return self->SelfCheck(content, context);
             });
     };
+    const auto makeSample = [this, &shell](StringView source) noexcept {
+        return AssetEditorSampleMaker::CreateLambda(
+            [&allocator = allocator_, &extensions = shell.extensions,
+             source](const AssetEditorSampleArgs& args) noexcept {
+                return MakeFontEditorSample(allocator, extensions, source, args);
+            });
+    };
     auto face = shell.extensions.RegisterAssetEditor(
         ObjectTypeIdOf<FontFace>(),
         {.name = FontFaceEditorName,
@@ -222,6 +238,7 @@ Result<void> FontEditorRegistration::RegisterEditors(const Shell& shell,
          .make = AssetEditorFactory::CreateRaw(this, &FontEditorRegistration::MakeFaceWindow),
          .layoutVersion = FaceEditorLayoutVersion,
          .selfCheck = selfCheck(),
+         .makeSample = makeSample(FontFaceSampleSource),
          .lease = lease});
     if (!face) {
         Log::Error(LogEditorFont, "The font face editor could not be registered ({Error})",
@@ -237,6 +254,7 @@ Result<void> FontEditorRegistration::RegisterEditors(const Shell& shell,
          .make = AssetEditorFactory::CreateRaw(this, &FontEditorRegistration::MakeFontWindow),
          .layoutVersion = FontEditorLayoutVersion,
          .selfCheck = selfCheck(),
+         .makeSample = makeSample(EngineFontPath),
          .lease = lease});
     if (!font) {
         Log::Error(LogEditorFont, "The font editor could not be registered ({Error})",
@@ -245,6 +263,26 @@ Result<void> FontEditorRegistration::RegisterEditors(const Shell& shell,
     }
 
     fontEditor_ = Move(font.Value());
+    return Result<void>::Success();
+}
+
+Result<void> FontEditorRegistration::RegisterThumbnails(const Shell& shell,
+                                                        const ModuleLease& lease) noexcept {
+    const TypeId fonts[] = {ObjectTypeIdOf<Font>()};
+    auto registered = shell.extensions.RegisterAssetThumbnail(
+        fonts,
+        {.make = AssetThumbnailMaker::CreateLambda(
+             [](const AssetThumbnailArgs& args) noexcept { return MakeFontThumbnail(args); }),
+         .showsName = true,
+         .version = FontThumbnailVersion,
+         .lease = lease});
+    if (!registered) {
+        Log::Error(LogEditorFont, "The font thumbnails could not be registered ({Error})",
+                   ErrorCodeName(registered.Error()));
+        return Result<void>::Failure(registered.Error());
+    }
+
+    fontThumbnail_ = Move(registered.Value());
     return Result<void>::Success();
 }
 
