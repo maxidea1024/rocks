@@ -851,6 +851,7 @@ void ApplicationRunner::AttachProject(ModuleLoader& loader) noexcept {
         report.error = ErrorCode::OutOfMemory;
         project_.modules = ProjectModulesState::Failed;
         project_.report = report;
+        ExcludeDisabledPlugins(loader, projectEnabled_);
         return;
     }
 
