@@ -7,7 +7,7 @@
 
 namespace sandbox {
 
-// 소스 쇼케이스가 남긴 화면 하나다. 픽셀은 행 우선 RGBA8이고 빌림이다. 다시 찍지 못했으면 픽셀이
+// 소스 쇼케이스·레벨 검사가 남긴 화면 하나다(두 호스트가 함께 쓴다). 픽셀은 행 우선 RGBA8이고 빌림이다. 다시 찍지 못했으면 픽셀이
 // 비어 있거나 크기와 맞지 않는다(IsComplete로 본다).
 struct ShowcasePicture {
     static constexpr rocks::usize PixelBytes = 4;
