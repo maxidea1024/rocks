@@ -92,6 +92,16 @@ Result<void> EvaluateOutput(Allocator& allocator, const TextureGraphOutput& outp
     return evaluator.Evaluate(output.node, 0, output.width, output.height, image, problem);
 }
 
+bool IsSkipped(const TextureGraphExportArgs& args, Guid output) noexcept {
+    for (const Guid skipped : args.skipped) {
+        if (skipped == output) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 Result<void> EvaluateOutputs(Allocator& allocator, const TextureGraphExportArgs& args,
                              StringView basePath, Array<ExportedTexture>& out,
                              texturegraph::TextureGraphProblem& problem) noexcept {
@@ -101,7 +111,7 @@ Result<void> EvaluateOutputs(Allocator& allocator, const TextureGraphExportArgs&
     }
 
     // 미리보기와 달리 원본 크기 그대로 읽는다.
-    TextureAssetLoader loader(allocator, args.session.Packages(), 0);
+    TextureAssetLoader loader(allocator, args.session.Packages(), 0, args.bakery);
     TextureGraphEvaluator evaluator(allocator, args.nodes);
     evaluator.SetLoader(&loader);
     evaluator.SetScheduler(args.scheduler);
@@ -115,6 +125,10 @@ Result<void> EvaluateOutputs(Allocator& allocator, const TextureGraphExportArgs&
     }
 
     for (const TextureGraphOutput& output : outputs) {
+        if (IsSkipped(args, output.node)) {
+            continue;
+        }
+
         ExportedTexture exported(allocator);
         exported.format = texturegraph::TextureOutputFormatOf(output.kind);
         exported.source.format = exported.format.source;
@@ -357,6 +371,21 @@ Result<void> ExportTextureGraph(Allocator& allocator, const TextureGraphExportAr
     }
 
     return Result<void>::Success();
+}
+
+Result<void> ListTextureGraphOutputs(Allocator& allocator, const TextureGraphExportArgs& args,
+                                     Array<TextureGraphOutput>& out,
+                                     texturegraph::TextureGraphProblem& problem) noexcept {
+    auto read = args.model.Read();
+    if (!read) {
+        return Result<void>::Failure(read.Error());
+    }
+
+    TextureAssetLoader loader(allocator, args.session.Packages(), 0, args.bakery);
+    TextureGraphEvaluator evaluator(allocator, args.nodes);
+    evaluator.SetLoader(&loader);
+    auto opened = evaluator.Open(read.Value().Document(), problem);
+    return opened ? evaluator.CollectOutputs(out, problem) : Move(opened);
 }
 
 } // namespace rocks::editor

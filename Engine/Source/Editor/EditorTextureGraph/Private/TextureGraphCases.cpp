@@ -128,9 +128,9 @@ Result<void> TextureGraphCases::Initialize() noexcept {
         }
     };
     for (const TextureNodeType& type : TextureNodeTypes()) {
-        // Texture 노드는 시험 그림이고, 값 노드와 설정 노드는 그림이 없다. Graph 노드는 다른
-        // 노드들로 바뀌므로 따로 볼 셰이더가 없다.
-        if (type.op == TextureNodeOp::Output || type.op == TextureNodeOp::Texture ||
+        // 에셋을 읽는 노드의 결과는 시험 그림과 같고, 값 노드와 설정 노드는 그림이 없다. Graph
+        // 노드는 다른 노드들로 바뀌므로 따로 볼 셰이더가 없다.
+        if (type.op == TextureNodeOp::Output || IsTextureAssetNode(type.op) ||
             type.op == TextureNodeOp::Graph || !HasTextureImage(type.op) ||
             IsTextureValueNode(type.op)) {
             continue;

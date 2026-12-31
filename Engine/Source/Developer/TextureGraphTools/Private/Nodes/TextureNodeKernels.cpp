@@ -6,6 +6,8 @@ namespace rocks::texturegraph {
 Result<void> RunTextureNode(const TextureNodeCall& call, TextureNodeResults results) noexcept {
     switch (call.op) {
     case TextureNodeOp::Texture:
+    case TextureNodeOp::Material:
+    case TextureNodeOp::MaterialFunction:
     case TextureNodeOp::Float:
     case TextureNodeOp::Color:
     case TextureNodeOp::Vector:

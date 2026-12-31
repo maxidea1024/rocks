@@ -241,10 +241,7 @@ private:
     // Refuse와 같지만 pending은 남긴다. 셰이더나 텍스처가 회복하면 이어서 그린다.
     void RefuseForNow(NodeState& state, Refusal refusal, Text&& problem) noexcept;
     Text ReadShaderProblem(const Drawing& drawing) const noexcept;
-    MaterialNodeTextureState TextureStateOf(const Drawing& drawing) const noexcept;
     void DropDrawing(UniquePtr<Drawing>& drawing) noexcept;
-    // 이은 텍스처를 잃었는가다.
-    bool LostTexture(const Drawing& drawing) const noexcept;
     // 한 번이라도 그렸고 지금 화면에 있는가다.
     bool IsShown(const NodeState& state) const noexcept;
 

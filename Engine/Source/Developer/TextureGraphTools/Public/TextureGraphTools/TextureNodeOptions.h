@@ -110,6 +110,26 @@ enum class TextureOutputKind : uint8 {
     Hdr = 4
 };
 
+// Material 노드가 굽는 속성이다. 이름은 머티리얼의 결과 노드의 핀과 같다.
+enum class TextureMaterialAttribute : uint8 {
+    BaseColor = 0,
+    Metallic = 1,
+    Specular = 2,
+    Roughness = 3,
+    Normal = 4,
+    AmbientOcclusion = 5,
+    EmissiveColor = 6,
+    Opacity = 7,
+    OpacityMask = 8,
+    Anisotropy = 9,
+    Tangent = 10,
+    SubsurfaceColor = 11
+};
+
+inline constexpr uint32 TextureMaterialAttributeCount = 12;
+// MaterialFunction 노드가 고를 수 있는 가장 큰 출력 번호다.
+inline constexpr int32 MaxTextureMaterialFunctionOutput = 63;
+
 // 출력 한 변의 화소 수 범위다.
 inline constexpr uint32 MinTextureOutputSize = 64;
 inline constexpr uint32 DefaultTextureOutputSize = 1024;

@@ -19,5 +19,6 @@ public sealed class TextureGraphTools : EngineModuleRules
 
     // Task: rows of an image run in parallel on the worker scheduler. ContentHashing: the node ids of a
     // graph that another graph runs. ObjectRuntime: the Texture2D type id of the texture pins.
-    protected override string[] PrivateDependencies => ["ContentHashing", "ObjectRuntime", "Task"];
+    // Material: the type ids of the material pins.
+    protected override string[] PrivateDependencies => ["ContentHashing", "Material", "ObjectRuntime", "Task"];
 }

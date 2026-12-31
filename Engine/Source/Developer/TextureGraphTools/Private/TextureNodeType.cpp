@@ -337,6 +337,32 @@ static_assert(InputImageInputs[TextureInputNamePin].type == TexturePinType::Text
 constexpr TextureNodePin GraphInputs[] = {
     {.key = "Graph", .displayName = "Graph", .type = TexturePinType::Graph}};
 
+constexpr GraphPinEnumEntry MaterialAttributeEntries[] = {
+    Entry(TextureMaterialAttribute::BaseColor, "Base Color"),
+    Entry(TextureMaterialAttribute::Metallic, "Metallic"),
+    Entry(TextureMaterialAttribute::Specular, "Specular"),
+    Entry(TextureMaterialAttribute::Roughness, "Roughness"),
+    Entry(TextureMaterialAttribute::Normal, "Normal"),
+    Entry(TextureMaterialAttribute::AmbientOcclusion, "Ambient Occlusion"),
+    Entry(TextureMaterialAttribute::EmissiveColor, "Emissive Color"),
+    Entry(TextureMaterialAttribute::Opacity, "Opacity"),
+    Entry(TextureMaterialAttribute::OpacityMask, "Opacity Mask"),
+    Entry(TextureMaterialAttribute::Anisotropy, "Anisotropy"),
+    Entry(TextureMaterialAttribute::Tangent, "Tangent"),
+    Entry(TextureMaterialAttribute::SubsurfaceColor, "Subsurface Color")};
+static_assert(sizeof(MaterialAttributeEntries) / sizeof(MaterialAttributeEntries[0]) ==
+                  TextureMaterialAttributeCount,
+              "every material attribute needs an entry");
+constexpr TextureNodePin MaterialInputs[] = {
+    {.key = "Material", .displayName = "Material", .type = TexturePinType::Material},
+    EnumPin("Attribute", "Attribute", 0, MaterialAttributeEntries)};
+constexpr TextureNodePin MaterialFunctionInputs[] = {
+    {.key = "Function", .displayName = "Function", .type = TexturePinType::MaterialFunction},
+    IntegerPin("Index", "Output Index", 0, 0.0f,
+               static_cast<float>(MaxTextureMaterialFunctionOutput))};
+static_assert(MaterialInputs[TextureMaterialSelectPin].key == StringView("Attribute") &&
+              MaterialFunctionInputs[TextureMaterialSelectPin].key == StringView("Index"));
+
 constexpr TextureNodePin OutputSettingsInputs[] = {
     EnumPin("Kind", "Type", 0, OutputKindEntries),
     EnumPin("Width", "Width", DefaultTextureOutputSize, SizeEntries),
@@ -395,6 +421,12 @@ constexpr TextureNodeType NodeTypes[] = {
      "Runs another texture graph. Its input nodes and outputs become the pins of this node",
      GraphInputs,
      {}},
+    {"Texture.Material", TextureNodeOp::Material, "Material", InputCategory,
+     "bake render shader instance attribute",
+     "Bakes one attribute of a material drawn on a flat square", MaterialInputs, ImageOutput},
+    {"Texture.MaterialFunction", TextureNodeOp::MaterialFunction, "Material Function",
+     InputCategory, "bake render shader", "Bakes one output of a material function",
+     MaterialFunctionInputs, ImageOutput},
 
     {"Texture.Noise", TextureNodeOp::Noise, "Noise", GeneratorCategory,
      "perlin value worley cellular fractal", "Fractal noise that tiles", NoiseInputs, ImageOutput},

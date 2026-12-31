@@ -26,6 +26,10 @@ enum class TextureGraphProblemKind : uint8 {
     MissingPin,
     // Texture 노드의 에셋을 읽을 수 없다.
     TextureNotLoaded,
+    // Material이나 Material Function 노드의 에셋을 구울 수 없다.
+    MaterialNotLoaded,
+    // 머티리얼을 굽는 중이다. 끝나면 다시 계산한다.
+    MaterialNotReady,
     // 부르는 그래프를 읽을 수 없다.
     GraphNotLoaded,
     // 그래프가 자기 자신을 부른다.

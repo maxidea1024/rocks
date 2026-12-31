@@ -25,6 +25,10 @@ StringView TextureGraphProblemMessage(TextureGraphProblemKind kind) noexcept {
         return "A connection starts from an output that does not exist";
     case TextureGraphProblemKind::TextureNotLoaded:
         return "The texture of a Texture node could not be read";
+    case TextureGraphProblemKind::MaterialNotLoaded:
+        return "The material of a node could not be drawn";
+    case TextureGraphProblemKind::MaterialNotReady:
+        return "The material of a node is being prepared";
     case TextureGraphProblemKind::GraphNotLoaded:
         return "The graph of a Texture Graph node could not be read";
     case TextureGraphProblemKind::GraphCallsItself:

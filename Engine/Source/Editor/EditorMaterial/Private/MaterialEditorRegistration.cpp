@@ -13,7 +13,9 @@
 #include "MaterialEditorIcons.h"
 #include "MaterialEditorWindow.h"
 #include "MaterialNodeKeys.h"
+#include "Baking/MaterialNodeBakery.h"
 #include "NodePreviews/MaterialNodePreviewBundles.h"
+#include "NodePreviews/MaterialNodeTextureAccess.h"
 #include "Preview/MaterialPreview.h"
 #include "Preview/MaterialPreviewToolBar.h"
 
@@ -29,6 +31,7 @@
 #include <EditorFramework/Shell/AssetEditorMenuContext.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/AssetPreSaveExtension.h>
+#include <EditorFramework/Shell/ShellAppliedEdits.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorFramework/Shell/ShellHostProfile.h>
 #include <EditorMaterial/MaterialEditorIds.h>
@@ -530,6 +533,7 @@ Result<void> RegisterGraphToolMenus(MenuRegistry& menus, const MenuOwnerToken& t
 
 MaterialEditorRegistration::MaterialEditorRegistration(Allocator& allocator) noexcept
     : allocator_(allocator), favorites_(allocator), platformChoice_(allocator), windows_(allocator),
+      bakeries_(allocator),
       catalog_(allocator, {.context = this,
                            .anyWindow = &MaterialEditorRegistration::AnyWindow,
                            .closeSessions = &MaterialEditorRegistration::CloseSessions}),
@@ -787,7 +791,7 @@ void MaterialEditorRegistration::PublishPreviewBundles() noexcept {
         return;
     }
 
-    bool isOpen = false;
+    bool isOpen = AnyBakery();
     bool isUpdating = false;
     for (const WeakPtr<MaterialEditorWindow>& weak : windows_) {
         const SharedPtr<MaterialEditorWindow> window = weak.Lock();
@@ -832,6 +836,74 @@ MaterialNodePreviewBundles* MaterialEditorRegistration::EnsurePreviewBundles() n
     return previewBundles_.Get();
 }
 
+bool MaterialEditorRegistration::AnyBakery() const noexcept {
+    for (const WeakPtr<MaterialBakery>& weak : bakeries_) {
+        if (weak.Lock()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<SharedPtr<MaterialBakery>>
+MaterialEditorRegistration::MakeBakery(const AssetEditorArgs& args) noexcept {
+    using Made = Result<SharedPtr<MaterialBakery>>;
+    const AssetEditorPreviewArgs& preview = args.preview;
+    if (args.details.assets == nullptr || preview.renderer == nullptr ||
+        preview.textures == nullptr) {
+        return Made::Failure(ErrorCode::Unsupported);
+    }
+
+    EditorPackageSet& packages = args.details.assets->Packages();
+    if (auto ready = catalog_.Ensure(packages.Registry().Names()); !ready) {
+        return Made::Failure(ready.Error());
+    }
+
+    Targets targets{.nodeFormatId = String(allocator_)};
+    ReadTargets(args.hostProfile, targets);
+    MaterialNodePreviewBundles* const bundles = EnsurePreviewBundles();
+    if (bundles == nullptr || !targets.nodes || targets.nodeFormatId.IsEmpty()) {
+        return Made::Failure(ErrorCode::Unsupported);
+    }
+
+    auto textures = MakeShellNodeTextureAccess(allocator_, *preview.textures);
+    if (!textures) {
+        return Made::Failure(textures.Error());
+    }
+
+    auto bakery = SharedPtr<MaterialNodeBakery>::TryMake(
+        allocator_, allocator_,
+        MaterialNodeBakery::Args{.packages = packages,
+                                 .catalog = *catalog_.Get(),
+                                 .target = targets.nodes.Value(),
+                                 .formatId = targets.nodeFormatId.View(),
+                                 .renderer = *preview.renderer,
+                                 .bundles = *bundles,
+                                 .textures = Move(textures.Value()),
+                                 .applied = args.appliedEdits});
+    if (!bakery) {
+        return Made::Failure(bakery.Error());
+    }
+
+    if (auto ready = bakery.Value()->Initialize(); !ready) {
+        return Made::Failure(ready.Error());
+    }
+
+    for (usize at = bakeries_.Size(); at > 0; --at) {
+        if (!bakeries_[at - 1].Lock()) {
+            (void)bakeries_.TryRemoveAtSwap(at - 1);
+        }
+    }
+
+    SharedPtr<MaterialBakery> made(Move(bakery.Value()));
+    if (auto kept = bakeries_.TryPushBack(WeakPtr<MaterialBakery>(made)); !kept) {
+        return Made::Failure(kept.Error());
+    }
+
+    return Made::Success(Move(made));
+}
+
 bool MaterialEditorRegistration::NeedsFrames() const noexcept {
     for (const WeakPtr<MaterialEditorWindow>& weak : windows_) {
         const SharedPtr<MaterialEditorWindow> window = weak.Lock();
@@ -855,6 +927,14 @@ void MaterialEditorRegistration::Release() noexcept {
     menuOwner_.Reset();
     hierarchy_.Reset();
     ReleaseCommands();
+    // 다른 편집기가 아직 쥔 것도 catalog와 묶음 표를 놓기 전에 멈춘다.
+    for (const WeakPtr<MaterialBakery>& weak : bakeries_) {
+        if (const SharedPtr<MaterialBakery> bakery = weak.Lock()) {
+            bakery->Stop();
+        }
+    }
+
+    bakeries_.Clear();
     // extensions_를 비우기 전에 놓는다(셸이 살아 있으면 그래프 세션을 닫아야 한다).
     catalog_.Release();
     previewBundles_.Reset();
@@ -1505,7 +1585,7 @@ bool MaterialEditorRegistration::AnyWindow(void* context) noexcept {
         }
     }
 
-    return false;
+    return self.AnyBakery();
 }
 
 Result<usize>

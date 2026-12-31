@@ -50,6 +50,8 @@ LinearColor PinColorOf(TexturePinType type) noexcept {
         return VectorPinColor;
     case TexturePinType::Texture:
     case TexturePinType::Graph:
+    case TexturePinType::Material:
+    case TexturePinType::MaterialFunction:
         return TexturePinColor;
     case TexturePinType::Integer:
     case TexturePinType::Enum:

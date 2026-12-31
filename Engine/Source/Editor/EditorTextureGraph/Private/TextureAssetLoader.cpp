@@ -12,6 +12,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <EditorMaterial/MaterialBakery.h>
 #include <NodeGraph/GraphClone.h>
 #include <Object/ObjectRegistry.h>
 #include <Texture/Texture.generated.h>
@@ -25,6 +26,19 @@ namespace rocks::editor {
 namespace {
 
 using texturegraph::TextureImage;
+
+// 미리보기가 머티리얼을 굽는 한 변이다. 큰 미리보기의 긴 변과 같다.
+constexpr uint32 MaterialPreviewTexels = 512;
+// 구울 수 있는 가장 긴 변이다. 이보다 큰 출력은 구운 그림을 늘려 쓴다.
+constexpr uint32 MaxMaterialTexels = 4096;
+
+// 머티리얼 결과 노드의 핀 이름이다. 색인은 TextureMaterialAttribute의 값이다.
+constexpr StringView MaterialAttributeNames[] = {
+    "BaseColor",     "Metallic", "Specular",    "Roughness",  "Normal",  "AmbientOcclusion",
+    "EmissiveColor", "Opacity",  "OpacityMask", "Anisotropy", "Tangent", "SubsurfaceColor"};
+static_assert(sizeof(MaterialAttributeNames) / sizeof(MaterialAttributeNames[0]) ==
+                  texturegraph::TextureMaterialAttributeCount,
+              "every material attribute needs a pin name");
 
 Result<void> CopyTexels(const TextureImage& from, TextureImage& out) noexcept {
     if (from.IsConstant()) {
@@ -72,9 +86,9 @@ Result<void> HalveImage(Allocator& allocator, TextureImage& image) noexcept {
 } // namespace
 
 TextureAssetLoader::TextureAssetLoader(Allocator& allocator, EditorPackageSet& packages,
-                                       uint32 maxSize) noexcept
-    : allocator_(allocator), packages_(packages), maxSize_(maxSize), entries_(allocator),
-      graphs_(allocator) {
+                                       uint32 maxSize, MaterialBakery* bakery) noexcept
+    : allocator_(allocator), packages_(packages), maxSize_(maxSize), bakery_(bakery),
+      bakedColors_(allocator), entries_(allocator), graphs_(allocator) {
 }
 
 uint64 TextureAssetLoader::GenerationOf(AssetId asset) const noexcept {
@@ -87,7 +101,9 @@ bool TextureAssetLoader::DropChanged() noexcept {
     const uint64 revision = index != nullptr ? index->Revision() : 0;
     const bool indexChanged = revision != indexRevision_;
     indexRevision_ = revision;
-    bool dropped = false;
+    const uint64 bakeryRevision = bakery_ != nullptr ? bakery_->Revision() : 0;
+    bool dropped = bakeryRevision != bakeryRevision_;
+    bakeryRevision_ = bakeryRevision;
     for (usize at = entries_.Size(); at > 0; --at) {
         const Entry& entry = entries_[at - 1];
         if (indexChanged || entry.generation != GenerationOf(entry.asset)) {
@@ -165,6 +181,46 @@ Result<void> TextureAssetLoader::LoadTexture(AssetId texture, TextureImage& out)
     }
 
     return entries_.TryPushBack(Move(entry));
+}
+
+Result<void> TextureAssetLoader::LoadMaterial(const texturegraph::TextureMaterialRequest& request,
+                                              TextureImage& out) noexcept {
+    const auto attribute = static_cast<usize>(request.attribute);
+    if (bakery_ == nullptr || attribute >= texturegraph::TextureMaterialAttributeCount) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    const MaterialBakeRequest bake{
+        .asset = request.asset,
+        .attribute = request.isFunction ? StringView() : MaterialAttributeNames[attribute],
+        .output = request.output,
+        .width =
+            maxSize_ != 0 ? MaterialPreviewTexels : math::Min(request.width, MaxMaterialTexels),
+        .height =
+            maxSize_ != 0 ? MaterialPreviewTexels : math::Min(request.height, MaxMaterialTexels)};
+    if (auto baked = bakery_->Bake(bake, bakedColors_); !baked) {
+        return baked;
+    }
+
+    if (bakedColors_.Size() != static_cast<usize>(bake.width) * bake.height) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    if (auto sized = out.TryAllocate(bake.width, bake.height); !sized) {
+        return sized;
+    }
+
+    for (uint32 y = 0; y < bake.height; ++y) {
+        for (uint32 x = 0; x < bake.width; ++x) {
+            out.At(x, y) = bakedColors_[static_cast<usize>(y) * bake.width + x];
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+StringView TextureAssetLoader::MaterialProblem() const noexcept {
+    return bakery_ != nullptr ? bakery_->Problem() : StringView();
 }
 
 Result<const nodegraph::GraphDocument*> TextureAssetLoader::LoadGraph(AssetId graph) noexcept {

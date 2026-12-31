@@ -388,6 +388,8 @@ bool DescribeFilter(const TextureNodeCall& call, TextureGraphPass& pass) noexcep
 bool MakesItsOwnImage(TextureNodeOp op) noexcept {
     switch (op) {
     case TextureNodeOp::Texture:
+    case TextureNodeOp::Material:
+    case TextureNodeOp::MaterialFunction:
     case TextureNodeOp::Noise:
     case TextureNodeOp::Shape:
     case TextureNodeOp::Gradient:

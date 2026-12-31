@@ -154,8 +154,9 @@ Result<IrValueId> PreviewSurface(LoweringContext& context, IrValueId surface) no
     return Result<IrValueId>::Success(result);
 }
 
-// 속성 집합의 Base Color다. 설정하지 않았으면 그 속성의 기본값이다.
-Result<IrValueId> PreviewAttributes(LoweringContext& context, IrValueId value) noexcept {
+// 속성 집합의 attribute다. 설정하지 않았으면 그 속성의 기본값이다.
+Result<IrValueId> PreviewAttributes(LoweringContext& context, IrValueId value,
+                                    StringView attribute) noexcept {
     SystemAllocator scratch;
     Array<MaterialAttributeEntry> entries(scratch);
     auto copied = context.CopyAttributes(value, entries);
@@ -163,9 +164,10 @@ Result<IrValueId> PreviewAttributes(LoweringContext& context, IrValueId value) n
         return Result<IrValueId>::Failure(copied.Error());
     }
 
-    const MaterialAttributeDefinition* base = context.FindAttributeByName("BaseColor");
-    return copied.Value() && base != nullptr
-               ? context.AttributeValue(entries.View(), *base)
+    const MaterialAttributeDefinition* shown =
+        context.FindAttributeByName(attribute.IsEmpty() ? StringView("BaseColor") : attribute);
+    return copied.Value() && shown != nullptr
+               ? context.AttributeValue(entries.View(), *shown)
                : Result<IrValueId>::Failure(ErrorCode::InvalidArgument);
 }
 
@@ -209,7 +211,7 @@ Result<IrValueId> PreviewNumber(LoweringContext& context, IrValueId value) noexc
 
 } // namespace
 
-Result<IrValueId> PreviewColorOf(LoweringContext& context, IrValueId value,
+Result<IrValueId> PreviewColorOf(LoweringContext& context, IrValueId value, StringView attribute,
                                  uint8& components) noexcept {
     components = PreviewColorComponents;
     const IrValue source = context.Builder().Value(value);
@@ -227,7 +229,7 @@ Result<IrValueId> PreviewColorOf(LoweringContext& context, IrValueId value,
 
     IrValueId number = value;
     if (source.type.IsAttributes()) {
-        auto base = PreviewAttributes(context, value);
+        auto base = PreviewAttributes(context, value, attribute);
         if (!base || base.Value() == NoIrValue) {
             return base;
         }

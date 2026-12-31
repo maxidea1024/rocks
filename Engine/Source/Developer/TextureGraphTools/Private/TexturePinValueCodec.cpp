@@ -76,6 +76,8 @@ GraphPinValueKind TexturePinValueKind(TexturePinType type) noexcept {
         return GraphPinValueKind::Text;
     case TexturePinType::Texture:
     case TexturePinType::Graph:
+    case TexturePinType::Material:
+    case TexturePinType::MaterialFunction:
         return GraphPinValueKind::Asset;
     case TexturePinType::Settings:
         break;

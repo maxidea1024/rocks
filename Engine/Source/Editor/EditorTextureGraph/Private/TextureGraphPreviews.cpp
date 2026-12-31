@@ -12,10 +12,10 @@
 #include <EditorBackend/Documents/EditDocument.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphSessionModel.h>
+#include <Localization/Loc.h>
 #include <NodeGraph/GraphDiagnostic.h>
 #include <NodeGraph/GraphNodeTitle.h>
 #include <Platform/Clock.h>
-#include <TextureGraphGpu/TextureGraphGpuQueue.h>
 #include <TextureGraphTools/TextureGraphEvaluator.h>
 #include <TextureGraphTools/TextureGraphNodeRegistry.h>
 #include <TextureGraphTools/TextureGraphOutput.h>
@@ -51,6 +51,9 @@ constexpr uint32 PreviewSourceTexels = 1024;
 constexpr uint64 NodePreviewBudgetNanoseconds = 8'000'000;
 constexpr float PreviewCaptionGap = 6.0f;
 
+constexpr TextLiteral HistogramRangeText =
+    Loc("TextureGraphEditor.HistogramRange", "Min {Min}   Max {Max}   Average {Average}");
+
 const nodegraph::GraphNode* FindDocumentNode(const nodegraph::GraphReadView& view, Guid node,
                                              Guid& graph) noexcept {
     for (const nodegraph::Graph& each : view.Document().graphs) {
@@ -67,8 +70,10 @@ const nodegraph::GraphNode* FindDocumentNode(const nodegraph::GraphReadView& vie
 
 TextureGraphPreviews::TextureGraphPreviews(Allocator& allocator,
                                            const TextureGraphPreviewsArgs& args) noexcept
-    : allocator_(allocator), args_(args), loader_(allocator, *args.packages, PreviewSourceTexels),
-      image_(allocator), pixels_(allocator), pictures_(allocator), captionText_(allocator) {
+    : allocator_(allocator), args_(args),
+      loader_(allocator, *args.packages, PreviewSourceTexels, args.bakery), image_(allocator),
+      pixels_(allocator), pictures_(allocator), mainPixels_(allocator), surface_(allocator),
+      captionText_(allocator) {
 }
 
 TextureGraphPreviews::~TextureGraphPreviews() noexcept {
@@ -80,6 +85,28 @@ Result<void> TextureGraphPreviews::Start() noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (auto made = MakeMainPanel(); !made) {
+        return made;
+    }
+
+    if (auto made = MakeHistogramPanel(); !made) {
+        return made;
+    }
+
+    if (auto started = surface_.Start({.scheduler = args_.scheduler,
+                                       .gpu = args_.gpu,
+                                       .renderer = args_.renderer,
+                                       .shaper = args_.shaper});
+        !started) {
+        return started;
+    }
+
+    revision_ = args_.document->Revision();
+    started_ = true;
+    return Result<void>::Success();
+}
+
+Result<void> TextureGraphPreviews::MakeMainPanel() noexcept {
     auto image = SharedPtr<TexturePreviewImage>::TryMake(allocator_, allocator_, args_.shaper,
                                                          MainPreviewMinSize);
     auto label =
@@ -103,11 +130,38 @@ Result<void> TextureGraphPreviews::Start() noexcept {
     }
 
     mainImage_ = Move(image.Value());
+    mainImage_->SetZoomable(true);
     main_.element = WeakPtr<TexturePreviewImage>(mainImage_);
     caption_ = Move(label.Value());
     panel_ = SharedPtr<ui::Element>(column.Value());
-    revision_ = args_.document->Revision();
-    started_ = true;
+    return Result<void>::Success();
+}
+
+Result<void> TextureGraphPreviews::MakeHistogramPanel() noexcept {
+    auto view = SharedPtr<TextureHistogramView>::TryMake(allocator_, allocator_);
+    auto label =
+        ui::MakePlainLabel(allocator_, args_.shaper, ui::BlankIfEmpty(Text()), ui::NormalFontSize);
+    auto column =
+        SharedPtr<ui::StackPanel>::TryMake(allocator_, allocator_, ui::StackDirection::Vertical);
+    if (!view || !label || !column) {
+        return Result<void>::Failure(!view    ? view.Error()
+                                     : !label ? label.Error()
+                                              : column.Error());
+    }
+
+    if (auto added = column.Value()->TryAddSlot(
+            label.Value(), {.before = PreviewCaptionGap, .after = PreviewCaptionGap});
+        !added) {
+        return added;
+    }
+
+    if (auto added = column.Value()->TryAddSlot(view.Value(), ui::Fill(1)); !added) {
+        return added;
+    }
+
+    histogramView_ = Move(view.Value());
+    histogramLabel_ = Move(label.Value());
+    histogramPanel_ = SharedPtr<ui::Element>(column.Value());
     return Result<void>::Success();
 }
 
@@ -120,26 +174,24 @@ void TextureGraphPreviews::Stop() noexcept {
     pictures_.Clear();
     ReleaseTexture(main_);
     main_ = {};
+    mainPixels_.Reset();
+    surface_.Stop();
     loader_.Clear();
     mainImage_.Reset();
     caption_.Reset();
     panel_.Reset();
+    histogramView_.Reset();
+    histogramLabel_.Reset();
+    histogramPanel_.Reset();
     args_.model.Reset();
     args_.document = nullptr;
     args_.renderer = nullptr;
     args_.gpu = nullptr;
-}
-
-void TextureGraphPreviews::CancelPending(Picture& picture) noexcept {
-    if (picture.pending != 0 && args_.gpu != nullptr) {
-        args_.gpu->Cancel(picture.pending);
-    }
-
-    picture.pending = 0;
+    args_.bakery = nullptr;
 }
 
 void TextureGraphPreviews::ReleaseTexture(Picture& picture) noexcept {
-    CancelPending(picture);
+    picture.job.Cancel(args_.gpu);
     if (const SharedPtr<TexturePreviewImage> element = picture.element.Lock()) {
         element->Clear();
     }
@@ -215,10 +267,13 @@ void TextureGraphPreviews::NoteChanges() noexcept {
         for (Picture& picture : pictures_) {
             picture.hasSignature = false;
         }
+
+        surface_.ForgetSignatures();
     }
 
-    if (textures || revision != revision_) {
+    if (textures || updateRequested_ || (autoUpdate_ && revision != revision_)) {
         revision_ = revision;
+        updateRequested_ = false;
         ++stamp_;
     }
 }
@@ -238,16 +293,17 @@ bool TextureGraphPreviews::NeedsFrames() const noexcept {
     }
 
     for (const Picture& picture : pictures_) {
-        if (picture.pending != 0) {
+        if (picture.job.IsWorking()) {
             return true;
         }
     }
 
-    return main_.pending != 0 || NeedsWork();
+    return main_.job.IsWorking() || NeedsWork() || surface_.NeedsFrames(stamp_);
 }
 
 bool TextureGraphPreviews::NeedsWork() const noexcept {
-    if (selectionChanged_ || args_.document->Revision() != revision_ || IsStale(main_)) {
+    if (selectionChanged_ || updateRequested_ || IsStale(main_) || surface_.NeedsMaps(stamp_) ||
+        (autoUpdate_ && args_.document->Revision() != revision_)) {
         return true;
     }
 
@@ -278,6 +334,27 @@ void TextureGraphPreviews::SetTiled(bool tiled) noexcept {
     }
 }
 
+void TextureGraphPreviews::SetAutoUpdate(bool enabled) noexcept {
+    autoUpdate_ = enabled;
+}
+
+void TextureGraphPreviews::SetChannel(TexturePreviewChannel channel) noexcept {
+    if (channel_ == channel) {
+        return;
+    }
+
+    channel_ = channel;
+    if (mainPixels_.IsEmpty()) {
+        return;
+    }
+
+    if (auto shown = UploadMain(); !shown) {
+        Log::Warning(LogEditorTextureGraph,
+                     "The channel of a texture preview could not be shown ({Error})",
+                     ErrorCodeName(shown.Error()));
+    }
+}
+
 bool TextureGraphPreviews::IsTiled() const noexcept {
     return mainImage_ && mainImage_->IsTiled();
 }
@@ -302,10 +379,15 @@ void TextureGraphPreviews::Update() noexcept {
         CollectPending(picture);
     }
 
-    if (!NeedsWork()) {
-        return;
+    surface_.Collect();
+    if (NeedsWork()) {
+        Recompute();
     }
 
+    surface_.Draw();
+}
+
+void TextureGraphPreviews::Recompute() noexcept {
     auto read = args_.model->Read();
     if (!read) {
         // 다른 편집이 문서를 잡고 있다. 다음 프레임에 다시 한다.
@@ -330,11 +412,27 @@ void TextureGraphPreviews::Update() noexcept {
             picture.checked = stamp_;
         }
 
+        surface_.Skip(stamp_);
         return;
     }
 
     UpdateMain(view, evaluator);
     UpdatePictures(view, evaluator);
+    if (surface_.NeedsMaps(stamp_)) {
+        UpdateSurface(evaluator);
+    }
+}
+
+void TextureGraphPreviews::UpdateSurface(TextureGraphEvaluator& evaluator) noexcept {
+    Array<TextureGraphOutput> outputs(allocator_);
+    // 출력 설정의 문제는 큰 그림이 보인다. 여기서는 읽은 출력만 입힌다.
+    TextureGraphProblem problem;
+    (void)evaluator.CollectOutputs(outputs, problem);
+    if (auto updated = surface_.UpdateMaps(stamp_, evaluator, outputs.View()); !updated) {
+        Log::Warning(LogEditorTextureGraph,
+                     "The 3D texture preview could not be computed ({Error})",
+                     ErrorCodeName(updated.Error()));
+    }
 }
 
 Guid TextureGraphPreviews::ChooseShown(const nodegraph::GraphReadView& view) const noexcept {
@@ -396,6 +494,8 @@ void TextureGraphPreviews::UpdateMain(const nodegraph::GraphReadView& view,
     if (node == nullptr) {
         problem_ = outputProblem;
         ReleaseTexture(main_);
+        mainPixels_.Reset();
+        ShowHistogram();
         SetCaption({});
         ShowDiagnostic(view, problem_);
         return;
@@ -455,7 +555,7 @@ Result<void> TextureGraphPreviews::Refresh(Picture& picture, const nodegraph::Gr
         return done;
     }
 
-    CancelPending(picture);
+    picture.job.Cancel(args_.gpu);
     if (done) {
         ++evaluations_;
         const TextureNodeType* type = args_.nodes->Catalog().Find(node.type);
@@ -463,16 +563,22 @@ Result<void> TextureGraphPreviews::Refresh(Picture& picture, const nodegraph::Gr
                                                type->op == TextureNodeOp::NormalBlend);
         picture.requestedWidth = width;
         picture.requestedHeight = height;
-        done = Compute(picture, width, height, evaluator, problem);
+        done = picture.job.Start(node.id, width, height, evaluator, args_.gpu, allocator_, image_,
+                                 problem);
     }
 
-    if (done && picture.pending == 0) {
+    if (done && !picture.job.IsWorking()) {
         done = Upload(picture, width, height);
     }
 
     if (!done) {
         picture.hasSignature = false;
-        ShowFailure(picture, problem, done.Error());
+        // 굽는 동안은 앞 그림을 그대로 둔다. 끝나면 NoteChanges가 다시 계산하게 한다.
+        if (problem.kind != TextureGraphProblemKind::MaterialNotReady ||
+            picture.texture == ui::NoUiTexture) {
+            ShowFailure(picture, problem, done.Error());
+        }
+
         return done;
     }
 
@@ -481,62 +587,91 @@ Result<void> TextureGraphPreviews::Refresh(Picture& picture, const nodegraph::Gr
     return done;
 }
 
-Result<void> TextureGraphPreviews::Compute(Picture& picture, uint32 width, uint32 height,
-                                           TextureGraphEvaluator& evaluator,
-                                           TextureGraphProblem& problem) noexcept {
-    const bool usesCpu = args_.gpu == nullptr || picture.usesCpu || !args_.gpu->IsSupported();
-    // 까닭이 잠깐일 수 있어(셰이더 준비 중) 다음 그림은 다시 GPU에 맡긴다.
-    picture.usesCpu = false;
-    if (usesCpu) {
-        return evaluator.Evaluate(picture.node, 0, width, height, image_, problem);
-    }
-
-    texturegraph::TextureGraphProgram program(allocator_);
-    auto recorded = evaluator.Record(picture.node, 0, width, height, program, problem);
-    if (!recorded) {
-        return recorded;
-    }
-
-    if (program.IsConstant()) {
-        return image_.TrySetConstant(program.color);
-    }
-
-    auto submitted = args_.gpu->Submit(Move(program));
-    if (submitted) {
-        picture.pending = submitted.Value();
-        return Result<void>::Success();
-    }
-
-    return evaluator.Evaluate(picture.node, 0, width, height, image_, problem);
-}
-
 void TextureGraphPreviews::CollectPending(Picture& picture) noexcept {
-    if (picture.pending == 0) {
+    if (!picture.job.IsWorking()) {
         return;
     }
 
-    auto polled = args_.gpu->Poll(picture.pending, image_);
+    auto polled = picture.job.Poll(*args_.gpu, image_);
     if (polled && !polled.Value()) {
         return;
     }
 
-    picture.pending = 0;
     Result<void> shown = polled ? Upload(picture, picture.requestedWidth, picture.requestedHeight)
                                 : Result<void>::Failure(polled.Error());
     if (!shown) {
         // 다음 Update가 CPU로 다시 계산한다.
-        picture.usesCpu = true;
+        picture.job.UseCpuNext();
         picture.hasSignature = false;
         picture.checked = 0;
     }
 }
 
 Result<void> TextureGraphPreviews::Upload(Picture& picture, uint32 width, uint32 height) noexcept {
+    if (&picture != &main_) {
+        return UploadImage(picture, image_, width, height);
+    }
+
+    mainPixels_ = Move(image_);
+    ShowHistogram();
+    return UploadMain();
+}
+
+Result<void> TextureGraphPreviews::UploadMain() noexcept {
+    const uint32 width = main_.requestedWidth;
+    const uint32 height = main_.requestedHeight;
+    if (channel_ == TexturePreviewChannel::Color) {
+        return UploadImage(main_, mainPixels_, width, height);
+    }
+
+    texturegraph::TextureImage gray(allocator_);
+    if (auto sized = gray.TryAllocate(mainPixels_.Width(), mainPixels_.Height()); !sized) {
+        return sized;
+    }
+
+    for (uint32 y = 0; y < gray.Height(); ++y) {
+        for (uint32 x = 0; x < gray.Width(); ++x) {
+            const LinearColor& texel = mainPixels_.At(x, y);
+            const float value = channel_ == TexturePreviewChannel::Red     ? texel.r
+                                : channel_ == TexturePreviewChannel::Green ? texel.g
+                                : channel_ == TexturePreviewChannel::Blue  ? texel.b
+                                                                           : texel.a;
+            gray.At(x, y) = LinearColor(value, value, value, 1.0f);
+        }
+    }
+
+    return UploadImage(main_, gray, width, height);
+}
+
+void TextureGraphPreviews::ShowHistogram() noexcept {
+    histogram_ = MeasureTextureHistogram(mainPixels_);
+    if (!histogramView_) {
+        return;
+    }
+
+    histogramView_->Show(histogram_);
+    const Text text = histogram_.texels == 0
+                          ? Text::FromValue("")
+                          : Text::Format(HistogramRangeText,
+                                         {{"Min", static_cast<double>(histogram_.minimum)},
+                                          {"Max", static_cast<double>(histogram_.maximum)},
+                                          {"Average", static_cast<double>(histogram_.average)}});
+    if (auto shown = ui::BindPlainLabel(*histogramLabel_, args_.shaper, text, ui::NormalFontSize);
+        !shown) {
+        Log::Warning(LogEditorTextureGraph,
+                     "The range of a texture preview could not be shown ({Error})",
+                     ErrorCodeName(shown.Error()));
+    }
+}
+
+Result<void> TextureGraphPreviews::UploadImage(Picture& picture,
+                                               const texturegraph::TextureImage& image,
+                                               uint32 width, uint32 height) noexcept {
     // 노멀은 저장된 값 그대로, 나머지는 눈에 보이는 색으로 보인다.
     const auto format = texturegraph::TextureOutputFormatOf(
         picture.isNormal ? texturegraph::TextureOutputKind::Mask
                          : texturegraph::TextureOutputKind::Color);
-    if (auto encoded = texturegraph::EncodeTextureOutput(image_, width, height, format, pixels_);
+    if (auto encoded = texturegraph::EncodeTextureOutput(image, width, height, format, pixels_);
         !encoded) {
         return encoded;
     }
@@ -588,6 +723,11 @@ Result<void> TextureGraphPreviews::Upload(Picture& picture, uint32 width, uint32
 void TextureGraphPreviews::ShowFailure(Picture& picture, const TextureGraphProblem& problem,
                                        ErrorCode error) noexcept {
     ReleaseTexture(picture);
+    if (&picture == &main_) {
+        mainPixels_.Reset();
+        ShowHistogram();
+    }
+
     const StringView message = problem.kind != TextureGraphProblemKind::None
                                    ? texturegraph::TextureGraphProblemMessage(problem.kind)
                                    : ErrorCodeName(error);
@@ -607,14 +747,22 @@ void TextureGraphPreviews::ShowDiagnostic(const nodegraph::GraphReadView& view,
         return;
     }
 
+    StringView message = texturegraph::TextureGraphProblemMessage(problem.kind);
+    if (problem.kind == TextureGraphProblemKind::MaterialNotLoaded &&
+        !loader_.MaterialProblem().IsEmpty()) {
+        message = loader_.MaterialProblem();
+    }
+
     nodegraph::GraphDiagnosticList list(allocator_);
     Guid graph;
     Result<void> shown = Result<void>::Success();
+    // 굽는 중인 것은 고칠 문제가 아니라 노드에 표시하지 않는다.
     if (problem.kind != TextureGraphProblemKind::None &&
+        problem.kind != TextureGraphProblemKind::MaterialNotReady &&
         FindDocumentNode(view, problem.node, graph) != nullptr) {
-        shown = list.Add(nodegraph::GraphDiagnosticSeverity::Error,
-                         static_cast<uint32>(problem.kind), Guid{}, graph, problem.node, Name(),
-                         texturegraph::TextureGraphProblemMessage(problem.kind));
+        shown =
+            list.Add(nodegraph::GraphDiagnosticSeverity::Error, static_cast<uint32>(problem.kind),
+                     Guid{}, graph, problem.node, Name(), message);
     }
 
     if (shown) {

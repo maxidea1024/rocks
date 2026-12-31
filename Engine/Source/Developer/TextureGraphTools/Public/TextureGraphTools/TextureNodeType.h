@@ -23,6 +23,9 @@ enum class TextureNodeOp : uint8 {
     InputColor,
     // 다른 그래프
     Graph,
+    // 머티리얼을 구운 그림
+    Material,
+    MaterialFunction,
     // 생성
     Noise,
     Shape,
@@ -109,6 +112,12 @@ constexpr bool IsTextureValueNode(TextureNodeOp op) noexcept {
            op == TextureNodeOp::InputColor;
 }
 
+// 에셋을 읽은 그림이 결과인 노드인지다. 그림은 TextureImageLoader가 준다.
+constexpr bool IsTextureAssetNode(TextureNodeOp op) noexcept {
+    return op == TextureNodeOp::Texture || op == TextureNodeOp::Material ||
+           op == TextureNodeOp::MaterialFunction;
+}
+
 // 그림이 있는 노드인지다. 설정만 주는 노드는 보일 것이 없다.
 constexpr bool HasTextureImage(TextureNodeOp op) noexcept {
     return op != TextureNodeOp::OutputSettings;
@@ -158,6 +167,9 @@ inline constexpr usize TextureInputNamePin = 1;
 
 // Graph 노드의 부를 에셋 핀이다.
 inline constexpr usize TextureGraphAssetPin = 0;
+// Material과 MaterialFunction 노드의 입력 핀 자리다. 둘째 핀은 속성이나 출력 번호다.
+inline constexpr usize TextureMaterialAssetPin = 0;
+inline constexpr usize TextureMaterialSelectPin = 1;
 
 // 모든 노드 종류다. 프로세스가 끝날 때까지 산다.
 ROCKS_TEXTUREGRAPHTOOLS_API Span<const TextureNodeType> TextureNodeTypes() noexcept;

@@ -3,6 +3,10 @@
 
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
+#include <Material/MaterialBase.generated.h>
+#include <Material/MaterialBase.h>
+#include <Material/MaterialFunction.generated.h>
+#include <Material/MaterialFunction.h>
 #include <NodeGraph/GraphCommand.h>
 #include <NodeGraph/GraphIdSource.h>
 #include <NodeGraph/GraphReadView.h>
@@ -28,8 +32,8 @@ using nodegraph::GraphPinValueKind;
 
 // 핀 타입 표다(색인 = TexturePinType 값).
 constexpr nodegraph::PinTypeInfo TexturePinTypeInfos[] = {
-    {"Image"}, {"Float"}, {"Color"},   {"Vector2"},  {"Integer"},
-    {"Enum"},  {"Text"},  {"Texture"}, {"Settings"}, {"Graph"}};
+    {"Image"}, {"Float"},   {"Color"},    {"Vector2"}, {"Integer"},  {"Enum"},
+    {"Text"},  {"Texture"}, {"Settings"}, {"Graph"},   {"Material"}, {"MaterialFunction"}};
 static_assert(sizeof(TexturePinTypeInfos) / sizeof(TexturePinTypeInfos[0]) == TexturePinTypeCount,
               "every texture pin type needs a name");
 
@@ -222,6 +226,10 @@ TextureGraphSchema::DescribePinValue(const nodegraph::GraphPinValueQuery& query,
         out.assetType = ObjectTypeIdOf<Texture2D>();
     } else if (type == TexturePinType::Graph) {
         out.assetType = ObjectTypeIdOf<TextureGraph>();
+    } else if (type == TexturePinType::Material) {
+        out.assetType = ObjectTypeIdOf<MaterialBase>();
+    } else if (type == TexturePinType::MaterialFunction) {
+        out.assetType = ObjectTypeIdOf<MaterialFunction>();
     }
 
     // 고아 핀과 하위 그래프 경계 핀은 형식의 0이다.

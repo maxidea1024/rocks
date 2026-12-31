@@ -177,6 +177,8 @@ Result<void> BuildMaterialNodePreview(Allocator& allocator, const MaterialNodePr
     material::MaterialTranslationInput input = inputs.prepared.InputWithTraits(
         traits, inputs.catalog, inputs.names, inputs.attributes, inputs.target);
     input.previewNode = node;
+    input.previewPin = inputs.outputPin;
+    input.previewAttribute = inputs.attribute;
     detail::MaterialTranslationRun run(allocator);
     if (auto translated = detail::RunMaterialTranslation(allocator, input, run); !translated) {
         return translated;

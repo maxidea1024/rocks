@@ -10,6 +10,7 @@
 #include "../MaterialShaderAllocator.h"
 #include "../MaterialShaderReport.h"
 #include "../Preview/MaterialEditorPreferences.h"
+#include "MaterialNodeDrawing.h"
 #include "MaterialNodePicture.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
@@ -19,16 +20,12 @@
 #include <EditorFramework/Shell/AppliedDependencyOpener.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
-#include <Material/MaterialReferenceTables.h>
 #include <MaterialCook/MaterialCookCatalog.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
-#include <MaterialCook/MaterialCookReference.h>
 #include <MaterialCook/MaterialNodePreview.h>
 #include <MaterialCook/MaterialOutputNode.h>
 #include <MaterialCook/MaterialReferenceSync.h>
 #include <MaterialCook/MaterialTranslationPrepared.h>
-#include <MaterialRuntime/MaterialRuntime.h>
-#include <MaterialSchema/MaterialTextureKind.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Clock.h>
 #include <UiCore/Rendering/UiMaterial.h>
@@ -76,20 +73,13 @@ bool HasGraphNode(const nodegraph::GraphDocument& document, Guid id) noexcept {
 
 struct MaterialNodePreviews::Drawing {
     Drawing(Allocator& allocator, MaterialNodePreview&& built) noexcept
-        : preview(Move(built)), textures(allocator) {
+        : material(allocator, Move(built)) {
     }
 
-    MaterialNodePreview preview;
-    // 참조 표의 텍스처 순서다. 이 그림이 읽지 않는 칸은 null이다.
-    Array<AssetId> textures;
-    uint32 collectionCount = 0;
-    uint32 sparseVolumeTextureCount = 0;
-    uint32 virtualTextureCount = 0;
+    MaterialNodeDrawing material;
     SharedPtr<ui::MaterialBrush> brush;
     // 컴파일된 셰이더로 바뀌기를 기다리며 그린 프레임 수다.
     uint32 adoptionFrames = 0;
-    // 묶음 표에 올렸다.
-    bool holdsBundle = false;
     // 그림 대신 보이고 있는 까닭.
     Refusal refusal = Refusal::None;
 };
@@ -262,7 +252,7 @@ bool MaterialNodePreviews::NeedsFrames(bool canTranslate) const noexcept {
             continue;
         }
 
-        switch (args_.bundles.StateOf(*state.pending->preview.bundle)) {
+        switch (args_.bundles.StateOf(*state.pending->material.preview.bundle)) {
         case MaterialNodeShaderState::Waiting:
             break;
         case MaterialNodeShaderState::Failed:
@@ -274,7 +264,7 @@ bool MaterialNodePreviews::NeedsFrames(bool canTranslate) const noexcept {
 
             break;
         case MaterialNodeShaderState::Ready:
-            switch (TextureStateOf(*state.pending)) {
+            switch (state.pending->material.TextureState(textures_)) {
             case MaterialNodeTextureState::Waiting:
                 break;
             case MaterialNodeTextureState::Failed:
@@ -414,7 +404,7 @@ void MaterialNodePreviews::UpdateValues() noexcept {
 
         reading_.request = 0;
         if (taken) {
-            taken = picture->SetValues(Move(values), hovered->shown->preview.components);
+            taken = picture->SetValues(Move(values), hovered->shown->material.preview.components);
         }
 
         if (!taken) {
@@ -688,7 +678,7 @@ Result<void> MaterialNodePreviews::TranslateNode(const MaterialTranslationPrepar
     }
 
     if (retriesShaders) {
-        args_.bundles.Retry(*drawing.Value()->preview.bundle);
+        args_.bundles.Retry(*drawing.Value()->material.preview.bundle);
     }
 
     DropDrawing(state.pending);
@@ -705,94 +695,17 @@ MaterialNodePreviews::MakeDrawing(MaterialNodePreview&& preview,
         return made;
     }
 
-    const MaterialReferenceTables& references = prepared.References();
-    Drawing& drawing = *made.Value();
-    drawing.collectionCount = static_cast<uint32>(references.collections.Size());
-    drawing.sparseVolumeTextureCount = static_cast<uint32>(references.sparseVolumeTextures.Size());
-    drawing.virtualTextureCount = static_cast<uint32>(references.virtualTextures.Size());
-    if (auto sized = drawing.textures.TryResize(references.textures.Size()); !sized) {
-        return DrawingResult::Failure(sized.Error());
-    }
-
-    const auto fail = [&](ErrorCode error) noexcept {
+    if (auto held = made.Value()->material.Hold(prepared, {}, textures_, args_.bundles); !held) {
         DropDrawing(made.Value());
-        return DrawingResult::Failure(error);
-    };
-    const material::MaterialArtifact& artifact = drawing.preview.artifacts[0];
-    for (usize slot = 0; slot < artifact.textures.Size(); ++slot) {
-        // sparse volume texture와 런타임 가상 텍스처의 번호는 다른 표의 것이다.
-        if (!material::ReadsReferencedTextures(artifact.textures[slot].kind)) {
-            continue;
-        }
-
-        const uint32 index =
-            material::MaterialTextureReference(artifact, drawing.preview.parameters.View(), slot);
-        if (index >= references.textures.Size() || !drawing.textures[index].IsNull()) {
-            continue;
-        }
-
-        for (const MaterialCookReference& reference : prepared.Sources().References()) {
-            if (!(reference.object == references.textures[index])) {
-                continue;
-            }
-
-            if (auto held = textures_.Hold(reference.asset); !held) {
-                return fail(held.Error());
-            }
-
-            drawing.textures[index] = reference.asset;
-            break;
-        }
+        return DrawingResult::Failure(held.Error());
     }
 
-    if (auto added = args_.bundles.Add(drawing.preview.bundle); !added) {
-        return fail(added.Error());
-    }
-
-    drawing.holdsBundle = true;
     return made;
 }
 
 Result<SharedPtr<ui::MaterialBrush>>
 MaterialNodePreviews::MakeBrush(const Drawing& drawing) const noexcept {
-    Array<ui::UiTextureId> textures(allocator_);
-    for (const AssetId& asset : drawing.textures) {
-        const ui::UiTextureId texture = asset.IsNull() ? ui::NoUiTexture : textures_.Find(asset);
-        if (auto added = textures.TryPushBack(texture); !added) {
-            return Result<SharedPtr<ui::MaterialBrush>>::Failure(added.Error());
-        }
-    }
-
-    ui::UiMaterialDesc desc;
-    desc.parameters = drawing.preview.parameters.View();
-    desc.artifacts = drawing.preview.artifacts.View();
-    desc.formatArtifacts = drawing.preview.formatArtifacts.View();
-    desc.referencedTextureCount = static_cast<uint32>(textures.Size());
-    desc.parameterCollectionCount = drawing.collectionCount;
-    desc.referencedSparseVolumeTextureCount = drawing.sparseVolumeTextureCount;
-    desc.virtualTextureCount = drawing.virtualTextureCount;
-    desc.textures = textures.View();
-    desc.freezeTime = !isRealtime_;
-    return ui::MaterialBrush::TryCreate(args_.renderer, desc, allocator_);
-}
-
-MaterialNodeTextureState
-MaterialNodePreviews::TextureStateOf(const Drawing& drawing) const noexcept {
-    bool waits = false;
-    for (const AssetId& asset : drawing.textures) {
-        if (asset.IsNull()) {
-            continue;
-        }
-
-        const MaterialNodeTextureState state = textures_.StateOf(asset);
-        if (state == MaterialNodeTextureState::Failed) {
-            return state;
-        }
-
-        waits = waits || state == MaterialNodeTextureState::Waiting;
-    }
-
-    return waits ? MaterialNodeTextureState::Waiting : MaterialNodeTextureState::Ready;
+    return drawing.material.MakeBrush(allocator_, args_.renderer, textures_, !isRealtime_);
 }
 
 void MaterialNodePreviews::Advance(NodeState& state) noexcept {
@@ -802,7 +715,7 @@ void MaterialNodePreviews::Advance(NodeState& state) noexcept {
     }
 
     Drawing& pending = *state.pending;
-    switch (args_.bundles.StateOf(*pending.preview.bundle)) {
+    switch (args_.bundles.StateOf(*pending.material.preview.bundle)) {
     case MaterialNodeShaderState::Waiting:
         // 다시 컴파일하면 까닭도 다시 읽는다.
         pending.refusal = Refusal::None;
@@ -834,7 +747,7 @@ void MaterialNodePreviews::Advance(NodeState& state) noexcept {
         break;
     }
 
-    const MaterialNodeTextureState textures = TextureStateOf(pending);
+    const MaterialNodeTextureState textures = pending.material.TextureState(textures_);
     if (textures == MaterialNodeTextureState::Waiting) {
         // 앞의 까닭은 지난 것이다. 텍스처가 끝나면 그림이나 새 까닭으로 바뀐다.
         pending.refusal = Refusal::None;
@@ -879,7 +792,7 @@ void MaterialNodePreviews::NoteShaderResults() noexcept {
     for (NodeState& state : states_) {
         const SharedPtr<MaterialNodePicture> picture = state.picture.Lock();
         if (!state.shown || !picture ||
-            args_.bundles.StateOf(*state.shown->preview.bundle) !=
+            args_.bundles.StateOf(*state.shown->material.preview.bundle) !=
                 MaterialNodeShaderState::Failed) {
             continue;
         }
@@ -897,23 +810,13 @@ void MaterialNodePreviews::NoteShaderResults() noexcept {
     }
 }
 
-bool MaterialNodePreviews::LostTexture(const Drawing& drawing) const noexcept {
-    for (const AssetId& asset : drawing.textures) {
-        if (!asset.IsNull() && textures_.Find(asset) == ui::NoUiTexture) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 void MaterialNodePreviews::RemakeBrush(NodeState& state) noexcept {
     const SharedPtr<MaterialNodePicture> picture = state.picture.Lock();
     if (!state.shown || !picture) {
         return;
     }
 
-    if (LostTexture(*state.shown)) {
+    if (state.shown->material.LostTexture(textures_)) {
         if (state.pending) {
             picture->Clear();
             DropDrawing(state.shown);
@@ -944,8 +847,8 @@ void MaterialNodePreviews::RemakeBrush(NodeState& state) noexcept {
 
 Text MaterialNodePreviews::ReadShaderProblem(const Drawing& drawing) const noexcept {
     MaterialShaderReport report(allocator_);
-    const auto read = ReadMaterialShaderReport(args_.bundles.Table(),
-                                               drawing.preview.bundle->source.View(), {}, report);
+    const auto read = ReadMaterialShaderReport(
+        args_.bundles.Table(), drawing.material.preview.bundle->source.View(), {}, report);
     return read && !report.errors.IsEmpty() ? Text::FromValue(report.errors[0].message.View())
                                             : Text(NodePreviewFailedText);
 }
@@ -977,16 +880,7 @@ void MaterialNodePreviews::DropDrawing(UniquePtr<Drawing>& drawing) noexcept {
 
     // 브러시가 텍스처를 쓰므로 먼저 놓는다.
     drawing->brush.Reset();
-    for (const AssetId& asset : drawing->textures) {
-        if (!asset.IsNull()) {
-            textures_.Drop(asset);
-        }
-    }
-
-    if (drawing->holdsBundle) {
-        args_.bundles.Remove(*drawing->preview.bundle);
-    }
-
+    drawing->material.Release(textures_, args_.bundles);
     drawing.Reset();
 }
 

@@ -41,6 +41,7 @@ class EditorViewportModuleApi;
 class GraphEditing;
 class MaterialEditorWindow;
 class MaterialHierarchyMenu;
+class MaterialBakery;
 class MaterialNodePreviewBundles;
 class MenuFillContext;
 class ShellExtensions;
@@ -106,6 +107,9 @@ public:
     // NotReady, catalog를 만드는 오류.
     Result<nodegraph::NodeTypeRegistry*> NodeTypes() noexcept;
 
+    // EditorMaterialModuleApi::MakeBakery다.
+    Result<SharedPtr<MaterialBakery>> MakeBakery(const AssetEditorArgs& args) noexcept;
+
     // 편집기 노드 catalog다(첫 창을 열기 전이거나 노드 등록이 바뀌어 놓았으면 null — 시험).
     const MaterialCookCatalog* Catalog() const noexcept {
         return catalog_.Get();
@@ -160,6 +164,8 @@ private:
     void ReadTargets(ShellHostProfile* host, Targets& out) noexcept;
     // 노드 그림의 셰이더를 맡길 곳이다. 첫 창에서 만든다. 실행 중 컴파일할 수 없으면 null이다.
     MaterialNodePreviewBundles* EnsurePreviewBundles() noexcept;
+    // 아직 놓지 않은 굽는 것이 있는가다.
+    bool AnyBakery() const noexcept;
     // 새로 필요한 노드 그림의 셰이더를 컴파일하게 한다.
     void PublishPreviewBundles() noexcept;
     // 셋 등록을 놓고 부모를 끊는다(Release·등록 실패 되감기 — 셋 정의는 남는다).
@@ -171,7 +177,8 @@ private:
     // 문맥의 viewport가 이 등록이 만든 창의 것이면 도형 콤보를 채운다(다른 편집기면 빈 묶음).
     Result<void> FillPreviewToolBar(ui::ToolBarBuilder& bar,
                                     const MenuFillContext& context) noexcept;
-    // 만든 창 내용이 하나라도 살아 있는가다(catalog를 바꿀 수 있는지 — MaterialEditorCatalogUsers).
+    // 만든 창 내용이나 굽는 것이 하나라도 살아 있는가다(catalog를 바꿀 수 있는지 —
+    // MaterialEditorCatalogUsers).
     static bool AnyWindow(void* context) noexcept;
     // 셸 그래프 편집 기반이 살아 있으면 registry의 그래프 세션을 닫는다. 셸이 끝났으면 세션은 이미
     // 없다(5.8절 ME1c 세부 8).
@@ -205,6 +212,8 @@ private:
     // 만든 창 내용이다(self-test 검사가 창 내용으로 찾고, catalog가 열린 창이 있는지 묻는다 — 놓인
     // 창은 다음 Make가 치운다). catalog_보다 먼저 선언한다(catalog_의 알림이 읽는다).
     Array<WeakPtr<MaterialEditorWindow>> windows_;
+    // 다른 편집기에 준 것이다. catalog와 previewBundles_를 쓴다.
+    Array<WeakPtr<MaterialBakery>> bakeries_;
     // 편집기 catalog와 그래프 색 테이블이다. 등록 토큰보다 먼저 선언된다(토큰을 먼저 놓아 창 내용이
     // catalog를 놓은 뒤 부서진다).
     MaterialEditorCatalog catalog_;

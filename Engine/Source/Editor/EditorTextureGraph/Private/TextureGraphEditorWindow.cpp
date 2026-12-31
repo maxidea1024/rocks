@@ -7,6 +7,7 @@
 #include "EditorTextureGraphLog.h"
 #include "TextureGraphAsset.h"
 #include "TextureGraphEditorCommands.h"
+#include "TextureGraphExportDialog.h"
 #include "TextureGraphGpuCheck.h"
 #include "TextureGraphPreviews.h"
 
@@ -20,6 +21,8 @@
 #include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
+#include <EditorMaterial/EditorMaterialModuleApi.h>
+#include <EditorMaterial/MaterialBakery.h>
 #include <EditorTextureGraph/TextureGraphEditorIds.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphPalette.h>
@@ -51,6 +54,8 @@ constexpr float LeftColumnShare = 0.25f;
 constexpr float PreviewShare = 0.5f;
 
 constexpr TextLiteral PreviewTabText = Loc("TextureGraphEditor.Tab.Preview", "Preview");
+constexpr TextLiteral SurfaceTabText = Loc("TextureGraphEditor.Tab.Surface", "3D Preview");
+constexpr TextLiteral HistogramTabText = Loc("TextureGraphEditor.Tab.Histogram", "Histogram");
 constexpr TextLiteral PaletteTabText = Loc("TextureGraphEditor.Tab.Palette", "Palette");
 constexpr TextLiteral GraphTabText = Loc("TextureGraphEditor.Tab.Graph", "Graph");
 constexpr TextLiteral ExportedText = Loc("TextureGraphEditor.Exported", "Textures were exported");
@@ -58,6 +63,10 @@ constexpr TextLiteral ExportedCountsText =
     Loc("TextureGraphEditor.ExportedCounts", "{Created} created, {Updated} updated");
 constexpr TextLiteral ExportFailedText =
     Loc("TextureGraphEditor.ExportFailed", "Textures could not be exported");
+constexpr TextLiteral ExportWaitsText =
+    Loc("TextureGraphEditor.ExportWaits", "Preparing the materials of the graph");
+constexpr TextLiteral ExportWaitsDetailText =
+    Loc("TextureGraphEditor.ExportWaitsDetail", "The textures are exported when they are ready.");
 constexpr TextLiteral NoOutputText =
     Loc("TextureGraphEditor.NoOutput", "The graph has no Output node.");
 constexpr TextLiteral NameTakenText =
@@ -81,7 +90,7 @@ bool HasEditorMaterials(const TextureGraphEditorWindowArgs& args) noexcept {
 } // namespace
 
 TextureGraphEditorWindow::TextureGraphEditorWindow(Allocator& allocator) noexcept
-    : allocator_(allocator), paletteEntries_(allocator) {
+    : allocator_(allocator), paletteEntries_(allocator), skippedOutputs_(allocator) {
 }
 
 TextureGraphEditorWindow::~TextureGraphEditorWindow() noexcept {
@@ -108,6 +117,7 @@ Result<void> TextureGraphEditorWindow::Build(const TextureGraphEditorWindowArgs&
     nodes_ = args.nodes;
     notifications_ = args.notifications;
     scheduler_ = args.scheduler;
+    shaper_ = args.editor->details.shaper;
     document_ = args.editor->details.document;
     assetContext_ = {.assets = args.editor->details.assets,
                      .browsing = args.editor->details.browsing,
@@ -207,6 +217,18 @@ TextureGraphEditorWindow::BuildPreviews(const TextureGraphEditorWindowArgs& args
         gpu_ = Move(gpu.Value());
     }
 
+    if (args.materials != nullptr) {
+        auto bakery = args.materials->MakeBakery(*args.editor);
+        if (bakery) {
+            bakery_ = Move(bakery.Value());
+        } else {
+            // 머티리얼 노드가 없는 그래프는 그대로 쓸 수 있다.
+            Log::Warning(LogEditorTextureGraph,
+                         "The texture graph editor cannot draw materials ({Error})",
+                         ErrorCodeName(bakery.Error()));
+        }
+    }
+
     const TextureGraphPreviewsArgs previewArgs{.nodes = nodes_,
                                                .model = model_,
                                                .canvas = WeakPtr<GraphCanvas>(canvas_),
@@ -214,6 +236,7 @@ TextureGraphEditorWindow::BuildPreviews(const TextureGraphEditorWindowArgs& args
                                                .document = document_,
                                                .scheduler = scheduler_,
                                                .gpu = gpu_.Get(),
+                                               .bakery = bakery_.Get(),
                                                .renderer = args.editor->preview.renderer,
                                                .shaper = args.editor->details.shaper};
     auto previews = SharedPtr<TextureGraphPreviews>::TryMake(allocator_, allocator_, previewArgs);
@@ -277,6 +300,10 @@ TextureGraphEditorWindow::BuildDocks(const TextureGraphEditorWindowArgs& args) n
 
     const Row rows[] = {
         {TextureGraphEditorPreviewTab, PreviewTabText, previews_->Panel(), panel_icons::Viewport},
+        {TextureGraphEditorSurfaceTab, SurfaceTabText, previews_->SurfacePanel(),
+         panel_icons::PreviewScene},
+        {TextureGraphEditorHistogramTab, HistogramTabText, previews_->HistogramPanel(),
+         panel_icons::Stats},
         {TextureGraphEditorPaletteTab, PaletteTabText, SharedPtr<ui::Element>(palette_),
          panel_icons::Palette},
         {TextureGraphEditorGraphTab, GraphTabText, SharedPtr<ui::Element>(canvas_),
@@ -316,6 +343,27 @@ TextureGraphEditorWindow::BuildDocks(const TextureGraphEditorWindowArgs& args) n
         return docked;
     }
 
+    if (auto docked = area.Dock(TextureGraphEditorSurfaceTab, TextureGraphEditorPreviewTab,
+                                ui::DockSide::Center);
+        !docked) {
+        return docked;
+    }
+
+    if (auto docked = area.Dock(TextureGraphEditorHistogramTab, TextureGraphEditorPaletteTab,
+                                ui::DockSide::Center);
+        !docked) {
+        return docked;
+    }
+
+    // 나중에 붙인 탭이 앞에 온다. 처음에는 Preview와 Palette를 보인다.
+    if (auto shown = area.ActivateTab(TextureGraphEditorPreviewTab); !shown) {
+        return shown;
+    }
+
+    if (auto shown = area.ActivateTab(TextureGraphEditorPaletteTab); !shown) {
+        return shown;
+    }
+
     if (auto hidden = area.SetHideTabWell(TextureGraphEditorGraphTab, true); !hidden) {
         return hidden;
     }
@@ -332,10 +380,8 @@ TextureGraphEditorWindow::BuildCommands(const TextureGraphEditorWindowArgs& args
                      .canvas = WeakPtr<GraphCanvas>(canvas_),
                      .previews = WeakPtr<TextureGraphPreviews>(previews_),
                      .outputType = nodes_->Catalog().OutputType(),
-                     .exportTextures = Delegate<void()>::CreateLambda([this]() noexcept {
-                         TextureGraphExportResult result;
-                         (void)ExportTextures(result);
-                     })});
+                     .exportTextures = Delegate<void()>::CreateLambda(
+                         [this]() noexcept { (void)OpenExportDialog(); })});
     if (!commands) {
         return Result<void>::Failure(commands.Error());
     }
@@ -372,6 +418,15 @@ SharedPtr<ui::CommandList> TextureGraphEditorWindow::ElementCommands() const noe
 void TextureGraphEditorWindow::Update() noexcept {
     if (released_) {
         return;
+    }
+
+    if (bakery_) {
+        bakery_->Update();
+    }
+
+    if (exportWaits_ && bakery_->Revision() != exportRevision_) {
+        TextureGraphExportResult result;
+        (void)ExportTextures(result);
     }
 
     previews_->Update();
@@ -445,7 +500,69 @@ void TextureGraphEditorWindow::RefreshCalls() noexcept {
 }
 
 bool TextureGraphEditorWindow::NeedsFrames() const noexcept {
-    return !released_ && previews_->NeedsFrames();
+    return !released_ && (previews_->NeedsFrames() || (bakery_ && bakery_->NeedsFrames()));
+}
+
+TextureGraphExportArgs TextureGraphEditorWindow::MakeExportArgs() const noexcept {
+    return {.session = *assetContext_.assets,
+            .history = document_->History(),
+            .model = *model_,
+            .nodes = *nodes_,
+            .scheduler = scheduler_,
+            .gpu = gpu_.Get(),
+            .bakery = bakery_.Get(),
+            .skipped = skippedOutputs_.View(),
+            .graph = asset_};
+}
+
+Result<void> TextureGraphEditorWindow::OpenExportDialog() noexcept {
+    if (released_ || !model_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    Array<texturegraph::TextureGraphOutput> outputs(allocator_);
+    TextureGraphExportResult result;
+    Result<void> opened =
+        ListTextureGraphOutputs(allocator_, MakeExportArgs(), outputs, result.problem);
+    if (opened && outputs.IsEmpty()) {
+        opened = Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (opened && !exportDialog_) {
+        auto dialog = SharedPtr<TextureGraphExportDialog>::TryMake(allocator_, allocator_, shaper_);
+        if (dialog) {
+            exportDialog_ = Move(dialog.Value());
+        } else {
+            opened = Result<void>::Failure(dialog.Error());
+        }
+    }
+
+    if (opened) {
+        // Release가 창을 닫으므로 this는 부르는 동안 산다.
+        opened = exportDialog_->Open(*canvas_, outputs.View(), skippedOutputs_.View(),
+                                     TextureGraphExportDialog::Chosen::CreateLambda(
+                                         [this](Span<const Guid> skipped) noexcept {
+                                             skippedOutputs_.Clear();
+                                             Result<void> kept = skippedOutputs_.TryAppend(skipped);
+                                             TextureGraphExportResult exported;
+                                             if (kept) {
+                                                 (void)ExportTextures(exported);
+                                             } else {
+                                                 NoticeExport(kept, exported);
+                                             }
+                                         }));
+    }
+
+    if (!opened) {
+        Log::Error(
+            LogEditorTextureGraph,
+            "The export window of the graph {Asset} could not be opened ({Error}, {Problem})",
+            asset_, ErrorCodeName(opened.Error()),
+            texturegraph::TextureGraphProblemMessage(result.problem.kind));
+        NoticeExport(opened, result);
+    }
+
+    return opened;
 }
 
 Result<void> TextureGraphEditorWindow::ExportTextures(TextureGraphExportResult& result) noexcept {
@@ -453,15 +570,19 @@ Result<void> TextureGraphEditorWindow::ExportTextures(TextureGraphExportResult& 
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    Result<void> done = ExportTextureGraph(allocator_,
-                                           {.session = *assetContext_.assets,
-                                            .history = document_->History(),
-                                            .model = *model_,
-                                            .nodes = *nodes_,
-                                            .scheduler = scheduler_,
-                                            .gpu = gpu_.Get(),
-                                            .graph = asset_},
-                                           result);
+    const bool waited = exportWaits_;
+    exportWaits_ = false;
+    exportRevision_ = bakery_ ? bakery_->Revision() : 0;
+    Result<void> done = ExportTextureGraph(allocator_, MakeExportArgs(), result);
+    if (result.problem.kind == texturegraph::TextureGraphProblemKind::MaterialNotReady) {
+        exportWaits_ = true;
+        if (!waited) {
+            NoticeWaiting();
+        }
+
+        return done;
+    }
+
     if (!done) {
         Log::Error(LogEditorTextureGraph,
                    "The textures of the graph {Asset} could not be exported ({Error}, {Problem})",
@@ -471,6 +592,13 @@ Result<void> TextureGraphEditorWindow::ExportTextures(TextureGraphExportResult& 
 
     NoticeExport(done, result);
     return done;
+}
+
+void TextureGraphEditorWindow::NoticeWaiting() noexcept {
+    ui::NotificationInfo info(allocator_);
+    info.text = Text(ExportWaitsText);
+    info.subText = Text(ExportWaitsDetailText);
+    (void)notifications_->Add(Move(info));
 }
 
 void TextureGraphEditorWindow::NoticeExport(const Result<void>& done,
@@ -552,6 +680,17 @@ void TextureGraphEditorWindow::Release() noexcept {
         previews_->Stop();
     }
 
+    if (bakery_) {
+        bakery_->Stop();
+        bakery_.Reset();
+    }
+
+    if (exportDialog_) {
+        exportDialog_->Close();
+        exportDialog_.Reset();
+    }
+
+    exportWaits_ = false;
     gpu_.Reset();
 
     if (palette_) {

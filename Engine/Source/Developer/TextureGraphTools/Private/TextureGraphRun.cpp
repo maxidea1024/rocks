@@ -265,13 +265,34 @@ Result<void> TextureGraphRun::LoadTexture(const NodeState& state, TextureNodeCal
         return Result<void>::Success();
     }
 
-    const Result<void> loaded = settings_.loader != nullptr
-                                    ? settings_.loader->LoadTexture(asset, texture)
-                                    : Result<void>::Failure(ErrorCode::NotFound);
+    const bool isMaterial = call.op != TextureNodeOp::Texture;
+    Result<void> loaded = Result<void>::Failure(ErrorCode::NotFound);
+    if (settings_.loader != nullptr && isMaterial) {
+        const bool isFunction = call.op == TextureNodeOp::MaterialFunction;
+        TextureMaterialRequest request{
+            .asset = asset, .isFunction = isFunction, .width = call.width, .height = call.height};
+        if (isFunction) {
+            const int64 output = call.values[TextureMaterialSelectPin].integer;
+            request.output = output > 0 ? static_cast<uint32>(output) : 0;
+        } else {
+            request.attribute = call.Choice<TextureMaterialAttribute>(TextureMaterialSelectPin);
+        }
+
+        loaded = settings_.loader->LoadMaterial(request, texture);
+    } else if (settings_.loader != nullptr) {
+        loaded = settings_.loader->LoadTexture(asset, texture);
+    }
+
     if (!loaded) {
-        return loaded.Error() == ErrorCode::OutOfMemory
-                   ? Result<void>::Failure(loaded.Error())
-                   : Fail(TextureGraphProblemKind::TextureNotLoaded, state.node->id);
+        if (loaded.Error() == ErrorCode::OutOfMemory) {
+            return loaded;
+        }
+
+        return Fail(!isMaterial ? TextureGraphProblemKind::TextureNotLoaded
+                    : loaded.Error() == ErrorCode::NotReady
+                        ? TextureGraphProblemKind::MaterialNotReady
+                        : TextureGraphProblemKind::MaterialNotLoaded,
+                    state.node->id);
     }
 
     call.texture = &texture;
@@ -306,7 +327,7 @@ Result<void> TextureGraphRun::RecordNode(NodeState& state, const TextureNodeCall
         return Result<void>::Success();
     }
 
-    if (call.op != TextureNodeOp::Texture && !TextureProgramBuilder::IsConstantResult(call)) {
+    if (!IsTextureAssetNode(call.op) && !TextureProgramBuilder::IsConstantResult(call)) {
         usize sources[MaxTextureNodeInputs];
         for (usize pin = 0; pin < MaxTextureNodeInputs; ++pin) {
             sources[pin] = IndexNone;
@@ -378,7 +399,7 @@ Result<void> TextureGraphRun::Compute(usize index) noexcept {
     }
 
     TextureImage texture(allocator_);
-    if (call.op == TextureNodeOp::Texture) {
+    if (IsTextureAssetNode(call.op)) {
         if (auto loaded = LoadTexture(state, call, texture); !loaded) {
             return loaded;
         }
