@@ -4,8 +4,10 @@
 #include "MeshLodCommandScene.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Containers/Array.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <Platform/Memory.h>
 #include <TestSupport/Test.h>
 
 namespace rocks::mesh_lod_import_commandlet_tests_file {
@@ -142,7 +144,7 @@ TEST(MeshLodCommand_FailuresLeaveTheMesh) {
     REQUIRE((scene.WriteGltf("Good.gltf", {"Stone"}) && scene.WriteGltf("Empty.gltf", {}) &&
              scene.project.WriteFile("Broken.gltf", "{ not a mesh") &&
              scene.project.WriteFile("Notes.txt", "notes")));
-    String before(scene.allocator);
+    Array<uint8> before(scene.allocator);
     REQUIRE(scene.ReadBytes(RockFile, before));
     REQUIRE(scene.MakeAsset("SkeletalMesh", "/Game/Hero"));
 
@@ -179,9 +181,10 @@ TEST(MeshLodCommand_FailuresLeaveTheMesh) {
         CHECK(scene.HasError("Busy"));
     }
 
-    String after(scene.allocator);
+    Array<uint8> after(scene.allocator);
     REQUIRE(scene.ReadBytes(RockFile, after));
-    CHECK(before.View() == after.View());
+    CHECK((before.Size() == after.Size() &&
+           platform::MemoryEquals(before.Data(), after.Data(), before.Size())));
 
     CHECK(scene.ImportLod(Rock, "1", "Good.gltf") == 0);
 }
