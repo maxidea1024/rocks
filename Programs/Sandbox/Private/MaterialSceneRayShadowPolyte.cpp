@@ -22,13 +22,17 @@ constexpr double SphereScale = 2.5;
 constexpr double SphereRadius = 100.0 * SphereScale;
 constexpr double SphereSpacing = 600.0;
 constexpr double CubeHalf = 60.0;
-// 상자의 중심이 구의 중심에서 떨어진 거리다. 상자는 구에 박혀 있다.
-constexpr double CubeDistance = 295.0;
-const Vec3d CubeSide = Vec3d(-0.7, -0.65, 0.1).NormalizedOr(Vec3d(-1.0, 0.0, 0.0));
+// 상자의 중심이 구의 중심에서 떨어진 거리다. 상자의 모서리가 구에 박혀 있다. 이 자리에서는 카메라가
+// 상자의 그림자를 넉넉히 보고(픽셀 127개), 구가 상자를 가리지 않는다.
+constexpr double CubeDistance = 325.0;
+const Vec3d CubeSide = Vec3d(-0.8, -0.45, 0.3).NormalizedOr(Vec3d(-1.0, 0.0, 0.0));
 const Vec3d ToSun = Vec3d(-0.55, -0.35, 0.75).NormalizedOr(Vec3d(0.0, 0.0, 1.0));
 const Vec3d Camera(-2400.0, 0.0, 700.0);
 constexpr double CameraPitch = -16.3;
 constexpr double CameraFovDegrees = 64.0;
+// 가장 고운 cluster(원본, 오차 0)만 그리게 한다. 이 화면은 한 픽셀이 약 9 cm라 기본값 1로는 줄인
+// cluster를 그려, 넷째 구도 대체 메시와 어긋난다.
+constexpr float FinePixelsPerEdge = 0.01f;
 constexpr float CoarsePixelsPerEdge = 16.0f;
 
 // 상자의 윤곽에서 이만큼(cm) 안의 픽셀과 광선은 견주지 않는다.
@@ -88,7 +92,11 @@ Seen Look(const Vec3d& start, const Vec3d& direction) noexcept {
     const bool cube = CubeHit(start, direction, CubeHalf - CubeMargin) >= 0.0;
     const bool nearCube = CubeHit(start, direction, CubeHalf + CubeMargin) >= 0.0;
     if (nearCube) {
-        seen.found = cube;
+        // 구에 박힌 자리에서는 구가 상자의 앞에 보일 수 있다.
+        const double front = CubeHit(start, direction, CubeHalf) + CubeMargin;
+        const double sphere =
+            SphereDistance(start, direction, CenterOf(RayShadowPolyteObject::Lit));
+        seen.found = cube && (sphere <= 0.0 || sphere > front);
         seen.object = RayShadowPolyteObject::Cube;
         return seen;
     }
@@ -201,9 +209,8 @@ render::RendererSystemSettings RayShadowPolyteSettings(RayShadowPolyteImage imag
     shadows.twoSided =
         image != RayShadowPolyteImage::OneSidedFixed && image != RayShadowPolyteImage::OneSided;
     settings.polyte.loadAllPages = true;
-    if (image >= RayShadowPolyteImage::CoarseUnshadowed) {
-        settings.polyte.maxPixelsPerEdge = CoarsePixelsPerEdge;
-    }
+    settings.polyte.maxPixelsPerEdge =
+        image >= RayShadowPolyteImage::CoarseUnshadowed ? CoarsePixelsPerEdge : FinePixelsPerEdge;
 
     return settings;
 }
@@ -256,6 +263,10 @@ void CheckRayShadowPolyteScene(const RayShadowPolyteImages& images,
     // 양면 머티리얼은 뒷면이 늘 막으므로 고치지 못한다(7.3.1절의 표).
     check(widened.lit[at(Object::TwoSided)].Bright() < 0.1,
           "scene RS Polyte two sided surfaces still meet their back faces");
+
+    // 원본을 그대로 그리고 대체 메시도 같으면 고정 거리로도 자기를 가리지 않는다.
+    check(fixed.lit[at(Object::Exact)].Bright() > 0.995,
+          "scene RS Polyte surfaces without an error are lit with the fixed distance");
 
     // 거친 cluster의 오차만으로도 거리가 늘어난다.
     check(coarseFixed.lit[at(Object::Exact)].Bright() < 0.9 &&
