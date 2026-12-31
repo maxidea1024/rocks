@@ -17,7 +17,7 @@
 #include <NetReplication/NetRpcMeter.h>
 #include <NetReplication/NetSchemaTable.h>
 #include <NetReplication/NetScopeHistory.h>
-#include <NetReplication/NetSendSettings.h>
+#include <NetReplication/NetSendTable.h>
 #include <NetReplication/NetServerLevelId.h>
 #include <NetReplication/NetStateCapture.h>
 #include <NetReplication/NetStateText.h>
@@ -36,7 +36,6 @@ class NetServerReferences;
 class NetSumReferences;
 class NetTextNotes;
 class NetTrafficMeter;
-struct NetSendScore;
 struct NetStateWriter;
 
 // 객체를 어느 연결에 보내는지다. 그룹(NetObjectDesc::group)은 어느 것이든 따로 본다.
@@ -450,9 +449,11 @@ public:
     ROCKS_NETREPLICATION_API void SetViewTargets(uint32 connection,
                                                  Span<const NetObjectId> targets) noexcept;
 
-    // 다음 WriteState부터 쓴다.
+    // 다음 WriteState부터 쓴다. 같은 것을 다시 주면 아무것도 하지 않는다.
     void SetSendSettings(const NetSendSettings& settings) noexcept {
-        sendSettings_ = settings;
+        if (!(settings == sendTable_.Settings())) {
+            sendTable_ = NetSendTable(settings);
+        }
     }
 
     // 다음 WriteState에 빈 패킷을 주어야 하는지다. 큰 것이 신뢰 메시지에 자리를 빼앗겨 들어가지
@@ -1272,6 +1273,15 @@ private:
         usize fieldsEnd = 0;
     };
 
+    // 레코드 하나에 싣는 부분 하나다. 값을 찾고 고르는 일은 부분마다 한 번만 한다.
+    struct WrittenPart {
+        NetStateRef state{};
+        const NetSchema* schema = nullptr;
+        NetFieldMask fields{};
+        // 이 순번 뒤에 바뀐 것만 싣는다. 0이면 처음부터다.
+        uint32 since = 0;
+    };
+
     // 레코드 하나에 RPC를 싣는 자리다.
     struct RpcSpace {
         usize items = 0;     // 패킷의 장부에 남은 항목이다. 레코드의 것은 뺐다
@@ -1603,11 +1613,16 @@ private:
     uint32 WaitedOf(const Connection& connection, uint32 index) const noexcept;
     NetSendScore SendScoreOf(const Connection& connection, uint32 index, uint32 waited,
                              uint32 interval) const noexcept;
+    // 아래의 record와 distance는 이 연결의 이 객체의 것이다. 부르는 쪽이 한 번만 찾는다.
+    NetSendScore SendScoreOf(const Connection& connection, uint32 index, const Record& record,
+                             uint8 distance, uint32 waited, uint32 interval) const noexcept;
     // 지금 순번의 간격이다. 기다리지 않을 것이면 1이다.
     uint32 IntervalOf(const Connection& connection, uint32 index) const noexcept;
+    uint32 IntervalOf(const Connection& connection, uint32 index, const Record& record,
+                      uint8 distance) const noexcept;
     bool IsSendTurn(const Connection& connection, uint32 index) const noexcept;
     // interval은 IntervalOf의 값이다.
-    bool IsSendTurn(const Connection& connection, uint32 index, uint32 interval) const noexcept;
+    bool IsSendTurn(uint32 index, const Record& record, uint32 interval) const noexcept;
     // 이번 패스에 보낼 것이 남았다. 꺼낸 것을 순서에 되돌린 뒤에 묻는다.
     bool HasUnsent(const NetStateWriter& writer, const Connection& connection) const noexcept;
     bool HasRequiredTurn(const Connection& connection) const noexcept;
@@ -1632,6 +1647,9 @@ private:
     WriteOutcome WriteRecord(NetStateWriter& writer, Connection& connection, const Record& record,
                              uint32 index, NetBitWriter& bits, RpcSpace& rpcs,
                              const NetValueContext& context) const noexcept;
+    // part에 객체가 있어야 하고 처음 상태를 담은 뒤여야 한다.
+    WrittenPart PartToWrite(uint32 number, const Slot& slot, const NetObjectPart& part,
+                            const Record& record, bool create) const noexcept;
     WriteOutcome WriteObject(NetStateWriter& writer, Connection& connection, const Record& record,
                              uint32 index, bool create, NetBitWriter& bits,
                              const NetValueContext& context) const noexcept;
@@ -1781,7 +1799,7 @@ private:
     // Registry 슬롯 번호로 찾는 자리다.
     Array<uint32> indexOf_;
     Array<UniquePtr<Connection>> connections_;
-    NetSendSettings sendSettings_;
+    NetSendTable sendTable_;
     const NetPrioritizer* prioritizer_ = nullptr;
     // prioritizer_가 유한하지 않은 값을 냈다고 알렸다.
     bool isWeightTold_ = false;

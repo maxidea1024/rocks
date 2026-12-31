@@ -1,3 +1,4 @@
+#include "../Private/NetSendOrder.h"
 #include "NetReplicationTestSupport.h"
 
 #include <NetBase/NetJobRunner.h>
@@ -36,6 +37,7 @@ enum class Inner : uint8 {
     Judge,        // 다른 worker의 번호로 판정한다
     Write,        // 다른 worker의 번호로 쓴다
     WriteAgain,   // 두 작업이 한 연결을 쓴다
+    AddMore,      // 보내는 순서에 예약한 것보다 많이 넣는다
     Look,         // 읽는 함수는 불러도 된다
 };
 
@@ -92,6 +94,7 @@ constexpr Probe Probes[] = {
     {"net-replication-judge-as-another", Outer::Job, Inner::Judge},
     {"net-replication-write-as-another", Outer::Job, Inner::Write},
     {"net-replication-write-twice", Outer::Job, Inner::WriteAgain},
+    {"net-replication-order-too-many", Outer::Job, Inner::AddMore},
     {"net-replication-look-in-job", Outer::Job, Inner::Look},
     {"net-replication-read-in-group", Outer::Group, Inner::ReadState},
     {"net-replication-message-in-group", Outer::Group, Inner::ReadMessage},
@@ -133,6 +136,7 @@ struct Reentry {
         case Inner::Judge:
         case Inner::Write:
         case Inner::WriteAgain:
+        case Inner::AddMore:
             break; // 권한 쪽에만 있다
         case Inner::Look:
             looked = replication.ObjectCount() != 0;
@@ -382,6 +386,17 @@ void EnterTwice(const Probe& probe, int& result) noexcept {
             });
         }
 
+        if (probe.inner == Inner::AddMore) {
+            NetSendQueue queue;
+            REQUIRE(queue.TryReserve(1));
+            // 잡은 자리는 청한 것보다 많을 수 있다.
+            constexpr uint32 Many = 1000;
+            queue.Start(Many, 1);
+            for (uint32 index = 0; index < Many; ++index) {
+                queue.Add(index, 1.0);
+            }
+        }
+
         jobs.SetElsewhere();
         jobs.Run(1, [&](usize, uint32) noexcept {
             (void)rule.Weigh(NetFilterConnection{}, NetPriorityObject{});
@@ -472,6 +487,9 @@ TEST(NetReplication_ChangingItFromItsOwnCallsIsFatal) {
             break;
         case Inner::WriteAgain:
             message = "Two jobs of one send wrote the state of the same connection";
+            break;
+        case Inner::AddMore:
+            message = "NetSendQueue was given more objects than were reserved";
             break;
         default:
             break;

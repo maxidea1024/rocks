@@ -69,8 +69,13 @@ bool NetServerReplication::IsPending(const Connection& connection, Phase phase,
 }
 
 uint32 NetServerReplication::IntervalOf(const Connection& connection, uint32 index) const noexcept {
+    return IntervalOf(connection, index, *FindRecord(connection, index),
+                      interest_.DistanceOf(connection.number, index));
+}
+
+uint32 NetServerReplication::IntervalOf(const Connection& connection, uint32 index,
+                                        const Record& record, uint8 distance) const noexcept {
     const Slot& slot = slots_[index];
-    const Record& record = *FindRecord(connection, index);
     // 만들기와 없애기, 아직 싣지 않은 역할이나 구성, RPC, 끝내는 객체의 마지막 값이다.
     if (record.state != NetRecordState::Present || record.sent == 0 ||
         slot.structure > record.sent || (record.rpcs && !record.rpcsStalled) ||
@@ -80,8 +85,7 @@ uint32 NetServerReplication::IntervalOf(const Connection& connection, uint32 ind
 
     const bool usesDistance = slot.schedule.usesDistance && slot.owner != connection.number &&
                               !IsRequired(slot, connection, index);
-    return NetSendInterval(sendSettings_, slot.schedule.minInterval,
-                           interest_.DistanceOf(connection.number, index), usesDistance);
+    return sendTable_.IntervalOf(slot.schedule.minInterval, distance, usesDistance);
 }
 
 uint32 NetServerReplication::WaitedOf(const Connection& connection, uint32 index) const noexcept {
@@ -92,10 +96,16 @@ uint32 NetServerReplication::WaitedOf(const Connection& connection, uint32 index
 
 NetSendScore NetServerReplication::SendScoreOf(const Connection& connection, uint32 index,
                                                uint32 waited, uint32 interval) const noexcept {
+    return SendScoreOf(connection, index, *FindRecord(connection, index),
+                       interest_.DistanceOf(connection.number, index), waited, interval);
+}
+
+NetSendScore NetServerReplication::SendScoreOf(const Connection& connection, uint32 index,
+                                               const Record& record, uint8 distance, uint32 waited,
+                                               uint32 interval) const noexcept {
     const Slot& slot = slots_[index];
-    const Record& record = *FindRecord(connection, index);
     return NetSendScore{.priority = slot.schedule.priority,
-                        .distance = interest_.DistanceOf(connection.number, index),
+                        .distance = distance,
                         .isOwned = slot.owner == connection.number,
                         .isNew = record.state == NetRecordState::Creating,
                         .hasReliable = record.rpcs && !record.rpcsStalled &&
@@ -105,18 +115,17 @@ NetSendScore NetServerReplication::SendScoreOf(const Connection& connection, uin
 }
 
 bool NetServerReplication::IsSendTurn(const Connection& connection, uint32 index) const noexcept {
-    return IsSendTurn(connection, index, IntervalOf(connection, index));
+    return IsSendTurn(index, *FindRecord(connection, index), IntervalOf(connection, index));
 }
 
-bool NetServerReplication::IsSendTurn(const Connection& connection, uint32 index,
+bool NetServerReplication::IsSendTurn(uint32 index, const Record& record,
                                       uint32 interval) const noexcept {
     if (interval == 1) {
         return true;
     }
 
     const uint32 root = interest_.RootOf(index);
-    return NetIsSendTurn(revision_, FindRecord(connection, index)->sent, root != 0 ? root : index,
-                         interval);
+    return NetIsSendTurn(revision_, record.sent, root != 0 ? root : index, interval);
 }
 
 bool NetServerReplication::HasRequiredTurn(const Connection& connection) const noexcept {
@@ -131,7 +140,7 @@ bool NetServerReplication::HasRequiredTurn(const Connection& connection) const n
 
 void NetServerReplication::BuildQueue(NetStateWriter& writer,
                                       Connection& connection) const noexcept {
-    writer.queue.Start(static_cast<uint32>(slots_.Size()));
+    writer.queue.Start(static_cast<uint32>(slots_.Size()), revision_);
     // 같은 패스에 다시 정하는 것이면 앞의 패킷이 이미 가져간 뒤다. 수는 처음의 것을 둔다.
     NetLinkCounts& counts = connection.counts;
     const bool isFirst = connection.queuedRevision != revision_;
@@ -151,8 +160,11 @@ void NetServerReplication::BuildQueue(NetStateWriter& writer,
     net_pack_detail::VisitFrom(
         connection.pending[static_cast<usize>(Phase::Rest)], 0, static_cast<uint32>(slots_.Size()),
         [&](uint32 index) noexcept {
-            const uint32 interval = IntervalOf(connection, index);
-            if (!IsSendTurn(connection, index, interval)) {
+            // 객체마다 여러 번 찾으면 붐비는 곳에서는 이 순서를 정하는 일이 쓰는 일보다 크다.
+            const Record& record = *FindRecord(connection, index);
+            const uint8 distance = interest_.DistanceOf(connection.number, index);
+            const uint32 interval = IntervalOf(connection, index, record, distance);
+            if (!IsSendTurn(index, record, interval)) {
                 counts.skipped += isFirst ? 1 : 0;
                 return true;
             }
@@ -168,12 +180,13 @@ void NetServerReplication::BuildQueue(NetStateWriter& writer,
             if (isFirst && (AreAllWritable() || IsWritable(slots_[index]))) {
                 const uint32 passes = NetWaitedPasses(waited, interval);
                 ++counts.pending;
-                counts.starved += passes > sendSettings_.starvePasses ? 1 : 0;
+                counts.starved += passes > sendTable_.Settings().starvePasses ? 1 : 0;
                 counts.longestWait = math::Max(counts.longestWait, passes);
             }
 
-            const NetSendScore of = SendScoreOf(connection, index, waited, interval);
-            double weight = WeightOf(sendSettings_, of);
+            const NetSendScore of =
+                SendScoreOf(connection, index, record, distance, waited, interval);
+            double weight = sendTable_.WeightOf(of);
             if (prioritizer_ != nullptr) {
                 weight = Weigh(connection, index,
                                {.object = FilterObjectOf(index),
@@ -185,7 +198,7 @@ void NetServerReplication::BuildQueue(NetStateWriter& writer,
                                 .hasReliableRpc = of.hasReliable});
             }
 
-            writer.queue.Add(index, ScoreOf(sendSettings_, of, weight), revision_);
+            writer.queue.Add(index, sendTable_.ScoreOf(of, weight));
             return true;
         });
     writer.queue.Build();
