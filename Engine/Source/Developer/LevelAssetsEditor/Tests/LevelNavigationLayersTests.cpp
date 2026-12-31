@@ -442,26 +442,26 @@ TEST(LevelNavigationSave_MarksOutdatedData) {
         uint32 pendingTiles;
         // 앞 행이 남긴 표시가 옛 표시다.
         bool outdated;
-        // 이번 저장이 낡은 것으로 적었다. 옛 표시를 그대로 두었으면 거짓이다.
-        bool marked;
-    } rows[] = {{pending, ErrorCode::None, 0, true, true},
-                {fresh, ErrorCode::None, 0, false, false},
-                {fresh, ErrorCode::None, 2, true, true},
+        // 이번 저장이 한 일이다.
+        SavedLevelNavigation saved;
+    } rows[] = {{pending, ErrorCode::None, 0, true, SavedLevelNavigation::Outdated},
+                {fresh, ErrorCode::None, 0, false, SavedLevelNavigation::Current},
+                {fresh, ErrorCode::None, 2, true, SavedLevelNavigation::Outdated},
                 // 내보내지 못하고 낡았다고 볼 까닭도 없으면 옛 표시 그대로다.
-                {fresh, ErrorCode::NotReady, 0, true, false},
-                {fresh, ErrorCode::OutOfMemory, 0, true, false},
-                {waiting, ErrorCode::NotReady, 0, true, false},
-                {fresh, ErrorCode::None, 0, false, false},
-                {fresh, ErrorCode::NotReady, 0, false, false},
+                {fresh, ErrorCode::NotReady, 0, true, SavedLevelNavigation::Kept},
+                {fresh, ErrorCode::OutOfMemory, 0, true, SavedLevelNavigation::Kept},
+                {waiting, ErrorCode::NotReady, 0, true, SavedLevelNavigation::Kept},
+                {fresh, ErrorCode::None, 0, false, SavedLevelNavigation::Current},
+                {fresh, ErrorCode::NotReady, 0, false, SavedLevelNavigation::Kept},
                 // 여는 중인 레벨이다. 형상을 기다리는 것만으로는 옛 데이터가 낡지 않는다.
-                {waiting, ErrorCode::NotReady, 0, false, false},
-                {pending, ErrorCode::NotReady, 0, true, true},
-                {fresh, ErrorCode::None, 0, false, false},
-                {waiting, ErrorCode::None, 0, true, true},
-                {fresh, ErrorCode::None, 0, false, false},
-                {cancelled, ErrorCode::None, 0, true, true},
-                {fresh, ErrorCode::None, 0, false, false},
-                {neverBuilt, ErrorCode::NotReady, 0, true, true}};
+                {waiting, ErrorCode::NotReady, 0, false, SavedLevelNavigation::Kept},
+                {pending, ErrorCode::NotReady, 0, true, SavedLevelNavigation::Outdated},
+                {fresh, ErrorCode::None, 0, false, SavedLevelNavigation::Current},
+                {waiting, ErrorCode::None, 0, true, SavedLevelNavigation::Outdated},
+                {fresh, ErrorCode::None, 0, false, SavedLevelNavigation::Current},
+                {cancelled, ErrorCode::None, 0, true, SavedLevelNavigation::Outdated},
+                {fresh, ErrorCode::None, 0, false, SavedLevelNavigation::Current},
+                {neverBuilt, ErrorCode::NotReady, 0, true, SavedLevelNavigation::Outdated}};
     uint32 saves = 0;
     uint64 warnings = 0;
     for (const auto& row : rows) {
@@ -471,7 +471,7 @@ TEST(LevelNavigationSave_MarksOutdatedData) {
         REQUIRE(scene.set.SetDirty(FixedId(MainId), true));
         const Result<LevelSaveResult> saved = scene.Save();
         REQUIRE(saved);
-        CHECK(saved.Value().navigationOutdated == row.marked);
+        CHECK(saved.Value().navigation == row.saved);
         ++saves;
         // 내보내기 앞에서 한 번 기다린다.
         CHECK(navigation.finishes == saves);

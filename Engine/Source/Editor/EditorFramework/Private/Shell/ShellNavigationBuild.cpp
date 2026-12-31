@@ -98,6 +98,7 @@ void ShellNavigationBuild::Build() noexcept {
     }
 
     isRequested_ = true;
+    unsavedSince_ = desc_.levels->NavigationCurrentSaves();
     BeginProgress(true);
 }
 
@@ -129,17 +130,21 @@ void ShellNavigationBuild::FollowLevel() noexcept {
 void ShellNavigationBuild::PrepareWorldFrame() noexcept {
     if (NavigationSystem* navigation = Navigation()) {
         navigation->SetAutoUpdate(desc_.preferences->UpdatesAutomatically());
-        navigation->SetBuildPaused(desc_.tryout->IsTryoutInProgress());
+        // 시작 요청만 걸렸으면 아직 짓는다. Tryout이 시작하면서 남은 것을 마저 짓고 받아 간다.
+        navigation->SetBuildPaused(desc_.tryout->IsTryoutRunning());
     }
 }
 
 void ShellNavigationBuild::Tick(double seconds) noexcept {
     FollowLevel();
-    if (isRequested_ && task_.IsValid() && task_.Token().IsCancellationRequested()) {
+    NavigationBuildStatus status = Status();
+    // 취소를 누른 프레임에 짓기가 끝났으면 끝난 것이다.
+    if (isRequested_ && status.building && task_.IsValid() &&
+        task_.Token().IsCancellationRequested()) {
         Cancel();
+        status = Status();
     }
 
-    const NavigationBuildStatus status = Status();
     if (isRequested_ && !status.building) {
         const NavigationSystem* navigation = Navigation();
         // 짓는 동안 맵의 navigation을 껐으면 지을 것이 없어졌다.
@@ -155,7 +160,13 @@ void ShellNavigationBuild::Tick(double seconds) noexcept {
         UpdateAutomaticProgress(status, seconds);
     }
 
-    isMarkPending_ = isMarkPending_ || HasOutgrownSave(status);
+    if (!isMarkPending_ && HasOutgrownSave(status)) {
+        isMarkPending_ = true;
+        unsavedSince_ = desc_.levels->NavigationCurrentSaves();
+    }
+
+    // 짓기를 시작한 뒤의 저장이 남은 것을 마저 지어 담았다. 저장본이 화면과 같다.
+    isMarkPending_ = isMarkPending_ && unsavedSince_ == desc_.levels->NavigationCurrentSaves();
     if (isMarkPending_ && !desc_.tryout->IsTryoutInProgress()) {
         isMarkPending_ = !desc_.levels->NoteNavigationRebuilt();
     }
@@ -214,7 +225,7 @@ void ShellNavigationBuild::UpdateAutomaticProgress(const NavigationBuildStatus& 
                                                    double seconds) noexcept {
     const bool isRunning = status.pending && status.remainingTiles != 0 &&
                            desc_.preferences->UpdatesAutomatically() &&
-                           !desc_.tryout->IsTryoutInProgress();
+                           !desc_.tryout->IsTryoutRunning();
     if (!isRunning) {
         isAutomaticRunning_ = false;
         if (task_.IsValid() && seconds - automaticEnd_ >= AutomaticProgressLinger) {

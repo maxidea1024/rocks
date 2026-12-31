@@ -1704,6 +1704,14 @@ StringView LevelViewportPanel::NavigationNoticeText() const noexcept {
                : StringView();
 }
 
+const ui::Element* LevelViewportPanel::LightingNotice() const noexcept {
+    return lightingNoticeBox_.Get();
+}
+
+const ui::Element* LevelViewportPanel::NavigationNotice() const noexcept {
+    return navigationNoticeBox_.Get();
+}
+
 void LevelViewportPanel::UpdateNavigationNotice() noexcept {
     const bool isShown = args_.navigation != nullptr && args_.navigation->NeedsRebuild();
     // 누름은 viewport가 받는다.

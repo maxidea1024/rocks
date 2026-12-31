@@ -165,10 +165,16 @@ public:
     bool FinishBuild(uint32 milliseconds) noexcept override {
         ++finishes;
         finishMilliseconds = milliseconds;
+        if (finishesRequest) {
+            status = NavigationBuildStatus{};
+        }
+
         return !status.pending;
     }
 
     NavigationBuildStatus status;
+    // FinishBuild가 남은 일을 다 한다(요청한 짓기도 끝난다).
+    bool finishesRequest = false;
     ErrorCode requestError = ErrorCode::None;
     uint32 requests = 0;
     uint32 cancels = 0;

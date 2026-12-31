@@ -60,6 +60,7 @@
 #include "Shell/ShellSelfTest.h"
 #include "Shell/ShellSelfTestHome.h"
 #include "Shell/ShellSelfTestLighting.h"
+#include "Shell/ShellSelfTestNavigation.h"
 #include "Shell/ShellFolderSaving.h"
 #include "Shell/ShellPackageReclaim.h"
 #include "Shell/ShellMissingReferences.h"
@@ -1970,6 +1971,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
              .preferences = &lightingPreferences,
              .results = &lightingResults,
              .unbuilt = &unbuiltLighting},
+            {.menus = &menus, .build = &navigationBuild, .preferences = &navigationPreferences},
             {.majorTabs = majorTabs, .levelBar = menuBar, .homeBar = homeMenuBar}, assetBrowsing);
     }
 

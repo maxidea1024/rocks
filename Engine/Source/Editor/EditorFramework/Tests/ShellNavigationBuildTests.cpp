@@ -393,6 +393,59 @@ TEST(ShellNavigationBuild_OutdatedSaveIsMarkedOnce) {
     CHECK(!scene.Session().IsDirty());
 }
 
+// 짓는 동안의 저장이 남은 것을 마저 지어 담으면 저장본이 화면과 같다.
+TEST(ShellNavigationBuild_SavingFinishesTheBuild) {
+    NavigationScene scene;
+    REQUIRE((scene.ready && scene.OpenLevel()));
+    REQUIRE(!scene.levels.Spawn().IsNull());
+    scene.build->Build();
+    REQUIRE(scene.build->IsBuilding());
+    scene.navigation->finishesRequest = true;
+    REQUIRE(scene.levels.SaveSettled());
+    scene.build->Tick(0.0);
+    CHECK(!scene.build->IsBuilding());
+    CHECK((scene.notices.Count() == 1 && scene.notices.Last() == CompletedNotice));
+    CHECK(!scene.Session().IsDirty());
+    CHECK(!scene.build->HasPendingWork());
+
+    // 앞 navmesh를 담은 저장 뒤에 끝났으면 저장본이 다르다.
+    scene.navigation->finishesRequest = false;
+    scene.build->Build();
+    scene.navigation->status.pending = true;
+    REQUIRE(!scene.levels.Spawn().IsNull());
+    REQUIRE(scene.levels.SaveSettled());
+    scene.navigation->status = NavigationBuildStatus{};
+    scene.build->Tick(0.1);
+    CHECK(!scene.build->IsBuilding());
+    CHECK(scene.Session().IsDirty());
+
+    // 저장이 navmesh를 내보내지 못했으면 저장본은 옛것이다.
+    REQUIRE(scene.levels.SaveSettled());
+    scene.build->Build();
+    scene.navigation->finishesRequest = true;
+    scene.navigation->exportError = ErrorCode::OutOfMemory;
+    REQUIRE(!scene.levels.Spawn().IsNull());
+    REQUIRE(scene.levels.SaveSettled());
+    CHECK(!scene.Session().IsDirty());
+    scene.build->Tick(0.2);
+    CHECK(scene.Session().IsDirty());
+}
+
+// 취소를 누른 프레임에 짓기가 끝났으면 navmesh는 새것이다.
+TEST(ShellNavigationBuild_CancelAfterTheEndIsTooLate) {
+    NavigationScene scene;
+    REQUIRE((scene.ready && scene.OpenLevel()));
+    LightingProgressHub hub(scene.env.allocator);
+    REQUIRE(hub.ready);
+    scene.build->Build();
+    REQUIRE(hub.CancelShownTasks());
+    scene.navigation->status = NavigationBuildStatus{};
+    scene.build->Tick(0.0);
+    CHECK(scene.navigation->cancels == 0u);
+    CHECK((scene.notices.Count() == 1 && scene.notices.Last() == CompletedNotice));
+    CHECK(scene.Session().IsDirty());
+}
+
 TEST(ShellNavigationBuild_PassesSettingsToTheWorld) {
     NavigationScene scene;
     REQUIRE(scene.ready);
@@ -403,6 +456,11 @@ TEST(ShellNavigationBuild_PassesSettingsToTheWorld) {
     scene.tryout.inProgress = true;
     scene.build->PrepareWorldFrame();
     CHECK((!scene.navigation->autoUpdate && scene.navigation->paused));
+    // 시작을 기다리는 Tryout은 편집 World의 navmesh를 아직 받지 않았다. 그때까지 짓는다.
+    scene.tryout.isWaiting = true;
+    scene.build->PrepareWorldFrame();
+    CHECK(!scene.navigation->paused);
+    scene.tryout.isWaiting = false;
     scene.preferences.SetUpdatesAutomatically(true);
     scene.tryout.inProgress = false;
     scene.build->PrepareWorldFrame();

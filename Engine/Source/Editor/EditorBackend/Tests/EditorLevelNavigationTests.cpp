@@ -1,6 +1,7 @@
 #include "EditorLevelSessionTestSupport.h"
 #include "EditorNavigationTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <EditorBackend/AssetEditing/EditableContent.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 

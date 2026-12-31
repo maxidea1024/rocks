@@ -40,6 +40,7 @@
 #include "ShellSelfTestTryout.h"
 #include "ShellSelfTestHome.h"
 #include "ShellSelfTestLighting.h"
+#include "ShellSelfTestNavigation.h"
 #include "ShellSelfTestUnsavedEdits.h"
 #include "ShellSelfTestScenes.h"
 #include "ShellSelfTestSidebar.h"
@@ -4703,8 +4704,8 @@ int32 RunShellSelfTest(
     ShellToolBar& toolBar, const ShellStatusBarToolBar& statusToolBar, ShellExitPrompts& exits,
     ShellSaveContent* saveContent, ShellSparksDictionary& sparksDictionary, ShellTryout& tryout,
     const ShellAssetSource& assetSource, ModuleLoader& modules, ShellSceneRendering& scenes,
-    const ShellLightingParts& lighting, const ShellHomeParts& home,
-    ShellAssetBrowsing& browsing) noexcept {
+    const ShellLightingParts& lighting, const ShellNavigationParts& navigation,
+    const ShellHomeParts& home, ShellAssetBrowsing& browsing) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -4842,6 +4843,8 @@ int32 RunShellSelfTest(
         // 레벨 viewport 검사 뒤라 장면 연결이 에셋을 읽을 준비가 되어 있다.
         expect(RunLightingSelfTest(allocator, windows, assets, levels, exits, lighting),
                "the lighting build checks pass");
+        expect(RunNavigationSelfTest(allocator, windows, assets, levels, navigation),
+               "the navigation build checks pass");
         CheckLevelAssetMenu(allocator, windows, primary, assets, panels, extensions, expect);
         CheckMeshPreviews(allocator, windows, assets, kinds, assetEditors, extensions, scenes,
                           expect);

@@ -42,6 +42,16 @@
 // 스레드: 편집기 게임 스레드(World·EditorPackageSet 소유 스레드) 전용이다.
 namespace rocks {
 
+// 레벨 저장이 navigation 데이터를 어떻게 했는지다(Docs/Design/Navigation 15.6절).
+enum class SavedLevelNavigation : uint8 {
+    // 옛 데이터와 옛 낡음 표시를 그대로 두었다(navigation system이 없거나 내보내지 못했다).
+    Kept,
+    // 레벨보다 낡은 것으로 적었다.
+    Outdated,
+    // 레벨과 맞는 지금 데이터를 담았다.
+    Current
+};
+
 // 저장 결과다.
 struct LevelSaveResult {
     uint32 objects = 0;
@@ -51,9 +61,8 @@ struct LevelSaveResult {
     // 대상 레벨을 정하지 못한 다른 Level SoftEntityId 값 수다(4.4절 — 상주하지 않고 이전 행도 없음,
     // 경고).
     uint32 unresolvedEntityLevels = 0;
-    // 저장한 navigation 데이터를 레벨보다 낡은 것으로 적었다(Docs/Design/Navigation 15.6절). 옛
-    // 표시를 그대로 두었으면 거짓이다.
-    bool navigationOutdated = false;
+    // 저장한 navigation 데이터다(Docs/Design/Navigation 15.6절).
+    SavedLevelNavigation navigation = SavedLevelNavigation::Kept;
 };
 
 // level(world의 편입한 Level)을 asset 레벨 패키지로 저장한다(asset이 열려 있지 않으면 연다). lock은

@@ -264,6 +264,10 @@ public:
         return NeedsFrames();
     }
 
+    bool IsTryoutRunning() const noexcept override {
+        return HasSession();
+    }
+
     MulticastDelegate<void()>* OnChanged() const noexcept override {
         return &changed_;
     }

@@ -718,6 +718,13 @@ TEST(LevelViewportPanel_ShowsOutdatedNavigation) {
         // 두 알림은 서로 상관없이 뜨고 사라진다.
         lighting.Set(2);
         CHECK(panel.NavigationNoticeText() == "NAVMESH NEEDS TO BE REBUILT");
+        REQUIRE(panel.Prepass(1.0f));
+        REQUIRE(panel.Arrange(ui::Geometry::Root(ViewportPanelFrameSize, {})));
+        const Result<Box2<float>> upper = panel.LightingNotice()->GetGeometry().WindowBounds();
+        const Result<Box2<float>> lower = panel.NavigationNotice()->GetGeometry().WindowBounds();
+        REQUIRE((upper && lower));
+        CHECK(lower.Value().min.x == upper.Value().min.x);
+        CHECK(lower.Value().min.y > upper.Value().max.y);
         navigation.Set(false);
         CHECK(panel.NavigationNoticeText().IsEmpty());
         CHECK(!panel.LightingNoticeText().IsEmpty());

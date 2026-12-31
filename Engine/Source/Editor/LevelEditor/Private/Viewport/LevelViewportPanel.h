@@ -223,6 +223,10 @@ public:
     // 보이는 navmesh를 다시 지으라는 알림이다(숨었으면 빈 글 — 시험).
     StringView NavigationNoticeText() const noexcept;
 
+    // 두 알림의 바탕 상자다(Initialize 뒤 늘 있다 — 시험).
+    const ui::Element* LightingNotice() const noexcept;
+    const ui::Element* NavigationNotice() const noexcept;
+
     // 보기 모드 범례다(Initialize 뒤 늘 있다 — 시험).
     const LevelViewportLegendView* Legend() const noexcept {
         return legend_.Get();

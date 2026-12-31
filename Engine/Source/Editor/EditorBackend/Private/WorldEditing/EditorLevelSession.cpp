@@ -261,7 +261,9 @@ Result<LevelSaveResult> EditorLevelSession::Save(AssetDiagnostic* failure) noexc
     auto saved = document_->SaveLevel(levelId_, scope.Value().Lock(), failure);
     if (saved) {
         ForgetAutosaved(levelId_);
-        navigationSavedOutdated_ = saved.Value().navigationOutdated;
+        const SavedLevelNavigation navigation = saved.Value().navigation;
+        navigationSavedOutdated_ = navigation == SavedLevelNavigation::Outdated;
+        navigationCurrentSaves_ += navigation == SavedLevelNavigation::Current ? 1u : 0u;
     }
 
     return saved;

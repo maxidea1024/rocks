@@ -65,7 +65,13 @@ struct LightingTryout final : ShellTryoutState {
         return inProgress;
     }
 
+    bool IsTryoutRunning() const noexcept override {
+        return inProgress && !isWaiting;
+    }
+
     bool inProgress = false;
+    // 시작 요청만 걸려 기다린다.
+    bool isWaiting = false;
 };
 
 // 편집 World에 조명 등록부와 렌더 장면(연결 없음)을 만드는 catalog다.

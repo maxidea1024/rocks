@@ -137,6 +137,8 @@ private:
     bool isAutomaticShown_ = false;
     // 레벨을 dirty로 두어야 한다. 편집 기록이 바쁘면 다음 프레임에 다시 한다.
     bool isMarkPending_ = false;
+    // dirty로 둘 navmesh를 짓기 시작했을 때의 EditorLevelSession::NavigationCurrentSaves다.
+    uint64 unsavedSince_ = 0;
     bool isRebuildShown_ = false;
     bool isProgressWarned_ = false;
 };

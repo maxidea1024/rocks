@@ -2,7 +2,7 @@
 
 [내비게이션 상세 설계](README.ko.md)의 15장이다. 편집 World가 저장한 navmesh로 열리고, 편집을 따라 tile을 다시 짓고, Build 메뉴에서 통째로 다시 지을 수 있게 한다. 5.2절 ND19의 "편집 World는 레벨 데이터를 붙이지 않는다"(차이 30)를 바꾼다. 경로 약어는 README와 같다.
 
-상태: 교차 검증 1회 반영(15.11절). a와 b는 코드 리뷰까지 반영했고, c는 코드까지 썼다. 엔진 시험과 화면 확인은 아직 하지 않았다. 구현은 a, b, c 순이고 셋 다 Navigation 몫이다. c는 Rocks Strata 몫의 코드 리뷰를 받는다. NV14와 다른 묶음으로 올린다.
+상태: 교차 검증 1회 반영(15.11절). a와 b는 코드 리뷰까지 반영했고, c도 코드 리뷰까지 반영했다. 엔진 시험과 화면 확인은 아직 하지 않았다. 구현은 a, b, c 순이고 셋 다 Navigation 몫이다. c는 Rocks Strata 몫의 코드 리뷰를 받는다. NV14와 다른 묶음으로 올린다.
 
 ## 15.1 고칠 것
 
@@ -147,7 +147,7 @@ UE는 덜 지은 navmesh나 자동 갱신을 끈 채 낡은 navmesh를 저장할
 
 **실행 취소.** navmesh는 기록에 넣지 않는다. 취소와 다시 실행은 컴포넌트 통지로 오고, 그 자리의 tile을 다시 짓는다. 입력이 같으면 tile의 byte도 같다. Build Paths는 UE와 달리 실행 취소 기록을 비우지 않는다.
 
-**Tryout.** Tryout이 도는 동안 셸이 `SetBuildPaused(true)`를 부른다. 편집 World의 바뀜은 계속 적고, 끝나면 이어 짓는다. Tryout World는 자기 navmesh를 따로 가지므로 서로 닿지 않는다.
+**Tryout.** Tryout 세션이 있는 동안 셸이 `SetBuildPaused(true)`를 부른다. 시작 요청만 걸려 기다리는 동안에는 멈추지 않는다. 시작하면서 부르는 `FinishBuild`가 남은 tile을 지어야 하기 때문이다(15.6절). 편집 World의 바뀜은 계속 적고, 끝나면 이어 짓는다. Tryout World는 자기 navmesh를 따로 가지므로 서로 닿지 않는다.
 
 **레벨 인스턴스와 셀.** 저장 데이터는 주 Level의 것만 되살린다. 옆에 올라온 레벨의 경계와 형상은 평소의 바뀜이다. 스트리밍 셀은 저장한 것을 쿠킹과 Tryout이 나누고(8장) 편집 World에서는 레벨 하나라 따로 할 일이 없다.
 
@@ -191,7 +191,7 @@ UE는 덜 지은 navmesh나 자동 갱신을 끈 채 낡은 navmesh를 저장할
 
 막 놓은 메시가 오기 전에 저장한 경우가 마지막 줄이다. 기다리는 컴포넌트가 있어 참으로 저장되고, 메시가 와서 다 지어지면 dirty가 된다.
 
-dirty를 두는 것은 셸의 일이다(NV15c). `EditorLevelSession::NoteNavigationRebuilt`가 기록 밖 변경으로 둔다(`TransactionHistory::MarkPackages`, `NoteUnrecorded`). 끄는 중처럼 기록이 바쁘거나 Tryout이 돌면 풀린 뒤에 둔다. 이 세션의 마지막 저장이 표시를 참으로 적었는지는 `LevelSaveResult::navigationOutdated`가 알리고 레벨 세션이 기억한다. 그래야 실행 취소로 저장한 때까지 돌아가도 dirty가 풀리지 않는다.
+dirty를 두는 것은 셸의 일이다(NV15c). `EditorLevelSession::NoteNavigationRebuilt`가 기록 밖 변경으로 둔다(`TransactionHistory::MarkPackages`, `NoteUnrecorded`). 끄는 중처럼 기록이 바쁘거나 Tryout이 돌면 풀린 뒤에 둔다. 저장이 무엇을 담았는지는 `LevelSaveResult::navigation`(그대로 둠, 낡음, 맞음)이 알리고 레벨 세션이 기억한다. 짓는 동안의 저장이 남은 것을 마저 지어 담았으면(맞음) 저장본이 화면과 같으므로 dirty로 두지 않는다. 그래야 실행 취소로 저장한 때까지 돌아가도 dirty가 풀리지 않는다.
 
 **명령.** 레벨을 고쳐 저장하는 다른 명령은 에셋을 기다리지 않는다. 창 안의 저장이라 옛 byte를 옮기고, 바뀐 것이 있으면 참이 된다. `build-navigation`(NV14e)은 창이 닫힐 때까지 기다리고 시간 한도 없이 짓는다.
 
@@ -206,7 +206,7 @@ Build Lighting의 선례를 따른다. 파일은 `EditorFramework/Private/Shell/
 - **할 수 없는 까닭.** 레벨 없음, 읽기 전용 레벨, 이미 짓는 중, Tryout 중, navigation이 꺼진 맵.
 - **Build All.** 아직 없다. 생기면 UE처럼 넣는다.
 - **진행.** 요청한 짓기는 바로, 자동 갱신은 0.1초를 넘으면 진행 작업 "Building Navigation (N)"을 시작한다. 자동 갱신의 것은 멎고 1초 뒤에 끝낸다(두 값은 UE와 같다). 상태 표시줄은 모든 백그라운드 작업을 3초 뒤부터 보이므로 짧은 짓기는 보이지 않는다.
-- **취소.** 요청한 짓기만 취소할 수 있다. 메뉴의 취소와 상태 표시줄의 취소가 같다. 자동 갱신은 취소할 수 없다. UE의 취소는 남은 바뀜을 버리지만 우리는 적어 두므로 곧 다시 시작한다. 멈추려면 자동 갱신을 끈다.
+- **취소.** 요청한 짓기만 취소할 수 있다. 메뉴의 취소와 상태 표시줄의 취소가 같다. 취소를 누른 프레임에 짓기가 끝났으면 끝난 것으로 본다. 자동 갱신은 취소할 수 없다. UE의 취소는 남은 바뀜을 버리지만 우리는 적어 두므로 곧 다시 시작한다. 멈추려면 자동 갱신을 끈다.
 - **끝났을 때.** 요청한 짓기만 5초짜리 알림을 낸다. "Navigation building completed.", "failed.", "cancelled." 가운데 하나다. 진행 작업이 있으면 실패는 진행 표시가 알리므로 따로 내지 않는다. 짓는 동안 맵의 navigation을 끄면 취소로 본다.
 - **낡음 알림.** 레벨 viewport 왼쪽 위에 "NAVMESH NEEDS TO BE REBUILT"를 보인다. "LIGHTING NEEDS TO BE REBUILT"의 아랫줄이다. 전체를 다시 지어야 풀리는 상태이거나, 자동 갱신을 끈 채 `Pending`이면 띄운다. `WaitingForGeometry`만 있으면 자동 갱신을 껐어도 띄우지 않는다. 형상이 온 뒤에야 바뀐 자리가 생긴다. 요청한 짓기나 Tryout이 도는 동안에는 숨긴다. 사용자 설정 `showUnbuiltMessage`로 끌 수 있다.
 - **레벨을 닫을 때.** 짓는 중이어도 막지 않는다. 조명 굽기와 달리 결과가 World 안에만 있고, 남는 worker 프로세스도 없다.
@@ -232,7 +232,7 @@ a만 들어가면 편집을 따라가지 않는 navmesh를 새것으로 저장�
 - b 갱신: 경계 volume을 놓으면 지어진다. 끄는 프레임이 이어져도 대기열에 좌표가 한 번만 든다. 끈 채 고친 뒤 켜면 그 좌표만 짓는다. 15.3절의 기다리는 목록마다 `WantsEditorFrame`이 참이었다가 거짓이 된다. 끈 채 남은 것이 있으면 거짓이다. 멈춘 동안 tile을 내지 않고, 풀면 이어 짓는다.
 - b 전체 짓기: 결과가 `Rebuild()`와 byte가 같다(원점이 그대로인 때, 바뀐 때, link의 바닥이 내려간 때). 두 경우 모두 취소하면 앞 navmesh가 남고 `Cancelled`다. 옆에 짓는 중의 저장은 앞 navmesh를 담고 참이다. 시작을 기다리는 첫 짓기를 취소하면 요청하기 전으로 돌아간다. 짓기를 시작하기 바로 앞의 편집은 취소해도 남는다. 자동 갱신을 끄고 옮긴 경계와, 옮긴 경계의 짓기를 취소한 뒤의 전체 짓기에 옛 tile이 남지 않는다. 입력 오류로 끝난 짓기는 낡았다고 알린다. 할당 실패는 `NavigationAllocator`에 실패를 넣을 수 없어 시험하지 못한다. 그래서 메모리가 모자랄 때 `FinishBuild`가 멈추는 것도 시험이 없다.
 - b 저장: link 표를 채우기 전에 Actor를 빼고 저장하면 `NotReady`다. 15.6절 첫 표의 줄마다 데이터와 표시를 본다. 상자를 옮긴 그 프레임의 저장, 메시가 오기 전의 저장과 그 뒤의 dirty, 낡은 레벨을 열어 일부만 고친 저장(여전히 참), 자동 저장 뒤 메모리의 값, 실행 취소 뒤의 tile byte.
-- c: 시험은 편집 World에 상태를 정할 수 있는 navigation system을 달아 셸만 본다. 메뉴의 항목과 까닭마다의 툴팁, 진행과 취소, 알림이 뜨고 사라지는 조건, Build Paths 뒤의 dirty, 실행 취소로 풀리지 않음. Strata를 띄워 volume 놓기, 상자 끌기, 저장, 다시 열기, Tryout 다녀오기를 화면으로 확인한다.
+- c: 시험은 편집 World에 상태를 정할 수 있는 navigation system을 달아 셸만 본다. 메뉴의 항목과 까닭마다의 툴팁, 진행과 취소, 알림이 뜨고 사라지는 조건, Build Paths 뒤의 dirty, 실행 취소로 풀리지 않음. 짓는 동안의 저장, 두 알림의 자리도 본다. Strata self-test(`RunNavigationSelfTest`)는 진짜 navigation으로 저절로 짓기, 자동 갱신을 끄고 바닥을 옮긴 뒤의 알림, Build Paths, 저장하고 다시 열기를 본다. Strata를 띄워 volume 놓기, 상자 끌기, 저장, 다시 열기, Tryout 다녀오기를 화면으로 확인한다.
 - 게임과 전용 서버 구성(`ROCKS_WITH_EDITOR_DATA=0`)에서 빌드된다.
 
 시험 저장소의 레벨 여섯에는 navigation 데이터가 없다. 새 필드의 기본값이 거짓이라 다시 저장하지 않는다.
