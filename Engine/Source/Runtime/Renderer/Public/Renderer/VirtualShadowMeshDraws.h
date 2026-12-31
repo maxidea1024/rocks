@@ -142,6 +142,11 @@ public:
         return viewRows_.View();
     }
 
+    // Begin에 준 화면 카메라의 world 위치(cm)다.
+    const Vec3d& Camera() const noexcept {
+        return camera_;
+    }
+
     // 화면 카메라에서 잰 위치(cm)다.
     Span<const shader::ShaderFloat3> Cameras() const noexcept {
         return cameras_.View();

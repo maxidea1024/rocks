@@ -1,0 +1,424 @@
+#include "../../RenderBase/Tests/RegistryShaderSet.h"
+#include "../../RenderGraph/Tests/GraphTestSupport.h"
+#include "CapturedLogs.h"
+#include "FrameShaderLayouts.h"
+#include "RendererTestMaterials.h"
+
+#include <Core/Containers/Array.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/Matrix4.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Move.h>
+#include <Core/Text/StringView.h>
+#include <RenderBase/EngineShaderTypes.h>
+#include <RenderBase/PipelineCache.h>
+#include <RenderBase/ShaderParameters.h>
+#include <RenderBase/SharedConstantSlotTable.h>
+#include <RenderData/RenderLightDesc.h>
+#include <RenderData/RendererFramePacket.h>
+#include <RenderData/ViewDesc.h>
+#include <RenderGraph/RenderGraph.h>
+#include <Renderer/LightGridGpu.h>
+#include <Renderer/Renderer.h>
+#include <Renderer/RendererGpu.h>
+#include <Renderer/RendererSharedSlots.h>
+#include <Renderer/RendererSystemSettings.h>
+#include <Renderer/RendererVirtualShadows.h>
+#include <Renderer/RendererVirtualShadowsGpu.h>
+#include <Renderer/SceneGpuFrame.h>
+#include <RendererShaders/RendererShaderParameters.h>
+#include <RendererShaders/RendererShaderParameters.shaderparams.h>
+#include <RendererShaders/RendererShaderTypes.h>
+#include <ShaderCore/ShaderFormatTypes.h>
+#include <Task/WorkerScheduler.h>
+#include <TestSupport/Test.h>
+
+// 렌더러의 프레임이 가상 그림자의 pass를 넣는 차례를 기록 장치로
+// 확인한다(Docs/Design/VirtualShadows 8.2·8.5절): 화면마다 요청, 할당, 그리기, 합치기를 돌고,
+// 셰이더가 없거나 실패하면 atlas로 돌아간다. 그림의 값은 실제 장치의 자기 시험이 본다.
+namespace rocks::render::renderer_gpu_virtual_shadow_tests {
+
+constexpr RenderSceneId Scene{33, 1, 0};
+constexpr RenderMeshId Mesh{SlotHandle{0, 1}};
+constexpr RenderMaterialId Surface{SlotHandle{0, 1}};
+using renderer_test::CapturedLogs;
+
+constexpr uint32 AllFeatures =
+    shader::ShaderFeatureCompute | shader::ShaderFeatureWaveOperations |
+    shader::ShaderFeatureVertexViewportLayerOutput | shader::ShaderFeatureTypedUavLoad |
+    shader::ShaderFeatureSampleRateShading | shader::ShaderFeaturePixelStorage;
+
+struct Bench {
+    explicit Bench(uint32 features = AllFeatures) noexcept
+        : shaders(graphs.allocator, graphs.device, registry, &frame_shader_layouts::FillFrameLayout,
+                  features),
+          surface(graphs.allocator, {}) {
+        graphs.device.SetRecordsCalls(false);
+        graphs.device.SetPixelFormatCaps(static_cast<graphics::PixelFormatCaps>(0xffff));
+        graphs.device.MutableCaps().limits.textureSize2D = 16384;
+        graphs.device.MutableCaps().limits.texelBufferElements = 1u << 27;
+        graphs.device.MutableCaps().limits.storageBufferBytes = uint64{1} << 31;
+        graphs.device.MutableCaps().limits.bufferBytes = uint64{1} << 31;
+        graphs.device.MutableCaps().limits.emptyPassExtent = 16384;
+        graphs.device.SetAcceptsBufferCommands(true);
+        renderer.SetMaterialContext(&context.context);
+        settings.virtualShadows.enabled = true;
+        renderer.SetSystemSettings(settings);
+        opened = registered && shaders.ready && RegisterRendererSharedConstantSlots(slots);
+        slots.Freeze();
+        opened = opened && gpu.Open(shaders.set, nullptr, slots);
+        renderer.SetVirtualShadowCaps({gpu.HasVirtualShadowShaders()});
+        for (uint32 index = 0; index < 2; ++index) {
+            ViewDesc& view = views[index];
+            view.id = ViewId{SlotHandle{index, 1}};
+            view.renderPath = RenderPath::Deferred;
+            view.horizontalFov = math::HalfPi<double>;
+            view.nearPlane = 10.0;
+            view.renderSize = IntVec2(640, 720);
+            view.bufferSize = IntVec2(1280, 720);
+            view.viewRectMin = IntVec2(index == 0 ? 0 : 640, 0);
+        }
+    }
+
+    ~Bench() {
+        gpu.Close(graphs.device, retired);
+    }
+
+    static bool Register(shader::ShaderTypeRegistry& registry) noexcept {
+        SystemAllocator allocator;
+        Array<const shader::ShaderTypeDesc*> types(allocator);
+        if (!frame_shader_layouts::CollectFrameShaders(types)) {
+            return false;
+        }
+
+        return registry.Register(EngineShaderTypes()) && registry.Register(types.View()) &&
+               registry.RegisterVertexInputTypes(RendererVertexInputTypes()) && registry.Freeze();
+    }
+
+    // 물체 셋과 해 하나를 더한다.
+    bool Start() noexcept {
+        RenderVertexStreamDesc stream;
+        stream.buffer = RenderBufferRef{Buffer().slot};
+        stream.stride = 12;
+        const RenderMeshSection section{0, 36};
+        RenderMeshDesc mesh;
+        mesh.streams = Span<const RenderVertexStreamDesc>(&stream, 1);
+        mesh.indices.buffer = RenderBufferRef{Buffer().slot};
+        mesh.sections = Span<const RenderMeshSection>(&section, 1);
+        mesh.texCoordCount = 2;
+        mesh.vertexCount = 24;
+        mesh.bounds.extent = Vec3d(50.0, 50.0, 50.0);
+        mesh.bounds.sphereRadius = 86.0;
+        const RenderMaterialAdd materialAdds[] = {{Surface, surface.Desc()}};
+        const RenderMeshAdd meshAdds[] = {{Mesh, mesh}};
+        RenderInstanceAdd adds[3];
+        for (uint32 index = 0; index < 3; ++index) {
+            RenderInstanceDesc desc;
+            desc.mesh = Mesh;
+            desc.localToWorld =
+                Mat4d::Translation(Vec3d(1000.0, static_cast<double>(index) * 300.0 - 300.0, 0.0));
+            desc.sectionMaterials = Span<const RenderMaterialId>(&Surface, 1);
+            desc.flags |= RenderInstanceCastShadow;
+            adds[index] = {RenderInstanceId{SlotHandle{index, 1}}, desc};
+        }
+
+        RenderLightDesc sun;
+        sun.kind = RenderLightKind::Directional;
+        sun.direction = Vec3d(0.0, 0.0, 1.0);
+        sun.tangent = Vec3d(1.0, 0.0, 0.0);
+        sun.castShadows = true;
+        const RenderLightAdd lightAdds[] = {{RenderLightId{SlotHandle{0, 1}}, sun}};
+        SceneChangeList changes;
+        changes.materialAdds = materialAdds;
+        changes.meshAdds = meshAdds;
+        changes.adds = adds;
+        changes.lightAdds = lightAdds;
+        return Frame(changes);
+    }
+
+    // 프레임 하나를 돌고 그 그래프의 pass 이름을 남긴다.
+    bool Frame(const SceneChangeList& changes = {}) noexcept {
+        passes.Clear();
+        RendererFramePacket packet;
+        packet.scene = Scene;
+        packet.changes = changes;
+        packet.views = Span<const ViewDesc>(views, viewCount);
+        RenderGraph graph(graphs.Next());
+        if (!renderer.ApplyFrame(packet, graphs.frame) ||
+            !gpu.UploadScene(graphs.device, graphs.handles, Scene)) {
+            return false;
+        }
+
+        Array<RendererSceneOutput> outputs(graphs.allocator);
+        const auto added = gpu.AddScenePasses(graphs.device, graphs.handles, graph, cache, Scene,
+                                              outputs, retired);
+        for (uint32 index = 0; added && index < graph.PassCount(); ++index) {
+            (void)passes.TryPushBack(graph.PassName(GraphPass{index}));
+        }
+
+        return added && graph.Execute();
+    }
+
+    usize Count(StringView name) const noexcept {
+        usize count = 0;
+        for (const StringView pass : passes) {
+            count += pass == name ? 1u : 0u;
+        }
+
+        return count;
+    }
+
+    // nth번째(0부터) name의 자리다. 없으면 pass의 수다.
+    usize IndexOf(StringView name, usize nth = 0) const noexcept {
+        for (usize index = 0; index < passes.Size(); ++index) {
+            if (passes[index] == name && nth-- == 0) {
+                return index;
+            }
+        }
+
+        return passes.Size();
+    }
+
+    RenderHandle Buffer() noexcept {
+        const uint8 zeros[4096] = {};
+        graphics::BufferDesc desc;
+        desc.size = sizeof(zeros);
+        desc.usage = graphics::BufferUsage::Vertex | graphics::BufferUsage::Index;
+        auto created = graphs.device.CreateBuffer(desc, zeros);
+        auto reserved = graphs.handles.Reserve(RenderResourceKind::Buffer);
+        (void)graphs.handles.BindBuffer(reserved.Value(), created.Value());
+        return reserved.Value();
+    }
+
+    testing::GraphBench graphs;
+    shader::ShaderTypeRegistry registry{graphs.allocator};
+    bool registered = Register(registry);
+    testing::RegistryShaderSet shaders;
+    PipelineCache cache{graphs.allocator, graphs.device};
+    SharedConstantSlotTable slots;
+    Array<RenderHandle> retired{graphs.allocator};
+    WorkerScheduler scheduler{graphs.allocator};
+    Renderer renderer{graphs.allocator, {&scheduler, DefaultFrameSlots}};
+    RendererGpu gpu{graphs.allocator, renderer, RendererGpuDesc{}};
+    renderer_test::TestMaterialContext context;
+    renderer_test::TestMaterial surface;
+    RendererSystemSettings settings;
+    ViewDesc views[2];
+    usize viewCount = 1;
+    Array<StringView> passes{graphs.allocator};
+    bool opened = false;
+};
+
+// 렌더러가 커서 스택에 두지 않는다.
+struct HeapBench {
+    explicit HeapBench(uint32 features = AllFeatures) noexcept {
+        auto made = UniquePtr<Bench>::TryMake(allocator, features);
+        if (made) {
+            bench = Move(made.Value());
+        }
+    }
+
+    SystemAllocator allocator;
+    UniquePtr<Bench> bench;
+};
+
+// 화면 하나가 차례로 넣는 pass다(8.5절). 사이에 다른 pass가 있어도 된다.
+constexpr StringView ViewPasses[] = {
+    "Renderer.VirtualShadowCopyMaps",      "Renderer.VirtualShadowMarkPages",
+    "Renderer.VirtualShadowUpdatePages",   "Renderer.VirtualShadowSortPages",
+    "Renderer.VirtualShadowCountRequests", "Renderer.VirtualShadowAllocatePages",
+    "Renderer.VirtualShadowLinkPages",     "Renderer.VirtualShadowPreparePages",
+    "Renderer.VirtualShadowInitPages",     "Renderer.VirtualShadowStats",
+    "Renderer.VirtualShadowCullMeshes",    "Renderer.VirtualShadowMeshArguments",
+    "Renderer.VirtualShadowSortMeshes",    "Renderer.VirtualShadowMeshes",
+    "Renderer.VirtualShadowMergePages",
+};
+
+bool HasVirtualShadowPass(const Bench& bench) noexcept {
+    for (const StringView pass : bench.passes) {
+        if (frame_shader_layouts::StartsWith(pass, "Renderer.VirtualShadow")) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+constexpr char Unavailable[] =
+    "Virtual shadow maps cannot be drawn ({Stage}: {Reason}); the shadow atlas is used until the "
+    "engine shaders are opened again or the settings change";
+
+TEST(RendererGpuVirtualShadow_DrawsEveryViewInOrder) {
+    CapturedLogs logs;
+    LogInstallScope installed(logs.logs);
+    HeapBench heap;
+    REQUIRE(heap.bench.Get() != nullptr);
+    Bench& bench = *heap.bench;
+    REQUIRE(bench.opened);
+    REQUIRE(bench.gpu.HasVirtualShadowShaders());
+    bench.viewCount = 2;
+    // 둘째 프레임부터는 지난 프레임의 풀과 목록을 이어 쓴다.
+    for (uint32 frame = 0; frame < 3; ++frame) {
+        REQUIRE(frame == 0 ? bench.Start() : bench.Frame());
+        REQUIRE(bench.renderer.VirtualShadows().ViewCount() == 2);
+        usize last = 0;
+        for (usize view = 0; view < 2; ++view) {
+            for (const StringView pass : ViewPasses) {
+                const usize place = bench.IndexOf(pass, view);
+                CHECK(place < bench.passes.Size() && place >= last);
+                last = place;
+            }
+        }
+
+        for (const StringView pass : ViewPasses) {
+            CHECK(bench.Count(pass) == 2);
+        }
+
+        // 프레임을 여는 pass는 장면의 앞쪽 pass보다 먼저다. 지난 표를 읽는 곳이 거기 있다.
+        CHECK(bench.Count("Renderer.VirtualShadowClearStats") == 1);
+        CHECK(bench.IndexOf("Renderer.VirtualShadowClearStats") <
+              bench.IndexOf("Renderer.DepthPrepass"));
+        // GBuffer를 만들지 않은 화면은 화소로 요청하지 않는다.
+        CHECK(bench.Count("Renderer.VirtualShadowRequest") == 0);
+    }
+
+    CHECK(logs.CountAll(LogLevel::Error) == 0);
+}
+
+TEST(RendererGpuVirtualShadow_WithoutShadersUsesTheAtlas) {
+    CapturedLogs logs;
+    LogInstallScope installed(logs.logs);
+    HeapBench heap(AllFeatures & ~shader::ShaderFeaturePixelStorage);
+    REQUIRE(heap.bench.Get() != nullptr);
+    Bench& bench = *heap.bench;
+    REQUIRE(bench.opened);
+    CHECK(!bench.gpu.HasVirtualShadowShaders());
+    REQUIRE(bench.Start());
+    CHECK(bench.renderer.VirtualShadows().Maps() == nullptr);
+    CHECK(!bench.renderer.Shadows().views.IsEmpty());
+    CHECK(!HasVirtualShadowPass(bench));
+    CHECK(logs.CountAll(LogLevel::Error) == 0);
+}
+
+TEST(RendererGpuVirtualShadow_FailureUsesTheAtlasUntilReopened) {
+    CapturedLogs logs;
+    LogInstallScope installed(logs.logs);
+    HeapBench heap;
+    REQUIRE(heap.bench.Get() != nullptr);
+    Bench& bench = *heap.bench;
+    REQUIRE(bench.opened);
+    bench.viewCount = 2;
+    REQUIRE(bench.Start());
+
+    // 메시 목록이 버퍼 하나에 들어가지 않는 장치다. 첫 화면에서 멈추고 둘째 화면은 열지 않는다.
+    graphics::DeviceLimits& limits = bench.graphs.device.MutableCaps().limits;
+    const uint64 bufferBytes = limits.bufferBytes;
+    limits.bufferBytes = 0;
+    REQUIRE(bench.Frame());
+    CHECK(bench.Count("Renderer.VirtualShadowInitPages") == 1);
+    CHECK(bench.Count("Renderer.VirtualShadowMeshes") == 0);
+    CHECK(logs.Count(LogLevel::Error, Unavailable) == 1);
+
+    limits.bufferBytes = bufferBytes;
+    for (uint32 frame = 0; frame < 2; ++frame) {
+        REQUIRE(bench.Frame());
+        CHECK(bench.renderer.VirtualShadows().Maps() == nullptr);
+        CHECK(!bench.renderer.Shadows().views.IsEmpty());
+        CHECK(!HasVirtualShadowPass(bench));
+    }
+
+    CHECK(logs.Count(LogLevel::Error, Unavailable) == 1);
+    // 셰이더를 다시 열면 그다음 프레임부터 다시 쓴다.
+    REQUIRE(bench.gpu.Open(bench.shaders.set, nullptr, bench.slots));
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.Frame());
+    CHECK(bench.renderer.VirtualShadows().ViewCount() == 2);
+    CHECK(bench.Count("Renderer.VirtualShadowMeshes") == 2);
+    CHECK(logs.Count(LogLevel::Error, Unavailable) == 1);
+}
+
+TEST(RendererVirtualShadowsGpu_ChecksTheOrderAndReleasesIdleScenes) {
+    HeapBench heap;
+    REQUIRE(heap.bench.Get() != nullptr);
+    Bench& bench = *heap.bench;
+    REQUIRE(bench.opened);
+    REQUIRE(bench.Start());
+
+    LightGridPipelines scans;
+    REQUIRE(PrepareLightGridPipelines(bench.shaders.set, bench.cache, scans));
+    RendererVirtualShadowsGpu shadows(bench.graphs.allocator);
+    Array<RenderHandle> retired(bench.graphs.allocator);
+    RenderGraph graph(bench.graphs.Next());
+    SceneGpuFrame frame{bench.graphs.device,
+                        bench.graphs.handles,
+                        graph,
+                        bench.cache,
+                        bench.shaders.set,
+                        retired,
+                        1000};
+    VirtualShadowFrameInputs inputs;
+    inputs.scene = Scene;
+    inputs.scans = &scans;
+    const auto isOrderError = [](const auto& result) noexcept {
+        return !result && result.Error() == ErrorCode::InvalidArgument;
+    };
+    // 그릴 화면이 없으면 열지 않아도 된다.
+    CHECK(shadows.BeginFrame(frame, inputs));
+    CHECK(!shadows.IsDrawing());
+    inputs.shadows = &bench.renderer.VirtualShadows();
+    CHECK(isOrderError(shadows.BeginFrame(frame, inputs)));
+    CHECK(!shadows.IsDrawing());
+
+    REQUIRE(shadows.Open(bench.shaders.set, bench.slots));
+    REQUIRE(shadows.BeginFrame(frame, inputs));
+    CHECK(shadows.IsDrawing());
+    ConstantBlock sceneConstants(bench.graphs.allocator,
+                                 shader::ShaderParameterLayoutOf<SceneConstants>(),
+                                 ConstantBlockLifetime::PerFrame);
+    VirtualShadowViewInputs view;
+    view.sceneConstants = &sceneConstants;
+    CHECK(isOrderError(shadows.BeginView(frame, view)));
+    CHECK(isOrderError(shadows.AddMeshes(frame, {}, {}, {})));
+    CHECK(isOrderError(shadows.AddPolyte(frame, {})));
+    CHECK(isOrderError(shadows.EndView(frame)));
+
+    view.view = &bench.renderer.Views()[0];
+    const auto target = shadows.BeginView(frame, view);
+    REQUIRE(target);
+    CHECK(target.Value().bindings != nullptr && target.Value().pool != nullptr);
+    CHECK(isOrderError(shadows.BeginView(frame, view)));
+    CHECK(shadows.EndView(frame));
+    // 화면은 하나뿐이다.
+    CHECK(isOrderError(shadows.BeginView(frame, view)));
+    CHECK(isOrderError(shadows.EndView(frame)));
+    CHECK(graph.Execute());
+    CHECK(retired.IsEmpty());
+
+    // 쓰지 않은 프레임이 넘으면 풀을 놓는다.
+    inputs.shadows = nullptr;
+    RenderGraph idleGraph(bench.graphs.Next());
+    SceneGpuFrame kept{bench.graphs.device,
+                       bench.graphs.handles,
+                       idleGraph,
+                       bench.cache,
+                       bench.shaders.set,
+                       retired,
+                       1000 + VirtualShadowIdleFrames};
+    CHECK(shadows.BeginFrame(kept, inputs));
+    CHECK(retired.IsEmpty());
+    SceneGpuFrame idle{bench.graphs.device,
+                       bench.graphs.handles,
+                       idleGraph,
+                       bench.cache,
+                       bench.shaders.set,
+                       retired,
+                       1001 + VirtualShadowIdleFrames};
+    CHECK(shadows.BeginFrame(idle, inputs));
+    CHECK(!retired.IsEmpty());
+    const usize released = retired.Size();
+    shadows.Release(bench.graphs.device, retired);
+    CHECK(retired.Size() == released);
+}
+
+} // namespace rocks::render::renderer_gpu_virtual_shadow_tests

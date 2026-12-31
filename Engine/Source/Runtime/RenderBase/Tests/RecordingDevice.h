@@ -735,6 +735,12 @@ public:
         recordsCalls_ = records;
     }
 
+    // 버퍼 복사와 지우기가 성공한 것으로 할지다. 내용은 바꾸지 않는다. 기본은 Unsupported라서 이
+    // 명령을 부르는 줄 모르던 시험이 알아차린다. 그래프 전체를 도는 시험이 켠다.
+    void SetAcceptsBufferCommands(bool accepts) noexcept {
+        acceptsBufferCommands_ = accepts;
+    }
+
     // 다음 CreateTexture 하나가 entered를 알린 뒤 open이 열릴 때까지 멈춘다. 렌더 lane의 작업이
     // 도는 도중에 다른 스레드가 하는 일을 정해진 순서로 시험한다. 장치를 쓰는 작업이 없을 때
     // 부른다. 두 이벤트는 그 호출이 끝날 때까지 산다.
@@ -1227,6 +1233,7 @@ private:
     Call calls_[MaxCalls];
     usize callCount_ = 0;
     bool recordsCalls_ = true;
+    bool acceptsBufferCommands_ = false;
     graphics::ClockCalibration fixedCalibration_;
     uint64 calibrations_ = 0;
     platform::Mutex gate_;

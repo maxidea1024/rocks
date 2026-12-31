@@ -6,6 +6,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/IntVector.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <Graphics/DeviceTypes.h>
@@ -256,6 +257,14 @@ bool IsShadowMaterialExternalResource(const shader::ShaderBindingResource& resou
 // IsMeshPassExternalResource에 Polyte 자원(표면, 머티리얼 래스터, cluster 목록)을 더한 것이다(자기
 // 지도로 따로 묶는다).
 bool IsPolyteMeshPassExternalResource(const shader::ShaderBindingResource& resource) noexcept;
+
+// 단계들(stages, 이름은 names)이 읽는 자원 가운데 layout의 것만 묶는 지도를 만든다. 나머지는 부른
+// 쪽이 다른 지도로 묶는다. 셰이더가 layout의 자원을 하나도 쓰지 않으면 null이다. 실패하면 reason에
+// 까닭(영어)을 쓴다.
+Result<UniquePtr<ShaderResourceMap>>
+BuildPassResourceMap(Allocator& allocator, const shader::ShaderParameterLayout& layout,
+                     Span<const shader::ShaderBindingLayout* const> stages,
+                     const graphics::PipelineBindingNames& names, const char** reason) noexcept;
 
 uint32 SlotOrNone(Result<uint32> slot) noexcept;
 

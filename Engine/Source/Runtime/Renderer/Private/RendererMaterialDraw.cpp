@@ -110,6 +110,30 @@ bool IsPolyteMeshPassExternalResource(const shader::ShaderBindingResource& resou
                shader::ShaderParameterLayoutOf<PolyteClusterListParameters>().structId;
 }
 
+Result<UniquePtr<ShaderResourceMap>>
+BuildPassResourceMap(Allocator& allocator, const shader::ShaderParameterLayout& layout,
+                     Span<const shader::ShaderBindingLayout* const> stages,
+                     const graphics::PipelineBindingNames& names, const char** reason) noexcept {
+    using Out = Result<UniquePtr<ShaderResourceMap>>;
+    auto map = ShaderResourceMap::Build(
+        allocator, layout, stages, names, reason,
+        [](const shader::ShaderBindingResource&) noexcept { return true; });
+    if (!map) {
+        return Out::Failure(map.Error());
+    }
+
+    bool used = false;
+    for (usize index = 0; index < map.Value().Table().Size(); ++index) {
+        used = used || !map.Value().PlacementsOf(index).IsEmpty();
+    }
+
+    if (!used) {
+        return Out::Success(UniquePtr<ShaderResourceMap>());
+    }
+
+    return UniquePtr<ShaderResourceMap>::TryMake(allocator, Move(map.Value()));
+}
+
 uint32 SlotOrNone(Result<uint32> slot) noexcept {
     return slot ? slot.Value() : NoMaterialBindingSlot;
 }

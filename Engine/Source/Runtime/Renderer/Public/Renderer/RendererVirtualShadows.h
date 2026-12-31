@@ -105,8 +105,8 @@ public:
     }
 
     // GPU 쪽이 그리지 못했다. Error를 한 번 내고, 다음 프레임부터 MarkAvailable까지 그림자 atlas를
-    // 쓴다(8.6절).
-    void MarkUnavailable(const char* reason) noexcept;
+    // 쓴다(8.6절). stage는 멈춘 단계, reason은 오류 이름이다.
+    void MarkUnavailable(const char* stage, const char* reason) noexcept;
     // GPU 쪽이 셰이더를 다시 열었다.
     void MarkAvailable() noexcept {
         unavailable_ = false;

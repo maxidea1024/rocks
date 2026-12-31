@@ -448,7 +448,7 @@ TEST(RendererVirtualShadows_FallsBackToTheAtlas) {
     CHECK(usesAtlas());
     bench.renderer.SetVirtualShadowCaps({true});
 
-    bench.renderer.VirtualShadows().MarkUnavailable("test");
+    bench.renderer.VirtualShadows().MarkUnavailable("test", "Unsupported");
     REQUIRE(bench.Frame());
     CHECK(usesAtlas());
     // 같은 설정은 실패를 지우지 않는다.
@@ -459,7 +459,7 @@ TEST(RendererVirtualShadows_FallsBackToTheAtlas) {
     REQUIRE(bench.Frame());
     CHECK(bench.Virtual().Maps() != nullptr);
 
-    bench.renderer.VirtualShadows().MarkUnavailable("test");
+    bench.renderer.VirtualShadows().MarkUnavailable("test", "Unsupported");
     bench.settings.virtualShadows.maxPages = 1024;
     bench.renderer.SetSystemSettings(bench.settings);
     REQUIRE(bench.Frame());

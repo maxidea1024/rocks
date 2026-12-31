@@ -13,6 +13,7 @@
 #include "RendererParticleGeometry.h"
 #include "RendererPostMaterials.h"
 #include "RendererSimpleElements.h"
+#include "RendererVirtualShadowDraws.h"
 
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
@@ -122,6 +123,8 @@ const char* PositionPassLabel(MeshPass pass) noexcept {
         return "velocity pass";
     case MeshPass::ShadowDepth:
         return "shadow depth pass";
+    case MeshPass::VirtualShadowDepth:
+        return "virtual shadow pass";
     case MeshPass::Wireframe:
         return "wireframe pass";
     case MeshPass::LightmapDensity:
@@ -174,6 +177,7 @@ TraceScopeName RadiaFrontLayerPassName("Renderer.RadiaFrontLayer");
 TraceScopeName ShadowDepthPassName("Renderer.ShadowDepth");
 TraceScopeName TranslucentShadowDepthPassName("Renderer.TranslucentShadowDepth");
 TraceScopeName ShadowCacheStaticPassName("Renderer.ShadowCacheStatic");
+TraceScopeName VirtualShadowMeshPassName("Renderer.VirtualShadowMeshes");
 constexpr const char* InstanceDataLabel = "GPU Scene instance data";
 constexpr uint64 GpuSceneEntryBytes = GpuSceneInstanceFloat4Count * sizeof(shader::ShaderFloat4);
 // 0인 RGBA16Float texel 둘(빈 반투명 그림자 atlas의 두 층 — 52.12절 TLV6c3)이다.
@@ -408,7 +412,7 @@ struct MeshPassRecord {
     static constexpr uint32 MaxWritableTextures = 2;
     GraphTextureView writableTextures[MaxWritableTextures] = {};
     uint32 writableTextureCount = 0;
-    // 그림자의 머티리얼 셰이더가 읽고 쓰는 풀이다. 그런 그리기가 없으면 null이다.
+    // 가상 그림자의 풀에도 그리는 셰이더가 읽고 쓰는 풀이다. 그런 그리기가 없으면 null이다.
     const VirtualShadowDrawParameters* shadowPool = nullptr;
 };
 
@@ -440,13 +444,14 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
         const ShaderResourceMap& resources = material != nullptr           ? *material->resourceMap
                                              : draw.resourceMap != nullptr ? *draw.resourceMap
                                                                            : *record.resourceMap;
+        const ShaderResourceMap* const passMap =
+            material != nullptr ? material->passMap : draw.passMap;
         // 상수·자원 묶기가 실패한 그리기는 건너뛴다(틀린 값을 조용히 쓰지 않는다).
         const SharedConstantBindings& bindings =
             draw.bindings != nullptr ? *draw.bindings : record.bindings;
         if (!bindings.Apply(commands, slotMap) ||
             !pass.SetParameters(resources, record.parameters) ||
-            (material != nullptr && material->passMap != nullptr &&
-             !pass.SetParameters(*material->passMap, record.shadowPool)) ||
+            (passMap != nullptr && !pass.SetParameters(*passMap, record.shadowPool)) ||
             (material != nullptr && !BindMaterial(pass, *material))) {
             if (platform::AtomicFetchAdd(&record.failures->bindFailures, 1u) == 0) {
                 Log::Error(LogRenderer,
@@ -490,7 +495,8 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
             (draw.particleIdentity ? MeshDrawFlagParticleIdentity : 0u) |
             (draw.pixelAnimation ? MeshDrawFlagPixelAnimation : 0u) |
             (draw.velocityFromDepth ? MeshDrawFlagVelocityFromDepth : 0u) |
-            (draw.hitProxySection << EditorPickDrawSectionShift);
+            (draw.hitProxySection << EditorPickDrawSectionShift) |
+            (draw.virtualShadowSlot << virtual_shadow_layout::VirtualShadowMeshDrawShift);
         const MeshDrawConstants constants{draw.instanceOffset, draw.texCoordCount, drawFlags,
                                           draw.vertexInputRecord};
         (void)commands.SetDrawConstants(
@@ -509,9 +515,10 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
         commands.SetIndexBuffer(pass.Buffer(draw.indexBuffer), draw.indexFormat, draw.indexOffset);
         for (uint32 index = 0; index < draw.sectionCount; ++index) {
             if (draw.indirect) {
-                commands.DrawIndexedIndirect(pass.Buffer(draw.indirectArgs),
-                                             static_cast<uint64>(draw.firstArg + index) *
-                                                 sizeof(graphics::DrawIndexedIndirectArguments));
+                commands.DrawIndexedIndirect(
+                    pass.Buffer(draw.indirectArgs),
+                    draw.indirectOffset + static_cast<uint64>(draw.firstArg + index) *
+                                              sizeof(graphics::DrawIndexedIndirectArguments));
             } else {
                 commands.DrawIndexed(draw.sections[index].indexCount, draw.instanceCount,
                                      draw.sections[index].firstIndex);
@@ -607,6 +614,12 @@ uint32 HzbMipCountFor(IntVec2 hzbSize) noexcept {
     return log2 > 1 ? log2 : 1u;
 }
 
+shader::VertexInputTypeId RendererGpu::EditorMeshInputOf(uint32 input) noexcept {
+    return input == 0                    ? StaticMeshVertexInputName.hash
+           : input == EditorTerrainInput ? TerrainVertexInputName.hash
+                                         : DeformedVertexInputOf(input - 1).hash;
+}
+
 RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
                          const RendererGpuDesc& desc) noexcept
     : allocator_(&allocator), renderer_(&renderer), desc_(desc), frameCloth_(allocator),
@@ -624,9 +637,9 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
       globalDistanceFields_(allocator), polyte_(allocator), layeredRadiaSurface_(allocator),
       layeredVisualize_(allocator), polyteViews_(allocator), virtualTextures_(allocator),
       virtualTextureBindings_(allocator), polyteShadowLists_(allocator),
-      polyteViewLists_(allocator), polyteCardLists_(allocator), rayScenes_(allocator),
-      radiaScenes_(allocator), radiaSurfaces_(allocator), radiaLighting_(allocator),
-      radiaWorldProbes_(allocator), radiaTranslucencyProbes_(allocator),
+      polyteViewLists_(allocator), polyteCardLists_(allocator), virtualShadows_(allocator),
+      rayScenes_(allocator), radiaScenes_(allocator), radiaSurfaces_(allocator),
+      radiaLighting_(allocator), radiaWorldProbes_(allocator), radiaTranslucencyProbes_(allocator),
       radiaPlacementCards_(allocator) {
     // VoxelSun 그림자 view는 CPU 그림자 frame이 만든다(36.6e절 BW5e).
     renderer.SetVoxelConeTracingSettings(desc.voxelConeTracing);
@@ -877,7 +890,8 @@ Result<void> RendererGpu::OpenPass(ShaderSet& shaders, const SharedConstantSlotT
                                    const shader::ShaderTypeName& vertexType,
                                    const shader::ShaderTypeName& pixelType,
                                    shader::VertexInputTypeId pixelVertexInput, PassShaders& out,
-                                   shader::VertexInputTypeId vertexInput) noexcept {
+                                   shader::VertexInputTypeId vertexInput,
+                                   const shader::ShaderParameterLayout* passLayout) noexcept {
     auto vertex = shaders.FindEntry(vertexType.hash, vertexInput);
     auto pixel = shaders.FindEntry(pixelType.hash, pixelVertexInput);
     if (!vertex || !pixel) {
@@ -898,13 +912,27 @@ Result<void> RendererGpu::OpenPass(ShaderSet& shaders, const SharedConstantSlotT
         return Result<void>::Failure(slotMap.Error());
     }
 
+    const graphics::PipelineBindingNames names =
+        passLayout == nullptr ? MeshPassBindingNames() : ShadowMaterialBindingNames();
     auto resourceMap = ShaderResourceMap::Build(
-        *allocator_, shader::ShaderParameterLayoutOf<MeshPassParameters>(), stages,
-        MeshPassBindingNames(), &reason, &IsTerrainHeightmapResource);
+        *allocator_, shader::ShaderParameterLayoutOf<MeshPassParameters>(), stages, names, &reason,
+        passLayout == nullptr ? &IsTerrainHeightmapResource : &IsShadowMaterialExternalResource);
     if (!resourceMap) {
         Log::Error(LogRenderer, "Renderer {Type} resource map failed: {Reason}", vertexType.name,
                    reason != nullptr ? reason : "no reason");
         return Result<void>::Failure(resourceMap.Error());
+    }
+
+    out.passMap.Reset();
+    if (passLayout != nullptr) {
+        auto passMap = BuildPassResourceMap(*allocator_, *passLayout, stages, names, &reason);
+        if (!passMap) {
+            Log::Error(LogRenderer, "Renderer {Type} pass resource map failed: {Reason}",
+                       vertexType.name, reason != nullptr ? reason : "no reason");
+            return Result<void>::Failure(passMap.Error());
+        }
+
+        out.passMap = Move(passMap.Value());
     }
 
     auto map = UniquePtr<ShaderResourceMap>::TryMake(*allocator_, Move(resourceMap.Value()));
@@ -2053,32 +2081,26 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     illuminanceMeterStampMissingReported_[1] = false;
     // 편집 hit proxy·선택 깊이 pass(49.4·49.5절 SP-RN2)다. 엔진 집합에 없으면(옛 쿠킹) 편집 view
     // 때 Error 한 번이다.
-    shader::VertexInputTypeId editorInputs[EditorMeshInputCount];
-    editorInputs[0] = StaticMeshVertexInputName.hash;
-    editorInputs[EditorTerrainInput] = TerrainVertexInputName.hash;
-    for (uint32 index = 0; index < DeformedMeshInputCount; ++index) {
-        editorInputs[index + 1] = DeformedVertexInputOf(index).hash;
-    }
-
     for (uint32 input = 0; input < EditorMeshInputCount; ++input) {
-        hitProxyOpen_[input] =
-            OpenPass(shaders, slots, HitProxyVertexType, HitProxyPixelType, editorInputs[input],
-                     hitProxyShaders_[input], editorInputs[input])
-                .IsOk();
+        const shader::VertexInputTypeId vertexInput = EditorMeshInputOf(input);
+        hitProxyOpen_[input] = OpenPass(shaders, slots, HitProxyVertexType, HitProxyPixelType,
+                                        vertexInput, hitProxyShaders_[input], vertexInput)
+                                   .IsOk();
         editorSelectionOpen_[input] =
-            OpenPass(shaders, slots, HitProxyVertexType, EditorSelectionPixelType,
-                     editorInputs[input], editorSelectionShaders_[input], editorInputs[input])
+            OpenPass(shaders, slots, HitProxyVertexType, EditorSelectionPixelType, vertexInput,
+                     editorSelectionShaders_[input], vertexInput)
                 .IsOk();
         // Lightmap Density(Ignis 14.19.3절)는 개발 전용이라 Shipping과 개발 셰이더를 뺀 집합에는
         // 없다. 없는 것이 정상이므로 여기서는 알리지 않고, 보기를 청할 때 Error를 한 번 낸다.
         lightmapDensityOpen_[input] =
-            shaders.FindEntry(LightmapDensityVertexType.hash, editorInputs[input]).IsOk() &&
-            shaders.FindEntry(LightmapDensityPixelType.hash, editorInputs[input]).IsOk() &&
+            shaders.FindEntry(LightmapDensityVertexType.hash, vertexInput).IsOk() &&
+            shaders.FindEntry(LightmapDensityPixelType.hash, vertexInput).IsOk() &&
             OpenPass(shaders, slots, LightmapDensityVertexType, LightmapDensityPixelType,
-                     editorInputs[input], lightmapDensityShaders_[input], editorInputs[input])
+                     vertexInput, lightmapDensityShaders_[input], vertexInput)
                 .IsOk();
     }
 
+    OpenVirtualShadows(shaders, slots);
     hitProxyMissingReported_ = false;
     hitProxyTerrainMissingReported_ = false;
     morphGatherFailureReported_ = false;
@@ -3356,6 +3378,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     polyteViews_.Release(device, retired);
     virtualTextures_.Release(device, retired);
     polyteShadowLists_.Release(device, retired);
+    virtualShadows_.Release(device, retired);
     polyteViewLists_.Release(device, retired);
     polyteCardLists_.Release(device, retired);
     rayScenes_.Release(device, retired);
@@ -3565,6 +3588,7 @@ void RendererGpu::RemoveScene(graphics::Device& device, RenderSceneId scene,
     distanceFields_.RemoveScene(scene, retired);
     globalDistanceFields_.RemoveScene(scene, retired);
     rayScenes_.RemoveScene(scene, retired);
+    virtualShadows_.RemoveScene(device, scene, retired);
     virtualTextures_.RemoveScene(device, scene, retired);
     radiaScenes_.RemoveScene(scene, retired);
     radiaSurfaces_.RemoveScene(scene, retired);
@@ -4460,6 +4484,52 @@ void RendererGpu::DecideMsaaSampleCount(const graphics::Device& device) noexcept
     }
 }
 
+void RendererGpu::SetPositionPassState(graphics::PipelineDesc& state, MeshPass pass,
+                                       graphics::CullMode cull, uint32 sampleCount,
+                                       const CustomDepthStencil& customStencil) const noexcept {
+    const bool shadowDepth = pass == MeshPass::ShadowDepth;
+    const bool virtualShadow = IsVirtualShadowPass(pass);
+    // depth prepass는 깊이 전용이다(색 attachment 없음 — 기본값 RGBA8 하나를 지운다). velocity는
+    // 장면 velocity 하나에 쓰고 깊이를 GreaterEqual로 읽기만 한다(22.9절 RA8).
+    if (pass == MeshPass::Velocity) {
+        state.colorTargetCount = 1;
+        state.colorFormats[0] = sceneVelocityFormat_;
+        state.depthStencil = DepthRead();
+    } else if (shadowDepth) {
+        // 그림자 depth는 보통 Z다(26.6절 — LessEqual·쓰기, atlas 형식).
+        state.colorTargetCount = 0;
+        state.depthStencil = ShadowDepthState();
+    } else if (virtualShadow) {
+        // 가상 그림자의 풀: 붙인 대상이 없고 PS가 풀에 직접 쓴다.
+        state.colorTargetCount = 0;
+        state.depthStencil = graphics::DepthStencilState{};
+    } else if (pass == MeshPass::Wireframe || pass == MeshPass::LightmapDensity) {
+        // 보기 모드 pass(42.5c절 RN6c, Ignis 14.19.3절): 장면 색 하나, 깊이 시험·쓰기다(UE
+        // Wireframe base pass — 따로 지운 깊이에 쓴다).
+        state.colorTargetCount = 1;
+        state.colorFormats[0] = RendererSceneColorFormat;
+        state.depthStencil = DepthReadWrite();
+    } else if (IsEditorMeshPass(pass)) {
+        // 편집 hit proxy(RGBA8 id·섹션)·선택 깊이(R8 선택 코드)다(49.4·49.5절 SP-RN2).
+        SetEditorMeshPassTargets(state, pass);
+    } else {
+        state.colorTargetCount = 0;
+        state.depthStencil = DepthOnlyStateFor(pass, customStencil);
+    }
+
+    state.depthFormat = shadowDepth     ? RendererShadowAtlasFormat
+                        : virtualShadow ? graphics::PixelFormat::Unknown
+                                        : sceneDepthFormat_;
+    state.sampleCount = sampleCount;
+    state.raster = RasterFor(cull);
+    if (pass == MeshPass::Wireframe) {
+        state.raster.fillMode = graphics::FillMode::Wireframe;
+    }
+
+    state.drawConstantBytes = sizeof(MeshDrawConstants);
+    state.bindings = virtualShadow ? ShadowMaterialBindingNames() : MeshPassBindingNames();
+}
+
 Result<graphics::PipelineHandle>
 RendererGpu::PipelineFor(PipelineCache& cache, MeshPass pass, graphics::CullMode cull,
                          uint32 stride, uint32 sampleCount,
@@ -4478,11 +4548,11 @@ RendererGpu::PipelineFor(PipelineCache& cache, MeshPass pass, graphics::CullMode
     attribute.format = graphics::VertexFormat::Float3;
     graphics::VertexStream stream;
     stream.stride = stride;
-    const bool velocity = pass == MeshPass::Velocity;
-    const bool shadowDepth = pass == MeshPass::ShadowDepth;
     // 편집 pass(49.4·49.5절 SP-RN2)는 Static 입력(0) 엔진 셰이더다.
-    const PassShaders& shaders = velocity                      ? velocityShaders_
-                                 : shadowDepth                 ? shadowShaders_
+    const PassShaders& shaders = pass == MeshPass::Velocity      ? velocityShaders_
+                                 : pass == MeshPass::ShadowDepth ? shadowShaders_
+                                 : pass == MeshPass::VirtualShadowDepth
+                                     ? virtualShadowDepthShaders_[0]
                                  : pass == MeshPass::Wireframe ? wireframeShaders_
                                  : IsEditorMeshPass(pass)      ? EditorPassShaders(pass, 0)
                                                                : depthShaders_;
@@ -4492,39 +4562,7 @@ RendererGpu::PipelineFor(PipelineCache& cache, MeshPass pass, graphics::CullMode
     request.pixelEntry = shaders.pixelEntry;
     request.state.layout.attributes = Span<const graphics::VertexAttribute>(&attribute, 1);
     request.state.layout.streams = Span<const graphics::VertexStream>(&stream, 1);
-    // depth prepass는 깊이 전용이다(색 attachment 없음 — 기본값 RGBA8 하나를 지운다). velocity는
-    // 장면 velocity 하나에 쓰고 깊이를 GreaterEqual로 읽기만 한다(22.9절 RA8).
-    if (velocity) {
-        request.state.colorTargetCount = 1;
-        request.state.colorFormats[0] = sceneVelocityFormat_;
-        request.state.depthStencil = DepthRead();
-    } else if (shadowDepth) {
-        // 그림자 depth는 보통 Z다(26.6절 — LessEqual·쓰기, atlas 형식).
-        request.state.colorTargetCount = 0;
-        request.state.depthStencil = ShadowDepthState();
-    } else if (pass == MeshPass::Wireframe) {
-        // 편집 Wireframe(42.5c절 RN6c): 장면 색 하나, 깊이 시험·쓰기다(UE Wireframe base pass —
-        // 따로 지운 깊이에 쓴다).
-        request.state.colorTargetCount = 1;
-        request.state.colorFormats[0] = RendererSceneColorFormat;
-        request.state.depthStencil = DepthReadWrite();
-    } else if (IsEditorMeshPass(pass)) {
-        // 편집 hit proxy(RGBA8 id·섹션)·선택 깊이(R8 선택 코드)다(49.4·49.5절 SP-RN2).
-        SetEditorMeshPassTargets(request.state, pass);
-    } else {
-        request.state.colorTargetCount = 0;
-        request.state.depthStencil = DepthOnlyStateFor(pass, customStencil);
-    }
-
-    request.state.depthFormat = shadowDepth ? RendererShadowAtlasFormat : sceneDepthFormat_;
-    request.state.sampleCount = sampleCount;
-    request.state.raster = RasterFor(cull);
-    if (pass == MeshPass::Wireframe) {
-        request.state.raster.fillMode = graphics::FillMode::Wireframe;
-    }
-
-    request.state.drawConstantBytes = sizeof(MeshDrawConstants);
-    request.state.bindings = MeshPassBindingNames();
+    SetPositionPassState(request.state, pass, cull, sampleCount, customStencil);
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
         Log::Error(LogRenderer, "Renderer {Pass} pipeline could not be created: {Error}",
@@ -4586,8 +4624,6 @@ Result<graphics::PipelineHandle> RendererGpu::VertexInputPositionPipelineFor(
     PipelineCache& cache, MeshPass pass, graphics::CullMode cull,
     const MaterialVertexLayout& layout, uint32 sampleCount, const PassShaders& shaders,
     StringView input, const CustomDepthStencil& customStencil) noexcept {
-    const bool velocity = pass == MeshPass::Velocity;
-    const bool shadowDepth = pass == MeshPass::ShadowDepth;
     GraphicsPipelineRequest request;
     request.set = shaders_;
     request.vertexEntry = shaders.vertexEntry;
@@ -4596,37 +4632,7 @@ Result<graphics::PipelineHandle> RendererGpu::VertexInputPositionPipelineFor(
         Span<const graphics::VertexAttribute>(layout.attributes, layout.attributeCount);
     request.state.layout.streams =
         Span<const graphics::VertexStream>(layout.streams, layout.streamCount);
-    // 정적 위치 전용 pass(PipelineFor)와 같은 타깃·깊이 상태다.
-    if (velocity) {
-        request.state.colorTargetCount = 1;
-        request.state.colorFormats[0] = sceneVelocityFormat_;
-        request.state.depthStencil = DepthRead();
-    } else if (shadowDepth) {
-        request.state.colorTargetCount = 0;
-        request.state.depthStencil = ShadowDepthState();
-    } else if (pass == MeshPass::Wireframe || pass == MeshPass::LightmapDensity) {
-        // 보기 모드 pass(42.5c절 RN6c, Ignis 14.19.3절): 장면 색 하나, 깊이 시험·쓰기다(UE
-        // Wireframe base pass — 따로 지운 깊이에 쓴다).
-        request.state.colorTargetCount = 1;
-        request.state.colorFormats[0] = RendererSceneColorFormat;
-        request.state.depthStencil = DepthReadWrite();
-    } else if (IsEditorMeshPass(pass)) {
-        // 편집 hit proxy(RGBA8 id·섹션)·선택 깊이(R8 선택 코드)다(49.4·49.5절 SP-RN2).
-        SetEditorMeshPassTargets(request.state, pass);
-    } else {
-        request.state.colorTargetCount = 0;
-        request.state.depthStencil = DepthOnlyStateFor(pass, customStencil);
-    }
-
-    request.state.depthFormat = shadowDepth ? RendererShadowAtlasFormat : sceneDepthFormat_;
-    request.state.sampleCount = sampleCount;
-    request.state.raster = RasterFor(cull);
-    if (pass == MeshPass::Wireframe) {
-        request.state.raster.fillMode = graphics::FillMode::Wireframe;
-    }
-
-    request.state.drawConstantBytes = sizeof(MeshDrawConstants);
-    request.state.bindings = MeshPassBindingNames();
+    SetPositionPassState(request.state, pass, cull, sampleCount, customStencil);
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline && !input.IsEmpty()) {
         Log::Error(LogRenderer, "Renderer {Input} {Pass} pipeline could not be created: {Error}",
@@ -5027,30 +5033,16 @@ RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry, ShaderSe
 
     out.passMap.Reset();
     if (passLayout != nullptr) {
-        // 위 지도의 자원은 모두 이 지도의 바깥이다.
-        auto passMap = ShaderResourceMap::Build(
-            *allocator_, *passLayout, stages, names, &reason,
-            [](const shader::ShaderBindingResource&) noexcept { return true; });
+        // 위 지도의 자원은 모두 이 지도의 바깥이다. 풀이 없는 형식의 그림자 셰이더는 그 자원을
+        // 선언하지 않으므로 지도가 없다.
+        auto passMap = BuildPassResourceMap(*allocator_, *passLayout, stages, names, &reason);
         if (!passMap) {
             Log::Error(LogRenderer, "Renderer material pass resource map failed: {Reason}",
                        reason != nullptr ? reason : "no reason");
             return Result<void>::Failure(passMap.Error());
         }
 
-        // 풀이 없는 형식의 그림자 셰이더는 그 자원을 선언하지 않는다.
-        bool used = false;
-        for (usize index = 0; index < passMap.Value().Table().Size(); ++index) {
-            used = used || !passMap.Value().PlacementsOf(index).IsEmpty();
-        }
-
-        if (used) {
-            auto kept = UniquePtr<ShaderResourceMap>::TryMake(*allocator_, Move(passMap.Value()));
-            if (!kept) {
-                return Result<void>::Failure(ErrorCode::OutOfMemory);
-            }
-
-            out.passMap = Move(kept.Value());
-        }
+        out.passMap = Move(passMap.Value());
     }
 
     auto map = UniquePtr<ShaderResourceMap>::TryMake(*allocator_, Move(resourceMap.Value()));
@@ -6945,6 +6937,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         renderer_->Polyte().MarkAvailable();
     }
 
+    if (virtualShadowsReopened_) {
+        virtualShadowsReopened_ = false;
+        renderer_->VirtualShadows().MarkAvailable();
+    }
+
     if (auto prepared = polyte_.Prepare(sceneFrame, renderer_->Polyte()); !prepared) {
         renderer_->Polyte().MarkUnavailable(ErrorCodeName(prepared.Error()));
     }
@@ -7102,6 +7099,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     polyteViews_.BeginFrame(sceneFrame, renderer_->Polyte().Settings());
     polyteShadowLists_.BeginFrame(sceneFrame, PolyteShadowSettingsOf(renderer_->Polyte().Settings(),
                                                                      renderer_->ShadowConfig()));
+    // 가상 그림자의 풀이다(Docs/Design/VirtualShadows 8.1절). 지난 표를 읽는 앞쪽 pass보다 먼저
+    // 연다.
+    VirtualShadowFrameInputs virtualShadowInputs;
+    virtualShadowInputs.scene = scene;
+    virtualShadowInputs.shadows = &renderer_->VirtualShadows();
+    virtualShadowInputs.polyte =
+        PolyteShadowSettingsOf(renderer_->Polyte().Settings(), renderer_->ShadowConfig());
+    virtualShadowInputs.scans = &lightGrid_;
+    if (auto begun = virtualShadows_.BeginFrame(sceneFrame, virtualShadowInputs); !begun) {
+        renderer_->VirtualShadows().MarkUnavailable("page pool", ErrorCodeName(begun.Error()));
+    }
+
     polyteViewLists_.BeginFrame(sceneFrame, renderer_->Polyte().Settings());
     polyteCardLists_.BeginFrame(sceneFrame, renderer_->Polyte().Settings());
     // 반투명 조명 볼륨 history(52.5절 TLV1)는 이번 프레임에 없는 view의 것을 놓는다(다른 view
@@ -8020,6 +8029,35 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         return material != nullptr && !layeredView &&
                GBufferDrawFailure(*material, true, device.Caps().features) != 0;
     };
+    // 메시 묶음의 배열에 섞인 지형 하나(45.2.12절 TNR1d2)를 기록한다. 같은 배열에 넣어 메시와의
+    // 순서를 지킨다. request는 pass의 상태만 채워 온다. 그렸으면 참이다.
+    const auto recordTerrainBatch = [&](MeshPass pass, const InstanceBatch& batch,
+                                        TerrainDrawRequest& request, GraphPassAccesses& accesses,
+                                        Array<GraphTexture>& declared, DrawBatch& draw,
+                                        TerrainDrawOutcome& outcome) noexcept -> Result<bool> {
+        auto section = graph.Arena().TryNew<RenderMeshSection>();
+        if (!section) {
+            return Result<bool>::Failure(section.Error());
+        }
+
+        TerrainDrawItem item;
+        item.row = batch.terrainRow;
+        item.lod = batch.terrainLod;
+        item.material = batch.material;
+        item.pass = pass;
+        item.cull = batch.cull;
+        item.wireframe = batch.terrainWireframe;
+        const bool drawsPage = pass == MeshPass::RuntimeVirtualTexture;
+        request.blockStart = drawsPage ? PackTerrainFixedLod(batch.terrainLod, batch.terrainHeight)
+                                       : batch.terrainLodBlock * terrainLodCells;
+        request.skipUnready = drawsPage;
+        request.viewConstantSamples = viewConstantSamples;
+        request.customStencil =
+            CustomDepthStencil{customDepthWritesStencil, batch.customStencilMask};
+        request.customStencilValue = batch.customStencilValue;
+        return RecordTerrainDraw(terrainDraw, request, item, accesses, declared, draw,
+                                 *section.Value(), outcome);
+    };
     const auto recordDraws =
         [&](MeshPass pass, Span<const InstanceBatch> batches, GraphPassAccesses& accesses,
             bool deferredView = false) noexcept -> Result<Span<const DrawBatch>> {
@@ -8031,15 +8069,34 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         declareMeshInputs(accesses);
         // 그림자 depth와 편집 pass(49.4·49.5절 SP-RN2 — 출력 크기 1표본 대상), custom
         // depth(51.9.5절 PP6b)는 1표본이다.
-        const uint32 passSamples =
-            pass == MeshPass::ShadowDepth || IsEditorMeshPass(pass) || pass == MeshPass::CustomDepth
-                ? 1u
-                : viewSamples;
+        const uint32 passSamples = pass == MeshPass::ShadowDepth || IsVirtualShadowPass(pass) ||
+                                           IsEditorMeshPass(pass) || pass == MeshPass::CustomDepth
+                                       ? 1u
+                                       : viewSamples;
 
         const RenderMeshTable& meshes = renderer_->Meshes();
+        Array<GraphTexture> terrainHeightmaps(*allocator_);
         usize drawCount = 0;
         for (const InstanceBatch& batch : batches) {
             if (deferredView && rejectedInDeferredView(batch.material)) {
+                continue;
+            }
+
+            const uint32 source = static_cast<uint32>(&batch - batches.Data());
+            // 가상 그림자의 지형이다. 다른 pass의 지형은 이 길로 오지 않는다.
+            if (batch.terrainRow != NoTerrainRow) {
+                TerrainDrawRequest request;
+                request.sampleCount = passSamples;
+                TerrainDrawOutcome outcome;
+                auto recorded =
+                    recordTerrainBatch(pass, batch, request, accesses, terrainHeightmaps,
+                                       draws.Value()[drawCount], outcome);
+                if (!recorded) {
+                    return Result<Span<const DrawBatch>>::Failure(recorded.Error());
+                }
+
+                draws.Value()[drawCount].source = source;
+                drawCount += recorded.Value() ? 1u : 0u;
                 continue;
             }
 
@@ -8069,8 +8126,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 DeformedPositionPasses* const passes =
                     editorInput == 0 ? nullptr : &deformedPositions_[editorInput - 1];
                 const bool editorPass = IsEditorMeshPass(pass);
-                const bool positionOpen = densityPass  ? lightmapDensityOpen_[editorInput]
-                                          : editorPass ? EditorPassOpen(pass, editorInput)
+                const bool virtualShadow = pass == MeshPass::VirtualShadowDepth;
+                const bool positionOpen = densityPass     ? lightmapDensityOpen_[editorInput]
+                                          : editorPass    ? EditorPassOpen(pass, editorInput)
+                                          : virtualShadow ? virtualShadowsOpen_
                                           : pass == MeshPass::Wireframe ? passes->isWireframeOpen
                                                                         : passes->isOpen;
                 // 하나라도 없는 집합이면 렌더러가 Lightmap Density view를 Lit으로 바꾸고 알렸다.
@@ -8107,6 +8166,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 const PassShaders& deformedShaders =
                     pass == MeshPass::Velocity      ? passes->velocity
                     : pass == MeshPass::ShadowDepth ? passes->shadow
+                    : virtualShadow                 ? virtualShadowDepthShaders_[editorInput]
                     : pass == MeshPass::Wireframe   ? passes->wireframe
                     : editorPass                    ? EditorPassShaders(pass, editorInput)
                     : densityPass                   ? lightmapDensityShaders_[editorInput]
@@ -8229,6 +8289,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 deformedDraw.vertexInputRecord = SkinRecordOf(batch.skinRow, mesh, batch.section);
                 deformedDraw.slotMap = &deformedShaders.slotMap;
                 deformedDraw.resourceMap = deformedShaders.resourceMap.Get();
+                deformedDraw.passMap = deformedShaders.passMap.Get();
+                deformedDraw.source = source;
                 ++drawCount;
                 continue;
             }
@@ -8288,6 +8350,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             draw.stencilReference = batch.customStencilValue;
             draw.hitProxySection = HitProxySectionValue(pass, batch.section);
             draw.pixelAnimation = IsPixelAnimationVelocity(batch);
+            draw.passMap = pass == MeshPass::VirtualShadowDepth
+                               ? virtualShadowDepthShaders_[0].passMap.Get()
+                               : nullptr;
+            draw.source = source;
         }
 
         return Result<Span<const DrawBatch>>::Success(
@@ -8377,30 +8443,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         const RenderMeshTable& meshes = renderer_->Meshes();
         usize drawCount = 0;
         for (const InstanceBatch& batch : batches) {
-            // 지형 묶음(45.2.12절 TNR1d2)은 지형 기록이 그리기를 만든다. 같은 배열에 넣어 메시와의
-            // 순서를 지킨다.
+            const uint32 source = static_cast<uint32>(&batch - batches.Data());
             if (batch.terrainRow != NoTerrainRow) {
-                auto section = graph.Arena().TryNew<RenderMeshSection>();
-                if (!section) {
-                    return Result<Span<const DrawBatch>>::Failure(section.Error());
-                }
-
-                TerrainDrawItem item;
-                item.row = batch.terrainRow;
-                item.lod = batch.terrainLod;
-                item.material = batch.material;
-                item.pass = pass;
-                item.cull = batch.cull;
-                item.wireframe = batch.terrainWireframe;
                 TerrainDrawRequest terrainRequest;
-                const bool drawsPage = pass == MeshPass::RuntimeVirtualTexture;
-                terrainRequest.blockStart =
-                    drawsPage ? PackTerrainFixedLod(batch.terrainLod, batch.terrainHeight)
-                              : batch.terrainLodBlock * terrainLodCells;
                 terrainRequest.pageTargets = pageTargets;
-                terrainRequest.skipUnready = drawsPage;
-                terrainRequest.sampleCount = drawsPage ? 1u : viewSamples;
-                terrainRequest.viewConstantSamples = viewConstantSamples;
+                terrainRequest.sampleCount =
+                    pass == MeshPass::RuntimeVirtualTexture || IsVirtualShadowPass(pass)
+                        ? 1u
+                        : viewSamples;
                 terrainRequest.gbuffer = gbuffer;
                 terrainRequest.attached = gbufferTargets;
                 terrainRequest.prepass = prepass;
@@ -8412,13 +8462,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                                    translucentResponsivePass &&
                                                    usesResponsiveAA(batch.material);
                 terrainRequest.roughDistortion = distortionRoughPass;
-                terrainRequest.customStencil =
-                    CustomDepthStencil{customDepthWritesStencil, batch.customStencilMask};
-                terrainRequest.customStencilValue = batch.customStencilValue;
                 TerrainDrawOutcome outcome;
-                auto recorded =
-                    RecordTerrainDraw(terrainDraw, terrainRequest, item, accesses, declared,
-                                      draws.Value()[drawCount], *section.Value(), outcome);
+                auto recorded = recordTerrainBatch(pass, batch, terrainRequest, accesses, declared,
+                                                   draws.Value()[drawCount], outcome);
                 if (!recorded) {
                     return Result<Span<const DrawBatch>>::Failure(recorded.Error());
                 }
@@ -8434,6 +8480,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 translucentVolumeDrawn = translucentVolumeDrawn || outcome.translucentVolume;
                 translucencyVolumeMarkIncomplete =
                     translucencyVolumeMarkIncomplete || outcome.translucencyVolumeMarkMissing;
+                draws.Value()[drawCount].source = source;
                 drawCount += recorded.Value() ? 1u : 0u;
                 continue;
             }
@@ -8817,6 +8864,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             draw.instanceOffset = batch.offset;
             draw.instanceCount = batch.count;
             draw.material = bound;
+            draw.source = source;
             if (meshDraw) {
                 draw.indexOffset = mesh->indices.offset;
                 draw.indexFormat = mesh->indices.format;
@@ -9286,6 +9334,126 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 그때 채운 view 0 View 블록의 msaaSampleCount다.
     uint32 viewZeroSamples = 1;
     const ShadowFrame& shadowFrame = renderer_->Shadows();
+    // 가상 그림자의 열린 화면에 보통 메시, 지형, 입자를 그린다(Docs/Design/VirtualShadows 5.5절).
+    const auto addVirtualShadowMeshes = [&](const VirtualShadowViewFrame& view,
+                                            const VirtualShadowPoolTarget& target,
+                                            bool drawMaterials) noexcept -> Result<void> {
+        const Span<const InstanceBatch> batches = view.draws.Draws();
+        if (view.draws.Candidates().IsEmpty()) {
+            return Result<void>::Success();
+        }
+
+        GraphPassAccesses accesses(graph);
+        Array<DrawBatch> recorded(*allocator_);
+        for (usize first = 0; first < batches.Size();) {
+            const usize count = SamePassCount(batches, first);
+            const bool isMaterial = batches[first].pass == MeshPass::ShadowMaterial;
+            const Span<const InstanceBatch> run = batches.Slice(first, count);
+            if (!isMaterial || drawMaterials) {
+                auto draws =
+                    isMaterial ? recordMaterialDraws(MeshPass::VirtualShadowMaterial, run, accesses)
+                               : recordDraws(MeshPass::VirtualShadowDepth, run, accesses);
+                if (!draws) {
+                    return Result<void>::Failure(draws.Error());
+                }
+
+                for (DrawBatch draw : draws.Value()) {
+                    draw.source += static_cast<uint32>(first);
+                    if (auto pushed = recorded.TryPushBack(draw); !pushed) {
+                        return pushed;
+                    }
+                }
+            }
+
+            first += count;
+        }
+
+        // 그리지 못한 묶음도 자리를 갖는다(인덱스 수가 0).
+        auto templates = graph.Arena().TryNewArray<VirtualShadowMeshTemplate>(batches.Size());
+        if (!templates) {
+            return Result<void>::Failure(templates.Error());
+        }
+
+        MakeVirtualShadowTemplates(recorded.View(), batches, templates.Value());
+        auto list = virtualShadows_.AddMeshes(sceneFrame, templates.Value(),
+                                              instanceDataView.Value(), groupViews.groups);
+        if (!list) {
+            return Result<void>::Failure(list.Error());
+        }
+
+        if (recorded.IsEmpty()) {
+            return Result<void>::Success();
+        }
+
+        auto draws = ExpandVirtualShadowDraws(graph.Arena(), recorded.View(), list.Value());
+        auto* const listParameters = graph.AllocateParameters<MeshPassParameters>();
+        auto failures = graph.Arena().TryNew<PassFailures>();
+        if (!draws || listParameters == nullptr || !failures) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        *listParameters = *parameters;
+        listParameters->sceneResources.instanceIndices.view = list.Value().instances;
+        constexpr uint32 Extent = VirtualShadowWindowTexels(VirtualShadowWindowSizeCount - 1);
+        accesses.EmptyTarget({Extent, Extent})
+            .Buffer(list.Value().arguments, graphics::ResourceAccess::IndirectArgs)
+            .BufferView(list.Value().instances, graphics::ResourceAccess::SrvGraphics)
+            .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+            .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+            .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+            .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+            .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
+            .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics);
+        DeclareShadowPool(*target.pool, accesses);
+        MeshPassRecord record{draws.Value(),
+                              *target.bindings,
+                              virtualShadowDepthShaders_[0].slotMap,
+                              virtualShadowDepthShaders_[0].resourceMap.Get(),
+                              listParameters,
+                              *draws.Value()[0].viewport,
+                              *draws.Value()[0].scissor,
+                              failures.Value(),
+                              "virtual shadow pass"};
+        record.shadowPool = target.pool;
+        if (auto added = graph.AddPass(
+                VirtualShadowMeshPassName, GraphPassKind::Raster, GraphPassFlags::None, accesses,
+                [record](GraphPassContext& pass) noexcept { ExecuteMeshPass(pass, record); });
+            !added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        return Result<void>::Success();
+    };
+    // 화면 하나의 가상 그림자다: 페이지를 요청하고, 새 페이지에 그리고, 화면을 닫는다. 실패하면 이
+    // 프레임의 남은 화면도 그리지 않고 다음 프레임부터 그림자 atlas를 쓴다(8.6절).
+    const auto addVirtualShadows = [&](uint32 number, const VirtualShadowViewInputs& inputs,
+                                       bool drawMaterials) noexcept {
+        const VirtualShadowViewFrame& view = renderer_->VirtualShadows().View(number);
+        auto target = virtualShadows_.BeginView(sceneFrame, inputs);
+        const char* stage = "page requests";
+        Result<void> drawn =
+            target ? Result<void>::Success() : Result<void>::Failure(target.Error());
+        if (drawn) {
+            stage = "Polyte draws";
+            drawn = AddVirtualShadowPolyte(sceneFrame, view, polyteScene, drawMaterials,
+                                           *parameters, importedTextures);
+        }
+
+        if (drawn) {
+            stage = "mesh draws";
+            drawn = addVirtualShadowMeshes(view, target.Value(), drawMaterials);
+        }
+
+        if (drawn) {
+            stage = "page merge";
+            drawn = virtualShadows_.EndView(sceneFrame);
+        }
+
+        if (!drawn) {
+            virtualShadows_.Fail();
+            renderer_->VirtualShadows().MarkUnavailable(stage, ErrorCodeName(drawn.Error()));
+        }
+    };
     const auto addShadowGroup = [&](uint32 groupIndex) noexcept -> Result<void> {
         shadowAtlas = GraphTexture{};
         const ShadowViewGroup group = groupIndex < shadowFrame.groups.Size()
@@ -14482,6 +14650,26 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                        !added) {
                 return added;
             }
+        }
+
+        // 가상 그림자(Docs/Design/VirtualShadows 8.2절)다. 화면의 깊이와 GBuffer로 페이지를
+        // 요청하고, 뒤의 조명과 안개가 읽는다.
+        if (const uint32 number = renderer_->VirtualShadows().NumberOf(viewIndex);
+            number != NoVirtualShadow && virtualShadows_.IsDrawing()) {
+            VirtualShadowViewInputs shadowInputs;
+            shadowInputs.view = &view;
+            shadowInputs.bindings = &bindings;
+            shadowInputs.sceneConstants = buffers.sceneConstants.Get();
+            shadowInputs.lightData = lightGridOutput.lightDataView;
+            shadowInputs.lightGrid = lightGridOutput.gridView;
+            if (drawMaterials && deferred) {
+                shadowInputs.depth = depth.Value();
+                shadowInputs.gbufferA = output.gbufferA;
+                shadowInputs.gbufferB = output.gbufferB;
+            }
+
+            shadowInputs.includeCoarseOnly = RayShadowSceneOf(scene, view) == nullptr;
+            addVirtualShadows(number, shadowInputs, drawMaterials);
         }
 
         // 이종 볼륨 그림자 맵(47.5e절 HV6a·HV6b — UE 그림자 depth 렌더링 끝, 조명 앞)이다. Deferred

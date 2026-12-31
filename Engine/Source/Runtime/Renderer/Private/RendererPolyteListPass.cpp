@@ -301,20 +301,17 @@ Result<void> RendererGpu::AssignPolyteListColumns(graphics::Device& device, Poly
 }
 
 Result<void> RendererGpu::RecordPolyteListBins(
-    const SceneGpuFrame& frame, const PolyteListPassInputs& inputs, const PolyteListTile& tile,
+    const SceneGpuFrame& frame, const PolyteListBins& list, const graphics::PipelineDesc& state,
     GraphPassAccesses& accesses, Array<ImportedTexture>& importedTextures,
     Array<GraphTexture>& declared, Span<const polyte_bins::Draw>& out) noexcept {
-    const PolyteListPlan& plan = *inputs.plan;
-    auto draws = frame.graph.Arena().TryNewArray<polyte_bins::Draw>(tile.bins.Size());
+    auto draws = frame.graph.Arena().TryNewArray<polyte_bins::Draw>(list.bins.Size());
     if (!draws) {
         return Result<void>::Failure(draws.Error());
     }
 
-    const graphics::PipelineDesc state = PolyteListPipelineState(
-        inputs.pass, tile, sizeof(MeshDrawConstants), PolyteMeshPassBindingNames());
     usize count = 0;
-    for (const PolyteShadingBin& bin : tile.bins) {
-        const uint32 column = plan.binColumns[bin.number];
+    for (const PolyteShadingBin& bin : list.bins) {
+        const uint32 column = list.binColumns[bin.number];
         MaterialGpu* const material =
             column != 0 ? PrepareMaterial(frame.device, bin.key.material) : nullptr;
         if (material == nullptr) {
@@ -323,11 +320,11 @@ Result<void> RendererGpu::RecordPolyteListBins(
 
         polyte_bins::Draw& draw = draws.Value()[count];
         if (RecordPolyteBinDraw(frame, bin, *material,
-                                PolyteListShadersOf(inputs.pass, *material->polyte), state,
-                                accesses, importedTextures, declared, draw)) {
-            polyte_bins::UseListRow(draw, plan.lists.RowOf(tile.listView, column));
+                                PolyteListShadersOf(list.pass, *material->polyte), state, accesses,
+                                importedTextures, declared, draw)) {
+            polyte_bins::UseListRow(draw, list.lists->RowOf(list.listView, column));
             draw.displaced =
-                inputs.pass != PolyteListPass::RadiaCard && IsPolyteDisplaced(bin.key.material);
+                list.pass != PolyteListPass::RadiaCard && IsPolyteDisplaced(bin.key.material);
             ++count;
         }
     }
@@ -400,7 +397,11 @@ Result<void> RendererGpu::AddPolyteListPass(const SceneGpuFrame& frame,
         record.viewport = tile.viewport;
         record.scissor = tile.scissor;
         record.stencilReference = tile.stencilReference;
-        if (auto recorded = RecordPolyteListBins(frame, inputs, tile, accesses, importedTextures,
+        const PolyteListBins bins{inputs.pass, tile.bins, inputs.plan->binColumns.View(), &lists,
+                                  tile.listView};
+        const graphics::PipelineDesc state = PolyteListPipelineState(
+            inputs.pass, tile, sizeof(MeshDrawConstants), PolyteMeshPassBindingNames());
+        if (auto recorded = RecordPolyteListBins(frame, bins, state, accesses, importedTextures,
                                                  declared, record.materials);
             !recorded) {
             return recorded;

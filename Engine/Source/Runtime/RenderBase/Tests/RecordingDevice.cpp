@@ -1743,7 +1743,8 @@ Result<void> RecordingDevice::CopyBuffer(BufferHandle destination, uint64 destin
     (void)source;
     (void)sourceOffset;
     (void)size;
-    return Result<void>::Failure(ErrorCode::Unsupported);
+    return acceptsBufferCommands_ ? Result<void>::Success()
+                                  : Result<void>::Failure(ErrorCode::Unsupported);
 }
 
 Result<void> RecordingDevice::BuildBottomLevels(Span<const BottomLevelBuild> builds) noexcept {
@@ -1840,7 +1841,8 @@ Result<void> RecordingDevice::ClearWritableBufferView(BufferViewHandle view,
                                                       uint32 value) noexcept {
     (void)view;
     (void)value;
-    return Result<void>::Failure(ErrorCode::Unsupported);
+    return acceptsBufferCommands_ ? Result<void>::Success()
+                                  : Result<void>::Failure(ErrorCode::Unsupported);
 }
 
 void RecordingDevice::Retire(BufferHandle buffer) noexcept {

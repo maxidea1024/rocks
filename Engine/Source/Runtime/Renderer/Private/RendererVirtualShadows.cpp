@@ -61,13 +61,13 @@ void RendererVirtualShadows::SetCaps(const VirtualShadowCaps& caps) noexcept {
     caps_ = caps;
 }
 
-void RendererVirtualShadows::MarkUnavailable(const char* reason) noexcept {
+void RendererVirtualShadows::MarkUnavailable(const char* stage, const char* reason) noexcept {
     if (!unavailable_) {
         unavailable_ = true;
         Log::Error(LogRenderer,
-                   "Virtual shadow maps cannot be drawn ({Reason}); the shadow atlas is used until "
-                   "the engine shaders are opened again or the settings change",
-                   reason);
+                   "Virtual shadow maps cannot be drawn ({Stage}: {Reason}); the shadow atlas is "
+                   "used until the engine shaders are opened again or the settings change",
+                   stage, reason);
     }
 }
 
@@ -77,8 +77,8 @@ Result<void> RendererVirtualShadows::BeginFrame(Span<const RenderViewResult> vie
     if (settings_.enabled && !caps_.supported && !unsupportedReported_) {
         unsupportedReported_ = true;
         Log::Info(LogRenderer, "Virtual shadow maps need a device with 64-bit image atomics and "
-                               "passes without targets (D3D12 or Vulkan); the shadow atlas is used "
-                               "(reported once)");
+                               "passes without targets (D3D12 or Vulkan) and their shaders in the "
+                               "engine shader set; the shadow atlas is used (reported once)");
     }
 
     if (!IsUsable()) {
