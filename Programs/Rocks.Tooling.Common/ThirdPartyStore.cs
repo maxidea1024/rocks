@@ -238,7 +238,7 @@ public static class ThirdPartyStore
             }
             else
             {
-                CopyFromSdk(manifest, host, content, options);
+                await AcquireSdkFilesAsync(manifest, host, partial, content, options, cancellationToken);
             }
 
             IReadOnlyList<string> problems = VerifyFiles(manifest.Name, content, host.Files, checkBlake3: false);
@@ -320,7 +320,7 @@ public static class ThirdPartyStore
     private static async Task DownloadAsync(ThirdPartyArchive archive, string destination, CancellationToken cancellationToken)
     {
         using var client = new HttpClient();
-        using HttpResponseMessage response = await client.GetAsync(archive.Url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        using HttpResponseMessage response = await ConnectAsync(client, archive, cancellationToken);
         if (response.IsSuccessStatusCode)
         {
             await using Stream body = await response.Content.ReadAsStreamAsync(cancellationToken);
@@ -338,6 +338,19 @@ public static class ThirdPartyStore
         }
 
         throw new InvalidOperationException($"download failed: {archive.Url} returned {(int)response.StatusCode}");
+    }
+
+    private static async Task<HttpResponseMessage> ConnectAsync(HttpClient client, ThirdPartyArchive archive, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await client.GetAsync(archive.Url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        }
+        catch (HttpRequestException error)
+        {
+            throw new InvalidOperationException($"download failed: {archive.Url} ({error.Message}). Next: check the network or proxy (HTTPS_PROXY) and run " +
+                $"bootstrap again, or download {archive.FileName} on another computer and pass its directory with --mirror", error);
+        }
     }
 
     /// <summary>
@@ -397,12 +410,19 @@ public static class ThirdPartyStore
 
     private static void CheckDigest(string library, string name, string path, string sha256, long size)
     {
+        if (DigestProblem(library, name, path, sha256, size) is string problem)
+        {
+            throw new InvalidOperationException(problem);
+        }
+    }
+
+    // 파일의 크기와 SHA-256이 고정한 값과 다르면 그 내용이고, 같으면 null이다.
+    private static string? DigestProblem(string library, string name, string path, string sha256, long size)
+    {
         long actualSize = new FileInfo(path).Length;
         string actual = Sha256File(path);
-        if (actualSize != size || actual != sha256)
-        {
-            throw new InvalidOperationException($"{library}: {name} SHA-256/size mismatch (expected {sha256}/{size}, got {actual}/{actualSize}); not installed");
-        }
+        return actualSize == size && actual == sha256 ? null
+            : $"{library}: {name} SHA-256/size mismatch (expected {sha256}/{size}, got {actual}/{actualSize}); not installed";
     }
 
     private static string Sha256File(string path)
@@ -485,14 +505,58 @@ public static class ThirdPartyStore
         }
     }
 
-    private static void CopyFromSdk(ThirdPartyManifest manifest, ThirdPartyHost host, string content, ThirdPartyStoreOptions options)
+    // sdk 출처: 설치한 SDK의 파일이 고정한 것과 같으면 복사하고, 없거나 다르면 고정한 공식 패키지에서 받는다. 같은 버전 번호의 SDK도 설치한 때에 따라 파일이 다르다.
+    private static async Task AcquireSdkFilesAsync(ThirdPartyManifest manifest, ThirdPartyHost host, string partial, string content,
+        ThirdPartyStoreOptions options, CancellationToken cancellationToken)
     {
         ThirdPartySdk sdk = manifest.Binary!.Sdk!;
-        string root = options.WindowsSdkRoot ?? WindowsSdkRoot()
-            ?? throw new InvalidOperationException($"{manifest.Name}: {sdk.Name} {sdk.Version} is not installed");
+        string? root = options.WindowsSdkRoot ?? WindowsSdkRoot();
+        string? problem = InstalledSdkProblem(manifest, host, sdk, root);
+        if (problem is null)
+        {
+            foreach (ThirdPartyHostFile item in host.Files)
+            {
+                string target = Path.Combine(content, item.Path);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.Copy(Path.Combine(root!, item.SdkPath!), target);
+            }
+
+            return;
+        }
+
+        if (sdk.Package is not ThirdPartySdkPackage package)
+        {
+            throw new InvalidOperationException(problem);
+        }
+
+        string downloaded = Path.Combine(partial, "package");
+        Console.WriteLine($"note: {problem}; using the official package {package.Archive.Url} ({package.Archive.Size / 1_000_000} MB) instead");
+        await AcquireAsync(package.Archive, downloaded, options, cancellationToken);
+        CheckDigest(manifest.Name, package.Archive.FileName, downloaded, package.Archive.Sha256, package.Archive.Size);
+        using ZipArchive zip = ZipFile.OpenRead(downloaded);
+        foreach (ThirdPartyHostFile item in host.Files)
+        {
+            string name = $"{package.Root}/{item.SdkPath}";
+            ZipArchiveEntry entry = zip.GetEntry(name)
+                ?? throw new InvalidOperationException($"{manifest.Name}: {package.Archive.FileName} has no {name}");
+            string target = Path.Combine(content, item.Path);
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            entry.ExtractToFile(target);
+            CheckDigest(manifest.Name, name, target, item.Sha256!, item.Size!.Value);
+        }
+    }
+
+    // 설치한 SDK의 파일을 쓸 수 없는 이유다. 쓸 수 있으면 null이다.
+    private static string? InstalledSdkProblem(ThirdPartyManifest manifest, ThirdPartyHost host, ThirdPartySdk sdk, string? root)
+    {
+        if (root is null)
+        {
+            return $"{manifest.Name}: {sdk.Name} {sdk.Version} is not installed";
+        }
+
         if (!Directory.Exists(Path.Combine(root, "Include", sdk.Version)))
         {
-            throw new InvalidOperationException($"{manifest.Name}: {sdk.Name} {sdk.Version} is not installed under {root} (install that pinned version)");
+            return $"{manifest.Name}: {sdk.Name} {sdk.Version} is not installed under {root} (install that pinned version)";
         }
 
         foreach (ThirdPartyHostFile item in host.Files)
@@ -500,14 +564,16 @@ public static class ThirdPartyStore
             string source = Path.Combine(root, item.SdkPath!);
             if (!File.Exists(source))
             {
-                throw new InvalidOperationException($"{manifest.Name}: {source} is missing ({sdk.Name} {sdk.Version})");
+                return $"{manifest.Name}: {source} is missing ({sdk.Name} {sdk.Version})";
             }
 
-            string target = Path.Combine(content, item.Path);
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            File.Copy(source, target);
-            CheckDigest(manifest.Name, item.SdkPath!, target, item.Sha256!, item.Size!.Value);
+            if (DigestProblem(manifest.Name, item.SdkPath!, source, item.Sha256!, item.Size!.Value) is string problem)
+            {
+                return problem;
+            }
         }
+
+        return null;
     }
 
     // Windows SDK 루트: 환경 WindowsSdkDir → 레지스트리 KitsRoot10 → 기본 설치 위치.
