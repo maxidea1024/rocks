@@ -1,5 +1,5 @@
 module "Main"
-compiler "sparks 0.4.0"
+compiler "sparks 0.5.0"
 profile full
 content a1ef285b7ee7338e9ae019d92e8989bfe74accf7c111a85e25b76b054608af34
 interface 8dbf402237dd038dabad24ef2c6d2632a5c6e10f5b7eb6e931576c68ddcc2c8f
@@ -82,7 +82,7 @@ t70 = "x,f64>void"
 t71 = "Actor.Damaged"
 t72 = "Owner"
 t73 = "Damaged"
-t74 = "sparks 0.4.0"
+t74 = "sparks 0.5.0"
 t75 = "Main"
 ref0 = field Hp.Cursor args ">i64"
 ref1 = language NextTick args ">w"

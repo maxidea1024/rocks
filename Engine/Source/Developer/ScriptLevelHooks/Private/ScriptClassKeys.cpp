@@ -149,6 +149,10 @@ Result<bool> ScriptClassKeys::WriteClassKey(NuggetKeyWriter& writer, TypeId type
     for (const usize index : closure) {
         const sparks::BytecodeModule& module = program.Module(index);
         writer.WriteString(ModulePath(module));
+        // 같은 원문도 컴파일러가 바뀌면 다른 코드가 되므로 만든 컴파일러의 버전도 넣는다.
+        writer.WriteString(module.compiler != sparks::NoBytecodeIndex
+                               ? module.String(module.compiler)
+                               : StringView());
         writer.WriteBytes(Span<const uint8>(module.contentHash, sparks::BytecodeHashBytes));
         const Span<const ScriptAssetLiteral> literals = uses_.Literals(index);
         writer.WriteU32(static_cast<uint32>(literals.Size()));

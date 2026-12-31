@@ -1,5 +1,5 @@
 module "Main"
-compiler "sparks 0.4.0"
+compiler "sparks 0.5.0"
 profile full
 content b4cf20665599120d6515b2ef47eff164157b0f99ff664f32bd7bb651b3bf0dca
 interface 76b79e42322334dad29d138f5f9242ec33bcc009b8c311853352fd7b7346ea03
@@ -46,7 +46,7 @@ t38 = "Mid"
 t39 = "Gauge"
 t40 = "x>f32"
 t41 = "Plain"
-t42 = "sparks 0.4.0"
+t42 = "sparks 0.5.0"
 t43 = "Main"
 ref0 = native-base ScriptableComponent.DescribeState args "x,b>s" id 5a7e0000000000000000000000000271 owner 5a7e0000000000000000000000000007
 ref1 = language NextTick args ">w"

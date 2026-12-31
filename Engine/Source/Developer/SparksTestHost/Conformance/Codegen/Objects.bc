@@ -1,5 +1,5 @@
 module "Main"
-compiler "sparks 0.4.0"
+compiler "sparks 0.5.0"
 profile full
 content 96d448765379452a17aedccf64c1d3438d3a8de29f858c800b84ae0cd8b60e8d
 interface b9d0c2b2c62248c13aa278299d8daad01b45500c57337982c102d7d15b1f04f8
@@ -91,7 +91,7 @@ t82 = "x,f64>void"
 t83 = "Actor.Damaged"
 t84 = "Owner"
 t85 = "Damaged"
-t86 = "sparks 0.4.0"
+t86 = "sparks 0.5.0"
 t87 = "Main"
 ref0 = context World
 ref1 = field World.Audio args ">x" id 5a7e0000000000000000000000000161 owner 5a7e0000000000000000000000000010

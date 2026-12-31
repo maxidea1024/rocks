@@ -42,9 +42,10 @@ public:
     Result<void> Build(const ScriptProgram& program, const ScriptAssetLookup* lookup) noexcept;
 
     // type을 정의한 모듈이 있으면 `WriteU32(bytecode 형식 버전)`·`WriteU32(모듈 수)` 뒤 경로 순으로
-    // 모듈마다 `WriteString(경로)`· `WriteBytes(contentHash)`·`WriteU32(에셋 리터럴 수)`·참조 표
-    // 순서의 `WriteGuid(AssetId)`를 쓰고 참, 없으면(Sparks 클래스 아님·Build 전) 거짓이다. 오류:
-    // 할당 실패.
+    // 모듈마다 `WriteString(경로)`·`WriteString(compiler
+    // version)`·`WriteBytes(contentHash)`·`WriteU32(에셋 리터럴 수)`·참조 표 순서의
+    // `WriteGuid(AssetId)`를 쓰고 참, 없으면(Sparks 클래스 아님·Build 전) 거짓이다. 오류: 할당
+    // 실패.
     Result<bool> WriteClassKey(NuggetKeyWriter& writer, TypeId type) const noexcept override;
 
     // 같은 소스에서 다른 코드를 뺀 프로그램의 쓰임을 더한다(Build 뒤 — Build가 비운다). uses는 이

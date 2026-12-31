@@ -1,5 +1,5 @@
 module "Main"
-compiler "sparks 0.4.0"
+compiler "sparks 0.5.0"
 profile full
 content 43f85d7ec35966438af9b29e352c360a259a2e8c8c729b8d7c1c37bd42c9cd42
 interface ad39ca73ab5ef7ee05ebb5ae200b730b46688e7ac9a775e8f25a419cd73120bd
@@ -74,7 +74,7 @@ t67 = "Actor?"
 t68 = ">?<x>"
 t69 = "Lamp.Door"
 t70 = "Lamp.Other"
-t71 = "sparks 0.4.0"
+t71 = "sparks 0.5.0"
 t72 = "Main"
 ref0 = function KeptByAlone #4
 ref1 = function KeptPong #6

@@ -440,7 +440,7 @@ TEST(SparksBytecodeFile_RoundTripIsByteIdentical) {
     CHECK(same);
     StringBuilder<4096> dump(allocator);
     REQUIRE(AppendBytecodeDump(dump, loaded));
-    CHECK(dump.View().StartsWith("module \"Main\"\ncompiler \"sparks 0.4.0\"\nprofile full\n"));
+    CHECK(dump.View().StartsWith("module \"Main\"\ncompiler \"sparks 0.5.0\"\nprofile full\n"));
     CHECK(dump.View().Contains("SWITCH"));
     CHECK(dump.View().Contains("LOADK"));
 }

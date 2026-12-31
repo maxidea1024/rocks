@@ -149,10 +149,12 @@ StringView PathOf(const sparks::BytecodeModule& module) noexcept {
     return module.String(module.path);
 }
 
-// 모듈 하나의 (경로, contentHash, 에셋 리터럴 답) 기록이다(ScriptClassKeys의 기록 모양).
+// 모듈 하나의 (경로, compiler version, contentHash, 에셋 리터럴 답) 기록이다(ScriptClassKeys의 기록
+// 모양).
 void WriteModule(NuggetKeyWriter& writer, const sparks::BytecodeModule& module,
                  Span<const AssetId> literals = {}) noexcept {
     writer.WriteString(PathOf(module));
+    writer.WriteString(module.String(module.compiler));
     writer.WriteBytes(Span<const uint8>(module.contentHash, sparks::BytecodeHashBytes));
     writer.WriteU32(static_cast<uint32>(literals.Size()));
     for (const AssetId& literal : literals) {
