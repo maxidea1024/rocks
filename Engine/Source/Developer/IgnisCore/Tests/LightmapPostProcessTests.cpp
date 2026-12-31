@@ -401,13 +401,19 @@ TEST(LightmapPostProcess_EncodingIsPinned) {
     for (LightmapTexelValue& value : values) {
         const float scale = random.NextFloat01() * 8.0f;
         for (uint32 pair = 0; pair < LightmapCoefficientCount; pair += 2) {
-            value.coefficients[pair] =
-                Vec3(random.NextFloat01(), random.NextFloat01(), 0.5f) * scale;
-            value.coefficients[pair + 1] =
-                Vec3(random.NextFloat01() - 0.5f, random.NextFloat01() - 0.5f, 0.25f);
+            // 인자의 계산 순서는 컴파일러마다 다르므로 하나씩 뽑는다. 상수를 만든 Windows 빌드의
+            // 순서(마지막 인자부터)다.
+            const float green = random.NextFloat01();
+            const float red = random.NextFloat01();
+            value.coefficients[pair] = Vec3(red, green, 0.5f) * scale;
+            const float second = random.NextFloat01() - 0.5f;
+            const float first = random.NextFloat01() - 0.5f;
+            value.coefficients[pair + 1] = Vec3(first, second, 0.25f);
         }
 
-        value.skyOcclusion = Vec3(random.NextFloat01() - 0.5f, 0.125f, random.NextFloat01());
+        const float skyZ = random.NextFloat01();
+        const float skyX = random.NextFloat01() - 0.5f;
+        value.skyOcclusion = Vec3(skyX, 0.125f, skyZ);
         value.mapped = random.NextFloat01() < 0.9f;
     }
 

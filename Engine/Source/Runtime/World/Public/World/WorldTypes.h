@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Assert.h>
+#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Transform.h>
 #include <Core/Memory/SharedPtr.h>
@@ -18,6 +19,8 @@ namespace rocks {
 class World;
 class Actor;
 class Component;
+struct GraphDeferredEvent;
+struct ObjectGraphLimits;
 
 // 같은 재생성 묶음의 옛 → 새 객체(Actor·component)다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md
 // 32.38절·32.63절). 묶음 밖 객체는 그대로 돌려준다.
@@ -250,15 +253,18 @@ struct TickPoint {
 };
 
 // Tick 의존의 출처다. 같은 간선을 여러 출처가 걸 수 있고, 모든 출처가 뗄 때 간선이 없어진다. 엔진이
-// 거는 자동 간선(Attachment·Framework)은 순환을 만들면 걸지 않고 Warning을 남긴다(사용자 간선은
-// CycleDetected로 거부 — Docs/Design/EngineRuntime 15.3절 ERD2).
+// 거는 자동 간선(Attachment·Framework·Target)은 순환을 만들면 걸지 않고 Warning을 남긴다(사용자
+// 간선은 CycleDetected로 거부 — Docs/Design/EngineRuntime 15.3절 ERD2).
 enum class TickEdgeSource : uint8 {
     // AddTickPrerequisite를 부른 사용자 코드다.
     User = 1 << 0,
     // SceneComponent 부착(자식 hook이 부모의 같은 hook 뒤 — UE AttachToComponent).
     Attachment = 1 << 1,
     // 게임 프레임워크(Controller → Pawn 등, Gameplay 모듈).
-    Framework = 1 << 2
+    Framework = 1 << 2,
+    // 움직이는 대상을 읽는 기능이다(대상을 옮기는 것 → 이 Actor를 옮기는 것, Docs/Design/
+    // MotionWarping 2.2절). 대상을 바꿀 때 Framework가 건 같은 간선을 떼지 않도록 나눈다.
+    Target = 1 << 3
 };
 
 // 사용자 등록이 아닌 엔진 단계의 자리다(Docs/Design/EngineRuntime 15.4절 ERD7·ERD102). 한 프레임의
@@ -306,6 +312,13 @@ enum class EngineStage : uint8 {
     // 네트워크 송신 자리다(44.2절 — UE TickFlush). LevelStreaming 뒤, GC 조각 앞이다. 이 콜백은
     // 게임 객체를 만들거나 파괴하지 않는다. 문맥 phase는 PreRender이고 pause 중에도 돈다.
     NetSend,
+    // 네트워크가 고정 스텝을 시작하는 자리다(44.2절). 고정 스텝마다 맨 앞, ScriptFixedResume 앞이고
+    // 문맥은 그 스텝의 것이다. 고정 스텝이 없는 프레임(pause 등)에는 돌지 않는다.
+    NetStepBegin,
+    // 받은 RPC 가운데 시작을 기다린 것을 돌리는 자리다(44.2절 ERD252). 시작 처리 바로 뒤,
+    // CrowdUpdate와 PrePhysics Tick 항목 앞이다. 여기서 Spawn한 Actor는 다음 프레임에 시작한다.
+    // 문맥 phase는 PrePhysics이고 pause 중에도 돈다.
+    NetStarted,
     Count
 };
 
@@ -315,11 +328,11 @@ inline constexpr uint32 EngineStageCount = static_cast<uint32>(EngineStage::Coun
 ROCKS_WORLD_API const char* EngineStageName(EngineStage stage) noexcept;
 
 // 엔진 단계 콜백이다. context.phase는 그 자리의 단계(PrePhysics·Physics·PostPhysics·LateUpdate·
-// PreRender)이고, delta·pause 정보는 그 프레임의 값이다. PhysicsSimulate·ScriptFixedResume만 그
-// 고정 스텝의 값(고정 스텝 길이·스텝 번호)이다. pause 정책은 콜백이 context.paused로
-// 정한다(CameraUpdate는 pause 중 부르지 않고, 고정 스텝 자리는 고정 스텝이 없으면 돌지 않는다).
-// 실패는 그 프레임 Tick의 실패로 돌아가고 WorldStats::engineStageFailures에 센다. 실패해도 뒤
-// 자리는 그대로 돈다.
+// PreRender)이고, delta·pause 정보는 그 프레임의 값이다.
+// NetStepBegin·PhysicsSimulate·ScriptFixedResume만 그 고정 스텝의 값(고정 스텝 길이·스텝 번호)이다.
+// pause 정책은 콜백이 context.paused로 정한다(CameraUpdate는 pause 중 부르지 않고, 고정 스텝 자리는
+// 고정 스텝이 없으면 돌지 않는다). 실패는 그 프레임 Tick의 실패로 돌아가고
+// WorldStats::engineStageFailures에 센다. 실패해도 뒤 자리는 그대로 돈다.
 using EngineStageFunction = Result<void> (*)(World& world, const TickContext& context,
                                              void* user) noexcept;
 
@@ -539,6 +552,13 @@ struct LevelAdoptOptions {
 struct WorldRestoreLoaded {
     void (*function)(void* user) noexcept = nullptr;
     void* user = nullptr;
+    // 선택 — 대상이 아직 되살아나지 않은 이벤트 연결을 모은다(ObjectGraphLoadOptions::
+    // deferredEvents). 여럿을 되살리는 쪽이 모두 되살린 뒤 BindDeferredEvents로 잇는다. null이면
+    // 그런 연결은 버린다.
+    Array<GraphDeferredEvent>* deferredEvents = nullptr;
+    // 선택 — 스냅샷을 쓸 때의 그래프 한도다(ObjectGraphSaveOptions::limits). 기본보다 큰 한도로 쓴
+    // 스냅샷은 같은 한도를 줘야 읽힌다. null이면 기본 한도다. 부르는 동안만 살아 있으면 된다.
+    const ObjectGraphLimits* limits = nullptr;
 };
 
 // 편입 전 본문 Level의 WorldSettings 수리 결과다(World::RepairLevelWorldSettings —

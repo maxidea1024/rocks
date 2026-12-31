@@ -14,6 +14,8 @@
 #include "../Layers/TerrainLayerList.h"
 #include "../Layers/TerrainNewLayerEditing.h"
 #include "../Layers/TerrainPaintLayerEditing.h"
+#include "../ScriptBrush/TerrainScriptBrushEditing.h"
+#include "../ScriptBrush/TerrainScriptBrushList.h"
 #include "../TerrainEditorLog.h"
 #include "../Panel/TerrainEditorPanel.h"
 #include "../Tools/Spline/TerrainSplineDrag.h"
@@ -52,6 +54,8 @@
 #include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainSelection.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
+#include <TerrainEditor/TerrainEditorBrushBindings.h>
+#include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainEditor/TerrainEditorWorldService.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.generated.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
@@ -212,6 +216,11 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
         return made;
     }
 
+    levelDocument_ = &level;
+    if (auto made = MakeScriptBrushes(); !made) {
+        return made;
+    }
+
     auto stroke = UniquePtr<TerrainToolStroke>::TryMake(allocator_, *target_);
     if (!stroke) {
         return Result<void>::Failure(stroke.Error());
@@ -224,7 +233,6 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
     }
 
     brush_ = Move(brush.Value());
-    levelDocument_ = &level;
     if (auto listening = Listen(); !listening) {
         return listening;
     }
@@ -292,6 +300,11 @@ Result<void> TerrainEditMode::Listen() noexcept {
         Delegate<void()>::CreateLambda([this]() noexcept { MarkStale(); }));
     service_.HoleMasks().SetOnDropped(
         Delegate<void()>::CreateLambda([this]() noexcept { MarkStale(); }));
+    if (TerrainEditorMerge* const merge = target_->Merge(); merge != nullptr) {
+        merge->BrushBindings().SetPlaceSource(Delegate<TerrainScriptBrushPlace()>::CreateLambda(
+            [this]() noexcept { return ScriptBrushPlace(); }));
+    }
+
     return Result<void>::Success();
 }
 
@@ -346,6 +359,10 @@ void TerrainEditMode::Stop() noexcept {
             subsystem->Grass().SetPrioritized(false);
         }
 
+        if (TerrainEditorMerge* const merge = target_->Merge(); merge != nullptr) {
+            merge->BrushBindings().SetPlaceSource({});
+        }
+
         target_->ReleaseEditLayers(keptEditLayers_);
         ClearBrush();
         if (TerrainWorldDisplay* display = target_->Display(); display != nullptr) {
@@ -385,6 +402,8 @@ void TerrainEditMode::Stop() noexcept {
     layerList_.Reset();
     newLayers_.Reset();
     layers_.Reset();
+    scriptBrushList_.Reset();
+    scriptBrushes_.Reset();
     editLayerList_.Reset();
     editLayers_.Reset();
     splineDrag_.Reset();
@@ -495,6 +514,7 @@ TerrainTool* TerrainEditMode::ActiveTool() noexcept {
     case TerrainToolKind::ImportExport:
     case TerrainToolKind::Resize:
     case TerrainToolKind::Splines:
+    case TerrainToolKind::ScriptBrush:
     case TerrainToolKind::Sculpt:
     case TerrainToolKind::Erase:
     case TerrainToolKind::Smooth:
@@ -562,6 +582,10 @@ void TerrainEditMode::ChangeTool(TerrainToolKind kind) noexcept {
         LeaveSplines();
     }
 
+    if (kind_ == TerrainToolKind::ScriptBrush && kind != TerrainToolKind::ScriptBrush) {
+        ReleaseScriptBrushes();
+    }
+
     kind_ = kind;
     remembered_[static_cast<usize>(ToolMode())] = kind;
     if (ToolMode() != TerrainToolMode::Manage) {
@@ -593,6 +617,7 @@ void TerrainEditMode::ChangeTool(TerrainToolKind kind) noexcept {
     newNotice_ = {};
     resizeFailed_ = false;
     newLayers_->ForgetNotice();
+    ForgetEditNotices();
     const Optional<TerrainToolPreferences::Values> values =
         UsesBrush() ? ReadValues() : Optional<TerrainToolPreferences::Values>();
     ShowToolDisplay(values ? &*values : nullptr);
@@ -678,6 +703,10 @@ TerrainEditBlock TerrainEditMode::Block() const noexcept {
         return TerrainSplineLayerBlock(*target_);
     }
 
+    if (kind_ == TerrainToolKind::ScriptBrush) {
+        return ScriptBrushBlock();
+    }
+
     if (!UsesBrush()) {
         return TerrainEditBlock::None;
     }
@@ -721,6 +750,7 @@ bool TerrainEditMode::SetTerrain(const Guid& terrainGuid) noexcept {
 
     FinishPress();
     ClearBrush();
+    ForgetEditNotices();
     ChangeTarget(terrainGuid);
     ShowPicked(false);
     RefreshBrush();

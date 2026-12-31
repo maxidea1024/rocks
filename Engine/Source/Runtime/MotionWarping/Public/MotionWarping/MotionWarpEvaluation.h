@@ -19,7 +19,7 @@ namespace rocks {
 
 // input.ranges를 지나는 동안의 root 이동(메시 컴포넌트 공간)을 구간의 설정대로 고쳐 돌려준다. 어느
 // 구간에도 들지 않는 부분은 애니메이션 그대로다. steps는 이벤트의 차례이고, 겹친 구간은 그
-// 차례로 적용한다. steps의 state를 이번 진행의 끝으로 바꾸고 goal을 적는다.
+// 차례로 적용한다. steps의 state를 이번 진행의 끝으로 바꾸고 goal과 changesMotion을 적는다.
 //
 // 막히지 않으면 구간의 끝에서 목표에 닿는다. 이동만 맞추면 경로는 애니메이션의 경로에서 처음
 // 오차보다 멀리 벗어나지 않는다. 역재생하는 범위는 고치지 않는다.
@@ -45,9 +45,19 @@ ROCKS_MOTIONWARPING_API void InterruptMotionWarpWindows(Span<MotionWarpStep> ste
 ROCKS_MOTIONWARPING_API void DisableMotionWarpWindow(Span<MotionWarpStep> steps, uint32 step,
                                                      MotionWarpObserver& observer) noexcept;
 
+// 다음 진행에서 들어설 구간을 미리 끈다. 들어섰다가 벗어날 때까지 켜지지 않고, 시작과 끝을 알리지
+// 않는다. 이미 지나는 중이거나 껐으면 아무 일도 하지 않는다.
+ROCKS_MOTIONWARPING_API void DisableMotionWarpWindowAhead(MotionWarpStep& step) noexcept;
+
 // 앞으로 지나는 범위가 window에 드는지다. WarpRootMotion에 넘길 구간을 고를 때 쓴다.
 ROCKS_MOTIONWARPING_API bool
 PassesMotionWarpWindow(const MotionWarpWindow& window,
+                       Span<const AnimationCompositionRange> ranges) noexcept;
+
+// ranges를 지나는 동안 step의 구간에 새로 들어서는지다. 지나던 구간도 벗어났다가 다시 들어서면
+// 참이다. 예: 섹션을 반복하는 재생이 그 섹션의 구간을 다시 지난다.
+ROCKS_MOTIONWARPING_API bool
+EntersMotionWarpWindow(const MotionWarpStep& step,
                        Span<const AnimationCompositionRange> ranges) noexcept;
 
 } // namespace rocks

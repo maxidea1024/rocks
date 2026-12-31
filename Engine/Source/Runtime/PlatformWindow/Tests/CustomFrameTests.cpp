@@ -172,7 +172,12 @@ TEST(PlatformWindow_RestoredPlacementRoundTrip) {
                         .frame = frame,
                         .centerInWorkArea = true};
         auto window = Window::Create(allocator, desc);
-        REQUIRE(window);
+        if (!window) {
+            // 창 backend가 없거나, macOS에서 Cocoa run loop 없이 도는 시험 실행기다.
+            CHECK(window.Error() == ErrorCode::Unsupported);
+            return;
+        }
+
         auto placed = window.Value()->RestoredPlacement();
         if (!placed && placed.Error() == ErrorCode::Unsupported) {
             return;

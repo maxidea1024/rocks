@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
 #include <Meta/TypeSchema.h>
 #include <Object/TypeLease.h>
@@ -27,6 +28,15 @@ inline StringView NetFieldName(const FieldSchema& field) noexcept {
 
 inline StringView NetEnumeratorName(const EnumeratorSchema& value) noexcept {
     return NetToolName(value.toolName, value.name);
+}
+
+// "Door::Open"을 쓴다. rpc는 type의 RPC 번호다. 클래스는 그 RPC를 선언한 것이다. 파생 타입에서
+// 불러도 이름이 같아야 로그에서 본 이름을 net.rpcs에 넣을 수 있다.
+inline void AppendNetRpcName(StringBuilderBase& out, const TypeLease& type, uint32 rpc) noexcept {
+    const TypeSchema& owner = type.NetRpcOwner(rpc);
+    const FunctionSchema& function = type.NetRpcAt(rpc);
+    out.AppendFormat("{}::{}", NetToolName(owner.toolName, owner.name),
+                     NetToolName(function.toolName, function.name));
 }
 
 } // namespace rocks::net

@@ -108,7 +108,7 @@ public:
 | `flags` | 3.3.2절 |
 
 - 켜져 있는 동안 GameInstance마다 `ActorExtensionSubsystem`에 요청을 넣고 handle을 갖는다. 나중에 시작한 GameInstance에도 넣는다.
-- Standalone과 ListenServer는 양쪽이고, DedicatedServer는 서버, Client는 클라이언트다. 맵을 바꾸면서 모드가 바뀌면 필요한 것만 더하고 뺀다(UE의 새 World 추적과 같다).
+- Standalone은 양쪽이고, DedicatedServer는 서버, Client는 클라이언트다. 맵을 바꾸면서 모드가 바뀌면 필요한 것만 더하고 뺀다(UE의 새 World 추적과 같다).
 - 검사: 빈 클래스, 둘 다 꺼진 항목, 같은 (Actor, 컴포넌트)에 다른 flag는 데이터 검사 오류다.
 
 bundle은 `Client`·`Server` 둘이다. 데이터 에셋의 PrimaryAsset bundle이고, 실행 파일 종류에 맞는 것을 로드한다. 어느 bundle인지는 필드 지정자 `AssetBundles`가 말한다(6.2절).

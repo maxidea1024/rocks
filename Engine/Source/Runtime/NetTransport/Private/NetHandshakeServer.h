@@ -44,14 +44,13 @@ public:
         return key_.PublicKey();
     }
 
-    // Hello 하나를 처리하고 reply에 쓴 응답의 길이를 돌려준다. 0이면 답하지 않는다. expectedBytes는
-    // 그 경로의 Hello 길이다. makeIndex는 쓰이지 않는 번호를 하나 만든다(실패하면 0).
+    // Hello 하나를 처리하고 reply에 쓴 응답의 길이를 돌려준다. 0이면 답하지 않는다. makeIndex는
+    // 쓰이지 않는 번호를 하나 만든다(실패하면 0).
     template <class MakeIndex>
-    usize HandleHello(Span<const uint8> hello, usize expectedBytes, const NetAddress& address,
-                      uint64 nowNs, NetStatBlock& stats, Span<uint8> reply,
-                      MakeIndex&& makeIndex) noexcept {
+    usize HandleHello(Span<const uint8> hello, const NetAddress& address, uint64 nowNs,
+                      NetStatBlock& stats, Span<uint8> reply, MakeIndex&& makeIndex) noexcept {
         NetHalfOpen* accepted = nullptr;
-        const usize early = Screen(hello, expectedBytes, address, nowNs, stats, reply, accepted);
+        const usize early = Screen(hello, address, nowNs, stats, reply, accepted);
         if (accepted == nullptr) {
             return early;
         }
@@ -77,9 +76,8 @@ public:
     }
 
 private:
-    usize Screen(Span<const uint8> hello, usize expectedBytes, const NetAddress& address,
-                 uint64 nowNs, NetStatBlock& stats, Span<uint8> reply,
-                 NetHalfOpen*& accepted) noexcept;
+    usize Screen(Span<const uint8> hello, const NetAddress& address, uint64 nowNs,
+                 NetStatBlock& stats, Span<uint8> reply, NetHalfOpen*& accepted) noexcept;
     usize Accept(NetHalfOpen& entry, Span<const uint8> hello, uint32 localIndex,
                  NetStatBlock& stats, Span<uint8> reply) noexcept;
     usize WriteCookieReply(const NetAddress& address, Span<const uint8> hello,

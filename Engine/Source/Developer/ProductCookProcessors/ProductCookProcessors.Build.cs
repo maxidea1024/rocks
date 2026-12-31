@@ -2,7 +2,7 @@ using Rocks.Build;
 using Rocks.Build.Rules;
 
 // Product asset cook processors (Docs/Design/MeshAnimationAssets section 13.1 item 1, Docs/Design/RocksStrata section 39 STD212): one
-// processor set for the texture, mesh, physics asset, animation, animation graph, sound, wave table, curve table, Plume system, level, prefab and material cook, shared by
+// processor set for the texture, mesh, physics asset, animation, animation graph, sound, wave table, curve table, font, Plume system, level, prefab and material cook, shared by
 // the command-line tool (asset-cook) and the editor asset source host so that both cook with the same processors. The baked lighting
 // data processor (StaticLightingCook — Docs/Design/Ignis section 14.6.9) strips the lightmap textures a target profile does not use, and the game
 // feature data processor (GameFeaturesCook — Docs/Design/ModularGameplay section 6.3) stops the cook of a feature that cannot turn on. The
@@ -20,7 +20,7 @@ public sealed class ProductCookProcessors : EngineModuleRules
 
     // The processor set members and the cook processor table in the public header.
     protected override string[] PublicDependencies =>
-        ["Core", "AbilitiesCook", "AssetCooker", "AnimationGraphTools", "AnimationTools", "AudioTools", "CurveAssetTools", "GameFeaturesCook", "LevelAssetsEditor", "MaterialCook", "MeshComponentCook", "MeshTools", "PlumeCook",
+        ["Core", "AbilitiesCook", "AssetCooker", "AnimationGraphTools", "AnimationTools", "AudioTools", "ControlRigTools", "CurveAssetTools", "FontTools", "GameFeaturesCook", "LevelAssetsEditor", "MaterialCook", "MeshComponentCook", "MeshTools", "PlumeCook",
             "PrefabEditor", "SoundGraphTools", "StaticLightingCook", "Tags", "TerrainMaterial", "TerrainTools", "TextureTools", "UiAssetTools"];
 
     // AssetDatabase: the project layout and its enabled plugins. Projects: the plugin set. SparksDictionaryExport: the order of the Config folders the tag

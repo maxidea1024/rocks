@@ -144,11 +144,14 @@ static_assert(MinDisplacedRatio > OutlierRatio, "a flat image fails the comparis
 constexpr float DisplacedPixels = 1.0f;
 constexpr float DisplacedShadowPixels = 8.0f;
 
-// 원래 삼각형을 그대로 고르는 값과, 잎 다발이 모두 voxel이 되는 값이다. 첫 voxel 단계의 오차
-// 5.2 cm가 이 거리에서 5.3픽셀(1.2배로 놓은 다발은 7.0픽셀)이다. 이보다 작은 값이면 삼각형을
-// 고른다.
+// 원래 삼각형을 그대로 고르는 값과, 잎 다발이 모두 voxel이 되는 값이다. 첫 voxel 단계의 오차는
+// 5.2 cm다. 고를 때는 cluster의 LOD 구(반지름 120–133 cm)에서 가장 가깝고 비스듬한 자리로 재므로 이
+// 거리에서 9.1–10.6픽셀이고, 둘째 단계는 17–19픽셀이다. 첫 단계보다 작은 값이면 삼각형을 고른다.
 constexpr float FinestPixelsPerEdge = 0.01f;
-constexpr float LeavesPixelsPerEdge = 8.0f;
+constexpr float LeavesPixelsPerEdge = 14.0f;
+// 잎 다발을 찍을 카드의 한 변(texel)이다. 카드 180 cm에서 texel 하나가 5.6 cm라 첫 voxel 단계의
+// 오차가 1 texel 안이다. 더 고운 카드에는 삼각형을 찍는다.
+constexpr uint32 LeavesCardResolution = 32;
 // 잎 다발의 voxel과 원본에서 다를 수 있는 폭이다: 덮은 넓이의 비, 평균값, 밝기와 거리의 비다.
 constexpr double LeavesAreaTolerance = 0.15;
 constexpr double LeavesValueTolerance = 0.05;
@@ -230,7 +233,7 @@ bool IsCovered(const PolyteSceneImages& images, usize pixel) noexcept {
 
 const ValueRule& RuleOf(const PolyteSceneRun& run, uint32 value) noexcept {
     if (value == static_cast<uint32>(PolyteSceneValue::Normal) &&
-        run.meshes == PolyteSceneMeshKind::Static) {
+        (run.meshes == PolyteSceneMeshKind::Static || run.meshes == PolyteSceneMeshKind::Coarse)) {
         return StaticNormalRule;
     }
 
@@ -595,6 +598,8 @@ render::RendererSystemSettings PolyteSceneSettings(const PolyteSceneRun& run,
         // 카드 크기 1 cm마다 1 texel이라 카드 하나가 페이지 넷을 쓴다.
         settings.radia.texelDensityScale = 1000.0f;
         settings.radia.maxTexelDensity = 1.0f;
+        settings.radia.fixedResolution =
+            PolyteSceneHasLeaves(run.meshes) ? LeavesCardResolution : 0u;
         settings.radia.dilation = render::RadiaDilation::None;
     }
 
@@ -988,6 +993,10 @@ void CheckPolyteSceneLeaves(const PolyteSceneImages& polyte, const PolyteSceneIm
 
     const bool lit = run.scene == PolyteSceneCase::Shadowed;
     const bool moves = run.scene == PolyteSceneCase::Moving;
+    // 서 있는 그림의 머티리얼은 tangent 공간의 법선을 기울인다. voxel에는 tangent가 없어 아무
+    // 축에나 기울이므로(Docs/Design/Polyte 10.7절) 법선의 평균을 견줄 수 없다. 기울이지 않은 법선은
+    // 같은 잎을 그리는 다른 그림들이 견준다.
+    const bool tilts = run.scene == PolyteSceneCase::Still;
     for (uint32 object = 0; object < PolyteSceneObjects; ++object) {
         const AreaSum(&left)[PartCount] = sums[0][object];
         const AreaSum(&right)[PartCount] = sums[1][object];
@@ -1000,9 +1009,11 @@ void CheckPolyteSceneLeaves(const PolyteSceneImages& polyte, const PolyteSceneIm
 
         check(AreAreasAlike(left[Normal], right[Normal], pixels / LeavesMinArea),
               "scene PY the voxels cover the area of the leaves");
-        for (const Part part : {Normal, Material, BaseColor}) {
-            check(LargestValueDifference(left[part].Mean(), right[part].Mean()) <=
-                      LeavesValueTolerance,
+        static constexpr Part Averages[] = {Normal, Material, BaseColor};
+        for (const Part part : Averages) {
+            check((part == Normal && tilts) ||
+                      LargestValueDifference(left[part].Mean(), right[part].Mean()) <=
+                          LeavesValueTolerance,
                   "scene PY the voxels have the average values of the leaves");
         }
 

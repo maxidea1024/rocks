@@ -48,8 +48,9 @@ public:
     Result<void> Select(const StreamingCellIndex& index, Span<const StreamingSource> sources,
                         Span<const StreamingCellTarget> layerTargets) noexcept;
 
-    // 소스와 무관하게 모든 셀을 층 상태만큼 바란다(WorldStreamingMode::AllCells). 순서는 위치와
-    // 무관한 셀을 고를 때와 같다. 오류는 Select와 같다.
+    // 소스와 무관하게 모든 셀을 층 상태만큼 바란다. 전용 서버의
+    // 방식(WorldStreamingMode::AllCellsWithoutClientOnly)이 쓴다. 순서는 위치와 무관한 셀을 고를
+    // 때와 같다. 오류는 Select와 같다.
     Result<void> SelectAll(const StreamingCellIndex& index,
                            Span<const StreamingCellTarget> layerTargets) noexcept;
 

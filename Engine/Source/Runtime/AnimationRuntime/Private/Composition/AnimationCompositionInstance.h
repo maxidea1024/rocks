@@ -1,5 +1,7 @@
 #pragma once
 
+#include "AnimationCompositionHitPoint.h"
+
 #include <AnimationRuntime/ClipEventDispatch.h>
 #include <AnimationRuntime/ClipEventFilterContext.h>
 #include <AnimationRuntime/ClipEventHit.h>
@@ -181,30 +183,8 @@ public:
     void DropRootMotion(ErrorCode error) noexcept;
 
 private:
-    // 한 위치에서 일어나는 일의 차례다. 시간을 그 위치에서 나눠도 차례가 같다.
-    enum class PointOrder : uint8 {
-        // 그 위치에 닿으면 난다.
-        Reach,
-        // 세그먼트나 반복이 구간 이벤트의 중간에서 끝나거나 시작한다.
-        Cut,
-        // 그 위치를 막 지나면 난다(AnimationCompositionEventHit::afterPosition).
-        Leave
-    };
-
-    struct EventPoint {
-        float position = 0.0f;
-        PointOrder order = PointOrder::Reach;
-
-        bool operator==(const EventPoint&) const noexcept = default;
-
-        // 진행 방향에서 other보다 먼저 닿는지다.
-        bool IsBefore(const EventPoint& other, bool forward) const noexcept {
-            return position == other.position ? order < other.order
-                                              : forward == (position < other.position);
-        }
-    };
-
-    static EventPoint BeginPoint(const AnimationCompositionEventHit& hit) noexcept;
+    using PointOrder = AnimationCompositionHitOrder;
+    using EventPoint = AnimationCompositionHitPoint;
 
     // 진행 중인 즉시 구간 이벤트가 끝나는 자리다.
     struct StateEnd {

@@ -118,7 +118,8 @@ TEST(Engine_ModuleStartProgressReportsModules) {
             uint64 cursor = 0;
             REQUIRE(ProgressHub::Get().Snapshot(snapshot, cursor));
             REQUIRE(snapshot.tasks.Size() == 1);
-            auto resolved = ResolveText(snapshot.tasks[0].DisplayMessage(), TextContextSnapshot::Source());
+            auto resolved =
+                ResolveText(snapshot.tasks[0].DisplayMessage(), TextContextSnapshot::Source());
             REQUIRE(resolved);
             const StringView message = resolved.Value().value.View();
             CHECK(message.StartsWith("Starting module "));

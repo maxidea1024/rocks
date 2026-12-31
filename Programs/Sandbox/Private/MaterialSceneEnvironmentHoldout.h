@@ -36,8 +36,8 @@ enum class EnvironmentHoldoutSceneMode : rocks::uint8 {
 inline constexpr rocks::uint32 EnvironmentHoldoutSceneRunCount = 10;
 inline constexpr rocks::uint32 EnvironmentHoldoutSceneViewCount = 2;
 
-constexpr rocks::uint32 EnvironmentHoldoutSceneModeIndex(
-    EnvironmentHoldoutSceneMode mode) noexcept {
+constexpr rocks::uint32
+EnvironmentHoldoutSceneModeIndex(EnvironmentHoldoutSceneMode mode) noexcept {
     return static_cast<rocks::uint32>(mode);
 }
 

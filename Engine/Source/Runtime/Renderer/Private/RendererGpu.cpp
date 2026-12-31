@@ -110,11 +110,18 @@ TransmittanceBlend MaterialTransmittanceBlend(const material::MaterialShaderTrai
                                 traits.composesTransmittance, formatDualSource);
 }
 
-// 그리기 상수에 싣는 섹션 + 1이다(hit proxy pass만 — 다른 pass는 0, 49.10절 SP-RN2d). 메시 섹션은
-// 65535개까지(MeshSource MeshMaxPolygonGroups)라 16 bit에 든다. 넘는 번호는 섹션 없음(0)이다.
-uint32 HitProxySectionValue(MeshPass pass, uint32 section) noexcept {
-    const bool hitProxy = pass == MeshPass::HitProxy || pass == MeshPass::HitProxyTranslucent;
-    return hitProxy && section < EditorPickMaxSectionValue ? section + 1u : 0u;
+// 그리기 상수에 섹션 + 1과 LOD + 1을 싣는다(hit proxy pass만 — 다른 pass는 0, 49.10절 SP-RN2d).
+// 메시 섹션은 65535개까지(MeshSource MeshMaxPolygonGroups)라 16 bit에 든다. 넘는 번호는 섹션
+// 없음(0)이다.
+void SetHitProxyValues(MeshPass pass, const InstanceBatch& batch, DrawBatch& draw) noexcept {
+    if (pass != MeshPass::HitProxy && pass != MeshPass::HitProxyTranslucent) {
+        draw.hitProxySection = 0;
+        draw.hitProxyLod = 0;
+        return;
+    }
+
+    draw.hitProxySection = batch.section < EditorPickMaxSectionValue ? batch.section + 1u : 0u;
+    draw.hitProxyLod = batch.hitProxyLod;
 }
 
 // 위치 전용·편집 pass의 로그 이름이다.
@@ -497,6 +504,7 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
             (draw.particleIdentity ? MeshDrawFlagParticleIdentity : 0u) |
             (draw.pixelAnimation ? MeshDrawFlagPixelAnimation : 0u) |
             (draw.velocityFromDepth ? MeshDrawFlagVelocityFromDepth : 0u) |
+            (draw.hitProxyLod << EditorPickDrawLodShift) |
             (draw.hitProxySection << EditorPickDrawSectionShift) |
             (draw.virtualShadowSlot << virtual_shadow_layout::VirtualShadowMeshDrawShift);
         const MeshDrawConstants constants{draw.instanceOffset, draw.texCoordCount, drawFlags,
@@ -7114,7 +7122,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     polyteViewLists_.BeginFrame(sceneFrame, renderer_->Polyte().Settings());
-    polyteCardLists_.BeginFrame(sceneFrame, renderer_->Polyte().Settings());
+    polyteCardLists_.BeginFrame(sceneFrame, PolyteCardSettingsOf(renderer_->Polyte().Settings()));
     // 반투명 조명 볼륨 history(52.5절 TLV1)는 이번 프레임에 없는 view의 것을 놓는다(다른 view
     // 이력과 같은 규칙).
     for (usize index = buffers.translucencyLightingVolumeViews.Size(); index > 0; --index) {
@@ -8286,7 +8294,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 deformedDraw.instanceOffset = batch.offset;
                 deformedDraw.instanceCount = batch.count;
                 deformedDraw.stencilReference = batch.customStencilValue;
-                deformedDraw.hitProxySection = HitProxySectionValue(pass, batch.section);
+                SetHitProxyValues(pass, batch, deformedDraw);
                 deformedDraw.pixelAnimation = IsPixelAnimationVelocity(batch);
                 deformedDraw.vertexInputRecord = SkinRecordOf(batch.skinRow, mesh, batch.section);
                 deformedDraw.slotMap = &deformedShaders.slotMap;
@@ -8350,7 +8358,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             draw.instanceOffset = batch.offset;
             draw.instanceCount = batch.count;
             draw.stencilReference = batch.customStencilValue;
-            draw.hitProxySection = HitProxySectionValue(pass, batch.section);
+            SetHitProxyValues(pass, batch, draw);
             draw.pixelAnimation = IsPixelAnimationVelocity(batch);
             draw.passMap = pass == MeshPass::VirtualShadowDepth
                                ? virtualShadowDepthShaders_[0].passMap.Get()
@@ -8901,7 +8909,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 batch.alphaHoldout;
             draw.translucentHoldoutPass =
                 pass == MeshPass::Translucent && translucentBlend == TranslucentBlendPass::Holdout;
-            draw.hitProxySection = HitProxySectionValue(pass, batch.section);
+            SetHitProxyValues(pass, batch, draw);
             draw.vertexInputRecord = particle != nullptr
                                          ? particle->recordElement
                                          : SkinRecordOf(batch.skinRow, mesh, batch.section);
@@ -9519,6 +9527,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                                       cachePlan, retired);
                     !planned) {
                     return planned;
+                }
+
+                RenderScene& shadowed = *renderer_->FindScene(scene);
+                if (auto counted = shadowed.IdleMovables().Count(shadowed, shadowFrame,
+                                                                 cachePlan.modes.View());
+                    !counted) {
+                    return counted;
                 }
             }
 
@@ -15165,6 +15180,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 rayShadow.subsurfaceProfileAtlas = lighting.subsurfaceProfileAtlas;
                 rayShadow.lightData = lighting.lightData;
                 rayShadow.velocity = output.velocity;
+                rayShadow.polyte = &polyteInputs;
+                rayShadow.polyteDrawn = &polyteDrawn;
                 auto rayShadowMask = AddRayShadows(sceneFrame, buffers, scene, view, rayShadow);
                 if (!rayShadowMask) {
                     return Result<void>::Failure(rayShadowMask.Error());
@@ -18976,6 +18993,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         const ViewLensDistortion& distortion = lensDistortion.Value();
+        output.lensDistortionLut = distortion.lut;
 
         // 편집 hit proxy·picking·선택 깊이(49.4·49.5절 SP-RN2 — UE hit proxy pass·
         // EditorSelectionDepth): 출력 크기 대상(1표본)에 jitter 없는 편집 View 블록으로 그린다.
@@ -19536,6 +19554,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                        static_cast<float>(view.view.tanHalfFov[1]));
                 // RCAS 세기와 반투명 앞 장면 색(50.6절 UP2d)이다.
                 post.upscalerSharpness = math::Clamp(view.view.post.upscalerSharpness, 0.0f, 1.0f);
+                post.dlssModel = view.view.post.dlssModel;
                 post.preTranslucencyColor = output.preTranslucencyColor;
                 post.separateTranslucency = defersAfterDof ? afterDofColor : GraphTexture{};
                 // 왜곡하지 않는 프레임에도 준다(앞 프레임의 이력이 왜곡됐을 수 있다).
@@ -19678,6 +19697,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 output.displayColor = targetTexture;
             } else if (display != nullptr &&
                        (!display->swapChain.IsNull() || !display->texture.IsNull())) {
+                if (!display->swapChain.IsNull() && !display->texture.IsNull()) {
+                    Log::Error(LogRenderer,
+                               "Renderer display target has both a swap chain and a texture; "
+                               "give only one. The view is not displayed");
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
                 if (display->format != displayFormat) {
                     Log::Error(LogRenderer,
                                "Renderer display target format {Format} is not the "

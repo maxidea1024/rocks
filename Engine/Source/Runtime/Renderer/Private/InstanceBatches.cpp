@@ -37,7 +37,8 @@ struct BatchEntry {
     // 그 행에서 이 묶음에 들어가는 인스턴스와 그 수다.
     InstanceFacing facing = InstanceFacing::Any;
     uint32 count = 0;
-    // 그 행 그리기 항목 목록 안 번호다(묶음 키를 다시 읽는다).
+    // 그 행의 LOD 순번과, 그 LOD의 그리기 항목 목록 안 번호다(묶음 키를 다시 읽는다).
+    uint32 lod = 0;
     uint32 item = 0;
     // 그 행의 첫 후보 번호(27.4절)다.
     uint32 candidate = 0;
@@ -75,7 +76,8 @@ bool Before(const BatchEntry& left, const BatchEntry& right) noexcept {
                               left.lightmapIndex,
                               left.lightmapGeneration,
                               left.lightmapTexCoordPair,
-                              left.sceneRow};
+                              left.sceneRow,
+                              left.lod};
     const uint32 rightKey[] = {right.meshIndex,
                                right.meshGeneration,
                                right.cull,
@@ -88,7 +90,8 @@ bool Before(const BatchEntry& left, const BatchEntry& right) noexcept {
                                right.lightmapIndex,
                                right.lightmapGeneration,
                                right.lightmapTexCoordPair,
-                               right.sceneRow};
+                               right.sceneRow,
+                               right.lod};
     for (usize index = 0; index < sizeof(leftKey) / sizeof(leftKey[0]); ++index) {
         if (leftKey[index] != rightKey[index]) {
             return leftKey[index] < rightKey[index];
@@ -103,6 +106,11 @@ void ApplyPassKey(MeshPass pass, uint32 passKey, InstanceBatch& batch) noexcept 
     if (pass == MeshPass::CustomDepth) {
         batch.customStencilValue = static_cast<uint8>(passKey & BatchStencilValueMask);
         batch.customStencilMask = static_cast<RenderStencilMask>(passKey >> BatchStencilMaskShift);
+        return;
+    }
+
+    if (pass == MeshPass::HitProxy || pass == MeshPass::HitProxyTranslucent) {
+        batch.hitProxyLod = passKey;
         return;
     }
 
@@ -122,9 +130,11 @@ graphics::CullMode DrawCullOf(const RenderScene& scene, uint32 row, MeshPass pas
     return bothSides ? graphics::CullMode::None : cull;
 }
 
-// 행의 그리기 항목 하나를 컬 방향 part로 그리는 정렬 항목이다. key는 그 행의 item번째 항목이다.
-BatchEntry MakeBatchEntry(const RenderScene& scene, uint32 row, const DrawItemKey& key, usize item,
-                          uint32 passKey, const FacingPart& part, uint32 candidate) noexcept {
+// 행의 그리기 항목 하나를 컬 방향 part로 그리는 정렬 항목이다. key는 그 행에서 순번 lod인 LOD의
+// item번째 항목이다.
+BatchEntry MakeBatchEntry(const RenderScene& scene, uint32 row, const DrawItemKey& key, uint32 lod,
+                          usize item, uint32 passKey, const FacingPart& part,
+                          uint32 candidate) noexcept {
     const uint32 skinRow = scene.Kind(row) == RenderInstanceKind::SkinnedMesh ? row : NoSkinRow;
     const uint32 splineMesh = scene.SplineMesh(row) != nullptr ? 1u : 0u;
     return BatchEntry{key.mesh.slot.index,
@@ -142,6 +152,7 @@ BatchEntry MakeBatchEntry(const RenderScene& scene, uint32 row, const DrawItemKe
                       row,
                       part.facing,
                       part.count,
+                      lod,
                       static_cast<uint32>(item),
                       candidate};
 }
@@ -232,6 +243,8 @@ Result<uint32> AppendTranslucentBatches(
         uint32 row = 0;
         // 지형의 GPU 행이다(다른 행은 RowInstances가 준다).
         uint32 gpuRow = 0;
+        // LOD 순번과 그 LOD의 항목 번호다.
+        uint32 lod = 0;
         uint32 item = 0;
         bool terrain = false;
     };
@@ -246,23 +259,27 @@ Result<uint32> AppendTranslucentBatches(
             continue;
         }
 
-        const Span<const DrawItemKey> items = scene.DrawItems(row);
         const bool particleRow = scene.Kind(row) == RenderInstanceKind::Particles;
         const Vec3d offset = scene.WorldBounds(row).origin - cameraLocation;
         const double distance =
             math::Sqrt(Dot(offset, offset)) + scene.TranslucencySortDistanceOffset(row);
-        for (usize item = 0; item < items.Size(); ++item) {
-            if (items[item].pass != pass ||
-                (particleRow &&
-                 (particles == nullptr ||
-                  (castersOnly && !particles->Draws()[items[item].section].castShadow)))) {
-                continue;
-            }
+        for (RowLods lods(rows, row); !lods.IsDone(); lods.Next()) {
+            const uint32 order = lods.Current().order;
+            const Span<const DrawItemKey> items = scene.LodDrawItems(row, order);
+            for (usize item = 0; item < items.Size(); ++item) {
+                if (items[item].pass != pass ||
+                    (particleRow &&
+                     (particles == nullptr ||
+                      (castersOnly && !particles->Draws()[items[item].section].castShadow)))) {
+                    continue;
+                }
 
-            if (auto added = add(TranslucentEntry{scene.TranslucencySortPriority(row), distance,
-                                                  row, 0, static_cast<uint32>(item), false});
-                !added) {
-                return Result<uint32>::Failure(added.Error());
+                if (auto added =
+                        add(TranslucentEntry{scene.TranslucencySortPriority(row), distance, row, 0,
+                                             order, static_cast<uint32>(item), false});
+                    !added) {
+                    return Result<uint32>::Failure(added.Error());
+                }
             }
         }
     }
@@ -275,9 +292,9 @@ Result<uint32> AppendTranslucentBatches(
         const uint32 row = terrain.items[item].row;
         const TerrainRenderDesc& desc = terrain.table->Desc(row);
         const Vec3d offset = desc.bounds.origin - cameraLocation;
-        if (auto added =
-                add(TranslucentEntry{desc.translucencySortPriority, offset.Length(), row,
-                                     terrain.table->GpuRow(row), static_cast<uint32>(item), true});
+        if (auto added = add(TranslucentEntry{desc.translucencySortPriority, offset.Length(), row,
+                                              terrain.table->GpuRow(row), 0,
+                                              static_cast<uint32>(item), true});
             !added) {
             return Result<uint32>::Failure(added.Error());
         }
@@ -296,7 +313,11 @@ Result<uint32> AppendTranslucentBatches(
             return !left.terrain;
         }
 
-        return left.row != right.row ? left.row < right.row : left.item < right.item;
+        if (left.row != right.row) {
+            return left.row < right.row;
+        }
+
+        return left.lod != right.lod ? left.lod < right.lod : left.item < right.item;
     });
 
     uint32 undrawn = 0;
@@ -354,8 +375,9 @@ Result<uint32> AppendTranslucentBatches(
             continue;
         }
 
-        const DrawItemKey& key = scene.DrawItems(entry.row)[entry.item];
-        const RowInstances drawn(scene, gpuScene, rows.instances, entry.row, 0, false);
+        const DrawItemKey& key = scene.LodDrawItems(entry.row, entry.lod)[entry.item];
+        const RowInstances drawn(scene, gpuScene, rows.instances, entry.row, 0, false,
+                                 RowLods(rows, entry.row).Lod(entry.lod));
         const FacingParts parts = SplitFacing(drawn, DrawCullOf(scene, entry.row, pass, key.cull));
         for (const FacingPart& part : parts.View()) {
             const uint32 count = math::Min(part.count, IndexRoom(indices, maxIndices));
@@ -403,9 +425,11 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
                                      const InstanceScreenSizeLimit* sizeLimit, uint32 hiddenFlags,
                                      ParticleDrawTable* particles, uint32 skippedSectionStates,
                                      bool indirectMeshes) noexcept {
-    ROCKS_ASSERT(!indirectMeshes || (pass == MeshPass::BasePass && skippedSectionStates == 0));
-    const auto itemsOf = [&scene, indirectMeshes](uint32 row) noexcept {
-        return indirectMeshes ? scene.IndirectDrawItems(row) : scene.DrawItems(row);
+    // 간접 메시에는 LOD가 없다.
+    ROCKS_ASSERT(!indirectMeshes ||
+                 (pass == MeshPass::BasePass && skippedSectionStates == 0 && rows.lods == nullptr));
+    const auto itemsOf = [&scene, indirectMeshes](uint32 row, uint32 order) noexcept {
+        return indirectMeshes ? scene.IndirectDrawItems(row) : scene.LodDrawItems(row, order);
     };
     Array<BatchEntry> entries(scratch);
     uint32 nextCandidate = 0;
@@ -413,8 +437,8 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
         // 그리지 않는 행도 번호를 갖는다(후보 목록을 올리는 쪽과 같은 순서다).
         const uint32 candidate = nextCandidate;
         nextCandidate += CandidatesOfRow(scene, rows.instances, row);
-        const RowInstances drawn(scene, gpuScene, rows.instances, row, candidate, movingOnly);
-        if (!drawn.HasRows() || (scene.Flags(row) & hiddenFlags) != 0) {
+        if (!RowInstances(scene, gpuScene, rows.instances, row, candidate, movingOnly).HasRows() ||
+            (scene.Flags(row) & hiddenFlags) != 0) {
             continue;
         }
 
@@ -430,76 +454,89 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
         // 입자 항목의 section은 그리기 번호다. 섹션 상태가 없다.
         const uint32 skippedStates =
             scene.Kind(row) == RenderInstanceKind::Particles ? 0u : skippedSectionStates;
-        const Span<const DrawItemKey> items = itemsOf(row);
-        for (usize item = 0; item < items.Size(); ++item) {
-            const DrawItemKey& key = items[item];
-            if (key.pass != pass ||
-                (skippedStates != 0 &&
-                 (scene.SectionStates(row)[key.section].flags & skippedStates) != 0)) {
-                continue;
-            }
-
-            // decal 수신은 base pass만 나눈다(스텐실 기준 값이 그리기마다 하나 — UE도 primitive마다
-            // 스텐실 기준 값, BasePassRendering.cpp:1856–1888). flag는 묶을 때 읽는다(갱신에 draw
-            // item을 다시 만들지 않는다).
-            // contact shadow 시전(34.2절 RS10e1 — UE proxy CastShadow ∧ bCastContactShadow)도 base
-            // pass만 나눈다(그리기마다 GBuffer per-object 값 하나). holdout(46.5절 HO2)은 base
-            // pass·하늘(53.2절)과 물 pass(46.8절 HO5 — UE 물도 불투명 base pass다)만 나눈다(그리기
-            // flag 하나).
-            const uint32 instanceFlags = scene.Flags(row);
-            uint32 passKey = 0;
-            if (pass == MeshPass::BasePass) {
-                const BasePassDrawState state = BasePassDrawStateOf(instanceFlags);
-                passKey |= state.receivesDecals ? 0u : BatchFlagNoDecals;
-                passKey |= state.castContactShadow ? BatchFlagCastContactShadow : 0u;
-                // 자기 전용 그림자를 받는 표지(53.3절)도 그리기마다 하나다.
-                passKey |= state.selfShadowOnly ? BatchFlagSelfShadowOnly : 0u;
-            }
-
-            const graphics::CullMode cull = DrawCullOf(scene, row, pass, key.cull);
-
-            if (pass == MeshPass::BasePass || pass == MeshPass::Sky ||
-                pass == MeshPass::SingleLayerWater) {
-                passKey |=
-                    (instanceFlags & RenderInstanceAlphaHoldout) != 0 ? BatchFlagAlphaHoldout : 0u;
-            }
-
-            // 스텐실 기준 값은 그리기마다, 쓰기 방식은 파이프라인마다 하나다(51.9.5절 PP6b).
-            if (pass == MeshPass::CustomDepth) {
-                const RenderCustomDepthDesc& customDepth = scene.CustomDepth(row);
-                passKey = customDepth.stencilValue |
-                          (static_cast<uint32>(customDepth.stencilMask) << BatchStencilMaskShift);
-            }
-
-            // 입자(53.13절)는 묶음마다 그리기 하나다. InstanceIndices에 항목을 두지 않는다.
-            if (scene.Kind(row) == RenderInstanceKind::Particles) {
-                if (particles == nullptr) {
+        for (RowLods lods(rows, row); !lods.IsDone(); lods.Next()) {
+            const uint32 order = lods.Current().order;
+            const RowInstances drawn(scene, gpuScene, rows.instances, row, candidate, movingOnly,
+                                     lods.Current());
+            FacingSplitter splitter(drawn);
+            const Span<const DrawItemKey> items = itemsOf(row, order);
+            for (usize item = 0; item < items.Size(); ++item) {
+                const DrawItemKey& key = items[item];
+                if (key.pass != pass ||
+                    (skippedStates != 0 && (scene.LodSectionStates(row, order)[key.section].flags &
+                                            skippedStates) != 0)) {
                     continue;
                 }
 
-                DrawItemKey particleKey = key;
-                particleKey.cull = cull;
-                auto made = MakeParticleBatch(*particles, scene, particleKey);
-                if (!made) {
-                    return Result<uint32>::Failure(made.Error());
+                // decal 수신은 base pass만 나눈다(스텐실 기준 값이 그리기마다 하나 — UE도
+                // primitive마다 스텐실 기준 값, BasePassRendering.cpp:1856–1888). flag는 묶을 때
+                // 읽는다(갱신에 draw item을 다시 만들지 않는다). contact shadow 시전(34.2절 RS10e1
+                // — UE proxy CastShadow ∧ bCastContactShadow)도 base pass만 나눈다(그리기마다
+                // GBuffer per-object 값 하나). holdout(46.5절 HO2)은 base pass·하늘(53.2절)과 물
+                // pass(46.8절 HO5 — UE 물도 불투명 base pass다)만 나눈다(그리기 flag 하나).
+                const uint32 instanceFlags = scene.Flags(row);
+                uint32 passKey = 0;
+                if (pass == MeshPass::BasePass) {
+                    const BasePassDrawState state = BasePassDrawStateOf(instanceFlags);
+                    passKey |= state.receivesDecals ? 0u : BatchFlagNoDecals;
+                    passKey |= state.castContactShadow ? BatchFlagCastContactShadow : 0u;
+                    // 자기 전용 그림자를 받는 표지(53.3절)도 그리기마다 하나다.
+                    passKey |= state.selfShadowOnly ? BatchFlagSelfShadowOnly : 0u;
                 }
 
-                ApplyPassKey(pass, passKey, made.Value());
-                if (made.Value().count != 0) {
-                    if (auto pushed = batches.TryPushBack(made.Value()); !pushed) {
+                const graphics::CullMode cull = DrawCullOf(scene, row, pass, key.cull);
+
+                if (pass == MeshPass::BasePass || pass == MeshPass::Sky ||
+                    pass == MeshPass::SingleLayerWater) {
+                    passKey |= (instanceFlags & RenderInstanceAlphaHoldout) != 0
+                                   ? BatchFlagAlphaHoldout
+                                   : 0u;
+                }
+
+                // 스텐실 기준 값은 그리기마다, 쓰기 방식은 파이프라인마다 하나다(51.9.5절 PP6b).
+                if (pass == MeshPass::CustomDepth) {
+                    const RenderCustomDepthDesc& customDepth = scene.CustomDepth(row);
+                    passKey =
+                        customDepth.stencilValue |
+                        (static_cast<uint32>(customDepth.stencilMask) << BatchStencilMaskShift);
+                }
+
+                // LOD를 고른 행은 어느 LOD의 섹션인지도 내보낸다(49.10절).
+                if ((pass == MeshPass::HitProxy || pass == MeshPass::HitProxyTranslucent) &&
+                    lods.IsSelected()) {
+                    passKey = scene.InstanceLods().Lods(row)[order].lod + 1u;
+                }
+
+                // 입자(53.13절)는 묶음마다 그리기 하나다. InstanceIndices에 항목을 두지 않는다.
+                if (scene.Kind(row) == RenderInstanceKind::Particles) {
+                    if (particles == nullptr) {
+                        continue;
+                    }
+
+                    DrawItemKey particleKey = key;
+                    particleKey.cull = cull;
+                    auto made = MakeParticleBatch(*particles, scene, particleKey);
+                    if (!made) {
+                        return Result<uint32>::Failure(made.Error());
+                    }
+
+                    ApplyPassKey(pass, passKey, made.Value());
+                    if (made.Value().count != 0) {
+                        if (auto pushed = batches.TryPushBack(made.Value()); !pushed) {
+                            return Result<uint32>::Failure(pushed.Error());
+                        }
+                    }
+
+                    continue;
+                }
+
+                const FacingParts parts = splitter.Split(cull);
+                for (const FacingPart& part : parts.View()) {
+                    if (auto pushed = entries.TryPushBack(
+                            MakeBatchEntry(scene, row, key, order, item, passKey, part, candidate));
+                        !pushed) {
                         return Result<uint32>::Failure(pushed.Error());
                     }
-                }
-
-                continue;
-            }
-
-            const FacingParts parts = SplitFacing(drawn, cull);
-            for (const FacingPart& part : parts.View()) {
-                if (auto pushed = entries.TryPushBack(
-                        MakeBatchEntry(scene, row, key, item, passKey, part, candidate));
-                    !pushed) {
-                    return Result<uint32>::Failure(pushed.Error());
                 }
             }
         }
@@ -525,9 +562,10 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
             continue;
         }
 
-        const DrawItemKey& key = itemsOf(entries[begin].sceneRow)[entries[begin].item];
-        if (auto pushed = batches.TryPushBack(MakeInstanceBatch(
-                pass, entries[begin], key, static_cast<uint32>(indices.Size()), left));
+        const BatchEntry& first = entries[begin];
+        const DrawItemKey& key = itemsOf(first.sceneRow, first.lod)[first.item];
+        if (auto pushed = batches.TryPushBack(
+                MakeInstanceBatch(pass, first, key, static_cast<uint32>(indices.Size()), left));
             !pushed) {
             return Result<uint32>::Failure(pushed.Error());
         }
@@ -535,7 +573,8 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
         for (usize index = begin; index < end && left != 0; ++index) {
             const BatchEntry& entry = entries[index];
             const RowInstances drawn(scene, gpuScene, rows.instances, entry.sceneRow,
-                                     entry.candidate, movingOnly);
+                                     entry.candidate, movingOnly,
+                                     RowLods(rows, entry.sceneRow).Lod(entry.lod));
             const uint32 count = math::Min(left, entry.count);
             if (auto appended =
                     drawn.Append(entry.facing, count, candidateGroup, indices, candidates);
@@ -600,7 +639,7 @@ Result<void> BuildShadowRowDraws(const RenderScene& scene, Span<ShadowRowDraws> 
 
                 for (const FacingPart& part : parts.View()) {
                     if (auto pushed = entries.TryPushBack(MakeBatchEntry(
-                            scene, row, key, item, 0, part, static_cast<uint32>(index)));
+                            scene, row, key, 0, item, 0, part, static_cast<uint32>(index)));
                         !pushed) {
                         return pushed;
                     }

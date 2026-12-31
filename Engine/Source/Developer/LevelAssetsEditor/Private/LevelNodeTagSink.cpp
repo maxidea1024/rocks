@@ -60,18 +60,18 @@ Result<void> LevelNodeTagSink::AddDerivedAsset(const DerivedAssetRecipeView& rec
 
 Result<void> LevelNodeTagSink::Insert(StringView key, StringView value, AssetId asset,
                                       StringView indexed) noexcept {
-    // 형식 검사는 WritePackageTags와 같은 규칙이다(한 쌍을 써 보아 판정한다 — AssetTagSink::Add와
-    // 같다).
-    const PackageTagInput one[] = {{key, indexed}};
-    if (auto written = WritePackageTags(tags_.GetAllocator(), one); !written) {
-        return Result<void>::Failure(written.Error());
-    }
-
     const NodeTagSinkKey input{key, value, asset};
     const usize at = algo::LowerBound(tags_.View(), input, NodeTagSinkLess);
     if (at < tags_.Size() && tags_[at].key.View() == key && tags_[at].value.View() == value &&
         tags_[at].asset.asset == asset) {
         return Result<void>::Success();
+    }
+
+    // 형식 검사는 WritePackageTags와 같은 규칙이다(한 쌍을 써 보아 판정한다 — AssetTagSink::Add와
+    // 같다). 이미 있는 태그는 검사를 지난 것이다.
+    const PackageTagInput one[] = {{key, indexed}};
+    if (auto written = WritePackageTags(tags_.GetAllocator(), one); !written) {
+        return Result<void>::Failure(written.Error());
     }
 
     LevelNodeTag tag(tags_.GetAllocator());

@@ -20,9 +20,6 @@
     "Inspector.Asset.ClearToolTip": {
       "source": "Clears the asset set on this field"
     },
-    "Inspector.Asset.Copy": {
-      "source": "Copy"
-    },
     "Inspector.Asset.CopyToolTip": {
       "source": "Copies the asset to the clipboard"
     },
@@ -40,9 +37,6 @@
     },
     "Inspector.Asset.None": {
       "source": "None"
-    },
-    "Inspector.Asset.Paste": {
-      "source": "Paste"
     },
     "Inspector.Asset.PasteToolTip": {
       "source": "Pastes an asset from the clipboard to this field"
@@ -181,6 +175,9 @@
     },
     "Inspector.ComponentTree.True": {
       "source": "True"
+    },
+    "Inspector.Duplicate.Failed": {
+      "source": "The selection could not be duplicated."
     },
     "Inspector.Gallery.GlowName": {
       "source": "Glow"

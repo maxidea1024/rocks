@@ -8,6 +8,7 @@
 #include "OutputLog/OutputLogView.h"
 #include "ProjectSettings/ProjectSettingsView.h"
 #include "TextPage.h"
+#include "WebBrowser/WebBrowserPage.h"
 #include "WebImages/WebImagesPage.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -280,6 +281,10 @@ GalleryRichTextSamples& GalleryWindow::RichText() noexcept {
     return richText_;
 }
 
+const FontAssetSample& GalleryWindow::FontAssets() const noexcept {
+    return fontAssets_;
+}
+
 const TextInputSamples& GalleryWindow::TextInput() const noexcept {
     return widgets_.textInput;
 }
@@ -342,7 +347,7 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create(Span<const WebImageSample> 
         return Fail("colors page", colors);
     }
 
-    auto text = BuildTextPage(context_, richText_);
+    auto text = BuildTextPage(context_, richText_, fontAssets_);
     if (!text) {
         return Fail("text page", text);
     }
@@ -428,6 +433,16 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create(Span<const WebImageSample> 
 
         webImages_ = Move(page.Value());
         result = AddTab(dock, WebImagesTab, webImages_->Root());
+    }
+
+    if (result) {
+        auto browser = WebBrowserPage::Create(context_);
+        if (!browser) {
+            return Fail("web browser page", browser);
+        }
+
+        webBrowser_ = Move(browser.Value());
+        result = AddTab(dock, WebBrowserTab, webBrowser_->Root());
     }
 
     if (result) {

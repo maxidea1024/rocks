@@ -176,6 +176,59 @@ CommandResult OutlinerFolderActions::Delete(const OutlinerEditTarget& target, ui
                               "delete the selection");
 }
 
+CommandResult OutlinerFolderActions::Duplicate(const OutlinerEditTarget& target, uint64 revision,
+                                               Span<const Guid> folders,
+                                               Span<const ObjectHandle> actors, const Vec3d& offset,
+                                               StringView title, LevelDuplicationOutcome& out,
+                                               Array<Guid>& created) noexcept {
+    created.Clear();
+    out.sources.Clear();
+    out.copies.Clear();
+    out.refused.Clear();
+    if (!target.IsValid()) {
+        return OutlinerFolderFailed(target, CommandStatus::Rejected, CommandIssue::UnknownDocument,
+                                    ErrorCode::None);
+    }
+
+    if (folders.IsEmpty()) {
+        return OutlinerFolderFailed(target, CommandStatus::Rejected, CommandIssue::NoTargets,
+                                    ErrorCode::None);
+    }
+
+    const CommandResult begun = BeginFolderScope(target, revision, title);
+    if (!begun.IsSuccess()) {
+        return begun;
+    }
+
+    CommandResult last = begun;
+    if (!actors.IsEmpty()) {
+        last = LevelDuplication::Run(target, actors, offset, out);
+        // 모두 복제할 수 없는 Actor면 폴더만 복제한다. 까닭은 out.refused에 있다.
+        if (last.issue == CommandIssue::NoTargets && !out.refused.IsEmpty()) {
+            last = begun;
+        }
+    }
+
+    if (last.IsSuccess() && out.copies.IsEmpty()) {
+        last = OutlinerActions::Select(target, {});
+    }
+
+    if (last.IsSuccess()) {
+        last = ActorFolders::Duplicate(FolderTargetOf(target), target.document->Revision(), folders,
+                                       out.copies.View(), created);
+    }
+
+    last = FinishCommandScope(*target.commands, target.document->Id(), begun.transactionId, last,
+                              "duplicate the folders");
+    if (!last.IsSuccess()) {
+        out.sources.Clear();
+        out.copies.Clear();
+        created.Clear();
+    }
+
+    return last;
+}
+
 CommandResult OutlinerFolderActions::SetCurrent(const OutlinerEditTarget& target, uint64 revision,
                                                 const Guid& folder) noexcept {
     return ActorFolders::SetCurrent(FolderTargetOf(target), revision, folder);

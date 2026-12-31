@@ -63,10 +63,11 @@ struct CompositionBench : AssetEditsScene {
         return section;
     }
 
-    bool FillComposition(AnimationComposition& target) noexcept {
+    // id는 target의 에셋이다.
+    bool FillComposition(AnimationComposition& target, uint64 id = CompositionId) noexcept {
         ObjectRegistry& registry = Packages().Registry();
         const ObjectAccessContext access = Packages().Access();
-        const ObjectHandle self = Asset(CompositionId);
+        const ObjectHandle self = Asset(id);
         AnimationCompositionSlotTrack base(target.slotTracks.GetAllocator());
         AnimationCompositionSlotTrack upper(target.slotTracks.GetAllocator());
         base.slot = N("DefaultSlot");

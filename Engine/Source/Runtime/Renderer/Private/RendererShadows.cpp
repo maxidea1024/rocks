@@ -3,6 +3,7 @@
 
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Hash/TypeHash.h>
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/InstanceVisibility.h>
 #include <Renderer/Renderer.h>
@@ -95,10 +96,6 @@ bool AnyViewDrawsPolyte(Span<const RenderViewResult> views) noexcept {
     return false;
 }
 
-bool ShadowCasterOftenMoving(const RenderScene& scene, uint32 row) noexcept {
-    return (scene.Flags(row) & RenderInstanceMovable) != 0 || ShadowCasterDeforms(scene, row);
-}
-
 bool ShadowCasterDeforms(const RenderScene& scene, uint32 row) noexcept {
     if (scene.WorldOffsetActive(row)) {
         return true;
@@ -110,6 +107,14 @@ bool ShadowCasterDeforms(const RenderScene& scene, uint32 row) noexcept {
     return group != nullptr ? DependsOnViewDistance(group->Values())
                             : scene.Kind(row) != RenderInstanceKind::StaticMesh &&
                                   scene.Kind(row) != RenderInstanceKind::SplineMesh;
+}
+
+bool ShadowCasterOftenMoving(const RenderScene& scene, uint32 row) noexcept {
+    return (scene.Flags(row) & RenderInstanceMovable) != 0 || ShadowCasterDeforms(scene, row);
+}
+
+bool ShadowCasterMovableOnly(const RenderScene& scene, uint32 row) noexcept {
+    return (scene.Flags(row) & RenderInstanceMovable) != 0 && !ShadowCasterDeforms(scene, row);
 }
 
 bool ShadowCasterInDrawDistance(const Vec3d& origin, const DrawDistanceRange& range,
@@ -367,6 +372,45 @@ Result<void> Renderer::BuildVirtualShadows(const RenderScene& scene, const Polyt
     return virtualShadows_.Build(inputs);
 }
 
+Result<void> Renderer::SelectSharedShadowLods(const RenderScene& scene) noexcept {
+    const ShadowViewGroup& group = shadows_.groups[0];
+    if (group.viewCount < 2 || group.shadowCount == 0) {
+        shadows_.instanceLods.Clear();
+        return Result<void>::Success();
+    }
+
+    Array<InstanceLodCamera> cameras(*allocator_);
+    uint64 key = 0;
+    for (const RenderViewResult& result : Views().Slice(group.firstView, group.viewCount)) {
+        const RenderView& view = result.view;
+        if (auto pushed = cameras.TryPushBack(InstanceLodCamera::Of(
+                view.cameraLocation, view.viewToClip, view.lodDistanceFactor));
+            !pushed) {
+            return pushed;
+        }
+
+        key = HashCombine(HashCombine(key, view.id.slot.index), view.id.slot.generation);
+    }
+
+    return shadows_.instanceLods.Select(scene, cameras.View(), key, scene.LastFrame(), *scheduler_,
+                                        *allocator_);
+}
+
+const InstanceLodSelection* Renderer::GroupShadowLods(const ShadowViewGroup& group) const noexcept {
+    return group.viewCount > 1 ? &shadows_.instanceLods : &views_[group.firstView].instanceLods;
+}
+
+const InstanceLodSelection* Renderer::ShadowLodsOf(const ShadowViewSetup& setup) const noexcept {
+    switch (setup.kind) {
+    case ShadowViewKind::VoxelSun:
+        return nullptr;
+    case ShadowViewKind::Cascade:
+        return &views_[setup.contextView].instanceLods;
+    default:
+        return GroupShadowLods(shadows_.groups[setup.group]);
+    }
+}
+
 Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gpuScene) noexcept {
     shadows_.views.Clear();
     shadows_.batches.Clear();
@@ -375,6 +419,7 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
     shadows_.terrainDraws.Clear();
     shadows_.polyteCasters.Clear();
     shadows_.polyteBins.Clear();
+    shadows_.idleMovables.Clear();
     shadows_.groups.Clear();
     shadows_.atlas = ShadowAtlasStats{};
     shadows_.droppedDirectional = 0;
@@ -436,6 +481,9 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
     }
 
     shadows_.atlas = shadows_.groups[0].atlas;
+    if (auto selected = SelectSharedShadowLods(scene); !selected) {
+        return selected;
+    }
 
     // caster 판정과 묶음(26.5절): 그림자를 드리우는 행만 한 번 모으고(숨은 caster도 — Visible은
     // 보지 않는다, 26.7절), point 광원은 반경 구로 한 번 거른 집합을 면 여섯이 같이 쓴다. 공간
@@ -553,7 +601,8 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
         // view 상한은 묶음마다 센다(culling이 묶음마다 한 번이다).
         const bool usePolyte = index - distanceGroup.firstShadow < MaxPolyteShadowViews &&
                                AnyViewDrawsPolyte(shadowViews);
-        if (auto begun = casters.Begin(split, usePolyte); !begun) {
+        const InstanceLodSelection* const lods = ShadowLodsOf(setup);
+        if (auto begun = casters.Begin(split, usePolyte, lods); !begun) {
             return begun;
         }
 
@@ -562,6 +611,12 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
         const bool terrainPolyte =
             usePolyte && terrainSettings_.allowShadows && setup.kind != ShadowViewKind::VoxelSun;
 
+        // directional은 카메라가 움직이면 정적 물체도 다시 그리므로 세지 않는다(43.5h절).
+        const IdleMovableShadows& idle = scene.IdleMovables();
+        const bool countsIdle = idle.IsCounting() && split &&
+                                setup.kind != ShadowViewKind::Cascade &&
+                                lights.Desc(setup.lightRow).inGameScene;
+        range.idleMovableOffset = static_cast<uint32>(shadows_.idleMovables.Size());
         range.staticCasterOffset = static_cast<uint32>(shadows_.staticCasters.Size());
         // 물체별 그림자는 그 물체만 그린다(53.3절). 물체가 받는 정적 그림자는 구운 물체들을 그린다.
         if (setup.kind == ShadowViewKind::Object && setup.casters != ShadowCasterSet::Baked) {
@@ -593,7 +648,18 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
             if (auto added = casters.Add(row, shadows_.staticCasters); !added) {
                 return added;
             }
+
+            // GPU 행을 기다리는 물체는 Static이어도 움직임 몫에 있다.
+            if (countsIdle && idle.IsIdle(scene.ShapeFrame(row)) &&
+                ShadowCasterMovableOnly(scene, row) && polyteRows.HasAllGpuRows(row)) {
+                if (auto pushed = shadows_.idleMovables.TryPushBack(row); !pushed) {
+                    return pushed;
+                }
+            }
         }
+
+        range.idleMovableCount =
+            static_cast<uint32>(shadows_.idleMovables.Size()) - range.idleMovableOffset;
 
         // 묶음은 이 그림자에 닿는 chunk만 그린다(55.5절).
         const auto select = [&](Span<const uint32> rows, VisibleInstances& out) noexcept {
@@ -634,8 +700,8 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
         const auto append = [&](MeshPass pass, uint32& offset, uint32& count,
                                 uint32& staticCount) noexcept -> Result<void> {
             offset = static_cast<uint32>(shadows_.batches.Size());
-            const DrawRows parts[] = {DrawRows(casters.Meshes(false), &casterInstances[0]),
-                                      DrawRows(casters.Meshes(true), &casterInstances[1])};
+            const DrawRows parts[] = {DrawRows(casters.Meshes(false), &casterInstances[0], lods),
+                                      DrawRows(casters.Meshes(true), &casterInstances[1], lods)};
             for (usize part = 0; part < 2; ++part) {
                 auto appended =
                     AppendInstanceBatches(scene, gpuScene, parts[part], pass, maxInstanceIndices_,

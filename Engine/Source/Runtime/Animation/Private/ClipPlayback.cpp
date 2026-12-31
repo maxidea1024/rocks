@@ -1,5 +1,6 @@
 #include "AnimationInternal.h"
 
+#include <Animation/ClipAttributes.h>
 #include <Platform/FloatingPointEnvironment.h>
 #include <Platform/Memory.h>
 
@@ -114,6 +115,34 @@ bool IsVirtualBone(const Skeleton& skeleton, Name name) noexcept {
     return false;
 }
 
+// 스켈레톤에 있는 본의 속성을 이어지는 같은 값을 줄여 out에 넣는다. 없는 본의 것은 빼고 알린다.
+Result<void> BuildAttributes(Span<const ClipAttributeTrack> attributes, const Skeleton& skeleton,
+                             Array<ClipPlaybackAttribute>& out,
+                             Array<ClipDiagnostic>& warnings) noexcept {
+    for (uint32 index = 0; index < attributes.Size(); ++index) {
+        const Name bone = attributes[index].bone;
+        if (FindBoneIndex(skeleton.bones, bone) == NoParentBone && !IsVirtualBone(skeleton, bone)) {
+            ClipDiagnostic warning;
+            warning.code = AssetDiagnosticCode::UnknownBoneTrack;
+            warning.issue = ClipIssue::UnknownAttributeBone;
+            warning.index = index;
+            if (auto pushed = warnings.TryPushBack(warning); !pushed) {
+                return pushed;
+            }
+
+            continue;
+        }
+
+        if (auto read = ReadClipPlaybackAttributes(attributes.Slice(index, 1), out); !read) {
+            return read;
+        }
+
+        FoldClipAttributeKeys(out[out.Size() - 1]);
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> BuildInEnvironment(const ClipBuildInput& input, ClipPlayback& out,
                                 ClipBuildReport& report, ClipDiagnostic* failure) noexcept {
     const ClipSource& source = *input.source;
@@ -164,7 +193,11 @@ Result<void> BuildInEnvironment(const ClipBuildInput& input, ClipPlayback& out,
         report.skippedTransformCurves += curve.disabled ? 0 : 1;
     }
 
-    return CopyClipCurves(input.curves, out.curves);
+    if (auto copied = CopyClipCurves(input.curves, out.curves); !copied) {
+        return copied;
+    }
+
+    return BuildAttributes(input.attributes, *input.skeleton, out.attributes, report.warnings);
 }
 
 struct BuildJob {
@@ -271,6 +304,12 @@ Result<void> StoreClipPlayback(const ClipPlayback& playback, MemoryBulkSource& b
         return copied;
     }
 
+    Array<ClipAttributeTrack> attributes(allocator);
+    if (auto copied = WriteClipPlaybackAttributes(playback.attributes.View(), attributes);
+        !copied) {
+        return copied;
+    }
+
     auto ref = bulk.Add(Move(writer.Bytes()));
     if (!ref) {
         return Result<void>::Failure(ref.Error());
@@ -281,6 +320,7 @@ Result<void> StoreClipPlayback(const ClipPlayback& playback, MemoryBulkSource& b
     data.trackToBone = Move(trackToBone);
     data.tracks = ref.Value();
     data.curves = Move(curves);
+    data.attributes = Move(attributes);
     return Result<void>::Success();
 }
 
@@ -357,16 +397,32 @@ Result<void> DecodePlaybackTrack(animation_detail::ClipByteReader& reader, uint3
                           : CorruptPlayback(failure, ClipIssue::NonFiniteKey, index);
 }
 
+// 저장한 속성을 보고 옮긴다. 어긴 규칙은 손상이다.
+Result<void> LoadAttributes(const ClipPlaybackData& data, ClipPlayback& out,
+                            ClipDiagnostic* failure) noexcept {
+    ClipDiagnostic broken;
+    if (auto valid = ValidateClipAttributes(data.attributes.View(), out.Length(), &broken);
+        !valid) {
+        return CorruptPlayback(failure, broken.issue, broken.index, broken.related);
+    }
+
+    return ReadClipPlaybackAttributes(data.attributes.View(), out.attributes);
+}
+
 } // namespace
+
+Result<void> CopyClipCurve(const ClipCurve& from, ClipCurve& to) noexcept {
+    to.name = from.name;
+    to.editable = from.editable;
+    to.metadata = from.metadata;
+    to.disabled = from.disabled;
+    return to.curve.TryCopyFrom(from.curve);
+}
 
 Result<void> CopyClipCurves(Span<const ClipCurve> curves, Array<ClipCurve>& out) noexcept {
     for (const ClipCurve& curve : curves) {
         ClipCurve copy(out.GetAllocator());
-        copy.name = curve.name;
-        copy.editable = curve.editable;
-        copy.metadata = curve.metadata;
-        copy.disabled = curve.disabled;
-        if (auto copied = copy.curve.TryCopyFrom(curve.curve); !copied) {
+        if (auto copied = CopyClipCurve(curve, copy); !copied) {
             return copied;
         }
 
@@ -429,6 +485,10 @@ Result<void> LoadClipPlayback(const ClipPlaybackData& data, const Package& packa
 
     if (auto copied = CopyClipCurves(data.curves.View(), loaded.curves); !copied) {
         return copied;
+    }
+
+    if (auto read = LoadAttributes(data, loaded, failure); !read) {
+        return read;
     }
 
     out = Move(loaded);

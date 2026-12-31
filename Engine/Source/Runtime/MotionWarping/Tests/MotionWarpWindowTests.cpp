@@ -178,6 +178,76 @@ TEST(MotionWarp_DisabledWindowsStayOffUntilTheyEnd) {
     CHECK(scene.events.IsDone() && step.state.phase == MotionWarpWindowPhase::Waiting);
 }
 
+// 새로 들어서는 구간만 끈 채로 지난다. 시작과 끝을 알리지 않고, 벗어날 때까지 켜지지 않는다.
+TEST(MotionWarp_DisabledEntry) {
+    SystemAllocator allocator;
+    const MotionWarpEventSettings settings = MoveSettings(allocator);
+    Scene scene;
+    AddWalk(scene.animation);
+    MotionWarpStep& step = scene.AddWindow(0.2f, 0.6f, settings, Vec3d(200.0, 0.0, 0.0));
+    (void)scene.Play(0.1f, 0.3f);
+    CHECK(scene.events.Began(0));
+    step.target.disablesEntry = true;
+    (void)scene.Play(0.3f, 0.5f);
+    CHECK(step.changesMotion && step.state.phase == MotionWarpWindowPhase::Active);
+
+    const AnimationCompositionRange again[] = {Range(0.5f, 0.7f), Range(0.1f, 0.4f)};
+    (void)scene.PlayRanges(Span<const AnimationCompositionRange>(again));
+    CHECK(scene.events.Ended(0, MotionWarpWindowEnd::Reached) && scene.events.IsDone() &&
+          step.state.phase == MotionWarpWindowPhase::Disabled);
+    step.target.disablesEntry = false;
+    (void)scene.Play(0.4f, 0.5f);
+    CHECK(!step.changesMotion && step.state.phase == MotionWarpWindowPhase::Disabled);
+    (void)scene.Play(0.5f, 0.7f);
+    CHECK(scene.events.IsDone() && step.state.phase == MotionWarpWindowPhase::Waiting);
+    (void)scene.Play(0.1f, 0.3f);
+    CHECK(scene.events.Began(0));
+}
+
+// 구간이 움직임을 정했는지를 알린다. 꺼진 구간은 범위가 여럿이어도, 벗어났다가 다시 들어와 켜지지
+// 않았으면 정하지 않는다.
+TEST(MotionWarp_ReportsWhetherWindowsChangedTheMotion) {
+    SystemAllocator allocator;
+    const MotionWarpEventSettings settings = MoveSettings(allocator);
+    const RootMotionScaleEventSettings scale;
+    const auto changes = [&](float begin, float end, auto&& prepare) noexcept {
+        Scene scene;
+        AddWalk(scene.animation);
+        MotionWarpStep& step = scene.AddWindow(0.2f, 0.6f, settings, Vec3d(200.0, 0.0, 0.0));
+        prepare(step);
+        (void)scene.Play(begin, end);
+        return step.changesMotion;
+    };
+    const auto keep = [](MotionWarpStep&) noexcept {};
+    CHECK(changes(0.1f, 0.3f, keep) && changes(0.3f, 0.4f, keep) && changes(0.1f, 0.7f, keep));
+    CHECK(!changes(0.0f, 0.2f, keep) && !changes(0.6f, 0.7f, keep) && !changes(0.5f, 0.3f, keep));
+    CHECK(!changes(0.1f, 0.3f, [](MotionWarpStep& step) noexcept { step.target.exists = false; }));
+    CHECK(!changes(0.1f, 0.3f, [](MotionWarpStep& step) noexcept {
+        step.target.mode = MotionWarpTargetMode::KeepAnimation;
+    }));
+    CHECK(changes(0.1f, 0.3f, [](MotionWarpStep& step) noexcept {
+        step.target.mode = MotionWarpTargetMode::Hold;
+    }));
+    CHECK(changes(0.1f, 0.3f, [&](MotionWarpStep& step) noexcept {
+        step.window.warp = nullptr;
+        step.window.scale = &scale;
+    }));
+
+    Scene scene;
+    AddWalk(scene.animation);
+    MotionWarpStep& step = scene.AddWindow(0.2f, 0.6f, settings, Vec3d(200.0, 0.0, 0.0));
+    (void)scene.Play(0.0f, 0.3f);
+    CHECK(step.changesMotion);
+    DisableMotionWarpWindow(scene.Steps(), 0, scene.events);
+    // 구간 안에서 자리만 옮긴 두 범위다.
+    const AnimationCompositionRange inside[] = {Range(0.3f, 0.4f), Range(0.45f, 0.5f)};
+    (void)scene.PlayRanges(Span<const AnimationCompositionRange>(inside));
+    CHECK(!step.changesMotion && step.state.phase == MotionWarpWindowPhase::Disabled);
+    const AnimationCompositionRange again[] = {Range(0.5f, 0.7f), Range(0.1f, 0.4f)};
+    (void)scene.PlayRanges(Span<const AnimationCompositionRange>(again));
+    CHECK(step.changesMotion && step.state.phase == MotionWarpWindowPhase::Active);
+}
+
 TEST(MotionWarp_TargetsComeGoAndPause) {
     SystemAllocator allocator;
     MotionWarpEventSettings settings(allocator);
@@ -334,7 +404,7 @@ TEST(MotionWarp_IsExactAndRepeatable) {
     SystemAllocator allocator;
     MotionWarpEventSettings settings(allocator);
     settings.rotationType = MotionWarpRotationType::Facing;
-    settings.rotationTimeRatio = 0.7f;
+    settings.rotationPace.endRatio = 0.7f;
     Scene scene;
     scene.animation.Add(0.0f, Vec3d());
     scene.animation.Add(0.6f, Vec3d(70.0, 12.0, 3.0), Rotator<double>(5.0, 33.0, 0.0));
@@ -376,6 +446,40 @@ TEST(MotionWarp_PassesWindowLooksAtForwardRanges) {
     CHECK(passes(0.0f, 0.3f) && passes(0.3f, 0.4f) && passes(0.5f, 0.9f) && passes(0.0f, 1.0f));
     CHECK(!passes(0.0f, 0.2f) && !passes(0.6f, 0.9f) && !passes(0.5f, 0.3f));
     CHECK(!passes(0.4f, 0.4f) && !PassesMotionWarpWindow(window, {}));
+}
+
+// 지나던 구간은 벗어났다가 다시 들어설 때만 새로 들어서는 것이다.
+TEST(MotionWarp_EntersWindowFollowsRanges) {
+    using Phase = MotionWarpWindowPhase;
+    struct Case {
+        Phase phase;
+        bool isDisabledAhead;
+        AnimationCompositionRange ranges[2];
+        bool enters;
+    };
+    const Case cases[] = {{Phase::Waiting, false, {Range(0.1f, 0.3f), Range(0.3f, 0.4f)}, true},
+                          {Phase::Waiting, false, {Range(0.0f, 0.1f), Range(0.7f, 0.9f)}, false},
+                          {Phase::Active, false, {Range(0.3f, 0.4f), Range(0.25f, 0.5f)}, false},
+                          {Phase::Disabled, false, {Range(0.3f, 0.4f), Range(0.4f, 0.5f)}, false},
+                          // 끝까지 간 뒤 되돌아왔다.
+                          {Phase::Disabled, false, {Range(0.3f, 0.7f), Range(0.1f, 0.4f)}, true},
+                          {Phase::Disabled, false, {Range(0.3f, 0.7f), Range(0.7f, 0.9f)}, false},
+                          // 구간 앞으로 자리를 옮겼다.
+                          {Phase::Disabled, false, {Range(0.1f, 0.3f), Range(0.3f, 0.4f)}, true},
+                          // 뒤로 재생해 벗어났다.
+                          {Phase::Disabled, false, {Range(0.3f, 0.1f), Range(0.1f, 0.3f)}, true},
+                          // 미리 끈 구간은 처음 들어설 때 꺼져 있다.
+                          {Phase::Disabled, true, {Range(0.1f, 0.3f), Range(0.3f, 0.5f)}, false},
+                          {Phase::Disabled, true, {Range(0.1f, 0.7f), Range(0.1f, 0.3f)}, true}};
+    for (const Case& entry : cases) {
+        MotionWarpStep step;
+        step.window.start = 0.2f;
+        step.window.end = 0.6f;
+        step.state.phase = entry.phase;
+        step.state.isDisabledAhead = entry.isDisabledAhead;
+        CHECK(EntersMotionWarpWindow(step, Span<const AnimationCompositionRange>(entry.ranges)) ==
+              entry.enters);
+    }
 }
 
 } // namespace motion_warp_window_tests_file

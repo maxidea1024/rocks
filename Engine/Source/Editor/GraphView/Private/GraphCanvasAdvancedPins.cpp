@@ -155,8 +155,7 @@ bool GraphCanvas::ChangeNodeLayout(Guid node, const NodeLayoutChange& change) no
 
 bool GraphCanvas::ButtonUsable(GraphNodeButton button) const noexcept {
     // 눈 단추는 문서를 바꾸지 않는다.
-    return button == GraphNodeButton::Preview ? onPreviewNode_.IsBound()
-                                              : model_.Get() != nullptr && !model_->IsReadOnly();
+    return button == GraphNodeButton::Preview ? onPreviewNode_.IsBound() : !IsReadOnly();
 }
 
 void GraphCanvas::PressButton(Guid node, GraphNodeButton button, uint32 user) noexcept {

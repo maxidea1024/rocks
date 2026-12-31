@@ -80,8 +80,8 @@ public:
     }
 
     // 로드 사본의 공유 값이다(없으면 null). 사본을 오래 들고 있어야 하는 쪽이 쓴다: 파생 컴포넌트,
-    // 천 인스턴스(Docs/Design/ClothSimulation 13.3.5절), Plume 공유 skinning(Docs/Design/Plume/
-    // 09-DataPorts/09.21-Pu8g4SkeletalMeshPort.ko.md 9.21.5절).
+    // 천 인스턴스(Docs/Design/ClothSimulation 13.3.5절), 게임의 처리기를 부른 뒤에도 읽는 쪽, Plume
+    // 공유 skinning(Docs/Design/Plume/09-DataPorts/09.21-Pu8g4SkeletalMeshPort.ko.md 9.21.5절).
     //
     // 수명: 복사한 SharedPtr가 사본을 살린다. 컴포넌트가 메시를 바꿔 사본을 놓아도 쥔 쪽의 값은
     // 그대로다(새 사본은 다른 generation·sourceMesh). 스레드: 게임 스레드에서 읽는다.
@@ -236,6 +236,21 @@ public:
         return desiredLodFromRender_;
     }
 
+    // 렌더 장면이 프레임마다 알리는 화면 크기(경계 구의 지름)다. 어느 시점에도 들지 않았으면
+    // 음수다. WantsRenderedScreenSize인 메시만 듣는다(Docs/Design/AnimationBudget 6.1절).
+    void SetRenderedScreenSize(float size) noexcept {
+        isScreenSizeMeasured_ = true;
+        if (size >= 0.0f) {
+            isSeen_ = true;
+            renderedScreenSize_ = size;
+        }
+    }
+
+    // 화면 크기로 pose 계산의 간격을 정하는 메시이거나, 그런 leader를 따르는 메시다.
+    bool WantsRenderedScreenSize() const noexcept {
+        return leader_.IsNull() ? enableUpdateRateOptimizations_ : isMeasuredForLeader_;
+    }
+
     // SetDesiredLodFromRender(desired) 뒤의 UpdateLodStatus가 고를 LOD다. 렌더 장면이 그 LOD를 먼저
     // 올린다(30.9.4절). 바꾸지 않는다.
     int32 LodForDesired(int32 desired) const noexcept {
@@ -284,7 +299,9 @@ public:
 
     // RenderLod의 skinning 행렬을 frame 이력에 쓴다(렌더 몫이 없으면 아무것도 하지 않는다). 같은
     // frame·같은 배치의 두 번째 부름은 그 frame을 다시 연다(이어진 이전은 지난 프레임 값, 아니면
-    // 이전 = 다시 쓴 현재). renderStatic이면 참조 pose다. 오류: 이력 할당 실패(이력 그대로).
+    // 이전 = 다시 쓴 현재). LOD가 바뀌면 지난 프레임의 행렬을 새 배치로 옮겨 이전으로 쓴다
+    // (EngineRuntime 30.9.7절 ML5c). renderStatic이면 참조 pose다. 오류: 이력 할당 실패(이력
+    // 그대로).
     Result<void> RefreshSkinning(uint64 frame) noexcept;
 
     // skinning 현재·이전 행렬이다(렌더 RS12가 읽는다 — 같은 길이, 메시 교체 뒤 첫 갱신 전·렌더 몫
@@ -306,6 +323,12 @@ public:
 
     uint64 SkinningFrame() const noexcept {
         return skinningFrame_;
+    }
+
+    // frame 뒤의 skinning 갱신 가운데 움직임을 버린 것이 있는지다(DiscardPoseMotion). 렌더 장면이
+    // 마지막으로 보낸 frame을 주고, 참이면 이전 pose를 지금 것으로 채우게 한다.
+    bool DiscardsMotionAfter(uint64 frame) const noexcept {
+        return hasMotionDiscard_ && motionDiscardFrame_ > frame;
     }
 
     int32 SkinningLod() const noexcept {
@@ -501,10 +524,10 @@ public:
     }
 
     // 지금 그려질 수 있는지다. 거짓이면 VisibilityBasedPoseTick이 Tick에서 할 일을 정한다
-    // (Docs/Design/AnimationComposition 8.4절). 전용 서버에서만 거짓이다. 최근에 그렸는지를
-    // 렌더러가 알려 주게 되면 여기에 더한다.
+    // (Docs/Design/AnimationComposition 8.4절). 전용 서버에서는 거짓이다. 다른 곳에서는 파생
+    // 클래스가 SetPoseVisible로 정한 값이고, 기본은 참이다.
     bool IsPoseVisible() const noexcept {
-        return !IsOnDedicatedServer();
+        return isPoseVisible_ && !IsOnDedicatedServer();
     }
 
     // 이 값에 따라 보이지 않을 때 시간을 진행하고 pose를 계산한다.
@@ -664,6 +687,8 @@ public:
     // skinning 배치 키(ERD109 — 공유 값 세대 << 8 | LOD)의 LOD 비트 수와 mask다.
     static constexpr uint32 SkinningLayoutLodBits = 8;
     static constexpr uint64 SkinningLayoutLodMask = (uint64{1} << SkinningLayoutLodBits) - 1;
+    // 앞 LOD의 행렬이 없다(formerMatricesLod_).
+    static constexpr int32 NoFormerLod = -1;
 
 protected:
     AssetId MeshSlotMaterial(uint32 slot) const noexcept override;
@@ -679,9 +704,45 @@ protected:
         return morphWeights_.View();
     }
 
-    // skinning을 다시 계산하게 한다(다음 Tick 두 번).
+    // 생성자에서 visibilityBasedPoseTick의 클래스 기본값을 정한다(통지 없이).
+    void InitializeVisibilityBasedPoseTick(rocks::VisibilityBasedPoseTick option) noexcept {
+        visibilityBasedPoseTick_ = option;
+    }
+
+    // 화면에 보일 수 있는지를 정한다(IsPoseVisible). 다음 Tick부터 쓴다. 화면에 있는지를 아는
+    // 파생 클래스가 부른다(Docs/Design/AnimationBudget 2.3절).
+    void SetPoseVisible(bool visible) noexcept {
+        isPoseVisible_ = visible;
+    }
+
+    // 자기와 따르는 메시가 앞 호출 뒤로 들은 화면 크기를 모은다. 다음 호출은 그 뒤에 들은 것만
+    // 본다.
+    struct RenderedView {
+        // 자기나 따르는 메시가 그려진다.
+        bool isDrawn = false;
+        bool isMeasured = false;
+        bool isSeen = false;
+        float screenSize = 0.0f;
+        // 그려지는 것 가운데 가장 세밀한 LOD다. 그려지는 것이 없으면 자기 LOD다.
+        int32 lod = 0;
+    };
+    RenderedView TakeRenderedView() noexcept;
+    // TakeRenderedView를 더 부르지 않는다. 따르는 메시의 화면 크기를 재지 않게 한다.
+    void StopTakingRenderedViews() noexcept;
+
+    // pose나 보이기 상태가 바뀐 뒤 부른다. skinning을 다시 계산하고(다음 Tick 두 번), 따르는
+    // 컴포넌트가 pose를 다시 복사하게 한다.
     void MarkSkinningDirty() noexcept {
         skinningRefreshes_ = SkinningRefreshesPerChange;
+        ++poseRevision_;
+    }
+
+    // OnPoseTick이 pose를 쓴 뒤 부르면 그 움직임을 모션 벡터에 넣지 않는다. 이번 Tick의 skinning은
+    // 이전 행렬도 지금 것으로 채우고, 렌더러에도 움직임이 아니라고 알린다. 따르는 컴포넌트도 그렇게
+    // 한다. 여러 프레임의 움직임을 한 프레임에 쓸 때 부른다.
+    void DiscardPoseMotion() noexcept {
+        skinningHistory_.InvalidatePrevious();
+        discardedRevision_ = poseRevision_;
     }
 
     // 로드 사본이 있으면 메시 슬롯 수, 없으면 메시 슬롯 상한(30.2절 ERD62).
@@ -751,6 +812,10 @@ protected:
     // 대기 중인 skinning이 있으면 frame으로 한 번 다시 쓴다(Tick과 같은 차례 셈). 실패는
     // Warning이다.
     void RefreshPendingSkinning(uint64 frame) noexcept;
+
+    // frame에 layout의 배치로 바뀌면 지난 frame에 그린 행렬을 formerMatrices_에 둔다. 이력을 열기
+    // 전에 부른다.
+    void KeepFormerMatrices(uint64 layout, uint64 frame) noexcept;
 
     // follower마다 이 컴포넌트의 지금 pose를 복사하고 bounds를 무효로 한 뒤 skinning을 frame으로
     // 다시 쓴다(UE RefreshFollowerComponents — 9.5절 PH9d2 end physics 마무리). 이 컴포넌트를 다시
@@ -893,6 +958,8 @@ private:
     void RecreateLeaderPhysics() noexcept;
     // 본 표와 follower visibility 배열을 다시 만든다(같은 공유 값이면 항등, 아니면 이름).
     void RebuildLeaderBoneMap(const SkinnedMeshComponent& leader) noexcept;
+    // leader의 pose가 앞의 복사 뒤로 바뀌었으면 CopyLeaderPose를 부르고 skinning을 다시 쓰게 한다.
+    void FollowChangedPose(const SkinnedMeshComponent& leader) noexcept;
     // leader의 component 공간·숨김을 본 표로 옮긴다(표 밖 본은 참조 local × 부모 결과).
     void CopyLeaderPose(const SkinnedMeshComponent& leader) noexcept;
     // leader를 읽어 pose를 옮긴다. leader가 사라졌으면 끊는다(Warning).
@@ -1095,6 +1162,13 @@ private:
     ROCKS_NATIVE() int32 renderLod_ = 0;
     ROCKS_NATIVE() int32 desiredLodFromRender_ = NoRenderLod;
     ROCKS_NATIVE() bool drawsPolyteFromRender_ = false;
+    // SetRenderedScreenSize의 값이다. isSeen_은 앞 Tick 뒤로 어느 시점에라도 들었는지다.
+    ROCKS_NATIVE() float renderedScreenSize_ = 0.0f;
+    ROCKS_NATIVE() bool isScreenSizeMeasured_ = false;
+    ROCKS_NATIVE() bool isSeen_ = false;
+    // leader가 이 메시의 화면 크기를 가져간다.
+    ROCKS_NATIVE() bool isMeasuredForLeader_ = false;
+    ROCKS_NATIVE() bool takesRenderedViews_ = false;
     // LodSync streaming 요청 LOD + 1(38.12절 — 0이면 요청 없음, UE ForceStreamedLodModel)이다.
     ROCKS_NATIVE() int32 syncStreamedLodModel_ = 0;
     // skinning 행렬 이력과 마지막 갱신 frame·배치다.
@@ -1102,7 +1176,23 @@ private:
     ROCKS_NATIVE() uint64 skinningFrame_ = 0;
     ROCKS_NATIVE() uint64 skinningLayout_ = 0;
     ROCKS_NATIVE() bool hasSkinningFrame_ = false;
+    // LOD가 바뀐 frame(formerMatricesFrame_)의 앞 frame에 그린 행렬과 그 LOD다(없으면
+    // NoFormerLod). 같은 frame에 다시 갱신하면 다시 쓴다.
+    ROCKS_NATIVE() Array<SkinningMatrix> formerMatrices_;
+    ROCKS_NATIVE() int32 formerMatricesLod_ = NoFormerLod;
+    ROCKS_NATIVE() uint64 formerMatricesFrame_ = 0;
+    // 메모리가 모자라 앞 행렬을 두지 못한 것을 알렸다.
+    ROCKS_NATIVE() bool formerMatricesReported_ = false;
     ROCKS_NATIVE() uint8 skinningRefreshes_ = 0;
+    // pose가 바뀔 때마다 느는 번호와, 마지막으로 복사한 leader pose의 번호다.
+    ROCKS_NATIVE() uint64 poseRevision_ = 1;
+    ROCKS_NATIVE() uint64 copiedPoseRevision_ = 0;
+    // DiscardPoseMotion을 마지막으로 부른 pose와, skinning을 마지막으로 갱신한 pose의 번호다.
+    ROCKS_NATIVE() uint64 discardedRevision_ = 0;
+    ROCKS_NATIVE() uint64 skinnedRevision_ = 0;
+    // 움직임을 버린 마지막 skinning frame이다.
+    ROCKS_NATIVE() uint64 motionDiscardFrame_ = 0;
+    ROCKS_NATIVE() bool hasMotionDiscard_ = false;
     // RenderLod morph 가중치다.
     ROCKS_NATIVE() Array<float> morphWeights_;
     // leader pose(38.8절): leader(가장 위), 이 컴포넌트를 따르는 것, 본 → leader 본 표, leader
@@ -1118,6 +1208,8 @@ private:
     // 참조 필드를 쓴 뒤 다시 요청하지 않았는지다(38.15절).
     ROCKS_NATIVE() bool meshReloadWaits_ = false;
     ROCKS_NATIVE() bool physicsAssetReloadWaits_ = false;
+    // SetPoseVisible의 값이다.
+    ROCKS_NATIVE() bool isPoseVisible_ = true;
     // 편집이 bounds 필드를 써서 follower의 bounds도 버려야 하는지다(38.15절).
     ROCKS_NATIVE() bool followerBoundsWait_ = false;
 };

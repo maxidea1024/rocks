@@ -1,0 +1,354 @@
+#include <Base/Compiler.h>
+
+// 에이전트 도구의 시험이다(Docs/Design/EditorAgent): 상태 요약, 값 읽기, 묶음 편집과 undo, 다른
+// 쪽이 바꾼 것 알리기, 레벨이 바뀐 때.
+#if ROCKS_WITH_EDITOR_DATA
+
+#include <EditorBackend/Tests/EditorLevelSessionTestSupport.h>
+
+#include "../Private/AgentTools.h"
+
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/Quaternion.h>
+#include <Core/Math/Rotator.h>
+#include <EditorBackend/Commands/EditCommands.h>
+#include <EditorBackend/Documents/EditDocument.h>
+#include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <TestSupport/Test.h>
+#include <World/Actor.h>
+#include <World/SceneComponent.h>
+
+using namespace rocks;
+
+namespace agent_tools_tests_file {
+
+using asset_test::AssetEnv;
+using asset_test::FixedId;
+using editor::AgentCallStatus;
+using editor::AgentTools;
+using editor_level_session_test::LevelScene;
+using editor_level_session_test::MainLevelId;
+using editor_level_session_test::MainLevelPath;
+using editor_level_session_test::OtherLevelId;
+using world_fixture::SaveActor;
+
+namespace {
+
+constexpr uint64 Agent = 1;
+constexpr uint64 OtherAgent = 2;
+constexpr StringView NotesHeader = "-- changed since your last call";
+// 도구 목록이 세션마다 쓰는 글의 상한이다. 토큰을 아끼려는 것이므로 넘으면 글을 줄인다.
+constexpr usize MaxToolTextBytes = 4096;
+constexpr double RotationTolerance = 1.0e-9;
+
+struct Scene {
+    explicit Scene(AssetEnv& env) noexcept
+        : allocator(env.allocator), level(env), tools(env.allocator), out(env.allocator) {
+    }
+
+    bool Start(AssetEnv& env) noexcept {
+        if (!level.Start(env) || !level.levels->Open(FixedId(MainLevelId))) {
+            return false;
+        }
+
+        tools.SetEditor(
+            {.levels = level.levels.Get(), .assets = &level.base.session, .types = &env.types});
+        return true;
+    }
+
+    AgentCallStatus Call(StringView name, StringView arguments = "{}",
+                         uint64 agent = Agent) noexcept {
+        out.Clear();
+        JsonDocument json(allocator);
+        CHECK(json.Parse(arguments).Succeeded());
+        return tools.Call(agent, name, json.Root(), out);
+    }
+
+    bool Did(StringView name, StringView arguments = "{}", uint64 agent = Agent) noexcept {
+        return Call(name, arguments, agent) == AgentCallStatus::Done;
+    }
+
+    bool Says(StringView text) const noexcept {
+        return out.View().Contains(text, StringComparison::CaseSensitive);
+    }
+
+    // name인 Actor다. 없으면 빈 handle이다.
+    ObjectHandle ActorNamed(StringView name) noexcept {
+        World& world = *level.levels->GetWorld();
+        ObjectHandle found;
+        world.ForEachActor([&](ObjectHandle actor) noexcept {
+            const auto label = world.With<Actor>(
+                actor, [&](Actor& value) noexcept { return value.Label() == name; });
+            if (label && label.Value()) {
+                found = actor;
+            }
+        });
+        return found;
+    }
+
+    double LifeSpanOf(StringView name) noexcept {
+        const auto seconds = level.levels->GetWorld()->With<Actor>(
+            ActorNamed(name), [](Actor& actor) noexcept { return actor.InitialLifeSpan(); });
+        return seconds ? seconds.Value() : -1.0;
+    }
+
+    Allocator& allocator;
+    LevelScene level;
+    AgentTools tools;
+    StringBuilder<4096> out;
+};
+
+} // namespace
+
+TEST(AgentTools_ToolTextIsShortAndSchemasParse) {
+    SystemAllocator allocator;
+    const AgentTools tools(allocator);
+    usize bytes = 0;
+    for (const editor::AgentTool& tool : tools.Tools()) {
+        JsonDocument schema(allocator);
+        CHECK(schema.Parse(tool.schema).Succeeded());
+        CHECK(schema.Root().Find("type").GetString() == "object");
+        bytes += tool.name.ByteCount() + tool.description.ByteCount() + tool.schema.ByteCount();
+    }
+
+    CHECK(tools.Tools().Size() == 8);
+    CHECK(bytes < MaxToolTextBytes);
+}
+
+TEST(AgentTools_WithoutLevelSaysSo) {
+    SystemAllocator allocator;
+    AgentTools tools(allocator);
+    StringBuilder<512> out(allocator);
+    CHECK(tools.Call(Agent, "state", {}, out) == AgentCallStatus::Done);
+    CHECK(out.View().Contains("no level is open"));
+    out.Clear();
+    CHECK(tools.Call(Agent, "edit", {}, out) == AgentCallStatus::Failed);
+    CHECK(tools.Call(Agent, "nothing", {}, out) == AgentCallStatus::UnknownTool);
+}
+
+TEST(AgentTools_ConnectingGivesState) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    REQUIRE(scene.Did("edit", R"({"ops":[{"op":"spawn","type":"SaveActor","label":"Lamp"}]})"));
+
+    scene.out.Clear();
+    scene.tools.WriteInstructions(OtherAgent, scene.out);
+    CHECK(scene.Says(MainLevelPath));
+    CHECK(scene.Says("(unsaved changes)"));
+    CHECK(scene.Says("Lamp:SaveActor"));
+    // 이미 다 봤으므로 다음 결과에는 바뀐 것이 없다.
+    REQUIRE(scene.Did("find", R"({"name":"lam"})", OtherAgent));
+    CHECK(scene.Says("Lamp:SaveActor"));
+    CHECK(!scene.Says(NotesHeader));
+}
+
+TEST(AgentTools_EditIsOneUndoStep) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    REQUIRE(scene.Did("edit", R"({"title":"Place lamps","ops":[)"
+                              R"({"op":"spawn","type":"SaveActor","label":"Lamp","as":"a",)"
+                              R"("values":{"initialLifeSpan":3,"runtimeGrid":"Near"}},)"
+                              R"({"op":"spawn","type":"Actor","label":"Base","at":[100,0,50]},)"
+                              R"({"id":"a","values":{"initialLifeSpan":5}}]})"));
+    CHECK(scene.Says("created #"));
+    CHECK(scene.Says("Base:Actor @100,0,50"));
+    CHECK(scene.LifeSpanOf("Lamp") == 5.0);
+    // 자기가 한 일은 다시 알리지 않는다.
+    CHECK(!scene.Says(NotesHeader));
+
+    REQUIRE(scene.Did("undo"));
+    CHECK(scene.Says("undid \"Place lamps\""));
+    CHECK(scene.ActorNamed("Lamp").IsNull());
+    CHECK(scene.ActorNamed("Base").IsNull());
+    REQUIRE(scene.Did("undo", R"({"redo":true})"));
+    CHECK(scene.LifeSpanOf("Lamp") == 5.0);
+    // 에이전트의 명령이 끝나면 문서는 다시 바깥 명령을 받지 않는다.
+    CHECK(!scene.level.levels->Document()->AcceptsRemote());
+}
+
+TEST(AgentTools_FailedEditChangesNothing) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    CHECK(scene.Call("edit", R"({"ops":[{"op":"spawn","type":"SaveActor","label":"Lamp","as":"a"},)"
+                             R"({"id":"a","values":{"nothing":1}}]})") == AgentCallStatus::Failed);
+    CHECK(scene.Says("ops[1] failed"));
+    CHECK(scene.ActorNamed("Lamp").IsNull());
+    CHECK(!scene.level.levels->Document()->History().CanUndo().allowed);
+
+    CHECK(scene.Call("edit", R"({"ops":[{"op":"spawn","type":"SaveAct"}]})") ==
+          AgentCallStatus::Failed);
+    CHECK(scene.Says("Similar: SaveActor"));
+
+    // 인스펙터에서 고칠 수 없는 필드(Edit 지정자가 없는 필드)는 에이전트도 고치지 못한다.
+    CHECK(scene.Call("edit", R"({"ops":[{"op":"spawn","type":"SaveActor","label":"Lamp",)"
+                             R"("values":{"score":3}}]})") == AgentCallStatus::Failed);
+    CHECK(scene.Says("score: Rejected NotEditable"));
+    CHECK(scene.ActorNamed("Lamp").IsNull());
+}
+
+TEST(AgentTools_GetShowsOnlyChangedValues) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    REQUIRE(scene.Did("edit", R"({"ops":[{"op":"spawn","type":"SaveActor","label":"Lamp",)"
+                              R"("values":{"runtimeGrid":"Near"}}]})"));
+    StringBuilder<64> ask(scene.allocator);
+    const StringView created = scene.out.View();
+    const usize start = created.Find("#") + 1;
+    const usize end = created.Find(" Lamp");
+    REQUIRE(end > start && end < created.ByteCount());
+    // 다음 호출이 out을 지우므로 번호를 복사한다.
+    StringBuilder<16> id(scene.allocator);
+    id.Append(created.SliceBytes(start, end - start));
+    ask.AppendFormat("{{\"ids\":[{}]}}", id.View());
+    REQUIRE(scene.Did("get", ask.View()));
+    CHECK(scene.Says(" runtimeGrid \"Near\""));
+    CHECK(!scene.Says(" score "));
+
+    ask.Clear();
+    ask.AppendFormat("{{\"ids\":[{}],\"paths\":[\"score\",\"nothing\"]}}", id.View());
+    REQUIRE(scene.Did("get", ask.View()));
+    CHECK(scene.Says(" score 0"));
+    CHECK(scene.Says(" nothing (no such field)"));
+    CHECK(!scene.Says(" runtimeGrid "));
+
+    CHECK(scene.Call("get", R"({"ids":[9999]})") == AgentCallStatus::Failed);
+    CHECK(scene.Says("#9999 does not exist"));
+}
+
+// 배열은 축 이름이 없으므로 쓰기와 읽기가 모두 x, y, z(회전은 pitch, yaw, roll) 순서여야 한다.
+TEST(AgentTools_VectorsKeepAxisOrder) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    REQUIRE(scene.Did("edit", R"({"ops":[{"op":"spawn","type":"Actor","label":"Base",)"
+                              R"("at":[100,20,50],"rot":[10,20,30],"scale":[1,2,3]}]})"));
+    World& world = *scene.level.levels->GetWorld();
+    const auto root = world.With<Actor>(
+        scene.ActorNamed("Base"), [](Actor& actor) noexcept { return actor.RootComponent(); });
+    REQUIRE(root);
+    const auto placed = world.With<SceneComponent>(
+        root.Value(), [](SceneComponent& part) noexcept { return part.RelativeTransform(); });
+    REQUIRE(placed);
+    CHECK(placed.Value().translation == Vec3d(100.0, 20.0, 50.0));
+    CHECK(placed.Value().scale == Vec3d(1.0, 2.0, 3.0));
+    const Quatd turned = Rotator<double>(10.0, 20.0, 30.0).ToQuaternion();
+    CHECK(math::Abs(placed.Value().rotation.x - turned.x) < RotationTolerance);
+    CHECK(math::Abs(placed.Value().rotation.y - turned.y) < RotationTolerance);
+    CHECK(math::Abs(placed.Value().rotation.z - turned.z) < RotationTolerance);
+    CHECK(math::Abs(placed.Value().rotation.w - turned.w) < RotationTolerance);
+
+    REQUIRE(scene.Did("find", R"({"name":"Base"})"));
+    CHECK(scene.Says("Base:Actor @100,20,50"));
+    const StringView found = scene.out.View();
+    StringBuilder<256> ask(scene.allocator);
+    ask.AppendFormat("{{\"ids\":[\"{}\"],\"paths\":[\"relativeTransform.translation\","
+                     "\"relativeTransform.rotation\",\"relativeTransform.scale\"]}}",
+                     found.SliceBytes(0, found.Find(" ")));
+    REQUIRE(scene.Did("get", ask.View()));
+    CHECK(scene.Says(" relativeTransform.translation [100.0,20.0,50.0]"));
+    CHECK(scene.Says(" relativeTransform.rotation [10,20,30]"));
+    CHECK(scene.Says(" relativeTransform.scale [1.0,2.0,3.0]"));
+}
+
+TEST(AgentTools_TellsWhatOthersChanged) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    REQUIRE(scene.Did("state"));
+
+    // 사용자가 하나를 놓고 고른다.
+    const ObjectHandle placed = scene.level.Spawn();
+    REQUIRE(!placed.IsNull());
+    REQUIRE(scene.level.levels->Commands()
+                .Select(scene.level.Header(), {.mode = editor::SelectionMode::Replace,
+                                               .handles = Span<const ObjectHandle>(&placed, 1)})
+                .IsSuccess());
+    REQUIRE(scene.Did("find", R"({"types":"SaveActor"})"));
+    CHECK(scene.Says(NotesHeader));
+    CHECK(scene.Says("+#"));
+    CHECK(scene.Says("selected #"));
+    // 한 번 알린 것은 다시 알리지 않는다.
+    REQUIRE(scene.Did("find", R"({"types":"SaveActor"})"));
+    CHECK(!scene.Says(NotesHeader));
+
+    // 다른 에이전트의 편집도 알린다.
+    REQUIRE(scene.Did("edit", R"({"ops":[{"op":"spawn","type":"SaveActor","label":"Theirs"}]})",
+                      OtherAgent));
+    REQUIRE(scene.Did("find", R"({"types":"SaveActor"})"));
+    CHECK(scene.Says("Theirs:SaveActor"));
+}
+
+TEST(AgentTools_SelectShowsObjectsToUser) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    const ObjectHandle placed = scene.level.Spawn();
+    REQUIRE(!placed.IsNull());
+    REQUIRE(scene.Did("find", R"({"type":"SaveActor"})"));
+    const StringView found = scene.out.View();
+    StringBuilder<64> ask(scene.allocator);
+    ask.AppendFormat("{{\"ids\":[\"{}\"]}}", found.SliceBytes(0, found.Find(" ")));
+    REQUIRE(scene.Did("select", ask.View()));
+    CHECK(!scene.Says(NotesHeader));
+    CHECK(scene.level.levels->Document()->Selection().Elements().Size() == 1);
+    REQUIRE(scene.Did("select", R"({"ids":[]})"));
+    CHECK(scene.level.levels->Document()->Selection().Elements().IsEmpty());
+}
+
+TEST(AgentTools_AnotherLevelForgetsNumbers) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    REQUIRE(scene.Did("state"));
+    REQUIRE(scene.level.levels->Open(FixedId(OtherLevelId)));
+    REQUIRE(scene.Did("find", R"({"types":"SaveActor"})"));
+    CHECK(scene.Says("another level is open"));
+    REQUIRE(scene.Did("state"));
+    CHECK(scene.Says(editor_level_session_test::OtherLevelPath));
+
+    // 세션을 거두면 레벨이 없는 것과 같다.
+    scene.tools.SetEditor({});
+    CHECK(scene.Call("find") == AgentCallStatus::Failed);
+}
+
+TEST(AgentTools_SearchesAssets) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    REQUIRE(scene.Did("assets", R"({"query":"maps/main"})"));
+    CHECK(scene.Says("/Game/Maps/Main LevelAsset"));
+    CHECK(!scene.Says("/Game/Maps/Other"));
+    REQUIRE(scene.Did("assets", R"({"folder":"/Game/Maps","limit":1})"));
+    CHECK(scene.Says("+1 more"));
+}
+
+TEST(AgentTools_ReadsNewLogLines) {
+    SystemAllocator allocator;
+    auto log = RingLogSink::Create(allocator, 16);
+    REQUIRE(static_cast<bool>(log));
+    LogSystem logs(allocator, editor_level_session_test::ManualLogConfig());
+    REQUIRE(logs.AddSink(*log.Value()));
+    AgentTools tools(allocator);
+    tools.SetEditor({.log = log.Value().Get()});
+    StringBuilder<1024> out(allocator);
+    CHECK(tools.Call(Agent, "log", {}, out) == AgentCallStatus::Done);
+    CHECK(out.View().Contains("no log lines"));
+    CHECK(static_cast<bool>(logs.RemoveSink(*log.Value())));
+}
+
+} // namespace agent_tools_tests_file
+
+#endif

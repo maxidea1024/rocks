@@ -247,7 +247,8 @@ Result<SwapChainHandle> MetalDevice::CreateSwapChain(const SwapChainDesc& desc) 
 
     platform::LockGuard lock(gate_);
     if (desc.surface.window == nullptr || desc.width == 0 || desc.height == 0 ||
-        !IsValidSwapChainColorSpace(desc.colorSpace)) {
+        !IsValidSwapChainColorSpace(desc.colorSpace) ||
+        !IsValidSwapChainBufferCount(desc.bufferCount)) {
         return Result<SwapChainHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -445,6 +446,8 @@ Result<BufferHandle> MetalDevice::CreateBuffer(const BufferDesc& desc,
         }
     }
 
+    record.counted = CountedDeviceMemory(
+        memoryCounter_, static_cast<uint64>([record.buffer.Get() allocatedSize]), false);
     auto added = buffers_.TryAdd(Move(record));
     if (!added) {
         return Result<BufferHandle>::Failure(added.Error());
@@ -527,6 +530,86 @@ Result<BufferViewHandle> MetalDevice::CreateBufferView(BufferHandle handle,
     return Result<BufferViewHandle>::Success(BufferViewHandle{added.Value()});
 }
 
+namespace {
+
+// swizzle을 텍스처가 아니라 읽기 view에 걸어야 하는가다. 그리기·쓰기 대상 텍스처는 swizzle을 받지
+// 않는다(Metal 검증).
+bool NeedsSwizzleView(const TextureDesc& desc) noexcept {
+    return !desc.swizzle.IsIdentity() && (HasTextureUsage(desc.usage, TextureUsage::RenderTarget) ||
+                                          HasTextureUsage(desc.usage, TextureUsage::DepthStencil) ||
+                                          HasTextureUsage(desc.usage, TextureUsage::Storage));
+}
+
+// 검사를 마친 desc의 Metal 텍스처 기술이다(autorelease). sampled는 형식을 셰이더가 읽을 수
+// 있는가다.
+MTLTextureDescriptor* TextureDescriptorFor(const TextureDesc& desc, bool sampled) noexcept {
+    MTLTextureDescriptor* texture = [[[MTLTextureDescriptor alloc] init] autorelease];
+    [texture setTextureType:TextureTypeOf(desc.dimension, desc.sampleCount)];
+    [texture setPixelFormat:PixelFormatOf(desc.format)];
+    [texture setWidth:desc.width];
+    [texture setHeight:desc.height];
+    const bool volume = desc.dimension == TextureDimension::Texture3D;
+    [texture setDepth:volume ? desc.depth : 1u];
+    [texture setMipmapLevelCount:desc.mipLevels];
+    [texture setSampleCount:desc.sampleCount];
+    // cube는 면 6개가 한 칸이다(arrayLength는 cube 수).
+    const uint32 slices = TextureSliceCount(desc);
+    const uint32 layers = IsCubeDimension(desc.dimension) ? slices / CubeFaceCount : slices;
+    [texture setArrayLength:volume ? 1u : layers];
+    [texture setStorageMode:MTLStorageModePrivate];
+    MTLTextureUsage usage = MTLTextureUsagePixelFormatView;
+    if (sampled) {
+        usage |= MTLTextureUsageShaderRead;
+    }
+
+    if (HasTextureUsage(desc.usage, TextureUsage::RenderTarget) ||
+        HasTextureUsage(desc.usage, TextureUsage::DepthStencil)) {
+        usage |= MTLTextureUsageRenderTarget;
+    }
+
+    if (HasTextureUsage(desc.usage, TextureUsage::Storage)) {
+        usage |= MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+    }
+
+    [texture setUsage:usage];
+    if (!desc.swizzle.IsIdentity() && !NeedsSwizzleView(desc)) {
+        [texture setSwizzle:SwizzleOf(desc.swizzle)];
+    }
+
+    return texture;
+}
+
+// 텍스처 하나가 차지할 바이트다(할당 단위로 올린 값).
+uint64 AllocationBytesOf(id<MTLDevice> device, MTLTextureDescriptor* texture) noexcept {
+    return static_cast<uint64>([device heapTextureSizeAndAlignWithDescriptor:texture].size);
+}
+
+} // namespace
+
+// 스레드 안전하다(장치 생성 뒤 바뀌지 않는 표만 읽는다).
+Result<uint64> MetalDevice::TextureAllocationBytes(const TextureDesc& desc) const noexcept {
+    // 초기 픽셀이 필요한 텍스처도 크기만 물을 수 있다.
+    TextureDesc empty = desc;
+    empty.deferredContents = desc.usage == TextureUsage::Sampled;
+    auto valid = ValidateTextureDesc(empty);
+    if (!valid) {
+        return Result<uint64>::Failure(valid.Error());
+    }
+
+    if (!HasPixelFormatCaps(FormatCaps(empty.format), RequiredPixelFormatCaps(empty)) ||
+        !CheckTextureLimits(caps_, empty) ||
+        (empty.sampleCount > 1 &&
+         (GetPixelFormatSampleCounts(empty.format) & SampleCountBit(empty.sampleCount)) == 0)) {
+        return Result<uint64>::Failure(ErrorCode::Unsupported);
+    }
+
+    @autoreleasepool {
+        const bool sampled = HasPixelFormatCaps(FormatCaps(empty.format), PixelFormatCaps::Sampled);
+        return Result<uint64>::Success(
+            AllocationBytesOf(device_.Get(), TextureDescriptorFor(empty, sampled)));
+    }
+}
+
 // 다른 스레드에서도 부를 수 있다. 초기 픽셀은 업로드 기록으로 올린다(Private 텍스처).
 Result<TextureHandle> MetalDevice::CreateTexture(const TextureDesc& desc,
                                                  Span<const uint8> pixels) noexcept {
@@ -561,7 +644,6 @@ Result<TextureHandle> MetalDevice::CreateTexture(const TextureDesc& desc,
 
     const bool renderTarget = HasTextureUsage(desc.usage, TextureUsage::RenderTarget);
     const bool depthTarget = HasTextureUsage(desc.usage, TextureUsage::DepthStencil);
-    const bool storage = HasTextureUsage(desc.usage, TextureUsage::Storage);
     // 초기 픽셀이 없는 텍스처다(업로드하지 않는다).
     const bool empty = TextureStartsEmpty(desc);
     const PixelFormatInfo& info = GetPixelFormatInfo(desc.format);
@@ -603,43 +685,14 @@ Result<TextureHandle> MetalDevice::CreateTexture(const TextureDesc& desc,
     record.sampler = sampler.Value();
     record.requestedSampler = desc.sampler;
     record.comparison = desc.sampler.comparison;
+    uint64 allocationBytes = 0;
     @autoreleasepool {
-        MTLTextureDescriptor* texture = [[[MTLTextureDescriptor alloc] init] autorelease];
-        [texture setTextureType:TextureTypeOf(desc.dimension, desc.sampleCount)];
-        [texture setPixelFormat:PixelFormatOf(desc.format)];
-        [texture setWidth:desc.width];
-        [texture setHeight:desc.height];
-        [texture setDepth:record.depth];
-        [texture setMipmapLevelCount:desc.mipLevels];
-        [texture setSampleCount:desc.sampleCount];
-        // cube는 면 6개가 한 칸이다(arrayLength는 cube 수).
-        const uint32 layers =
-            IsCubeDimension(desc.dimension) ? record.slices / CubeFaceCount : record.slices;
-        [texture setArrayLength:desc.dimension == TextureDimension::Texture3D ? 1u : layers];
-        [texture setStorageMode:MTLStorageModePrivate];
-        MTLTextureUsage usage = MTLTextureUsagePixelFormatView;
-        if (sampled) {
-            usage |= MTLTextureUsageShaderRead;
-        }
-
-        if (renderTarget || depthTarget) {
-            usage |= MTLTextureUsageRenderTarget;
-        }
-
-        if (storage) {
-            usage |= MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
-        }
-
-        [texture setUsage:usage];
+        MTLTextureDescriptor* texture = TextureDescriptorFor(desc, sampled);
         // 그리기·쓰기 대상 텍스처는 swizzle을 받지 않는다(Metal 검증). 그때는 읽기 view에 건다.
-        const bool swizzled = !desc.swizzle.IsIdentity();
-        const bool swizzleView = swizzled && (renderTarget || depthTarget || storage);
-        if (swizzled && !swizzleView) {
-            [texture setSwizzle:SwizzleOf(desc.swizzle)];
-        }
-
+        const bool swizzleView = NeedsSwizzleView(desc);
         record.texture =
             ObjRef<id<MTLTexture>>::Adopt([device_.Get() newTextureWithDescriptor:texture]);
+        allocationBytes = AllocationBytesOf(device_.Get(), texture);
         if (record.texture && swizzleView && sampled) {
             id<MTLTexture> base = record.texture.Get();
             record.sampleView = ObjRef<id<MTLTexture>>::Adopt([base
@@ -660,6 +713,8 @@ Result<TextureHandle> MetalDevice::CreateTexture(const TextureDesc& desc,
     if (!record.texture) {
         return FailWith<TextureHandle>("newTextureWithDescriptor");
     }
+
+    record.counted = CountedDeviceMemory(memoryCounter_, allocationBytes, desc.isStreamed);
 
     if (!empty) {
         usize offset = 0;
@@ -1216,7 +1271,7 @@ void MetalDevice::Retire(BufferHandle handle) noexcept {
         return;
     }
 
-    Defer(Move(record->buffer));
+    DeferCounted(Move(record->counted), Move(record->buffer));
     auto removed = buffers_.TryRemove(handle.slot);
     (void)removed;
 }
@@ -1248,7 +1303,7 @@ void MetalDevice::Retire(TextureHandle handle) noexcept {
         return;
     }
 
-    Defer(Move(record->texture), Move(record->sampleView));
+    DeferCounted(Move(record->counted), Move(record->texture), Move(record->sampleView));
     auto removed = textures_.TryRemove(handle.slot);
     (void)removed;
 }

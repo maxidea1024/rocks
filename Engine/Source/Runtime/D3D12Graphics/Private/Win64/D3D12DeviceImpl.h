@@ -12,6 +12,7 @@
 #include <Graphics/FenceTimeline.h>
 #include <Graphics/GpuPageAllocator.h>
 #include <Graphics/GraphicsLog.h>
+#include <Graphics/PresentTimeline.h>
 #include <Graphics/SamplerTableCache.h>
 #include <Graphics/SplitTransitionTracker.h>
 #include <Graphics/SubresourceStates.h>
@@ -37,6 +38,7 @@
 #include <Graphics/ShaderBindings.h>
 
 #include "D3D12Caps.h"
+#include "D3D12PacedPresenter.h"
 #include "D3D12PixelFormats.h"
 #include <Platform/Memory.h>
 
@@ -45,6 +47,7 @@
 // - D3D12Common.cpp: 상태·형식·barrier 도우미
 // - D3D12Resources.cpp: 스왑체인·버퍼·버퍼 view·텍스처·텍스처 view·샘플러·Retire
 // - D3D12Pipeline.cpp: 셰이더 컴파일·리플렉션·root signature·파이프라인
+// - D3D12PacedPresenter.cpp: Paced 스왑체인의 표시 queue와 스레드(Renderer 57.6절)
 // - D3D12Frame.cpp: 프레임 시작·제출과 기록(CommandContext)·명시 전이
 // - D3D12Commands.cpp: 패스 attachment·compute·간접 명령·복사·UAV clear·버퍼 상태 추적(GX3·GX4)
 // - D3D12Upload.cpp: 업로드 기록·ring·staging·readback
@@ -60,10 +63,13 @@ constexpr usize FailureMessageBytes = 160;
 const char* RemovedReasonName(HRESULT reason) noexcept;
 
 // 기록 저장소(command allocator) 수의 상한이다. 끝난 제출의 저장소를 다시 쓰고, 모두 GPU가 쓰는
-// 중이면 이 수까지 새로 만든다. 프레임 수 제한(프레임 slot, RenderBase 5.3절)은 장치 밖에서 하므로
-// 보통은 slot 수 + 업로드 정도만 쓴다. 상한에 닿으면 가장 오래된 제출을 기다린다.
-constexpr uint32 MaxCommandAllocators = 8;
-constexpr uint32 SwapChainBufferCount = 2;
+// 중이면 이 수까지 새로 만든다. 프레임 수 제한(프레임 slot, RenderBase 5.3절)은 장치 밖에서 한다.
+// 한 프레임이 프레임 기록, 업로드, readback 요청마다 하나씩 쓰므로 slot 수만큼 겹치면 백 개를
+// 넘기도 한다. 상한에 닿으면 기록하는 스레드가 GPU를 기다리고 다른 스레드의 업로드는 Busy로
+// 실패한다(세 프레임이 겹치면 128에서도 닿았다 — RenderBase 5.3절). UE는 상한 없이 만든다
+// (FD3D12Device::ObtainCommandAllocator). 이 수는 끝나지 않은 제출이 끝없이 쌓이는 잘못을 막는
+// 안전장치일 뿐이라 정상 실행은 닿지 않아야 한다. 쓰는 만큼만 만든다.
+constexpr uint32 MaxCommandAllocators = 512;
 // RTV·DSV 원본(CPU 전용) descriptor 칸 수다. 살아 있는 렌더 타깃·깊이 텍스처와 transient 풀이 다시
 // 쓰려고 잡아 둔 placed 텍스처가 같이 쓴다(장면 S의 view 11개에 DBuffer 셋이 더해져 128을 넘었다 —
 // Renderer 28.7.2절 RS5f2b). 칸당 약 32 byte라 4096칸도 128 KB다(UE는 offline heap을 늘린다 — SRV와
@@ -96,7 +102,7 @@ constexpr uint32 UavTableKind = 1;
 constexpr uint32 SamplerTableKind = 2;
 constexpr uint32 TableKindCount = 3;
 // 스왑체인 하나가 파괴될 때 retire 목록에 넣는 항목 수(스왑체인 + 버퍼마다 하나)다.
-constexpr usize SwapChainRetireEntries = 1 + 2 * SwapChainBufferCount;
+constexpr usize SwapChainRetireEntries = 1 + 2 * MaxSwapChainBuffers;
 // 소멸 때까지 놓지 않을 retire 항목의 fence 값이다. 정상 동작 중의 완료 값은 이 값에 닿지
 // 않는다.
 constexpr uint64 RetainUntilDestructionFence = NumericLimits<uint64>::Max();
@@ -406,11 +412,21 @@ struct TransientRings {
 };
 
 struct SwapChainRecord {
+    // 다시 만들지 못했으면 null이고 broken이다.
     ComRef<IDXGISwapChain3> swapChain;
-    ComRef<ID3D12Resource> buffers[SwapChainBufferCount];
+    HWND window = nullptr;
+    // swapChain을 만든 방식이다. Paced면 buffers와 rtv를 쓰지 않는다.
+    SwapChainPresentMode mode = SwapChainPresentMode::Direct;
+    // Paced일 때만 있다.
+    UniquePtr<D3D12PacedPresenter> presenter;
+    PacedFrame pairs[PacedPresentQueue::PairCount];
+    // Direct의 버퍼 수다. Paced의 것은 D3D12PacedPresenter가 갖고 view가 없다.
+    uint32 bufferCount = MinSwapChainBuffers;
+    // 앞의 bufferCount개만 쓴다. view의 칸은 늘 모두 잡아 둔다.
+    ComRef<ID3D12Resource> buffers[MaxSwapChainBuffers];
     // 버퍼마다 UNORM_SRGB view와 UNORM view다(SwapChainEncoding — Srgb·Raw).
-    uint32 rtv[SwapChainBufferCount] = {};
-    uint32 rawRtv[SwapChainBufferCount] = {};
+    uint32 rtv[MaxSwapChainBuffers] = {};
+    uint32 rawRtv[MaxSwapChainBuffers] = {};
     uint32 width = 0;
     uint32 height = 0;
     bool vsync = true;
@@ -423,6 +439,11 @@ struct SwapChainRecord {
     // present하지 않은 기록이 이 백버퍼에 그렸다(그리는 중인 프레임, SwapChainPassDesc). load
     // Load는 이때만 받는다.
     bool frameOpen = false;
+    // Direct의 표시 기록이다. Paced의 것은 presenter가 갖는다.
+    PresentStatistics statistics;
+    PresentTimeline timeline;
+    // 다음 present가 담은 입력의 시각이다(SetPresentInputTime).
+    uint64 presentInputTime = 0;
 };
 
 // fence 완료 뒤에 해제할 자원과 descriptor다.
@@ -665,6 +686,20 @@ public:
     Result<void> SetSwapChainColorSpace(SwapChainHandle handle,
                                         SwapChainColorSpace colorSpace) noexcept override;
 
+    Result<void> SetSwapChainPresentMode(SwapChainHandle handle,
+                                         SwapChainPresentMode mode) noexcept override;
+
+    Result<PacedFrame> AcquirePacedFrame(SwapChainHandle handle) noexcept override;
+
+    Result<void> PresentPaced(SwapChainHandle handle,
+                              const PacedPresentDesc& desc) noexcept override;
+
+    Result<void> ReleasePacedFrame(SwapChainHandle handle) noexcept override;
+
+    Result<PresentStatistics> GetPresentStatistics(SwapChainHandle handle) noexcept override;
+
+    Result<void> SetPresentInputTime(SwapChainHandle handle, uint64 inputTime) noexcept override;
+
     Result<SwapChainDisplay> QuerySwapChainDisplay(SwapChainHandle handle) noexcept override;
 
     // 다른 스레드에서도 부를 수 있다(concurrentResourceCreation). 초기 데이터는 업로드 ring에 쓰고
@@ -812,6 +847,8 @@ public:
 
     void Retire(TextureHandle handle) noexcept override;
 
+    // Retire(TextureHandle)의 잠금 안 본체다.
+    void RetireTextureLocked(TextureHandle handle) noexcept;
     // 텍스처 기록 하나를 회수 대기로 넘기고 표에서 뺀다(잠금 안).
     void RetireTextureRecord(SlotHandle slot, TextureRecord& record) noexcept;
 
@@ -915,6 +952,9 @@ private:
     // 없음) 없으면 committed 자원이다. view·descriptor·상태 추적은 같다.
     Result<TextureHandle> CreateTextureIn(const TextureDesc& desc, Span<const uint8> pixels,
                                           const Placement* placement) noexcept;
+    // CreateTextureIn의 잠금 안 본체다. desc는 CheckTextureDesc를 통과한 것이다.
+    Result<TextureHandle> CreateTextureLocked(const TextureDesc& desc, Span<const uint8> pixels,
+                                              const Placement* placement) noexcept;
     Result<BufferHandle> CreateBufferIn(const BufferDesc& desc, Span<const uint8> initial,
                                         const Placement* placement) noexcept;
 
@@ -1157,6 +1197,12 @@ private:
     // 묶인 정점 버퍼 하나를 지금 파이프라인의 stride로 IA에 건다.
     void ApplyVertexBuffer(uint32 stream) noexcept;
     void ReportSlowPresent(const SwapChainRecord& record, uint64 elapsed) noexcept;
+    // 기록 저장소가 모자라 GPU를 기다린 시간을 로그에 남긴다.
+    void ReportAllocatorWait(const char* queue, uint64& waits, uint64 elapsed) noexcept;
+    // 상한에 닿았고 기다릴 수 없는 스레드라 Busy로 실패한 것을 세고 드문드문 로그로 남긴다.
+    void ReportAllocatorBusy() noexcept;
+    // Direct present 하나를 기록한다. shown은 Present가 돌아온 시각이다.
+    void RecordDirectPresent(SwapChainRecord& record, uint64 shown) noexcept;
 
     // 묶인 파이프라인이 선언한 stream에 모두 유효한 버퍼가 있는지다.
     bool StreamsBound() const noexcept;
@@ -1165,10 +1211,26 @@ private:
     Result<void> CreateComputeObjects() noexcept;
 
     Result<void> CreateSwapChainViews(SwapChainRecord& record) noexcept;
-    // 버퍼를 놓고 새 크기와 색 공간으로 다시 만든다. GPU가 버퍼를 다 쓴 뒤에 부른다. 실패하면
-    // record는 broken이고 크기와 색 공간은 앞 값이다.
+    // 버퍼를 놓고 새 크기·색 공간·방식으로 다시 만든다. PrepareSwapChainRebuild 뒤에 부른다.
+    // 실패하면 record는 broken이고 크기와 색 공간은 앞 값이다(방식은 지금 가진 스왑체인의 것이다).
     Result<void> RebuildSwapChain(SwapChainRecord& record, uint32 width, uint32 height,
-                                  SwapChainColorSpace colorSpace) noexcept;
+                                  SwapChainColorSpace colorSpace,
+                                  SwapChainPresentMode mode) noexcept;
+    // 스왑체인을 다시 만들 수 있는지 보고(기록 중이거나 쌍을 빌렸으면 Busy) 표시와 GPU를 비운다.
+    Result<void> PrepareSwapChainRebuild(SwapChainRecord& record) noexcept;
+    // record.window에 새 스왑체인을 만들고 record의 것을 바꾼다. 앞의 스왑체인은 먼저 놓는다(창
+    // 하나에는 flip 스왑체인이 하나뿐이다). 실패하면 record.swapChain은 null이다.
+    Result<void> OpenSwapChain(SwapChainRecord& record, uint32 width, uint32 height,
+                               SwapChainColorSpace colorSpace, SwapChainPresentMode mode) noexcept;
+    UINT SwapChainFlags(SwapChainPresentMode mode) const noexcept;
+    // 백버퍼 참조와 표시 텍스처를 놓는다.
+    void ReleaseSwapChainImages(SwapChainRecord& record) noexcept;
+    // 표시 텍스처 쌍을 만들고 presenter에 백버퍼를 준다(크기와 색 공간은 record의 것).
+    Result<void> AttachPresenter(SwapChainRecord& record) noexcept;
+    // presenter가 남긴 실패를 LastError에 옮기고 손실을 판정한다. 남긴 것이 없으면 code 그대로다.
+    ErrorCode TakePresenterFailure(D3D12PacedPresenter& presenter, ErrorCode code) noexcept;
+    // Paced인 record를 찾는다. 실패: stale handle StaleHandle, Direct면 InvalidArgument.
+    Result<SwapChainRecord*> FindPaced(SwapChainHandle handle) noexcept;
     // record의 스왑체인에 색 공간을 알린다. 창이나 화면이 받지 않으면 Unsupported다.
     Result<void> ApplySwapChainColorSpace(SwapChainRecord& record,
                                           SwapChainColorSpace colorSpace) noexcept;
@@ -1493,6 +1555,8 @@ private:
     ComRef<IDXGIFactory4> factory_;
     ComRef<IDXGIAdapter1> adapter_;
     dxgi::DisplayQuery displays_;
+    // 수직 동기화를 끈 표시가 화면 갱신을 기다리지 않아도 된다(IDXGIFactory5).
+    bool allowTearing_ = false;
     ComRef<ID3D12Device> device_;
     ComRef<ID3D12InfoQueue> infoQueue_;
     // rayQuery 기능이 있을 때만 있다.
@@ -1531,6 +1595,8 @@ private:
     uint64 presents_ = 0;
     // 오래 막힌 present 수다(ReportSlowPresent).
     uint64 slowPresents_ = 0;
+    uint64 allocatorWaits_ = 0;
+    uint64 allocatorBusy_ = 0;
     SubstituteTextures substitutes_;
     SlotHandle boundPipeline_;
     BoundVertexBuffer boundVertex_[MaxVertexStreams];
@@ -1557,6 +1623,7 @@ private:
     // async compute queue(RG4)의 timeline·기록 저장소·timestamp 장부다(아래 compute 멤버와 함께).
     FenceTimeline computeTimeline_;
     Array<AllocatorRecord> computeAllocators_;
+    uint64 computeAllocatorWaits_ = 0;
     TimestampRing computeTimestamps_;
     DeviceOwnership ownership_;
     Allocator& allocator_;

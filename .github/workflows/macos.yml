@@ -1,0 +1,67 @@
+name: macOS
+# macOS-only builds and tests of every desktop target. A push runs it only when the head commit message contains `[ci-mac]`, so a macOS port batch
+# does not spend a Windows runner (foundation.yml reacts to `[ci]`). Each job builds one target; independent actions keep going after a
+# failure, so one run reports every translation unit that does not compile.
+on:
+  push:
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.sha }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  target:
+    if: github.event_name != 'push' || contains(github.event.head_commit.message, '[ci-mac]')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: Foundation, configuration: Debug, run: bin/FoundationTests }
+          - { target: EngineTests, configuration: Debug, run: bin/EngineTests }
+          - { target: EditorTests, configuration: Debug, run: bin/EditorTests }
+          - { target: RocksStrata, configuration: Development, run: bin/RocksStrata --self-test }
+          - { target: Sandbox, configuration: Development, run: bin/Sandbox --self-test }
+    name: ${{ matrix.target }}
+    runs-on: macos-15
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Install pinned ISPC
+        run: ./Build/InstallIspc.ps1
+      - name: Download prebuilt third-party tools
+        run: dotnet msbuild Rocks.proj /t:ThirdPartyBootstrap /v:minimal
+      - name: Build
+        run: dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=${{ matrix.configuration }} /p:RocksTarget=${{ matrix.target }} /p:NativeOutput=out/mac /v:minimal
+      # The program runs outside the build tool so that its output is streamed. A stuck program is sampled, then stopped.
+      - name: Run
+        shell: bash
+        run: |
+          mkdir -p out/logs
+          out/mac/${{ matrix.run }} > out/logs/run.log 2>&1 &
+          pid=$!
+          for ((elapsed = 0; elapsed < 2700; elapsed += 5)); do
+            kill -0 $pid 2>/dev/null || break
+            if ((elapsed == 600 || elapsed == 2690)); then sample $pid 5 -file out/logs/sample-$elapsed.txt || true; fi
+            sleep 5
+          done
+          if kill -0 $pid 2>/dev/null; then echo "stopped after the time limit" >> out/logs/run.log; kill -9 $pid; fi
+          status=0; wait $pid || status=$?
+          tail -c 200000 out/logs/run.log
+          echo "exit code $status"
+          exit $status
+      - name: Preserve reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-${{ matrix.target }}
+          path: |
+            out/logs/**
+            out/mac/**/*report.json
+            out/mac/**/build-evidence.json

@@ -510,6 +510,30 @@ enum class AssetDiagnosticCode : uint16 {
     // 물리 재질 마스크 임포트의 경고다(Docs/Design/PhysicsModule 14.12절 — detail = 텍셀 수): 여덟
     // 색이 아닌 텍셀이 있다. 그 자리는 머티리얼의 물리 재질을 쓴다.
     UnknownMaskColors,
+    // 컨트롤 rig를 컴파일하지 못했다(Docs/Design/ControlRig 8.9절 — 오류, detail = 첫 오류 진단의
+    // 코드 — ControlRigDiagnosticCode나 GI 번호, 진단은 모두 로그).
+    ControlRigCompileFailed,
+    // Unreal 교환 Control Rig(Docs/Design/UnrealExchange 28.9절, 경고): 옮기지 못한 노드다
+    // (UntranslatedRigNode — detail = 까닭 번호 ExchangeRigNodeProblem, 노드와 그래프의 이름은
+    // 로그에 남는다). 이벤트에서 닿는 노드를 옮기지 못해 이벤트의 실행 줄을 끊었다(RigDisabled —
+    // rig는 입력 자세를 그대로 낸다. detail = 닿는 노드 가운데 옮기지 못한 것의 수).
+    UntranslatedRigNode,
+    RigDisabled,
+    // Unreal 교환 Control Rig의 재임포트(28.5절, 경고): 옮긴 rig와 멈춘 rig 사이가
+    // 바뀌었다(RigResultChanged — detail = 옛 번호 << 32 | 새 번호, 옮긴 rig 1, 멈춘 rig 2). 앞
+    // 임포트 뒤에 고친 그래프를 재임포트가 바꿨다(RigGraphReplaced). 다시 임포트한 rig를 쓰는 rig가
+    // 컴파일되지 않는다(RigUserBroken).
+    RigResultChanged,
+    RigGraphReplaced,
+    RigUserBroken,
+    // 글꼴(Docs/Design/Font 14.4·14.5절): 쿠킹이 거부한 Font·FontFace(InvalidFontAsset — 오류, 어긴
+    // 규칙은 로그), 글꼴 파일의 확장자가 내용과 다름(FontExtensionMismatch — 경고, detail =
+    // text::FontFileKind 값), 재임포트에서 하위 face가 줄어듦(FontFaceCountReduced — 경고, detail =
+    // 새 수), 거리장을 만들 수 없는 하위 face(FontFaceNotScalable — 경고, detail = 하위 face 번호).
+    InvalidFontAsset,
+    FontExtensionMismatch,
+    FontFaceCountReduced,
+    FontFaceNotScalable,
     // 조립 메시의 쿠킹 경고 둘이다(Docs/Design/Polyte 11.3절 — 수는 로그). 부품의 붙임이 거친
     // 단계로 합쳐지지 않아 멀리서도 부품마다 그린다(PolyteAssemblyPart, setting = 부품 번호.
     // 0xFFFFFFFF면 아주 작은 부품이 지나치게 많아 메시에 굽지 못했다). 설정대로면 대체 메시가 너무

@@ -1,4 +1,5 @@
 #include <Core/Memory/SystemAllocator.h>
+#include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
 #include <RenderBase/LcgFractionStream.h>
 #include <Renderer/PolytePageAllocator.h>
@@ -103,6 +104,7 @@ TEST(PolyteStreaming_InstallsTheRootPagesTogether) {
 
     PolytePageStreaming streaming(allocator);
     streaming.SetLoadAll(true);
+    mesh.fallbackError = 0.375f;
     REQUIRE(streaming.Track(7, mesh.Desc(&source)));
     CHECK(streaming.Track(7, mesh.Desc(&source)).Error() == ErrorCode::AlreadyExists);
     const uint32 row = streaming.RowOf(7);
@@ -124,7 +126,8 @@ TEST(PolyteStreaming_InstallsTheRootPagesTogether) {
     CHECK(streaming.SlotCount() == 1);
     CHECK(streaming.MaxHierarchyDepth() == mesh.encoded.hierarchyDepth);
     gpu.Upload(streaming);
-    CHECK(gpu.rows[row].y == mesh.encoded.hierarchyDepth && gpu.rows[row].z == mesh.sections);
+    CHECK(gpu.rows[row].y == mesh.encoded.hierarchyDepth);
+    CHECK(platform::BitCast<float>(gpu.rows[row].z) == 0.375f);
     const uint32 coarse = CheckClosed(gpu, row, mesh);
     CHECK(coarse < mesh.finestTriangles / 4);
 
@@ -579,6 +582,10 @@ TEST(PolyteStreaming_RejectsBrokenDescriptions) {
     };
     CHECK(rejected([](RenderMeshPolyteDesc& desc) { desc.source = nullptr; }));
     CHECK(rejected([](RenderMeshPolyteDesc& desc) { desc.normalBits = 0; }));
+    CHECK(rejected([](RenderMeshPolyteDesc& desc) { desc.fallbackError = -0.5f; }));
+    CHECK(rejected([](RenderMeshPolyteDesc& desc) {
+        desc.fallbackError = platform::PlatformMath::QuietNaN<float>();
+    }));
     CHECK(rejected([](RenderMeshPolyteDesc& desc) { desc.positionPrecision = 60; }));
     CHECK(rejected([](RenderMeshPolyteDesc& desc) { desc.counts.rootPages = 0; }));
     CHECK(rejected([](RenderMeshPolyteDesc& desc) { ++desc.counts.parts; }));

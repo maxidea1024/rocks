@@ -247,7 +247,7 @@ struct FakeResources final : public RenderSceneResources {
             skinned = meshDesc;
             skinned.boneCount = skinnedBoneCount;
             skinned.influencesPerVertex = render::RenderMeshInfluencesLow;
-            skinned.morphTargetCount = mesh.lod + 1;
+            skinned.morphTargetCount = mesh.lod == morphlessLod ? 0 : mesh.lod + 1;
             skinned.polyte = mesh.lod == 0 ? skinnedPolyte : nullptr;
             out.desc = &skinned;
         }
@@ -618,6 +618,8 @@ struct FakeResources final : public RenderSceneResources {
     AssetId waitingAsset{};
     // 이 LOD만 section이 둘이다(머티리얼 slot 0·1).
     uint32 twoSectionLod = NumericLimits<uint32>::Max();
+    // 스킨 메시의 이 LOD에는 morph target이 없다.
+    uint32 morphlessLod = NumericLimits<uint32>::Max();
     // null이 아니면 이 머티리얼의 요청은 NotFound다.
     AssetId missingMaterial{};
     uint32 lightmapTexCoordIndex = 0;
@@ -690,7 +692,9 @@ inline bool SetTestMesh(World& world, Allocator& allocator, ObjectHandle mesh,
 inline constexpr usize SceneRigSubsystemCount = 2;
 
 struct SceneRig {
-    SceneRig() noexcept : types(allocator), modules(types, allocator) {
+    // worldSettings는 World들의 설정 문맥이다. rig보다 오래 산다.
+    explicit SceneRig(config::ConfigContext* worldSettings = nullptr) noexcept
+        : types(allocator), modules(types, allocator), settings(worldSettings) {
         registered = RegisterWorldIntegrationTypes(modules).IsOk();
         if (registered) {
             auto token = RegisterNativeClass<SceneActor>(types);
@@ -712,6 +716,7 @@ struct SceneRig {
         desc.context = {0x52534345ull, 1};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
         desc.kind = WorldKind::Game;
+        desc.settings = settings;
         desc.subsystems = Span<const WorldSubsystemType>(subsystems, SceneRigSubsystemCount);
         auto created = UniquePtr<World>::TryMake(allocator, worldGate, types, desc);
         if (created) {
@@ -762,12 +767,13 @@ struct SceneRig {
     }
 
     // 두 번째 월드를 만들어 시작하고 같은 연결을 붙인다(Frame이 함께 Tick한다).
-    bool AttachSecondWorld() noexcept {
+    bool AttachSecondWorld(WorldKind kind = WorldKind::Game) noexcept {
         WorldDesc desc;
         desc.name = "RenderSceneSecond";
         desc.context = {0x52534345ull, 2};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
-        desc.kind = WorldKind::Game;
+        desc.kind = kind;
+        desc.settings = settings;
         desc.subsystems = Span<const WorldSubsystemType>(subsystems, SceneRigSubsystemCount);
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (!created || !created.Value()->Initialize()) {
@@ -843,6 +849,7 @@ struct SceneRig {
     SystemAllocator allocator;
     TypeRegistry types;
     ModuleRegistration modules;
+    config::ConfigContext* settings = nullptr;
     TypeRegistrationToken actorToken{};
     bool registered = false;
     render::testing::RecordingDevice device{allocator};
@@ -851,12 +858,13 @@ struct SceneRig {
     render::RenderLane lane{laneGate, device};
     bool laneStarted = false;
     FakeResources resources;
+    // 첫 World와 그 장면의 할당을 실패시킨다(평소에는 그대로 통과한다). packet이 장면이 할당한 것을
+    // 나눠 가지므로 arena보다 먼저 둔다.
+    NFailAllocator worldGate{allocator};
     FrameArena arena{allocator};
     WorldSubsystemType subsystems[SceneRigSubsystemCount];
     // 연결의 allocator다(null이면 allocator — StartConnection 전에 정한다).
     Allocator* connectionAllocator = nullptr;
-    // 첫 World와 그 장면의 할당을 실패시킨다(평소에는 그대로 통과한다).
-    NFailAllocator worldGate{allocator};
     UniquePtr<RenderSceneConnection> connection;
     UniquePtr<World> world;
     RenderSceneSubsystem* scene = nullptr;
@@ -884,6 +892,17 @@ inline bool Accept(SceneRig& rig) noexcept {
 
     rig.connection->Update();
     return true;
+}
+
+// 마지막 BuildFrame의 첫 packet 변경이다.
+inline const render::SceneChangeList& Changes(const RenderSceneFrame& frame) noexcept {
+    return frame.packets[0].changes;
+}
+
+// 인스턴스를 넣고 빼거나 메시를 바꾸는 변경이 없는지다.
+inline bool KeepsInstances(const RenderSceneFrame& frame) noexcept {
+    return Changes(frame).adds.IsEmpty() && Changes(frame).removes.IsEmpty() &&
+           Changes(frame).meshUpdates.IsEmpty();
 }
 
 } // namespace rocks::test::render_scene_test_support

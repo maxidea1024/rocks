@@ -192,6 +192,7 @@ DeviceCaps QueryDeviceCaps(ID3D12Device* device, IDXGIAdapter1* adapter,
     // heap은 종류마다 나눠 resource heap tier 1에서도 된다).
     features.transientHeaps = true;
     features.hdrOutput = dxgi::AdapterHasHdrOutput(adapter);
+    features.pacedPresent = true;
     // async compute 효율 판단(RenderBase 8절 RG4, UE 5.8 D3D12Adapter.cpp:1447–1484와 같다): AMD는
     // 참, NVIDIA는 OPTIONS6 PerPrimitiveShadingRateSupportedWithViewportIndexing(Ampere 이후)일
     // 때만, 그 밖(Intel 확장 질의는 쓰지 않는다·WARP)은 거짓이다. compute queue가

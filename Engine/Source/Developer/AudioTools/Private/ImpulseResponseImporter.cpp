@@ -6,7 +6,6 @@
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Object/ObjectRegistry.h>
-#include <Platform/Memory.h>
 
 // 임펄스 응답 임포터다(Docs/Design/AudioSystem 3.56.4절).
 namespace rocks {
@@ -15,22 +14,8 @@ namespace {
 
 constexpr Guid ImpulseResponseImporterId{0x3c7e91a4d2b54f68ull, 0x8b0f26e1c59a4d37ull};
 
-// float32 LE 표본 하나의 byte 수와 byte 자리다.
-constexpr usize ImpulseImportSampleBytes = 4;
-constexpr uint32 ImpulseImportShift1 = 8;
-constexpr uint32 ImpulseImportShift2 = 16;
-constexpr uint32 ImpulseImportShift3 = 24;
 // 범위 경고의 detail 배율이다(|peak| × 1000).
 constexpr float ImpulsePeakDetailScale = 1000.0f;
-
-void WriteImpulseSample(uint8* out, float value) noexcept {
-    uint32 raw = 0;
-    platform::MemoryCopy(&raw, &value, sizeof(raw));
-    out[0] = static_cast<uint8>(raw);
-    out[1] = static_cast<uint8>(raw >> ImpulseImportShift1);
-    out[2] = static_cast<uint8>(raw >> ImpulseImportShift2);
-    out[3] = static_cast<uint8>(raw >> ImpulseImportShift3);
-}
 
 } // namespace
 
@@ -81,18 +66,20 @@ Result<void> ImpulseResponseImporter::Import(AssetImportContext& context) noexce
     }
 
     Array<uint8> raw(allocator);
-    if (!raw.TryResize(static_cast<usize>(ImpulseImportSampleBytes) * channels * frames)) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    if (auto reserved = raw.TryReserve(static_cast<usize>(channels) * frames * sizeof(float));
+        !reserved) {
+        return reserved;
     }
 
     float peak = 0.0f;
     for (uint32 channel = 0; channel < channels; ++channel) {
-        const float* samples = decoded.Channel(order[channel]);
-        uint8* out = raw.Data() + static_cast<usize>(channel) * frames * ImpulseImportSampleBytes;
-        for (uint32 frame = 0; frame < frames; ++frame) {
-            peak = math::Max(peak, math::Abs(samples[frame]));
-            WriteImpulseSample(out + static_cast<usize>(frame) * ImpulseImportSampleBytes,
-                               samples[frame]);
+        const Span<const float> samples(decoded.Channel(order[channel]), frames);
+        for (const float sample : samples) {
+            peak = math::Max(peak, math::Abs(sample));
+        }
+
+        if (auto added = ImpulseResponseSamples::AppendBytes(samples, raw); !added) {
+            return added;
         }
     }
 

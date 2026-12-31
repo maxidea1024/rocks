@@ -1,5 +1,6 @@
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <EngineAssets/ComponentAssetLoader.h>
@@ -11,6 +12,7 @@
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 #include <WorldIntegration/Textures/TextureViewpoint.h>
 
+#include "../PoseUpdateRateSettings.h"
 #include "../RenderLodSettings.h"
 
 // 화면 크기로 메시 LOD를 고른다(Docs/Design/EngineRuntime 30.9절 ML2·ML3). 정적 메시는 고른 LOD를
@@ -37,6 +39,14 @@ bool BlocksPolyte(const MaterialRenderInfo& info, bool allowsMasked) noexcept {
 bool DrawsPolyteViews(const render::ViewDesc& view) noexcept {
     return view.renderPath == render::RenderPath::Deferred &&
            view.renderMode != render::RenderMode::PathTracing;
+}
+
+// 간접 조명이 메시의 표면을 읽는 view인가다. 렌더러는 쓸 수 없는 방식을 Radia나 voxel로 낮추므로
+// 어느 방식이든 요청이 있으면 읽는 것으로 본다. 경로 추적은 간접 조명을 따로 구하지 않는다.
+bool ReadsIndirectMeshes(const render::ViewDesc& view) noexcept {
+    return view.renderMode != render::RenderMode::PathTracing &&
+           (view.radiaVisualization != render::RadiaVisualization::None ||
+            view.post.dynamicGlobalIlluminationMethod != render::DynamicGiMethod::None);
 }
 
 } // namespace
@@ -96,6 +106,8 @@ Result<void> RenderSceneSubsystem::SetLodViews(Span<const render::ViewDesc> view
     for (const render::ViewDesc& view : views) {
         MeshLodView made = MeshLodViewOf(view);
         made.drawsPolyte = DrawsPolyteViews(view);
+        made.isPathTraced = view.renderMode == render::RenderMode::PathTracing;
+        made.readsIndirectMeshes = ReadsIndirectMeshes(view);
         (void)lodViews_.TryPushBack(made);
         (void)lodViewIds_.TryPushBack(view.id);
         (void)lodViewsKept_.TryPushBack(false);
@@ -113,41 +125,70 @@ Result<void> RenderSceneSubsystem::SetLodViews(Span<const render::ViewDesc> view
     return Result<void>::Success();
 }
 
+void RenderSceneSubsystem::MeasureMeshes() noexcept {
+    // 그린 view가 없으면 아무 메시도 보이지 않았다.
+    if (lodViews_.IsEmpty()) {
+        return;
+    }
+
+    const double margin = pose_update_rate_settings::VisibilityMargin();
+    for (const ObjectHandle mesh : measuredMeshes_) {
+        (void)world_->With<SkinnedMeshComponent>(
+            mesh, [this, margin](SkinnedMeshComponent& component) noexcept {
+                const ComponentBounds& bounds = component.Bounds();
+                component.SetRenderedScreenSize(static_cast<float>(ShownMeshScreenSize(
+                    lodViews_.View(), bounds.origin, bounds.sphereRadius, margin)));
+            });
+    }
+}
+
 void RenderSceneSubsystem::ClearLodViews() noexcept {
     lodViews_.Clear();
     lodViewIds_.Clear();
     lodViewsKept_.Clear();
     textureViewpoints_.Clear();
     lodViewsDrawPolyte_ = true;
+    indirectMeshesNeeded_ = false;
+    indirectIdleFrames_ = 0;
 }
 
 void RenderSceneSubsystem::PrepareMeshLods() noexcept {
     const int32 forcedLod = render_lod_settings::ForcedLod();
     const bool forcedChanged = forcedLod != forcedLod_;
     forcedLod_ = forcedLod;
+    const float distanceScale = render_lod_settings::StaticMeshDistanceScale();
+    const bool scaleChanged = distanceScale != lodDistanceScale_;
+    lodDistanceScale_ = distanceScale;
     ++lodSerial_;
     lodFailed_ = false;
+    measuredMeshes_.Clear();
+    UpdateIndirectMeshNeed();
     const uint32 count = static_cast<uint32>(primitives_.Size());
     for (uint32 index = 0; index < count; ++index) {
         Primitive& primitive = primitives_[index];
         const bool waiting = primitive.state == PrimitiveState::Pending;
-        const bool owned =
-            waiting || (primitive.state == PrimitiveState::Live && !primitive.superseded);
+        const bool owned = primitive.IsOwned();
         const bool isSkinned = primitive.kind == render::RenderInstanceKind::SkinnedMesh;
         if (owned && isSkinned) {
             PrepareSkinnedLod(primitive);
         }
 
-        if (!owned || isSkinned) {
+        // 입자 행은 메시가 없다(LOD·가상 텍스처 LOD를 고르지 않는다).
+        if (!owned || isSkinned || primitive.kind == render::RenderInstanceKind::Particles) {
             meshLods_.Remove(index);
             continue;
         }
 
-        PrepareVirtualTextureLods(index, waiting || primitive.lodDirty);
+        PrepareInstanceLods(index, waiting || primitive.lodDirty);
+        PrepareIndirectMesh(index, waiting || primitive.lodDirty);
         primitive.lodDirty = primitive.lodDirty || forcedChanged;
-        // 인스턴스 묶음은 묶음의 경계로 고르지 않는다: 가까운 인스턴스까지 거친 LOD가 된다
-        // (43.12절). 컴포넌트가 정한 LOD 하나를 쓴다.
+        // 인스턴스 묶음은 렌더러가 인스턴스마다 고른다(Renderer 55.6절). 장면 인스턴스의 메시는
+        // 컴포넌트가 정한 LOD다.
         if (primitive.kind == render::RenderInstanceKind::InstancedStaticMesh) {
+            if (forcedChanged || scaleChanged) {
+                NoteGroupLodSettings(primitive);
+            }
+
             meshLods_.Remove(index);
             continue;
         }
@@ -159,15 +200,13 @@ void RenderSceneSubsystem::PrepareMeshLods() noexcept {
         }
     }
 
-    meshLods_.Select(lodViews_.View(), render_lod_settings::StaticMeshDistanceScale(),
-                     [this](uint32 index, int32 lod) noexcept {
-                         (void)world_->With<StaticMeshComponent>(
-                             primitives_[index].component,
-                             [lod](StaticMeshComponent& component) noexcept {
-                                 component.SetDesiredLodFromRender(lod);
-                             });
-                         primitives_[index].lodDirty = true;
-                     });
+    meshLods_.Select(lodViews_.View(), distanceScale, [this](uint32 index, int32 lod) noexcept {
+        (void)world_->With<StaticMeshComponent>(primitives_[index].component,
+                                                [lod](StaticMeshComponent& component) noexcept {
+                                                    component.SetDesiredLodFromRender(lod);
+                                                });
+        primitives_[index].lodDirty = true;
+    });
 
     // 이번에 쓰지 않은 것은 바뀐 뒤 남은 것이거나 원하는 LOD가 달라진 것이다.
     if (!lodPreloads_.IsEmpty()) {
@@ -251,6 +290,12 @@ void RenderSceneSubsystem::PrepareSkinnedLod(const Primitive& primitive) noexcep
 
             self.current = component.RenderLod();
             follows = component.FollowsLeaderLod();
+            if (component.WantsRenderedScreenSize() &&
+                !measuredMeshes_.TryPushBack(primitive.component)) {
+                // 재지 못한 메시는 가까이 있는 것으로 본다.
+                component.SetRenderedScreenSize(NumericLimits<float>::Max());
+            }
+
             if (follows) {
                 return true;
             }
@@ -545,7 +590,9 @@ void RenderSceneSubsystem::KeepPreload(const Primitive& primitive, int32 lod) no
     const bool switched =
         primitive.state == PrimitiveState::Live && primitive.mesh == preload->mesh;
     if (!switched) {
+        // 컴포넌트가 이미 바꿨으므로 준비한 것은 곧 쓰인다. 더 요청하지 않는다.
         preload->serial = lodSerial_;
+        preload->awaitsPrepare = false;
     }
 }
 
@@ -576,16 +623,19 @@ bool RenderSceneSubsystem::PreloadSkinnedLod(ObjectHandle component, int32 lod) 
     }
 
     preload.serial = lodSerial_;
+    preload.awaitsPrepare = false;
     if (preload.failed) {
         return false;
     }
 
     if (!preload.meshUsed) {
-        if (auto used = connection_->UseMesh(mesh, MeshLeaseOf(component)); !used) {
+        auto used = connection_->UseMesh(mesh, MeshLeaseOf(component));
+        if (!used) {
             ReportLodFailure(component, used.Error());
             return false;
         }
 
+        preload.meshId = used.Value();
         preload.meshUsed = true;
     }
 
@@ -628,12 +678,58 @@ bool RenderSceneSubsystem::PreloadSkinnedLod(ObjectHandle component, int32 lod) 
         }
     }
 
-    return !AwaitsPreloadTextures(component, preload);
+    return !AwaitsPreloadTextures(component, preload) && !AwaitsPreloadPrepare(component, preload);
+}
+
+bool RenderSceneSubsystem::AwaitsPreloadPrepare(ObjectHandle component,
+                                                SkinnedLodPreload& preload) noexcept {
+    // 렌더러에 행이 없으면 끊길 그림이 없다. view가 없으면 렌더러가 준비를 판정하지 않는다.
+    const Primitive* drawn = DrawnPrimitiveOf(component);
+    if (lodViews_.IsEmpty() || drawn == nullptr || !drawn->addSent) {
+        preload.meshPrepare.Cancel();
+        return false;
+    }
+
+    // 렌더 상태를 새로 만들었으면 행도 새것이다.
+    if (preload.prepareRow != drawn->instance) {
+        preload.meshPrepare.Cancel();
+        preload.prepareRow = drawn->instance;
+    }
+
+    preload.awaitsPrepare = true;
+    preload.meshPrepare.Settle();
+    return !preload.meshPrepare.IsDone();
+}
+
+render::RenderMaterialId
+RenderSceneSubsystem::PreloadMaterialId(const SceneMaterialRef& material) const noexcept {
+    MaterialRenderInfo info;
+    const bool isUsable = !material.IsNull() && connection_->FindMaterial(material, info) &&
+                          info.state != MaterialRenderState::Failed;
+    return isUsable ? connection_->MaterialIdOf(material) : render::RenderMaterialId{};
+}
+
+bool RenderSceneSubsystem::IsPreloadSendable(const SkinnedLodPreload& preload) const noexcept {
+    if (!connection_->IsMeshSendable(preload.mesh)) {
+        return false;
+    }
+
+    for (const SceneMaterialRef& material : preload.materials) {
+        if (!PreloadMaterialId(material).IsNull() && !connection_->IsMaterialSendable(material)) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 bool RenderSceneSubsystem::UsePreloadMaterials(ObjectHandle component, const MeshRenderInfo& info,
                                                SkinnedLodPreload& preload) noexcept {
     const Span<const uint32> slots = info.sectionMaterialIndices;
+    if (preload.materials.Size() != slots.Size()) {
+        preload.meshPrepare.Cancel();
+    }
+
     for (usize section = slots.Size(); section < preload.materials.Size(); ++section) {
         ReleasePreloadMaterial(preload.materials[section]);
     }
@@ -654,6 +750,8 @@ bool RenderSceneSubsystem::UsePreloadMaterials(ObjectHandle component, const Mes
                 continue;
             }
 
+            // 렌더러는 기다리는 요청의 머티리얼을 쥐고 있다. 놓기 전에 거둔다.
+            preload.meshPrepare.Cancel();
             ReleasePreloadMaterial(held);
             if (auto used = connection_->UseMaterial(material, MaterialUserKind::Measured); !used) {
                 error = used.Error();
@@ -681,6 +779,8 @@ void RenderSceneSubsystem::ReleasePreloadMaterial(SceneMaterialRef& material) no
 }
 
 void RenderSceneSubsystem::ReleasePreload(SkinnedLodPreload& preload) noexcept {
+    preload.meshPrepare.Cancel();
+    preload.awaitsPrepare = false;
     for (SceneMaterialRef& material : preload.materials) {
         ReleasePreloadMaterial(material);
     }

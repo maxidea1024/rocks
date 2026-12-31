@@ -5,6 +5,7 @@
 #include <Core/Math/IntVector.h>
 #include <Core/Memory/Allocator.h>
 #include <RenderData/RenderInstanceGroupUpdate.h>
+#include <RenderData/RenderInstanceLods.h>
 #include <RenderData/SceneChangeList.h>
 #include <RenderData/ViewDesc.h>
 #include <Renderer/VoxelConeTracing.h>
@@ -20,6 +21,10 @@
 // voxel run 둘은 원근 view에 VoxelConeTracing을 켜고 같은 장면을 그린다. 화면과 함께 페이지마다의
 // voxel(불투명도, albedo)을 대조한다. 가운데 묶음은 동적 층에 든다.
 //
+// LOD run 둘은 원근 view만 그린다. 낱개 메시는 정적 메시의 식(SelectStaticMeshLod)으로 고른 LOD의
+// 메시를 쓰고, 묶음은 LOD 목록을 받아 렌더러가 인스턴스마다 고른다(55.6절). LOD마다 cube의 면 수가
+// 다르고, 셋째 LOD는 섹션이 둘이다.
+//
 // 값 run은 머티리얼이 읽는 인스턴스 값(custom data, random, fade)을 화소에서 읽어 CPU 식과
 // 대조한다.
 namespace sandbox {
@@ -29,6 +34,7 @@ inline constexpr rocks::uint32 InstanceGroupSceneFrames = 5;
 inline constexpr rocks::uint32 InstanceGroupSceneGroups = 3;
 inline constexpr rocks::uint32 InstanceGroupSceneViewCount = 2;
 inline constexpr rocks::uint32 InstanceGroupSceneLightCount = 2;
+inline constexpr rocks::uint32 InstanceGroupSceneLods = 3;
 inline constexpr rocks::render::RenderSceneId InstanceGroupSceneId{73, 1, 0};
 
 // 장면을 그리는 방법이다.
@@ -49,6 +55,10 @@ enum class InstanceGroupSceneMode : rocks::uint8 {
     VoxelMeshes,
     // VoxelConeTracing을 켠 묶음 셋이다.
     VoxelGroups,
+    // 인스턴스마다 CPU가 고른 LOD의 메시를 쓰는 낱개 메시다(기준 그림).
+    LodMeshes,
+    // LOD 목록을 받은 묶음 셋이다.
+    LodGroups,
     // 인스턴스 값을 색으로 내는 묶음 하나와 낱개 메시 하나다. 프레임 하나만 그린다.
     Values,
     Count
@@ -62,6 +72,13 @@ struct InstanceGroupSceneMaterials {
     // 묶음마다 하나다.
     rocks::render::RenderMaterialId groups[InstanceGroupSceneGroups];
     rocks::render::RenderMaterialId values;
+};
+
+// 장면이 쓰는 메시다.
+struct InstanceGroupSceneMeshes {
+    // LOD마다 하나다. 첫째가 온전한 cube이고 LOD run이 아니면 그것만 쓴다. 셋째만 섹션이 둘이다.
+    rocks::render::RenderMeshId cubes[InstanceGroupSceneLods];
+    rocks::render::RenderMeshId plane;
 };
 
 // 렌더러 설정이다. 버퍼를 늘리는 run만 처음 행 수가 작고, 캐시 없는 run만 그림자 캐시를 끈다.
@@ -78,6 +95,9 @@ rocks::uint32 InstanceGroupSceneFramesOf(InstanceGroupSceneMode mode) noexcept;
 // VoxelConeTracing을 켜는 run인가다. 장치가 받지 못하면 건너뛴다.
 bool IsInstanceGroupSceneVoxelMode(InstanceGroupSceneMode mode) noexcept;
 
+// LOD run인가다. 원근 view만 그린다: 낱개 메시 하나는 LOD 하나라 두 view에 다른 LOD를 줄 수 없다.
+bool IsInstanceGroupSceneLodMode(InstanceGroupSceneMode mode) noexcept;
+
 // voxel run의 설정이다. 모든 페이지를 한 프레임에 만들고 태양은 voxel 전용 그림자 맵을 쓴다.
 rocks::render::VoxelConeTracingSettings InstanceGroupSceneVoxelSettings() noexcept;
 
@@ -93,17 +113,17 @@ void MakeInstanceGroupSceneLights(
 // 한 프레임의 변경이다. 배열을 갖고 있으므로 렌더러가 packet을 적용할 때까지 살아 있어야 한다.
 //
 //   InstanceGroupSceneChanges changes(allocator);
-//   if (!changes.Build(mode, step, materials, cube, plane)) { ... }   // 할당 실패
+//   if (!changes.Build(mode, step, materials, meshes)) { ... }   // 할당 실패
 //   changes.AppendTo(packet.changes);
 class InstanceGroupSceneChanges {
 public:
     explicit InstanceGroupSceneChanges(rocks::Allocator& allocator) noexcept;
 
     bool Build(InstanceGroupSceneMode mode, rocks::uint32 step,
-               const InstanceGroupSceneMaterials& materials, rocks::render::RenderMeshId cube,
-               rocks::render::RenderMeshId plane) noexcept;
+               const InstanceGroupSceneMaterials& materials,
+               const InstanceGroupSceneMeshes& meshes) noexcept;
 
-    // 인스턴스 배열 넷만 채운다. 나머지 칸은 건드리지 않는다.
+    // 인스턴스 배열 넷과 LOD 목록만 채운다. 나머지 칸은 건드리지 않는다.
     void AppendTo(rocks::render::SceneChangeList& changes) const noexcept;
 
 private:
@@ -125,11 +145,12 @@ private:
     };
 
     bool BuildMeshes(InstanceGroupSceneMode mode, rocks::uint32 step,
-                     const InstanceGroupSceneMaterials& materials,
-                     rocks::render::RenderMeshId cube) noexcept;
+                     const InstanceGroupSceneMeshes& meshes) noexcept;
     bool BuildGroups(InstanceGroupSceneMode mode, rocks::uint32 step,
-                     const InstanceGroupSceneMaterials& materials,
-                     rocks::render::RenderMeshId cube) noexcept;
+                     const InstanceGroupSceneMeshes& meshes) noexcept;
+    // LOD의 섹션 머티리얼이다. LOD run이 아니면 lod는 0이다.
+    rocks::Span<const rocks::render::RenderMaterialId>
+    MaterialsOf(rocks::uint32 group, rocks::uint32 lod) const noexcept;
     bool BuildFiller(rocks::render::RenderMeshId cube) noexcept;
     bool BuildValues(const InstanceGroupSceneMaterials& materials,
                      rocks::render::RenderMeshId cube) noexcept;
@@ -145,6 +166,12 @@ private:
     rocks::Array<rocks::render::RenderInstanceAdd> adds_;
     rocks::Array<rocks::render::RenderInstanceTransform> transforms_;
     rocks::Array<rocks::render::RenderInstanceGroupUpdate> updates_;
+    // 묶음과 LOD마다의 섹션 머티리얼이다.
+    rocks::render::RenderMaterialId lodMaterials_[InstanceGroupSceneGroups][InstanceGroupSceneLods]
+                                                 [2];
+    rocks::render::RenderInstanceLod lods_[InstanceGroupSceneGroups][InstanceGroupSceneLods];
+    rocks::render::RenderInstanceLods lodLists_[InstanceGroupSceneGroups];
+    rocks::uint32 lodListCount_ = 0;
 };
 
 // voxel run의 한 프레임이 만든 brick이다. brick 번호는 run마다 다를 수 있어 페이지 순서로 모은다.
@@ -180,7 +207,7 @@ struct InstanceGroupSceneReadback {
 
         // RGBA8 sRGB다.
         rocks::Array<rocks::uint8> display;
-        // 직교 view의 화면이다(같은 형식).
+        // 직교 view의 화면이다(같은 형식). 원근 view만 그리는 run이면 비어 있다.
         rocks::Array<rocks::uint8> side;
         rocks::Array<float> depth;
         // 화소마다 half 둘이다. 첫 프레임은 이전 프레임이 없어 비어 있다.
@@ -236,6 +263,11 @@ void CheckInstanceGroupScenePair(const char* name, const InstanceGroupSceneReadb
 // 거리 제한이 실제로 인스턴스를 뺐고 남겼는지, 버퍼가 실제로 늘었는지, 그림자 캐시가 묶음을
 // 담았는지 본다. runs는 mode 순서다.
 void CheckInstanceGroupSceneRuns(rocks::Span<const InstanceGroupSceneReadback> runs,
+                                 InstanceGroupSceneCheck check) noexcept;
+
+// LOD run이 LOD를 모두 쓰는지, 카메라가 움직인 프레임에만 LOD가 바뀌는지, 문턱에 붙은 인스턴스가
+// 없는지, 거친 LOD가 화면에 드러나는지 본다. runs는 mode 순서다.
+void CheckInstanceGroupSceneLods(rocks::Span<const InstanceGroupSceneReadback> runs,
                                  InstanceGroupSceneCheck check) noexcept;
 
 // 묶음의 voxel이 낱개 메시의 voxel과 같은지, 바뀌지 않은 프레임에 다시 만든 페이지가 없는지 본다.

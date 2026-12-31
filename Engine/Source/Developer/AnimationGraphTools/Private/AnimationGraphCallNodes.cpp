@@ -1,8 +1,8 @@
 #include "AnimationCallPins.h"
-#include "AnimationDocumentMigration.h"
 #include "AnimationValueRecord.h"
 
 #include <AnimationGraph/AnimationGraphRole.h>
+#include <AnimationGraph/AnimationNodeKeys.h>
 #include <AnimationGraph/AnimationNodeRegistry.h>
 #include <AnimationGraph/Nodes/AnimationStateTransitionProperties.h>
 #include <AnimationGraphTools/AnimationDocumentNodeRegistry.h>
@@ -13,6 +13,7 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Text/Name.h>
 #include <Core/Move.h>
+#include <NodeGraph/GraphMigration.h>
 #include <NodeGraph/GraphNameOrder.h>
 #include <NodeGraph/NodePropertyReader.h>
 
@@ -360,7 +361,7 @@ Result<void> CollectAnimationCallNodes(const nodegraph::GraphDocument& document,
     using namespace animation_graph_call_nodes;
     out.Clear();
     nodegraph::GraphDocument migrated(allocator);
-    const auto current = MigrateAnimationDocument(document, nodes, migrated);
+    const auto current = nodegraph::MigratedGraphDocument(document, nodes.Registry(), migrated);
     if (!current) {
         return Result<void>::Failure(current.Error());
     }
@@ -380,6 +381,7 @@ Result<void> CollectAnimationCallNodes(const nodegraph::GraphDocument& document,
             AnimationGraphCallNode call(allocator);
             call.place = AnimationGraphMemberNode{graph.id, node.id};
             call.isUsed = finder.IsUsed(node.id);
+            call.isLayer = type->key == AnimationLayerNodeKey;
             Result<void> added = ReadCallNode(node, *type, nodes.Names(), allocator, call);
             if (!added && added.Error() != ErrorCode::OutOfMemory) {
                 continue;

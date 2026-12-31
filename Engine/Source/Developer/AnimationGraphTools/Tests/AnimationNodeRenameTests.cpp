@@ -1,12 +1,8 @@
-#include "AnimationGraphEditTestScene.h"
-#include "AnimationMachineDocumentScene.h"
+#include "AnimationNamedNodeScene.h"
 
-#include <AnimationGraph/AnimationNodeRegistry.h>
 #include <AnimationGraph/AnimationProgramLimits.h>
 #include <Base/InitializerList.h>
-#include <Core/Memory/SharedPtr.h>
 #include <NodeGraph/GraphNodeName.h>
-#include <NodeGraph/NodePropertyReader.h>
 
 // 화면에서 노드의 이름을 고치는 규칙의 시험이다(Docs/Design/AnimationGraph 16.3절).
 namespace animation_node_rename_tests {
@@ -14,80 +10,8 @@ namespace animation_node_rename_tests {
 using namespace animation_graph_tools_test;
 using nodegraph::NodeNameIssue;
 
-struct TextField {
-    StringView name;
-    StringView value;
-};
-
-// 글 속성 몇 개만 적은 Record다.
-Array<uint8> WithText(ToolsEnv& env, StringView type, Span<const TextField> fields) noexcept {
-    const AnimationNodeType* found = env.documentNodes.Catalog().Find(env.N(type));
-    if (found == nullptr || found->properties == nullptr) {
-        platform::Fatal("Animation rename test node type has no properties");
-    }
-
-    nodegraph::NodePropertyWriter writer(env.Memory(), found->properties());
-    for (const TextField& field : fields) {
-        CHECK(writer.WriteText(field.name, field.value));
-    }
-
-    auto bytes = writer.Finish();
-    if (!bytes) {
-        platform::Fatal("Animation rename test properties were not written");
-    }
-
-    return Move(bytes.Value());
-}
-
-struct RenameScene {
-    explicit RenameScene(ToolsEnv& environment) noexcept : env(environment), document(environment) {
-    }
-
-    Guid Named(Guid graph, StringView type, StringView name) noexcept {
-        const TextField fields[] = {{"name", name}};
-        return document.AddTo(graph, type, WithText(env, type, fields));
-    }
-
-    Guid Reads(Guid graph, StringView type, StringView machine, StringView state) noexcept {
-        const TextField fields[] = {{"machine", machine}, {"state", state}};
-        return document.AddTo(graph, type, WithText(env, type, fields));
-    }
-
-    bool TextIs(Guid node, StringView field, StringView expected) noexcept {
-        const nodegraph::GraphNode& found = document.Node(node);
-        const AnimationNodeType* type = env.documentNodes.Catalog().Find(found.type);
-        auto reader =
-            OpenAnimationNodeProperties(*type, found.properties.bytes.View(), env.Memory());
-        if (!reader) {
-            return false;
-        }
-
-        auto text = reader.Value().ReadText(field);
-        return text && text.Value() == expected;
-    }
-
-    // 문서를 다 만든 뒤에 부른다.
-    bool Open() noexcept {
-        auto made = SharedPtr<EditScene>::TryMake(env.Memory(), document);
-        if (!made) {
-            return false;
-        }
-
-        edit = made.Value();
-        return edit->ready;
-    }
-
-    Guid GraphOf(Guid node) const noexcept {
-        for (const nodegraph::Graph& graph : document.document.graphs) {
-            for (const nodegraph::GraphNode& each : graph.nodes) {
-                if (each.id == node) {
-                    return graph.id;
-                }
-            }
-        }
-
-        return Guid{};
-    }
+struct RenameScene : NamedNodeScene {
+    using NamedNodeScene::NamedNodeScene;
 
     NodeNameIssue Check(Guid node, StringView name, nodegraph::GraphCommandList& out) noexcept {
         const nodegraph::GraphReadView view(document.document, env.documentNodes.Registry());
@@ -119,10 +43,6 @@ struct RenameScene {
         inside();
         REQUIRE(edit->mutator.Undo(TestSource, patch.Value()));
     }
-
-    ToolsEnv& env;
-    TwoStateDocument document;
-    SharedPtr<EditScene> edit;
 };
 
 // 고칠 수 있는 종류다. 나머지에는 이름이 없거나 서명이라 다른 곳에서 고친다.

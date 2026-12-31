@@ -42,7 +42,7 @@ constexpr int32 HiddenPriority(uint32 unseenFrames, uint32 decayFrames) noexcept
 
 // clamp(ceil(1 + log2(max(1, size))), minimum, maximum)이다. log2를 근사하지 않고 지수 bit로
 // 구하므로 호스트마다 값이 같다. 예: 1 → 1, 512 → 10, 513 → 11.
-uint32 MipsForSize(double size, uint32 minimum, uint32 maximum) noexcept;
+ROCKS_TEXTURESTREAMING_API uint32 MipsForSize(double size, uint32 minimum, uint32 maximum) noexcept;
 
 // 기록 하나를 그 World의 관찰 지점들과 견줘 demand에 적는다. 화면을 벗어난 지 visibleFrames 안이면
 // 아직 보이는 것이고, 앞 계산에서 elapsedFrames만큼 지났다. 관찰 지점이 없으면 demand가 그대로다.

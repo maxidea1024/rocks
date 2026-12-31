@@ -543,8 +543,8 @@ World* TryoutGameWorld(ShellTryout& tryout) noexcept {
     return engine != nullptr && engine->WorldCount() > 0 ? engine->WorldAt(0) : nullptr;
 }
 
-// player의 게임 화면이 장면의 메시를 모두 그리고 로드가 남지 않을 때까지 셸 프레임을 돈다. 세션이
-// 끝나거나 상한을 넘거나 장면이 비어 있으면 거짓이다.
+// player의 게임 화면이 장면의 메시를 모두 그리고, 게임 글꼴을 포함해 로드가 남지 않을 때까지 셸
+// 프레임을 돈다. 세션이 끝나거나 상한을 넘거나 장면이 비어 있으면 거짓이다.
 bool StepUntilTryoutViewReady(ui::UiWindowSet& windows, TryoutPlayer& player,
                               const ShellSceneRendering& scenes) noexcept {
     const uint64 frequency = platform::MonotonicTickFrequency();
@@ -573,8 +573,9 @@ bool StepUntilTryoutViewReady(ui::UiWindowSet& windows, TryoutPlayer& player,
             return false;
         }
 
-        const bool settled = screen->View()->HasImage() && !loader->HasPendingAssets() &&
-                             !scenes.IsContentLoading() && drawn->PendingPrimitives() == 0;
+        const bool settled = screen->View()->HasImage() && !screen->IsLoadingFonts() &&
+                             !loader->HasPendingAssets() && !scenes.IsContentLoading() &&
+                             drawn->PendingPrimitives() == 0;
         if (settled && drawn->LivePrimitives() > 0) {
             return true;
         }

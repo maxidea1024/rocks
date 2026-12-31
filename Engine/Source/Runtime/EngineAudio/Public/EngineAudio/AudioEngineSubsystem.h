@@ -966,7 +966,8 @@ public:
     // 에셋을 찾아 SoundClip은 LoadCookedClip, SoundGraph는 LoadProgram, WaveTableBank는 LoadTables,
     // ImpulseResponse는 LoadSamples를 부른다. 다른 형식은 지나간다 — 사운드가 아닌 에셋(행동 트리
     // 등)을 넘기면 그것이 가리키는 사운드가 준비된다. 같은 에셋을 다시 부르면 바로 성공하므로 재생
-    // 때마다 불러도 된다. 로드 뒤 미리 부르면 첫 재생이 기다리지 않는다. Pump callback 안에서도
+    // 때마다 불러도 된다. 준비한 뒤에 바뀐 참조는 이 함수가 다시 보지 않는다(아래 MakeLoaded*
+    // 함수가 다시 준비한다). 로드 뒤 미리 부르면 첫 재생이 기다리지 않는다. Pump callback 안에서도
     // 부를 수 있다. 게임 스레드 전용이다.
     //
     // 사용 예:
@@ -980,7 +981,8 @@ public:
 
     // PrepareAudioData 뒤 재생 스냅숏을 만든다(SoundSource::MakePlayable). 에셋으로 재생하는 코드는
     // 이것을 쓴다. 스냅숏은 lease를 놓은 뒤에도 산다. allocator는 스레드 안전해야 하고 스냅숏보다
-    // 오래 산다. 게임 스레드 전용이다.
+    // 오래 산다. 준비한 뒤에 하드 참조를 바꿨으면 새 대상을 스스로 준비한다 — 바꾼 뒤 첫
+    // AssetManager::Pump부터이고, 그 전에는 NotReady다. 게임 스레드 전용이다.
     //
     // 사용 예:
     //   auto sound = audio->MakeLoadedPlayable(assets, lease, allocator);
@@ -1195,10 +1197,13 @@ private:
     // 쿠킹 데이터를 올린다(LoadCookedClip의 sidecar 열기 + SoundClip::LoadCooked).
     Result<void> LoadCookedData(SoundClip& clip, const Package& package, AssetManager& assets,
                                 const AssetLease& lease) noexcept;
+    // 이 매니저의 이 객체를 준비한 기록이 있는지다(preparedAssets_).
+    bool HasPreparedRecord(const AssetManager& assets, const AssetLease& lease) const noexcept;
     // 에셋 하나의 오디오 데이터를 올린다(PrepareAudioData — 형식이 다르면 할 일 없음).
     Result<void> PrepareLoadedAsset(AssetManager& assets, const AssetLease& lease) noexcept;
     // lease의 대표 에셋이 Asset이면 준비한 뒤 make(asset, registry, access)의 값을 준다
-    // (AudioDataPreparation.cpp 안에서만 쓴다).
+    // (AudioDataPreparation.cpp 안에서만 쓴다). 이미 준비한 에셋인데 make가 NotReady면 한 번 더
+    // 준비하고 다시 만든다(준비한 뒤에 바뀐 참조 — 3.67.5절).
     template <class Asset, class Value, class Make>
     Result<Value> MakeLoadedValue(AssetManager& assets, const AssetLease& lease,
                                   Make make) noexcept;

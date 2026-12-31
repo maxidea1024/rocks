@@ -106,6 +106,8 @@ constexpr StringView SkeletalReductionCaptureName = "SkeletalMeshReductionSettin
 // 펼친 LOD Import 콤보와 LOD를 임포트한 뒤의 self-test 캡처다.
 constexpr StringView LodImportMenuCaptureName = "StaticMeshLodImportMenu.ppm";
 constexpr StringView LodImportedCaptureName = "StaticMeshLodImported.ppm";
+// 임포트한 LOD의 섹션 묶음을 펼친 self-test 캡처다.
+constexpr StringView LodSectionsCaptureName = "StaticMeshLodSections.ppm";
 // 미리보기 툴바의 펼친 LOD 메뉴다.
 constexpr StringView StaticPreviewLodMenuCaptureName = "StaticMeshPreviewLodMenu.ppm";
 constexpr StringView SkeletalPreviewLodMenuCaptureName = "SkeletalMeshPreviewLodMenu.ppm";
@@ -1079,12 +1081,16 @@ void MeshEditorWindow::SetViewCommands(const WeakPtr<MeshEditorWindow>& self,
 
     preview_->Viewport()->SetShowMenu(
         ui::MenuFill::CreateLambda([self, commands, kind = kind_](ui::MenuBuilder& menu) noexcept {
-            if (kind == MeshEditorKind::Skeletal) {
-                FillSkeletalMeshShowMenu(menu, commands, self);
-            } else {
-                FillStaticMeshShowMenu(menu, *commands);
+            const SharedPtr<MeshEditorWindow> window = self.Lock();
+            if (!window) {
+                return Result<void>::Success();
             }
 
+            if (kind == MeshEditorKind::Skeletal) {
+                return FillSkeletalMeshShowMenu(menu, commands, self, window->GetAllocator());
+            }
+
+            FillStaticMeshShowMenu(menu, *commands);
             return Result<void>::Success();
         }));
 }
@@ -1491,6 +1497,15 @@ bool MeshEditorWindow::SelfCheckLodImport(const PanelSelfCheckContext& context) 
                 scrollTo(view->FindField("StaticMesh/LOD1/SourceImportFilename").Key()) &&
                 context.capture.Execute(LodImportedCaptureName),
             "the imported LOD capture is written", passed);
+        const uint64 sections = view->FindField("StaticMesh/LOD1/Sections").Key();
+        MeshEditorSelfExpect(
+            sections != 0 && grid.SetExpanded(sections, true).IsOk() &&
+                context.drawFrames.Execute() &&
+                scrollTo(view->FindField("StaticMesh/LOD1/SourceImportFilename").Key()) &&
+                context.capture.Execute(LodSectionsCaptureName),
+            "the LOD section rows capture is written", passed);
+        MeshEditorSelfExpect(sections != 0 && grid.SetExpanded(sections, false).IsOk(),
+                             "the LOD section rows are collapsed", passed);
         layout_->SelectLod(0);
         MeshEditorSelfExpect(context.drawFrames.Execute(), "LOD 0 is shown again", passed);
     }

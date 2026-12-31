@@ -7,6 +7,7 @@
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ProductAssetHooks/ProductAssetHooks.h>
+#include <TextLayoutBackend/InspectFontFile.h>
 #include <TextureTools/TextureImport.h>
 
 namespace rocks::editor {
@@ -34,6 +35,7 @@ Result<void> ShellAssets::Open(StringView projectDirectory,
         return registered;
     }
 
+    productImporters_.font.SetInspector(&text::InspectFontFile);
     if (auto registered = RegisterProductImporters(&productImporters_, importers_, importerTokens_);
         !registered) {
         Log::Error(LogEditorFramework,

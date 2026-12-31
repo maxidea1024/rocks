@@ -165,7 +165,7 @@
 |---|---|---|---|
 | `UBaseDynamicMeshComponent`·`UDynamicMeshComponent`(`RT/GeometryFramework`) | 같은 이름 | CR37 | CM20 |
 | `UDebugDrawComponent`(`RT/Engine/Classes/Debug/DebugDrawComponent.h`) | `DebugDrawComponent`(디버그 표시 기반 클래스) | CR23 | CM2 |
-| `UFXSystemComponent`(`ParticleSystemComponent.h` 안의 추상 기반) | `EffectComponent`(CD16 — 모듈 `EnginePlume`, 필드는 [Plume 12.1절](../Plume/12-GameplayIntegration.ko.md)) | CR38 | CM21 |
+| `UFXSystemComponent`(`ParticleSystemComponent.h` 안의 추상 기반) | `EffectComponent`(CD16 — 모듈 `EnginePlume`, `PrimitiveComponent` 파생(UE `UFXSystemComponent : UPrimitiveComponent`와 같다 — Plume PU6c2), 필드는 [Plume 12.1절](../Plume/12-GameplayIntegration.ko.md)) | CR38 | CM21 |
 
 ### 8.5 선행 작업
 

@@ -8,6 +8,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <RenderData/RenderLightDesc.h>
+#include <Renderer/IdleMovableShadows.h>
 #include <Renderer/LightShadowRule.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/ShadowCasterRules.h>
@@ -156,6 +157,8 @@ struct ShadowSettings {
     // Polyte 그림자가 고르는 cluster의 허용 오차를 2^값배로 키운다(Docs/Design/Polyte 5.8.2절, UE
     // r.Shadow.NaniteLODBias).
     float polyteLodBias = 1.0f;
+    // 움직이지 않는 Movable 진단(render.shadow.idle_movable_* — 43.5h절)이다.
+    IdleMovableShadowSettings idleMovables;
     // whole-scene 그림자 캐시(43.5c절 BW3a)다.
     ShadowCacheSettings cache;
     // 굽지 않은 정적 광원의 미리 보기 그림자(30.6.6절 RS7e2)다.
@@ -257,7 +260,8 @@ struct ShadowViewSetup {
 // 정적 그림자 시전 물체 하나다(43.5c절 BW3a). 메시는 행과 그 행의 RenderScene::ShapeFrame·
 // MaterialRevision, 지형은 TerrainShadowCasterRowBit을 켠 행과 TerrainShadowShapeFrame·그리는
 // 머티리얼의 shadowRevision이다. 그림자 캐시가 만들 때의 목록을 저장하고 다음 프레임 목록과 정확히
-// 비교한다. Polyte로 그린 물체는 그 메시의 page
+// 비교한다. 카메라가 LOD를 고르는 인스턴스 묶음은 고른 결과의 해시(InstanceGroupLods::hash,
+// 55.6절)도 갖는다. Polyte로 그린 물체는 그 메시의 page
 // 번호(PolytePageStreaming::RevisionOf)도 가지며, 보통 메시와 지형은 0이다(Docs/Design/Polyte
 // 5.8.2절).
 struct ShadowStaticCaster {
@@ -265,6 +269,7 @@ struct ShadowStaticCaster {
     uint64 shapeFrame = 0;
     uint64 materialRevision = 0;
     uint64 polyteRevision = 0;
+    uint64 instanceLodHash = 0;
     bool operator==(const ShadowStaticCaster&) const noexcept = default;
 };
 

@@ -2966,6 +2966,45 @@ TEST(MeshShare_AcquireResident) {
     CHECK(shareLog.notices == 1);
 }
 
+// EngineRuntime 33.3절 7: 편집기에서 처음 쓰는 에셋은 로더 테이블에 없다. 오류가 아니라 거짓이라
+// 이어서 요청하면 로드된다. 어디에도 없는 에셋은 요청이 NotFound로 알린다.
+TEST(MeshShare_AcquireResidentOfNewAsset) {
+    constexpr uint64 MeshNew = 64;
+    constexpr uint64 MeshNowhere = 65;
+    LoadRig added;
+    REQUIRE((added.ready && added.AddMesh(MeshNew, SlotsB, HalfB)));
+    LoadRig rig;
+    REQUIRE(rig.StartAssets(true) && rig.StartWorld());
+    shareLog = ShareLog{};
+    ObjectHandle actor;
+    ObjectHandle probe;
+    REQUIRE(rig.Spawn<SlotProbe>(0, actor, probe));
+    REQUIRE(rig.AddFiles(added));
+    CHECK(rig.manager->AcquireResidentLease(FixedId(MeshNew)).Error() == ErrorCode::NotFound);
+
+    ComponentAssetLoader& loader = *rig.Loader();
+    ComponentAssetReady ready;
+    const auto first = loader.AcquireResident(probe, 0, FixedId(MeshNew), &OnShareReady, ready);
+    REQUIRE(first);
+    CHECK(!first.Value() && loader.Stats().held == 0 && loader.Stats().pending == 0);
+    REQUIRE(loader.Request(probe, 0, FixedId(MeshNew), TypeId{}, &OnShareReady));
+    REQUIRE(rig.Settle());
+    REQUIRE(shareLog.notices == 1);
+    const auto resident = loader.AcquireResident(probe, 1, FixedId(MeshNew), &OnShareReady, ready);
+    REQUIRE(resident);
+    CHECK(resident.Value() && loader.Stats().held == 2);
+
+    const auto nowhere =
+        loader.AcquireResident(probe, 2, FixedId(MeshNowhere), &OnShareReady, ready);
+    REQUIRE(nowhere);
+    CHECK(!nowhere.Value());
+    CHECK(loader.Request(probe, 2, FixedId(MeshNowhere), TypeId{}, &OnShareReady).Error() ==
+          ErrorCode::NotFound);
+    loader.ReleaseAll(probe);
+    CHECK(loader.Stats().held == 0 && loader.Stats().pending == 0);
+    REQUIRE(rig.Settle());
+}
+
 // 컴포넌트가 쥔 원천이다(convex 점 — 첫 convex 원소, 삼각형).
 struct MeshSources {
     const void* convex = nullptr;

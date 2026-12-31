@@ -44,6 +44,8 @@ namespace {
 
 constexpr Vec2 PropertyGridTestWindow{420, 600};
 constexpr Vec2 PropertyGridShortWindow{420, 120};
+// 이름 칸이 여덟 글자 이름보다 좁아지는 창 폭이다.
+constexpr float NarrowNameWindowWidth = 120.0f;
 constexpr float GridGlyphAdvance = 7.0f;
 constexpr float GridValueHeight = 18.0f;
 // 견본 값 부품의 원하는 폭이다.
@@ -292,7 +294,10 @@ public:
         case LocationKey:
             out.displayName = Loc("Test.PropertyGrid.Location", "Location");
             out.internalName = "RelativeLocation";
-            out.toolTip = Loc("Test.PropertyGrid.LocationToolTip", "Where the component sits");
+            out.toolTip =
+                otherLocationHelp
+                    ? Loc("Test.PropertyGrid.LocationOtherToolTip", "Where the light sits")
+                    : Loc("Test.PropertyGrid.LocationToolTip", "Where the component sits");
             out.valueText = "0 0 0";
             out.valueWidth = locationWidth;
             return true;
@@ -578,6 +583,8 @@ public:
     bool emptyLighting = false;
     // Notes 행과 Lighting 범주의 표시 이름을 비워 둔다(기본 PropertyGridText — 빈 이름 행).
     bool unnamedRows = false;
+    // Location의 도움말을 다른 글로 바꾼다.
+    bool otherLocationHelp = false;
     // Cast Shadow의 이름을 흐리게 하고 아래에 글을 단다.
     bool notedRows = false;
     // Cast Shadow의 이름 아래에 경고(또는 오류)를 단다.
@@ -647,6 +654,17 @@ const TextLabel* FindGridLabel(Element& root, StringView text) noexcept {
     }
 
     return nullptr;
+}
+
+// 글이 text인 레이블 수다(자신과 자손).
+usize CountGridLabels(Element& root, StringView text) noexcept {
+    const auto* label = ElementCast<TextLabel>(&root);
+    usize count = label && label->GetText() == text ? 1 : 0;
+    for (usize i = 0; i < root.ChildCount(); ++i) {
+        count += CountGridLabels(*root.ChildAt(i), text);
+    }
+
+    return count;
 }
 
 // 같은 부모에서 element 바로 앞에 있는 자식이다. 없으면 null이다.
@@ -2268,6 +2286,93 @@ TEST(ToolElements_PropertyGridBuildsRowsWithoutNames) {
     REQUIRE(grid.SetSearchText("loc"));
     bench.Frame(0);
     CHECK(grid.IsItemVisible(LocationKey) && !grid.IsItemVisible(NotesKey));
+    bench.app.Shutdown();
+}
+
+namespace property_grid_tests_file {
+
+// element 가운데에 커서를 두고 툴팁이 뜰 때까지 기다린다. 떴는지를 돌려준다.
+bool HoverForToolTip(GridBench& bench, const Element& element) noexcept {
+    const Geometry& geometry = element.GetGeometry();
+    const Vec2 at = geometry.render.Apply(geometry.size * 0.5f);
+    if (!bench.app.RoutePointer({PointerEventType::Move, at})) {
+        return false;
+    }
+
+    // 지연과 나타나는 시간을 넘긴 뒤, 붙은 툴팁을 한 번 더 배치한다.
+    bench.Frame(bench.app.ToolTipDelay() + bench.app.ToolTipFade() + 0.1);
+    bench.Frame(0.1);
+    return bench.app.IsToolTipOpen(0);
+}
+
+} // namespace property_grid_tests_file
+
+// 이름 위에 커서를 두면 도움말이 뜬다. 도움말이 없고 이름이 다 보이면 뜨지 않는다(35.20절).
+TEST(ToolElements_PropertyGridNameToolTipOpensOnHover) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    REQUIRE(bench.Make());
+    PropertyGridPropertyRow* location = bench.PropertyRow(LocationKey);
+    PropertyGridPropertyRow* rotation = bench.PropertyRow(RotationKey);
+    REQUIRE(location && rotation && location->NameLabel() && rotation->NameLabel());
+    REQUIRE(!location->NameLabel()->IsTruncated() && !rotation->NameLabel()->IsTruncated());
+    CHECK(property_grid_tests_file::HoverForToolTip(bench, *location->NameLabel()));
+    CHECK(FindGridLabel(*bench.app.GetRoot(), "Where the component sits"));
+    CHECK(!property_grid_tests_file::HoverForToolTip(bench, *rotation->NameLabel()));
+    bench.app.Shutdown();
+}
+
+// 이름이 칸보다 길어 줄어들면 툴팁 맨 위에 전체 이름이 있다. 도움말이 없으면 이름만이다(35.20절).
+TEST(ToolElements_PropertyGridNameToolTipShowsTheWholeName) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    bench.window.x = NarrowNameWindowWidth;
+    REQUIRE(bench.Make());
+    PropertyGridPropertyRow* location = bench.PropertyRow(LocationKey);
+    PropertyGridPropertyRow* rotation = bench.PropertyRow(RotationKey);
+    REQUIRE(location && rotation && location->NameLabel() && rotation->NameLabel());
+    REQUIRE(location->NameLabel()->IsTruncated() && rotation->NameLabel()->IsTruncated());
+    CHECK(property_grid_tests_file::HoverForToolTip(bench, *location->NameLabel()));
+    CHECK(FindGridLabel(*bench.app.GetRoot(), "Location\n\nWhere the component sits"));
+    REQUIRE(property_grid_tests_file::HoverForToolTip(bench, *rotation->NameLabel()));
+    // 행의 이름 말고 툴팁에도 같은 글이 있다.
+    CHECK(CountGridLabels(*bench.app.GetRoot(), "Rotation") == 2);
+    bench.app.Shutdown();
+}
+
+// 상태를 프레임마다 다시 적용해도 이름의 툴팁이 뜨고, 뜬 뒤에도 남는다. 도움말이 바뀌면 새 글이다
+// (35.20절).
+TEST(ToolElements_PropertyGridNameToolTipSurvivesStateUpdates) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    REQUIRE(bench.Make());
+    PropertyGridPropertyRow* location = bench.PropertyRow(LocationKey);
+    REQUIRE(location && location->NameLabel());
+    const Geometry& geometry = location->NameLabel()->GetGeometry();
+    REQUIRE(bench.app.RoutePointer(
+        {PointerEventType::Move, geometry.render.Apply(geometry.size * 0.5f)}));
+    constexpr double FrameSeconds = 1.0 / 60.0;
+    // 지연과 나타나는 시간을 넉넉히 넘기는 프레임 수다.
+    const auto frames = static_cast<uint32>(
+        (bench.app.ToolTipDelay() + bench.app.ToolTipFade() + 0.2) / FrameSeconds);
+    for (uint32 frame = 0; frame < frames; ++frame) {
+        REQUIRE(bench.grid->UpdateItemStates());
+        bench.Frame(FrameSeconds);
+    }
+
+    CHECK(bench.app.IsToolTipOpen(0));
+    CHECK(FindGridLabel(*bench.app.GetRoot(), "Where the component sits"));
+    REQUIRE(bench.grid->UpdateItemStates());
+    bench.Frame(FrameSeconds);
+    CHECK(bench.app.IsToolTipOpen(0));
+
+    // 옛 글이 떠 있지 않게 닫고, 다시 올리면 새 글이다.
+    bench.source.otherLocationHelp = true;
+    REQUIRE(bench.grid->UpdateItemStates());
+    bench.Frame(FrameSeconds);
+    CHECK(!FindGridLabel(*bench.app.GetRoot(), "Where the component sits"));
+    CHECK(property_grid_tests_file::HoverForToolTip(bench, *location->NameLabel()));
+    CHECK(FindGridLabel(*bench.app.GetRoot(), "Where the light sits"));
     bench.app.Shutdown();
 }
 

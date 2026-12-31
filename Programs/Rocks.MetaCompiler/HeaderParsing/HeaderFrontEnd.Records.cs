@@ -152,6 +152,7 @@ internal sealed partial class HeaderFrontEnd
                 model.UnreflectedFunctions.Add(new(function.Name, new(type.File, function.Line), function.Override, function.Final));
             }
         }
+
         List<string> memberScopes = Scopes(qualified, baseSpellings);
         foreach ((string name, int line) in type.UnannotatedDataMembers)
         {
@@ -165,6 +166,7 @@ internal sealed partial class HeaderFrontEnd
 
         BuildFunctions(model, type, isStruct, generatedBody, memberScopes);
         BuildAccessors(model, type, isStruct);
+        BuildRpcSenders(model, type, isStruct);
         classes.Add(qualified, model);
     }
 

@@ -4,6 +4,7 @@
 #include "Animation/Skeleton.h"
 #include "AssetRegistry/IAssetRegistry.h"
 #include "ContentBrowserMenuContexts.h"
+#include "ControlRigRuntimeAsset.h"
 #include "Curves/CurveFloat.h"
 #include "DesktopPlatformModule.h"
 #include "Engine/SkeletalMesh.h"
@@ -74,10 +75,15 @@ private:
 			UMaterialParameterCollection::StaticClass(),
 			UPhysicalMaterial::StaticClass(),
 			UPhysicalMaterialMask::StaticClass(),
+			UControlRigRuntimeAsset::StaticClass(),
+
+			// 옛 Control Rig 에셋이다. 머리 파일이 블루프린트 편집기를 끌어오므로 이름으로 찾는다.
+			FindObject<UClass>(nullptr, TEXT("/Script/ControlRigDeveloper.ControlRigBlueprint")),
 		};
 
 		for (UClass* MenuClass : MenuClasses)
 		{
+			check(MenuClass != nullptr);
 			UToolMenu* Menu = UE::ContentBrowser::ExtendToolMenu_AssetContextMenu(MenuClass);
 			Menu->AddDynamicSection(TEXT("RocksExport"), FNewToolMenuDelegate::CreateStatic(&FRocksExportModule::FillMenu));
 		}

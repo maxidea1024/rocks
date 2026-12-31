@@ -13,6 +13,7 @@
 #include <Core/Diagnostics/LogContext.h>
 
 #include "EnginePlacementScope.h"
+#include "MoveTeleportScope.h"
 
 namespace rocks {
 
@@ -77,6 +78,12 @@ Result<void> SceneComponent::SetRelativeTransform(const Transform& transform) no
     // 이동마다 지나므로 가상 호출을 피한다(변환 비트는 이 클래스 몫이다).
     SceneComponent::ApplyEditEffects(EditEffectBit(EditEffect::Transform));
     return assigned;
+}
+
+Result<void> SceneComponent::SetRelativeTransform(const Transform& transform,
+                                                  TeleportMode teleport) noexcept {
+    const detail::MoveTeleportScope scope(teleport);
+    return SetRelativeTransform(transform);
 }
 
 void SceneComponent::OnRelativeTransformAssigned() noexcept {
@@ -476,8 +483,9 @@ Result<void> SceneComponent::SetRelativeScale(const Vec3d& scale) noexcept {
 void SceneComponent::InvalidateWorld() noexcept {
     boundsDirty_ = true;
     // 깨끗한 노드의 조상은 모두 깨끗하다(계산이 부모부터 이뤄지므로). 따라서 이미 dirty인 노드의
-    // 자손은 모두 dirty이며 더 내려갈 필요가 없다.
-    if (worldDirty_) {
+    // 자손은 모두 dirty이며 더 내려갈 필요가 없다. 순간이동은 앞의 이동으로 이미 dirty인 자손에도
+    // 적는다.
+    if (worldDirty_ && detail::t_moveTeleport == TeleportMode::None) {
         return;
     }
 
@@ -608,6 +616,43 @@ SceneComponent::TryRelativeTransformForWorld(const Vec3d& location,
     }
 
     return Result<Transform>::Success(relative);
+}
+
+Result<void> SceneComponent::SetWorldTransform(const Transform& world,
+                                               TeleportMode teleport) noexcept {
+    auto relative = TryRelativeComponentsForWorld(world);
+    if (!relative) {
+        return Result<void>::Failure(relative.Error());
+    }
+
+    return SetRelativeTransform(relative.Value(), teleport);
+}
+
+Result<Transform>
+SceneComponent::TryRelativeComponentsForWorld(const Transform& world) const noexcept {
+    auto relative = TryRelativeTransformForWorld(world.translation, world.rotation);
+    if (!relative) {
+        return relative;
+    }
+
+    // UE FTransform::GetRelativeTransform의 scale 몫이다. UE는 0인 축을 0으로 두지만, 그러면
+    // 컴포넌트가 납작해진 채 성공이므로 위치와 같이 거부한다.
+    Vec3d scale = world.scale;
+    if (!absoluteScale_ && HasParentFrame()) {
+        const Vec3d frame = FrameScale();
+        if (frame.x == 0.0 || frame.y == 0.0 || frame.z == 0.0) {
+            return Result<Transform>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        scale = Vec3d(scale.x / frame.x, scale.y / frame.y, scale.z / frame.z);
+    }
+
+    if (!math::IsFinite(scale.x) || !math::IsFinite(scale.y) || !math::IsFinite(scale.z)) {
+        return Result<Transform>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    relative.Value().scale = scale;
+    return relative;
 }
 
 Result<Transform>
@@ -826,9 +871,6 @@ Optional<Color> SceneComponent::DisplayedEditorArrowColor() const noexcept {
     return fromActor ? fromActor.Value() : Optional<Color>{};
 }
 
-void SceneComponent::AppendEditorSelectionLines(ShapeLineList&) const noexcept {
-}
-
 bool SceneComponent::ShowsEditorSelectionLines() const noexcept {
     return HasEditorSelectionLines() || !DisplayedEditorSprite().IsNull();
 }
@@ -1010,16 +1052,24 @@ Transform SceneComponent::BoundsTransform() const noexcept {
     return at;
 }
 
+TeleportMode SceneComponent::CurrentMoveTeleport() noexcept {
+    return detail::t_moveTeleport;
+}
+
 Vec3d SceneComponent::WorldScale3D() const noexcept {
     if (absoluteScale_ || !HasParentFrame()) {
         return relative_.scale;
     }
 
+    return relative_.scale * FrameScale();
+}
+
+Vec3d SceneComponent::FrameScale() const noexcept {
     // UE Relative * Socket * Parent: scale은 성분별 곱이다(socket은 이름이 비어도 묻는다 — 한 번의
     // 빌림으로 부모 월드 scale과 socket scale을 함께 얻는다). 앵커 scale도 성분별로 곱한다(앵커는
     // 부모 frame 앞 — Docs/Design/Prefab 14.6절).
     Vec3d frame = AnchorTransform().scale * AnchorFrameComponents().scale;
-    if (!parent_.IsNull()) {
+    if (!parent_.IsNull() && HasWorld()) {
         const StringView socket = attachSocket_.View();
         auto parentScale =
             GetWorld().With<SceneComponent>(parent_, [socket](SceneComponent& parent) noexcept {
@@ -1035,7 +1085,7 @@ Vec3d SceneComponent::WorldScale3D() const noexcept {
         }
     }
 
-    return relative_.scale * frame;
+    return frame;
 }
 
 Quatd SceneComponent::FrameQuaternion() const noexcept {

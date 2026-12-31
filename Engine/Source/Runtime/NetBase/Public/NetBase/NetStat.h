@@ -18,7 +18,6 @@ enum class NetStatScope : uint8 {
     Host,
     Lane,
     Connection,
-    Path,
     Schema,
     Rpc,
     Filter,
@@ -26,7 +25,7 @@ enum class NetStatScope : uint8 {
     Fleet,
 };
 
-inline constexpr usize NetStatScopeCount = 9;
+inline constexpr usize NetStatScopeCount = 8;
 
 // 표시 단위다. 히스토그램에서는 가장 작은 bucket의 경계도 정한다(NetHistogramFirstBound).
 enum class NetStatUnit : uint8 {

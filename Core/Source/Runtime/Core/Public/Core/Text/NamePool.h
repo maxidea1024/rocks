@@ -6,6 +6,10 @@
 
 namespace rocks {
 
+namespace detail {
+struct NamePoolTestAccess;
+} // namespace detail
+
 struct NamePoolConfig {
     uint64 maxEntries = 65536;
     // entry metadata와 마지막 NUL을 포함한 요청 storage byte 예산이다. allocator 자체 비용 제외.
@@ -31,6 +35,9 @@ struct NamePoolStats {
     usize pendingStorageBytes = 0;
     uint64 activeOperations = 0;
     uint64 activeLeases = 0;
+    // 이름이 64개를 넘을 때 더한 찾기 표의 byte다. maxStorageBytes에 들지 않는다. 회수를 마치면
+    // 0이다.
+    usize indexBytes = 0;
     bool accepting = false;
     bool reclaiming = false;
 };
@@ -40,11 +47,12 @@ struct NamePoolStats {
 // 동일 비교 이름의 서로 다른 원문은 별도 표시 entry를 사용하므로 예산을 추가로 소비한다.
 // 숫자 접미사 `_N`은 UE5.8 규칙으로 분리한다. 빈 base의 유효 번호는 기본 None이다.
 // 빈 문자열과 "None"은 기본 None과 같고, None의 표시 변형도 필요한 경우 entry를 사용한다.
-// 64 bucket/단일 gate의 기준 구현이다. bucket 분리는 후속 shard화 여지를 남기지만 현재 병렬 shard
-// 잠금은 구현하지 않았다. hash 충돌은 원문과 ASCII 대소문자 비교로 해결하며 성능 우위를 보장하지
-// 않는다. pool은 allocator를 빌린다. 병행 사용에는 thread-safe allocator가 필요하다. allocator의
-// 호출과 후보/entry 해제는 gate 밖에서 한다. 콜백은 Stats/Shutdown에 재진입 가능하지만 pool 파괴는
-// 금지다.
+// 찾는 시간은 이름 수에 달려 있지 않다. 표시 hash는 (대소문자를 접은 base, 번호)이고, bucket은
+// 이름을 게시할 때마다 하나씩 는다. 표의 할당은 64개를 넘은 뒤 이름 수가 2의 거듭제곱을 넘을 때만
+// 있다. 대소문자 표기만 다른 이름과 hash가 충돌한 이름은 한 줄에 서며, 원문과 ASCII 대소문자 비교로
+// 가른다. gate는 하나다. pool은 allocator를 빌린다. 병행 사용에는 thread-safe allocator가 필요하다.
+// allocator의 호출과 후보/entry 해제는 gate 밖에서 한다. 콜백은 Stats/Shutdown에 재진입 가능하지만
+// pool 파괴는 금지다.
 class ROCKS_CORE_API NamePool {
 public:
     explicit NamePool(Allocator& allocator) noexcept;
@@ -95,6 +103,18 @@ public:
     //   }
     Result<Name> TryFind(StringView source) const noexcept;
 
+    // 비교 identity만 남긴 이름을 되찾는다. id와 number는 이 pool이 발급한 Name의 id와 number다. 두
+    // 이름이 ==인지만 필요해서 나머지를 버린 자리(애니메이션 그래프의 값 칸)에서 원문이 다시 필요할
+    // 때 쓴다. 결과는 그 이름과 ==이고, 표시는 TryFind처럼 번호가 같은 것 가운데 처음 게시된
+    // 것이다.
+    //
+    // 오류: 그런 이름이 없으면 NotFound, 실행 중이 아니면 ShuttingDown이다. 다른 pool의 id인지는 알
+    // 수 없으므로 부르는 쪽이 지킨다. 동시성과 수명은 TryFind와 같다.
+    //
+    // 사용 예:
+    //   auto name = names.TryFindIdentity(kept.id, kept.number);   // name.Value() == kept
+    Result<Name> TryFindIdentity(uint64 id, uint32 number) const noexcept;
+
     // 기본 None은 실행 중인 임의 pool에서 조회하며 정적 "None" 문자열 lease를 제공한다.
     // 표시를 보존하는 None을 포함한 발급 entry는 현재 domain과 게시 id를 함께 검사한다.
     // foreign/이전 token은 StaleHandle이다.
@@ -109,7 +129,33 @@ public:
 
 private:
     friend class NameLease;
+    friend struct detail::NamePoolTestAccess;
     struct Entry;
+
+    enum Table : uint32 {
+        Displays, // bucket마다 표시 entry의 줄
+        Bases,    // bucket마다 base의 첫 entry의 줄. None은 들지 않는다
+        ById,     // 게시 순번(1부터)마다 entry
+        TableCount
+    };
+
+    // 순번마다 칸 하나를 갖는 표 셋이다. 앞의 64칸은 안에 있고, 그 뒤는 64, 128, 256, …칸짜리
+    // 조각을 달아 늘린다. 단 조각은 옮기지 않는다.
+    struct Slots {
+        static constexpr uint32 InlineBits = 6;
+        static constexpr uint64 InlineCount = uint64{1} << InlineBits;
+        static constexpr uint32 SegmentCount = 34;
+        static constexpr uint64 MaxCount = InlineCount << SegmentCount;
+
+        // index를 담는 조각의 칸 수다. 안에 있거나 이미 달았으면 0이다.
+        uint64 MissingAt(uint64 index) const noexcept;
+        Entry*& At(Table table, uint64 index) noexcept;
+        Entry* Get(Table table, uint64 index) const noexcept;
+
+        Entry* first[TableCount][InlineCount]{};
+        Entry** segments[SegmentCount]{};
+    };
+
     enum class State {
         Stopped,
         Initializing,
@@ -117,25 +163,32 @@ private:
         Closing,
         Reclaiming
     };
-    static constexpr usize BucketBits = 6;
-    static constexpr usize BucketCount = static_cast<usize>(1) << BucketBits;
 
     Name TokenFor(const Entry& entry) const noexcept;
+    // 게시한 이름 수에 맞는 bucket의 수와, 그 가운데 hash의 bucket이다.
+    static uint64 BucketCount(uint64 entries) noexcept;
+    static uint64 BucketOf(uint64 hash, uint64 buckets) noexcept;
+    void Link(Table table, Entry& entry) noexcept;
+    void Split(Table table) noexcept;
+    void Publish(Entry& entry) noexcept;
     Entry* FindBytes(StringView source, uint64 hash) const noexcept;
-    Entry* FindComparison(StringView source, usize baseBytes, uint64 hash) const noexcept;
+    Entry* FindBase(StringView source, usize baseBytes, uint64 hash) const noexcept;
     Entry* FindDisplay(StringView source, usize baseBytes, uint32 number, uint64 hash,
                        bool& exact) const noexcept;
+    // 가장 긴 줄의 길이다. 시험이 본다.
+    uint64 LongestChain(Table table) const noexcept;
+    Result<Entry**> TryMakeSegment(uint64 count) noexcept;
+    void FreeSegment(Entry** segment) noexcept;
     void FinishOperation(usize reservedBytes) noexcept;
     void ReleaseLease() noexcept;
     void FreeEntry(Entry* entry) noexcept;
 
     Allocator* allocator_;
     mutable platform::Mutex gate_;
-    Entry* buckets_[BucketCount]{};
+    Slots slots_;
     NamePoolConfig config_{};
     NamePoolStats stats_{};
     State state_ = State::Stopped;
-    uint64 nextSerial_ = 1;
 };
 
 } // namespace rocks

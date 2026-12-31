@@ -20,7 +20,7 @@ asset-import-unreal <묶음 디렉터리> [--root=/Game/Unreal] [--only=<objectP
 
 - `--only`는 지정한 에셋과 그 Hard 닫힘을 가져온다(경로 대응은 9.1절이라 결과가 전체 임포트와 같다).
 - `--dry-run`은 검증·대응·경로 계산만 하고 결과 표(만들 에셋, 진단)를 출력한다.
-- 결과 보고: 에셋별 성공·실패·경고 수, 머티리얼 번역 결과(1·2·3번 비율), 번역 못 한 노드 클래스 빈도 표. 번역 표를 채울 우선순위를 정하는 데 쓴다.
+- 결과 보고: 에셋별 성공·실패·경고 수, 머티리얼 번역 결과(1·2·3번 비율), 번역 못 한 노드 클래스 빈도 표. 번역 표를 채울 우선순위를 정하는 데 쓴다. 머티리얼의 결과 비율과 Control Rig의 결과, 노드 빈도(28.5절)는 임포트한 에셋의 태그를 모아 끝 줄 앞에 적는다(개정 110). 머티리얼의 노드 빈도 표는 아직 없다. 경고 `UntranslatedMaterialNode`와 로그로 본다.
 
 ### 10.3 진단 코드
 
@@ -45,6 +45,11 @@ AssetSystem 4.6절 진단 표에 등록한다(요구 UXR3).
 | `InactiveMaterialPin` | 정보 | 8.8절 1·2번 — UE가 읽지 않는 출력 핀의 연결(설계) |
 | `SubstrateLimitExceeded` | 경고 | 8.8절 5번 — UE가 컴파일하지 못하는 Substrate 트리(설계) |
 | `MaterialResultChanged` | 경고 | 8.9절 10번 UX6b3 — 재임포트로 결과 1·2·3번이 바뀜(detail = 옛 번호 << 32 \| 새 번호) |
+| `UntranslatedRigNode` | 경고 | 28.9절 — 옮기지 못한 Control Rig 노드(detail = `ExchangeRigNodeProblem`) |
+| `RigDisabled` | 경고 | 28.9절 — 이벤트에서 닿는 노드를 옮기지 못해 이벤트를 끊음(detail = 그런 노드의 수) |
+| `RigResultChanged` | 경고 | 28.5절 — 재임포트로 옮긴 rig(1)와 멈춘 rig(2) 사이가 바뀜(detail = 옛 번호 << 32 \| 새 번호) |
+| `RigGraphReplaced` | 경고 | 28.5절 — 앞 임포트 뒤에 고친 그래프를 재임포트가 바꿈 |
+| `RigUserBroken` | 경고 | 28.5절 — 다시 임포트한 rig를 쓰는 rig가 컴파일되지 않음(세부 규칙 `BrokenUser`, 글 = 그 rig의 논리 경로) |
 
 메시·애니메이션 데이터 검증 진단은 MeshAnimationAssets 11절, 텍스처는 AssetSystem 4.6절 코드를 그대로 쓴다.
 
@@ -107,7 +112,7 @@ UX1c는 A2f 임포트 프레임워크를 고치지 않고 할 수 있는 Rocks �
    - 임포터 오류는 그 에셋의 실패이고 다음 에셋으로 넘어간다(9.3절 부분 결과). 할당 실패만 실행 전체를 멈춘다.
 9. **명령 `asset-import-unreal`.** 문법은 10.2절에 공통 옵션 `--project=<경로>`·`--wait=<초>`를 더한 것이다. 같은 옵션 둘(`--only` 제외), 빈 값, 모르는 옵션(이름은 대소문자 구분), `--mesh-normals`의 값이 `unreal`·`rocks`가 아님, `--wait`가 다른 에셋 명령의 규칙(10진 숫자, 하루 이하)을 어김, 위치 인자 수가 하나가 아님은 사용법 오류(종료 코드 2)다. `--dry-run`은 잠금을 잡지 않는다(다른 쪽이 잠금을 쥐어도 된다). `--mesh-normals`는 요청 옵션으로 임포터에 넘긴다(쓰는 것은 UX3b). 손실 원본 옵션 `--allow-lossy-origin`은 두지 않는다(사용자 결정 2026-11-23 — JPEG 원본은 옵션 없이 받는다, 4.3절). 출력:
    - 표준 출력, 에셋마다 계획·실행 순서로: `asset-import-unreal: <동작> <objectPath> <대상 경로>[ <AssetId>]`. 동작은 `--dry-run`이면 `plan-create`(id 없음)·`plan-reimport`, 실행이면 `created`·`reimported`다. 실패는 `failed <objectPath> <진단 코드>`(코드가 없으면 원본 오류 이름), 건너뜀은 `skipped <objectPath> <unsupported|no-importer>`다.
-   - 표준 오류: 묶음 진단마다 `asset-import-unreal: <코드>: <objectPath 또는 bundle>: <error|warning|info> <세부 규칙>[ <text>]`(진단 순서, 상한을 넘어 버린 수는 `dropped <수> diagnostics` 한 줄), 그 뒤 서비스 경고마다 `asset-import-unreal: <코드>: <텍스트>: warning`, 색인 캐시를 쓰지 못하면 `<오류>: <Intermediate 경로>: warning CacheNotWritten`.
+   - 표준 오류: 묶음 진단마다 `asset-import-unreal: <코드>: <objectPath 또는 bundle>: <error|warning|info> <세부 규칙>[ <text>]`(진단 순서, 상한을 넘어 버린 수는 `dropped <수> diagnostics` 한 줄), 그 뒤 서비스 경고마다 `asset-import-unreal: <코드>: <텍스트>: warning`(텍스트가 없는 임포터 경고는 그 자리에 에셋의 논리 경로, 색인에 없으면 AssetId), 색인 캐시를 쓰지 못하면 `<오류>: <Intermediate 경로>: warning CacheNotWritten`.
    - 끝 줄(표준 출력): 실행이면 `asset-import-unreal: <만듦> created, <재임포트> reimported, <실패> failed, <건너뜀> skipped`, `--dry-run`이면 `<수> to create, <수> to reimport, <실패> failed, <건너뜀> skipped`. 종료 코드는 실패한 에셋이 없으면 0, 있으면 1이다. 묶음 읽기 전체 실패·`--only` 값이 묶음에 없음·계획 실패(잘못된 root)·종류별 임포터 등록 실패·세션 열기 실패(잠금 Busy 포함)는 그 실패 줄을 쓰고 1이다.
 10. **명령 등록.** Commandlet 실행 파일이 UnrealExchange 플러그인 모듈에 의존하고(BuildTargets BD39 — Program은 켠 플러그인 모듈에 의존할 수 있다) 호스트가 `asset-import-unreal`을 등록한다. 명령 함수는 플러그인의 `RunAssetImportUnrealCommand`(문맥 `UnrealExchangeCommandContext` — 에셋 명령 문맥과 종류별 임포터 등록 hook)이고, EngineTests가 시험 임포터로 프로세스 안에서 부른다. 모듈 시작이 명령을 스스로 등록하는 길(UE commandlet 클래스 탐색 대응)은 모듈 로더 쪽 기능이 없어 두지 않았다.
 11. **새 세부 규칙.** `AmbiguousExisting`·`PathTaken`(5번), `HardCycle`(8번), `NoKindImporter`(8번). 진단 코드는 기존 것(`UnrealPathCollision`·`UnsupportedCycle`·`UnsupportedAsset`·`MissingDependency`·`MissingUnrealDependency`)을 쓴다.
@@ -156,7 +161,7 @@ UX1c는 A2f 임포트 프레임워크를 고치지 않고 할 수 있는 Rocks �
    - `Struct`: 멤버 행 표로 재귀한다(값 struct — `SourceColorSettings`의 enum 멤버 접두 떼기).
    - `EnumMap`(UX7b — 6.4절 3번): 값 이름이 Rocks와 다른 enum이다. 멤버 표(`members`)의 행마다 `ueKey`(UE 값 이름) → `rocksKey`(Rocks 열거자 이름)이고 표에 없는 값·문자열이 아닌 값은 `CorruptData`다(스킨 메시 축소 `SMTC_*`·`SMOT_*`).
    - `EnumMap` 멤버 행의 `rocksKey`가 비면 Rocks에 없는 값이다(UX4b1a — 8.7절 7번): `UnsupportedSetting` 경고(detail = 행 번호)를 내고 키를 버린다(Rocks 기본값이 남는다).
-   - `Flatten`(UX4b1a): 값 struct의 멤버를 멤버 표의 `rocksKey`로 형제 키에 쓴다(머티리얼 `UserTextureDivisor{X, Y}` → `userTextureDivisorX`·`userTextureDivisorY`). 멤버 행은 값 하나를 쓰는 종류(`Same`·`Enum`·`EnumMap`)만이고(그 밖은 행 표의 결함), 멤버 표에 없는 멤버와 `EnumMap` 멤버의 Rocks에 없는 값은 `UnsupportedSetting`(detail = 행 번호)이다.
+   - `Flatten`(UX4b1a): 값 struct의 멤버를 멤버 표의 `rocksKey`로 형제 키에 쓴다(머티리얼 `UserTextureDivisor{X, Y}` → `userTextureDivisorX`·`userTextureDivisorY`). 멤버 행은 값 하나를 쓰는 종류(`Same`·`Enum`·`EnumMap`·`Reference`)와 `Ignore`만이고(그 밖은 행 표의 결함. `Reference`와 `Ignore`는 개정 112), 멤버 표에 없는 멤버와 `EnumMap` 멤버의 Rocks에 없는 값은 `UnsupportedSetting`(detail = 행 번호)이다.
    - `Ignore`: 설정이 아닌 UE 멤버(`LightingGuid`·`AssetImportData` 등 — 버림).
    - `Unsupported`: Rocks 필드가 없는 UE 설정이다. 값이 UE 기본값과 다르면 `UnsupportedSetting` 경고를 내고 버린다.
    행 묶음(UX4b1a): Rocks 필드가 하위 struct에 있으면(머티리얼 `traits.translucency`) 행의 `group`(0 = 최상위)과 입력의 묶음 이름 목록으로 나눈다. 묶음 행은 최상위 키를 다 쓴 뒤 묶음 이름 키의 객체 안에 settings 순서로 쓰고, 묶음 객체는 비어 있어도 쓴다. 모르는 키 경고는 최상위(묶음 0) 순회에서 한 번만 내고, 묶음 행의 경고(Unsupported·Rocks에 없는 값·`Flatten` 멤버 등)는 최상위 경고 뒤에 묶음 순서로 온다. 멤버 표 행에 묶음이 있으면 행 표의 결함이다.

@@ -317,8 +317,9 @@ void ScriptDebugController::WaitForStart(bool untilAttached) noexcept {
         return;
     }
 
-    Poll();
+    // 이번 기다림은 `start`를 한 번 받으면 끝난다. 디버거가 바로 떠나 Poll 한 번에 둘 다 와도 같다.
     waiting_ = true;
+    Poll();
     const auto waits = [&] {
         return waiting_ && !started_ && !abandoned_ && (untilAttached || connection_ != 0);
     };
@@ -785,8 +786,9 @@ Result<void> ScriptDebugController::Pause(const JsonValue&, JsonWriter&) noexcep
     return Result<void>::Success();
 }
 
-Result<void> ScriptDebugController::StartRunning(const JsonValue& request, JsonWriter&) noexcept {
-    started_ = started_ || request.Find("command").GetString() == "start";
+Result<void> ScriptDebugController::StartRunning(const JsonValue&, JsonWriter&) noexcept {
+    started_ = true;
+    waiting_ = false;
     return Result<void>::Success();
 }
 

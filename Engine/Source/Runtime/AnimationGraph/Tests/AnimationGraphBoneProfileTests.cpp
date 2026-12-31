@@ -86,7 +86,7 @@ TEST(AnimationGraphBoneProfile_TransitionTimeFactor) {
     REQUIRE(scene.started && scene.binding->Warnings().IsEmpty());
     CHECK(scene.Moves(0.25, 4.0f, 2.0f));
     CHECK(Near(scene.Weight("B"), 0.25f, PlayTolerance));
-    CHECK(Near(scene.poseCurves.Get(scene.N("Smile")), 0.25f, PlayTolerance));
+    CHECK(Near(scene.poseChannels.curves.Get(scene.N("Smile")), 0.25f, PlayTolerance));
     CHECK(scene.Moves(0.25, Far, 4.0f));
     CHECK(scene.Moves(0.25, Far, 6.0f) && scene.Weight("A") > 0.0f);
     CHECK(scene.Moves(0.25, Far, Far) && scene.Weight("A") == 0.0f);
@@ -225,7 +225,7 @@ TEST(AnimationGraphBoneProfile_SelectTimeFactor) {
     REQUIRE(scene.started && scene.binding->Warnings().IsEmpty());
     scene.On(scene.condition);
     CHECK(scene.Moves(0.25, 4.0f, 2.0f));
-    CHECK(Near(scene.poseCurves.Get(scene.N("Smile")), 0.25f, PlayTolerance));
+    CHECK(Near(scene.poseChannels.curves.Get(scene.N("Smile")), 0.25f, PlayTolerance));
     CHECK(scene.Moves(0.25, Far, 4.0f) && scene.Moves(0.25, Far, 6.0f));
     CHECK(scene.Moves(0.25, Far, Far));
     // 다 옮긴 뒤에 되돌린다.
@@ -333,7 +333,7 @@ void CheckAllocations(ProfileScene& scene, AnimationValueRef condition) noexcept
         scene.Set(condition, Slot::FromBool(update / SwitchEvery % 2 == 0));
         return instance.SetParameters(scene.values.View()) &&
                instance.Update(scene.NextStep(0.0625)) &&
-               instance.Evaluate(scene.clips.required, scene.pose, scene.poseCurves);
+               instance.Evaluate(scene.clips.required, scene.pose, scene.poseChannels);
     };
     for (uint32 update = 0; update < WarmUpdates; ++update) {
         REQUIRE(runs(update));

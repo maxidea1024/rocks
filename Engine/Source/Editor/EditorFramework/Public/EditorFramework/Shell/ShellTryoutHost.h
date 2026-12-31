@@ -11,6 +11,8 @@ class Engine;
 
 namespace rocks::editor {
 
+struct ShellTryoutSession;
+
 // 도는 Tryout 세션에 기능 모듈이 닿는 곳이다(Docs/Design/AudioSystem 3.60c.3절). 셸이 구현하고
 // ShellExtensions::Tryout()으로 준다. 소유 스레드 전용이다.
 //
@@ -28,8 +30,10 @@ public:
 
     // 플레이어가 여럿이면 도는 게임마다 한 번씩 부른다(Docs/Design/RocksStrata 57.4절). 하나면
     // RunInSession과 같다. 게임마다 그 게임의 설정 문맥이고, 끝내기를 요청한 게임은 건너뛴다.
-    // 오류는 RunInSession과 같다(부를 게임이 하나도 없으면 NotReady).
-    virtual Result<void> RunInEverySession(const Delegate<void(Engine&)>& run) noexcept = 0;
+    // 게임을 구별할 때는 함께 주는 세션의 번호를 쓴다. 오류는 RunInSession과 같다(부를 게임이
+    // 하나도 없으면 NotReady).
+    virtual Result<void>
+    RunInEverySession(const Delegate<void(Engine&, const ShellTryoutSession&)>& run) noexcept = 0;
 
     // 도는 세션에 extension(확장 번호)이 들어 있으면 그 자리에서 끝내고 Engine을 부순다. 그 밖에는
     // 할 일이 없다. RunInSession이 Busy인 자리에서는 끝낼 수 없어 끝내기만 요청하고 거짓이다.

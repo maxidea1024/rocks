@@ -170,12 +170,13 @@ public:
 
     // --- transient heap 캐시(RenderBase 8절 GX12·RG5) ---
 
-    // 그래프가 쓸 kind heap을 준다: 쓰는 중이 아니고 마지막 사용(두 queue)이 GPU에서 끝났으며
+    // 그래프가 쓸 kind heap을 준다: 쓰는 중이 아니고 compute 마지막 사용이 GPU에서 끝났으며
     // minBytes 이상인 heap 가운데 가장 작은 것, 없으면 max(minBytes, transientHeapBytes) 크기로
-    // 새로 만든다. 돌려준 번호는 ReleaseTransientHeap까지 그 그래프 것이다. 실패: 장치 생성 실패는
-    // 그 오류다.
+    // 새로 만든다. graphics 마지막 사용은 asyncUse(그래프가 heap의 자원을 async compute에서도 씀)일
+    // 때만 기다린다. 같은 graphics queue의 순서는 자원의 획득 전이가 맞춘다. 돌려준 번호는
+    // ReleaseTransientHeap까지 그 그래프 것이다. 실패: 장치 생성 실패는 그 오류다.
     Result<uint32> AcquireTransientHeap(graphics::TransientHeapKind kind, uint64 minBytes,
-                                        uint64 frame) noexcept;
+                                        bool asyncUse, uint64 frame) noexcept;
 
     // heap의 offset에 desc 자원을 준다(같은 heap·offset·desc의 placed 자원이 캐시에 있으면 그것,
     // 없으면 장치에서 만든다). 실패: 모르는 heap StaleHandle, 장치 생성 실패는 그 오류다.
@@ -187,7 +188,8 @@ public:
                                                 uint64 frame) noexcept;
 
     // 그래프가 다 쓴 heap을 돌려준다. graphicsUse·computeUse는 그 heap을 마지막으로 쓴 두 queue의
-    // 제출 지점이다(둘 다 끝나야 다음 그래프가 받는다).
+    // 제출 지점이다. async compute가 heap의 자원을 쓰지 않았으면 computeUse는 null이다(제출만 된
+    // 지점을 주면 다음 그래프가 heap을 새로 만든다).
     void ReleaseTransientHeap(uint32 heap, graphics::GpuFencePoint graphicsUse,
                               graphics::GpuFencePoint computeUse, uint64 frame) noexcept;
 
@@ -252,6 +254,8 @@ private:
         bool inUse = false;
     };
 
+    // point의 제출이 GPU에서 끝났는지다(null은 쓴 적이 없으므로 참).
+    bool UseComplete(graphics::GpuFencePoint point) const noexcept;
     // heap의 두 queue 마지막 사용이 GPU에서 끝났는지다.
     bool TransientHeapIdle(const TransientHeapEntry& heap) const noexcept;
     // 쓰지 않는 오래된 heap·placed 자원을 놓는다(Evict가 부른다).

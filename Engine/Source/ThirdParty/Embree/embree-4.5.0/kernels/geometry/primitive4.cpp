@@ -135,12 +135,12 @@ namespace embree
   }
 
   template<>
-  size_t Line4i::Type::sizeTotal(const char* This) const {
+  size_t Line4i::Type::sizeTotal(const char* This [[maybe_unused]]) const {
     return 4;
   }
 
   template<>
-  size_t Line4i::Type::getBytes(const char* This) const {
+  size_t Line4i::Type::getBytes(const char* This [[maybe_unused]]) const {
     return sizeof(Line4i);
   }
 
@@ -157,12 +157,12 @@ namespace embree
   }
 
   template<>
-  size_t Triangle4::Type::sizeTotal(const char* This) const {
+  size_t Triangle4::Type::sizeTotal(const char* This [[maybe_unused]]) const {
     return 4;
   }
 
   template<>
-  size_t Triangle4::Type::getBytes(const char* This) const {
+  size_t Triangle4::Type::getBytes(const char* This [[maybe_unused]]) const {
     return sizeof(Triangle4);
   }
 
@@ -179,12 +179,12 @@ namespace embree
   }
 
   template<>
-  size_t Triangle4v::Type::sizeTotal(const char* This) const {
+  size_t Triangle4v::Type::sizeTotal(const char* This [[maybe_unused]]) const {
     return 4;
   }
 
   template<>
-  size_t Triangle4v::Type::getBytes(const char* This) const {
+  size_t Triangle4v::Type::getBytes(const char* This [[maybe_unused]]) const {
     return sizeof(Triangle4v);
   }
 
@@ -201,12 +201,12 @@ namespace embree
   }
 
   template<>
-  size_t Triangle4i::Type::sizeTotal(const char* This) const {
+  size_t Triangle4i::Type::sizeTotal(const char* This [[maybe_unused]]) const {
     return 4;
   }
 
   template<>
-  size_t Triangle4i::Type::getBytes(const char* This) const {
+  size_t Triangle4i::Type::getBytes(const char* This [[maybe_unused]]) const {
     return sizeof(Triangle4i);
   }
 
@@ -223,12 +223,12 @@ namespace embree
   }
 
   template<>
-  size_t Triangle4vMB::Type::sizeTotal(const char* This) const {
+  size_t Triangle4vMB::Type::sizeTotal(const char* This [[maybe_unused]]) const {
     return 4;
   }
 
   template<>
-  size_t Triangle4vMB::Type::getBytes(const char* This) const {
+  size_t Triangle4vMB::Type::getBytes(const char* This [[maybe_unused]]) const {
     return sizeof(Triangle4vMB);
   }
 
@@ -245,12 +245,12 @@ namespace embree
   }
 
   template<>
-  size_t Quad4v::Type::sizeTotal(const char* This) const {
+  size_t Quad4v::Type::sizeTotal(const char* This [[maybe_unused]]) const {
     return 4;
   }
 
   template<>
-  size_t Quad4v::Type::getBytes(const char* This) const {
+  size_t Quad4v::Type::getBytes(const char* This [[maybe_unused]]) const {
     return sizeof(Quad4v);
   }
 
@@ -267,12 +267,12 @@ namespace embree
   }
 
   template<>
-  size_t Quad4i::Type::sizeTotal(const char* This) const {
+  size_t Quad4i::Type::sizeTotal(const char* This [[maybe_unused]]) const {
     return 4;
   }
 
   template<>
-  size_t Quad4i::Type::getBytes(const char* This) const {
+  size_t Quad4i::Type::getBytes(const char* This [[maybe_unused]]) const {
     return sizeof(Quad4i);
   }
 
@@ -282,15 +282,15 @@ namespace embree
     return "subdivpatch1";
   }
 
-  size_t SubdivPatch1::Type::sizeActive(const char* This) const {
+  size_t SubdivPatch1::Type::sizeActive(const char* This [[maybe_unused]]) const {
     return 1;
   }
 
-  size_t SubdivPatch1::Type::sizeTotal(const char* This) const {
+  size_t SubdivPatch1::Type::sizeTotal(const char* This [[maybe_unused]]) const {
     return 1;
   }
 
-  size_t SubdivPatch1::Type::getBytes(const char* This) const {
+  size_t SubdivPatch1::Type::getBytes(const char* This [[maybe_unused]]) const {
     return sizeof(SubdivPatch1);
   }
 
@@ -302,15 +302,15 @@ namespace embree
     return "object";
   }
 
-  size_t Object::Type::sizeActive(const char* This) const {
+  size_t Object::Type::sizeActive(const char* This [[maybe_unused]]) const {
     return 1;
   }
 
-  size_t Object::Type::sizeTotal(const char* This) const {
+  size_t Object::Type::sizeTotal(const char* This [[maybe_unused]]) const {
     return 1;
   }
 
-  size_t Object::Type::getBytes(const char* This) const {
+  size_t Object::Type::getBytes(const char* This [[maybe_unused]]) const {
     return sizeof(Object);
   }
 
@@ -322,15 +322,15 @@ namespace embree
     return "instance";
   }
 
-  size_t InstancePrimitive::Type::sizeActive(const char* This) const {
+  size_t InstancePrimitive::Type::sizeActive(const char* This [[maybe_unused]]) const {
     return 1;
   }
 
-  size_t InstancePrimitive::Type::sizeTotal(const char* This) const {
+  size_t InstancePrimitive::Type::sizeTotal(const char* This [[maybe_unused]]) const {
     return 1;
   }
 
-  size_t InstancePrimitive::Type::getBytes(const char* This) const {
+  size_t InstancePrimitive::Type::getBytes(const char* This [[maybe_unused]]) const {
     return sizeof(InstancePrimitive);
   }
 
@@ -342,15 +342,15 @@ namespace embree
     return "instance_array";
   }
 
-  size_t InstanceArrayPrimitive::Type::sizeActive(const char* This) const {
+  size_t InstanceArrayPrimitive::Type::sizeActive(const char* This [[maybe_unused]]) const {
     return 1;
   }
 
-  size_t InstanceArrayPrimitive::Type::sizeTotal(const char* This) const {
+  size_t InstanceArrayPrimitive::Type::sizeTotal(const char* This [[maybe_unused]]) const {
     return 1;
   }
 
-  size_t InstanceArrayPrimitive::Type::getBytes(const char* This) const {
+  size_t InstanceArrayPrimitive::Type::getBytes(const char* This [[maybe_unused]]) const {
     return sizeof(InstanceArrayPrimitive);
   }
 
@@ -362,15 +362,15 @@ namespace embree
     return "subgrid";
   }
 
-  size_t SubGrid::Type::sizeActive(const char* This) const {
+  size_t SubGrid::Type::sizeActive(const char* This [[maybe_unused]]) const {
     return 1;
   }
 
-  size_t SubGrid::Type::sizeTotal(const char* This) const {
+  size_t SubGrid::Type::sizeTotal(const char* This [[maybe_unused]]) const {
     return 1;
   }
 
-  size_t SubGrid::Type::getBytes(const char* This) const {
+  size_t SubGrid::Type::getBytes(const char* This [[maybe_unused]]) const {
     return sizeof(SubGrid);
   }
 
@@ -384,17 +384,17 @@ namespace embree
   }
 
   template<>
-  size_t SubGridQBVH4::Type::sizeActive(const char* This) const {
+  size_t SubGridQBVH4::Type::sizeActive(const char* This [[maybe_unused]]) const {
     return 1;
   }
 
   template<>
-  size_t SubGridQBVH4::Type::sizeTotal(const char* This) const {
+  size_t SubGridQBVH4::Type::sizeTotal(const char* This [[maybe_unused]]) const {
     return 1;
   }
 
   template<>
-  size_t SubGridQBVH4::Type::getBytes(const char* This) const {
+  size_t SubGridQBVH4::Type::getBytes(const char* This [[maybe_unused]]) const {
     return sizeof(SubGridQBVH4);
   }
 }

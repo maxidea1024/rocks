@@ -22,6 +22,7 @@
 #include <WorldIntegration/Components/AnimationGraphParameterValue.h>
 #include <WorldIntegration/Components/SkeletalMeshGraphRole.h>
 #include <WorldIntegration/Components/AnimationGraphShared.h>
+#include <WorldIntegration/Components/AnimationLayerState.h>
 
 #include "SkeletalMeshAnimationLayers.h"
 #include "SkeletalMeshAnimationSource.h"
@@ -29,7 +30,7 @@
 
 namespace rocks {
 
-class CurveSet;
+class PoseChannels;
 class RequiredBones;
 struct AnimationLayerResult;
 struct SkinnedMeshShared;
@@ -44,7 +45,7 @@ struct SkinnedMeshShared;
 //   if (auto started = playback.Start(mesh, initialValues); !started) { ... }
 //   if (auto updated = playback.Update(step); !updated) { ... }            // 프레임마다
 //   if (auto kept = playback.KeepEvents(); !kept) { ... }
-//   if (auto evaluated = playback.Evaluate(required, options, local, curves); !evaluated) { ... }
+//   if (auto evaluated = playback.Evaluate(required, options, local, channels); !evaluated) { ... }
 //
 // 수명: 할당기는 이 객체보다 오래 살아야 한다. 스레드: World의 게임 스레드에서만 쓴다.
 class SkeletalMeshGraphPlayback {
@@ -139,6 +140,11 @@ public:
     bool IsLayerPending(Name path) const noexcept;
     // path에 마지막으로 고른 그래프다. 기본 그래프면 null이다.
     AssetId ChosenLayer(Name path) const noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // path에 고른 것이 어떻게 됐는지와 그 자리에서 도는 그래프다.
+    AnimationLayerState DebugLayer(Name path) const noexcept;
+#endif
 
     // 기억한 레이어를 로드한 뒤에 시작해야 하는지다. 이 그래프로 시작한 적이 있으면 기다리지
     // 않는다.
@@ -251,9 +257,9 @@ public:
     // --- 평가 ---
 
     // 마지막 갱신의 자세를 local의 required 평가 목록 칸에 쓴다. 오류:
-    // AnimationGraphInstance::Evaluate와 같다. 실패하면 local과 curves는 그대로다.
+    // AnimationGraphInstance::Evaluate와 같다. 실패하면 local과 channels는 그대로다.
     Result<void> Evaluate(const RequiredBones& required, const AnimationGraphEvaluation& options,
-                          Span<Transform3f> local, CurveSet& curves) noexcept;
+                          Span<Transform3f> local, PoseChannels& channels) noexcept;
 
 private:
     // 경로의 앞이다. 주 재생이면 비어 있다.
@@ -288,6 +294,9 @@ private:
     Result<AnimationLayerResult> PutLayer(const SharedPtr<const SkinnedMeshShared>& mesh, Name path,
                                           const SharedPtr<const AnimationGraphShared>& data,
                                           SharedPtr<const AnimationGraphBinding>& binding) noexcept;
+    // layer의 graph를 넣지 못한 까닭을 편집기에 남긴다.
+    void NoteRejected(const SkeletalMeshAnimationLayer& layer,
+                      const Result<AnimationLayerResult>& put) noexcept;
     // 경로가 다른 레이어를 지나는지다. 그 레이어에 따라 있을 수도 없을 수도 있다.
     bool PassesLayer(Name path) const noexcept;
     // path의 바깥 레이어 가운데 바뀌기를 기다리는 것이 있는지다.

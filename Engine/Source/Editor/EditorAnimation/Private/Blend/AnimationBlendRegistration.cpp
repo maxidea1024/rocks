@@ -8,6 +8,7 @@
 #include "../Preview/AnimationPreview.h"
 #include "../Preview/AnimationPreviewMeshBar.h"
 #include "../Preview/AnimationPreviewPanel.h"
+#include "../Preview/AnimationSkeletonPreferences.h"
 #include "AnimationBlendCommands.h"
 #include "AnimationBlendCreate.h"
 #include "AnimationBlendWindow.h"
@@ -45,7 +46,7 @@ constexpr TextLiteral OneAxisText = Loc("AssetKind.AnimationBlend1D", "Animation
 constexpr StringView MenuOwnerName = "EditorAnimation.AnimationBlendEditor";
 constexpr ui::VectorImageKey KindIcon = ui::VectorImageKey::FromPath("AssetBrowser/AnimationBlend");
 // 기본 배치를 바꾸면 올린다.
-constexpr uint32 LayoutVersion = 2;
+constexpr uint32 LayoutVersion = 3;
 // viewport 툴바에 더하는 LOD 묶음의 이름이다. 다른 편집기의 것과 달라야 한다.
 constexpr StringView LodSection = "AnimationBlendLod";
 constexpr AnimationPreviewMeshBarDesc MeshBar{
@@ -73,6 +74,7 @@ Result<void> AnimationBlendRegistration::Register(const Shell& shell,
     extensions_ = &shell.extensions;
     platform_ = shell.platform;
     viewports_ = shell.viewports;
+    skeletons_ = &shell.skeletons;
     Result<void> ready = RegisterKinds(shell, lease);
     if (ready) {
         ready = RegisterCommands(shell.commands, lease);
@@ -96,6 +98,8 @@ Result<void> AnimationBlendRegistration::Register(const Shell& shell,
 }
 
 void AnimationBlendRegistration::Release() noexcept {
+    // 답을 기다리는 만들기를 먼저 끝낸다.
+    pending_.Reset();
     editor_.Reset();
     menuOwner_.Reset();
     commandsToken_.Reset();
@@ -108,6 +112,7 @@ void AnimationBlendRegistration::Release() noexcept {
     oneAxis_.Reset();
     kind_.Reset();
     windows_.Clear();
+    skeletons_ = nullptr;
     viewports_ = nullptr;
     extensions_ = nullptr;
 }
@@ -127,9 +132,19 @@ Result<void> AnimationBlendRegistration::RegisterKinds(const Shell& shell,
     }
 
     kind_ = Move(kind.Value());
+    if (!pending_) {
+        auto pending = SharedPtr<AssetBrowsingToken>::TryMake(allocator_);
+        if (!pending) {
+            return Result<void>::Failure(pending.Error());
+        }
+
+        pending_ = Move(pending.Value());
+    }
+
     const SkeletonAssetCreateServices services{.allocator = allocator_,
                                                .extensions = shell.extensions,
-                                               .notifications = shell.notifications};
+                                               .notifications = shell.notifications,
+                                               .pending = pending_};
     struct Row {
         TextLiteral text;
         uint32 axisCount;
@@ -242,6 +257,11 @@ Result<void> AnimationBlendRegistration::RegisterEditor(const ModuleLease& lease
 
 Result<AssetEditorContent> AnimationBlendRegistration::Make(const AssetEditorArgs& args) noexcept {
     using Made = Result<AssetEditorContent>;
+    if (args.preview.settings != nullptr) {
+        // 붙이지 못하면 까닭이 로그에 남고, 고른 것은 이번 실행에만 남는다.
+        (void)skeletons_->Attach(*args.preview.settings, platform::PhysicalFileSystem());
+    }
+
     auto made = SharedPtr<AnimationBlendWindow>::TryMake(allocator_, allocator_);
     if (!made) {
         return Made::Failure(made.Error());
@@ -252,7 +272,8 @@ Result<AssetEditorContent> AnimationBlendRegistration::Make(const AssetEditorArg
                                         .extensions = extensions_,
                                         .platform = platform_,
                                         .commandSet = commandSet_,
-                                        .viewports = viewports_});
+                                        .viewports = viewports_,
+                                        .skeletons = skeletons_});
     if (built) {
         built = KeepWindow(window);
     }

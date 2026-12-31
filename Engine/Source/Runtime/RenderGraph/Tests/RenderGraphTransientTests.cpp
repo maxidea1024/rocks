@@ -106,37 +106,107 @@ TEST(RenderGraph_TransientResourcesAliasInPassOrder) {
     CHECK(acquires == 3);
 }
 
-// heap 재사용은 두 queue의 마지막 사용이 끝난 뒤뿐이다: 완료를 미룬 동안 다음 그래프는 heap을 새로
-// 만들고, 완료 뒤에는 heap과 placed 자원을 다시 쓴다(장치 생성 없음).
-TEST(RenderGraph_TransientHeapsWaitForTheirFences) {
+// 같은 graphics queue는 heap을 완료 전에 다시 쓴다: 완료를 미룬 채 그래프를 거듭 실행해도 heap과
+// placed 자원은 한 벌이고, 그래프마다 자원을 다시 획득한다.
+TEST(RenderGraph_TransientHeapsAreReusedBeforeTheirFences) {
     GraphBench bench(SmallHeaps());
     bench.device.SetTransientHeaps(true);
     bench.device.HoldCompletions(true);
-    {
+    for (uint32 frame = 1; frame <= 3; ++frame) {
         RenderGraph graph(bench.Next());
         BuildChain(graph);
         REQUIRE(graph.Execute());
+        CHECK(bench.Count(Op::CreateTransientHeap) == 1);
+        CHECK(bench.Count(Op::CreatePlaced) == 3);
+        CHECK(bench.Count(Op::Acquire) == 3 * frame);
     }
 
-    {
-        RenderGraph graph(bench.Next());
-        BuildChain(graph);
-        REQUIRE(graph.Execute());
-    }
-
-    CHECK(bench.Count(Op::CreateTransientHeap) == 2);
-    CHECK(bench.Count(Op::CreatePlaced) == 6);
-    bench.device.CompleteAll();
-    {
-        RenderGraph graph(bench.Next());
-        BuildChain(graph);
-        REQUIRE(graph.Execute());
-    }
-
-    CHECK(bench.Count(Op::CreateTransientHeap) == 2);
-    CHECK(bench.Count(Op::CreatePlaced) == 6);
-    CHECK(bench.pool.Stats().transientHeaps == 2);
+    CHECK(bench.pool.Stats().transientHeaps == 1);
     CHECK(bench.device.ValidationErrorCount() == 0);
+    bench.device.CompleteAll();
+}
+
+// 매 프레임 다시 쓰는 heap은 GPU가 늘 쓰는 중이다. 그래도 오래 쓰지 않은 placed 자원(해상도를 바꾼
+// 뒤의 옛 크기 등)은 보관 프레임이 지나면 놓고, heap은 남긴다.
+TEST(RenderGraph_TransientPlacedResourcesAreEvictedFromABusyHeap) {
+    GraphResourcePoolConfig config = SmallHeaps();
+    config.placedRetainFrames = 2;
+    GraphBench bench(config);
+    bench.device.SetTransientHeaps(true);
+    bench.device.HoldCompletions(true);
+    const auto run = [&bench](uint32 size) noexcept {
+        RenderGraph graph(bench.Next());
+        auto texture = graph.CreateTexture(TargetDesc(size), "Resized");
+        if (!texture) {
+            return false;
+        }
+
+        GraphPassAccesses accesses(graph);
+        accesses.RenderTarget(texture.Value());
+        (void)graph.AddPass(FirstName, GraphPassKind::Raster, GraphPassFlags::HasSideEffects,
+                            accesses, Draw());
+        return graph.Execute().IsOk();
+    };
+    REQUIRE(run(8));
+    CHECK(bench.pool.Stats().placedResources == 1);
+    for (uint32 frame = 0; frame < 4; ++frame) {
+        REQUIRE(run(16));
+    }
+
+    CHECK(bench.pool.Stats().placedResources == 1);
+    CHECK(bench.pool.Stats().placedCreated == 2);
+    CHECK(bench.pool.Stats().transientHeaps == 1);
+    CHECK(bench.device.ValidationErrorCount() == 0);
+    bench.device.CompleteAll();
+}
+
+// async compute가 쓴 heap은 완료를 기다린다: 완료를 미룬 동안 다음 그래프는 heap을 새로 만들고,
+// 완료 뒤에는 다시 쓴다. async 자원을 heap에 두지 않으면(기본) async pass가 있어도 heap은 한
+// 벌이다.
+TEST(RenderGraph_TransientHeapsWaitForAsyncCompute) {
+    const bool optIns[] = {false, true};
+    for (const bool optIn : optIns) {
+        GraphBench bench(SmallHeaps());
+        bench.device.SetTransientHeaps(true);
+        bench.device.SetAsyncCompute(true);
+        bench.device.HoldCompletions(true);
+        const auto run = [&bench, optIn]() noexcept {
+            RenderGraphDesc desc = bench.Next();
+            desc.asyncCompute = GraphAsyncCompute::Always;
+            desc.asyncComputeAliasing = optIn;
+            RenderGraph graph(desc);
+            graphics::BufferDesc bufferDesc = BufferOf(256);
+            bufferDesc.usage = graphics::BufferUsage::ShaderWrite;
+            auto shared = graph.CreateBuffer(bufferDesc, "AsyncBuffer");
+            auto local = graph.CreateBuffer(bufferDesc, "GraphicsBuffer");
+            if (!shared || !local) {
+                return false;
+            }
+
+            const auto dispatch = [](GraphPassContext& pass) noexcept {
+                pass.Commands().Dispatch(1);
+            };
+            GraphPassAccesses async(graph);
+            async.Buffer(shared.Value(), ResourceAccess::UavCompute);
+            (void)graph.AddPass(AsyncName, GraphPassKind::AsyncCompute,
+                                GraphPassFlags::HasSideEffects, async, dispatch);
+            GraphPassAccesses compute(graph);
+            compute.Buffer(local.Value(), ResourceAccess::UavCompute);
+            (void)graph.AddPass(FirstName, GraphPassKind::Compute, GraphPassFlags::HasSideEffects,
+                                compute, dispatch);
+            return graph.Execute().IsOk();
+        };
+        REQUIRE(run());
+        REQUIRE(run());
+        const usize heaps = optIn ? 2u : 1u;
+        CHECK(bench.Count(Op::CreateTransientHeap) == heaps);
+        bench.device.CompleteAll();
+        REQUIRE(run());
+        CHECK(bench.Count(Op::CreateTransientHeap) == heaps);
+        CHECK(bench.pool.Stats().transientHeaps == heaps);
+        CHECK(bench.device.ValidationErrorCount() == 0);
+        bench.device.CompleteAll();
+    }
 }
 
 // aliasing 끔·켬: 장치 호출 열이 생성·획득 말고 같고(풀은 RG2 재사용), 장치에 transient heap이

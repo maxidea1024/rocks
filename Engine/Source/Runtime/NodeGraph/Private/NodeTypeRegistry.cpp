@@ -3,6 +3,7 @@
 #include <Core/Hash/TypeHash.h>
 #include <Core/Text/NamePool.h>
 #include <NodeGraph/GraphNodeTitle.h>
+#include <NodeGraph/GraphPasteContext.h>
 #include <NodeGraph/GraphSemantic.h>
 #include <NodeGraph/NodeTypeRegistry.h>
 
@@ -27,12 +28,8 @@ bool RegistryPinValid(const PinDescriptor& pin, uint32 typeCount) noexcept {
            (pin.type == UnresolvedPinType || pin.type < typeCount);
 }
 
-uint64 RegistryNameHash(Name name) noexcept {
-    return HashCombine(name.kind == NameKind::Normal ? name.id : 0, name.number);
-}
-
 uint64 RegistryTypeKey(Name domain, Name type) noexcept {
-    return HashCombine(RegistryNameHash(domain), RegistryNameHash(type));
+    return HashCombine(Hash<Name>{}(domain), Hash<Name>{}(type));
 }
 
 } // namespace
@@ -74,12 +71,22 @@ PasteDecision GraphSchema::CanPasteNode(const GraphReadView& view,
 }
 
 Result<void> GraphSchema::AdjustPastedNodes(const GraphReadView& view,
-                                            Span<const GraphIdMapping> ids, GraphIdSource& source,
+                                            const GraphPasteContext& context, GraphIdSource& source,
                                             Allocator& allocator,
                                             Span<GraphNode> nodes) const noexcept {
     static_cast<void>(view);
-    static_cast<void>(ids);
+    static_cast<void>(context);
     static_cast<void>(source);
+    static_cast<void>(allocator);
+    static_cast<void>(nodes);
+    return Result<void>::Success();
+}
+
+Result<void> GraphSchema::AdjustForeignNodes(Guid sourceAsset, Guid targetAsset,
+                                             Allocator& allocator,
+                                             Span<GraphNode> nodes) const noexcept {
+    static_cast<void>(sourceAsset);
+    static_cast<void>(targetAsset);
     static_cast<void>(allocator);
     static_cast<void>(nodes);
     return Result<void>::Success();

@@ -17,9 +17,11 @@ namespace rocks::text {
 
 // 프로세스 전역 라이브러리 상태를 한 번 준비한다: ICU 할당 hook(u_setMemoryFunctions)과 데이터
 // 패키지(udata_setCommonData). 첫 ICU·HarfBuzz 사용보다 먼저 불러야 한다. icuData는 IcuData
-// 부분집합 (icudt79l.dat) byte이며 프로세스 끝까지 살아야 한다(ICU가 계속 읽는다). 같은 데이터로
-// 다시 부르면 성공, 다른 데이터면 InvalidArgument, 빈 데이터·ICU 거부는 InvalidArgument다. 스레드
-// 안전하다.
+// 부분집합(icudt79l.dat) byte다. 복사해서 프로세스 끝까지 두므로 부르는 동안만 살아 있으면 된다.
+//
+// 다시 부르면 내용을 비교한다. 같으면 성공이고(버퍼가 달라도 된다), 다르면 InvalidArgument이며 처음
+// 자료를 계속 쓴다. 빈 자료, 읽을 수 없는 자료, 링크한 ICU와 판이 다른 자료도 InvalidArgument다.
+// 복사하지 못하면 OutOfMemory이고 다시 부를 수 있다. 스레드 안전하다.
 ROCKS_TEXTLAYOUTBACKEND_API Result<void>
 InitializeTextLibraries(Span<const uint8> icuData) noexcept;
 

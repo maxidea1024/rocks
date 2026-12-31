@@ -19,10 +19,41 @@ constexpr StringView WeightNames[] = {"RCTWM_WeightedNone", "RCTWM_WeightedArriv
                                       "RCTWM_WeightedLeave", "RCTWM_WeightedBoth"};
 constexpr StringView ExtrapolationNames[] = {"RCCE_Cycle", "RCCE_CycleWithOffset", "RCCE_Oscillate",
                                              "RCCE_Linear", "RCCE_Constant"};
-// 커브 키의 숫자 칸이다.
-constexpr StringView KeyNumberFields[] = {
-    "time", "value", "arriveTangent", "arriveTangentWeight", "leaveTangent", "leaveTangentWeight"};
-constexpr usize KeyNumberCount = sizeof(KeyNumberFields) / sizeof(KeyNumberFields[0]);
+
+constexpr usize KeyNumberCount = 6;
+
+struct FieldNames {
+    // 커브 키의 숫자 칸이다.
+    StringView keyNumbers[KeyNumberCount];
+    StringView interp;
+    StringView tangent;
+    StringView weight;
+    StringView keys;
+    StringView pre;
+    StringView post;
+    StringView fallback;
+};
+
+constexpr FieldNames Names[] = {
+    {{"time", "value", "arriveTangent", "arriveTangentWeight", "leaveTangent",
+      "leaveTangentWeight"},
+     "interpMode",
+     "tangentMode",
+     "tangentWeightMode",
+     "keys",
+     "preInfinityExtrap",
+     "postInfinityExtrap",
+     "defaultValue"},
+    {{"Time", "Value", "ArriveTangent", "ArriveTangentWeight", "LeaveTangent",
+      "LeaveTangentWeight"},
+     "InterpMode",
+     "TangentMode",
+     "TangentWeightMode",
+     "Keys",
+     "PreInfinityExtrap",
+     "PostInfinityExtrap",
+     "DefaultValue"},
+};
 
 Result<void> Corrupt() noexcept {
     return Result<void>::Failure(ErrorCode::CorruptData);
@@ -30,9 +61,11 @@ Result<void> Corrupt() noexcept {
 
 } // namespace exchange_curve
 
-Result<void> ReadExchangeCurve(JsonValue object, Allocator& allocator, TangentCurve& out) noexcept {
+Result<void> ReadExchangeCurve(JsonValue object, Allocator& allocator, TangentCurve& out,
+                               ExchangeCurveNames names) noexcept {
     using namespace exchange_curve;
-    const JsonValue keys = Member(object, "keys");
+    const FieldNames& fields = Names[static_cast<usize>(names)];
+    const JsonValue keys = Member(object, fields.keys);
     if (!keys.IsArray()) {
         return Corrupt();
     }
@@ -42,7 +75,7 @@ Result<void> ReadExchangeCurve(JsonValue object, Allocator& allocator, TangentCu
         const JsonValue item = keys.At(index);
         double numbers[KeyNumberCount] = {};
         for (usize at = 0; at < KeyNumberCount; ++at) {
-            if (!Number(Member(item, KeyNumberFields[at]), numbers[at])) {
+            if (!Number(Member(item, fields.keyNumbers[at]), numbers[at])) {
                 return Corrupt();
             }
         }
@@ -50,9 +83,9 @@ Result<void> ReadExchangeCurve(JsonValue object, Allocator& allocator, TangentCu
         StringView interp;
         StringView tangent;
         StringView weight;
-        if (!ReadString(Member(item, "interpMode"), interp) ||
-            !ReadString(Member(item, "tangentMode"), tangent) ||
-            !ReadString(Member(item, "tangentWeightMode"), weight)) {
+        if (!ReadString(Member(item, fields.interp), interp) ||
+            !ReadString(Member(item, fields.tangent), tangent) ||
+            !ReadString(Member(item, fields.weight), weight)) {
             return Corrupt();
         }
 
@@ -84,9 +117,9 @@ Result<void> ReadExchangeCurve(JsonValue object, Allocator& allocator, TangentCu
     StringView pre;
     StringView post;
     double fallback = 0.0;
-    if (!ReadString(Member(object, "preInfinityExtrap"), pre) ||
-        !ReadString(Member(object, "postInfinityExtrap"), post) ||
-        !Number(Member(object, "defaultValue"), fallback)) {
+    if (!ReadString(Member(object, fields.pre), pre) ||
+        !ReadString(Member(object, fields.post), post) ||
+        !Number(Member(object, fields.fallback), fallback)) {
         return Corrupt();
     }
 

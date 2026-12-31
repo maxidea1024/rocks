@@ -106,6 +106,10 @@ public:
     // 수정 키 없이 왼쪽을 두 번 눌렀을 때다. 그 항목만 고른 뒤 부른다. 빈 곳도 알린다. 그 누름은
     // 끌기를 시작하지 않는다. 비어 있으면 두 번째 누름도 보통 누름이다.
     void SetOnDoubleClick(ClickHandler&& handler) noexcept;
+    // 수정 키 없이 왼쪽으로 누른 항목을 끌지 않고 뗐을 때다. 고른 뒤 부른다. 빈 곳도 알린다. 끌 수
+    // 없는 항목을 끌려 한 것은 누름이 아니다. 고른 것이 바뀐 때가 아니라 누른 때를 알아야 할 때
+    // 쓴다(예: 누른 자리로 재생을 옮긴다).
+    void SetOnClick(ClickHandler&& handler) noexcept;
     // 항목을 끌어 옮기거나 자를 때마다 부른다. 놓을 때의 마지막 자리도 알리고, 취소하면 알리지
     // 않는다. 끄는 시간을 미리 보기가 따라가게 할 때 쓴다.
     void SetOnDragged(DragHandler&& handler) noexcept;
@@ -129,7 +133,8 @@ public:
 
     // 소스가 바뀌었는지 지금 확인한다(보통은 프레임마다 스스로 한다).
     void Refresh() noexcept;
-    // 창 좌표 지점의 항목이다. 표시, 키, 키의 이름, 막대의 차례로 먼저다.
+    // 창 좌표 지점의 항목이다. 표시, 키, 키의 이름, 막대의 차례로 먼저다. 모은 표시(TrackLane::
+    // joinsMarkers)면 그 첫 표시다.
     TrackHit HitTest(Vec2 position) const noexcept;
     // 창 좌표 지점의 행과 시간이다. 화면 밖이거나, 그 자리에 행이 없으면 비어 있다.
     Optional<usize> FindLane(Vec2 position) const noexcept;
@@ -189,6 +194,8 @@ private:
         // 요소 로컬의 위와 높이다.
         float top = 0;
         float height = 0;
+        // labels_의 자리다. 줄의 글(TrackLaneSource::LaneCaption)이 없으면 -1이다.
+        int32 caption = -1;
         Array<ShownItem> items;
     };
 
@@ -219,7 +226,12 @@ private:
     Result<void> Rebuild() noexcept;
     Result<void> ReadShownLanes() noexcept;
     Result<void> ReadMarkerLines() noexcept;
+    // 겹치는 표시를 하나로 모으고 화면에 보이는 것만 시간 순서로 남긴다(TrackLane::joinsMarkers).
+    // 모은 것의 번호는 첫 표시의 것이다.
+    Result<void> JoinMarkers(Array<TrackItem>& items) noexcept;
     Result<void> BuildLabels() noexcept;
+    // 줄의 글(TrackLaneSource::LaneCaption)을 왼쪽 끝에 놓는다.
+    Result<void> AddCaption(ShownLane& lane) noexcept;
     // extent 안에 아이콘과 이름을 넣는다. at은 왼쪽 끝의 가운데다.
     Result<void> AddName(ShownItem& shown, Vec2 at, Vec2 extent, ColorRef color) noexcept;
     Result<void> AddKeyNames(ShownLane& lane) noexcept;
@@ -236,6 +248,8 @@ private:
     Box2<float> IconBoxOf(const ShownLane& lane, const ShownItem& shown) const noexcept;
     const ShownItem* FindShown(TrackItemId id) const noexcept;
     TrackHit HitTestLocal(Vec2 local) const noexcept;
+    // 누를 수 있는 항목이다. 표시를 모으는 줄이면 빈 곳이다.
+    TrackHit PressableAt(Vec2 local) const noexcept;
     // 막대의 어디를 잡았는지다.
     TrackItemPart BarPartAt(const ShownLane& lane, const ShownItem& shown, float x) const noexcept;
     // 아래 끝이 offset(픽셀 — 맨 위 행의 위가 0)보다 아래인 첫 행이다. 없으면 행의 수다.
@@ -288,6 +302,7 @@ private:
     ChangedHandler onSelectionChanged_;
     ClickHandler onRightClick_;
     ClickHandler onDoubleClick_;
+    ClickHandler onClick_;
     DragHandler onDragged_;
     SharedPtr<UiTimer> poll_;
 
@@ -321,6 +336,8 @@ private:
     Vec2 pressAt_{};
     Vec2 dragAt_{};
     double pressTime_ = 0;
+    // 수정 키 없이 눌렀는지다.
+    bool isPlainPress_ = false;
     UniquePtr<TimeNavigation> navigation_;
     UniquePtr<TrackItemDrag> drag_;
     // 이번 끌기에서 붙을 시간들과 지금 붙은 시간이다.

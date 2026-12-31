@@ -753,7 +753,7 @@ Result<void> RadiaScene::CollectPlacements(const RenderScene& scene, const Radia
         }
 
         const Vec3d origin = scene.LocalToWorld(row).GetTranslation();
-        const Vec3d pad = Vec3d::Splat(scene.WorldOffsetExtent(row));
+        const Vec3d pad = Vec3d::Splat(scene.FirstLodWorldOffsetExtent(row));
         for (uint32 chunk = 0; chunk < instances->ChunkCount(); ++chunk) {
             const uint64 occupied = instances->OccupiedMask(chunk);
             const InstanceChunk& box = instances->Chunk(chunk);
@@ -1029,6 +1029,11 @@ Result<void> RadiaScene::SelectDetailPages(const RadiaSceneInput& input) noexcep
 
     if (auto counted = feedbackPages_.Count(feedback_.View(), cache_); !counted) {
         return counted;
+    }
+
+    // 원한 단계가 거칠어도 읽는 것은 가장 고운 페이지다. 그것이 묵어서 버려지면 화면이 바뀐다.
+    for (const uint32 page : feedbackPages_.ReadPages()) {
+        cache_.MarkRead(page, input.frame);
     }
 
     const double elements =

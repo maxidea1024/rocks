@@ -40,12 +40,13 @@ RendererGpu::SetTemporalUpscalerAdapter(const graphics::DeviceCaps& caps,
     entry.needsPreTranslucencyColor = upscalerCaps.needsPreTranslucencyColor;
     entry.composesSeparateTranslucency = upscalerCaps.composesSeparateTranslucency;
     entry.distortsLens = upscalerCaps.distortsLens;
+    entry.version = upscalerCaps.version;
     temporalUpscalers_[index] = Move(adapter);
     Log::Info(LogRenderer,
-              "Temporal upscaler {Upscaler} registered (supported {Supported}, fraction {Min} to "
-              "{Max})",
-              TemporalUpscalerMethodName(method), entry.supported, entry.minFraction,
-              entry.maxFraction);
+              "Temporal upscaler {Upscaler} {Major}.{Minor}.{Patch} registered (supported "
+              "{Supported}, fraction {Min} to {Max})",
+              TemporalUpscalerMethodName(method), entry.version.major, entry.version.minor,
+              entry.version.patch, entry.supported, entry.minFraction, entry.maxFraction);
     return Result<void>::Success();
 }
 

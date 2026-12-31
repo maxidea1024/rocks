@@ -9,6 +9,8 @@
 #include <Renderer/TerrainLod.h>
 #include <RendererShaders/RendererShaderTypes.h>
 
+#include "RowInstances.h"
+
 // 물체별 반투명 그림자 프레임이다(Docs/Design/Renderer 52.12절 TLV6c1 — UE
 // CreatePerObjectProjectedShadow의 반투명 갈래): 그림자 광원 ∧ castTranslucentShadows와 보이는
 // 반투명 인스턴스 ∧ RenderInstanceCastVolumetricTranslucentShadow 쌍마다 구 맞춤 투영·해상도·atlas
@@ -20,10 +22,12 @@ namespace rocks::render {
 namespace {
 
 // 행에 반투명 그리기 항목이 있는가(UE bTranslucentRelevance)다.
-bool HasTranslucentDraw(const RenderScene& scene, uint32 row) noexcept {
-    for (const DrawItemKey& item : scene.DrawItems(row)) {
-        if (item.pass == MeshPass::Translucent) {
-            return true;
+bool HasTranslucentDraw(const RenderScene& scene, const DrawRows& rows, uint32 row) noexcept {
+    for (RowLods lods(rows, row); !lods.IsDone(); lods.Next()) {
+        for (const DrawItemKey& item : scene.LodDrawItems(row, lods.Current().order)) {
+            if (item.pass == MeshPass::Translucent) {
+                return true;
+            }
         }
     }
 
@@ -92,6 +96,8 @@ Result<void> Renderer::BuildTranslucentShadows(const RenderScene& scene,
         return Result<void>::Success();
     }
 
+    // 인스턴스 묶음은 local 그림자와 같은 LOD로 그린다(55.6절).
+    const InstanceLodSelection* const lods = GroupShadowLods(shadows_.groups[0]);
     // 보이는 반투명 시전 인스턴스와 지형(capture view 제외)이다.
     const RenderTerrainTable& terrains = scene.Terrains();
     Array<bool> marked(*allocator_);
@@ -114,7 +120,7 @@ Result<void> Renderer::BuildTranslucentShadows(const RenderScene& scene,
         for (const uint32 row : view.visibleRows) {
             // 인스턴스 묶음은 합친 경계로 그림자 하나를 갖는다(55.5절 RSI3a).
             if ((scene.Flags(row) & RenderInstanceCastVolumetricTranslucentShadow) != 0 &&
-                HasTranslucentDraw(scene, row)) {
+                HasTranslucentDraw(scene, DrawRows({}, nullptr, lods), row)) {
                 marked[row] = true;
             }
         }
@@ -263,7 +269,8 @@ Result<void> Renderer::BuildTranslucentShadows(const RenderScene& scene,
         }
 
         auto appended = AppendTranslucentBatches(
-            scene, gpuScene, Span<const uint32>(&setup.instanceRow, terrain ? 0 : 1),
+            scene, gpuScene,
+            DrawRows(Span<const uint32>(&setup.instanceRow, terrain ? 0 : 1), nullptr, lods),
             MeshPass::Translucent, sortOrigin, maxInstanceIndices_, *allocator_, instanceIndices_,
             translucentShadows_.batches, &instanceCandidates_, 0, &particles_, true, terrainBatch);
         if (!appended) {

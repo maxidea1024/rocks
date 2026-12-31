@@ -16,10 +16,12 @@ struct AnimationSlotPlayback {
 
 Result<void> EvaluateAnimationSlot(
     const PoseSkeleton& bones, const RequiredBones& required,
-    Span<const AnimationSlotPlayback> playbacks, bool extractRootMotion,
-    Span<const Transform3f> source, const CurveSet& sourceCurves,
-    Span<Transform3f> out, CurveSet& outCurves, AnimationSlotScratch& scratch) noexcept;
+    Span<const AnimationSlotPlayback> playbacks, const AnimationSlotOptions& options,
+    Span<const Transform3f> source, const PoseChannels& sourceChannels,
+    Span<Transform3f> out, PoseChannels& outChannels, AnimationSlotScratch& scratch) noexcept;
 ```
+
+`PoseChannels`는 커브와 애니메이션 속성을 묶은 것이다([애니메이션 런타임](../AnimationRuntime/10-Attributes.ko.md) 10장). `options`에는 root motion을 뽑는지와 속성을 섞는 방식의 표가 있다.
 
 `EvaluateAnimationSlot`은 바탕 pose와 그 슬롯을 쓰는 재생들을 받아 새 pose를 낸다. 규칙은 UE와 같다.
 
@@ -27,6 +29,7 @@ Result<void> EvaluateAnimationSlot(
 2. 바탕 pose의 가중은 1에서 가산이 아닌 재생의 가중 합을 뺀 값이다. 바탕과 가산이 아닌 재생을 이 가중으로 블렌드한다.
 3. 가산 재생을 시작한 순서대로 그 위에 더한다. `playbacks`는 시작한 순서로 준다.
 4. 커브도 같은 가중으로 블렌드한다. 한 재생 안에서 컴포지션과 클립에 같은 이름의 커브가 있으면 컴포지션의 값을 쓴다. 컴포지션의 커브는 타임라인 위치에서 읽으므로 짧은 트랙이 끝난 뒤에도 계속 변한다.
+5. 클립의 속성은 그 본의 가중으로 블렌드한다. 본별 블렌드를 쓰면 본마다 다르다. 컴포지션 자신에는 속성이 없다.
 
 예를 들어 가산 재생과 가산이 아닌 재생의 가중이 모두 1이면 각각 0.5가 되고 바탕도 0.5가 된다.
 

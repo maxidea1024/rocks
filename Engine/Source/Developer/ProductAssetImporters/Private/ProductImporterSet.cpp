@@ -39,6 +39,10 @@ Result<void> RegisterProductImporters(void* state, AssetImporterTable& table,
         return curves;
     }
 
+    if (auto font = RegisterFontFaceImporter(&importers.font, table, tokens); !font) {
+        return font;
+    }
+
     if (auto material = RegisterMaterialSourceImporter(&importers.material, table, tokens);
         !material) {
         return material;

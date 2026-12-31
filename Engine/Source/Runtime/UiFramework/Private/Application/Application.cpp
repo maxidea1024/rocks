@@ -488,6 +488,10 @@ void Application::InvalidateTextShaping() noexcept {
     if (host_) {
         host_->InvalidateTextShaping();
     }
+
+    // 그리기 기록도 모두 다시 한다. SetText로만 글자를 넣은 레이블은 다시 셰이핑하지 않으므로,
+    // 지역 캐시(CachePanel·보관 표면)가 비운 글리프 텍스처를 가리키는 옛 기록을 쥘 수 있다.
+    ThemeChanged();
 }
 
 void Application::SetClock(ClockFunction&& clock) noexcept {
@@ -1345,6 +1349,24 @@ void Application::ClearWindowFocus(uint32 userId) noexcept {
     }
 }
 
+void Application::SetWindowKeyTarget(const SharedPtr<Element>& target) noexcept {
+    windowKeyTarget_ = target;
+}
+
+SharedPtr<Element> Application::ActiveWindowKeyTarget() const noexcept {
+    SharedPtr<Element> target = windowKeyTarget_.Lock();
+    return IsFocusablePath(target.Get()) ? target : SharedPtr<Element>{};
+}
+
+Result<bool> Application::NavigateFromWindow(uint32 userId, FocusDirection direction) noexcept {
+    if (direction != FocusDirection::Next && direction != FocusDirection::Previous) {
+        return Result<bool>::Success(true);
+    }
+
+    auto navigated = PerformNavigation(userId, direction, nullptr);
+    return navigated ? Result<bool>::Success(true) : Move(navigated);
+}
+
 Result<void> Application::SetFocus(uint32 userId, Element& target, FocusCause cause) noexcept {
     auto owned = root_.Get() == &target ? root_
                                         : (target.Parent() ? target.Parent()->FindChild(&target)
@@ -1745,17 +1767,23 @@ Result<bool> Application::RouteKeyEvent(const KeyEvent& key,
     }
 
     SharedPtr<Element> target = GetFocus(userId);
+    // 요소 초점 대신 창 키 대상의 경로로 보내는 키인지다(20.7절).
+    bool forWindow = false;
     if (!target || !IsFocusHeldPath(target.Get())) {
         if (target) {
             auto cleared = SetFocus(userId, {});
             if (!cleared) {
                 return Result<bool>::Failure(cleared.Error());
             }
-
-            return Result<bool>::Success(down && !scope &&
-                                         ProcessCommands(nullptr, key.chord, event.repeat));
         }
 
+        // 초점 요소가 막 사라졌어도 창 키 대상이 이 키부터 받는다. scope 라우팅은 범위의 주인이
+        // 정하므로 쓰지 않는다(열린 메뉴의 Escape를 대화상자가 가져가지 않는다).
+        target = scope ? SharedPtr<Element>{} : ActiveWindowKeyTarget();
+        forWindow = static_cast<bool>(target);
+    }
+
+    if (!target) {
         if (down && !scope && ProcessCommands(nullptr, key.chord, event.repeat)) {
             return Result<bool>::Success(true);
         }
@@ -1769,13 +1797,7 @@ Result<bool> Application::RouteKeyEvent(const KeyEvent& key,
             return Result<bool>::Success(false);
         }
 
-        if (*key.navigation != FocusDirection::Next &&
-            *key.navigation != FocusDirection::Previous) {
-            return Result<bool>::Success(true);
-        }
-
-        auto navigated = PerformNavigation(userId, *key.navigation, nullptr);
-        return navigated ? Result<bool>::Success(true) : Move(navigated);
+        return NavigateFromWindow(userId, *key.navigation);
     }
 
     Array<SharedPtr<Element>> path(allocator_);
@@ -1814,6 +1836,10 @@ Result<bool> Application::RouteKeyEvent(const KeyEvent& key,
         if (const auto& direction = reply.Navigation()) {
             // navigation 응답이면 라우팅을 멈추고(조상은 키를 받지 않는다) 탐색한다. 찾지 못해도
             // 키는 처리된 것이다(UE FReply::SetNavigation).
+            if (forWindow) {
+                return NavigateFromWindow(userId, *direction);
+            }
+
             auto navigated = PerformNavigation(userId, *direction, scope);
             return navigated ? Result<bool>::Success(true) : Move(navigated);
         }
@@ -1831,6 +1857,10 @@ Result<bool> Application::RouteKeyEvent(const KeyEvent& key,
     // 비활성이 된 보유자 — UE SWindow::OnKeyDown, 20.7절). scope는 그 범위의 창이다.
     if (!down || !key.navigation) {
         return Result<bool>::Success(false);
+    }
+
+    if (forWindow) {
+        return NavigateFromWindow(userId, *key.navigation);
     }
 
     auto navigated = PerformNavigation(userId, *key.navigation, scope);

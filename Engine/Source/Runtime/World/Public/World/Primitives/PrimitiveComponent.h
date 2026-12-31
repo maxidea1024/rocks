@@ -6,6 +6,7 @@
 #include <Collision/CollisionTypes.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Color.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
@@ -89,6 +90,21 @@ public:
           moveIgnoreComponents_(allocator), overlappingComponents_(allocator),
           scopedOverlaps_(allocator), scopedHits_(allocator), moveHits_(allocator),
           moveOverlaps_(allocator) {
+    }
+
+    // --- 렌더 장면 행 값 ---
+
+    // 렌더 등록이 싣는 Actor 자리다(머티리얼의 Actor Position 노드). 다른 Actor의 표면을 대신
+    // 그리는 컴포넌트가 그 Actor의 자리로 재정의한다.
+    virtual Vec3d ActorLocationForSceneProxy() const noexcept {
+        return WorldLocation();
+    }
+
+    // 렌더 등록이 싣는 편집 Wireframe 색이다(Renderer 42.5c절 RN6c — UE 프록시 WireframeColor).
+    // 기본은 UE 프록시 기본값인 흰색이고, 메시(mobility별 색)와 효과(붉은색)가 재정의한다. 값이
+    // 바뀌면 render state를 다시 만든다.
+    virtual Color WireframeColorForSceneProxy() const noexcept {
+        return Color(255, 255, 255, 255);
     }
 
     // --- 거리 ---
@@ -929,6 +945,10 @@ public:
     // 9.5절 PH9d2). weld 자식은 weld body 값이다(UE GetBodyInstance()의 WeldParent — PhysicsModule
     // 9.9.7절 PH9e8b, 뼈 body면 그 뼈 body).
     virtual bool IsSimulatingPhysics() const noexcept;
+
+    // 시뮬레이션하면 body의 선속도다. 용접됐고 시뮬레이션하지 않으면 용접 루트의
+    // ComponentVelocity다(서버나 게임이 그 루트를 옮긴다). 그 루트를 읽을 수 없으면 0이다.
+    Vec3d CurrentVelocity() const noexcept override;
 
     // 물리 시뮬레이션을 켜거나 끈다(UE SetSimulatePhysics — bodySettings.simulatePhysics,
     // PhysicsModule 2.3.1·7.1.5절). 켤 때 등록돼 있고 부모가 있으면 먼저 월드 transform을 유지하며
@@ -2059,10 +2079,6 @@ protected:
     bool IsApplyingPhysicsResult() const noexcept {
         return applyingPhysicsResult_;
     }
-
-    // 지금 MoveComponent가 옮기는 중이면 그 teleport 방식, 밖이면 None이다(7.1.10절 — 자손의
-    // transform hook에서도 같다).
-    static TeleportMode CurrentMoveTeleport() noexcept;
 
     // MoveComponent가 참을 돌려줄 때(움직임 없는 이동의 참 포함 — UE MoveComponentImpl 반환 값)
     // 끝에서 부른다. teleport는 그 이동의 방식이다. 기본은 무동작이다(SkeletalMeshComponent

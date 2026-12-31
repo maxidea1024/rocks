@@ -1,7 +1,6 @@
 #pragma once
 
 #include "../Sockets/SocketFields.h"
-#include "SkeletonItemRef.h"
 #include "SkeletonSocketValues.h"
 
 #include <Animation/Skeleton.h>
@@ -14,6 +13,7 @@
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/StringView.h>
+#include <SkeletonView/SkeletonItemRef.h>
 #include <ToolElements/PropertyGrid/PropertyGridSource.h>
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Controls/SpinCommitReason.h>

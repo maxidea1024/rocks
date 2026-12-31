@@ -46,7 +46,7 @@ TEST(AnimationGraphSlot_NothingPlayingIsTheSource) {
     REQUIRE(scene.Update(scene.SlotStep(0.25)) && scene.Evaluate());
     scene.EvaluateClip(0, 0.5, expected);
     CHECK(scene.SameNormalized(expected));
-    CHECK(scene.poseCurves.Get(scene.N("Smile")) == 1.0f);
+    CHECK(scene.poseChannels.curves.Get(scene.N("Smile")) == 1.0f);
     // 그래프를 갱신하지 않는 동안 시작할 재생을 위해 비율은 적어 둔다.
     REQUIRE(scene.graph->SlotShares().Size() == 1);
     CHECK(scene.graph->SlotShares()[0].rootMotion == 1.0f);
@@ -69,17 +69,18 @@ TEST(AnimationGraphSlot_BlendsLikeTheFunction) {
     REQUIRE(expected.TryResize(PlayBoneCount));
     Array<AnimationSlotPlayback> playbacks(scene.Memory());
     REQUIRE(scene.player.CollectSlot(scene.N(BodySlot), playbacks) && playbacks.Size() == 1);
-    CurveSet sourceCurves(scene.Memory());
-    CurveSet curves(scene.Memory());
-    REQUIRE(sourceCurves.TrySet(scene.N("Smile"), 1.0f));
+    PoseChannels sourceChannels(scene.Memory());
+    PoseChannels channels(scene.Memory());
+    REQUIRE(sourceChannels.curves.TrySet(scene.N("Smile"), 1.0f));
     AnimationSlotScratch scratch(scene.Memory());
-    REQUIRE(EvaluateAnimationSlot(scene.clips.bones, scene.clips.required, playbacks.View(), false,
-                                  source.View(), sourceCurves, expected.View(), curves, scratch));
+    REQUIRE(EvaluateAnimationSlot(scene.clips.bones, scene.clips.required, playbacks.View(), {},
+                                  source.View(), sourceChannels, expected.View(), channels,
+                                  scratch));
     CHECK(scene.SameNormalized(expected));
-    CHECK(scene.poseCurves.Get(scene.N("Smile")) == curves.Get(scene.N("Smile")));
+    CHECK(scene.poseChannels.curves.Get(scene.N("Smile")) == channels.curves.Get(scene.N("Smile")));
     // (4 + 40) / 2와 (1 + 3) / 2다.
     CHECK(Near(scene.X(), 22.0f, PlayTolerance));
-    CHECK(Near(curves.Get(scene.N("Smile")), 2.0f, PlayTolerance));
+    CHECK(Near(channels.curves.Get(scene.N("Smile")), 2.0f, PlayTolerance));
     CHECK(scene.BuffersAreFree());
 }
 
@@ -305,7 +306,7 @@ TEST(AnimationGraphSlot_FailedUpdateKeepsTheShares) {
         }
 
         CHECK(instance.SlotShares().Size() == 1);
-        REQUIRE(instance.Evaluate(scene.clips.required, scene.pose, scene.poseCurves));
+        REQUIRE(instance.Evaluate(scene.clips.required, scene.pose, scene.poseChannels));
         // 실패한 갱신도 시간을 일부 진행했을 수 있으므로 한 번에 된 것만 본다. (1 + 40) / 2다.
         CHECK(!updated || Near(scene.X(), 20.5f, PlayTolerance));
     }
@@ -346,7 +347,7 @@ TEST(AnimationGraphSlot_StopsAllocatingAfterAWhile) {
     const auto runs = [&]() noexcept {
         scene.Frame(0.0125);
         return instance.Update(scene.SlotStep(0.0125)) &&
-               instance.Evaluate(scene.clips.required, scene.pose, scene.poseCurves);
+               instance.Evaluate(scene.clips.required, scene.pose, scene.poseChannels);
     };
     for (uint32 warm = 0; warm < WarmUpdates; ++warm) {
         REQUIRE(runs());

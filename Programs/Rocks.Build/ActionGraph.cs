@@ -116,6 +116,12 @@ internal static class ActionGraph
     /// </summary>
     public const string WindowsMainThreadStackArgument = "/STACK:12000000";
 
+    /// <summary>
+    /// macOS 실행 파일의 주 스레드 스택 예약이다. Windows의 12000000 byte를 16 KB page로 올림한 12009472다(ld는 page의 배수만 받는다 —
+    /// Docs/Design/CrashHandlingAndLaunch.ko.md 7절 개정 17).
+    /// </summary>
+    public const string MacMainThreadStackArgument = "-Wl,-stack_size,0xB74000";
+
     public static NativePlan Create(NativeBuildRequest request)
     {
         if (request.MaxParallelism < 1)
@@ -740,14 +746,23 @@ internal static class ActionGraph
 
                     finalArguments.AddRange(settingModules
                         .SelectMany(value => value.AdditionalLinkArguments));
+                    // Mach-O 링커는 명령줄의 공유 라이브러리를 기호를 쓰지 않아도 모두 import로 적는다. Modular는 링크 폐포를 모두 넘기므로, 쓰지
+                    // 않는 엔진 모듈은 뺀다(Windows import 라이브러리와 같다). 규칙이 선언한 시스템 라이브러리·framework는 적재 자체가 뜻일 수 있어
+                    // (Objective-C 클래스 등록 등) 쓰지 않아도 남긴다.
+                    bool keepsUnused = mac && request.LinkType == NativeLinkType.Modular;
+                    if (keepsUnused)
+                    {
+                        finalArguments.Add("-Wl,-dead_strip_dylibs");
+                    }
+
                     // 시스템 라이브러리·framework는 이 모듈과 모든 의존 모듈의 선언을 모아 한 번씩 넣는다.
                     finalArguments.AddRange(settingModules
                         .SelectMany(value => value.SystemLibraries).Distinct(StringComparer.Ordinal)
-                        .Select(name => windows ? name + ".lib" : "-l" + name));
+                        .Select(name => windows ? name + ".lib" : keepsUnused ? "-Wl,-needed-l" + name : "-l" + name));
                     foreach (string framework in settingModules
                         .SelectMany(value => value.Frameworks).Distinct(StringComparer.Ordinal))
                     {
-                        finalArguments.AddRange(["-framework", framework]);
+                        finalArguments.AddRange(keepsUnused ? ["-Wl,-needed_framework," + framework] : ["-framework", framework]);
                     }
 
                     if (windows)
@@ -833,6 +848,12 @@ internal static class ActionGraph
                             }
                         }
 
+                        if (mac && !sharedLibrary)
+                        {
+                            // 실행 파일의 LC_MAIN에만 뜻이 있다. OS 기본 8 MiB는 Debug 빌드의 깊은 재귀가 넘는다.
+                            finalArguments.Add(MacMainThreadStackArgument);
+                        }
+
                         if (module.AndroidPackage is not null)
                         {
                             // APK 실행 파일: 공유 라이브러리로 링크하고 액티비티 진입 기호를 강제 참조한다(Launch Private/Android가 정의). 16 KB
@@ -878,20 +899,23 @@ internal static class ActionGraph
             }
         }
 
-        // 재배포 파일(서드파티 download 출처의 redist — 예: nvngx_dlss.dll)은 실행 파일 폴더에 복사한다. 링크가 없는 빌드(라이브러리만)는
+        // 재배포 파일(서드파티 redist — 예: nvngx_dlss.dll, Cef/libcef.dll)은 실행 파일 폴더에 복사한다. 링크가 없는 빌드(라이브러리만)는
         // 복사하지 않는다. 다른 원본이 같은 이름으로 오면 아래 출력 중복 검사가 막는다.
         if (actions.Any(value => value.Kind == "Link"))
         {
-            foreach (string redist in ordered.SelectMany(module => module.RedistributableFiles).Select(Absolute)
-                .Distinct(NativeToolchains.PathComparer))
+            foreach ((string redist, string name) in ordered
+                .SelectMany(module => module.RedistributableFiles.Select(file => (File: Absolute(file), Name: module.RedistributableRoot is { } folder
+                    ? Path.GetRelativePath(Absolute(folder), Absolute(file)).Replace('\\', '/')
+                    : Path.GetFileName(file))))
+                .DistinctBy(value => value.File, NativeToolchains.PathComparer))
             {
                 if (!File.Exists(redist))
                 {
                     throw new FileNotFoundException("Redistributable file does not exist (run the third-party bootstrap).", redist);
                 }
 
-                string destination = Path.Combine(output, "bin", Path.GetFileName(redist));
-                actions.Add(new("redist:" + Path.GetFileName(redist), "Redist", "Copy", "", [],
+                string destination = Path.GetFullPath(Path.Combine(output, "bin", name));
+                actions.Add(new("redist:" + name, "Redist", "Copy", "", [],
                     [destination], [redist], [], [], [], [request.ContextFingerprint]));
             }
         }

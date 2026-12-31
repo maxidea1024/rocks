@@ -150,6 +150,8 @@ struct IkNodeScene : PlayScene {
     static constexpr uint32 IkNode = 1;
 
     explicit IkNodeScene(ProbeMode mode = ProbeMode::Reach) noexcept {
+        // 본만 옮기므로 속성은 입력의 값에 남는다.
+        checksAttributes = false;
         ready = ready && nodes.Register(IkRigAnimationNodeType(), ModuleLease()).IsOk() &&
                 AddHold(ClipX) && clips.AddCurve(0, "Smile", 0.5f, 0.5f) && AddRig(mode);
     }
@@ -244,19 +246,29 @@ struct IkNodeScene : PlayScene {
     bool StartIk(std::initializer_list<GoalPins> goals,
                  std::initializer_list<AnimationValueRef> inputs,
                  const IkNodeOptions& options = {}) noexcept {
-        PlaceIk(goals, inputs, options);
+        return StartIkWith(goals, Span<const AnimationValueRef>(inputs.begin(), inputs.size()),
+                           options);
+    }
+
+    // 핀의 수가 실행 중에 정해지는 StartIk다.
+    bool StartIkWith(std::initializer_list<GoalPins> goals, Span<const AnimationValueRef> inputs,
+                     const IkNodeOptions& options = {}) noexcept {
+        PlaceIkWith(goals, inputs, options);
         return Start();
     }
 
     void PlaceIk(std::initializer_list<GoalPins> goals,
                  std::initializer_list<AnimationValueRef> inputs,
                  const IkNodeOptions& options = {}) noexcept {
+        PlaceIkWith(goals, Span<const AnimationValueRef>(inputs.begin(), inputs.size()), options);
+    }
+
+    void PlaceIkWith(std::initializer_list<GoalPins> goals, Span<const AnimationValueRef> inputs,
+                     const IkNodeOptions& options = {}) noexcept {
         (void)t.Pose(AnimationOutputNodeKey, {IkNode});
-        if (options.startsFromReferencePose) {
-            (void)t.Pose(IkRigNodeKey, {}, inputs);
-        } else {
-            (void)t.Pose(IkRigNodeKey, {IkNode + 1}, inputs);
-        }
+        const uint32 node = options.startsFromReferencePose ? t.Pose(IkRigNodeKey, {})
+                                                            : t.Pose(IkRigNodeKey, {IkNode + 1});
+        t.tables.poses[node].inputs = t.InputsOf(inputs);
 
         WriteProperties(goals, options);
         if (!options.startsFromReferencePose) {
@@ -267,7 +279,7 @@ struct IkNodeScene : PlayScene {
     // --- 평가 ---
 
     bool EvaluateWith(const AnimationGraphEvaluation& options) noexcept {
-        return graph->Evaluate(clips.required, pose, poseCurves, options).IsOk();
+        return graph->Evaluate(clips.required, pose, poseChannels, options).IsOk();
     }
 
     // 게임이 goals를 준 것처럼 평가한다.

@@ -11,9 +11,10 @@ namespace rocks::render {
 
 RowInstances::RowInstances(const RenderScene& scene, const GpuScene& gpuScene,
                            const VisibleInstances* visible, uint32 row, uint32 firstCandidate,
-                           bool movingOnly) noexcept
+                           bool movingOnly, const RowLod& lod) noexcept
     : group_(scene.InstanceGroup(row)), visible_(visible), row_(row),
-      firstCandidate_(firstCandidate), everyMoving_(EveryInstanceHasVelocity(scene, row)) {
+      firstCandidate_(firstCandidate), lod_(lod),
+      everyMoving_(EveryInstanceHasVelocity(scene, row)) {
     if (movingOnly && !HasInstanceVelocity(scene, row)) {
         return;
     }
@@ -37,6 +38,10 @@ uint64 RowInstances::SlotsOf(uint32 chunk, uint64 wanted, InstanceFacing facing)
     }
 
     uint64 slots = group_->OccupiedMask(chunk) & wanted;
+    if (lod_.group != nullptr) {
+        slots &= lod_.selection->SlotsOf(*lod_.group, chunk, lod_.order);
+    }
+
     if (rows_.count - firstSlot < InstanceChunkSlots) {
         slots &= (uint64{1} << (rows_.count - firstSlot)) - 1;
     }
@@ -131,17 +136,31 @@ graphics::CullMode FlippedCull(graphics::CullMode cull) noexcept {
     return cull;
 }
 
-FacingParts SplitFacing(const RowInstances& drawn, graphics::CullMode cull) noexcept {
+uint32 FacingSplitter::CountOf(InstanceFacing facing) noexcept {
+    const uint32 index = static_cast<uint32>(facing);
+    if ((known_ >> index & 1) == 0) {
+        counts_[index] = drawn_->Count(facing);
+        known_ |= 1u << index;
+    }
+
+    return counts_[index];
+}
+
+FacingParts FacingSplitter::Split(graphics::CullMode cull) noexcept {
     FacingParts out;
-    if (!drawn.IsGroup() || cull == graphics::CullMode::None) {
-        out.Add(FacingPart{InstanceFacing::Any, cull, drawn.Count(InstanceFacing::Any)});
+    if (!drawn_->IsGroup() || cull == graphics::CullMode::None) {
+        out.Add(FacingPart{InstanceFacing::Any, cull, CountOf(InstanceFacing::Any)});
         return out;
     }
 
-    out.Add(FacingPart{InstanceFacing::Upright, cull, drawn.Count(InstanceFacing::Upright)});
-    out.Add(FacingPart{InstanceFacing::Mirrored, FlippedCull(cull),
-                       drawn.Count(InstanceFacing::Mirrored)});
+    out.Add(FacingPart{InstanceFacing::Upright, cull, CountOf(InstanceFacing::Upright)});
+    out.Add(
+        FacingPart{InstanceFacing::Mirrored, FlippedCull(cull), CountOf(InstanceFacing::Mirrored)});
     return out;
+}
+
+FacingParts SplitFacing(const RowInstances& drawn, graphics::CullMode cull) noexcept {
+    return FacingSplitter(drawn).Split(cull);
 }
 
 uint32 IndexRoom(const Array<uint32>& indices, usize maxIndices) noexcept {

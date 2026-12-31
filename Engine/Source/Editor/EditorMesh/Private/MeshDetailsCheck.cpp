@@ -33,6 +33,13 @@ Result<SharedPtr<ui::CheckBox>> MakeMeshCheck(Allocator& allocator, const Inspec
     }
 
     if (made) {
+        // 체크 안의 레이블은 포인터를 받지 않으므로 잘린 글의 전체는 체크가 보인다. 레이블은 체크의
+        // 자식이라 이 factory보다 오래 산다.
+        made = check.Value()->SetToolTipFactory(ui::Element::ToolTipFactory::CreateLambda(
+            [name = text.Value().Get()]() noexcept { return name->MakeFullTextToolTip(); }));
+    }
+
+    if (made) {
         made = check.Value()->SetState(MeshCheckState(checked));
     }
 

@@ -3,14 +3,15 @@
 #include "CookedSelfTestShaders.h"
 #include "CookedTextureLibrary.h"
 #include "EngineHostChild.h"
+#include "FrameGenerationScreenTest.h"
 #include "GraphicsDeviceTraits.h"
 #include "InputEventLog.h"
+#include "MaterialSceneSelection.h"
 #include "MaterialShowcaseExhibits.h"
 #include "MaterialShowcaseLayout.h"
 #include "MaterialShowcaseTour.h"
 #include "MaterialShowcaseTrack.h"
 #include "PngFile.h"
-#include "SandboxFonts.h"
 #include "SandboxWorldPanel.h"
 #include "SandboxGame.h"
 #include "SandboxShaders.h"
@@ -52,6 +53,8 @@
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
 #include <EngineAssets/HostCookedTexts.h>
+#include <GameFonts/GameFontService.h>
+#include <UiWorld/EngineFontSettings.h>
 #include <UiWorld/GameInputFilter.h>
 #include <UiWorld/GameViewportDpiScale.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
@@ -59,6 +62,7 @@
 #include <UiWorld/UiAssetBrushes.h>
 #include <UiWorld/PlayerScreenUi.h>
 #include <UiWorld/PlayerTouchControls.h>
+#include <WebBrowser/BrowserEngineRegistry.h>
 #include <EngineAudio/AudioEngineHostOptions.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
 #include <Gameplay/GameInstance.generated.h>
@@ -321,6 +325,10 @@ public:
         uint64 hudUiOnlyUntilFrame = 0;
         // 시험용: 0이 아니면 이 번째 PumpEvents에서 창 client 크기를 시험 크기로 바꾼다.
         uint64 resizeAtFrame = 0;
+        // 시험용: 장면이 준비된 프레임에서 센 크기 바꾸기와 설정 바꾸기다(EngineHostOptions와
+        // 같다).
+        uint64 resizeAfterSceneReady = 0;
+        Span<const EngineSettingStep> settingSteps;
         // 시험용: 창·게임패드 입력을 pawn에 넘기지 않는다(`--ignore-input` — 사람이 창을 건드려도
         // 카메라가 시작점에 머문다). 시험이 넣는 키(injectKeyAtFrame)는 그대로 넘긴다.
         bool ignoreInput = false;
@@ -364,6 +372,8 @@ public:
         uint64 captureAfterSceneReady = 0;
         // 첫 프레임부터 찍는다(장면 준비 캡처의 영상). captureAtFrame은 끝낼 프레임만 정한다.
         bool captureFromStart = false;
+        // capture할 때 생성 프레임도 담는다(`--capture-generated`).
+        bool captureGenerated = false;
         uint64 sceneReadyDeadline = 0;
         // 장면이 준비된 뒤 스트리밍 셀을 내리거나 다시 올린다(`--streaming-cells`). 그때부터 K를
         // 센다.
@@ -579,8 +589,13 @@ public:
             engine.RequestExit();
         }
 
+        ApplySettingSteps(engine);
         if (options_.window != nullptr) {
-            if (options_.resizeAtFrame != 0 && pumped_ == options_.resizeAtFrame) {
+            const bool resizesAfterReady =
+                options_.resizeAfterSceneReady != 0 && sceneReadyFrame_ != 0 &&
+                pumped_ == sceneReadyFrame_ + options_.resizeAfterSceneReady;
+            if (resizesAfterReady ||
+                (options_.resizeAtFrame != 0 && pumped_ == options_.resizeAtFrame)) {
                 if (auto resized =
                         options_.window->SetClientSize(ResizeTestWidth, ResizeTestHeight);
                     !resized) {
@@ -588,6 +603,10 @@ public:
                                ErrorCodeName(resized.Error()));
                     engine.RequestExit();
                 }
+            }
+
+            if (screen_ != nullptr) {
+                screen_->BeginInput(LanePump());
             }
 
             pumping_ = &engine;
@@ -661,6 +680,7 @@ public:
             inputLog_.Write(queue_.Events());
         }
 
+        ShareGameScreen();
         const Span<const input::InputEvent> gameEvents =
             FilterGameInput(queue_.Events(), filterLost);
         input_.BeginFrame(gameEvents, dropped != droppedSeen_ || filterLost);
@@ -731,6 +751,12 @@ public:
                 if (auto requested = screen_->RequestCapture(); !requested) {
                     Log::Error(LogSandboxHost, "The screen capture could not be requested: {Error}",
                                ErrorCodeName(requested.Error()));
+                } else if (options_.captureGenerated) {
+                    if (auto generated = screen_->RequestGeneratedCapture(); !generated) {
+                        Log::Error(LogSandboxHost,
+                                   "The generated frame capture could not be requested: {Error}",
+                                   ErrorCodeName(generated.Error()));
+                    }
                 }
             }
 
@@ -931,7 +957,8 @@ private:
     // 프레임을 R + K, 종료 프레임을 R + K + 1로 정한다. 준비는 entry 수가 기대 수이고, CVar
     // `ui.input.show_keys`가 참이면 모든 아이콘이 보이고 해석기가 읽는 키가 없으며 한 번 이상
     // 상태를 바꿨을 때, 거짓이면 보이는 아이콘이 없고 아이콘 자료 로드가 끝났을 때다(로드 전
-    // NotReady로 접힌 것과 구분). 상한 프레임까지 준비되지 않으면 Error다.
+    // NotReady로 접힌 것과 구분). 어느 쪽이든 읽는 글꼴 에셋이 없어야 한다. 상한 프레임까지
+    // 준비되지 않으면 Error다.
     void UpdateHudReadyCapture(Engine& engine) noexcept {
         if (options_.captureAfterHudReady == 0 || hudReadyExitRequested_) {
             return;
@@ -945,7 +972,8 @@ private:
             const bool hidden = state && state.Value().entries == state.Value().expected &&
                                 state.Value().iconsShown == 0 && state.Value().pendingIconSets == 0;
             const bool panel = IsWorldPanelReady();
-            if (state && (state.Value().showKeys ? shown : hidden) && panel) {
+            const bool text = !screen_->IsLoadingFonts();
+            if (state && (state.Value().showKeys ? shown : hidden) && panel && text) {
                 hudReadyFrame_ = pumped_;
                 options_.captureAtFrame = pumped_ + options_.captureAfterHudReady;
                 hudReadyExitFrame_ = options_.captureAtFrame + 1;
@@ -976,10 +1004,10 @@ private:
                 Log::Error(LogSandboxHost,
                            "The HUD action bar was not ready by frame {Frame} ({Entries} entries, "
                            "{Icons} icons shown, show keys {Show}, resolver loading {Loading}, "
-                           "world panel ready {Panel})",
+                           "world panel ready {Panel}, fonts ready {Fonts})",
                            pumped_, state ? state.Value().entries : 0,
                            state ? state.Value().iconsShown : 0,
-                           state ? state.Value().showKeys : false, brushesLoading_, panel);
+                           state ? state.Value().showKeys : false, brushesLoading_, panel, text);
             }
         }
 
@@ -1041,6 +1069,25 @@ private:
         if (terrainReadyExitFrame_ != 0 && pumped_ == terrainReadyExitFrame_) {
             terrainReadyExitRequested_ = true;
             engine.RequestExit();
+        }
+    }
+
+    // 장면이 준비된 뒤 정한 프레임에 설정을 바꾼다(`--set-after-scene-ready`).
+    void ApplySettingSteps(Engine& engine) noexcept {
+        for (const EngineSettingStep& step : options_.settingSteps) {
+            if (sceneReadyFrame_ == 0 || pumped_ != sceneReadyFrame_ + step.frame) {
+                continue;
+            }
+
+            config::ConfigContext* const settings = engine.Settings();
+            auto changed = settings != nullptr
+                               ? settings->AddAssignment(config::ConfigLayer::Console,
+                                                         "scene-ready-step", step.name, step.value)
+                               : Result<void>::Failure(ErrorCode::NotReady);
+            if (!changed) {
+                Log::Error(LogSandboxHost, "The test could not set {Name} to {Value}: {Error}",
+                           step.name, step.value, ErrorCodeName(changed.Error()));
+            }
         }
     }
 
@@ -1242,6 +1289,21 @@ private:
                            ErrorCodeName(counted.Error()));
             }
         });
+    }
+
+    // 창의 크기와 커서를 게임에 넣는다(Docs/Design/EngineRuntime 20.5절). 메뉴가 입력을 가져가도
+    // 맞도록 거르기 전에 부른다. 최소화해 크기가 0이면 앞 크기를 둔다.
+    void ShareGameScreen() noexcept {
+        if (options_.window == nullptr || options_.client == nullptr) {
+            return;
+        }
+
+        const IntVec2 size(static_cast<int32>(options_.window->Width()),
+                           static_cast<int32>(options_.window->Height()));
+        gameScreen_.size = size.x > 0 && size.y > 0 ? size : gameScreen_.size;
+        gameScreen_.TrackMouse(queue_.Events());
+        (void)options_.client->WithInstance(
+            [this](GameInstance& instance) noexcept { (void)instance.SetGameScreen(gameScreen_); });
     }
 
     // HUD가 붙었으면 창 focus를 viewport에 알리고 프레임 입력을 화면 입력에 먼저 보낸 뒤 게임에 줄
@@ -1509,6 +1571,8 @@ private:
     Array<input::InputEvent> toGame_;
     // viewport에 마지막으로 알린 창 focus다(GameViewportUi 기본과 같이 참에서 시작한다).
     bool viewportFocused_ = true;
+    // 게임에 넣는 화면의 크기와 커서다(ShareGameScreen).
+    GameScreenState gameScreen_;
     uint64 pumped_ = 0;
     // 지난 프레임까지 본 큐 손실 수다.
     uint64 droppedSeen_ = 0;
@@ -1775,6 +1839,30 @@ private:
     bool decodersRegistered_ = false;
 };
 
+// 웹 페이지 엔진 자리를 엔진 수명 동안 호스트 서비스에 올린다. WebBrowserChromium 모듈 Startup이
+// 엔진 묶음 시작 때 넣고, HUD가 자기 Application에
+// 잇는다(Docs/Design/UiToolkit/54-WebBrowser.ko.md). AudioHostRegistries와 같은 순서 규칙이다.
+class BrowserHostRegistry {
+public:
+    explicit BrowserHostRegistry(HostServices& services) noexcept
+        : services_(services), registered_(services.Register(browsers_).IsOk()) {
+    }
+
+    ~BrowserHostRegistry() noexcept {
+        if (registered_) {
+            (void)services_.Unregister(browsers_);
+        }
+    }
+
+    BrowserHostRegistry(const BrowserHostRegistry&) = delete;
+    BrowserHostRegistry& operator=(const BrowserHostRegistry&) = delete;
+
+private:
+    HostServices& services_;
+    web::BrowserEngineRegistry browsers_;
+    bool registered_ = false;
+};
+
 // 소리를 실제 시간이 아니라 프레임에 맞춰 렌더하는 오디오 엔진 선택이다(`--capture-audio`와
 // `--fixed-frame-delta`). 장치를 열지 않고 HostLoopBridge가 프레임마다 한 프레임 길이만큼 돌린다.
 // 엔진보다 먼저 선언해 엔진 뒤에 소멸한다.
@@ -1847,6 +1935,27 @@ bool WriteScreenCapture(Allocator& allocator, const screen::ScreenHost* screen,
     return true;
 }
 
+// 마지막으로 담은 생성 프레임을 RGBA8 PNG로 쓴다(`--capture-generated` — Docs/Design/Renderer
+// 57.7절). lane이 멈춘 뒤 부른다. 생성 프레임이 없었으면 Error 로그 후 false다.
+bool WriteGeneratedCapture(Allocator& allocator, const screen::ScreenHost* screen,
+                           const char* path) noexcept {
+    if (screen == nullptr || screen->Renderer().GeneratedPixels().IsEmpty()) {
+        Log::Error(LogSandboxHost, "No generated frame was captured (frame generation is off, not "
+                                   "supported, or had no history yet)");
+        return false;
+    }
+
+    const screen::ScreenRenderer& renderer = screen->Renderer();
+    if (!WritePngFile(allocator, path, renderer.GeneratedPixels().View(), renderer.CaptureWidth(),
+                      renderer.CaptureHeight())) {
+        return false;
+    }
+
+    Log::Info(LogSandboxHost, "Generated frame capture written: {Path} ({Width}x{Height})",
+              StringView(path), renderer.CaptureWidth(), renderer.CaptureHeight());
+    return true;
+}
+
 #if SANDBOX_EDITOR_SOURCE
 // 소스 모드의 장치 backend다(화면 장치 선택과 소스 형식의 graphics backend 한 쌍).
 struct SandboxSourceBackend {
@@ -1861,6 +1970,7 @@ struct SandboxSourceBackend {
 SandboxSourceBackend ResolveSandboxSourceBackend(screen::ScreenBackend requested) noexcept {
     switch (requested) {
     case screen::ScreenBackend::D3D12:
+    case screen::ScreenBackend::D3D12Warp:
         return {requested, graphics::Backend::D3D12};
     case screen::ScreenBackend::D3D11:
         return {requested, graphics::Backend::D3D11};
@@ -1976,6 +2086,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         MakeSubsystemType<LocalPlayerSubsystem, PlayerScreenUi>("PlayerScreenUi"),
         MakeSubsystemType<LocalPlayerSubsystem, PlayerTouchControls>("PlayerTouchControls")};
     AudioHostRegistries audioRegistries(modules.Services());
+    BrowserHostRegistry browserRegistry(modules.Services());
     CookedShaderAttachment cooked(shaders::Host());
     UniquePtr<platform::Window> window;
     UniquePtr<platform::GamepadBackend> gamepads;
@@ -2046,6 +2157,11 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     // 플레이어 화면 layer(51.5절 — GameViewportUiSubsystem과 함께 넣는다).
     game.config.localPlayerSubsystems = Span<const LocalPlayerSubsystemType>(playerSubsystems);
 
+    if (window) {
+        game.config.gameScreenSize =
+            IntVec2(static_cast<int32>(window->Width()), static_cast<int32>(window->Height()));
+    }
+
     GameInstanceClient client(allocator, game.config);
     HostLoopBridge::Options hookOptions;
     hookOptions.requestTerminationAtFrame = options.requestTerminationAtFrame;
@@ -2053,6 +2169,9 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     hookOptions.injectKeyAtFrames[1] = options.injectKeyAtFrames[1];
     hookOptions.hudUiOnlyUntilFrame = options.hudUiOnlyUntilFrame;
     hookOptions.resizeAtFrame = options.resizeAtFrame;
+    hookOptions.resizeAfterSceneReady = options.resizeAfterSceneReady;
+    hookOptions.settingSteps =
+        Span<const EngineSettingStep>(options.settingSteps, options.settingStepCount);
     hookOptions.ignoreInput = options.ignoreInput;
     hookOptions.logInput = options.logInput;
     hookOptions.window = window.Get();
@@ -2105,6 +2224,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         hookOptions.captureAtFrame = 0;
         hookOptions.captureAfterSceneReady = options.captureAfterSceneReady;
         hookOptions.captureFromStart = options.captureVideoPath != nullptr;
+        hookOptions.captureGenerated = options.captureGeneratedPath != nullptr;
         hookOptions.sceneReadyDeadline = options.frames;
         hookOptions.streamingCells = options.streamingCells;
         hookOptions.textureStreaming = options.textureStreaming;
@@ -2452,7 +2572,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     // capture 실행은 --hud일 때만 띄운다(기존 기준 영상이 그대로다). --hud면 못 띄울 때 실패다.
     // 엔진 Shutdown 전에 Hide하고 지운다(붙은 Widget의 Registry가 살아 있을 때).
     // 글꼴은 HUD 뒤에 부수고 렌더 lane을 멈추기(엔진 Shutdown) 전에 부순다.
-    UniquePtr<SandboxFonts> fonts;
+    UniquePtr<ui::GameFontService> fonts;
     UniquePtr<SandboxGameHud> hud;
     // HUD가 없는 공중 항모 데모의 게임 viewport다(SkyCarrierHud가 전체 화면 층에 붙는다).
     UniquePtr<SkyCarrierViewport> carrierViewport;
@@ -2487,37 +2607,50 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     }
 
     if (screenHost && (!capturing || options.hud)) {
-        auto madeFonts = UniquePtr<SandboxFonts>::TryMake(allocator, allocator);
-        auto loadedFonts = madeFonts ? madeFonts.Value()->Load(screenHost->UiRenderer())
-                                     : Result<bool>::Failure(madeFonts.Error());
-        if (loadedFonts) {
-            fonts = Move(madeFonts.Value());
-            if (loadedFonts.Value()) {
-                screenHost->AttachFonts(fonts.Get());
+        auto* const engineAssets = engine.GetSubsystem<EngineAssetsSubsystem>();
+        if (engineAssets == nullptr) {
+            // HUD도 쿠킹 결과에 있어 뜨지 않는다. 디버그 글자가 없는 까닭을 알린다.
+            Log::Warning(LogSandboxHost,
+                         "The game UI has no text because there is no cooked engine content. Run "
+                         "Commandlet asset-cook --engine --profile={Profile}",
+                         ResolveRuntimeProfile(
+                             SandboxStringSetting(*engine.Settings(), "asset.runtime_profile")));
+        } else {
+            AssetManager& assets = engineAssets->Manager();
+            const EngineFontSettings* const settings = FindEngineFontSettings(engine.Settings());
+            auto madeFonts = UniquePtr<ui::GameFontService>::TryMake(allocator, allocator);
+            const ui::GameFontAssets use{.defaultFont = DefaultGameFont(settings, assets)};
+            const auto loadedFonts =
+                madeFonts ? madeFonts.Value()->Load(screenHost->UiRenderer(), assets, use)
+                          : Result<void>::Failure(madeFonts.Error());
+            if (loadedFonts) {
+                fonts = Move(madeFonts.Value());
+                screenHost->AttachFonts(fonts.Get(),
+                                        EngineFontStyle(settings, EngineFontKind::Small, assets));
                 // 엔진이 스스로 만드는 화면(자막 — SubtitleUi)이 이 셰이퍼를 쓴다. HUD는 자기
                 // 트리에 따로 받는다.
                 if (auto* viewports = engine.GetSubsystem<GameViewportUiSubsystem>()) {
                     viewports->SetTextShaper(fonts->Shaper());
                 }
-            }
-        } else {
-            // 글꼴은 엔진 Shutdown 전에 놓는다.
-            if (madeFonts) {
-                madeFonts.Value().Reset();
-            }
+            } else {
+                // 글꼴은 엔진 Shutdown 전에 놓는다.
+                if (madeFonts) {
+                    madeFonts.Value().Reset();
+                }
 
-            // --hud는 HUD를 요구한 실행이라 실패다. 아니면 HUD는 덤이라 글자 없이 띄운다.
-            if (options.hud) {
-                Log::Error(LogSandboxHost, "--hud could not load the game UI fonts: {Error}",
-                           ErrorCodeName(loadedFonts.Error()));
-                (void)engine.Shutdown();
-                return 1;
-            }
+                // --hud는 HUD를 요구한 실행이라 실패다. 아니면 HUD는 덤이라 글자 없이 띄운다.
+                if (options.hud) {
+                    Log::Error(LogSandboxHost, "--hud could not load the game UI fonts: {Error}",
+                               ErrorCodeName(loadedFonts.Error()));
+                    (void)engine.Shutdown();
+                    return 1;
+                }
 
-            Log::Warning(LogSandboxHost,
-                         "The game HUD is shown without text because its fonts could not be "
-                         "loaded: {Error}",
-                         ErrorCodeName(loadedFonts.Error()));
+                Log::Warning(LogSandboxHost,
+                             "The game HUD is shown without text because its fonts could not be "
+                             "loaded: {Error}",
+                             ErrorCodeName(loadedFonts.Error()));
+            }
         }
 
         auto made = UniquePtr<SandboxGameHud>::TryMake(allocator, allocator, *window);
@@ -2689,6 +2822,11 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
 
     if (options.capturePath != nullptr &&
         !WriteScreenCapture(allocator, screenHost.Get(), options.capturePath)) {
+        exitCode = 1;
+    }
+
+    if (options.captureGeneratedPath != nullptr &&
+        !WriteGeneratedCapture(allocator, screenHost.Get(), options.captureGeneratedPath)) {
         exitCode = 1;
     }
 
@@ -3557,9 +3695,14 @@ uint32 CheckStartupShaderStep() noexcept {
 // 화면 비교 기준이다(RenderBase 8절 — backend 사이·기준 영상 대조): 채널 ±8, 어긋난 픽셀 2% 이하.
 constexpr uint32 WorldScreenChannelTolerance = 8;
 constexpr double WorldScreenMaxMismatchRatio = 0.02;
-// 설정(화면 비율, anti-aliasing 방식)을 바꾼 캡처가 바꾸기 전과 적어도 이만큼 달라야 한다(설정이
-// 실제로 적용됐는지 — 측정: 같은 설정 두 번은 byte까지 같고, 바꾼 것은 가장 작은 150%가 0.049%).
-constexpr double WorldScreenMinScaledDifferenceRatio = 0.0002;
+// 설정(화면 비율, anti-aliasing 방식)이 실제로 적용됐는지 보는 기준이다. 바꾸기 전과 채널 차이가
+// WorldScreenChangedTolerance를 넘는 픽셀이 적어도 WorldScreenMinChangedRatio만큼 있어야 한다. 위의
+// 허용치(8)로는 재지 않는다: TAA와 TSR은 둘 다 기준에 가까워 그만큼 다른 픽셀이 0.008%뿐이다.
+// byte가 다른지로도 재지 않는다: 같은 설정이라도 장면이 준비된 프레임 번호가 다르면 픽셀의 3%까지
+// 1–2만큼 다르다. 측정(Metal, 부하를 주고 되풀이): 같은 설정은 0.0122% 이하, TAA와 TSR은 0.14%,
+// 150%는 0.21%다.
+constexpr uint32 WorldScreenChangedTolerance = 2;
+constexpr double WorldScreenMinChangedRatio = 0.0004;
 // 장면 내용이 준비된 프레임을 0으로 세어 찍는 프레임과, 준비를 기다리는 상한 프레임이다.
 constexpr uint32 WorldScreenFrame = 58;
 constexpr uint32 WorldScreenFrameLimit = 3600;
@@ -3583,13 +3726,13 @@ bool IsSingleColor(const raster::RasterImage& image) noexcept {
     return true;
 }
 
-// 크기가 같은 두 RGBA8 이미지의 픽셀 하나가 어긋났는지(RGB 채널 차이 > 허용)다.
+// 크기가 같은 두 RGBA8 이미지의 픽셀 하나가 어긋났는지(RGB 채널 차이 > tolerance)다.
 bool IsPixelMismatched(const raster::RasterImage& left, const raster::RasterImage& right,
-                       usize pixel) noexcept {
+                       usize pixel, uint32 tolerance = WorldScreenChannelTolerance) noexcept {
     for (usize channel = 0; channel < 3; ++channel) {
         const int32 a = left.pixels[pixel * 4 + channel];
         const int32 b = right.pixels[pixel * 4 + channel];
-        if (static_cast<uint32>(a > b ? a - b : b - a) > WorldScreenChannelTolerance) {
+        if (static_cast<uint32>(a > b ? a - b : b - a) > tolerance) {
             return true;
         }
     }
@@ -3597,8 +3740,9 @@ bool IsPixelMismatched(const raster::RasterImage& left, const raster::RasterImag
     return false;
 }
 
-// 두 RGBA8 이미지의 어긋난 픽셀 비율(RGB 채널 차이 > 허용)이다. 크기가 다르면 1이다.
-double MismatchRatio(const raster::RasterImage& left, const raster::RasterImage& right) noexcept {
+// 두 RGBA8 이미지의 어긋난 픽셀 비율(RGB 채널 차이 > tolerance)이다. 크기가 다르면 1이다.
+double MismatchRatio(const raster::RasterImage& left, const raster::RasterImage& right,
+                     uint32 tolerance = WorldScreenChannelTolerance) noexcept {
     if (left.width != right.width || left.height != right.height || left.width == 0) {
         return 1.0;
     }
@@ -3606,24 +3750,24 @@ double MismatchRatio(const raster::RasterImage& left, const raster::RasterImage&
     usize mismatched = 0;
     const usize pixels = usize{left.width} * left.height;
     for (usize pixel = 0; pixel < pixels; ++pixel) {
-        mismatched += IsPixelMismatched(left, right, pixel) ? 1u : 0u;
+        mismatched += IsPixelMismatched(left, right, pixel, tolerance) ? 1u : 0u;
     }
 
     return static_cast<double>(mismatched) / static_cast<double>(pixels);
 }
 
 // 게임 월드 화면 시험이다(Docs/Design/Renderer 23.7절 RS0b4e): TestContent 쿠킹으로 backend마다
-// 창 엔진을 자식으로 돌려 화면을 capture하고 (가) D3D12와 다른 backend가 같은 기준(±8·2%) 안이고
-// (나) D3D12가 기준 영상(TestContent/Reference/WorldScene.png — 사람 확인)과 같은 기준 안인지 본다.
-// (다) 화면 비율(29.8절 RS6c): render.screen_percentage 50·150을 Forward+·Deferred로 찍어 두 경로가
-// 같은 기준 안이고 출력 크기가 창 크기(첫 capture)와 같은지, 창 크기를 바꾼 뒤(--resize-at-frame)
-// 50%를 두 경로로 찍어 같은지·크기가 바뀌었는지 본다. (라) TAA(render.anti_aliasing.method 2 —
-// 기본은 TSR이다)와 TAA Main(29.9절 RS6d2 — render.temporal_aa.upsampling 0): TAA는 TSR과, Main은
-// TAA의 같은 비율 캡처와 다르고 두 경로가 같다.
-// (마) 카메라 시퀀스(29.9절 RS6d3 — --camera-path): rotate·fast는 정지와 다르고 두 경로가 같으며,
-// cut 뒤 화면은 cut-reference와 같다(cut 잔상 0).
-// 쿠킹이 없으면 NOT RUN(2), Vulkan 장치를 만들지 못하면 그 backend만 NOT RUN이다(만든 뒤의 실패는
-// 실패로 센다). 실패 수(0·1)를 돌려준다.
+// 아래의 D3D12는 Windows의 이름이다. 다른 플랫폼에서는 그 자리에 기준 backend(macOS는 Metal)를
+// 쓴다. 창 엔진을 자식으로 돌려 화면을 capture하고 (가) D3D12와 다른 backend가 같은 기준(±8·2%)
+// 안이고 (나) D3D12가 기준 영상(TestContent/Reference/WorldScene.png — 사람 확인)과 같은 기준
+// 안인지 본다. (다) 화면 비율(29.8절 RS6c): render.screen_percentage 50·150을 Forward+·Deferred로
+// 찍어 두 경로가 같은 기준 안이고 출력 크기가 창 크기(첫 capture)와 같은지, 창 크기를 바꾼
+// 뒤(--resize-at-frame) 50%를 두 경로로 찍어 같은지·크기가 바뀌었는지 본다. (라)
+// TAA(render.anti_aliasing.method 2 — 기본은 TSR이다)와 TAA Main(29.9절 RS6d2 —
+// render.temporal_aa.upsampling 0): TAA는 TSR과, Main은 TAA의 같은 비율 캡처와 다르고 두 경로가
+// 같다. (마) 카메라 시퀀스(29.9절 RS6d3 — --camera-path): rotate·fast는 정지와 다르고 두 경로가
+// 같으며, cut 뒤 화면은 cut-reference와 같다(cut 잔상 0). 쿠킹이 없으면 NOT RUN(2), Vulkan 장치를
+// 만들지 못하면 그 backend만 NOT RUN이다(만든 뒤의 실패는 실패로 센다). 실패 수(0·1)를 돌려준다.
 uint32 CheckWorldScreen() noexcept {
     SystemAllocator allocator;
     String root(allocator);
@@ -3641,12 +3785,11 @@ uint32 CheckWorldScreen() noexcept {
         return 1;
     }
 
-    // 첫 항목(D3D12 Forward+)이 기준 영상과 대조한다. 나머지는 compareTo 항목과 대조하고(그
-    // 항목이 찍히지 않았으면 NOT RUN — NoCompare는 첫 항목과 같은 크기면 첫 항목과 달라야 한다:
-    // 화면
-    // 비율이 적용됐다는 증거다), sameSizeAsFirst면 크기가 첫 항목과
-    // 같아야, 아니면 달라야 한다. settings는 더하는 설정 인자다(D3D12 Deferred — Renderer 28.6절
-    // RS5e 두 경로 대조, 화면 비율 — 29.8절 RS6c). resize는 --resize-at-frame 1이다.
+    // 첫 항목(기준 backend의 Forward+)이 기준 영상과 대조한다. 나머지는 compareTo 항목과
+    // 대조하고(그 항목이 찍히지 않았으면 NOT RUN — NoCompare는 첫 항목과 같은 크기면 첫 항목과
+    // 달라야 한다: 화면 비율이 적용됐다는 증거다), sameSizeAsFirst면 크기가 첫 항목과 같아야,
+    // 아니면 달라야 한다. settings는 더하는 설정 인자다(D3D12 Deferred — Renderer 28.6절 RS5e 두
+    // 경로 대조, 화면 비율 — 29.8절 RS6c). resize는 --resize-at-frame 1이다.
     struct Backend {
         const char* name;
         const char* argument;
@@ -3655,7 +3798,7 @@ uint32 CheckWorldScreen() noexcept {
         usize compareTo;
         bool sameSizeAsFirst;
         bool resize;
-        // 이 항목과 적어도 WorldScreenMinScaledDifferenceRatio만큼 달라야 한다(설정이 실제로
+        // 이 항목과 적어도 WorldScreenMinChangedRatio만큼 달라야 한다(설정이 실제로
         // 적용됐다는 증거 — 없으면 Max).
         usize differFrom = NumericLimits<usize>::Max();
         // 자식 stderr에 있어야 하는 줄(카메라 경로 cut이 장면 view에 들어갔다 — null이면 없음)이다.
@@ -3666,7 +3809,7 @@ uint32 CheckWorldScreen() noexcept {
         bool exact = false;
     };
     constexpr usize NoCompare = NumericLimits<usize>::Max();
-    const Backend backends[] = {
+    Backend backends[] = {
         {"d3d12", "--graphics=d3d12", false, {nullptr, nullptr, nullptr}, 0, true, false},
         {"d3d12-deferred",
          "--graphics=d3d12",
@@ -3848,6 +3991,15 @@ uint32 CheckWorldScreen() noexcept {
          false,
          false}};
     constexpr usize BackendCount = sizeof(backends) / sizeof(backends[0]);
+    // 목록은 Windows의 이름이다. d3d12 자리는 이 플랫폼의 기준 backend로 찍는다.
+    ListedScreenRun runs[BackendCount];
+    for (usize index = 0; index < BackendCount; ++index) {
+        runs[index] = ResolveListedScreenRun(backends[index].name, backends[index].argument);
+        backends[index].name = runs[index].name;
+        backends[index].argument = runs[index].graphics;
+    }
+
+    const char* const mainName = backends[0].name;
     char frames[24];
     FixedStringBuilder framesText{Span<char>(frames)};
     (void)framesText.TryAppendFormat("{}", WorldScreenFrameLimit);
@@ -3866,6 +4018,12 @@ uint32 CheckWorldScreen() noexcept {
         const Backend& backend = backends[index];
         if (!captured.TryEmplaceBack(allocator)) {
             return 1;
+        }
+
+        if (!runs[index].isHere) {
+            printf("  [NOT RUN] engine host: world screen %s (not on this platform)\n",
+                   backend.name);
+            continue;
         }
 
         String capture(allocator);
@@ -3965,9 +4123,10 @@ uint32 CheckWorldScreen() noexcept {
                        "captured)\n",
                        backend.name, backends[backend.differFrom].name);
             } else {
-                const double ratio = MismatchRatio(decoded.image, other.image);
-                const bool differs = ratio >= WorldScreenMinScaledDifferenceRatio;
-                printf("  [%s] engine host: world screen %s differs from %s (%.4f%% differing "
+                const double ratio =
+                    MismatchRatio(decoded.image, other.image, WorldScreenChangedTolerance);
+                const bool differs = ratio >= WorldScreenMinChangedRatio;
+                printf("  [%s] engine host: world screen %s differs from %s (%.4f%% changed "
                        "pixels)\n",
                        differs ? "PASS" : "FAIL", backend.name, backends[backend.differFrom].name,
                        ratio * 100.0);
@@ -3987,19 +4146,19 @@ uint32 CheckWorldScreen() noexcept {
             } else {
                 const double ratio = MismatchRatio(decoded.image, expected.image);
                 const bool same = ratio <= WorldScreenMaxMismatchRatio;
-                printf("  [%s] engine host: world screen d3d12 matches the reference image "
+                printf("  [%s] engine host: world screen %s matches the reference image "
                        "(%.4f%% differing pixels)\n",
-                       same ? "PASS" : "FAIL", ratio * 100.0);
+                       same ? "PASS" : "FAIL", mainName, ratio * 100.0);
                 failures += same ? 0u : 1u;
             }
 
             continue;
         }
 
-        // 나머지 대조는 모두 첫 항목(d3d12)의 크기·영상을 쓴다.
+        // 나머지 대조는 모두 첫 항목의 크기·영상을 쓴다.
         if (first.image.width == 0) {
-            printf("  [NOT RUN] engine host: world screen %s (d3d12 was not captured)\n",
-                   backend.name);
+            printf("  [NOT RUN] engine host: world screen %s (%s was not captured)\n", backend.name,
+                   mainName);
             continue;
         }
 
@@ -4007,9 +4166,10 @@ uint32 CheckWorldScreen() noexcept {
         const bool sameSize =
             decoded.image.width == first.image.width && decoded.image.height == first.image.height;
         if (sameSize != backend.sameSizeAsFirst) {
-            printf("  [FAIL] engine host: world screen %s is %ux%u (d3d12 %ux%u, expected %s)\n",
-                   backend.name, decoded.image.width, decoded.image.height, first.image.width,
-                   first.image.height, backend.sameSizeAsFirst ? "the same" : "a different size");
+            printf("  [FAIL] engine host: world screen %s is %ux%u (%s %ux%u, expected %s)\n",
+                   backend.name, decoded.image.width, decoded.image.height, mainName,
+                   first.image.width, first.image.height,
+                   backend.sameSizeAsFirst ? "the same" : "a different size");
             ++failures;
             continue;
         }
@@ -4027,12 +4187,13 @@ uint32 CheckWorldScreen() noexcept {
                 continue;
             }
 
-            const double ratio = MismatchRatio(decoded.image, first.image);
-            const bool scaled = ratio >= WorldScreenMinScaledDifferenceRatio;
-            printf("  [%s] engine host: world screen %s is %ux%u and differs from d3d12 "
-                   "(%.4f%% differing pixels)\n",
+            const double ratio =
+                MismatchRatio(decoded.image, first.image, WorldScreenChangedTolerance);
+            const bool scaled = ratio >= WorldScreenMinChangedRatio;
+            printf("  [%s] engine host: world screen %s is %ux%u and differs from %s "
+                   "(%.4f%% changed pixels)\n",
                    scaled ? "PASS" : "FAIL", backend.name, decoded.image.width,
-                   decoded.image.height, ratio * 100.0);
+                   decoded.image.height, mainName, ratio * 100.0);
             failures += scaled ? 0u : 1u;
             continue;
         }
@@ -4041,8 +4202,8 @@ uint32 CheckWorldScreen() noexcept {
         if (backend.compareTo == 0) {
             const double ratio = MismatchRatio(decoded.image, first.image);
             const bool same = ratio <= WorldScreenMaxMismatchRatio;
-            printf("  [%s] engine host: world screen %s matches d3d12 (%.4f%% differing pixels)\n",
-                   same ? "PASS" : "FAIL", backend.name, ratio * 100.0);
+            printf("  [%s] engine host: world screen %s matches %s (%.4f%% differing pixels)\n",
+                   same ? "PASS" : "FAIL", backend.name, mainName, ratio * 100.0);
             failures += same ? 0u : 1u;
             continue;
         }
@@ -4184,7 +4345,7 @@ bool CaptureStreamedCornell(Allocator& allocator, StringView root, const Streame
                                                {"--ignore-input", 14},
                                                {"--frames", 8},
                                                {frames, framesText.ByteCount()},
-                                               {"--graphics=d3d12", 16},
+                                               MainScreenGraphicsArgument(),
                                                {level.CStr(), level.View().ByteCount()},
                                                {"--capture", 9},
                                                {capture.CStr(), capture.View().ByteCount()},
@@ -4436,7 +4597,7 @@ uint32 CheckMeshBatch() noexcept {
             {"--ignore-input", 14},
             {"--frames", 8},
             {frames, framesText.ByteCount()},
-            {"--graphics=d3d12", 16},
+            MainScreenGraphicsArgument(),
             {shot.level.Data(), shot.level.ByteCount()},
             {"--capture", 9},
             {capture.CStr(), capture.View().ByteCount()},
@@ -4548,7 +4709,7 @@ uint32 CaptureShowcase(Allocator& allocator, StringView root, StringView capture
                                                {"--no-splash", 11},
                                                {"--frames", 8},
                                                {framesBuffer, framesText.ByteCount()},
-                                               {"--graphics=d3d12", 16},
+                                               MainScreenGraphicsArgument(),
                                                {"--showcase", 10},
                                                {"materials", 9},
                                                {"--ignore-input", 14},
@@ -4696,9 +4857,9 @@ uint32 CheckMaterialShowcase() noexcept {
         const double low = count ? static_cast<double>(sums[probe.low]) / count : 0.0;
         const bool matched = high >= probe.minHigh && high >= low * probe.ratio;
         printf("  [%s] engine host: material showcase %s color at (%d, %d): channel %u %.1f, "
-               "channel %u %.1f (wanted >= %.2f x and >= %u) (D3D12)\n",
+               "channel %u %.1f (wanted >= %.2f x and >= %u) (%s)\n",
                matched ? "PASS" : "FAIL", probe.name, cx, cy, probe.high, high, probe.low, low,
-               probe.ratio, probe.minHigh);
+               probe.ratio, probe.minHigh, MainScreenGraphics());
         failures += matched ? 0u : 1u;
     }
 
@@ -4801,9 +4962,9 @@ uint32 CheckMaterialShowcaseTunnelExposure() noexcept {
         wall <= TunnelWallMax && sky >= TunnelSkyMin && exitSky <= sky * TunnelSkySettleRatio;
     printf("  [%s] engine host: material showcase station keeps its tunnel walls dark (%.1f, limit "
            "%.1f) with the exit blown out (%.1f, at least %.1f), and the exposure settles by the "
-           "exit (sky %.1f at frame %u, at most %.2f x) (D3D12)\n",
+           "exit (sky %.1f at frame %u, at most %.2f x) (%s)\n",
            passed ? "PASS" : "FAIL", wall, TunnelWallMax, sky, TunnelSkyMin, exitSky,
-           TunnelExitFrames, TunnelSkySettleRatio);
+           TunnelExitFrames, TunnelSkySettleRatio, MainScreenGraphics());
     return passed ? 0u : 1u;
 }
 
@@ -4881,7 +5042,7 @@ uint32 CheckHdriSky() noexcept {
                                                    {"--no-splash", 11},
                                                    {"--frames", 8},
                                                    {frames, framesText.ByteCount()},
-                                                   {"--graphics=d3d12", 16},
+                                                   MainScreenGraphicsArgument(),
                                                    {"--sky", 5},
                                                    {"hdri", 4},
                                                    {"--ignore-input", 14},
@@ -4923,9 +5084,9 @@ uint32 CheckHdriSky() noexcept {
     const bool passed = blue && sunward && shadowed;
     printf("  [%s] engine host: HDRI sky shows a blue zenith (B %.1f, R %.1f, at least %.2f x), a "
            "brighter sun side (%.1f vs %.1f, at least %.2f x) and the sun shadow to the right "
-           "(%.1f vs %.1f, at most %.2f x) (D3D12)\n",
+           "(%.1f vs %.1f, at most %.2f x) (%s)\n",
            passed ? "PASS" : "FAIL", zenith[2], zenith[0], HdriSkyBlueRatio, sunSide, awaySide,
-           HdriSunSideRatio, shadow, lit, HdriShadowRatio);
+           HdriSunSideRatio, shadow, lit, HdriShadowRatio, MainScreenGraphics());
     return passed ? 0u : 1u;
 }
 
@@ -4938,12 +5099,10 @@ constexpr uint32 SandboxHudFrames = 240;
 constexpr const char SandboxHudCaptureAfter[] = "2";
 constexpr int32 SandboxHudRegionRadius = 2;
 // 동작 표시줄 준비 Info 줄과 그 뒤 기대 문구다(아이콘이 보이는 실행·`ui.input.show_keys` 거짓
-// 실행). 글꼴이 있는 빌드는 inventory 항목이 하나 더 있다(53.7.5절 UH3e4).
+// 실행). 항목은 메뉴 둘과 inventory다(53.7.5절 UH3e4).
 constexpr StringView SandboxHudReadyLine = "[Info][Sandbox] The HUD action bar is ready at frame";
-constexpr StringView SandboxHudReadyShown =
-    SandboxFonts::IsSupported() ? "3 entries, 3 icons shown" : "2 entries, 2 icons shown";
-constexpr StringView SandboxHudReadyHidden =
-    SandboxFonts::IsSupported() ? "3 entries, 0 icons shown" : "2 entries, 0 icons shown";
+constexpr StringView SandboxHudReadyShown = "3 entries, 3 icons shown";
+constexpr StringView SandboxHudReadyHidden = "3 entries, 0 icons shown";
 // 막대 표본의 UI x(채운 길이 안)와 아래에서 잰 UI y(틀 가운데)다.
 constexpr double SandboxHudHealthX = 36.0 + 312.0 * 0.3;
 constexpr double SandboxHudHealthFromBottom = 32.0 + 40.0 + 14.0;
@@ -5060,7 +5219,7 @@ bool CheckSandboxHudHiddenKeys(StringView root) noexcept {
         {"--no-splash", 11},
         {"--frames", 8},
         {frames, framesText.ByteCount()},
-        {"--graphics=d3d12", 16},
+        MainScreenGraphicsArgument(),
         {"--ignore-input", 14},
         {"--fixed-frame-delta", 19},
         {"--hud", 5},
@@ -5115,7 +5274,7 @@ uint32 CheckSandboxHud() noexcept {
         {"--no-splash", 11},
         {"--frames", 8},
         {frames, framesText.ByteCount()},
-        {"--graphics=d3d12", 16},
+        MainScreenGraphicsArgument(),
         {"--ignore-input", 14},
         {"--fixed-frame-delta", 19},
         {"--hud", 5},
@@ -5150,9 +5309,9 @@ uint32 CheckSandboxHud() noexcept {
 
     const bool hiddenKeys = CheckSandboxHudHiddenKeys(root.View());
     printf("  [%s] engine host: sandbox HUD action bar shows its entries with their key icons "
-           "(%.*s) and collapses the icons when ui.input.show_keys is false (D3D12)\n",
+           "(%.*s) and collapses the icons when ui.input.show_keys is false (%s)\n",
            hiddenKeys ? "PASS" : "FAIL", static_cast<int>(SandboxHudReadyShown.ByteCount()),
-           SandboxHudReadyShown.Data());
+           SandboxHudReadyShown.Data(), MainScreenGraphics());
     if (!hiddenKeys) {
         return 1;
     }
@@ -5179,9 +5338,10 @@ uint32 CheckSandboxHud() noexcept {
     const bool passed = red && blue && bright;
     printf("  [%s] engine host: sandbox HUD draws a red health bar (%.0f %.0f %.0f), a blue energy "
            "bar (%.0f %.0f %.0f) and a bright crosshair (%.0f %.0f %.0f) at UI scale %.3f (%ux%u, "
-           "D3D12)\n",
+           "%s)\n",
            passed ? "PASS" : "FAIL", health[0], health[1], health[2], energy[0], energy[1],
-           energy[2], center[0], center[1], center[2], scale, image.width, image.height);
+           energy[2], center[0], center[1], center[2], scale, image.width, image.height,
+           MainScreenGraphics());
     return passed ? 0u : 1u;
 }
 
@@ -5238,7 +5398,7 @@ uint32 CheckHudUiOnlyInput() noexcept {
         {"--no-splash", 11},
         {"--frames", 8},
         {frames, framesText.ByteCount()},
-        {"--graphics=d3d12", 16},
+        MainScreenGraphicsArgument(),
         {"--ignore-input", 14},
         {"--fixed-frame-delta", 19},
         {"--hud", 5},
@@ -5263,8 +5423,8 @@ uint32 CheckHudUiOnlyInput() noexcept {
         !child.stderrText.Contains(StringView("[Error]"), StringComparison::CaseSensitive);
     const bool passed = child.exited && child.code == 0 && received == 1 && clean;
     printf("  [%s] engine host: UI-only input keeps keys from the pawn and GameOnly passes them "
-           "(pawn key lines %u of 1, D3D12)\n",
-           passed ? "PASS" : "FAIL", received);
+           "(pawn key lines %u of 1, %s)\n",
+           passed ? "PASS" : "FAIL", received, MainScreenGraphics());
     if (!passed) {
         printf("    exit %u, no error lines %d, stderr:\n%.*s\n", child.code, clean ? 1 : 0,
                static_cast<int>(child.stderrText.ByteCount()), child.stderrText.Data());
@@ -5336,7 +5496,7 @@ ChildRun RunPauseMenuChild(StringView root, StringView capture, Span<const char*
         {"--no-splash", 11},
         {"--frames", 8},
         {frames, framesText.ByteCount()},
-        {"--graphics=d3d12", 16},
+        MainScreenGraphicsArgument(),
         {"--ignore-input", 14},
         {"--fixed-frame-delta", 19},
         {"--hud", 5},
@@ -5412,8 +5572,8 @@ uint32 CheckSandboxPauseMenu() noexcept {
         !flow.stderrText.Contains(HudPaintCacheUnusedLine, StringComparison::CaseSensitive);
     const bool flowPassed = flowClean && ordered && noResume && reused;
     printf("  [%s] engine host: sandbox pause menu opens with the pad, moves the focus, toggles "
-           "the pad setting and goes back twice (D3D12)\n",
-           flowPassed ? "PASS" : "FAIL");
+           "the pad setting and goes back twice (%s)\n",
+           flowPassed ? "PASS" : "FAIL", MainScreenGraphics());
     if (!flowPassed) {
         printf(
             "    exit %u, no error lines %d, lines in order %d, no resume %d, HUD cache reused %d, "
@@ -5496,17 +5656,12 @@ bool InventoryEntriesAreVirtual(StringView log, StringView line, uint64& entries
 // inventory 검사다(UH3e4): TestContent 쿠킹으로 HUD 창 엔진을 패드 주입으로 돌려, 흐름 실행은
 // 열기·초점 이동·사용(HUD 화면 스택 위 ViewModel 결합)·보기 전환·닫기의 로그 순서와 엔트리 수가
 // 화면 분량인지(1만 항목)를, 캡처 실행은 열린 채 찍힌 캡처(SandboxInventory.png — 그림은 사람이
-// 본다)를 본다. 쿠킹이나 글꼴이 없으면 NOT RUN(2), 실패 수(0·1)다.
+// 본다)를 본다. 쿠킹이 없으면 NOT RUN(2), 실패 수(0·1)다.
 uint32 CheckSandboxInventory() noexcept {
     SystemAllocator allocator;
     String root(allocator);
     if (!FindTestContentCook(root)) {
         printf("  [NOT RUN] engine host: sandbox inventory (no TestContent cook)\n");
-        return 2;
-    }
-
-    if (!SandboxFonts::IsSupported()) {
-        printf("  [NOT RUN] engine host: sandbox inventory (this build has no text fonts)\n");
         return 2;
     }
 
@@ -5541,9 +5696,10 @@ uint32 CheckSandboxInventory() noexcept {
         InventoryEntriesAreVirtual(flow.stderrText, InventoryTilesLine, tiles);
     const bool flowPassed = flowClean && ordered && rowsVirtual && tilesVirtual;
     printf("  [%s] engine host: sandbox inventory opens with the pad, uses item 5, switches to "
-           "tiles and closes (%llu row and %llu tile entries for %u items, D3D12)\n",
+           "tiles and closes (%llu row and %llu tile entries for %u items, %s)\n",
            flowPassed ? "PASS" : "FAIL", static_cast<unsigned long long>(rows),
-           static_cast<unsigned long long>(tiles), static_cast<uint32>(SandboxInventoryItemCount));
+           static_cast<unsigned long long>(tiles), static_cast<uint32>(SandboxInventoryItemCount),
+           MainScreenGraphics());
     if (!flowPassed) {
         printf("    exit %u, no error lines %d, lines in order %d, stderr:\n%.*s\n", flow.code,
                flowClean ? 1 : 0, ordered ? 1 : 0, static_cast<int>(flow.stderrText.ByteCount()),
@@ -5706,7 +5862,8 @@ uint32 CheckConversation(StringView root, const ConversationCheck& check) noexce
     const bool ordered = SandboxLinesInOrder(flow.stderrText, check.lines);
     const bool absent = !flow.stderrText.Contains(check.absent, StringComparison::CaseSensitive);
     const bool flowPassed = flowClean && ordered && absent;
-    printf("  [%s] engine host: sandbox %s (D3D12)\n", flowPassed ? "PASS" : "FAIL", check.name);
+    printf("  [%s] engine host: sandbox %s (%s)\n", flowPassed ? "PASS" : "FAIL", check.name,
+           MainScreenGraphics());
     if (!flowPassed) {
         printf("    exit %u, no error lines %d, lines in order %d, no unexpected line %d, "
                "stderr:\n%.*s\n",
@@ -5743,18 +5900,13 @@ uint32 CheckConversation(StringView root, const ConversationCheck& check) noexce
     return 0;
 }
 
-// 대화 견본 검사다(UH4d): TestContent 쿠킹으로 대화·채팅·자막을 차례로 돌린다. 쿠킹이나 글꼴이
-// 없으면 NOT RUN(2), 하나라도 실패하면 1이다.
+// 대화 견본 검사다(UH4d): TestContent 쿠킹으로 대화·채팅·자막을 차례로 돌린다. 쿠킹이 없으면
+// NOT RUN(2), 하나라도 실패하면 1이다.
 uint32 CheckSandboxConversations() noexcept {
     SystemAllocator allocator;
     String root(allocator);
     if (!FindTestContentCook(root)) {
         printf("  [NOT RUN] engine host: sandbox conversations (no TestContent cook)\n");
-        return 2;
-    }
-
-    if (!SandboxFonts::IsSupported()) {
-        printf("  [NOT RUN] engine host: sandbox conversations (this build has no text fonts)\n");
         return 2;
     }
 
@@ -5810,7 +5962,7 @@ uint32 CheckSandboxHudPixels() noexcept {
         {"--no-splash", 11},
         {"--frames", 8},
         {frames, framesText.ByteCount()},
-        {"--graphics=d3d12", 16},
+        MainScreenGraphicsArgument(),
         {"--ignore-input", 14},
         {"--fixed-frame-delta", 19},
         {"--hud", 5},
@@ -5889,9 +6041,9 @@ uint32 CheckSandboxHudPixels() noexcept {
     const bool passed = different == 0;
     printf("  [%s] engine host: sandbox HUD pixels match the UiDemo SandboxHud reference outside "
            "the action bar (%llu pixels beyond tolerance %d, max color difference %d, first at "
-           "%u,%u, D3D12)\n",
+           "%u,%u, %s)\n",
            passed ? "PASS" : "FAIL", static_cast<unsigned long long>(different),
-           SandboxHudPixelTolerance, maxDifference, firstX, firstY);
+           SandboxHudPixelTolerance, maxDifference, firstX, firstY, MainScreenGraphics());
     return passed ? 0u : 1u;
 }
 
@@ -5956,11 +6108,12 @@ uint32 CheckSandboxWorldPanel() noexcept {
         // 장치가 없는 기계에서는 건너뛴다.
         bool optional;
     };
-    const Run runs[] = {{"d3d12-off", "--graphics=d3d12", nullptr, false, false},
-                        {"d3d12", "--graphics=d3d12", nullptr, true, false},
-                        {"d3d12-deferred", "--graphics=d3d12", "--set=render.path=1", true, false},
-                        {"d3d11", "--graphics=d3d11", nullptr, true, false},
-                        {"vulkan", "--graphics=vulkan", nullptr, true, true}};
+    const Run listed[] = {
+        {"d3d12-off", "--graphics=d3d12", nullptr, false, false},
+        {"d3d12", "--graphics=d3d12", nullptr, true, false},
+        {"d3d12-deferred", "--graphics=d3d12", "--set=render.path=1", true, false},
+        {"d3d11", "--graphics=d3d11", nullptr, true, false},
+        {"vulkan", "--graphics=vulkan", nullptr, true, true}};
     SystemAllocator allocator;
     String root(allocator);
     if (!FindTestContentCook(root)) {
@@ -5979,7 +6132,16 @@ uint32 CheckSandboxWorldPanel() noexcept {
     (void)framesText.TryAppendFormat("{}", WorldPanelFrames);
     static char errorText[SelfTestOutputBytes];
     bool failed = false;
-    for (const Run& run : runs) {
+    for (Run run : listed) {
+        const ListedScreenRun here = ResolveListedScreenRun(run.name, run.graphics);
+        run.name = here.name;
+        run.graphics = here.graphics;
+        if (!here.isHere) {
+            printf("  [NOT RUN] engine host: sandbox world panel %s (not on this platform)\n",
+                   run.name);
+            continue;
+        }
+
         String capture(allocator);
         if (!capture.TryAppend(root.View()) || !capture.TryAppend("/../../SandboxWorldPanel-") ||
             !capture.TryAppend(run.name) || !capture.TryAppend(".png")) {
@@ -6077,6 +6239,11 @@ uint32 RunGameHudSelfTest() noexcept {
 }
 
 uint32 RunEngineHostSelfTest() noexcept {
+    // 이 창 시험만 고른 실행이다(--self-test-scenes, Renderer 22.11절).
+    if (SelectsMaterialScenes() && MaterialSceneSelected("FRAMEGENERATIONSCREEN")) {
+        return CheckFrameGenerationScreen() == 1 ? 1u : 0u;
+    }
+
     char frames[24];
     FixedStringBuilder framesText{Span<char>(frames)};
     (void)framesText.TryAppendFormat("{}", SelfTestFrames);
@@ -6164,6 +6331,7 @@ uint32 RunEngineHostSelfTest() noexcept {
     const uint32 streamedCornell = CheckStreamedCornellBox();
     const uint32 meshBatch = CheckMeshBatch();
     const uint32 textureStreaming = CheckTextureStreamingScreen();
+    const uint32 frameGeneration = CheckFrameGenerationScreen();
     const uint32 showcase = CheckMaterialShowcase();
     const uint32 tunnel = CheckMaterialShowcaseTunnelExposure();
     const uint32 hdri = CheckHdriSky();
@@ -6175,7 +6343,8 @@ uint32 RunEngineHostSelfTest() noexcept {
            (terminated ? 0u : 1u) + (input ? 0u : 1u) + (shaderStep == 1 ? 1u : 0u) +
            (worldScreen == 1 ? 1u : 0u) + (streamedCornell == 1 ? 1u : 0u) +
            (meshBatch == 1 ? 1u : 0u) + (textureStreaming == 1 ? 1u : 0u) +
-           (windowLifecycle == 1 ? 1u : 0u) + (levelMap == 1 ? 1u : 0u);
+           (frameGeneration == 1 ? 1u : 0u) + (windowLifecycle == 1 ? 1u : 0u) +
+           (levelMap == 1 ? 1u : 0u);
 }
 
 } // namespace sandbox

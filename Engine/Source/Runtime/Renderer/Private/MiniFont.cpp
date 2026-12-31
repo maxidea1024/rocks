@@ -113,8 +113,9 @@ bool MiniFontTexel(int32 code, int32 x, int32 y) noexcept {
         return false;
     }
 
-    const int32 clamped =
-        code < MiniFontFirstCode ? MiniFontFirstCode : (code > MiniFontLastCode ? MiniFontLastCode : code);
+    const int32 clamped = code < MiniFontFirstCode
+                              ? MiniFontFirstCode
+                              : (code > MiniFontLastCode ? MiniFontLastCode : code);
     return ((MiniFontGlyphRows[clamped - MiniFontFirstCode][y] >> x) & 1u) != 0;
 }
 

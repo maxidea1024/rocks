@@ -7,11 +7,15 @@
 #include "Composition/AnimationCompositionRegistration.h"
 #include "EditorAnimationLog.h"
 #include "Graph/AnimationGraphEditorRegistration.h"
+#include "Graph/AnimationGraphPreferences.h"
+#include "Preview/AnimationSkeletonPreferences.h"
 #include "Timeline/AnimationTimelinePreferences.h"
 
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Move.h>
+#include <EditorAnimation/AnimationGraphUserSettings.generated.h>
 #include <EditorAnimation/AnimationTimelineUserSettings.generated.h>
 #include <EditorShellApi/EditorShell.h>
 #include <EditorViewport/EditorViewportModuleApi.h>
@@ -26,9 +30,11 @@ namespace {
 // 애니메이션 편집기 모듈이다(Docs/Design/AnimationGraph 21.2절). 셸 뒤에 싣는다.
 class EditorAnimationModule final : public ModuleImplementation {
 public:
-    // 타임라인의 사용자 설정이다(Docs/Design/AnimationComposition 13.14.5절).
+    // 타임라인(Docs/Design/AnimationComposition 13.14.5절)과 그래프 창(AnimationGraph 28.3절)의
+    // 사용자 설정이다.
     static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
-        return context.RegisterSettings<AnimationTimelineUserSettings>();
+        auto timeline = context.RegisterSettings<AnimationTimelineUserSettings>();
+        return timeline ? context.RegisterSettings<AnimationGraphUserSettings>() : Move(timeline);
     }
 
     EditorAnimationModule() noexcept
@@ -57,6 +63,7 @@ public:
                               .commands = shell->Commands(),
                               .menus = shell->Menus(),
                               .notifications = shell->Notifications(),
+                              .skeletons = skeletonPreferences_,
                               .platform = {.readClipboardText = &platform::ReadClipboardText,
                                            .writeClipboardText = &platform::WriteClipboardText},
                               .viewports = viewports},
@@ -70,6 +77,8 @@ public:
                                         .commands = shell->Commands(),
                                         .menus = shell->Menus(),
                                         .notifications = shell->Notifications(),
+                                        .preferences = graphPreferences_,
+                                        .skeletons = skeletonPreferences_,
                                         .viewports = viewports},
                                        context.Lease());
         if (!graphs) {
@@ -84,8 +93,10 @@ public:
              .menus = shell->Menus(),
              .notifications = shell->Notifications(),
              .preferences = timelinePreferences_,
+             .skeletons = skeletonPreferences_,
              .platform = {.readClipboardText = &platform::ReadClipboardText,
-                          .writeClipboardText = &platform::WriteClipboardText}},
+                          .writeClipboardText = &platform::WriteClipboardText},
+             .viewports = viewports},
             context.Lease());
         if (!compositions) {
             graphs_.Release();
@@ -99,12 +110,18 @@ public:
         compositions_.Release();
         timelinePreferences_.Detach();
         graphs_.Release();
+        graphPreferences_.Detach();
         blends_.Release();
+        skeletonPreferences_.Detach();
     }
 
 private:
     SystemAllocator allocator_;
+    // 세 편집기의 열린 창이 나눠 쓴다. 등록보다 오래 산다.
+    AnimationSkeletonPreferences skeletonPreferences_;
     AnimationBlendRegistration blends_;
+    // 열린 그래프 창이 나눠 쓴다. 등록보다 오래 산다.
+    AnimationGraphPreferences graphPreferences_;
     AnimationGraphEditorRegistration graphs_;
     // 열린 컴포지션 창이 나눠 쓴다. 등록보다 오래 산다.
     AnimationTimelinePreferences timelinePreferences_;

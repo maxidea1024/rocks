@@ -1,8 +1,10 @@
 #pragma once
 
 #include "../Private/Composition/AnimationCompositionDetails.h"
+#include "../Private/Composition/AnimationCompositionEventEditing.h"
 #include "../Private/Composition/AnimationCompositionItemDetails.h"
 #include "../Private/Details/AnimationCells.h"
+#include "../Private/Events/AnimationEventCommands.h"
 #include "AnimationCompositionEditorTestBench.h"
 #include "InspectorRowsTestSupport.h"
 
@@ -15,11 +17,30 @@ namespace rocks::editor::animation_composition_details_test_support {
 
 using namespace animation_composition_editor_test_support;
 using namespace inspector_rows_test_support;
-using Kind = AnimationCompositionItemKind;
+using Kind = AnimationTimelineItemKind;
 
 // 두 프로필 행의 꼬리표다.
 inline constexpr StringView BlendInTag = "blendIn.boneProfile";
 inline constexpr StringView BlendOutTag = "blendOut.boneProfile";
+
+// rows에 진짜 속성 화면을 만들어 장면의 컴포지션을 보인다. target은 화면보다 오래 산다.
+inline bool ShowInInspector(InspectorRows& rows, CompositionBench& assets, GridBenchBase& screen,
+                            const InspectorValueEditors& editors,
+                            Span<const InspectorInstanceLayout> layouts,
+                            ObjectHandle& target) noexcept {
+    auto shown = SharedPtr<InspectorView>::TryMake(
+        screen.allocator, screen.allocator, screen.MakeShaper(), BlendWindowBench::Clipboard());
+    if (!shown) {
+        return false;
+    }
+
+    rows.view = shown.Value();
+    rows.view->SetAssetContext({.assets = &assets.assets.session});
+    target = assets.Asset(CompositionId);
+    return rows.view->Initialize({.editors = &editors, .instanceLayouts = layouts}) &&
+           rows.view->SetTargets(
+               {.document = assets.document, .objects = Span<const ObjectHandle>(&target, 1)});
+}
 
 struct DetailsBenchBase : InspectorRows {
     DetailsBenchBase() noexcept
@@ -38,17 +59,7 @@ struct DetailsBenchBase : InspectorRows {
     }
 
     bool MakeView(Span<const InspectorInstanceLayout> layouts) noexcept {
-        auto shown = SharedPtr<InspectorView>::TryMake(
-            screen.allocator, screen.allocator, screen.MakeShaper(), BlendWindowBench::Clipboard());
-        if (!shown) {
-            return false;
-        }
-
-        view = shown.Value();
-        view->SetAssetContext({.assets = &assets.assets.session});
-        targets[0] = assets.Asset(CompositionId);
-        return view->Initialize({.editors = &editors, .instanceLayouts = layouts}) &&
-               view->SetTargets({.document = assets.document, .objects = targets});
+        return ShowInInspector(*this, assets, screen, editors, layouts, target);
     }
 
     const AnimationCompositionDraft& Draft() noexcept {
@@ -107,7 +118,7 @@ struct DetailsBenchBase : InspectorRows {
     GridBenchBase screen;
     AnimationCells cells;
     InspectorValueEditors editors;
-    ObjectHandle targets[1]{};
+    ObjectHandle target{};
     // List가 돌려준 칸이다.
     SharedPtr<ui::Element> held;
     bool ready = false;
@@ -148,28 +159,36 @@ struct AssetDetailsBench : DetailsBenchBase {
 };
 
 struct ItemDetailsBench : DetailsBenchBase {
-    ItemDetailsBench() noexcept {
-        auto made = SharedPtr<AnimationCompositionItemDetails>::TryMake(assets.env.allocator,
-                                                                        assets.env.allocator);
-        ready = ready && made;
+    ItemDetailsBench() noexcept : eventEditing(assets.edits) {
+        Allocator& allocator = assets.env.allocator;
+        auto made = SharedPtr<AnimationCompositionItemDetails>::TryMake(allocator, allocator);
+        // 이벤트의 값은 AnimationEventDetailsTests.cpp에서 고친다. 여기서는 시작하지 않는다.
+        auto events = SharedPtr<AnimationEventCommands>::TryMake(allocator, allocator);
+        ready = ready && made && events;
         if (ready) {
+            eventCommands = events.Value();
             details = made.Value();
-            details->Start({.edits = &assets.edits,
-                            .cells = &cells,
-                            .renameSection = Delegate<void(uint32, StringView)>::CreateLambda(
-                                [this](uint32 number, StringView name) noexcept {
-                                    renamed = number;
-                                    isRenamedToEnd = name == "End";
-                                }),
-                            .setSectionTime = Delegate<void(uint32, double)>::CreateLambda(
-                                [this](uint32 number, double time) noexcept {
-                                    moved = number;
-                                    movedTo = time;
-                                }),
-                            .replaceClip = Delegate<void(uint32, AssetId)>::CreateLambda(
-                                [this](uint32 number, AssetId) noexcept { replaced = number; }),
-                            .couldReplace = Delegate<bool(uint32, AssetId)>::CreateLambda(
-                                [](uint32, AssetId) noexcept { return true; })});
+            ready =
+                details
+                    ->Start({.edits = &assets.edits,
+                             .cells = &cells,
+                             .eventEditing = &eventEditing,
+                             .eventCommands = eventCommands.Get(),
+                             .renameSection = Delegate<void(uint32, StringView)>::CreateLambda(
+                                 [this](uint32 number, StringView name) noexcept {
+                                     renamed = number;
+                                     isRenamedToEnd = name == "End";
+                                 }),
+                             .setSectionTime = Delegate<void(uint32, double)>::CreateLambda(
+                                 [this](uint32 number, double time) noexcept {
+                                     moved = number;
+                                     movedTo = time;
+                                 }),
+                             .replaceClip = Delegate<void(uint32, AssetId)>::CreateLambda(
+                                 [this](uint32 number, AssetId) noexcept { replaced = number; }),
+                             .couldReplace = Delegate<bool(uint32, AssetId)>::CreateLambda(
+                                 [](uint32, AssetId) noexcept { return true; })})
+                    .IsOk();
         }
     }
 
@@ -208,6 +227,8 @@ struct ItemDetailsBench : DetailsBenchBase {
         cells.Refresh();
     }
 
+    AnimationCompositionEventEditing eventEditing;
+    SharedPtr<AnimationEventCommands> eventCommands;
     SharedPtr<AnimationCompositionItemDetails> details;
     Optional<uint32> renamed{};
     Optional<uint32> moved{};

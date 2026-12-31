@@ -939,7 +939,8 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeSectionValue(Allocator& al
             }
 
             if (made) {
-                made = flags.Value()->TryAddSlot(check.Value(), {});
+                // 칸보다 긴 이름은 말줄임한다(전체 이름은 MakeMeshCheck의 툴팁이 보인다).
+                made = flags.Value()->TryAddSlot(check.Value(), {.shrinksToLine = true});
             }
 
             if (!made) {

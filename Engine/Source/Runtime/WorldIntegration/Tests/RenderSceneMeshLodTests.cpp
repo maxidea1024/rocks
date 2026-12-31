@@ -9,6 +9,27 @@ namespace rocks::test {
 
 using namespace rocks::test::mesh_lod_test_support;
 
+namespace render_scene_mesh_lod_tests_file {
+
+struct ViewAccess : SkeletalMeshComponent {
+    using SkeletalMeshComponent::RenderedView;
+    using SkeletalMeshComponent::TakeRenderedView;
+};
+
+// mesh와 그 follower가 앞 Tick 뒤로 들은 화면 크기를 가져온다.
+ViewAccess::RenderedView TakeView(SkinnedLodRig& rig, ObjectHandle mesh) noexcept {
+    ViewAccess::RenderedView view;
+    CHECK(rig.Skinned(mesh, [&view](SkeletalMeshComponent& component) noexcept {
+        view = (component.*(&ViewAccess::TakeRenderedView))();
+        return true;
+    }));
+    return view;
+}
+
+} // namespace render_scene_mesh_lod_tests_file
+
+using namespace render_scene_mesh_lod_tests_file;
+
 // 카메라가 멀어지고 가까워지면 한 프레임에 LOD를 바꾼다. 그대로면 packet에 변화가 없다.
 TEST(WorldIntegration_StaticLodFollowsDistance) {
     LodRig rig;
@@ -93,7 +114,7 @@ TEST(WorldIntegration_StaticLodFollowsComponent) {
     StaticMeshLoadInfo info = rig.MeshInfo();
     info.lodScreenSizes[2] = 2.0f;
     REQUIRE(rig.ApplyMesh(info));
-    CHECK(rig.SwitchesTo(2));
+    CHECK(rig.RebuildsTo(2));
 }
 
 // 고정 LOD, LOD 하나, Polyte 메시, 문턱을 모르는 메시는 화면 크기로 고르지 않는다. 고정을 풀면
@@ -116,24 +137,24 @@ TEST(WorldIntegration_StaticLodSelectsOnlyWhenAutomatic) {
     StaticMeshLoadInfo polyte = rig.MeshInfo();
     polyte.hasPolyte = true;
     REQUIRE(rig.ApplyMesh(polyte));
-    CHECK(rig.SwitchesTo(0));
+    CHECK(rig.RebuildsTo(0));
     CHECK(rig.StaysFor(2));
 
     StaticMeshLoadInfo unknown = rig.MeshInfo();
     unknown.lodScreenSizes.Clear();
     REQUIRE(rig.ApplyMesh(unknown));
-    CHECK(rig.SwitchesTo(0));
+    CHECK(rig.RebuildsTo(0));
     CHECK(rig.StaysFor(2));
 
     StaticMeshLoadInfo single = rig.MeshInfo();
     single.renderLodCount = 1;
     REQUIRE(single.lodScreenSizes.TryResize(1));
     REQUIRE(rig.ApplyMesh(single));
-    CHECK(rig.SwitchesTo(0));
+    CHECK(rig.RebuildsTo(0));
     CHECK(rig.StaysFor(2));
 
     REQUIRE(rig.ApplyMesh(rig.MeshInfo()));
-    CHECK(rig.SwitchesTo(2));
+    CHECK(rig.RebuildsTo(2));
 }
 
 // view가 없는 프레임 뒤에는 앞 LOD를 그대로 둔다. view가 여럿이면 가장 자세한 LOD다.
@@ -389,6 +410,106 @@ TEST(WorldIntegration_SkinnedLodWaitsForFollowers) {
     CHECK(rig.Lod(follower) == 1);
 }
 
+// 간격을 화면 크기로 정하는 메시에는 프레임마다 화면 크기를 알린다. 어느 시점에도 들지 않으면
+// 크기를 남기지 않는다(Docs/Design/AnimationBudget 6.1절).
+TEST(WorldIntegration_SkinnedMeshHearsItsScreenSize) {
+    SkinnedLodRig rig;
+    REQUIRE(rig.ShowSkinned());
+    ViewAccess::RenderedView view;
+    const auto look = [&rig, &view](double distance) noexcept {
+        view = {};
+        rig.Look(distance);
+        // 그린 프레임이 끝나면 그 시점의 크기를 안다.
+        REQUIRE(rig.Run(1));
+        view = TakeView(rig, rig.component);
+    };
+    look(1000.0);
+    CHECK(!view.isMeasured);
+    REQUIRE(rig.Skinned(rig.component, [](SkeletalMeshComponent& mesh) noexcept {
+        mesh.SetEnableUpdateRateOptimizations(true);
+        return true;
+    }));
+    look(1000.0);
+    double expected = 0.0;
+    REQUIRE(rig.Skinned(rig.component, [&](SkeletalMeshComponent& mesh) noexcept {
+        const ComponentBounds& bounds = mesh.Bounds();
+        expected = bounds.sphereRadius / (bounds.origin - rig.cameras[0]).Length();
+        return expected > 0.0;
+    }));
+    CHECK(view.isDrawn && view.isMeasured && view.isSeen);
+    CHECK(math::Abs(static_cast<double>(view.screenSize) - expected) < 1.0e-5);
+    // 카메라가 지나쳐 등을 진다.
+    look(-5000.0);
+    CHECK(view.isDrawn && view.isMeasured && !view.isSeen);
+    look(2000.0);
+    CHECK(view.isSeen);
+}
+
+// 시점이 없는 World는 크기를 알리지 않는다. 처음 그린 프레임이 끝나면 바로 안다.
+TEST(WorldIntegration_NoViewMeasuresNoMesh) {
+    SkinnedLodRig rig;
+    REQUIRE(rig.ready);
+    rig.viewCount = 0;
+    rig.component = rig.AddSkinned();
+    REQUIRE(!rig.component.IsNull());
+    REQUIRE(rig.Skinned(rig.component, [](SkeletalMeshComponent& mesh) noexcept {
+        mesh.SetEnableUpdateRateOptimizations(true);
+        return true;
+    }));
+    REQUIRE(rig.Run(3));
+    CHECK(!TakeView(rig, rig.component).isMeasured);
+    rig.Look(1000.0);
+    REQUIRE(rig.Run(1));
+    const ViewAccess::RenderedView view = TakeView(rig, rig.component);
+    CHECK(view.isMeasured && view.isSeen);
+}
+
+// 숨긴 leader는 그려지는 follower가 들은 크기를 가져간다. leader가 이 기능을 끄면 follower를 더
+// 재지 않는다.
+TEST(WorldIntegration_HiddenLeaderHearsItsFollowers) {
+    SkinnedLodRig rig;
+    REQUIRE(rig.ShowSkinned());
+    const ObjectHandle follower = rig.AddSkinned(VillainAsset);
+    REQUIRE(!follower.IsNull());
+    REQUIRE(rig.Skinned(follower, [&](SkeletalMeshComponent& mesh) noexcept {
+        return mesh.SetLeaderPoseComponent(rig.component).IsOk();
+    }));
+    const auto isFollowerMeasured = [&]() noexcept {
+        return rig.Skinned(follower, [](SkeletalMeshComponent& mesh) noexcept {
+            return mesh.WantsRenderedScreenSize();
+        });
+    };
+    REQUIRE(rig.Run(2));
+    CHECK(!isFollowerMeasured());
+    const auto enable = [&](bool enabled) noexcept {
+        return rig.Skinned(rig.component, [enabled](SkeletalMeshComponent& mesh) noexcept {
+            mesh.SetVisibility(false);
+            mesh.SetEnableUpdateRateOptimizations(enabled);
+            return true;
+        });
+    };
+    REQUIRE(enable(true) && rig.Run(3));
+    CHECK(isFollowerMeasured());
+    const ViewAccess::RenderedView view = TakeView(rig, rig.component);
+    CHECK(view.isDrawn && view.isSeen && view.screenSize > 0.0f);
+
+    // LOD는 그려지는 메시의 것이다. leader도 그리면 가장 낮은 번호다.
+    REQUIRE(rig.Skinned(follower, [](SkeletalMeshComponent& mesh) noexcept {
+        mesh.SetIgnoreLeaderPoseComponentLod(true);
+        return mesh.SetForcedLodModel(3).IsOk();
+    }));
+    REQUIRE(rig.Run(3));
+    CHECK(rig.Lod(rig.component) == 0 && rig.Lod(follower) == 2);
+    CHECK(TakeView(rig, rig.component).lod == 2);
+    REQUIRE(rig.Skinned(rig.component, [](SkeletalMeshComponent& mesh) noexcept {
+        mesh.SetVisibility(true);
+        return true;
+    }));
+    CHECK(TakeView(rig, rig.component).lod == 0);
+    REQUIRE(enable(false) && rig.Run(1));
+    CHECK(!isFollowerMeasured());
+}
+
 // 컴포넌트의 최소 LOD와 고정 LOD를 넘는 LOD는 올리지 않는다.
 TEST(WorldIntegration_SkinnedLodRespectsComponentLimits) {
     constexpr int32 MeshMinLod = 1;
@@ -501,8 +622,8 @@ TEST(WorldIntegration_SkinnedLodHoldsPreloadUntilTick) {
     rig.ticks = true;
     RenderSceneFrame frame;
     REQUIRE(rig.ViewFrame(frame));
-    CHECK(Changes(frame).adds.Size() == 2 && Changes(frame).removes.Size() == 2 &&
-          Changes(frame).skinPoses.Size() == 2);
+    CHECK(Changes(frame).adds.IsEmpty() && Changes(frame).removes.IsEmpty());
+    CHECK(Changes(frame).meshUpdates.Size() == 2 && Changes(frame).skinPoses.Size() == 2);
     REQUIRE(Accept(rig));
     CHECK(rig.Lod(rig.component) == 2 && rig.Lod(follower) == 2);
     REQUIRE(rig.Run(2));
@@ -533,15 +654,18 @@ TEST(WorldIntegration_SkinnedLodFollowsDistanceWithoutTicks) {
     CHECK(rig.StaysFor(2));
     CHECK(rig.Lod(rig.component) == 0 && rig.Users(HeroAsset) == 2);
     rig.resources.waitingLod = NumericLimits<uint32>::Max();
+    // 렌더러에 준비를 맡긴 다음 프레임에 바꾼다.
+    CHECK(rig.StaysFor(1));
     RenderSceneFrame frame;
     REQUIRE(rig.ViewFrame(frame));
-    CHECK(Switches(frame) && rig.Lod(rig.component) == 2);
+    CHECK(Swaps(frame) && rig.Lod(rig.component) == 2);
     REQUIRE(Accept(rig));
     CHECK(rig.StaysFor(2));
 
     REQUIRE(rig.MoveCamera(SkinnedDistances[1]));
+    CHECK(rig.StaysFor(1));
     REQUIRE(rig.ViewFrame(frame));
-    CHECK(Switches(frame) && rig.Lod(rig.component) == 1);
+    CHECK(Swaps(frame) && rig.Lod(rig.component) == 1);
     REQUIRE(Accept(rig));
     REQUIRE(rig.Run(2));
     CHECK(rig.Users(HeroAsset) == 1 && rig.Users(MaterialAsset) == 1);
@@ -621,8 +745,8 @@ TEST(WorldIntegration_StaticLodRecoversFromAllocationFailure) {
 }
 
 TEST(WorldIntegration_SkinnedLodRecoversFromAllocationFailure) {
-    // 카메라를 옮긴 프레임 뒤, 올리기 시작하는 프레임과 바꾸는 프레임이다.
-    for (const int32 before : {0, 1}) {
+    // 카메라를 옮긴 프레임 뒤, 올리고 준비를 맡기는 프레임과 바꾸는 프레임이다.
+    for (const int32 before : {0, 2}) {
         uint64 attempt = 1;
         for (bool failed = true; failed && attempt < MaxFailedAttempts; ++attempt) {
             SkinnedLodRig rig;

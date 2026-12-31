@@ -102,7 +102,11 @@ enum class PolyteSceneMeshKind : rocks::uint8 {
     // 성긴 구들의 조립 메시에 Displaced의 머티리얼을 쓴다. 보통 메시는 펼친 뒤에 민 것이다.
     DisplacedAssembly,
     // 잎 다발에 작은 잎 다발들을 붙인 조립 메시다. Leaves처럼 voxel로 그린다.
-    LeavesAssembly
+    LeavesAssembly,
+    // 카드 그림의 성긴 구다. 카드는 화면 설정과 상관없이 오차가 1 texel이 되는 단계를
+    // 고른다(Docs/Design/Polyte 5.8.4절). 다음 단계의 오차(약 4.7 cm)가 texel(약 1.4 cm)보다 커서
+    // 늘 원래 삼각형이므로 보통 메시와 texel마다 견줄 수 있다.
+    Coarse
 };
 
 constexpr bool PolyteSceneIsAssembly(PolyteSceneMeshKind meshes) noexcept {
@@ -157,7 +161,8 @@ inline constexpr PolyteSceneRun PolyteSceneRuns[] = {
     {PolyteSceneCase::Shadowed, false, true, "with shadows"},
     {PolyteSceneCase::Editor, false, true, "custom depth, picking and selection"},
     {PolyteSceneCase::Editor, false, true, "hidden and not outlined sections", false, false, true},
-    {PolyteSceneCase::Cards, false, true, "Radia cards"},
+    {PolyteSceneCase::Cards, false, true, "Radia cards", false, false, false,
+     PolyteSceneRaster::Auto, PolyteSceneMeshKind::Coarse},
     {PolyteSceneCase::Still, false, true, "still, pages on request", true},
     {PolyteSceneCase::Still, false, true, "still, hardware raster", false, false, false,
      PolyteSceneRaster::Hardware},
@@ -193,7 +198,8 @@ inline constexpr PolyteSceneRun PolyteSceneRuns[] = {
     {PolyteSceneCase::Shadowed, false, true, "with shadows, instance groups", false, true},
     {PolyteSceneCase::Editor, false, true, "custom depth, picking and selection, instance groups",
      false, true},
-    {PolyteSceneCase::Cards, false, true, "Radia cards, instance groups", false, true},
+    {PolyteSceneCase::Cards, false, true, "Radia cards, instance groups", false, true, false,
+     PolyteSceneRaster::Auto, PolyteSceneMeshKind::Coarse},
     {PolyteSceneCase::Baked, false, true, "volume lightmap, GBuffer storage"},
     {PolyteSceneCase::Baked, true, true, "volume lightmap, layered storage"},
     {PolyteSceneCase::Baked, false, true, "volume lightmap, instance groups", false, true},

@@ -2,23 +2,19 @@
 #include "SkinnedMeshTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <WorldIntegration/Components/PoseUpdateStep.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.h>
 
 // 렌더 장면의 skinned 프리미티브 시험이다(Docs/Design/Renderer 38.5d절 RS12d2): 메시
 // 키(LOD·Skinned)와 인스턴스 kind, 새 skinning frame만 pose로 싣기, 받아들여지지 않은 packet 뒤
-// 다시 싣기, 예측 LOD가 바뀌면 인스턴스 제거 + 새 LOD 메시 추가.
+// 다시 싣기, 예측 LOD가 바뀌면 인스턴스를 둔 채 새 LOD의 메시와 자세로 교체.
 namespace rocks::test::render_scene_skinned_tests_file {
 
 using namespace rocks::test::render_scene_test_support;
 using rocks::test::skinned_mesh_component_tests_file::HeroAsset;
 using rocks::test::skinned_mesh_component_tests_file::SettingsFixture;
 using rocks::test::skinned_mesh_component_tests_file::SkinnedAssets;
-
-// 마지막 BuildFrame의 첫 packet 변경이다.
-const render::SceneChangeList& Changes(const RenderSceneFrame& frame) noexcept {
-    return frame.packets[0].changes;
-}
 
 TEST(WorldIntegration_RenderSceneSendsSkinnedPoses) {
     SceneRig rig;
@@ -120,21 +116,21 @@ TEST(WorldIntegration_RenderSceneSendsSkinnedPoses) {
         rig.connection->Commit(true);
     }
 
-    // 예측 LOD 2: 옛 인스턴스 제거, LOD 2 메시 추가, 새 인스턴스와 morph 셋의 pose.
+    // 예측 LOD 2: 인스턴스를 둔 채 LOD 2 메시로 바꾸고, morph 셋의 pose를 함께 싣는다.
     REQUIRE(IsTrue(rig.world->With<SkeletalMeshComponent>(
         mesh, [&](SkeletalMeshComponent& component) noexcept {
             return component.SetForcedLodModel(3).IsOk();
         })));
     REQUIRE(rig.Frame(frame));
     CHECK(rig.resources.lastMeshKey.lod == 2);
-    REQUIRE(Changes(frame).removes.Size() == 1);
-    CHECK(Changes(frame).removes[0] == instance);
-    REQUIRE(Changes(frame).adds.Size() == 1);
-    CHECK(Changes(frame).adds[0].desc.kind == render::RenderInstanceKind::SkinnedMesh);
+    CHECK(Changes(frame).removes.IsEmpty() && Changes(frame).adds.IsEmpty());
+    REQUIRE(Changes(frame).meshAdds.Size() == 1 && Changes(frame).meshUpdates.Size() == 1);
+    CHECK(Changes(frame).meshUpdates[0].id == instance &&
+          Changes(frame).meshUpdates[0].mesh == Changes(frame).meshAdds[0].id);
     REQUIRE(Changes(frame).skinPoses.Size() == 1);
-    CHECK(Changes(frame).skinPoses[0].id == Changes(frame).adds[0].id &&
+    CHECK(Changes(frame).skinPoses[0].id == instance &&
           Changes(frame).skinPoses[0].morphWeights.Size() == 3);
-    CHECK((Changes(frame).adds[0].desc.flags & render::RenderInstanceNoPolyte) == 0);
+    CHECK((Changes(frame).meshUpdates[0].flags & render::RenderInstanceNoPolyte) == 0);
     rig.connection->Commit(true);
 
     // Polyte를 끄는 두 설정은 같은 플래그다(Docs/Design/Polyte 8.1절).
@@ -150,6 +146,97 @@ TEST(WorldIntegration_RenderSceneSendsSkinnedPoses) {
         CHECK((Changes(frame).adds[0].desc.flags & render::RenderInstanceNoPolyte) != 0);
         rig.connection->Commit(true);
     }
+}
+
+// Hold로 몇 프레임 만에 계산한 pose는 움직임이 아니라고 알린다. 받아들여지지 않으면 다음 packet에도
+// 알린다(Docs/Design/AnimationBudget 2.4절).
+TEST(WorldIntegration_RenderSceneHeldPoseIsNotMotion) {
+    using skinned_mesh_component_tests_file::ClipAsset;
+    using skinned_mesh_component_tests_file::SkeletonAsset;
+
+    // SetPoseUpdateStep은 파생 컴포넌트가 쓴다.
+    struct StepAccess : SkeletalMeshComponent {
+        using SkeletalMeshComponent::SetPoseUpdateStep;
+    };
+
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    SettingsFixture settings(rig.allocator, rig.types);
+    REQUIRE(settings.ready);
+    SkinnedAssets assets(rig);
+    REQUIRE(assets.ready);
+    auto shared = assets.ReadWithLods(rig.allocator, 1, 0, SkeletonAsset);
+    auto clip = skinned_mesh_component_tests_file::MakeAnimatedClip(rig.allocator, assets.skeleton,
+                                                                    assets.Intern("m0"));
+    REQUIRE(shared && clip);
+    auto spawned = rig.world->SpawnActor<SceneActor>();
+    REQUIRE(spawned);
+    auto added = rig.world->AddComponent<SkeletalMeshComponent>(spawned.Value());
+    REQUIRE(added);
+    const ObjectHandle mesh = added.Value();
+    REQUIRE(IsTrue(rig.world->With<SkeletalMeshComponent>(
+        mesh, [&](SkeletalMeshComponent& component) noexcept {
+            SoftObjectRef<SkinnedAsset> hero(rig.allocator);
+            SoftObjectRef<AnimationAsset> played(rig.allocator);
+            return hero.TryAssign(HeroAsset, {}).IsOk() && played.TryAssign(ClipAsset, {}).IsOk() &&
+                   component.SetSkinnedAsset(hero).IsOk() &&
+                   component.ApplyLoadedSkinnedMesh(HeroAsset, shared).IsOk() &&
+                   component.PlayAnimation(played, true).IsOk() &&
+                   component.ApplyLoadedClip(ClipAsset, clip).IsOk();
+        })));
+
+    RenderSceneFrame frame;
+    const auto next = [&](PoseUpdateMode mode, bool evaluates, float blend = 1.0f) noexcept {
+        PoseUpdateStep step;
+        step.mode = mode;
+        step.evaluatesPose = evaluates;
+        step.blend = blend;
+        return rig.world
+                   ->With<SkeletalMeshComponent>(mesh,
+                                                 [&](SkeletalMeshComponent& component) noexcept {
+                                                     (component.*
+                                                      (&StepAccess::SetPoseUpdateStep))(step);
+                                                 })
+                   .IsOk() &&
+               rig.Frame(frame) && !frame.packets.IsEmpty();
+    };
+    const auto sends = [&](bool teleport) noexcept {
+        return Changes(frame).skinPoses.Size() == 1 &&
+               Changes(frame).skinPoses[0].teleport == teleport;
+    };
+    using Mode = PoseUpdateMode;
+    for (uint32 count = 0; count < 3; ++count) {
+        REQUIRE(next(Mode::EveryFrame, true));
+        CHECK(sends(false));
+        rig.connection->Commit(true);
+    }
+
+    for (uint32 pair = 0; pair < 2; ++pair) {
+        REQUIRE(next(Mode::Hold, true));
+        CHECK(sends(true));
+        rig.connection->Commit(true);
+        REQUIRE(next(Mode::Hold, false));
+        CHECK(Changes(frame).skinPoses.IsEmpty());
+        rig.connection->Commit(true);
+    }
+
+    REQUIRE(next(Mode::Hold, true));
+    CHECK(sends(true));
+    rig.connection->Commit(false);
+    REQUIRE(next(Mode::Hold, false));
+    CHECK(sends(true));
+    rig.connection->Commit(true);
+
+    // 보간하거나 매 프레임 계산하면 움직임이다.
+    REQUIRE(next(Mode::Interpolate, true, 0.5f));
+    CHECK(sends(false));
+    rig.connection->Commit(true);
+    REQUIRE(next(Mode::Interpolate, false));
+    CHECK(sends(false));
+    rig.connection->Commit(true);
+    REQUIRE(next(Mode::EveryFrame, true));
+    CHECK(sends(false));
+    rig.connection->Commit(true);
 }
 
 } // namespace rocks::test::render_scene_skinned_tests_file

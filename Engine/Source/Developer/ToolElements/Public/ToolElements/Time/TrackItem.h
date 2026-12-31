@@ -71,6 +71,10 @@ struct TrackLane {
     // 세로선을 긋고, 화면 왼쪽 밖의 표시도 상자가 걸치게 읽는다. 이 줄이 위로 넘어가 보이지 않을
     // 때도 읽는다.
     bool hasMarkers = false;
+    // 겹치는 표시를 상자 하나로 모은다. 번호처럼 짧은 이름의 표시만 있는 줄에 쓴다. hasMarkers도
+    // 켜야 한다. 모은 상자는 처음과 마지막 이름을 "3–5"처럼 잇고, 툴팁을 이어 붙이고, 색이 섞이면
+    // 회색이다. 이 줄의 표시는 고르거나 끌 수 없고 세로선이 없다. 누르면 빈 곳과 같다.
+    bool joinsMarkers = false;
     // 끌기로 같은 시간에 겹친 키를 지우지 않는다.
     bool keepOverlappedKeys = false;
     // 소스가 TrackLaneSource::PaintLane으로 그린다. 화면은 줄 바탕과 눈금만 그린다. 항목이 있으면

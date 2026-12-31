@@ -248,7 +248,11 @@ uint32 RunChecks(const char* name, graphics::Device& device, Allocator& allocato
     if (!caps.features.pixelStores || caps.limits.pixel.storageImages == 0) {
         // 장치가 PS 저장 쓰기를 받지 않으면 파이프라인이 Unsupported여야 한다(조용한 대체 없음).
         auto pipeline = CreateMarkPipeline(device, MarkTarget::Color);
-        StorageCheck(pipeline.Error() == ErrorCode::Unsupported,
+        // 형식에 pixelStorage 기능이 없으면(Metal) 셰이더가 라이브러리에 없어 파이프라인까지 가지
+        // 못한다.
+        const bool compiled =
+            ::sandbox::shaders::Get(::sandbox::shaders::PixelStorageMarkPS).IsOk();
+        StorageCheck(pipeline.Error() == (compiled ? ErrorCode::Unsupported : ErrorCode::NotFound),
                      "a device without pixel shader storage writes rejects the pipeline");
         if (pipeline) {
             device.Retire(pipeline.Value());

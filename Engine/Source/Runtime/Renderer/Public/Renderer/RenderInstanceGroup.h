@@ -5,6 +5,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Math/BoxSphereBounds.h>
 #include <Core/Math/Matrix4.h>
+#include <Core/Math/Vector4.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <RenderData/RenderInstanceGroupUpdate.h>
@@ -154,6 +155,13 @@ public:
         return customData_.View().Slice(static_cast<usize>(slot) * count, count);
     }
 
+    // 자리의 경계 구다: xyz는 world 축, primitive 원점 상대 중심(cm), w는 반지름(cm)이다. LOD를
+    // 인스턴스마다 고르는 묶음(RenderInstanceLodSelection::Instance)만 갖는다. 빈 자리의 값은 뜻이
+    // 없다.
+    const Vec4& Sphere(uint32 slot) const noexcept {
+        return spheres_[slot];
+    }
+
     // 자리의 세대다(편집 picking이 돌려준다).
     uint32 Generation(uint32 slot) const noexcept {
         return generations_[slot];
@@ -226,6 +234,8 @@ private:
     void BeginChanges(uint64 frame) noexcept;
     void ApplyAll(const RenderInstanceGroupUpdate& update) noexcept;
     void ApplySlots(const RenderInstanceGroupUpdate& update) noexcept;
+    // 자리마다의 구를 두거나 돌려준다. 새로 두면 모든 chunk를 다시 구하게 한다.
+    void ResizeSpheres() noexcept;
     void SetLocal(uint32 slot, const RenderInstanceMatrix& local) noexcept;
     void MarkChunk(uint32 slot) noexcept;
     void UpdateChunk(uint32 chunk, const BoxSphereBounds<double>& mesh,
@@ -243,6 +253,8 @@ private:
     Array<float> randoms_;
     Array<float> customData_;
     Array<uint32> generations_;
+    // LOD를 인스턴스마다 고르는 묶음만 채운다(UpdateBounds).
+    Array<Vec4> spheres_;
     // chunk마다 하나다.
     Array<uint64> occupied_;
     Array<uint64> mirrored_;

@@ -53,6 +53,25 @@ int32 SkinnedLod(double screenSize, int32 currentLod, float scale = 1.0f) noexce
                                 SkinnedSizes, currentLod, scale);
 }
 
+// 목표 이상인 LOD 가운데 가장 거친 것이고, 없으면 처음 LOD다. 문턱의 차례가 뒤집혀도 번호로 고른다.
+TEST(MeshLodSelection_IndirectMesh) {
+    CHECK(SelectIndirectMeshLod(StaticSizes, 0, 3, 0.15f) == 2);
+    CHECK(SelectIndirectMeshLod(StaticSizes, 0, 3, 0.25f) == 2);
+    CHECK(SelectIndirectMeshLod(StaticSizes, 0, 3, 0.3f) == 1);
+    CHECK(SelectIndirectMeshLod(StaticSizes, 0, 3, 1.0f) == 0);
+    CHECK(SelectIndirectMeshLod(StaticSizes, 0, 3, 2.0f) == 0);
+    // 처음 LOD보다 자세한 LOD는 고르지 않는다.
+    CHECK(SelectIndirectMeshLod(StaticSizes, 1, 3, 1.0f) == 1);
+    CHECK(SelectIndirectMeshLod(StaticSizes, 2, 3, 0.3f) == 2);
+    // 앞에서부터 LOD 둘만 있다.
+    CHECK(SelectIndirectMeshLod(StaticSizes, 0, 2, 0.15f) == 1);
+    const float reversed[] = {0.1f, 0.05f, 0.5f, 0.02f};
+    CHECK(SelectIndirectMeshLod(reversed, 0, 4, 0.15f) == 2);
+    // 문턱이 없는 LOD는 0이다.
+    CHECK(SelectIndirectMeshLod({}, 0, 3, 0.15f) == 0);
+    CHECK(SelectIndirectMeshLod(Span<const float>(StaticSizes, 1), 0, 3, 0.15f) == 0);
+}
+
 TEST(MeshLodSelection_ScreenSize) {
     const Vec3d center(1000.0, 0.0, 0.0);
     // 90도면 가로 배율이 1이고, 넓은 화면은 세로 배율이 폭 ÷ 높이다. 큰 쪽의 절반이다.
@@ -77,6 +96,56 @@ TEST(MeshLodSelection_ScreenSize) {
     flat.orthoWidth = 800.0;
     CHECK(Near(MeshScreenSize(MeshLodViewOf(flat), center, Radius), 0.25));
     CHECK(Near(MeshScreenSize(MeshLodViewOf(flat), center * 50.0, Radius), 0.25));
+}
+
+// 옆면은 구가 살짝 걸칠 때까지 안으로 본다. 90도 view에서 옆면은 대각선이다.
+TEST(MeshLodSelection_MightShowMesh) {
+    const MeshLodView square = MeshLodViewOf(SquareView(1000, 1000));
+    const double touching = 1000.0 + Radius * math::Sqrt(2.0);
+    CHECK(MightShowMesh(square, Vec3d(1000.0, 0.0, 0.0), Radius, 0.0));
+    CHECK(MightShowMesh(square, Vec3d(1000.0, touching - 1.0, 0.0), Radius, 0.0));
+    CHECK(!MightShowMesh(square, Vec3d(1000.0, touching + 1.0, 0.0), Radius, 0.0));
+    CHECK(!MightShowMesh(square, Vec3d(1000.0, 0.0, -touching - 1.0), Radius, 0.0));
+    CHECK(MightShowMesh(square, Vec3d(1000.0, 0.0, -touching - 1.0), Radius, 1.0));
+    CHECK(!MightShowMesh(square, Vec3d(-1000.0, 0.0, 0.0), Radius, 0.0));
+    CHECK(MightShowMesh(square, Vec3d(-10.0, 0.0, 0.0), Radius, 0.0));
+
+    // 넓은 화면은 위아래가 좁다.
+    const MeshLodView wide = MeshLodViewOf(SquareView(2000, 1000));
+    CHECK(MightShowMesh(wide, Vec3d(1000.0, 900.0, 0.0), Radius, 0.0));
+    CHECK(!MightShowMesh(wide, Vec3d(1000.0, 0.0, 900.0), Radius, 0.0));
+
+    // 카메라를 돌리면 옆면도 돈다.
+    render::ViewDesc turned = SquareView(1000, 1000);
+    turned.cameraRotation = Rotator<double>(0.0, 90.0, 0.0);
+    CHECK(MightShowMesh(MeshLodViewOf(turned), Vec3d(0.0, 1000.0, 0.0), Radius, 0.0));
+    CHECK(!MightShowMesh(MeshLodViewOf(turned), Vec3d(1000.0, 0.0, 0.0), Radius, 0.0));
+
+    render::ViewDesc flat = SquareView(2000, 1000);
+    flat.projection = render::ViewProjection::Orthographic;
+    flat.orthoWidth = 800.0;
+    const MeshLodView ortho = MeshLodViewOf(flat);
+    CHECK(MightShowMesh(ortho, Vec3d(5000.0, 499.0, 0.0), Radius, 0.0));
+    CHECK(!MightShowMesh(ortho, Vec3d(5000.0, 501.0, 0.0), Radius, 0.0));
+    CHECK(MightShowMesh(ortho, Vec3d(5000.0, 0.0, 299.0), Radius, 0.0));
+    CHECK(!MightShowMesh(ortho, Vec3d(5000.0, 0.0, 301.0), Radius, 0.0));
+
+    // 옆면을 모르는 view는 늘 든다고 한다.
+    CHECK(MightShowMesh(HalfView(), Vec3d(-1000.0, 9000.0, 0.0), Radius, 0.0));
+}
+
+// 화면에 든 view 가운데 가장 큰 크기다. 더 가까워도 옆을 보는 view는 세지 않는다.
+TEST(MeshLodSelection_ShownScreenSize) {
+    const Vec3d center(1000.0, 0.0, 0.0);
+    render::ViewDesc close = SquareView(1000, 1000);
+    close.cameraLocation = Vec3d(900.0, 0.0, 0.0);
+    close.cameraRotation = Rotator<double>(0.0, 180.0, 0.0);
+    const MeshLodView views[] = {MeshLodViewOf(SquareView(1000, 1000)), MeshLodViewOf(close)};
+    constexpr double SmallRadius = 10.0;
+    CHECK(Near(ShownMeshScreenSize(views, center, SmallRadius, 0.0), 0.01));
+    CHECK(Near(ShownMeshScreenSize(views, center, SmallRadius, 500.0), 0.1));
+    CHECK(ShownMeshScreenSize(views, Vec3d(500.0, 5000.0, 0.0), SmallRadius, 0.0) < 0.0);
+    CHECK(ShownMeshScreenSize({}, center, SmallRadius, 0.0) < 0.0);
 }
 
 TEST(MeshLodSelection_Static) {

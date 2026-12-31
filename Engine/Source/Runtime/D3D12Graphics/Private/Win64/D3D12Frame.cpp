@@ -1,4 +1,5 @@
 #include "D3D12DeviceImpl.h"
+#include "D3D12PresentTiming.h"
 
 namespace rocks::graphics::d3d12 {
 
@@ -31,6 +32,12 @@ Result<CommandContext*> D3D12Device::BeginFrame(const SwapChainPassDesc& desc) n
 
     if (timeline_.IsLost()) {
         return Result<CommandContext*>::Failure(ErrorCode::Destroyed);
+    }
+
+    if (record->mode == SwapChainPresentMode::Paced) {
+        return FailCode<CommandContext*>(
+            ErrorCode::InvalidArgument,
+            "a paced swap chain is drawn through AcquirePacedFrame, not BeginFrame");
     }
 
     if (record->broken) {
@@ -146,14 +153,17 @@ Result<GpuFencePoint> D3D12Device::EndFrame() noexcept {
         SwapChainRecord* record = swapChains_.Find(presentTarget_.slot);
         if (record != nullptr) {
             record->frameOpen = false;
+            const UINT flags = !record->vsync && allowTearing_ ? DXGI_PRESENT_ALLOW_TEARING : 0u;
             const uint64 start = platform::MonotonicNanoseconds();
-            const HRESULT presented = record->swapChain->Present(record->vsync ? 1 : 0, 0);
-            ReportSlowPresent(*record, platform::MonotonicNanoseconds() - start);
+            const HRESULT presented = record->swapChain->Present(record->vsync ? 1 : 0, flags);
+            const uint64 shown = platform::MonotonicNanoseconds();
+            ReportSlowPresent(*record, shown - start);
             if (FAILED(presented)) {
                 // Fail이 장치 제거를 판정해 손실 전이 때 한 번 Error로 남긴다.
                 outcome = Fail("IDXGISwapChain::Present", presented);
             } else {
                 ++presents_;
+                RecordDirectPresent(*record, shown);
             }
         }
     }
@@ -182,6 +192,18 @@ Result<GpuFencePoint> D3D12Device::EndFrame() noexcept {
     }
 
     return Result<GpuFencePoint>::Success(timeline_.Point(value));
+}
+
+void D3D12Device::RecordDirectPresent(SwapChainRecord& record, uint64 shown) noexcept {
+    const uint64 inputTime = record.presentInputTime;
+    record.presentInputTime = 0;
+    ++record.statistics.renderedPresents;
+    record.statistics.inputToPresent = inputTime != 0 && shown > inputTime ? shown - inputTime : 0;
+    const uint64 displayed =
+        RecordPresentTiming(*record.swapChain.Get(), record.timeline, inputTime);
+    if (displayed != 0) {
+        record.statistics.inputToDisplay = displayed;
+    }
 }
 
 // 표시가 오래 막히면 남긴다. 화면이 표시를 받아 주지 않으면(잠긴 화면, 해상도 전환) 프레임마다
@@ -933,12 +955,12 @@ void D3D12Device::TrackTransition(TextureRecord& record, SlotHandle slot,
     constexpr uint32 BatchCapacity = 32;
     D3D12_RESOURCE_BARRIER barriers[BatchCapacity] = {};
     uint32 used = 0;
-    bool emitted = false;
+    // 상태가 그대로인 subresource가 있는지다(UAV면 전이가 앞 쓰기를 기다려 주지 않는다).
+    bool unchanged = uniform && firstState == after;
     auto flush = [&]() noexcept {
         if (used != 0) {
             list_->ResourceBarrier(used, barriers);
             used = 0;
-            emitted = true;
         }
     };
     if (uniform) {
@@ -950,6 +972,7 @@ void D3D12Device::TrackTransition(TextureRecord& record, SlotHandle slot,
              ++slice) {
             for (uint32 mip = range.firstMip; mip < range.firstMip + range.mipCount; ++mip) {
                 const D3D12_RESOURCE_STATES before = record.current.At(mip, slice);
+                unchanged = unchanged || before == after;
                 for (uint32 plane = 0; plane < record.devicePlanes && plane < MaxPlanes; ++plane) {
                     if (before == after) {
                         continue;
@@ -968,7 +991,11 @@ void D3D12Device::TrackTransition(TextureRecord& record, SlotHandle slot,
         }
     }
 
-    if (used == 0 && !emitted && uavOrder) {
+    if (unchanged && uavOrder) {
+        if (used == BatchCapacity) {
+            flush();
+        }
+
         barriers[used++] = UavBarrier(record.resource.Get());
     }
 

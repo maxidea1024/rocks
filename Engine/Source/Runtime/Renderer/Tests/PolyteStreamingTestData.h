@@ -50,6 +50,8 @@ struct StreamedMesh {
     Array<uint32> pageBytes;
     Array<uint8> rootPages;
     uint32 sections = 1;
+    // 대체 메시의 오차(cm)다.
+    float fallbackError = 0.0f;
     // 가장 자세한 cluster의 삼각형 수다(원본에서 퇴화한 삼각형을 뺀 수). 부품은 한 번만 센다.
     uint32 finestTriangles = 0;
 };

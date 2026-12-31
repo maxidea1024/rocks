@@ -39,9 +39,13 @@ Result<SharedPtr<TextLabel>> MakeStyledLabel(Allocator& allocator,
 
 Result<SharedPtr<TextLabel>> MakeEllipsisMarker(Allocator& allocator,
                                                 const SharedPtr<TextShaper>& shaper,
-                                                float fontSize) noexcept {
-    auto marker = MakePlainLabel(allocator, shaper, Invariant("…"), fontSize);
-    if (!marker) {
+                                                const FontStyle& font) noexcept {
+    // 외곽선은 표지를 쓰는 레이블의 것으로 그린다.
+    FontStyle plain = font;
+    plain.outline = {};
+    auto marker = MakeStyledLabel(allocator, shaper, Invariant("…"), plain);
+    // 글꼴을 기다리는 표지는 아직 재어 볼 것이 없다.
+    if (!marker || marker.Value()->IsTextPending()) {
         return marker;
     }
 
@@ -54,10 +58,22 @@ Result<SharedPtr<TextLabel>> MakeEllipsisMarker(Allocator& allocator,
     return marker;
 }
 
+Result<SharedPtr<TextLabel>> MakeEllipsisMarker(Allocator& allocator,
+                                                const SharedPtr<TextShaper>& shaper,
+                                                float fontSize) noexcept {
+    return MakeEllipsisMarker(allocator, shaper, FontStyle{.size = fontSize});
+}
+
 Result<void> EnableEllipsis(TextLabel& label, Allocator& allocator,
                             const SharedPtr<TextShaper>& shaper, float fontSize,
                             TextOverflow overflow) noexcept {
-    auto marker = MakeEllipsisMarker(allocator, shaper, fontSize);
+    return EnableEllipsis(label, allocator, shaper, FontStyle{.size = fontSize}, overflow);
+}
+
+Result<void> EnableEllipsis(TextLabel& label, Allocator& allocator,
+                            const SharedPtr<TextShaper>& shaper, const FontStyle& font,
+                            TextOverflow overflow) noexcept {
+    auto marker = MakeEllipsisMarker(allocator, shaper, font);
     if (!marker) {
         return Result<void>::Failure(marker.Error());
     }

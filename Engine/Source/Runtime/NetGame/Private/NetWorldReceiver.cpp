@@ -36,10 +36,10 @@ NetWorldReceiver::NetWorldReceiver(World& world) noexcept
     : world_(world), placedObjects_(world), prefabStore_(world), received_(NetAllocator()),
       baseParts_(NetAllocator()), omitted_(NetAllocator()), components_(NetAllocator()),
       toRelease_(NetAllocator()), rerooted_(NetAllocator()), rootless_(NetAllocator()),
-      releasedCompanions_(NetAllocator()), levels_(NetAllocator()), memberTypes_(NetAllocator()),
-      memberStarts_(NetAllocator()), members_(NetAllocator()), toldLocal_(NetAllocator()),
-      toldDestroyed_(NetAllocator()), toldLostTarget_(NetAllocator()), toldSocket_(NetAllocator()),
-      toldUnplaced_(NetAllocator()), toldLoosened_(NetAllocator()),
+      loosened_(NetAllocator()), releasedCompanions_(NetAllocator()), levels_(NetAllocator()),
+      memberTypes_(NetAllocator()), memberStarts_(NetAllocator()), members_(NetAllocator()),
+      toldLocal_(NetAllocator()), toldDestroyed_(NetAllocator()), toldLostTarget_(NetAllocator()),
+      toldSocket_(NetAllocator()), toldUnplaced_(NetAllocator()), toldLoosened_(NetAllocator()),
       toldNotSpawned_(NetAllocator()) {
 }
 
@@ -185,6 +185,7 @@ Result<void> NetWorldReceiver::ReadMessage(Span<const uint8> message,
 
 void NetWorldReceiver::Settle(NetStatBlock* stats, uint64 nowNs) noexcept {
     RequestRerooted();
+    ReturnLoosened();
     prefabStore_.Update(*replication_, nowNs, assetWaitWarnMs_);
     (void)replication_->ApplyPending(ContextOf(stats), nowNs);
     if (stats != nullptr) {
@@ -211,6 +212,17 @@ void NetWorldReceiver::Settle(NetStatBlock* stats, uint64 nowNs) noexcept {
 
     // 같은 frame의 ScriptInput부터 켜짐과 숨김이 맞아야 한다(6.22절).
     world_.FlushDeferredEditEffects();
+}
+
+void NetWorldReceiver::RunRpcs(NetStatBlock* stats) noexcept {
+    // World가 시작하기 전에는 아무 Actor도 시작하지 않는다. 기다리던 것을 버릴 때가 아니다.
+    if (world_.State() == WorldState::Playing) {
+        replication_->RunRpcs(ContextOf(stats));
+    }
+}
+
+void NetWorldReceiver::EndRpcs(NetStatBlock* stats, NetRpcDrop why) noexcept {
+    replication_->EndRpcs(ContextOf(stats), why);
 }
 
 NetObjectId NetWorldReceiver::Find(ObjectHandle actor) const noexcept {
@@ -449,8 +461,26 @@ void NetWorldReceiver::DestroySubobject(NetObjectId, ObjectHandle root,
     }
 }
 
-void NetWorldReceiver::Detach(NetObjectId, ObjectHandle root) noexcept {
+void NetWorldReceiver::Detach(NetObjectId, ObjectHandle root, bool keepsParts) noexcept {
+    if (Received* entry = received_.Find(root); entry != nullptr) {
+        entry->keepsParts = keepsParts;
+    }
+
     Release(root);
+}
+
+void NetWorldReceiver::DropKeptParts(ObjectHandle root) noexcept {
+    // component는 이쪽이 쥔 것이 아니라 놓을 것이 없다.
+    for (usize at = world_.CountNetObjects(root); at-- != 0;) {
+        const ObjectHandle object = world_.GetNetObject(root, at);
+        if (!IsReceivedPart(root, object)) {
+            (void)world_.DropNetObject(root, object);
+        }
+    }
+}
+
+bool NetWorldReceiver::HasStarted() const noexcept {
+    return world_.State() == WorldState::Playing;
 }
 
 void NetWorldReceiver::Release(ObjectHandle actor) noexcept {
@@ -476,7 +506,7 @@ void NetWorldReceiver::Release(ObjectHandle actor) noexcept {
     const bool moves = world_.IsActorMovedByServer(actor) && received != nullptr &&
                        ReadPlacement(*received, state) &&
                        state.placement.mode != NetPlacementMode::None;
-    auto released = world_.ReleaseReceivedActor(actor);
+    auto released = world_.ReleaseReceivedActor(actor, received != nullptr && received->keepsParts);
     if (moves) {
         world_.SetReceivedVelocity(actor, state.velocity); // 이제 이쪽이 이어서 움직인다
     }
@@ -529,6 +559,12 @@ NetObjectPhase NetWorldReceiver::PhaseOf(ObjectHandle root, ObjectHandle part) c
 
     return component.Value() == ComponentState::Playing ? NetObjectPhase::Playing
                                                         : NetObjectPhase::BeforePlay;
+}
+
+bool NetWorldReceiver::WaitsToStart(ObjectHandle root, ObjectHandle part) const noexcept {
+    // component가 아닌 부분은 Actor와 함께 시작한다.
+    const bool component = part != root && !world_.HoldsNetObject(root, part);
+    return world_.WaitsToStart(component ? part : root);
 }
 
 bool NetWorldReceiver::IsReceivedPart(ObjectHandle actor, ObjectHandle object) const noexcept {

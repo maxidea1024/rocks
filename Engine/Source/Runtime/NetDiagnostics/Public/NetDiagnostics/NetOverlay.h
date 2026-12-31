@@ -2,7 +2,6 @@
 
 #include <Core/Result.h>
 #include <Core/Text/StringBuilder.h>
-#include <NetTransport/NetPath.h>
 
 namespace rocks::net {
 
@@ -14,12 +13,11 @@ struct NetOverlay {
     double sentKilobitsPerSecond = 0.0;
     double receivedKilobitsPerSecond = 0.0;
     double sendLimitKilobitsPerSecond = 0.0;
-    NetPathKind path = NetPathKind::Direct;
     bool isUnstable = false;    // 수신이 끊겼다
     bool isSendLimited = false; // 대역이 모자라 보낼 것이 밀렸다
 };
 
-// "ping 45 ms loss 0.0% in 210 kbps out 32 kbps direct" 꼴로 덧붙인다(줄바꿈 없음). 경고는 끝에
+// "ping 45 ms loss 0.0% in 210 kbps out 32 kbps" 꼴로 덧붙인다(줄바꿈 없음). 경고는 끝에
 // 대문자로 붙는다.
 ROCKS_NETDIAGNOSTICS_API Result<void> AppendNetOverlay(StringBuilderBase& out,
                                                        const NetOverlay& overlay) noexcept;

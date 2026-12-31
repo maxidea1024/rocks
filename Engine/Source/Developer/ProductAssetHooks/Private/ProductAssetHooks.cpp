@@ -4,16 +4,19 @@
 #include <AnimationGraphTools/AnimationGraphTypeHooks.h>
 #include <AnimationTools/AnimationTypeHooks.h>
 #include <AudioAssets/WaveTableBankAssetHooks.h>
+#include <ControlRigTools/ControlRigTypeHooks.h>
 #include <Core/Module/ModuleEntry.h>
 #include <CurveAtlasTools/CurveAtlasTypeHooks.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <Material/MaterialAssetHooks.h>
+#include <MeshComponentCook/SkeletalMeshSlotTags.h>
 #include <MeshComponentCook/SplineMeshAssetTags.h>
 #include <MeshTools/MeshTypeHooks.h>
 #include <PlumeSchema/PlumeAssetHooks.h>
 #include <PrefabEditor/PrefabAssetHooks.h>
 #include <PrefabEditor/PrefabPlacementRemap.h>
 #include <PrefabEditor/PrefabPlacementEntityValues.h>
+#include <PrefabEditor/PrefabPlacementRecordTags.h>
 #include <PrefabEditor/PrefabPlacementSoftValues.h>
 #include <PrefabEditor/PrefabPlacementTypes.h>
 #include <SoundGraph/SoundGraphAssetHooks.h>
@@ -37,6 +40,11 @@ Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
 
     // 애니메이션 그래프 빌드 의존(AnimationGraph 13.10절 — 클립의 가산 종류, 블렌드의 축 수).
     if (auto registered = RegisterAnimationGraphTypeHooks(state, table, tokens); !registered) {
+        return registered;
+    }
+
+    // 컨트롤 rig의 빌드 의존(Docs/Design/ControlRig 16.7절 — 함수를 가져오는 rig).
+    if (auto registered = RegisterControlRigTypeHooks(state, table, tokens); !registered) {
         return registered;
     }
 
@@ -117,6 +125,16 @@ Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
         return pushed;
     }
 
+    // 레벨 저장의 프리팹 배치 override 기록의 색인 태그(Docs/Design/Prefab 16.44절).
+    auto records = RegisterPrefabPlacementRecordTags(table);
+    if (!records) {
+        return Result<void>::Failure(records.Error());
+    }
+
+    if (auto pushed = tokens.TryPushBack(Move(records.Value())); !pushed) {
+        return pushed;
+    }
+
     // 레벨 저장·쿠킹의 프리팹 배치 override Entity 값(다른 Level 값의 entityLevels 행 — Docs/
     // Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 PA1f3c4).
     auto entities = RegisterPrefabPlacementEntityValues(table);
@@ -148,6 +166,11 @@ Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
     // Docs/Design/Renderer 56.8절).
     if (auto spline = RegisterSplineMeshAssetTags(table, tokens); !spline) {
         return spline;
+    }
+
+    // 레벨과 prefab이 보이는 애니메이션 슬롯의 이름(Docs/Design/AnimationComposition 13.17.5절).
+    if (auto slots = RegisterSkeletalMeshSlotTags(table, tokens); !slots) {
+        return slots;
     }
 
     // 레벨 저장의 지형 머티리얼 태그(머티리얼 쿠킹의 지형 정점 입력 —

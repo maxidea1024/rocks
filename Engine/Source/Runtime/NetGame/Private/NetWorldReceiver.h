@@ -54,6 +54,10 @@ public:
     // NetClientReplication::ApplyPending의 것이다. 세션이 끝난 뒤에도 같은 시계여야 한다.
     void Settle(NetStatBlock* stats, uint64 nowNs) noexcept;
 
+    // NetClientReplication의 같은 이름 함수다. 앞은 EngineStage::NetStarted에서 부른다.
+    void RunRpcs(NetStatBlock* stats) noexcept;
+    void EndRpcs(NetStatBlock* stats, NetRpcDrop why) noexcept;
+
     // 올리고 내린 레벨을 서버에 알리고, 서버가 다시 올리라고 한 레벨을 올린 곳에 부탁한다. 서버가
     // 이 World의 메시지를 받을 때부터, 수신 단계마다 Settle 뒤에 부른다. ready는 시작하는 데 필요한
     // 레벨을 다 올렸는지다(IsReadyToStart). 처음 참일 때 한 번만 서버에 알린다.
@@ -78,6 +82,11 @@ public:
 
     // controller의 PlayerState를 서버가 알렸지만 그 객체가 아직 이쪽에 없는지다.
     bool IsPlayerStateMissing(ObjectHandle controller) const noexcept;
+
+    // 레벨에 저장된 객체의 이름이다. RPC 인자가 쓴다.
+    NetPlacedDirectory& Placed() noexcept {
+        return placedObjects_;
+    }
 
     // NetClientReplication의 같은 이름 함수다.
     void SetApplyLog(bool on) noexcept {
@@ -155,6 +164,8 @@ private:
         NetObjectId id{};
         // 서버가 놓았지만 World에 적을 메모리가 없었다. 다음 Settle이 다시 한다.
         bool releasing = false;
+        // 놓은 뒤에도 DropKeptParts까지 부분을 쥔다.
+        bool keepsParts = false;
 
         // 아래는 배치다(NetWorldReceiverPlacement.cpp). 위치를 나르는 NetTransform이다.
         ObjectHandle transform{};
@@ -252,7 +263,9 @@ private:
     Result<void> FinishSubobject(NetObjectId id, ObjectHandle root,
                                  ObjectHandle object) noexcept override;
     void DestroySubobject(NetObjectId id, ObjectHandle root, ObjectHandle object) noexcept override;
-    void Detach(NetObjectId id, ObjectHandle root) noexcept override;
+    void Detach(NetObjectId id, ObjectHandle root, bool keepsParts) noexcept override;
+    void DropKeptParts(ObjectHandle root) noexcept override;
+    bool HasStarted() const noexcept override;
     ObjectHandle FindPlaced(const NetPlacedObject& placed) const noexcept override;
     Result<void> Bind(NetObjectId id, const NetPlacedObject& placed, uint64 partsHash,
                       Span<ObjectHandle> parts) noexcept override;
@@ -262,6 +275,7 @@ private:
                        bool owned) noexcept override;
     bool TakeSavedReference(ObjectHandle object, const Guid& field) noexcept override;
     NetObjectPhase PhaseOf(ObjectHandle root, ObjectHandle part) const noexcept override;
+    bool WaitsToStart(ObjectHandle root, ObjectHandle part) const noexcept override;
     NetPlacementAnswer PlacementOf(NetObjectId id, ObjectHandle root) const noexcept override;
     bool Place(NetObjectId id, ObjectHandle root) noexcept override;
     bool Hold(NetObjectId id, ObjectHandle root) noexcept override;
@@ -418,6 +432,12 @@ private:
     void ReportLostTarget(ObjectHandle object, ObjectHandle parent) noexcept;
     // loose는 고리를 풀려고 뗀 component다.
     void ReportLoosened(ObjectHandle loose, ObjectHandle moved) noexcept;
+    // loose를 떼기 전에 부른다. 서버가 놓은 자리에 그대로 있던 딸린 것이면 적어 두었다가
+    // ReturnLoosened가 다시 붙인다. 적을 메모리가 없으면 거짓이다.
+    [[nodiscard]] bool NoteLoosenedCompanion(ObjectHandle loose) noexcept;
+    // 고리를 풀려고 뗀 딸린 것 가운데 이제 고리 없이 붙일 수 있는 것을 다시 놓게 한다. 받은 값이
+    // 바뀌지 않아 그대로 두면 다시 붙지 않는다.
+    void ReturnLoosened() noexcept;
     void CheckSocket(ObjectHandle object, ObjectHandle component, StringView socket) noexcept;
     void ReportUnplaced(ObjectHandle object, ErrorCode error) noexcept;
 
@@ -449,6 +469,8 @@ private:
     // RequestRerooted가 쓰는 자리다.
     Array<ObjectHandle> rerooted_;
     Array<RootlessPlace> rootless_;
+    // 고리를 풀려고 뗀, 서버가 놓은 자리에 있던 딸린 Actor다.
+    Array<ObjectHandle> loosened_;
     // 서버가 놓은 딸린 것이다. 없어질 때까지 있다. 받은 Actor는 World가 기억한다.
     HashSet<ObjectHandle> releasedCompanions_;
     // NetComponentState::placement다.

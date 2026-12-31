@@ -27,10 +27,10 @@ public:
     // 글자는 그리지 않는다).
     Result<void> Add(TextShaper& shaper, StringView text, float fontSize, ColorRef color, Vec2 at,
                      Vec2 pivot) noexcept;
-    // Add와 같지만 앞의 count개 가운데 하나와 겹치면 놓지 않는다. 구석에서 만나는 두 축의 글자처럼
-    // 먼저 놓은 쪽이 남는다.
-    Result<void> AddUnlessCovered(usize count, TextShaper& shaper, StringView text, float fontSize,
-                                  ColorRef color, Vec2 at, Vec2 pivot) noexcept;
+    // Add와 같지만 앞의 count개 가운데 하나와 겹치거나 상자의 오른쪽이 right를 넘으면 놓지 않는다.
+    // 구석에서 만나는 두 축의 글자처럼 먼저 놓은 쪽이 남고, 화면 끝에서 잘릴 글자는 나오지 않는다.
+    Result<void> AddIfClear(usize count, float right, TextShaper& shaper, StringView text,
+                            float fontSize, ColorRef color, Vec2 at, Vec2 pivot) noexcept;
     // 쓰지 않은 레이블을 버린다.
     void End() noexcept;
 

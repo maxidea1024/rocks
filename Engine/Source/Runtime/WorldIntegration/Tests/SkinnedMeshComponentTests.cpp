@@ -15,7 +15,7 @@ TEST(SkinnedMesh_DefaultsMatchUe) {
     REQUIRE(world.Initialize());
     const ObjectHandle mesh = fixture.AddMesh();
     REQUIRE(!mesh.IsNull());
-    CHECK(world.With<SkeletalMeshComponent>(mesh, [](SkeletalMeshComponent& component) noexcept {
+    const auto checkDefaults = [](SkeletalMeshComponent& component) noexcept {
         CHECK(component.CollisionProfileName() == rocks::StringView("NoCollision"));
         CHECK(component.CanCharacterStepUpOn() == rocks::CanBeCharacterBase::Owner);
         CHECK(component.CastsShadow() && component.UsesAsOccluder());
@@ -49,7 +49,8 @@ TEST(SkinnedMesh_DefaultsMatchUe) {
         CHECK(!component.DisplaysBones());
 #endif
         CHECK(component.Mobility() == rocks::ComponentMobility::Movable);
-    }));
+    };
+    CHECK(world.With<SkeletalMeshComponent>(mesh, checkDefaults));
     REQUIRE(world.Shutdown());
 }
 
@@ -157,21 +158,21 @@ TEST(SkinnedMesh_ReflectionAndSaveRoundTrip) {
     // transformUpdated 사건 CM16a2a·NV2a canEverAffectNavigation·PhysicsModule 9.9.10절
     // alwaysCreatePhysicsState·5.4.1절 접촉 쌍 시작·끝 포함). SkinnedMeshComponent가
     // 32(physicsAssetOverride 포함 — PhysicsModule 9.5절, 에디터 데이터 빌드는 displayBones 하나
-    // 더), SkeletalMeshComponent가 56(38.9절, constraintBroken 이벤트 포함 — PhysicsModule 9.5절,
+    // 더), SkeletalMeshComponent가 57(38.9절, constraintBroken 이벤트 포함 — PhysicsModule 9.5절,
     // 천 칸 11 — ClothSimulation 4.1절, 컴포지션 이벤트 2·slotLayers·스크립트 이벤트
     // 2·rootMotionMode — AnimationComposition 6.9절·7.2절, initialBlendInput —
     // AnimationBlend 6.6절, animationGraph·initialParameters·animationRandomSeed·그래프 이벤트 —
     // AnimationGraph 15장, postProcessGraph·postProcessEnabled·postProcessMaxLod — 같은 문서
-    // 19.9절, scriptAnimationStateChanged — 20.2절)을 더한다. Primitive 굽기
-    // 필드(Docs/Design/Ignis 14.8.1절 IG3a)는 lightmapType 하나와 에디터 데이터 빌드의 EditorOnly
-    // lightBakeSettings다(StaticMeshComponentTests와 같다).
+    // 19.9절, scriptAnimationStateChanged — 20.2절, attributeRootMotion — MotionWarping 4.6절)을
+    // 더한다. Primitive 굽기 필드(Docs/Design/Ignis 14.8.1절 IG3a)는 lightmapType 하나와 에디터
+    // 데이터 빌드의 EditorOnly lightBakeSettings다(StaticMeshComponentTests와 같다).
     constexpr usize SkinnedEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     constexpr usize PrimitiveBakeFields = 1 + (ROCKS_WITH_EDITOR_DATA ? 1 : 0);
     // Component의 편집 전용 이름(componentLabel — Docs/Design/RocksStrata 47장 CT3)이다.
     constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     constexpr usize SkinnedFields =
         93 + PrimitiveBakeFields + ComponentEditorFields + 32 + SkinnedEditorFields;
-    constexpr usize SkeletalFields = SkinnedFields + 56;
+    constexpr usize SkeletalFields = SkinnedFields + 57;
     const Expected expected[] = {
         {rocks::ObjectTypeIdOf<rocks::SkinnedMeshComponent>(),
          rocks::ObjectTypeIdOf<rocks::MeshComponent>(), SkinnedFields, true},
@@ -297,7 +298,7 @@ TEST(SkinnedMesh_BoolSetters) {
     REQUIRE(world.Initialize());
     const ObjectHandle mesh = fixture.AddMesh();
     REQUIRE(!mesh.IsNull());
-    CHECK(world.With<SkeletalMeshComponent>(mesh, [](SkeletalMeshComponent& c) noexcept {
+    const auto changeSettings = [](SkeletalMeshComponent& c) noexcept {
         c.SetSyncAttachParentLod(false);
         c.SetIgnoreLeaderPoseComponentLod(true);
         c.SetSkinWeightProfileOnRenderThread(true);
@@ -330,7 +331,8 @@ TEST(SkinnedMesh_BoolSetters) {
         c.SetDisplayBones(true);
         CHECK(c.DisplaysBones());
 #endif
-    }));
+    };
+    CHECK(world.With<SkeletalMeshComponent>(mesh, changeSettings));
     REQUIRE(world.Shutdown());
 }
 
@@ -358,7 +360,7 @@ TEST(SkinnedMesh_SharedLoadCopy) {
     CHECK(shared.generation != 0 && second->generation > shared.generation);
 }
 
-// 38.5절: 메시의 커브 정보도 morph 표시를 더하고, 두 에셋이 같은 이름을 써도 하나다.
+// 38.5절: 메시의 커브 정보도 morph와 머티리얼 표시를 더하고, 두 에셋이 같은 이름을 써도 하나다.
 TEST(SkinnedMesh_MeshCurvesJoinMorphCurves) {
     Fixture fixture;
     REQUIRE(fixture.registered);
@@ -384,6 +386,8 @@ TEST(SkinnedMesh_MeshCurvesJoinMorphCurves) {
     REQUIRE(shared.morphCurves.Size() == 2);
     CHECK(shared.morphCurves[0] == assets.Intern("Smile"));
     CHECK(shared.morphCurves[1] == assets.Intern("Frown"));
+    REQUIRE(!shared.materialCurves.IsEmpty());
+    CHECK(shared.materialCurves[shared.materialCurves.Size() - 1] == assets.Intern("Glow"));
 }
 
 // 38.5절: 쿠킹 LOD가 있는데 bulk를 읽을 패키지가 없으면 렌더 몫만 비우고(Warning) pose 몫은
@@ -821,8 +825,8 @@ TEST(SkinnedMesh_PolyteLod) {
 
 // 38.7절 skinning: 렌더 몫 없음은 아무것도 안 함, 첫 갱신은 이전 = 현재, 첫 frame 두 번째 갱신은
 // 이전 = 다시 쓴 현재, 이어진 frame 두 번째 갱신은 이전 유지, renderStatic은 참조 pose·숨김 무시,
-// LOD 바뀜은 이전 = 현재, Tick이 대기 표지를 두 번 쓴다, morph 가중치는 LOD target 수의 0, 렌더 몫
-// 없는 메시로 바꾸면 이력이 빈다.
+// LOD 바뀜은 새 배치로 옮긴 지난 행렬, Tick이 대기 표지를 두 번 쓴다, morph 가중치는 LOD target
+// 수의 0, 렌더 몫 없는 메시로 바꾸면 이력이 빈다.
 TEST(SkinnedMesh_Skinning) {
     Fixture fixture;
     REQUIRE(fixture.registered);
@@ -885,7 +889,7 @@ TEST(SkinnedMesh_Skinning) {
         c.OnTick(tick);
         CHECK(SameMatrix(history.Current()[1], reference) &&
               SameMatrix(history.Previous()[1], reference));
-        // LOD 바뀜: 배치가 달라 이전 = 현재, morph는 새 LOD target 수.
+        // LOD 바뀜: 지난 행렬을 옮긴다(움직이지 않아 이전 = 현재), morph는 새 LOD target 수.
         REQUIRE(c.SetForcedLodModel(3));
         tick.frameIndex = 15;
         c.OnTick(tick);
@@ -1065,7 +1069,7 @@ TEST(SkinnedMesh_LeaderPose) {
     }));
     CHECK(NearPoint(boundsOf(follower, stretched).boxExtent, 10.0, 40.0, 50.0));
     // LOD: 같은 공유 값은 항등 표, leader가 고른 값을 follower가 따르고 따로 고르지 않는다,
-    // ignoreLeaderPoseComponentLod면 자기 값, follower Tick은 매번 skinning을 쓴다.
+    // ignoreLeaderPoseComponentLod면 자기 값, 바뀐 뒤 follower Tick은 두 번 skinning을 쓴다.
     REQUIRE(world.With<SkeletalMeshComponent>(lodFollower, [&](SkeletalMeshComponent& c) noexcept {
         return c.SetLeaderPoseComponent(lodLeader);
     }));
@@ -1081,7 +1085,14 @@ TEST(SkinnedMesh_LeaderPose) {
         rocks::TickContext tick;
         tick.frameIndex = 5;
         c.OnTick(tick);
-        CHECK(!c.IsSkinningRefreshPending() && c.SkinningHistory().Current().Size() == 2);
+        CHECK(c.IsSkinningRefreshPending() && c.SkinningHistory().Current().Size() == 2);
+        tick.frameIndex = 6;
+        c.OnTick(tick);
+        CHECK(!c.IsSkinningRefreshPending() && c.SkinningFrame() == 6);
+        // leader의 pose가 그대로면 더 쓰지 않는다.
+        tick.frameIndex = 7;
+        c.OnTick(tick);
+        CHECK(c.SkinningFrame() == 6);
     }));
     CHECK(world.With<SkeletalMeshComponent>(
         lodLeader, [&](SkeletalMeshComponent& c) noexcept { (void)c.UpdateLodStatus(); }));

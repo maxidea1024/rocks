@@ -4,7 +4,7 @@
 
 ## 1.1 범위
 
-- **전송.** UDP 소켓, 암호화된 연결, 패킷 번호와 ACK, 신뢰 stream, 조각화, 대역 예산, 경로(직접·홀펀칭·relay).
+- **전송.** UDP 소켓, 암호화된 연결, 패킷 번호와 ACK, 신뢰 stream, 조각화, 대역 예산, 주소 이동.
 - **세션.** 접속 검증과 승인, 플레이어 생성, 월드 전환, 재접속, 종료.
 - **복제.** 복제 객체 등록, schema 생성, 양자화, 변경 통지, 생성·파괴, subobject, 참조, 조건, 휴면.
 - **관심과 대역.** 필터, 관심 격자, 우선순위, 송신 주기 단계, delta 압축.
@@ -12,11 +12,12 @@
 - **예측.** tick 시계 맞추기, 입력 stream, 보정과 재실행, 화면 보간, 되감기 판정, 캐릭터 이동 연동.
 - **진단.** 통계, Trace, 조건 시뮬레이터, 패킷 캡처, 질의 도구, 예측 디버거, 운영 지표, 봇 클라이언트. 다른 장의 자료 구조는 10장이 요구하는 계측 지점을 처음부터 갖는다.
 - **매치메이킹.** 파티, 대기열, 매치 구성, 게임 서버 배정, 보충, 평점, 세션 목록과 그 진단(12·13장). 자체 서버 `NetMatch`.
-- **도구 프로그램.** rendezvous·relay 서버, 매치메이킹 서버, 봇 클라이언트, 캡처 분석·매치 모의 실행 Commandlet.
+- **도구 프로그램.** 매치메이킹 서버, 봇 클라이언트, 캡처 분석·매치 모의 실행 Commandlet.
 
 ## 1.2 범위 밖
 
-- 온라인 서비스 가운데 계정(가입·로그인)·친구·presence·채팅·음성은 provider adapter 자리와 이 문서가 쓰는 접점(신원 확인, 승인 토큰 확인, 세션 광고·조회)만 정한다. 매치메이킹과 세션 목록, ticket 발급은 범위 안이다(12·13장).
+- 온라인 서비스 가운데 계정(가입·로그인)·친구·presence·채팅·음성은 provider adapter 자리와 이 문서가 쓰는 접점(신원 확인, 승인 토큰 확인, 세션 광고·조회)만 정한다. 매치메이킹과 세션 목록은 범위 안이다(12·13장).
+- 게임 서버는 전용 서버뿐이다. 플레이어의 기기가 서버를 맡는 방식(UE listen server, P2P 호스트), 클라이언트끼리의 직접 통신, 홀펀칭과 relay는 하지 않는다(NWD146, 4장).
 - 한 월드를 여러 서버 프로세스로 나누는 구조(UE MultiServer Replication, 원격 객체)는 하지 않는다. `NetObjectId`에 서버 식별자를 더할 여지만 남긴다(6.1절).
 - 일반 물리 body의 예측 재시뮬레이션은 Jolt의 플랫폼 간 결정성을 확인한 뒤의 단계다(9.12절).
 - 사전 학습 압축(패킷 캡처로 만든 사전)은 후속이다(7.8절). 캡처 도구(10.10절)가 선행이다.
@@ -95,7 +96,7 @@ FishNet은 규모 구조(객체마다 연결마다 조건을 평가하는 관심
 있는 것:
 
 - `Crypto/Channel.h`: `NoiseHandshake`(NK), `DatagramSealer`·`DatagramOpener`(64 bit counter, 2048 창), `ChannelServerKey`. 구현과 시험이 끝났다.
-- `GameInstance`의 `NetMode`(Standalone·DedicatedServer·ListenServer·Client)와 `GameplayWorldSubsystem::HasAuthority`. 실행 경로는 Standalone·DedicatedServer만 있다(엔진 런타임 18·20장).
+- `GameInstance`의 `NetMode`(Standalone·DedicatedServer·Client)와 `GameplayWorldSubsystem::HasAuthority`. 실행 경로는 Standalone·DedicatedServer만 있다(엔진 런타임 18·20장).
 - GameDirector·GameState·PlayerState·PlayerController 뼈대(19·20장). 복제는 없다.
 - CharacterMovement의 권한 단독 실행 경로(35장, ERD90). 저장 이동·보정·smoothing은 CR28로 미뤄져 있다.
 - 월드 스트리밍의 서버 방식 `AllCellsWithoutClientOnly`(4.9절).

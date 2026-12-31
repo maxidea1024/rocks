@@ -144,6 +144,12 @@ internal static class FrontEndModelDump
             ["field"] = item.Field,
             ["setter"] = item.Setter,
             ["site"] = Site(item.Site)
+        })]),
+        ["rpcSenders"] = new JsonArray([.. type.RpcSenders.Select(item => (JsonNode)new JsonObject
+        {
+            ["name"] = item.Name,
+            ["rpc"] = item.Rpc,
+            ["site"] = Site(item.Site)
         })])
     };
 

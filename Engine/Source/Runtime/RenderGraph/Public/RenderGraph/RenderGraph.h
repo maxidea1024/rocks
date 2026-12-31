@@ -389,6 +389,17 @@ public:
     // 한 pass가 둘을 읽기와 쓰기로 선언하면 거절되고, ExportTexture도 handle마다 한 번이다.
     Result<GraphTexture> ImportTexture(RenderHandle handle, const char* name,
                                        const GraphImportOptions& options = {}) noexcept;
+    // 렌더 handle이 없는 장치 텍스처를 그래프에 들인다. 장치가 소유하고 빌려주는 텍스처가
+    // 쓴다(Device::AcquirePacedFrame의 표시 텍스처). lease를 얻지 않으므로 Execute가 끝날 때까지
+    // 텍스처가 사는 것은 부른 쪽이 지킨다. 다른 자원은 ImportTexture를 쓴다. ExportTexture는 받지
+    // 않는다(끝 상태는 options.finalAccess로 정한다). 실패: 위 공통 조건, null handle
+    // InvalidArgument, 놓은 텍스처 StaleHandle.
+    //
+    // 사용 예:
+    //   auto pair = device.AcquirePacedFrame(swapChain);
+    //   auto target = graph.ImportDeviceTexture(pair.Value().rendered, "PacedRendered");
+    Result<GraphTexture> ImportDeviceTexture(graphics::TextureHandle texture, const char* name,
+                                             const GraphImportOptions& options = {}) noexcept;
     Result<GraphBuffer> ImportBuffer(RenderHandle handle, const char* name,
                                      const GraphImportOptions& options = {}) noexcept;
     // handle의 장치 자원을 지금 들일 수 있는가다(Ready인가). 들이지 못한 import는 그래프 전체를

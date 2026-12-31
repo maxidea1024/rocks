@@ -87,7 +87,7 @@
 | 보낸 곳 | 요청 | 받을 때 |
 | --- | --- | --- |
 | 게임 네트워킹 11.5절 | 셀이 들어오고 나가는 통지(서버와 클라이언트가 `LevelBlock`에 쓴다). 레벨 listener의 `AdoptionFinished`(새로 더함)와 `Removing`이다(4.10절). 셀마다 복제되는 배치 객체 목록은 거두었다 — 양쪽이 `GetEntityId` 순으로 정렬한다(게임 네트워킹 6.17절) | NW6e 앞 |
-| 게임 네트워킹 NWD3 | listen server 언급 삭제 | 사용자 결정(게임 네트워킹 11.6절 Q2) 뒤 |
+| 게임 네트워킹 NWD3·NWD146 | listen server 언급과 `WorldStreamingMode::AllCells` 삭제 | 반영함(2026-12-29) |
 
 ## 5.5 시험
 
@@ -166,3 +166,5 @@ Actor마다 `SceneComponent`가 둘이다. 메시·물리처럼 편입할 때 �
 - 개정 23(2026-12-24): 셀 본문이 선언한 파생 에셋은 그 셀의 `assets`에 둔다(3.6절 규칙 1 — 지형 TN12b2). 구운 안쪽 레벨의 선언도 나누고, 저장 태그에 없는 선언은 `StaleIndexTags` 경고다. NeverCook 레벨을 굽는 인스턴스는 `NeverCookReferenced` 오류다.
 - 개정 24(2026-12-28): 편집기 카메라가 플레이어 소스를 대신함(2.6.2절, WSD22 — RocksStrata ST10d6).
 - 개정 25(2026-12-28): 에셋의 크기를 읽는 `AssetBoundsReader`를 공개함(2.5.1절 — 가상 텍스처 VT7a).
+- 개정 26(2026-12-30): 전용 서버만 남기는 결정에 맞춰 `WorldStreamingMode::AllCells`를 지움(4.9절, 게임 네트워킹 NWD3·NWD146). 자리에서 셀을 찾는 질의 `IStreamingCellLocator`를 더함(4장, 게임 네트워킹 NW8e3). Pawn이 없는 플레이어는 `StreamingOrigin`의 둘레를 읽음(2.6.3절).
+- 개정 27(2026-12-30): 고른 `StreamingSourceComponent`의 범위를 편집기 화면에 그린다(2.6.4절). 고른 컴포넌트의 선을 그리는 가상 함수를 `SceneComponent`에서 `Component`로 올렸다.

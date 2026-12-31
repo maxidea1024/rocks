@@ -67,6 +67,8 @@ Transform3f ExtractAnimationCompositionRootMotion(
 
 **root 고정.** 움직임을 뽑은 클립의 root를 pose에서 고정하지 않으면 같은 움직임이 두 번 보인다. `None`이 아니면 `rootMotion.enable`을 켠 클립의 root를 고정한다. 단일 클립은 `AnimationCompositionsOnly`에서 움직임을 쓰지 않아도 root를 고정한다. UE의 단일 노드 재생과 같다. UE의 단일 노드는 `NoRootMotionExtraction`에서도 고정하지만 Rocks의 `None`은 단일 클립의 root도 풀어 준다.
 
+메시의 설정 `attributeRootMotion`을 켜면, 활성 컴포지션이 root motion을 재생하지 않는 동안 자세에 든 속성의 움직임이 여기서 정한 움직임을 대신한다([MotionWarping 4.6절](../MotionWarping/04-Integration.ko.md)).
+
 이 장의 "단일 클립"은 단일 재생이 쓰는 클립이나 [애니메이션 블렌드](../AnimationBlend/06-Playback.ko.md)다. 블렌드의 움직임은 표본의 움직임을 가중대로 합친 것이다.
 
 **`Everything`의 가중.** 화면에 보이는 비율대로 섞는다.
@@ -133,6 +135,7 @@ RootMotionMove ConvertRootMotionToWorld(const Transform& component, const Transf
 
 - 충돌을 검사하지 않고 옮긴다. 막혀야 하는 Actor는 Character를 쓰거나, `Discard`로 두고 직접 움직인다.
 - root 컴포넌트가 물리 시뮬레이션 중이면 옮기지 않는다. 옮길 수 없는(`Movable`이 아닌) root면 한 번 Warning을 낸다.
+- 옮기기 전에 `IRootMotionModifier`가 있으면 움직임을 고친다(MotionWarping 4.1절). 옮기지 않는 프레임에는 부르지 않는다.
 - `Actor::ConsumesRootMotion()`이 참이면 옮기지 않는다. 이동 컴포넌트가 있는 `Character`가 참을 돌려준다. 직접 움직임을 가져가는 Actor도 이 함수를 재정의하고 `AdvanceRootMotion`을 부른다.
 
 ## 8.4 전용 서버
@@ -225,6 +228,10 @@ struct AnimationCompositionRootMotionSource {
 
 // SkeletalMeshComponent: 마지막으로 내놓은 움직임이 나온 재생이다.
 Span<const AnimationCompositionRootMotionSource> RootMotionSources() const noexcept;
+// 목록을 내놓을 때마다 바뀐다.
+uint64 RootMotionSourcesSerial() const noexcept;
+// 스스로 진행한 움직임을 이동이 아직 가져가지 않았다. 그 항목은 아직 보이지 않는다.
+bool HasPendingRootMotion() const noexcept;
 ```
 
 - "내놓은 움직임"은 `AdvanceRootMotion`이 돌려준 값이다. 메시가 스스로 옮기는 프레임(8.3.3절)에는 옮기는 데 쓰는 값이다. 서버가 옮기는 Actor나 물리로 움직이는 root처럼 옮기지 못해 버린 값도 목록에는 있다. 움직임을 내놓지 않았으면 목록도 비어 있다. 내놓은 값이 항등인 것은 다르다. root motion이 있는 재생의 위치가 움직였으면, 제자리에서 손만 뻗는 부분처럼 이동이 0이어도 항목과 `ranges`가 있다. 구간이 그런 부분에서 끝나면 남은 거리를 거기서 마저 옮겨야 하기 때문이다.
@@ -237,6 +244,7 @@ Span<const AnimationCompositionRootMotionSource> RootMotionSources() const noexc
 - 진행하는 동안 처리기가 컴포넌트의 등록을 해제했으면, 그때까지의 움직임을 돌려주더라도 목록은 비어 있다. 처리기 안의 파괴는 프레임 끝으로 미뤄지므로 보통은 생기지 않는 일이고, 놓은 자료를 가리키지 않게 막아 둔 것이다.
 - 목록과 `ranges`는 컴포넌트가 갖는다(`AnimationCompositionRootMotionSourceList`). 다음에 시간을 진행하거나, leader를 따르거나, 등록을 해제할 때까지 유효하다. 재생을 정지하거나 새로 시작하는 것만으로는 바뀌지 않는다. `data`와 `binding`은 소유 참조라 끝난 재생이 지워진 뒤에도 남는다.
 - 범위나 항목을 담을 메모리를 얻지 못하면 그 재생은 그 진행에서 움직임을 내지 않고 Warning을 남긴다. 시간과 이벤트는 그대로 흐른다. 움직임만 내고 목록에서 빼면 고쳐야 할 움직임이 그대로 나간다.
+- `RootMotionSourcesSerial`은 이미 반영한 목록인지 가리는 번호다. Motion Warping은 움직임을 고칠 때와 자기 Tick에서 목록을 두 번 볼 수 있다. 목록을 비우거나 앞선 진행을 이어받는 Tick에서는 바뀌지 않는다.
 - 움직임이 없는 재생에는 비용이 없다. 버퍼는 계속 쓰므로 재생 수와 범위 수가 늘 때만 할당한다.
 
 ## 8.7 한 순간의 본 변환
@@ -279,5 +287,6 @@ InstancedStruct<ClipEventSettings> settings;
 - **복사.** `InstancedStruct`는 이동 전용이라 `ClipEvent`도 이동 전용이 된다. 깊은 복사는 `Result<ClipEvent> CloneClipEvent(const ClipEvent&, Allocator&)`가 한다. 목록은 `CopyClipEvents`가 뒤에 덧붙이고, 새 값은 받는 배열의 할당기로 만든다. 재생 자료를 만드는 곳과 편집 초안(`AnimationEventDraft`, `AnimationCompositionDraft`)이 이것을 쓴다. 임포트와 정렬은 옮긴다. 그래서 초안의 `SetEvent`도 메모리가 모자라 실패할 수 있고, 그때 초안은 그대로다. 편집 초안의 되돌리기와 붙여넣기도 설정을 지킨다.
 - **재생 자료의 수명.** 설정은 자기 타입의 등록을 붙잡는다. 설정이 든 재생 자료가 남아 있으면 그 타입을 가진 플러그인은 내릴 수 없다(`Busy`). 재생 자료는 만든 `TypeRegistry`보다 먼저 사라져야 한다. 지금도 World와 컴포넌트가 갖고 있어 이 순서를 지킨다. 재생 자료를 마지막으로 놓는 스레드가 소유 스레드가 아니어도 된다. `TypeRegistry`는 등록을 붙잡고 놓는 것을 잠금 안에서 센다.
 - **모르는 타입.** 저장된 설정의 타입이 등록되어 있지 않으면 에셋의 로드가 실패한다. 설정만 버리고 재생하면 목표에 닿지 않는 애니메이션이 조용히 나온다.
+- **규칙.** 설정의 값이 맞는지는 그 타입을 가진 모듈이 안다. 모듈은 시작할 때 `RegisterClipEventSettingsRule(type, rule)`로 규칙 함수를 넣고, 끝날 때 뺀다. 표는 프로세스에 하나이고 파생 타입에도 쓴다. 클립과 컴포지션의 검증이 이 표를 보며, 어기면 `ClipIssue::EventSettings`와 어긴 규칙의 영어 문장(`settingsIssue`)을 알린다. 그래서 컴포지션은 쿠킹과 로드에서, 클립은 임포트와 쿠킹에서 거부되고, 편집기의 문제 목록(13.6절)에도 문장을 보여 줄 수 있다. 저장은 막지 않는다(ACD8). 규칙 함수는 스켈레톤을 받는다. 클립의 검증은 스켈레톤 없이 하므로 본 이름은 쿠킹이 `ValidateClipEventSettings`로 더 본다. 쿠킹은 어긴 문장을 로그에 남긴다. 규칙을 바꾸면 클립과 컴포지션 쿠킹 처리기의 버전도 올린다.
 - **빠른 확인.** `AnimationCompositionData`와 `AnimationClipData`는 `hasEventSettings`를 갖는다. 설정이 없는 재생에서 구간을 찾으려고 이벤트를 훑지 않게 한다. 컴포지션의 값은 자체 이벤트만 센다.
 - **임포트.** UE notify의 속성은 지금처럼 버리고 `EventPropertiesDropped`로 알린다. 종류마다 옮기는 것은 그 기능의 단계에서 한다. 다시 임포트할 때 Rocks에서 넣은 설정은 이벤트의 다른 편집 값과 같은 규칙으로 지키거나 바꾼다.

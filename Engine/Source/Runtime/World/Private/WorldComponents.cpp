@@ -89,6 +89,17 @@ Result<void> CheckRulePair(const RuleCandidate& added, const RuleCandidate& exis
     return Result<void>::Success();
 }
 
+// names에 name이 있는지다(ASCII 대소문자 무시).
+bool ContainsName(Span<const String> names, StringView name) noexcept {
+    for (const String& other : names) {
+        if (EqualsIgnoringAsciiCase(other.View(), name)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 // required 칸이 하나라도 남았으면 DependencyFailed다.
 Result<void> CheckMissing(const bool* missing, usize count) noexcept {
     for (usize index = 0; index < count; ++index) {
@@ -980,7 +991,7 @@ Result<void> World::RecordComponent(ObjectHandle actor, ObjectHandle component) 
     ComponentRecord entry;
     entry.component = component;
     entry.actor = actor;
-    entry.netClass = HasOwnNetFields(component, false);
+    entry.netClass = HasOwnNetMembers(component, false);
     auto indexed = componentRecords_.Insert(component.slot, entry);
     if (!indexed) {
         return Result<void>::Failure(indexed.Error());
@@ -1416,8 +1427,8 @@ void World::LinkAttachment(ObjectHandle child, ObjectHandle parent) noexcept {
     UpdateAttachmentTicks(child, ObjectHandle{}, parent);
 }
 
-Result<usize> World::ComposeComponentName(ObjectHandle actor, TypeId type,
-                                          Span<char> out) noexcept {
+Result<usize> World::ComposeComponentName(ObjectHandle actor, TypeId type, Span<char> out,
+                                          Span<const String> used) noexcept {
     if (out.Size() < MaxNameComponentBytes) {
         return Result<usize>::Failure(ErrorCode::InvalidArgument);
     }
@@ -1486,7 +1497,12 @@ Result<usize> World::ComposeComponentName(ObjectHandle actor, TypeId type,
             out[length++] = digits[index - 1];
         }
 
-        auto taken = objects_.IsNameTaken(Access(), actor, StringView(out.Data(), length));
+        const StringView made(out.Data(), length);
+        if (ContainsName(used, made)) {
+            continue;
+        }
+
+        auto taken = objects_.IsNameTaken(Access(), actor, made);
         if (!taken) {
             return Result<usize>::Failure(taken.Error());
         }

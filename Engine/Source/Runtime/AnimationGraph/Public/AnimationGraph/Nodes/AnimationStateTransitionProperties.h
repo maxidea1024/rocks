@@ -35,31 +35,39 @@ struct AnimationStateTransitionProperties {
     Name requiredSyncGroup;
 
     // 재생이 끝날 때 저절로 전이한다. 켜면 조건 그래프를 보지 않는다.
-    ROCKS_PROPERTY(Edit, Category = "Automatic", DisplayName = "Automatic Rule")
+    ROCKS_PROPERTY(Edit, Category = "Transition", DisplayName = "Automatic Rule")
     bool automatic = false;
     // 재생이 끝나기 몇 초 전에 전이하는지다. 음수면 섞는 시간이다.
-    ROCKS_PROPERTY(Edit, Category = "Automatic", DisplayName = "Trigger Time", Units = "Seconds")
+    ROCKS_PROPERTY(Edit, Category = "Transition", DisplayName = "Trigger Time", Units = "Seconds",
+                   ShowIf = "automatic")
     float automaticTriggerTime = -1.0f;
 
-    ROCKS_PROPERTY(Edit, Category = "Blend")
+    ROCKS_PROPERTY(Edit, Category = "Transition", DisplayName = "Blend Logic")
     AnimationTransitionMode mode = AnimationTransitionMode::Standard;
     // 섞는 시간(초)이다.
-    ROCKS_PROPERTY(Edit, Category = "Blend", Min = 0, Units = "Seconds") float duration = 0.2f;
+    ROCKS_PROPERTY(Edit, Category = "Blend Settings", Min = 0, Units = "Seconds")
+    float duration = 0.2f;
     // Inertial이면 쓰지 않는다. Custom이면 전이 그래프가 TransitionAlpha로 읽는다.
-    ROCKS_PROPERTY(Edit, Category = "Blend") BlendEasing easing = BlendEasing::Hermite;
+    ROCKS_PROPERTY(Edit, Category = "Blend Settings",
+                   ShowIf = "mode != AnimationTransitionMode::Inertial")
+    BlendEasing easing = BlendEasing::Hermite;
     // FloatCurveAsset의 id다. easing이 Custom일 때만 쓴다.
-    ROCKS_PROPERTY(Edit, Category = "Blend", DisplayName = "Custom Blend Curve",
+    ROCKS_PROPERTY(Edit, Category = "Blend Settings", DisplayName = "Custom Blend Curve",
                    AllowedTypes = "rocks::FloatCurveAsset",
-                   ShowIf = "easing == BlendEasing::Custom")
+                   ShowIf = "mode != AnimationTransitionMode::Inertial && "
+                            "easing == BlendEasing::Custom")
     AssetId customCurve{};
     // 스켈레톤의 본별 블렌드 프로필이다. 본마다 섞는 속도나 가중이 달라진다. 비우면 모두 같다.
     // Custom이면 쓰지 않는다.
-    ROCKS_PROPERTY(Edit, Category = "Blend", DisplayName = "Blend Profile") Name boneProfile;
+    ROCKS_PROPERTY(Edit, Category = "Blend Settings", DisplayName = "Blend Profile",
+                   ShowIf = "mode != AnimationTransitionMode::Custom")
+    Name boneProfile;
 
     // 컴포넌트의 이벤트로 나가는 이름이다. 비우면 내지 않는다.
-    ROCKS_PROPERTY(Edit, Category = "Events", DisplayName = "Started Event") Name startedEvent;
-    ROCKS_PROPERTY(Edit, Category = "Events", DisplayName = "Ended Event") Name endedEvent;
-    ROCKS_PROPERTY(Edit, Category = "Events", DisplayName = "Interrupted Event")
+    ROCKS_PROPERTY(Edit, Category = "Notifications", DisplayName = "Started Event")
+    Name startedEvent;
+    ROCKS_PROPERTY(Edit, Category = "Notifications", DisplayName = "Ended Event") Name endedEvent;
+    ROCKS_PROPERTY(Edit, Category = "Notifications", DisplayName = "Interrupted Event")
     Name interruptedEvent;
 };
 

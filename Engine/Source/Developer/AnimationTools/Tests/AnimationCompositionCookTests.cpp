@@ -4,6 +4,7 @@
 #include <AnimationTools/AnimationClipCook.h>
 #include <AnimationTools/AnimationCompositionCook.h>
 #include <AnimationTools/AnimationNameEditing.h>
+#include <AnimationTools/AnimationSlotTag.h>
 #include <AnimationTools/AnimationTypeHooks.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <AssetRuntime/PackageWriter.h>
@@ -84,7 +85,9 @@ TEST(AnimationCompositionCook_CookedPackage) {
     CookedFile curve(allocator);
     CookedFile composition(allocator);
 #if ROCKS_WITH_EDITOR_DATA
-    // 편집기에서만 쓰는 연결 방법은 쿠킹 결과에 남지 않는다.
+    // 편집기에서만 쓰는 연결 방법과 미리 보기 메시는 쿠킹 결과에 남지 않는다.
+    constexpr uint64 PreviewMeshId = 0x8106;
+    REQUIRE(scene.Value()->previewMesh.TryAssign(asset_test::FixedId(PreviewMeshId), StringView()));
     scene.Value()->sections[1].linkMethod = AnimationLinkMethod::Proportional;
     scene.Value()->sections[1].linkSlot = scene.N("UpperBody");
     scene.Value()->events[0].linkMethod = AnimationLinkMethod::Relative;
@@ -122,6 +125,7 @@ TEST(AnimationCompositionCook_CookedPackage) {
     CHECK(loaded->events[0].settings.IsEmpty() &&
           event_settings_test::HasAim(loaded->events[1].settings, scene.N("Door")));
 #if ROCKS_WITH_EDITOR_DATA
+    CHECK(loaded->previewMesh.IsNull());
     CHECK(loaded->sections[1].name == scene.N("Loop") &&
           loaded->sections[1].linkMethod == AnimationLinkMethod::Absolute &&
           loaded->sections[1].linkSlot.IsNone());
@@ -166,6 +170,33 @@ TEST(AnimationCompositionCook_Failures) {
     CHECK(missing.failure.code == AssetDiagnosticCode::MissingDependency);
 }
 
+// 이벤트의 설정이 규칙을 어기면 쿠킹하지 않는다. 스켈레톤의 본까지 본다(8.8절).
+TEST(AnimationCompositionCook_EventSettingsRule) {
+    CookFixture fixture;
+    REQUIRE(fixture.ready);
+    CompositionScene& scene = fixture.scene;
+    Allocator& allocator = fixture.env.allocator;
+    REQUIRE(event_settings_test::RegisterSettings(fixture.env.modules) &&
+            event_settings_test::AddAim(fixture.env.types, fixture.env.source->ObjectAllocator(),
+                                        scene.Value()->events[1], scene.N("nowhere")));
+    const event_settings_test::RuleScope rule(TypeIdOf<event_settings_test::AimEventSettings>(),
+                                              &event_settings_test::CheckAim);
+    REQUIRE(rule.added);
+    CookedFile rejected(allocator);
+    CHECK(fixture.Cook(fixture.processor, scene.composition, CompositionPackageId, rejected)
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(rejected.failure.code == AssetDiagnosticCode::InvalidAnimationComposition &&
+          rejected.failure.detail == 1 &&
+          rejected.failure.asset == asset_test::FixedId(CompositionPackageId));
+    CHECK(rejected.sink.Bytes().IsEmpty());
+
+    scene.Value()->events[1].settings.Get<event_settings_test::AimEventSettings>()->target =
+        scene.N("spine");
+    CookedFile accepted(allocator);
+    CHECK(fixture.Cook(fixture.processor, scene.composition, CompositionPackageId, accepted));
+    CHECK(!accepted.sink.Bytes().IsEmpty());
+}
+
 // 커브와 이벤트의 이름이 태그가 된다. 가리키는 커브가 없는 timeStretchCurve도 커브로 센다.
 TEST(AnimationCompositionCook_TagsNames) {
     CookFixture fixture;
@@ -188,11 +219,22 @@ TEST(AnimationCompositionCook_TagsNames) {
     REQUIRE(table.CollectTags(registry, registry.OwnerAccess(), fixture.scene.composition.object,
                               GeneratedType<AnimationComposition>::Id(),
                               asset_test::FixedId(CompositionPackageId), sink));
-    REQUIRE(sink.Tags().Size() == 3u);
+    REQUIRE(sink.Tags().Size() == 3u + value.slotTracks.Size());
     CHECK(sink.Tags()[0].key.View() == AnimationNameTagKey(AnimationNameKind::Curve) &&
           sink.Tags()[0].value.View() == "Smile" && sink.Tags()[1].value.View() == "Stretch");
     CHECK(sink.Tags()[2].key.View() == AnimationNameTagKey(AnimationNameKind::Notify) &&
           sink.Tags()[2].value.View() == "Hit");
+    CHECK(value.slotTracks.Size() > 0 && sink.Tags()[3].key.View() == AnimationSlotTagKey);
+
+    // 쓰는 슬롯이 없어도 태그가 남는다.
+    value.slotTracks.Clear();
+    AssetTagSink empty(fixture.env.allocator);
+    REQUIRE(table.CollectTags(registry, registry.OwnerAccess(), fixture.scene.composition.object,
+                              GeneratedType<AnimationComposition>::Id(),
+                              asset_test::FixedId(CompositionPackageId), empty));
+    REQUIRE(empty.Tags().Size() == 4u);
+    CHECK(empty.Tags()[3].key.View() == AnimationSlotTagKey &&
+          empty.Tags()[3].value.View() == NoAnimationSlotTagValue);
     tokens.Clear();
 }
 

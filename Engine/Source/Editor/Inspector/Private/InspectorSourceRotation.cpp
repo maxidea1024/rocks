@@ -34,9 +34,15 @@ double& RotationAxisAngle(Rotator<double>& rotator, InspectorRotationAxis axis) 
     return rotator.yaw;
 }
 
-// 여러 대상의 축 각을 같다고 볼 차이(도)다 — quaternion → Euler 왕복 오차(같은 축 각의 대상끼리도
+// 축 각을 같다고 볼 차이(도)다 — quaternion → Euler 왕복 오차(같은 축 각의 대상끼리도
 // 다른 축이 다르면 끝자리가 흔들린다)를 넘는 차이만 다름이다.
 constexpr double RotationAxisSameDegrees = 1e-6;
+
+// 두 축 각이 왕복 오차 안에서 같은지다. 이미 그 각인 대상을 거르는 데도 쓴다(정확히 비교하면 끝자리
+// 오차만으로 빈 undo가 남고, 그 오차는 플랫폼 수학 함수마다 다르다).
+bool IsSameAxisAngle(double a, double b) noexcept {
+    return math::Abs(a - b) <= RotationAxisSameDegrees;
+}
 
 bool IsRotationAxis(InspectorRotationAxis axis) noexcept {
     return axis == InspectorRotationAxis::Roll || axis == InspectorRotationAxis::Pitch ||
@@ -163,8 +169,7 @@ InspectorSource::ReadRotationAxes(uint64 key,
         const double angle = RotationAxisAngle(first, axis);
         bool same = true;
         for (Rotator<double> rotation : rotations) {
-            same = same &&
-                   math::Abs(RotationAxisAngle(rotation, axis) - angle) <= RotationAxisSameDegrees;
+            same = same && IsSameAxisAngle(RotationAxisAngle(rotation, axis), angle);
         }
 
         if (same) {
@@ -194,7 +199,7 @@ Result<CommandResult> InspectorSource::WriteRotations(const RotationRow& row, ui
     for (usize index = 0; index < targets.Size(); ++index) {
         Rotator<double> rotator = starts[index];
         double& angle = RotationAxisAngle(rotator, axis);
-        if (skipSame && angle == degrees) {
+        if (skipSame && IsSameAxisAngle(angle, degrees)) {
             continue;
         }
 
@@ -246,7 +251,7 @@ Result<CommandResult> InspectorSource::SetRotationAxis(uint64 key, InspectorRota
     // 모든 대상이 이미 그 각이면 명령을 부르지 않는다(빈 undo를 남기지 않는다 — WriteField와 같다).
     bool changes = false;
     for (Rotator<double>& start : starts) {
-        changes = changes || RotationAxisAngle(start, axis) != degrees;
+        changes = changes || !IsSameAxisAngle(RotationAxisAngle(start, axis), degrees);
     }
 
     if (!changes) {
@@ -343,7 +348,7 @@ Result<CommandResult> InspectorSource::StepRotationDrag(uint64 key, InspectorRot
     if (commit) {
         bool moved = false;
         for (Rotator<double>& start : rotationStarts_) {
-            moved = moved || RotationAxisAngle(start, axis) != degrees;
+            moved = moved || !IsSameAxisAngle(RotationAxisAngle(start, axis), degrees);
         }
 
         if (!moved) {

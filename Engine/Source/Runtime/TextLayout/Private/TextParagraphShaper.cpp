@@ -2,6 +2,7 @@
 #include "ShapeDirectionalRun.h"
 
 #include <TextLayout/LineBreaks.h>
+#include <TextLayout/LostFaceRetry.h>
 #include <TextLayout/TextParagraphShaper.h>
 #include <TextLayout/Utf8.h>
 #include <TextLayout/Whitespace.h>
@@ -16,20 +17,7 @@ constexpr usize ParagraphObjectBytes = 3;
 // 짝·홀 두 수준만 쓰는 BiDi 수준이다(27.6절): RTL 글자, RTL 문단 안의 LTR 글자.
 constexpr uint8 RightToLeftLevel = 1;
 constexpr uint8 LeftToRightInRightToLeftLevel = 2;
-// 글꼴 metrics를 고를 때 쓰는 글자다(라틴 대문자 — DemoText와 같다).
-constexpr uint32 ParagraphMetricsCodePoint = 'A';
 constexpr char ParagraphLineFeed = '\n';
-
-Result<FontMetrics> MetricsOf(ResolvedCompositeFont& font, StringView typeface, float size,
-                              float scale) noexcept {
-    const FontSelection selection =
-        font.Select(ParagraphMetricsCodePoint, typeface, {}, FontFallback::None);
-    if (selection.face == nullptr) {
-        return Result<FontMetrics>::Failure(ErrorCode::NotFound);
-    }
-
-    return selection.face->Metrics(size, scale);
-}
 
 // 오름차순 경계 목록에 offset이 있는지다.
 bool HasBoundary(Span<const usize> sorted, usize offset) noexcept {
@@ -70,7 +58,8 @@ bool IsObjectText(StringView utf8, usize start, usize end) noexcept {
            codePoint == ParagraphObjectCodePoint;
 }
 
-Result<void> ValidateRuns(StringView utf8, Span<const ParagraphRun> runs) noexcept {
+Result<void> ValidateRuns(const FontFaceCache& faces, StringView utf8,
+                          Span<const ParagraphRun> runs) noexcept {
     usize previous = 0;
     for (const ParagraphRun& run : runs) {
         if (run.byteEnd <= previous || run.byteEnd > utf8.ByteCount()) {
@@ -85,6 +74,9 @@ Result<void> ValidateRuns(StringView utf8, Span<const ParagraphRun> runs) noexce
             }
         } else if (!(run.size > 0.0f) || !math::IsFinite(run.size)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
+        } else if (run.font != nullptr && &run.font->Faces() != &faces) {
+            // face 번호와 "잃은 face 다시 하기"가 cache 단위라 섞을 수 없다.
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
         previous = run.byteEnd;
@@ -94,9 +86,13 @@ Result<void> ValidateRuns(StringView utf8, Span<const ParagraphRun> runs) noexce
                                         : Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 
-} // namespace
+// 글자 run을 셰이핑할 조합 글꼴이다.
+ResolvedCompositeFont& RunFont(ResolvedCompositeFont& paragraph, const ParagraphRun& run) noexcept {
+    return run.font != nullptr ? *run.font : paragraph;
+}
 
-Result<void> ShapeParagraphRuns(TextBackend& backend, ResolvedCompositeFont& font, StringView utf8,
+// 문단을 한 번 셰이핑한다. 실패하면 out에 일부만 있을 수 있다.
+Result<void> ShapeParagraphOnce(TextBackend& backend, ResolvedCompositeFont& font, StringView utf8,
                                 Span<const ParagraphRun> runs,
                                 const ParagraphShapingOptions& options,
                                 ShapedParagraph& out) noexcept {
@@ -108,11 +104,11 @@ Result<void> ShapeParagraphRuns(TextBackend& backend, ResolvedCompositeFont& fon
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (auto valid = ValidateRuns(utf8, runs); !valid) {
+    if (auto valid = ValidateRuns(font.Faces(), utf8, runs); !valid) {
         return valid;
     }
 
-    auto paragraph = MetricsOf(font, options.defaultTypeface, options.defaultSize, options.scale);
+    auto paragraph = font.LineMetrics(options.defaultTypeface, options.defaultSize, options.scale);
     if (!paragraph) {
         return Result<void>::Failure(paragraph.Error());
     }
@@ -121,7 +117,7 @@ Result<void> ShapeParagraphRuns(TextBackend& backend, ResolvedCompositeFont& fon
     for (const ParagraphRun& run : runs) {
         FontMetrics metrics{};
         if (!run.object) {
-            auto made = MetricsOf(font, run.typeface, run.size, options.scale);
+            auto made = RunFont(font, run).LineMetrics(run.typeface, run.size, options.scale);
             if (!made) {
                 return Result<void>::Failure(made.Error());
             }
@@ -325,9 +321,9 @@ Result<void> ShapeParagraphRuns(TextBackend& backend, ResolvedCompositeFont& fon
             shape.method = options.method;
             shape.letterSpacing = run.letterSpacing;
             shaped.Clear();
-            if (auto made = detail::ShapeDirectionalRun(backend, font, utf8, segmentStart,
-                                                        segmentEnd, rightToLeft, graphemes.View(),
-                                                        shape, culture, true, shaped);
+            if (auto made = detail::ShapeDirectionalRun(
+                    backend, RunFont(font, run), utf8, segmentStart, segmentEnd, rightToLeft,
+                    graphemes.View(), shape, culture, true, shaped);
                 !made) {
                 return made;
             }
@@ -383,6 +379,18 @@ Result<void> ShapeParagraphRuns(TextBackend& backend, ResolvedCompositeFont& fon
 
     out.glyphs = Move(ordered);
     return Result<void>::Success();
+}
+
+} // namespace
+
+Result<void> ShapeParagraphRuns(TextBackend& backend, ResolvedCompositeFont& font, StringView utf8,
+                                Span<const ParagraphRun> runs,
+                                const ParagraphShapingOptions& options,
+                                ShapedParagraph& out) noexcept {
+    // 셰이핑 도중에 face를 잃으면 줄 metric과 고른 face가 모두 달라지므로 문단 처음부터 다시 한다.
+    return RetryLostFaces(font.Faces(), [&]() noexcept -> Result<void> {
+        return ShapeParagraphOnce(backend, font, utf8, runs, options, out);
+    });
 }
 
 } // namespace rocks::text

@@ -31,6 +31,8 @@
 
 namespace rocks {
 
+class AnimationAttributeBlendModeTable;
+class PoseChannels;
 class RequiredBones;
 class RootMotionAccumulator;
 class SkeletalMeshComponent;
@@ -88,6 +90,9 @@ public:
     Result<void> CopyLinkOverrides(AnimationCompositionHandle handle,
                                    Array<AnimationCompositionLink>& out) const noexcept;
     AnimationCompositionHandle Active(Name slotGroup) const noexcept;
+    // 로드한 컴포지션의 자료다. 오류: 로드하는 중 NotReady, 항목이 없음 NotFound, 클립의 항목
+    // TypeMismatch.
+    Result<SharedPtr<const AnimationCompositionShared>> Loaded(AssetId asset) const noexcept;
     // 끝나지 않은 재생을 시작한 순서로, 이어서 로드를 기다리는 재생을 요청한 순서로 out에 담는다.
     // out은 시작할 때 비운다. 오류: 할당 실패.
     Result<void> CollectHandles(Array<AnimationCompositionHandle>& out) const noexcept;
@@ -166,20 +171,22 @@ public:
                                   RootMotionAccumulator& motion) noexcept;
 
     // EvaluateLayers를 준비하고, 재생이 바탕을 모두 가려 바탕을 계산하지 않아도 되는지 돌려준다.
-    // 참이면 EvaluateLayers는 local과 curves의 앞선 내용을 쓰지 않는다. 오류: 할당 실패.
+    // 참이면 부르는 쪽이 channels를 비우고 EvaluateLayers를 부른다. 오류: 할당 실패.
     //
     // 계약: mesh는 지금 메시 사본이다.
     Result<bool> PrepareLayers(const SkeletalMeshComponent& owner,
                                const SkinnedMeshShared& mesh) noexcept;
-    // 진행 중인 재생을 슬롯 레이어 순서로 local과 curves에 덮는다(7.2절). 오류: 할당 실패. 그때
-    // local과 curves는 끝난 레이어까지의 결과다. PrepareLayers가 참이었으면 정해지지 않으므로
-    // 부르는 쪽이 바탕을 계산한다.
+    // 진행 중인 재생을 슬롯 레이어 순서로 local과 channels에 덮는다(7.2절). attributeModes는 속성을
+    // 섞는 방식이고 nullptr이면 모두 Blend다. 오류: 할당 실패. 그때 local과 channels는 끝난
+    // 레이어까지의 결과다. PrepareLayers가 참이었으면 정해지지 않으므로 부르는 쪽이 바탕을
+    // 계산한다.
     //
     // 계약: 바로 앞에서 PrepareLayers가 성공했다. mesh는 지금 메시 사본이고 local의 길이는 그 본
     // 수다.
     Result<void> EvaluateLayers(const SkeletalMeshComponent& owner, const SkinnedMeshShared& mesh,
-                                const RequiredBones& required, Span<Transform3f> local,
-                                CurveSet& curves) noexcept;
+                                const RequiredBones& required,
+                                const AnimationAttributeBlendModeTable* attributeModes,
+                                Span<Transform3f> local, PoseChannels& channels) noexcept;
 
     // 그래프의 슬롯에 보이는 재생의 마지막 Advance 움직임을 motion에 섞는다. shares는 그래프의
     // 슬롯이 결과에서 차지하는 비율이다(AnimationGraph 15.9절). 오류: 할당 실패. 그때 motion은
@@ -214,6 +221,10 @@ public:
     void CheckPlayingSlots(SkeletalMeshComponent& owner) noexcept;
 
 private:
+    // 컴포지션을 pose에 덮을 레이어다. 미리 보기 슬롯이 있으면 그것 하나다.
+    static Span<const AnimationSlotLayer>
+    ShownSlotLayers(const SkeletalMeshComponent& owner) noexcept;
+
     // 항목이 가리키는 에셋의 종류다.
     enum class AssetKind : uint8 {
         Composition,

@@ -12,7 +12,8 @@
 //     95447c75a7e54f7f9900f696ca96881aa2f6fab26d3c1f897f5f3c2a21e876fb
 //   cldr-core/supplemental/parentLocales.json
 //     e6d0da73b9e49dec3d9b94ed0bc16e7704b2efb769b7094c9c238cd654afb191
-//   cldr-numbers-full/main/*/{currencies,numbers}.json (856 files; SHA-256 of the sorted "name hash" lines)
+//   cldr-numbers-full/main/*/{currencies,numbers}.json (856 files; SHA-256 of the sorted "name
+//   hash" lines)
 //     908be72f247eb5dddf0ab29caaa5d3a2b7cec84df17fd7db906dfbd4b6b30630
 // Currency profiles 268 for 417 keys, 6120 currency entries, 32 formats.
 #pragma once

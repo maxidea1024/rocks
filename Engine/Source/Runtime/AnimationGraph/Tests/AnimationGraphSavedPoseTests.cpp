@@ -41,7 +41,7 @@ TEST(AnimationGraphSavedPose_ReadersDoNotDisturbEachOther) {
     REQUIRE(scene.Start());
     // (4 + (4 + 10) / 2) / 2이다.
     CHECK(Near(scene.Slide(0.1), 5.5f, PlayTolerance));
-    CHECK(Near(scene.poseCurves.Get(scene.N("Smile")), 0.75f, PlayTolerance));
+    CHECK(Near(scene.poseChannels.curves.Get(scene.N("Smile")), 0.75f, PlayTolerance));
     CHECK(Near(scene.Slide(0.1), 5.5f, PlayTolerance));
     CHECK(scene.BuffersAreFree());
 }

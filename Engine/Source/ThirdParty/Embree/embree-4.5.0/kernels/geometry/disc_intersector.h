@@ -89,7 +89,7 @@ namespace embree
           Ray& ray,
           RayQueryContext* context,
           const Points* geom,
-          const Precalculations& pre,
+          const Precalculations& pre [[maybe_unused]],
           const Vec4vf<M>& v0i,
           const Epilog& epilog)
       {
@@ -137,7 +137,7 @@ namespace embree
                                           Ray& ray,
                                           RayQueryContext* context,
                                           const Points* geom,
-                                          const Precalculations& pre,
+                                          const Precalculations& pre [[maybe_unused]],
                                           const Vec4vf<M>& v0i,
                                           const Vec3vf<M>& normal,
                                           const Epilog& epilog)
@@ -182,7 +182,7 @@ namespace embree
                                           size_t k,
                                           RayQueryContext* context,
                                           const Points* geom,
-                                          const Precalculations& pre,
+                                          const Precalculations& pre [[maybe_unused]],
                                           const Vec4vf<M>& v0i,
                                           const Epilog& epilog)
       {
@@ -231,7 +231,7 @@ namespace embree
                                           size_t k,
                                           RayQueryContext* context,
                                           const Points* geom,
-                                          const Precalculations& pre,
+                                          const Precalculations& pre [[maybe_unused]],
                                           const Vec4vf<M>& v0i,
                                           const Vec3vf<M>& normal,
                                           const Epilog& epilog)

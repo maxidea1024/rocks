@@ -4,6 +4,7 @@
 #include <AssetDatabase/ProjectPluginMounts.h>
 #include <Core/Build/BuildInfo.h>
 #include <Core/FileError.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Text/Path.h>
 #include <HostConfig/HostSettings.h>
 #include <ModuleLoader/ModuleLoader.h>
@@ -229,12 +230,22 @@ PackageReadOptions IndexReadOptions() noexcept {
     return options;
 }
 
-ScanScheduler::ScanScheduler(Allocator& allocator) noexcept : scheduler_(allocator) {
+namespace {
+
+// scheduler를 min(논리 프로세서 − 1, count, limit)개 worker로 시작한다. 0개이거나 시작하지 못하면
+// 거짓이다.
+bool StartWorkers(WorkerScheduler& scheduler, uint32 count, uint32 limit) noexcept {
     const uint32 processors = platform::LogicalProcessorCount();
-    const uint32 helpers = processors > 1 ? processors - 1 : 0;
     WorkerSchedulerConfig config;
-    config.workerCount = helpers < CommandletScanWorkers ? helpers : CommandletScanWorkers;
-    started_ = config.workerCount != 0 && static_cast<bool>(scheduler_.Start(config));
+    config.workerCount = math::Min(processors > 1 ? processors - 1 : 0, math::Min(count, limit));
+    return config.workerCount != 0 && static_cast<bool>(scheduler.Start(config));
+}
+
+} // namespace
+
+ScanScheduler::ScanScheduler(Allocator& allocator, uint32 workerLimit) noexcept
+    : scheduler_(allocator) {
+    started_ = StartWorkers(scheduler_, CommandletScanWorkers, workerLimit);
 }
 
 ScanScheduler::~ScanScheduler() noexcept {
@@ -243,12 +254,9 @@ ScanScheduler::~ScanScheduler() noexcept {
     }
 }
 
-CookWorkScheduler::CookWorkScheduler(Allocator& allocator) noexcept : scheduler_(allocator) {
-    const uint32 processors = platform::LogicalProcessorCount();
-    const uint32 helpers = processors > 1 ? processors - 1 : 0;
-    WorkerSchedulerConfig config;
-    config.workerCount = helpers < CommandletCookWorkersMax ? helpers : CommandletCookWorkersMax;
-    started_ = config.workerCount != 0 && static_cast<bool>(scheduler_.Start(config));
+CookWorkScheduler::CookWorkScheduler(Allocator& allocator, uint32 workerLimit) noexcept
+    : scheduler_(allocator) {
+    started_ = StartWorkers(scheduler_, CommandletCookWorkersMax, workerLimit);
 }
 
 CookWorkScheduler::~CookWorkScheduler() noexcept {

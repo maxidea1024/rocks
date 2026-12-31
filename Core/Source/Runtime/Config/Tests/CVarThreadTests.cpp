@@ -386,7 +386,8 @@ int CVarDeathProbe(int argc, const char* const* argv) noexcept {
     }
 
     const char* scenario = argv[3];
-    ConfigFixture fixture;
+    // 콘솔 줄을 실행하는 시나리오가 있다. 출시 규칙은 콘솔 입력을 받지 않는다.
+    ConfigFixture fixture(DevelopmentRules());
     if (strcmp(scenario, "unregistered") == 0) {
         static_cast<void>(Orphan.Get());
         return 0;

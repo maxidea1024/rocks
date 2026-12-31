@@ -1,4 +1,5 @@
 #include "AnimationGraphUnit.h"
+#include "AnimationPoseCaptures.h"
 #include "AnimationSyncGroups.h"
 
 #include <AnimationGraph/AnimationGraphInstance.h>
@@ -17,7 +18,7 @@ AnimationGraphInstance::AnimationGraphInstance(Allocator& allocator) noexcept
       clipHits_(allocator), blendHits_(allocator), slotShares_(allocator),
       nextSlotShares_(allocator), inertialRequests_(allocator), buffers_(allocator),
       poseCurves_(allocator), component_(allocator), baseLocal_(allocator), workPose_(allocator),
-      baseCurves_(allocator), retiredLayers_(allocator) {
+      baseChannels_(allocator), attributeBlender_(allocator), retiredLayers_(allocator) {
 }
 
 AnimationGraphInstance::~AnimationGraphInstance() noexcept = default;

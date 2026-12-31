@@ -441,8 +441,10 @@ TEST(WorldScriptStage_RunInDocumentedOrder) {
     REQUIRE(world.Shutdown());
 }
 
-// 네트워크 자리 둘(44.2절 ERD171): 수신은 입력보다도 앞, 송신은 레벨 편입 뒤 맨 끝이다. 고정 스텝
-// 수와 무관하게 프레임에 한 번이고 pause 중과 BeginPlay 전에도 돈다. 수신이 실패해도 뒤 자리는
+// 네트워크 자리 넷(44.2절 ERD171·ERD252): 수신은 입력보다도 앞, 송신은 레벨 편입 뒤 맨 끝, 시작한
+// 뒤(G)는 시작 처리와 첫 Tick 사이다. 셋은 고정 스텝 수와 무관하게 프레임에 한 번이고 pause 중과
+// BeginPlay 전에도 돈다. 스텝 시작(N)은 고정
+// 스텝마다 스크립트의 고정 재개보다도 앞이고, 스텝이 없으면 돌지 않는다. 수신이 실패해도 뒤 자리는
 // 돌고 프레임 결과는 그 실패다. 수신에서 Spawn한 Actor는 같은 프레임에 시작한다.
 TEST(WorldScriptStage_NetworkStagesFrameTheTick) {
     Fixture fixture;
@@ -460,6 +462,39 @@ TEST(WorldScriptStage_NetworkStagesFrameTheTick) {
     char send = 'O';
     REQUIRE(world.SetEngineStage(EngineStage::LevelStreaming, record, &streaming));
     REQUIRE(world.SetEngineStage(EngineStage::NetSend, record, &send));
+    struct StartedSeen {
+        TickPhase phase = TickPhase::Physics;
+        char spawn = '\0';
+        bool fails = false;
+    } started;
+    REQUIRE(world.SetEngineStage(
+        EngineStage::NetStarted,
+        [](World&, const TickContext& context, void* user) noexcept {
+            auto& seen = *static_cast<StartedSeen*>(user);
+            seen.phase = context.phase;
+            Record('G', seen.fails ? 'x' : Mark(context));
+            if (seen.spawn != '\0') {
+                CHECK(!control.fixture->Spawn(seen.spawn).IsNull());
+                seen.spawn = '\0';
+            }
+
+            return seen.fails ? Result<void>::Failure(ErrorCode::Cancelled)
+                              : Result<void>::Success();
+        },
+        &started));
+    struct StepSeen {
+        TickContext context;
+        bool fails = false;
+    } step;
+    REQUIRE(world.SetEngineStage(
+        EngineStage::NetStepBegin,
+        [](World&, const TickContext& context, void* user) noexcept {
+            auto& seen = *static_cast<StepSeen*>(user);
+            seen.context = context;
+            Record('N', seen.fails ? 'x' : Mark(context));
+            return seen.fails ? Result<void>::Failure(ErrorCode::Busy) : Result<void>::Success();
+        },
+        &step));
     TickPhase receivePhase = TickPhase::Physics;
     REQUIRE(world.SetEngineStage(
         EngineStage::NetReceive,
@@ -483,38 +518,118 @@ TEST(WorldScriptStage_NetworkStagesFrameTheTick) {
     // BeginPlay 전.
     ResetLog();
     REQUIRE(world.Tick(Frame));
-    CHECK(LogIs("T!I!X!P!R!E!L!O!"));
-    CHECK(receivePhase == TickPhase::PrePhysics);
+    CHECK(LogIs("T!I!G!N!X!P!R!E!L!O!"));
+    CHECK((receivePhase == TickPhase::PrePhysics && started.phase == TickPhase::PrePhysics));
+    CHECK(step.context.phase == TickPhase::Physics && step.context.deltaSeconds == Frame);
 
     REQUIRE(world.BeginPlay());
     control.spawnOnInput = 'A';
     ResetLog();
     REQUIRE(world.Tick(Frame));
-    CHECK(LogIs("T!I!AsAuX!P!R!AlE!L!O!"));
+    CHECK(LogIs("T!I!AsG!AuN!X!P!R!AlE!L!O!"));
     ResetLog();
     REQUIRE(world.Tick(3.0 * Frame));
-    CHECK(LogIs("T!I!AuX!X!X!P!R!AlE!L!O!"));
+    CHECK(LogIs("T!I!G!AuN!X!N!X!N!X!P!R!AlE!L!O!"));
+    CHECK(step.context.fixedStepIndex == 4 && step.context.fixedStepCount == 3);
     ResetLog();
     REQUIRE(world.Tick(Frame * 0.25));
-    CHECK(LogIs("T!I!AuP!R!AlE!L!O!"));
+    CHECK(LogIs("T!I!G!AuP!R!AlE!L!O!"));
 
     world.SetPaused(true);
     ResetLog();
     REQUIRE(world.Tick(Frame));
-    CHECK(LogIs("TpIpPpRpEpLpOp"));
+    CHECK(LogIs("TpIpGpPpRpEpLpOp"));
     world.SetPaused(false);
 
     // 먼저 난 실패가 결과다(입력의 실패가 덮지 않는다).
     control.failInput = true;
+    started.fails = true;
     ResetLog();
     CHECK(world.Tick(Frame).Error() == ErrorCode::NotReady);
-    CHECK(LogIs("TxIxAuX!P!R!AlE!L!O!"));
+    CHECK(LogIs("TxIxGxAuN!X!P!R!AlE!L!O!"));
     control.failInput = false;
+
+    // 시작한 뒤의 실패도 결과이고 프레임은 그대로 돈다. 여기서 Spawn한 것은 다음 프레임에 시작한다.
+    started.spawn = 'B';
+    ResetLog();
+    CHECK(world.Tick(Frame).Error() == ErrorCode::Cancelled);
+    CHECK(LogIs("T!I!GxAuN!X!P!R!AlE!L!O!"));
+    started.fails = false;
+    ResetLog();
+    REQUIRE(world.Tick(Frame * 0.25));
+    CHECK(LogIs("T!I!BsG!AuBuP!R!AlBlE!L!O!"));
+
+    // 스텝 시작이 실패해도 그 스텝은 그대로 돈다.
+    step.fails = true;
+    ResetLog();
+    CHECK(world.Tick(Frame).Error() == ErrorCode::Busy);
+    CHECK(LogIs("T!I!G!AuBuNxX!P!R!AlBlE!L!O!"));
+    step.fails = false;
 
     String text(fixture.allocator);
     REQUIRE(world.DumpTickGraph(text));
     CHECK(Has(text, "[engine stage NetReceive before script input registered]"));
     CHECK(Has(text, "[engine stage NetSend after level streaming registered]"));
+    CHECK(Has(text, "[engine stage NetStepBegin first in each fixed step registered]"));
+    CHECK(Has(text, "[engine stage NetStarted right after starts registered]"));
+    REQUIRE(world.Shutdown());
+}
+
+// 시작을 기다리는 것은 곧 시작할 것뿐이다. 꺼진 채 시작 처리를 지난 것을 기다리면 끝없이 기다린다.
+TEST(WorldScriptStage_OnlyStartingObjectsWaitToStart) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    CHECK(!world.WaitsToStart({}));
+    const auto setActor = [&](ObjectHandle actor, bool enabled) noexcept {
+        CHECK(world.With<StageActor>(
+            actor, [&](StageActor& value) noexcept { CHECK(value.SetEnabled(enabled)); }));
+    };
+    const auto setComponent = [&](ObjectHandle component, bool enabled) noexcept {
+        CHECK(world.With<StageComponent>(
+            component, [&](StageComponent& value) noexcept { CHECK(value.SetEnabled(enabled)); }));
+    };
+
+    // World가 아직 시작하지 않았으면 모두 기다린다.
+    const ObjectHandle on = fixture.Spawn('A');
+    const ObjectHandle off = fixture.Spawn('B');
+    auto onPart = world.AddComponent<StageComponent>(on);
+    auto offPart = world.AddComponent<StageComponent>(off);
+    auto closed = world.AddComponent<StageComponent>(on);
+    REQUIRE((onPart && offPart && closed));
+    setActor(off, false);
+    setComponent(closed.Value(), false);
+    REQUIRE(world.Tick(Frame));
+    for (const ObjectHandle object : {on, off, onPart.Value(), offPart.Value(), closed.Value()}) {
+        CHECK(world.WaitsToStart(object));
+    }
+
+    REQUIRE(world.BeginPlay());
+    REQUIRE(world.Tick(Frame));
+    for (const ObjectHandle object : {on, off, onPart.Value(), offPart.Value(), closed.Value()}) {
+        CHECK(!world.WaitsToStart(object));
+    }
+
+    // 켜면 다음 시작 처리에 시작한다.
+    setActor(off, true);
+    setComponent(closed.Value(), true);
+    for (const ObjectHandle object : {off, offPart.Value()}) {
+        CHECK(world.WaitsToStart(object));
+    }
+
+    REQUIRE(world.Tick(Frame));
+    for (const ObjectHandle object : {off, offPart.Value(), closed.Value()}) {
+        CHECK(!world.WaitsToStart(object));
+    }
+
+    // 시작한 Actor에 새로 붙인 것과 끝나는 것이다.
+    const ObjectHandle fresh = fixture.Spawn('C');
+    CHECK(world.WaitsToStart(fresh));
+    REQUIRE(world.DestroyActor(fresh));
+    CHECK(!world.WaitsToStart(fresh));
+    REQUIRE(world.Tick(Frame));
+    CHECK(!world.WaitsToStart(fresh));
     REQUIRE(world.Shutdown());
 }
 

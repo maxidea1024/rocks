@@ -1,0 +1,856 @@
+{
+  "objectPath": "/Game/RxGoldenControlRig/CR_GoldenLoop.CR_GoldenLoop",
+  "class": "ControlRig",
+  "ueClass": "/Script/ControlRig.ControlRigRuntimeAsset",
+  "dependencies": [
+    {
+      "objectPath": "/ControlRig/Controls/DefaultGizmoLibraryNormalized.DefaultGizmoLibraryNormalized",
+      "class": "ControlRigShapeLibrary",
+      "kind": "soft"
+    },
+    {
+      "objectPath": "/Game/RxGoldenControlRig/CR_GoldenLibrary.CR_GoldenLibrary",
+      "class": "ControlRig",
+      "kind": "hard"
+    }
+  ],
+  "diagnostics": [],
+  "settings": {
+    "PreviewSkeletalMesh": null,
+    "SourceHierarchyImport": null,
+    "SourceCurveImport": null,
+    "ShapeLibraries": [
+      {
+        "objectPath": "/ControlRig/Controls/DefaultGizmoLibraryNormalized.DefaultGizmoLibraryNormalized"
+      }
+    ],
+    "RigModuleSettings": {
+      "Identifier": {
+        "Name": "",
+        "Type": "Module"
+      },
+      "Icon": null,
+      "Category": "",
+      "Keywords": "",
+      "Description": "",
+      "ExposedConnectors": []
+    }
+  },
+  "data": {
+    "rigType": "IndependentRig",
+    "elements": [
+      {
+        "type": "Bone",
+        "name": "root",
+        "parents": [],
+        "imported": true,
+        "local": {
+          "Rotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "Translation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "metadata": []
+      },
+      {
+        "type": "Bone",
+        "name": "link1",
+        "parents": [
+          {
+            "type": "Bone",
+            "name": "root",
+            "weight": {
+              "Location": 1,
+              "Rotation": 1,
+              "Scale": 1
+            }
+          }
+        ],
+        "imported": true,
+        "local": {
+          "Rotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "Translation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 20
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "metadata": []
+      },
+      {
+        "type": "Bone",
+        "name": "link2",
+        "parents": [
+          {
+            "type": "Bone",
+            "name": "link1",
+            "weight": {
+              "Location": 1,
+              "Rotation": 1,
+              "Scale": 1
+            }
+          }
+        ],
+        "imported": true,
+        "local": {
+          "Rotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "Translation": {
+            "X": 7,
+            "Y": 0,
+            "Z": 0
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "metadata": []
+      },
+      {
+        "type": "Bone",
+        "name": "link3",
+        "parents": [
+          {
+            "type": "Bone",
+            "name": "link2",
+            "weight": {
+              "Location": 1,
+              "Rotation": 1,
+              "Scale": 1
+            }
+          }
+        ],
+        "imported": true,
+        "local": {
+          "Rotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "Translation": {
+            "X": 7,
+            "Y": 0,
+            "Z": 0
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "metadata": []
+      },
+      {
+        "type": "Bone",
+        "name": "link4",
+        "parents": [
+          {
+            "type": "Bone",
+            "name": "link3",
+            "weight": {
+              "Location": 1,
+              "Rotation": 1,
+              "Scale": 1
+            }
+          }
+        ],
+        "imported": true,
+        "local": {
+          "Rotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "Translation": {
+            "X": 7,
+            "Y": 0,
+            "Z": 0
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "metadata": []
+      },
+      {
+        "type": "Bone",
+        "name": "link5",
+        "parents": [
+          {
+            "type": "Bone",
+            "name": "link4",
+            "weight": {
+              "Location": 1,
+              "Rotation": 1,
+              "Scale": 1
+            }
+          }
+        ],
+        "imported": true,
+        "local": {
+          "Rotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "Translation": {
+            "X": 7,
+            "Y": 0,
+            "Z": 0
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "metadata": []
+      },
+      {
+        "type": "Bone",
+        "name": "mark",
+        "parents": [
+          {
+            "type": "Bone",
+            "name": "root",
+            "weight": {
+              "Location": 1,
+              "Rotation": 1,
+              "Scale": 1
+            }
+          }
+        ],
+        "imported": true,
+        "local": {
+          "Rotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "Translation": {
+            "X": 0,
+            "Y": 40,
+            "Z": 0
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "metadata": []
+      }
+    ],
+    "variables": [
+      {
+        "name": "Bend",
+        "type": "double",
+        "typeObject": "",
+        "isArray": false,
+        "isPublic": true,
+        "tooltip": "",
+        "value": 0.59999999999999998
+      }
+    ],
+    "graphs": [
+      {
+        "path": "RigVMModel",
+        "role": "Event",
+        "nodes": [
+          {
+            "name": "Amount",
+            "kind": "Unit",
+            "type": "/Script/RigVM.RigVMFunction_MathDoubleMul",
+            "position": [
+              1040,
+              0
+            ],
+            "pins": [
+              {
+                "name": "A",
+                "direction": "Input",
+                "type": "double",
+                "typeObject": "",
+                "isArray": false
+              },
+              {
+                "name": "B",
+                "direction": "Input",
+                "type": "double",
+                "typeObject": "",
+                "isArray": false
+              },
+              {
+                "name": "Result",
+                "direction": "Output",
+                "type": "double",
+                "typeObject": "",
+                "isArray": false
+              }
+            ]
+          },
+          {
+            "name": "Begin",
+            "kind": "Unit",
+            "type": "/Script/ControlRig.RigUnit_BeginExecution",
+            "position": [
+              0,
+              0
+            ],
+            "pins": [
+              {
+                "name": "ExecutePin",
+                "direction": "Output",
+                "type": "FRigVMExecuteContext",
+                "typeObject": "/Script/RigVM.RigVMExecuteContext",
+                "isArray": false,
+                "isExecute": true
+              }
+            ]
+          },
+          {
+            "name": "CurlOne",
+            "kind": "FunctionReference",
+            "type": "",
+            "position": [
+              1300,
+              0
+            ],
+            "function": {
+              "owner": {
+                "objectPath": "/Game/RxGoldenControlRig/CR_GoldenLibrary.CR_GoldenLibrary"
+              },
+              "name": "Curl"
+            },
+            "pins": [
+              {
+                "name": "ExecuteContext",
+                "direction": "IO",
+                "type": "FRigVMExecuteContext",
+                "typeObject": "/Script/RigVM.RigVMExecuteContext",
+                "isArray": false,
+                "isExecute": true
+              },
+              {
+                "name": "Item",
+                "direction": "Input",
+                "type": "FRigElementKey",
+                "typeObject": "/Script/ControlRig.RigElementKey",
+                "isArray": false
+              },
+              {
+                "name": "Angle",
+                "direction": "Input",
+                "type": "double",
+                "typeObject": "",
+                "isArray": false
+              }
+            ]
+          },
+          {
+            "name": "Each",
+            "kind": "Unit",
+            "type": "/Script/RigVM.RigVMFunction_ForLoopCount",
+            "position": [
+              260,
+              0
+            ],
+            "pins": [
+              {
+                "name": "ExecutePin",
+                "direction": "IO",
+                "type": "FRigVMExecuteContext",
+                "typeObject": "/Script/RigVM.RigVMExecuteContext",
+                "isArray": false,
+                "isExecute": true
+              },
+              {
+                "name": "Count",
+                "direction": "Input",
+                "type": "int32",
+                "typeObject": "",
+                "isArray": false,
+                "value": 5
+              },
+              {
+                "name": "Index",
+                "direction": "Output",
+                "type": "int32",
+                "typeObject": "",
+                "isArray": false
+              },
+              {
+                "name": "Ratio",
+                "direction": "Output",
+                "type": "float",
+                "typeObject": "",
+                "isArray": false
+              },
+              {
+                "name": "Completed",
+                "direction": "Output",
+                "type": "FRigVMExecuteContext",
+                "typeObject": "/Script/RigVM.RigVMExecuteContext",
+                "isArray": false,
+                "isExecute": true
+              }
+            ]
+          },
+          {
+            "name": "End",
+            "kind": "Unit",
+            "type": "/Script/ControlRig.RigUnit_GetTransform",
+            "position": [
+              1560,
+              0
+            ],
+            "pins": [
+              {
+                "name": "Item",
+                "direction": "Input",
+                "type": "FRigElementKey",
+                "typeObject": "/Script/ControlRig.RigElementKey",
+                "isArray": false,
+                "value": {
+                  "Type": "Bone",
+                  "Name": "link5"
+                }
+              },
+              {
+                "name": "Space",
+                "direction": "Input",
+                "type": "ERigVMTransformSpace",
+                "typeObject": "/Script/RigVM.ERigVMTransformSpace",
+                "isArray": false,
+                "value": "GlobalSpace"
+              },
+              {
+                "name": "bInitial",
+                "direction": "Input",
+                "type": "bool",
+                "typeObject": "",
+                "isArray": false,
+                "value": false
+              },
+              {
+                "name": "Transform",
+                "direction": "Output",
+                "type": "FTransform",
+                "typeObject": "/Script/CoreUObject.Transform",
+                "isArray": false
+              }
+            ]
+          },
+          {
+            "name": "GetBend",
+            "kind": "Variable",
+            "type": "",
+            "position": [
+              780,
+              0
+            ],
+            "variable": "Bend",
+            "isGetter": true,
+            "scope": "Rig",
+            "pins": [
+              {
+                "name": "Value",
+                "direction": "Output",
+                "type": "double",
+                "typeObject": "",
+                "isArray": false
+              }
+            ]
+          },
+          {
+            "name": "Mark",
+            "kind": "Unit",
+            "type": "/Script/ControlRig.RigUnit_SetTranslation",
+            "position": [
+              1820,
+              0
+            ],
+            "pins": [
+              {
+                "name": "ExecutePin",
+                "direction": "IO",
+                "type": "FRigVMExecuteContext",
+                "typeObject": "/Script/RigVM.RigVMExecuteContext",
+                "isArray": false,
+                "isExecute": true
+              },
+              {
+                "name": "Item",
+                "direction": "Input",
+                "type": "FRigElementKey",
+                "typeObject": "/Script/ControlRig.RigElementKey",
+                "isArray": false,
+                "value": {
+                  "Type": "Bone",
+                  "Name": "mark"
+                }
+              },
+              {
+                "name": "Space",
+                "direction": "Input",
+                "type": "ERigVMTransformSpace",
+                "typeObject": "/Script/RigVM.ERigVMTransformSpace",
+                "isArray": false,
+                "value": "GlobalSpace"
+              },
+              {
+                "name": "bInitial",
+                "direction": "Input",
+                "type": "bool",
+                "typeObject": "",
+                "isArray": false,
+                "value": false
+              },
+              {
+                "name": "Value",
+                "direction": "Input",
+                "type": "FVector",
+                "typeObject": "/Script/CoreUObject.Vector",
+                "isArray": false
+              },
+              {
+                "name": "Weight",
+                "direction": "Input",
+                "type": "float",
+                "typeObject": "",
+                "isArray": false,
+                "value": 1
+              },
+              {
+                "name": "bPropagateToChildren",
+                "direction": "Input",
+                "type": "bool",
+                "typeObject": "",
+                "isArray": false,
+                "value": true
+              }
+            ]
+          },
+          {
+            "name": "Pick",
+            "kind": "Dispatch",
+            "type": "/Script/RigVM.RigVMDispatch_ArrayGetAtIndex",
+            "position": [
+              520,
+              0
+            ],
+            "pins": [
+              {
+                "name": "Array",
+                "direction": "Input",
+                "type": "FRigElementKey",
+                "typeObject": "/Script/ControlRig.RigElementKey",
+                "isArray": true,
+                "value": [
+                  {
+                    "Type": "Bone",
+                    "Name": "link1"
+                  },
+                  {
+                    "Type": "Bone",
+                    "Name": "link2"
+                  },
+                  {
+                    "Type": "Bone",
+                    "Name": "link3"
+                  },
+                  {
+                    "Type": "Bone",
+                    "Name": "link4"
+                  },
+                  {
+                    "Type": "Bone",
+                    "Name": "link5"
+                  }
+                ]
+              },
+              {
+                "name": "Index",
+                "direction": "Input",
+                "type": "int32",
+                "typeObject": "",
+                "isArray": false
+              },
+              {
+                "name": "Element",
+                "direction": "Output",
+                "type": "FRigElementKey",
+                "typeObject": "/Script/ControlRig.RigElementKey",
+                "isArray": false
+              }
+            ]
+          }
+        ],
+        "links": [
+          [
+            "Amount.Result",
+            "CurlOne.Angle"
+          ],
+          [
+            "Begin.ExecutePin",
+            "Each.ExecutePin"
+          ],
+          [
+            "Each.Completed",
+            "Mark.ExecutePin"
+          ],
+          [
+            "Each.ExecutePin",
+            "CurlOne.ExecuteContext"
+          ],
+          [
+            "Each.Index",
+            "Pick.Index"
+          ],
+          [
+            "Each.Ratio",
+            "Amount.B"
+          ],
+          [
+            "End.Transform.Translation",
+            "Mark.Value"
+          ],
+          [
+            "GetBend.Value",
+            "Amount.A"
+          ],
+          [
+            "Pick.Element",
+            "CurlOne.Item"
+          ]
+        ]
+      }
+    ],
+    "modules": [],
+    "connections": [],
+    "types": [
+      {
+        "path": "/Script/ControlRig.ERigElementType",
+        "kind": "Enum",
+        "values": [
+          {
+            "name": "None",
+            "value": 0
+          },
+          {
+            "name": "Bone",
+            "value": 1
+          },
+          {
+            "name": "Null",
+            "value": 2
+          },
+          {
+            "name": "Space",
+            "value": 2
+          },
+          {
+            "name": "Control",
+            "value": 4
+          },
+          {
+            "name": "Curve",
+            "value": 8
+          },
+          {
+            "name": "Physics",
+            "value": 16
+          },
+          {
+            "name": "Reference",
+            "value": 32
+          },
+          {
+            "name": "Connector",
+            "value": 64
+          },
+          {
+            "name": "Socket",
+            "value": 128
+          },
+          {
+            "name": "All",
+            "value": 239
+          },
+          {
+            "name": "First",
+            "value": 1
+          },
+          {
+            "name": "Last",
+            "value": 128
+          },
+          {
+            "name": "ToResetAfterConstructionEvent",
+            "value": 141
+          },
+          {
+            "name": "TransformTypes",
+            "value": 167
+          },
+          {
+            "name": "ERigElementType_MAX",
+            "value": 240
+          }
+        ]
+      },
+      {
+        "path": "/Script/ControlRig.RigElementKey",
+        "kind": "Struct",
+        "fields": [
+          {
+            "name": "Type",
+            "type": "ERigElementType",
+            "typeObject": "/Script/ControlRig.ERigElementType",
+            "isArray": false
+          },
+          {
+            "name": "Name",
+            "type": "FName",
+            "typeObject": "",
+            "isArray": false
+          }
+        ]
+      },
+      {
+        "path": "/Script/CoreUObject.Quat",
+        "kind": "Struct",
+        "fields": [
+          {
+            "name": "X",
+            "type": "double",
+            "typeObject": "",
+            "isArray": false
+          },
+          {
+            "name": "Y",
+            "type": "double",
+            "typeObject": "",
+            "isArray": false
+          },
+          {
+            "name": "Z",
+            "type": "double",
+            "typeObject": "",
+            "isArray": false
+          },
+          {
+            "name": "W",
+            "type": "double",
+            "typeObject": "",
+            "isArray": false
+          }
+        ]
+      },
+      {
+        "path": "/Script/CoreUObject.Transform",
+        "kind": "Struct",
+        "fields": [
+          {
+            "name": "Rotation",
+            "type": "FQuat",
+            "typeObject": "/Script/CoreUObject.Quat",
+            "isArray": false
+          },
+          {
+            "name": "Translation",
+            "type": "FVector",
+            "typeObject": "/Script/CoreUObject.Vector",
+            "isArray": false
+          },
+          {
+            "name": "Scale3D",
+            "type": "FVector",
+            "typeObject": "/Script/CoreUObject.Vector",
+            "isArray": false
+          }
+        ]
+      },
+      {
+        "path": "/Script/CoreUObject.Vector",
+        "kind": "Struct",
+        "fields": [
+          {
+            "name": "X",
+            "type": "double",
+            "typeObject": "",
+            "isArray": false
+          },
+          {
+            "name": "Y",
+            "type": "double",
+            "typeObject": "",
+            "isArray": false
+          },
+          {
+            "name": "Z",
+            "type": "double",
+            "typeObject": "",
+            "isArray": false
+          }
+        ]
+      },
+      {
+        "path": "/Script/RigVM.ERigVMTransformSpace",
+        "kind": "Enum",
+        "values": [
+          {
+            "name": "LocalSpace",
+            "value": 0
+          },
+          {
+            "name": "GlobalSpace",
+            "value": 1
+          },
+          {
+            "name": "Max",
+            "value": 2
+          },
+          {
+            "name": "ERigVMTransformSpace_MAX",
+            "value": 3
+          }
+        ]
+      }
+    ]
+  }
+}

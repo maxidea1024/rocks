@@ -30,9 +30,10 @@ internal static partial class SparksBinding
             string symbol = owner.Name + "::" + function.Name;
             bool getter = function.Spec.ScriptGetter.Length != 0;
             string specifier = getter ? "ScriptGetter" : "ScriptSetter";
-            if (owner.EditorOnly || function.Spec.EditorOnly)
+            bool hiddenOwner = IsHiddenEditorOnly(owner);
+            if (hiddenOwner || function.Spec.EditorOnly)
             {
-                throw new MetadataException($"{symbol}: an EditorOnly accessor{(owner.EditorOnly ? " of the EditorOnly type " + owner.Name : "")} cannot back a Sparks property",
+                throw new MetadataException($"{symbol}: an EditorOnly accessor{(hiddenOwner ? " of the EditorOnly type " + owner.Name : "")} cannot back a Sparks property",
                     "RMC2607", $"Editor-only functions are not in shipping builds; remove {specifier}.").At(function.Site);
             }
 

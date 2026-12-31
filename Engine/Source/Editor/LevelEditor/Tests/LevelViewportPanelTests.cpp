@@ -172,16 +172,6 @@ constexpr double ViewportPanelRingUnits = 70.0;
 constexpr double ViewportPanelRingTurnDegrees = 30.0;
 // 크기 끌기 나눗수(픽셀 — UE AxisOffsetFromCenter 20 + AxisLength 62 × 1.5)다.
 constexpr double ViewportPanelScaleDivisor = 20.0 + 62.0 * 1.5;
-// 위치·크기 비교 허용치다(cm·비).
-constexpr double ViewportPanelGizmoTolerance = 1.0e-6;
-
-// actor의 루트 컴포넌트다(읽지 못하면 null).
-ObjectHandle ViewportPanelRoot(World& world, ObjectHandle actor) noexcept {
-    auto root =
-        world.With<Actor>(actor, [](Actor& value) noexcept { return value.RootComponent(); });
-    return root ? root.Value() : ObjectHandle();
-}
-
 // 루트의 상대 Transform이다(읽지 못하면 유한하지 않은 값 — 비교가 실패한다).
 Transform ViewportPanelRelative(World& world, ObjectHandle root) noexcept {
     auto relative = world.With<SceneComponent>(
@@ -193,21 +183,6 @@ Transform ViewportPanelRelative(World& world, ObjectHandle root) noexcept {
     Transform invalid;
     invalid.translation = Vec3d::Splat(platform::PlatformMath::QuietNaN<double>());
     return invalid;
-}
-
-// 루트의 world 위치다(읽지 못하면 유한하지 않은 값). 편집은 다음 갱신 때 world 변환에 반영되므로
-// 그것부터 한다.
-Vec3d ViewportPanelWorldLocation(World& world, ObjectHandle root) noexcept {
-    world.FlushDeferredEditEffects();
-    auto location = world.With<SceneComponent>(
-        root, [](SceneComponent& scene) noexcept { return scene.WorldLocation(); });
-    return location ? location.Value() : Vec3d::Splat(platform::PlatformMath::QuietNaN<double>());
-}
-
-bool ViewportPanelNear(const Vec3d& left, const Vec3d& right) noexcept {
-    return math::Abs(left.x - right.x) <= ViewportPanelGizmoTolerance &&
-           math::Abs(left.y - right.y) <= ViewportPanelGizmoTolerance &&
-           math::Abs(left.z - right.z) <= ViewportPanelGizmoTolerance;
 }
 
 // 안내 글 원문이다(빈 Text면 빈 글자).
@@ -761,8 +736,8 @@ TEST(LevelViewportPanel_LightingViews) {
         CHECK(!legend->IsNoteShown());
         CHECK(commands->Execute(EditorViewportVirtualTexturePagesModeCommand));
         REQUIRE(legend->RowCount() == 7);
-        CHECK(legend->RowText(0) == "Mip level 0, 6 or 12");
-        CHECK(legend->RowText(5) == "Mip level 5 or 11");
+        CHECK(legend->RowText(0) == "Mip level 0, 6, 12 or 18");
+        CHECK(legend->RowText(5) == "Mip level 5, 11 or 17");
         CHECK(legend->RowText(6) == "No virtual texture");
         CHECK(commands->Execute(EditorViewportLightmapTexelsModeCommand));
 
@@ -1788,12 +1763,14 @@ TEST(LevelViewportPanel_GizmoDragIsOneUndo) {
         CHECK(scene.levels->Document()->Selection().Contains(child.created));
     }
 
-    // Alt 누름은 받지 않는다(카메라 궤도 — Alt 복제 끌기는 ST9c3).
+    // Ctrl+Alt 누름은 받지 않는다(사각형 선택). Alt만 누르면 복제 끌기다
+    // (LevelViewportGizmoDuplicateTests).
     TransactionHistory& history = scene.levels->Document()->History();
     const usize undoStart = history.UndoCount();
     pointer.modifiers.alt = true;
+    pointer.modifiers.control = true;
     CHECK(!gizmo->OnPress(pointer));
-    pointer.modifiers.alt = false;
+    pointer.modifiers = {};
 
     // Select 모드는 손잡이 자리도 잡지 않고 hover도 없다(42.8절 5 개정 9 — 누름은 클릭 선택으로
     // 간다).

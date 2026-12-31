@@ -64,4 +64,10 @@ PolyteSettings PolyteShadowSettingsOf(const PolyteSettings& settings,
     return result;
 }
 
+PolyteSettings PolyteCardSettingsOf(const PolyteSettings& settings) noexcept {
+    PolyteSettings result = settings;
+    result.maxPixelsPerEdge = 1.0f;
+    return result;
+}
+
 } // namespace rocks::render

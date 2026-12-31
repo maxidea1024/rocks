@@ -10,7 +10,8 @@ internal static class MetaProbeIdentity
     private static readonly string[] SparksBindingTypes =
         ["rocks::Asset", "probe::Mood", "probe::Secret", "probe::Cut", "probe::Sound", "probe::Thing", "probe::Sealed", "probe::Internal",
             "probe::Again", "probe::Vec3d", "probe::Both", "probe::Sword", "probe::Label", "probe::Empty", "probe::Bell", "probe::Quiet", "probe::Note",
-            "rocks::tags::Tag", "rocks::tags::TagSet", "probe::Gun", "probe::Rack", "probe::Order", "probe::Rush", "probe::Ticket", "probe::Sheet", "probe::Lone"];
+            "rocks::tags::Tag", "rocks::tags::TagSet", "probe::Gun", "probe::Rack", "probe::Order", "probe::Rush", "probe::Ticket", "probe::Sheet", "probe::Lone",
+            "probe::Brush", "probe::Stamp"];
 
     // Sparks binding 시험의 필드다.
     private static readonly string[] SparksBindingFields =
@@ -26,7 +27,7 @@ internal static class MetaProbeIdentity
             "probe::Thing::level", "rocks::tags::Tag::id", "rocks::tags::TagSet::tags", "probe::Thing::marker", "probe::Thing::traits",
             "probe::Thing::markers", "probe::Thing::byName", "probe::Thing::maybe", "probe::Thing::sets", "probe::Thing::kinds",
             "probe::Thing::byId", "probe::Thing::counts", "probe::Rack::kind", "probe::Thing::rack", "probe::Order::amount", "probe::Order::hidden",
-            "probe::Rush::hurry", "probe::Ticket::number"];
+            "probe::Rush::hurry", "probe::Ticket::number", "probe::Brush::size"];
 
     // 리플렉션 함수 시험(MetaTests.Functions)의 함수다.
     private static readonly string[] FunctionNames =
@@ -140,6 +141,9 @@ internal static class MetaProbeIdentity
         ["probe::Leaf::low", "probe::Leaf::plain", "probe::Value::zeta", "probe::Value::local", "probe::Value::jump", "probe::Value::aim",
             "probe::Value::open", "probe::Value::gold", .. Enumerable.Range(0, 257).Select(index => $"probe::Value::f{index}")];
 
+    // RPC 시험(MetaTests.Rpc)의 함수다. 함께 쓰는 Value::Plain은 EditorButtonFunctions가 등록한다(같은 이름은 한 번만).
+    private static readonly string[] RpcFunctions = ["probe::Value::Aim", "probe::Value::Blink", "probe::Value::Boom", "probe::Child::Extra"];
+
     public static void Create(string path)
     {
         StableIdManifest.Update(path, true, manifest =>
@@ -237,7 +241,7 @@ internal static class MetaProbeIdentity
                 manifest.Register("function", name);
             }
 
-            foreach (string name in FunctionNames.Concat(SetterFunctions).Concat(ComputedFunctions).Concat(OverrideFunctions).Concat(CheatFunctions).Concat(EditorButtonFunctions))
+            foreach (string name in FunctionNames.Concat(SetterFunctions).Concat(ComputedFunctions).Concat(OverrideFunctions).Concat(CheatFunctions).Concat(EditorButtonFunctions).Concat(RpcFunctions))
             {
                 manifest.Register("function", name);
             }

@@ -1,7 +1,6 @@
 #include "MaterialSceneVolumeLightmap.h"
 
 #include "MaterialSceneSpecifiedCapture.h"
-#include "MaterialSceneStoredColor.h"
 
 #include <Core/Math/Color.h>
 #include <Core/Math/Float3Packed.h>
@@ -78,6 +77,18 @@ constexpr double SpotRadius = 5000.0;
 constexpr double BlockerFraction = 0.35;
 constexpr double BlockerSide = 150.0;
 
+// 태양 쪽 방향(광원 쪽)과, 그쪽으로 표지 없는 판에서 떨어진 상자다. 판의 태양 쪽 단면을 모두
+// 덮는다.
+constexpr Vec3d ToSun(-0.8, 0.0, 0.6);
+constexpr double SunBlockerDistance = 600.0;
+constexpr double SunBlockerSide = 340.0;
+// 볼륨의 먼 면(440 cm) 밖에 둔 판의 거리다.
+constexpr double OutsideDistance = 460.0;
+// 모든 물체의 해상도보다 큰 기준이다.
+constexpr uint32 AboveEveryObject = 16384;
+// 옅은 preshadow의 기준이다. 판의 해상도(약 10)가 그 사이에 든다.
+constexpr uint32 FadedPreshadowResolution = 64;
+
 // 하드웨어 거르기의 소수부가 8 bit쯤이고 장면 색이 half다.
 constexpr double IrradianceTolerance = 0.01;
 constexpr double KeptTolerance = 0.002;
@@ -86,6 +97,11 @@ constexpr double ShadowTolerance = 0.01;
 constexpr double SkyTolerance = 0.03;
 constexpr double SkyRatioTolerance = 0.015;
 constexpr double BlockedTolerance = 0.01;
+// 볼륨의 확산을 빼고 남은 태양이라 두 오차가 더해진다.
+constexpr double OutsideTolerance = 0.03;
+// 옅은 preshadow의 fade가 이 범위여야 대조에 뜻이 있다.
+constexpr double MinimumFade = 0.1;
+constexpr double MaximumFade = 0.9;
 // 막히지 않은 spot이 적어도 이만큼은 더해야 대조에 뜻이 있다.
 constexpr double MinimumSpot = 0.05;
 
@@ -758,12 +774,50 @@ Mat4d VolumeLightmapSceneBlocker(const Vec3d& origin) noexcept {
     return BoxTransform(center - half, center + half, origin);
 }
 
+Mat4d VolumeLightmapSceneSunBlocker(const Vec3d& origin) noexcept {
+    using namespace material_scene_volume_lightmap_cpp;
+    const Vec3d plate =
+        VolumeLightmapScenePlateTransform(VolumeLightmapScenePlate::Unmarked, Vec3d())
+            .GetTranslation();
+    const Vec3d center = plate + ToSun * SunBlockerDistance;
+    const Vec3d half(SunBlockerSide * 0.5, SunBlockerSide * 0.5, SunBlockerSide * 0.5);
+    return BoxTransform(center - half, center + half, origin);
+}
+
+Mat4d VolumeLightmapSceneOutsidePlate(const Vec3d& origin) noexcept {
+    using namespace material_scene_volume_lightmap_cpp;
+    const PlateShape& shape = Plates[static_cast<usize>(VolumeLightmapScenePlate::Unmarked)];
+    const auto toWorld = [](int32 pixel, int32 size) noexcept {
+        return ScreenToView(static_cast<double>(pixel), size) * OutsideDistance;
+    };
+    const IntVec2 size = SpecifiedCaptureSceneSize;
+    return BoxTransform(
+        Vec3d(OutsideDistance, toWorld(shape.first.x, size.x), -toWorld(shape.last.y, size.y)),
+        Vec3d(OutsideDistance + PlateThickness, toWorld(shape.last.x, size.x),
+              -toWorld(shape.first.y, size.y)),
+        origin);
+}
+
+render::ShadowSettings VolumeLightmapSceneShadowSettings(VolumeLightmapSceneFrame frame,
+                                                         render::ShadowSettings settings) noexcept {
+    using namespace material_scene_volume_lightmap_cpp;
+    // 판의 자기 그림자는 없앤다.
+    settings.minResolution = AboveEveryObject;
+    settings.fadeResolution = AboveEveryObject;
+    settings.objectPreshadowMinResolution = frame == Frame::PreshadowGone ? AboveEveryObject : 1;
+    settings.objectPreshadowFadeResolution = frame == Frame::PreshadowGone ? AboveEveryObject
+                                             : frame == Frame::PreshadowFaded
+                                                 ? FadedPreshadowResolution
+                                                 : 2;
+    return settings;
+}
+
 render::RenderLightDesc VolumeLightmapSceneLight(VolumeLightmapSceneFrame frame,
                                                  const Vec3d& origin) noexcept {
     using namespace material_scene_volume_lightmap_cpp;
     render::RenderLightDesc desc;
     desc.kind = render::RenderLightKind::Directional;
-    desc.direction = Vec3d(-0.8, 0.0, 0.6);
+    desc.direction = ToSun;
     desc.tangent = Vec3d(0.0, 1.0, 0.0);
     desc.color = SunColor;
     desc.castVolumetricShadow = true;
@@ -782,6 +836,10 @@ render::RenderLightDesc VolumeLightmapSceneLight(VolumeLightmapSceneFrame frame,
     case Frame::SunMasked:
     case Frame::UnmarkedOnly:
     case Frame::MeshParticle:
+    case Frame::PreshadowFull:
+    case Frame::PreshadowFaded:
+    case Frame::PreshadowGone:
+    case Frame::OutsideVolume:
         makeStationary(0);
         break;
     case Frame::SunOtherChannel:
@@ -845,15 +903,16 @@ render::RenderSkyLightDesc VolumeLightmapSceneSky(VolumeLightmapSceneFrame frame
 void CheckVolumeLightmapScene(const Array<Array<uint8>>& frames,
                               const VolumeLightmapSceneVolume& base,
                               const VolumeLightmapSceneVolume& part,
-                              const VolumeLightmapSceneSkySh& sky, const Vec3d& origin,
-                              bool layered, bool readsMasks, DecalCheck check) noexcept {
+                              const VolumeLightmapSceneSkySh& sky,
+                              const VolumeLightmapScenePreshadows& preshadows, const Vec3d& origin,
+                              SurfaceStorage storage, bool readsMasks, DecalCheck check) noexcept {
     using namespace material_scene_volume_lightmap_cpp;
     const auto at = [&frames](Frame frame, usize pixel) noexcept {
         return PixelAt(frames[static_cast<usize>(frame)], pixel);
     };
     const Vec3d emissive(Emissive, Emissive, Emissive);
     const Vec3d diffuse = BaseColor * (1.0 - Metallic);
-    const LayeredStoredDiffuse storedDiffuse(BaseColor, Metallic);
+    const StoredDiffuse storedDiffuse(BaseColor, Metallic, storage);
     const Vec3d skyIrradiance = VolumeLightmapSceneSkyIrradiance();
     const Vec3d skyDiffuse(skyIrradiance.x * diffuse.x, skyIrradiance.y * diffuse.y,
                            skyIrradiance.z * diffuse.z);
@@ -874,6 +933,8 @@ void CheckVolumeLightmapScene(const Array<Array<uint8>>& frames,
     double otherChannel = 0.0;
     double unmarkedOnly = 0.0;
     double meshParticle = 0.0;
+    double preshadow = 0.0;
+    double outside = 0.0;
     double blocked = 0.0;
     double weakestSpot = 1.0e9;
     uint32 covered = 0;
@@ -919,7 +980,7 @@ void CheckVolumeLightmapScene(const Array<Array<uint8>>& frames,
                 // 하늘 프레임은 SkyBaked를 뺀 차이라 볼륨 확산과 하늘 반사가 빠진다.
                 // 볼륨을 읽는 물체의 하늘빛은 base pass가 저장하기 전의 확산색으로 더한다.
                 const Vec3d stored = at(Frame::SkyDynamic, pixel) - skyBase;
-                const Vec3d dynamic = layered ? storedDiffuse.Restore(stored, skyDiffuse) : stored;
+                const Vec3d dynamic = storedDiffuse.Restore(stored, skyDiffuse);
                 const double skyRatio = VolumeLightmapSceneSkyRatio(sample, sky, false);
                 skyDynamic = math::Max(skyDynamic, RelativeError(dynamic, skyDiffuse));
                 const Vec3d lowQuality = at(Frame::SkyLowQuality, pixel) - skyBase;
@@ -930,9 +991,8 @@ void CheckVolumeLightmapScene(const Array<Array<uint8>>& frames,
                                          math::Max(RatioError(lowQuality, skyDiffuse, skyRatio),
                                                    RatioError(highQuality, skyDiffuse, skyRatio)));
                 const Vec3d sun = at(Frame::SunFull, pixel) - on;
-                const double masked = plate == Plate::SingleSample && readsMasks
-                                          ? static_cast<double>(sample.directionalLightShadowing)
-                                          : 1.0;
+                const double masked =
+                    readsMasks ? static_cast<double>(sample.directionalLightShadowing) : 1.0;
                 double& sunError = plate == Plate::SingleSample ? markedSun : unmarkedSun;
                 sunError =
                     math::Max(sunError, RatioError(at(Frame::SunMasked, pixel) - on, sun, masked));
@@ -947,6 +1007,28 @@ void CheckVolumeLightmapScene(const Array<Array<uint8>>& frames,
                                                               at(Frame::UnmarkedOnly, pixel)));
                     dark =
                         math::Max(dark, (at(Frame::Disabled, pixel) - emissive).MaxAbsComponent());
+                    // 상자가 태양을 모두 가리므로 preshadow의 값은 0이다. 구운 mask를 읽지 않는
+                    // view에는 CSM도 preshadow도 없어 견주지 않는다.
+                    if (readsMasks) {
+                        const struct {
+                            Frame frame;
+                            double fade;
+                        } cases[] = {{Frame::PreshadowFull, preshadows.full},
+                                     {Frame::PreshadowFaded, preshadows.faded},
+                                     {Frame::PreshadowGone, preshadows.gone}};
+                        for (const auto& test : cases) {
+                            preshadow =
+                                math::Max(preshadow, RatioError(at(test.frame, pixel) - on, sun,
+                                                                masked * (1.0 - test.fade)));
+                        }
+
+                        const Vec3d beyond = position * (OutsideDistance / shape.distance) +
+                                             origin * (1.0 - OutsideDistance / shape.distance);
+                        const Vec3d baked = expected(SampleVolumeLightmap(baseView, beyond));
+                        outside = math::Max(
+                            outside, RatioError(at(Frame::OutsideVolume, pixel) - emissive - baked,
+                                                sun, 1.0));
+                    }
                 } else {
                     const Vec3d spot = at(Frame::SpotFull, pixel) - on;
                     weakestSpot =
@@ -964,6 +1046,8 @@ void CheckVolumeLightmapScene(const Array<Array<uint8>>& frames,
     printf("    scene VL sky: dynamic %.5f, low quality %.5f, high quality %.5f, reference %.5f, "
            "lightmap %.5f\n",
            skyDynamic, skyLow, skyHigh, skyReference, lightmapSky);
+    printf("    scene VL preshadow: fades %.3f, %.3f, %.3f, error %.5f; outside the volume %.5f\n",
+           preshadows.full, preshadows.faded, preshadows.gone, preshadow, outside);
     printf("    scene VL sun: single sample %.5f, unmarked %.5f, other channel %.5f, unmarked only "
            "%.5f, mesh particle %.5f; spot at least %.4f, blocked %.5f\n",
            markedSun, unmarkedSun, otherChannel, unmarkedOnly, meshParticle, weakestSpot, blocked);
@@ -987,7 +1071,15 @@ void CheckVolumeLightmapScene(const Array<Array<uint8>>& frames,
     check(markedSun <= ShadowTolerance,
           "scene VL marked objects read the sun shadow from the volume lightmap");
     check(unmarkedSun <= ShadowTolerance,
-          "scene VL unmarked objects are lit by the whole stationary sun");
+          "scene VL unmarked objects without a preshadow read the sun shadow from the volume "
+          "lightmap");
+    check(!readsMasks || (preshadows.full == 1.0 && preshadows.gone == 0.0 &&
+                          preshadows.faded >= MinimumFade && preshadows.faded <= MaximumFade),
+          "scene VL draws a full, a faded and no preshadow");
+    check(preshadow <= ShadowTolerance,
+          "scene VL the volume lightmap fills the faded share of a preshadow");
+    check(outside <= OutsideTolerance,
+          "scene VL objects outside the volume lightmap are lit by the whole stationary sun");
     check(otherChannel <= ShadowTolerance,
           "scene VL suns outside channel 0 do not use the volume shadow");
     check(unmarkedOnly <= KeptTolerance,

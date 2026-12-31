@@ -217,6 +217,8 @@ Result<void> RenderLane::Start(const RenderLaneConfig& config) noexcept {
         return started;
     }
 
+    framesInFlight_ = config.frameSlots;
+
     {
         platform::LockGuard lock(gate_);
         config_ = config;
@@ -547,6 +549,27 @@ Result<void> RenderLane::WaitReady() noexcept {
     return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
 }
 
+Result<void> RenderLane::SetFramesInFlight(uint32 count) noexcept {
+    // 시작 전에는 게임 lane 스레드가 아직 정해지지 않았으므로 실행 여부를 스레드보다 먼저 본다.
+    {
+        platform::LockGuard lock(gate_);
+        if (!running_) {
+            return Result<void>::Failure(ErrorCode::ShuttingDown);
+        }
+    }
+
+    if (!IsGameThread()) {
+        return Result<void>::Failure(ErrorCode::WrongThread);
+    }
+
+    if (count < MinFrameSlots || count > config_.frameSlots) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    framesInFlight_ = count;
+    return Result<void>::Success();
+}
+
 Result<FrameTicket> RenderLane::BeginFrame() noexcept {
     // 시작 전에는 게임 lane 스레드가 아직 정해지지 않았으므로 실행 여부를 스레드보다 먼저 본다.
     {
@@ -572,6 +595,11 @@ Result<FrameTicket> RenderLane::BeginFrame() noexcept {
     }
 
     uint32 slot = 0;
+    // 상한만큼 앞선 프레임의 slot이다. 상한이 slot 수와 같으면 slot과 같다.
+    uint32 oldest = 0;
+    const auto isFree = [this, &slot, &oldest]() noexcept {
+        return slots_[slot].phase == SlotPhase::Free && slots_[oldest].phase == SlotPhase::Free;
+    };
     {
         platform::LockGuard lock(gate_);
         if (startupError_ != ErrorCode::None || failure_ != ErrorCode::None) {
@@ -580,14 +608,17 @@ Result<FrameTicket> RenderLane::BeginFrame() noexcept {
         }
 
         slot = static_cast<uint32>((nextFrame_ - 1) % config_.frameSlots);
-        if (slots_[slot].phase != SlotPhase::Free) {
+        oldest = static_cast<uint32>((nextFrame_ - 1 + config_.frameSlots - framesInFlight_) %
+                                     config_.frameSlots);
+        if (!isFree()) {
             ++stats_.slotWaits;
         }
     }
 
-    // 빈 slot이 없으면 가장 오래된 slot(다음 차례)의 GPU 완료를 기다린다.
-    auto freed = WaitUntil(HangPolicy::Fail, [this, slot]() noexcept {
-        return slots_[slot].phase == SlotPhase::Free || failure_ != ErrorCode::None;
+    // 빈 slot이 없거나 상한에 닿았으면 가장 오래된 프레임의 GPU 완료를 기다린다. 프레임은 순서대로
+    // 끝나므로 두 slot이 비면 그보다 앞선 프레임도 모두 끝났다.
+    auto freed = WaitUntil(HangPolicy::Fail, [this, &isFree]() noexcept {
+        return isFree() || failure_ != ErrorCode::None;
     });
     if (!freed) {
         return Result<FrameTicket>::Failure(freed.Error());

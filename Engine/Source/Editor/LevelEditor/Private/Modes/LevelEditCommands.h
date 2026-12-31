@@ -24,12 +24,14 @@ class ShellTryoutState;
 //
 // - gizmo를 끄는 동안은 모두 꺼진다(편집이 gizmo의 Transaction에 섞인다).
 // - 모드의 답이 Halt면 꺼지고, Process면 모드가 한다. Tryout 중에는 Process도 꺼진다.
-// - Skip이면 Delete는 원래 동작(deleteSelection)이고 나머지는 꺼진다.
+// - Skip이면 Delete와 Duplicate는 원래 동작(deleteSelection, duplicateSelection)이고 나머지는
+//   꺼진다.
 //
 // 사용 예(패널 — 명령 목록보다 먼저 선언한다):
 //   edits_.Initialize({.owner = this, .modes = args_.modes, .tryout = args_.tryout,
 //   .isDraggingGizmo = ...,
-//                      .canDelete = ..., .deleteSelection = ...});
+//                      .canDelete = ..., .deleteSelection = ...,
+//                      .canDuplicate = ..., .duplicateSelection = ...});
 //   auto mapped = edits_.Map(*list, *genericSet);
 //
 // 수명: 이 객체는 Map한 목록보다 오래 산다. 모드 관리자와 Tryout 상태는 이 객체보다 오래 산다.
@@ -45,6 +47,9 @@ public:
         Delegate<bool()> isDraggingGizmo{};
         Delegate<bool()> canDelete{};
         Delegate<void()> deleteSelection{};
+        // 비면 Duplicate는 모드가 할 때만 켜진다.
+        Delegate<bool()> canDuplicate{};
+        Delegate<void()> duplicateSelection{};
     };
 
     LevelEditCommands() noexcept = default;
@@ -62,6 +67,9 @@ public:
 private:
     // 모드와 gizmo의 답이다.
     EditorModeEditState State(EditorModeEdit edit) const noexcept;
+    // 모드가 넘긴(Skip) 명령의 원래 동작이다.
+    bool CanRunDefault(EditorModeEdit edit) const noexcept;
+    void RunDefault(EditorModeEdit edit) const noexcept;
 
     Args args_;
 };

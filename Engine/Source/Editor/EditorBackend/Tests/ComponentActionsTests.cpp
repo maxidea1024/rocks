@@ -26,6 +26,7 @@
 #include <World/SceneComponent.generated.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
 #include <WorldTestFixtures/InspectorFixture.generated.h>
+#include <WorldTestFixtures/TransientSceneFixture.generated.h>
 
 using namespace rocks;
 
@@ -360,6 +361,56 @@ TEST(ComponentActions_DeleteSelectsWhatIsLeft) {
     CHECK(!ComponentActions::CanDelete(setup.Level(), declared));
     CHECK(remove({setup.lamp}).issue == CommandIssue::NoTargets);
     CHECK(remove({setup.light}).issue == CommandIssue::InvalidTarget);
+}
+
+// 고른 것을 모두 복제할 수 있어야 켜진다. 사본은 `[Actor, 사본…]`으로 골라진다.
+TEST(ComponentActions_Duplicate) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ActionScene setup(env);
+    REQUIRE(setup.Start(env));
+    const ObjectHandle first = setup.Add<SceneComponent>(setup.plain);
+    const ObjectHandle second = setup.Add<SceneComponent>(setup.plain, first);
+    const ObjectHandle passing =
+        setup.Add<world_fixture::TransientSceneComponent>(setup.plain, first);
+    World& world = setup.Level();
+    const ObjectHandle both[] = {second, first};
+    const ObjectHandle mixed[] = {second, passing};
+    const ObjectHandle twoOwners[] = {second, setup.lamp};
+    const ObjectHandle withActor[] = {setup.plain, second};
+    const ObjectHandle nothing[] = {ObjectHandle{}};
+    CHECK(ComponentActions::CanDuplicate(world, both));
+    CHECK(ComponentActions::CanDuplicate(world, Span<const ObjectHandle>(&setup.lamp, 1)));
+    CHECK(!ComponentActions::CanDuplicate(world, {}));
+    CHECK(!ComponentActions::CanDuplicate(world, mixed));
+    CHECK(!ComponentActions::CanDuplicate(world, twoOwners));
+    CHECK(!ComponentActions::CanDuplicate(world, withActor));
+    CHECK(!ComponentActions::CanDuplicate(world, nothing));
+
+    const usize records = setup.Records();
+    Array<ObjectHandle> copies(setup.allocator);
+    const CommandResult made =
+        ComponentActions::Duplicate(setup.Target(), setup.Document().Revision(), both, copies);
+    REQUIRE(made.IsSuccess() && copies.Size() == 2);
+    CHECK(made.created == copies[0]);
+    CHECK(setup.Records() == records + 1);
+    CHECK(setup.SelectionIs({setup.plain, copies[0], copies[1]}));
+    // 루트(first)의 사본은 루트에, 그 자식의 사본은 루트의 사본에 붙는다.
+    CHECK(setup.ParentOf(copies[1]) == first && setup.ParentOf(copies[0]) == copies[1]);
+
+    // 잠긴 탭은 편집기 선택을 바꾸지 않는다.
+    ComponentEditTarget locked = setup.Target();
+    locked.selects = false;
+    const ObjectHandle one[] = {second};
+    REQUIRE(
+        ComponentActions::Duplicate(locked, setup.Document().Revision(), one, copies).IsSuccess());
+    CHECK(copies.Size() == 1);
+    CHECK(!setup.Document().Selection().Contains(copies[0]));
+
+    CHECK(ComponentActions::Duplicate(setup.Target(), setup.Document().Revision() + 5, one, copies)
+              .status == CommandStatus::Conflict);
+    CHECK(copies.IsEmpty());
+    CHECK(ComponentActions::Duplicate({}, 0, one, copies).issue == CommandIssue::UnknownDocument);
 }
 
 TEST(ComponentActions_AttachVerdicts) {

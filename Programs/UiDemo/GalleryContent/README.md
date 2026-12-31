@@ -1,6 +1,6 @@
 # UiDemo 갤러리 콘텐츠
 
-UiDemo Effects 탭 "UI Material"·"Asset Brush" 묶음이 쓰는 UI 머티리얼·텍스처 콘텐츠다([UiToolkit 41.15절](../../../Docs/Design/UiToolkit/41-EditorDialogsAndUiMaterial/41.15-B7Design.ko.md), [41.16절](../../../Docs/Design/UiToolkit/41-EditorDialogsAndUiMaterial/41.16-AssetBrushDesign.ko.md)). 원본(`Sources/`)과 임포트 결과(`Content/*.rasset`)는 저장소에 있고, 쿠킹 결과(`Saved/`)와 임포트 캐시(`Intermediate/`)는 gitignore다.
+UiDemo Effects 탭 "UI Material"·"Asset Brush" 묶음이 쓰는 UI 머티리얼·텍스처와 Text 탭 "FONT ASSET" 묶음이 쓰는 글꼴이다([UiToolkit 41.15절](../../../Docs/Design/UiToolkit/41-EditorDialogsAndUiMaterial/41.15-B7Design.ko.md), [41.16절](../../../Docs/Design/UiToolkit/41-EditorDialogsAndUiMaterial/41.16-AssetBrushDesign.ko.md), [글꼴 14.7절](../../../Docs/Design/Font/14-Ft4Design.ko.md)). 원본(`Sources/`)과 임포트 결과(`Content/*.rasset`)는 저장소에 있고, 쿠킹 결과(`Saved/`)와 임포트 캐시(`Intermediate/`)는 gitignore다.
 
 | 에셋 | 원본 | 내용 |
 | --- | --- | --- |
@@ -11,6 +11,12 @@ UiDemo Effects 탭 "UI Material"·"Asset Brush" 묶음이 쓰는 UI 머티리얼
 | `/Game/Materials/M_UiProgress` | `Sources/Materials/M_UiProgress.rmaterial` | Translucent, `Progress`(기본 0.5)까지 `FillColor`로 채운 진행 막대 |
 | `/Game/Materials/M_UiRetainerRipple` | `Sources/Materials/M_UiRetainerRipple.rmaterial` | AlphaComposite, retainer 표면(`Surface`)을 `Strength`(기본 0.02) 사인 물결로 흔든다(Clamp sampler) |
 | `/Game/Materials/M_UiNoise` | `Sources/Materials/M_UiNoise.rmaterial` | Translucent, LUT Noise 둘(Simplex - Texture Based, Fast Gradient - 3D Texture)로 세 색을 섞는다 — 내장 팩 noise 텍스처 공급 확인([UiToolkit 41.17절](../../../Docs/Design/UiToolkit/41-EditorDialogsAndUiMaterial/41.17-NoiseSystemTextures.ko.md)) |
+| `/Game/Fonts/RobotoCondensed_BoldItalic` | 엔진의 `TestFontRoboto` | 라틴 face, LazyLoad(처음 쓸 때 전체를 읽는다) |
+| `/Game/Fonts/NanumGothic_ExtraBold` | 엔진의 `TestFontNanumGothic` | 한글 face, Stream(필요한 부분만 읽는다) |
+| `/Game/Fonts/RobotoArabic` | 엔진의 `TestFontGenerated`(`ttc`) | 아랍 face(두 번째 하위 face), Inline(에셋과 함께 읽는다) |
+| `/Game/Fonts/GalleryFont` | 없음 | 위 셋을 문자 구간으로 조합한 글꼴 |
+
+글꼴 원본은 복사하지 않는다. 임포트 기록이 엔진 원본 루트로 `Engine/Source/ThirdParty`의 파일을 가리킨다.
 
 ## 쿠킹
 
@@ -46,6 +52,12 @@ $CMD asset-import /Game/Materials/M_UiTimeGradient Sources/Materials/M_UiTimeGra
 $CMD asset-import /Game/Materials/M_UiProgress Sources/Materials/M_UiProgress.rmaterial --asset-id=85351bfd-33ca-4311-9dc3-acfb7bf0d8ee
 $CMD asset-import /Game/Materials/M_UiRetainerRipple Sources/Materials/M_UiRetainerRipple.rmaterial --asset-id=5f0f35d9-cb09-43c2-b3fd-c81a0f89f034
 $CMD asset-import /Game/Materials/M_UiNoise Sources/Materials/M_UiNoise.rmaterial --asset-id=c1d7e5a2-4b38-4f6e-9a21-6f3b8d0e4c57
+```
+
+글꼴 넷은 명령 하나가 고정 id로 쓴다. 있는 것을 다시 쓰려면 `--replace`를 붙인다.
+
+```sh
+$CMD ui-gallery-content --project=.
 ```
 
 머티리얼 원본은 텍스트 그래프(`rocks.material-source`, MaterialSystem 4장)다. 노드·핀 이름은 그 장과 같다.

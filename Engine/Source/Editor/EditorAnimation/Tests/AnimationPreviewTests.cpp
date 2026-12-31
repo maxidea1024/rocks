@@ -10,6 +10,7 @@
 #include "../Private/Preview/AnimationPreview.h"
 #include "../Private/Preview/AnimationPreviewClock.h"
 
+#include <Animation/RootMotionMode.h>
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SharedPtr.h>
@@ -56,10 +57,10 @@ bool Near(double value, double expected) noexcept {
 }
 
 struct PreviewBench {
-    PreviewBench() noexcept
+    explicit PreviewBench(RootMotionMode moving = RootMotionMode::Everything) noexcept
         : config(host.allocator, host.types), assets(host), app(host.allocator),
           preview(host.allocator) {
-        ready = host.registered && config.ready && assets.ready && Build() && HasCharacter();
+        ready = host.registered && config.ready && assets.ready && Build(moving) && HasCharacter();
     }
 
     ~PreviewBench() noexcept {
@@ -68,7 +69,7 @@ struct PreviewBench {
     }
 
     // 창의 Viewport 탭처럼 화면에 단다. Realtime이고 메시는 없다.
-    bool Build() noexcept {
+    bool Build(RootMotionMode moving) noexcept {
         auto overlay = SharedPtr<ui::Overlay>::TryMake(host.allocator, host.allocator);
         auto shaper =
             SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(host.allocator, host.allocator);
@@ -79,7 +80,7 @@ struct PreviewBench {
         editor::AssetEditorArgs args;
         args.details.shaper = SharedPtr<ui::TextShaper>(shaper.Value());
         args.preview.worlds = &host;
-        if (!preview.Build(args, "Preview")) {
+        if (!preview.Build(args, "Preview", nullptr, moving)) {
             return false;
         }
 
@@ -450,6 +451,84 @@ TEST(EditorAnimation_PreviewWalksOnTheFloor) {
     }));
 }
 
+// 자리를 계산하는 재생은 바닥 밖의 자리를 접어서 놓는다. 한 프레임의 바닥 처리가 그것을 다시 옮기지
+// 않는다.
+TEST(EditorAnimation_PreviewPlacesTheCharacter) {
+    PreviewBench bench;
+    REQUIRE(bench.ready && bench.ShowHero());
+    const double radius = bench.preview.Scene()->FloorRadius();
+    const Quatd turned(0.0, 0.0, 1.0, 0.0);
+    Vec3d moved(10.0, 20.0, 5.0);
+    bench.preview.SetDrive(
+        AnimationPreview::Drive::CreateLambda([&](SkeletalMeshComponent& mesh, double) noexcept {
+            return bench.preview.PlaceCharacter(mesh, Transform(turned, moved, Vec3d::One()), true);
+        }));
+    bench.Run();
+    CHECK(bench.IsAt(10.0, 20.0, 5.0));
+    moved = Vec3d(radius * 3.0, 0.0, 5.0) - Vec3d(5.0, 0.0, 0.0);
+    bench.Run();
+    CHECK(bench.IsAt(radius - 5.0, 0.0, 5.0));
+    moved = moved + Vec3d(10.0, 0.0, 0.0);
+    bench.Run();
+    CHECK(bench.IsAt(5.0 - radius, 0.0, 5.0));
+    CHECK(bench.With([&](SkeletalMeshComponent& mesh) noexcept {
+        return math::Abs(mesh.WorldQuaternion().z) > 0.999;
+    }));
+    bench.preview.SetDrive({});
+}
+
+// 움직이는 방식은 지을 때 정한다. 화면에 보이지 않는 슬롯의 움직임도 쓰는 창이 있다.
+TEST(EditorAnimation_PreviewMovesTheWayItWasBuilt) {
+    PreviewBench bench;
+    REQUIRE(bench.ready && bench.ShowHero());
+    const auto mode = [](PreviewBench& of) noexcept {
+        RootMotionMode found = RootMotionMode::None;
+        CHECK(of.With([&](SkeletalMeshComponent& mesh) noexcept {
+            found = mesh.RootMotionMode();
+            return true;
+        }));
+        return found;
+    };
+    CHECK(mode(bench) == RootMotionMode::Everything);
+
+    PreviewBench only(RootMotionMode::AnimationCompositionsOnly);
+    REQUIRE(only.ready && only.ShowHero());
+    CHECK(mode(only) == RootMotionMode::AnimationCompositionsOnly);
+    REQUIRE(only.preview.SetRootMotion(AnimationPreviewRootMotion::Ignore));
+    CHECK(mode(only) == RootMotionMode::Discard);
+    REQUIRE(only.preview.SetRootMotion(AnimationPreviewRootMotion::Loop));
+    CHECK(mode(only) == RootMotionMode::AnimationCompositionsOnly);
+}
+
+// 다른 창이 보는 동안에는 가려지거나 다른 캐릭터를 따라 해도 진행한다. 부른 다음 프레임만이다.
+TEST(EditorAnimation_PreviewKeepsPlayingForOthers) {
+    PreviewBench bench;
+    REQUIRE(bench.ready && bench.ShowHero() && bench.PlayWalk());
+    bench.DriveByClock();
+    bench.clock.SetPlaying(true);
+    bench.Run();
+    REQUIRE(bench.IsWalkAt(Frame) && bench.Show(false));
+    bench.Run();
+    CHECK(bench.IsWalkAt(Frame));
+    bench.preview.KeepPlaying();
+    bench.Run();
+    CHECK(bench.IsWalkAt(Frame * 2.0));
+    bench.Run();
+    CHECK(bench.IsWalkAt(Frame * 2.0));
+
+    REQUIRE(bench.Show(true) && bench.preview.SetFollowing(true));
+    bench.Run();
+    CHECK(bench.IsWalkAt(Frame * 2.0));
+    bench.preview.KeepPlaying();
+    bench.Run();
+    CHECK(bench.IsWalkAt(Frame * 3.0));
+    // 보이는 것은 따라 하는 캐릭터다.
+    CHECK(bench.With([](SkeletalMeshComponent& mesh) noexcept { return !mesh.IsVisible(); }));
+    REQUIRE(bench.preview.SetFollowing(false));
+    bench.Run();
+    CHECK(bench.IsWalkAt(Frame * 4.0) && bench.preview.Failure() == ErrorCode::None);
+}
+
 // Realtime을 끄면 모습이 바뀐 프레임만 다시 그린다.
 TEST(EditorAnimation_PreviewRedrawsOnlyChanges) {
     PreviewBench bench;
@@ -506,12 +585,12 @@ TEST(EditorAnimation_PreviewReportsFailures) {
         [&](SkeletalMeshComponent&) noexcept { ++reads; }));
     bench.Run();
     bench.Run();
-    CHECK(bench.preview.Failure() == ErrorCode::OutOfMemory && reads == 0);
+    CHECK(bench.preview.Failure() == ErrorCode::OutOfMemory && reads == 2);
     CHECK(logs.Count(LogLevel::Error, Template) == 1);
 
     error = ErrorCode::None;
     bench.Run();
-    CHECK(bench.preview.Failure() == ErrorCode::None && reads == 1);
+    CHECK(bench.preview.Failure() == ErrorCode::None && reads == 3);
     // 나았다가 다시 실패하면 다시 남긴다.
     error = ErrorCode::OutOfMemory;
     bench.Run();

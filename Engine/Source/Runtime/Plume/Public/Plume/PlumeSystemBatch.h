@@ -35,6 +35,7 @@
 namespace rocks {
 
 class PlumePortRuntime;
+class PlumeSimulationHost;
 struct PlumeCompiledScriptData;
 struct PlumeCompiledSystemData;
 

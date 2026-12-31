@@ -117,7 +117,7 @@ namespace embree
     __forceinline vfloat16 dequantizeLowerUpperZ(const vint16 &p) const { return madd(vfloat16(permute(vint<16>::loadu(lower_z),p)),scale.z,vfloat16(start.z)); }      
 #endif
     
-    union {
+    __extension__ union {
       struct {
         T lower_x[N]; //!< 8bit discretized X dimension of lower bounds of all N children
         T upper_x[N]; //!< 8bit discretized X dimension of upper bounds of all N children
@@ -188,7 +188,7 @@ namespace embree
     struct Set2
     {
       template<typename BuildRecord>
-      __forceinline NodeRef operator() (const BuildRecord& precord, const BuildRecord* crecords, NodeRef ref, NodeRef* children, const size_t num) const
+      __forceinline NodeRef operator() (const BuildRecord& precord [[maybe_unused]], const BuildRecord* crecords [[maybe_unused]], NodeRef ref, NodeRef* children, const size_t num) const
       {
 #if defined(DEBUG)
         // check that empty children are only at the end of the child list

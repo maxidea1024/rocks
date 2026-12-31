@@ -37,10 +37,11 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteViewSizes = 13u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteViewPreviousSizes = 14u;
 // 투영의 M22·M32(xy)와 이전 프레임의 값(zw)이다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteViewProjection = 15u;
-// HZB의 mip 수, 이전 HZB의 mip 수, 그리기 거리를 재는 카메라 수(0이면 재지 않는다), voxel이 가리는 잡음의
-// 프레임이다.
+// HZB의 mip 수, 이전 HZB의 mip 수, 그리기 거리를 재는 카메라 수(0이면 재지 않는다), voxel이 가리는
+// 잡음의 프레임이다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteViewMips = 16u;
-// 그 프레임이 처음으로 돌아가는 수다. 셰이딩도 같은 프레임을 쓴다(BasePass/MeshPassPolyteVoxel.rsh).
+// 그 프레임이 처음으로 돌아가는 수다. 셰이딩도 같은 프레임을
+// 쓴다(BasePass/MeshPassPolyteVoxel.rsh).
 ROCKS_POLYTE_CULL_CONSTANT PolyteNoiseFrameCount = 1024u;
 // 그 카메라들의 위치다(현재 카메라에 상대적인 world, xyz).
 ROCKS_POLYTE_CULL_CONSTANT PolyteViewCullCameras = 17u;
@@ -82,8 +83,8 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteItemAttachmentShift = 12u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteItemAttachmentMask = 65535u;
 // 보이는 cluster를 하드웨어로 그린다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteItemHardware = 1u << 31u;
-// 하드웨어로 그릴 voxel cluster의 목록(Docs/Design/Polyte 10.6.2절)이다. 보이는 cluster 목록 뒤에 이어지며
-// 항목은 그 목록의 번호다. voxel을 가진 메시가 없으면 자리가 없다.
+// 하드웨어로 그릴 voxel cluster의 목록(Docs/Design/Polyte 10.6.2절)이다. 보이는 cluster 목록 뒤에
+// 이어지며 항목은 그 목록의 번호다. voxel을 가진 메시가 없으면 자리가 없다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteVoxelDrawWords = 1u;
 // 가상 그림자의 페이지 창이다. 보이는 목록과 voxel 목록(늘 자리가 있다) 뒤에 보이는 목록의 번호 차례로 이어진다.
 // 첫 word는 처음 페이지 x(0) y(7), 페이지 수 − 1의 가로(14) 세로(16), 층(18), mip(20)이고 둘째는 맵 번호다.
@@ -123,8 +124,8 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteStateLevelEnd = 13u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateInstances = 14u;
 // 머티리얼 래스터의 목록 하나에 넣으려 한 항목 수다(Main과 Post 가운데 큰 값). 용량을 넘을 수 있다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateMaterialClusters = 15u;
-// 보이는 목록에 든 cluster의 삼각형 수다(소프트웨어, 하드웨어 — 통계, voxel cluster는 0). 2^32를 넘으면 처음으로
-// 돌아간다.
+// 보이는 목록에 든 cluster의 삼각형 수다(소프트웨어, 하드웨어 — 통계, voxel cluster는 0). 2^32를
+// 넘으면 처음으로 돌아간다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateSoftwareTriangles = 16u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateHardwareTriangles = 17u;
 // 변위 tessellation의 patch 목록(나눌 것과 완성한 것 가운데 큰 값)과 작은 삼각형 목록에 넣으려 한

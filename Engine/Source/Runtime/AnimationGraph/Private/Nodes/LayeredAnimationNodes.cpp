@@ -14,6 +14,7 @@
 #include <AnimationGraph/Nodes/AnimationPoseLayer.generated.h>
 #include <AnimationGraph/Nodes/AnimationPoseNodeTable.h>
 #include <AnimationGraph/Nodes/AnimationPropertyFields.h>
+#include <AnimationRuntime/Attributes/AnimationAttributeBlender.h>
 #include <AnimationRuntime/Blend/AnimationBlendWeight.h>
 #include <AnimationRuntime/BoneMask.h>
 #include <AnimationRuntime/CurveBlend.h>
@@ -428,8 +429,15 @@ public:
             return blended;
         }
 
-        return BlendCurvesPerBoneFilter(*base.Value(), curves_.View(), maxWeights_.View(),
-                                        settings.curveBlend, output.Value()->Curves());
+        PoseChannels& channels = output.Value()->Channels();
+        if (auto blended =
+                BlendCurvesPerBoneFilter(*base.Value(), curves_.View(), maxWeights_.View(),
+                                         settings.curveBlend, channels.curves);
+            !blended) {
+            return blended;
+        }
+
+        return BlendAttributes(context, channels.attributes);
     }
 
 private:
@@ -445,6 +453,47 @@ private:
         return false;
     }
 
+    // 본마다 자세를 섞은 가중으로 섞는다. 본 하나는 바탕과 층 하나만 섞는다.
+    Result<void> BlendAttributes(AnimationEvaluateContext& context,
+                                 AnimationAttributeSet& out) const noexcept {
+        const auto weightOfLayer = [this](uint16 bone) noexcept {
+            return math::Clamp(boneWeights_[bone].weight, 0.0f, 1.0f);
+        };
+        const auto weightOfBase = [&weightOfLayer](uint16 bone) noexcept {
+            return 1.0f - weightOfLayer(bone);
+        };
+        AnimationAttributeBlender& blender = context.AttributeBlender();
+        blender.Begin();
+        if (auto added = blender.TryAdd(context.Input(0).Channels().attributes, weightOfBase);
+            !added) {
+            return added;
+        }
+
+        for (uint32 layer = 0; layer < layerWeights_.Size(); ++layer) {
+            if (layerWeights_[layer] == 0.0f) {
+                continue;
+            }
+
+            const auto weightOf = [this, layer, &weightOfLayer](uint16 bone) noexcept {
+                return static_cast<uint32>(boneWeights_[bone].sourceIndex) == layer
+                           ? weightOfLayer(bone)
+                           : 0.0f;
+            };
+            if (auto added =
+                    blender.TryAdd(context.Input(1 + layer).Channels().attributes, weightOf);
+                !added) {
+                return added;
+            }
+        }
+
+        return blender.TryFinish(
+            [&](uint16 bone) noexcept {
+                return AnimationAttributeBlender::CountedWeight(weightOfBase(bone)) +
+                       AnimationAttributeBlender::CountedWeight(weightOfLayer(bone));
+            },
+            out);
+    }
+
     // 층의 자세와 커브를 모으고 바탕의 커브를 돌려준다.
     Result<const CurveSet*> CollectInputs(const AnimationEvaluateContext& context,
                                           const Shared& shared) noexcept {
@@ -458,7 +507,7 @@ private:
             }
 
             const AnimationPoseBuffer& input = context.Input(1 + layer);
-            auto curves = FilterCurves(input.Curves(), 1 + layer, shared);
+            auto curves = FilterCurves(input.Channels().curves, 1 + layer, shared);
             if (!curves) {
                 return curves;
             }
@@ -467,7 +516,7 @@ private:
             curves_[layer] = curves.Value();
         }
 
-        return FilterCurves(base.Curves(), 0, shared);
+        return FilterCurves(base.Channels().curves, 0, shared);
     }
 
     // 다른 입력이 갖는 커브를 뺀다. input은 pose 입력의 번호다.

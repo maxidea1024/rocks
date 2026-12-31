@@ -45,8 +45,8 @@ double TargetHalf(const rocks::Array<rocks::uint8>& bytes, rocks::usize index) n
     return rocks::Float16{half}.ToFloat();
 }
 
-rocks::Vec4d TargetRgba(const rocks::Array<rocks::uint8>& bytes, rocks::int32 width,
-                        rocks::int32 x, rocks::int32 y) noexcept {
+rocks::Vec4d TargetRgba(const rocks::Array<rocks::uint8>& bytes, rocks::int32 width, rocks::int32 x,
+                        rocks::int32 y) noexcept {
     const rocks::usize pixel = static_cast<rocks::usize>(y) * width + x;
     return rocks::Vec4d(TargetHalf(bytes, pixel * 4), TargetHalf(bytes, pixel * 4 + 1),
                         TargetHalf(bytes, pixel * 4 + 2), TargetHalf(bytes, pixel * 4 + 3));
@@ -122,8 +122,8 @@ void CheckFullTrace(const VolumetricCloudSceneReadback& run,
             const bool matches =
                 TargetNear(scene.x, traced.x, TargetComposeRelative, TargetAbsolute);
             if (!matches && skyMatches) {
-                printf("    scene CL mode 3 sky pixel (%d, %d): %.5f traced %.5f\n", x, y,
-                       scene.x, traced.x);
+                printf("    scene CL mode 3 sky pixel (%d, %d): %.5f traced %.5f\n", x, y, scene.x,
+                       traced.x);
             }
 
             skyMatches = skyMatches && matches;
@@ -146,12 +146,11 @@ void CheckFullReconstruct(const VolumetricCloudSceneReadback& run,
         (run.size.x + TargetFullTraceDownsample - 1) / TargetFullTraceDownsample,
         (run.size.y + TargetFullTraceDownsample - 1) / TargetFullTraceDownsample);
     const rocks::usize traceTexels = static_cast<rocks::usize>(traceSize.x) * traceSize.y;
-    const bool read = pixels != 0 && run.present && run.reconstructSize == run.size &&
-                      run.traceSize == traceSize && !run.minMax &&
-                      run.color.Size() == pixels * 8 && run.reconstructColor.Size() == pixels * 8 &&
-                      run.reconstructDepth.Size() == pixels * 4 &&
-                      run.cloudColor.Size() == traceTexels * 8 &&
-                      run.cloudDepth.Size() == traceTexels * 4;
+    const bool read =
+        pixels != 0 && run.present && run.reconstructSize == run.size &&
+        run.traceSize == traceSize && !run.minMax && run.color.Size() == pixels * 8 &&
+        run.reconstructColor.Size() == pixels * 8 && run.reconstructDepth.Size() == pixels * 4 &&
+        run.cloudColor.Size() == traceTexels * 8 && run.cloudDepth.Size() == traceTexels * 4;
     check(read, "scene CL mode 2 run reconstructs at the view size from a quarter size trace");
     if (!read) {
         return;
@@ -173,8 +172,7 @@ void CheckFullReconstruct(const VolumetricCloudSceneReadback& run,
             if (!matches && newMatches) {
                 printf("    scene CL mode 2 new sample (%d, %d): (%.5f, %.5f) front %.4f km traced "
                        "(%.5f, %.5f) front %.4f km\n",
-                       x, y, actual.x, actual.w, actualDepth.x, traced.x, traced.w,
-                       tracedDepth.x);
+                       x, y, actual.x, actual.w, actualDepth.x, traced.x, traced.w, tracedDepth.x);
             }
 
             newMatches = newMatches && matches;
@@ -212,8 +210,8 @@ void CheckFullReconstruct(const VolumetricCloudSceneReadback& run,
     printf("    scene CL mode 2: new sample pixels %u, sky pixels %u\n", newPixels, skyPixels);
 }
 
-// Mode 3 holdout run(CloudFullTraceHoldout)이다. 덮개 픽셀(추적 T가 0 < T < 0.98)의 알파는 CS 추적이면
-// 배경 1 × T + 덮개(1 − T) = 1, PS 추적이면 덮개 없이 T다(44.5g절 VC8e2 7항).
+// Mode 3 holdout run(CloudFullTraceHoldout)이다. 덮개 픽셀(추적 T가 0 < T < 0.98)의 알파는 CS
+// 추적이면 배경 1 × T + 덮개(1 − T) = 1, PS 추적이면 덮개 없이 T다(44.5g절 VC8e2 7항).
 void CheckFullTraceHoldout(const VolumetricCloudSceneReadback& run,
                            VolumetricCloudSceneCheck check) noexcept {
     const rocks::usize pixels = static_cast<rocks::usize>(run.size.x) * run.size.y;
@@ -246,8 +244,7 @@ void CheckFullTraceHoldout(const VolumetricCloudSceneReadback& run,
                 continue;
             }
 
-            const double maxRgb =
-                rocks::math::Max(scene.x, rocks::math::Max(scene.y, scene.z));
+            const double maxRgb = rocks::math::Max(scene.x, rocks::math::Max(scene.y, scene.z));
             if (maxRgb > TargetHoldoutSkyLimit * exposure) {
                 if (skyLit == 0) {
                     printf("    scene CL mode 3 holdout sky pixel (%d, %d): (%.5f, %.5f, %.5f)\n",
@@ -277,15 +274,14 @@ void CheckFullTraceHoldout(const VolumetricCloudSceneReadback& run,
     }
 
     printf("    scene CL mode 3 holdout (%s): covered %u, alpha %u, sky lit %u, box %u of %u\n",
-           run.traceComputeExpected ? "compute" : "pixel shader", covered, alphaMismatches,
-           skyLit, boxMismatches, boxPixels);
+           run.traceComputeExpected ? "compute" : "pixel shader", covered, alphaMismatches, skyLit,
+           boxMismatches, boxPixels);
     check(covered >= TargetHoldoutMinimumPixels && alphaMismatches == 0,
           run.traceComputeExpected
               ? "scene CL mode 3 holdout adds the cloud coverage to the scene alpha (alpha 1)"
               : "scene CL mode 3 holdout on the pixel shader path keeps the alpha at T");
     check(skyLit == 0, "scene CL mode 3 holdout run leaves the sky color black");
-    check(boxPixels > 0 &&
-              boxMismatches <= static_cast<double>(boxPixels) * TargetHoldoutBoxRatio,
+    check(boxPixels > 0 && boxMismatches <= static_cast<double>(boxPixels) * TargetHoldoutBoxRatio,
           "scene CL mode 3 holdout run keeps the opaque box alpha at 0");
 }
 

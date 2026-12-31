@@ -274,6 +274,30 @@ Result<const void*> AssetTypeHookTable::FindNearestExtension(TypeId type,
     return Result<const void*>::Success(nullptr);
 }
 
+Result<void> AssetTypeHookTable::CollectExtensions(Guid kind,
+                                                   Array<const void*>& out) const noexcept {
+    if (kind == Guid{}) {
+        return Result<void>::Success();
+    }
+
+    const usize before = out.Size();
+    for (const Entry& entry : entries_) {
+        if (entry.hooks.extensionKind != kind) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(entry.hooks.extension); !added) {
+            while (out.Size() > before) {
+                (void)out.TryPopBack();
+            }
+
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 void AssetTypeHookTable::Remove(TypeId type, Guid kind) noexcept {
     for (usize index = 0; index < entries_.Size(); ++index) {
         if (entries_[index].type == type && entries_[index].hooks.extensionKind == kind) {

@@ -102,8 +102,8 @@ UniquePtr<ModuleLoader> MakeLoader(Allocator& allocator) noexcept {
     return Move(created.Value());
 }
 
-// 지금 폴더 아래 고유 폴더의 bin/RocksStrata.modules.json에 프로젝트 manifest를 쓴다. 소멸 때 폴더를
-// 지운다.
+// 지금 폴더 아래 고유 폴더의 bin/RocksStrata.modules.json에 프로젝트 manifest를 쓴다. 소멸 때
+// 폴더를 지운다.
 struct ProjectFolder {
     char root[1024]{};
     usize rootBytes = 0;

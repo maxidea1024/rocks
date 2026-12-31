@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Rocks.Tooling.Common;
 
 namespace Rocks.Build;
 
@@ -419,6 +420,10 @@ public sealed record NativeModuleInput
     // 서드파티 모듈만 가질 수 있고 상대 경로·겹치는 파일 이름은 입력 오류다.
     public IReadOnlyList<string> RedistributableFiles { get; init; } = [];
 
+    // null이 아니면 RedistributableFiles가 모두 이 폴더(절대 경로) 아래에 있고, 복사한 뒤에도 그 상대 경로를 지킨다(예: CEF의 Cef/locales —
+    // Docs/Design/BuildTargets 3.5절). null이면 파일 이름만으로 <out>/bin 바로 아래에 둔다.
+    public string? RedistributableRoot { get; init; }
+
     // null이 아니면 이 모듈을 빌드할 수 없는 이유다(예: download 출처 저장소 디렉터리가 없다 — bootstrap 안내). 빌드 대상에서 닿으면 입력
     // 오류이고 닿지 않으면 영향이 없다(규칙 Configure는 모든 빌드에서 돌므로 거기서 던지면 상관없는 빌드까지 막는다).
     public string? UnavailableReason { get; init; }
@@ -784,6 +789,12 @@ public sealed record NativeBuildRequest
     public InputMemo? InputMemo { get; init; }
 
     public int MaxParallelism { get; init; } = 1;
+
+    // 도는 중에 증분 기록을 남기는 때다(RecordCheckpoints). 시험이 때를 정할 때 바꾼다.
+    internal CheckpointSchedule Checkpoints { get; init; } = CheckpointSchedule.Default;
+
+    // 액션의 도구 프로세스를 돌린다. null이면 ProcessRunner다. 시험이 액션 하나를 붙잡아 둘 때 쓴다.
+    internal Func<ProcessSpec, CancellationToken, Task<ProcessResult>>? RunProcess { get; init; }
 
     // 설치 SDK 게임 빌드의 SDK 루트다(그 밖에는 null). 도구 빌드 ID의 경로 키 `sdk:`의 기준이다.
     public string? SdkDirectory { get; init; }

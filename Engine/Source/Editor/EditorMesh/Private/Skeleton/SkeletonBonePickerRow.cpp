@@ -1,9 +1,8 @@
 #include "SkeletonBonePickerRow.h"
 
-#include "SkeletonNameHighlight.h"
-
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <SkeletonView/SkeletonNameHighlight.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Lists/ExpanderArrow.h>
 #include <UiFramework/Text/PlainLabel.h>

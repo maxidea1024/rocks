@@ -39,15 +39,19 @@ Result<void> LabelPool::Add(TextShaper& shaper, StringView text, float fontSize,
     return shaped;
 }
 
-Result<void> LabelPool::AddUnlessCovered(usize count, TextShaper& shaper, StringView text,
-                                         float fontSize, ColorRef color, Vec2 at,
-                                         Vec2 pivot) noexcept {
+Result<void> LabelPool::AddIfClear(usize count, float right, TextShaper& shaper, StringView text,
+                                   float fontSize, ColorRef color, Vec2 at, Vec2 pivot) noexcept {
     const usize before = math::Min(count, used_);
     if (auto added = Add(shaper, text, fontSize, color, at, pivot); !added) {
         return added;
     }
 
     const Box2<float> box = BoxAt(used_ - 1);
+    if (box.max.x > right) {
+        --used_;
+        return Result<void>::Success();
+    }
+
     for (usize i = 0; i < before; ++i) {
         const Box2<float> other = BoxAt(i);
         if (box.min.x < other.max.x && other.min.x < box.max.x && box.min.y < other.max.y &&

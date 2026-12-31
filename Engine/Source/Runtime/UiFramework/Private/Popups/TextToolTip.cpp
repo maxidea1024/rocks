@@ -29,18 +29,27 @@ Result<void> SetTextToolTip(Element& target, Allocator& allocator,
         Element::ToolTipFactory::CreateLambda(
             [&allocator, &target, shaper,
              held = text.Clone()]() noexcept -> Result<SharedPtr<Element>> {
-                auto label = MakePlainLabel(allocator, shaper, held, ToolTipTextSize(target));
-                auto tip = SharedPtr<ToolTip>::TryMake(allocator, allocator);
-                if (!label || !tip) {
-                    return Result<SharedPtr<Element>>::Failure(!label ? label.Error()
-                                                                      : tip.Error());
-                }
-
-                auto constructed = tip.Value()->Construct({.text = label.Value()});
-                return constructed ? Result<SharedPtr<Element>>::Success(tip.Value())
-                                   : Result<SharedPtr<Element>>::Failure(constructed.Error());
+                return MakeTextToolTip(target, allocator, shaper, held);
             }),
         text);
+}
+
+Result<SharedPtr<Element>> MakeTextToolTip(const Element& owner, Allocator& allocator,
+                                           const SharedPtr<TextShaper>& shaper,
+                                           const Text& text) noexcept {
+    if (!shaper) {
+        return Result<SharedPtr<Element>>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto label = MakePlainLabel(allocator, shaper, text, ToolTipTextSize(owner));
+    auto tip = SharedPtr<ToolTip>::TryMake(allocator, allocator);
+    if (!label || !tip) {
+        return Result<SharedPtr<Element>>::Failure(!label ? label.Error() : tip.Error());
+    }
+
+    auto constructed = tip.Value()->Construct({.text = label.Value()});
+    return constructed ? Result<SharedPtr<Element>>::Success(tip.Value())
+                       : Result<SharedPtr<Element>>::Failure(constructed.Error());
 }
 
 } // namespace rocks::ui

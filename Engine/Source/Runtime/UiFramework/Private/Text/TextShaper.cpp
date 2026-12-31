@@ -1,7 +1,6 @@
 #include <UiFramework/Text/TextShaper.h>
 
 #include <Core/Math/MathUtility.h>
-#include <Localization/Loc.h>
 
 namespace rocks::ui {
 
@@ -64,7 +63,8 @@ Result<void> TextShaper::ShapeRuns(Allocator&, TextLabel& label, StringView plai
     }
 
     if (run.object || run.font.typeface != Typeface::Regular || run.font.letterSpacing != 0 ||
-        run.font.skew != 0 || options.defaultFont.typeface != Typeface::Regular) {
+        run.font.skew != 0 || !run.font.font.IsNull() ||
+        options.defaultFont.typeface != Typeface::Regular || !options.defaultFont.font.IsNull()) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
@@ -79,32 +79,34 @@ Result<void> TextShaper::ShapeStyled(TextLabel& label, StringView resolved,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (style.typeface != Typeface::Regular || style.letterSpacing != 0 || style.skew != 0) {
+    if (style.typeface != Typeface::Regular || style.letterSpacing != 0 || style.skew != 0 ||
+        !style.font.IsNull()) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
     return Shape(label, Text::FromValue(resolved), style.size);
 }
 
-Result<float> TextShaper::MeasureLineHeight(Allocator& allocator, float fontSize) noexcept {
-    auto probe = SharedPtr<TextLabel>::TryMake(allocator, allocator);
-    if (!probe) {
-        return Result<float>::Failure(probe.Error());
+Result<void> TextShaper::ShapeEmptyLine(Allocator& allocator, TextLabel& label,
+                                        const FontStyle& font) noexcept {
+    // 실패해도 label이 그대로이게 다른 레이블에 잰다.
+    TextLabel probe(allocator);
+    if (auto shaped = ShapeStyled(probe, " ", font); !shaped) {
+        return shaped;
     }
 
-    Text text = Invariant(" ");
-
-    auto shaped = Shape(*probe.Value(), text, fontSize);
-    if (!shaped) {
-        return Result<float>::Failure(shaped.Error());
+    const float height = probe.LineHeight();
+    if (!probe.IsTextPending() && (!math::IsFinite(height) || height <= 0)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const float height = probe.Value()->LineHeight();
-    if (!math::IsFinite(height) || height <= 0) {
-        return Result<float>::Failure(ErrorCode::InvalidArgument);
+    auto set = probe.IsTextPending() ? label.SetPendingText({})
+                                     : label.SetShapedText({}, {}, {}, height, false);
+    if (set) {
+        label.HoldFontUses(probe.TakeFontUses());
     }
 
-    return Result<float>::Success(height);
+    return set;
 }
 
 Result<void> TextShaper::FindWordBoundaries(StringView utf8, Array<usize>& out) noexcept {

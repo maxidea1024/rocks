@@ -1,8 +1,9 @@
 #include "AnimationCompositionItemNumbers.h"
 
+#include "../HashedValues.h"
+
 #include <Animation/Composition/AnimationCompositionSegment.generated.h>
 #include <Animation/Composition/AnimationCompositionValidation.h>
-#include <ContentHashing/ContentHasher.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Object/ValueSame.h>
@@ -12,20 +13,6 @@ namespace rocks::editor {
 namespace animation_composition_item_numbers {
 
 constexpr uint32 NoId = AnimationCompositionDraft::NoId;
-
-// 구조체를 통째로 넣지 않는다. 사이의 빈 byte는 값이 정해져 있지 않다.
-template <class T>
-void AddValue(ContentHasher& hasher, const T& value) noexcept {
-    hasher.Update(Span<const uint8>(reinterpret_cast<const uint8*>(&value), sizeof(value)));
-}
-
-void AddName(ContentHasher& hasher, const Name& name) noexcept {
-    AddValue(hasher, name.domain);
-    AddValue(hasher, name.id);
-    AddValue(hasher, name.displayId);
-    AddValue(hasher, name.number);
-    AddValue(hasher, name.kind);
-}
 
 // after에서 아직 번호가 없는 것을 before에서 same인 것에 잇는다. 후보가 여럿이면 앞의 것이다.
 template <class Item, class Same>
@@ -61,6 +48,34 @@ uint32 NumberOf(const Array<Item>& items, uint32 next, uint32 id) noexcept {
     return id < items.Size() ? items[id].number : next + (id - static_cast<uint32>(items.Size()));
 }
 
+// 이름, 그다음에 자리로 잇는다.
+template <class Row>
+void LinkRows(Array<Row>& before, Array<Row>& after, uint32& next) noexcept {
+    LinkBy(before.View(), after.View(),
+           [](const Row& a, const Row& b) noexcept { return a.name == b.name; });
+    LinkBy(before.View(), after.View(),
+           [](const Row& a, const Row& b) noexcept { return a.index == b.index; });
+    NumberRest(after, next);
+}
+
+// id는 줄의 안쪽 번호를 주는 함수다.
+template <class Row, class Id>
+Result<void> TakeRow(Name name, uint32 index, Id&& id, Array<Row>& out) noexcept {
+    Row row;
+    row.name = name;
+    row.index = index;
+    row.number = id(index);
+    return out.TryPushBack(row);
+}
+
+template <class Row>
+void HashRows(ContentHasher& hasher, const Array<Row>& rows) noexcept {
+    AddHashedValue(hasher, static_cast<uint32>(rows.Size()));
+    for (const Row& row : rows) {
+        AddHashedValue(hasher, row.name);
+    }
+}
+
 } // namespace animation_composition_item_numbers
 
 AnimationCompositionItemNumbers::AnimationCompositionItemNumbers(Allocator& allocator) noexcept
@@ -68,19 +83,43 @@ AnimationCompositionItemNumbers::AnimationCompositionItemNumbers(Allocator& allo
 }
 
 uint32 AnimationCompositionItemNumbers::TrackNumber(uint32 id) const noexcept {
-    return animation_composition_item_numbers::NumberOf(content_.tracks, nextTrack_, id);
+    return animation_composition_item_numbers::NumberOf(content_.tracks, next_.track, id);
 }
 
 uint32 AnimationCompositionItemNumbers::SegmentNumber(uint32 id) const noexcept {
-    return animation_composition_item_numbers::NumberOf(content_.segments, nextSegment_, id);
+    return animation_composition_item_numbers::NumberOf(content_.segments, next_.segment, id);
 }
 
 uint32 AnimationCompositionItemNumbers::SectionNumber(uint32 id) const noexcept {
-    return animation_composition_item_numbers::NumberOf(content_.sections, nextSection_, id);
+    return animation_composition_item_numbers::NumberOf(content_.sections, next_.section, id);
+}
+
+uint32 AnimationCompositionItemNumbers::EventNumber(uint32 id) const noexcept {
+    return animation_composition_item_numbers::NumberOf(content_.events, next_.event, id);
+}
+
+uint32 AnimationCompositionItemNumbers::EventTrackNumber(uint32 id) const noexcept {
+    return animation_composition_item_numbers::NumberOf(content_.eventTracks, next_.eventTrack, id);
+}
+
+uint32 AnimationCompositionItemNumbers::CurveNumber(uint32 id) const noexcept {
+    return animation_composition_item_numbers::NumberOf(content_.curves, next_.curve, id);
+}
+
+bool AnimationCompositionItemNumbers::Content::KnowsEvents() const noexcept {
+    for (const Event& event : events) {
+        if (!event.hash) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 Result<void> AnimationCompositionItemNumbers::Take(const AnimationCompositionDraft& draft,
+                                                   Span<const Optional<ContentHash>> events,
                                                    Content& out) noexcept {
+    using namespace animation_composition_item_numbers;
     for (uint32 index = 0; index < draft.TrackCount(); ++index) {
         Track track;
         track.slot = draft.TrackSlot(index);
@@ -119,34 +158,81 @@ Result<void> AnimationCompositionItemNumbers::Take(const AnimationCompositionDra
         }
     }
 
-    return Result<void>::Success();
+    const AnimationCurveDraft& curves = draft.Curves();
+    auto done = TakeEvents(draft, events, out);
+    for (uint32 index = 0; done && index < curves.CurveCount(); ++index) {
+        done = TakeRow(
+            curves.Curve(index)->name, index,
+            [&](uint32 at) noexcept { return curves.CurveId(at); }, out.curves);
+    }
+
+    return done;
+}
+
+Result<void> AnimationCompositionItemNumbers::TakeEvents(const AnimationCompositionDraft& draft,
+                                                         Span<const Optional<ContentHash>> events,
+                                                         Content& out) noexcept {
+    using namespace animation_composition_item_numbers;
+    const AnimationEventDraft& from = draft.Events();
+    for (uint32 index = 0; index < from.Events().Size(); ++index) {
+        const ClipEvent& value = from.Events()[index];
+        Event event;
+        event.hash = index < events.Size() ? events[index] : Optional<ContentHash>();
+        event.name = value.name;
+        event.time = value.time;
+        event.track = value.track;
+        event.number = from.EventId(index);
+        if (auto added = out.events.TryPushBack(event); !added) {
+            return added;
+        }
+    }
+
+    auto done = Result<void>::Success();
+    for (uint32 index = 0; done && index < from.Tracks().Size(); ++index) {
+        done = TakeRow(
+            from.Tracks()[index], index, [&](uint32 at) noexcept { return from.TrackId(at); },
+            out.eventTracks);
+    }
+
+    return done;
 }
 
 ContentHash AnimationCompositionItemNumbers::HashOf(const Content& content) noexcept {
     using namespace animation_composition_item_numbers;
     ContentHasher hasher;
-    AddValue(hasher, static_cast<uint32>(content.tracks.Size()));
+    AddHashedValue(hasher, static_cast<uint32>(content.tracks.Size()));
     for (const Track& track : content.tracks) {
-        AddName(hasher, track.slot);
-        AddValue(hasher, track.count);
+        AddHashedValue(hasher, track.slot);
+        AddHashedValue(hasher, track.count);
     }
 
     // 시작은 넣지 않는다. 클립을 다시 임포트해 길이만 바뀌어도 같은 구성이다.
     for (const Segment& segment : content.segments) {
-        AddValue(hasher, segment.clip.value.high);
-        AddValue(hasher, segment.clip.value.low);
-        AddValue(hasher, segment.value.clipStartTime);
-        AddValue(hasher, segment.value.clipEndTime);
-        AddValue(hasher, segment.value.playRate);
-        AddValue(hasher, segment.value.loopCount);
+        AddHashedValue(hasher, segment.clip.value.high);
+        AddHashedValue(hasher, segment.clip.value.low);
+        AddHashedValue(hasher, segment.value.clipStartTime);
+        AddHashedValue(hasher, segment.value.clipEndTime);
+        AddHashedValue(hasher, segment.value.playRate);
+        AddHashedValue(hasher, segment.value.loopCount);
     }
 
+    AddHashedValue(hasher, static_cast<uint32>(content.sections.Size()));
     for (const Section& section : content.sections) {
-        AddName(hasher, section.name);
-        AddValue(hasher, section.start);
-        AddName(hasher, section.next);
+        AddHashedValue(hasher, section.name);
+        AddHashedValue(hasher, section.start);
+        AddHashedValue(hasher, section.next);
     }
 
+    // 이벤트의 트랙은 해시에 들어 있다. 모르는 것이 있으면 이 해시를 쓰지 않는다(KnowsEvents).
+    AddHashedValue(hasher, static_cast<uint32>(content.events.Size()));
+    for (const Event& event : content.events) {
+        const ContentHash hash = event.hash ? *event.hash : ContentHash{};
+        hasher.Update(Span<const uint8>(hash.bytes, ContentHash::Bytes));
+    }
+
+    // 커브의 키는 넣지 않는다. 키가 많고, 이름이 같으면 같은 커브다.
+    HashRows(hasher, content.eventTracks);
+    HashRows(hasher, content.curves);
     return hasher.Finish();
 }
 
@@ -162,30 +248,25 @@ bool AnimationCompositionItemNumbers::Recall(const ContentHash& hash, Content& o
 
     // 해시가 같으면 항목의 수도 같다.
     const Span<const uint32> numbers = states_[found].numbers.View();
-    if (numbers.Size() != out.tracks.Size() + out.segments.Size() + out.sections.Size()) {
+    usize count = 0;
+    out.Visit([&](const auto& items) noexcept { count += items.Size(); });
+    if (numbers.Size() != count) {
         return false;
     }
 
     usize at = 0;
-    for (Track& track : out.tracks) {
-        track.number = numbers[at++];
-    }
-
-    for (Segment& segment : out.segments) {
-        segment.number = numbers[at++];
-    }
-
-    for (Section& section : out.sections) {
-        section.number = numbers[at++];
-    }
-
+    out.Visit([&](auto& items) noexcept {
+        for (auto& item : items) {
+            item.number = numbers[at++];
+        }
+    });
     return true;
 }
 
-void AnimationCompositionItemNumbers::AddState(const ContentHash& hash,
-                                               const Content& content) noexcept {
+void AnimationCompositionItemNumbers::AddState(const ContentHash& hash, Content& content) noexcept {
     State state{hash, Array<uint32>(allocator_)};
-    const usize count = content.tracks.Size() + content.segments.Size() + content.sections.Size();
+    usize count = 0;
+    content.Visit([&](const auto& items) noexcept { count += items.Size(); });
     const bool isReserved = state.numbers.TryReserve(count).IsOk();
     // 같은 구성의 앞 기억은 옛 번호일 수 있으므로 새것을 더하지 못해도 지운다.
     for (usize index = states_.Size(); index-- > 0;) {
@@ -199,17 +280,11 @@ void AnimationCompositionItemNumbers::AddState(const ContentHash& hash,
     }
 
     // 자리를 이미 잡아 실패하지 않는다.
-    for (const Track& track : content.tracks) {
-        (void)state.numbers.TryPushBack(track.number);
-    }
-
-    for (const Segment& segment : content.segments) {
-        (void)state.numbers.TryPushBack(segment.number);
-    }
-
-    for (const Section& section : content.sections) {
-        (void)state.numbers.TryPushBack(section.number);
-    }
+    content.Visit([&](const auto& items) noexcept {
+        for (const auto& item : items) {
+            (void)state.numbers.TryPushBack(item.number);
+        }
+    });
 
     if (states_.Size() >= MaxStates) {
         (void)states_.TryRemoveAt(0);
@@ -239,22 +314,16 @@ void AnimationCompositionItemNumbers::LinkSegments(const Track& before, const Tr
 
 void AnimationCompositionItemNumbers::Link(Content& next) noexcept {
     using namespace animation_composition_item_numbers;
-    const auto reset = [](auto& items) noexcept {
+    content_.Visit([](auto& items) noexcept {
         for (auto& item : items) {
             item.isLinked = false;
         }
-    };
-    reset(content_.tracks);
-    reset(content_.segments);
-    reset(content_.sections);
-    const auto clear = [](auto& items) noexcept {
+    });
+    next.Visit([](auto& items) noexcept {
         for (auto& item : items) {
             item.number = NoId;
         }
-    };
-    clear(next.tracks);
-    clear(next.segments);
-    clear(next.sections);
+    });
 
     LinkBy(content_.tracks.View(), next.tracks.View(),
            [](const Track& a, const Track& b) noexcept { return a.slot == b.slot; });
@@ -278,6 +347,16 @@ void AnimationCompositionItemNumbers::Link(Content& next) noexcept {
         }
     }
 
+    NumberRest(next.tracks, next_.track);
+    NumberRest(next.segments, next_.segment);
+    LinkSections(next);
+    LinkRows(content_.eventTracks, next.eventTracks, next_.eventTrack);
+    LinkRows(content_.curves, next.curves, next_.curve);
+    LinkEvents(next);
+}
+
+void AnimationCompositionItemNumbers::LinkSections(Content& next) noexcept {
+    using namespace animation_composition_item_numbers;
     LinkBy(content_.sections.View(), next.sections.View(),
            [](const Section& a, const Section& b) noexcept {
                return a.name == b.name && rocks::detail::SameValue(a.start, b.start);
@@ -289,58 +368,82 @@ void AnimationCompositionItemNumbers::Link(Content& next) noexcept {
                return rocks::detail::SameValue(a.start, b.start);
            });
 
-    NumberRest(next.tracks, nextTrack_);
-    NumberRest(next.segments, nextSegment_);
-    NumberRest(next.sections, nextSection_);
+    NumberRest(next.sections, next_.section);
+}
+
+void AnimationCompositionItemNumbers::LinkEvents(Content& next) noexcept {
+    using namespace animation_composition_item_numbers;
+    // 자리가 아니라 이어진 트랙으로 견준다. 앞에 트랙이 들어와도 같은 트랙이다.
+    const auto trackOf = [](const Content& content, const Event& event) noexcept {
+        return event.track >= 0 && static_cast<usize>(event.track) < content.eventTracks.Size()
+                   ? content.eventTracks[static_cast<usize>(event.track)].number
+                   : NoId;
+    };
+    const auto sameTrack = [&](const Event& a, const Event& b) noexcept {
+        const uint32 before = trackOf(content_, a);
+        const uint32 after = trackOf(next, b);
+        return before == after && (before != NoId || a.track == b.track);
+    };
+    LinkBy(content_.events.View(), next.events.View(),
+           [](const Event& a, const Event& b) noexcept { return a.hash && a.hash == b.hash; });
+    LinkBy(
+        content_.events.View(), next.events.View(), [&](const Event& a, const Event& b) noexcept {
+            return a.name == b.name && rocks::detail::SameValue(a.time, b.time) && sameTrack(a, b);
+        });
+    LinkBy(content_.events.View(), next.events.View(),
+           [&](const Event& a, const Event& b) noexcept {
+               return a.name == b.name && sameTrack(a, b);
+           });
+    NumberRest(next.events, next_.event);
 }
 
 Result<void>
-AnimationCompositionItemNumbers::Read(const AnimationCompositionDraft& draft) noexcept {
+AnimationCompositionItemNumbers::Read(const AnimationCompositionDraft& draft,
+                                      Span<const Optional<ContentHash>> events) noexcept {
     Content next(allocator_);
-    if (auto taken = Take(draft, next); !taken) {
+    if (auto taken = Take(draft, events, next); !taken) {
         return taken;
     }
 
+    const bool isKnown = next.KnowsEvents();
     const ContentHash hash = HashOf(next);
-    if (!Recall(hash, next)) {
+    if (!isKnown || !Recall(hash, next)) {
         Link(next);
     }
 
     // 다시 넣어 최근에 쓴 것으로 만든다.
-    AddState(hash, next);
+    if (isKnown) {
+        AddState(hash, next);
+    }
+
     content_ = Move(next);
     return Result<void>::Success();
 }
 
-void AnimationCompositionItemNumbers::Remember(const AnimationCompositionDraft& edited) noexcept {
+void AnimationCompositionItemNumbers::Remember(const AnimationCompositionDraft& edited,
+                                               Span<const Optional<ContentHash>> events) noexcept {
+    using namespace animation_composition_item_numbers;
     Content next(allocator_);
-    if (!Take(edited, next)) {
+    if (!Take(edited, events, next) || !next.KnowsEvents()) {
         return;
     }
 
     // 새로 생긴 것의 번호는 다시 주지 않는다. 다음 번호는 모두 바꾼 뒤에 올린다.
-    uint32 nextTrack = nextTrack_;
-    uint32 nextSegment = nextSegment_;
-    uint32 nextSection = nextSection_;
-    for (Track& track : next.tracks) {
-        track.number = TrackNumber(track.number);
-        nextTrack = math::Max(nextTrack, track.number + 1);
-    }
-
-    for (Segment& segment : next.segments) {
-        segment.number = SegmentNumber(segment.number);
-        nextSegment = math::Max(nextSegment, segment.number + 1);
-    }
-
-    for (Section& section : next.sections) {
-        section.number = SectionNumber(section.number);
-        nextSection = math::Max(nextSection, section.number + 1);
-    }
-
+    NextNumbers after = next_;
+    const auto number = [](auto& items, const auto& known, uint32 from, uint32& to) noexcept {
+        for (auto& item : items) {
+            item.number = NumberOf(known, from, item.number);
+            to = math::Max(to, item.number + 1);
+        }
+    };
+    number(next.tracks, content_.tracks, next_.track, after.track);
+    number(next.segments, content_.segments, next_.segment, after.segment);
+    number(next.sections, content_.sections, next_.section, after.section);
+    number(next.events, content_.events, next_.event, after.event);
+    number(next.eventTracks, content_.eventTracks, next_.eventTrack, after.eventTrack);
+    number(next.curves, content_.curves, next_.curve, after.curve);
     AddState(HashOf(next), next);
-    nextTrack_ = nextTrack;
-    nextSegment_ = nextSegment;
-    nextSection_ = nextSection;
+    next_ = after;
 }
 
 } // namespace rocks::editor

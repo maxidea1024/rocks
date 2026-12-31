@@ -26,6 +26,7 @@
 namespace rocks {
 
 class PlumeDebugLineSource;
+class PlumeSceneBridge;
 class PlumeSkinningDataCache;
 class PlumeUvMappingCache;
 
@@ -270,6 +271,18 @@ public:
     const PlumeEditorView* EditorView() const noexcept;
 #endif
 
+    // 렌더 장면 표현을 건다(null이면 뗀다 — 10.18.4절). 건 쪽이 뗄 때까지 bridge가 살아 있어야
+    // 한다. 효과 컴포넌트의 Render 상태는 bridge가 있을 때만 만든다. 인스턴스 tick이 끝날 때마다
+    // (phase 끝 — 묶음 tick·미룬 호출·완료 알림 뒤 호스트가 남아 있을 때, solo tick·전진 뒤)
+    // OnInstancesTicked를 부른다.
+    void SetSceneBridge(PlumeSceneBridge* bridge) noexcept {
+        sceneBridge_ = bridge;
+    }
+
+    PlumeSceneBridge* SceneBridge() const noexcept {
+        return sceneBridge_;
+    }
+
     // 정리됐는가(UE bIsTearingDown).
     bool IsCleanedUp() const noexcept {
         return cleanedUp_;
@@ -306,6 +319,9 @@ private:
     // 끝에서 부른다). taken은 전달이 꺼냈다가 부르지 못한 수다. 버린 수의 합이 0이 아니면 Info 로그
     // 하나를 남긴다.
     void ReleaseHost(usize taken = 0) noexcept;
+    // bridge가 있고 호스트가 남아 있으면 OnInstancesTicked·OnEffectTicked를 부른다.
+    void NotifyInstancesTicked() noexcept;
+    void NotifyEffectTicked(ObjectHandle component) noexcept;
 
     // 공유 값 하나의 이미터 할당 추정이다(8.22.4절 — 실행 중 바뀌므로 공유 값 밖).
     struct EstimateRecord {
@@ -419,6 +435,8 @@ private:
     bool dispatching_ = false;
     // 미룬 호출 전달 중이다(정리는 호스트 해제를 전달 끝으로 미룬다 — 9.15.5절).
     bool delivering_ = false;
+    // 렌더 장면 표현이다(10.18.4절 — 없으면 null).
+    PlumeSceneBridge* sceneBridge_ = nullptr;
     bool cleanedUp_ = false;
     bool beginWarned_ = false;
     bool frameEndWarned_ = false;

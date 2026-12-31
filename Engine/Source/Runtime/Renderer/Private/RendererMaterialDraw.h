@@ -236,7 +236,7 @@ ROCKS_RENDERER_API graphics::PipelineBindingNames MeshPassBindingNames() noexcep
 graphics::PipelineBindingNames ShadowMaterialBindingNames() noexcept;
 
 // Polyte 정점 입력으로 그리는 메시 pass의 이름 표다.
-graphics::PipelineBindingNames PolyteMeshPassBindingNames() noexcept;
+ROCKS_RENDERER_API graphics::PipelineBindingNames PolyteMeshPassBindingNames() noexcept;
 
 // 머티리얼 pass에서 따로 묶는 자원인가(ShaderResourceMap 밖 — 23.5절 개정 33).
 bool IsMaterialResource(const shader::ShaderBindingResource& resource) noexcept;

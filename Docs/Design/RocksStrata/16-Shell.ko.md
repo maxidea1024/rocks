@@ -45,9 +45,9 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 
 ### 16.4 공용으로 옮길 것
 
-- **글꼴 묶음:** `DemoFonts`의 구성 부분(ICU 데이터·글꼴 파일 읽기, 코드 포인트 범위별 보조 글꼴, 대체 글꼴로 `CompositeFontSpec` 만들기)을 Developer 모듈 `ToolFontSet`으로 옮긴다. 의존은 TextLayout(형식)·HostConfig(엔진 폴더)·Core(`ReadWholeFile`)다. backend 생성(`InitializeTextLibraries`·`CreateTextBackend` — ClientOnly)은 호출자(UiDemo·`EditorFramework`)가 하고 결과를 넘긴다(Developer는 ClientOnly에 의존할 수 없다 — BD25). 글꼴 파일 목록은 지금 UiDemo 상수(Roboto·나눔고딕·Noto Naskh Arabic·컬러 이모지)이고, 엔진 기본 글꼴 에셋(글꼴 설계 FT3)이 생기면 그것으로 바꾼다. Developer라 Game Release에 시험 글꼴 경로가 실리지 않는다.
+- **글꼴 묶음:** `DemoFonts`의 구성 부분(ICU 데이터·글꼴 파일 읽기, 코드 포인트 범위별 보조 글꼴, 대체 글꼴로 `CompositeFontSpec` 만들기)을 Developer 모듈 `ToolFontSet`으로 옮긴다. 의존은 TextLayout(형식)·HostConfig(엔진 폴더)·Core(`ReadWholeFile`)다. backend 생성(`InitializeTextLibraries`·`CreateTextBackend` — ClientOnly)은 호출자(UiDemo·`EditorFramework`)가 하고 결과를 넘긴다(Developer는 ClientOnly에 의존할 수 없다 — BD25). 글꼴 파일 목록은 지금 UiDemo 상수(Roboto·나눔고딕·Noto Naskh Arabic·컬러 이모지)다. 도구는 쿠킹 결과 없이 떠야 하므로 엔진 글꼴 에셋으로 바꾸지 않는다([글꼴](../Font/15-Ft7Design.ko.md) 15.1절). Developer라 Game Release에 시험 글꼴 경로가 실리지 않는다.
 - **엔진 폴더 기준 파일 읽기:** `FindEngineDirectory` + `ReadWholeFile` 조합을 HostConfig `ReadEngineFile`(`HostConfig/EngineFiles.h`, 상한 인자)로 두고 `ToolFontSet`과 UiDemo `DemoFiles::ReadEngineFile`(얇은 감쌈)이 함께 쓴다(UI 툴킷 33.4절 확인 항목의 답).
-- **ICU 데이터 수명:** `ToolFontSet`은 텍스트 라이브러리를 쓰는 동안 산다. 셸은 셸 모듈 수명 객체(`EditorFrameworkModule`)가 쥐어 `RunShell`이 끝난 뒤 호스트의 엔진 묶음 종료 동안에도 살아 있다. UiDemo는 main 수명이다.
+- **ICU 데이터 수명:** `InitializeTextLibraries`가 복사한다([글꼴](../Font/15-Ft7Design.ko.md) 15.4절). `ToolFontSet`은 그 뒤에 없어도 된다. 셸은 다시 실행할 때 파일을 다시 읽지 않게 모듈(`EditorFrameworkModule`)이 쥔다.
 
 ### 16.5 부트·종료(ST3d)
 
@@ -109,7 +109,7 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 
 - **등록부:** `graphics::GraphicsBackendRegistry`(Graphics 모듈 `Graphics/GraphicsBackendRegistry.h`, 호스트 서비스 `ROCKS_DECLARE_HOST_SERVICE`). backend(`graphics::Backend`)마다 장치 생성 함수(`Result<UniquePtr<Device>>(*)(Allocator&, const DeviceDesc&, DeviceCreateReport*)`) 칸 하나: `SetFactory(backend, factory)`·`Factory(backend)`. backend 구현 모듈 이름 `BackendModuleName(backend)`("D3D12Graphics"·"D3D11Graphics"·"OpenGLGraphics"·"VulkanGraphics", Metal은 빈 값)도 여기 둔다.
 - **backend 모듈:** D3D12·D3D11·OpenGL·Vulkan 모듈의 수명 객체가 Startup에서 서비스가 있으면 자기 칸에 factory를 넣고(이미 다른 것이 있으면 Info 로그 뒤 그대로), Shutdown에서 자기 것일 때만 뺀다(오디오와 같다). 서비스가 없는 호스트(게임·Sandbox — 지금처럼 직접 링크)에는 영향이 없다.
-- **호스트(`RocksStrata`):** 등록부를 만들어 서비스로 올린다(셰이더 호스트 1단계 앞). 명령줄 `--graphics=<이름>`(`BackendName` 철자 — `D3D11`·`D3D12`·`Vulkan`)으로 고르고, 없으면 플랫폼 기본(Windows D3D12, 그 밖 Vulkan — 2026-12-08 사용자 결정으로 D3D11에서 바꿈)이다. `Load(BackendModuleName(backend))` → factory 확인(없으면 Error와 종료 코드) → `Load("EditorFramework")` 순서다. 고른 backend를 `EditorShellArgs::graphicsBackend`로 넘긴다. `DynamicModules = [EditorFramework, AssetBrowser, D3D11Graphics, D3D12Graphics, VulkanGraphics]`(AssetBrowser는 22장 기능 모듈)(데스크톱 OpenGL은 제외 — GL ES만 남긴다는 결정).
+- **호스트(`RocksStrata`):** 등록부를 만들어 서비스로 올린다(셰이더 호스트 1단계 앞). 명령줄 `--graphics=<이름>`(`BackendName` 철자 — `D3D11`·`D3D12`·`Vulkan`·`Metal`)으로 고르고, 없으면 플랫폼 기본(Windows D3D12, macOS Metal, 그 밖 Vulkan — Windows는 2026-12-08 사용자 결정으로 D3D11에서 바꿈)이다. `Load(BackendModuleName(backend))` → factory 확인(없으면 Error와 종료 코드) → `Load("EditorFramework")` 순서다. 고른 backend를 `EditorShellArgs::graphicsBackend`로 넘긴다. `DynamicModules = [EditorFramework, AssetBrowser, D3D11Graphics, D3D12Graphics, VulkanGraphics, MetalGraphics]`(AssetBrowser는 22장 기능 모듈)(데스크톱 OpenGL은 제외 — GL ES만 남긴다는 결정).
 - **셸:** D3D11 링크를 지우고 `args.modules`의 서비스에서 등록부를 찾아 그 backend의 factory로 장치를 만든다(self-test·snapshot은 `preferSoftware`). 장치 생성 실패는 backend 이름과 함께 Error다.
 - **확인(2026-12-04):** `--graphics=D3D11`·`D3D12`·`Vulkan` 셋 다 self-test 통과(D3D11 WARP, D3D12 WARP, Vulkan은 소프트웨어 ICD lavapipe — `VK_ADD_DRIVER_FILES`로 지정해야 한다, 없으면 소프트웨어 장치가 없어 Unsupported), 창 모드 세 backend 모두 셸이 그려짐(화면 캡처 확인 — Vulkan은 GTX 1060 하드웨어). 창 UI가 D3D12·Vulkan에서 도는 첫 확인이다.
 

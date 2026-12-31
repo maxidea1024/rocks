@@ -906,6 +906,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::CollisionTraceFilter",
+      "id": "68da585add85462186624a94bd6fc7cf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::CombineMode",
       "id": "c0477cc5793d4c83a18f0f6395d978b8",
       "aliases": [],

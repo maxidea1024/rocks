@@ -136,6 +136,8 @@ public:
     // 고른 키(없으면 모든 곡선)에 시간 축이나 값 축만 맞춘다.
     void FitTime() noexcept;
     void FitValue() noexcept;
+    // 고른 키와 상관없이 모든 곡선에 값 축만 맞춘다. 보이는 곡선이 바뀌었을 때 쓴다.
+    void FitAllValues() noexcept;
     // 보이는 범위가 바뀔 때마다(SetView 포함) 불린다.
     void SetOnViewChanged(ChangedHandler&& handler) noexcept;
 
@@ -314,7 +316,9 @@ private:
     // 선택이나 키가 바뀌었다. 공통 값을 버리고 듣는 쪽에 알린다.
     void KeysChanged() noexcept;
     void Fit(bool selected, bool fitTime, bool fitValue) noexcept;
-    void FitTo(const Interval<double>& time, const Interval<double>& value) noexcept;
+    // 빈 축은 지금 범위 그대로다. 값이 있는 축에는 여백을 더한다.
+    void FitTo(const Optional<Interval<double>>& time,
+               const Optional<Interval<double>>& value) noexcept;
     void ApplyPendingFit() noexcept;
 
     Result<void> PaintLanes(PaintList& list, int32 layer) const noexcept;

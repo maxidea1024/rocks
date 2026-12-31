@@ -73,10 +73,14 @@ private:
         uint64 values = 0;
         // 기본값이 바뀐 것을 안다.
         uint64 reads = 0;
-        // 핀이 정하는 줄이 화면에 있을 때만 센다.
+        // 보이는 바깥 그래프의 것이다. 없으면 0이다.
+        uint64 outerValues = 0;
+        uint64 outerReads = 0;
+        // 핀이 정하는 줄이 화면에 있거나 다른 캐릭터를 따라 할 때만 센다.
         uint64 advances = 0;
         uint64 request = 0;
         bool canRequest = false;
+        bool isFollowing = false;
 
         bool operator==(const Seen&) const noexcept = default;
     };

@@ -1569,7 +1569,8 @@ struct TryoutHostProbe final : editor::ShellTryoutHost {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    Result<void> RunInEverySession(const Delegate<void(Engine&)>&) noexcept override {
+    Result<void> RunInEverySession(
+        const Delegate<void(Engine&, const editor::ShellTryoutSession&)>&) noexcept override {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 

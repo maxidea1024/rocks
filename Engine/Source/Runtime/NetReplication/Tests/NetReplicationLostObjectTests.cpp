@@ -134,6 +134,56 @@ TEST(NetReplication_PartsDestroyedBeforeTheFirstPassDoNotBlock) {
     }
 }
 
+// 처음 값을 담지 못한 것과 패스를 연 뒤에 회수된 것은 보낼 수 없으므로 기다리는 것으로 세지 않는다.
+TEST(NetReplication_QueuesDoNotCountWhatCannotBeSent) {
+    constexpr uint32 Count = 3;
+    bool wasPartial = false;
+    bool isDone = false;
+    for (uint64 attempt = 1; !isDone; ++attempt) {
+        REQUIRE(attempt < 200);
+        rocks::test::NFailAllocator failing(NetAllocator());
+        ScopedNetAllocatorOverride scope(failing);
+        ReplicationTypes types;
+        LogCounter logs(types.allocator);
+        ServerSide server(types);
+        ClientSide client(types);
+        const uint32 connection = Connect(server);
+        RootRef<ReplicatedWriter> roots[Count];
+        for (RootRef<ReplicatedWriter>& root : roots) {
+            root = server.Make<ReplicatedWriter>();
+            REQUIRE(server.Get(root).title.TryAssign("Ann"));
+            (void)Register(server, {.root = root.Handle()});
+        }
+
+        failing.FailOnAttempt(attempt);
+        server.Pass(true);
+        isDone = failing.Attempts() < attempt;
+        failing.DisableFailure();
+        (void)Deliver(server, client, connection);
+        const uint32 sent = client.replication.ObjectCount();
+        CHECK(server.replication.LinkCounts(connection).pending == sent);
+        wasPartial = wasPartial || (sent != 0 && sent != Count);
+        server.Pass();
+        (void)Deliver(server, client, connection);
+        CHECK(client.replication.ObjectCount() == Count);
+
+        for (const RootRef<ReplicatedWriter>& root : roots) {
+            REQUIRE(server.Get(root).SetGold(5));
+        }
+
+        server.Pass();
+        roots[1].Reset();
+        REQUIRE(server.registry.Collect(server.access));
+        (void)Deliver(server, client, connection);
+        CHECK(server.replication.LinkCounts(connection).pending == Count - 1);
+        server.Pass();
+        (void)Deliver(server, client, connection);
+        CHECK((client.replication.ObjectCount() == Count - 1 && logs.errors == 1));
+    }
+
+    CHECK(wasPartial);
+}
+
 TEST(NetReplication_ObjectsDestroyedBeforeTheFirstPassAreNotSent) {
     ReplicationTypes types;
     ServerSide server(types);

@@ -140,9 +140,6 @@
     "MaterialEditor.Code.Chosen": {
       "source": "{Platform}, {Quality}"
     },
-    "MaterialEditor.Code.Copy": {
-      "source": "Copy"
-    },
     "MaterialEditor.Code.CopyToolTip": {
       "source": "Copies all HLSL code to the clipboard."
     },
@@ -175,9 +172,6 @@
     },
     "MaterialEditor.Commands.AllNodePreviewsToolTip": {
       "source": "All node previews are updated upon any change to the graph."
-    },
-    "MaterialEditor.Commands.Apply": {
-      "source": "Apply"
     },
     "MaterialEditor.Commands.ApplyToolTip": {
       "source": "Apply changes to original material and its use in the world."
@@ -1801,6 +1795,72 @@
     },
     "MaterialEditor.Usage.Terrain": {
       "source": "Terrain"
+    },
+    "MaterialEditor.UsedWith.Category": {
+      "source": "Usage"
+    },
+    "MaterialEditor.UsedWith.Clothing": {
+      "source": "Used with Clothing"
+    },
+    "MaterialEditor.UsedWith.ClothingToolTip": {
+      "source": "Compiles the shaders that simulated clothing needs. The cooker adds this by itself for materials that a mesh asset with clothing uses."
+    },
+    "MaterialEditor.UsedWith.MorphTargets": {
+      "source": "Used with Morph Targets"
+    },
+    "MaterialEditor.UsedWith.MorphTargetsToolTip": {
+      "source": "Compiles the shaders that skeletal meshes with morph targets need. The cooker adds this by itself for materials that such a mesh asset uses."
+    },
+    "MaterialEditor.UsedWith.PlumeMeshes": {
+      "source": "Used with Plume Mesh Particles"
+    },
+    "MaterialEditor.UsedWith.PlumeMeshesToolTip": {
+      "source": "Compiles the shaders that mesh particles need. The cooker adds this by itself for materials that a Plume asset uses."
+    },
+    "MaterialEditor.UsedWith.PlumeRibbons": {
+      "source": "Used with Plume Ribbons"
+    },
+    "MaterialEditor.UsedWith.PlumeRibbonsToolTip": {
+      "source": "Compiles the shaders that ribbon particles need. The cooker adds this by itself for materials that a Plume asset uses."
+    },
+    "MaterialEditor.UsedWith.PlumeSprites": {
+      "source": "Used with Plume Sprites"
+    },
+    "MaterialEditor.UsedWith.PlumeSpritesToolTip": {
+      "source": "Compiles the shaders that sprite particles need. The cooker adds this by itself for materials that a Plume asset uses."
+    },
+    "MaterialEditor.UsedWith.RenderTarget": {
+      "source": "Used with Render Target"
+    },
+    "MaterialEditor.UsedWith.RenderTargetToolTip": {
+      "source": "Compiles the shaders that draw the material into a render target. Only code knows about this use, so it must be turned on here. User interface materials do not need it."
+    },
+    "MaterialEditor.UsedWith.SkeletalMesh": {
+      "source": "Used with Skeletal Mesh"
+    },
+    "MaterialEditor.UsedWith.SkeletalMeshToolTip": {
+      "source": "Compiles the shaders that skeletal meshes need. The cooker adds this by itself for materials that a skeletal mesh asset uses."
+    },
+    "MaterialEditor.UsedWith.SplineMesh": {
+      "source": "Used with Spline Mesh"
+    },
+    "MaterialEditor.UsedWith.SplineMeshToolTip": {
+      "source": "Compiles the shaders that meshes bent along a spline need. The cooker adds this by itself for spline meshes placed in levels and prefabs. Turn it on for materials that code assigns while the game runs."
+    },
+    "MaterialEditor.UsedWith.StaticMesh": {
+      "source": "Used with Static Mesh"
+    },
+    "MaterialEditor.UsedWith.StaticMeshToolTip": {
+      "source": "Compiles the shaders that static meshes need. New materials have this on. Turn it off only for materials that never appear on a static mesh."
+    },
+    "MaterialEditor.UsedWith.Terrain": {
+      "source": "Used with Terrain"
+    },
+    "MaterialEditor.UsedWith.TerrainToolTip": {
+      "source": "Compiles the shaders that terrain needs. Terrains compile their own version of the material, so this is only needed when code draws terrain with the material directly."
+    },
+    "MaterialEditor.UsedWith.UnknownToolTip": {
+      "source": "This material names a vertex input that is not in the list. Turn it off to stop compiling shaders for it."
     }
   }
 }

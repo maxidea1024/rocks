@@ -1,10 +1,11 @@
 #include "AnimationGraphUnit.h"
+#include "AnimationPoseCaptures.h"
 
 #include <AnimationGraph/AnimationEvaluateContext.h>
 #include <AnimationGraph/AnimationGraphInstance.h>
-#include <AnimationRuntime/CurveBlend.h>
 #include <AnimationRuntime/PoseBlend.h>
 #include <AnimationRuntime/PoseSkeleton.h>
+#include <Base/Compiler.h>
 #include <Core/Assert.h>
 #include <Core/Move.h>
 
@@ -12,8 +13,29 @@
 namespace rocks {
 
 Result<void> AnimationGraphInstance::Evaluate(const RequiredBones& required, Pose& pose,
-                                              CurveSet& curves,
+                                              PoseChannels& channels,
                                               const AnimationGraphEvaluation& options) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    // 노드가 받는 isQuery로 정하지 않는다. 같은 전이 그래프를 되풀이하는 평가가 그 값을 켠다.
+    if (captures_ && !options.isQuery) {
+        captures_->Begin();
+        auto evaluated = EvaluateGraph(required, pose, channels, options);
+        captures_->End(evaluated.IsOk());
+        if (captures_->IsEmpty()) {
+            captures_.Reset();
+        }
+
+        return evaluated;
+    }
+#endif
+
+    return EvaluateGraph(required, pose, channels, options);
+}
+
+Result<void>
+AnimationGraphInstance::EvaluateGraph(const RequiredBones& required, Pose& pose,
+                                      PoseChannels& channels,
+                                      const AnimationGraphEvaluation& options) noexcept {
     ROCKS_ASSERT(unit_);
     const PoseSkeleton& bones = unit_->Binding().Bones();
     ROCKS_ASSERT(pose.Local().Size() == bones.BoneCount());
@@ -23,7 +45,7 @@ Result<void> AnimationGraphInstance::Evaluate(const RequiredBones& required, Pos
 
     if (status_ == Status::NeverUpdated) {
         ResetToReferencePose(bones, required.Evaluate(), pose.Local());
-        curves.Clear();
+        channels.Clear();
         return Result<void>::Success();
     }
 
@@ -35,7 +57,7 @@ Result<void> AnimationGraphInstance::Evaluate(const RequiredBones& required, Pos
     // 부르는 쪽에 쓰다가 실패하지 않도록 할당하는 일을 먼저 한다.
     const uint32 output = unit_->Record(0).output;
     AnimationPoseBuffer& result = buffers_.Buffer(output);
-    auto written = OverrideCurves(curves, result.Curves());
+    auto written = channels.TryAssign(result.Channels());
     if (written) {
         const Span<Transform3f> out = pose.Local();
         for (const uint16 bone : required.Evaluate()) {
@@ -46,8 +68,8 @@ Result<void> AnimationGraphInstance::Evaluate(const RequiredBones& required, Pos
         if (!options.isQuery) {
             // 버퍼는 앞 평가의 커브 자리를 이어받는다.
             CurveSet previous = Move(poseCurves_);
-            poseCurves_ = Move(result.Curves());
-            result.Curves() = Move(previous);
+            poseCurves_ = Move(result.Channels().curves);
+            result.Channels().curves = Move(previous);
         }
     }
 
@@ -97,6 +119,30 @@ Result<void> AnimationGraphUnit::EvaluateNodes(const RequiredBones& required,
 
 Result<void> AnimationGraphUnit::EvaluateNode(uint32 node, const RequiredBones& required,
                                               const AnimationGraphEvaluation& options) noexcept {
+    auto produced = ProduceNode(node, required, options);
+    if (produced) {
+        CapturePose(node, required);
+    }
+
+    return produced;
+}
+
+void AnimationGraphUnit::CapturePose([[maybe_unused]] uint32 node,
+                                     [[maybe_unused]] const RequiredBones& required) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    AnimationPoseCaptures* const captures = instance_.captures_.Get();
+    if (captures == nullptr || !captures->IsCapturing()) {
+        return;
+    }
+
+    captures->Capture({.graph = path_, .program = binding_->Data().programHash, .node = node},
+                      Program().Poses()[node].space, binding_->Bones(), required.Evaluate(),
+                      instance_.buffers_.Buffer(records_[node].output));
+#endif
+}
+
+Result<void> AnimationGraphUnit::ProduceNode(uint32 node, const RequiredBones& required,
+                                             const AnimationGraphEvaluation& options) noexcept {
     const AnimationPoseNode& pose = Program().Poses()[node];
     AnimationPoseRecord& record = records_[node];
     record.taken = false;

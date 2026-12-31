@@ -9,6 +9,7 @@
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/RenderVolumeLightmapDesc.h>
 #include <RenderData/ViewDesc.h>
+#include <Renderer/ShadowSetup.h>
 #include <Renderer/SkyLight.h>
 #include <Renderer/VolumeLightmapSamples.h>
 #include <Renderer/VolumetricFog.h>
@@ -18,6 +19,7 @@
 
 #include "MaterialSceneDecals.h"
 #include "MaterialSceneParticleCommon.h"
+#include "MaterialSceneStoredColor.h"
 
 // 장면 VL(볼륨 라이트맵 정책 — Docs/Design/Renderer 30.6.10절 RS7e4c)이다. 카메라가 볼륨 안의 판
 // 셋(M_LitConstant)을 본다. 왼쪽 위는 표지 없는 물체, 오른쪽 위는 볼륨에서 한 점 그림자를 읽는
@@ -75,6 +77,13 @@ enum class VolumeLightmapSceneFrame : rocks::uint8 {
     // 바탕을 다시 켜고, 표지 없는 판을 같은 자리의 메시 입자로 바꾼다. 태양은 UnmarkedOnly와 같다
     // (30.7.13절 RS7e5f).
     MeshParticle,
+    // 표지 없는 판이 그림자를 드리우는 이동 물체이고, 구운 상자가 태양을 모두 가린다. 차례로 그
+    // 판의 preshadow가 온전함, 옅음, 없음이다(30.6.6절 "볼륨이 메우는 몫").
+    PreshadowFull,
+    PreshadowFaded,
+    PreshadowGone,
+    // 표지 없는 판을 볼륨 밖으로 옮긴다. 태양의 가림은 1이다.
+    OutsideVolume,
     Count
 };
 
@@ -90,6 +99,13 @@ enum class VolumeLightmapScenePlate : rocks::uint8 {
 
 inline constexpr rocks::uint32 VolumeLightmapScenePlateCount =
     static_cast<rocks::uint32>(VolumeLightmapScenePlate::Count);
+
+// preshadow 프레임에서 그 판이 받은 preshadow의 fade다. 만들지 않았으면 0이다.
+struct VolumeLightmapScenePreshadows {
+    double full = 0.0;
+    double faded = 0.0;
+    double gone = 0.0;
+};
 
 // 장면의 바탕이나 조각이다. 값은 볼륨 안 위치에 선형이고 바탕과 조각이 서로 다르다.
 //
@@ -152,6 +168,14 @@ bool BuildVolumeLightmapSceneParticle(rocks::render::RenderInstanceId object,
                                       rocks::render::RenderMeshId mesh, const rocks::Vec3d& origin,
                                       ParticleSceneFrame& frame) noexcept;
 rocks::Mat4d VolumeLightmapSceneBlocker(const rocks::Vec3d& origin) noexcept;
+// 태양과 표지 없는 판 사이의 상자(cube 메시)다. 카메라 뒤에 있어 화면에 보이지 않는다.
+rocks::Mat4d VolumeLightmapSceneSunBlocker(const rocks::Vec3d& origin) noexcept;
+// OutsideVolume 프레임의 판이다. 표지 없는 판과 같은 화소를 덮는다.
+rocks::Mat4d VolumeLightmapSceneOutsidePlate(const rocks::Vec3d& origin) noexcept;
+// preshadow 프레임의 그림자 설정이다. settings에서 물체별 그림자의 사라지는 기준만 바꾼다.
+rocks::render::ShadowSettings
+VolumeLightmapSceneShadowSettings(VolumeLightmapSceneFrame frame,
+                                  rocks::render::ShadowSettings settings) noexcept;
 rocks::render::RenderLightDesc VolumeLightmapSceneLight(VolumeLightmapSceneFrame frame,
                                                         const rocks::Vec3d& origin) noexcept;
 // 하늘 프레임이 아니면 sky light가 없다.
@@ -186,13 +210,15 @@ rocks::Vec3d VolumeLightmapSceneSkyIrradiance() noexcept;
 double VolumeLightmapSceneSkyBrightness() noexcept;
 
 // frames는 프레임마다의 장면 색(RGBA16F, SpecifiedCaptureSceneSize)이다. readsMasks는 그 view가
-// 구운 mask를 읽었는가다(RenderViewResult::readsStaticShadows). layered는 다층 저장으로 그렸는가다.
-// base color를 두 번 양자화해 GBuffer에서 되돌린 색이 덜 정확하다. sky는 하늘 프레임의 조도다.
+// 구운 mask를 읽었는가다(RenderViewResult::readsStaticShadows). storage는 표면을 저장한 방식이다.
+// 저장한 확산색으로 비춘 빛은 StoredDiffuse로 되돌린다. sky는 하늘 프레임의 조도다.
 void CheckVolumeLightmapScene(const rocks::Array<rocks::Array<rocks::uint8>>& frames,
                               const VolumeLightmapSceneVolume& base,
                               const VolumeLightmapSceneVolume& part,
-                              const VolumeLightmapSceneSkySh& sky, const rocks::Vec3d& origin,
-                              bool layered, bool readsMasks, DecalCheck check) noexcept;
+                              const VolumeLightmapSceneSkySh& sky,
+                              const VolumeLightmapScenePreshadows& preshadows,
+                              const rocks::Vec3d& origin, SurfaceStorage storage, bool readsMasks,
+                              DecalCheck check) noexcept;
 
 // 표본 구 프레임의 모든 화소를 CPU로 그린 구와 대조한다. 구가 없는 화소는 구를 그리지 않은
 // 프레임과 같아야 한다.

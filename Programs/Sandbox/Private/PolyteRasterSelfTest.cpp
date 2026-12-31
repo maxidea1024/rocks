@@ -546,11 +546,12 @@ void RunPolyteVoxelRaster(PolyteTestLog& test, graphics::Device& device, Allocat
             {"orthographic voxels software", true, PolyteRasterMode::Software, false, true, 4.0f}};
         const RasterCase skinnedCases[] = {
             {"skinned voxels mixed", false, PolyteRasterMode::Auto, false, true, 4.0f, true},
-            {"skinned voxels software", false, PolyteRasterMode::Software, false, true, 2.0f, true},
             {"skinned voxels hardware", false, PolyteRasterMode::Hardware, false, true, 4.0f, true},
             {"skinned voxels in the second pass", false, PolyteRasterMode::Auto, true, true, 4.0f,
              true},
-            {"orthographic skinned voxels", true, PolyteRasterMode::Auto, false, true, 8.0f, true}};
+            {"orthographic skinned voxels", true, PolyteRasterMode::Auto, false, true, 8.0f, true},
+            {"orthographic skinned voxels software", true, PolyteRasterMode::Software, false, true,
+             4.0f, true}};
         RasterImage image(allocator);
         for (const RasterCase& drawn :
              skinned ? Span<const RasterCase>(skinnedCases) : Span<const RasterCase>(cases)) {

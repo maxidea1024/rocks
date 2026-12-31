@@ -132,7 +132,7 @@ namespace embree
         __forceinline MapUV(const float* const grid_uv, size_t line_offset, const size_t lines)
           : grid_uv(grid_uv), line_offset(line_offset), lines(lines) {}
 
-        __forceinline void operator() (vfloat& u, vfloat& v, Vec3<vfloat>& Ng) const {
+        __forceinline void operator() (vfloat& u, vfloat& v, Vec3<vfloat>& Ng [[maybe_unused]]) const {
           const Vec3<vfloat> tri_v012_uv = Loader::gather(grid_uv,line_offset,lines);	
           const Vec2<vfloat> uv0 = GridSOA::decodeUV(tri_v012_uv[0]);
           const Vec2<vfloat> uv1 = GridSOA::decodeUV(tri_v012_uv[1]);
@@ -149,7 +149,7 @@ namespace embree
         typedef vint4 vint;
         typedef vfloat4 vfloat;
         
-        static __forceinline const Vec3vf4 gather(const float* const grid, const size_t line_offset, const size_t lines)
+        static __forceinline const Vec3vf4 gather(const float* const grid, const size_t line_offset, const size_t lines [[maybe_unused]])
         {
           vfloat4 r0 = vfloat4::loadu(grid + 0*line_offset);
           vfloat4 r1 = vfloat4::loadu(grid + 1*line_offset); // this accesses 2 elements too much in case of 2x2 grid, but this is ok as we ensure enough padding after the grid

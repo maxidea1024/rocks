@@ -9,6 +9,7 @@
 #include <Renderer/ViewResolution.h>
 
 #include "NvidiaDlssLog.h"
+#include "NvidiaDlssVersion.h"
 
 // DLSS Super Resolution 어댑터다(Docs/Design/Renderer 50.7절 UP3d).
 namespace rocks::dlss {
@@ -54,6 +55,50 @@ NVSDK_NGX_PerfQuality_Value DlssQualityOf(render::UpscalerQualityMode mode) noex
     return NVSDK_NGX_PerfQuality_Value_MaxQuality;
 }
 
+// 모델의 NGX preset이다(50.8a절).
+unsigned int DlssPresetOf(render::DlssModel model) noexcept {
+    switch (model) {
+    case render::DlssModel::K:
+        return NVSDK_NGX_DLSS_Hint_Render_Preset_K;
+    case render::DlssModel::L:
+        return NVSDK_NGX_DLSS_Hint_Render_Preset_L;
+    case render::DlssModel::M:
+        return NVSDK_NGX_DLSS_Hint_Render_Preset_M;
+    case render::DlssModel::Auto:
+        break;
+    }
+
+    return NVSDK_NGX_DLSS_Hint_Render_Preset_Default;
+}
+
+const char* DlssModelName(render::DlssModel model) noexcept {
+    switch (model) {
+    case render::DlssModel::K:
+        return "K";
+    case render::DlssModel::L:
+        return "L";
+    case render::DlssModel::M:
+        return "M";
+    case render::DlssModel::Auto:
+        break;
+    }
+
+    return "Auto";
+}
+
+// 다음에 만들 feature의 모델을 parameters에 넣는다. 품질 모드마다 칸이 따로다. 객체가 값을
+// 간직하므로 Auto도 넣어 앞의 모델을 지운다.
+void SetDlssModel(NVSDK_NGX_Parameter& parameters, render::DlssModel model) noexcept {
+    constexpr const char* Hints[] = {NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA,
+                                     NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality,
+                                     NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Balanced,
+                                     NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Performance,
+                                     NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraPerformance};
+    for (const char* const hint : Hints) {
+        NVSDK_NGX_Parameter_SetUI(&parameters, hint, DlssPresetOf(model));
+    }
+}
+
 const char* NativeApiName(graphics::NativeApi api) noexcept {
     switch (api) {
     case graphics::NativeApi::D3D11:
@@ -62,6 +107,7 @@ const char* NativeApiName(graphics::NativeApi api) noexcept {
         return "D3D12";
     case graphics::NativeApi::Vulkan:
         return "Vulkan";
+    case graphics::NativeApi::Metal:
     case graphics::NativeApi::None:
         break;
     }
@@ -188,6 +234,7 @@ void NvidiaDlssUpscaler::Initialize(const NvidiaDlssIdentity* identity) noexcept
     native_ = native.Value();
     identity_ = *identity;
     featurePath_ = identity_.dataPath;
+    caps_.version = ReadNvidiaDlssVersion(*allocator_, identity_);
     featureInfo_.PathListInfo.Path = &featurePath_;
     featureInfo_.PathListInfo.Length = 1;
     NVSDK_NGX_Result result = NVSDK_NGX_Result_Fail;
@@ -211,6 +258,7 @@ void NvidiaDlssUpscaler::Initialize(const NvidiaDlssIdentity* identity) noexcept
             reinterpret_cast<PFN_vkGetInstanceProcAddr>(native_.getInstanceProcAddr),
             reinterpret_cast<PFN_vkGetDeviceProcAddr>(native_.getDeviceProcAddr), &featureInfo_);
         break;
+    case graphics::NativeApi::Metal:
     case graphics::NativeApi::None:
         Log::Info(LogNvidiaDlss, "NVIDIA DLSS is unsupported: no native graphics API");
         return;
@@ -235,6 +283,7 @@ void NvidiaDlssUpscaler::Initialize(const NvidiaDlssIdentity* identity) noexcept
     case graphics::NativeApi::Vulkan:
         result = NVSDK_NGX_VULKAN_GetCapabilityParameters(&parameters_);
         break;
+    case graphics::NativeApi::Metal:
     case graphics::NativeApi::None:
         break;
     }
@@ -298,6 +347,7 @@ void NvidiaDlssUpscaler::Shutdown() noexcept {
         case graphics::NativeApi::Vulkan:
             (void)NVSDK_NGX_VULKAN_DestroyParameters(parameters_);
             break;
+        case graphics::NativeApi::Metal:
         case graphics::NativeApi::None:
             break;
         }
@@ -316,6 +366,7 @@ void NvidiaDlssUpscaler::Shutdown() noexcept {
         case graphics::NativeApi::Vulkan:
             (void)NVSDK_NGX_VULKAN_Shutdown1(static_cast<VkDevice>(native_.device));
             break;
+        case graphics::NativeApi::Metal:
         case graphics::NativeApi::None:
             break;
         }
@@ -419,6 +470,7 @@ void NvidiaDlssUpscaler::ReleaseFeature(NVSDK_NGX_Handle* handle) noexcept {
     case graphics::NativeApi::Vulkan:
         result = NVSDK_NGX_VULKAN_ReleaseFeature(handle);
         break;
+    case graphics::NativeApi::Metal:
     case graphics::NativeApi::None:
         break;
     }
@@ -563,7 +615,7 @@ NvidiaDlssUpscaler::AddPasses(render::RenderGraph& graph, render::PipelineCache&
     const bool keyChanged = inputs.renderSize.x > context.maxRenderSize.x ||
                             inputs.renderSize.y > context.maxRenderSize.y ||
                             inputs.outputSize != context.outputSize || quality != context.quality ||
-                            DlssFeatureFlags != context.flags;
+                            DlssFeatureFlags != context.flags || inputs.dlssModel != context.model;
     if (keyChanged) {
         if (context.handle != nullptr) {
             RetireFeature(context);
@@ -579,6 +631,7 @@ NvidiaDlssUpscaler::AddPasses(render::RenderGraph& graph, render::PipelineCache&
         context.outputSize = inputs.outputSize;
         context.quality = quality;
         context.flags = DlssFeatureFlags;
+        context.model = inputs.dlssModel;
         context.reset = true;
         WarnOptimalSize(context, inputs.renderSize);
     }
@@ -722,6 +775,7 @@ void NvidiaDlssUpscaler::Evaluate(render::GraphPassContext& pass,
         create.Feature.InPerfQualityValue = context.quality;
         create.InFeatureCreateFlags = context.flags;
         create.InEnableOutputSubrects = false;
+        SetDlssModel(*parameters_, context.model);
         switch (native_.api) {
         case graphics::NativeApi::D3D11:
             result = NGX_D3D11_CREATE_DLSS_EXT(static_cast<ID3D11DeviceContext*>(list),
@@ -737,6 +791,7 @@ void NvidiaDlssUpscaler::Evaluate(render::GraphPassContext& pass,
                 static_cast<VkDevice>(native_.device), static_cast<VkCommandBuffer>(list),
                 DlssNodeMask, DlssNodeMask, &context.handle, parameters_, &create);
             break;
+        case graphics::NativeApi::Metal:
         case graphics::NativeApi::None:
             result = NVSDK_NGX_Result_Fail;
             break;
@@ -747,6 +802,12 @@ void NvidiaDlssUpscaler::Evaluate(render::GraphPassContext& pass,
             context.createFailed = true;
         } else {
             stage = "evaluate the feature";
+            Log::Info(LogNvidiaDlss,
+                      "Renderer DLSS made a feature: render {RenderX}x{RenderY}, output "
+                      "{OutputX}x{OutputY}, quality {Quality}, model {Model}",
+                      context.maxRenderSize.x, context.maxRenderSize.y, context.outputSize.x,
+                      context.outputSize.y, static_cast<uint32>(context.quality),
+                      DlssModelName(context.model));
         }
     }
 
@@ -808,6 +869,7 @@ void NvidiaDlssUpscaler::Evaluate(render::GraphPassContext& pass,
                                                   context.handle, parameters_, &params);
             break;
         }
+        case graphics::NativeApi::Metal:
         case graphics::NativeApi::None:
             result = NVSDK_NGX_Result_Fail;
             break;

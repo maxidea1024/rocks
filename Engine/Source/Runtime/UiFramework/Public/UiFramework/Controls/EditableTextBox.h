@@ -35,6 +35,9 @@ public:
     // 안쪽 편집기를 만들고 처음 글자로 셰이핑한다. 한 번만 부른다(두 번째는 AlreadyExists).
     // 실패: EditableText::Initialize와 같다.
     Result<void> Initialize(StringView text, float fontSize) noexcept;
+    // 글꼴을 정한다(뒤에 바꾸려면 Editor().SetFont). 오류 표지와 문구는 호스트 기본 글꼴의 같은
+    // 크기다.
+    Result<void> Initialize(StringView text, const FontStyle& font) noexcept;
     bool IsInitialized() const noexcept;
     EditableText& Editor() const noexcept;
     // 초점을 받으면 글자 전체를 고를지다(UE SelectAllTextWhenFocused — 22장). 한 줄 상자는 기본

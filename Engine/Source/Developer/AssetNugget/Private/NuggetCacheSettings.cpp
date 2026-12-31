@@ -1,4 +1,7 @@
+#include "NuggetPath.h"
+
 #include <AssetNugget/NuggetCacheSettings.h>
+#include <AssetNugget/SharedShaderNuggets.h>
 #include <Core/Containers/Array.h>
 #include <Core/FileError.h>
 #include <Core/Text/Json.h>
@@ -72,13 +75,6 @@ Result<void> ReadSettingsFile(platform::FileSystem& files, StringView path, Arra
                        : Result<void>::Failure(FileErrorCode(read.status));
 }
 
-// localPath로 쓸 수 있는 경로인지다: 상대·POSIX 루트·Windows 드라이브 절대·UNC.
-bool IsUsableLocalPath(StringView path) noexcept {
-    auto root = Path::Root(path);
-    return root && root.Value() != PathRoot::WindowsCurrentDriveRoot &&
-           root.Value() != PathRoot::WindowsDriveRelative;
-}
-
 } // namespace
 
 Result<NuggetCacheSettings> ReadNuggetCacheSettings(Allocator& allocator,
@@ -91,6 +87,10 @@ Result<NuggetCacheSettings> ReadNuggetCacheSettings(Allocator& allocator,
 
     NuggetCacheSettings settings(allocator);
     if (auto assigned = settings.localPath.TryAssign(NuggetDefaultLocalPath); !assigned) {
+        return Result<NuggetCacheSettings>::Failure(assigned.Error());
+    }
+
+    if (auto assigned = settings.sharedShaderPath.TryAssign(SharedShaderNuggetPath()); !assigned) {
         return Result<NuggetCacheSettings>::Failure(assigned.Error());
     }
 
@@ -177,7 +177,7 @@ Result<NuggetCacheSettings> ReadNuggetCacheSettings(Allocator& allocator,
             // 프로세스의 현재 드라이브·디렉터리에 따라 위치가 바뀌는 Windows 경로(현재 드라이브
             // 루트
             // `\x`·드라이브 상대 `C:x`)와 device namespace는 거부한다(A2f1a 원본 루트와 같다).
-            if (!IsUsableLocalPath(value.GetString())) {
+            if (!nugget_detail::IsUsableNuggetPath(value.GetString())) {
                 return Reject(failure, NuggetSettingsField::LocalPath);
             }
 
@@ -211,7 +211,7 @@ Result<void> ResolveNuggetLocalPath(const NuggetCacheSettings& settings, StringV
         return Result<void>::Failure(root.Error());
     }
 
-    if (!IsUsableLocalPath(local)) {
+    if (!nugget_detail::IsUsableNuggetPath(local)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

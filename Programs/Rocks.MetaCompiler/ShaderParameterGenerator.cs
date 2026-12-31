@@ -112,6 +112,8 @@ internal static class ShaderParameterGenerator
         ["rocks::shader::ShaderImageRgba16ui"] = ("rgba16ui", Base.Uint, 4),
         ["rocks::shader::ShaderImageRgba32ui"] = ("rgba32ui", Base.Uint, 4),
         ["rocks::shader::ShaderImageR8"] = ("r8", Base.Float, 1),
+        ["rocks::shader::ShaderImageR8ui"] = ("r8ui", Base.Uint, 1),
+        ["rocks::shader::ShaderImageRg16i"] = ("rg16i", Base.Int, 2),
         ["rocks::shader::ShaderImageR64ui"] = ("r64ui", Base.Uint64, 1),
     };
 
@@ -309,14 +311,15 @@ internal static class ShaderParameterGenerator
         string unit = string.Concat(options.Inputs.Select(input => $"#include \"{input.Path.Replace('\\', '/')}\"\n"));
         recorder.Mark("ast");
         List<string> astArguments = [.. baseArguments, .. clangCl ? new[] { "/clang:-Xclang", "/clang:-ast-dump=json" } : ["-Xclang", "-ast-dump=json"], "-"];
-        ProcessResult ast = await ClangInvocation.RunAsync(new(compiler, astArguments, root, environment, CompilerDriver.ValidateGeneratedCode(unit), TimeSpan.FromMinutes(2)), clangCl);
+        ProcessResult ast = await ClangInvocation.RunAsync(new(compiler, astArguments, root, environment, CompilerDriver.ValidateGeneratedCode(unit), TimeSpan.FromMinutes(2),
+            CompactUtf8Output: true), clangCl);
         if (ast.ExitCode != 0 || ast.StdErr.Contains("warning:", StringComparison.OrdinalIgnoreCase))
         {
             throw new MetadataException("Clang rejected shader parameter input:\n" + ast.StdErr, "RMC6000",
                 "Fix the Clang diagnostic at the reported source location; do not suppress warnings.");
         }
 
-        List<StructDecl> declared = FindDeclarations(ast.StdOut);
+        List<StructDecl> declared = FindDeclarations(ast.Utf8StdOut);
         BindInputs(declared, options);
         List<StructDecl> owned = [.. declared.Where(declaration => declaration.Input is not null)];
         if (owned.Count == 0)
@@ -502,7 +505,7 @@ internal static class ShaderParameterGenerator
         return kind is "ConstantExpr" or "ImplicitCastExpr" or "ParenExpr" && children.Length == 1 ? Literal(children[0]) : null;
     }
 
-    private static List<StructDecl> FindDeclarations(string json)
+    private static List<StructDecl> FindDeclarations(ReadOnlyMemory<byte> json)
     {
         var found = new List<StructDecl>();
         using JsonDocument document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 4096 });
@@ -1409,6 +1412,6 @@ internal static class ShaderParameterGenerator
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         string temporary = path + ".tmp-" + Guid.NewGuid().ToString("N");
         File.WriteAllBytes(temporary, bytes);
-        File.Move(temporary, path, true);
+        FileReplace.Move(temporary, path);
     }
 }

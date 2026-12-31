@@ -429,6 +429,16 @@ struct GraphDroppedReference {
     bool weak = false;
 };
 
+// 되살리는 동안 대상이 아직 살아 있지 않아 잇지 못한 이벤트 연결 하나다
+// (ObjectGraphLoadOptions::deferredEvents가 모으고 BindDeferredEvents가 잇는다).
+struct GraphDeferredEvent {
+    ObjectHandle publisher{};
+    // publisher의 이벤트 필드다.
+    Guid field{};
+    ObjectHandle target{};
+    Guid functionId{};
+};
+
 // 복원 옵션이다. limits·policy·migrate·migrateStruct·migrationUser·hooks는 단계형 복원
 // (ObjectGraphStage)과 편의 복원(LoadObjectGraph)이 같이 쓰고, baseOuter·imports·prepare·
 // prepareUser·worldOnlyCreationKey는 편의 복원 전용이다(단계형 복원은 무시한다 — 기준 Outer는
@@ -440,6 +450,12 @@ struct ObjectGraphLoadOptions {
     // (Docs/Design/EventReflection.ko.md ED24 — 에디터 로드는 켜서 다시 저장할 때 잃지 않고, 게임은
     // 끄고 버린다. 보존하면 EventBindingUnresolved, 버리면 EventBindingDropped 진단이다).
     bool keepUnresolvedEventBindings = false;
+    // 선택 — 대상이 아직 살아 있지 않은 이벤트 바인딩을 버리지 않고 여기에 더한다(Docs/Design/
+    // RocksStrata/59-ActorDuplicate.ko.md 59.4절 — 서로 가리키는 객체를 그래프 하나씩 되살릴 때).
+    // 모두 되살린 뒤 BindDeferredEvents로 잇는다. 한 이벤트 필드의 연결을 하나 미루면 그 필드의 뒤
+    // 연결도 미룬다(부르는 차례가 바뀌지 않는다). 더하지 못하면(할당 실패) 버리고 진단한다.
+    // null이면 미루지 않는다.
+    Array<GraphDeferredEvent>* deferredEvents = nullptr;
     // 참이면 1단계가 노드를 건너뛴다(Docs/Design/LevelPackage 2.5절 LP9 — UE가 모르는 Actor를
     // 경고와 함께 빼고 여는 것): 등록되지 않은 타입의 객체 노드, Outer 사슬에 건너뛴 노드가 있는
     // 노드(선언 subobject 노드 포함), 참조 위치 자체가 Required 단일 필드·struct
@@ -581,6 +597,17 @@ struct ObjectGraphInput {
     // 양립하는지만 보고(한쪽이 다른 쪽의 native 파생), ApplyFields가 실제 대상이 선언 타입의
     // 파생인지와 기록한 기대 형식을 만족하는지를 판정한다. 배열은 Validate 동안 유효해야 한다.
     Span<const TypeId> importTypes;
+    // 선택 — NodeTable의 기준 Outer 바로 아래 노드(outer 0)에 쓸 이름이다(노드 순서). 표의 이름
+    // 대신 쓴다. 같은 Outer 안에 복제할 때 원래 이름이 이미 쓰이므로 새 이름을 준다(Docs/Design/
+    // RocksStrata/62-ComponentDuplicate.ko.md STD443). 그 아래 노드의 이름은 그대로다. 비지 않은데
+    // NodeTable이 없거나 hasBase가 아니거나 수가 outer 0 노드 수와 다르면 InvalidArgument다. 배열은
+    // Validate 동안, 이름 byte는 Stage 수명 동안 유효해야 한다(Stage가 빌린다).
+    //
+    // 사용 예:
+    //   const StringView names[] = {"Light_2"};
+    //   input.hasBase = true;
+    //   input.baseNames = names;
+    Span<const StringView> baseNames{};
 };
 
 // Validate가 읽은 노드 하나의 요약이다(레벨 본문 타입 표 — Docs/Design/LevelPackage/
@@ -982,6 +1009,20 @@ private:
 ROCKS_OBJECTSERIALIZATION_API Result<RootRef<Object>>
 LoadObjectGraph(Allocator&, ObjectRegistry&, TypeRegistry&, const ObjectAccessContext&,
                 Span<const uint8>, ObjectGraphLoadOptions = {}) noexcept;
+
+// 미뤄 둔 이벤트 연결을 받은 차례로 잇고 이은 수를 돌려준다(ObjectGraphLoadOptions::
+// deferredEvents). 함수를 찾지 못한 연결은 keepUnresolved면 미해결 레코드로 남기고 아니면 버린다.
+// 발행자나 대상이 여전히 살아 있지 않은 것, 이미 있는 것은 건너뛴다. 소유 스레드에서 부른다.
+//
+// 사용 예:
+//   Array<GraphDeferredEvent> events(allocator);
+//   options.deferredEvents = &events;      // 그래프마다 같은 목록을 준다
+//   ...
+//   (void)BindDeferredEvents(registry, access, events.View(), true);
+ROCKS_OBJECTSERIALIZATION_API usize BindDeferredEvents(ObjectRegistry& registry,
+                                                       const ObjectAccessContext& access,
+                                                       Span<const GraphDeferredEvent> events,
+                                                       bool keepUnresolved) noexcept;
 
 // NodeTable 노드 종류다(graph 형식 3 — Docs/Design/Prefab 10.4절). 객체 노드는 새 객체를 만들고,
 // 선언 subobject 노드는 소유 노드가 만든 subobject에 묶인다(항상 소유 노드가 있다 — outer ≥ 1).

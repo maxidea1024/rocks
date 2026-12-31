@@ -10,6 +10,7 @@
 
 namespace rocks {
 
+class AnimationAttributeBlender;
 class AnimationBlendPlayback;
 class AnimationClipPlayback;
 class AnimationGraphBinding;
@@ -37,7 +38,7 @@ public:
     bool LocksRoot() const noexcept;
     bool LocksSlotRoot() const noexcept;
 
-    // 부르는 쪽이 준 선택이다. isQuery면 상태를 바꾸지 않고, evaluatesCurves가 거짓이면 커브를
+    // 부르는 쪽이 준 선택이다. isQuery면 상태를 바꾸지 않고, evaluatesCurves가 거짓이면 커브만
     // 비워 둔다.
     const AnimationGraphEvaluation& Options() const noexcept;
 
@@ -54,10 +55,10 @@ public:
     // 노드도 읽을 자세면 복사한다. 오류: 할당 실패.
     Result<AnimationPoseBuffer*> TakeInput(uint32 index) noexcept;
 
-    // 새 결과다. 커브는 비어 있고, 자세는 계산할 본의 칸을 모두 써야 한다. 오류: 할당 실패.
+    // 새 결과다. 커브와 속성은 비어 있고, 자세는 계산할 본의 칸을 모두 써야 한다. 오류: 할당 실패.
     Result<AnimationPoseBuffer*> NewOutput() noexcept;
 
-    // 재생하는 자리의 자세와 커브를 결과로 삼는다. 가산 클립과 블렌드는 차이값이다.
+    // 재생하는 자리의 자세와 커브와 속성을 결과로 삼는다. 가산 클립과 블렌드는 차이값이다.
     // 오류: 할당 실패. 계약(ROCKS_ASSERT): 마지막 갱신에서 진행한 재생이다.
     Result<void> Evaluate(const AnimationClipPlayback& playback) noexcept;
     Result<void> Evaluate(AnimationBlendPlayback& playback) noexcept;
@@ -67,6 +68,9 @@ public:
 
     // 이 함수를 부르는 동안만 쓰는 자세 한 벌이다. 부를 때마다 같은 자리다. 오류: 할당 실패.
     Result<Span<Transform3f>> WorkPose() noexcept;
+
+    // 입력 여럿의 속성을 섞을 때 쓴다. 이 함수를 부르는 동안만 쓰고, 부를 때마다 같은 것이다.
+    AnimationAttributeBlender& AttributeBlender() noexcept;
 
 private:
     friend class AnimationGraphUnit;

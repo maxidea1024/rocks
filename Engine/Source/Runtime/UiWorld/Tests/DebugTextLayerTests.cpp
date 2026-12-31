@@ -690,6 +690,33 @@ TEST(DebugTextLayer_RejectsMissingShaperAndBadView) {
     CHECK(bench.Shows({"a"}));
 }
 
+// 정한 글꼴과 typeface로 셰이핑하고, 크기는 그대로 화면이 정한다. 셰이핑이 같은 지정은 글자를
+// 버리지 않는다.
+TEST(DebugTextLayer_ShapesWithTheFont) {
+    const FontStyle font{
+        .typeface = Typeface::Bold, .size = 99.0f, .font = UiAssetKey{Guid{0x7, 1}}};
+    LayerBench bench;
+    bench.Add(At(0.0, 0.0), "a");
+    bench.batch.AddLine("line");
+    REQUIRE(bench.Show());
+    CHECK(bench.shaper->lastStyle == FontStyle{.size = NormalFontSize});
+
+    bench.layer.SetFont(font);
+    CHECK(bench.layer.Items().IsEmpty() && bench.layer.LabelCount() == 0);
+    REQUIRE(bench.Show());
+    REQUIRE(bench.Shows({"a", "line"}));
+    FontStyle sized = font;
+    sized.size = NormalFontSize;
+    CHECK(bench.shaper->lastStyle == sized);
+    CHECK(bench.layer.Items()[0].label->LineHeight() == NormalLineHeight);
+
+    const uint32 calls = bench.shaper->calls;
+    sized.size = 1.0f;
+    bench.layer.SetFont(sized);
+    REQUIRE(bench.Show());
+    CHECK(bench.shaper->calls == calls && bench.Shows({"a", "line"}));
+}
+
 // 셰이핑하지 못한 글자만 빠지고 첫 오류를 돌려준다. 다음에 성공하면 다시 보인다.
 TEST(DebugTextLayer_KeepsOtherTextWhenOneFails) {
     LayerBench bench;

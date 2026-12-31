@@ -2,6 +2,8 @@
 
 #include "../EditorAnimationLog.h"
 #include "AnimationTimelinePreferences.h"
+#include "AnimationTimelineReveal.h"
+#include "AnimationTimelineRowCell.h"
 #include "AnimationTimelineRowList.h"
 #include "AnimationTimelineRowSource.h"
 #include "AnimationTimelineTrackArea.h"
@@ -49,9 +51,26 @@ constexpr TextLiteral SnappingText = Loc("AnimationTimeline.Options.Snapping", "
 constexpr TextLiteral SnapFramesText = Loc("AnimationTimeline.Options.SnapFrames", "Frames");
 constexpr TextLiteral SnapSectionsText = Loc("AnimationTimeline.Options.SnapSections", "Sections");
 constexpr TextLiteral SnapSegmentsText = Loc("AnimationTimeline.Options.SnapSegments", "Segments");
+constexpr TextLiteral SnapEventsText = Loc("AnimationTimeline.Options.SnapEvents", "Events");
 constexpr TextLiteral FormatText = Loc("AnimationTimeline.Options.TimeFormat", "Time Format");
 constexpr TextLiteral SecondsText = Loc("AnimationTimeline.Options.Seconds", "Seconds");
 constexpr TextLiteral FramesText = Loc("AnimationTimeline.Options.Frames", "Frames");
+
+constexpr TextLiteral ShowCurveKeysText =
+    Loc("AnimationTimeline.Options.ShowCurveKeys", "Show Curve Keys");
+constexpr TextLiteral ShowCurveKeysToolTip = Loc("AnimationTimeline.Options.ShowCurveKeysToolTip",
+                                                 "Shows the keys on the curves of the timeline.");
+constexpr TextLiteral TimingSectionsText =
+    Loc("AnimationTimeline.Options.TimingSections", "Sections");
+constexpr TextLiteral TimingEventsText = Loc("AnimationTimeline.Options.TimingEvents", "Events");
+constexpr TextLiteral TimingEventEndsText =
+    Loc("AnimationTimeline.Options.TimingEventEnds", "Ranged Event Ends");
+constexpr TextLiteral TimingImmediateEventsText =
+    Loc("AnimationTimeline.Options.TimingImmediateEvents", "Immediate Events");
+constexpr TextLiteral TimingInTracksText =
+    Loc("AnimationTimeline.Options.TimingInTracks", "Show Numbers in Tracks");
+constexpr TextLiteral TimingShowText = Loc("AnimationTimeline.Options.TimingShow", "Show",
+                                           {.note = "Heading above what the Timing row shows."});
 
 // 이름과 트랙이 처음 나누는 비율이다(UE SAnimTimeline).
 constexpr float NamesShare = 0.25f;
@@ -80,7 +99,27 @@ constexpr SnapRow SnapRows[] = {{SnapFramesText, &AnimationTimelineOptions::snap
                                 {SnapSectionsText, &AnimationTimelineOptions::snapsToSections,
                                  &AnimationTimelinePreferences::SetSnapsToSections},
                                 {SnapSegmentsText, &AnimationTimelineOptions::snapsToSegments,
-                                 &AnimationTimelinePreferences::SetSnapsToSegments}};
+                                 &AnimationTimelinePreferences::SetSnapsToSegments},
+                                {SnapEventsText, &AnimationTimelineOptions::snapsToEvents,
+                                 &AnimationTimelinePreferences::SetSnapsToEvents}};
+
+struct TimingRow {
+    TextLiteral label;
+    bool AnimationTimingOptions::* option;
+    Result<void> (AnimationTimelinePreferences::*set)(bool) noexcept;
+};
+
+constexpr TimingRow TimingRows[] = {{TimingSectionsText, &AnimationTimingOptions::showsSections,
+                                     &AnimationTimelinePreferences::SetShowsTimingSections},
+                                    {TimingEventsText, &AnimationTimingOptions::showsEvents,
+                                     &AnimationTimelinePreferences::SetShowsTimingEvents},
+                                    {TimingEventEndsText, &AnimationTimingOptions::showsEventEnds,
+                                     &AnimationTimelinePreferences::SetShowsTimingEventEnds},
+                                    {TimingImmediateEventsText,
+                                     &AnimationTimingOptions::showsImmediateEvents,
+                                     &AnimationTimelinePreferences::SetShowsTimingImmediateEvents}};
+constexpr TimingRow TimingInTracksRow = {TimingInTracksText, &AnimationTimingOptions::showsInTracks,
+                                         &AnimationTimelinePreferences::SetShowsTimingInTracks};
 
 struct FormatRow {
     TextLiteral label;
@@ -100,7 +139,8 @@ void Warn(const Result<void>& done, StringView what) noexcept {
 } // namespace animation_timeline_view
 
 AnimationTimelineView::AnimationTimelineView(Allocator& allocator) noexcept
-    : StackPanel(allocator, ui::StackDirection::Vertical), allocator_(allocator) {
+    : StackPanel(allocator, ui::StackDirection::Vertical), allocator_(allocator),
+      rulers_(allocator) {
 }
 
 AnimationTimelineView::~AnimationTimelineView() noexcept {
@@ -162,7 +202,7 @@ Result<void> AnimationTimelineView::Initialize(Args&& args) noexcept {
 Result<SharedPtr<ui::Element>> AnimationTimelineView::MakeTracks() noexcept {
     using namespace animation_timeline_view;
     using Made = Result<SharedPtr<ui::Element>>;
-    auto ruler = SharedPtr<ui::TimeRuler>::TryMake(allocator_, allocator_, args_.shaper);
+    auto ruler = MakeRuler();
     auto lanes = SharedPtr<ui::TrackLaneView>::TryMake(allocator_, allocator_, args_.shaper);
     auto playhead = SharedPtr<ui::PlayheadOverlay>::TryMake(allocator_, allocator_);
     auto area = SharedPtr<AnimationTimelineTrackArea>::TryMake(allocator_, allocator_);
@@ -175,12 +215,8 @@ Result<SharedPtr<ui::Element>> AnimationTimelineView::MakeTracks() noexcept {
     ruler_ = Move(ruler.Value());
     lanes_ = Move(lanes.Value());
     area_ = Move(area.Value());
-    auto done = ruler_->Initialize({.scale = scale_});
-    if (done) {
-        done = lanes_->Initialize(
-            {.scale = scale_, .source = args_.source, .listener = args_.listener});
-    }
-
+    auto done =
+        lanes_->Initialize({.scale = scale_, .source = args_.source, .listener = args_.listener});
     if (done) {
         done = playhead.Value()->Initialize({.scale = scale_});
     }
@@ -209,14 +245,19 @@ Result<SharedPtr<ui::Element>> AnimationTimelineView::MakeTracks() noexcept {
         return Made::Failure(done.Error());
     }
 
-    ruler_->SetPlayRangeLocked(true);
-    ruler_->SetOnScrub(
-        ui::TimeRuler::ScrubHandler::CreateRaw(this, &AnimationTimelineView::OnScrub));
     lanes_->SetOnScrolled(Delegate<void()>::CreateLambda([this]() noexcept {
         if (rows_) {
             rows_->Update();
         }
     }));
+    // 트랙의 항목을 누르면 F2는 줄이 아니라 고른 것의 이름이다.
+    area_->SetOnPressed(Delegate<void(const ui::PointerEvent&)>::CreateLambda(
+        [this](const ui::PointerEvent& event) noexcept {
+            if (rows_ && args_.source != nullptr) {
+                const Optional<usize> lane = lanes_->FindLane(event.position);
+                rows_->PressTrack(lane ? args_.source->RowAt(*lane).id : ui::TrackItemId::None);
+            }
+        }));
     return Made::Success(SharedPtr<ui::Element>(stack.Value()));
 }
 
@@ -250,7 +291,10 @@ Result<SharedPtr<ui::Element>> AnimationTimelineView::MakeNames() noexcept {
                                              }
                                          })});
     if (done) {
-        done = rows_->Initialize({.source = args_.source, .lanes = lanes_, .shaper = args_.shaper});
+        done = rows_->Initialize({.source = args_.source,
+                                  .lanes = lanes_,
+                                  .shaper = args_.shaper,
+                                  .platform = args_.platform});
     }
 
     if (done) {
@@ -326,11 +370,13 @@ Result<SharedPtr<ui::Element>> AnimationTimelineView::MakeOptionsButton() noexce
         ui::MakePlainLabel(allocator_, args_.shaper, Text(OptionsText), ui::NormalFontSize);
     auto combo = SharedPtr<ui::ComboButton>::TryMake(allocator_, allocator_);
     auto row = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
-    if (!label || !combo || !row) {
-        return Made::Failure(!label ? label.Error() : !combo ? combo.Error() : row.Error());
+    auto footer = SharedPtr<ui::SizeBox>::TryMake(allocator_, allocator_);
+    if (!label || !combo || !row || !footer) {
+        return Made::Failure(!label ? label.Error() : ErrorCode::OutOfMemory);
     }
 
     options_ = Move(combo.Value());
+    footerPlace_ = Move(footer.Value());
     auto done = options_->Construct({.content = label.Value(),
                                      .makeMenu = ui::MenuAnchor::MenuFactory::CreateRaw(
                                          this, &AnimationTimelineView::MakeOptionsMenu)});
@@ -345,10 +391,13 @@ Result<SharedPtr<ui::Element>> AnimationTimelineView::MakeOptionsButton() noexce
 
     if (done) {
         ui::StackSlot slot = ui::Fill(1.0f);
-        slot.after = Gap;
-        slot.mainAlignment = ui::StackAlignment::End;
         slot.alignment = ui::StackAlignment::Center;
-        done = row.Value()->TryAddSlot(options_, slot);
+        done = row.Value()->TryAddSlot(footerPlace_, slot);
+    }
+
+    if (done) {
+        done = row.Value()->TryAddSlot(
+            options_, {.before = Gap, .after = Gap, .alignment = ui::StackAlignment::Center});
     }
 
     if (!done) {
@@ -412,8 +461,59 @@ void AnimationTimelineView::FillOptionsMenu(ui::MenuBuilder& menu) noexcept {
     }
 }
 
+void AnimationTimelineView::FillCurveOptions(ui::MenuBuilder& menu) noexcept {
+    using namespace animation_timeline_view;
+    menu.AddEntry(Text(ShowCurveKeysText),
+                  {.execute = Delegate<void()>::CreateLambda([this]() noexcept {
+                       if (args_.preferences != nullptr) {
+                           const bool shows = args_.preferences->Options().showsCurveKeys;
+                           Warn(args_.preferences->SetShowsCurveKeys(!shows), "curve keys");
+                           Update();
+                       }
+                   }),
+                   .isChecked = Delegate<bool()>::CreateLambda([this]() noexcept {
+                       return args_.preferences != nullptr &&
+                              args_.preferences->Options().showsCurveKeys;
+                   }),
+                   .check = ui::MenuCheckKind::Check,
+                   .toolTip = Text(ShowCurveKeysToolTip)});
+}
+
+void AnimationTimelineView::FillTimingOptions(ui::MenuBuilder& menu) noexcept {
+    using namespace animation_timeline_view;
+    const auto add = [&](const TimingRow& row) noexcept {
+        const TimingRow* const shown = &row;
+        menu.AddEntry(Text(row.label),
+                      {.execute = Delegate<void()>::CreateLambda([this, shown]() noexcept {
+                           if (args_.preferences != nullptr) {
+                               const bool shows =
+                                   args_.preferences->Options().timing.*shown->option;
+                               Warn((args_.preferences->*shown->set)(!shows), "timing");
+                               Update();
+                           }
+                       }),
+                       .isChecked = Delegate<bool()>::CreateLambda([this, shown]() noexcept {
+                           return args_.preferences != nullptr &&
+                                  args_.preferences->Options().timing.*shown->option;
+                       }),
+                       .check = ui::MenuCheckKind::Check});
+    };
+    menu.BeginSection(Text(TimingShowText));
+    for (const TimingRow& row : TimingRows) {
+        add(row);
+    }
+
+    menu.AddSeparator();
+    add(TimingInTracksRow);
+}
+
 void AnimationTimelineView::Release() noexcept {
     timer_.Reset();
+    if (footerPlace_) {
+        // 떼는 것은 실패하지 않는다.
+        (void)SetFooter({});
+    }
+
     if (options_) {
         options_->DisconnectMenu();
     }
@@ -427,11 +527,14 @@ void AnimationTimelineView::Release() noexcept {
         time_->SetOnCommitted({});
     }
 
-    if (ruler_) {
-        ruler_->SetOnScrub({});
+    for (const SharedPtr<ui::TimeRuler>& ruler : rulers_) {
+        ruler->SetOnScrub({});
     }
 
+    rulers_.Clear();
+
     if (area_) {
+        area_->SetOnPressed({});
         area_->SetOnKey({});
         area_->SetDropHandler({});
         area_->SetMenuFactory({});
@@ -452,7 +555,64 @@ void AnimationTimelineView::Release() noexcept {
     args_ = {};
 }
 
+Result<void> AnimationTimelineView::SetFooter(const SharedPtr<ui::Element>& footer) noexcept {
+    if (!footerPlace_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (footer_) {
+        (void)footerPlace_->RemoveChild(*footer_);
+        footer_.Reset();
+    }
+
+    if (!footer) {
+        return Result<void>::Success();
+    }
+
+    auto added = footerPlace_->TryAddChild(footer);
+    if (added) {
+        footer_ = footer;
+    }
+
+    return added;
+}
+
 // ---- 시간 ----
+
+Result<SharedPtr<ui::TimeRuler>> AnimationTimelineView::MakeRuler() noexcept {
+    using Made = Result<SharedPtr<ui::TimeRuler>>;
+    if (!scale_ || !args_.shaper) {
+        return Made::Failure(ErrorCode::NotReady);
+    }
+
+    auto ruler = SharedPtr<ui::TimeRuler>::TryMake(allocator_, allocator_, args_.shaper);
+    if (!ruler) {
+        return ruler;
+    }
+
+    auto done = ruler.Value()->Initialize({.scale = scale_});
+    done = done ? rulers_.TryPushBack(ruler.Value()) : Move(done);
+    if (!done) {
+        return Made::Failure(done.Error());
+    }
+
+    ruler.Value()->SetPlayRangeLocked(true);
+    // 이 키는 창의 재생 명령이다.
+    ruler.Value()->SetHandlesPlayheadKeys(false);
+    ruler.Value()->SetOnScrub(
+        ui::TimeRuler::ScrubHandler::CreateRaw(this, &AnimationTimelineView::OnScrub));
+    return ruler;
+}
+
+bool AnimationTimelineView::IsScrubbing() const noexcept {
+    for (const SharedPtr<ui::TimeRuler>& ruler : rulers_) {
+        if (ruler->IsScrubbing()) {
+            return true;
+        }
+    }
+
+    return false;
+}
 
 bool AnimationTimelineView::ShowsFrames() const noexcept {
     return scale_->Format().display == ui::TimeDisplay::Frames;
@@ -498,8 +658,9 @@ void AnimationTimelineView::SetTimeline(double length, const Optional<FrameRate>
         ZoomToFit();
     }
 
+    // 사용자가 옮긴 것이 아니라 알리지 않는다. 재생은 새 판을 받을 때 스스로 자른다.
     if (scale_->CurrentTime() > seconds) {
-        MoveTime(seconds);
+        SetCurrentTime(seconds);
     }
 }
 
@@ -559,6 +720,43 @@ void AnimationTimelineView::RevealLane(usize lane) noexcept {
     rows_->Update();
 }
 
+ui::TrackItemId AnimationTimelineView::PressedRow() const noexcept {
+    return rows_->PressedRow();
+}
+
+ui::TrackItemId AnimationTimelineView::LastPressedRow() const noexcept {
+    return rows_->LastPressedRow();
+}
+
+bool AnimationTimelineView::CanRenamePressedRow() const noexcept {
+    const Optional<usize> lane = args_.source != nullptr
+                                     ? FindAnimationTimelineRow(*args_.source, PressedRow())
+                                     : Optional<usize>();
+    return lane && args_.source->RowAt(*lane).canRename;
+}
+
+void AnimationTimelineView::RenameRow(ui::TrackItemId row, uint32 user) noexcept {
+    if (args_.source == nullptr) {
+        return;
+    }
+
+    ShowAnimationTimelineRow(*this, *args_.source, row);
+    renamedRow_ = row;
+    renameUser_ = user;
+}
+
+void AnimationTimelineView::OpenPendingName() noexcept {
+    const ui::TrackItemId row = renamedRow_;
+    renamedRow_ = ui::TrackItemId::None;
+    const Optional<usize> lane =
+        args_.source != nullptr ? FindAnimationTimelineRow(*args_.source, row) : Optional<usize>();
+    // 줄 이름은 이번 Update에서 이미 짰다. 요소가 없으면 화면이 줄 하나보다 낮은 것이다.
+    AnimationTimelineRowCell* const cell = lane ? rows_->FindCell(*lane) : nullptr;
+    if (cell != nullptr) {
+        cell->StartRename(renameUser_);
+    }
+}
+
 void AnimationTimelineView::ClearFilter() noexcept {
     if (args_.source == nullptr || search_->GetText().IsEmpty()) {
         return;
@@ -573,7 +771,7 @@ void AnimationTimelineView::MoveTime(double time) noexcept {
     scale_->SetCurrentTime(math::Clamp(time, 0.0, length_));
     ShowTime();
     if (scale_->CurrentTime() != before) {
-        onTimeChanged_.ExecuteIfBound(scale_->CurrentTime());
+        onTimeChanged_.ExecuteIfBound(scale_->CurrentTime(), true);
     }
 }
 
@@ -596,16 +794,23 @@ void AnimationTimelineView::OnScrub(double time, ui::EditChange change, bool eva
     (void)change;
     // 눈금 줄은 양쪽의 여유까지 긁힌다. 축에는 긁은 시간이 이미 들어 있다.
     const double inside = math::Clamp(time, 0.0, length_);
-    scale_->SetCurrentTime(inside, evaluate);
+    if (inside != scale_->CurrentTime()) {
+        scale_->SetCurrentTime(inside, evaluate);
+    }
+
     ShowTime();
-    onTimeChanged_.ExecuteIfBound(inside);
+    onTimeChanged_.ExecuteIfBound(inside, evaluate);
 }
 
 void AnimationTimelineView::OnTimeTyped(double value) noexcept {
-    // 프레임으로 보일 때 칸을 거치기만 하면 프레임 사이의 시간이 잘리지 않는다.
-    if (value != ToBoxValue(scale_->CurrentTime())) {
-        MoveTime(ToSeconds(value));
+    // 칸을 거치기만 했으면 옮기지 않는다. 프레임 사이의 시간이 잘리거나, 재생하는 동안 치기 시작한
+    // 때로 돌아가지 않는다.
+    if (boxValue_ && value == *boxValue_) {
+        return;
     }
+
+    boxValue_ = value;
+    MoveTime(ToSeconds(value));
 }
 
 void AnimationTimelineView::ShowTime() noexcept {
@@ -616,7 +821,8 @@ void AnimationTimelineView::ShowTime() noexcept {
     }
 
     shownTime_ = time;
-    Warn(time_->SetValue(ToBoxValue(time)), "current time");
+    boxValue_ = ToBoxValue(time);
+    Warn(time_->SetValue(*boxValue_), "current time");
     String seconds(allocator_);
     if (auto written =
             ui::FormatTime({.display = ui::TimeDisplay::Seconds}, time, SecondsResolution, seconds);
@@ -687,6 +893,9 @@ void AnimationTimelineView::Update() noexcept {
     // 글자를 치는 동안 미룬 시간도 여기서 보인다.
     ShowTime();
     rows_->Update();
+    if (renamedRow_ != ui::TrackItemId::None) {
+        OpenPendingName();
+    }
 }
 
 void AnimationTimelineView::StartWatching() noexcept {

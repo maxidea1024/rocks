@@ -185,6 +185,10 @@ public:
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
+        if (offersApplyToAll) {
+            out.applyToAllLabel = Text::FromValue("Apply to All Frames");
+        }
+
         Allocator& allocator = out.rows.GetAllocator();
         AssetImportChoiceList layers(allocator);
         AssetImportChoice none(allocator);
@@ -232,6 +236,8 @@ public:
     AssetImporterInfo info_;
     uint32 previews = 0;
     int32 lastPreviewNumber = 0;
+    // 나머지 파일에도 적용할지 묻게 한다.
+    bool offersApplyToAll = false;
     // 칸보다 긴 묶음을 답한다(계약 위반).
     bool brokenPreview = false;
     uint32 calls = 0;

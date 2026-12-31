@@ -62,6 +62,32 @@ void UnpackFloat(const uint8* bytes, Image& image) noexcept {
     }
 }
 
+void UnpackShortPair(const uint8* bytes, Image& image) noexcept {
+    const IntVec2 size = image.Size();
+    for (int32 y = 0; y < size.y; ++y) {
+        for (int32 x = 0; x < size.x; ++x) {
+            int16 texel[2];
+            memcpy(texel, bytes, sizeof(texel));
+            bytes += sizeof(texel);
+            image.Set(x, y, 0, static_cast<float>(texel[0]));
+            image.Set(x, y, 1, static_cast<float>(texel[1]));
+        }
+    }
+}
+
+void UnpackUint(const uint8* bytes, Image& image) noexcept {
+    const IntVec2 size = image.Size();
+    for (int32 y = 0; y < size.y; ++y) {
+        for (int32 x = 0; x < size.x; ++x) {
+            uint32 texel = 0;
+            memcpy(&texel, bytes, sizeof(texel));
+            bytes += sizeof(texel);
+            image.Set(x, y, 0, static_cast<float>(texel & 0xFFFFu));
+            image.Set(x, y, 1, static_cast<float>(texel >> 16));
+        }
+    }
+}
+
 // readback한 byte를 이미지에 푼다.
 void Unpack(const uint8* bytes, Image& image) noexcept {
     const IntVec2 size = image.Size();
@@ -177,6 +203,8 @@ usize Captures::EncodedTexelBytes(Encoding encoding) noexcept {
         return TexelBytes(false);
     case Encoding::Ldr:
     case Encoding::Rgb10:
+    case Encoding::ShortPair:
+    case Encoding::Uint:
         return 4;
     case Encoding::Float:
         return 4 * sizeof(float);
@@ -210,6 +238,14 @@ bool Captures::AddRgb10(render::GraphTexture texture, Image& image, IntVec2 size
 
 bool Captures::AddFloat(render::GraphTexture texture, Image& image, IntVec2 size) noexcept {
     return Push(texture, image, size, Encoding::Float, 0);
+}
+
+bool Captures::AddShortPair(render::GraphTexture texture, Image& image, IntVec2 size) noexcept {
+    return Push(texture, image, size, Encoding::ShortPair, 0);
+}
+
+bool Captures::AddUint(render::GraphTexture texture, Image& image, IntVec2 size) noexcept {
+    return Push(texture, image, size, Encoding::Uint, 0);
 }
 
 GraphSession::GraphSession(graphics::Device& device, Allocator& allocator,
@@ -287,6 +323,10 @@ bool GraphSession::Run(AddPassesFunction addPasses, void* user, Captures& captur
             UnpackRgb10(bytes.Data(), *item.image);
         } else if (ok && item.encoding == Captures::Encoding::Float) {
             UnpackFloat(bytes.Data(), *item.image);
+        } else if (ok && item.encoding == Captures::Encoding::ShortPair) {
+            UnpackShortPair(bytes.Data(), *item.image);
+        } else if (ok && item.encoding == Captures::Encoding::Uint) {
+            UnpackUint(bytes.Data(), *item.image);
         } else if (ok) {
             Unpack(bytes.Data(), *item.image);
         }

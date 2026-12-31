@@ -1,14 +1,14 @@
 // sprite 입자 묶음 레코드의 배치다(Docs/Design/Renderer 53.13절 FU13a). 묶음마다 장면 자원
 // particleData(RGBA32Uint typed)에 레코드 하나를 두고, 정점 입력 PlumeSprite가 그리기 상수
-// vertexInputRecord 위치에서 읽는다. C++ 채우기(Renderer PackParticleSpriteRecord)와 HLSL이 같은 번호를
-// 쓴다. 실수 칸은 float bit 그대로다(정수 형식 버퍼라 작은 정수 bit가 0으로 눌리지 않는다). 배치를 바꾸면
-// 53.13절·셰이더·채우기를 함께 바꾼다.
+// vertexInputRecord 위치에서 읽는다. C++ 채우기(Renderer PackParticleSpriteRecord)와 HLSL이 같은
+// 번호를 쓴다. 실수 칸은 float bit 그대로다(정수 형식 버퍼라 작은 정수 bit가 0으로 눌리지 않는다).
+// 배치를 바꾸면 53.13절·셰이더·채우기를 함께 바꾼다.
 #pragma once
 
 #include "ShaderStaticAssert.h"
 
-// MeshDraw.drawFlags bit(C++ MeshDrawFlagParticleIdentity): 색인 없이 instance 번호를 입자 번호로 쓴다.
-// 1·2·16은 DecalDefinitions.h, 4·8은 AlphaHoldoutDefinitions.h다.
+// MeshDraw.drawFlags bit(C++ MeshDrawFlagParticleIdentity): 색인 없이 instance 번호를 입자 번호로
+// 쓴다. 1·2·16은 DecalDefinitions.h, 4·8은 AlphaHoldoutDefinitions.h다.
 #define MESH_DRAW_FLAG_PARTICLE_IDENTITY 32
 
 #if defined(ROCKS_SHADER_MODEL_MAJOR)
@@ -30,16 +30,18 @@ ROCKS_PARTICLE_RECORD_CONSTANT ParticleSpriteRecordOriginHighUint4 = 2;
 ROCKS_PARTICLE_RECORD_CONSTANT ParticleSpriteRecordOriginLowUint4 = 3;
 // SubUV (가로 수, 세로 수, 1 / 가로, 1 / 세로)다(UE SubImageSize).
 ROCKS_PARTICLE_RECORD_CONSTANT ParticleSpriteRecordSubImageUint4 = 4;
-// (거리 혼합 1 / 범위, 최소 거리² × 그 값, 회전 배율, 회전 bias)다(UE CameraFacingBlend.yz·RotationScale·
-// RotationBias).
+// (거리 혼합 1 / 범위, 최소 거리² × 그 값, 회전 배율, 회전 bias)다(UE
+// CameraFacingBlend.yz·RotationScale· RotationBias).
 ROCKS_PARTICLE_RECORD_CONSTANT ParticleSpriteRecordFacingUint4 = 5;
 // 픽셀 coverage 색 섞기 비율 RGBA다(UE PixelCoverageColorBlend).
 ROCKS_PARTICLE_RECORD_CONSTANT ParticleSpriteRecordCoverageUint4 = 6;
-// 구·원통 법선 중심의 월드 위치 상위·하위와 원통 축이다(UE NormalsSphereCenter·NormalsCylinderUnitDirection).
+// 구·원통 법선 중심의 월드 위치 상위·하위와 원통 축이다(UE
+// NormalsSphereCenter·NormalsCylinderUnitDirection).
 ROCKS_PARTICLE_RECORD_CONSTANT ParticleSpriteRecordNormalCenterHighUint4 = 7;
 ROCKS_PARTICLE_RECORD_CONSTANT ParticleSpriteRecordNormalCenterLowUint4 = 8;
 ROCKS_PARTICLE_RECORD_CONSTANT ParticleSpriteRecordNormalAxisUint4 = 9;
-// 속성 offset 표(uint4 하나에 넷)와 속성 기본값 표(속성마다 float4 하나)다. 번호는 아래 속성 번호다.
+// 속성 offset 표(uint4 하나에 넷)와 속성 기본값 표(속성마다 float4 하나)다. 번호는 아래 속성
+// 번호다.
 ROCKS_PARTICLE_RECORD_CONSTANT ParticleSpriteRecordOffsetsUint4 = 10;
 ROCKS_PARTICLE_RECORD_CONSTANT ParticleSpriteRecordDefaultsUint4 = 17;
 // 레코드 하나의 uint4 수다.
@@ -114,7 +116,8 @@ ROCKS_PARTICLE_RECORD_CONSTANT ParticleSpriteNormalsCameraFacing = 0;
 ROCKS_PARTICLE_RECORD_CONSTANT ParticleSpriteNormalsSpherical = 1;
 ROCKS_PARTICLE_RECORD_CONSTANT ParticleSpriteNormalsCylindrical = 2;
 
-ROCKS_SHADER_STATIC_ASSERT(ParticleSpriteRecordOffsetsUint4 + (ParticleSpriteAttributeCount + 3) / 4 ==
+ROCKS_SHADER_STATIC_ASSERT(ParticleSpriteRecordOffsetsUint4 +
+                                   (ParticleSpriteAttributeCount + 3) / 4 ==
                                ParticleSpriteRecordDefaultsUint4,
                            "the offset table must end where the default table starts");
 ROCKS_SHADER_STATIC_ASSERT(ParticleSpriteRecordDefaultsUint4 + ParticleSpriteAttributeCount ==

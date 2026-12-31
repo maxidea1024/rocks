@@ -12,8 +12,8 @@ namespace rocks::polyte_layout {
 #endif
 
 // ---- visibility buffer(R64Uint)의 픽셀 ----
-// 위 32 bit는 reversed-Z 깊이의 float bit이고, 아래 32 bit는 삼각형 번호(0) | 보이는 목록의 자리 + 1(7)이다.
-// 0은 빈 픽셀이다.
+// 위 32 bit는 reversed-Z 깊이의 float bit이고, 아래 32 bit는 삼각형 번호(0) | 보이는 목록의 자리 +
+// 1(7)이다. 0은 빈 픽셀이다.
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteVisibilityTriangleBits = 7u;
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteVisibilityTriangleMask = 127u;
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteVisibilityMaxClusters = (1u << 25u) - 1u;
@@ -42,8 +42,8 @@ ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteRasterAddedDispatchOffset = 32u;
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteRasterEveryDrawOffset = 48u;
 // 이번 단계에 더해진 하드웨어 voxel cluster의 draw다(10.6.2절).
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteRasterVoxelDrawOffset = 64u;
-// PolyteRasterEveryDrawOffset과 같은 cluster를 brick의 사각형으로 그리는 draw다. 보이는 voxel cluster가 없으면 인스턴스가
-// 0이다(10.8절).
+// PolyteRasterEveryDrawOffset과 같은 cluster를 brick의 사각형으로 그리는 draw다. 보이는 voxel
+// cluster가 없으면 인스턴스가 0이다(10.8절).
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteRasterEveryVoxelDrawOffset = 80u;
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteRasterArgumentWords = 24u;
 
@@ -57,15 +57,17 @@ ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSectionPixelAnimation = 4u;
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSectionMaterialRaster = 8u;
 // 편집기의 선택 깊이가 뺀다(Docs/Design/Renderer 49.10절).
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSectionNotOutlined = 16u;
-// 머티리얼이 표면을 민다. PolyteSectionMaterialRaster도 함께 선다. cluster 목록 대신 작은 삼각형의 목록으로 그린다(9.4절).
+// 머티리얼이 표면을 민다. PolyteSectionMaterialRaster도 함께 선다. cluster 목록 대신 작은 삼각형의
+// 목록으로 그린다(9.4절).
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSectionDisplaced = 32u;
-// 섹션의 UV 밀도(cm ÷ UV 1, 채널 0–3의 half 넷)는 상태 앞에 word 둘씩 거꾸로 있다: 줄의 시작 − 1 − 2 × (섹션 + 1).
+// 섹션의 UV 밀도(cm ÷ UV 1, 채널 0–3의 half 넷)는 상태 앞에 word 둘씩 거꾸로 있다: 줄의 시작 − 1 −
+// 2 × (섹션 + 1).
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSectionDensityWords = 2u;
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSectionDensityChannels = 4u;
 
 // ---- 내보내기 카메라(PolyteExportCamera): float4 행 ----
-// jitter를 포함한 현재, jitter 없는 현재와 이전의 카메라 상대 world → clip(네 행씩), 그리고 두 카메라 위치의
-// 상위와 하위다.
+// jitter를 포함한 현재, jitter 없는 현재와 이전의 카메라 상대 world → clip(네 행씩), 그리고 두
+// 카메라 위치의 상위와 하위다.
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteExportClip = 0u;
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteExportClipNoJitter = 4u;
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteExportPreviousClip = 8u;
@@ -98,8 +100,8 @@ ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteOverviewRows = 3u;
 // GPU Scene 행과 색(sRGB RGBA8, R이 하위)이다.
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteFallbackBoxWords = 2u;
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteFallbackBoxVertices = 36u;
-// 상자를 자기 화면의 카메라로 그린다(PolyteFallbackCamera): world → clip과 clip → world의 행(카메라 상대),
-// 카메라 위치의 상위와 하위다.
+// 상자를 자기 화면의 카메라로 그린다(PolyteFallbackCamera): world → clip과 clip → world의 행(카메라
+// 상대), 카메라 위치의 상위와 하위다.
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteFallbackClip = 0u;
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteFallbackInverseClip = 4u;
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteFallbackCameraHigh = 8u;
@@ -108,11 +110,10 @@ ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteFallbackCameraFloat4Count = 10u;
 
 ROCKS_SHADER_STATIC_ASSERT(PolyteVisibilityTriangleMask + 1u == PolyteLayoutMaxTriangles,
                            "a pixel names every triangle of a cluster");
-ROCKS_SHADER_STATIC_ASSERT(PolyteVisibilityMaxClusters ==
-                               (~0u >> PolyteVisibilityTriangleBits),
+ROCKS_SHADER_STATIC_ASSERT(PolyteVisibilityMaxClusters == (~0u >> PolyteVisibilityTriangleBits),
                            "a pixel names every place of the visible list");
 
-ROCKS_SHADER_STATIC_ASSERT(PolyteOverviewColumns * PolyteOverviewRows == PolyteVisualizeOverview,
+ROCKS_SHADER_STATIC_ASSERT(PolyteOverviewColumns* PolyteOverviewRows == PolyteVisualizeOverview,
                            "the overview has a tile for the screen and for every kind before it");
 ROCKS_SHADER_STATIC_ASSERT(PolyteRasterArgumentWords * 4u == PolyteRasterEveryVoxelDrawOffset + 16u,
                            "the voxel draw of every cluster is the last raster argument");

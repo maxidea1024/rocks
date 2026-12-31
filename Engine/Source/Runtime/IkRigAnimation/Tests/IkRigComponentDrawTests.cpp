@@ -143,7 +143,10 @@ TEST(IkRigComponent_DrawsEveryGoalByConsoleVariable) {
     config::ConfigContext& context = *scene.settings.context;
     REQUIRE((context.CompleteStartup() && scene.SetGoal(scene.rig, scene.GoalAt("hand", Place))));
     const auto run = [&](StringView line) noexcept {
-        return context.ExecuteConsoleLine(line, {}).IsOk() && context.Sync().IsOk();
+        // 모르는 이름과 거부한 값도 성공으로 돌아온다.
+        const auto executed = context.ExecuteConsoleLine(line, {});
+        return executed && executed.Value() == config::ConsoleLineResult::Queued &&
+               context.Sync().IsOk();
     };
     const auto isDrawing = [](const IkRigComponent& c) noexcept { return c.IsDrawingGoals(); };
     CHECK(!scene.With<IkRigComponent>(scene.rig, isDrawing));

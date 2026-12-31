@@ -1,7 +1,6 @@
 #include "CurveInfoRow.h"
 
 #include "../EditorMeshLog.h"
-#include "../Skeleton/SkeletonNameHighlight.h"
 #include "CurveInfoList.h"
 #include "CurveInfoState.h"
 
@@ -9,6 +8,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Localization/Loc.h>
+#include <SkeletonView/SkeletonNameHighlight.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -255,10 +255,13 @@ Result<void> CurveInfoRow::ShowFlag(CurveInfoFlag flag, bool set) noexcept {
         return shown;
     }
 
-    // 꺼진 표시는 자리만 알아볼 만큼 흐리다.
-    return flagIcons_[index]->SetStyleBrush(ui::StyleBrush::Svg(
-        flag == CurveInfoFlag::MorphTarget ? MorphTargetIcon : MaterialIcon, ui::icons::Icon16,
-        set ? ui::ThemeSlot::Primary : ui::ThemeSlot::White25));
+    // 켜진 표시는 줄의 글자색이다. 강조색은 고른 줄의 바탕에 묻힌다. 꺼진 표시는 자리만 알아볼
+    // 만큼 흐리다.
+    const ui::VectorImageKey icon =
+        flag == CurveInfoFlag::MorphTarget ? MorphTargetIcon : MaterialIcon;
+    return flagIcons_[index]->SetStyleBrush(
+        set ? ui::StyleBrush::SvgForeground(icon, ui::icons::Icon16)
+            : ui::StyleBrush::Svg(icon, ui::icons::Icon16, ui::ThemeSlot::White25));
 }
 
 // ---- 고치기 ----

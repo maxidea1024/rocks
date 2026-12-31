@@ -1,6 +1,6 @@
 // Polyte page와 계층 노드의 배치다(Docs/Design/Polyte 3.2–3.4절). 채우는 쪽은 PolyteBuild의
-// 인코더, 읽는 쪽은 셰이더와 PolyteData의 C++ 디코더다. 모든 자리는 uint(word) 단위이고 실수는 그 bit를
-// 적는다. 배치를 바꾸면 PolyteLayoutVersion을 올린다.
+// 인코더, 읽는 쪽은 셰이더와 PolyteData의 C++ 디코더다. 모든 자리는 uint(word) 단위이고 실수는 그
+// bit를 적는다. 배치를 바꾸면 PolyteLayoutVersion을 올린다.
 #pragma once
 
 #include "ShaderStaticAssert.h"
@@ -28,7 +28,8 @@ ROCKS_POLYTE_CONSTANT PolyteLayoutMaxBrickPlace = 65535u;
 ROCKS_POLYTE_CONSTANT PolyteLayoutMaxPositionBits = 21u;
 ROCKS_POLYTE_CONSTANT PolyteLayoutMaxNormalBits = 15u;
 ROCKS_POLYTE_CONSTANT PolyteLayoutMaxTangentBits = 12u;
-// 정점마다의 영향 수, cluster와 노드 칸이 적는 본의 수, 본 번호와 가중치의 bit 수다(스킨 메시 — 8.3절).
+// 정점마다의 영향 수, cluster와 노드 칸이 적는 본의 수, 본 번호와 가중치의 bit 수다(스킨 메시
+// — 8.3절).
 ROCKS_POLYTE_CONSTANT PolyteLayoutMaxInfluences = 8u;
 ROCKS_POLYTE_CONSTANT PolyteLayoutMaxBones = 16u;
 ROCKS_POLYTE_CONSTANT PolyteLayoutMaxBoneIndexBits = 16u;
@@ -48,11 +49,11 @@ ROCKS_POLYTE_CONSTANT PolytePageHeaderWords = 4u;
 ROCKS_POLYTE_CONSTANT PolyteClusterWords = 24u;
 // page 처음부터 센 word 자리는 모두 15 bit다.
 ROCKS_POLYTE_CONSTANT PolyteOffsetMask = 32767u;
-// 0: 위치 자리(0) | 정점 수 − 1(15) | UV 채널 수(23) | tangent 있음(27) | voxel cluster(28) | 법선의 흩어짐
-// 있음(29) | 가림 있음(30)
-// voxel cluster(28)는 정점 대신 voxel, 삼각형 대신 brick을 담는다: 위치 자리는 brick 자료의 자리이고 정점 수는
-// 0, 1의 삼각형 수는 brick 수, 1의 색인 자리는 voxel 수, 4–6은 brick 자리의 최솟값(voxel 칸), 7의 위치 bit
-// 수와 정밀도는 0, 10–11의 구간은 brick을 센다.
+// 0: 위치 자리(0) | 정점 수 − 1(15) | UV 채널 수(23) | tangent 있음(27) | voxel cluster(28) |
+// 법선의 흩어짐 있음(29) | 가림 있음(30) voxel cluster(28)는 정점 대신 voxel, 삼각형 대신 brick을
+// 담는다: 위치 자리는 brick 자료의 자리이고 정점 수는 0, 1의 삼각형 수는 brick 수, 1의 색인 자리는
+// voxel 수, 4–6은 brick 자리의 최솟값(voxel 칸), 7의 위치 bit 수와 정밀도는 0, 10–11의 구간은
+// brick을 센다.
 ROCKS_POLYTE_CONSTANT PolyteClusterVertexWord = 0u;
 ROCKS_POLYTE_CONSTANT PolyteVertexCountShift = 15u;
 ROCKS_POLYTE_CONSTANT PolyteVertexCountMask = 255u;
@@ -62,7 +63,8 @@ ROCKS_POLYTE_CONSTANT PolyteHasTangents = 1u << 27u;
 ROCKS_POLYTE_CONSTANT PolyteVoxels = 1u << 28u;
 ROCKS_POLYTE_CONSTANT PolyteVoxelRoughness = 1u << 29u;
 ROCKS_POLYTE_CONSTANT PolyteVoxelCoverage = 1u << 30u;
-// 1: 색인 자리(0) | 삼각형 수 − 1(15) | 단계(22) | 본의 수(27, 스킨 자료가 있는데 0이면 본이 너무 많다)
+// 1: 색인 자리(0) | 삼각형 수 − 1(15) | 단계(22) | 본의 수(27, 스킨 자료가 있는데 0이면 본이 너무
+// 많다)
 ROCKS_POLYTE_CONSTANT PolyteClusterTriangleWord = 1u;
 ROCKS_POLYTE_CONSTANT PolyteTriangleCountShift = 15u;
 ROCKS_POLYTE_CONSTANT PolyteTriangleCountMask = 127u;
@@ -73,9 +75,9 @@ ROCKS_POLYTE_CONSTANT PolyteBoneCountShift = 27u;
 ROCKS_POLYTE_CONSTANT PolyteClusterAttributeWord = 2u;
 ROCKS_POLYTE_CONSTANT PolyteAttributeBitsShift = 15u;
 ROCKS_POLYTE_CONSTANT PolyteAttributeBitsMask = 511u;
-// 3: 플래그(0–1) | 스킨 자료의 자리(2) | 정점마다의 영향 수(17, 0이면 스킨 자료가 없다) | 본 번호의 bit
-// 수(21) | 가중치의 bit 수(26, 영향이 하나뿐이면 0)다. 플래그는 실행할 때 PolyteLeaves 표의 bit가
-// 대신한다(아래 "GPU 표").
+// 3: 플래그(0–1) | 스킨 자료의 자리(2) | 정점마다의 영향 수(17, 0이면 스킨 자료가 없다) | 본 번호의
+// bit 수(21) | 가중치의 bit 수(26, 영향이 하나뿐이면 0)다. 플래그는 실행할 때 PolyteLeaves 표의
+// bit가 대신한다(아래 "GPU 표").
 ROCKS_POLYTE_CONSTANT PolyteClusterFlagsWord = 3u;
 // 더 자세한 cluster가 메시에 없다.
 ROCKS_POLYTE_CONSTANT PolyteClusterFinest = 1u;
@@ -140,11 +142,12 @@ ROCKS_POLYTE_CONSTANT PolyteClusterGroupWord = 23u;
 ROCKS_POLYTE_CONSTANT PolyteTriangleBits = 18u;
 ROCKS_POLYTE_CONSTANT PolyteTriangleBaseBits = 8u;
 ROCKS_POLYTE_CONSTANT PolyteTriangleDeltaBits = 5u;
-// 정점은 처음 쓰는 차례로 번호를 매기고, 삼각형은 그때까지 쓴 가장 큰 번호에서 이 창 안에 있는 정점만 쓴다.
+// 정점은 처음 쓰는 차례로 번호를 매기고, 삼각형은 그때까지 쓴 가장 큰 번호에서 이 창 안에 있는
+// 정점만 쓴다.
 ROCKS_POLYTE_CONSTANT PolyteVertexWindow = 32u;
-// brick 자료: voxel 한 변(cm, float) 하나 뒤에 brick마다 uint 넷이다 — 채운 칸(칸 번호는 x + 4·y + 16·z) 둘,
-// x(0) | y(16), z(0) | 축마다의 칸 수 − 1(16, 2 bit씩) | 첫 voxel 번호(22). 자리는 머리의 최솟값에서 센 voxel
-// 칸이다. 칸의 voxel 번호는 첫 번호 + 그보다 앞에 채운 칸의 수다.
+// brick 자료: voxel 한 변(cm, float) 하나 뒤에 brick마다 uint 넷이다 — 채운 칸(칸 번호는 x + 4·y +
+// 16·z) 둘, x(0) | y(16), z(0) | 축마다의 칸 수 − 1(16, 2 bit씩) | 첫 voxel 번호(22). 자리는 머리의
+// 최솟값에서 센 voxel 칸이다. 칸의 voxel 번호는 첫 번호 + 그보다 앞에 채운 칸의 수다.
 ROCKS_POLYTE_CONSTANT PolyteBrickHeaderWords = 1u;
 ROCKS_POLYTE_CONSTANT PolyteBrickWords = 4u;
 ROCKS_POLYTE_CONSTANT PolyteBrickPlaceMask = 65535u;
@@ -153,11 +156,11 @@ ROCKS_POLYTE_CONSTANT PolyteBrickSizeShift = 16u;
 ROCKS_POLYTE_CONSTANT PolyteBrickSizeBits = 2u;
 ROCKS_POLYTE_CONSTANT PolyteBrickSizeMask = 3u;
 ROCKS_POLYTE_CONSTANT PolyteBrickFirstVoxelShift = 22u;
-// 정점 속성의 차례: 법선 x·y, tangent 각, 쌍법선 부호(1이면 −), 색 RGBA, 채널마다 U·V, voxel이면 법선의 흩어짐과
-// 가림(있을 때만 8 bit씩)이다.
+// 정점 속성의 차례: 법선 x·y, tangent 각, 쌍법선 부호(1이면 −), 색 RGBA, 채널마다 U·V, voxel이면
+// 법선의 흩어짐과 가림(있을 때만 8 bit씩)이다.
 ROCKS_POLYTE_CONSTANT PolyteVoxelShapeBits = 8u;
-// UV 범위: 채널마다 uint 둘(U, V)이고 최솟값(0) | 차이의 bit 수(20) | 속성 안 bit 자리의 조각(25)다.
-// U에 자리의 아래 7 bit, V에 위 2 bit를 적는다.
+// UV 범위: 채널마다 uint 둘(U, V)이고 최솟값(0) | 차이의 bit 수(20) | 속성 안 bit 자리의
+// 조각(25)다. U에 자리의 아래 7 bit, V에 위 2 bit를 적는다.
 ROCKS_POLYTE_CONSTANT PolyteUvValueBits = 20u;
 ROCKS_POLYTE_CONSTANT PolyteUvValueMask = (1u << 20u) - 1u;
 ROCKS_POLYTE_CONSTANT PolyteUvBitsShift = 20u;
@@ -168,9 +171,9 @@ ROCKS_POLYTE_CONSTANT PolyteUvInfoWords = 2u;
 // UV 값: 부호 1, 지수 5, 가수 14 bit다. [0, 1)은 고른 간격이고 부호가 있어도 크기 순서가 지켜진다.
 ROCKS_POLYTE_CONSTANT PolyteUvMantissaBits = 14u;
 ROCKS_POLYTE_CONSTANT PolyteUvSignShift = 19u;
-// 스킨 자료: cluster가 쓰는 본의 번호(word마다 둘, 작은 것이 하위, 오름차순), 그다음 정점마다의 영향이다. 영향은
-// 본 번호와 가중치이고 가중치가 큰 것부터다. 한 정점의 가중치 합은 2^bit 수 − 1이다. 쓰지 않는 칸은 0이다.
-// voxel cluster에서는 정점이 아니라 brick마다 영향 하나다.
+// 스킨 자료: cluster가 쓰는 본의 번호(word마다 둘, 작은 것이 하위, 오름차순), 그다음 정점마다의
+// 영향이다. 영향은 본 번호와 가중치이고 가중치가 큰 것부터다. 한 정점의 가중치 합은 2^bit 수 −
+// 1이다. 쓰지 않는 칸은 0이다. voxel cluster에서는 정점이 아니라 brick마다 영향 하나다.
 ROCKS_POLYTE_CONSTANT PolyteBonesPerWord = 2u;
 ROCKS_POLYTE_CONSTANT PolyteBoneListShift = 16u;
 ROCKS_POLYTE_CONSTANT PolyteBoneListMask = 65535u;
@@ -182,9 +185,9 @@ ROCKS_POLYTE_CONSTANT PolyteNodeWords = 64u;
 ROCKS_POLYTE_CONSTANT PolyteNodeLodSphere = 0u;
 // 칸마다 uint4: 상자 가운데, 가장 작은 LOD 오차 half(0) | 가장 큰 부모 LOD 오차 half(16)
 ROCKS_POLYTE_CONSTANT PolyteNodeBoxCenter = 16u;
-// 칸마다 uint4: 상자 반 크기, 가리키는 것 — 안쪽 칸이면 자식 노드 번호(쿠킹 값은 메시 안 번호, GPU 표는
-// 표 전체의 번호), 잎이면 cluster 시작이다.
-// 잎의 쿠킹 값은 PolyteNodeNotLoaded이고 page가 올라올 때 채운다.
+// 칸마다 uint4: 상자 반 크기, 가리키는 것 — 안쪽 칸이면 자식 노드 번호(쿠킹 값은 메시 안 번호, GPU
+// 표는 표 전체의 번호), 잎이면 cluster 시작이다. 잎의 쿠킹 값은 PolyteNodeNotLoaded이고 page가
+// 올라올 때 채운다.
 ROCKS_POLYTE_CONSTANT PolyteNodeBoxExtent = 32u;
 // 칸마다 uint4: 묶음의 page 범위 — 첫 page(0) | page 수(16), 종류와 cluster 수, 본 목록의 자리(0) | 수(27),
 // 붙임 번호 + 1(붙임 칸이 아니면 0)이다. 붙임 칸은 안쪽 칸이고 자식은 부품 트리의 뿌리다. 본 목록은 노드 배열 뒤에 word마다 둘씩 이어진다(8.3절). 자리의 쿠킹 값은 목록 배열 안의 word
@@ -217,8 +220,8 @@ ROCKS_POLYTE_CONSTANT PolyteNodeRequestCountShift = 24u;
 ROCKS_POLYTE_CONSTANT PolyteNodeRequestMask = (1u << 24u) - 1u;
 // 요청 판(PolytePageRequests)의 가로 texel 수다. 번호는 가로로 먼저 간다.
 ROCKS_POLYTE_CONSTANT PolyteRequestWidth = 1024u;
-// 요청 값: 0이면 요청이 없다. 아니면 1 + (지금 오차 ÷ 허용 오차의 float bit − 1.0의 bit)이고, 장면을
-// 보는 view의 요청에는 PolyteRequestPrimary를 세운다. 큰 것이 급하다.
+// 요청 값: 0이면 요청이 없다. 아니면 1 + (지금 오차 ÷ 허용 오차의 float bit − 1.0의 bit)이고,
+// 장면을 보는 view의 요청에는 PolyteRequestPrimary를 세운다. 큰 것이 급하다.
 ROCKS_POLYTE_CONSTANT PolyteRequestPrimary = 1u << 30u;
 // ---- GPU 표(4.1절): 렌더러가 page를 올리고 내릴 때 채운다 ----
 // PolytePages의 자리 단위는 루트 page 하나이고 스트리밍 page는 이어진 넷을 쓴다. cluster 자리는
@@ -229,14 +232,15 @@ ROCKS_POLYTE_CONSTANT PolytePlaceClusterBits = (1u << 12u) - 1u;
 // PolyteLeaves: 자리 하나에 이만큼의 word를 둔다. cluster의 bit는 (자리 × 이 수) word부터 page 안
 // 번호만큼 뒤다. bit가 서면 더 자세한 cluster가 올라와 있지 않으므로 오차가 커도 그린다.
 ROCKS_POLYTE_CONSTANT PolyteLeafWordsPerUnit = 11u;
-// PolyteMeshes: 메시마다 uint4 하나 — 계층의 첫 노드, 계층 깊이(0이면 올라오지 않았다), 섹션 수,
-// 형식이다. 형식은 위치 정밀도 + 20(0) | 법선 bit 수(6) | tangent 각 bit 수(10) | UV 채널 수(14) |
+// PolyteMeshes: 메시마다 uint4 하나 — 계층의 첫 노드, 계층 깊이(0이면 올라오지 않았다), 대체 메시의
+// 오차(cm, float의 bit), 형식이다. 형식은 위치 정밀도 + 20(0) | 법선 bit 수(6) | tangent 각 bit 수(10) | UV 채널 수(14) |
 // 색 있음(18)이다.
 ROCKS_POLYTE_CONSTANT PolyteMeshNormalBitsShift = 6u;
 ROCKS_POLYTE_CONSTANT PolyteMeshTangentBitsShift = 10u;
 ROCKS_POLYTE_CONSTANT PolyteMeshUvChannelsShift = 14u;
 ROCKS_POLYTE_CONSTANT PolyteMeshColorsShift = 18u;
-// PolyteHierarchy는 노드마다 uint4 열여섯이다. 스킨 메시는 노드 뒤에 본 목록이 노드 자리 단위로 이어진다.
+// PolyteHierarchy는 노드마다 uint4 열여섯이다. 스킨 메시는 노드 뒤에 본 목록이 노드 자리 단위로
+// 이어진다.
 ROCKS_POLYTE_CONSTANT PolyteNodeUint4Count = 16u;
 
 // half로 적은 무한대다. 뿌리 묶음의 부모 오차다.

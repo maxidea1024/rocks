@@ -104,8 +104,22 @@ bool RenderSceneSubsystem::HasChangedRuntimeTextures(
     return false;
 }
 
+bool RenderSceneSubsystem::HasChangedRuntimeTextures(const Primitive& primitive) const noexcept {
+    return (primitive.usesRuntimeMaterial &&
+            HasChangedRuntimeTextures(primitive.materials.View())) ||
+           HasChangedRuntimeTextures(instanceLods_.MaterialsOf(primitive.instanceLods)) ||
+           HasChangedRuntimeTextures(instanceLods_.MaterialsOf(primitive.instanceLodsSent));
+}
+
 void RenderSceneSubsystem::RecordTextureUse(TextureUseRecorder& recorder, Primitive& primitive,
                                             ErrorCode& failure) noexcept {
+    // LOD는 나눠 도착한다. 여러 프리미티브가 나눠 쓰는 목록은 다른 프리미티브가 준비했을 수 있다.
+    const uint64 lods = instanceLods_.TextureRevisionOf(primitive.instanceLods);
+    primitive.textures.usesDirty =
+        primitive.textures.usesDirty || lods != primitive.instanceLodsTextureRevision;
+    primitive.instanceLodsTextureRevision = lods;
+    NoteIndirectTextures(primitive);
+
     // 인스턴스와 자세는 알리지 않고 bounds를 바꾼다. 적은 것이 있으면 늘 다시 본다.
     const bool changesQuietly =
         !primitive.textures.user.IsNull() &&
@@ -135,19 +149,44 @@ void RenderSceneSubsystem::ReportTextureUseFailure(ErrorCode failure) noexcept {
 
 Result<void> RenderSceneSubsystem::WriteTextureUse(TextureUseRecorder& recorder,
                                                    Primitive& primitive) noexcept {
-    TextureUserSections sections;
+    NoteIndirectTextures(primitive);
+    // 그리는 메시, 지금 LOD 목록과 앞에 보낸 목록, 간접 메시와 렌더러가 갖고 있는 앞 간접 메시다.
+    // 카드에 찍히는 텍스처도 화면의 크기만큼 올린다.
+    TextureUserSections sections[3 + 2 * render::RenderMaxInstanceLods];
     // 실행 중 만든 메시는 밀도를 재지 않는다.
-    sections.mesh = primitive.sceneMesh ? nullptr : &primitive.mesh;
-    sections.materials = primitive.materials.View();
-    sections.drawn = primitive.materialIds.View();
-    return WriteTextureUse(recorder, primitive.component, primitive.kind, sections,
-                           primitive.textures);
+    sections[0].mesh = primitive.sceneMesh ? nullptr : &primitive.mesh;
+    sections[0].materials = primitive.materials.View();
+    sections[0].drawn = primitive.materialIds.View();
+    usize count = 1;
+    const auto add = [&](const RenderMeshKey& mesh, Span<const SceneMaterialRef> materials,
+                         Span<const render::RenderMaterialId> drawn) noexcept {
+        sections[count].mesh = &mesh;
+        sections[count].materials = materials;
+        sections[count].drawn = drawn;
+        ++count;
+    };
+    // 화면에서 목록의 LOD를 그리는 것은 인스턴스 묶음뿐이다. 나머지는 가상 텍스처의 페이지에만
+    // 쓰고, 그 크기는 페이지의 기록이 적는다(RenderScenePageTextures.cpp).
+    if (primitive.kind == render::RenderInstanceKind::InstancedStaticMesh) {
+        instanceLods_.ForEachUsedLod(primitive.instanceLods, add);
+        // 새 목록을 보낼 때까지는 앞에 보낸 목록으로 그린다.
+        if (primitive.instanceLods != primitive.instanceLodsSent) {
+            instanceLods_.ForEachUsedLod(primitive.instanceLodsSent, add);
+        }
+    }
+
+    ForEachIndirectMesh(
+        primitive, [&](const RenderMeshKey& mesh, Span<const SceneMaterialRef> materials) noexcept {
+            add(mesh, materials, {});
+        });
+    return WriteTextureUse(recorder, primitive.component, primitive.kind,
+                           Span<const TextureUserSections>(sections, count), primitive.textures);
 }
 
 Result<void> RenderSceneSubsystem::WriteTextureUse(TextureUseRecorder& recorder,
                                                    ObjectHandle component,
                                                    render::RenderInstanceKind kind,
-                                                   const TextureUserSections& sections,
+                                                   Span<const TextureUserSections> sections,
                                                    TextureUserRecord& record) noexcept {
     TextureUserValues values;
     if (!ReadTextureUser(component, kind, values)) {
@@ -157,7 +196,7 @@ Result<void> RenderSceneSubsystem::WriteTextureUse(TextureUseRecorder& recorder,
         return Result<void>::Success();
     }
 
-    return WriteTextureUse(recorder, values, Span<const TextureUserSections>(&sections, 1), record);
+    return WriteTextureUse(recorder, values, sections, record);
 }
 
 Result<void> RenderSceneSubsystem::WriteTextureUse(TextureUseRecorder& recorder,
@@ -393,6 +432,7 @@ bool RenderSceneSubsystem::WriteTerrainTextureUse(TextureUseRecorder& recorder,
 
     TerrainTextureUser user;
     ReadTerrainTextureUser(entry, user);
+    user.values.scale *= static_cast<double>(entry.desc.streamingDistanceMultiplier);
     auto written = WriteTextureUse(recorder, user.values,
                                    Span<const TextureUserSections>(&user.sections, 1), record);
     if (!written && written.Error() != ErrorCode::ShuttingDown) {
@@ -462,8 +502,8 @@ bool RenderSceneSubsystem::AwaitsPreloadTextures(ObjectHandle component,
     TextureUserSections sections;
     sections.mesh = &preload.mesh;
     sections.materials = preload.materials.View();
-    if (!WriteTextureUse(*recorder, component, render::RenderInstanceKind::SkinnedMesh, sections,
-                         preload.textures)) {
+    if (!WriteTextureUse(*recorder, component, render::RenderInstanceKind::SkinnedMesh,
+                         Span<const TextureUserSections>(&sections, 1), preload.textures)) {
         return false;
     }
 

@@ -362,6 +362,28 @@ public:
         return failedResizes_;
     }
 
+    // 표시 queue를 따로 둘 수 있는 장치로 보이게 한다(DeviceFeatures::pacedPresent). 처음에는
+    // 아니다.
+    void SetPacedPresent(bool available) noexcept;
+
+    // PresentPaced가 받은 요청이다(성공한 것만, 부른 차례). gate는 이미 돌려준 뒤다.
+    Span<const graphics::PacedPresentDesc> PacedPresents() const noexcept {
+        return pacedPresents_.View();
+    }
+
+    // None이 아니면 다음 PresentPaced 하나가 이 오류로 실패한다.
+    void FailNextPacedPresent(ErrorCode error) noexcept {
+        pacedPresentError_ = error;
+    }
+
+    // 표시 텍스처를 빌린 채인가다. stale handle은 거짓이다.
+    bool IsPacedFrameAcquired(graphics::SwapChainHandle swapChain) const noexcept;
+
+    // 마지막 SetPresentInputTime의 값이다.
+    uint64 PresentInputTime() const noexcept {
+        return presentInputTime_;
+    }
+
     // QuerySwapChainDisplay가 돌려줄 화면과, 창이 HDR 색 공간을 받는지를 정한다. 처음에는 SDR
     // 화면이고 받지 않는다. display.hdr과 acceptsHdr이 다르면 화면은 HDR인데 스왑체인이 거절하는
     // 경우다.
@@ -429,6 +451,15 @@ public:
                                         graphics::SwapChainColorSpace colorSpace) noexcept override;
     Result<graphics::SwapChainDisplay>
     QuerySwapChainDisplay(graphics::SwapChainHandle swapChain) noexcept override;
+    Result<void> SetSwapChainPresentMode(graphics::SwapChainHandle swapChain,
+                                         graphics::SwapChainPresentMode mode) noexcept override;
+    Result<graphics::PacedFrame>
+    AcquirePacedFrame(graphics::SwapChainHandle swapChain) noexcept override;
+    Result<void> PresentPaced(graphics::SwapChainHandle swapChain,
+                              const graphics::PacedPresentDesc& desc) noexcept override;
+    Result<void> ReleasePacedFrame(graphics::SwapChainHandle swapChain) noexcept override;
+    Result<void> SetPresentInputTime(graphics::SwapChainHandle swapChain,
+                                     uint64 inputTime) noexcept override;
     Result<graphics::BufferHandle> CreateBuffer(const graphics::BufferDesc& desc,
                                                 Span<const uint8> initial) noexcept override;
     Result<graphics::TextureSubresources>
@@ -1187,9 +1218,21 @@ private:
         // 그리는 중인 프레임이 있다(SwapChainPassDesc 규칙).
         bool frameOpen = false;
         graphics::SwapChainColorSpace colorSpace = graphics::SwapChainColorSpace::Srgb;
+        uint32 width = 0;
+        uint32 height = 0;
+        graphics::SwapChainPresentMode mode = graphics::SwapChainPresentMode::Direct;
+        // Paced일 때의 표시 텍스처다. 실제 장치와 달리 한 쌍뿐이고 표시는 바로 끝난다.
+        graphics::PacedFrame pair;
+        bool pairAcquired = false;
     };
 
+    // Paced면 표시 텍스처를 지금 크기와 색 공간으로 다시 만든다.
+    Result<void> RebuildPacedPair(SwapChainState& state) noexcept;
+
     SlotArray<SwapChainState> swapChains_;
+    Array<graphics::PacedPresentDesc> pacedPresents_;
+    ErrorCode pacedPresentError_ = ErrorCode::None;
+    uint64 presentInputTime_ = 0;
     graphics::SwapChainDisplay display_;
     bool acceptsHdr_ = false;
     ErrorCode displayQueryError_ = ErrorCode::None;

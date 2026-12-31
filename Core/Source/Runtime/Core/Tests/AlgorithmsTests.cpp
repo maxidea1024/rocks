@@ -241,4 +241,65 @@ TEST(AlgorithmsSortWorstCaseComparisonBound) {
         CHECK(comparisons < 32 * count);
     }
 }
+
+// Sort를 믿지 않고 하나씩 넣고 빼며 견준다.
+TEST(AlgorithmsHeapGivesTheLargestFirst) {
+    uint32 state = 71;
+    int values[40];
+    int counts[8];
+    for (int round = 0; round < 400; ++round) {
+        for (int& count : counts) {
+            count = 0;
+        }
+
+        usize size = static_cast<usize>(Next(state) >> 8) % 20;
+        for (usize index = 0; index < size; ++index) {
+            values[index] = static_cast<int>((Next(state) >> 8) % 8);
+            ++counts[values[index]];
+        }
+
+        const auto less = [](int left, int right) noexcept { return left < right; };
+        algo::MakeHeap(Span<int>(values, size), less);
+        for (int step = 0; step < 60; ++step) {
+            if (size < 40 && (size == 0 || (Next(state) >> 8) % 2 == 0)) {
+                values[size] = static_cast<int>((Next(state) >> 8) % 8);
+                ++counts[values[size]];
+                algo::PushHeap(Span<int>(values, ++size), less);
+                continue;
+            }
+
+            int largest = 7;
+            while (counts[largest] == 0) {
+                --largest;
+            }
+
+            CHECK(values[0] == largest);
+            algo::PopHeap(Span<int>(values, size), less);
+            CHECK(values[--size] == largest);
+            --counts[largest];
+        }
+    }
+}
+
+TEST(AlgorithmsHeapEmptySingletonAndMoveOnly) {
+    Span<int> empty;
+    const auto less = [](int left, int right) noexcept { return left < right; };
+    algo::MakeHeap(empty, less);
+    algo::PopHeap(empty, less);
+    algo::PushHeap(empty, less);
+    int one = 5;
+    algo::MakeHeap(Span<int>(&one, 1), less);
+    algo::PushHeap(Span<int>(&one, 1), less);
+    algo::PopHeap(Span<int>(&one, 1), less);
+    CHECK(one == 5);
+    const int live = MoveOnly::live;
+    {
+        MoveOnly items[] = {{3, 0}, {9, 1}, {1, 2}, {7, 3}};
+        const Span<MoveOnly> view(items);
+        algo::MakeHeap(view, KeyCompare{});
+        algo::PopHeap(view, KeyCompare{});
+        CHECK((items[3].key == 9 && items[3].serial == 1 && items[0].key == 7));
+    }
+    CHECK(MoveOnly::live == live);
+}
 } // namespace algorithms_tests_file

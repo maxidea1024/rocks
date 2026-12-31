@@ -1139,6 +1139,7 @@ struct RegenNotices {
     static void Hear(void* context, World&, const ActorNotice& notice) noexcept {
         auto& self = *static_cast<RegenNotices*>(context);
         self.ending += notice.kind == ActorNoticeKind::Ending && notice.actor == self.old ? 1 : 0;
+        self.ended += notice.kind == ActorNoticeKind::Ended && notice.actor == self.old ? 1 : 0;
         self.starting +=
             notice.kind == ActorNoticeKind::Starting && notice.actor == self.fresh ? 1 : 0;
         self.owner +=
@@ -1150,6 +1151,7 @@ struct RegenNotices {
     ObjectHandle fresh;
     ObjectHandle owned;
     uint32 ending = 0;
+    uint32 ended = 0;
     uint32 starting = 0;
     uint32 owner = 0;
     uint32 total = 0;
@@ -1194,7 +1196,7 @@ TEST(ActorRegeneration_KeepsTheReceivedMarkAndTellsObservers) {
         REQUIRE(world.CaptureActorRegeneration(old.Value(), record));
         const ObjectHandle ended[] = {old.Value()};
         REQUIRE(world.EndActorsForRegeneration(Span<const ObjectHandle>(ended, 1)));
-        CHECK(heard.ending == 1 && heard.total == 1);
+        CHECK(heard.ending == 1 && heard.ended == 1 && heard.total == 2);
         auto fresh = world.SpawnActorForRegeneration(record.type, record);
         REQUIRE(fresh);
         heard.fresh = fresh.Value();
@@ -1202,7 +1204,7 @@ TEST(ActorRegeneration_KeepsTheReceivedMarkAndTellsObservers) {
         HandleMove move{old.Value(), fresh.Value()};
         REQUIRE(world.RestoreActorRegeneration(fresh.Value(), record, &HandleMove::Map, &move));
         REQUIRE(world.RemapRegeneratedHandles(&HandleMove::Map, &move));
-        CHECK(heard.owner == 1 && heard.total == 2);
+        CHECK(heard.owner == 1 && heard.total == 3);
         REQUIRE(world.FinishSpawning(fresh.Value()));
         CHECK(heard.starting == 0);
         REQUIRE(world.Tick(FrameSeconds));
@@ -1595,21 +1597,21 @@ TEST(ActorRegeneration_MovementFollowsRegeneratedComponent) {
     REQUIRE(fixture.Attach(body, hostRoot, {}, Vec3d(0.0, 0.0, 10.0)));
     auto projectile = world.AddComponent<ProjectileMovementComponent>(mover.Value());
     REQUIRE(projectile);
-    REQUIRE(world.With<ProjectileMovementComponent>(
-        projectile.Value(), [body](ProjectileMovementComponent& movement) noexcept {
-            movement.SetHomingTargetComponent(body);
+    const auto setUpMovement = [body](ProjectileMovementComponent& movement) noexcept {
+        movement.SetHomingTargetComponent(body);
 #if !ROCKS_WITH_EDITOR_DATA
-            // 편집 데이터 없는 빌드: 이동 설정이 켜짐이다 — 새 대상 기본값(꺼짐)과 달라 다시 두기가
-            // 보인다(c5e5).
-            movement.SetComponentShouldUpdatePhysicsVolume(true);
+        // 편집 데이터 없는 빌드: 이동 설정이 켜짐이다 — 새 대상 기본값(꺼짐)과 달라 다시 두기가
+        // 보인다(c5e5).
+        movement.SetComponentShouldUpdatePhysicsVolume(true);
 #endif
-            if (auto set = movement.SetUpdatedComponent(body); !set) {
-                return set;
-            }
+        if (auto set = movement.SetUpdatedComponent(body); !set) {
+            return set;
+        }
 
-            // 게임이 멈춰 둔 이동이다 — 재생성이 다시 켜지 않는다(c5d3-D2).
-            return movement.SetTickEnabled(false);
-        }));
+        // 게임이 멈춰 둔 이동이다 — 재생성이 다시 켜지 않는다(c5d3-D2).
+        return movement.SetTickEnabled(false);
+    };
+    REQUIRE(world.With<ProjectileMovementComponent>(projectile.Value(), setUpMovement));
 #if ROCKS_WITH_EDITOR_DATA
     // 편집 데이터 빌드: 게임이 대상의 볼륨 추적을 켰다(이동 설정은 꺼짐 — 기본값과 달라 옮긴다,
     // c5e3-D2·c5e4).

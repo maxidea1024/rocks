@@ -3,7 +3,6 @@
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
-#include <Core/Optional.h>
 #include <Material/MaskPhysicalMaterials.h>
 #include <Material/MaterialBase.h>
 #include <Material/MaterialLayerEntry.h>
@@ -19,7 +18,6 @@
 #include <MaterialSchema/DoubleVectorParameterOverride.h>
 #include <MaterialSchema/DynamicBoolParameterOverride.h>
 #include <MaterialSchema/FontParameterOverride.h>
-#include <MaterialSchema/MaterialAssetReference.h>
 #include <MaterialSchema/MaterialTraitOverrides.h>
 #include <MaterialSchema/ScalarParameterOverride.h>
 #include <MaterialSchema/StaticComponentMaskOverride.h>
@@ -28,6 +26,7 @@
 #include <MaterialSchema/StaticSwitchOverride.h>
 #include <MaterialSchema/VectorParameterOverride.h>
 #include <Object/ObjectRefs.h>
+#include <Object/SoftObjectRef.h>
 #include <Object/StructRefArray.h>
 #include <PhysicsAssets/PhysicalMaterial.h>
 #include <PhysicsAssets/PhysicalMaterialMask.h>
@@ -69,7 +68,8 @@ public:
           ,
           layers(allocator), deletedParentLayerIds(allocator)
 #endif
-    {
+          ,
+          virtualizedGeometryOverride(allocator) {
     }
 
     // 부모(Hard + Build — 4.4절)다. 인스턴스 사슬 순환은 V3 오류다.
@@ -170,10 +170,15 @@ public:
     // 창에는 없다.
     ROCKS_PROPERTY() ObjectRef<PhysicalMaterialMask> physicalMaterialMask;
     ROCKS_PROPERTY() MaskPhysicalMaterials physicalMaterialMap;
-    // TODO(MPQ-VirtualizedGeometry): 가상화 geometry 대체 머티리얼 override.
+    // Polyte 대체 머티리얼 override다(UE FMaterialOverrideNanite — Docs/Design/Polyte 12.1절).
+    // overrideVirtualizedGeometry가 참이면 virtualizedGeometryOverride(null이면 대체 없음 — 부모의
+    // 대체도 끊는다), 거짓이면 부모 값이다(ResolveMaterialPolyteOverride). Soft 참조다.
+    ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides", InlineToggle)
+    bool overrideVirtualizedGeometry = false;
     ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides",
+                   EnableIf = "overrideVirtualizedGeometry",
                    DisplayName = "Polyte Override Material")
-    Optional<material::MaterialAssetReference> virtualizedGeometryOverride;
+    SoftObjectRef<MaterialBase> virtualizedGeometryOverride;
     // subsurface profile override다(UE bOverrideSubsurfaceProfile·SubsurfaceProfile — Renderer
     // 32.6.5절). overrideSubsurfaceProfile이 참이면 subsurfaceProfileOverride(null이면 override
     // 없음 — 부모의 override도 끊는다), 거짓이면 부모

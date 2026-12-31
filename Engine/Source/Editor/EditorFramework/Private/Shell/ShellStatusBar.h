@@ -6,6 +6,8 @@
 #include <EditorFramework/Panels/PanelRegistry.h>
 
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Result.h>
+#include <Localization/Text.h>
 #include <ToolElements/Drawers/DrawerStyle.h>
 
 namespace rocks::ui {
@@ -49,5 +51,9 @@ Result<ShellStatusBar> BuildShellStatusBar(Allocator& allocator, const PanelLabe
                                            const ShellResources& resources,
                                            const SharedPtr<ui::TextShaper>& shaper,
                                            const SharedPtr<ui::DrawerBar>& drawers) noexcept;
+
+// 상태 글을 바꾼다. 빈 글이면 "Ready"다. 오류: 지은 상태 표시줄이 아님 NotReady, 레이블의 오류.
+Result<void> ShowShellStatusText(const ShellStatusBar& bar, const Text& text,
+                                 const SharedPtr<ui::TextShaper>& shaper) noexcept;
 
 } // namespace rocks::editor

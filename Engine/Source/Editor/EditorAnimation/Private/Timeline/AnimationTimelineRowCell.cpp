@@ -7,6 +7,8 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Localization/Loc.h>
+#include <Core/Text/String.h>
+#include <ToolElements/Controls/InlineEditableText.h>
 #include <ToolElements/Editing/ElementInput.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Styles/ComboBoxStyle.h>
@@ -60,6 +62,7 @@ AnimationTimelineRowCell::~AnimationTimelineRowCell() noexcept {
 
 void AnimationTimelineRowCell::Detach() noexcept {
     list_ = nullptr;
+    CancelRename();
     if (menu_) {
         menu_->DisconnectMenu();
         menu_->SetOnOpenChanged({});
@@ -156,6 +159,118 @@ Result<void> AnimationTimelineRowCell::Initialize() noexcept {
     return done ? MakeMenuButton() : Move(done);
 }
 
+// ---- 이름 ----
+
+Result<void> AnimationTimelineRowCell::MakeNameEditor() noexcept {
+    if (list_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto made = SharedPtr<ui::InlineEditableText>::TryMake(allocator_, allocator_, shaper_,
+                                                           list_->ClipboardPlatform());
+    auto marker = ui::MakeEllipsisMarker(allocator_, shaper_, ui::SmallFontSize);
+    if (!made || !marker) {
+        return Result<void>::Failure(!made ? made.Error() : marker.Error());
+    }
+
+    const SharedPtr<ui::InlineEditableText>& editor = made.Value();
+    // 지연이 0이면 두 번 누를 때만 칸이 된다. 한 번 누른 것은 줄이 받는다.
+    auto done = editor->Initialize(
+        {.fontSize = ui::SmallFontSize,
+         .doubleSelectDelay = 0.0,
+         .isSelected = Delegate<bool()>::CreateLambda([this]() noexcept { return row_.canRename; }),
+         .onVerifyTextChanged = Delegate<bool(StringView, Text&)>::CreateLambda(
+             [this](StringView text, Text& error) noexcept { return CheckName(text, error); }),
+         .onTextCommitted = Delegate<void(StringView, ui::TextCommitReason)>::CreateLambda(
+             [this](StringView text, ui::TextCommitReason reason) noexcept {
+                 OnNameCommitted(text, reason);
+             })});
+    if (done) {
+        done = TryAddChild(editor);
+    }
+
+    if (done) {
+        editor->Label()->SetEllipsisMarker(marker.Value());
+        editor->Label()->SetOverflow(ui::TextOverflow::End);
+        editor->SetClipping(ui::ElementClipping::OnDemand);
+        nameEditor_ = editor;
+    }
+
+    return done;
+}
+
+Result<void> AnimationTimelineRowCell::BindName() noexcept {
+    if (row_.canRename && !nameEditor_) {
+        if (auto made = MakeNameEditor(); !made) {
+            return made;
+        }
+    }
+
+    name_->SetVisibility(row_.canRename ? ui::Visibility::Collapsed : ui::Visibility::Visible);
+    if (nameEditor_) {
+        nameEditor_->SetVisibility(row_.canRename ? ui::Visibility::Visible
+                                                  : ui::Visibility::Collapsed);
+    }
+
+    if (!row_.canRename) {
+        return ui::BindPlainLabel(*name_, shaper_, ui::BlankIfEmpty(row_.name), ui::SmallFontSize);
+    }
+
+    // 치는 중이면 닫힌 뒤에 바꾼다(OnNameCommitted).
+    return IsRenaming() ? Result<void>::Success() : nameEditor_->SetText(row_.name.SourcePattern());
+}
+
+void AnimationTimelineRowCell::StartRename(uint32 user) noexcept {
+    if (nameEditor_ && row_.canRename) {
+        nameEditor_->EnterEditingMode(user);
+    }
+}
+
+void AnimationTimelineRowCell::CancelRename() noexcept {
+    if (nameEditor_) {
+        nameEditor_->CancelEditMode();
+    }
+}
+
+bool AnimationTimelineRowCell::IsRenaming() const noexcept {
+    return nameEditor_ && nameEditor_->IsInEditMode();
+}
+
+bool AnimationTimelineRowCell::CheckName(StringView text, Text& error) const noexcept {
+    const StringView name = text.TrimAscii();
+    // 고치지 않은 이름은 규칙에 맞지 않아도 그대로 둘 수 있다.
+    if (list_ == nullptr || name == nameEditor_->GetText()) {
+        return true;
+    }
+
+    error = list_->RenameProblem(row_.id, name);
+    return error.IsEmpty();
+}
+
+void AnimationTimelineRowCell::OnNameCommitted(StringView text,
+                                               ui::TextCommitReason reason) noexcept {
+    // 아래에서 칸의 글을 바꾸면 text가 가리키던 것이 없어질 수 있다.
+    String name(allocator_);
+    const bool isChanged =
+        reason != ui::TextCommitReason::Cleared && text.TrimAscii() != nameEditor_->GetText();
+    auto copied = isChanged ? name.TryAssign(text.TrimAscii()) : Result<void>::Success();
+    // 치는 동안 밖에서 바뀐 이름을 이제 보인다.
+    if (auto shown = nameEditor_->SetText(row_.name.SourcePattern()); copied && !shown) {
+        copied = Move(shown);
+    }
+
+    if (!copied) {
+        Log::Warning(LogEditorAnimation, "The timeline row could not be renamed: {Error}",
+                     ErrorCodeName(copied.Error()));
+        return;
+    }
+
+    if (isChanged && list_ != nullptr) {
+        // 이 안에서 창이 닫힐 수 있다. 뒤에 아무것도 하지 않는다.
+        list_->RenameRow(row_.id, name.View());
+    }
+}
+
 Result<void> AnimationTimelineRowCell::BindArrow() noexcept {
     using namespace animation_timeline_row_cell;
     arrow_->SetVisibility(row_.hasChildren ? ui::Visibility::Visible : ui::Visibility::Collapsed);
@@ -200,14 +315,17 @@ Result<void> AnimationTimelineRowCell::Bind(usize lane, AnimationTimelineRow&& r
         menu_->Close();
     }
 
+    if (row.id != row_.id || !row.canRename) {
+        CancelRename();
+    }
+
     isBound_ = true;
     lane_ = lane;
     row_ = Move(row);
     ShowMenuButton();
     InvalidateLayout();
     InvalidatePaint();
-    auto bound =
-        ui::BindPlainLabel(*name_, shaper_, ui::BlankIfEmpty(row_.name), ui::SmallFontSize);
+    auto bound = BindName();
     if (bound) {
         // 줄의 어디에 올려도 보인다. 아이콘과 단추에는 자기 툴팁이 있다.
         bound = ui::SetTextToolTip(*this, allocator_, shaper_, row_.toolTip);
@@ -263,8 +381,17 @@ Result<void> AnimationTimelineRowCell::Arrange(const ui::Geometry& geometry) noe
         right -= CellGap;
     }
 
-    return placed ? PlaceCell(*name_, geometry, left, {right - left, name_->SlotDesiredSize().y})
-                  : Move(placed);
+    if (!placed) {
+        return placed;
+    }
+
+    if (row_.canRename && nameEditor_) {
+        // 칸은 이름보다 높다. 줄을 넘지 않게 자른다.
+        return PlaceCell(*nameEditor_, geometry, left,
+                         {right - left, nameEditor_->SlotDesiredSize().y});
+    }
+
+    return PlaceCell(*name_, geometry, left, {right - left, name_->SlotDesiredSize().y});
 }
 
 Result<void> AnimationTimelineRowCell::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
@@ -285,7 +412,7 @@ ui::PointerReply AnimationTimelineRowCell::OnPointerEvent(const ui::PointerEvent
 
     if (event.type == ui::PointerEventType::Down) {
         // 줄을 눌러도 키보드는 고른 막대에 간다.
-        list_->FocusTracks(event.userId);
+        list_->PressRow(row_.id, event.userId);
         return {.handled = true};
     }
 

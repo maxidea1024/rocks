@@ -45,7 +45,7 @@ internal sealed partial class ClangAstParser(IReadOnlyList<ModuleInput> inputs, 
     // 이 모듈 입력의 리플렉션 선언을 모은다. 해석·검증(SchemaValidator.Validate)은 호출자가 Binds 정규 철자를 채운
     // 뒤에 한다(필드 형식이 Binds 실제 타입으로 미러를 찾으므로). measure는 계측 이름의 앞부분이다(본 AST "parse", 게임 조합 "game-parse" —
     // 순회별 시간과 JSON 크기·노드 수를 실행 기록기에 남긴다, Docs/Design/MetaCompilerSpeed.ko.md MCS0).
-    public Dictionary<string, ClassModel> Parse(string json, string measure = "parse")
+    public Dictionary<string, ClassModel> Parse(ReadOnlyMemory<byte> json, string measure = "parse")
     {
         MetaRunRecorder? recorder = MetaRunRecorder.Current;
         long mark = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -1180,6 +1180,7 @@ internal sealed partial class ClangAstParser(IReadOnlyList<ModuleInput> inputs, 
                 ParseFunctions(model, members, qualified, isStruct, Text(node, "tagUsed") == "class" ? "private" : "public", generatedBody);
                 // 생성 setter·getter(ROCKS_SETTER·ROCKS_GETTER — Docs/Design/ChangeNotification.ko.md CN-D13)다.
                 ParseAccessors(model, members, qualified, isStruct);
+                ParseRpcSenders(model, members, qualified, isStruct);
                 if (!isStruct)
                 {
                     ParseUnreflectedFunctions(model, members);

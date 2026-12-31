@@ -7,6 +7,7 @@
 #include "DemoProjectSettingsWindow.h"
 #include "DemoRasterImages.h"
 #include "DemoSettingsFile.h"
+#include "DemoWebBrowsers.h"
 #include "Gallery/DistanceFieldTextSample.h"
 #include "Gallery/GalleryCapture.h"
 #include "Gallery/GalleryMaterials.h"
@@ -116,8 +117,9 @@ constexpr uint32 GalleryWidth = 1280;
 constexpr uint32 GalleryHeight = 800;
 // 탭 배치 저장 파일과 형식 판이다(갤러리 탭 ID가 바뀌면 판을 올리고 옛 배치는 버린다 — 하위 호환
 // 없음. 3: Editor Parts 탭, 4: Web Images·Output Log 탭, Details를 Content Browser 안 독으로,
-// 5: Lists·Game UI 탭 — 39장, 6: Content Browser 탭 뺌 — 견본을 Strata Asset Browser로 옮김).
-constexpr uint32 LayoutVersion = 6;
+// 5: Lists·Game UI 탭 — 39장, 6: Content Browser 탭 뺌 — 견본을 Strata Asset Browser로 옮김,
+// 7: Web Browser 탭).
+constexpr uint32 LayoutVersion = 7;
 // 판은 파일 안에 적는다(LayoutVersion) — 이름에 판을 넣지 않는다. 파일 규칙은 DemoSettingsFile이다
 // (손상 원본 보존, 읽지 못한 파일은 덮어쓰지 않음).
 constexpr StringView LayoutFile = "GalleryLayout.json";
@@ -533,6 +535,8 @@ int Run(launch::ApplicationContext& context) noexcept {
     }
 
     // 엔진 셰이더 호스트(셰이더 타입 등록·Development 공급자 — RenderBase 9.12절 RR11)다.
+    // 엔진 모듈 묶음은 아래 셰이더 호스트가 시작하고 내린다.
+    const DemoBrowserEngines browserEngines(context.Modules().Services());
     StandaloneShaderHost shaderHost(context.Modules());
     if (!shaderHost.IsStarted() || !shaderHost.Freeze()) {
         return 2;
@@ -704,8 +708,8 @@ int Run(launch::ApplicationContext& context) noexcept {
         }
     }
 
-    // ICU 데이터(fonts)는 글꼴 backend(font 안)보다 오래 살아야 하므로 먼저 만든다. 글꼴 구성은
-    // 도구 글꼴 묶음이, backend 생성(ClientOnly)은 여기서 한다(Docs/Design/RocksStrata 16.4절).
+    // 글꼴 구성은 도구 글꼴 묶음이, backend 생성(ClientOnly)은 여기서 한다(Docs/Design/RocksStrata
+    // 16.4절).
     ToolFontSet fonts(allocator);
     FontText font(allocator, renderer);
     // 글꼴 파일 실패 원인은 ToolFontSet이 Error로 남긴다.
@@ -722,6 +726,11 @@ int Run(launch::ApplicationContext& context) noexcept {
     auto backend = text::CreateTextBackend({.allocator = &allocator});
     Result<void> initialized = backend ? font.Initialize(Move(backend.Value()), fonts.Spec())
                                        : Result<void>::Failure(backend.Error());
+    if (initialized) {
+        // 도구 글꼴 파일의 오류를 시작할 때 안다.
+        initialized = font.OpenAllFaces();
+    }
+
     if (!initialized) {
         Log::Error(LogUiDemo, "The gallery font could not be initialized ({Error})",
                    ErrorCodeName(initialized.Error()));
@@ -846,6 +855,18 @@ int Run(launch::ApplicationContext& context) noexcept {
         }
     }
 
+    // Text 탭의 글꼴 에셋 견본이 쓰는 소스다(Docs/Design/Font 14.7절). 갤러리 창이 부서진 뒤 뗀다.
+    if (galleryMaterials.IsLoaded()) {
+        if (auto attached = galleryMaterials.AttachFonts(font); !attached) {
+            Log::Error(LogUiDemo, "The gallery font assets could not be attached ({Error})",
+                       ErrorCodeName(attached.Error()));
+            return 6;
+        }
+    }
+
+    ROCKS_ON_SCOPE_EXIT {
+        galleryMaterials.DetachFonts();
+    };
     gallery::GalleryWindow gallery(allocator, font, sampleTextures, &icons, &colorThemes.Store(),
                                    logSink.Value(), config, &remoteImages,
                                    galleryMaterials.IsLoaded() ? &galleryMaterials : nullptr);
@@ -1142,10 +1163,17 @@ int Run(launch::ApplicationContext& context) noexcept {
         windows.SetWindowsHidden(accessibilityCheck);
         windows.SetFontText(&font);
         // 글꼴 래스터 정책(ui.font.distance_field_*)을 창마다 그리기 앞에서 읽는다(49.2절 UO1b1).
-        windows.SetFontRasterPolicySource(
-            Delegate<text::FontRasterPolicy()>::CreateStatic(&ReadUiFontRasterPolicy));
-        windows.SetHangulWrappingSource(
-            Delegate<text::HangulWrapping()>::CreateStatic(&ReadUiHangulWrapping));
+        // 콘솔 변수는 갤러리 엔진이 띄운 설정 문맥에서만 읽는다. 쿠킹한 갤러리 콘텐츠가 없으면 그
+        // 문맥이 없어 FontText의 기본 정책을 쓴다.
+        if (galleryMaterials.IsLoaded()) {
+            windows.SetFontRasterPolicySource(
+                Delegate<text::FontRasterPolicy()>::CreateStatic(&ReadUiFontRasterPolicy));
+            windows.SetFontUnloadFacesSource(
+                Delegate<bool()>::CreateStatic(&ReadUiFontUnloadFacesOnFlush));
+            windows.SetHangulWrappingSource(
+                Delegate<text::HangulWrapping()>::CreateStatic(&ReadUiHangulWrapping));
+        }
+
         // 개발 빌드는 모든 창에 키 보기(Ctrl+Alt+K — Docs/Design/Localization 7.8절)를 건다.
         if constexpr (!IsReleaseBuild) {
             if (auto attached = windows.SetTextKeyViewer(shaper); !attached) {
@@ -1167,6 +1195,22 @@ int Run(launch::ApplicationContext& context) noexcept {
 
         ROCKS_ON_SCOPE_EXIT {
             (void)windows.SetAssetResolver(nullptr);
+        };
+        // 모든 창의 웹 화면에 웹 페이지 엔진을 잇는다.
+        Optional<DemoWebBrowsers> webBrowsers;
+        if (web::BrowserEngine* const engine = browserEngines.Engine()) {
+            webBrowsers.Emplace(allocator, *engine, renderer);
+            if (auto added = windows.AddListener(*webBrowsers); !added) {
+                Log::Error(LogUiDemo, "Web pages could not be connected: {Error}",
+                           ErrorCodeName(added.Error()));
+                return 9;
+            }
+        }
+
+        ROCKS_ON_SCOPE_EXIT {
+            if (webBrowsers) {
+                windows.RemoveListener(*webBrowsers);
+            }
         };
         // 원격 이미지 완료와 에셋 brush 읽기를 유휴 중에도 반영한다(33.13절·41.16절 10항 — 읽는
         // 것이 남았으면 대기를 줄인다).

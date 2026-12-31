@@ -1,5 +1,8 @@
+#include "../Private/Shell/ShellPreviewText.h"
 #include "../Private/Shell/TryoutPlayers.h"
 #include "../../EditorBackend/Tests/TryoutSessionTestSupport.h"
+#include "../../../Runtime/UiWorld/Tests/FixedTextShaper.h"
+#include "ShellLocalizationTestSupport.h"
 #include "TryoutWindowTestSupport.h"
 
 #include <Base/Compiler.h>
@@ -12,14 +15,20 @@
 #include <Core/Move.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
+#include <EditorFramework/Shell/ShellTryoutSession.h>
 #include <EditorFramework/Shell/TryoutViewports.h>
 #include <Engine/Engine.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstanceClient.h>
 #include <Localization/Loc.h>
+#include <Localization/TextContext.h>
 #include <Projects/ProjectPluginSet.h>
+#include <TextCatalog/TextService.h>
 #include <UiCore/Rendering/NullUiRenderer.h>
+#include <UiCore/Rendering/UiDrawBuffer.h>
+#include <UiFramework/Layout/AnchorCanvas.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Text/TextLabel.h>
 #include <UiRender/VectorImageAtlas.h>
 #include <UiWindowHost/Window/UiWindow.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
@@ -30,13 +39,15 @@
 #include <World/World.h>
 
 // Tryout 플레이어 여럿의 시험이다(Docs/Design/RocksStrata 57.4절): 플레이어마다 Engine과 World가
-// 하나씩이고, 시작·멈춤·끝을 함께 하고, 둘째부터는 옆에 창을 연다.
+// 하나씩이고, 시작·멈춤·끝을 함께 하고, 둘째부터는 옆에 창을 연다. 게임 코드와 게임 UI의 글은
+// 미리보기 언어이고 셸 창의 글은 에디터 언어다(Docs/Design/Localization 8.4절).
 namespace tryout_players_tests_file {
 
 using namespace rocks;
 using namespace asset_test;
 using namespace tryout_session_test;
 using namespace tryout_window_test;
+using editor::ShellTryoutSession;
 using editor::TryoutActivity;
 using editor::TryoutExtension;
 using editor::TryoutPlayer;
@@ -136,7 +147,11 @@ public:
 };
 
 struct PlayersRig {
-    PlayersRig() noexcept
+    PlayersRig() noexcept : PlayersRig(nullptr) {
+    }
+
+    // preview는 게임 글의 번역 서비스다(null이면 에디터 언어).
+    explicit PlayersRig(TextService* preview) noexcept
         : placed(env), level(env.allocator, {}), layout(env.allocator), extensions(env.allocator),
           players(env.allocator, {.modules = test::ProcessModules(),
                                   .level = level,
@@ -145,16 +160,21 @@ struct PlayersRig {
                                   .layout = layout,
                                   .plugins = plugins,
                                   .extensions = extensions,
-                                  .activity = activity}) {
+                                  .activity = activity,
+                                  .preview = preview}) {
         PlayersProbeSubsystem::made = 0;
         PlayersProbeSubsystem::failAt = 0;
         auto registered = extensions.RegisterTryoutExtension(
             {.owner = "Probe",
              .subsystem = PlayersProbeSubsystem::Type(),
-             .started =
-                 Delegate<void(Engine&)>::CreateLambda([this](Engine&) noexcept { ++started; }),
-             .ending =
-                 Delegate<void(Engine&)>::CreateLambda([this](Engine&) noexcept { ++ended; })});
+             .started = Delegate<void(Engine&)>::CreateLambda([this](Engine&) noexcept {
+                 ++started;
+                 startedText = DefaultTextContextProvider();
+             }),
+             .ending = Delegate<void(Engine&)>::CreateLambda([this](Engine&) noexcept {
+                 ++ended;
+                 endingText = DefaultTextContextProvider();
+             })});
         ready = env.Ready() && placed.ready && group.held && registered &&
                 layout.Initialize({}, "Engine");
         if (registered) {
@@ -175,6 +195,7 @@ struct PlayersRig {
         start.first.play = play;
         start.first.simulate = simulate;
         start.first.screen.viewports = viewports;
+        start.first.screen.ui = ui;
         start.first.newWindow = firstInWindow ? windows : nullptr;
         start.windows = windows;
         start.count = count;
@@ -218,10 +239,15 @@ struct PlayersRig {
     editor::TryoutPlaySettings play;
     // 주 플레이어의 자리다.
     editor::TryoutViewports* viewports = nullptr;
+    // 게임 UI를 그릴 재료다(비면 그리지 않는다).
+    editor::TryoutGameUiArgs ui;
     bool simulate = false;
     TryoutPlayers players;
     uint32 started = 0;
     uint32 ended = 0;
+    // 마지막 시작 알림과 끝 알림이 본 기본 번역 공급자다.
+    const TextContextProvider* startedText = nullptr;
+    const TextContextProvider* endingText = nullptr;
     bool ready = false;
 };
 
@@ -348,14 +374,17 @@ TEST(TryoutPlayers_ReachesEverySession) {
     PlayersRig rig;
     REQUIRE(rig.ready);
     Engine* reached[3]{};
+    ShellTryoutSession sessions[3]{};
     uint32 count = 0;
-    const auto run = Delegate<void(Engine&)>::CreateLambda([&](Engine& engine) noexcept {
-        if (count < 3) {
-            reached[count] = &engine;
-        }
+    const auto run = Delegate<void(Engine&, const ShellTryoutSession&)>::CreateLambda(
+        [&](Engine& engine, const ShellTryoutSession& session) noexcept {
+            if (count < 3) {
+                reached[count] = &engine;
+                sessions[count] = session;
+            }
 
-        ++count;
-    });
+            ++count;
+        });
     CHECK(rig.players.RunInEverySession(run).Error() == ErrorCode::NotReady);
     REQUIRE(rig.Start(3));
     rig.Tick();
@@ -363,7 +392,13 @@ TEST(TryoutPlayers_ReachesEverySession) {
     CHECK(count == 3);
     for (int32 index = 0; index < 3; ++index) {
         CHECK(reached[index] == rig.players.At(index).Session()->GetEngine());
+        CHECK(sessions[index].player == index && sessions[index].playerCount == 3 &&
+              !sessions[index].isPaused);
     }
+
+    CHECK(sessions[0].id != 0 && sessions[0].id != sessions[1].id &&
+          sessions[1].id != sessions[2].id && sessions[0].id != sessions[2].id);
+    const uint32 lastId = sessions[2].id;
 
     // 프레임 안이면 아무 게임에도 닿지 않는다. 끝내기를 요청한 게임은 건너뛴다.
     rig.activity.ticking = true;
@@ -375,6 +410,17 @@ TEST(TryoutPlayers_ReachesEverySession) {
     CHECK(count == 5);
     rig.players.RequestStop();
     CHECK(rig.players.RunInEverySession(run).Error() == ErrorCode::NotReady);
+
+    // 다시 시작한 게임은 새 번호다.
+    rig.players.Finish();
+    REQUIRE(rig.Start(1));
+    rig.Tick();
+    rig.players.SetPaused(true);
+    rig.Tick();
+    count = 0;
+    REQUIRE(rig.players.RunInEverySession(run));
+    CHECK(count == 1 && sessions[0].id > lastId && sessions[0].playerCount == 1 &&
+          sessions[0].isPaused);
 }
 
 // 멈춤, 한 프레임 가기, 이어 가기를 함께 한다.
@@ -454,10 +500,11 @@ struct PlayersWindows final : ui::UiWindowSetListener {
 
         primary.width = 640;
         primary.height = 480;
-        auto root = SharedPtr<ui::Overlay>::TryMake(rig.env.allocator, rig.env.allocator);
+        auto content = SharedPtr<ui::Overlay>::TryMake(rig.env.allocator, rig.env.allocator);
         auto native = UniquePtr<DesktopWindow>::TryMake(rig.env.allocator, primary);
-        REQUIRE(root && native);
-        REQUIRE(windows.Add(UniquePtr<platform::Window>(Move(native.Value())), root.Value(),
+        REQUIRE(content && native);
+        root = Move(content.Value());
+        REQUIRE(windows.Add(UniquePtr<platform::Window>(Move(native.Value())), root,
                             Invariant("Primary")));
         REQUIRE(windows.AddListener(*this));
         windows.SetFrameUpdate(Delegate<void()>::CreateLambda([this]() noexcept { rig.Tick(); }));
@@ -534,6 +581,8 @@ struct PlayersWindows final : ui::UiWindowSetListener {
     ui::VectorImageAtlas icons;
     WindowRecord primary;
     WindowRecord records[editor::TryoutMaxPlayers];
+    // 주 창의 내용이다.
+    SharedPtr<ui::Overlay> root;
     ui::UiWindowSet windows;
 };
 
@@ -585,6 +634,105 @@ TEST(TryoutPlayers_OpensWindowsBeside) {
     REQUIRE(again && beside);
     CHECK(again->position == IntVec2(first->position.x + 33, first->position.y + 21));
     CHECK(beside->position.x >= again->position.x + 500);
+}
+
+namespace {
+
+// 시험 문구 하나의 원문 파일과 한국어 번역 파일이다.
+constexpr StringView GreetingSource = "Hello";
+constexpr StringView GreetingKorean = "\uC548\uB155";
+constexpr StringView GreetingSourceFile =
+    "{\n  format: 1,\n  culture: \"en\",\n  domain: \"Game\",\n  texts: {\n"
+    "    \"TryoutPlayersTest.Greeting\": { source: \"Hello\" },\n  },\n}\n";
+constexpr StringView GreetingKoreanFile =
+    "{\n  format: 1,\n  culture: \"ko\",\n  domain: \"Game\",\n  texts: {\n"
+    "    \"TryoutPlayersTest.Greeting\": { text: \"\uC548\uB155\", translatedFrom: \"Hello\" },\n"
+    "  },\n}\n";
+
+// 언어가 바뀌면 다시 푸는 글이다.
+SharedPtr<ui::TextLabel> MakeGreeting(Allocator& allocator,
+                                      const SharedPtr<ui::TextShaper>& shaper) noexcept {
+    auto label = SharedPtr<ui::TextLabel>::TryMake(allocator, allocator);
+    if (!label || !label.Value()->BindText(Loc("TryoutPlayersTest.Greeting", "Hello"), shaper,
+                                           ui::FontStyle{})) {
+        return {};
+    }
+
+    return Move(label.Value());
+}
+
+} // namespace
+
+// 게임의 시작, 프레임 밖 호출, 끝, 게임 UI 그리기는 미리보기 언어로 풀고, 그 밖과 셸 창은 에디터
+// 언어 그대로다. 두 UI가 셰이퍼를 나눠 써도 섞이지 않는다.
+TEST(TryoutPlayers_GameTextUsesThePreviewLanguage) {
+    editor::localizationtest::ShellLocalizationRoot folder;
+    REQUIRE(folder.created && folder.MakeFolder("en") && folder.MakeFolder("ko"));
+    REQUIRE(folder.Write("en/Game.json5", GreetingSourceFile));
+    REQUIRE(folder.Write("ko/Game.json5", GreetingKoreanFile));
+    const StringView roots[] = {folder.View()};
+    TextServiceDesc desc;
+    desc.roots = Span<const StringView>(roots);
+    auto preview = TextService::Create(desc);
+    REQUIRE(preview && editor::ApplyPreviewCulture(*preview.Value(), "ko"));
+    REQUIRE(preview.Value()->Culture() == "ko");
+    TextContextProvider* const game = preview.Value().Get();
+    SourceTextContextProvider editorText;
+    const TextContextProviderScope installed(&editorText);
+
+    PlayersRig rig(preview.Value().Get());
+    REQUIRE(rig.ready && rig.Start(1));
+    CHECK(rig.startedText == game && DefaultTextContextProvider() == &editorText);
+    rig.players.Finish();
+    CHECK(rig.endingText == game && DefaultTextContextProvider() == &editorText);
+
+    // 새 창에서 게임 UI를 그린다.
+    PlayersWindows bench(rig);
+    bench.windows.SetTextContextProvider(&editorText);
+    bench.FakeWindow(0);
+    auto shared = SharedPtr<ui::FixedTextShaper>::TryMake(rig.env.allocator, rig.env.allocator);
+    REQUIRE(shared);
+    const SharedPtr<ui::TextShaper> shaper(shared.Value());
+    rig.ui = {.renderer = &bench.renderer, .shaper = shaper};
+    const SharedPtr<ui::TextLabel> shellLabel = MakeGreeting(rig.env.allocator, shaper);
+    REQUIRE(shellLabel && bench.root && bench.root->TryAddSlot(shellLabel, 0));
+    rig.endingText = nullptr;
+    REQUIRE(rig.Start(1, &bench.windows, true));
+
+    TryoutPlayer& player = rig.players.Primary();
+    const SharedPtr<ui::TextLabel> gameLabel = MakeGreeting(rig.env.allocator, shaper);
+    REQUIRE(gameLabel);
+    const TextContextProvider* insideText = nullptr;
+    bool placed = false;
+    REQUIRE(player.RunInSession(Delegate<void(Engine&)>::CreateLambda([&](Engine&) noexcept {
+        insideText = DefaultTextContextProvider();
+        GameViewportUi* const viewport = player.Screen()->Input().Viewport();
+        placed = viewport != nullptr &&
+                 viewport->FullScreenLayer()->TryAddSlot(
+                     gameLabel, {.anchorMax = Vec2(1.0f, 1.0f), .offset = Vec4()});
+    })));
+    CHECK(insideText == game && DefaultTextContextProvider() == &editorText);
+    REQUIRE(placed);
+
+    REQUIRE(bench.Frames(3));
+    REQUIRE(player.Window().IsOpen());
+    ui::UiDrawBuffer buffer(rig.env.allocator);
+    player.DrawUi(*player.Window().Window(), buffer, bench.windows.FontContentRevision());
+    CHECK(buffer.Passes().Size() == 1);
+    CHECK(gameLabel->GetText() == GreetingKorean);
+    CHECK(shellLabel->GetText() == GreetingSource);
+
+    // 게임이 그린 뒤에 셸이 다시 배치해도 서로의 언어를 바꾸지 않는다.
+    REQUIRE(bench.Frames(1));
+    CHECK(gameLabel->GetText() == GreetingKorean);
+    CHECK(shellLabel->GetText() == GreetingSource);
+
+    // 끝 알림은 프레임 안에서 온다.
+    buffer.Clear();
+    rig.players.RequestStop();
+    REQUIRE(bench.Frames(1));
+    CHECK(!rig.players.HasSession() && rig.endingText == game);
+    CHECK(DefaultTextContextProvider() == &editorText);
 }
 
 // 마지막 플레이어의 창이 앞으로 온다. 어느 창이든 닫으면 모두 끝난다.

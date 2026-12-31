@@ -65,7 +65,8 @@ input::MouseCursor GraphCanvas::QueryMouseCursor(Vec2 position) const noexcept {
                    : Element::QueryMouseCursor(position);
     }
 
-    if (!HitTestComments(view_.PanelToGraph(*local), hit)) {
+    if (HitTestArrowEnds(view_.PanelToGraph(*local), hit) ||
+        !HitTestComments(view_.PanelToGraph(*local), hit)) {
         return Element::QueryMouseCursor(position);
     }
 
@@ -73,7 +74,7 @@ input::MouseCursor GraphCanvas::QueryMouseCursor(Vec2 position) const noexcept {
 }
 
 void GraphCanvas::StartCommentResize() noexcept {
-    if (model_.Get() == nullptr || model_->IsReadOnly()) {
+    if (IsReadOnly()) {
         leftGesture_ = LeftGesture::Ended;
         return;
     }

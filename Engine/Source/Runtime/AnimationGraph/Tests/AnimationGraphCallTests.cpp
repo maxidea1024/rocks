@@ -88,7 +88,7 @@ TEST(AnimationGraphCall_InputsWithoutACallerShowTheReferencePose) {
     (void)scene.InputPose("Base");
     REQUIRE(scene.AddHold(4.0f) && scene.Start());
     CHECK(scene.Slide(0.25) == 0.0f && scene.X(Tip) == 0.0f);
-    CHECK(scene.poseCurves.Size() == 0 && scene.BuffersAreFree());
+    CHECK(scene.poseChannels.curves.Size() == 0 && scene.BuffersAreFree());
 }
 
 TEST(AnimationGraphCall_UnusedInputsDoNotAdvance) {
@@ -478,7 +478,7 @@ TEST(AnimationGraphCall_ContinuesAfterAFailedUpdate) {
         failures += updated ? 0 : 1;
         CHECK(updated || result.Error() == ErrorCode::OutOfMemory);
         REQUIRE(instance.Update(step) &&
-                instance.Evaluate(scene.clips.required, scene.pose, scene.poseCurves));
+                instance.Evaluate(scene.clips.required, scene.pose, scene.poseChannels));
         CHECK(instance.Buffers().FreeCount() == instance.Buffers().Count());
         CHECK(instance.Events().Size() == 1);
     }
@@ -498,14 +498,14 @@ TEST(AnimationGraphCall_FailedEvaluationReturnsEveryBuffer) {
         scene.failing.DisableFailure();
         REQUIRE(instance.Initialize(scene.binding) && instance.Update(step));
         scene.failing.FailOnAttempt(attempt);
-        const auto result = instance.Evaluate(scene.clips.required, scene.pose, scene.poseCurves);
+        const auto result = instance.Evaluate(scene.clips.required, scene.pose, scene.poseChannels);
         scene.failing.DisableFailure();
         evaluated = result.IsOk();
         failures += evaluated ? 0 : 1;
         const AnimationPoseBufferPool& buffers = instance.Buffers();
         CHECK(buffers.FreeCount() == buffers.Count());
         // 갱신 없이 다시 평가하면 된다. 안쪽은 2.5이고 바깥이 그것과 3을 반씩 섞는다.
-        REQUIRE(instance.Evaluate(scene.clips.required, scene.pose, scene.poseCurves));
+        REQUIRE(instance.Evaluate(scene.clips.required, scene.pose, scene.poseChannels));
         CHECK(Near(scene.X(), 2.75f, PlayTolerance) && buffers.FreeCount() == buffers.Count());
     }
 
@@ -524,7 +524,7 @@ TEST(AnimationGraphCall_StopsAllocatingAfterAWhile) {
     step.events = &events;
     const auto runs = [&]() noexcept {
         return instance.Update(step) &&
-               instance.Evaluate(scene.clips.required, scene.pose, scene.poseCurves);
+               instance.Evaluate(scene.clips.required, scene.pose, scene.poseChannels);
     };
     for (uint32 warm = 0; warm < 8; ++warm) {
         REQUIRE(runs());

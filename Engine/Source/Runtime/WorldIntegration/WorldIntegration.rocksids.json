@@ -3,6 +3,34 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::AnimationAttributeBlendModeSetup::mode",
+      "id": "ddb542d2a11c489bb5ccc4016a090726",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationAttributeBlendModeSetup::name",
+      "id": "867d1b314f7d48cb99441f9d7bfcbd60",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationAttributeSettings::blendModes",
+      "id": "080e1e37d25b449ea17b25a79f24cad7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationAttributeSettings::defaultBlendMode",
+      "id": "ba3c38ef6d9c40eba13941b35c8946d1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationCompositionChange::composition",
       "id": "720456dadb2543d7bbde4b4cced46783",
       "aliases": [],
@@ -586,6 +614,13 @@
       "kind": "field",
       "name": "rocks::SkeletalMeshComponent::animationToPlay_",
       "id": "0b8323c2978c4371be9fed9db942ce8e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::attributeRootMotion_",
+      "id": "973ddcbba23c4f27b39bb26faa5b2a75",
       "aliases": [],
       "retired": false
     },
@@ -1788,6 +1823,48 @@
     },
     {
       "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptAnimationAttributeFloat",
+      "id": "3a6bd917c9864165a34952209012f064",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptAnimationAttributeInt",
+      "id": "3aef520c8e0b46cfa1905a3df792b472",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptAnimationAttributeQuaternion",
+      "id": "b31c234467e54f2fbcb3ee4b9c7da509",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptAnimationAttributeText",
+      "id": "f882735895bb4bf99a452a84e791ef8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptAnimationAttributeTransform",
+      "id": "58c7facc7cf349eda28a38eadc990a5f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptAnimationAttributeVector",
+      "id": "792906d2033d44639be3ef65cb02228c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::SkeletalMeshComponent::ScriptAnimationParameterBool",
       "id": "460acb98c34a42f0bb0b0bcef31301de",
       "aliases": [],
@@ -2098,6 +2175,20 @@
       "kind": "subobject",
       "name": "rocks::VirtualTextureVolume::virtualTextureVolumeComponent",
       "id": "4d765c4027854f1f97cc87ef952b0934",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationAttributeBlendModeSetup",
+      "id": "e2fab2b6639a4678b9dba8a1538128b3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationAttributeSettings",
+      "id": "67d95d09c29b4f2d8e8fe558fcecf6ef",
       "aliases": [],
       "retired": false
     },

@@ -9,6 +9,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <RenderData/RenderIds.h>
+#include <Renderer/VirtualTextureCells.h>
 #include <Renderer/VirtualTexturePage.h>
 #include <Renderer/VirtualTexturePageMap.h>
 #include <Renderer/VirtualTexturePool.h>
@@ -22,10 +23,12 @@ class VirtualTextureProducer;
 struct VirtualTextureDesc {
     RenderSceneId scene;
     VirtualTexturePoolId pool;
-    // level 0의 페이지 수다. 2의 거듭제곱이고 VirtualTextureMaxPagesPerAxis까지다.
+    // level 0의 페이지 수다. 2의 거듭제곱이고 VirtualTextureMaxTableSide까지다. isAdaptive면
+    // VirtualTextureMaxPagesPerAxis까지다.
     uint32 columns = 1;
     uint32 rows = 1;
-    // 가장 거친 level이다. 긴 축의 log2 이하다. 이 level의 페이지는 모두 잠근다.
+    // 가장 거친 level이다. 긴 축의 log2 이하다. 칸으로 나누면 칸의 level 수 이상이어야 한다. 이
+    // level의 페이지는 모두 잠근다.
     uint32 maxLevel = 0;
     // 페이지 바깥의 테두리다(테두리 texel ÷ 타일 크기). 다시 그릴 페이지를 고를 때 쓴다.
     float border = 0.0f;
@@ -33,14 +36,17 @@ struct VirtualTextureDesc {
     uint8 priority = 0;
     // 예산이 남으면 쓰는 페이지를 계속 다시 그린다.
     bool continuousUpdate = false;
+    // 긴 축의 페이지가 2^11개 이상이면 페이지 테이블을 칸으로 나눈다(11장). 그보다 작으면 뜻이
+    // 없다.
+    bool isAdaptive = false;
     // 내용을 그리는 쪽이다. 가상 텍스처보다 오래 산다. 없으면 모든 페이지가 늘 준비된 것으로 본다.
     VirtualTextureProducer* producer = nullptr;
 };
 
 // UV 사각형이다. 가상 텍스처 전체가 [0, 1]²이다.
 struct VirtualTextureRegion {
-    Vec2 min{0.0f, 0.0f};
-    Vec2 max{1.0f, 1.0f};
+    Vec2d min{0.0, 0.0};
+    Vec2d max{1.0, 1.0};
     // Invalidate는 level마다 그 level의 페이지 크기의 이 비율만큼 축마다 더 넓힌다. 다른 함수는
     // 읽지 않는다.
     Vec2 pageMargin{0.0f, 0.0f};
@@ -74,6 +80,16 @@ struct VirtualTextureStatistics {
     uint32 pending = 0;
     // 아직 기다리는 다시 그리기다.
     uint32 dirty = 0;
+    // 페이지 테이블에 자리가 있는 칸과, 키운 칸, 자리를 내주려고 줄이거나 없앤 칸, 자리가 없어
+    // 키우지 못한 칸이다(11.5절).
+    uint32 cells = 0;
+    uint32 cellsGrown = 0;
+    uint32 cellsShrunk = 0;
+    uint32 cellsRefused = 0;
+    // 칸으로 나눈 페이지 테이블의 texel 수와 그 가운데 자리를 준 것이다. 그런 테이블이 없으면
+    // 0이다.
+    uint64 cellTableTexels = 0;
+    uint64 cellTableTexelsUsed = 0;
 };
 
 // 가상 텍스처의 페이지를 관리한다(Docs/Design/VirtualTexture 3장 — UE FVirtualTextureSystem). 풀과
@@ -151,6 +167,14 @@ public:
     // 없으면 null이다. 다음 Add나 Remove까지 유효하다.
     const VirtualTexturePageMap* Pages(VirtualTextureId texture) const noexcept;
 
+    // 칸으로 나누는 가상 텍스처의 배치다. 없거나 나누지 않으면 null이다. 다음 Add나 Remove까지
+    // 유효하다.
+    const VirtualTextureCells* Cells(VirtualTextureId texture) const noexcept;
+
+    // 페이지 테이블이 낡았는지다. 페이지나 칸이 바뀐 뒤 아직 GPU에 반영되지 않았다. 없으면
+    // 거짓이다.
+    bool HasTableChanges(VirtualTextureId texture) const noexcept;
+
     // 바뀐 페이지의 테이블 고치기 목록을 만든다. Update가 실패했어도 부른다. 고르다 만 타일이 이미
     // 풀렸을 수 있다. 오류: 없으면 StaleHandle, 할당 실패(그래프가 실패한 것과 같이 다룬다).
     Result<void> BuildEdits(VirtualTextureId texture, VirtualTexturePageTableEdits& out) noexcept;
@@ -227,11 +251,13 @@ public:
 private:
     struct Texture {
         Texture(Allocator& allocator, const VirtualTextureDesc& description) noexcept
-            : desc(description), pages(allocator, description.maxLevel) {
+            : desc(description), pages(allocator, description.maxLevel), cells(allocator) {
         }
 
         VirtualTextureDesc desc;
         VirtualTexturePageMap pages;
+        // 칸으로 나누지 않으면 IsActive가 거짓이다.
+        VirtualTextureCells cells;
         uint64 createdFrame = 0;
         uint32 space = 0;
         bool ready = false;
@@ -265,7 +291,8 @@ private:
     };
 
     struct PreloadState {
-        explicit PreloadState(Allocator& allocator) noexcept : remaining(allocator) {
+        explicit PreloadState(Allocator& allocator) noexcept
+            : remaining(allocator), cells(allocator) {
         }
 
         bool Contains(VirtualTextureId owner, const VirtualTexturePage& page) const noexcept {
@@ -276,7 +303,9 @@ private:
         uint32 level = 0;
         PageRange range;
         // 아직 한 번도 만들지 않은 페이지의 키다.
-        Array<uint32> remaining;
+        Array<uint64> remaining;
+        // 아직 키우지 않은 칸이다. 자리가 없어도 한 번만 해 본다.
+        Array<uint32> cells;
     };
 
     // 만들 페이지 후보다.
@@ -335,6 +364,9 @@ private:
 
     Result<void> AddCandidate(VirtualTextureId texture, const VirtualTexturePage& page,
                               uint64 count) noexcept;
+    // 피드백과 미리 부르기가 원한 칸을 예산만큼 키운다.
+    Result<void> ChangeCells(SceneState& scene, const VirtualTextureBudget& budget,
+                             uint64 frame) noexcept;
     Result<void> CollectRequests(const RenderSceneId& scene, uint64 frame) noexcept;
     Result<void> CollectPreloads(const RenderSceneId& scene, uint64 frame) noexcept;
     Result<void> ProduceLocked(const SceneState& scene, const VirtualTextureBudget& budget,
@@ -364,7 +396,7 @@ private:
     SlotArray<Texture> textures_;
     SlotArray<PreloadState> preloads_;
     Array<SceneState> scenes_;
-    // 피드백이 원한 페이지(가상 텍스처의 slot << 32 | 페이지 키)와 그 수다. Update가 비운다.
+    // 피드백이 원한 페이지(가상 텍스처의 slot과 페이지 키)와 그 수다. Update가 비운다.
     HashMap<uint64, uint64> wanted_;
     // 아래는 프레임마다 다시 쓰는 작업 자리다.
     HashMap<uint32, uint32> cellCounts_;

@@ -5,11 +5,11 @@
 #include "PreviewBonePoseWriter.h"
 
 #include "SkeletonBonePose.h"
-#include "SkinnedBoneNames.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Move.h>
+#include <SkeletonView/SkinnedBoneNames.h>
 #include <WorldIntegration/Components/PreviewBoneOffset.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.h>
 #include <WorldIntegration/Components/SkinnedMeshShared.h>

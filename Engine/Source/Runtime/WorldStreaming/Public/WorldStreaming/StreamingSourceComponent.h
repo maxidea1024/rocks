@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -117,12 +118,30 @@ public:
         return Handle();
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 격자의 로드 범위를 쓰는 모양을 그릴 때의 반지름(cm)이다.
+    int32 DefaultVisualizerLoadingRange() const noexcept {
+        return defaultVisualizerLoadingRange_;
+    }
+
+    bool HasEditorSelectionLines() const noexcept override {
+        return true;
+    }
+
+    // 셀을 고르는 범위를 흰 선으로 넣는다(UE DrawVisualization). 꺼진 소스도 넣는다. World 밖이거나
+    // 자리가 비유한 값이면 넣지 않는다.
+    void AppendEditorSelectionLines(ShapeLineList& lines) const noexcept override;
+#endif
+
 protected:
     // 게임 World에서만 소스 제공자로 등록한다. 오류: 할당 실패.
     Result<void> OnRegister() noexcept override;
     void OnUnregister() noexcept override;
 
 private:
+    // 소스의 자리다: 소유 Actor의 위치와, 뿌리 Component의 월드 회전(없으면 항등)이다.
+    Result<void> ReadPlacement(Vec3d& location, Quatd& rotation) const noexcept;
+
     // 모든 값은 소스를 모을 때 읽는다. setter가 따로 할 일이 없다.
     ROCKS_PROPERTY(ReadOnly, Notify, Name = "streamingSourceEnabled", ScriptReadOnly, Edit,
                    Category = "World Streaming",
@@ -153,6 +172,14 @@ private:
                           "used.")
     Array<StreamingSourceShape> shapes_;
     ROCKS_SETTER(AssignShapes, shapes_)
+#if ROCKS_WITH_EDITOR_DATA
+    ROCKS_PROPERTY(EditorOnly, Edit, Name = "defaultVisualizerLoadingRange", Category = "Debug",
+                   Units = "Centimeters", Min = 1,
+                   Help = "Radius drawn in the editor for areas that use the loading range of the "
+                          "grid. It does not change which cells are loaded.")
+    int32 defaultVisualizerLoadingRange_ = 10'000;
+    ROCKS_SETTER(AssignDefaultVisualizerLoadingRange, defaultVisualizerLoadingRange_)
+#endif
 };
 
 } // namespace rocks

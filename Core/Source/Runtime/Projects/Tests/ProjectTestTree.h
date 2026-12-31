@@ -16,8 +16,7 @@ struct ProjectTestTree {
         ready = text.TryAppendFormat("rocks-projects-{}-{}", platform::CurrentProcessId(),
                                      platform::MonotonicTicks())
                     .IsOk() &&
-                platform::MakeDirectoryTree(platform::PhysicalFileSystem(), root,
-                                            text.ByteCount());
+                platform::MakeDirectoryTree(platform::PhysicalFileSystem(), root, text.ByteCount());
         rootBytes = text.ByteCount();
     }
 

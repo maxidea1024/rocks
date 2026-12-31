@@ -6,6 +6,14 @@
 
 namespace rocks::graphics::d3d12 {
 
+namespace {
+
+// 기록 저장소를 기다린 일은 처음 몇 번과 그 뒤 일정한 횟수마다만 로그에 남긴다.
+constexpr uint64 AllocatorWaitReports = 8;
+constexpr uint64 AllocatorWaitEvery = 600;
+
+} // namespace
+
 D3D12Device::D3D12Device(Allocator& allocator) noexcept
     : adapterName_(allocator), lastError_(allocator), buffers_(allocator), textures_(allocator),
       pipelines_(allocator), swapChains_(allocator), heaps_(allocator), retired_(allocator),
@@ -27,11 +35,21 @@ D3D12Device::~D3D12Device() {
     if (!ownership_.IsOwner() && !ownership_.Acquire()) {
         platform::Fatal("graphics device destroyed while another thread owns it");
     }
+    // 표시 스레드는 graphics fence를 기다리므로 관찰 스레드보다 먼저 끝낸다.
+    for (SwapChainRecord& record : swapChains_) {
+        record.presenter.Reset();
+    }
+
     // 초기화가 staging pool 전에 실패했으면 아무것도 제출하지 않았다(WaitIdle의 회수가 pool을
     // 쓰므로 부르지 않는다).
     if (queue_ && fence_ && fenceEvent_ != nullptr && staging_) {
         auto idle = WaitIdle();
         (void)idle;
+        Log::Info(LogGraphicsD3D12,
+                  "D3D12 used {Allocators} graphics and {ComputeAllocators} compute command "
+                  "allocators; recording waited {Waits} and {ComputeWaits} times for one",
+                  allocators_.Size(), computeAllocators_.Size(), allocatorWaits_,
+                  computeAllocatorWaits_);
     }
     // 모든 제출이 끝났거나(WaitIdle) 장치가 제거되어 관찰 스레드가 곧 빠져나온다.
     timeline_.StopWatcher();
@@ -88,6 +106,13 @@ Result<void> D3D12Device::Initialize(const DeviceDesc& desc) noexcept {
     if (FAILED(factoryCreated)) {
         return Fail("CreateDXGIFactory2", factoryCreated);
     }
+
+    ComRef<IDXGIFactory5> factory5;
+    BOOL tearing = FALSE;
+    allowTearing_ = SUCCEEDED(factory_.TryQueryAs(factory5)) &&
+                    SUCCEEDED(factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING,
+                                                            &tearing, sizeof(tearing))) &&
+                    tearing != FALSE;
 
     ComRef<IDXGIAdapter1> adapter;
     if (!desc.preferSoftware) {
@@ -715,13 +740,40 @@ Result<uint32> D3D12Device::PickCommandAllocator() noexcept {
     }
     // 소유 스레드만 GPU를 기다린다. 다른 스레드(생성·갱신)는 자리가 없으면 Busy다.
     if (oldest == NumericLimits<uint32>::Max() || !ownership_.IsOwner()) {
+        ReportAllocatorBusy();
         return Result<uint32>::Failure(ErrorCode::Busy);
     }
+    const uint64 start = platform::MonotonicNanoseconds();
     auto waited = WaitFenceOwner(allocators_[oldest].fenceValue);
+    ReportAllocatorWait("graphics", allocatorWaits_, platform::MonotonicNanoseconds() - start);
     if (!waited) {
         return Result<uint32>::Failure(waited.Error());
     }
     return Result<uint32>::Success(oldest);
+}
+
+void D3D12Device::ReportAllocatorWait(const char* queue, uint64& waits, uint64 elapsed) noexcept {
+    ++waits;
+    if (waits > AllocatorWaitReports && waits % AllocatorWaitEvery != 0) {
+        return;
+    }
+
+    Log::Warning(LogGraphicsD3D12,
+                 "Recording waited {Elapsed} us for the GPU ({Count} so far): all {Limit} {Queue} "
+                 "command allocators are in use",
+                 elapsed / 1'000u, waits, MaxCommandAllocators, queue);
+}
+
+void D3D12Device::ReportAllocatorBusy() noexcept {
+    ++allocatorBusy_;
+    if (allocatorBusy_ > AllocatorWaitReports && allocatorBusy_ % AllocatorWaitEvery != 0) {
+        return;
+    }
+
+    Log::Warning(LogGraphicsD3D12,
+                 "Recording failed as Busy ({Count} so far): all {Limit} command allocators are in "
+                 "use and this thread does not wait for the GPU",
+                 allocatorBusy_, MaxCommandAllocators);
 }
 
 // 소유 스레드가 value 완료를 직접 기다린다(업로드·readback·WaitIdle·저장소 재사용).

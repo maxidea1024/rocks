@@ -167,9 +167,8 @@ constexpr ExchangeSettingRow MaterialRows[] = {
     Mapped("BlendMode", BlendValues, "blendMode"),
     Row("DecalBlendMode", Kind::Ignore),
     Grouped(Renamed("MaterialDecalResponse", "decalResponse"), Kind::Enum, 0),
-    UnsupportedRow(
-        "NaniteOverrideMaterial",
-        R"({"bEnableOverride": true, "OverrideMaterialEditor": null, "OverrideMaterial": null, "OverrideMaterialRef": null})"),
+    // 임포터가 virtualizedGeometryOverride로 옮긴다(8.7절 7번).
+    Row("NaniteOverrideMaterial", Kind::Ignore),
     Grouped(StructRow("DisplacementScaling", Kind::Flatten, DisplacementScalingMembers),
             Kind::Flatten, Displacement),
     Grouped(StructRow("DisplacementFadeRange", Kind::Flatten, DisplacementFadeRangeMembers),

@@ -263,7 +263,7 @@ TEST(AnimationGraphRandom_BlendsTheCurves) {
     (void)scene.Slide(0.75);
     const float expected = scene.X() == 0.0f ? 0.75f : 0.25f;
     (void)scene.Slide(0.0625);
-    CHECK(Near(scene.poseCurves.Get(scene.N("Smile")), expected, PlayTolerance));
+    CHECK(Near(scene.poseChannels.curves.Get(scene.N("Smile")), expected, PlayTolerance));
 }
 
 // 긴 프레임이 끝을 넘으면 그 갱신에 바꾼다.
@@ -575,13 +575,13 @@ TEST(AnimationGraphRandom_FailedEvaluationReturnsTheBuffers) {
         }
 
         failing.FailOnAttempt(attempt);
-        const auto result = instance.Evaluate(scene.clips.required, scene.pose, scene.poseCurves);
+        const auto result = instance.Evaluate(scene.clips.required, scene.pose, scene.poseChannels);
         failing.DisableFailure();
         evaluated = result.IsOk();
         failures += evaluated ? 0 : 1;
         CHECK(evaluated || result.Error() == ErrorCode::OutOfMemory);
         CHECK(instance.Buffers().FreeCount() == instance.Buffers().Count());
-        REQUIRE(instance.Evaluate(scene.clips.required, scene.pose, scene.poseCurves));
+        REQUIRE(instance.Evaluate(scene.clips.required, scene.pose, scene.poseChannels));
         CHECK(Near(scene.X(), 4.0f, PlayTolerance));
     }
 
@@ -622,7 +622,7 @@ TEST(AnimationGraphRandom_FailedUpdateCountsOnce) {
     step.deltaSeconds = Delta;
     const auto show = [&]() noexcept {
         CHECK(instance.SetParameters(scene.values.View()) && instance.Update(step) &&
-              instance.Evaluate(scene.clips.required, scene.pose, scene.poseCurves));
+              instance.Evaluate(scene.clips.required, scene.pose, scene.poseChannels));
         return scene.X();
     };
     const float first = show();
@@ -706,7 +706,7 @@ TEST(AnimationGraphRandom_StopsAllocatingAfterAWhile) {
         bool succeeded = true;
         for (uint32 update = 0; update < 32; ++update) {
             succeeded = succeeded && instance.Update(step) &&
-                        instance.Evaluate(scene.clips.required, scene.pose, scene.poseCurves);
+                        instance.Evaluate(scene.clips.required, scene.pose, scene.poseChannels);
         }
 
         return succeeded;

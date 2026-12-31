@@ -14,7 +14,8 @@ public:
                  InspectorAssetEntryArgs&& args) noexcept
         : InspectorEntryAssetValue(allocator, context, args.allowedType, args.allowClear,
                                    Move(args.enabled), Move(args.accepts), Move(args.status)),
-          current_(Move(args.current)), onChanged_(Move(args.onChanged)) {
+          current_(Move(args.current)), onChanged_(Move(args.onChanged)),
+          fallback_(Move(args.fallback)) {
     }
 
     Current Read() const noexcept override {
@@ -22,6 +23,10 @@ public:
         return status == InspectorEntryStatus::Value
                    ? Current{.same = true, .pickable = true, .asset = current_.Execute()}
                    : ReadStatus(status);
+    }
+
+    AssetId Fallback() const noexcept override {
+        return fallback_.IsBound() ? fallback_.Execute() : AssetId{};
     }
 
     void Write(AssetId asset) noexcept override {
@@ -47,6 +52,7 @@ public:
 private:
     Delegate<AssetId()> current_;
     Delegate<void(AssetId)> onChanged_;
+    Delegate<AssetId()> fallback_;
 };
 
 } // namespace

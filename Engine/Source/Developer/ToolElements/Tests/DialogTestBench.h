@@ -43,6 +43,7 @@ public:
         content_ = content;
         removing_ = false;
         dialogApp_.SetRoot(content);
+        dialogApp_.SetWindowKeyTarget(content);
         ++opens;
         open = ++nextId_;
         return Result<ModalWindowId>::Success(open);

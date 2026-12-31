@@ -6,6 +6,11 @@ TextLabel& TextLayoutWidget::ResolveTextLabel(Element& element) const noexcept {
     return StaticElementCast<TextLabel>(element);
 }
 
+bool TextLayoutWidget::IsTextPending() const noexcept {
+    auto live = CachedElement();
+    return live && ResolveTextLabel(*live).IsTextPending();
+}
+
 Result<void> TextLayoutWidget::ApplyTextLayout(TextLabel& label) const noexcept {
     auto ready = label.SetLayoutOptions(wrapWidth_, Justification(), autoWrapText_, WrapPolicy());
     if (ready) {

@@ -1,3 +1,4 @@
+#include <Base/NumericLimits.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
 #include <Platform/Thread.h>
@@ -41,8 +42,8 @@ bool SameStats(const NamePoolStats& left, const NamePoolStats& right) noexcept {
            left.storageBytes == right.storageBytes && left.pendingEntries == right.pendingEntries &&
            left.pendingStorageBytes == right.pendingStorageBytes &&
            left.activeOperations == right.activeOperations &&
-           left.activeLeases == right.activeLeases && left.accepting == right.accepting &&
-           left.reclaiming == right.reclaiming;
+           left.activeLeases == right.activeLeases && left.indexBytes == right.indexBytes &&
+           left.accepting == right.accepting && left.reclaiming == right.reclaiming;
 }
 
 // 전수 대조의 실패를 원문 색인과 함께 기록한다(CHECK는 식만 남긴다). right가 IndexNone이면 색인
@@ -216,7 +217,7 @@ TEST(NameFind_CaseVariantReturnsFirstPublishedDisplay) {
         NamePoolConfig config;
         config.hashMask = mask; // 0이면 모든 이름이 한 bucket에서 충돌한다.
         REQUIRE(pool.Initialize(config));
-        // 첫 표시는 chain 순서(최근 게시가 앞)가 아니라 게시 순서로 정한다.
+        // 첫 표시는 chain 순서가 아니라 게시 순서로 정한다.
         auto upper = pool.TryIntern("ACTOR_7");
         auto lower = pool.TryIntern("actor_7");
         auto mixed = pool.TryIntern("Actor_7");
@@ -264,6 +265,47 @@ TEST(NameFind_CaseVariantReturnsFirstPublishedDisplay) {
         CHECK(FindError(pool, StringView(lowerNul, 3)) == ErrorCode::NotFound);
         REQUIRE(pool.Shutdown());
     }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+TEST(NameFind_IdentityGivesTheFirstDisplay) {
+    SystemAllocator allocator;
+    const uint64 masks[] = {0, NumericLimits<uint64>::Max()};
+    for (const uint64 mask : masks) {
+        NamePool pool(allocator);
+        CHECK(pool.TryFindIdentity(1, 0).Error() == ErrorCode::ShuttingDown);
+        NamePoolConfig config;
+        config.hashMask = mask;
+        REQUIRE(pool.Initialize(config));
+        const StringView texts[] = {"Actor",   "ACTOR_7", "actor_7", "Other", "actor",
+                                    "Other_7", "nOnE",    "none_3",  "NONE_3"};
+        // 같은 이름 가운데 처음 게시한 것의 번호다. 번호 없는 None은 정적 "None"이다.
+        const usize firsts[] = {0, 1, 1, 3, 0, 5, NumericLimits<usize>::Max(), 7, 7};
+        constexpr usize Count = sizeof(firsts) / sizeof(firsts[0]);
+        Name names[Count];
+        for (usize index = 0; index < Count; ++index) {
+            auto name = pool.TryIntern(texts[index]);
+            REQUIRE(name);
+            names[index] = name.Value();
+        }
+
+        for (usize index = 0; index < Count; ++index) {
+            auto found = pool.TryFindIdentity(names[index].id, names[index].number);
+            REQUIRE(found);
+            CHECK(found.Value() == names[index]);
+            const usize first = firsts[index];
+            CHECK(SameFields(found.Value(), first < Count ? names[first] : Name{}));
+        }
+
+        // 번호가 다르면 그런 이름을 만든 적이 없다.
+        CHECK(pool.TryFindIdentity(names[0].id, 9).Error() == ErrorCode::NotFound);
+        CHECK(pool.TryFindIdentity(0, 9).Error() == ErrorCode::NotFound);
+        CHECK(pool.TryFindIdentity(NumericLimits<uint64>::Max(), 0).Error() == ErrorCode::NotFound);
+        CHECK(pool.Stats().entryCount == Count);
+        REQUIRE(pool.Shutdown());
+        CHECK(pool.TryFindIdentity(0, 0).Error() == ErrorCode::ShuttingDown);
+    }
+
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
@@ -786,4 +828,5 @@ TEST(NameTextSplit_FollowsUe58NumberBounds) {
     }
     CHECK(allocator.Stats().liveAllocations == 0);
 }
+
 } // namespace name_lookup_tests_file

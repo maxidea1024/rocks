@@ -92,7 +92,7 @@ struct PolytePageStreaming::Mesh {
     Array<Page> pages;
     // 묶음마다의 아직 없는 조각 수다.
     Array<uint32> missingParts;
-    uint32 sectionCount = 0;
+    float fallbackError = 0.0f;
     uint32 format = 0;
     bool voxels = false;
     uint32 firstNode = 0;
@@ -283,7 +283,7 @@ Result<void> PolytePageStreaming::Track(uint32 meshIndex,
     }
 
     using namespace polyte_layout;
-    mesh.sectionCount = desc.sectionCount;
+    mesh.fallbackError = desc.fallbackError;
     mesh.format = (static_cast<uint32>(desc.positionPrecision) + PolytePrecisionBias) |
                   (desc.normalBits << PolyteMeshNormalBitsShift) |
                   (desc.tangentBits << PolyteMeshTangentBitsShift) |
@@ -482,7 +482,7 @@ void PolytePageStreaming::ReleasePages(Mesh& mesh) noexcept {
 void PolytePageStreaming::EncodeRow(uint32 row, const Mesh& mesh) noexcept {
     meshRows_[row] =
         shader::ShaderUint4{mesh.firstNode, mesh.ready ? mesh.tables.HierarchyDepth() : 0,
-                            mesh.sectionCount, mesh.format};
+                            platform::BitCast<uint32>(mesh.fallbackError), mesh.format};
     (void)dirtyMeshes_.Mark(row);
 }
 

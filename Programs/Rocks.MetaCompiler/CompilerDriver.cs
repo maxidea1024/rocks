@@ -115,7 +115,8 @@ internal static class CompilerDriver
         bool headerFrontEnd = options.FrontEnd == MetaFrontEnd.Header;
         recorder?.Mark("ast");
         ProcessResult compiled = headerFrontEnd ? new ProcessResult(0, "", "")
-            : await ClangInvocation.RunAsync(new(compiler, arguments, root, environment, ValidateGeneratedCode(unit), TimeSpan.FromMinutes(2)), clangCl);
+            : await ClangInvocation.RunAsync(new(compiler, arguments, root, environment, ValidateGeneratedCode(unit), TimeSpan.FromMinutes(2),
+                CompactUtf8Output: true), clangCl);
         if (compiled.ExitCode != 0 || compiled.StdErr.Contains("warning:", StringComparison.OrdinalIgnoreCase))
         {
             if (compiled.ExitCode != 0 && ArrayElementFailure(compiled, options.Inputs, root) is MetadataException converted)
@@ -155,7 +156,9 @@ internal static class CompilerDriver
         {
             Dictionary<string, ClassModel> declared = headerFrontEnd
                 ? HeaderFrontEnd.Build(options.Inputs, manifest, imported, options.Module, options.RequireGeneratedBody, DataModelOf(clangCl, clangArguments))
-                : parser.Parse(compiled.StdOut, "parse");
+                : parser.Parse(compiled.Utf8StdOut, "parse");
+            // AST JSON은 수십–수백 MB다. 게임 조합의 AST를 읽는 동안 함께 들고 있지 않는다.
+            compiled = compiled with { Utf8StdOut = default };
             CheckBindsModule(declared, options.Module);
             long placementStart = System.Diagnostics.Stopwatch.GetTimestamp();
             // EditorOnly 필드와 #if ROCKS_WITH_EDITOR_DATA 블록의 양방향 일치(RMC2502)와 두 변형 비교(RMC2503 — 어휘 스캔을 빠져나간 조건을 잡는다).
@@ -166,7 +169,8 @@ internal static class CompilerDriver
                 List<string> gameArguments = [.. arguments.Select(argument => GameVariantArgument(argument, clangCl))];
                 recorder?.Mark("game-ast");
                 long gameClangStart = System.Diagnostics.Stopwatch.GetTimestamp();
-                ProcessResult gameCompiled = await ClangInvocation.RunAsync(new(compiler, gameArguments, root, environment, ValidateGeneratedCode(unit), TimeSpan.FromMinutes(2)), clangCl);
+                ProcessResult gameCompiled = await ClangInvocation.RunAsync(new(compiler, gameArguments, root, environment, ValidateGeneratedCode(unit), TimeSpan.FromMinutes(2),
+                CompactUtf8Output: true), clangCl);
                 recorder?.AddTime("game.clang", System.Diagnostics.Stopwatch.GetTimestamp() - gameClangStart);
                 if (gameCompiled.ExitCode != 0 || gameCompiled.StdErr.Contains("warning:", StringComparison.OrdinalIgnoreCase))
                 {
@@ -176,7 +180,7 @@ internal static class CompilerDriver
                 }
 
                 Dictionary<string, ClassModel> gameDeclared = new ClangAstParser(options.Inputs, manifest, imported, ResolveHeader, options.RequireGeneratedBody,
-                    options.Module).Parse(gameCompiled.StdOut, "game-parse");
+                    options.Module).Parse(gameCompiled.Utf8StdOut, "game-parse");
                 long compareStart = System.Diagnostics.Stopwatch.GetTimestamp();
                 CompareVariants(declared, gameDeclared);
                 recorder?.AddTime("game.compareVariants", System.Diagnostics.Stopwatch.GetTimestamp() - compareStart);
@@ -564,7 +568,7 @@ internal static class CompilerDriver
         }
 
         ClangAstParser.FailedArrayField? found = new ClangAstParser(inputs, null, new Dictionary<string, ClassModel>(StringComparer.Ordinal), _ => null)
-            .FindFieldAt(compiled.StdOut, file, line, column);
+            .FindFieldAt(compiled.Utf8StdOut, file, line, column);
         if (found is null)
         {
             return null;
@@ -1189,12 +1193,18 @@ internal static class CompilerDriver
                 $"{function.Name} {function.IsStatic} {function.IsConst} {function.IsVirtual} {function.IsPureVirtual} {function.IsFinal} {function.Spec.Pure} " +
                 $"{function.Spec.ToolName} {function.Spec.ScriptCallable} {function.Spec.ScriptOverridable} {function.Spec.Cheat} {function.Spec.Authority} {function.Spec.Help} " +
                 $"{function.Spec.ScriptName} {string.Join(",", function.Spec.ScriptEffects)} {function.Spec.ScriptOneShot} {function.Spec.ScriptStageDeferred} {function.Spec.ScriptNonNull} {string.Join(",", function.Spec.ScriptPerSecond)} " +
-                string.Join(",", function.Parameters.Select(slot => slot.Name + ":" + slot.NativeSpelling)) + " -> " + (function.Result?.NativeSpelling ?? "void");
+                $"{function.Spec.Rpc} " +
+                string.Join(",", function.Parameters.Select(slot => slot.Name + ":" + slot.NativeSpelling + (slot.Spec.Net.IsEmpty ? "" : " " + slot.Spec.Net))) + " -> " + (function.Result?.NativeSpelling ?? "void");
             string[] editorFunctions = [.. type.Functions.Where(function => !function.Spec.EditorOnly).Select(FunctionShape)];
             string[] gameFunctions = [.. other.Functions.Select(FunctionShape)];
             if (!editorFunctions.SequenceEqual(gameFunctions, StringComparer.Ordinal))
             {
                 throw Differs(type, "the reflected function list");
+            }
+
+            if (!type.RpcSenders.Select(sender => (sender.Name, sender.Rpc)).SequenceEqual(other.RpcSenders.Select(sender => (sender.Name, sender.Rpc))))
+            {
+                throw Differs(type, "the RPC sending function list");
             }
         }
 

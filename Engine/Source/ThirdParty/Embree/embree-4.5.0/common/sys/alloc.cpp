@@ -257,7 +257,7 @@ namespace embree
 
 namespace embree
 {
-  bool os_init(bool hugepages, bool verbose) 
+  bool os_init(bool hugepages, bool verbose [[maybe_unused]]) 
   {
     Lock<MutexSys> lock(os_init_mutex);
 
@@ -368,7 +368,7 @@ namespace embree
   }
 
   /* hint for transparent huge pages (THP) */
-  void os_advise(void* pptr, size_t bytes)
+  void os_advise(void* pptr [[maybe_unused]], size_t bytes [[maybe_unused]])
   {
 #if defined(MADV_HUGEPAGE)
     madvise(pptr,bytes,MADV_HUGEPAGE); 

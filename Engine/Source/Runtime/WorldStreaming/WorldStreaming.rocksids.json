@@ -3,6 +3,13 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::StreamingSourceComponent::defaultVisualizerLoadingRange_",
+      "id": "d52c93e586c246ec8d07bbda13e3936f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StreamingSourceComponent::priority_",
       "id": "a0e3209afea448b8bf9c4f650d1a06c8",
       "aliases": [],

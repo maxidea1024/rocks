@@ -20,6 +20,28 @@ index 34c1894..d8ffd5e 100644
    OIDN_API void oidnCommitDevice(OIDNDevice deviceC)
    {
      Device* device = reinterpret_cast<Device*>(deviceC);
+diff --git a/common/half.cpp b/common/half.cpp
+index ada957d..f110254 100644
+--- a/common/half.cpp
++++ b/common/half.cpp
+@@ -14,7 +14,7 @@ OIDN_NAMESPACE_BEGIN
+     {
+       uint u;
+       float f;
+-      struct
++      __extension__ struct
+       {
+         uint Mantissa : 23;
+         uint Exponent : 8;
+@@ -25,7 +25,7 @@ OIDN_NAMESPACE_BEGIN
+     union FP16
+     {
+       unsigned short u;
+-      struct
++      __extension__ struct
+       {
+         uint Mantissa : 10;
+         uint Exponent : 5;
 diff --git a/common/platform.h b/common/platform.h
 index 2cd55e4..8b43cd0 100644
 --- a/common/platform.h
@@ -1592,6 +1614,19 @@ index 5f513f0..60d2e8a 100644
  // Commits all previous changes to the device.
  // Must be called before first using the device (e.g. creating filters).
  OIDN_API void oidnCommitDevice(OIDNDevice device);
+diff --git a/include/OpenImageDenoise/oidn.hpp b/include/OpenImageDenoise/oidn.hpp
+index c5a6aa0..c7a1372 100644
+--- a/include/OpenImageDenoise/oidn.hpp
++++ b/include/OpenImageDenoise/oidn.hpp
+@@ -717,7 +717,7 @@ OIDN_NAMESPACE_BEGIN
+   // Opaque locally unique identifier (LUID) of a physical device
+   struct LUID
+   {
+-    union
++    __extension__ union
+     {
+       struct
+       {
 diff --git a/weights/rtlightmap_dir.cpp b/weights/rtlightmap_dir.cpp
 new file mode 100644
 index 0000000..593382c

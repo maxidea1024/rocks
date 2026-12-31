@@ -18,6 +18,7 @@
 
 // Actor 폴더 명령 시험이다(Docs/Design/RocksStrata 46.7절): 이름 번호·이름 거부, 고른 것을 넣어
 // 만들기, 옮기기 판정과 번호 올리기, 지우면 부모로, 부착과 폴더, 되돌리기 하나, 잘못된 데이터.
+// 폴더 복제는 61.6절이다.
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -149,6 +150,17 @@ struct Fixture {
     CommandResult MoveTo(const Guid& parent, Span<const ObjectHandle> actors,
                          Span<const Guid> folders) noexcept {
         return ActorFolders::MoveTo(Target(), document->Revision(), parent, actors, folders);
+    }
+
+    CommandResult Duplicate(Span<const Guid> folders, Span<const ObjectHandle> copies,
+                            Array<Guid>& created) noexcept {
+        return ActorFolders::Duplicate(Target(), document->Revision(), folders, copies, created);
+    }
+
+    // actors를 제자리에 복제한다(copies는 actors와 같은 차례).
+    bool Copy(Span<const ObjectHandle> actors, Array<ObjectHandle>& copies) noexcept {
+        return structure.DuplicateActors({.document = document->Id()}, actors, {}, false, copies)
+            .IsSuccess();
     }
 
     // 지금 저장된 폴더의 이름이 label이고 부모가 parent인지다.
@@ -490,6 +502,194 @@ TEST(ActorFolderTree_RepairsBrokenData) {
         });
     CHECK(stored && stored.Value());
     CHECK(ActorFolders::WarnBrokenFolders(fixture.allocator, *fixture.world, {}));
+}
+
+// 폴더 복제(61.6절): 거부는 기록이 없고, 새 이름은 형제와도 사본끼리도 겹치지 않는다.
+TEST(ActorFolders_DuplicateEmptyFolders) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const Guid first = fixture.Create();
+    const Guid second = fixture.Create();
+    auto& history = fixture.document->History();
+    const usize before = history.UndoCount();
+    const uint64 revision = fixture.document->Revision();
+
+    // 거부는 기록이 없고 created를 비운다.
+    Array<Guid> created(fixture.allocator);
+    REQUIRE(created.TryPushBack(first).IsOk());
+    CHECK(fixture.Duplicate({}, {}, created).issue == CommandIssue::NoTargets);
+    CHECK(created.IsEmpty());
+    const Guid missing[] = {first, Guid{8, 8}};
+    REQUIRE(created.TryPushBack(first).IsOk());
+    const CommandResult refused = fixture.Duplicate(missing, {}, created);
+    CHECK(refused.status == CommandStatus::Rejected);
+    CHECK(refused.issue == CommandIssue::InvalidTarget);
+    CHECK(created.IsEmpty());
+    CHECK(history.UndoCount() == before && fixture.document->Revision() == revision);
+
+    // 이름은 형제와도, 같이 만든 사본끼리도 겹치지 않게 번호가 오른다. 같은 폴더 둘은 하나다.
+    const Guid folders[] = {second, first, second};
+    REQUIRE(fixture.Duplicate(folders, {}, created).IsSuccess());
+    REQUIRE(created.Size() == 3);
+    CHECK(created[0] == created[2] && created[0] != created[1]);
+    CHECK(created[0] != first && created[0] != second);
+    CHECK(fixture.FolderCount() == 4);
+    CHECK(fixture.Is(created[0], "NewFolder3", {}));
+    CHECK(fixture.Is(created[1], "NewFolder4", {}));
+    CHECK(fixture.Is(first, "NewFolder1", {}) && fixture.Is(second, "NewFolder2", {}));
+    CHECK(history.UndoCount() == before + 1);
+    CHECK(history.NextUndoTitle() == ActorFolders::DuplicateTitle);
+
+    REQUIRE(history.Undo());
+    CHECK(fixture.FolderCount() == 2);
+    REQUIRE(history.Redo());
+    CHECK(fixture.Is(created[0], "NewFolder3", {}) && fixture.Is(created[1], "NewFolder4", {}));
+}
+
+// 이름이 길이 상한에 닿은 폴더는 앞부분을 줄여 번호를 붙인다.
+TEST(ActorFolders_DuplicateCutsLongNames) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    String longest(fixture.allocator);
+    for (usize count = 0; count < Actor::MaxLabelBytes; ++count) {
+        REQUIRE(longest.TryAppend("a").IsOk());
+    }
+
+    const Guid folder = fixture.Create();
+    REQUIRE(fixture.Rename(folder, longest.View()));
+    Array<Guid> created(fixture.allocator);
+    const Guid folders[] = {folder};
+    String expected(fixture.allocator);
+    REQUIRE(expected.TryAssign(longest.View().SliceBytes(0, Actor::MaxLabelBytes - 1)).IsOk());
+    REQUIRE(expected.TryAppend("1").IsOk());
+    REQUIRE(fixture.Duplicate(folders, {}, created).IsSuccess());
+    REQUIRE(created.Size() == 1);
+    CHECK(fixture.Is(created[0], expected.View(), {}));
+    CHECK(fixture.Is(folder, longest.View(), {}));
+}
+
+// 고른 폴더끼리의 부모 관계를 지킨다. 이름은 부모마다 따로 번호를 올린다.
+TEST(ActorFolders_DuplicateKeepsChosenTree) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const Guid outer = fixture.Create();
+    const Guid middle = fixture.Create(outer);
+    const Guid inner = fixture.Create(middle);
+    REQUIRE(fixture.Rename(inner, "Props"));
+
+    // 자식을 먼저 주어도 새 부모 아래에 같은 이름으로 둔다.
+    Array<Guid> created(fixture.allocator);
+    const Guid tree[] = {inner, outer, middle};
+    REQUIRE(fixture.Duplicate(tree, {}, created).IsSuccess());
+    REQUIRE(created.Size() == 3);
+    CHECK(fixture.FolderCount() == 6);
+    CHECK(fixture.Is(created[1], "NewFolder2", {}));
+    CHECK(fixture.Is(created[2], "NewFolder1", created[1]));
+    CHECK(fixture.Is(created[0], "Props", created[2]));
+    REQUIRE(fixture.document->History().Undo());
+    CHECK(fixture.FolderCount() == 3);
+
+    // 부모가 다르면 이름이 서로 밀리지 않는다.
+    const Guid side = fixture.Create();
+    const Guid twin = fixture.Create(side);
+    REQUIRE(fixture.Rename(twin, "Props"));
+    const Guid twins[] = {inner, twin};
+    REQUIRE(fixture.Duplicate(twins, {}, created).IsSuccess());
+    REQUIRE(created.Size() == 2);
+    CHECK(fixture.Is(created[0], "Props1", middle) && fixture.Is(created[1], "Props1", side));
+    REQUIRE(fixture.document->History().Undo());
+    const Guid extra[] = {side, twin};
+    REQUIRE(
+        ActorFolders::Delete(fixture.Target(), fixture.document->Revision(), extra).IsSuccess());
+
+    // 가운데를 고르지 않으면 안쪽의 사본은 원래 부모에 남는다(고른 것만 복제한다).
+    const Guid gap[] = {outer, inner};
+    REQUIRE(fixture.Duplicate(gap, {}, created).IsSuccess());
+    REQUIRE(created.Size() == 2);
+    CHECK(fixture.FolderCount() == 5);
+    CHECK(fixture.Is(created[0], "NewFolder2", {}));
+    CHECK(fixture.Is(created[1], "Props1", middle));
+    CHECK(fixture.Is(middle, "NewFolder1", outer) && fixture.Is(inner, "Props", middle));
+}
+
+// 고른 폴더에 든 사본만 새 폴더로 옮긴다. 붙은 사본은 부모를 따른다.
+TEST(ActorFolders_DuplicateMovesCopies) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle root = fixture.Spawn<Actor>();
+    const ObjectHandle child = fixture.Spawn<Actor>();
+    const ObjectHandle other = fixture.Spawn<Actor>();
+    const ObjectHandle outside = fixture.Spawn<Actor>();
+    REQUIRE(fixture.Attach(child, root));
+    const ObjectHandle inFolder[] = {root};
+    const ObjectHandle inOther[] = {other};
+    const Guid folder = fixture.Create({}, inFolder);
+    const Guid unselected = fixture.Create({}, inOther);
+    REQUIRE(fixture.FolderOf(child) == folder && fixture.FolderOf(other) == unselected);
+
+    auto& history = fixture.document->History();
+    Array<ObjectHandle> copies(fixture.allocator);
+    const ObjectHandle all[] = {root, child, other, outside};
+    REQUIRE(fixture.Copy(all, copies));
+    REQUIRE(copies.Size() == 4);
+    CHECK(fixture.FolderOf(copies[0]) == folder && fixture.FolderOf(copies[2]) == unselected);
+    REQUIRE(AttachParentActor(*fixture.world, copies[1]) == copies[0]);
+
+    // 고른 폴더의 사본만 옮기고, 붙은 사본은 부모를 따른다. 소스는 그대로다.
+    const usize before = history.UndoCount();
+    Array<Guid> created(fixture.allocator);
+    const Guid folders[] = {folder};
+    REQUIRE(fixture.Duplicate(folders, copies.View(), created).IsSuccess());
+    REQUIRE(created.Size() == 1);
+    CHECK(history.UndoCount() == before + 1);
+    CHECK(fixture.FolderOf(copies[0]) == created[0] && fixture.FolderOf(copies[1]) == created[0]);
+    CHECK(AttachParentActor(*fixture.world, copies[1]) == copies[0]);
+    CHECK(fixture.FolderOf(copies[2]) == unselected && fixture.FolderOf(copies[3]) == Guid{});
+    CHECK(fixture.FolderOf(root) == folder && fixture.FolderOf(child) == folder);
+
+    REQUIRE(history.Undo());
+    CHECK(fixture.FolderOf(copies[0]) == folder && fixture.FolderOf(copies[1]) == folder);
+    CHECK(fixture.FolderCount() == 2);
+
+    // 자식만 복제한 사본은 소스의 부모에 붙어 있으므로 부모의 폴더에 남는다.
+    const ObjectHandle childOnly[] = {child};
+    REQUIRE(fixture.Copy(childOnly, copies));
+    REQUIRE(copies.Size() == 1);
+    REQUIRE(AttachParentActor(*fixture.world, copies[0]) == root);
+    REQUIRE(fixture.Duplicate(folders, copies.View(), created).IsSuccess());
+    CHECK(fixture.FolderOf(copies[0]) == folder);
+}
+
+TEST(ActorFolders_DuplicateSkipsOtherLevels) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    auto second = fixture.world->CreateLevel("Other");
+    REQUIRE(second.IsOk());
+    const Guid folder = fixture.Create();
+    // 다른 레벨에 id가 같은 폴더와 그 안의 Actor가 있다(레벨을 복제한 경우).
+    const ObjectHandle away = fixture.Spawn<Actor>(second.Value());
+    REQUIRE(!away.IsNull());
+    REQUIRE(fixture.world
+                ->With<Level>(second.Value(),
+                              [&](Level& level) noexcept {
+                                  return level.AddFolder(folder, "NewFolder1", {});
+                              })
+                .IsOk());
+    ActorFolderTarget target = fixture.Target();
+    target.level = second.Value();
+    const ObjectHandle actors[] = {away};
+    REQUIRE(
+        ActorFolders::MoveTo(target, fixture.document->Revision(), folder, actors, {}).IsSuccess());
+
+    Array<ObjectHandle> copies(fixture.allocator);
+    REQUIRE(fixture.Copy(actors, copies));
+    REQUIRE(copies.Size() == 1);
+    REQUIRE(fixture.FolderOf(copies[0]) == folder);
+    Array<Guid> created(fixture.allocator);
+    const Guid folders[] = {folder};
+    REQUIRE(fixture.Duplicate(folders, copies.View(), created).IsSuccess());
+    CHECK(fixture.FolderCount() == 2);
+    CHECK(fixture.FolderOf(copies[0]) == folder);
 }
 
 // 현재 폴더(46.6절): 되돌릴 수 있지만 내용이 아니라 revision이 그대로이고, 구독자가 바뀔 때마다

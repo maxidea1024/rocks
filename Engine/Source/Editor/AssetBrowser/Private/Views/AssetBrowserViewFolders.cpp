@@ -15,7 +15,7 @@
 #include <AssetDatabase/ProjectLayout.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/FileError.h>
-#include <EditorBackend/AssetEditing/DuplicateNameSequence.h>
+#include <AssetDatabase/DuplicateNameSequence.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>

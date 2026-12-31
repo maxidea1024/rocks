@@ -61,8 +61,9 @@ struct SkinnedMeshLodInfo {
 // 수명: 할당기는 이 객체보다 오래 살아야 한다. 스레드: 만든 뒤에는 여러 스레드가 읽어도 된다.
 struct SkinnedMeshShared final : ComponentAssetShared {
     explicit SkinnedMeshShared(Allocator& allocator) noexcept
-        : bones(allocator), skeletonBones(allocator), linkedCurves(allocator), boneMasks(allocator),
-          slotGroups(allocator), renderSlotMaterials(allocator), morphCurves(allocator),
+        : bones(allocator), skeletonBones(allocator), curveNames(allocator),
+          linkedCurves(allocator), boneMasks(allocator), slotGroups(allocator),
+          renderSlotMaterials(allocator), morphCurves(allocator), materialCurves(allocator),
           lods(allocator), lodThresholds(allocator), inverseBindMatrices(allocator),
           slotBodyMaterials(allocator), cloth(allocator) {
     }
@@ -76,6 +77,8 @@ struct SkinnedMeshShared final : ComponentAssetShared {
     PoseSkeleton bones;
     // 메시 스켈레톤의 본 표다(가지 마스크를 만든다 — Docs/Design/AnimationRuntime 7.9.2절).
     SkeletonBoneTable skeletonBones;
+    // 스켈레톤의 커브 이름이다. 스켈레톤에 적힌 차례다.
+    Array<Name> curveNames;
     // 본에 연결한 스켈레톤 커브다. 메시에 없는 본은 뺀다.
     Array<AnimationBoneCurve> linkedCurves;
     // 메시 스켈레톤의 블렌드 마스크다(BlendMask 방식의 프로필). 다른 방식은 bones에 있다.
@@ -92,6 +95,8 @@ struct SkinnedMeshShared final : ComponentAssetShared {
     // 스켈레톤이나 메시의 커브 정보에 morph 표시가 있는 커브 이름이다(겹치지 않는다 —
     // AnimationRuntime 9.3절).
     Array<Name> morphCurves;
+    // 위와 같은 곳에 머티리얼 표시가 있는 커브 이름이다(겹치지 않는다).
+    Array<Name> materialCurves;
     // 쿠킹 LOD 순 렌더 몫이다.
     Array<SkinnedMeshLodInfo> lods;
     // 쿠킹 LOD 순 화면 크기 문턱이다(EngineRuntime 30.9.4절 — lods와 길이가 같다).

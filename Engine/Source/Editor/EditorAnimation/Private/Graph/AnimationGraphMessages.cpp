@@ -10,6 +10,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
+#include <GraphView/GraphActiveCanvas.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphDisplayName.h>
 #include <GraphView/GraphViewModel.h>
@@ -43,8 +44,9 @@ StringView NameOf(MessageLogSeverity severity) noexcept {
 } // namespace animation_graph_messages
 
 AnimationGraphMessages::AnimationGraphMessages(Allocator& allocator,
-                                               const SharedPtr<GraphCanvas>& canvas) noexcept
-    : allocator_(allocator), canvas_(canvas), lines_(allocator) {
+                                               SharedPtr<GraphActiveCanvas> active,
+                                               RevealHandler&& reveal) noexcept
+    : allocator_(allocator), active_(Move(active)), reveal_(Move(reveal)), lines_(allocator) {
 }
 
 Result<void> AnimationGraphMessages::Show(const AnimationGraphChecker& checker) noexcept {
@@ -91,7 +93,7 @@ Result<void> AnimationGraphMessages::ReadLines(const AnimationGraphChecker& chec
         return Result<void>::Success();
     }
 
-    const SharedPtr<GraphCanvas> canvas = canvas_.Lock();
+    const SharedPtr<GraphCanvas> canvas = active_->canvas.Lock();
     if (!canvas || !canvas->Model()) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -131,7 +133,7 @@ Result<void> AnimationGraphMessages::ReadNodeName(const GraphViewRead& read,
     const nodegraph::Graph* const graph = view.FindGraph(item.graph);
     const nodegraph::GraphNode* const node =
         graph != nullptr ? view.FindNode(*graph, item.node) : nullptr;
-    const SharedPtr<GraphCanvas> canvas = canvas_.Lock();
+    const SharedPtr<GraphCanvas> canvas = active_->canvas.Lock();
     if (node == nullptr || !canvas) {
         return Result<void>::Success();
     }
@@ -175,24 +177,26 @@ Text AnimationGraphMessages::StatusText() const noexcept {
 }
 
 bool AnimationGraphMessages::CanOpen(usize index) const noexcept {
-    return lines_[index].graphId != Guid{} && canvas_.Lock();
+    return lines_[index].graphId != Guid{} && active_->canvas.Lock();
 }
 
 void AnimationGraphMessages::Open(usize index) noexcept {
-    const SharedPtr<GraphCanvas> canvas = canvas_.Lock();
-    const Line& line = lines_[index];
-    if (!canvas || line.graphId == Guid{}) {
+    const Guid graph = lines_[index].graphId;
+    const Guid node = lines_[index].nodeId;
+    const SharedPtr<GraphCanvas> canvas =
+        graph != Guid{} ? reveal_.Execute(graph) : SharedPtr<GraphCanvas>();
+    if (!canvas) {
         return;
     }
 
-    if (line.nodeId != Guid{}) {
-        const Guid nodes[] = {line.nodeId};
+    if (node != Guid{}) {
+        const Guid nodes[] = {node};
         // 그래프가 없으면 캔버스가 Warning을 남긴다.
-        (void)canvas->ShowNodes(line.graphId, nodes);
+        (void)canvas->ShowNodes(graph, nodes);
         return;
     }
 
-    if (auto shown = canvas->SetGraph(line.graphId); !shown) {
+    if (auto shown = canvas->SetGraph(graph); !shown) {
         Log::Warning(LogEditorAnimation, "The graph of a message could not be shown ({Error})",
                      ErrorCodeName(shown.Error()));
     }

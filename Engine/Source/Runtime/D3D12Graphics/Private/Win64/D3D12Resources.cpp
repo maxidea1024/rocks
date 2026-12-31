@@ -1,5 +1,6 @@
 #include "D3D12DeviceImpl.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Assert.h>
 
 namespace rocks::graphics::d3d12 {
@@ -12,37 +13,21 @@ Result<SwapChainHandle> D3D12Device::CreateSwapChain(const SwapChainDesc& desc) 
     platform::LockGuard lock(gate_);
 
     if (desc.surface.window == nullptr || desc.width == 0 || desc.height == 0 ||
-        !IsValidSwapChainColorSpace(desc.colorSpace)) {
+        !IsValidSwapChainColorSpace(desc.colorSpace) ||
+        !IsValidSwapChainBufferCount(desc.bufferCount)) {
         return Result<SwapChainHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
-    DXGI_SWAP_CHAIN_DESC1 swapDesc = {};
-    swapDesc.Width = desc.width;
-    swapDesc.Height = desc.height;
-    swapDesc.Format = MappingOf(SwapChainBufferFormat(desc.colorSpace)).rtv;
-    swapDesc.SampleDesc.Count = 1;
-    swapDesc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-    swapDesc.BufferCount = SwapChainBufferCount;
-    swapDesc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-    const HWND window = static_cast<HWND>(desc.surface.window);
-    ComRef<IDXGISwapChain1> swapChain1;
-    const HRESULT swapCreated = factory_->CreateSwapChainForHwnd(
-        queue_.Get(), window, &swapDesc, nullptr, nullptr, swapChain1.Out());
-    if (FAILED(swapCreated)) {
-        return FailWith<SwapChainHandle>("CreateSwapChainForHwnd", swapCreated);
-    }
-    factory_->MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER);
-
     SwapChainRecord record;
-    if (FAILED(swapChain1.TryQueryAs(record.swapChain))) {
-        return FailWith<SwapChainHandle>("IDXGISwapChain3 is not available");
-    }
+    record.window = static_cast<HWND>(desc.surface.window);
     record.width = desc.width;
     record.height = desc.height;
     record.vsync = desc.vsync;
-    auto colored = ApplySwapChainColorSpace(record, desc.colorSpace);
-    if (!colored) {
-        return Result<SwapChainHandle>::Failure(colored.Error());
+    record.bufferCount = desc.bufferCount;
+    auto opened = OpenSwapChain(record, desc.width, desc.height, desc.colorSpace,
+                                SwapChainPresentMode::Direct);
+    if (!opened) {
+        return Result<SwapChainHandle>::Failure(opened.Error());
     }
 
     record.colorSpace = desc.colorSpace;
@@ -51,7 +36,7 @@ Result<SwapChainHandle> D3D12Device::CreateSwapChain(const SwapChainDesc& desc) 
         return Result<SwapChainHandle>::Failure(reserved.Error());
     }
     // 앞 절반은 sRGB view, 뒤 절반은 raw view의 칸이다.
-    constexpr uint32 ViewCount = 2 * SwapChainBufferCount;
+    constexpr uint32 ViewCount = 2 * MaxSwapChainBuffers;
     uint32 rtvIndices[ViewCount];
     for (uint32 view = 0; view < ViewCount; ++view) {
         auto allocated = rtvs_.Allocate();
@@ -63,9 +48,9 @@ Result<SwapChainHandle> D3D12Device::CreateSwapChain(const SwapChainDesc& desc) 
         }
         rtvIndices[view] = allocated.Value();
     }
-    for (uint32 index = 0; index < SwapChainBufferCount; ++index) {
+    for (uint32 index = 0; index < MaxSwapChainBuffers; ++index) {
         record.rtv[index] = rtvIndices[index];
-        record.rawRtv[index] = rtvIndices[SwapChainBufferCount + index];
+        record.rawRtv[index] = rtvIndices[MaxSwapChainBuffers + index];
     }
     auto views = CreateSwapChainViews(record);
     if (!views) {
@@ -97,52 +82,184 @@ Result<void> D3D12Device::ResizeSwapChain(SwapChainHandle handle, uint32 width,
     if (record == nullptr) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
-    if (width == 0 || height == 0 || recording_) {
+    if (width == 0 || height == 0) {
         return Result<void>::Failure(recording_ ? ErrorCode::Busy : ErrorCode::InvalidArgument);
     }
 
     // 버퍼를 참조하는 모든 GPU 작업이 끝난 뒤 버퍼를 놓고 크기를 바꾼다.
-    auto idle = WaitIdleLocked();
-    record = swapChains_.Find(handle.slot);
-    if (!idle) {
+    if (auto idle = PrepareSwapChainRebuild(*record); !idle) {
         return idle;
     }
 
-    return RebuildSwapChain(*record, width, height, record->colorSpace);
+    return RebuildSwapChain(*record, width, height, record->colorSpace, record->mode);
 }
 
-Result<void> D3D12Device::RebuildSwapChain(SwapChainRecord& record, uint32 width, uint32 height,
-                                           SwapChainColorSpace colorSpace) noexcept {
+Result<void> D3D12Device::PrepareSwapChainRebuild(SwapChainRecord& record) noexcept {
+    uint32 acquired = 0;
+    if (recording_ || (record.presenter && record.presenter->Frames().IsAcquired(acquired))) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    // 표시가 먼저다. 표시 스레드가 graphics fence를 기다리고 있을 수 있다.
+    if (record.presenter) {
+        record.presenter->Drain();
+        // 옛 프레임의 실패가 다시 만든 뒤의 첫 프레임을 버리게 하지 않는다.
+        const ErrorCode error = record.presenter->Frames().TakeError();
+        if (error != ErrorCode::None) {
+            (void)TakePresenterFailure(*record.presenter, error);
+            Log::Warning(LogGraphicsD3D12,
+                         "The last paced present before a swap chain rebuild failed ({Error}): "
+                         "{Detail}",
+                         ErrorCodeName(error), lastError_.View());
+        }
+    }
+
+    return WaitIdleLocked();
+}
+
+UINT D3D12Device::SwapChainFlags(SwapChainPresentMode mode) const noexcept {
+    UINT flags = allowTearing_ ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0u;
+    if (mode == SwapChainPresentMode::Paced) {
+        flags |= DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+    }
+
+    return flags;
+}
+
+Result<void> D3D12Device::OpenSwapChain(SwapChainRecord& record, uint32 width, uint32 height,
+                                        SwapChainColorSpace colorSpace,
+                                        SwapChainPresentMode mode) noexcept {
+    record.swapChain.Reset();
+    record.presenter.Reset();
+    record.colorSpaceSet = false;
+    // 새 스왑체인은 present 번호를 처음부터 센다.
+    record.statistics = {};
+    record.timeline.Reset();
+    record.presentInputTime = 0;
+    const bool paced = mode == SwapChainPresentMode::Paced;
+    if (paced) {
+        auto made = UniquePtr<D3D12PacedPresenter>::TryMake(allocator_, *device_.Get(), timeline_);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        if (auto ready = made.Value()->Initialize(); !ready) {
+            return Result<void>::Failure(TakePresenterFailure(*made.Value(), ready.Error()));
+        }
+
+        record.presenter = Move(made.Value());
+    }
+
+    DXGI_SWAP_CHAIN_DESC1 desc = {};
+    desc.Width = width;
+    desc.Height = height;
+    desc.Format = MappingOf(SwapChainBufferFormat(colorSpace)).rtv;
+    desc.SampleDesc.Count = 1;
+    // Paced의 백버퍼는 복사로만 채운다. 렌더 타깃 용도는 두 방식에 같이 둔다.
+    desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    desc.BufferCount = paced ? D3D12PacedPresenter::BufferCount : record.bufferCount;
+    desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    desc.Flags = SwapChainFlags(mode);
+    ComRef<IDXGISwapChain1> created;
+    const HRESULT result =
+        factory_->CreateSwapChainForHwnd(paced ? record.presenter->Queue() : queue_.Get(),
+                                         record.window, &desc, nullptr, nullptr, created.Out());
+    if (FAILED(result)) {
+        return Fail("CreateSwapChainForHwnd", result);
+    }
+
+    factory_->MakeWindowAssociation(record.window, DXGI_MWA_NO_ALT_ENTER);
+    if (FAILED(created.TryQueryAs(record.swapChain))) {
+        return Fail("IDXGISwapChain3 is not available");
+    }
+
+    record.mode = mode;
+    return ApplySwapChainColorSpace(record, colorSpace);
+}
+
+void D3D12Device::ReleaseSwapChainImages(SwapChainRecord& record) noexcept {
     for (ComRef<ID3D12Resource>& buffer : record.buffers) {
         buffer.Reset();
     }
+
+    if (record.presenter) {
+        record.presenter->Detach();
+    }
+
+    for (PacedFrame& pair : record.pairs) {
+        RetireTextureLocked(pair.generated);
+        RetireTextureLocked(pair.rendered);
+        pair = {};
+    }
+}
+
+Result<void> D3D12Device::AttachPresenter(SwapChainRecord& record) noexcept {
+    TextureDesc desc;
+    desc.width = record.width;
+    desc.height = record.height;
+    desc.format = SwapChainBufferFormat(record.colorSpace);
+    desc.usage = TextureUsage::RenderTarget;
+    for (PacedFrame& pair : record.pairs) {
+        for (TextureHandle* texture : {&pair.generated, &pair.rendered}) {
+            auto created = CreateTextureLocked(desc, {}, nullptr);
+            if (!created) {
+                return Result<void>::Failure(created.Error());
+            }
+
+            *texture = created.Value();
+        }
+    }
+
+    auto attached = record.presenter->Attach(record.swapChain.Get(), {record.vsync, allowTearing_});
+    if (!attached) {
+        return Result<void>::Failure(TakePresenterFailure(*record.presenter, attached.Error()));
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> D3D12Device::RebuildSwapChain(SwapChainRecord& record, uint32 width, uint32 height,
+                                           SwapChainColorSpace colorSpace,
+                                           SwapChainPresentMode mode) noexcept {
+    ReleaseSwapChainImages(record);
+    // GPU가 비어 있으므로 옛 표시 텍스처를 지금 놓는다. 새 것과 함께 있으면 메모리가 두 배로 든다.
+    ProcessRetired();
     // 이 시점부터 버퍼가 없으므로 성공할 때까지 그리기를 막는다. 그리는 중인 프레임도 버린다.
     record.broken = true;
     record.frameOpen = false;
-    const HRESULT resized = record.swapChain->ResizeBuffers(
-        SwapChainBufferCount, width, height, MappingOf(SwapChainBufferFormat(colorSpace)).rtv, 0);
-    if (FAILED(resized)) {
-        return Fail("IDXGISwapChain::ResizeBuffers", resized);
-    }
-
-    auto colored = ApplySwapChainColorSpace(record, colorSpace);
-    if (!colored) {
-        return colored;
-    }
-
-    const SwapChainColorSpace previous = record.colorSpace;
-    record.colorSpace = colorSpace;
-    auto views = CreateSwapChainViews(record);
-    if (!views) {
-        record.colorSpace = previous;
-        for (ComRef<ID3D12Resource>& buffer : record.buffers) {
-            buffer.Reset();
+    if (record.swapChain && record.mode == mode) {
+        const uint32 count = mode == SwapChainPresentMode::Paced ? D3D12PacedPresenter::BufferCount
+                                                                 : record.bufferCount;
+        const HRESULT resized = record.swapChain->ResizeBuffers(
+            count, width, height, MappingOf(SwapChainBufferFormat(colorSpace)).rtv,
+            SwapChainFlags(mode));
+        if (FAILED(resized)) {
+            return Fail("IDXGISwapChain::ResizeBuffers", resized);
         }
+
+        if (auto colored = ApplySwapChainColorSpace(record, colorSpace); !colored) {
+            return colored;
+        }
+    } else if (auto opened = OpenSwapChain(record, width, height, colorSpace, mode); !opened) {
+        return opened;
+    }
+
+    const uint32 previousWidth = record.width;
+    const uint32 previousHeight = record.height;
+    const SwapChainColorSpace previous = record.colorSpace;
+    record.width = width;
+    record.height = height;
+    record.colorSpace = colorSpace;
+    auto views = mode == SwapChainPresentMode::Paced ? AttachPresenter(record)
+                                                     : CreateSwapChainViews(record);
+    if (!views) {
+        record.width = previousWidth;
+        record.height = previousHeight;
+        record.colorSpace = previous;
+        ReleaseSwapChainImages(record);
         return views;
     }
 
-    record.width = width;
-    record.height = height;
     record.broken = false;
     return Result<void>::Success();
 }
@@ -183,21 +300,250 @@ Result<void> D3D12Device::SetSwapChainColorSpace(SwapChainHandle handle,
         return Result<void>::Success();
     }
 
-    auto idle = WaitIdleLocked();
-    record = swapChains_.Find(handle.slot);
-    if (!idle) {
+    if (auto idle = PrepareSwapChainRebuild(*record); !idle) {
         return idle;
     }
 
-    auto changed = RebuildSwapChain(*record, record->width, record->height, colorSpace);
+    const SwapChainPresentMode mode = record->mode;
+    auto changed = RebuildSwapChain(*record, record->width, record->height, colorSpace, mode);
     if (!changed) {
         // 되돌리지 못하면 broken이 남아 다음 ResizeSwapChain이 다시 만든다.
         auto restored =
-            RebuildSwapChain(*record, record->width, record->height, record->colorSpace);
+            RebuildSwapChain(*record, record->width, record->height, record->colorSpace, mode);
         (void)restored;
     }
 
     return changed;
+}
+
+Result<void> D3D12Device::SetSwapChainPresentMode(SwapChainHandle handle,
+                                                  SwapChainPresentMode mode) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
+    }
+
+    platform::LockGuard lock(gate_);
+    SwapChainRecord* record = swapChains_.Find(handle.slot);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (!IsValidSwapChainPresentMode(mode)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (record->mode == mode) {
+        return Result<void>::Success();
+    }
+
+    if (auto idle = PrepareSwapChainRebuild(*record); !idle) {
+        return idle;
+    }
+
+    const SwapChainPresentMode previous = record->mode;
+    auto changed =
+        RebuildSwapChain(*record, record->width, record->height, record->colorSpace, mode);
+    if (!changed) {
+        // 되돌리지 못하면 broken이 남아 다음 ResizeSwapChain이 앞 방식으로 다시 만든다.
+        auto restored =
+            RebuildSwapChain(*record, record->width, record->height, record->colorSpace, previous);
+        (void)restored;
+        record->mode = previous;
+    }
+
+    return changed;
+}
+
+ErrorCode D3D12Device::TakePresenterFailure(D3D12PacedPresenter& presenter,
+                                            ErrorCode code) noexcept {
+    const D3D12PacedPresenter::Failure failure = presenter.TakeFailure();
+    if (failure.stage == nullptr) {
+        return code;
+    }
+
+    return Fail(failure.stage, failure.result).Error();
+}
+
+Result<SwapChainRecord*> D3D12Device::FindPaced(SwapChainHandle handle) noexcept {
+    SwapChainRecord* record = swapChains_.Find(handle.slot);
+    if (record == nullptr) {
+        return Result<SwapChainRecord*>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (record->mode != SwapChainPresentMode::Paced) {
+        return FailCode<SwapChainRecord*>(ErrorCode::InvalidArgument,
+                                          "the swap chain is not in the paced present mode");
+    }
+
+    return Result<SwapChainRecord*>::Success(record);
+}
+
+Result<PacedFrame> D3D12Device::AcquirePacedFrame(SwapChainHandle handle) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return Result<PacedFrame>::Failure(owner.Error());
+    }
+
+    SwapChainRecord* record = nullptr;
+    {
+        platform::LockGuard lock(gate_);
+        auto found = FindPaced(handle);
+        if (!found) {
+            return Result<PacedFrame>::Failure(found.Error());
+        }
+
+        if (recording_) {
+            return Result<PacedFrame>::Failure(ErrorCode::Busy);
+        }
+
+        if (timeline_.IsLost()) {
+            return Result<PacedFrame>::Failure(ErrorCode::Destroyed);
+        }
+
+        record = found.Value();
+        if (record->broken) {
+            return FailWith<PacedFrame>("swap chain has no buffers after a failed resize");
+        }
+    }
+
+    // 쌍이 돌아오기를 잠금 밖에서 기다린다. 다른 스레드의 자원 생성을 막지 않는다. 스왑체인 표는
+    // 소유 스레드만 바꾸므로 record는 그대로다.
+    auto pair = record->presenter->Frames().Acquire();
+    if (!pair) {
+        platform::LockGuard lock(gate_);
+        return Result<PacedFrame>::Failure(
+            pair.Error() == ErrorCode::Busy
+                ? ErrorCode::Busy
+                : TakePresenterFailure(*record->presenter, pair.Error()));
+    }
+
+    return Result<PacedFrame>::Success(record->pairs[pair.Value()]);
+}
+
+Result<void> D3D12Device::PresentPaced(SwapChainHandle handle,
+                                       const PacedPresentDesc& desc) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
+    }
+
+    platform::LockGuard lock(gate_);
+    auto found = FindPaced(handle);
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    if (recording_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    SwapChainRecord& record = *found.Value();
+    D3D12PacedPresenter::Frame frame;
+    if (record.broken || !record.presenter->Frames().IsAcquired(frame.submission.pair) ||
+        desc.ready.IsNull() || desc.ready.queue != QueueKind::Graphics) {
+        return FailCode<void>(ErrorCode::InvalidArgument,
+                              "PresentPaced needs an acquired pair and a graphics fence point");
+    }
+
+    if (auto known = timeline_.IsComplete(desc.ready); !known) {
+        return Result<void>::Failure(known.Error());
+    }
+
+    // 표시 스레드는 텍스처 표를 읽지 않는다. 지금 상태와 참조를 함께 넘긴다.
+    const PacedFrame& pair = record.pairs[frame.submission.pair];
+    const TextureRecord* generated = textures_.Find(pair.generated.slot);
+    const TextureRecord* rendered = textures_.Find(pair.rendered.slot);
+    if (generated == nullptr || rendered == nullptr) {
+        return FailCode<void>(ErrorCode::StaleHandle, "a paced frame texture was retired");
+    }
+
+    frame.submission.ready = desc.ready;
+    frame.submission.hasGenerated = desc.hasGenerated;
+    frame.submission.inputTime = desc.inputTime;
+    frame.gate = desc.gate;
+    frame.rendered = {rendered->resource.Share(), rendered->committed.At(0, 0)};
+    if (desc.hasGenerated) {
+        frame.generated = {generated->resource.Share(), generated->committed.At(0, 0)};
+    }
+
+    for (uint32 index = 0; index < 2; ++index) {
+        if (desc.captures[index].IsNull()) {
+            continue;
+        }
+
+        const TextureRecord* capture = textures_.Find(desc.captures[index].slot);
+        if (capture == nullptr) {
+            return Result<void>::Failure(ErrorCode::StaleHandle);
+        }
+
+        if (capture->view || !capture->renderTarget || capture->sampleCount != 1 ||
+            capture->mipLevels != 1 || capture->slices != 1 || capture->width != rendered->width ||
+            capture->height != rendered->height || capture->format != rendered->format) {
+            return FailCode<void>(ErrorCode::InvalidArgument,
+                                  "a paced capture must match the swap chain size and format");
+        }
+
+        frame.captures[index] = {capture->resource.Share(), capture->committed.At(0, 0)};
+    }
+
+    return record.presenter->Submit(Move(frame));
+}
+
+Result<void> D3D12Device::ReleasePacedFrame(SwapChainHandle handle) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
+    }
+
+    platform::LockGuard lock(gate_);
+    auto found = FindPaced(handle);
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    if (!found.Value()->presenter) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return found.Value()->presenter->Frames().Release();
+}
+
+Result<PresentStatistics> D3D12Device::GetPresentStatistics(SwapChainHandle handle) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return Result<PresentStatistics>::Failure(owner.Error());
+    }
+
+    platform::LockGuard lock(gate_);
+    const SwapChainRecord* record = swapChains_.Find(handle.slot);
+    if (record == nullptr) {
+        return Result<PresentStatistics>::Failure(ErrorCode::StaleHandle);
+    }
+
+    return Result<PresentStatistics>::Success(record->presenter ? record->presenter->Statistics()
+                                                                : record->statistics);
+}
+
+Result<void> D3D12Device::SetPresentInputTime(SwapChainHandle handle, uint64 inputTime) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
+    }
+
+    platform::LockGuard lock(gate_);
+    SwapChainRecord* record = swapChains_.Find(handle.slot);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (record->mode == SwapChainPresentMode::Paced) {
+        return FailCode<void>(ErrorCode::InvalidArgument,
+                              "a paced frame carries its input time in PresentPaced");
+    }
+
+    record->presentInputTime = inputTime;
+    return Result<void>::Success();
 }
 
 Result<SwapChainDisplay> D3D12Device::QuerySwapChainDisplay(SwapChainHandle handle) noexcept {
@@ -210,6 +556,10 @@ Result<SwapChainDisplay> D3D12Device::QuerySwapChainDisplay(SwapChainHandle hand
     const SwapChainRecord* record = swapChains_.Find(handle.slot);
     if (record == nullptr) {
         return Result<SwapChainDisplay>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (!record->swapChain) {
+        return FailWith<SwapChainDisplay>("the swap chain could not be created again");
     }
 
     return displays_.Query(record->swapChain.Get());
@@ -558,11 +908,17 @@ Result<TextureHandle> D3D12Device::CreateTextureIn(const TextureDesc& desc,
         return Result<TextureHandle>::Failure(check.code);
     }
 
+    platform::LockGuard lock(gate_);
+    return CreateTextureLocked(desc, pixels, placement);
+}
+
+Result<TextureHandle> D3D12Device::CreateTextureLocked(const TextureDesc& desc,
+                                                       Span<const uint8> pixels,
+                                                       const Placement* placement) noexcept {
     const bool renderTarget = HasTextureUsage(desc.usage, TextureUsage::RenderTarget);
     const bool depthTarget = HasTextureUsage(desc.usage, TextureUsage::DepthStencil);
     // 초기 픽셀이 없는 텍스처다(업로드하지 않는다).
     const bool empty = TextureStartsEmpty(desc);
-    platform::LockGuard lock(gate_);
     auto sampler = SamplerFor(desc.sampler);
     if (!sampler) {
         return FailWith<TextureHandle>("sampler descriptor heap is full");
@@ -1081,7 +1437,10 @@ void D3D12Device::Retire(TextureHandle handle) noexcept {
         return;
     }
     platform::LockGuard lock(gate_);
+    RetireTextureLocked(handle);
+}
 
+void D3D12Device::RetireTextureLocked(TextureHandle handle) noexcept {
     TextureRecord* record = textures_.Find(handle.slot);
     if (record == nullptr || substitutes_.Contains(handle) || record->retirePending) {
         return;
@@ -1142,7 +1501,15 @@ void D3D12Device::Retire(SwapChainHandle handle) noexcept {
     // 백버퍼와 RTV는 마지막으로 쓴 프레임이 끝난 뒤 놓는다. 기록 중인 프레임이 이 스왑체인에
     // 그리고 있어도 retire 항목이 참조를 쥐므로 EndFrame의 barrier까지 유효하다(present는
     // 생략된다).
-    for (uint32 index = 0; index < SwapChainBufferCount; ++index) {
+    // Paced의 백버퍼는 graphics queue가 쓰지 않는다. 넘긴 프레임을 모두 내보낸 뒤 바로 놓는다. 표시
+    // 텍스처는 그리는 중일 수 있어 다른 텍스처처럼 회수한다.
+    if (record->presenter) {
+        ReleaseSwapChainImages(*record);
+        record->swapChain.Reset();
+        record->presenter.Reset();
+    }
+
+    for (uint32 index = 0; index < MaxSwapChainBuffers; ++index) {
         Defer(ComRef<ID3D12Resource>(), -1, record->rawRtv[index]);
         Defer(Move(record->buffers[index]), -1, record->rtv[index]);
     }
@@ -1207,7 +1574,7 @@ Result<void> D3D12Device::CreateSwapChainViews(SwapChainRecord& record) noexcept
     // 이미 부호화된 값을 그대로 쓰는 view다(SwapChainEncoding::Raw).
     D3D12_RENDER_TARGET_VIEW_DESC rawView = view;
     rawView.Format = MappingOf(SwapChainBufferFormat(record.colorSpace)).rtv;
-    for (uint32 index = 0; index < SwapChainBufferCount; ++index) {
+    for (uint32 index = 0; index < record.bufferCount; ++index) {
         if (FAILED(record.swapChain->GetBuffer(index, IID_PPV_ARGS(record.buffers[index].Out())))) {
             return Fail("swap chain GetBuffer failed");
         }

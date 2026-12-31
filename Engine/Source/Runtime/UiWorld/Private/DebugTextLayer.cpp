@@ -59,10 +59,30 @@ void DebugTextLayer::SetTextShaper(SharedPtr<TextShaper> shaper) noexcept {
         return;
     }
 
+    DropLabels();
+    shaper_ = Move(shaper);
+}
+
+void DebugTextLayer::SetFont(const FontStyle& font) noexcept {
+    FontStyle next = font;
+    next.size = font_.size;
+    if (!next.SameShaping(font_)) {
+        DropLabels();
+    }
+
+    font_ = next;
+}
+
+FontStyle DebugTextLayer::FontOf(float fontSize) const noexcept {
+    FontStyle font = font_;
+    font.size = fontSize;
+    return font;
+}
+
+void DebugTextLayer::DropLabels() noexcept {
     Clear();
     slots_.Clear();
     lineFontSize_ = 0.0f;
-    shaper_ = Move(shaper);
 }
 
 Result<void> DebugTextLayer::Show(const DebugTextView& view, Span<const DebugTextEntry> texts,
@@ -127,6 +147,16 @@ void DebugTextLayer::Clear() noexcept {
     }
 
     TrimSlots();
+}
+
+bool DebugTextLayer::HasPendingText() const noexcept {
+    for (const Slot& slot : slots_) {
+        if (slot.used && slot.label->IsTextPending()) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 uint64 DebugTextLayer::KeyOf(StringView text, float fontSize, float shadowOffset) noexcept {
@@ -314,7 +344,8 @@ Result<void> DebugTextLayer::ShapeSlot(Slot& slot, const Request& request) noexc
         return styled;
     }
 
-    if (auto shaped = slot.label->ShapeValue(*shaper_, request.text, request.fontSize); !shaped) {
+    if (auto shaped = shaper_->ShapeStyled(*slot.label, request.text, FontOf(request.fontSize));
+        !shaped) {
         return shaped;
     }
 
@@ -446,15 +477,16 @@ float DebugTextLayer::LineHeightOf(float fontSize, ErrorCode& failure) noexcept 
         return lineHeight_;
     }
 
-    auto measured = shaper_->MeasureLineHeight(allocator_, fontSize);
-    if (measured) {
+    ui::TextLabel line(allocator_);
+    auto measured = shaper_->ShapeEmptyLine(allocator_, line, FontOf(fontSize));
+    if (measured && !line.IsTextPending()) {
         lineFontSize_ = fontSize;
-        lineHeight_ = measured.Value();
+        lineHeight_ = line.LineHeight();
         return lineHeight_;
     }
 
-    // 다음 Show에서 다시 잰다.
-    failure = failure == ErrorCode::None ? measured.Error() : failure;
+    // 다음 Show에서 다시 잰다(글꼴을 기다리는 것은 실패가 아니다).
+    failure = failure == ErrorCode::None && !measured ? measured.Error() : failure;
     lineFontSize_ = 0.0f;
     lineHeight_ = fontSize * PixelsPerPoint;
     return lineHeight_;

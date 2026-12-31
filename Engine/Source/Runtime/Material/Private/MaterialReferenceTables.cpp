@@ -46,52 +46,75 @@ bool ReadSpecularProfileOverride(const MaterialInstance& instance, ObjectHandle&
     return instance.overrideSpecularProfile;
 }
 
-// material부터 부모 쪽으로 처음 켜진 override다(없으면 null).
-Result<ObjectHandle> ResolveProfileOverride(ObjectRegistry& registry,
-                                            const ObjectAccessContext& access,
-                                            ObjectHandle material,
-                                            ProfileOverrideReader read) noexcept {
-    using HandleResult = Result<ObjectHandle>;
+// material부터 부모 쪽으로 가며 instance(const MaterialInstance&)가 참을 주면 멈춘다. 참을 준
+// 인스턴스가 없으면 루트에서 root(const Material&)를 부른다.
+template <typename Instance, typename Root>
+Result<void> WalkOverrides(ObjectRegistry& registry, const ObjectAccessContext& access,
+                           ObjectHandle material, const MaterialRootSubstitute& substitute,
+                           Instance&& instance, Root&& root) noexcept {
     if (material.IsNull()) {
-        return HandleResult::Failure(ErrorCode::InvalidArgument);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    ObjectHandle current = material;
+    ObjectHandle current = substitute.Follow(material);
     for (usize step = 0; step <= MaxMaterialInstanceChain; ++step) {
         if (current.IsNull()) {
-            return HandleResult::Failure(ErrorCode::NotFound);
+            return Result<void>::Failure(ErrorCode::NotFound);
         }
 
-        // 루트 머티리얼에는 override가 없다.
-        if (auto root = registry.Resolve<Material>(access, current)) {
-            return HandleResult::Success(ObjectHandle{});
-        } else if (root.Error() != ErrorCode::TypeMismatch) {
-            return HandleResult::Failure(root.Error());
+        if (auto found = registry.Resolve<Material>(access, current)) {
+            auto value = found.Value().Get();
+            if (!value) {
+                return Result<void>::Failure(value.Error());
+            }
+
+            root(*value.Value());
+            return Result<void>::Success();
+        } else if (found.Error() != ErrorCode::TypeMismatch) {
+            return Result<void>::Failure(found.Error());
         }
 
         if (step == MaxMaterialInstanceChain) {
             Log::Error(LogMaterialReferences,
                        "Material instance parent chain exceeds {Limit} steps",
                        static_cast<uint64>(MaxMaterialInstanceChain));
-            return HandleResult::Failure(ErrorCode::CorruptData);
+            return Result<void>::Failure(ErrorCode::CorruptData);
         }
 
-        auto instance = registry.Resolve<MaterialInstance>(access, current);
-        auto value = instance ? instance.Value().Get()
-                              : Result<MaterialInstance*>::Failure(instance.Error());
+        auto lease = registry.Resolve<MaterialInstance>(access, current);
+        auto value =
+            lease ? lease.Value().Get() : Result<MaterialInstance*>::Failure(lease.Error());
         if (!value) {
-            return HandleResult::Failure(value.Error());
+            return Result<void>::Failure(value.Error());
         }
 
-        ObjectHandle profile{};
-        if (read(*value.Value(), profile)) {
-            return HandleResult::Success(profile);
+        if (instance(*value.Value())) {
+            return Result<void>::Success();
         }
 
-        current = value.Value()->parent.Handle();
+        current = substitute.Follow(value.Value()->parent.Handle());
     }
 
-    return HandleResult::Failure(ErrorCode::CorruptData);
+    return Result<void>::Failure(ErrorCode::CorruptData);
+}
+
+// material부터 부모 쪽으로 처음 켜진 profile override다(없으면 null — 루트에는 없다).
+Result<ObjectHandle> ResolveProfileOverride(ObjectRegistry& registry,
+                                            const ObjectAccessContext& access,
+                                            ObjectHandle material,
+                                            ProfileOverrideReader read) noexcept {
+    ObjectHandle profile{};
+    auto walked = WalkOverrides(
+        registry, access, material, MaterialRootSubstitute{},
+        [&](const MaterialInstance& instance) noexcept {
+            ObjectHandle own{};
+            const bool isOverridden = read(instance, own);
+            profile = isOverridden ? own : ObjectHandle{};
+            return isOverridden;
+        },
+        [](const Material&) noexcept {});
+    return walked ? Result<ObjectHandle>::Success(profile)
+                  : Result<ObjectHandle>::Failure(walked.Error());
 }
 
 } // namespace
@@ -257,6 +280,24 @@ Result<ObjectHandle> ResolveMaterialSpecularProfileOverride(ObjectRegistry& regi
                                                             const ObjectAccessContext& access,
                                                             ObjectHandle material) noexcept {
     return ResolveProfileOverride(registry, access, material, &ReadSpecularProfileOverride);
+}
+
+Result<AssetId> ResolveMaterialPolyteOverride(ObjectRegistry& registry,
+                                              const ObjectAccessContext& access,
+                                              ObjectHandle material,
+                                              const MaterialRootSubstitute& substitute) noexcept {
+    AssetId id{};
+    auto walked = WalkOverrides(
+        registry, access, material, substitute,
+        [&](const MaterialInstance& instance) noexcept {
+            if (instance.overrideVirtualizedGeometry) {
+                id = instance.virtualizedGeometryOverride.asset;
+            }
+
+            return instance.overrideVirtualizedGeometry;
+        },
+        [&](const Material& root) noexcept { id = root.virtualizedGeometryOverride.asset; });
+    return walked ? Result<AssetId>::Success(id) : Result<AssetId>::Failure(walked.Error());
 }
 
 } // namespace rocks

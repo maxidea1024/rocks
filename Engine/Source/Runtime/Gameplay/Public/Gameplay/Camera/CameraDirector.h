@@ -132,6 +132,12 @@ public:
         return pending_.target.IsNull() ? current_.target : pending_.target;
     }
 
+    // 전환 중이면 떠나는 대상이다. 전환이 끝날 때까지 화면에 섞여 보인다. 전환 중이 아니면
+    // null이다.
+    ObjectHandle OutgoingViewTarget() const noexcept {
+        return pending_.target.IsNull() ? ObjectHandle{} : current_.target;
+    }
+
     // 전환 중인지다.
     bool IsBlending() const noexcept {
         return !pending_.target.IsNull();

@@ -2,14 +2,15 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Hash/TypeHash.h>
+#include <Core/Math/MathUtility.h>
 #include <Platform/Memory.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/VirtualTextureDamage.h>
 
-// 장면의 물체가 가상 텍스처에 그리는 그림과 게임이 부른 다시 그리기, 미리 부르기다(Docs/Design/
-// VirtualTexture 6.2.1절, 8.3–8.4절).
+// 행의 LOD 목록과, 장면의 물체가 가상 텍스처에 그리는 그림과, 게임이 부른 다시 그리기, 미리
+// 부르기다(Docs/Design/ VirtualTexture 6.2.1절, 8.3–8.4절).
 namespace rocks::render {
 
 namespace {
@@ -57,39 +58,44 @@ uint64 HashSpline(uint64 hash, const RenderSplineMeshDesc& spline) noexcept {
 }
 
 // lods를 받을 수 있으면 nullptr, 아니면 까닭(영어 상수)이다.
-const char* LodsViolation(const VirtualTexturePrimitive* primitive,
-                          Span<const RenderVirtualTextureLod> lods, const RenderMeshTable& meshes,
+const char* LodsViolation(bool drawsLods, Span<const RenderInstanceLod> lods,
+                          const RenderMeshTable& meshes,
                           const RenderMaterialTable& materials) noexcept {
-    if (primitive == nullptr || !primitive->canDraw) {
-        return "the instance does not draw into virtual textures";
+    if (!drawsLods) {
+        return "the instance neither is an instance group nor draws into virtual textures";
     }
 
-    if (lods.Size() > RenderMaxVirtualTextureLods) {
-        return "there are too many virtual texture LODs";
+    if (lods.Size() > RenderMaxInstanceLods) {
+        return "there are too many LODs";
     }
 
     for (usize index = 0; index < lods.Size(); ++index) {
-        const RenderVirtualTextureLod& lod = lods[index];
+        const RenderInstanceLod& lod = lods[index];
         if (index != 0 && lod.lod <= lods[index - 1].lod) {
-            return "virtual texture LODs are not in ascending order";
+            return "the LODs are not in ascending order";
+        }
+
+        if (lod.lod >= RenderMaxInstanceLods || !math::IsFinite(lod.screenSize) ||
+            lod.screenSize < 0.0f) {
+            return "a LOD number is too large, or a screen size is negative or not finite";
         }
 
         const RenderMesh* const mesh = meshes.Find(lod.mesh);
         if (mesh == nullptr) {
-            return "a virtual texture LOD mesh id is not live";
+            return "a LOD mesh id is not live";
         }
 
         if (mesh->boneCount != 0) {
-            return "a virtual texture LOD mesh is skinned";
+            return "a LOD mesh is skinned";
         }
 
         if (lod.sectionMaterials.Size() != mesh->sections.Size()) {
-            return "section material count of a virtual texture LOD differs from its mesh";
+            return "section material count of a LOD differs from its mesh";
         }
 
         for (const RenderMaterialId material : lod.sectionMaterials) {
             if (!material.IsNull() && !materials.Contains(material)) {
-                return "a section material id of a virtual texture LOD is not live";
+                return "a section material id of a LOD is not live";
             }
         }
     }
@@ -99,22 +105,24 @@ const char* LodsViolation(const VirtualTexturePrimitive* primitive,
 
 } // namespace
 
-void RenderScene::ApplyVirtualTextureLods(const SceneChangeList& changes, RenderMeshTable& meshes,
-                                          RenderMaterialTable& materials) noexcept {
-    for (const RenderVirtualTextureLods& update : changes.virtualTextureLods) {
-        if (!CheckLive(update.id, "virtual texture LODs")) {
+void RenderScene::ApplyInstanceLods(const SceneChangeList& changes, RenderMeshTable& meshes,
+                                    RenderMaterialTable& materials, uint64 frame) noexcept {
+    for (const RenderInstanceLods& update : changes.instanceLods) {
+        if (!CheckLive(update.id, "LOD list")) {
             continue;
         }
 
         const uint32 row = update.id.slot.index;
-        if (const char* reason =
-                LodsViolation(virtualTextureRows_.Find(row), update.lods, meshes, materials);
+        const VirtualTexturePrimitive* const painted = virtualTextureRows_.Find(row);
+        const bool drawsLods =
+            InstanceGroup(row) != nullptr || (painted != nullptr && painted->canDraw);
+        if (const char* reason = LodsViolation(drawsLods, update.lods, meshes, materials);
             reason != nullptr) {
-            Violation("virtual texture LODs", update.id, reason);
+            Violation("LOD list", update.id, reason);
             continue;
         }
 
-        for (const RenderVirtualTextureLod& lod : update.lods) {
+        for (const RenderInstanceLod& lod : update.lods) {
             meshes.AddUser(lod.mesh);
             for (const RenderMaterialId material : lod.sectionMaterials) {
                 if (!material.IsNull()) {
@@ -123,16 +131,29 @@ void RenderScene::ApplyVirtualTextureLods(const SceneChangeList& changes, Render
             }
         }
 
-        ReleaseVirtualTextureLods(row, meshes, materials);
-        virtualTextureRows_.SetLods(row, update.lods);
+        ReleaseInstanceLods(row, meshes, materials);
+        instanceLods_.Set(row, update.lods);
+        virtualTextureRows_.Touch(row);
+        const bool drewLods = DrawLodCount(row) > 1;
+        ResetRowLods(row, meshes);
+        if (!drewLods && DrawLodCount(row) == 1) {
+            continue;
+        }
+
+        // 순번이 같아도 메시가 다를 수 있다. 그림자 캐시가 옛 LOD의 깊이를 남기지 않게 한다.
+        if (RebuildDrawItems(row, materials)) {
+            MarkDirty(row, frame);
+        }
+
+        shapeFrame_[row] = frame;
     }
 }
 
-void RenderScene::ReleaseVirtualTextureLods(uint32 row, RenderMeshTable& meshes,
-                                            RenderMaterialTable& materials) noexcept {
-    for (const VirtualTextureLod& lod : virtualTextureRows_.Lods(row)) {
+void RenderScene::ReleaseInstanceLods(uint32 row, RenderMeshTable& meshes,
+                                      RenderMaterialTable& materials) noexcept {
+    for (const SceneInstanceLod& lod : instanceLods_.Lods(row)) {
         meshes.RemoveUser(lod.mesh);
-        for (const RenderMaterialId material : virtualTextureRows_.LodMaterials(row, lod)) {
+        for (const RenderMaterialId material : instanceLods_.Materials(row, lod)) {
             if (!material.IsNull()) {
                 materials.RemoveUser(material);
             }
@@ -140,11 +161,11 @@ void RenderScene::ReleaseVirtualTextureLods(uint32 row, RenderMeshTable& meshes,
     }
 }
 
-void RenderScene::TouchVirtualTextureLods(const RenderMaterialTable& materials, bool all) noexcept {
+void RenderScene::TouchInstanceLods(const RenderMaterialTable& materials, bool all) noexcept {
     for (const uint32 row : virtualTextureRows_.Rows()) {
         bool changed = all;
-        for (const VirtualTextureLod& lod : virtualTextureRows_.Lods(row)) {
-            for (const RenderMaterialId material : virtualTextureRows_.LodMaterials(row, lod)) {
+        for (const SceneInstanceLod& lod : instanceLods_.Lods(row)) {
+            for (const RenderMaterialId material : instanceLods_.Materials(row, lod)) {
                 changed =
                     changed || materials.ChangeOf(material) == RenderMaterialChange::Structure;
             }
@@ -191,7 +212,7 @@ uint64 RenderScene::VirtualTextureStamp(uint32 row,
     const auto addMesh = [&stamp](RenderMeshId mesh) noexcept {
         stamp = HashCombine(stamp, HashCombine(mesh.slot.index, mesh.slot.generation));
     };
-    const Span<const VirtualTextureLod> lods = virtualTextureRows_.Lods(row);
+    const Span<const SceneInstanceLod> lods = instanceLods_.Lods(row);
     if (lods.IsEmpty()) {
         addMesh(mesh_[row]);
         const RowSections& sections = rows_[row];
@@ -204,10 +225,10 @@ uint64 RenderScene::VirtualTextureStamp(uint32 row,
     }
 
     // 목록이 있으면 인스턴스의 메시는 그리지 않는다. 그래서 그 LOD가 바뀌어도 그림이 같다.
-    for (const VirtualTextureLod& lod : lods) {
+    for (const SceneInstanceLod& lod : lods) {
         stamp = HashCombine(stamp, lod.lod);
         addMesh(lod.mesh);
-        for (const RenderMaterialId material : virtualTextureRows_.LodMaterials(row, lod)) {
+        for (const RenderMaterialId material : instanceLods_.Materials(row, lod)) {
             addSection(material, ChooseMeshSectionMaterial(materials, material, false).choice, 0);
         }
     }
