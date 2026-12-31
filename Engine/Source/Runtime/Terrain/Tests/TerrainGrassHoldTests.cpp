@@ -86,6 +86,18 @@ bool Is(const TerrainGrassHold& hold, State state, ErrorCode error = ErrorCode::
     return hold.State() == state && hold.Error() == error;
 }
 
+// 움직이는 제외 상자를 돌려 볼 조건이다.
+struct BoxCase {
+    bool isThreaded;
+    StringView asyncTasks;
+};
+
+constexpr BoxCase BoxCases[] = {
+    {true, "terrain.grass.max_async_tasks 4"},
+    {true, "terrain.grass.max_async_tasks 1"},
+    {false, "terrain.grass.max_async_tasks 4"},
+};
+
 // owner의 제외 상자를 조금 옮긴다. 상자는 첫 component의 왼쪽 끝에 닿는다.
 bool MoveBox(GrassRig& grass, ObjectHandle owner, int32 frame) noexcept {
     Box<double> box;
@@ -216,49 +228,55 @@ TEST(Terrain_GrassHoldKeepsUntilReleased) {
     }
 }
 
-// 매 프레임 움직이는 제외 상자가 닿아도 한 번 놓은 구역은 보이므로 끝난다.
+// 매 프레임 움직이는 제외 상자가 닿아도 한 번 놓은 구역은 보이므로 끝난다. 작업을 한 번에 하나만
+// 돌려도, 상자가 닿는 가까운 구역이 먼 빈 구역의 차례를 빼앗지 않는다.
 TEST(Terrain_GrassHoldSettlesUnderAMovingBox) {
-    // 작업 스레드가 없으면 다시 놓는 것이 프레임마다 시작하는 수를 다 쓴다.
-    GrassWorkers threads;
-    GrassRig grass(&threads.workers);
-    REQUIRE(grass.Start(RowBases));
-    REQUIRE(grass.LookFrom(FarView));
-    auto owner = grass.rig.GetWorld().SpawnActor<rocks::Actor>();
-    REQUIRE(owner);
-    const TerrainGrassHold hold = Hold(grass, NearView);
-    for (int32 frame = 0; frame < 12; ++frame) {
-        REQUIRE(MoveBox(grass, owner.Value(), frame));
-        REQUIRE(threads.Tick(grass));
-        // 상자가 닿는 구역은 늘 다시 놓는 중이지만 앞의 것이 보인다.
-        CHECK(frame < 6 || hold.IsSettled());
-    }
+    for (const BoxCase& run : BoxCases) {
+        GrassWorkers threads;
+        GrassRig grass(run.isThreaded ? &threads.workers : nullptr);
+        REQUIRE(grass.Start(RowBases) && grass.Console(run.asyncTasks));
+        REQUIRE(grass.LookFrom(FarView));
+        auto owner = grass.rig.GetWorld().SpawnActor<rocks::Actor>();
+        REQUIRE(owner);
+        const TerrainGrassHold hold = Hold(grass, NearView);
+        for (int32 frame = 0; frame < 12; ++frame) {
+            REQUIRE(MoveBox(grass, owner.Value(), frame));
+            REQUIRE(threads.Tick(grass));
+            // 상자가 닿는 구역은 늘 다시 놓는 중이지만 앞의 것이 보인다.
+            CHECK(frame < 6 || hold.IsSettled());
+        }
 
-    CHECK(Is(hold, State::Ready));
+        CHECK(Is(hold, State::Ready));
+        // 빈 구역이 없어지면 상자도 뒤따라간다.
+        CHECK(grass.Stats().startedJobs > 6);
+    }
 }
 
 // 구역을 다시 나눈 grass는 매 프레임 움직이는 제외 상자가 닿아도 바뀐다.
 TEST(Terrain_GrassSwapsUnderAMovingBox) {
-    GrassWorkers threads;
-    GrassRig grass(&threads.workers);
-    REQUIRE(grass.Start(OneBase));
-    REQUIRE(grass.LookFrom(NearView));
-    REQUIRE(threads.Tick(grass) && threads.Tick(grass));
-    const Array<GrassShown> before = grass.Shown();
-    REQUIRE(before.Size() == 1);
-    auto owner = grass.rig.GetWorld().SpawnActor<rocks::Actor>();
-    REQUIRE(owner);
-    // 한 변 35자리를 2 × 2 구역으로 나눈다.
-    REQUIRE(grass.Console("terrain.grass.max_instances_per_component 1024"));
-    REQUIRE(grass.Console("terrain.grass.density_scale 6"));
-    for (int32 frame = 0; frame < 24; ++frame) {
-        REQUIRE(MoveBox(grass, owner.Value(), frame));
-        REQUIRE(threads.Tick(grass));
-    }
+    for (const BoxCase& run : BoxCases) {
+        GrassWorkers threads;
+        GrassRig grass(run.isThreaded ? &threads.workers : nullptr);
+        REQUIRE(grass.Start(OneBase) && grass.Console(run.asyncTasks));
+        REQUIRE(grass.LookFrom(NearView));
+        REQUIRE(threads.Tick(grass) && threads.Tick(grass));
+        const Array<GrassShown> before = grass.Shown();
+        REQUIRE(before.Size() == 1);
+        auto owner = grass.rig.GetWorld().SpawnActor<rocks::Actor>();
+        REQUIRE(owner);
+        // 한 변 35자리를 2 × 2 구역으로 나눈다.
+        REQUIRE(grass.Console("terrain.grass.max_instances_per_component 1024"));
+        REQUIRE(grass.Console("terrain.grass.density_scale 6"));
+        for (int32 frame = 0; frame < 24; ++frame) {
+            REQUIRE(MoveBox(grass, owner.Value(), frame));
+            REQUIRE(threads.Tick(grass));
+        }
 
-    const Array<GrassShown> after = grass.Shown();
-    REQUIRE(after.Size() == 4);
-    for (const GrassShown& item : after) {
-        CHECK(item.visible && item.component != before[0].component);
+        const Array<GrassShown> after = grass.Shown();
+        REQUIRE(after.Size() == 4);
+        for (const GrassShown& item : after) {
+            CHECK(item.visible && item.component != before[0].component);
+        }
     }
 }
 
@@ -374,6 +392,15 @@ TEST(Terrain_GrassHoldWaitsForTheTypeAsset) {
     }
 
     manager.io.hold = false;
+    REQUIRE(manager.Settle());
+    REQUIRE(grass.Tick());
+    CHECK(Is(near, State::Ready, ErrorCode::DependencyFailed) && away.IsSettled());
+
+    // 닫힌 채 바뀌었다고 하면 저장된 것을 다시 읽는다. 읽는 동안은 앞의 실패가 아니라 기다림이다.
+    const AssetId id = asset_test::FixedId(EmptyPackage);
+    grass.Grass().TypesChanged(Span<const AssetId>(&id, 1));
+    REQUIRE(grass.Tick());
+    CHECK(Is(near, State::Loading) && Is(away, State::Loading));
     REQUIRE(manager.Settle());
     REQUIRE(grass.Tick());
     CHECK(Is(near, State::Ready, ErrorCode::DependencyFailed) && away.IsSettled());

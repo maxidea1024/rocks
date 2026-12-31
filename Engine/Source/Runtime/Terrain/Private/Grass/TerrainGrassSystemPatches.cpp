@@ -32,6 +32,10 @@ constexpr int32 PrioritizedGrassFactor = 4;
 
 bool GrassCandidateBefore(const TerrainGrassCandidate& left,
                           const TerrainGrassCandidate& right) noexcept {
+    if (left.hasGrass != right.hasGrass) {
+        return !left.hasGrass;
+    }
+
     if (left.distance != right.distance) {
         return left.distance < right.distance;
     }
@@ -422,6 +426,11 @@ bool TerrainGrassSystem::State::VisitPatch(World& world, usize entryIndex, usize
         const double holdDistance = GrassDistance(box, frame.holdViews.View());
         const bool isKept = math::Min(distance, holdDistance) <= keepDistance;
         if (isKept) {
+            if (!section.WasPlaced() && section.lastNearFrame + 1 < this->frame) {
+                // 떠났다가 다시 온 구역이다. 옛 실패로 판정하지 않는다.
+                section.error = ErrorCode::None;
+            }
+
             section.lastNearTime = time;
             section.lastNearFrame = this->frame;
         }
@@ -440,16 +449,20 @@ bool TerrainGrassSystem::State::VisitPatch(World& world, usize entryIndex, usize
             // 쥔 자리의 구역은 지금 화면의 교체를 늦추지 않는다.
             if (!section.WasPlaced() && (isViewed || !hasViews)) {
                 isComplete = false;
-                isStuck = isStuck && section.error != ErrorCode::None;
-                stuckError = stuckError == ErrorCode::None ? section.error : stuckError;
+                const ErrorCode error =
+                    section.error != ErrorCode::None ? section.error : section.startError;
+                isStuck = isStuck && error != ErrorCode::None;
+                stuckError = stuckError == ErrorCode::None ? error : stuckError;
             }
 
+            section.startError = ErrorCode::None;
             if (section.IsPlaced(patch.revision) || section.job != 0) {
                 continue;
             }
 
-            TerrainGrassCandidate candidate{distance, entryIndex, patchIndex, index,
-                                            section.placedRevision == patch.revision};
+            TerrainGrassCandidate candidate{
+                distance, entryIndex,          patchIndex,
+                index,    section.WasPlaced(), section.placedRevision == patch.revision};
             Result<void> added =
                 isViewed ? candidates.TryPushBack(candidate) : Result<void>::Success();
             if (added && isHeld) {
@@ -458,7 +471,7 @@ bool TerrainGrassSystem::State::VisitPatch(World& world, usize entryIndex, usize
             }
 
             if (!added) {
-                section.error = added.Error();
+                section.startError = added.Error();
                 ReportFailure(added.Error());
             }
 
@@ -468,11 +481,6 @@ bool TerrainGrassSystem::State::VisitPatch(World& world, usize entryIndex, usize
         // 그린 카메라가 없으면 지우지 않는다.
         if (!hasViews) {
             continue;
-        }
-
-        if (!section.WasPlaced() && !isKept) {
-            // 멀어진 구역의 옛 실패를 다음에 다가올 때까지 끌고 가지 않는다.
-            section.error = ErrorCode::None;
         }
 
         const uint64 framesAway = this->frame - section.lastNearFrame;
@@ -487,7 +495,7 @@ bool TerrainGrassSystem::State::VisitPatch(World& world, usize entryIndex, usize
         } else if (!hasExpired || section.lastNearFrame < expiredFrame) {
             hasExpired = true;
             expiredFrame = section.lastNearFrame;
-            expired = TerrainGrassCandidate{distance, entryIndex, patchIndex, index, false};
+            expired = TerrainGrassCandidate{distance, entryIndex, patchIndex, index, true, false};
         }
     }
 
@@ -587,7 +595,7 @@ void TerrainGrassSystem::State::StartShare(World& world, Span<const TerrainGrass
                 // 뒤의 후보는 해 보지 못했지만 막은 까닭이 같다.
                 for (usize rest = index; rest < share.Size(); ++rest) {
                     TerrainGrassSection& section = sectionOf(share[rest]);
-                    section.error = section.job == 0 ? started.Error() : section.error;
+                    section.startError = section.job == 0 ? started.Error() : section.startError;
                 }
             }
 

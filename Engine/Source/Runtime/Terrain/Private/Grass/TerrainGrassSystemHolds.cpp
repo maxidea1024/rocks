@@ -88,8 +88,10 @@ void TerrainGrassSystem::State::JudgeSection(World& world, const RenderSceneSubs
     }
 
     out.Note(section.error);
+    out.Note(section.startError);
     if (!section.WasPlaced()) {
-        out.isWaiting = out.isWaiting || section.error == ErrorCode::None;
+        out.isWaiting = out.isWaiting ||
+                        (section.error == ErrorCode::None && section.startError == ErrorCode::None);
         return;
     }
 

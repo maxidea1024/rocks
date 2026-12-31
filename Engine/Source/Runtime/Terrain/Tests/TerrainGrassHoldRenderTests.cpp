@@ -30,6 +30,11 @@ struct HoldScene {
           fixture(WorldKind::Game, true, true, &settings.Context(), &renderScene) {
     }
 
+    ~HoldScene() {
+        // 마지막 packet이 World가 할당한 것을 나눠 가지므로 World보다 먼저 버린다.
+        (void)rig.arena.Reset();
+    }
+
     bool Start() noexcept {
         config::ConfigContext& context = settings.Context();
         if (!RegisterWorldIntegrationSettings(context) ||

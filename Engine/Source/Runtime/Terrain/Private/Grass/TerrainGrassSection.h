@@ -22,8 +22,11 @@ struct TerrainGrassSection {
     uint64 job = 0;
     uint64 jobRevision = 0;
     uint64 jobBoxes = 0;
-    // 마지막 시도가 실패한 까닭이다. 성공하면 None이 된다.
+    // 마지막으로 놓다가 실패한 까닭이다. 성공하면 None이 된다.
     ErrorCode error = ErrorCode::None;
+    // 이번 Tick에 작업을 시작하지 못한 까닭이다. Tick마다 새로 정한다: 다시 시작할 수 있게 되면
+    // 차례를 기다리는 구역도 오류가 아니다.
+    ErrorCode startError = ErrorCode::None;
     // 마지막으로 유지 거리 안에 있던 때다.
     double lastNearTime = 0.0;
     uint64 lastNearFrame = 0;
