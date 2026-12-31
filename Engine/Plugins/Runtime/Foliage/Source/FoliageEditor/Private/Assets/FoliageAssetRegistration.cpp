@@ -6,6 +6,7 @@
 
 #include "../FoliageEditorLog.h"
 #include "../Mode/FoliageNotification.h"
+#include "FoliageTypeThumbnail.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
@@ -82,6 +83,7 @@ Result<void> FoliageAssetRegistration::Register(const Shell& shell,
     notifications_ = &shell.notifications;
     auto registered = RegisterKinds(lease);
     registered = registered ? RegisterMenu(lease) : Move(registered);
+    registered = registered ? RegisterThumbnails(shell.extensions, lease) : Move(registered);
     if (!registered) {
         Release();
     }
@@ -91,6 +93,7 @@ Result<void> FoliageAssetRegistration::Register(const Shell& shell,
 
 void FoliageAssetRegistration::Release() noexcept {
     naming_.Reset();
+    thumbnails_.Reset();
     menuOwner_.Reset();
     for (usize index = 0; index < Span<const FoliageKindLook>(KindLooks).Size(); ++index) {
         creationTokens_[index].Reset();
@@ -154,6 +157,25 @@ Result<void> FoliageAssetRegistration::RegisterMenu(const ModuleLease& lease) no
                                       .insert = {.position = editor::MenuInsertPosition::Last}},
                                      {.menu = editor::MenuDynamicFill::CreateRaw(
                                           this, &FoliageAssetRegistration::FillMeshMenu)});
+}
+
+Result<void> FoliageAssetRegistration::RegisterThumbnails(editor::ShellExtensions& extensions,
+                                                          const ModuleLease& lease) noexcept {
+    const TypeId types[] = {FoliageTypeClassOf(FoliageTypeKind::StaticMesh),
+                            FoliageTypeClassOf(FoliageTypeKind::Actor)};
+    auto registered = extensions.RegisterAssetThumbnail(
+        types, {.make = editor::AssetThumbnailMaker::CreateLambda(
+                    [](const editor::AssetThumbnailArgs& args) noexcept {
+                        return MakeFoliageTypeThumbnail(args);
+                    }),
+                .version = FoliageTypeThumbnailVersion,
+                .lease = lease});
+    if (!registered) {
+        return Result<void>::Failure(registered.Error());
+    }
+
+    thumbnails_ = Move(registered.Value());
+    return Result<void>::Success();
 }
 
 Result<void>

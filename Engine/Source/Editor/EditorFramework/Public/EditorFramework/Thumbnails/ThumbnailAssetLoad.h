@@ -18,7 +18,7 @@ namespace rocks::editor {
 //   ... manager.With(load_.Lease(), [&](ObjectHandle object) noexcept { ... }) ...
 //
 // 스레드: AssetManager의 스레드(UI 스레드) 전용이다.
-class ThumbnailAssetLoad {
+class ROCKS_EDITORFRAMEWORK_API ThumbnailAssetLoad {
 public:
     ThumbnailAssetLoad() noexcept = default;
     ThumbnailAssetLoad(const ThumbnailAssetLoad&) = delete;

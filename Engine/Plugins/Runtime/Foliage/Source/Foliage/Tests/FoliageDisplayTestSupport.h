@@ -71,6 +71,12 @@ public:
 
     template <class Fill>
     bool AddType(uint64 id, Fill&& fill) noexcept {
+        return AddMeshType(id, mesh_, fill);
+    }
+
+    // mesh를 놓는 타입을 더한다. null이면 메시가 없는 타입이다.
+    template <class Fill>
+    bool AddMeshType(uint64 id, ObjectHandle mesh, Fill&& fill) noexcept {
         ObjectRegistry& registry = *env.source;
         auto package = NewPackage(registry, registry.OwnerAccess(), asset_test::FixedId(id),
                                   PackageKind::Cooked);
@@ -83,8 +89,7 @@ public:
         const bool isFilled = asset_test::WithBorrow<FoliageTypeStaticMesh>(
             registry, type, [&](FoliageTypeStaticMesh& value) noexcept {
                 fill(value);
-                return registry.SetReference(registry.OwnerAccess(), type, value.mesh, mesh_)
-                    .IsOk();
+                return registry.SetReference(registry.OwnerAccess(), type, value.mesh, mesh).IsOk();
             });
         return isFilled && cooked.Add(Move(package.Value()), id);
     }

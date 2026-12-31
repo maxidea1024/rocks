@@ -59,10 +59,20 @@ Result<void> CopyFoliageReference(const FoliageTypeOrigin& origin, ObjectHandle 
 }
 
 Result<void> AddFoliageMaterial(const FoliageTypeOrigin& origin, ObjectHandle material,
-                                FoliageMeshPiece& piece) noexcept {
-    auto added = piece.overrideMaterials.TryEmplaceBack(FoliageAllocator());
+                                FoliageMeshLook& look) noexcept {
+    auto added = look.overrideMaterials.TryEmplaceBack(FoliageAllocator());
     return added ? CopyFoliageReference(origin, material, *added.Value())
                  : Result<void>::Failure(added.Error());
+}
+
+Result<void> CopyFoliageLook(const FoliageTypeOrigin& origin, const FoliageTypeStaticMesh& type,
+                             FoliageMeshLook& look) noexcept {
+    auto copied = CopyFoliageReference(origin, type.mesh.Handle(), look.mesh);
+    for (usize slot = 0; copied && slot < type.overrideMaterials.Size(); ++slot) {
+        copied = AddFoliageMaterial(origin, type.overrideMaterials[slot], look);
+    }
+
+    return copied;
 }
 
 bool CheckFoliageType(const FoliageType& type, FoliageTypeReadFailure& failure) noexcept {
@@ -83,6 +93,44 @@ int32 ScaleFoliageDistance(int32 distance, bool isScaled, float scale) noexcept 
 }
 
 } // namespace
+
+Result<FoliageMeshLook> FoliageMeshLook::Read(AssetManager& assets,
+                                              const AssetLease& lease) noexcept {
+    using Out = Result<FoliageMeshLook>;
+    FoliageMeshLook look;
+    Result<void> copied = Result<void>::Success();
+    auto opened = assets.With(lease, [&](ObjectHandle object) noexcept {
+        ObjectRegistry& registry = assets.Registry();
+        const ObjectAccessContext& access = registry.OwnerAccess();
+        auto type = registry.Resolve<FoliageTypeStaticMesh>(access, object);
+        auto borrowed =
+            type ? type.Value().Get() : Result<FoliageTypeStaticMesh*>::Failure(type.Error());
+        copied = borrowed ? CopyFoliageLook({registry, access, &assets}, *borrowed.Value(), look)
+                          : Result<void>::Failure(borrowed.Error());
+    });
+    copied = opened ? Move(copied) : Move(opened);
+    return copied ? Out::Success(Move(look)) : Out::Failure(copied.Error());
+}
+
+Result<void> FoliageMeshLook::ApplyTo(StaticMeshComponent& component) const noexcept {
+    if (auto set = component.SetStaticMesh(mesh); !set) {
+        return set;
+    }
+
+    for (usize slot = 0; slot < overrideMaterials.Size(); ++slot) {
+        // 빈 칸은 메시의 재질을 쓴다.
+        if (overrideMaterials[slot].asset.IsNull()) {
+            continue;
+        }
+
+        if (auto set = component.SetMaterial(static_cast<int32>(slot), overrideMaterials[slot]);
+            !set) {
+            return set;
+        }
+    }
+
+    return Result<void>::Success();
+}
 
 SharedPtr<FoliageTypeValues> FoliageTypeValues::TryRead(const ComponentAssetReady& ready,
                                                         FoliageTypeReadFailure& failure) noexcept {
@@ -217,11 +265,7 @@ Result<void> FoliageTypeValues::CopyPieces(const FoliageTypeOrigin& origin,
     }
 
     FoliageMeshPiece& piece = *added.Value();
-    auto copied = CopyFoliageReference(origin, type.mesh.Handle(), piece.mesh);
-    for (usize slot = 0; copied && slot < type.overrideMaterials.Size(); ++slot) {
-        copied = AddFoliageMaterial(origin, type.overrideMaterials[slot], piece);
-    }
-
+    auto copied = CopyFoliageLook(origin, type, piece);
     return copied ? piece.transforms.TryPushBack(Transform{}) : Move(copied);
 }
 
@@ -337,7 +381,6 @@ int32 FoliageTypeValues::ScaledEndCullDistance(float scale) const noexcept {
 Result<void> FoliageTypeValues::Apply(FoliageInstancedStaticMeshComponent& component, usize index,
                                       bool hasCollision, float cullDistanceScale) const noexcept {
     const FoliageMeshPiece& piece = pieces[index];
-    const Array<SoftObjectRef<MaterialBase>>& overrideMaterials = piece.overrideMaterials;
     component.SetMobility(mobility);
     // 식생 모드가 필요한 동안만 집히게 한다(FoliageWorldSubsystem::SetPickable). 내비게이션은
     // 인스턴스마다의 갱신이 들어온 뒤에 켠다.
@@ -349,20 +392,8 @@ Result<void> FoliageTypeValues::Apply(FoliageInstancedStaticMeshComponent& compo
         return set;
     }
 
-    if (auto set = component.SetStaticMesh(piece.mesh); !set) {
+    if (auto set = piece.ApplyTo(component); !set) {
         return set;
-    }
-
-    for (usize slot = 0; slot < overrideMaterials.Size(); ++slot) {
-        // 빈 칸은 메시의 재질을 쓴다.
-        if (overrideMaterials[slot].asset.IsNull()) {
-            continue;
-        }
-
-        if (auto set = component.SetMaterial(static_cast<int32>(slot), overrideMaterials[slot]);
-            !set) {
-            return set;
-        }
     }
 
     component.SetCullDistances(ScaledStartCullDistance(cullDistanceScale),

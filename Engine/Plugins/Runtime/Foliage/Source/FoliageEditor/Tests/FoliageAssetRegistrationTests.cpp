@@ -290,8 +290,8 @@ bool ReadMeshFile(AssetEnv& env, Array<uint8>& bytes) noexcept {
 
 } // namespace
 
-// 종류 둘이 이름과 아이콘과 범주와 처음 이름을 갖고, 정적 메시의 메뉴에 묶음이 있다. 놓으면 남지
-// 않고 다시 등록할 수 있다.
+// 종류 둘이 이름과 아이콘과 범주와 처음 이름과 썸네일을 갖고, 정적 메시의 메뉴에 묶음이 있다.
+// 놓으면 남지 않고 다시 등록할 수 있다.
 TEST(FoliageEditor_AssetKindsRegisterAndRelease) {
     AssetEnv env;
     REQUIRE(env.Ready() && foliage_mode_support::RegisterFoliageModeTypes(env.modules));
@@ -319,12 +319,14 @@ TEST(FoliageEditor_AssetKindsRegisterAndRelease) {
         const editor::AssetCreationDesc& creation = scene.kinds.Creations()[index].desc;
         CHECK(creation.type == each.type && creation.displayName.SourcePattern() == each.name);
         CHECK(creation.defaultName == each.defaultName && creation.categories == category);
+        CHECK(scene.extensions.FindAssetThumbnail(each.type) != nullptr);
     }
 
     CHECK(scene.HasMeshSection());
     scene.registration.Release();
     scene.registration.Release();
     CHECK(scene.kinds.Count() == 1 && scene.kinds.Creations().IsEmpty() && !scene.HasMeshSection());
+    CHECK(scene.extensions.FindAssetThumbnail(expected[0].type) == nullptr);
     CHECK(scene.Register() && scene.kinds.Count() == 3 && scene.HasMeshSection());
 }
 

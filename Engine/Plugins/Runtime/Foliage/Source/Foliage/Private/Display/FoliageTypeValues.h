@@ -7,9 +7,8 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/String.h>
 #include <EngineAssets/ComponentAssetLoader.h>
+#include <Foliage/Display/FoliageMeshLook.h>
 #include <Foliage/FoliageAllocator.h>
-#include <Material/MaterialBase.h>
-#include <Mesh/StaticMesh/StaticMesh.h>
 #include <Object/SoftObjectRef.h>
 #include <World/Lights/LightingChannels.h>
 #include <World/Primitives/PrimitiveTypes.h>
@@ -42,9 +41,7 @@ struct FoliageTypeOrigin {
 };
 
 // 식생마다 놓는 메시 하나다. 정적 메시 타입은 하나이고 변환도 하나(항등)다.
-struct FoliageMeshPiece {
-    SoftObjectRef<StaticMesh> mesh{FoliageAllocator()};
-    Array<SoftObjectRef<MaterialBase>> overrideMaterials{FoliageAllocator()};
+struct FoliageMeshPiece : FoliageMeshLook {
     // 식생의 원점에 대한 변환이다. 비어 있지 않다.
     Array<Transform> transforms{FoliageAllocator()};
     // transforms에 항등이 아닌 것이 있을 수 있다. 정적 메시 타입은 늘 false다.

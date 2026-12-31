@@ -11,6 +11,7 @@
 #include <EditorFramework/Menus/MenuOwnerToken.h>
 #include <EditorFramework/Shell/AssetBrowsingToken.h>
 #include <EditorFramework/Shell/AssetKindToken.h>
+#include <EditorFramework/Shell/ShellExtensionToken.h>
 
 namespace rocks {
 
@@ -33,8 +34,8 @@ class MenuBuilder;
 
 } // namespace ui
 
-// 식생 타입 두 종류를 Asset Browser에 등록한다(Docs/Design/Foliage 11.12절 FL3a7a): 종류의 이름과
-// 아이콘, 새로 만들기, 정적 메시의 메뉴에서 만들기.
+// 식생 타입 두 종류를 Asset Browser에 등록한다(Docs/Design/Foliage 11.12절): 종류의 이름과
+// 아이콘, 새로 만들기, 정적 메시의 메뉴에서 만들기, 썸네일.
 //
 // 사용 예(모듈 Startup과 Shutdown):
 //   ROCKS_RETURN_IF_ERROR(assets_.Register({.kinds = shell->AssetKinds(), ...}, context.Lease()));
@@ -48,7 +49,7 @@ public:
     struct Shell {
         editor::AssetKindRegistry& kinds;
         editor::MenuRegistry& menus;
-        const editor::ShellExtensions& extensions;
+        editor::ShellExtensions& extensions;
         editor::EditorNotifications& notifications;
     };
 
@@ -61,7 +62,8 @@ public:
     FoliageAssetRegistration(const FoliageAssetRegistration&) = delete;
     FoliageAssetRegistration& operator=(const FoliageAssetRegistration&) = delete;
 
-    // 오류: 두 번 AlreadyExists, 종류나 메뉴를 등록하지 못함. 실패하면 아무것도 남지 않는다.
+    // 오류: 두 번 AlreadyExists, 종류나 메뉴나 썸네일을 등록하지 못함. 실패하면 아무것도 남지
+    // 않는다.
     Result<void> Register(const Shell& shell, const ModuleLease& lease) noexcept;
     // 이름을 짓는 중이던 요청도 끝낸다. 두 번 불러도 된다.
     void Release() noexcept;
@@ -74,6 +76,8 @@ public:
 private:
     Result<void> RegisterKinds(const ModuleLease& lease) noexcept;
     Result<void> RegisterMenu(const ModuleLease& lease) noexcept;
+    Result<void> RegisterThumbnails(editor::ShellExtensions& extensions,
+                                    const ModuleLease& lease) noexcept;
     Result<void> FillMeshMenu(ui::MenuBuilder& menu,
                               const editor::MenuFillContext& context) noexcept;
     Result<void> BeginNaming(const AssetId& mesh, StringView folder, StringView name,
@@ -91,6 +95,7 @@ private:
     editor::AssetKindToken kindTokens_[2];
     editor::AssetKindToken creationTokens_[2];
     editor::MenuOwnerToken menuOwner_;
+    editor::ShellExtensionToken thumbnails_;
     // 메시 하나에서 만들 때 이름을 기다리는 요청이다.
     editor::AssetBrowsingToken naming_;
 };

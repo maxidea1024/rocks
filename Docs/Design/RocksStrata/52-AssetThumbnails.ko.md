@@ -155,7 +155,7 @@ AssetThumbnailService (EditorFramework, 셸이 하나 가짐)
 - 스켈레톤은 기본 자세로 세우고 뼈를 겹쳐 그린다. 뼈는 부모 관절에서 자기 관절까지의 선(2픽셀)과 관절 점(5픽셀)이고 메시에 가려지지 않는다. 색은 UE 스켈레톤의 종류 색(105, 181, 205)이다. 가상 뼈는 그리지 않는다.
 - 애니메이션은 길이의 가운데 자세다. 무대의 World는 Tick하지 않으므로 일감이 `SetPosition` 뒤에 `RefreshBoneTransforms`(morph 가중치 포함)·`RefreshSkinning`을 부른다. 클립을 읽지 못하면 실패다(STD346).
 
-**15. Prefab.** `EditorThumbnails`가 등록한다. 무대에 한 벌을 놓고 메시와 같은 카메라로 찍는다.
+**15. Prefab.** `EditorThumbnails`가 등록한다. 무대에 한 벌을 놓고 메시와 같은 카메라로 찍는다. 메시를 모으고 카메라를 맞추는 일은 `EditorViewport`의 `ThumbnailActors`가 한다. Actor를 놓아 찍는 다른 종류(식생 타입 — [Foliage 11.12절](../Foliage/11-Fl3Details.ko.md))도 그것을 쓴다.
 - 보이고 게임에서 숨지 않는 정적 메시·스킨 메시의 경계를 합쳐 화면에 채운다. 무대는 게임 World가 아니므로, 게임에서 숨는 컴포넌트(숨긴 Actor 포함)는 일감이 보이지 않게 바꾼다.
 - 그런 메시가 하나도 없거나 모두 로드하지 못했으면 그림이 없는 에셋이다(`Unsupported`).
 - 스킨 메시는 저장된 재생 위치의 자세다. leader를 따르는 관계는 저장하지 않으므로 메시마다 따로 세운다.
@@ -227,3 +227,4 @@ AssetThumbnailService (EditorFramework, 셸이 하나 가짐)
 | 15 | 2026-12-26 | 파생 에셋의 키(2). 지형의 칠 layer 썸네일이 쓴다(Terrain 8.10.5절). 용어 "열쇠"를 "키"로 바꿈 |
 | 16 | 2026-12-28 | 물리 재질 마스크(17 — PhysicsModule PH15f) |
 | 17 | 2026-12-29 | 텍스처의 큰 mip을 기다리는 규칙(4 — TextureStreaming 5.7.7절) |
+| 18 | 2027-01-01 | Prefab 썸네일의 공통부 둘을 공개함(15): `ThumbnailActors`(`EditorViewport`), `ThumbnailAssetLoad`(`EditorFramework`). 식생 타입의 썸네일이 쓴다 |

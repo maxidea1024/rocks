@@ -1,4 +1,4 @@
-#include "ThumbnailAssetLoad.h"
+#include <EditorFramework/Thumbnails/ThumbnailAssetLoad.h>
 
 #include <Core/Move.h>
 
