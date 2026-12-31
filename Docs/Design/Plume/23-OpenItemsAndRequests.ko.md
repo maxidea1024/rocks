@@ -8,7 +8,8 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 |---|---|
 | PUR1 | **닫힘** — ComponentCatalog 개정 11(d2aaf80ed): 8.4·8.5·8.7절, 9장 Niagara 행 |
 | PUR2 | **닫힘** — MaterialSystem 개정 127(d7c8dfc7b): 10.8절 값 모두 6.9절에 있음, 사용 대상 셋(8.4절). 받은 수정 요청 둘(쿠킹 태그 `VertexInputType`, 편집기 자동 켜기 대신 진단·명령 — MD6)은 10.8절에 반영 |
-| PUR3·PUR4·PUR5·PUR11·PUR12 | PU6·PU7e·PU9 직전에 렌더링 세션에 보냄 |
+| PUR3·PUR4·PUR5 | PU6·PU7e 직전에 렌더링 세션에 보냄 |
+| PUR11·PUR12·PUR26–PUR29 | PU9 계획(8.25절, 개정 220)과 함께 렌더링 세션에 보냄(2027-01-01) |
 | PUR16 | PU7e 설계 때 렌더링 세션에 보냄(2026-12-31) — 접수, VS7 뒤 스펙(입자 프레임 광원 Span, light grid·반투명 볼륨, 상한 통계). 행 가시성에 묶는 줄 덧붙임. PU7e6이 기다림 |
 | PUR17 | 렌더링 세션이 받음(2026-12-30) — TS5 구현이 계약을 지키고 시험으로 덮는다. TS5 착수 전이라 TS5 커밋 때 닫는다 |
 | PUR18·PUR19 | PU8g5a 구현과 같은 커밋에서 Plume이 문서 줄을 더하고 물리 세션·엔진 런타임 계획 세션에 알림 |
@@ -36,7 +37,7 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUR8 | Animation | 클립 알림 틀에 효과 알림 두 종류(한 번·구간) 등록 | PU15 |
 | PUR9 | 컷신(SequencePlayer·`EditorSequence`) | 효과 트랙(시스템 생성 구간·User 매개변수 트랙 — UE `NI/Public/MovieScene/`)·기록 트랙. 재생은 `DesiredAge` seek, 굽기는 13장. 트랙 모델은 18.3절 효과 타임라인과 공유(PUD27) | 후속 |
 | PUR10 | TraceSystem·개발 연결 | `Plume` 채널, 원격 디버거 명령 채널(대상 장치 효과 목록·캡처 요청·속성 테이블 응답) | PU22 |
-| PUR11 | ShaderSystem | Plume compute 셰이더 종류(시뮬레이션·정렬 키·간접 인자·격자 단계)와 퍼뮤테이션 축, 원문 직접 생성 셰이더의 캐시 키 규칙 | PU9 |
+| PUR11 | ShaderSystem | 머티리얼이 아닌 모듈이 생성한 compute 원문을 셰이더 집합으로 컴파일·쿠킹하는 길(원문·엔트리·퍼뮤테이션 축·layout 서명이 집합 id를 정함), Plume compute 셰이더 종류(시뮬레이션·정렬 키·간접 인자·격자 단계) — 8.25.3절 | PU9b |
 | PUR12 | Renderer(장면 흐름) | GPU 시뮬레이션 지점 셋(view 준비 전·뒤·불투명 뒤, 8.11절) hook과 깊이·GBuffer·장면 색 읽기 허용, 반투명 지연(1프레임) 계약 | PU9 |
 | PUR13 | ShaderSystem(또는 MaterialSystem) | 셰이더 산술 의미 공용 테이블 `ShaderMathSemantics`(정밀도·NaN·정수 나눗셈 0·초월 함수 허용 오차)의 소유 문서 정하기. 머티리얼·Plume HLSL 백엔드·PlumeVm이 같이 따른다(6.7절) | PU4 |
 | PUR14 | RocksStrata 9장(9.3절 묶음 F 테이블) | 편집기 줄 `EditorPlume` 추가: 선행 `GraphView`·NodeGraph NG7·미리보기 viewport(ST9b)·`EditorCurve`, 이 문서 PU16–PU23 | PU16 |
@@ -50,6 +51,10 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUR22 | Renderer | 인스턴스 "가림 판정 제외"·"늘 가림 판정" 플래그(UE `CanBeOccluded`, NC:537–548), Particles 행 경계 갱신이 그림자 캐시를 매번 무효로 만드는지 확인(UE `bHasDeformableMesh = false`, NC:282), 반투명 정렬 판단 blend 집합을 UE(Translucent·AlphaComposite·AlphaHoldout)와 맞춤(10.18.4·10.18.5절) | PU6e |
 | PUR23 | Terrain·MaterialCook(지형 세션·Materials 세션) | 지형 변형 함수(`DescribeTerrainVariant`·`LinkTerrainVariant`·`UseOnlyVertexInput`·`SyncTerrainVariant`) 가운데 지형과 무관한 부분을 MaterialCook 공개 `MaterialDerivedInstance.h`로 옮김(이동 커밋, 동작 같음, 지형 전용 EmptyWeightmap 의존은 남김 — 10.19.5절) | PU6d3 |
 | PUR25 | Renderer 23.7절(RS0b4b 렌더 장면) | 입자 행 자원을 렌더러별 묶음으로: `SetParticleResources(primitive, groups)` — 묶음마다 머티리얼·텍스처·메시 LOD 키(`ParticleMeshKey{asset, lod, lease}` — 캐시가 첫 사용 때 lease를 복제해 메시 행과 같은 캐시 항목, 연결이 World 에셋 매니저를 쓰지 않으면 null 판으로 에셋 id를 스스로 요청), 묶음 단위 바꾸기(새 묶음이 다 준비될 때까지 옛 묶음), 묶음·칸 묻기(`ParticleGroupOf`·`ParticleMeshOf` — 렌더 id·섹션 slot·섹션 그림자). 평평한 지금 API(PUR21)를 바꿈(10.21.3절 — Plume이 구현하고 줄을 더함) | PU7e2 |
+| PUR26 | EngineShaders A21·Renderer | 공용 GPU 정렬(key·value 32 bit, 간접 수)과 prefix sum(A21 `RadixSort`·`GlobalPrefixSum`) — 8.25.3절 | PU9d |
+| PUR27 | RenderBase·Renderer | 비동기 버퍼 readback(n프레임 지연 링, 시뮬레이션 dispatch는 기다리지 않음) — 8.25.3절 | PU9e |
+| PUR28 | Renderer 53.13절(FU13 후속) | 입자 그리기의 GPU 버퍼 입력 갈래와 간접 draw 인자 버퍼 — 8.25.3절 | PU9f |
+| PUR29 | RenderGraph·Renderer | 외부 모듈이 프레임을 넘어 쥐는 GPU 버퍼의 export·import 규칙과 수명, 원자 연산 대상 raw 버퍼(GLES SSBO) — 8.25.3절 | PU9c |
 | PUR24 | Renderer(렌더링 세션) | 입자 CPU 정렬 결과 관찰: 켜면 프레임마다 view별로 입자 묶음(행 component·묶음 차례로 가림)의 정렬 결과(그린 입자 인덱스 차례)와 정렬했는지를 시험·도구가 받는다. 꺼져 있으면 복사·할당이 없다. Sandbox 레벨 검사가 같은 단계의 덤프를 두 번 실행에서 byte로 비교한다(10.20.4절 PUD453) | PU6e3 |
 
 ## 23.2 열린 항목

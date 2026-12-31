@@ -302,3 +302,4 @@
 - [24.190 PU7e4b Mesh 렌더러 상태·메시 목록 풀이·자원 묶음](24-Revisions/24.190-Pu7e4bMeshResources.ko.md)
 - [24.191 PU7e5a Ribbon·Mesh 사용 대상 태그·Ribbon static bool·정적 값 새로 고침 확장](24-Revisions/24.191-Pu7e5aRibbonMeshContract.ko.md)
 - [24.192 PU7e5b Mesh static bool 머티리얼](24-Revisions/24.192-Pu7e5bMeshStaticSwitch.ko.md)
+- [24.193 PU9 GPU 시뮬레이션 계획](24-Revisions/24.193-Pu9Plan.ko.md)

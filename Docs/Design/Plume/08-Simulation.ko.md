@@ -102,6 +102,8 @@ UE는 월드 관리자가 tick 그룹마다 tick 함수를 걸고, 컴포넌트 
 
 ## 8.11 GPU 시뮬레이션
 
+PU9 단계 나눔·렌더 요청·HLSL 백엔드 모양은 [8.25절](08-Simulation/08.25-Pu9GpuPlan.ko.md)에 있다.
+
 | 요소 | 내용 | UE 대응 |
 |---|---|---|
 | 실행기 | 장면마다 `PlumeGpuSimulator`. Renderer frame graph의 정해진 지점 셋(view 준비 전·view 준비 뒤·불투명 렌더 뒤)에 pass를 넣는다. 이미터마다 "데이터 준비 단계"를 정한다 | `FNiagaraGpuComputeDispatch`, `ENiagaraGpuComputeTickStage` |
@@ -143,3 +145,4 @@ GPU 경로는 Renderer의 compute·간접 dispatch·async compute 규칙을 따�
 - [8.22 World 연결·`EffectComponent`(PU5h)](08-Simulation/08.22-Pu5hWorldAndComponent.ko.md)
 - [8.23 실효 phase 다시 계산·solo·시간·경계 API(PU5h3c)](08-Simulation/08.23-Pu5h3cPhaseSoloTime.ko.md)
 - [8.24 효과 생성 함수·효과 Actor·카탈로그(PU5h4)](08-Simulation/08.24-Pu5h4SpawnFunctions.ko.md)
+- [8.25 GPU 시뮬레이션 계획(PU9)](08-Simulation/08.25-Pu9GpuPlan.ko.md)
