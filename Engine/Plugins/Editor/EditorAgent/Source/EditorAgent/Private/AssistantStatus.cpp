@@ -67,21 +67,29 @@ Result<void> AssistantStatus::AddEntry() noexcept {
         .icon = assistant_icons::Assistant,
         .toolTip = Loc("EditorAgent.Status.ToolTip", "Open or close the Assistant"),
         .describe = Delegate<Text()>::CreateLambda([this]() noexcept { return Describe(state_); })};
-    if (state_ != State::Idle) {
-        action.overlayIcon =
-            state_ == State::Works ? assistant_icons::BadgeWorking : assistant_icons::Badge;
-        action.overlayColor = state_ == State::Asks ? AssistantStyle::Slot(ui::ThemeSlot::Warning)
-                              : state_ == State::Works
-                                  ? ui::ColorRef{ui::ColorSource::Foreground}
-                                  : AssistantStyle::Slot(ui::ThemeSlot::Primary);
-    }
-
     return args_.menus.AddEntry(owner_, ShellStatusBarToolBarName, StatusSection,
                                 {.kind = MenuEntryKind::Action,
                                  .name = AssistantPanelId,
                                  .label = AssistantPanelName,
                                  .action = Move(action),
-                                 .showLabel = true});
+                                 .showLabel = true,
+                                 .liveOverlay = Delegate<ui::ToolBarOverlay()>::CreateLambda(
+                                     [this]() noexcept { return BadgeOf(state_); })});
+}
+
+ui::ToolBarOverlay AssistantStatus::BadgeOf(State state) noexcept {
+    switch (state) {
+    case State::Asks:
+        return {assistant_icons::Badge, AssistantStyle::Slot(ui::ThemeSlot::Warning)};
+    case State::Works:
+        return {.icon = assistant_icons::BadgeWorking};
+    case State::Unseen:
+        return {assistant_icons::Badge, AssistantStyle::Slot(ui::ThemeSlot::Primary)};
+    case State::Idle:
+        break;
+    }
+
+    return {};
 }
 
 Text AssistantStatus::Describe(State state) noexcept {
@@ -148,16 +156,8 @@ void AssistantStatus::Update() noexcept {
         }
     }
 
-    if (state == state_) {
-        return;
-    }
-
+    // 단추의 배지와 툴팁이 프레임마다 읽는다.
     state_ = state;
-    // 실패하면 앞의 단추가 남는다. 툴팁은 그래도 지금 상태를 말한다.
-    if (auto added = AddEntry(); !added) {
-        Log::Warning(LogEditorAgent, "The Assistant button could not be updated ({Error})",
-                     ErrorCodeName(added.Error()));
-    }
 }
 
 void AssistantStatus::Notify(const AgentChatSession& chat, State state) noexcept {

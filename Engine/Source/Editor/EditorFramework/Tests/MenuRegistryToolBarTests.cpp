@@ -171,6 +171,42 @@ TEST(MenuRegistry_EntriesAreShownByContext) {
     CHECK(count(context) == 2);
 }
 
+// 상태에 묶인 배지는 등록부를 바꾸지 않고 따라온다. 소유자를 놓은 뒤에는 배지가 없다.
+TEST(MenuRegistry_BadgeChangesWithoutARebuild) {
+    constexpr StringView bar = "Test.BadgeBar";
+    SystemAllocator allocator;
+    MenuRegistry registry(allocator);
+    auto owner = registry.CreateOwner("Test");
+    REQUIRE(owner);
+    REQUIRE(registry.RegisterMenu(owner.Value(), bar, {.kind = MenuKind::ToolBar}));
+    ui::ToolBarOverlay badge;
+    REQUIRE(registry.AddEntry(
+        owner.Value(), bar, "Main",
+        {.kind = MenuEntryKind::Action,
+         .name = "Jobs",
+         .label = Text(Invariant("Jobs")),
+         .action = {.execute = Delegate<void()>::CreateLambda([]() noexcept {})},
+         .liveOverlay =
+             Delegate<ui::ToolBarOverlay()>::CreateLambda([&badge]() noexcept { return badge; })}));
+    auto shaper =
+        SharedPtr<shell_notification_test::NotificationTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    ui::ToolBarBuilder builder(allocator, SharedPtr<ui::TextShaper>(shaper.Value()), {},
+                               ui::ToolBarKind::Slim);
+    REQUIRE(registry.FillToolBar(bar, builder, MenuFillContext()));
+    auto made = builder.MakeToolBar();
+    REQUIRE(made && made.Value()->BlockCount() == 1);
+    const ui::ToolBarBlock* const block = made.Value()->BlockAt(0);
+    CHECK(block->ShownOverlay() == ui::ToolBarOverlay{});
+
+    const uint64 revision = registry.Revision();
+    badge.icon = ui::icons::Plus;
+    CHECK(block->ShownOverlay() == badge && registry.Revision() == revision);
+
+    owner.Value().Reset();
+    CHECK(block->ShownOverlay() == ui::ToolBarOverlay{});
+}
+
 // 꺼진 까닭은 툴팁을 열 때마다 묻는다. 소유자를 놓은 뒤에는 정해 둔 글만 보인다.
 TEST(MenuRegistry_RowsSayWhyTheyAreOff) {
     constexpr StringView menuName = "Test.OffMenu";

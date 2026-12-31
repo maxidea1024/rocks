@@ -153,7 +153,17 @@ private:
             return false;
         }
 
-        return CheckAssistantPanel(*service_, *panel, context);
+        // 대화의 상태가 바뀌어도 메뉴를 다시 등록하지 않는다. 등록하면 에디터의 모든 툴바가 다시
+        // 지어지고 열린 메뉴가 닫힌다.
+        const uint64 menus = shell_->Menus().Revision();
+        const bool passed = CheckAssistantPanel(*service_, *panel, context);
+        if (shell_->Menus().Revision() != menus) {
+            Log::Error(LogEditorAgent,
+                       "Shell self-test check failed: a chat does not change the editor menus");
+            return false;
+        }
+
+        return passed;
     }
 
     Result<void> RegisterMenu(ModuleStartContext& context) noexcept {

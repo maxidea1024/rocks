@@ -426,12 +426,14 @@ Result<void> ToolBar::RestyleWidgetCell(usize index) noexcept {
 
 void ToolBar::ApplyStyles(const UiHostServices& host) noexcept {
     Element::ApplyStyles(host);
-    if (!row_) {
-        return;
-    }
-
     // 배치 중에는 블록·메뉴·초점을 바꾸지 않는다 — 메뉴를 닫거나 블록을 떼면 지금 자식을 순회 중인
     // 조상(팝업 층을 든 Overlay)의 자식 배열이 바뀐다. 값만 적고 다음 프레임 시작에 다시 짓는다.
+    if (row_ && FindStyles(host)) {
+        ScheduleRestyle();
+    }
+}
+
+bool ToolBar::FindStyles(const UiHostServices& host) noexcept {
     bool changed = false;
     if (!explicitStyle_) {
         // 이름을 정한 툴바는 그 항목을, 없으면(Warning) 종류 항목을 따른다.
@@ -487,9 +489,7 @@ void ToolBar::ApplyStyles(const UiHostServices& host) noexcept {
         changed = true;
     }
 
-    if (changed) {
-        ScheduleRestyle();
-    }
+    return changed;
 }
 
 const ToolBarStyle& ToolBar::CellStyle(const BlockCell& cell) const noexcept {
@@ -533,6 +533,15 @@ void ToolBar::OnUiHostServicesChanged() noexcept {
     }
 
     Element::OnUiHostServicesChanged();
+    // 처음 붙은 툴바는 열린 메뉴도 초점도 없어 바로 다시 지을 수 있다. 미루면 셸이 툴바를 다시 지을
+    // 때마다 기본 모양이 한 프레임 보인다.
+    const UiHostServices* const host = FindUiHostServices();
+    if (row_ && host != nullptr && !foundStyles_) {
+        foundStyles_ = true;
+        if (FindStyles(*host)) {
+            RunRestyle();
+        }
+    }
 }
 
 void ToolBar::RunRestyle() noexcept {
@@ -689,6 +698,7 @@ Result<void> ToolBar::FillOverflowMenu(MenuBuilder& menu) const noexcept {
             }
 
             SharedPtr<ToolBarBlock> shared = block;
+            const ToolBarOverlay overlay = block->ShownOverlay();
             MenuAction action{
                 .execute = BlockExecute(shared),
                 .canExecute = Delegate<bool()>::CreateLambda([shared]() noexcept {
@@ -704,8 +714,8 @@ Result<void> ToolBar::FillOverflowMenu(MenuBuilder& menu) const noexcept {
                 .describe = Delegate<Text()>::CreateLambda([shared]() noexcept {
                     return shared->describe.IsBound() ? shared->describe.Execute() : Text();
                 }),
-                .overlayIcon = block->overlayIcon,
-                .overlayColor = block->overlayColor};
+                .overlayIcon = overlay.icon,
+                .overlayColor = overlay.color};
             // 메뉴는 열 때마다 지으므로 지금 글이면 된다.
             menu.AddEntry(block->ShownLabel(), Move(action));
             break;

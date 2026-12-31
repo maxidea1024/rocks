@@ -1331,6 +1331,84 @@ TEST(ToolElements_ToolBarFollowsNamedStyle) {
     CHECK(missing.Value()->Style() == *core->Find<ToolBarStyle>(SlimToolBarStyleName));
 }
 
+// 상태에 묶인 배지는 단추를 다시 짓지 않고 바뀌고, 빈 그림이면 사라진다. 이미 있던 고정 겹침은
+// 그대로다.
+TEST(ToolElements_ToolBarBadgeFollowsItsState) {
+    ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
+    Allocator& allocator = fixture.bench.allocator;
+    ToolBarOverlay badge;
+    ToolBarBuilder builder(allocator, fixture.bench.shaper, fixture.commands, ToolBarKind::Slim);
+    const auto action = []() noexcept {
+        return MenuAction{.execute = Delegate<void()>::CreateLambda([]() noexcept {})};
+    };
+    builder.SetNextBlockLiveOverlay(
+        Delegate<ToolBarOverlay()>::CreateLambda([&badge]() noexcept { return badge; }));
+    builder.AddButton(Invariant("Jobs"), icons::Recent, action());
+    builder.AddButton(Invariant("Plain"), icons::Plus, action());
+    auto toolbar = builder.MakeToolBar();
+    REQUIRE(toolbar && fixture.bench.Make(toolbar.Value()));
+    const auto frame = [&fixture]() noexcept {
+        fixture.bench.app.BeginFrame();
+        return static_cast<bool>(
+            fixture.bench.app.UpdatePaintCache(Geometry::Root({600.0f, 200.0f}, {}), 1));
+    };
+    Element* const button = toolbar.Value()->BlockElement(0);
+    const Frame* const icon = FindToolBarIcon(*button);
+    REQUIRE(icon != nullptr && icon->ChildCount() == 1);
+    const Element* const overlay = icon->ChildAt(0);
+    REQUIRE(frame());
+    CHECK(overlay->GetVisibility() == Visibility::Collapsed);
+
+    badge = {.icon = icons::Plus, .color = ColorRef::FromTheme(ThemeSlot::Warning)};
+    REQUIRE(frame());
+    CHECK(overlay->GetVisibility() == Visibility::HitTestInvisible);
+    const auto* const shown = ElementCast<Frame>(overlay);
+    REQUIRE(shown != nullptr);
+    CHECK(ShownToolBarIcon(*shown) == icons::Plus);
+    REQUIRE(shown->GetStyleBrush().HasValue());
+    CHECK(shown->GetStyleBrush()->fill == ColorRef::FromTheme(ThemeSlot::Warning));
+    CHECK(toolbar.Value()->BlockAt(0)->ShownOverlay() == badge);
+
+    badge = {};
+    REQUIRE(frame());
+    CHECK(overlay->GetVisibility() == Visibility::Collapsed);
+    CHECK(toolbar.Value()->BlockElement(0) == button);
+    const Frame* const plain = FindToolBarIcon(*toolbar.Value()->BlockElement(1));
+    REQUIRE(plain != nullptr);
+    CHECK(plain->ChildCount() == 0);
+}
+
+// 앱에 붙는 순간 이름 스타일과 칸 스타일을 받는다. 첫 프레임에 기본 모양이 보이지 않는다.
+TEST(ToolElements_ToolBarTakesItsStyleBeforeTheFirstFrame) {
+    ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
+    Allocator& allocator = fixture.bench.allocator;
+    auto registry = CreateStandardStyleRegistry(allocator);
+    REQUIRE(registry);
+    fixture.bench.app.SetStyleRegistry(registry.Value());
+    REQUIRE(fixture.bench.app.SetAppStyle(CoreStyleName));
+    ToolBarBuilder builder(allocator, fixture.bench.shaper, fixture.commands, ToolBarKind::Slim);
+    builder.SetStyleName(StatusBarToolBarStyleName);
+    builder.AddCommand(SaveId, MenuCheckKind::None, icons::Plus);
+    builder.SetNextBlockStyle(ToolBarStyleName);
+    builder.AddCommand(UndoId, MenuCheckKind::None, icons::Recent);
+    auto toolbar = builder.MakeToolBar();
+    REQUIRE(toolbar);
+    CHECK(!(toolbar.Value()->Style() == DefaultStatusBarToolBarStyle()));
+    REQUIRE(fixture.bench.Make(toolbar.Value()));
+    CHECK(toolbar.Value()->Style() == DefaultStatusBarToolBarStyle());
+    CHECK(toolbar.Value()->BlockStyle(0) == DefaultStatusBarToolBarStyle());
+    CHECK(toolbar.Value()->BlockStyle(1) == DefaultToolBarStyle());
+
+    const Element* const first = toolbar.Value()->BlockElement(0);
+    fixture.bench.app.BeginFrame();
+    REQUIRE(fixture.bench.app.UpdatePaintCache(Geometry::Root({600.0f, 200.0f}, {}), 1));
+    fixture.bench.app.BeginFrame();
+    REQUIRE(fixture.bench.app.UpdatePaintCache(Geometry::Root({600.0f, 200.0f}, {}), 1));
+    CHECK(toolbar.Value()->BlockElement(0) == first);
+}
+
 // 글자가 있는 상태 표시줄 단추는 정해진 막대 높이에 다 들어가고, 글자와 아이콘이 막대의 세로
 // 가운데에 온다. 위아래 여백이 넘치면 글자가 아래로 처진다.
 TEST(ToolElements_StatusToolBarCentersItsLabels) {

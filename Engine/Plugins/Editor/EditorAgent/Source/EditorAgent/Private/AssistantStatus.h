@@ -9,6 +9,7 @@
 #include <Core/Text/String.h>
 #include <EditorFramework/Menus/MenuOwnerToken.h>
 #include <Localization/Text.h>
+#include <ToolElements/ToolBars/ToolBarOverlay.h>
 
 namespace rocks::editor {
 
@@ -50,7 +51,7 @@ public:
 
     // 단추를 단다. 한 번만 부른다.
     Result<void> Initialize(ModuleLease lease) noexcept;
-    // 대화들의 상태를 읽어 단추를 고치고, 창을 보고 있지 않으면 알린다. 프레임마다 부른다.
+    // 대화들의 상태를 읽어 단추의 배지를 고치고, 창을 보고 있지 않으면 알린다. 프레임마다 부른다.
     void Update() noexcept;
 
     State Shown() const noexcept {
@@ -69,6 +70,7 @@ private:
     bool Remember(StringView chat, State state) noexcept;
     Result<void> AddEntry() noexcept;
     static Text Describe(State state) noexcept;
+    static ui::ToolBarOverlay BadgeOf(State state) noexcept;
     void Notify(const AgentChatSession& chat, State state) noexcept;
     void OpenChat(StringView id) noexcept;
 
