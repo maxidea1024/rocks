@@ -44,6 +44,8 @@ constexpr rocks::StringView NoSplashArgument = "--no-splash";
 // -gpuvalidation, Sandbox --gpu-validation과 같은 이름).
 constexpr rocks::StringView GraphicsValidationArgument = "--graphics-validation";
 constexpr rocks::StringView GpuValidationArgument = "--gpu-validation";
+// 그래픽 카드 대신 CPU로 그린다(Docs/Design/RocksStrata 16.5절 1 — UE -warp).
+constexpr rocks::StringView WarpArgument = "--warp";
 // 자동 로드 파일을 보지 않고 홈 창으로 시작한다(43장 STD263 — UE -norecentproject).
 constexpr rocks::StringView NoRecentProjectArgument = "--no-recent-project";
 // 자동 로드를 건너뛰는 인자다: 시험·캡처·명령 모드가 사람의 "Load on Startup"에 따라 달라지지
@@ -571,6 +573,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     args.frameStats = HasArgument(arguments, FrameStatsArgument);
     args.graphicsValidation = HasArgument(arguments, GraphicsValidationArgument);
     args.gpuValidation = HasArgument(arguments, GpuValidationArgument);
+    args.softwareDevice = HasArgument(arguments, WarpArgument);
     if (!HasSelfTestValues(arguments)) {
         return rocks::editor::ShellInvalidArgumentsExitCode;
     }

@@ -2187,7 +2187,7 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
     auto created = CreateShellDevice(allocator, *args.modules, args.graphicsBackend,
                                      {.enableValidation = args.selfTest || args.graphicsValidation,
                                       .enableGpuValidation = args.gpuValidation,
-                                      .preferSoftware = headless});
+                                      .preferSoftware = headless || args.softwareDevice});
     if (!created) {
         return ExitCode(ShellExit::DeviceFailed);
     }
@@ -2200,6 +2200,13 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
                      "Graphics validation was requested but the {Backend} validation layer is not "
                      "available; graphics errors are not checked in this run",
                      StringView(graphics::BackendName(args.graphicsBackend)));
+    }
+
+    if (args.softwareDevice && !deviceInfo.software) {
+        Log::Warning(LogEditorFramework,
+                     "--warp was given but the {Backend} device does not support it; the graphics "
+                     "card is used",
+                     graphics::BackendName(args.graphicsBackend));
     }
 
     if (args.gpuValidation && !deviceInfo.gpuValidationEnabled) {

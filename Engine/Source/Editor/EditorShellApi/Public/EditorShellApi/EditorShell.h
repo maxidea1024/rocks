@@ -149,6 +149,9 @@ struct EditorShellArgs {
     // GPU 기반 검증이다(`--gpu-validation` — UE -gpuvalidation). 검증 계층도 켜진다. D3D12만 쓰고
     // 아주 느리다. self-test와 함께 줄 수 있다.
     bool gpuValidation = false;
+    // 그래픽 카드 대신 CPU로 그린다(`--warp` — UE -warp). D3D11과 D3D12만 쓴다. 카드를 다른 일이
+    // 쓰고 있거나 드라이버의 문제인지 가릴 때 쓴다. 느리다. self-test와 snapshot은 늘 이렇다.
+    bool softwareDevice = false;
     // 셸이 장치를 만들 그래픽 backend다. 호스트가 그 backend 모듈을 적재해 등록부
     // (graphics::GraphicsBackendRegistry — 모듈 로더 서비스)에 장치 생성 함수가 있다(16.12절).
     graphics::Backend graphicsBackend = graphics::Backend::D3D11;

@@ -53,7 +53,7 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 
 호스트 `Run` 순서다.
 
-1. 명령줄: `--self-test`·`--snapshot`·`--frame-stats`·`--no-splash`·`--graphics=<backend>`(16.12절)·`--graphics-validation`·`--gpu-validation`(개정 10 — UE `-d3ddebug`·`-gpuvalidation`: 장치를 검증 계층·GPU 기반 검증으로 만든다, 끝날 때 오류 수를 Error로 남긴다). `--self-test`와 `--snapshot`은 함께 쓰지 않는다(InvalidArguments). 호스트 `configure`는 `--self-test`·`--snapshot`이면 `suppressSystemErrorDialogs`를 켠다.
+1. 명령줄: `--self-test`·`--snapshot`·`--frame-stats`·`--no-splash`·`--graphics=<backend>`(16.12절)·`--graphics-validation`·`--gpu-validation`(개정 10 — UE `-d3ddebug`·`-gpuvalidation`: 장치를 검증 계층·GPU 기반 검증으로 만든다, 끝날 때 오류 수를 Error로 남긴다)·`--warp`(개정 13 — UE `-warp`: 그래픽 카드 대신 CPU로 그린다. D3D11·D3D12만이고 다른 backend면 경고하고 카드를 쓴다). `--self-test`와 `--snapshot`은 함께 쓰지 않는다(InvalidArguments). 호스트 `configure`는 `--self-test`·`--snapshot`이면 `suppressSystemErrorDialogs`를 켠다.
 2. 시작 화면: `FindEngineDirectory`로 엔진 폴더를 찾고 `DecideSplashVisibility`로 정해 `SplashKind::Strata`를 Show한다(self-test·snapshot은 띄우지 않는다).
 3. 셰이더 호스트 1단계: 엔진 셰이더 호스트를 서비스로 붙이고 `StartEngineGroup`(호스트 폐포의 엔진 모듈 — DevelopmentShaderProvider 포함).
 4. `Load("EditorFramework")`: 동적 폐포 중 호스트 폐포 밖 모듈(onRequest 행)이 이때 시작한다. 셰이더 타입을 등록하는 모듈은 여기서 등록한다(ST3a에는 없다 — 16.1절). 실패는 report를 Error로 남기고 종료 코드.
@@ -185,3 +185,4 @@ self-test는 창이 늘면서 한 번에 60분이 넘게 걸린다. 끝의 창 �
 | 10 | 16.5절 1·16.6절 STD300(사용자 보고 "자동 시험 끝에 빨강·초록 화면이 잠깐 보인다", 종료 때 사용 중 GPU 자원 해제): self-test가 창을 하나도 띄우지 않음, 그래픽 검증을 늘 켜고 오류가 있으면 실패, `--graphics-validation`·`--gpu-validation` |
 | 11 | 16.7절 CI: Editor 빌드와 self-test를 따로 된 job으로 나누고 셰이더 도구 셋을 받게 함(도구가 없어 self-test가 시작하지 못했다) |
 | 12 | self-test를 고르고 나누기(16.15절, 리뷰 반영: 둘에 기대는 검사, 폴더 잠금, 빈 값 오류): 검사마다 이름, `--self-test-only`·`--self-test-skip`·`--self-test-part`·`--self-test-list`·`--self-test-folder`, 기대는 검사, 빠진 검사 알림, 에셋 새로 고침 검사의 되풀이 없애기 |
+| 13 | 16.5절 1: `--warp`. 그래픽 카드를 다른 일이 쓰는 동안에도 에디터를 띄워 화면을 확인할 수 있어야 한다 |
