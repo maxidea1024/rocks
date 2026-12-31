@@ -66,8 +66,7 @@ jobs:
         run: ./Build/InstallLlvm.ps1
       # Setup wizard (Docs/Design/SetupWizard.ko.md): unit checks under both Windows shells (Setup.bat falls back to Windows PowerShell 5.1),
       # then the real check. The check reads the environment a new terminal gets, so Windows first writes the pinned LLVM (first on this job's
-      # PATH) to the front of the system PATH and ROCKS_CLANG_FORMAT and ROCKS_ISPC to the user environment; the runner is discarded after the job. The image
-      # has no Windows SDK 10.0.22621, so the FXC SDK item (shader tests only) is skipped.
+      # PATH) to the front of the system PATH and ROCKS_CLANG_FORMAT and ROCKS_ISPC to the user environment; the runner is discarded after the job.
       - name: Setup wizard self test and check
         if: matrix.suite == 'main'
         run: |
@@ -81,7 +80,7 @@ jobs:
             [Environment]::SetEnvironmentVariable('ROCKS_CLANG_FORMAT', $env:ROCKS_CLANG_FORMAT, 'User')
             [Environment]::SetEnvironmentVariable('ROCKS_ISPC', $env:ROCKS_ISPC, 'User')
             git config --global core.longpaths true
-            ./Build/Setup.ps1 -Check -Skip 'FXC SDK'
+            ./Build/Setup.ps1 -Check
             exit $LASTEXITCODE
           }
           sh ./Setup.sh --self-test
@@ -108,12 +107,12 @@ jobs:
             dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library $library
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-      # Shader tools: Rocks Strata compiles its shaders when it starts. The compile worker opens all three together, also when the only format
-      # is D3D12.
+      # Shader tools: Rocks Strata compiles its shaders when it starts. On Windows the compile worker opens all four together, also when the only
+      # format is D3D12.
       - name: Download the shader tools (Windows)
         if: matrix.suite == 'editor'
         run: |
-          foreach ($library in 'DirectXShaderCompiler', 'SpirvCross', 'SpirvTools') {
+          foreach ($library in 'DirectXShaderCompiler', 'SpirvCross', 'SpirvTools', 'D3DCompiler') {
             dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library $library
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }

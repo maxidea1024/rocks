@@ -61,8 +61,17 @@ public sealed record ThirdPartyToolBuild(string Tag, int Revision, ThirdPartyBui
     public static string AssetName(string name, string version, int revision, string host) => $"{name}-{version}-r{revision}-{host}.tar.gz";
 }
 
-/// <summary>설치 SDK 출처다(manifest <c>sdk</c>). <see cref="Name"/>은 현재 <c>"Windows SDK"</c>만 받는다.</summary>
-public sealed record ThirdPartySdk(string Name, string Version);
+/// <summary>
+/// 설치 SDK 출처다(manifest <c>sdk</c>). <see cref="Name"/>은 현재 <c>"Windows SDK"</c>만 받는다. <see cref="Package"/>는 설치한 SDK의 파일이 없거나 고정한 파일과 다를
+/// 때 대신 받는 공식 패키지다(없으면 null).
+/// </summary>
+public sealed record ThirdPartySdk(string Name, string Version, ThirdPartySdkPackage? Package = null);
+
+/// <summary>
+/// SDK 파일을 담은 공식 패키지(zip 형식, 예: nupkg)다(manifest <c>sdk.package</c>). SDK 설치기는 같은 버전 번호로 나중에 고친 파일을 주므로, 버전을 고정한 패키지에서 같은 파일을
+/// 받는다. <see cref="Archive"/>는 받는 곳과 SHA-256, <see cref="Root"/>는 패키지 안에서 SDK 루트에 해당하는 디렉터리다.
+/// </summary>
+public sealed record ThirdPartySdkPackage(ThirdPartyArchive Archive, string Root);
 
 /// <summary>
 /// download 출처다(manifest <c>download</c>). <see cref="Repository"/>는 upstream 저장소(https), <see cref="Commit"/>은 고정한 git 커밋(파일 URL은
@@ -286,14 +295,15 @@ public sealed partial record ThirdPartyManifest
         ThirdPartySdk? sdk = null;
         if (origin == ThirdPartyBinaryOrigin.Sdk)
         {
-            Dictionary<string, JsonElement> sdkFields = Object(fields["sdk"], "sdk", ["name", "version"]);
+            Dictionary<string, JsonElement> sdkFields = Object(fields["sdk"], "sdk", ["name", "version"], optionalFields: ["package"]);
             string sdkName = Text(sdkFields["name"], "sdk.name");
             if (!SupportedSdks.Contains(sdkName, StringComparer.Ordinal))
             {
                 throw new FormatException($"sdk.name: '{sdkName}' is not supported (supported: {string.Join(", ", SupportedSdks)})");
             }
 
-            sdk = new(sdkName, VersionField(sdkFields, "version", "sdk.version"));
+            sdk = new(sdkName, VersionField(sdkFields, "version", "sdk.version"),
+                sdkFields.TryGetValue("package", out JsonElement package) ? SdkPackage(package) : null);
         }
 
         ThirdPartyDownload? download = origin == ThirdPartyBinaryOrigin.Download ? DownloadSource(fields["download"]) : null;
@@ -317,6 +327,19 @@ public sealed partial record ThirdPartyManifest
             Kind = ThirdPartyKind.Binary,
             Binary = new(name, origin, build, sdk, minimumVersion, hosts, download)
         };
+    }
+
+    private static ThirdPartySdkPackage SdkPackage(JsonElement element)
+    {
+        Dictionary<string, JsonElement> fields = Object(element, "sdk.package", ["url", "sha256", "size", "root"]);
+        string sha256 = Text(fields["sha256"], "sdk.package.sha256");
+        if (!Sha256Text.IsMatch(sha256))
+        {
+            throw new FormatException("sdk.package.sha256: must be 64 lowercase hex digits");
+        }
+
+        return new(new(Https(fields["url"], "sdk.package.url"), sha256, Size(fields["size"], "sdk.package.size")),
+            RelativePath(Text(fields["root"], "sdk.package.root"), "sdk.package.root"));
     }
 
     private static ThirdPartyDownload DownloadSource(JsonElement element)
