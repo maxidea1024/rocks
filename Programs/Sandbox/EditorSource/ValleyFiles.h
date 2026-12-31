@@ -78,8 +78,20 @@ struct ValleyRoads {
     rocks::Array<ValleyRoadSegment> segments;
 };
 
+// 길을 따라 놓는 메시의 종류다. 값이 그대로 valley.strips에 적힌다.
+enum class ValleyStripMesh : rocks::uint32 {
+    // 바큇자국과 자갈이 있는 길의 띠다.
+    Track,
+    // 길섶의 나무 울타리다. 두 조각은 어느 차례로 이어도 맞물린다.
+    FenceA,
+    FenceB
+};
+
+inline constexpr rocks::usize ValleyStripMeshCount = 3;
+
 // 길을 따라 놓인 메시 하나다. 곡선은 place의 local cm이다.
 struct ValleyRoadStrip {
+    ValleyStripMesh mesh = ValleyStripMesh::Track;
     rocks::Transform place = rocks::Transform::Identity();
     rocks::SplineMeshParams curve;
 };

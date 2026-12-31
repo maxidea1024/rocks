@@ -126,9 +126,15 @@ struct EngineHostOptions {
     // 장면 대신 Radia가 보는 것을 그린다(`--radia-view <1-13>` — RenderData ViewDesc.h
     // RadiaVisualization의 값, 예: 3 = surface cache의 빛, 9 = 직접광). 0이면 장면이다.
     rocks::uint32 radiaView = 0;
+    // 장면을 그릴 보기 방식이다(render::RenderViewMode의 값, `--view-mode`). 0이면 다 갖춘
+    // 장면이다.
+    rocks::uint32 viewMode = 0;
     // 이 전시물(머티리얼 이름 — 예 MI_WaterClear) 앞에서 시작한다(`--showcase-focus <name>` —
     // Docs/Design/MaterialSystem 20.23절). null이면 전경 시작점이다. 문자열은 명령줄 인자 수명이다.
     const char* showcaseFocus = nullptr;
+    // 골짜기를 찍을 때 장면을 기다리며 멈춰 둘 게임 시각(초)이다(`--showcase-clock <seconds>`).
+    // 같은 값이면 늘 같은 구름이 찍힌다.
+    rocks::uint64 showcaseClock = 0;
     // 시험용: 그 전시물의 구체를 런타임 머티리얼로 바꿔 초록으로 칠한다(`--showcase-focus-recolor`
     // — Docs/Design/Terrain 14.4.2절 TNR1c2). 파라미터 BaseColor가 있는 전시물만 색이 바뀐다.
     bool showcaseRecolor = false;

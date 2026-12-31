@@ -44,6 +44,8 @@ constexpr LogCategory LogValleyStrips{"Sandbox.Valley"};
 constexpr double StripLift = 6.0;
 // 여기부터는 그리지 않는다(cm). 재질이 그 전에 다 옅어진다(valley_materials.py m_track).
 constexpr float StripDrawDistance = 35000.0f;
+// 울타리는 재질이 옅어지지 않는다. 이 거리에서는 두 픽셀이 안 된다.
+constexpr float FenceDrawDistance = 60000.0f;
 constexpr StringView NoCollisionName = "NoCollision";
 
 Result<void> Fail(const char* what, ErrorCode error) noexcept {
@@ -88,8 +90,34 @@ Result<void> ReadProfile(Allocator& allocator, World& world, EditorPackageSet& p
     return read ? Result<void>::Success() : Fail("read the host target profile", read.Error());
 }
 
-// World에 놓인 띠를 out에 더한다.
-Result<void> CollectStrips(World& world, Array<ValleyRoadStrip>& out) noexcept {
+// 구간이 놓을 메시의 설정이다: 배율 1, 땅에서 lift만큼 위, 충돌 없음. meshes 가운데 하나를 자리마다
+// 고른다.
+Result<TerrainSplineShared<TerrainSplineSegmentMeshes>>
+SegmentMeshes(Span<const AssetId> meshes, double lift, bool castsShadow, float far) noexcept {
+    using Shared = TerrainSplineShared<TerrainSplineSegmentMeshes>;
+    TerrainSplineSegmentMeshes values;
+    values.rendering.castShadow = castsShadow;
+    values.rendering.maxDrawDistance = far;
+    if (auto named = values.rendering.collision.profileName.TryAssign(NoCollisionName); !named) {
+        return Result<Shared>::Failure(named.Error());
+    }
+
+    for (const AssetId& mesh : meshes) {
+        TerrainSplineSegmentMesh strip(TerrainAllocator());
+        strip.mesh.asset = mesh;
+        strip.scalesToWidth = false;
+        strip.centerAdjust = Vec2d(0.0, lift);
+        if (auto added = values.meshes.TryPushBack(Move(strip)); !added) {
+            return Result<Shared>::Failure(added.Error());
+        }
+    }
+
+    return Shared::Make(Move(values));
+}
+
+// World에 놓인 메시를 out에 더한다.
+Result<void> CollectStrips(World& world, Span<const AssetId> meshes,
+                           Array<ValleyRoadStrip>& out) noexcept {
     const auto* terrains = world.GetSubsystem<TerrainWorldSubsystem>();
     if (terrains == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
@@ -99,10 +127,21 @@ Result<void> CollectStrips(World& world, Array<ValleyRoadStrip>& out) noexcept {
         auto listed = world.With<Actor>(handle, [&](Actor& actor) noexcept -> Result<void> {
             for (const ObjectHandle part : actor.Components()) {
                 auto strip = world.With<SplineMeshComponent>(
-                    part, [](SplineMeshComponent& mesh) noexcept -> Result<ValleyRoadStrip> {
+                    part, [&](SplineMeshComponent& mesh) noexcept -> Result<ValleyRoadStrip> {
+                        usize kind = 0;
+                        while (kind < meshes.Size() &&
+                               !(meshes[kind] == mesh.GetStaticMesh().asset)) {
+                            ++kind;
+                        }
+
+                        if (kind == meshes.Size()) {
+                            return Result<ValleyRoadStrip>::Failure(ErrorCode::InvalidArgument);
+                        }
+
                         auto place = mesh.TryWorldTransform();
                         return place ? Result<ValleyRoadStrip>::Success(
-                                           ValleyRoadStrip{place.Value(), mesh.GetSpline()})
+                                           ValleyRoadStrip{static_cast<ValleyStripMesh>(kind),
+                                                           place.Value(), mesh.GetSpline()})
                                      : Result<ValleyRoadStrip>::Failure(place.Error());
                     });
                 // root는 휜 메시가 아니다.
@@ -131,30 +170,19 @@ Result<void> CollectStrips(World& world, Array<ValleyRoadStrip>& out) noexcept {
 
 } // namespace
 
-Result<TerrainSplineShared<TerrainSplineSegmentMeshes>> ValleyRoadMeshes(AssetId mesh) noexcept {
-    using Shared = TerrainSplineShared<TerrainSplineSegmentMeshes>;
-    TerrainSplineSegmentMesh strip(TerrainAllocator());
-    strip.mesh.asset = mesh;
-    strip.scalesToWidth = false;
-    strip.centerAdjust = Vec2d(0.0, StripLift);
+Result<TerrainSplineShared<TerrainSplineSegmentMeshes>>
+ValleyRoadMeshes(Span<const AssetId> meshes) noexcept {
+    return SegmentMeshes(meshes.Slice(0, 1), StripLift, false, StripDrawDistance);
+}
 
-    TerrainSplineSegmentMeshes values;
-    values.rendering.castShadow = false;
-    values.rendering.maxDrawDistance = StripDrawDistance;
-    if (auto named = values.rendering.collision.profileName.TryAssign(NoCollisionName); !named) {
-        return Result<Shared>::Failure(named.Error());
-    }
-
-    if (auto added = values.meshes.TryPushBack(Move(strip)); !added) {
-        return Result<Shared>::Failure(added.Error());
-    }
-
-    return Shared::Make(Move(values));
+Result<TerrainSplineShared<TerrainSplineSegmentMeshes>>
+ValleyFenceMeshes(Span<const AssetId> meshes) noexcept {
+    return SegmentMeshes(meshes.Slice(1, meshes.Size() - 1), 0.0, true, FenceDrawDistance);
 }
 
 Result<void> PlaceValleyRoadStrips(World& world, const Guid& terrainGuid,
-                                   EditorPackageSet& packages, uint32 least,
-                                   Array<ValleyRoadStrip>& out) noexcept {
+                                   EditorPackageSet& packages, Span<const AssetId> meshes,
+                                   uint32 least, Array<ValleyRoadStrip>& out) noexcept {
     SystemAllocator allocator;
     TargetProfile profile(allocator);
     if (auto read = ReadProfile(allocator, world, packages, profile); !read) {
@@ -180,7 +208,7 @@ Result<void> PlaceValleyRoadStrips(World& world, const Guid& terrainGuid,
     }
 
     out.Clear();
-    if (auto collected = CollectStrips(world, out); !collected) {
+    if (auto collected = CollectStrips(world, meshes, out); !collected) {
         return Fail("be read back", collected.Error());
     }
 
@@ -188,17 +216,25 @@ Result<void> PlaceValleyRoadStrips(World& world, const Guid& terrainGuid,
         return Fail("be found again in the world", ErrorCode::InvalidArgument);
     }
 
-    Log::Info(LogValleyStrips, "{Strips} strips lie on {Segments} segments of the roads",
-              out.Size(), least);
+    usize fences = 0;
+    for (const ValleyRoadStrip& strip : out) {
+        fences += strip.mesh != ValleyStripMesh::Track ? 1 : 0;
+    }
+
+    Log::Info(LogValleyStrips,
+              "{Strips} strips and {Fences} pieces of the fence lie on {Segments} segments of the "
+              "roads",
+              out.Size() - fences, fences, least);
     return Result<void>::Success();
 }
 
-Result<void> SpawnValleyRoadStrips(World& world, AssetId mesh,
+Result<void> SpawnValleyRoadStrips(World& world, Span<const AssetId> meshes,
                                    Span<const ValleyRoadStrip> strips) noexcept {
     SystemAllocator allocator;
     SoftObjectRef<StaticMesh> reference(allocator);
-    reference.asset = mesh;
     for (const ValleyRoadStrip& strip : strips) {
+        reference.asset = meshes[static_cast<usize>(strip.mesh)];
+        const bool isFence = strip.mesh != ValleyStripMesh::Track;
         auto actor = world.SpawnActorDeferred<Actor>(SpawnParams::At(Transform::Identity()));
         if (!actor) {
             return Result<void>::Failure(actor.Error());
@@ -212,12 +248,14 @@ Result<void> SpawnValleyRoadStrips(World& world, AssetId mesh,
         auto set = world.With<SplineMeshComponent>(
             component.Value(), [&](SplineMeshComponent& value) noexcept -> Result<void> {
                 value.SetMobility(ComponentMobility::Static);
-                value.SetCastShadow(false);
+                value.SetCastShadow(isFence);
                 if (auto off = value.SetCollisionEnabled(CollisionEnabled::NoCollision); !off) {
                     return off;
                 }
 
-                if (auto far = value.SetDesiredMaxDrawDistance(StripDrawDistance); !far) {
+                if (auto far = value.SetDesiredMaxDrawDistance(isFence ? FenceDrawDistance
+                                                                       : StripDrawDistance);
+                    !far) {
                     return far;
                 }
 

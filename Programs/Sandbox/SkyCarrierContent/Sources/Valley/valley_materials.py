@@ -108,18 +108,18 @@ def leaves(moves, relief):
     return build
 
 
-def solid(moves, wet):
-    """Bark, fallen trunks and stones. Near the water they are wet."""
+def solid(moves, wet, look="T_Fir_Bark", kind="bark", bends=False):
+    """Bark, fallen trunks, stones and the wood of the fence, which bends along the splines. Near the water stones are wet."""
     def build(g):
-        base = g.mul(picture(g, "BaseColor", "T_Fir_Bark_C", "Color")["RGB"], g.vector_param("Tint", (1, 1, 1)))
+        base = g.mul(picture(g, "BaseColor", f"{look}_C", "Color")["RGB"], g.vector_param("Tint", (1, 1, 1)))
         base = g.mul(base, g.lerp(.82, 1.16, g.op("Material.PerInstanceRandom")))
         rough, specular = g.scalar_param("Roughness", .86), .3
         if wet:
             damp = wetness(g, 0.0)
             base, rough, specular = g.mul(base, g.lerp(1.0, .48, damp)), g.lerp(rough, .24, damp), g.lerp(.3, .5, damp)
-        g.surface("DefaultLit", BaseColor=g.saturate(base), Metallic=0.0, Roughness=rough, Specular=specular, Normal=picture(g, "Normal", "T_Fir_Bark_N", "Normal")["RGB"])
+        g.surface("DefaultLit", BaseColor=g.saturate(base), Metallic=0.0, Roughness=rough, Specular=specular, Normal=picture(g, "Normal", f"{look}_N", "Normal")["RGB"])
         g.out(AmbientOcclusion=g.add("Material.VertexColor")["R"])
-        return ("stones and fallen trunks, wet at the water" if wet else "bark"), wind(g) if moves else {}
+        return ("stones and fallen trunks, wet at the water" if wet else kind), {**(wind(g) if moves else {}), **({"usage.vertexInputs": "StaticMesh,SplineMesh"} if bends else {})}
     return build
 
 
@@ -144,10 +144,10 @@ const float3 Match[6] = { @MATCH@ };
 float grass = painted.x, stones = painted.y;
 float broken = shift.x - 0.5;
 float ragged = shift.z - 0.5;
-// The road keeps to the middle of its paint; grass grows into the rest of it. From afar the paint is only as fine as the vertices of the
+// The road keeps to the middle of its paint; grass grows into the rest of it, a metre more here and less there. From afar the paint is only as fine as the vertices of the
 // ground, 4 m apart, and a narrow road would break into dots.
 float afar = smoothstep(10000.0, 30000.0, farAway);
-float road = smoothstep(lerp(0.95, 0.55, afar), lerp(1.01, 0.90, afar), painted.w + (broken * 0.05 + ragged * 0.10) * saturate((1.0 - painted.w) * 40.0) * (1.0 - afar));
+float road = smoothstep(lerp(0.82, 0.55, afar), lerp(0.98, 0.90, afar), painted.w + (broken * 0.16 + ragged * 0.55) * saturate((1.0 - painted.w) * 25.0) * (1.0 - afar));
 float verge = saturate(painted.w - road);
 float woods = smoothstep(0.30, 0.75, chart.r + broken * 0.5);
 float parched = smoothstep(0.50, 0.86, chart.b + broken * 0.35 + ragged * 0.25) * (1.0 - woods);
@@ -161,6 +161,9 @@ w[4] = painted.z;
 w[5] = road * (1.0 - lane.x) * (1.0 - lane.y);
 float3 sharp = pow(abs(normal), 4.0);
 sharp /= dot(sharp, float3(1.0, 1.0, 1.0));
+// Soil and grass lie flat until the slope is steep enough to stretch them.
+float3 flat_ = pow(abs(normal), 8.0);
+flat_ /= dot(flat_, float3(1.0, 1.0, 1.0));
 float3 alongX = ddx(place), alongY = ddy(place);
 float4 whole = 0.0;
 float2 surface = 0.0;
@@ -175,7 +178,8 @@ float total = 0.0;
     float3 push = 0.0;
     float got = 0.0;
     [loop] for (int plane = 0; plane < 3; ++plane) {
-        float facing = steep ? (plane == 0 ? sharp.z : plane == 1 ? sharp.y : sharp.x) : (plane == 0 ? 1.0 : 0.0);
+        float3 faces = steep ? sharp : flat_;
+        float facing = plane == 0 ? faces.z : plane == 1 ? faces.y : faces.x;
         if (facing < 0.05) { continue; }
         float2 at = plane == 0 ? place.xy : plane == 1 ? place.xz : place.yz;
         float2 atX = plane == 0 ? alongX.xy : plane == 1 ? alongX.xz : alongX.yz;
@@ -292,6 +296,10 @@ float second = exp(-other * other / 0.0196) * smoothstep(0.42, 0.66, n.x) * 0.6;
 float worn = saturate(max(rut * lerp(0.35, 1.0, smoothstep(0.25, 0.70, (n.y + n.z) * 0.5)), second));
 Loose = saturate(0.25 + 0.55 * smoothstep(0.35, 0.75, n.y)) * (1.0 - worn);
 Green = smoothstep(0.38, 0.80, exp(-y * y / 0.16) * (0.10 + 1.05 * n.x) + (n.z - 0.5) * 0.9 + (n.w - 0.5) * 0.5);
+// The road ends where the last wheels and the grass agreed on, half a metre more here and less there, and tufts stand in its last metre.
+float reach = clamp(2.42 + (n.x - 0.5) * 1.2 + (n.y - 0.5) * 0.8 + (n.z - 0.5) * 0.7, 1.75, 2.85);
+Reach = reach - abs(across);
+Green = max(Green, smoothstep(0.95, 0.05, Reach) * smoothstep(0.42, 0.66, n.z * 0.6 + n.w * 0.4 + (0.45 - Reach) * 0.18));
 Lean = 0.070 * rut * off / (width * width) * sign(y);
 Paint = 0.5 - 0.5 * cos(3.14159 * saturate(1.0 - (abs(across) - 2.3) / 4.5));
 return worn;
@@ -305,7 +313,7 @@ def m_track():
     inputs = {"across": g.mul(g.mask(g.uv(), "g"), 3.0), "n": g.append(g.append(noise(23.0), noise(7.3)), g.append(noise(1.9), noise(.63)))}
     lane = g.add("Material.CustomHlsl", "CustomHlslProperties", {
         "code": LANE, "outputType": "Float1", "description": "wheel tracks of the road", "inputs": [{"inputName": name} for name in inputs],
-        "additionalOutputs": [{"outputName": name, "outputType": "Float1"} for name in ("Loose", "Green", "Lean", "Paint")]})
+        "additionalOutputs": [{"outputName": name, "outputType": "Float1"} for name in ("Loose", "Green", "Lean", "Paint", "Reach")]})
     for name, value in inputs.items():
         g.link(value, lane, name)
     worn = lane["Result"]; ground = ground_at(g, metres, normal, g.append(g.append(g.one_minus(lane["Paint"]), 0.0), g.append(0.0, lane["Paint"])), g.append(lane["Loose"], lane["Green"]))
@@ -313,10 +321,10 @@ def m_track():
     lean = g.sub(g.mul(ground["Bumps"], g.lerp(1.2, .7, worn)), g.mul(aside, g.mul(lane["Lean"], g.one_minus(g.smoothstep(3000.0, 12000.0, far)))))
     g.surface("DefaultLit", BaseColor=g.saturate(g.mul(ground["BaseColor"], g.lerp(1.0, .86, worn))), Metallic=0.0, Roughness=g.lerp(ground["Roughness"], .92, g.max_(g.mul(worn, .7), distant)),
               Specular=g.mul(make_terrain.GROUND_SPECULAR, g.lerp(1.0, .3, distant)), Normal=g.normalize(g.add_(normal, lean)))
-    # Stones reach farther out than the sand between them. Only where the strip gives way to the paint on the ground, far away, single pixels go.
-    solid_ = g.sub(g.add_(g.mul(colour["G"], 1.6), g.mul(ground["Height"], .6)), .55); near = g.one_minus(g.smoothstep(25000.0, 34000.0, far)); at = g.add("Material.ScreenPosition")["PixelPosition"]
+    # Stones reach farther out than the sand between them, from an edge that wanders. Only where the strip gives way to the paint on the ground, far away, single pixels go.
+    solid_ = g.add_(g.min_(g.mul(lane["Reach"], 1.3), g.mul(colour["G"], 1.6)), g.mul(ground["Height"], .6)); near = g.one_minus(g.smoothstep(25000.0, 34000.0, far)); at = g.add("Material.ScreenPosition")["PixelPosition"]
     g.out(AmbientOcclusion=g.mul(g.lerp(1.0, ground["Occlusion"], .85), g.lerp(1.0, .78, worn)),
-          OpacityMask=g.custom("edge of stones, dithered far away", "return solidity > 0.31 && frac(52.9829189 * frac(dot(floor(at), float2(0.06711056, 0.00583715)))) < near_ ? 1.0 : 0.0;", "Float1", at=at, solidity=solid_, near_=near))
+          OpacityMask=g.custom("edge of stones, dithered far away", "return solidity > 0.30 && frac(52.9829189 * frac(dot(floor(at), float2(0.06711056, 0.00583715)))) < near_ ? 1.0 : 0.0;", "Float1", at=at, solidity=solid_, near_=near))
     return g.document("Valley of the sky carrier demo: the strip of a gravel road, laid along the splines of the terrain", {"traits.blendMode": "Masked", "traits.tangentSpaceNormal": False, "usage.vertexInputs": "StaticMesh,SplineMesh"})
 
 
@@ -507,6 +515,7 @@ def m_clouds(g):
 MATERIALS = {
     "M_ValleyLeaf": leaves(True, True), "M_ValleyLeafStill": leaves(False, True), "M_ValleyLeafFar": leaves(False, False),
     "M_ValleyBark": solid(True, False), "M_ValleyBarkStill": solid(False, False), "M_ValleyStone": solid(False, True),
+    "M_ValleyFence": solid(False, False, "T_ValleyFence", "the weathered wood of the fence", True),
     "M_ValleyDecal": m_decal, "M_ValleyBlade": m_blade, "M_ValleyWater": m_water, "M_ValleyFar": m_far, "M_ValleyClouds": m_clouds,
 }
 

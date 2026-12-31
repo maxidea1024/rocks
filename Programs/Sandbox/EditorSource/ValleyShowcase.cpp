@@ -73,8 +73,9 @@ constexpr double WaterHeight = 14.0;
 constexpr StringView FilesFolder = "/Sources/Export/Valley";
 constexpr const char* LayerNames[ValleyLayerCount] = {"Grass", "Scree", "Rock", "Track"};
 
-// 길의 메시와, 놓인 자리를 적어 두는 파일이다.
-constexpr StringView StripMesh = "SM_ValleyTrack";
+// 길을 따라 놓는 메시(ValleyStripMesh의 차례)와, 놓인 자리를 적어 두는 파일이다.
+constexpr const char* StripMeshes[ValleyStripMeshCount] = {"SM_ValleyTrack", "SM_ValleyFenceA",
+                                                           "SM_ValleyFenceB"};
 constexpr StringView StripsFile = "valley.strips";
 
 constexpr StringView LensBokehPath = "/Game/SkyCarrier/Textures/T_LensBokeh";
@@ -109,7 +110,8 @@ constexpr const char* PlantMaterials[] = {
     "MI_Sapling_Bark_1", "MI_Sapling_Far",    "MI_Bush_Leaf_0",
     "MI_Bush_Leaf_1",    "MI_Plants_0",       "MI_Plants_1",
     "MI_Stone1",         "MI_Stone2",         "MI_Log",
-    "M_ValleyWater",     "M_ValleyFar",       "M_ValleyTrack"};
+    "M_ValleyWater",     "M_ValleyFar",       "M_ValleyTrack",
+    "M_ValleyFence"};
 
 // 인스턴스 컴포넌트 하나가 담는 가장 많은 수다(렌더러의 한도는 65,536개).
 constexpr usize MaxInstances = 60000;
@@ -165,6 +167,10 @@ static_assert(sizeof(CloseViews) / sizeof(CloseViews[0]) == 11);
 
 // 카메라를 바꾸고 셰이더 공급이 가라앉은 뒤 화면을 남길 때까지 더 그리는 프레임 수다.
 constexpr uint64 SettleFrames = 150;
+// 바꾼 카메라가 렌더 장면에 닿을 때까지의 프레임 수다. 그 뒤에 온전한 프레임을 기다린다.
+constexpr uint64 ViewReachFrames = 30;
+// 장면을 기다리는 동안의 게임 시간 배율이다. 1분을 기다려도 구름이 10 cm 안에서만 움직인다.
+constexpr double HeldTimeDilation = 0.0001;
 constexpr uint32 ScratchSlot = 200;
 
 Result<void> SpawnFailed(ErrorCode error) noexcept {
@@ -244,9 +250,11 @@ Result<void> SpawnInstances(World& world, AssetId mesh, const PlantRule& rule,
 } // namespace
 
 ValleyShowcase::ValleyShowcase(Allocator& allocator, EditorPackageSet& packages,
-                               const char* capturePath, Optional<double> tourStart) noexcept
-    : allocator_(allocator), packages_(packages), capturePath_(capturePath), supply_(allocator),
-      materials_(allocator), cameras_(allocator), tourStart_(tourStart) {
+                               const char* capturePath, Optional<double> tourStart,
+                               const char* shots, double clock) noexcept
+    : allocator_(allocator), packages_(packages), capturePath_(capturePath), shots_(shots),
+      supply_(allocator), materials_(allocator), cameras_(allocator), numbers_(allocator),
+      clockSeconds_(clock), tourStart_(tourStart) {
 }
 
 Result<void> ValleyShowcase::Populate(World& world) noexcept {
@@ -327,12 +335,12 @@ Result<void> ValleyShowcase::Populate(World& world) noexcept {
             return read;
         }
 
-        auto strip = FindAsset("Meshes", StripMesh);
-        if (!strip) {
-            return Result<void>::Failure(strip.Error());
+        AssetId meshes[ValleyStripMeshCount];
+        if (auto found = FindStripMeshes(meshes); !found) {
+            return found;
         }
 
-        if (auto spawned = SpawnValleyRoadStrips(world, strip.Value(), strips.View()); !spawned) {
+        if (auto spawned = SpawnValleyRoadStrips(world, meshes, strips.View()); !spawned) {
             return spawned;
         }
     }
@@ -488,6 +496,19 @@ Result<void> ValleyShowcase::SpawnLand(World& world, const ValleyLand& land) noe
     return Result<void>::Success();
 }
 
+Result<void> ValleyShowcase::FindStripMeshes(Span<AssetId> out) noexcept {
+    for (usize kind = 0; kind < ValleyStripMeshCount; ++kind) {
+        auto mesh = FindAsset("Meshes", StringView(StripMeshes[kind]));
+        if (!mesh) {
+            return Result<void>::Failure(mesh.Error());
+        }
+
+        out[kind] = mesh.Value();
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> ValleyShowcase::MakeRoads(World& world, StringView path, double extent,
                                        ValleyLand& land, Array<ValleyRoadStrip>& strips) noexcept {
     ValleyRoads roads(allocator_);
@@ -500,13 +521,12 @@ Result<void> ValleyShowcase::MakeRoads(World& world, StringView path, double ext
         return Result<void>::Failure(track.Error());
     }
 
-    auto strip = FindAsset("Meshes", StripMesh);
-    if (!strip) {
-        return Result<void>::Failure(strip.Error());
+    AssetId meshes[ValleyStripMeshCount];
+    if (auto found = FindStripMeshes(meshes); !found) {
+        return found;
     }
 
-    if (auto made =
-            SpawnValleyRoads(world, terrain_, terrainGuid_, roads, track.Value(), strip.Value());
+    if (auto made = SpawnValleyRoads(world, terrain_, terrainGuid_, roads, track.Value(), meshes);
         !made) {
         return made;
     }
@@ -525,10 +545,10 @@ Result<void> ValleyShowcase::MakeRoads(World& world, StringView path, double ext
 
     uint32 least = 0;
     for (const ValleyRoadSegment& segment : roads.segments) {
-        least += segment.kind == ValleyRoadKind::Road ? 1 : 0;
+        least += segment.kind != ValleyRoadKind::Shape ? 1 : 0;
     }
 
-    return PlaceValleyRoadStrips(world, terrainGuid_, packages_, least, strips);
+    return PlaceValleyRoadStrips(world, terrainGuid_, packages_, meshes, least, strips);
 }
 
 Result<void> ValleyShowcase::ReadGround(World& world, ValleyLand& land) noexcept {
@@ -760,8 +780,18 @@ Result<void> ValleyShowcase::SpawnSurroundings(World& world) noexcept {
 }
 
 Result<void> ValleyShowcase::SpawnCameras(World& world) noexcept {
+    uint32 number = 0;
     const auto place = [&](const Vec3d& eye, const Rotator<double>& rotation,
                            float fieldOfView) noexcept -> Result<void> {
+        const uint32 shot = number++;
+        if (!TakesShot(shot)) {
+            return Result<void>::Success();
+        }
+
+        if (auto numbered = numbers_.TryPushBack(shot); !numbered) {
+            return numbered;
+        }
+
         Transform at = Transform::Identity();
         at.translation = eye;
         at.rotation = rotation.ToQuaternion();
@@ -826,7 +856,39 @@ Result<void> ValleyShowcase::SpawnCameras(World& world) noexcept {
         }
     }
 
+    if (cameras_.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     return Result<void>::Success();
+}
+
+bool ValleyShowcase::TakesShot(uint32 number) const noexcept {
+    if (shots_ == nullptr) {
+        return true;
+    }
+
+    // 숫자가 아닌 글자에서 앞의 번호가 끝난다.
+    uint32 read = 0;
+    bool digits = false;
+    for (const char* at = shots_;; ++at) {
+        if (*at >= '0' && *at <= '9') {
+            read = read * 10 + static_cast<uint32>(*at - '0');
+            digits = true;
+            continue;
+        }
+
+        if (digits && read == number) {
+            return true;
+        }
+
+        if (*at == '\0') {
+            return false;
+        }
+
+        read = 0;
+        digits = false;
+    }
 }
 
 bool ValleyShowcase::Fail(const char* what, ErrorCode error) noexcept {
@@ -843,6 +905,24 @@ bool ValleyShowcase::IsMoment() const noexcept {
 Result<void> ValleyShowcase::SetLook(World& world, uint32 look) noexcept {
     const ObjectHandle fogs[] = {fog_};
     return SetSkyCarrierGlideLook(world, sky_, fogs, look);
+}
+
+Result<bool> ValleyShowcase::HoldClock(World& world, bool ready) noexcept {
+    // 정한 시각까지는 그대로 흐른다.
+    if (!held_ && world.Clock().GameTimeSeconds() < clockSeconds_) {
+        return Result<bool>::Success(false);
+    }
+
+    if (held_ == ready) {
+        auto applied = world.SetTimeDilation(ready ? 1.0 : HeldTimeDilation);
+        if (!applied) {
+            return Result<bool>::Failure(applied.Error());
+        }
+
+        held_ = !ready;
+    }
+
+    return Result<bool>::Success(ready);
 }
 
 bool ValleyShowcase::Fly(const SourceShowcaseFrame& frame) noexcept {
@@ -898,6 +978,13 @@ bool ValleyShowcase::Fly(const SourceShowcaseFrame& frame) noexcept {
         });
     if (!set) {
         return Fail("move its camera", set.Error());
+    }
+
+    // 영상은 날기 시작할 때의 구름이 늘 같게 한다.
+    if (!flying_ && frame.screen.HasVideo()) {
+        if (auto held = HoldClock(frame.world, supply_.IsSettled()); !held) {
+            return Fail("hold its clock", held.Error());
+        }
     }
 
     if (!flying_ && supply_.IsSettled() &&
@@ -976,7 +1063,7 @@ bool ValleyShowcase::Update(const SourceShowcaseFrame& frame) noexcept {
 
         // 활공의 카메라가 앞에, 컷마다 같은 수로 있다.
         const usize cut = IsMoment() ? SkyCarrierGlideCutAt(tourStart_.Value())
-                                     : shot_ / (sizeof(CutShares) / sizeof(CutShares[0]));
+                                     : numbers_[shot_] / (sizeof(CutShares) / sizeof(CutShares[0]));
         if (auto lit =
                 SetLook(frame.world, cut < SkyCarrierGlideCutCount ? static_cast<uint32>(cut)
                                                                    : SkyCarrierGlideRoamingLook);
@@ -985,6 +1072,7 @@ bool ValleyShowcase::Update(const SourceShowcaseFrame& frame) noexcept {
         }
 
         viewFrame_ = frame.number;
+        clockFrame_ = 0;
         wait_.Restart();
         return false;
     }
@@ -994,9 +1082,29 @@ bool ValleyShowcase::Update(const SourceShowcaseFrame& frame) noexcept {
     }
 
     // 화면을 찍지 않으면 첫 카메라에 머문다.
-    if (capturePath_ == nullptr || !supply_.IsSettled() ||
-        frame.number < math::Max(supply_.SettledFrame(), viewFrame_) + SettleFrames ||
-        !wait_.IsReady(frame.screen)) {
+    if (capturePath_ == nullptr) {
+        return false;
+    }
+
+    if (clockFrame_ == 0) {
+        // 여기서부터 화면을 남길 때까지 늘 같은 시간이 흐른다.
+        const bool ready = supply_.IsSettled() && frame.number >= viewFrame_ + ViewReachFrames &&
+                           wait_.IsReady(frame.screen);
+        auto runs = HoldClock(frame.world, ready);
+        if (!runs) {
+            return Fail("hold its clock", runs.Error());
+        }
+
+        if (!runs.Value()) {
+            return false;
+        }
+
+        clockFrame_ = frame.number;
+        Log::Info(LogValley, "The clock runs from frame {Frame}, {Seconds} s into the world",
+                  clockFrame_, frame.world.Clock().GameTimeSeconds());
+    }
+
+    if (frame.number < clockFrame_ + SettleFrames) {
         return false;
     }
 
@@ -1032,7 +1140,7 @@ bool ValleyShowcase::Finish(const screen::ScreenRenderer& renderer) noexcept {
         FixedStringBuilder path{Span<char>(text)};
         // PNG 쓰기는 0으로 끝나는 경로를 받는다.
         if (!picture.IsComplete() ||
-            !path.TryAppendFormat("{}_{}{}", base, static_cast<uint32>(shot), Extension) ||
+            !path.TryAppendFormat("{}_{}{}", base, numbers_[shot], Extension) ||
             !path.TryAppend(StringView("\0", 1)) ||
             !WritePngFile(allocator_, text, picture.pixels, static_cast<uint32>(picture.width),
                           static_cast<uint32>(picture.height))) {

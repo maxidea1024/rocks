@@ -227,7 +227,7 @@ def surfaces():
                            {"BaseColor": "T_Small_Plants_C", "Normal": "T_Small_Plants_N"})
     made["MI_Plants_1"] = ("M_ValleyLeafFar", {"InnerShade": .45}, {"ToneLow": (.88, .90, .84), "ToneHigh": (1.12, 1.08, .98), "Through": (1.1, 1.15, .7)}, {"BaseColor": "T_Small_Far_Plants_C"})
     for kind in valley_decals.KINDS:
-        made[f"MI_Decal{kind}"] = ("M_ValleyDecal", {"Specular": .5} if kind.startswith("Puddle") else {}, {}, {"BaseColor": f"T_Decal{kind}_C", "Relief": f"T_Decal{kind}_R"})
+        made[f"MI_Decal{kind}"] = ("M_ValleyDecal", {"Specular": .25} if kind.startswith("Puddle") else {}, {}, {"BaseColor": f"T_Decal{kind}_C", "Relief": f"T_Decal{kind}_R"})
     for name in ("Stone1", "Stone2", "Log"):
         made[f"MI_{name}"] = ("M_ValleyStone", {}, {}, {"BaseColor": f"T_{name}_C", "Normal": f"T_{name}_N"})
     return made
@@ -349,6 +349,8 @@ def imports(only):
     mesh("SM_ValleyFar", ["M_ValleyFar"]); mesh("SM_ValleyWater", ["M_ValleyWater"])
     step(f"{ROOT}/Materials/M_ValleyTrack", ["asset-import", f"{ROOT}/Materials/M_ValleyTrack", relative(SOURCES / "Materials/M_ValleyTrack.rmaterial"), f"--asset-id={asset_id('M_ValleyTrack')}"])
     mesh("SM_ValleyTrack", ["M_ValleyTrack"])
+    for letter in "AB":
+        mesh(f"SM_ValleyFence{letter}", ["M_ValleyFence"])
     for grass in valley_materials.GRASS:
         parts = [(m, density, fade, scale) for m, (_, density, fade, scale) in GRASS.items()] if grass == "Meadow" else []
         parts += [(m, *values) for m, values in LITTER[grass].items()]

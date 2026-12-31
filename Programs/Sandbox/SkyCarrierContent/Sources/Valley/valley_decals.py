@@ -78,8 +78,8 @@ def picture(kind):
         return colour * (.80 - .22 * (1 - block) * press)[..., None], opacity * .85, normal, np.clip(rough + .03, 0, 1)
     if kind.startswith("Puddle"):
         seed = 1510 if kind == "PuddleA" else 1520; colour, height, normal, _ = ground("Track", u, v, 3.0)
-        bed = gaussian_filter(patch(u, v, kind, .75, seed, .10), 14) + (gaussian_filter(height, 2) - .5) * -.14; water = smoothstep(.46, .52, bed); wet = smoothstep(.06, .46, bed + .06 * fractal(u / .25, v / .25, 3, SEED + seed + 9)); soil = colour * (1 - .55 * wet)[..., None]
-        return soil * (1 - water)[..., None] + np.array((.030, .026, .019)) * water[..., None], np.maximum(wet * .92, water * .97), normal * (1 - water)[..., None] * (1 - .4 * wet)[..., None], (.85 - .45 * wet) * (1 - water) + .05 * water
+        bed = gaussian_filter(patch(u, v, kind, 1.0, seed, .02), 8) + (gaussian_filter(height, 1.5) - .5) * -.34; water = smoothstep(.52, .60, bed); wet = smoothstep(.02, .50, bed + .06 * fractal(u / .25, v / .25, 3, SEED + seed + 9)); soil = colour * (1 - .55 * wet)[..., None]
+        return soil * (1 - water)[..., None] + np.array((.058, .047, .032)) * water[..., None], np.maximum(wet * .92, water * .97), normal * (1 - water)[..., None] * (1 - .4 * wet)[..., None], (.85 - .45 * wet) * (1 - water) + .11 * water
     if kind == "Stones":
         colour, height, normal, rough = ground("Scree", u, v, 2.0); outline = patch(u, v, kind, .8, 1530, .20); stand = smoothstep(.0, .10, outline * .95 + height * .75 - .95)
         return colour * (.85 + .35 * height)[..., None], stand, normal * 1.1, rough
@@ -152,10 +152,10 @@ class Laying:
         s, p, d = spots(6.5, NEAR, .85); n = len(s); sharp = np.interp(s, along, turn); size = np.where(sharp > .03, .6, rng.uniform(.8, 1.05, n))
         self.add("Tyre", aside(p, d, rng.normal(0, .22, n)), turned(d, rng.normal(0, .03, n)), size, (1, 1, 1), rng.uniform(.45, 1, n))
         # Water stands where the ground is damp: low over the lake and in the shade of the woods, in one of the ruts.
-        s, p, d = spots(9.0, NEAR); damp = smoothstep(26, 4, self.land.ground.at(p[:, 0], p[:, 1]) - WATER) * .5 + smoothstep(14, 5, self.wood.query(p)[0]) * .4 + smoothstep(.1, .5, fractal(p[:, 0] / 60, p[:, 1] / 60, 3, SEED + 1610)) * .4; wet = rng.random(len(s)) < damp * .75; s, p, d = s[wet], p[wet], d[wet]
+        s, p, d = spots(9.0, NEAR); damp = smoothstep(26, 4, self.land.ground.at(p[:, 0], p[:, 1]) - WATER) * .5 + smoothstep(14, 5, self.wood.query(p)[0]) * .4 + smoothstep(.1, .5, fractal(p[:, 0] / 60, p[:, 1] / 60, 3, SEED + 1610)) * .4; wet = rng.random(len(s)) < damp * .42; s, p, d = s[wet], p[wet], d[wet]
         n = len(s); offset = np.where(rng.random(n) < .5, -.85, .85) + rng.normal(0, .15, n); pick = rng.random(n) < .5
         for kind, part in (("PuddleA", pick), ("PuddleB", ~pick)):
-            self.add(kind, aside(p, d, offset)[part], turned(d, rng.normal(0, .15, n))[part], rng.uniform(.5, 1.25, n)[part], (1, 1, 1), rng.uniform(.85, 1, n)[part])
+            self.add(kind, aside(p, d, offset)[part], turned(d, rng.normal(0, .15, n))[part], rng.uniform(.5, 1.05, n)[part], (1, 1, 1), rng.uniform(.85, 1, n)[part])
         for side in (-1, 1):
             s, p, d = spots(4.2, NEAR, .8); n = len(s); self.add("Stones", aside(p, d, side * rng.uniform(1.5, 3.1, n)), turned(d, rng.uniform(0, 6.28, n)), rng.uniform(.5, 1.3, n), np.ones(3) * rng.uniform(.85, 1.15, (n, 1)), rng.uniform(.7, 1, n))
             s, p, d = spots(3.0, NEAR, .85); n = len(s); green = self.land.pick(self.land.weights, *aside(p, d, side * np.full(n, 11.0)).T)[:, 0] > .35; p, d = p[green], d[green]; n = len(p)

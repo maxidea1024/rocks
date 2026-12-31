@@ -31,6 +31,9 @@ APART, STRIP, LOOSE, BEND = 30.0, 7.0, 20.0, 14.0  # metres: roads closer than t
 SHAPE, ROAD, FENCE = 0, 1, 2                       # what a segment makes: ground only, ground and the strip, a fence only
 NEAR_EYE = 350.0                                   # metres: the strip is drawn no farther than this (M_ValleyTrack)
 MAGIC, VERSION = b"RKVR", 2
+RAIL, PIECE = 5.7, 6.0                               # metres: the fence stands this far from the middle of the road; one piece of it
+# Where the flight sees the shore beside a road from near: the road and the metres along it. A fence with no end would look like a wall.
+FENCES = (("Lake", 664, 916), ("Lake", 3640, 3880), ("Lake", 3950, 4250), ("North", 1620, 1860), ("North", 2010, 2210))
 
 
 @njit(cache=True)
@@ -227,7 +230,20 @@ def seen(roads):
     print(f"strip on {kept} segments near the flight")
 
 
-def write(path, roads):
+def fences(r, roads):
+    """The rail fence on the side of the water: for every stretch its control points (x y z yaw pitch). Its rails face the road, which is
+    to the right of the way it goes (valley_fence.py)."""
+    made = []
+    for name, start, end in FENCES:
+        line = roads[name].line; d = np.gradient(line[:, :2], axis=0); d /= np.hypot(*d.T)[:, None]; right = np.stack((-d[:, 1], d[:, 0]), 1)      # y points to the right of x
+        s = np.append(0, np.cumsum(np.hypot(*np.diff(line[:, :2], axis=0).T))); i = np.flatnonzero((s >= start) & (s <= end)); water = [np.median(r.pick(r.shore, line[i, :2] + right[i] * side * 12)) for side in (-1, 1)]; side = -1 if water[0] < water[1] else 1
+        way = np.column_stack((line[i, :2] + right[i] * side * RAIL, line[i, 2])); way = way if side < 0 else way[::-1]
+        others = np.concatenate([v.line[:, :2] for k, v in roads.items() if k != name]); near = cKDTree(others).query(way[:, :2])[0].min(); assert near > SHELF, f"the fence at {start} m of {name} stands {near:.0f} m from another road"
+        points, along = r.points(way); made.append(points); shore = r.pick(r.shore, way[:, :2]).min(); assert shore > 3, f"the fence at {start} m of {name} stands in the water"; print(f"fence on {name} from {start} m: {along[-1]:.0f} m, {len(points)} points, about {sum(max(1, round(v / PIECE)) for v in np.diff(along))} pieces, water {shore:.0f} m away")
+    return made
+
+
+def write(path, roads, rails):
     """valley.roads, little-endian: header, points (x y z in metres, yaw and pitch in degrees, the slopes to the left and right in metres), segments (start, end, kind, road)."""
     first = {}; points = []; segments = []
     for name in ("North", "Lake", "Pass", "South"):
@@ -239,8 +255,10 @@ def write(path, roads):
         first[name] = mine[0]; road.numbers = mine
     for k, name in enumerate(ORDER):
         road = roads[name]; segments += [(road.numbers[i], road.numbers[i + 1], kind, k) for i, kind in enumerate(road.kinds)]
+    for rail in rails:
+        segments += [(len(points) + i, len(points) + i + 1, FENCE, len(ORDER)) for i in range(len(rail) - 1)]; points += list(np.column_stack((rail, np.full((len(rail), 2), SIDE))))
     with open(path, "wb") as out:
-        out.write(MAGIC + struct.pack("<4I", VERSION, len(ORDER), len(points), len(segments))); out.write(b"".join(name.encode().ljust(16, b"\0") for name in ORDER))
+        out.write(MAGIC + struct.pack("<4I", VERSION, len(ORDER) + 1, len(points), len(segments))); out.write(b"".join(name.encode().ljust(16, b"\0") for name in (*ORDER, "Fence")))
         out.write(np.array(points, "<f4").tobytes()); out.write(np.array(segments, "<u4").tobytes())
     return len(points), len(segments)
 
@@ -262,7 +280,7 @@ def sheet(path, r, roads):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); parser.add_argument("--sheet"); args = parser.parse_args()
-    r, roads = build(); seen(roads); valley_ground.write_land(OUT / "valley.land", r.height, r.weights, r.cell); points, segments = write(OUT / "valley.roads", roads); np.savez(OUT / "roads.npz", **{k: v.line for k, v in roads.items()})
+    r, roads = build(); seen(roads); valley_ground.write_land(OUT / "valley.land", r.height, r.weights, r.cell); points, segments = write(OUT / "valley.roads", roads, fences(r, roads)); np.savez(OUT / "roads.npz", **{k: v.line for k, v in roads.items()})
     print(f"{points} points, {segments} segments, {sum(v.along[-1] for v in roads.values()) / 1000:.1f} km -> {OUT / 'valley.roads'}")
     if args.sheet:
         sheet(args.sheet, r, roads)

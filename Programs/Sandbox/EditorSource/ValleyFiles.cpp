@@ -25,6 +25,8 @@ constexpr uint64 MaxFileBytes = 256ull * 1024 * 1024;
 constexpr uint32 FileVersion = 1;
 // valley.roads만 점에 옆 비탈의 폭이 더 있다.
 constexpr uint32 RoadsVersion = 2;
+// valley.strips는 메시의 종류가 더 있다.
+constexpr uint32 StripsVersion = 2;
 constexpr uint32 PlantsVersion = 2;
 constexpr char LandMagic[4] = {'R', 'K', 'V', 'L'};
 constexpr char GroundMagic[4] = {'R', 'K', 'V', 'G'};
@@ -95,7 +97,7 @@ struct RoadSegmentRecord {
 
 static_assert(sizeof(RoadSegmentRecord) == 16);
 
-// 길에 놓인 메시 하나의 기록이다: 자리(cm), 회전(xyzw), 배율, 곡선의 두 끝.
+// 길에 놓인 메시 하나의 기록이다: 자리(cm), 회전(xyzw), 배율, 곡선의 두 끝, 메시의 종류.
 struct StripEndRecord {
     double position[3];
     double tangent[3];
@@ -110,9 +112,10 @@ struct StripRecord {
     double scale[3];
     StripEndRecord start;
     StripEndRecord end;
+    uint64 mesh;
 };
 
-static_assert(sizeof(StripRecord) == 32 * sizeof(double));
+static_assert(sizeof(StripRecord) == 33 * sizeof(double));
 
 StripEndRecord StripEnd(const Vec3d& position, const Vec3d& tangent, const Vec2d& scale,
                         const Vec2d& offset, double roll) noexcept {
@@ -369,7 +372,7 @@ Result<void> WriteValleyStrips(Allocator& allocator, StringView directory, Strin
     const uint32 count = static_cast<uint32>(strips.Size());
     Array<uint8> bytes(allocator);
     bool isComplete =
-        Append(bytes, StripsMagic, 4).IsOk() && Append(bytes, &FileVersion, 1).IsOk() &&
+        Append(bytes, StripsMagic, 4).IsOk() && Append(bytes, &StripsVersion, 1).IsOk() &&
         Append(bytes, ground.bytes, sizeof(ground.bytes)).IsOk() && Append(bytes, &count, 1).IsOk();
     for (const ValleyRoadStrip& strip : strips) {
         const Transform& place = strip.place;
@@ -381,7 +384,8 @@ Result<void> WriteValleyStrips(Allocator& allocator, StringView directory, Strin
             StripEnd(curve.startPos, curve.startTangent, curve.startScale, curve.startOffset,
                      curve.startRoll),
             StripEnd(curve.endPos, curve.endTangent, curve.endScale, curve.endOffset,
-                     curve.endRoll)};
+                     curve.endRoll),
+            static_cast<uint64>(strip.mesh)};
         isComplete = isComplete && Append(bytes, &record, 1).IsOk();
     }
 
@@ -405,8 +409,8 @@ Result<void> ReadValleyStrips(Allocator& allocator, StringView path, const Conte
     ByteReader reader(bytes.View());
     ContentHash laidOn;
     uint32 count = 0;
-    if (!HasHeader(reader, StripsMagic) || !reader.Read(laidOn.bytes) || !reader.Read(count) ||
-        count > MaxRoadParts) {
+    if (!HasHeader(reader, StripsMagic, StripsVersion) || !reader.Read(laidOn.bytes) ||
+        !reader.Read(count) || count > MaxRoadParts) {
         return Fail(path, "it is not a file of the strips of the roads", ErrorCode::CorruptData);
     }
 
@@ -425,6 +429,10 @@ Result<void> ReadValleyStrips(Allocator& allocator, StringView path, const Conte
             return Fail(path, "it ends in the middle of the strips", ErrorCode::CorruptData);
         }
 
+        if (record.mesh >= ValleyStripMeshCount) {
+            return Fail(path, "a strip has a mesh of no known kind", ErrorCode::CorruptData);
+        }
+
         const auto point = [](const double (&at)[3]) noexcept {
             return Vec3d(at[0], at[1], at[2]);
         };
@@ -436,6 +444,7 @@ Result<void> ReadValleyStrips(Allocator& allocator, StringView path, const Conte
         }
 
         ValleyRoadStrip strip;
+        strip.mesh = static_cast<ValleyStripMesh>(record.mesh);
         strip.place = Transform(rotation.Value(), point(record.translation), point(record.scale));
         strip.curve.startPos = point(record.start.position);
         strip.curve.startTangent = point(record.start.tangent);

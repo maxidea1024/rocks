@@ -24,11 +24,17 @@ namespace sandbox {
 //   스스로 끝낸다. 맵이 그림을 더 남기면 이 이름 뒤에 말을 붙인다. 돌려준 객체보다 오래 산다.
 // - tourStart: 카메라가 경로를 따라 나는 실행이면 시작할 시각(초)이다(`--showcase-tour`). 경로가
 //   있는 맵(SkyCarrierValley)만 쓴다.
+// - shots: 찍을 화면의 번호를 쉼표로 이은 것이다("15,18", `--showcase-focus`). null이면 모두
+// 찍는다.
+//   SkyCarrierValley만 쓴다.
+// - clock: 그림을 남기는 실행이 장면을 기다리며 멈춰 둘 게임 시각(초)이다(`--showcase-clock`).
+//   SkyCarrierValley만 쓴다.
 //
 // 오류: 소스 쇼케이스가 아닌 값(IsSourceShowcase)은 InvalidArgument, 할당 실패는 OutOfMemory다.
 rocks::Result<rocks::UniquePtr<SourceShowcase>>
 CreateSourceShowcase(rocks::Allocator& allocator, SandboxShowcase showcase,
                      rocks::EditorPackageSet& packages, const char* capturePath,
-                     rocks::Optional<double> tourStart = {}) noexcept;
+                     rocks::Optional<double> tourStart = {}, const char* shots = nullptr,
+                     double clock = 0.0) noexcept;
 
 } // namespace sandbox

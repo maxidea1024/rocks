@@ -148,7 +148,13 @@
 //                                  <seconds>는 그 시각의 장면부터 시작한다
 //                                  --showcase-focus <name>은 그 전시물(머티리얼 이름 — 예
 //                                  MI_WaterClear) 앞에서 자유 이동으로 시작한다(20.23절 — 투어와
-//                                  같이 줄 수 없다)
+//                                  같이 줄 수 없다). 골짜기(sky-carrier-valley)를 찍을 때는
+//                                  쉼표로 이은 번호(예 15,18)의 화면만 찍는다
+//                                  --showcase-clock <seconds>는 골짜기를 찍을 때 장면이 준비될
+//                                  때까지 게임 시간을 그 시각에 세워 둔다. 같은 값이면 늘 같은
+//                                  구름이 찍힌다
+//                                  --view-mode <0-10>은 장면을 그 보기 방식으로 그린다(RenderData
+//                                  ViewDesc.h RenderViewMode의 값 — 예 4는 빛만, 5는 반사만이다)
 //                                  --graphics-menu <1-10>은 공중 항모 데모의 그래픽스 옵션창을
 //                                  그 탭으로 연 채 시작한다(capture에도 보인다)
 //                                  --graphics-choice "<option>=<value>"는 옵션창에 보이는 이름의
@@ -300,9 +306,10 @@ int Usage() noexcept {
             "[--graphics-menu <1-10>] [--graphics-options-check] "
             "[--graphics-choice <option>=<value>]... | --showcase terrain-holes | "
             "--showcase terrain-mountain | --showcase terrain-display | "
-            "--showcase sky-carrier-valley | "
+            "--showcase sky-carrier-valley [--showcase-focus <shot>,...] "
+            "[--showcase-clock <seconds>] | "
             "--showcase texture-streaming|texture-streaming-whole] [--radia-view <1-13>] "
-            "[--sky hdri|atmosphere] [--editor-source=<project>] "
+            "[--view-mode <0-10>] [--sky hdri|atmosphere] [--editor-source=<project>] "
             "[--level=<path>[?<options>]] [--view-tag=<tag>] "
             "[--config <file>] [--culture=<tag>] "
             "[--format-culture=<tag>] "
@@ -590,6 +597,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     rocks::uint64 frameRate = 0;
     rocks::uint64 graphicsMenu = 0;
     rocks::uint64 radiaView = 0;
+    rocks::uint64 viewMode = 0;
     rocks::uint64 toneSeconds = sandbox::DefaultAudioToneSeconds;
     for (rocks::usize index = 0; index < arguments.Size(); ++index) {
         const StringView argument = arguments[index];
@@ -690,8 +698,16 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
                    radiaView <= rocks::render::LastRadiaVisualization) {
             options.radiaView = static_cast<rocks::uint32>(radiaView);
             ++index;
+        } else if (Is(argument, "--view-mode") && hasValue &&
+                   ParseFrames(arguments[index + 1], viewMode) &&
+                   viewMode <= rocks::render::LastRenderViewMode) {
+            options.viewMode = static_cast<rocks::uint32>(viewMode);
+            ++index;
         } else if (Is(argument, "--graphics-options-check")) {
             options.graphicsOptionsCheck = true;
+        } else if (Is(argument, "--showcase-clock") && hasValue &&
+                   ParseFrames(arguments[index + 1], options.showcaseClock)) {
+            ++index;
         } else if (Is(argument, "--showcase-focus") && hasValue) {
             options.showcaseFocus = arguments[++index].Data();
         } else if (Is(argument, "--showcase-focus-recolor")) {
@@ -1214,7 +1230,16 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     // 수 없다.
     if (options.showcaseFocus &&
         ((options.showcase != sandbox::SandboxShowcase::Materials && !demo) ||
-         options.showcaseTour)) {
+         options.showcaseTour) &&
+        (options.showcase != sandbox::SandboxShowcase::SkyCarrierValley || options.showcaseTour ||
+         options.capturePath == nullptr)) {
+        return Usage();
+    }
+
+    // 시각을 세워 두는 것은 골짜기를 찍는 실행뿐이다.
+    if (options.showcaseClock != 0 &&
+        (options.showcase != sandbox::SandboxShowcase::SkyCarrierValley ||
+         options.capturePath == nullptr)) {
         return Usage();
     }
 

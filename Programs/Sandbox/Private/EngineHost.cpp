@@ -2292,7 +2292,8 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         auto made = CreateSourceShowcase(
             allocator, options.showcase, *editorSource.Packages(), options.capturePath,
             options.showcaseTour ? Optional<double>(static_cast<double>(options.showcaseTourStart))
-                                 : Optional<double>());
+                                 : Optional<double>(),
+            options.showcaseFocus, static_cast<double>(options.showcaseClock));
         if (!made) {
             Log::Error(LogSandboxHost, "The showcase could not be created: {Error}",
                        ErrorCodeName(made.Error()));
@@ -2439,6 +2440,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
                 host.Value()->Start(*window, render::RenderLaneMode::Thread, bridge.LanePump())) {
                 screenHost = Move(host.Value());
                 screen::ScreenDebugView debugView;
+                debugView.mode = static_cast<render::RenderViewMode>(options.viewMode);
                 debugView.radia = static_cast<render::RadiaVisualization>(options.radiaView);
                 screenHost->SetDebugView(debugView);
                 bridge.AttachScreen(screenHost.Get());
