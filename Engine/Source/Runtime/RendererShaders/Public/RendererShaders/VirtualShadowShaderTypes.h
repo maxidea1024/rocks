@@ -21,6 +21,9 @@ ROCKS_SHADER_TYPE_NAME(VirtualShadowMergePagesComputeType, "VirtualShadowMergePa
 ROCKS_SHADER_TYPE_NAME(VirtualShadowStatsComputeType, "VirtualShadowStatsCompute");
 // 화면 화소의 요청(3.4절)이다.
 ROCKS_SHADER_TYPE_NAME(VirtualShadowRequestComputeType, "VirtualShadowRequestCompute");
+// 화면 마스크(10장)다.
+ROCKS_SHADER_TYPE_NAME(VirtualShadowDirectionalMaskComputeType,
+                       "VirtualShadowDirectionalMaskCompute");
 // 보통 메시를 페이지에 나눠 놓고(고르기, 간접 인자, 정렬) 그린다(5.5절). 뒤의 둘은 정점 입력마다
 // 있다.
 ROCKS_SHADER_TYPE_NAME(VirtualShadowMeshCullComputeType, "VirtualShadowMeshCullCompute");
@@ -59,5 +62,6 @@ inline constexpr char VirtualShadowMeshCountsName[] = "virtualShadowMeshCounts";
 inline constexpr char VirtualShadowMeshArgumentsName[] = "virtualShadowMeshArguments";
 inline constexpr char VirtualShadowMeshInstancesName[] = "virtualShadowMeshInstances";
 inline constexpr char VirtualShadowMeshStatsName[] = "virtualShadowMeshStats";
+inline constexpr char VirtualShadowDirectionalMaskName[] = "virtualShadowDirectionalMask";
 
 } // namespace rocks::render

@@ -4363,6 +4363,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &virtual_shadow::MergePagesDesc,
     &virtual_shadow::StatsDesc,
     &virtual_shadow::RequestDesc,
+    &virtual_shadow::DirectionalMaskDesc,
     &virtual_shadow::MeshCullDesc,
     &virtual_shadow::MeshArgsDesc,
     &virtual_shadow::MeshSortDesc,

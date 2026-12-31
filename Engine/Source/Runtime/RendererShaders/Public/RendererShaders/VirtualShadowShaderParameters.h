@@ -99,6 +99,36 @@ struct alignas(16) VirtualShadowRequestConstants {
     shader::ShaderUint4 virtualShadowRequest;
 };
 
+// 방향광 하나의 화면 마스크를 만드는 CS의 자원이다(10.5절 — 엔진 타입
+// VirtualShadowDirectionalMaskCompute).
+ROCKS_SHADER_PARAMETERS(Name = "VirtualShadowDirectionalMaskResources")
+struct alignas(16) VirtualShadowDirectionalMaskParameters {
+    // 페이지 표와 맵 자료, 깊이 풀이다.
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowMaps;
+    GraphTextureParameter<shader::ShaderTexture2DArray<uint32>> virtualShadowPool;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> virtualShadowLightData;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferA;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
+    // 투과하는 표면의 불투명도가 있다. 없는 화면은 아무 배열 텍스처나 묶는다.
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> gbufferD;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> virtualShadowBlueNoise;
+    // 광원마다 층 하나다.
+    GraphTextureUavParameter<shader::ShaderRWTexture2DArray<float, shader::ShaderImageR16f>>
+        virtualShadowDirectionalMask;
+};
+
+// 화면 마스크를 만드는 CS들의 상수다(48 byte): virtualShadowMaskRun = (광원 번호, 마스크의 층, 잡음을
+// 옮기는 프레임, 0), virtualShadowMaskRays = (광선의 수, 광선마다의 표본 수, 0, 0),
+// virtualShadowMaskScale = (방향광의 각반지름에 곱하는 배율, 화면의 깊이를 따라가는 거리를 화면 세로
+// 반폭으로 나눈 것, 0, 0). 지역 광원의 CS는 광원 번호와 층을 읽지 않는다.
+ROCKS_SHADER_PARAMETERS(Name = "VirtualShadowMaskRoot", RootConstants)
+struct alignas(16) VirtualShadowMaskConstants {
+    shader::ShaderUint4 virtualShadowMaskRun;
+    shader::ShaderUint4 virtualShadowMaskRays;
+    shader::ShaderFloat4 virtualShadowMaskScale;
+};
+
 // 보통 메시를 페이지에 나눠 놓는 CS들의 자원이다(5.5절). 버퍼의 배치는
 // Shared/VirtualShadowMeshLayout.h다. CS마다 저마다 일부만 쓴다.
 ROCKS_SHADER_PARAMETERS(Name = "VirtualShadowMeshResources")
