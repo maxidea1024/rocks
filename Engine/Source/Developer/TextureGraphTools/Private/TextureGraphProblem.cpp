@@ -3,45 +3,86 @@
 // 계산할 수 없는 까닭의 문구다(Docs/Design/TextureGraph.ko.md 6.3절).
 namespace rocks::texturegraph {
 
-StringView TextureGraphProblemMessage(TextureGraphProblemKind kind) noexcept {
+namespace {
+
+// 로그에만 쓰인다. 화면은 까닭이 있을 때만 문구를 보인다.
+constexpr TextLiteral NoProblemText = Invariant("None");
+constexpr TextLiteral BadDocumentText =
+    Loc("TextureGraph.Problem.BadDocument", "The document is not a texture graph");
+constexpr TextLiteral BadCollapsedNodeText =
+    Loc("TextureGraph.Problem.BadCollapsedNode", "A collapsed node could not be opened");
+constexpr TextLiteral UnknownNodeText =
+    Loc("TextureGraph.Problem.UnknownNode", "The graph has a node of an unknown type");
+constexpr TextLiteral CycleText = Loc("TextureGraph.Problem.Cycle", "The connections form a loop");
+constexpr TextLiteral BadPinValueText =
+    Loc("TextureGraph.Problem.BadPinValue", "The value of an input could not be read");
+constexpr TextLiteral NeedsSingleValueText =
+    Loc("TextureGraph.Problem.NeedsSingleValue",
+        "An input that needs a single value is connected to an image");
+constexpr TextLiteral NotConnectableText =
+    Loc("TextureGraph.Problem.NotConnectable", "An input that only takes a setting is connected");
+constexpr TextLiteral MissingPinText = Loc(
+    "TextureGraph.Problem.MissingPin", "A connection starts from an output that does not exist");
+constexpr TextLiteral TextureNotLoadedText =
+    Loc("TextureGraph.Problem.TextureNotLoaded", "The texture of a Texture node could not be read");
+constexpr TextLiteral MaterialNotLoadedText =
+    Loc("TextureGraph.Problem.MaterialNotLoaded", "The material of a node could not be drawn");
+constexpr TextLiteral MaterialNotReadyText =
+    Loc("TextureGraph.Problem.MaterialNotReady", "The material of a node is being prepared");
+constexpr TextLiteral GraphNotLoadedText = Loc(
+    "TextureGraph.Problem.GraphNotLoaded", "The graph of a Texture Graph node could not be read");
+constexpr TextLiteral GraphCallsItselfText = Loc(
+    "TextureGraph.Problem.GraphCallsItself", "A graph uses itself through its Texture Graph nodes");
+constexpr TextLiteral TooManyNodesText =
+    Loc("TextureGraph.Problem.TooManyNodes",
+        "The graph and the graphs that it uses have too many nodes");
+constexpr TextLiteral BadOutputNameText =
+    Loc("TextureGraph.Problem.BadOutputName",
+        "An output name must have only letters, digits and underscores");
+constexpr TextLiteral DuplicateOutputNameText =
+    Loc("TextureGraph.Problem.DuplicateOutputName", "Two outputs have the same name");
+
+} // namespace
+
+TextLiteral TextureGraphProblemText(TextureGraphProblemKind kind) noexcept {
     switch (kind) {
     case TextureGraphProblemKind::None:
-        return StringView();
+        return NoProblemText;
     case TextureGraphProblemKind::BadDocument:
-        return "The document is not a texture graph";
+        return BadDocumentText;
     case TextureGraphProblemKind::BadCollapsedNode:
-        return "A collapsed node could not be opened";
+        return BadCollapsedNodeText;
     case TextureGraphProblemKind::UnknownNode:
-        return "The graph has a node of an unknown type";
+        return UnknownNodeText;
     case TextureGraphProblemKind::Cycle:
-        return "The connections form a loop";
+        return CycleText;
     case TextureGraphProblemKind::BadPinValue:
-        return "The value of an input could not be read";
+        return BadPinValueText;
     case TextureGraphProblemKind::NeedsSingleValue:
-        return "An input that needs a single value is connected to an image";
+        return NeedsSingleValueText;
     case TextureGraphProblemKind::NotConnectable:
-        return "An input that only takes a setting is connected";
+        return NotConnectableText;
     case TextureGraphProblemKind::MissingPin:
-        return "A connection starts from an output that does not exist";
+        return MissingPinText;
     case TextureGraphProblemKind::TextureNotLoaded:
-        return "The texture of a Texture node could not be read";
+        return TextureNotLoadedText;
     case TextureGraphProblemKind::MaterialNotLoaded:
-        return "The material of a node could not be drawn";
+        return MaterialNotLoadedText;
     case TextureGraphProblemKind::MaterialNotReady:
-        return "The material of a node is being prepared";
+        return MaterialNotReadyText;
     case TextureGraphProblemKind::GraphNotLoaded:
-        return "The graph of a Texture Graph node could not be read";
+        return GraphNotLoadedText;
     case TextureGraphProblemKind::GraphCallsItself:
-        return "A graph uses itself through its Texture Graph nodes";
+        return GraphCallsItselfText;
     case TextureGraphProblemKind::TooManyNodes:
-        return "The graph and the graphs that it uses have too many nodes";
+        return TooManyNodesText;
     case TextureGraphProblemKind::BadOutputName:
-        return "An output name must have only letters, digits and underscores";
+        return BadOutputNameText;
     case TextureGraphProblemKind::DuplicateOutputName:
-        return "Two outputs have the same name";
+        return DuplicateOutputNameText;
     }
 
-    return StringView();
+    return NoProblemText;
 }
 
 } // namespace rocks::texturegraph

@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Base/Guid.h>
-#include <Core/Text/StringView.h>
+#include <Localization/Loc.h>
 
 // 텍스처 그래프를 계산할 수 없는 까닭이다(Docs/Design/TextureGraph.ko.md 6.3절).
 namespace rocks::texturegraph {
@@ -48,8 +48,15 @@ struct TextureGraphProblem {
     Guid node{};
 };
 
-// kind를 사람에게 보이는 영어 문구다. None이면 빈 글이다. 정적 data다.
-ROCKS_TEXTUREGRAPHTOOLS_API StringView
-TextureGraphProblemMessage(TextureGraphProblemKind kind) noexcept;
+// kind를 사람에게 보이는 문구다. 화면에는 Text로 만들어 언어를 따르게 하고, 로그에는 영어
+// 원문(Source)을 쓴다. None은 번역하지 않는 "None"이라, 화면에 보이기 전에 kind를 본다. 원문은
+// 정적 data다. 실패하지 않는다.
+//
+// 사용 예:
+//   info.subText = Text(TextureGraphProblemText(problem.kind));
+//   Log::Error(LogEditorTextureGraph, "The export failed ({Problem})",
+//              TextureGraphProblemText(problem.kind).Source());
+ROCKS_TEXTUREGRAPHTOOLS_API TextLiteral
+TextureGraphProblemText(TextureGraphProblemKind kind) noexcept;
 
 } // namespace rocks::texturegraph

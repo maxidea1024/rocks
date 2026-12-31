@@ -563,7 +563,7 @@ Result<void> TextureGraphEditorWindow::OpenExportDialog() noexcept {
             LogEditorTextureGraph,
             "The export window of the graph {Asset} could not be opened ({Error}, {Problem})",
             asset_, ErrorCodeName(opened.Error()),
-            texturegraph::TextureGraphProblemMessage(result.problem.kind));
+            texturegraph::TextureGraphProblemText(result.problem.kind).Source());
         NoticeExport(opened, result);
     }
 
@@ -592,7 +592,7 @@ Result<void> TextureGraphEditorWindow::ExportTextures(TextureGraphExportResult& 
         Log::Error(LogEditorTextureGraph,
                    "The textures of the graph {Asset} could not be exported ({Error}, {Problem})",
                    asset_, ErrorCodeName(done.Error()),
-                   texturegraph::TextureGraphProblemMessage(result.problem.kind));
+                   texturegraph::TextureGraphProblemText(result.problem.kind).Source());
     }
 
     NoticeExport(done, result);
@@ -619,8 +619,7 @@ void TextureGraphEditorWindow::NoticeExport(const Result<void>& done,
         if (result.nameTaken) {
             info.subText = Text(NameTakenText);
         } else if (result.problem.kind != texturegraph::TextureGraphProblemKind::None) {
-            info.subText =
-                Text::FromValue(texturegraph::TextureGraphProblemMessage(result.problem.kind));
+            info.subText = Text(texturegraph::TextureGraphProblemText(result.problem.kind));
         } else if (done.Error() == ErrorCode::NotFound) {
             info.subText = Text(NoOutputText);
         } else {
@@ -657,7 +656,7 @@ bool TextureGraphEditorWindow::SelfCheck(const PanelSelfCheckContext&) noexcept 
     if (previews_->Shown() == Guid{} ||
         previews_->Problem().kind != texturegraph::TextureGraphProblemKind::None) {
         Log::Error(LogEditorTextureGraph, "The texture graph preview was not made ({Problem})",
-                   texturegraph::TextureGraphProblemMessage(previews_->Problem().kind));
+                   texturegraph::TextureGraphProblemText(previews_->Problem().kind).Source());
         return false;
     }
 

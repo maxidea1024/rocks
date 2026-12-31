@@ -12,8 +12,8 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
-#include <Core/Text/String.h>
 #include <GraphView/GraphNodeBodySource.h>
+#include <Localization/Text.h>
 #include <TextureGraphTools/TextureGraphProblem.h>
 #include <TextureGraphTools/TextureImage.h>
 #include <UiCore/Rendering/UiTexture.h>
@@ -247,7 +247,7 @@ private:
     // 문제를 노드 표지로 보인다.
     void ShowDiagnostic(const nodegraph::GraphReadView& view,
                         const texturegraph::TextureGraphProblem& problem) noexcept;
-    void SetCaption(StringView text) noexcept;
+    void SetCaption(const Text& text) noexcept;
 
     Allocator& allocator_;
     TextureGraphPreviewsArgs args_;
@@ -266,7 +266,8 @@ private:
     SharedPtr<ui::TextLabel> histogramLabel_;
     SharedPtr<ui::Element> histogramPanel_;
     TextureSurfacePreview surface_;
-    String captionText_;
+    // 지금 제목 줄에 보인 문구다. 같은 문구를 다시 묶지 않으려고 쥔다.
+    Text captionText_;
     texturegraph::TextureGraphProblem problem_;
     texturegraph::TextureGraphProblem marked_;
     Guid pinned_{};

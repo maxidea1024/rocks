@@ -164,6 +164,8 @@ Material은 머티리얼이나 머티리얼 인스턴스의 속성 하나(Base C
 
 두 계산의 차이는 화소마다 정한 범위 안이어야 한다. 노드에 값을 더하거나 고칠 때는 CPU 계산, 셰이더, 비교 목록(`TextureGraphCases`)을 함께 고친다.
 
+까닭의 문구는 종류마다 `Loc` 상수 하나다(`TextureGraphProblemText`, 키 `TextureGraph.Problem.*`). 미리보기와 알림은 이것을 `Text`로 보여 에디터 언어를 따르고, 로그는 영어 원문을 쓴다.
+
 ## 7. 편집기
 
 `Editor/EditorTextureGraph` 모듈이다. 에셋 브라우저의 Texture 분류에서 Texture Graph를 만들고, 두 번 누르면 창이 열린다. 새 그래프에는 Output 노드 하나가 있다.
