@@ -584,10 +584,6 @@
       "source": "Retarget Pose",
       "context": "rocks::RetargetPose DisplayName"
     },
-    "59af6f49-1b49-b2e3-92be-5931666d05d8": {
-      "source": "Translation",
-      "context": "Category Translation"
-    },
     "5a791b09-8ce6-6e07-4cd2-99bfaa452453": {
       "source": "Weapon Goal Step Settings",
       "context": "rocks::WeaponGoalStepSettings DisplayName"
@@ -1599,10 +1595,6 @@
     "fe3ba599-ac21-e2ce-f40d-598e4ae6b869": {
       "source": "Scale Offset",
       "context": "rocks::PinBoneSettings::scaleOffset DisplayName"
-    },
-    "fe6d6d83-89d5-a480-de4c-0218f8f08048": {
-      "source": "Scale",
-      "context": "Category Scale"
     },
     "fecdf70a-a2f2-4a48-d2c4-9b7cd3a9071d": {
       "source": "Target Poses",

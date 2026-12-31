@@ -28,7 +28,7 @@ UE 근거의 경로 약어: `SK/` = `Engine/Source/Editor/SkeletonEditor/Private
 | MX9h1 | Find/Replace의 이름 태그와 데이터 함수(17.12절) | MX9g1, MX9f2 |
 | MX9h2 | Find/Replace 탭과 찾기(17.12절) | MX9h1 |
 | MX9h3 | 여러 에셋의 바꾸기와 지우기(17.12절) | MX9h2, MX9g2 |
-| MX9i | 에셋 가족 줄, Toolbox | 스켈레톤·애니메이션 편집기(EditorAnimation) |
+| MX9i | 관련 에셋 줄(UE asset family shortcut bar), Toolbox([20장](20-MX9iRelatedAssets.ko.md)) | 애니메이션 편집기(EditorAnimation) |
 
 만들지 않고 미루는 것과 까닭이다.
 

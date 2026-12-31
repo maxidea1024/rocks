@@ -63,6 +63,11 @@ bool IsShown(FollowBench& bench) noexcept {
     return bench.WithShown([](SkeletalMeshComponent& mesh) noexcept { return mesh.IsVisible(); });
 }
 
+// 관련 에셋 줄에 넘기는 메시다(Docs/Design/AnimationBlend 10.11.7절).
+AssetId RelatedMesh(FollowBench& bench) noexcept {
+    return bench.Preview().Panel()->RelatedSubject().previewMesh;
+}
+
 } // namespace
 
 // --- 모습 ---
@@ -75,6 +80,8 @@ TEST(EditorAnimation_GraphFollowShowsThePose) {
     const ObjectHandle own = bench.Shown().Character();
     const double stopped = bench.Arm();
     CHECK(bench.Shown().ShownCharacter() == own);
+    const AssetId ownMesh = bench.Preview().Panel()->Meshes().Shown();
+    CHECK(!ownMesh.IsNull() && RelatedMesh(bench) == ownMesh);
 
     REQUIRE(bench.Choose("Hero / Body") && bench.RunGames(10));
     REQUIRE(bench.Preview().IsFollowing() && !(bench.Shown().ShownCharacter() == own));
@@ -87,6 +94,7 @@ TEST(EditorAnimation_GraphFollowShowsThePose) {
     const double before = ShownArm(bench);
     REQUIRE(bench.RunGames(3) && bench.Step());
     CHECK(IsNear(ShownArm(bench), HeroArm(bench, hero)) && ShownArm(bench) > before);
+    CHECK(RelatedMesh(bench) == FixedId(FollowBench::HeroMeshId));
 
     // 다른 메시로 바뀌면 그것을 로드할 때까지 감춘다.
     const auto other = bench.MakeLoadedMesh();
@@ -99,6 +107,7 @@ TEST(EditorAnimation_GraphFollowShowsThePose) {
     CHECK(!IsShown(bench) && bench.WithShown([](SkeletalMeshComponent& shown) noexcept {
         return shown.GetSkinnedAsset().asset == FixedId(OtherHeroMeshId);
     }));
+    CHECK(RelatedMesh(bench) == FixedId(OtherHeroMeshId));
     REQUIRE(bench.LoadFollowed());
     CHECK(IsShown(bench) && IsNear(ShownArm(bench), HeroArm(bench, hero)));
 
@@ -107,6 +116,7 @@ TEST(EditorAnimation_GraphFollowShowsThePose) {
     REQUIRE(bench.Step());
     CHECK(!bench.Preview().IsFollowing() && bench.Shown().ShownCharacter() == own &&
           IsShown(bench) && IsNear(bench.Arm(), stopped));
+    CHECK(RelatedMesh(bench) == ownMesh);
     REQUIRE(bench.Run(Command::PlayPause));
     CHECK(IsNear(bench.Played(), PlayFrame));
 }

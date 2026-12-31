@@ -43,6 +43,11 @@ Result<void> RegisterProductImporters(void* state, AssetImporterTable& table,
         return font;
     }
 
+    if (auto prebaked = RegisterPrebakedFontImporter(&importers.prebakedFont, table, tokens);
+        !prebaked) {
+        return prebaked;
+    }
+
     if (auto material = RegisterMaterialSourceImporter(&importers.material, table, tokens);
         !material) {
         return material;

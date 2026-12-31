@@ -26,7 +26,7 @@ Rocks도 같은 구조로 한다. 그래서 Rocks.Build에 공유 라이브러�
      - 호스트 키는 `windows-x64`·`macos-arm64`처럼 아키텍처를 포함한다(계획 §2.5: x64·ARM64 산출물을 섞지 않는다).
      - 지원 개발 호스트는 Windows·macOS뿐이다(`Programs/Rocks.Build/Toolchain.cs:21–25`).
      - 포매터 설치(`Build/InstallFormatter.ps1`, `out/toolchains`)는 빌드 입력이 아니므로 기존 관례를 유지한다.
-   - `role` 값: `runtime`(워커가 여는 공유 라이브러리), `redist`(Runtime 실행 파일 옆에 복사만 하는 재배포 파일, 9절 Agility SDK), `symbols`(PDB·dSYM), `tool`, `notice`. 링크하지 않으므로 import library는 두지 않는다.
+   - `role` 값: `runtime`(워커가 여는 공유 라이브러리), `redist`(Runtime 실행 파일 옆에 복사만 하는 재배포 파일, 9절 Agility SDK), `symbols`(PDB·dSYM), `tool`(워커가 실행하는 프로그램), `notice`. 링크하지 않으므로 import library는 두지 않는다. `runtime`과 `tool`은 셰이더 도구에만 쓴다. 이 두 role의 파일이 있으면 셰이더 도구로 보고 도구 표에 넣는다(9절). 셰이더와 상관없이 실행 중에 여는 라이브러리(CEF, DLSS, XeSS)는 `redist`다.
    - **공개 헤더는 저장소에 둔다.** 같은 버전의 `dxcapi.h`·`spirv_cross_c.h`·`libspirv.h`는 작은 텍스트 파일이므로 `Engine/Source/ThirdParty/<Lib>/Include/`에 커밋하고 manifest가 파일 SHA-256을 가진다(외부 include 옵션이 금지이므로 기존 `adapterHeaders`와 같은 방식으로 경고 0을 확인한다). 그래서 워커와 ShaderFormat 모듈은 bootstrap 없이 빌드되고, 기본 빌드와 Foundation CI는 사용자 저장소에 기대지 않는다. bootstrap이 필요한 것은 워커가 도구를 여는 실행·시험뿐이다.
    - **저장 위치.** 바이너리는 저장소와 `out/`에 두지 않는다.
      - 사용자 단위 내용 주소 저장소를 쓴다. Windows는 `%LOCALAPPDATA%\Rocks\ThirdParty\<archive sha256>\`, macOS는 `~/Library/Application Support/Rocks/ThirdParty/<archive sha256>/`이다. archive 단위로 풀어 둔다: 한 도구의 공유 라이브러리가 같은 디렉터리의 다른 라이브러리에 의존할 수 있기 때문이다(P10 `Open`이 같은 디렉터리 의존을 푼다). `Caches`는 OS가 지울 수 있어 쓰지 않는다. 선택 미러 경로도 둔다.

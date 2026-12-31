@@ -30,7 +30,8 @@ public:
     AgentProtocol(const AgentProtocol&) = delete;
     AgentProtocol& operator=(const AgentProtocol&) = delete;
 
-    // message에 답한다. 답이 없는 메시지(알림)면 거짓이다. 할당 실패도 거짓이다(로그를 남긴다).
+    // message에 답한다. answer는 줄바꿈이 없는 한 줄이다. 답이 없는 메시지(알림)면 거짓이다. 할당
+    // 실패도 거짓이다(로그를 남긴다).
     bool Handle(uint64 connection, StringView message, StringBuilderBase& answer) noexcept;
 
 private:

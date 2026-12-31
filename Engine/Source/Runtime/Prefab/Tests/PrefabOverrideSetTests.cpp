@@ -567,6 +567,29 @@ TEST(PrefabOverrideSet_ValidateRejectsMalformed) {
           zero.code == AssetDiagnosticCode::PrefabDuplicateNodeGuid);
 }
 
+// 저장이 쓸 수 있는 WireType은 모두 값 항목으로 받는다. 상태 트리 매개변수(PropertyBag)를 바꾼
+// 인스턴스의 집합이 통째로 거부되던 결함의 시험이다.
+TEST(PrefabOverrideSet_AcceptsEveryWireType) {
+    SystemAllocator allocator;
+    constexpr uint32 First = static_cast<uint32>(WireType::Bool);
+    constexpr uint32 Last = static_cast<uint32>(WireType::PropertyBag);
+    for (uint32 wire = First; wire <= Last; ++wire) {
+        const Verdict verdict =
+            Judge(allocator, PrefabOverrideSource::Caller, [wire](PrefabOverrideSet& set) noexcept {
+                set.values[0].wireType = wire;
+                return true;
+            });
+        CHECK(verdict.error == ErrorCode::None);
+    }
+
+    const Verdict beyond =
+        Judge(allocator, PrefabOverrideSource::Caller, [](PrefabOverrideSet& set) noexcept {
+            set.values[0].wireType = Last + 1;
+            return true;
+        });
+    CHECK(beyond.error == ErrorCode::InvalidArgument);
+}
+
 // 읽은 집합의 형식 위반은 본문 손상이다(CorruptData·CorruptPackage, NodeGuid는
 // PrefabDuplicateNodeGuid).
 TEST(PrefabOverrideSet_LoadPathCorruptPackage) {

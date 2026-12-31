@@ -289,7 +289,8 @@ struct WorldBodyTableOptions {
 
 // 표 판정 결과다.
 struct WorldBodyTableCheck {
-    explicit WorldBodyTableCheck(Allocator& allocator) noexcept : changedDefaults(allocator) {
+    explicit WorldBodyTableCheck(Allocator& allocator) noexcept
+        : changedDefaults(allocator), skippedTypes(allocator) {
     }
 
     // 판정한 구성이다(WorldBodyLoadOptions::judged가 해석 구성과 대조한다).
@@ -299,6 +300,8 @@ struct WorldBodyTableCheck {
     // Editor에서 기본값 지문이 저장 때와 다른 타입이다(클래스 기본값은 그 타입, subobject 기본값은
     // 소유 타입 — TypeId 정렬).
     Array<TypeId> changedDefaults;
+    // 등록되지 않아 건너뛸 타입이다(skipUnknownTypes일 때만, TypeId 정렬).
+    Array<TypeId> skippedTypes;
 };
 
 // tables를 지금 등록과 대조한다(registry 없이 TypeRegistry만 — 어느 스레드나). 오류(진단 코드는
@@ -418,6 +421,12 @@ public:
         return changedDefaults_.View();
     }
 
+    // 등록되지 않아 건너뛴 노드의 타입이다(skipUnknownTypes, TypeId 정렬). 어느 플러그인의 타입인지
+    // 알릴 때 쓴다(Docs/Design/BuildTargets 3.15절 BD64).
+    Span<const TypeId> SkippedTypes() const noexcept {
+        return skippedTypes_.View();
+    }
+
     // 본문 노드 수다(Validate 전 0).
     usize NodeCount() const noexcept {
         return graph_.NodeCount();
@@ -516,6 +525,7 @@ private:
     Array<WorldBodyType> types_;
     Array<WorldBodySubobject> subobjects_;
     Array<TypeId> changedDefaults_;
+    Array<TypeId> skippedTypes_;
     AssetDiagnosticCode* diagnostic_ = nullptr;
     // 필드 적용 뒤·Required 검사 전 콜백이다(WorldBodyLoadOptions::afterApply).
     Result<void> (*afterApply_)(ConstructionContext&, Span<const ObjectHandle>,

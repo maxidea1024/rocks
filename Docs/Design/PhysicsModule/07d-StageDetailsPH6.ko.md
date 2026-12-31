@@ -80,6 +80,8 @@ UE는 weld한 자식 body의 형상을 루트 입자에 더하고(`FBodyInstance
 - `BodyWeldDesc`(World): `component`·`actor`(자식), `geometry`(자식 원소 — 자식 컴포넌트 공간, scale 전), `relative`(자식 월드 transform의 루트 월드 기준 상대 — scale 포함, UE `TheirTM.GetRelativeTransform(MyTM)`), `collisionEnabled`(자식 실효 충돌 켬), `settings`(자식 body 값 — 질량 칸, nullptr이면 기본값).
 - `WeldBody(root, desc)`: 루트 body에 부분을 더하고 형상을 다시 만든다(UE `Weld` → `PostShapeChange` → `UpdateMassProperties` — 질량은 아래 "질량"대로 다시 계산). 같은 컴포넌트가 이미 부분이면 relative·형상을 바꾼다(UE `SetWeldedBodyTransform` = `UnWeld` + `Weld`). 깨움: UE `Weld`는 깨우지 않는다 — 형상 교체만이다(Rocks도 `SetShape`를 깨우지 않게 부른다). 오류: 없는 handle(StaleHandle), 원소 없음·비유한 값·원소 수 합 > `BodyGeometryMaxElements`·부분 수 > `BodyWeldMaxParts`(InvalidArgument), 할당 실패. 실패하면 이전 형상·부분을 둔다.
 - `UnweldBody(root, component)`: 그 부분을 빼고 형상을 다시 만든다(UE `UnWeld` → `PostShapeChange`). 없는 부분·handle은 무시한다.
+  - 형상을 다시 만들지 못하면(할당 실패) Warning `BodyShapeRebuildFailed`를 남기고 그 부분을 끈다. 원소는 형상에 남지만 충돌, 접촉 알림, 질량, 질의에서 빠진다. 뗀 컴포넌트가 곧 자기 body를 만들므로 그대로 두면 같은 자리에서 두 번 부딪친다. 컴포넌트 sweep이 빼는 Actor에도 끈 부분은 들지 않는다. 끄는 일은 할당하지 않는다.
+  - 끈 부분은 같은 컴포넌트를 다시 weld하거나 unweld할 때, 또는 body를 지울 때 없어진다.
 - 루트 body를 지우면 부분도 함께 사라진다(UE는 루트 `OnDestroyPhysicsState`가 먼저 `UnWeldChildren` — 컴포넌트 쪽 PH6b2).
 
 **부분 굽기(UE `AddShapesToRigidActor_AssumesLocked(this, Scale3D, …, RelativeTM)` — `GetFinalScaled(Scale3D, RelativeTM)`).** 루트 scale S, 부분 relative R(위치 t, 회전 q, scale s)에 대해 부분 원소는:

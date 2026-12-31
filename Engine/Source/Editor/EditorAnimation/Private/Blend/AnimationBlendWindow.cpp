@@ -6,6 +6,8 @@
 
 #include "../AssetObject.h"
 #include "../EditorAnimationLog.h"
+#include "../Preview/AnimationPreviewPanel.h"
+#include "../Preview/AnimationRelatedAssets.h"
 #include "AnimationBlendDetails.h"
 #include "AnimationBlendDropTarget.h"
 #include "AnimationBlendGrid.h"
@@ -29,6 +31,7 @@
 #include <EditorViewport/PreviewSceneTab.h>
 #include <Localization/Loc.h>
 #include <Object/NativeClass.h>
+#include <SkeletonView/RelatedAssetBar.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/Docking/DockTabSpawners.h>
 #include <ToolElements/ToolBars/ToolBarBuilder.h>
@@ -172,6 +175,16 @@ Result<void> AnimationBlendWindow::Build(const AnimationBlendWindowArgs& args) n
             }
         } else {
             built = Result<void>::Failure(made.Error());
+        }
+    }
+
+    if (built) {
+        auto related = MakeAnimationRelatedAssets(allocator_, *args.editor, args.relatedAssets,
+                                                  preview_->Panel());
+        if (related) {
+            relatedAssets_ = Move(related.Value());
+        } else {
+            built = Result<void>::Failure(related.Error());
         }
     }
 
@@ -441,6 +454,10 @@ void AnimationBlendWindow::Release() noexcept {
     }
 
     isReleased_ = true;
+    if (const SharedPtr<RelatedAssetBar> related = Move(relatedAssets_)) {
+        related->Release();
+    }
+
     watch_.Reset();
     // World와 적용한 상태를 문서보다 먼저 놓는다.
     ReleasePreview();

@@ -259,6 +259,12 @@ internal static class Program
             return reviewed.Value;
         }
 
+        int? limited = await ProcessTimeLimitTests.TryRunChildAsync(args);
+        if (limited.HasValue)
+        {
+            return limited.Value;
+        }
+
         if (args.SequenceEqual(new[] { "--hang" }))
         {
             Console.WriteLine("ready");

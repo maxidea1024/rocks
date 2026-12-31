@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Rocks.Tooling.Common;
 
 namespace Rocks.Build;
 
@@ -7,6 +8,7 @@ namespace Rocks.Build;
 /// (UnityBuildPch 4.1–4.3절): 선언 입력 key가 같고, 기록한 의존 파일 내용·열거·존재 확인이 지금과 같고, 출력이 기록대로 있으면 hit다.
 /// <list type="bullet">
 /// <item>출력은 (크기, 수정 시각, 파일 ID)가 모두 같으면 기록 해시를 믿고, 하나라도 다르면 다시 해시한다.</item>
+/// <item>저장한 뒤 PC를 다시 켰으면 저장 직전에 기록한 출력은 정체로 믿지 않고 다시 해시한다(UnityBuildPch 4.7절).</item>
 /// <item>출력 디렉터리 아래 기록에 없는 파일이 있으면 miss다.</item>
 /// <item>판정 때 redirect가 경로를 바꿔 줄 수 있다: 이번 실행에서 다시 만든 의존 단계의 출력(게시 전)은 그 stage 파일과 대조한다
 /// (같은 문서 2.5절). redirect가 바꾼 경로는 입력 메모를 거치지 않고 직접 해시한다(이번 실행이 만든 파일이다).</item>
@@ -23,6 +25,12 @@ public sealed class StepRecordStore
     private readonly string path;
 
     private readonly Dictionary<string, StepRecord> records;
+
+    // 모듈 여럿을 나란히 판정하며, 판정이 기록을 고칠 수 있다(RefreshOutputs).
+    private readonly Lock gate = new();
+
+    // 파일의 기록과 달라졌는가다.
+    private bool changed;
 
     /// <param name="path">기록 파일 경로(예: <c>&lt;out&gt;/Metadata/meta-cache.json</c>). 없으면 빈 기록이다.</param>
     public StepRecordStore(string path)
@@ -43,6 +51,7 @@ public sealed class StepRecordStore
                 return;
             }
 
+            PowerLossCheck check = PowerLossCheck.Since(file.SavedAt, file.BootedAt);
             foreach ((string id, StepRecord? record) in file.Records)
             {
                 if (record?.Key is null || record.KeyParts is null || record.Outputs is null || record.OutputDirectories is null ||
@@ -53,7 +62,11 @@ public sealed class StepRecordStore
                     return;
                 }
 
-                records[id] = record;
+                records[id] = record with
+                {
+                    Outputs = record.Outputs.ToDictionary(pair => pair.Key,
+                        pair => check.Doubts(pair.Value.RecordedAt) ? pair.Value with { FileId = "" } : pair.Value)
+                };
             }
         }
         catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException or NotSupportedException)
@@ -71,7 +84,13 @@ public sealed class StepRecordStore
         Fingerprints.Strings(["rocks-step-key-v1", .. parts.SelectMany(part => new[] { part.Name, part.Digest })]);
 
     /// <summary>지난 기록이다(없으면 null).</summary>
-    public StepRecord? Get(string id) => records.GetValueOrDefault(id);
+    public StepRecord? Get(string id)
+    {
+        lock (gate)
+        {
+            return records.GetValueOrDefault(id);
+        }
+    }
 
     /// <summary>
     /// id의 지난 기록이 지금도 맞는지 판정한다.
@@ -87,7 +106,7 @@ public sealed class StepRecordStore
             return new(false, LoadProblem);
         }
 
-        if (!records.TryGetValue(id, out StepRecord? record))
+        if (Get(id) is not { } record)
         {
             return new(false, "no record");
         }
@@ -147,19 +166,39 @@ public sealed class StepRecordStore
             }
         }
 
-        return OutputsCurrent(record);
+        return OutputsCurrent(id, record);
     }
 
     /// <summary>id의 기록을 바꾼다(저장은 <see cref="Save"/>).</summary>
-    public void Put(string id, StepRecord record) => records[id] = record;
-
-    /// <summary>기록 파일을 원자적으로 쓴다(내용이 같으면 쓰지 않는다).</summary>
-    public void Save() => AtomicFiles.Write(path, JsonSerializer.Serialize(new StepRecordFile(Format,
-        records.OrderBy(pair => pair.Key, StringComparer.Ordinal).ToDictionary(pair => pair.Key, pair => (StepRecord?)pair.Value)),
-        new JsonSerializerOptions { WriteIndented = true }));
-
-    private static StepJudgement OutputsCurrent(StepRecord record)
+    public void Put(string id, StepRecord record)
     {
+        lock (gate)
+        {
+            records[id] = record;
+            changed = true;
+        }
+    }
+
+    /// <summary>기록 파일을 디스크까지 내려 원자적으로 쓴다(바꾼 기록이 없으면 쓰지 않는다).</summary>
+    public void Save()
+    {
+        lock (gate)
+        {
+            if (!changed)
+            {
+                return;
+            }
+
+            var file = new StepRecordFile(Format, records.OrderBy(pair => pair.Key, StringComparer.Ordinal).ToDictionary(pair => pair.Key, pair => (StepRecord?)pair.Value),
+                DateTime.UtcNow.Ticks, PowerLossCheck.BootTime);
+            AtomicFile.WriteDurably(path, stream => JsonSerializer.Serialize(stream, file, new JsonSerializerOptions { WriteIndented = true }));
+            changed = false;
+        }
+    }
+
+    private StepJudgement OutputsCurrent(string id, StepRecord record)
+    {
+        var verified = new Dictionary<string, StepOutput>();
         foreach ((string output, StepOutput recorded) in record.Outputs)
         {
             if (!File.Exists(output))
@@ -173,10 +212,21 @@ public sealed class StepRecordStore
                 continue;
             }
 
-            if (Fingerprints.FileHash(output) != recorded.Hash)
+            if (Fingerprints.ComputeFileHash(output) != recorded.Hash)
             {
                 return new(false, "output changed: " + output);
             }
+
+            if (identified && identity.FileId.Length != 0)
+            {
+                // 해시보다 먼저 잰 정체다. 사이에 파일이 바뀌었으면 다음 판정이 다시 해시한다.
+                verified[output] = new(recorded.Hash, identity.Size, identity.ModifiedTicks, identity.FileId, DateTime.UtcNow.Ticks);
+            }
+        }
+
+        if (verified.Count != 0)
+        {
+            RefreshOutputs(id, record, verified);
         }
 
         var known = new HashSet<string>(record.Outputs.Keys, NativeToolchains.PathComparer);
@@ -199,5 +249,18 @@ public sealed class StepRecordStore
         return new(true, "");
     }
 
-    private sealed record StepRecordFile(int Format, Dictionary<string, StepRecord?>? Records);
+    // 내용은 같고 정체만 다르거나 비었던 출력(복사·복원, 다시 켠 PC)의 기록을 고친다. 다음 판정이 다시 읽지 않는다.
+    private void RefreshOutputs(string id, StepRecord record, Dictionary<string, StepOutput> verified)
+    {
+        lock (gate)
+        {
+            if (records.TryGetValue(id, out StepRecord? current) && ReferenceEquals(current, record))
+            {
+                records[id] = record with { Outputs = record.Outputs.ToDictionary(pair => pair.Key, pair => verified.GetValueOrDefault(pair.Key, pair.Value)) };
+                changed = true;
+            }
+        }
+    }
+
+    private sealed record StepRecordFile(int Format, Dictionary<string, StepRecord?>? Records, long SavedAt = 0, long BootedAt = 0);
 }

@@ -456,6 +456,10 @@
       "source": "Widget Fit Mode",
       "context": "rocks::ui::WidgetFitMode DisplayName"
     },
+    "1c52d55c-5b0d-3799-de0f-5780faacfb16": {
+      "source": "Font",
+      "context": "rocks::ui::RichTextStyle::font DisplayName"
+    },
     "1c89d350-1331-af57-9575-77c398c64189": {
       "source": "User",
       "context": "rocks::ui::WidgetFitMode::User DisplayName"
@@ -592,6 +596,10 @@
       "source": "Spacing Pattern",
       "context": "rocks::ui::DynamicEntryBoxBaseWidget::spacingPattern_ DisplayName"
     },
+    "256e6939-ad5d-a1e2-ac0b-6de558145171": {
+      "source": "Typeface",
+      "context": "rocks::ui::WidgetFont::typeface DisplayName"
+    },
     "25c9193b-a46c-021a-5bdf-3379276a4896": {
       "source": "Has Max Value",
       "context": "rocks::ui::NumericEntryBoxWidget::hasMaxValue_ DisplayName"
@@ -675,6 +683,10 @@
     "29537edb-9083-6f5c-68f5-a1a3a0eb10c7": {
       "source": "Widget",
       "context": "rocks::ui::WidgetBinding::widget DisplayName"
+    },
+    "296447ed-5e7a-8f10-fab4-b53f0125fb3c": {
+      "source": "Font",
+      "context": "rocks::ui::RichTextBlockWidget::font_ DisplayName"
     },
     "2975ee58-2eab-15c6-618a-82e356662769": {
       "source": "Down",
@@ -783,6 +795,10 @@
     "2f83884a-292b-f9cc-1232-e96da1fa8ecd": {
       "source": "Ends text that does not fit with an ellipsis instead of cutting it off.",
       "context": "rocks::ui::RichTextBlockWidget::ellipsis_ Help"
+    },
+    "2fd3618d-e67b-dae3-bc99-c018c868d460": {
+      "source": "Font",
+      "context": "rocks::ui::TextLabelWidget::font_ DisplayName"
     },
     "30e0c6e7-39b5-fc49-b2bd-aba9aaa7ab8a": {
       "source": "Selectable",
@@ -927,10 +943,6 @@
     "39e58251-991f-a74f-3e88-0295643b4040": {
       "source": "Widget Spin Commit Reason",
       "context": "rocks::ui::WidgetSpinCommitReason DisplayName"
-    },
-    "39ebf3bf-5d24-f07f-1bc4-1a4feb5fbee0": {
-      "source": "Items",
-      "context": "Category Items"
     },
     "3a214967-aeab-da36-8739-0febc7f841af": {
       "source": "Decorator Classes",
@@ -1111,6 +1123,10 @@
     "476ee9da-fc61-265e-5763-012116036dc8": {
       "source": "Vertical Wrap",
       "context": "rocks::ui::DynamicBoxType::VerticalWrap DisplayName"
+    },
+    "4784ab51-a956-59ec-547a-12372c8586fb": {
+      "source": "Font asset to draw with; empty uses the default font.",
+      "context": "rocks::ui::WidgetFont::asset Help"
     },
     "47dca188-b279-b10f-5f5e-1399850b8fe4": {
       "source": "Revert Text On Escape",
@@ -1740,6 +1756,10 @@
       "source": "Font Size",
       "context": "rocks::ui::RichTextBlockWidget::fontSize_ DisplayName"
     },
+    "73071aed-a5d9-c566-1593-204f5ddb69e1": {
+      "source": "Font",
+      "context": "rocks::ui::MarkdownWidget::font_ DisplayName"
+    },
     "735c774c-aea5-208b-71ee-56bab9a74c38": {
       "source": "Parameter",
       "context": "rocks::ui::WidgetAnimationTrack::parameter DisplayName"
@@ -1856,6 +1876,10 @@
       "source": "Marquee Image",
       "context": "rocks::ui::WidgetProgressBarStyle::marqueeImage DisplayName"
     },
+    "78db02c4-9201-cf63-5e0a-124c0dd89e65": {
+      "source": "Font Family",
+      "context": "rocks::ui::WidgetFont::asset DisplayName"
+    },
     "790d9884-b151-eb47-2ef5-b0fb7b39994f": {
       "source": "Accessibility",
       "context": "Category Accessibility"
@@ -1867,6 +1891,10 @@
     "79697041-281f-913a-ef57-291dacef159c": {
       "source": "Font Size",
       "context": "rocks::ui::EditableTextWidget::fontSize_ DisplayName"
+    },
+    "7973f03c-b41c-7f32-193f-9f421855c96f": {
+      "source": "Skew Amount",
+      "context": "rocks::ui::WidgetFont::skew DisplayName"
     },
     "7a1c7266-bb4c-5102-8279-b4374d584ce4": {
       "source": "Orientation",
@@ -2176,6 +2204,10 @@
       "source": "Post Buffer Update Widget",
       "context": "rocks::ui::PostBufferUpdateWidget DisplayName"
     },
+    "8e87ddfc-8db2-e62b-a58a-1a6aa377a9a8": {
+      "source": "Font",
+      "context": "rocks::ui::EditableTextWidget::font_ DisplayName"
+    },
     "8f23544a-b6ca-8e33-5c0d-2f90025c33a4": {
       "source": "Delta",
       "context": "rocks::ui::SpinBoxWidget::delta_ DisplayName"
@@ -2355,6 +2387,10 @@
     "9ac96059-f89a-01b2-a005-c921b96b7094": {
       "source": "Tree View Widget",
       "context": "rocks::ui::TreeViewWidget DisplayName"
+    },
+    "9aeff105-5066-040a-dc84-534dee27316f": {
+      "source": "Letter Spacing",
+      "context": "rocks::ui::WidgetFont::letterSpacing DisplayName"
     },
     "9b9bef5a-ba87-5bcd-843c-8240137239d1": {
       "source": "Draw the content into a texture and reuse it. When off, the content is drawn directly and the effect is not applied.",
@@ -3032,6 +3068,10 @@
       "source": "Circular Throbber Widget",
       "context": "rocks::ui::CircularThrobberWidget DisplayName"
     },
+    "c94550f2-3d34-08ea-d94a-9cc272eb7e8f": {
+      "source": "Override Font",
+      "context": "rocks::ui::RichTextStyle::overrideFont DisplayName"
+    },
     "c9b78a4a-a5e6-45e9-b7b4-1635f445cac3": {
       "source": "Scrollbar Placement",
       "context": "rocks::ui::ScrollBoxWidget::placement_ DisplayName"
@@ -3259,6 +3299,10 @@
     "d69dd368-0a01-59bc-3248-34de59df6c0e": {
       "source": "Clockwise Order",
       "context": "rocks::ui::RadialBoxSettings::clockwise DisplayName"
+    },
+    "d6c9d147-2f30-1a4b-b864-af2b2b4993ea": {
+      "source": "Name of the typeface in the font; empty uses Regular.",
+      "context": "rocks::ui::WidgetFont::typeface Help"
     },
     "d73f13ba-2816-8a3a-8cd3-9d55b8f5f660": {
       "source": "Render Transform",
@@ -3627,6 +3671,10 @@
     "ef0c5771-b902-50a5-e6c1-7252cff88282": {
       "source": "Cursor",
       "context": "rocks::ui::Widget::cursor_ DisplayName"
+    },
+    "efba8a15-043d-c296-09a2-4967685c9211": {
+      "source": "Widget Font",
+      "context": "rocks::ui::WidgetFont DisplayName"
     },
     "f02d2dca-227e-2b0c-e952-ae5da2e2f08e": {
       "source": "Maximum Slider Value",

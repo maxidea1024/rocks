@@ -16,45 +16,20 @@ AssetImporterSetRegistry::AssetImporterSetRegistry(Allocator& allocator) noexcep
 
 Result<void> AssetImporterSetRegistry::Add(StringView name, AssetImporterSetFunction registerSet,
                                            void* state) noexcept {
-    if (name.IsEmpty() || registerSet == nullptr) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    for (const Entry& entry : sets_) {
-        if (entry.name == name) {
-            return Result<void>::Failure(ErrorCode::AlreadyExists);
-        }
-    }
-
-    return sets_.TryPushBack(Entry{name, registerSet, state});
+    return sets_.Add(name, registerSet, state);
 }
 
 bool AssetImporterSetRegistry::Remove(StringView name) noexcept {
-    usize at = 0;
-    while (at < sets_.Size() && sets_[at].name != name) {
-        ++at;
-    }
-
-    if (at == sets_.Size()) {
-        return false;
-    }
-
-    // 더한 순서를 지킨다(등록 순서가 파일 필터의 순서다).
-    for (; at + 1 < sets_.Size(); ++at) {
-        sets_[at] = sets_[at + 1];
-    }
-
-    (void)sets_.TryPopBack();
-    return true;
+    return sets_.Remove(name);
 }
 
 Result<void>
 AssetImporterSetRegistry::RegisterAll(AssetImporterTable& table,
                                       Array<AssetImporterRegistration>& tokens) const noexcept {
     ErrorCode first = ErrorCode::None;
-    for (const Entry& entry : sets_) {
+    for (const auto& entry : sets_.Entries()) {
         const usize before = tokens.Size();
-        auto registered = entry.registerSet(entry.state, table, tokens);
+        auto registered = entry.function(entry.state, table, tokens);
         if (registered) {
             continue;
         }

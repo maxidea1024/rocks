@@ -28,6 +28,6 @@ Engine(Canvas·TextRenderComponent, 후속) → { Font, TextLayout }
 - `TextLayout`이 Object를 모르는 것은 UiToolkit 2절 규칙(UiCore와 같은 층)이다. 그래서 에셋 참조가 든 저장 기술은 `Font`에, 해석이 끝난 실행용 조합 글꼴(`ResolvedCompositeFont`)은 `TextLayout`에 둔다(FD2). UE는 두 역할을 `FCompositeFont` 하나가 맡는다.
 - `TextLayout`의 culture는 지금은 인자로 주입한다(FP3). Localization 모듈이 생기면 UiToolkit 2절 표대로 의존을 더하고 culture 변경 통지를 받는다.
 - `Font`가 `Texture`에 의존하는 것은 미리 구운 글꼴의 페이지가 `Texture2D` 에셋이기 때문이다(4.3.2절).
-- `FontTools`가 미리 구운 글꼴을 만들 때 라이브러리를 직접 부르지 않고 TextLayout backend 표를 쓴다(중복 구현 금지). 페이지 텍스처의 빌드·쿠킹은 `TextureTools`의 처리기를 그대로 쓴다.
+- `FontTools`가 미리 구운 글꼴을 만들 때 라이브러리를 직접 부르지 않고 호스트가 넘긴 굽기 함수를 쓴다(16.5절). 페이지 텍스처의 빌드·쿠킹은 `TextureTools`의 처리기를 그대로 쓴다.
 - **서버 타깃**: `TextLayout`·`Font`는 링크하고(에셋 참조·의존 그래프가 타깃마다 바뀌지 않게) `TextLayoutBackend`·`UiRender`·글꼴 서드파티는 빠진다. backend가 없으므로 face 열기·shaping·래스터·측정·경계는 `Unsupported`이고 가짜 metric을 만들지 않는다. ICU도 서버에 들이지 않는다 — UE도 SlateCore의 ICU·nanosvg는 비서버에서만 붙이고, 서버의 ICU는 Core 국제화 쪽이다(1.9절). 서버 쿠킹은 글리프 데이터를 뺀다(5.4절).
 - **ICU 전역 상태**: `udata_setCommonData`·`u_setMemoryFunctions`가 프로세스 전역이라 `Icu` 매니페스트는 `globalState` = true이고, 직접 소비하는 Rocks 모듈은 `TextLayoutBackend` 하나다([빌드 타깃](../BuildTargets/03-Design/03.08-LinkType.ko.md) 3.8절 단일 소비 규칙 — Monolithic 시험 실행 파일은 그 절의 예외로 함께 쓴다). HarfBuzz(`hb-icu`)는 서드파티 사이 의존이다. Localization이 ICU를 쓰게 되면 그때 소비 모듈을 하나로 모으는 방법(ICU 등록을 Localization으로 옮기고 backend가 그것을 씀)을 그 설계에서 정한다.

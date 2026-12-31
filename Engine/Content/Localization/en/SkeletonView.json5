@@ -5,6 +5,39 @@
   "domain": "SkeletonView",
   "use": "tools",
   "texts": {
+    "RelatedAssets.Animation": {
+      "source": "Animation"
+    },
+    "RelatedAssets.AnimationGraph": {
+      "source": "Animation Graph"
+    },
+    "RelatedAssets.Menu.Actions": {
+      "source": "Asset Actions"
+    },
+    "RelatedAssets.Menu.Select": {
+      "source": "Select Asset"
+    },
+    "RelatedAssets.Menu.ShowInBrowser": {
+      "source": "Show In Asset Browser"
+    },
+    "RelatedAssets.Menu.ShowInBrowserToolTip": {
+      "source": "Show this asset in the asset browser."
+    },
+    "RelatedAssets.Menu.ToolTip": {
+      "source": "Find other assets of this type and perform asset operations."
+    },
+    "RelatedAssets.Physics": {
+      "source": "Physics"
+    },
+    "RelatedAssets.SkeletalMesh": {
+      "source": "Skeletal Mesh"
+    },
+    "RelatedAssets.Skeleton": {
+      "source": "Skeleton"
+    },
+    "RelatedAssets.SlotName": {
+      "source": "{Kind}: {Asset}"
+    },
     "SkeletonTree.Bone.NotInMeshToolTip": {
       "source": "This bone exists only on the skeleton, but not on the current mesh"
     },

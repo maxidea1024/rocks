@@ -27,7 +27,7 @@ UE와 다른 점은 다음과 같다.
 
 ## 2. 켜고 끄기
 
-기본으로 켜져 있다. `EditorAgent.rocksplugin`의 `enabledByDefault`가 `true`이고, 모듈 종류가 `Editor`라 게임 빌드에는 들어가지 않는다. 호스트는 기능 모듈 다음에 이 모듈을 싣는다(`StrataModules.cpp`의 `StrataPluginModules`).
+기본으로 켜져 있다. `EditorAgent.rocksplugin`의 `enabledByDefault`가 `true`이고, 모듈 종류가 `Editor`라 게임 빌드에는 들어가지 않는다. 단계가 `PostEngineInit`이라 에디터가 기능 모듈 다음에 싣는다([빌드 타깃](../BuildTargets/03-Design/03.13-PluginExtensionPoints.ko.md) 3.13절).
 
 - **프로젝트에서 끄기.** 프로젝트 기술자의 `plugins`에 `{ "name": "EditorAgent", "enabled": false }`를 적는다. 그 프로젝트를 연 에디터는 채널을 열지 않는다. 다시 빌드하지 않아도 된다.
 - **빌드에서 빼기.** `RocksStrata.Target.cs`의 `Plugins`에 `new("EditorAgent", false)`를 더한다. 모듈이 없으므로 호스트가 건너뛴다.
@@ -160,6 +160,13 @@ selected #31 Crate:StaticMeshActor
 ```
 
 자기가 한 편집은 알리지 않는다. 다만 `undo`는 무엇이 되돌아갔는지 모르므로 알린다.
+
+시작 메시지 없이 바로 도구를 부른 연결의 첫 결과에는 붙지 않는다. 지난번이 없기 때문이다.
+
+값은 다음 꼴로 주고받는다.
+
+- 숫자만 든 작은 struct(멤버 4개까지)는 배열이다. 순서는 선언 순서다(`[x,y,z]`, `[r,g,b,a]`). 회전은 `[pitch,yaw,roll]`(도)이다. 필드 테이블은 필드 ID 순이라 이 순서로 쓰지 않는다. 선언 순서를 모르는 struct는 멤버 이름이 든 객체로 쓴다.
+- 인스펙터에서 고칠 수 없는 필드(`Edit`가 없는 필드)는 에이전트도 고치지 못한다. 까닭은 `NotEditable`이다. 읽을 수는 있다.
 
 ## 7. 권한
 

@@ -48,9 +48,9 @@
       "source": "Name",
       "context": "rocks::editor::AgentChatCustomAgent::name DisplayName"
     },
-    "ffd373ae-c45d-3a18-6562-b0b7509c9619": {
-      "source": "Agent",
-      "context": "Category Agent"
+    "d5e12bee-66a2-ffba-d296-0d6ad3ef62ff": {
+      "source": "Agent Chat Custom Agent",
+      "context": "rocks::editor::AgentChatCustomAgent DisplayName"
     }
   }
 }

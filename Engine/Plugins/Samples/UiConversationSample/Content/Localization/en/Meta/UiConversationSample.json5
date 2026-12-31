@@ -44,10 +44,6 @@
       "source": "Body",
       "context": "rocks::conversation_sample::ChatLineViewModel::body_ DisplayName"
     },
-    "72158603-dbdb-e2a6-4307-f7f5c0d9770f": {
-      "source": "Chat",
-      "context": "Category Chat"
-    },
     "79e80481-eda0-8bcf-6a97-f74e3b84d58c": {
       "source": "Choice",
       "context": "Category Choice"

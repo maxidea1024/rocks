@@ -167,15 +167,18 @@ EditorAssetSession* FindSession(const SkeletonAssetCreateServices& services) noe
 
 } // namespace animation_composition_create
 
+SkeletonAssetKind AnimationCompositionAssetKind() noexcept {
+    return animation_composition_create::CompositionKind({});
+}
+
 void BeginAnimationCompositionCreate(const SkeletonAssetCreateServices& services,
                                      const AssetCreationStart& start) noexcept {
-    BeginSkeletonAssetCreate(services, start, animation_composition_create::CompositionKind({}));
+    BeginSkeletonAssetCreate(services, start, AnimationCompositionAssetKind());
 }
 
 Result<AssetId> CreateAnimationComposition(const SkeletonAssetCreateServices& services,
                                            const AssetCreateArgs& args, AssetId skeleton) noexcept {
-    return CreateSkeletonAsset(services, args, skeleton,
-                               animation_composition_create::CompositionKind({}));
+    return CreateSkeletonAsset(services, args, skeleton, AnimationCompositionAssetKind());
 }
 
 Result<AssetId> CreateAnimationCompositionFromClip(const SkeletonAssetCreateServices& services,

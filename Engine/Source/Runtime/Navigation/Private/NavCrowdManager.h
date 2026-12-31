@@ -24,9 +24,10 @@ namespace navigation {
 inline constexpr int NavCrowdFilterSlotCount = 16;
 
 // crowd 관리자다(Docs/Design/Navigation 7.6절 NV7b2 — UE UCrowdManager). subsystem이 Game·Tryout
-// World에서 만들어 쥐고 World 엔진 단계 CrowdUpdate(PrePhysics 시작)에 Tick을 단다. crowd는 agent 0
-// navmesh의 Detour navmesh 하나를 쓰고, crowd 다시 만들기·알림은 Tick 처음뿐이다(ND39). 그 밖에서
-// navmesh가 바뀌었으면(낡은 crowd) Detour 질의를 부르지 않는다 — 요청은 거짓이다.
+// World에서 만들어 쥐고 World 엔진 단계 CrowdUpdate(PrePhysics 시작)에 Tick을 단다. crowd는
+// CrowdAgent가 고른 agent의 Detour navmesh 하나를 쓰고, crowd 다시 만들기·알림은 Tick
+// 처음뿐이다(ND39). 그 밖에서 navmesh가 바뀌었으면(낡은 crowd) Detour 질의를 부르지 않는다 — 요청은
+// 거짓이다.
 //
 // 스레드: World 게임 스레드에서만 부른다.
 class NavCrowdManager final : public NavCrowd {

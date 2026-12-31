@@ -159,7 +159,7 @@ NV6은 off-mesh link(UE `ANavLinkProxy`·`UNavLinkComponent`·`FNavigationLink`)
 - 시험 hook: 비동기 작업의 질의마다 gate(NV4 tile 작업 gate와 같은 꼴)로 진행 중 상태와 끝낸 수를 정한다.
 - 세부(개정 58):
   - 형식(World 모듈): `NavPathRequestId`(`uint64`, 0은 무효), `NavPathRequestDelegate` = `Delegate<void(NavPathRequestId, NavPathResult&)>`(결과는 호출 동안 받는 쪽이 옮겨 가져도 된다).
-  - agent는 요청 때 고른다(동기와 같은 `SelectAgent` — Warning도 같다). 실행 때 그 agent navmesh가 없으면(EndPlay 뒤 등) 빈 navmesh 질의와 같은 Error다.
+  - agent는 요청 때 고른다(동기와 같은 `SelectAgent` — Warning도 같다). 실행 전에 맵 설정이 그 agent를 끄면 다시 고른다(12.5절). 실행 때 그 agent navmesh가 없으면(EndPlay 뒤 등) 빈 navmesh 질의와 같은 Error다.
   - 작업 몸체는 질의마다 시험 hook → 중단 표지 확인(첫 질의는 건너뜀) → 질의 차례다. 중단 표지를 켠 뒤 기다리기 앞에 게임 스레드 시험 hook을 부른다(`NavTileJobTestHooks::beforeQuery`·`onQueryStop` — gate가 중단을 보고 연다). 시작 전 작업도 회수하지 않고 기다린다(개정 59 — 회수하면 멈춤이 잦을 때 진전이 없다. UE `PostponeAsyncQueries`도 작업이 끝나기를 기다리고 첫 질의 뒤에 중단을 본다).
   - 비동기 문맥은 넘기기 직전 게임 스레드가 만든다. 문맥을 못 만들거나 작업을 넘기지 못하면(할당 실패·scheduler 거절) 그 묶음을 그 자리에서 게임 스레드 문맥으로 돈다(Warning — world마다 한 번, 그 뒤는 Debug로 수. 결과와 전달 시점은 scheduler 없을 때와 같다). 시험 접점 `failSubmit`은 이 넘기기에도 쓴다(어떤 오류든 이 대체 경로).
   - 전달 중 `AbortFindPathAsync`는 표지만 남긴다. 전달은 결과 차례가 아니라 요청 차례다. 전달 중 `FindPathAsync`는 그 Tick 끝에 넘긴다.

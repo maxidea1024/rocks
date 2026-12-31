@@ -8,11 +8,15 @@
 
 #include "../Private/AgentTools.h"
 
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/Quaternion.h>
+#include <Core/Math/Rotator.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.h>
+#include <World/SceneComponent.h>
 
 using namespace rocks;
 
@@ -35,6 +39,7 @@ constexpr uint64 OtherAgent = 2;
 constexpr StringView NotesHeader = "-- changed since your last call";
 // 도구 목록이 세션마다 쓰는 글의 상한이다. 토큰을 아끼려는 것이므로 넘으면 글을 줄인다.
 constexpr usize MaxToolTextBytes = 4096;
+constexpr double RotationTolerance = 1.0e-9;
 
 struct Scene {
     explicit Scene(AssetEnv& env) noexcept
@@ -81,10 +86,10 @@ struct Scene {
         return found;
     }
 
-    int32 ScoreOf(StringView name) noexcept {
-        const auto score = level.levels->GetWorld()->With<SaveActor>(
-            ActorNamed(name), [](SaveActor& actor) noexcept { return actor.score; });
-        return score ? score.Value() : -1;
+    double LifeSpanOf(StringView name) noexcept {
+        const auto seconds = level.levels->GetWorld()->With<Actor>(
+            ActorNamed(name), [](Actor& actor) noexcept { return actor.InitialLifeSpan(); });
+        return seconds ? seconds.Value() : -1.0;
     }
 
     Allocator& allocator;
@@ -146,12 +151,12 @@ TEST(AgentTools_EditIsOneUndoStep) {
     REQUIRE(scene.Start(env));
     REQUIRE(scene.Did("edit", R"({"title":"Place lamps","ops":[)"
                               R"({"op":"spawn","type":"SaveActor","label":"Lamp","as":"a",)"
-                              R"("values":{"score":3,"caption":"hi"}},)"
+                              R"("values":{"initialLifeSpan":3,"runtimeGrid":"Near"}},)"
                               R"({"op":"spawn","type":"Actor","label":"Base","at":[100,0,50]},)"
-                              R"({"id":"a","values":{"score":5}}]})"));
+                              R"({"id":"a","values":{"initialLifeSpan":5}}]})"));
     CHECK(scene.Says("created #"));
     CHECK(scene.Says("Base:Actor @100,0,50"));
-    CHECK(scene.ScoreOf("Lamp") == 5);
+    CHECK(scene.LifeSpanOf("Lamp") == 5.0);
     // 자기가 한 일은 다시 알리지 않는다.
     CHECK(!scene.Says(NotesHeader));
 
@@ -160,7 +165,7 @@ TEST(AgentTools_EditIsOneUndoStep) {
     CHECK(scene.ActorNamed("Lamp").IsNull());
     CHECK(scene.ActorNamed("Base").IsNull());
     REQUIRE(scene.Did("undo", R"({"redo":true})"));
-    CHECK(scene.ScoreOf("Lamp") == 5);
+    CHECK(scene.LifeSpanOf("Lamp") == 5.0);
     // 에이전트의 명령이 끝나면 문서는 다시 바깥 명령을 받지 않는다.
     CHECK(!scene.level.levels->Document()->AcceptsRemote());
 }
@@ -179,6 +184,12 @@ TEST(AgentTools_FailedEditChangesNothing) {
     CHECK(scene.Call("edit", R"({"ops":[{"op":"spawn","type":"SaveAct"}]})") ==
           AgentCallStatus::Failed);
     CHECK(scene.Says("Similar: SaveActor"));
+
+    // 인스펙터에서 고칠 수 없는 필드(Edit 지정자가 없는 필드)는 에이전트도 고치지 못한다.
+    CHECK(scene.Call("edit", R"({"ops":[{"op":"spawn","type":"SaveActor","label":"Lamp",)"
+                             R"("values":{"score":3}}]})") == AgentCallStatus::Failed);
+    CHECK(scene.Says("score: Rejected NotEditable"));
+    CHECK(scene.ActorNamed("Lamp").IsNull());
 }
 
 TEST(AgentTools_GetShowsOnlyChangedValues) {
@@ -187,27 +198,65 @@ TEST(AgentTools_GetShowsOnlyChangedValues) {
     Scene scene(env);
     REQUIRE(scene.Start(env));
     REQUIRE(scene.Did("edit", R"({"ops":[{"op":"spawn","type":"SaveActor","label":"Lamp",)"
-                              R"("values":{"caption":"hi"}}]})"));
+                              R"("values":{"runtimeGrid":"Near"}}]})"));
     StringBuilder<64> ask(scene.allocator);
     const StringView created = scene.out.View();
     const usize start = created.Find("#") + 1;
     const usize end = created.Find(" Lamp");
     REQUIRE(end > start && end < created.ByteCount());
-    const StringView id = created.SliceBytes(start, end - start);
-    ask.AppendFormat("{{\"ids\":[{}]}}", id);
+    // 다음 호출이 out을 지우므로 번호를 복사한다.
+    StringBuilder<16> id(scene.allocator);
+    id.Append(created.SliceBytes(start, end - start));
+    ask.AppendFormat("{{\"ids\":[{}]}}", id.View());
     REQUIRE(scene.Did("get", ask.View()));
-    CHECK(scene.Says(" caption \"hi\""));
+    CHECK(scene.Says(" runtimeGrid \"Near\""));
     CHECK(!scene.Says(" score "));
 
     ask.Clear();
-    ask.AppendFormat("{{\"ids\":[{}],\"paths\":[\"score\",\"nothing\"]}}", id);
+    ask.AppendFormat("{{\"ids\":[{}],\"paths\":[\"score\",\"nothing\"]}}", id.View());
     REQUIRE(scene.Did("get", ask.View()));
     CHECK(scene.Says(" score 0"));
     CHECK(scene.Says(" nothing (no such field)"));
-    CHECK(!scene.Says(" caption "));
+    CHECK(!scene.Says(" runtimeGrid "));
 
     CHECK(scene.Call("get", R"({"ids":[9999]})") == AgentCallStatus::Failed);
     CHECK(scene.Says("#9999 does not exist"));
+}
+
+// 배열은 축 이름이 없으므로 쓰기와 읽기가 모두 x, y, z(회전은 pitch, yaw, roll) 순서여야 한다.
+TEST(AgentTools_VectorsKeepAxisOrder) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    REQUIRE(scene.Did("edit", R"({"ops":[{"op":"spawn","type":"Actor","label":"Base",)"
+                              R"("at":[100,20,50],"rot":[10,20,30],"scale":[1,2,3]}]})"));
+    World& world = *scene.level.levels->GetWorld();
+    const auto root = world.With<Actor>(
+        scene.ActorNamed("Base"), [](Actor& actor) noexcept { return actor.RootComponent(); });
+    REQUIRE(root);
+    const auto placed = world.With<SceneComponent>(
+        root.Value(), [](SceneComponent& part) noexcept { return part.RelativeTransform(); });
+    REQUIRE(placed);
+    CHECK(placed.Value().translation == Vec3d(100.0, 20.0, 50.0));
+    CHECK(placed.Value().scale == Vec3d(1.0, 2.0, 3.0));
+    const Quatd turned = Rotator<double>(10.0, 20.0, 30.0).ToQuaternion();
+    CHECK(math::Abs(placed.Value().rotation.x - turned.x) < RotationTolerance);
+    CHECK(math::Abs(placed.Value().rotation.y - turned.y) < RotationTolerance);
+    CHECK(math::Abs(placed.Value().rotation.z - turned.z) < RotationTolerance);
+    CHECK(math::Abs(placed.Value().rotation.w - turned.w) < RotationTolerance);
+
+    REQUIRE(scene.Did("find", R"({"name":"Base"})"));
+    CHECK(scene.Says("Base:Actor @100,20,50"));
+    const StringView found = scene.out.View();
+    StringBuilder<256> ask(scene.allocator);
+    ask.AppendFormat("{{\"ids\":[\"{}\"],\"paths\":[\"relativeTransform.translation\","
+                     "\"relativeTransform.rotation\",\"relativeTransform.scale\"]}}",
+                     found.SliceBytes(0, found.Find(" ")));
+    REQUIRE(scene.Did("get", ask.View()));
+    CHECK(scene.Says(" relativeTransform.translation [100.0,20.0,50.0]"));
+    CHECK(scene.Says(" relativeTransform.rotation [10,20,30]"));
+    CHECK(scene.Says(" relativeTransform.scale [1.0,2.0,3.0]"));
 }
 
 TEST(AgentTools_TellsWhatOthersChanged) {

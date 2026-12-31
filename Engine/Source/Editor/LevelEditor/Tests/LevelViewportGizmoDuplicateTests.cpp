@@ -289,12 +289,21 @@ struct DragScene {
         return count;
     }
 
+    // 살아 있는 Actor 전부다. World 자신과 연 레벨이 저마다 WorldSettings Actor를 가진다.
+    bool ListActors(Array<ObjectHandle>& actors) noexcept {
+        bool listed = true;
+        world->ForEachActor([&](ObjectHandle actor) noexcept {
+            listed = listed && (world->IsPendingDestroy(actor) || actors.TryPushBack(actor).IsOk());
+        });
+        return listed;
+    }
+
     // known에 없는 Actor 하나다(없거나 여럿이면 null).
     ObjectHandle OnlyOther(Span<const ObjectHandle> known) noexcept {
         ObjectHandle found;
         usize count = 0;
         world->ForEachActor([&](ObjectHandle actor) noexcept {
-            bool isKnown = world->IsPendingDestroy(actor) || actor == world->WorldSettingsActor();
+            bool isKnown = world->IsPendingDestroy(actor);
             for (const ObjectHandle one : known) {
                 isKnown = isKnown || one == actor;
             }
@@ -515,6 +524,8 @@ TEST(LevelViewportGizmo_AltDragFailureChangesNothing) {
 TEST(LevelViewportGizmo_AltDragCopyFails) {
     AssetEnv env;
     REQUIRE(env.Ready());
+    // 부모(Component)가 등록돼 있어야 한다. DragScene이 다시 등록해도 된다(이미 있으면 건너뛴다).
+    REQUIRE(RegisterWorldTypes(env.modules));
     auto part = RegisterNativeClass<FailingPart>(env.types);
     REQUIRE(part);
     {
@@ -581,7 +592,8 @@ TEST(LevelViewportGizmo_AltDragDropsDuplicate) {
     REQUIRE(drag.ready);
     const usize actors = drag.ActorCount();
     const usize undos = drag.History().UndoCount();
-    const ObjectHandle known[] = {drag.source};
+    Array<ObjectHandle> known(env.allocator);
+    REQUIRE(drag.ListActors(known));
 
     // 움직이기 전의 Alt는 아무 일도 하지 않는다.
     REQUIRE(drag.Press(false));
@@ -595,7 +607,7 @@ TEST(LevelViewportGizmo_AltDragDropsDuplicate) {
     drag.Alt(true);
     CHECK(drag.ActorCount() == actors + 1 && drag.History().UndoCount() == undos + 1);
     CHECK(drag.Selection().Count() == 1 && drag.Selection().Contains(drag.source));
-    const ObjectHandle copy = drag.OnlyOther(known);
+    const ObjectHandle copy = drag.OnlyOther(known.View());
     REQUIRE(!copy.IsNull());
     // 누른 채로는 되풀이하지 않는다.
     drag.Drag(20.0);
