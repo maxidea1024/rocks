@@ -4,7 +4,7 @@
 
 ## 18. `TextRenderComponent`(컴포넌트 목록 CM5)
 
-레벨에 놓는 3D 글자다. [7.3절](07-Consumers.ko.md)의 계약을 구현 설계로 옮긴다. **상태: TX1(글자 배치)과 TX2(컴포넌트)를 구현했다. 페이지 머티리얼(TX3)이 없어 아직 글자 모양이 아니라 슬롯 0의 머티리얼을 입힌 칸이 보인다.**
+레벨에 놓는 3D 글자다. [7.3절](07-Consumers.ko.md)의 계약을 구현 설계로 옮긴다. **상태: TX1(글자 배치)과 TX2(컴포넌트)를 구현했다. 페이지를 나눠 주는 TX3a와 편집기 몫(TX4의 18.9절)도 썼다. 렌더 쪽이 페이지를 읽는 TX3b가 없어 아직 글자 모양이 아니라 머티리얼의 기본 페이지가 보인다. 빌드와 시험은 남았다.**
 
 UE 근거는 `Runtime/Engine`의 `Classes/Components/TextRenderComponent.h`와 `Private/Components/TextRenderComponent.cpp`(아래 `TRC`)다. `TextRenderActor`의 생성자도 `TRC` 37–67행에 있다.
 
@@ -175,11 +175,13 @@ UE는 세로 정렬을 render matrix로 한다. 결과는 같고, 정점에 넣�
 
 ### 18.9 편집기
 
-- 놓기 목록에 "Text Render"를 더한다. 새 Actor의 글은 "Text"다.
+- 놓기 목록에 "Text Render"가 나온다. UE처럼 All에만 있다(놓을 수 있는 Actor는 저절로 나온다). 새 Actor의 글은 "Text"다.
 - `text`는 여러 줄 칸이고 문구 편집(키, 번역 상태)은 다른 `Text` 필드와 같다.
-- 글꼴 칸은 `Font`만 고른다. 고른 글꼴이 OnDemand면 칸 아래에 "On demand fonts are not drawn by text render components. Choose a prebaked font."를 보인다. 판정 함수는 창과 나눠 둔다. 컴포넌트가 경고를 넣는 저장 검사 목록(UE의 map check)은 아직 없고, 생기면 같은 함수를 쓴다. `World/LevelSaveChecks.h`는 걸리면 저장이 실패하는 구조 검사라 여기에 넣지 않는다.
-- 머티리얼은 다른 메시와 같은 Materials 칸 하나이고, 비었으면 기본 머티리얼을 보인다. 슬롯 overlay는 숨긴다(`HideFields`).
-- 아이콘은 SVG다(클래스 아이콘, 뷰포트 billboard).
+- 글꼴 칸은 `Font`만 고른다. 고른 글꼴이 OnDemand면 칸 아래에 "On demand fonts are not drawn by text render components. Choose a prebaked font."를 보인다. `ValidateFont`가 거부하는 글꼴이면 "This font has invalid data and is not drawn. Bake it again in the font editor."를 보인다. 자세한 까닭은 로그에 있다. 여럿을 골랐으면 하나만 그래도 보이고, 둘이 섞이면 OnDemand의 글이 먼저다.
+- 배치는 모듈 `EditorFont`의 `TextRenderDetails`가 `TextRenderComponent`에 건다. 판정은 컴포넌트의 `FontState()`(읽지 않음, 그릴 수 있음, OnDemand, 잘못된 값)다. 글꼴은 나중에 읽히고 편집 월드의 Details는 문서가 바뀔 때만 값을 다시 읽으므로, `TextRenderSubsystem::FontStateChanged()`가 글꼴을 바꿨거나 읽었을 때 알리고 보일 글이 달라지면 보기를 다시 짓는다. 이 알림은 에디터 데이터 빌드에만 있다. 새 글꼴을 읽는 동안에는 상태를 모르므로 글이 없다.
+- 컴포넌트가 경고를 넣는 저장 검사 목록(UE의 map check)은 아직 없고, 생기면 같은 함수를 쓴다. `World/LevelSaveChecks.h`는 걸리면 저장이 실패하는 구조 검사라 여기에 넣지 않는다.
+- 머티리얼은 다른 메시와 같은 `overrideMaterials` 칸이다. 슬롯 overlay는 숨긴다(`HideFields`). 비었을 때 기본 머티리얼을 보이는 Materials 칸은 엔진의 어느 메시에도 아직 없다. 생기면 이 컴포넌트도 `MeshComponent`의 것을 그대로 쓴다.
+- 클래스 아이콘은 SVG `ClassIcons/TextRenderActor`이고 컴포넌트도 함께 쓴다. 뷰포트 아이콘 `S_TextRenderActor`도 같은 모양의 SVG에서 만든다(RocksStrata [45장](../RocksStrata/45-EditorActorIcons.ko.md)). UE처럼 글자가 보일 때도 그린다.
 
 ### 18.10 UE와 다른 점(결함을 고침)
 
@@ -198,7 +200,7 @@ UE는 세로 정렬을 render matrix로 한다. 결과는 같고, 정점에 넣�
 | TX3 | 페이지 머티리얼(TX3a: 저장소의 페이지 값과 나눠 쓰기, TX3b: 렌더 쪽 해석 — 선행 1 뒤)과 언어(TX2에서 구현) | `SetFontPage`(부모를 읽는 중에 넣기, 부모의 새 판에서 파라미터가 늘고 줄기, 이름 값과 겹치기, 텍스처 사용 수가 0으로 돌아오기), 나눠 쓰기와 놓기(숨김·등록 해제), 글꼴 파라미터 둘과 없음, 런타임 머티리얼의 값 따라가기(일시정지·편집 월드·원본이 먼저 지워짐·Warning 한 번), `SetRuntimeMaterial` 뒤 `SetTextMaterial`, Preview World, 언어 전환, 편집기 언어가 원문이 아닐 때의 편집 월드, 같은 글이면 다시 만들지 않음 |
 | TX4 | 엔진 콘텐츠와 편집기, Sandbox 장면 | 놓기·편집·알림, 화면 확인, 장면(색 페이지·거리장·한글 글꼴·겹치는 반투명 글자·`alwaysRenderAsText`), 쿠킹한 게임에서 코드로 만든 글자, 서버 프로파일로 쿠킹한 글꼴의 크기 |
 
-TX1은 구현했다(2027-01-01). 시험 13개를 따로 링크한 실행 파일로 돌려 통과했고, EngineTests로는 아직 돌리지 않았다. TX2는 컴포넌트와 Actor, subsystem, 글꼴 읽기까지 썼다. 글꼴을 읽기 전의 경계(TX2b, 선행 4)도 넣었다. TX3a는 저장소의 페이지 값과 나눠 쓰기까지 썼다. 렌더 쪽이 그 값을 읽는 TX3b 전에는 화면의 글자가 부모의 기본 페이지로 그려진다.
+TX1은 구현했다(2027-01-01). 시험 13개를 따로 링크한 실행 파일로 돌려 통과했고, EngineTests로는 아직 돌리지 않았다. TX2는 컴포넌트와 Actor, subsystem, 글꼴 읽기까지 썼다. 글꼴을 읽기 전의 경계(TX2b, 선행 4)도 넣었다. TX3a는 저장소의 페이지 값과 나눠 쓰기까지 썼다. 렌더 쪽이 그 값을 읽는 TX3b 전에는 화면의 글자가 부모의 기본 페이지로 그려진다. TX4는 편집기 몫(18.9절)을 썼다. 엔진 콘텐츠와 Sandbox 장면, 서버 프로파일 확인이 남았다.
 
 ### 18.12 선행
 

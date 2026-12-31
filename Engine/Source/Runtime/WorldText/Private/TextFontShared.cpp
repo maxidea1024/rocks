@@ -12,6 +12,25 @@ namespace rocks::detail {
 
 namespace {
 
+// 그릴 수 없는 글꼴의 상태다. 오류: 글꼴을 읽지 못함.
+Result<TextRenderFontState> ReadProblemState(ObjectRegistry& registry,
+                                             ObjectHandle object) noexcept {
+    using State = Result<TextRenderFontState>;
+    auto resolved = registry.Resolve<Font>(registry.OwnerAccess(), object);
+    if (!resolved) {
+        return State::Failure(resolved.Error());
+    }
+
+    auto font = resolved.Value().Get();
+    if (!font) {
+        return State::Failure(font.Error());
+    }
+
+    return State::Success(font.Value()->cacheType == FontCacheType::OnDemand
+                              ? TextRenderFontState::OnDemand
+                              : TextRenderFontState::Invalid);
+}
+
 // 글꼴이 Hard로 쥔 페이지 텍스처들의 에셋 번호를 읽는다.
 Result<void> AssignPages(ObjectRegistry& registry, ObjectHandle object,
                          Array<AssetId>& pages) noexcept {
@@ -55,6 +74,12 @@ Result<void> AssignFont(ObjectRegistry& registry, ObjectHandle object, AssetId a
     if (problem.Value() != nullptr) {
         Log::Warning(LogWorldText, "Font {Asset} is not drawn by text render components: {Reason}",
                      asset, problem.Value());
+        auto state = ReadProblemState(registry, object);
+        if (!state) {
+            return Result<void>::Failure(state.Error());
+        }
+
+        font.state = state.Value();
         return Result<void>::Success();
     }
 

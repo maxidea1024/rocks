@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Meta/Annotations.h>
 #include <World/Actor.h>
 #include <WorldText/TextRenderComponent.h>
@@ -23,6 +24,11 @@ class ROCKS_WORLDTEXT_API TextRenderActor : public Actor {
 public:
     explicit TextRenderActor(Allocator& allocator) noexcept : Actor(allocator) {
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 뷰포트 아이콘이다(Docs/Design/RocksStrata 45.3절). 글이 비었어도 눌러 고를 수 있다.
+    AssetId RootEditorSprite() const noexcept override;
+#endif
 
     // 뿌리 컴포넌트다(UE GetTextRender). 파괴되면 null이다.
     ObjectHandle TextRenderHandle() const noexcept {

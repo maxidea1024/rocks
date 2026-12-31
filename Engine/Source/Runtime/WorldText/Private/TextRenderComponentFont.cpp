@@ -4,6 +4,7 @@
 #include "TextRenderDrawnMesh.h"
 #include "WorldTextLog.h"
 
+#include <Base/Compiler.h>
 #include <Core/Move.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <EngineAssets/ComponentAssetSlots.h>
@@ -34,6 +35,19 @@ bool TextRenderComponent::IsFontPending() const noexcept {
     return loader != nullptr && loader->IsPending(Handle(), ComponentTextFontAssetSlot);
 }
 
+TextRenderFontState TextRenderComponent::FontState() const noexcept {
+    return loadedFont_ && !font_.IsNull() && !IsFontPending() ? loadedFont_->state
+                                                              : TextRenderFontState::Unread;
+}
+
+void TextRenderComponent::ReportFontState() const noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    if (auto* const texts = GetWorld().GetSubsystem<TextRenderSubsystem>()) {
+        texts->FontStateChanged().Broadcast(Handle(), FontState());
+    }
+#endif
+}
+
 Result<void> TextRenderComponent::OnRegister() noexcept {
     // 등록 밖에서 바뀐 값과 World의 언어로 다시 놓는다.
     contentStale_ = true;
@@ -51,7 +65,11 @@ Result<void> TextRenderComponent::OnRegister() noexcept {
         }
     }
 
-    (void)RequestFont();
+    // 부탁했으면 다 읽었을 때 알린다.
+    if (!RequestFont()) {
+        ReportFontState();
+    }
+
     return Result<void>::Success();
 }
 
@@ -83,6 +101,8 @@ void TextRenderComponent::OnFontAssigned() noexcept {
         loadedFont_.Reset();
         InvalidateContent();
     }
+
+    ReportFontState();
 }
 
 bool TextRenderComponent::RequestFont() noexcept {
@@ -151,6 +171,7 @@ void TextRenderComponent::OnFontReady(const ComponentAssetReady& ready) noexcept
             }
 
             component.InvalidateContent();
+            component.ReportFontState();
         });
 }
 

@@ -1,7 +1,9 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashSet.h>
+#include <Core/Delegate.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/TypeKey.h>
 #include <Localization/TextContext.h>
@@ -9,6 +11,7 @@
 #include <Object/ObjectHandle.h>
 #include <World/Materials/SceneMaterialRef.h>
 #include <World/World.h>
+#include <WorldText/TextRenderFontState.h>
 
 namespace rocks {
 
@@ -51,6 +54,18 @@ public:
     // 하지 않는다. 오류: 할당 실패.
     Result<void> Add(ObjectHandle component) noexcept;
     void Remove(ObjectHandle component) noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 컴포넌트의 글꼴을 바꿨거나 다 읽었을 때 지금 상태를 알린다(편집기의 글꼴 칸 안내). 받는 쪽은
+    // 그 컴포넌트를 빌리는 중이므로 상태만 적고 나중에 쓴다.
+    //
+    // 사용 예:
+    //   (void)texts->FontStateChanged().TryAddWeakLambda(view, [view = view.Get()](
+    //       ObjectHandle text, TextRenderFontState state) noexcept { view->Show(text, state); });
+    MulticastDelegate<void(ObjectHandle, TextRenderFontState)>& FontStateChanged() noexcept {
+        return fontStateChanged_;
+    }
+#endif
 
     // component의 메시를 이 프레임 끝(편집 World는 다음 편집 프레임)에 다시 맞춘다. 오류: 할당
     // 실패.
@@ -98,6 +113,9 @@ private:
     TextContextSnapshot context_ = TextContextSnapshot::Source();
     HashSet<ObjectHandle> texts_;
     Array<ObjectHandle> stale_;
+#if ROCKS_WITH_EDITOR_DATA
+    MulticastDelegate<void(ObjectHandle, TextRenderFontState)> fontStateChanged_;
+#endif
 };
 
 } // namespace rocks

@@ -11,6 +11,7 @@
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
 #include <WorldIntegration/Components/MeshComponent.h>
+#include <WorldText/TextRenderFontState.h>
 #include <WorldText/TextRenderHorizontalAlignment.h>
 #include <WorldText/TextRenderVerticalAlignment.h>
 
@@ -54,7 +55,9 @@ struct TextRenderPlacement;
 // 머티리얼: 슬롯은 0번 하나다. SetMaterial(0, …)과 SetTextMaterial은 같다. 정점 색이 textColor다.
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS(DisplayName = "Text Render", Category = "Rendering")
+// 슬롯이 하나라 슬롯마다의 overlay 칸은 숨긴다. overlayMaterial이 같은 일을 한다.
+ROCKS_CLASS(DisplayName = "Text Render", Category = "Rendering",
+            HideFields = "materialSlotsOverlayMaterial")
 class ROCKS_WORLDTEXT_API TextRenderComponent : public MeshComponent {
     ROCKS_GENERATED_BODY()
 
@@ -148,6 +151,9 @@ public:
     // 그 크기의 상자를 월드로 옮겼을 때 감싸는 축 정렬 상자의 크기다.
     ROCKS_FUNCTION(ScriptCallable, Pure) Vec3d TextWorldSize() const noexcept;
 
+    // 고른 글꼴의 상태다. 새 글꼴을 읽는 동안에는 앞 글꼴로 그리더라도 Unread다.
+    TextRenderFontState FontState() const noexcept;
+
     // --- 스크립트용 ---
 
     ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "GetText") Text ScriptText() const noexcept;
@@ -204,6 +210,8 @@ private:
     void ReleaseFont() noexcept;
     bool IsFontPending() const noexcept;
     static void OnFontReady(const ComponentAssetReady& ready) noexcept;
+    // FontState를 편집기에 알린다. 에디터 데이터가 없는 빌드에서는 아무 일도 하지 않는다.
+    void ReportFontState() const noexcept;
 
     // 놓은 글을 낡은 것으로 하고 메시를 다시 맞추게 한다. 배치에 쓰는 값이 바뀌면 모두 이것을
     // 부른다.

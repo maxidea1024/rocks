@@ -14,7 +14,12 @@ ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::TextRenderSubsystem)
 namespace rocks {
 
 TextRenderSubsystem::TextRenderSubsystem(Allocator& allocator) noexcept
-    : allocator_(allocator), texts_(allocator), stale_(allocator) {
+    : allocator_(allocator), texts_(allocator), stale_(allocator)
+#if ROCKS_WITH_EDITOR_DATA
+      ,
+      fontStateChanged_(allocator)
+#endif
+{
 }
 
 TextRenderSubsystem::~TextRenderSubsystem() = default;

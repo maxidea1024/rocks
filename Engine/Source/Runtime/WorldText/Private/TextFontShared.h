@@ -6,6 +6,7 @@
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <Font/PrebakedFontMetrics.h>
 #include <Object/AssetId.h>
+#include <WorldText/TextRenderFontState.h>
 
 namespace rocks::detail {
 
@@ -18,6 +19,7 @@ struct TextFontShared final : ComponentAssetShared {
     PrebakedFontMetrics metrics;
     // 페이지 번호마다 텍스처 에셋이다. 그릴 수 없는 글꼴이면 비어 있다.
     Array<AssetId> pages;
+    TextRenderFontState state = TextRenderFontState::Drawable;
 };
 
 // 준비 통지의 글꼴을 읽는다. 이미 읽은 판이면 그 값을 준다. 필요할 때 그리는(OnDemand) 글꼴이나

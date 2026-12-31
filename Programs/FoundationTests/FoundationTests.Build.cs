@@ -364,7 +364,7 @@ public abstract class TestsModule : ModuleRules
         ["EditorTexture"] = ["AssetTestFixtures", "ContentHashing", "WorldIntegration"],
         // The font face tests import real font files into the editor asset session test scene of EditorBackend and open the font face
         // (Docs/Design/Font section 17.14).
-        ["EditorFont"] = ["AssetTestFixtures", "ContentHashing", "FontTools"],
+        ["EditorFont"] = ["AssetTestFixtures", "ContentHashing", "FontTools", "WorldIntegration", "WorldText"],
         // The texture graph editor tests open packages in the editor asset session test scene of EditorBackend and show the graph with the
         // GraphView test commands and shaper (Docs/Design/TextureGraph.ko.md chapter 9).
         ["EditorTextureGraph"] = ["AssetTestFixtures", "ContentHashing"],
@@ -961,6 +961,18 @@ public abstract class TestsModule : ModuleRules
 
     private const string RenderTestSupportSource = RenderTestSupportDirectory + "/RecordingDevice.cpp";
 
+    // The world text bench and the cooked fonts it draws, which the editor runner compiles without the rest of the WorldText and Font tests: the
+    // text render details tests (Docs/Design/Font section 18.9) lay out a component that read a real font.
+    private const string FontTestSupportDirectory = "Engine/Source/Runtime/Font/Tests";
+
+    private const string WorldTextTestSupportDirectory = "Engine/Source/Runtime/WorldText/Tests";
+
+    private static readonly string[] WorldTextTestSupportSources =
+    [
+        FontTestSupportDirectory + "/FontAssetScene.cpp", FontTestSupportDirectory + "/FontManagerRig.cpp",
+        WorldTextTestSupportDirectory + "/TextRenderBench.cpp"
+    ];
+
     // <plugin>/Source of a PluginTestModules entry ("Importers/UnrealExchange/UnrealExchange" -> "Engine/Plugins/Importers/UnrealExchange/Source").
     private static string PluginSourceDirectory(string module) => $"Engine/Plugins/{module[..module.LastIndexOf('/')]}/Source";
 
@@ -1027,7 +1039,16 @@ public abstract class TestsModule : ModuleRules
             .. (editor ? [new SourceGroup(ConfigTestSupportDirectory, "Config", TestGroupModules["Config"])] : Array.Empty<SourceGroup>()),
             // The editor runner's single render test source (RenderTestSupportSource) sees the RenderBase tests area. It needs RenderBase only, not the
             // modules of the whole RenderBase test group (the shader parameter fixture is outside the EditorTests closure).
-            .. (editor ? [new SourceGroup(RenderTestSupportDirectory, "RenderBase", [])] : Array.Empty<SourceGroup>())];
+            .. (editor ? [new SourceGroup(RenderTestSupportDirectory, "RenderBase", [])] : Array.Empty<SourceGroup>()),
+            // The editor runner's world text test sources (WorldTextTestSupportSources) see the same modules as the Font and WorldText test groups.
+            .. (editor
+                ?
+                [
+                    new SourceGroup(FontTestSupportDirectory, "Font", TestGroupModules["Font"], TestGroupInternals["Font"]),
+                    new SourceGroup(WorldTextTestSupportDirectory, "WorldText", TestGroupModules.GetValueOrDefault("WorldText", []),
+                        TestGroupInternals["WorldText"])
+                ]
+                : Array.Empty<SourceGroup>())];
 
         // POSIX platforms use the shared test support implementation. Private/Common holds the platform-independent support (the
         // interleaving step scheduler state, Docs/Design/Synchronization section 14.3).
@@ -1043,11 +1064,13 @@ public abstract class TestsModule : ModuleRules
         // The asset editing tests use the asset test environment (AssetEnv), whose constructor is defined next to the asset runtime tests.
         // The terrain editor tests use the config fixture (ConfigFixture), whose constructor is defined next to the config tests.
         // The mesh editor tests use the recording graphics device (RecordingDevice), defined next to the render tests.
+        // The font editor tests use the world text bench (TextBench), defined next to the world text tests.
         if (editor)
         {
             sources.Add(context.PathInRoot(AssetTestSupportSource));
             sources.Add(context.PathInRoot(ConfigTestSupportSource));
             sources.Add(context.PathInRoot(RenderTestSupportSource));
+            sources.AddRange(WorldTextTestSupportSources.Select(context.PathInRoot));
         }
 
         sources.Add(context.PathInRoot(context.Configuration == NativeConfiguration.Asan
