@@ -135,6 +135,7 @@ struct World {
         field.value = {ValueKind::Struct, GeneratedType<ValidSpan>::Id()};
         fieldOps.fieldId = SpanId;
         fieldOps.external = &ops;
+        fieldOps.valueNativeType = NativeTypeKey<ValidSpan>();
         auto runtime = MakeRuntimeTypeOps<Spanned>();
         runtime.fields = Span<const RuntimeFieldOps>(&fieldOps, 1);
         runtime.completeFieldLayout = true;
