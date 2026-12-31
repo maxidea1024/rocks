@@ -253,7 +253,6 @@ void NetWorldReplication::Prepare() noexcept {
         Sweep();
     }
 
-    RecheckAfterLoss();
     AdvanceCompanions();
     owners_.Recheck();
     dependencies_.Advance();

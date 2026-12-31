@@ -753,20 +753,7 @@ TEST(WorldPlacement_EntriesBelongToTheirActor) {
     CHECK((moves.list[0].actor == actors[1] && moves.list[1].actor == actors[2]));
     CHECK((!moves.list[1].teleported && !moves.list[1].isRelinked));
 
-    // 메모리가 없어 장부에 적힌 것도 끄면 지워진다.
     REQUIRE(moves.Take() == 0);
-    fixture.failing.FailFromAttempt(1);
-    Array<MovedActor> starved(fixture.failing);
-    for (uint32 index = 0; index < 64; ++index) {
-        world.MarkActorMoved(actors[0], true);
-        world.MarkActorMoved(actors[2], true);
-    }
-
-    REQUIRE(world.TrackActorTransform(actors[2], ActorTransformTracking::None));
-    fixture.failing.DisableFailure();
-    REQUIRE(world.TrackActorTransform(actors[2], ActorTransformTracking::Own));
-    CHECK(moves.Only(actors[0], true));
-
     const uint64 before = world.MoveMarks();
     nudge(actors[0]);
     nudge(actors[0]);
@@ -838,6 +825,23 @@ TEST(WorldPlacement_MarksSurviveMemoryFailure) {
 
     REQUIRE(world.TakeMovedActors(moved));
     CHECK(moved.IsEmpty());
+
+    // 장부에 적힌 것도 끄면 지워진다. 뒤의 것일수록 목록에 자리가 없었다.
+    fixture.failing.FailFromAttempt(1);
+    for (const ObjectHandle actor : actors) {
+        world.MarkActorMoved(actor, true);
+    }
+
+    CHECK(fixture.failing.Attempts() != 0);
+    fixture.failing.DisableFailure();
+    for (uint32 index = 1; index < Count; ++index) {
+        REQUIRE(world.TrackActorTransform(actors[index], ActorTransformTracking::None));
+        REQUIRE(world.TrackActorTransform(actors[index], ActorTransformTracking::Own));
+        CHECK(!world.TakeActorTeleport(actors[index]).teleported);
+    }
+
+    REQUIRE(world.TakeMovedActors(moved));
+    CHECK((moved.Size() == 1 && moved[0].actor == actors[0]));
 }
 
 // 처음 위치는 루트가 언제 생겨도 월드 값 그대로다.
@@ -949,6 +953,38 @@ TEST(WorldPlacement_ReceivedPlacementIsOneWrite) {
     }));
     CHECK(fixture.ParentOf(parentRoot).IsNull());
     CHECK(NearVector(fixture.LocationOf(parent), rider));
+    REQUIRE(world.Shutdown());
+}
+
+// 받은 절대 플래그가 바뀌면 자기와 아래에 붙은 것이 모두 다시 붙은 것이다. 자리만 바뀐 것은 아니다.
+TEST(WorldPlacement_ReceivedFlagsRelinkWhatIsBelow) {
+    Fixture fixture;
+    REQUIRE(fixture.valid);
+    World& world = *fixture.world;
+    Moves moves(fixture);
+    const ObjectHandle actor = fixture.Spawn(At(1.0, 0.0, 0.0), true);
+    const ObjectHandle parent = fixture.Spawn(At(100.0, 0.0, 0.0));
+    const ObjectHandle below = fixture.Spawn();
+    REQUIRE((!actor.IsNull() && !parent.IsNull() && !below.IsNull()));
+    const ObjectHandle root = fixture.Root(actor);
+    ReceivedPlacement placement;
+    placement.parent = fixture.Root(parent);
+    placement.transform = At(5.0, 0.0, 0.0);
+    CHECK(fixture.Apply(root, placement));
+    CHECK(fixture.On(fixture.Root(below),
+                     [&](SceneComponent& scene) noexcept { CHECK(scene.AttachTo(root)); }));
+    for (const ObjectHandle tracked : {actor, below}) {
+        REQUIRE(world.TrackActorTransform(tracked, ActorTransformTracking::Own));
+    }
+
+    (void)moves.Take();
+    placement.transform = At(6.0, 0.0, 0.0);
+    CHECK(fixture.Apply(root, placement));
+    CHECK((moves.Only(actor) && !moves.list[0].isRelinked));
+    placement.absoluteLocation = true;
+    CHECK(fixture.Apply(root, placement));
+    REQUIRE(moves.Take() == 2);
+    CHECK((moves.list[0].isRelinked && moves.list[1].isRelinked));
     REQUIRE(world.Shutdown());
 }
 

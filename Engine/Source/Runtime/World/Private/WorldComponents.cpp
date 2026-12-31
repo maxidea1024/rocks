@@ -676,6 +676,7 @@ Result<void> World::MarkComponentDestroy(ObjectHandle component) noexcept {
         placedRevision_ += entry->placedLayout != 0 ? 1 : 0;
     }
 
+    ++moveMarks_; // 빌려 둔 것을 더 쓰지 않게 한다(MoveMarks)
     UnregisterTickFunctions(component);
     return With<Component>(component, [this](Component& value) noexcept {
         value.endReason_ = EndPlayReason::Destroyed;

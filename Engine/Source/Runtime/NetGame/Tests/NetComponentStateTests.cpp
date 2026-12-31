@@ -104,6 +104,41 @@ bool Turns(World& world, ClientWorld& client, ObjectHandle component) noexcept {
 
 } // namespace
 
+// 쓰다가 어디서 메모리가 모자라도 다음 송신에 맞는다. 쓰지 못한 것은 적힌 그대로 되돌려 적는다.
+TEST(NetComponentState_FailedWritesAreRetried) {
+    uint32 returns = 0;
+    bool reached = true;
+    for (uint64 attempt = 1; reached; ++attempt) {
+        REQUIRE(attempt < 2'000);
+        PlacementLink link;
+        World& server = link.Server();
+        const ObjectHandle actor = link.Add();
+        const ObjectHandle other = link.Add();
+        const ObjectHandle mounts[] = {MountOf(server, actor), MountOf(server, other)};
+        link.Settle();
+        REQUIRE((link.MatchesPart(mounts[0]) && link.MatchesPart(mounts[1])));
+        AttachComponent(server, mounts[0], ArmOf(server, actor), "Grip");
+        SetFollows(server, mounts[1], false);
+        link.server.failing.FailOnAttempt(attempt);
+        link.server.Send();
+        reached = link.server.failing.Attempts() >= attempt;
+        link.server.failing.DisableFailure();
+        Array<MovedComponent> returned(link.server.allocator);
+        REQUIRE(server.TakeMovedComponents(returned));
+        for (const MovedComponent& moved : returned) {
+            CHECK(moved.isRelinked);
+            server.MarkComponentMoved(moved);
+        }
+
+        returns += returned.IsEmpty() ? 0 : 1;
+        link.Settle();
+        CHECK((link.MatchesPart(mounts[0]) && link.MatchesPart(mounts[1])));
+        CHECK(!IsHeld(link.Client(), link.RemoteOf(mounts[1])));
+    }
+
+    CHECK(returns != 0);
+}
+
 // 어느 갈래든 옮기고, 돌리고, 다른 component·socket·Actor에 붙이고, 떼고, 숨기고, 끄면 그대로
 // 보인다. 처음부터 있던 것도, 있던 Actor에 더한 것도 같다.
 TEST(NetComponentState_EveryKindFollows) {

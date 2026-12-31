@@ -1338,7 +1338,7 @@ TEST(ActorRegeneration_ReceivedComponentsKeepTheirMarks) {
         REQUIRE(world.TakeMovedComponents(moved));
         DropGone(world, moved);
         CHECK(moved.Size() == 1 && moved[0].component == fresh.Value() &&
-              moved[0].actor == owner.Value());
+              moved[0].actor == owner.Value() && moved[0].isRelinked);
         REQUIRE(world.TakeRerootedActors(rerooted));
         CHECK(rerooted.Size() == (released ? 0u : 1u));
         CHECK((released || rerooted[0] == owner.Value()));

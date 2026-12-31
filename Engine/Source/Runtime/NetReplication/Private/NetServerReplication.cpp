@@ -1459,6 +1459,20 @@ Result<bool> NetServerReplication::CopyAudience(NetObjectId id, NetObjectId lead
                          from.filter == NetObjectFilter::Custom && from.custom == 0);
 }
 
+bool NetServerReplication::HasAudienceOf(NetObjectId id, NetObjectId leader) const noexcept {
+    if (!IsRegistered(id) || !IsRegistered(leader)) {
+        return false;
+    }
+
+    const Slot& slot = slots_[id.Index()];
+    const Slot& from = slots_[leader.Index()];
+    const bool isCustom = slot.filter == NetObjectFilter::Custom;
+    return slot.filter == from.filter && slot.owner == from.owner && slot.group == from.group &&
+           slot.keepWhenOutOfScope == (from.keepWhenOutOfScope || slot.level != 0) &&
+           slot.custom == from.custom && slot.customData == from.customData &&
+           (!isCustom || slot.judgeAs == from.judgeAs);
+}
+
 Result<void> NetServerReplication::SetObjectGroup(NetObjectId id, NetGroupId group) noexcept {
     RequireNotSending();
     Slot* slot = SlotOf(id);

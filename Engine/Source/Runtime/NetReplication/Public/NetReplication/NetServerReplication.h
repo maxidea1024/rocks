@@ -375,6 +375,8 @@ public:
     // leader의 것과 같게 한다. leader가 바뀌어도 따라가지 않으므로 다시 부른다. leader가 필터의
     // 이름을 적지 못한 것이면 함께 감춘다. 오류: 옛 번호면 InvalidArgument, SetAudience의 오류.
     ROCKS_NETREPLICATION_API Result<bool> CopyAudience(NetObjectId id, NetObjectId leader) noexcept;
+    // CopyAudience를 불러도 바뀔 것이 없는지다. 옛 번호면 거짓이다.
+    ROCKS_NETREPLICATION_API bool HasAudienceOf(NetObjectId id, NetObjectId leader) const noexcept;
 
     // 사용자 필터(NetObjectFilter::Custom)다.
 

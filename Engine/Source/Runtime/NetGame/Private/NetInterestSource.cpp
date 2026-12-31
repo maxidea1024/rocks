@@ -201,6 +201,11 @@ NetInterestSource::Followed NetInterestSource::FollowLeader(NetObjectId object,
     return root != 0 ? Follow(object.Index(), root) : Followed{};
 }
 
+bool NetInterestSource::IsFollowingLeader(NetObjectId object, NetObjectId leader) const noexcept {
+    const uint32 root = IsSpatial(object) ? replication_.Interest().RootOf(leader.Index()) : 0;
+    return root == 0 || replication_.Interest().RootOf(object.Index()) == root;
+}
+
 bool NetInterestSource::NeedsParentMoves(ObjectHandle actor, NetObjectId object) const noexcept {
     using namespace net_interest_source_detail;
     const bool isJudge = IsJudge(object);

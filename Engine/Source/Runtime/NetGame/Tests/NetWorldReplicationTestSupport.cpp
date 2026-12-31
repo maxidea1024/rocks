@@ -109,13 +109,13 @@ WorldTypeSet::WorldTypeSet(TypeRegistry& types, ModuleRegistration& modules, All
 }
 
 void WorldTypeSet::Hold(Result<TypeRegistrationToken> token) noexcept {
-    REQUIRE((token && !late_));
-    late_ = token.Value();
+    REQUIRE((token && lateCount_ < MaxLate));
+    late_[lateCount_++] = token.Value();
 }
 
 WorldTypeSet::~WorldTypeSet() {
-    if (late_) {
-        CHECK(types_.Unregister(*late_));
+    while (lateCount_ != 0) {
+        CHECK(types_.Unregister(*late_[--lateCount_]));
     }
 
     CHECK(modules_.Unregister());

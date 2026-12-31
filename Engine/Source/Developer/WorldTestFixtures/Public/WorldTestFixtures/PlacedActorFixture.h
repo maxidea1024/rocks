@@ -46,7 +46,7 @@ protected:
 
 // 부모와 함께 복제되는 component다.
 ROCKS_CLASS()
-class PlacedMount final : public PlacedArm {
+class PlacedMount : public PlacedArm {
     ROCKS_GENERATED_BODY()
 
 public:

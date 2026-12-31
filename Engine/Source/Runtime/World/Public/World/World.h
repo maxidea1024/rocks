@@ -1036,8 +1036,8 @@ public:
     // 아직 꺼내지 않은 순간이동(teleported, ownTeleported)을 돌려주고 그것만 지운다. actor 하나를
     // 먼저 읽을 때 쓴다(복제를 끝낼 때). 이 World에 없으면 모두 거짓이다.
     MovedActor TakeActorTeleport(ObjectHandle actor) noexcept;
-    // Actor나 component의 이동을 적은 횟수와 Actor의 파괴를 요청한 횟수의 합이다. 꺼낸 뒤에 읽어 둔
-    // 것이 아직 맞는지를 값 하나로 안다. 이미 적힌 것에 더 적어도 는다.
+    // Actor나 component의 이동을 적은 횟수와 파괴를 요청한 횟수의 합이다. 꺼낸 뒤에 읽어 둔 것이
+    // 아직 맞는지를 값 하나로 안다. 이미 적힌 것에 더 적어도 는다.
     uint64 MoveMarks() const noexcept {
         return moveMarks_;
     }
