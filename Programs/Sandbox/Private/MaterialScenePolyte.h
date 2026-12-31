@@ -85,8 +85,26 @@ enum class PolyteSceneMeshKind : rocks::uint8 {
     // PolyteTestShape::MakeDisplaced가 CPU에서 민 것이다.
     Displaced,
     // Displaced와 같은 모양을 BakePolyteDisplacement로 빌드할 때 민 구다. 머티리얼은 Static과 같다.
-    Baked
+    Baked,
+    // 구 대신 PolyteTestShape::MakeLeaves의 잎 다발이다. Polyte는 voxel로 줄인 것을 거칠게 골라
+    // 그리고, 보통 메시는 잎마다 뒷면을 더한 원본이다. 머티리얼은 마스크도 WPO도 없는
+    // 것뿐이다(voxel은 둘을 쓰지 않는다 — Docs/Design/Polyte 10.1절).
+    Leaves,
+    // 그 다발을 PolyteScenePose로 굽힌 스킨 메시다.
+    SkinnedLeaves,
+    // 카드 그림의 성긴 구다. 카드는 화면 설정과 상관없이 오차가 1 texel이 되는 단계를
+    // 고른다(Docs/Design/Polyte 5.8.4절). 다음 단계의 오차(약 4.7 cm)가 texel(약 1.4 cm)보다 커서
+    // 늘 원래 삼각형이므로 보통 메시와 texel마다 견줄 수 있다.
+    Coarse
 };
+
+constexpr bool PolyteSceneHasLeaves(PolyteSceneMeshKind meshes) noexcept {
+    return meshes == PolyteSceneMeshKind::Leaves || meshes == PolyteSceneMeshKind::SkinnedLeaves;
+}
+
+constexpr bool PolyteSceneIsSkinned(PolyteSceneMeshKind meshes) noexcept {
+    return meshes == PolyteSceneMeshKind::Skinned || meshes == PolyteSceneMeshKind::SkinnedLeaves;
+}
 
 struct PolyteSceneRun {
     PolyteSceneCase scene = PolyteSceneCase::Still;
@@ -104,6 +122,8 @@ struct PolyteSceneRun {
     PolyteSceneMeshKind meshes = PolyteSceneMeshKind::Static;
     // 거짓이면 변위를 끈다(render.polyte.tessellation). CheckPolyteSceneDisplacement가 쓴다.
     bool tessellation = true;
+    // 참이면 카메라가 프레임마다 옆과 위로 옮겨 간다.
+    bool cameraMoves = false;
 };
 
 inline constexpr PolyteSceneRun PolyteSceneRuns[] = {
@@ -115,7 +135,8 @@ inline constexpr PolyteSceneRun PolyteSceneRuns[] = {
     {PolyteSceneCase::Shadowed, false, true, "with shadows"},
     {PolyteSceneCase::Editor, false, true, "custom depth, picking and selection"},
     {PolyteSceneCase::Editor, false, true, "hidden and not outlined sections", false, false, true},
-    {PolyteSceneCase::Cards, false, true, "Radia cards"},
+    {PolyteSceneCase::Cards, false, true, "Radia cards", false, false, false,
+     PolyteSceneRaster::Auto, PolyteSceneMeshKind::Coarse},
     {PolyteSceneCase::Still, false, true, "still, pages on request", true},
     {PolyteSceneCase::Still, false, true, "still, hardware raster", false, false, false,
      PolyteSceneRaster::Hardware},
@@ -151,14 +172,33 @@ inline constexpr PolyteSceneRun PolyteSceneRuns[] = {
     {PolyteSceneCase::Shadowed, false, true, "with shadows, instance groups", false, true},
     {PolyteSceneCase::Editor, false, true, "custom depth, picking and selection, instance groups",
      false, true},
-    {PolyteSceneCase::Cards, false, true, "Radia cards, instance groups", false, true},
+    {PolyteSceneCase::Cards, false, true, "Radia cards, instance groups", false, true, false,
+     PolyteSceneRaster::Auto, PolyteSceneMeshKind::Coarse},
     {PolyteSceneCase::Baked, false, true, "volume lightmap, GBuffer storage"},
     {PolyteSceneCase::Baked, true, true, "volume lightmap, layered storage"},
     {PolyteSceneCase::Baked, false, true, "volume lightmap, instance groups", false, true},
     {PolyteSceneCase::Lightmapped, false, true, "lightmap and volume lightmap, GBuffer storage"},
     {PolyteSceneCase::Lightmapped, true, true, "lightmap and volume lightmap, layered storage"},
     {PolyteSceneCase::LightmapOnly, false, true, "lightmaps only, GBuffer storage"},
-    {PolyteSceneCase::LightmapOnly, true, true, "lightmaps only, layered storage"}};
+    {PolyteSceneCase::LightmapOnly, true, true, "lightmaps only, layered storage"},
+    {PolyteSceneCase::Still, false, true, "leaves", false, false, false, PolyteSceneRaster::Auto,
+     PolyteSceneMeshKind::Leaves},
+    {PolyteSceneCase::Still, true, true, "leaves, layered storage", false, false, false,
+     PolyteSceneRaster::Auto, PolyteSceneMeshKind::Leaves},
+    {PolyteSceneCase::Moving, false, true, "leaves moving with the camera", false, false, false,
+     PolyteSceneRaster::Auto, PolyteSceneMeshKind::Leaves, true, true},
+    {PolyteSceneCase::Moving, true, true, "leaves moving with the camera, layered storage", false,
+     false, false, PolyteSceneRaster::Auto, PolyteSceneMeshKind::Leaves, true, true},
+    {PolyteSceneCase::Shadowed, false, true, "leaves with shadows", false, false, false,
+     PolyteSceneRaster::Auto, PolyteSceneMeshKind::Leaves},
+    {PolyteSceneCase::Editor, false, true, "leaves, custom depth, picking and selection", false,
+     false, false, PolyteSceneRaster::Auto, PolyteSceneMeshKind::Leaves},
+    {PolyteSceneCase::Cards, false, true, "leaves, Radia cards", false, false, false,
+     PolyteSceneRaster::Auto, PolyteSceneMeshKind::Leaves},
+    {PolyteSceneCase::Moving, false, true, "skinned leaves moving with the camera", false, false,
+     false, PolyteSceneRaster::Auto, PolyteSceneMeshKind::SkinnedLeaves, true, true},
+    {PolyteSceneCase::Shadowed, false, true, "skinned leaves with shadows", false, false, false,
+     PolyteSceneRaster::Auto, PolyteSceneMeshKind::SkinnedLeaves}};
 
 // 묶음 그림에서 묶음 하나의 자리 수다.
 inline constexpr rocks::uint32 PolyteSceneGroupSlots = 2;
@@ -199,6 +239,11 @@ constexpr bool PolyteSceneIsBaked(PolyteSceneCase scene) noexcept {
 // view에 쓰인 셰이딩 bin의 수다. 머티리얼과 라이트맵 atlas의 쌍마다 하나이고, 숨긴 섹션 하나의
 // 머티리얼은 그리지 않는다.
 constexpr rocks::uint32 PolyteSceneBinCount(const PolyteSceneRun& run) noexcept {
+    // 잎 다발은 서 있는 그림에서만 머티리얼이 둘이다.
+    if (PolyteSceneHasLeaves(run.meshes)) {
+        return run.scene == PolyteSceneCase::Still ? 2 : 1;
+    }
+
     // 두 구가 머티리얼을 나눠 쓰는 그림이다. 변위 머티리얼만 구마다 다르다.
     const bool shares = run.scene == PolyteSceneCase::Still || run.scene == PolyteSceneCase::Baked;
     const rocks::uint32 count = !shares ? 4 : run.meshes == PolyteSceneMeshKind::Displaced ? 3 : 2;
@@ -223,7 +268,7 @@ rocks::Span<const rocks::uint8> PolyteSceneSectionStates(const PolyteSceneRun& r
                                                          rocks::uint32 object) noexcept;
 // 벽이 제 메시(PolyteSceneMeshCount의 마지막)를 쓰는 메시 종류인가다.
 constexpr bool PolyteSceneWallHasMesh(PolyteSceneMeshKind meshes) noexcept {
-    return meshes == PolyteSceneMeshKind::Displaced;
+    return meshes == PolyteSceneMeshKind::Displaced || PolyteSceneHasLeaves(meshes);
 }
 
 // run에 놓는 메시의 수다. 벽의 메시는 벽이 있는 그림에만 놓는다(page는 그리는 메시만 올라온다).
@@ -269,8 +314,10 @@ struct PolyteSceneGroups {
     rocks::render::RenderInstanceGroupUpdate updates[PolyteSceneMaxInstances];
 };
 
-rocks::render::ViewDesc MakePolyteSceneView(PolyteSceneCase scene, rocks::uint32 phase) noexcept;
-// polyte가 거짓이면 보통 메시로 그린다. 참이면 원래 삼각형을 그대로 고른다.
+rocks::render::ViewDesc MakePolyteSceneView(const PolyteSceneRun& run,
+                                            rocks::uint32 phase) noexcept;
+// polyte가 거짓이면 보통 메시로 그린다. 참이면 원래 삼각형을 그대로 고르고, 잎 다발은 voxel을
+// 고른다.
 rocks::render::RendererSystemSettings PolyteSceneSettings(const PolyteSceneRun& run,
                                                           bool polyte) noexcept;
 // 반지름 100 cm 구의 카드 여섯이다.
@@ -300,6 +347,8 @@ struct PolyteSceneImages {
     rocks::Array<rocks::uint8> selection;
     // 카드 그림에만 있다: 두 구의 카드, 페이지, texel 차례다(atlas의 자리와 상관없다).
     rocks::Array<RadiaCardTexelValue> cards;
+    // 보이는 voxel cluster의 수다.
+    rocks::uint32 voxelClusters = 0;
 };
 
 using PolyteSceneCheck = void (*)(bool, const char*) noexcept;
@@ -315,6 +364,10 @@ bool CollectPolyteSceneCards(const rocks::render::RadiaScene& radia,
                              PolyteSceneImages& images) noexcept;
 void CheckPolyteSceneCards(const PolyteSceneImages& polyte, const PolyteSceneImages& meshes,
                            PolyteSceneCheck check) noexcept;
+// 잎 다발의 voxel과 원본을 대조한다. voxel 하나가 잎 여럿의 평균이라 픽셀마다 같지는 않다. 물체마다
+// 덮은 넓이와 값의 평균을 견준다(광원이 있으면 화면 절반마다의 밝기다).
+void CheckPolyteSceneLeaves(const PolyteSceneImages& polyte, const PolyteSceneImages& meshes,
+                            const PolyteSceneRun& run, PolyteSceneCheck check) noexcept;
 // 구운 그림의 정적 조명 표지(GBuffer B 알파)와 간접 조도(C 알파)를 대조한다.
 void CheckPolyteSceneBaked(const PolyteSceneImages& polyte, const PolyteSceneImages& meshes,
                            const PolyteSceneRun& run, PolyteSceneCheck check) noexcept;

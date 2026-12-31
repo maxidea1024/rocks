@@ -4,6 +4,7 @@
 #include <Core/Text/String.h>
 #include <Localization/Text.h>
 #include <UiFramework/Controls/TextCommitReason.h>
+#include <UiWidget/Text/WidgetFont.h>
 #include <UiWidget/Text/WidgetTextCommitReason.h>
 #include <UiWidget/Text/TextLayoutWidget.h>
 
@@ -47,6 +48,11 @@ public:
     Result<void> SetPassword(bool password) noexcept;
     bool IsPassword() const noexcept;
     Result<void> SetFontSize(float size) noexcept;
+    // 글꼴(에셋·typeface·자간·기울임)을 바꾼다. 안내문도 같은 글꼴이다. 화면에 있으면 바로 다시
+    // 셰이핑한다. 오류: ToFontStyle의 오류, 셰이핑 오류, 복사 실패 OutOfMemory(실패하면 앞 글꼴과
+    // 글자를 둔다).
+    Result<void> SetFont(const WidgetFont& font) noexcept;
+    const WidgetFont& GetFont() const noexcept;
     // 사건은 리플렉션 이벤트다(Docs/Design/UiToolkit 21.5a절): C++는 TryAddLambda·TryAdd(native
     // 구독), 에셋·Sparks는 TryBind(리플렉션 함수)로 받는다. 글자는 발행마다 만든 사본이다.
     Event<const String&>& OnChanged() noexcept;
@@ -83,6 +89,7 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "fontSize", Notify, Edit, Category = "Appearance", Min = 0,
                    ExclusiveMin)
     float fontSize_ = 16;
+    ROCKS_PROPERTY(ReadOnly, Name = "font", Edit, Category = "Appearance") WidgetFont font_;
     ROCKS_PROPERTY(Name = "readOnly", Notify, Edit, Category = "Appearance",
                    DisplayName = "Is Read Only")
     bool readOnly_ = false;

@@ -17,10 +17,22 @@ ROCKS_LANE_TRANSFERABLE(rocks::texture_streamer_test::FrameEnd);
 
 namespace rocks::texture_streamer_test {
 
+using streaming::residency_test::AllMips;
 using streaming::residency_test::Mebibyte;
+using streaming::residency_test::TailMips;
 
 // StreamerRig의 관찰 지점이 보는 World다.
 inline constexpr uint32 MainWorld = 0;
+
+// RGBA8 정사각 텍스처의 작은 mip mips개가 차지하는 바이트다.
+constexpr uint64 BytesOf(uint32 mips) noexcept {
+    uint64 bytes = 0;
+    for (uint32 mip = 0; mip < mips; ++mip) {
+        bytes += (uint64{4} << mip) << mip;
+    }
+
+    return bytes;
+}
 
 inline AssetId AssetOf(uint64 number) noexcept {
     return AssetId{Guid{0x7e57000000000000ull, number}};
@@ -176,5 +188,9 @@ struct StreamerRig {
     streaming::ResidencySettings settings;
     TextureStreamerInput input;
 };
+
+inline TexturePinState StateOf(const StreamerRig& rig, TexturePinId pin) noexcept {
+    return rig.streamer.PinStatus(pin).state;
+}
 
 } // namespace rocks::texture_streamer_test

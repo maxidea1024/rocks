@@ -95,11 +95,14 @@ public:
 
     // 장면 적용 하나를 반영한다(GpuScene::Update와 지형 프레임 자료 뒤). terrainLods에 없는 view는
     // 지형을 넣지 않는다. shadowViews는 광선 추적 그림자를 쓰는 view다. 그 view도 장면을 갖는다.
-    // 오류: 할당 실패(다음 적용이 다시 맞춘다).
+    // meshPrepares는 장면의 준비 요청(RenderScene::MeshPrepares)이다. views가 비었으면 장면에
+    // 무엇이 보이는지 모르므로 판정하지 않고, 광선을 쏘는 view가 없으면 모두 끝낸다. 오류: 할당
+    // 실패(다음 적용이 다시 맞춘다).
     Result<void> Update(const RenderScene& scene, const GpuScene& gpuScene,
                         const RenderMeshTable& meshes, const RenderMaterialTable& materials,
                         Span<const ViewDesc> views, Span<const RayTerrainViewLods> terrainLods,
-                        uint64 frame, Span<const ViewId> shadowViews = {}) noexcept;
+                        uint64 frame, Span<const ViewId> shadowViews = {},
+                        Span<RenderMeshPrepareRequest> meshPrepares = {}) noexcept;
 
     void RemoveMesh(RenderMeshId id) noexcept {
         geometries_.RemoveMesh(id);
@@ -137,6 +140,7 @@ public:
 
     // 장면의 인스턴스다(켜져 있지 않거나 모르는 장면이면 null).
     RaySceneInstances* FindScene(RenderSceneId scene) noexcept;
+    const RaySceneInstances* FindScene(RenderSceneId scene) const noexcept;
 
 private:
     struct SceneEntry {

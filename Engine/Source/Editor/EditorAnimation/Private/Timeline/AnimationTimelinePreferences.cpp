@@ -11,6 +11,14 @@ constexpr StringView TimeFormatTarget = "Editor.AnimationTimeline.timeFormat";
 constexpr StringView SnapToFramesTarget = "Editor.AnimationTimeline.snapToFrames";
 constexpr StringView SnapToSectionsTarget = "Editor.AnimationTimeline.snapToSections";
 constexpr StringView SnapToSegmentsTarget = "Editor.AnimationTimeline.snapToSegments";
+constexpr StringView SnapToEventsTarget = "Editor.AnimationTimeline.snapToEvents";
+constexpr StringView ShowCurveKeysTarget = "Editor.AnimationTimeline.showCurveKeys";
+constexpr StringView ShowTimingSectionsTarget = "Editor.AnimationTimeline.showTimingSections";
+constexpr StringView ShowTimingEventsTarget = "Editor.AnimationTimeline.showTimingEvents";
+constexpr StringView ShowTimingEventEndsTarget = "Editor.AnimationTimeline.showTimingEventEnds";
+constexpr StringView ShowTimingImmediateEventsTarget =
+    "Editor.AnimationTimeline.showTimingImmediateEvents";
+constexpr StringView ShowTimingInTracksTarget = "Editor.AnimationTimeline.showTimingInTracks";
 
 } // namespace animation_timeline_preferences
 
@@ -21,7 +29,14 @@ AnimationTimelineOptions AnimationTimelinePreferences::Options() const noexcept 
                            : ui::TimeDisplay::Frames,
             .snapsToFrames = values.snapToFrames,
             .snapsToSections = values.snapToSections,
-            .snapsToSegments = values.snapToSegments};
+            .snapsToSegments = values.snapToSegments,
+            .snapsToEvents = values.snapToEvents,
+            .showsCurveKeys = values.showCurveKeys,
+            .timing = {.showsSections = values.showTimingSections,
+                       .showsEvents = values.showTimingEvents,
+                       .showsEventEnds = values.showTimingEventEnds,
+                       .showsImmediateEvents = values.showTimingImmediateEvents,
+                       .showsInTracks = values.showTimingInTracks}};
 }
 
 Result<void> AnimationTimelinePreferences::SetDisplay(ui::TimeDisplay display) noexcept {
@@ -73,6 +88,41 @@ Result<void> AnimationTimelinePreferences::SetSnapsToSections(bool snaps) noexce
 Result<void> AnimationTimelinePreferences::SetSnapsToSegments(bool snaps) noexcept {
     return SetFlag(&AnimationTimelineUserSettings::snapToSegments,
                    animation_timeline_preferences::SnapToSegmentsTarget, snaps);
+}
+
+Result<void> AnimationTimelinePreferences::SetSnapsToEvents(bool snaps) noexcept {
+    return SetFlag(&AnimationTimelineUserSettings::snapToEvents,
+                   animation_timeline_preferences::SnapToEventsTarget, snaps);
+}
+
+Result<void> AnimationTimelinePreferences::SetShowsCurveKeys(bool shows) noexcept {
+    return SetFlag(&AnimationTimelineUserSettings::showCurveKeys,
+                   animation_timeline_preferences::ShowCurveKeysTarget, shows);
+}
+
+Result<void> AnimationTimelinePreferences::SetShowsTimingSections(bool shows) noexcept {
+    return SetFlag(&AnimationTimelineUserSettings::showTimingSections,
+                   animation_timeline_preferences::ShowTimingSectionsTarget, shows);
+}
+
+Result<void> AnimationTimelinePreferences::SetShowsTimingEvents(bool shows) noexcept {
+    return SetFlag(&AnimationTimelineUserSettings::showTimingEvents,
+                   animation_timeline_preferences::ShowTimingEventsTarget, shows);
+}
+
+Result<void> AnimationTimelinePreferences::SetShowsTimingEventEnds(bool shows) noexcept {
+    return SetFlag(&AnimationTimelineUserSettings::showTimingEventEnds,
+                   animation_timeline_preferences::ShowTimingEventEndsTarget, shows);
+}
+
+Result<void> AnimationTimelinePreferences::SetShowsTimingImmediateEvents(bool shows) noexcept {
+    return SetFlag(&AnimationTimelineUserSettings::showTimingImmediateEvents,
+                   animation_timeline_preferences::ShowTimingImmediateEventsTarget, shows);
+}
+
+Result<void> AnimationTimelinePreferences::SetShowsTimingInTracks(bool shows) noexcept {
+    return SetFlag(&AnimationTimelineUserSettings::showTimingInTracks,
+                   animation_timeline_preferences::ShowTimingInTracksTarget, shows);
 }
 
 Result<void> AnimationTimelinePreferences::Attach(config::ConfigContext& config,

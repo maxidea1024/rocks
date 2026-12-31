@@ -2,6 +2,10 @@
 #include "AnimationCells.h"
 
 #include <Core/Move.h>
+#include <ToolElements/PropertyGrid/PropertyGridConstants.h>
+#include <UiCore/Styles/CoreIcons.h>
+#include <UiCore/Styles/StyleBrush.h>
+#include <UiCore/ThemeColors.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/NumericEntryBox.h>
@@ -9,9 +13,11 @@
 #include <UiFramework/Controls/TextCommitReason.h>
 #include <UiFramework/Controls/VectorInputBox.h>
 #include <UiFramework/Controls/VectorInputOptions.h>
+#include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Layout/StackPanel.h>
 #include <UiFramework/Text/PlainLabel.h>
 
-// AnimationCells의 벡터 칸과 글 칸이다. 수명은 다른 칸과 같다: 목록이 상태를 쥐고, 상태와
+// AnimationCells의 벡터 칸, 글 칸, 문제의 줄이다. 수명은 다른 칸과 같다: 목록이 상태를 쥐고, 상태와
 // 요소는 서로를 약하게 가리킨다.
 namespace rocks::editor {
 
@@ -19,6 +25,9 @@ namespace animation_blend_value_cells {
 
 using namespace animation_cells;
 using ElementResult = AnimationCells::ElementResult;
+
+constexpr Vec2 IssueIconSize{14.0f, 14.0f};
+constexpr float IssueIconGap = 4.0f;
 
 struct VectorState {
     AnimationVectorCell cell;
@@ -89,13 +98,20 @@ struct TextBoxState {
         }
 
         shown->SetEnabled(IsEnabled(cell.enabled));
+        ui::EditableText& editor = shown->Editor();
+        const bool isNowMixed = IsMixed(cell.mixed);
+        if (isNowMixed != isMixed) {
+            isMixed = isNowMixed;
+            WarnNotShown(
+                editor.SetHintText(isMixed ? Text(ui::PropertyGridMultipleValues) : Text()));
+        }
+
         String now(allocator);
-        if (auto read = cell.read.Execute(now); !read) {
+        if (auto read = isMixed ? Result<void>::Success() : cell.read.Execute(now); !read) {
             WarnNotShown(read);
             return;
         }
 
-        ui::EditableText& editor = shown->Editor();
         const bool keepsText = !isForced && editor.IsFocused() && editor.GetText() != seen.View();
         seen = Move(now);
         if (!keepsText && editor.GetText() != seen.View()) {
@@ -121,6 +137,7 @@ struct TextBoxState {
     WeakPtr<ui::EditableTextBox> box;
     // 마지막으로 보인 글이다.
     String seen;
+    bool isMixed = false;
 };
 
 } // namespace animation_blend_value_cells
@@ -232,6 +249,30 @@ AnimationCells::ElementResult AnimationCells::MakeTextBox(Allocator& allocator,
         Delegate<void()>::CreateLambda([state = state.Value()]() noexcept { state->Show(false); }));
     return followed ? ElementResult::Success(Move(box.Value()))
                     : ElementResult::Failure(followed.Error());
+}
+
+AnimationCells::ElementResult AnimationCells::MakeIssue(Allocator& allocator,
+                                                        const InspectorRowUi& ui,
+                                                        Delegate<Text()>&& reason) noexcept {
+    using namespace animation_blend_value_cells;
+    auto icon = SharedPtr<ui::Frame>::TryMake(allocator, allocator);
+    auto line =
+        SharedPtr<ui::StackPanel>::TryMake(allocator, allocator, ui::StackDirection::Horizontal);
+    auto text = MakeText(allocator, ui, Move(reason));
+    if (!icon || !line || !text) {
+        return ElementResult::Failure(!text ? text.Error() : ErrorCode::OutOfMemory);
+    }
+
+    icon.Value()->SetDesiredSize(IssueIconSize);
+    auto made = icon.Value()->SetStyleBrush(
+        ui::StyleBrush::Svg(ui::icons::Error, IssueIconSize, ui::ThemeSlot::Error));
+    made = made ? line.Value()->TryAddSlot(icon.Value(), {.after = IssueIconGap,
+                                                          .alignment = ui::StackAlignment::Center})
+                : Move(made);
+    made = made ? line.Value()->TryAddSlot(text.Value(), {.rule = ui::StackSizeRule::Fill,
+                                                          .alignment = ui::StackAlignment::Center})
+                : Move(made);
+    return made ? ElementResult::Success(Move(line.Value())) : ElementResult::Failure(made.Error());
 }
 
 } // namespace rocks::editor

@@ -150,7 +150,7 @@ mobile은 Android를 먼저 한다(PlatformLayer "모바일 플랫폼"). 지금 
      - LAUNCHER intent filter를 단다. Debug·Development는 debuggable이다.
   3. `aapt2 link -I <platform>/android.jar --manifest …`로 기본 APK를 만든다.
   4. `lib/<abi>/lib<Program>.so`와 `classes.dex`를 비압축(stored)으로 넣는다.
-  5. 쿠킹 데이터가 있으면 `assets/`에 낱개·비압축으로 넣는다(AD4. 지금 Sandbox는 없다).
+  5. 쿠킹 데이터가 있으면 `assets/`에 낱개·비압축으로 넣는다(AD4. 지금 Sandbox는 없다). 서드파티 고지 파일 `ThirdPartyNotices.txt`도 `assets/`에 넣는다([Font 15.8절](Font/15-Ft7Design.ko.md)). 앱 자료에 같은 이름이 있으면 오류다.
   6. `zipalign -P 16 -f 4`로 정렬한다(16 KB 페이지의 `.so` 직접 mmap).
   7. `apksigner`로 서명한다. Debug는 `~/.android/debug.keystore`(없으면 JDK `keytool`로 만든다), Release는 설정 keystore다(배포 단계).
 - **도구:** Android SDK(`build-tools`·`platforms`, `ANDROID_HOME`·`ANDROID_SDK_ROOT`·기본 위치)와 JDK(`JAVA_HOME` 또는 PATH — javac·apksigner·keytool). 없으면 설치 원칙대로 설치한다.

@@ -452,6 +452,10 @@ bool NetWorldReceiver::MoveTo(NetObjectId id, const NetPlacement& placement,
 
         // 떼는 통지를 받은 코드가 붙을 곳을 바꿨을 수 있다.
         ReportLoosened(loose, component);
+        if (!NoteLoosenedCompanion(loose)) {
+            return false;
+        }
+
         DetachInPlace(world_, loose);
         to = FindDestination(id, request.part, placement);
         if (IsUnder(world_, to.component, component)) {
@@ -590,6 +594,48 @@ bool NetWorldReceiver::NoteRootless(ObjectHandle actor, ObjectHandle rootless) n
     }
 
     return static_cast<bool>(rootless_.TryPushBack({.actor = actor, .rootless = rootless}));
+}
+
+bool NetWorldReceiver::NoteLoosenedCompanion(ObjectHandle loose) noexcept {
+    const ObjectHandle actor = world_.GetOwningActor(loose);
+    const Received* entry = received_.Find(actor);
+    ReceivedState state;
+    if (entry == nullptr || entry->releasing || loose != RootOf(world_, actor) ||
+        !ReadPlacement(*entry, state) || !IsCompanionSettled(*entry, state.placement) ||
+        FindDestination(entry->id, 0, state.placement).component != ParentOf(world_, loose)) {
+        return true; // 서버가 놓은 자리가 아니거나 값이 다시 온다
+    }
+
+    for (const ObjectHandle known : loosened_) {
+        if (known == actor) {
+            return true;
+        }
+    }
+
+    return static_cast<bool>(loosened_.TryPushBack(actor));
+}
+
+void NetWorldReceiver::ReturnLoosened() noexcept {
+    for (usize index = loosened_.Size(); index-- > 0;) {
+        const ObjectHandle actor = loosened_[index];
+        Received* entry = received_.Find(actor);
+        const ObjectHandle root = RootOf(world_, actor);
+        ReceivedState state;
+        // 새 값이 왔거나 이쪽 게임이 다른 곳에 붙였으면 할 일이 없다.
+        if (entry != nullptr && !entry->releasing && !root.IsNull() &&
+            ParentOf(world_, root).IsNull() && ReadPlacement(*entry, state) &&
+            IsCompanionSettled(*entry, state.placement)) {
+            const Destination to = FindDestination(entry->id, 0, state.placement);
+            if (IsUnder(world_, to.component, root)) {
+                continue; // 지금 붙이면 고리를 이루는 다른 것을 떼게 된다
+            }
+
+            entry->companionPlace = CompanionPlace{};
+            replication_->RequestPlace(entry->id);
+        }
+
+        (void)loosened_.TryRemoveAtSwap(index);
+    }
 }
 
 void NetWorldReceiver::RequestRerooted() noexcept {

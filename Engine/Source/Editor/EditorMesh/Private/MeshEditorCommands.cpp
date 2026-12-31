@@ -397,7 +397,7 @@ MakeMeshEditorCommandList(Allocator& allocator, MeshEditorKind kind, SharedPtr<u
 
     if (mapped) {
         mapped = kind == MeshEditorKind::Skeletal
-                     ? MapSkeletalMeshViewCommands(*made.Value(), set, weak)
+                     ? MapSkeletalMeshViewCommands(*made.Value(), set, weak, allocator)
                      : MapStaticMeshViewCommands(*made.Value(), set, weak);
     }
 

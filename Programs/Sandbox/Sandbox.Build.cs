@@ -28,9 +28,8 @@ using static Rocks.Build.PackageText;
 // chain is a UI window surface (Docs/Design/RenderBase section 18.5 item 9); UiRender's module lifetime object registers the UI shader types.
 // UiWidget is an asset type module (WidgetAsset, Docs/Design/UiToolkit section 5 and 51.5): the SandboxSource project asset session starts every
 // module of AssetTypeModules, and the --engine game HUD reads widget assets (Docs/Design/UiToolkit/51-Ut5Completion/51.05-Ug1Design.ko.md section 51.5).
-// The game viewport UI has text only with a font service: the desktop Debug and Development builds use the repository tool fonts (ToolFontSet with
-// TextLayoutBackend through UiWindowHost FontText); other builds have none until the engine font assets exist (Docs/Design/UiToolkit/
-// 53-Ut6Completion/53.07-Uh3Design.ko.md section 53.7.5, UH3e4). UiInventorySample is the inventory sample screen that the HUD opens;
+// GameFonts gives the game viewport UI its text in every build: it reads the engine font and the ICU data from the cooked engine content (Docs/
+// Design/Font section 15.6), so a run without a cook has no text. UiInventorySample is the inventory sample screen that the HUD opens;
 // UiConversationSample is the dialogue, chat and subtitle samples of --conversation (53.09-Uh4Design.ko.md section 53.9.5, UH4d).
 // UiWorld hosts the game viewport UI (GameViewportUi, GameViewportUiSubsystem, PlayerScreenUi) that shows that HUD; UiScreens is the game
 // screen stack the later UG stages add to the same viewport (section 51.2).
@@ -76,8 +75,6 @@ public sealed class SandboxProgram : ModuleRules
         // The Polyte culling self-test builds its own meshes with PolyteBuild (Developer), so it runs outside Release only
         // (Docs/Design/Polyte section 7.2).
         bool polyteBuild = !release;
-        // The game UI fonts are the repository tool fonts (ToolFontSet, Developer): desktop platforms outside Release only.
-        bool toolFonts = !release && (context.Platform == NativePlatform.Windows || context.Platform == NativePlatform.MacOS);
         // --editor-source=<project> reads assets from the editor asset source (EditorAssetSourceHost, Developer). Only the SandboxSource
         // module on the desktop platforms outside Release has it; the source cooks with the shader provider (Docs/Design/RocksStrata/
         // 39-EditorAssetSourceHost.ko.md section 39.3 item 3 — ES3).
@@ -116,16 +113,14 @@ public sealed class SandboxProgram : ModuleRules
                 $"SANDBOX_TRACE_ANALYSIS={(traceAnalysis ? 1 : 0)}",
                 $"SANDBOX_SPARKS_DICTIONARY_EXPORT={(sparksDictionaryExport ? 1 : 0)}",
                 $"SANDBOX_POLYTE_BUILD={(polyteBuild ? 1 : 0)}",
-                $"SANDBOX_TOOL_FONTS={(toolFonts ? 1 : 0)}",
                 $"SANDBOX_EDITOR_SOURCE={(editorSource ? 1 : 0)}"],
-            PublicDependencies = ["Launch", "Localization", "TextCatalog", "Engine", "EngineAssets", "Texture", "TextureStreaming", "WorldIntegration", "AnimationDebug", "WorldSave", "WorldStreaming", "Collision", "Physics", "Cloth", "Navigation", "Gameplay", "HostConfig", "PlatformWindow", "SplashScreen", "RenderBase", "RenderGraph", "ShaderCore", "UiCore", "UiFramework", "UiRender", "UiWidget", "UiScreens", "UiWorld", "SubtitleUi", "UiWindowHost", "UiInventorySample", "UiConversationSample", "InputActions", "LevelAssets", "Terrain", "RendererShaders", "Renderer", "StaticLighting", "D3D12Graphics",
+            PublicDependencies = ["Launch", "Localization", "TextCatalog", "Engine", "EngineAssets", "Texture", "TextureStreaming", "WorldIntegration", "AnimationDebug", "WorldSave", "WorldStreaming", "Collision", "Physics", "Cloth", "Navigation", "Gameplay", "HostConfig", "PlatformWindow", "SplashScreen", "RenderBase", "RenderGraph", "ShaderCore", "UiCore", "UiFramework", "UiRender", "UiWidget", "UiScreens", "UiWorld", "SubtitleUi", "UiWindowHost", "WebBrowser", "UiWebBrowser", "WebBrowserChromium", "GameFonts", "UiInventorySample", "UiConversationSample", "InputActions", "LevelAssets", "Terrain", "RendererShaders", "Renderer", "StaticLighting", "D3D12Graphics",
                 "D3D11Graphics", "VulkanGraphics", "MetalGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "AudioAssets", "SoundGraph", "EngineAudio", "GameplayAudio", "RasterCodec",
                 .. (openGl ? ["OpenGLGraphics"] : Array.Empty<string>()),
                 .. (shaderProvider ? ["DevelopmentShaderProvider"] : Array.Empty<string>()),
                 .. (traceAnalysis ? ["TraceAnalysis"] : Array.Empty<string>()),
                 .. (sparksDictionaryExport ? ["SparksDictionaryExport"] : Array.Empty<string>()),
                 .. (polyteBuild ? ["PolyteBuild"] : Array.Empty<string>()),
-                .. (toolFonts ? ["ToolFontSet", "TextLayout", "TextLayoutBackend"] : Array.Empty<string>()),
                 .. (editorSource ? ["AssetDatabase", "ContentHashing", "DynamicMesh", "DynamicMeshFramework", "EditorAssetSourceHost", "LevelAssetsEditor", "Material", "ProceduralMesh", "TerrainTools", "World"] : Array.Empty<string>())]
         };
     }

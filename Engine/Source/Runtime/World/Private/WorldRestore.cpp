@@ -71,6 +71,12 @@ Result<ObjectHandle> World::RestoreActorOrLevelScript(ObjectHandle level,
     options.imports = imports;
     options.revive = &hold;
     options.worldOnlyCreationKey = CreationKey();
+    options.keepUnresolvedEventBindings = true;
+    options.deferredEvents = onLoaded.deferredEvents;
+    if (onLoaded.limits != nullptr) {
+        options.limits = *onLoaded.limits;
+    }
+
     if (clustered) {
         // Actor가 소속이면 그 아래 노드도 소속이다(JoinLevelCluster·Spawn과 같다).
         options.prepare = +[](ConstructionContext& transaction, Span<const ObjectHandle> nodes,
@@ -229,6 +235,12 @@ Result<ObjectHandle> World::RestoreComponent(ObjectHandle actor, Span<const uint
     options.imports = imports;
     options.revive = &hold;
     options.worldOnlyCreationKey = CreationKey();
+    options.keepUnresolvedEventBindings = true;
+    options.deferredEvents = onLoaded.deferredEvents;
+    if (onLoaded.limits != nullptr) {
+        options.limits = *onLoaded.limits;
+    }
+
     if (record->clustered) {
         // Actor가 소속이면 Component도 가입한다(AddComponent와 같다 — Component 자신만).
         options.prepare = +[](ConstructionContext& transaction, Span<const ObjectHandle> nodes,
@@ -305,6 +317,9 @@ Result<ObjectHandle> World::RestoreComponent(ObjectHandle actor, Span<const uint
         return discard(allowed.Error());
     }
 
+    // 값을 스냅샷에서 읽었다. 생성 초기화가 덮지 않게 한다(묶음 편입과 같다).
+    (void)With<Component>(component,
+                          [](Component& value) noexcept { value.externalDecoded_ = true; });
     // 장부에 넣기(등록) 전 콜백이다(17.5절 개정 22).
     if (onLoaded.function != nullptr) {
         onLoaded.function(onLoaded.user);

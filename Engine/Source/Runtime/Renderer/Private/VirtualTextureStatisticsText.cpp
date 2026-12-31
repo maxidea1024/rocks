@@ -114,6 +114,13 @@ uint32 AddVirtualTextureStatisticsText(PostCanvasText& canvas, IntVec2 size,
     lines.Add(counts.rejected != 0 ? WarningColor : TextColor,
               "Dropped {}, evicted {}, not ready {}, no room {}", counts.dropped, counts.evicted,
               counts.pending, counts.rejected);
+    if (counts.cellTableTexels != 0) {
+        lines.Add(counts.cellsRefused != 0 ? WarningColor : TextColor,
+                  "Adaptive cells {}, page tables {}% used, grown {}, shrunk {}, no room {}",
+                  counts.cells, counts.cellTableTexelsUsed * 100 / counts.cellTableTexels,
+                  counts.cellsGrown, counts.cellsShrunk, counts.cellsRefused);
+    }
+
     AddPools(lines, report);
     return lines.Write(canvas, size);
 }

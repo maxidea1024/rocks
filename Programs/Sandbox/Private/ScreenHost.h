@@ -17,6 +17,7 @@
 #include <PlatformWindow/Window.h>
 #include <RenderBase/RenderLane.h>
 #include <RenderData/ViewDesc.h>
+#include <UiCore/Styles/FontStyle.h>
 #include <UiRender/LaneUiRenderer.h>
 #include <WorldIntegration/Textures/PlatformTextureSource.h>
 #include <WorldIntegration/Rendering/RenderSceneCaches.h>
@@ -31,17 +32,12 @@ class GameViewportUi;
 
 namespace ui {
 
+class GameFontService;
 class WorldWidgetSubsystem;
 
 } // namespace ui
 
 } // namespace rocks
-
-namespace sandbox {
-
-class SandboxFonts;
-
-} // namespace sandbox
 
 // Sandbox 엔진 창 렌더 경로의 게임 lane 쪽이다(Docs/Design/RenderBase 18.5절 1·2·9항 —
 // SM1·SM2·UT5). 장치와 렌더 lane을 묶고, 엔진 프레임 끝에 첫 LocalPlayer의 카메라와 Sandbox
@@ -93,7 +89,11 @@ enum class ScreenCameraPath : uint8 {
     // cut이다.
     Cut,
     // 늘 플레이어 카메라이고 ScreenPathCutFrame 프레임 view가 cut이다(Cut의 비교 기준).
-    CutReference
+    CutReference,
+    // 오른쪽으로 ScreenPathSweepYaw만큼 돌면서 +X로 ScreenPathSweepDistance만큼 나아갔다가
+    // 되돌아오는 일을 ScreenPathSweepFrames 프레임 동안 되풀이한다. 그 뒤로는 플레이어 카메라다.
+    // 명령줄 이름은 없고 `--texture-streaming-sweep`이 쓴다(Docs/Design/TextureStreaming 5.10.7절).
+    Sweep
 };
 
 // 카메라 경로 값이다(29.9절 RS6d3): rotate yaw 0.5°·프레임(60프레임 30° — 큰 카메라 이동 75°
@@ -105,6 +105,11 @@ inline constexpr double ScreenPathRotateDegrees = 0.5;
 inline constexpr double ScreenPathFastStep = 25.0;
 inline constexpr uint64 ScreenPathCutFrame = 56;
 inline constexpr double ScreenPathCutYaw = 60.0;
+// 한 번 갔다 오는 프레임 수와, 모두 네 번 도는 동안의 프레임 수다. 거리는 cm다.
+inline constexpr uint64 ScreenPathSweepPeriod = 120;
+inline constexpr uint64 ScreenPathSweepFrames = 4 * ScreenPathSweepPeriod;
+inline constexpr double ScreenPathSweepYaw = 180.0;
+inline constexpr double ScreenPathSweepDistance = 150.0;
 inline constexpr char ScreenPathCutLog[] = "Camera path cut applied";
 
 // --camera-path 값(rotate·fast·cut·cut-reference)을 푼다. 모르는 이름이면 false다.
@@ -230,7 +235,7 @@ public:
         overlayEnabled_ = true;
     }
 
-    // 시험용 장면 카메라 경로를 고른다(Start 전에 부른다 — `--camera-path`).
+    // 시험용 장면 카메라 경로를 고른다(`--camera-path`). 다음에 제출하는 프레임부터 듣는다.
     void SetCameraPath(ScreenCameraPath path) noexcept {
         cameraPath_ = path;
     }
@@ -273,6 +278,15 @@ public:
         return started_ && !failed_;
     }
 
+    // 게임 프레임이 입력을 읽기 바로 앞에서 부른다(Docs/Design/Renderer 57.7절). 프레임 생성을 쓰는
+    // 창이면 앞 프레임이 화면에 나갈 때까지 기다린다. 그래야 읽은 입력이 렌더 lane에서 낡지 않는다.
+    // 창 스레드가 게임 lane이므로 기다리는 동안 pump로 창 메시지를 처리하고, 1초가 지나면 그냥
+    // 진행한다. 그 밖의 창은 기다리지 않는다. 입력을 읽는 시각도 여기서 적는다.
+    //
+    // 사용 예(엔진 루프의 PumpEvents 첫 부분):
+    //   screen.BeginInput(LanePump());
+    //   ... 창 메시지와 게임패드를 읽는다 ...
+    void BeginInput(const render::RenderLanePump& pump) noexcept;
     // 프레임 packet을 만들어 넘긴다(엔진 EndFrame). 카메라가 없으면 기본 view(원점에서 +X)다.
     // lane 시작·프레임 실패는 Error 한 번을 남기고 이후 프레임을 보내지 않는다.
     void SubmitFrame(GameInstanceClient* client) noexcept;
@@ -321,6 +335,9 @@ public:
     // (self-test). 크기는 지금 창 크기다(복사는 같은 크기여야 한다 — 창 크기가 바뀌면 복사를
     // 건너뛴다). 실패: lane 시작 전 NotReady, handle 예약·게시 실패.
     Result<void> RequestCapture() noexcept;
+    // RequestCapture 뒤에 부르면 생성 프레임도 담는다(ScreenRenderer::GeneratedPixels). 프레임
+    // 생성을 쓰지 않는 창에서는 담기는 것이 없다. 실패는 RequestCapture와 같다.
+    Result<void> RequestGeneratedCapture() noexcept;
 
     // 엔진 절차 텍스처 표시를 고른다(18.5절 6항 — None은 장면). 층·mip은 그 텍스처 범위로
     // 자른다. 장치가 못 만든 텍스처(cube 배열 능력 없음)면 장면이다.
@@ -368,11 +385,15 @@ public:
 
     // 게임 viewport UI의 글꼴 서비스를 붙인다(null이면 뗀다 — Docs/Design/UiToolkit/
     // 53-Ut6Completion/53.07-Uh3Design.ko.md UH3e4). 게임 viewport를 기록하는 프레임마다 기록
-    // 앞뒤로 BeginFrame·Upload를 부르고, 바뀐 것을 화면과 월드 위젯에 알린다. fonts는 붙어 있는
-    // 동안 산다. 게임 lane 전용이다.
-    void AttachFonts(SandboxFonts* fonts) noexcept {
+    // 앞뒤로 BeginFrame·Upload를 부르고, 바뀐 것을 화면과 월드 위젯에 알린다. debugFont는 디버그
+    // 글자의 글꼴이다(EngineFontStyle의 Small). fonts는 붙어 있는 동안 산다. 게임 lane 전용이다.
+    void AttachFonts(ui::GameFontService* fonts, const ui::FontStyle& debugFont = {}) noexcept {
         fonts_ = fonts;
+        debugFont_ = debugFont;
     }
+
+    // 붙인 글꼴 서비스가 아직 읽는 글꼴 에셋이 있는지다. 글꼴이 없으면 거짓이다.
+    bool IsLoadingFonts() const noexcept;
 
     // 지금 게임 World의 월드 위젯을 화면과 렌더러에서 떼고 Element를 놓는다. 마지막 프레임 뒤, 글꼴
     // 서비스와 게임 viewport를 부수기 전에 부른다(Element가 셰이퍼를 쓴다). 그 뒤로는 SubmitFrame을
@@ -534,6 +555,8 @@ public:
 private:
     ScreenDebugView debugView_;
     graphics::Device& device_;
+    // 렌더 lane과 창 표면보다 오래 산다(표시 스레드가 표를 돌려준다).
+    graphics::PacedFrameGate displayGate_;
     ScreenRenderer renderer_;
     render::RenderLane lane_;
     // 게임 lane UI 렌더러다(창 표면·상태 패널 프레임 — lane보다 먼저 부서진다).
@@ -542,7 +565,8 @@ private:
     UniquePtr<ScreenOverlay> overlay_;
     // 붙인 게임 viewport UI와 마지막으로 맞춘 크기다(AttachGameViewport).
     GameViewportUi* gameViewport_ = nullptr;
-    SandboxFonts* fonts_ = nullptr;
+    ui::GameFontService* fonts_ = nullptr;
+    ui::FontStyle debugFont_{};
     uint32 gameViewportWidth_ = 0;
     uint32 gameViewportHeight_ = 0;
     platform::Window* window_ = nullptr;
@@ -651,6 +675,9 @@ private:
     uint32 postVolumeCount_ = 0;
     render::RenderHandle pending_;
     render::RenderHandle capture_;
+    render::RenderHandle generatedCapture_;
+    // 이번 게임 프레임이 입력을 읽기 시작한 시각(ns)이다. 0이면 재지 않는다.
+    uint64 inputTime_ = 0;
     Array<InspectorEntry> inspectors_;
     Array<render::RenderNotice> notices_;
     uint32 engineEntries_[InspectorViewCount];
@@ -680,6 +707,9 @@ private:
     bool debugTextsWarned_ = false;
     // 월드 위젯의 실패가 이어지는 동안 한 번만 알린다.
     bool worldWidgetsWarned_ = false;
+    // 월드 위젯에 아직 전하지 못한 글꼴 변화다(World를 얻지 못한 프레임에 바뀌었다).
+    bool worldTextStale_ = false;
+    bool worldGlyphsStale_ = false;
     // 이번 프레임의 글꼴 갱신 결과다.
     ErrorCode fontError_ = ErrorCode::None;
     bool hdrOutputWarned_ = false;

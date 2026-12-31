@@ -420,6 +420,39 @@ TEST(Renderer_ReflectionCaptureBoxLookup) {
                                                Vec3d(2.0, -3.0, 0.5)) == 3.0);
 }
 
+// 첫 적재 뒤에 더한 capture는 예산만큼만 찍고 남은 수를 알린다. 바뀔 때만 그리는 화면은 이 수를
+// 보고 다 찍을 때까지 더 그린다.
+TEST(Renderer_ReflectionCapturePlanReportsCapturesLeft) {
+    SystemAllocator allocator;
+    ReflectionCaptureTable table(allocator);
+    render::ReflectionCapturePlan plan(allocator);
+    const RenderReflectionCaptureAdd first[] = {{Capture(0), Sphere(100.0)},
+                                                {Capture(1), Sphere(100.0)}};
+    SceneChangeList changes;
+    changes.reflectionCaptureAdds = first;
+    Apply(table, changes);
+    // 첫 적재분은 예산과 상관없이 모두 찍는다.
+    REQUIRE(table.PlanCaptures(PlanInputs(false, 0.0, 8, 1, true), plan));
+    CHECK(plan.captures.Size() == 2 && table.CapturesLeft() == 0);
+    REQUIRE(table.PlanCaptures(PlanInputs(false, 0.0, 8, 1, true), plan));
+
+    const RenderReflectionCaptureAdd more[] = {
+        {Capture(2), Sphere(100.0)}, {Capture(3), Sphere(100.0)}, {Capture(4), Sphere(100.0)}};
+    changes.reflectionCaptureAdds = more;
+    Apply(table, changes);
+    REQUIRE(table.PlanCaptures(PlanInputs(false, 0.0, 8, 1, true), plan));
+    CHECK(plan.captures.Size() == 1 && table.CapturesLeft() == 2);
+    // 찍기를 미룬 프레임은 더 그려도 나아지지 않으므로 0이다.
+    REQUIRE(table.PlanCaptures(PlanInputs(false, 0.0, 8, 1, false), plan));
+    CHECK(plan.captures.IsEmpty() && table.CapturesLeft() == 0);
+    REQUIRE(table.PlanCaptures(PlanInputs(false, 0.0, 8, 1, true), plan));
+    CHECK(plan.captures.Size() == 1 && table.CapturesLeft() == 1);
+    REQUIRE(table.PlanCaptures(PlanInputs(false, 0.0, 8, 1, true), plan));
+    CHECK(plan.captures.Size() == 1 && table.CapturesLeft() == 0);
+    REQUIRE(table.PlanCaptures(PlanInputs(false, 0.0, 8, 1, true), plan));
+    CHECK(plan.captures.IsEmpty() && table.CapturesLeft() == 0);
+}
+
 TEST(Renderer_ReflectionCaptureComposite) {
     // 같은 점을 덮는 sphere 둘(작은 것 먼저 — 정렬 순서)과 반경 밖 하나.
     ReflectionCaptureShading captures[3];

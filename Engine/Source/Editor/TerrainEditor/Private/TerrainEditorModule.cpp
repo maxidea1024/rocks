@@ -13,6 +13,7 @@
 #include "Mode/TerrainViewMenu.h"
 #include "Panel/Patch/TerrainPatchDetails.h"
 #include "Panel/Proxy/TerrainProxyDetails.h"
+#include "Panel/ScriptBrush/TerrainBrushDetails.h"
 #include "Panel/Spline/TerrainSplineDetails.h"
 #include "RenderTargets/TerrainTargetCommands.h"
 #include "RenderTargets/TerrainTargetShell.h"
@@ -150,6 +151,7 @@ public:
     void Shutdown() noexcept override {
         // 새로 짓는 Inspector가 끝난 모드를 보지 않게 배치를 먼저 뗀다.
         patchDetails_.Reset();
+        brushDetails_.Reset();
         proxyDetails_.Reset();
         splineDetails_.Reset();
         // 모드를 먼저 끝낸다(서비스와 명령을 쓴다). 그 뒤 서비스 토큰을 놓고(열린 World의 처리기를
@@ -271,6 +273,9 @@ private:
                               ModuleStartContext& context) noexcept {
         service_->SetOnViewModeChanged(
             Delegate<void()>::CreateLambda([&modes]() noexcept { modes.RequestUpdate(); }));
+        // 레벨이 그대로인 채 바뀌는 상태(갱신 중, 스크립트의 실패)를 패널이 보게 한다.
+        service_->SetOnBrushStatusChanged(
+            Delegate<void()>::CreateLambda([&modes]() noexcept { modes.RequestUpdate(); }));
         auto token = RegisterTerrainEditMode(modes, *service_, context.Lease());
         if (!token) {
             Log::Error(LogTerrainEditor, "The terrain edit mode could not be registered: {Error}",
@@ -303,8 +308,8 @@ private:
         return added;
     }
 
-    // 고른 spline의 Inspector 줄(8.12.6절), 지형 Actor의 배치(9.8.5절), 패치의 배치(15.11절)를
-    // 더한다.
+    // 고른 spline의 Inspector 줄(8.12.6절), 지형 Actor의 배치(9.8.5절), 패치의 배치(15.11절),
+    // 스크립트 brush의 배치(18.10.3절)를 더한다.
     Result<void> RegisterDetails(editor::EditorShell& shell, editor::EditorModeManager& modes,
                                  ModuleStartContext& context) noexcept {
         auto* inspector = context.Loader().Find<editor::InspectorModuleApi>(
@@ -351,6 +356,18 @@ private:
         }
 
         patchDetails_ = Move(patch.Value());
+        auto brush = SharedPtr<TerrainBrushDetails>::TryMake(TerrainAllocator(), TerrainAllocator(),
+                                                             *service_);
+        added = brush ? brush.Value()->Register(inspector->ClassLayouts())
+                      : Result<void>::Failure(brush.Error());
+        if (!added) {
+            Log::Error(LogTerrainEditor,
+                       "The script brush details could not be registered: {Error}",
+                       ErrorCodeName(added.Error()));
+            return added;
+        }
+
+        brushDetails_ = Move(brush.Value());
         return added;
     }
 
@@ -379,6 +396,7 @@ private:
     SharedPtr<TerrainSplineDetails> splineDetails_;
     SharedPtr<TerrainProxyDetails> proxyDetails_;
     SharedPtr<TerrainPatchDetails> patchDetails_;
+    SharedPtr<TerrainBrushDetails> brushDetails_;
 };
 
 } // namespace

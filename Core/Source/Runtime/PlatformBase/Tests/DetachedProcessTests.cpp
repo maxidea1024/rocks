@@ -15,9 +15,9 @@ platform::PathStyle ExpectedHostPathStyle() noexcept;
 using namespace rocks;
 
 // 분리 실행(Platform/Process.h LaunchDetachedProcess, Docs/Design/PlatformLayer.ko.md 분리 실행)을
-// 실제 OS 프로세스로 검사한다. 분리 자식은 이 실행 파일의 "wait-gate <gate>" probe(ProcessProbe.cpp)로,
-// 시험이 gate 파일을 지워 끝을 정한다(시간 경쟁 없음). 지원해야 하는 플랫폼(Windows·macOS)에서
-// Unsupported면 실패이고, 그 밖은 Unsupported만 확인한다.
+// 실제 OS 프로세스로 검사한다. 분리 자식은 이 실행 파일의 "wait-gate <gate>"
+// probe(ProcessProbe.cpp)로, 시험이 gate 파일을 지워 끝을 정한다(시간 경쟁 없음). 지원해야 하는
+// 플랫폼(Windows·macOS)에서 Unsupported면 실패이고, 그 밖은 Unsupported만 확인한다.
 namespace detached_process_tests_file {
 
 using namespace rocks::platform;
@@ -99,8 +99,8 @@ bool ReadDetachLine(Process& process, uint32& processId, bool& bound) noexcept {
     char line[64]{};
     usize used = 0;
     while (used < sizeof(line) - 1u && memchr(line, '\n', used) == nullptr) {
-        const auto read = process.Read(ProcessStream::Output, line + used,
-                                       sizeof(line) - 1u - used, InfiniteTimeout);
+        const auto read = process.Read(ProcessStream::Output, line + used, sizeof(line) - 1u - used,
+                                       InfiniteTimeout);
         if (!read.status) {
             return false;
         }

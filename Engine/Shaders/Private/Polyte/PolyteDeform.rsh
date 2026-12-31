@@ -11,7 +11,10 @@
 #include "/Engine/Private/Scene/GpuSceneRowLink.rsh"
 #include "/Engine/Shared/GpuSceneLayout.h"
 
+// 머티리얼 pass는 정점 입력이 같은 버퍼로 이미 정의했다(SplineMeshDeform.rsh).
+#if !defined(SPLINE_MESH_ROW)
 #define SPLINE_MESH_ROW(index) polyteInstanceCustomData[index]
+#endif
 #include "/Engine/Private/VertexInput/SplineMeshFormula.rsh"
 
 struct PolyteDeform {

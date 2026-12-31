@@ -53,6 +53,19 @@ struct MadeOutput {
     bool used = true;
 };
 
+// CreateCompanion으로 만든 독립 에셋 하나다(Docs/Design/Font 14.3절).
+struct MadeCompanion {
+    explicit MadeCompanion(Allocator& allocator) noexcept : suffix(allocator), path(allocator) {
+    }
+
+    MadeCompanion(MadeCompanion&&) noexcept = default;
+    MadeCompanion& operator=(MadeCompanion&&) noexcept = default;
+
+    String suffix;
+    String path;
+    AssetId id{};
+};
+
 // EditAsset으로 연 다른 에셋 하나다(7.1절 20 A2f4). wasOpen은 이번 실행 전부터 열려
 // 있었는지다(실패하면 메모리 값이 디스크와 달라지므로 dirty로 둔다).
 struct EditedAsset {

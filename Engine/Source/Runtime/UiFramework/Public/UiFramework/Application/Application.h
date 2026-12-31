@@ -120,8 +120,8 @@ public:
     void SyncTextContext() noexcept;
     // 문맥은 그대로 두고 이 Application의 요소가 다음 측정에서 문구를 다시 적용하게 한다(Docs/
     // Design/Localization 9.3절 LZ3f1 — 글꼴 언어가 바뀌어 같은 글자도 다시 셰이핑해야 할 때, UE
-    // InvalidateAllWidgets). 글꼴을 쥔 창 호스트(UiWindowSet)가 부른다. 호스트 서비스가 아직 없으면
-    // 아무것도 하지 않는다(첫 측정이 어차피 적용한다).
+    // InvalidateAllWidgets). 그리기 기록도 모두 다시 하므로 글꼴 cache를 비워 글리프 텍스처가
+    // 사라졌을 때도 부른다. 글꼴을 쥔 창 호스트(UiWindowSet)가 부른다.
     void InvalidateTextShaping() noexcept;
 
     // 창의 텍스트 입력 서비스다(Docs/Design/UiToolkit 19.2절). 창 호스트가 한 번 부르고,
@@ -469,6 +469,17 @@ public:
     // 사용 예(빈 곳을 눌러 요소 초점이 없어진 것과 초점을 한 번도 받지 않은 것을 가른다):
     //   if (app.HasWindowFocus(0)) { /* 창 초점 — 다음 Tab이 첫 대상으로 간다 */ }
     bool HasWindowFocus(uint32 userId) const noexcept;
+    // 요소 초점이 없는 사용자의 키를 창 대신 받을 요소를 정한다(Docs/Design/UiToolkit 20.7절 창 키
+    // 대상 — UE 대화상자는 SWindow 자신이라 창 초점에서도 Enter·Escape를 받는다). 빈 포인터면
+    // 지운다. 키는 target에서 루트까지의 경로로 가고, 순서는 요소 초점이 있을 때와 같다. Tab은
+    // 창 초점처럼 첫 대상, Shift+Tab은 마지막 대상으로 간다. 대상은 초점을 갖지 않으므로 GetFocus와
+    // HasWindowFocus는 바뀌지 않는다. scope 라우팅(메뉴·팝업·활성 화면)에서는 쓰지 않는다.
+    // 수명: 약한 참조로 든다. 지금 루트 아래에 있고 보이고 활성일 때만 쓰며, 아니면 정하지 않은
+    // 것과 같다. 오류 없음. 모달 창의 내용은 창 호스트(UiWindowSet)가 정한다.
+    //
+    // 사용 예(모달이 아닌 창에서 빈 곳을 누른 뒤에도 Escape로 닫는다):
+    //   window->App().SetWindowKeyTarget(content);
+    void SetWindowKeyTarget(const SharedPtr<Element>& target) noexcept;
 
     // focus 경로의 키·문자 이벤트를 전달한다. 문자와 키 해제는 미리보기 없이 전달한다.
     // 패드 버튼 누름·뗌을 키 경로로 보낸다(Docs/Design/UiToolkit 20.8절 — KeyEvent::chord.gamepad,
@@ -777,6 +788,11 @@ private:
     bool IsFocusablePath(const Element* element) const noexcept;
     // 초점을 쥐고 있을 수 있는 경로다(보이기·scope만 — 비활성이 된 보유자도 쥔다, 20.5절).
     bool IsFocusHeldPath(const Element* element) const noexcept;
+    // 지금 쓸 수 있는 창 키 대상이다(SetWindowKeyTarget). 없으면 빈 포인터다.
+    SharedPtr<Element> ActiveWindowKeyTarget() const noexcept;
+    // 요소 초점이 없는 사용자의 navigation 키다(20.7절 창 단계): Tab은 첫 대상, Shift+Tab은 마지막
+    // 대상으로 가고 방향키는 출발 기하가 없어 옮기지 않는다. 옮기지 못해도 처리된 것이다.
+    Result<bool> NavigateFromWindow(uint32 userId, FocusDirection direction) noexcept;
     // 요소 초점이 없는 사용자에게 창 초점을 준다(빈 곳 누름 — 이미 있으면 아무 일도 없다).
     void GrantWindowFocus(uint32 userId) noexcept;
     // 사용자의 창 초점을 끈다(없으면 아무 일도 없다).
@@ -1135,6 +1151,8 @@ private:
     Array<FocusPath> focusPaths_;
     // 창 초점을 가진 사용자다(HasWindowFocus — focus_에 항목이 없는 사용자만).
     Array<uint32> windowFocus_;
+    // 요소 초점이 없을 때 키를 대신 받는 요소다(SetWindowKeyTarget).
+    WeakPtr<Element> windowKeyTarget_;
     struct UserModifiers {
         uint32 userId;
         uint8 mask;

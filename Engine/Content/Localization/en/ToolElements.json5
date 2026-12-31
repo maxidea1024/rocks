@@ -214,9 +214,6 @@
       "source": "Curve Editor",
       "note": "Heading of the curve editor shortcuts in the shortcut list."
     },
-    "ToolElements.CurveCommands.Delete": {
-      "source": "Delete"
-    },
     "ToolElements.CurveCommands.DeleteToolTip": {
       "source": "Delete the selected keys."
     },
@@ -974,6 +971,10 @@
     "ToolElements.PropertyGrid.MultipleValues": {
       "source": "Multiple Values"
     },
+    "ToolElements.PropertyGrid.NameWithToolTip": {
+      "source": "{Name}\n\n{ToolTip}",
+      "note": "Name is the full property name, shown because the row had to shorten it; ToolTip is the property help text."
+    },
     "ToolElements.PropertyGrid.NoResults": {
       "source": "All results have been filtered.\nTry changing your active filters above."
     },
@@ -1051,6 +1052,13 @@
     "ToolElements.TrackLanes.KeyToolTip": {
       "source": "Time: {Time}",
       "note": "Tooltip of a timeline key without a name."
+    },
+    "ToolElements.TrackLanes.MoreMarkers": {
+      "source": "{Count, plural, one {# more} other {# more}}",
+      "note": "Last line of the tooltip of a timeline box that stands for many items. {Count} is how many items are not listed.",
+      "args": {
+        "Count": "number"
+      }
     },
     "ToolElements.TrackLanes.MoveItems": {
       "source": "Move Items",

@@ -56,6 +56,8 @@
 | TND48–TND50 | **render target 주고받기**([17.3절](17-RenderTargets.ko.md)): 값은 CPU의 정점 값에서 만들고 읽음, 높이는 R과 G에 나눠 담는 것이 기본, 쓰는 길은 콘솔 명령 | 17.3절 | 확정(권장안, 개정 280) |
 | TND51–TND54 | **실행 중에 render target에 그리기**([17.9.2절](17-RenderTargets.ko.md)): 임시 atlas 없이 component마다 바로 그림, 겹치지 않아도 지우고 텍스처가 없으면 `NotReady`, 빈 범위는 정점 하나가 texel 하나가 되게 반 칸 넓힘, 형식의 규칙은 내보내기와 같음 |
 | TND55–TND58 | **패치의 render target 소스**([17.10.2절](17-RenderTargets.ko.md)): 텍스처 칸이 render target 에셋도 받음, 패치는 render target을 갖지 않고 저장은 Internal로, 내용이 바뀌면 스스로 읽어 다시 병합, 그린 적이 없으면 저장된 지형을 그대로 둠 | 17.10.2절 | 확정(권장안, 개정 285) |
+| TND59–TND68 | **스크립트 brush**([18.3절](18-ScriptBrushes.ko.md)): 결과를 component마다 저장해 병합이 GPU를 기다리지 않는다, brush가 자기 자리를 가진다, render target은 엔진이 만든다, 높이는 cm, `EditorOnly` 클래스를 Sparks의 기반으로 삼을 수 있게 한다, 낡은 결과는 임시 값으로 쓰고 쿠킹은 거절한다, 상태와 입력의 해시로 판정한다, 보임을 저장한다, weight의 `Replace`, 바꾸는 종류의 기본은 높이 |
+| TND69–TND73 | **지형의 복제**([19.2절](19-Duplicate.ko.md)): region을 함께 복제한다, 지형과 edit layer의 GUID를 새로 짓는다, 패치와 brush는 함께 고른 것만, 함께 복제한 패치의 우선순위는 그대로, spline 메시와 Polyte 묶음은 새로 만든다 |
 
 ### 11.2 UE와 다른 점
 

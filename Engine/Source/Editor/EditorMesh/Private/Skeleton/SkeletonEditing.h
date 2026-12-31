@@ -1,7 +1,6 @@
 #pragma once
 
 #include "../Sockets/SocketFields.h"
-#include "SkeletonItemRef.h"
 
 #include <Animation/Skeleton.h>
 #include <Core/Containers/Array.h>
@@ -14,6 +13,7 @@
 #include <Core/Text/StringView.h>
 #include <Localization/Text.h>
 #include <Object/ObjectHandle.h>
+#include <SkeletonView/SkeletonItemRef.h>
 #include <UiFramework/Application/Platform.h>
 
 namespace rocks {

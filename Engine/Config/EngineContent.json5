@@ -74,6 +74,16 @@
       "path": "/Engine/Materials/Widgets/MI_WidgetTranslucentTwoSided",
       "id": "c65fd368-156e-42f0-ab22-1b8d1e105ac6",
       "type": "MaterialInstance"
+    },
+    {
+      "path": "/Engine/Fonts/Roboto",
+      "id": "029e44bd-e6b6-46b3-9827-6e9eeb8883bd",
+      "type": "Font"
+    },
+    {
+      "path": "/Engine/Fonts/TextLibraryData",
+      "id": "09834faa-c1da-41b6-97e4-bbec1cad300d",
+      "type": "TextLibraryData"
     }
   ]
 }

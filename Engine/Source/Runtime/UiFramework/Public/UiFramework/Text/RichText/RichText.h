@@ -102,7 +102,11 @@ public:
     Result<void> SetRevealedClusters(Optional<usize> count) noexcept;
     Optional<usize> RevealedClusters() const noexcept;
     // 지금 글자의 클러스터 수다(다 드러났는지 볼 때). 글자·언어·데코레이터가 바뀌면 달라진다.
+    // 글꼴을 기다리는 동안(IsTextPending)에는 0이다.
     usize ClusterCount() const noexcept;
+    // 글꼴 에셋을 아직 읽는 중이라 글자를 보이지 않는지다(TextLabel::IsTextPending). 그동안 인라인
+    // 객체도 숨고, 준비되면 스스로 다시 만든다.
+    bool IsTextPending() const noexcept;
 
     // 시험·배치 확인: 인라인 객체 수·종류·지금 상자(이 요소 로컬, 말줄임으로 숨었거나 아직 드러나지
     // 않았으면 비어 있다).
@@ -238,6 +242,9 @@ private:
     // 실패(셰이핑 실패 등)는 레이블만 앞 값으로 되돌린다(RestoreLabel). 인라인 Element는 앞 것이
     // 남는다.
     Result<void> RebuildFrom(StringView source) noexcept;
+    // 글꼴을 기다리던 글자를 다시 만들다 error로 실패했다. 다시 시도할 수 있으면 다음 프레임에
+    // 다시 하게 한다(TextShaper::RequestReshape).
+    void RetryPendingText(ErrorCode error) noexcept;
     // RebuildFrom의 본체다. labelTouched는 레이블을 바꾸기 시작했으면 참이 된다.
     Result<void> BuildFrom(StringView source, bool& labelTouched) noexcept;
     // 구간의 셰이핑 run을 runs 끝에 더한다.
@@ -334,6 +341,8 @@ private:
     Array<LabelDecoration> baseDecorations_;
     // 마지막으로 성공한 다시 만들기의 기본 글꼴이다(RestoreLabel이 쓴다).
     FontStyle shownFont_{};
+    // 마지막으로 성공한 다시 만들기가 글꼴을 기다리는 상태였다(RestoreLabel이 쓴다).
+    bool shownPending_ = false;
     LinkClickedHandler onLinkClicked_;
     usize hoveredLink_ = MaxSize;
     // 누른 링크와 그 포인터다(놓을 때 같은 링크 위이고 끌지 않았으면 연다).

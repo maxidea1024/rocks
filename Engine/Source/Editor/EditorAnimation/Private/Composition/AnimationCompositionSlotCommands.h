@@ -39,10 +39,13 @@ public:
     AnimationCompositionSlotCommands(Allocator& allocator, AnimationCompositionCommands& owner,
                                      const AnimationCompositionWorkspace& workspace) noexcept;
 
-    // 줄의 메뉴다: Slot Name, New Slot, Duplicate Slot, Delete Slot, Set as Root Motion Source.
+    // 줄의 메뉴다: Slot Name, New Slot, Duplicate Slot, Delete Slot, Preview Slot(미리 보기가
+    // 있을 때), Set as Root Motion Source.
     void FillTrackMenu(ui::MenuBuilder& menu, uint32 track) noexcept;
     // New Slot 하나다.
     void FillNewSlot(ui::MenuBuilder& menu) noexcept;
+    // Slot Manager 하나다. track은 메뉴를 연 줄이고, 없으면 탭만 연다.
+    void FillSlotManager(ui::MenuBuilder& menu, Optional<uint32> track) noexcept;
     // Set Elements to와, 줄이 둘 이상이면 Link All Elements to Slot이다.
     void FillElementLinks(ui::MenuBuilder& menu) noexcept;
 
@@ -55,11 +58,16 @@ public:
     void MoveToFront(uint32 track) noexcept;
     void SetLinkMethods(AnimationLinkMethod method) noexcept;
     void LinkToSlot(Name slot) noexcept;
+    // 그 줄의 슬롯을 Slot Manager에서 보인다.
+    void OpenManager(Optional<uint32> track) noexcept;
 
     // 물음을 답 없이 닫는다.
     void CancelQuestion() noexcept;
 
 private:
+    // 방금 더한 마지막 줄을 보인다.
+    void ShowLastTrack() noexcept;
+
     // 메뉴를 채울 때 떠 둔 슬롯 목록이다. 항목들이 함께 쥔다.
     struct Choices;
 

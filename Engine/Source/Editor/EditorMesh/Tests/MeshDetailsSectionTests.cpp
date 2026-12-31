@@ -442,6 +442,16 @@ TEST(MeshDetailsSections_NarrowValueFits) {
                 REQUIRE(box != nullptr);
                 CHECK(inside(*box));
             }
+
+            // 줄인 이름의 전체는 체크의 툴팁이 보인다. 다 보이는 이름은 툴팁이 없다.
+            constexpr StringView LongName = "Affect Distance Field Lighting";
+            ui::CheckBox* shortened = FindCheck(value.Get(), LongName);
+            REQUIRE(shortened != nullptr);
+            const ui::TextLabel* name = FindText(shortened, LongName);
+            REQUIRE(name != nullptr);
+            CHECK(inside(*shortened) && name->IsElided() && TipShows(shortened, LongName));
+            ui::CheckBox* whole = FindCheck(value.Get(), "Cast Shadow");
+            CHECK(!FindText(whole, "Cast Shadow")->IsElided() && !whole->MakeToolTip());
         } else {
             const ui::TextLabel* tangents = FindText(value.Get(), "Disabled");
             REQUIRE(tangents != nullptr);

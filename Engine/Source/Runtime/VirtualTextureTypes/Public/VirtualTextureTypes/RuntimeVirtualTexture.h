@@ -23,10 +23,12 @@ public:
         (void)allocator;
     }
 
-    // 긴 축의 타일 수(log2)다. 짧은 축은 볼륨의 가로세로 비로 정한다.
-    ROCKS_PROPERTY(Edit, Category = "Size", Max = 12, DisplayName = "Tile Count (log2)",
+    // 긴 축의 타일 수(log2)다. 짧은 축은 볼륨의 가로세로 비로 정한다. 12를 넘으려면 isAdaptive를
+    // 켜야 한다. 끄면 이 값은 남고 Values가 12로 읽는다.
+    ROCKS_PROPERTY(Edit, Category = "Size", Max = 20, DisplayName = "Tile Count (log2)",
                    Help = "Number of tiles along the longest side of the volume, as a power of "
-                          "two. The shorter side follows the aspect ratio of the volume.")
+                          "two. The shorter side follows the aspect ratio of the volume. Values "
+                          "above 12 need the adaptive page table; without it they count as 12.")
     uint32 tileCountLog2 = 8;
     ROCKS_PROPERTY(Edit, Category = "Size", Help = "Texels along each side of a tile.")
     VirtualTextureTileSize tileSize = VirtualTextureTileSize::Texels256;
@@ -38,6 +40,12 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Layout",
                    Help = "The material attributes the virtual texture stores.")
     VirtualTextureContent content = VirtualTextureContent::BaseColorNormalSpecular;
+    // 읽는 머티리얼의 셰이더가 달라진다. 바꾸면 그 노드의 Adaptive도 맞춘다.
+    ROCKS_PROPERTY(Edit, Category = "Layout", DisplayName = "Adaptive Page Table",
+                   Help = "Use a sparse page table for very large tile counts. Reading the virtual "
+                          "texture costs one more texture fetch. It has no effect below 2048 "
+                          "tiles.")
+    bool isAdaptive = false;
     ROCKS_PROPERTY(Edit, Category = "Layout",
                    Help = "Store tiles in block compressed formats. Turn off only to compare "
                           "quality.")
@@ -71,7 +79,9 @@ public:
                    Help = "Custom value that materials drawing into this virtual texture can read.")
     Vec4 customMaterialData{0.0f, 0.0f, 0.0f, 0.0f};
 
-    // 필드의 사본이다. 값을 검사하지 않는다(CheckRuntimeVirtualTexture).
+    // 필드의 사본이다. 값을 검사하지 않는다(CheckRuntimeVirtualTexture). isAdaptive를 껐으면
+    // tileCountLog2를 12로 자른다(UE GetClampedTileCount). 20을 넘는 값은 그대로 두어 검사가
+    // 거른다.
     //
     // 사용 예:
     //   const RuntimeVirtualTextureValues values = texture.Values();

@@ -122,7 +122,8 @@ UE와 같다(47.1). 선언 subobject 컴포넌트의 범주를 Actor 속성에 �
 | 더하기 단추 | 이름 줄 오른쪽 "+ Add"다. 검색 칸과 범주별 컴포넌트 타입 목록을 연다. 고르면 고른 SceneComponent(없으면 루트) 아래에 만들고, 새 컴포넌트를 골라 이름 편집을 연다. 루트가 없으면 새 SceneComponent가 루트가 된다 |
 | 이름 바꾸기 | F2, 문맥 메뉴. 빈 이름이면 기본 이름으로 돌아간다. 선언 subobject는 바꿀 수 없다 |
 | 삭제 | Delete, 문맥 메뉴. 컴포넌트가 골라져 있으면 viewport의 Delete도 컴포넌트를 지운다(UE는 정규화한 대상을 지운다). 루트와 선언 subobject는 꺼진다. 자식은 지운 것의 부모에 다시 붙고 월드 변환을 지킨다 |
-| 복제·복사·잘라내기·붙여넣기 | 클립보드 형식이 Actor 복사(PA6)와 같아야 하므로 PA6와 함께 한다 |
+| 복제 | 클립보드를 쓰지 않는다. [62장](62-ComponentDuplicate.ko.md) |
+| 복사·잘라내기·붙여넣기 | 클립보드 형식이 Actor 복사(PA6)와 같아야 하므로 PA6와 함께 한다 |
 | 끌어 놓기 | 다른 컴포넌트에 부착, 부모에서 떼기(루트 아래로). 판정과 문구는 47.1이다. 새 루트로 만들기는 구조 명령이 없어 후속이다 |
 | 두 번 누르기 | viewport를 그 컴포넌트에 맞춘다 |
 
@@ -159,7 +160,7 @@ UE와 같다(47.1). 선언 subobject 컴포넌트의 범주를 Actor 속성에 �
 
 여럿이면 받는 글은 "the selected components"를 쓴다. Actor 행에 놓으면 루트에 놓은 것과 같다. 고른 것 가운데 조상이 함께 있으면 자식은 빼고 옮긴다. 월드 변환은 지킨다(UE `KeepWorldTransform`). 놓는 순간 다시 판정한다.
 11. **두 번 누르기.** 알림 `EditorWorldSource::RequestFrame(objects)`를 새로 둔다. 레벨 viewport 패널마다 이 알림을 받아 자기 화면을 그 대상에 맞춘다. 트리는 누른 행의 객체를 보낸다(UE도 누른 컴포넌트를 넘긴다). 편집기 선택을 쓰지 않으므로 잠긴 탭에서도 누른 것에 맞춘다. Actor 행은 Actor에 맞춘다. Outliner는 지금 선택을 보내는 `RequestFrameSelection`을 부른다.
-12. **키와 문맥 메뉴.** 트리에 초점이 있으면 셸 Generic 명령(Rename·Delete)을 먼저 받고, 받지 않은 키는 viewport로 넘긴다(37장 STD276). Inspector는 LevelEditor 모듈을 모르므로 셸 객체 `LevelViewportKeys`(EditorFramework, `PanelContext::levelKeys`)로 보내고 LevelEditor가 받는 쪽을 건다. 문맥 메뉴는 Rename·Delete와 Undo·Redo다. Undo·Redo의 글은 File 메뉴·Outliner와 같은 `UndoMenuText`·`RedoMenuText`다. 행이 아닌 빈 자리를 누르면 메뉴를 열지 않는다. 잠긴 탭에서도 편집할 수 있다. 그때 `ComponentEditTarget::selects`가 거짓이라 편집기 선택은 그대로이고 그 탭의 고름만 바뀐다. 잠긴 탭에서 고른 것을 지우면 남은 고름을 보이고, 남은 것이 없으면 Actor를 보인다.
+12. **키와 문맥 메뉴.** 트리에 초점이 있으면 셸 Generic 명령(Duplicate·Rename·Delete)을 먼저 받고, 받지 않은 키는 viewport로 넘긴다(37장 STD276). 고른 컴포넌트가 있으면 이 세 명령의 키는 꺼져 있어도 넘기지 않는다. 넘기면 잠긴 탭에서 편집기 선택(다른 Actor)을 복제하거나 지운다. Inspector는 LevelEditor 모듈을 모르므로 셸 객체 `LevelViewportKeys`(EditorFramework, `PanelContext::levelKeys`)로 보내고 LevelEditor가 받는 쪽을 건다. 문맥 메뉴는 Rename·Delete와 Undo·Redo다. Undo·Redo의 글은 File 메뉴·Outliner와 같은 `UndoMenuText`·`RedoMenuText`다. 행이 아닌 빈 자리를 누르면 메뉴를 열지 않는다. 잠긴 탭에서도 편집할 수 있다. 그때 `ComponentEditTarget::selects`가 거짓이라 편집기 선택은 그대로이고 그 탭의 고름만 바뀐다. 잠긴 탭에서 고른 것을 지우면 남은 고름을 보이고, 남은 것이 없으면 Actor를 보인다.
 13. **Tryout 중**에는 단추를 숨기고 이름·삭제·끌기를 끈다.
 
 ### 47.7 시험

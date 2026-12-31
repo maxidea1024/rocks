@@ -214,6 +214,8 @@ Result<void> ProjectsWindow::OpenWindow(ProjectsWindowMode mode) noexcept {
     }
 
     window_ = added.Value();
+    // 초점이 없어도 Escape로 닫는다(Docs/Design/UiToolkit 20.7절 창 키 대상).
+    window_->App().SetWindowKeyTarget(content.Value());
     mode_ = mode;
     closing_ = false;
     opened = true;

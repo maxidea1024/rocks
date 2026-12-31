@@ -26,6 +26,10 @@
 //   다시 적으면 또 늘린다, 실패하면 그 오류로 끝낸다)
 //   editmember=<번호>         EditAsset(MemberAsset(번호))(A2f4 거부 시험)
 //   ignoreedit=1              edit의 거부를 무시하고 성공한다(잘못된 임포터 대역)
+//   companion=<suffix>[:<타입>[:skip]],… 새 임포트에서 독립 에셋(CreateCompanion, Docs/Design/Font
+//   14.3절)을 만든다. skip이면 SkipExisting이다. TestAsset이면 value = 원본 합, hard = 주 출력
+//   companionalways=1         재임포트에서도 청한다(거부 시험)
+//   companionfirst=1          주 출력보다 먼저 청한다(거부 시험)
 // 옵션 TestImportOptions{scale, failAt}: failAt 1이면 원본을 읽은 뒤 Fail(InvalidSource,
 // InvalidArgument, 5), 2면 주 출력을 만든 뒤 Failure(Busy)(진단 없이), 3이면 모든 출력 뒤 Fail.
 // 역할 변형(roles px·nx)은 두 원본의 value를 더한다.
@@ -141,6 +145,14 @@ public:
         TypeId mainType = info_.outputType;
         if (FindLine(first, "mainType", option)) {
             mainType = TypeNamed(option);
+        }
+
+        lastCompanionError = ErrorCode::None;
+        lastSkippedCompanions = 0;
+        if (StringView early; FindLine(first, "companionfirst", early)) {
+            if (auto made = MakeCompanions(context, first, ObjectHandle{}, 0); !made) {
+                return made;
+            }
         }
 
         ObjectHandle main{};
@@ -329,6 +341,14 @@ public:
             }
         }
 
+        if (StringView always;
+            !context.IsReimport() || FindLine(first, "companionalways", always)) {
+            if (auto made = MakeCompanions(context, first, main, static_cast<int32>(total));
+                !made) {
+                return made;
+            }
+        }
+
         if (FindLine(first, "bulkForeign", option)) {
             auto bulk =
                 context.AddBulk(ObjectHandle{}, Array<uint8>(context.Registry().ObjectAllocator()));
@@ -387,8 +407,71 @@ public:
         return Result<void>::Success();
     }
 
+    // companion= 줄의 독립 에셋을 만든다.
+    Result<void> MakeCompanions(AssetImportContext& context, Span<const uint8> source,
+                                ObjectHandle main, int32 value) noexcept {
+        StringView option;
+        if (!FindLine(source, "companion", option)) {
+            return Result<void>::Success();
+        }
+
+        usize start = 0;
+        for (usize index = 0; index <= option.ByteCount(); ++index) {
+            if (index < option.ByteCount() && option.Data()[index] != ',') {
+                continue;
+            }
+
+            StringView rest = option.SliceBytes(start, index - start);
+            start = index + 1;
+            const auto next = [&rest]() noexcept {
+                usize colon = 0;
+                while (colon < rest.ByteCount() && rest.Data()[colon] != ':') {
+                    ++colon;
+                }
+
+                const StringView part = rest.SliceBytes(0, colon);
+                rest = colon < rest.ByteCount()
+                           ? rest.SliceBytes(colon + 1, rest.ByteCount() - colon - 1)
+                           : StringView();
+                return part;
+            };
+            const StringView suffix = next();
+            const TypeId type = TypeNamed(next());
+            const bool skip = next() == "skip";
+            auto made = context.CreateCompanion(suffix, type,
+                                                skip ? AssetImportCompanionName::SkipExisting
+                                                     : AssetImportCompanionName::Unique);
+            if (!made) {
+                lastCompanionError = made.Error();
+                return Result<void>::Failure(made.Error());
+            }
+
+            if (made.Value().IsNull()) {
+                ++lastSkippedCompanions;
+                continue;
+            }
+
+            if (type != IdOf<TestAsset>()) {
+                continue;
+            }
+
+            TestAsset* asset = Pointer<TestAsset>(context.Registry(), made.Value());
+            asset->value = value;
+            if (auto set = context.Registry().SetReference(context.Access(), made.Value(),
+                                                           asset->hard, main);
+                !set) {
+                return Result<void>::Failure(set.Error());
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
     AssetImporterInfo info_;
     uint32 calls = 0;
+    // 마지막 Import의 CreateCompanion 오류와, 이름이 차서 만들지 않은 수다.
+    ErrorCode lastCompanionError = ErrorCode::None;
+    uint32 lastSkippedCompanions = 0;
     // 마지막으로 성공한 Import가 재임포트였는지다.
     bool lastReimport = false;
     // 마지막 임포트가 받은 출력 가운데 전부터 있던 것과 새로 생긴 것의 수, 주 출력의 옛 bulk byte

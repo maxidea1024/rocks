@@ -3,13 +3,15 @@
 #include <Core/Optional.h>
 #include <UiCore/ColorRef.h>
 #include <UiCore/Styles/Typeface.h>
+#include <UiCore/UiAssetKey.h>
 
 namespace rocks::ui {
 
 // 리치 텍스트 run 스타일이다(Docs/Design/UiToolkit 27.3절). 바꾸는 항목만 값이 있다. typeface는
 // 굵기 쪽, italic은 기울임 — 합성은 ItalicTypeface로 한다. size는 96 DPI 포인트, letterSpacing은
 // 1/1000 em이다. skew는 가짜 기울임 양이다(FontStyle::skew — 49.2절 UO1b3). color는 글자색
-// (레이블 색 대신), highlight는 글자 뒤 바탕이다.
+// (레이블 색 대신), highlight는 글자 뒤 바탕이다. font는 글꼴 에셋의 키다(FontStyle::font — 0은
+// 호스트 기본 글꼴로 되돌린다).
 struct ROCKS_UIFRAMEWORK_API RichTextRunStyle {
     Optional<Typeface> typeface{};
     Optional<bool> italic{};
@@ -20,6 +22,7 @@ struct ROCKS_UIFRAMEWORK_API RichTextRunStyle {
     Optional<bool> underline{};
     Optional<bool> strikeThrough{};
     Optional<ColorRef> highlight{};
+    Optional<UiAssetKey> font{};
 
     // inner의 값 있는 항목으로 덮은 결과다(중첩은 바깥에서 안쪽으로 차례로 덮는다).
     RichTextRunStyle Overlaid(const RichTextRunStyle& inner) const noexcept;

@@ -400,6 +400,27 @@ TEST(CompositionPlayer_CollectHandles) {
     CHECK(handles.Size() == 1 && handles.Last() == second);
 }
 
+// 재생마다 시작할 때의 자료를 준다. 끝났거나 모르는 핸들이면 비어 있다.
+TEST(CompositionPlayer_FindSource) {
+    PlayerFixture fixture;
+    CHECK(!fixture.player.FindSource({}));
+    const MutableData data = fixture.Make("Body");
+    const AnimationCompositionHandle first = fixture.Play(data);
+    const AnimationCompositionHandle second = fixture.Play(fixture.Make("Face"));
+    REQUIRE(!first.IsNull() && !second.IsNull());
+    const auto source = fixture.player.FindSource(first);
+    REQUIRE(source);
+    CHECK(source->data.Get() == static_cast<const AnimationCompositionData*>(data.Get()) &&
+          source->binding.Get() == fixture.binding.Get());
+    const auto other = fixture.player.FindSource(second);
+    CHECK(other && other->data.Get() != source->data.Get());
+
+    REQUIRE(fixture.player.Stop(first, LinearBlend(0.25f)) && fixture.Frame(0.125));
+    CHECK(fixture.player.FindSource(first));
+    REQUIRE(fixture.Frame(0.25));
+    CHECK(!fixture.player.FindSource(first) && fixture.player.FindSource(second));
+}
+
 // 스스로 블렌드 아웃 중에 섹션을 옮기면 그 순간의 가중에서 다시 올라간다.
 TEST(CompositionPlayer_JumpWhileBlendingOut) {
     PlayerFixture fixture;

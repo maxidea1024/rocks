@@ -84,6 +84,7 @@ internal static partial class SelfTests
         suite.Add("Policy.RepositoryReflectionAnnotations", () => NoFailures(PolicyChecks.ReflectionAnnotations(options.Root)));
         suite.Add("Policy.RepositoryModuleGeneratedHeaderIncludes", () => NoFailures(PolicyChecks.ModuleGeneratedHeaderIncludes(options.Root)));
         ThirdPartyPolicyTests.Register(suite, options);
+        ThirdPartyNoticesTests.Register(suite);
         ThirdPartyKindTests.Register(suite);
         ThirdPartyStoreTests.Register(suite, options);
         ShaderToolPolicyTests.Register(suite, options);

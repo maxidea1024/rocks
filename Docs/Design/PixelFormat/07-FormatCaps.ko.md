@@ -23,6 +23,8 @@ UE 플래그 가운데 넣지 않는 것: `Texture1D`(Rocks 차원에 1D 없음,
 
 Metal 판정은 UE처럼 GPU family별 정적 표다(4.4절). Rocks Metal backend(SH5) 착수 때 Apple 형식 능력 표와 대조하여 정한다(**미확인**). D3D11은 D3D12와 같은 판정을 `CheckFormatSupport`로 한다.
 
+Metal의 블록 압축 3D 텍스처(`Texture3D`)는 Apple의 [Metal Feature Set Tables](https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf) "Compressed volume texture formats"를 따른다: Apple3 이상과 Mac2에서 BC(장치가 BC를 할 때)와 ASTC가 된다. ETC2·EAC는 안 된다(Metal 검증 계층이 만들기를 거절한다).
+
 ### 7.1 쿠킹 보장 샘플링 표(개정 7, 2026-11-26)
 
 에셋 세션(rocks-c8) 요청이다. 텍스처 압축 단계 TD12([AssetSystem 12.17절](../AssetSystem/12-Textures/12.17-CompressionStage.ko.md))는 고른 형식(대체 포함)이 프로필 `graphicsBackends`의 모든 backend에서 샘플링 보장인지 묻고, 아니면 다음 대체로, 마지막에는 backend의 보장 비압축 형식으로 내린다. 지금까지는 판정할 곳이 없었다. backend 형식 대응표와 능력 질의는 backend 모듈 Private이고 장치가 있어야 답하며(8.1절), Metal 표는 SH5 전까지 없다. 쿠커(Developer — AssetCooker·TextureTools)는 장치 없이 답을 얻어야 한다. 그래서 GraphicsTypes에 장치 없는 공개 표를 둔다.

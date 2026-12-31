@@ -8,13 +8,13 @@
 #include "BoneOffsetMath.h"
 #include "BoneTransformText.h"
 #include "SkeletonBonePose.h"
-#include "SkeletonSelection.h"
 #include "SkeletonState.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/NameText.h>
 #include <Localization/Loc.h>
+#include <SkeletonView/SkeletonSelection.h>
 
 namespace rocks::editor {
 

@@ -397,6 +397,36 @@ TEST(VoxelGroup_FlagsPickTheLayer) {
     CHECK(bench.Matches(none, every, none));
 }
 
+// 간접 메시만 바뀌어도 묶음 전체를 다시 만들고, 그리는 메시만 바뀌면 그대로다(53.14.7절).
+TEST(VoxelGroup_FollowsTheIndirectMesh) {
+    TrackerScene bench;
+    constexpr render::RenderMeshId Coarse{SlotHandle{5, 1}};
+    constexpr render::RenderMeshId OtherLod{SlotHandle{6, 1}};
+    REQUIRE(bench.ready && bench.meshes.Add(Coarse, bench.mesh) &&
+            bench.meshes.Add(OtherLod, bench.mesh) && bench.Fill() && bench.Track());
+    const Places none(bench.allocator);
+    Places every(bench.allocator);
+    every.AddEverySlot();
+    const RenderInstanceAdd values{GroupId(0), bench.Desc(Mat4d::Identity())};
+    const render::RenderInstanceIndirectMesh indirect{
+        GroupId(0), Coarse, values.desc.sectionMaterials, {}};
+    SceneChangeList changes;
+    changes.indirectMeshes = Span<const render::RenderInstanceIndirectMesh>(&indirect, 1);
+    REQUIRE(bench.Apply(changes) && bench.Track());
+    CHECK(bench.Matches(every, every, none));
+
+    render::RenderInstanceMeshUpdate update;
+    update.id = GroupId(0);
+    update.mesh = OtherLod;
+    update.sectionMaterials = values.desc.sectionMaterials;
+    update.flags = bench.scene.Flags(0);
+    changes = {};
+    changes.meshUpdates = Span<const render::RenderInstanceMeshUpdate>(&update, 1);
+    REQUIRE(bench.Apply(changes) && bench.Track());
+    CHECK(bench.scene.Mesh(0) == OtherLod && bench.scene.IndirectMesh(0) == Coarse);
+    CHECK(bench.Matches(every, none, none));
+}
+
 // GPU 행을 늦게 받은 묶음은 재질만 다시 만들게 표시한다. 넣지 않은 행은 아무것도 하지 않는다.
 TEST(VoxelGroup_MarksRowsStale) {
     TrackerScene bench;

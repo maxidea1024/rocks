@@ -41,7 +41,8 @@ struct PolyteCullInputs {
 
 // culling의 결과다. 만든 그래프에서만 쓴다. 배치는 Shared/PolyteCullLayout.h다.
 struct PolyteCullOutput {
-    // 카운터와 보이는 cluster 목록(raw)이다. 볼 인스턴스가 없으면 null이다.
+    // 카운터와 보이는 cluster 목록(raw)이다. 볼 인스턴스가 없으면 null이다. hasVoxels면 목록 뒤에
+    // 하드웨어로 그릴 voxel cluster의 번호가 이어진다.
     GraphBuffer state;
     GraphBuffer visible;
     // culling이 읽은 GPU Scene 항목, skin 자료, InstanceCustomData, view 표다. 래스터가 같은 것을
@@ -51,6 +52,8 @@ struct PolyteCullOutput {
     GraphBufferView instanceCustomData;
     GraphBufferView views;
     PolyteCullCapacity capacity;
+    // 고른 메시들에 voxel cluster가 있을 수 있다.
+    bool hasVoxels = false;
     // Post를 불러야 한다(가림을 보았다).
     bool needsPost = false;
 

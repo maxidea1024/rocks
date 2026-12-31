@@ -22,6 +22,7 @@
 #include <WorldIntegration/Components/AnimationGraphParameterValue.h>
 #include <WorldIntegration/Components/SkeletalMeshGraphRole.h>
 #include <WorldIntegration/Components/AnimationGraphShared.h>
+#include <WorldIntegration/Components/AnimationLayerState.h>
 
 #include "SkeletalMeshAnimationLayers.h"
 #include "SkeletalMeshAnimationSource.h"
@@ -139,6 +140,11 @@ public:
     bool IsLayerPending(Name path) const noexcept;
     // path에 마지막으로 고른 그래프다. 기본 그래프면 null이다.
     AssetId ChosenLayer(Name path) const noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // path에 고른 것이 어떻게 됐는지와 그 자리에서 도는 그래프다.
+    AnimationLayerState DebugLayer(Name path) const noexcept;
+#endif
 
     // 기억한 레이어를 로드한 뒤에 시작해야 하는지다. 이 그래프로 시작한 적이 있으면 기다리지
     // 않는다.
@@ -288,6 +294,9 @@ private:
     Result<AnimationLayerResult> PutLayer(const SharedPtr<const SkinnedMeshShared>& mesh, Name path,
                                           const SharedPtr<const AnimationGraphShared>& data,
                                           SharedPtr<const AnimationGraphBinding>& binding) noexcept;
+    // layer의 graph를 넣지 못한 까닭을 편집기에 남긴다.
+    void NoteRejected(const SkeletalMeshAnimationLayer& layer,
+                      const Result<AnimationLayerResult>& put) noexcept;
     // 경로가 다른 레이어를 지나는지다. 그 레이어에 따라 있을 수도 없을 수도 있다.
     bool PassesLayer(Name path) const noexcept;
     // path의 바깥 레이어 가운데 바뀌기를 기다리는 것이 있는지다.

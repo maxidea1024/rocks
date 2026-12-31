@@ -41,6 +41,12 @@ public sealed class RocksStrataTarget : TargetRules
         {
             Platforms = [NativePlatform.Windows, NativePlatform.MacOS],
             Configurations = [NativeConfiguration.Debug, NativeConfiguration.Development]
+        },
+        // AI agents reach the editor through this program (Docs/Design/EditorAgent/README.ko.md, plugin EditorAgent).
+        new("RocksAgent")
+        {
+            Platforms = [NativePlatform.Windows, NativePlatform.MacOS],
+            Configurations = [NativeConfiguration.Debug, NativeConfiguration.Development]
         }
     ];
 }

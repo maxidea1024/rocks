@@ -4,6 +4,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <EditorBackend/WorldEditing/ComponentTypes.h>
 #include <EditorFramework/Style/BasicShapes.h>
 #include <EditorFramework/Style/ClassIcons.h>
 #include <Localization/Loc.h>
@@ -41,7 +42,7 @@ Result<TypeLease> AcquireCatalogType(TypeRegistry& types, StringView name) noexc
         return Result<TypeLease>::Success(TypeLease{});
     }
 
-    if (lease && !ComponentCatalog::IsAddable(lease.Value())) {
+    if (lease && !IsAddableComponentType(lease.Value())) {
         return Result<TypeLease>::Success(TypeLease{});
     }
 
@@ -141,7 +142,7 @@ Result<void> AppendCatalogTypes(TypeRegistry& types, Array<ComponentCatalogEntry
             return Result<void>::Failure(lease.Error());
         }
 
-        if (!ComponentCatalog::IsAddable(lease.Value())) {
+        if (!IsAddableComponentType(lease.Value())) {
             continue;
         }
 
@@ -228,22 +229,6 @@ bool ContainsCatalogWords(StringView filter, Span<const StringView> texts) noexc
 }
 
 } // namespace
-
-bool ComponentCatalog::IsAddable(const TypeLease& lease) noexcept {
-    if (lease.Kind() != TypeKind::Class || !lease.IsA(ObjectTypeIdOf<Component>())) {
-        return false;
-    }
-
-    const TypeSchema& schema = lease.Schema();
-    if (HasFlag(schema.flags, TypeFlags::Abstract) ||
-        HasFlag(schema.flags, TypeFlags::Deprecated)) {
-        return false;
-    }
-
-    return schema.editor == nullptr ||
-           (!HasFlag(schema.editor->flags, TypeEditFlags::NotPlaceable) &&
-            !HasFlag(schema.editor->flags, TypeEditFlags::HiddenInPicker));
-}
 
 Result<void> ComponentCatalog::Collect(TypeRegistry& types,
                                        Array<ComponentCatalogEntry>& out) noexcept {

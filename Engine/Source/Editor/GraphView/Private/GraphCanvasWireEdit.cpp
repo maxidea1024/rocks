@@ -14,7 +14,7 @@
 namespace rocks::editor {
 
 bool GraphCanvas::WiresEditable() const noexcept {
-    return model_.Get() != nullptr && !model_->IsReadOnly();
+    return !IsReadOnly();
 }
 
 void GraphCanvas::InsertRerouteOn(const nodegraph::GraphEdge& edge, Vec2 graphPoint) noexcept {

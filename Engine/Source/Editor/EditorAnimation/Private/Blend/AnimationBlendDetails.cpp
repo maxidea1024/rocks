@@ -92,6 +92,10 @@ constexpr TextLiteral SingleFrameNoticeText =
 constexpr TextLiteral SingleFrameHelpText =
     Loc("AnimationBlendEditor.Details.SingleFrameHelp",
         "Turn off Single Frame in every sample to use analysis.");
+constexpr TextLiteral AxisCategoryText =
+    Loc("AnimationBlendEditor.Details.AxisSettings", "Axis Settings");
+constexpr TextLiteral AnalysisCategoryText =
+    Loc("AnimationBlendEditor.Details.Analysis", "Analysis");
 constexpr TextLiteral SamplesCategoryText =
     Loc("AnimationBlendEditor.Details.BlendSamples", "Blend Samples");
 constexpr TextLiteral SampleCountText = Loc("AnimationBlendEditor.Details.SampleCount",
@@ -246,6 +250,13 @@ Result<void> AnimationBlendDetails::Customize(InspectorLayoutBuilder& layout) no
     const StringView order[] = {AxisCategory, AnalysisCategory, SamplesCategory,
                                 InterpolationCategory, SmoothingCategory};
     auto done = layout.SortCategories(order);
+    // 필드를 숨기고 만든 줄만 두는 묶음이라 이름을 준다.
+    done = done ? layout.EditCategory(AxisCategory, InspectorCategoryPriority::TypeSpecific,
+                                      Text(AxisCategoryText))
+                : Move(done);
+    done = done ? layout.EditCategory(AnalysisCategory, InspectorCategoryPriority::TypeSpecific,
+                                      Text(AnalysisCategoryText))
+                : Move(done);
     done = done ? AddAxes(layout) : Move(done);
     done = done ? AddAnalysis(layout) : Move(done);
     done = done ? AddSamples(layout) : Move(done);

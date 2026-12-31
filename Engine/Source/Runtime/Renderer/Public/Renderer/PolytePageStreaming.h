@@ -198,6 +198,9 @@ public:
     // 그릴 수 있는 메시들의 계층 깊이 가운데 가장 큰 것이다(culling의 단계 수).
     uint32 MaxHierarchyDepth() const noexcept;
 
+    // 그릴 수 있는 메시 가운데 voxel cluster를 가진 것이 있다.
+    bool HasVoxels() const noexcept;
+
     // 위의 것을 모두 GPU에 올렸다.
     void MarkUploaded() noexcept;
 

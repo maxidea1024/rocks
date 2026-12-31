@@ -51,6 +51,12 @@ public:
     }
 
 #if ROCKS_WITH_EDITOR_DATA
+    // 복제하면 이 지형을 주인으로 가리키는 region도 모두 함께 복제한다(Docs/Design/Terrain 19.5절).
+    // terrainGuid가 같아도 다른 주인을 가리키는 region은 더하지 않는다.
+    Result<void> AppendDuplicateParts(Array<ObjectHandle>& out) const noexcept override;
+    // TerrainProxy의 것에 더해 edit layer의 GUID를 새로 짓는다.
+    Result<void> OnDuplicated(ActorDuplicateContext& context) noexcept override;
+
     // edit layer 하위 객체 목록이다(UE LandscapeEditLayers — 아래가 0번, 에디터 전용, 5.2절).
     // 조작은 TerrainTools TerrainEditLayerOps(TN2d)가 EditObjects로 한다.
     ROCKS_PROPERTY(EditorOnly)

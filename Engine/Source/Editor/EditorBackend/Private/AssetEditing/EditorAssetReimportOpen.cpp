@@ -51,6 +51,7 @@ void RestoreFailedReimport(TransactionHistory& history, uint64 transaction, Edit
 } // namespace
 
 Result<void> EditorAssetSession::ReimportOpen(StringView path, StringView newSource,
+                                              Span<const reflection_text::TextAssignment> options,
                                               AssetEditing& editing,
                                               AssetOperationReport& report) noexcept {
     report.Clear();
@@ -64,12 +65,14 @@ Result<void> EditorAssetSession::ReimportOpen(StringView path, StringView newSou
     }
 
     if (auto idle = editing.CheckIdle(); !idle) {
+        report.editInProgress = idle.Error() == ErrorCode::Busy;
         return idle;
     }
 
     // 문서가 모르는 끌기(InteractiveEdit)가 열려 있으면 기록할 수 없다 — 아무것도 열기 전에
     // 거부한다.
     if (auto entered = editing.History().CheckCommandEntry(); !entered) {
+        report.editInProgress = entered.Error() == ErrorCode::Busy;
         return entered;
     }
 
@@ -122,7 +125,7 @@ Result<void> EditorAssetSession::ReimportOpen(StringView path, StringView newSou
         scope.Value().Lock(), target.Value().Text(),
         replace ? Span<const AssetImportSourceInput>(replacement)
                 : Span<const AssetImportSourceInput>(),
-        {}, recorder, diagnostics, result, &report.warnings, &report.diagnostic, replace);
+        options, recorder, diagnostics, result, &report.warnings, &report.diagnostic, replace);
     if (done) {
         // 고친 패키지가 모두 적힌 뒤의 단계라 통지 한 번에 다 실린다(문서·미리보기가 다시 읽는다).
         step.Value()->Assign(rocks::Move(result.states));

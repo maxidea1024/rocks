@@ -106,7 +106,7 @@ Result<RootRef<ui::Widget>> MenuBorder(ObjectRegistry& objects, ui::WidgetTree& 
 }
 
 // size 상자에 item의 문구를 넣는다. 단추는 가운데, 체크 상자는 상자 옆 왼쪽에 맞춘다. 글꼴 서비스가
-// 없는 빌드(SandboxFonts::IsSupported가 거짓)는 비지 않은 글자를 그리지 못하므로 문구 없이 둔다.
+// 없는 실행(글꼴을 읽지 못했다)은 비지 않은 글자를 그리지 못하므로 문구 없이 둔다.
 Result<void> AddMenuCaption(ObjectRegistry& objects, ui::WidgetTree& tree, const MenuItem& item,
                             ObjectHandle size) noexcept {
     if (!tree.FindTextShaper(objects)) {

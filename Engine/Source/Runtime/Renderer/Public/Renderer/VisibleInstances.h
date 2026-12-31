@@ -21,6 +21,7 @@
 //                             });
 namespace rocks::render {
 
+class InstanceLodSelection;
 class RenderScene;
 
 // chunk의 모든 자리다.
@@ -70,8 +71,8 @@ struct ROCKS_RENDERER_API VisibleInstances {
 };
 
 // 그릴 장면 행과, 그 가운데 묶음 행에서 그릴 부분이다. instances가 null이면 묶음은 모든 인스턴스를
-// 그린다. 행 목록(Span·C 배열, Array는 View())에서 바로 만들 수 있다. 가리키는 목록은 이 값보다
-// 오래 살아야 한다.
+// 그린다. lods가 null이면 모든 인스턴스를 첫 LOD로 그린다(55.6절). 행 목록(Span·C 배열, Array는
+// View())에서 바로 만들 수 있다. 가리키는 목록은 이 값보다 오래 살아야 한다.
 struct DrawRows {
     DrawRows() noexcept = default;
 
@@ -80,12 +81,14 @@ struct DrawRows {
     DrawRows(const Rows& list) noexcept : rows(list) {
     }
 
-    DrawRows(Span<const uint32> list, const VisibleInstances* visible) noexcept
-        : rows(list), instances(visible) {
+    DrawRows(Span<const uint32> list, const VisibleInstances* visible,
+             const InstanceLodSelection* selection = nullptr) noexcept
+        : rows(list), instances(visible), lods(selection) {
     }
 
     Span<const uint32> rows;
     const VisibleInstances* instances = nullptr;
+    const InstanceLodSelection* lods = nullptr;
 };
 
 // row 하나가 갖는 후보 번호 수다: 묶음이면 instances가 그리는 인스턴스 수(점유한 자리 모두 —

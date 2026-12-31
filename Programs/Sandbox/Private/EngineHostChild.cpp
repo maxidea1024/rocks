@@ -1,6 +1,8 @@
 #include "EngineHostChild.h"
 
+#include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
+#include <Core/Text/StringBuilder.h>
 #include <Platform/File.h>
 
 #include <stdio.h>
@@ -95,6 +97,41 @@ ChildRun RunChild(Span<const platform::ProcessArgument> arguments, char* errorTe
     }
 
     return child;
+}
+
+const char* MainScreenGraphics() noexcept {
+    return IsWindows ? "d3d12" : IsMac ? "metal" : "vulkan";
+}
+
+platform::ProcessArgument MainScreenGraphicsArgument() noexcept {
+    constexpr StringView Argument = IsWindows ? "--graphics=d3d12"
+                                    : IsMac   ? "--graphics=metal"
+                                              : "--graphics=vulkan";
+    return {Argument.Data(), Argument.ByteCount()};
+}
+
+const char* ListedScreenGraphics(const char* listed) noexcept {
+    if (StringView(listed) == StringView("d3d12")) {
+        return MainScreenGraphics();
+    }
+
+    return IsWindows ? listed : nullptr;
+}
+
+ListedScreenRun ResolveListedScreenRun(const char* name, const char* graphics) noexcept {
+    constexpr StringView Prefix = "--graphics=";
+    ListedScreenRun run;
+    const StringView argument(graphics);
+    const char* const listed = graphics + Prefix.ByteCount();
+    const usize listedBytes = argument.ByteCount() - Prefix.ByteCount();
+    const char* const here = ListedScreenGraphics(listed);
+    run.isHere = here != nullptr;
+    const char* const backend = run.isHere ? here : listed;
+    FixedStringBuilder nameText{Span<char>(run.name)};
+    FixedStringBuilder graphicsText{Span<char>(run.graphics)};
+    (void)nameText.TryAppendFormat("{}{}", StringView(backend), StringView(name + listedBytes));
+    (void)graphicsText.TryAppendFormat("{}{}", Prefix, StringView(backend));
+    return run;
 }
 
 bool LoadPng(Allocator& allocator, const char* path, raster::DecodeResult& out) noexcept {

@@ -196,6 +196,26 @@ TEST(ShellAssetEditing_GraphEditing) {
     CHECK(after.Start());
 }
 
+// 셸이 사는 동안 세션이 그 편집 기반으로 열린 채 재임포트한다(Docs/Design/Font 14.6절 4).
+TEST(ShellAssetEditing_OffersReimportEditing) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SessionScene scene(env, "shell-asset-reimport-project", "shell-asset-reimport-engine");
+    REQUIRE(scene.Prepare(env, nullptr) && scene.Open(env));
+    EditorLevelSessionConfig levelConfig;
+    levelConfig.assets = &scene.session;
+    levelConfig.types = &env.types;
+    EditorLevelSession levels(env.allocator, levelConfig);
+    {
+        ShellAssetEditing editing(env.allocator, scene.session, levels);
+        CHECK(scene.session.ReimportEditing() == nullptr);
+        REQUIRE(editing.Start());
+        CHECK(scene.session.ReimportEditing() != nullptr);
+    }
+
+    CHECK(scene.session.ReimportEditing() == nullptr);
+}
+
 } // namespace shell_asset_editing_tests_file
 
 #endif

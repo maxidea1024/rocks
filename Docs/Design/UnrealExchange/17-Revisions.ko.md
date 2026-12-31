@@ -110,4 +110,5 @@
 - 개정 110(2026-12-30): Control Rig의 재임포트 알림과 보고(CTR13g)를 넣었다. 결과와 그래프의 해시, 노드의 수를 태그에 적는다. 재임포트로 결과가 바뀌거나 고친 그래프가 지워지면 알리고, 다시 임포트한 rig를 쓰는 rig를 컴파일해 보고 깨진 것을 알린다(28.5절). 명령의 끝에 머티리얼과 Control Rig의 결과를 모아 적는다(10.2절). 임포터의 경고 줄에 어느 에셋인지 적는다(10.5절).
 - 개정 111(2026-12-30): UE가 돌린 자세와 견주는 Control Rig golden과, UE가 낸 값과 견주는 애니메이션 속성 golden을 넣었다(12.3절). 시험의 노드 목록을 UE 헤더에서 뽑은 것에서 UE가 등록한 것으로 바꿨다. 빠져 있던 RBF 노드 10개를 옮긴다(28.10절). 견줘서 알게 된 차이를 적었다(28.13절). 저장하지 않은 rig의 종류도 맞게 내보내고, 임시 패키지를 가리키는 의존은 진단하지 않는다.
 - 개정 112(2026-12-30): 머티리얼과 인스턴스의 `NaniteOverrideMaterial`을 `virtualizedGeometryOverride`로 옮긴다(8.7절 7번과 14번 UX4b2 6, Polyte 12장). 머티리얼은 UE처럼 `bEnableOverride`를 보지 않는다. `Flatten`의 멤버 행에 `Reference`와 `Ignore`를 쓸 수 있다(10.6절). 두 임포터의 버전 4.
-- 개정 113(2026-12-30): UE RenderTrace 플러그인의 `MaterialExpressionPhysicalMaterialOutput`을 옮긴다(8.7절 15번 — `Inputs`는 원소가 핀을 만드는 배열). 머티리얼 설정 `RenderTracePhysicalMaterialOutputs`는 노드의 사본이라 `Ignore`다(19.3절 2번). 시험 `UnrealExchange_RenderTraceMaterial*`.
+- 개정 113(2026-12-30): 물리 재질 마스크의 시험 목록에 층이나 UDIM 블록이 둘 이상인 그림의 거부를 더했다(19.7절). 동작은 그대로다.
+- 개정 114(2026-12-31): UE RenderTrace 플러그인의 `MaterialExpressionPhysicalMaterialOutput`을 옮긴다(8.7절 15번 — `Inputs`는 원소가 핀을 만드는 배열). 머티리얼 설정 `RenderTracePhysicalMaterialOutputs`는 노드의 사본이라 `Ignore`다(19.3절 2번). 시험 `UnrealExchange_RenderTraceMaterial*`.

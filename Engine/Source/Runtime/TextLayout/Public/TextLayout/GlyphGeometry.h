@@ -1,18 +1,17 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
-#include <Core/Containers/Span.h>
 #include <Core/Result.h>
 
-// 글리프 전처리 geometry와 거리장 요청 형식이다(Docs/Design/Font 6.5·6.8절 FT2e — UE
+// 글리프 geometry와 거리장 요청 형식이다(Docs/Design/Font 6.5·6.8절 FT2e — UE
 // FPreprocessedFontGeometry·FSlateSdfGenerator). geometry는 face 없이 거리장을 만들 수 있게 윤곽을
-// 정수로 담는다. 형식과 버전은 TextLayout이 소유한다.
+// 담는다. 실행 중에만 쓰고 저장하지 않는다(14.8절).
 //
 // 사용 예:
 //   text::GlyphGeometry geometry(allocator);
 //   face->ExtractGeometry(glyph, geometry);
-//   Array<uint8> bytes(allocator);
-//   text::WriteGlyphGeometry(geometry, bytes);
+//   text::ResolveGlyphGeometry(geometry);  // TextLayout/GlyphGeometryResolve.h
+//   backend.GenerateDistanceField(geometry, request, bitmap);
 namespace rocks::text {
 
 // 글자 래스터 방식이다(UE EFontRasterizationMode — 6.5절 표).
@@ -30,13 +29,10 @@ enum class GeometryEdgeKind : uint8 {
     Cubic = 3,
 };
 
-// 직렬화 형식 버전이다. 바꾸면 쿠킹 산출물을 다시 만든다.
-inline constexpr uint32 GlyphGeometryFormatVersion = 1;
-
-// 좌표는 글꼴 단위 정수다(FreeType FT_Outline_Decompose가 생략된 on-curve 중점도 정수로 계산한다).
+// 글꼴 단위의 점이다. face에서 뽑은 점은 정수이고, 교차를 푼 윤곽의 교점은 정수가 아니다.
 struct GeometryPoint {
-    int32 x = 0;
-    int32 y = 0;
+    float x = 0.0f;
+    float y = 0.0f;
 
     friend constexpr bool operator==(const GeometryPoint&, const GeometryPoint&) noexcept = default;
 };
@@ -64,16 +60,6 @@ struct GlyphGeometry {
     Array<GeometryEdgeKind> edgeKinds;
     Array<GeometryPoint> points;
 };
-
-// geometry를 out 뒤에 쓴다(버전·unitsPerEm·윤곽·edge·점, little-endian). 할당 실패는
-// OutOfMemory다.
-ROCKS_TEXTLAYOUT_API Result<void> WriteGlyphGeometry(const GlyphGeometry& geometry,
-                                                     Array<uint8>& out) noexcept;
-
-// bytes를 읽어 out에 쓴다. 버전이 다르면 Unsupported(다시 만든다), 잘렸거나 모순(edge 종류·점 수·
-// 윤곽 끝)이면 InvalidArgument다.
-ROCKS_TEXTLAYOUT_API Result<void> ReadGlyphGeometry(Span<const uint8> bytes,
-                                                    GlyphGeometry& out) noexcept;
 
 // 거리장 생성 요청이다(UE FSlateSdfGenerator::FRequestDescriptor).
 struct DistanceFieldRequest {

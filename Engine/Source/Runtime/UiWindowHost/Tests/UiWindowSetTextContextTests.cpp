@@ -1068,19 +1068,20 @@ TEST(UiWindowHost_ModalFramePumpsDistanceFields) {
     auto modalLabel = SharedPtr<TextLabel>::TryMake(allocator, allocator);
     auto native = UniquePtr<FakeTextWindow>::TryMake(allocator, allocator);
     REQUIRE(shaper && ownerContent && modalLabel && native);
-    REQUIRE(modalLabel.Value()->BindText(Invariant("Field"), shaper.Value(),
-                                         FontStyle{.size = DistanceFieldLabelSize}));
     auto owner = windows.Add(UniquePtr<platform::Window>(Move(native.Value())),
                              ownerContent.Value(), Invariant("Owner"));
     REQUIRE(owner);
     REQUIRE(windows.Step());
+    // 레이블은 문구를 묶을 때 거리장 작업을 남긴다. 바깥 Step이 그 Task를 띄우지 않게 Step 뒤에
+    // 묶는다.
+    REQUIRE(modalLabel.Value()->BindText(Invariant("Field"), shaper.Value(),
+                                         FontStyle{.size = DistanceFieldLabelSize}));
     auto opened = windows.AddModalWindow({.title = Invariant("Modal"), .size = {160, 100}},
                                          modalLabel.Value(), *owner.Value());
     REQUIRE(opened);
 
-    // 첫 모달 프레임이 자리표시로 그리고 작업을 남긴다. 다음 프레임이 Task를 띄운다.
-    REQUIRE(windows.PumpModalFrame());
-    CHECK(font.PendingDistanceFieldCount() > 0);
+    // 첫 모달 프레임이 Task를 띄우고 자리표시로 그린다. 반영은 다음 프레임의 Pump만 하므로 Task가
+    // 벌써 끝났어도 남은 작업으로 센다.
     REQUIRE(windows.PumpModalFrame());
     CHECK(font.PendingDistanceFieldCount() > 0);
     REQUIRE(font.WaitDistanceFieldTask());

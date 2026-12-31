@@ -1,8 +1,6 @@
 #include <UiSampleContent/UiSampleContentCommandlet.h>
 
 #include <AssetCommandlets/AssetCommandletSupport.h>
-#include <AssetDatabase/AssetImporter.h>
-#include <AssetDatabase/AssetService.h>
 #include <Core/AtomicFileWrite.h>
 #include <InputActions/InputAction.generated.h>
 #include <InputActions/InputContext.generated.h>
@@ -120,22 +118,7 @@ Result<int32> WriteIconImage(SampleContentWriter& writer,
         return Result<int32>::Failure(named.Error());
     }
 
-    const AssetImportSourceInput sources[] = {{DefaultImportSourceRole, source.View()}};
-    AssetImportResult result(allocator);
-    AssetDiagnostic diagnostic;
-    auto imported = session.service->Import(
-        session.lock, image.path, sources, SandboxIconImporter, SandboxIconTextureSettings,
-        session.diagnostics, result, &session.warnings, &diagnostic, AssetImportIds{image.id, {}});
-    if (auto warned = writer.FlushWarnings(); !warned) {
-        return warned;
-    }
-
-    if (!imported) {
-        return WriteFailure(output, allocator, UiSampleContentName, image.path, session.diagnostics,
-                            diagnostic, imported.Error());
-    }
-
-    return Result<int32>::Success(0);
+    return writer.ImportFile(asset, source.View(), SandboxIconImporter, SandboxIconTextureSettings);
 }
 
 // HUD 짓기 함수를 표의 data로 넘기는 칸이다.

@@ -20,8 +20,8 @@ namespace sandbox {
 // 속력은 아래 가운데의 알약이다. 링을 지날 때의 판정은 글자만 띄운다. 코스를 마치면 띠가 가운데로
 // 내려와 결과 카드가 된다. 투어가 링 코스를 지날 때만 보인다.
 //
-// 엔진 글꼴 에셋이 아직 없으므로 글자는 그림 한 장(T_CourseHud — make_hud_letters.py)의 조각이다:
-// Release에서도 보인다.
+// 글자는 그림 한 장(T_CourseHud — make_hud_letters.py)의 조각이다. 글꼴을 읽지 않은 실행에서도
+// 보인다.
 //
 // 호스트가 게임 viewport UI를 걸었을 때(GameViewportUiSubsystem::Viewport)만 그 전체 화면 층에
 // 붙는다. 없으면 아무것도 하지 않는다.

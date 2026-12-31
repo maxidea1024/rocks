@@ -109,18 +109,10 @@ ProcessWatch::ProcessWatch(uint32 processId) noexcept : processId_(processId) {
 ProcessWatch::~ProcessWatch() noexcept = default;
 
 bool ProcessWatch::WaitGone(uint32 milliseconds) noexcept {
-    // POSIX PID는 순서대로 다시 쓰이므로 짧은 시험 시간 안의 재사용은 드물다.
-    for (uint32 waited = 0;; waited += 20) {
-        if (!platform::IsProcessRunning(processId_)) {
-            return true;
-        }
-
-        if (waited >= milliseconds) {
-            return false;
-        }
-
-        platform::SleepFor(20);
-    }
+    // 끝났지만 회수되지 않은(zombie) 프로세스도 끝난 것이다. 분리 자식은 부모인 시험이 회수하지
+    // 않아 zombie로 남으므로 IsProcessRunning으로는 끝을 볼 수 없다. POSIX PID는 순서대로 다시
+    // 쓰이므로 짧은 시험 시간 안의 재사용은 드물다.
+    return platform::WaitForProcessExit(processId_, milliseconds) == platform::WaitResult::Signaled;
 }
 
 bool MakeHardLink(const char* existing, const char* link) noexcept {

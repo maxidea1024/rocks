@@ -61,13 +61,13 @@ Polyte 표면은 화면에 맞춰 고른 cluster로 그리고, 광선은 대체 
 
 - 어긋남은 view마다 한 번만 구한다. compute pass `RayShadowSurfaceErrorCompute`가 R16Float 한 장(cm, view 사각형의 크기)에 적고, 광원마다의 추적 pass는 이 텍셀 하나만 읽는다. 광원이 여럿이어도 visibility buffer와 보이는 목록을 다시 읽지 않는다.
 - cluster의 오차는 page의 cluster 머리에 있는 자기 오차다(`PolyteClusterErrorWord`). 고를 때 쓴 값과 같다. visibility buffer의 값에서 보이는 목록을 거쳐 찾는다. 화면 크기, `maxPixelsPerEdge`, 직교 view, 아직 오지 않은 고운 page가 모두 이 값에 이미 들어 있으므로 식에 따로 넣지 않는다.
-- 대체 메시의 오차는 쿠킹이 적는 `MeshPolyte::fallbackError`(cm, 줄이지 않았으면 0)다. `RenderMeshPolyteDesc`와 GPU 메시 표로 옮겨 이 pass가 읽는다. 원래 메시를 그대로 그린 cluster도 이만큼은 어긋난다. 둘 다 0이면 고정 거리를 쓴다.
+- 대체 메시의 오차는 쿠킹이 적는 `MeshPolyte::fallbackError`(cm, 줄이지 않았으면 0)다. `RenderMeshPolyteDesc::fallbackError`를 거쳐 GPU 메시 표(`PolyteMeshes`)의 셋째 칸에 float의 bit로 두고 이 pass가 읽는다. 원래 메시를 그대로 그린 cluster도 이만큼은 어긋난다. 둘 다 0이면 고정 거리를 쓴다.
 - 뒷면까지의 거리는 비스듬한 빛에서 길어지므로 N·L로 나눈다.
 - 배율, N·L의 하한, 상한은 후보다. 구현한 뒤 재서 확정한다. 배율은 CVar `render.ray_shadows.polyte_error_scale`(기본 2)이고 0이면 이 처리를 끈다. 상한은 `render.ray_shadows.polyte_error_max_distance`(기본 100 cm)다. `.self_intersection_distance`가 상한보다 크면 그 값을 쓴다.
 - 다음은 `.self_intersection_distance`를 그대로 쓴다.
   - 법선이 광선을 등진 표본과 `Hair` 픽셀. 광선이 물체를 뚫고 나가므로, 거리를 늘리면 얇은 물체가 자기 그림자와 투과의 두께를 잃는다.
   - Polyte로 그리지 않은 픽셀. visibility buffer가 비었거나 장면 깊이가 그보다 가까운 픽셀이고, pass가 0을 적는다. 어긋남이 0이면 식이 그대로 고정 거리가 된다. 이 구분은 코드로만 확인했고 아직 돌려 보지 않았다.
-  - Polyte를 그리지 않은 view와 Polyte를 쓸 수 없는 장치. pass를 돌리지 않고 값이 0인 1 × 1 R16Float를 묶는다. 추적 셰이더는 텍스처의 크기로 좌표를 자른다.
+  - Polyte를 그리지 않은 view와 Polyte를 쓸 수 없는 장치. pass를 돌리지 않고 추적 셰이더에 배율 0을 넘긴다. 셰이더는 배율이 0이면 어긋남 텍스처를 읽지 않으므로 그 자리에는 아무 텍스처나 묶는다. `.self_intersection_distance`가 0이거나 `.two_sided`가 거짓일 때도 같다.
 - visibility buffer와 어긋남 텍스처는 view 사각형의 크기다. 장면 깊이의 좌표가 아니라 view 안의 픽셀 좌표로 읽는다.
 - 광선의 수는 늘지 않는다. `.self_intersection_distance`가 0이면 나누지 않은 광선 하나를 쏘고, 이 절의 처리도 하지 않는다. `.two_sided`가 거짓이면 뒤의 광선도 뒷면을 지나치므로 결과가 달라지지 않는다.
 

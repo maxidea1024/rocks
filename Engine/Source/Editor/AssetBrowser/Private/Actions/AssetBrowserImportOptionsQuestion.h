@@ -27,6 +27,10 @@ struct AssetBrowserImportOptionsQuestion {
     bool canSequence = false;
     // 처음에 시퀀스로 가져오는지다.
     bool sequence = false;
+    // 같은 임포터의 나머지 파일에도 같은 답을 쓸지 묻는지와(뒤에 그런 파일이 있고 임포터가 이름을
+    // 줬다 — AssetImportOptionPreview::applyToAllLabel) 그 확인란의 처음 값이다.
+    bool canApplyToAll = false;
+    bool applyToAll = false;
 };
 
 } // namespace rocks::editor

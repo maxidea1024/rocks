@@ -13,7 +13,9 @@
 #include <RenderBase/RenderLane.h>
 #include <RenderBase/TerrainTargetDrawing.h>
 #include <RenderData/RendererFramePacket.h>
+#include <RenderData/RenderIdleMovableReport.h>
 #include <RenderData/RenderPolyteReport.h>
+#include <RenderData/RenderVirtualTextureTileSettings.h>
 #include <World/Materials/SceneMaterialRef.h>
 #include <WorldIntegration/Materials/RuntimeMaterialRenderCache.h>
 #include <WorldIntegration/Rendering/MissingMips.h>
@@ -197,6 +199,10 @@ public:
     // 않는다(Docs/Design/Polyte 8.1.1절). 렌더러가 앞 packet들을 적용하며 적은 답이다. 아직 답이
     // 없으면 그린다고 본다.
     render::RenderPolyteUse PolyteUseOf(const RenderSceneSubsystem& world) const noexcept;
+    // 렌더러가 world의 장면에서 마지막으로 센, 움직이지 않는 Movable 메시다(Docs/Design/Renderer
+    // 43.5h절). 아직 세지 않았으면 isCounted가 거짓이다. 물체는 그 뒤에 없어졌을 수 있으므로
+    // RenderSceneSubsystem::FindComponent로 찾는다.
+    render::RenderIdleMovableList IdleMovablesOf(const RenderSceneSubsystem& world) const noexcept;
 
     // --- 전역 id(월드 프리미티브가 쓴다 — 사용자 수) ---
     // 렌더 자원이 에셋을 manager에서 읽는가다. World가 다른 manager를 쓰면(에디터의 Tryout은
@@ -392,6 +398,30 @@ public:
 
     bool UsesHighQualityLightmaps() const noexcept {
         return highQualityLightmaps_;
+    }
+
+    // 렌더러가 런타임 가상 텍스처의 타일 수를 정하는 설정이다. 페이지에 그리는 텍스처의 크기를 이
+    // 값으로 구하므로(Docs/Design/TextureStreaming 5.10.6절) 렌더러에 주는 것과 같아야 한다.
+    // 호스트가 프레임마다 BuildFrame 전에 준다. 주지 않으면 기본 설정으로 본다.
+    //
+    // 사용 예(호스트의 프레임마다):
+    //   packet.system = render::RendererSystemSettingsFromCVars();
+    //   connection.SetVirtualTextureTileSettings(packet.system.virtualTexture.TileSettings());
+    void SetVirtualTextureTileSettings(
+        const render::RenderVirtualTextureTileSettings& settings) noexcept {
+        if (!(virtualTextureTiles_ == settings)) {
+            virtualTextureTiles_ = settings;
+            ++virtualTextureTilesRevision_;
+        }
+    }
+
+    const render::RenderVirtualTextureTileSettings& VirtualTextureTileSettings() const noexcept {
+        return virtualTextureTiles_;
+    }
+
+    // 설정이 달라질 때마다 바뀐다.
+    uint64 VirtualTextureTileSettingsRevision() const noexcept {
+        return virtualTextureTilesRevision_;
     }
 
     // --- 삽입 텍스처(지형 heightmap·weightmap — Renderer 45.2.1절 TNR1, 에셋이 아니다) ---
@@ -923,14 +953,18 @@ private:
     Array<render::RenderSceneId> removedScenes_;
     // 렌더 lane이 World마다 답을 적는 자리다. 보낸 packet이 가리키므로 연결이 사라질 때 놓고,
     // 떠난 World의 자리(world가 null)는 다음 World가 쓴다.
-    struct PolyteReportSlot {
-        const RenderSceneSubsystem* world = nullptr;
-        UniquePtr<render::RenderPolyteReport> report;
+    struct WorldReports {
+        render::RenderPolyteReport polyte;
+        render::RenderIdleMovableReport idleMovables;
     };
-    Result<void> AttachPolyteReport(const RenderSceneSubsystem& world) noexcept;
-    void DetachPolyteReport(const RenderSceneSubsystem& world) noexcept;
-    const PolyteReportSlot* FindPolyteReport(const RenderSceneSubsystem& world) const noexcept;
-    Array<PolyteReportSlot> polyteReports_;
+    struct WorldReportSlot {
+        const RenderSceneSubsystem* world = nullptr;
+        UniquePtr<WorldReports> reports;
+    };
+    Result<void> AttachReports(const RenderSceneSubsystem& world) noexcept;
+    void DetachReports(const RenderSceneSubsystem& world) noexcept;
+    WorldReports* FindReports(const RenderSceneSubsystem& world) const noexcept;
+    Array<WorldReportSlot> worldReports_;
     // PublishRefreshed가 다시 쓰는 목록이다.
     RenderResourceSwap swap_;
     // NoteSettledTextures가 마지막으로 본 RenderSceneResources::SettledTextureRevision이다.
@@ -957,6 +991,8 @@ private:
     uint64 contentEpochInFlight_ = 0;
     bool contentEpochCarried_ = false;
     bool highQualityLightmaps_ = true;
+    render::RenderVirtualTextureTileSettings virtualTextureTiles_;
+    uint64 virtualTextureTilesRevision_ = 0;
     bool staticLighting_ = true;
     uint32 notReadyFrames_ = 0;
     bool notReadyReported_ = false;

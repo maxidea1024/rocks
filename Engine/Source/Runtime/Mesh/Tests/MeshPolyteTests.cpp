@@ -64,6 +64,35 @@ TEST(MeshPolyte_ValidationViolations) {
         {[](MeshPolyte& polyte) noexcept { polyte.rootPageCount = 4; }, MeshNoIndex},
         {[](MeshPolyte& polyte) noexcept { polyte.hierarchyDepth = 2; }, MeshNoIndex},
         {[](MeshPolyte& polyte) noexcept { polyte.clusterCount = 2; }, MeshNoIndex},
+        {[](MeshPolyte& polyte) noexcept { polyte.fallbackError = -1.0f; }, MeshNoIndex},
+        {[](MeshPolyte& polyte) noexcept {
+             polyte.fallbackError = platform::PlatformMath::QuietNaN<float>();
+         },
+         MeshNoIndex},
+        // voxel의 수는 cluster ≤ brick ≤ voxel이고, voxel cluster가 없으면 모두 0이다.
+        {[](MeshPolyte& polyte) noexcept {
+             polyte.voxelClusterCount = 10;
+             polyte.brickCount = 10;
+             polyte.voxelCount = 10;
+         },
+         MeshNoIndex},
+        {[](MeshPolyte& polyte) noexcept {
+             polyte.voxelClusterCount = 2;
+             polyte.brickCount = 1;
+             polyte.voxelCount = 2;
+         },
+         MeshNoIndex},
+        {[](MeshPolyte& polyte) noexcept {
+             polyte.voxelClusterCount = 1;
+             polyte.brickCount = 2;
+             polyte.voxelCount = 1;
+         },
+         MeshNoIndex},
+        {[](MeshPolyte& polyte) noexcept {
+             polyte.brickCount = 1;
+             polyte.voxelCount = 1;
+         },
+         MeshNoIndex},
         // 표의 크기가 수와 다르다.
         {[](MeshPolyte& polyte) noexcept { polyte.partCount = 4; }, MeshNoIndex},
         {[](MeshPolyte& polyte) noexcept { polyte.tables = BulkDataRef{}; }, MeshNoIndex},
@@ -101,6 +130,11 @@ TEST(MeshPolyte_ValidationViolations) {
 
     MeshPolyte polyte(allocator);
     REQUIRE(MakePolyte(polyte));
+    CHECK(!polyte.HasVoxels());
+    polyte.voxelClusterCount = 9;
+    polyte.brickCount = 9;
+    polyte.voxelCount = 9;
+    CHECK(polyte.HasVoxels() && ValidateMeshPolyte(polyte, Sections, 0));
     polyte.Reset();
     CHECK(!polyte.IsPresent() && polyte.tables.IsEmpty() && polyte.clusterCount == 0);
     CHECK(polyte.uvDensities.IsEmpty());

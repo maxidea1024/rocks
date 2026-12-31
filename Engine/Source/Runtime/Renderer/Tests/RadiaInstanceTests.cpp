@@ -49,7 +49,7 @@ bool HasSameCards(RadiaBench& left, uint32 leftIndex, RadiaBench& right,
                   uint32 rightIndex) noexcept {
     const RadiaMeshCards& a = left.radia.MeshCards(leftIndex);
     const RadiaMeshCards& b = right.radia.MeshCards(rightIndex);
-    if (a.meshIndex != b.meshIndex || a.mirrored != b.mirrored || a.cardCount != b.cardCount ||
+    if (a.cardSerial != b.cardSerial || a.mirrored != b.mirrored || a.cardCount != b.cardCount ||
         a.emissive != b.emissive || !AreNear(a.origin, b.origin, 1.0e-3) ||
         !AreNear(a.scale, b.scale, 1.0e-4)) {
         return false;

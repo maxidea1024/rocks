@@ -220,6 +220,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrefabAsset::recordTags",
+      "id": "276aff66960540bcab0576b876ce1c34",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrefabAsset::softReferences",
       "id": "62beb29d02a148eca185beb288b12780",
       "aliases": [],
@@ -563,6 +570,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrefabRecordTag::key",
+      "id": "457eab974eef40df82a1e9961a3ebc9e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabRecordTag::value",
+      "id": "a8a7c88990324816b9c790a4942d3e50",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrefabTypeVersion::type",
       "id": "bb51ff6ea9cb46b7803b8b597f5c100a",
       "aliases": [],
@@ -712,6 +733,13 @@
       "kind": "type",
       "name": "rocks::PrefabPlacement",
       "id": "2767c09177524a1699a32aa4a5d0517d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PrefabRecordTag",
+      "id": "1c8895a945a6461dad26b85e83f7c6df",
       "aliases": [],
       "retired": false
     },

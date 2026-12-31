@@ -48,6 +48,9 @@ constexpr StringView ToolSkippedFolders[] = {"Tests", "Extras", "ThirdParty"};
 constexpr StringView ToolProgramsFolder = "Programs";
 constexpr StringView ToolSkippedModuleSuffixes[] = {"Tests", "TestFixtures"};
 constexpr StringView ToolSkippedProgramSuffixes[] = {"Bench"};
+// 이름으로는 가릴 수 없는 엔진의 부하 시험 모듈이다(저장소 기준 경로 — 시험과 벤치만 링크해
+// text-sync 호스트가 싣지 않는다). 프로젝트의 같은 이름 모듈은 경로가 달라 걸리지 않는다.
+constexpr StringView ToolSkippedEngineModules[] = {"Engine/Source/Developer/NetLoad"};
 
 // 오늘 날짜를 `YYYY-MM-DD`로 쓸 때 월·일의 십의 자리와 조립 버퍼 크기다.
 constexpr int32 ToolDecimalRadix = 10;
@@ -120,7 +123,13 @@ bool ToolIsSkippedFolder(StringView name) noexcept {
     return false;
 }
 
-bool ToolIsSkippedModule(StringView name, bool programs) noexcept {
+bool ToolIsSkippedModule(StringView relative, StringView name, bool programs) noexcept {
+    for (const StringView skipped : ToolSkippedEngineModules) {
+        if (relative == skipped) {
+            return true;
+        }
+    }
+
     for (const StringView suffix : ToolSkippedModuleSuffixes) {
         if (name.EndsWith(suffix, StringComparison::CaseSensitive)) {
             return true;
@@ -762,7 +771,7 @@ Result<void> TextToolCommand::Walk(StringView relative, bool programs, usize dom
     }
 
     if (module) {
-        if (ToolIsSkippedModule(name, programs)) {
+        if (ToolIsSkippedModule(relative, name, programs)) {
             return Result<void>::Success();
         }
 

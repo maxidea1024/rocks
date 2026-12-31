@@ -5,6 +5,7 @@
 #include "AnimationGraphPreviewTree.h"
 
 #include "../../EditorAnimationLog.h"
+#include "AnimationGraphPreviewLayers.h"
 
 #include <AnimationGraph/AnimationGraph.generated.h>
 #include <AnimationGraph/AnimationGraph.h>
@@ -13,6 +14,7 @@
 #include <AnimationGraphTools/AnimationDocumentNodeRegistry.h>
 #include <AnimationGraphTools/AnimationGraphNames.h>
 #include <AssetDatabase/EditorPackageSet.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -26,10 +28,6 @@ namespace rocks::editor {
 
 namespace animation_graph_preview_tree {
 
-bool HasPin(const AnimationGraphCallNode& call, Name parameter) noexcept {
-    return call.pins.Contains(parameter);
-}
-
 bool IsSameParameter(const AnimationGraphPreviewParameter& left,
                      const AnimationGraphPreviewParameter& right) noexcept {
     return left.name == right.name && left.type == right.type && left.isPin == right.isPin &&
@@ -40,8 +38,10 @@ bool IsSameGroup(const AnimationGraphPreviewGroup& left,
                  const AnimationGraphPreviewGroup& right) noexcept {
     if (left.scope != right.scope || left.parent != right.parent ||
         left.isReadable != right.isReadable || left.isShown != right.isShown ||
-        left.label.View() != right.label.View() ||
-        left.parameters.Size() != right.parameters.Size()) {
+        left.label.View() != right.label.View() || !(left.place == right.place) ||
+        !(left.graph == right.graph) || !(left.defaultGraph == right.defaultGraph) ||
+        left.isLayer != right.isLayer || left.isRecursive != right.isRecursive ||
+        !(left.pins == right.pins) || left.parameters.Size() != right.parameters.Size()) {
         return false;
     }
 
@@ -71,7 +71,7 @@ AnimationGraphPreviewTree::~AnimationGraphPreviewTree() noexcept = default;
 
 Result<void> AnimationGraphPreviewTree::Start(const AnimationGraphPreviewTreeArgs& args) noexcept {
     if (args.packages == nullptr || args.nodes == nullptr || args.values == nullptr ||
-        args.asset.IsNull() || args.object.IsNull()) {
+        args.asset.IsNull()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -94,13 +94,25 @@ AnimationGraphPreviewTree::Seen AnimationGraphPreviewTree::Look(AssetId asset) c
             .isOpen = args_.packages->Find(asset) != nullptr};
 }
 
+AnimationGraphPreviewTree::Seen AnimationGraphPreviewTree::LookOwn() const noexcept {
+    // 창의 그래프는 적용하지 않은 편집도 본다.
+    return args_.object.IsNull()
+               ? Look(args_.asset)
+               : Seen{.stamp = StampEditorPackage(*args_.packages, args_.asset), .isOpen = true};
+}
+
 bool AnimationGraphPreviewTree::NeedsRead(bool readsCalls) const noexcept {
     if (args_.packages == nullptr) {
         return false;
     }
 
     if (reads_ == 0 || readsCalls != readCalls_ ||
-        !SameEditorPackageContent(own_, StampEditorPackage(*args_.packages, args_.asset))) {
+        (args_.layers != nullptr && args_.layers->Revision() != seenLayers_)) {
+        return true;
+    }
+
+    const Seen own = LookOwn();
+    if (own.isOpen != own_.isOpen || !SameEditorPackageContent(own_.stamp, own.stamp)) {
         return true;
     }
 
@@ -131,6 +143,16 @@ AnimationGraphPreviewTree::Find(uint32 scope, Name name, AnimationValueType type
     return nullptr;
 }
 
+uint32 AnimationGraphPreviewTree::FindLayer(const AnimationGraphLayerPlace& place) const noexcept {
+    for (uint32 index = 1; index < groups_.Size(); ++index) {
+        if (groups_[index].isLayer && groups_[index].place == place) {
+            return index;
+        }
+    }
+
+    return 0;
+}
+
 void AnimationGraphPreviewTree::Read(bool readsCalls) noexcept {
     if (args_.packages == nullptr) {
         return;
@@ -138,7 +160,8 @@ void AnimationGraphPreviewTree::Read(bool readsCalls) noexcept {
 
     ++reads_;
     readCalls_ = readsCalls;
-    own_ = StampEditorPackage(*args_.packages, args_.asset);
+    seenLayers_ = args_.layers != nullptr ? args_.layers->Revision() : 0;
+    own_ = LookOwn();
     Reading reading(allocator_);
     reading.readsCalls = readsCalls;
     Array<String> transitions(allocator_);
@@ -178,7 +201,9 @@ void AnimationGraphPreviewTree::Read(bool readsCalls) noexcept {
     // 안쪽 묶음은 늘 바깥 묶음의 뒤에 있다.
     for (usize index = reading.groups.Size(); index-- > 0;) {
         AnimationGraphPreviewGroup& group = reading.groups[index];
-        group.isShown = group.isShown || !group.isReadable || !group.parameters.IsEmpty();
+        // Layer 노드에는 그래프를 고르는 줄이 늘 있다.
+        group.isShown =
+            group.isShown || group.isLayer || !group.isReadable || !group.parameters.IsEmpty();
         if (index != 0 && group.isShown) {
             reading.groups[group.parent].isShown = true;
         }
@@ -186,6 +211,8 @@ void AnimationGraphPreviewTree::Read(bool readsCalls) noexcept {
 
     shapeRevision_ += IsSameShape(reading.groups.View()) ? 0 : 1;
     groups_ = Move(reading.groups);
+    // ReadAll이 0번 그래프를 가장 먼저 읽는다.
+    program_ = reading.sources[0].program;
     transitions_ = Move(transitions);
 }
 
@@ -195,7 +222,10 @@ Result<void> AnimationGraphPreviewTree::ReadAll(Reading& reading) noexcept {
         return Result<void>::Failure(source.Error());
     }
 
-    if (auto added = reading.groups.TryPushBack(AnimationGraphPreviewGroup(allocator_)); !added) {
+    AnimationGraphPreviewGroup own(allocator_);
+    own.graph = args_.asset;
+    own.defaultGraph = args_.asset;
+    if (auto added = reading.groups.TryPushBack(Move(own)); !added) {
         return added;
     }
 
@@ -213,8 +243,9 @@ Result<uint32> AnimationGraphPreviewTree::Open(Reading& reading, AssetId asset) 
 
     Source source(allocator_);
     source.asset = asset;
-    const auto object =
-        asset == args_.asset ? Result<ObjectHandle>::Success(args_.object) : FindApplied(asset);
+    const auto object = asset == args_.asset && !args_.object.IsNull()
+                            ? Result<ObjectHandle>::Success(args_.object)
+                            : FindApplied(asset);
     const Result<void> read =
         object
             ? ReadObject<AnimationGraph>(args_.packages->Registry(), args_.packages->Access(),
@@ -257,6 +288,10 @@ Result<ObjectHandle> AnimationGraphPreviewTree::FindApplied(AssetId asset) noexc
 
 Result<void> AnimationGraphPreviewTree::ReadSource(const AnimationGraph& graph, bool readsCalls,
                                                    Source& out) const noexcept {
+    if (!graph.program.IsEmpty()) {
+        out.program = ContentHasher::Hash(graph.program.View());
+    }
+
     for (const AnimationGraphParameter& parameter : graph.parameters) {
         AnimationGraphPreviewParameter read;
         read.name = parameter.name;
@@ -321,6 +356,7 @@ Result<void> AnimationGraphPreviewTree::Fill(Reading& reading, uint32 source) no
         AnimationGraphCallNode call(allocator_);
         call.place = read.place;
         call.graph = read.graph;
+        call.isLayer = read.isLayer;
         Result<void> added = call.name.TryAssign(read.name.View());
         if (added) {
             added = call.pins.TryAppend(read.pins.View());
@@ -348,21 +384,37 @@ Result<void> AnimationGraphPreviewTree::AddCall(Reading& reading, uint32 parent,
     }
 
     NamePool& names = args_.nodes->Names();
-    auto path = names.TryIntern(call.name.View());
-    if (path) {
-        path = JoinAnimationPath(names, allocator_, reading.groups[parent].path, path.Value());
-    }
-
+    const auto name = names.TryIntern(call.name.View());
+    const auto path =
+        name ? JoinAnimationPath(names, allocator_, reading.groups[parent].path, name.Value())
+             : Result<Name>::Failure(name.Error());
     if (!path) {
         // 이름으로 쓸 수 없는 글이면 컴파일이 진단한다.
         return path.Error() == ErrorCode::OutOfMemory ? Result<void>::Failure(path.Error())
                                                       : Result<void>::Success();
     }
 
-    const auto scope = args_.values->UseScope({.outer = reading.groups[parent].scope,
-                                               .node = call.place.node,
+    const AnimationGraphLayerPlace place{.outer = reading.groups[parent].scope,
+                                         .node = call.place.node};
+    AssetId chosen =
+        call.isLayer && args_.layers != nullptr ? args_.layers->Chosen(place) : AssetId{};
+    bool isRecursive = false;
+    if (!chosen.IsNull()) {
+        const auto calls = CallsOpen(reading, chosen);
+        if (!calls) {
+            return Result<void>::Failure(calls.Error());
+        }
+
+        isRecursive = calls.Value();
+        chosen = isRecursive || chosen == call.graph ? AssetId{} : chosen;
+    }
+
+    const auto scope = args_.values->UseScope({.outer = place.outer,
+                                               .node = place.node,
                                                .graph = call.graph,
-                                               .path = path.Value()});
+                                               .chosen = chosen,
+                                               .name = name.Value(),
+                                               .isLayer = call.isLayer});
     if (!scope) {
         return Result<void>::Failure(scope.Error());
     }
@@ -371,11 +423,18 @@ Result<void> AnimationGraphPreviewTree::AddCall(Reading& reading, uint32 parent,
     group.scope = scope.Value();
     group.parent = parent;
     group.path = path.Value();
-    if (auto named = group.label.TryAssign(call.name.View()); !named) {
-        return named;
+    group.place = place;
+    group.graph = chosen.IsNull() ? call.graph : chosen;
+    group.defaultGraph = call.graph;
+    group.isLayer = call.isLayer;
+    group.isRecursive = isRecursive;
+    Result<void> copied = group.label.TryAssign(call.name.View());
+    copied = copied ? group.pins.TryAppend(call.pins.View()) : Move(copied);
+    if (!copied) {
+        return copied;
     }
 
-    const auto source = Open(reading, call.graph);
+    const auto source = Open(reading, group.graph);
     if (!source) {
         return Result<void>::Failure(source.Error());
     }
@@ -390,10 +449,41 @@ Result<void> AnimationGraphPreviewTree::AddCall(Reading& reading, uint32 parent,
     }
 
     for (AnimationGraphPreviewParameter& parameter : reading.groups[at].parameters) {
-        parameter.isPin = animation_graph_preview_tree::HasPin(call, parameter.name);
+        parameter.isPin = call.pins.Contains(parameter.name);
+    }
+
+    // 고른 그래프는 따로 로드하므로 이름도 그것의 프로그램으로 안다. 안쪽까지 읽은 뒤다.
+    const Optional<ContentHash>& program = reading.sources[source.Value()].program;
+    if (!chosen.IsNull() && program) {
+        args_.values->NoteProgram(*program, scope.Value());
     }
 
     return Result<void>::Success();
+}
+
+Result<bool> AnimationGraphPreviewTree::CallsOpen(Reading& reading, AssetId graph) noexcept {
+    // 앞에서부터 보며 부르는 그래프를 뒤에 더한다.
+    Array<AssetId> pending(allocator_);
+    Result<void> added = pending.TryPushBack(graph);
+    for (usize at = 0; added && at < pending.Size(); ++at) {
+        if (reading.open.Contains(pending[at])) {
+            return Result<bool>::Success(true);
+        }
+
+        const auto source = Open(reading, pending[at]);
+        if (!source) {
+            return Result<bool>::Failure(source.Error());
+        }
+
+        for (const AnimationGraphCallNode& call : reading.sources[source.Value()].calls) {
+            // 컴파일은 결과에 이어진 노드만 넣는다.
+            if (call.isUsed && !call.graph.IsNull() && !pending.Contains(call.graph)) {
+                added = added ? pending.TryPushBack(call.graph) : Move(added);
+            }
+        }
+    }
+
+    return added ? Result<bool>::Success(false) : Result<bool>::Failure(added.Error());
 }
 
 Result<void>

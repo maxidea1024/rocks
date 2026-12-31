@@ -11,6 +11,9 @@
     "TerrainEditor.Blocked.LayerLocked": {
       "source": "This layer is locked. You must unlock it before you can work on this layer."
     },
+    "TerrainEditor.Blocked.LayerRefusesBrushes": {
+      "source": "This layer's type doesn't support script brushes."
+    },
     "TerrainEditor.Blocked.LayerSplines": {
       "source": "This layer is reserved for Terrain Splines."
     },
@@ -61,6 +64,12 @@
     },
     "TerrainEditor.Blocked.Tryout": {
       "source": "Terrain cannot be edited during a Tryout."
+    },
+    "TerrainEditor.BrushDetails.Update": {
+      "source": "Update Terrain"
+    },
+    "TerrainEditor.BrushDetails.Update.ToolTip": {
+      "source": "Draws the brushes of this edit layer again. A brush that failed is tried once more."
     },
     "TerrainEditor.BuildMenu.GrassMaps": {
       "source": "Build Grass Maps"
@@ -188,8 +197,14 @@
     "TerrainEditor.EditLayers.AskDelete": {
       "source": "The layer {Layer} will be deleted. Continue?"
     },
+    "TerrainEditor.EditLayers.BottomHasBrushes": {
+      "source": "Cannot collapse layer ''{Layer}'' onto layer ''{Base}''. Layer ''{Base}'' contains script brushes"
+    },
     "TerrainEditor.EditLayers.BottomLocked": {
       "source": "Cannot collapse layer ''{Layer}'' onto layer ''{Base}''. Destination layer ''{Base}'' is currently locked"
+    },
+    "TerrainEditor.EditLayers.BrushesUpdating": {
+      "source": "Cannot collapse all layers. The script brushes have not finished updating. Wait for them, or hide or remove the ones that fail."
     },
     "TerrainEditor.EditLayers.Busy": {
       "source": "Another edit is still in progress. Finish it before changing the edit layers."
@@ -257,6 +272,21 @@
     "TerrainEditor.EditLayers.MaxReached": {
       "source": "Currently disabled as the max number of layers has been reached. This can be adjusted in the terrain settings : maxNumberOfLayers"
     },
+    "TerrainEditor.EditLayers.Menu.AssignBrush": {
+      "source": "Assign Existing Brush"
+    },
+    "TerrainEditor.EditLayers.Menu.AssignBrush.None": {
+      "source": "None"
+    },
+    "TerrainEditor.EditLayers.Menu.AssignBrush.None.ToolTip": {
+      "source": "Every script brush of this level is assigned to an edit layer"
+    },
+    "TerrainEditor.EditLayers.Menu.AssignBrush.ToolTip": {
+      "source": "Adds a script brush of this level that is not assigned to an edit layer"
+    },
+    "TerrainEditor.EditLayers.Menu.Brushes": {
+      "source": "Brushes"
+    },
     "TerrainEditor.EditLayers.Menu.ClearHeight": {
       "source": "Clear Sculpt Layer"
     },
@@ -275,9 +305,6 @@
     "TerrainEditor.EditLayers.Menu.Data": {
       "source": "Data"
     },
-    "TerrainEditor.EditLayers.Menu.Delete": {
-      "source": "Delete"
-    },
     "TerrainEditor.EditLayers.Menu.DoubleClick": {
       "source": "Dbl-Click"
     },
@@ -286,9 +313,6 @@
     },
     "TerrainEditor.EditLayers.Menu.Layers": {
       "source": "Edit Layers"
-    },
-    "TerrainEditor.EditLayers.Menu.Rename": {
-      "source": "Rename"
     },
     "TerrainEditor.EditLayers.Menu.Show": {
       "source": "Show Selected"
@@ -376,6 +400,9 @@
     },
     "TerrainEditor.EditLayers.Target.Weightmap": {
       "source": "Weightmap"
+    },
+    "TerrainEditor.EditLayers.TopHasBrushes": {
+      "source": "Cannot collapse layer ''{Layer}'' onto layer ''{Base}''. Layer ''{Layer}'' contains script brushes"
     },
     "TerrainEditor.EditLayers.TopLocked": {
       "source": "Cannot collapse layer ''{Layer}'' onto layer ''{Base}''. Layer ''{Layer}'' will be deleted in the operation but it is currently locked"
@@ -779,6 +806,12 @@
     "TerrainEditor.Panel.Category.Resize": {
       "source": "Change Component Size"
     },
+    "TerrainEditor.Panel.Category.ScriptBrush": {
+      "source": "Script Brush"
+    },
+    "TerrainEditor.Panel.Category.ScriptBrushes": {
+      "source": "Edit Layer Script Brushes"
+    },
     "TerrainEditor.Panel.Category.Splines": {
       "source": "Splines"
     },
@@ -874,9 +907,6 @@
     },
     "TerrainEditor.Panel.Mirror.Apply": {
       "source": "Apply Mirror"
-    },
-    "TerrainEditor.Panel.Mirror.ApplyButton": {
-      "source": "Apply"
     },
     "TerrainEditor.Panel.Mirror.ApplyButton.ToolTip": {
       "source": "Apply the mirror operation to the current terrain edit layer"
@@ -991,9 +1021,6 @@
     },
     "TerrainEditor.Panel.Region.Snap.Vertex": {
       "source": "Vertex"
-    },
-    "TerrainEditor.Panel.Resize.Apply": {
-      "source": "Apply"
     },
     "TerrainEditor.Panel.Resize.Apply.ToolTip": {
       "source": "Replace the terrain with one that has the new component size. The heights, paint layers and edit layers are kept."
@@ -1331,6 +1358,9 @@
     "TerrainEditor.Region.MissingFile": {
       "source": "Choose the gizmo heightmap file and a file for every checked layer."
     },
+    "TerrainEditor.Resize.BrushesUpdating": {
+      "source": "The script brushes of this terrain have not finished updating. Wait for them, or hide or remove the ones that fail."
+    },
     "TerrainEditor.Resize.Empty": {
       "source": "This terrain has no components."
     },
@@ -1351,6 +1381,135 @@
     },
     "TerrainEditor.Resize.TooLarge": {
       "source": "The terrain would be larger than the maximum supported terrain resolution. Choose a smaller component size, or another resize mode."
+    },
+    "TerrainEditor.ScriptBrush.Busy": {
+      "source": "The script brushes cannot be changed until the current edit is finished."
+    },
+    "TerrainEditor.ScriptBrush.Empty": {
+      "source": "This edit layer has no script brushes. Use the Script Brush tool to place one."
+    },
+    "TerrainEditor.ScriptBrush.Failed": {
+      "source": "The script brush \"{Brush}\" could not be applied: {Reason}. Its last good result stays in the terrain."
+    },
+    "TerrainEditor.ScriptBrush.FailedChange": {
+      "source": "The script brush could not be changed. The Output Log has the details."
+    },
+    "TerrainEditor.ScriptBrush.FailedMany": {
+      "source": "The script brushes of {Count} edit layers could not be applied. Their last good results stay in the terrain. The Output Log has the details."
+    },
+    "TerrainEditor.ScriptBrush.FailedOne": {
+      "source": "The script brushes of 1 edit layer could not be applied. Their last good result stays in the terrain. The Output Log has the details."
+    },
+    "TerrainEditor.ScriptBrush.LayerLocked": {
+      "source": "This layer is locked. Unlock it to add, move or remove its script brushes."
+    },
+    "TerrainEditor.ScriptBrush.LayerRefused": {
+      "source": "This layer's type ({Type}) doesn't support script brushes."
+    },
+    "TerrainEditor.ScriptBrush.List": {
+      "source": "Script Brush List"
+    },
+    "TerrainEditor.ScriptBrush.Menu.Brush": {
+      "source": "Brush"
+    },
+    "TerrainEditor.ScriptBrush.Menu.Duplicate.ToolTip": {
+      "source": "Makes a copy of the brush with the same settings and adds it to the end of this edit layer."
+    },
+    "TerrainEditor.ScriptBrush.Menu.Hide": {
+      "source": "Hide Selected"
+    },
+    "TerrainEditor.ScriptBrush.Menu.Hide.ToolTip": {
+      "source": "Hides the brush, so that it does not change the terrain."
+    },
+    "TerrainEditor.ScriptBrush.Menu.Remove": {
+      "source": "Remove"
+    },
+    "TerrainEditor.ScriptBrush.Menu.Remove.ToolTip": {
+      "source": "Removes the brush from this edit layer. Its actor stays in the level."
+    },
+    "TerrainEditor.ScriptBrush.Menu.Show": {
+      "source": "Show Selected"
+    },
+    "TerrainEditor.ScriptBrush.Menu.Show.ToolTip": {
+      "source": "Shows the brush, so that it changes the terrain."
+    },
+    "TerrainEditor.ScriptBrush.Menu.ShowOnly": {
+      "source": "Show Only Selected"
+    },
+    "TerrainEditor.ScriptBrush.Menu.ShowOnly.ToolTip": {
+      "source": "Hides every other brush of this edit layer, so that they do not change the terrain."
+    },
+    "TerrainEditor.ScriptBrush.Menu.Update": {
+      "source": "Update"
+    },
+    "TerrainEditor.ScriptBrush.Menu.Update.ToolTip": {
+      "source": "Draws the brushes of this edit layer again. A brush that failed is tried once more."
+    },
+    "TerrainEditor.ScriptBrush.Menu.Visibility": {
+      "source": "Visibility"
+    },
+    "TerrainEditor.ScriptBrush.NotCopied": {
+      "source": "This brush cannot be duplicated. It belongs to a prefab instance or is not saved with the level."
+    },
+    "TerrainEditor.ScriptBrush.Nothing": {
+      "source": "{Brush} changes neither the height, the paint layers nor the visibility, so it was not placed. Choose what it changes in its ReceivePlaced function."
+    },
+    "TerrainEditor.ScriptBrush.Reason.Draw": {
+      "source": "drawing it failed"
+    },
+    "TerrainEditor.ScriptBrush.Reason.Input": {
+      "source": "the terrain under it could not be read"
+    },
+    "TerrainEditor.ScriptBrush.Reason.Script": {
+      "source": "its script failed"
+    },
+    "TerrainEditor.ScriptBrush.Reason.State": {
+      "source": "the script brushes of the terrain could not be read"
+    },
+    "TerrainEditor.ScriptBrush.Reason.Store": {
+      "source": "its result could not be stored"
+    },
+    "TerrainEditor.ScriptBrush.Reason.Target": {
+      "source": "its render targets could not be made"
+    },
+    "TerrainEditor.ScriptBrush.Reason.Value": {
+      "source": "it wrote a height that is not a finite number"
+    },
+    "TerrainEditor.ScriptBrush.Row.Height": {
+      "source": "Toggle whether this brush affects the height."
+    },
+    "TerrainEditor.ScriptBrush.Row.Visibility": {
+      "source": "Toggle whether this brush affects the visibility (holes)."
+    },
+    "TerrainEditor.ScriptBrush.Row.Visible": {
+      "source": "Toggle whether this brush changes the terrain."
+    },
+    "TerrainEditor.ScriptBrush.Row.Weights": {
+      "source": "Toggle whether this brush affects the paint layers in Affected Layers."
+    },
+    "TerrainEditor.ScriptBrush.State.Blocked": {
+      "source": "Another brush of this edit layer failed. The last good result of the layer stays in the terrain."
+    },
+    "TerrainEditor.ScriptBrush.State.Failed": {
+      "source": "This brush could not be applied: {Reason}. The last good result stays in the terrain. The Output Log has the details."
+    },
+    "TerrainEditor.ScriptBrush.State.PaintLayer": {
+      "source": "A layer in Affected Layers is not on this terrain or has no layer info. It is not painted."
+    },
+    "TerrainEditor.ScriptBrush.State.Updating": {
+      "source": "Updating the terrain."
+    },
+    "TerrainEditor.ScriptBrush.UnassignedMany": {
+      "source": "{Count} script brushes are not assigned to an edit layer. They do not change the terrain."
+    },
+    "TerrainEditor.ScriptBrush.UnassignedOne": {
+      "source": "1 script brush is not assigned to an edit layer. It does not change the terrain."
+    },
+    "TerrainEditor.ScriptBrush.Unread": {
+      "source": "The script brushes of this terrain could not be read. Their last good results stay in the terrain. The Output Log has the details."
+    },
+    "TerrainEditor.ScriptBrush.Updating": {
+      "source": "Updating script brushes..."
     },
     "TerrainEditor.SplineDetails.AddNextPoint": {
       "source": "Add next point to current selection."
@@ -1558,6 +1717,12 @@
     },
     "TerrainEditor.Tool.Resize.Description": {
       "source": "Change the component size of the terrain."
+    },
+    "TerrainEditor.Tool.ScriptBrush": {
+      "source": "Script Brush"
+    },
+    "TerrainEditor.Tool.ScriptBrush.Description": {
+      "source": "Place script brushes that change the selected edit layer. Choose a brush class, then click the terrain."
     },
     "TerrainEditor.Tool.Sculpt": {
       "source": "Sculpt"

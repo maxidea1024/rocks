@@ -30,6 +30,9 @@ CONTENTS = [
     "Displacement",
 ]
 
+# 페이지 테이블을 칸으로 나눈 Mask4다(11장).
+ADAPTIVE_NAME = "VT_Mask4Adaptive"
+
 # 장면의 가운데(cm)와 배치다. 32 bit float으로 정확하다.
 SCENE_CENTER = (384000.0, -512000.0, 50.0)
 PLATE_SIZE = 400.0
@@ -82,12 +85,15 @@ class VirtualTextureGraph(MaterialGraph):
         return self.add("Material.ViewProperty", "ViewPropertyProperties",
                         {"property": name})["Property"]
 
-    def read(self, content, parameter=False, mode="None", wraps=False, **inputs):
+    def read(self, content, parameter=False, mode="None", wraps=False, adaptive=False, **inputs):
         """가상 텍스처를 읽는 노드다. parameter면 이름이 Texture인 파라미터다."""
-        value = {"virtualTexture": {"assetId": test_id("asset", "VT_" + content),
+        asset = ADAPTIVE_NAME if adaptive else "VT_" + content
+        value = {"virtualTexture": {"assetId": test_id("asset", asset),
                                     "expectedClass": "RuntimeVirtualTexture"},
                  "materialType": content, "mipValueMode": mode,
                  "textureAddressMode": "Wrap" if wraps else "Clamp"}
+        if adaptive:
+            value["adaptive"] = True
         if parameter:
             value["parameterName"] = "Texture"
             value["parameterId"] = self.make_id(self.name, "param", "Texture")
@@ -182,12 +188,13 @@ def read_level_masked(g):
     return "masked by the virtual texture.", {"traits.blendMode": "Masked"}
 
 
-def read_level_additive(channel):
+def read_level_additive(channel, adaptive=False):
     """level을 채널 하나에 더한다. 겹쳐도 순서가 상관없다."""
     def build(g):
-        level = g.mask(g.read("Mask4", parameter=True)["Mask4"], "r")
+        level = g.mask(g.read("Mask4", parameter=True, adaptive=adaptive)["Mask4"], "r")
         g.unlit(g.join(*[level if index == channel else 0.0 for index in range(3)]))
-        return f"adds the page level to channel {channel}.", {
+        source = " of an adaptive virtual texture" if adaptive else ""
+        return f"adds the page level{source} to channel {channel}.", {
             **TRANSLUCENT, "traits.blendMode": "Additive"}
     return build
 
@@ -268,7 +275,7 @@ MATERIALS = {
     "M_VtReadLevelMasked": read_level_masked,
     "M_VtReadLevelAdditive0": read_level_additive(0),
     "M_VtReadLevelAdditive1": read_level_additive(1),
-    "M_VtReadLevelAdditive2": read_level_additive(2),
+    "M_VtReadLevelAdditive2": read_level_additive(2, adaptive=True),
     "M_VtReadLevelVolume": read_level_volume,
     "M_VtReadLevelDecal": read_level_decal,
     "M_VtReceiver": receiver,
@@ -303,6 +310,9 @@ def import_script():
         lines.append(f"run asset-new RuntimeVirtualTexture {GAME_ROOT}/{name} "
                      f"--asset-id={test_id('asset', name)} content={content} "
                      "tileCountLog2=4 tileSize=Texels64")
+    lines.append(f"run asset-new RuntimeVirtualTexture {GAME_ROOT}/{ADAPTIVE_NAME} "
+                 f"--asset-id={test_id('asset', ADAPTIVE_NAME)} content=Mask4 "
+                 "tileCountLog2=11 tileSize=Texels64 isAdaptive=true")
     for name in MATERIALS:
         lines.append(f'run asset-import {GAME_ROOT}/{name} "$src/{name}.rmaterial" '
                      f"--asset-id={test_id('asset', name)}")

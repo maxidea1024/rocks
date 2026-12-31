@@ -4,7 +4,7 @@
 
 | 영역 | 있는 것 | 렌더 기반에 부족한 것 → 선행 작업 |
 |---|---|---|
-| Graphics 계약 | `Device`(계약 주석 `Device.h:42–51`, 클래스 `:52–113`: 스왑체인·버퍼·텍스처·파이프라인·`BeginFrame`/`BeginOffscreen`/`EndFrame`·`ReadPixels`·`Destroy`·`WaitIdle`), `CommandContext`(`SetPipeline`·`SetVertexBuffer`·`SetTexture`·`SetConstants`·`Draw`만, `:11–24`). "생성한 스레드에서만 사용", 프레임은 한 번에 하나(`:43–46`). D3D12·OpenGL backend 모두 호출 스레드를 검사하지 않는다 | 4.4절 GX1–GX13 |
+| Graphics 계약 | `Device`(계약 주석 `Device.h:42–51`, 클래스 `:52–113`: 스왑체인·버퍼·텍스처·파이프라인·`BeginFrame`/`BeginOffscreen`/`EndFrame`·`ReadPixels`·`Destroy`·`WaitIdle`), `CommandContext`(`SetPipeline`·`SetVertexBuffer`·`SetTexture`·`SetConstants`·`Draw`만, `:11–24`). "생성한 스레드에서만 사용", 프레임은 한 번에 하나(`:43–46`). D3D12·OpenGL backend 모두 호출 스레드를 검사하지 않는다 | 4.4절 GX1–GX14 |
 | 자원 종류 | 버퍼는 `BufferUsage::Vertex`만(`DeviceTypes.h:99–106`), 텍스처는 2D·`Sampled`/`RenderTarget`·RGBA8 2종, 샘플러는 텍스처 desc에 붙는다(`:108–128`, `GraphicsTypes/Public/GraphicsTypes/PixelFormat.h:12–16`, `Sampler.h:42–52`). 깊이·MSAA·배열·3D·큐브·UAV·index·structured·비교 샘플러 없음 | GX2(A0-G 뒤) |
 | 파이프라인 | `PipelineDesc`가 backend별 원문을 받아 컴파일한다. 바인딩 고정(상수 b0, 텍스처 t0·s0), 블렌드는 `alphaBlend` bool, 깊이·컬링 없음, 정점 stream 하나(`DeviceTypes.h:138–157`) | 셰이더 시스템 SH2 + GX3 |
 | 상태 전이 | D3D12 내부 고정 전이와 휴지 상태 관례만 있고 공개 API가 없다(`D3D12Graphics/Private/Win64/D3D12Device.cpp:155–162, 635–637, 803, 816, 1197`). OpenGL backend에는 memory barrier 호출이 없다 | GX5 |
@@ -49,6 +49,7 @@ ID는 이 문서가 붙인다. CP는 Core 선행, GX는 Graphics 확장, RB는 R
 | GX11 | 장치 스레드 모델 | 구현 | GX7 | GX10, RB1–RB3 | M | 5.4절 |
 | GX12 | transient heap·aliasing barrier | 구현(개정 33, 8절 "GX12·RG5 transient aliasing 설계", D3D12·Vulkan; D3D11·GLES는 풀) | GX5 | RG5 | L | 4.4절 |
 | GX13 | subpass·framebuffer fetch(tiled GPU용) | 후속(개정 40 결정: 모바일 렌더러·SH6과 함께) | GX4·GX5 | 모바일 렌더러(RS8 on-tile resolve) | M | 4.4절 |
+| GX14 | 텍스처 할당 크기, 장치 메모리 사용량·예산 | 구현(개정 118) | GX1 | 텍스처 스트리밍 TS3 | S | 4.4절 |
 | RB1 | 렌더 lane·프레임 slot·전달 타입 등록·완료 통지·`RenderHandle` 예약 | 구현(설정 snapshot 포함, 12절) | CP1·CP6·GX7·GX10·GX11 | RB2–RB7 | M | 5절 |
 | RB2 | 장치 자원 소유자·내장 자원 팩·대체 자원 | 부분(lease·Retire는 RB1·RG1 `RenderHandleTable`. 내장 자원 팩 1차·`Pending`·`Failed` 대체는 개정 40 — 18.3절 RR7, 장치 재생성은 후속 RR18) | GX2·GX7·GX8·GX11 | RB6 | M | 6절 |
 | RB3 | 셰이더 집합 | 구현(SH2e3, 엔진 호스트 연결 RR11은 개정 45 — 9.12절, 남은 것은 18.3절 RR9) | SH2·P14·P6b·GX1·GX11·CP7 | RB4 | M | 9.2절 |
@@ -310,3 +311,8 @@ RenderCore가 쓰는 RHI 기능군과 Rocks Graphics의 차이다. "SH2" 열은 
   - **결정(권장안).** GX13은 지금 구현하지 않고 렌더러 모바일 경로(모바일 deferred subpass·MSAA on-tile resolve — 결정 R17, Renderer RS8)와 Android(셰이더 시스템 SH6) 단계에서 함께 한다. 근거: (1) UE도 subpass를 그래프 자동 기능이 아니라 모바일 렌더러의 명시 선언으로 쓴다. 그 선언을 받을 렌더러 pass(모바일 deferred·custom resolve)가 아직 없다. (2) 화면 마일스톤의 검증 장치(D3D12·Vulkan 데스크톱·GLES 미리보기)는 tiled GPU가 아니어서 이득(on-tile 대역)을 잴 수 없고 결과 대조만 가능하다. (3) subpass 입력(SPIR-V `SubpassData`·GLES `gl_LastFragData`/`inout` 출력)은 셰이더 규약(셰이더 시스템 7.2절)의 새 자원 종류라 그 단계에서 규약을 먼저 고쳐야 한다. (4) 화면 마일스톤 범위 밖이다(18.1절).
   - **RG3 병합과 분리.** UE처럼 같은 attachment(같은 텍스처·mip·slice·load가 이어짐)를 쓰는 연속 raster pass 병합은 subpass가 필요 없으므로 GX13에 의존하지 않는다. RG3의 병합 의존을 "GX13"에서 지운다(8절 RG3 행). 병합 자체는 RG3 후속으로 남는다(그래프 쪽 일이고 마일스톤 밖).
   - **넣을 때의 모양(메모).** 장치: `PassDesc`의 subpass 힌트(UE와 같은 세 가지)와 `CommandContext::NextSubpass`, `DeviceFeatures`의 framebuffer fetch 비트 셋. Vulkan은 render pass 하나에 subpass 둘·셋과 input attachment, GLES는 `EXT_shader_framebuffer_fetch`(없으면 subpass 힌트를 무시하고 일반 pass 둘로 낮춤 — UE도 능력이 없으면 모바일 deferred를 쓰지 않는다), D3D12·D3D11은 힌트 무시.
+- **GX14 장치 메모리(구현 — 개정 118).** 텍스처 스트리밍이 예산을 실제 메모리에 맞추는 데 쓴다([텍스처 스트리밍 5.10.1절](../TextureStreaming/05d-BudgetEnforcement.ko.md)).
+  - `Device::TextureAllocationBytes(desc)`는 만들지 않고 그 텍스처가 차지할 바이트를 답한다. D3D12는 `GetResourceAllocationInfo`, Vulkan은 메모리를 붙이지 않은 이미지의 요구량이다. D3D11·OpenGL ES·Metal은 `Unsupported`다.
+  - `Device::QueryMemoryUsage()`는 장치가 스스로 센 값이다. 스트리밍 텍스처(`TextureDesc::isStreamed`), 그 가운데 fence를 기다리는 것, 그 밖의 텍스처·버퍼·transient heap·가속 구조를 나눠 준다. 스왑체인의 화면 버퍼와 시스템 메모리는 세지 않는다. Metal은 아직 세지 않아 0이다.
+  - `Device::QueryMemoryBudget()`은 운영체제가 준 몫이다. D3D12·D3D11은 DXGI의 LOCAL `Budget`, Vulkan은 `VK_EXT_memory_budget`(없으면 장치 전용 heap의 크기), OpenGL ES는 0(모름)이다.
+  - 자원 기록이 `CountedDeviceMemory`를 갖는다. 기록이 사라질 때 저절로 빠지므로 새 자원 종류를 더할 때는 만들 때 채우고 회수 대기로 넘길 때 함께 옮기기만 하면 된다.

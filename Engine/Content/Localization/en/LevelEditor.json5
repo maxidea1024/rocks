@@ -163,6 +163,28 @@
       "source": "{Actor} ({Field})",
       "note": "Field: the level script field that refers to Actor."
     },
+    "LevelEditor.Duplicate.Class": {
+      "source": "{Actor} cannot be duplicated."
+    },
+    "LevelEditor.Duplicate.Failed": {
+      "source": "The selection could not be duplicated."
+    },
+    "LevelEditor.Duplicate.Many": {
+      "source": "{Count, plural, one {# actor was} other {# actors were}} not duplicated",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "LevelEditor.Duplicate.Part": {
+      "source": "{Actor} cannot be duplicated on its own. Duplicate {Owner} instead.",
+      "note": "Actor is a part of Owner, for example a region of a terrain."
+    },
+    "LevelEditor.Duplicate.Prefab": {
+      "source": "{Actor} belongs to a prefab instance and cannot be duplicated."
+    },
+    "LevelEditor.Duplicate.Transient": {
+      "source": "{Actor} is not saved with the level and cannot be duplicated."
+    },
     "LevelEditor.KeepSimulationChanges.ActorUpdated": {
       "source": "Saved state for {Actor} ({Count, plural, one {# property} other {# properties}})",
       "args": {
@@ -342,6 +364,9 @@
     },
     "LevelEditor.LevelScript.WriteFailed": {
       "source": "{File} could not be written ({Error})."
+    },
+    "LevelEditor.MainMenu.Edit.Main": {
+      "source": "Edit"
     },
     "LevelEditor.MainMenu.Select": {
       "source": "Select"
@@ -545,22 +570,22 @@
       "source": "2 lights"
     },
     "LevelEditor.Viewport.PageLevelFive": {
-      "source": "Mip level 5 or 11"
+      "source": "Mip level 5, 11 or 17"
     },
     "LevelEditor.Viewport.PageLevelFour": {
-      "source": "Mip level 4 or 10"
+      "source": "Mip level 4, 10 or 16"
     },
     "LevelEditor.Viewport.PageLevelOne": {
-      "source": "Mip level 1 or 7"
+      "source": "Mip level 1, 7, 13 or 19"
     },
     "LevelEditor.Viewport.PageLevelThree": {
-      "source": "Mip level 3 or 9"
+      "source": "Mip level 3, 9 or 15"
     },
     "LevelEditor.Viewport.PageLevelTwo": {
-      "source": "Mip level 2 or 8"
+      "source": "Mip level 2, 8, 14 or 20"
     },
     "LevelEditor.Viewport.PageLevelZero": {
-      "source": "Mip level 0, 6 or 12"
+      "source": "Mip level 0, 6, 12 or 18"
     },
     "LevelEditor.Viewport.RebuildLighting": {
       "source": "LIGHTING NEEDS TO BE REBUILT ({N, plural, one {# unbuilt object} other {# unbuilt objects}})",
@@ -718,6 +743,9 @@
     },
     "Outliner.Drop.Stays": {
       "source": "{Name} always stays under {Parent}"
+    },
+    "Outliner.DuplicateHierarchy": {
+      "source": "Duplicate Hierarchy"
     },
     "Outliner.Folder.AllDescendants": {
       "source": "All Descendants"

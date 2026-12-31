@@ -175,6 +175,8 @@ int32 RunHome(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::FontTex
     if (args.settings != nullptr) {
         windows.SetFontRasterPolicySource(
             Delegate<text::FontRasterPolicy()>::CreateStatic(&ui::ReadUiFontRasterPolicy));
+        windows.SetFontUnloadFacesSource(
+            Delegate<bool()>::CreateStatic(&ui::ReadUiFontUnloadFacesOnFlush));
         windows.SetHangulWrappingSource(
             Delegate<text::HangulWrapping()>::CreateStatic(&ui::ReadUiHangulWrapping));
         windows.SetAccessibilityEnabledSource(

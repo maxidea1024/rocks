@@ -43,7 +43,8 @@ public static partial class PolicyChecks
     [
         .. ShaderToolLoadUsers, "Core/Source/Runtime/PlatformBase/", "Core/Source/Developer/TestSupport/",
         "Core/Source/Runtime/ModuleLoader/Private/ModuleManifest.cpp", "Programs/TextureCodecCompare/Private/Main.cpp",
-        "Engine/Plugins/Runtime/IntelXeSS/Source/IntelXeSSUpscaler/Private/Win64/IntelXeSSLibrary."
+        "Engine/Plugins/Runtime/IntelXeSS/Source/IntelXeSSUpscaler/Private/Win64/IntelXeSSLibrary.",
+        "Engine/Source/Runtime/WebBrowserChromium/Private/ChromiumLibrary."
     ];
 
     private const string ShaderFormatPrefix = "Engine/Source/Developer/ShaderFormat";

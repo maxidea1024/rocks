@@ -1,5 +1,6 @@
 #include <WorldIntegration/Meshes/MeshLodSelection.h>
 
+#include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Quaternion.h>
 
@@ -127,6 +128,18 @@ int32 SelectSkinnedMeshLod(Span<const MeshLodView> views, const Vec3d& center, d
         }
 
         chosen = Finer(chosen, math::Max(lod, 0));
+    }
+
+    return chosen;
+}
+
+uint32 SelectIndirectMeshLod(Span<const float> screenSizes, uint32 firstLod, uint32 lodCount,
+                             float targetScreenSize) noexcept {
+    ROCKS_ASSERT(firstLod < lodCount);
+    uint32 chosen = firstLod;
+    for (uint32 lod = firstLod; lod < lodCount; ++lod) {
+        const float size = lod < screenSizes.Size() ? screenSizes[lod] : 0.0f;
+        chosen = size >= targetScreenSize ? lod : chosen;
     }
 
     return chosen;

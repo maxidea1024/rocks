@@ -194,7 +194,7 @@ TEST(TerrainSplinePanel_Rows) {
     REQUIRE(scene.HasCategory(0, "Splines",
                               {{"SplineSelectAll", "SplineAutoRotate", "SplineAutoRotateForward",
                                 "SplineNotice", "SplineCreateLayer"}}));
-    CHECK(scene.HasEditLayers(1) && scene.Rows().RootCount() == 2);
+    CHECK(scene.HasEditLayers(1) && scene.Rows().RootCount() == 3);
 
     const SharedPtr<ui::Element> all = scene.MakeCell("SplineSelectAll");
     REQUIRE(all && Part<ui::Button>(all, 0) != nullptr && Part<ui::Button>(all, 1) != nullptr);

@@ -105,8 +105,8 @@ struct Mismatches {
     }
 };
 
-const EnvironmentHoldoutSceneReadback& Run(
-    const EnvironmentHoldoutSceneReadback (&runs)[EnvironmentHoldoutSceneRunCount],
+const EnvironmentHoldoutSceneReadback&
+Run(const EnvironmentHoldoutSceneReadback (&runs)[EnvironmentHoldoutSceneRunCount],
     EnvironmentHoldoutSceneMode mode) noexcept {
     return runs[EnvironmentHoldoutSceneModeIndex(mode)];
 }
@@ -126,8 +126,7 @@ void CheckView(const char* label,
     const rocks::Array<rocks::uint8>& a0 = Run(runs, Mode::Atmosphere).colors[view];
     const rocks::Array<rocks::uint8>& a1 = Run(runs, Mode::AtmosphereHoldout).colors[view];
     const rocks::Array<rocks::uint8>& a2 = Run(runs, Mode::AtmospherePropagate).colors[view];
-    const rocks::Array<rocks::uint8>& a3 =
-        Run(runs, Mode::AtmospherePropagateHoldout).colors[view];
+    const rocks::Array<rocks::uint8>& a3 = Run(runs, Mode::AtmospherePropagateHoldout).colors[view];
     const rocks::usize bytes = e0.Size();
     const bool fogHoldoutNeedsPropagation = memcmp(e2.Data(), e1.Data(), bytes) == 0;
     const bool fogHoldoutNeedsSupport = memcmp(e5.Data(), e3.Data(), bytes) == 0;
@@ -164,11 +163,11 @@ void CheckView(const char* label,
                     e4Wrong.Add(label, name, "E4 cube pixel is not E0 x (1 - coverage)", x, y);
                 }
 
-                fogRemoved += ColorSum(e1, pixel) - ColorSum(e4, pixel) >
-                                      EnvironmentHoldoutVisibleScale *
-                                          EnvironmentHoldoutAbsoluteTolerance
-                                  ? 1u
-                                  : 0u;
+                fogRemoved +=
+                    ColorSum(e1, pixel) - ColorSum(e4, pixel) >
+                            EnvironmentHoldoutVisibleScale * EnvironmentHoldoutAbsoluteTolerance
+                        ? 1u
+                        : 0u;
                 // A1: AP 0 — 이 거리에서 AP는 작아 허용 안이다.
                 if (!NearColor(a1, a0, pixel, 1.0)) {
                     a1Wrong.Add(label, name, "A1 cube pixel differs from A0", x, y);
@@ -257,8 +256,8 @@ void CheckEnvironmentHoldoutScene(
     const EnvironmentHoldoutSceneReadback (&runs)[EnvironmentHoldoutSceneRunCount],
     EnvironmentHoldoutSceneCheck check) noexcept {
     const EnvironmentHoldoutSceneReadback& base = runs[0];
-    const rocks::usize bytes = static_cast<rocks::usize>(base.size.x) * base.size.y *
-                               EnvironmentHoldoutPixelBytes;
+    const rocks::usize bytes =
+        static_cast<rocks::usize>(base.size.x) * base.size.y * EnvironmentHoldoutPixelBytes;
     for (const EnvironmentHoldoutSceneReadback& run : runs) {
         bool sized = run.present && run.size == base.size;
         for (const rocks::Array<rocks::uint8>& color : run.colors) {

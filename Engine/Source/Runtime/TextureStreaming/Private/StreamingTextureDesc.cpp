@@ -1,7 +1,13 @@
+#include "ResidencyMath.h"
+
 #include <Core/Math/MathUtility.h>
 #include <TextureStreaming/StreamingTextureDesc.h>
 
 namespace rocks::streaming {
+
+uint32 StreamingTextureDesc::MipsForSize(double size) const noexcept {
+    return detail::MipsForSize(size, residentTailMips, mipCount);
+}
 
 Result<void> ValidateStreamingTextureDesc(const StreamingTextureDesc& desc) noexcept {
     const bool countsValid = desc.mipCount > 0 && desc.mipCount <= MaxStreamingMips &&

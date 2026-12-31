@@ -4,9 +4,6 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "../Private/Skeleton/SkeletonPose.h"
-#include "../Private/Skeleton/SkeletonPoseSource.h"
-
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Transform.h>
@@ -14,6 +11,8 @@
 #include <Core/Move.h>
 #include <Core/Optional.h>
 #include <Core/Text/Name.h>
+#include <SkeletonView/SkeletonPose.h>
+#include <SkeletonView/SkeletonPoseSource.h>
 #include <WorldIntegration/Components/PreviewBoneOffset.h>
 
 // 본에 자세를 더하는 시험이 함께 쓰는 미리보기 대역이다(Docs/Design/MeshEditor 17.13절).

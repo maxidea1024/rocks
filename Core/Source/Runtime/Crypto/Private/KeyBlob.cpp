@@ -555,8 +555,10 @@ Result<KeyBlobInfo> TryPeekKeyBlob(Span<const uint8> blob) noexcept {
     return TryParseHeader(CopyPrefix(blob, Span<uint8>(buffer)));
 }
 
+namespace {
+
 template <KeyBlobKey TKey>
-Result<usize> TryGetKeyBlobBytes(const TKey& key, KeyBlobWrapMethod method) noexcept {
+Result<usize> GetKeyBlobBytesOf(const TKey& key, KeyBlobWrapMethod method) noexcept {
     const Span<const uint8> secret = SecretOf(key);
     if (secret.IsEmpty()) {
         return Result<usize>::Failure(ErrorCode::StaleHandle);
@@ -572,8 +574,8 @@ Result<usize> TryGetKeyBlobBytes(const TKey& key, KeyBlobWrapMethod method) noex
 }
 
 template <KeyBlobKey TKey>
-Result<usize> TryWrapKey(const KdfKey& wrapKey, KeyId wrapKeyId, const TKey& key, KeyId keyId,
-                         Span<uint8> blob) noexcept {
+Result<usize> WrapKeyOf(const KdfKey& wrapKey, KeyId wrapKeyId, const TKey& key, KeyId keyId,
+                        Span<uint8> blob) noexcept {
     platform::DataIndependentTimingScope dit;
     const WrapInput input{KeyBlobWrapMethod::Key, &wrapKey, wrapKeyId, Span<const uint8>(), {}};
     return TryWrapSecret(input, KeyBlobTraits<TKey>::Type, AlgorithmOf(key), SecretOf(key), keyId,
@@ -581,8 +583,8 @@ Result<usize> TryWrapKey(const KdfKey& wrapKey, KeyId wrapKeyId, const TKey& key
 }
 
 template <KeyBlobKey TKey>
-Result<usize> TryWrapKeyWithPassword(Span<const uint8> password, PasswordCost cost, const TKey& key,
-                                     KeyId keyId, Span<uint8> blob) noexcept {
+Result<usize> WrapKeyWithPasswordOf(Span<const uint8> password, PasswordCost cost, const TKey& key,
+                                    KeyId keyId, Span<uint8> blob) noexcept {
     platform::DataIndependentTimingScope dit;
     const WrapInput input{KeyBlobWrapMethod::Password, nullptr, KeyId(), password, cost};
     return TryWrapSecret(input, KeyBlobTraits<TKey>::Type, AlgorithmOf(key), SecretOf(key), keyId,
@@ -590,40 +592,63 @@ Result<usize> TryWrapKeyWithPassword(Span<const uint8> password, PasswordCost co
 }
 
 template <KeyBlobKey TKey>
-Result<UnwrappedKey<TKey>> TryUnwrapKey(const KdfKey& wrapKey, Span<const uint8> blob) noexcept {
+Result<UnwrappedKey<TKey>> UnwrapKeyOf(const KdfKey& wrapKey, Span<const uint8> blob) noexcept {
     platform::DataIndependentTimingScope dit;
     return TryUnwrapSecret<TKey>(KeyBlobWrapMethod::Key, &wrapKey, Span<const uint8>(), blob);
 }
 
 template <KeyBlobKey TKey>
-Result<UnwrappedKey<TKey>> TryUnwrapKeyWithPassword(Span<const uint8> password,
-                                                    Span<const uint8> blob) noexcept {
+Result<UnwrappedKey<TKey>> UnwrapKeyWithPasswordOf(Span<const uint8> password,
+                                                   Span<const uint8> blob) noexcept {
     platform::DataIndependentTimingScope dit;
     return TryUnwrapSecret<TKey>(KeyBlobWrapMethod::Password, nullptr, password, blob);
 }
 
-#define ROCKS_CRYPTO_KEYBLOB_INSTANTIATE(TKey)                                                     \
-    template Result<usize> TryGetKeyBlobBytes<TKey>(const TKey&, KeyBlobWrapMethod) noexcept;      \
-    template Result<usize> TryWrapKey<TKey>(const KdfKey&, KeyId, const TKey&, KeyId,              \
-                                            Span<uint8>) noexcept;                                 \
-    template Result<usize> TryWrapKeyWithPassword<TKey>(Span<const uint8>, PasswordCost,           \
-                                                        const TKey&, KeyId, Span<uint8>) noexcept; \
-    template Result<UnwrappedKey<TKey>> TryUnwrapKey<TKey>(const KdfKey&,                          \
-                                                           Span<const uint8>) noexcept;            \
-    template Result<UnwrappedKey<TKey>> TryUnwrapKeyWithPassword<TKey>(                            \
-        Span<const uint8>, Span<const uint8>) noexcept;
+} // namespace
 
-ROCKS_CRYPTO_KEYBLOB_INSTANTIATE(AeadKey)
-ROCKS_CRYPTO_KEYBLOB_INSTANTIATE(MacKey)
-ROCKS_CRYPTO_KEYBLOB_INSTANTIATE(KdfKey)
-ROCKS_CRYPTO_KEYBLOB_INSTANTIATE(Ed25519SigningKey)
-ROCKS_CRYPTO_KEYBLOB_INSTANTIATE(KxKeyPair)
-ROCKS_CRYPTO_KEYBLOB_INSTANTIATE(BoxKeyPair)
-ROCKS_CRYPTO_KEYBLOB_INSTANTIATE(KemKeyPair)
-ROCKS_CRYPTO_KEYBLOB_INSTANTIATE(SecretStreamKey)
-ROCKS_CRYPTO_KEYBLOB_INSTANTIATE(SegmentStreamKey)
-ROCKS_CRYPTO_KEYBLOB_INSTANTIATE(ChannelServerKey)
+// 공개 템플릿의 타입마다 명시적 특수화를 정의한다(KeyBlob.h — 보통 심볼로 export한다).
+#define ROCKS_CRYPTO_KEYBLOB_DEFINE(TKey)                                                          \
+    template <>                                                                                    \
+    Result<usize> TryGetKeyBlobBytes<TKey>(const TKey& key, KeyBlobWrapMethod method) noexcept {   \
+        return GetKeyBlobBytesOf(key, method);                                                     \
+    }                                                                                              \
+                                                                                                   \
+    template <>                                                                                    \
+    Result<usize> TryWrapKey<TKey>(const KdfKey& wrapKey, KeyId wrapKeyId, const TKey& key,        \
+                                   KeyId keyId, Span<uint8> blob) noexcept {                       \
+        return WrapKeyOf(wrapKey, wrapKeyId, key, keyId, blob);                                    \
+    }                                                                                              \
+                                                                                                   \
+    template <>                                                                                    \
+    Result<usize> TryWrapKeyWithPassword<TKey>(Span<const uint8> password, PasswordCost cost,      \
+                                               const TKey& key, KeyId keyId,                       \
+                                               Span<uint8> blob) noexcept {                        \
+        return WrapKeyWithPasswordOf(password, cost, key, keyId, blob);                            \
+    }                                                                                              \
+                                                                                                   \
+    template <>                                                                                    \
+    Result<UnwrappedKey<TKey>> TryUnwrapKey<TKey>(const KdfKey& wrapKey,                           \
+                                                  Span<const uint8> blob) noexcept {               \
+        return UnwrapKeyOf<TKey>(wrapKey, blob);                                                   \
+    }                                                                                              \
+                                                                                                   \
+    template <>                                                                                    \
+    Result<UnwrappedKey<TKey>> TryUnwrapKeyWithPassword<TKey>(Span<const uint8> password,          \
+                                                              Span<const uint8> blob) noexcept {   \
+        return UnwrapKeyWithPasswordOf<TKey>(password, blob);                                      \
+    }
 
-#undef ROCKS_CRYPTO_KEYBLOB_INSTANTIATE
+ROCKS_CRYPTO_KEYBLOB_DEFINE(AeadKey)
+ROCKS_CRYPTO_KEYBLOB_DEFINE(MacKey)
+ROCKS_CRYPTO_KEYBLOB_DEFINE(KdfKey)
+ROCKS_CRYPTO_KEYBLOB_DEFINE(Ed25519SigningKey)
+ROCKS_CRYPTO_KEYBLOB_DEFINE(KxKeyPair)
+ROCKS_CRYPTO_KEYBLOB_DEFINE(BoxKeyPair)
+ROCKS_CRYPTO_KEYBLOB_DEFINE(KemKeyPair)
+ROCKS_CRYPTO_KEYBLOB_DEFINE(SecretStreamKey)
+ROCKS_CRYPTO_KEYBLOB_DEFINE(SegmentStreamKey)
+ROCKS_CRYPTO_KEYBLOB_DEFINE(ChannelServerKey)
+
+#undef ROCKS_CRYPTO_KEYBLOB_DEFINE
 
 } // namespace rocks::crypto

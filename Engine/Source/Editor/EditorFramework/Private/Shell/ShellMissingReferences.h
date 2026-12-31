@@ -29,8 +29,10 @@ enum class MissingReferencesButton : uint8 {
 // 물음의 참조 한 줄이다.
 struct MissingReferenceRow {
     AssetId target{};
-    // 참조를 담은 칸이다(`slots[2].material`). 알 수 없으면 빈다.
+    // 참조를 담은 칸의 도구 경로다(`slots[2].material`). 알 수 없으면 빈다.
     String location;
+    // 창에 보이는 이름이다(`Slots[2].Material`).
+    Text shownLocation{};
     // 대상 클래스의 표시 이름이다. 등록되지 않은 타입이면 빈다.
     Text type{};
     // 비운 채로 저장할 수 없는 칸이다.

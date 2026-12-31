@@ -7,6 +7,7 @@
 #include <Core/Math/Vector4.h>
 #include <Core/Result.h>
 #include <PolyteBuild/PolyteClusterSet.h>
+#include <PolyteBuild/PolyteVoxelSettings.h>
 
 // 메시 하나의 cluster 계층을 만든다(Docs/Design/Polyte 2.4절, UE FClusterDAG). 이웃한 cluster를
 // 묶어 절반으로 줄이는 일을 되풀이한다. 이웃 부분끼리 서로 다른 단계를 골라도 틈이 없다.
@@ -15,7 +16,7 @@ namespace rocks {
 class WorkerScheduler;
 
 // 빌드 결과가 바뀌면 올린다(너겟 키 — 2.5절). MeshOptimizer 버전을 바꿔도 올린다.
-inline constexpr uint32 PolyteBuildVersion = 5;
+inline constexpr uint32 PolyteBuildVersion = 6;
 
 // 한 묶음의 cluster 수다. 목표로 나누면 상한을 넘지 않는다.
 inline constexpr uint32 PolyteGroupTargetClusters = 24;
@@ -62,6 +63,8 @@ struct PolyteDagInput {
     // 0보다 크면 오차를 (가장 긴 모서리 / 이 값)보다 작지 않게 한다. 모서리가 화면에서 길어지기
     // 전에 자세한 단계를 고르게 할 때 쓴다(정점을 움직이는 머티리얼).
     float maxEdgeLengthFactor = 0.0f;
+    // 켜면 잎보다 거친 단계에 voxel cluster가 생길 수 있다(10장). preserveArea와 함께 켜지 않는다.
+    PolyteVoxelSettings voxels;
     // 묶음을 나눠 줄일 worker다. null이면 호출 스레드 혼자 한다. 결과는 같다.
     WorkerScheduler* scheduler = nullptr;
     // 임시 배열의 할당기다. null이면 결과의 할당기다. scheduler를 주면 여러 스레드가 함께
@@ -127,10 +130,14 @@ enum class PolyteDagIssue : uint8 {
 // 메시의 계층을 만든다. 꼭짓점 둘이 같은 자리인 삼각형은 뺀다. 남는 삼각형이 없으면 빈 계층으로
 // 성공한다. 같은 입력이면 결과가 bit까지 같다.
 //
+// voxels를 켠 계층에서 voxel cluster의 자식은 어느 쪽이든 될 수 있고, 삼각형 cluster의 자식은 늘
+// 삼각형이다. 그래서 잎은 늘 삼각형이다.
+//
 // 스레드: 여러 스레드가 서로 다른 out으로 함께 불러도 된다.
-// 오류: 배열 크기가 맞지 않음, 정점 수를 넘는 index, 유한하지 않은 위치·속성이면 InvalidArgument,
-// 섹션이 지나치게 많으면 Unsupported(issue가 TooManyMaterials), 할당 실패는 그 오류다. 실패하면
-// out은 그대로다.
+// 오류: voxels의 값이 틀림(광선 0개, 음수이거나 유한하지 않은 rayBackUp), preserveArea와 voxels를
+// 함께 켬, 배열 크기가 맞지 않음, 정점 수를 넘는 index, 유한하지 않은 위치·속성이면
+// InvalidArgument, 섹션이 지나치게 많으면 Unsupported(issue가 TooManyMaterials), 할당 실패는 그
+// 오류다. 실패하면 out은 그대로다.
 //
 // 사용 예:
 //   PolyteDagInput input;

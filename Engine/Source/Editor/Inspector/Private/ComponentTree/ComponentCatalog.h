@@ -35,10 +35,6 @@ public:
     static Result<void> Exclude(TypeRegistry& types, TypeId base,
                                 Array<ComponentCatalogEntry>& entries) noexcept;
 
-    // 고를 수 있는 타입인지다(Component 파생이고 Abstract·Deprecated·NotPlaceable·HiddenInPicker가
-    // 아님).
-    static bool IsAddable(const TypeLease& lease) noexcept;
-
     // filter의 낱말마다 이름이나 묶음 이름에 들어 있는지다(ASCII 대소문자 무시, context 언어의 글과
     // 원문을 함께 본다). 빈 filter는 참이다. 오류: 글을 풀지 못함(ResolveText).
     static Result<bool> Matches(const ComponentCatalogEntry& entry, StringView filter,

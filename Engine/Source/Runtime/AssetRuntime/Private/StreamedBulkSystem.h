@@ -45,6 +45,8 @@ struct StreamedBulkFileRecord {
     uint32 refs = 0;
     StreamedFilePhase phase = StreamedFilePhase::Closed;
     ErrorCode failure = ErrorCode::None;
+    // 메모리 부족처럼 파일 탓이 아닌 실패다. 기다리던 요청만 실패하고 다음 요청이 다시 연다.
+    bool failurePasses = false;
     StreamedBulkFile* file = nullptr;
 };
 
@@ -113,6 +115,11 @@ struct StreamedBulkSystem {
 
     // 큐에서 꺼낼 수 있는 요청을 제출하고 열기·실패 작업을 건다.
     void Dispatch() noexcept;
+    // 열지 못한 파일을 failure로 둔다. passes면 기다리던 요청을 모두 끝낸 뒤 다시 닫힌 파일이 된다.
+    // mutex를 쥐고 부른다.
+    void FailOpen(StreamedBulkFileRecord& file, ErrorCode failure, bool passes) noexcept;
+    // 지나가는 실패를 받을 요청이 더 없으면 파일을 닫힌 상태로 되돌린다. mutex를 쥐고 부른다.
+    void ForgetPassedFailure(StreamedBulkFileRecord& file) noexcept;
     // mutex 안에서 ioPins를 올려 둔 요청의 IO 취소를 부르고 핀을 놓는다(mutex 밖에서 부른다).
     void CancelPinned(StreamedBulkReadOp* op) noexcept;
 

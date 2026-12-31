@@ -69,6 +69,9 @@ struct AnimationVectorCell {
 struct AnimationTextCell {
     // 지금 글을 out에 쓴다. out은 비어 있다. 실패하면 앞의 글을 그대로 보인다.
     Delegate<Result<void>(String&)> read{};
+    // 참이면 고른 것들의 글이 서로 다른 것이다. read를 부르지 않고 빈칸에 "Multiple Values"를
+    // 흐리게 보이고, 새로 친 글만 쓴다.
+    Delegate<bool()> mixed{};
     // 보이던 것과 다른 글만 온다. 받지 않으면 칸은 read의 글로 돌아간다.
     Delegate<void(StringView)> write{};
     Delegate<bool()> enabled{};
@@ -77,6 +80,8 @@ struct AnimationTextCell {
 // 체크 상자다. read가 비어 있는 값을 돌려주면 꺼진다.
 struct AnimationCheckCell {
     Delegate<Optional<bool>()> read{};
+    // read가 비었을 때 묻는다. 참이면 고른 것들의 값이 서로 다른 것이다. 누르면 켠다.
+    Delegate<bool()> mixed{};
     Delegate<void(bool)> write{};
     Delegate<bool()> enabled{};
 };
@@ -138,6 +143,9 @@ public:
     // 한 줄 글이다. 넘치면 줄이고 툴팁에 모두 보인다.
     ElementResult MakeText(Allocator& allocator, const InspectorRowUi& ui,
                            Delegate<Text()>&& text) noexcept;
+    // 오류 아이콘과 그 까닭이다. 까닭은 MakeText의 글이다.
+    ElementResult MakeIssue(Allocator& allocator, const InspectorRowUi& ui,
+                            Delegate<Text()>&& reason) noexcept;
     // 열 때마다 text를 묻는 툴팁을 target에 단다.
     static Result<void> SetToolTip(ui::Element& target, Allocator& allocator,
                                    const InspectorRowUi& ui, Delegate<Text()>&& text) noexcept;

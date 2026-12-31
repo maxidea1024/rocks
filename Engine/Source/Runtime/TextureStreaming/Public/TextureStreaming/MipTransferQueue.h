@@ -51,8 +51,22 @@ struct MipTransferDesc {
     // 된다. Begin이 성공하면 큐는 전송이 끝날 때 OnRendererReleased를 한 번 부르고, 그때까지
     // 소스가 살아 있어야 한다. Begin이 실패하면 부르지 않는다.
     render::RenderStreamSource* source = nullptr;
-    // 새 mip을 읽는 순서다.
+    // 새 mip을 읽는 순서다. 렌더 lane에 넘기는 순서도 이것을 따른다(MipTransferLimits).
     render::RenderStreamPriority priority = render::RenderStreamPriority::Low;
+    // 새 장치 텍스처가 차지할 바이트다(Device::TextureAllocationBytes). 만들 때까지 PromisedBytes에
+    // 든다. 0이면 세지 않는다.
+    uint64 textureBytes = 0;
+};
+
+// Update 한 번에 렌더 lane으로 넘기는 올림의 상한이다(Docs/Design/TextureStreaming 5.10.3절). 0이면
+// 없다. 내림은 메모리를 돌려주는 일이라 세지 않는다. 상한보다 큰 전송도 한 번에 하나는 넘어간다.
+struct MipTransferLimits {
+    uint32 maxUploads = 0;
+    // 새 mip의 바이트를 합친 것이다.
+    uint64 maxUploadBytes = 0;
+
+    friend constexpr bool operator==(const MipTransferLimits&,
+                                     const MipTransferLimits&) noexcept = default;
 };
 
 // 끝난 전송 하나의 결과다.
@@ -67,9 +81,13 @@ struct MipTransferResult {
     // mip이 없음, StaleHandle은 텍스처가 그 사이 회수됨이다. 그 밖은 IO나 장치의 오류다.
     ErrorCode error = ErrorCode::None;
     // 읽거나 넘기거나 새 텍스처를 채우다 메모리가 모자랐다(error는 OutOfMemory). 그 mip의 실패가
-    // 아니므로 조금 뒤에 같은 요청을 다시 해도 된다. 장치가 새 텍스처를 만들지 못한 OutOfMemory는
-    // 거짓이다: 비디오 메모리가 모자란 것이라 바로 다시 해도 같다.
+    // 아니므로 조금 뒤에 같은 요청을 다시 해도 된다.
     bool canRetry = false;
+    // 장치가 새 텍스처를 만들지 못했다(error는 OutOfMemory, canRetry는 거짓). 비디오 메모리가
+    // 모자란 것이라 다른 텍스처를 내린 뒤에 다시 해야 한다. liveBytes는 그때 스트리밍 텍스처가 쓰던
+    // 바이트다(DeviceMemoryPressure::NoteFailure에 준다).
+    bool isDeviceFull = false;
+    uint64 liveBytes = 0;
 };
 
 // 진단 값이다.
@@ -79,6 +97,8 @@ struct MipTransferStats {
     usize reading = 0;
     // 진행 중인 전송이 쥔 staging의 바이트다.
     uint64 stagingBytes = 0;
+    // PromisedBytes와 같다.
+    uint64 promisedBytes = 0;
     // 지금까지 mip 수를 바꾼 전송의 수와, 그 가운데 올림의 수다.
     uint64 completed = 0;
     uint64 grown = 0;
@@ -123,7 +143,10 @@ inline constexpr uint64 StagingMipAlignment = 512;
 //   작업을 낸 스레드에서 돌기 때문이다.
 // - 한 텍스처에 전송은 한 번에 하나다. 부른 쪽이 지킨다.
 // - Begin이 성공한 전송마다 Update가 결과를 정확히 한 번 준다.
-// - 프레임의 기록이 그 텍스처의 lease를 쥐고 있으면 게시를 미루고 다음 Update가 다시 낸다.
+// - 올림을 렌더 lane에 넘기는 순서는 급한 것(Normal) 먼저, 그 안에서는 시작한 순서다. 상한
+//   (SetLimits)에 걸린 것은 staging을 쥔 채 다음 Update를 기다린다.
+// - 프레임의 기록이 그 텍스처의 lease를 쥐고 있으면 게시를 미루고 다음 Update가 다시 낸다. 그런
+//   올림은 급하지 않은 것들의 맨 뒤로 간다. 상한이 하나일 때 뒤의 것을 막지 않게 한다.
 // - 렌더 lane에 넘긴 복사는 프레임을 기다리지 않고 Update마다 한 번 제출한다. 창을 최소화해
 //   프레임이 없는 동안에도 staging과 바꾼 옛 텍스처의 메모리가 돌아온다. staging이 모자라 시작하지
 //   못했으면 넘길 것이 없어도 한 번 거두게 한다.
@@ -169,6 +192,22 @@ public:
     // 번 부른다. 오류: results의 할당 실패 OutOfMemory(받지 못한 결과는 다음 호출이 준다).
     Result<void> Update(Array<MipTransferResult>& results) noexcept;
 
+    // 다음 Update부터 듣는다. 처음에는 상한이 없다.
+    void SetLimits(const MipTransferLimits& limits) noexcept {
+        limits_ = limits;
+    }
+
+    // 시작했지만 장치가 아직 만들지 않은 새 텍스처의 바이트다(MipTransferDesc::textureBytes의 합).
+    // 장치가 텍스처를 만들어 자기 메모리에 센 뒤에 뺀다. 그래서 이것을 먼저 읽고
+    // Device::QueryMemoryUsage를 나중에 읽으면, 막 만든 텍스처가 두 값 모두에서 빠지는 일이 없다.
+    uint64 PromisedBytes() const noexcept;
+
+    // 넘길 것이 없어도 다음 Update가 업로드를 한 번 제출하게 한다. 그리는 프레임이 없을 때, GPU가
+    // 다 쓴 옛 텍스처의 메모리를 돌려받으려는 쪽이 부른다.
+    void RequestReclaim() noexcept {
+        wantsSubmit_ = true;
+    }
+
     // 진행 중인 읽기가 모두 끝날 때까지 이 스레드를 막는다. 종료와, 상주를 기다려야 하는 도구만
     // 쓴다.
     void WaitForReads() noexcept;
@@ -189,6 +228,10 @@ private:
     void RequestCancel(detail::MipTransferState& transfer) noexcept;
     // 읽기가 끝난 전송을 끝내거나 렌더 lane에 넘긴다. 넘겼으면 참이다.
     bool Advance(detail::MipTransferState& transfer) noexcept;
+    // 렌더 lane에 넘기기만 하면 되는 올림인지다. 실패했거나 취소한 것은 아니다.
+    bool IsUploadReady(const detail::MipTransferState& transfer) const noexcept;
+    // 넘길 올림을 순서대로 상한까지 넘긴다.
+    void PostUploads() noexcept;
     // staging을 놓고 결과를 적는다. 전송을 쥔 쪽(게임 lane이나 lane 작업)이 부른다.
     void Finish(detail::MipTransferState& transfer, ErrorCode error, bool canRetry) noexcept;
 
@@ -200,10 +243,16 @@ private:
     mutable platform::Mutex mutex_;
     platform::ConditionVariable readsChanged_;
     SlotArray<UniquePtr<detail::MipTransferState>> transfers_;
+    MipTransferLimits limits_;
+    // PostUploads가 쓴다. 자리는 전송을 시작할 때 잡으므로 넣는 일은 실패하지 않는다.
+    Array<detail::MipTransferState*> ready_;
     // 다음 Update가 업로드를 제출할지다: 넘긴 전송이 기록한 복사가 있거나, staging이 모자라
-    // 시작하지 못한 전송이 있었다(제출의 완료 통지가 끝난 staging을 거둔다). 제출 작업을 낼 때까지
-    // 남는다.
+    // 시작하지 못한 전송이 있었거나(제출의 완료 통지가 끝난 staging을 거둔다), RequestReclaim을
+    // 불렀다. 제출 작업을 낼 때까지 남는다.
     bool wantsSubmit_ = false;
+    // 아래는 잠금이 지킨다.
+    uint64 nextOrder_ = 0;
+    uint64 promisedBytes_ = 0;
     MipTransferStats totals_;
 };
 

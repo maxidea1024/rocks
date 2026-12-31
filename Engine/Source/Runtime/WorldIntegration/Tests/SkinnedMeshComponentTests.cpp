@@ -15,7 +15,7 @@ TEST(SkinnedMesh_DefaultsMatchUe) {
     REQUIRE(world.Initialize());
     const ObjectHandle mesh = fixture.AddMesh();
     REQUIRE(!mesh.IsNull());
-    CHECK(world.With<SkeletalMeshComponent>(mesh, [](SkeletalMeshComponent& component) noexcept {
+    const auto checkDefaults = [](SkeletalMeshComponent& component) noexcept {
         CHECK(component.CollisionProfileName() == rocks::StringView("NoCollision"));
         CHECK(component.CanCharacterStepUpOn() == rocks::CanBeCharacterBase::Owner);
         CHECK(component.CastsShadow() && component.UsesAsOccluder());
@@ -49,7 +49,8 @@ TEST(SkinnedMesh_DefaultsMatchUe) {
         CHECK(!component.DisplaysBones());
 #endif
         CHECK(component.Mobility() == rocks::ComponentMobility::Movable);
-    }));
+    };
+    CHECK(world.With<SkeletalMeshComponent>(mesh, checkDefaults));
     REQUIRE(world.Shutdown());
 }
 
@@ -297,7 +298,7 @@ TEST(SkinnedMesh_BoolSetters) {
     REQUIRE(world.Initialize());
     const ObjectHandle mesh = fixture.AddMesh();
     REQUIRE(!mesh.IsNull());
-    CHECK(world.With<SkeletalMeshComponent>(mesh, [](SkeletalMeshComponent& c) noexcept {
+    const auto changeSettings = [](SkeletalMeshComponent& c) noexcept {
         c.SetSyncAttachParentLod(false);
         c.SetIgnoreLeaderPoseComponentLod(true);
         c.SetSkinWeightProfileOnRenderThread(true);
@@ -330,7 +331,8 @@ TEST(SkinnedMesh_BoolSetters) {
         c.SetDisplayBones(true);
         CHECK(c.DisplaysBones());
 #endif
-    }));
+    };
+    CHECK(world.With<SkeletalMeshComponent>(mesh, changeSettings));
     REQUIRE(world.Shutdown());
 }
 
@@ -358,7 +360,7 @@ TEST(SkinnedMesh_SharedLoadCopy) {
     CHECK(shared.generation != 0 && second->generation > shared.generation);
 }
 
-// 38.5절: 메시의 커브 정보도 morph 표시를 더하고, 두 에셋이 같은 이름을 써도 하나다.
+// 38.5절: 메시의 커브 정보도 morph와 머티리얼 표시를 더하고, 두 에셋이 같은 이름을 써도 하나다.
 TEST(SkinnedMesh_MeshCurvesJoinMorphCurves) {
     Fixture fixture;
     REQUIRE(fixture.registered);
@@ -384,6 +386,8 @@ TEST(SkinnedMesh_MeshCurvesJoinMorphCurves) {
     REQUIRE(shared.morphCurves.Size() == 2);
     CHECK(shared.morphCurves[0] == assets.Intern("Smile"));
     CHECK(shared.morphCurves[1] == assets.Intern("Frown"));
+    REQUIRE(!shared.materialCurves.IsEmpty());
+    CHECK(shared.materialCurves[shared.materialCurves.Size() - 1] == assets.Intern("Glow"));
 }
 
 // 38.5절: 쿠킹 LOD가 있는데 bulk를 읽을 패키지가 없으면 렌더 몫만 비우고(Warning) pose 몫은
@@ -821,8 +825,8 @@ TEST(SkinnedMesh_PolyteLod) {
 
 // 38.7절 skinning: 렌더 몫 없음은 아무것도 안 함, 첫 갱신은 이전 = 현재, 첫 frame 두 번째 갱신은
 // 이전 = 다시 쓴 현재, 이어진 frame 두 번째 갱신은 이전 유지, renderStatic은 참조 pose·숨김 무시,
-// LOD 바뀜은 이전 = 현재, Tick이 대기 표지를 두 번 쓴다, morph 가중치는 LOD target 수의 0, 렌더 몫
-// 없는 메시로 바꾸면 이력이 빈다.
+// LOD 바뀜은 새 배치로 옮긴 지난 행렬, Tick이 대기 표지를 두 번 쓴다, morph 가중치는 LOD target
+// 수의 0, 렌더 몫 없는 메시로 바꾸면 이력이 빈다.
 TEST(SkinnedMesh_Skinning) {
     Fixture fixture;
     REQUIRE(fixture.registered);
@@ -885,7 +889,7 @@ TEST(SkinnedMesh_Skinning) {
         c.OnTick(tick);
         CHECK(SameMatrix(history.Current()[1], reference) &&
               SameMatrix(history.Previous()[1], reference));
-        // LOD 바뀜: 배치가 달라 이전 = 현재, morph는 새 LOD target 수.
+        // LOD 바뀜: 지난 행렬을 옮긴다(움직이지 않아 이전 = 현재), morph는 새 LOD target 수.
         REQUIRE(c.SetForcedLodModel(3));
         tick.frameIndex = 15;
         c.OnTick(tick);

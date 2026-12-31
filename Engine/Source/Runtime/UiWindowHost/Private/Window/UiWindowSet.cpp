@@ -319,6 +319,24 @@ void UiWindowSet::PumpFontDistanceFields() noexcept {
     }
 }
 
+void UiWindowSet::SetFontUnloadFacesSource(Delegate<bool()>&& source) noexcept {
+    fontUnloadFaces_ = Move(source);
+}
+
+void UiWindowSet::BeginFontFrame() noexcept {
+    if (font_ == nullptr) {
+        return;
+    }
+
+    if (fontUnloadFaces_.IsBound()) {
+        font_->SetUnloadFacesOnFlush(fontUnloadFaces_.Execute());
+    }
+
+    if (font_->BeginFrame()) {
+        InvalidateAllTextShaping();
+    }
+}
+
 void UiWindowSet::InvalidateAllTextShaping() noexcept {
     for (usize index = 0; index < windows_.SlotCount(); ++index) {
         const SlotHandle handle = windows_.HandleAt(index);
@@ -461,30 +479,41 @@ Result<SharedPtr<TextLabel>> UiWindowSet::MakeTitle(const Text& text,
     return makeTitle_.Execute(text, font);
 }
 
-Result<void> UiWindowSet::AttachMenuRow(UiWindow& host, const MainMenuFactory& makeMenu) noexcept {
-    // OS 테두리 창(직접 그린 테두리를 못 쓰는 플랫폼)은 내용 위 줄에 주 메뉴를 둔다(UW7c R11).
-    // 루트는 메뉴가 팝업을 열 수 있게 Overlay(팝업 호스트)다.
-    auto menu = makeMenu.Execute(host.app_, *host.window_);
-    if (!menu) {
-        return Result<void>::Failure(menu.Error());
-    }
-
+Result<void> UiWindowSet::AttachPlainRoot(UiWindow& host,
+                                          const MainMenuFactory* makeMenu) noexcept {
+    // OS 테두리 창(직접 그린 테두리를 못 쓰는 플랫폼)의 루트도 WindowChrome처럼 Overlay(팝업
+    // 호스트)다 — 주 메뉴가 없는 창도 콤보·문맥 메뉴가 팝업을 연다.
     auto root = SharedPtr<Overlay>::TryMake(allocator_, allocator_);
-    auto stack = SharedPtr<VerticalStack>::TryMake(allocator_, allocator_);
-    if (!root || !stack) {
-        return Result<void>::Failure(!root ? root.Error() : stack.Error());
+    if (!root) {
+        return Result<void>::Failure(root.Error());
     }
 
-    auto added = stack.Value()->TryAddSlot(menu.Value(), Auto);
-    if (added) {
-        added = stack.Value()->TryAddSlot(host.content_, Fill(1));
+    SharedPtr<Element> body = host.content_;
+    if (makeMenu != nullptr) {
+        // 주 메뉴는 내용 위 줄에 둔다(UW7c R11).
+        auto menu = makeMenu->Execute(host.app_, *host.window_);
+        if (!menu) {
+            return Result<void>::Failure(menu.Error());
+        }
+
+        auto stack = SharedPtr<VerticalStack>::TryMake(allocator_, allocator_);
+        if (!stack) {
+            return Result<void>::Failure(stack.Error());
+        }
+
+        auto added = stack.Value()->TryAddSlot(menu.Value(), Auto);
+        if (added) {
+            added = stack.Value()->TryAddSlot(host.content_, Fill(1));
+        }
+
+        if (!added) {
+            return added;
+        }
+
+        body = Move(stack.Value());
     }
 
-    if (added) {
-        added = root.Value()->TryAddChild(stack.Value());
-    }
-
-    if (!added) {
+    if (auto added = root.Value()->TryAddChild(body); !added) {
         return added;
     }
 
@@ -503,7 +532,7 @@ Result<void> UiWindowSet::AttachChrome(UiWindow& host, bool modal,
     }
 
     if (host.window_->Frame() != platform::WindowFrame::Custom) {
-        return makeMenu != nullptr ? AttachMenuRow(host, *makeMenu) : Result<void>::Success();
+        return AttachPlainRoot(host, makeMenu);
     }
 
     auto bar = SharedPtr<WindowTitleBar>::TryMake(allocator_, allocator_);
@@ -639,6 +668,12 @@ Result<UiWindow*> UiWindowSet::AddWindow(UniquePtr<platform::Window> window,
 
     if (auto chromed = AttachChrome(host, modal, makeMenu); !chromed) {
         return Result<UiWindow*>::Failure(chromed.Error());
+    }
+
+    if (modal) {
+        // 요소 초점이 없어도 대화상자가 Enter·Escape를 받는다(20.7절 창 키 대상 — UE 대화상자는
+        // SWindow 자신이다).
+        host.app_.SetWindowKeyTarget(host.content_);
     }
 
     host.app_.SetVectorImageResolver(&icons_);
@@ -1183,6 +1218,7 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
     host.presentedWidth_ = host.window_->Width();
     host.presentedHeight_ = host.window_->Height();
     host.presentedIconsRevision_ = icons_.Revision();
+    host.presentedFontRevision_ = font_ != nullptr ? font_->ResourceRevision() : 0;
     host.fontSerialPainted_ = fontCommitSerial_;
     host.textureContentSeen_ = textureContent;
     host.outputRevisionSeen_ = outputRevision;
@@ -1527,6 +1563,8 @@ Result<bool> UiWindowSet::Step() noexcept {
     // 앞 Step이 오류로 끝났으면 쌓인 대상이 남아 있다(지금은 없을 수 있는 창의 batch를 가리킨다).
     frame_.Clear();
     closed_.Clear();
+    // 쌓은 목록이 없고 아직 어느 창도 배치하지 않은 자리다. 비움을 여기서만 한다.
+    BeginFontFrame();
     // 이 스레드의 OS 메시지를 한 번에 처리해 창마다 나눈다(Docs/Design/UiToolkit 19.2절).
     platform::PumpMessages();
     // 미룬 Remove(모달 닫기·OS 파일 끌기 콜백)를 갱신 전에 먼저 치운다 — 닫힌 모달이 이번 차례의
@@ -1663,11 +1701,13 @@ Result<void> UiWindowSet::CaptureWindow(UiWindow& window, Array<uint8>& rgba, ui
                                         uint32& height) noexcept {
     const uint32 targetWidth = window.window_->Width();
     const uint32 targetHeight = window.window_->Height();
-    // batch가 지금 창 크기·아이콘 atlas와 맞아야 한다(크기 조절이 아직 반영되지 않았거나 atlas가
-    // 비워졌으면 그 batch는 틀린 그림을 그린다 — 호출자가 Step을 한 번 더 돈다).
+    // batch가 지금 창 크기·아이콘 atlas·글리프 텍스처와 맞아야 한다(크기 조절이 아직 반영되지
+    // 않았거나 atlas나 글리프 텍스처가 비워졌으면 그 batch는 틀린 그림을 그린다 — 호출자가 Step을
+    // 한 번 더 돈다).
     if (!window.presented_ || targetWidth == 0 || targetHeight == 0 ||
         window.presentedWidth_ != targetWidth || window.presentedHeight_ != targetHeight ||
-        window.presentedIconsRevision_ != icons_.Revision()) {
+        window.presentedIconsRevision_ != icons_.Revision() ||
+        window.presentedFontRevision_ != (font_ != nullptr ? font_->ResourceRevision() : 0)) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 

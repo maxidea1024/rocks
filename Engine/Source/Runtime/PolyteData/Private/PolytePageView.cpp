@@ -99,13 +99,23 @@ PolytePageCluster PolytePageView::Cluster(uint32 index) const noexcept {
     PolytePageCluster cluster;
     const uint32 vertices = Header(index, PolyteClusterVertexWord);
     cluster.positionPlace = vertices & PolyteOffsetMask;
-    cluster.vertexCount = ((vertices >> PolyteVertexCountShift) & PolyteVertexCountMask) + 1;
     cluster.uvChannels = (vertices >> PolyteUvChannelsShift) & PolyteUvChannelsMask;
     cluster.tangents = (vertices & PolyteHasTangents) != 0;
 
     const uint32 triangles = Header(index, PolyteClusterTriangleWord);
-    cluster.trianglePlace = triangles & PolyteOffsetMask;
-    cluster.triangleCount = ((triangles >> PolyteTriangleCountShift) & PolyteTriangleCountMask) + 1;
+    const uint32 items = ((triangles >> PolyteTriangleCountShift) & PolyteTriangleCountMask) + 1;
+    if ((vertices & PolyteVoxels) != 0) {
+        cluster.vertexCount = triangles & PolyteOffsetMask;
+        cluster.brickCount = items;
+        cluster.voxelSize = platform::BitCast<float>(words_[cluster.positionPlace]);
+        cluster.voxelRoughness = (vertices & PolyteVoxelRoughness) != 0;
+        cluster.voxelCoverage = (vertices & PolyteVoxelCoverage) != 0;
+    } else {
+        cluster.vertexCount = ((vertices >> PolyteVertexCountShift) & PolyteVertexCountMask) + 1;
+        cluster.trianglePlace = triangles & PolyteOffsetMask;
+        cluster.triangleCount = items;
+    }
+
     cluster.level = (triangles >> PolyteLevelShift) & PolyteLevelMask;
 
     const uint32 attributes = Header(index, PolyteClusterAttributeWord);
@@ -149,9 +159,7 @@ PolytePageCluster PolytePageView::Cluster(uint32 index) const noexcept {
         const uint32 lengths = Header(index, PolyteClusterSectionLengthWord);
         const uint32 first = lengths & PolyteInlineLengthMask;
         const uint32 second = (lengths >> PolyteInlineLengthShift) & PolyteInlineLengthMask;
-        cluster.sectionRangeCount = first >= cluster.triangleCount            ? 1
-                                    : first + second >= cluster.triangleCount ? 2
-                                                                              : 3;
+        cluster.sectionRangeCount = first >= items ? 1 : first + second >= items ? 2 : 3;
     }
 
     cluster.lodCenter = Vec3(HeaderFloat(index, PolyteClusterLodSphere),
@@ -203,6 +211,26 @@ void PolytePageView::Triangle(const PolytePageCluster& cluster, uint32 triangle,
     vertices[0] = code & ((1u << PolyteTriangleBaseBits) - 1u);
     vertices[1] = vertices[0] + ((code >> PolyteTriangleBaseBits) & DeltaMask);
     vertices[2] = vertices[0] + (code >> (PolyteTriangleBaseBits + PolyteTriangleDeltaBits));
+}
+
+PolytePageBrick PolytePageView::Brick(const PolytePageCluster& cluster,
+                                      uint32 index) const noexcept {
+    const uint32* words =
+        words_.Data() + cluster.positionPlace + PolyteBrickHeaderWords + index * PolyteBrickWords;
+    PolytePageBrick brick;
+    brick.mask = words[0] | (static_cast<uint64>(words[1]) << 32);
+    const uint32 places[] = {words[2] & PolyteBrickPlaceMask, words[2] >> PolyteBrickPlaceShift,
+                             words[3] & PolyteBrickPlaceMask};
+    for (uint32 axis = 0; axis < 3; ++axis) {
+        brick.min[axis] =
+            static_cast<int32>(static_cast<uint32>(cluster.positionMin[axis]) + places[axis]);
+        brick.size[axis] = ((words[3] >> (PolyteBrickSizeShift + axis * PolyteBrickSizeBits)) &
+                            PolyteBrickSizeMask) +
+                           1;
+    }
+
+    brick.firstVoxel = words[3] >> PolyteBrickFirstVoxelShift;
+    return brick;
 }
 
 Vec3 PolytePageView::Position(const PolytePageCluster& cluster, uint32 vertex) const noexcept {
@@ -263,6 +291,17 @@ PolytePageVertex PolytePageView::Attributes(const PolytePageCluster& cluster,
         result.uv[channel] = Vec2(DecodePolyteUv(codeU), DecodePolyteUv(codeV));
     }
 
+    // 남은 것은 속성의 끝에 있다.
+    bit = start + cluster.attributeBits - (cluster.voxelRoughness ? PolyteVoxelShapeBits : 0) -
+          (cluster.voxelCoverage ? PolyteVoxelShapeBits : 0);
+    if (cluster.voxelRoughness) {
+        result.voxelRoughness = static_cast<uint8>(read(PolyteVoxelShapeBits));
+    }
+
+    if (cluster.voxelCoverage) {
+        result.voxelCoverage = static_cast<uint8>(read(PolyteVoxelShapeBits));
+    }
+
     return result;
 }
 
@@ -295,16 +334,16 @@ bool PolytePageView::CheckSkin(uint32 index, uint32 boneCount) const noexcept {
     }
 
     const bool weighted = cluster.influences > 1;
+    const uint32 owners = cluster.brickCount != 0 ? cluster.brickCount : cluster.vertexCount;
     const uint32 listWords = (cluster.boneCount + PolyteBonesPerWord - 1) / PolyteBonesPerWord;
     const uint32 stride = cluster.boneIndexBits + cluster.boneWeightBits;
-    if (cluster.influences > PolyteLayoutMaxInfluences ||
+    if (cluster.influences > (cluster.brickCount != 0 ? 1 : PolyteLayoutMaxInfluences) ||
         cluster.boneCount > PolyteLayoutMaxBones ||
         cluster.boneIndexBits > PolyteLayoutMaxBoneIndexBits ||
         cluster.boneWeightBits > PolyteLayoutMaxBoneWeightBits ||
         cluster.boneWeightBits < (weighted ? PolyteLayoutMinBoneWeightBits : 0u) ||
         (!weighted && cluster.boneWeightBits != 0) ||
-        !Holds(cluster.skinPlace + listWords,
-               uint64{cluster.vertexCount} * cluster.influences * stride)) {
+        !Holds(cluster.skinPlace + listWords, uint64{owners} * cluster.influences * stride)) {
         return false;
     }
 
@@ -318,7 +357,7 @@ bool PolytePageView::CheckSkin(uint32 index, uint32 boneCount) const noexcept {
     const uint32 total = (1u << cluster.boneWeightBits) - 1u;
     const uint32 first = cluster.skinPlace + listWords;
     uint64 bit = 0;
-    for (uint32 vertex = 0; vertex < cluster.vertexCount; ++vertex) {
+    for (uint32 owner = 0; owner < owners; ++owner) {
         uint32 sum = 0;
         uint32 last = total;
         for (uint32 influence = 0; influence < cluster.influences; ++influence, bit += stride) {
@@ -350,10 +389,68 @@ bool PolytePageView::CheckSkin(uint32 index, uint32 boneCount) const noexcept {
     return true;
 }
 
+bool PolytePageView::CheckTriangles(const PolytePageCluster& cluster) const noexcept {
+    if (!Holds(cluster.trianglePlace, uint64{cluster.triangleCount} * PolyteTriangleBits)) {
+        return false;
+    }
+
+    uint32 newest = 0;
+    for (uint32 triangle = 0; triangle < cluster.triangleCount; ++triangle) {
+        uint32 vertices[3] = {};
+        Triangle(cluster, triangle, vertices);
+        const uint32 last = vertices[1] > vertices[2] ? vertices[1] : vertices[2];
+        newest = last > newest ? last : newest;
+        if (last >= cluster.vertexCount || newest - vertices[0] >= PolyteVertexWindow) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool PolytePageView::CheckBricks(const PolytePageCluster& cluster) const noexcept {
+    using namespace polyte_page_view;
+
+    if (cluster.tangents || cluster.tangentBits != 0 || !IsFinite(cluster.voxelSize) ||
+        !(cluster.voxelSize > 0.0f) || cluster.vertexCount > PolyteLayoutMaxVoxels) {
+        return false;
+    }
+
+    uint32 voxels = 0;
+    for (uint32 index = 0; index < cluster.brickCount; ++index) {
+        const PolytePageBrick brick = Brick(cluster, index);
+        uint32 sizes[3] = {};
+        for (uint32 cell = 0; cell < 64; ++cell) {
+            if ((brick.mask >> cell & 1) != 0) {
+                sizes[0] = math::Max(sizes[0], cell % 4 + 1);
+                sizes[1] = math::Max(sizes[1], cell / 4 % 4 + 1);
+                sizes[2] = math::Max(sizes[2], cell / 16 + 1);
+            }
+        }
+
+        // 빈 brick은 크기가 0이라 여기서 걸린다.
+        if (sizes[0] != brick.size[0] || sizes[1] != brick.size[1] || sizes[2] != brick.size[2] ||
+            brick.firstVoxel != voxels) {
+            return false;
+        }
+
+        voxels += static_cast<uint32>(platform::PlatformMath::PopCount64(brick.mask));
+    }
+
+    return voxels == cluster.vertexCount;
+}
+
 bool PolytePageView::CheckCluster(uint32 index, uint32 sectionCount) const noexcept {
     using namespace polyte_page_view;
 
+    // 머리를 풀 때 brick 자료의 첫 word를 읽는다.
+    const uint32 firstWord = Header(index, PolyteClusterVertexWord);
+    if ((firstWord & PolyteVoxels) != 0 && !Holds(firstWord & PolyteOffsetMask, 32)) {
+        return false;
+    }
+
     const PolytePageCluster cluster = Cluster(index);
+    const bool voxels = cluster.brickCount != 0;
     if (cluster.uvChannels > PolyteLayoutMaxUvChannels ||
         cluster.normalBits < PolyteMinNormalBits ||
         cluster.tangentBits > PolyteLayoutMaxTangentBits ||
@@ -368,9 +465,10 @@ bool PolytePageView::CheckCluster(uint32 index, uint32 sectionCount) const noexc
     uint32 positionBits = 0;
     for (uint32 axis = 0; axis < 3; ++axis) {
         // 가장 큰 격자점도 int에 들어야 한다.
-        const int64 last =
-            int64{cluster.positionMin[axis]} + ((int64{1} << cluster.positionBits[axis]) - 1);
-        if (cluster.positionBits[axis] > PolyteLayoutMaxPositionBits ||
+        const int64 last = int64{cluster.positionMin[axis]} +
+                           (voxels ? int64{PolyteLayoutMaxBrickPlace} + PolyteBrickSizeMask + 1
+                                   : (int64{1} << cluster.positionBits[axis]) - 1);
+        if (cluster.positionBits[axis] > (voxels ? 0 : PolyteLayoutMaxPositionBits) ||
             last > NumericLimits<int32>::Max()) {
             return false;
         }
@@ -406,22 +504,15 @@ bool PolytePageView::CheckCluster(uint32 index, uint32 sectionCount) const noexc
         attributeBits += bitsU + bitsV;
     }
 
-    if (attributeBits != cluster.attributeBits ||
-        !Holds(cluster.trianglePlace, uint64{cluster.triangleCount} * PolyteTriangleBits) ||
-        !Holds(cluster.positionPlace, uint64{cluster.vertexCount} * positionBits) ||
-        !Holds(cluster.attributePlace, uint64{cluster.vertexCount} * attributeBits)) {
+    attributeBits += cluster.voxelRoughness ? PolyteVoxelShapeBits : 0;
+    attributeBits += cluster.voxelCoverage ? PolyteVoxelShapeBits : 0;
+    const uint64 placeBits =
+        voxels ? (PolyteBrickHeaderWords + uint64{cluster.brickCount} * PolyteBrickWords) * 32
+               : uint64{cluster.vertexCount} * positionBits;
+    if (attributeBits != cluster.attributeBits || !Holds(cluster.positionPlace, placeBits) ||
+        !Holds(cluster.attributePlace, uint64{cluster.vertexCount} * attributeBits) ||
+        !(voxels ? CheckBricks(cluster) : CheckTriangles(cluster))) {
         return false;
-    }
-
-    uint32 newest = 0;
-    for (uint32 triangle = 0; triangle < cluster.triangleCount; ++triangle) {
-        uint32 vertices[3] = {};
-        Triangle(cluster, triangle, vertices);
-        const uint32 last = vertices[1] > vertices[2] ? vertices[1] : vertices[2];
-        newest = last > newest ? last : newest;
-        if (last >= cluster.vertexCount || newest - vertices[0] >= PolyteVertexWindow) {
-            return false;
-        }
     }
 
     const uint32 sections = Header(index, PolyteClusterSectionWord);
@@ -442,7 +533,7 @@ bool PolytePageView::CheckCluster(uint32 index, uint32 sectionCount) const noexc
         covered += found.triangleCount;
     }
 
-    return covered == cluster.triangleCount;
+    return covered == (voxels ? cluster.brickCount : cluster.triangleCount);
 }
 
 } // namespace rocks

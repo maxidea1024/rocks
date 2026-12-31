@@ -3,6 +3,7 @@
 #include <UiFramework/Text/Markdown/MarkdownView.h>
 #include <UiFramework/Text/TextShaper.h>
 #include <UiWidget/Core/Widget.h>
+#include <UiWidget/Text/WidgetFont.h>
 
 namespace rocks::ui {
 
@@ -29,6 +30,11 @@ public:
     // 기본 글꼴 크기(96 DPI 포인트)다. 양의 유한수가 아니면 InvalidArgument다.
     Result<void> SetFontSize(float size) noexcept;
     float FontSize() const noexcept;
+    // 문서 글꼴(에셋·typeface·자간·기울임)을 바꾼다. 제목은 그 글꼴의 Bold, 코드는 Mono다(글꼴에
+    // 없으면 첫 entry). 오류: ToFontStyle의 오류, 다시 만들기 오류, 복사 실패 OutOfMemory(실패하면
+    // 앞 글꼴과 글을 둔다).
+    Result<void> SetFont(const WidgetFont& font) noexcept;
+    const WidgetFont& GetFont() const noexcept;
     Result<void> SetSelectable(bool selectable) noexcept;
     bool IsSelectable() const noexcept;
     // 로캘이 바뀌었을 때 같은 원문으로 다시 만든다.
@@ -44,6 +50,7 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "fontSize", Notify, Edit, Category = "Appearance", Min = 0,
                    ExclusiveMin)
     float fontSize_ = 16;
+    ROCKS_PROPERTY(ReadOnly, Name = "font", Edit, Category = "Appearance") WidgetFont font_;
     ROCKS_PROPERTY(ReadOnly, Name = "selectable", Notify, Edit, Category = "Behavior",
                    Help = "Lets the user select and copy the text.")
     bool selectable_ = false;

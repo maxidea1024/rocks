@@ -169,7 +169,7 @@ namespace embree
     {
       __forceinline QuadMIntersector1Pluecker() {}
 
-      __forceinline QuadMIntersector1Pluecker(const Ray& ray, const void* ptr) {}
+      __forceinline QuadMIntersector1Pluecker(const Ray& ray [[maybe_unused]], const void* ptr [[maybe_unused]]) {}
 
       __forceinline void intersect(RayHit& ray, RayQueryContext* context,
                                    const Vec3vf<M>& v0, const Vec3vf<M>& v1, const Vec3vf<M>& v2, const Vec3vf<M>& v3,
@@ -297,7 +297,7 @@ namespace embree
     template<int M, int K, bool filter>
     struct QuadMIntersectorKPlueckerBase
     {
-      __forceinline QuadMIntersectorKPlueckerBase(const vbool<K>& valid, const RayK<K>& ray) {}
+      __forceinline QuadMIntersectorKPlueckerBase(const vbool<K>& valid [[maybe_unused]], const RayK<K>& ray [[maybe_unused]]) {}
             
       /*! Intersects K rays with one of M triangles. */
       template<typename Epilog>

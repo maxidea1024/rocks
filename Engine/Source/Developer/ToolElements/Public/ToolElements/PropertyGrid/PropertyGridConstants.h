@@ -71,6 +71,11 @@ inline constexpr TextLiteral PropertyGridMapCount =
     Loc("ToolElements.PropertyGrid.MapCount",
         "{Count, plural, one {# Map element} other {# Map elements}}",
         {.note = "Count is the number of elements in a map property."});
+// 줄어든 이름의 툴팁이다(Name은 행 이름 전체, ToolTip은 행 툴팁).
+inline constexpr TextLiteral PropertyGridNameWithToolTip =
+    Loc("ToolElements.PropertyGrid.NameWithToolTip", "{Name}\n\n{ToolTip}",
+        {.note = "Name is the full property name, shown because the row had to shorten it; ToolTip "
+                 "is the property help text."});
 // 행 툴팁에 안내 한 줄을 붙인 글이다(PropertyGridItem::toolTipNote — ToolTip은 필드 도움말, Note는
 // 원본 안내).
 inline constexpr TextLiteral PropertyGridToolTipWithNote =

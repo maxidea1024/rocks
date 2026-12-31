@@ -2,8 +2,10 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/StringBuilder.h>
+#include <Platform/Atomics.h>
 #include <Platform/Fatal.h>
 #include <Platform/Process.h>
+#include <Platform/Sync.h>
 #include <Platform/Thread.h>
 #include <ScriptDebug/ScriptDebugController.h>
 #include <SparksCompiler/Compilation.h>
@@ -766,6 +768,81 @@ TEST(ScriptDebugController_AbandonEndsTheStop) {
     pump.Wake();
     controller.WaitForStart(true);
     CHECK(pump.stops == 3 && pump.resumes == 3);
+}
+
+// 시작하라고 하고 바로 떠난 디버거도 기다림을 끝낸다: 요청과 끊김이 Poll 한 번에 함께 온다.
+// 시작하라고 하지 않고 떠났으면 다음 디버거를 기다린다.
+TEST(ScriptDebugController_StartThenLeaveEndsTheWait) {
+    // 읽는 스레드가 붙음·요청·끊김을 모두 큐에 넣은 뒤에만 게임이 큐를 본다.
+    class GatedPump final : public ScriptDebugPump {
+    public:
+        void Stopped(const ScriptDebugStop&) noexcept override {
+            ++stops;
+        }
+
+        bool Wait() noexcept override {
+            if (++waits == 1 && adapter != nullptr) {
+                Fill();
+                return true;
+            }
+
+            return false; // 더 기다리면 그만둔다
+        }
+
+        void Wake() noexcept override {
+            if (queued.FetchAdd<platform::MemoryOrder::AcquireRelease>(1) + 1 == expected) {
+                full.Signal();
+            }
+        }
+
+        void Fill() noexcept {
+            CHECK(adapter->Start());
+            CHECK(full.Wait(PatienceMs) == platform::WaitResult::Signaled);
+        }
+
+        Adapter* adapter = nullptr;
+        platform::ManualResetEvent full;
+        platform::Atomic<uint32> queued{0};
+        uint32 expected = 0;
+        uint32 stops = 0;
+        uint32 waits = 0;
+    };
+
+    const auto wait = [](GatedPump& pump, bool starts, bool before) noexcept {
+        Game game;
+        REQUIRE(game.Build());
+        game.controller.Close();
+        ScriptDebugController controller(game.allocator, pump);
+        REQUIRE(controller.Open("Castle", "Test") && controller.Bind(game.session, game.host));
+        Adapter starting([](Adapter& at) noexcept {
+            at.Expect(static_cast<bool>(at.link.Write(R"({"id":1,"command":"start"})")), __LINE__);
+        });
+        Adapter leaving([](Adapter&) noexcept {});
+        Adapter& adapter = starts ? starting : leaving;
+        pump.expected = starts ? 3 : 2;
+        pump.adapter = &adapter;
+        if (before) {
+            pump.Fill();
+            pump.adapter = nullptr;
+        }
+
+        controller.WaitForStart(true);
+        CHECK(!controller.IsAttached());
+        controller.Close();
+        adapter.Finish();
+    };
+
+    GatedPump during;
+    wait(during, true, false);
+    CHECK(during.stops == 1 && during.waits == 1);
+
+    GatedPump before;
+    wait(before, true, true);
+    CHECK(before.stops == 0 && before.waits == 0);
+
+    GatedPump unasked;
+    wait(unasked, false, false);
+    CHECK(unasked.stops == 1 && unasked.waits == 2);
 }
 
 // 프로그램의 Resume은 breakpoint를 둔 채 이어 가고 디버거에 알린다. 기다리는 중이면 그만 기다린다.

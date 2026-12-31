@@ -45,11 +45,59 @@ bool RenderTargetDrawQueue::Cancel(uint64 number) noexcept {
 }
 
 bool RenderTargetDrawQueue::CanSend() const noexcept {
-    return !isHolding_ && CountIn(State::Waiting) != 0;
+    if (isHolding_) {
+        return false;
+    }
+
+    for (const Entry& entry : entries_) {
+        if (entry.state == State::Waiting) {
+            return !IsTransfer(entry.kind);
+        }
+    }
+
+    return false;
+}
+
+RenderTargetDrawQueue::Entry* RenderTargetDrawQueue::NextTransfer() noexcept {
+    for (Entry& entry : entries_) {
+        if (entry.state != State::Finished) {
+            return entry.state == State::Waiting && IsTransfer(entry.kind) ? &entry : nullptr;
+        }
+    }
+
+    return nullptr;
+}
+
+void RenderTargetDrawQueue::DropGroup(uint64 group, bool dropsDone) noexcept {
+    for (Entry& entry : entries_) {
+        if (entry.group != group) {
+            continue;
+        }
+
+        entry.isCancelled = entry.isCancelled || dropsDone;
+        if (entry.state == State::Waiting) {
+            Fail(entry, ErrorCode::Cancelled);
+        }
+    }
+}
+
+uint32 RenderTargetDrawQueue::CountGroup(uint64 group) const noexcept {
+    uint32 count = 0;
+    for (const Entry& entry : entries_) {
+        count += entry.group == group ? 1u : 0u;
+    }
+
+    return count;
 }
 
 void RenderTargetDrawQueue::Load(Entry& entry) noexcept {
     entry.state = State::Loaded;
+}
+
+void RenderTargetDrawQueue::Complete(Entry& entry) noexcept {
+    entry.state = State::Finished;
+    entry.error = ErrorCode::None;
+    entry.mayBeWritten = false;
 }
 
 void RenderTargetDrawQueue::Fail(Entry& entry, ErrorCode error) noexcept {

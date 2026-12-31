@@ -47,6 +47,10 @@ ShellAssetEditing::ShellAssetEditing(Allocator& allocator, EditorAssetSession& a
 
 ShellAssetEditing::~ShellAssetEditing() noexcept {
     (void)SetAutosave(nullptr);
+    if (assets_.ReimportEditing() == &editing_) {
+        assets_.SetReimportEditing(nullptr);
+    }
+
     // 멤버 소멸 순서(GraphCommands → GraphEditing → AssetEditing)를 그대로 따른다 — 여기서
     // 명시한다.
     graphCommands_ = UniquePtr<GraphCommands>();
@@ -58,6 +62,9 @@ Result<void> ShellAssetEditing::Start() noexcept {
         return started;
     }
 
+    // 열린 다른 에셋이 가리키는 에셋도 콘텐츠 브라우저가 재임포트할 수 있게 한다(Docs/Design/Font
+    // 14.6절 4).
+    assets_.SetReimportEditing(&editing_);
     if (auto graphs = StartGraphs(); !graphs) {
         Log::Error(LogEditorFramework,
                    "Graph editing could not start ({Error}); graph editors cannot open",

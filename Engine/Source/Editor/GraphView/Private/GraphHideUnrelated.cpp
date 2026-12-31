@@ -282,7 +282,9 @@ Result<void> GraphHideUnrelated::Compute(const GraphCanvas& canvas, Span<const G
     for (const nodegraph::CommentBox& comment : layout->comments) {
         bool holdsRelated = false;
         for (const nodegraph::NodeLayout& node : layout->nodes) {
-            if (known.Contains(node.node) && ContainsPoint(comment, node.position)) {
+            // 연결 노드에 적힌 자리는 보이는 자리가 아니다.
+            if (known.Contains(node.node) && !canvas.IsLinkNode(node.node) &&
+                ContainsPoint(comment, node.position)) {
                 holdsRelated = true;
                 break;
             }

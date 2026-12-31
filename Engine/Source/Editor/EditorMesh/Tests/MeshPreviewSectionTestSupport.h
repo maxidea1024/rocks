@@ -99,6 +99,10 @@ struct SectionRenderer {
                     other = add.id;
                 }
             }
+
+            for (const auto& update : packet.changes.meshUpdates) {
+                swaps += update.id == body ? 1u : 0u;
+            }
         }
 
         connection->Commit(true);
@@ -117,6 +121,8 @@ struct SectionRenderer {
     // 바닥이다(GiveFloor).
     render::RenderInstanceId other;
     uint32 adds = 0;
+    // body의 메시를 id를 둔 채 바꾼 횟수다.
+    uint32 swaps = 0;
     bool started = false;
 };
 
@@ -194,19 +200,34 @@ struct SectionBench {
         }
     }
 
-    // 클릭의 요청에 답한다: 칸 하나가 instance의 section이고 나머지는 비었다. 요청이 없으면
-    // 거짓이다.
-    bool Answer(render::RenderInstanceId instance, uint32 section,
-                usize cell = AnswerCenter) noexcept {
+    // 클릭의 요청을 마지막 packet에 싣는다. 요청이 없으면 거짓이다.
+    bool Send() noexcept {
         Array<render::EditorPickRequest> requests(scene.allocator);
         if (!Viewport().CollectEditorPicks(render::ViewDesc{}, requests) || requests.Size() != 1u) {
             return false;
         }
 
         Viewport().OnSceneViewDrawn();
+        sent = requests[0];
+        isSent = true;
+        auto* rendering =
+            window->window->Preview()->Scene()->GetWorld().GetSubsystem<RenderSceneSubsystem>();
+        return rendering == nullptr || rendering->NoteEditorPickFrame(++sentFrame).IsOk();
+    }
+
+    // 클릭의 요청에 답한다: 칸 하나가 instance의 section이고 나머지는 비었다. 아직 싣지 않은
+    // 요청은 먼저 싣는다. 요청이 없으면 거짓이다.
+    bool Answer(render::RenderInstanceId instance, uint32 section,
+                usize cell = AnswerCenter) noexcept {
+        if (!isSent && !Send()) {
+            return false;
+        }
+
+        isSent = false;
         render::EditorPickResult result(scene.allocator);
-        result.request = requests[0].request;
-        result.origin = requests[0].point - IntVec2(AnswerSide / 2, AnswerSide / 2);
+        result.request = sent.request;
+        result.frame = sentFrame;
+        result.origin = sent.point - IntVec2(AnswerSide / 2, AnswerSide / 2);
         result.size = IntVec2(AnswerSide, AnswerSide);
         for (usize index = 0; index < static_cast<usize>(AnswerSide * AnswerSide); ++index) {
             const bool hit = index == cell;
@@ -226,6 +247,10 @@ struct SectionBench {
     editor::CommandSetToken token;
     ui::Application app;
     UniquePtr<PreviewWindow> window;
+    // 마지막으로 실은 요청과 그 프레임이다.
+    render::EditorPickRequest sent;
+    uint64 sentFrame = 0;
+    bool isSent = false;
     bool ready = false;
 };
 

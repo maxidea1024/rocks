@@ -13,7 +13,9 @@
 | 스킨 메시 | PY11([8장](08-Skinned.ko.md)) |
 | 변위 tessellation | PY12([9장](09-Displacement.ko.md)) |
 | 스플라인 메시 | 그린다(Renderer 56.10절 CM6b5) |
-| voxel, assembly, 반투명 | PY14–PY16(1.4절) |
+| voxel | PY14([10장](10-Voxel.ko.md)) |
+| 조립 메시(assembly) | PY15([11장](11-Assembly.ko.md)) |
+| 반투명 | PY16(1.4절) |
 
 | 넣지 않는 것 | 이유 |
 |---|---|
@@ -58,8 +60,8 @@
 | 항목 | 전제 |
 |---|---|
 | 변위 tessellation | [9장](09-Displacement.ko.md). 변위 텍스처를 빌드 때 굽는 `DisplacementMaps`도 PY12f에서 한다 |
-| Voxel(`Voxelize`) | brick 인코딩과 래스터. 그 전에는 `Voxelize` 설정을 `PreserveArea`로 빌드하고 Info를 한 번 낸다 |
-| Assembly | 인스턴스화된 부품 계층 |
+| Voxel(`Voxelize`) | [10장](10-Voxel.ko.md) |
+| 조립 메시 | [11장](11-Assembly.ko.md) |
 | 반투명 | UE도 기본 끔 |
 | 가상 그림자 | 별도 스펙. Polyte의 다중 view culling(5.2절)이 그 입력이다 |
 

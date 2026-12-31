@@ -9,9 +9,9 @@
 #include <Core/TypeKey.h>
 #include <Object/RuntimeTypeOps.h>
 
-// 설정 snapshot이다(Docs/Design/CVarSystem/README.ko.md 7.2·10.1절, ConfigSystem.ko.md 5.3절 — CVR2).
-// sync 지점(또는 CVar 등록)에서 게임 lane이 만든 불변 값 블록이고, 어느 스레드에서 읽어도 된다(참조
-// 계수만 원자적이다). 두 부분으로 된다.
+// 설정 snapshot이다(Docs/Design/CVarSystem/README.ko.md 7.2·10.1절, ConfigSystem.ko.md 5.3절 —
+// CVR2). sync 지점(또는 CVar 등록)에서 게임 lane이 만든 불변 값 블록이고, 어느 스레드에서 읽어도
+// 된다(참조 계수만 원자적이다). 두 부분으로 된다.
 // - CVar 칸: CVar 핸들 번호(cvar::Index) 순서의 조각(ChunkSlotCount 칸) 표다. 칸은 값(8 byte —
 //   String·Name은 불변 텍스트 블록 참조)과 세대다. Sync는 바뀐 칸이 있는 조각만 새로 만들고
 //   나머지 조각은 이전 snapshot과 참조 계수로 공유한다(copy-on-write). `CVar::Get()`이 이 칸을

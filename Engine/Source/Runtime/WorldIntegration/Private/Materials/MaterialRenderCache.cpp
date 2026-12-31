@@ -390,6 +390,7 @@ uint32 MaterialRenderCache::Advance(AssetId material, const Entry& entry,
         info.firstSparseVolumeTexture = storage.firstSparseVolumeTexture;
         info.polyte = storage.polyte;
         info.hasTexturedShape = storage.hasTexturedShape;
+        info.drawsVirtualTextures = storage.drawsVirtualTextures;
         info.worldOffsetReach = storage.worldOffsetReach;
         info.displacementReach = storage.displacementReach;
         if (storage.hasPostProcess) {
@@ -777,6 +778,9 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
             usesDisplacement = usesDisplacement || shader.usesDisplacement;
             storage.hasTexturedShape = storage.hasTexturedShape || shader.usesOpacityMask ||
                                        shader.usesWpo || shader.usesPdo || shader.usesDisplacement;
+            storage.drawsVirtualTextures = storage.drawsVirtualTextures ||
+                                           shader.engineDefaultMaterial ||
+                                           shader.virtualTextureOutputs != 0;
             const material::PolyteMaterialSupport polyte =
                 material::PolyteMaterialSupportOf(shader);
             if (polyte == material::PolyteMaterialSupport::Unsupported ||

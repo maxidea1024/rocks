@@ -4,6 +4,7 @@
 #include <Core/Result.h>
 #include <UiCore/Brush.h>
 #include <UiCore/UiAssetKey.h>
+#include <UiFramework/Assets/UiAssetStatus.h>
 #include <UiFramework/Materials/MaterialBrush.h>
 
 namespace rocks::ui {
@@ -13,16 +14,6 @@ class UiAssetResolver;
 // 해석기 생존 표지다(Docs/Design/UiToolkit 41.16절 2항 — 41.12절 6항 UiRendererLifetime과 같은
 // 꼴). 해석기가 SharedPtr로 쥐고 lease가 WeakPtr로 본다. 내용은 없다.
 struct UiAssetResolverLifetime {};
-
-// 에셋 읽기 상태다.
-enum class UiAssetStatus : uint8 {
-    // 읽는 중이다(그리지 않는다).
-    Loading,
-    // UI id가 있다.
-    Ready,
-    // 읽지 못했다(UiAssetState::error가 원인 — 해석기가 Warning을 남겼다).
-    Failed,
-};
 
 // 에셋 종류다(Ready 전에는 모를 수 있다).
 enum class UiAssetKind : uint8 {
@@ -47,7 +38,7 @@ struct UiAssetDistanceField {
                            const UiAssetDistanceField&) noexcept = default;
 };
 
-// 키 하나의 지금 상태다(UiAssetResolver::Find).
+// 키 하나의 지금 상태다(UiAssetResolver::Find). Ready면 UI id가 있다.
 struct UiAssetState {
     UiAssetStatus status = UiAssetStatus::Loading;
     UiAssetKind kind = UiAssetKind::Unknown;

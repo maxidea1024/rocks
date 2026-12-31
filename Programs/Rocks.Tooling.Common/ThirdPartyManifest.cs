@@ -18,8 +18,10 @@ public sealed record ThirdPartySource(string Url, string Sha256, string Verifica
 /// <param name="BinaryNoticeRequired">바이너리 배포 시 고지 의무가 있는지다.</param>
 /// <param name="LicenseSource">원문이 원본 archive 밖에서 왔을 때의 출처다(manifest 항목의 선택 필드 <c>licenseSource</c>).
 /// 파일 자체는 원본 디렉터리에 두고 <see cref="ThirdPartyManifest.Files"/>에 등록한다.</param>
+/// <param name="Credit">라이선스가 원문과 별도로 제품 문서에 적으라고 정한 문장이다(manifest 항목의 선택 필드 <c>credit</c>, 예: FTL).
+/// 고지 파일이 원문 앞에 적는다(<see cref="ThirdPartyNotices"/>).</param>
 public sealed record ThirdPartyLicense(string Spdx, string UpstreamExpression, string File, bool BinaryNoticeRequired,
-    ThirdPartyFileSource? LicenseSource = null);
+    ThirdPartyFileSource? LicenseSource = null, string? Credit = null);
 
 /// <summary>
 /// 외부 라이브러리의 종류다(manifest <c>kind</c>).
@@ -90,6 +92,9 @@ public sealed partial record ThirdPartyManifest(
     /// 전용). code 종류는 모듈 자신이 라이브러리이므로, binary 종류는 SDK가 내보내지 않으므로 쓰지 않는다.
     /// </summary>
     public IReadOnlyList<string> EmbeddedIn { get; init; } = [];
+
+    /// <summary>고지 파일(<see cref="ThirdPartyNotices"/>)에 적는 이름이다(manifest <c>displayName</c>). null이면 <see cref="Name"/>이다.</summary>
+    public string? DisplayName { get; init; }
 
     /// <summary>binary 종류의 출처·호스트별 파일 목록이다. 다른 종류는 null이다.</summary>
     public ThirdPartyBinary? Binary { get; init; }
@@ -300,12 +305,12 @@ public sealed partial record ThirdPartyManifest(
 
     // 생략할 수 있는 최상위 필드다(기존 code manifest는 쓰지 않는다).
     private static readonly string[] OptionalTopLevel =
-        ["kind", "embeddedIn", "compileArguments", "linkTimeOptimization", "sanitizerInstrumentation", "modifications", "patch", "globalState", "rtti", "exceptions",
+        ["kind", "displayName", "embeddedIn", "compileArguments", "linkTimeOptimization", "sanitizerInstrumentation", "modifications", "patch", "globalState", "rtti", "exceptions",
             "ispcUnits", "ispc"];
 
     // licenses 항목의 필수·선택 필드다.
     private static readonly string[] LicenseFields = ["spdx", "upstreamExpression", "file", "binaryNoticeRequired"];
-    private static readonly string[] OptionalLicenseFields = ["licenseSource"];
+    private static readonly string[] OptionalLicenseFields = ["licenseSource", "credit"];
     private static readonly Regex ModuleName = new("^[A-Za-z][A-Za-z0-9_]*$", RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     /// <summary>
@@ -391,9 +396,10 @@ public sealed partial record ThirdPartyManifest(
     /// <summary>
     /// SDK 내보내기(Rocks.Build.Cli InstalledSdk)가 함께 배포할 외부 라이브러리 라이선스 원문을 <paramref name="destination"/>
     /// 아래로 복사한다. BSD 계열처럼 바이너리 배포에 고지 의무가 있는 원문을 정적 라이브러리와 함께 내보내려는 것이다.
+    /// 라이브러리마다 manifest도 함께 싣는다. 게임 빌드가 그것으로 고지 파일을 만든다(<see cref="ThirdPartyNotices.FromSdk"/>).
     /// <list type="bullet">
-    /// <item>code 라이브러리: SDK가 라이브러리 폴더 이름과 같은 모듈을 담으면 <see cref="Licenses"/>의 모든 원문을 복사한다.</item>
-    /// <item>data·headers 라이브러리: 모듈이 아니므로 <see cref="EmbeddedIn"/>의 모듈 가운데 하나라도 SDK에 있거나, 그 라이브러리 폴더를
+    /// <item>code·headers 라이브러리: SDK가 라이브러리 폴더 이름과 같은 모듈을 담으면 <see cref="Licenses"/>의 모든 원문을 복사한다.</item>
+    /// <item>data 라이브러리와 모듈 없이 쓰는 headers 라이브러리: <see cref="EmbeddedIn"/>의 모듈 가운데 하나라도 SDK에 있거나, 그 라이브러리 폴더를
     /// SDK가 실행 중 자료로 나를 때(<paramref name="runtimeLibraries"/> — 모듈 RuntimeDependencies)만 복사한다. 둘 다 아닌 시험 전용
     /// 데이터(예: JsonTestSuite)는 배포하지 않는다.</item>
     /// <item>binary 라이브러리: SDK가 워커·도구를 내보내지 않으므로 복사하지 않는다.</item>
@@ -409,7 +415,7 @@ public sealed partial record ThirdPartyManifest(
     /// <param name="destination">SDK stage 루트. 같은 경로의 파일이 이미 있으면 덮어쓰지 않고 <see cref="IOException"/>이다.</param>
     /// <param name="modules">SDK가 담는 모듈 이름(대소문자 구분).</param>
     /// <param name="runtimeLibraries">SDK가 폴더째 나르는 data·headers 라이브러리 폴더 이름(대소문자 구분, 예: <c>IcuData</c>). null이면 없다.</param>
-    /// <returns>복사한 파일의 <paramref name="destination"/> 기준 '/' 상대 경로(루트 순, 그 안에서 라이브러리 폴더 이름 순, 폴더 안은
+    /// <returns>복사한 원문의 <paramref name="destination"/> 기준 '/' 상대 경로(루트 순, 그 안에서 라이브러리 폴더 이름 순, 폴더 안은
     /// manifest 순).</returns>
     /// <exception cref="FormatException">manifest가 계약과 다르거나 라이선스 원문이 원본 디렉터리(<see cref="UpstreamDirectory"/>) 밖에 있다.</exception>
     public static IReadOnlyList<string> CopySdkLicenses(string root, string destination, IReadOnlyCollection<string> modules,
@@ -420,14 +426,8 @@ public sealed partial record ThirdPartyManifest(
         {
             string name = Path.GetFileName(library);
             ThirdPartyManifest manifest = Read(library);
-            bool shipped = manifest.Kind switch
-            {
-                ThirdPartyKind.Code => modules.Contains(name, StringComparer.Ordinal),
-                ThirdPartyKind.Binary => false,
-                _ => manifest.EmbeddedIn.Any(module => modules.Contains(module, StringComparer.Ordinal)) ||
-                    (runtimeLibraries?.Contains(name, StringComparer.Ordinal) ?? false)
-            };
-            if (!shipped)
+            if (!manifest.ShipsWith(name, modules) && !(manifest.Kind is ThirdPartyKind.Data or ThirdPartyKind.Headers &&
+                (runtimeLibraries?.Contains(name, StringComparer.Ordinal) ?? false)))
             {
                 continue;
             }
@@ -441,16 +441,34 @@ public sealed partial record ThirdPartyManifest(
                     throw new FormatException($"{Path.Combine(library, FileName)}: license file '{license.File}' must be inside '{prefix}'");
                 }
 
-                string relative = $"{SdkLicenseDirectory}/{name}/{license.File[prefix.Length..]}";
+                string relative = $"{SdkLicenseDirectory}/{name}/{manifest.SdkLicensePath(license)}";
                 string target = Path.Combine(destination, relative);
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                 System.IO.File.Copy(Path.Combine(library, license.File), target, overwrite: false);
                 copied.Add(relative);
             }
+
+            System.IO.File.Copy(Path.Combine(library, FileName), Path.Combine(destination, SdkLicenseDirectory, name, FileName), overwrite: false);
         }
 
         return copied;
     }
+
+    /// <summary>
+    /// <paramref name="modules"/>(대소문자 구분)를 담은 배포물에 이 라이브러리가 들어가는가다. code·headers는 라이브러리 폴더 이름
+    /// (<paramref name="library"/>)과 같은 모듈이 있을 때, data·headers는 <see cref="EmbeddedIn"/>의 모듈이 있을 때다. binary는 늘 false다.
+    /// </summary>
+    public bool ShipsWith(string library, IReadOnlyCollection<string> modules) => Kind switch
+    {
+        ThirdPartyKind.Binary => false,
+        ThirdPartyKind.Data => IsEmbedded(modules),
+        _ => modules.Contains(library, StringComparer.Ordinal) || IsEmbedded(modules)
+    };
+
+    private bool IsEmbedded(IReadOnlyCollection<string> modules) => EmbeddedIn.Any(module => modules.Contains(module, StringComparer.Ordinal));
+
+    /// <summary>SDK의 <c>Licenses/&lt;Lib&gt;/</c> 기준 원문 경로다(원본 디렉터리 이름을 뗀다).</summary>
+    public string SdkLicensePath(ThirdPartyLicense license) => license.File[(UpstreamDirectory.Length + 1)..];
 
     private static ThirdPartyManifest Parse(JsonElement root)
     {
@@ -802,6 +820,7 @@ public sealed partial record ThirdPartyManifest(
             Strings(fields["notes"], "notes"))
         {
             Kind = kind,
+            DisplayName = fields.TryGetValue("displayName", out JsonElement displayName) ? Text(displayName, "displayName") : null,
             EmbeddedIn = embeddedIn,
             CompileArguments = compileArguments,
             LinkTimeOptimization = linkTimeOptimization,
@@ -938,8 +957,15 @@ public sealed partial record ThirdPartyManifest(
                 origin = new(url, hash);
             }
 
+            bool noticeRequired = Boolean(license["binaryNoticeRequired"], name + ".binaryNoticeRequired");
+            string? credit = license.TryGetValue("credit", out JsonElement creditElement) ? Text(creditElement, name + ".credit") : null;
+            if (credit is not null && !noticeRequired)
+            {
+                throw new FormatException($"{name}.credit: only a license with binaryNoticeRequired has a credit");
+            }
+
             licenses.Add(new(Text(license["spdx"], name + ".spdx"), Text(license["upstreamExpression"], name + ".upstreamExpression"),
-                file, Boolean(license["binaryNoticeRequired"], name + ".binaryNoticeRequired"), origin));
+                file, noticeRequired, origin, credit));
         }
 
         if (licenses.Count == 0)

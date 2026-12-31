@@ -7,6 +7,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <RenderData/RenderIds.h>
+#include <RenderData/RenderMeshPrepare.h>
 #include <Renderer/ElementRangeAllocator.h>
 
 namespace rocks::render {
@@ -16,8 +17,9 @@ struct RenderMesh;
 inline constexpr uint32 NoRayGeometry = NumericLimits<uint32>::Max();
 inline constexpr uint64 NoRayUpdateFrame = NumericLimits<uint64>::Max();
 
-// 요청이 없는 메시의 BLAS를 이만큼의 렌더러 프레임 동안 더 둔다(Docs/Design/RayScene 4.1절).
-inline constexpr uint64 RayGeometryKeepFrames = 120;
+// 요청이 없는 메시의 BLAS를 이만큼의 렌더러 프레임 동안 더 둔다(Docs/Design/RayScene 4.1절). 준비
+// 요청이 게임 lane에 약속한 수이기도 하다.
+inline constexpr uint64 RayGeometryKeepFrames = RenderMeshPrepareKeepFrames;
 
 // 삼각형 테이블이 담는 삼각형 수의 상한이다(4 byte씩 512 MB).
 inline constexpr uint32 MaxRayTriangles = 1u << 27;
@@ -92,6 +94,9 @@ struct RayGeometry {
     bool worldOffset = true;
     // 앞면이 시계 방향이다(RayDeformShape::mirrored).
     bool mirrored = false;
+    // 장면에 보이던 움직이는 표면이 메시를 바꿨다. 한 프레임도 비지 않게 상한과 상관없이 먼저
+    // 빌드한다(FUD47).
+    bool urgent = false;
     // 지형이면 그 값이다.
     RayTerrainGeometry terrain;
     // 요청한 모양의 해시와 BLAS가 담은 모양의 해시다. 0이면 프레임마다 다르다.
@@ -136,8 +141,8 @@ public:
     Result<uint32> Request(RenderMeshId id, const RenderMesh& mesh, uint64 frame) noexcept;
 
     // 움직이는 인스턴스의 칸을 준다. ref는 그 인스턴스가 앞서 받은 칸이고, 메시가 바뀌었으면 옛
-    // 칸을 바로 놓는다. shape의 해시가 빌드된 칸의 것과 같으면 갱신하지 않는다. 나머지는 Request와
-    // 같다.
+    // 칸을 바로 놓는다. 그 칸이 빌드된 것이었으면 새 칸은 urgent다. shape의 해시가 빌드된 칸의 것과
+    // 같으면 갱신하지 않는다. 나머지는 Request와 같다.
     Result<uint32> RequestDeformed(RayDeformedGeometryRef& ref, RenderMeshId id,
                                    const RenderMesh& mesh, uint32 row, uint32 gpuRow, uint64 frame,
                                    const RayDeformShape& shape = {}) noexcept;
@@ -148,7 +153,7 @@ public:
     Result<uint32> RequestTerrain(RayDeformedGeometryRef& ref, const RayTerrainGeometry& terrain,
                                   uint32 row, uint32 gpuRow, uint64 shape, uint64 frame) noexcept;
 
-    // 이번 BeginRequests 뒤에 요청받은 Pending 칸들이다(요청 순).
+    // 이번 BeginRequests 뒤에 요청받은 Pending 칸들이다. urgent가 앞이고 나머지는 요청 순이다.
     Span<const uint32> Pending() const noexcept {
         return pending_.View();
     }
@@ -158,7 +163,8 @@ public:
         return updates_.View();
     }
 
-    // 이번 프레임의 상한 안에서 이 칸을 빌드할 수 있는가다. 프레임의 첫 빌드는 늘 된다. planned는
+    // 이번 프레임의 상한 안에서 이 칸을 빌드할 수 있는가다. 프레임의 첫 빌드와 urgent는 늘 된다.
+    // planned는
     // 이미 빌드하기로 했지만 MarkBuilt하지 않은 칸들이다.
     bool CanBuild(uint32 slot, uint32 plannedCount = 0, uint32 plannedTriangles = 0) const noexcept;
 

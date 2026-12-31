@@ -248,6 +248,21 @@ internal static class ThirdPartyKindTests
             Verify.Equal(0, ThirdPartyManifestRefresh.Run(fixture.Root, write: false).Count, "refresh must keep a binary manifest unchanged");
         }
 
+        // redist/ 아래의 재배포 파일과 도구 빌드가 함께 쓰는 .cpp.
+        using (TemporaryDirectory fixture = new())
+        {
+            fixture.Write(BinaryLibrary + "/Build/Helper.cpp", "// helper\n");
+            WriteBinaryFixture(fixture, manifest =>
+            {
+                HostFile(manifest)["path"] = "redist/Fake/fake.dll";
+                HostFile(manifest)["role"] = "redist";
+                manifest["build"]!["scripts"]!.AsArray().Add("Build/Helper.cpp");
+            });
+            NoFailures(PolicyChecks.ThirdParty(fixture.Root));
+            Verify.That(ThirdPartyManifest.Read(fixture.FilePath(BinaryLibrary)).Binary!.Host("windows-x64").Files[0] is
+                { Path: "redist/Fake/fake.dll", Role: ThirdPartyFileRole.Redist }, "redist file of a built binary was not read");
+        }
+
         // 정책 음성 대조(파일).
         ExpectBinaryFailure("committed header digest mismatch", fixture =>
             File.AppendAllText(fixture.FilePath(BinaryUpstream + "/include/fake_api.h"), " "));
@@ -277,6 +292,8 @@ internal static class ThirdPartyKindTests
                      ("http archive", manifest => Host(manifest)["archive"]!["url"] = "http://example.invalid/FakeTool-2.0-r3-windows-x64.tar.gz"),
                      ("short commit", manifest => manifest["build"]!["source"]!["commit"] = "abc123"),
                      ("revision zero", manifest => manifest["build"]!["revision"] = 0),
+                     ("redist file outside redist/", manifest => HostFile(manifest)["role"] = "redist"),
+                     ("runtime file under redist/", manifest => HostFile(manifest)["path"] = "redist/fake.dll"),
                      ("script outside Build", manifest => manifest["build"]!["scripts"]![0] = "Build.ps1"),
                      ("missing committed headers", manifest => manifest.Remove("files")),
                      ("both build and sdk", manifest => manifest["sdk"] = JsonNode.Parse("{\"name\": \"Windows SDK\", \"version\": \"10.0\"}")),
@@ -416,7 +433,7 @@ internal static class ThirdPartyKindTests
         }
     }
 
-    private static void WriteHeadersFixture(TemporaryDirectory fixture, Func<string, string> change, bool recordPragmas = true)
+    internal static void WriteHeadersFixture(TemporaryDirectory fixture, Func<string, string> change, bool recordPragmas = true)
     {
         if (!File.Exists(fixture.FilePath(HeadersUpstream + "/LICENSE.md")))
         {

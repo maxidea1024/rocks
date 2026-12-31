@@ -17,6 +17,7 @@ namespace {
 constexpr usize TextureCount = 60;
 constexpr usize UseCount = 400;
 constexpr usize ViewCount = 3;
+constexpr usize PinCount = 10;
 // 앞의 몇 개는 크기를 정하지 않는 기록만 갖고, 뒤의 몇 개는 기록이 없다.
 constexpr uint32 UnsizedTextures = 8;
 constexpr uint32 UnusedTextures = 8;
@@ -45,8 +46,19 @@ struct SceneUse {
     UseHistory history;
 };
 
+// 기준 모형이 정한 답도 함께 적는다.
+struct ScenePin {
+    usize texture = 0;
+    uint32 mips = 1;
+    int32 priority = 0;
+    bool approved = false;
+    ResidencyPinResult expected;
+};
+
 struct Scene {
     SceneTexture textures[TextureCount];
+    ScenePin pins[PinCount];
+    usize pinCount = 0;
     SceneUse uses[UseCount];
     StreamingViewpoint views[ViewCount];
     usize viewCount = 0;
@@ -54,6 +66,7 @@ struct Scene {
     ResidencySettings settings;
     uint64 nonStreamingBytes = 0;
     uint64 fixedBytes = 0;
+    uint64 deviceBytes = UnknownDeviceBytes;
 };
 
 TextureUseDesc RandomUse(RandomStream& random, bool unsized) noexcept {
@@ -108,10 +121,19 @@ void MakeScene(Scene& scene, uint64 seed) noexcept {
         const uint32 mips = 6 + random.NextUInt32Below(8);
         const uint32 tail = 1 + random.NextUInt32Below(5);
         StreamingTextureDesc desc = SquareTexture(mips, tail, 1 + random.NextUInt32Below(4));
+        if (random.NextBool()) {
+            // 장치가 64 KiB 단위로 할당한 크기다. 작은 mip 수들의 크기가 같아진다.
+            for (uint64& bytes : desc.mipBytes) {
+                bytes = (bytes + 65535) / 65536 * 65536;
+            }
+        }
+
         desc.assetScale = random.NextBool() ? 0.71f : 1.0f;
         desc.streamedMips = random.NextUInt32Below(4) == 0 ? 3 : -1;
         desc.mipBias = random.NextUInt32Below(5) == 0 ? 1 : 0;
         desc.cinematicMips = random.NextUInt32Below(6) == 0 ? 1 : 0;
+        desc.groupMaxMips = random.NextUInt32Below(5) == 0 ? 1 + random.NextUInt32Below(12) : 0;
+        desc.globalMipBias = random.NextUInt32Below(6) == 0 ? 1 : 0;
         desc.useCinematicMips = random.NextBool();
         desc.optionalMips = random.NextUInt32Below(4) == 0 ? 1 : 0;
         desc.optionalMipsAvailable = random.NextBool();
@@ -135,6 +157,16 @@ void MakeScene(Scene& scene, uint64 seed) noexcept {
     }
 
     MoveViews(scene, random);
+    // 장면의 절반에는 pin이 없다. 몇 개 안 되는 텍스처를 가리켜 같은 텍스처의 pin이 겹친다.
+    RandomStream pins(seed + 9000);
+    scene.pinCount = pins.NextBool() ? PinCount : 0;
+    for (ScenePin& pin : scene.pins) {
+        pin.texture = pins.NextUInt32Below(static_cast<uint32>(TextureCount) / 3) * 3;
+        pin.mips = 1 + pins.NextUInt32Below(14);
+        pin.priority = static_cast<int32>(pins.NextUInt32Below(3));
+        pin.approved = pins.NextBool();
+    }
+
     scene.settings = ResidencySettings{};
     scene.settings.poolBytes = (20ull + random.NextUInt32Below(300)) * Mebibyte;
     scene.settings.marginBytes = random.NextUInt32Below(5) * Mebibyte;
@@ -145,6 +177,10 @@ void MakeScene(Scene& scene, uint64 seed) noexcept {
     scene.settings.hiddenScale = HiddenScales[random.NextUInt32Below(4)];
     scene.nonStreamingBytes = random.NextUInt32Below(20) * Mebibyte;
     scene.fixedBytes = random.NextUInt32Below(10) * Mebibyte;
+    scene.settings.limitToDevice = random.NextBool();
+    scene.deviceBytes = random.NextUInt32Below(3) == 0
+                            ? UnknownDeviceBytes
+                            : (10ull + random.NextUInt32Below(300)) * Mebibyte;
 }
 
 // ---- 기준 모형 ----
@@ -159,11 +195,17 @@ struct Model {
     uint32 hidden = 0;
     uint32 budgeted = 0;
     uint32 missing = 0;
+    uint32 reachable = 0;
+    uint32 pinned = 0;
     int32 retention = 0;
     int32 load = 0;
+    // 예산을 나누기 전의 mip 수다(승인한 pin까지 넣은 것).
+    uint32 ideal = 0;
     bool full = false;
     bool low = false;
     bool unknown = false;
+    bool looked = false;
+    bool wanted = false;
 };
 
 uint32 ModelMips(double size, const Model& model) noexcept {
@@ -284,9 +326,20 @@ void PlanModel(const Scene& scene, usize index, Model& model) noexcept {
         bias += desc.cinematicMips;
     }
 
-    model.maximum = math::Clamp(
-        desc.mipCount - math::Min(bias, desc.mipCount - tail), tail,
-        desc.optionalMipsAvailable && texture.resident >= required ? desc.mipCount : required);
+    int64 maximum = static_cast<int64>(desc.mipCount) - bias;
+    if (desc.groupMaxMips != 0 && maximum > desc.groupMaxMips) {
+        maximum = desc.groupMaxMips;
+    }
+
+    maximum = math::Max(maximum, static_cast<int64>(tail)) - desc.globalMipBias;
+    model.maximum = static_cast<uint32>(
+        math::Clamp(maximum, static_cast<int64>(tail),
+                    static_cast<int64>(desc.optionalMipsAvailable && texture.resident >= required
+                                           ? desc.mipCount
+                                           : required)));
+    model.reachable = static_cast<uint32>(
+        math::Clamp(maximum, static_cast<int64>(tail),
+                    static_cast<int64>(desc.optionalMipsAvailable ? desc.mipCount : required)));
     model.minimum = desc.streamedMips > 0
                         ? math::Clamp(desc.mipCount - static_cast<uint32>(desc.streamedMips), tail,
                                       model.maximum)
@@ -296,6 +349,7 @@ void PlanModel(const Scene& scene, usize index, Model& model) noexcept {
     // 크기를 재는 기록이다.
     double all = 0.0;
     double visible = 0.0;
+    double fixedSize = 0.0;
     usize sizedUses = 0;
     bool wantsAll = desc.usedAnywhere;
     bool showsAll = desc.usedAnywhere;
@@ -331,7 +385,9 @@ void PlanModel(const Scene& scene, usize index, Model& model) noexcept {
         loadsFully =
             loadsFully || (use.desc.loadFully && use.desc.kind == StreamingUseKind::Distance);
         unknown = unknown || !history.measured;
-        if (history.measured) {
+        if (use.desc.kind == StreamingUseKind::FixedSize) {
+            fixedSize = math::Max<double>(fixedSize, use.desc.texelFactor);
+        } else if (history.measured) {
             all = math::Max(all, history.hidden);
             visible = seen ? math::Max(visible, history.visible) : visible;
         }
@@ -341,6 +397,8 @@ void PlanModel(const Scene& scene, usize index, Model& model) noexcept {
                 math::Max(math::Max(all, visible), top) / top >= desc.assetScale * 2.0;
     all *= desc.assetScale;
     visible *= desc.assetScale;
+    all = math::Max(all, fixedSize);
+    visible = math::Max(visible, fixedSize);
     if (sizedUses == 0 && unsizedUses != 0) {
         all = unsizedSeen ? top : 0.0;
         visible = unsizedVisible ? top : 0.0;
@@ -372,11 +430,17 @@ void PlanModel(const Scene& scene, usize index, Model& model) noexcept {
     }
 
     model.budgeted = math::Max(model.visible, model.hidden);
-    const uint64 bytes = desc.BytesFor(model.budgeted);
+    model.looked = visible > 0.0 || unknown;
+    model.wanted = all > 0.0 || model.looked;
+}
+
+// 유지 우선순위다. 승인한 pin까지 넣은 mip 수로 정한다.
+void RetainModel(const Scene& scene, usize index, Model& model) noexcept {
+    const StreamingTextureDesc& desc = scene.textures[index].desc;
+    const uint64 bytes = desc.BytesFor(model.ideal);
     const bool huge = bytes >= 8 * Mebibyte && !desc.lightmap;
-    const bool looked = visible > 0.0 || unknown;
-    const bool seen = model.visible >= model.hidden && looked;
-    const bool wanted = all > 0.0 || looked;
+    const bool seen = model.visible >= model.hidden && model.looked;
+    const bool wanted = model.wanted;
     model.retention = 0;
     model.retention += desc.terrain || model.full || (model.low && !huge) ? 2048 : 0;
     model.retention += seen ? 1024 : 0;
@@ -416,12 +480,79 @@ void SortModels(const Scene& scene, const Model (&models)[TextureCount],
     }
 }
 
-void BudgetModels(const Scene& scene, Model (&models)[TextureCount]) noexcept {
-    const uint64 taken = scene.nonStreamingBytes + scene.fixedBytes + scene.settings.marginBytes;
-    const int64 budget = static_cast<int64>(scene.settings.poolBytes) - static_cast<int64>(taken);
+// 남은 pin 가운데 가장 앞선 것을 하나씩 골라 승인한다. 전송의 실패는 이 장면에 없다.
+void PinModels(Scene& scene, Model (&models)[TextureCount], int64 budget) noexcept {
+    int64 room = budget;
+    uint32 kept[TextureCount];
+    for (usize index = 0; index < TextureCount; ++index) {
+        const StreamingTextureDesc& desc = scene.textures[index].desc;
+        kept[index] =
+            desc.terrain || desc.hierarchicalLod ? models[index].budgeted : models[index].minimum;
+        room -= static_cast<int64>(desc.BytesFor(kept[index]));
+    }
+
+    room = math::Max<int64>(room, 0);
+    bool done[PinCount] = {};
+    for (usize round = 0; round < scene.pinCount; ++round) {
+        usize best = PinCount;
+        for (usize index = 0; index < scene.pinCount; ++index) {
+            if (done[index]) {
+                continue;
+            }
+
+            const auto key = [&](usize at) noexcept {
+                const ScenePin& pin = scene.pins[at];
+                return pin.priority * 100 + (pin.approved ? 10 : 0) +
+                       static_cast<int64>(scene.textures[pin.texture].desc.tieBreaker);
+            };
+            best = best == PinCount || key(index) > key(best) ? index : best;
+        }
+
+        done[best] = true;
+        ScenePin& pin = scene.pins[best];
+        Model& model = models[pin.texture];
+        const StreamingTextureDesc& desc = scene.textures[pin.texture].desc;
+        pin.expected = {.mips = math::Min(pin.mips, model.reachable)};
+        const int64 bytes = static_cast<int64>(desc.BytesFor(pin.expected.mips)) -
+                            static_cast<int64>(desc.BytesFor(kept[pin.texture]));
+        if (bytes <= room) {
+            pin.expected.approved = true;
+            room -= math::Max<int64>(bytes, 0);
+            kept[pin.texture] = math::Max(kept[pin.texture], pin.expected.mips);
+            model.pinned = math::Max(model.pinned, pin.expected.mips);
+        }
+    }
+
+    for (Model& model : models) {
+        const uint32 floor = math::Min(model.pinned, model.maximum);
+        const uint32 raised = floor > model.budgeted ? floor - model.budgeted : 0;
+        model.minimum = math::Max(model.minimum, floor);
+        model.visible = math::Max(model.visible, floor);
+        model.budgeted += raised;
+        model.missing = model.missing > raised ? model.missing - raised : 0;
+        model.ideal = model.budgeted;
+    }
+
+    for (usize index = 0; index < TextureCount; ++index) {
+        RetainModel(scene, index, models[index]);
+    }
+}
+
+void BudgetModels(Scene& scene, Model (&models)[TextureCount]) noexcept {
+    const int64 margin = static_cast<int64>(scene.settings.marginBytes);
+    const int64 pool = static_cast<int64>(scene.settings.poolBytes);
+    int64 budget = math::Max<int64>(pool - static_cast<int64>(scene.nonStreamingBytes) - margin, 0);
+    if (scene.deviceBytes != UnknownDeviceBytes) {
+        const int64 left = math::Max<int64>(static_cast<int64>(scene.deviceBytes) - margin, 0);
+        const int64 device = math::Min(left, pool);
+        budget = scene.settings.limitToDevice ? device : math::Max(budget, device);
+    }
+
+    budget -= static_cast<int64>(scene.fixedBytes);
     const auto bytesOf = [&](usize index, uint32 mips) noexcept {
         return static_cast<int64>(scene.textures[index].desc.BytesFor(mips));
     };
+    PinModels(scene, models, budget);
     int64 total = 0;
     for (usize index = 0; index < TextureCount; ++index) {
         total += bytesOf(index, models[index].budgeted);
@@ -435,7 +566,8 @@ void BudgetModels(const Scene& scene, Model (&models)[TextureCount]) noexcept {
             const usize index = order[at - 1];
             Model& model = models[index];
             const StreamingTextureDesc& desc = scene.textures[index].desc;
-            if (desc.terrain || desc.hierarchicalLod || model.budgeted <= model.minimum) {
+            if (desc.terrain || desc.hierarchicalLod ||
+                bytesOf(index, model.budgeted) == bytesOf(index, model.minimum)) {
                 continue;
             }
 
@@ -443,31 +575,53 @@ void BudgetModels(const Scene& scene, Model (&models)[TextureCount]) noexcept {
             if (model.missing > 0) {
                 --model.missing;
             } else {
-                total -= bytesOf(index, model.budgeted) - bytesOf(index, model.budgeted - 1);
-                --model.budgeted;
+                const int64 before = bytesOf(index, model.budgeted);
+                while (bytesOf(index, model.budgeted) == before) {
+                    --model.budgeted;
+                }
+
+                total -= before - bytesOf(index, model.budgeted);
             }
         }
     }
 
-    bool closed[TextureCount] = {};
-    for (bool changed = true; changed && total < budget;) {
-        changed = false;
-        for (const usize index : order) {
-            Model& model = models[index];
-            if (closed[index] || total >= budget ||
-                model.budgeted >= math::Min(scene.textures[index].resident, model.maximum)) {
-                continue;
-            }
+    // 남은 것은 깎은 mip에 먼저, 그다음에 이미 상주한 mip에 준다.
+    for (const bool keepsResident : {false, true}) {
+        bool closed[TextureCount] = {};
+        for (bool changed = true; changed && total < budget;) {
+            changed = false;
+            for (const usize index : order) {
+                Model& model = models[index];
+                const uint32 limit = keepsResident
+                                         ? math::Min(scene.textures[index].resident, model.maximum)
+                                         : math::Max(model.visible, model.hidden);
+                if (closed[index] || total >= budget || model.budgeted >= limit) {
+                    continue;
+                }
 
-            const int64 added = bytesOf(index, model.budgeted + 1) - bytesOf(index, model.budgeted);
-            if (total + added > budget) {
-                closed[index] = true;
-                continue;
-            }
+                const int64 added =
+                    bytesOf(index, model.budgeted + 1) - bytesOf(index, model.budgeted);
+                if (total + added > budget) {
+                    closed[index] = true;
+                    continue;
+                }
 
-            total += added;
-            ++model.budgeted;
-            changed = true;
+                total += added;
+                ++model.budgeted;
+                changed = true;
+            }
+        }
+    }
+
+    // 값이 없는 mip은 예산과 상관없이 가진다.
+    for (usize index = 0; index < TextureCount; ++index) {
+        Model& model = models[index];
+        const uint32 ideal = math::Max(model.visible, model.hidden);
+        const uint32 held = math::Min(scene.textures[index].resident, model.maximum);
+        for (uint32 mips = model.budgeted + 1; mips <= math::Max(ideal, held); ++mips) {
+            if (bytesOf(index, mips) == bytesOf(index, model.budgeted)) {
+                model.budgeted = mips;
+            }
         }
     }
 }
@@ -497,12 +651,24 @@ void Register(ResidencyPlanner& planner, const Scene& scene, Handles& handles) n
     }
 }
 
-void RunScene(ResidencyPlanner& planner, const Scene& scene, WorkerScheduler* scheduler) noexcept {
+void RunScene(ResidencyPlanner& planner, const Scene& scene, const Handles& handles,
+              WorkerScheduler* scheduler) noexcept {
+    ResidencyPin pins[PinCount];
+    for (usize index = 0; index < PinCount; ++index) {
+        const ScenePin& pin = scene.pins[index];
+        pins[index] = {.texture = handles.textures[pin.texture],
+                       .mips = pin.mips,
+                       .priority = pin.priority,
+                       .approved = pin.approved};
+    }
+
     ResidencyInput input;
+    input.pins = Span<const ResidencyPin>(pins, scene.pinCount);
     input.viewpoints = Span<const StreamingViewpoint>(scene.views, scene.viewCount);
     input.elapsedFrames = scene.elapsedFrames;
     input.nonStreamingBytes = scene.nonStreamingBytes;
     input.fixedBytes = scene.fixedBytes;
+    input.deviceBytes = scene.deviceBytes;
     REQUIRE(planner.Begin(input));
     while (planner.IsRunning()) {
         REQUIRE(planner.Advance(scheduler));
@@ -542,8 +708,16 @@ bool SameResults(const ResidencyPlanner& left, const ResidencyPlanner& right,
         }
     }
 
-    if (left.Cancellations().Size() != right.Cancellations().Size()) {
+    if (left.PinResults().Size() != right.PinResults().Size() ||
+        left.Cancellations().Size() != right.Cancellations().Size()) {
         return false;
+    }
+
+    for (usize index = 0; index < left.PinResults().Size(); ++index) {
+        if (left.PinResults()[index].approved != right.PinResults()[index].approved ||
+            left.PinResults()[index].mips != right.PinResults()[index].mips) {
+            return false;
+        }
     }
 
     for (usize index = 0; index < left.Cancellations().Size(); ++index) {
@@ -586,7 +760,8 @@ void CheckRequests(const ResidencyPlanner& planner, const Scene& scene, const Ha
 
         waits[index] = target != texture.resident;
         const bool seen = texture.resident < model.visible;
-        const bool first = model.full || texture.desc.terrain || texture.desc.highPriority;
+        const bool first = model.full || texture.desc.terrain || texture.desc.highPriority ||
+                           model.pinned > texture.resident;
         if (target < texture.resident) {
             model.load = (first ? 0 : 1024) + (seen ? 0 : 512);
         } else {
@@ -644,7 +819,8 @@ void CheckRequests(const ResidencyPlanner& planner, const Scene& scene, const Ha
             const Model& model = models[best];
             const uint32 resident = scene.textures[best].resident;
             const StreamingTextureDesc& desc = scene.textures[best].desc;
-            const bool first = model.full || desc.terrain || desc.highPriority;
+            const bool first =
+                model.full || desc.terrain || desc.highPriority || model.pinned > resident;
             const uint32 shown = math::Min(model.budgeted, model.visible);
             CHECK(request.urgent ==
                   (shown > resident && (first || shown > resident + (model.low ? 1u : 2u))));
@@ -671,12 +847,14 @@ struct Coverage {
     usize unknown = 0;
     usize shown = 0;
     usize hidden = 0;
+    usize approvedPins = 0;
+    usize rejectedPins = 0;
 };
 
 // 계획과 모형을 한 계산 나아간 뒤 모든 결과를 견준다.
 void RunAndCheck(ResidencyPlanner& planner, Scene& scene, const Handles& handles,
                  Coverage& coverage) noexcept {
-    RunScene(planner, scene, nullptr);
+    RunScene(planner, scene, handles, nullptr);
     usize expiring = 0;
     for (SceneUse& use : scene.uses) {
         StepHistory(scene, use);
@@ -684,13 +862,24 @@ void RunAndCheck(ResidencyPlanner& planner, Scene& scene, const Handles& handles
     }
 
     Model models[TextureCount];
-    Model ideal[TextureCount];
     for (usize index = 0; index < TextureCount; ++index) {
         PlanModel(scene, index, models[index]);
-        ideal[index] = models[index];
     }
 
     BudgetModels(scene, models);
+    REQUIRE(planner.PinResults().Size() == scene.pinCount);
+    for (usize index = 0; index < scene.pinCount; ++index) {
+        const ResidencyPinResult& result = planner.PinResults()[index];
+        ScenePin& pin = scene.pins[index];
+        CHECK(result.approved == pin.expected.approved);
+        CHECK(result.mips == pin.expected.mips);
+        CHECK(!result.failed);
+        // 다음 계산은 이번 답을 이어받는다.
+        pin.approved = result.approved;
+        coverage.approvedPins += result.approved ? 1u : 0u;
+        coverage.rejectedPins += result.approved ? 0u : 1u;
+    }
+
     for (usize index = 0; index < TextureCount; ++index) {
         auto found = planner.FindResidency(handles.textures[index]);
         REQUIRE(found);
@@ -699,7 +888,7 @@ void RunAndCheck(ResidencyPlanner& planner, Scene& scene, const Handles& handles
         CHECK(result.maxMips == models[index].maximum);
         CHECK(result.visibleMips == models[index].visible);
         CHECK(result.hiddenMips == models[index].hidden);
-        CHECK(result.idealMips == ideal[index].budgeted);
+        CHECK(result.idealMips == models[index].ideal);
         CHECK(result.looksLowResolution == models[index].low);
         CHECK(result.sizeUnknown == models[index].unknown);
         CHECK(result.retentionPriority == models[index].retention);
@@ -748,6 +937,7 @@ TEST(TextureStreaming_RandomScenesMatchReference) {
     CHECK(coverage.cancellations > 100 && coverage.deferred > 100 && coverage.urgent > 100);
     CHECK(coverage.expiring > 100 && coverage.unknown > 100);
     CHECK(coverage.shown > 100 && coverage.hidden > 100);
+    CHECK(coverage.approvedPins > 100 && coverage.rejectedPins > 100);
 }
 
 TEST(TextureStreaming_SplitAndParallelCyclesMatchOneStep) {
@@ -773,8 +963,8 @@ TEST(TextureStreaming_SplitAndParallelCyclesMatchOneStep) {
             RandomStream random(seed + 700);
             for (uint32 cycle = 0; cycle < 3; ++cycle) {
                 MoveViews(split, random);
-                RunScene(whole, split, nullptr);
-                RunScene(planner, split, steps == 5 ? &scheduler : nullptr);
+                RunScene(whole, split, handles, nullptr);
+                RunScene(planner, split, other, steps == 5 ? &scheduler : nullptr);
                 CHECK(SameResults(whole, planner, handles));
             }
         }

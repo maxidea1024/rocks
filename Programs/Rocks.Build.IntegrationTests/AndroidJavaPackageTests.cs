@@ -1,4 +1,6 @@
+using System.IO.Compression;
 using Rocks.Build.Cli;
+using Rocks.Tooling.Common;
 
 namespace Rocks.Build.IntegrationTests;
 
@@ -19,6 +21,7 @@ internal static class AndroidJavaPackageTests
         string work = Directory.CreateTempSubdirectory("rocks-android-java-").FullName;
         try
         {
+            PackagesNotices(work);
             // 도구가 없어도 된다: Java가 없으면 찾지도 부르지도 않는다.
             var missing = new AndroidPackager.AndroidTools("missing", "missing", MinimumApi, "missing");
             string empty = Directory.CreateDirectory(Path.Combine(work, "empty")).FullName;
@@ -54,6 +57,39 @@ internal static class AndroidJavaPackageTests
         finally
         {
             Directory.Delete(work, recursive: true);
+        }
+    }
+
+    // 서드파티 고지 파일은 앱의 자료와 함께 assets/에 들어간다(Docs/Design/Font/15-Ft7Design.ko.md 15.8절).
+    private static void PackagesNotices(string work)
+    {
+        string assets = Directory.CreateDirectory(Path.Combine(work, "assets", "sub")).Parent!.FullName;
+        File.WriteAllText(Path.Combine(assets, "sub", "data.txt"), "data");
+        string notices = Path.Combine(work, "notices.txt");
+        File.WriteAllText(notices, "notice");
+        Require(Entries(assets, notices).SequenceEqual(["assets/sub/data.txt", "assets/ThirdPartyNotices.txt"]), "the APK lacks the notices");
+        Require(Entries(null, notices).SequenceEqual(["assets/ThirdPartyNotices.txt"]), "the APK without assets lacks the notices");
+        Require(Entries(assets, null).SequenceEqual(["assets/sub/data.txt"]), "the APK has notices that were not given");
+
+        string conflicting = Directory.CreateDirectory(Path.Combine(work, "conflicting")).FullName;
+        File.WriteAllText(Path.Combine(conflicting, ThirdPartyNotices.FileName), "own");
+        bool rejected = false;
+        try
+        {
+            Entries(conflicting, notices);
+        }
+        catch (IOException)
+        {
+            rejected = true;
+        }
+
+        Require(rejected, "assets that replace the notices were accepted");
+
+        string[] Entries(string? directory, string? file)
+        {
+            using var archive = new ZipArchive(new MemoryStream(), ZipArchiveMode.Update);
+            AndroidPackager.AddAssets(archive, directory, file);
+            return [.. archive.Entries.Select(entry => entry.FullName)];
         }
     }
 

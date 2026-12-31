@@ -6,6 +6,7 @@
 #include "TerrainEditorAssetOpen.h"
 #include "TerrainEditorLog.h"
 #include "TerrainPolyteSaving.h"
+#include "TerrainSceneBrushRenderer.h"
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/EditorPackageSet.h>
@@ -15,11 +16,13 @@
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/WorldEditing/EditorWorldService.h>
 #include <EditorBackend/WorldEditing/EditorWorldServices.h>
+#include <Platform/Clock.h>
 #include <Platform/Fatal.h>
 #include <Terrain/Render/TerrainConsoleSettings.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainEditor/Grass/TerrainGrassBuilder.h>
+#include <TerrainEditor/TerrainBrushScripts.h>
 #include <TerrainEditor/TerrainEditorHoleCheck.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainEditor/TerrainEditorSplineMeshUpdate.h>
@@ -177,6 +180,22 @@ Result<void> TerrainEditorWorldService::Started(void* context, World& world,
         return Result<void>::Failure(made.Error());
     }
 
+    auto brushRenderer = UniquePtr<TerrainSceneBrushRenderer>::TryMake(TerrainAllocator(), world);
+    if (!brushRenderer) {
+        Log::Error(LogTerrainEditor,
+                   "The renderer of the terrain script brushes could not be made: {Error}",
+                   ErrorCodeName(brushRenderer.Error()));
+        return Result<void>::Failure(brushRenderer.Error());
+    }
+
+    auto brushScripts = UniquePtr<TerrainBrushScripts>::TryMake(TerrainAllocator(), world);
+    if (!brushScripts) {
+        Log::Error(LogTerrainEditor,
+                   "The code reader of the terrain script brushes could not be made: {Error}",
+                   ErrorCodeName(brushScripts.Error()));
+        return Result<void>::Failure(brushScripts.Error());
+    }
+
     auto boxes = UniquePtr<TerrainSplineWorldMeshBoxes>::TryMake(TerrainAllocator(), world);
     auto meshes = boxes ? UniquePtr<TerrainEditorSplineMeshUpdate>::TryMake(
                               TerrainAllocator(), world, history, *boxes.Value())
@@ -220,9 +239,13 @@ Result<void> TerrainEditorWorldService::Started(void* context, World& world,
     }
 
     grass.Value()->SetRenderer(self.grassRenderer_);
+    made.Value()->Brushes().SetRenderer(brushRenderer.Value().Get());
+    made.Value()->Brushes().SetCodeSource(brushScripts.Value().Get());
     Entry entry;
     entry.world = &world;
     entry.history = &history;
+    entry.brushRenderer = Move(brushRenderer.Value());
+    entry.brushScripts = Move(brushScripts.Value());
     entry.merge = Move(made.Value());
     entry.splineMeshBoxes = Move(boxes.Value());
     entry.splineMeshes = Move(meshes.Value());
@@ -271,6 +294,7 @@ Result<void> TerrainEditorWorldService::Started(void* context, World& world,
 
     merge.MarkModifiedProxies();
     merge.PatchBindings().ReportProblems();
+    merge.BrushBindings().ReportProblems();
     if (auto* subsystem = world.GetSubsystem<TerrainWorldSubsystem>()) {
         subsystem->Grass().SetTypeSource(&self.grassTypes_);
     }
@@ -311,6 +335,8 @@ void TerrainEditorWorldService::Ended(void* context, World& world) noexcept {
     // 빼면서 부서지는 표시와 grass map 만들기가 스스로 걷는다.
     self.entries_[index].holes->Detach();
     self.entries_[index].merge->Detach();
+    self.entries_[index].merge->Brushes().SetRenderer(nullptr);
+    self.entries_[index].merge->Brushes().SetCodeSource(nullptr);
     if (auto removed = self.entries_.TryRemoveAtSwap(index); !removed) {
         platform::Fatal("A terrain merge processor entry could not be removed");
     }
@@ -417,6 +443,7 @@ void TerrainEditorWorldService::Ticked(void* context, World& world) noexcept {
 
     Entry& entry = self.entries_[index];
     entry.merge->PatchBindings().RunCommands();
+    TickBrushes(entry);
     entry.merge->Tick();
     self.ReportMissingPatchLevels(*entry.merge);
     entry.splineMeshes->Tick();
@@ -432,18 +459,49 @@ void TerrainEditorWorldService::Ticked(void* context, World& world) noexcept {
     const bool isViewChanged = entry.display->ViewMode() != before;
     entry.display->Update();
     self.TickGrass(world, entry);
+    const bool isBrushChanged = TakeBrushStatus(entry);
     if (isViewChanged) {
         (void)self.onViewModeChanged_.ExecuteIfBound();
     }
+
+    if (isBrushChanged) {
+        (void)self.onBrushStatusChanged_.ExecuteIfBound();
+    }
+}
+
+bool TerrainEditorWorldService::TakeBrushStatus(Entry& entry) noexcept {
+    const TerrainEditorBrushes& brushes = entry.merge->Brushes();
+    const uint64 status = brushes.StatusSerial();
+    const bool isSlow = brushes.IsRunSlow(platform::MonotonicNanoseconds());
+    const bool isChanged = status != entry.brushStatus || isSlow != entry.isBrushSlow;
+    entry.brushStatus = status;
+    entry.isBrushSlow = isSlow;
+    return isChanged;
 }
 
 void TerrainEditorWorldService::Suspended(void* context, World& world) noexcept {
     auto& self = *static_cast<TerrainEditorWorldService*>(context);
     const usize index = self.IndexOf(world);
     if (index != self.entries_.Size()) {
+        self.entries_[index].merge->Brushes().Cancel();
+        // 멈춘 동안은 brush에 지난 시간이 아니다.
+        self.entries_[index].tickedAt = 0;
         self.entries_[index].grass->Suspend();
         self.entries_[index].grassProgress->Update(0);
     }
+}
+
+void TerrainEditorWorldService::TickBrushes(Entry& entry) noexcept {
+    TerrainEditorBrushes& brushes = entry.merge->Brushes();
+    if (entry.brushScripts->TakeReload()) {
+        brushes.NoteReloaded();
+    }
+
+    brushes.RunCommands();
+    const uint64 now = platform::MonotonicNanoseconds();
+    const uint64 passed = entry.tickedAt != 0 ? now - entry.tickedAt : 0;
+    entry.tickedAt = now;
+    brushes.TickBrushes(static_cast<double>(passed) / 1.0e9);
 }
 
 void TerrainEditorWorldService::TickGrass(World& world, Entry& entry) noexcept {

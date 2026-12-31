@@ -4,6 +4,7 @@
 #include <Animation/BranchFilter.generated.h>
 #include <AnimationRuntime/Composition/AnimationCompositionPlacedSegment.h>
 #include <AnimationRuntime/Tests/CompositionClipTestSupport.h>
+#include <Base/Compiler.h>
 #include <Core/Move.h>
 #include <TestSupport/MathTestSupport.h>
 #include <WorldIntegration/Components/AnimationSlotLayer.generated.h>
@@ -553,6 +554,36 @@ TEST(SkeletalMeshSlotLayer_Warnings) {
     REQUIRE(!rig.Play(Attack).IsNull() && !rig.Play(Attack).IsNull());
     CHECK(logs.Pumped().noLayer == 3);
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 미리 보기 슬롯은 slotLayers를 대신하고, 감춘 슬롯을 알리지 않는다. 비우면 slotLayers로 돌아간다.
+TEST(SkeletalMeshSlotLayer_PreviewSlot) {
+    Logs logs;
+    SlotRig rig;
+    REQUIRE(logs.ready && rig.ready && rig.SetLayers({{"UpperBody", "arm"}}));
+    const auto preview = [&](StringView slot) noexcept {
+        return rig.With([&](SkeletalMeshComponent& c) noexcept {
+            return c.SetPreviewSlot(slot.IsEmpty() ? Name{} : rig.N(slot)).IsOk();
+        });
+    };
+    REQUIRE(rig.Apply(Attack, rig.Pose("Body", "UpperBody", 2.0f, 30.0f)));
+    REQUIRE(rig.Apply(Wave, rig.Pose("Face", "FaceSlot", 4.0f, 20.0f)));
+    REQUIRE(preview("FaceSlot") && !rig.Play(Attack).IsNull() && !rig.Play(Wave).IsNull());
+    REQUIRE(rig.Tick(0.5));
+    CHECK(rig.IsPose(4.0f, 20.0f) && logs.Pumped().noLayer == 0);
+
+    // 도는 동안 바꾸면 다음 평가부터 보인다. 온몸이라 root도 바뀐다.
+    REQUIRE(preview("UpperBody") && rig.Tick(0.25));
+    CHECK(rig.IsPose(2.0f, 30.0f));
+    CHECK(rig.With([](SkeletalMeshComponent& c) noexcept { return c.SlotLayers().Size() == 1; }));
+
+    REQUIRE(preview({}) && rig.Tick(0.25));
+    CHECK(rig.IsPose(0.0f, 30.0f) && logs.Pumped().noLayer == 0);
+    // 이제는 감춘 것이 아니라 레이어가 없는 것이다.
+    REQUIRE(!rig.Play(Wave).IsNull());
+    CHECK(logs.Pumped().noLayer == 1);
+}
+#endif
 
 // 기준 클립이 없는 가산 클립은 한 번 알리고 pose를 바꾸지 않는다.
 TEST(SkeletalMeshSlotLayer_InvalidAdditive) {

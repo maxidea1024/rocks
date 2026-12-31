@@ -16,18 +16,15 @@ using rocks::render::testing::RecordingDevice;
 
 namespace texture_render_cache_streaming_tests_file {
 
-constexpr uint64 TextureA = 21;
-constexpr uint64 TextureB = 22;
-constexpr uint32 LargeSide = 16;
-// 16 × 16은 mip이 다섯이고, 작은 둘이 꼬리다.
-constexpr uint32 LargeMips = 5;
+constexpr uint64 StreamedA = 21;
+constexpr uint64 StreamedB = 22;
 constexpr uint32 LargeStreamed = LargeMips - ResidentTailMips;
 
 constexpr TextureUserKind Full = TextureUserKind::Full;
 constexpr TextureUserKind Streamed = TextureUserKind::Streamed;
 
 TextureNode LargeNode(uint32 seed = 0) noexcept {
-    TextureNode node{TextureA};
+    TextureNode node{StreamedA};
     node.side = LargeSide;
     node.sidecar = true;
     node.seed = seed;
@@ -53,16 +50,16 @@ bool StartWith(TextureRenderCacheRig& rig, const TextureNode& node, TextureUserK
     }
 
     rig.cache->Streamer().SetEnabled(enabled);
-    return rig.cache->Acquire(FixedId(TextureA), kind).IsOk();
+    return rig.cache->Acquire(FixedId(StreamedA), kind).IsOk();
 }
 
 bool IsReadyWith(const TextureRenderCacheRig& rig, TextureUserKind kind, uint32 baseMip) noexcept {
-    const TextureRenderInfo info = rig.InfoOf(TextureA, kind);
+    const TextureRenderInfo info = rig.InfoOf(StreamedA, kind);
     return info.state == TextureRenderState::Ready && info.baseMip == baseMip;
 }
 
 TextureRenderState StateOf(const TextureRenderCacheRig& rig, TextureUserKind kind) noexcept {
-    return rig.InfoOf(TextureA, kind).state;
+    return rig.InfoOf(StreamedA, kind).state;
 }
 
 // 장치에 마지막으로 올린 mip들이 node의 byte인지 본다. 꼬리가 아닌 mip을 모두 본다.
@@ -104,11 +101,11 @@ TEST(WorldIntegration_TextureCacheStreamsEverythingWhenDisabled) {
         REQUIRE(StartWith(rig, LargeNode(), kind, false));
         rig.streamed.hold = true;
         REQUIRE(rig.RunFrame());
-        const TextureRenderInfo tail = rig.InfoOf(TextureA, kind);
+        const TextureRenderInfo tail = rig.InfoOf(StreamedA, kind);
         CHECK(tail.state == TextureRenderState::Uploading && !tail.handle.IsNull());
         CHECK(tail.mips == LargeMips && tail.baseMip == LargeStreamed);
         CHECK(tail.width == LargeSide && tail.height == LargeSide);
-        CHECK(rig.DeviceMips(TextureA) == ResidentTailMips);
+        CHECK(rig.DeviceMips(StreamedA) == ResidentTailMips);
         rig.Stream(8);
         CHECK(StateOf(rig, Full) == TextureRenderState::Uploading);
         CHECK(StateOf(rig, Streamed) == TextureRenderState::Uploading);
@@ -119,12 +116,12 @@ TEST(WorldIntegration_TextureCacheStreamsEverythingWhenDisabled) {
         rig.streamed.Complete();
         REQUIRE(rig.SettleStreaming());
         CHECK(IsReadyWith(rig, Full, 0) && IsReadyWith(rig, Streamed, 0));
-        CHECK(rig.InfoOf(TextureA).handle == tail.handle);
-        CHECK(rig.DeviceMips(TextureA) == LargeMips);
+        CHECK(rig.InfoOf(StreamedA).handle == tail.handle);
+        CHECK(rig.DeviceMips(StreamedA) == LargeMips);
         CHECK(UploadedAll(rig, LargeNode(), 0, tail.handle));
         CHECK(rig.cache->CountIn(TextureRenderState::Ready) == 1);
 
-        REQUIRE(rig.cache->Release(FixedId(TextureA), kind));
+        REQUIRE(rig.cache->Release(FixedId(StreamedA), kind));
         CHECK(rig.cache->Streamer().Stats().textures == 0);
         REQUIRE(rig.lane.DrainRetires());
         CHECK(rig.lane.Handles().Count() == 0);
@@ -139,17 +136,17 @@ TEST(WorldIntegration_TextureCacheReportsTheFirstArrival) {
     REQUIRE(StartWith(rig, LargeNode(), Streamed, true));
     rig.streamed.hold = true;
     REQUIRE(rig.cache->Streamer().SetSettings({}));
-    REQUIRE(rig.cache->Streamer().AddUnmeasuredUser(FixedId(TextureA)));
+    REQUIRE(rig.cache->Streamer().AddUnmeasuredUser(FixedId(StreamedA)));
     REQUIRE(rig.RunFrame());
-    CHECK(rig.InfoOf(TextureA, Streamed).settledRevision == 0);
+    CHECK(rig.InfoOf(StreamedA, Streamed).settledRevision == 0);
     rig.streamed.hold = false;
     rig.streamed.Complete();
     REQUIRE(rig.SettleStreaming());
     CHECK(IsReadyWith(rig, Streamed, 0));
-    CHECK(rig.InfoOf(TextureA, Streamed).settledRevision == 1);
-    CHECK(rig.InfoOf(TextureA, Full).settledRevision == 1);
-    rig.cache->Streamer().RemoveUnmeasuredUser(FixedId(TextureA));
-    REQUIRE(rig.cache->Release(FixedId(TextureA), Streamed));
+    CHECK(rig.InfoOf(StreamedA, Streamed).settledRevision == 1);
+    CHECK(rig.InfoOf(StreamedA, Full).settledRevision == 1);
+    rig.cache->Streamer().RemoveUnmeasuredUser(FixedId(StreamedA));
+    REQUIRE(rig.cache->Release(FixedId(StreamedA), Streamed));
 }
 
 // 켜져 있으면 Streamed 사용자는 꼬리만으로 Ready다. Full 사용자가 오면 그 사용자만 기다리고, 떠나면
@@ -159,15 +156,15 @@ TEST(WorldIntegration_TextureCacheFullUserJoinsAndLeaves) {
     REQUIRE(StartWith(rig, LargeNode(), Streamed, true));
     TextureRenderCache& cache = *rig.cache;
     REQUIRE(rig.SettleStreaming());
-    const render::RenderHandle handle = rig.InfoOf(TextureA).handle;
+    const render::RenderHandle handle = rig.InfoOf(StreamedA).handle;
     CHECK(IsReadyWith(rig, Streamed, LargeStreamed));
     CHECK(StateOf(rig, Full) == TextureRenderState::Uploading);
     CHECK(cache.CountIn(TextureRenderState::Ready) == 1);
     CHECK(rig.device.StagingUploads().IsEmpty());
 
     rig.streamed.hold = true;
-    REQUIRE(cache.Acquire(FixedId(TextureA), Full));
-    CHECK(cache.UsersOf(FixedId(TextureA)) == 2);
+    REQUIRE(cache.Acquire(FixedId(StreamedA), Full));
+    CHECK(cache.UsersOf(FixedId(StreamedA)) == 2);
     rig.Stream(4);
     CHECK(IsReadyWith(rig, Streamed, LargeStreamed));
     CHECK(StateOf(rig, Full) == TextureRenderState::Uploading);
@@ -176,21 +173,21 @@ TEST(WorldIntegration_TextureCacheFullUserJoinsAndLeaves) {
     rig.streamed.Complete();
     REQUIRE(rig.SettleStreaming());
     CHECK(IsReadyWith(rig, Full, 0) && IsReadyWith(rig, Streamed, 0));
-    CHECK(rig.InfoOf(TextureA).handle == handle && UploadedAll(rig, LargeNode(), 0, handle));
+    CHECK(rig.InfoOf(StreamedA).handle == handle && UploadedAll(rig, LargeNode(), 0, handle));
 
     // 둘째 Full 사용자가 남아 있으면 줄지 않는다.
-    REQUIRE(cache.Acquire(FixedId(TextureA), Full));
-    REQUIRE(cache.Release(FixedId(TextureA), Full));
+    REQUIRE(cache.Acquire(FixedId(StreamedA), Full));
+    REQUIRE(cache.Release(FixedId(StreamedA), Full));
     REQUIRE(rig.SettleStreaming());
     CHECK(IsReadyWith(rig, Full, 0));
-    REQUIRE(cache.Release(FixedId(TextureA), Full));
+    REQUIRE(cache.Release(FixedId(StreamedA), Full));
     REQUIRE(rig.SettleStreaming());
     rig.Stream(8);
     REQUIRE(rig.SettleStreaming());
     CHECK(IsReadyWith(rig, Streamed, LargeStreamed));
-    CHECK(rig.InfoOf(TextureA).handle == handle);
-    CHECK(rig.DeviceMips(TextureA) == ResidentTailMips);
-    REQUIRE(cache.Release(FixedId(TextureA), Streamed));
+    CHECK(rig.InfoOf(StreamedA).handle == handle);
+    CHECK(rig.DeviceMips(StreamedA) == ResidentTailMips);
+    REQUIRE(cache.Release(FixedId(StreamedA), Streamed));
 }
 
 // Full 사용자가 mip을 내리는 도중에 오면, 아직 모두 있어도 Ready가 아니다. Ready를 준 뒤에
@@ -199,10 +196,10 @@ TEST(WorldIntegration_TextureCacheFullUserDuringAShrink) {
     TextureRenderCacheRig rig;
     REQUIRE(StartWith(rig, LargeNode(), Streamed, true));
     TextureRenderCache& cache = *rig.cache;
-    REQUIRE(cache.Acquire(FixedId(TextureA), Full));
+    REQUIRE(cache.Acquire(FixedId(StreamedA), Full));
     REQUIRE(rig.SettleStreaming());
     REQUIRE(IsReadyWith(rig, Full, 0));
-    REQUIRE(cache.Release(FixedId(TextureA), Full));
+    REQUIRE(cache.Release(FixedId(StreamedA), Full));
     bool shrinking = false;
     for (uint32 frame = 0; frame < 20 && !shrinking; ++frame) {
         rig.Stream();
@@ -211,7 +208,7 @@ TEST(WorldIntegration_TextureCacheFullUserDuringAShrink) {
     }
 
     REQUIRE(shrinking);
-    REQUIRE(cache.Acquire(FixedId(TextureA), Full));
+    REQUIRE(cache.Acquire(FixedId(StreamedA), Full));
     CHECK(StateOf(rig, Full) == TextureRenderState::Uploading);
     CHECK(cache.CountIn(TextureRenderState::Uploading) == 1);
     bool ready = false;
@@ -220,13 +217,13 @@ TEST(WorldIntegration_TextureCacheFullUserDuringAShrink) {
         rig.Stream();
         const bool now = StateOf(rig, Full) == TextureRenderState::Ready;
         CHECK(now || !ready);
-        CHECK(!now || rig.DeviceMips(TextureA) == LargeMips);
+        CHECK(!now || rig.DeviceMips(StreamedA) == LargeMips);
         ready = now;
     }
 
     CHECK(ready);
-    REQUIRE(cache.Release(FixedId(TextureA), Full));
-    REQUIRE(cache.Release(FixedId(TextureA), Streamed));
+    REQUIRE(cache.Release(FixedId(StreamedA), Full));
+    REQUIRE(cache.Release(FixedId(StreamedA), Streamed));
 }
 
 // 종류를 다르게 놓으면 InvalidArgument이고 사용자는 그대로다.
@@ -234,12 +231,12 @@ TEST(WorldIntegration_TextureCacheReleaseKindMustMatch) {
     TextureRenderCacheRig rig;
     REQUIRE(StartWith(rig, LargeNode(), Streamed, false));
     TextureRenderCache& cache = *rig.cache;
-    CHECK(cache.Release(FixedId(TextureA), Full).Error() == ErrorCode::InvalidArgument);
-    REQUIRE(cache.Acquire(FixedId(TextureA), Full));
-    REQUIRE(cache.Release(FixedId(TextureA), Streamed));
-    CHECK(cache.Release(FixedId(TextureA), Streamed).Error() == ErrorCode::InvalidArgument);
-    CHECK(cache.UsersOf(FixedId(TextureA)) == 1);
-    REQUIRE(cache.Release(FixedId(TextureA), Full));
+    CHECK(cache.Release(FixedId(StreamedA), Full).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(cache.Acquire(FixedId(StreamedA), Full));
+    REQUIRE(cache.Release(FixedId(StreamedA), Streamed));
+    CHECK(cache.Release(FixedId(StreamedA), Streamed).Error() == ErrorCode::InvalidArgument);
+    CHECK(cache.UsersOf(FixedId(StreamedA)) == 1);
+    REQUIRE(cache.Release(FixedId(StreamedA), Full));
     CHECK(cache.Count() == 0);
 }
 
@@ -277,7 +274,7 @@ TEST(WorldIntegration_TextureCacheReportsUnreadableMips) {
             rig.streamed.hold = false;
             rig.streamed.Complete();
             REQUIRE(rig.SettleStreaming());
-            const TextureRenderInfo full = rig.InfoOf(TextureA, Full);
+            const TextureRenderInfo full = rig.InfoOf(StreamedA, Full);
             CHECK(full.state == TextureRenderState::Failed && full.error == expected);
             CHECK(IsReadyWith(rig, Streamed, LargeStreamed));
             CHECK(rig.cache->CountIn(TextureRenderState::Failed) == 1);
@@ -292,7 +289,7 @@ TEST(WorldIntegration_TextureCacheReportsUnreadableMips) {
 // 제대로 올라온다.
 TEST(WorldIntegration_TextureCacheRetriesAfterARefresh) {
     TextureNode other = LargeNode();
-    other.id = TextureB;
+    other.id = StreamedB;
     TextureRenderCacheRig version;
     REQUIRE(version.ready && version.AddTexture(other));
     TextureRenderCacheRig rig;
@@ -310,14 +307,14 @@ TEST(WorldIntegration_TextureCacheRetriesAfterARefresh) {
     REQUIRE(rig.SettleStreaming());
     CHECK(StateOf(rig, Full) == TextureRenderState::Failed);
 
-    REQUIRE(rig.Save(version, {TextureB}));
+    REQUIRE(rig.Save(version, {StreamedB}));
     REQUIRE(rig.SettleStreaming());
     REQUIRE(rig.cache->HasReadyNext());
     Array<AssetId> changed(rig.allocator);
     CHECK(rig.PublishNext(changed) == 1);
     rig.cache->ReleaseRetired(rig.cache->RetiredCount());
     CHECK(IsReadyWith(rig, Full, 0));
-    REQUIRE(rig.cache->Release(FixedId(TextureA), Full));
+    REQUIRE(rig.cache->Release(FixedId(StreamedA), Full));
 }
 
 // 실패했던 텍스처가 다시 해서 모두 올라오면 PublishNext가 알린다. handle이 그대로라 쓰는 쪽은 그
@@ -336,7 +333,7 @@ TEST(WorldIntegration_TextureCacheReportsRecovery) {
     rig.streamed.hold = false;
     rig.streamed.Complete();
     REQUIRE(rig.SettleStreaming());
-    const TextureRenderInfo failed = rig.InfoOf(TextureA);
+    const TextureRenderInfo failed = rig.InfoOf(StreamedA);
     REQUIRE(failed.state == TextureRenderState::Failed && !failed.handle.IsNull());
     CHECK(!cache.HasReadyNext());
 
@@ -344,12 +341,12 @@ TEST(WorldIntegration_TextureCacheReportsRecovery) {
     cache.Streamer().SetEnabled(true);
     cache.Streamer().SetEnabled(false);
     REQUIRE(rig.SettleStreaming());
-    CHECK(IsReadyWith(rig, Full, 0) && rig.InfoOf(TextureA).handle == failed.handle);
+    CHECK(IsReadyWith(rig, Full, 0) && rig.InfoOf(StreamedA).handle == failed.handle);
     CHECK(cache.HasReadyNext() && cache.NextCount() == 0);
     Array<AssetId> changed(rig.allocator);
     CHECK(rig.PublishNext(changed) == 0);
     REQUIRE(changed.Size() == 1);
-    CHECK(changed[0] == FixedId(TextureA));
+    CHECK(changed[0] == FixedId(StreamedA));
     CHECK(!cache.HasReadyNext() && cache.RetiredCount() == 0);
     CHECK(rig.PublishNext(changed) == 0 && changed.Size() == 1);
 
@@ -359,8 +356,8 @@ TEST(WorldIntegration_TextureCacheReportsRecovery) {
     CHECK(!cache.HasReadyNext());
 
     // 되살아난 뒤에는 실패를 잊는다. 줄었다가 다시 다 올라와도 알리지 않는다.
-    REQUIRE(cache.Acquire(FixedId(TextureA), Streamed));
-    REQUIRE(cache.Release(FixedId(TextureA), Full));
+    REQUIRE(cache.Acquire(FixedId(StreamedA), Streamed));
+    REQUIRE(cache.Release(FixedId(StreamedA), Full));
     REQUIRE(cache.Streamer().SetSettings(TinyPool()));
     cache.Streamer().SetEnabled(true);
     REQUIRE(rig.SettleStreaming());
@@ -368,7 +365,7 @@ TEST(WorldIntegration_TextureCacheReportsRecovery) {
     cache.Streamer().SetEnabled(false);
     REQUIRE(rig.SettleStreaming());
     CHECK(StateOf(rig, Full) == TextureRenderState::Ready && !cache.HasReadyNext());
-    REQUIRE(cache.Release(FixedId(TextureA), Streamed));
+    REQUIRE(cache.Release(FixedId(StreamedA), Streamed));
 }
 
 // 새 판의 바이트는 장치에 만든 때부터 세고, 바꾼 옛 판은 놓기를 기다리지 않고 뺀다.
@@ -385,7 +382,7 @@ TEST(WorldIntegration_TextureCacheCountsNonStreamingRefreshBytes) {
     TextureRenderCache& cache = *rig.cache;
     REQUIRE(rig.SettleStreaming());
     CHECK(cache.NonStreamingBytes() == Bytes);
-    REQUIRE(rig.Save(version, {TextureA}));
+    REQUIRE(rig.Save(version, {StreamedA}));
     REQUIRE(rig.SettleStreaming());
     REQUIRE(cache.HasReadyNext());
     CHECK(cache.NonStreamingBytes() == 2 * Bytes);
@@ -394,8 +391,53 @@ TEST(WorldIntegration_TextureCacheCountsNonStreamingRefreshBytes) {
     CHECK(cache.NonStreamingBytes() == Bytes);
     cache.ReleaseRetired(cache.RetiredCount());
     CHECK(cache.NonStreamingBytes() == Bytes);
-    REQUIRE(cache.Release(FixedId(TextureA), Full));
+    REQUIRE(cache.Release(FixedId(StreamedA), Full));
     CHECK(cache.NonStreamingBytes() == 0);
+}
+
+// 장치가 할당 크기를 답하면 그 값으로 센다. 꼬리부터 전체까지 모두 할당 단위 하나에 들어가면 mip을
+// 다 올려도 메모리가 늘지 않으므로, 예산이 없어도 다 올린다.
+TEST(WorldIntegration_TextureCacheUsesAllocatedSizes) {
+    constexpr uint64 Unit = 65536;
+    {
+        TextureNode whole = LargeNode();
+        whole.sidecar = false;
+        TextureRenderCacheRig rig;
+        rig.device.SetAllocationUnit(Unit);
+        REQUIRE(StartWith(rig, whole, Full, false));
+        REQUIRE(rig.SettleStreaming());
+        CHECK(rig.cache->NonStreamingBytes() == Unit);
+        REQUIRE(rig.cache->Release(FixedId(StreamedA), Full));
+        CHECK(rig.cache->NonStreamingBytes() == 0);
+    }
+
+    for (const bool answers : {false, true}) {
+        TextureRenderCacheRig rig;
+        rig.device.SetAllocationUnit(answers ? Unit : 0);
+        REQUIRE(StartWith(rig, LargeNode(), Streamed, true));
+        const TextureUse use{.texture = FixedId(StreamedA), .kind = TextureUseKind::FullMips};
+        REQUIRE(rig.cache->Streamer().AddUser(0, {}, Span<const TextureUse>(&use, 1)));
+        REQUIRE(rig.SettleStreaming());
+        CHECK(IsReadyWith(rig, Streamed, answers ? 0 : LargeStreamed));
+        REQUIRE(rig.cache->Release(FixedId(StreamedA), Streamed));
+    }
+}
+
+// 꼬리만 있을 때도 스트리밍 텍스처의 메모리로 센다. 스트리밍하지 않는 텍스처는 그 밖의 것이다.
+TEST(WorldIntegration_TextureCacheMarksStreamedMemory) {
+    for (const bool streams : {false, true}) {
+        TextureNode node = LargeNode();
+        node.sidecar = streams;
+        TextureRenderCacheRig rig;
+        const uint64 before = rig.device.QueryMemoryUsage().otherBytes;
+        REQUIRE(StartWith(rig, node, Streamed, true));
+        REQUIRE(rig.SettleStreaming());
+        const uint64 bytes = streams ? 4 * (4 + 1) : 4 * (256 + 64 + 16 + 4 + 1);
+        const graphics::DeviceMemoryUsage usage = rig.device.QueryMemoryUsage();
+        CHECK(usage.streamedTextureBytes == (streams ? bytes : 0));
+        CHECK(usage.otherBytes - before == (streams ? 0 : bytes));
+        REQUIRE(rig.cache->Release(FixedId(StreamedA), Streamed));
+    }
 }
 
 // 스트리밍하지 않는 텍스처의 바이트는 장치에 있는 것만 센다.
@@ -408,7 +450,7 @@ TEST(WorldIntegration_TextureCacheCountsNonStreamingBytes) {
         REQUIRE(rig.SettleStreaming());
         // 16×16부터 1×1까지 RGBA8 다섯 mip이다.
         CHECK(rig.cache->NonStreamingBytes() == 4 * (256 + 64 + 16 + 4 + 1));
-        REQUIRE(rig.cache->Release(FixedId(TextureA), Full));
+        REQUIRE(rig.cache->Release(FixedId(StreamedA), Full));
         CHECK(rig.cache->NonStreamingBytes() == 0);
     }
 
@@ -417,7 +459,7 @@ TEST(WorldIntegration_TextureCacheCountsNonStreamingBytes) {
         REQUIRE(StartWith(rig, LargeNode(), Full, false));
         REQUIRE(rig.SettleStreaming());
         CHECK(rig.cache->NonStreamingBytes() == 0);
-        REQUIRE(rig.cache->Release(FixedId(TextureA), Full));
+        REQUIRE(rig.cache->Release(FixedId(StreamedA), Full));
     }
 
     TextureRenderCacheRig rig;
@@ -426,7 +468,63 @@ TEST(WorldIntegration_TextureCacheCountsNonStreamingBytes) {
     REQUIRE(rig.SettleStreaming());
     CHECK(StateOf(rig, Full) == TextureRenderState::Failed);
     CHECK(rig.cache->NonStreamingBytes() == 0);
-    REQUIRE(rig.cache->Release(FixedId(TextureA), Full));
+    REQUIRE(rig.cache->Release(FixedId(StreamedA), Full));
+}
+
+// 그룹의 상한까지 올라오면 Ready다. 꺼져 있을 때도 상한 위의 mip을 기다리지 않는다. 상한이
+// 올라가면 Ready인 채로 나머지가 올라온다.
+TEST(WorldIntegration_TextureCacheStopsAtTheGroupLimit) {
+    for (const TextureUserKind kind : {Full, Streamed}) {
+        TextureRenderCacheRig rig;
+        TextureNode node = LargeNode();
+        node.lowSize = LargeSide / 2;
+        REQUIRE(StartWith(rig, node, kind, false));
+        REQUIRE(rig.cache->Streamer().SetGroupLevels({.quality = 0}));
+        REQUIRE(rig.SettleStreaming());
+        CHECK(IsReadyWith(rig, Full, 1) && IsReadyWith(rig, Streamed, 1));
+        CHECK(rig.DeviceMips(StreamedA) == LargeMips - 1);
+
+        REQUIRE(rig.cache->Streamer().SetGroupLevels({}));
+        CHECK(IsReadyWith(rig, kind, 1));
+        REQUIRE(rig.SettleStreaming());
+        CHECK(IsReadyWith(rig, Full, 0) && IsReadyWith(rig, Streamed, 0));
+        REQUIRE(rig.cache->Release(FixedId(StreamedA), kind));
+    }
+}
+
+// 스트리밍하지 않는 텍스처는 메모리 등급과 품질 등급의 상한만큼 위쪽 mip을 만들지 않는다. 실행
+// 중에 바뀌는 품질 등급은 보지 않는다.
+TEST(WorldIntegration_TextureCacheSkipsMipsOfNonStreamingTextures) {
+    struct Case {
+        streaming::TextureGroupLevels levels;
+        TextureGroup group;
+        uint32 baseMip;
+        uint64 bytes;
+    };
+    constexpr uint64 Whole = 4 * (256 + 64 + 16 + 4 + 1);
+    const Case cases[] = {
+        {{.quality = 0}, TextureGroup::World, 0, Whole},
+        {{.maxQuality = 0}, TextureGroup::World, 2, 4 * (16 + 4 + 1)},
+        // 꼬리의 mip까지 건너뛴다.
+        {{.memoryTier = 2}, TextureGroup::World, 4, 4},
+        {{.memoryTier = 2}, TextureGroup::UI, 0, Whole},
+    };
+    for (const Case& each : cases) {
+        TextureNode node = LargeNode();
+        node.sidecar = false;
+        node.group = each.group;
+        node.lowSize = 4;
+        node.smallestSize = 1;
+        TextureRenderCacheRig rig;
+        REQUIRE(StartWith(rig, node, Full, false));
+        REQUIRE(rig.cache->Streamer().SetGroupLevels(each.levels));
+        REQUIRE(rig.SettleStreaming());
+        CHECK(IsReadyWith(rig, Full, each.baseMip));
+        CHECK(rig.DeviceMips(StreamedA) == LargeMips - each.baseMip);
+        CHECK(rig.InfoOf(StreamedA).width == LargeSide && rig.InfoOf(StreamedA).mips == LargeMips);
+        CHECK(rig.cache->NonStreamingBytes() == each.bytes);
+        REQUIRE(rig.cache->Release(FixedId(StreamedA), Full));
+    }
 }
 
 // 켜고 끄기: 켜져 있을 때 꼬리로 보인 텍스처는 꺼도 계속 Ready고, 나머지 mip이 올라온다. 다시 켜면
@@ -473,7 +571,7 @@ TEST(WorldIntegration_TextureCacheTogglesBetweenUpdates) {
     rig.streamed.Complete();
     REQUIRE(rig.SettleStreaming());
     CHECK(IsReadyWith(rig, Full, 0));
-    REQUIRE(rig.cache->Release(FixedId(TextureA), Streamed));
+    REQUIRE(rig.cache->Release(FixedId(StreamedA), Streamed));
 }
 
 // 켜고 나서 꼬리가 준비되기 전에 끄면, 모든 mip이 올라올 때까지 기다린다.
@@ -506,16 +604,16 @@ TEST(WorldIntegration_TextureCacheRefreshWaitsForTheSameMips) {
             const bool tailOnly = enabled && kind == Streamed;
             const uint32 baseMip = tailOnly ? LargeStreamed : 0;
             REQUIRE(IsReadyWith(rig, kind, baseMip));
-            const render::RenderHandle old = rig.InfoOf(TextureA).handle;
+            const render::RenderHandle old = rig.InfoOf(StreamedA).handle;
 
-            REQUIRE(rig.Save(version, {TextureA}));
+            REQUIRE(rig.Save(version, {StreamedA}));
             rig.streamed.hold = true;
             CHECK(cache.Update(rig.input) == 0 && cache.NextCount() == 1);
             REQUIRE(rig.RunFrame());
             rig.Stream(4);
             // 꼬리만 보이던 텍스처는 새 꼬리로 바로 옮긴다.
             CHECK(cache.HasReadyNext() == tailOnly);
-            CHECK(IsReadyWith(rig, kind, baseMip) && rig.InfoOf(TextureA).handle == old);
+            CHECK(IsReadyWith(rig, kind, baseMip) && rig.InfoOf(StreamedA).handle == old);
             rig.streamed.hold = false;
             rig.streamed.Complete();
             REQUIRE(rig.SettleStreaming());
@@ -524,7 +622,7 @@ TEST(WorldIntegration_TextureCacheRefreshWaitsForTheSameMips) {
             Array<AssetId> changed(rig.allocator);
             CHECK(rig.PublishNext(changed) == 1 && changed.Size() == 1);
             CHECK(IsReadyWith(rig, kind, baseMip));
-            const render::RenderHandle fresh = rig.InfoOf(TextureA).handle;
+            const render::RenderHandle fresh = rig.InfoOf(StreamedA).handle;
             CHECK(!(fresh == old) && !fresh.IsNull());
             CHECK(tailOnly || UploadedAll(rig, LargeNode(32), 0, fresh));
             // 옛 텍스처는 놓을 때까지 산다.
@@ -535,7 +633,7 @@ TEST(WorldIntegration_TextureCacheRefreshWaitsForTheSameMips) {
             CHECK(cache.Streamer().Stats().textures == 1);
             REQUIRE(rig.SettleStreaming());
             CHECK(IsReadyWith(rig, kind, baseMip));
-            REQUIRE(cache.Release(FixedId(TextureA), kind));
+            REQUIRE(cache.Release(FixedId(StreamedA), kind));
         }
     }
 }
@@ -554,12 +652,12 @@ TEST(WorldIntegration_TextureCacheRefreshKeepsThePlanOfTheOldVersion) {
     settings.framesPerUpdate = FramesPerUpdate;
     REQUIRE(streamer.SetSettings(settings));
     REQUIRE(rig.SettleStreaming());
-    REQUIRE(rig.Save(version, {TextureA}));
+    REQUIRE(rig.Save(version, {StreamedA}));
     REQUIRE(rig.SettleStreaming());
     REQUIRE(cache.HasReadyNext() && IsReadyWith(rig, Streamed, LargeStreamed));
 
     // 쓰임이 새로 생겨 계산이 시작한다.
-    const TextureUse use{.texture = FixedId(TextureA), .kind = TextureUseKind::FullMips};
+    const TextureUse use{.texture = FixedId(StreamedA), .kind = TextureUseKind::FullMips};
     auto user = streamer.AddUser(0, TextureUserPlace{}, Span<const TextureUse>(&use, 1));
     REQUIRE(user && !streamer.IsUserSettled(user.Value(), {}));
     rig.Stream();
@@ -572,7 +670,7 @@ TEST(WorldIntegration_TextureCacheRefreshKeepsThePlanOfTheOldVersion) {
 
     streamer.RemoveUser(user.Value());
     cache.ReleaseRetired(cache.RetiredCount());
-    REQUIRE(cache.Release(FixedId(TextureA), Streamed));
+    REQUIRE(cache.Release(FixedId(StreamedA), Streamed));
 }
 
 // 새 판을 채운 뒤에 옛 판이 더 올라가면 새 판의 목표도 오른다. 그대로 바꾸면 바꾸는 순간 흐려진다.
@@ -583,9 +681,9 @@ TEST(WorldIntegration_TextureCacheRefreshFollowsTheRisingVersion) {
     REQUIRE(StartWith(rig, LargeNode(), Streamed, true));
     TextureRenderCache& cache = *rig.cache;
     // 모든 mip을 요구하는 데칼이 있지만 지금은 예산이 모자라 꼬리만 있다.
-    REQUIRE(cache.Streamer().AddUnmeasuredUser(FixedId(TextureA)));
+    REQUIRE(cache.Streamer().AddUnmeasuredUser(FixedId(StreamedA)));
     REQUIRE(rig.SettleStreaming());
-    REQUIRE(rig.Save(version, {TextureA}));
+    REQUIRE(rig.Save(version, {StreamedA}));
     REQUIRE(rig.SettleStreaming());
     REQUIRE(cache.HasReadyNext() && IsReadyWith(rig, Streamed, LargeStreamed));
 
@@ -609,9 +707,9 @@ TEST(WorldIntegration_TextureCacheRefreshFollowsTheRisingVersion) {
     REQUIRE(cache.HasReadyNext());
     CHECK(rig.PublishNext(changed) == 1);
     CHECK(IsReadyWith(rig, Streamed, 0));
-    CHECK(UploadedAll(rig, LargeNode(32), 0, rig.InfoOf(TextureA).handle));
+    CHECK(UploadedAll(rig, LargeNode(32), 0, rig.InfoOf(StreamedA).handle));
     cache.ReleaseRetired(cache.RetiredCount());
-    REQUIRE(cache.Release(FixedId(TextureA), Streamed));
+    REQUIRE(cache.Release(FixedId(StreamedA), Streamed));
 }
 
 // 새 판을 기다리는 동안 온 Full 사용자는 새 판도 모두 올리게 하고, 떠나면 새 판은 옛 판만큼이면
@@ -624,16 +722,16 @@ TEST(WorldIntegration_TextureCacheFullUserWhileARefreshWaits) {
         REQUIRE(StartWith(rig, LargeNode(), Streamed, true));
         TextureRenderCache& cache = *rig.cache;
         REQUIRE(rig.SettleStreaming());
-        REQUIRE(rig.Save(version, {TextureA}));
+        REQUIRE(rig.Save(version, {StreamedA}));
         REQUIRE(rig.SettleStreaming());
         REQUIRE(cache.HasReadyNext());
 
         rig.streamed.hold = true;
-        REQUIRE(cache.Acquire(FixedId(TextureA), Full));
+        REQUIRE(cache.Acquire(FixedId(StreamedA), Full));
         rig.Stream(2);
         CHECK(!cache.HasReadyNext() && !rig.streamed.held.IsEmpty());
         if (leaves) {
-            REQUIRE(cache.Release(FixedId(TextureA), Full));
+            REQUIRE(cache.Release(FixedId(StreamedA), Full));
             CHECK(cache.HasReadyNext());
         }
 
@@ -648,14 +746,14 @@ TEST(WorldIntegration_TextureCacheFullUserWhileARefreshWaits) {
         CHECK(StateOf(rig, Streamed) == TextureRenderState::Ready);
         if (leaves) {
             CHECK(StateOf(rig, Full) == TextureRenderState::Uploading);
-            CHECK(rig.DeviceMips(TextureA) == ResidentTailMips);
+            CHECK(rig.DeviceMips(StreamedA) == ResidentTailMips);
         } else {
             CHECK(IsReadyWith(rig, Full, 0));
-            CHECK(UploadedAll(rig, LargeNode(32), 0, rig.InfoOf(TextureA).handle));
-            REQUIRE(cache.Release(FixedId(TextureA), Full));
+            CHECK(UploadedAll(rig, LargeNode(32), 0, rig.InfoOf(StreamedA).handle));
+            REQUIRE(cache.Release(FixedId(StreamedA), Full));
         }
 
-        REQUIRE(cache.Release(FixedId(TextureA), Streamed));
+        REQUIRE(cache.Release(FixedId(StreamedA), Streamed));
     }
 }
 
@@ -669,15 +767,15 @@ TEST(WorldIntegration_TextureCacheRefreshToASmallerTexture) {
     REQUIRE(StartWith(rig, LargeNode(), Streamed, false));
     TextureRenderCache& cache = *rig.cache;
     REQUIRE(rig.SettleStreaming());
-    REQUIRE(rig.Save(version, {TextureA}));
+    REQUIRE(rig.Save(version, {StreamedA}));
     REQUIRE(rig.SettleStreaming());
     Array<AssetId> changed(rig.allocator);
     REQUIRE(rig.PublishNext(changed) == 1);
-    const TextureRenderInfo info = rig.InfoOf(TextureA, Streamed);
+    const TextureRenderInfo info = rig.InfoOf(StreamedA, Streamed);
     CHECK(info.state == TextureRenderState::Ready && info.mips == MipCount && info.baseMip == 0);
     CHECK(info.width == Side && UploadedAll(rig, small, 0, info.handle));
     cache.ReleaseRetired(cache.RetiredCount());
-    REQUIRE(cache.Release(FixedId(TextureA), Streamed));
+    REQUIRE(cache.Release(FixedId(StreamedA), Streamed));
 }
 
 // 새 판을 채우는 동안 또 저장하면 채우던 판을 버린다. 늦게 온 읽기는 무동작이고 마지막 판만 보인다.
@@ -690,15 +788,15 @@ TEST(WorldIntegration_TextureCacheRefreshAgainWhileFilling) {
     REQUIRE(StartWith(rig, LargeNode(), Full, false));
     TextureRenderCache& cache = *rig.cache;
     REQUIRE(rig.SettleStreaming());
-    const render::RenderHandle old = rig.InfoOf(TextureA).handle;
-    REQUIRE(rig.Save(second, {TextureA}));
+    const render::RenderHandle old = rig.InfoOf(StreamedA).handle;
+    REQUIRE(rig.Save(second, {StreamedA}));
     rig.streamed.hold = true;
     REQUIRE(rig.RunFrame());
     REQUIRE(rig.RunFrame());
     rig.Stream(2);
     REQUIRE(!rig.streamed.held.IsEmpty() && !cache.HasReadyNext());
 
-    REQUIRE(rig.Save(third, {TextureA}));
+    REQUIRE(rig.Save(third, {StreamedA}));
     (void)cache.Update(rig.input);
     CHECK(cache.NextCount() == 1);
     rig.streamed.hold = false;
@@ -706,12 +804,12 @@ TEST(WorldIntegration_TextureCacheRefreshAgainWhileFilling) {
     REQUIRE(rig.SettleStreaming());
     Array<AssetId> changed(rig.allocator);
     REQUIRE(rig.PublishNext(changed) == 1);
-    const render::RenderHandle fresh = rig.InfoOf(TextureA).handle;
+    const render::RenderHandle fresh = rig.InfoOf(StreamedA).handle;
     CHECK(!(fresh == old) && UploadedAll(rig, LargeNode(32), 0, fresh));
     cache.ReleaseRetired(cache.RetiredCount());
     REQUIRE(rig.lane.DrainRetires());
     CHECK(rig.lane.Handles().Count() == 1);
-    REQUIRE(cache.Release(FixedId(TextureA), Full));
+    REQUIRE(cache.Release(FixedId(StreamedA), Full));
 }
 
 // 새 판의 mip을 읽지 못하면 새 판을 버리고 옛 판을 그대로 둔다.
@@ -722,19 +820,19 @@ TEST(WorldIntegration_TextureCacheRefreshFailsToFill) {
     REQUIRE(StartWith(rig, LargeNode(), Full, false));
     TextureRenderCache& cache = *rig.cache;
     REQUIRE(rig.SettleStreaming());
-    const render::RenderHandle old = rig.InfoOf(TextureA).handle;
-    REQUIRE(rig.Save(version, {TextureA}));
+    const render::RenderHandle old = rig.InfoOf(StreamedA).handle;
+    REQUIRE(rig.Save(version, {StreamedA}));
     REQUIRE(rig.streamed.files.Size() == 2);
     rig.streamed.files[1].bytes.Last() ^= 0xff;
     REQUIRE(rig.SettleStreaming());
     rig.Stream(2);
     CHECK(cache.NextCount() == 0 && !cache.HasReadyNext());
-    CHECK(IsReadyWith(rig, Full, 0) && rig.InfoOf(TextureA).handle == old);
-    CHECK(rig.InfoOf(TextureA).refreshFailed);
+    CHECK(IsReadyWith(rig, Full, 0) && rig.InfoOf(StreamedA).handle == old);
+    CHECK(rig.InfoOf(StreamedA).refreshFailed);
     CHECK(cache.Streamer().Stats().textures == 1);
     REQUIRE(rig.lane.DrainRetires());
     CHECK(rig.lane.Handles().Count() == 1);
-    REQUIRE(cache.Release(FixedId(TextureA), Full));
+    REQUIRE(cache.Release(FixedId(StreamedA), Full));
 }
 
 // 읽는 중의 Release와 Shutdown은 진행 중인 읽기를 취소하고 handle과 lease를 모두 놓는다.
@@ -751,7 +849,7 @@ TEST(WorldIntegration_TextureCacheReleaseWhileReading) {
         if (shutdown) {
             rig.cache->Shutdown();
         } else {
-            REQUIRE(rig.cache->Release(FixedId(TextureA), Full));
+            REQUIRE(rig.cache->Release(FixedId(StreamedA), Full));
         }
 
         CHECK(rig.cache->Count() == 0);
@@ -774,7 +872,7 @@ TEST(WorldIntegration_TextureCacheChecksTheFullSize) {
     REQUIRE(StartWith(rig, LargeNode(), Streamed, true));
     rig.device.MutableCaps().limits.textureSize2D = LargeSide / 2;
     REQUIRE(rig.SettleStreaming());
-    const TextureRenderInfo info = rig.InfoOf(TextureA, Streamed);
+    const TextureRenderInfo info = rig.InfoOf(StreamedA, Streamed);
     CHECK(info.state == TextureRenderState::Failed && info.handle.IsNull());
     CHECK(info.error == ErrorCode::UnsupportedCapability &&
           info.issue == render::CookedTextureIssue::DeviceLimit);
@@ -799,8 +897,8 @@ TEST(WorldIntegration_TextureCacheStreamsVolumesAndArrays) {
         TextureRenderCacheRig rig;
         REQUIRE(StartWith(rig, node, Full, true));
         REQUIRE(rig.SettleStreaming());
-        CHECK(IsReadyWith(rig, Full, 0) && rig.DeviceMips(TextureA) == LargeMips);
-        CHECK(UploadedAll(rig, node, 0, rig.InfoOf(TextureA).handle));
+        CHECK(IsReadyWith(rig, Full, 0) && rig.DeviceMips(StreamedA) == LargeMips);
+        CHECK(UploadedAll(rig, node, 0, rig.InfoOf(StreamedA).handle));
     }
 }
 
@@ -829,7 +927,7 @@ TEST(WorldIntegration_TextureCacheChecksTheMipsItDoesNotRead) {
                 TextureRenderCacheRig rig;
                 REQUIRE(StartWith(rig, node, Streamed, true));
                 REQUIRE(rig.SettleStreaming());
-                const TextureRenderInfo info = rig.InfoOf(TextureA, Streamed);
+                const TextureRenderInfo info = rig.InfoOf(StreamedA, Streamed);
                 CHECK(info.state == TextureRenderState::Failed && info.handle.IsNull());
                 const bool hasWrongBytes = fault == TextureMipFault::Long ||
                                            fault == TextureMipFault::Short ||
@@ -851,7 +949,7 @@ TEST(WorldIntegration_TextureCacheRejectsAMissingTail) {
     TextureRenderCacheRig rig;
     REQUIRE(StartWith(rig, node, Streamed, true));
     REQUIRE(rig.SettleStreaming());
-    const TextureRenderInfo info = rig.InfoOf(TextureA, Streamed);
+    const TextureRenderInfo info = rig.InfoOf(StreamedA, Streamed);
     CHECK(info.state == TextureRenderState::Failed && info.handle.IsNull());
     CHECK(info.error == ErrorCode::CorruptData);
     CHECK(rig.cache->Streamer().Stats().textures == 0);
@@ -885,8 +983,8 @@ TEST(WorldIntegration_TextureCacheSkipsMissingOptionalMips) {
     TextureRenderCacheRig rig;
     REQUIRE(StartWith(rig, node, Full, false));
     REQUIRE(rig.SettleStreaming());
-    CHECK(IsReadyWith(rig, Full, 1) && rig.DeviceMips(TextureA) == LargeMips - 1);
-    CHECK(UploadedAll(rig, node, 1, rig.InfoOf(TextureA).handle));
+    CHECK(IsReadyWith(rig, Full, 1) && rig.DeviceMips(StreamedA) == LargeMips - 1);
+    CHECK(UploadedAll(rig, node, 1, rig.InfoOf(StreamedA).handle));
     CHECK(rig.cache->CountIn(TextureRenderState::Ready) == 1);
 }
 
@@ -913,7 +1011,7 @@ TEST(WorldIntegration_TextureCacheLoadsOptionalMipsLast) {
         rig.streamed.hold = false;
         rig.streamed.Complete();
         REQUIRE(rig.SettleStreaming());
-        CHECK(IsReadyWith(rig, Full, 0) && rig.DeviceMips(TextureA) == LargeMips);
+        CHECK(IsReadyWith(rig, Full, 0) && rig.DeviceMips(StreamedA) == LargeMips);
         // 처음 올라온 것은 쓰는 쪽이 Ready를 기다리므로 따로 알리지 않는다.
         CHECK(!rig.cache->HasReadyNext());
         for (uint32 level = 0; level < LargeStreamed; ++level) {
@@ -972,7 +1070,7 @@ TEST(WorldIntegration_TextureCacheLimitsOptionalMipsToTheDevice) {
         rig.device.MutableCaps().limits.textureSize2D = LargeSide / 2;
         rig.device.MutableCaps().limits.textureSize3D = LargeSide / 2;
         REQUIRE(rig.SettleStreaming());
-        CHECK(IsReadyWith(rig, Full, 1) && rig.DeviceMips(TextureA) == LargeMips - 1);
+        CHECK(IsReadyWith(rig, Full, 1) && rig.DeviceMips(StreamedA) == LargeMips - 1);
     }
 }
 
@@ -1014,8 +1112,8 @@ TEST(WorldIntegration_TextureCacheNextVersionFillsOptionalMips) {
         REQUIRE(StartWith(rig, OptionalNode(1, true), Full, false));
         REQUIRE(rig.SettleStreaming());
         REQUIRE(IsReadyWith(rig, Full, 0));
-        const render::RenderHandle old = rig.InfoOf(TextureA).handle;
-        REQUIRE(rig.Save(version, {TextureA}));
+        const render::RenderHandle old = rig.InfoOf(StreamedA).handle;
+        REQUIRE(rig.Save(version, {StreamedA}));
         if (file == File::Unreadable) {
             REQUIRE(rig.streamed.files.Last().path.TryAssign("elsewhere"));
         }
@@ -1030,11 +1128,11 @@ TEST(WorldIntegration_TextureCacheNextVersionFillsOptionalMips) {
 
         REQUIRE(published);
         rig.cache->ReleaseRetired(rig.cache->RetiredCount());
-        CHECK(!(rig.InfoOf(TextureA).handle == old));
+        CHECK(!(rig.InfoOf(StreamedA).handle == old));
         // 바꾸는 순간 이미 다 올라와 있다.
         CHECK(IsReadyWith(rig, Full, file == File::Installed ? 0 : 1));
         CHECK(HasUploaded(rig, saved, 0) == (file == File::Installed));
-        REQUIRE(rig.cache->Release(FixedId(TextureA), Full));
+        REQUIRE(rig.cache->Release(FixedId(StreamedA), Full));
     }
 }
 
@@ -1050,12 +1148,12 @@ TEST(WorldIntegration_TextureCacheNextVersionFollowsStreamedOptionalMips) {
     streaming::ResidencySettings settings = TinyPool();
     settings.poolBytes = uint64{64} << 20;
     REQUIRE(rig.cache->Streamer().SetSettings(settings));
-    const TextureUse use{.texture = FixedId(TextureA), .kind = TextureUseKind::FullMips};
+    const TextureUse use{.texture = FixedId(StreamedA), .kind = TextureUseKind::FullMips};
     REQUIRE(rig.cache->Streamer().AddUser(0, TextureUserPlace{}, Span<const TextureUse>(&use, 1)));
     REQUIRE(rig.SettleStreaming());
     REQUIRE(IsReadyWith(rig, Streamed, 0));
-    const render::RenderHandle old = rig.InfoOf(TextureA, Streamed).handle;
-    REQUIRE(rig.Save(version, {TextureA}));
+    const render::RenderHandle old = rig.InfoOf(StreamedA, Streamed).handle;
+    REQUIRE(rig.Save(version, {StreamedA}));
 
     Array<AssetId> changed(rig.allocator);
     bool published = false;
@@ -1067,7 +1165,7 @@ TEST(WorldIntegration_TextureCacheNextVersionFollowsStreamedOptionalMips) {
 
     REQUIRE(published);
     rig.cache->ReleaseRetired(rig.cache->RetiredCount());
-    CHECK(!(rig.InfoOf(TextureA, Streamed).handle == old));
+    CHECK(!(rig.InfoOf(StreamedA, Streamed).handle == old));
     CHECK(IsReadyWith(rig, Streamed, 0) && HasUploaded(rig, saved, 0));
 }
 
@@ -1094,7 +1192,7 @@ TEST(WorldIntegration_TextureCacheVisitsSidecarMips) {
         REQUIRE(StartWith(rig, visit.node, Streamed, true));
         CHECK(rig.cache
                   ->WithPlatformData(
-                      FixedId(TextureA),
+                      FixedId(StreamedA),
                       [](void*, const TexturePlatformData&, PlatformBulkReader, void*) noexcept {},
                       nullptr)
                   .Error() == ErrorCode::NotReady);
@@ -1104,7 +1202,7 @@ TEST(WorldIntegration_TextureCacheVisitsSidecarMips) {
 
         REQUIRE(rig.RunFrame());
         REQUIRE(rig.cache->WithPlatformData(
-            FixedId(TextureA),
+            FixedId(StreamedA),
             [](void* context, const TexturePlatformData& data, PlatformBulkReader reader,
                void* readerContext) noexcept {
                 auto& out = *static_cast<Visit*>(context);
@@ -1147,7 +1245,7 @@ TEST(WorldIntegration_TextureCacheKeepsPackageMipsWhole) {
         REQUIRE(StartWith(rig, node, Streamed, enabled));
         REQUIRE(rig.RunFrame());
         CHECK(IsReadyWith(rig, Streamed, 0) && IsReadyWith(rig, Full, 0));
-        CHECK(rig.DeviceMips(TextureA) == LargeMips);
+        CHECK(rig.DeviceMips(StreamedA) == LargeMips);
         CHECK(rig.cache->Streamer().Stats().textures == 0);
     }
 }

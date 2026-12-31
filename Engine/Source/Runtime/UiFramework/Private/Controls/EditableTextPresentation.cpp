@@ -3,7 +3,8 @@
 
 namespace rocks::ui {
 
-Result<SharedPtr<TextLabel>> EditableText::AddHint(const Text& value, float size) noexcept {
+Result<SharedPtr<TextLabel>> EditableText::AddHint(const Text& value,
+                                                   const FontStyle& font) noexcept {
     if (!value.IsValid()) {
         return Result<SharedPtr<TextLabel>>::Success({});
     }
@@ -19,7 +20,7 @@ Result<SharedPtr<TextLabel>> EditableText::AddHint(const Text& value, float size
     }
 
     // 묶어 둔다 — 힌트 레이블은 상자의 자식이라 언어가 바뀌면 스스로 다시 푼다.
-    auto ready = BindPlainLabel(*label.Value(), shaper_, value, size);
+    auto ready = label.Value()->BindText(value, shaper_, font);
     if (!ready) {
         return Result<SharedPtr<TextLabel>>::Failure(ready.Error());
     }
@@ -38,7 +39,7 @@ Result<SharedPtr<TextLabel>> EditableText::AddHint(const Text& value, float size
     label.Value()->SetColor(ColorRef{ColorSource::Foreground});
     (void)label.Value()->SetRenderOpacity(style_.hintOpacity);
     // 좁은 칸에서는 잘린 글자 대신 줄임표로 끝난다(22.5절 — 숫자 칸의 "Multiple Values").
-    ready = EnableEllipsis(*label.Value(), allocator, shaper_, size);
+    ready = EnableEllipsis(*label.Value(), allocator, shaper_, font);
     if (!ready) {
         return Result<SharedPtr<TextLabel>>::Failure(ready.Error());
     }
@@ -69,7 +70,7 @@ Result<void> EditableText::SetHintText(const Text& hint) noexcept {
     }
 
     if (label_) {
-        auto made = AddHint(copy, fontSize_);
+        auto made = AddHint(copy, font_);
         if (!made) {
             return Result<void>::Failure(made.Error());
         }
@@ -83,45 +84,6 @@ Result<void> EditableText::SetHintText(const Text& hint) noexcept {
 
 const Text& EditableText::HintText() const noexcept {
     return hintText_;
-}
-
-float EditableText::FontSize() const noexcept {
-    return fontSize_;
-}
-
-Result<void> EditableText::SetFontSize(float size) noexcept {
-    if (!math::IsFinite(size) || size <= 0) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    if (fontSize_ == size) {
-        return Result<void>::Success();
-    }
-
-    if (!label_) {
-        fontSize_ = size;
-        return Result<void>::Success();
-    }
-
-    // 두 글자 모두 새 크기로 준비되어야 교체한다. 준비 중인 힌트는 실패하면 즉시 분리한다.
-    auto hint = AddHint(hintText_, size);
-    if (!hint) {
-        return Result<void>::Failure(hint.Error());
-    }
-
-    // 조합 중이면 미리보기를 새 크기로 셰이핑한다(조합을 끊지 않는다).
-    auto ready = composing_ ? ShapeText(preview_.View(), size, password_)
-                            : Shape(text_.View(), size, password_);
-    if (!ready) {
-        if (hint.Value()) {
-            (void)RemoveChild(*hint.Value());
-        }
-
-        return ready;
-    }
-
-    PublishHint(Move(hint.Value()));
-    return Result<void>::Success();
 }
 
 void EditableText::SelectAllText() noexcept {

@@ -7,6 +7,7 @@
 #include "DragDrop/DragDropPage.h"
 #include "EditorParts/EditorPartsPage.h"
 #include "EffectsPage.h"
+#include "FontAssetSample.h"
 #include "LayoutPage.h"
 #include "GameUi/GameUiPage.h"
 #include "Lists/ListsPage.h"
@@ -50,6 +51,7 @@ namespace rocks::ui::gallery {
 
 class OutputLogView;
 class ProjectSettingsView;
+class WebBrowserPage;
 class WebImagesPage;
 
 class GalleryWindow {
@@ -59,6 +61,7 @@ public:
     static constexpr StringView TextTab = "Text";
     static constexpr StringView WidgetsTab = "Widgets";
     static constexpr StringView WebImagesTab = "Web Images";
+    static constexpr StringView WebBrowserTab = "Web Browser";
     static constexpr StringView ListsTab = "Lists";
     static constexpr StringView LayoutTab = "Layout";
     static constexpr StringView BehaviorTab = "Behavior";
@@ -75,9 +78,9 @@ public:
     // 프로젝트 설정 창의 제목이자 그 창 안 탭 이름이다(16.11절).
     static constexpr StringView ProjectSettingsTab = "Project Settings";
     static constexpr StringView TopLevelTabs[] = {
-        ColorsTab,   TextTab,    WidgetsTab,     WebImagesTab, ListsTab,  LayoutTab,
-        BehaviorTab, EffectsTab, IconsTab,       DragDropTab,  ChartsTab, CurvesTab,
-        TimelineTab, CodeTab,    EditorPartsTab, OutputLogTab, GameUiTab};
+        ColorsTab, TextTab,     WidgetsTab, WebImagesTab,   WebBrowserTab, ListsTab,
+        LayoutTab, BehaviorTab, EffectsTab, IconsTab,       DragDropTab,   ChartsTab,
+        CurvesTab, TimelineTab, CodeTab,    EditorPartsTab, OutputLogTab,  GameUiTab};
 
     // icons는 Icons 탭이 보일 SVG 아이콘 목록이다(없으면 빈 탭). colorThemes는 색 선택기의 테마
     // 저장소다(없으면 테마 막대 없음). materials는 Effects 탭 UI Material 묶음의
@@ -135,6 +138,8 @@ public:
     OutputLogView* OutputLog() const noexcept;
     // Text 탭 리치 텍스트 견본이다(Docs/Design/UiToolkit 27.13절 — self-test 접근자).
     GalleryRichTextSamples& RichText() noexcept;
+    // Text 탭 글꼴 에셋 견본이다(Docs/Design/Font 14.7절 — self-test 접근자).
+    const FontAssetSample& FontAssets() const noexcept;
     // 끌어 놓기 탭 견본이다(Docs/Design/UiToolkit 29.6절 — self-test 접근자).
     const DragDropPage& DragDrop() const noexcept;
     // 차트 탭 견본이다(Docs/Design/UiToolkit 30.5절 — self-test 접근자).
@@ -179,6 +184,7 @@ private:
     // Web Images 탭의 이미지 경계다(공유 presenter — 페이지보다 먼저 만들고 나중에 부순다).
     UniquePtr<PresenterWebImageLoader> webImageLoader_;
     SharedPtr<WebImagesPage> webImages_;
+    SharedPtr<WebBrowserPage> webBrowser_;
     ListsPage lists_{};
     StringView remoteCaption_;
     StringView cacheMessage_;
@@ -203,6 +209,7 @@ private:
     Delegate<void()> openProjectSettings_;
     config::ConfigContext* config_ = nullptr;
     GalleryRichTextSamples richText_;
+    FontAssetSample fontAssets_;
 };
 
 } // namespace rocks::ui::gallery

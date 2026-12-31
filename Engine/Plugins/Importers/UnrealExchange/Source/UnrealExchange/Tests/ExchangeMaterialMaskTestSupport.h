@@ -26,13 +26,16 @@ struct MaskMip {
     Span<const uint8> bytes{};
 };
 
-// data.mask로 쓸 그림이다. layout과 components는 blob의 배치다.
+// data.mask로 쓸 그림이다. layout과 components는 blob의 배치다. layers와 blocks는 적는 수뿐이고
+// 자료는 늘 하나다.
 struct MaskPicture {
     StringView format = "BGRA8";
     StringView layout = "u8";
     uint32 components = 4;
     StringView gamma = "sRGB";
     Span<const MaskMip> mips{};
+    uint32 layers = 1;
+    uint32 blocks = 1;
 };
 
 // picture를 data.mask의 JSON 값으로 out에 쓴다.
@@ -40,11 +43,11 @@ inline bool AppendMaskPicture(const MaskPicture& picture, StringBuilderBase& out
     const MaskMip& first = picture.mips[0];
     bool ok = static_cast<bool>(out.TryAppendFormat(
         "{{\"format\": \"{}\", \"compression\": \"None\", \"lossyOrigin\": null, \"longLat\": "
-        "false, \"numLayers\": 1, \"numBlocks\": 1, \"layers\": [{{\"format\": \"{}\", "
+        "false, \"numLayers\": {}, \"numBlocks\": {}, \"layers\": [{{\"format\": \"{}\", "
         "\"gammaSpace\": \"{}\"}}], \"blocks\": [{{\"blockX\": 0, \"blockY\": 0, \"sizeX\": {}, "
         "\"sizeY\": {}, \"numSlices\": 1, \"numMips\": {}, \"mips\": [",
-        picture.format, picture.format, picture.gamma, first.sizeX, first.sizeY,
-        picture.mips.Size()));
+        picture.format, picture.layers, picture.blocks, picture.format, picture.gamma, first.sizeX,
+        first.sizeY, picture.mips.Size()));
     for (usize index = 0; index < picture.mips.Size() && ok; ++index) {
         const MaskMip& mip = picture.mips[index];
         char hex[ContentHash::HexBytes + 1];

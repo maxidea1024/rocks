@@ -37,6 +37,9 @@ Result<void> PlaceAnimationCompositionSegments(Span<const AnimationCompositionSe
                                                Span<const SharedAnimationClip> clips,
                                                AnimationCompositionTrack& out) noexcept;
 
+// 자체 이벤트에서 허용 오차만큼 길이를 넘은 시간과 끝을 길이로 맞춘다. 재생 위치는 길이에서 멈춘다.
+void FitAnimationCompositionEvents(Span<ClipEvent> events, float length) noexcept;
+
 // 컴포지션 하나가 가질 수 있는 동기 마커의 수다. 짧은 클립을 아주 많이 반복한 세그먼트가 메모리를
 // 다 쓰지 않게 한다.
 inline constexpr usize MaxAnimationCompositionSyncMarkers = 4096;

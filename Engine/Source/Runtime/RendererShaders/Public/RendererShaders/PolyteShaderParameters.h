@@ -189,7 +189,7 @@ struct alignas(16) PolyteListDrawParameters {
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteBinRemap;
 };
 
-// 그 상수다(16 byte — 뜻은 Polyte/PolyteShadowDepth.rsf).
+// 그 상수다(16 byte — 뜻은 Polyte/PolyteShadowDepth.rsf와 Polyte/PolyteListBrick.rsh).
 ROCKS_SHADER_PARAMETERS(Name = "PolyteListDraw", RootConstants)
 struct alignas(16) PolyteListDrawConstants {
     shader::ShaderUint4 polyteListDrawControl;
@@ -253,6 +253,10 @@ struct alignas(16) PolyteSurfaceParameters {
     // bin마다의 상태와 타일 목록이다(VS가 읽는다).
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteBinStateRead;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteTileListRead;
+    // 섹션마다의 UV 밀도와, 보이는 법선을 고르는 파란 잡음(BlueNoise2D)이다. voxel만
+    // 읽는다(10.7절).
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteSections;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<float>> polyteBlueNoise;
     GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderUint2>> polyteVisibilityRead;
 };
 

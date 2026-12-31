@@ -126,6 +126,9 @@ struct PatchPlacer {
             return {};
         }
 
+        CHECK(world.With<Actor>(actor.Value(), [&](Actor& value) noexcept {
+            return value.SetRootComponent(added.Value());
+        }));
         auto owner = world.MakeEntityRef(TerrainAllocator(), scene.owner);
         CHECK(owner);
         if (!owner) {

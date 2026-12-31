@@ -835,6 +835,103 @@ TEST(GraphStage_WorldOnlyCreationKeyComesFromTheTransaction) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// baseNames는 기준 Outer 바로 아래 노드의 이름만 바꾼다. 원래 이름이 기준 Outer에 이미 있어도
+// 만든다. 수가 다르거나 기준 Outer·NodeTable이 없으면 InvalidArgument이고, 새 이름이 이미 쓰이면
+// AlreadyExists다.
+TEST(GraphStage_BaseNamesRenameTopNodes) {
+    SystemAllocator allocator;
+    {
+        TypeRegistry types(allocator);
+        REQUIRE(RegisterTypes(types));
+        ObjectRegistry registry(allocator, types, {0x475339a, 1});
+        {
+            Array<RootRef<Object>> roots(allocator);
+            auto base = New(registry, roots);
+            REQUIRE(base);
+            const Array<uint8> first = MakeRecord(allocator, NodeType, 1, 3);
+            const Array<uint8> inner = MakeRecord(allocator, NodeType, 2, 1);
+            const Array<uint8> second = MakeRecord(allocator, NodeType, 3, 1);
+            const test::graph::Node nodes[] = {{NodeType, 0, "Lamp", first.View()},
+                                               {NodeType, 1, "Inner", inner.View()},
+                                               {NodeType, 0, "Door", second.View()}};
+            const Array<uint8> graph = MakeGraph(allocator, nodes, true, true);
+            ObjectGraphInput input;
+            input.bytes = graph.View();
+            input.hasBase = true;
+            input.base = OuterSummary::ForNewOutermost(false);
+            const auto run = [&](Span<const StringView> names) noexcept {
+                ObjectGraphInput named = input;
+                named.baseNames = names;
+                ObjectGraphStage stage(allocator, registry, types, registry.OwnerAccess());
+                if (auto valid = stage.Validate(named); !valid) {
+                    return valid.Error();
+                }
+
+                ConstructionContext transaction(registry, registry.OwnerAccess());
+                if (auto created = stage.CreateObjects(transaction, base.Value()); !created) {
+                    return created.Error();
+                }
+
+                if (auto applied = stage.ApplyFields(transaction); !applied) {
+                    return applied.Error();
+                }
+
+                const ObjectHandle publish[] = {stage.Nodes()[0], stage.Nodes()[2]};
+                RootRef<Object> held[2];
+                if (auto committed = transaction.Commit(publish, held); !committed) {
+                    return committed.Error();
+                }
+
+                const StringView lamp = names.IsEmpty() ? StringView("Lamp") : names[0];
+                const StringView door = names.IsEmpty() ? StringView("Door") : names[1];
+                CHECK(NameIs(registry, publish[0], lamp, allocator));
+                CHECK(NameIs(registry, stage.Nodes()[1], "Inner", allocator));
+                CHECK(NameIs(registry, publish[1], door, allocator));
+                // 노드끼리의 참조는 이름과 상관없다.
+                CHECK(Look(registry, publish[0]).link == publish[1]);
+                for (RootRef<Object>& root : held) {
+                    if (!roots.TryPushBack(Move(root))) {
+                        return ErrorCode::OutOfMemory;
+                    }
+                }
+
+                return ErrorCode::None;
+            };
+            CHECK(run({}) == ErrorCode::None);
+            // 원래 이름은 이제 쓰인다.
+            CHECK(run({}) == ErrorCode::AlreadyExists);
+            const StringView fresh[] = {"Lamp_1", "Door_1"};
+            CHECK(run(fresh) == ErrorCode::None);
+            const StringView taken[] = {"Lamp_2", "Door_1"};
+            CHECK(run(taken) == ErrorCode::AlreadyExists);
+            const StringView same[] = {"Lamp_3", "Lamp_3"};
+            CHECK(run(same) != ErrorCode::None);
+            const StringView one[] = {"Lamp_4"};
+            CHECK(run(one) == ErrorCode::InvalidArgument);
+            const StringView three[] = {"Lamp_4", "Door_4", "Inner_4"};
+            CHECK(run(three) == ErrorCode::InvalidArgument);
+
+            // 기준 Outer가 없는 그래프와 노드 표가 없는 그래프에는 줄 수 없다.
+            const Array<uint8> free = MakeGraph(allocator, nodes, true);
+            ObjectGraphInput wrong;
+            wrong.bytes = free.View();
+            wrong.baseNames = fresh;
+            CHECK(ValidateOnly(allocator, registry, types, wrong) == ErrorCode::InvalidArgument);
+            GraphNodeDesc descs[3];
+            Describe(nodes, descs);
+            const Array<uint8> bare = MakeGraph(allocator, nodes, false);
+            wrong = input;
+            wrong.bytes = bare.View();
+            wrong.nodes = descs;
+            wrong.baseNames = fresh;
+            CHECK(ValidateOnly(allocator, registry, types, wrong) == ErrorCode::InvalidArgument);
+        }
+
+        REQUIRE(registry.Collect(registry.OwnerAccess()));
+        CHECK(registry.Stats().liveObjects == 0);
+    }
+}
+
 // Stage allocator의 모든 할당 실패(비ASCII 이름의 비교 키, Required 검사 버퍼 포함)는
 // OutOfMemory이고, 할당·lease·객체를 원상태로 돌린다. 트랜잭션에 객체를 넣은 뒤의
 // 실패(ApplyFields·CheckRequired)는 트랜잭션을 그 오류로 고정해 Commit이 실패하고 소멸자가

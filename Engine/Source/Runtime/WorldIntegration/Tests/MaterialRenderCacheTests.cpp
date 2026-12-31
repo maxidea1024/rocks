@@ -1880,9 +1880,8 @@ TEST(WorldIntegration_MaterialRenderCacheWholeResidentTextures) {
                           {{{0, 0, false}, {1, 1, false}, {1, 0, true}}, 3, false},
                           // 표시가 있는 셰이더 뒤에 없는 셰이더가 온다.
                           {{{0, 0, true}, {1, 0, false}, {1, 1, false}}, 3, false},
-                          // 가상 텍스처의 페이지는 mip이 더 올라와도 다시 그리지 않으므로 모두
-                          // 기다린다.
-                          {{{0, 0, false}, {0, 1, false}}, 2, false, 1}};
+                          // 가상 텍스처에 그려도 기다리지 않는다.
+                          {{{0, 0, false}, {0, 1, false}}, 2, true, 1}};
     for (const Case& item : cases) {
         TextureNode node{TextureA};
         node.side = 16;
@@ -1914,6 +1913,7 @@ TEST(WorldIntegration_MaterialRenderCacheWholeResidentTextures) {
         REQUIRE((info.state == MaterialRenderState::Ready && info.desc != nullptr));
         CHECK(info.desc->textures[0].slot == rig.TextureOf(TextureA).handle.slot);
         CHECK(info.desc->textures[1].slot == rig.TextureOf(TextureB).handle.slot);
+        CHECK(info.drawsVirtualTextures == (item.virtualTextureOutputs != 0));
         REQUIRE(rig.materials->Release(FixedId(TexturedMaterial)));
         CHECK(rig.textures->Count() == 0);
     }
@@ -1955,14 +1955,15 @@ TEST(WorldIntegration_MaterialRenderCacheWholeResidentFailure) {
 }
 
 // 읽지 못했던 큰 mip을 뒤에 읽으면, 모든 mip을 바라던 머티리얼을 다시 채운 것으로 알린다. handle이
-// 그대로라 렌더러는 이 알림으로만 가상 텍스처의 페이지를 다시 그린다.
+// 그대로라 렌더러는 이 알림으로만 가상 텍스처의 페이지를 다시 그린다. 페이지에 그리는 출력이 있든
+// 없든 같다.
 TEST(WorldIntegration_MaterialRenderCacheWholeResidentRecovers) {
     for (const uint8 outputs : {uint8{0}, uint8{1}}) {
         TextureNode node{TextureA};
         node.side = 16;
         node.sidecar = true;
         const uint64 table[] = {TextureA};
-        const TestSlot slot{0, 0, outputs == 0};
+        const TestSlot slot{0, 0, true};
         MaterialCacheRig rig;
         REQUIRE((
             rig.ready && rig.AddTexture(node) &&

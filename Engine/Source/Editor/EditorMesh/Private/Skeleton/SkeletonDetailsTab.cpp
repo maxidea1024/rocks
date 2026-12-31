@@ -3,9 +3,9 @@
 #include "../Curves/CurveDetailsPanel.h"
 #include "SkeletonBoneDetailsPanel.h"
 #include "SkeletonDetailsPanel.h"
-#include "SkeletonSelection.h"
 
 #include <Core/Move.h>
+#include <SkeletonView/SkeletonSelection.h>
 #include <UiFramework/Layout/Overlay.h>
 
 namespace rocks::editor {

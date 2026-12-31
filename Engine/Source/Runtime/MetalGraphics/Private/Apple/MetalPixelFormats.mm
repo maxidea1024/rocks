@@ -27,7 +27,7 @@ constexpr Caps SrgbColor = Texture | Filter | Color | Blend;
 constexpr Caps IntegerColor = Texture | Write | Color | TexelRead | TexelWrite;
 // 32비트 float 색 형식이다(필터는 장치 질의 — supports32BitFloatFiltering).
 constexpr Caps FloatColor32 = Texture | Write | Color | Blend | TexelRead | TexelWrite;
-// 블록 압축 형식이다(필터만, 3D 없음).
+// 블록 압축 형식이다(필터만). 3D는 형식과 장치에 따라 더한다.
 constexpr Caps Compressed = Caps::Sampled | Caps::Mipmaps | Caps::TextureCube | Filter;
 // 깊이 형식이다(샘플·비교 필터·깊이 attachment, 3D 없음).
 constexpr Caps DepthTarget =
@@ -292,7 +292,8 @@ PixelFormatCaps QueryFormatCaps(id<MTLDevice> device, PixelFormat format) noexce
     case PF::ASTC8x8Hdr:
     case PF::ASTC10x10Hdr:
     case PF::ASTC12x12Hdr:
-        return [device supportsFamily:MTLGPUFamilyApple6] ? Compressed : Caps::None;
+        return [device supportsFamily:MTLGPUFamilyApple6] ? Compressed | Caps::Texture3D
+                                                          : Caps::None;
     default:
         break;
     }
@@ -303,7 +304,15 @@ PixelFormatCaps QueryFormatCaps(id<MTLDevice> device, PixelFormat format) noexce
         const bool supported = info.compression == PixelCompression::BC
                                    ? [device supportsBCTextureCompression]
                                    : [device supportsFamily:MTLGPUFamilyApple2];
-        return supported ? Compressed : Caps::None;
+        if (!supported) {
+            return Caps::None;
+        }
+
+        // Metal feature set 표의 "Compressed volume texture formats"다. ETC2·EAC는 3D가 없다.
+        const bool volume = info.compression != PixelCompression::ETC2 &&
+                            ([device supportsFamily:MTLGPUFamilyApple3] ||
+                             [device supportsFamily:MTLGPUFamilyMac2]);
+        return volume ? Compressed | Caps::Texture3D : Compressed;
     }
 
     return Caps::None;

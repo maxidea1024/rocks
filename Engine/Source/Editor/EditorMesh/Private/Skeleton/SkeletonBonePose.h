@@ -1,7 +1,5 @@
 #pragma once
 
-#include "SkeletonItemRef.h"
-
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -12,6 +10,7 @@
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/StringView.h>
+#include <SkeletonView/SkeletonItemRef.h>
 #include <WorldIntegration/Components/PreviewBoneOffset.h>
 
 namespace rocks::editor {

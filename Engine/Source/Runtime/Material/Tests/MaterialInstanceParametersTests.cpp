@@ -909,6 +909,21 @@ TEST(MaterialInstance_ResolvesVirtualTextureParameters) {
     CHECK(textures[2] == height);
     CHECK(warnings.Take() == 2);
 
+    // 페이지 테이블의 방식만 달라도 부모의 값을 쓴다.
+    const auto setOtherAdaptive = [&](bool isAdaptive) noexcept {
+        return asset_test::WithBorrow<RuntimeVirtualTexture>(
+            source, otherGround, [&](RuntimeVirtualTexture& value) noexcept {
+                value.isAdaptive = isAdaptive;
+                return true;
+            });
+    };
+    REQUIRE(setOtherAdaptive(true));
+    REQUIRE(resolve(mid));
+    CHECK(textures[1] == rootGround);
+    CHECK(textures[2] == height);
+    CHECK(warnings.Take() == 1);
+    REQUIRE(setOtherAdaptive(false));
+
     // 레이어 번호 공간: 변형 주인의 번호 1은 루트 테이블(1개) 뒤 layerVirtualTextures[0]이다.
     const auto fillVariant = [&](uint32 number) noexcept {
         return asset_test::WithBorrow<MaterialInstance>(

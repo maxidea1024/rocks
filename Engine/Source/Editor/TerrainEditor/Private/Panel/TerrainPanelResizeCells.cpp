@@ -19,6 +19,7 @@
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Popups/TextToolTip.h>
+#include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -68,7 +69,6 @@ constexpr TextLiteral ResizeTotalTip = Loc("TerrainEditor.Panel.Resize.Total.Too
                                            "The total number of components in the terrain.");
 constexpr TextLiteral ResizeSizeFormat =
     Loc("TerrainEditor.Panel.Resize.Size", "{Width}\u00D7{Height}");
-constexpr TextLiteral ResizeApplyText = Loc("TerrainEditor.Panel.Resize.Apply", "Apply");
 constexpr TextLiteral ResizeApplyTip =
     Loc("TerrainEditor.Panel.Resize.Apply.ToolTip",
         "Replace the terrain with one that has the new component size. The heights, paint layers "
@@ -143,7 +143,7 @@ Result<void> TerrainPanelLayout::AddResizeRows(editor::InspectorLayoutBuilder& l
          .toolTip = Text(ResizeTotalTip),
          .make = &TerrainPanelLayout::MakeResizeTotalCell},
         {.tag = "ResizeApply",
-         .name = Text(ResizeApplyText),
+         .name = Text(ui::CommonText::Apply),
          .toolTip = {},
          .make = &TerrainPanelLayout::MakeResizeButtons,
          .isWhole = true},
@@ -316,7 +316,7 @@ TerrainPanelLayout::MakeResizeButtons(Allocator& allocator) noexcept {
     auto row = SharedPtr<ui::HorizontalStack>::TryMake(allocator, allocator);
     auto spacer = SharedPtr<ui::SizeBox>::TryMake(allocator, allocator);
     auto notice = MakeNotice(allocator);
-    auto apply = MakeButton(allocator, Text(ResizeApplyText), Text(ResizeApplyTip), true,
+    auto apply = MakeButton(allocator, Text(ui::CommonText::Apply), Text(ResizeApplyTip), true,
                             &TerrainPanelLayout::PressResize);
     if (!stack || !row || !spacer || !notice || !apply) {
         return ElementResult::Failure(!stack    ? stack.Error()

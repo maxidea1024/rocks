@@ -3156,6 +3156,9 @@ private:
                                          uint32 textureCount, MaterialPassShaders& out) noexcept;
     // 머티리얼의 GPU 자원이다(없거나 revision이 바뀌었으면 만든다). 만들지 못하면 null이다.
     MaterialGpu* PrepareMaterial(graphics::Device& device, RenderMaterialId id) noexcept;
+    // PrepareMaterial이 지금 값의 머티리얼을 만들지 못한 것으로 적었는가다. 값이 바뀔 때까지 다시
+    // 해 보지 않는다. 아직 만들지 않았거나 메모리가 모자랐던 것이면 거짓이다.
+    bool HasFailedMaterial(RenderMaterialId id) const noexcept;
     // 머티리얼 값(텍스처 묶기·상수 버퍼)을 entry에 채운다. 실패하면 까닭(영어 — 로그)이고 상수
     // 버퍼는 그대로다. 성공하면 nullptr이고 앞 상수 버퍼를 replaced에 돌려준다(없으면 null).
     const char* FillMaterialValues(graphics::Device& device, const RenderMaterial& material,
@@ -3453,10 +3456,12 @@ private:
                                        Span<const GraphBufferView> bufferReads) noexcept;
     Result<void> AddTargetClearPasses(TargetDrawFrame& frame,
                                       const RenderTargetDrawRequest& request) noexcept;
+    Result<void> AddTargetCopyPass(TargetDrawFrame& frame,
+                                   const RenderTargetDrawRequest& request) noexcept;
     Result<void> AddTargetDrawMips(TargetDrawFrame& frame,
                                    const RenderTargetDrawRequest& request) noexcept;
     Result<GraphTexture> ImportTargetDrawTarget(TargetDrawFrame& frame,
-                                                const RenderTargetDrawRequest& request) noexcept;
+                                                const RenderTargetDrawTarget& target) noexcept;
     // 요청을 그릴 머티리얼이다. 오류: NotReady(기다림), 그 밖은 그릴 수 없는 까닭(7.4절).
     Result<MaterialGpu*> TargetDrawMaterialOf(TargetDrawFrame& frame,
                                               const RenderTargetDrawRequest& request) noexcept;
@@ -3830,6 +3835,9 @@ private:
         RadiaCard
     };
     static constexpr usize PolyteListPassCount = 5;
+    // 머티리얼 셰이더를 쓰지 않는 칸이다: 고정 기능, voxel(10.6.5절).
+    static constexpr usize PolyteListVoxelColumn = 1;
+    static constexpr usize PolyteListColumnCount = 2;
     static constexpr uint32 NoPolyteListView = NumericLimits<uint32>::Max();
 
     // culling 한 번으로 고른 view들의 목록과, 셰이딩 bin의 칸이다.
@@ -4930,10 +4938,10 @@ private:
     PolyteListGpu polyteShadowLists_;
     PolyteListGpu polyteViewLists_;
     PolyteListGpu polyteCardLists_;
-    // PolyteListPass마다의 고정 기능 칸 셰이더다.
-    FullscreenPixelShader polyteListPixels_[PolyteListPassCount];
-    uint32 polyteListVertices_[PolyteListPassCount] = {
-        NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry};
+    // PolyteListPass마다의, 머티리얼 셰이더를 쓰지 않는 칸의 셰이더다. 카드에는 없다. 정점 셰이더는
+    // 픽셀 셰이더가 열렸을 때만 읽는다.
+    FullscreenPixelShader polyteListPixels_[PolyteListPassCount][PolyteListColumnCount];
+    uint32 polyteListVertices_[PolyteListPassCount][PolyteListColumnCount] = {};
     bool polyteVisualizeReported_ = false;
     // 메시마다의 BLAS와 view마다의 TLAS다(Docs/Design/RayScene 4장).
     RaySceneGpu rayScenes_;
