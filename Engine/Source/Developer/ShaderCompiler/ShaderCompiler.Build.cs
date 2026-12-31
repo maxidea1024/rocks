@@ -8,7 +8,7 @@ using Rocks.Build.Rules;
 /// cache. AssetCooker: the shader library cook artifact stage (ShaderSystem section 16.1 SSD44 — this module registers it at Startup).
 /// ModuleLoader: the cook stage starts the engine module set to fill the shader type registry (BuildTargets section 3.10 item 4).
 /// HostConfig: the engine folder used as the nugget root without a project. Projects: the engine plugin catalog, to mount the shader folders of
-/// the enabled plugins (ShaderSystem section 16.7). It checks tool names against the tool table (ShaderToolTable)
+/// the enabled plugins (ShaderSystem section 16.9). It checks tool names against the tool table (ShaderToolTable)
 /// but never opens tool binaries (policy check shader-tool-binary-load). Progress: the compile control (cancel token and progress sinks into a
 /// ProgressCounter) and the shader-compile command progress output (CommandProgress — Docs/Design/ProgressReporting sections 9.5 and 12).
 /// </summary>
