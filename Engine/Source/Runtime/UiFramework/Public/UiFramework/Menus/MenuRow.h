@@ -53,6 +53,8 @@ public:
         Delegate<Text()> describe{};
         // 고른 뒤에도 메뉴를 열어 둔다(MenuAction::keepsMenuOpen).
         bool keepsMenuOpen = false;
+        // 고를 수 있지만 흐리게 그린다(MenuAction::isDimmed).
+        bool isDimmed = false;
     };
 
     MenuRow(Allocator& allocator, const SharedPtr<MenuContext>& context) noexcept;
@@ -72,6 +74,7 @@ public:
     //   CHECK(row.KeybindingText().IsIdentical(KeyChordText(chord).Value()));
     Text KeybindingText() const noexcept;
     VectorImageKey Icon() const noexcept;
+    bool IsDimmed() const noexcept;
     bool IsHighlighted() const noexcept override;
     // 메뉴 패널이 hover·키보드 처리를 위해 연결한다.
     void SetPanel(MenuPanel* panel) noexcept;
@@ -114,6 +117,7 @@ private:
     MenuCheckKind check_ = MenuCheckKind::None;
     Delegate<bool()> isChecked_;
     bool keepsMenuOpen_ = false;
+    bool isDimmed_ = false;
     Delegate<void()> execute_;
     VectorImageKey icon_{};
     VectorImageKey overlayIcon_{};

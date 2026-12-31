@@ -15,6 +15,8 @@ namespace {
 
 constexpr float ToolSize = 24.0f;
 constexpr float ToolGap = 4.0f;
+// 첫 단추의 끝에서 아이콘의 그림까지다.
+constexpr float IconInset = 6.0f;
 
 } // namespace
 
@@ -45,7 +47,7 @@ Result<void> AssistantTurnTools::Refresh(const AgentChat& chat) noexcept {
               middle);
     if (view_.actions.HasMessage(turn_)) {
         auto menu = parts.MenuButton(
-            parts.Icon(ui::icons::Refresh, AssistantStyle::SmallIconSize,
+            parts.Icon(assistant_icons::Retry, AssistantStyle::SmallIconSize,
                        ui::ColorRef{ui::ColorSource::Foreground}),
             AssistantStyle::PlainButton(AssistantStyle::ChipRadius), ui::MenuPlacement::Above,
             /*checksAtEnd*/ false,
@@ -61,7 +63,7 @@ Result<void> AssistantTurnTools::Refresh(const AgentChat& chat) noexcept {
                 items.AddEntry(Loc("EditorAgent.Turn.RetryOnly", "Send again"),
                                {.execute = Delegate<void()>::CreateLambda(
                                     [this]() noexcept { view_.actions.Retry(turn_, false); }),
-                                .icon = ui::icons::Refresh});
+                                .icon = assistant_icons::Retry});
                 return Result<void>::Success();
             }));
         if (menu) {
@@ -77,7 +79,7 @@ Result<void> AssistantTurnTools::Refresh(const AgentChat& chat) noexcept {
     // 누르는 것이 없는 시계다. 올리면 자세한 것이 보인다.
     auto clock =
         parts.Pad({0, 0, 0, 0}, parts.Icon(assistant_icons::Clock, AssistantStyle::SmallIconSize,
-                                           AssistantStyle::Dim()));
+                                           ui::ColorRef{ui::ColorSource::Foreground}));
     if (clock) {
         clock->SetDesiredSize({ToolSize, ToolSize});
         clock->SetContentAlignment(ui::StackAlignment::Center, ui::StackAlignment::Center);
@@ -102,6 +104,10 @@ Result<void> AssistantTurnTools::Refresh(const AgentChat& chat) noexcept {
     }
 
     return parts.Take();
+}
+
+float AssistantTurnTools::Outdent() const noexcept {
+    return IconInset;
 }
 
 void AssistantTurnTools::ShowRetry() noexcept {

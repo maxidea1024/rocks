@@ -196,4 +196,34 @@ TEST(UiFramework_SearchBoxDelaysChangesTogglesClearAndReportsResults) {
     app.Shutdown();
 }
 
+// 이 칸만의 모양은 테마를 다시 읽어도 남고, 돋보기와 글자가 새 여백을 따른다.
+TEST(UiFramework_SearchBoxKeepsItsOwnStyle) {
+    SystemAllocator allocator;
+    Application app(allocator);
+    auto shaper = SharedPtr<SearchTestShaper>::TryMake(allocator, allocator);
+    auto canvas = SharedPtr<AnchorCanvas>::TryMake(allocator, allocator);
+    REQUIRE(shaper && canvas);
+    auto made = SharedPtr<SearchBox>::TryMake(allocator, allocator, shaper.Value(), Platform{});
+    REQUIRE(made);
+    SearchBox& search = *made.Value();
+    SearchBoxStyle style = DefaultSearchBoxStyle();
+    CHECK(search.SetStyle(style).Error() == ErrorCode::NotReady);
+    REQUIRE(search.Initialize({.fontSize = SearchTestFontSize}));
+    style.imagePadding.x = -1;
+    CHECK(search.SetStyle(style).Error() == ErrorCode::InvalidArgument);
+    CHECK(search.GetStyle().imagePadding.x >= 0);
+    style.imagePadding.x = DefaultSearchBoxStyle().imagePadding.x + 6;
+    REQUIRE(search.SetStyle(style));
+    const float textStart = search.Box()->GetStyle().padding.x;
+    REQUIRE(
+        canvas.Value()->TryAddSlot(made.Value(), {.offset = {10, 10, 200, 24}, .alignment = {}}));
+    app.SetRoot(canvas.Value());
+    app.BeginFrame();
+    REQUIRE(app.PrepareLayout(Geometry::Root(SearchTestWindow, {}), 1));
+    CHECK(search.GetStyle() == style);
+    CHECK(search.Box()->GetStyle().padding.x == textStart);
+    CHECK(textStart == style.imagePadding.x + SearchBoxIconSize + style.textBox.padding.x);
+    app.Shutdown();
+}
+
 } // namespace rocks::ui

@@ -8,8 +8,9 @@
 namespace rocks::editor {
 
 Result<void> AssistantTranscriptRow::Show(const SharedPtr<ui::Element>& content, float before,
-                                          float after) noexcept {
-    if (before != before_ || after != after_) {
+                                          float after, float outdent) noexcept {
+    if (before != before_ || after != after_ || outdent != outdent_) {
+        outdent_ = outdent;
         before_ = before;
         after_ = after;
         InvalidateLayout();
@@ -55,7 +56,8 @@ Vec2 AssistantTranscriptRow::ComputeDesiredSize(float) const noexcept {
 }
 
 Vec2 AssistantTranscriptRow::MeasureForWidth(float width) noexcept {
-    const float height = HasContent() ? content_->MeasureForWidth(ContentWidth(width)).y : 0.0f;
+    const float height =
+        HasContent() ? content_->MeasureForWidth(ContentWidth(width) + outdent_).y : 0.0f;
     return {width, Before() + height + after_};
 }
 
@@ -65,9 +67,10 @@ Result<void> AssistantTranscriptRow::Arrange(const ui::Geometry& geometry) noexc
         return Result<void>::Success();
     }
 
-    const float width = ContentWidth(geometry.size.x);
+    const float column = ContentWidth(geometry.size.x);
+    const float width = column + outdent_;
     const Vec2 size{width, math::Max(0.0f, geometry.size.y - Before() - after_)};
-    const float left = math::Round((geometry.size.x - width) * 0.5f);
+    const float left = math::Round((geometry.size.x - column) * 0.5f) - outdent_;
     return content_->ArrangeIfNeeded(
         geometry.MakeChild(size, {1, 0, 0, 1, left, Before()}, {}, {}));
 }

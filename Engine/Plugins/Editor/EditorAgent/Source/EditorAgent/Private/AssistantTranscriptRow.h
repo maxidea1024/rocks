@@ -16,7 +16,9 @@ public:
     }
 
     // content를 보인다. 접힌 것이면 before 없이 after만 남는다. nullptr이면 빈 행이다.
-    Result<void> Show(const SharedPtr<ui::Element>& content, float before, float after) noexcept;
+    // outdent만큼 왼쪽에서 시작한다(AssistantBlock::Outdent).
+    Result<void> Show(const SharedPtr<ui::Element>& content, float before, float after,
+                      float outdent = 0) noexcept;
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Vec2 MeasureForWidth(float width) noexcept override;
@@ -28,6 +30,7 @@ private:
     static float ContentWidth(float width) noexcept;
 
     SharedPtr<ui::Element> content_;
+    float outdent_ = 0;
     float before_ = 0;
     float after_ = 0;
 };

@@ -139,6 +139,7 @@ private:
     // ---- 짓기와 맞추기 ----
 
     SharedPtr<AssistantTitleBar> MakeTitleBar() noexcept;
+    SharedPtr<ui::Element> MakeHeading() noexcept;
     SharedPtr<ui::Element> MakeTip() noexcept;
     SharedPtr<AssistantFindBar> MakeFindBar() noexcept;
     void CloseFind() noexcept;

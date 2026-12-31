@@ -19,6 +19,9 @@ class AssistantComposerBar final : public ui::Element {
     ROCKS_UI_ELEMENT(AssistantComposerBar, Element)
 
 public:
+    // 줄의 왼쪽 끝에서 첫 아이콘의 그림까지다. 단추의 바탕이 그만큼 왼쪽으로 나온다.
+    static constexpr float TextInset = 7.0f;
+
     AssistantComposerBar(Allocator& allocator, AssistantParts& parts,
                          AssistantComposerActions& actions) noexcept;
     ~AssistantComposerBar() noexcept override;

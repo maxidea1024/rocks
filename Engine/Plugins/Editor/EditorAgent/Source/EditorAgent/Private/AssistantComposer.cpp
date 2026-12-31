@@ -22,8 +22,10 @@ constexpr float ChipsGap = 10.0f;
 constexpr float SelectionGap = 5.0f;
 // 빈 칸의 높이가 104가 되게 한다(여백 20·19 + 글 한 줄 + 사이 + 아래 줄 29).
 constexpr float BarGap = 18.0f;
-constexpr Vec4 BoxPadding{AssistantStyle::ComposerPadding, AssistantStyle::ComposerPadding, 13, 13};
-// 아래 줄의 단추 안쪽 여백만큼 당겨 아이콘을 글에 맞춘다.
+// 아래 줄은 상자의 끝에 더 가깝고, 글은 그 줄의 첫 아이콘에 맞춘다.
+constexpr Vec4 BoxPadding{AssistantStyle::ComposerPadding - AssistantComposerBar::TextInset,
+                          AssistantStyle::ComposerPadding, 12, 13};
+constexpr float TextRight = AssistantStyle::ComposerPadding - BoxPadding.z;
 
 ui::StyleBrush BoxBrush(bool focused) noexcept {
     return ui::StyleBrush::RoundedBox(ui::ThemeSlot::Panel, AssistantStyle::ComposerRadius,
@@ -62,9 +64,14 @@ Result<void> AssistantComposer::Build() noexcept {
     parts_.Check(bar_->Build());
     parts_.Check(mentionList_->Build());
     auto column = parts_.Column();
-    parts_.Add(column, selection_, {.after = SelectionGap});
-    parts_.Add(column, chips_, {.after = ChipsGap});
-    parts_.Add(column, input_);
+    ui::StackSlot text{.after = SelectionGap,
+                       .crossBefore = AssistantComposerBar::TextInset,
+                       .crossAfter = TextRight};
+    parts_.Add(column, selection_, text);
+    text.after = ChipsGap;
+    parts_.Add(column, chips_, text);
+    text.after = 0;
+    parts_.Add(column, input_, text);
     parts_.Add(column, bar_, {.before = BarGap});
     if (!parts_.IsGood()) {
         return parts_.Take();

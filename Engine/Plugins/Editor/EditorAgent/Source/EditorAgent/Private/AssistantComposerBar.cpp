@@ -17,16 +17,25 @@ namespace rocks::editor {
 namespace {
 
 constexpr float BarHeight = AssistantStyle::SendSize;
-constexpr float ToolSize = 26.0f;
+constexpr float ToolSize = 28.0f;
+constexpr float ToolIcon = 18.0f;
+constexpr float AttachGap = 3.0f;
 constexpr float ToolGap = 4.0f;
-constexpr float ButtonPadding = 6.0f;
+constexpr float IconMargin = 9.0f;
+constexpr float ChevronMargin = 7.0f;
 constexpr float NameGap = 6.0f;
 constexpr float ChevronGap = 4.0f;
 constexpr float FoldedWidth =
-    ButtonPadding * 2 + AssistantStyle::IconSize + ChevronGap + AssistantStyle::ChevronSize;
+    IconMargin + ToolIcon + ChevronGap + AssistantStyle::ChevronSize + ChevronMargin;
 constexpr float MaxNameWidth = 150.0f;
 constexpr float StopRadius = AssistantStyle::SendSize * 0.5f;
-constexpr float StopIcon = 12.0f;
+// 원의 크기처럼 홀수라 한가운데에 놓인다.
+constexpr float SendIcon = 15.0f;
+constexpr float StopIcon = 13.0f;
+// 단추의 가운데에 놓인 아이콘의 왼쪽 끝이 글의 왼쪽 끝과 맞는 자리다. 아이콘의 그림은 자기 칸보다
+// 2만큼 안에서 시작한다.
+constexpr float IconArtMargin = 2.0f;
+static_assert((ToolSize - ToolIcon) * 0.5f + IconArtMargin == AssistantComposerBar::TextInset);
 
 bool IsOnBar(AgentChatOptionKind kind) noexcept {
     return kind != AgentChatOptionKind::Other;
@@ -40,7 +49,7 @@ ui::ButtonStyle SendStyle(bool ready) noexcept {
     if (ready) {
         style.normalForeground = AssistantStyle::Slot(ui::ThemeSlot::White);
     } else {
-        style.disabledForeground = AssistantStyle::Dim();
+        style.disabledForeground = AssistantStyle::Slot(ui::ThemeSlot::White25);
     }
 
     return style;
@@ -58,22 +67,22 @@ AssistantComposerBar::~AssistantComposerBar() noexcept = default;
 Result<void> AssistantComposerBar::Build() noexcept {
     const ui::ColorRef color{ui::ColorSource::Foreground};
     attach_ = parts_.MenuButton(
-        parts_.Icon(assistant_icons::Attach, AssistantStyle::IconSize, color),
+        parts_.Icon(assistant_icons::Attach, ToolIcon, color),
         AssistantStyle::PlainButton(AssistantStyle::ChipRadius), ui::MenuPlacement::Above,
         /*checksAtEnd*/ false, ui::MenuFill::CreateLambda([this](ui::MenuBuilder& menu) noexcept {
             return actions_.FillAttachMenu(menu);
         }));
     more_ = parts_.MenuButton(
-        parts_.Icon(ui::icons::Ellipsis, AssistantStyle::IconSize, color),
+        parts_.Icon(ui::icons::Ellipsis, ToolIcon, color),
         AssistantStyle::PlainButton(AssistantStyle::ChipRadius), ui::MenuPlacement::Above,
         /*checksAtEnd*/ false, ui::MenuFill::CreateRaw(this, &AssistantComposerBar::FillMore));
     stop_ = parts_.ButtonOf(
         parts_.Icon(ui::icons::Stop, StopIcon, color),
         AssistantStyle::FilledButton(ui::ThemeSlot::Dropdown, ui::ThemeSlot::Hover, StopRadius),
         Delegate<void()>::CreateLambda([this]() noexcept { actions_.StopWork(); }));
-    send_ = parts_.ButtonOf(
-        parts_.Icon(assistant_icons::Send, AssistantStyle::IconSize, color), SendStyle(false),
-        Delegate<void()>::CreateLambda([this]() noexcept { actions_.Submit(); }));
+    send_ =
+        parts_.ButtonOf(parts_.Icon(assistant_icons::Send, SendIcon, color), SendStyle(false),
+                        Delegate<void()>::CreateLambda([this]() noexcept { actions_.Submit(); }));
     const Text attach = Loc("EditorAgent.Composer.Attach", "Attach");
     const Text more = Loc("EditorAgent.Composer.More", "More options");
     const Text stop = Loc("EditorAgent.Composer.Stop", "Stop (Esc)");
@@ -132,7 +141,7 @@ Result<void> AssistantComposerBar::MakeChoice(const AgentChatOption& option) noe
     choice.name =
         parts_.Label(Text(), AssistantStyle::Body(), ui::ColorRef{ui::ColorSource::Foreground});
     parts_.Add(row,
-               parts_.Icon(AssistantText::OptionIcon(option.kind), AssistantStyle::IconSize,
+               parts_.Icon(AssistantText::OptionIcon(option.kind), ToolIcon,
                            ui::ColorRef{ui::ColorSource::Foreground}),
                middle);
     parts_.Add(row, choice.name, name);
@@ -151,7 +160,7 @@ Result<void> AssistantComposerBar::MakeChoice(const AgentChatOption& option) noe
         return parts_.Take();
     }
 
-    parts_.Check(choice.button->SetContentPadding({ButtonPadding, 0, ButtonPadding, 0}));
+    parts_.Check(choice.button->SetContentPadding({IconMargin, 0, ChevronMargin, 0}));
     // Tab이 왼쪽에서 오른쪽으로 가도록 ⋯ 앞에 넣는다.
     parts_.Check(TryInsertChild(index + 1, choice.button));
     parts_.Check(choices_.TryPushBack(Move(choice)));
@@ -265,7 +274,7 @@ Result<void> AssistantComposerBar::FillOption(AssistantComposerBar& bar, StringV
                      actions.ChooseOption(pick->option.View(), pick->value.View());
                  }),
              .isChecked = Delegate<bool()>::CreateLambda([current]() noexcept { return current; }),
-             .check = ui::MenuCheckKind::Radio,
+             .check = ui::MenuCheckKind::Check,
              .description = AssistantText::ChoiceNote(*option, choice)});
     }
 
@@ -332,7 +341,7 @@ Result<void> AssistantComposerBar::Arrange(const ui::Geometry& geometry) noexcep
 
     const float width = geometry.size.x;
     const float ends = AssistantStyle::SendSize + (works_ ? AssistantStyle::SendSize + ToolGap : 0);
-    const float room = width - ends - ToolSize - ToolGap * 2;
+    const float room = width - ends - ToolSize - AttachGap - ToolGap;
     float full = hasOthers_ ? ToolSize + ToolGap : 0;
     for (const Choice& choice : choices_) {
         full += FullWidth(choice) + ToolGap;
@@ -371,11 +380,11 @@ Result<void> AssistantComposerBar::Arrange(const ui::Geometry& geometry) noexcep
     const auto place = [&](const SharedPtr<ui::Element>& child, float left, Vec2 size) noexcept {
         if (placed) {
             placed = child->ArrangeIfNeeded(geometry.MakeChild(
-                size, {1, 0, 0, 1, left, (geometry.size.y - size.y) * 0.5f}, {}, {}));
+                size, {1, 0, 0, 1, left, math::Floor((geometry.size.y - size.y) * 0.5f)}, {}, {}));
         }
     };
     place(attach_, 0, {ToolSize, ToolSize});
-    float left = ToolSize + ToolGap;
+    float left = ToolSize + AttachGap;
     for (usize index = 0; index < shown; ++index) {
         const float size = named ? FullWidth(choices_[index]) : FoldedWidth;
         place(choices_[index].button, left, {size, ToolSize});

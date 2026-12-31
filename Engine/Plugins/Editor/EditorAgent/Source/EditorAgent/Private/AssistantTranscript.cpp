@@ -626,7 +626,9 @@ Result<void> AssistantTranscript::BindRow(ui::Element& element, ui::TableItem it
                          : block.kind == Kind::Bubble    ? AssistantStyle::TurnGap
                          : block.kind == Kind::TurnTools ? TurnToolsGap
                                                          : AssistantStyle::BlockGap;
-    auto shown = row.Show(prepared.Value(), before, 0);
+    const auto* const content = ui::ElementCast<AssistantBlock>(prepared.Value().Get());
+    auto shown =
+        row.Show(prepared.Value(), before, 0, content != nullptr ? content->Outdent() : 0.0f);
     if (Kept* const kept = FindKept(item.key); shown && kept != nullptr) {
         kept->left = 0;
     }

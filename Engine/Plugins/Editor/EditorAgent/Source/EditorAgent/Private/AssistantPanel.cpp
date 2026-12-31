@@ -37,6 +37,7 @@
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Text/PlainLabel.h>
+#include <UiFramework/Text/RichText/RichText.h>
 #include <UiFramework/Text/TextLabel.h>
 
 namespace rocks::editor {
@@ -47,14 +48,15 @@ constexpr float TitleGap = 8.0f;
 constexpr usize MaxTitleLetters = 120;
 constexpr float AsksGap = 10.0f;
 constexpr float FootGap = 10.0f;
-constexpr float StartGap = 18.0f;
+constexpr float HeadingGap = 32.0f;
+constexpr float TipGap = 13.0f;
+constexpr float HeadingLine = 1.07f;
 constexpr float MentionGap = 6.0f;
 // 찾기 칸은 대화의 오른쪽 위에 떠 있고 스크롤 막대를 가리지 않는다.
 constexpr float FindWidth = 340.0f;
 constexpr float FindMargin = 8.0f;
 constexpr float FindScrollBar = 10.0f;
-constexpr float KeyRadius = 4.0f;
-constexpr Vec4 KeyPadding{5, 1, 5, 1};
+constexpr bool WrapsToWidth = true;
 // 문맥이 이만큼 차면 알린다. 그 전에는 할 일이 없으므로 보이지 않는다.
 constexpr uint32 ContextWarningPercent = 80;
 constexpr usize MaxAnnouncedBytes = 400;
@@ -131,20 +133,45 @@ SharedPtr<AssistantTitleBar> AssistantPanel::MakeTitleBar() noexcept {
 }
 
 SharedPtr<ui::Element> AssistantPanel::MakeTip() noexcept {
-    // F1을 키 모양으로 그린다. 좁으면 글이 줄을 바꾸도록 키를 앞에 둔다.
-    auto key =
-        parts_.Box(ui::StyleBrush::RoundedBox(ui::ThemeSlot::Dropdown, KeyRadius), KeyPadding,
-                   parts_.Label(Loc("EditorAgent.Start.Key", "F1"), AssistantStyle::Small(),
-                                ui::ColorRef{ui::ColorSource::Foreground}));
-    auto row = parts_.Row(TitleGap);
-    parts_.Add(row, key, {.alignment = ui::StackAlignment::Start});
-    parts_.Add(row,
-               parts_.Paragraph(Loc("EditorAgent.Start.Tip",
-                                    "Press it while the mouse is over anything in the editor to "
-                                    "ask about it."),
-                                AssistantStyle::Small(), AssistantStyle::Dim()),
-               ui::Fill(1));
-    return row;
+    auto tip = parts_.Make<ui::RichText>(parts_.Shaper());
+    if (!tip) {
+        return {};
+    }
+
+    parts_.Check(tip->Initialize({.font = AssistantStyle::Body(), .color = AssistantStyle::Dim()}));
+    parts_.Check(
+        tip->Styles().Set("Strong", {.typeface = ui::Typeface::Bold,
+                                     .color = AssistantStyle::Slot(ui::ThemeSlot::White)}));
+    // 키 모양의 밝은 배지다.
+    parts_.Check(tip->Styles().Set("Key", {.color = AssistantStyle::Slot(ui::ThemeSlot::Recessed),
+                                           .highlight = AssistantStyle::Dim(),
+                                           .highlightRadius = AssistantStyle::ChipRadius}));
+    parts_.Check(tip->SetLayoutOptions(0, rocks::text::TextAlignment::Center, WrapsToWidth));
+    if (tip->Label() != nullptr) {
+        parts_.Check(tip->Label()->SetParagraphStyle(
+            {.lineHeightScale = AssistantStyle::LineHeight, .centersLines = true}, {},
+            LinearColor{0, 0, 0, 0}));
+    }
+
+    parts_.Check(tip->SetText(Loc("EditorAgent.Start.Tip",
+                                  "<Strong>Tip:</> Press <Key>F1</> while hovering over anything "
+                                  "in the editor to ask about it.")));
+    return tip;
+}
+
+SharedPtr<ui::Element> AssistantPanel::MakeHeading() noexcept {
+    auto heading =
+        parts_.Paragraph(Loc("EditorAgent.Start.Heading", "Let’s get started"),
+                         {.typeface = ui::Typeface::Bold, .size = AssistantStyle::HeadingSize},
+                         AssistantStyle::Slot(ui::ThemeSlot::White));
+    if (heading) {
+        parts_.Check(
+            heading->SetLayoutOptions(0, rocks::text::TextAlignment::Center, WrapsToWidth));
+        parts_.Check(heading->SetParagraphStyle(
+            {.lineHeightScale = HeadingLine, .centersLines = true}, {}, LinearColor{0, 0, 0, 0}));
+    }
+
+    return heading;
 }
 
 Result<void> AssistantPanel::Initialize() noexcept {
@@ -153,9 +180,7 @@ Result<void> AssistantPanel::Initialize() noexcept {
                                              static_cast<AssistantChatActions&>(*this));
     transcript_ = parts_.Make<AssistantTranscript>(view_);
     find_ = MakeFindBar();
-    heading_ = parts_.Label(Loc("EditorAgent.Start.Heading", "Let's get started"),
-                            {.typeface = ui::Typeface::Medium, .size = AssistantStyle::HeadingSize},
-                            AssistantStyle::Slot(ui::ThemeSlot::White));
+    heading_ = MakeHeading();
     tip_ = MakeTip();
     setup_ = parts_.Make<AssistantSetupCard>(
         parts_, static_cast<AssistantActions&>(*this),
@@ -590,19 +615,19 @@ Result<void> AssistantPanel::Arrange(const ui::Geometry& geometry) noexcept {
     const float footHeight = foot_->MeasureForWidth(column).y;
     float footTop = size.y - footHeight - AssistantStyle::ChatMargin;
     if (fresh_) {
-        const Vec2 heading = heading_->GetDesiredSize();
+        // 좁으면 제목도 줄을 바꾼다.
+        const float headingHeight = heading_->MeasureForWidth(column).y;
         const float tipHeight = tip_->MeasureForWidth(column).y;
-        const float total = heading.y + footHeight + tipHeight + StartGap * 2;
+        const float total = headingHeight + footHeight + tipHeight + HeadingGap + TipGap;
         const float start = top + math::Max(AssistantStyle::ChatMargin, (height - total) * 0.5f);
-        footTop = start + heading.y + StartGap;
+        footTop = math::Round(start + headingHeight + HeadingGap);
         if (placed) {
-            placed = Place(heading_, geometry,
-                           {left + math::Max(0.0f, (width - heading.x) * 0.5f), start},
-                           {math::Min(heading.x, width), heading.y});
+            placed = Place(heading_, geometry, {columnLeft, footTop - HeadingGap - headingHeight},
+                           {column, headingHeight});
         }
 
         if (placed) {
-            placed = Place(tip_, geometry, {columnLeft, footTop + footHeight + StartGap},
+            placed = Place(tip_, geometry, {columnLeft, footTop + footHeight + TipGap},
                            {column, tipHeight});
         }
     } else if (placed) {

@@ -360,6 +360,8 @@ SharedPtr<AssistantMenu> AssistantParts::MenuButton(const SharedPtr<ui::Element>
     Check(menu->SetStyle(style));
     menu->SetContentAlignment(ui::StackAlignment::Center, ui::StackAlignment::Center);
     menu->SetFocusMenuOnOpen(true);
+    menu->SetMenuOffset({0, placement == ui::MenuPlacement::Above ? -AssistantStyle::MenuGap
+                                                                  : AssistantStyle::MenuGap});
     menu->SetFill(Move(fill), checksAtEnd);
     return menu;
 }

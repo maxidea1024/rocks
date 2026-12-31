@@ -12,9 +12,14 @@ constexpr float CardButtonRadius = 6.0f;
 constexpr Vec4 CardButtonPadding{12, 5, 12, 5};
 constexpr float MenuRadius = 11.0f;
 constexpr float MenuRowRadius = 6.0f;
-constexpr Vec4 MenuPadding{6, 8, 6, 8};
-constexpr Vec4 MenuRow{8, 5, 10, 5};
-constexpr Vec4 MenuHeading{12, 5, 12, 5};
+constexpr float MenuIconSize = 18.0f;
+constexpr Vec4 MenuPadding{6, 8, 6, 6};
+constexpr Vec4 MenuRow{5, 5, 14, 5};
+// 체크가 끝에 있으면 체크의 오른쪽 여백이 머리글의 왼쪽 여백과 같다.
+constexpr float MenuCheckMargin = 6.0f;
+constexpr Vec4 MenuIconPadding{2, 0, 3, 0};
+constexpr float MenuDescriptionPadding = 1.0f;
+constexpr Vec4 MenuHeading{8, 5, 8, 8};
 constexpr float TableRowRadius = 6.0f;
 constexpr float CodeRadius = 6.0f;
 constexpr float InlineCodeRadius = 4.0f;
@@ -69,11 +74,19 @@ ui::MenuStyle AssistantStyle::Menu(bool checksAtEnd) noexcept {
     style.outline.cornerRadii = {MenuRadius, MenuRadius, MenuRadius, MenuRadius};
     style.panelPadding = MenuPadding;
     style.rowPadding = MenuRow;
+    if (checksAtEnd) {
+        style.rowPadding.z = MenuCheckMargin;
+    }
+
     style.row.hovered = ui::StyleBrush::RoundedBox(ui::ThemeSlot::Hover, MenuRowRadius);
     style.row.pressed = style.row.hovered;
-    style.iconSize = IconSize;
+    style.iconSize = MenuIconSize;
+    style.iconPadding = MenuIconPadding;
     style.label.font.size = BodySize;
+    style.description.font.size = CaptionSize;
+    style.descriptionPadding = MenuDescriptionPadding;
     style.heading.font = Caption();
+    style.heading.color = Dim();
     style.headingPadding = MenuHeading;
     style.checkIcon = assistant_icons::Done;
     style.checksAtEnd = checksAtEnd;

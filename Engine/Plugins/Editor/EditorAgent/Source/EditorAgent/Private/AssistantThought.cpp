@@ -18,6 +18,8 @@ namespace {
 
 constexpr float ThoughtGap = 6.0f;
 constexpr Vec4 HeadPadding{4, 3, 4, 3};
+// 단추의 끝에서 아이콘의 그림까지다.
+constexpr float IconInset = 6.0f;
 // 생각의 글은 아이콘 뒤에 맞춘다.
 constexpr Vec4 BodyPadding{26, 4, 0, 0};
 
@@ -61,6 +63,10 @@ Result<void> AssistantThought::Build() noexcept {
     }
 
     return parts.Take();
+}
+
+float AssistantThought::Outdent() const noexcept {
+    return IconInset;
 }
 
 Result<void> AssistantThought::Refresh(const AgentChat& chat) noexcept {

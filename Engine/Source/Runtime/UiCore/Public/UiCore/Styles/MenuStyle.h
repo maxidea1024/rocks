@@ -28,6 +28,9 @@ struct MenuStyle {
     float separatorThickness = 0.0f;
     Vec4 separatorPadding{};
     TextStyle label{};
+    // 항목 이름 아래의 둘째 줄이다. 그 줄이 있는 항목은 위아래로 descriptionPadding만큼 더 높다.
+    TextStyle description{};
+    float descriptionPadding = 0.0f;
     TextStyle keybinding{};
     TextStyle heading{};
     Vec4 headingPadding{};

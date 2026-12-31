@@ -17,6 +17,7 @@ public:
 
     Result<void> Build() noexcept override;
     Result<void> Refresh(const AgentChat& chat) noexcept override;
+    float Outdent() const noexcept override;
 
 private:
     void ShowRetry() noexcept;

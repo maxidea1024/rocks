@@ -41,6 +41,12 @@ public:
         return Result<void>::Success();
     }
 
+    // 본문의 왼쪽 끝보다 이만큼 왼쪽에서 시작한다. 첫 아이콘이 단추의 바탕 안쪽에 있는 덩어리가
+    // 아이콘의 그림을 글의 왼쪽 끝에 맞출 때 쓴다. 대화의 여백(ChatMargin)을 넘지 않는다.
+    virtual float Outdent() const noexcept {
+        return 0;
+    }
+
 protected:
     AssistantView& view_;
 };

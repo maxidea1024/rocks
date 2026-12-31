@@ -43,6 +43,9 @@ struct MenuAction {
     // 고른 뒤에도 메뉴를 열어 둔다. 한 번에 여러 개를 켜고 끄는 메뉴에 쓴다(UE
     // bShouldCloseWindowAfterMenuSelection의 반대). 하위 메뉴 항목에는 뜻이 없다.
     bool keepsMenuOpen = false;
+    // 고를 수는 있지만 지금 바로 쓰지 못하는 항목이다(설치하지 않은 프로그램 등). 이름과 아이콘을
+    // 흐리게 그린다. 흐림은 낭독기에 닿지 않으므로 까닭을 toolTip에 적는다.
+    bool isDimmed = false;
 };
 
 } // namespace rocks::ui

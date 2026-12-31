@@ -17,6 +17,8 @@ namespace {
 
 constexpr bool WrapsToWidth = true;
 constexpr usize MaxMentionBytes = 80;
+// 이 칸의 힌트는 무엇을 하는 곳인지 알리는 하나뿐인 글이라 보통(0.35)보다 또렷하다.
+constexpr float HintOpacity = 0.6f;
 
 // UTF-16 자리를 바이트 자리로 바꾼다.
 usize ByteOffsetOf(StringView text, uint32 units) noexcept {
@@ -60,11 +62,12 @@ Result<void> AssistantInput::Build(AssistantParts& parts) noexcept {
     style.focused = style.normal;
     style.readOnly = style.normal;
     style.padding = {};
+    style.text.hintOpacity = HintOpacity;
     parts.Check(box_->SetStyle(style));
     // Esc는 창이 멈추기에 쓴다.
     Editor().SetRevertTextOnEscape(false);
-    parts.Check(Editor().Label().SetLayoutOptions(0, rocks::text::TextAlignment::Left,
-                                                  WrapsToWidth));
+    parts.Check(
+        Editor().Label().SetLayoutOptions(0, rocks::text::TextAlignment::Left, WrapsToWidth));
     parts.Check(TryAddChild(box_));
     return parts.Take();
 }
@@ -140,8 +143,7 @@ float AssistantInput::HeightFor(float width) const noexcept {
 }
 
 Vec2 AssistantInput::ComputeDesiredSize(float) const noexcept {
-    return {0, arrangedHeight_ > 0 ? arrangedHeight_
-                                   : (box_ ? box_->GetDesiredSize().y : 0.0f)};
+    return {0, arrangedHeight_ > 0 ? arrangedHeight_ : (box_ ? box_->GetDesiredSize().y : 0.0f)};
 }
 
 Vec2 AssistantInput::MeasureForWidth(float width) noexcept {

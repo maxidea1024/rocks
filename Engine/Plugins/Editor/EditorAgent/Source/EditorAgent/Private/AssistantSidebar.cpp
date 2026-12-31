@@ -34,6 +34,8 @@ constexpr Vec4 HeadingPadding{11, 18, 0, 4};
 constexpr Vec4 NothingPadding{14, 18, Margin, 4};
 constexpr float RowGap = 2.0f;
 constexpr float SearchRadius = AssistantStyle::SearchHeight * 0.5f;
+// 둥근 끝에 돋보기가 닿지 않게 한다.
+constexpr float SearchIconMargin = 10.0f;
 
 } // namespace
 
@@ -116,12 +118,14 @@ Result<void> AssistantSidebar::Build() noexcept {
                                                   limit_ = RowStep;
                                               })}));
         // 알약 모양이다.
-        ui::EditableTextBoxStyle style = search_->Box()->GetStyle();
-        style.normal = ui::StyleBrush::RoundedBox(ui::ThemeSlot::Input, SearchRadius);
-        style.hovered = style.normal;
-        style.focused = ui::StyleBrush::RoundedBox(ui::ThemeSlot::Input, SearchRadius,
-                                                   ui::ThemeSlot::Hover2, AssistantStyle::Outline);
-        parts_.Check(search_->Box()->SetStyle(style));
+        ui::SearchBoxStyle style = search_->GetStyle();
+        style.imagePadding.x = SearchIconMargin;
+        ui::EditableTextBoxStyle& box = style.textBox;
+        box.normal = ui::StyleBrush::RoundedBox(ui::ThemeSlot::Input, SearchRadius);
+        box.hovered = box.normal;
+        box.focused = ui::StyleBrush::RoundedBox(ui::ThemeSlot::Input, SearchRadius,
+                                                 ui::ThemeSlot::Hover2, AssistantStyle::Outline);
+        parts_.Check(search_->SetStyle(style));
     }
 
     searchBar_ = parts_.Sized(0, AssistantStyle::SearchHeight, search_);
@@ -174,13 +178,12 @@ Result<void> AssistantSidebar::FillAgents(ui::MenuBuilder& menu) noexcept {
                  [this, index]() noexcept { actions_.ChooseAgent(index); }),
              .isChecked = Delegate<bool()>::CreateLambda(
                  [this, index]() noexcept { return agents_.ChosenIndex() == index; }),
-             .check = ui::MenuCheckKind::Radio,
+             .check = ui::MenuCheckKind::Check,
              .icon = assistant_icons::Agent,
              .toolTip = installed ? Text::FromValue(program.View())
                                   : Text(Loc("EditorAgent.Agents.MissingTip",
-                                             "Choose it to see how to install it")),
-             .description =
-                 installed ? Text() : Text(Loc("EditorAgent.Agents.Missing", "Not installed"))});
+                                             "Not installed. Choose it to see how to install it")),
+             .isDimmed = !installed});
     }
 
     menu.AddSeparator();

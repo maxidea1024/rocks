@@ -16,6 +16,7 @@ public:
 
     Result<void> Build() noexcept override;
     Result<void> Refresh(const AgentChat& chat) noexcept override;
+    float Outdent() const noexcept override;
 
 private:
     uint64 entry_;

@@ -81,9 +81,7 @@ Result<void> MenuBuilder::AddRow(const Text& label, MenuAction&& action, KeyChor
 
     SharedPtr<TextLabel> description;
     if (!action.description.IsEmpty()) {
-        FontStyle small = style.label.font;
-        small.size = SmallFontSize;
-        auto made = context_->MakeLabel(action.description, small);
+        auto made = context_->MakeLabel(action.description, style.description.font);
         if (!made) {
             return Result<void>::Failure(made.Error());
         }
@@ -110,7 +108,8 @@ Result<void> MenuBuilder::AddRow(const Text& label, MenuAction&& action, KeyChor
                                          .overlayColor = action.overlayColor,
                                          .toolTip = Move(action.toolTip),
                                          .describe = Move(action.describe),
-                                         .keepsMenuOpen = action.keepsMenuOpen});
+                                         .keepsMenuOpen = action.keepsMenuOpen,
+                                         .isDimmed = action.isDimmed});
     if (!built) {
         return built;
     }

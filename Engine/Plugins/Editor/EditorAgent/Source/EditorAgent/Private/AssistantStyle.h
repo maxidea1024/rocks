@@ -55,6 +55,7 @@ struct AssistantStyle {
 
     // ---- 입력 칸 ----
     static constexpr float ComposerRadius = 15.0f;
+    // 상자의 끝에서 글과 아이콘의 왼쪽 끝까지다.
     static constexpr float ComposerPadding = 20.0f;
     static constexpr float SendSize = 29.0f;
     static constexpr usize ComposerLines = 8;
@@ -62,6 +63,8 @@ struct AssistantStyle {
     static constexpr float IconSize = 16.0f;
     static constexpr float SmallIconSize = 14.0f;
     static constexpr float ChevronSize = 12.0f;
+    // 메뉴와 그것을 연 단추 사이다.
+    static constexpr float MenuGap = 4.0f;
 
     // 바탕 없는 단추다. 올리거나 누르면 둥근 바탕이 나온다.
     static ui::ButtonStyle PlainButton(float radius) noexcept;
@@ -127,6 +130,7 @@ inline constexpr ui::VectorImageKey Object = ui::VectorImageKey::FromPath("Assis
 inline constexpr ui::VectorImageKey Camera = ui::VectorImageKey::FromPath("Assistant/Camera");
 inline constexpr ui::VectorImageKey Pin = ui::VectorImageKey::FromPath("Assistant/Pin");
 inline constexpr ui::VectorImageKey Question = ui::VectorImageKey::FromPath("Assistant/Question");
+inline constexpr ui::VectorImageKey Retry = ui::VectorImageKey::FromPath("Assistant/Retry");
 inline constexpr ui::VectorImageKey Search = ui::VectorImageKey::FromPath("Assistant/Search");
 inline constexpr ui::VectorImageKey Send = ui::VectorImageKey::FromPath("Assistant/Send");
 inline constexpr ui::VectorImageKey SidebarClose =
