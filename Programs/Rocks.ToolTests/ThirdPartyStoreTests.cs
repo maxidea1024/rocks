@@ -390,6 +390,7 @@ internal static class ThirdPartyStoreTests
         File.WriteAllBytes(Path.Combine(sdk, "Redist", "D3D", "x64", "fake_47.dll"), dll);
         Directory.Delete(Path.Combine(sdk, "Include", "10.0.26100.0"));
         await ExpectNothingInstalled(manifest, fixture.FilePath("store3"), new() { StoreRoot = fixture.FilePath("store3"), WindowsSdkRoot = sdk });
+        await SdkPackage(fixture, sdk, dll);
 
         ThirdPartyManifest system = Parse(fixture, "FakeSystem", """
             { "schema": 1, "kind": "binary", "status": "system", "name": "FakeSystem", "minimumVersion": "32023",
@@ -397,6 +398,85 @@ internal static class ThirdPartyStoreTests
             """);
         Verify.That(await ThirdPartyStore.InstallAsync(system, "macos-arm64", new() { StoreRoot = store }) ==
                     new ThirdPartyStoreEntry("FakeSystem", ThirdPartyStoreStatus.System, null), "system tool is not stored");
+    }
+
+    // 설치한 SDK의 파일이 없거나 고정한 것과 다르면 공식 패키지에서 받는다. sdk는 고정 버전의 Include가 없는 SDK 루트, dll은 고정한 파일의 내용이다.
+    private static async Task SdkPackage(TemporaryDirectory fixture, string sdk, byte[] dll)
+    {
+        string mirror = fixture.FilePath("packages");
+        string sha = Convert.ToHexStringLower(SHA256.HashData(dll));
+
+        // name의 패키지를 만들고, 그 패키지를 적은 manifest를 읽는다.
+        ThirdPartyManifest WithPackage(string name, string entry, byte[] content)
+        {
+            Directory.CreateDirectory(mirror);
+            string path = Path.Combine(mirror, name + ".nupkg");
+            using (ZipArchive zip = ZipFile.Open(path, ZipArchiveMode.Create))
+            {
+                using Stream stream = zip.CreateEntry(entry).Open();
+                stream.Write(content);
+            }
+
+            return Parse(fixture, "FakePackage" + name, $$"""
+                { "schema": 1, "kind": "binary", "name": "FakePackage{{name}}", "version": "10.0.26100.1", "sdk": { "name": "Windows SDK", "version": "10.0.26100.0",
+                    "package": { "url": "https://127.0.0.1:1/{{name}}.nupkg", "sha256": "{{Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(path)))}}", "size": {{new FileInfo(path).Length}}, "root": "c" } },
+                  "hosts": { "windows-x64": { "files": [ { "path": "fake_47.dll", "sdkPath": "Redist/D3D/x64/fake_47.dll", "sha256": "{{sha}}", "size": {{dll.Length}}, "role": "runtime" } ] } },
+                  "notes": [ "fixture" ] }
+                """);
+        }
+
+        const string entry = "c/Redist/D3D/x64/fake_47.dll";
+        ThirdPartyManifest package = WithPackage("Good", entry, dll);
+        string store = fixture.FilePath("package-store");
+
+        async Task Installs(string label, string root)
+        {
+            ThirdPartyStoreEntry? installed = await ThirdPartyStore.InstallAsync(package, Host, new() { StoreRoot = store, WindowsSdkRoot = root, Mirror = mirror });
+            Verify.That(installed is { Status: ThirdPartyStoreStatus.Installed } && File.ReadAllBytes(Path.Combine(store, sha, "fake_47.dll")).SequenceEqual(dll) &&
+                        Directory.GetDirectories(store).Length == 1, "SDK package: " + label);
+            Directory.Delete(store, recursive: true);
+        }
+
+        await Installs("the SDK is not installed", fixture.FilePath("NoKits"));
+        await Installs("the pinned SDK version is not installed", sdk);
+        Directory.CreateDirectory(Path.Combine(sdk, "Include", "10.0.26100.0"));
+        string file = Path.Combine(sdk, "Redist", "D3D", "x64", "fake_47.dll");
+        File.WriteAllText(file, "a serviced copy\n");
+        await Installs("the installed file is another build", sdk);
+        File.Delete(file);
+        await Installs("the installed file is missing", sdk);
+
+        // 맞는 사본이 있으면 패키지를 받지 않는다(미러가 비어 있어도 된다).
+        File.WriteAllBytes(file, dll);
+        Verify.That(await ThirdPartyStore.InstallAsync(package, Host, new() { StoreRoot = store, WindowsSdkRoot = sdk, Mirror = fixture.FilePath("empty") }) is
+        { Status: ThirdPartyStoreStatus.Installed }, "a matching SDK copy needs no package");
+
+        // 패키지가 없거나, 고정한 파일이 없거나 다르면 아무것도 설치하지 않는다.
+        string kits = fixture.FilePath("NoKits");
+        ThirdPartyManifest noEntry = WithPackage("NoEntry", "c/other.dll", dll);
+        ThirdPartyManifest changed = WithPackage("Changed", entry, "another build\n"u8.ToArray());
+        ThirdPartyManifest damaged = WithPackage("Damaged", entry, dll);
+        File.AppendAllText(Path.Combine(mirror, "Damaged.nupkg"), "x");
+        foreach ((string label, ThirdPartyManifest manifest, string packages) in new[] { ("missing", package, fixture.FilePath("empty")),
+            ("no-entry", noEntry, mirror), ("changed", changed, mirror), ("damaged", damaged, mirror) })
+        {
+            string target = fixture.FilePath("package-" + label);
+            await ExpectNothingInstalled(manifest, target, new() { StoreRoot = target, WindowsSdkRoot = kits, Mirror = packages });
+        }
+
+        // 네트워크가 없으면 다음에 할 일을 알려 준다(이 컴퓨터의 1번 포트는 연결을 거부한다).
+        string offline = fixture.FilePath("package-offline");
+        string message = "";
+        try
+        {
+            await ThirdPartyStore.InstallAsync(package, Host, new() { StoreRoot = offline, WindowsSdkRoot = kits });
+        }
+        catch (InvalidOperationException error)
+        {
+            message = error.Message;
+        }
+
+        Verify.That(message.Contains("--mirror", StringComparison.Ordinal) && message.Contains("Good.nupkg", StringComparison.Ordinal), "download failure must name the next step: " + message);
     }
 
     private static async Task BootstrapRepository()
