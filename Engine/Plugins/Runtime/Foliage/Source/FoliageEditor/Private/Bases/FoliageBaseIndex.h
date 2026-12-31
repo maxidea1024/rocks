@@ -9,6 +9,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
+#include <World/EntityRef.h>
 #include <Foliage/FoliageAllocator.h>
 #include <Object/ObjectHandle.h>
 
@@ -40,7 +41,15 @@ public:
     static Result<ObjectHandle> FindComponent(World& world, const FoliageBaseCell& cell,
                                               uint32 row) noexcept;
 
+    // FindComponent와 같지만 표에 적힌 액터 대신 actor에서 같은 이름을 찾는다. actor는 살아 있지
+    // 않아도 된다. 그러면 null이다.
+    static Result<ObjectHandle> FindComponentIn(World& world, const FoliageBaseCell& cell,
+                                                uint32 row, ObjectHandle actor) noexcept;
+
 private:
+    // row에 적힌 바닥이다. 표 밖이거나 비운 줄이면 entity가 0이다.
+    static Result<EntityRef> ReadRef(World& world, const FoliageBaseCell& cell,
+                                     uint32 row) noexcept;
     Result<void> RefreshCells(World& world) noexcept;
     Result<void> ReadBases(World& world, FoliageBaseCell& cell) noexcept;
     // base의 컴포넌트가 없으면 다시 찾고, 있으면 자리를 적는다.

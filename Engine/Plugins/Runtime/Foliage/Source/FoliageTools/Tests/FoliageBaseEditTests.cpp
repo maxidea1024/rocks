@@ -1,5 +1,5 @@
-// 바닥을 따라가는 편집의 시험이다(Docs/Design/Foliage 12.4절, 12.5절, 12.9절 FL4b): 옮기기, 칸
-// 넘기, 지우기, 줄이 여럿인 바닥, 실패.
+// 바닥을 따라가는 편집의 시험이다(Docs/Design/Foliage 12.4절, 12.5절, 12.7절, 12.9절 FL4b, FL4d):
+// 옮기기, 칸 넘기, 지우기, 줄이 여럿인 바닥, 복사, 실패.
 #include "FoliageBaseTestSupport.h"
 
 #include <Base/Compiler.h>
@@ -79,6 +79,47 @@ struct BaseBench {
         }
 
         return bench.CountAll() == keys.Size();
+    }
+
+    // 판의 식생을 component로 복사하고 끝낸다. 바뀐 것이 있었는지를 준다.
+    bool CopyTo(ObjectHandle component) noexcept {
+        Array<FoliageBaseCopy> copies(FoliageAllocator());
+        for (const FoliageRowKey& row : rows) {
+            CHECK(copies.TryPushBack(FoliageBaseCopy{row, component}));
+        }
+
+        FoliageBaseEdit edit = Begin();
+        CHECK(edit.Copy(copies.View()));
+        auto finished = edit.Finish(changes);
+        CHECK(finished);
+        return finished && finished.Value();
+    }
+
+    // 처음의 식생은 그대로이고, 그 하나하나의 사본이 after를 거친 자리에 크기와 띄운 높이가 같게
+    // 있는지다.
+    bool HasCopies(const Transform& after) noexcept {
+        const Array<FoliageInstanceKey> now = AllKeys(bench);
+        const Array<Vec3d> places = FeetOf(Current(), now);
+        for (usize index = 0; index < keys.Size(); ++index) {
+            const Vec3d wanted = after.TransformPoint(feet[index]);
+            bool isKept = false;
+            usize copies = 0;
+            for (usize at = 0; at < now.Size(); ++at) {
+                const FoliageInstance value = ValueOf(Current(), now[at]);
+                isKept = isKept || (now[at] == keys[index] && value == before[index]);
+                copies += (places[at] - wanted).Length() < Tolerance &&
+                                  value.scale == before[index].scale &&
+                                  value.zOffset == before[index].zOffset
+                              ? 1
+                              : 0;
+            }
+
+            if (!isKept || copies != 1) {
+                return false;
+            }
+        }
+
+        return now.Size() == keys.Size() * 2;
     }
 
     // 마지막 기록을 되돌리거나 다시 한다.
@@ -303,6 +344,75 @@ TEST(FoliageTools_ManyPlantsFollowTheirBase) {
     CHECK(count == rig.keys.Size() + PerCell * static_cast<usize>(Side * Side));
     CHECK(rows == rig.rows.Size() + static_cast<usize>(Side));
     CHECK(rig.changes.Size() >= static_cast<usize>(Side * Side) * 40);
+}
+
+// 바위를 복제하면 식생도 복사된다. 사본은 새 바닥을 따라간다. 되돌리면 사본만 없어진다.
+TEST(FoliageTools_PlantsAreCopiedWithTheirBase) {
+    BaseBench rig(1000.0, &FillRaised);
+    const Transform after(Turned(Vec3d(0.0, 0.0, 1.0), 0.7) * Turned(Vec3d(1.0, 0.0, 0.0), 0.2),
+                          Vec3d(40.0, -25.0, 60.0), Vec3d(1.5, 1.5, 1.5));
+    const ObjectHandle copy = rig.bench.surface.AddPlate(0.0);
+    REQUIRE(rig.Current().With<ProceduralMeshComponent>(
+        copy, [&after](ProceduralMeshComponent& plate) noexcept {
+            return plate.SetRelativeTransform(after);
+        }));
+    REQUIRE(rig.bench.surface.rig.Tick());
+    CHECK(rig.CopyTo(copy) && rig.HasCopies(after) && rig.changes.IsEmpty());
+    CHECK(rig.bench.sink.recorded == rig.recorded + 1 && rig.AreRowsAt(Vec3d::Zero()));
+    const Array<FoliageRowKey> rows = RowsOf(rig.Current(), copy);
+    REQUIRE(!rows.IsEmpty());
+    for (const FoliageRowKey& row : rows) {
+        CHECK((StoredPlace(rig.Current(), row).translation - after.translation).Length() <
+              Tolerance);
+    }
+
+    const Array<FoliageInstance> all = rig.bench.CopyAll();
+    CHECK(rig.ReplayAll(true) && IsSame(rig.bench.CopyAll(), rig.before));
+    CHECK(rig.ReplayAll(false) && IsSame(rig.bench.CopyAll(), all));
+
+    // 원본의 바닥을 지워도 사본은 남는다.
+    FoliageBaseEdit edit = rig.Begin();
+    CHECK(edit.Remove(rig.rows.View()) && edit.Finish(rig.changes));
+    CHECK(rig.bench.CountAll() == rig.keys.Size());
+}
+
+// 칸을 넘은 사본은 그 칸으로 간다. 누가 고른 적이 없으므로 바뀐 번호로 알리지 않는다.
+TEST(FoliageTools_CopiedPlantsCrossCells) {
+    BaseBench rig(0.0);
+    const ObjectHandle copy = rig.bench.surface.AddPlate(5.0, 60.0);
+    REQUIRE(rig.bench.surface.rig.Tick());
+    CHECK(rig.CopyTo(copy) && rig.HasCopies(Shifted(60.0, 0.0, 5.0)) && rig.changes.IsEmpty());
+    CHECK(rig.ReplayAll(true) && IsSame(rig.bench.CopyAll(), rig.before));
+}
+
+// 없는 사본, 찌그러진 사본, 고칠 수 없는 레벨은 지나간다. 실패하면 식생이 그대로다.
+TEST(FoliageTools_FailedBaseCopyLeavesNothing) {
+    BaseBench rig;
+    const ObjectHandle copy = rig.bench.surface.AddPlate(5.0, 60.0);
+    REQUIRE(rig.bench.surface.rig.Tick());
+    CHECK(!rig.CopyTo({}) && rig.bench.sink.recorded == rig.recorded);
+    rig.bench.sink.canPrepare = false;
+    {
+        FoliageBaseEdit edit = rig.Begin();
+        const FoliageBaseCopy one{rig.rows[0], copy};
+        CHECK(edit.Copy(Span<const FoliageBaseCopy>(&one, 1)));
+        CHECK(rig.bench.CountAll() > rig.keys.Size());
+        CHECK(edit.Finish(rig.changes).Error() == ErrorCode::OutOfMemory);
+        CHECK(edit.Copy(Span<const FoliageBaseCopy>(&one, 1)).Error() == ErrorCode::WrongContext);
+    }
+
+    CHECK(IsSame(rig.bench.CopyAll(), rig.before));
+    rig.bench.sink.canPrepare = true;
+    rig.bench.sink.canEdit = false;
+    CHECK(!rig.CopyTo(copy));
+    rig.bench.sink.canEdit = true;
+    REQUIRE(rig.Current().With<ProceduralMeshComponent>(
+        copy, [](ProceduralMeshComponent& plate) noexcept {
+            return plate.SetRelativeTransform(
+                Transform(Quatd::Identity(), Vec3d::Zero(), Vec3d(1.0, 1.0, 0.0)));
+        }));
+    REQUIRE(rig.bench.surface.rig.Tick());
+    CHECK(!rig.CopyTo(copy) && IsSame(rig.bench.CopyAll(), rig.before));
 }
 
 // 실패하거나 끝내지 않으면 식생도 줄도 처음과 같다. 고칠 수 없는 레벨은 건드리지 않는다.

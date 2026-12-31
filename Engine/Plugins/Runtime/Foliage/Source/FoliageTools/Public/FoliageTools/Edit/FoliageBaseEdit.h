@@ -8,6 +8,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <FoliageTools/Edit/FoliageBaseCopy.h>
 #include <FoliageTools/Edit/FoliageBaseMove.h>
 #include <FoliageTools/Edit/FoliageBaseRebind.h>
 #include <FoliageTools/Edit/FoliageKeyChange.h>
@@ -53,6 +54,16 @@ public:
     // 점에 남고 식생의 크기는 그대로다. 저장된 변환이나 지금 변환의 배율이 0에 가까운 바닥은 식생도
     // 줄도 그대로 둔다. 배율이 돌아오면 처음부터의 차이로 맞는다.
     Result<void> Move(Span<const FoliageBaseMove> moves) noexcept;
+
+    // 바닥을 복제했다. 원본 위의 식생을 두 바닥의 차이만큼 옮겨 복사하고 사본을 바닥으로 적는다.
+    // 원본의 식생과 줄은 그대로다. 크기와 띄운 높이는 같고 액터 식생은 새 액터를 받는다. 사본이
+    // 이미 없거나 어느 쪽의 배율이 0에 가까우면 지나간다. 원본의 식생이 있는 동안, 곧 Remove 앞에
+    // 부른다. 사본은 Finish의 keys에 나오지 않는다.
+    //
+    // 사용 예(바위를 복제했다):
+    //   const FoliageBaseCopy copy{.row = {cell, 0}, .component = newRock};
+    //   auto copied = edit.Value().Copy(Span<const FoliageBaseCopy>(&copy, 1));
+    Result<void> Copy(Span<const FoliageBaseCopy> copies) noexcept;
 
     // 바닥이 지워졌다. 위의 식생을 지우고 줄을 비운다. 식생의 Actor도 지운다.
     Result<void> Remove(Span<const FoliageRowKey> rows) noexcept;

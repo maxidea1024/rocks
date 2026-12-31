@@ -32,18 +32,6 @@ struct FoliageBaseShift {
     Transform after;
 };
 
-// 칸에 저장된 바닥의 변환이다. 표 밖이거나 비운 줄이면 비어 있다.
-Optional<Transform> StoredFoliageBasePlace(World& world, const FoliageRowKey& row) noexcept {
-    Optional<Transform> place;
-    (void)world.With<FoliageCellComponent>(
-        row.cell, [&](const FoliageCellComponent& cell) noexcept {
-            if (row.row < cell.Bases().Size() && !cell.Bases()[row.row].component.IsNull()) {
-                place = cell.Bases()[row.row].worldTransform;
-            }
-        });
-    return place;
-}
-
 } // namespace
 
 FoliageBaseEdit::FoliageBaseEdit(UniquePtr<FoliageEditState>&& state) noexcept
@@ -83,6 +71,11 @@ Result<void> FoliageBaseEdit::CheckOpen() noexcept {
 Result<void> FoliageBaseEdit::Move(Span<const FoliageBaseMove> moves) noexcept {
     auto open = CheckOpen();
     return open ? state_->MoveBases(moves) : rocks::Move(open);
+}
+
+Result<void> FoliageBaseEdit::Copy(Span<const FoliageBaseCopy> copies) noexcept {
+    auto open = CheckOpen();
+    return open ? state_->CopyBases(copies) : rocks::Move(open);
 }
 
 Result<void> FoliageBaseEdit::Remove(Span<const FoliageRowKey> rows) noexcept {
@@ -128,6 +121,17 @@ void FoliageBaseEdit::Cancel() noexcept {
         state_->Revert();
         state_.Reset();
     }
+}
+
+Optional<Transform> FoliageEditState::StoredBasePlace(const FoliageRowKey& row) noexcept {
+    Optional<Transform> place;
+    (void)world.With<FoliageCellComponent>(
+        row.cell, [&](const FoliageCellComponent& cell) noexcept {
+            if (row.row < cell.Bases().Size() && !cell.Bases()[row.row].component.IsNull()) {
+                place = cell.Bases()[row.row].worldTransform;
+            }
+        });
+    return place;
 }
 
 Vec3d FoliageEditState::FootOf(const Cell& cell, const FoliageInstance& instance) const noexcept {
@@ -188,7 +192,7 @@ Result<void> FoliageEditState::MoveBases(Span<const FoliageBaseMove> moves) noex
             return Out::Failure(cell.Error());
         }
 
-        const Optional<Transform> stored = StoredFoliageBasePlace(world, move.row);
+        const Optional<Transform> stored = StoredBasePlace(move.row);
         if (cell.Value() == cells.Size() || !cells[cell.Value()].canEdit || !stored ||
             !CanMoveWithFoliageBase(*stored, move.after) || numbers.Contains(move.row)) {
             continue;
@@ -282,8 +286,7 @@ Result<void> FoliageEditState::CollectOnBases(Span<const FoliageRowKey> rows,
             return Out::Failure(cell.Error());
         }
 
-        if (cell.Value() == cells.Size() || !cells[cell.Value()].canEdit ||
-            !StoredFoliageBasePlace(world, row)) {
+        if (cell.Value() == cells.Size() || !cells[cell.Value()].canEdit || !StoredBasePlace(row)) {
             continue;
         }
 

@@ -1768,6 +1768,7 @@ Result<void> TransactionHistory::End(uint64 id) noexcept {
     openId_ = 0;
     reservedSteps_.Clear();
     Transaction& transaction = *transactions_[transactions_.Size() - 1];
+    transaction.copies_ = Array<CopiedObject>(allocator_);
     DropProvisional(transaction);
     // 열린 동안 문서를 닫아 선택 단계만 뗀 채 남은 것도 버린다(19.5절 — Ctrl+Z가 아무것도 하지
     // 않는 기록이 남지 않게).

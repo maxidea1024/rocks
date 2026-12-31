@@ -102,6 +102,33 @@ Result<void> TransactionHistory::CollectOpenObjects(Array<ObjectHandle>& out) co
     return Result<void>::Success();
 }
 
+Result<void> TransactionHistory::NoteCopies(Span<const ObjectHandle> sources,
+                                            Span<const ObjectHandle> copies) noexcept {
+    if (sources.Size() != copies.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (depth_ == 0) {
+        return Result<void>::Success();
+    }
+
+    Array<CopiedObject>& pairs = transactions_[transactions_.Size() - 1]->copies_;
+    if (auto reserved = pairs.TryReserve(pairs.Size() + sources.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index < sources.Size(); ++index) {
+        (void)pairs.TryPushBack(CopiedObject{sources[index], copies[index]}); // 예약했다
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TransactionHistory::CollectOpenCopies(Array<CopiedObject>& out) const noexcept {
+    return depth_ == 0 ? Result<void>::Success()
+                       : out.TryAppend(transactions_[transactions_.Size() - 1]->copies_.View());
+}
+
 bool TransactionHistory::HasOpenEdit(ObjectHandle object) const noexcept {
     return depth_ > 0 && transactions_[transactions_.Size() - 1]->HasEdit(object);
 }

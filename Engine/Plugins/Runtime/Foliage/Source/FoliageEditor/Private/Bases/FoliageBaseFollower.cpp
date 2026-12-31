@@ -191,6 +191,11 @@ bool FoliageBaseFollower::IsTouched(ObjectHandle component,
 
 Result<void> FoliageBaseFollower::Plan(const HashSet<ObjectHandle>& touched,
                                        FoliageBasePlan& out) noexcept {
+    FoliageBaseCopies copies(world_);
+    if (auto read = copies.Read(history_); !read) {
+        return read;
+    }
+
     for (const FoliageBaseCell& cell : index_.Cells()) {
         Transform place;
         uint64 revision = 0;
@@ -211,9 +216,35 @@ Result<void> FoliageBaseFollower::Plan(const HashSet<ObjectHandle>& touched,
                 continue;
             }
 
+            // 칸도 옮겨졌으면 식생이 저장된 바닥의 자리와 맞지 않아 어디에 놓을지 알 수 없다.
+            if (!copies.IsEmpty() && !hasCellMoved) {
+                if (auto planned = PlanCopies(cell, base, copies, out); !planned) {
+                    return planned;
+                }
+            }
+
             if (auto planned = PlanBase(cell, base, hasCellMoved, touched, out); !planned) {
                 return planned;
             }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> FoliageBaseFollower::PlanCopies(const FoliageBaseCell& cell,
+                                             const FoliageBaseStart& base,
+                                             const FoliageBaseCopies& copies,
+                                             FoliageBasePlan& out) const noexcept {
+    Array<ObjectHandle> found(FoliageAllocator());
+    if (auto searched = copies.Find(cell, base, found); !searched) {
+        return searched;
+    }
+
+    for (const ObjectHandle component : found) {
+        const FoliageRowKey row{cell.component, base.row};
+        if (auto pushed = out.copies.TryPushBack(FoliageBaseCopy{row, component}); !pushed) {
+            return pushed;
         }
     }
 
@@ -271,6 +302,11 @@ Result<void> FoliageBaseFollower::Run(const FoliageBasePlan& plan) noexcept {
         auto edit = FoliageBaseEdit::Begin(world_, sink);
         if (!edit) {
             return Result<void>::Failure(edit.Error());
+        }
+
+        // 원본의 식생이 아직 처음 자리에 있을 때 한다.
+        if (auto copied = edit.Value().Copy(plan.copies.View()); !copied) {
+            return copied;
         }
 
         if (auto rebound = edit.Value().Rebind(plan.rebinds.View()); !rebound) {

@@ -6,6 +6,7 @@
 #include <Core/Delegate.h>
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/Documents/PackageDirtyTracker.h>
+#include <EditorBackend/Transactions/CopiedObject.h>
 #include <EditorBackend/Transactions/ObjectCapture.h>
 #include <EditorBackend/Transactions/ObjectRemap.h>
 #include <EditorBackend/Transactions/StructuralStep.h>
@@ -569,6 +570,23 @@ public:
     //   Array<ObjectHandle> touched(allocator);
     //   if (auto listed = history.CollectOpenObjects(touched); !listed) { return; }
     Result<void> CollectOpenObjects(Array<ObjectHandle>& out) const noexcept;
+
+    // 복제한 객체의 짝을 열린 Transaction에 남긴다(Docs/Design/RocksStrata/59-ActorDuplicate.ko.md
+    // 59.11절). sources와 copies는 크기가 같고 같은 자리가 짝이다. 복제하는 함수가 부른다. 닫거나
+    // 취소하면 버리고 undo와 redo에는 없다. 열린 Transaction이 없으면 아무것도 하지 않는다. 오류
+    // (남기지 않는다): 크기가 다르면 InvalidArgument, 할당 실패.
+    Result<void> NoteCopies(Span<const ObjectHandle> sources,
+                            Span<const ObjectHandle> copies) noexcept;
+
+    // 열린 Transaction에서 복제한 객체의 짝을 복제한 차례로 out에 더한다. 액터와 컴포넌트와 그
+    // 하위 객체가 모두 든다. 그 뒤에 지운 객체도 들어 있으므로 쓰는 쪽이 살아 있는지 본다. 열린
+    // Transaction이 없으면 더하지 않는다. 오류: 할당 실패.
+    //
+    // 사용 예(닫기 직전 구독자가 복제한 바위에 딸린 자료도 복사한다):
+    //   Array<CopiedObject> copies(allocator);
+    //   if (auto listed = history.CollectOpenCopies(copies); !listed) { return; }
+    //   for (const CopiedObject& pair : copies) { CopyAttachedData(pair.source, pair.copy); }
+    Result<void> CollectOpenCopies(Array<CopiedObject>& out) const noexcept;
 
     // 열린 Transaction id를 붙잡는다. 놓을 때까지 그것을 끝내는 End(깊이 1)와 Cancel이 Busy다.
     // 겹쳐 연 범위의 End는 된다. 남의 코드(버튼 함수)를 Transaction 안에서 부르는 명령이, 그

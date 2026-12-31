@@ -13,10 +13,12 @@
 #include <Core/Containers/HashSet.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Transform.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Foliage/Cells/FoliageInstance.h>
 #include <Foliage/FoliageAllocator.h>
+#include <FoliageTools/Edit/FoliageBaseCopy.h>
 #include <FoliageTools/Edit/FoliageBaseMove.h>
 #include <FoliageTools/Edit/FoliageBaseRebind.h>
 #include <FoliageTools/Edit/FoliageEditDelta.h>
@@ -33,6 +35,7 @@ namespace rocks {
 
 class FoliageChangeSink;
 class FoliagePaintType;
+struct FoliageSurfaceBase;
 class FoliageSurfaceTracer;
 class FoliageTerrainAreas;
 class FoliageTerrainGround;
@@ -69,6 +72,8 @@ struct FoliageEditState {
         FoliageInstance now;
         // 사본이 받을 Actor의 클래스다. Actor가 없으면 0이다.
         TypeId actorClass{};
+        // CopyBases가 만든 식생이다. 누가 고른 적이 없어 번호가 바뀌어도 알리지 않는다.
+        bool isCopy = false;
     };
 
     // targets에서 칸과 묶음이 같은 [first, last)다.
@@ -119,9 +124,18 @@ struct FoliageEditState {
     Result<void> Duplicate() noexcept;
     // 묶음의 식생이 놓은 Actor의 클래스다. 하나도 없으면 0이다.
     TypeId ActorClassOf(const Group& group) noexcept;
+    // 식생 하나가 놓은 Actor의 클래스다. 없으면 0이다.
+    TypeId ActorClassOf(const FoliageInstanceKey& key) noexcept;
     Result<void> Remove() noexcept;
     Result<FoliageSnapOutcome> Snap(Span<const FoliagePaintType* const> types) noexcept;
     // --- FoliageBaseEdit의 일이다. 규칙은 그쪽에 있다.
+    Result<void> CopyBases(Span<const FoliageBaseCopy> copies) noexcept;
+    // cells[cell]의 바닥 row에 있는 식생을, 그 바닥이 before에서 base의 자리로 간 만큼 옮겨
+    // 복사한다. 사본의 바닥은 base다. targets는 차례대로가 아니게 된다.
+    Result<void> CopyBase(usize cell, uint32 row, const Transform& before,
+                          const FoliageSurfaceBase& base) noexcept;
+    // 칸에 저장된 바닥의 변환이다. 표 밖이거나 비운 줄이면 비어 있다.
+    Optional<Transform> StoredBasePlace(const FoliageRowKey& row) noexcept;
     Result<void> MoveBases(Span<const FoliageBaseMove> moves) noexcept;
     Result<void> RemoveBases(Span<const FoliageRowKey> rows) noexcept;
     Result<void> RebindBases(Span<const FoliageBaseRebind> rebinds) noexcept;

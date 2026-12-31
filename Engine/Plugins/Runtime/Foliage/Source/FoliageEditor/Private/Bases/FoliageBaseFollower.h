@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Selection/FoliageSelectionState.h"
+#include "FoliageBaseCopies.h"
 #include "FoliageBaseIndex.h"
 #include "FoliageBasePlan.h"
 #include "FoliageFollowHooks.h"
@@ -36,7 +37,7 @@ class TransactionHistory;
 
 } // namespace editor
 
-// 바닥이 움직이거나 지워지거나 지형의 높이가 바뀌면 그 위의 식생이 따라가게 한다
+// 바닥이 움직이거나 복제되거나 지워지거나 지형의 높이가 바뀌면 그 위의 식생이 따라가게 한다
 // (Docs/Design/Foliage 12장). Transaction을 닫기 직전에, 그 Transaction이 건드린 바닥만 본다. 고친
 // 식생은 같은 Transaction에 들어가 되돌리기 한 번으로 함께 돌아온다. 식생 모드가 꺼져 있어도 한다.
 //
@@ -73,6 +74,9 @@ private:
     Result<void> PlanBase(const FoliageBaseCell& cell, const FoliageBaseStart& base,
                           bool hasCellMoved, const HashSet<ObjectHandle>& touched,
                           FoliageBasePlan& out) noexcept;
+    // base의 사본마다 복사할 것을 더한다.
+    Result<void> PlanCopies(const FoliageBaseCell& cell, const FoliageBaseStart& base,
+                            const FoliageBaseCopies& copies, FoliageBasePlan& out) const noexcept;
     // component나 그것이 붙은 부모, 그 Actor 가운데 touched에 든 것이 있는지다.
     bool IsTouched(ObjectHandle component, const HashSet<ObjectHandle>& touched) const noexcept;
     // 지워진 지형 컴포넌트의 줄이다.

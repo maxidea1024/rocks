@@ -35,9 +35,9 @@ Result<void> FoliageBaseIndex::Refresh(World& world) noexcept {
     return refreshed;
 }
 
-Result<ObjectHandle> FoliageBaseIndex::FindComponent(World& world, const FoliageBaseCell& cell,
-                                                     uint32 row) noexcept {
-    using Out = Result<ObjectHandle>;
+Result<EntityRef> FoliageBaseIndex::ReadRef(World& world, const FoliageBaseCell& cell,
+                                            uint32 row) noexcept {
+    using Out = Result<EntityRef>;
     EntityRef ref(FoliageAllocator());
     auto read = world.With<FoliageCellComponent>(
         cell.component, [&](const FoliageCellComponent& value) noexcept -> Result<void> {
@@ -57,7 +57,36 @@ Result<ObjectHandle> FoliageBaseIndex::FindComponent(World& world, const Foliage
         return Out::Failure(read.Error());
     }
 
-    return Out::Success(ref.entity == Guid{} ? ObjectHandle{} : world.Resolve(ref, cell.level));
+    return Out::Success(Move(ref));
+}
+
+Result<ObjectHandle> FoliageBaseIndex::FindComponent(World& world, const FoliageBaseCell& cell,
+                                                     uint32 row) noexcept {
+    using Out = Result<ObjectHandle>;
+    auto ref = ReadRef(world, cell, row);
+    if (!ref) {
+        return Out::Failure(ref.Error());
+    }
+
+    return Out::Success(ref.Value().entity == Guid{} ? ObjectHandle{}
+                                                     : world.Resolve(ref.Value(), cell.level));
+}
+
+Result<ObjectHandle> FoliageBaseIndex::FindComponentIn(World& world, const FoliageBaseCell& cell,
+                                                       uint32 row, ObjectHandle actor) noexcept {
+    using Out = Result<ObjectHandle>;
+    auto ref = ReadRef(world, cell, row);
+    if (!ref) {
+        return Out::Failure(ref.Error());
+    }
+
+    if (ref.Value().entity == Guid{}) {
+        return Out::Success(ObjectHandle{});
+    }
+
+    // World 안 번호라 어느 Level에서 찾아도 같다.
+    ref.Value().entity = world.GetEntityId(actor);
+    return Out::Success(ref.Value().entity == Guid{} ? ObjectHandle{} : world.Resolve(ref.Value()));
 }
 
 Result<void> FoliageBaseIndex::RefreshCells(World& world) noexcept {

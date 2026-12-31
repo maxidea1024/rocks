@@ -4,6 +4,8 @@
 #include <EditorBackend/RegistryEditing.h>
 #include <EditorBackend/Transactions/TransactionClosingListener.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
+#include <EditorBackend/WorldEditing/ActorDuplicate.h>
+#include <EditorBackend/WorldEditing/ComponentDuplicate.h>
 #include <EditorBackend/WorldEditing/StructuralEdits.h>
 #include <Object/EditObjects.h>
 #include <Object/ModuleRegistration.h>
@@ -29,6 +31,7 @@ using namespace rocks;
 namespace transaction_closing_tests_file {
 
 using editor::AddComponentRecorded;
+using editor::CopiedObject;
 using editor::RegistryEditing;
 using editor::SpawnActorRecorded;
 using editor::TransactionClosingListener;
@@ -179,6 +182,8 @@ public:
         openInside = history.IsOpen() && history.OpenId() == id;
         touched.Clear();
         listed = history.CollectOpenObjects(touched).IsOk();
+        copies.Clear();
+        listed = history.CollectOpenCopies(copies).IsOk() && listed;
         probeEdited = history.HasOpenEdit(fixture.probe);
         targetEdited = history.HasOpenEdit(fixture.target);
         if (edit) {
@@ -222,6 +227,20 @@ public:
         }
     }
 
+    // source의 사본이다. 짝이 하나가 아니면 null이다.
+    ObjectHandle CopyOf(ObjectHandle source) const noexcept {
+        ObjectHandle found;
+        usize count = 0;
+        for (const CopiedObject& pair : copies) {
+            if (pair.source == source) {
+                found = pair.copy;
+                ++count;
+            }
+        }
+
+        return count == 1 ? found : ObjectHandle{};
+    }
+
     bool Touched(ObjectHandle object) const noexcept {
         for (const ObjectHandle each : touched) {
             if (each == object) {
@@ -235,6 +254,8 @@ public:
     ClosingFixture& fixture;
     // 통지 때 CollectOpenObjects가 말한 것이다.
     Array<ObjectHandle> touched{fixture.allocator};
+    // 통지 때 CollectOpenCopies가 말한 것이다.
+    Array<CopiedObject> copies{fixture.allocator};
     bool listed = false;
     uint32 calls = 0;
     uint64 lastId = 0;
@@ -341,6 +362,62 @@ TEST(TransactionClosing_ListsTouchedObjects) {
     Array<ObjectHandle> after(fixture.allocator);
     REQUIRE(history.CollectOpenObjects(after));
     CHECK(after.IsEmpty());
+    history.RemoveClosingListener(probe);
+}
+
+// 복제한 액터와 컴포넌트의 짝을 닫기 전까지 준다. 사본의 사본은 사본이 원본이다. 기록 없는 복제와
+// 닫힌 뒤, 다음 Transaction에는 없다.
+TEST(TransactionClosing_ListsCopies) {
+    ClosingFixture fixture;
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    World& world = *fixture.world;
+    ClosingProbe probe(fixture);
+    REQUIRE(history.AddClosingListener(probe));
+    const auto duplicate = [&](ObjectHandle source) noexcept {
+        ObjectHandle copy;
+        CHECK(editor::DuplicateActorsRecorded(history, world, Span<const ObjectHandle>(&source, 1),
+                                              {}, Span<ObjectHandle>(&copy, 1)));
+        return copy;
+    };
+    ObjectHandle first;
+    ObjectHandle second;
+    ObjectHandle part;
+    {
+        TransactionScope scope(history, "Duplicate");
+        first = duplicate(fixture.owner);
+        second = duplicate(first);
+        REQUIRE(editor::DuplicateComponentsRecorded(history, world,
+                                                    Span<const ObjectHandle>(&fixture.probe, 1),
+                                                    Span<ObjectHandle>(&part, 1)));
+        // 이미 있는 짝은 그대로 두고 더한다.
+        CHECK(ClosingErrorOf(history.NoteCopies(Span<const ObjectHandle>(&first, 1), {})) ==
+              ErrorCode::InvalidArgument);
+    }
+
+    CHECK(probe.listed && !first.IsNull() && !second.IsNull() && !part.IsNull());
+    CHECK(probe.CopyOf(fixture.owner) == first && probe.CopyOf(first) == second);
+    usize probes = 0;
+    bool hasPart = false;
+    for (const CopiedObject& pair : probe.copies) {
+        if (pair.source == fixture.probe) {
+            ++probes;
+            hasPart = hasPart || pair.copy == part;
+            CHECK(fixture.HasComponent(first, pair.copy) || pair.copy == part);
+        }
+    }
+
+    CHECK(probes == 2 && hasPart);
+    Array<CopiedObject> after(fixture.allocator);
+    CHECK(history.CollectOpenCopies(after) && after.IsEmpty());
+    (void)duplicate(fixture.target);
+    {
+        TransactionScope scope(history, "Edit");
+        REQUIRE(fixture.EditPoint(fixture.target));
+        CHECK(history.CollectOpenCopies(after) && after.IsEmpty());
+    }
+
+    CHECK(probe.listed && probe.copies.IsEmpty());
     history.RemoveClosingListener(probe);
 }
 

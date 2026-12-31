@@ -4,6 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
+#include <EditorBackend/Transactions/CopiedObject.h>
 #include <EditorBackend/Transactions/StructuralStep.h>
 #include <Object/AssetId.h>
 #include <Object/DetachedPath.h>
@@ -145,6 +146,8 @@ private:
     String context_;
     Array<UniquePtr<TransactionStep>> steps_;
     Array<TransactionPackage> packages_;
+    // 열린 동안 복제한 객체의 짝이다(TransactionHistory::NoteCopies). 닫으면 비운다.
+    Array<CopiedObject> copies_;
     bool incomplete_ = false;
     // packages_에 적지 못한 패키지가 있다(할당 실패 — TransactionHistory::PackageRange).
     bool packagesLost_ = false;

@@ -319,7 +319,7 @@ Result<bool> FoliageEditState::Commit(Array<FoliageKeyChange>& changedKeys) noex
     }
 
     for (const Target& target : targets) {
-        if (!(target.key == target.original)) {
+        if (!target.isCopy && !(target.key == target.original)) {
             (void)changedKeys.TryPushBack(FoliageKeyChange{target.original, target.key});
         }
     }
@@ -416,23 +416,28 @@ Result<void> FoliageEditState::SetAll(Span<const FoliageInstance> values) noexce
 
 TypeId FoliageEditState::ActorClassOf(const Group& group) noexcept {
     for (usize index = group.first; index < group.last; ++index) {
-        const FoliageInstanceKey& key = targets[index].key;
-        auto entity = world.With<FoliageCellComponent>(
-            key.cell, [&key](const FoliageCellComponent& component) noexcept {
-                return component.FindActor(key.block, key.id);
-            });
-        const ObjectHandle actor =
-            entity ? ResolveFoliageActor(world, key.cell, entity.Value()) : ObjectHandle{};
-        if (actor.IsNull()) {
-            continue;
-        }
-
-        if (auto type = world.Objects().AcquireType(world.Access(), actor)) {
-            return type.Value().Id();
+        const TypeId found = ActorClassOf(targets[index].key);
+        if (!(found == TypeId{})) {
+            return found;
         }
     }
 
     return {};
+}
+
+TypeId FoliageEditState::ActorClassOf(const FoliageInstanceKey& key) noexcept {
+    auto entity = world.With<FoliageCellComponent>(
+        key.cell, [&key](const FoliageCellComponent& component) noexcept {
+            return component.FindActor(key.block, key.id);
+        });
+    const ObjectHandle actor =
+        entity ? ResolveFoliageActor(world, key.cell, entity.Value()) : ObjectHandle{};
+    if (actor.IsNull()) {
+        return {};
+    }
+
+    auto type = world.Objects().AcquireType(world.Access(), actor);
+    return type ? type.Value().Id() : TypeId{};
 }
 
 Result<void> FoliageEditState::Duplicate() noexcept {
