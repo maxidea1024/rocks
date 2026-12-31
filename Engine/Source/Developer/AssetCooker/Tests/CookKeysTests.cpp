@@ -5,7 +5,6 @@
 #include <Object/GeneratedFieldCodec.h>
 #include <Object/ModuleRegistration.h>
 #include <Platform/Thread.h>
-#include <ReflectionTestFixtures/AssignFixture.generated.h>
 #include <TestSupport/NFailAllocator.h>
 #include <ContentHashing/ContentHasher.h>
 
@@ -21,17 +20,35 @@ namespace cook_keys_tests_file {
 
 using namespace rocks::cook_test;
 
-// 숫자 struct 배열 하나를 가진 struct다(타입 표 지문의 Packed 시험).
+// 숫자만 담은 struct와 그 배열 하나를 가진 struct다(타입 표 지문의 Packed 시험).
+struct KeyPoint {
+    float x = 0.0f;
+    float y = 0.0f;
+};
+
 struct PointTable {
     explicit PointTable(Allocator& allocator) noexcept : points(allocator) {
     }
 
-    Array<reflection_fixture::AssignPoint> points;
+    Array<KeyPoint> points;
 };
 
 } // namespace cook_keys_tests_file
 
 namespace rocks {
+
+template <>
+struct GeneratedType<cook_keys_tests_file::KeyPoint> {
+    static constexpr bool ContainsStrongReference = false;
+    static constexpr bool ContainsReferenceArray = false;
+
+    static constexpr TypeId Id() noexcept {
+        return TypeId{0x436f6f6b4b657954ull, 3};
+    }
+
+    static void Trace(const cook_keys_tests_file::KeyPoint&, TraceVisitor&) noexcept {
+    }
+};
 
 template <>
 struct GeneratedType<cook_keys_tests_file::PointTable> {
@@ -52,6 +69,14 @@ namespace cook_keys_tests_file {
 
 namespace {
 
+FieldSchema FloatField(Guid id, Span<const char> name) noexcept {
+    FieldSchema field;
+    field.id = id;
+    field.name = name;
+    field.value = {ValueKind::Float32, TypeId{}};
+    return field;
+}
+
 // PointTable과 그 원소 struct를 등록한다. flags는 배열 필드의 FieldFlags다.
 struct PackedTableTypes {
     PackedTableTypes(TypeRegistry& types, Allocator& allocator, uint32 flags) noexcept
@@ -62,7 +87,7 @@ struct PackedTableTypes {
         field.flags = flags;
         field.name = {"points", 6};
         field.value = {ValueKind::Array, TypeId{}};
-        field.element = {ValueKind::Struct, TypeIdOf<reflection_fixture::AssignPoint>()};
+        field.element = {ValueKind::Struct, TypeIdOf<KeyPoint>()};
         field.maxElements = MaxPoints;
         TypeSchema schema;
         schema.id = GeneratedType<PointTable>::Id();
@@ -73,8 +98,20 @@ struct PackedTableTypes {
             detail::StructFieldOps<PointTable, &PointTable::points>(PointsId)};
         RuntimeStructOps ops = MakeRuntimeStructOps<PointTable>();
         ops.fields = fieldOps;
-        using Point = GeneratedType<reflection_fixture::AssignPoint>;
-        ready = registration.RegisterStructIfAbsent(Point::Schema(), Point::Ops()).IsOk() &&
+        constexpr Guid XId{0x436f6f6b4b657954ull, 4};
+        constexpr Guid YId{0x436f6f6b4b657954ull, 5};
+        const FieldSchema pointFields[] = {FloatField(XId, {"x", 1}), FloatField(YId, {"y", 1})};
+        TypeSchema point;
+        point.id = GeneratedType<KeyPoint>::Id();
+        point.version = 1;
+        point.fields = pointFields;
+        point.name = {"KeyPoint", 8};
+        const RuntimeStructFieldOps pointFieldOps[] = {
+            detail::StructFieldOps<KeyPoint, &KeyPoint::x>(XId),
+            detail::StructFieldOps<KeyPoint, &KeyPoint::y>(YId)};
+        RuntimeStructOps pointOps = MakeRuntimeStructOps<KeyPoint>();
+        pointOps.fields = pointFieldOps;
+        ready = registration.RegisterStructIfAbsent(point, pointOps).IsOk() &&
                 registration.RegisterStructIfAbsent(schema, ops).IsOk();
     }
 
