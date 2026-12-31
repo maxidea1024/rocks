@@ -124,6 +124,29 @@ TEST(FontCook_RefusesWhatCannotBeUsed) {
           wrong.failure.code == AssetDiagnosticCode::TypeMismatch);
 }
 
+// 구운 뒤에 화소만 바뀐 페이지는 알리고 쿠킹한다. 크기가 바뀐 페이지는 문자 표와 맞지 않으므로
+// 막는다.
+TEST(FontCook_WarnsAboutEditedPages) {
+    FontCookRig rig;
+    REQUIRE(rig.ready);
+    rig.scene.AddPage(rig.scene.page, 8, 4);
+    REQUIRE(rig.scene.ready);
+    Font& font = rig.scene.EditFont();
+    font.cacheType = FontCacheType::Prebaked;
+    font.prebaked.pageInfos[0].sourceHash.bytes[0] = 1;
+    Texture2D& page = *asset_test::Pointer<Texture2D>(rig.scene.Registry(), rig.scene.page);
+    page.source.sizeX = 8;
+    page.source.sizeY = 4;
+    FontCookLogs logs;
+    CHECK(rig.CookFont().error == ErrorCode::None && logs.Count() == 1);
+
+    page.source.sizeX = 4;
+    const CookOutput cooked = rig.CookFont();
+    CHECK(cooked.error == ErrorCode::InvalidArgument && logs.Count() == 2);
+    CHECK(cooked.failure.code == AssetDiagnosticCode::InvalidFontAsset);
+    CHECK(cooked.failure.detail == static_cast<uint64>(Kind::PageSizeChanged));
+}
+
 TEST(FontCook_ReportsOutOfMemory) {
     FontCookRig rig;
     REQUIRE(rig.ready && rig.SetFile(RobotoPath, 1));
