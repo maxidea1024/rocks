@@ -64,6 +64,11 @@ struct ArgumentScene {
         return static_cast<bool>(session.service->Move(session.lock, from, to, moved));
     }
 
+    // 프로젝트의 별칭 표를 text로 쓴다.
+    bool WriteAliases(StringView text) noexcept {
+        return project.MakeDirectory("Config") && project.WriteFile(AliasFile, text);
+    }
+
     bool Refuses(StringView argument, StringView line) noexcept {
         return Resolve(argument).IsNull() && code && code.Value() == 1 && captured.out.IsEmpty() &&
                StringView(captured.error.View()) == line;
@@ -146,7 +151,7 @@ TEST(AssetArgument_RefusesAliasesToMissingAssets) {
                            "\"asset\": \"{}\", \"created\": \"2026-12-31T00:00:00Z\", "
                            "\"days\": 90}}]}}",
                            UnknownId);
-    REQUIRE(table && scene.project.WriteFile(AliasFile, table.Value().View()));
+    REQUIRE(table && scene.WriteAliases(table.Value().View()));
     auto lines = TryFormat(scene.allocator,
                            "asset-argument-test: AliasResolved: /Game/Maps/Old: warning resolved "
                            "through an alias to {}\nasset-argument-test: NotFound: "
@@ -160,7 +165,7 @@ TEST(AssetArgument_RefusesAliasesToMissingAssets) {
 TEST(AssetArgument_ReportsBrokenAliasTable) {
     ArgumentScene scene("asset-argument-alias-broken");
     REQUIRE(scene.ready);
-    REQUIRE(scene.project.WriteFile(AliasFile, "{"));
+    REQUIRE(scene.WriteAliases("{"));
     CHECK(scene.Resolve(LevelPath) == LevelId);
     CHECK(scene.captured.error.IsEmpty());
     CHECK(scene.Resolve("/Game/Maps/Old").IsNull());
