@@ -22,15 +22,13 @@ inline constexpr usize TextureSurfaceSlotCount = 6;
 
 // 자리 하나에 넣을 출력이다.
 struct TextureSurfaceSource {
-    static constexpr usize NoOutput = ~usize{0};
-
-    // outputs의 자리다. 없으면 NoOutput이다.
-    usize output = NoOutput;
+    // outputs의 자리다. 없으면 IndexNone이다.
+    usize output = IndexNone;
     // 값 하나인 자리가 읽는 채널이다(0 빨강–2 파랑). 색과 노멀은 쓰지 않는다.
     uint8 channel = 0;
 
     bool IsSet() const noexcept {
-        return output != NoOutput;
+        return output != IndexNone;
     }
 };
 

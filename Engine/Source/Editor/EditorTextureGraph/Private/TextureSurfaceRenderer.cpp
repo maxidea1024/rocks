@@ -17,9 +17,9 @@ namespace {
 using texturegraph::TextureImage;
 
 // 축은 x 오른쪽, y 위, z 앞이다.
-constexpr float CubeHalf = 0.75f;
+constexpr float CubeHalf = 0.7f;
 constexpr float CylinderRadius = 0.75f;
-constexpr float CylinderHalf = 0.95f;
+constexpr float CylinderHalf = 0.9f;
 constexpr float PlaneHalf = 1.1f;
 // 화면 높이의 반이 보는 각의 탄젠트다(세로 약 40도).
 constexpr float HalfFieldTangent = 0.364f;

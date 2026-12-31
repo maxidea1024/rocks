@@ -282,4 +282,53 @@ TEST(GraphView_PinValueListAndReset) {
     CHECK(!writer.Reset(model, place));
 }
 
+// 함께 실행할 명령은 값과 한 묶음이라 되돌리기 한 번에 돌아온다. 그것이 실패하면 값도 쓰지 않는다.
+TEST(GraphView_PinValueFollowUpSharesTheUndo) {
+    FieldBench bench;
+    REQUIRE(bench.Make());
+    GraphPinValueWriter writer(bench.env.allocator, &bench);
+    const SharedPtr<editor::GraphViewModel> model(bench.model);
+    const GraphPinValuePlace place{SampleMain, ValuesNode, bench.pinF};
+    usize resets = 0;
+    bool fails = false;
+    writer.SetFollowUp(editor::GraphPinValueFollowUp::CreateLambda(
+        [&](const GraphPinValuePlace& at, const GraphNode& node, const GraphPinValue* value,
+            GraphCommandList& out) noexcept {
+            CHECK(at.pin == bench.pinF && node.id == ValuesNode);
+            resets += value == nullptr ? 1 : 0;
+            if (fails) {
+                return Result<void>::Failure(ErrorCode::NotFound);
+            }
+
+            return out.RenameGraph(SampleCollapsed, value == nullptr ? "Reset" : "Followed");
+        }));
+    const auto hasFollowUp = [&]() noexcept {
+        for (const GraphLayout& layout : bench.sample.layout.graphs) {
+            if (layout.graph == SampleCollapsed) {
+                return layout.title.View() == "Followed";
+            }
+        }
+
+        return false;
+    };
+
+    GraphPinValue value;
+    value.kind = GraphPinValueKind::Float;
+    value.components[0] = 2.0;
+    const usize undo = bench.inner->UndoCount();
+    CHECK(writer.Commit(model, place, value).accepted);
+    CHECK(bench.Stored(ValuesNode, bench.pinF) == Optional<double>(2.0) && hasFollowUp());
+    CHECK(bench.inner->UndoCount() == undo + 1);
+    REQUIRE(bench.model->Undo().IsSuccess());
+    CHECK(!bench.Stored(ValuesNode, bench.pinF) && !hasFollowUp());
+
+    CHECK(writer.Commit(model, place, value).accepted);
+    CHECK(writer.Reset(model, place) && resets == 1);
+    CHECK(!bench.Stored(ValuesNode, bench.pinF) && !hasFollowUp());
+
+    fails = true;
+    CHECK(!writer.Commit(model, place, value).accepted);
+    CHECK(!bench.Stored(ValuesNode, bench.pinF));
+}
+
 } // namespace graph_pin_value_field_tests_file

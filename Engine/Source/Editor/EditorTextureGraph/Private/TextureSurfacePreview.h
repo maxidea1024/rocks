@@ -7,6 +7,7 @@
 
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
+#include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
@@ -73,6 +74,12 @@ public:
         return panel_;
     }
 
+    // 탭이 앞에 있는지를 묻는 것을 단다. 가려진 탭의 내용도 창에 붙어 있어 요소만으로는 알 수 없다.
+    // 달지 않았으면 창에 붙어 있는 동안 보이는 것으로 본다. Stop이 뗀다.
+    void SetIsTabShown(Delegate<bool()>&& isTabShown) noexcept {
+        isTabShown_ = Move(isTabShown);
+    }
+
     // 창에 보이는가다. 다른 탭에 가렸으면 거짓이다.
     bool IsShown() const noexcept;
     // 보이는 동안 stamp의 그래프를 아직 읽지 않았는가다.
@@ -126,6 +133,7 @@ private:
 
     Allocator& allocator_;
     Args args_;
+    Delegate<bool()> isTabShown_;
     SharedPtr<TextureSurfaceCanvas> canvas_;
     SharedPtr<ui::Element> panel_;
     Array<Map> maps_;

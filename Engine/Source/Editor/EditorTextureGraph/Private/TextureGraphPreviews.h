@@ -154,6 +154,10 @@ public:
         return surface_;
     }
 
+    TextureSurfacePreview& Surface() noexcept {
+        return surface_;
+    }
+
     // Preview 탭의 내용이다(Start 전과 Stop 뒤에는 null).
     const SharedPtr<ui::Element>& Panel() const noexcept {
         return panel_;

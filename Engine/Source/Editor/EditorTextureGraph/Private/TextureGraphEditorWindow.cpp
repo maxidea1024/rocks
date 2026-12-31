@@ -369,6 +369,11 @@ TextureGraphEditorWindow::BuildDocks(const TextureGraphEditorWindowArgs& args) n
     }
 
     docks_ = Move(docks.Value());
+    previews_->Surface().SetIsTabShown(
+        Delegate<bool()>::CreateLambda([weak = WeakPtr<ui::DockManager>(docks_)]() noexcept {
+            const SharedPtr<ui::DockManager> docks = weak.Lock();
+            return docks && docks->IsActiveInGroup(TextureGraphEditorSurfaceTab);
+        }));
     return Result<void>::Success();
 }
 

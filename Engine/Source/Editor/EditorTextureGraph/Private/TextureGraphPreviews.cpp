@@ -651,7 +651,7 @@ void TextureGraphPreviews::ShowHistogram() noexcept {
 
     histogramView_->Show(histogram_);
     const Text text = histogram_.texels == 0
-                          ? Text::FromValue("")
+                          ? Text()
                           : Text::Format(HistogramRangeText,
                                          {{"Min", static_cast<double>(histogram_.minimum)},
                                           {"Max", static_cast<double>(histogram_.maximum)},

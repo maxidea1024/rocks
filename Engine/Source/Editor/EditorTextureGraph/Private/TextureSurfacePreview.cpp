@@ -126,11 +126,13 @@ void TextureSurfacePreview::Stop() noexcept {
 
     canvas_.Reset();
     panel_.Reset();
+    isTabShown_ = {};
     args_ = {};
 }
 
 bool TextureSurfacePreview::IsShown() const noexcept {
-    return canvas_ && canvas_->FindUiHostServices() != nullptr;
+    return canvas_ && canvas_->FindUiHostServices() != nullptr &&
+           (!isTabShown_.IsBound() || isTabShown_.Execute());
 }
 
 bool TextureSurfacePreview::NeedsMaps(uint64 stamp) const noexcept {
