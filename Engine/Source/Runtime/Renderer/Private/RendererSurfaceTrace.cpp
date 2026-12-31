@@ -130,7 +130,7 @@ RendererGpu::BindSurfaceTraceView(SurfaceTraceFrame& frame,
     time.realTime = request.realTime;
     time.deltaTime = request.deltaTime;
     time.prevTime = request.time - request.deltaTime;
-    time.prevRealTime = request.realTime - request.deltaTime;
+    time.prevRealTime = request.realTime - request.realDeltaTime;
     ViewConstants constants;
     MakeRadiaCardViewConstants(MakeSurfaceTraceView(request.start, request.direction, range),
                                SurfaceTraceTargetSize, 1.0f, time, constants);

@@ -56,6 +56,7 @@ struct RenderSurfaceMaterialTraceRequest {
     float time = 0.0f;
     float realTime = 0.0f;
     float deltaTime = 0.0f;
+    float realDeltaTime = 0.0f;
 };
 
 // 통지 tag의 내용이다.

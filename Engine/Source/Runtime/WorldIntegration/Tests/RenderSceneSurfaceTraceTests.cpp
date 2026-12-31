@@ -203,6 +203,7 @@ TEST(WorldIntegration_SurfaceTraceCarriesTheSceneTime) {
     CHECK(trace.sent.realTime == static_cast<float>(clock.UnscaledTimeSeconds()));
     // Send가 Tick을 한 번 더 돌므로 마지막 걸음의 길이다.
     CHECK(trace.sent.deltaTime > 0.0f);
+    CHECK(trace.sent.realDeltaTime == trace.sent.deltaTime);
     CHECK(trace.sent.deltaTime ==
           static_cast<float>(trace.rig.world->LastStep().unscaledDeltaSeconds));
 }

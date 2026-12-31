@@ -3,6 +3,7 @@
 #include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/CookedManifest.h>
 #include <Core/Math/MatrixFactory.h>
+#include <Core/Math/Rotator.h>
 #include <Core/Memory/FrameArena.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Material/Material.generated.h>
@@ -829,7 +830,7 @@ private:
         packet.changes.skinPoses = Span<const render::RenderSkinPose>(&pose_, 1);
     }
 
-    // 첫 칸을 보는 view 둘이다. 다른 칸의 물체는 화면 밖이다.
+    // 첫 칸을 -X로 보는 view 둘이다. 다른 칸은 모두 카메라 뒤(+X)에 있어 화면 밖이다.
     void AddViews(render::RendererFramePacket& packet) noexcept {
         constexpr render::RenderPath Paths[TraceViewCount] = {render::RenderPath::ForwardPlus,
                                                               render::RenderPath::Deferred};
@@ -837,7 +838,8 @@ private:
             render::ViewDesc& view = views_[index];
             view = render::ViewDesc{};
             view.id = render::ViewId{SlotHandle{index, 1}};
-            view.cameraLocation = TraceCellCenter(0) + Vec3d(-200.0, 0.0, 30.0);
+            view.cameraLocation = TraceCellCenter(0) + Vec3d(200.0, 0.0, 30.0);
+            view.cameraRotation = Rotator<double>(0.0, 180.0, 0.0);
             view.renderSize = IntVec2(TraceViewSize, TraceViewSize);
             view.bufferSize = view.renderSize;
             view.renderPath = Paths[index];
@@ -869,6 +871,7 @@ private:
         request.time = test.time;
         request.realTime = 2.0f * test.time;
         request.deltaTime = TraceDeltaTime;
+        request.realDeltaTime = 2.0f * TraceDeltaTime;
         TraceSent& sent = sent_[index];
         sent.received = false;
         const bool isWaiting = test.draws[0].object == TraceObject::Textured && !isTextureBound_;

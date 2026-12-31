@@ -233,7 +233,8 @@ RenderSceneSubsystem::BuildSurfaceMaterialTraces(FrameArena& arena,
                                                       .draws = draws.Value(),
                                                       .time = time.time,
                                                       .realTime = time.realTime,
-                                                      .deltaTime = time.deltaTime};
+                                                      .deltaTime = time.deltaTime,
+                                                      .realDeltaTime = time.realDeltaTime};
         SurfaceMaterialTraceQueue::Load(entry);
     }
 
