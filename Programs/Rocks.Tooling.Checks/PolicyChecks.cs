@@ -632,7 +632,9 @@ public static partial class PolicyChecks
             AttributesToSkip = FileAttributes.ReparsePoint,
             IgnoreInaccessible = false
         };
-        return folders.Select(folder => Path.Combine(root, folder)).Where(Directory.Exists)
+        // folders는 '/'로 적으므로 GetFullPath로 구분자를 맞춘다. Path.Combine만 쓰면 Windows에서 같은 파일의 경로가 찾은 폴더에 따라
+        // 달라져(C:\r\A/B\x.h와 C:\r\A\B\x.h) 경로끼리 비교하는 검사가 맥·리눅스와 다른 답을 낸다.
+        return folders.Select(folder => Path.GetFullPath(folder, root)).Where(Directory.Exists)
             .SelectMany(folder => Directory.EnumerateFiles(folder, "*", options))
             .Where(path => !Relative(root, path).Split('/').Any(part => part is "bin" or "obj" or "__pycache__" or "node_modules"))
             .OrderBy(path => Relative(root, path), StringComparer.Ordinal).ToArray();

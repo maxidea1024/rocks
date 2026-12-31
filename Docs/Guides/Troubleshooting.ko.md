@@ -160,6 +160,7 @@
 | 임포트로 만든 텍스처 파일을 지운 뒤 주 에셋을 재임포트하면 `MissingDependency`로 거부된다 | 7.67 |
 | 병합한 뒤 엔진 셰이더가 "no matching function for call to"로 실패한다 | 7.68 |
 | 도구 시험이 `were not built from the current sources`로 시작하지 않는다 | 7.69 |
+| 정책 검사가 맥에서만 `matches no declaration; remove it`으로 실패한다 | 7.70 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -1160,6 +1161,15 @@
 - **원인:** `Programs/Rocks.Tools.csproj`는 `Rocks.Build.Tests`, `Rocks.Build.IntegrationTests`, `Rocks.Commandlet.Tests`를 빌드하지 않는다. 이것만 빌드하고 시험 DLL을 직접 돌리면 옛 DLL이 돈다.
 - **고침:** 네 시험 프로그램이 시작할 때 PDB에 적힌 소스 해시를 지금 파일과 견준다(`SourceFreshness`). 바뀌거나 없어지거나 새로 생긴 소스가 있으면 이름을 말하고 종료 코드 2로 끝난다. 오류에 적힌 `dotnet build <프로젝트> -c Debug`를 돌리고 다시 시험한다.
 - **아니었던 것:** 도구 빌드에 시험 프로젝트를 더하는 방법은 쓰지 않았다. 시험을 돌리지 않는 빌드까지 모두 느려진다.
+
+### 7.70 정책 검사가 맥에서만 "matches no declaration; remove it"으로 실패한다
+
+- **증상:** `Policy.RepositoryLocalization`이 Windows에서는 통과하고 맥 CI에서는 `LocalizationAllowList.json5`의 `properties` 항목 7개를 쓰이지 않는다고 한다. 지우면 Windows에서 경고가 나와 다시 넣게 된다.
+- **원인:** 틀린 쪽은 Windows였다. UI 헤더의 public 필드는 `ui` 항목 하나로 덮는 것이 규칙인데, 검사가 헤더의 전체 경로를 글자로 견준다. `PolicyChecks.Files`가 찾는 폴더의 `/`를 그대로 두어 Windows에서는 같은 파일의 경로가 폴더마다 달랐고, 비교가 늘 어긋났다.
+- **확인한 방법:** 고친 뒤 항목을 지우기 전의 저장소를 Windows에서 검사하면 맥 CI와 같은 7개가 나온다. 시험 `Policy.LocalizationPropertyInUiHeader`는 고치기 전 Windows에서 실패한다.
+- **고침:** `PolicyChecks.Files`가 폴더 경로를 `Path.GetFullPath`로 맞추고, 중복 항목 7개를 지웠다.
+- **아니었던 것:** 맥에서 선언을 못 읽는 문제(대소문자, 줄바꿈, 파일 순서, `#if`)가 아니었다.
+- **스펙:** [Localization 3.5절](../Design/Localization/03-Principles.ko.md)
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
