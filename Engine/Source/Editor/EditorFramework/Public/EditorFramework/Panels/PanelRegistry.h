@@ -218,6 +218,8 @@ public:
     // 표시 — Docs/Design/RocksStrata 20.4절·20.12절). 모르는 id는 거짓이다.
     bool IsOpen(StringView id) const noexcept;
 
+    // id의 내용이 어느 창에 보이는지다. 다른 탭 뒤에 있으면 거짓이다.
+    bool IsShown(StringView id) const noexcept;
     // id 패널이 사용자가 지금 쓰는 창에 보이는지다(주 창의 앞 탭이거나 그 창의 옆 칸 — 누를 때마다
     // 여닫는 단추가 묻는다). 떠 있는 창의 패널은 거짓이다.
     bool IsShownInUsedWindow(StringView id) const noexcept;

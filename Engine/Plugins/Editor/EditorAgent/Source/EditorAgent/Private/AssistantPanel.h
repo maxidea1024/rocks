@@ -40,6 +40,7 @@ class AssistantTranscript;
 class AssistantWaitingList;
 class EditorAgentService;
 class ImportFileDialog;
+struct ElementHelpSubject;
 class ShellExtensions;
 
 // Assistant 창이다(Docs/Design/EditorAgent 1장). 옆줄, 제목 줄, 대화, 입력 칸을 놓고 그 단추들이
@@ -83,6 +84,9 @@ public:
     // 지금 고른 것이나 마지막 오류를 붙인다. 다른 화면의 Ask Assistant가 부른다.
     void AttachActors(Span<const ObjectHandle> actors) noexcept;
     void AttachLog() noexcept;
+    // "What is …?"를 보낸다. 비어 있는 대화나 이렇게 묻기만 한 대화를 이어 쓰고, 다른 이야기를 하던
+    // 대화면 새 대화를 연다. 쓰던 글은 건드리지 않는다.
+    void AskAbout(const ElementHelpSubject& subject) noexcept;
 
     // 시험이 본다.
     AssistantSidebar& Sidebar() const noexcept {
@@ -105,6 +109,8 @@ public:
         return requests_.View();
     }
 
+    // 창에 초점이 오면 입력 칸이 받는다.
+    SharedPtr<ui::Element> FocusDelegate() const noexcept override;
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
     ui::DragOverReply OnDragOver(const ui::DragEvent& event) noexcept override;
@@ -231,6 +237,8 @@ private:
     // 이 대화의 프로그램을 미리 띄워 본 뒤다.
     bool warmed_ = false;
     bool opened_ = false;
+    // 준비 카드 때문에 보내지 못한 말이 입력 칸에 있다. 허락하면 이어서 보낸다.
+    bool sendsWhenReady_ = false;
 };
 
 } // namespace rocks::editor

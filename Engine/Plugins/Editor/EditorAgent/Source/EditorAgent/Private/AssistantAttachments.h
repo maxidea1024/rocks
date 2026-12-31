@@ -20,6 +20,7 @@ namespace rocks::editor {
 
 class EditorAssetSession;
 class EditorLevelSession;
+struct ElementHelpSubject;
 
 // 에디터의 것을 말에 붙일 것으로 만든다(Docs/Design/EditorAgent 1.3절). 객체는 도구와 같은 번호로
 // 적으므로 에이전트가 바로 쓸 수 있다.
@@ -47,6 +48,8 @@ public:
     bool AddAsset(StringView path, Array<AgentChatAttachment>& out) noexcept;
     // 디스크의 파일이다. 경로만 보내고 에이전트가 읽는다.
     bool AddFile(StringView path, Array<AgentChatAttachment>& out) noexcept;
+    // F1로 물은 화면 요소다. 이름과 툴팁이 모두 비었으면 거짓이다.
+    bool AddElement(const ElementHelpSubject& subject, Array<AgentChatAttachment>& out) noexcept;
     // 마지막 경고와 오류들이다. 없으면 거짓이다.
     bool AddLog(RingLogSink& log, Array<AgentChatAttachment>& out) noexcept;
 

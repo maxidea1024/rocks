@@ -1302,6 +1302,29 @@ TEST(ShellExtensions_PanelOpenFollowsTheUnrealOrder) {
     extensions.Detach();
 }
 
+// 확장이 정한 창 크기도 등록부에 간다(배치 없는 확장은 새 창에 열린다).
+TEST(ShellExtensions_PanelWindowSizeReachesTheRegistry) {
+    SystemAllocator allocator;
+    ShellScene scene(allocator);
+    REQUIRE(scene.Start(allocator));
+    FakePanelWindows windows(allocator);
+    scene.panels->SetWindowHost(&windows);
+    Counters counters;
+    ShellExtensions extensions(allocator);
+    PanelExtension sized = MakeExtension(SmallId, {}, counters);
+    sized.panel.windowSize = SmallWindowSize;
+    sized.openOnRegister = false;
+    auto token = extensions.RegisterPanel(Move(sized));
+    REQUIRE(token);
+    extensions.Attach(*scene.panels);
+    REQUIRE(extensions.OpenPanel(SmallId));
+    CHECK(windows.newWindows == 1 && windows.lastSize.x == SmallWindowSize.x &&
+          windows.lastSize.y == SmallWindowSize.y);
+    token.Value().Reset();
+    extensions.Detach();
+    scene.panels->SetWindowHost(nullptr);
+}
+
 // 열지 않는 확장의 가장자리 배치도 닫힌 자리다(20.12절 STD168 — AI Agent 패널). 자리가 될 수 없는
 // 배치만 새 창에 열린다.
 TEST(ShellExtensions_ClosedEdgePanelOpensAtTheEdge) {

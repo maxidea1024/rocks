@@ -2,6 +2,7 @@
 
 #include "AgentChatProcess.h"
 #include "AssistantPanel.h"
+#include "AssistantPanelId.h"
 #include "EditorAgentLog.h"
 
 #include <Core/CompanionProgram.h>
@@ -42,12 +43,12 @@ constexpr StringView ChatFolder = "/RocksStrata/Assistant";
 
 EditorAgentService::EditorAgentService(Allocator& allocator, ShellExtensions& extensions,
                                        const HostServices& services) noexcept
-    : allocator_(allocator), extensions_(extensions), services_(services),
-      preferences_(allocator), agents_(allocator),
-      disk_(allocator, platform::PhysicalFileSystem()), store_(allocator, disk_),
+    : allocator_(allocator), extensions_(extensions), services_(services), preferences_(allocator),
+      agents_(allocator), disk_(allocator, platform::PhysicalFileSystem()),
+      store_(allocator, disk_),
       library_(allocator, store_,
-               {.makeLink = AgentChatSessionHooks::MakeLink::CreateRaw(
-                    this, &EditorAgentService::MakeLink),
+               {.makeLink =
+                    AgentChatSessionHooks::MakeLink::CreateRaw(this, &EditorAgentService::MakeLink),
                 .prepare = AgentChatSessionHooks::Prepare::CreateRaw(
                     this, &EditorAgentService::PrepareChat)}),
       tools_(allocator), host_(allocator, tools_, library_), protocol_(allocator, host_),
@@ -134,6 +135,7 @@ void EditorAgentService::Update() noexcept {
                       .types = services->types,
                       .tryout = services->tryout,
                       .log = log_.Get()});
+    library_.SetWatched(IsPanelShown());
     AnswerAgents();
     library_.Update();
     host_.Update();
@@ -245,8 +247,8 @@ void EditorAgentService::SendFinished() noexcept {
 }
 
 Result<UniquePtr<AgentChatLink>> EditorAgentService::MakeLink() noexcept {
-    auto made = UniquePtr<AgentChatProcess>::TryMake(allocator_, allocator_,
-                                                     &platform::WakeMessageWait);
+    auto made =
+        UniquePtr<AgentChatProcess>::TryMake(allocator_, allocator_, &platform::WakeMessageWait);
     return made ? Result<UniquePtr<AgentChatLink>>::Success(Move(made.Value()))
                 : Result<UniquePtr<AgentChatLink>>::Failure(made.Error());
 }
@@ -299,8 +301,7 @@ AgentChatProblem EditorAgentService::PrepareChat(const AgentChatRecord& record,
     }
 
     const AgentChatProblem problem = BuildCommand(record, command);
-    return problem == AgentChatProblem::None &&
-                   !preferences_.Allows(command, record.command.View())
+    return problem == AgentChatProblem::None && !preferences_.Allows(command, record.command.View())
                ? AgentChatProblem::NotAllowed
                : problem;
 }
@@ -353,6 +354,16 @@ Result<SharedPtr<ui::Element>> EditorAgentService::MakePanel(const PanelContext&
 
     panel_ = WeakPtr<AssistantPanel>(panel.Value());
     return Made::Success(panel.Value());
+}
+
+bool EditorAgentService::IsPanelShown() const noexcept {
+    return extensions_.IsPanelShown(AssistantPanelId);
+}
+
+void EditorAgentService::AskAbout(const ElementHelpSubject& subject) noexcept {
+    if (const SharedPtr<AssistantPanel> panel = panel_.Lock(); panel) {
+        panel->AskAbout(subject);
+    }
 }
 
 void EditorAgentService::Detach() noexcept {

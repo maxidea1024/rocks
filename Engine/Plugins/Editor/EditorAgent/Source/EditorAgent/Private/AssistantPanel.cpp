@@ -56,8 +56,7 @@ Result<void> Place(const SharedPtr<ui::Element>& element, const ui::Geometry& ge
     }
 
     const Vec2 room{math::Max(0.0f, size.x), math::Max(0.0f, size.y)};
-    return element->ArrangeIfNeeded(
-        geometry.MakeChild(room, {1, 0, 0, 1, at.x, at.y}, {}, {}));
+    return element->ArrangeIfNeeded(geometry.MakeChild(room, {1, 0, 0, 1, at.x, at.y}, {}, {}));
 }
 
 void SetShown(const SharedPtr<ui::Element>& element, bool shows) noexcept {
@@ -69,9 +68,8 @@ void SetShown(const SharedPtr<ui::Element>& element, bool shows) noexcept {
 AssistantPanel::AssistantPanel(const PanelContext& context, const Args& args) noexcept
     : Element(context.allocator), allocator_(context.allocator), context_(context), args_(args),
       parts_(context.allocator, context.shaper, args.platform), agent_(context.allocator),
-      view_{parts_, *this, {}},
-      attachments_(context.allocator, args.tools.Ids(), context.levels, context.assets,
-                   context.types),
+      view_{parts_, *this, {}}, attachments_(context.allocator, args.tools.Ids(), context.levels,
+                                             context.assets, context.types),
       navigator_(context, args.tools.Ids(), *this), requests_(context.allocator),
       shownChat_(context.allocator), selection_(context.allocator) {
 }
@@ -89,8 +87,8 @@ SharedPtr<ui::Element> AssistantPanel::MakeTitleBar() noexcept {
     parts_.Name(toggle_, toggleName);
     parts_.ToolTip(toggle_, toggleName);
     title_ = parts_.Make<ui::InlineEditableText>(parts_.Shaper(), parts_.GetPlatform());
-    contextUse_ = parts_.Label({}, AssistantStyle::Small(),
-                               AssistantStyle::Slot(ui::ThemeSlot::Warning));
+    contextUse_ =
+        parts_.Label({}, AssistantStyle::Small(), AssistantStyle::Slot(ui::ThemeSlot::Warning));
     auto row = parts_.Row();
     const ui::StackSlot middle{.alignment = ui::StackAlignment::Center};
     parts_.Add(row, toggle_, middle);
@@ -100,6 +98,11 @@ SharedPtr<ui::Element> AssistantPanel::MakeTitleBar() noexcept {
     parts_.Add(row, title_, fill);
     // 비어 있어도 펼치기 단추만큼 자리를 두어 제목이 가운데에 온다.
     parts_.Add(row, contextUse_, {.minSize = ToggleSize, .alignment = ui::StackAlignment::Center});
+    // 옆 칸과 탭을 오가는 단추들이다. 자리가 주지 않으면 없다.
+    if (context_.barEnd) {
+        parts_.Add(row, context_.barEnd, middle);
+    }
+
     if (!parts_.IsGood()) {
         return {};
     }
@@ -124,10 +127,10 @@ SharedPtr<ui::Element> AssistantPanel::MakeTitleBar() noexcept {
 
 SharedPtr<ui::Element> AssistantPanel::MakeTip() noexcept {
     // F1을 키 모양으로 그린다. 좁으면 글이 줄을 바꾸도록 키를 앞에 둔다.
-    auto key = parts_.Box(ui::StyleBrush::RoundedBox(ui::ThemeSlot::Dropdown, KeyRadius),
-                          KeyPadding,
-                          parts_.Label(Loc("EditorAgent.Start.Key", "F1"), AssistantStyle::Small(),
-                                       ui::ColorRef{ui::ColorSource::Foreground}));
+    auto key =
+        parts_.Box(ui::StyleBrush::RoundedBox(ui::ThemeSlot::Dropdown, KeyRadius), KeyPadding,
+                   parts_.Label(Loc("EditorAgent.Start.Key", "F1"), AssistantStyle::Small(),
+                                ui::ColorRef{ui::ColorSource::Foreground}));
     auto row = parts_.Row(TitleEdge);
     parts_.Add(row, key, {.alignment = ui::StackAlignment::Start});
     parts_.Add(row,
@@ -144,39 +147,39 @@ Result<void> AssistantPanel::Initialize() noexcept {
     sidebar_ = parts_.Make<AssistantSidebar>(parts_, args_.library, args_.agents,
                                              static_cast<AssistantChatActions&>(*this));
     transcript_ = parts_.Make<AssistantTranscript>(view_);
-    heading_ = parts_.Label(
-        Loc("EditorAgent.Start.Heading", "Let's get started"),
-        {.typeface = ui::Typeface::Medium, .size = AssistantStyle::HeadingSize},
-        AssistantStyle::Slot(ui::ThemeSlot::White));
+    heading_ = parts_.Label(Loc("EditorAgent.Start.Heading", "Let's get started"),
+                            {.typeface = ui::Typeface::Medium, .size = AssistantStyle::HeadingSize},
+                            AssistantStyle::Slot(ui::ThemeSlot::White));
     tip_ = MakeTip();
     setup_ = parts_.Make<AssistantSetupCard>(
         parts_, static_cast<AssistantActions&>(*this),
-        AssistantSetupCard::Buttons{.allow = Delegate<void()>::CreateLambda([this]() noexcept {
-                                        args_.service.AllowProgram();
-                                        if (AgentChat* const chat = Chat(); chat != nullptr) {
-                                            chat->ClearProblem();
-                                            WarmUp();
-                                            Submit();
-                                        }
-                                    }),
-                                    .check = Delegate<void()>::CreateLambda([this]() noexcept {
-                                        if (AgentChat* const chat = Chat(); chat != nullptr) {
-                                            chat->ClearProblem();
-                                            WarmUp();
-                                        }
-                                    }),
-                                    .adopt = Delegate<void()>::CreateLambda([this]() noexcept {
-                                        if (AgentChatSession* const session =
-                                                args_.library.Current();
-                                            session != nullptr) {
-                                            args_.library.Adopt(*session);
-                                            dirty_ = true;
-                                        }
-                                    })});
-    waiting_ = parts_.Make<AssistantWaitingList>(parts_,
-                                                 static_cast<AssistantComposerActions&>(*this));
-    composer_ = parts_.Make<AssistantComposer>(parts_,
-                                               static_cast<AssistantComposerActions&>(*this));
+        AssistantSetupCard::Buttons{
+            .allow = Delegate<void()>::CreateLambda([this]() noexcept {
+                args_.service.AllowProgram();
+                if (AgentChat* const chat = Chat(); chat != nullptr) {
+                    chat->ClearProblem();
+                    WarmUp();
+                    if (sendsWhenReady_) {
+                        Submit();
+                    }
+                }
+            }),
+            .check = Delegate<void()>::CreateLambda([this]() noexcept {
+                if (AgentChat* const chat = Chat(); chat != nullptr) {
+                    chat->ClearProblem();
+                    WarmUp();
+                }
+            }),
+            .adopt = Delegate<void()>::CreateLambda([this]() noexcept {
+                if (AgentChatSession* const session = args_.library.Current(); session != nullptr) {
+                    args_.library.Adopt(*session);
+                    dirty_ = true;
+                }
+            })});
+    waiting_ =
+        parts_.Make<AssistantWaitingList>(parts_, static_cast<AssistantComposerActions&>(*this));
+    composer_ =
+        parts_.Make<AssistantComposer>(parts_, static_cast<AssistantComposerActions&>(*this));
     asks_ = parts_.Column(AsksGap);
     foot_ = parts_.Column(FootGap);
     if (!parts_.IsGood()) {
@@ -199,8 +202,7 @@ Result<void> AssistantPanel::Initialize() noexcept {
     SetShown(asks_, false);
     SetClipToBounds(true);
     // 뒤의 것이 위에 그려진다. 좁을 때 옆줄이 대화를 덮는다.
-    const SharedPtr<ui::Element> layers[] = {transcript_, heading_,
-                                             tip_,        foot_,
+    const SharedPtr<ui::Element> layers[] = {transcript_,           heading_,  tip_,    foot_,
                                              composer_->Mentions(), titleBar_, sidebar_};
     for (const SharedPtr<ui::Element>& layer : layers) {
         parts_.Check(TryAddChild(layer));
@@ -266,6 +268,7 @@ void AssistantPanel::ShowChat(const AgentChatSession* session) noexcept {
 
     const bool another = !opened_ || id != shownChat_.View();
     opened_ = true;
+    sendsWhenReady_ = sendsWhenReady_ && !another;
     parts_.Check(shownChat_.TryAssign(id));
     parts_.Check(agent_.TryAssign(agent));
     view_.agent = agent_.View();
@@ -415,18 +418,18 @@ void AssistantPanel::Refresh() noexcept {
     }
 
     const AgentChatProblem problem = chat != nullptr ? chat->Problem() : AgentChatProblem::None;
-    parts_.Check(setup_->Refresh(
-        {.problem = problem,
-         .access = access,
-         .agent = agent_.View(),
-         .chosen = args_.library.Agent(),
-         .detail = problem == AgentChatProblem::NotInstalled
-                       ? AgentChatSelection::InstallHelp(agent_.View())
-                   : problem == AgentChatProblem::NotAllowed ? chat->ProgramShown()
-                                                             : StringView()}));
+    parts_.Check(
+        setup_->Refresh({.problem = problem,
+                         .access = access,
+                         .agent = agent_.View(),
+                         .chosen = args_.library.Agent(),
+                         .detail = problem == AgentChatProblem::NotInstalled
+                                       ? AgentChatSelection::InstallHelp(agent_.View())
+                                   : problem == AgentChatProblem::NotAllowed ? chat->ProgramShown()
+                                                                             : StringView()}));
     ShowRequests(chat);
-    parts_.Check(waiting_->Refresh(
-        chat, chat != nullptr && !chat->IsWorking() && !session->mayContinue));
+    parts_.Check(
+        waiting_->Refresh(chat, chat != nullptr && !chat->IsWorking() && !session->mayContinue));
     parts_.Check(composer_->Refresh({.chat = chat,
                                      .selection = selection_.View(),
                                      .sendKey = args_.preferences.SendKey(),
@@ -467,8 +470,8 @@ Result<void> AssistantPanel::Arrange(const ui::Geometry& geometry) noexcept {
     const float top = AssistantStyle::TitleHeight;
     const float width = math::Max(0.0f, size.x - left);
     const float height = math::Max(0.0f, size.y - top);
-    const float column = math::Max(
-        0.0f, math::Min(width, AssistantStyle::MaxColumnWidth) - AssistantStyle::ChatMargin * 2);
+    const float column = math::Max(0.0f, math::Min(width, AssistantStyle::MaxColumnWidth) -
+                                             AssistantStyle::ChatMargin * 2);
     const float columnLeft = left + (width - column) * 0.5f;
 
     Result<void> placed = Place(sidebar_, geometry, {0, 0}, {sideWidth, size.y});

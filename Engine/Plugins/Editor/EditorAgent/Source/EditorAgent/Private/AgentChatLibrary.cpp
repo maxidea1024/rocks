@@ -90,8 +90,9 @@ void AgentChatLibrary::Sort() noexcept {
             return first.pinned;
         }
 
-        return first.used == second.used ? StringView::CompareBytes(first.id.View(), second.id.View()) < 0
-                                         : second.used < first.used;
+        return first.used == second.used
+                   ? StringView::CompareBytes(first.id.View(), second.id.View()) < 0
+                   : second.used < first.used;
     });
 }
 
@@ -217,6 +218,19 @@ void AgentChatLibrary::Select(AgentChatSession& chat) noexcept {
     ++revision_;
 }
 
+void AgentChatLibrary::SetWatched(bool watched) noexcept {
+    if (watched == isWatched_) {
+        return;
+    }
+
+    isWatched_ = watched;
+    AgentChat* const talk = current_ != nullptr ? current_->Chat() : nullptr;
+    if (watched && talk != nullptr && talk->IsUnseen()) {
+        talk->MarkSeen();
+        ++revision_;
+    }
+}
+
 bool AgentChatLibrary::Delete(AgentChatSession& chat) noexcept {
     if (!chat.Erase()) {
         return false;
@@ -306,10 +320,9 @@ bool AgentChatLibrary::Send(StringView text, Array<AgentChatAttachment>&& attach
         return false;
     }
 
-    const bool waits =
-        chat.IsWorking() || WorkingCount() >= MaxWorking || !MakeRoom(*current_);
-    const bool sent = waits ? chat.Enqueue(text, Move(attachments))
-                            : chat.Send(text, Move(attachments));
+    const bool waits = chat.IsWorking() || WorkingCount() >= MaxWorking || !MakeRoom(*current_);
+    const bool sent =
+        waits ? chat.Enqueue(text, Move(attachments)) : chat.Send(text, Move(attachments));
     current_->mayContinue = current_->mayContinue || sent;
     if (sent) {
         Sort();
@@ -360,12 +373,12 @@ void AgentChatLibrary::UpdateChat(AgentChatSession& chat, uint64 now) noexcept {
         chat.idleSince = 0;
     } else if (chat.idleSince == 0) {
         chat.idleSince = now;
-        const bool finished = !talk.Turns().IsEmpty() &&
-                              talk.Turns()[talk.Turns().Size() - 1].state ==
-                                  AgentChatTurnState::Completed;
+        const bool finished =
+            !talk.Turns().IsEmpty() &&
+            talk.Turns()[talk.Turns().Size() - 1].state == AgentChatTurnState::Completed;
         // 멈추거나 실패한 뒤에는 사용자가 다시 보낼 때까지 기다린다.
         chat.mayContinue = chat.mayContinue && (finished || talk.Turns().IsEmpty());
-        if (&chat == current_) {
+        if (&chat == current_ && isWatched_) {
             talk.MarkSeen();
         }
 

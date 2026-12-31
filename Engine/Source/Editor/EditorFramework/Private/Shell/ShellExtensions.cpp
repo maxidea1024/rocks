@@ -101,6 +101,10 @@ Result<void> ShellExtensions::TogglePanel(StringView id) noexcept {
     return panels_->IsShownInUsedWindow(id) ? panels_->Close(id) : panels_->Open(id);
 }
 
+bool ShellExtensions::IsPanelShown(StringView id) const noexcept {
+    return panels_ != nullptr && panels_->IsShown(id);
+}
+
 Result<void> ShellExtensions::SetPanelTitle(StringView id, Text&& title) noexcept {
     if (panels_ == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);

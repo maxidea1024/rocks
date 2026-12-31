@@ -4,6 +4,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "AssistantPanelId.h"
+#include "AssistantStatus.h"
 #include "AssistantStyle.h"
 #include "EditorAgentLog.h"
 #include "EditorAgentService.h"
@@ -18,6 +19,7 @@
 #include <EditorAgent/AgentChatUserSettings.h>
 #include <EditorFramework/Menus/MenuOwnerToken.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
+#include <EditorFramework/Shell/ElementHelpExtension.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorFramework/Shell/ShellMenuNames.h>
 #include <EditorShellApi/EditorShell.h>
@@ -32,7 +34,9 @@ namespace {
 constexpr StringView AgentModuleName = "EditorAgent";
 constexpr StringView AgentWindowSection = "EditorAgent";
 constexpr Vec2 AgentPanelWindowSize{480, 720};
-// 기본 배치에서 오른쪽 기둥이 차지할 몫이다.
+// 창 옆 칸의 폭이다. 이보다 좁으면 입력 칸의 단추가 한 줄에 들어가지 않는다.
+constexpr PanelSidePlace AgentPanelSide{.width = 480, .minWidth = 320};
+// 사용자가 탭으로 옮겼을 때 오른쪽 기둥이 차지할 몫이다.
 constexpr float AgentPanelShare = 0.3f;
 
 // AI 에이전트 연결 모듈이다(Docs/Design/EditorAgent). 셸의 프레임마다 할 일로 등록한다. 셸이 첫
@@ -61,7 +65,7 @@ public:
         service_ = Move(service.Value());
         auto frames = shell->Extensions().RegisterFrameExtension(
             {.owner = AgentModuleName,
-             .update = Delegate<void()>::CreateRaw(service_.Get(), &EditorAgentService::Update),
+             .update = Delegate<void()>::CreateRaw(this, &EditorAgentModule::Update),
              .needsFrames =
                  Delegate<bool()>::CreateRaw(service_.Get(), &EditorAgentService::NeedsFrames),
              .detach = Delegate<void()>::CreateRaw(service_.Get(), &EditorAgentService::Detach),
@@ -79,6 +83,14 @@ public:
             shown = RegisterMenu(context);
         }
 
+        if (shown) {
+            shown = RegisterStatus(context);
+        }
+
+        if (shown) {
+            shown = RegisterHelp(context);
+        }
+
         if (!shown) {
             Log::Error(LogEditorAgent, "The Assistant window could not be registered ({Error})",
                        ErrorCodeName(shown.Error()));
@@ -89,6 +101,8 @@ public:
     }
 
     void Shutdown() noexcept override {
+        help_.Reset();
+        status_.Reset();
         menus_.Reset();
         panel_.Reset();
         frames_.Reset();
@@ -103,7 +117,8 @@ private:
                        .owner = AgentModuleName,
                        .makeContent = PanelContentFactory::CreateRaw(
                            service_.Get(), &EditorAgentService::MakePanel),
-                       .windowSize = AgentPanelWindowSize},
+                       .windowSize = AgentPanelWindowSize,
+                       .side = AgentPanelSide},
              .placement = {.side = ui::DockSide::Right, .share = AgentPanelShare, .edge = true},
              .lease = context.Lease(),
              .openOnRegister = false});
@@ -134,21 +149,79 @@ private:
             {.kind = MenuEntryKind::Action,
              .name = AssistantPanelId,
              .label = AssistantPanelName,
-             .action = {.execute = Delegate<void()>::CreateRaw(this, &EditorAgentModule::OpenPanel),
+             .action = {.execute =
+                            Delegate<void()>::CreateLambda([this]() noexcept { OpenPanel(); }),
+                        .icon = assistant_icons::Assistant,
                         .toolTip = Loc("EditorAgent.Menu.OpenToolTip",
                                        "Ask an AI agent that sees and edits the open level")}});
     }
 
-    void OpenPanel() noexcept {
+    Result<void> RegisterStatus(ModuleStartContext& context) noexcept {
+        auto status = UniquePtr<AssistantStatus>::TryMake(
+            allocator_, allocator_,
+            AssistantStatus::Args{
+                .library = service_->Library(),
+                .menus = shell_->Menus(),
+                .notifications = shell_->Notifications(),
+                .toggle = Delegate<void()>::CreateRaw(this, &EditorAgentModule::TogglePanel),
+                .open = Delegate<void()>::CreateLambda([this]() noexcept { OpenPanel(); }),
+                .isShown = Delegate<bool()>::CreateRaw(service_.Get(),
+                                                       &EditorAgentService::IsPanelShown)});
+        if (!status) {
+            return Result<void>::Failure(status.Error());
+        }
+
+        status_ = Move(status.Value());
+        return status_->Initialize(context.Lease());
+    }
+
+    Result<void> RegisterHelp(ModuleStartContext& context) noexcept {
+        auto help = shell_->Extensions().RegisterElementHelp(
+            {.owner = AgentModuleName,
+             .explain = Delegate<void(const ElementHelpSubject&)>::CreateRaw(
+                 this, &EditorAgentModule::Explain),
+             .lease = context.Lease()});
+        if (!help) {
+            return Result<void>::Failure(help.Error());
+        }
+
+        help_ = Move(help.Value());
+        return Result<void>::Success();
+    }
+
+    void Update() noexcept {
+        service_->Update();
+        status_->Update();
+    }
+
+    void Explain(const ElementHelpSubject& subject) noexcept {
+        if (OpenPanel()) {
+            service_->AskAbout(subject);
+        }
+    }
+
+    void TogglePanel() noexcept {
+        if (auto toggled = shell_->Extensions().TogglePanel(AssistantPanelId); !toggled) {
+            Log::Warning(LogEditorAgent, "The Assistant window could not be opened ({Error})",
+                         ErrorCodeName(toggled.Error()));
+        }
+    }
+
+    bool OpenPanel() noexcept {
         if (auto opened = shell_->Extensions().OpenPanel(AssistantPanelId); !opened) {
             Log::Warning(LogEditorAgent, "The Assistant window could not be opened ({Error})",
                          ErrorCodeName(opened.Error()));
+            return false;
         }
+
+        return true;
     }
 
     SystemAllocator allocator_;
     EditorShell* shell_ = nullptr;
     UniquePtr<EditorAgentService> service_;
+    UniquePtr<AssistantStatus> status_;
+    ShellExtensionToken help_;
     ShellExtensionToken frames_;
     ShellExtensionToken panel_;
     MenuOwnerToken menus_;

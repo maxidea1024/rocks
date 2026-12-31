@@ -26,6 +26,7 @@ class Element;
 namespace rocks::editor {
 
 class AssistantPanel;
+struct ElementHelpSubject;
 struct PanelContext;
 class ShellExtensions;
 
@@ -49,6 +50,15 @@ public:
     bool NeedsFrames() const noexcept;
     // Assistant 창의 내용을 만든다. 닫았다 다시 열어도 대화가 이어진다.
     Result<SharedPtr<ui::Element>> MakePanel(const PanelContext& context) noexcept;
+
+    // Assistant 창이 어느 창에 보이는지다. 다른 탭 뒤에 있으면 거짓이다.
+    bool IsPanelShown() const noexcept;
+    // 사용자가 무엇인지 물은 화면 요소를 대화로 묻는다. 창을 연 뒤에 부른다.
+    void AskAbout(const ElementHelpSubject& subject) noexcept;
+
+    AgentChatLibrary& Library() noexcept {
+        return library_;
+    }
 
     // 셸에서 떨어진다. 에이전트 프로그램과 연결을 끝내고 에디터 세션에서 손을 뗀다. 다시 붙으면
     // Update가 이어진다.

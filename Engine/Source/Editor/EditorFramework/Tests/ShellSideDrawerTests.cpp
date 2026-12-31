@@ -477,10 +477,12 @@ TEST(ShellSideDrawer_ToggleCommandWorksInTheWindowThatGotTheKey) {
     CHECK(scene.side->Toggle(stranger).Error() == ErrorCode::NotFound);
 
     // 확장의 단추도 같다.
+    CHECK(scene.extensions.IsPanelShown(NotesId));
     REQUIRE(scene.extensions.TogglePanel(NotesId));
-    CHECK(!scene.panels->IsOpen(NotesId));
+    CHECK(!scene.panels->IsOpen(NotesId) && !scene.extensions.IsPanelShown(NotesId));
     REQUIRE(scene.extensions.TogglePanel(NotesId));
     CHECK(scene.panels->IsOpen(NotesId));
+    CHECK(!scene.extensions.IsPanelShown("Missing"));
 }
 
 TEST(ShellExtensions_ElementHelpDescribesWhatIsUnderTheCursor) {

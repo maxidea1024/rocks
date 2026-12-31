@@ -612,6 +612,11 @@ bool PanelRegistry::IsOpen(StringView id) const noexcept {
             (windowHost_ != nullptr && windowHost_->IsOpenInWindow(id)));
 }
 
+bool PanelRegistry::IsShown(StringView id) const noexcept {
+    return Find(id) != nullptr &&
+           (area_.IsActive(id) || (sideHost_ != nullptr && sideHost_->IsOpenInSide(id)));
+}
+
 bool PanelRegistry::IsShownInUsedWindow(StringView id) const noexcept {
     if (Find(id) == nullptr) {
         return false;

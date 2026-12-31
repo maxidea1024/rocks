@@ -30,7 +30,8 @@ namespace rocks::editor {
 class AgentChatLibrary final : public AgentChatConnections {
 public:
     static constexpr usize MaxWorking = 3;
-    // 켜 두는 프로그램의 수다. 도구 연결의 자리(AgentServer::MaxConnections)에서 밖의 몫을 뺀 것이다.
+    // 켜 두는 프로그램의 수다. 도구 연결의 자리(AgentServer::MaxConnections)에서 밖의 몫을 뺀
+    // 것이다.
     static constexpr usize MaxRunning = 6;
     static constexpr uint64 IdleProgramMilliseconds = 10 * 60 * 1000;
 
@@ -51,6 +52,9 @@ public:
     StringView Agent() const noexcept {
         return agent_.name.View();
     }
+
+    // 사용자가 Current를 보고 있는지다. 보고 있지 않으면 새 답이 AgentChat::IsUnseen으로 남는다.
+    void SetWatched(bool watched) noexcept;
 
     // 최근에 쓴 것부터다. 고정한 것이 앞에 온다. 다른 에이전트의 것도 들어 있다.
     Span<const UniquePtr<AgentChatSession>> Chats() const noexcept {
@@ -129,6 +133,7 @@ private:
     String search_;
     AgentChatSession* current_ = nullptr;
     uint64 revision_ = 1;
+    bool isWatched_ = false;
 };
 
 } // namespace rocks::editor

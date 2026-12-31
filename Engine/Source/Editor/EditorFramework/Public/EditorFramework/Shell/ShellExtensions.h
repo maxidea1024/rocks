@@ -151,6 +151,8 @@ public:
     // 있으면 닫고, 닫혔거나 다른 탭 뒤거나 다른 창에 있으면 앞으로 낸다. 오류는
     // OpenPanel·ClosePanel과 같다.
     Result<void> TogglePanel(StringView id) noexcept;
+    // 패널의 내용이 어느 창에 보이는지다. 닫혔거나 다른 탭 뒤에 있거나 셸에 붙기 전이면 거짓이다.
+    bool IsPanelShown(StringView id) const noexcept;
 
     // 열린 탭의 이름을 바꾼다(51장 51.7절 — 편집 모드 이름). Window 메뉴의 이름은 그대로다. 닫혔다
     // 다시 열려도 남는다. 빈 title이면 등록한 이름으로 돌아간다. 오류: 셸에 붙기 전 NotReady, 그

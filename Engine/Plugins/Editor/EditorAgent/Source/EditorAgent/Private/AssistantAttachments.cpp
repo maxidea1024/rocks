@@ -12,6 +12,7 @@
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/WorldEditing/ActorListing.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorFramework/Shell/ElementHelpExtension.h>
 #include <Object/TypeLease.h>
 #include <Object/TypeRegistry.h>
 #include <World/Actor.generated.h>
@@ -27,6 +28,24 @@ bool Finish(AgentChatAttachment&& made, const StringBuilderBase& name,
             const StringBuilderBase& detail, Array<AgentChatAttachment>& out) noexcept {
     return name.Status() && detail.Status() && made.name.TryAssign(name.View()) &&
            made.detail.TryAssign(detail.View()) && out.TryPushBack(Move(made));
+}
+
+// 화면의 글이다. 여러 줄이면 한 줄로 잇는다.
+void AppendLine(StringView text, StringBuilderBase& out) noexcept {
+    bool spaced = false;
+    for (usize start = 0, index = 0; index <= text.ByteCount(); ++index) {
+        const bool ends = index == text.ByteCount();
+        if (!ends && static_cast<uint8>(text.Data()[index]) >= 0x20) {
+            continue;
+        }
+
+        if (index > start) {
+            out.Append(spaced ? " " : "").Append(text.SliceBytes(start, index - start));
+            spaced = true;
+        }
+
+        start = index + 1;
+    }
 }
 
 bool Fits(StringView name, StringView text, bool starts) noexcept {
@@ -129,8 +148,7 @@ bool AssistantAttachments::AddAsset(StringView path, Array<AgentChatAttachment>&
     StringBuilder<256> detail(allocator_);
     name.Append(AgentPathName(path));
     const auto type = types_->Acquire(entry.Value()->type);
-    detail.AppendFormat("asset {} {}", path,
-                        type ? AgentTypeName(type.Value()) : StringView("?"));
+    detail.AppendFormat("asset {} {}", path, type ? AgentTypeName(type.Value()) : StringView("?"));
     return Finish(Move(made), name, detail, out);
 }
 
@@ -142,6 +160,45 @@ bool AssistantAttachments::AddFile(StringView path, Array<AgentChatAttachment>& 
     name.Append(AgentPathName(path));
     detail.Append("file ").Append(path);
     return !path.IsEmpty() && Finish(Move(made), name, detail, out);
+}
+
+bool AssistantAttachments::AddElement(const ElementHelpSubject& subject,
+                                      Array<AgentChatAttachment>& out) noexcept {
+    if (subject.name.IsEmpty() && subject.toolTip.IsEmpty()) {
+        return false;
+    }
+
+    AgentChatAttachment made(allocator_);
+    made.kind = AgentChatAttachmentKind::Element;
+    StringBuilder<128> name(allocator_);
+    StringBuilder<512> detail(allocator_);
+    AppendLine(subject.name.IsEmpty() ? subject.toolTip : subject.name, name);
+    detail.Append("editor UI element");
+    if (!subject.name.IsEmpty()) {
+        detail.Append(" \"");
+        AppendLine(subject.name, detail);
+        detail.Append("\"");
+    }
+
+    if (!subject.toolTip.IsEmpty()) {
+        detail.Append(", tooltip \"");
+        AppendLine(subject.toolTip, detail);
+        detail.Append("\"");
+    }
+
+    for (const StringView owner : subject.owners) {
+        detail.Append(", in \"");
+        AppendLine(owner, detail);
+        detail.Append("\"");
+    }
+
+    if (!subject.window.IsEmpty()) {
+        detail.Append(", window \"");
+        AppendLine(subject.window, detail);
+        detail.Append("\"");
+    }
+
+    return Finish(Move(made), name, detail, out);
 }
 
 bool AssistantAttachments::AddLog(RingLogSink& log, Array<AgentChatAttachment>& out) noexcept {

@@ -89,9 +89,8 @@ struct AssistantStyle {
     }
 
     static ui::FontStyle Caption() noexcept {
-        return {.typeface = ui::Typeface::Medium,
-                .size = CaptionSize,
-                .letterSpacing = CaptionSpacing};
+        return {
+            .typeface = ui::Typeface::Medium, .size = CaptionSize, .letterSpacing = CaptionSpacing};
     }
 
     static ui::ColorRef Dim() noexcept {
@@ -109,6 +108,9 @@ inline constexpr ui::VectorImageKey Agent = ui::VectorImageKey::FromPath("Assist
 inline constexpr ui::VectorImageKey Asset = ui::VectorImageKey::FromPath("Assistant/Asset");
 inline constexpr ui::VectorImageKey Assistant = ui::VectorImageKey::FromPath("Assistant/Assistant");
 inline constexpr ui::VectorImageKey Attach = ui::VectorImageKey::FromPath("Assistant/Attach");
+inline constexpr ui::VectorImageKey Badge = ui::VectorImageKey::FromPath("Assistant/Badge");
+inline constexpr ui::VectorImageKey BadgeWorking =
+    ui::VectorImageKey::FromPath("Assistant/BadgeWorking");
 inline constexpr ui::VectorImageKey Changes = ui::VectorImageKey::FromPath("Assistant/Changes");
 inline constexpr ui::VectorImageKey Clock = ui::VectorImageKey::FromPath("Assistant/Clock");
 inline constexpr ui::VectorImageKey Detach = ui::VectorImageKey::FromPath("Assistant/Detach");

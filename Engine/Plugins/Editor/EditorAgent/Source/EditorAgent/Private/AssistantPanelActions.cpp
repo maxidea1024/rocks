@@ -1,5 +1,6 @@
 #include "AgentChatMarkdown.h"
 #include "AssistantComposer.h"
+#include "AssistantInput.h"
 #include "AssistantMentionList.h"
 #include "AssistantPanel.h"
 #include "AssistantRequestCard.h"
@@ -18,6 +19,7 @@
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorFramework/Import/ImportFileDialog.h>
+#include <EditorFramework/Shell/ElementHelpExtension.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorFramework/Shell/ShellPanelIds.h>
 #include <Localization/Loc.h>
@@ -44,6 +46,22 @@ Result<void> CloneAll(Span<const AgentChatAttachment> from, Allocator& allocator
     }
 
     return Result<void>::Success();
+}
+
+// 화면 요소를 묻기만 한 대화다. 한 말이 없는 대화도 그렇다.
+bool AsksOnlyAboutElements(const AgentChat& chat) noexcept {
+    for (const AgentChatEntry& entry : chat.Entries()) {
+        bool asks = entry.kind != AgentChatEntryKind::User;
+        for (const AgentChatAttachment& attachment : entry.attachments) {
+            asks = asks || attachment.kind == AgentChatAttachmentKind::Element;
+        }
+
+        if (!asks) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 } // namespace
@@ -81,8 +99,11 @@ void AssistantPanel::Focus() noexcept {
     composer_->Focus();
 }
 
-void AssistantPanel::Ask(Text&& title, Text&& message,
-                         Delegate<void()>&& confirmed) noexcept {
+SharedPtr<ui::Element> AssistantPanel::FocusDelegate() const noexcept {
+    return composer_ ? composer_->Input().FocusDelegate() : SharedPtr<ui::Element>();
+}
+
+void AssistantPanel::Ask(Text&& title, Text&& message, Delegate<void()>&& confirmed) noexcept {
     // 앞 물음이 열려 있으면 모달이라 여기에 오지 못한다.
     question_ = parts_.Make<ui::MessageDialog>(parts_.Shaper(), parts_.GetPlatform());
     auto run = SharedPtr<Delegate<void()>>::TryMake(allocator_, Move(confirmed));
@@ -404,9 +425,10 @@ void AssistantPanel::Submit() noexcept {
     dirty_ = true;
     // 보내지 못하면 쓰던 것이 그대로 남아야 하므로 복사해서 보낸다.
     Array<AgentChatAttachment> all(allocator_);
-    if (!CloneAll(selection_.View(), allocator_, all) ||
-        !CloneAll(draft.attachments.View(), allocator_, all) ||
-        !args_.library.Send(draft.text.View(), Move(all))) {
+    sendsWhenReady_ = !CloneAll(selection_.View(), allocator_, all) ||
+                      !CloneAll(draft.attachments.View(), allocator_, all) ||
+                      !args_.library.Send(draft.text.View(), Move(all));
+    if (sendsWhenReady_) {
         return;
     }
 
@@ -473,6 +495,46 @@ void AssistantPanel::AttachActors(Span<const ObjectHandle> actors) noexcept {
     }
 }
 
+void AssistantPanel::AskAbout(const ElementHelpSubject& subject) noexcept {
+    Array<AgentChatAttachment> about(allocator_);
+    String question(allocator_);
+    if (!attachments_.AddElement(subject, about) ||
+        !ResolveDisplayText(Text::Format(Loc("EditorAgent.Help.Ask", "What is \"{Name}\"?"),
+                                         {{"Name", Text::FromValue(about[0].name.View())}}),
+                            question)) {
+        return;
+    }
+
+    if (const AgentChat* const chat = Chat();
+        chat == nullptr || !AsksOnlyAboutElements(*chat) ||
+        args_.library.Current()->Access() != AgentChatAccess::Open) {
+        composer_->ForgetChat();
+        args_.library.New();
+    }
+
+    AgentChat* const chat = Chat();
+    if (chat == nullptr) {
+        return;
+    }
+
+    dirty_ = true;
+    Array<AgentChatAttachment> sent(allocator_);
+    if (CloneAll(about.View(), allocator_, sent) &&
+        args_.library.Send(question.View(), Move(sent))) {
+        transcript_->Follow();
+        return;
+    }
+
+    // 준비가 끝나면 이어서 보낼 수 있게 남긴다. 사용자가 쓰던 글이 있으면 그것이 먼저다.
+    AgentChatWaiting& draft = chat->Draft();
+    if (draft.text.IsEmpty() && draft.attachments.IsEmpty() &&
+        draft.text.TryAssign(question.View())) {
+        draft.attachments = Move(about);
+        composer_->ReadDraft();
+        sendsWhenReady_ = true;
+    }
+}
+
 void AssistantPanel::AttachLog() noexcept {
     if (Array<AgentChatAttachment>* const attached = Attached();
         attached != nullptr && args_.log != nullptr) {
@@ -511,9 +573,8 @@ Result<void> AssistantPanel::FillAttachMenu(ui::MenuBuilder& menu) noexcept {
                         "sending")});
     menu.AddEntry(Loc("EditorAgent.Attach.Log", "Output Log Errors"),
                   {.execute = Delegate<void()>::CreateRaw(this, &AssistantPanel::AttachLog),
-                   .canExecute = Delegate<bool()>::CreateLambda([this]() noexcept {
-                       return Attached() != nullptr && args_.log != nullptr;
-                   }),
+                   .canExecute = Delegate<bool()>::CreateLambda(
+                       [this]() noexcept { return Attached() != nullptr && args_.log != nullptr; }),
                    .icon = assistant_icons::Failed,
                    .toolTip = Loc("EditorAgent.Attach.LogTip",
                                   "Attach the newest warnings and errors of the Output Log")});
