@@ -47,7 +47,8 @@ struct MeshSimplifyInput {
     // 정점마다의 표시다. 비어 있으면 모두 0이다. 위치가 같은 정점은 하나만 잠가도 함께 잠긴다.
     Span<const uint8> vertexFlags;
     // 삼각형 목록이다. 앞에서부터 줄인 결과를 쓴다. 정점은 지우지 않으므로 쓰이지 않는 정점이
-    // 남는다(BuildVertexFetchOrder로 당긴다).
+    // 남는다(BuildVertexFetchOrder로 당긴다). 떨어진 조각의 차례는 그대로다. 크기가 비슷한 조각은
+    // 목록의 앞뒤를 가리지 않고 고르게 없앤다.
     Span<uint32> indices;
     // 이 수까지 줄인다. 위상이나 maxError 때문에 더 많이 남을 수 있다.
     uint32 targetTriangles = 0;
