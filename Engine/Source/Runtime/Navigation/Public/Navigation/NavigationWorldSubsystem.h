@@ -128,6 +128,17 @@ public:
 
     void OnTick(World& world, const TickContext& context) noexcept override;
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집 World는 Tick하지 않으므로 편집 프레임마다 편집을
+    // 따라간다(Docs/Design/Navigation 15.5절).
+    bool TickInEditor() const noexcept override {
+        return true;
+    }
+
+    // 지금 할 수 있는 일이 남았는지다. 자동 갱신을 껐으면 바뀐 것이 남아도 거짓이다.
+    bool WantsEditorFrame() const noexcept override;
+#endif
+
     // 지금 World 형상으로 모든 agent의 navmesh를 다시 짓는다(편집기·시험). 경계 volume이 없으면
     // navmesh가 없다(Info). 오류: Initialize 전·Deinitialize 뒤(NotReady), 수집 할당
     // 실패(OutOfMemory — navmesh는 그대로).
@@ -437,8 +448,13 @@ public:
     void UnregisterSettingsOverride(ObjectHandle source) noexcept;
 
 #if ROCKS_WITH_EDITOR_DATA
-    // 편집 World의 navmesh 상태와 저장본에 들지 않은 Actor다(15.3·15.4절 — NavigationSystem 접점).
-    // 편집 World가 아니면 빈 값이고 아무것도 하지 않는다.
+    // 편집 World의 navmesh를 짓는 접점이다(15.3–15.5절 — NavigationSystem의 설명을 본다). 편집
+    // World가 아니면 빈 값이거나 Unsupported이고 아무것도 하지 않는다.
+    Result<void> RequestBuild() noexcept override;
+    void CancelBuild() noexcept override;
+    void SetAutoUpdate(bool enabled) noexcept override;
+    void SetBuildPaused(bool paused) noexcept override;
+    bool FinishBuild(uint32 milliseconds) noexcept override;
     NavigationBuildStatus BuildStatus() const noexcept override;
     void RefreshStoredActors(ObjectHandle level, Span<const ObjectHandle> actors) noexcept override;
 #endif
@@ -625,10 +641,40 @@ private:
     void RequestAllTiles() noexcept;
     // 전체 짓기를 마쳤다. complete면 켜진 agent를 모두 지었다.
     void FinishEditorBuild(Span<const ObjectHandle> components, bool complete) noexcept;
+    // TickNavMeshes의 편집 World 몫이다(15.5절).
+    void TickEditorNavMeshes(const TickContext& context) noexcept;
+    // 모인 바뀜을 좌표로 바꾸고 tile을 내고 거둔다. 전체 짓기도 이 길로 나눠 한다.
+    void UpdateEditorNavMeshes(double seconds) noexcept;
+    void UpdateEditorTiles() noexcept;
+    // 전체 짓기를 시작한다. 형상을 기다려야 하거나 실패하면 거짓이고 다음에 다시 한다.
+    bool StartFullBuild() noexcept;
+    // 모든 좌표를 대기에 넣는다. 원점이나 tile 자리가 바뀌는 agent는 옆에 짓게 한다. ready는 형상이
+    // 다 왔는지다. 거짓이면 아무것도 하지 않았다.
+    Result<void> QueueFullBuild(bool& ready) noexcept;
+    // 도는 전체 짓기가 모든 좌표를 지었으면 옆의 navmesh로 바꾸고 마친다.
+    void FinishFullBuildIfDone() noexcept;
+    // 옆에 짓는 agent의 navmesh를 지금 것과 맞바꾼다. 대기열과 작업의 코드가 그대로 옆의 것에
+    // 짓는다. 다시 부르면 되돌린다.
+    void SwapSideNavMeshes() noexcept;
+    // 편집이 바꾼 좌표와 다 지은 좌표를 적는다. NoteBuiltTiles는 옆의 navmesh면 참이다.
+    void NoteEditedTile(usize agent, uint64 key) noexcept;
+    bool NoteBuiltTiles(usize agent, Span<const NavTileData> tiles) noexcept;
+    // tile을 새로 내도 되는 좌표가 있을 수 있는지다.
+    bool CanSubmitTiles() const noexcept;
+    // 짓지 않은 좌표 수다. 저장본에 들지 않은 Actor의 자리는 세지 않는다.
+    usize UnbuiltTileCount() const noexcept;
+    // components 가운데 형상을 기다리는 것을 적는다. 하나라도 있으면 참이다.
+    bool NoteWaitingComponents(Span<const ObjectHandle> components) noexcept;
     // 바뀌었는데 아직 짓지 않은 것이 있는지다(15.3절의 남은 일).
     bool HasUnbuiltChanges() const noexcept;
     bool IsWaitingForGeometry() const noexcept;
 #endif
+    // 편집 World가 지금은 짓지 않고 두는 좌표인지다(멈춤, 자동 갱신 끔). 다른 World는 거짓이다.
+    bool HoldsTile(usize agent, uint64 key) const noexcept;
+    // 한 Tick에 tile 형상을 모으는 시간의 상한(ns)이다. 편집 World에만 있다.
+    uint64 TileCollectLimit() const noexcept;
+    // 편집기가 FinishBuild로 기다리는 중인지다.
+    bool FinishesBuildNow() const noexcept;
     // navmesh와 따라가던 것을 모두 버린다(navigation을 갖지 않는 World).
     void DropNavigation() noexcept;
     // 색인·대기·짓는 중 job을 버리고 바뀜을 더 따라가지 않는다. 전제: dynamic_.

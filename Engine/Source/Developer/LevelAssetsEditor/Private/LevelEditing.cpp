@@ -2,6 +2,8 @@
 #include <Base/Compiler.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Optional.h>
 #include <LevelAssets/LevelAdopt.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelComponentTable.h>
@@ -11,6 +13,7 @@
 #include <LevelAssetsEditor/LevelNodeTags.h>
 #include <LevelAssetsEditor/LevelRecordTags.h>
 #include <World/Level.generated.h>
+#include <World/Navigation/NavigationBuildStatus.h>
 #include <World/Navigation/NavigationSystem.h>
 #include <World/World.h>
 #include "LevelComponentRows.h"
@@ -99,6 +102,8 @@ struct LevelSaveFields {
     // bulk를 옮긴다 — Docs/Design/Navigation 5.6절).
     BulkDataRef navigation{};
     bool navigationExported = false;
+    // LevelAsset::navigationOutdated에 쓸 값이다. 비면 옛 값을 그대로 둔다(Navigation 15.6절).
+    Optional<bool> navigationOutdated;
     // componentData 행이다(키 순 — 07-ComponentData.ko.md 7.3절, bulk는 이미 staging했거나 이전
     // 저장의 것).
     Span<const LevelComponentData> componentData;
@@ -233,6 +238,12 @@ Result<void> WriteLevelSaveFields(ObjectRegistry& registry, const ObjectAccessCo
         level.navigationCodec = WorldBodyCodec::None;
         level.navigationRawBytes = 0;
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    if (fields.navigationOutdated.HasValue()) {
+        level.navigationOutdated = fields.navigationOutdated.Value();
+    }
+#endif
 
     return Result<void>::Success();
 }
@@ -406,6 +417,9 @@ public:
             navigation_ = level.navigationData;
             navigationCodec_ = level.navigationCodec;
             navigationRawBytes_ = level.navigationRawBytes;
+#if ROCKS_WITH_EDITOR_DATA
+            navigationOutdated_ = level.navigationOutdated;
+#endif
         }
 
         auto written = WriteLevelSaveFields(registry, access, asset, &fields_);
@@ -453,6 +467,9 @@ public:
         level.navigationData = navigation_;
         level.navigationCodec = navigationCodec_;
         level.navigationRawBytes = navigationRawBytes_;
+#if ROCKS_WITH_EDITOR_DATA
+        level.navigationOutdated = navigationOutdated_;
+#endif
         // 실패는 RestoreReferenceArray가 Error 로그로 알린다(패키지를 다시 열어야 한다).
         (void)RestoreReferenceArray(registry, access, asset, level.assetReferences, hard_.View());
 #if ROCKS_WITH_EDITOR_DATA
@@ -485,6 +502,7 @@ private:
     BulkDataRef navigation_{};
     WorldBodyCodec navigationCodec_ = WorldBodyCodec::None;
     uint64 navigationRawBytes_ = 0;
+    bool navigationOutdated_ = false;
     bool streaming_ = false;
     bool written_ = false;
 };
@@ -535,11 +553,47 @@ Result<void> ListNavigationExclusions(Allocator& allocator, EditorPackageSet& se
                                                      streaming.embeddedLevels.View(), out);
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+// 저장하기 전에 남은 tile을 짓는 시간의 상한(ms)이다. 상자 하나를 옮기고 바로 저장하는 흔한 경우를
+// 끝낸다.
+constexpr uint32 SaveNavigationWaitMilliseconds = 1000;
+
+// 저장하는 데이터가 낡았는지 fields에 적는다(Docs/Design/Navigation 15.6절). navigation 데이터를
+// 정한 뒤 부른다. 옛 데이터를 그대로 두고 낡았다고 볼 까닭도 없으면 옛 표시를 둔다.
+void MarkLevelNavigation(const NavigationSystem& navigation, AssetId asset, bool copy,
+                         uint32 pendingTiles, LevelSaveFields& fields) noexcept {
+    const NavigationBuildStatus status = navigation.BuildStatus();
+    if (!fields.navigationExported) {
+        if (status.NeedsFullBuild() || status.pending) {
+            fields.navigationOutdated.Emplace(true);
+        }
+
+        return;
+    }
+
+    // 걷는 영역이 없는 레벨에는 낡을 데이터가 없다.
+    const bool outdated = !fields.navigation.IsEmpty() && (status.IsOutdated() || pendingTiles > 0);
+    fields.navigationOutdated.Emplace(outdated);
+    if (!outdated || copy) {
+        return;
+    }
+
+    Log::Warning(LogLevelEditing,
+                 "Navigation data of level {Level} is saved as outdated ({Reason}, {Count} tiles "
+                 "are not built)",
+                 asset.value,
+                 status.NeedsFullBuild()     ? StringView("the whole navmesh has to be rebuilt")
+                 : status.waitingForGeometry ? StringView("some geometry is still being loaded")
+                                             : StringView("the last edits are not built yet"),
+                 math::Max(status.remainingTiles, pendingTiles));
+}
+#endif
+
 // 저장할 navigation 데이터를 World의 navigation system에서 내보내 bulk로 둔다(Docs/Design/
 // Navigation 5.6절). 저장하는 navmesh에 들지 않는 층의 Actor는 뺀다(8.8절). 내보내지 못하면(이
 // 세션에서 짓지 않음·navigation system 없음·오류) fields를 그대로 두어 저장이 옛 bulk를 옮긴다 —
-// 내비게이션 때문에 레벨 저장을 막지 않는다. 대기 중인 tile이 있으면 저장은 Warning, 사본
-// 저장(copy)은 Info다.
+// 내비게이션 때문에 레벨 저장을 막지 않는다. 저장은 남은 tile을 먼저 짓고 낡음 표시를
+// 적는다(15.6절). 사본 저장(copy)은 자동 저장이라 기다리지 않는다.
 void StageLevelNavigation(Allocator& allocator, EditorPackageSet& set, World& world,
                           ObjectHandle level, AssetId asset, bool copy,
                           const level_detail::LevelStreamingDraft& streaming,
@@ -560,12 +614,24 @@ void StageLevelNavigation(Allocator& allocator, EditorPackageSet& set, World& wo
                      "Actors of level {Level} that are left out of its navigation data by world "
                      "layers could not be listed ({Error}); the stored navigation data is kept",
                      asset.value, ErrorCodeName(listed.Error()));
+#if ROCKS_WITH_EDITOR_DATA
+        MarkLevelNavigation(*navigation, asset, copy, 0, fields);
+#endif
         return;
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    if (!copy) {
+        (void)navigation->FinishBuild(SaveNavigationWaitMilliseconds);
+    }
+#endif
 
     Array<uint8> bytes(allocator);
     Result<uint32> exported = navigation->ExportLevelData(level, excluded.View(), bytes);
     if (!exported) {
+#if ROCKS_WITH_EDITOR_DATA
+        MarkLevelNavigation(*navigation, asset, copy, 0, fields);
+#endif
         if (exported.Error() == ErrorCode::NotReady || exported.Error() == ErrorCode::Unsupported) {
             Log::Info(LogLevelEditing,
                       "Navigation data of level {Level} was not exported ({Error} - the navmesh "
@@ -582,36 +648,28 @@ void StageLevelNavigation(Allocator& allocator, EditorPackageSet& set, World& wo
         return;
     }
 
-    if (exported.Value() > 0) {
-        if (copy) {
-            Log::Info(LogLevelEditing,
-                      "Navigation data of level {Level} is saved with {Count} tiles still pending",
-                      asset.value, exported.Value());
-        } else {
+    BulkDataRef stored{};
+    if (!bytes.IsEmpty()) {
+        auto staged = set.StageBulk(asset, Move(bytes));
+        if (!staged) {
+#if ROCKS_WITH_EDITOR_DATA
+            MarkLevelNavigation(*navigation, asset, copy, 0, fields);
+#endif
             Log::Warning(LogLevelEditing,
-                         "Navigation data of level {Level} is saved with {Count} tiles still "
-                         "pending",
-                         asset.value, exported.Value());
+                         "Navigation data of level {Level} could not be staged ({Error}); the "
+                         "stored navigation data is kept",
+                         asset.value, ErrorCodeName(staged.Error()));
+            return;
         }
+
+        stored = staged.Value();
     }
 
-    if (bytes.IsEmpty()) {
-        fields.navigation = BulkDataRef{};
-        fields.navigationExported = true;
-        return;
-    }
-
-    auto staged = set.StageBulk(asset, Move(bytes));
-    if (!staged) {
-        Log::Warning(LogLevelEditing,
-                     "Navigation data of level {Level} could not be staged ({Error}); the stored "
-                     "navigation data is kept",
-                     asset.value, ErrorCodeName(staged.Error()));
-        return;
-    }
-
-    fields.navigation = staged.Value();
+    fields.navigation = stored;
     fields.navigationExported = true;
+#if ROCKS_WITH_EDITOR_DATA
+    MarkLevelNavigation(*navigation, asset, copy, exported.Value(), fields);
+#endif
 }
 
 // entity의 Actor가 world의 level에 있는지다(없는 Actor·Level 조회 실패는 거짓).
@@ -1179,7 +1237,8 @@ bool OpensWithNavigation(const World& world, bool main,
 LevelNavigationData ReadNavigationToOpen(Allocator& allocator, EditorPackageSet& set,
                                          AssetId asset) noexcept {
     Array<uint8> bytes(allocator);
-    if (auto read = level_detail::ReadStoredLevelNavigation(set, asset, bytes); !read) {
+    const Result<bool> read = level_detail::ReadStoredLevelNavigation(set, asset, bytes);
+    if (!read) {
         Log::Warning(LogLevelEditing,
                      "Stored navigation data of level {Level} could not be read ({Error}); the "
                      "level opens without it",
@@ -1187,7 +1246,13 @@ LevelNavigationData ReadNavigationToOpen(Allocator& allocator, EditorPackageSet&
         return LevelNavigationData{};
     }
 
-    return bytes.IsEmpty() ? LevelNavigationData{} : LevelNavigationData::Own(Move(bytes));
+    if (bytes.IsEmpty()) {
+        return LevelNavigationData{};
+    }
+
+    LevelNavigationData data = LevelNavigationData::Own(Move(bytes));
+    data.SetOutdated(read.Value());
+    return data;
 }
 
 // 저장할 때 층 때문에 뺀 Actor는 저장한 navmesh에 없다. navigation system에 그 Actor를 알려 그

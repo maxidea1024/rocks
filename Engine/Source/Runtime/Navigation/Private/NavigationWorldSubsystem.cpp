@@ -46,6 +46,7 @@
 #include <Navigation/NavigationSettings.h>
 #include <Physics/PhysicsSettings.h>
 #include <Physics/WorldPhysicsSettings.h>
+#include <Platform/Clock.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
 #include <World/Component.generated.h>
@@ -162,26 +163,6 @@ void WarnTileOutOfMemory(NavTileCoord coord, usize agent) noexcept {
                  "Navmesh tile ({X}, {Y}) of supported agent {Index} ran out of memory; retrying "
                  "on the next tick",
                  coord.x, coord.y, agent);
-}
-
-// 좌표를 대기에 다시 넣는다(이미 있으면 그대로 — 새로 넣으면 다음 정렬 대상). 할당 실패면 거짓.
-bool RequeueTile(navigation::NavPendingTiles& pending, NavTileCoord coord) noexcept {
-    const uint64 key = navigation::PendingTileKey(coord);
-    if (pending.queued.Contains(key)) {
-        return true;
-    }
-
-    if (!pending.queued.Add(key)) {
-        return false;
-    }
-
-    if (!pending.queue.TryPushBack(navigation::NavPendingTile{coord, pending.nextSequence++})) {
-        (void)pending.queued.Erase(key);
-        return false;
-    }
-
-    pending.needsSort = true;
-    return true;
 }
 
 // task가 끝났는지(terminal)다. 상태를 읽지 못하면(빈 handle) 끝난 것으로 본다.
@@ -479,18 +460,6 @@ Result<void> ScanInvoker(const NavTileBuildContext& context, const NavTileRange&
     return Result<void>::Success();
 }
 
-// 대기 집합에서 빠진 좌표를 대기열에서 지운다(차례는 지킨다).
-void DropUnqueuedTiles(navigation::NavPendingTiles& pending) noexcept {
-    usize kept = 0;
-    for (usize i = 0; i < pending.queue.Size(); ++i) {
-        if (pending.queued.Contains(navigation::PendingTileKey(pending.queue[i].coord))) {
-            pending.queue[kept++] = pending.queue[i];
-        }
-    }
-
-    (void)pending.queue.TryResize(kept);
-}
-
 } // namespace
 
 NavigationWorldSubsystem::NavigationWorldSubsystem(Allocator& allocator) noexcept
@@ -660,7 +629,7 @@ bool NavigationWorldSubsystem::RequeueKeptTiles(uint64 replaced) noexcept {
         }
 
         for (const NavTileCoord coord : coords) {
-            if (!RequeueTile(pending, coord)) {
+            if (!pending.Enqueue(coord)) {
                 return false;
             }
         }
@@ -749,7 +718,7 @@ void NavigationWorldSubsystem::UpdateActiveTiles() noexcept {
         }
 
         if (dropped) {
-            DropUnqueuedTiles(pending);
+            pending.DropUnqueued();
         }
 
         if (!empties.IsEmpty()) {
@@ -765,8 +734,7 @@ void NavigationWorldSubsystem::UpdateActiveTiles() noexcept {
 
         // 더한 좌표는 대기에 넣는다(UE ReAddTiles — 정렬은 이번 Tick).
         for (const NavTileCoord coord : added) {
-            if (!pending.active.Add(navigation::PendingTileKey(coord)) ||
-                !RequeueTile(pending, coord)) {
+            if (!pending.active.Add(navigation::PendingTileKey(coord)) || !pending.Enqueue(coord)) {
                 RequestFullRebuild("active navmesh tiles", ErrorCode::OutOfMemory);
                 return;
             }
@@ -944,6 +912,12 @@ Result<void> NavigationWorldSubsystem::Initialize(World& world) noexcept {
         }
 
         editor_ = Move(madeEditor.Value());
+        if (Result<void> prepared = editor_->Initialize(agents_.Size()); !prepared) {
+            return prepared;
+        }
+
+        editor_->SetTileCollectLimit(settings != nullptr ? settings->editorTileCollectMilliseconds
+                                                         : NavDefaultEditorTileCollectMilliseconds);
     }
 #endif
 
@@ -1246,6 +1220,13 @@ void NavigationWorldSubsystem::TickNavMeshes(const TickContext& context) noexcep
         dynamic_->adoptingLevels.Clear();
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    if (editor_) {
+        TickEditorNavMeshes(context);
+        return;
+    }
+#endif
+
     if (!built_ || !HasNavigation()) {
         return;
     }
@@ -1255,13 +1236,6 @@ void NavigationWorldSubsystem::TickNavMeshes(const TickContext& context) noexcep
         dynamic_->worldTime += context.deltaSeconds;
         dynamic_->displayTime += context.unscaledDeltaSeconds;
     }
-
-#if ROCKS_WITH_EDITOR_DATA
-    // 연 레벨의 형상이 다 올 때까지 tile을 짓지 않는다(15.4절).
-    if (editor_ && !UpdateOpening()) {
-        return;
-    }
-#endif
 
     // 지연 전체 다시 짓기는 일시정지·시간 배율과 상관없이 센다(편집기 끌기).
     if (dynamic_ && dynamic_->boundsRebuildScheduled) {
@@ -1433,11 +1407,17 @@ void NavigationWorldSubsystem::QueueDirtyTiles() noexcept {
             // 활성 tile 모드는 활성 좌표만 다시 짓는다(UE IsInActiveSet — 경계 바뀜 좌표는 바꾸기
             // 전 집합으로 거른다, 새 경계 밖 좌표는 빈 tile로 지워진다).
             const uint64 key = navigation::PendingTileKey(coords[i]);
+#if ROCKS_WITH_EDITOR_DATA
+            if (editor_) {
+                NoteEditedTile(agent, key);
+            }
+#endif
+
             if (pending.queued.Contains(key) || (activeTiles_ && !pending.active.Contains(key))) {
                 continue;
             }
 
-            if (!RequeueTile(pending, coords[i])) {
+            if (!pending.Enqueue(coords[i])) {
                 RequestFullRebuild("pending tiles", ErrorCode::OutOfMemory);
                 return;
             }
@@ -1634,7 +1614,7 @@ void NavigationWorldSubsystem::RebuildPendingTiles() noexcept {
             const navigation::NavPendingTile entry = pending.queue[i];
             const uint64 key = navigation::PendingTileKey(entry.coord);
             if (stopped || attempted == NavMaxSyncTileRebuildsPerTick ||
-                pending.building.Contains(key)) {
+                pending.building.Contains(key) || HoldsTile(agent, key)) {
                 pending.queue[kept++] = entry;
                 continue;
             }
@@ -1726,7 +1706,7 @@ void NavigationWorldSubsystem::HarvestTileJobs() noexcept {
                 requeue = true;
             }
 
-            if (requeue && navMesh.IsValid() && !RequeueTile(pending, job->coord)) {
+            if (requeue && navMesh.IsValid() && !pending.Enqueue(job->coord)) {
                 RequestFullRebuild("pending tiles", ErrorCode::OutOfMemory);
             }
 
@@ -1780,6 +1760,10 @@ bool NavigationWorldSubsystem::SubmitTileJobs(WorkerScheduler& scheduler) noexce
     bool backpressure = false;
     bool failed = false;
     bool submitted = false;
+    // 편집기는 한 프레임에 형상을 모으는 시간도 제한한다. 적어도 하나는 한다(15.5절).
+    const uint64 collectLimit = TileCollectLimit();
+    const uint64 started = platform::MonotonicNanoseconds();
+    bool collected = false;
     const usize first = state.nextAgent % agents;
     state.nextAgent = (first + 1) % agents;
     for (usize step = 0; step < agents && !backpressure && !failed; ++step) {
@@ -1805,7 +1789,7 @@ bool NavigationWorldSubsystem::SubmitTileJobs(WorkerScheduler& scheduler) noexce
         for (usize i = 0; i < pending.queue.Size(); ++i) {
             const navigation::NavPendingTile entry = pending.queue[i];
             const uint64 key = navigation::PendingTileKey(entry.coord);
-            if (stop || pending.building.Contains(key)) {
+            if (stop || pending.building.Contains(key) || HoldsTile(agent, key)) {
                 pending.queue[kept++] = entry;
                 continue;
             }
@@ -1815,7 +1799,8 @@ bool NavigationWorldSubsystem::SubmitTileJobs(WorkerScheduler& scheduler) noexce
                 continue;
             }
 
-            if (state.jobs.Size() >= limit || emptyCount == NavMaxSyncTileRebuildsPerTick) {
+            if (state.jobs.Size() >= limit || emptyCount == NavMaxSyncTileRebuildsPerTick ||
+                (collected && platform::MonotonicNanoseconds() - started >= collectLimit)) {
                 stop = true;
                 pending.queue[kept++] = entry;
                 continue;
@@ -1842,16 +1827,17 @@ bool NavigationWorldSubsystem::SubmitTileJobs(WorkerScheduler& scheduler) noexce
             job.context = *context;
             job.hooks = hooks;
             job.attachStamp = pending.attachStamp;
-            if (Result<void> collected =
+            collected = true;
+            if (Result<void> gathered =
                     CollectPendingTile(world, physics, areas_, state, *links_, navMesh, entry.coord,
                                        handles, collectWarnings_, job.geometry);
-                !collected) {
-                if (collected.Error() == ErrorCode::OutOfMemory) {
+                !gathered) {
+                if (gathered.Error() == ErrorCode::OutOfMemory) {
                     WarnTileOutOfMemory(entry.coord, agent);
                     stop = true;
                     pending.queue[kept++] = entry;
                 } else {
-                    WarnTileSkipped(entry.coord, agent, collected.Error());
+                    WarnTileSkipped(entry.coord, agent, gathered.Error());
                     (void)pending.queued.Erase(key);
                 }
 
@@ -1961,7 +1947,40 @@ bool NavigationWorldSubsystem::SubmitTileJobs(WorkerScheduler& scheduler) noexce
         }
     }
 
-    return failed;
+    // 저장이 기다리는 동안에는 자리가 나기를 기다리지 않고 직접 짓는다.
+    return failed || (backpressure && state.jobs.IsEmpty() && FinishesBuildNow());
+}
+
+bool NavigationWorldSubsystem::HoldsTile([[maybe_unused]] usize agent,
+                                         [[maybe_unused]] uint64 key) const noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    if (editor_) {
+        const navigation::NavEditorAgentBuild& build = editor_->agents[agent];
+        return editor_->paused ||
+               (!editor_->autoUpdate && !build.refresh.Contains(key) &&
+                !(editor_->buildRequested && editor_->building && build.tiles.Contains(key)));
+    }
+#endif
+
+    return false;
+}
+
+uint64 NavigationWorldSubsystem::TileCollectLimit() const noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    if (editor_ && !editor_->finishing) {
+        return editor_->tileCollectNanoseconds;
+    }
+#endif
+
+    return NumericLimits<uint64>::Max();
+}
+
+bool NavigationWorldSubsystem::FinishesBuildNow() const noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    return editor_ && editor_->finishing;
+#else
+    return false;
+#endif
 }
 
 void NavigationWorldSubsystem::DiscardTileJobs() noexcept {
@@ -2124,6 +2143,12 @@ Result<void> NavigationWorldSubsystem::Rebuild() noexcept {
         DiscardTileJobs();
         ClearTileContexts();
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    if (editor_) {
+        editor_->DropBuild();
+    }
+#endif
 
     // 첫 빌드 뒤 실패하면(버린 대기·job, 색인 채우기가 비운 dirty 영역) 다음 Tick에 전체 다시
     // 짓는다(리뷰 L6·재확인 L2 — Tick 경로는 이미 다시 시도 중이라 로그를 되풀이하지 않는다).
@@ -3302,7 +3327,7 @@ void NavigationWorldSubsystem::QueueRestoredTile(usize agent, NavTileCoord coord
         return;
     }
 
-    if (!RequeueTile(dynamic_->pending[agent], coord)) {
+    if (!dynamic_->pending[agent].Enqueue(coord)) {
         RequestFullRebuild("pending tiles", ErrorCode::OutOfMemory);
     }
 }
@@ -3385,6 +3410,12 @@ Result<void> NavigationWorldSubsystem::CommitRebuiltTiles(usize agent,
             }
         }
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    if (editor_ && NoteBuiltTiles(agent, Span<const NavTileData>(tiles.Data(), commitCount))) {
+        return Result<void>::Success();
+    }
+#endif
 
     NoteRebuiltTiles(agent, Span<const NavTileData>(tiles.Data(), commitCount));
     return Result<void>::Success();

@@ -553,6 +553,12 @@ Result<void> NavigationWorldSubsystem::RefreshExcludedTiles() noexcept {
         }
 
         for (const NavTileCoord coord : coords) {
+            const uint64 key = navigation::PendingTileKey(coord);
+            if (!dynamic_->pending[agent].queued.Contains(key) &&
+                !editor_->agents[agent].refresh.Add(key)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
             QueueRestoredTile(agent, coord);
         }
     }
@@ -682,48 +688,38 @@ void NavigationWorldSubsystem::FinishEditorBuild(Span<const ObjectHandle> compon
     NavEditorState& editor = *editor_;
     editor.Forget();
     editor.openedOff = false;
-    for (const ObjectHandle component : components) {
-        (void)world_->With<PrimitiveComponent>(
-            component, [&](PrimitiveComponent& primitive) noexcept {
-                if (primitive.IsRegistered() && primitive.IsNavigationGeometryPending() &&
-                    GivesGeometry(navigation::ClassifyElement(primitive))) {
-                    // 적지 못해도 형상이 오면 평소의 바뀜으로 짓는다.
-                    (void)editor.waiting.Insert(
-                        component, NavWaitingGeometry{primitive.GetOwner(), false, false});
-                }
-            });
+    (void)NoteWaitingComponents(components);
+    editor.buildRequested = false;
+    editor.startRequested = false;
+    for (navigation::NavEditorAgentBuild& agent : editor.agents) {
+        agent.refresh.Clear();
     }
 
     if (complete) {
         editor.neverBuilt = false;
         editor.unusable = false;
         editor.storedOutdated = false;
+        editor.cancelled = false;
+        editor.staleSettings = false;
     }
 }
 
-bool NavigationWorldSubsystem::HasUnbuiltChanges() const noexcept {
-    const navigation::NavDynamicState& state = *dynamic_;
-    if (fullRebuildRequested_ || mapRebuildPending_ || waitingForSettings_ || state.boundsChanged ||
-        state.boundsRebuildScheduled || !state.dirtyAreas.IsEmpty() || !links_->pending.IsEmpty() ||
-        !editor_->rekeyedLinks.IsEmpty() || PendingTileCount() + RunningTileJobCount() != 0) {
-        return true;
+bool NavigationWorldSubsystem::NoteWaitingComponents(Span<const ObjectHandle> components) noexcept {
+    bool waits = false;
+    for (const ObjectHandle component : components) {
+        (void)world_->With<PrimitiveComponent>(
+            component, [&](PrimitiveComponent& primitive) noexcept {
+                if (primitive.IsRegistered() && primitive.IsNavigationGeometryPending() &&
+                    GivesGeometry(navigation::ClassifyElement(primitive))) {
+                    waits = true;
+                    // 적지 못해도 형상이 오면 평소의 바뀜으로 짓는다.
+                    (void)editor_->waiting.Insert(
+                        component, NavWaitingGeometry{primitive.GetOwner(), false, false});
+                }
+            });
     }
 
-    for (auto [handle, origin] : state.relevantPending) {
-        (void)handle;
-        if (!origin.quiet) {
-            return true;
-        }
-    }
-
-    for (auto [handle, pending] : state.instancePending) {
-        (void)handle;
-        if (!pending.origin.quiet) {
-            return true;
-        }
-    }
-
-    return false;
+    return waits;
 }
 
 bool NavigationWorldSubsystem::IsWaitingForGeometry() const noexcept {
@@ -735,24 +731,6 @@ bool NavigationWorldSubsystem::IsWaitingForGeometry() const noexcept {
     }
 
     return false;
-}
-
-NavigationBuildStatus NavigationWorldSubsystem::BuildStatus() const noexcept {
-    NavigationBuildStatus status;
-    if (!editor_ || !HasNavigation()) {
-        return status;
-    }
-
-    status.neverBuilt = editor_->neverBuilt;
-    status.unusable = editor_->unusable;
-    status.storedOutdated = editor_->storedOutdated;
-    if (built_) {
-        status.remainingTiles = static_cast<uint32>(PendingTileCount() + RunningTileJobCount());
-        status.pending = HasUnbuiltChanges();
-        status.waitingForGeometry = IsWaitingForGeometry();
-    }
-
-    return status;
 }
 
 void NavigationWorldSubsystem::RefreshStoredActors(ObjectHandle level,

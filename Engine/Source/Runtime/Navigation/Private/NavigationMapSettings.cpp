@@ -507,9 +507,12 @@ void NavigationWorldSubsystem::DropNavigation() noexcept {
     }
 
 #if ROCKS_WITH_EDITOR_DATA
-    // 편입하는 중이면 저장본을 아직 쓰지 않았다.
-    if (editor_ && editor_->storedLevel.IsNull()) {
-        editor_->Forget();
+    if (editor_) {
+        editor_->ForgetBuild();
+        // 편입하는 중이면 저장본을 아직 쓰지 않았다.
+        if (editor_->storedLevel.IsNull()) {
+            editor_->Forget();
+        }
     }
 #endif
 

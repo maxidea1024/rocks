@@ -169,8 +169,9 @@ Result<uint32> NavigationWorldSubsystem::ExportLevelData(ObjectHandle level,
     }
 
 #if ROCKS_WITH_EDITOR_DATA
-    // 덜 온 형상으로 저장본을 바꾸지 않는다(15.6절).
-    if (editor_ && editor_->opening) {
+    // 덜 온 형상이나 앞의 맵 설정으로 저장본을 바꾸지 않는다. 편집 World는 여기서 막고 짓지
+    // 않는다(15.6절).
+    if (editor_ && (editor_->opening || mapRebuildPending_ || editor_->staleSettings)) {
         return Result<uint32>::Failure(ErrorCode::NotReady);
     }
 #endif

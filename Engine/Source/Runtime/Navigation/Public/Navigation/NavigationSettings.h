@@ -19,6 +19,8 @@ inline constexpr int32 NavDefaultMaxSimultaneousTileJobs = 1024;
 inline constexpr double NavDefaultActiveTilesUpdateInterval = 1.0;
 // 한 Tick에 붙이고 떼는 스트리밍 셀 tile 수의 기본값이다(8.2절 ND71 — tile 하나 약 2 µs).
 inline constexpr int32 NavDefaultMaxStreamedTilesPerTick = 512;
+// 편집기가 한 프레임에 tile 형상을 모으는 시간의 기본값(ms)이다.
+inline constexpr double NavDefaultEditorTileCollectMilliseconds = 4.0;
 // 설정 agent 수 상한이다(invoker supportedAgents 마스크 bit 수 — UE FNavAgentSelector는 31).
 inline constexpr usize NavMaxSupportedAgents = 32;
 // 모든 지원 agent를 켠 마스크다(bit i가 설정 agent i).
@@ -73,6 +75,15 @@ struct NavigationSettings {
                           "removed per tick (0 attaches and removes a whole cell at once).")
     int32 maxStreamedTilesPerTick = NavDefaultMaxStreamedTilesPerTick;
 
+    // 편집기가 편집을 따라 navmesh를 다시 지을 때 한 프레임에 게임 스레드에서 tile 형상을 모으는
+    // 시간의 상한(ms)이다(15.5절). 넘으면 나머지 tile은 다음 프레임에 낸다. 적어도 하나는 내므로
+    // 0이면 프레임마다 tile 하나다. 언제 짓는지만 바꾸고 결과는 바꾸지 않는다. 게임에는 영향이
+    // 없다. 음수·비유한은 Validate가 거부한다.
+    ROCKS_PROPERTY(Edit, Category = "Generation",
+                   Help = "Milliseconds per editor frame spent collecting geometry for navmesh "
+                          "tiles while the editor follows edits (0 sends one tile per frame).")
+    double editorTileCollectMilliseconds = NavDefaultEditorTileCollectMilliseconds;
+
     // 참이면 Game·Tryout World의 실행 중 갱신(Static 아님)이 invoker 주변 tile만 짓는다(4.10절
     // NV4c — UE bGenerateNavigationOnlyAroundNavigationInvokers). Static이면 Warning 뒤 전체를
     // 짓고 Editor World는 늘 전체를 짓는다.
@@ -101,8 +112,8 @@ struct NavigationSettings {
 
     // 설정 문맥이 층을 게시할 때 부른다(Validate 훅 — 어긴 층은 얹을 때 거부한다).
     // 오류(InvalidArgument — Warning을 남긴다): agent가 NavMaxSupportedAgents보다 많음,
-    // maxStreamedTilesPerTick 음수, activeTilesUpdateInterval 음수·비유한, agent가 둘 이상인데
-    // 이름이 빔, 이름 겹침, agent·생성 설정 칸 검사
+    // maxStreamedTilesPerTick 음수, editorTileCollectMilliseconds·activeTilesUpdateInterval
+    // 음수·비유한, agent가 둘 이상인데 이름이 빔, 이름 겹침, agent·생성 설정 칸 검사
     // 실패(NavAgentSettings·NavMeshGenerationSettings::Validate), area 검사
     // 실패(NavAreaTable::ValidateProject — 60개 이하, 이름 있음·겹치지 않음, 비용 0 이상 유한. 기본
     // 이름과 겹침은 pool이 있어야 해 subsystem이 표를 만들 때 거부한다), crowd 검사

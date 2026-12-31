@@ -96,12 +96,14 @@ public:
         ++adoptions;
         adopted.Clear();
         (void)adopted.TryAppend(data.Bytes());
+        adoptedOutdated = data.IsOutdated();
     }
 
     // exportError가 None이 아니면 그 오류, 아니면 exportBytes와 exportPending을 돌려준다.
     Result<uint32> ExportLevelData(ObjectHandle, Span<const ObjectHandle> excludedActors,
                                    Array<uint8>& out) noexcept override {
         ++exports;
+        finishesBeforeExport = finishes;
         out.Clear();
         exportExcluded.Clear();
         if (!exportExcluded.TryAppend(excludedActors)) {
@@ -125,6 +127,18 @@ public:
         refreshed.Clear();
         (void)refreshed.TryAppend(actors);
     }
+
+    NavigationBuildStatus BuildStatus() const noexcept override {
+        return status;
+    }
+
+    bool FinishBuild(uint32 milliseconds) noexcept override {
+        ++finishes;
+        finishMilliseconds = milliseconds;
+        return !status.pending;
+    }
+
+    NavigationBuildStatus status;
 #endif
 
     SystemAllocator allocator;
@@ -132,11 +146,16 @@ public:
     ErrorCode exportError = ErrorCode::None;
     uint32 exportPending = 0;
     uint32 exports = 0;
+    // 남은 tile을 지으라고 한 수와 마지막 시간 한도(ms), 마지막 내보내기 앞의 그 수다.
+    uint32 finishes = 0;
+    uint32 finishMilliseconds = 0;
+    uint32 finishesBeforeExport = 0;
     // 마지막 내보내기가 뺄 Actor로 받은 목록이다.
     Array<ObjectHandle> exportExcluded;
     // 마지막 편입이 받은 byte와 편입 수다.
     Array<uint8> adopted;
     uint32 adoptions = 0;
+    bool adoptedOutdated = false;
     // 레벨을 연 쪽이 저장한 데이터에 들지 않았다고 알린 Actor와 알린 수다.
     Array<ObjectHandle> refreshed;
     uint32 refreshes = 0;

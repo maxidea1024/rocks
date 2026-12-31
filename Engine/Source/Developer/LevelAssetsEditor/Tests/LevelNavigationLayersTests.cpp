@@ -416,6 +416,128 @@ TEST(LevelNavigationLayers_OpeningPassesTheStoredData) {
     CHECK(info != nullptr && !info->dirty);
 }
 
+// 저장은 남은 tile을 지은 뒤 내보내고, 데이터가 레벨보다 낡았는지를 데이터와 따로
+// 적는다(Docs/Design/ Navigation 15.6절의 표).
+TEST(LevelNavigationSave_MarksOutdatedData) {
+    RecordingNavigation navigation;
+    DescriptorLogs logs("is saved as outdated");
+    REQUIRE(logs.started);
+    DescriptorScene scene("level-navigation-save-mark");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.world->SetNavigationSystem(&navigation));
+    REQUIRE(navigation.exportBytes.TryAppend(Span<const uint8>(FirstBytes)));
+    NavigationBuildStatus fresh;
+    NavigationBuildStatus pending;
+    pending.pending = true;
+    pending.remainingTiles = 3;
+    NavigationBuildStatus waiting;
+    waiting.waitingForGeometry = true;
+    NavigationBuildStatus cancelled;
+    cancelled.cancelled = true;
+    NavigationBuildStatus neverBuilt;
+    neverBuilt.neverBuilt = true;
+    const struct {
+        NavigationBuildStatus status;
+        ErrorCode error;
+        uint32 pendingTiles;
+        // 앞 행이 남긴 표시가 옛 표시다.
+        bool outdated;
+    } rows[] = {{pending, ErrorCode::None, 0, true},
+                {fresh, ErrorCode::None, 0, false},
+                {fresh, ErrorCode::None, 2, true},
+                // 내보내지 못하고 낡았다고 볼 까닭도 없으면 옛 표시 그대로다.
+                {fresh, ErrorCode::NotReady, 0, true},
+                {fresh, ErrorCode::OutOfMemory, 0, true},
+                {waiting, ErrorCode::NotReady, 0, true},
+                {fresh, ErrorCode::None, 0, false},
+                {fresh, ErrorCode::NotReady, 0, false},
+                // 여는 중인 레벨이다. 형상을 기다리는 것만으로는 옛 데이터가 낡지 않는다.
+                {waiting, ErrorCode::NotReady, 0, false},
+                {pending, ErrorCode::NotReady, 0, true},
+                {fresh, ErrorCode::None, 0, false},
+                {waiting, ErrorCode::None, 0, true},
+                {fresh, ErrorCode::None, 0, false},
+                {cancelled, ErrorCode::None, 0, true},
+                {fresh, ErrorCode::None, 0, false},
+                {neverBuilt, ErrorCode::NotReady, 0, true}};
+    uint32 saves = 0;
+    uint64 warnings = 0;
+    for (const auto& row : rows) {
+        navigation.status = row.status;
+        navigation.exportError = row.error;
+        navigation.exportPending = row.pendingTiles;
+        REQUIRE(SaveAgain(scene));
+        ++saves;
+        // 내보내기 앞에서 한 번 기다린다.
+        CHECK(navigation.finishes == saves);
+        CHECK(navigation.finishesBeforeExport == saves);
+        CHECK(navigation.finishMilliseconds > 0u);
+        const LevelAsset* asset = scene.Asset();
+        REQUIRE(asset != nullptr);
+        CHECK(asset->navigationOutdated == row.outdated);
+        CHECK(StoredBytesAre(scene, FirstBytes));
+        warnings += row.outdated && row.error == ErrorCode::None ? 1u : 0u;
+    }
+
+    logs.Pump();
+    CHECK(logs.counter.warnings == warnings);
+
+    // navigation system이 없으면 옛 표시 그대로다.
+    REQUIRE(scene.world->SetNavigationSystem(nullptr));
+    REQUIRE(SaveAgain(scene));
+    REQUIRE(scene.Asset() != nullptr);
+    CHECK(scene.Asset()->navigationOutdated);
+
+    // 걷는 영역이 없으면 데이터도 표시도 비운다.
+    REQUIRE(scene.world->SetNavigationSystem(&navigation));
+    navigation.status = neverBuilt;
+    navigation.exportError = ErrorCode::None;
+    navigation.exportBytes.Clear();
+    REQUIRE(SaveAgain(scene));
+    REQUIRE(scene.Asset() != nullptr);
+    CHECK(!scene.Asset()->navigationOutdated);
+    CHECK(scene.Asset()->navigationData.IsEmpty());
+}
+
+// 자동 저장이 쓰는 사본 저장은 기다리지 않고, 메모리의 표시를 바꾸지 않는다.
+TEST(LevelNavigationSave_CopiesDoNotWait) {
+    RecordingNavigation navigation;
+    DescriptorScene scene("level-navigation-save-copy");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.world->SetNavigationSystem(&navigation));
+    REQUIRE(navigation.exportBytes.TryAppend(Span<const uint8>(FirstBytes)));
+    REQUIRE(SaveAgain(scene));
+    const uint32 finishes = navigation.finishes;
+    navigation.status.pending = true;
+    String copyPath(scene.env.allocator);
+    REQUIRE(copyPath.TryAssign(scene.project.layout.SavedDirectory()));
+    REQUIRE(copyPath.TryAppend("/Autosaves/Game/Maps/Main.rasset"));
+    REQUIRE(SaveLevelCopy(scene.env.allocator, scene.set, *scene.world, scene.level,
+                          FixedId(MainId), copyPath.View()));
+    CHECK(navigation.finishes == finishes);
+    CHECK(navigation.exports == 2u);
+    REQUIRE(scene.Asset() != nullptr);
+    CHECK(!scene.Asset()->navigationOutdated);
+}
+
+// 낡은 것으로 적힌 데이터는 다시 열 때 그렇게 넘긴다.
+TEST(LevelNavigationSave_OpeningPassesTheMark) {
+    for (const bool outdated : {false, true}) {
+        RecordingNavigation navigation;
+        DescriptorScene scene(outdated ? "level-navigation-open-old" : "level-navigation-open-new");
+        REQUIRE(scene.ready);
+        REQUIRE(scene.world->SetNavigationSystem(&navigation));
+        REQUIRE(navigation.exportBytes.TryAppend(Span<const uint8>(FirstBytes)));
+        navigation.status.pending = outdated;
+        REQUIRE(SaveAgain(scene));
+        scene.StopWorld();
+        navigation.adoptedOutdated = !outdated;
+        REQUIRE(scene.StartWorld(2, &navigation));
+        CHECK(navigation.adoptions == 1u);
+        CHECK(navigation.adoptedOutdated == outdated);
+    }
+}
+
 // 층이 없거나 데이터가 없는 레벨은 알릴 것이 없다. 층을 읽지 못하면 Warning 뒤 데이터만 넘긴다.
 TEST(LevelNavigationLayers_OpeningWithoutLayersOrData) {
     RecordingNavigation navigation;

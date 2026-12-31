@@ -303,6 +303,7 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     WorldBodyCodec editorCodec = WorldBodyCodec::None;
     uint64 editorRawBytes = 0;
     level_detail::LevelCookBody editorNavigation;
+    bool navigationOutdated = false;
     AssetId editorLighting;
     usize editorReferences = 0;
     Array<LevelComponentData> editorComponents(allocator);
@@ -349,6 +350,7 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         }
 
 #if ROCKS_WITH_EDITOR_DATA
+        navigationOutdated = level.navigationOutdated;
         if (level.streaming) {
             if (auto copied = CopyStreamingDescriptors(level.streamingDescriptors.View(),
                                                        streaming.descriptors);
@@ -428,6 +430,12 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     if (auto read = navigation.Read(editorNavigation, navigationChecked_ ? &navigation_ : nullptr);
         !read) {
         return read;
+    }
+
+    if (navigationOutdated) {
+        if (auto warned = navigation.WarnOutdated(); !warned) {
+            return LevelCookFail(context, AssetDiagnosticCode::None, warned.Error());
+        }
     }
 
     streaming.navigation.SetSource(navigation.Bytes());
