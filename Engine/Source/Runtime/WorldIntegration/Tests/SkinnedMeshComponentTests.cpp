@@ -694,7 +694,11 @@ TEST(SkinnedMesh_LodSelection) {
         CHECK(c.UpdateLodStatus() && c.PredictedLod() == 1 && c.DesiredSyncLod() == 0);
         c.SetDesiredLodFromRender(2);
         CHECK(c.UpdateLodStatus() && c.PredictedLod() == 2);
+        // bias는 렌더가 다시 알릴 때부터 쓴다.
         REQUIRE(settings.Assign("render.skeletal_mesh.lod_bias", "-1"));
+        CHECK(!c.UpdateLodStatus() && c.PredictedLod() == 2 && c.DesiredSyncLod() == 2);
+        CHECK(c.LodForToldDesired() == 2 && c.LodForDesired(2) == 1);
+        c.SetDesiredLodFromRender(2);
         CHECK(c.UpdateLodStatus() && c.PredictedLod() == 1 && c.DesiredSyncLod() == 1);
         REQUIRE(settings.Assign("render.skeletal_mesh.lod_bias", "0"));
         // override는 메시 최소보다 낮아지지 않는다, 높으면 그 값이다.
