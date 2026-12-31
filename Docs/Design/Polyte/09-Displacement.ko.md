@@ -203,7 +203,12 @@ visibility buffer에는 바탕 삼각형의 번호와 밀린 표면의 깊이가
 - **대체 메시가 뒤 단계의 LOD 0이다**(PYD67). 앞 LOD를 줄여 만드는 LOD는 민 대체 메시를 줄이고, complex 충돌이 LOD 0을 쓰면 민 대체 메시의 삼각형을 쓴다. 자기 원본을 가진 LOD는 밀지 않는다. 이때 LOD 너겟의 키에도 9.8의 입력이 들어간다. 밀지 않는 메시는 지금처럼 원래 LOD 0에서 만든다.
 - Polyte를 만들 수 없는 메시(3.6절의 경고)는 밀지 않은 모양으로 남고 `PolyteDisplacement`(setting 3)로 알린다.
 - 메시의 bounds는 민 메시의 것과 합친다. 쿠킹하지 않은 메시의 bounds를 답하는 곳(`StaticMeshBoundsHook`)은 텍스처를 읽지 않으므로 밀기 전의 것이다. 거리장과 카드는 밀기 전 메시에서 만든다(UE와 같다).
-- 남은 것: 다른 메시를 `complexCollisionMesh`나 거리장 대체 메시로 가리키면 그 메시의 밀기 전 모양을 쓴다. 라이트맵 굽기(`BuildStaticMeshBakeLods`)도 밀기 전 모양을 본다.
+- **다른 에셋의 쿠킹이 이 메시를 만들 때도 충돌은 민 모양이다**(PYD94). `complexCollisionMesh`로 가리킨 메시와 스플라인으로 휘는 메시([엔진 런타임](../EngineRuntime/46-SplineMesh.ko.md) 46.6절)는 그 메시를 쿠킹한 LOD에서 삼각형을 얻는다. UE는 그 메시의 렌더 데이터를 쓴다(`UStaticMesh::GetPhysicsTriMeshDataCheckComplex`, `USplineMeshComponent::GetPhysicsTriMeshData`).
+  - 만드는 길은 `StaticMeshCookReference`의 `ReferencedMeshLod` 하나다. `Collision`(충돌 LOD)과 `Cooked`(쿠킹한 LOD 0과 그 상자)는 밀고, `First`(거리장 대체 메시, 굽기의 가리개)와 `Own`(Polyte가 스스로 미는 입력)은 밀지 않는다. 쿠킹하지 않고 상자를 구하는 `BuildStaticMeshBounds`도 `Cooked`를 쓴다.
+  - 라이트맵 UV까지 만들고 민다. `displacementUvChannel`이 만든 라이트맵 UV일 수 있고, 정점이 다르게 나뉘면 대체 메시의 축소가 달라진다.
+  - 높이 그림의 경고는 메시 자신을 쿠킹할 때만 낸다. 틀린 높이 그림은 쓰는 쪽의 쿠킹도 실패시키고 진단이 그 텍스처나 메시를 가리킨다.
+  - 결과를 바꾸는 규칙의 버전은 `ReferencedMeshVersion`이고 정적 메시와 충돌 소스의 버전 테이블에 있다.
+- 남은 것: 라이트맵 굽기(`BuildStaticMeshBakeLods`, `BuildStaticMeshBakeOccluder`)는 밀기 전 모양을 본다. 거리장 대체 메시는 위의 거리장 규칙대로 밀기 전 모양이다.
 - 너겟 키에 슬롯마다 텍스처 원본의 정체성(raw hash), 형식, 크기, 주소 방식, `magnitude`, `center`를 더하고 `displacementUvChannel`을 더한다. 배열이 비었으면 아무것도 더하지 않아 지금의 키가 그대로다.
 - 텍스처는 Build 의존이다. 텍스처의 원본이 바뀌면 메시를 다시 쿠킹하고, 쿠킹한 메시에는 텍스처 참조가 남지 않는다.
 - 원본이 없는 텍스처와 2D가 아닌 텍스처는 `InvalidSource`로 실패한다. 조용히 0으로 두지 않는다.

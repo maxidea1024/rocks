@@ -16,6 +16,7 @@ using namespace rocks::test::spline_mesh_cook;
 constexpr uint64 BuiltId = 5621;
 constexpr uint64 EmptyId = 5622;
 constexpr uint64 WideId = 5623;
+constexpr uint64 HeightsId = 5624;
 
 ErrorCode BuildError(SplineCookScene& scene, uint64 id, CookDependencyOpener* opener) noexcept {
     CookContext context = scene.Context(opener);
@@ -60,6 +61,33 @@ TEST(StaticMeshCollisionBuild_MatchesCookedMesh) {
     }
 
     CHECK(widest == QuadSide * 2.0);
+}
+
+// 높이 그림으로 미는 메시의 상자와 삼각형은 쿠킹한 메시처럼 민 모양이다. 상자는 밀기 전 모양도
+// 담는다.
+TEST(StaticMeshCollisionBuild_MatchesDisplacedMesh) {
+    SplineCookScene scene("static-mesh-collision-build-displaced");
+    SplineCookMesh mesh;
+    mesh.id = BuiltId;
+    mesh.heights = HeightsId;
+    REQUIRE(scene.Start(Span<const SplineCookMesh>(&mesh, 1)));
+    uint64 opens = 0;
+    EditorDependencyOpener opener(*scene.set, opens);
+    CookContext context = scene.Context(&opener);
+    StaticMeshCollisionBuild built(scene.env.allocator);
+    REQUIRE(BuildStaticMeshCollision(context, FixedId(BuiltId), built));
+    CHECK(scene.warnings.IsEmpty());
+    StaticMeshLoadInfo info(scene.env.allocator);
+    REQUIRE(scene.LoadCookedMesh(BuiltId, info));
+    const ComponentBounds bounds = StaticMeshComponentBounds(built.box, built.sphereRadius);
+    CHECK(bounds.origin == info.sourceBounds.origin);
+    CHECK(bounds.boxExtent == info.sourceBounds.boxExtent);
+    CHECK(bounds.sphereRadius == info.sourceBounds.sphereRadius);
+    CHECK(fabs(built.box.max.z - built.box.min.z - QuadPush) < 0.01);
+    REQUIRE(built.triangles && !built.triangles->vertices.IsEmpty());
+    for (const Vec3d& vertex : built.triangles->vertices) {
+        CHECK(fabs(vertex.z + QuadPush) < 0.01);
+    }
 }
 
 // 의존을 열 수 없거나, 정적 메시가 아니거나, 쓸 소스 LOD가 없으면 그 메시를 알리고 실패한다.

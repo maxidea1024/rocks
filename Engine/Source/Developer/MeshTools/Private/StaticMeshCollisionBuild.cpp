@@ -192,7 +192,7 @@ Result<void> Build(CookContext& mesh, AssetId id, StaticMeshCollisionBuild& out)
     mesh_cook::ReferencedMeshInput baseInput;
     if (auto resolved = mesh_cook::ResolveReferencedMesh(
             mesh, *names, profileName, ObjectHandle{}, asset.Value(),
-            mesh_cook::ReferencedMeshLod::First, baseInput);
+            mesh_cook::ReferencedMeshLod::Cooked, baseInput);
         !resolved) {
         return resolved;
     }
