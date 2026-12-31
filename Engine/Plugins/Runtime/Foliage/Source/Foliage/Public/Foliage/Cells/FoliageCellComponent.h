@@ -5,9 +5,11 @@
 #include <Core/Containers/Span.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Result.h>
+#include <Foliage/Cells/FoliageActorRef.h>
 #include <Foliage/Cells/FoliageBaseRef.h>
 #include <Foliage/Cells/FoliageCookedCellData.h>
 #include <Foliage/Cells/FoliageEditBlock.h>
+#include <Foliage/Cells/FoliageInstanceActor.h>
 #include <Foliage/Cells/FoliagePlacedInstance.h>
 #include <Foliage/Cells/FoliageRemovedInstances.h>
 #include <Foliage/FoliageType.h>
@@ -58,6 +60,9 @@ public:
     // 묶음이 바뀔 때마다 커지는 수다. 보이는 쪽과 찾는 쪽이 견주어 바뀐 묶음만 다시 만든다. 다른
     // 칸의 묶음과도, 지웠다 되살린 칸의 옛 묶음과도 겹치지 않는다. 표 밖이면 0이다.
     uint64 BlockRevision(uint32 block) const noexcept;
+
+    // 묶음에 놓은 식생의 수다. 게임이 없앤 것도 센다. 묶음이 표 밖이면 0이다.
+    usize InstanceCount(uint32 block) const noexcept;
 
     // 묶음의 식생을 순서대로 out에 담는다(먼저 비운다). cell은 이 칸의
     // 번호(FoliageCellActor::cell)로 식생마다의 수(FoliageVariation)에 든다. 묶음이 표 밖이면 비운
@@ -110,13 +115,32 @@ public:
     // InvalidArgument, 이미 있는 번호 AlreadyExists, 할당 실패.
     Result<void> RestoreInstances(uint32 block, Span<const FoliageInstance> instances) noexcept;
 
-    // 번호가 ids인 인스턴스를 지운다. 순서는 상관없다. 오류: block이 표 밖이거나 ids에 같은 번호가
-    // 둘 InvalidArgument, 없는 번호 NotFound, 할당 실패.
+    // 번호가 ids인 인스턴스를 지운다. 순서는 상관없다. 그 식생의 Actor는 표에서만 빠진다. 오류:
+    // block이 표 밖이거나 ids에 같은 번호가 둘 InvalidArgument, 없는 번호 NotFound, 할당 실패.
     Result<void> RemoveInstances(uint32 block, Span<const uint32> ids) noexcept;
 
     // id가 같은 인스턴스를 새 값으로 바꾼다. 오류: block이 표 밖이거나 값이 틀림 InvalidArgument,
     // 없는 번호 NotFound.
     Result<void> SetInstances(uint32 block, Span<const FoliageInstance> instances) noexcept;
+
+    // 식생으로 놓은 Actor의 표다. 묶음 번호와 식생 번호 순이다. Actor 타입(FoliageTypeActor)의
+    // 묶음만 갖는다.
+    Span<const FoliageActorRef> Actors() const noexcept {
+        return actors_.View();
+    }
+
+    // Actor의 표가 바뀔 때마다 커지는 수다. BlockRevision과 같은 규칙이다. 표가 빈 채면 0이다.
+    uint64 ActorsRevision() const noexcept {
+        return actorsRevision_;
+    }
+
+    // 식생으로 놓은 Actor의 entityGuid다. 없으면 0이다.
+    Guid FindActor(uint32 block, uint32 id) const noexcept;
+
+    // 식생들의 Actor를 적는다. actors는 식생 번호 순이고, Actor가 0이면 표에서 뺀다. Actor를 만들고
+    // 지우는 것은 부르는 쪽의 일이다. 오류: block이 표 밖이거나 순서가 틀리거나 같은 번호가 둘
+    // InvalidArgument, Actor가 0이 아닌데 식생이 없음 NotFound, 할당 실패.
+    Result<void> SetActors(uint32 block, Span<const FoliageInstanceActor> actors) noexcept;
 
     // 인스턴스가 없는 타입을 표에서 빼고 번호를 다시 매긴다. 뺀 타입의 다음 식생 번호도 사라지므로
     // 되돌리기 단계 하나 안에서만 부른다. 뺀 수를 돌려준다.
@@ -168,18 +192,26 @@ private:
 
     // 타입 수만큼 빈 묶음을 채운다.
     Result<void> FillBlocks() noexcept;
+
+    // actors_에서 block과 id의 자리나, 없으면 들어갈 자리다.
+    usize LowerActor(uint32 block, uint32 id) const noexcept;
+
+    void MarkActorsChanged() noexcept;
 #endif
 
     ROCKS_PROPERTY(Name = "types") Array<SoftObjectRef<FoliageType>> types_;
 
 #if ROCKS_WITH_EDITOR_DATA
     ROCKS_PROPERTY(EditorOnly, Name = "bases") Array<FoliageBaseRef> bases_;
+    ROCKS_PROPERTY(EditorOnly, Name = "actors") Array<FoliageActorRef> actors_;
 #endif
 
     ROCKS_NATIVE() Array<FoliageEditBlock> blocks_;
     // 쿠킹한 레벨에서 읽은 묶음이다. 쿠킹하지 않은 칸은 비어 있다.
     ROCKS_NATIVE() Array<FoliageCookedBlock> cookedBlocks_;
     ROCKS_NATIVE() Array<FoliageRemovedInstances> removed_;
+    // 저장하지 않는다. 자리는 모든 빌드에 있다.
+    ROCKS_NATIVE() uint64 actorsRevision_ = 0;
 };
 
 } // namespace rocks

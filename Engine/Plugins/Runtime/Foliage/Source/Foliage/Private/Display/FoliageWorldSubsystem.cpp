@@ -85,6 +85,16 @@ Optional<FoliageDisplayedInstance>
 FoliageWorldSubsystem::FindDisplayed(ObjectHandle cell, uint32 block, uint32 id) const noexcept {
     return state_ ? state_->FindDisplayed(cell, block, id) : Optional<FoliageDisplayedInstance>();
 }
+
+Optional<FoliageInstancePlace>
+FoliageWorldSubsystem::FindActorInstance(ObjectHandle actor) const noexcept {
+    return state_ ? state_->FindActorInstance(actor) : Optional<FoliageInstancePlace>();
+}
+
+ObjectHandle FoliageWorldSubsystem::FindActor(ObjectHandle cell, uint32 block,
+                                              uint32 id) const noexcept {
+    return state_ ? state_->FindActor(cell, block, id) : ObjectHandle{};
+}
 #endif
 
 Result<void> FoliageWorldSubsystem::RemoveInstance(ObjectHandle component, int32 index) noexcept {

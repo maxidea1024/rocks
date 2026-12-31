@@ -49,6 +49,8 @@ struct FoliageTypeValues final : ComponentAssetShared {
     Result<void> Apply(FoliageInstancedStaticMeshComponent& component, bool hasCollision,
                        float cullDistanceScale) const noexcept;
 
+    // Actor를 놓는 타입(FoliageTypeActor)인지다. 그러면 아래 값은 쓰지 않는다.
+    bool placesActors = false;
     SoftObjectRef<StaticMesh> mesh{FoliageAllocator()};
     Array<SoftObjectRef<MaterialBase>> overrideMaterials{FoliageAllocator()};
     ComponentMobility mobility = ComponentMobility::Static;

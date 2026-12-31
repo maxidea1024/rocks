@@ -11,6 +11,7 @@
 #include <Foliage/FoliageAllocator.h>
 #include <Foliage/FoliageConsoleValues.h>
 
+#include "FoliageActorLinks.h"
 #include "FoliageDisplayCell.h"
 
 namespace rocks {
@@ -85,6 +86,13 @@ struct FoliageWorldSubsystem::State {
                                                      uint32 id) const noexcept;
 #endif
     Result<void> RemoveInstance(ObjectHandle component, int32 index) noexcept;
+#if ROCKS_WITH_EDITOR_DATA
+    // Actor로 놓은 식생의 지금 자리다. 표를 만든 뒤에 지운 것이면 비움이다.
+    Optional<FoliageInstancePlace> FindActorInstance(ObjectHandle actor) const noexcept;
+    ObjectHandle FindActor(ObjectHandle cell, uint32 block, uint32 id) const noexcept;
+    // 식생 번호로 묶음 안의 자리를 다시 찾는다. 없으면 거짓이다.
+    bool RefreshPlace(FoliageInstancePlace& place) const noexcept;
+#endif
     FoliageDisplayPart* FindPart(const PartPlace& place) const noexcept;
 
     bool IsGameWorld() const noexcept {
@@ -98,6 +106,9 @@ struct FoliageWorldSubsystem::State {
     HashMap<ObjectHandle, PartPlace> partsByComponent{FoliageAllocator()};
     // 칸이 등록을 풀어 다음 Tick에 지울 표시 Actor다. hook 안에서는 World를 바꾸지 않는다.
     Array<ObjectHandle> retiredActors{FoliageAllocator()};
+#if ROCKS_WITH_EDITOR_DATA
+    FoliageActorLinks actorLinks;
+#endif
     // Warning을 남긴 타입이다. 읽히면 뺀다.
     Array<AssetId> warnedTypes{FoliageAllocator()};
     FoliageConsoleValues console;
@@ -109,6 +120,7 @@ struct FoliageWorldSubsystem::State {
     // 한 번 쓰고 버리는 자리다. 묶음마다 새로 할당하지 않게 둔다.
     Array<AssetId> scratchTypes{FoliageAllocator()};
     Array<uint64> scratchRevisions{FoliageAllocator()};
+    Array<bool> scratchFilled{FoliageAllocator()};
     Array<FoliagePlacedInstance> scratchPlaced{FoliageAllocator()};
     Array<uint32> scratchKept{FoliageAllocator()};
 };

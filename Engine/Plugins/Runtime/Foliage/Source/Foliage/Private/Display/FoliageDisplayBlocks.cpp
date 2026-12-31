@@ -14,6 +14,8 @@
 #include <Foliage/Display/FoliageDisplayActor.h>
 #include <Foliage/Display/FoliageInstancedStaticMeshComponent.generated.h>
 #include <Foliage/Display/FoliageInstancedStaticMeshComponent.h>
+#include <World/Component.generated.h>
+#include <World/EntityRef.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/InstancedStaticMeshInstances.h>
@@ -40,6 +42,9 @@ void FoliageWorldSubsystem::State::Tick() noexcept {
     retiredActors.Clear();
     hasPending = false;
     if (cells.IsEmpty()) {
+#if ROCKS_WITH_EDITOR_DATA
+        actorLinks.Sync(world, cells.View());
+#endif
         return;
     }
 
@@ -75,6 +80,12 @@ void FoliageWorldSubsystem::State::Tick() noexcept {
             placed += isImmediate ? 0 : count;
         }
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    if (world.Kind() == WorldKind::Editor) {
+        actorLinks.Sync(world, cells.View());
+    }
+#endif
 }
 
 void FoliageWorldSubsystem::State::ReadConsole() noexcept {
@@ -450,6 +461,14 @@ FoliageDisplayPart* FoliageWorldSubsystem::State::FindPart(const PartPlace& plac
 Optional<FoliageInstancePlace> FoliageWorldSubsystem::State::FindInstance(ObjectHandle component,
                                                                           int32 index) noexcept {
     const PartPlace* place = partsByComponent.Find(component);
+#if ROCKS_WITH_EDITOR_DATA
+    if (place == nullptr) {
+        auto owner = world.With<Component>(
+            component, [](const Component& value) noexcept { return value.GetOwner(); });
+        return owner ? FindActorInstance(owner.Value()) : Optional<FoliageInstancePlace>();
+    }
+#endif
+
     const FoliageDisplayPart* part = place != nullptr ? FindPart(*place) : nullptr;
     if (part == nullptr || index < 0 || static_cast<usize>(index) >= part->sources.Size()) {
         return {};
@@ -463,18 +482,7 @@ Optional<FoliageInstancePlace> FoliageWorldSubsystem::State::FindInstance(Object
     if (static_cast<usize>(index) < part->ids.Size()) {
         // 편집 데이터가 바뀌고 아직 다시 놓지 않았으면 자리가 밀렸거나 지워졌을 수 있다.
         found.id = part->ids[static_cast<usize>(index)];
-        auto exists = world.With<FoliageCellComponent>(
-            found.cell, [&](const FoliageCellComponent& cell) noexcept {
-                if (found.block >= cell.Blocks().Size()) {
-                    return false;
-                }
-
-                const FoliageEditBlock& block = cell.Blocks()[found.block];
-                const usize at = block.Find(found.id);
-                found.index = static_cast<uint32>(at);
-                return at < block.instances.Size();
-            });
-        if (!exists || !exists.Value()) {
+        if (!RefreshPlace(found)) {
             return {};
         }
     }
@@ -482,6 +490,54 @@ Optional<FoliageInstancePlace> FoliageWorldSubsystem::State::FindInstance(Object
 
     return found;
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+bool FoliageWorldSubsystem::State::RefreshPlace(FoliageInstancePlace& place) const noexcept {
+    auto exists = world.With<FoliageCellComponent>(
+        place.cell, [&](const FoliageCellComponent& cell) noexcept {
+            if (place.block >= cell.Blocks().Size()) {
+                return false;
+            }
+
+            const FoliageEditBlock& block = cell.Blocks()[place.block];
+            const usize at = block.Find(place.id);
+            place.index = static_cast<uint32>(at);
+            return at < block.instances.Size();
+        });
+    return exists && exists.Value();
+}
+
+Optional<FoliageInstancePlace>
+FoliageWorldSubsystem::State::FindActorInstance(ObjectHandle actor) const noexcept {
+    const FoliageActorLinks::Place* link = actorLinks.Find(actor);
+    if (link == nullptr) {
+        return {};
+    }
+
+    FoliageInstancePlace found;
+    found.cell = link->cell;
+    found.block = link->block;
+    found.id = link->id;
+    return RefreshPlace(found) ? Optional<FoliageInstancePlace>(found)
+                               : Optional<FoliageInstancePlace>();
+}
+
+ObjectHandle FoliageWorldSubsystem::State::FindActor(ObjectHandle cell, uint32 block,
+                                                     uint32 id) const noexcept {
+    EntityRef ref(FoliageAllocator());
+    auto owner =
+        world.With<FoliageCellComponent>(cell, [&](const FoliageCellComponent& component) noexcept {
+            ref.entity = component.FindActor(block, id);
+            return component.GetOwner();
+        });
+    if (!owner || ref.entity == Guid{}) {
+        return {};
+    }
+
+    auto level = world.GetActorLevel(owner.Value());
+    return level ? world.Resolve(ref, level.Value()) : ObjectHandle{};
+}
+#endif
 
 Result<void> FoliageWorldSubsystem::State::RemoveInstance(ObjectHandle component,
                                                           int32 index) noexcept {

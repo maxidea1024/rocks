@@ -25,10 +25,14 @@
 #include <Foliage/FoliageAllocator.h>
 #include <Foliage/FoliageConsoleSettings.h>
 #include <Foliage/FoliageModule.h>
+#include <Foliage/FoliageTypeActor.generated.h>
+#include <Foliage/FoliageTypeActor.h>
 #include <Foliage/FoliageTypeStaticMesh.generated.h>
 #include <Foliage/FoliageTypeStaticMesh.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
+#include <Object/ClassRef.h>
 #include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
 #include <World/World.h>
 #include <WorldIntegration/WorldIntegrationTypes.h>
 
@@ -38,6 +42,7 @@ namespace rocks::test::foliage_display {
 inline constexpr uint64 PlantMesh = 0x7f20;
 inline constexpr uint64 GrassType = 0x7f21;
 inline constexpr uint64 TreeType = 0x7f22;
+inline constexpr uint64 BushType = 0x7f23;
 inline constexpr uint64 MissingType = 0x7f2f;
 
 // 충돌 profile의 이름이다(Engine/Config/Engine.json5).
@@ -79,6 +84,25 @@ public:
                 fill(value);
                 return registry.SetReference(registry.OwnerAccess(), type, value.mesh, mesh_)
                     .IsOk();
+            });
+        return isFilled && cooked.Add(Move(package.Value()), id);
+    }
+
+    // actorClass를 놓는 타입을 더한다.
+    bool AddActorType(uint64 id, ClassRef<Actor> actorClass) noexcept {
+        ObjectRegistry& registry = *env.source;
+        auto package = NewPackage(registry, registry.OwnerAccess(), asset_test::FixedId(id),
+                                  PackageKind::Cooked);
+        if (!isReady || !package) {
+            return false;
+        }
+
+        const ObjectHandle type = asset_test::Make<FoliageTypeActor>(
+            registry, GeneratedType<FoliageTypeActor>::Id(), package.Value().Handle(), "");
+        const bool isFilled = asset_test::WithBorrow<FoliageTypeActor>(
+            registry, type, [&](FoliageTypeActor& value) noexcept {
+                value.actorClass = actorClass;
+                return true;
             });
         return isFilled && cooked.Add(Move(package.Value()), id);
     }

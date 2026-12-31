@@ -51,6 +51,10 @@ void FoliageWorldSubsystem::State::Register(const FoliageCellComponent& componen
                 SyncBlocks(*cell);
             }
 
+#if ROCKS_WITH_EDITOR_DATA
+            cell->actorsRevision = component.ActorsRevision();
+            actorLinks.Invalidate();
+#endif
             hasPending = true;
             return;
         }
@@ -85,6 +89,9 @@ void FoliageWorldSubsystem::State::Unregister(ObjectHandle component) noexcept {
                    "The foliage of a removed cell stays visible: there is not enough memory");
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    actorLinks.Invalidate();
+#endif
     (void)cellsByComponent.Erase(component);
     for (usize index = 0; index < cells.Size(); ++index) {
         if (cells[index].Get() == cell) {
@@ -106,13 +113,17 @@ bool FoliageWorldSubsystem::State::ReadBlocks(const FoliageCellComponent& compon
     const auto types = component.Types();
     scratchTypes.Clear();
     scratchRevisions.Clear();
-    if (!scratchTypes.TryReserve(types.Size()) || !scratchRevisions.TryReserve(types.Size())) {
+    scratchFilled.Clear();
+    if (!scratchTypes.TryReserve(types.Size()) || !scratchRevisions.TryReserve(types.Size()) ||
+        !scratchFilled.TryReserve(types.Size())) {
         return false;
     }
 
     for (usize index = 0; index < types.Size(); ++index) {
+        const uint32 block = static_cast<uint32>(index);
         (void)scratchTypes.TryPushBack(types[index].asset);
-        (void)scratchRevisions.TryPushBack(component.BlockRevision(static_cast<uint32>(index)));
+        (void)scratchRevisions.TryPushBack(component.BlockRevision(block));
+        (void)scratchFilled.TryPushBack(component.InstanceCount(block) != 0);
     }
 
     return true;
@@ -135,6 +146,7 @@ bool FoliageWorldSubsystem::State::SyncCell(FoliageDisplayCell& cell) noexcept {
             isVisible = component.GetVisibleFlag();
 #if ROCKS_WITH_EDITOR_DATA
             isHiddenInEditor = world.IsActorTemporarilyHiddenInEditor(owner);
+            cell.actorsRevision = component.ActorsRevision();
 #endif
             isRead = ReadBlocks(component);
         });
@@ -204,10 +216,13 @@ void FoliageWorldSubsystem::State::SyncBlocks(FoliageDisplayCell& cell) noexcept
         if (isNew || !(cell.blocks[index].type == scratchTypes[index])) {
             ResetBlock(cell, at);
             cell.blocks[index].type = scratchTypes[index];
-            RequestType(cell, at);
         }
 
         FoliageDisplayBlock& block = cell.blocks[index];
+        if (block.state == FoliageDisplayState::Empty && scratchFilled[index]) {
+            RequestType(cell, at);
+        }
+
         if (block.revision != scratchRevisions[index]) {
             block.revision = scratchRevisions[index];
             block.isStale = true;
@@ -299,6 +314,11 @@ void FoliageWorldSubsystem::State::ReceiveType(const ComponentAssetReady& ready)
             (void)warnedTypes.TryRemoveAtSwap(index);
             break;
         }
+    }
+
+    if (values->placesActors) {
+        block.state = FoliageDisplayState::Actors;
+        return;
     }
 
     block.hasCollision = values->HasCollision(world);

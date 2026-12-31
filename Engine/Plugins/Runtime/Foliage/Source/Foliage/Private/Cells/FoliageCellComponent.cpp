@@ -34,7 +34,7 @@ platform::Atomic<uint64> lastFoliageRevision{0};
 FoliageCellComponent::FoliageCellComponent(Allocator& allocator) noexcept
     : SceneComponent(allocator), types_(allocator),
 #if ROCKS_WITH_EDITOR_DATA
-      bases_(allocator),
+      bases_(allocator), actors_(allocator),
 #endif
       blocks_(FoliageAllocator()), cookedBlocks_(FoliageAllocator()), removed_(FoliageAllocator()) {
     SetMobility(ComponentMobility::Static);
@@ -52,6 +52,10 @@ Result<void> FoliageCellComponent::OnRegister() noexcept {
 
     if (auto filled = FillBlocks(); !filled) {
         return filled;
+    }
+
+    if (!actors_.IsEmpty()) {
+        MarkActorsChanged();
     }
 #endif
 
@@ -80,6 +84,14 @@ uint64 FoliageCellComponent::BlockRevision([[maybe_unused]] uint32 block) const 
 #else
     return 0;
 #endif
+}
+
+usize FoliageCellComponent::InstanceCount(uint32 block) const noexcept {
+    if (block < cookedBlocks_.Size()) {
+        return cookedBlocks_[block].instances.Size();
+    }
+
+    return block < blocks_.Size() ? blocks_[block].instances.Size() : 0;
 }
 
 Result<void> FoliageCellComponent::ReadCookedLevelData(CookedLevelDataReader& in) noexcept {
@@ -392,6 +404,33 @@ Result<void> FoliageCellComponent::RemoveInstances(uint32 block, Span<const uint
 
     (void)target->instances.TryResize(kept);
     MarkBlockChanged(*target);
+
+    // 지운 식생의 Actor도 표에서 뺀다.
+    const usize first = LowerActor(block, 0);
+    kept = first;
+    removed = 0;
+    for (usize index = first; index < actors_.Size(); ++index) {
+        const FoliageActorRef& row = actors_[index];
+        while (removed < sorted.Size() && sorted[removed] < row.id) {
+            ++removed;
+        }
+
+        if (row.block == block && removed < sorted.Size() && sorted[removed] == row.id) {
+            continue;
+        }
+
+        if (kept != index) {
+            actors_[kept] = Move(actors_[index]);
+        }
+
+        ++kept;
+    }
+
+    if (kept != actors_.Size()) {
+        (void)actors_.TryRemoveAt(kept, actors_.Size() - kept);
+        MarkActorsChanged();
+    }
+
     return Result<void>::Success();
 }
 
@@ -424,7 +463,128 @@ Result<void> FoliageCellComponent::SetInstances(uint32 block,
     return Result<void>::Success();
 }
 
+usize FoliageCellComponent::LowerActor(uint32 block, uint32 id) const noexcept {
+    usize first = 0;
+    usize last = actors_.Size();
+    while (first < last) {
+        const usize middle = first + (last - first) / 2;
+        const FoliageActorRef& row = actors_[middle];
+        if (row.block < block || (row.block == block && row.id < id)) {
+            first = middle + 1;
+        } else {
+            last = middle;
+        }
+    }
+
+    return first;
+}
+
+void FoliageCellComponent::MarkActorsChanged() noexcept {
+    actorsRevision_ = lastFoliageRevision.FetchAdd<platform::MemoryOrder::Relaxed>(1) + 1;
+}
+
+Guid FoliageCellComponent::FindActor(uint32 block, uint32 id) const noexcept {
+    const usize at = LowerActor(block, id);
+    return at < actors_.Size() && actors_[at].block == block && actors_[at].id == id
+               ? actors_[at].actor.entity
+               : Guid{};
+}
+
+Result<void> FoliageCellComponent::SetActors(uint32 block,
+                                             Span<const FoliageInstanceActor> actors) noexcept {
+    const FoliageEditBlock* target = FindBlock(block);
+    if (target == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize index = 0; index < actors.Size(); ++index) {
+        if (index != 0 && actors[index - 1].id >= actors[index].id) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (!(actors[index].actor == Guid{}) &&
+            target->Find(actors[index].id) == target->instances.Size()) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+    }
+
+    if (actors.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    Array<FoliageActorRef> merged(actors_.GetAllocator());
+    if (auto reserved = merged.TryReserve(actors_.Size() + actors.Size()); !reserved) {
+        return reserved;
+    }
+
+    const auto append = [&](const FoliageInstanceActor& actor) noexcept {
+        if (actor.actor == Guid{}) {
+            return;
+        }
+
+        FoliageActorRef row(actors_.GetAllocator());
+        row.block = block;
+        row.id = actor.id;
+        row.actor.entity = actor.actor;
+        (void)merged.TryPushBack(Move(row));
+    };
+    // 자리를 잡았으므로 여기부터 실패하지 않는다.
+    usize next = 0;
+    for (FoliageActorRef& row : actors_) {
+        while (next < actors.Size() &&
+               (block < row.block || (block == row.block && actors[next].id < row.id))) {
+            append(actors[next]);
+            ++next;
+        }
+
+        if (next < actors.Size() && block == row.block && actors[next].id == row.id) {
+            append(actors[next]);
+            ++next;
+            continue;
+        }
+
+        (void)merged.TryPushBack(Move(row));
+    }
+
+    for (; next < actors.Size(); ++next) {
+        append(actors[next]);
+    }
+
+    actors_ = Move(merged);
+    MarkActorsChanged();
+    return Result<void>::Success();
+}
+
 usize FoliageCellComponent::RemoveUnusedTypes() noexcept {
+    // 묶음 번호가 바뀐 뒤에도 Actor의 표가 같은 식생을 가리키게 한다. 표는 묶음 번호 순이라 빈
+    // 묶음의 수만큼 당기면 된다.
+    usize keptActors = 0;
+    uint32 emptyBefore = 0;
+    uint32 seenBlock = 0;
+    for (usize index = 0; index < actors_.Size(); ++index) {
+        const uint32 block = actors_[index].block;
+        for (; seenBlock < block && seenBlock < blocks_.Size(); ++seenBlock) {
+            emptyBefore += blocks_[seenBlock].instances.IsEmpty() ? 1 : 0;
+        }
+
+        // 식생이 없는 줄은 손상된 레벨에만 있다. 함께 뺀다.
+        if (block >= blocks_.Size() || blocks_[block].instances.IsEmpty()) {
+            continue;
+        }
+
+        if (keptActors != index) {
+            actors_[keptActors] = Move(actors_[index]);
+        }
+
+        actors_[keptActors].block = block - emptyBefore;
+        ++keptActors;
+    }
+
+    if (!actors_.IsEmpty()) {
+        (void)actors_.TryRemoveAt(keptActors, actors_.Size() - keptActors);
+        MarkActorsChanged();
+    }
+
     usize kept = 0;
     const usize count = blocks_.Size() < types_.Size() ? blocks_.Size() : types_.Size();
     for (usize index = 0; index < count; ++index) {

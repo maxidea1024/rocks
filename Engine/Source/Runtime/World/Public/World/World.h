@@ -2941,6 +2941,13 @@ public:
         return lightRevision_;
     }
 
+    // 이 World에 Actor가 들어올 때마다 오르는 번호다(Spawn, Level 편입, 편집의 되살리기, 재생성).
+    // Stats().spawnedTotal과 같은 값을 세지 않고 준다. 저장된 ID로 찾아 둔 Actor의 표를 다시 만들
+    // 때를 아는 데 쓴다. Actor가 없어질 때는 그대로다.
+    uint64 SpawnedActorTotal() const noexcept {
+        return spawnedTotal_;
+    }
+
 #if ROCKS_WITH_EDITOR_DATA
     // Actor::SetListedInOutliner가 값을 바꿀 때마다 오르는 번호다. Actor가 생기거나 없어질 때는
     // 그대로다. 편집기의 레벨 세션이 견주어 목록을 다시 만들게 한다.

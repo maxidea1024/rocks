@@ -18,6 +18,8 @@
 #include <Foliage/Cells/FoliageCookedCellData.h>
 #include <Foliage/FoliageAllocator.h>
 #include <Foliage/FoliageModule.h>
+#include <Foliage/FoliageTypeActor.generated.h>
+#include <Foliage/FoliageTypeActor.h>
 #include <Foliage/FoliageTypeStaticMesh.generated.h>
 #include <FoliageTools/Cells/FoliageCellLookup.h>
 #include <FoliageTools/Cook/FoliageCellDataCooker.h>
@@ -28,7 +30,9 @@
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <Material/MaterialModule.h>
 #include <Mesh/MeshBuildSettings.h>
+#include <Object/ClassRef.h>
 #include <Object/NativeEditData.h>
+#include <World/Actor.generated.h>
 #include <World/World.h>
 
 // 식생 칸을 쿠킹하는 시험들이 함께 쓰는 장면이다(FoliageCellCookTests, FoliageCellStreamingTests).
@@ -41,6 +45,7 @@ inline constexpr uint64 LevelId = 5660;
 inline constexpr uint64 GrassId = 5661;
 inline constexpr uint64 TreeId = 5662;
 inline constexpr uint64 GoneId = 5663;
+inline constexpr uint64 BushId = 5664;
 inline constexpr IntVec2 PlantedCell{2, -3};
 
 // 식생 타입 둘(풀은 충돌이 없고 나무는 있다)이 있는 프로젝트와, 칸 하나를 심은 편집 World다.
@@ -93,6 +98,25 @@ struct CellCookScene {
                EditType(id, [collision](FoliageTypeStaticMesh& type) noexcept {
                    CHECK(type.collisionProfileName.TryAssign(collision));
                });
+    }
+
+    // Actor를 놓는 타입을 더한다.
+    bool AddActorType() noexcept {
+        auto logical = ParseLogicalPath(env.allocator, "/Game/Foliage/Bush");
+        if (!logical ||
+            !set->Create(logical.Value(), GeneratedType<FoliageTypeActor>::Id(), FixedId(BushId))) {
+            return false;
+        }
+
+        const ObjectHandle asset = RepresentativeOf(*set, BushId);
+        return !asset.IsNull() &&
+               WithBorrow<FoliageTypeActor>(set->Registry(), asset,
+                                            [](FoliageTypeActor& type) noexcept {
+                                                type.actorClass = ClassRef<Actor>::Of<Actor>();
+                                                return true;
+                                            }) &&
+               set->MarkDirty(FixedId(BushId)).IsOk() &&
+               set->Save(FixedId(BushId), lock, EditorSaveOptions{}).IsOk();
     }
 
     // 타입을 고쳐 저장한다. 색인의 지문이 바뀐다.

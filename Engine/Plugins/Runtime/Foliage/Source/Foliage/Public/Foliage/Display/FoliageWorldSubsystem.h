@@ -66,7 +66,8 @@ public:
 
     // 인스턴스 컴포넌트의 index 번이 어느 식생인지다. 충돌 질의의 결과를 그대로 넣는다. 식생의
     // 컴포넌트가 아니거나 번호가 범위 밖이면 비움이다. 편집 World에서 식생을 지우고 다음 Tick이
-    // 되기 전에는 지운 것이 아직 보이는데, 그것도 비움이다.
+    // 되기 전에는 지운 것이 아직 보이는데, 그것도 비움이다. 편집 World에서는 식생으로 놓은 Actor의
+    // 컴포넌트도 받는다. index는 보지 않는다.
     Optional<FoliageInstancePlace> FindInstance(ObjectHandle component, int32 index) const noexcept;
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -76,6 +77,14 @@ public:
     // 예: 이미 놓은 나무의 바닥을 찾을 때 그 나무 자신에 맞지 않게 질의에서 뺀다.
     Optional<FoliageDisplayedInstance> FindDisplayed(ObjectHandle cell, uint32 block,
                                                      uint32 id) const noexcept;
+
+    // 편집 World에서 actor로 놓은 식생이다. 식생으로 놓지 않은 Actor거나, 놓은 뒤 아직 Tick이 돌지
+    // 않았으면 비움이다. 이런 Actor는 Outliner에 나오지 않고 고를 수 없다.
+    Optional<FoliageInstancePlace> FindActorInstance(ObjectHandle actor) const noexcept;
+
+    // 위의 반대다: 식생으로 놓은 Actor다. Actor 타입(FoliageTypeActor)의 식생이 아니거나 그 Actor가
+    // World에 없으면 null이다. Tick을 기다리지 않는다.
+    ObjectHandle FindActor(ObjectHandle cell, uint32 block, uint32 id) const noexcept;
 #endif
 
     // 게임에서 식생 하나를 없앤다. 콘솔 변수로 밀도를 바꿔도 돌아오지 않고, 칸이 내려갔다 올라오면

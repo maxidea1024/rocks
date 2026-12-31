@@ -97,6 +97,18 @@ TEST(FoliageTools_CookWarnsAboutMissingType) {
           scene.warnings[0].code == AssetDiagnosticCode::MissingDependency);
 }
 
+// Actor를 놓는 타입의 식생은 레벨의 Actor로만 간다. 빠진다고 알리지 않는다.
+TEST(FoliageTools_CookDropsActorPlants) {
+    CellCookScene scene("foliage-cook-actor");
+    REQUIRE(scene.ready && scene.UseGraphics() && scene.AddActorType() && scene.Plant(BushId, 2));
+    CHECK(scene.Cook(1).IsEmpty() && scene.warnings.IsEmpty());
+    REQUIRE(scene.Plant(TreeId, 1));
+    const Array<FoliageCookedBlock> blocks = scene.Cook(2);
+    REQUIRE(blocks.Size() == 2);
+    CHECK(blocks[0].instances.IsEmpty() && blocks[1].instances.Size() == 1);
+    CHECK(scene.warnings.IsEmpty());
+}
+
 // 키는 놓은 타입의 수정과 칸의 번호를 따른다. 놓지 않은 타입의 수정은 따르지 않는다.
 TEST(FoliageTools_CookKeyFollowsTypes) {
     CellCookScene scene("foliage-cook-key");

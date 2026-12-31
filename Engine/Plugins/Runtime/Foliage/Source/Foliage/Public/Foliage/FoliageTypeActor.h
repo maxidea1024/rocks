@@ -1,0 +1,49 @@
+#pragma once
+
+#include <Base/Compiler.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <Foliage/FoliageType.h>
+#include <Meta/Annotations.h>
+#include <Object/ClassRef.h>
+#include <World/Actor.h>
+
+namespace rocks {
+
+// Actor를 놓는 식생이다(Docs/Design/Foliage 9.9절 — UE UFoliageType_Actor). 스크립트가 있거나
+// 컴포넌트가 여럿인 것(불이 붙는 나무, 새가 앉는 덤불)을 칠해서 놓을 때 쓴다. 놓은 Actor는 레벨에
+// 저장되는 보통 Actor이고, 게임에는 Actor만 있다. 그래서 그리기와 충돌 값은 이 에셋이 아니라
+// Actor의 것이다.
+//
+// 인스턴스 메시보다 훨씬 무겁다. 기본 밀도와 반지름이 정적 메시 식생보다 성긴 까닭이다(UE와 같다).
+//
+// 사용 예(에셋을 만드는 도구):
+//   pointer->actorClass = ClassRef<Actor>::Of<BurningTree>();
+//
+// 스레드: 에셋 객체 Registry의 소유 스레드(게임 스레드) 전용이다.
+ROCKS_CLASS()
+class ROCKS_FOLIAGE_API FoliageTypeActor final : public FoliageType {
+    ROCKS_GENERATED_BODY()
+
+public:
+    static constexpr float DefaultDensity = 10.0f;
+    static constexpr float DefaultRadius = 500.0f;
+
+    explicit FoliageTypeActor(Allocator& allocator) noexcept;
+
+    // FoliageType의 검사에 더해, actorClass가 비면 InvalidArgument다. UE는 빈 Actor를 놓는다.
+    Result<void> ValidateValues() const noexcept override;
+
+    ROCKS_PROPERTY(Edit, Category = "Actor", Help = "Actor class placed by this foliage.")
+    ClassRef<Actor> actorClass;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 이름과 달리 Actor를 붙이지 않는다. 바닥을 기억해 바닥이 움직일 때 함께 옮길지다.
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Actor", DisplayName = "Attach To Base Component",
+                   Help = "Remember the component each actor was placed on, so the actors move "
+                          "with it in the editor.")
+    bool attachToBase = true;
+#endif
+};
+
+} // namespace rocks

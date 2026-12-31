@@ -7,6 +7,8 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Foliage/Display/FoliageInstancedStaticMeshComponent.h>
+#include <Foliage/FoliageTypeActor.generated.h>
+#include <Foliage/FoliageTypeActor.h>
 #include <Foliage/FoliageTypeStaticMesh.generated.h>
 #include <Foliage/FoliageTypeStaticMesh.h>
 #include <Object/ObjectRegistry.h>
@@ -73,9 +75,16 @@ SharedPtr<FoliageTypeValues> FoliageTypeValues::TryRead(const ComponentAssetRead
     failure = {ErrorCode::NotFound, "it could not be read"};
     auto opened = ready.manager->With(*ready.lease, [&](ObjectHandle object) noexcept {
         ObjectRegistry& registry = ready.manager->Registry();
+        if (auto actor = registry.Resolve<FoliageTypeActor>(registry.OwnerAccess(), object)) {
+            // Actor가 스스로 보인다. 값이 틀려도 이미 놓은 Actor는 그대로다.
+            values.placesActors = true;
+            failure.error = ErrorCode::None;
+            return;
+        }
+
         auto pointer = registry.Resolve<FoliageTypeStaticMesh>(registry.OwnerAccess(), object);
         if (!pointer) {
-            failure = {pointer.Error(), "it does not place static meshes"};
+            failure = {pointer.Error(), "it places neither static meshes nor actors"};
             return;
         }
 

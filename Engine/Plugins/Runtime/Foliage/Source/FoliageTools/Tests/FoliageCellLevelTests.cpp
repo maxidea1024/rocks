@@ -161,8 +161,8 @@ ObjectHandle RootOf(World& world, ObjectHandle actor) noexcept {
     return root;
 }
 
-// 칸에 타입 둘과 바닥 하나, 풀 넷(번호 3을 지워 1, 2, 4가 남는다)과 바위 하나를 놓는다. 칸
-// Actor를 돌려준다.
+// 칸에 타입 둘과 바닥 하나, 풀 넷(번호 3을 지워 1, 2, 4가 남는다)과 바위 하나를 놓는다. 바위의
+// Actor로는 바닥 Actor를 적는다. 칸 Actor를 돌려준다.
 ObjectHandle PlantCell(World& world, ObjectHandle level, ObjectHandle ground) noexcept {
     auto actor = FindOrCreateFoliageCell(world, KeyAt(level));
     if (!(actor)) {
@@ -177,8 +177,9 @@ ObjectHandle PlantCell(World& world, ObjectHandle level, ObjectHandle ground) no
         return {};
     }
     base.worldTransform.translation = Vec3d(10.0, 20.0, 30.0);
+    const FoliageInstanceActor rockActor{1, world.GetEntityId(ground)};
     const bool planted =
-        WithFoliage(world, actor.Value(), [&base](FoliageCellComponent& cell) noexcept {
+        WithFoliage(world, actor.Value(), [&](FoliageCellComponent& cell) noexcept {
             auto grass = cell.FindOrAddType(TypeRef(GrassId));
             auto rock = cell.FindOrAddType(TypeRef(RockId));
             auto number = cell.FindOrAddBase(base);
@@ -200,6 +201,7 @@ ObjectHandle PlantCell(World& world, ObjectHandle level, ObjectHandle ground) no
             return cell.AddInstances(grass.Value(), Span<const FoliageInstance>(instances), ids) &&
                    cell.AddInstances(rock.Value(), Span<const FoliageInstance>(instances, 1),
                                      ids) &&
+                   cell.SetActors(rock.Value(), Span<const FoliageInstanceActor>(&rockActor, 1)) &&
                    cell.RemoveInstances(grass.Value(), Span<const uint32>(&removed, 1));
         });
     if (!(planted)) {
@@ -219,7 +221,8 @@ bool IsPlanted(World& world, ObjectHandle actor) noexcept {
         const Array<FoliageInstance>& grass = cell.Blocks()[0].instances;
         const Array<FoliageInstance>& rock = cell.Blocks()[1].instances;
         if (grass.Size() != 3 || rock.Size() != 1 || cell.Blocks()[0].nextId != 5 ||
-            cell.Blocks()[1].nextId != 2) {
+            cell.Blocks()[1].nextId != 2 || cell.Actors().Size() != 1 ||
+            cell.FindActor(1, 1) == Guid{}) {
             return false;
         }
 
@@ -398,8 +401,9 @@ TEST(FoliageTools_CellSurvivesLevelSaveAndOpen) {
     const BaseTarget base = BaseOf(*world, level, cell);
     CHECK(base.entity == groundEntity);
     CHECK(base.object == RootOf(*world, world->FindActorByEntityId(groundEntity)));
-    CHECK(WithFoliage(*world, cell, [](FoliageCellComponent& foliage) noexcept {
-        return foliage.Bases()[0].worldTransform.translation == Vec3d(10.0, 20.0, 30.0);
+    CHECK(WithFoliage(*world, cell, [&groundEntity](FoliageCellComponent& foliage) noexcept {
+        return foliage.Bases()[0].worldTransform.translation == Vec3d(10.0, 20.0, 30.0) &&
+               foliage.FindActor(1, 1) == groundEntity;
     }));
 
     auto empty = FindFoliageCell(*world, KeyAt(level, IntVec2(0, 0)));
@@ -505,7 +509,7 @@ TEST(FoliageTools_CellBaseInAnotherLevel) {
           base.object == RootOf(*world, world->FindActorByEntityId(groundEntity)));
 }
 
-// 복제한 레벨의 칸은 사본의 바닥을 가리킨다.
+// 복제한 레벨의 칸은 사본의 바닥과 사본의 Actor를 가리킨다.
 TEST(FoliageTools_CellFollowsLevelDuplicate) {
     FoliageLevelScene scene("foliage-cell-duplicate");
     REQUIRE(scene.ready);
@@ -540,6 +544,9 @@ TEST(FoliageTools_CellFollowsLevelDuplicate) {
     CHECK(base.entity == copied);
     CHECK(!base.object.IsNull() &&
           base.object == RootOf(*world, world->FindActorByEntityId(copied)));
+    CHECK(WithFoliage(*world, cell, [&copied](FoliageCellComponent& foliage) noexcept {
+        return foliage.FindActor(1, 1) == copied;
+    }));
 }
 
 // 저장하지 않은 식생도 Tryout World로 간다. 바닥은 Tryout World의 것으로 풀린다.

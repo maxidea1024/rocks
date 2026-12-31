@@ -22,6 +22,8 @@
 #include <Foliage/FoliageAllocator.h>
 #include <Foliage/FoliageType.generated.h>
 #include <Foliage/FoliageType.h>
+#include <Foliage/FoliageTypeActor.generated.h>
+#include <Foliage/FoliageTypeActor.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
@@ -84,6 +86,12 @@ bool IsCookedFoliageType(const LevelComponentCookInput& input, const AssetId& ty
     auto derived =
         input.registry->Types().IsA(entry.Value()->type, GeneratedType<FoliageType>::Id());
     return derived && derived.Value();
+}
+
+// Actor를 놓는 타입인지다. 게임에는 레벨의 Actor만 있으므로 인스턴스를 쓰지 않는다.
+bool PlacesFoliageActors(const LevelComponentCookInput& input, const AssetId& type) noexcept {
+    auto entry = input.index->FindById(type);
+    return entry && entry.Value()->type == GeneratedType<FoliageTypeActor>::Id();
 }
 
 // 타입의 충돌이 확실히 꺼져 있는지다. 오류: 패키지를 열거나 읽지 못함.
@@ -222,6 +230,10 @@ Result<void> CookFoliageCell(CookContext& context, const LevelComponentCookInput
         if (!IsCookedFoliageType(input, type)) {
             // 빈 묶음뿐이어도 행을 남긴다. ReportCooked가 행이 있을 때만 불린다.
             needsRow = true;
+            continue;
+        }
+
+        if (PlacesFoliageActors(input, type)) {
             continue;
         }
 

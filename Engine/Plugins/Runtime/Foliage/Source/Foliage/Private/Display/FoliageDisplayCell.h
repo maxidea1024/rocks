@@ -26,9 +26,13 @@ struct FoliageDisplayPart {
 };
 
 enum class FoliageDisplayState : uint8 {
+    // 놓은 식생이 없어 타입을 읽지 않았다. 쿠킹한 레벨은 Actor 타입의 묶음을 비워 둔다.
+    Empty,
     // 타입 에셋을 읽는 중이다.
     Loading,
     Ready,
+    // Actor를 놓는 타입이다. 레벨에 있는 Actor가 스스로 보인다.
+    Actors,
     // 타입이 비었거나 읽지 못했다. 보이지 않는다.
     Failed
 };
@@ -36,7 +40,7 @@ enum class FoliageDisplayState : uint8 {
 // 칸의 묶음 하나다. 번호는 칸의 타입 표와 같다.
 struct FoliageDisplayBlock {
     AssetId type;
-    FoliageDisplayState state = FoliageDisplayState::Loading;
+    FoliageDisplayState state = FoliageDisplayState::Empty;
     SharedPtr<const FoliageTypeValues> values;
     bool hasCollision = false;
     // 인스턴스를 다시 놓아야 한다.
@@ -68,6 +72,10 @@ struct FoliageDisplayCell {
     // foliage.discard_on_load를 본 적이 있는지와 그 답이다. 읽은 뒤에 바꾼 값은 듣지 않는다.
     bool isDiscardKnown = false;
     bool discardsOnLoad = false;
+#if ROCKS_WITH_EDITOR_DATA
+    // 마지막에 본 FoliageCellComponent::ActorsRevision이다.
+    uint64 actorsRevision = 0;
+#endif
     Array<FoliageDisplayBlock> blocks{FoliageAllocator()};
 };
 

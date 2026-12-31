@@ -3,6 +3,27 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::FoliageActorRef::actor",
+      "id": "1018cd6d240447bf9c6fbcfeaab30e89",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageActorRef::block",
+      "id": "01648b9e66884da7a63bdbe154c6f8ef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageActorRef::id",
+      "id": "75f60a8eab8e416ebc5088d0a8f8f1a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::FoliageBaseRef::component",
       "id": "a965ff4087e74ad8be89d2ad43284780",
       "aliases": [],
@@ -26,6 +47,13 @@
       "kind": "field",
       "name": "rocks::FoliageCellActor::gridSize",
       "id": "0c10540007094623864b7d98000e8824",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageCellComponent::actors_",
+      "id": "58605aa6618d4424b016555c105446ea",
       "aliases": [],
       "retired": false
     },
@@ -528,6 +556,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::FoliageTypeActor::actorClass",
+      "id": "3e2d4da5f25e44979a98780298d310dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageTypeActor::attachToBase",
+      "id": "033dcbd3d3874fe2babc72801ab67e9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::FoliageTypeStaticMesh::mesh",
       "id": "7bc8231fcb2b4f0aa5a2dc4d5426d7b8",
       "aliases": [],
@@ -605,6 +647,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::FoliageActorRef",
+      "id": "877c7567d7e54b749725182c2befca74",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::FoliageBaseRef",
       "id": "e3cecfe6e0a945fb84b2634ad3197cb2",
       "aliases": [],
@@ -656,6 +705,13 @@
       "kind": "type",
       "name": "rocks::FoliageType",
       "id": "f990f000680e40859b99d177e5d488ac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FoliageTypeActor",
+      "id": "efadb34754af42489d144ec721749b70",
       "aliases": [],
       "retired": false
     },
