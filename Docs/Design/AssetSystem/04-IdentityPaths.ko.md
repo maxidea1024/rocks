@@ -58,6 +58,49 @@
 | `PrefabCycle`(기준·중첩 사슬이 자기에게 돌아옴), `PrefabDepthExceeded`(기준 사슬 길이 `MaxPrefabBaseDepth`·중첩 깊이 `MaxPrefabNestingDepth` 초과), `PrefabMissingBase`·`PrefabMissingNested`(기준·중첩 prefab이 없음), `PrefabCrossReferenceLimit`(본문에서 중첩 노드로 가는 참조 행이 `MaxPrefabCrossReferences` 초과) | 프리팹 variant·중첩([Prefab](../Prefab/12-Pf6NestingVariant.ko.md) 15.3절 — PF6a에서 `AssetDiagnosticCode`에 등록, 2026-12-10. 모두 오류 — 순환은 편집 `InvalidArgument`·로드 `CorruptData`(`CorruptPackage`), 한도 `CapacityExceeded`, 없음 `MissingDependency`) |
 | `PrefabAddedNodeAbsorbed`(Apply로 원형에 들어간 추가 노드를 그 원형 노드로 흡수 — 같은 NodeGuid·Outer·타입), `PrefabAddedNodeAddressChanged`(흡수로 Actor 노드 Entity가 바뀌어 다른 Level·세이브 참조를 고칠 수 없음 — 비Actor 노드는 SoftEntityId가 소유 Actor와 이름으로 가리켜 내지 않는다), `PrefabApplySkipped`(Apply가 고른 항목을 옮기지 못하고 건너뜀) | 프리팹 Apply([Prefab](../Prefab/17-Pf7cApply.ko.md) 16.28.7절·16.29절 — PF7c1에서 `AssetDiagnosticCode`에 등록, 2026-12-11. 모두 경고 — spawn·펼치기·Apply는 성공하고 진단만 남긴다. 중첩 층 흡수의 쿡 거부는 PF8) |
 
+#### 4.6.1 진단 코드 헤더 나누기(개정 74 — 설계, 구현 전)
+
+**문제.** `AssetDiagnostic.h` 하나에 코드 목록(`enum class AssetDiagnosticCode`)과 진단 struct가 함께 있다. 공개·내부 헤더 83개가 이 헤더를 include하므로, 목록 끝에 코드 하나를 더해도 목록을 쓰지 않는 파일까지 다시 컴파일된다. 2026-12-31까지 14일 동안 커밋 88개가 이 헤더를 고쳤다.
+
+**나눈 뒤의 헤더**(둘 다 `AssetRuntime/Public/AssetRuntime`):
+
+| 헤더 | 담는 것 | include하는 쪽 |
+|---|---|---|
+| `AssetDiagnosticCode.h`(새 파일) | 코드 목록과 그 주석. `<Base/Types.h>`만 include한다 | 코드의 이름을 쓰는 `.cpp`, 그리고 이름을 쓰는 `Private`·`Tests` 헤더 |
+| `AssetDiagnostic.h` | `enum class AssetDiagnosticCode : uint16;`(전방 선언), `AssetDiagnosticName`, `AssetDiagnosticIsWarning`, `struct AssetDiagnostic`, `FailAsset` | 지금과 같다. `AssetDiagnosticCode.h`를 include하지 않는다 |
+
+**규칙**
+
+1. 공개 헤더는 `AssetDiagnosticCode.h`를 include하지 않고 코드의 이름도 쓰지 않는다. 예외는 없다. 공개 헤더 하나만 어겨도 그 헤더를 읽는 모든 파일이 다시 목록에 묶인다(아래 표의 "나누기만").
+2. 헤더에서 "진단 없음"은 `{}`로 쓴다: `AssetDiagnosticCode code{};`, 인자 기본값 `AssetDiagnosticCode code = {}`, 비교 `code == AssetDiagnosticCode{}`. 이름을 이미 쓰는 `Private`·`Tests` 헤더와 `.cpp`는 `AssetDiagnosticCode::None`을 그대로 쓴다.
+3. 0이 `None`임은 `AssetDiagnosticCode.h`의 목록 바로 뒤에서 단언한다: `static_assert(AssetDiagnosticCode{} == AssetDiagnosticCode::None);`. 밑 타입이 전방 선언과 다르면 두 헤더를 함께 읽는 파일에서 컴파일 오류가 난다.
+4. 코드의 이름을 쓰는 파일은 `AssetDiagnosticCode.h`를 직접 include한다. 유니티 묶음에서는 이웃 파일의 include가 빠진 것을 가리므로 정책 검사로 본다(아래).
+
+**목록 말고 손볼 곳**
+
+- `FailAsset`은 코드를 인자로만 받으므로 본문은 그대로다.
+- `AssetIndexDiagnosticIsWarning`(`AssetIndex.h`)과 `IsPrefabCookedRejectedIssue`(`PrefabOverrideIssue.h`)는 본문에서 이름을 쓴다. 선언만 남기고 본문을 `.cpp`로 옮긴다. `constexpr`로 부르는 곳은 없다.
+- 이름 붙은 기본값 셋을 `{}`로 바꾼다: `ExchangeSettingWarning::code`, `TextureSettingIssue::code`(둘 다 `UnsupportedSetting`), `ImageDecodeWarning::code`(`NonSrgbSource`).
+- **`ExchangeSettingWarning`의 기본값에 기대는 곳이 둘 있다**: `ExchangeSettings.cpp`의 경고 추가 함수와 `UnrealMaterialFunctionInstanceImporter.cpp`의 모르는 키 경고다. 기본값만 바꾸면 컴파일은 되고 경고 코드만 `None`이 된다. 두 곳이 `UnsupportedSetting`을 직접 넣게 고친다. 나머지 두 struct는 만드는 곳이 모두 코드를 넣는다.
+- 시험 도우미 `ManifestTestSupport.h`와 `AssetImportTestSupport.h`는 이름을 쓰는 함수의 본문을 `.cpp`로 옮긴다. 두 헤더가 시험 파일 여럿을 목록에 묶는다.
+- `AssetDiagnosticName`과 `AssetDiagnosticIsWarning`의 본문은 `PackageReader.cpp`에서 새 `AssetDiagnostic.cpp`로 옮긴다. 코드를 더할 때 패키지 reader가 다시 컴파일되지 않는다.
+
+**그대로인 것.** 이 enum은 리플렉션 타입이 아니다(`ROCKS_ENUM`이 없고, 도구와 stable ID 파일에도 이름이 없다). 그래서 MetaCompiler와 생성 코드는 바뀌지 않는다. 메시 너겟 헤더는 경고를 번호로 저장한다. 값과 순서를 바꾸지 않으므로 너겟과 쿠킹 결과도 그대로다. 새 코드는 지금처럼 목록 맨 끝에만 더한다.
+
+**효과.** 코드 하나를 더할 때 다시 컴파일되는 컴파일 단위의 수다. 2026-12-31의 빌드 셋이 남긴 의존 기록(`.obj.deps`)에서 셌다. "뒤"의 수는 코드의 이름을 쓰는 파일을 읽는 단위를 센 추정이고, 빌드로 잰 값이 아니다. 유니티 묶음은 한 단위로 센다.
+
+| 빌드 | 전체 단위 | 지금 | 나누기만 | 공개 헤더 정리 | 시험 도우미까지 |
+|---|---|---|---|---|---|
+| EditorTests Debug | 4,720 | 1,480 | 809 | 134 | 116 |
+| EngineTests Debug | 3,942 | 969 | 451 | 361 | 288 |
+| RocksStrata Development | 3,936 | 1,177 | 752 | 119 | 119 |
+
+**정책 검사.** `PolicyChecks`에 하나를 더한다: `Public` 폴더의 헤더가 `AssetDiagnosticCode.h`를 include하거나 주석 밖에서 `AssetDiagnosticCode::<이름>`을 쓰면 실패, 그 밖의 파일이 이름을 쓰면서(별칭 `using C = AssetDiagnosticCode` 포함) `AssetDiagnosticCode.h`를 직접 include하지 않으면 실패. 별칭을 헤더에서 받아 쓰는 시험(`CookTestSupport.h`)은 그 헤더의 include로 충분하다.
+
+**시험.** 이름 테이블 시험 `AssetPackage_DiagnosticNames`가 목록과 이름을 그대로 지킨다. 기본값에 기대던 두 곳은 경고 코드가 `UnsupportedSetting`인지 보는 시험이 있는지 확인하고, 없으면 더한다. 정책 검사는 어기는 예와 지키는 예를 시험한다. 구현 뒤 코드 하나를 더한 계획(plan)으로 위 표의 수를 다시 센다.
+
+**순서.** 많은 `.cpp`에 include 한 줄이 늘어 다른 작업과 겹치므로, 일반 묶음이 push된 바로 뒤에 한 번에 넣는다. include 줄은 스크립트로 넣고, 그 시점의 트렁크에서 대상 파일을 다시 찾는다(2026-12-31 기준 `.cpp` 약 660개).
+
 ### 4.7 엔진 콘텐츠 마운트 `/Engine`(설계 — 2026-11-29, EC1a·EC1b)
 
 엔진이 제공하는 에셋(기본 머티리얼·기본 글꼴 등 — 쿠킹은 [10.4절](10-Cooker/10.4-EngineContent.ko.md))을 프로젝트 밖 엔진 폴더에 둔다. 요청: rocks-d5(머티리얼)·rocks-80(렌더) 기본 머티리얼, Font FP7. UE 대조(UE 5.8): `/Engine/` 마운트가 `FPaths::EngineContentDir()`이고 읽기 전용이 아니다(`CoreUObject/Private/Misc/PackageName.cpp:804`·`:812` 경로, `:900` `LocalInsertMountPoint(EngineRootPath, EngineContentPath, EMountFlags::NotReadOnly)`). 설계 교차 검증 1차(치명 1·중요 9·사소 5, 2026-11-29)를 반영했다. 에디터 전용 엔진 콘텐츠 `/Engine/Editor`의 쿠킹 제외는 [10.5절](10-Cooker/10.5-EditorContent.ko.md)이다(EE1).
