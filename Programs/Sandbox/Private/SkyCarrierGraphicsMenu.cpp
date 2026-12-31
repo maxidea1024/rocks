@@ -72,7 +72,7 @@ constexpr float FootGap = 14.0f;
 constexpr usize LabelLetters = 26;
 constexpr usize ValueLetters = 30;
 constexpr usize TabLetters = 12;
-constexpr usize StatsLetters = 24;
+constexpr usize StatsLetters = 32;
 constexpr usize SizesLetters = 44;
 
 constexpr uint64 RateNanoseconds = 400'000'000ull;
@@ -131,8 +131,16 @@ ui::CanvasSlot TabSlot(usize tab) noexcept {
 }
 
 // 상수 서식과 자리수가 정해진 값이라 실패하지 않는다.
-void AppendRate(FixedStringBuilder& text, float framesPerSecond) noexcept {
-    (void)text.TryAppendFormat("{} fps", static_cast<uint32>(framesPerSecond + 0.5f));
+// shown은 화면에 나온 프레임률이다. 생성 프레임이 있으면 그린 것과 나란히 쓴다.
+void AppendRate(FixedStringBuilder& text, float framesPerSecond, float shown) noexcept {
+    const uint32 rendered = static_cast<uint32>(framesPerSecond + 0.5f);
+    const uint32 displayed = static_cast<uint32>(shown + 0.5f);
+    if (displayed > rendered) {
+        (void)text.TryAppendFormat("{} / {} fps", rendered, displayed);
+        return;
+    }
+
+    (void)text.TryAppendFormat("{} fps", rendered);
 }
 
 void AppendTime(FixedStringBuilder& text, float framesPerSecond) noexcept {
@@ -542,13 +550,18 @@ void SkyCarrierGraphicsMenu::MeasureFrame() noexcept {
     const uint64 now = platform::MonotonicNanoseconds();
     if (rateStart_ == 0) {
         rateStart_ = now;
+        rateGenerated_ = screen_.Renderer().GeneratedFrames();
         return;
     }
 
     ++rateFrames_;
     if (now - rateStart_ >= RateNanoseconds) {
-        framesPerSecond_ = static_cast<float>(rateFrames_ * NanosecondsPerSecond /
-                                              static_cast<double>(now - rateStart_));
+        const double perSecond = NanosecondsPerSecond / static_cast<double>(now - rateStart_);
+        const uint64 generated = screen_.Renderer().GeneratedFrames();
+        framesPerSecond_ = static_cast<float>(rateFrames_ * perSecond);
+        shownPerSecond_ =
+            static_cast<float>((rateFrames_ + (generated - rateGenerated_)) * perSecond);
+        rateGenerated_ = generated;
         rateStart_ = now;
         rateFrames_ = 0;
     }
@@ -570,7 +583,7 @@ void SkyCarrierGraphicsMenu::WriteStats() noexcept {
 
     char rateStorage[StatsLetters + 8];
     FixedStringBuilder rate{Span<char>(rateStorage)};
-    AppendRate(rate, framesPerSecond_);
+    AppendRate(rate, framesPerSecond_, shownPerSecond_);
     (void)rate.TryAppend("   ");
     AppendTime(rate, framesPerSecond_);
     const float right = PanelWidth - LabelX;
@@ -592,7 +605,7 @@ void SkyCarrierGraphicsMenu::WriteOsd(StringView sizes) noexcept {
     char storage[StatsLetters + 8];
     FixedStringBuilder text{Span<char>(storage)};
     if (rate) {
-        AppendRate(text, framesPerSecond_);
+        AppendRate(text, framesPerSecond_, shownPerSecond_);
     }
 
     if (rate && time) {

@@ -7,6 +7,7 @@
 #include <Platform/FloatingPointEnvironment.h>
 #include <Task/ParallelFor.h>
 
+#include "PolyteBoxPartition.h"
 #include "PolyteClusterAppend.h"
 #include "PolyteGroupReduction.h"
 #include "PolyteSourceInput.h"
@@ -26,6 +27,12 @@ using namespace polyte_build;
 constexpr usize StallDivisor = 64;
 constexpr uint32 MaxStalledLevels = 2;
 
+// voxel cluster 묶음의 가장 작은 크기다. 이보다 작으면 줄지 않아 같은 자리에서 멈춘다.
+constexpr uint32 MinVoxelGroup = 8;
+
+// 하나 남은 voxel cluster를 줄일 brick 상한이다(UE ExtraVoxelLevels).
+constexpr uint32 RootBrickLimits[] = {64, 32};
+
 constexpr uint32 NoOwner = NumericLimits<uint32>::Max();
 
 Result<void> OutOfMemory() noexcept {
@@ -42,7 +49,7 @@ struct Level {
     Array<Vec3> positions;
     Array<uint32> indices;
     Array<MeshCluster> clusters;
-    // cluster마다의 묶음 번호다.
+    // cluster마다의 묶음 번호다. 이번 단계에 줄이지 않는 cluster는 NoOwner다.
     Array<uint32> groups;
     // 묶음마다 children 안 시작 자리다(묶음 수 + 1개).
     Array<uint32> groupStarts;
@@ -57,7 +64,8 @@ class DagBuilder {
 public:
     DagBuilder(const PolyteDagInput& input, Allocator& scratch, PolyteDag& out,
                PolyteDagIssue& issue) noexcept
-        : input_(input), scratch_(scratch), dag_(out), issue_(issue), pending_(scratch) {
+        : input_(input), scratch_(scratch), dag_(out), issue_(issue), pending_(scratch),
+          leaves_(scratch), voxelSource_(scratch), dropped_(scratch) {
     }
 
     Result<void> Run() noexcept {
@@ -79,6 +87,10 @@ public:
             stalled = before - pending_.Size() < before / StallDivisor ? stalled + 1 : 0;
         }
 
+        if (auto shrunk = ShrinkVoxelRoot(); !shrunk) {
+            return shrunk;
+        }
+
         return AddRoots();
     }
 
@@ -87,6 +99,8 @@ private:
         Array<float> attributes(scratch_);
         dag_.set.format = ChooseSourceFormat(input_.vertices, input_.explicitTangents);
         dag_.boneCount = input_.vertices.boneCount;
+        dag_.set.voxelRoughness = input_.voxels.enabled && input_.voxels.normalDistribution;
+        dag_.set.voxelCoverage = input_.voxels.enabled && input_.voxels.opacity;
         if (auto gathered = GatherAttributes(input_.vertices, dag_.set.format, attributes);
             !gathered) {
             return gathered;
@@ -98,7 +112,7 @@ private:
         source.attributes = attributes.View();
         source.indices = input_.indices;
         source.triangleSections = input_.triangleSections;
-        WorkMesh work(scratch_);
+        WorkMesh& work = leaves_;
         if (auto built = BuildWorkMesh(source, work); !built) {
             return built;
         }
@@ -112,6 +126,12 @@ private:
 
         if (auto appended = AppendPolyteClusters(work, list, dag_.set, issue_); !appended) {
             return appended;
+        }
+
+        if (input_.voxels.enabled) {
+            if (auto built = voxelSource_.Build(work); !built) {
+                return built;
+            }
         }
 
         dag_.leafTriangles = work.TriangleCount();
@@ -147,9 +167,17 @@ private:
             MeshCluster item;
             item.firstTriangle = static_cast<uint32>(level.indices.Size() / 3);
             item.triangleCount = cluster.triangleCount;
-            item.vertexCount = cluster.vertexCount;
-            if (!level.clusters.TryPushBack(item) ||
-                !level.positions.TryAppend(dag_.set.Positions(cluster)) ||
+            item.vertexCount = cluster.IsVoxels() ? 0 : cluster.vertexCount;
+            if (!level.clusters.TryPushBack(item)) {
+                return OutOfMemory();
+            }
+
+            // voxel에는 이웃과 함께 쓰는 정점이 없다.
+            if (cluster.IsVoxels()) {
+                continue;
+            }
+
+            if (!level.positions.TryAppend(dag_.set.Positions(cluster)) ||
                 !level.indices.TryEnsureCapacity(level.indices.Size() +
                                                  static_cast<usize>(cluster.triangleCount) * 3)) {
                 return OutOfMemory();
@@ -163,7 +191,10 @@ private:
         return Result<void>::Success();
     }
 
-    Result<void> GroupLevel(Level& level) noexcept {
+    // 단계의 cluster를 묶음으로 나눈다. voxel cluster는 함께 쓰는 정점이 없으므로 따로
+    // 묶는다(10.3.7절). 혼자 남은 voxel cluster의 묶음은 NoOwner다. keepLone이 참이면 그것도 묶음
+    // 하나가 된다.
+    Result<void> GroupLevel(Level& level, bool keepLone) noexcept {
         const usize count = pending_.Size();
         if (auto filled = FillArray(level.groups, count, uint32{0}); !filled) {
             return filled;
@@ -171,24 +202,124 @@ private:
 
         level.groupCount = 1;
         if (count > PolyteGroupMaxClusters) {
-            auto grouped = PartitionMeshClusters(level.positions.View(), level.indices.View(),
-                                                 level.clusters.View(), PolyteGroupTargetClusters,
-                                                 level.groups.View());
+            level.groupCount = 0;
+            Array<uint32> triangles(scratch_);
+            Array<uint32> voxels(scratch_);
+            for (uint32 at = 0; at < count; ++at) {
+                Array<uint32>& kind =
+                    dag_.set.clusters[pending_[at]].IsVoxels() ? voxels : triangles;
+                if (!kind.TryPushBack(at)) {
+                    return OutOfMemory();
+                }
+            }
+
+            if (triangles.Size() == 1) {
+                if (!voxels.TryPushBack(triangles[0])) {
+                    return OutOfMemory();
+                }
+
+                triangles.Clear();
+            }
+
+            if (auto grouped = GroupTriangles(level, triangles.View()); !grouped) {
+                return grouped;
+            }
+
+            if (auto grouped = GroupVoxels(level, voxels.View(), keepLone); !grouped) {
+                return grouped;
+            }
+        }
+
+        return ListChildren(level);
+    }
+
+    // which는 level.clusters의 번호다. 묶음 번호는 지금까지의 수에 이어 준다.
+    Result<void> GroupTriangles(Level& level, Span<const uint32> which) noexcept {
+        if (which.IsEmpty()) {
+            return Result<void>::Success();
+        }
+
+        Array<MeshCluster> clusters(scratch_);
+        Array<uint32> groups(scratch_);
+        for (const uint32 at : which) {
+            if (!clusters.TryPushBack(level.clusters[at])) {
+                return OutOfMemory();
+            }
+        }
+
+        if (auto filled = FillArray(groups, which.Size(), uint32{0}); !filled) {
+            return filled;
+        }
+
+        uint32 added = 1;
+        if (which.Size() > PolyteGroupMaxClusters) {
+            auto grouped =
+                PartitionMeshClusters(level.positions.View(), level.indices.View(), clusters.View(),
+                                      PolyteGroupTargetClusters, groups.View());
             if (!grouped) {
                 return Result<void>::Failure(grouped.Error());
             }
 
-            level.groupCount = grouped.Value();
+            added = grouped.Value();
         }
 
+        for (usize index = 0; index < which.Size(); ++index) {
+            level.groups[which[index]] = level.groupCount + groups[index];
+        }
+
+        level.groupCount += added;
+        return Result<void>::Success();
+    }
+
+    Result<void> GroupVoxels(Level& level, Span<const uint32> which, bool keepLone) noexcept {
+        if (which.Size() == 1 && !keepLone) {
+            level.groups[which[0]] = NoOwner;
+            return Result<void>::Success();
+        }
+
+        Array<PartitionBox> boxes(scratch_);
+        for (const uint32 at : which) {
+            const PolyteCluster& cluster = dag_.set.clusters[pending_[at]];
+            if (!boxes.TryPushBack(PartitionBox{cluster.boxMin, cluster.boxMax, 0})) {
+                return OutOfMemory();
+            }
+        }
+
+        BoxPartitionLimits limits;
+        limits.minItems = MinVoxelGroup;
+        limits.maxItems = PolyteGroupMaxClusters;
+        BoxPartition parts(scratch_);
+        auto split = PartitionBoxes(boxes.View(), limits, parts);
+        if (!split) {
+            return Result<void>::Failure(split.Error());
+        }
+
+        // 수의 한도뿐이므로 늘 가를 수 있다.
+        if (!split.Value()) {
+            return Result<void>::Failure(ErrorCode::Overflow);
+        }
+
+        for (uint32 part = 0; part < parts.PartCount(); ++part) {
+            for (const uint32 index : parts.Part(part)) {
+                level.groups[which[index]] = level.groupCount + part;
+            }
+        }
+
+        level.groupCount += parts.PartCount();
+        return Result<void>::Success();
+    }
+
+    Result<void> ListChildren(Level& level) noexcept {
         Array<uint32> next(scratch_);
         if (!FillArray(level.groupStarts, usize{level.groupCount} + 1, uint32{0}) ||
-            !FillArray(level.children, count, uint32{0})) {
+            !FillArray(level.children, level.groups.Size(), uint32{0})) {
             return OutOfMemory();
         }
 
         for (const uint32 group : level.groups) {
-            ++level.groupStarts[usize{group} + 1];
+            if (group != NoOwner) {
+                ++level.groupStarts[usize{group} + 1];
+            }
         }
 
         for (uint32 group = 0; group < level.groupCount; ++group) {
@@ -199,8 +330,10 @@ private:
             return OutOfMemory();
         }
 
-        for (usize at = 0; at < count; ++at) {
-            level.children[next[level.groups[at]]++] = static_cast<uint32>(at);
+        for (usize at = 0; at < level.groups.Size(); ++at) {
+            if (level.groups[at] != NoOwner) {
+                level.children[next[level.groups[at]]++] = static_cast<uint32>(at);
+            }
         }
 
         return Result<void>::Success();
@@ -310,11 +443,60 @@ private:
         reduction.children = Span<const uint32>(children, count);
         reduction.locked = level.locked.View().Slice(
             level.lockStarts[group], level.lockStarts[group + 1] - level.lockStarts[group]);
+        for (const uint32 child : reduction.children) {
+            reduction.level = math::Max(reduction.level, dag_.set.clusters[child].level);
+        }
+
+        SetVoxelInput(reduction);
         reduction.sectionCount = sectionCount_;
         reduction.lerpUvs = input_.lerpUvs;
         reduction.preserveArea = input_.preserveArea;
         reduction.maxEdgeLengthFactor = input_.maxEdgeLengthFactor;
         return ReducePolyteGroup(reduction, out);
+    }
+
+    void SetVoxelInput(GroupReductionInput& reduction) const noexcept {
+        reduction.voxels = &input_.voxels;
+        reduction.voxelSource = &voxelSource_;
+        reduction.dropped = &dropped_;
+    }
+
+    // 하나만 남은 voxel cluster를 더 작게 줄인다. 아주 멀리서 픽셀보다 작은 voxel을 그리지 않게
+    // 한다.
+    Result<void> ShrinkVoxelRoot() noexcept {
+        for (const uint32 limit : RootBrickLimits) {
+            if (pending_.Size() != 1 || dag_.set.clusters[pending_[0]].brickCount <= limit) {
+                continue;
+            }
+
+            const uint32 child = pending_[0];
+            GroupReductionInput reduction;
+            reduction.set = &dag_.set;
+            reduction.children = Span<const uint32>(&child, 1);
+            reduction.level = dag_.set.clusters[child].level;
+            reduction.brickLimit = limit;
+            reduction.shrinkRoot = true;
+            SetVoxelInput(reduction);
+            GroupReduction result(scratch_);
+            auto reduced = ReducePolyteGroup(reduction, result);
+            issue_ = issue_ == PolyteDagIssue::None ? result.issue : issue_;
+            if (!reduced) {
+                return reduced;
+            }
+
+            if (!result.reduced) {
+                break;
+            }
+
+            Array<uint32> next(scratch_);
+            if (auto added = AddParents(reduction.children, result, next); !added) {
+                return added;
+            }
+
+            pending_ = Move(next);
+        }
+
+        return Result<void>::Success();
     }
 
     // 묶음을 더하고 자식에 번호를 준다. 부모 자리는 호출자가 채운다.
@@ -349,7 +531,7 @@ private:
             return gathered;
         }
 
-        if (auto grouped = GroupLevel(level); !grouped) {
+        if (auto grouped = GroupLevel(level, false); !grouped) {
             return grouped;
         }
 
@@ -368,6 +550,12 @@ private:
         }
 
         Array<uint32> next(scratch_);
+        for (usize at = 0; at < level.groups.Size(); ++at) {
+            if (level.groups[at] == NoOwner && !next.TryPushBack(pending_[at])) {
+                return OutOfMemory();
+            }
+        }
+
         for (uint32 group = 0; group < level.groupCount; ++group) {
             uint32 children[PolyteGroupMaxClusters] = {};
             const uint32 first = level.groupStarts[group];
@@ -417,6 +605,16 @@ private:
             parent.lodError = group.parentLodError;
             parent.level = group.level + 1;
             parent.generatingGroup = static_cast<uint32>(dag_.groups.Size() - 1);
+            if (!result.droppedStarts.IsEmpty()) {
+                const uint32 first = result.droppedStarts[index];
+                const uint32 count = result.droppedStarts[usize{index} + 1] - first;
+                if (auto kept = dropped_.Set(group.firstParent + index,
+                                             result.dropped.View().Slice(first, count));
+                    !kept) {
+                    return kept;
+                }
+            }
+
             if (!next.TryPushBack(group.firstParent + index)) {
                 return OutOfMemory();
             }
@@ -437,7 +635,8 @@ private:
             return gathered;
         }
 
-        if (auto grouped = GroupLevel(level); !grouped) {
+        // 어느 묶음에도 들지 않은 cluster는 page에 놓이지 않는다. 여기서는 하나라도 묶는다.
+        if (auto grouped = GroupLevel(level, true); !grouped) {
             return grouped;
         }
 
@@ -471,6 +670,11 @@ private:
     PolyteDagIssue& issue_;
     // 아직 묶이지 않은 cluster 번호다.
     Array<uint32> pending_;
+    // 원본 메시와, 그 메시에 쏘는 광선 구조다. voxel을 재는 묶음만 광선 구조를 쓴다.
+    WorkMesh leaves_;
+    VoxelSource voxelSource_;
+    // 묶음을 줄이며 뺀 칸이다. 다음 단계가 칸을 찾을 때 쓴다.
+    DroppedVoxels dropped_;
     uint32 sectionCount_ = 0;
 };
 
@@ -485,7 +689,11 @@ struct BuildJob {
 
 Result<void> BuildPolyteDag(const PolyteDagInput& input, PolyteDag& out,
                             PolyteDagIssue* issue) noexcept {
-    if (!math::IsFinite(input.maxEdgeLengthFactor) ||
+    const PolyteVoxelSettings& voxels = input.voxels;
+    const bool validVoxels =
+        !voxels.enabled || (voxels.rayCount != 0 && voxels.rayBackUp >= 0.0f &&
+                            math::IsFinite(voxels.rayBackUp) && !input.preserveArea);
+    if (!validVoxels || !math::IsFinite(input.maxEdgeLengthFactor) ||
         !polyte_build::ValidSource(input.vertices, input.indices, input.triangleSections,
                                    input.explicitTangents)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);

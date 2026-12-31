@@ -1,5 +1,6 @@
 #include "NetDirtyTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Object/ContainerValueOps.h>
 #include <Object/EditObjects.h>
@@ -588,6 +589,7 @@ TEST(NetContainers_ReflectionAndPathWritesReachTheContent) {
     REQUIRE(scene.Write(scene.object, type, "hits[0].damage", scene.Int(70)));
     CHECK(inventory.hits[0].damage == 70 && inventory.hits.IdAt(0) == 1 && scene.Took("hits"));
 
+#if ROCKS_WITH_EDITOR_DATA
     // 통째로 떼어 다른 객체에 쓴다. 저장과 불러오기는 NetContainerGraphTests가 본다.
     auto lease = scene.types.Acquire(type);
     REQUIRE(lease);
@@ -607,6 +609,7 @@ TEST(NetContainers_ReflectionAndPathWritesReachTheContent) {
     CHECK(other.hits.Size() == 1 && other.hits[0].damage == 70 && other.labels.Count() == 1);
     REQUIRE(other.wounds.Count() == 1);
     CHECK(other.wounds.Find(4)->damage == 8);
+#endif
 }
 
 TEST(NetContainers_BindingFollowsTheObject) {

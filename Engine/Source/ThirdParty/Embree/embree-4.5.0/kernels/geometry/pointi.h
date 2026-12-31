@@ -73,7 +73,7 @@ namespace embree
       return numPrimitives;
     }
 
-    __forceinline unsigned int geomID(unsigned int i = 0) const {
+    __forceinline unsigned int geomID(unsigned int i [[maybe_unused]] = 0) const {
       return sharedGeomID;
     }
 

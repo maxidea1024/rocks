@@ -58,7 +58,7 @@ namespace embree
       Vec3fa S;
       __forceinline WoopPrecalculations1() {}
 
-      __forceinline WoopPrecalculations1(const Ray& ray, const void* ptr)
+      __forceinline WoopPrecalculations1(const Ray& ray, const void* ptr [[maybe_unused]])
       {
         kz = maxDim(abs(ray.dir));
         kx = (kz+1) % 3;
@@ -81,7 +81,7 @@ namespace embree
 
       __forceinline WoopIntersector1() {}
 
-      __forceinline WoopIntersector1(const Ray& ray, const void* ptr) {}
+      __forceinline WoopIntersector1(const Ray& ray [[maybe_unused]], const void* ptr [[maybe_unused]]) {}
 
       static __forceinline bool intersect(const vbool<M>& valid0,
                                           Ray& ray,

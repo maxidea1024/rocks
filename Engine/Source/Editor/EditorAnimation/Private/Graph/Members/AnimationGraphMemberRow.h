@@ -38,6 +38,12 @@ public:
     Result<void> Initialize() noexcept;
     Result<void> Bind(ui::TableItem item) noexcept;
     void SetSelected(bool selected) noexcept;
+    // 도는 그래프면 이름을 활동의 색으로 보인다.
+    void SetRunning(bool running) noexcept;
+
+    bool IsRunning() const noexcept {
+        return running_;
+    }
 
     uint64 Key() const noexcept {
         return item_.key;
@@ -81,6 +87,7 @@ private:
     Optional<bool> dropBelow_{};
     uint32 hoverCount_ = 0;
     bool selected_ = false;
+    bool running_ = false;
 };
 
 } // namespace rocks::editor

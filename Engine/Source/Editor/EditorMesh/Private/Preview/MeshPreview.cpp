@@ -472,7 +472,7 @@ void MeshPreview::OnPick(const EditorPreviewPick& pick) noexcept {
 
         const Optional<ObjectHandle> component = scene->FindComponent(instance);
         if (!component.HasValue()) {
-            // 답이 오는 사이 LOD가 바뀌었거나 메시를 다시 만들었다.
+            // 답이 오는 사이 메시를 다시 만들었다.
             stale = true;
             return Optional<uint32>();
         }
@@ -482,8 +482,9 @@ void MeshPreview::OnPick(const EditorPreviewPick& pick) noexcept {
             return Optional<uint32>();
         }
 
-        // 새 LOD를 기다리며 앞 LOD를 그리는 동안의 답은 다른 LOD의 섹션 번호다.
-        const Optional<uint32> lod = scene->FindInstanceLod(instance);
+        // 새 LOD를 기다리며 앞 LOD를 그리는 동안의 답이나, 답이 오는 사이 LOD가 바뀐 답은 다른
+        // LOD의 섹션 번호다.
+        const Optional<uint32> lod = scene->FindPickedInstanceLod(result.frame, instance);
         if (!lod.HasValue() || static_cast<int32>(lod.Value()) != shown.Value()) {
             stale = true;
             return Optional<uint32>();

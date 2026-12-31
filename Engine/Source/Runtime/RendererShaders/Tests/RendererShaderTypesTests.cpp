@@ -187,8 +187,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // render target에 머티리얼을 그리는 VS·PS(RenderTargetTexture 7.3절)가 더해졌다.
     // 가상 텍스처의 페이지 테이블을 고치는 VS·PS(VirtualTexture 4.2절)와 페이지를 그리는
     // VS·PS(머티리얼 — 6.3절), 압축과 정리 CS(6.5절)가 더해졌다.
+    // voxel cluster를 그리는 타입 열(Polyte 10.6절 PY14c–PY14e)이 더해졌다.
     // 프레임 생성의 보간 CS 열하나(57.5절 FG2)와 optical flow CS 일곱(57.5절 FG1b)이 더해졌다.
-    REQUIRE(types.Size() == 554);
+    REQUIRE(types.Size() == 564);
     CHECK(FindType("GlobalDistanceFieldTerrainPagesCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainCompositeCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainObjectsCompute") != nullptr);
@@ -217,6 +218,14 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         REQUIRE(type != nullptr);
         CHECK((type->requiredFeatures & shader::ShaderFeatureRayQuery) != 0);
     }
+
+    // Polyte의 자원을 읽는 그림자 CS는 Polyte를 쿠킹하는 형식에만 있다.
+    const shader::ShaderTypeDesc* surfaceError = FindType("RayShadowSurfaceErrorCompute");
+    const shader::ShaderTypeDesc* polyteCull = FindType("PolyteInstanceCullCompute");
+    REQUIRE(surfaceError != nullptr && polyteCull != nullptr);
+    CHECK((surfaceError->requiredFeatures & shader::ShaderFeatureRayQuery) != 0);
+    CHECK(surfaceError->shouldCompile != nullptr &&
+          surfaceError->shouldCompile == polyteCull->shouldCompile);
 
     // 히트를 비추는 CS는 한 번 튕기는 것과 여러 번 튕기는 것 둘이다.
     const shader::ShaderTypeDesc* hitLighting = FindType("RadiaRayHitLightingCompute");
@@ -746,7 +755,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 형식에만 있다.
         usize rayTracingCombinations;
         usize distanceFieldCombinations;
-        // Polyte 타입이다. 64 bit 저장 이미지가 있는 형식에만 있다(Polyte 5.5절).
+        // Polyte 타입이다. 64 bit 저장 이미지가 있는 형식에만 있다(Polyte 5.5절). voxel을 그리는
+        // 타입은 열이다(10.6절).
         usize polyteCombinations;
         usize heterogeneousVolumeCombinations;
         usize sparseVolumeTextureCombinations;
@@ -762,7 +772,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 가상 텍스처의 페이지를 압축하는 CS(BC 일곱, D3D가 아니면 ETC 일곱도)와 정리하는 CS
         // 넷(VirtualTexture 6.5절)이다. 픽셀 저장 이미지가 있는 형식에만 있다.
         usize virtualTexturePageCombinations;
-    } enumerations[] = {{"D3D12_SM6", 2, 11, 18, 37, 80, 32, 23, 37, 18, 13, 2, 23, 6, 11},
+    } enumerations[] = {{"D3D12_SM6", 2, 11, 18, 37, 80, 32, 23, 47, 18, 13, 2, 23, 6, 11},
                         {"GLES31_PC", 1, 0, 0, 0, 0, 0, 0, 0, 8, 6, 1, 0, 4, 18}};
     for (const auto& expected : enumerations) {
         const shader::ShaderFormatFacts facts = FormatFacts(expected.format);

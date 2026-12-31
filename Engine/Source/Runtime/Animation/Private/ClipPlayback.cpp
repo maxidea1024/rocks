@@ -411,14 +411,18 @@ Result<void> LoadAttributes(const ClipPlaybackData& data, ClipPlayback& out,
 
 } // namespace
 
+Result<void> CopyClipCurve(const ClipCurve& from, ClipCurve& to) noexcept {
+    to.name = from.name;
+    to.editable = from.editable;
+    to.metadata = from.metadata;
+    to.disabled = from.disabled;
+    return to.curve.TryCopyFrom(from.curve);
+}
+
 Result<void> CopyClipCurves(Span<const ClipCurve> curves, Array<ClipCurve>& out) noexcept {
     for (const ClipCurve& curve : curves) {
         ClipCurve copy(out.GetAllocator());
-        copy.name = curve.name;
-        copy.editable = curve.editable;
-        copy.metadata = curve.metadata;
-        copy.disabled = curve.disabled;
-        if (auto copied = copy.curve.TryCopyFrom(curve.curve); !copied) {
+        if (auto copied = CopyClipCurve(curve, copy); !copied) {
             return copied;
         }
 

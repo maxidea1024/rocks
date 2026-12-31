@@ -238,17 +238,18 @@ Result<void> EditorControlMixes::RunInTryout(const Command& command) noexcept {
 
     // 게임마다 한다. 하나가 실패해도 나머지에는 걸고 첫 오류를 돌려준다.
     Result<void> result = Result<void>::Success();
-    const auto ran = host->RunInEverySession(
-        Delegate<void(Engine&)>::CreateLambda([this, &command, &result](Engine& engine) noexcept {
-            AudioEngineSubsystem* const audio = tryout_->AudioOf(engine);
-            if (audio == nullptr) {
-                return;
-            }
+    const auto ran =
+        host->RunInEverySession(Delegate<void(Engine&, const ShellTryoutSession&)>::CreateLambda(
+            [this, &command, &result](Engine& engine, const ShellTryoutSession&) noexcept {
+                AudioEngineSubsystem* const audio = tryout_->AudioOf(engine);
+                if (audio == nullptr) {
+                    return;
+                }
 
-            if (auto done = command.Execute(*audio); !done && result) {
-                result = Move(done);
-            }
-        }));
+                if (auto done = command.Execute(*audio); !done && result) {
+                    result = Move(done);
+                }
+            }));
     // 끝내기를 요청한 세션이다. 곧 믹스와 함께 사라진다.
     if (!ran && ran.Error() != ErrorCode::NotReady) {
         return Result<void>::Failure(ran.Error());

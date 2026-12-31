@@ -127,7 +127,7 @@ TS2는 다섯 단계로 나눈다. 앞의 것이 뒤의 것의 기반이다.
 
 **장치 텍스처를 worker에서 만들지 않는 까닭.** UE는 장치가 지원하면 비동기로 만든다. `concurrentResourceCreation`인 장치에서는 여기서도 할 수 있지만, OpenGL ES는 할 수 없어 경로가 둘이 된다. 먼저 렌더 lane에서 만들고, TS2e에서 그 시간을 잰다. 한 프레임에 0.5 ms를 넘으면 worker로 옮긴다.
 
-**장치 할당 크기(GX1).** TS3으로 옮긴다. 예산을 강제하는 단계에서만 쓴다. TS2의 계획은 쿠킹 mip의 byte 합을 쓴다.
+**장치 할당 크기(GX14).** TS3으로 옮긴다(5.10.1절). 예산을 강제하는 단계에서만 쓴다. TS2의 계획은 쿠킹 mip의 byte 합을 쓴다.
 
 **읽을 수 없는 텍스처.** 스트리밍 mip이 sidecar가 아니라 패키지 안에 있으면(`OpenStreamedBulk`가 `Unsupported`) 전체를 상주시킨다. 저장하지 않은 편집 중의 텍스처와 메모리로 만든 텍스처가 그렇다.
 
@@ -291,14 +291,14 @@ streamer.Remove(id.Value());                                 // handle을 Retire
 - 스킨 메시의 LOD는 컴포넌트가 LOD를 바꾸기 전에 기다린다(미리 올린 메시와 머티리얼에 텍스처를 더한다). 바꾼 뒤에 기다리면 옛 LOD의 자세가 멈춘다. 머티리얼만 바뀐 스킨 메시는 정적 메시와 같다. 스킨 메시 에셋을 바꾼 것과 고정 LOD는 같은 까닭으로 기다리지 않고 바로 바뀐다. 새 텍스처가 올라오는 동안은 흐릴 수 있다.
 - 120프레임이 지나면 텍스처가 올라오지 않아도 바꾼다. 프레임 수는 그리고 있는 옛 모습에 센다. 렌더 상태를 매 프레임 다시 만드는 물체도 옛 모습은 그대로라 이 상한에 걸린다. LOD를 되돌려 옛 모습으로 돌아가면 0부터 다시 센다.
 
-**크기를 재지 않는 쓰임.** 데칼, 후처리, 광원 함수, 지형, Plume, UI 머티리얼이 그렇다. 이런 사용자가 있는 머티리얼의 텍스처를 메시의 기록만으로 정하면, 멀리 있는 메시와 가까운 데칼이 함께 쓰는 텍스처가 흐려진다.
-- 머티리얼의 사용자도 종류(`MaterialUserKind`: 잰다, 재지 않는다)를 갖는다. 캐시(`MaterialRenderCache`, `RuntimeMaterialRenderCache`, `RenderSceneResources`)의 `Acquire`와 `Release`, `RenderSceneConnection`의 `UseMaterial`과 `UnuseMaterial`이 받는다. 기본은 "재지 않는다"다. 재는 쪽은 메시 프리미티브(LOD 미리 읽기, 스킨 Polyte 포함)와 엔진 기본 머티리얼이다.
+**크기를 재지 않는 쓰임.** 데칼, 후처리, 광원 함수, Plume, UI 머티리얼이 그렇다. 이런 사용자가 있는 머티리얼의 텍스처를 메시의 기록만으로 정하면, 멀리 있는 메시와 가까운 데칼이 함께 쓰는 텍스처가 흐려진다.
+- 머티리얼의 사용자도 종류(`MaterialUserKind`: 잰다, 재지 않는다)를 갖는다. 캐시(`MaterialRenderCache`, `RuntimeMaterialRenderCache`, `RenderSceneResources`)의 `Acquire`와 `Release`, `RenderSceneConnection`의 `UseMaterial`과 `UnuseMaterial`이 받는다. 기본은 "재지 않는다"다. 재는 쪽은 메시 프리미티브(LOD 미리 읽기, 스킨 Polyte, 인스턴스 LOD 목록 포함), 지형 component(5.10.6절), 엔진 기본 머티리얼이다.
 - 연결은 머티리얼을 늘 "잰다"로 한 번 잡는다. 재지 않는 사용자가 하나라도 있는 동안에만 "재지 않는다"로 하나 더 잡는다. 두 번째 것은 상주 목표만 바꾸므로 렌더러의 제거를 기다리지 않고 바로 놓는다. 그래서 놓기를 기다리는 목록은 종류를 몰라도 된다.
 - 런타임 머티리얼도 부모를 같은 방식으로 잡는다. 부모를 기본값으로 잡으면 런타임 머티리얼 하나가 부모의 텍스처를 모두 전체 상주로 만든다. 자기가 바꾼 텍스처는 스스로 센다.
 - 장면을 거치지 않고 캐시를 바로 쓰는 쪽(머티리얼 미리보기, UI)도 이 기본값으로 안전하다.
 - 재지 않는 사용자가 하나라도 있는 머티리얼은 텍스처마다 `AddUnmeasuredUser`를 부른다. 놓기를 기다리는 옛 판도 놓을 때까지 센다. 세다가 메모리가 모자라면 되돌리고 다음 `Update`에서 다시 한다.
 - 기록이 없는 쓰임은 머티리얼을 바꿀 때 새 텍스처를 기다리지 않는다. 처음에는 작은 mip으로 보이고, 모든 mip을 요구하므로 곧 선명해진다.
-- 데칼과 지형의 기록은 그쪽 단계에서 더한다.
+- 데칼의 기록은 그쪽 단계에서 더한다.
 
 **관찰 지점.** 등록된 모든 view에서 만든다(`TextureViewpointOf`). 모은 것은 `RenderSceneConnection::TextureViewpoints()`가 주고, 호스트가 텍스처 캐시의 `Update`에 넘긴다. 다음 계산이 쓴다.
 - 다시 그리지 않은 view(Realtime을 끈 에디터 뷰포트)는 마지막 관찰 지점을 그대로 쓴다. view의 등록이 풀릴 때 지운다. LOD 선택의 `KeepUndrawnViews`와 같은 까닭이다. 이렇게 하지 않으면 한 번 그린 뒤 관찰 지점이 사라져 텍스처가 내려간다.
@@ -317,8 +317,11 @@ streamer.Remove(id.Value());                                 // handle을 Retire
 | `render.texture_streaming.enable` | true | 끄면 모든 텍스처의 목표가 전체 mip이 된다. 켜면 계획이 정한다 |
 | `render.texture_streaming.pool_size_mb` | 1000 | 상주 풀. 0이면 제한이 없다(UE와 같다. UE는 이때 전송의 상한도 풀지만 여기서는 `temporary_mb`를 지킨다) |
 | `render.texture_streaming.temporary_mb` | 50 | 진행 중인 전송의 상한 |
+| `render.texture_streaming.max_uploads_per_frame`, `upload_mb_per_frame` | 0, 0(없음) | 한 프레임에 올리는 수와 바이트의 상한. [5.10.3절](05d-BudgetEnforcement.ko.md) |
+| `render.texture_streaming.vram_percent`, `vram_reserve_mb`, `limit_to_vram` | 70, 1024, false | 풀을 장치 메모리에 맞춘다. [5.10.1절](05d-BudgetEnforcement.ko.md) |
 | `render.texture_streaming.frames_per_update` | 5 | 계산을 시작해서 거둘 때까지의 프레임 수. 기록 10만 개마다 하나씩 더한다(5.7.2절) |
 | `render.texture_streaming.mip_bias` | 0 | 모든 스트리밍 텍스처의 최대 mip을 줄인다 |
+| `render.texture_group.quality_level`, `max_quality_level`, `memory_tier` | −1, −1, 0 | 그룹의 등급별 최대 크기를 고른다. 뒤의 둘은 시작할 때만 정한다. [5.10.2절](05d-BudgetEnforcement.ko.md) |
 | `render.texture_streaming.boost` | 1 | 요구 크기에 곱한다 |
 | `render.texture_streaming.hidden_scale` | 0.5 | 숨은 것의 요구 |
 | `render.texture_streaming.max_hidden_boost` | 1.5 | view의 확대 배율 가운데 숨은 것에도 적용하는 최댓값 |
@@ -326,7 +329,7 @@ streamer.Remove(id.Value());                                 // handle을 Retire
 
 **어디에 두는가.** 변수의 정의와 등록은 Renderer다(`TextureStreamingCVars.cpp`). 품질 묶음 `quality.texture`가 Renderer에 있고, 묶음의 항목은 다른 모듈의 변수를 가리킬 수 없다(모듈마다 DLL인 빌드에서 그 주소가 상수가 아니다). 값은 `render::TextureStreamingSettings`(RenderData)로 묶어 읽고(`TextureStreamingSettingsFromCVars`), 호스트가 프레임마다 `TextureStreamer::ApplySettings`에 준다. 앞에서 준 값과 같으면 아무 일도 하지 않는다. 다르면 다음 계산부터 듣는다.
 
-**품질 등급.** `quality.texture`의 등급 0–4가 풀을 400·600·800·1000·3000 MiB로, `boost`를 0.3·1·1·1·1로 정한다(UE TextureQuality와 같다). UE의 등급 0·1은 `r.Streaming.MipBias`도 16·1로 정하지만 옮기지 않는다. UE에서 그 값은 `r.Streaming.UsePerTextureBias`(기본 켬)와 함께, 예산이 모자랄 때 텍스처마다 최대 해상도를 몇 mip까지 깎아도 되는지를 뜻한다. Rocks의 상주 계획은 그런 한도 없이 예산에 맞춘다(4.10절). UE의 등급이 함께 바꾸는 세 값도 아직 없다(TS3): 등급 0만 켜는 `r.Streaming.AmortizeCPUToGPUCopy`와 `MaxNumTexturesToStreamPerFrame` 1, 등급 0–2가 켜는 `r.Streaming.LimitPoolSizeToVRAM`(`Engine/Config/BaseScalability.ini:743–792`). 그룹의 품질 등급별·메모리 등급별 최대 크기와 bias(`maxLodSizeLow`–`maxLodSizeEpic`, `maxLodSizeSmaller`·`Smallest`, `lodBiasSmaller`·`Smallest`)도 쿠킹 메타에만 있고 아직 듣지 않는다(TS3). UE에서도 품질 등급별 크기는 `r.TextureGroupQualityLevel`이나 `r.TextureGroupMaxQualityLevel`을 정해야 듣고, 둘 다 기본은 -1(쓰지 않음)이다(`TextureLODSettings.cpp:39, 97–105, 297–316`).
+**품질 등급.** `quality.texture`의 등급 0–4가 풀을 400·600·800·1000·3000 MiB로, `boost`를 0.3·1·1·1·1로 정하고, `limit_to_vram`을 0–2에서 켠다(UE TextureQuality와 같다). UE의 등급 0·1은 `r.Streaming.MipBias`도 16·1로 정하지만 옮기지 않는다. UE에서 그 값은 `r.Streaming.UsePerTextureBias`(기본 켬)와 함께, 예산이 모자랄 때 텍스처마다 최대 해상도를 몇 mip까지 깎아도 되는지를 뜻한다. Rocks의 상주 계획은 그런 한도 없이 예산에 맞춘다(4.10절). UE의 등급이 함께 바꾸는 세 값도 아직 없다(TS3): 등급 0만 켜는 `r.Streaming.AmortizeCPUToGPUCopy`와 `MaxNumTexturesToStreamPerFrame` 1, 등급 0–2가 켜는 `r.Streaming.LimitPoolSizeToVRAM`(`Engine/Config/BaseScalability.ini:743–792`). 그룹의 품질 등급별·메모리 등급별 최대 크기와 bias(`maxLodSizeLow`–`maxLodSizeEpic`, `maxLodSizeSmaller`·`Smallest`, `lodBiasSmaller`·`Smallest`)도 쿠킹 메타에만 있고 아직 듣지 않는다(TS3). UE에서도 품질 등급별 크기는 `r.TextureGroupQualityLevel`이나 `r.TextureGroupMaxQualityLevel`을 정해야 듣고, 둘 다 기본은 -1(쓰지 않음)이다(`TextureLODSettings.cpp:39, 97–105, 297–316`).
 
 **`mip_bias`.** 늘 빼는 mip이다. UE에서 `UsePerTextureBias`를 끈 것과 같다. 지형 height·weight 맵과 HierarchicalLOD 그룹에서는 빼지 않는다(UE `IsMaxResolutionAffectedByGlobalBias`, `ES/StreamingTexture.h:251–258`). 그 함수는 `IgnoreStreamingMipBias`를 켜고 강제로 상주시킨 텍스처와, 에디터에서 강제로 상주시킨 텍스처도 뺀다. Rocks에는 그 텍스처별 설정이 없고 에디터에는 아예 0을 주므로, 게임에서 강제로 상주시킨 텍스처는 UE의 기본처럼 bias를 받는다. 고정 목표인 등록(`Full` 사용자가 있는 것, 스트리밍을 끈 때)에서도 빼지 않는다. 크기를 재지 않는 사용자(`AddUnmeasuredUser`)의 텍스처는 계획에 있으므로 뺀다. 등록의 desc는 그대로 두고, 계획에 넣을 때 더한다. 에디터 뷰포트에는 0을 준다. 편집하는 텍스처가 저절로 흐려지면 안 된다(UE도 `GIsEditor`면 0이다).
 
@@ -339,7 +342,7 @@ streamer.Remove(id.Value());                                 // handle을 Retire
 - 한 번 준비된 것은 다시 "올리는 중"으로 돌아가지 않는다. 읽지 못했던 선택 mip을 다시 올리는 동안에도 전에 준비됐을 때의 mip이 있으면 준비된 것이다. 돌아가면 보이던 UI가 깜빡인다. 다 올라와 mip 수가 전과 달라지면 텍스처가 바뀌었다고 알린다. UI 해석기(`UiAssetBrushes`)는 캐시의 맨 위 mip을 보고 알며, 그 텍스처를 그리는 창과 보관 표면을 다시 그리게 한다.
 - 렌더러도 적어 둔 mip 수를 그대로 믿지 않는다. 그래프에 들일 때 장치의 수를 쓴다(RenderBase 7.4절 `mipLevelsFromDevice`). 알림은 다음 프레임에 오므로, 그 사이의 프레임에서는 두 수가 다를 수 있다.
 
-풀의 크기를 장치 메모리에서 정하는 것은 TS3이다.
+풀의 크기를 장치 메모리에서 정하는 것은 TS3이다(5.10.1절).
 
 #### 5.7.6 머티리얼의 표본 배율(TS2c6)
 

@@ -22,12 +22,12 @@
 #include <EditorMesh/ClothPaintSettings.generated.h>
 #include <EditorMesh/ClothPaintSettings.h>
 #include <EditorMesh/MeshEditorIds.h>
-#include <EditorMesh/SkeletonViewSettings.generated.h>
-#include <EditorMesh/SkeletonViewSettings.h>
 #include <Inspector/InspectorModuleApi.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Object/ObjectRegistry.h>
 #include <SettingsEditor/SettingsEditorModuleApi.h>
+#include <SkeletonView/SkeletonViewSettings.generated.h>
+#include <SkeletonView/SkeletonViewSettings.h>
 #include <UiFramework/Application/Commands.h>
 
 // 천 칠하기 설정과 스킨 메시 창을 여는 시험 재료다(Docs/Design/MeshEditor 14.6·14.8절 —

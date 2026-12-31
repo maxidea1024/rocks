@@ -399,7 +399,7 @@ TEST(ValueLocation_InstancedStructSteps) {
     CHECK(Same(Fails(fixture, fixture.root, PathOf(linkedPath), Span<const TypeId>(linkedTypes, 2)),
                ErrorCode::TypeMismatch, PropertyPathError::StaticTypeMismatch, 0));
 
-    // base가 offset 0이 아닌 파생(빈 비리플렉션 base 둘 뒤): base 하위 객체로 옮겨 멤버와 bit를
+    // base가 offset 0이 아닌 파생(LocationMarked 뒤): base 하위 객체로 옮겨 멤버와 bit를
     // 찾는다.
     REQUIRE(value.payload.Emplace<LocationShiftedLeaf>(fixture.types, fixture.allocator));
     LocationShiftedLeaf* shifted = value.payload.Get<LocationShiftedLeaf>();

@@ -95,7 +95,7 @@ GraphEditResult GraphCanvas::RefusedEdit() const noexcept {
     // 모델과 같은 거부 모양이다(읽기 전용 ReadOnly·DependencyFailed, 몸짓 중 Busy·Busy).
     GraphEditResult refused;
     refused.status = CommandStatus::Rejected;
-    const bool readOnly = model_->IsReadOnly();
+    const bool readOnly = IsReadOnly();
     refused.issue = readOnly ? CommandIssue::ReadOnly : CommandIssue::Busy;
     refused.error = readOnly ? ErrorCode::DependencyFailed : ErrorCode::Busy;
     return refused;
@@ -167,6 +167,10 @@ Result<void> GraphCanvas::CollectArrangeNodes(const GraphViewRead& read, Span<co
 
 bool GraphCanvas::MakeArrangeLink(const nodegraph::GraphEdge& edge,
                                   nodegraph::ArrangeLink& out) const noexcept {
+    if (IsLinkNode(edge.fromNode) || IsLinkNode(edge.toNode)) {
+        return false;
+    }
+
     const PinSlot from =
         FindPinSlot(GraphPinRef{edge.fromNode, edge.fromPin, nodegraph::PinDirection::Output});
     const PinSlot to =
@@ -228,7 +232,8 @@ GraphCanvas::HoveredStraightenEdge(const GraphViewRead& read,
 
     Optional<nodegraph::GraphEdge> found;
     for (const nodegraph::GraphEdge& edge : graph.edges) {
-        if (!ArrangeEdgeTouches(edge, pin)) {
+        if (!ArrangeEdgeTouches(edge, pin) || IsLinkNode(edge.fromNode) ||
+            IsLinkNode(edge.toNode)) {
             continue;
         }
 
@@ -301,7 +306,7 @@ Result<void> GraphCanvas::CollectArrangeGroups(const GraphViewRead& read,
     }
 
     Array<Guid> ids(allocator_);
-    if (auto collected = CollectSelectedInGraph(graph, ids); !collected) {
+    if (auto collected = CollectPlacedSelection(graph, ids); !collected) {
         return collected;
     }
 
@@ -346,7 +351,12 @@ GraphEditResult GraphCanvas::ArrangeSelected(StringView action, usize minimum, c
             return ArrangeFailure(grouped.Error());
         }
 
-        if (!groups.comments.IsEmpty() && nodeBoxes.Size() < graph->nodes.Size()) {
+        usize placedNodes = 0;
+        for (const nodegraph::GraphNode& node : graph->nodes) {
+            placedNodes += IsLinkNode(node.id) ? 0 : 1;
+        }
+
+        if (!groups.comments.IsEmpty() && nodeBoxes.Size() < placedNodes) {
             // 재지 않은 노드는 주석 안에 있는지 알 수 없다. 내용을 두고 상자만 옮기지 않는다.
             Log::Warning(LogGraphView,
                          "A graph canvas cannot arrange comments before every node is measured");
@@ -512,7 +522,7 @@ GraphEditResult GraphCanvas::StraightenConnections() noexcept {
         }
 
         Array<Guid> ids(allocator_);
-        if (auto collected = CollectSelectedInGraph(*graph, ids); !collected) {
+        if (auto collected = CollectPlacedSelection(*graph, ids); !collected) {
             return ArrangeFailure(collected.Error());
         }
 
@@ -673,7 +683,7 @@ Result<void> GraphCanvas::CollectAutoArrangeNodes(const GraphViewRead& read,
     }
 
     for (const nodegraph::GraphNode& node : graph.nodes) {
-        if (!everything && !chosen.Contains(node.id)) {
+        if (IsLinkNode(node.id) || (!everything && !chosen.Contains(node.id))) {
             continue;
         }
 
@@ -721,6 +731,10 @@ GraphEditResult GraphCanvas::AutoArrange() noexcept {
         }
 
         if (auto linked = CollectArrangeLinks(*graph, ids.View(), links); !linked) {
+            return ArrangeFailure(linked.Error());
+        }
+
+        if (auto linked = AppendLinkedArrangeLinks(*graph, ids.View(), links); !linked) {
             return ArrangeFailure(linked.Error());
         }
 
@@ -866,7 +880,7 @@ bool GraphCanvas::SelectUpstreamNodes() noexcept {
 
 usize GraphCanvas::ArrangeItemCount() const noexcept {
     if (commentSelection_.IsEmpty() || model_.Get() == nullptr) {
-        return selection_.Count();
+        return PlacedSelectionCount();
     }
 
     auto read = model_->Read();
@@ -915,7 +929,8 @@ bool GraphCanvas::HasStraightenTarget() const noexcept {
 
     for (const nodegraph::GraphEdge& edge : graph->edges) {
         if (selection_.Contains(edge.fromNode) && selection_.Contains(edge.toNode) &&
-            !(edge.fromNode == edge.toNode)) {
+            !(edge.fromNode == edge.toNode) && !IsLinkNode(edge.fromNode) &&
+            !IsLinkNode(edge.toNode)) {
             return true;
         }
     }
@@ -932,7 +947,7 @@ bool GraphCanvas::CanAutoArrange() const noexcept {
         return false;
     }
 
-    if (selection_.Count() >= ArrangeAutoMinimum) {
+    if (PlacedSelectionCount() >= ArrangeAutoMinimum) {
         return true;
     }
 
@@ -1061,7 +1076,7 @@ void GraphCanvas::AddSelectConnectedEntries(ui::MenuBuilder& menu) noexcept {
 }
 
 void GraphCanvas::AddArrangeEntries(ui::MenuBuilder& menu) noexcept {
-    if (model_.Get() == nullptr || model_->IsReadOnly()) {
+    if (IsReadOnly()) {
         return;
     }
 
@@ -1156,7 +1171,8 @@ void GraphCanvas::AddArrangeEntries(ui::MenuBuilder& menu) noexcept {
 void GraphCanvas::AddStraightenPinEntries(ui::MenuBuilder& menu) noexcept {
     // 숨은 핀의 선은 그리지 않으므로 펼 것이 없다.
     const auto drawn = [this](const nodegraph::GraphEdge& edge) noexcept {
-        return PinEndpoint({edge.fromNode, edge.fromPin, nodegraph::PinDirection::Output}) &&
+        return !IsLinkNode(edge.fromNode) && !IsLinkNode(edge.toNode) &&
+               PinEndpoint({edge.fromNode, edge.fromPin, nodegraph::PinDirection::Output}) &&
                PinEndpoint({edge.toNode, edge.toPin, nodegraph::PinDirection::Input});
     };
     bool any = false;

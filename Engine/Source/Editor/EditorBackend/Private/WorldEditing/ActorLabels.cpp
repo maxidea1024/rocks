@@ -131,6 +131,12 @@ Result<void> MakeUniqueActorLabel(World& world, StringView base, ObjectHandle ig
     return Result<void>::Success();
 }
 
+Result<void> ReadActorDisplayName(World& world, ObjectHandle actor, String& out) noexcept {
+    out.Clear();
+    return detail::VisitShownActorLabel(
+        world, actor, [&out](StringView name) noexcept { return out.TryAssign(name); });
+}
+
 } // namespace rocks::editor
 
 #endif // ROCKS_WITH_EDITOR_DATA

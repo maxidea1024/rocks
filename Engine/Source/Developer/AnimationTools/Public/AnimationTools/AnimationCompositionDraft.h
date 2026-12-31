@@ -3,6 +3,7 @@
 #include <AnimationTools/AnimationCompositionDraftInput.h>
 #include <AnimationTools/AnimationCompositionSegmentEdge.h>
 #include <AnimationTools/AnimationCompositionSegmentIndex.h>
+#include <AnimationTools/AnimationCurveDraft.h>
 #include <AnimationTools/AnimationEventDraft.h>
 #include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
@@ -20,7 +21,8 @@ namespace rocks {
 //   if (auto read = draft.Read(input); !read) { return read; }
 //   if (auto moved = draft.MoveSegments(track, segments, 1.5); !moved) { return moved; }
 //   if (auto done = draft.Finish(); !done) { return done; }
-//   ... draft.SlotTracks(), draft.Sections(), draft.Events().Events(), draft.Clips()를 에셋에 쓴다
+//   ... draft.SlotTracks(), draft.Sections(), draft.Events().Events(), draft.Curves(),
+//       draft.Clips()를 에셋에 쓴다
 //
 // 번호는 부르기 직전의 자리다. 세그먼트의 번호는 그 트랙의 번호와 함께 쓴다. 섹션과 이벤트의 번호는
 // Finish가 정렬할 때까지 바뀌지 않는다(지우기는 뒤를 당긴다). 어느 함수든 실패하면 초안은 그대로다.
@@ -122,6 +124,15 @@ public:
         return state_.events;
     }
 
+    // 커브의 초안이다. 세그먼트를 옮겨도 키는 그대로다. 길이가 줄어 끝을 넘은 키도 그대로 둔다.
+    AnimationCurveDraft& Curves() noexcept {
+        return state_.curves;
+    }
+
+    const AnimationCurveDraft& Curves() const noexcept {
+        return state_.curves;
+    }
+
     // 모든 섹션과 이벤트의 연결 방법을 바꾼다. 시간은 그대로다.
     void SetLinkMethods(AnimationLinkMethod method) noexcept;
     // 모든 섹션과 이벤트를 slot의 트랙에 연결한다. 오류: 그 슬롯의 트랙이 없음 NotFound.
@@ -130,7 +141,8 @@ public:
     // ---- 마무리와 결과 ----
 
     // 에셋에 쓸 값으로 만든다(13.4.2절): 섹션과 이벤트를 정렬하고, 끝을 넘은 것을 맞추고, 없는
-    // 섹션을 가리키는 연결을 비우고, 쓰지 않는 클립을 빼고 번호를 맞춘다. 두 번 불러도 결과가 같다.
+    // 섹션을 가리키는 연결을 비우고, 쓰지 않는 클립을 빼고 번호를 맞추고, TimeStretchCurve가 읽을
+    // 때 가리키던 커브의 새 이름을 따라간다. 두 번 불러도 결과가 같다.
     Result<void> Finish() noexcept;
 
     // 마지막 Finish가 만든 트랙이다. 그 뒤에 고쳤으면 다시 Finish를 부른다.
@@ -148,6 +160,12 @@ public:
 
     Name SyncSlot() const noexcept {
         return state_.syncSlot;
+    }
+
+    // 마지막 Finish가 맞춘 이름이다. 그 커브를 지웠으면 None이다. 읽을 때부터 없는 커브를
+    // 가리켰으면 그대로다.
+    Name TimeStretchCurve() const noexcept {
+        return state_.timeStretchCurve;
     }
 
     // ---- 안쪽 번호 ----
@@ -223,8 +241,12 @@ private:
         // sections와 짝이 맞는 안쪽 번호다.
         Array<uint32> sectionIds;
         AnimationEventDraft events;
+        AnimationCurveDraft curves;
         Array<AnimationCompositionSlotTrack> slotTracks;
         Name syncSlot{};
+        Name timeStretchCurve{};
+        // 읽을 때 timeStretchCurve가 가리킨 커브의 안쪽 번호다. 없었으면 NoId다.
+        uint32 timeStretchCurveId = AnimationCurveDraft::NoId;
         uint32 nextTrackId = 0;
         uint32 nextSegmentId = 0;
         uint32 nextSectionId = 0;
@@ -252,6 +274,7 @@ private:
     void RelinkSections(State& next) const noexcept;
     void RelinkEvents(State& next) const noexcept;
     void FitSections(State& state, double length) const noexcept;
+    static void FollowTimeStretchCurve(State& state) noexcept;
     Result<void> CompactClips(State& state) const noexcept;
     Result<void> BuildSlotTracks(State& state) const noexcept;
     static double LengthOf(const State& state) noexcept;

@@ -46,6 +46,7 @@ Result<void> ValidateRenderMeshPolyte(const RenderMeshPolyteDesc& desc,
         desc.pageBytes.Size() != counts.pages ||
         desc.tables.Size() != counts.Words() * sizeof(uint32) ||
         (desc.source == nullptr && counts.pages != counts.rootPages) ||
+        !math::IsFinite(desc.fallbackError) || desc.fallbackError < 0.0f ||
         !AreUvDensitiesValid(desc)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }

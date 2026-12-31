@@ -125,7 +125,7 @@ Result<bool> RendererGpu::PlanRayTerrain(const SceneGpuFrame& frame, const RayTe
     out.inputRecord = data.recordOfRow[row];
     out.lodBlock = terrain.lodBlock * data.lodCellCount;
     out.heightmap = heightmap.Value();
-    return Out::Success(source.Value() != RayMeshSources::NotReady);
+    return Out::Success(RayMeshSources::IsNumber(source.Value()));
 }
 
 const char* RendererGpu::PrepareRayMaterialPass(const RenderMaterial& material, uint64 shaderType,

@@ -1,9 +1,11 @@
 #pragma once
 
 #include <TextureStreaming/StreamingTextureDesc.h>
+#include <TextureStreaming/TextureGroupLimits.h>
 
 namespace rocks {
 class Texture;
+struct TextureStreamingMeta;
 } // namespace rocks
 
 namespace rocks::streaming {
@@ -16,8 +18,6 @@ struct StreamingTextureOptions {
     bool optionalMipsAvailable = false;
     // 시네마틱 mip을 쓰는 텍스처인지다. 강제 상주와 함께일 때만 듣는다.
     bool useCinematicMips = false;
-    // 품질·메모리 등급 때문에 더 줄이는 mip 수다. 아직 정하는 쪽이 없다(TS3).
-    uint32 mipBias = 0;
     // 크기 계수다. 라이트맵과 섀도맵 그룹은 둘 가운데 작은 값을 쓴다(UE 기본 0.2).
     float assetScale = DefaultStreamingAssetScale;
     float lightmapScale = 0.2f;
@@ -33,7 +33,8 @@ struct StreamingTextureOptions {
 ROCKS_TEXTURESTREAMING_API bool IsStreamingTexture(const Texture& texture) noexcept;
 
 // texture의 쿠킹 메타와 저장 설정으로 desc를 만든다. mip 크기는 쿠킹 바이트의 합이다. 장치 할당
-// 크기로 바꾸려면 돌려받은 desc의 mipBytes를 고친다.
+// 크기로 바꾸려면 돌려받은 desc의 mipBytes를 고친다. 등급이 정하는 값(mipBias, groupMaxMips,
+// globalMipBias)은 0이다. MakeTextureGroupLimits와 SelectTextureMipLimit으로 정한다.
 //
 //   if (IsStreamingTexture(texture)) {
 //       auto desc = MakeStreamingTextureDesc(texture, {.revision = revision});
@@ -48,5 +49,16 @@ ROCKS_TEXTURESTREAMING_API bool IsStreamingTexture(const Texture& texture) noexc
 ROCKS_TEXTURESTREAMING_API Result<StreamingTextureDesc>
 MakeStreamingTextureDesc(const Texture& texture,
                          const StreamingTextureOptions& options = {}) noexcept;
+
+// 쿠킹이 적은 그룹의 등급별 값이다. 메모리 등급의 bias에서 쿠킹이 이미 뺀 lodBias는 덜어 낸다.
+// Smallest에 값이 없으면 Smaller의 값을 쓴다.
+ROCKS_TEXTURESTREAMING_API TextureGroupLimits
+MakeTextureGroupLimits(const TextureStreamingMeta& meta) noexcept;
+
+// 스트리밍하지 않는 텍스처를 장치에 만들 때 건너뛸 위쪽 mip의 수다(Docs/Design/TextureStreaming
+// 5.10.2절). 만든 뒤에는 바꿀 수 없으므로 실행 중에 바뀌는 levels.quality는 보지 않는다. UI 그룹과
+// mip이 하나인 텍스처는 0이다. levels는 범위 안이어야 한다.
+ROCKS_TEXTURESTREAMING_API uint32 TopMipsToSkip(const Texture& texture,
+                                                const TextureGroupLevels& levels) noexcept;
 
 } // namespace rocks::streaming

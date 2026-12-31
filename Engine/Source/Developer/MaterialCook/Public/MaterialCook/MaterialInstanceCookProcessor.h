@@ -51,6 +51,13 @@ public:
         return materials_->WriteDerivedKey(writer, entry, index);
     }
 
+    // Polyte 대체 머티리얼의 판정이다(Material 처리기와 같다).
+    CookDependencyRule
+    ClassifyCookDependency(const AssetIndexEntry& entry, const TargetProfile& profile,
+                           const PackageDependencyEntry& dependency) const noexcept override {
+        return materials_->ClassifyCookDependency(entry, profile, dependency);
+    }
+
     // 레이어 함수와 부모의 판정이다(Material 처리기와 같다).
     CookDependencyRule
     ClassifyBuildDependency(const AssetIndexEntry& entry, const TargetProfile& profile,

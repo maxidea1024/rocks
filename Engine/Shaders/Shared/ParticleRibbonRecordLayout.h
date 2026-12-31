@@ -1,6 +1,7 @@
 // ribbon 입자 묶음 레코드의 배치다(Docs/Design/Renderer 53.13b절 FU13b). 장면 자원 particleData에
-// 묶음마다 레코드 하나와 표를 두고, 정점 입력 PlumeRibbon이 읽는다. 앞 네 칸(값 구간·머리·기준점)은 sprite
-// 레코드(ParticleSpriteRecordLayout.h)와 같은 자리다. 배치를 바꾸면 53.13b절·셰이더·채우기를 함께 바꾼다.
+// 묶음마다 레코드 하나와 표를 두고, 정점 입력 PlumeRibbon이 읽는다. 앞 네 칸(값 구간·머리·기준점)은
+// sprite 레코드(ParticleSpriteRecordLayout.h)와 같은 자리다. 배치를 바꾸면 53.13b절·셰이더·채우기를
+// 함께 바꾼다.
 #pragma once
 
 #include "ParticleSpriteRecordLayout.h"
@@ -14,8 +15,8 @@ namespace rocks::render {
 #endif
 
 // ---- 레코드 안 uint4 번호(0–3은 sprite와 같다) ----
-// 표의 시작 dword: (순 번호 → 입자 번호, 접선·거리, 순 번호 → 리본 번호, 리본)이다. 리본 번호 표가 없으면
-// ParticleRibbonNoTable이고 모든 순 번호가 리본 0이다.
+// 표의 시작 dword: (순 번호 → 입자 번호, 접선·거리, 순 번호 → 리본 번호, 리본)이다. 리본 번호 표가
+// 없으면 ParticleRibbonNoTable이고 모든 순 번호가 리본 0이다.
 ROCKS_RIBBON_RECORD_CONSTANT ParticleRibbonRecordTablesUint4 = 4;
 // (단면 정점 시작 dword, 단면 사각형 시작 dword, 사각형 수, 대각선을 바꾸는 첫 사각형)이다.
 ROCKS_RIBBON_RECORD_CONSTANT ParticleRibbonRecordSliceUint4 = 5;
@@ -83,7 +84,8 @@ ROCKS_RIBBON_RECORD_CONSTANT ParticleRibbonLengthDistribution = 1;
 ROCKS_RIBBON_RECORD_CONSTANT ParticleRibbonTiledDistribution = 2;
 ROCKS_RIBBON_RECORD_CONSTANT ParticleRibbonTiledFromStartDistribution = 3;
 
-ROCKS_SHADER_STATIC_ASSERT(ParticleRibbonRecordOffsetsUint4 + (ParticleRibbonAttributeCount + 3) / 4 ==
+ROCKS_SHADER_STATIC_ASSERT(ParticleRibbonRecordOffsetsUint4 +
+                                   (ParticleRibbonAttributeCount + 3) / 4 ==
                                ParticleRibbonRecordDefaultsUint4,
                            "the ribbon offset table must end where the default table starts");
 ROCKS_SHADER_STATIC_ASSERT(ParticleRibbonRecordDefaultsUint4 + ParticleRibbonAttributeCount ==

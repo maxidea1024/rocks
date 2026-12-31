@@ -1,4 +1,5 @@
 #include "AnimationGraphUnit.h"
+#include "AnimationPoseCaptures.h"
 #include "AnimationSyncGroups.h"
 
 #include <AnimationGraph/AnimationGraphInstance.h>

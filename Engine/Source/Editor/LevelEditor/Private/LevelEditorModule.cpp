@@ -9,6 +9,7 @@
 #include "Outliner/OutlinerView.h"
 #include "Placement/PlacementMenus.h"
 #include "Selection/LevelEditorCommands.h"
+#include "Selection/LevelEditMenu.h"
 #include "Selection/LevelSelectMenu.h"
 #include "Viewport/LevelThumbnail.h"
 #include "Viewport/LevelViewportPanel.h"
@@ -303,6 +304,7 @@ private:
         token_.Reset();
         modeCommands_.Stop();
         menus_.Reset();
+        editMenu_.Stop();
         levelScriptsToken_.Reset();
         levelScriptReferencesToken_.Reset();
         placement_.SetViewports(nullptr);
@@ -394,6 +396,18 @@ private:
             }
         }
 
+        // 주 메뉴 Edit의 Duplicate·Delete(61.5절)도 같은 소유자다.
+        if (added) {
+            added = editMenu_.Register(shell.Menus(), menus.Value(),
+                                       {.commands = &shell.Commands(),
+                                        .modes = &modes_.Manager(),
+                                        .tracker = &viewportTracker_});
+            if (!added) {
+                Log::Error(LogLevelEditor, "The level Edit menu could not be registered ({Error})",
+                           ErrorCodeName(added.Error()));
+            }
+        }
+
         // 주 툴바 Sparks 콤보와 Project Settings·World Override 절(41장 41.6절 1·3)도 같은
         // 소유자다.
         if (added) {
@@ -444,6 +458,7 @@ private:
             viewport.Value().Reset();
             token.Value().Reset();
             menus.Value().Reset();
+            editMenu_.Stop();
             levelScriptsToken_.Reset();
             levelScriptReferencesToken_.Reset();
             commandsToken_.Reset();
@@ -574,10 +589,11 @@ private:
     LevelModeCommands modeCommands_{allocator_};
     // 명령 셋이다(등록 토큰보다 먼저 선언 — 토큰이 등록을 푼 뒤 부서진다).
     ui::CommandSet commandSet_{allocator_};
-    // 배치 메뉴·Select 메뉴·Sparks 콤보다(메뉴 토큰보다 먼저 선언 — 토큰이 묶음을 뺀 뒤
+    // 배치 메뉴·Select 메뉴·Edit 메뉴·Sparks 콤보다(메뉴 토큰보다 먼저 선언 — 토큰이 묶음을 뺀 뒤
     // 부서진다).
     PlacementMenus placement_{allocator_};
     LevelSelectMenu selectMenu_{allocator_};
+    LevelEditMenu editMenu_{allocator_};
     WorldOverrideMenu worldOverride_{allocator_};
     LevelScriptOpener levelScripts_{allocator_};
     LevelScriptReferences levelScriptReferences_{allocator_};

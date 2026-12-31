@@ -27,12 +27,23 @@ public:
     // 옮길 시간이 있는지다. 거짓이면 막대, 한 프레임, 처음과 끝을 끈다. 재생과 반복은 켜 둔다.
     virtual bool CanSeek() const noexcept = 0;
 
+    // 재생해도 시간이 가지 않는 까닭이다. 재생 단추를 끄고 툴팁에 보인다. 시간이 갈 수 있으면 빈
+    // 글이다.
+    virtual Text WhyStill() const noexcept {
+        return Text();
+    }
+
     // 지금 자리다. 옮기려고 기다리는 자리가 있으면 그것이고, 없으면 캐릭터의 마지막 자리다.
     virtual double Position() const noexcept = 0;
 
     // 멈추고 position의 자세를 보인다. 범위를 벗어난 값은 끝에 맞춘다. CanSeek이 거짓이면
     // 무동작이다.
     virtual void Seek(double position) noexcept = 0;
+
+    // 멈추고 재생하는 구간의 처음이나 끝으로 간다. 구간이 전체가 아니면 0이나 1이 아니다.
+    // CanSeek이 거짓이면 무동작이다.
+    virtual void ToStart() noexcept = 0;
+    virtual void ToEnd() noexcept = 0;
 
     // 자리를 보이는 글이다(예: "0.46 / 1.10 s"). 보일 것이 없으면 빈 글이다.
     virtual Text PositionText() const noexcept = 0;

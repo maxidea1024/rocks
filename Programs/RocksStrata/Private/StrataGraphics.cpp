@@ -12,9 +12,12 @@ namespace rocks::editor {
 
 namespace {
 
-// 플랫폼 기본 backend다(Windows D3D12, 그 밖 Vulkan — 전처리기 분기는 native backend 폴더만 쓴다).
+// 플랫폼 기본 backend다(Windows D3D12, macOS Metal, 그 밖 Vulkan — 전처리기 분기는 native backend
+// 폴더만 쓴다).
 constexpr graphics::Backend DefaultGraphicsBackend =
-    ROCKS_PLATFORM_WINDOWS ? graphics::Backend::D3D12 : graphics::Backend::Vulkan;
+    ROCKS_PLATFORM_WINDOWS ? graphics::Backend::D3D12
+    : ROCKS_PLATFORM_MAC   ? graphics::Backend::Metal
+                           : graphics::Backend::Vulkan;
 
 graphics::GraphicsBackendRegistry& ProcessGraphicsBackends() noexcept {
     static graphics::GraphicsBackendRegistry registry;

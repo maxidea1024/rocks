@@ -2,6 +2,7 @@
 #include <Localization/Loc.h>
 #include <ToolElements/Curves/CurveView.h>
 #include <ToolElements/Curves/CurveViewCommands.h>
+#include <UiFramework/Text/CommonText.h>
 
 namespace rocks::ui {
 
@@ -46,7 +47,7 @@ constexpr CurveCommandRow CurveCommandRows[] = {
      Loc("ToolElements.CurveCommands.DeselectAllToolTip", "Clear the key selection."),
      {.key = input::Key::D, .control = true}},
     {CurveDeleteKeysCommand,
-     Loc("ToolElements.CurveCommands.Delete", "Delete"),
+     CommonText::Delete,
      Loc("ToolElements.CurveCommands.DeleteToolTip", "Delete the selected keys."),
      {.key = input::Key::Delete}},
     {CurveAddKeysCommand,

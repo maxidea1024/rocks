@@ -586,6 +586,25 @@ TEST(UiWindowHost_CollectWindowsListsPrimaryFirst) {
     CHECK(list[0] == bench.primary);
 }
 
+// 모달 창의 내용은 요소 초점이 없어도 키를 받는다(20.7절 창 키 대상). 주 창은 정하지 않는다.
+TEST(UiWindowHost_ModalContentTakesKeysWithoutFocus) {
+    ModalBench bench;
+    REQUIRE(bench.Build());
+    REQUIRE(!bench.primary->App().GetFocus(0));
+    REQUIRE(bench.primaryFake->Add(input::InputEvent::KeyDown(input::Key::Escape)));
+    REQUIRE(bench.Step());
+    CHECK(bench.primaryContent.keys->keys == 0);
+
+    auto content = SharedPtr<KeyCounter>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(content);
+    REQUIRE(bench.windows.AddModalWindow({.title = Invariant("Ask"), .size = {160, 100}},
+                                         content.Value(), *bench.primary));
+    REQUIRE(bench.Step());
+    REQUIRE(bench.made[0]->Add(input::InputEvent::KeyDown(input::Key::Escape)));
+    REQUIRE(bench.Step());
+    CHECK(content.Value()->keys == 1);
+}
+
 // 창 빼기는 창을 slot에서 꺼낸 뒤 부순다(33.18절 3): 모달 창 내용의 소멸자가 모은 창 목록에는
 // 소멸 중인 모달이 없고 주 창만 있다.
 TEST(UiWindowHost_DestroyedWindowIsNotListed) {

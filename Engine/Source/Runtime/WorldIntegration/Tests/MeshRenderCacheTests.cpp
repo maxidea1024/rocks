@@ -184,6 +184,7 @@ struct MeshRig {
     static bool FillPolyte(MeshPolyte& polyte, FieldKind kind, const BulkDataRef& tables,
                            const BulkDataRef& root, const BulkDataRef& page) noexcept {
         polyte.positionPrecision = -2;
+        polyte.fallbackError = 0.75f;
         polyte.normalBits = 9;
         polyte.texCoordChannels = 1;
         polyte.sectionCount = 1;
@@ -855,6 +856,73 @@ TEST(WorldIntegration_MeshRenderCacheDistanceField) {
     stream.OnRendererReleased();
 }
 
+// 한 판의 LOD들은 거리장 소스와 모양 열쇠가 같다(53.14.6절). LOD 하나가 빠져도 소스는 열려 있고,
+// 마지막 LOD가 빠질 때 닫힌다. 다른 에셋은 열쇠가 다르다.
+TEST(WorldIntegration_MeshRenderCacheLodsShareTheDistanceField) {
+    MeshRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddMesh({.id = MeshA, .field = FieldKind::Streamed, .lods = 2}));
+    REQUIRE(rig.AddMesh({.id = MeshB, .field = FieldKind::InPackage, .lods = 2}));
+    REQUIRE(rig.Start());
+    MeshRenderCache& cache = *rig.cache;
+    const RenderMeshKey keys[] = {StaticKey(FixedId(MeshA)), StaticKey(FixedId(MeshA), 1),
+                                  StaticKey(FixedId(MeshB)), StaticKey(FixedId(MeshB), 1)};
+    MeshRenderInfo infos[4];
+    for (const RenderMeshKey& key : keys) {
+        REQUIRE(cache.Acquire(key));
+    }
+
+    REQUIRE(rig.Settle());
+    REQUIRE(cache.Update() == 4);
+    for (uint32 index = 0; index < 4; ++index) {
+        REQUIRE(cache.Find(keys[index], infos[index]) && infos[index].desc != nullptr);
+        CHECK(!infos[index].desc->shapeKey.IsNull());
+    }
+
+    CHECK(infos[0].desc->shapeKey == infos[1].desc->shapeKey);
+    CHECK(infos[2].desc->shapeKey == infos[3].desc->shapeKey);
+    CHECK(!(infos[0].desc->shapeKey == infos[2].desc->shapeKey));
+    const StreamedBulkRenderStreamSource* source = cache.DistanceFieldSourceOf(keys[0]);
+    REQUIRE(source != nullptr && cache.DistanceFieldSourceOf(keys[1]) == source);
+    CHECK(infos[1].desc->distanceField->source == source && source->References() == 1);
+    // 열지 못한 판은 모든 LOD가 똑같이 가장 거친 mip만 쓴다.
+    for (uint32 index = 2; index < 4; ++index) {
+        CHECK(cache.DistanceFieldSourceOf(keys[index]) == nullptr &&
+              infos[index].desc->distanceField->mips.Size() == 1);
+    }
+
+    cache.NoteAddSent(keys[0]);
+    cache.NoteAddSent(keys[1]);
+    CHECK(source->References() == 3);
+    REQUIRE(cache.Release(keys[0]));
+    CHECK(source->References() == 3);
+
+    render::RenderStreamSource& stream = *infos[1].desc->distanceField->source;
+    Array<uint8> buffer(rig.allocator);
+    REQUIRE(buffer.TryResize(FineFieldBytes));
+    FieldReadRecord record;
+    render::RenderStreamRead read;
+    read.part = 0;
+    read.destination = Span<uint8>(buffer.Data(), buffer.Size());
+    read.complete = &RecordFieldRead;
+    read.owner = &record;
+    REQUIRE(stream.Read(read, render::RenderStreamPriority::Low));
+    rig.DrainStreams();
+    CHECK(record.calls == 1 && record.error == ErrorCode::None);
+
+    REQUIRE(cache.Release(keys[1]));
+    CHECK(source->References() == 2);
+    CHECK(stream.Read(read, render::RenderStreamPriority::Low).Error() == ErrorCode::ShuttingDown);
+    stream.OnRendererReleased();
+    stream.OnRendererReleased();
+    // 다시 올리면 새로 연다.
+    REQUIRE(cache.Acquire(keys[1]));
+    REQUIRE(rig.Settle());
+    REQUIRE(cache.Update() == 1);
+    REQUIRE(cache.DistanceFieldSourceOf(keys[1]) != nullptr);
+    CHECK(cache.DistanceFieldSourceOf(keys[1])->References() == 1);
+}
+
 // 카드는 거리장이 있을 때만 기술에 실리고, 틀린 카드는 메시를 실패로 만든다(Renderer 37.5f절 3.1).
 TEST(WorldIntegration_MeshRenderCacheCards) {
     constexpr uint64 MeshC = MeshB + 1;
@@ -936,7 +1004,8 @@ TEST(WorldIntegration_MeshRenderCachePolyte) {
     REQUIRE(polyte != nullptr);
     CHECK(polyte->counts.pages == 3 && polyte->counts.rootPages == 1 && polyte->counts.parts == 3);
     CHECK(polyte->positionPrecision == -2 && polyte->normalBits == 9 &&
-          polyte->texCoordChannels == 1 && polyte->sectionCount == 1 && !polyte->colors);
+          polyte->texCoordChannels == 1 && polyte->sectionCount == 1 && !polyte->colors &&
+          polyte->fallbackError == 0.75f);
     REQUIRE(polyte->pageBytes.Size() == 3);
     REQUIRE(polyte->uvDensities.Size() == MeshUvDensityChannels);
     CHECK(polyte->uvDensities[0] == 32.0f && polyte->uvDensities[1] == 0.0f);

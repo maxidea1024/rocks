@@ -54,4 +54,10 @@ ROCKS_MOTIONWARPING_API bool
 PassesMotionWarpWindow(const MotionWarpWindow& window,
                        Span<const AnimationCompositionRange> ranges) noexcept;
 
+// ranges를 지나는 동안 step의 구간에 새로 들어서는지다. 지나던 구간도 벗어났다가 다시 들어서면
+// 참이다. 예: 섹션을 반복하는 재생이 그 섹션의 구간을 다시 지난다.
+ROCKS_MOTIONWARPING_API bool
+EntersMotionWarpWindow(const MotionWarpStep& step,
+                       Span<const AnimationCompositionRange> ranges) noexcept;
+
 } // namespace rocks

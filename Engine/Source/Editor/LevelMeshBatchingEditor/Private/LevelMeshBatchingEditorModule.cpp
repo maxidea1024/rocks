@@ -9,6 +9,7 @@
 #include "ShellMeshBatchPrompts.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
@@ -41,7 +42,7 @@ public:
         }
 
         prompts_ = Move(prompts.Value());
-        auto commands = UniquePtr<MeshBatchCommands>::TryMake(
+        auto commands = SharedPtr<MeshBatchCommands>::TryMake(
             allocator_, allocator_,
             MeshBatchCommands::ServicesSource::CreateLambda(
                 [extensions]() noexcept { return extensions->Services(); }),
@@ -72,7 +73,7 @@ public:
 private:
     SystemAllocator allocator_;
     UniquePtr<ShellMeshBatchPrompts> prompts_;
-    UniquePtr<MeshBatchCommands> commands_;
+    SharedPtr<MeshBatchCommands> commands_;
     MenuOwnerToken menus_;
 };
 

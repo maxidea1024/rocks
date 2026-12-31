@@ -57,6 +57,20 @@ Result<void> FormatActorLabel(StringView prefix, uint64 index, String& out) noex
     return out.TryAppend(StringView(digits + MaxUint64Digits - count, count));
 }
 
+StringView CutActorLabel(StringView text, usize limit) noexcept {
+    if (text.ByteCount() <= limit) {
+        return text;
+    }
+
+    // 이어지는 byte(10xxxxxx)에서 자르면 그 글자를 통째로 뺀다.
+    usize end = limit;
+    while (end > 0 && (static_cast<uint8>(text.Data()[end]) & 0xC0u) == 0x80u) {
+        --end;
+    }
+
+    return StringView(text.Data(), end);
+}
+
 } // namespace rocks::editor::detail
 
 #endif // ROCKS_WITH_EDITOR_DATA

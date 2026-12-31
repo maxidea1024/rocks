@@ -472,8 +472,8 @@ bool SameGround(const FieldScene& first, const FieldScene& second, uint32 sample
     return true;
 }
 
-// heightfield 하나뿐인 정적 body를 둔다(슬롯 테이블 {Slippery, Grippy}, 부분 재질 Slippery — 칸 재질을
-// hit 재질로 가른다).
+// heightfield 하나뿐인 정적 body를 둔다(슬롯 테이블 {Slippery, Grippy}, 부분 재질 Slippery — 칸
+// 재질을 hit 재질로 가른다).
 PhysicsBodyHandle AddField(FieldScene& scene, SharedPtr<HeightfieldData> data) noexcept {
     const BodyShapeElement ground[] = {BodyShapeElement::Heightfield(Move(data))};
     const BodyMaterial table[] = {Slippery(SlotAsset), Grippy()};
@@ -632,8 +632,8 @@ TEST(PhysicsHeightfield_CloneKeepsHoles) {
           JPH::HeightFieldShapeConstants::cNoHoleMaterialIndex);
 }
 
-// 칸 재질 hit(PH13b — UE face 재질): complex trace가 맞은 칸의 슬롯 재질을 싣고, 테이블 밖 번호는 부분
-// 재질이다(PartMaterialAt).
+// 칸 재질 hit(PH13b — UE face 재질): complex trace가 맞은 칸의 슬롯 재질을 싣고, 테이블 밖 번호는
+// 부분 재질이다(PartMaterialAt).
 TEST(PhysicsHeightfield_CellHitMaterials) {
     if constexpr (!RuntimeHeightfields) {
         return;

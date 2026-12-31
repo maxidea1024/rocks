@@ -11,6 +11,7 @@
 #include <Renderer/InstanceChunk.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/VoxelRowTracker.h>
+#include <WorldIntegration/Meshes/MeshLodSelection.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -57,6 +58,15 @@ constexpr float LimitMinimum = 520.0f;
 constexpr float LimitFadeStart = 600.0f;
 constexpr float LimitEnd = 640.0f;
 constexpr double LimitMargin = 0.01;
+
+// LOD run이다. 문턱은 배율을 곱하지 않은 화면 크기다. 어느 프레임에서도 인스턴스의 화면 크기가
+// 문턱에서 LodMargin(비율)보다 멀다. 인스턴스가 움직이는 프레임에는 LOD가 바뀌지 않는다.
+constexpr float LodScreenSizes[InstanceGroupSceneLods] = {1.0f, 0.068f, 0.056f};
+constexpr float LodScreenScale = 1.25f;
+constexpr double LodMargin = 1.0e-4;
+// cube 메시의 경계 구 반지름이다(SelfTest의 MeshDescOf).
+constexpr double CubeSphereRadius = 86.61;
+constexpr uint32 LodSections[InstanceGroupSceneLods] = {1, 1, 2};
 
 // 벽과 묶음의 id다. 낱개 cube는 0부터 InstanceCount까지다.
 constexpr uint32 WallIndex = InstanceCount;
@@ -205,6 +215,32 @@ Mat4d WorldAt(InstanceGroupSceneMode mode, uint32 index, uint32 step) noexcept {
     return matrix * ComponentAt(mode, GroupOf(index), step);
 }
 
+// 배율이다. 회전과 배율만 있는 변환이라 축의 길이가 배율이다.
+double LargestScale(const Mat4d& matrix) noexcept {
+    double largest = 0.0;
+    for (int row = 0; row < 3; ++row) {
+        const Vec3d axis(matrix.At(row, 0), matrix.At(row, 1), matrix.At(row, 2));
+        largest = math::Max(largest, axis.Length());
+    }
+
+    return largest;
+}
+
+MeshLodView LodViewAt(uint32 step) noexcept {
+    render::ViewDesc views[InstanceGroupSceneViewCount];
+    MakeInstanceGroupSceneViews(render::RenderPath::ForwardPlus, step, views);
+    return MeshLodViewOf(views[0]);
+}
+
+// 낱개 메시가 쓸 LOD다. 렌더러의 식이 아니라 정적 메시의 식으로 고른다.
+uint32 LodAt(uint32 index, uint32 step) noexcept {
+    const Mat4d world = WorldAt(InstanceGroupSceneMode::LodMeshes, index, step);
+    const MeshLodView view = LodViewAt(step);
+    return static_cast<uint32>(SelectStaticMeshLod(
+        Span<const MeshLodView>(&view, 1), world.GetTranslation(),
+        CubeSphereRadius * LargestScale(world), LodScreenSizes, 0, LodScreenScale));
+}
+
 render::RenderInstanceId MeshId(uint32 index, uint32 generation) noexcept {
     return render::RenderInstanceId{SlotHandle{index, generation}};
 }
@@ -269,6 +305,10 @@ uint32 InstanceGroupSceneFramesOf(InstanceGroupSceneMode mode) noexcept {
 bool IsInstanceGroupSceneVoxelMode(InstanceGroupSceneMode mode) noexcept {
     return mode == InstanceGroupSceneMode::VoxelMeshes ||
            mode == InstanceGroupSceneMode::VoxelGroups;
+}
+
+bool IsInstanceGroupSceneLodMode(InstanceGroupSceneMode mode) noexcept {
+    return mode == InstanceGroupSceneMode::LodMeshes || mode == InstanceGroupSceneMode::LodGroups;
 }
 
 render::VoxelConeTracingSettings InstanceGroupSceneVoxelSettings() noexcept {
@@ -372,10 +412,18 @@ InstanceGroupSceneChanges::InstanceGroupSceneChanges(Allocator& allocator) noexc
 
 bool InstanceGroupSceneChanges::Build(InstanceGroupSceneMode mode, uint32 step,
                                       const InstanceGroupSceneMaterials& materials,
-                                      render::RenderMeshId cube,
-                                      render::RenderMeshId plane) noexcept {
+                                      const InstanceGroupSceneMeshes& meshes) noexcept {
     if (mode == InstanceGroupSceneMode::Values) {
-        return BuildValues(materials, cube);
+        return BuildValues(materials, meshes.cubes[0]);
+    }
+
+    for (uint32 group = 0; group < InstanceGroupSceneGroups; ++group) {
+        for (uint32 lod = 0; lod < InstanceGroupSceneLods; ++lod) {
+            lodMaterials_[group][lod][0] = materials.groups[group];
+            // 셋째 LOD의 둘째 섹션은 앞의 두 묶음이 머티리얼을 바꿔 쓴다. 정점 변위가 있는 것은
+            // 섞지 않는다: 움직이는 머티리얼이 있는 묶음은 모든 섹션이 velocity를 쓴다.
+            lodMaterials_[group][lod][1] = materials.groups[group < 2 ? 1 - group : group];
+        }
     }
 
     static constexpr render::RenderMaterialId NoMaterial{};
@@ -387,37 +435,50 @@ bool InstanceGroupSceneChanges::Build(InstanceGroupSceneMode mode, uint32 step,
                                     .ToMatrix();
         if (!adds_.TryPushBack(render::RenderInstanceAdd{
                 MeshId(WallIndex, 1),
-                DescOf(render::RenderInstanceKind::StaticMesh, plane, transform, position,
+                DescOf(render::RenderInstanceKind::StaticMesh, meshes.plane, transform, position,
                        Span<const render::RenderMaterialId>(&NoMaterial, 1))})) {
             return false;
         }
     }
 
     if (mode == InstanceGroupSceneMode::Meshes || mode == InstanceGroupSceneMode::LimitedMeshes ||
-        mode == InstanceGroupSceneMode::VoxelMeshes) {
-        return BuildMeshes(mode, step, materials, cube);
+        mode == InstanceGroupSceneMode::VoxelMeshes || mode == InstanceGroupSceneMode::LodMeshes) {
+        return BuildMeshes(mode, step, meshes);
     }
 
-    return BuildGroups(mode, step, materials, cube) &&
+    return BuildGroups(mode, step, meshes) &&
            (mode != InstanceGroupSceneMode::GrowingGroups || step != GrowStepIndex ||
-            BuildFiller(cube));
+            BuildFiller(meshes.cubes[0]));
+}
+
+Span<const render::RenderMaterialId>
+InstanceGroupSceneChanges::MaterialsOf(uint32 group, uint32 lod) const noexcept {
+    return Span<const render::RenderMaterialId>(lodMaterials_[group][lod], LodSections[lod]);
 }
 
 bool InstanceGroupSceneChanges::BuildMeshes(InstanceGroupSceneMode mode, uint32 step,
-                                            const InstanceGroupSceneMaterials& materials,
-                                            render::RenderMeshId cube) noexcept {
+                                            const InstanceGroupSceneMeshes& meshes) noexcept {
     for (uint32 index = 0; index < InstanceCount; ++index) {
         const uint32 group = GroupOf(index);
         const bool isRemoved = IsRemoved(index);
-        const bool isAddedBack = isRemoved && step == AddBackStepIndex;
-        const render::RenderInstanceId id =
-            MeshId(index, step == AddBackStepIndex && isRemoved ? 2 : 1);
+        const uint32 lod = mode == InstanceGroupSceneMode::LodMeshes ? LodAt(index, step) : 0;
+        // 낱개 메시는 LOD가 바뀌면 빼고 새로 넣는다. 카메라만 움직인 프레임이라 잃는 velocity가
+        // 없다.
+        const bool isSwapped = mode == InstanceGroupSceneMode::LodMeshes &&
+                               step == AddBackStepIndex && !isRemoved &&
+                               lod != LodAt(index, step - 1);
+        if (isSwapped && !removes_.TryPushBack(MeshId(index, 1))) {
+            return false;
+        }
+
+        const bool isAddedBack = (isRemoved && step == AddBackStepIndex) || isSwapped;
+        const render::RenderInstanceId id = MeshId(index, isAddedBack ? 2 : 1);
         bool ok = true;
         if (step == 0 || isAddedBack) {
             render::RenderInstanceDesc desc =
-                DescOf(render::RenderInstanceKind::StaticMesh, cube, WorldAt(mode, index, step),
-                       ComponentAt(mode, group, step).GetTranslation(),
-                       Span<const render::RenderMaterialId>(&materials.groups[group], 1));
+                DescOf(render::RenderInstanceKind::StaticMesh, meshes.cubes[lod],
+                       WorldAt(mode, index, step), ComponentAt(mode, group, step).GetTranslation(),
+                       MaterialsOf(group, lod));
             desc.flags |= LayerFlagOf(mode, group);
             if (IsLimitedMode(mode)) {
                 desc.minDrawDistance = static_cast<double>(LimitMinimum);
@@ -445,10 +506,14 @@ bool InstanceGroupSceneChanges::BuildMeshes(InstanceGroupSceneMode mode, uint32 
 }
 
 bool InstanceGroupSceneChanges::BuildGroups(InstanceGroupSceneMode mode, uint32 step,
-                                            const InstanceGroupSceneMaterials& materials,
-                                            render::RenderMeshId cube) noexcept {
+                                            const InstanceGroupSceneMeshes& meshes) noexcept {
     render::RenderInstanceGroupValues values;
     values.slotCount = GroupSlots;
+    if (mode == InstanceGroupSceneMode::LodGroups) {
+        values.lodSelection = render::RenderInstanceLodSelection::Instance;
+        values.lodScreenScale = LodScreenScale;
+    }
+
     if (IsLimitedMode(mode)) {
         values.minDrawDistance = LimitMinimum;
         values.fadeStartDistance = LimitFadeStart;
@@ -459,12 +524,21 @@ bool InstanceGroupSceneChanges::BuildGroups(InstanceGroupSceneMode mode, uint32 
         const Mat4d component = ComponentAt(mode, group, step);
         if (step == 0) {
             render::RenderInstanceDesc desc =
-                DescOf(render::RenderInstanceKind::InstancedStaticMesh, cube, component,
-                       component.GetTranslation(),
-                       Span<const render::RenderMaterialId>(&materials.groups[group], 1));
+                DescOf(render::RenderInstanceKind::InstancedStaticMesh, meshes.cubes[0], component,
+                       component.GetTranslation(), MaterialsOf(group, 0));
             desc.flags |= LayerFlagOf(mode, group);
             if (!adds_.TryPushBack(render::RenderInstanceAdd{GroupId(group), desc})) {
                 return false;
+            }
+
+            if (mode == InstanceGroupSceneMode::LodGroups) {
+                for (uint32 lod = 0; lod < InstanceGroupSceneLods; ++lod) {
+                    lods_[group][lod] = render::RenderInstanceLod{
+                        lod, meshes.cubes[lod], MaterialsOf(group, lod), LodScreenSizes[lod]};
+                }
+
+                lodLists_[lodListCount_++] =
+                    render::RenderInstanceLods{GroupId(group), lods_[group]};
             }
         }
 
@@ -597,6 +671,7 @@ void InstanceGroupSceneChanges::AppendTo(render::SceneChangeList& changes) const
     changes.adds = adds_.View();
     changes.transforms = transforms_.View();
     changes.instanceGroupUpdates = updates_.View();
+    changes.instanceLods = Span<const render::RenderInstanceLods>(lodLists_, lodListCount_);
 }
 
 namespace {
@@ -621,13 +696,14 @@ void CheckInstanceGroupScenePair(const char* name, const InstanceGroupSceneReadb
     for (uint32 step = 0; step < InstanceGroupSceneFrames; ++step) {
         const InstanceGroupSceneReadback::Frame& left = expected.frames[step];
         const InstanceGroupSceneReadback::Frame& right = actual.frames[step];
-        const bool isSized =
-            left.display.Size() == PixelCount * 4 && right.display.Size() == PixelCount * 4 &&
-            left.side.Size() == PixelCount * 4 && right.side.Size() == PixelCount * 4 &&
-            left.depth.Size() == PixelCount && right.depth.Size() == PixelCount &&
-            left.velocity.IsEmpty() == (step == 0) &&
-            left.velocity.Size() == right.velocity.Size() && !left.atlas.IsEmpty() &&
-            left.atlas.Size() == right.atlas.Size();
+        const bool isSized = left.display.Size() == PixelCount * 4 &&
+                             right.display.Size() == PixelCount * 4 &&
+                             left.side.Size() == right.side.Size() &&
+                             (left.side.IsEmpty() || left.side.Size() == PixelCount * 4) &&
+                             left.depth.Size() == PixelCount && right.depth.Size() == PixelCount &&
+                             left.velocity.IsEmpty() == (step == 0) &&
+                             left.velocity.Size() == right.velocity.Size() &&
+                             !left.atlas.IsEmpty() && left.atlas.Size() == right.atlas.Size();
         check(isSized, "scene IG outputs have the same size in both runs");
         if (!isSized) {
             return;
@@ -754,6 +830,56 @@ void CheckInstanceGroupSceneRuns(Span<const InstanceGroupSceneReadback> runs,
               growing.frames[InstanceGroupSceneFrames - 1].capacity > SmallGrowthRows &&
               growing.frames[InstanceGroupSceneFrames - 1].waiting == 0,
           "scene IG GPU Scene buffer grows and every group gets its rows");
+}
+
+void CheckInstanceGroupSceneLods(Span<const InstanceGroupSceneReadback> runs,
+                                 InstanceGroupSceneCheck check) noexcept {
+    bool isClear = true;
+    uint32 counts[InstanceGroupSceneLods] = {};
+    uint32 swaps[InstanceGroupSceneFrames] = {};
+    for (uint32 step = 0; step < InstanceGroupSceneFrames; ++step) {
+        const MeshLodView view = LodViewAt(step);
+        for (uint32 index = 0; index < InstanceCount; ++index) {
+            const Mat4d world = WorldAt(InstanceGroupSceneMode::LodMeshes, index, step);
+            const double size = MeshScreenSize(view, world.GetTranslation(),
+                                               CubeSphereRadius * LargestScale(world));
+            for (uint32 lod = 1; lod < InstanceGroupSceneLods; ++lod) {
+                const double threshold =
+                    static_cast<double>(LodScreenSizes[lod]) * static_cast<double>(LodScreenScale);
+                isClear = isClear && math::Abs(size - threshold) > threshold * LodMargin;
+            }
+
+            const uint32 lod = LodAt(index, step);
+            counts[lod] += step == 0 ? 1u : 0u;
+            swaps[step] += step != 0 && lod != LodAt(index, step - 1) ? 1u : 0u;
+        }
+    }
+
+    printf("    scene IG LODs: %u, %u, %u instances, %u change with the camera\n", counts[0],
+           counts[1], counts[2], swaps[AddBackStepIndex]);
+    check(isClear && counts[0] > InstanceCount / 8 && counts[1] > InstanceCount / 8 &&
+              counts[2] > InstanceCount / 8,
+          "scene IG uses every LOD and no instance lies on a threshold");
+    check(swaps[1] == 0 && swaps[MoveStepIndex] == 0 && swaps[RemoveStepIndex] == 0 &&
+              swaps[AddBackStepIndex] > InstanceCount / 20,
+          "scene IG LODs change only when the camera moves");
+
+    const InstanceGroupSceneReadback& finest =
+        runs[static_cast<uint32>(InstanceGroupSceneMode::Groups)];
+    const InstanceGroupSceneReadback& lods =
+        runs[static_cast<uint32>(InstanceGroupSceneMode::LodGroups)];
+    if (!finest.present || !lods.present) {
+        return;
+    }
+
+    const usize full = CountPixelsBeforeWall(finest.frames[0].depth);
+    const usize open = CountPixelsBeforeWall(lods.frames[0].depth);
+    const SceneImageDifference depth =
+        CompareSceneDepth(finest.frames[0].depth, lods.frames[0].depth);
+    printf("    scene IG LODs: %llu of %llu near pixels stay, %llu depth values change\n",
+           static_cast<unsigned long long>(open), static_cast<unsigned long long>(full),
+           static_cast<unsigned long long>(depth.beyond));
+    check(open < full && depth.beyond > full / 50, "scene IG coarser LODs show in the picture");
 }
 
 bool CollectInstanceGroupSceneVoxels(const render::VoxelConeTracingSettings& settings,

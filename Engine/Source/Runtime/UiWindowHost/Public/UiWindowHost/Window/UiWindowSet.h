@@ -541,7 +541,9 @@ private:
     // 로그를 남기고 원문 패턴으로, SetTitle 실패는 Error 로그(Unsupported는 Info 한 번 뒤 다시
     // 넘기지 않음) — 메모리 부족만 오류다.
     Result<void> SyncTitle(UiWindow& window) noexcept;
-    Result<void> AttachMenuRow(UiWindow& window, const MainMenuFactory& makeMenu) noexcept;
+    // OS 테두리 창의 루트(팝업 호스트)를 만들어 내용을 넣는다. makeMenu가 있으면 메뉴 줄이 내용
+    // 위에 온다.
+    Result<void> AttachPlainRoot(UiWindow& window, const MainMenuFactory* makeMenu) noexcept;
     Result<bool> Update(UiWindow& window, UiDrawBuffer& buffer) noexcept;
     // 펌프 없이 크기 반영·배치·표면 기록을 하고, 다시 그려야 하면 창 대상을 buffer에 쌓는다(true).
     // 크기 조절 콜백(UiToolkit 9.1절 UW7a)도 쓴다.

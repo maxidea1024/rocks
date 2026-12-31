@@ -3,6 +3,8 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <Material/MaterialRootSubstitute.h>
+#include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks {
@@ -86,5 +88,25 @@ ResolveMaterialToonProfileOverride(ObjectRegistry& registry, const ObjectAccessC
 ROCKS_MATERIAL_API Result<ObjectHandle>
 ResolveMaterialSpecularProfileOverride(ObjectRegistry& registry, const ObjectAccessContext& access,
                                        ObjectHandle material) noexcept;
+
+// 머티리얼을 Polyte로 그릴 때 대신 쓸 머티리얼의 에셋 id다(Docs/Design/Polyte 12.1절, UE
+// GetNaniteOverride). 인스턴스면 자기부터 부모 쪽으로 처음 overrideVirtualizedGeometry가 켜진
+// 인스턴스의 virtualizedGeometryOverride이고(null이면 대체 없음 — 부모의 대체도 끊는다), 켜진 것이
+// 없으면 루트 Material의 값이다. null id면 대체가 없다.
+//
+// 대체는 한 번만 따라간다. 돌려받은 머티리얼의 대체를 다시 찾지 않는다. 자기 자신을 가리키는 값도
+// 그대로 준다 — 부르는 쪽이 material의 에셋 id와 견주어 대체 없음으로 본다.
+//
+// 사용 예:
+//   auto id = ResolveMaterialPolyteOverride(registry, access, material);
+//   if (id && !id.Value().IsNull() && id.Value() != own) { /* id를 로드한다 */ }
+//
+// substitute는 편집 중인 루트를 적용한 사본으로 바꿔 볼 때만 준다.
+//
+// 오류: ResolveMaterialSubsurfaceProfileOverride와 같다.
+ROCKS_MATERIAL_API Result<AssetId>
+ResolveMaterialPolyteOverride(ObjectRegistry& registry, const ObjectAccessContext& access,
+                              ObjectHandle material,
+                              const MaterialRootSubstitute& substitute = {}) noexcept;
 
 } // namespace rocks

@@ -152,6 +152,64 @@ Result<void> AssetBrowserView::ShowAssets(Span<const AssetId> assets) noexcept {
     return ShowInFolder(keys.View());
 }
 
+AssetId AssetBrowserView::IndexedAssetAt(usize at) const noexcept {
+    auto path = ParseLogicalPath(allocator_, model_.ItemAt(at).path.View());
+    if (!path) {
+        return AssetId{};
+    }
+
+    auto found = session_.Service().Index().FindByPath(path.Value());
+    return found ? found.Value()->id : AssetId{};
+}
+
+bool AssetBrowserView::CheckTypeFilterBrowse(bool required) noexcept {
+    // 첫 에셋의 형식만 보이는 필터가 둘째를 가리면 필터를 푼다(UE DisableFiltersThatHideItems).
+    for (usize first = 0; first < model_.ItemCount(); ++first) {
+        const AssetId asset = IndexedAssetAt(first);
+        if (asset.IsNull()) {
+            continue;
+        }
+
+        const uint32 type = model_.ItemAt(first).type;
+        for (usize second = first + 1; second < model_.ItemCount(); ++second) {
+            const AssetBrowserItem& item = model_.ItemAt(second);
+            const bool mixed = item.folder == model_.ItemAt(first).folder && item.type != type;
+            const AssetId other = mixed ? IndexedAssetAt(second) : AssetId{};
+            if (other.IsNull()) {
+                continue;
+            }
+
+            const StringView typeName = model_.Type(type).name.View();
+            SetTypeFilter(typeName, true);
+            const AssetId both[] = {asset, other};
+            Array<AssetId> selected(allocator_);
+            browsing_->NoteActive(*this);
+            const bool cleared =
+                IsTypeFilterEnabled(typeName) && browsing_->ShowAssets(both).IsOk() &&
+                typeFilter_.IsEmpty() && browsing_->SelectedAssets(selected).IsOk() &&
+                selected.Size() == 2 && selected.Contains(asset) && selected.Contains(other);
+            if (!cleared) {
+                Log::Error(LogAssetBrowser,
+                           "Shell self-test check failed: browsing to two assets clears a type "
+                           "filter that hides the second");
+            }
+
+            SetTypeFilter(typeName, false);
+            return cleared;
+        }
+    }
+
+    if (required) {
+        Log::Error(LogAssetBrowser, "Shell self-test check failed: a folder has two indexed assets "
+                                    "of different types");
+        return false;
+    }
+
+    Log::Info(LogAssetBrowser, "The Asset Browser type filter browse check is skipped (no folder "
+                               "has two indexed assets of different types)");
+    return true;
+}
+
 bool AssetBrowserView::CheckBrowsing() noexcept {
     if (browsing_ == nullptr) {
         // 셸이 서비스를 넘기지 않았거나 걸기가 실패했다 — 실패 경고는 SetBrowsing이 남겼다.
@@ -168,19 +226,10 @@ bool AssetBrowserView::CheckBrowsing() noexcept {
         }
     };
 
-    // 보기 모델의 색인된 에셋을 고른다: 첫 에셋, 같은 폴더의 둘째(다른 형식이 있으면 그것도 —
-    // 형식 필터 검사), 다른 폴더의 에셋, 엔진 에셋(여러 에셋 보이기 — 36장 36.3절 20). 셸 서비스로
-    // 찾아간다(Inspector·Outliner의 찾아가기와 같은 경로).
-    const AssetIndex& index = session_.Service().Index();
-    const auto indexedAt = [&](usize at) noexcept {
-        auto path = ParseLogicalPath(allocator_, model_.ItemAt(at).path.View());
-        if (!path) {
-            return AssetId{};
-        }
-
-        auto found = index.FindByPath(path.Value());
-        return found ? found.Value()->id : AssetId{};
-    };
+    // 보기 모델의 색인된 에셋을 고른다: 첫 에셋, 같은 폴더의 둘째, 다른 폴더의 에셋, 엔진
+    // 에셋(여러 에셋 보이기 — 36장 36.3절 20). 셸 서비스로 찾아간다(Inspector·Outliner의 찾아가기와
+    // 같은 경로).
+    const auto indexedAt = [this](usize at) noexcept { return IndexedAssetAt(at); };
     const auto inEngine = [this](uint32 folder) noexcept {
         const AssetBrowserFolder* found =
             folder != AssetBrowserNoFolder ? model_.Folder(folder) : nullptr;
@@ -199,26 +248,22 @@ bool AssetBrowserView::CheckBrowsing() noexcept {
     }
 
     const uint32 folder = model_.ItemAt(assetAt).folder;
-    const uint32 assetType = model_.ItemAt(assetAt).type;
     AssetId sibling{};
-    AssetId mixed{};
     AssetId elsewhere{};
     AssetId engineAsset = inEngine(folder) ? asset : AssetId{};
     for (usize at = 0; at < model_.ItemCount(); ++at) {
         const uint32 itemFolder = model_.ItemAt(at).folder;
         const bool same = itemFolder == folder;
-        const bool otherType = same && model_.ItemAt(at).type != assetType;
         const bool engine = inEngine(itemFolder);
         const bool wanted =
-            at != assetAt && ((same && sibling.IsNull()) || (otherType && mixed.IsNull()) ||
-                              (!same && elsewhere.IsNull()) || (engine && engineAsset.IsNull()));
+            at != assetAt && ((same && sibling.IsNull()) || (!same && elsewhere.IsNull()) ||
+                              (engine && engineAsset.IsNull()));
         const AssetId id = wanted ? indexedAt(at) : AssetId{};
         if (id.IsNull()) {
             continue;
         }
 
         sibling = same && sibling.IsNull() ? id : sibling;
-        mixed = otherType && mixed.IsNull() ? id : mixed;
         elsewhere = !same && elsewhere.IsNull() ? id : elsewhere;
         engineAsset = engine && engineAsset.IsNull() ? id : engineAsset;
     }
@@ -251,21 +296,7 @@ bool AssetBrowserView::CheckBrowsing() noexcept {
                "browsing to two assets of one folder selects both");
     }
 
-    // 첫 에셋만 보이는 형식 필터가 둘째를 가리면 필터를 푼다(UE DisableFiltersThatHideItems).
-    if (mixed.IsNull()) {
-        Log::Info(LogAssetBrowser, "The Asset Browser type filter browse check is skipped (no "
-                                   "folder has two indexed assets of different types)");
-    } else {
-        const StringView typeName = model_.Type(assetType).name.View();
-        SetTypeFilter(typeName, true);
-        const AssetId filtered[] = {asset, mixed};
-        selected.Clear();
-        expect(IsTypeFilterEnabled(typeName) && browsing_->ShowAssets(filtered).IsOk() &&
-                   typeFilter_.IsEmpty() && browsing_->SelectedAssets(selected).IsOk() &&
-                   selected.Size() == 2 && selected.Contains(asset) && selected.Contains(mixed),
-               "browsing to two assets clears a type filter that hides the second");
-        SetTypeFilter(typeName, false);
-    }
+    passed = CheckTypeFilterBrowse(false) && passed;
 
     // 다른 폴더의 에셋은 고르지 않는다(36.6절 31 — 첫 에셋의 폴더만 보인다).
     if (elsewhere.IsNull()) {

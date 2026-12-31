@@ -12,9 +12,10 @@
 #include <Task/WorkerScheduler.h>
 
 // 에셋 너겟 캐시다(Docs/Design/AssetSystem 9.1절 결정 10·11·13–15, "A3c1 구현 세부").
-// Memory 계층(프로세스 안) → backend 하나(FileSystem). 세션 고정 표가 한 세션이 쓴 Record digest를
-// 지켜 같은 키가 세션 안에서 다른 값으로 바뀌어 보이지 않게 한다(DigestChanged), 적중한 Record의
-// 소비 입력을 고정 표와 대조한다.
+// Memory 계층(프로세스 안) → backend(FileSystem). backend는 프로젝트의 것 하나이고, 설정이 공유
+// 폴더를 주면 셰이더(bucket `shader`)만 그 폴더의 backend로 간다(9.2절). 세션 고정 표가 한 세션이
+// 쓴 Record digest를 지켜 같은 키가 세션 안에서 다른 값으로 바뀌어 보이지 않게 한다(DigestChanged),
+// 적중한 Record의 소비 입력을 고정 표와 대조한다.
 //
 // Get·Put은 실패를 Result로 돌려주지 않는다 — 캐시 실패는 빌드 실패가 아니다(R-1). 결과의
 // `failed`가 backend 실패이고 `required` 설정일 때 요청 객체(A3c2)가 요청 오류로 올린다.
@@ -153,8 +154,13 @@ public:
 
     // 설정대로 backend를 연다(결정은 이때 한 번). off는 backend 없음, rockpile은 Unsupported,
     // auto·filesystem은 FileSystem backend(localPath — ResolveNuggetLocalPath). FileSystem 열기
-    // 실패는 required면 그 오류, 아니면 off로 내리고 OpenError()에 남긴다. 오류: 두 번째 Open
-    // InvalidArgument, 할당 실패.
+    // 실패는 required면 그 오류, 아니면 off로 내리고 OpenError()에 남긴다.
+    //
+    // settings.sharedShaderPath가 있으면 프로젝트의 backend를 연 뒤 공유 폴더도 연다. 열지 못하거나
+    // 읽기 전용이면 required일 때는 그 오류(읽기 전용은 Unsupported)이고, 아니면 Warning을 남기고
+    // 셰이더도 프로젝트의 backend에 둔다(SharedShaderError()). 열면 Info로 경로를 남긴다.
+    //
+    // 오류: 두 번째 Open과 절대 경로가 아닌 sharedShaderPath InvalidArgument, 할당 실패.
     Result<void> Open(const NuggetCacheSettings& settings, StringView projectRoot) noexcept;
 
     bool IsRequired() const noexcept {
@@ -169,6 +175,16 @@ public:
     // 열기 실패로 off로 내린 원인이다(아니면 None).
     ErrorCode OpenError() const noexcept {
         return openError_;
+    }
+
+    // 셰이더를 공유 폴더에 두면 true다.
+    bool HasSharedShaders() const noexcept {
+        return sharedShaders_.Get() != nullptr;
+    }
+
+    // 공유 폴더를 쓰지 못해 셰이더를 프로젝트의 backend에 두는 원인이다(아니면 None).
+    ErrorCode SharedShaderError() const noexcept {
+        return sharedShaderError_;
     }
 
     // 키 공통 머리의 프로젝트 세대다(WriteNuggetKeyHeader).
@@ -287,6 +303,9 @@ private:
     using PinMap = HashMap<ContentHash, Pin, SeededHash<ContentHash>>;
     using EntryIndex = HashMap<ContentHash, SlotHandle, SeededHash<ContentHash>>;
 
+    Result<void> OpenSharedShaders(const NuggetCacheSettings& settings) noexcept;
+    // bucket의 항목을 두는 backend다. IsEnabled일 때만 부른다.
+    NuggetFileSystemBackend& BackendOf(StringView bucket) const noexcept;
     // Get·Put의 본체다. forRequest면 종료 뒤에도 실행한다(요청 항목 — drain).
     NuggetCacheGetResult Fetch(const NuggetCacheGet& request, bool forRequest) noexcept;
     NuggetCachePutResult Store(const NuggetCachePut& request, bool forRequest) noexcept;
@@ -322,9 +341,12 @@ private:
     NuggetClock* clock_;
     NuggetCacheLimits limits_;
     UniquePtr<NuggetFileSystemBackend> backend_;
+    // 셰이더만 두는 공유 폴더다(없으면 null). backend_가 있을 때만 있다.
+    UniquePtr<NuggetFileSystemBackend> sharedShaders_;
     bool opened_ = false;
     bool required_ = false;
     ErrorCode openError_ = ErrorCode::None;
+    ErrorCode sharedShaderError_ = ErrorCode::None;
     Guid generation_{};
 
     mutable platform::Mutex mutex_;

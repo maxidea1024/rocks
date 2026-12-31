@@ -1379,10 +1379,12 @@ RuntimeMaterialRenderCache::BuildCurrent(Entry& entry,
         changed = !(entry.current->textureScales[index] == scales[index]);
     }
 
-    // 부모가 표면을 미는 거리가 바뀌면 보임을 판단하는 여유가 달라진다.
+    // 부모가 표면을 미는 거리가 바뀌면 보임을 판단하는 여유가 달라진다. 가상 텍스처에 그리는 출력이
+    // 생기거나 없어지면 페이지에 필요한 텍스처가 달라진다.
     const MaterialRenderInfo& parent = entry.layout.parentInfo;
     changed = changed || entry.info.worldOffsetReach != parent.worldOffsetReach ||
-              entry.info.displacementReach != parent.displacementReach;
+              entry.info.displacementReach != parent.displacementReach ||
+              entry.info.drawsVirtualTextures != parent.drawsVirtualTextures;
     if (changed) {
         NoteTextureChange(entry);
     }

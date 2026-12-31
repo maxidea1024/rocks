@@ -76,6 +76,7 @@
 | 바닥에 딱 맞게 놓인 상자가 들어 올려지지 않는다. 평평한 메시 바닥에서 벽 같은 법선이 나온다 | 5.14 |
 | 라이트맵이 있는 장면에서 반복하는 텍스처가 줄무늬로 늘어난다 | 5.15 |
 | Deferred에서만 평평한 면이 통째로 검어지거나 지형에 마름모 무늬의 그림자가 흩어진다 | 5.16 |
+| 라이트맵만 있고 볼륨 라이트맵이 없는 장면에서 구운 물체에 얼룩진 그림자가 생긴다 | 5.17 |
 | 전체 화면을 켜면 고른 해상도가 아니라 모니터 해상도가 된다 | 6.1 |
 | 다른 컴퓨터에서 스플래시만 보이고 꺼진다 | 6.2 |
 | DLSS와 XeSS가 unsupported로 나온다 | 6.3 |
@@ -147,8 +148,12 @@
 | Sparks 디버거가 시작을 시키고 바로 떠나면 게임이 첫 레벨 앞에서 멈춘 채 남는다 | 7.56 |
 | 단일 실행 파일은 되는데 EngineModular에서만 Subsystem을 찾지 못한다 | 7.57 |
 | 이름으로 객체를 찾는 코드가 첫 객체만 맞고 둘째부터 찾지 못한다 | 7.58 |
-| `Engine_EditDefaultsAreWithinEditRanges`가 값이 멀쩡한 새 struct를 위반으로 낸다 | 7.59 |
-| `asset-cook`에 경로를 하나만 주었는데 프로젝트의 셰이더를 모두 만든다 | 7.60 |
+| 시험 에셋을 더하고 쿠킹했는데 장면이 그 에셋을 찾지 못한다 | 7.59 |
+| 머티리얼 하나 때문에 쿠킹이 `InvalidArgument`로 끝난다 | 7.60 |
+| 빌드가 컴파일을 다 끝낸 뒤 자식 프로세스 없이 십몇 분 멈춘 듯하다 | 7.61 |
+| WARP에서 프레임 생성을 켜면 프로그램이 죽는다 | 7.62 |
+| `Engine_EditDefaultsAreWithinEditRanges`가 값이 멀쩡한 새 struct를 위반으로 낸다 | 7.63 |
+| `asset-cook`에 경로를 하나만 주었는데 프로젝트의 셰이더를 모두 만든다 | 7.64 |
 | 임포트로 만든 텍스처 파일을 지운 뒤 주 에셋을 재임포트하면 `MissingDependency`로 거부된다 | 7.65 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
@@ -562,6 +567,14 @@
 - **원인:** contact shadow(광원의 `contactShadowLength`)가 깊이를 texel 하나로 반올림해 읽는다. 비스듬히 본 면에서는 반 픽셀의 깊이 차이가 광선이 면에서 뜬 높이보다 커서 면이 자기를 가린다. 해를 향한 면에서도 일어난다. UE의 식에도 있는 오차다.
 - **확인한 방법:** 같은 화면을 `--set=render.contact_shadows=0`으로 찍으면 사라진다. 그림자 맵의 설정을 바꿔도 그대로다. Forward+에는 불투명 표면의 contact shadow가 없어 나타나지 않는다.
 - **고침:** 셰이더가 시작 면보다 앞에 있는 깊이만 가림으로 친다(Renderer 34.2절 "시작 면", 개정 912). 삼각형 경계의 선은 맞은 면의 깊이를 광선이 지나는 자리에서 비교하고("맞은 면", 개정 915) 완만하게 이어진 이웃 면을 가림으로 치지 않아 없앤다("이어진 면", 개정 916). 그 뒤에 능선에 남던 점은 빛이 면을 스치는 자리와 바로 옆 픽셀을 따로 다루어 없앤다("스치는 빛"·"이웃 texel", 개정 917). 깊이 꺾인 골에 남는 어두운 픽셀은 실제로 지는 그림자다. 고친 뒤에도 보이면 셰이더를 다시 쿠킹했는지 본다.
+
+### 5.17 라이트맵만 있고 볼륨 라이트맵이 없는 장면에서 구운 물체에 얼룩진 그림자가 생긴다
+
+- **조건:** 볼륨 라이트맵이 꺼졌거나 태양의 채널이 0이 아니고, 움직이는 물체가 구운 물체 가까이에 있다.
+- **원인:** 움직이는 물체가 정적 그림자를 받으려고 그리는 깊이 지도(preshadow)를 구운 물체의 픽셀도 읽는다. 그 물체 자신이 지도에 들어 있는데 깊이 bias가 0이어서 자기 표면에 가려졌다.
+- **고침:** 정적 물체도 읽을 수 있는 장면에서는 자기 그림자와 같은 깊이 bias와 전이 폭을 쓴다(`ShadowSetup.cpp`).
+- **확인한 방법:** renderer self test의 장면 OS가 D3D12와 Vulkan에서 통과한다. 시험은 `ObjectShadowTests.cpp`다.
+- **스펙:** [구운 조명 30.6.6절](../Design/Renderer/30-RS7Design/30.06-BakedLighting.ko.md)
 
 ### 6.1 전체 화면을 켜면 고른 해상도가 아니라 모니터 해상도가 된다
 
@@ -1066,7 +1079,31 @@
 - **확인한 방법:** 컴포넌트가 둘 이상인 Actor로 시험하면 늘 실패한다.
 - **고침:** 부르기 전에 `name.Clear()`를 부르거나, 반복 안에서 새 `StringBuilder`를 만든다.
 
-### 7.59 `Engine_EditDefaultsAreWithinEditRanges`가 값이 멀쩡한 새 struct를 위반으로 낸다
+### 7.59 시험 에셋을 더하고 쿠킹했는데 장면이 그 에셋을 찾지 못한다
+
+- **증상:** 쿠킹은 성공하고, 화면 시험만 에셋을 읽지 못해 실패한다.
+- **원인:** 새 폴더가 쿠킹 목록에 없다. `alwaysCook`에 든 폴더와, 거기서 참조한 에셋만 쿠킹한다. 시험이 이름으로 여는 에셋은 아무도 참조하지 않는다.
+- **고침:** 프로젝트의 `Config/CookSettings.json5`에서 `alwaysCook`에 그 폴더를 더하고 다시 쿠킹한다. Sandbox는 `Programs/Sandbox/TestContent/Config/CookSettings.json5`다.
+
+### 7.60 머티리얼 하나 때문에 쿠킹이 `InvalidArgument`로 끝난다
+
+- **원인:** `.rmaterial`의 `usage.vertexInputs`에 없는 이름이 있다. 이 문제를 본 때는 `InstancedStaticMesh`였다. 인스턴스 묶음은 `StaticMesh` 정점 입력으로 그리므로 따로 적지 않는다.
+- **고침:** 없는 이름을 지우고 다시 임포트한 뒤 쿠킹한다. 쓸 수 있는 이름은 `MaterialSchema/VertexInputUsage.h`에 있다.
+
+### 7.61 빌드가 컴파일을 다 끝낸 뒤 자식 프로세스 없이 십몇 분 멈춘 듯하다
+
+- **원인:** 빌드가 끝나는 순간 도는 중의 기록 저장(`RecordCheckpoints`)이 입력을 확인하고 있었다. 그 확인은 우선순위를 낮춘 스레드에서 도는데, 빌드의 마지막 일이 같은 스레드에서 이어졌다. CPU가 꽉 찬 PC에서는 그 스레드가 차례를 거의 받지 못한다. `Sandbox`에서 945초 걸린 적이 있다.
+- **고침:** 이어지는 일을 보통 우선순위의 스레드 풀에서 돌리고, 빌드가 끝나면 도는 확인의 우선순위도 되돌린다. 시험은 `Rocks.Build.Tests --group record-checkpoints`에 있다.
+- **옛 도구로 도는 빌드:** 취소하지 않고 기다리면 끝난다.
+
+### 7.62 WARP에서 프레임 생성을 켜면 프로그램이 죽는다
+
+- **증상:** `--graphics=d3d12-warp`로 띄운 창에서 `render.frame_generation=1`이면 첫 생성 프레임에서 접근 위반(`0xC0000005`)으로 끝난다. 앞에 Error도 없고 검증 계층도 조용하다.
+- **원인:** WARP의 셰이더 컴파일러 결함이다. 보간의 pyramid pass 둘(`FrameInterpolationMotionPyramid`, `FrameInterpolationFillPyramid`)을 CPU 코드로 바꾸다가 `D3D10Warp!ComputeShaderTransformer::CompactThreadLoopVariables`에서 죽는다. `D3D10Warp.dll` 10.0.26100.10248에서 보았다. 하드웨어 장치는 이 컴파일러를 쓰지 않는다.
+- **확인한 방법:** 디버거로 pass의 묶음 수를 0으로 바꿔 하나씩 껐다. 두 pyramid를 함께 끄면 끝까지 돌고, 하나만 켜도 죽는다. 덤프의 함수 이름은 Microsoft 공개 심볼(`srv*<폴더>*https://msdl.microsoft.com/download/symbols`)로 보았다.
+- **피하는 법:** 쿠킹한 셰이더로 창에서 프레임 생성을 보는 일은 실제 그래픽 카드로 한다.
+
+### 7.63 `Engine_EditDefaultsAreWithinEditRanges`가 값이 멀쩡한 새 struct를 위반으로 낸다
 
 - **증상:** 기본값이 편집 범위 안에 있는데도 그 필드가 `Unsupported`로 나온다.
 - **조건:** 필드가 든 struct가 `ObjectRefArray`, `StructRefArray`, `ObjectRefMap` 가운데 하나를 직접 또는 안쪽 struct에 담고 있다.
@@ -1074,7 +1111,7 @@
 - **확인한 방법:** 고치기 전 실행 파일에서 `CompositeFontDesc`·`FallbackFontDesc`로 재현했다. `EditDefaults_ReportsOnlyOutOfRangeDefaults`가 같은 모양의 struct를 본다.
 - **고침:** 검사기가 이런 struct의 수는 `Object/ValueLocation.h`로 주소를 찾아 읽는다. 그 안의 `Optional<struct>`는 아직 읽지 못해 `Unsupported`로 나온다. 값을 훑는 코드를 새로 만들 때도 같은 규칙을 따른다.
 
-### 7.60 `asset-cook`에 경로를 하나만 주었는데 프로젝트의 셰이더를 모두 만든다
+### 7.64 `asset-cook`에 경로를 하나만 주었는데 프로젝트의 셰이더를 모두 만든다
 
 - **증상:** 폴더 하나만 쿠킹해도 셰이더 컴파일이 수천 개 돌고 전체 쿠킹만큼 오래 걸린다.
 - **원인:** 경로는 쓸 패키지만 좁힌다. 셰이더 라이브러리는 파일 하나라 프로젝트의 머티리얼 전체 몫을 다시 만든다.

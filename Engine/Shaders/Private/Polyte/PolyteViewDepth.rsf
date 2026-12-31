@@ -44,7 +44,7 @@ void PolyteViewDepthPixel(PolyteViewDepthVaryings varyings, bool isFrontFace : S
 
 EditorHitProxyTargets PolyteHitProxyPixel(PolyteViewDepthVaryings varyings, bool isFrontFace : SV_IsFrontFace) {
     PolyteViewDepthDiscard(varyings, isFrontFace);
-    return EditorHitProxyOutput(varyings.row, varyings.section.x + 1u);
+    return EditorHitProxyOutput(varyings.row, varyings.section.x + 1u, 0u);
 }
 
 float4 PolyteEditorSelectionPixel(PolyteViewDepthVaryings varyings, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {

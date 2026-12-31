@@ -16,7 +16,8 @@ inline ui::CheckState MeshCheckState(bool on) noexcept {
 }
 
 // 메시 Details 행의 글이 있는 체크다(글은 상자 오른쪽 — Docs/Design/MeshEditor 8.6절). subdued면
-// 글이 흐리다. 오류: 글 만들기·할당의 오류.
+// 글이 흐리다. 글이 잘렸을 때만 툴팁이 전체를 보인다(호출자가 다른 툴팁을 달면 그것으로 바뀐다).
+// 오류: 글 만들기·할당의 오류.
 //
 // 사용 예:
 //   auto check = MakeMeshCheck(allocator, rowUi_, Text(CastShadowText), false, info.castShadow,

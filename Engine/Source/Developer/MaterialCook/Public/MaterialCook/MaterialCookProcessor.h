@@ -94,6 +94,13 @@ public:
     Result<bool> WriteDerivedKey(NuggetKeyWriter& writer, const AssetIndexEntry& entry,
                                  const AssetIndex& index) const noexcept override;
 
+    // 대상 프로필이 Polyte를 켰으면 Soft를 따라간다. 머티리얼과 인스턴스의 Soft 참조는 Polyte 대체
+    // 머티리얼(virtualizedGeometryOverride)뿐이다(Docs/Design/Polyte 12.1절). 끈 프로필은 그것을
+    // 그리지 않으므로 Default다. MaterialInstance 처리기도 이 답을 쓴다.
+    CookDependencyRule
+    ClassifyCookDependency(const AssetIndexEntry& entry, const TargetProfile& profile,
+                           const PackageDependencyEntry& dependency) const noexcept override;
+
     // 함수·머티리얼은 거쳐 가고, 참조 표에 드는 타입(텍스처·컬렉션·profile·SVT)은 따라간다(12.8절
     // 개정 184). MaterialInstance와 함수의 처리기도 이 답을 쓴다. 타입 등록소가 없으면 Default다.
     CookDependencyRule

@@ -735,6 +735,50 @@ TEST(LevelViewportMode_HeldKeyDuringGizmo) {
     CHECK(router.Up(input::Key::G));
 }
 
+// 선택을 끄는 중에는 마우스가 멈춰 있어도 새로 누른 Alt가 사본을 남긴다. 누름 하나에 하나이고,
+// 모드에는 가지 않는다.
+TEST(LevelViewportMode_AltKeyDropsDuplicate) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    RouterScene router(env);
+    REQUIRE(router.Start(env));
+    LevelViewportInteraction& input = *router.interaction;
+    // 끌기 전의 Alt는 gizmo가 받지 않는다.
+    CHECK(!router.Down(input::Key::LeftAlt));
+    CHECK(!router.Up(input::Key::LeftAlt));
+    REQUIRE(input.OnPress(router.Handle()));
+    REQUIRE(router.gizmo->IsDragging());
+    router.a.takesKey = true;
+    router.a.events.Clear();
+    const usize undos = router.UndoCount();
+
+    // 움직이기 전에는 남길 것이 없다. 누름은 받는다.
+    CHECK(router.Down(input::Key::LeftAlt) && router.Up(input::Key::LeftAlt));
+    CHECK(router.UndoCount() == undos);
+    EditorViewportPointer dragged = router.DraggedHandle();
+    input.OnDrag(dragged);
+
+    CHECK(router.Down(input::Key::LeftAlt));
+    CHECK(router.UndoCount() == undos + 1);
+    CHECK(router.Down(input::Key::LeftAlt, true));
+    dragged.modifiers.alt = true;
+    input.OnDrag(dragged);
+    CHECK(router.UndoCount() == undos + 1);
+    CHECK(router.Up(input::Key::LeftAlt));
+
+    // 움직이지 않고 떼었다가 다시 누르면 하나를 더 남긴다.
+    CHECK(router.Down(input::Key::RightAlt) && router.Up(input::Key::RightAlt));
+    CHECK(router.UndoCount() == undos + 2);
+    // Ctrl+Alt는 남기지 않는다.
+    CHECK(input.OnKey({.key = input::Key::LeftAlt, .down = true, .modifiers = {.control = true}}));
+    CHECK(router.Up(input::Key::LeftAlt));
+    CHECK(router.UndoCount() == undos + 2);
+    CHECK(router.a.Take(""));
+    dragged.modifiers.alt = false;
+    input.OnRelease(dragged);
+    CHECK(router.UndoCount() == undos + 3);
+}
+
 // 모드의 대상을 끄는 동안 Esc는 끌기를 되돌리고, 모드에는 가지 않는다.
 TEST(LevelViewportMode_EscapeCancelsTargetDrag) {
     AssetEnv env;

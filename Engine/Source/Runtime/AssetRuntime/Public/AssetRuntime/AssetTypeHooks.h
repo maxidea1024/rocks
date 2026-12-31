@@ -380,6 +380,15 @@ public:
     // 오류).
     Result<const void*> FindNearestExtension(TypeId type, Guid kind) const noexcept;
 
+    // kind로 등록한 확장을 등록한 차례로 out 끝에 더한다. 어느 타입에 등록했는지와 상관없이 그
+    // 종류의 확장을 모두 볼 때 쓴다. kind 0이면 아무것도 더하지 않는다. 오류: 할당 실패(out은
+    // 그대로다).
+    //
+    // 사용 예:
+    //   Array<const void*> hooks(allocator);
+    //   auto found = table.CollectExtensions(LevelRecordTagsExtension, hooks);
+    Result<void> CollectExtensions(Guid kind, Array<const void*>& out) const noexcept;
+
     // object(대표 에셋 — 타입 type)의 태그·Build 의존을 sink에 모은다. type에서 base 사슬로 가장
     // 가까운 hook 하나를 부른다(없으면 아무것도 하지 않고 성공). 오류: hook의 오류, 타입 조회
     // 오류(미등록 타입은 그 오류).

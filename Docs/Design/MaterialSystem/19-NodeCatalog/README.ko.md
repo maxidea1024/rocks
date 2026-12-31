@@ -169,13 +169,13 @@ UE는 형식·플랫폼에 따라 갈리는 스위치를 플랫폼별 번역 때
 | `MPQ-Font` | 미리 구운 Font 에셋·페이지 텍스처 | `FontSample`·`FontSampleParameter` | [글꼴](../../Font/07-Consumers.ko.md) FT7 |
 | `MPQ-NeuralProfile` | neural profile 에셋(`NeuralProfile.h:140`) | 머티리얼 속성 `neuralProfile`(19.9절) | 추론 백엔드 |
 | `MPQ-PhysicalMaterial` | RenderTrace 출력 노드 | 머티리얼 속성 `renderTracePhysicalMaterials`(`physicalMaterial`은 개정 66, 마스크와 색 칸은 물리 PH15c에서 구현) | [물리 모듈](../../PhysicsModule/README.ko.md) |
-| `MPQ-VirtualizedGeometry` | Polyte로 그릴 때 머티리얼을 바꾸는 규칙(변위와 테셀레이션은 개정 199·200에서 구현) | 속성 `virtualizedGeometryOverride`(19.9절) | [Polyte 1.3절](../../Polyte/01-ScopeNames.ko.md) |
 
 충족되어 표에서 뺀 선행이다. 이름은 다시 쓰지 않는다.
 - `MPQ-ToonShading`(Toon shading model과 profile 에셋 — `SurfaceToon`): [ToonShading](../../ToonShading.ko.md)이 구현했다(개정 162).
 - `MPQ-SpecularProfile`(specular profile 에셋 — `SurfaceSlab` 속성): [LayeredSurface 12.3절](../../LayeredSurface/12-Features.ko.md)이 구현했다(개정 181).
 - `MPQ-ColoredTransmittance`(색 투과 반투명 — 블렌드 모드 `TranslucentColoredTransmittance`, `SurfaceUnlit` 핀 `TransmittanceColor`): [LayeredSurface 10장](../../LayeredSurface/10-Forward.ko.md) LS3이 그린다(개정 182).
 - `MPQ-LightBake`(정적 조명 굽기 도구 — 머티리얼 속성 `lightBakeSettings`·인스턴스 `lightBakeOverrides`, 19.11·19.12절): [Ignis](../../Ignis/README.ko.md) IG4a5가 읽는다.
+- `MPQ-VirtualizedGeometry`(Polyte로 그릴 때 머티리얼을 바꾸는 규칙 — 속성 `virtualizedGeometryOverride`, 19.9절): [Polyte 12장](../../Polyte/12-MaterialOverride.ko.md)이 맡는다(개정 214). 변위와 테셀레이션은 개정 199·200에서 구현했다.
 
 #### 19.4.2 원본 공급 interface(`src:`)
 

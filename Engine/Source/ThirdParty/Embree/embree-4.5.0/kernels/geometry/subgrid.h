@@ -254,7 +254,7 @@ namespace embree
           
 
         /* Calculate the bounds of the subgrid */
-        __forceinline const BBox3fa bounds(const Scene *const scene, const size_t itime=0) const
+        __forceinline const BBox3fa bounds(const Scene *const scene [[maybe_unused]], const size_t itime [[maybe_unused]]=0) const
         {
           BBox3fa bounds = empty;
           FATAL("not implemented yet");
@@ -267,14 +267,14 @@ namespace embree
           return LBBox3fa(bounds(scene,itime+0),bounds(scene,itime+1));
         }
 
-        __forceinline LBBox3fa linearBounds(const Scene *const scene, size_t itime, size_t numTimeSteps)
+        __forceinline LBBox3fa linearBounds(const Scene *const scene [[maybe_unused]], size_t itime [[maybe_unused]], size_t numTimeSteps [[maybe_unused]])
         {
           LBBox3fa allBounds = empty;
           FATAL("not implemented yet");
           return allBounds;
         }
 
-        __forceinline LBBox3fa linearBounds(const Scene *const scene, const BBox1f time_range)
+        __forceinline LBBox3fa linearBounds(const Scene *const scene [[maybe_unused]], const BBox1f time_range [[maybe_unused]])
         {
           LBBox3fa allBounds = empty;
           FATAL("not implemented yet");

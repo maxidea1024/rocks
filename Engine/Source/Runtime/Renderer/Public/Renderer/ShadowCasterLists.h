@@ -11,6 +11,7 @@
 
 namespace rocks::render {
 
+class InstanceLodSelection;
 class RenderScene;
 struct ShadowFrame;
 struct ShadowViewBatches;
@@ -31,10 +32,13 @@ public:
                       const PolyteRowSource& polyte) noexcept;
 
     // view 하나를 시작한다. split이면 자주 움직이는 물체를 따로 두고 정적 물체의 서명을 만든다.
-    // usePolyte가 거짓이면 모두 보통 메시다. 오류: 할당 실패.
-    Result<void> Begin(bool split, bool usePolyte) noexcept;
+    // usePolyte가 거짓이면 모두 보통 메시다. lods는 이 view가 인스턴스 묶음을 그릴 LOD이며(55.6절,
+    // null이면 첫 LOD) 다음 Begin까지 살아야 한다. 오류: 할당 실패.
+    Result<void> Begin(bool split, bool usePolyte,
+                       const InstanceLodSelection* lods = nullptr) noexcept;
 
-    // 물체를 넣는다. GPU Scene 행을 기다리는 물체는 움직이는 물체로 본다. 나누는 view의 정적 물체면
+    // 물체를 넣는다. GPU Scene 행을 기다리는 물체와, LOD가 얼마 전에 바뀐 묶음
+    // (InstanceLodSettleFrames)은 움직이는 물체로 본다. 나누는 view의 정적 물체면
     // 서명을 signatures 뒤에 붙인다. 오류: 할당 실패.
     Result<void> Add(uint32 row, Array<ShadowStaticCaster>& signatures) noexcept;
 
@@ -65,6 +69,7 @@ private:
     Array<uint32> staticPolyte_;
     Array<uint32> movingPolyte_;
     PolyteBinSet bins_;
+    const InstanceLodSelection* lods_ = nullptr;
     bool split_ = false;
     bool usePolyte_ = false;
 };

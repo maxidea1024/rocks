@@ -90,6 +90,7 @@ void AnimationTransitionStack::Share(uint32 node, uint32 buffer) noexcept {
     record.taken = false;
     record.output = buffer;
     unit.Instance().buffers_.AddReaders(buffer, 1);
+    unit.CapturePose(node, context_.required_);
 }
 
 void AnimationTransitionStack::KeepSavedPoses(

@@ -192,6 +192,7 @@ VulkanDevice::CreateTransientHeap(const TransientHeapDesc& desc) noexcept {
         return FailWith<TransientHeapHandle>("vkAllocateMemory (transient heap)", result);
     }
 
+    record.counted = CountedDeviceMemory(memoryCounter_, desc.bytes, false);
     const VkDeviceMemory memory = record.memory;
     auto added = heaps_.TryAdd(Move(record));
     if (!added) {
@@ -222,6 +223,7 @@ void VulkanDevice::RetireTransientHeap(TransientHeapHandle handle) noexcept {
 
     Retired entry;
     entry.heapMemory = record->memory;
+    entry.counted = Move(record->counted);
     RetireEntry(Move(entry));
     auto removed = heaps_.TryRemove(handle.slot);
     (void)removed;
@@ -240,6 +242,48 @@ void VulkanDevice::ReleasePlacement(SlotHandle slot) noexcept {
         auto removed = heaps_.TryRemove(slot);
         (void)removed;
     }
+}
+
+// 스레드 안전하다(아래 GetTexturePlacement와 같다). 이쪽은 Sampled 텍스처도 답하고, 전용 할당인지는
+// 상관하지 않는다.
+Result<uint64> VulkanDevice::TextureAllocationBytes(const TextureDesc& desc) const noexcept {
+    // 초기 픽셀이 필요한 텍스처도 크기만 물을 수 있다.
+    TextureDesc empty = desc;
+    empty.deferredContents = desc.usage == TextureUsage::Sampled;
+    const TextureDescCheck check = CheckTextureDesc(empty, 0);
+    if (check.code != ErrorCode::None) {
+        return Result<uint64>::Failure(check.code);
+    }
+
+    VkResult failure = VK_SUCCESS;
+    const Requirements requirements = ProbeImage(functions_, device_, ImageInfoFor(empty), failure);
+    return failure == VK_SUCCESS ? Result<uint64>::Success(requirements.memory.size)
+                                 : Result<uint64>::Failure(ProbeError(failure));
+}
+
+DeviceMemoryUsage VulkanDevice::QueryMemoryUsage() const noexcept {
+    return memoryCounter_.Usage();
+}
+
+uint64 VulkanDevice::QueryMemoryBudget() const noexcept {
+    VkPhysicalDeviceMemoryBudgetPropertiesEXT budget = {};
+    budget.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
+    VkPhysicalDeviceMemoryProperties2 properties = {};
+    properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2;
+    properties.pNext = memoryBudgetExtension_ ? &budget : nullptr;
+    functions_.vkGetPhysicalDeviceMemoryProperties2(physical_, &properties);
+
+    const VkPhysicalDeviceMemoryProperties& memory = properties.memoryProperties;
+    uint64 total = 0;
+    for (uint32 heap = 0; heap < memory.memoryHeapCount; ++heap) {
+        if ((memory.memoryHeaps[heap].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0) {
+            // 확장이 없으면 다른 프로그램의 몫을 모르므로 heap의 크기를 준다.
+            total +=
+                memoryBudgetExtension_ ? budget.heapBudget[heap] : memory.memoryHeaps[heap].size;
+        }
+    }
+
+    return total;
 }
 
 // 스레드 안전하다(장치 생성 뒤 바뀌지 않는 표만 읽고 잠깐 만든 이미지는 이 호출 안에서 파괴한다).

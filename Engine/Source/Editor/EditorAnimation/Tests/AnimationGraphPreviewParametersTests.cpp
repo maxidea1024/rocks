@@ -488,6 +488,19 @@ TEST(EditorAnimation_PreviewParametersDragIsLive) {
     CHECK(bench.Key("Rate") != 0 && !bench.CanReset(key));
 }
 
+// 끄는 동안 다른 캐릭터를 따라 하기 시작해도 취소하면 준 값이 없다.
+TEST(EditorAnimation_PreviewParametersDragCanceledWhileFollowing) {
+    ParametersBench bench;
+    REQUIRE(bench.OpenPreview() && bench.Declare("Speed", Type::Float));
+    const ui::SpinBox* const spin = bench.ShownSpin(bench.Key("Speed"));
+    REQUIRE(spin != nullptr);
+    const Vec2 at = CenterOf(*spin);
+    REQUIRE(bench.StartDrag(at) && bench.Given("Speed") != nullptr);
+    bench.Preview().SetFollowing(true);
+    REQUIRE(bench.screen.Send(ui::PointerEventType::Cancel, at));
+    CHECK(bench.Given("Speed") == nullptr);
+}
+
 TEST(EditorAnimation_PreviewParametersDragKeepsTheValue) {
     ParametersBench bench;
     REQUIRE(bench.OpenPreview() && bench.Declare("Speed", Type::Float));
@@ -595,7 +608,7 @@ TEST(EditorAnimation_PreviewParametersOfAMissingGraph) {
     REQUIRE(bench.SetCalled(FixedId(MissingGraphId)) && bench.Settle());
     const uint32 missing = bench.ScopeOf("Upper");
     REQUIRE(missing != MainScope && missing != upper);
-    const uint64 group = Rows::GroupKey(missing);
+    const uint64 group = Rows::GroupKey(bench.Preview().Values().FirstScope(missing));
     REQUIRE(bench.Lines().ChildCount(group) == 1);
     ui::PropertyGridItem item;
     REQUIRE(bench.Describe(bench.Lines().ChildKey(group, 0), item));

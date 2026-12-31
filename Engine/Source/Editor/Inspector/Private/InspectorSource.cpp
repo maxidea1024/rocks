@@ -1667,6 +1667,19 @@ bool InspectorSource::Describe(uint64 key, ui::PropertyGridItem& out) const noex
 
 Result<SharedPtr<ui::Element>> InspectorSource::MakeValueElement(const ui::PropertyGridItem& item,
                                                                  Allocator& allocator) noexcept {
+    auto made = MakeValueCell(item, allocator);
+    const InspectorNode* const node = table_.Find(item.key);
+    if (!made || !made.Value() || node == nullptr || node->pathCustom == InspectorNoCustom ||
+        node->pathCustom >= Customs().Size() ||
+        !Customs()[node->pathCustom].makeAfterValue.IsBound()) {
+        return made;
+    }
+
+    return AddAfterValue(Customs()[node->pathCustom].makeAfterValue, made.Value(), allocator);
+}
+
+Result<SharedPtr<ui::Element>> InspectorSource::MakeValueCell(const ui::PropertyGridItem& item,
+                                                              Allocator& allocator) noexcept {
     // 사용자 정의 행은 배치 공장이다(29장 ST6d4 — 값 칸 등록부가 필요 없다, 한 행 전체면 격자가
     // 값 칸을 묻지 않는다).
     if (const InspectorLayoutBuilder::Custom* custom = CustomOf(item.key);

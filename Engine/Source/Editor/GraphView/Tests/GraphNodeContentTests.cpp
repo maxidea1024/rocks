@@ -401,6 +401,39 @@ TEST(GraphView_VisualRegistryLookup) {
     CHECK(visuals.DomainCount() == 1);
 }
 
+TEST(GraphView_VisualRegistryNodeShapes) {
+    TestEnv env;
+    REQUIRE(env.ready);
+    VisualBench bench(env);
+    REQUIRE(bench.ok);
+    GraphVisualRegistry& visuals = bench.visuals;
+    CHECK(visuals.NodeShape(env.domain, env.typeAdd).form == editor::GraphNodeForm::Box);
+    editor::GraphNodeShape shape;
+    shape.form = editor::GraphNodeForm::Border;
+    shape.cornerRadius = 7.0f;
+    shape.icon = ui::VectorImageKey::FromPath("GraphView/Test");
+    REQUIRE(visuals.SetNodeShape(env.domain, env.typeAdd, shape));
+    const editor::GraphNodeShape found = visuals.NodeShape(env.domain, env.typeAdd);
+    CHECK(found.form == editor::GraphNodeForm::Border && found.cornerRadius == 7.0f &&
+          found.icon == shape.icon);
+    CHECK(visuals.NodeShape(env.domain, env.typeSequence).form == editor::GraphNodeForm::Box);
+    const Name other = env.Intern("Other");
+    CHECK(visuals.NodeShape(other, env.typeAdd).form == editor::GraphNodeForm::Box);
+
+    // 다시 주면 바꾼다. 잘못된 것은 거부하고 앞의 것을 둔다.
+    auto unknown = visuals.SetNodeShape(other, env.typeAdd, shape);
+    CHECK(!unknown && unknown.Error() == ErrorCode::NotFound);
+    auto blank = visuals.SetNodeShape(env.domain, Name(), shape);
+    CHECK(!blank && blank.Error() == ErrorCode::InvalidArgument);
+    shape.cornerRadius = -1.0f;
+    auto negative = visuals.SetNodeShape(env.domain, env.typeAdd, shape);
+    CHECK(!negative && negative.Error() == ErrorCode::InvalidArgument);
+    shape.cornerRadius = 2.0f;
+    shape.form = editor::GraphNodeForm::Link;
+    REQUIRE(visuals.SetNodeShape(env.domain, env.typeAdd, shape));
+    CHECK(visuals.NodeShape(env.domain, env.typeAdd).form == editor::GraphNodeForm::Link);
+}
+
 // 핀별 색(개정 37 — UE 머티리얼 마스크 핀): (종류, 열쇠) 색이 타입 색보다 앞서고 다른 종류·열쇠는
 // 타입 규칙이다. Fixed 연결선은 타입 색 테이블 → 고정 색, OutputPin 방식은 타입 색 테이블을 보지
 // 않는다. 노드 내용 builder가 핀별 색을 쓴다.

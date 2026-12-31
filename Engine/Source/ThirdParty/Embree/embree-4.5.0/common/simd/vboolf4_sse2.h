@@ -154,7 +154,7 @@ namespace embree
   template<int i0, int i1, int i2, int i3>
   __forceinline vboolf4 shuffle(const vboolf4& a, const vboolf4& b) {
 #if !defined(_M_ARM64)
-    return vreinterpretq_f32_u8(vqtbl2q_u8( (uint8x16x2_t){(uint8x16_t)a.v, (uint8x16_t)b.v}, _MF_SHUFFLE(i0, i1, i2, i3)));
+    return vreinterpretq_f32_u8(vqtbl2q_u8( uint8x16x2_t{(uint8x16_t)a.v, (uint8x16_t)b.v}, _MF_SHUFFLE(i0, i1, i2, i3)));
 #else
     // Avoids C4576 (no mixing C+CPP syntax), and C4002 (comma inside macro invocation)
     uint8x16x2_t _ab = {(uint8x16_t)a.v, (uint8x16_t)b.v};

@@ -36,6 +36,17 @@ public:
     // time(초)으로 옮긴다. 한 프레임과 끝의 한 프레임 앞 사이로 자른다. 첫 섹션은 그대로다.
     void SetTime(uint32 number, double time) noexcept;
 
+    // ---- 연결 ----
+
+    // number 뒤에 next가 이어지게 한다. 비어 있으면 끝난다. 없어진 번호면 아무 일도 하지 않는다.
+    void SetNext(uint32 number, const Optional<uint32>& next) noexcept;
+    // 놓인 순서로 잇고 마지막은 비운다. 이미 그러면 할 수 없다.
+    bool CanLinkInOrder() const noexcept;
+    void LinkInOrder() noexcept;
+    // 모두 비운다. 이미 비었으면 할 수 없다.
+    bool CanClearLinks() const noexcept;
+    void ClearLinks() noexcept;
+
     // 고른 섹션이 하나뿐이고 다른 것은 고르지 않았으면 그 번호다.
     Optional<uint32> OnlySelected() const noexcept;
     // 하나는 남아야 한다.

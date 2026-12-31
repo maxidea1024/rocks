@@ -107,6 +107,8 @@ struct TilePassInputs {
     Span<const PolyteShadingBin> bins;
     const SharedConstantBindings* bindings = nullptr;
     const MeshPassParameters* parameters = nullptr;
+    // 파란 잡음 시스템 텍스처(BlueNoise2D)다. voxel의 보이는 법선을 고른다(10.7절).
+    GraphTexture blueNoise{};
     graphics::Viewport viewport{};
     graphics::ScissorRect scissor{};
 };

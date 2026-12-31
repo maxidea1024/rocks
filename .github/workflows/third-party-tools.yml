@@ -9,10 +9,10 @@ on:
   workflow_dispatch:
     inputs:
       library:
-        description: Library folder name to build (DirectXShaderCompiler, SpirvCross, SpirvTools)
+        description: Library folder name to build (Cef, DirectXShaderCompiler, SpirvCross, SpirvTools)
         required: true
         type: choice
-        options: [DirectXShaderCompiler, SpirvCross, SpirvTools]
+        options: [Cef, DirectXShaderCompiler, SpirvCross, SpirvTools]
       publish:
         description: Upload as assets to the Release
         required: true

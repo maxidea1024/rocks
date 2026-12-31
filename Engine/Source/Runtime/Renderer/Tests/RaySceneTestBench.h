@@ -171,6 +171,7 @@ struct Bench {
 
     bool Apply(const SceneChangeList& changes = {}) noexcept {
         ++frame;
+        scene.ReleaseSettledMeshPrepares(meshes, materials);
         if (!scene.ApplyInstanceChanges(changes, meshes, materials, frame) ||
             !gpu.Update(scene, meshes, frame)) {
             return false;
@@ -182,11 +183,15 @@ struct Bench {
         hits.BeginRequests(frame);
         RaySceneViewDesc view = ViewAt(origin);
         view.pathTraced = pathTraced;
-        return instances
-            .Update(scene, gpu, meshes, materials, geometries, opacity,
-                    Span<const RaySceneViewDesc>(&view, traced ? 1u : 0u), settings, frame,
-                    shadesHits ? &hits : nullptr)
-            .IsOk();
+        const Span<const RaySceneViewDesc> views(&view, traced ? 1u : 0u);
+        if (!instances.Update(scene, gpu, meshes, materials, geometries, opacity, views, settings,
+                              frame, shadesHits ? &hits : nullptr)) {
+            return false;
+        }
+
+        instances.JudgeMeshPrepares(scene, meshes, materials, geometries, opacity, views, settings,
+                                    frame, scene.MeshPrepares());
+        return true;
     }
 
     bool Add(const RenderInstanceAdd& add) noexcept {

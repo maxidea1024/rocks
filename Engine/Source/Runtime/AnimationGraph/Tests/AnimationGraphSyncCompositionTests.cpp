@@ -143,13 +143,36 @@ TEST(AnimationGraphSyncComposition_TraceShowsNoLeadingPlayback) {
     AnimationGraphTrace trace(scene.Memory());
     scene.Both(0.125);
     REQUIRE(scene.graph->CollectTrace(trace) && trace.playbacks.Size() == 1);
-    CHECK(trace.playbacks[0].leadsSync);
+    CHECK(trace.playbacks[0].leadsSync && !trace.playbacks[0].followsComposition);
 
     (void)scene.Leave(scene.Make({{"L", 1.0f}, {"R", 2.0f}, {"L", 3.0f}}), 1.5f);
     scene.Both(0.25);
     REQUIRE(scene.graph->CollectTrace(trace) && trace.playbacks.Size() == 1);
     CHECK(!trace.playbacks[0].leadsSync && trace.playbacks[0].syncGroup == scene.N("Feet"));
-    CHECK(trace.playbacks[0].usesMarkers);
+    CHECK(trace.playbacks[0].usesMarkers && trace.playbacks[0].followsComposition);
+}
+
+// 컴포지션이 이끄는 그룹에서 혼자 가는 재생은 따르는 것으로 보이지 않는다. 그룹의 이름만으로는 둘을
+// 가릴 수 없다.
+TEST(AnimationGraphSyncComposition_TraceTellsWhatFollows) {
+    CompositionScene scene;
+    const uint32 clip = scene.Short();
+    scene.Join(0, clip, 0.25f);
+    scene.Join(1, clip, 0.75f, AnimationSyncRole::ExclusiveLead);
+    REQUIRE(scene.StartProbe());
+    scene.Both(0.125);
+    (void)scene.Leave(scene.Make({{"L", 1.0f}, {"R", 2.0f}, {"L", 3.0f}}), 1.5f);
+    scene.Both(0.25);
+    AnimationGraphTrace trace(scene.Memory());
+    REQUIRE(scene.graph->CollectTrace(trace) && trace.playbacks.Size() == 2);
+    uint32 following = 0;
+    for (const AnimationTracedPlayback& playback : trace.playbacks) {
+        CHECK(playback.syncGroup == scene.N("Feet") && !playback.leadsSync);
+        CHECK(playback.followsComposition == Near(double{playback.weight}, 0.25, 1.0e-6));
+        following += playback.followsComposition ? 1 : 0;
+    }
+
+    CHECK(following == 1);
 }
 
 #if ROCKS_WITH_EDITOR_DATA

@@ -6,11 +6,14 @@
 
 #include "../EditorAnimationLog.h"
 #include "../SkeletonSlots.h"
+#include "../Slots/AnimationSlotManagerPanel.h"
+#include "../Timeline/AnimationTimelineItem.h"
+#include "../Timeline/AnimationTimelineReveal.h"
 #include "../Timeline/AnimationTimelineView.h"
 #include "AnimationCompositionCommands.h"
 #include "AnimationCompositionEdits.h"
 #include "AnimationCompositionIssueTexts.h"
-#include "AnimationCompositionSelection.h"
+#include "Preview/AnimationCompositionPreview.h"
 
 #include <Animation/Composition/AnimationComposition.h>
 #include <AssetDatabase/EditorPackageSet.h>
@@ -37,6 +40,8 @@ constexpr TextLiteral SlotNameText =
 constexpr TextLiteral NewSlotText = Loc("AnimationCompositionEditor.Slot.New", "New Slot");
 constexpr TextLiteral NewSlotToolTip = Loc("AnimationCompositionEditor.Slot.NewToolTip",
                                            "Adds a track for another slot of the same slot group.");
+constexpr TextLiteral ManagerText =
+    Loc("AnimationCompositionEditor.Slot.Manager", "Slot Manager...");
 constexpr TextLiteral DuplicateText =
     Loc("AnimationCompositionEditor.Slot.Duplicate", "Duplicate Slot");
 constexpr TextLiteral DuplicateToolTip =
@@ -45,6 +50,10 @@ constexpr TextLiteral DuplicateToolTip =
 constexpr TextLiteral DeleteText = Loc("AnimationCompositionEditor.Slot.Delete", "Delete Slot");
 constexpr TextLiteral LastSlotText =
     Loc("AnimationCompositionEditor.Slot.Last", "A composition needs at least one slot.");
+constexpr TextLiteral PreviewText = Loc("AnimationCompositionEditor.Slot.Preview", "Preview Slot");
+constexpr TextLiteral PreviewToolTip =
+    Loc("AnimationCompositionEditor.Slot.PreviewToolTip",
+        "Shows this slot on the whole body in the viewport. The composition is not changed.");
 constexpr TextLiteral RootMotionText =
     Loc("AnimationCompositionEditor.Slot.RootMotion", "Set as Root Motion Source");
 constexpr TextLiteral RootMotionToolTip =
@@ -244,6 +253,7 @@ void AnimationCompositionSlotCommands::FillTrackMenu(ui::MenuBuilder& menu, uint
                     }),
                     {.canExecute = allows(canEdit)});
     FillNewSlot(menu);
+    FillSlotManager(menu, track);
     menu.AddEntry(Text(DuplicateText),
                   {.execute = runs(&AnimationCompositionSlotCommands::Duplicate),
                    .canExecute = allows(canEdit && hasFreeSlot),
@@ -251,6 +261,22 @@ void AnimationCompositionSlotCommands::FillTrackMenu(ui::MenuBuilder& menu, uint
     menu.AddEntry(Text(DeleteText), {.execute = runs(&AnimationCompositionSlotCommands::Remove),
                                      .canExecute = allows(canEdit && !isLast),
                                      .toolTip = isLast ? Text(LastSlotText) : Text()});
+    if (workspace_.preview.Lock()) {
+        const WeakPtr<AnimationCompositionPreview>& preview = workspace_.preview;
+        menu.AddEntry(Text(PreviewText),
+                      {.execute = Delegate<void()>::CreateLambda([preview, track]() noexcept {
+                           if (const SharedPtr<AnimationCompositionPreview> self = preview.Lock()) {
+                               self->ShowTrack(track);
+                           }
+                       }),
+                       .isChecked = Delegate<bool()>::CreateLambda([preview, track]() noexcept {
+                           const SharedPtr<AnimationCompositionPreview> self = preview.Lock();
+                           return self && self->ShownTrack() == track;
+                       }),
+                       .check = ui::MenuCheckKind::Radio,
+                       .toolTip = Text(PreviewToolTip)});
+    }
+
     menu.AddEntry(Text(RootMotionText),
                   {.execute = runs(&AnimationCompositionSlotCommands::MoveToFront),
                    .canExecute = allows(canEdit && !isFirst),
@@ -316,6 +342,33 @@ void AnimationCompositionSlotCommands::FillNewSlot(ui::MenuBuilder& menu) noexce
         {.canExecute = Delegate<bool()>::CreateLambda(
              [canAdd = CanEdit() && hasFreeSlot]() noexcept { return canAdd; }),
          .toolTip = Text(hasFreeSlot ? NewSlotToolTip : NoFreeSlotText)});
+}
+
+void AnimationCompositionSlotCommands::FillSlotManager(ui::MenuBuilder& menu,
+                                                       Optional<uint32> track) noexcept {
+    if (!workspace_.IsReady() || !workspace_.openSlotManager.IsBound()) {
+        return;
+    }
+
+    menu.AddEntry(Text(animation_composition_slot_commands::ManagerText),
+                  {.execute = Delegate<void()>::CreateLambda(
+                       [weak = owner_.WeakFromThis(), track]() noexcept {
+                           if (const SharedPtr<AnimationCompositionCommands> self = weak.Lock()) {
+                               self->Slots().OpenManager(track);
+                           }
+                       }),
+                   .toolTip = Text(AnimationSlotManagerOpenToolTip)});
+}
+
+void AnimationCompositionSlotCommands::OpenManager(Optional<uint32> track) noexcept {
+    if (!workspace_.IsReady()) {
+        return;
+    }
+
+    (void)workspace_.edits->Revision();
+    const Optional<uint32> at = track ? workspace_.edits->FindTrack(*track) : Optional<uint32>();
+    workspace_.openSlotManager.ExecuteIfBound(at ? workspace_.edits->Draft().TrackSlot(*at)
+                                                 : Name{});
 }
 
 Result<void> AnimationCompositionSlotCommands::FillGroupSlots(ui::MenuBuilder& menu) noexcept {
@@ -452,6 +505,13 @@ void AnimationCompositionSlotCommands::SetSlot(uint32 track, Name slot) noexcept
     }
 }
 
+void AnimationCompositionSlotCommands::ShowLastTrack() noexcept {
+    const AnimationCompositionEdits& edits = *workspace_.edits;
+    ShowAnimationTimelineRow(*workspace_.timeline, *workspace_.rows,
+                             ToTrackItemId(AnimationTimelineItemKind::Track,
+                                           edits.TrackNumber(edits.Draft().TrackCount() - 1)));
+}
+
 void AnimationCompositionSlotCommands::Add(Name slot) noexcept {
     if (!CanEdit()) {
         return;
@@ -464,8 +524,7 @@ void AnimationCompositionSlotCommands::Add(Name slot) noexcept {
             return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
         }));
     if (done && workspace_.IsReady()) {
-        ShowAnimationCompositionTrack(*workspace_.timeline, *workspace_.tracks,
-                                      workspace_.edits->Draft().TrackCount() - 1);
+        ShowLastTrack();
     }
 }
 
@@ -483,8 +542,7 @@ void AnimationCompositionSlotCommands::Duplicate(uint32 track) noexcept {
             return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
         }));
     if (done && workspace_.IsReady()) {
-        ShowAnimationCompositionTrack(*workspace_.timeline, *workspace_.tracks,
-                                      workspace_.edits->Draft().TrackCount() - 1);
+        ShowLastTrack();
     }
 }
 

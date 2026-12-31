@@ -17,8 +17,8 @@ namespace embree
     public:
       static const bool enabled = false;
 
-      static __forceinline size_t rotate(NodeRef parentRef, size_t depth = 1) { return 0; }
-      static __forceinline void restructure(NodeRef ref, size_t depth = 1) {}
+      static __forceinline size_t rotate(NodeRef parentRef [[maybe_unused]], size_t depth [[maybe_unused]] = 1) { return 0; }
+      static __forceinline void restructure(NodeRef ref [[maybe_unused]], size_t depth [[maybe_unused]] = 1) {}
     };
 
     /* BVH4 tree rotations */

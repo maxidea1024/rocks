@@ -4,6 +4,7 @@ using Rocks.Build;
 /// 서드파티 download 출처의 빌드 모델(Docs/Design/BuildTargets 3.5절 개정 45)을 계획(ActionGraph)과 입력 검사로 본다. 컴파일하지 않는다.
 /// <list type="bullet">
 /// <item>재배포 파일(RedistributableFiles)은 링크가 있는 빌드에서 <c>&lt;out&gt;/bin</c>으로 복사 action 하나가 된다. 링크가 없으면 없다.</item>
+/// <item>RedistributableRoot가 있으면 그 폴더 기준 상대 경로로 복사한다. 이름이 같아도 폴더가 다르면 된다. root 밖 파일은 입력 오류다.</item>
 /// <item>사용 불가 사유(UnavailableReason)는 빌드 대상에서 닿을 때만 입력 오류다.</item>
 /// <item>입력 오류: 서드파티가 아닌 모듈의 재배포 파일, 상대 경로, 같은 이름의 두 재배포 파일(출력 중복), 없는 재배포 파일.</item>
 /// </list>
@@ -77,6 +78,36 @@ internal static class RedistributableFilesTests
             Modules = [sdk with { RedistributableFiles = ["store/bin/fake_sdk.dll"] }, app, library]
         }), "relative redistributable file");
         pass("redistributable files: missing, duplicate name, owner and path errors");
+
+        // root 기준 상대 경로를 지킨다(CEF 묶음).
+        string nested = Write("bundle/redist/Fake/locales/fake_sdk.dll", "nested\n");
+        string nestedOther = Write("bundle/redist/Fake/fake_sdk.dll", "nested other\n");
+        NativeModuleInput bundle = new()
+        {
+            Name = "FakeBundle",
+            ThirdParty = true,
+            RedistributableFiles = [nested, nestedOther],
+            RedistributableRoot = Path.Combine(fixture, "bundle", "redist")
+        };
+        NativeBuildRequest withBundle = build with
+        {
+            Modules = [sdk, bundle, app with { PrivateDependencies = ["FakeSdk", "FakeBundle"] }, library]
+        };
+        InputValidation.Validate(withBundle);
+        string bin = Path.Combine(fixture, "out", "bin");
+        Check(ActionGraph.Create(withBundle).Actions.Where(action => action.Kind == "Copy").SelectMany(action => action.Outputs)
+                .ToHashSet(StringComparer.Ordinal).SetEquals([Path.Combine(bin, "fake_sdk.dll"), Path.Combine(bin, "Fake", "fake_sdk.dll"),
+                    Path.Combine(bin, "Fake", "locales", "fake_sdk.dll")]),
+            "redistributable files must keep their path relative to the root");
+        ExpectThrows<ArgumentException>(() => InputValidation.Validate(withBundle with
+        {
+            Modules = [sdk, bundle with { RedistributableFiles = [redist] }, app, library]
+        }), "redistributable file outside its root");
+        ExpectThrows<ArgumentException>(() => InputValidation.Validate(withBundle with
+        {
+            Modules = [sdk, bundle with { RedistributableRoot = "bundle/redist" }, app, library]
+        }), "relative redistributable root");
+        pass("redistributable files: a root keeps the folder layout");
 
         // 사용 불가 모듈: 닿으면 원인과 함께 입력 오류, 닿지 않으면 영향 없음.
         NativeModuleInput unavailable = sdk with { RedistributableFiles = [], UnavailableReason = "FakeSdk: run the bootstrap command" };

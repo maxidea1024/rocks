@@ -71,6 +71,7 @@ VirtualTextureVolumeSender::Add(const render::RenderVirtualTextureVolumeDesc& de
     }
 
     if (const usize leaving = FindLeaving(desc); leaving < entries_.Size()) {
+        ++revision_;
         Entry& entry = entries_[leaving];
         entry.desc = desc;
         entry.state = EntryState::Live;
@@ -101,6 +102,7 @@ VirtualTextureVolumeSender::Add(const render::RenderVirtualTextureVolumeDesc& de
     Entry& entry = entries_[index];
     entry.desc = desc;
     ++entry.generation;
+    ++revision_;
     entry.state = EntryState::Live;
     entry.dirty = true;
     ++count_;
@@ -116,6 +118,7 @@ void VirtualTextureVolumeSender::Update(
         return;
     }
 
+    ++revision_;
     const render::RenderVirtualTextureId texture = entry->desc.texture;
     const uint64 order = entry->desc.order;
     entry->desc = desc;
@@ -131,6 +134,7 @@ void VirtualTextureVolumeSender::Remove(render::RenderVirtualTextureVolumeId id)
     }
 
     --count_;
+    ++revision_;
     entry->state = EntryState::Leaving;
     entry->dirty = false;
 }
@@ -170,6 +174,25 @@ void VirtualTextureVolumeSender::InvalidateAll(
         const render::RenderVirtualTextureInvalidate& other = invalidates_[index - 1];
         if (other.volume == id && other.priority == priority) {
             (void)invalidates_.TryRemoveAtSwap(index - 1);
+        }
+    }
+}
+
+void VirtualTextureVolumeSender::InvalidateTextures(
+    Span<const render::RenderVirtualTextureId> textures, const Box<double>& world,
+    render::VirtualTextureInvalidatePriority priority) noexcept {
+    for (usize index = 0; index < entries_.Size(); ++index) {
+        const Entry& entry = entries_[index];
+        bool isListed = false;
+        for (const render::RenderVirtualTextureId& texture : textures) {
+            isListed = isListed || entry.desc.texture == texture;
+        }
+
+        // 살아 있지 않은 자리는 Invalidate가 넘긴다.
+        if (isListed) {
+            Invalidate(render::RenderVirtualTextureVolumeId{SlotHandle{static_cast<uint32>(index),
+                                                                       entry.generation}},
+                       world, priority);
         }
     }
 }
@@ -381,6 +404,7 @@ void VirtualTextureVolumeSender::Clear() noexcept {
 
     requestsInFlight_ = false;
     count_ = 0;
+    ++revision_;
 }
 
 } // namespace rocks

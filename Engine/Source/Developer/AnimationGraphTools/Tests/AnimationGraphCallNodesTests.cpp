@@ -47,6 +47,7 @@ TEST(AnimationGraphCallNodes_ListsCallsAndLayers) {
     CHECK(first.name.View() == "Aim" && first.graph.value == OtherCalledGraphId);
     CHECK(first.place.graph == MainGraphId && first.place.node == aim && first.pins.IsEmpty());
     CHECK(!first.isUsed && !bench.calls[1].isUsed);
+    CHECK(first.isLayer && !bench.calls[1].isLayer);
     const AnimationGraphCallNode& second = bench.calls[1];
     CHECK(second.name.View() == "Upper" && second.graph.value == CalledGraphId);
     CHECK(second.place.graph == idle && second.place.node == upper);

@@ -145,7 +145,7 @@ void GraphCanvas::ShowMarkFeedback(const Optional<GraphPinRef>& over, bool force
     }
 
     // 상자가 있는 동안 핀 툴팁은 뜨지 않는다.
-    UpdatePinToolTip();
+    UpdateToolTip();
 }
 
 void GraphCanvas::AnchorMarkFeedback(Vec2 local) noexcept {

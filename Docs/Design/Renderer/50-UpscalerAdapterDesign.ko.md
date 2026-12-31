@@ -36,6 +36,7 @@
 | UP2 | FSR 3.1.6(50.6절): UP2a ThirdParty 반입·`/ThirdParty/FidelityFX` 셰이더 mount, UP2b Rocks 콜백·pass CS 타입, UP2c host(자원·상수·dispatch·(장면, view) context), UP2d 입력 준비(motion·노출)·반투명 전 사본·reactive·RCAS, UP2e 장면 run | UP1 |
 | UP3 | UP3a Graphics native interop·외부 기록 pass, UP3b DLSS(NGX 초기화·지원 질의·품질 모드·평가·해제) — 개정 508로 UP3a1·a2·b·c·d·e(50.7절) | UP1 |
 | UP4 | XeSS(D3D12·Vulkan) | UP3a |
+| UP6 | Apple MetalFX temporal scaler(macOS Metal — 50.8b절) | UP3a |
 | UP5 | DLSS Ray Reconstruction(D3D12·Vulkan) — 계획만(50.9절) | UP3, `RayScene` 위의 RT 반사·GI |
 
 ### 50.4 완료 기준
@@ -184,6 +185,22 @@ FFX 원문을 읽고 정한 것이다(FFX/upscalers/fsr3 — `internal/ffx_fsr3u
    - 모델은 context key에 든다. 바꾸면 옛 feature를 놓고 새로 만들며 이력을 버린다(품질이 바뀔 때와 같다).
    - 엔진의 기본값을 M이나 L로 고정하지 않는다. RTX 20·30은 두 모델이 쓰는 FP8을 하드웨어로 돌리지 못해 부담이 크다.
 3. **시험.** `PostSettings`·CVar 기본값과 범위, 등록이 버전을 옮기는 것, FSR caps의 버전. preset 전달과 DLL 버전은 RTX 장치의 로그로 사람이 확인한다: feature를 만들 때 품질과 모델을 Info로 남긴다.
+
+### 50.8b UP6: Apple MetalFX(2026-12-31)
+
+macOS의 Metal 장치에서 Apple MetalFX temporal scaler를 외부 업스케일러로 쓴다. 근거는 Apple 문서(`MTLFXTemporalScalerBase`·`MTLFXTemporalScalerDescriptor`)와 WWDC22 10103이다.
+
+1. **UP6a Metal native interop.** `NativeApi::Metal`과 `MetalNative.mm`이다. 장치 칸은 `id<MTLDevice>`·`id<MTLCommandQueue>`, 텍스처 칸은 `id<MTLTexture>`, 기록 칸은 열린 encoder가 없는 `id<MTLCommandBuffer>`다. 외부 코드는 자기가 연 encoder를 닫는다. Metal 기록은 그리기마다 상태를 모두 다시 걸므로 닫을 때 무효로 할 캐시가 없다. `DeviceFeatures::nativeInterop`은 Metal도 참이다.
+2. **UP6b 방식.** `TemporalUpscalerMethod::MetalFx = 4`이고 `render.temporal_upscaler`는 0–4다. 엔진이 고르는 `SuperResolution`은 5로 옮긴다(설정에 쓰지 않는 값이라 저장된 값이 없다). Apple은 품질 모드를 정하지 않으므로 비율은 FSR 표와 같다.
+3. **UP6c 어댑터.** 플러그인 `Engine/Plugins/Runtime/AppleMetalFX`(macOS만, 기본 꺼짐)다. 시스템 framework라 SDK를 받지 않는다.
+   - 지원: `supportsDevice:`가 거짓이면 쓸 수 없다. 최대 배율은 macOS 14부터 `supportedInputContentMaxScaleForDevice:`이고 macOS 13은 2로 본다.
+   - 입력: 문서가 입력 텍스처 크기 = `inputWidth`·`inputHeight`를 요구한다. 장면 텍스처가 더 크거나 view 원점이 (0, 0)이 아니면 어댑터 텍스처로 옮긴다. 장면 깊이는 `Depth32Float_Stencil8`이라 깊이만 버퍼를 거쳐 `Depth32Float`로 옮긴다. 노출은 1×1 `R16Float`만 받으므로 compute로 옮긴다.
+   - 값: 역 Z, 자동 노출 끔, `preExposure`는 장면 색에 이미 곱한 값이다. motion은 현재 → 이전 render 화소다. jitter는 화소 중심 − 표본 자리라 Rocks jitter와 같은 값이다(WWDC22의 예에서 유도했고 Apple M5 Pro에서 확인했다 — x나 y의 부호를 뒤집으면 정지 화면이 그 축으로 1화소 밀린다).
+   - 반응 mask는 macOS 14.4부터 쓴다. 엔진이 만드는 mask의 값은 0.25다(`ReactiveInputs::reactiveValue`, 다른 업스케일러는 FSR의 0.9). MetalFX는 1을 "이력을 무시한다"로 읽어 0.9이면 정지 화면에서도 반투명 윤곽이 깨지고 깜박인다. 값 하나로는 움직이는 반투명의 잔상과 정지 화면의 깜박임을 함께 줄이지 못한다(2026-12-31 Apple M5 Pro, 640×360 → 1280×720, 반투명 입자 6개, 24프레임). 정지한 반투명 영역의 프레임 사이 평균 휘도 변화는 0에서 0.13, 0.1에서 0.47, 0.25에서 1.03, 0.5에서 2.07, 1.0에서 3.83이고 내장 TAA는 0.22다. 입자 뒤 잔상 영역의 오차 합은 같은 순서로 84·78·69·55·39(천)이고 내장 TAA는 99다. 내장 TSR은 Metal 장치가 `storageImageExtendedFormats`를 알리지 않아 돌지 않으므로 내장 TAA와 견줬다. 0.25는 잔상이 내장 TAA보다 적은 타협값이다. 알파 전파와 직교 투영은 문서가 약속하지 않아 받지 않는다.
+   - 반투명 velocity를 켜면 깜박임을 늘리지 않고 잔상이 준다(같은 장면, 반응 값 0.25). 잔상 영역의 오차 합이 69에서 27(천)로 줄고(내장 TAA는 99에서 62) 정지 화면은 마지막 프레임이 화소까지 같고 깜박임 수치도 같다. 대신 움직이는 입자에 비치는 배경은 입자의 움직임으로 재투영되어 가장자리가 조금 계단진다.
+   - 켜는 법: 머티리얼의 `traits.outputTranslucentVelocity`를 참으로 둔다(54.6절, 기본 꺼짐). 입자 묶음의 `velocity`도 참이어야 한다(기본 참). 불투명도가 `traits.opacityMaskClipValue`(기본 0.3333)에 1/255을 더한 값보다 작은 화소에는 velocity를 쓰지 않으므로, 옅은 입자는 이 값도 낮춘다. 켠 반투명은 깊이도 써서 DOF와 motion blur에 영향을 준다.
+   - scaler는 render 크기·출력 크기·형식·mask 여부가 바뀌면 다시 만든다. command buffer가 기록한 객체를 붙들므로 fence를 기다리지 않고 놓는다.
+4. **시험.** 단위: 방식 이름·비율 표·CVar 범위·등록부. Sandbox native interop 자체 시험이 Metal에서도 돈다. MetalFX 그림(정지 장면 수렴, 움직임 잔상, 반투명)은 Apple silicon Mac에서 사람이 확인한다.
 
 ### 50.9 UP5 계획: DLSS Ray Reconstruction(개정 802)
 

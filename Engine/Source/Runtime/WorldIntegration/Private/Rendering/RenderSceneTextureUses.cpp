@@ -71,13 +71,13 @@ Result<void> AddTextureUse(Array<TextureUse>& uses, const TextureUse& use) noexc
     return uses.TryPushBack(use);
 }
 
-// 섹션의 메시가 잰 UV 채널의 밀도다. 재지 않은 채널은 0이다.
-double UvDensityOf(const MeshRenderInfo& mesh, usize section, uint8 channel) noexcept {
-    if (section >= mesh.sectionUvDensities.Size() || channel >= MeshUvDensityChannels) {
+// 채널의 UV 밀도다. 재지 않은 채널은 0이다.
+double UvDensityOf(const MeshUvDensity* densities, uint8 channel) noexcept {
+    if (densities == nullptr || channel >= MeshUvDensityChannels) {
         return 0.0;
     }
 
-    const double density = mesh.sectionUvDensities[section].localUvDensities[channel];
+    const double density = densities->localUvDensities[channel];
     return math::IsFinite(density) && density > 0.0 ? density : 0.0;
 }
 
@@ -104,8 +104,22 @@ bool RenderSceneSubsystem::HasChangedRuntimeTextures(
     return false;
 }
 
+bool RenderSceneSubsystem::HasChangedRuntimeTextures(const Primitive& primitive) const noexcept {
+    return (primitive.usesRuntimeMaterial &&
+            HasChangedRuntimeTextures(primitive.materials.View())) ||
+           HasChangedRuntimeTextures(instanceLods_.MaterialsOf(primitive.instanceLods)) ||
+           HasChangedRuntimeTextures(instanceLods_.MaterialsOf(primitive.instanceLodsSent));
+}
+
 void RenderSceneSubsystem::RecordTextureUse(TextureUseRecorder& recorder, Primitive& primitive,
                                             ErrorCode& failure) noexcept {
+    // LOD는 나눠 도착한다. 여러 프리미티브가 나눠 쓰는 목록은 다른 프리미티브가 준비했을 수 있다.
+    const uint64 lods = instanceLods_.TextureRevisionOf(primitive.instanceLods);
+    primitive.textures.usesDirty =
+        primitive.textures.usesDirty || lods != primitive.instanceLodsTextureRevision;
+    primitive.instanceLodsTextureRevision = lods;
+    NoteIndirectTextures(primitive);
+
     // 인스턴스와 자세는 알리지 않고 bounds를 바꾼다. 적은 것이 있으면 늘 다시 본다.
     const bool changesQuietly =
         !primitive.textures.user.IsNull() &&
@@ -135,19 +149,40 @@ void RenderSceneSubsystem::ReportTextureUseFailure(ErrorCode failure) noexcept {
 
 Result<void> RenderSceneSubsystem::WriteTextureUse(TextureUseRecorder& recorder,
                                                    Primitive& primitive) noexcept {
-    TextureUserSections sections;
+    NoteIndirectTextures(primitive);
+    // 그리는 메시, 지금 LOD 목록과 앞에 보낸 목록, 간접 메시와 렌더러가 갖고 있는 앞 간접 메시다.
+    // 카드에 찍히는 텍스처도 화면의 크기만큼 올린다.
+    TextureUserSections sections[3 + 2 * render::RenderMaxInstanceLods];
     // 실행 중 만든 메시는 밀도를 재지 않는다.
-    sections.mesh = primitive.sceneMesh ? nullptr : &primitive.mesh;
-    sections.materials = primitive.materials.View();
-    sections.drawn = primitive.materialIds.View();
-    return WriteTextureUse(recorder, primitive.component, primitive.kind, sections,
-                           primitive.textures);
+    sections[0].mesh = primitive.sceneMesh ? nullptr : &primitive.mesh;
+    sections[0].materials = primitive.materials.View();
+    sections[0].drawn = primitive.materialIds.View();
+    usize count = 1;
+    const auto add = [&](const RenderMeshKey& mesh, Span<const SceneMaterialRef> materials,
+                         Span<const render::RenderMaterialId> drawn) noexcept {
+        sections[count].mesh = &mesh;
+        sections[count].materials = materials;
+        sections[count].drawn = drawn;
+        ++count;
+    };
+    instanceLods_.ForEachUsedLod(primitive.instanceLods, add);
+    // 새 목록을 보낼 때까지는 앞에 보낸 목록으로 그린다.
+    if (primitive.instanceLods != primitive.instanceLodsSent) {
+        instanceLods_.ForEachUsedLod(primitive.instanceLodsSent, add);
+    }
+
+    ForEachIndirectMesh(
+        primitive, [&](const RenderMeshKey& mesh, Span<const SceneMaterialRef> materials) noexcept {
+            add(mesh, materials, {});
+        });
+    return WriteTextureUse(recorder, primitive.component, primitive.kind,
+                           Span<const TextureUserSections>(sections, count), primitive.textures);
 }
 
 Result<void> RenderSceneSubsystem::WriteTextureUse(TextureUseRecorder& recorder,
                                                    ObjectHandle component,
                                                    render::RenderInstanceKind kind,
-                                                   const TextureUserSections& sections,
+                                                   Span<const TextureUserSections> sections,
                                                    TextureUserRecord& record) noexcept {
     TextureUserValues values;
     if (!ReadTextureUser(component, kind, values)) {
@@ -157,6 +192,13 @@ Result<void> RenderSceneSubsystem::WriteTextureUse(TextureUseRecorder& recorder,
         return Result<void>::Success();
     }
 
+    return WriteTextureUse(recorder, values, sections, record);
+}
+
+Result<void> RenderSceneSubsystem::WriteTextureUse(TextureUseRecorder& recorder,
+                                                   const TextureUserValues& values,
+                                                   Span<const TextureUserSections> sections,
+                                                   TextureUserRecord& record) noexcept {
     // 아래에서 실패하면 다음 프레임에 다시 적도록 먼저 표시한다.
     const bool added = !record.user.IsNull();
     record.moved = false;
@@ -246,14 +288,26 @@ bool RenderSceneSubsystem::ReadTextureUser(ObjectHandle component, render::Rende
     return found;
 }
 
-Result<void> RenderSceneSubsystem::CollectTextureUses(const TextureUserSections& sections,
+Result<void> RenderSceneSubsystem::CollectTextureUses(Span<const TextureUserSections> sections,
                                                       const TextureUserValues& values,
                                                       TextureUserRecord& record) noexcept {
     textureUses_.Clear();
     record.worldOffsetReach = 0.0f;
     record.displacementReach = 0.0f;
+    for (const TextureUserSections& drawn : sections) {
+        if (auto added = AddTextureUses(drawn, values, record); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> RenderSceneSubsystem::AddTextureUses(const TextureUserSections& sections,
+                                                  const TextureUserValues& values,
+                                                  TextureUserRecord& record) noexcept {
     MeshRenderInfo mesh;
-    if (sections.mesh != nullptr) {
+    if (sections.sharedDensity == nullptr && sections.mesh != nullptr) {
         (void)connection_->FindMesh(*sections.mesh, mesh);
     }
 
@@ -275,8 +329,16 @@ Result<void> RenderSceneSubsystem::CollectTextureUses(const TextureUserSections&
             continue;
         }
 
+        const MeshUvDensity* const densities =
+            sections.sharedDensity != nullptr          ? sections.sharedDensity
+            : section < mesh.sectionUvDensities.Size() ? &mesh.sectionUvDensities[section]
+                                                       : nullptr;
         record.worldOffsetReach = math::Max(record.worldOffsetReach, info.worldOffsetReach);
         record.displacementReach = math::Max(record.displacementReach, info.displacementReach);
+        if (values.fixedSize && !info.drawsVirtualTextures) {
+            continue;
+        }
+
         for (const MaterialTextureScale& scale : info.textureScales) {
             const AssetId texture = info.textureAssets[scale.texture];
             if (texture.IsNull()) {
@@ -284,15 +346,23 @@ Result<void> RenderSceneSubsystem::CollectTextureUses(const TextureUserSections&
             }
 
             // 메시의 밀도나 머티리얼의 배율을 모르면 모든 mip이 필요하다.
-            const double density = UvDensityOf(mesh, section, scale.uvChannel);
+            const double density = UvDensityOf(densities, scale.uvChannel);
             TextureUse use;
             use.texture = texture;
-            if (values.ignored) {
-                use.kind = TextureUseKind::Ignored;
-            } else if (density > 0.0 && scale.scale > 0.0) {
-                use.kind = TextureUseKind::Measured;
+            const bool isMeasured = density > 0.0 && scale.scale > 0.0;
+            if (isMeasured) {
                 use.texelFactor = static_cast<float>(math::Clamp(
                     density * values.scale / scale.scale, SmallestTexelFactor, LargestTexelFactor));
+            }
+
+            if (values.fixedSize) {
+                use.kind = TextureUseKind::FixedSize;
+                use.texelFactor =
+                    isMeasured ? use.texelFactor : static_cast<float>(LargestTexelFactor);
+            } else if (values.ignored) {
+                use.kind = TextureUseKind::Ignored;
+            } else if (isMeasured) {
+                use.kind = TextureUseKind::Measured;
             } else {
                 use.kind = TextureUseKind::FullMips;
             }
@@ -317,6 +387,75 @@ void RenderSceneSubsystem::ReleaseTextureUser(TextureUserRecord& record) noexcep
     }
 
     record.user = TextureUserId{};
+}
+
+// ---- 지형 ----
+
+void RenderSceneSubsystem::RecordTerrainTextureUse(TextureUseRecorder& recorder,
+                                                   TerrainEntry& entry,
+                                                   ErrorCode& failure) noexcept {
+    // 그리던 것과 다른 머티리얼로 바꿀 때는 새 텍스처가 올라올 때까지 옛 값을 그린다. 처음 나타나는
+    // 지형과 머티리얼이 그대로인 값은 바로 바꾼다.
+    const bool replaces =
+        entry.addSent && !AreSameMaterials(entry.materials.View(), entry.sentMaterials.View());
+    entry.awaitsTextures = false;
+    if (!replaces) {
+        if (!entry.nextTextures.user.IsNull()) {
+            ReleaseTextureUser(entry.nextTextures);
+        }
+
+        RecordTerrainPages(recorder, entry, failure);
+    }
+
+    if (!WriteTerrainTextureUse(recorder, entry, replaces ? entry.nextTextures : entry.textures,
+                                failure) ||
+        !replaces || entry.textureWaitFrames >= MaxTextureWaitFrames ||
+        recorder.IsUserSettled(entry.nextTextures.user, entry.textures.user)) {
+        return;
+    }
+
+    ++entry.textureWaitFrames;
+    entry.awaitsTextures = true;
+}
+
+bool RenderSceneSubsystem::WriteTerrainTextureUse(TextureUseRecorder& recorder,
+                                                  const TerrainEntry& entry,
+                                                  TextureUserRecord& record,
+                                                  ErrorCode& failure) noexcept {
+    if (!record.usesDirty && !record.moved) {
+        return true;
+    }
+
+    TerrainTextureUser user;
+    ReadTerrainTextureUser(entry, user);
+    user.values.scale *= static_cast<double>(entry.desc.streamingDistanceMultiplier);
+    auto written = WriteTextureUse(recorder, user.values,
+                                   Span<const TextureUserSections>(&user.sections, 1), record);
+    if (!written && written.Error() != ErrorCode::ShuttingDown) {
+        failure = written.Error();
+    }
+
+    return written.IsOk();
+}
+
+void RenderSceneSubsystem::ReadTerrainTextureUser(const TerrainEntry& entry,
+                                                  TerrainTextureUser& out) noexcept {
+    // 지형의 UV 0은 칸마다 1씩 는다(TerrainVertexFetch.rsh의 ComputeTerrainTexCoords). UV 1이 덮는
+    // 길이는 칸 하나의 길이이고, 그것이 곧 배율이다. 나머지 채널은 높이나 배치에 달려 재지 않는다.
+    out.density.initialized = true;
+    out.density.localUvDensities[0] = 1.0f;
+    const Mat4d& matrix = entry.desc.localToWorld;
+    const auto axis = [&matrix](uint32 row) noexcept {
+        return Vec3d(matrix.At(row, 0), matrix.At(row, 1), matrix.At(row, 2));
+    };
+    const double height = axis(2).Length();
+    out.values.bounds = BoxOf(entry.desc.bounds);
+    out.values.scale = math::Max(axis(0).Length(), axis(1).Length());
+    out.values.worldScale = math::Max(out.values.scale, height);
+    out.sections.sharedDensity = &out.density;
+    out.sections.materials = entry.materials.View();
+    out.sections.drawn = entry.materialIds.View();
+    out.up = height > 0.0 ? axis(2) / height : Vec3d(0.0, 0.0, 0.0);
 }
 
 // ---- 바꾸기 전에 기다리기 ----
@@ -359,8 +498,8 @@ bool RenderSceneSubsystem::AwaitsPreloadTextures(ObjectHandle component,
     TextureUserSections sections;
     sections.mesh = &preload.mesh;
     sections.materials = preload.materials.View();
-    if (!WriteTextureUse(*recorder, component, render::RenderInstanceKind::SkinnedMesh, sections,
-                         preload.textures)) {
+    if (!WriteTextureUse(*recorder, component, render::RenderInstanceKind::SkinnedMesh,
+                         Span<const TextureUserSections>(&sections, 1), preload.textures)) {
         return false;
     }
 

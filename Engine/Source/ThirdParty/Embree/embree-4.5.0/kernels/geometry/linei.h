@@ -59,7 +59,7 @@ namespace embree
     //template<class T>
     //static __forceinline T unmask(T &index) { return index & 0x3fffffff; }
 
-    __forceinline     unsigned int geomID(unsigned int i = 0) const { return sharedGeomID; }
+    __forceinline     unsigned int geomID(unsigned int i [[maybe_unused]] = 0) const { return sharedGeomID; }
     //__forceinline       vuint<M> geomID()       { return unmask(geomIDs); }
     //__forceinline const vuint<M> geomID() const { return unmask(geomIDs); }
     //__forceinline unsigned int geomID(const size_t i) const { assert(i<M); return unmask(geomIDs[i]); }

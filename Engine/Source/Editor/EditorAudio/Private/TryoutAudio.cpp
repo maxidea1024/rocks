@@ -101,14 +101,15 @@ Result<void> TryoutAudio::SetVolume(float volume, bool muted) noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    auto ran = host->RunInEverySession(
-        Delegate<void(Engine&)>::CreateLambda([this, volume, muted](Engine& engine) noexcept {
-            for (const Game& game : games_) {
-                if (game.engine == &engine) {
-                    ApplyVolume(game, volume, muted);
+    auto ran =
+        host->RunInEverySession(Delegate<void(Engine&, const ShellTryoutSession&)>::CreateLambda(
+            [this, volume, muted](Engine& engine, const ShellTryoutSession&) noexcept {
+                for (const Game& game : games_) {
+                    if (game.engine == &engine) {
+                        ApplyVolume(game, volume, muted);
+                    }
                 }
-            }
-        }));
+            }));
     if (ran) {
         volume_ = volume;
         muted_ = muted;

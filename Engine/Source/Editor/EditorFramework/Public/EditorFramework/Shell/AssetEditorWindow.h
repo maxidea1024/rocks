@@ -36,6 +36,33 @@ public:
     // 남는다.
     virtual void Notify(ui::NotificationInfo&& notice, bool showLog) noexcept = 0;
 
+    // 이 창의 상태 표시줄에 보일 글을 바꾼다. 끄는 동안 쓸 수 있는 키처럼 잠깐 보일 글이다. 빈
+    // 글이면 "Ready"로 돌아간다. 마지막 글만 남으므로 일이 끝나면 빈 글을 준다. 상태 표시줄이 없는
+    // host면 아무 일도 없다.
+    virtual void SetStatusMessage(const Text& message) noexcept {
+        (void)message;
+    }
+
+    // 열린 에셋 하나를 저장한다. 이 창이 편집하는 에셋이 아니어도 된다. 창이 고치는 다른 에셋(예:
+    // 애니메이션 창의 스켈레톤)을 그 창에서 저장할 때 쓴다. 그 에셋의 창이 따로 열려 있어도 그
+    // 창의 저장 물음(AssetEditorContent::confirmSave)은 부르지 않는다. 저장하지 못하면 이 창 위에
+    // 까닭을 보이고 거짓이다. 끊긴 참조 때문이면 이 창 위에서 묻고 거짓이며, 답이 오면 저장한다.
+    // 저장할 수 없는 host면 늘 거짓이다.
+    //
+    // 사용 예:
+    //   if (window->CanSaveAsset(skeleton) && !window->SaveAsset(skeleton)) { return; }
+    virtual bool SaveAsset(AssetId asset) noexcept {
+        (void)asset;
+        return false;
+    }
+
+    // SaveAsset을 부를 수 있는지다. 열려 있지 않거나 쓸 수 없는 에셋이면 거짓이다. 저장할 것이
+    // 있는지는 보지 않는다.
+    virtual bool CanSaveAsset(AssetId asset) const noexcept {
+        (void)asset;
+        return false;
+    }
+
 protected:
     ~AssetEditorWindow() = default;
 };

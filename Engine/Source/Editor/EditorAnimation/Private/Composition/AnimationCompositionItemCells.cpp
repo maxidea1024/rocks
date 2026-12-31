@@ -173,6 +173,11 @@ Optional<double> AnimationCompositionItemDetails::ReadNumbers(NumberField field,
                                                               bool& isMixed) const noexcept {
     Optional<double> shared;
     isMixed = false;
+    // 되돌리기 화살표는 에셋이 바뀐 바로 뒤, 창의 다음 프레임보다 먼저 물을 수 있다.
+    if (args_.edits != nullptr) {
+        (void)args_.edits->Revision();
+    }
+
     for (const uint32 number :
          field == NumberField::SectionStart ? items.sections.View() : items.segments.View()) {
         const Optional<double> value = ReadNumber(field, number);
@@ -589,13 +594,6 @@ AnimationCompositionItemDetails::MakeNameCell(Allocator& allocator) noexcept {
         {.read = Delegate<Result<void>(String&)>::CreateLambda(
              [weak, items = shape_.items](String& out) noexcept {
                  const SharedPtr<AnimationCompositionItemDetails> self = weak.Lock();
-                 if (items->sections.Size() > 1) {
-                     const auto shown =
-                         ResolveText(Text(ui::PropertyGridMultipleValues), CurrentTextContext());
-                     return shown ? out.TryAssign(shown.Value().value.View())
-                                  : Result<void>::Failure(shown.Error());
-                 }
-
                  if (!self || self->args_.edits == nullptr || items->sections.Size() != 1) {
                      return Result<void>::Success();
                  }
@@ -612,6 +610,9 @@ AnimationCompositionItemDetails::MakeNameCell(Allocator& allocator) noexcept {
                  return name ? out.TryAssign(name.Value().value.View())
                              : Result<void>::Failure(name.Error());
              }),
+         // 이름은 겹치지 않는다. 여럿이면 꺼져 있다.
+         .mixed = Delegate<bool()>::CreateLambda(
+             [items = shape_.items]() noexcept { return items->sections.Size() > 1; }),
          .write = Delegate<void(StringView)>::CreateLambda(
              [weak, items = shape_.items](StringView text) noexcept {
                  if (const SharedPtr<AnimationCompositionItemDetails> self = weak.Lock()) {

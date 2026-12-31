@@ -508,7 +508,7 @@ TEST(WorldStreaming_CollectActorReferences) {
     REQUIRE(weakPart && probe && own);
     ObjectRegistry& registry = world.Objects();
     const ObjectAccessContext access = world.Access();
-    REQUIRE(WriteProbe(world, probe.Value(), [&](ReferenceProbeComponent& value) noexcept {
+    const auto refer = [&](ReferenceProbeComponent& value) noexcept {
         CHECK(registry.SetReference(access, probe.Value(), value.strong, strong));
         CHECK(registry.SetMapReference(access, probe.Value(), value.mapped, 1, mapped));
         CHECK(registry.SetMapReference(access, probe.Value(), value.mapped, 2, strong));
@@ -516,7 +516,8 @@ TEST(WorldStreaming_CollectActorReferences) {
 #if ROCKS_WITH_EDITOR_DATA
         CHECK(registry.SetReference(access, probe.Value(), value.editorStrong, editorTarget));
 #endif
-    }));
+    };
+    REQUIRE(WriteProbe(world, probe.Value(), refer));
 
     Array<ObjectHandle> found(fixture.allocator);
     REQUIRE(CollectActorReferences(registry, access, holder, found, LooseReferences::Skip));

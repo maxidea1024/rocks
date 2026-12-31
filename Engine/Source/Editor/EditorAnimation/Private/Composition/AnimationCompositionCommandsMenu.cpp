@@ -5,10 +5,13 @@
 #include "AnimationCompositionCommands.h"
 
 #include "../EditorAnimationLog.h"
+#include "../Curves/AnimationCurveCommands.h"
+#include "../Events/AnimationEventCommands.h"
+#include "../Timeline/AnimationTimelineMenuNumber.h"
 #include "../Timeline/AnimationTimelineTrackArea.h"
 #include "../Timeline/AnimationTimelineView.h"
 #include "AnimationCompositionEdits.h"
-#include "AnimationCompositionItem.h"
+#include "../Timeline/AnimationTimelineItem.h"
 
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/AnimationClip.h>
@@ -24,12 +27,10 @@
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
-#include <UiFramework/Controls/SpinBox.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Menus/MenuPanel.h>
-#include <UiFramework/Numeric/NumericKind.h>
 #include <UiFramework/Popups/TextEntryPopup.h>
 
 // 오른쪽 메뉴와 섹션 이름 팝업의 내용이다(Docs/Design/AnimationComposition 13.14.6절).
@@ -38,10 +39,8 @@ namespace rocks::editor {
 namespace animation_composition_commands_menu {
 
 constexpr Vec2 ReplacePickerSize{300.0f, 300.0f};
-constexpr float TimeBoxWidth = 80.0f;
-// Section Time 칸에 보이는 소수 자리와 그 단위다.
+// Section Time 칸에 보이는 소수 자리다.
 constexpr int32 TimeDigits = 4;
-constexpr double TimeUnits = 10000.0;
 
 constexpr TextLiteral SectionHeading =
     Loc("AnimationCompositionEditor.Menu.Section", "Section",
@@ -72,6 +71,7 @@ constexpr TextLiteral SectionFrameText =
 constexpr TextLiteral SectionNameText =
     Loc("AnimationCompositionEditor.Section.NameField", "Section Name");
 
+constexpr TextLiteral DeleteEventText = Loc("AnimationEvents.Menu.Delete", "Delete Event");
 constexpr TextLiteral DeleteSegmentText =
     Loc("AnimationCompositionEditor.Segment.Delete", "Delete Segment");
 constexpr TextLiteral OpenAssetText =
@@ -182,10 +182,16 @@ Result<SharedPtr<ui::Element>> AnimationCompositionCommands::MakeMenu() noexcept
 
     ui::MenuBuilder menu(context.Value(), area.Menu());
     const uint32 number = NumberOfTrackItem(spot_.item);
-    if (KindOfTrackItem(spot_.item) == AnimationCompositionItemKind::Section) {
+    if (KindOfTrackItem(spot_.item) == AnimationTimelineItemKind::Section) {
         AddSectionItems(menu, number);
-    } else if (KindOfTrackItem(spot_.item) == AnimationCompositionItemKind::Segment) {
+    } else if (KindOfTrackItem(spot_.item) == AnimationTimelineItemKind::Segment) {
         AddSegmentItems(menu, number);
+    } else if (KindOfTrackItem(spot_.item) == AnimationTimelineItemKind::Event) {
+        AddEventItems(menu);
+    } else if (spot_.eventTrack) {
+        AddEventTrackItems(menu);
+    } else if (spot_.curve) {
+        curves_->FillMenu(menu, spot_.curve);
     } else {
         AddTrackItems(menu);
     }
@@ -260,67 +266,25 @@ void AnimationCompositionCommands::AddSectionTime(ui::MenuBuilder& menu, uint32 
         return;
     }
 
-    auto made = SharedPtr<ui::SpinBox>::TryMake(allocator_, allocator_, workspace_.shaper,
-                                                workspace_.platform);
-    if (!made) {
-        Log::Warning(LogEditorAnimation, "The time of the section could not be shown: {Error}",
-                     ErrorCodeName(made.Error()));
-        return;
-    }
-
-    ui::SpinBox& box = *made.Value();
-    // 보이는 글과 값이 같아야 고치지 않은 확정을 가려낼 수 있다.
     const double time = draft.Sections()[*section].startTime;
-    const double value =
-        isFrame ? math::Round(time * rate) : math::Round(time * TimeUnits) / TimeUnits;
-    auto ready = box.Initialize(ui::SmallFontSize);
-    ready = ready ? box.SetNumericKind(isFrame ? ui::NumericKind::Int32 : ui::NumericKind::Double)
-                  : Move(ready);
-    ready =
-        ready ? box.SetFractionalDigits(isFrame ? 0 : 1, isFrame ? 0 : TimeDigits) : Move(ready);
-    ready = ready ? box.SetValueRange(isFrame ? Optional<double>(1.0) : Optional<double>(first),
-                                      isFrame ? Optional<double>(math::Floor(last * rate + 0.5))
-                                              : Optional<double>(last))
-                  : Move(ready);
-    ready = ready ? box.SetMinDesiredWidth(TimeBoxWidth) : Move(ready);
-    ready = ready ? box.SetValue(value) : Move(ready);
-    if (!ready) {
+    const double unit = isFrame ? rate : 1.0;
+    auto added = AddAnimationTimelineMenuNumber(
+        menu, workspace_.timeline, workspace_.shaper, workspace_.platform, allocator_,
+        {.label = Text(isFrame ? SectionFrameText : SectionTimeText),
+         .value = Optional<double>(time * unit),
+         .minimum = isFrame ? 1.0 : first,
+         .maximum = isFrame ? math::Floor(last * rate + 0.5) : last,
+         .digits = isFrame ? 0 : TimeDigits,
+         .onTyped = Delegate<void(double)>::CreateLambda(
+             [weak = WeakFromThis(), number, unit](double typed) noexcept {
+                 const SharedPtr<AnimationCompositionCommands> self = weak.Lock();
+                 if (self && self->workspace_.IsReady()) {
+                     self->sections_.SetTime(number, typed / unit);
+                 }
+             })});
+    if (!added) {
         Log::Warning(LogEditorAnimation, "The time of the section could not be shown: {Error}",
-                     ErrorCodeName(ready.Error()));
-        return;
-    }
-
-    // 끌거나 굴릴 때마다 실행 취소 단계가 생기지 않게 글로만 고친다.
-    box.SetSliderEnabled(false);
-    box.SetWheelEnabled(false);
-    box.SetRevertTextOnEscape(true);
-    box.SetOnCommitted(Delegate<void(double, ui::SpinCommitReason)>::CreateLambda(
-        [weak = WeakFromThis(), number, isFrame,
-         shown = box.Value()](double typed, ui::SpinCommitReason reason) noexcept {
-            if (const SharedPtr<AnimationCompositionCommands> self = weak.Lock()) {
-                self->CommitSectionTime(number, shown, typed, isFrame, reason);
-            }
-        }));
-    menu.AddWidget(Text(isFrame ? SectionFrameText : SectionTimeText),
-                   SharedPtr<ui::Element>(made.Value()));
-}
-
-void AnimationCompositionCommands::CommitSectionTime(uint32 number, double shown, double typed,
-                                                     bool isFrame,
-                                                     ui::SpinCommitReason reason) noexcept {
-    const bool isEnter = reason == ui::SpinCommitReason::Enter;
-    if (!workspace_.IsReady() || (!isEnter && reason != ui::SpinCommitReason::FocusLost)) {
-        return;
-    }
-
-    if (typed != shown) {
-        const double rate = workspace_.edits->TimelineRate().AsDecimal();
-        sections_.SetTime(number, isFrame ? typed / rate : typed);
-    }
-
-    if (isEnter && workspace_.IsReady()) {
-        // 다른 칸의 값이 옛것이 되므로 메뉴를 닫는다.
-        workspace_.timeline->TrackArea().Menu()->Close();
+                     ErrorCodeName(added.Error()));
     }
 }
 
@@ -442,6 +406,34 @@ Result<void> AnimationCompositionCommands::FillReplace(ui::MenuBuilder& menu,
     return built;
 }
 
+// ---- 이벤트 ----
+
+void AnimationCompositionCommands::AddEventItems(ui::MenuBuilder& menu) noexcept {
+    using namespace animation_composition_commands_menu;
+    events_->FillEventMenu(menu);
+    menu.AddSeparator();
+    AddCommand(menu, GenericCutCommand);
+    AddCommand(menu, GenericCopyCommand);
+    AddCommand(menu, GenericDuplicateCommand);
+    // 공용 Delete는 함께 고른 다른 것까지 지운다.
+    menu.AddEntry(Text(DeleteEventText),
+                  {.execute = Delegate<void()>::CreateLambda([weak = WeakFromThis()]() noexcept {
+                       const SharedPtr<AnimationCompositionCommands> self = weak.Lock();
+                       if (self && self->workspace_.IsReady()) {
+                           const SharedPtr<AnimationEventCommands> events = self->events_;
+                           events->Remove();
+                       }
+                   }),
+                   .canExecute = Allows(events_->CanRemove())});
+}
+
+void AnimationCompositionCommands::AddEventTrackItems(ui::MenuBuilder& menu) noexcept {
+    events_->FillAddMenu(menu, spot_.eventTrack, spot_.time);
+    menu.AddSeparator();
+    AddCommand(menu, GenericPasteCommand);
+    events_->AddPasteAtOriginalTime(menu, spot_.eventTrack);
+}
+
 // ---- 빈 곳 ----
 
 void AnimationCompositionCommands::AddTrackItems(ui::MenuBuilder& menu) noexcept {
@@ -457,6 +449,7 @@ void AnimationCompositionCommands::AddTrackItems(ui::MenuBuilder& menu) noexcept
         slots_.FillTrackMenu(menu, *spot_.track);
     } else {
         slots_.FillNewSlot(menu);
+        slots_.FillSlotManager(menu, {});
     }
 
     menu.BeginSection(Text(ElementsHeading));

@@ -219,8 +219,9 @@ TEST(LogHostKeepsThePresetByDefault) {
 }
 
 // 실행 중 log.level·log.levels 변경은 sync 지점에서 적용되고(Watch — OnSynced + Watcher), 시작 뒤
-// 고정 설정(BootCVar)의 콘솔 변경은 넣을 때 거부한다(BootSealed — Docs/Design/CVarSystem/README.ko.md
-// 9절). 문법이 틀린 log.levels는 설정 단계에서 거부한다(Validate — L18).
+// 고정 설정(BootCVar)의 콘솔 변경은 넣을 때 거부한다(BootSealed —
+// Docs/Design/CVarSystem/README.ko.md 9절). 문법이 틀린 log.levels는 설정 단계에서
+// 거부한다(Validate — L18).
 TEST(LogHostAppliesRuntimeLevelChangesAndRejectsStartupOnlyChanges) {
     LogSettingsFixture fixture;
     fixture.Apply(R"({"log.levels": "Audio=error"})");

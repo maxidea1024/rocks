@@ -1,5 +1,7 @@
 #pragma once
 
+#include "DrawnTextShaper.h"
+
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
@@ -74,6 +76,8 @@ struct Bench {
     SharedPtr<CurveView> view;
     CurveId a = CurveId::None;
     CurveId b = CurveId::None;
+    // 만들기 전에 켜면 글마다 그림 하나를 그린다.
+    bool drawsText = false;
 
     static bool AddKey(LoggedSource& source, double time, double value,
                        CurveInterp interp = CurveInterp::Linear) noexcept {
@@ -84,13 +88,19 @@ struct Bench {
 
     // a: (2, 0) (5, 0.5) (8, 0). b: (2, -0.5) (8, -0.5).
     bool Make() noexcept {
-        auto shaper = SharedPtr<RichTestShaper>::TryMake(allocator, allocator);
+        auto plain = SharedPtr<RichTestShaper>::TryMake(allocator, allocator);
+        auto drawn = SharedPtr<DrawnTextShaper>::TryMake(allocator);
         auto host = SharedPtr<Overlay>::TryMake(allocator, allocator);
-        if (!shaper || !host) {
+        if (!plain || !drawn || !host) {
             return false;
         }
 
-        auto made = SharedPtr<CurveView>::TryMake(allocator, allocator, shaper.Value());
+        SharedPtr<TextShaper> shaper = plain.Value();
+        if (drawsText) {
+            shaper = drawn.Value();
+        }
+
+        auto made = SharedPtr<CurveView>::TryMake(allocator, allocator, shaper);
         if (!made || !made.Value()->Initialize({.fontSize = 8, .listener = &log}) ||
             !host.Value()->TryAddChild(made.Value())) {
             return false;

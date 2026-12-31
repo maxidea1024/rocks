@@ -171,6 +171,11 @@ public:
     // 게임을 그 자리에서 끝내고 놓는다(게임 프레임 밖 — 없으면 무동작).
     void Finish() noexcept;
 
+    // 마지막으로 시작한 세션의 번호다(TryoutPlayerStart::sessionId). 시작한 적이 없으면 0이다.
+    uint32 SessionId() const noexcept {
+        return sessionId_;
+    }
+
     // 세션이 있는지다(시작하거나 끝내는 중도 참이다).
     bool HasSession() const noexcept {
         return static_cast<bool>(session_);
@@ -305,6 +310,7 @@ private:
 
     // 게임 UI에 반영한 글리프 그림의 판이다.
     uint64 fontContentSeen_ = 0;
+    uint32 sessionId_ = 0;
     bool scripts_ = false;
 };
 

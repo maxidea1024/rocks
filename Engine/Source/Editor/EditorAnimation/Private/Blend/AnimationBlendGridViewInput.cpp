@@ -69,7 +69,13 @@ void AnimationBlendGridView::ChangeSelection(const Optional<uint32>& sample) noe
     }
 
     selected_ = sample;
-    InvalidatePaint();
+    if (options_.showsNames) {
+        // 고른 표본의 이름이 먼저라 이름을 다시 놓는다.
+        ViewChanged();
+    } else {
+        InvalidatePaint();
+    }
+
     StateChanged();
     onSelectionChanged_.ExecuteIfBound();
 }

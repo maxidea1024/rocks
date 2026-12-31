@@ -124,15 +124,15 @@ void CheckVolumetricCloudOrthoScene(const VolumetricCloudSceneReadback& run,
             const double offsets[] = {0.0, -OrthoBoundaryJitter, OrthoBoundaryJitter};
             for (const double offset : offsets) {
                 const rocks::render::VolumetricCloudLayerReferenceResult candidate =
-                    VolumetricCloudSceneOrthoReference(run.mode, originCm, forward,
-                                                       jitter + offset, view.orthoFarPlane);
+                    VolumetricCloudSceneOrthoReference(run.mode, originCm, forward, jitter + offset,
+                                                       view.orthoFarPlane);
                 if (OrthoMatches(actual, candidate.color, exposure)) {
                     matched = true;
                     break;
                 }
 
-                layerBoundary = layerBoundary ||
-                                !OrthoNear(candidate.color.w, expected.color.w, OrthoAbsolute);
+                layerBoundary =
+                    layerBoundary || !OrthoNear(candidate.color.w, expected.color.w, OrthoAbsolute);
             }
 
             if (matched) {

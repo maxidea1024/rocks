@@ -65,6 +65,7 @@ World 모듈은 에셋 모듈에 의존하지 않으므로 목록의 칸은 `Sof
 | 스플라인 모양, 메시의 새 판 | 옛 bounds와 새 bounds |
 | 머티리얼의 새 판(에디터의 다시 컴파일, 인스턴스의 파라미터 저장) | 그 머티리얼을 쓰는 물체의 bounds |
 | 지형의 높이와 weight | 고친 texel의 세계 사각형 |
+| 텍스처가 필요한 mip까지 올라옴(6.6절) | 게임 lane이 그 물체의 bounds를 `Invalidate`로 보낸다. 지형은 component 전체를 `onlyVirtualTextureEdit`로 보낸다 |
 
 모으는 방법(VT4b2):
 

@@ -1,8 +1,5 @@
 #pragma once
 
-#include "SkeletonTreeFilter.h"
-#include "SkeletonTreeKeys.h"
-
 #include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
@@ -11,6 +8,8 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Localization/Text.h>
+#include <SkeletonView/SkeletonTreeFilter.h>
+#include <SkeletonView/SkeletonTreeKeys.h>
 #include <UiCore/Element.h>
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Lists/TableRowSource.h>

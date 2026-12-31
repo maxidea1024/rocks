@@ -24,7 +24,7 @@ namespace embree
 
     typedef float Scalar;
     enum { N = 3 };
-    union {
+    __extension__ union {
       __m128 m128;
       struct { float x,y,z; };
     };
@@ -415,7 +415,7 @@ namespace embree
 
     typedef float Scalar;
     enum { N = 3 };
-    union {
+    __extension__ union {
       __m128 m128;
       struct { float x,y,z; union { int a; unsigned u; float w; }; };
     };

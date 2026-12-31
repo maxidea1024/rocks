@@ -482,8 +482,12 @@ void GraphFindResults::OnItemsSelected(ui::SelectionCause cause) noexcept {
     }
 }
 
+void GraphFindResults::SetReveal(Delegate<SharedPtr<GraphCanvas>(Guid)>&& reveal) noexcept {
+    reveal_ = Move(reveal);
+}
+
 void GraphFindResults::Reveal(uint64 key) noexcept {
-    const SharedPtr<GraphCanvas> canvas = canvas_.Lock();
+    SharedPtr<GraphCanvas> canvas = canvas_.Lock();
     const GraphFindTree::Entry entry = found_->EntryOfKey(key);
     if (canvas.Get() == nullptr || entry.item == nullptr) {
         return;
@@ -493,7 +497,15 @@ void GraphFindResults::Reveal(uint64 key) noexcept {
     // Warning을 남긴다.
     const Guid graph = entry.item->graph;
     const Guid id = entry.item->id;
-    if (entry.item->kind == GraphFindItemKind::Comment) {
+    const bool isComment = entry.item->kind == GraphFindItemKind::Comment;
+    if (reveal_.IsBound()) {
+        // 탭을 바꾸면 Connect가 다시 불린다.
+        if (SharedPtr<GraphCanvas> chosen = reveal_.Execute(graph)) {
+            canvas = Move(chosen);
+        }
+    }
+
+    if (isComment) {
         (void)canvas->ShowComment(graph, id);
         return;
     }

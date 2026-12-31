@@ -1,6 +1,7 @@
-// mesh 입자 묶음 레코드의 배치다(Docs/Design/Renderer 53.13c절 FU13c). 앞 네 칸(값 구간·머리·기준점)은 sprite
-// 레코드와 같다(ParticleSpriteRecordLayout.h). 정점 입력 PlumeMesh가 그리기 상수 vertexInputRecord 위치에서
-// 읽는다. 배치를 바꾸면 53.13c절·셰이더·채우기(ParticleMeshRecords.cpp)를 함께 바꾼다.
+// mesh 입자 묶음 레코드의 배치다(Docs/Design/Renderer 53.13c절 FU13c). 앞 네 칸(값
+// 구간·머리·기준점)은 sprite 레코드와 같다(ParticleSpriteRecordLayout.h). 정점 입력 PlumeMesh가
+// 그리기 상수 vertexInputRecord 위치에서 읽는다. 배치를
+// 바꾸면 53.13c절·셰이더·채우기(ParticleMeshRecords.cpp)를 함께 바꾼다.
 #pragma once
 
 #include "ParticleSpriteRecordLayout.h"
@@ -66,8 +67,8 @@ ROCKS_PARTICLE_RECORD_CONSTANT ParticleMeshFacingVelocity = 1;
 ROCKS_PARTICLE_RECORD_CONSTANT ParticleMeshFacingCameraPosition = 2;
 ROCKS_PARTICLE_RECORD_CONSTANT ParticleMeshFacingCameraPlane = 3;
 
-// 픽셀 단계로 보내는 입자 번호의 최상위 bit은 tangent 기저 부호가 음수라는 표시다. 묶음의 입자 수는 이 값
-// 이하다.
+// 픽셀 단계로 보내는 입자 번호의 최상위 bit은 tangent 기저 부호가 음수라는 표시다. 묶음의 입자 수는
+// 이 값 이하다.
 ROCKS_PARTICLE_RECORD_CONSTANT ParticleMeshNegativeBasisBit = 1u << 31;
 
 ROCKS_SHADER_STATIC_ASSERT(ParticleMeshRecordOffsetsUint4 + (ParticleMeshAttributeCount + 3) / 4 ==

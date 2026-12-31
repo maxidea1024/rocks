@@ -726,7 +726,7 @@ SkeletalMeshComponent::DescribeAnimation(StringBuilderBase& out,
     }
 
     if (parts.curves) {
-        text.AppendCurves(ShownChannels().curves);
+        text.AppendCurves(ShownCurves());
     }
 
     return text.Status();

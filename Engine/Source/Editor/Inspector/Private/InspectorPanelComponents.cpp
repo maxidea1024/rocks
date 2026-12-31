@@ -14,6 +14,7 @@
 #include <EditorBackend/WorldEditing/ComponentActions.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/LevelViewportKeys.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
 #include <Inspector/InspectorView.h>
@@ -40,6 +41,9 @@ namespace {
 constexpr TextLiteral AddComponentText = Loc("Inspector.AddComponent", "Add");
 constexpr TextLiteral AddComponentToolTip =
     Loc("Inspector.AddComponentToolTip", "Adds a new component to this actor");
+
+constexpr TextLiteral DuplicateFailedText =
+    Loc("Inspector.Duplicate.Failed", "The selection could not be duplicated.");
 
 } // namespace
 
@@ -205,16 +209,59 @@ void InspectorPanel::AddComponent(const ComponentCatalogEntry& entry) noexcept {
         return;
     }
 
+    const ObjectHandle created[] = {added.created};
+    ShowCreatedComponents(target, actor, created);
+}
+
+void InspectorPanel::DuplicateComponents(Span<const ObjectHandle> components) noexcept {
+    const ComponentEditTarget target = EditTarget();
+    const ObjectHandle actor = components_->Actor();
+    if (!target.IsValid() || !CanEdit() || actor.IsNull()) {
+        return;
+    }
+
+    Array<ObjectHandle> copies(allocator_);
+    const CommandResult made =
+        ComponentActions::Duplicate(target, target.document->Revision(), components, copies);
+    if (made.IsSuccess()) {
+        ShowCreatedComponents(target, actor, copies.View());
+        return;
+    }
+
+    Log::Warning(
+        LogInspector, "The components could not be duplicated ({Status}, {Issue}, {Error})",
+        CommandStatusName(made.status), CommandIssueName(made.issue), ErrorCodeName(made.error));
+    if (shell_.notifications == nullptr) {
+        return;
+    }
+
+    ui::NotificationInfo info(allocator_);
+    info.text = Text(DuplicateFailedText);
+    info.defaultState = ui::NotificationCompletionState::Fail;
+    if (shell_.notifications->HasShowLog()) {
+        (void)shell_.notifications->AddShowLogLink(info);
+    }
+
+    // 알림을 띄우지 못하면 알림 서비스가 Warning을 남긴다.
+    (void)shell_.notifications->Add(Move(info));
+}
+
+void InspectorPanel::ShowCreatedComponents(const ComponentEditTarget& target, ObjectHandle actor,
+                                           Span<const ObjectHandle> created) noexcept {
     // 문서 알림이 트리를 다시 지었다. 잠긴 탭은 편집기 선택을 바꾸지 않았으므로 자기 고름을 바꾼다.
     if (!target.selects) {
-        const ObjectHandle created[] = {added.created};
         components_->SetPicked(created);
         ShowOwnTargets(*worldSource_.Document(), actor, created);
     }
 
+    // 여럿의 이름은 한꺼번에 고칠 수 없다. 첫 것만 보인다.
+    if (created.Size() > 1) {
+        components_->RevealComponent(created[0]);
+        return;
+    }
+
     const ui::Application* application = ui::Application::Find(*this);
-    components_->BeginRename(added.created,
-                             application != nullptr ? application->LastInputUser() : 0);
+    components_->BeginRename(created[0], application != nullptr ? application->LastInputUser() : 0);
 }
 
 } // namespace rocks::editor

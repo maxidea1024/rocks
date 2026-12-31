@@ -40,6 +40,9 @@ ROCKS_SHADER_TYPE_NAME(RayHitTraceViewComputeType, "RayHitTraceViewCompute");
 ROCKS_SHADER_TYPE_NAME(RaySurfaceVisualizeComputeType, "RaySurfaceVisualizeCompute");
 // 광원 하나의 그림자를 화면 마스크에 쓰는 CS다(8×8 묶음 — 7장).
 ROCKS_SHADER_TYPE_NAME(RayShadowTraceComputeType, "RayShadowTraceCompute");
+// Polyte로 그린 표면과 대체 메시가 어긋난 크기를 view마다 한 번 구하는 CS다(8×8 묶음 — 7.3.1절).
+// Polyte를 쿠킹하는 backend에만 있다.
+ROCKS_SHADER_TYPE_NAME(RayShadowSurfaceErrorComputeType, "RayShadowSurfaceErrorCompute");
 // 그 잡음을 없애는 CS들이다(8×8 묶음 — 7.5절): 표면 모으기, 신호로 바꾸기, 이웃과 섞기, 지난
 // 프레임과 섞기, 마스크 쓰기.
 ROCKS_SHADER_TYPE_NAME(RayShadowSurfaceComputeType, "RayShadowSurfaceCompute");
@@ -87,6 +90,7 @@ inline constexpr char RaySceneVisualizeOutputName[] = "raySceneVisualizeOutput";
 inline constexpr char RayShadowLightDataName[] = "rayShadowLightData";
 inline constexpr char RayShadowMaskOutputName[] = "rayShadowMaskOutput";
 inline constexpr char RayShadowDistanceOutputName[] = "rayShadowDistanceOutput";
+inline constexpr char RayShadowSurfaceErrorOutputName[] = "rayShadowSurfaceErrorOutput";
 inline constexpr char RayShadowSurfaceOutputName[] = "rayShadowSurfaceOutput";
 inline constexpr char RayShadowSignalOutputName[] = "rayShadowSignalOutput";
 

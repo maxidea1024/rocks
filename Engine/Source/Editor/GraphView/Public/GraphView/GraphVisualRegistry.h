@@ -6,6 +6,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <GraphView/GraphDomainVisuals.h>
+#include <GraphView/GraphNodeShape.h>
 #include <GraphView/GraphPinColorState.h>
 #include <NodeGraph/GraphDocument.h>
 
@@ -37,6 +38,13 @@ public:
     // InvalidArgument, 할당 실패.
     Result<void> SetNodeTitleColor(Name domain, Name type, LinearColor color) noexcept;
 
+    // 노드 종류의 꼴과 모서리와 처음 아이콘이다(11.4.23절 GD-V167). 다시 주면 바꾼다. 핀의 수가
+    // 꼴에 맞지 않는 노드는 상자로 보인다. 오류: 도메인 미등록 NotFound, 빈 type이나 음수이거나
+    // 유한하지 않은 모서리 InvalidArgument, 할당 실패.
+    //
+    // 사용 예: (void)visuals.SetNodeShape(domain, stateType, {.form = GraphNodeForm::Border});
+    Result<void> SetNodeShape(Name domain, Name type, const GraphNodeShape& shape) noexcept;
+
     // 노드 종류·핀 열쇠·연결 상태별 핀 색이다(개정 37·38 — UE 머티리얼 마스크 핀 PC_Mask처럼 같은
     // 타입이라도 핀마다 다른 색, Substrate 연산 입력처럼 연결됐을 때만 다른 색). 다시 주면 바꾼다.
     // 동적 핀 열쇠도 된다. 오류: 도메인 미등록 NotFound, 빈 type·pinKey InvalidArgument, 할당 실패.
@@ -66,6 +74,8 @@ public:
     LinearColor DefaultPinColor(Name domain) const noexcept;
     // 노드 제목색이다(종류 → 도메인 기본 → 공통 기본).
     LinearColor NodeTitleColor(Name domain, Name type) const noexcept;
+    // 노드 종류의 모양이다. 등록하지 않았으면 보통 상자다.
+    GraphNodeShape NodeShape(Name domain, Name type) const noexcept;
     // 출력 핀(kind·outputType)에서 입력 핀(inputType)으로 가는 연결선 색이다(도메인 연결선 색 방식
     // — Fixed면 wireTypeColors에 outputType이 있으면 그 색, 없고 inputType이 있으면 그 색, 둘 다
     // 없으면 wireColor). 끌기 미리보기는 시작 핀 타입과 UnresolvedPinType을 넘긴다. OutputPin
@@ -120,7 +130,8 @@ private:
     struct DomainEntry {
         explicit DomainEntry(Allocator& allocator) noexcept
             : pinColors(allocator), wireColors(allocator), unconnectedColors(allocator),
-              titleColors(allocator), pinKeyColors(allocator), nodePinTypeColors(allocator) {
+              titleColors(allocator), shapes(allocator), pinKeyColors(allocator),
+              nodePinTypeColors(allocator) {
         }
 
         GraphDomainVisuals visuals;
@@ -128,6 +139,7 @@ private:
         Array<GraphPinTypeColor> wireColors;
         Array<GraphPinTypeColor> unconnectedColors;
         HashMap<Name, LinearColor> titleColors;
+        HashMap<Name, GraphNodeShape> shapes;
         HashMap<PinColorKey, LinearColor, PinColorKeyHash> pinKeyColors;
         HashMap<NodePinTypeKey, LinearColor, NodePinTypeKeyHash> nodePinTypeColors;
     };

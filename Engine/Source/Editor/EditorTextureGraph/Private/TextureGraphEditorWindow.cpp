@@ -1,0 +1,473 @@
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "TextureGraphEditorWindow.h"
+
+#include "EditorTextureGraphLog.h"
+#include "TextureGraphAsset.h"
+#include "TextureGraphEditorCommands.h"
+#include "TextureGraphPreviews.h"
+
+#include <AssetDatabase/EditorPackageSet.h>
+#include <Core/Delegate.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/Documents/EditDocument.h>
+#include <EditorBackend/GraphEditing/GraphEditing.h>
+#include <EditorFramework/Notifications/EditorNotifications.h>
+#include <EditorFramework/Panels/PanelIcons.h>
+#include <EditorTextureGraph/TextureGraphEditorIds.h>
+#include <GraphView/GraphCanvas.h>
+#include <GraphView/GraphPalette.h>
+#include <GraphView/GraphSessionModel.h>
+#include <GraphView/GraphVisualRegistry.h>
+#include <Inspector/InspectorAssetEntryBox.h>
+#include <Localization/Loc.h>
+#include <NodeGraphTools/GraphActions.h>
+#include <NodeGraphTools/GraphText.h>
+#include <Object/ObjectRegistry.h>
+#include <PlatformWindow/Clipboard.h>
+#include <TextureGraphTools/TextureGraphNodeRegistry.h>
+#include <ToolElements/Docking/DockManager.h>
+#include <ToolElements/Docking/DockTabSpawners.h>
+#include <UiFramework/Application/Commands.h>
+#include <UiFramework/Application/Platform.h>
+#include <UiFramework/Notifications/NotificationInfo.h>
+
+namespace rocks::editor {
+
+namespace {
+
+// 왼쪽 기둥의 폭 비율이다.
+constexpr float LeftColumnShare = 0.25f;
+// 왼쪽 기둥에서 Preview가 차지하는 높이 비율이다.
+constexpr float PreviewShare = 0.5f;
+
+constexpr TextLiteral PreviewTabText = Loc("TextureGraphEditor.Tab.Preview", "Preview");
+constexpr TextLiteral PaletteTabText = Loc("TextureGraphEditor.Tab.Palette", "Palette");
+constexpr TextLiteral GraphTabText = Loc("TextureGraphEditor.Tab.Graph", "Graph");
+constexpr TextLiteral ExportedText = Loc("TextureGraphEditor.Exported", "Textures were exported");
+constexpr TextLiteral ExportedCountsText =
+    Loc("TextureGraphEditor.ExportedCounts", "{Created} created, {Updated} updated");
+constexpr TextLiteral ExportFailedText =
+    Loc("TextureGraphEditor.ExportFailed", "Textures could not be exported");
+constexpr TextLiteral NoOutputText =
+    Loc("TextureGraphEditor.NoOutput", "The graph has no Output node.");
+constexpr TextLiteral NameTakenText =
+    Loc("TextureGraphEditor.NameTaken",
+        "An asset that this graph cannot replace already uses the name of an output.");
+
+ui::Platform TextureGraphClipboard() noexcept {
+    return {.readClipboardText = &platform::ReadClipboardText,
+            .writeClipboardText = &platform::WriteClipboardText};
+}
+
+bool HasEditorMaterials(const TextureGraphEditorWindowArgs& args) noexcept {
+    return args.editor->bindings != nullptr && args.editor->details.document != nullptr &&
+           args.editor->details.commands != nullptr && !args.editor->details.object.IsNull() &&
+           args.editor->details.shaper && args.editor->details.assets != nullptr;
+}
+
+} // namespace
+
+TextureGraphEditorWindow::TextureGraphEditorWindow(Allocator& allocator) noexcept
+    : allocator_(allocator), paletteEntries_(allocator) {
+}
+
+TextureGraphEditorWindow::~TextureGraphEditorWindow() noexcept {
+    Release();
+}
+
+Result<void> TextureGraphEditorWindow::Build(const TextureGraphEditorWindowArgs& args) noexcept {
+    if (args.editor == nullptr || !args.commandSet || args.nodes == nullptr || !args.visuals ||
+        args.notifications == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 셸의 그래프 편집 기반이나 명령 셋이 없으면 되돌리기·삭제 같은 기본 조작이 빠지므로 열지
+    // 않는다.
+    if (args.editor->graphs == nullptr || args.editor->graphCommands == nullptr ||
+        args.generic == nullptr || args.graphEditor == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (!HasEditorMaterials(args)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    nodes_ = args.nodes;
+    notifications_ = args.notifications;
+    scheduler_ = args.scheduler;
+    document_ = args.editor->details.document;
+    assetContext_ = {.assets = args.editor->details.assets,
+                     .browsing = args.editor->details.browsing,
+                     .kinds = args.editor->details.kinds};
+    Result<void> built = BuildGraph(args);
+    if (built) {
+        built = BuildPreviews(args);
+    }
+
+    if (built) {
+        built = canvas_->SetModel(model_);
+    }
+
+    if (built) {
+        built = canvas_->SetCommands(args.generic, args.graphEditor, args.editor->bindings);
+    }
+
+    if (built) {
+        built = BuildPalette(args);
+    }
+
+    if (built) {
+        built = BuildDocks(args);
+    }
+
+    if (built) {
+        built = BuildCommands(args);
+    }
+
+    if (!built) {
+        Release();
+    }
+
+    return built;
+}
+
+Result<void>
+TextureGraphEditorWindow::BuildGraph(const TextureGraphEditorWindowArgs& args) noexcept {
+    const AssetEditorArgs& editor = *args.editor;
+    EditorPackageSet& packages = editor.details.assets->Packages();
+    NamePool* names = packages.Registry().Names();
+    if (names == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    const DocumentId document = editor.details.document->Id();
+    auto session = editor.graphs->Open(document, editor.details.object,
+                                       BindTextureGraph(args.nodes->MutableRegistry()));
+    if (!session) {
+        return Result<void>::Failure(session.Error());
+    }
+
+    auto model =
+        GraphSessionModel::TryMake(allocator_, *editor.graphs, *session.Value(),
+                                   *editor.graphCommands, *editor.details.commands, document);
+    if (!model) {
+        return Result<void>::Failure(model.Error());
+    }
+
+    auto text = SharedPtr<nodegraph::GraphTextContext>::TryMake(
+        allocator_, allocator_, *names, packages.Registry(), packages.Access());
+    if (!text) {
+        return Result<void>::Failure(text.Error());
+    }
+
+    auto canvas = SharedPtr<GraphCanvas>::TryMake(allocator_, allocator_, editor.details.shaper);
+    if (!canvas) {
+        return Result<void>::Failure(canvas.Error());
+    }
+
+    // 여기부터 실패하면 Release가 캔버스에서 모델을 뗀다.
+    asset_ = session.Value()->GetAssetId();
+    model_ = Move(model.Value());
+    clipboardText_ = Move(text.Value());
+    canvas_ = Move(canvas.Value());
+    canvas_->SetVisuals(args.visuals);
+    canvas_->SetAssetFieldFactory(GraphAssetFieldFactory::CreateLambda(
+        [this](GraphAssetFieldArgs&& field) noexcept { return MakeAssetField(Move(field)); }));
+    canvas_->SetClipboard({.text = clipboardText_.Get(), .sourceAsset = asset_.value});
+    return Result<void>::Success();
+}
+
+Result<void>
+TextureGraphEditorWindow::BuildPreviews(const TextureGraphEditorWindowArgs& args) noexcept {
+    const TextureGraphPreviewsArgs previewArgs{.nodes = nodes_,
+                                               .model = model_,
+                                               .canvas = WeakPtr<GraphCanvas>(canvas_),
+                                               .packages = &assetContext_.assets->Packages(),
+                                               .document = document_,
+                                               .scheduler = scheduler_,
+                                               .renderer = args.editor->preview.renderer,
+                                               .shaper = args.editor->details.shaper};
+    auto previews = SharedPtr<TextureGraphPreviews>::TryMake(allocator_, allocator_, previewArgs);
+    if (!previews) {
+        return Result<void>::Failure(previews.Error());
+    }
+
+    if (auto started = previews.Value()->Start(); !started) {
+        return started;
+    }
+
+    previews_ = Move(previews.Value());
+    canvas_->SetNodeBodySource(SharedPtr<GraphNodeBodySource>(previews_));
+    canvas_->SetOnPreviewNode(GraphCanvas::PreviewNodeHandler::CreateLambda(
+        [this](Guid node) noexcept { previews_->TogglePinned(node); }));
+    canvas_->SetOnSelectionChanged(GraphCanvas::SelectionChangedHandler::CreateLambda(
+        [this]() noexcept { previews_->OnSelectionChanged(); }));
+    return Result<void>::Success();
+}
+
+Result<void>
+TextureGraphEditorWindow::BuildPalette(const TextureGraphEditorWindowArgs& args) noexcept {
+    auto palette =
+        SharedPtr<GraphPalette>::TryMake(allocator_, allocator_, args.editor->details.shaper);
+    if (!palette) {
+        return Result<void>::Failure(palette.Error());
+    }
+
+    if (auto ready = palette.Value()->Initialize(); !ready) {
+        return ready;
+    }
+
+    if (auto listed = nodegraph::CollectNodeTypeActions(
+            nodes_->Registry(), nodes_->Catalog().Domain(), allocator_, paletteEntries_);
+        !listed) {
+        return listed;
+    }
+
+    if (auto shown = palette.Value()->SetEntries(paletteEntries_.View()); !shown) {
+        return shown;
+    }
+
+    palette_ = Move(palette.Value());
+    return Result<void>::Success();
+}
+
+Result<void>
+TextureGraphEditorWindow::BuildDocks(const TextureGraphEditorWindowArgs& args) noexcept {
+    const SharedPtr<ui::TextShaper>& shaper = args.editor->details.shaper;
+    auto docks = SharedPtr<ui::DockManager>::TryMake(allocator_, allocator_);
+    if (!docks) {
+        return Result<void>::Failure(docks.Error());
+    }
+
+    struct Row {
+        StringView tab;
+        TextLiteral text;
+        SharedPtr<ui::Element> content;
+        ui::VectorImageKey icon;
+    };
+
+    const Row rows[] = {
+        {TextureGraphEditorPreviewTab, PreviewTabText, previews_->Panel(), panel_icons::Viewport},
+        {TextureGraphEditorPaletteTab, PaletteTabText, SharedPtr<ui::Element>(palette_),
+         panel_icons::Palette},
+        {TextureGraphEditorGraphTab, GraphTabText, SharedPtr<ui::Element>(canvas_),
+         panel_icons::Graph}};
+    ui::DockManager& area = *docks.Value();
+    area.SetTextShaper(shaper);
+    for (const Row& row : rows) {
+        auto spawner = ui::MakeDockTabSpawner(allocator_, shaper, row.text, row.content);
+        if (!spawner) {
+            return Result<void>::Failure(spawner.Error());
+        }
+
+        if (auto added = area.RegisterSpawner(row.tab, Text(row.text), {}, ui::DockRole::Panel,
+                                              true, true, Move(spawner.Value()));
+            !added) {
+            return added;
+        }
+
+        if (auto set = area.SetTabIcon(row.tab, row.icon); !set) {
+            return set;
+        }
+    }
+
+    if (auto opened = area.OpenTab(TextureGraphEditorGraphTab); !opened) {
+        return opened;
+    }
+
+    if (auto docked =
+            area.DockAtEdge(TextureGraphEditorPreviewTab, ui::DockSide::Left, LeftColumnShare);
+        !docked) {
+        return docked;
+    }
+
+    if (auto docked = area.Dock(TextureGraphEditorPaletteTab, TextureGraphEditorPreviewTab,
+                                ui::DockSide::Bottom, 1.0f - PreviewShare);
+        !docked) {
+        return docked;
+    }
+
+    if (auto hidden = area.SetHideTabWell(TextureGraphEditorGraphTab, true); !hidden) {
+        return hidden;
+    }
+
+    docks_ = Move(docks.Value());
+    return Result<void>::Success();
+}
+
+Result<void>
+TextureGraphEditorWindow::BuildCommands(const TextureGraphEditorWindowArgs& args) noexcept {
+    auto commands = MakeTextureGraphEditorCommandList(
+        allocator_, {.set = args.commandSet,
+                     .bindings = args.editor->bindings,
+                     .canvas = WeakPtr<GraphCanvas>(canvas_),
+                     .previews = WeakPtr<TextureGraphPreviews>(previews_),
+                     .outputType = nodes_->Catalog().OutputType(),
+                     .exportTextures = Delegate<void()>::CreateLambda([this]() noexcept {
+                         TextureGraphExportResult result;
+                         (void)ExportTextures(result);
+                     })});
+    if (!commands) {
+        return Result<void>::Failure(commands.Error());
+    }
+
+    commands_ = Move(commands.Value());
+    return Result<void>::Success();
+}
+
+Result<GraphAssetField>
+TextureGraphEditorWindow::MakeAssetField(GraphAssetFieldArgs&& args) noexcept {
+    const InspectorRowUi ui{.shaper = args.shaper,
+                            .platform = TextureGraphClipboard(),
+                            .fontSize = args.fontSize,
+                            .assets = assetContext_};
+    auto box = InspectorAssetEntryBox::Make(*args.allocator, ui,
+                                            {.allowedType = args.assetType,
+                                             .current = Move(args.current),
+                                             .onChanged = Move(args.onChanged),
+                                             .enabled = Move(args.enabled)});
+    if (!box) {
+        return Result<GraphAssetField>::Failure(box.Error());
+    }
+
+    InspectorAssetEntryBox* shown = box.Value().Get();
+    return Result<GraphAssetField>::Success({.element = SharedPtr<ui::Element>(box.Value()),
+                                             .refresh = Delegate<Result<void>()>::CreateLambda(
+                                                 [shown]() noexcept { return shown->Refresh(); })});
+}
+
+SharedPtr<ui::CommandList> TextureGraphEditorWindow::ElementCommands() const noexcept {
+    return canvas_ ? canvas_->GraphEditorCommandList() : SharedPtr<ui::CommandList>();
+}
+
+void TextureGraphEditorWindow::Update() noexcept {
+    if (released_) {
+        return;
+    }
+
+    previews_->Update();
+    canvas_->SyncReadOnly();
+}
+
+bool TextureGraphEditorWindow::NeedsFrames() const noexcept {
+    return !released_ && previews_->NeedsFrames();
+}
+
+Result<void> TextureGraphEditorWindow::ExportTextures(TextureGraphExportResult& result) noexcept {
+    if (released_ || !model_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    Result<void> done = ExportTextureGraph(allocator_,
+                                           {.session = *assetContext_.assets,
+                                            .history = document_->History(),
+                                            .model = *model_,
+                                            .nodes = *nodes_,
+                                            .scheduler = scheduler_,
+                                            .graph = asset_},
+                                           result);
+    if (!done) {
+        Log::Error(LogEditorTextureGraph,
+                   "The textures of the graph {Asset} could not be exported ({Error}, {Problem})",
+                   asset_, ErrorCodeName(done.Error()),
+                   texturegraph::TextureGraphProblemMessage(result.problem.kind));
+    }
+
+    NoticeExport(done, result);
+    return done;
+}
+
+void TextureGraphEditorWindow::NoticeExport(const Result<void>& done,
+                                            const TextureGraphExportResult& result) noexcept {
+    ui::NotificationInfo info(allocator_);
+    info.text = Text(done ? ExportedText : ExportFailedText);
+    if (done) {
+        info.subText =
+            Text::Format(ExportedCountsText, {{"Created", static_cast<uint64>(result.created)},
+                                              {"Updated", static_cast<uint64>(result.updated)}});
+        info.defaultState = ui::NotificationCompletionState::Success;
+    } else {
+        if (result.nameTaken) {
+            info.subText = Text(NameTakenText);
+        } else if (result.problem.kind != texturegraph::TextureGraphProblemKind::None) {
+            info.subText =
+                Text::FromValue(texturegraph::TextureGraphProblemMessage(result.problem.kind));
+        } else if (done.Error() == ErrorCode::NotFound) {
+            info.subText = Text(NoOutputText);
+        } else {
+            info.subText = Text::FromValue(ErrorCodeName(done.Error()));
+        }
+
+        info.defaultState = ui::NotificationCompletionState::Fail;
+        (void)notifications_->AddShowLogLink(info);
+    }
+
+    (void)notifications_->Add(Move(info));
+}
+
+bool TextureGraphEditorWindow::SelfCheck(const PanelSelfCheckContext&) noexcept {
+    if (released_ || !commands_) {
+        Log::Error(LogEditorTextureGraph, "The texture graph editor has no content to check");
+        return false;
+    }
+
+    const bool ran = commands_->Execute(TextureGraphEditorLineWiresCommand) &&
+                     commands_->IsChecked(TextureGraphEditorLineWiresCommand) &&
+                     commands_->Execute(TextureGraphEditorCurveWiresCommand) &&
+                     commands_->IsChecked(TextureGraphEditorCurveWiresCommand) &&
+                     commands_->Execute(TextureGraphEditorTilePreviewCommand) &&
+                     previews_->IsTiled() &&
+                     commands_->Execute(TextureGraphEditorTilePreviewCommand) &&
+                     !previews_->IsTiled() && commands_->Execute(TextureGraphEditorHomeCommand);
+    if (!ran) {
+        Log::Error(LogEditorTextureGraph, "A texture graph editor command did not run");
+        return false;
+    }
+
+    previews_->Update();
+    if (previews_->Shown() == Guid{} ||
+        previews_->Problem().kind != texturegraph::TextureGraphProblemKind::None) {
+        Log::Error(LogEditorTextureGraph, "The texture graph preview was not made ({Problem})",
+                   texturegraph::TextureGraphProblemMessage(previews_->Problem().kind));
+        return false;
+    }
+
+    return true;
+}
+
+void TextureGraphEditorWindow::Release() noexcept {
+    if (released_) {
+        return;
+    }
+
+    released_ = true;
+    // 캔버스는 독 영역의 탭 생성기가 쥐어 이 객체보다 오래 산다. 문맥과 모델에서 먼저 뗀다.
+    if (canvas_) {
+        canvas_->SetOnSelectionChanged({});
+        canvas_->SetOnPreviewNode({});
+        canvas_->SetClipboard({});
+        (void)canvas_->SetModel({});
+        canvas_->SetNodeBodySource({});
+        canvas_->SetAssetFieldFactory({});
+    }
+
+    if (previews_) {
+        previews_->Stop();
+    }
+
+    if (palette_) {
+        (void)palette_->SetEntries({});
+    }
+
+    clipboardText_.Reset();
+    model_.Reset();
+}
+
+} // namespace rocks::editor
+
+#endif // ROCKS_WITH_EDITOR_DATA

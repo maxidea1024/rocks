@@ -43,7 +43,7 @@ cluster 머리는 uint4 여섯(96 byte)이다: 개수·비트 수·offset, 위�
 - 한 묶음의 cluster는 한 page나 이어진 page들에 놓는다. 나뉜 조각은 묶음마다 32개 이하다.
 - 가까운 묶음끼리 같은 page에 놓는다. 순서는 뿌리 묶음, 그다음 거친 단계부터, 한 단계 안에서는 Morton 순서다.
 - 뿌리 묶음은 대신 그릴 부모가 없으므로 모두 루트 page에 둔다. 그래서 루트 page 수는 `targetMinimumResidencyInKb`가 정한 수보다 많을 수 있다.
-- page 표는 page마다 cluster 수, 든 조각의 구간, 종속 page의 구간이다. 어떤 묶음을 그리려면 그 묶음의 부모가 든 page가 먼저 있어야 하므로 종속은 늘 앞 번호다. 루트 page는 적지 않는다.
+- page 표는 page마다 cluster 수, 든 조각의 구간, 종속 page의 구간이다. 어떤 묶음을 그리려면 그 묶음의 부모가 든 묶음이 통째로 먼저 있어야 한다(UE와 같다). 부모의 page만 기다리면, 부모의 묶음이 두 page에 걸쳐 있을 때 뒤 page가 늦거나 실패한 동안 그 위의 거친 cluster와 겹쳐 그려진다. 거친 단계를 먼저 놓으므로 종속은 늘 앞 번호다. 루트 page는 적지 않는다.
 - 조각 표는 조각마다 묶음, page, page 안 cluster 구간, 계층의 잎 칸이다. page 하나가 올라오면 채울 칸을 바로 안다.
 - 묶음 표는 묶음마다 조각의 구간과 부모 cluster의 자리(`page << 12 | page 안 번호`)다. 조각이 모두 올라오면 부모의 "지금은 잎" 표시를 지운다(4.4절).
 - 디스크 형식과 GPU 형식이 같다. UE는 디스크에서 더 줄인 형식을 GPU가 풀어 쓰지만(`NS/NaniteTranscode.usf`), Rocks는 일반 압축만 한다(PYD7).
@@ -74,7 +74,8 @@ cluster 머리는 uint4 여섯(96 byte)이다: 개수·비트 수·offset, 위�
 
 - 섹션의 수와 차례는 원본과 같다. 삼각형이 모두 없어진 섹션은 0개로 남는다. 그래서 섹션 번호를 쓰는 설정과 6.3절의 상태가 두 표현에서 같다.
 - tangent를 저장하지 않는 메시는 줄인 뒤 MikkTSpace로 다시 구한다. 꼭짓점마다 다르면 정점을 나눈다. UE는 나누지 않는다. 그러면 UV가 거울처럼 접히는 경계에서 한쪽 tangent가 틀린다(이름 있는 차이).
-- `shapePreservation`이 `PreserveArea`이면 열린 테두리를 넓혀 넓이를 지킨다(2.4절과 같은 규칙).
+- `shapePreservation`이 `PreserveArea`나 `Voxelize`이면 열린 테두리를 넓혀 넓이를 지킨다(2.4절과 같은 규칙).
+- 대체 메시가 원본에서 벗어난 크기(cm)를 `MeshPolyte::fallbackError`에 적는다. 줄이지 않았으면 0이다. 가속 구조는 대체 메시로 만들므로, 광선을 쓰는 기능은 그린 cluster의 오차와 이 값을 더해 두 표면의 차이를 안다(RayScene 7.3.1절).
 
 결과는 LOD 0 자리에 들어간다. LOD 1부터와 화면 크기, 상자는 그대로다. 원본이 필요한 소비자는 원래 LOD 0에서 만든다: 거리장(37.5a절), 카드(37.5e절), 정밀 충돌, Ignis 굽기(PYD9·PYD12). 개발 구성은 쿠킹한 충돌 형상의 형식이 맞지 않으면 렌더 LOD로 다시 만든다. Polyte 메시의 충돌 LOD가 0이면 그렇게 하지 않는다. 줄인 메시로 바뀌기 때문이다. 쿠킹한 정밀 충돌이 없는 Polyte 메시는 Warning을 남기고 대체 메시를 쓴다.
 
@@ -99,4 +100,4 @@ cluster 머리는 uint4 여섯(96 byte)이다: 개수·비트 수·offset, 위�
 | `PolyteUnreducible` | 가장 거친 단계에 cluster가 64개보다 많이 남았다. 만들기는 한다. 떨어진 조각이 많아 멀리서도 비싸다 |
 | `PolyteDisplacement` | 빌드할 때 굽는 변위(9.8절)의 경고다. setting 0은 `trimRelativeError`가 0이라 밀지 않음, 1은 높이 텍스처의 sRGB가 켜져 있음, 2는 삼각형이 한도에 이르러 목표 오차 전에 멈춤, 3은 Polyte를 만들 수 없어 밀지 못함 |
 
-`shapePreservation`이 `Voxelize`이면 아직 `PreserveArea`로 만들고 로그에 남긴다(PY11+).
+`shapePreservation`이 `Voxelize`이면 거친 단계를 voxel로 만든다. 설정과 키, 실패하는 값은 [10.5절](10-Voxel.ko.md)이다.

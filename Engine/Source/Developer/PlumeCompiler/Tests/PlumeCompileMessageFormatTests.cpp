@@ -68,14 +68,14 @@ TEST(PlumeCompiler_CompileMessageFormatText) {
 }
 
 TEST(PlumeCompiler_CompileMessageFormatScriptDeprecated) {
-    // 폐기 호출 문구는 UE GetFormattedDeprecationMessage 넷과 글자까지 같다(09.21.14절 PUD393 —
-    // 이유만 있으면 끝에 빈칸 하나, 이유·추천의 중괄호는 글자 그대로). Warning이다.
+    // 폐기 호출 문구는 UE GetFormattedDeprecationMessage 넷과 같다(09.21.14절 PUD393 — 이유만 있을
+    // 때 UE 끝 빈칸은 뺀다, 이유·추천의 중괄호는 글자 그대로). Warning이다.
     using Code = PlumeCompileMessageCode;
     CHECK(PlumeCompileMessageSeverity(Code::ScriptDeprecated) == PlumeCompileSeverity::Warning);
     CHECK(FormatResolved(Code::ScriptDeprecated, "Old").View() ==
           "Function call \"Old\" is deprecated. No recommendation was provided.");
     CHECK(FormatResolved(Code::ScriptDeprecated, "Old", "Too slow").View() ==
-          "Function call \"Old\" is deprecated. Reason:\nToo slow ");
+          "Function call \"Old\" is deprecated. Reason:\nToo slow");
     CHECK(FormatResolved(Code::ScriptDeprecated, "Old", "", "/Engine/Plume/New").View() ==
           "Function call \"Old\" is deprecated. Please use /Engine/Plume/New instead.");
     CHECK(FormatResolved(Code::ScriptDeprecated, "Old", "Use {New}", "/Engine/Plume/New").View() ==
@@ -96,7 +96,7 @@ TEST(PlumeCompiler_CompileMessageFormatScriptDeprecated) {
           "instead.");
     message.suggestion.Clear();
     CHECK(PlumeCompileMessageSourceText(message) ==
-          "Function call \"{Name}\" is deprecated. Reason:\n{Detail} ");
+          "Function call \"{Name}\" is deprecated. Reason:\n{Detail}");
     message.code = Code::CodeSyntax;
     CHECK(PlumeCompileMessageSourceText(message) == PlumeCompileMessageText(Code::CodeSyntax));
 }

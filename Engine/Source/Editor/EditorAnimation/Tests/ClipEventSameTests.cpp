@@ -2,6 +2,7 @@
 
 #include "../Private/AssetSources.h"
 #include "AnimationEditsTestSupport.h"
+#include "SwitchedAllocator.h"
 
 #include <Animation/ClipSource.h>
 #include <AnimationTestFixtures/AimEventSettings.generated.h>
@@ -20,8 +21,16 @@ struct EventScene : AssetEditsScene {
                 generated::AnimationTestFixtures::RegisterModuleTypes(env.modules).IsOk();
     }
 
+    Optional<ContentHash> Hash(const ClipEvent& event) noexcept {
+        return HashClipEvent(Packages(), event, env.allocator);
+    }
+
+    // 해시도 같은 답이어야 한다.
     bool Same(const ClipEvent& a, const ClipEvent& b) noexcept {
-        return IsSameClipEvent(Packages(), a, b, env.allocator);
+        const bool isSame = IsSameClipEvent(Packages(), a, b, env.allocator);
+        const auto hash = Hash(a);
+        CHECK(hash && (hash == Hash(b)) == isSame);
+        return isSame;
     }
 
     // 기본 이벤트를 fn으로 고친 것이 처음 것과 다른지다.
@@ -49,8 +58,8 @@ struct EventScene : AssetEditsScene {
 TEST(EditorAnimation_ClipEventSame) {
     EventScene scene;
     REQUIRE(scene.ready);
-    // 필드를 더하면 IsSameClipEvent와 아래의 비교에도 더한다. 빠지면 그 필드만 바꾼 편집이
-    // 사라진다.
+    // 필드를 더하면 IsSameClipEvent와 HashClipEvent와 아래의 비교에도 더한다. 빠지면 그 필드만 바꾼
+    // 편집이 사라진다.
     CHECK(GeneratedType<ClipEvent>::Schema().fields.Size() == 15);
     const auto name = scene.env.names.TryIntern("Hit");
     REQUIRE(name);
@@ -94,6 +103,12 @@ TEST(EditorAnimation_ClipEventSameComparesSettings) {
     Array<ClipEvent> copies(scene.env.allocator);
     REQUIRE(CopyClipEvents(Span<const ClipEvent>(&left, 1), copies) && copies.Size() == 1);
     CHECK(scene.Same(left, copies[0]));
+
+    // 설정을 바이트로 만들지 못하면 모른다. 설정이 없으면 할당하지 않는다.
+    SwitchedAllocator allocator(scene.env.allocator);
+    allocator.fails = true;
+    CHECK(!HashClipEvent(scene.Packages(), left, allocator));
+    CHECK(HashClipEvent(scene.Packages(), plain, allocator) == scene.Hash(plain));
 }
 
 TEST(EditorAnimation_AssetSourcesSeeChanges) {

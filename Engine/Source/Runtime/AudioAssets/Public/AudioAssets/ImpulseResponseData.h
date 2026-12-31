@@ -32,6 +32,10 @@ public:
     TryDecode(Allocator& allocator, uint32 channels, uint32 sampleRate, uint32 frames,
               Span<const uint8> bytes) noexcept;
 
+    // 채널 하나의 표본을 samples bulk의 byte(float32 LE)로 바꿔 bytes 뒤에 붙인다. 채널 차례로
+    // 부르면 TryDecode가 푸는 bulk가 된다. 오류: 할당 실패 OutOfMemory(bytes는 그대로다).
+    static Result<void> AppendBytes(Span<const float> channel, Array<uint8>& bytes) noexcept;
+
     explicit ImpulseResponseSamples(Allocator& allocator) noexcept : samples_(allocator) {
     }
 

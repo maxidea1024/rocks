@@ -9,12 +9,12 @@
 
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
-#include <EditorMesh/BoneDrawMode.generated.h>
-#include <EditorMesh/LocalAxesMode.generated.h>
-#include <EditorMesh/SkeletonViewSettings.generated.h>
 #include <Object/RuntimeTypeOps.h>
 #include <SettingsEditor/SettingsEditorModuleApi.h>
 #include <SettingsEditor/SettingsSectionEditing.h>
+#include <SkeletonView/BoneDrawMode.generated.h>
+#include <SkeletonView/LocalAxesMode.generated.h>
+#include <SkeletonView/SkeletonViewSettings.generated.h>
 
 namespace rocks::editor {
 
@@ -26,25 +26,21 @@ namespace {
 struct FlagField {
     StringView name;
     StringView title;
-    bool SkeletonViewSettings::* member;
 };
 
 FlagField FlagFieldOf(SkeletonViewFlag flag) noexcept {
     switch (flag) {
     case SkeletonViewFlag::FlattenWhenFiltering:
-        return {"flattenWhenFiltering", "Edit Flatten Skeleton Hierarchy When Filtering",
-                &SkeletonViewSettings::flattenWhenFiltering};
+        return {"flattenWhenFiltering", "Edit Flatten Skeleton Hierarchy When Filtering"};
     case SkeletonViewFlag::HideParentsWhenFiltering:
-        return {"hideParentsWhenFiltering", "Edit Hide Parents When Filtering",
-                &SkeletonViewSettings::hideParentsWhenFiltering};
+        return {"hideParentsWhenFiltering", "Edit Hide Parents When Filtering"};
     case SkeletonViewFlag::MultiColorBones:
-        return {"multiColorBones", "Edit Multi-Color Bones",
-                &SkeletonViewSettings::multiColorBones};
+        return {"multiColorBones", "Edit Multi-Color Bones"};
     case SkeletonViewFlag::ShowBoneIndex:
         break;
     }
 
-    return {"showBoneIndex", "Edit Show Bone Index", &SkeletonViewSettings::showBoneIndex};
+    return {"showBoneIndex", "Edit Show Bone Index"};
 }
 
 template <class Enum>
@@ -76,7 +72,7 @@ SkeletonViewSettings SkeletonViewOptions::Value() const noexcept {
 }
 
 bool SkeletonViewOptions::IsSet(SkeletonViewFlag flag) const noexcept {
-    return Value().*FlagFieldOf(flag).member;
+    return IsSkeletonViewFlagSet(Value(), flag);
 }
 
 bool SkeletonViewOptions::CanEdit() const noexcept {

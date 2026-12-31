@@ -304,6 +304,27 @@ TEST(InputEditorRegistration_CreatesContextFromActions) {
     browsing.RemoveProvider(browser);
 }
 
+// 이름을 짓는 사이에 등록을 놓으면 그 뒤에 지은 이름으로 아무것도 만들지 않는다.
+TEST(InputEditorRegistration_ReleaseEndsTheNaming) {
+    AssetEnv env;
+    EditorShellScene shell(env);
+    REQUIRE(shell.ready);
+    REQUIRE(shell.registration.Register(shell.Shell(), {}));
+    const auto jump = shell.kinds.Create(
+        {.path = "/Game/Input/Jump", .type = ObjectTypeIdOf<input::InputAction>()});
+    REQUIRE(jump);
+    ShellAssetBrowsing browsing(env.allocator);
+    NamingBrowser browser(env.allocator);
+    REQUIRE(browsing.AddProvider(browser, nullptr, {}));
+    const AssetId actions[] = {jump.Value()};
+    shell.registration.CreateContextFrom(actions, &browsing);
+    REQUIRE(browser.create.IsBound());
+    shell.registration.Release();
+    const auto late = browser.create.Execute({.path = "/Game/Input/Late", .type = browser.type});
+    CHECK(late.Error() == ErrorCode::Cancelled && shell.At("/Game/Input/Late").IsNull());
+    browsing.RemoveProvider(browser);
+}
+
 } // namespace input_editor_registration_tests_file
 
 #endif // ROCKS_WITH_EDITOR_DATA

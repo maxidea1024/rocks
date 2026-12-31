@@ -985,7 +985,7 @@ SkeletalMeshPoseView SkeletalMeshComponent::PoseView() const noexcept {
     view.component = ComponentSpaceTransforms();
     const ObjectHandle leader = LeaderPoseComponent();
     if (leader.IsNull()) {
-        view.curves = &ShownChannels().curves;
+        view.curves = &ShownCurves();
         view.attributes = &ShownChannels().attributes;
         if (clipLocalShown_) {
             view.evaluated = clipRequired_.Component();
@@ -996,7 +996,7 @@ SkeletalMeshPoseView SkeletalMeshComponent::PoseView() const noexcept {
 
     (void)GetWorld().With<SkeletalMeshComponent>(
         leader, [&](const SkeletalMeshComponent& component) noexcept {
-            view.curves = &component.ShownChannels().curves;
+            view.curves = &component.ShownCurves();
             if (component.clipLocalShown_) {
                 view.evaluated = FollowedBones(component.clipRequired_.Component());
             }

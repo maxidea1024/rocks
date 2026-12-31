@@ -10,23 +10,31 @@ using detail::PlannedTexture;
 // 요구가 최대 해상도의 (크기 계수 × 이 값)배 이상이면 "저해상도로 보임"이다(UE와 같다).
 constexpr double LowResolutionRatio = 2.0;
 
-// mip 수의 허용 범위와, 최대를 낮춘 이유를 result에 적는다.
-void PlanMipRange(const PlannedTexture& texture, TextureResidency& result) noexcept {
+// mip 수의 허용 범위와, 최대를 낮춘 이유를 result에 적는다. PlannedTexture::reachableMips를
+// 돌려준다.
+uint32 PlanMipRange(const PlannedTexture& texture, TextureResidency& result) noexcept {
     const StreamingTextureDesc& desc = texture.desc;
     const uint32 count = desc.mipCount;
     const uint32 tail = desc.residentTailMips;
-    uint32 maximum = count;
+    const auto lower = [tail](uint32 mips, uint32 amount) noexcept {
+        return amount < mips - tail ? mips - amount : tail;
+    };
 
+    // 먼저 뺀 것은 그룹의 상한에 이미 들어 있으므로 두 번 깎이지 않는다. 전역 값은 그 뒤에 뺀다.
     const uint32 cinematic = desc.forceResident && desc.useCinematicMips ? 0 : desc.cinematicMips;
-    const uint64 bias = static_cast<uint64>(desc.mipBias) + cinematic;
-    if (bias > 0) {
-        maximum = bias < count - tail ? count - static_cast<uint32>(bias) : tail;
-        if (maximum < count) {
-            result.limits = result.limits | MipLimitReason::Bias;
-        }
+    uint32 maximum = lower(lower(count, cinematic), desc.mipBias);
+    if (desc.groupMaxMips != 0) {
+        maximum = math::Clamp(desc.groupMaxMips, tail, maximum);
+    }
+
+    maximum = lower(maximum, desc.globalMipBias);
+    if (maximum < count) {
+        result.limits = result.limits | MipLimitReason::Bias;
     }
 
     const uint32 required = count - desc.optionalMips;
+    const uint32 reachable =
+        desc.optionalMipsAvailable ? maximum : math::Min(maximum, math::Max(required, tail));
     const bool optionalUsable = desc.optionalMipsAvailable && texture.residentMips >= required;
     if (!optionalUsable && maximum > required) {
         maximum = required;
@@ -38,12 +46,19 @@ void PlanMipRange(const PlannedTexture& texture, TextureResidency& result) noexc
         result.limits = result.limits | MipLimitReason::Failure;
     }
 
+    if (texture.memoryLimit.maxMips != 0 && maximum > texture.memoryLimit.maxMips) {
+        maximum = math::Max(texture.memoryLimit.maxMips, tail);
+        result.limits = result.limits | MipLimitReason::Memory;
+    }
+
     result.maxMips = maximum;
     result.minMips = tail;
     if (desc.streamedMips > 0) {
         const uint32 streamed = math::Min(static_cast<uint32>(desc.streamedMips), count);
         result.minMips = math::Clamp(count - streamed, tail, maximum);
     }
+
+    return reachable;
 }
 
 } // namespace
@@ -53,7 +68,8 @@ void ResidencyPlanner::PlanTexture(PlannedTexture& texture) const noexcept {
     TextureResidency result;
     result.residentMips = texture.residentMips;
     result.requestedMips = texture.requestedMips;
-    PlanMipRange(texture, result);
+    texture.reachableMips = PlanMipRange(texture, result);
+    texture.pinnedMips = 0;
 
     double hiddenSize = texture.hiddenSize;
     double visibleSize = texture.visibleSize;
@@ -66,6 +82,10 @@ void ResidencyPlanner::PlanTexture(PlannedTexture& texture) const noexcept {
         hiddenSize *= desc.assetScale;
         visibleSize *= desc.assetScale;
     }
+
+    // 정해진 크기로 그리는 곳은 그 크기가 그대로 필요하다. 늘 보이는 것으로 친다.
+    hiddenSize = math::Max(hiddenSize, texture.fixedSize);
+    visibleSize = math::Max(visibleSize, texture.fixedSize);
 
     // 크기를 정하지 않는 기록만 있으면 보이는지만으로 정한다.
     const bool unsizedOnly = texture.useCount != 0 && !texture.hasSizedUse;

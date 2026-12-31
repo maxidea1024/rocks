@@ -123,6 +123,12 @@ Result<void> PrefabTags(const AssetTypeHookContext& context, AssetTagSink& sink)
     }
 
 #if ROCKS_WITH_EDITOR_DATA
+    for (const PrefabRecordTag& stored : prefab.recordTags) {
+        if (auto added = sink.Add(stored.key.View(), stored.value.View()); !added) {
+            return added;
+        }
+    }
+
     if (!prefab.meshBatchSource.IsNull()) {
         char storage[GuidTextBytes];
         FixedStringBuilder text{Span<char>(storage)};

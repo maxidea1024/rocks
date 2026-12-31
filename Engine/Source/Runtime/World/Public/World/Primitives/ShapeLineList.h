@@ -36,7 +36,7 @@ struct ShapeAxes {
 };
 
 // 상자, 구, 캡슐, 원뿔의 모양을 world 공간의 선으로 만들어 모은다. 모양 컴포넌트와, 에디터에서 고른
-// 컴포넌트의 범위(SceneComponent::AppendEditorSelectionLines)를 그릴 때 쓴다. 변 수와 선의 배치는
+// 컴포넌트의 범위(Component::AppendEditorSelectionLines)를 그릴 때 쓴다. 변 수와 선의 배치는
 // UE PrimitiveDrawingUtils.cpp(DrawOrientedWireBox, DrawWireSphereAutoSides, DrawWireCapsule,
 // DrawWireSphereCappedCone)와 같다. 길이는 cm다.
 //

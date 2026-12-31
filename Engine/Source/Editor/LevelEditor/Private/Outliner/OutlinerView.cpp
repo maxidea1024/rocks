@@ -82,7 +82,7 @@ OutlinerView::OutlinerView(Allocator& allocator, EditorLevelSession& session,
       assets_(assets), shaper_(Move(shaper)), model_(allocator), emptyButtons_(allocator),
       levelScriptEvents_(allocator), classIcons_(allocator), deletion_(allocator),
       syncedActors_(allocator), ownSelection_(allocator), collapsed_(allocator),
-      expandedBeforeFilter_(allocator) {
+      expandedBeforeFilter_(allocator), pendingDuplicates_(allocator) {
 }
 
 OutlinerView::~OutlinerView() noexcept {
@@ -380,13 +380,14 @@ void OutlinerView::OnWorldReleasing(EditorWorldSource&) noexcept {
 
 void OutlinerView::OnWorldChanged(EditorWorldSource&) noexcept {
     pendingFolder_.Reset();
+    pendingDuplicates_.Clear();
     pendingRename_.Reset();
     pendingExpand_.Reset();
     pendingReveal_.Reset();
     // 트리에만 있던 고름은 앞 레벨의 것이다.
     syncedActors_.Clear();
     ownSelection_.Clear();
-    model_.KeepFolder(Guid{});
+    WarnOutlinerFailure(model_.KeepFolders({}), "forget the new folders");
     WatchHoverExpand(OutlinerNoItem);
     // 편집 World와 게임 World를 오가면 접힘과 스크롤을 지킨다. 게임이 맵을 옮겨도 편집 World의
     // 접힘은 남는다. 다른 레벨을 열면 새로 시작한다.
@@ -541,6 +542,8 @@ void OutlinerView::RunFrameWork() noexcept {
 
     RunPendingFolder();
 
+    RunPendingDuplicates();
+
     if (pendingRename_) {
         // 행은 다시 채운 뒤의 배치에서 생긴다 — 그때까지 프레임마다 본다.
         OutlinerRow* row = tree_ && !tree_->IsRefreshPending() ? RowFor(*pendingRename_) : nullptr;
@@ -556,7 +559,8 @@ void OutlinerView::RunFrameWork() noexcept {
 
     // 타이머 콜백 안에서 토큰을 놓아도 된다(다음 프레임부터 멈춘다).
     if (!rebuildPending_ && !pendingReveal_ && !pendingExpand_ && !pendingRename_ &&
-        !pendingFolder_ && !revealSelectionPending_ && !gameRebuildPending_) {
+        !pendingFolder_ && pendingDuplicates_.IsEmpty() && !revealSelectionPending_ &&
+        !gameRebuildPending_) {
         frameTimer_.Reset();
     }
 }
@@ -587,6 +591,7 @@ void OutlinerView::FlushRebuild() noexcept {
     RunPendingExpand();
     RunSelectionReveal();
     RunPendingFolder();
+    RunPendingDuplicates();
 }
 
 void OutlinerView::Rebuild() noexcept {

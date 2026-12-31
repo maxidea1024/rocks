@@ -7,8 +7,6 @@
 #include "../Private/Clothing/Paint/ClothValueTool.h"
 #include "../Private/Skeleton/MeshSkeletonTools.h"
 #include "../Private/Skeleton/SkeletalMeshViewTool.h"
-#include "../Private/Skeleton/SkeletonDraw.h"
-#include "../Private/Skeleton/SkeletonPoseSource.h"
 #include "MeshClothPaintWindowTestSupport.h"
 #include "MeshPreviewSectionTestSupport.h"
 #include "MeshSkeletonTestSupport.h"
@@ -23,6 +21,9 @@
 #include <Localization/TextContext.h>
 #include <RenderData/RenderSimpleElements.h>
 #include <RenderData/ViewDesc.h>
+#include <SkeletonView/SkeletonDraw.h>
+#include <SkeletonView/SkeletonPoseSource.h>
+#include <SkeletonView/SkeletonViewLayer.h>
 
 // 스킨 메시 viewport 도구 시험의 공용 재료다(Docs/Design/MeshEditor 17.5절): 시험이 정하는 자세와,
 // 그 자세를 읽는 도구를 건 스킨 메시 창.
@@ -32,13 +33,13 @@ using namespace mesh_preview_section_test;
 using editor::BoneDrawMode;
 using editor::LocalAxesMode;
 using editor::SceneViewElements;
-using editor::SkeletalMeshLayer;
 using editor::SkeletalMeshViewTool;
 using editor::SkeletonItemKind;
 using editor::SkeletonItemRef;
 using editor::SkeletonJointElement;
 using editor::SkeletonPose;
 using editor::SkeletonPoseKey;
+using editor::SkeletonViewLayer;
 using mesh_cloth_paint_window_test::PaintRig;
 using mesh_cloth_paint_window_test::PaintWindowSettings;
 using mesh_skeleton_test::SkeletonScene;

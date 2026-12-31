@@ -231,6 +231,7 @@ register는 형이 없는 32 bit slot이다(UE와 같다). float를 int 연산�
 ## 7.13 수치 핵
 
 - **결정성.** 스칼라·SSE2·AVX2·NEON 경로는 같은 순서의 같은 기본 연산(IEEE `+ − × ÷ √`, 비교, bit·정수 연산)만 쓰고, 초월 함수·noise·해시는 lane 공통 template 하나로 구현한다. 빌드 전체가 `-ffp-contract=off`라 융합이 없다. 그래서 결과 bit가 폭과 아키텍처에 무관하다(PUO2 닫음 — x64·Arm64 bitwise). CRT·SVML 수학 함수는 부르지 않는다.
+- **NaN bit.** IEEE는 NaN 결과의 bit를 정하지 않아 x64와 Arm64 명령이 다르다(기본 NaN: x64 `0xFFC00000`, Arm64 `0x7FC00000`. 전파: x64는 첫 피연산자, Arm64는 signaling NaN 먼저). x64 규칙을 기준으로 한다. Arm64 스칼라 lane은 연산마다 맞추고(`MatchX64NaN`), NEON은 결과에 NaN이 있는 묶음만 스칼라 식으로 다시 구한다(`KeepX64NaN` — NaN이 없으면 검사 하나만 는다).
 - **전제.** 부동소수점 환경이 기본(nearest, 비정규 수 보존)이다. 환경은 스레드마다라 개발 빌드는 chunk 묶음을 도는 스레드(호출 스레드·worker)마다 묶음 진입에서 검사하고 어긋나면 오류 로그를 한 번 낸다(조용한 차이 금지).
 - **반올림 함수.** 모든 폭이 같은 공통 식을 쓴다: `trunc`는 |a| < 2²³이면 정수 변환 왕복에 부호 bit를 붙이고(−0 보존) 그 밖(큰 수·±∞·NaN)은 그대로, `floor`·`ceil`은 `trunc`에서 ±1 보정, `round`는 |a| + 2²³ − 2²³(기본 반올림이 짝수로 맞춘다)에 부호를 붙인다. `vroundps`·`vrnd*`는 쓰지 않는다 — 폭마다 다른 명령을 쓰면 같은 bit를 시험으로만 보장하게 되므로, 기본 연산만으로 짜서 식이 같음을 구조로 보장한다.
 - **초월 함수.** Cephes float 식(sinf·cosf·tanf·expf·exp2f·logf·log2f·atanf). 삼각 함수 범위 축소는 π/4를 다섯 조각으로 나눈 Cody-Waite다: 앞 넷은 유효 bit 10개라 축소 배수 j < 2¹⁴(|a| < 12867)이면 j × 조각이 정확하고, 다섯째는 나머지를 float로 반올림한 값이다(Cephes의 세 조각은 j × 둘째 조각이 반올림되어 |a| 수천에서 수십 ulp가 났다). 역삼각 함수는 기준 각(π/4·π/2·π)의 float 반올림 차를 마지막 덧셈 앞에 더한다. 정확도 상한(시험 기준, DeterministicMath double 값을 float로 반올림한 값과의 ulp 거리)과 PU1 측정 최대값(무작위 20만 행, x64)은 아래와 같다(23.3절 미확인 항목 닫음).

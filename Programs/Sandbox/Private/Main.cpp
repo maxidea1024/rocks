@@ -78,7 +78,11 @@
 //                                  UI 시계가 프레임 수로만 정해진다). --fixed-frame-rate N은 초당
 //                                  N장으로 돈다
 //                                  --resize-at-frame N은 시험용으로 N번째 프레임에 창 client
-//                                  크기를 1000×600으로 바꾼다
+//                                  크기를 1000×600으로 바꾼다. --resize-after-scene-ready N은
+//                                  장면이 준비된 프레임 R의 N 프레임 뒤에 바꾼다
+//                                  --set-after-scene-ready N:<이름>=<값>은 시험용으로 R의 N 프레임
+//                                  뒤에 설정을 바꾼다(여덟 번까지). 둘 다 N은 2 이상이고
+//                                  --capture-after-scene-ready가 있어야 한다
 //                                  --capture-audio <wav> --capture-audio-seconds N은 엔진의 최종
 //                                  소리를 N초 녹음해 쓰고 끝낸다(--window 필요, 실제 시간).
 //                                  --fixed-frame-delta를 함께 주면 장치 없이 프레임마다 한 프레임
@@ -87,6 +91,8 @@
 //                                  --frames까지 화면을 RGBA8로 이어 쓴다(--fixed-frame-delta 필요 —
 //                                  초당 60장). --capture-after-scene-ready K와 함께 주면 첫
 //                                  프레임부터 찍고 그 캡처가 끝날 때 멈춘다
+//                                  --capture-generated <path>는 --capture와 함께 써서 같은 때의
+//                                  생성 프레임도 PNG로 쓴다(render.frame_generation=1)
 //                                  --fullscreen은 테두리 없이 화면 전체를 쓴다
 //                                  --camera-path <rotate|fast|cut|cut-reference>는 시험용으로 장면
 //                                  카메라를 제출 프레임 번호로 움직인다(Docs/Design/Renderer 29.9절
@@ -183,7 +189,11 @@
 //                                  (unloaded) 내렸다가 다시 올리고(reloaded) 그때부터 K를 센다
 //                                  (Docs/Design/Ignis 14.17.9절). --texture-streaming-lower N은
 //                                  그 프레임 R 뒤에 텍스처의 mip을 N개 내렸다가 다시 올리고
-//                                  그때부터 K를 센다. --texture-streaming-report는 찍은 프레임의
+//                                  그때부터 K를 센다. --texture-streaming-sweep은 R부터 카메라를
+//                                  왕복시키며 메모리를 재고, --texture-streaming-pin은 텍스처에
+//                                  pin을 걸었다가 풀을 줄여 철회시킨 뒤 되돌린다(셋은 많아야 하나,
+//                                  Docs/Design/TextureStreaming 5.10.7절).
+//                                  --texture-streaming-report는 찍은 프레임의
 //                                  텍스처마다 mip 수를 파일로 쓴다(Docs/Design/TextureStreaming
 //                                  5.9.2절).
 //                                  --volume-lightmap-samples는
@@ -250,7 +260,7 @@ int Usage() noexcept {
             "--renderer-self-test | --splash-self-test | --showcase-self-test | --hud-self-test | "
             "[--self-test-device=<d3d12|d3d12-warp|d3d11|d3d11-warp|opengl-es|"
             "opengl-es-on-gl-core|vulkan|vulkan-software|metal>] "
-            "[--self-test-scenes=<SCENE,...>] | "
+            "[--self-test-scenes=<SCENE|CHECKS|POLYTE,...>] | "
             "--audio-tone [--seconds N] | --microphone [--seconds N] | "
             "--engine [--window] [--frames N] "
             "[--graphics=auto|d3d12|d3d12-warp|d3d11|vulkan|opengl] [--graphics-validation] "
@@ -265,10 +275,14 @@ int Usage() noexcept {
             "[--preview-placement x y z pitch yaw roll scale] "
             "[--capture <png> [--capture-frame N | --capture-after-supply K | "
             "--capture-after-hud-ready K | --capture-after-scene-ready K "
-            "[--streaming-cells unloaded|reloaded] [--texture-streaming-lower <1-16>] "
+            "[--streaming-cells unloaded|reloaded] [--texture-streaming-lower <1-16> | "
+            "--texture-streaming-sweep | --texture-streaming-pin <asset id>] "
             "[--texture-streaming-report <path>] | --capture-after-terrain-ready K]] "
             "[--volume-lightmap-samples] "
             "[--capture-audio <wav> --capture-audio-seconds N] "
+            "[--capture-generated <path>] "
+            "[--resize-after-scene-ready N] "
+            "[--set-after-scene-ready N:<target>=<value>]... "
             "[--capture-video <path> [--capture-frame N]] [--fullscreen] [--window-size <W>x<H>] "
             "[--export-sparks-dictionary <path>] "
             "[--camera-path rotate|fast|cut|cut-reference] "
@@ -385,6 +399,17 @@ bool ParseLevel(StringView text, StringView& path, StringView& options) noexcept
 // --fixed-frame-rate의 상한이다.
 constexpr rocks::uint64 MaxFixedFrameRate = 1000;
 
+// 36자 소문자 AssetId다. null은 받지 않는다.
+bool ParseAssetId(StringView text, rocks::AssetId& asset) noexcept {
+    auto parsed = rocks::AssetId::TryParse(text);
+    if (!parsed || parsed.Value().IsNull()) {
+        return false;
+    }
+
+    asset = parsed.Value();
+    return true;
+}
+
 // 1 이상 10진 정수만 받는다.
 bool ParseFrames(StringView text, rocks::uint64& frames) noexcept {
     rocks::uint64 value = 0;
@@ -467,6 +492,25 @@ bool ParsePadInjection(StringView text, sandbox::EnginePadInjection& out) noexce
     return false;
 }
 
+// `N:<이름>=<값>`을 읽는다(N은 ParseFrames 규칙이고 2 이상이다. 준비를 한 프레임 뒤에 안다).
+bool ParseSettingStep(StringView text, sandbox::EngineSettingStep& out) noexcept {
+    const rocks::usize colon = text.Find(":", rocks::StringComparison::CaseSensitive);
+    if (colon == StringView::NotFound || !ParseFrames(text.SliceBytes(0, colon), out.frame) ||
+        out.frame < 2) {
+        return false;
+    }
+
+    const StringView assignment = text.SliceBytes(colon + 1, text.ByteCount() - colon - 1);
+    const rocks::usize equals = assignment.Find("=", rocks::StringComparison::CaseSensitive);
+    if (equals == StringView::NotFound || equals == 0) {
+        return false;
+    }
+
+    out.name = assignment.SliceBytes(0, equals);
+    out.value = assignment.SliceBytes(equals + 1, assignment.ByteCount() - equals - 1);
+    return true;
+}
+
 // 자체 검사(Launch 도구 로그가 설치된 상태)다. 도구 로그를 시작하지 못했어도 검사는 돈다(Warning
 // 이상은 비상 경로로 stderr에 간다).
 int RunSelfTest(rocks::Allocator& allocator, rocks::ModuleLoader& modules,
@@ -515,6 +559,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     constexpr rocks::usize MaxSettingArguments = 64;
     StringView settingArguments[MaxSettingArguments];
     rocks::usize settingCount = 0;
+    rocks::uint64 textureStreamingLower = 0;
     bool gpuValidation = false;
     bool engineShaders = false;
     bool cookedShaders = false;
@@ -788,6 +833,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             }
         } else if (Is(argument, "--capture") && hasValue) {
             options.capturePath = arguments[++index].Data();
+        } else if (Is(argument, "--capture-generated") && hasValue) {
+            options.captureGeneratedPath = arguments[++index].Data();
         } else if (Is(argument, "--capture-audio") && hasValue) {
             options.captureAudioPath = arguments[++index].Data();
         } else if (Is(argument, "--capture-video") && hasValue) {
@@ -818,10 +865,16 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
                    ParseStreamingCells(arguments[index + 1], options.streamingCells)) {
             ++index;
         } else if (Is(argument, "--texture-streaming-report") && hasValue) {
-            options.textureStreamingReport = arguments[++index].Data();
+            options.textureStreaming.reportPath = arguments[++index].Data();
         } else if (Is(argument, "--texture-streaming-lower") && hasValue &&
-                   ParseFrames(arguments[index + 1], options.textureStreamingLower) &&
-                   options.textureStreamingLower <= MaxTextureStreamingLower) {
+                   ParseFrames(arguments[index + 1], textureStreamingLower) &&
+                   textureStreamingLower <= MaxTextureStreamingLower) {
+            options.textureStreaming.lowerMips = static_cast<rocks::uint32>(textureStreamingLower);
+            ++index;
+        } else if (Is(argument, "--texture-streaming-sweep")) {
+            options.textureStreaming.sweeps = true;
+        } else if (Is(argument, "--texture-streaming-pin") && hasValue &&
+                   ParseAssetId(arguments[index + 1], options.textureStreaming.pin)) {
             ++index;
         } else if (Is(argument, "--volume-lightmap-samples")) {
             options.volumeLightmapSamples = true;
@@ -857,6 +910,16 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             ++index;
         } else if (Is(argument, "--resize-at-frame") && hasValue &&
                    ParseFrames(arguments[index + 1], options.resizeAtFrame)) {
+            ++index;
+        } else if (Is(argument, "--resize-after-scene-ready") && hasValue &&
+                   ParseFrames(arguments[index + 1], options.resizeAfterSceneReady) &&
+                   options.resizeAfterSceneReady >= 2) {
+            ++index;
+        } else if (Is(argument, "--set-after-scene-ready") && hasValue &&
+                   options.settingStepCount < sandbox::MaxEngineSettingSteps &&
+                   ParseSettingStep(arguments[index + 1],
+                                    options.settingSteps[options.settingStepCount])) {
+            ++options.settingStepCount;
             ++index;
         } else if ((argument.StartsWith("--set=", rocks::StringComparison::CaseSensitive) ||
                     argument.StartsWith("--trace=", rocks::StringComparison::CaseSensitive) ||
@@ -954,6 +1017,11 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     // 소리 녹음은 창 모드에서만 쓰고 경로와 길이를 함께 준다. 길이의 상한은 엔진이 판정한다.
     if ((options.captureAudioPath != nullptr) != (options.captureAudioSeconds != 0) ||
         (options.captureAudioPath != nullptr && (!engine || !options.window))) {
+        return Usage();
+    }
+
+    // 생성 프레임은 그린 프레임과 함께만 담는다.
+    if (options.captureGeneratedPath != nullptr && options.capturePath == nullptr) {
         return Usage();
     }
 
@@ -1061,17 +1129,29 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         return Usage();
     }
 
+    // 장면이 준비된 프레임은 장면 준비 캡처만 센다.
+    if ((options.resizeAfterSceneReady != 0 || options.settingStepCount != 0) &&
+        options.captureAfterSceneReady == 0) {
+        return Usage();
+    }
+
     // 셀을 내리고 올리는 화면은 장면 준비 캡처가 찍는다(Docs/Design/Ignis 14.17.9절).
     if (options.streamingCells != sandbox::StreamingCellsView::None &&
         options.captureAfterSceneReady == 0) {
         return Usage();
     }
 
-    // 텍스처 스트리밍의 보고와 내렸다 올리기도 장면 준비 캡처에만 있다(Docs/Design/TextureStreaming
-    // 5.9.2절). 셀을 움직이는 화면과는 같이 쓰지 않는다.
-    if ((options.textureStreamingReport != nullptr || options.textureStreamingLower != 0) &&
+    // 텍스처 스트리밍의 보고와, 스트리밍을 움직이는 일도 장면 준비 캡처에만 있다
+    // (Docs/Design/TextureStreaming 5.9.2·5.10.7절). 셀을 움직이는 화면과는 같이 쓰지 않는다.
+    // 움직이는 일은 한 실행에 하나이고, 왕복은 카메라를 스스로 움직인다.
+    const sandbox::TextureStreamingCaptureOptions& streaming = options.textureStreaming;
+    const rocks::uint32 streamingRuns = (streaming.lowerMips != 0 ? 1u : 0u) +
+                                        (streaming.sweeps ? 1u : 0u) +
+                                        (streaming.pin.IsNull() ? 0u : 1u);
+    if ((streaming.reportPath != nullptr || streamingRuns != 0) &&
         (options.captureAfterSceneReady == 0 ||
-         options.streamingCells != sandbox::StreamingCellsView::None)) {
+         options.streamingCells != sandbox::StreamingCellsView::None || streamingRuns > 1 ||
+         (streaming.sweeps && options.cameraPath != sandbox::screen::ScreenCameraPath::None))) {
         return Usage();
     }
 

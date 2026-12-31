@@ -332,16 +332,35 @@ Text InspectorAssetMenu::Label() const noexcept {
         return Text(AssetMenuMissingText);
     }
 
-    if (current.asset.IsNull()) {
+    const AssetId shown = current.asset.IsNull() ? value_->Fallback() : current.asset;
+    if (shown.IsNull()) {
         return Text(AssetMenuNoneText);
     }
 
     String name(allocator_);
-    if (auto named = value_->DisplayName(current.asset, name); !named) {
+    if (auto named = value_->DisplayName(shown, name); !named) {
         return Text(AssetMenuMissingText);
     }
 
     return Text::FromValue(name.View());
+}
+
+Text InspectorAssetMenu::ToolTip() const noexcept {
+    const Current current = Read();
+    const AssetId shown = current.asset.IsNull() ? value_->Fallback() : current.asset;
+    const InspectorAssetContext context = value_->Context();
+    if (!current.same || current.missing || shown.IsNull() || !AssetLookupOpen(context)) {
+        return Label();
+    }
+
+    String path(allocator_);
+    return AppendAssetPath(context, shown, path) ? Text::FromValue(path.View()) : Label();
+}
+
+bool InspectorAssetMenu::ShowsFallback() const noexcept {
+    const Current current = Read();
+    return current.same && !current.missing && current.asset.IsNull() &&
+           !value_->Fallback().IsNull();
 }
 
 bool InspectorAssetMenu::HasValue() const noexcept {

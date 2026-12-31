@@ -347,9 +347,6 @@
     "Shell.AssetSource.StartFailed": {
       "source": "The editor asset source could not start. Tryout runs without assets."
     },
-    "Shell.Autosave.Cancel": {
-      "source": "Cancel"
-    },
     "Shell.Autosave.CancelTip": {
       "source": "Postpone Autosave"
     },
@@ -834,9 +831,6 @@
       "source": "Category",
       "note": "Heading of the message log list."
     },
-    "Shell.MessageLog.Copy": {
-      "source": "Copy"
-    },
     "Shell.MessageLog.Empty": {
       "source": "No message logs are registered."
     },
@@ -880,6 +874,14 @@
     },
     "Shell.MissingReferences.CancelToolTip": {
       "source": "Do not save these assets, so the references stay in their files"
+    },
+    "Shell.MissingReferences.Element": {
+      "source": "{Field}{Index}",
+      "note": "Element of a list property. Index already has its brackets, like [2]."
+    },
+    "Shell.MissingReferences.Member": {
+      "source": "{Path}.{Field}",
+      "note": "Path to a property. Path is the containing property, Field is its member."
     },
     "Shell.MissingReferences.Message": {
       "source": "These assets refer to other assets that could not be found. Saving now removes those references."

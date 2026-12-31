@@ -4,6 +4,7 @@
 #include <RenderGraph/Parameters/GraphBufferSrvParameter.h>
 #include <RenderGraph/Parameters/GraphBufferUavParameter.h>
 #include <RenderGraph/Parameters/GraphTextureParameter.h>
+#include <RenderGraph/Parameters/GraphTextureSrvParameter.h>
 #include <RenderGraph/Parameters/GraphTextureUavParameter.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 #include <ShaderCore/ShaderResourceTypes.h>
@@ -160,6 +161,8 @@ struct alignas(16) RayShadowTraceParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
     GraphTextureParameter<shader::ShaderTexture2DArray<>> gbufferD;
     GraphTextureParameter<shader::ShaderTexture2D<>> subsurfaceProfileAtlas;
+    // RayShadowSurfaceErrorCompute의 결과다. 배율이 0이면 아무 텍스처이고 읽지 않는다.
+    GraphTextureParameter<shader::ShaderTexture2D<float>> rayShadowSurfaceError;
     GraphTextureUavParameter<
         shader::ShaderRWTexture2DArray<shader::ShaderFloat2, shader::ShaderImageRg16f>>
         rayShadowMaskOutput;
@@ -169,12 +172,29 @@ struct alignas(16) RayShadowTraceParameters {
 
 // 그 dispatch별 상수다(48 byte — 광원마다 하나): rayShadowControl = (광원 번호, 픽셀마다의 광선 수,
 // 마스크의 층, RayShadow* flag), rayShadowBias = (법선 치우침, 뒷면을 지나치는 거리, 거꾸로 쏘는
-// 길이, sourceRadius의 배율), rayShadowFade = (투과로 바뀌는 구간의 처음, 끝, 0, 0)이다.
+// 길이, sourceRadius의 배율), rayShadowFade = (투과로 바뀌는 구간의 처음, 끝, 표면의 어긋남에
+// 곱하는 배율, 그렇게 늘린 거리의 상한)이다.
 ROCKS_SHADER_PARAMETERS(Name = "RayShadowTraceRoot", RootConstants)
 struct alignas(16) RayShadowTraceConstants {
     shader::ShaderUint4 rayShadowControl;
     shader::ShaderFloat4 rayShadowBias;
     shader::ShaderFloat4 rayShadowFade;
+};
+
+// Polyte로 그린 표면과 광선이 닿는 대체 메시가 어긋난 크기를 구하는 CS의 자원이다(엔진 타입
+// RayShadowSurfaceErrorCompute — 7.3.1절, View 공유 상수도 읽는다). Polyte 자원의 이름은
+// PolyteShaderParameters.h와 같다.
+ROCKS_SHADER_PARAMETERS(Name = "RayShadowSurfaceError")
+struct alignas(16) RayShadowSurfaceErrorParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteScene;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteInstanceCustomData;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> polyteMeshes;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteVisibleRead;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderUint2>> polyteVisibilityRead;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR16f>>
+        rayShadowSurfaceErrorOutput;
 };
 
 // 그림자의 잡음을 없애는 CS들이다(7.5절). 표면 텍스처를 만드는 CS의 자원이다(엔진 타입

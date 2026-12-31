@@ -60,7 +60,7 @@ namespace embree
   public:
 
      /*! calculates the bounds of instance */
-    __forceinline BBox3fa bounds(size_t i) const {
+    __forceinline BBox3fa bounds(size_t i [[maybe_unused]]) const {
       assert(i == 0);
       if (unlikely(gsubtype == GTY_SUBTYPE_INSTANCE_QUATERNION))
         return xfmBounds(quaternionDecompositionToAffineSpace(local2world[0]),object->bounds.bounds());
@@ -73,7 +73,7 @@ namespace embree
     }
 
      /*! calculates the bounds of instance */
-    __forceinline BBox3fa bounds(size_t i, size_t itime) const {
+    __forceinline BBox3fa bounds(size_t i [[maybe_unused]], size_t itime) const {
       assert(i == 0);
       if (unlikely(gsubtype == GTY_SUBTYPE_INSTANCE_QUATERNION))
         return xfmBounds(quaternionDecompositionToAffineSpace(local2world[itime]),getObjectBounds(itime));
@@ -81,7 +81,7 @@ namespace embree
     }
 
     /*! calculates the linear bounds of the i'th primitive for the specified time range */
-    __forceinline LBBox3fa linearBounds(size_t i, const BBox1f& dt) const {
+    __forceinline LBBox3fa linearBounds(size_t i [[maybe_unused]], const BBox1f& dt) const {
       assert(i == 0);
       LBBox3fa lbbox = nonlinearBounds(dt, time_range, fnumTimeSegments);
       return lbbox;
@@ -235,7 +235,7 @@ namespace embree
         return linearBounds(primID,time_range);
       }
 
-      PrimInfo createPrimRefArray(PrimRef* prims, const range<size_t>& r, size_t k, unsigned int geomID) const
+      PrimInfo createPrimRefArray(PrimRef* prims, const range<size_t>& r [[maybe_unused]], size_t k, unsigned int geomID) const
       {
         assert(r.begin() == 0);
         assert(r.end()   == 1);
@@ -252,7 +252,7 @@ namespace embree
         return pinfo;
       }
 
-      PrimInfo createPrimRefArrayMB(mvector<PrimRef>& prims, size_t itime, const range<size_t>& r, size_t k, unsigned int geomID) const
+      PrimInfo createPrimRefArrayMB(mvector<PrimRef>& prims, size_t itime [[maybe_unused]], const range<size_t>& r [[maybe_unused]], size_t k, unsigned int geomID) const
       {
         assert(r.begin() == 0);
         assert(r.end()   == 1);
@@ -268,7 +268,7 @@ namespace embree
         return pinfo;
       }
 
-      PrimInfo createPrimRefArrayMB(PrimRef* prims, const BBox1f& time_range, const range<size_t>& r, size_t k, unsigned int geomID) const
+      PrimInfo createPrimRefArrayMB(PrimRef* prims, const BBox1f& time_range, const range<size_t>& r [[maybe_unused]], size_t k, unsigned int geomID) const
       {
         assert(r.begin() == 0);
         assert(r.end()   == 1);
@@ -284,7 +284,7 @@ namespace embree
         return pinfo;
       }
 
-      PrimInfoMB createPrimRefMBArray(mvector<PrimRefMB>& prims, const BBox1f& t0t1, const range<size_t>& r, size_t k, unsigned int geomID) const
+      PrimInfoMB createPrimRefMBArray(mvector<PrimRefMB>& prims, const BBox1f& t0t1, const range<size_t>& r [[maybe_unused]], size_t k, unsigned int geomID) const
       {
         assert(r.begin() == 0);
         assert(r.end()   == 1);

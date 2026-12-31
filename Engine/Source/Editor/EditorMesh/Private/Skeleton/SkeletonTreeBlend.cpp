@@ -3,9 +3,7 @@
 #include "../EditorMeshLog.h"
 #include "SkeletonBlendCell.h"
 #include "SkeletonBlendHeader.h"
-#include "SkeletonBlendProfiles.h"
 #include "SkeletonEditing.h"
-#include "SkeletonModel.h"
 #include "SkeletonState.h"
 #include "SkeletonTreeRow.h"
 
@@ -13,6 +11,8 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Localization/Loc.h>
+#include <SkeletonView/SkeletonBlendProfiles.h>
+#include <SkeletonView/SkeletonModel.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Lists/HeaderRow.h>
 #include <UiFramework/Lists/TreeView.h>
@@ -138,19 +138,14 @@ void SkeletonTree::PickBlendProfile(Name profile) noexcept {
 }
 
 void SkeletonTree::SyncBlendCells() noexcept {
-    for (usize index = 0; tree_ && index < tree_->RowCount(); ++index) {
-        if (auto* row = ui::ElementCast<SkeletonTreeRow>(tree_->ChildAt(index)); row != nullptr) {
+    for (usize index = 0; List() != nullptr && index < List()->RowCount(); ++index) {
+        if (auto* row = ui::ElementCast<SkeletonTreeRow>(List()->ChildAt(index)); row != nullptr) {
             row->SyncBlendProfile();
         }
     }
 }
 
-void SkeletonTree::HandleModelChanged() noexcept {
-    if (!tree_ || State().ItemsRevision() != itemsRevision_) {
-        Sync();
-        return;
-    }
-
+void SkeletonTree::HandleProfilesChanged() noexcept {
     // 이름 칸은 실행 취소로 없어진 프로필의 것일 수 있어 버린다. 남은 프로필의 치던 값은 그대로
     // 두고 사용자가 확정한다.
     blendHeader_->Cancel();
@@ -167,16 +162,16 @@ void SkeletonTree::DropMissingBlendProfile() noexcept {
 }
 
 void SkeletonTree::CancelBlendCells() noexcept {
-    for (usize index = 0; tree_ && index < tree_->RowCount(); ++index) {
-        if (auto* row = ui::ElementCast<SkeletonTreeRow>(tree_->ChildAt(index)); row != nullptr) {
+    for (usize index = 0; List() != nullptr && index < List()->RowCount(); ++index) {
+        if (auto* row = ui::ElementCast<SkeletonTreeRow>(List()->ChildAt(index)); row != nullptr) {
             row->CancelBlend();
         }
     }
 }
 
 bool SkeletonTree::IsTypingBlend() const noexcept {
-    for (usize index = 0; tree_ && index < tree_->RowCount(); ++index) {
-        const auto* row = ui::ElementCast<SkeletonTreeRow>(tree_->ChildAt(index));
+    for (usize index = 0; List() != nullptr && index < List()->RowCount(); ++index) {
+        const auto* row = ui::ElementCast<SkeletonTreeRow>(List()->ChildAt(index));
         if (row != nullptr && row->Blend() != nullptr && row->Blend()->IsTyping()) {
             return true;
         }
@@ -186,12 +181,12 @@ bool SkeletonTree::IsTypingBlend() const noexcept {
 }
 
 void SkeletonTree::ShowBlendColumn() noexcept {
-    WarnBlend(header_->SetColumnVisible(SkeletonBlendColumn, true),
+    WarnBlend(Header()->SetColumnVisible(SkeletonBlendColumn, true),
               "show its blend profile column");
 }
 
 bool SkeletonTree::IsBlendColumnShown() const noexcept {
-    return header_ && header_->IsColumnVisible(SkeletonBlendColumn);
+    return Header() != nullptr && Header()->IsColumnVisible(SkeletonBlendColumn);
 }
 
 void SkeletonTree::SyncBlendHeader() noexcept {
@@ -211,7 +206,7 @@ void SkeletonTree::SyncBlendHeader() noexcept {
 void SkeletonTree::BeginBlendName() noexcept {
     // 메뉴를 누른 마우스가 놓인 다음 프레임에 연다.
     const ui::Application* const application = ui::Application::Find(*this);
-    blendRename_.Begin(tree_, 0, application != nullptr ? application->LastInputUser() : 0);
+    blendRename_.Begin(SharedList(), 0, application != nullptr ? application->LastInputUser() : 0);
 }
 
 void SkeletonTree::BeginCreateBlendProfile(BoneBlendProfileMode mode) noexcept {
@@ -261,7 +256,7 @@ bool SkeletonTree::SetBlendScale(Name profile, const SkeletonItemRef& joint, flo
 
 Result<SharedPtr<ui::Element>> SkeletonTree::MakeBlendMenu() noexcept {
     using ElementResult = Result<SharedPtr<ui::Element>>;
-    ui::MenuAnchor* const button = header_->ColumnMenuButton(SkeletonBlendColumn);
+    ui::MenuAnchor* const button = Header()->ColumnMenuButton(SkeletonBlendColumn);
     if (button == nullptr) {
         return ElementResult::Failure(ErrorCode::NotReady);
     }

@@ -21,7 +21,7 @@ namespace embree
 
       __forceinline void finalize() {}
 
-      __forceinline Vec2f uv(const size_t i) const {
+      __forceinline Vec2f uv(const size_t i [[maybe_unused]]) const {
         return Vec2f(0.0f, 0.0f);
       }
       __forceinline Vec2vf<M> uv() const {
@@ -80,7 +80,7 @@ namespace embree
       template<typename Ray, typename Epilog>
       static __forceinline bool intersect(
           const vbool<M>& valid_i, Ray& ray,
-          const Precalculations& pre, const Vec4vf<M>& v0, const Epilog& epilog)
+          const Precalculations& pre [[maybe_unused]], const Vec4vf<M>& v0, const Epilog& epilog)
       {
         vbool<M> valid = valid_i;
 
@@ -164,7 +164,7 @@ namespace embree
                                           RayK<K>& ray, size_t k,
                                           RayQueryContext* context,
                                           const Points* geom,
-                                          const Precalculations& pre,
+                                          const Precalculations& pre [[maybe_unused]],
                                           const Vec4vf<M>& v0i,
                                           const Epilog& epilog)
       {

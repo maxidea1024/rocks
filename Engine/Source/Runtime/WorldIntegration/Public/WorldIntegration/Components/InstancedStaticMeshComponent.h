@@ -280,6 +280,8 @@ public:
                                     render::RenderInstanceGroupUpdate& out) noexcept;
     // 실은 것을 렌더러가 받아들였는지 알린다. 받아들이지 않았으면 다음 Build가 다시 싣는다.
     void CommitRenderChanges(bool accepted) noexcept;
+    // 값에 들어가는 LOD 설정이 바뀌었다. 다음 Build가 값을 싣는다.
+    void NoteLodSettingsChanged() noexcept;
 
     // --- 겹침 질의(43.6절) ---
 
@@ -338,6 +340,8 @@ protected:
     // 컴포넌트 월드 변환이 바뀌면 AllTransformsChanged를 보낸다(teleport는 이동 방식, 인스턴스가
     // 없으면 보내지 않는다). 알림 안에서 컴포넌트를 옮겨도 된다(인스턴스 변경이 아니다).
     void OnTransformUpdated() noexcept override;
+    // LOD를 정하는 필드는 렌더러가 고르는 방법(LodSelection)도 바꾼다.
+    void MarkRenderPrimitiveLodDirty() noexcept override;
     // 저장 데이터를 맞춘다(43.2절 — 등록 때). 기반 등록이 먼저다.
     Result<void> OnRegister() noexcept override;
 
@@ -396,7 +400,9 @@ private:
 
     // 필드 직접 변경의 Apply다(값만 다시 보낸다 — 렌더 상태를 다시 만들지 않는다).
     void OnRandomSeedAssigned() noexcept;
-    void OnDrawDistanceAssigned() noexcept;
+    void OnGroupValuesAssigned() noexcept;
+    // 렌더러가 LOD를 고르는 방법이다(Renderer 55.6절).
+    render::RenderInstanceLodSelection LodSelection() const noexcept;
     // 인스턴스 전체를 바꾼 뒤의 통지다: 변경 모으기, custom data 개수 hook(layoutChanged),
     // body, OnInstancesRebuilt, Reset 순서다. prepared는 워커가 만든 렌더 배열이다(없으면 빈
     // 포인터).
@@ -493,30 +499,29 @@ private:
                           "actor and the component.")
     int32 instancingRandomSeed_ = 0;
     ROCKS_SETTER(AssignInstancingRandomSeed, instancingRandomSeed_)
-    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnGroupValuesAssigned",
                    Name = "instanceLodDistanceScale", Edit, Advanced, Category = "LOD",
                    DisplayName = "Instance LOD Distance Scale",
                    Help = "Scale of the distance used to pick the LOD of instances.")
     float instanceLodDistanceScale_ = 1.0f;
     ROCKS_SETTER(AssignInstanceLodDistanceScale, instanceLodDistanceScale_)
     ROCKS_PROPERTY(ReadOnly, Notify, Name = "instanceMinDrawDistance", Edit, Category = "Culling",
-                   Units = "Centimeters", Apply = "OnDrawDistanceAssigned",
+                   Units = "Centimeters", Apply = "OnGroupValuesAssigned",
                    Help = "Distance below which instances are not drawn. Zero means off.")
     int32 instanceMinDrawDistance_ = 0;
     ROCKS_SETTER(AssignInstanceMinDrawDistance, instanceMinDrawDistance_)
     ROCKS_PROPERTY(ReadOnly, Notify, Name = "instanceStartCullDistance", Edit, Category = "Culling",
-                   Units = "Centimeters", Apply = "OnDrawDistanceAssigned",
+                   Units = "Centimeters", Apply = "OnGroupValuesAssigned",
                    Help = "Distance where instances start to fade out. Zero means off.")
     int32 instanceStartCullDistance_ = 0;
     ROCKS_SETTER(AssignInstanceStartCullDistance, instanceStartCullDistance_)
     ROCKS_PROPERTY(ReadOnly, Notify, Name = "instanceEndCullDistance", Edit, Category = "Culling",
-                   Units = "Centimeters", Apply = "OnDrawDistanceAssigned",
+                   Units = "Centimeters", Apply = "OnGroupValuesAssigned",
                    Help = "Distance where instances are fully faded out. Zero means off.")
     int32 instanceEndCullDistance_ = 0;
     ROCKS_SETTER(AssignInstanceEndCullDistance, instanceEndCullDistance_)
-    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
-                   Name = "useGpuLodSelection", Edit, Advanced, Category = "LOD",
-                   DisplayName = "Use GPU LOD Selection")
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnGroupValuesAssigned", Name = "useGpuLodSelection",
+                   Edit, Advanced, Category = "LOD", DisplayName = "Use GPU LOD Selection")
     bool useGpuLodSelection_ = true;
     ROCKS_SETTER(AssignUseGpuLodSelection, useGpuLodSelection_)
     ROCKS_PROPERTY(ReadOnly, Name = "disableCollision", Edit, Category = "Collision",

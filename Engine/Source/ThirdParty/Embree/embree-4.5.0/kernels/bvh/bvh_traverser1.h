@@ -59,7 +59,7 @@ namespace embree
                                                    size_t mask,
                                                    const vfloat4& tNear,
                                                    StackItemT<NodeRef>*& stackPtr,
-                                                   StackItemT<NodeRef>* stackEnd)
+                                                   StackItemT<NodeRef>* stackEnd [[maybe_unused]])
       {
         assert(mask != 0);
         const BaseNode* node = cur.baseNode();
@@ -142,9 +142,9 @@ namespace embree
       /* Traverses a node with at least one hit child. Optimized for finding any hit (occlusion). */
       static __forceinline void traverseAnyHit(NodeRef& cur,
                                                size_t mask,
-                                               const vfloat4& tNear,
+                                               const vfloat4& tNear [[maybe_unused]],
                                                NodeRef*& stackPtr,
-                                               NodeRef* stackEnd)
+                                               NodeRef* stackEnd [[maybe_unused]])
       {
         const BaseNode* node = cur.baseNode();
 
@@ -312,7 +312,7 @@ namespace embree
                                                    size_t mask,
                                                    const vfloat8& tNear,
                                                    StackItemT<NodeRef>*& stackPtr,
-                                                   StackItemT<NodeRef>* stackEnd)
+                                                   StackItemT<NodeRef>* stackEnd [[maybe_unused]])
       {
         assert(mask != 0);
 #if defined(__AVX512VL__)
@@ -434,9 +434,9 @@ namespace embree
 
       static __forceinline void traverseAnyHit(NodeRef& cur,
                                                size_t mask,
-                                               const vfloat8& tNear,
+                                               const vfloat8& tNear [[maybe_unused]],
                                                NodeRef*& stackPtr,
-                                               NodeRef* stackEnd)
+                                               NodeRef* stackEnd [[maybe_unused]])
       {
         const BaseNode* node = cur.baseNode();
 

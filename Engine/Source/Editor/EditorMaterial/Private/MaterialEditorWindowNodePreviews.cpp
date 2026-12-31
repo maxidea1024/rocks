@@ -248,6 +248,8 @@ bool MaterialEditorWindow::SelfCheckNodePreviews(const PanelSelfCheckContext& co
     const Guid broken = add(NodePreviewCheckBroken, NodePreviewCheckBrokenPlace);
     const Guid time = add(NodePreviewCheckTime, NodePreviewCheckTimePlace);
     const Guid coordinate = add(NodePreviewCheckCoordinate, NodePreviewCheckCoordinatePlace);
+    // 그림은 화면에 보이는 노드만 만든다. 좁은 창에서도 모두 보이게 한다.
+    (void)canvas_->FitAll();
     canvas_->ClearSelection();
     // 더한 노드의 요소는 다음 프레임이 만든다.
     const bool drawn = context.drawFrames.Execute();

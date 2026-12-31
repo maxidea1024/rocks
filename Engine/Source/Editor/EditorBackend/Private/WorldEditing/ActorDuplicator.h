@@ -5,6 +5,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "DuplicateEntries.h"
+#include "DuplicateGraph.h"
 
 #include <Base/Guid.h>
 #include <Base/NumericLimits.h>
@@ -115,10 +116,8 @@ private:
     Result<void> PlanPlace(DuplicateScene& scene, const Vec3d& offset) noexcept;
     Result<void> MakeLabels() noexcept;
 
-    // 저장한 그래프에서 사본을 만들어 공개한다(held_에 쥔다). byte를 가져간다.
-    Result<void> Build(ObjectGraphSaveResult& saved) noexcept;
-    // 리플렉션 밖 편집 데이터를 소스의 노드에서 사본의 노드로 옮긴다.
-    Result<void> CopyNativeData() noexcept;
+    // 저장한 그래프(graph_)에서 사본을 만들어 공개한다(held_에 쥔다).
+    Result<void> Build() noexcept;
     Result<void> RemapEntityIds(ConstructionContext& transaction, uint32 level) noexcept;
     Result<void> Adopt() noexcept;
 
@@ -151,8 +150,8 @@ private:
     // 받은 목록 차례의 새 이름이다.
     Array<String> labels_;
 
-    // 그래프 byte다. stage_가 빌린다.
-    Array<uint8> bytes_;
+    // stage_가 빌린다.
+    DuplicateGraph graph_;
     UniquePtr<ObjectGraphStage> stage_;
     // Commit한 뒤 World에 넣기 전의 사본이다(sources_ 차례).
     Array<RootRef<Object>> held_;

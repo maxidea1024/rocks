@@ -23,7 +23,8 @@ bool ValidFormat(const MeshPolyte& polyte) noexcept {
     return polyte.positionPrecision >= lowest && polyte.positionPrecision <= highest &&
            polyte.normalBits != 0 && polyte.normalBits <= PolyteLayoutMaxNormalBits &&
            polyte.tangentBits <= PolyteLayoutMaxTangentBits &&
-           polyte.texCoordChannels <= PolyteLayoutMaxUvChannels;
+           polyte.texCoordChannels <= PolyteLayoutMaxUvChannels &&
+           math::IsFinite(polyte.fallbackError) && polyte.fallbackError >= 0.0f;
 }
 
 bool ValidCounts(const MeshPolyte& polyte) noexcept {
@@ -35,6 +36,13 @@ bool ValidCounts(const MeshPolyte& polyte) noexcept {
            (polyte.boneCount != 0 || polyte.nodeBoneWordCount == 0) &&
            polyte.nodeBoneWordCount <= polyte_layout::PolyteNodeBonePlaceMask &&
            !polyte.tables.IsEmpty() && polyte.tables.rawBytes == counts.Words() * sizeof(uint32);
+}
+
+// brick은 voxel을 하나 이상, voxel cluster는 brick을 하나 이상 가진다.
+bool ValidVoxels(const MeshPolyte& polyte) noexcept {
+    return polyte.voxelClusterCount <= polyte.clusterCount &&
+           polyte.brickCount >= polyte.voxelClusterCount &&
+           polyte.voxelCount >= polyte.brickCount && (polyte.HasVoxels() || polyte.voxelCount == 0);
 }
 
 bool ValidUvDensities(const MeshPolyte& polyte) noexcept {
@@ -63,7 +71,7 @@ Result<void> ValidateMeshPolyte(const MeshPolyte& polyte, usize sectionCount, us
     }
 
     if (!ValidFormat(polyte) || !ValidCounts(polyte) || polyte.sectionCount != sectionCount ||
-        polyte.boneCount != boneCount || !ValidUvDensities(polyte)) {
+        polyte.boneCount != boneCount || !ValidVoxels(polyte) || !ValidUvDensities(polyte)) {
         return Corrupt(failure, MeshNoIndex);
     }
 

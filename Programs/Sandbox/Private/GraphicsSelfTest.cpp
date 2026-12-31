@@ -607,6 +607,44 @@ public:
 
 void RunD3D12CreateReportProbe(Allocator& allocator) noexcept;
 
+// Polyte 검사 전부다. NamedRendererChecks의 이름 POLYTE다.
+uint32 RunPolyteChecks(const char* name, graphics::Device& device, Allocator& allocator) noexcept {
+    uint32 failed = 0;
+    failed += RunPolyteCullChecks(name, device, allocator);
+    failed += RunPolyteRasterChecks(name, device, allocator);
+    failed += RunPolyteMaterialClusterChecks(name, device, allocator);
+    failed += RunPolyteExportChecks(name, device, allocator);
+    failed += RunPolyteShadingChecks(name, device, allocator);
+    return failed;
+}
+
+// 이름으로 하나씩 고를 수 있는 렌더러 검사다(--self-test-scenes, Renderer 22.11절).
+struct NamedRendererCheck {
+    const char* name;
+    uint32 (*run)(const char* backend, graphics::Device& device, Allocator& allocator) noexcept;
+};
+
+constexpr NamedRendererCheck NamedRendererChecks[] = {
+    {"HDRCOMPOSITE", &RunHdrCompositeChecks},
+    {"LENSFLARE", &RunPostLensFlareChecks},
+    {"OPTICALFLOW", &RunOpticalFlowChecks},
+    {"FRAMEINTERPOLATION", &RunFrameInterpolationChecks},
+    {"FRAMEGENERATION", &RunFrameGenerationChecks},
+    {"POLYTE", &RunPolyteChecks},
+};
+
+uint32 RunNamedRendererChecks(const char* backend, graphics::Device& device,
+                              Allocator& allocator) noexcept {
+    uint32 found = 0;
+    for (const NamedRendererCheck& check : NamedRendererChecks) {
+        if (MaterialSceneSelected(StringView(check.name))) {
+            found += check.run(backend, device, allocator);
+        }
+    }
+
+    return found;
+}
+
 // 한 backend에서 삼각형·사각형을 그려 픽셀을 검사한다.
 void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
                 BackendResult& result,
@@ -674,7 +712,8 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         return;
     }
 
-    if (rendererOnly && SelectsMaterialScenes()) {
+    if (rendererOnly && !RendererChecksSelected()) {
+        failures += RunNamedRendererChecks(name, device, result.triangle.GetAllocator());
         failures +=
             RunMaterialSceneChecks(name, device, result.triangle.GetAllocator(), *selfTestModules);
         result.passed = failures == before;
@@ -691,11 +730,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         failures += RunGlobalDistanceFieldChecks(name, device, result.triangle.GetAllocator());
         failures += RunRadiaSceneChecks(name, device, result.triangle.GetAllocator());
         failures += RunRaySceneChecks(name, device, result.triangle.GetAllocator());
-        failures += RunPolyteCullChecks(name, device, result.triangle.GetAllocator());
-        failures += RunPolyteRasterChecks(name, device, result.triangle.GetAllocator());
-        failures += RunPolyteMaterialClusterChecks(name, device, result.triangle.GetAllocator());
-        failures += RunPolyteExportChecks(name, device, result.triangle.GetAllocator());
-        failures += RunPolyteShadingChecks(name, device, result.triangle.GetAllocator());
+        failures += RunPolyteChecks(name, device, result.triangle.GetAllocator());
         // TLV5b 표지 pass가 기대는 PS storage image 쓰기(52.11절 TLV5b1)다.
         failures += RunPixelStorageChecks(name, device, result.triangle.GetAllocator());
         failures += RunImageAtomic64Checks(name, device, result.triangle.GetAllocator());
@@ -736,7 +771,8 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         failures +=
             RunMaterialSceneChecks(name, device, result.triangle.GetAllocator(), *selfTestModules);
         result.passed = failures == before;
-        printf("  [%s] %s\n", result.passed ? "PASS" : "FAIL", name);
+        printf("  [%s] %s%s\n", result.passed ? "PASS" : "FAIL", name,
+               SelectsMaterialScenes() ? ": the renderer checks and the selected scenes" : "");
         return;
     }
 

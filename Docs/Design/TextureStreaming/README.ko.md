@@ -1,6 +1,6 @@
 # 텍스처 스트리밍 설계
 
-기준일: 2026-12-29, 개정 46. [엔진 구현 계획](../EngineImplementationPlan.ko.md) 9.5절 "필수 Texture Streaming"을 구현 스펙으로 정한다. 계획 9.5절은 요구와 수용 시험(TX01–TX08)을 정하고, 이 문서는 구조·계산식·실행 단계·Graphics 요구·단계를 정한다. 사용자 분담 결정(2026-11-16 "이것도 니가해")에 따라 렌더 세션이 맡는다. 압축·색 보정은 에셋 세션 몫이다.
+기준일: 2026-12-31, 개정 56. [엔진 구현 계획](../EngineImplementationPlan.ko.md) 9.5절 "필수 Texture Streaming"을 구현 스펙으로 정한다. 계획 9.5절은 요구와 수용 시험(TX01–TX08)을 정하고, 이 문서는 구조·계산식·실행 단계·Graphics 요구·단계를 정한다. 사용자 분담 결정(2026-11-16 "이것도 니가해")에 따라 렌더 세션이 맡는다. 압축·색 보정은 에셋 세션 몫이다.
 
 UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275b`, 로컬 클론)의 현재 기본 경로다. 경로는 `Engine/Source/Runtime/` 기준이며 다음 약어를 쓴다.
 - `ES/` = `Engine/Private/Streaming/`
@@ -23,6 +23,7 @@ UE가 하위 호환으로 남긴 옛 지표 경로와 deprecated 경로는 보�
 - [5. mip 전송](05-MipTransfer.ko.md)
 - [5.8 셰이더와 보이는지의 판단](05b-ShadersAndVisibility.ko.md)
 - [5.9 화면 시험과 측정](05c-VisualTests.ko.md)
+- [5.10 예산 강제(TS3, TS3a–TS3f1 구현)](05d-BudgetEnforcement.ko.md)
 - [6. Graphics 요구(RenderBase 4.4절에 더할 것)](06-GraphicsRequirements.ko.md)
 - [7. 계획 9.5절 요구 대조](07-PlanRequirements.ko.md)
 - [8. 진단](08-Diagnostics.ko.md)

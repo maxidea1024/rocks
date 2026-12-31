@@ -192,7 +192,7 @@ Result<bool> RendererGpu::RayHitPasses::PlanMesh(const SceneGpuFrame& frame, con
 
     out.evaluator = evaluator.Value();
     out.source = source.Value();
-    return Out::Success(source.Value() != RayMeshSources::NotReady);
+    return Out::Success(RayMeshSources::IsNumber(source.Value()));
 }
 
 Result<bool> RendererGpu::RayHitPasses::PlanTerrain(const SceneGpuFrame& frame,

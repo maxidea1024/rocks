@@ -887,6 +887,7 @@ Result<void> InspectorLayoutBuilder::EditField(StringView path,
     custom.row.slider = edit.slider;
     custom.row.enabled = Move(edit.enabled);
     custom.row.acceptsAsset = Move(edit.acceptsAsset);
+    custom.makeAfterValue = Move(edit.makeAfterValue);
     return customs_.TryPushBack(Move(custom));
 }
 

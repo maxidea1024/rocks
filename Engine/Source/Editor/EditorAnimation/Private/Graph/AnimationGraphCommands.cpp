@@ -8,8 +8,10 @@
 #include "../Preview/AnimationPreviewCommands.h"
 #include "../Preview/AnimationPreviewKind.h"
 #include "../Preview/AnimationPreviewMeshBar.h"
+#include "../Preview/AnimationSkeletonCommands.h"
 #include "AnimationGraphApplying.h"
 #include "AnimationGraphNodeActions.h"
+#include "Live/AnimationGraphLiveControl.h"
 #include "Preview/AnimationGraphPreview.h"
 
 #include <Core/Containers/Array.h>
@@ -20,6 +22,7 @@
 #include <EditorFramework/Menus/MenuEntryDesc.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Menus/MenuSectionDesc.h>
+#include <GraphView/GraphActiveCanvas.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphEditorActions.h>
 #include <GraphView/GraphEditorCommandIds.h>
@@ -74,7 +77,14 @@ constexpr CommandRow CommandRows[] = {
      Loc("AnimationGraphEditor.Commands.CurveWiresToolTip", "Draws wires as curves.")},
     {AnimationGraphEditorLineWiresCommand, Loc("AnimationGraphEditor.Commands.LineWires", "Line"),
      Loc("AnimationGraphEditor.Commands.LineWiresToolTip",
-         "Draws wires as straight lines with rounded corners.")}};
+         "Draws wires as straight lines with rounded corners.")},
+    {AnimationGraphEditorDebugPreviewCommand,
+     Loc("AnimationGraphEditor.Commands.DebugPreview", "Preview"),
+     Loc("AnimationGraphEditor.Commands.DebugPreviewToolTip",
+         "Shows on the nodes what the character in the viewport of this window is playing.")},
+    {AnimationGraphEditorDebugNoneCommand, Loc("AnimationGraphEditor.Commands.DebugNone", "None"),
+     Loc("AnimationGraphEditor.Commands.DebugNoneToolTip",
+         "Does not show the running state on the nodes.")}};
 
 MenuEntryDesc CommandEntry(StringView name, Guid command, ui::VectorImageKey icon = {},
                            ui::MenuCheckKind check = ui::MenuCheckKind::None) noexcept {
@@ -123,19 +133,19 @@ ui::CommandAction CompileAction(const WeakPtr<AnimationGraphApplying>& weak) noe
 // Home 명령이 쥐는 것이다. 목록은 셋을 참조로만 쥐므로 여기서 셋을 살려 둔다.
 struct Home {
     Home(Allocator& allocator, SharedPtr<ui::CommandSet> commandSet,
-         WeakPtr<GraphCanvas> graphCanvas) noexcept
-        : set(Move(commandSet)), canvas(Move(graphCanvas)), types(allocator) {
+         SharedPtr<GraphActiveCanvas> activeCanvas) noexcept
+        : set(Move(commandSet)), active(Move(activeCanvas)), types(allocator) {
     }
 
     SharedPtr<ui::CommandSet> set;
-    WeakPtr<GraphCanvas> canvas;
+    SharedPtr<GraphActiveCanvas> active;
     Array<Name> types;
 };
 
 Result<ui::CommandAction> HomeAction(Allocator& allocator,
                                      const AnimationGraphCommandArgs& args) noexcept {
     using Made = Result<ui::CommandAction>;
-    auto home = SharedPtr<Home>::TryMake(allocator, allocator, args.set, args.canvas);
+    auto home = SharedPtr<Home>::TryMake(allocator, allocator, args.set, args.active);
     if (!home) {
         return Made::Failure(home.Error());
     }
@@ -147,12 +157,12 @@ Result<ui::CommandAction> HomeAction(Allocator& allocator,
 
     return Made::Success({.execute = Delegate<void()>::CreateLambda([target]() noexcept {
                               if (const SharedPtr<GraphCanvas> canvas =
-                                      LockOpenGraphCanvas(target->canvas)) {
+                                      LockOpenGraphCanvas(target->active->canvas)) {
                                   (void)GoToGraphHome(*canvas, target->types.View());
                               }
                           }),
                           .canExecute = Delegate<bool()>::CreateLambda([target]() noexcept {
-                              return static_cast<bool>(LockOpenGraphCanvas(target->canvas));
+                              return static_cast<bool>(LockOpenGraphCanvas(target->active->canvas));
                           })});
 }
 
@@ -174,8 +184,8 @@ ui::CommandAction FindAction(const AnimationGraphCommandArgs& args) noexcept {
 
                 find->FocusSearch();
             }),
-            .canExecute = Delegate<bool()>::CreateLambda([canvas = args.canvas]() noexcept {
-                return static_cast<bool>(LockOpenGraphCanvas(canvas));
+            .canExecute = Delegate<bool()>::CreateLambda([active = args.active]() noexcept {
+                return static_cast<bool>(LockOpenGraphCanvas(active->canvas));
             })};
 }
 
@@ -189,6 +199,23 @@ ui::CommandAction NodeAction(const WeakPtr<AnimationGraphNodeActions>& weak,
             .canExecute = Delegate<bool()>::CreateLambda([weak, action]() noexcept {
                 const SharedPtr<AnimationGraphNodeActions> actions = weak.Lock();
                 return actions && actions->CanRun(action);
+            })};
+}
+
+ui::CommandAction TargetAction(const WeakPtr<AnimationGraphLiveControl>& weak,
+                               AnimationGraphLiveTargetKind target) noexcept {
+    return {.execute = Delegate<void()>::CreateLambda([weak, target]() noexcept {
+                if (const SharedPtr<AnimationGraphLiveControl> live = weak.Lock()) {
+                    live->ChooseTarget(target);
+                }
+            }),
+            .canExecute = Delegate<bool()>::CreateLambda([weak]() noexcept {
+                const SharedPtr<AnimationGraphLiveControl> live = weak.Lock();
+                return live && live->IsStarted();
+            }),
+            .isChecked = Delegate<bool()>::CreateLambda([weak, target]() noexcept {
+                const SharedPtr<AnimationGraphLiveControl> live = weak.Lock();
+                return live && live->TargetKind() == target;
             })};
 }
 
@@ -216,6 +243,12 @@ Result<void> DefineAnimationGraphCommands(ui::CommandSet& set, Allocator& alloca
 
     if (auto added = DefineAnimationPreviewMeshCommand(
             set, AnimationGraphEditorApplyPreviewMeshCommand, Text(CategoryText));
+        !added) {
+        return added;
+    }
+
+    if (auto added = DefineAnimationSkeletonCommands(set, AnimationGraphEditorCommandDomain,
+                                                     Text(CategoryText));
         !added) {
         return added;
     }
@@ -293,7 +326,7 @@ MakeAnimationGraphCommandList(Allocator& allocator,
                               const AnimationGraphCommandArgs& args) noexcept {
     using Made = Result<SharedPtr<ui::CommandList>>;
     using namespace animation_graph_commands;
-    if (!args.set || args.bindings == nullptr || args.homeTypes.IsEmpty()) {
+    if (!args.set || !args.active || args.bindings == nullptr || args.homeTypes.IsEmpty()) {
         return Made::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -318,12 +351,22 @@ MakeAnimationGraphCommandList(Allocator& allocator,
 
     if (mapped) {
         mapped = list.Value()->Map(AnimationGraphEditorCurveWiresCommand,
-                                   GraphWireShapeAction(args.canvas, GraphWireShape::Curve));
+                                   GraphWireShapeAction(args.active, GraphWireShape::Curve));
     }
 
     if (mapped) {
         mapped = list.Value()->Map(AnimationGraphEditorLineWiresCommand,
-                                   GraphWireShapeAction(args.canvas, GraphWireShape::Line));
+                                   GraphWireShapeAction(args.active, GraphWireShape::Line));
+    }
+
+    if (mapped) {
+        mapped = list.Value()->Map(AnimationGraphEditorDebugPreviewCommand,
+                                   TargetAction(args.live, AnimationGraphLiveTargetKind::Preview));
+    }
+
+    if (mapped) {
+        mapped = list.Value()->Map(AnimationGraphEditorDebugNoneCommand,
+                                   TargetAction(args.live, AnimationGraphLiveTargetKind::None));
     }
 
     for (usize index = 0; mapped && index < static_cast<usize>(AnimationGraphNodeAction::Count);
@@ -346,6 +389,15 @@ MakeAnimationGraphCommandList(Allocator& allocator,
             *list.Value(), AnimationGraphEditorCommandDomain, AnimationPreviewKind::Live,
             WeakPtr<AnimationPreviewControl>(
                 SharedPtr<AnimationPreviewControl>(args.preview.Lock())));
+    }
+
+    if (mapped) {
+        const SharedPtr<AnimationGraphPreview> preview = args.preview.Lock();
+        mapped =
+            MapAnimationSkeletonCommands(*list.Value(), AnimationGraphEditorCommandDomain,
+                                         preview ? WeakPtr<AnimationPreviewPanel>(preview->Panel())
+                                                 : WeakPtr<AnimationPreviewPanel>(),
+                                         allocator);
     }
 
     return mapped ? Made::Success(Move(list.Value())) : Made::Failure(mapped.Error());

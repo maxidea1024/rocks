@@ -2,11 +2,14 @@
 
 #include "CurveViewTestBench.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <ToolElements/Time/TimeScale.h>
 #include <ToolElements/Time/TrackLaneSource.h>
 #include <ToolElements/Time/TrackLaneView.h>
 #include <UiCore/PaintList.h>
+#include <UiFramework/Text/TextLabel.h>
+#include <UiFramework/Text/TextShaper.h>
 
 #include <Base/InitializerList.h>
 
@@ -31,6 +34,7 @@ struct FakeItem {
     uint8 tier = 0;
     bool hasIcon = false;
     StringView toolTip = "";
+    ColorRef color = ColorRef::FromTheme(ThemeSlot::White);
 };
 
 // 20 px 행 넷이다. 규칙 함수는 켠 것만 다르게 움직인다.
@@ -75,6 +79,10 @@ public:
         style.height = laneHeight;
         style.readOnly = lane == readOnlyLane;
         return style;
+    }
+
+    Text LaneCaption(usize lane) const noexcept override {
+        return lane == captionLane ? Text::FromValue("Caption") : Text();
     }
 
     Result<void> ReadItems(usize lane, const Interval<double>& time,
@@ -196,6 +204,7 @@ public:
         read.readOnly = item.readOnly;
         read.name = Text::FromValue(item.name);
         read.tier = item.tier;
+        read.color = item.color;
         if (!item.toolTip.IsEmpty()) {
             read.toolTip = Text::FromValue(item.toolTip);
         }
@@ -237,6 +246,8 @@ public:
     // 지울 수 없는 항목이다.
     TrackItemId required = TrackItemId::None;
     int32 paints = 0;
+    // 글이 있는 줄이다. 없는 줄이면 글이 없다.
+    usize captionLane = NumericLimits<usize>::Max();
     usize paintedLane = 0;
     Vec2 paintedSize{};
     Interval<double> paintedTime{0, 0};
@@ -252,6 +263,8 @@ struct TrackBench {
     FakeTracks tracks{allocator};
     SharedPtr<TimeScale> scale;
     SharedPtr<TrackLaneView> view;
+    // 만들기 전에 켜면 글마다 그림 하나를 그린다.
+    bool drawsText = false;
 
     // 항목을 채우고 만든다.
     bool Make() noexcept {
@@ -262,15 +275,21 @@ struct TrackBench {
 
     // 지금 tracks에 든 것만으로 만든다.
     bool MakeView() noexcept {
-        auto shaper = SharedPtr<RichTestShaper>::TryMake(allocator, allocator);
+        auto plain = SharedPtr<RichTestShaper>::TryMake(allocator, allocator);
+        auto drawn = SharedPtr<DrawnTextShaper>::TryMake(allocator);
         auto host = SharedPtr<Overlay>::TryMake(allocator, allocator);
         auto axis = SharedPtr<TimeScale>::TryMake(allocator, allocator);
-        if (!shaper || !host || !axis) {
+        if (!plain || !drawn || !host || !axis) {
             return false;
         }
 
+        SharedPtr<TextShaper> shaper = plain.Value();
+        if (drawsText) {
+            shaper = drawn.Value();
+        }
+
         scale = axis.Value();
-        auto made = SharedPtr<TrackLaneView>::TryMake(allocator, allocator, shaper.Value());
+        auto made = SharedPtr<TrackLaneView>::TryMake(allocator, allocator, shaper);
         if (!made ||
             !scale->SetFormat({TimeDisplay::Frames, FrameRate::TryCreate(10, 1).Value()}) ||
             !scale->SetRange({0, 10}) ||

@@ -1,4 +1,5 @@
 #include "AnimationProgramLinker.h"
+#include "AnimationStateMachine.h"
 
 #include <AnimationGraph/AnimationGraphProgram.h>
 #include <AnimationGraph/AnimationProgramFormat.h>
@@ -17,6 +18,15 @@ uint32 AnimationGraphProgram::FindParameter(Name name) const noexcept {
     }
 
     return index;
+}
+
+Name AnimationGraphProgram::FindStateName(uint32 machine, uint32 state) const noexcept {
+    if (machine >= machines_.Size() || state >= machines_[machine].machine->states.Size()) {
+        return Name{};
+    }
+
+    const AnimationMachineState& found = machines_[machine].machine->states[state];
+    return found.isJunction ? Name{} : found.name;
 }
 
 Result<SharedPtr<const AnimationGraphProgram>>

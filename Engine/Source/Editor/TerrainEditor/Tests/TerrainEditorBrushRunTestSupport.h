@@ -82,16 +82,18 @@ struct BrushRunScene {
 
     // brush가 올리는 값을 바꾼다. 저장되는 필드가 아니므로 이것만으로는 다시 돌지 않는다.
     void Raise(ObjectHandle brush, int32 units) noexcept {
-        OnRender(brush, [this, units](TestTerrainBrush& value,
-                                      const TerrainBrushLayer& layer) noexcept -> Result<void> {
-            CHECK(layer.target == TerrainBrushTarget::Height && layer.layerName.IsEmpty());
-            CHECK(layer.area.sizeX == OpsSide && layer.area.sizeY == OpsSide);
-            const double scale = layer.area.toWorld.scale.z;
-            const float added = static_cast<float>(units * scale / 128.0);
-            renderer.DrawHeights(value.OutputTarget(),
-                                 [added](float height) noexcept { return height + added; });
-            return Result<void>::Success();
-        });
+        OnRender(brush,
+                 [this, units](TestTerrainBrush& value,
+                               const TerrainBrushLayer& layer) noexcept -> Result<void> {
+                     CHECK(layer.target == TerrainBrushTarget::Height && layer.layerName.IsEmpty());
+                     CHECK(layer.area.sizeX == OpsSide && layer.area.sizeY == OpsSide);
+                     const double scale = layer.area.toWorld.scale.z;
+                     const float added = static_cast<float>(units * scale / 128.0);
+                     renderer.DrawHeights(value.OutputTarget(), [added](float height) noexcept {
+                         return height + added;
+                     });
+                     return Result<void>::Success();
+                 });
     }
 
     template <class Fn>
@@ -99,7 +101,8 @@ struct BrushRunScene {
         auto made = Function<Result<void>(TestTerrainBrush&, const TerrainBrushLayer&)>::TryCreate(
             TerrainAllocator(), Forward<Fn>(render));
         CHECK(made);
-        Change(brush, [&](TestTerrainBrush& value) noexcept { value.onRender = Move(made.Value()); });
+        Change(brush,
+               [&](TestTerrainBrush& value) noexcept { value.onRender = Move(made.Value()); });
     }
 
     // 프레임 하나다. 앞 프레임이 시작한 묶음은 그 앞에 끝난다.

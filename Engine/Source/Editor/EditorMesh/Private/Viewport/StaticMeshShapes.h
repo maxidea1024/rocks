@@ -1,7 +1,6 @@
 #pragma once
 
 #include "../MeshEditTarget.h"
-#include "MeshWire.h"
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
@@ -15,6 +14,7 @@
 #include <MeshTools/Collision/CollisionEditing.h>
 #include <Object/ObjectHandle.h>
 #include <PhysicsAssets/SimpleCollision.h>
+#include <SkeletonView/MeshWire.h>
 
 namespace rocks::editor {
 

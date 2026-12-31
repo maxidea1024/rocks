@@ -1,8 +1,7 @@
 #pragma once
 
-#include "SkeletonItemRef.h"
-
 #include <Animation/Skeleton.h>
+#include <SkeletonView/SkeletonItemRef.h>
 
 namespace rocks::editor {
 

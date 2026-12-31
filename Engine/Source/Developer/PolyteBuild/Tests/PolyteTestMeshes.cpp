@@ -2,7 +2,9 @@
 
 #include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Math/RandomStream.h>
 #include <MeshReduction/MeshVertexOrder.h>
+#include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
 
 namespace rocks::polyte_test {
@@ -53,6 +55,88 @@ void FlipTriangles(TestMesh& mesh, usize firstIndex) {
 float Angle(uint32 index, uint32 count) {
     // 끝 정점이 첫 정점과 bit까지 같은 자리에 놓인다.
     return static_cast<float>(index % count) / static_cast<float>(count) * 2.0f * math::Pi<float>;
+}
+
+double Distance(const Vec3& a, const Vec3& b) noexcept {
+    return (Vec3d(a) - Vec3d(b)).Length();
+}
+
+bool Contains(const PolyteSphere& outer, const PolyteSphere& inner) noexcept {
+    return Distance(outer.center, inner.center) + static_cast<double>(inner.radius) <=
+           static_cast<double>(outer.radius);
+}
+
+// 삼각형 cluster 하나가 늘 지켜야 하는 것이다.
+void CheckTriangleCluster(const PolyteClusterSet& set, const PolyteCluster& cluster) {
+    CHECK(cluster.triangleCount > 0 && cluster.triangleCount <= PolyteClusterMaxTriangles);
+    CHECK(cluster.vertexCount >= 3 && cluster.vertexCount <= PolyteClusterMaxVertices);
+    CHECK(set.Bricks(cluster).IsEmpty() && set.VoxelShapes(cluster).IsEmpty());
+    uint16 last = 0;
+    for (const uint16 section : set.TriangleSections(cluster)) {
+        CHECK(section >= last);
+        last = section;
+    }
+
+    for (const uint8 vertex : set.Triangles(cluster)) {
+        CHECK(vertex < cluster.vertexCount);
+    }
+
+    for (const Vec3& position : set.Positions(cluster)) {
+        CHECK(Distance(position, cluster.sphere.center) <=
+              static_cast<double>(cluster.sphere.radius));
+    }
+}
+
+// voxel cluster 하나가 늘 지켜야 하는 것이다. 정점은 brick 차례, 칸 번호 차례로 놓인 voxel이다.
+void CheckVoxelCluster(const PolyteClusterSet& set, const PolyteCluster& cluster) {
+    CHECK(cluster.brickCount <= PolyteClusterMaxBricks);
+    CHECK(cluster.vertexCount > 0 && cluster.vertexCount <= PolyteClusterMaxVoxels);
+    CHECK(cluster.triangleCount == 0 && cluster.surfaceArea == 0.0f);
+    CHECK(cluster.voxelSize > 0.0f && cluster.level > 0);
+    REQUIRE(set.VoxelShapes(cluster).Size() == cluster.vertexCount);
+    const auto size = static_cast<double>(cluster.voxelSize);
+    const Span<const Vec3> positions = set.Positions(cluster);
+    uint32 voxel = 0;
+    uint16 last = 0;
+    for (const PolyteBrick& brick : set.Bricks(cluster)) {
+        CHECK(brick.mask != 0 && brick.section >= last);
+        CHECK(brick.firstVoxel == voxel);
+        last = brick.section;
+        for (uint32 cell = 0; cell < 64; ++cell) {
+            if ((brick.mask >> cell & 1) == 0) {
+                continue;
+            }
+
+            REQUIRE(voxel < cluster.vertexCount);
+            const Vec3d low = Vec3d(brick.x + static_cast<int32>(cell % 4),
+                                    brick.y + static_cast<int32>(cell / 4 % 4),
+                                    brick.z + static_cast<int32>(cell / 16)) *
+                              size;
+            CHECK(positions[voxel] == Vec3(low + Vec3d(0.5, 0.5, 0.5) * size));
+            for (uint32 corner = 0; corner < 8; ++corner) {
+                const Vec3d step((corner & 1) != 0 ? size : 0.0, (corner & 2) != 0 ? size : 0.0,
+                                 (corner & 4) != 0 ? size : 0.0);
+                const Vec3 place(low + step);
+                CHECK(Distance(place, cluster.sphere.center) <=
+                      static_cast<double>(cluster.sphere.radius) * 1.000001);
+                const float slack = cluster.voxelSize * 0.001f;
+                CHECK(place.x >= cluster.boxMin.x - slack && place.x <= cluster.boxMax.x + slack);
+                CHECK(place.y >= cluster.boxMin.y - slack && place.y <= cluster.boxMax.y + slack);
+                CHECK(place.z >= cluster.boxMin.z - slack && place.z <= cluster.boxMax.z + slack);
+            }
+
+            ++voxel;
+        }
+    }
+
+    CHECK(voxel == cluster.vertexCount);
+    const uint32 stride = set.format.Stride();
+    const Span<const float> attributes = set.Attributes(cluster);
+    for (uint32 vertex = 0; vertex < cluster.vertexCount; ++vertex) {
+        const float* normal = &attributes[usize{vertex} * stride + PolyteVertexFormat::NormalAt];
+        const float length = Vec3(normal[0], normal[1], normal[2]).Length();
+        CHECK(length > 0.999f && length < 1.001f);
+    }
 }
 
 } // namespace
@@ -256,6 +340,91 @@ usize OpenEdges(const PolyteFallbackMesh& mesh, Allocator& allocator) {
     }
 
     return open;
+}
+
+void MakeLeaves(TestMesh& mesh, uint32 count, float radius, float size) {
+    RandomStream random(count);
+    const auto direction = [&random]() noexcept {
+        const float z = random.NextFloatInRange(-1.0f, 1.0f);
+        const float angle = random.NextFloatInRange(0.0f, 2.0f * math::Pi<float>);
+        const float side = math::Sqrt(math::Max(1.0f - z * z, 0.0f));
+        return Vec3(side * math::Cos(angle), side * math::Sin(angle), z);
+    };
+    for (uint32 leaf = 0; leaf < count; ++leaf) {
+        // 고른 값 셋 가운데 큰 것은 공 안에 고르게 흩어진 점의 반지름과 분포가 같다.
+        const float reach =
+            radius *
+            math::Max(math::Max(random.NextFloat01(), random.NextFloat01()), random.NextFloat01());
+        const Vec3 center = direction() * reach;
+        const Vec3 normal = direction();
+        const Vec3 helper = math::Abs(normal.z) < 0.9f ? Vec3::UnitZ() : Vec3::UnitX();
+        const Vec3 side = Cross(helper, normal);
+        const Vec3 right = side / side.Length() * (size * 0.5f);
+        const Vec3 up = Cross(normal, right);
+        const auto first = static_cast<uint32>(mesh.positions.Size());
+        const uint32 section = center.z > 0.0f ? 1 : 0;
+        AddVertex(mesh, center - right - up, normal, Vec2(0.0f, 0.0f));
+        AddVertex(mesh, center + right - up, normal, Vec2(1.0f, 0.0f));
+        AddVertex(mesh, center - right + up, normal, Vec2(0.0f, 1.0f));
+        AddVertex(mesh, center + right + up, normal, Vec2(1.0f, 1.0f));
+        AddTriangle(mesh, first, first + 2, first + 1, section);
+        AddTriangle(mesh, first + 2, first + 3, first + 1, section);
+    }
+}
+
+void CheckHierarchy(const PolyteDag& dag) {
+    uint32 leafTriangles = 0;
+    uint32 roots = 0;
+    for (uint32 index = 0; index < dag.set.clusters.Size(); ++index) {
+        const PolyteCluster& cluster = dag.set.clusters[index];
+        if (cluster.IsVoxels()) {
+            CheckVoxelCluster(dag.set, cluster);
+        } else {
+            CheckTriangleCluster(dag.set, cluster);
+        }
+
+        REQUIRE(cluster.group < dag.groups.Size());
+        const PolyteClusterGroup& group = dag.groups[cluster.group];
+        CHECK(group.parentLodError >= cluster.lodError);
+        CHECK(Contains(group.lodSphere, cluster.lodSphere));
+        CHECK(Contains(group.sphere, cluster.sphere));
+        bool listed = false;
+        for (const uint32 child : dag.Children(group)) {
+            listed = listed || child == index;
+        }
+
+        CHECK(listed);
+        if (cluster.generatingGroup == PolyteNoGroup) {
+            CHECK(cluster.level == 0 && cluster.lodError == 0.0f);
+            leafTriangles += cluster.triangleCount;
+        } else {
+            const PolyteClusterGroup& source = dag.groups[cluster.generatingGroup];
+            CHECK(cluster.generatingGroup < cluster.group);
+            CHECK(cluster.level == source.level + 1);
+            CHECK(cluster.lodError == source.parentLodError);
+            CHECK(cluster.lodSphere.radius == source.lodSphere.radius);
+            CHECK(cluster.lodSphere.center == source.lodSphere.center);
+            CHECK(index >= source.firstParent && index < source.firstParent + source.parentCount);
+            for (const uint32 child : dag.Children(source)) {
+                CHECK(cluster.IsVoxels() || !dag.set.clusters[child].IsVoxels());
+            }
+        }
+    }
+
+    for (const PolyteClusterGroup& group : dag.groups) {
+        CHECK(group.childCount > 0 && group.childCount <= PolyteGroupMaxClusters);
+        CHECK(group.root == (group.parentCount == 0));
+        // 마지막 voxel cluster 하나는 더 작은 cluster 하나로 줄 수 있다.
+        const bool shrunk = group.childCount == 1 && group.parentCount == 1 &&
+                            dag.set.clusters[group.firstParent].IsVoxels() &&
+                            dag.set.clusters[group.firstParent].brickCount <
+                                dag.set.clusters[dag.Children(group)[0]].brickCount;
+        CHECK(group.root || group.parentCount < group.childCount || shrunk);
+        roots += group.root ? group.childCount : 0;
+    }
+
+    CHECK(leafTriangles == dag.leafTriangles);
+    CHECK(roots == dag.rootClusters);
 }
 
 } // namespace rocks::polyte_test
