@@ -3121,6 +3121,10 @@ void RenderSceneSubsystem::RemoveLight(SlotHandle handle) noexcept {
 
     if (light->role == static_cast<uint8>(RenderLightRole::VolumetricCloud)) {
         cloudDirty_ = true;
+        // 아래에서 머티리얼 사용자를 놓으므로 렌더러가 그 머티리얼로 더 그리면 안 된다.
+        if (cloudMaterialOwner_ == light->component) {
+            cloudMaterialOwner_ = ObjectHandle{};
+        }
     }
 
     // 지정 cube 사용자를 놓는다(보낸 capture cube는 제거를 실은 packet 뒤 연결이 놓는다).
@@ -4233,9 +4237,10 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
 
     if (cloudDirty_) {
         // 가장 최근에 들어온 볼륨 구름이다(UE VolumetricCloudStack.Last() — Renderer 44.5a절 VC1).
-        // 없으면 끈다. 머티리얼이 아직 올라오지 않았으면 머티리얼 없이(그리지 않음) 값을 먼저
-        // 보내고 다시 보낼 마커를 남긴다 — 앞 구름의 머티리얼 사용자를 이미 놓았을 수 있어 렌더러가
-        // 옛 id를 쥐고 있으면 안 된다(개정 419).
+        // 없으면 끈다. 머티리얼이 아직 올라오지 않았으면 보내지 않고 렌더러가 쥔 앞 구름을 그대로
+        // 그린다(광원 함수 머티리얼과 같다, 개정 922). 앞 구름의 머티리얼 사용자를 이미 놓았으면
+        // 렌더러가 옛 id를 쥐고 있으면 안 되므로 머티리얼 없이(그리지 않음) 보낸다(개정 419). 두
+        // 경우 모두 마커를 남겨 머티리얼이 올라오면 보낸다.
         Light* active = nullptr;
         for (Light& light : lights_) {
             if (light.live && light.role == static_cast<uint8>(RenderLightRole::VolumetricCloud) &&
@@ -4246,6 +4251,8 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
 
         render::RenderVolumetricCloudDesc cloud;
         bool loading = false;
+        bool keepsPrevious = false;
+        ObjectHandle materialOwner{};
         if (active != nullptr) {
             const RenderLightRead read = ReadRenderLight(*world_, active->component);
             if (read.role == RenderLightRole::VolumetricCloud) {
@@ -4254,16 +4261,23 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
                     ResolveLightMaterial(*active, read, cloud.material);
                 loading = material == LightTextureState::Loading;
                 out.pendingLoads += loading ? 1u : 0u;
-                active->material.inFlight =
-                    material == LightTextureState::Ready ? active->material.material : AssetId{};
-                active->material.hasInFlight = true;
+                keepsPrevious = loading && !cloudMaterialOwner_.IsNull();
+                if (!keepsPrevious) {
+                    const bool ready = material == LightTextureState::Ready;
+                    active->material.inFlight = ready ? active->material.material : AssetId{};
+                    active->material.hasInFlight = true;
+                    materialOwner = ready ? active->component : ObjectHandle{};
+                }
             }
         }
 
-        out.volumetricCloudChanged = true;
-        out.volumetricCloud = cloud;
-        cloudInFlight_ = true;
         cloudDirty_ = loading;
+        if (!keepsPrevious) {
+            out.volumetricCloudChanged = true;
+            out.volumetricCloud = cloud;
+            cloudInFlight_ = true;
+            cloudMaterialOwnerInFlight_ = materialOwner;
+        }
     }
 
     if (stationaryLightOverlapDirty_) {
@@ -4331,6 +4345,10 @@ void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
         if (skyInFlight_) {
             ReplaceSentTexture(skyCubemapSent_, skyCubemapInFlight_);
         }
+
+        if (cloudInFlight_) {
+            cloudMaterialOwner_ = cloudMaterialOwnerInFlight_;
+        }
     } else {
         skyDirty_ = skyDirty_ || skyInFlight_;
         fogDirty_ = fogDirty_ || fogInFlight_;
@@ -4372,6 +4390,7 @@ void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
     fogInFlight_ = false;
     atmosphereInFlight_ = false;
     cloudInFlight_ = false;
+    cloudMaterialOwnerInFlight_ = ObjectHandle{};
     stationaryLightOverlapInFlight_ = false;
     lightmapTexels_.Commit(accepted);
 }
@@ -4413,6 +4432,8 @@ void RenderSceneSubsystem::ClearLights() noexcept {
     atmosphereInFlight_ = false;
     cloudDirty_ = false;
     cloudInFlight_ = false;
+    cloudMaterialOwner_ = ObjectHandle{};
+    cloudMaterialOwnerInFlight_ = ObjectHandle{};
     // 목록은 World의 것이 아니라 편집기가 준 것이라 남긴다. 새 연결의 장면에 다시 보낸다.
     stationaryLightOverlapDirty_ = hasStationaryLightOverlap_;
     stationaryLightOverlapInFlight_ = false;

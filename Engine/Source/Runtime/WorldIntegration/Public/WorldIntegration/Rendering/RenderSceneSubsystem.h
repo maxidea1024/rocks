@@ -1890,6 +1890,10 @@ private:
     // 장면 볼륨 구름 다시 보내기(Renderer 44.5a절 VC1 — 대기와 같은 규칙)다.
     bool cloudDirty_ = false;
     bool cloudInFlight_ = false;
+    // 렌더러가 쥔 구름 머티리얼의 사용자를 잡고 있는 구름 컴포넌트다. 없으면 null이다. 이것이 살아
+    // 있는 동안 새 구름의 머티리얼이 올라오는 중이면 앞 구름을 그대로 그린다.
+    ObjectHandle cloudMaterialOwner_{};
+    ObjectHandle cloudMaterialOwnerInFlight_{};
     // Stationary Light Overlap 광원 목록(Ignis 14.19.4절 — 다시 보내기는 대기와 같은 규칙)이다.
     Array<render::RenderOverlapLight> stationaryLightOverlap_;
     bool hasStationaryLightOverlap_ = false;
