@@ -241,10 +241,14 @@ TEST(AiSystemSwitch_MapTurnsAiOffWhilePlaying) {
     REQUIRE(listener);
     auto senses = world.AddComponent<AiPerceptionComponent>(listener.Value());
     REQUIRE(senses);
-    CHECK(world.With<AiPerceptionComponent>(senses.Value(),
-                                            [](AiPerceptionComponent& value) noexcept {
-                                                return value.ConfigureSense(AiSenseConfigHearing());
-                                            }));
+    // team이 없는 Actor끼리는 아군이고, 기본 설정은 적만 듣는다.
+    AiSenseConfigHearing hearsFriends;
+    hearsFriends.detectionByAffiliation.detectFriendlies = true;
+    const auto configured = world.With<AiPerceptionComponent>(
+        senses.Value(), [&hearsFriends](AiPerceptionComponent& value) noexcept {
+            return value.ConfigureSense(hearsFriends).IsOk();
+        });
+    REQUIRE(configured && configured.Value());
     REQUIRE(world.FinishSpawning(listener.Value()));
     REQUIRE(perception->ListenerCount() == 1);
     const Name hearing =
@@ -273,8 +277,11 @@ TEST(AiSystemSwitch_MapTurnsAiOffWhilePlaying) {
             return ObjectHandle();
         }
 
-        CHECK(world.With<Actor>(noisy.Value(),
-                                [](Actor& actor) noexcept { return actor.MakeNoise(1.0f); }));
+        // instigator가 없는 소음은 버려지므로 자기를 준다.
+        const auto made = world.With<Actor>(noisy.Value(), [](Actor& actor) noexcept {
+            return actor.MakeNoise(1.0f, actor.Handle()).IsOk();
+        });
+        CHECK(made && made.Value());
         for (int32 frame = 0; frame < 3; ++frame) {
             CHECK(host.engine->RunFrame());
         }
