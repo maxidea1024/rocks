@@ -1023,6 +1023,16 @@ public:
     // 장면의 볼륨 라이트맵 통계다(장면이 없으면 모두 0).
     VolumeLightmapStats VolumeLightmapStatsOf(RenderSceneId scene) const noexcept;
 
+    // 장면의 가상 그림자 통계다. GPU가 센 수라 몇 프레임 전의 값이다. 가상 그림자의 풀이 없는
+    // 장면이면 모두 0이다.
+    //
+    // 사용 예:
+    //   const VirtualShadowPageStats stats = gpu.VirtualShadowStatsOf(scene);
+    //   // 장면이 멈춰 있으면 stats.initializedPages가 0이다(다시 그린 페이지가 없다).
+    VirtualShadowPageStats VirtualShadowStatsOf(RenderSceneId scene) const noexcept {
+        return virtualShadows_.StatsOf(scene);
+    }
+
     // 이번 프레임 AddScenePasses가 그린 grass map(55.7절 TNR10)의 readback을 lane에 게시하고
     // handle을 retired에 붙인다. PostEditorPickReadbacks와 같은 때에 부른다. packets의 모든 요청이
     // 통지를 꼭 하나 받는다: 그린 것은 그림, 그리지 못한 것은 그 오류, 장면을 기록하지 않은 것은

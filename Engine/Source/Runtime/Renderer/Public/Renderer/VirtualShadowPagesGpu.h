@@ -31,6 +31,8 @@ struct VirtualShadowPageParameters;
 
 // 한 프레임의 페이지 관리가 GPU에서 센 수다. 몇 프레임 뒤에 온다.
 struct VirtualShadowPageStats {
+    // 센 프레임이다(VirtualShadowPagesInputs::frame).
+    uint32 frame = 0;
     uint32 poolPages = 0;
     // 그 프레임에 요청된 서로 다른 페이지다(받지 못한 것은 뺀다).
     uint32 usedPages = 0;
@@ -56,9 +58,10 @@ struct VirtualShadowPagesInputs {
     const LightGridPipelines* scans = nullptr;
     // 바뀐 물체 때문에 버릴 페이지다(9.3절). 이 프레임의 첫 FinishView까지 살아 있어야 한다.
     Span<const VirtualShadowInvalidation> invalidations;
-    // 지난 페이지를 모두 버리고 빈 풀에서 시작한다. 지난 프레임의 그리기가 실행할 때에야 실패해
-    // 무엇이 빠졌는지 모를 때 쓴다(9.6절). Previous는 그대로다.
-    bool discardAll = false;
+    // 지난 페이지에 그려 둔 것을 하나도 믿지 않고 모두 다시 그린다. 지난 프레임의 그리기가 실행할
+    // 때에야 실패해 무엇이 빠졌는지 모를 때와(9.6절), 캐시를 끌 때(9.9절) 쓴다. 페이지의 자리는
+    // 그대로 두므로, 아직 실행하지 않은 화면은 Previous를 전과 같이 읽는다.
+    bool redrawAll = false;
     // 지금까지 올라온 Polyte page의 번호다. 이 프레임의 culling이 읽는 PolyteBinding::revision과
     // 같아야 한다. 바뀌면 성긴 단계로 그린 페이지를 차례로 다시 그린다(9.6절).
     uint32 polyteRevision = 0;
@@ -233,7 +236,7 @@ private:
     Result<void> ImportPreviousTable(const SceneGpuFrame& frame) noexcept;
     Result<void> RecordRun(const SceneGpuFrame& frame,
                            Span<const VirtualShadowPageMark> marks) noexcept;
-    void ReadStats(uint32 poolPages, Span<const uint32> words) noexcept;
+    void ReadStats(const StatsBoardInfo& info, Span<const uint32> words) noexcept;
 
     Allocator* allocator_;
     Shaders shaders_;
@@ -256,8 +259,6 @@ private:
     VirtualShadowPagesInputs inputs_;
     // 기록과 차례가 아직 없다.
     bool reset_ = true;
-    // 기록과 차례를 처음으로 되돌린다. reset_이면 참이다.
-    bool discards_ = true;
     uint32 runIndex_ = 0;
     VirtualShadowRunNumbers numbers_;
     VirtualShadowReads previous_;

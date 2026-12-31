@@ -15,6 +15,7 @@ struct VirtualShadowResolutionBias {
 
 inline constexpr uint32 VirtualShadowMinPages = 512;
 inline constexpr uint32 VirtualShadowMaxPages = 16384;
+inline constexpr uint32 VirtualShadowMaxPageAge = 100000;
 inline constexpr int32 VirtualShadowMaxClipmapLevel = 30;
 inline constexpr float VirtualShadowMaxResolutionBias = 4.0f;
 inline constexpr float VirtualShadowMaxNormalBias = 100.0f;
@@ -22,8 +23,14 @@ inline constexpr float VirtualShadowMaxNormalBias = 100.0f;
 // 가상 그림자의 설정이다(Docs/Design/VirtualShadows 7.3절 — CVar render.virtual_shadows.*).
 struct VirtualShadowSettings {
     bool enabled = false;
+    // 바뀌지 않은 페이지를 다음 프레임에 다시 쓴다. 끄면 프레임마다 모두 새로 그린다. 그림자가
+    // 이상할 때 캐시 탓인지 가르는 데 쓴다.
+    bool cache = true;
     // 풀의 페이지 수다. 페이지 하나가 두 층에 128 KiB를 쓴다.
     uint32 maxPages = 2048;
+    // 화소가 읽지 않는 페이지를 풀에 남기는 프레임 수다(1 이상). 길면 다시 본 곳을 새로 그리지
+    // 않지만, 그동안 바뀐 물체를 다시 그리는 일이 는다.
+    uint32 maxPageAge = 1000;
     // 방향광의 clipmap 단계 범위다. 단계 L은 카메라 둘레 2^(L+1) cm를 맡는다.
     int32 firstClipmapLevel = 6;
     int32 lastClipmapLevel = 22;

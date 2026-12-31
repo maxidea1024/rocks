@@ -36,7 +36,7 @@ public:
     // 셰이더를 연다. 오류: 이 장치의 셰이더 집합에 없으면 NotFound다.
     ROCKS_RENDERER_API Result<void> Open(ShaderSet& shaders) noexcept;
 
-    // 이 프레임에 다시 그릴 페이지를 정한다. reset이면 페이지를 모두 버린 프레임이라 지난 것을
+    // 이 프레임에 다시 그릴 페이지를 정한다. reset이면 풀을 새로 만든 프레임이라 지난 것을
     // 잊는다. 버퍼가 없으면 새로 만든다(그때는 reset이 참이어야 한다). 오류: 열지 않았거나 페이지가
     // 없으면 InvalidArgument, 그 밖에는 그래프와 할당 오류다.
     ROCKS_RENDERER_API Result<void> BeginFrame(const SceneGpuFrame& frame, uint32 poolPages,

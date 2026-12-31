@@ -49,23 +49,24 @@ CPU 기준 구현은 시험 폴더에 둔다. 셰이더의 식을 옮긴 것이 
 
 ## 7.3 설정
 
-이름은 모두 `render.virtual_shadows.` 뒤에 온다. 처음에는 사용자가 고를 까닭이 있는 것만 CVar로 둔다. 나머지는 이 문서의 값으로 상수다. 재 보고 필요한 것만 연다. CVar는 켤 수 있게 되는 때(VS1–VS6 묶음의 끝)에 등록한다. 그 전에는 `VirtualShadowSettings`의 값만 있다. 아무 일도 하지 않는 설정을 내놓지 않는다.
+이름은 모두 `render.virtual_shadows.` 뒤에 온다. 처음에는 사용자가 고를 까닭이 있는 것만 CVar로 둔다. 나머지는 이 문서의 값으로 상수다. 재 보고 필요한 것만 연다. CVar는 하는 일이 생기는 단계에서 등록한다(표의 "단계"). 아무 일도 하지 않는 설정을 내놓지 않는다.
 
-| 이름 | 기본 | 범위 | UE |
-|---|---|---|---|
-| `enabled` | 끔 | | `r.Shadow.Virtual.Enable` |
-| `max_pages` | 2048 | 512–16384 | `MaxPhysicalPages` |
-| `clipmap.first_level`, `.last_level` | 6, 22 | 0–30 | `Clipmap.FirstLevel`, `LastLevel` |
-| `resolution_bias.directional`, `.directional_moving` | 0, 0 | −4–4 | `ResolutionLodBiasDirectional…` |
-| `resolution_bias.local`, `.local_moving` | 0, 1 | −4–4 | `ResolutionLodBiasLocal…` |
-| `max_page_age` | 1000 | 1–100000 | `Cache.MaxPageAgeSinceLastRequest` |
-| `max_small_light_updates` | 1 | 0–1024 | `MaxDistantUpdatePerFrame` |
-| `rays.directional`, `.local` | 7 | 0–64 | `SMRT.RayCount…` |
-| `samples.directional`, `.local` | 8 | 1–64 | `SMRT.SamplesPerRay…` |
-| `normal_bias` | 0.5 | 0–10 | `NormalBias` |
-| `screen_ray_length` | 0.015 | 0–0.1 | `ScreenRayLength` |
+| 이름 | 기본 | 범위 | UE | 단계 |
+|---|---|---|---|---|
+| `enabled` | 끔 | | `r.Shadow.Virtual.Enable` | VS6f |
+| `cache` | 켬 | | `r.Shadow.Virtual.Cache` | VS6f |
+| `max_pages` | 2048 | 512–16384 | `MaxPhysicalPages` | VS6f |
+| `clipmap.first_level`, `.last_level` | 6, 22 | 0–30 | `Clipmap.FirstLevel`, `LastLevel` | VS6f |
+| `resolution_bias.directional`, `.directional_moving` | 0, 0 | −4–4 | `ResolutionLodBiasDirectional…` | VS6f |
+| `resolution_bias.local`, `.local_moving` | 0, 1 | −4–4 | `ResolutionLodBiasLocal…` | VS6f |
+| `max_page_age` | 1000 | 1–100000 | `Cache.MaxPageAgeSinceLastRequest` | VS6f |
+| `max_small_light_updates` | 1 | 0–1024 | `MaxDistantUpdatePerFrame` | VS8 |
+| `rays.directional`, `.local` | 7 | 0–64 | `SMRT.RayCount…` | VS7 |
+| `samples.directional`, `.local` | 8 | 1–64 | `SMRT.SamplesPerRay…` | VS7 |
+| `normal_bias` | 0.5 | 0–100 | `NormalBias` | VS6f |
+| `screen_ray_length` | 0.015 | 0–0.1 | `ScreenRayLength` | VS7 |
 
-품질 묶음(그림자)이 바꾸는 값이다. UE `BaseScalability`와 같다.
+품질 묶음(그림자)이 바꾸는 값이다. UE `BaseScalability`와 같다. 묶음은 VS8에서 만든다. 광선의 값이 VS7에서 생기고, 묶음은 가상 그림자뿐 아니라 atlas와 안개의 기본값까지 바꾸므로 한 번에 정한다.
 
 | 값 | 낮음 | 중간 | 높음 | 매우 높음 | 최고 |
 |---|---|---|---|---|---|

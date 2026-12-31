@@ -159,12 +159,6 @@ Result<void> VirtualShadowPageReference::Run(const VirtualShadowPageRun& run) no
             return sized;
         }
 
-        if (run.discardAll) {
-            pages_.Clear();
-            order_.Clear();
-            started_ = false;
-        }
-
         redraw_.Plan(run.frame, !started_);
     }
 
@@ -306,6 +300,11 @@ Result<void> VirtualShadowPageReference::UpdatePages(const VirtualShadowPageRun&
 
         if (page.used && page.requested < run.numbers.expired) {
             page = Page{};
+        }
+
+        if (page.used && first && run.redrawAll) {
+            page.staticValid = false;
+            page.dynamicValid = false;
         }
 
         uint32 group = layout::VirtualShadowGroupEmpty;

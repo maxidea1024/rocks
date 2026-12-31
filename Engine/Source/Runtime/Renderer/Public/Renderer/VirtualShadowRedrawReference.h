@@ -33,7 +33,7 @@ public:
     // pageCount는 풀의 페이지 수(1 이상)다.
     ROCKS_RENDERER_API explicit VirtualShadowRedrawReference(uint32 pageCount) noexcept;
 
-    // 프레임의 첫머리에 이번 창을 정한다. reset이면 페이지를 모두 버린 프레임이다.
+    // 프레임의 첫머리에 이번 창을 정한다. reset이면 풀을 새로 만든 프레임이다.
     ROCKS_RENDERER_API void Plan(uint32 frame, bool reset) noexcept;
 
     // 이 프레임에 만든 목록이 넘쳤다. Plan 뒤에 부른다.

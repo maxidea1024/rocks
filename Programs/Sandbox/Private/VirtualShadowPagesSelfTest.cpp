@@ -150,8 +150,8 @@ private:
     double lightTurn_ = 0.0;
     double lampShift_ = 0.0;
     double sunTurn_ = 0.6;
-    // 이 프레임이 지난 페이지를 모두 버리는가다(VirtualShadowPagesInputs::discardAll).
-    bool discardAll_ = false;
+    // 이 프레임이 지난 페이지를 모두 다시 그리는가다(VirtualShadowPagesInputs::redrawAll).
+    bool redrawAll_ = false;
     // 이 프레임의 목록이 넘쳤는가와, 넘친 프레임과 그 때문에 창이 열린 프레임의 수다.
     bool listOverflowed_ = false;
     uint32 listOverflows_ = 0;
@@ -430,7 +430,7 @@ bool PagesTest::Record(const CaseDesc& desc, bool restoreRecords, bool fill) noe
     inputs.frame = frame_;
     inputs.scans = &scans_;
     inputs.invalidations = invalidations_.View();
-    inputs.discardAll = discardAll_;
+    inputs.redrawAll = redrawAll_;
     inputs.polyteRevision = polyteRevision_;
     if (!Check(pages_.BeginFrame(frame, inputs).IsOk(), "the frame begins")) {
         return false;
@@ -776,7 +776,7 @@ bool PagesTest::Compare(const CaseDesc& desc, Reference& reference, bool fill) n
         ViewMarks& target = views_[view];
         ok = Check(reference
                        .Run({&maps_, view, target.marks.View(), target.numbers, frame_,
-                             invalidations_.View(), camera_, discardAll_, polyteRevision_})
+                             invalidations_.View(), camera_, redrawAll_, polyteRevision_})
                        .IsOk(),
                    "the reference runs");
         if (ok) {
@@ -818,8 +818,8 @@ bool PagesTest::Compare(const CaseDesc& desc, Reference& reference, bool fill) n
 void PagesTest::RunCase(const CaseDesc& desc) noexcept {
     // 풀을 읽어 보는 프레임의 간격이다(한 번에 64 MiB쯤 읽는다).
     constexpr uint32 FillEvery = 3;
-    // 페이지를 모두 버리는 프레임이다. 풀을 읽는 프레임과 읽지 않는 프레임에 번갈아 온다.
-    constexpr uint32 DiscardEvery = 11;
+    // 페이지를 모두 다시 그리는 프레임이다. 풀을 읽는 프레임과 읽지 않는 프레임에 번갈아 온다.
+    constexpr uint32 RedrawEvery = 11;
     Reference reference(allocator_, desc.poolPages);
     bool ok = true;
     for (uint32 index = 0; ok && index < desc.frames; ++index) {
@@ -830,7 +830,7 @@ void PagesTest::RunCase(const CaseDesc& desc) noexcept {
         polyteRevision_ += !late && random_.NextUInt32Below(3) == 0 ? 1u : 0u;
         const bool fill = index % FillEvery == 0;
         listOverflowed_ = false;
-        discardAll_ = index % DiscardEvery == DiscardEvery - 1;
+        redrawAll_ = index % RedrawEvery == RedrawEvery - 1;
         pages_.Collect(device_);
         CompareStats();
         ok = BuildMaps(desc) && BuildMarks() && BuildInvalidations() &&

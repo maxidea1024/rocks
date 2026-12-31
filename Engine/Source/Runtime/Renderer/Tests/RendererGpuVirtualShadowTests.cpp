@@ -480,8 +480,8 @@ TEST(RendererGpuVirtualShadow_FailedMeshesAreLeftOut) {
     CHECK(bench.Count("Renderer.VirtualShadowMeshes") == 0);
 }
 
-// 실행할 때 묶지 못한 그리기가 있던 프레임의 다음에는 모든 페이지를 버린다. 앞쪽 pass가 읽는 지난
-// 표는 그대로다.
+// 실행할 때 묶지 못한 그리기가 있던 프레임의 다음과, 캐시를 끈 프레임에는 모든 페이지를 버린다.
+// 앞쪽 pass가 읽는 지난 표는 그대로다.
 TEST(RendererVirtualShadowsGpu_FailedDrawsDiscardEveryPage) {
     HeapBench heap;
     REQUIRE(heap.bench.Get() != nullptr);
@@ -546,6 +546,19 @@ TEST(RendererVirtualShadowsGpu_FailedDrawsDiscardEveryPage) {
     CHECK(!found);
     run(1003);
     CHECK(found);
+    bench.settings.virtualShadows.cache = false;
+    bench.renderer.SetSystemSettings(bench.settings);
+    for (uint64 number = 1004; number < 1007; ++number) {
+        run(number);
+        CHECK(!found);
+    }
+
+    bench.settings.virtualShadows.cache = true;
+    bench.renderer.SetSystemSettings(bench.settings);
+    run(1007);
+    CHECK(found);
+    // 그린 적이 없는 장면의 통계는 비어 있다.
+    CHECK(shadows.StatsOf(RenderSceneId{34, 1, 0}).poolPages == 0);
     shadows.Release(bench.graphs.device, retired);
 }
 

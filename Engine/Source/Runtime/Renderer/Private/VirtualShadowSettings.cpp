@@ -21,6 +21,7 @@ VirtualShadowResolutionBias ClampBias(const VirtualShadowResolutionBias& bias) n
 VirtualShadowSettings ClampVirtualShadowSettings(const VirtualShadowSettings& settings) noexcept {
     VirtualShadowSettings out = settings;
     out.maxPages = math::Clamp(settings.maxPages, VirtualShadowMinPages, VirtualShadowMaxPages);
+    out.maxPageAge = math::Clamp(settings.maxPageAge, 1u, VirtualShadowMaxPageAge);
     out.firstClipmapLevel =
         math::Clamp(settings.firstClipmapLevel, 0, VirtualShadowMaxClipmapLevel);
     out.lastClipmapLevel =

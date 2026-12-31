@@ -17,13 +17,6 @@
 
 namespace rocks::render {
 
-namespace renderer_virtual_shadows_gpu {
-
-// 요청되지 않은 페이지를 남기는 프레임 수다(Docs/Design/VirtualShadows 3.5절).
-constexpr uint32 MaxPageAge = 1000;
-
-} // namespace renderer_virtual_shadows_gpu
-
 RendererVirtualShadowsGpu::ViewBlocks::ViewBlocks(Allocator& allocator) noexcept
     : view(allocator, shader::ShaderParameterLayoutOf<ViewConstants>(),
            ConstantBlockLifetime::PerFrame),
@@ -158,14 +151,16 @@ Result<void> RendererVirtualShadowsGpu::OpenFrame(const SceneGpuFrame& frame,
     VirtualShadowPagesInputs pages;
     pages.maps = inputs.shadows->Maps();
     pages.viewCount = viewCount;
-    pages.poolPages = inputs.shadows->Settings().maxPages;
-    pages.maxPageAge = renderer_virtual_shadows_gpu::MaxPageAge;
+    const VirtualShadowSettings& settings = inputs.shadows->Settings();
+    pages.poolPages = settings.maxPages;
+    pages.maxPageAge = settings.maxPageAge;
     pages.frame = static_cast<uint32>(frame.number);
     pages.scans = inputs.scans;
     pages.invalidations = inputs.shadows->Invalidations();
     pages.polyteRevision = inputs.polyteRevision;
     // 지난 그래프는 이미 실행됐다. 빠진 것이 무엇인지 알 수 없으므로 모두 다시 그린다.
-    pages.discardAll = platform::AtomicExchange(&entry.drawFailures, 0u) != 0;
+    const bool failed = platform::AtomicExchange(&entry.drawFailures, 0u) != 0;
+    pages.redrawAll = failed || !settings.cache;
     if (auto begun = entry.pages.BeginFrame(frame, pages); !begun) {
         return begun;
     }
@@ -355,6 +350,16 @@ Result<void> RendererVirtualShadowsGpu::EndView(const SceneGpuFrame& frame) noex
     }
 
     return scene_->meshes.EndFrame(frame);
+}
+
+VirtualShadowPageStats RendererVirtualShadowsGpu::StatsOf(RenderSceneId scene) const noexcept {
+    for (const UniquePtr<SceneEntry>& entry : scenes_) {
+        if (entry->scene == scene) {
+            return entry->pages.Stats();
+        }
+    }
+
+    return {};
 }
 
 void RendererVirtualShadowsGpu::RemoveScene(graphics::Device& device, RenderSceneId scene,

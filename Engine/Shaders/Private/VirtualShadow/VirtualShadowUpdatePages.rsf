@@ -139,6 +139,7 @@ uint UpdateVirtualShadowPage(uint page) {
         }
 
         if ((runFlags & VirtualShadowRunFirst) != 0u) {
+            record.state &= (runFlags & VirtualShadowRunRedraw) != 0u ? ~(VirtualShadowStaticValid | VirtualShadowDynamicValid) : ~0u;
             record.state &= ~VirtualShadowOverflownLayers(page, record);
             record.state = RefineVirtualShadowPage(page, record);
         }

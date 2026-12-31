@@ -17,9 +17,10 @@
 #include "/Engine/Generated/RendererShaders/VirtualShadowPageParameters.rsh"
 #include "/Engine/Private/VirtualShadow/VirtualShadowCommon.rsh"
 
-// 이 프레임의 첫 실행이다(지난 맵 번호를 옮긴다). 풀을 막 만들었다(기록과 차례가 없다).
+// 이 프레임의 첫 실행이다(지난 맵 번호를 옮긴다). 풀을 막 만들었다(기록과 차례가 없다). 지난 페이지를 모두 다시 그린다(자리는 그대로다).
 static const uint VirtualShadowRunFirst = 1u;
 static const uint VirtualShadowRunReset = 2u;
+static const uint VirtualShadowRunRedraw = 4u;
 
 // 표의 칸 하나가 맵의 어디인지다.
 struct VirtualShadowCell {

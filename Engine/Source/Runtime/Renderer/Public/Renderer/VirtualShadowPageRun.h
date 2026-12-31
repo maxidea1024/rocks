@@ -63,8 +63,8 @@ struct VirtualShadowPageRun {
     // 프레임의 첫 실행만 본다. camera는 첫 화면의 카메라다(상자를 이 점에서 잰 float로 올린다).
     Span<const VirtualShadowInvalidation> invalidations = {};
     Vec3d camera = {};
-    // 지난 페이지를 모두 버린다(VirtualShadowPagesInputs::discardAll). 프레임의 첫 실행만 본다.
-    bool discardAll = false;
+    // 지난 페이지를 모두 다시 그린다(VirtualShadowPagesInputs::redrawAll). 프레임의 첫 실행만 본다.
+    bool redrawAll = false;
     // 지금까지 올라온 Polyte page의 번호다(VirtualShadowPagesInputs::polyteRevision). 프레임의 첫
     // 실행만 본다.
     uint32 polyteRevision = 0;

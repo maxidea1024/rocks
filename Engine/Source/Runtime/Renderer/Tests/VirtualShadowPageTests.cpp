@@ -418,14 +418,15 @@ TEST(VirtualShadowPages_KeepsRequestedPages) {
     CHECK(pages.NewRequests() == 0 && pages.Table()[lampCell] == (lampEntry & ~Draw));
 }
 
-// 모두 버리는 프레임은 풀을 처음 쓰는 것과 같다. 그다음은 다시 이어 쓴다.
-TEST(VirtualShadowPages_DiscardAllStartsOver) {
+// 모두 다시 그리는 프레임은 페이지의 자리를 그대로 두고 두 층을 모두 그린다. 그다음은 다시 이어
+// 쓴다.
+TEST(VirtualShadowPages_RedrawAllKeepsThePlaces) {
     SystemAllocator allocator;
     VirtualShadowMapList maps(allocator);
     VirtualShadowPageReference pages(allocator, 512);
     VirtualShadowRunCounter runs;
     const VirtualShadowPageMark marks[] = {One(0, 3, 5, 6, true), One(6, 0, 64, 70, true)};
-    const auto frame = [&](bool discardAll) noexcept {
+    const auto frame = [&](bool redrawAll) noexcept {
         maps.Begin(SmallSettings());
         REQUIRE(maps.AddLocalLight(1, Lamp(Vec3d()), 2.0, 10.0));
         REQUIRE(maps.AddClipmap(SunKey, 0, 1, Sun(), Vec3d()));
@@ -433,7 +434,7 @@ TEST(VirtualShadowPages_DiscardAllStartsOver) {
         runs.BeginFrame(1, 1000);
         VirtualShadowPageRun run{&maps, 0, Span<const VirtualShadowPageMark>(marks), runs.Next(),
                                  1};
-        run.discardAll = discardAll;
+        run.redrawAll = redrawAll;
         REQUIRE(pages.Run(run));
         CHECK(CountBrokenPages(pages, maps) == 0);
     };
@@ -441,10 +442,17 @@ TEST(VirtualShadowPages_DiscardAllStartsOver) {
     CHECK(pages.NewRequests() == 2);
     frame(false);
     CHECK(pages.NewRequests() == 0);
+    constexpr uint32 Draw = VirtualShadowTableDrawStatic | VirtualShadowTableDrawDynamic;
+    const auto entryOf = [&](const VirtualShadowPageMark& mark) noexcept {
+        return pages.Table()[CellOf(maps.Maps()[mark.map], mark.mip, mark.firstX, mark.firstY)];
+    };
+    const uint32 kept[] = {entryOf(marks[0]) & ~Draw, entryOf(marks[1]) & ~Draw};
+    CHECK((entryOf(marks[0]) & Draw) == 0);
     frame(true);
-    CHECK(pages.NewRequests() == 2 && pages.FreePages() == 512 && pages.InitPages().Size() == 2);
+    CHECK(pages.NewRequests() == 0 && pages.FreePages() == 510 && pages.InitPages().Size() == 2);
+    CHECK(entryOf(marks[0]) == (kept[0] | Draw) && entryOf(marks[1]) == (kept[1] | Draw));
     frame(false);
-    CHECK(pages.NewRequests() == 0 && pages.FreePages() == 510);
+    CHECK(pages.NewRequests() == 0 && (entryOf(marks[0]) & Draw) == 0);
 }
 
 // 목록이 넘친 프레임에 그린 층만 다시 그린다. 정적 층은 동적 층과 따로 본다(9.6절).
@@ -707,8 +715,9 @@ TEST(VirtualShadowPages_DropsExpiredPages) {
 }
 
 // 화면이 둘이면 지역 광원의 페이지를 함께 쓰고, 뒤 실행은 앞 실행이 그린 것을 다시 그리지 않는다.
-// 아직 실행하지 않은 화면의 거친 페이지는 뺏지 않는다.
-TEST(VirtualShadowPages_SharesPagesBetweenViews) {
+// 아직 실행하지 않은 화면의 거친 페이지는 뺏지 않는다. redraws면 둘째 프레임이 모든 페이지를 다시
+// 그린다. 그때도 거친 페이지의 자리를 지켜야 둘째 화면의 앞쪽 pass가 지난 표를 읽을 수 있다.
+void SharePagesBetweenViews(bool redraws) noexcept {
     SystemAllocator allocator;
     VirtualShadowMapList maps(allocator);
     VirtualShadowPageReference pages(allocator, 512);
@@ -726,29 +735,41 @@ TEST(VirtualShadowPages_SharesPagesBetweenViews) {
         const VirtualShadowPageMark two[] = {
             lamp, One(9, 0, 64, 64, true), {11, 0, false, 62, 62, 65, 65}};
         // 둘째 프레임의 첫 화면은 풀을 넘치게 요청한다.
-        REQUIRE(pages.Run({&maps, 0, Span<const VirtualShadowPageMark>(one, frame == 0 ? 2 : 3),
-                           runs.Next(), 1}));
+        VirtualShadowPageRun first{
+            &maps, 0, Span<const VirtualShadowPageMark>(one, frame == 0 ? 2 : 3), runs.Next(), 1};
+        first.redrawAll = redraws && frame == 1;
+        REQUIRE(pages.Run(first));
         CHECK(CountBrokenPages(pages, maps) == 0);
+        constexpr uint32 Draw = VirtualShadowTableDrawStatic | VirtualShadowTableDrawDynamic;
         const uint32 shared = pages.Table()[CellOf(maps.Maps()[0], 0, 1, 1)];
+        CHECK((shared & Draw) == (frame == 0 || redraws ? Draw : 0u));
         if (frame == 1) {
             // 이 화면이 쓰는 17쪽과 둘째 화면의 거친 16쪽을 남긴다.
             CHECK(pages.FreePages() == 512 - 17 - 16);
             CHECK(pages.NewRequests() == 484 && pages.FailedRequests() == 484 - 479);
         }
 
-        REQUIRE(pages.Run({&maps, 1, Span<const VirtualShadowPageMark>(two, 3), runs.Next(), 1}));
+        VirtualShadowPageRun second{&maps, 1, Span<const VirtualShadowPageMark>(two, 3),
+                                    runs.Next(), 1};
+        second.redrawAll = first.redrawAll;
+        REQUIRE(pages.Run(second));
         CHECK(CountBrokenPages(pages, maps) == 0);
         const uint32 again = pages.Table()[CellOf(maps.Maps()[0], 0, 1, 1)];
-        constexpr uint32 Draw = VirtualShadowTableDrawStatic | VirtualShadowTableDrawDynamic;
         CHECK((again & ~Draw) == (shared & ~Draw) && (again & Draw) == 0);
         // 앞 화면의 페이지는 표에 남고 이번에 그리지 않는다.
         const uint32 before = pages.Table()[CellOf(maps.Maps()[6], 0, 64, 64)];
         CHECK((before & VirtualShadowTableHere) != 0 && (before & Draw) == 0);
         if (frame == 1) {
-            CHECK((pages.Table()[CellOf(maps.Maps()[11], 0, 63, 63)] & VirtualShadowTableHere) !=
-                  0);
+            const uint32 coarse = pages.Table()[CellOf(maps.Maps()[11], 0, 63, 63)];
+            CHECK((coarse & VirtualShadowTableHere) != 0);
+            CHECK((coarse & Draw) == (redraws ? Draw : 0u));
         }
     }
+}
+
+TEST(VirtualShadowPages_SharesPagesBetweenViews) {
+    SharePagesBetweenViews(false);
+    SharePagesBetweenViews(true);
 }
 
 // 임의의 요청과 이동을 되풀이한다: 받은 요청은 표에 있고, 없는 칸은 가장 가까운 성긴 페이지를

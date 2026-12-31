@@ -14,6 +14,7 @@
 #include "RaySceneCVars.h"
 #include "IdleMovableShadowCVars.h"
 #include "RayShadowCVars.h"
+#include "VirtualShadowCVars.h"
 #include "PathTracingCVars.h"
 #include "RayTracedGiCVars.h"
 #include "VirtualTextureCVars.h"
@@ -729,6 +730,10 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         return registered;
     }
 
+    if (auto registered = RegisterVirtualShadowCVars(context); !registered) {
+        return registered;
+    }
+
     if (auto registered = RegisterRayTracedGiCVars(context); !registered) {
         return registered;
     }
@@ -869,6 +874,7 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
     settings.radia = RadiaSettingsFromCVars();
     settings.rayScene = RaySceneSettingsFromCVars();
     settings.rayShadows = RayShadowSettingsFromCVars();
+    settings.virtualShadows = VirtualShadowSettingsFromCVars();
     settings.rayTracedGi = RayTracedGiSettingsFromCVars();
     settings.pathTracing = PathTracingSystemSettingsFromCVars();
     settings.virtualTexture = VirtualTextureSettingsFromCVars();

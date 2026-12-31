@@ -152,6 +152,9 @@ public:
     ROCKS_RENDERER_API void Release(graphics::Device& device,
                                     Array<RenderHandle>& retired) noexcept;
 
+    // 장면의 가장 최근 통계다. 풀이 없는 장면이면 모두 0이다.
+    ROCKS_RENDERER_API VirtualShadowPageStats StatsOf(RenderSceneId scene) const noexcept;
+
     // 풀을 가진 장면의 수다.
     usize SceneCount() const noexcept {
         return scenes_.Size();

@@ -1,3 +1,5 @@
+#include <Config/ConfigContext.h>
+#include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/RandomStream.h>
@@ -7,6 +9,8 @@
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/ViewDesc.h>
 #include <Renderer/RenderView.h>
+#include <Renderer/RendererSettings.h>
+#include <Renderer/RendererSystemSettings.h>
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/VirtualShadowClipmap.h>
 #include <Renderer/VirtualShadowDetail.h>
@@ -594,30 +598,79 @@ TEST(VirtualShadowTables_FitManyLights) {
 TEST(VirtualShadowSettings_Clamp) {
     const VirtualShadowSettings defaults;
     CHECK((ClampVirtualShadowSettings(defaults) == defaults));
-    CHECK(!defaults.enabled);
+    CHECK(!defaults.enabled && defaults.cache);
     VirtualShadowSettings low;
     low.maxPages = 1;
+    low.maxPageAge = 0;
     low.firstClipmapLevel = -3;
     low.lastClipmapLevel = -5;
     low.directionalBias = {-9.0f, 9.0f};
     low.localBias = {platform::PlatformMath::QuietNaN<float>(), 1.0f};
     low.normalBias = -1.0f;
     low = ClampVirtualShadowSettings(low);
-    CHECK(low.maxPages == VirtualShadowMinPages);
+    CHECK(low.maxPages == VirtualShadowMinPages && low.maxPageAge == 1);
     CHECK(low.firstClipmapLevel == 0 && low.lastClipmapLevel == 0);
     CHECK((low.directionalBias == VirtualShadowResolutionBias{-4.0f, 4.0f}));
     CHECK((low.localBias == VirtualShadowResolutionBias{0.0f, 1.0f}));
     CHECK(low.normalBias == 0.0f);
     VirtualShadowSettings high;
     high.maxPages = 1u << 20;
+    high.maxPageAge = 1u << 30;
     high.firstClipmapLevel = 40;
     high.lastClipmapLevel = 50;
     high.normalBias = 1.0e6f;
     high = ClampVirtualShadowSettings(high);
     CHECK(high.maxPages == VirtualShadowMaxPages);
+    CHECK(high.maxPageAge == VirtualShadowMaxPageAge);
     CHECK(high.firstClipmapLevel == VirtualShadowMaxClipmapLevel);
     CHECK(high.lastClipmapLevel == VirtualShadowMaxClipmapLevel);
     CHECK(high.normalBias == VirtualShadowMaxNormalBias);
+}
+
+// 설정은 CVar에서 온다. 품질 묶음 없이도 기본값은 설정 struct와 같다.
+TEST(VirtualShadowSettings_FromCVars) {
+    {
+        test::config::ConfigFixture fixture(test::config::DevelopmentRules());
+        config::ConfigContext& context = fixture.Context();
+        REQUIRE(RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK((RendererSystemSettingsFromCVars().virtualShadows == VirtualShadowSettings{}));
+    }
+
+    test::config::ConfigFixture fixture(test::config::DevelopmentRules());
+    config::ConfigContext& context = fixture.Context();
+    REQUIRE(RegisterRendererSettings(context));
+    const char* const assignments[][2] = {
+        {"render.virtual_shadows.enabled", "true"},
+        {"render.virtual_shadows.cache", "false"},
+        {"render.virtual_shadows.max_pages", "1024"},
+        {"render.virtual_shadows.max_page_age", "30"},
+        {"render.virtual_shadows.clipmap.first_level", "7"},
+        {"render.virtual_shadows.clipmap.last_level", "18"},
+        {"render.virtual_shadows.resolution_bias.directional", "-1.5"},
+        {"render.virtual_shadows.resolution_bias.directional_moving", "0.5"},
+        {"render.virtual_shadows.resolution_bias.local", "1"},
+        {"render.virtual_shadows.resolution_bias.local_moving", "2"},
+        {"render.virtual_shadows.normal_bias", "0.25"}};
+    for (const auto& assignment : assignments) {
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                      assignment[1]));
+    }
+
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    VirtualShadowSettings expected;
+    expected.enabled = true;
+    expected.cache = false;
+    expected.maxPages = 1024;
+    expected.maxPageAge = 30;
+    expected.firstClipmapLevel = 7;
+    expected.lastClipmapLevel = 18;
+    expected.directionalBias = {-1.5f, 0.5f};
+    expected.localBias = {1.0f, 2.0f};
+    expected.normalBias = 0.25f;
+    CHECK((RendererSystemSettingsFromCVars().virtualShadows == expected));
 }
 
 } // namespace virtual_shadow_map_tests_file
