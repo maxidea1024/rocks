@@ -8,7 +8,7 @@
 |---|---|---|
 | MX9i1 | 관련 에셋 찾기(`RelatedAssetFinder`)와 최근에 연 에셋의 기억(`RelatedAssetHistory`) | 없음 |
 | MX9i2 | 창 틀의 오른쪽 툴바 칸(MXR20), 단추 줄(`RelatedAssetBar`), 스킨 메시 창에 붙이기 | MX9i1 |
-| MX9i3 | 애니메이션 블렌드·컴포지션·그래프 창에 붙이기 | MX9i2, EditorAnimation 담당 세션의 확인 |
+| MX9i3 | 애니메이션 블렌드·컴포지션·그래프 창에 붙이기(AnimationComposition 세션이 한다) | MX9i2 |
 | MX9i4 | Toolbox 탭 | 스킨 메시를 고치는 모델링 도구. 아직 없어 기다린다 |
 
 ## 20.2 결정
@@ -90,7 +90,10 @@ public:
 
 ## 20.5 요청
 
-- **MXR20 오른쪽 툴바 칸**(Strata — `ShellAssetEditors`): `AssetEditorContent::toolBarEnd`(`SharedPtr<ui::Element>`, 없으면 비움). 창 틀이 툴바 줄의 오른쪽 끝에 넣고, 내용의 release 때 뺀다. UE `FAssetEditorToolkit::AddToolbarWidget`에 해당한다. 이 세션이 구현하고 Strata가 확인한다.
+- **MXR20 오른쪽 툴바 칸**(Strata — `ShellAssetEditors`): `AssetEditorContent::toolBarEnd`(`SharedPtr<ui::Element>`, 없으면 비움). UE `FAssetEditorToolkit::AddToolbarWidget`에 해당한다. 이 세션이 구현하고 Strata가 확인한다.
+  1. 순서는 툴바, `toolBarEnd`, Read Only 표시다(UE `AssetEditorToolkit.cpp` GenerateToolbar). `toolBarEnd` 왼쪽에 4의 여백이 있고 세로로는 가운데다.
+  2. `toolBarEnd`가 있거나 읽기 전용일 때만 가로 줄을 만든다. 둘 다 없는 창의 배치는 전과 같다. 툴바를 다시 짓는 일은 툴바 자리 안에서만 일어난다.
+  3. 내용의 release를 부른 뒤에 줄에서 뺀다. 창을 여는 도중에 실패한 길도 같다. 요소는 `element`처럼 내용과 함께 놓는다(그때까지 모듈의 코드 lease를 쥔다).
 
 ## 20.6 시험
 
@@ -98,5 +101,5 @@ public:
 - 고르기: 창의 에셋, 기준 스켈레톤, 최근 것, 최근 것이 후보에서 빠진 뒤, 지워진 에셋, 기록 64개 넘침.
 - 다시 찾기: 바뀐 것이 없으면 찾지 않음, 색인만 바뀜, 기록만 바뀜, 찾기 실패 뒤 앞 결과와 다음 성공.
 - 줄: 눌린 칸, dirty의 켜짐과 꺼짐, 화살표의 있고 없음, 누르기가 연 에셋, 창의 에셋을 누름, 메뉴의 두 묶음, 고르기와 같은 것을 다시 고르기, release 뒤.
-- 창 틀: `toolBarEnd`의 자리와 폭, 없는 창의 배치가 그대로, 툴바를 다시 지은 뒤, release 뒤.
+- 창 틀: `toolBarEnd`의 자리와 폭, 읽기 전용 표시와의 순서, 툴바를 다시 지은 뒤, release 뒤, 여는 도중 실패, 좁은 창에서 툴바가 넘침 메뉴로 들어감.
 - self-test 캡처: `SkeletalMeshRelatedAssets.ppm`.

@@ -394,6 +394,9 @@ struct HostEditorLog {
     // 배치를 따로 저장하는 창의 묶음 이름이다.
     StringView layoutVariant;
     WeakPtr<ui::DockManager> docks;
+    // 0보다 크면 이 크기의 toolBarEnd를 준다(MeshEditor 20.5절).
+    Vec2 toolBarEndSize{};
+    WeakPtr<ui::Element> toolBarEnd;
     // 참이면 내용 안 요소 목록(elementCommands)을 준다(MaterialEditor 5.8절 ME1c2 세부 4).
     bool withElementCommands = false;
     WeakPtr<ui::CommandList> elementCommands;
@@ -580,12 +583,25 @@ AssetEditorFactory MakeHostEditorFactory(HostEditorLog& log) noexcept {
             self->elementCommands = WeakPtr<ui::CommandList>(elementCommands);
         }
 
+        SharedPtr<ui::Element> toolBarEnd;
+        if (self->toolBarEndSize.x > 0.0f) {
+            auto end = SharedPtr<ui::Frame>::TryMake(self->allocator, self->allocator);
+            if (!end) {
+                return Result<AssetEditorContent>::Failure(end.Error());
+            }
+
+            end.Value()->SetDesiredSize(self->toolBarEndSize);
+            toolBarEnd = SharedPtr<ui::Element>(end.Value());
+            self->toolBarEnd = WeakPtr<ui::Element>(toolBarEnd);
+        }
+
         self->commands = WeakPtr<ui::CommandList>(commands.Value());
         AssetEditorContent content{
             .element = Move(element),
             .commands = commands.Value(),
             .elementCommands = Move(elementCommands),
             .docks = Move(docks),
+            .toolBarEnd = Move(toolBarEnd),
             .layoutVariant = self->layoutVariant,
             .release = Delegate<void()>::CreateLambda([self]() noexcept {
                 ++self->releases;
@@ -2507,6 +2523,83 @@ TEST(AssetEditorHost_ReadOnlyGameAsset) {
     CHECK(!host.IsReadOnly(plain));
     CHECK(host.FindReadOnlyBadge(plain) == nullptr);
     CHECK(!host.FindReadOnlyReason(plain).HasValue());
+}
+
+// 내용의 toolBarEnd는 툴바 줄의 오른쪽 끝, Read Only 표시의 왼쪽이다(MeshEditor 20.5절). 툴바를
+// 다시 지어도 남고, 내용을 놓으면 줄에서 빠지고, 창이 없어지면 함께 없어진다.
+TEST(AssetEditorHost_ToolBarEnd) {
+    HostBench bench;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    const AssetId graph = FixedId(GraphHostId);
+    EditorPackageSet& set = bench.scene.session.Packages();
+    REQUIRE(set.Open(graph, nullptr, nullptr) && set.MarkReadOnly(graph));
+    bench.editorLog.toolBarEndSize = Vec2(120.0f, 10.0f);
+    REQUIRE(host.Open(graph));
+    REQUIRE(bench.windows.Step());
+    editor::ShellMenuToolBar* toolBar = host.FindToolBar(graph);
+    REQUIRE(toolBar != nullptr && toolBar->Current() != nullptr);
+    {
+        const SharedPtr<ui::Element> end = bench.editorLog.toolBarEnd.Lock();
+        ui::Element* badge = host.FindReadOnlyBadge(graph);
+        REQUIRE(end && badge != nullptr);
+        const auto bar = toolBar->Current()->GetGeometry().WindowBounds();
+        const auto shown = end->GetGeometry().WindowBounds();
+        const auto readOnly = badge->GetGeometry().WindowBounds();
+        REQUIRE(bar && shown && readOnly);
+        CHECK(shown.Value().max.x - shown.Value().min.x == 120.0f);
+        CHECK(shown.Value().max.y - shown.Value().min.y == 10.0f);
+        CHECK(bar.Value().max.x + 4.0f <= shown.Value().min.x);
+        CHECK(shown.Value().max.x <= readOnly.Value().min.x);
+        CHECK(!toolBar->Current()->IsOverflowing());
+
+        toolBar->RequestRebuild();
+        REQUIRE(bench.windows.Step());
+        CHECK(!toolBar->IsRebuildPending() && end->Parent() != nullptr);
+
+        // 등록이 빠지면 창이 닫히기 전에 줄에서 빠진다.
+        bench.editorToken.Reset();
+        CHECK(bench.editorLog.releases == 1 && end->Parent() == nullptr);
+        CHECK(badge->Parent() != nullptr);
+    }
+
+    REQUIRE(bench.windows.Step());
+    CHECK(!bench.editorLog.toolBarEnd.Lock());
+}
+
+// 좁은 창에서는 toolBarEnd가 제 폭을 지키고 툴바의 칸이 넘침 메뉴로 들어간다.
+TEST(AssetEditorHost_ToolBarEndKeepsWidth) {
+    HostBench bench;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    constexpr float LeftForToolBar = 40.0f;
+    const float width = static_cast<float>(GraphEditorWidth) - LeftForToolBar;
+    bench.editorLog.toolBarEndSize = Vec2(width, 10.0f);
+    REQUIRE(host.Open(FixedId(GraphHostId)));
+    REQUIRE(bench.windows.Step());
+    editor::ShellMenuToolBar* toolBar = host.FindToolBar(FixedId(GraphHostId));
+    const SharedPtr<ui::Element> end = bench.editorLog.toolBarEnd.Lock();
+    REQUIRE(toolBar != nullptr && toolBar->Current() != nullptr && end);
+    const auto shown = end->GetGeometry().WindowBounds();
+    REQUIRE(shown);
+    CHECK(shown.Value().max.x - shown.Value().min.x == width);
+    CHECK(toolBar->Current()->IsOverflowing());
+}
+
+// 창을 만들지 못하면 내용을 놓고 toolBarEnd도 남지 않는다.
+TEST(AssetEditorHost_ToolBarEndOpenFailure) {
+    HostBench bench;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    bench.editorLog.toolBarEndSize = Vec2(120.0f, 10.0f);
+    host.SetWindowMaker(ShellAssetEditors::WindowMaker::CreateLambda(
+        [](Allocator&,
+           const platform::WindowDesc&) noexcept -> Result<UniquePtr<platform::Window>> {
+            return Result<UniquePtr<platform::Window>>::Failure(ErrorCode::OutOfMemory);
+        }));
+    CHECK(!host.Open(FixedId(GraphHostId)));
+    CHECK(host.Count() == 0 && bench.editorLog.releases == 1);
+    CHECK(!bench.editorLog.toolBarEnd.Lock());
 }
 
 // 패키지 판정으로 읽기 전용인 `/Game` 에셋 창은 표시 이유가 Package다(세부 3 툴팁).
