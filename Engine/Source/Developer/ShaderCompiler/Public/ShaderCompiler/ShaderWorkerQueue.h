@@ -44,8 +44,8 @@ public:
     void Post(Span<ShaderWorkerTicket* const> tickets) noexcept;
 
     // 이 자리의 다음 묶음을 기다려 받는다. finished는 방금 끝낸 묶음(처음이면 null)이고, 자리가 빈
-    // 상태가 된 뒤에 그 done을 켠다. 그래서 끝을 기다리던 쪽이 바로 넣은 묶음도 이 자리에 갈 수
-    // 있다. null이면 자리가 멈췄고 더 돌 묶음이 없다.
+    // 상태가 된 뒤에 끝낸다(ShaderWorkerCompletions::Finish). 그래서 끝을 기다리던 쪽이 바로 넣은
+    // 묶음도 이 자리에 갈 수 있다. null이면 자리가 멈췄고 더 돌 묶음이 없다.
     ShaderWorkerTicket* Next(uint32 seat, ShaderWorkerTicket* finished) noexcept;
 
 private:

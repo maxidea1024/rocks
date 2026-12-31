@@ -517,7 +517,7 @@ Result<void> ShaderWorkerChannel::Start(const ShaderWorkerLaunch& launch,
 void ShaderWorkerChannel::Post(ShaderWorkerTicket& ticket) noexcept {
     if (state_ == nullptr) {
         ticket.out->outcome = ShaderWorkerBatchOutcome::ShutDown;
-        ticket.done.Signal();
+        ShaderWorkerCompletions::Finish(ticket);
         return;
     }
 

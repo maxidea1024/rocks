@@ -1,6 +1,7 @@
 #include <ShaderCompiler/ShaderWorkerQueue.h>
 
 #include <ShaderCompiler/ShaderWorkerChannel.h>
+#include <ShaderCompiler/ShaderWorkerCompletions.h>
 
 // 워커 채널의 공유 큐(Docs/Design/ShaderSystem 16.7절 SSD108)다. 규칙은 공개 헤더 주석을 따른다.
 namespace rocks::shader {
@@ -32,7 +33,7 @@ void ShaderWorkerQueue::Post(Span<ShaderWorkerTicket* const> tickets) noexcept {
         ticket->next = nullptr;
         if (!isOpen) {
             ticket->out->outcome = ShaderWorkerBatchOutcome::ShutDown;
-            ticket->done.Signal();
+            ShaderWorkerCompletions::Finish(*ticket);
             continue;
         }
 
@@ -61,7 +62,7 @@ ShaderWorkerTicket* ShaderWorkerQueue::Next(uint32 seat, ShaderWorkerTicket* fin
     seats_[seat].isIdle = next == nullptr && !seats_[seat].isStopping;
     if (finished != nullptr) {
         // 기다리던 쪽이 곧 묶음을 없앨 수 있으므로 이 뒤에는 finished를 보지 않는다.
-        finished->done.Signal();
+        ShaderWorkerCompletions::Finish(*finished);
     }
 
     // Post와 Stop이 빈 상태를 끝낸다. 자리 목록은 기다리는 동안 자랄 수 있어 번호로 다시 읽는다.

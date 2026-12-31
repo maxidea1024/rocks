@@ -3,6 +3,7 @@
 #include <Platform/Sync.h>
 #include <Platform/Thread.h>
 #include <ShaderCompiler/ShaderWorkerChannel.h>
+#include <ShaderCompiler/ShaderWorkerCompletions.h>
 #include <ShaderCompiler/ShaderWorkerQueue.h>
 #include <TestSupport/Test.h>
 
@@ -147,6 +148,81 @@ TEST(ShaderWorkerQueue_StopWakesAWaitingSeat) {
     queue.Stop(0);
     (void)thread.Join();
     CHECK(call.received == nullptr);
+}
+
+// 끝난 묶음은 넣은 순서가 아니라 끝난 순서로 받는다(16.7절 SSD110). 앞에 넣은 묶음이 아직 돌아도 뒤
+// 묶음을 받고, 받은 묶음은 done이 켜져 있다.
+TEST(ShaderWorkerCompletions_GivesBatchesInTheOrderTheyFinish) {
+    ShaderWorkerQueue queue(TestAllocator());
+    REQUIRE(queue.Join());
+    REQUIRE(queue.Join());
+    Batches batches;
+    ShaderWorkerCompletions completions;
+    constexpr usize Posted = 4;
+    for (usize index = 0; index < Posted; ++index) {
+        batches.tickets[index].completions = &completions;
+    }
+
+    queue.Post(batches.Range(0, Posted));
+    CHECK(queue.Next(0, nullptr) == &batches.tickets[0]);
+    CHECK(queue.Next(1, nullptr) == &batches.tickets[1]);
+    // 자리 0이 첫 묶음을 붙든 동안 자리 1이 셋을 차례로 받는다.
+    CHECK(queue.Next(1, &batches.tickets[1]) == &batches.tickets[2]);
+    CHECK(queue.Next(1, &batches.tickets[2]) == &batches.tickets[3]);
+    ShaderWorkerTicket* const taken = completions.Take();
+    REQUIRE(taken == &batches.tickets[1]);
+    REQUIRE(taken->next == &batches.tickets[2]);
+    CHECK(taken->next->next == nullptr);
+    CHECK(batches.IsDone(1) && batches.IsDone(2) && !batches.IsDone(0) && !batches.IsDone(3));
+    // 한 번 받은 묶음은 다시 주지 않는다.
+    queue.Stop(0);
+    queue.Stop(1);
+    CHECK(queue.Next(0, &batches.tickets[0]) == nullptr);
+    CHECK(queue.Next(1, &batches.tickets[3]) == nullptr);
+    ShaderWorkerTicket* const rest = completions.Take();
+    REQUIRE(rest == &batches.tickets[0]);
+    CHECK(rest->next == &batches.tickets[3] && batches.tickets[3].next == nullptr);
+}
+
+// 살아 있는 자리가 없어 바로 끝난 묶음도 목록에 들어간다(받는 쪽이 영원히 기다리지 않는다).
+TEST(ShaderWorkerCompletions_IncludesBatchesOfAClosedQueue) {
+    ShaderWorkerQueue queue(TestAllocator());
+    Batches batches;
+    ShaderWorkerCompletions completions;
+    constexpr usize Posted = 2;
+    for (usize index = 0; index < Posted; ++index) {
+        batches.tickets[index].completions = &completions;
+    }
+
+    queue.Post(batches.Range(0, Posted));
+    ShaderWorkerTicket* const taken = completions.Take();
+    REQUIRE(taken == &batches.tickets[0]);
+    CHECK(taken->next == &batches.tickets[1] && batches.tickets[1].next == nullptr);
+    CHECK(batches.IsDone(0) && batches.IsDone(1) &&
+          batches.results[1].outcome == ShaderWorkerBatchOutcome::ShutDown);
+}
+
+// 기다리던 쪽은 다른 스레드가 묶음을 끝낼 때 깨어난다.
+TEST(ShaderWorkerCompletions_WakesTheWaitingTaker) {
+    ShaderWorkerQueue queue(TestAllocator());
+    REQUIRE(queue.Join());
+    Batches batches;
+    ShaderWorkerCompletions completions;
+    batches.tickets[0].completions = &completions;
+    queue.Post(batches.Range(0, 1));
+    CHECK(queue.Next(0, nullptr) == &batches.tickets[0]);
+    NextCall call;
+    call.queue = &queue;
+    call.finished = &batches.tickets[0];
+    call.received = &batches.tickets[0];
+    platform::Thread thread;
+    REQUIRE(thread.Start(&NextCall::Entry, &call, platform::ThreadOptions{}) ==
+            platform::ThreadStatus::Success);
+    ShaderWorkerTicket* const taken = completions.Take();
+    ShaderWorkerChannel::Wait(batches.tickets[0]);
+    queue.Stop(0);
+    (void)thread.Join();
+    CHECK(taken == &batches.tickets[0] && call.received == nullptr);
 }
 
 } // namespace rocks::shader_worker_queue_test
