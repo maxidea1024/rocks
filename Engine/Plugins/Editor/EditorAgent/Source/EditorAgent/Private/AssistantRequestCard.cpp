@@ -2,7 +2,6 @@
 
 #include "AgentChatPath.h"
 #include "AssistantAnswer.h"
-#include "AssistantLinkDecorator.h"
 #include "AssistantDiffView.h"
 #include "AssistantStyle.h"
 #include "AssistantText.h"
@@ -22,7 +21,6 @@
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Layout/WrapStack.h>
 #include <UiFramework/Scrolling/ScrollView.h>
-#include <UiFramework/Text/Markdown/MarkdownView.h>
 #include <UiFramework/Text/RichText/RichText.h>
 #include <UiFramework/Text/TextLabel.h>
 
