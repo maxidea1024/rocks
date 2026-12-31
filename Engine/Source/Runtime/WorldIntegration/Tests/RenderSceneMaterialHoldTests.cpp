@@ -663,7 +663,10 @@ TEST(WorldIntegration_MaterialHoldLosesTheDevice) {
 
     CHECK(logs.Warnings() == 2);
     REQUIRE(rig.scene->AttachConnection(nullptr));
-    CHECK(rig.Users(HeldAsset) == 0 && late.State() == HoldState::NoRenderer);
+    CHECK(hold.State() == HoldState::NoRenderer && late.State() == HoldState::NoRenderer);
+    // 렌더러에 보냈던 머티리얼은 제거를 실은 packet 뒤에 놓는다.
+    REQUIRE(step(HoldReleaseFrames));
+    CHECK(rig.Users(HeldAsset) == 0);
     REQUIRE(rig.scene->AttachConnection(rig.connection.Get()));
     REQUIRE(step(HoldReleaseFrames));
     CHECK(hold.State() == HoldState::Ready && late.State() == HoldState::Ready);
