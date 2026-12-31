@@ -36,6 +36,8 @@ constexpr uint32 DeferredLightDataSlot = 0;
 constexpr uint32 DeferredLightGridSlot = 1;
 // 이종 볼륨 AVSM 버퍼 자리다(47.5e절 HV6b — 직접광 PS).
 constexpr uint32 DeferredHeterogeneousVolumeShadowAvsmSlot = 2;
+// 가상 그림자의 표와 맵 자료다(Docs/Design/VirtualShadows 8.3절).
+constexpr uint32 DeferredVirtualShadowPagesSlot = 3;
 
 graphics::PipelineBindingNames DeferredLightingBindingNames() noexcept {
     graphics::PipelineBindingNames names;
@@ -43,6 +45,7 @@ graphics::PipelineBindingNames DeferredLightingBindingNames() noexcept {
     names.bufferViews[DeferredLightGridSlot] = "forwardLight_lightGrid";
     names.bufferViews[DeferredHeterogeneousVolumeShadowAvsmSlot] =
         HeterogeneousVolumeShadowAvsmName;
+    names.bufferViews[DeferredVirtualShadowPagesSlot] = "forwardLight_virtualShadowPages";
     return names;
 }
 
@@ -187,6 +190,12 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (!reflection && inputs.virtualShadows.pages.IsNull()) {
+        Log::Error(LogRenderer, "Renderer deferred lighting pass needs the virtual shadow pages "
+                                "(empty ones when absent)");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // SSR 결과는 반사 합성 pass만 읽는다(직접 조명 pass는 SSR보다 먼저 돈다 — 34.2절 RS10b).
     if (reflection && inputs.screenSpaceReflections.IsNull()) {
         Log::Error(
@@ -260,6 +269,8 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         parameters->translucentShadow.atlas.sampler =
             SamplerOverride::Of(TranslucentShadowAtlasSampler());
         parameters->rayShadowMask.texture = inputs.rayShadowMask;
+        parameters->forwardLight.virtualShadowPages.view = inputs.virtualShadows.pages;
+        parameters->forwardLight.virtualShadowPool.texture = inputs.virtualShadows.pool;
     }
 
     if (layered) {
@@ -307,6 +318,8 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
             .BufferView(inputs.heterogeneousVolumeShadowAvsm, graphics::ResourceAccess::SrvGraphics)
             .Texture(inputs.translucentShadowAtlas, graphics::ResourceAccess::SrvGraphics)
             .Texture(inputs.rayShadowMask, graphics::ResourceAccess::SrvGraphics);
+        DeclareVirtualShadowReads(inputs.virtualShadows, graphics::ResourceAccess::SrvGraphics,
+                                  accesses);
     }
 
     if (layered) {

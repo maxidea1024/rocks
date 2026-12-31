@@ -1033,7 +1033,7 @@ void VulkanDevice::Retire(TextureHandle handle) noexcept {
 
     platform::LockGuard lock(gate_);
     TextureRecord* record = textures_.Find(handle.slot);
-    if (record == nullptr || handle == white_ || record->retirePending) {
+    if (record == nullptr || substitutes_.Contains(handle) || record->retirePending) {
         return;
     }
 

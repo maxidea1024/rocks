@@ -1357,6 +1357,10 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "FontFaceCountReduced";
     case AssetDiagnosticCode::FontFaceNotScalable:
         return "FontFaceNotScalable";
+    case AssetDiagnosticCode::PolyteAssemblyPart:
+        return "PolyteAssemblyPart";
+    case AssetDiagnosticCode::PolyteFallbackLimited:
+        return "PolyteFallbackLimited";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:
@@ -1544,6 +1548,8 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::FontExtensionMismatch:
     case AssetDiagnosticCode::FontFaceCountReduced:
     case AssetDiagnosticCode::FontFaceNotScalable:
+    case AssetDiagnosticCode::PolyteAssemblyPart:
+    case AssetDiagnosticCode::PolyteFallbackLimited:
     case AssetDiagnosticCode::PrefabReferenceToRemovedNode:
     case AssetDiagnosticCode::PrefabAddedNodeAbsorbed:
     case AssetDiagnosticCode::PrefabAddedNodeAddressChanged:

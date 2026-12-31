@@ -1,5 +1,7 @@
 #include "PolyteTestMeshes.h"
 
+#include "../Private/PolytePlacement.h"
+
 #include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/RandomStream.h>
@@ -372,10 +374,48 @@ void MakeLeaves(TestMesh& mesh, uint32 count, float radius, float size) {
     }
 }
 
-void CheckHierarchy(const PolyteDag& dag) {
+namespace {
+
+// 묶음 하나가 붙임을 감싸고 오차가 줄지 않는지, 수가 상한 안인지 본다.
+void CheckGroup(const PolyteDag& dag, const PolyteClusterGroup& group) {
+    const Span<const uint32> attachments = dag.Attachments(group);
+    uint32 clusters = group.childCount;
+    for (const uint32 number : attachments) {
+        REQUIRE(number < dag.attachments.Size());
+        const PolyteAttachment& attachment = dag.attachments[number];
+        const PolyteAssemblyPart& part = dag.parts[attachment.part];
+        const polyte_build::Placement placement(attachment.transform);
+        clusters += part.rootClusters;
+        for (uint32 index = 0; index < part.clusterCount; ++index) {
+            const PolyteCluster& cluster = dag.set.clusters[part.firstCluster + index];
+            if (dag.groups[cluster.group].root) {
+                CHECK(group.parentLodError >= placement.Length(cluster.lodError));
+                CHECK(group.level >= cluster.level);
+                CHECK(Contains(group.lodSphere, placement.Sphere(cluster.lodSphere)));
+                CHECK(Contains(group.sphere, placement.Sphere(cluster.sphere)));
+            }
+        }
+    }
+
+    CHECK(group.childCount + group.attachmentCount > 0);
+    CHECK(group.childCount + group.attachmentCount <= PolyteGroupMaxClusters);
+    CHECK(group.root || clusters <= PolyteGroupMaxClusters);
+    CHECK(group.root == (group.parentCount == 0));
+    CHECK(!group.root || group.parentLodError == PolyteRootError);
+    // 마지막 voxel cluster 하나는 더 작은 cluster 하나로 줄 수 있다.
+    const bool shrunk =
+        clusters == 1 && group.parentCount == 1 && dag.set.clusters[group.firstParent].IsVoxels() &&
+        (group.childCount == 0 || dag.set.clusters[group.firstParent].brickCount <
+                                      dag.set.clusters[dag.Children(group)[0]].brickCount);
+    CHECK(group.root || group.parentCount < clusters || shrunk);
+}
+
+// [firstCluster, lastCluster)와 [firstGroup, lastGroup)이 저희끼리만 이어진 계층인지 보고 잎의
+// 삼각형 수를 돌려준다.
+uint32 CheckRange(const PolyteDag& dag, uint32 firstCluster, uint32 lastCluster, uint32 firstGroup,
+                  uint32 lastGroup, bool trimmed) {
     uint32 leafTriangles = 0;
-    uint32 roots = 0;
-    for (uint32 index = 0; index < dag.set.clusters.Size(); ++index) {
+    for (uint32 index = firstCluster; index < lastCluster; ++index) {
         const PolyteCluster& cluster = dag.set.clusters[index];
         if (cluster.IsVoxels()) {
             CheckVoxelCluster(dag.set, cluster);
@@ -383,7 +423,11 @@ void CheckHierarchy(const PolyteDag& dag) {
             CheckTriangleCluster(dag.set, cluster);
         }
 
-        REQUIRE(cluster.group < dag.groups.Size());
+        if (!(cluster.group >= firstGroup && cluster.group < lastGroup)) {
+            CHECK(!"the group is outside its hierarchy");
+            return leafTriangles;
+        }
+
         const PolyteClusterGroup& group = dag.groups[cluster.group];
         CHECK(group.parentLodError >= cluster.lodError);
         CHECK(Contains(group.lodSphere, cluster.lodSphere));
@@ -395,36 +439,212 @@ void CheckHierarchy(const PolyteDag& dag) {
 
         CHECK(listed);
         if (cluster.generatingGroup == PolyteNoGroup) {
-            CHECK(cluster.level == 0 && cluster.lodError == 0.0f);
+            CHECK(trimmed || (cluster.level == 0 && cluster.lodError == 0.0f));
             leafTriangles += cluster.triangleCount;
-        } else {
-            const PolyteClusterGroup& source = dag.groups[cluster.generatingGroup];
-            CHECK(cluster.generatingGroup < cluster.group);
-            CHECK(cluster.level == source.level + 1);
-            CHECK(cluster.lodError == source.parentLodError);
-            CHECK(cluster.lodSphere.radius == source.lodSphere.radius);
-            CHECK(cluster.lodSphere.center == source.lodSphere.center);
-            CHECK(index >= source.firstParent && index < source.firstParent + source.parentCount);
-            for (const uint32 child : dag.Children(source)) {
-                CHECK(cluster.IsVoxels() || !dag.set.clusters[child].IsVoxels());
-            }
+            continue;
+        }
+
+        const PolyteClusterGroup& source = dag.groups[cluster.generatingGroup];
+        CHECK(cluster.generatingGroup >= firstGroup && cluster.generatingGroup < cluster.group);
+        CHECK(cluster.level == source.level + 1);
+        CHECK(cluster.lodError == source.parentLodError);
+        CHECK(cluster.lodSphere.radius == source.lodSphere.radius);
+        CHECK(cluster.lodSphere.center == source.lodSphere.center);
+        CHECK(index >= source.firstParent && index < source.firstParent + source.parentCount);
+        for (const uint32 child : dag.Children(source)) {
+            CHECK(cluster.IsVoxels() || !dag.set.clusters[child].IsVoxels());
         }
     }
 
-    for (const PolyteClusterGroup& group : dag.groups) {
-        CHECK(group.childCount > 0 && group.childCount <= PolyteGroupMaxClusters);
-        CHECK(group.root == (group.parentCount == 0));
-        // 마지막 voxel cluster 하나는 더 작은 cluster 하나로 줄 수 있다.
-        const bool shrunk = group.childCount == 1 && group.parentCount == 1 &&
-                            dag.set.clusters[group.firstParent].IsVoxels() &&
-                            dag.set.clusters[group.firstParent].brickCount <
-                                dag.set.clusters[dag.Children(group)[0]].brickCount;
-        CHECK(group.root || group.parentCount < group.childCount || shrunk);
+    bool rootsStarted = false;
+    for (uint32 number = firstGroup; number < lastGroup; ++number) {
+        CheckGroup(dag, dag.groups[number]);
+        CHECK(!rootsStarted || dag.groups[number].root);
+        rootsStarted = dag.groups[number].root;
+    }
+
+    return leafTriangles;
+}
+
+} // namespace
+
+namespace {
+
+// 부품의 뿌리 가운데 가장 큰 오차다.
+float RootError(const PolyteDag& dag, const PolyteAssemblyPart& part) {
+    float error = 0.0f;
+    for (uint32 index = 0; index < part.clusterCount; ++index) {
+        const PolyteCluster& cluster = dag.set.clusters[part.firstCluster + index];
+        if (dag.groups[cluster.group].root) {
+            error = math::Max(error, cluster.lodError);
+        }
+    }
+
+    return error;
+}
+
+} // namespace
+
+void CheckHierarchy(const PolyteDag& dag, bool trimmed) {
+    uint32 firstCluster = 0;
+    uint32 firstGroup = 0;
+    for (const PolyteAssemblyPart& part : dag.parts) {
+        CHECK(part.firstCluster == firstCluster && part.firstGroup == firstGroup);
+        CHECK(part.clusterCount > 0 && part.groupCount > 0);
+        firstCluster += part.clusterCount;
+        firstGroup += part.groupCount;
+        CHECK(CheckRange(dag, part.firstCluster, firstCluster, part.firstGroup, firstGroup,
+                         trimmed) == part.leafTriangles);
+        uint32 roots = 0;
+        for (uint32 number = part.firstGroup; number < firstGroup; ++number) {
+            CHECK(dag.groups[number].attachmentCount == 0);
+            roots += dag.groups[number].root ? dag.groups[number].childCount : 0;
+        }
+
+        CHECK(roots == part.rootClusters);
+        // 합칠 수 있는 부품의 뿌리는 한 묶음이다.
+        CHECK(roots > PolyteGroupMaxClusters / 2 || firstGroup == part.firstGroup + 1 ||
+              !dag.groups[firstGroup - 2].root);
+    }
+
+    CHECK(dag.FirstMeshGroup() == firstGroup);
+    uint64 leafTriangles =
+        CheckRange(dag, firstCluster, static_cast<uint32>(dag.set.clusters.Size()), firstGroup,
+                   static_cast<uint32>(dag.groups.Size()), trimmed);
+    uint32 roots = 0;
+    usize listed = 0;
+    for (uint32 number = firstGroup; number < dag.groups.Size(); ++number) {
+        const PolyteClusterGroup& group = dag.groups[number];
         roots += group.root ? group.childCount : 0;
+        for (const uint32 attachment : dag.Attachments(group)) {
+            CHECK(dag.attachments[attachment].group == number);
+            roots += group.root ? dag.parts[dag.attachments[attachment].part].rootClusters : 0;
+            ++listed;
+        }
+    }
+
+    // 붙임마다 묶음이 하나이고 그 묶음이 붙임을 가지므로, 수가 같으면 저마다 한 번만 나온 것이다.
+    CHECK(listed == dag.attachments.Size());
+    for (usize index = 0; index < dag.parts.Size(); ++index) {
+        uint32 attached = 0;
+        uint32 unmerged = 0;
+        for (const PolyteAttachment& attachment : dag.attachments) {
+            if (attachment.part == index) {
+                ++attached;
+                unmerged += dag.groups[attachment.group].root ? 1 : 0;
+            }
+        }
+
+        CHECK(attached > 0 && unmerged == dag.parts[index].unmergedAttachments);
+        leafTriangles += static_cast<uint64>(attached) * dag.parts[index].leafTriangles;
+    }
+
+    for (const PolyteAttachment& attachment : dag.attachments) {
+        CHECK(attachment.stretch == PolyteAttachmentStretch(attachment.transform));
+    }
+
+    // 자식의 오차보다 작은 voxel은 새 모양을 담지 못하고 자리만 차지한다. 붙임의 오차는 늘린 뒤의
+    // 값이다.
+    for (const PolyteClusterGroup& group : dag.groups) {
+        for (uint32 index = 0; index < group.parentCount; ++index) {
+            const PolyteCluster& parent = dag.set.clusters[group.firstParent + index];
+            if (!parent.IsVoxels()) {
+                continue;
+            }
+
+            float childError = 0.0f;
+            for (const uint32 child : dag.Children(group)) {
+                childError = math::Max(childError, dag.set.clusters[child].lodError);
+            }
+
+            for (const uint32 number : dag.Attachments(group)) {
+                const PolyteAttachment& attachment = dag.attachments[number];
+                childError = math::Max(childError, RootError(dag, dag.parts[attachment.part]) *
+                                                       attachment.stretch);
+            }
+
+            CHECK(parent.voxelSize >= childError * 0.999f);
+        }
     }
 
     CHECK(leafTriangles == dag.leafTriangles);
     CHECK(roots == dag.rootClusters);
+}
+
+namespace {
+
+// 한 cluster에서 루트까지 가는 길들에 있는, 고른 cluster의 수 가운데 가장 적은 것과 많은 것이다.
+struct PathCount {
+    uint32 fewest = 0;
+    uint32 most = 0;
+};
+
+// 부모들 가운데 하나를 지나는 길 전체다. 부모가 없으면 above다.
+PathCount ThroughParents(const PolyteClusterGroup& group, Span<const PathCount> counts,
+                         const PathCount& above) {
+    if (group.parentCount == 0) {
+        return above;
+    }
+
+    PathCount merged = counts[group.firstParent];
+    for (uint32 index = 1; index < group.parentCount; ++index) {
+        const PathCount& other = counts[group.firstParent + index];
+        merged.fewest = math::Min(merged.fewest, other.fewest);
+        merged.most = math::Max(merged.most, other.most);
+    }
+
+    return merged;
+}
+
+} // namespace
+
+void CheckCovers(const PolyteDag& dag, const PolyteCut& cut, Allocator& allocator) {
+    REQUIRE(cut.attachments.Size() == cut.clusters.Size());
+    Array<PathCount> counts(allocator);
+    Array<uint8> chosen(allocator);
+    REQUIRE(counts.TryResize(dag.set.clusters.Size()) && chosen.TryResize(dag.set.clusters.Size()));
+    usize at = 0;
+    uint64 triangles = 0;
+    // 부모의 번호가 자식보다 크므로 뒤에서부터 보면 부모가 늘 먼저다.
+    const auto check = [&](uint32 first, uint32 last, uint32 attachment, const PathCount& above) {
+        for (uint32 index = first; index < last; ++index) {
+            chosen[index] = 0;
+        }
+
+        uint32 previous = 0;
+        const usize start = at;
+        for (; at < cut.clusters.Size() && cut.attachments[at] == attachment; ++at) {
+            const uint32 cluster = cut.clusters[at];
+            CHECK(cluster >= first && cluster < last && (at == start || cluster > previous));
+            previous = cluster;
+            chosen[cluster] = 1;
+            triangles += dag.set.clusters[cluster].triangleCount;
+        }
+
+        for (uint32 index = last; index-- != first;) {
+            const PolyteCluster& cluster = dag.set.clusters[index];
+            PathCount count = ThroughParents(dag.groups[cluster.group], counts.View(), above);
+            count.fewest += chosen[index];
+            count.most += chosen[index];
+            counts[index] = count;
+            if (cluster.generatingGroup == PolyteNoGroup) {
+                CHECK(count.fewest == 1 && count.most == 1);
+            }
+        }
+    };
+    const uint32 meshFirst =
+        dag.parts.IsEmpty() ? 0 : dag.parts.Last().firstCluster + dag.parts.Last().clusterCount;
+    check(meshFirst, static_cast<uint32>(dag.set.clusters.Size()), PolyteNoAttachment, {});
+    for (uint32 number = 0; number < dag.attachments.Size(); ++number) {
+        const PolyteAttachment& attachment = dag.attachments[number];
+        const PolyteAssemblyPart& part = dag.parts[attachment.part];
+        const PathCount above =
+            ThroughParents(dag.groups[attachment.group], counts.View(), PathCount{});
+        check(part.firstCluster, part.firstCluster + part.clusterCount, number, above);
+    }
+
+    CHECK(at == cut.clusters.Size());
+    CHECK(triangles == cut.triangleCount);
 }
 
 } // namespace rocks::polyte_test

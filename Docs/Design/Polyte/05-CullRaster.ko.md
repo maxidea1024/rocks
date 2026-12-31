@@ -247,7 +247,7 @@ voxel을 가진 메시가 있으면 view마다 칸을 하나 더하고 마지막
 | 칸 | 셰이더 |
 |---|---|
 | 0 | `PolyteShadowDepthVertex`·`PolyteShadowDepthPixel`. 정점은 page에서 읽고, 깊이는 `ShadowDepthCommon.rsh`의 식이다 |
-| 1부터 | `PolyteShadowMaterialVertex`·`PolyteShadowMaterialPixel`. 정점 입력 `Polyte`의 머티리얼 셰이더이고 Masked나 WPO를 쓰는 머티리얼만 컴파일한다 |
+| 1부터 | `PolyteShadowMaterialVertex`·`PolyteShadowMaterialPixel`. 정점 입력 `Polyte`의 머티리얼 셰이더이고 Masked나 WPO를 쓰는 머티리얼만 컴파일한다. 가상 그림자의 풀에도 같은 셰이더로 그린다(PYD90) |
 
 view와 칸마다 간접 그리기 하나다. viewport와 상수(`View`, `ShadowDepth`)는 보통 메시의 그 그림자 view와 같은 것이다. 뒷면은 5.5.3절처럼 PS가 섹션마다 버린다. 보통 메시의 그림자 항목도 base pass와 같은 cull을 쓰므로 섹션 상태의 양면 bit 하나로 같아진다.
 

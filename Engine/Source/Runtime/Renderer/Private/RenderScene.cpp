@@ -948,7 +948,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
             MarkDirty(row, frame);
         }
 
-        shapeFrame_[row] = frame;
+        MarkRowShape(row, frame);
     }
 
     ApplyInstanceLods(changes, meshes, materials, frame);
@@ -1004,7 +1004,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         }
 
         // 그리는 모양은 늘 바뀐다(masked·WPO 머티리얼 — 그림자 캐시 무효화).
-        shapeFrame_[row] = frame;
+        MarkRowShape(row, frame);
     }
 
     ApplyMeshPrepares(changes, meshes, materials);
@@ -1077,6 +1077,7 @@ void RenderScene::ApplyMaterialChanges(const RenderMaterialTable& materials,
     // Skip·머티리얼 없음 section은 엔진 기본 머티리얼을 쓴다(24.6절).
     const RenderMaterialChange defaultChange = materials.ChangeOf(materials.EngineDefault());
     if (materialsChanged) {
+        terrains_.MarkMaterialsChanged();
         terrainVirtualTextures_.MarkMaterialsChanged();
         TouchInstanceLods(materials, all || defaultChange == RenderMaterialChange::Structure);
     }
@@ -1789,8 +1790,15 @@ void RenderScene::ListDirty(uint32 row, uint64 frame) noexcept {
     }
 }
 
-void RenderScene::MarkShapeDirty(uint32 row, uint64 frame) noexcept {
+void RenderScene::MarkRowShape(uint32 row, uint64 frame) noexcept {
     shapeFrame_[row] = frame;
+    if (kind_[row] == RenderInstanceKind::InstancedStaticMesh) {
+        groups_[row]->MarkRowShape(frame);
+    }
+}
+
+void RenderScene::MarkShapeDirty(uint32 row, uint64 frame) noexcept {
+    MarkRowShape(row, frame);
     virtualTextureRows_.Touch(row);
     MarkDirty(row, frame);
 }

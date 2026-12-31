@@ -533,7 +533,13 @@ enum class AssetDiagnosticCode : uint16 {
     InvalidFontAsset,
     FontExtensionMismatch,
     FontFaceCountReduced,
-    FontFaceNotScalable
+    FontFaceNotScalable,
+    // 조립 메시의 쿠킹 경고 둘이다(Docs/Design/Polyte 11.3절 — 수는 로그). 부품의 붙임이 거친
+    // 단계로 합쳐지지 않아 멀리서도 부품마다 그린다(PolyteAssemblyPart, setting = 부품 번호.
+    // 0xFFFFFFFF면 아주 작은 부품이 지나치게 많아 메시에 굽지 못했다). 설정대로면 대체 메시가 너무
+    // 커서 상한까지 줄였다(PolyteFallbackLimited, setting = 남긴 삼각형의 비율, %).
+    PolyteAssemblyPart,
+    PolyteFallbackLimited
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

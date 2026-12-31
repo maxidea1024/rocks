@@ -748,8 +748,9 @@ Result<void> BuildHeterogeneousVolumeShadowView(
                                : lights.local[slot - grid.directionalCount];
         const RenderLightDesc& light = lightTable.Desc(row);
         const usize shadowSlot = static_cast<usize>(slot) * ForwardLightFloat4Count + 6;
-        const bool dynamicShadow =
-            shadowSlot < grid.forwardLightData.Size() && grid.forwardLightData[shadowSlot].y > 0.0f;
+        // 음수는 가상 그림자를 읽는 광원이다(LightGrid.h ForwardLightShadowRow).
+        const bool dynamicShadow = shadowSlot < grid.forwardLightData.Size() &&
+                                   grid.forwardLightData[shadowSlot].y != 0.0f;
         if (!HeterogeneousVolumeShadowsForLightType(settings, light.kind) ||
             !light.castVolumetricShadow || !dynamicShadow) {
             continue;

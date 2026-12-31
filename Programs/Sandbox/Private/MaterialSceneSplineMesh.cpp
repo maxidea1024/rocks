@@ -400,6 +400,22 @@ bool MakeSplineMeshSceneMesh(uint32 mesh, double frontSign, SplineMeshSceneGeome
     return TubeBuilder(piece.axis, &curve, frontSign, out).Build();
 }
 
+render::RenderInstanceDesc SplineMeshSceneTube(const Vec3d& location) noexcept {
+    constexpr double TubeScale = 2.4;
+    const Piece piece = PieceAt(0);
+    SplineMeshParams params = piece.first;
+    params.startScale = Vec2d(TubeScale, TubeScale);
+    params.endScale = Vec2d(TubeScale, TubeScale);
+    const SplineMeshCurve curve = CurveOf(piece, params);
+    render::RenderInstanceDesc desc;
+    desc.kind = render::RenderInstanceKind::SplineMesh;
+    desc.localToWorld = Mat4d::Translation(location);
+    desc.actorWorldPosition = location;
+    desc.localBounds = SplineMeshRenderBounds(curve);
+    desc.splineMesh = SplineDescOf(piece, curve);
+    return desc;
+}
+
 SplineMeshSceneChanges::SplineMeshSceneChanges(Allocator& allocator) noexcept
     : removes_(allocator), adds_(allocator), transforms_(allocator), updates_(allocator) {
 }

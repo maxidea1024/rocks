@@ -766,6 +766,12 @@ public:
         recordsCalls_ = records;
     }
 
+    // 버퍼 복사와 지우기가 성공한 것으로 할지다. 내용은 바꾸지 않는다. 기본은 Unsupported라서 이
+    // 명령을 부르는 줄 모르던 시험이 알아차린다. 그래프 전체를 도는 시험이 켠다.
+    void SetAcceptsBufferCommands(bool accepts) noexcept {
+        acceptsBufferCommands_ = accepts;
+    }
+
     // 다음 CreateTexture 하나가 entered를 알린 뒤 open이 열릴 때까지 멈춘다. 렌더 lane의 작업이
     // 도는 도중에 다른 스레드가 하는 일을 정해진 순서로 시험한다. 장치를 쓰는 작업이 없을 때
     // 부른다. 두 이벤트는 그 호출이 끝날 때까지 산다.
@@ -896,6 +902,12 @@ public:
         graphics::LoadAction stencilLoad = graphics::LoadAction::Clear;
         uint8 clearStencil = 0;
     };
+
+    // 마지막으로 시작한 pass(BeginPass)의 PassDesc::emptyExtent다(렌더 타깃이 있는 pass와 compute·
+    // 복사 기록은 0).
+    const graphics::PassExtent& LastEmptyExtent() const noexcept {
+        return emptyExtent_;
+    }
 
     // pass 시작마다의 깊이 attachment를 시작한 순서대로 준다(compute 기록은 넣지 않는다).
     Span<const PassDepthTarget> PassDepthTargets() const noexcept {
@@ -1137,6 +1149,7 @@ private:
     // 지금 pass의 색·깊이 attachment다(영역 복사의 규칙).
     graphics::TextureHandle passAttachments_[graphics::MaxColorTargets + 1];
     uint32 passAttachmentCount_ = 0;
+    graphics::PassExtent emptyExtent_;
     // queue마다 QueueWait로 기다린 상대 queue 값의 최댓값이다(QueueKind 순번).
     uint64 waited_[2] = {};
     Array<QueueUse> textureUses_;
@@ -1165,7 +1178,7 @@ private:
     Array<PendingTransition> pendingSplits_;
     uint64 validationErrors_ = 0;
     uint64 ignoredDraws_ = 0;
-    // SetTexture가 흰 텍스처로 대신 묶은 수다(NullTextureBindings).
+    // SetTexture가 묶지 못한 수다(NullTextureBindings).
     uint64 nullTextureBindings_ = 0;
     // 장치 기본 이방성이다(SetDefaultMaxAnisotropy — 한도 16).
     uint32 defaultMaxAnisotropy_ = graphics::DefaultDeviceMaxAnisotropy;
@@ -1263,6 +1276,7 @@ private:
     Call calls_[MaxCalls];
     usize callCount_ = 0;
     bool recordsCalls_ = true;
+    bool acceptsBufferCommands_ = false;
     graphics::ClockCalibration fixedCalibration_;
     uint64 calibrations_ = 0;
     platform::Mutex gate_;

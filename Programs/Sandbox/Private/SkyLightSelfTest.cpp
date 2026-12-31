@@ -22,6 +22,7 @@
 #include <Renderer/SkyAtmosphereGpu.h>
 #include <Renderer/SkyLight.h>
 #include <Renderer/SkyLightGpu.h>
+#include <Renderer/VirtualShadowReads.h>
 #include <Renderer/VolumetricCloud.h>
 #include <Renderer/VolumetricCloudGpu.h>
 #include <Renderer/VolumetricCloudShadow.h>
@@ -473,10 +474,12 @@ bool AddSkyTestCloudShadow(render::RenderGraph& graph, const SkyRunDesc& desc,
         render::ComputeCloudSkyAoSamplingConstants(nullptr, capturePosition), rows);
     auto sampling = render::UploadFloat4Buffer(graph, Span<const shader::ShaderFloat4>(rows),
                                                "SkyTestCloudShadowSampling");
-    if (!sampling) {
+    const auto virtualShadows = render::CreateEmptyVirtualShadowReads(graph);
+    if (!sampling || !virtualShadows) {
         return false;
     }
 
+    out.opaqueVirtualShadows = virtualShadows.Value();
     out.sampling = sampling.Value();
     return true;
 }

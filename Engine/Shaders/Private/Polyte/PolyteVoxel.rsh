@@ -15,7 +15,7 @@
 #include "/Engine/Private/Polyte/PolyteAttributes.rsh"
 #include "/Engine/Private/Polyte/PolyteDeform.rsh"
 #include "/Engine/Private/Polyte/PolytePage.rsh"
-#include "/Engine/Private/Polyte/PolyteSkin.rsh"
+#include "/Engine/Private/Polyte/PolytePose.rsh"
 #include "/Engine/Private/Polyte/PolyteTransform.rsh"
 
 static const uint PolyteBrickCells = 64u;
@@ -169,7 +169,7 @@ float3 PolyteSkinVector(PolyteSkinMatrix blend, float3 direction) {
                   dot(direction, blend.column2.xyz));
 }
 
-// brick을 본 하나로 옮기고(moves가 참일 때) 휘는 메시면 가운데의 단면으로 휜다. 진행 축은 brick의 양 끝이 놓이는 두 자리를
+// brick을 본 하나나 붙임의 변환으로 옮기고(moves가 참일 때) 휘는 메시면 가운데의 단면으로 휜다. 진행 축은 brick의 양 끝이 놓이는 두 자리를
 // 이으므로 이웃한 brick의 끝이 맞닿는다(C++ SplineMeshReference::PlaceAround).
 PolyteBrickPlacement PlacePolyteBrick(PolyteBrick brick, float voxelSize, PolyteDeform deform, bool moves,
                                       PolyteSkinMatrix bone) {
@@ -206,17 +206,18 @@ PolyteBrickPlacement PlacePolyteBrick(PolyteBrick brick, float voxelSize, Polyte
     return placement;
 }
 
-// 목록의 cluster에 든 brick을 인스턴스 local에 놓는다. row는 GPU Scene 행, bones는 PolyteSkinPose의 값(0이면 움직이지
-// 않는다), previous는 이전 프레임의 곡선을 쓰는가다.
+// 목록의 cluster에 든 brick을 인스턴스 local에 놓는다. row는 GPU Scene 행, previous는 이전 프레임의 곡선을 쓰는가다. pose도 그
+// 프레임의 것이어야 한다.
 PolyteBrickPlacement LoadPolyteBrickPlacement(ByteAddressBuffer pages, Buffer<float4> skin, PolyteCluster cluster,
-                                              PolyteBrick brick, uint index, float voxelSize, uint row, uint bones,
-                                              bool previous) {
+                                              PolyteBrick brick, uint index, float voxelSize, uint row,
+                                              PolytePose pose, bool previous) {
+    const bool moves = PolytePoseMoves(pose);
     PolyteSkinMatrix bone = (PolyteSkinMatrix)0;
-    if (bones != 0u) {
-        bone = LoadPolyteSkinMatrix(pages, skin, cluster, index, bones);
+    if (moves) {
+        bone = LoadPolytePoseMatrix(pages, skin, cluster, index, pose);
     }
 
-    return PlacePolyteBrick(brick, voxelSize, LoadPolyteDeform(row, previous), bones != 0u, bone);
+    return PlacePolyteBrick(brick, voxelSize, LoadPolyteDeform(row, previous), moves, bone);
 }
 
 PolyteBrickFrame ProjectPolyteBrick(PolyteBrickPlacement placement, PolyteTransform transform,

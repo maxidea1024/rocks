@@ -1,0 +1,126 @@
+// 풀의 페이지를 오래된 차례로 훑는다(엔진 셰이더 타입 VirtualShadowUpdatePagesCompute — Docs/Design/VirtualShadows
+// 3.5절의 1, 2, 4번): 지난 맵 번호와 주소를 옮기고, 무효화를 받고, 요청된 페이지를 표에 넣고, 무리로 나눈다.
+#include "/Engine/Private/VirtualShadow/VirtualShadowPages.rsh"
+
+#define GROUP_OPERATION_THREADS 128
+#include "/Engine/Private/Common/WaveOperations.rsh"
+
+VirtualShadowRecord EmptyVirtualShadowRecord() {
+    VirtualShadowRecord record;
+    record.map = VirtualShadowNone;
+    record.state = 0u;
+    record.requested = 0u;
+    record.drawn = 0u;
+    record.lodPage = 0u;
+    return record;
+}
+
+// 지난 프레임의 맵 번호와 주소를 지금 것으로 바꾼다. 맵이 사라졌거나 맵 밖으로 나갔으면 빈 페이지가 된다.
+VirtualShadowRecord RemapVirtualShadowRecord(VirtualShadowRecord record) {
+    if (record.map >= VirtualShadowPages.virtualShadowFrame.z) {
+        return EmptyVirtualShadowRecord();
+    }
+
+    const uint3 remap = virtualShadowRemaps.Load3(record.map * VirtualShadowRemapWords * 4u);
+    if (remap.x == VirtualShadowNone) {
+        return EmptyVirtualShadowRecord();
+    }
+
+    const uint mip = VirtualShadowRecordMip(record.state);
+    const int2 page = int2(VirtualShadowRecordPage(record.state)) + asint(remap.yz);
+    const int side = int(VirtualShadowMapPages >> mip);
+    if (any(page < 0) || any(page >= side) || mip < LoadVirtualShadowMap(remap.x).firstMip) {
+        return EmptyVirtualShadowRecord();
+    }
+
+    const uint flags = record.state & ~((1u << 20u) - 1u);
+    record.map = remap.x;
+    record.state = flags | PackVirtualShadowRecordPage(uint2(page), mip);
+    return record;
+}
+
+// 페이지 하나를 처리하고 무리를 돌려준다.
+uint UpdateVirtualShadowPage(uint page) {
+    const uint4 run = VirtualShadowPages.virtualShadowRun;
+    const uint runFlags = VirtualShadowPages.virtualShadowFrame.w;
+    VirtualShadowRecord record = EmptyVirtualShadowRecord();
+    if ((runFlags & VirtualShadowRunReset) == 0u) {
+        record = LoadVirtualShadowRecord(page);
+    }
+
+    if (record.map != VirtualShadowNone && (runFlags & VirtualShadowRunFirst) != 0u) {
+        record = RemapVirtualShadowRecord(record);
+    }
+
+    if (record.map != VirtualShadowNone && record.requested < run.w) {
+        record = EmptyVirtualShadowRecord();
+    }
+
+    uint group = VirtualShadowGroupEmpty;
+    if (record.map != VirtualShadowNone) {
+        const VirtualShadowPageMap map = LoadVirtualShadowMap(record.map);
+        const uint cell = map.table + VirtualShadowCellOf(map.firstMip, VirtualShadowRecordMip(record.state),
+                                                          VirtualShadowRecordPage(record.state));
+        const uint request = virtualShadowRequests.Load(cell * 4u);
+        if ((request & VirtualShadowInvalidateStatic) != 0u) {
+            record.state &= ~VirtualShadowStaticValid;
+        }
+
+        if ((request & VirtualShadowInvalidateDynamic) != 0u) {
+            record.state &= ~VirtualShadowDynamicValid;
+        }
+
+        group = VirtualShadowGroupAvailable;
+        if ((request & VirtualShadowRequested) != 0u) {
+            const bool detail = (request & VirtualShadowRequestDetail) != 0u;
+            // 거친 페이지에서는 작은 물체를 뺐으므로 화소가 읽기 전에 다시 그린다.
+            if (detail && (record.state & VirtualShadowDrawnDetail) == 0u) {
+                record.state &= ~(VirtualShadowStaticValid | VirtualShadowDynamicValid);
+            }
+
+            record.state = detail ? record.state & ~VirtualShadowCoarseRequest
+                                  : record.state | VirtualShadowCoarseRequest;
+            record.requested = run.x;
+            virtualShadowTable.Store(cell * 4u, VirtualShadowTableEntry(page));
+            group = VirtualShadowGroupUsed;
+        } else if (record.requested >= run.y) {
+            // 이 프레임의 앞 실행이 표에 넣었다.
+            group = VirtualShadowGroupUsed;
+        } else if (map.view != VirtualShadowNone && map.view > VirtualShadowPages.virtualShadowFrame.x &&
+                   record.requested >= run.z && (record.state & VirtualShadowCoarseRequest) != 0u) {
+            // 아직 실행하지 않은 화면의 앞쪽 pass가 지난 표로 읽는다.
+            group = VirtualShadowGroupUsed;
+        }
+    }
+
+    record.state = (record.state & ~VirtualShadowGroupMask) | (group << VirtualShadowGroupShift);
+    StoreVirtualShadowRecord(page, record);
+    return group;
+}
+
+[numthreads(128, 1, 1)]
+void VirtualShadowUpdatePagesCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint pageCount = VirtualShadowPages.virtualShadowPool.x;
+    const uint groups = DivideAndRoundUp(pageCount, 128u);
+    const uint index = groupId.x * 128u + groupIndex;
+    uint counted = 0u;
+    if (index < pageCount) {
+        uint page = index;
+        if ((VirtualShadowPages.virtualShadowFrame.w & VirtualShadowRunReset) == 0u) {
+            const uint head = virtualShadowPreviousOrder.Load(VirtualShadowOrderHead * 4u);
+            page = virtualShadowPreviousOrder.Load((VirtualShadowOrderPages + (head + index) % pageCount) * 4u);
+        }
+
+        counted = 1u << (8u * UpdateVirtualShadowPage(page));
+    }
+
+    const uint total = GroupSumUint(counted, groupIndex);
+    if (groupIndex == 0u) {
+        virtualShadowCounts[VirtualShadowGroupEmpty * groups + groupId.x] = total & 0xFFu;
+        virtualShadowCounts[VirtualShadowGroupAvailable * groups + groupId.x] = (total >> 8u) & 0xFFu;
+        virtualShadowCounts[VirtualShadowGroupUsed * groups + groupId.x] = (total >> 16u) & 0xFFu;
+        if (groupId.x == 0u) {
+            virtualShadowState.Store3(VirtualShadowStateArguments * 4u, uint3(VirtualShadowInitTiles, 0u, 1u));
+        }
+    }
+}

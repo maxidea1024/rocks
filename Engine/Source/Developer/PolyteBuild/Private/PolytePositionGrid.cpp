@@ -19,10 +19,10 @@ double PowerOfTwo(int32 exponent) noexcept {
     return platform::BitCast<double>(static_cast<uint64>(1023 + exponent) << 52);
 }
 
-int32 AutomaticPrecision(const PolyteClusterSet& set) noexcept {
+int32 AutomaticPrecision(Span<const PolyteCluster> clusters) noexcept {
     double total = 0.0;
     uint32 count = 0;
-    for (const PolyteCluster& cluster : set.clusters) {
+    for (const PolyteCluster& cluster : clusters) {
         const Vec3d half = (Vec3d(cluster.boxMax) - Vec3d(cluster.boxMin)) * 0.5;
         const double lengthSquared = half.LengthSquared();
         if (cluster.generatingGroup == PolyteNoGroup && lengthSquared > 0.0) {
@@ -70,15 +70,24 @@ bool PositionGrid::Fits(const Vec3& boxMin, const Vec3& boxMax) const noexcept {
     return true;
 }
 
-Result<PositionGrid> ChoosePositionGrid(const PolyteClusterSet& set, int32 requested) noexcept {
+int32 FinerPrecision(float stretch) noexcept {
+    return -static_cast<int32>(deterministic::Floor(-deterministic::Log2(double{stretch})));
+}
+
+Result<PositionGrid> ChoosePositionGrid(Span<const PolyteCluster> clusters, int32 requested,
+                                        int32 finer) noexcept {
     int32 precision = requested == PolyteAutoPositionPrecision
-                          ? polyte_position_grid::AutomaticPrecision(set)
+                          ? polyte_position_grid::AutomaticPrecision(clusters)
                           : requested;
+    // 설정이 int 끝의 값이어도 넘치지 않게 먼저 자른다.
+    precision = precision < MinGridPrecision ? MinGridPrecision : precision;
+    precision = precision > MaxGridPrecision ? MaxGridPrecision : precision;
+    precision += finer;
     precision = precision < MinGridPrecision ? MinGridPrecision : precision;
     precision = precision > MaxGridPrecision ? MaxGridPrecision : precision;
 
     PositionGrid grid(precision);
-    for (const PolyteCluster& cluster : set.clusters) {
+    for (const PolyteCluster& cluster : clusters) {
         // voxel은 자기 칸으로 자리를 적는다.
         while (!cluster.IsVoxels() && !grid.Fits(cluster.boxMin, cluster.boxMax)) {
             if (grid.Precision() == MinGridPrecision) {

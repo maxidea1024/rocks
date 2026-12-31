@@ -38,6 +38,12 @@
 //                                             // 10.y ≥ 0인 광원 기여에 이종 볼륨 그림자 맵 표본을 곱한다,
 //                                             // Beer 텍스처 heterogeneousVolumeShadowMaps·짝 샘플러와 AVSM
 //                                             // 버퍼 heterogeneousVolumeShadowAvsm)
+//   #define DIRECT_LIGHTING_VIRTUAL_SHADOWS 1 // 가상 그림자의 광원을 읽는 pass(Docs/Design/VirtualShadows 8.8절). 풀에
+//                                             // 그리지 않는 형식에서는 켜도 읽지 않는다. 자원 이름 둘을 함께 정한다:
+//   #define DIRECT_LIGHTING_VIRTUAL_SHADOW_PAGES forwardLight_virtualShadowPages // 페이지 표와 맵 자료
+//   #define DIRECT_LIGHTING_VIRTUAL_SHADOW_POOL forwardLight_virtualShadowPool   // 깊이의 풀
+//   #define DIRECT_LIGHTING_SHADOW_VOLUME 1   // 면이 아니라 부피 속의 점을 비추는 pass만. 가상 그림자의 거친 페이지를
+//                                             // 읽고 면의 치우침을 쓰지 않는다
 //   #include "/Engine/Private/Lighting/DirectLighting.rsh"
 //
 // 사용 예(Deferred 조명 pass — 해독한 GBuffer 표면):
@@ -107,6 +113,18 @@
 #define DIRECT_LIGHTING_ATMOSPHERE_TRANSMITTANCE 0
 #endif
 
+#ifndef DIRECT_LIGHTING_VIRTUAL_SHADOWS
+#define DIRECT_LIGHTING_VIRTUAL_SHADOWS 0
+#endif
+
+#ifndef DIRECT_LIGHTING_SHADOW_VOLUME
+#define DIRECT_LIGHTING_SHADOW_VOLUME 0
+#endif
+
+#include "/Engine/Private/VirtualShadow/VirtualShadowFormat.rsh"
+// 이 셰이더가 가상 그림자를 읽는가다.
+#define DIRECT_LIGHTING_READS_VIRTUAL_SHADOWS (DIRECT_LIGHTING_VIRTUAL_SHADOWS && VIRTUAL_SHADOW_POOL_FORMAT)
+
 #if DIRECT_LIGHTING_ATMOSPHERE_TRANSMITTANCE
 #include "/Engine/Private/Lighting/AtmosphereTransmittance.rsh"
 #endif
@@ -170,6 +188,13 @@ static const float EyeSubsurfaceShadowDensity = 1.0;
 #endif
 
 #include "/Engine/Private/Lighting/ForwardLightData.rsh"
+#include "/Engine/Private/Lighting/ForwardLightGrid.rsh"
+#include "/Engine/Private/Shadow/PointShadowFace.rsh"
+#if DIRECT_LIGHTING_READS_VIRTUAL_SHADOWS
+#define VIRTUAL_SHADOW_MAPS DIRECT_LIGHTING_VIRTUAL_SHADOW_PAGES
+#define VIRTUAL_SHADOW_POOL DIRECT_LIGHTING_VIRTUAL_SHADOW_POOL
+#include "/Engine/Private/VirtualShadow/VirtualShadowSampling.rsh"
+#endif
 
 // 그림자 view 데이터의 view당 float4 수다(Renderer/ShadowSetup.h ShadowViewFloat4Count — 26.7절).
 static const uint ShadowViewFloat4Count = 9u;
@@ -183,11 +208,6 @@ static const uint ShadowViewFloat4Count = 9u;
 // UE ApproximateHG(ShadingModels.ush:568–577)의 등방 위상 정규화 값과 분모 하한이다.
 static const float ApproximateHgIsotropicPhase = 0.5;
 static const float ApproximateHgMinDenominator = 1e-5;
-// light grid 셀 머리 uint 수와 넘침 bit다(LightGrid.h와 같다).
-static const uint ForwardLightGridHeaderUints = 2u;
-static const uint ForwardLightGridOverflowBit = 0x80000000u;
-// 프리미티브 lighting channel이다(프리미티브 채널이 생기기 전에는 채널 0 — 24.5절).
-static const uint ForwardPrimitiveLightingChannels = 1u;
 
 struct ForwardLight {
     float3 position;
@@ -247,6 +267,10 @@ struct ForwardLight {
     // 광선 추적 그림자 마스크의 층 + 1이다(0이면 그림자 맵을 읽는다).
     uint rayShadowLayer;
 #endif
+#if DIRECT_LIGHTING_READS_VIRTUAL_SHADOWS
+    // 가상 그림자의 첫 맵 번호 + 1이다. 0이면 그림자 atlas를 읽는다.
+    uint virtualShadow;
+#endif
 #if DIRECT_LIGHTING_VOLUMETRIC
     // 볼륨 안개 산란 배율(칸 10.x)과 볼륨 안개 그림자(표지 bit 2 — Renderer 40.5b절 VF2)다.
     float volumetricScatteringIntensity;
@@ -301,7 +325,7 @@ ForwardLight LoadForwardLight(uint index) {
                (staticShadowBits & 4u) != 0u ? 1.0 : 0.0, (staticShadowBits & 8u) != 0u ? 1.0 : 0.0);
     const float4 d6 = DIRECT_LIGHTING_LIGHT_DATA[base + 6u];
     light.shadowFirst = (uint)(d6.x + 0.5);
-    light.shadowCount = (uint)(d6.y + 0.5);
+    light.shadowCount = ForwardLightShadowViewCount(d6.y);
     light.shadowFade = d6.z;
     light.shadowSharpen = d6.w;
     const float4 d7 = DIRECT_LIGHTING_LIGHT_DATA[base + 7u];
@@ -323,6 +347,9 @@ ForwardLight LoadForwardLight(uint index) {
 #endif
 #if DIRECT_LIGHTING_RAY_SHADOWS
     light.rayShadowLayer = ForwardLightRayShadowLayer(DIRECT_LIGHTING_LIGHT_DATA[base + 9u].w);
+#endif
+#if DIRECT_LIGHTING_READS_VIRTUAL_SHADOWS
+    light.virtualShadow = ForwardLightVirtualShadow(d6.y);
 #endif
 #if DIRECT_LIGHTING_VOLUMETRIC
     light.volumetricScatteringIntensity = DIRECT_LIGHTING_LIGHT_DATA[base + 10u].x;
@@ -1208,21 +1235,6 @@ float SubsurfaceOpticalDepth(float stored, float receiver, float extinction, flo
     return clamp(abs(adjusted), SubsurfaceOpticalDepthMin, SubsurfaceOpticalDepthMax) + SubsurfaceOpticalDepthOffset;
 }
 
-// point 그림자 면 번호다(광원 → 표본 방향의 주축 — 면 순서 −X, +X, −Y, +Y, −Z, +Z, MakePointFaceShadow).
-uint PointShadowFace(float3 direction) {
-    const float3 magnitude = abs(direction);
-    uint face;
-    if (magnitude.x >= magnitude.y && magnitude.x >= magnitude.z) {
-        face = direction.x > 0.0 ? 1u : 0u;
-    } else if (magnitude.y >= magnitude.z) {
-        face = direction.y > 0.0 ? 3u : 2u;
-    } else {
-        face = direction.z > 0.0 ? 5u : 4u;
-    }
-
-    return face;
-}
-
 #if DIRECT_LIGHTING_TRANSMISSION
 // 그림자 view 하나의 부호화 광학 깊이다(UE CalculateEncodedOpticalDepth — 32.6.19절): 축소 위치의 자르지 않은 선형
 // 깊이 + 깊이 bias(칸 8 w)를 수신 깊이로, Poisson 16 표본(× atlas texel — 칸 8 y, 타일 경계로 자름)의 저장 깊이(point
@@ -1497,6 +1509,61 @@ ForwardStaticShadow EvaluateForwardStaticShadow(ForwardLight light, ShadingParam
     return result;
 }
 
+#if DIRECT_LIGHTING_READS_VIRTUAL_SHADOWS
+// 가상 그림자의 가시도다(Docs/Design/VirtualShadows 8.7절). x는 표면, y는 투과다. 투과는 atlas의 값과 뜻이 같다: opticalDepth면
+// 부호화한 광학 깊이, 밀도가 있으면 막은 물체까지의 투과율, 없으면 spot과 directional은 1이고 point와 rect는 x다.
+float2 ForwardVirtualShadowTerms(ForwardLight light, float3 P, float3 N, float viewDepth, float subsurfaceDensity,
+                                 ForwardProfileTransmission transmission, bool opticalDepth) {
+    const bool isPoint = light.kind == ForwardLightKindPoint || light.kind == ForwardLightKindRect;
+    // 두께는 표면과 다른 점에서 재므로 필요한 화소만 한 번 더 읽는다.
+    const bool measures = opticalDepth || (subsurfaceDensity >= 0.0 && !isPoint);
+    float2 visibility = float2(1.0, 1.0);
+    // 읽는 자리는 하나다. 함수를 부르는 자리마다 코드가 펼쳐진다.
+    [loop] for (uint index = 0u; index < (measures ? 2u : 1u); ++index) {
+        const bool isSurface = index == 0u;
+        VirtualShadowQuery query = MakeVirtualShadowQuery(P, float3(0.0, 0.0, 0.0), viewDepth);
+#if DIRECT_LIGHTING_SHADOW_VOLUME
+        query.coarse = true;
+#else
+        if (isSurface) {
+            query.normal = N;
+            query.pushes = true;
+        }
+#endif
+        if (!isSurface && opticalDepth) {
+            // atlas의 두께와 같은 점이다: 원근 그림자 한 장은 화면에서 줄인 위치, 여섯 면은 법선 안쪽이다.
+            query.position = isPoint ? P - N * transmission.normalScale : transmission.shrunkPosition;
+        }
+
+        const VirtualShadowSample found = SampleVirtualShadow(light.virtualShadow - 1u, light.kind, query);
+        if (isSurface) {
+            visibility.x = found.occluded ? 1.0 - light.shadowFade : 1.0;
+            visibility.y = isPoint ? visibility.x : 1.0;
+        } else if (!opticalDepth) {
+            visibility.y = lerp(1.0, exp(-found.distance * subsurfaceDensity), light.shadowFade);
+        } else if (found.found) {
+            const bool scales = isPoint && !transmission.measuresThickness;
+            const float extinction =
+                transmission.params.extinctionScale * (scales ? SubsurfacePointExtinctionScale : 1.0);
+            const float NoL = isPoint ? saturate(dot(normalize(P - light.position), N)) : 1.0;
+            // 막은 것이 없으면 atlas의 빈 texel과 같이 가장 얇은 값이다.
+            const float thinnest = SubsurfaceOpticalDepthMin + SubsurfaceOpticalDepthOffset;
+            const float depth = found.occluded ? SubsurfaceOpticalDepth(0.0, found.distance, extinction,
+                                                                        transmission.normalScale, NoL)
+                                               : thinnest;
+            const float encoded = 1.0 - depth / SubsurfaceMaxTransmissionProfileDistance;
+            visibility.y =
+                isPoint ? encoded
+                        : lerp(1.0, transmission.measuresThickness ? encoded : encoded * encoded, light.shadowFade);
+        } else {
+            visibility.y = 1.0;
+        }
+    }
+
+    return visibility;
+}
+#endif
+
 // 광원의 그림자 가시도다(26.7절 — x 표면, y SSS). directional은 view 깊이로 단을 고르고 전환 구간은 다음 단과
 // 섞으며(두 단 모두 sharpen·제곱·fade를 마친 값 — UE BlendFactor, SSS 값도 같은 섞기) 마지막 단은 FadePlane부터
 // 1로 사라진다. point는 주축으로 면을 고르고 SSS 값은 표면 그림자다(UE MainOnePassPointLightPS — point 광원
@@ -1516,11 +1583,22 @@ float3 ForwardLightShadowTerms(ForwardLight light, float3 P, float3 N, float vie
     const uint objects = objectReceiver != ObjectShadowReceiverNone ? light.objectShadowCount : 0u;
     const bool directional = light.kind == ForwardLightKindDirectional;
     const float missing = directional ? lerp(1.0, baked.shadow, baked.fade) : baked.shadow;
+    float2 shadow = float2(1.0, 1.0);
+#if DIRECT_LIGHTING_READS_VIRTUAL_SHADOWS
+    // 구운 mask를 쓰는 광원은 가상 그림자를 쓰지 않으므로 정적 항이 없다(VirtualShadows VSD4).
+    const bool isVirtual = light.virtualShadow != 0u;
+    if (isVirtual) {
+        shadow = ForwardVirtualShadowTerms(light, P, N, viewDepth, subsurfaceDensity, transmission, opticalDepth);
+    }
+
+    if (isVirtual && objects == 0u) {
+        return shadow.xyy;
+    }
+#endif
     if (light.shadowCount + objects == 0u) {
         return float3(missing, 1.0, missing);
     }
 
-    float2 shadow = float2(1.0, 1.0);
     // 정적 항이다(x 표면, y SSS). mask는 두께가 아니므로 thickness에 들지 않는다.
     float2 baseline = float2(baked.shadow, baked.shadow);
     float thickness = 1.0;
@@ -1882,21 +1960,6 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
     return result;
 }
 
-
-// 픽셀의 light grid 셀 번호다(UE ComputeLightGridCellIndex — 셀 좌표는 pixel size 나눗셈).
-uint ForwardLightGridCell(float4 svPosition, float viewDepth) {
-    const uint pixelSize = forwardLightCounts.z;
-    const uint2 pixel = uint2(max(svPosition.xy - viewRectMin, float2(0.0, 0.0)));
-    const uint x = min(pixel.x / pixelSize, lightGridSize.x - 1u);
-    const uint y = min(pixel.y / pixelSize, lightGridSize.y - 1u);
-    // near + 9.5 cm보다 가까우면 log2 인자가 0 이하다 — 0단으로 막는다(NaN의 max·uint 변환은 SPIR-V·GLSL에서
-    // 정의되지 않는다, CPU LightGridSliceFromDepth와 같다).
-    const float argument = viewDepth * lightGridZParams.x + lightGridZParams.y;
-    const float sliceValue = argument > 0.0 ? log2(argument) * lightGridZParams.z : 0.0;
-    const uint slice = min((uint)max(sliceValue, 0.0), lightGridSize.z - 1u);
-    return (slice * lightGridSize.y + y) * lightGridSize.x + x;
-}
-
 // 직접광 표면 입력이다(25.3절 — 표면 값만, 머티리얼 문맥 없음).
 struct DirectLightingSurface {
     // 셰이딩 위치(카메라 상대 world — PDO를 옮긴 위치)다.
@@ -1974,27 +2037,16 @@ LightingSplit EvaluateDirectLighting(DirectLightingSurface surface) {
     // 평가한다(FXC가 호출 자리마다 광원 평가 전체를 펼친다 — 컴파일 시간, 32.7.9절). 순서는 전과 같다.
     const uint directionalCount = forwardLightCounts.x;
     const uint localCount = forwardLightCounts.y;
-    uint localIterations = 0u;
-    uint listBase = 0u;
-    bool overflow = false;
+    ForwardLightCell cell = (ForwardLightCell)0;
     if (localCount > 0u) {
-        const uint cell = ForwardLightGridCell(surface.svPosition, viewDepth);
-        const uint cellCount = lightGridSize.x * lightGridSize.y * lightGridSize.z;
-        const uint start = DIRECT_LIGHTING_LIGHT_GRID[cell * ForwardLightGridHeaderUints];
-        const uint packed = DIRECT_LIGHTING_LIGHT_GRID[cell * ForwardLightGridHeaderUints + 1u];
-        overflow = (packed & ForwardLightGridOverflowBit) != 0u;
-        localIterations = overflow ? localCount : packed;
-        // 목록은 머리 전체 뒤다(반사 capture가 있으면 머리가 두 벌 — Renderer 30.3절 RS7b3).
-        const uint headerCells = cellCount * (reflectionCaptureParameters.y > 0u ? 2u : 1u);
-        listBase = headerCells * ForwardLightGridHeaderUints + start;
+        cell = LoadForwardLightCell(ForwardLightGridCell(surface.svPosition, viewDepth));
     }
 
-    const uint lightIterations = directionalCount + localIterations;
+    const uint lightIterations = directionalCount + cell.count;
     [loop] for (uint item = 0u; item < lightIterations; ++item) {
         uint lightIndex = item;
         if (item >= directionalCount) {
-            const uint entry = item - directionalCount;
-            lightIndex = directionalCount + (overflow ? entry : DIRECT_LIGHTING_LIGHT_GRID[listBase + entry]);
+            lightIndex = directionalCount + ForwardLightCellEntry(cell, item - directionalCount);
         }
 
         ForwardLight light = LoadForwardLight(lightIndex);

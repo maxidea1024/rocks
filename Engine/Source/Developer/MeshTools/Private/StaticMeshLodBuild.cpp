@@ -31,6 +31,11 @@ Result<void> Reduce(const LodBuildArgs& args, const StaticMeshBuildResult& base,
 Result<void> BuildLodInput(const LodBuildArgs& args, StaticMeshBuildResult& out,
                            MeshDiagnostic* failure) noexcept {
     const LodInput& input = *args.input;
+    if (input.empty) {
+        out = StaticMeshBuildResult(out.positions.GetAllocator());
+        return Result<void>::Success();
+    }
+
     if (input.reduceFrom != MeshNoIndex) {
         if (args.base == nullptr) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);

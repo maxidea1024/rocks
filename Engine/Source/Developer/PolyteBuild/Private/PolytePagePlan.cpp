@@ -17,6 +17,9 @@ constexpr uint32 RootPageKb = PolyteRootPageWords / 256;
 constexpr uint32 MortonBits = 10;
 
 struct GroupOrder {
+    // 부품의 뿌리, 메시의 묶음, 부품의 나머지 차례다.
+    uint32 stage = 0;
+    uint32 owner = 0;
     bool root = false;
     uint32 level = 0;
     uint32 place = 0;
@@ -31,16 +34,17 @@ uint32 SpreadBits(uint32 value) noexcept {
     return (value | (value << 2)) & 0x09249249u;
 }
 
-// 부모가 없는 묶음이 맨 앞이고 그다음은 거친 단계부터다. 한 단계 안에서는 Morton 차례이고, 단계마다
-// 방향을 뒤집어 한 단계의 끝과 다음 단계의 처음이 가깝다.
-Result<void> OrderGroups(const PolyteDag& dag, Array<GroupOrder>& order) noexcept {
-    if (auto sized = order.TryResize(dag.groups.Size()); !sized) {
-        return sized;
+// 부품 하나나 메시(owner가 부품 수)의 묶음 [first, last)의 자리를 Morton 부호로 적는다.
+void PlaceGroups(const PolyteDag& dag, uint32 owner, uint32 first, uint32 last,
+                 Span<GroupOrder> order) noexcept {
+    if (first == last) {
+        return;
     }
 
-    Vec3 low = dag.groups[0].lodSphere.center;
+    Vec3 low = dag.groups[first].lodSphere.center;
     Vec3 high = low;
-    for (const PolyteClusterGroup& group : dag.groups) {
+    for (uint32 index = first; index < last; ++index) {
+        const PolyteClusterGroup& group = dag.groups[index];
         const Vec3& center = group.lodSphere.center;
         low = Vec3(math::Min(low.x, center.x), math::Min(low.y, center.y),
                    math::Min(low.z, center.z));
@@ -50,22 +54,50 @@ Result<void> OrderGroups(const PolyteDag& dag, Array<GroupOrder>& order) noexcep
 
     const Vec3 size = high - low;
     const float largest = math::Max(size.x, math::Max(size.y, size.z));
-    const float last = static_cast<float>((1u << MortonBits) - 1u);
-    const float scale = largest > 0.0f ? last / largest : 0.0f;
+    const float lastCell = static_cast<float>((1u << MortonBits) - 1u);
+    const float scale = largest > 0.0f ? lastCell / largest : 0.0f;
     const auto cell = [&](float value) noexcept {
-        return SpreadBits(static_cast<uint32>(math::Min(value * scale + 0.5f, last)));
+        return SpreadBits(static_cast<uint32>(math::Min(value * scale + 0.5f, lastCell)));
     };
-    for (uint32 index = 0; index < dag.groups.Size(); ++index) {
+    const bool mesh = owner == dag.parts.Size();
+    for (uint32 index = first; index < last; ++index) {
         const PolyteClusterGroup& group = dag.groups[index];
         const Vec3 offset = group.lodSphere.center - low;
         const uint32 code = cell(offset.x) | (cell(offset.y) << 1) | (cell(offset.z) << 2);
+        order[index].stage = mesh ? 1 : group.root ? 0 : 2;
+        order[index].owner = owner;
         order[index].root = group.root;
         order[index].level = group.level;
         order[index].place = (group.level & 1u) != 0 ? ~code : code;
         order[index].group = index;
     }
+}
 
+// 부모가 없는 묶음이 맨 앞이고 그다음은 거친 단계부터다. 한 단계 안에서는 Morton 차례이고, 단계마다
+// 방향을 뒤집어 한 단계의 끝과 다음 단계의 처음이 가깝다. 부품의 뿌리는 메시보다 앞, 나머지는
+// 메시의 뒤다: 남는 루트 page에는 메시 전체의 거친 단계가 먼저 든다.
+Result<void> OrderGroups(const PolyteDag& dag, Array<GroupOrder>& order) noexcept {
+    if (auto sized = order.TryResize(dag.groups.Size()); !sized) {
+        return sized;
+    }
+
+    for (uint32 part = 0; part < dag.parts.Size(); ++part) {
+        const PolyteAssemblyPart& groups = dag.parts[part];
+        PlaceGroups(dag, part, groups.firstGroup, groups.firstGroup + groups.groupCount,
+                    order.View());
+    }
+
+    PlaceGroups(dag, static_cast<uint32>(dag.parts.Size()), dag.FirstMeshGroup(),
+                static_cast<uint32>(dag.groups.Size()), order.View());
     algo::Sort(order.View(), [](const GroupOrder& a, const GroupOrder& b) noexcept {
+        if (a.stage != b.stage) {
+            return a.stage < b.stage;
+        }
+
+        if (a.owner != b.owner) {
+            return a.owner < b.owner;
+        }
+
         if (a.root != b.root) {
             return a.root;
         }
@@ -162,9 +194,31 @@ private:
             }
         }
 
+        if (children_.IsEmpty()) {
+            if (auto placed = PlaceEmptyPart(number); !placed) {
+                return placed;
+            }
+        }
+
         out_.groups[number].partCount =
             static_cast<uint32>(out_.parts.Size()) - out_.groups[number].firstPart;
         return Result<void>::Success();
+    }
+
+    // 붙임만 가진 묶음이다. 이미 열린 page에 두므로 cluster가 없는 page는 생기지 않는다: 부품의
+    // 뿌리가 늘 앞에 있다.
+    Result<void> PlaceEmptyPart(uint32 group) noexcept {
+        if (out_.pages.IsEmpty()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        PolyteEncodedPage& page = out_.pages.Last();
+        PolytePartRecord part;
+        part.group = group;
+        part.page = static_cast<uint32>(out_.pages.Size()) - 1;
+        part.firstCluster = page.clusterCount;
+        ++page.partCount;
+        return out_.parts.TryPushBack(part);
     }
 
     Result<void> PlacePiece(uint32 group, uint32 piece) noexcept {

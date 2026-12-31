@@ -7,7 +7,7 @@
 | 부분 | 자리 | 내용 |
 |---|---|---|
 | 머리 | 반영 필드 | 위치 정밀도, 법선·tangent 비트 수, UV 채널 수, 색 유무, 섹션 수, 표마다의 개수, 계층 깊이, cluster 수와 삼각형 수(통계) |
-| `tables` | 패키지 안 bulk 하나 | page·조각·묶음 표, 종속 page, 부모 cluster, 계층 노드(3.3–3.4절) |
+| `tables` | 패키지 안 bulk 하나 | page·조각·묶음 표, 종속 page, 부모 cluster, 계층 노드, 노드의 본 목록, 부품의 트리와 붙임 표(3.3–3.4절, 11.4절) |
 | 루트 page | 패키지 안 bulk, page마다 하나 | 늘 상주하는 page. 루트 묶음부터 넓이 우선으로 채운다 |
 | 스트리밍 page | 옆 파일(sidecar) bulk, page마다 하나 | 요청할 때 읽는다 |
 
@@ -45,7 +45,7 @@ cluster 머리는 uint4 여섯(96 byte)이다: 개수·비트 수·offset, 위�
 - 뿌리 묶음은 대신 그릴 부모가 없으므로 모두 루트 page에 둔다. 그래서 루트 page 수는 `targetMinimumResidencyInKb`가 정한 수보다 많을 수 있다.
 - page 표는 page마다 cluster 수, 든 조각의 구간, 종속 page의 구간이다. 어떤 묶음을 그리려면 그 묶음의 부모가 든 묶음이 통째로 먼저 있어야 한다(UE와 같다). 부모의 page만 기다리면, 부모의 묶음이 두 page에 걸쳐 있을 때 뒤 page가 늦거나 실패한 동안 그 위의 거친 cluster와 겹쳐 그려진다. 거친 단계를 먼저 놓으므로 종속은 늘 앞 번호다. 루트 page는 적지 않는다.
 - 조각 표는 조각마다 묶음, page, page 안 cluster 구간, 계층의 잎 칸이다. page 하나가 올라오면 채울 칸을 바로 안다.
-- 묶음 표는 묶음마다 조각의 구간과 부모 cluster의 자리(`page << 12 | page 안 번호`)다. 조각이 모두 올라오면 부모의 "지금은 잎" 표시를 지운다(4.4절).
+- 묶음 표는 묶음마다 조각의 구간과 부모 cluster의 자리(`page << 12 | page 안 번호`)다. 조각이 모두 올라오면 부모의 "지금은 잎" 표시를 지운다(4.4절). 조립 메시의 묶음은 붙임으로 가는 문의 자리도 적는다(11.4.3절).
 - 디스크 형식과 GPU 형식이 같다. UE는 디스크에서 더 줄인 형식을 GPU가 풀어 쓰지만(`NS/NaniteTranscode.usf`), Rocks는 일반 압축만 한다(PYD7).
 
 ## 3.4 계층 노드
@@ -96,8 +96,10 @@ cluster 머리는 uint4 여섯(96 byte)이다: 개수·비트 수·offset, 위�
 | 경고 | 경우 |
 |---|---|
 | `PolyteTooManyMaterials` | 한 cluster에 섹션이 64개를 넘는다 |
-| `PolyteTooLarge` | page나 노드가 65536개를 넘거나(0), 위치를 격자에 담을 수 없다(1) |
+| `PolyteTooLarge` | page나 노드가 65536개를 넘거나(0), 위치를 격자에 담을 수 없거나(1), 조립 메시의 노드가 지나치게 깊다(2) |
 | `PolyteUnreducible` | 가장 거친 단계에 cluster가 64개보다 많이 남았다. 만들기는 한다. 떨어진 조각이 많아 멀리서도 비싸다 |
+| `PolyteAssemblyPart` | 조립 메시의 붙임이 거친 단계로 합쳐지지 않아 멀리서도 부품마다 그린다(값은 부품 번호). 값이 0xFFFFFFFF면 아주 작은 부품이 지나치게 많다(11.3절). 만들기는 한다 |
+| `PolyteFallbackLimited` | 조립 메시의 대체 메시를 설정보다 더 줄였다(값은 남긴 비율 %, 11.3.4절) |
 | `PolyteDisplacement` | 빌드할 때 굽는 변위(9.8절)의 경고다. setting 0은 `trimRelativeError`가 0이라 밀지 않음, 1은 높이 텍스처의 sRGB가 켜져 있음, 2는 삼각형이 한도에 이르러 목표 오차 전에 멈춤, 3은 Polyte를 만들 수 없어 밀지 못함 |
 
 `shapePreservation`이 `Voxelize`이면 거친 단계를 voxel로 만든다. 설정과 키, 실패하는 값은 [10.5절](10-Voxel.ko.md)이다.

@@ -98,7 +98,7 @@ void D3D12Device::EndNativeCommands() noexcept {
 
     // 외부 코드가 OM을 바꿨을 수 있다. 이 기록의 attachment를 다시 묶는다(clear 없이).
     const bool depth = textures_.Find(target_.depth.slot) != nullptr;
-    if (target_.colorCount != 0 || depth) {
+    if (target_.width != 0) {
         list_->OMSetRenderTargets(target_.colorCount,
                                   target_.colorCount != 0 ? target_.rtvs : nullptr, FALSE,
                                   depth ? &target_.dsv : nullptr);

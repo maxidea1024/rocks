@@ -94,6 +94,9 @@ struct GpuSceneExternalEntry {
     bool singleSampleStationaryShadow = false;
     // 편집 선택 표시(RenderInstanceEditorSelectionMask 안의 비트 — 45.2.13절)다.
     uint32 editorFlags = 0;
+    // WPO의 최대 변위(cm)다. 정점의 이동을 이 값에서 자르고, GPU가 그릴지 볼 때 상자를 이만큼
+    // 넓힌다(Docs/Design/VirtualShadows 5.5절). 0이면 자르지 않는다.
+    float worldOffsetExtent = 0.0f;
 };
 
 // 이어진 GPU 행 구간 하나다. 자료는 UploadData()의 [firstFloat4, firstFloat4 + rowCount × 12)이다.

@@ -259,6 +259,7 @@ CloudShadowSamplingConstants ComputeCloudShadowSamplingConstants(
                                                static_cast<double>(vertexPasses));
     constants.skyOpaqueShadow0 = ShadowFloat4(0.0, 0.0, 0.0, 0.0);
     constants.skyOpaqueShadow1 = ShadowFloat4(0.0, 0.0, 0.0, 0.0);
+    constants.skyOpaqueShadowMapOffset = ShadowFloat4(0.0, 0.0, 0.0, 0.0);
     return constants;
 }
 
@@ -298,6 +299,9 @@ void PackCloudShadowSamplingBuffer(
                   "the sky AO sampling row follows its matrix rows");
     static_assert(CloudShadowSamplingBufferSkyOpaque == CloudShadowSamplingBufferSkyAoSampling + 1,
                   "the sky opaque shadow rows follow the sky AO sampling row");
+    static_assert(CloudShadowSamplingBufferSkyOpaqueMapOffset ==
+                      CloudShadowSamplingBufferSkyOpaque + VolumetricCloudShadowMaxLights,
+                  "the map offset row follows the sky opaque shadow rows");
     static_assert(sizeof(CloudShadowSamplingConstants) + sizeof(CloudSkyAoSamplingConstants) ==
                       CloudShadowSamplingBufferFloat4Count * sizeof(shader::ShaderFloat4),
                   "the buffer holds every constant");
@@ -329,6 +333,7 @@ void PackCloudShadowSamplingBuffer(
     out[CloudShadowSamplingBufferSkyAoSampling] = skyAo.cloudSkyAoSampling;
     out[CloudShadowSamplingBufferSkyOpaque] = constants.skyOpaqueShadow0;
     out[CloudShadowSamplingBufferSkyOpaque + 1] = constants.skyOpaqueShadow1;
+    out[CloudShadowSamplingBufferSkyOpaqueMapOffset] = constants.skyOpaqueShadowMapOffset;
 }
 
 namespace {

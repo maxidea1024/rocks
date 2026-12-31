@@ -27,7 +27,7 @@
     "rootConstantBytes": 128
   },
   "features": ["compute", "vertexViewportLayerOutput", "debugPixelUav", "sampleRateShading", "pixelStorage", "adaptiveSurface", "rayQuery"],
-  "deviceRequirements": ["VULKAN_1_1", "VULKAN_DUAL_SRC_BLEND"],
+  "deviceRequirements": ["VULKAN_1_1", "VULKAN_DUAL_SRC_BLEND", "VULKAN_FRAGMENT_STORES"],
   "platformClass": ["Pc"],
   "capabilityTier": "Sm5",
   "dualSourceBlending": true,

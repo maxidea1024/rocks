@@ -123,10 +123,12 @@ graphics::PipelineBindingNames VolumetricCloudComposeBindingNames() noexcept {
 
 // 구름 위 공중 원근 PS가 불투명 그림자(53.6절)에 읽는 광원 데이터 buffer view 이름이다.
 constexpr uint32 VolumetricCloudAerialLightDataSlot = 0;
+constexpr uint32 VolumetricCloudAerialShadowPagesSlot = 1;
 
 graphics::PipelineBindingNames VolumetricCloudAerialBindingNames() noexcept {
     graphics::PipelineBindingNames names;
     names.bufferViews[VolumetricCloudAerialLightDataSlot] = "opaqueShadowLightData";
+    names.bufferViews[VolumetricCloudAerialShadowPagesSlot] = "opaqueShadowPages";
     return names;
 }
 
@@ -1080,7 +1082,7 @@ Result<GraphTexture> AddVolumetricCloudAerialPerspectivePass(
         resources.transmittanceLut.IsNull() || resources.multiScatteringLut.IsNull() ||
         resources.cloudShadowMaps[0].IsNull() || resources.cloudShadowMaps[1].IsNull() ||
         resources.cloudSkyAoMap.IsNull() || resources.opaqueLightData.IsNull() ||
-        resources.opaqueShadowAtlas.IsNull()) {
+        resources.opaqueShadowAtlas.IsNull() || resources.opaqueVirtualShadows.pages.IsNull()) {
         return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -1095,6 +1097,10 @@ Result<GraphTexture> AddVolumetricCloudAerialPerspectivePass(
         FillCloudSkyAoMapResource(resources.cloudSkyAoMap, parameters->cloudSkyAoMap);
         parameters->opaqueShadowLightData.view = resources.opaqueLightData;
         parameters->opaqueShadowAtlas.texture = resources.opaqueShadowAtlas;
+        parameters->opaqueShadowPages.view = resources.opaqueVirtualShadows.pages;
+        parameters->opaqueShadowPool.texture = resources.opaqueVirtualShadows.pool;
+        DeclareVirtualShadowReads(resources.opaqueVirtualShadows,
+                                  graphics::ResourceAccess::SrvGraphics, accesses);
         accesses.Texture(resources.transmittanceLut, graphics::ResourceAccess::SrvGraphics)
             .Texture(resources.multiScatteringLut, graphics::ResourceAccess::SrvGraphics)
             .BufferView(resources.opaqueLightData, graphics::ResourceAccess::SrvGraphics)

@@ -157,6 +157,9 @@ Result<void> RendererLaneScenes::Record(graphics::Device& device, RenderHandleTa
         PolyteCaps polyteCaps = PolyteCapsOf(device);
         polyteCaps.deferredShaders = gpu_.HasDeferredShaders();
         renderer_.SetPolyteCaps(polyteCaps);
+        VirtualShadowCaps virtualShadowCaps = VirtualShadowCapsOf(device);
+        virtualShadowCaps.supported = virtualShadowCaps.supported && gpu_.HasVirtualShadowShaders();
+        renderer_.SetVirtualShadowCaps(virtualShadowCaps);
         renderer_.SetRaySceneCaps(gpu_.RaySceneCapsFor(device));
         renderer_.SetVirtualTextureSupport(gpu_.SupportsVirtualTextures(device));
         // Wireframe 보기 모드 능력도 이 장치의 것이다(42.5c절 RN6c).

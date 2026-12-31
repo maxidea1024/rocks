@@ -1,12 +1,12 @@
 // Polyte 정점 입력이 page에서 삼각형 하나의 정점 속성을 읽는 함수다(Docs/Design/Polyte 6.2.3절). 정적 메시의 정점
-// 버퍼에서 읽은 것과 같은 VertexInputAttributes를 준다. polytePages, polyteVisibleRead, polyteSections를 선언하는 파라미터
-// 묶음과 정점 입력을 먼저 include한다.
+// 버퍼에서 읽은 것과 같은 VertexInputAttributes를 준다. polytePages, polyteAttachments, polyteVisibleRead,
+// polyteSections를 선언하는 파라미터 묶음과 정점 입력을 먼저 include한다.
 #pragma once
 
 #include "/Engine/Private/Polyte/PolyteAttributes.rsh"
 #include "/Engine/Private/Polyte/PolyteDrawCluster.rsh"
 #include "/Engine/Private/Polyte/PolytePage.rsh"
-#include "/Engine/Private/Polyte/PolyteSkin.rsh"
+#include "/Engine/Private/Polyte/PolytePose.rsh"
 #include "/Engine/Shared/PolyteVisibilityLayout.h"
 
 struct MeshPassPolyteAttributes {
@@ -49,14 +49,18 @@ float4 MeshPassPolyteUvDensities(uint row, uint section) {
                   f16tof32(words.y >> 16u));
 }
 
-// tangent를 담지 않은 cluster는 세 정점에서 tangent를 구한다. 그래서 한 정점만 필요해도 셋을 모두 읽는다. 스킨 메시는 뼈로
-// 옮긴 값이다(8.7절). tangent도 옮긴 위치에서 구한다. 스플라인 메시는 정점 입력이 휜다(StaticMeshVertexFetch.rsh).
+// tangent를 담지 않은 cluster는 세 정점에서 tangent를 구한다. 그래서 한 정점만 필요해도 셋을 모두 읽는다. 스킨 메시는 뼈로,
+// 조립 메시의 부품은 붙임의 변환으로 옮긴 값이다(8.7절, 11.5.3절). tangent도 옮긴 위치에서 구한다. 스플라인 메시는 정점 입력이 휜다(StaticMeshVertexFetch.rsh).
 MeshPassPolyteAttributes LoadMeshPassPolyteAttributes(PolyteDrawCluster draw, PolyteCluster cluster,
                                                       uint triangleIndex) {
     const PolyteAttributeLayout attributes = LoadPolyteAttributeLayout(polytePages, draw.place);
     const uint3 corners = LoadPolyteTriangle(polytePages, cluster, triangleIndex);
-    const PolyteSkinPose pose =
-        LoadPolyteSkinPose(sceneResources_instanceData, sceneResources_skinData, draw.row, cluster);
+    const PolytePose pose =
+        LoadPolytePose(sceneResources_instanceData, sceneResources_skinData, polyteAttachments, draw.row,
+                       draw.attachment, cluster, false);
+    const PolytePose previousPose =
+        LoadPolytePose(sceneResources_instanceData, sceneResources_skinData, polyteAttachments, draw.row,
+                       draw.attachment, cluster, true);
     float3 positions[3];
     float3 previousPositions[3];
     float2 uvs[3];
@@ -68,18 +72,19 @@ MeshPassPolyteAttributes LoadMeshPassPolyteAttributes(PolyteDrawCluster draw, Po
         uvs[corner] = LoadPolyteUv(polytePages, attributes, corners[corner], 0u);
         frames[corner] = LoadPolyteVertexFrame(polytePages, attributes, corners[corner]);
         previousPositions[corner] = positions[corner];
-        if (pose.current != 0u) {
-            const float3 bindPosition = positions[corner];
-            const PolyteSkinMatrix blend = LoadPolyteSkinMatrix(polytePages, sceneResources_skinData, cluster,
-                                                                corners[corner], pose.current);
-            positions[corner] = PolyteSkinPosition(blend, bindPosition);
+        if (PolytePoseMoves(pose)) {
+            const float3 unplaced = positions[corner];
+            const PolyteSkinMatrix blend =
+                LoadPolytePoseMatrix(polytePages, sceneResources_skinData, cluster, corners[corner], pose);
+            positions[corner] = PolyteSkinPosition(blend, unplaced);
             previousPositions[corner] =
-                PolyteSkinPosition(LoadPolyteSkinMatrix(polytePages, sceneResources_skinData, cluster,
-                                                        corners[corner], pose.previous),
-                                   bindPosition);
-            frames[corner].normal = PolyteSkinDirection(blend, frames[corner].normal);
+                PolyteSkinPosition(LoadPolytePoseMatrix(polytePages, sceneResources_skinData, cluster,
+                                                        corners[corner], previousPose),
+                                   unplaced);
+            frames[corner].normal = PolytePoseNormal(pose, blend, frames[corner].normal);
             if (attributes.tangentBits != 0u) {
                 frames[corner].tangent = PolyteSkinDirection(blend, frames[corner].tangent);
+                frames[corner].binormalSign *= pose.mirrored ? -1.0 : 1.0;
             }
         }
     }

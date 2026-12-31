@@ -1,0 +1,377 @@
+#include <Renderer/RendererVirtualShadowsGpu.h>
+
+#include <Core/Move.h>
+#include <Graphics/Device.h>
+#include <RenderBase/SharedConstantBindings.h>
+#include <RenderGraph/RenderGraph.h>
+#include <Renderer/Renderer.h>
+#include <Renderer/RendererVirtualShadows.h>
+#include <Renderer/ShadowViewConstants.h>
+#include <Renderer/VirtualShadowScreen.h>
+#include <RendererShaders/RendererShaderParameters.h>
+#include <RendererShaders/RendererShaderParameters.shaderparams.h>
+#include <RendererShaders/VirtualShadowShaderParameters.h>
+
+#include "RadiaLightingPasses.h"
+
+namespace rocks::render {
+
+namespace renderer_virtual_shadows_gpu {
+
+// 요청되지 않은 페이지를 남기는 프레임 수다(Docs/Design/VirtualShadows 3.5절).
+constexpr uint32 MaxPageAge = 1000;
+
+} // namespace renderer_virtual_shadows_gpu
+
+RendererVirtualShadowsGpu::ViewBlocks::ViewBlocks(Allocator& allocator) noexcept
+    : view(allocator, shader::ShaderParameterLayoutOf<ViewConstants>(),
+           ConstantBlockLifetime::PerFrame),
+      shadowDepth(allocator, shader::ShaderParameterLayoutOf<ShadowDepthConstants>(),
+                  ConstantBlockLifetime::PerFrame) {
+}
+
+RendererVirtualShadowsGpu::RendererVirtualShadowsGpu(Allocator& allocator) noexcept
+    : allocator_(&allocator), polyte_(allocator), scenes_(allocator) {
+}
+
+Result<void> RendererVirtualShadowsGpu::Open(ShaderSet& shaders,
+                                             const SharedConstantSlotTable& slots) noexcept {
+    open_ = false;
+    scene_ = nullptr;
+    slots_ = &slots;
+    request_ = VirtualShadowRequestShaders{};
+    if (auto opened = polyte_.Open(shaders, slots); !opened) {
+        return opened;
+    }
+
+    if (auto opened = OpenVirtualShadowRequest(*allocator_, shaders, slots, request_); !opened) {
+        return opened;
+    }
+
+    for (UniquePtr<SceneEntry>& entry : scenes_) {
+        if (auto opened = entry->pages.Open(shaders); !opened) {
+            return opened;
+        }
+
+        if (auto opened = entry->meshes.Open(shaders); !opened) {
+            return opened;
+        }
+    }
+
+    open_ = true;
+    return Result<void>::Success();
+}
+
+void RendererVirtualShadowsGpu::ReleaseEntry(graphics::Device& device, SceneEntry& entry,
+                                             Array<RenderHandle>& retired) noexcept {
+    entry.pages.Release(device, retired);
+    entry.meshes.Release(device, retired);
+    for (UniquePtr<ViewBlocks>& blocks : entry.blocks) {
+        blocks->view.Release(device);
+        blocks->shadowDepth.Release(device);
+    }
+}
+
+Result<RendererVirtualShadowsGpu::SceneEntry*>
+RendererVirtualShadowsGpu::EntryFor(ShaderSet& shaders, RenderSceneId scene) noexcept {
+    using Out = Result<SceneEntry*>;
+    for (UniquePtr<SceneEntry>& entry : scenes_) {
+        if (entry->scene == scene) {
+            return Out::Success(entry.Get());
+        }
+    }
+
+    auto made = UniquePtr<SceneEntry>::TryMake(*allocator_, *allocator_, scene);
+    if (!made) {
+        return Out::Failure(made.Error());
+    }
+
+    if (auto opened = made.Value()->pages.Open(shaders); !opened) {
+        return Out::Failure(opened.Error());
+    }
+
+    if (auto opened = made.Value()->meshes.Open(shaders); !opened) {
+        return Out::Failure(opened.Error());
+    }
+
+    if (auto pushed = scenes_.TryPushBack(Move(made.Value())); !pushed) {
+        return Out::Failure(pushed.Error());
+    }
+
+    return Out::Success(scenes_.Last().Get());
+}
+
+void RendererVirtualShadowsGpu::ReleaseIdle(const SceneGpuFrame& frame) noexcept {
+    for (usize index = scenes_.Size(); index > 0; --index) {
+        SceneEntry& entry = *scenes_[index - 1];
+        if (frame.number > entry.lastFrame + VirtualShadowIdleFrames) {
+            ReleaseEntry(frame.device, entry, frame.retired);
+            (void)scenes_.TryRemoveAt(index - 1);
+        }
+    }
+}
+
+Result<void>
+RendererVirtualShadowsGpu::BeginFrame(const SceneGpuFrame& frame,
+                                      const VirtualShadowFrameInputs& inputs) noexcept {
+    scene_ = nullptr;
+    nextView_ = 0;
+    viewOpen_ = false;
+    ReleaseIdle(frame);
+    if (inputs.shadows == nullptr || inputs.shadows->Maps() == nullptr) {
+        return Result<void>::Success();
+    }
+
+    Result<void> opened = OpenFrame(frame, inputs);
+    if (!opened) {
+        scene_ = nullptr;
+    }
+
+    return opened;
+}
+
+Result<void> RendererVirtualShadowsGpu::OpenFrame(const SceneGpuFrame& frame,
+                                                  const VirtualShadowFrameInputs& inputs) noexcept {
+    if (!open_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto found = EntryFor(frame.shaders, inputs.scene);
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    SceneEntry& entry = *found.Value();
+    entry.lastFrame = frame.number;
+    for (UniquePtr<ViewBlocks>& blocks : entry.blocks) {
+        blocks->view.Release(frame.device);
+        blocks->shadowDepth.Release(frame.device);
+    }
+
+    const uint32 viewCount = static_cast<uint32>(inputs.shadows->ViewCount());
+    entry.pages.Collect(frame.device);
+    entry.pages.RequestReadback(frame);
+    entry.meshes.Collect(frame.device);
+    entry.meshes.RequestReadback(frame);
+    polyte_.BeginFrame(frame, inputs.polyte);
+    VirtualShadowPagesInputs pages;
+    pages.maps = inputs.shadows->Maps();
+    pages.viewCount = viewCount;
+    pages.poolPages = inputs.shadows->Settings().maxPages;
+    pages.maxPageAge = renderer_virtual_shadows_gpu::MaxPageAge;
+    pages.frame = static_cast<uint32>(frame.number);
+    pages.scans = inputs.scans;
+    if (auto begun = entry.pages.BeginFrame(frame, pages); !begun) {
+        return begun;
+    }
+
+    if (auto begun = entry.meshes.BeginFrame(frame, viewCount); !begun) {
+        return begun;
+    }
+
+    inputs_ = inputs;
+    scene_ = &entry;
+    return Result<void>::Success();
+}
+
+Result<RendererVirtualShadowsGpu::ViewBlocks*>
+RendererVirtualShadowsGpu::CommitBlocks(graphics::Device& device, const RenderViewResult& view,
+                                        uint32 number) noexcept {
+    using Out = Result<ViewBlocks*>;
+    Array<UniquePtr<ViewBlocks>>& blocks = scene_->blocks;
+    while (blocks.Size() <= number) {
+        auto made = UniquePtr<ViewBlocks>::TryMake(*allocator_, *allocator_);
+        if (!made) {
+            return Out::Failure(made.Error());
+        }
+
+        if (!made.Value()->view.Initialize() || !made.Value()->shadowDepth.Initialize() ||
+            !blocks.TryPushBack(Move(made.Value()))) {
+            return Out::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    ViewBlocks& out = *blocks[number];
+    ViewConstants constants;
+    MakeVirtualShadowViewConstants(view.view, view.constants, constants);
+    // 머티리얼 셰이더에 대상이 풀임을 알린다.
+    ShadowDepthConstants shadowDepth{};
+    shadowDepth.shadowPool = shader::ShaderUint4{1u, 0u, 0u, 0u};
+    if (auto set = out.view.SetStruct(constants); !set) {
+        return Out::Failure(set.Error());
+    }
+
+    if (auto committed = out.view.Commit(device); !committed) {
+        return Out::Failure(committed.Error());
+    }
+
+    if (auto set = out.shadowDepth.SetStruct(shadowDepth); !set) {
+        return Out::Failure(set.Error());
+    }
+
+    if (auto committed = out.shadowDepth.Commit(device); !committed) {
+        return Out::Failure(committed.Error());
+    }
+
+    return Out::Success(&out);
+}
+
+Result<VirtualShadowPoolTarget>
+RendererVirtualShadowsGpu::BeginView(const SceneGpuFrame& frame,
+                                     const VirtualShadowViewInputs& inputs) noexcept {
+    using Out = Result<VirtualShadowPoolTarget>;
+    if (scene_ == nullptr || viewOpen_ || nextView_ >= inputs_.shadows->ViewCount() ||
+        inputs.view == nullptr) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const RendererVirtualShadows& shadows = *inputs_.shadows;
+    auto pages = scene_->pages.BeginView(
+        frame, nextView_, VirtualShadowScreenOf(inputs.view->view, shadows.Settings().normalBias));
+    if (!pages) {
+        return Out::Failure(pages.Error());
+    }
+
+    if (!inputs.depth.IsNull()) {
+        VirtualShadowRequestInputs request;
+        request.pages = pages.Value();
+        request.bindings = inputs.bindings;
+        request.lightData = inputs.lightData;
+        request.lightGrid = inputs.lightGrid;
+        request.depth = inputs.depth;
+        request.gbufferA = inputs.gbufferA;
+        request.gbufferB = inputs.gbufferB;
+        request.waterDepth = inputs.waterDepth;
+        request.renderSize = inputs.view->view.renderSize;
+        request.includeCoarseOnly = inputs.includeCoarseOnly;
+        if (auto added = AddVirtualShadowRequestPass(frame.graph, frame.cache, frame.shaders,
+                                                     request_, request);
+            !added) {
+            return Out::Failure(added.Error());
+        }
+    }
+
+    if (auto finished = scene_->pages.FinishView(frame, shadows.View(nextView_).marks.View());
+        !finished) {
+        return Out::Failure(finished.Error());
+    }
+
+    auto blocks = CommitBlocks(frame.device, *inputs.view, nextView_);
+    if (!blocks) {
+        return Out::Failure(blocks.Error());
+    }
+
+    RenderGraph& graph = frame.graph;
+    auto bindings = graph.Arena().TryNew<SharedConstantBindings>(*slots_);
+    auto* const pool = graph.AllocateParameters<VirtualShadowDrawParameters>();
+    if (!bindings || pool == nullptr) {
+        return Out::Failure(ErrorCode::OutOfMemory);
+    }
+
+    SharedConstantBindings& bound = *bindings.Value();
+    if (!bound.Bind("View", &blocks.Value()->view) || !bound.Bind("Scene", inputs.sceneConstants) ||
+        !bound.Bind("ShadowDepth", &blocks.Value()->shadowDepth)) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    graphics::TextureViewDesc depthsDesc;
+    depthsDesc.dimension = graphics::TextureViewDimension::Texture2DArray;
+    depthsDesc.mipCount = 1;
+    depthsDesc.access = graphics::ViewAccess::ReadWrite;
+    auto depths = graph.CreateTextureView(pages.Value().depths, depthsDesc);
+    if (!depths) {
+        return Out::Failure(depths.Error());
+    }
+
+    radia_lighting::GraphViews views(graph);
+    pool->virtualShadowMaps.view = pages.Value().maps;
+    pool->virtualShadowTable.view = views.Read(pages.Value().table);
+    pool->virtualShadowDepths.view = depths.Value();
+    if (auto made = views.Status(); !made) {
+        return Out::Failure(made.Error());
+    }
+
+    target_ = VirtualShadowPoolTarget{pages.Value(), &bound, pool};
+    viewOpen_ = true;
+    return Out::Success(target_);
+}
+
+Result<VirtualShadowMeshList> RendererVirtualShadowsGpu::AddMeshes(
+    const SceneGpuFrame& frame, Span<const VirtualShadowMeshTemplate> templates,
+    GraphBufferView scene, GraphBufferView instanceGroups) noexcept {
+    if (scene_ == nullptr || !viewOpen_) {
+        return Result<VirtualShadowMeshList>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const VirtualShadowViewFrame& view = inputs_.shadows->View(nextView_);
+    VirtualShadowMeshViewInputs meshes;
+    meshes.draws = view.draws.View();
+    meshes.templates = templates;
+    meshes.scene = scene;
+    meshes.instanceGroups = instanceGroups;
+    meshes.pages = &target_.pages;
+    meshes.poolPages = inputs_.shadows->Settings().maxPages;
+    meshes.camera = view.draws.Camera();
+    meshes.scans = inputs_.scans;
+    return scene_->meshes.AddView(frame, meshes);
+}
+
+Result<void> RendererVirtualShadowsGpu::AddPolyte(const SceneGpuFrame& frame,
+                                                  PolyteVirtualShadowDrawInputs inputs) noexcept {
+    if (scene_ == nullptr || !viewOpen_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    inputs.maps = inputs_.shadows->Maps();
+    inputs.pages = &target_.pages;
+    inputs.poolPages = inputs_.shadows->Settings().maxPages;
+    inputs.lights = inputs_.shadows->View(nextView_).polyteLights.View();
+    inputs.bindings = target_.bindings;
+    return polyte_.AddDraws(frame, inputs_.polyte, inputs);
+}
+
+Result<void> RendererVirtualShadowsGpu::EndView(const SceneGpuFrame& frame) noexcept {
+    if (scene_ == nullptr || !viewOpen_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    viewOpen_ = false;
+    if (auto merged = scene_->pages.MergeView(frame); !merged) {
+        return merged;
+    }
+
+    if (++nextView_ < inputs_.shadows->ViewCount()) {
+        return Result<void>::Success();
+    }
+
+    if (auto ended = scene_->pages.EndFrame(frame); !ended) {
+        return ended;
+    }
+
+    return scene_->meshes.EndFrame(frame);
+}
+
+void RendererVirtualShadowsGpu::RemoveScene(graphics::Device& device, RenderSceneId scene,
+                                            Array<RenderHandle>& retired) noexcept {
+    for (usize index = 0; index < scenes_.Size(); ++index) {
+        if (scenes_[index]->scene == scene) {
+            scene_ = nullptr;
+            ReleaseEntry(device, *scenes_[index], retired);
+            (void)scenes_.TryRemoveAt(index);
+            return;
+        }
+    }
+}
+
+void RendererVirtualShadowsGpu::Release(graphics::Device& device,
+                                        Array<RenderHandle>& retired) noexcept {
+    scene_ = nullptr;
+    for (UniquePtr<SceneEntry>& entry : scenes_) {
+        ReleaseEntry(device, *entry, retired);
+    }
+
+    scenes_.Clear();
+    polyte_.Release(device, retired);
+}
+
+} // namespace rocks::render

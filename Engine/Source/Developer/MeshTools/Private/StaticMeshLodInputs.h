@@ -72,6 +72,9 @@ struct LodInput {
     uint32 sectionLod = 0;
     // dataLod의 baked 원본을 쓰는지다.
     bool baked = false;
+    // 읽을 원본이 없다: 바탕이 빈 조립 메시의 LOD 0이다(Docs/Design/Polyte 11.2절). 빌드 결과는
+    // 빈 메시이고 부품이 그 자리를 채운다. InputData를 부르지 않는다.
+    bool empty = false;
     // 줄이는지다. 참이면 reduction을 쓴다.
     bool reduces = false;
     // 빌드 결과를 줄일 입력의 번호다(입력 목록 안, 이 입력보다 앞). MeshNoIndex면 제 원본을
@@ -82,10 +85,15 @@ struct LodInput {
     float screenSize = 0.0f;
 };
 
-// 입력이 읽는 원본 자료다(baked면 bakedSource).
+// 입력이 읽는 원본 자료다(baked면 bakedSource). 계약: !input.empty.
 inline const MeshSourceData& InputData(const StaticMesh& mesh, const LodInput& input) noexcept {
     const StaticMeshSourceLod& lod = mesh.sourceLods[input.dataLod];
     return input.baked ? lod.bakedSource : lod.source;
+}
+
+// 입력의 원본이 가진 다각형 묶음의 수다.
+inline uint32 InputGroupCount(const StaticMesh& mesh, const LodInput& input) noexcept {
+    return input.empty ? 0 : InputData(mesh, input).polygonGroupCount;
 }
 
 // index번 입력의 빌드 결과를 뒤 입력이 줄이는지다.
@@ -94,7 +102,8 @@ bool IsReductionBase(Span<const LodInput> inputs, usize index) noexcept;
 // 쿠킹 LOD 입력을 고른다(5.5.2절 5·5.7.2절 — 생성 LOD이고 baked 원본이 있으면 그것, 아니면 축소
 // 설정의 기준 LOD를 줄인다. 줄일 기준이 없는 LOD는 뺀다). selection이 있으면 뺀 LOD의 경고를 쿠킹
 // LOD 번호로 더한다(다음 쿠킹 LOD, 마지막 LOD를 뺐으면 마지막 쿠킹 LOD). 입력이 비면 호출자가
-// InvalidSource로 다룬다.
+// InvalidSource로 다룬다. 조립 메시(StaticMesh::assembly)는 원본이 하나도 없어도 빈 입력 하나를
+// 주고, 라이트맵을 쓰지 않으므로 라이트맵 UV를 끈다.
 //
 // adjustment는 메시 LOD 그룹의 보정이다. 입력의 reduction은 보정을 적용한 값이다(5.8.3절). 어느
 // 원본을 읽고 어느 LOD를 줄일지는 보정하기 전의 설정으로 정한다. 보정만으로 줄게 된 LOD는 제 원본을

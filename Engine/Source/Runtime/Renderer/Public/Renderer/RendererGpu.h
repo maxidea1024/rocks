@@ -51,6 +51,7 @@
 #include <Renderer/PolyteStatistics.h>
 #include <Renderer/PolyteTessellateGpu.h>
 #include <Renderer/PolyteViewGpu.h>
+#include <Renderer/RendererVirtualShadowsGpu.h>
 #include <Renderer/DistortionGpu.h>
 #include <Renderer/EditorPickGpu.h>
 #include <Renderer/ExposureIlluminanceGpu.h>
@@ -133,6 +134,7 @@
 #include <Renderer/StaticShadowCaps.h>
 #include <Renderer/VolumeLightmapGpu.h>
 #include <Renderer/LightmapTexelBuffer.h>
+#include <Renderer/VirtualShadowReads.h>
 #include <Renderer/VolumeLightmapSamplesGpu.h>
 #include <Renderer/VolumeLightmapUploadPlan.h>
 #include <ShaderCore/ShaderType.h>
@@ -197,6 +199,7 @@ struct RenderMesh;
 class RenderScene;
 struct MeshPassParameters;
 struct SystemTextureResources;
+struct VirtualShadowViewFrame;
 class SharedConstantBindings;
 class ShaderSet;
 
@@ -885,6 +888,12 @@ public:
 
     // Project 집합에 Deferred 경로의 셰이더가 있는가다(집합이 없으면 참 — 아직 모른다).
     bool HasDeferredShaders() const noexcept;
+
+    // 엔진 셰이더 집합에 가상 그림자의 셰이더가 있는가다. 장치 능력과 함께
+    // Renderer::SetVirtualShadowCaps로 넣는다.
+    bool HasVirtualShadowShaders() const noexcept {
+        return virtualShadowsOpen_;
+    }
 
     // 이 장치와 셰이더로 런타임 가상 텍스처를 그릴 수 있는가다(Docs/Design/VirtualTexture 결정
     // VTD14). 호스트가 Renderer::SetVirtualTextureSupport로 넣는다.
@@ -2275,6 +2284,8 @@ private:
         Array<ImportedTexture>* importedTextures = nullptr;
         const MeshPassParameters* sceneParameters = nullptr;
         GraphTexture shadowAtlas;
+        // 그 그림자가 가상 그림자일 때 읽는 표와 풀이다(Docs/Design/VirtualShadows 8.4절).
+        VirtualShadowReads virtualShadows;
     };
     Result<void> PrepareSkyLight(graphics::Device& device, RenderHandleTable& handles,
                                  RenderGraph& graph, PipelineCache& cache, RenderSceneId scene,
@@ -2429,6 +2440,8 @@ private:
         uint32 attributeMask = 0;
         SharedConstantSlotMap slotMap;
         UniquePtr<ShaderResourceMap> resourceMap;
+        // pass만의 자원(OpenPass의 passLayout)의 지도다. 없으면 null이다.
+        UniquePtr<ShaderResourceMap> passMap;
         // 지형 heightmap 묶기 자리다(45.2.10절 TNR1b3b1 — 지형 셰이더가 아니면 모두 없음).
         TerrainBindingSlots terrainSlots;
     };
@@ -2494,8 +2507,9 @@ private:
         uint32 pixelRenderTargetMask = 0;
         SharedConstantSlotMap slotMap;
         UniquePtr<ShaderResourceMap> resourceMap;
-        // Polyte 정점 입력 pass의 자원(OpenMaterialPass의 polyteLayout) 지도다(다른 pass는 null).
-        UniquePtr<ShaderResourceMap> polyteMap;
+        // pass만의 자원(OpenMaterialPass의 passLayout)의 지도다. 셰이더가 하나도 쓰지 않으면
+        // null이다.
+        UniquePtr<ShaderResourceMap> passMap;
         uint32 constantSlots[2] = {};
         uint32 sharedWrapSlots[2] = {};
         uint32 sharedClampSlots[2] = {};
@@ -3098,7 +3112,17 @@ private:
                           const shader::ShaderTypeName& vertexType,
                           const shader::ShaderTypeName& pixelType,
                           shader::VertexInputTypeId pixelVertexInput, PassShaders& out,
-                          shader::VertexInputTypeId vertexInput) noexcept;
+                          shader::VertexInputTypeId vertexInput,
+                          const shader::ShaderParameterLayout* passLayout = nullptr) noexcept;
+    // 가상 그림자의 셰이더(Docs/Design/VirtualShadows 8.1절)를 연다. 집합에 없으면(그 형식이
+    // 지원하지 않음) 닫힌 채 두고, 다른 까닭으로 열지 못하면 Error를 낸다.
+    void OpenVirtualShadows(ShaderSet& shaders, const SharedConstantSlotTable& slots) noexcept;
+    Result<void> OpenVirtualShadowDepth(ShaderSet& shaders,
+                                        const SharedConstantSlotTable& slots) noexcept;
+    // 위치 전용 pass의 대상, 깊이, 래스터, 이름 표다. 정점 배치와 셰이더는 부르는 쪽이 채운다.
+    void SetPositionPassState(graphics::PipelineDesc& state, MeshPass pass, graphics::CullMode cull,
+                              uint32 sampleCount,
+                              const CustomDepthStencil& customStencil) const noexcept;
     // 정적 메시가 아닌 정점 입력(DeformedMeshInput·Terrain)의 위치 전용 pass 파이프라인이다(배치는
     // VS attributeMask로 만든 메시 배치). shaders는 그 정점 입력의 위치 전용 셰이더다. input은 실패
     // 로그의 정점 입력 이름이다. 비었으면 로그 없이 오류만 준다(호출자가 알린다 — 지형은 행마다 한
@@ -3144,10 +3168,12 @@ private:
                                                  graphics::CullMode cull, uint32 stride,
                                                  uint32 sampleCount,
                                                  const CustomDepthStencil& customStencil) noexcept;
+    // passLayout은 장면 자원 말고 pass가 따로 묶는 자원의 구조체다: Polyte 정점 입력의 것이거나
+    // 가상 그림자의 풀(VirtualShadowDrawParameters)이다.
     Result<void>
     OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry, ShaderSet& pixelSet,
                      uint32 pixelEntry, uint32 textureCount, MaterialPassShaders& out,
-                     const shader::ShaderParameterLayout* polyteLayout = nullptr) noexcept;
+                     const shader::ShaderParameterLayout* passLayout = nullptr) noexcept;
     // 머티리얼 compute pass를 연다(44.5g절 VC8a — UE SetupComputeBindings): layout 하나로 공유
     // 상수 지도·자원 지도·머티리얼 자리를 만든다. names는 파이프라인 이름 테이블이다(쓰기 텍스처는
     // 구조체 멤버가 아니라 이 테이블로 자리를 정한다).
@@ -3569,6 +3595,8 @@ private:
         GraphTexture sceneDepth;
         GraphBufferView lightData;
         GraphTexture shadowAtlas;
+        // 가상 그림자의 표와 풀이다(Docs/Design/VirtualShadows 8.8절). 없는 화면도 빈 것을 준다.
+        VirtualShadowReads virtualShadows;
         // 먼 하늘빛 LUT와 볼륨 안개 적분 볼륨이다(47.5d절 HV5 — 안개 평가, 없는 view는 검정 LUT·빈
         // 볼륨).
         GraphTexture distantSkyLightLut;
@@ -3948,9 +3976,21 @@ private:
     Result<void> AssignPolyteListColumns(graphics::Device& device, PolyteListPass pass,
                                          Span<const PolyteShadingBin> bins,
                                          PolyteListPlan& plan) noexcept;
-    Result<void> RecordPolyteListBins(const SceneGpuFrame& frame,
-                                      const PolyteListPassInputs& inputs,
-                                      const PolyteListTile& tile, GraphPassAccesses& accesses,
+    // 목록의 view 하나에서 머티리얼 셰이더로 그릴 bin들이다.
+    struct PolyteListBins {
+        PolyteListPass pass = PolyteListPass::Shadow;
+        Span<const PolyteShadingBin> bins;
+        // PolyteListPlan의 같은 이름과 같다.
+        Span<const uint32> binColumns;
+        const PolyteListOutput* lists = nullptr;
+        uint32 listView = 0;
+    };
+
+    // state는 pass의 상태이고 셰이더는 이 함수가 채운다. 갖추지 못한 머티리얼은 뺀다. out은 그래프
+    // arena의 것이다. 오류: 할당 실패.
+    Result<void> RecordPolyteListBins(const SceneGpuFrame& frame, const PolyteListBins& list,
+                                      const graphics::PipelineDesc& state,
+                                      GraphPassAccesses& accesses,
                                       Array<ImportedTexture>& importedTextures,
                                       Array<GraphTexture>& declared,
                                       Span<const polyte_bins::Draw>& out) noexcept;
@@ -4006,6 +4046,14 @@ private:
                                    const polyte_bins::TilePassInputs& tiles,
                                    const PolyteBasePassInputs& inputs, GraphPassAccesses& accesses,
                                    Array<ImportedTexture>& importedTextures) noexcept;
+    // 가상 그림자의 열린 화면에 Polyte 물체를 그린다(Docs/Design/VirtualShadows 5.4절). materials가
+    // 거짓이면 머티리얼이 깊이를 정하는 섹션도 고정 기능 셰이더로 그린다. parameters는 장면
+    // 자원이고 그래프 arena의 것이다. 오류: 할당·그래프·파이프라인 오류.
+    Result<void> AddVirtualShadowPolyte(const SceneGpuFrame& frame,
+                                        const VirtualShadowViewFrame& view,
+                                        const PolyteSceneBuffers& scene, bool materials,
+                                        const MeshPassParameters& parameters,
+                                        Array<ImportedTexture>& importedTextures) noexcept;
     // bin의 velocity를 머티리얼 셰이더로 쓰면 그 머티리얼이다(Docs/Design/Polyte 6.1.2절).
     // motionVectorOffset은 offset도 쓰는 머티리얼을 찾는가, 쓰지 않는 머티리얼을 찾는가다. 아니면
     // nullptr이다.
@@ -4214,6 +4262,9 @@ private:
     // 광선 추적 그림자의 마스크다(7장). inputs에는 공유 상수와 GBuffer, velocity, 광원 데이터를
     // 채워 넘긴다. 광선을 쓰는 광원이 없거나 장면이나 셰이더가 준비되지 않았으면 빈 마스크를
     // 돌려준다. 그때 조명은 그림자 맵을 읽는다. 누적한 신호는 buffers의 이력에 담는다.
+    // 이 화면의 그림자 광선이 쓸 광선 장면이다. 쏘지 않으면 null이다.
+    const RaySceneBinding* RayShadowSceneOf(RenderSceneId scene,
+                                            const RenderViewResult& view) const noexcept;
     Result<GraphTexture> AddRayShadows(const SceneGpuFrame& frame, SceneBuffers& buffers,
                                        RenderSceneId scene, const RenderViewResult& view,
                                        RayShadowInputs& inputs) noexcept;
@@ -4395,6 +4446,8 @@ private:
     // 셰이더와 열렸는가, 없다고 알렸는가(한 번)다.
     static constexpr uint32 EditorTerrainInput = DeformedMeshInputCount + 1;
     static constexpr uint32 EditorMeshInputCount = EditorTerrainInput + 1;
+    // 그 순번의 정점 입력이다.
+    static shader::VertexInputTypeId EditorMeshInputOf(uint32 input) noexcept;
     PassShaders hitProxyShaders_[EditorMeshInputCount];
     PassShaders editorSelectionShaders_[EditorMeshInputCount];
     bool hitProxyOpen_[EditorMeshInputCount] = {};
@@ -4440,6 +4493,13 @@ private:
     bool frameClothReady_ = false;
     // 위치 전용 그림자 depth(26.6절)다.
     PassShaders shadowShaders_;
+    // 가상 그림자의 풀에 그리는 셰이더(정점 입력마다 — hitProxyShaders_와 같은 번호)다.
+    // virtualShadowsOpen_은 virtualShadows_까지 모두 열렸는가다.
+    class VirtualShadowMaterials;
+    PassShaders virtualShadowDepthShaders_[EditorMeshInputCount];
+    bool virtualShadowsOpen_ = false;
+    // 셰이더를 새로 열었다. 다음 프레임이 앞선 실패를 지운다.
+    bool virtualShadowsReopened_ = false;
     // 그림자 atlas가 장치 텍스처 한도를 넘음을 알렸는가(한 번)다.
     bool shadowAtlasLimitReported_ = false;
     // 그림자 캐시 복사 PS와 그 VS 항목(43.5c절 BW3a), 마지막 프레임의 그림자 view별 캐시 방식이다.
@@ -4938,6 +4998,8 @@ private:
     PolyteListGpu polyteShadowLists_;
     PolyteListGpu polyteViewLists_;
     PolyteListGpu polyteCardLists_;
+    // 가상 그림자의 풀과 그릴 목록이다(Docs/Design/VirtualShadows 8.1절).
+    RendererVirtualShadowsGpu virtualShadows_;
     // PolyteListPass마다의, 머티리얼 셰이더를 쓰지 않는 칸의 셰이더다. 카드에는 없다. 정점 셰이더는
     // 픽셀 셰이더가 열렸을 때만 읽는다.
     FullscreenPixelShader polyteListPixels_[PolyteListPassCount][PolyteListColumnCount];

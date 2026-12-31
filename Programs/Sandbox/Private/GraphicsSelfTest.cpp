@@ -78,9 +78,14 @@
 #include "PolyteRasterSelfTest.h"
 #include "PolyteShadingSelfTest.h"
 #include "PacedPresentSelfTest.h"
+#include "PolyteVirtualShadowSelfTest.h"
 #include "SwapChainColorSpaceSelfTest.h"
 #include "SwapChainShareSelfTest.h"
 #include "ViewDimensionSelfTest.h"
+#include "VirtualShadowMeshSelfTest.h"
+#include "VirtualShadowPagesSelfTest.h"
+#include "VirtualShadowRequestSelfTest.h"
+#include "VirtualShadowTerrainSelfTest.h"
 #include "VolumeLightmapSelfTest.h"
 #include "TextureViewSelfTest.h"
 #include "ToonProfileAtlasSelfTest.h"
@@ -612,6 +617,7 @@ uint32 RunPolyteChecks(const char* name, graphics::Device& device, Allocator& al
     failed += RunPolyteCullChecks(name, device, allocator);
     failed += RunPolyteRasterChecks(name, device, allocator);
     failed += RunPolyteMaterialClusterChecks(name, device, allocator);
+    failed += RunPolyteVirtualShadowChecks(name, device, allocator);
     failed += RunPolyteExportChecks(name, device, allocator);
     failed += RunPolyteShadingChecks(name, device, allocator);
     return failed;
@@ -729,6 +735,10 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         failures += RunGlobalDistanceFieldChecks(name, device, result.triangle.GetAllocator());
         failures += RunRadiaSceneChecks(name, device, result.triangle.GetAllocator());
         failures += RunRaySceneChecks(name, device, result.triangle.GetAllocator());
+        failures += RunVirtualShadowPagesChecks(name, device, result.triangle.GetAllocator());
+        failures += RunVirtualShadowRequestChecks(name, device, result.triangle.GetAllocator());
+        failures += RunVirtualShadowMeshChecks(name, device, result.triangle.GetAllocator());
+        failures += RunVirtualShadowTerrainChecks(name, device, result.triangle.GetAllocator());
         failures += RunPolyteChecks(name, device, result.triangle.GetAllocator());
         // TLV5b 표지 pass가 기대는 PS storage image 쓰기(52.11절 TLV5b1)다.
         failures += RunPixelStorageChecks(name, device, result.triangle.GetAllocator());

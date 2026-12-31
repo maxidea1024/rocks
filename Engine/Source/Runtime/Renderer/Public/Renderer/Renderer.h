@@ -46,6 +46,7 @@
 #include <Renderer/RectLightAtlas.h>
 #include <Renderer/RendererDistanceFields.h>
 #include <Renderer/RendererPolyte.h>
+#include <Renderer/RendererVirtualShadows.h>
 #include <Renderer/RadiaCaptureDraws.h>
 #include <Renderer/RadiaLightingUpdate.h>
 #include <Renderer/RendererRadia.h>
@@ -158,7 +159,10 @@ struct SkyLightFrame {
     // view(capture가 아닌 첫 view)의 대기 광원 0 cascade(구름 불투명 그림자와 같은 단)를 capture
     // 위치 기준으로 묶은 그림자 view 데이터다(face 구름 상수 cloudOpaqueShadow.x = 0이 이 데이터를
     // 가리킨다).
+    // cloudVirtualShadow면 지난 프레임의 가상 그림자 표를 읽는다(Docs/Design/VirtualShadows 8.4절).
+    // 이때 데이터는 비어 있고 face 구름 상수가 맵 번호와 차이를 담는다.
     bool cloudOpaqueShadow = false;
+    bool cloudVirtualShadow = false;
     shader::ShaderFloat4 cloudOpaqueShadowData[ShadowViewFloat4Count] = {};
 };
 
@@ -323,10 +327,13 @@ struct ShadowViewBatches {
 // 받는다.
 inline constexpr uint32 MaxPolyteShadowViews = 2048;
 
+// 변환이 그대로여도 프레임마다 그림자가 달라질 수 있는 물체인가다: skinned 인스턴스와 입자, 켜진
+// WPO 머티리얼 section이 있는 행(RenderScene::WorldOffsetActive), 거리에 따라 달라지는 인스턴스
+// 묶음(DependsOnViewDistance — 55.5절). row는 살아 있는 행이다.
+ROCKS_RENDERER_API bool ShadowCasterDeforms(const RenderScene& scene, uint32 row) noexcept;
+
 // 그림자 캐시에서 자주 움직이는 물체인가다(43.5c절 BW3a — UE often moving: Mobility Movable ∨ 캐시
-// 후보 아님). RenderInstanceMovable, skinned 인스턴스, 켜진 WPO 머티리얼 section이 있는 행
-// (RenderScene::WorldOffsetActive), 거리에 따라 달라지는 인스턴스 묶음(DependsOnViewDistance —
-// 55.5절)이면 참이다. row는 살아 있는 행이다.
+// 후보 아님). RenderInstanceMovable이거나 ShadowCasterDeforms이면 참이다. row는 살아 있는 행이다.
 ROCKS_RENDERER_API bool ShadowCasterOftenMoving(const RenderScene& scene, uint32 row) noexcept;
 
 // 자주 움직이는 물체로 보는 까닭이 RenderInstanceMovable 하나뿐인가다. Mobility를 바꾸면 그림자
@@ -527,6 +534,12 @@ struct RenderViewResult {
     // view의 배치된 가장 먼 cascade 데이터의 광원 데이터 float4 위치, 거리 fade 배율·오프셋,
     // 켬이다. 끄면 0이다(CloudShadowSamplingConstants skyOpaqueShadow0·1로 간다).
     shader::ShaderFloat4 skyOpaqueShadow[VolumetricCloudShadowMaxLights] = {};
+    // 대기 LUT은 이 화면의 가상 그림자를 만들기 전에 돌아 지난 프레임의 표를 읽는다
+    // (Docs/Design/VirtualShadows 8.4절). skyLutReadsPreviousShadow면 LUT은 위 값 대신 이 값과 투영
+    // 차이(cm)를 쓴다. 읽을 지난 맵이 없으면 0(그림자 없음)이다.
+    bool skyLutReadsPreviousShadow = false;
+    shader::ShaderFloat4 skyLutOpaqueShadow[VolumetricCloudShadowMaxLights] = {};
+    shader::ShaderFloat4 skyLutOpaqueShadowMapOffset{};
     // 구름 sky AO 맵(44.5e절 VC5 — UE ShouldRenderCloudSkyAO): 맵을 만드는가(장면 구름 present·설정
     // 켬·조명 view·머티리얼 있음·VolumetricCloudSkyAoWanted — capture view는 GPU가 거른다)와 그
     // sky light 값이다. 맵 공간은 구름 그림자 맵과 같은 주인 view 카메라로 정한다.
@@ -951,6 +964,19 @@ public:
         return polyte_;
     }
 
+    // 가상 그림자(Docs/Design/VirtualShadows 8장)다. 장치 능력은 RendererLaneScenes가 준다.
+    void SetVirtualShadowCaps(const VirtualShadowCaps& caps) noexcept {
+        virtualShadows_.SetCaps(caps);
+    }
+
+    RendererVirtualShadows& VirtualShadows() noexcept {
+        return virtualShadows_;
+    }
+
+    const RendererVirtualShadows& VirtualShadows() const noexcept {
+        return virtualShadows_;
+    }
+
     // Radia 장면(37.5f절)이다.
     RendererRadia& Radia() noexcept {
         return radia_;
@@ -1370,6 +1396,12 @@ private:
     // view마다 단순 요소 정점을 만든다(39.5a절 RS13a — BuildViews 뒤).
     void BuildSimpleElements(const RendererFramePacket& packet) noexcept;
     Result<void> BuildShadows(const RenderScene& scene, const GpuScene& gpuScene) noexcept;
+    // 가상 그림자로 읽는 광원의 맵과 그 그림자에 그릴 물체를 고른다(VirtualShadows 8.2절). 읽을
+    // 화면이 없으면 아무 일도 하지 않는다. casterRows는 그림자를 드리우는 행, screenViews는 capture
+    // 앞의 화면 수, directionalRow는 그림자 directional의 행(없으면 null)이다. 오류: 할당 실패.
+    Result<void> BuildVirtualShadows(const RenderScene& scene, const PolyteRowSource& polyte,
+                                     Span<const uint32> casterRows, usize screenViews,
+                                     const uint32* directionalRow) noexcept;
     // view 결과 [firstView, firstView + viewCount)이 같이 쓰는 그림자 묶음 하나의 그림자 view를
     // 만들고 atlas에 놓는다(53.3절). directionalRow는 그림자 directional의 행(없으면 null)이다.
     // 오류: 할당 실패.
@@ -1405,6 +1437,12 @@ private:
     // view마다 반투명 그림자 표를 광원 데이터 뒤에 붙이고 View 상수·광원 칸 10.z·w를 적는다
     // (52.12절 TLV6c3·c4 — BuildTranslucentShadows 끝).
     Result<void> AppendTranslucentShadowTables(const RenderLightTable& lights) noexcept;
+    // viewIndex 화면이 가상 그림자로 읽고 볼륨 그림자를 드리우는 광원마다, atlas를 쓸 때와 같은
+    // 모양의 그림자 view(방향광은 단마다, spot은 하나, point는 면 여섯)를 shapes 뒤에 더한다.
+    // atlas에 넣지 않고 이종 볼륨 그림자 맵의 범위와 투영만
+    // 정한다(Docs/Design/VirtualShadows 8.8절). 오류: 할당 실패.
+    Result<void> AddVirtualShadowShapes(const RenderLightTable& lights, usize viewIndex,
+                                        Array<ShadowViewSetup>& shapes) const noexcept;
     // view마다 HV 그림자 맵을 만들고 기록을 광원 데이터 뒤에 붙인다(47.5e절 HV6a —
     // RendererHeterogeneousVolumeShadow.cpp, BuildShadows 뒤).
     Result<void> BuildHeterogeneousVolumeShadows(const RenderScene& scene) noexcept;
@@ -1505,6 +1543,7 @@ private:
     // 거리장 스트리밍과 장면마다의 객체 표다(37.5b절).
     RendererDistanceFields distanceFields_;
     RendererPolyte polyte_;
+    RendererVirtualShadows virtualShadows_;
     // 장면마다의 카드와 surface cache다(37.5f절).
     RendererRadia radia_;
     RendererRayScenes rayScenes_;

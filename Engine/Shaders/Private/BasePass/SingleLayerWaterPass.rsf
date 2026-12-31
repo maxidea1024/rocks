@@ -28,6 +28,7 @@
 #endif
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #define DIRECT_LIGHTING_CLOUD_SHADOW 2
+#define DIRECT_LIGHTING_VIRTUAL_SHADOWS 1
 #include "/Engine/Generated/RendererShaders/CloudShadowSamplingConstants.rsh"
 #include "/Engine/Private/Fog/VolumetricCloudShadowSample.rsh"
 #define FORWARD_OBJECT_SHADOW_RECEIVER ObjectShadowReceiverInset

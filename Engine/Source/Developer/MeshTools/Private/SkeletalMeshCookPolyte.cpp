@@ -22,7 +22,8 @@ Result<void> RebuildLod(CookContext& context, NamePool& names, const SkinnedPoly
                         SkinnedMeshBuildResult& out) noexcept {
     MeshSource source(*context.allocator);
     MeshDiagnostic failure;
-    {
+    // 바탕이 빈 조립 메시는 빈 원본을 빌드한다.
+    if (!input.plan->choice.emptyBase) {
         auto borrowed = context.registry->Resolve<SkeletalMesh>(context.access, input.mesh);
         if (!borrowed) {
             return CookFail(context, AssetDiagnosticCode::None, borrowed.Error());
@@ -69,31 +70,77 @@ public:
     Result<void> Build(CookedPolyte& out) noexcept override;
 
 private:
+    // 바탕 mesh에 부품을 붙인 펼친 메시로 바꾼다.
+    Result<void> Attach(SkinnedMeshBuildResult& mesh, SkeletalMeshAssemblyBuild& build) noexcept;
+
+    Result<void> BuildHierarchy(const SkinnedMeshBuildResult& mesh,
+                                const SkeletalMeshAssemblyBuild* assembly,
+                                MeshPolyteBuild& out) noexcept;
+
     CookContext& context_;
     NamePool& names_;
     const SkinnedPolyteCookInput& input_;
 };
 
+Result<void> SkinnedPolyteSource::Attach(SkinnedMeshBuildResult& mesh,
+                                         SkeletalMeshAssemblyBuild& build) noexcept {
+    SkeletalMeshAssemblyArgs args;
+    args.assembly = input_.assembly;
+    args.bones = input_.bones;
+    args.plan = input_.plan;
+    args.settings = &input_.settings;
+    args.base = &mesh;
+    SkinnedAssemblyLods lods(*context_.allocator);
+    if (auto made = BuildSkeletalMeshAssembly(context_, names_, args, build, lods); !made) {
+        return made;
+    }
+
+    mesh = Move(lods.expanded);
+    return Result<void>::Success();
+}
+
+Result<void> SkinnedPolyteSource::BuildHierarchy(const SkinnedMeshBuildResult& mesh,
+                                                 const SkeletalMeshAssemblyBuild* assembly,
+                                                 MeshPolyteBuild& out) noexcept {
+    if (assembly != nullptr) {
+        return BuildSkeletalMeshAssemblyPolyte(context_, *input_.assembly, *assembly, mesh,
+                                               input_.settings, out);
+    }
+
+    const bool threaded = context_.scheduler != nullptr && context_.scratch != nullptr;
+    auto done =
+        BuildSkinnedMeshPolyte(mesh, input_.settings, threaded ? context_.scheduler : nullptr,
+                               threaded ? context_.scratch : context_.allocator, out);
+    return done ? Result<void>::Success()
+                : CookFail(context_, AssetDiagnosticCode::None, done.Error());
+}
+
 Result<void> SkinnedPolyteSource::Build(CookedPolyte& out) noexcept {
     Allocator& allocator = *context_.allocator;
     const uint64 started = platform::MonotonicNanoseconds();
     SkinnedMeshBuildResult rebuilt(allocator);
+    SkeletalMeshAssemblyBuild rebuiltAssembly(allocator);
     const SkinnedMeshBuildResult* mesh = input_.built;
+    const SkeletalMeshAssemblyBuild* assembly = input_.assemblyBuild;
     if (mesh == nullptr) {
         if (auto done = RebuildLod(context_, names_, input_, rebuilt); !done) {
             return done;
         }
 
+        if (input_.assembly != nullptr) {
+            if (auto done = Attach(rebuilt, rebuiltAssembly); !done) {
+                return done;
+            }
+
+            assembly = &rebuiltAssembly;
+        }
+
         mesh = &rebuilt;
     }
 
-    const bool threaded = context_.scheduler != nullptr && context_.scratch != nullptr;
     MeshPolyteBuild built(allocator);
-    if (auto done =
-            BuildSkinnedMeshPolyte(*mesh, input_.settings, threaded ? context_.scheduler : nullptr,
-                                   threaded ? context_.scratch : &allocator, built);
-        !done) {
-        return CookFail(context_, AssetDiagnosticCode::None, done.Error());
+    if (auto done = BuildHierarchy(*mesh, assembly, built); !done) {
+        return done;
     }
 
     out.issue = built.issue;

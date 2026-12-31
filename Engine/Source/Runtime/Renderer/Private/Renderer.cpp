@@ -64,8 +64,8 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       meshes_(allocator), lightmapAtlases_(allocator), subsurfaceProfiles_(allocator),
       toonProfiles_(allocator), specularProfiles_(allocator), materials_(allocator),
       sparseVolumeTextures_(allocator), sparseVolumeTextureStreaming_(allocator),
-      distanceFields_(allocator), polyte_(allocator), radia_(allocator), rayScenes_(allocator),
-      radiaLighting_(allocator), scenes_(allocator), gpuScenes_(allocator),
+      distanceFields_(allocator), polyte_(allocator), virtualShadows_(allocator), radia_(allocator),
+      rayScenes_(allocator), radiaLighting_(allocator), scenes_(allocator), gpuScenes_(allocator),
       instanceIndices_(allocator), instanceCandidates_(allocator), editorPicks_(allocator),
       terrainGrassMaps_(allocator), surfaceMaterialTraces_(allocator),
       surfaceTraceDraws_(allocator), targetDrawRequests_(allocator),
@@ -177,6 +177,7 @@ void Renderer::SetSystemSettings(const RendererSystemSettings& settings) noexcep
     particleSettings_ = settings.particles;
     distanceFields_.SetSettings(settings.distanceFields);
     polyte_.SetSettings(settings.polyte);
+    virtualShadows_.SetSettings(settings.virtualShadows);
     radia_.SetSettings(settings.radia);
     rayScenes_.SetSettings(settings.rayScene);
     rayShadows_ = settings.rayShadows;
@@ -294,6 +295,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         }
     };
     viewCount_ = 0;
+    virtualShadows_.ClearFrame();
     instanceIndices_.Clear();
     instanceCandidates_.Clear();
     editorPicks_.Clear();
@@ -538,6 +540,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         gpuScene.RequestResync();
     }
 
+    scene.UpdateTerrainWorldOffsets(materials_, gpuScene);
     // GPU Scene 행·업로드 목록(22.7절)과 Scene 상수다. 메시 제거 뒤라도 살아 있는 행의 메시는
     // 남는다.
     if (auto updated = gpuScene.Update(scene, meshes_, frame, polyte_.FindSections(scene.Id()));
@@ -796,6 +799,7 @@ Result<void> Renderer::RemoveScene(RenderSceneId id) noexcept {
             radia_.RemoveScene(id);
             rayScenes_.RemoveScene(id);
             polyte_.RemoveScene(id);
+            virtualShadows_.RemoveScene(id);
             terrainPolyte_.RemoveScene(id);
             (void)gpuScenes_.TryRemoveAt(index);
             usize kept = 0;
@@ -915,7 +919,8 @@ Result<void> Renderer::AddMeshes(const SceneChangeList& changes, usize& consumed
             added = polyte_.TrackMesh(add.id.slot.index, *polyte);
             polyteTracked = static_cast<bool>(added);
             if (added) {
-                meshes_.SetPolyteRow(add.id, polyte_.RowOf(add.id.slot.index));
+                meshes_.SetPolyteRow(add.id, polyte_.RowOf(add.id.slot.index),
+                                     polyte_.AttachmentsOf(add.id.slot.index));
             }
         }
 

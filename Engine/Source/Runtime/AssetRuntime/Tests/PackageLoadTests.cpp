@@ -454,8 +454,8 @@ TEST(AssetPackage_LoadHooksClassifyDiagnostics) {
 
 // 진단 이름표(AS 4.6절): 모든 코드가 고유한 이름을 갖고 열거 밖 값은 "Unknown"이다.
 TEST(AssetPackage_DiagnosticNames) {
-    // 마지막 값은 글꼴 파일에 윤곽이 없는 하위 face가 있다는 경고다(Font 14.4절).
-    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::FontFaceNotScalable);
+    // 마지막 값은 조립 메시의 대체 메시를 상한까지 줄였다는 경고다(Polyte 11.3절).
+    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::PolyteFallbackLimited);
     for (uint32 index = 0; index <= last; ++index) {
         const char* name = AssetDiagnosticName(static_cast<AssetDiagnosticCode>(index));
         CHECK(StringView(name) != StringView("Unknown"));
@@ -518,6 +518,8 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumePortDefaultUnused));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::HardDependencyBudgetExceeded));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::EmptyMesh));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PolyteAssemblyPart));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PolyteFallbackLimited));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::UnknownMaskColors));
     CHECK(StringView(AssetDiagnosticName(AssetDiagnosticCode::UnknownMaskColors)) ==
           "UnknownMaskColors");

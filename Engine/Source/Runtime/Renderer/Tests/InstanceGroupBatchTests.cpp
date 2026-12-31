@@ -287,6 +287,9 @@ GroupPassPath PathOf(MeshPass pass) noexcept {
     case MeshPass::TranslucentShadowDepth:
     // 페이지마다 따로 고른다(RuntimeVirtualTextureDrawsTests가 시험한다).
     case MeshPass::RuntimeVirtualTexture:
+    // 그림자 항목을 페이지 단계마다 고른다(VirtualShadowMeshDrawsTests가 시험한다).
+    case MeshPass::VirtualShadowDepth:
+    case MeshPass::VirtualShadowMaterial:
         return GroupPassPath::Borrowed;
     }
 

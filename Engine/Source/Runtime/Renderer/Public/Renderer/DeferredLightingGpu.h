@@ -13,6 +13,7 @@
 #include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/LayeredClosureLimit.h>
+#include <Renderer/VirtualShadowReads.h>
 #include <Renderer/VolumetricCloudShadow.h>
 
 // Deferred 조명 pass의 그래프 쪽이다(Docs/Design/Renderer 7.3절·25.4절 RS2b). 엔진 셰이더
@@ -63,6 +64,9 @@ struct DeferredLightingInputs {
     GraphBufferView lightGrid;
     // 장면 그림자 atlas(26.7절)다.
     GraphTexture shadowAtlas;
+    // 가상 그림자의 표와 풀이다(Docs/Design/VirtualShadows 8.8절). 직접광, 물 합성, 볼륨 안개가
+    // 읽는다. 없는 화면도 빈 것을 준다.
+    VirtualShadowReads virtualShadows;
     // sky light cube·SH 텍스처·PreintegratedGF(30.2절 RS7a2 — sky light가 없으면 검은 cube·0
     // 버퍼)다.
     GraphTexture skyLightCube;

@@ -1,8 +1,10 @@
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/Memory.h>
 #include <PolyteBuild/PolyteCut.h>
 #include <PolyteBuild/PolyteFallback.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
 #include "PolyteTestMeshes.h"
@@ -32,6 +34,38 @@ double Area(const PolyteFallbackMesh& mesh) noexcept {
     }
 
     return area;
+}
+
+template <class T>
+bool Same(const Array<T>& a, const Array<T>& b) noexcept {
+    return a.Size() == b.Size() && platform::MemoryEquals(a.Data(), b.Data(), a.Size() * sizeof(T));
+}
+
+bool SameMesh(const PolyteFallbackMesh& a, const PolyteFallbackMesh& b) noexcept {
+    return Same(a.positions, b.positions) && Same(a.attributes, b.attributes) &&
+           Same(a.indices, b.indices) && a.sections.Size() == b.sections.Size() &&
+           a.error == b.error;
+}
+
+// 할당이 몇 번째에 실패해도 OutOfMemory이고 out의 앞 내용이 그대로인지 본다.
+template <class Make>
+void CheckFailedAllocations(const PolyteFallbackMesh& expected, Make&& make) {
+    SystemAllocator system;
+    test::NFailAllocator failing(system);
+    failing.DisableFailure();
+    PolyteFallbackMesh out(failing);
+    REQUIRE(make(out));
+    CHECK(SameMesh(out, expected));
+    const uint64 attempts = failing.Attempts();
+    REQUIRE(attempts > 10);
+    for (uint64 attempt = 1; attempt <= attempts;
+         attempt += attempt < 100 ? 1 : 1 + attempts / 97) {
+        failing.FailOnAttempt(attempt);
+        auto made = make(out);
+        failing.DisableFailure();
+        CHECK(!made && made.Error() == ErrorCode::OutOfMemory);
+        CHECK(SameMesh(out, expected));
+    }
 }
 
 } // namespace
@@ -194,4 +228,76 @@ TEST(PolyteFallback_SameInputGivesTheSameBytes) {
         CHECK(found);
     }
 }
+
+// 목표를 주지 않으면 잎을 모두 이은 원본이다.
+TEST(PolyteExpand_JoinsTheLeaves) {
+    SystemAllocator allocator;
+    TestMesh mesh(allocator);
+    MakeSectionBox(mesh, 24);
+    PolyteDag dag(allocator);
+    BuildDag(mesh, dag);
+    PolyteFallbackMesh expanded(allocator);
+    REQUIRE(ExpandPolyteMesh(dag, {}, nullptr, expanded));
+    CheckShape(expanded);
+    CHECK(expanded.sections.Size() == 6);
+    CHECK(expanded.indices.Size() == mesh.indices.Size());
+    CHECK(expanded.error == 0.0f);
+    CHECK(OpenEdges(expanded, allocator) == 0);
+    CHECK(math::Abs(Area(expanded) - 240000.0) < 1.0);
+
+    PolyteDag empty(allocator);
+    REQUIRE(ExpandPolyteMesh(empty, {}, nullptr, expanded));
+    CHECK(expanded.positions.IsEmpty() && expanded.indices.IsEmpty() &&
+          expanded.sections.IsEmpty());
+}
+
+// 절단면의 cluster를 다시 줄이지 않고 그대로 잇는다.
+TEST(PolyteExpand_KeepsTheCut) {
+    SystemAllocator allocator;
+    TestMesh mesh(allocator);
+    MakeSphere(mesh, 96, 192, 3);
+    PolyteDag dag(allocator);
+    BuildDag(mesh, dag);
+    PolyteCutTarget few;
+    few.triangles = 2000;
+    PolyteCutTarget close;
+    close.error = PolyteRelativeErrorUnit(dag) * 0.25f;
+    for (const PolyteCutTarget* target : {&few, &close}) {
+        PolyteCut cut(allocator);
+        REQUIRE(FindPolyteCut(dag, *target, cut));
+        PolyteFallbackMesh expanded(allocator);
+        REQUIRE(ExpandPolyteMesh(dag, *target, &allocator, expanded));
+        CheckShape(expanded);
+        CHECK(expanded.sections.Size() == 3);
+        CHECK(expanded.indices.Size() / 3 == cut.triangleCount);
+        CHECK(cut.triangleCount > 0 && cut.triangleCount < mesh.indices.Size() / 6);
+        CHECK(expanded.error == cut.error && expanded.error > 0.0f);
+        // 이웃한 cluster는 경계의 정점을 bit까지 함께 쓰므로 틈이 없다.
+        CHECK(OpenEdges(expanded, allocator) == 0);
+    }
+}
+
+TEST(PolyteFallback_FailedAllocationsLeaveTheResult) {
+    SystemAllocator allocator;
+    TestMesh mesh(allocator);
+    MakeSectionBox(mesh, 12);
+    PolyteDag dag(allocator);
+    BuildDag(mesh, dag, true);
+    PolyteFallbackSettings settings;
+    settings.targetTriangles = 300;
+    settings.preserveArea = true;
+    PolyteFallbackMesh expected(allocator);
+    REQUIRE(BuildPolyteFallback(dag, settings, expected));
+    CheckFailedAllocations(expected, [&](PolyteFallbackMesh& out) noexcept {
+        return BuildPolyteFallback(dag, settings, out);
+    });
+
+    PolyteCutTarget target;
+    target.triangles = 300;
+    REQUIRE(ExpandPolyteMesh(dag, target, nullptr, expected));
+    CheckFailedAllocations(expected, [&](PolyteFallbackMesh& out) noexcept {
+        return ExpandPolyteMesh(dag, target, nullptr, out);
+    });
+}
+
 } // namespace polyte_fallback_tests_file

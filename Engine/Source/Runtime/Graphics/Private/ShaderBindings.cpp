@@ -225,6 +225,7 @@ Result<void> ResolvePipelineSlots(Span<const DeviceShaderCode* const> stages,
             binding.stage = stage;
             binding.kind = resource.kind;
             binding.shape = resource.shape;
+            binding.component = resource.component;
             binding.location = resource.slot;
             const bool compute = stage == ShaderStage::Compute;
             bool fits = false;

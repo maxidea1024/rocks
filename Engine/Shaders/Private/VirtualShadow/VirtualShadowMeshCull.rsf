@@ -1,0 +1,198 @@
+// 보통 메시의 인스턴스를 그릴 페이지로 나눈다(엔진 셰이더 타입 VirtualShadowMeshCullCompute — Docs/Design/VirtualShadows
+// 5.5절). 후보마다 thread 하나로 광원의 맵과 mip을 보고, 겹치는 페이지를 창으로 나눠 창마다 목록의 그리기 수만큼 항목을 낸다.
+// CPU 기준 구현은 Renderer/VirtualShadowMeshReference.h다.
+#include "/Engine/Private/VirtualShadow/VirtualShadowMeshes.rsh"
+#include "/Engine/Private/Scene/GpuSceneRowLink.rsh"
+#include "/Engine/Private/Scene/InstanceDrawDistance.rsh"
+#include "/Engine/Private/VirtualShadow/VirtualShadowDrawnPages.rsh"
+#include "/Engine/Private/VirtualShadow/VirtualShadowMeshWindow.rsh"
+#include "/Engine/Private/VirtualShadow/VirtualShadowOverlap.rsh"
+#include "/Engine/Shared/GpuSceneLayout.h"
+#include "/Engine/Shared/InstanceGroupLayout.h"
+
+struct MeshCandidate {
+    // GPU Scene 행 | 플래그다.
+    uint row;
+    uint light;
+    uint maps;
+    uint firstDraw;
+    uint drawCount;
+};
+
+// 후보의 물체다. 상자는 행의 여유(cm)만큼 넓힌 메시 local 상자다.
+struct MeshObject {
+    HzbObject transform;
+    float3 center;
+    float3 extent;
+    // 묶음의 그리기 거리(InstanceGroupDistanceFloat4)다. 묶음이 아니면 0이다. 낱개 물체의 거리는 CPU가 보았다.
+    float4 limits;
+};
+
+MeshCandidate LoadMeshCandidate(uint index) {
+    const uint at = index * VirtualShadowMeshCandidateWords * 4u;
+    const uint4 words = virtualShadowMeshInputs.Load4(at);
+    MeshCandidate candidate;
+    candidate.row = words[VirtualShadowMeshCandidateRow];
+    candidate.light = words[VirtualShadowMeshCandidateLight];
+    candidate.maps = words[VirtualShadowMeshCandidateMaps];
+    candidate.firstDraw = words[VirtualShadowMeshCandidateFirstDraw];
+    candidate.drawCount = virtualShadowMeshInputs.Load(at + VirtualShadowMeshCandidateDrawCount * 4u);
+    return candidate;
+}
+
+MeshObject LoadMeshObject(uint row) {
+    const uint base = row * GpuSceneInstanceFloat4Count;
+    const uint columns = base + GpuSceneCurrentMatrixFloat4;
+    MeshObject object;
+    object.transform.positionHigh = virtualShadowScene[base + GpuSceneCurrentPositionFloat4].xyz;
+    object.transform.column0 = virtualShadowScene[columns];
+    object.transform.column1 = virtualShadowScene[columns + 1u];
+    object.transform.column2 = virtualShadowScene[columns + 2u];
+    const float4 extent = virtualShadowScene[base + GpuSceneBoundsExtentFloat4];
+    object.center = virtualShadowScene[base + GpuSceneBoundsCenterFloat4].xyz;
+    object.extent = extent.xyz + HzbLocalPad(HzbAxisScale(object.transform),
+                                             virtualShadowScene[base + GpuSceneBoundsPadFloat4].x);
+    const uint group = GpuSceneGroupLink(extent.w);
+    object.limits = float4(0.0, 0.0, 0.0, 0.0);
+    if (group != 0u) {
+        object.limits =
+            virtualShadowInstanceGroups[(group - 1u) * InstanceGroupFloat4Count + InstanceGroupDistanceFloat4];
+    }
+
+    return object;
+}
+
+// 화면의 카메라다. 위치를 옮길 때만 쓴다.
+HzbCamera MeshViewCamera() {
+    HzbCamera camera = (HzbCamera)0;
+    camera.positionHigh = VirtualShadowMeshes.virtualShadowMeshCameraHigh.xyz;
+    camera.positionLow = VirtualShadowMeshes.virtualShadowMeshCameraLow.xyz;
+    return camera;
+}
+
+// 맵의 원점에 있는 카메라다.
+HzbCamera MeshMapCamera(uint mapNumber, VirtualShadowPageMap map) {
+    const uint base = mapNumber * VirtualShadowMapWords * 4u;
+    HzbCamera camera = MeshViewCamera();
+    camera.translatedToClip =
+        float4x4(asfloat(virtualShadowMaps.Load4(base)), asfloat(virtualShadowMaps.Load4(base + 16u)),
+                 asfloat(virtualShadowMaps.Load4(base + 32u)), asfloat(virtualShadowMaps.Load4(base + 48u)));
+    camera.positionLow += asfloat(virtualShadowMaps.Load3(base + VirtualShadowMapOrigin * 4u));
+    // 원근의 clip.z는 늘 가까운 면의 거리다.
+    camera.projection = float2(0.0, camera.translatedToClip[3].z);
+    camera.ortho = (map.flags & VirtualShadowMapClipmap) != 0u;
+    // 방향광은 가까운 면보다 앞의 물체도 그림자를 드리운다(2.1절).
+    camera.nearClip = !camera.ortho;
+    return camera;
+}
+
+// 광원을 보는 카메라 가운데 하나에서라도 그리기 거리 안인가다(Docs/Design/Renderer 55.5절).
+bool MeshInDrawDistance(MeshObject object, uint firstCamera, uint cameraCount) {
+    bool inRange = cameraCount == 0u || !InstanceHasDrawDistance(object.limits);
+    if (!inRange) {
+        const float3 center = HzbTranslatedPosition(object.transform, MeshViewCamera(), object.center);
+        [loop] for (uint index = 0u; index < cameraCount; ++index) {
+            const uint at = VirtualShadowMeshes.virtualShadowMeshPlaces.z +
+                            (firstCamera + index) * VirtualShadowMeshCameraWords;
+            const float3 offset = center - asfloat(virtualShadowMeshInputs.Load3(at * 4u));
+            inRange = inRange || InstanceInDrawDistance(object.limits, dot(offset, offset));
+        }
+    }
+
+    return inRange;
+}
+
+// 창 하나에 목록의 그리기를 모두 넣는다. 용량을 넘은 것은 버리고 넘친 수만 남긴다. 그리기마다의 수는 적은 항목만 센다.
+void PushMeshWindow(MeshCandidate candidate, VirtualShadowWindow window) {
+    const uint capacity = VirtualShadowMeshes.virtualShadowMeshSizes.z;
+    const uint2 words = EncodeVirtualShadowMeshWindow(window);
+    const uint size = VirtualShadowMeshWindowSize(window.pages);
+    uint first = 0u;
+    virtualShadowMeshState.InterlockedAdd(VirtualShadowMeshStateItems * 4u, candidate.drawCount, first);
+    const uint accepted = min(candidate.drawCount, capacity - min(first, capacity));
+    [loop] for (uint index = 0u; index < accepted; ++index) {
+        const uint draw = virtualShadowMeshInputs.Load(
+            (VirtualShadowMeshes.virtualShadowMeshPlaces.x + candidate.firstDraw + index) * 4u);
+        const uint slot = draw * VirtualShadowMeshWindowSizes + size;
+        virtualShadowMeshItems.Store4((first + index) * VirtualShadowMeshItemWords * 4u,
+                                      uint4(slot, candidate.row & PolyteRowMask, words));
+        virtualShadowMeshCounts.InterlockedAdd(slot * 4u, 1u);
+    }
+}
+
+// 겹치는 페이지 pages(양 끝을 포함한다)를 맵의 32 × 32페이지 칸으로 나누고, 칸마다 그릴 페이지를 감싸는 가장 작은 창에
+// 그린다. 칸 전체, 4 × 4페이지 묶음, 표의 차례로 좁혀 읽는다.
+void PushMeshWindows(MeshCandidate candidate, uint mapNumber, VirtualShadowPageMap map, uint mip, uint4 pages) {
+    const bool toStatic = VirtualShadowDrawsStaticLayer(candidate.row, map);
+    const uint uncached = VirtualShadowUncachedOf(toStatic);
+    const uint cell = VirtualShadowLargeWindowPages;
+    const uint bunch = VirtualShadowSmallWindowPages;
+    [loop] for (uint cellY = pages.y / cell * cell; cellY <= pages.w; cellY += cell) {
+        [loop] for (uint cellX = pages.x / cell * cell; cellX <= pages.z; cellX += cell) {
+            const uint2 corner = uint2(cellX, cellY);
+            const uint4 covered = uint4(max(corner, pages.xy), min(corner + (cell - 1u), pages.zw));
+            if ((GatherVirtualShadowFlags(map, mip, covered) & uncached) == 0u) {
+                continue;
+            }
+
+            VirtualShadowDrawnPages drawn = NoVirtualShadowDrawnPages();
+            [loop] for (uint y = covered.y / bunch * bunch; y <= covered.w; y += bunch) {
+                [loop] for (uint x = covered.x / bunch * bunch; x <= covered.z; x += bunch) {
+                    const uint4 part = uint4(max(uint2(x, y), covered.xy), min(uint2(x, y) + (bunch - 1u), covered.zw));
+                    if ((GatherVirtualShadowFlags(map, mip, part) & uncached) != 0u) {
+                        AddVirtualShadowDrawnPages(drawn, map, mip, part, toStatic,
+                                                   VirtualShadowMeshes.virtualShadowMeshSizes.w);
+                    }
+                }
+            }
+
+            if (drawn.low.x <= drawn.high.x) {
+                VirtualShadowWindow window;
+                window.page = drawn.low;
+                window.pages = drawn.high - drawn.low + 1u;
+                window.span = VirtualShadowMeshWindowSpan(window.pages);
+                window.layer = toStatic ? VirtualShadowPoolStaticLayer : VirtualShadowPoolDynamicLayer;
+                window.mip = mip;
+                window.map = mapNumber;
+                PushMeshWindow(candidate, window);
+            }
+        }
+    }
+}
+
+void CullMeshInMap(MeshCandidate candidate, MeshObject object, uint mapNumber) {
+    const VirtualShadowPageMap map = LoadVirtualShadowMap(mapNumber);
+    const HzbCamera camera = MeshMapCamera(mapNumber, map);
+    const HzbBox box = HzbProjectBox(object.transform, camera, object.center, object.extent);
+    const float radius =
+        VirtualShadowProjectedRadius(mapNumber, object.transform, camera, object.center, object.extent);
+    const float coarse = VirtualShadowDrawsStaticLayer(candidate.row, map) ? VirtualShadowCoarseStaticRadius
+                                                                          : VirtualShadowCoarseDynamicRadius;
+    const bool always = (candidate.row & PolyteAlwaysVisible) != 0u;
+    // 방향광의 맵은 mip이 하나다.
+    const uint mips = camera.ortho ? map.firstMip + 1u : VirtualShadowMipCount;
+    [loop] for (uint mip = map.firstMip; mip < mips; ++mip) {
+        const VirtualShadowOverlap overlap = FindVirtualShadowBoxOverlap(candidate.row, mapNumber, map, mip, box);
+        if (overlap.visible &&
+            (always || VirtualShadowDrawsSize(map, overlap.detail, radius / float(1u << mip), coarse))) {
+            PushMeshWindows(candidate, mapNumber, map, mip, overlap.pages);
+        }
+    }
+}
+
+[numthreads(64, 1, 1)]
+void VirtualShadowMeshCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint index = UnwrapDispatchThreadId(groupId, groupIndex, VirtualShadowMeshGroupSize);
+    if (index < VirtualShadowMeshes.virtualShadowMeshSizes.x) {
+        const MeshCandidate candidate = LoadMeshCandidate(index);
+        const uint3 light = virtualShadowMeshInputs.Load3(
+            (VirtualShadowMeshes.virtualShadowMeshPlaces.y + candidate.light * VirtualShadowMeshLightWords) * 4u);
+        const MeshObject object = LoadMeshObject(candidate.row & PolyteRowMask);
+        uint maps = MeshInDrawDistance(object, light.y, light.z) ? candidate.maps : 0u;
+        [loop] while (maps != 0u) {
+            const uint map = firstbitlow(maps);
+            maps &= maps - 1u;
+            CullMeshInMap(candidate, object, light.x + map);
+        }
+    }
+}
