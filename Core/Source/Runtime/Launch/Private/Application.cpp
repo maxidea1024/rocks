@@ -1,6 +1,8 @@
+#include "ArgumentMatch.h"
 #include "AutoLoadChoice.h"
 #include "BuildIdentity.h"
 #include "LaunchStages.h"
+#include "PluginExclusion.h"
 #include "TerminationRequest.h"
 
 #include <Base/Compiler.h>
@@ -107,6 +109,11 @@ public:
 
         return enabled_.DescribeDifference(plugins.plugins, PluginDifference::Exact,
                                            Span<char>(reason_));
+    }
+
+    // 타깃 참조까지 넣어 푼 켠 플러그인이다(Check가 통과한 뒤에 쓴다).
+    const EnabledPluginSet& Enabled() const noexcept {
+        return enabled_;
     }
 
 private:
@@ -256,6 +263,9 @@ private:
     // 모듈 없는 프로젝트의 모듈 있는 엔진 플러그인이 실행 파일 manifest plugins에 모두 있는지
     // 본다(30.4절 5 ST7b2d). 빠지면 project_가 Failed다.
     void CheckEnginePlugins(const ModuleLoader& loader) noexcept;
+    // 연 프로젝트가 켜지 않은 엔진 플러그인의 모듈을 로더 테이블에서 뺀다(Docs/Design/BuildTargets
+    // 3.13절). 실패하면 그 모듈이 남은 채로 계속한다.
+    void ExcludeDisabledPlugins(ModuleLoader& loader, const EnabledPluginSet& enabled) noexcept;
     // 프로젝트 모듈을 싣지 못한 결과(report)를 project_에 싣고 Warning 한 줄을 남긴다.
     void FailProjectModules(const ModuleLoadReport& report) noexcept;
 
@@ -849,6 +859,7 @@ void ApplicationRunner::AttachProject(ModuleLoader& loader) noexcept {
                                 projectPlugins_);
     if (!loader.TryAttachManifest(projectManifest_.View(), report, &check)) {
         FailProjectModules(report);
+        ExcludeDisabledPlugins(loader, projectEnabled_);
         return;
     }
 
@@ -856,6 +867,35 @@ void ApplicationRunner::AttachProject(ModuleLoader& loader) noexcept {
     project_.attachedModules = loader.AttachedModuleCount();
     Log::Info(LogLaunch, "Project {Project}: attached {Count} game modules from {Manifest}",
               project_.name, project_.attachedModules, project_.manifestPath);
+    // 빌드가 쓴 타깃 참조까지 넣어 푼 목록이 기준이다.
+    ExcludeDisabledPlugins(loader, check.Enabled());
+}
+
+void ApplicationRunner::ExcludeDisabledPlugins(ModuleLoader& loader,
+                                               const EnabledPluginSet& enabled) noexcept {
+    if (detail::HasAnyArgument(ProcessCommandLine::Get().Arguments(),
+                               description_.keepDisabledPluginArguments)) {
+        return;
+    }
+
+    Array<const PluginDescriptor*> disabled(allocator_);
+    if (auto listed = enabled.AppendDisabledEnginePlugins(disabled); !listed) {
+        Log::Warning(LogLaunch,
+                     "Project {Project}: the modules of its disabled engine plugins stay loaded "
+                     "({Error})",
+                     project_.name, StringView(ErrorCodeName(listed.Error())));
+        return;
+    }
+
+    const usize excluded = detail::ExcludePluginModules(
+        loader, Span<const PluginDescriptor* const>(disabled.Data(), disabled.Size()),
+        project_.name, allocator_);
+    if (excluded != 0) {
+        Log::Info(LogLaunch,
+                  "Project {Project}: {Count} modules of engine plugins it does not enable were "
+                  "left out",
+                  project_.name, excluded);
+    }
 }
 
 bool ApplicationRunner::StartModules(ApplicationRunner& runner) noexcept {
@@ -895,6 +935,7 @@ bool ApplicationRunner::StartModules(ApplicationRunner& runner) noexcept {
         runner.AttachProject(loader);
     } else if (runner.project_.modules == ProjectModulesState::NoCodeModules) {
         runner.CheckEnginePlugins(loader);
+        runner.ExcludeDisabledPlugins(loader, runner.projectEnabled_);
     }
 
     const ModuleLoadReport started = loader.StartPhase(LoadingPhase::EarliestPossible);

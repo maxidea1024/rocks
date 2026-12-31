@@ -262,8 +262,8 @@ int RunHostCommand(launch::ApplicationContext& context, const StrataCommandRow& 
 
 // 셸, 런타임, 기능 모듈을 싣고 셸을 찾는다(엔진 모듈 묶음은 셰이더 호스트가 시작했다). 싣지 못하면
 // null이다(까닭은 Error 로그).
-EditorShell* LoadCommandShell(ModuleLoader& modules) noexcept {
-    if (LoadStrataEditorModules(modules) != 0) {
+EditorShell* LoadCommandShell(ModuleLoader& modules, Allocator& allocator) noexcept {
+    if (LoadStrataEditorModules(modules, allocator) != 0) {
         return nullptr;
     }
 
@@ -321,7 +321,7 @@ int RunShellCommand(launch::ApplicationContext& context, StringView name,
         return StrataCommandFailed;
     }
 
-    EditorShell* shell = LoadCommandShell(modules);
+    EditorShell* shell = LoadCommandShell(modules, allocator);
     if (shell == nullptr) {
         return StrataCommandFailed;
     }

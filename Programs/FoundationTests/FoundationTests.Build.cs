@@ -563,8 +563,9 @@ public abstract class TestsModule : ModuleRules
         // The effect cook tests (AB2d3) make effects with the ability test support and cook them like the asset cooker does.
         ["AbilitiesCook"] = ["Abilities", "AbilitiesTestFixtures", "AbilityCues", "AssetDatabase", "AssetNugget", "AssetTestFixtures", "Collision", "Config", "ConfigTestFixtures", "ContentHashing", "CurveAssets", "Curves",
             "Gameplay", "InputActions", "PropertyBinding", "Tags", "TargetProfiles", "World"],
-        // The cook tag dictionary tests (AB2d3) write tag sources of a project and its plugins to a temporary folder.
-        ["ProductCookProcessors"] = ["AssetDatabase", "AssetTestFixtures", "ContentHashing"],
+        // The cook tag dictionary tests (AB2d3) write tag sources of a project and its plugins to a temporary folder. The plugin cook
+        // processor tests offer the registry as a host service of a module loader.
+        ["ProductCookProcessors"] = ["AssetDatabase", "AssetTestFixtures", "ContentHashing", "ModuleLoader"],
         // The diagnostics tests watch the endpoints of the connection bed and run the net.* console commands in a settings context.
         ["NetDiagnostics"] = ["Config", "ConfigTestFixtures", "NetTestFixtures"],
         // The world navigation system tests (Docs/Design/Navigation 4.6 NV2e) read supported agents from a sealed settings context.

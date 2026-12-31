@@ -215,6 +215,27 @@ public:
     bool TryAttachManifest(StringView manifestPath, ModuleLoadReport& report,
                            ProjectManifestPluginCheck* check = nullptr) noexcept;
 
+    // names의 모듈을 테이블에서 뺀다(Docs/Design/BuildTargets 3.13절 — 프로젝트가 켜지 않은 엔진
+    // 플러그인의 모듈). 뺀 모듈은 처음부터 없던 것과 같다: Table·State에 보이지 않고, 단계 실행이
+    // 시작하지 않고, Load는 NotFound이며, 설정과 타입도 등록되지 않는다. 테이블에 없는 이름은
+    // 건너뛴다. 뺀 행의 수를 돌려준다. 이미 연 공유 라이브러리는 로더가 끝날 때 닫는다.
+    //
+    // 어떤 모듈도 시작하기 전에, 프로젝트 manifest를 붙인 뒤에 부른다(뺀 뒤의 TryAttachManifest는
+    // InvalidState다). 플러그인마다 나누어 여러 번 불러도 된다. 실패하면 테이블은 그대로다. 오류:
+    // - WrongThread: 로더 스레드가 아니다.
+    // - Busy: 이미 시작했던 모듈이나 발급한 lease가 있거나, 단계를 돌았다.
+    // - InvalidArgument: 붙인 프로젝트 행을 빼려 했거나, 남는 행이 없다.
+    // - DependencyFailed: 남는 모듈이 뺄 모듈에 의존한다.
+    // - 할당 실패는 allocator의 오류다.
+    //
+    // 사용 예(Launch — 부트 단계 전):
+    //   const StringView off[] = {"GltfImporter", "UsdImporter"};
+    //   if (auto excluded = loader.TryExcludeModules(off); !excluded) {
+    //       Log::Warning(LogLaunch, "Disabled plugins stay loaded: {Error}",
+    //                    ErrorCodeName(excluded.Error()));
+    //   }
+    Result<usize> TryExcludeModules(Span<const StringView> names) noexcept;
+
     // 붙인 프로젝트 manifest의 행 수다(TryAttachManifest가 성공하기 전에는 0). 붙인 행은 테이블의
     // [ModuleCount() - AttachedModuleCount(), ModuleCount())다.
     usize AttachedModuleCount() const noexcept;
@@ -262,6 +283,21 @@ public:
     // - 계약 위반은 Fatal이다: phase가 None이거나, 지금 묶음보다 앞 묶음의 단계를 부르거나(UE는
     //   Error 로그), Load 진행 중이거나 묶음 종료 콜백 안에서 부른다.
     ModuleLoadReport StartPhase(LoadingPhase phase) noexcept;
+
+    // 단계 실행이 phase에서 시작할 모듈의 이름을 테이블 순서로 out 끝에 더한다(요청 시 적재 행은
+    // 빼고, 이미 시작한 모듈도 넣는다). 단계를 통째로 돌지 않고 모듈을 하나씩 Load하며 실패를 따로
+    // 다루는 호스트가 쓴다(Docs/Design/BuildTargets 3.13절 — 에디터가 셸 뒤에 싣는 플러그인 모듈).
+    // 이름은 정적 수명이다(모듈 테이블). None은 아무것도 더하지 않는다. 오류: 할당 실패(그때까지
+    // 더한 이름은 남는다).
+    //
+    // 사용 예:
+    //   Array<StringView> names(allocator);
+    //   if (loader.AppendPhaseModules(LoadingPhase::PostEngineInit, names)) {
+    //       for (const StringView name : names) {
+    //           const ModuleLoadReport loaded = loader.Load(name);
+    //       }
+    //   }
+    Result<void> AppendPhaseModules(LoadingPhase phase, Array<StringView>& out) const noexcept;
 
     // 모듈 시작 관찰자를 건다(빈 관찰자는 푼다). 이전 관찰자를 돌려주므로 거는 쪽이 끝날 때 되돌려
     // 놓는다(중첩 가능). 로더 스레드에서만 부르고 StartPhase 안(관찰자 콜백 포함)에서 부르지
@@ -440,6 +476,9 @@ private:
     };
 
     bool OnLoaderThread() const noexcept;
+    // 시작했던 모듈, 발급한 lease, 돈 단계가 하나라도 있는지다(있으면 테이블을 바꿀 수 없다 — 기록
+    // 주소가 바뀐다).
+    bool WasUsed() const noexcept;
     usize IndexOf(StringView name) const noexcept;
     // resolved가 비어 있지 않으면 행의 entry 칸 대신 그 진입 기술을 쓴다(manifest 테이블 — 같은
     // 색인).
@@ -467,7 +506,8 @@ private:
     // 붙인 프로젝트 manifest의 행·라이브러리 저장소다(TryAttachManifest). 행 이름·의존이
     // manifest_를 가리키므로 manifest_보다 먼저 놓는다(소멸자가 순서를 지킨다).
     UniquePtr<detail::ModuleManifestData> attached_;
-    // 붙인 뒤의 테이블(기존 행 + 붙인 행)과 그 진입 기술이다. table_·기록이 이것을 가리킨다.
+    // 붙이거나 뺀 뒤의 테이블(기존 행 + 붙인 행 − 뺀 행)과 그 진입 기술이다. table_·기록이 이것을
+    // 가리킨다.
     Array<ModuleTableRow> combinedRows_;
     Array<const ModuleEntry*> combinedEntries_;
     HostServices services_;
@@ -492,6 +532,8 @@ private:
     ModuleStartObserver startObserver_;
     bool shutdownInProgress_ = false;
     bool processShutdown_ = false;
+    // TryExcludeModules가 행을 뺐다.
+    bool excluded_ = false;
 };
 
 } // namespace rocks

@@ -3,6 +3,7 @@
 #include <EditorFramework/EditorFrameworkLog.h>
 
 #include <AssetDatabase/AssetImporterSetRegistry.h>
+#include <AssetDatabase/AssetTypeHookSetRegistry.h>
 #include <Core/Diagnostics/Log.h>
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleLoader.h>
@@ -32,6 +33,12 @@ Result<void> ShellAssets::Open(StringView projectDirectory,
         Log::Error(LogEditorFramework,
                    "The product asset type hooks could not be registered ({Error})",
                    ErrorCodeName(registered.Error()));
+        return registered;
+    }
+
+    // 적재된 플러그인의 hook이다(Docs/Design/BuildTargets 3.13절). 빠진 채 저장하면 색인 태그와
+    // 의존이 틀리므로 하나라도 실패하면 열지 않는다(까닭은 등록부가 Error로 남긴다).
+    if (auto registered = RegisterPluginTypeHooks(*modules_, hooks_, hookTokens_); !registered) {
         return registered;
     }
 
