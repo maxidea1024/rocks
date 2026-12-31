@@ -37,7 +37,7 @@ TEST(FoliageEditor_ModeEntersAndLeaves) {
     REQUIRE(scene.Enter());
     CHECK(selection.Count() == 0 && scene.Foliage().IsDensityScalingPaused());
     FoliageEditorMode& mode = *scene.Mode();
-    CHECK(!mode.AllowsSelection(actor) && !mode.UsesTransformGizmo() && !mode.HasPanel());
+    CHECK(!mode.AllowsSelection(actor) && !mode.UsesTransformGizmo() && mode.HasPanel());
     CHECK(mode.Commands() && !mode.NeedsTick());
     CHECK(mode.Session().Values() == FoliageToolValues());
 

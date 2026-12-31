@@ -25,6 +25,18 @@ usize CountType(StrokeBench& bench, uint64 type) noexcept {
     return found.Size();
 }
 
+// 아직 읽지 않은 타입 하나를 켠 도구다. StrokeBench는 풀을 미리 읽으므로 나무를 쓴다.
+struct LateRig {
+    explicit LateRig(StrokeBench& bench) noexcept : rig(bench, false) {
+        rig.types.Add(TreeType, &FillGrass);
+        REQUIRE(type.TryAssign(asset_test::FixedId(TreeType), StringView()) &&
+                rig.editor.AddToPalette(type));
+    }
+
+    ToolRig rig;
+    SoftObjectRef<FoliageType> type{FoliageAllocator()};
+};
+
 } // namespace
 
 // 누름 하나에 여러 번 찍어도 되돌리기는 하나다. 끌면 다음 Tick에 새 자리를 찍는다.
@@ -55,9 +67,10 @@ TEST(FoliageEditor_PaintPressIsOneUndo) {
 TEST(FoliageEditor_HeldBrushStampsWhenTheTypeIsReady) {
     StrokeBench bench;
     (void)bench.surface.AddPlate(0.0);
-    ToolRig rig(bench);
-    REQUIRE(rig.session->Types().IsWaiting() && rig.session->Press(RayAt(0.0, 0.0), {}));
-    CHECK(rig.Count() == 0);
+    LateRig late(bench);
+    ToolRig& rig = late.rig;
+    REQUIRE(rig.session->Press(RayAt(0.0, 0.0), {}));
+    CHECK(rig.session->Types().IsWaiting() && rig.Count() == 0);
     rig.Load();
     CHECK(rig.session->IsPressed() && rig.Count() == BrushCount);
     rig.session->EndPress();
@@ -68,20 +81,21 @@ TEST(FoliageEditor_HeldBrushStampsWhenTheTypeIsReady) {
 TEST(FoliageEditor_PaintTellsWhyNothingWasPlaced) {
     StrokeBench bench;
     (void)bench.surface.AddPlate(0.0);
-    ToolRig rig(bench);
+    LateRig late(bench);
+    ToolRig& rig = late.rig;
     REQUIRE(rig.session->Press(RayAt(0.0, 0.0), {}));
     rig.session->EndPress();
-    CHECK(rig.Count() == 0 && rig.Heard(FoliageEditNoticeKind::TypesNotReady) == 1);
+    REQUIRE(rig.Count() == 0 && rig.Heard(FoliageEditNoticeKind::TypesNotReady) == 1);
     CHECK(!rig.editor.History().CanUndo().allowed);
 
     rig.Load();
     rig.canEditLevel = false;
     CHECK(rig.Click(0.0, 0.0) && rig.Count() == 0);
-    CHECK(rig.Heard(FoliageEditNoticeKind::ReadOnlyLevel) == 1);
+    REQUIRE(rig.Heard(FoliageEditNoticeKind::ReadOnlyLevel) == 1 && rig.notices.Size() == 2);
     CHECK(rig.notices[1].count > 0);
     rig.canEditLevel = true;
 
-    CHECK(rig.session->Types().SetEnabled(bench.type.asset, false));
+    CHECK(rig.session->Types().SetEnabled(late.type.asset, false));
     CHECK(rig.Click(0.0, 0.0) && rig.Count() == 0);
     CHECK(rig.Heard(FoliageEditNoticeKind::NoTypes) == 1);
 
@@ -200,7 +214,8 @@ TEST(FoliageEditor_PlacingOneIsDecidedAtThePress) {
     CHECK(rig.Count() == 0);
 }
 
-// 붓의 압력은 밀도를 줄인다. 없는 Tick의 입력은 앞의 압력을 바꾸지 않는다.
+// 붓의 압력은 한 번에 채우는 몫을 줄인다. 머물면 남은 몫을 같은 압력으로 조금씩 채운다(UE).
+// 압력이 없는 Tick의 입력은 앞의 압력을 바꾸지 않는다.
 TEST(FoliageEditor_PaintFollowsThePressure) {
     StrokeBench bench;
     (void)bench.surface.AddPlate(0.0);
@@ -210,7 +225,7 @@ TEST(FoliageEditor_PaintFollowsThePressure) {
     const usize light = rig.Count();
     CHECK(light > 0 && light < BrushCount);
     rig.Tick();
-    CHECK(rig.Count() == light);
+    CHECK(rig.Count() > light && rig.Count() < BrushCount);
     rig.session->Drag(RayAt(0.0, 0.0), {});
     rig.Tick();
     CHECK(rig.Count() == BrushCount);
