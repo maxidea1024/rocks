@@ -199,7 +199,7 @@ TEST(AssetImporterSetRegistry_RegisterEnabledSplitsByPlugin) {
     {
         AssetImporterTable table(env.allocator, env.types);
         Array<AssetImporterRegistration> tokens(env.allocator);
-        DisabledPluginImporters disabled(env.allocator, env.types);
+        DisabledPluginImporters disabled(env.allocator);
         REQUIRE(registry.RegisterEnabled(plugins, table, tokens, disabled));
         CHECK(table.Count() == 4 && table.FindByName("On1") == &on.one &&
               table.FindByName("Host2") == &unowned.two && table.FindByName("OffA1") == nullptr &&
@@ -213,12 +213,36 @@ TEST(AssetImporterSetRegistry_RegisterEnabledSplitsByPlugin) {
               !disabled.FindByExtension("other").HasValue());
     }
 
+    // 끈 플러그인의 타입은 등록돼 있지 않아도 이름을 알린다. 켠 플러그인이면 오류다.
+    {
+        AssetImporterInfo info = ImporterSet::Info(0x105, 1, "Unknown1");
+        info.outputType = TypeId{Guid{0xDEAD, 1}};
+        info.optionsType = TypeId{Guid{0xDEAD, 2}};
+        TestImporter unknown(info);
+        const auto add = [](void* state, AssetImporterTable& table,
+                            Array<AssetImporterRegistration>& tokens) noexcept -> Result<void> {
+            auto token = table.Register(*static_cast<TestImporter*>(state));
+            return token ? tokens.TryPushBack(rocks::Move(token.Value()))
+                         : Result<void>::Failure(token.Error());
+        };
+        DisabledPluginImporters disabled(env.allocator);
+        REQUIRE(disabled.Add("OffA", "Off Files A", add, &unknown));
+        CHECK(DisabledIs(disabled.FindByName("Unknown1"), "Unknown1", "OffA", "Off Files A"));
+        AssetImporterTable names(env.allocator);
+        AssetImporterTable typed(env.allocator, env.types);
+        auto named = names.Register(unknown);
+        REQUIRE(named);
+        CHECK(names.FindById(info.id) == &unknown && names.OutputType(unknown) == nullptr &&
+              names.OptionsType(unknown) == nullptr);
+        CHECK(typed.Register(unknown).Error() == ErrorCode::NotFound);
+    }
+
     // 끈 묶음의 실패는 알림만 잃는다. 켠 묶음의 실패는 돌려준다.
     offA.broken = true;
     {
         AssetImporterTable table(env.allocator, env.types);
         Array<AssetImporterRegistration> tokens(env.allocator);
-        DisabledPluginImporters disabled(env.allocator, env.types);
+        DisabledPluginImporters disabled(env.allocator);
         CHECK(registry.RegisterEnabled(plugins, table, tokens, disabled));
         CHECK(disabled.Count() == 1 && !disabled.FindByName("OffA1").HasValue() &&
               table.Count() == 4);
@@ -227,7 +251,7 @@ TEST(AssetImporterSetRegistry_RegisterEnabledSplitsByPlugin) {
     on.broken = true;
     AssetImporterTable table(env.allocator, env.types);
     Array<AssetImporterRegistration> tokens(env.allocator);
-    DisabledPluginImporters disabled(env.allocator, env.types);
+    DisabledPluginImporters disabled(env.allocator);
     CHECK(registry.RegisterEnabled(plugins, table, tokens, disabled).Error() ==
           ErrorCode::Unsupported);
     CHECK(table.Count() == 2 && tokens.Size() == 2 && disabled.Count() == 1);
@@ -251,7 +275,7 @@ TEST(AssetImporterSetRegistry_RegisterEnabledAllocationFailures) {
     for (uint64 attempt = 1;; ++attempt) {
         AssetImporterTable table(failing, env.types);
         Array<AssetImporterRegistration> tokens(failing);
-        DisabledPluginImporters disabled(failing, env.types);
+        DisabledPluginImporters disabled(failing);
         failing.FailOnAttempt(attempt);
         auto registered = registry.RegisterEnabled(plugins, table, tokens, disabled);
         const bool triggered = failing.Attempts() >= attempt;

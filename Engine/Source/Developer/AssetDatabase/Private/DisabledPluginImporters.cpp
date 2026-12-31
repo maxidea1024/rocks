@@ -7,8 +7,8 @@ namespace rocks {
 
 // 끈 플러그인의 묶음 하나다. 토큰이 테이블보다 먼저 사라진다(선언 순서).
 struct DisabledPluginImporters::Set {
-    Set(Allocator& allocator, TypeRegistry& types) noexcept
-        : plugin(allocator), title(allocator), table(allocator, types), tokens(allocator) {
+    explicit Set(Allocator& allocator) noexcept
+        : plugin(allocator), title(allocator), table(allocator), tokens(allocator) {
     }
 
     String plugin;
@@ -17,8 +17,8 @@ struct DisabledPluginImporters::Set {
     Array<AssetImporterRegistration> tokens;
 };
 
-DisabledPluginImporters::DisabledPluginImporters(Allocator& allocator, TypeRegistry& types) noexcept
-    : allocator_(&allocator), types_(&types), sets_(allocator) {
+DisabledPluginImporters::DisabledPluginImporters(Allocator& allocator) noexcept
+    : allocator_(&allocator), sets_(allocator) {
 }
 
 DisabledPluginImporters::~DisabledPluginImporters() noexcept = default;
@@ -26,7 +26,7 @@ DisabledPluginImporters::~DisabledPluginImporters() noexcept = default;
 Result<void> DisabledPluginImporters::Add(StringView plugin, StringView title,
                                           AssetImporterSetFunction registerSet,
                                           void* state) noexcept {
-    auto made = UniquePtr<Set>::TryMake(*allocator_, *allocator_, *types_);
+    auto made = UniquePtr<Set>::TryMake(*allocator_, *allocator_);
     if (!made) {
         return Result<void>::Failure(made.Error());
     }

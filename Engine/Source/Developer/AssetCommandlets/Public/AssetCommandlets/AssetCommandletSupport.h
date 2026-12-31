@@ -280,7 +280,7 @@ struct EditSession {
           types(*command.allocator, *command.modules, command.typeModule),
           hooks(*command.allocator, types.Types()), hookTokens(*command.allocator),
           importers(*command.allocator, types.Types()), importerTokens(*command.allocator),
-          disabledImporters(*command.allocator, types.Types()), warnings(*command.allocator),
+          disabledImporters(*command.allocator), warnings(*command.allocator),
           diagnostics(*command.allocator) {
     }
 

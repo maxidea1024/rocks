@@ -12,8 +12,6 @@
 
 namespace rocks {
 
-class TypeRegistry;
-
 // 프로젝트가 끈 플러그인의 임포터 하나다. 문자열은 DisabledPluginImporters가 사라질 때까지
 // 유효하다.
 struct DisabledPluginImporter {
@@ -29,17 +27,18 @@ struct DisabledPluginImporter {
 // 플러그인을 켜야 하는지 알리는 데만 쓴다. AssetImporterSetRegistry::RegisterEnabled가 채운다.
 //
 // 플러그인마다 테이블을 따로 갖는다. 한 테이블에는 같은 확장자의 임포터를 둘 둘 수 없는데, 끈
-// 플러그인끼리는 확장자가 겹쳐도 된다.
+// 플러그인끼리는 확장자가 겹쳐도 된다. 임포터의 타입은 보지 않는다(끈 플러그인의 타입은 등록돼
+// 있지 않을 수 있다).
 //
 // 사용 예:
 //   if (const auto disabled = session.disabledImporters.FindByExtension("glb")) {
 //       report("turn on {}", disabled->pluginTitle);
 //   }
 //
-// 수명: types와 등록부의 묶음보다 먼저 사라진다. 스레드: 한 스레드에서 쓴다.
+// 수명: 등록부의 묶음보다 먼저 사라진다. 스레드: 한 스레드에서 쓴다.
 class ROCKS_ASSETDATABASE_API DisabledPluginImporters final {
 public:
-    DisabledPluginImporters(Allocator& allocator, TypeRegistry& types) noexcept;
+    explicit DisabledPluginImporters(Allocator& allocator) noexcept;
     ~DisabledPluginImporters() noexcept;
 
     DisabledPluginImporters(const DisabledPluginImporters&) = delete;
@@ -68,7 +67,6 @@ private:
     Optional<DisabledPluginImporter> FindIn(const Find& find) const noexcept;
 
     Allocator* allocator_;
-    TypeRegistry* types_;
     Array<UniquePtr<Set>> sets_;
 };
 
