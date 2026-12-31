@@ -1,6 +1,7 @@
 #include "../AiLog.h"
 #include "Debugger/BehaviorTreeStepWriter.h"
 
+#include <Ai/AiSystemSwitch.h>
 #include <Ai/BehaviorTree/BehaviorTreeComponent.generated.h>
 #include <Ai/BehaviorTree/BehaviorTreeComponent.h>
 #include <Ai/BehaviorTree/BehaviorTreeTemplate.h>
@@ -132,6 +133,10 @@ Result<void> BehaviorTreeComponent::StartTree(SharedPtr<const BehaviorTreeTempla
         Log::Error(LogBehaviorTree, "Behavior tree ({Asset}) can't be started: {Reason}",
                    tree->AssetName(), StringView("the tree has no root node"));
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!CanRunInWorld(*tree)) {
+        return Result<void>::Failure(ErrorCode::NotReady);
     }
 
     if (!IsBlackboardCompatible(*tree)) {
@@ -387,6 +392,17 @@ void BehaviorTreeComponent::OnTreeFinished() noexcept {
 
 // --- instance(4.4절·4.7절) ---
 
+bool BehaviorTreeComponent::CanRunInWorld(const BehaviorTreeTemplate& tree) const noexcept {
+    if (!HasWorld() || IsAiSystemEnabled(GetWorld())) {
+        return true;
+    }
+
+    Log::Info(LogBehaviorTree,
+              "Behavior tree ({Asset}) is not run: the AI system is disabled in World Settings",
+              tree.AssetName());
+    return false;
+}
+
 bool BehaviorTreeComponent::IsBlackboardCompatible(const BehaviorTreeTemplate& tree) noexcept {
     if (!tree.Blackboard() || blackboard_.IsNull() || !HasWorld()) {
         return true;
@@ -534,6 +550,10 @@ BehaviorTreeComponent::TryPushInstance(const SharedPtr<const BehaviorTreeTemplat
     }
 
     const BehaviorTreeTemplate& tree = *subtree;
+    if (!CanRunInWorld(tree)) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
     if (!IsBlackboardCompatible(tree)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }

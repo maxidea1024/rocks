@@ -7920,6 +7920,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::WorldSettings::enableAiSystem",
+      "id": "d90768d1863641dabf88c996dac78205",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::WorldSettings::enableWorldBoundsChecks",
       "id": "6d7abadedf7847e48ed9c5706ff826f8",
       "aliases": [],

@@ -116,6 +116,8 @@ private:
     Array<AiDynamicParam> params_;
 
     bool startNeeded_ = true;
+    // 마지막 Update에서 World가 AI를 쓰고 있었다. 바뀌면 처음부터 다시 한다.
+    bool aiEnabled_ = true;
     SharedPtr<EnvQueryInstance> instance_;
     Array<SharedPtr<const EnvQueryRecord>> steps_;
     // 마지막으로 그리게 한 기록과 방법이다. 이번 Update에서 바뀌었으면 drawChanged_다.

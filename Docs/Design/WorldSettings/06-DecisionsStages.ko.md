@@ -18,6 +18,7 @@
 | WTD10 | 단계 코드는 WT다. Ignis 14.1절의 "WS"를 WT로 바꾼다 | WS: Strata 40장 단계 WS1(편집 World subsystem)과 겹친다 |
 | WTD11 | 맵 열기의 편입 전 본문은 move-only `PreparedLevel`이 소유하고, 쿠킹 맵은 `LevelLoader::PrepareLevelNow`로 동기 준비한다(4.4절) | 맨 Level handle만 넘김: root·stage·lease·옵션의 소유가 없어 편입·실패 정리를 할 수 없다. 비동기 로더로 맵 열기: `OpenWorldNow`가 동기 계약이다(UE `LoadMap`도 동기) |
 | WTD12 | Director 순위는 UE대로 여는 쪽 지정(`MapDesc::directorType`·URL) → 맵 `directorOverride` → 접두 별칭 → 프로젝트 기본 → `GameDirector`, override hook은 raw 기본으로 떨어지면 부르지 않는다(4.4절) | 맵 값이 여는 쪽 지정보다 앞: UE와 반대다(엔진 런타임 19.1절의 옛 서술도 고친다) |
+| WTD13 | AI 스위치는 Subsystem을 만들지 않는 것이 아니라 새로 거는 길을 막는다. 플레이 중에는 고정한다. `aiSystemClass`는 두지 않는다(3.3·3.5절) | Subsystem 생성 판정(`shouldCreate`)에서 막기: 맵을 읽기 전이라 값을 모른다. 프레임마다 따르기: 플레이 도중 절반만 켜진 AI가 생긴다 |
 
 ## 6.2 UE와 다른 점
 
@@ -65,6 +66,8 @@
 | WT5b | World: `WorldSettingsValues`와 다시 읽는 때, 중력(`World::GravityZ` = 유효 WorldSettings `overrideWorldGravity` ? `globalGravityZ` : 프로젝트 물리 설정 `DefaultGravityZ` — 물리 장면 값을 읽지 않는다), 물리 장면 접점 `DefaultGravityZ`·`SetGravityZ`와 Jolt 구현(WTR3·ERD82 개정, 3.4.2·3.4.3절) | WT1 | 3.4.6절 WT5b |
 | WT5c | World·Gameplay: `Actor::CheckStillInWorld`·`FellOutOfWorld`·`OutsideWorldBounds`, 발사체·경로 이동 컴포넌트 판정, 캐릭터·Floating 호출처, Pawn·PlayerController 재정의, 물리 body 판정(WTR3, 3.4.4절) | WT5a·WT5b | 3.4.6절 WT5c |
 | WT5d | Core·World: `GameClock::SetGameFrameTimeRange`, `World::SetTimeDilation`(3.4.5절) | WT5b | 3.4.6절 WT5d |
+| WT6 | World·Ai: 필드 `enableAiSystem`, `WorldSettingsValues::enableAiSystem`, `IsAiSystemEnabled`·`FindActiveAiSubsystem`(3.5절) | WT5b | 3.5절 |
+| WT7 | World·Navigation: 필드 `navigation`(`WorldNavigationSettings`), 맵별 agent·끄기·정적 전용·클라이언트([Navigation 12장](../Navigation/12-MapConfig.ko.md) NV12a) | WT6 | Navigation 12.9절 |
 
 - Ignis IG3(`BakeScene` 추출이 `lightBakeSettings`를 읽음)의 선행은 WT1·WT2다. 필드 `lightBakeSettings`·`forceNoPrecomputedLighting`·`forceVolumeLightmapsOnly`는 IG3가 더한다. WT4(패널)는 IG3 시험의 선행이 아니다(시험은 경로 쓰기로 값을 넣는다).
 - 오디오·렌더러·Polyte·AI·내비게이션·Networking·스트리밍 필드는 3장 표의 그 단계가 더한다.
@@ -149,3 +152,5 @@
 - 개정 12(2026-12-17): WT5c 착수 정정 — CVar 이름 `world.bounds.disable_checks`(CVar 이름은 소문자 점 경로 규칙 — `disableChecks`는 정의 검사에 걸린다), 물리 body 판정 자리는 PhysicsResults 단계 끝 하나(ragdoll도 end physics 콜백에서 결과를 받는다 — `SkeletalPhysicsFinalize` 단계는 쓰는 곳이 없다), 공개 이름 `World::AreWorldBoundsChecksEnabled`·`HalfWorldMax`·`IsOutsideWorldBounds`, 설정 문맥을 받은 `World::Initialize`가 경계 CVar를 멱등 등록(직접 만든 문맥의 미등록 CVar Fatal 방지). 구현 리뷰 반영: 발사체·경로 이동 `CheckStillInWorld`는 virtual(UE와 같다), 6.2절에 Actor 판정 비virtual·KillZ 볼륨 없음을 적음, 시험 위치(Actor 판정도 Physics `KillZ_`).
 - 개정 13(2026-12-17): WT5d 착수 정정 — `World::SetTimeDilation`은 `ScriptCallable`이 아니다(World는 반사 클래스가 아니다. 스크립트 경로는 Sparks 내장 `Time.SetDilation`·`Time.Dilation` 요청 — WTR6, UE 블루프린트도 `UGameplayStatics` 정적 함수), `GameClock::SetGameFrameTimeRange`의 min 상한 60초(`TimeStepPolicy::MaxFrameDeltaSeconds` — 게임 delta가 넘치지 않게), WorldSettings `minUndilatedFrameTime` 60 초과는 60 + Warning. 구현 리뷰 반영: min > max 자르기는 UE 5.8 `FMath::Clamp`(`Max(Min(x, max), min)` — 늘 min, 개정 9의 "min보다 작을 때 min, 아니면 max"는 UE4 식이라 정정), `GameClock::ClampGameFrameSeconds` 공개(렌더 view delta도 자른 값 — UE `DeltaTimeSeconds`), 6.2절에 pause 중 delta·단일 스텝·배율 범위 읽는 때 세 줄.
 - 개정 14(2026-12-18): WTR6 끝 — Sparks `Time.SetDilation(value: float): float`·읽기 전용 속성 `Time.Dilation: float`(요청한 `Time.Dilation()` 함수 대신 다른 `Time` 읽기와 같은 속성 꼴), NaN 인자는 fault `NonFinite`(시계 그대로), 권한 검사 없음(UE와 같다 — WTR4), ScriptRuntime 26.6절(개정 400) 참조로 3.4.5절·6.5절 표 정정.
+- 개정 15(2026-12-31): WT6 — AI 스위치 `enableAiSystem`(3.5절, WTD13). `aiSystemClass`는 넣지 않는 필드로 옮김(3.3절).
+- 개정 16(2026-12-31): WT7 설계 — `navigationSystemConfig`를 값 구조체 `navigation`으로 정하고, 덮어쓰기는 필드로 두지 않음(Navigation 12장).

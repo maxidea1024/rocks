@@ -117,6 +117,18 @@ public:
                    Help = "Longest frame time the game clock advances by.")
     double maxUndilatedFrameTime = DefaultMaxUndilatedFrameTime;
 
+    // --- AI(Docs/Design/WorldSettings 3.5절 — 읽는 쪽은 Ai 모듈이다) ---
+
+    // 끄면 이 맵에서 behavior tree·blackboard·perception·환경 질의가 시작되지 않는다(UE
+    // bEnableAISystem). AI가 없는 맵(메뉴 등)에서 끈다. 플레이를 시작한 뒤 바꾼 값은 그 World에
+    // 들어가지 않는다. AiController의 이동과 StateTree는 이 값을 보지 않는다. StateTree가 낸 환경
+    // 질의는 실패한다.
+    ROCKS_PROPERTY(Edit, Advanced, ScriptReadOnly, Category = "AI",
+                   DisplayName = "Enable AI System",
+                   Help = "Lets behavior trees, blackboards, perception and environment queries "
+                          "run in this map.")
+    bool enableAiSystem = true;
+
     // --- 미리 계산한 조명(Docs/Design/WorldSettings 3.2절 IG3 행, Ignis 4.2·14.8.1절) ---
 
     // 참이면 이 맵은 미리 계산한 조명을 쓰지 않는다(UE bForceNoPrecomputedLighting). 굽기 추출이

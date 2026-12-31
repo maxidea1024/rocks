@@ -1,0 +1,141 @@
+# Rocks 내비게이션 — 12. 맵별 설정(NV12)
+
+[목차](README.ko.md)
+
+맵마다 내비게이션을 끄거나, 프로젝트 agent 가운데 일부만 짓거나, 실행 중 갱신을 끈다. 프로젝트 설정(`NavigationSettings`)은 가능한 agent를 모두 정하고, 맵 설정은 그 안에서 고르기만 한다. 값은 `WorldSettings::navigation`에 저장한다([WorldSettings](../WorldSettings/03-Fields.ko.md) 3.2절, 단계 WT7).
+
+## 12.1 UE 기준(5.8)
+
+- `AWorldSettings::NavigationSystemConfig`는 instanced `UNavigationSystemConfig`다. null이거나 `UNullNavSysConfig`면 그 World에 navigation system이 없다.
+- 공통 필드(`E/Classes/AI/NavigationSystemConfig.h:14–51`): `NavigationSystemClass`, `SupportedAgentsMask`, `DefaultAgentName`.
+- `UNavigationSystemModuleConfig`(`NS/Public/NavigationSystem.h:1500–1512`): `bStrictlyStatic`, `bCreateOnClient`, `bAutoSpawnMissingNavData`, `bSpawnNavDataInNavBoundsLevel`. `bStrictlyStatic`을 뺀 셋의 초깃값은 프로젝트 설정에서 온다(`NS/Private/NavigationSystem.cpp:6531–6546`).
+- `ApplySupportedAgentsFilter`(같은 파일 6413)는 고르지 않은 agent를 목록에서 빼지 않고 무효로 만든다. agent 번호는 그대로다.
+- `Configure`(6457): 기본 agent 이름은 맵 값, 프로젝트 설정의 `DefaultAgentName`, 고른 agent 가운데 첫 것의 차례로 정한다. 이름이 꺼진 agent를 가리키면 기본 navmesh를 찾지 못한다(2508). 기본 agent의 navmesh가 `MainNavData`이고, agent를 주지 않은 질의가 쓴다(2112·2508).
+- `ConfigureAsStatic`(1034): 게임에서 컴포넌트 바뀜을 받지 않는다. 편집 World의 자동 갱신은 이어진다(`NavigationSystem.h:1204`). 값은 World마다가 아니라 프로세스 전체에 하나다.
+- `NM_Client` World는 맵의 `bCreateOnClient`(6552)와 프로젝트의 `bAllowClientSideNavigation`(3374)이 모두 참일 때만 만든다. 프로젝트 기본은 거짓이다. 맵은 끌 수만 있다.
+- `ANavSystemConfigOverride`는 스트리밍된 레벨이 설정을 바꾸는 Actor다(Override·Append·Skip).
+
+## 12.2 필드
+
+`WorldNavigationSettings`(World 모듈, `World/Navigation/WorldNavigationSettings.h`)를 `WorldSettings::navigation`에 값으로 둔다.
+
+| Rocks 필드 | UE | 형 | 기본 | 뜻 |
+| --- | --- | --- | --- | --- |
+| `enabled` | 설정이 null이 아님 | bool | 참 | 거짓이면 이 맵은 navmesh를 짓지도 붙이지도 않는다 |
+| `supportedAgents` | `SupportedAgentsMask` | `Array<Name>` | 빔 | 이 맵이 쓰는 agent 이름이다. 비면 모두 |
+| `defaultAgent` | `DefaultAgentName` | `Name` | 빔 | 크기도 이름도 모르는 질의가 쓰는 agent다. 비면 4.6절 규칙 그대로 |
+| `strictlyStatic` | `bStrictlyStatic` | bool | 거짓 | 게임·Tryout World를 `Static`으로 돌린다 |
+| `createOnClient` | `bCreateOnClient` | bool | 참 | 거짓이면 권한 없는 World(네트워크 클라이언트)는 navigation을 갖지 않는다. 참이어도 프로젝트가 허락해야 한다 |
+
+프로젝트 설정에는 `NavigationSettings::allowClientSideNavigation`(UE `bAllowClientSideNavigation`, 기본 거짓)을 더한다.
+
+넣지 않는 것:
+
+| UE | 까닭 |
+| --- | --- |
+| `NavigationSystemClass` | Rocks의 navigation은 World Subsystem 하나이고, 무엇을 넣을지는 호스트의 `worldSubsystems`가 정한다(WTD13과 같다). null 설정의 일은 `enabled`가 한다 |
+| `bAutoSpawnMissingNavData`·`bSpawnNavDataInNavBoundsLevel` | navigation data Actor가 없다. navmesh는 subsystem이 가지고, 저장은 레벨 패키지 청크다(5장) |
+| `bDirtyNavDataPackageOnNavigationGenerationFinished` | 같은 까닭. 레벨 저장이 navigation data를 함께 쓴다 |
+
+## 12.3 agent 고르기
+
+`agents_`와 `navMeshes_`의 자리와 번호는 프로젝트 설정 그대로 둔다. link와 invoker의 agent 마스크가 그 번호를 쓰기 때문이다(저장한 레벨 데이터는 이름으로 맞춘다). subsystem은 `uint32 enabledAgents_`(bit i = 설정 agent i)와 `defaultAgent_`를 더 가진다.
+
+- 설정 문맥과 World의 이름 pool은 다를 수 있다(패키지 게임이 그렇다 — `Name` 비교는 pool이 다르면 늘 다르다). `Initialize`가 agent 이름을 World pool로 옮겨 담는다(area 이름의 `ReinternAreaNames`와 같다). 그 뒤의 비교는 모두 World pool의 `Name`이다. 지금은 옮기지 않아, World에 저장된 `preferredAgent`가 게임에서 맞지 않고 크기로 고른다. 이 결함도 NV12a가 고친다.
+- 맵의 이름 목록에서 빈 이름 원소는 무시한다. 빈 이름만 있으면 빈 목록과 같다.
+- 프로젝트에 없는 이름은 Warning 뒤 무시한다. 이름을 주었는데 맞는 agent가 하나도 없으면 이 World는 navigation을 갖지 않는다. 모든 agent로 조용히 넓히지 않는다.
+- `defaultAgent`가 꺼졌거나 모르는 이름이면 Warning 뒤 비운 것과 같다.
+- 꺼진 agent의 navmesh는 늘 비어 있다. agent를 도는 루프는 대부분 빈 navmesh를 이미 건너뛴다. 아래 자리만 따로 다룬다.
+
+| 자리 | 꺼진 agent |
+| --- | --- |
+| `RebuildNavMeshes`의 `NavMeshBuilder::Build` | 부르지 않고 `NavMesh()`로 둔다. `replaced` bit를 세워 옛 tile을 다시 넣지 않게 하고(`RequeueKeptTiles`), 활성 집합도 비운다 |
+| 레벨 데이터·스트리밍 셀 붙이기 | 건너뛰고 Debug 한 줄("supported agent가 아님" Warning이 아니다). "데이터에 이 agent가 없음" Warning도 켜진 agent만 낸다 |
+| `ApplyBoundsChange` | 바뀐 tile은 없지만 `tileEnds`에 지금 크기를 넣는다(받는 쪽이 agent 번호로 읽는다). 뒤의 `UpdateBounds` 루프도 건너뛴다. 막지 않으면 경계를 움직일 때마다 전체를 다시 짓는다 |
+| `ExportLevelData`(저장) | 건너뛴다. "no navmesh" Warning도 없다 |
+| crowd | `NavCrowdManager`는 agent 0 대신 `defaultAgent`, 비었으면 **켜진 첫 agent**를 쓴다(UE는 기본 agent를 지원하는 navmesh). 7장 ND37을 고친다 |
+
+`SelectNavAgent`는 켜진 agent만 후보로 본다. 인자 `enabledAgents`(기본 전부)와 `defaultAgent`(기본 없음)를 더한다. 규칙은 이 차례다.
+
+1. 켜진 agent가 없으면 `NavAgentSelection::none` 표지를 세우고 `index`는 0이다. agent가 하나뿐인 프로젝트도 이 규칙이 먼저다. 0번 navmesh가 비어 있으므로 번호로 읽는 쪽은 그대로 "경로 없음"을 얻는다. `AgentNameFor`만 표지를 보고 빈 이름을 돌려준다.
+2. 켜진 agent가 하나면 그것이다.
+3. `preferredAgent`가 켜진 agent면 그것이다. 꺼진 이름은 모르는 이름과 같다(`unknownName`, 크기로 고름).
+4. 크기를 모르고 `preferredAgent`도 비었고 `defaultAgent`가 있으면 그것이다. `unknownSize`를 세우지 않는다(맵이 답을 정했다).
+5. 나머지는 지금의 크기 비교를 켜진 agent에만 한다.
+
+규칙 4는 UE와 조금 다르다. UE는 agent를 아예 주지 않은 질의만 기본 agent로 보내고, 크기를 모르는 agent를 주면 크기를 비교한다. Rocks의 질의는 늘 `NavAgentProperties`를 받으므로 크기도 이름도 없는 것이 "주지 않음"이다.
+
+## 12.4 navigation을 갖지 않는 World
+
+`enabled`가 거짓이거나, 맞는 agent가 없거나, 권한 없는 World인데 클라이언트 navigation이 꺼졌으면 그 World는 navigation을 갖지 않는다. subsystem과 `World::SetNavigationSystem` 연결은 둔다(등록·해제하는 컴포넌트가 상대를 따로 살피지 않아도 되고, 편집 World가 다시 켤 수 있다). 대신 새 질의 `NavigationSystem::HasNavigation()`이 거짓이다.
+
+- 레벨 데이터는 받자마자 버린다.
+- BeginPlay는 Info 한 줄만 남긴다. 형상을 모으지도 짓지도 않는다. 레벨 데이터가 없다는 Warning과 invoker Warning도 없다.
+- `AiController`의 이동 요청은 거짓을 navigation system이 없는 것과 같게 다룬다. 경로를 찾지 않는 직선 이동도 거부한다(UE `BuildPathfindingQuery`와 같다).
+- `ExportLevelData`는 빈 byte와 `Success(0)`을 돌려준다(`built_` 검사보다 먼저). 저장 쪽은 빈 byte를 "지움"으로 다루므로, 꺼진 맵에 옛 데이터가 남아 쿠킹에 실리지 않는다. 권한 때문에 꺼진 World는 레벨을 저장하지 않으므로 여기 들지 않는다.
+
+## 12.5 적용하는 때
+
+World Subsystem은 맵을 읽기 전에 초기화되므로 `Initialize`는 맵 설정을 모른다. `ApplyMapSettings()`가 유효 WorldSettings를 읽어 `enabledAgents_`·`defaultAgent_`·갱신 방식을 정한다. 필드 값 사본과 비교해 같으면 아무것도 하지 않는다. 이름 찾기와 Warning은 값이 바뀐 때만 한다.
+
+**게임·Tryout World**는 플레이 전에만 적용한다.
+1. WorldSettings listener. 맵 열기는 예약(`ReserveMainLevel`) → Director → 편입이므로 보통 여기서 정해진다.
+2. `OnLevelAdopting`의 맨 앞. 예약 없이 주 Level을 편입하면 listener보다 레벨 데이터가 먼저 온다. 이때 주 Level은 이미 정해져 있어 새 값이 보인다. 따라서 레벨 데이터는 늘 맵 설정 뒤에 붙는다.
+3. `OnWorldBeginPlay`의 맨 앞. 그 뒤로 고정한다.
+
+`Initialize`가 갱신 방식에 따라 만드는 것(`dynamic_`·`activeTiles_`·`levelData_`)은 `ConfigureGeneration(NavRuntimeGeneration)`으로 옮긴다. `Initialize`가 프로젝트 값으로 부르고, `strictlyStatic`이면 `ApplyMapSettings`가 `Static`으로 다시 부른다. invoker·link·custom link·관여 컴포넌트 장부는 `dynamic_` 밖에 있어 잃지 않는다. 미리 준 seed(`SetNavigationSeedLocations`)는 `Static`에서 쓰이지 않는다.
+
+플레이 중에 바뀐 값은 적용하지 않는다. 주 Level이 있는 설정으로 바뀌었고 값이 다르면 그 설정 객체마다 Warning을 한 번 낸다. 같은 World에서 주 맵을 바꾸는 호스트(8.2절 ND65)는 두 맵의 설정이 같아야 한다. 다른 설정을 받는 일은 NV12b다.
+
+**편집 World**는 Tick마다 비교하고, 바뀌면 `NavBoundsRebuildDelay`(0.5초)를 기다린 뒤 적용한다(배열을 고치는 중간 값에 전체를 다시 짓지 않게). 기다리는 동안 또 바뀌면 다시 센다. 적용은 비동기 질의와 tile job을 멈추고, 새로 꺼진 agent의 navmesh를 비우고, 전체 다시 짓기를 요청한다.
+- 갱신 방식은 늘 `Dynamic`이고 `dynamic_`을 유지한다. navigation을 끄면 색인만 끄고, 다시 켜면 `Rebuild`가 색인을 채운다. `strictlyStatic`과 `createOnClient`는 영향이 없다. 아직 한 번도 짓지 않은 편집 World(`built_` 거짓)는 값만 적용하고, 짓기는 원래 시작하는 쪽에 맡긴다.
+- `ExportLevelData`는 기다리지 않고 먼저 적용한다. 다시 짓기가 남아 있으면 그 자리에서 짓는다. 옛 agent 묶음으로 저장하거나 Tryout을 시작하지 않는다.
+
+## 12.6 클라이언트 기본값
+
+지금은 네트워크 클라이언트 World도 navmesh를 짓거나 붙인다. NV12는 이것을 UE 기본(만들지 않음)으로 바꾼다. 클라이언트에서 navmesh를 쓰는 프로젝트(누른 곳으로 이동)는 `allowClientSideNavigation`을 켠다. 이동 모드 `NavWalking`은 아직 늘 Walking으로 움직이므로 이 변경의 영향을 받지 않는다. 구현할 때 클라이언트 예측이 navmesh를 요구하는지 함께 정한다.
+
+## 12.7 플레이 중 덮어쓰기(NV12b)
+
+UE `ANavSystemConfigOverride`에 대응하는 Actor다. 스트리밍된 레벨이 BeginPlay에서 설정을 덮거나(Override) agent를 더한다(Append). 이미 플레이 중이므로 건너뛴 레벨 데이터를 다시 붙이는 길이 필요하다. 같은 World에서 주 맵을 바꿀 때 새 맵의 설정을 받는 일도 여기서 한다. NV12a 뒤에 이 절을 채우고 교차 검증한 다음 구현한다. 덮은 값은 저장하지 않으므로 `NavigationWorldSubsystem`이 갖는다(WTD6).
+
+## 12.8 쿠킹 검사
+
+저장한 데이터가 하나라도 붙으면 형상으로 짓지 않는다(ND20). 맵이 agent를 넓힌 뒤 다시 저장하지 않으면 새 agent는 게임에서 navmesh가 없다. 지금 검사(`FindUnusableLevelAgents`)는 데이터에 있는 agent만 보므로 알 수 없다. 쿠킹은 **맵에서 켜졌는데 데이터에 없는 agent**도 Warning으로 알린다.
+
+남는 한계: 두 맵이 같은 하위 레벨을 쓰면 하위 레벨의 데이터에는 마지막으로 저장한 맵의 agent만 들어간다. 위 검사가 다른 맵을 쿠킹할 때 알린다.
+
+## 12.9 단계와 시험
+
+| 단계 | 내용 |
+| --- | --- |
+| NV12a(WT7) | `WorldNavigationSettings`, agent 고르기, 갱신 방식, 클라이언트 기본값 |
+| NV12b | 플레이 중 덮어쓰기 Actor |
+
+NV12a 시험(`NavMapConfig_`):
+- agent 둘 가운데 하나만 고름: 그 agent만 navmesh가 있고, 꺼진 이름·작은 크기의 질의도 켜진 agent로 간다. 레벨 저장에 켜진 agent만 들어간다.
+- 고른 이름이 프로젝트에 없음: Warning, navmesh 없음.
+- `enabled` 거짓: 경로 없음, `HasNavMesh` 거짓, 컴포넌트 등록·해제와 World 종료가 정상, 색인 없음.
+- `strictlyStatic`: 프로젝트가 `Dynamic`이어도 플레이 중 물체를 옮겼을 때 tile을 다시 짓지 않는다. 붙은 레벨 데이터는 쓴다.
+- `defaultAgent`: 크기를 모르는 질의가 그 agent로 간다. 크기를 준 질의는 크기로 고른다.
+- 권한 없는 World: 프로젝트 기본(꺼짐), 프로젝트 켬, 프로젝트 켬 + 맵 끔.
+- 편집 World: agent를 끄고 켜면 다음 Tick에 따라온다. 경계를 움직여도 꺼진 agent 때문에 전체 다시 짓기가 일어나지 않는다(다시 짓기 수로 확인).
+- 플레이 중 필드를 씀: 바뀌지 않는다.
+- 예약 없이 주 Level을 편입함: 꺼진 agent의 레벨 데이터가 붙지 않는다. 프로젝트가 `Dynamic`이고 맵이 `strictlyStatic`이면 데이터가 붙는다.
+- 프로젝트 첫 agent를 끈 맵의 crowd 이동: 켜진 agent의 navmesh에서 움직인다.
+- navigation이 없는 World: 레벨 데이터가 있어도 Warning이 없고, 직선 이동 요청도 실패하고, 저장하면 데이터가 지워진다.
+- 편집 World에서 껐다 켠 뒤 물체를 옮기면 tile이 따라온다. 배열에 빈 이름을 더해도 다시 짓지 않는다. 적용을 기다리는 중에 저장하면 새 agent 묶음으로 저장된다.
+- 쿠킹: 데이터에 없는 켜진 agent를 알리고, 꺼진 agent는 알리지 않는다.
+- 설정과 World의 이름 pool이 다를 때 `preferredAgent`가 맞는다.
+- `SelectNavAgent` 표: 규칙 1–5마다 하나씩, 마스크 전부면 지금 결과와 같음.
+
+## 12.10 결정
+
+| ID | 결정 | 버린 안 |
+| --- | --- | --- |
+| ND94 | agent는 이름 목록으로 고른다 | UE 마스크: 프로젝트 설정에서 agent 차례를 바꾸면 저장한 맵이 다른 agent를 가리킨다 |
+| ND95 | 꺼진 agent는 자리를 지키고 navmesh만 비운다(UE와 같다) | 목록에서 뺌: link·invoker 마스크의 bit가 다른 agent를 뜻하게 된다 |
+| ND96 | navigation을 끈 World도 subsystem은 연결해 두고 `HasNavigation()`으로 알린다 | UE처럼 만들지 않음: 맵 설정을 알기 전에 이미 만들어졌고, 편집 World에서 다시 켤 수 없다 |
+| ND97 | 클라이언트 기본은 UE와 같이 꺼짐이고, 맵은 끌 수만 있다 | 맵이 프로젝트의 끔을 이기는 세 갈래 값: UE에 없는 규칙이고, 프로젝트 설정만 보고 클라이언트 비용을 알 수 없게 된다 |
+| ND98 | 맞는 agent가 없으면 모두로 넓히지 않고 끈다 | 넓히기: 이름 오타가 의도와 다른 navmesh를 만든다 |
+| ND99 | 플레이 중에는 맵 설정을 바꾸지 않는다 | 바로 적용: 건너뛴 레벨 데이터를 다시 붙일 길이 없어 켠 agent의 navmesh가 빈 채로 남는다(NV12b가 만든다) |

@@ -3,6 +3,7 @@
 #include "../AiLog.h"
 #include "EnvQueryParamSource.h"
 
+#include <Ai/AiSystemSwitch.h>
 #include <Ai/Blackboard/BlackboardComponent.generated.h>
 #include <Ai/Blackboard/BlackboardComponent.h>
 #include <Ai/Eqs/EnvQuery.generated.h>
@@ -71,6 +72,11 @@ void EqsTestRun::Update(World& world, ComponentAssetReadyFn ready) noexcept {
     }
 
     RequestQuery(world, ready);
+    if (const bool enabled = IsAiSystemEnabled(world); enabled != aiEnabled_) {
+        aiEnabled_ = enabled;
+        startNeeded_ = true;
+    }
+
     if (template_) {
         if (startNeeded_) {
             Start(world);
@@ -280,6 +286,14 @@ void EqsTestRun::OnQueryReady(const ComponentAssetReady& ready) noexcept {
 void EqsTestRun::Start(World& world) noexcept {
     Reset(world);
     startNeeded_ = false;
+    if (!IsAiSystemEnabled(world)) {
+        Log::Info(LogEqs,
+                  "EQS test pawn does not run query [{Query}]: the AI system is disabled in World "
+                  "Settings",
+                  template_->Name());
+        return;
+    }
+
     auto* const manager = world.GetSubsystem<EnvQueryManager>();
     if (manager == nullptr) {
         Log::Warning(LogEqs,
