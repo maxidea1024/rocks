@@ -7,6 +7,7 @@
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <MeshSource/Tests/MeshSourceTestSupport.h>
 #include <MeshTools/Clothing/ClothingEditing.h>
+#include <MeshTools/Import/InterchangeMesh.h>
 #include <MeshTools/Import/MeshFileReaderRegistry.h>
 #include <MeshTools/Import/MeshLodImport.h>
 #include <MeshTools/Import/SkeletalContentImport.h>
@@ -585,6 +586,46 @@ TEST(MeshLodImport_StaticReducedLodsFollowBase) {
         const MeshSectionInfo a = StaticMeshSectionInfoForEdit(mesh, 2, 1);
         CHECK(b.materialIndex == 1 && b.castShadow && a.materialIndex == 0 && !a.castShadow);
     }));
+}
+
+// 파일에 없는 것만 다시 계산한다. 법선을 다시 계산하면 접선도 그 법선에 맞춰 다시 계산한다.
+TEST(MeshLodImport_DescribesMissingNormals) {
+    LodScene<StaticMesh> scene;
+    REQUIRE(scene.ready);
+    mesh_import::InterchangeMesh mesh(scene.allocator);
+    REQUIRE(mesh_source_test::BuildQuad(mesh.source));
+    MeshLodImportInput input = scene.Input(mesh.source, {}, {});
+    const auto add = [&](StringView name) noexcept {
+        return mesh.source.AddAttribute(MeshElement::Corner, name, MeshValueType::Vec3, 1).IsOk();
+    };
+    const auto remove = [&](StringView name) noexcept {
+        const uint32 attribute = mesh.source.FindAttribute(MeshElement::Corner, name);
+        if (attribute != MeshNoAttribute) {
+            mesh.source.RemoveAttribute(attribute);
+        }
+    };
+
+    remove(MeshAttributeName::Normal);
+    remove(MeshAttributeName::Tangent);
+    DescribeImportedNormals(mesh, input);
+    CHECK((input.recomputeNormals && input.recomputeTangents));
+
+    REQUIRE(add(MeshAttributeName::Tangent));
+    DescribeImportedNormals(mesh, input);
+    CHECK((input.recomputeNormals && input.recomputeTangents));
+
+    REQUIRE(add(MeshAttributeName::Normal));
+    DescribeImportedNormals(mesh, input);
+    CHECK((!input.recomputeNormals && !input.recomputeTangents));
+
+    mesh.missingTangents = true;
+    DescribeImportedNormals(mesh, input);
+    CHECK((!input.recomputeNormals && input.recomputeTangents));
+
+    mesh.missingTangents = false;
+    remove(MeshAttributeName::Tangent);
+    DescribeImportedNormals(mesh, input);
+    CHECK((!input.recomputeNormals && input.recomputeTangents));
 }
 
 namespace {

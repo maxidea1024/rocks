@@ -137,6 +137,14 @@ Result<int32> MeshLodImportRun::OpenMesh() noexcept {
     auto package = packages.Open(id_, &session_.warnings, &diagnostic);
     auto ready =
         package ? packages.CheckWritable(id_, &diagnostic) : Result<void>::Failure(package.Error());
+    // 여는 동안의 경고는 뒤에서 실패해도 보이게 여기서 쓴다. 저장할 때의 경고와 겹치지 않게 비운다.
+    if (auto warned = WriteWarnings(output_, allocator_, MeshLodImportName, session_.warnings);
+        !warned) {
+        return warned;
+    }
+
+    session_.warnings.Clear();
+
     if (!ready) {
         return WriteFailure(output_, allocator_, MeshLodImportName, arguments_.mesh,
                             session_.diagnostics, diagnostic, ready.Error());
@@ -154,7 +162,10 @@ Result<int32> MeshLodImportRun::OpenMesh() noexcept {
         hasLodGroup_ = !mesh.lodGroup.IsNone();
     });
     if (!visited) {
-        return Refuse(visited.Error(), arguments_.mesh, "the asset is not a static mesh");
+        // 다른 타입의 에셋(스켈레탈 메시도)은 받지 않는 입력이다(10.15절 6).
+        const ErrorCode error =
+            visited.Error() == ErrorCode::TypeMismatch ? ErrorCode::Unsupported : visited.Error();
+        return Refuse(error, arguments_.mesh, "the asset is not a static mesh");
     }
 
     return arguments_.lod <= lodCount_
