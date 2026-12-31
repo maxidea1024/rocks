@@ -1,5 +1,6 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/Json5Edit.h>
+#include <Core/Text/StringBuilder.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <stdio.h>
