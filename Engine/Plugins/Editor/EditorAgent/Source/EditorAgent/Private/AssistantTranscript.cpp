@@ -635,6 +635,9 @@ Result<void> AssistantTranscript::Arrange(const ui::Geometry& geometry) noexcept
 
     ui::Application* const application = ui::Application::Find(*this);
     const bool hadFocus = application != nullptr && application->IsFocusWithin(*list_);
+    const uint32 user = hadFocus ? application->LastInputUser() : 0;
+    const SharedPtr<ui::Element> focused =
+        hadFocus ? application->GetFocus(user) : SharedPtr<ui::Element>();
     const ui::Geometry area = geometry.MakeChild(geometry.size, {}, {}, {});
     auto arranged = root_->ArrangeIfNeeded(area);
     for (uint32 pass = 0; arranged && reveals_ && pass < RevealPasses; ++pass) {
@@ -658,10 +661,11 @@ Result<void> AssistantTranscript::Arrange(const ui::Geometry& geometry) noexcept
     ShowToEnd();
     // 누르고 있던 블록이 화면 밖으로 나가면 초점이 사라진다. 그러면 Esc로 멈출 수 없고 Ctrl+End가
     // 듣지 않으므로 대화가 받는다.
-    if (const uint32 user = hadFocus ? application->LastInputUser() : 0;
-        hadFocus && !application->GetFocus(user)) {
-        list_->TakeFocus(user);
+    if (hadFocus && !application->GetFocus(user)) {
+        list_->TakeFocus(user, focused);
     }
+
+    list_->ReturnFocus();
 
     return Result<void>::Success();
 }

@@ -3,6 +3,7 @@
 #include <Core/Math/MathUtility.h>
 #include <UiCore/InputMetrics.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Text/RichText/RichText.h>
 
 namespace rocks::editor {
 
@@ -40,7 +41,7 @@ void AssistantChatList::ScrollPage(bool down, float covered) noexcept {
     static_cast<void>(SetScrollOffset(next));
 }
 
-void AssistantChatList::TakeFocus(uint32 user) noexcept {
+void AssistantChatList::TakeFocus(uint32 user, const SharedPtr<ui::Element>& left) noexcept {
     ui::Application* const application = ui::Application::Find(*this);
     if (application == nullptr) {
         return;
@@ -48,10 +49,22 @@ void AssistantChatList::TakeFocus(uint32 user) noexcept {
 
     holdsFocus_ = true;
     holdsFocus_ = static_cast<bool>(application->SetFocus(user, *this));
+    focusUser_ = user;
+    left_ = holdsFocus_ ? left : SharedPtr<ui::Element>();
+}
+
+void AssistantChatList::ReturnFocus() noexcept {
+    ui::Application* const application = left_ ? ui::Application::Find(*left_) : nullptr;
+    if (application != nullptr) {
+        // 초점이 옮겨 가면 left_를 놓으므로 먼저 옮겨 쥔다.
+        const SharedPtr<ui::Element> left = Move(left_);
+        static_cast<void>(application->SetFocus(focusUser_, left));
+    }
 }
 
 void AssistantChatList::OnFocusLost(uint32 user) noexcept {
     holdsFocus_ = false;
+    left_ = {};
     ListView::OnFocusLost(user);
 }
 
@@ -63,7 +76,10 @@ ui::PointerReply AssistantChatList::OnPointerEvent(const ui::PointerEvent& event
 }
 
 ui::KeyReply AssistantChatList::OnKeyEvent(const ui::KeyEvent& key) noexcept {
-    return Element::OnKeyEvent(key);
+    // 글이 보이지 않아도 고른 것은 그대로다. 복사만 넘긴다.
+    ui::RichText* const text = ui::ElementCast<ui::RichText>(left_.Get());
+    return text != nullptr && key.chord.key == input::Key::C ? text->OnKeyEvent(key)
+                                                             : Element::OnKeyEvent(key);
 }
 
 ui::NavigationBoundary AssistantChatList::OnNavigation(uint32 user,

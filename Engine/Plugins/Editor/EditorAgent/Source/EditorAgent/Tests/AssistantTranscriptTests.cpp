@@ -9,6 +9,7 @@
 #include <UiCore/Geometry.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Lists/ListView.h>
+#include <UiFramework/Text/RichText/RichText.h>
 
 // 대화 본문의 시험이다(Docs/Design/EditorAgent 1.2.4절): 긴 대화에서 보이는 것만 만들기, 따라가기,
 // 펼칠 때 제자리, 다른 대화를 보고 돌아온 자리, 화면 밖의 말 찾기.
@@ -395,6 +396,49 @@ TEST(AssistantTranscript_GivesFocusBackWhenABlockLeaves) {
     // 다른 곳으로 가면 다시 초점을 받지 않는다. 빈 곳을 누르면 입력 칸이 받아야 하기 때문이다.
     REQUIRE(scene.app.SetFocus(0, SharedPtr<ui::Element>()));
     CHECK(!focus->SupportsKeyboardFocus());
+}
+
+ui::RichText* FindRich(const ui::Element& root) noexcept {
+    for (usize index = 0; index < root.ChildCount(); ++index) {
+        ui::Element* const child = root.ChildAt(index);
+        ui::RichText* const own = ui::ElementCast<ui::RichText>(child);
+        if (ui::RichText* const found = own != nullptr ? own : FindRich(*child)) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
+
+// 고른 글이 화면 밖으로 나가도 Ctrl+C로 복사되고, 돌아오면 그 글이 다시 초점을 받는다.
+TEST(AssistantTranscript_CopiesTheSelectionOutOfView) {
+    TranscriptScene scene;
+    REQUIRE(TranscriptScene::Talk(scene.chat, 30));
+    scene.Draw();
+    // 마지막 답이다. 그 뒤에 차례의 단추 줄이 있다.
+    AssistantBlock* const answer = scene.transcript->BlockAt(scene.transcript->BlockCount() - 2);
+    REQUIRE(answer != nullptr);
+    ui::RichText* const rich = FindRich(*answer);
+    REQUIRE(rich != nullptr);
+    static bool copied;
+    copied = false;
+    rich->SetPlatform({.writeClipboardText = [](StringView text) noexcept {
+        copied = text == "answer";
+        return Result<void>::Success();
+    }});
+    REQUIRE(rich->Select(0, 6) && scene.app.SetFocus(0, *rich));
+    scene.transcript->ScrollToStart();
+    scene.Draw();
+    CHECK(ui::Application::Find(*rich) == nullptr);
+    input::InputEvent control = input::InputEvent::KeyDown(input::Key::LeftControl);
+    CHECK(scene.app.RouteKey(0, control));
+    CHECK(scene.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::C)));
+    CHECK(scene.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::C)));
+    CHECK(scene.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftControl)));
+    CHECK(copied);
+    scene.transcript->Follow();
+    scene.Draw();
+    CHECK(scene.app.GetFocus(0).Get() == rich);
 }
 
 // 에디터와의 연결은 대화의 내용이 아니다. 대화가 그대로여도 연결이 달라지면 알림 카드가 바뀐다.
