@@ -188,6 +188,21 @@ if (args.Length == 3 && args[0] == "--game-project-files")
     return 0;
 }
 
+// 설치 SDK의 엔진 플러그인 시험만 돈다(Docs/Design/BuildTargets 3.14절 BS14c). --game-project에도 들어 있다.
+if (args.Length == 1 && args[0] == "--game-engine-plugins")
+{
+    DirectoryInfo folder = Directory.CreateTempSubdirectory("rocks-game-engine-plugins-");
+    try
+    {
+        await GameEnginePluginTests.RunAsync(folder.FullName);
+        return 0;
+    }
+    finally
+    {
+        folder.Delete(recursive: true);
+    }
+}
+
 // 게임 프로젝트 선행 작업(SDK 연결·등록부, snapshot·규칙 탐색 제외, 게임 clean) 시험만 돈다(16절 V8·V9).
 if (args.Length == 1 && args[0] == "--game-project")
 {
@@ -229,14 +244,15 @@ if (args.Length == 1 && args[0] == "--public-header-checks")
 }
 
 // 전체 실행: --root <저장소> [--compiler <clang-cl>] [--jobs <개수>]. --jobs는 이 시험이 부르는 엔진·SDK·게임 빌드의 동시 작업 수다(없으면
-// 빌드 도구의 기본값). 엔진 전체 빌드가 여러 번 들어 있어 다른 작업과 함께 도는 컴퓨터에서 줄여 쓴다.
+// 빌드 도구의 기본값). 엔진 전체 빌드가 여러 번 들어 있어 다른 작업과 함께 도는 컴퓨터에서 줄여 쓴다. --installed-sdk Game|Server를 더하면
+// 전체 실행 대신 엔진 런타임을 모두 담은 SDK의 시험만 돈다(InstalledSdkTests). 그 시험은 --header-checks off도 받는다.
 var options = new Dictionary<string, string>(StringComparer.Ordinal);
 
 for (var index = 0; index < args.Length; index += 2)
 {
-    if (index + 1 >= args.Length || args[index] is not ("--root" or "--compiler" or "--jobs") || !options.TryAdd(args[index], args[index + 1]))
+    if (index + 1 >= args.Length || args[index] is not ("--root" or "--compiler" or "--jobs" or InstalledSdkTests.Option or InstalledSdkTests.HeaderChecksOption) || !options.TryAdd(args[index], args[index + 1]))
     {
-        throw new ArgumentException("Expected unique --root/--compiler/--jobs options with values.");
+        throw new ArgumentException("Expected unique --root/--compiler/--jobs/--installed-sdk/--header-checks options with values.");
     }
 }
 
@@ -252,6 +268,17 @@ string[] cliJobs = jobs is null ? [] : ["--jobs", jobs];
 string[] msbuildJobs = jobs is null ? [] : ["-p:Jobs=" + jobs];
 var root = Path.GetFullPath(options.GetValueOrDefault("--root", "."));
 var toolchain = await NativeToolchains.DiscoverAsync(options.GetValueOrDefault("--compiler"));
+
+if (options.TryGetValue(InstalledSdkTests.Option, out string? installedVariant))
+{
+    return await InstalledSdkTests.RunAsync(root, installedVariant, toolchain, cliJobs, options.GetValueOrDefault(InstalledSdkTests.HeaderChecksOption, "on"));
+}
+
+if (options.ContainsKey(InstalledSdkTests.HeaderChecksOption))
+{
+    throw new ArgumentException($"{InstalledSdkTests.HeaderChecksOption} is supported with {InstalledSdkTests.Option} only.");
+}
+
 // 저장소 엔진 버전(단일 출처)이다. SDK manifest·게임 생성 TU·게임 실행 파일이 이 값을 가져야 한다.
 var engineVersion = EngineVersion.Read(EngineVersion.PathIn(root));
 var cli = Path.Combine(root, "out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll");
@@ -303,8 +330,9 @@ try
     timer.Restart();
     // Server 변형(Docs/Design/BuildTargets 3.7절 BS7b)은 Server 타깃을 빌드하는 호스트에서만 싣는다.
     bool serverVariant = RuleLoader.SupportsPlatform(TargetType.Server, toolchain.Platform);
-    var exported = await Cli("sdk", "--root", root, "--target", "Engine", "--configurations", "Debug", "--variants", serverVariant ? "Game+Server" : "Game",
-        "--destination", sdk);
+    // SDK 동작 시험은 작은 엔진 타깃으로 한다(SdkProbe — Docs/Design/BuildTargets 3.14절). 엔진 런타임을 모두 담은 SDK는 --installed-sdk 시험이 본다.
+    var exported = await Cli(["sdk", "--root", root, "--target", "SdkProbe", "--configurations", "Debug", "--variants", serverVariant ? "Game+Server" : "Game",
+        "--destination", sdk, .. serverVariant ? new[] { "--server-target", "SdkProbeServer" } : []]);
     Require(exported.ExitCode == 0, "SDK export failed: " + exported.StdErr);
     Require(File.Exists(Path.Combine(sdk, "rocks-sdk.json")), "SDK manifest missing");
     // Engine SDK는 Core 값 타입 결합 모듈(CoreTypeBindings — Metadata 모듈)을 descriptor·identity 명세·생성 헤더와 함께 담는다.
@@ -381,14 +409,14 @@ try
     // MSBuild 경유 빌드를 연속 두 번 하면 두 번째는 0 액션이다. dotnet msbuild는 실행마다 다른 세션 변수
     // (DOTNET_CLI_TELEMETRY_SESSIONID)를 넘기고, 여기서도 실행마다 다른 변수를 더한다 — 허용 목록 밖 변수는 증분 key가 아니다.
     timer.Restart();
-    var engineReport = Path.Combine(root, "out", $"dotnet-{(OperatingSystem.IsWindows() ? "windows" : "macos")}-engine-debug", "action-report.json");
+    var engineReport = Path.Combine(root, "out", $"dotnet-{(OperatingSystem.IsWindows() ? "windows" : "macos")}-sdkprobe-debug", "action-report.json");
     for (int attempt = 0; attempt < 2; ++attempt)
     {
         var inherited = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
             .ToDictionary(entry => (string)entry.Key, entry => (string?)entry.Value,
                 OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         inherited["ROCKS_INTEGRATION_SESSION"] = Guid.NewGuid().ToString("N");
-        var msbuild = await ProcessRunner.RunAsync(new("dotnet", ["msbuild", Path.Combine(root, "Rocks.proj"), "-t:Build", "-p:RocksTarget=Engine",
+        var msbuild = await ProcessRunner.RunAsync(new("dotnet", ["msbuild", Path.Combine(root, "Rocks.proj"), "-t:Build", "-p:RocksTarget=SdkProbe",
             "-p:Configuration=Debug", "-p:Compiler=" + toolchain.CompilerPath, "-nologo", .. msbuildJobs], root, inherited, Timeout: TimeSpan.FromMinutes(20)));
         File.AppendAllText(Path.Combine(reports, "sdk-integration.log"), "msbuild Engine run " + attempt + "\n" + msbuild.StdOut + msbuild.StdErr + "\n");
         Require(msbuild.ExitCode == 0, "MSBuild Engine build failed: " + msbuild.StdOut + msbuild.StdErr);
@@ -653,7 +681,7 @@ try
     // 컴파일하지 않는다), 게임 모듈이 그 SDK 모듈의 타입을 상속·참조한다. SDK 모듈은 다시 생성하지 않는다.
     timer.Restart();
     var reflectionSdk = Path.Combine(fixture, "installed-reflection");
-    var engineOutput = Path.Combine(root, "out", $"dotnet-{(OperatingSystem.IsWindows() ? "windows" : "macos")}-engine-debug");
+    var engineOutput = Path.Combine(root, "out", $"dotnet-{(OperatingSystem.IsWindows() ? "windows" : "macos")}-sdkprobe-debug");
     var reflectionExport = await Cli("sdk", "--root", root, "--target", "ReflectionFixtures", "--configurations", "Debug",
         "--destination", reflectionSdk, "--output", engineOutput);
     Require(reflectionExport.ExitCode == 0, "Reflection fixture SDK export failed: " + reflectionExport.StdOut + reflectionExport.StdErr);
@@ -1704,7 +1732,7 @@ try
     // sdk --destination은 그 디렉터리에 설치된다(예전에는 stage가 destination 안에 생겨 Move가 실패하고 빈 디렉터리가 남았다).
     timer.Restart();
     var trailingOutput = engineReport[..^"action-report.json".Length];
-    var trailingBuild = await ProcessRunner.RunAsync(new("dotnet", ["msbuild", Path.Combine(root, "Rocks.proj"), "-t:Build", "-p:RocksTarget=Engine",
+    var trailingBuild = await ProcessRunner.RunAsync(new("dotnet", ["msbuild", Path.Combine(root, "Rocks.proj"), "-t:Build", "-p:RocksTarget=SdkProbe",
         "-p:Configuration=Debug", "-p:Compiler=" + toolchain.CompilerPath, "-p:NativeOutput=" + trailingOutput, "-nologo", .. msbuildJobs], root,
         Timeout: TimeSpan.FromMinutes(20)));
     File.AppendAllText(Path.Combine(reports, "sdk-integration.log"), "msbuild trailing NativeOutput\n" + trailingBuild.StdOut + trailingBuild.StdErr + "\n");
@@ -1714,7 +1742,7 @@ try
         $"A trailing-separator NativeOutput did not reuse the same output ({trailingReport.ExecutedActions} actions)");
     var trailingSdk = Path.Combine(fixture, "installed-trailing");
     // --register on은 게시한 뒤 등록부에 넣는다(Docs/Design/ProjectFiles.ko.md 10.2절).
-    var trailingExport = await Cli("sdk", "--root", root, "--target", "Engine", "--configurations", "Debug",
+    var trailingExport = await Cli("sdk", "--root", root, "--target", "SdkProbe", "--configurations", "Debug",
         "--destination", trailingSdk + Path.DirectorySeparatorChar, "--register", "on");
     Require(trailingExport.ExitCode == 0 && File.Exists(Path.Combine(trailingSdk, "rocks-sdk.json")) &&
         !Directory.EnumerateDirectories(trailingSdk, "*.staging-*").Any(),
@@ -1736,10 +1764,10 @@ try
     // 구성을 합친 뒤 실패하면(시험 hook) 대상도 stage도 남지 않는다.
     timer.Restart();
     var rejectedSdk = Path.Combine(fixture, "installed-rejected");
-    var singleOption = await Tool("sdk", "--root", root, "--target", "Engine", "--configuration", "Debug", "--destination", rejectedSdk);
+    var singleOption = await Tool("sdk", "--root", root, "--target", "SdkProbe", "--configuration", "Debug", "--destination", rejectedSdk);
     Require(singleOption.ExitCode != 0 && singleOption.StdErr.Contains("not --configuration", StringComparison.Ordinal),
         "sdk accepted --configuration: " + singleOption.StdOut + singleOption.StdErr);
-    var sharedOutput = await Tool("sdk", "--root", root, "--target", "Engine", "--configurations", "Debug+Release", "--output",
+    var sharedOutput = await Tool("sdk", "--root", root, "--target", "SdkProbe", "--configurations", "Debug+Release", "--output",
         Path.Combine(root, "out", "sdk-shared-output"), "--destination", rejectedSdk);
     Require(sharedOutput.ExitCode != 0 && sharedOutput.StdErr.Contains("only with a single SDK configuration", StringComparison.Ordinal),
         "sdk accepted --output with two configurations: " + sharedOutput.StdOut + sharedOutput.StdErr);
@@ -1748,7 +1776,7 @@ try
         ["ROCKS_SDK_EXPORT_TEST"] = "1",
         ["ROCKS_SDK_EXPORT_TEST_FAIL_AFTER"] = "Debug"
     };
-    var interrupted = await ProcessRunner.RunAsync(new("dotnet", [cli, "sdk", "--root", root, "--target", "Engine", "--configurations", "Debug+Release",
+    var interrupted = await ProcessRunner.RunAsync(new("dotnet", [cli, "sdk", "--root", root, "--target", "SdkProbe", "--configurations", "Debug+Release",
         "--destination", rejectedSdk, "--compiler", toolchain.CompilerPath, .. cliJobs], root, failingEnvironment, Timeout: TimeSpan.FromMinutes(20)));
     Require(interrupted.ExitCode != 0 && interrupted.StdErr.Contains("Test failure after the Debug SDK configuration", StringComparison.Ordinal) &&
         !Directory.Exists(rejectedSdk) && !Directory.EnumerateDirectories(fixture, "installed-rejected.staging-*").Any(),
@@ -1763,7 +1791,8 @@ try
     // 속성 구분자로 읽는다). 기본 변형(Windows는 Game+Editor+Server, Editor는 Debug만)을 모두 빌드하므로 다른 단계보다 제한이 길다.
     static string Quoted(string value) => "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'";
     var releaseExport = await ProcessRunner.RunAsync(new("pwsh", ["-NoLogo", "-NoProfile", "-Command",
-        $"& dotnet msbuild {Quoted(Path.Combine(root, "Rocks.proj"))} -t:InstalledSdk -p:SdkConfigurations=Debug+Release -p:SdkTarget=Engine " +
+        $"& dotnet msbuild {Quoted(Path.Combine(root, "Rocks.proj"))} -t:InstalledSdk -p:SdkConfigurations=Debug+Release -p:SdkTarget=SdkProbe " +
+        (serverVariant ? "-p:SdkServerTarget=SdkProbeServer " : "") +
         $"{Quoted("-p:SdkDestination=" + releaseSdk)} {Quoted("-p:Compiler=" + toolchain.CompilerPath)} " +
         $"{string.Join(' ', msbuildJobs)} -nologo; exit $LASTEXITCODE"], root, cliEnvironment, Timeout: SdkExportTimeout()));
     File.AppendAllText(Path.Combine(reports, "sdk-integration.log"), "msbuild InstalledSdk Debug+Release\n" + releaseExport.StdOut + releaseExport.StdErr + "\n");

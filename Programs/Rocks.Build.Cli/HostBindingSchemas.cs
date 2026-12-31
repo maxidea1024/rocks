@@ -8,7 +8,7 @@ namespace Rocks.Build.Cli;
 /// (형식 검사는 Sparks 컴파일러가 한다). 리플렉션이 없는 모듈도 가질 수 있다.
 /// </summary>
 /// <example><code>
-/// HostBindingSchemas.Publish(context, modules);                    // &lt;출력&gt;/Metadata/ScriptWorld.sparkbind.json5
+/// HostBindingSchemas.Publish(context, modules, generated);         // &lt;출력&gt;/Metadata/ScriptWorld.sparkbind.json5
 /// HostBindingSchemas.Stage(context.RootDirectory, module, folder); // SDK의 Sparks/Schema/ScriptWorld.sparkbind.json5
 /// </code></example>
 internal static class HostBindingSchemas
@@ -29,56 +29,71 @@ internal static class HostBindingSchemas
     }
 
     /// <summary>
-    /// 타깃에 드는 모듈들의 선언 파일을 출력의 <c>Metadata/</c>에 맞춘다. 내용이 같으면 쓰지 않고(뒤 단계의 최신 판정을 지킨다), 이제 선언이 없는
-    /// 모듈의 옛 파일은 지운다.
+    /// 타깃에 드는 모듈들의 선언 파일을 출력의 <c>Metadata/</c>에 맞춘다. 설치 SDK에서 받은 켠 플러그인의 schema
+    /// (<see cref="NativeModuleInput.PrebuiltBindingSchemas"/>)도 함께 둔다. 내용이 같으면 쓰지 않고(뒤 단계의 최신 판정을 지킨다), 더는 쓰지 않는 파일은
+    /// 지운다. 컴파일러가 이 폴더를 통째로 읽으므로, 끈 플러그인이나 지운 모듈의 schema가 남으면 스크립트가 없는 타입을 쓴다. generated는 메타 단계가
+    /// 이 폴더에 schema를 만드는 모듈의 이름이다.
     /// </summary>
-    public static void Publish(BuildContext context, IEnumerable<NativeModuleInput> modules)
+    public static void Publish(BuildContext context, IEnumerable<NativeModuleInput> modules, IEnumerable<string> generated)
     {
         string folder = Path.Combine(context.OutputDirectory, "Metadata");
         var published = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (NativeModuleInput module in modules)
+        void Put(string source, string name)
         {
-            if (SourceOf(context.RootDirectory, module) is not string source)
-            {
-                continue;
-            }
-
-            string name = module.Name + Suffix;
             published.Add(name);
             string target = Path.Combine(folder, name);
             byte[] bytes = File.ReadAllBytes(source);
             if (File.Exists(target) && File.ReadAllBytes(target).AsSpan().SequenceEqual(bytes))
             {
-                continue;
+                return;
             }
 
             Directory.CreateDirectory(folder);
             File.WriteAllBytes(target, bytes);
         }
 
+        foreach (NativeModuleInput module in modules)
+        {
+            if (SourceOf(context.RootDirectory, module) is string source)
+            {
+                Put(source, module.Name + Suffix);
+            }
+
+            foreach (string schema in module.PrebuiltBindingSchemas)
+            {
+                Put(schema, Path.GetFileName(schema));
+            }
+        }
+
+        published.UnionWith(generated.Select(module => module + MetadataModule.BindingSchemaSuffix));
+
         if (!Directory.Exists(folder))
         {
             return;
         }
 
-        foreach (string existing in Directory.GetFiles(folder, "*" + Suffix))
+        foreach (string existing in Directory.GetFiles(folder))
         {
-            if (!published.Contains(Path.GetFileName(existing)))
+            string name = Path.GetFileName(existing);
+            bool schema = name.EndsWith(Suffix, StringComparison.OrdinalIgnoreCase) ||
+                name.EndsWith(MetadataModule.BindingSchemaSuffix, StringComparison.OrdinalIgnoreCase);
+            if (schema && !published.Contains(name))
             {
                 File.Delete(existing);
             }
         }
     }
 
-    /// <summary>모듈의 선언 파일이 있으면 folder에 같은 이름으로 싣는다.</summary>
-    public static void Stage(string root, NativeModuleInput module, string folder)
+    /// <summary>모듈의 선언 파일이 있으면 folder에 같은 이름으로 싣고 참이다.</summary>
+    public static bool Stage(string root, NativeModuleInput module, string folder)
     {
         if (SourceOf(root, module) is not string source)
         {
-            return;
+            return false;
         }
 
         Directory.CreateDirectory(folder);
         File.Copy(source, Path.Combine(folder, module.Name + Suffix));
+        return true;
     }
 }
