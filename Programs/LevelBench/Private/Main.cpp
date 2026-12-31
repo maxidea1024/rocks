@@ -45,8 +45,9 @@ int Measure(ModuleLoader& modules, uint32 actors) noexcept {
         }
 
         TypeRegistry& types = benchTypes.Registry();
-        UniquePtr<World> source = MakeWorld(memory, types, "LevelBenchSource", 1);
-        UniquePtr<World> target = MakeWorld(memory, types, "LevelBenchTarget", 2);
+        UniquePtr<World> source =
+            MakeWorld(memory, types, "LevelBenchSource", 1, WorldKind::Editor);
+        UniquePtr<World> target = MakeWorld(memory, types, "LevelBenchTarget", 2, WorldKind::Game);
         if (source.Get() == nullptr || target.Get() == nullptr || !source->Initialize() ||
             !target->Initialize()) {
             return 3;
@@ -157,7 +158,8 @@ int Measure(ModuleLoader& modules, uint32 actors) noexcept {
         const uint64 validate = platform::MonotonicNanoseconds() - started;
         started = platform::MonotonicNanoseconds();
         auto adopted = AdoptLevelBody(memory, *target, *stage.Value());
-        if (!adopted || adopted.Value().actors != actors) {
+        // 레벨의 WorldSettings가 Actor 하나로 함께 편입된다.
+        if (!adopted || adopted.Value().actors != actors + 1) {
             return 11;
         }
 

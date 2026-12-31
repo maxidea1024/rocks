@@ -23,12 +23,14 @@ namespace {
 constexpr int32 LargeInstanceCount = 1300000;
 
 struct InstanceWorld {
-    InstanceWorld(Allocator& allocator, uint32 salt) noexcept
+    // 저장할 레벨은 편집 World에서 만든다(CreateLevel이 저장 검증이 요구하는 WorldSettings를 둔다).
+    InstanceWorld(Allocator& allocator, uint32 salt, WorldKind kind) noexcept
         : types(allocator), modules(types, allocator) {
         WorldDesc desc;
         desc.name = "LevelBodyInstances";
         desc.context = {0x4c4249ull, salt};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
+        desc.kind = kind;
         const bool registered = RegisterWorldIntegrationTypes(modules).IsOk();
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (registered && created) {
@@ -140,7 +142,7 @@ TEST(LevelBody_LargeInstanceArraysRoundTrip) {
         SystemAllocator allocator;
         LevelBodyEncodeResult body(allocator);
         {
-            InstanceWorld source(allocator, 1);
+            InstanceWorld source(allocator, 1, WorldKind::Editor);
             REQUIRE(source.ready);
             auto level = source.world->CreateLevel("Instances");
             REQUIRE(level);
@@ -161,7 +163,7 @@ TEST(LevelBody_LargeInstanceArraysRoundTrip) {
         CHECK(body.bytes.Size() > Instances);
         CHECK(body.bytes.Size() < Instances + static_cast<usize>(components + 1) * 8192);
 
-        InstanceWorld target(allocator, 2);
+        InstanceWorld target(allocator, 2, WorldKind::Game);
         REQUIRE(target.ready);
         {
             WorldBodyLoadOptions options;
@@ -175,7 +177,8 @@ TEST(LevelBody_LargeInstanceArraysRoundTrip) {
             REQUIRE(ValidateWorldBody(*stage.Value()));
             auto adopted = AdoptLevelBody(allocator, *target.world, *stage.Value());
             REQUIRE(adopted);
-            CHECK(adopted.Value().actors == static_cast<uint32>(components));
+            // 레벨의 WorldSettings가 Actor 하나로 함께 편입된다.
+            CHECK(adopted.Value().actors == static_cast<uint32>(components) + 1);
             CHECK(CountMatching(*target.world, adopted.Value().level) == LargeInstanceCount);
         }
 

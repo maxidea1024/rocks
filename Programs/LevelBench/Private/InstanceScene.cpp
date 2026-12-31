@@ -136,7 +136,8 @@ Result<void> MeasureCompression(Allocator& memory, Span<const uint8> body,
 Result<void> MeasureLoad(BenchAllocator& memory, TypeRegistry& types,
                          const WorldBodyEncodeResult& body, uint32 actors, uint32 salt,
                          FormSample& out) noexcept {
-    UniquePtr<World> target = MakeWorld(memory, types, "InstanceBenchTarget", salt);
+    UniquePtr<World> target =
+        MakeWorld(memory, types, "InstanceBenchTarget", salt, WorldKind::Game);
     if (target.Get() == nullptr) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
@@ -173,7 +174,8 @@ Result<void> MeasureLoad(BenchAllocator& memory, TypeRegistry& types,
         }
 
         Keep(out.adopt, started);
-        if (adopted.Value().actors != actors) {
+        // 레벨의 WorldSettings가 Actor 하나로 함께 편입된다.
+        if (adopted.Value().actors != actors + 1) {
             return Result<void>::Failure(ErrorCode::CorruptData);
         }
     }
@@ -254,7 +256,7 @@ Result<uint64> MeasureSaveCheck(Allocator& memory, TypeRegistry& types, World& s
 }
 
 int MeasureScene(BenchAllocator& memory, TypeRegistry& types, const InstanceScene& scene) noexcept {
-    UniquePtr<World> source = MakeWorld(memory, types, "InstanceBenchSource", 1);
+    UniquePtr<World> source = MakeWorld(memory, types, "InstanceBenchSource", 1, WorldKind::Editor);
     if (source.Get() == nullptr || !source->Initialize()) {
         return 23;
     }
