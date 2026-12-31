@@ -8,6 +8,8 @@
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/ComponentAssetBoundsSource.h>
+#include <World/Environment/DecalComponent.generated.h>
+#include <World/Environment/DecalComponent.h>
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/Primitives/BoxComponent.h>
 #include <World/SceneComponent.generated.h>
@@ -214,6 +216,28 @@ TEST(SceneComponentWorldTransform_BoundsUnderFrame) {
         CHECK(IsNear(world.origin, box.Bounds().origin));
         CHECK(IsNear(world.boxExtent, box.Bounds().boxExtent));
         CHECK(world.boxExtent.x > seen.boxExtent.x);
+    }));
+}
+
+// 지역 bounds만 답하는 컴포넌트도 다른 자리의 경계를 준다. 지금 자리에서는 Bounds와 같다.
+TEST(SceneComponentWorldTransform_CalcBoundsUsesTheLocalBounds) {
+    TransformWorld scene;
+    REQUIRE(scene.ready);
+    const auto actor = scene.world->SpawnActor<Actor>();
+    REQUIRE(actor);
+    const auto decal = scene.world->AddComponent<DecalComponent>(actor.Value());
+    REQUIRE(decal);
+    const Transform at(Rotator<double>(0.0, 90.0, 0.0).ToQuaternion(), Vec3d(100.0, 20.0, 5.0),
+                       Vec3d(1.0, 1.0, 2.0));
+    CHECK(scene.world->With<DecalComponent>(decal.Value(), [&](DecalComponent& value) noexcept {
+        CHECK(value.SetDecalSize(Vec3d(10.0, 20.0, 30.0)));
+        const ComponentBounds before = value.CalcBounds(at);
+        CHECK(IsNear(before.origin, at.translation));
+        CHECK(IsNear(before.boxExtent, Vec3d(20.0, 10.0, 60.0)));
+        CHECK(value.SetRelativeTransform(at));
+        CHECK(value.Bounds().origin == before.origin &&
+              value.Bounds().boxExtent == before.boxExtent &&
+              value.Bounds().sphereRadius == before.sphereRadius);
     }));
 }
 

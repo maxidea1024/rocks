@@ -13,6 +13,8 @@
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <TestSupport/NFailAllocator.h>
+#include <World/Environment/DecalComponent.generated.h>
+#include <World/Environment/DecalComponent.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
@@ -489,14 +491,16 @@ TEST(LevelStreaming_UnloadedMeshBoundsInPlacement) {
 }
 
 // 옮겨서 편입한 레벨도 레벨 좌표의 행을 적는다. TRS로 나눌 수 없는 Component(shear)는 월드 상자를
-// 옮기므로 옮기지 않은 레벨의 행보다 넓을 수 있다.
+// 옮기므로 옮기지 않은 레벨의 행보다 넓을 수 있다. 메시가 없는 데칼은 지역 bounds만 답한다.
 TEST(LevelStreaming_UnloadedMeshBoundsInMovedLevel) {
     BoundsScene scene("streaming-mesh-moved");
     REQUIRE(scene.ready);
     Guid plain;
     Guid sheared;
+    Guid decal;
     RowBox still;
     RowBox stillSheared;
+    RowBox stillDecal;
     {
         LevelAuthor source(scene.batch.scene, SourceLevelId, SourceLevelPath, AuthorSalt);
         REQUIRE(source.ready);
@@ -515,9 +519,18 @@ TEST(LevelStreaming_UnloadedMeshBoundsInMovedLevel) {
             }));
         REQUIRE(!divisible);
         sheared = BoundsScene::EntityOf(source, component);
+        const ObjectHandle marked = source.Host(Placed());
+        const auto added = source.GetWorld().AddComponent<DecalComponent>(marked);
+        REQUIRE(added);
+        const ObjectHandle root = RootOf(source.GetWorld(), marked);
+        REQUIRE(source.Edit<DecalComponent>(
+            added.Value(), [&](DecalComponent& value) noexcept { return value.AttachTo(root); }));
+        decal = source.GetWorld().GetEntityId(marked);
         REQUIRE(source.Save());
         REQUIRE(scene.RowOfEntity(SourceLevelId, plain, still) &&
-                scene.RowOfEntity(SourceLevelId, sheared, stillSheared));
+                scene.RowOfEntity(SourceLevelId, sheared, stillSheared) &&
+                scene.RowOfEntity(SourceLevelId, decal, stillDecal));
+        CHECK(!(stillDecal.min == stillDecal.max));
         CHECK(!(still.min == still.max) && !(stillSheared.min == stillSheared.max));
 
         // 메시를 읽은 뒤의 행과 같다. shear도 회전과 크기를 잃지 않는다.
@@ -545,8 +558,11 @@ TEST(LevelStreaming_UnloadedMeshBoundsInMovedLevel) {
                       opened.Value().level, FixedId(SourceLevelId)));
     RowBox moved;
     RowBox movedSheared;
+    RowBox movedDecal;
     REQUIRE(scene.RowOfEntity(SourceLevelId, plain, moved) &&
-            scene.RowOfEntity(SourceLevelId, sheared, movedSheared));
+            scene.RowOfEntity(SourceLevelId, sheared, movedSheared) &&
+            scene.RowOfEntity(SourceLevelId, decal, movedDecal));
+    CHECK(Near(movedDecal.min, stillDecal.min) && Near(movedDecal.max, stillDecal.max));
     CHECK(Near(moved.min, still.min) && Near(moved.max, still.max));
     CHECK(Contains(movedSheared, stillSheared));
 }
