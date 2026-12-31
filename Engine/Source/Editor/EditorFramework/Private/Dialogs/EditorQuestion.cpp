@@ -1,8 +1,4 @@
-#include <Base/Compiler.h>
-
-#if ROCKS_WITH_EDITOR_DATA
-
-#include "EditorQuestion.h"
+#include <EditorFramework/Dialogs/EditorQuestion.h>
 
 #include <Core/Move.h>
 #include <PlatformWindow/Clipboard.h>
@@ -100,5 +96,3 @@ Result<void> EditorQuestion::Open(const ui::Element& from, const SharedPtr<ui::T
 }
 
 } // namespace rocks::editor
-
-#endif // ROCKS_WITH_EDITOR_DATA

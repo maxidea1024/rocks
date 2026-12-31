@@ -26,7 +26,7 @@ namespace rocks::editor {
 //                               {.title = Text(TitleText), .message = Move(message)},
 //                               Answer::CreateLambda([](ui::AppReturnType answer) noexcept {}));
 //   question.Cancel();   // 창을 놓을 때. 답을 부르지 않는다
-class EditorQuestion final {
+class ROCKS_EDITORFRAMEWORK_API EditorQuestion final {
 public:
     using Answer = Delegate<void(ui::AppReturnType)>;
 
