@@ -67,6 +67,17 @@ float PropertyGridRowIndent::LevelWidth() const noexcept {
     return levelWidth_;
 }
 
+void PropertyGridRowIndent::SetContinued(bool continued) noexcept {
+    if (continued_ != continued) {
+        continued_ = continued;
+        InvalidatePaint();
+    }
+}
+
+bool PropertyGridRowIndent::IsContinued() const noexcept {
+    return continued_;
+}
+
 Vec2 PropertyGridRowIndent::ComputeDesiredSize(float) const noexcept {
     return {depth_ > 1 ? levelWidth_ * static_cast<float>(depth_ - 1) : 0.0f, 0.0f};
 }
@@ -79,7 +90,7 @@ Result<void> PropertyGridRowIndent::OnPaint(PaintList& list, int32 layer) const 
         auto band = list.TryAddBox(
             {geometry.MakeChild({levelWidth_, geometry.size.y}, {1, 0, 0, 1, x, 0}, {}, {}),
              PropertyGridDepthColor(panel, level), layer});
-        if (band) {
+        if (band && !continued_) {
             band = list.TryAddBox({geometry.MakeChild({levelWidth_, PropertyGridIndentShadow},
                                                       {1, 0, 0, 1, x, 0}, {}, {}),
                                    IndentShadowColor, layer});

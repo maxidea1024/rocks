@@ -44,6 +44,9 @@ constexpr float AlternateRowOpacity = 0.65f;
 // 열 머리 없는 목록에서 형식 글자가 차지하는 폭 비율이다(에셋 선택기).
 constexpr float BareTypeFraction = 0.35f;
 constexpr ui::FontStyle NormalFont{ui::Typeface::Regular, ui::NormalFontSize};
+// 이름 자리가 없는 타일에서 형식을 풀지 못한 에셋의 툴팁이다.
+constexpr TextLiteral NameAndReasonText =
+    Loc("AssetBrowser.Tile.UnknownTypeToolTip", "{Name}\n{Reason}");
 constexpr ui::FontStyle TileTypeFont{ui::Typeface::Bold, ui::SmallFontSize};
 
 struct AssetTileGeometry {
@@ -276,7 +279,7 @@ Result<void> AssetBrowserAssetRow::Bind(ui::TableItem item) noexcept {
     }
 
     if (bound) {
-        bound = SyncCaption(values.name, values.folder);
+        bound = SyncCaption(values.name, values.type);
     }
 
     // 폴더 이름은 가운데, 에셋 이름은 왼쪽이다(UE SAssetTileItem).
@@ -317,20 +320,32 @@ Result<void> AssetBrowserAssetRow::ShowPicture(AssetId asset, ui::VectorImageKey
                              .hasStrip = !isFolder});
 }
 
-Result<void> AssetBrowserAssetRow::SyncCaption(StringView name, bool isFolder) noexcept {
+Result<void> AssetBrowserAssetRow::SyncCaption(StringView name,
+                                               const AssetBrowserType* type) noexcept {
+    const Text reason = type != nullptr ? type->unknownReason.Clone() : Text();
     if (mode_ != AssetBrowserViewMode::Tiles) {
-        return Result<void>::Success();
+        return ui::SetTextToolTip(*this, allocator_, view_.Shaper(), reason);
     }
 
     const bool hasCaption = AssetTileMetricsOf(view_.ThumbnailSize()).hasCaption;
     label_->SetVisibility(hasCaption || label_->IsInEditMode() ? ui::Visibility::Visible
                                                                : ui::Visibility::Collapsed);
     // 폴더 그림에는 형식 글이 없다(UE GetAssetClassLabelVisibility).
-    type_->SetVisibility(hasCaption && !isFolder ? ui::Visibility::HitTestInvisible
-                                                 : ui::Visibility::Collapsed);
+    type_->SetVisibility(hasCaption && type != nullptr ? ui::Visibility::HitTestInvisible
+                                                       : ui::Visibility::Collapsed);
+    if (hasCaption) {
+        return ui::SetTextToolTip(*this, allocator_, view_.Shaper(), reason);
+    }
+
     // 이름이 없는 크기에서는 타일의 툴팁이 이름이다.
-    return ui::SetTextToolTip(*this, allocator_, view_.Shaper(),
-                              hasCaption ? Text() : Text::FromValue(name));
+    const Text shownName = Text::FromValue(name);
+    if (reason.IsEmpty()) {
+        return ui::SetTextToolTip(*this, allocator_, view_.Shaper(), shownName);
+    }
+
+    return ui::SetTextToolTip(
+        *this, allocator_, view_.Shaper(),
+        Text::Format(NameAndReasonText, {{"Name", shownName.Clone()}, {"Reason", reason.Clone()}}));
 }
 
 void AssetBrowserAssetRow::ApplyThumbnailSize() noexcept {
@@ -342,7 +357,7 @@ void AssetBrowserAssetRow::ApplyThumbnailSize() noexcept {
 
     auto applied = ShowPicture(values.asset, values.icon, values.tint, values.folder);
     if (applied) {
-        applied = SyncCaption(values.name, values.folder);
+        applied = SyncCaption(values.name, values.type);
     }
 
     if (!applied) {

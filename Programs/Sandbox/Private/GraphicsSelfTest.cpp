@@ -1450,7 +1450,11 @@ int RunGraphicsSelfTest(Allocator& allocator, ModuleLoader& modules, bool gpuVal
     // 카메라 입력(RenderBase 18.5절 4항): 헤드리스 엔진에 W·오른쪽 화살표를 넣는다.
     failures += RunPawnInputChecks(allocator, modules);
     // 창 텍스트 입력(UiToolkit 19.2절): 확정의 처리기가 초점을 옮긴다.
+#if SANDBOX_WINDOW_TEST_FIXTURES
     failures += RunWindowTextInputChecks(allocator);
+#else
+    printf("  [NOT RUN] window text input (only SandboxSource has the window test fixtures)\n");
+#endif
     Compare(d3d12, glesProfile, "D3D12 vs OpenGL ES");
     Compare(d3d12, glesDesktop, "D3D12 vs OpenGL ES on GL core");
     Compare(d3d12, warp, "D3D12 vs WARP");

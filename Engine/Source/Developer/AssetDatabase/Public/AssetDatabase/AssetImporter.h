@@ -477,6 +477,10 @@ private:
 class ROCKS_ASSETDATABASE_API AssetImporterTable {
 public:
     AssetImporterTable(Allocator& allocator, TypeRegistry& types) noexcept;
+    // 이름만 찾는 테이블이다(끈 플러그인의 임포터 목록 — DisabledPluginImporters). Register가 주
+    // 출력·옵션 타입을 보지 않으므로 그 타입이 등록돼 있지 않아도 되고, OutputType·OptionsType은
+    // 늘 null이다. 가져오기에 쓰지 않는다.
+    explicit AssetImporterTable(Allocator& allocator) noexcept;
 
     AssetImporterTable(const AssetImporterTable&) = delete;
     AssetImporterTable& operator=(const AssetImporterTable&) = delete;
@@ -506,7 +510,7 @@ public:
     AssetImporter* FindFiller(TypeId outputType) const noexcept;
 
     // 등록 importer의 주 출력·옵션 타입 lease다(등록 동안 쥔다 — 그 타입 등록이 풀리지 않는다).
-    // 옵션이 없거나 등록되지 않은 importer면 null이다.
+    // 옵션이 없거나 등록되지 않은 importer면 null이다. 이름만 찾는 테이블은 늘 null이다.
     const TypeLease* OutputType(const AssetImporter& importer) const noexcept;
     const TypeLease* OptionsType(const AssetImporter& importer) const noexcept;
 
@@ -539,7 +543,8 @@ private:
     const Entry* EntryOf(const AssetImporter& importer) const noexcept;
     void Remove(AssetImporter* importer) noexcept;
 
-    TypeRegistry* types_;
+    // 이름만 찾는 테이블이면 null이다.
+    TypeRegistry* types_ = nullptr;
     Array<Entry> importers_;
 };
 
