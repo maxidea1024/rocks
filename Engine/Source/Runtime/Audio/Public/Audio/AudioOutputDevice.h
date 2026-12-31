@@ -78,8 +78,10 @@ ROCKS_AUDIO_API const char* AudioDeviceSwapReasonName(AudioDeviceSwapReason reas
 // 열린 장치 정보다(로그·진단).
 struct AudioOutputDeviceInfo {
     AudioOutputFormat format;
-    // 열어 달라고 한 장치다(비면 그때의 기본 장치). 이름은 EnumerateDevices로 찾는다.
+    // 열어 달라고 한 장치다(비면 그때의 기본 장치).
     AudioDeviceId device;
+    // 실제로 연 장치의 이름이다(UTF-8). Null이거나 backend가 이름을 모르면 비어 있다.
+    char deviceName[MaxAudioDeviceNameBytes + 1] = {};
     uint32 bufferCount = 0;
     // 실제 쓰는 backend 이름이다(Null이면 "Null").
     const char* backendName = nullptr;

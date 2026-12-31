@@ -33,8 +33,15 @@ uint32 PinGroup(const SoundPatchInterfacePin& pin) noexcept {
     return (pin.output ? 2u : 0u) + (pin.named ? 1u : 0u);
 }
 
+// 같은 노드의 같은 문제는 하나만 남긴다(핀이 여럿인 노드).
 Result<void> AddProblem(Array<SoundPatchInterfaceProblem>& problems, SoundGraphDiagnosticCode code,
                         Guid node) noexcept {
+    for (const SoundPatchInterfaceProblem& problem : problems) {
+        if (problem.code == code && problem.node == node) {
+            return Result<void>::Success();
+        }
+    }
+
     return problems.TryPushBack(SoundPatchInterfaceProblem{code, node});
 }
 
@@ -144,32 +151,32 @@ Result<void> AppendNodes(Span<const nodegraph::GraphNode> nodes, const SoundGrap
 
 Result<void> Finish(Array<SoundPatchInterfacePin>& pins,
                     Array<SoundPatchInterfaceProblem>& problems) noexcept {
-    // 입력 형식 노드는 id가 가장 작은 하나만 쓴다(나머지 DuplicateInputFormat — 노드마다 한 번).
+    // 입력 형식 노드가 둘 이상이면 모두 DuplicateInputFormat이다(3.68.1절). 핀은 id가 가장 작은
+    // 노드의 것만 남긴다.
     Guid format{};
-    bool hasFormat = false;
+    uint32 formats = 0;
     for (const SoundPatchInterfacePin& pin : pins) {
-        if (!pin.output && !pin.named && (!hasFormat || GuidLess(pin.node, format))) {
-            format = pin.node;
-            hasFormat = true;
+        if (!pin.output && !pin.named && pin.channel == 0) {
+            format = formats == 0 || GuidLess(pin.node, format) ? pin.node : format;
+            ++formats;
         }
     }
 
     usize kept = 0;
     for (usize index = 0; index < pins.Size(); ++index) {
         const SoundPatchInterfacePin pin = pins[index];
-        if (!pin.output && !pin.named && !(pin.node == format)) {
-            if (pin.channel == 0) {
-                if (auto added = AddProblem(
-                        problems, SoundGraphDiagnosticCode::DuplicateInputFormat, pin.node);
-                    !added) {
-                    return added;
-                }
+        const bool channelInput = !pin.output && !pin.named;
+        if (channelInput && formats > 1) {
+            if (auto added =
+                    AddProblem(problems, SoundGraphDiagnosticCode::DuplicateInputFormat, pin.node);
+                !added) {
+                return added;
             }
-
-            continue;
         }
 
-        pins[kept++] = pin;
+        if (!channelInput || pin.node == format) {
+            pins[kept++] = pin;
+        }
     }
 
     while (pins.Size() > kept) {
@@ -190,21 +197,32 @@ Result<void> Finish(Array<SoundPatchInterfacePin>& pins,
         return order != 0 ? order < 0 : GuidLess(left.node, right.node);
     });
 
-    // 핀 키는 입력·출력 전체에서 유일해야 한다(노드 하나의 핀 키).
+    // 핀 키는 입력·출력 전체에서 유일해야 한다(노드 하나의 핀 키). 겹친 노드 모두의
+    // 문제다(3.68.1절).
     kept = 0;
     for (usize index = 0; index < pins.Size(); ++index) {
-        bool clash = false;
-        for (usize earlier = 0; earlier < kept && !clash; ++earlier) {
-            clash = pins[earlier].key == pins[index].key;
-        }
-
         // 이름 붙은 핀은 그 쪽 채널 핀 이름(입력 `In i`·출력 `Out i`)을 쓰지 못한다 — 사본의 `Out
         // 0`부터 이어지는 Audio 핀이 늘 채널 핀이어야 형식으로 읽힌다(3.57.46절 f9b2, 개정 155).
+        // 잘못은 그 핀에만 있으므로 겹침보다 먼저 본다(채널 핀의 노드에는 내지 않는다).
         const StringView* reserved =
             pins[index].output ? SoundOutputChannelPinNames : SoundInputChannelPinNames;
+        bool clash = false;
         for (uint32 channel = 0; pins[index].named && channel < audio::MaxOutputChannels && !clash;
              ++channel) {
             clash = pins[index].name == reserved[channel];
+        }
+
+        for (usize earlier = 0; earlier < kept && !clash; ++earlier) {
+            clash = pins[earlier].key == pins[index].key;
+            if (!clash) {
+                continue;
+            }
+
+            if (auto added = AddProblem(problems, SoundGraphDiagnosticCode::PatchPinNameClash,
+                                        pins[earlier].node);
+                !added) {
+                return added;
+            }
         }
 
         if (clash) {
@@ -318,7 +336,8 @@ Result<void> CollectSoundGraphPatchInterface(const nodegraph::GraphDocument& doc
 
     // 같은 입력을 여러 곳에 둔 노드는 핀 하나다(3.60a.7절).
     const nodegraph::Graph& seen = flattened.Value() ? flat : *main;
-    auto merged = MergeSharedInputs(seen, flattened.Value(), catalog, allocator, flat);
+    Array<SharedInput> shared(allocator);
+    auto merged = MergeSharedInputs(seen, flattened.Value(), catalog, allocator, flat, &shared);
     if (!merged) {
         return Result<void>::Failure(merged.Error());
     }
@@ -332,6 +351,23 @@ Result<void> CollectSoundGraphPatchInterface(const nodegraph::GraphDocument& doc
 
     if (auto finished = patch_interface::Finish(pins, problems); !finished) {
         return finished;
+    }
+
+    // 합쳐 없앤 입력 노드도 남은 노드와 같은 문제다.
+    const usize found = problems.Size();
+    for (const SharedInput& each : shared) {
+        for (usize index = 0; index < found; ++index) {
+            const SoundPatchInterfaceProblem problem = problems[index];
+            if (!(problem.node == each.kept)) {
+                continue;
+            }
+
+            if (auto added =
+                    problems.TryPushBack(SoundPatchInterfaceProblem{problem.code, each.removed});
+                !added) {
+                return added;
+            }
+        }
     }
 
     return merged.Value() ? BorrowNamesFromDocument(document, allocator, pins)

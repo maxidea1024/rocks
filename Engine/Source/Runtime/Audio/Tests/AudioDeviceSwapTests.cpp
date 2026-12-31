@@ -1,3 +1,4 @@
+#include "../Private/OutputDeviceText.h"
 #include "AudioTestSupport.h"
 
 #include <Audio/AudioOutputDevice.h>
@@ -11,6 +12,7 @@
 #include <Platform/Sync.h>
 #include <Platform/Thread.h>
 #include <TestSupport/Test.h>
+#include <string.h>
 
 // AU9b 장치 교체 시험이다(Docs/Design/AudioSystem 3.50.8절): 믹서 유지(같은 voice가 이어 남),
 // 옛 backend Stop·Close 뒤 새 Open·Start 순서(콜백 장벽), 열기 실패 → Null → 재시도 복귀, 다른
@@ -49,6 +51,8 @@ struct SwapFakeState {
     uint32 count = 0;
     AudioOutputCallback* callback = nullptr;
     AudioOutputFormat format;
+    // 여는 장치의 이름이다.
+    const char* deviceName = "First Speakers";
     bool running = false;
     // 스레드 렌더 시험: Stop에 들어왔다는 알림, Stop을 막는 gate, Start 알림이다.
     platform::ManualResetEvent* stopping = nullptr;
@@ -133,6 +137,18 @@ public:
 
     const char* Name() const noexcept override {
         return "SwapFake";
+    }
+
+    // 지금 열린 장치의 이름이다(닫혔으면 빈 글).
+    usize DeviceName(Span<char> out) const noexcept override {
+        const char* name = state_.callback != nullptr ? state_.deviceName : "";
+        const usize length = strlen(name);
+        if (length + 1 > out.Size()) {
+            return AudioOutputBackend::DeviceName(out);
+        }
+
+        platform::MemoryCopy(out.Data(), name, length + 1);
+        return length;
     }
 
     int32 LastNativeError() const noexcept override {
@@ -279,11 +295,14 @@ TEST(Audio_DeviceSwap_KeepsMixerAndVoice) {
 
     state.count = 0;
     state.calls[0] = 0;
+    CHECK(strcmp(device->Info().deviceName, "First Speakers") == 0);
+    state.deviceName = "Second Speakers";
     REQUIRE(device->RequestSwap(AudioDeviceId{}, AudioDeviceSwapReason::Requested));
     CHECK(device->RequestSwap(AudioDeviceId{}, AudioDeviceSwapReason::Requested).Error() ==
           ErrorCode::Busy);
     CHECK(device->PollSwap() == AudioDeviceSwapStatus::Succeeded);
     CHECK(device->PollSwap() == AudioDeviceSwapStatus::Idle);
+    CHECK(strcmp(device->Info().deviceName, "Second Speakers") == 0);
     CHECK(platform::MemoryCompare(state.calls, "TCOS", sizeof("TCOS")) == 0);
     CHECK(device->Info().swaps == 1 &&
           device->Info().lastSwapReason == AudioDeviceSwapReason::Requested);
@@ -303,11 +322,29 @@ TEST(Audio_DeviceSwap_NullFallbackAndRetry) {
     CHECK(device->PollSwap() == AudioDeviceSwapStatus::FellBackToNull);
     CHECK(device->Info().usingNull && device->NullOutput() != nullptr);
     CHECK(device->Info().swapFailures == 1);
+    CHECK(device->Info().deviceName[0] == '\0');
     CHECK(device->PollDeviceEvents() == 0);
     state.openError = ErrorCode::None;
     REQUIRE(device->RequestSwap(AudioDeviceId{}, AudioDeviceSwapReason::Retry));
     CHECK(device->PollSwap() == AudioDeviceSwapStatus::Succeeded);
     CHECK(!device->Info().usingNull && device->NullOutput() == nullptr);
+    CHECK(strcmp(device->Info().deviceName, "First Speakers") == 0);
+}
+
+// 로그에 쓰는 장치 이름과 고른 방법이다(3.68.2절).
+TEST(Audio_DeviceLogText) {
+    AudioOutputDeviceInfo info;
+    CHECK(strcmp(OutputDeviceLabel(info), "unknown") == 0);
+    CHECK(strcmp(OutputDeviceChoice(info), "system default") == 0);
+    const char name[] = "Speakers";
+    platform::MemoryCopy(info.deviceName, name, sizeof(name));
+    info.device.text[0] = 'x';
+    CHECK(strcmp(OutputDeviceLabel(info), "Speakers") == 0);
+    CHECK(strcmp(OutputDeviceChoice(info), "selected") == 0);
+    // Null이면 앞에 연 장치의 이름과 고른 장치가 남아 있어도 쓰지 않는다.
+    info.usingNull = true;
+    CHECK(strcmp(OutputDeviceLabel(info), "none") == 0);
+    CHECK(strcmp(OutputDeviceChoice(info), "no output") == 0);
 }
 
 // 다른 레이아웃 장치(5.1 믹서 → stereo 장치): 콜백이 AC-3 이득 행렬로 줄인다(FL + 0.707 FC + 0.707
@@ -469,10 +506,13 @@ TEST(Audio_DeviceSuspend_ReopensLostDevice) {
     SwapFakeState state;
     UniquePtr<AudioOutputDevice> device =
         OpenWithFake(state, ChannelLayout::Stereo, AudioRenderMode::Manual, allocator);
+    CHECK(strcmp(device->Info().deviceName, "First Speakers") == 0);
     CHECK(device->Suspend(0));
     state.startError = ErrorCode::NotFound;
+    state.deviceName = "Second Speakers";
     device->Resume();
     CHECK(device->PollSwap() == AudioDeviceSwapStatus::Succeeded);
+    CHECK(strcmp(device->Info().deviceName, "Second Speakers") == 0);
     CHECK(device->Info().swaps == 1 && !device->Info().usingNull &&
           device->Info().lastSwapReason == AudioDeviceSwapReason::Resumed);
 
@@ -486,6 +526,8 @@ TEST(Audio_DeviceSuspend_ReopensLostDevice) {
     CHECK(device->Suspend(0));
     device->Resume();
     CHECK(device->PollSwap() == AudioDeviceSwapStatus::Succeeded && device->Info().usingNull);
+    // 이름은 열려 있는 장치를 따라간다(Null은 빈 글).
+    CHECK(device->Info().deviceName[0] == '\0');
     device->Close();
     // 닫은 장치에는 멈출 것이 없다.
     CHECK(device->Suspend(0) && !device->IsSuspended());

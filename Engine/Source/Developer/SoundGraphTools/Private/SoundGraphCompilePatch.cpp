@@ -1,5 +1,4 @@
 #include "SoundGraphCompilation.h"
-#include "SoundGraphSharedInputs.h"
 #include "SoundGraphPatchInterface.h"
 
 #include <ContentHashing/DeriveGuid.h>
@@ -517,9 +516,10 @@ Result<bool> SoundGraphCompilation::ResolvePatchInput(uint32 index, Name pin,
     case VariableResolve::Failed:
         return Result<bool>::Success(false);
     case VariableResolve::Resolving:
+        // ReportCycles가 먼저 찾는다. 놓친 고리에서 끝없이 돌지 않게 막는 방어다.
         boundary.resolve = VariableResolve::Failed;
         return Diagnosed(Report(SoundGraphDiagnosticCode::Cycle, calls_[node.scope].node, Name(),
-                                "The patch input depends on itself through the patch node"));
+                                BuildDiagnosticMessage(SoundGraphBuildCode::Cycle)));
     case VariableResolve::Pending:
         break;
     }
@@ -634,9 +634,10 @@ Result<bool> SoundGraphCompilation::ResolveCallOutput(uint32 index, Name pin,
     case VariableResolve::Failed:
         return Result<bool>::Success(false);
     case VariableResolve::Resolving:
+        // ReportCycles가 먼저 찾는다. 놓친 고리에서 끝없이 돌지 않게 막는 방어다.
         boundary.resolve = VariableResolve::Failed;
         return Diagnosed(Report(SoundGraphDiagnosticCode::Cycle, index, Name(),
-                                "The patch output depends on itself through the patch node"));
+                                BuildDiagnosticMessage(SoundGraphBuildCode::Cycle)));
     case VariableResolve::Pending:
         break;
     }

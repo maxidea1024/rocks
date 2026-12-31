@@ -12,12 +12,6 @@ namespace rocks::soundgraph {
 
 namespace {
 
-// 합쳐 없앨 노드와 남는 노드다.
-struct SharedInput {
-    Guid removed;
-    Guid kept;
-};
-
 const SharedInput* FindRemoved(const Array<SharedInput>& shared, Guid node) noexcept {
     for (const SharedInput& each : shared) {
         if (each.removed == node) {
@@ -32,7 +26,12 @@ const SharedInput* FindRemoved(const Array<SharedInput>& shared, Guid node) noex
 
 Result<bool> MergeSharedInputs(const nodegraph::Graph& graph, bool flat,
                                const SoundGraphCatalog& catalog, Allocator& allocator,
-                               nodegraph::Graph& merged) noexcept {
+                               nodegraph::Graph& merged,
+                               Array<SharedInput>* sharedInputs) noexcept {
+    if (sharedInputs != nullptr) {
+        sharedInputs->Clear();
+    }
+
     // 평탄화한 그래프는 id 순이 아니다. 가장 작은 id가 남도록 정렬해 본다.
     Array<const nodegraph::GraphNode*> inputs(allocator);
     for (const nodegraph::GraphNode& node : graph.nodes) {
@@ -109,6 +108,12 @@ Result<bool> MergeSharedInputs(const nodegraph::Graph& graph, bool flat,
     }
 
     merged.nodes = Move(kept);
+    if (sharedInputs != nullptr) {
+        if (auto appended = sharedInputs->TryAppend(shared.View()); !appended) {
+            return Result<bool>::Failure(appended.Error());
+        }
+    }
+
     return Result<bool>::Success(true);
 }
 

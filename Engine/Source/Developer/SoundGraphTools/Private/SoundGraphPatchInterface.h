@@ -11,8 +11,9 @@ Result<void> AppendNodes(Span<const nodegraph::GraphNode> nodes, const SoundGrap
                          NamePool& names, Allocator& allocator, Array<SoundPatchInterfacePin>& pins,
                          Array<SoundPatchInterfaceProblem>& problems) noexcept;
 
-// 입력 형식 노드를 하나로 고르고(id가 가장 작은 노드 — 나머지 DuplicateInputFormat) interface
-// 순서로 정렬한 뒤 겹친 이름(PatchPinNameClash — 뒤 핀)을 뺀다. 오류: 할당 실패.
+// 입력 형식 노드를 하나로 고르고(id가 가장 작은 노드) interface 순서로 정렬한 뒤 겹친 이름의 뒤
+// 핀을 뺀다. 문제는 관련된 노드 모두에 남긴다(DuplicateInputFormat·PatchPinNameClash — 3.68.1절).
+// 오류: 할당 실패.
 Result<void> Finish(Array<SoundPatchInterfacePin>& pins,
                     Array<SoundPatchInterfaceProblem>& problems) noexcept;
 

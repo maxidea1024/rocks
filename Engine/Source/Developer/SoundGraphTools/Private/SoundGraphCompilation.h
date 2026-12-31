@@ -1,5 +1,7 @@
 #pragma once
 
+#include "SoundGraphSharedInputs.h"
+
 #include <Core/Algorithms.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Meta/GeneratedType.h>
@@ -12,8 +14,9 @@
 
 // SoundGraph 문서 컴파일러 내부다(Docs/Design/AudioSystem 3.57.17절). 컴파일 단계는 기능별 파일에
 // 나뉜다: SoundGraphCompiler.cpp(준비·분류·가지치기·실행), SoundGraphCompileValues.cpp(속성·값
-// 읽기), SoundGraphCompileConnect.cpp(빌더 노드·출처·연결), SoundGraphCompilePatch.cpp(Patch
-// 펼치기·경계 해석·진단 위치 — 3.57.46절).
+// 읽기), SoundGraphCompileConflicts.cpp(노드 여럿이 만드는 오류 — 3.68.1절),
+// SoundGraphCompileConnect.cpp(빌더 노드·출처·연결), SoundGraphCompilePatch.cpp(Patch 펼치기·경계
+// 해석·진단 위치 — 3.57.46절).
 namespace rocks::soundgraph::compile {
 
 inline constexpr uint32 NoCompileNode = NumericLimits<uint32>::Max();
@@ -102,6 +105,9 @@ struct CompileVariable {
     SoundPinType type = SoundPinType::Float;
     SoundValue initial;
     uint32 setNode = NoCompileNode;
+    // Set 노드의 수와, 타입이나 처음 값이 다른 노드가 있는지다(ReportVariableConflicts).
+    uint32 setCount = 0;
+    bool mismatch = false;
     VariableResolve resolve = VariableResolve::Pending;
     // 이 블록의 변수 값 출처다(Set 입력의 출처, Set 기본값, 없으면 처음 값).
     ValueSource source;
@@ -281,7 +287,7 @@ inline SoundGraphDiagnosticCode BuildDiagnosticCode(SoundGraphBuildCode code) no
 inline StringView BuildDiagnosticMessage(SoundGraphBuildCode code) noexcept {
     switch (code) {
     case SoundGraphBuildCode::Cycle:
-        return "The sound graph contains a cycle";
+        return "The node is part of a cycle (use a Get Delayed variable node for feedback)";
     case SoundGraphBuildCode::DuplicateInputName:
         return "Another graph input has the same name";
     case SoundGraphBuildCode::ReservedInputName:
@@ -319,6 +325,23 @@ inline StringView BuildDiagnosticMessage(SoundGraphBuildCode code) noexcept {
     }
 }
 
+// 프로그램의 한도를 넘은 오류인지다. 노드 하나의 잘못이 아니다.
+inline bool IsLimitCode(SoundGraphBuildCode code) noexcept {
+    switch (code) {
+    case SoundGraphBuildCode::TooManyNodes:
+    case SoundGraphBuildCode::TooManyInputs:
+    case SoundGraphBuildCode::TooManyOutputs:
+    case SoundGraphBuildCode::TooManyAddresses:
+    case SoundGraphBuildCode::TooManyModulators:
+    case SoundGraphBuildCode::TooManySignalBuses:
+    case SoundGraphBuildCode::TooManyBeatClocks:
+    case SoundGraphBuildCode::TooManyWaveTableBanks:
+        return true;
+    default:
+        return false;
+    }
+}
+
 class SoundGraphCompilation {
 public:
     // patchMode면 문서를 Patch로 검사한다(CheckSoundGraphPatch — 프로그램을 만들지 않는다).
@@ -331,7 +354,8 @@ public:
           builderOrdinals_(allocator), valueOutputs_(allocator), copies_(allocator),
           copyScopes_(allocator), copyOrigins_(allocator), patchDocuments_(allocator),
           calls_(allocator), boundaries_(allocator), copyDiagnostics_(allocator),
-          reportedPins_(allocator), patchMode_(patchMode) {
+          reportedPins_(allocator), sharedInputs_(allocator), reportedLimits_(allocator),
+          patchMode_(patchMode) {
     }
 
     // probes가 있으면 성공했을 때 출력 핀의 출처를 채운다(3.60b.4절).
@@ -379,6 +403,12 @@ private:
     Result<void> IndexNodes() noexcept;
     uint32 IndexOf(Guid id) const noexcept;
     Result<void> ClassifyNodes() noexcept;
+    // --- 노드 여럿이 만드는 오류(SoundGraphCompileConflicts.cpp) ---
+    Result<void> ReportDuplicateOutputs(Span<const uint32> outputs) noexcept;
+    Result<void> ReportVariableConflicts() noexcept;
+    Result<void> ReportNameConflicts() noexcept;
+    uint32 DependencyVertex(const nodegraph::GraphEdge& edge) const noexcept;
+    Result<void> ReportCycles() noexcept;
     Result<void> ReadConstant(uint32 index) noexcept;
     template <typename Properties>
     Result<void> ReadMaxDelayProperties(uint32 index) noexcept;
@@ -478,6 +508,10 @@ private:
     Array<PatchBoundary> boundaries_;
     Array<CopyDiagnostic> copyDiagnostics_;
     Array<ReportedCallPin> reportedPins_;
+    // 주 그래프에서 합쳐 없앤 입력 노드다(남은 노드의 오류를 이 노드에도 낸다).
+    Array<SharedInput> sharedInputs_;
+    // 이미 낸 한도 초과 코드다(그래프 전체의 오류라 노드 없이 한 번 낸다).
+    Array<SoundGraphDiagnosticCode> reportedLimits_;
     // Patch 모드 주 그래프의 interface 경계(boundaries_ 안 구간)다.
     uint32 rootFirst_ = 0;
     uint32 rootCount_ = 0;
