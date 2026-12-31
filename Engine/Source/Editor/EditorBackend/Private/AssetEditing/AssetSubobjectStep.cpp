@@ -64,7 +64,7 @@ Result<void> AssetSubobjectStep::DescribePresent() noexcept {
 
 Result<void> AssetSubobjectStep::DescribeEntries(DescribeMode mode) noexcept {
     for (UniquePtr<Entry>& entry : entries_) {
-        if (!entry->present || entry->lost) {
+        if (!entry->present) {
             continue;
         }
 
@@ -80,7 +80,7 @@ Result<void> AssetSubobjectStep::Describe(Entry& entry, DescribeMode mode) noexc
     entry.nodes.Clear();
     auto state = registry_.InspectLifecycle(access_, entry.root);
     if (!state || state.Value() != ObjectLifecycle::Alive) {
-        if (mode == DescribeMode::Final) {
+        if (mode == DescribeMode::Final && !entry.lost) {
             Log::Warning(LogEditorBackend,
                          "Asset object #{Slot} was destroyed outside the transaction history; its "
                          "recorded change is skipped",
@@ -97,6 +97,8 @@ Result<void> AssetSubobjectStep::Describe(Entry& entry, DescribeMode mode) noexc
     }
 
     entry.owner = outer.Value();
+    // 앞의 적용에서 다른 기록이 되살리지 못했던 루트가 돌아왔을 수 있다.
+    entry.lost = false;
     return CollectAssetSubtree(registry_, access_, entry.root, entry.nodes);
 }
 
@@ -166,7 +168,10 @@ Result<void> AssetSubobjectStep::CaptureEntry(Entry& entry) noexcept {
     }
 
     entry.hold = Move(held.Value());
-    entry.pins.Pin(registry_, access_, externals, entry.root);
+    if (auto pinned = entry.pins.Pin(registry_, access_, externals, entry.root); !pinned) {
+        return pinned;
+    }
+
     entry.snapshot = saved.Value().TakeBytes();
     entry.captured = true;
     return Result<void>::Success();
@@ -312,7 +317,7 @@ Result<void> AssetSubobjectStep::RestoreEntry(Entry& entry,
 Result<void> AssetSubobjectStep::RestoreAll() noexcept {
     lastNative_ = {};
     // 슬롯이 비어야 같은 handle로 만들 수 있다. 평소의 회수가 이미 비웠으면 하지 않는다.
-    if (HasUnreclaimed()) {
+    if (AnyAbsent() && (HasRunningReclaim(registry_) || HasUnreclaimed())) {
         CollectNow(registry_, access_, "Restoring asset objects");
     }
 

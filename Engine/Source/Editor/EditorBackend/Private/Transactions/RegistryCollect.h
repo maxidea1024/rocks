@@ -18,4 +18,9 @@ namespace rocks::editor::detail {
 void CollectNow(ObjectRegistry& registry, const ObjectAccessContext& access,
                 const char* what) noexcept;
 
+// 회수가 끝나지 않은 객체가 있을 수 있는지다: 증분 회수가 도는 중이거나 분류만 된 객체가 남았다.
+// InspectLifecycle은 회수를 기다리는 객체와 회수가 끝나 붙잡힌 슬롯을 모두 Retired로 주므로, 같은
+// handle로 되살리기 전에 이것도 함께 본다. 참이면 CollectNow를 부른다.
+bool HasRunningReclaim(const ObjectRegistry& registry) noexcept;
+
 } // namespace rocks::editor::detail

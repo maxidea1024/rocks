@@ -98,6 +98,8 @@ TEST(AssetSubobjectEdit_CreateUndoRedo) {
           !scene.Info(OtherOwnerId).dirty);
     const ObjectHandle declared = DeclaredOf(scene, part);
     CHECK(!declared.IsNull() && scene.ObjectCount() == before + 2);
+    // 만든 뒤 바뀐 값도 undo가 찍어 redo가 되돌린다.
+    REQUIRE(FillPart(scene, part, scene.Owner(OtherOwnerId)));
 
     for (uint32 round = 0; round < 3; ++round) {
         auto undone = scene.History().Undo();
@@ -112,6 +114,7 @@ TEST(AssetSubobjectEdit_CreateUndoRedo) {
         CHECK(redone.Value().structuralFailed == 0 && redone.Value().objects.failed == 0);
         CHECK(scene.IsAlive(part) && scene.Child("Part") == part && scene.InList(part));
         CHECK(DeclaredOf(scene, part) == declared && scene.IsAlive(declared));
+        CHECK(IsFilled(scene, part, scene.Owner(OtherOwnerId), declared));
         CHECK(scene.Info().dirty);
     }
 }
@@ -296,9 +299,146 @@ TEST(AssetSubobjectEdit_HeldObjects) {
     REQUIRE(held);
     REQUIRE(scene.History().Redo());
     CHECK(!scene.IsAlive(part));
-    auto blocked = scene.History().Undo();
-    CHECK(!blocked || blocked.Value().structuralFailed == 1);
+    const usize undos = scene.History().UndoCount();
+    CHECK(!scene.History().Undo());
+    CHECK(!scene.IsAlive(part) && scene.Child("Part").IsNull() && scene.ListSize() == 0);
+    CHECK(scene.History().UndoCount() == undos);
+    held.Value().Reset();
+    REQUIRE(scene.History().Undo());
+    CHECK(scene.IsAlive(part) && scene.InList(part));
+}
+
+// 되살리기가 한 번 실패해도 다음 적용에서 다시 맞는다: 만들고 지운 편집의 redo에서 만들기가 이름을
+// 빼앗겨 실패하면 지우기는 할 일이 없다. 이름을 되찾은 뒤의 redo는 만들기와 지우기를 모두 한다.
+TEST(AssetSubobjectEdit_FailedRestoreRecovers) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SubobjectScene scene(env);
+    REQUIRE(scene.Start());
+    const ObjectHandle kept = scene.Add("Kept");
+    REQUIRE(!kept.IsNull());
+    ObjectHandle part{};
+    REQUIRE(scene.Transact("Create And Delete", [&](uint64 transaction) noexcept {
+        if (!scene.EditLevel(kept, FilledLevel, transaction)) {
+            return false;
+        }
+
+        auto created = NewAssetSubobjectRecorded<EditableSubobject>(
+            scene.History(), *scene.set, scene.Owner(), "Part", scene.Slot());
+        part = created ? created.Value() : ObjectHandle{};
+        const AssetSubobjectRemoval removed[] = {{part, scene.Slot()}};
+        return created &&
+               DestroyAssetSubobjectsRecorded(scene.History(), *scene.set, removed).IsOk();
+    }));
+    const usize before = scene.ObjectCount();
+    REQUIRE(scene.History().Undo());
+    const ObjectHandle taken =
+        Make<EditableSubobject>(scene.Registry(), IdOf<EditableSubobject>(), scene.Owner(), "Part");
+    REQUIRE(!taken.IsNull());
+    auto partial = scene.History().Redo();
+    REQUIRE(partial);
+    CHECK(partial.Value().structuralFailed == 1 && !scene.IsAlive(part));
+    CHECK(scene.LevelOf(kept) == FilledLevel && scene.Child("Part") == taken);
+
+    REQUIRE(scene.Registry().Discard(scene.Access(), taken));
+    auto undone = scene.History().Undo();
+    REQUIRE(undone);
+    CHECK(undone.Value().structuralFailed == 0 && scene.LevelOf(kept) == 0);
+    auto redone = scene.History().Redo();
+    REQUIRE(redone);
+    CHECK(redone.Value().structuralFailed == 0);
     CHECK(!scene.IsAlive(part) && scene.Child("Part").IsNull());
+    CHECK(scene.ObjectCount() == before);
+}
+
+// 편집을 취소하면 만든 것은 없어지고 지운 것은 돌아온다.
+TEST(AssetSubobjectEdit_Cancel) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SubobjectScene scene(env);
+    REQUIRE(scene.Start());
+    const ObjectHandle part = scene.Add("Part");
+    REQUIRE(!part.IsNull() && scene.Save());
+    const usize objects = scene.ObjectCount();
+    const usize undos = scene.History().UndoCount();
+    const auto begun = scene.commands.BeginTransaction(scene.Header(), "Canceled");
+    REQUIRE(begun.IsSuccess());
+    const AssetSubobjectRemoval removed[] = {{part, scene.Slot()}};
+    REQUIRE(scene.EditLevel(part, FilledLevel, begun.transactionId));
+    REQUIRE(scene.RemoveFromList(part, begun.transactionId));
+    REQUIRE(DestroyAssetSubobjectsRecorded(scene.History(), *scene.set, removed));
+    auto created = NewAssetSubobjectRecorded<EditableSubobject>(scene.History(), *scene.set,
+                                                                scene.Owner(), "New", scene.Slot());
+    REQUIRE(created && scene.AddToList(created.Value(), begun.transactionId));
+    REQUIRE(scene.commands.CancelTransaction(scene.Header(begun.transactionId)).IsSuccess());
+    CHECK(scene.IsAlive(part) && scene.InList(part) && scene.LevelOf(part) == 0);
+    CHECK(!scene.IsAlive(created.Value()) && scene.Child("New").IsNull());
+    CHECK(scene.ListSize() == 1 && scene.ObjectCount() == objects);
+    CHECK(scene.History().UndoCount() == undos && !scene.Info().dirty);
+}
+
+// 지운 객체만 가리키던 다른 패키지의 객체는 회수가 돌아도 산다. undo 뒤 같은 객체를 가리킨다.
+TEST(AssetSubobjectEdit_KeepsObjectsReferencedOnlyByDeleted) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SubobjectScene scene(env);
+    REQUIRE(scene.Start());
+    const ObjectHandle part = scene.Add("Part");
+    ObjectHandle outside{};
+    {
+        auto package =
+            NewPackage(scene.Registry(), scene.Access(), FixedId(NowhereId), PackageKind::Editor);
+        REQUIRE(package);
+        outside = Make<EditableOwnerAsset>(scene.Registry(), IdOf<EditableOwnerAsset>(),
+                                           package.Value().Handle(), "");
+        REQUIRE(!part.IsNull() && !outside.IsNull());
+        REQUIRE(scene.Fill(part, [&](EditableSubobject& value) noexcept {
+            return scene.Registry().SetReference(scene.Access(), part, value.link, outside).IsOk();
+        }));
+    }
+
+    REQUIRE(scene.Registry().Collect(scene.Access()));
+    REQUIRE(scene.IsAlive(outside));
+    REQUIRE(scene.Remove(part));
+    REQUIRE(scene.Registry().Collect(scene.Access()));
+    CHECK(!scene.IsAlive(part) && scene.IsAlive(outside));
+    REQUIRE(scene.History().Undo());
+    CHECK(scene.Fill(
+        part, [&](EditableSubobject& value) noexcept { return value.link.Handle() == outside; }));
+    // 기록이 사라지면 붙잡지 않는다.
+    REQUIRE(scene.History().Redo());
+    REQUIRE(scene.History().Reset());
+    REQUIRE(scene.Registry().Collect(scene.Access()));
+    CHECK(!scene.IsAlive(outside));
+}
+
+// 없어진 에셋을 가리키던 객체를 지우면 저장이 막히지 않는다. undo 뒤에는 원래 대상으로 다시 묻는다.
+TEST(AssetSubobjectEdit_DeletedPartWithLostReference) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SubobjectScene scene(env);
+    REQUIRE(scene.Start());
+    ObjectHandle part = scene.Add("Part");
+    REQUIRE(!part.IsNull() && FillPart(scene, part, scene.Owner(OtherOwnerId)) && scene.Save());
+    REQUIRE(scene.set->Close(FixedId(OwnerId)) && scene.set->Close(FixedId(OtherOwnerId)));
+    scene.project.files.Remove("Other.rasset");
+    REQUIRE(scene.project.Rebuild() && scene.set->Open(FixedId(OwnerId)));
+    auto opened = scene.editing->OpenDocument(FixedId(OwnerId));
+    REQUIRE(opened);
+    scene.document = opened.Value();
+    part = scene.Child("Part");
+    REQUIRE(!part.IsNull());
+    CHECK(!scene.Save());
+
+    REQUIRE(scene.Remove(part));
+    REQUIRE(scene.Save());
+    CHECK(!scene.InFile("Part"));
+    REQUIRE(scene.History().Undo());
+    CHECK(scene.IsAlive(part));
+    CHECK(!scene.Save());
+    const PackageUnresolvedImport* lost = scene.set->FirstUnresolved(scene.Info());
+    REQUIRE(lost != nullptr);
+    CHECK(lost->target == FixedId(OtherOwnerId));
 }
 
 // 서로 가리키는 형제는 함께 지울 수 없다. 참조를 같은 편집에서 먼저 비우면 되고 undo가 모두
@@ -366,6 +506,15 @@ TEST(AssetSubobjectEdit_TouchesOnlyEditedPackages) {
     REQUIRE(!other.IsNull() && scene.Save() && scene.Save(OtherOwnerId));
     CHECK(!scene.Info().dirty && !scene.Info(OtherOwnerId).dirty);
 
+    uint64 revision = scene.document->Revision();
+    uint64 otherRevision = scene.otherDocument->Revision();
+    const auto bothRose = [&]() noexcept {
+        const bool rose = scene.document->Revision() > revision &&
+                          scene.otherDocument->Revision() > otherRevision;
+        revision = scene.document->Revision();
+        otherRevision = scene.otherDocument->Revision();
+        return rose;
+    };
     REQUIRE(scene.Transact("Remove Both", [&](uint64 transaction) noexcept {
         const AssetSubobjectRemoval removed[] = {{part, scene.Slot()},
                                                  {other, scene.Slot(OtherOwnerId)}};
@@ -373,8 +522,9 @@ TEST(AssetSubobjectEdit_TouchesOnlyEditedPackages) {
                scene.RemoveFromList(other, transaction, OtherOwnerId) &&
                DestroyAssetSubobjectsRecorded(scene.History(), *scene.set, removed).IsOk();
     }));
-    CHECK(scene.Info().dirty && scene.Info(OtherOwnerId).dirty);
+    CHECK(scene.Info().dirty && scene.Info(OtherOwnerId).dirty && bothRose());
     REQUIRE(scene.History().Undo());
+    CHECK(bothRose());
     CHECK(scene.InList(part) && scene.InList(other, OtherOwnerId));
     CHECK(!scene.Info().dirty && !scene.Info(OtherOwnerId).dirty);
 }
@@ -480,6 +630,27 @@ TEST(AssetSubobjectEdit_DeleteRefusals) {
         Make<EditableSubobject>(registry, IdOf<EditableSubobject>(), scene.Owner(), "Loose");
     const ObjectHandle inner =
         Make<EditableSubobject>(registry, IdOf<EditableSubobject>(), loose, "Inner");
+    // 저장되지 않는 객체, 열지 않은 패키지, 레벨, 쓰기 보호된 패키지 안의 객체다.
+    const auto makeIn = [&](ObjectHandle outer) noexcept {
+        return Make<EditableSubobject>(registry, IdOf<EditableSubobject>(), outer, "Refused");
+    };
+    const ObjectHandle scratch =
+        Make<TestScratch>(registry, IdOf<TestScratch>(), scene.Owner(), "Scratch");
+    auto closed = NewPackage(registry, scene.Access(), FixedId(NowhereId), PackageKind::Editor);
+    auto levelPath = ParseLogicalPath(env.allocator, "/Game/Level");
+    REQUIRE(
+        !scratch.IsNull() && closed && levelPath &&
+        scene.set->Create(levelPath.Value(), IdOf<LevelAsset>(), FixedId(AssetSubobjectLevelId)));
+    const ObjectHandle closedAsset =
+        Make<EditableOwnerAsset>(registry, IdOf<EditableOwnerAsset>(), closed.Value().Handle(), "");
+    const ObjectHandle level = scene.Owner(AssetSubobjectLevelId);
+    const ObjectHandle inScratch = makeIn(scratch);
+    const ObjectHandle inClosed = makeIn(closedAsset);
+    const ObjectHandle inLevel = makeIn(level);
+    const ObjectHandle inProtected = makeIn(scene.Owner(OtherOwnerId));
+    REQUIRE(!inScratch.IsNull() && !inClosed.IsNull() && !inLevel.IsNull() &&
+            !inProtected.IsNull());
+    REQUIRE(scene.set->MarkWriteProtected(FixedId(OtherOwnerId)));
     REQUIRE(!listed.IsNull() && !loose.IsNull() && !inner.IsNull() && scene.Save());
     const AssetSubobjectSlot slot = scene.Slot();
     const auto destroy = [&](std::initializer_list<AssetSubobjectRemoval> objects) noexcept {
@@ -500,6 +671,11 @@ TEST(AssetSubobjectEdit_DeleteRefusals) {
         CHECK(destroy({{scene.Owner(), slot}}) == ErrorCode::Unsupported);
         CHECK(destroy({{scene.Info().package, slot}}) == ErrorCode::Unsupported);
         CHECK(destroy({{DeclaredOf(scene, listed), slot}}) == ErrorCode::Unsupported);
+        CHECK(destroy({{inScratch, slot}}) == ErrorCode::Unsupported);
+        CHECK(destroy({{inClosed, {closedAsset, slot.field}}}) == ErrorCode::NotFound);
+        CHECK(destroy({{inLevel, {level, GeneratedType<LevelAsset>::Schema().fields[0].id}}}) ==
+              ErrorCode::Unsupported);
+        CHECK(destroy({{inProtected, scene.Slot(OtherOwnerId)}}) == ErrorCode::PermissionDenied);
         // 목록이 아직 가리킨다.
         CHECK(destroy({{listed, slot}}) == ErrorCode::Unsupported);
         CHECK(destroy({{loose, slot}, {listed, slot}}) == ErrorCode::Unsupported);
@@ -548,8 +724,22 @@ TEST(AssetSubobjectEdit_AllocationFailures) {
     REQUIRE(scene.Start());
     const ObjectHandle loose = Make<EditableSubobject>(scene.Registry(), IdOf<EditableSubobject>(),
                                                        scene.Owner(), "Loose");
+    // 서로 상관없는 둘과, 하나가 다른 하나를 가리키는 둘이다.
+    const auto make = [&](StringView name) noexcept {
+        return Make<EditableSubobject>(scene.Registry(), IdOf<EditableSubobject>(), scene.Owner(),
+                                       name);
+    };
+    const ObjectHandle first = make("First");
+    const ObjectHandle second = make("Second");
+    const ObjectHandle from = make("From");
+    const ObjectHandle to = make("To");
+    REQUIRE(!first.IsNull() && !second.IsNull() && !from.IsNull() && scene.SetSibling(from, to));
     REQUIRE(!loose.IsNull() && scene.Save());
     const AssetSubobjectSlot slot = scene.Slot();
+    const auto destroyPair = [&](ObjectHandle left, ObjectHandle right) noexcept {
+        const AssetSubobjectRemoval removed[] = {{left, slot}, {right, slot}};
+        return ErrorOf(DestroyAssetSubobjectsRecorded(scene.History(), *scene.set, removed));
+    };
     const auto create = [&]() noexcept {
         return ErrorOf(NewAssetSubobjectRecorded<EditableSubobject>(scene.History(), *scene.set,
                                                                     scene.Owner(), "New", slot));
@@ -558,7 +748,8 @@ TEST(AssetSubobjectEdit_AllocationFailures) {
         const AssetSubobjectRemoval removed[] = {{loose, slot}};
         return ErrorOf(DestroyAssetSubobjectsRecorded(scene.History(), *scene.set, removed));
     };
-    const auto sweep = [&](auto&& edit) noexcept {
+    // whole은 할당이 모두 될 때의 결과다.
+    const auto sweep = [&](ErrorCode whole, auto&& edit) noexcept {
         const usize objects = scene.ObjectCount();
         for (uint64 attempt = 1; attempt < MaxFailedAttempts; ++attempt) {
             const usize undos = scene.History().UndoCount();
@@ -572,6 +763,7 @@ TEST(AssetSubobjectEdit_AllocationFailures) {
                 memory.DisableFailure();
             }
 
+            CHECK(error == whole || (failed && error == ErrorCode::OutOfMemory));
             if (error == ErrorCode::None) {
                 // 삼킨 실패(GC 표의 자리 등)여도 편집은 온전하다.
                 REQUIRE(scene.History().UndoCount() == undos + 1);
@@ -579,11 +771,12 @@ TEST(AssetSubobjectEdit_AllocationFailures) {
                 REQUIRE(undone);
                 CHECK(undone.Value().structuralFailed == 0);
             } else {
-                CHECK(failed && error == ErrorCode::OutOfMemory);
                 CHECK(scene.History().UndoCount() == undos);
             }
 
             CHECK(scene.ObjectCount() == objects && scene.IsAlive(loose));
+            CHECK(scene.IsAlive(first) && scene.IsAlive(second));
+            CHECK(scene.IsAlive(from) && scene.IsAlive(to));
             CHECK(scene.Child("Loose") == loose && scene.Child("New").IsNull());
             if (!failed) {
                 return;
@@ -592,8 +785,11 @@ TEST(AssetSubobjectEdit_AllocationFailures) {
 
         CHECK(false);
     };
-    sweep(create);
-    sweep(destroy);
+    sweep(ErrorCode::None, create);
+    sweep(ErrorCode::None, destroy);
+    sweep(ErrorCode::None, [&]() noexcept { return destroyPair(first, second); });
+    // 가리키는 둘은 할당이 실패해도 지워지지 않는다.
+    sweep(ErrorCode::Unsupported, [&]() noexcept { return destroyPair(from, to); });
 }
 
 } // namespace asset_subobject_edit_tests_file

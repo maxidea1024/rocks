@@ -26,8 +26,8 @@ void WarnUnpinnedImports(usize count, ObjectHandle root, ErrorCode error) noexce
 ImportPins::ImportPins(Allocator& allocator) noexcept : targets_(allocator), pins_(allocator) {
 }
 
-void ImportPins::Pin(ObjectRegistry& registry, const ObjectAccessContext& access,
-                     Span<const GraphExternal> externals, ObjectHandle root) noexcept {
+Result<void> ImportPins::Pin(ObjectRegistry& registry, const ObjectAccessContext& access,
+                             Span<const GraphExternal> externals, ObjectHandle root) noexcept {
     Clear();
     usize strong = 0;
     for (const GraphExternal& external : externals) {
@@ -35,8 +35,7 @@ void ImportPins::Pin(ObjectRegistry& registry, const ObjectAccessContext& access
     }
 
     if (auto reserved = targets_.TryReserve(strong); !reserved) {
-        WarnUnpinnedImports(strong, root, reserved.Error());
-        return;
+        return reserved;
     }
 
     for (const GraphExternal& external : externals) {
@@ -46,6 +45,7 @@ void ImportPins::Pin(ObjectRegistry& registry, const ObjectAccessContext& access
     }
 
     PinTargets(registry, access, nullptr, root);
+    return Result<void>::Success();
 }
 
 void ImportPins::ReleaseCovered(const StructuralStep& covering) noexcept {

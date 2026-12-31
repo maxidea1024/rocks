@@ -394,8 +394,8 @@ TEST(EditorPackageUnresolved_DroppedArrayItems) {
     CHECK(set.FirstUnresolved(test.Info()) != nullptr && !test.Save());
 }
 
-// 비울 수 없는 칸은 승인해도 저장할 수 없고, 그 사실이 목록에 보인다. 담은 객체를 버린 자리는
-// 이름 없이 남는다.
+// 비울 수 없는 칸은 승인해도 저장할 수 없고, 그 사실이 목록에 보인다. 담은 객체를
+// 지우면 저장을 막지 않고 기록만 남는다.
 TEST(EditorPackageUnresolved_RequiredAndLostObject) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -513,8 +513,9 @@ struct LostPartScene {
             return false;
         }
 
-        auto saved =
-            SaveObjectGraphSet(allocator, registry, access, nodes.View(), ObjectGraphSaveOptions{});
+        ObjectGraphSaveOptions options;
+        options.writeNodeTable = true;
+        auto saved = SaveObjectGraphSet(allocator, registry, access, nodes.View(), options);
         auto held = registry.HoldSlots(access, nodes.View());
         if (!saved || !held) {
             return false;

@@ -51,8 +51,8 @@ public:
     // 지금 있는 root를 항목으로 더한다. 오류: 할당 실패.
     Result<void> AddRoot(ObjectHandle root, const AssetSubobjectSlot& slot) noexcept;
 
-    // 있는 항목의 노드 목록과 owner를 지금 상태에서 구한다. 기록 밖에서 없어진 루트는 Warning을
-    // 남기고 뒤로 늘 건너뛴다. 오류: 조회 오류, 할당 실패.
+    // 있는 항목의 노드 목록과 owner를 지금 상태에서 구한다. 없어진 루트는 Warning을 남기고 이번
+    // 적용에서 건너뛴다. 오류: 조회 오류, 할당 실패.
     Result<void> DescribePresent() noexcept;
 
     // 있는 항목을 모두 찍고 슬롯을 붙잡는다(아직 없애지 않는다). 실패하면 찍은 것을 모두 버리고 그
@@ -121,7 +121,8 @@ private:
         ImportPins pins;
         ObjectSlotHold hold;
         bool present = true;
-        // 있음 쪽인데 기록 밖에서 없어졌다. 뒤의 모든 적용에서 건너뛴다.
+        // 있음 쪽인데 지금 루트가 없다. 적용할 때마다 다시 정한다: 다른 기록이 이번에 되살리지 못한
+        // 루트를 다음 적용에서 되살릴 수 있다.
         bool lost = false;
         // Capture로 찍어 두고 아직 없애지 않았다.
         bool captured = false;
@@ -142,7 +143,7 @@ private:
     Result<void> RestoreEntry(Entry& entry, Array<GraphDeferredEvent>& events) noexcept;
     // 되살린 root가 기록한 것과 같은 객체인지다(같은 handle, 같은 Outer).
     bool IsRestored(const Entry& entry, ObjectHandle root) const noexcept;
-    // 회수되지 않은 없음 쪽 노드가 있는지다.
+    // 없음 쪽 노드 가운데 아직 분류되지 않은 것이 있는지다(분류된 뒤는 HasRunningReclaim이 본다).
     bool HasUnreclaimed() const noexcept;
     // 모든 항목의 노드로 Objects() 목록을 다시 만든다. 할당에 실패하면 앞 목록을 둔다.
     Result<void> RebuildObjects() noexcept;

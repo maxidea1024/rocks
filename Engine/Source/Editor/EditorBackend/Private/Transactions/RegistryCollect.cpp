@@ -30,4 +30,8 @@ void CollectNow(ObjectRegistry& registry, const ObjectAccessContext& access,
     }
 }
 
+bool HasRunningReclaim(const ObjectRegistry& registry) noexcept {
+    return registry.CollectionPhase() != GcPhase::Idle || registry.HasPendingReclaim();
+}
+
 } // namespace rocks::editor::detail

@@ -105,6 +105,8 @@ commands.EndTransaction(inside);
   - 셸은 창을 닫은 뒤 몇 프레임에 걸쳐 회수한다. 그 사이의 undo도 되어야 하므로 진행 중인 회수를 먼저 닫는다. `SubtreeRecord.cpp`의 `CollectNow`를 Registry를 받는 공용 함수로 꺼내 함께 쓴다.
   - 누가 객체를 빌리고 있어 회수할 수 없는 때(`CheckCollectSafepoint`)는 `CheckApply`가 Busy를 준다. undo 전체가 아무것도 쓰기 전에 멈추고 위치도 그대로다.
   - 회수했는데도 남으면(`RootRef`가 쥐고 있다) 그 항목의 오류다.
+- **회수가 끝났는지**는 노드의 상태만으로 알 수 없다. `InspectLifecycle`은 회수를 기다리는 객체와 회수가 끝나 붙잡힌 슬롯을 모두 Retired로 준다. 증분 회수가 도는 중이거나 `HasPendingReclaim`이면 되살리기 전에 회수한다.
+- **잃은 항목은 적용할 때마다 다시 정한다.** 되살리기가 한 번 실패하면 그 적용에서는 뒤 기록의 루트가 없다. 잃은 것으로 굳히면, 나중에 되살아난 객체를 그 기록이 다시 없애지 못해 목록에 없는 객체가 파일에 남는다. 이 둘은 `SubtreeRecord`도 같이 고쳤다.
 - **"없음"은 쓰기 직전에 정한다.** 한 거래에서 만들고 지운 것을 undo하면 `Prepare` 때는 만든 객체가 아직 되살아나지 않았다. 그때 잃은 것으로 정하면 만들기 기록이 건너뛰어지고 객체가 파일에 남는다. 40.13절 5와 같다.
 - **스냅샷 한도와 바깥 참조.** 40.13절과 같은 설정이다(`MakeStructuralGraphLimits`, `ImportAllExternals`, `UnsaveablePolicy::Keep`). 바깥 대상은 살아 있는 객체라 같은 handle로 이어진다. "없음" 동안 강한 import를 고정하는 까닭도 같다: 지운 객체만 가리키던 다른 패키지의 객체가 그동안 사라지지 않게 한다.
 - **AS1-D6 import 고정은 한 곳에 둔다.** 고정을 쥐고, 덮인 것을 놓고, 다시 쥐는 코드를 `detail::ImportPins`로 새로 두고 이 기록이 쓴다. `SubtreeRecord`에도 같은 코드가 있지만 지금은 고치지 않는다(다른 세션의 변경이 있다 — `wip/assistant`). 병합한 뒤 `SubtreeRecord`도 `ImportPins`를 쓰게 바꾼다(63.6절 AS1b).
@@ -160,4 +162,4 @@ commands.EndTransaction(inside);
 |---|---|---|
 | 1 | 2026-12-31 | 첫 판(글꼴 편집기의 선행 작업) |
 | 2 | 2026-12-31 | 교차 검증과 Strata 검토 반영: 담는 자리, `CreatedObjects`·`Covers` 계약, 형제 사이 참조, 끊긴 참조, 진행 중인 회수, 레벨 거부, 다른 편집기 조사 |
-| 3 | 2026-12-31 | AS1a 구현하며 정한 것: 바깥 참조 조회는 한 번, 형제 참조는 스냅샷 import로 판정, Registry가 다르면 InvalidArgument |
+| 3 | 2026-12-31 | AS1a 구현하며 정한 것: 바깥 참조 조회는 한 번, 형제 참조는 스냅샷 import로 판정, Registry가 다르면 InvalidArgument. 리뷰 반영: 회수 대기 판정, 잃은 항목, 대상 목록 할당 실패(World 기록의 같은 결함 둘도) |
