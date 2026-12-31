@@ -1,6 +1,8 @@
 #include "FontImportRig.h"
 
+#include <AssetCooker/CookProcessor.h>
 #include <AssetDatabase/AssetReimportObserver.h>
+#include <AssetRuntime/PackageReader.h>
 #include <Base/InitializerList.h>
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Hash/ContentHash.h>
@@ -8,15 +10,17 @@
 #include <Font/Font.generated.h>
 #include <Font/FontModule.h>
 #include <Font/FontValidation.h>
+#include <FontTools/FontCook.h>
 #include <FontTools/PrebakedFontImporter.h>
 #include <Localization/Text.h>
 #include <Progress/ProgressBinding.h>
 #include <Progress/ProgressHub.h>
+#include <TargetProfiles/TargetProfile.h>
 #include <TextLayoutBackend/BakeFontGlyphs.h>
 #include <Texture/Texture.generated.h>
 
 // 미리 구운 글꼴 임포터의 시험이다(Docs/Design/Font 16.8·16.10절): 만드는 에셋, 그린 결과, 경고,
-// 거부, 재임포트, 취소, 할당 실패.
+// 거부, 재임포트, 취소, 할당 실패, 쿠킹.
 using namespace rocks;
 namespace prebaked_font_importer_tests_file {
 
@@ -156,6 +160,41 @@ struct PrebakedScene : FontImportRig {
         return packages.CloseOpened(before.View()) && clean;
     }
 
+    // path의 Font를 화면이 있는 Windows용으로 쿠킹한 패키지다. 쿠킹하지 못하면 비어 있다.
+    Array<uint8> Cook(StringView path) noexcept {
+        Array<uint8> none(env.allocator);
+        TargetProfile profile(env.allocator);
+        String backend(env.allocator);
+        auto parsed = scene.layout.ParsePath(path);
+        if (!parsed || !profile.id.TryAssign("Windows") || !backend.TryAssign("D3D12") ||
+            !profile.graphicsBackends.TryPushBack(Move(backend))) {
+            return none;
+        }
+
+        auto entry = service.Index().FindByPath(parsed.Value());
+        EditorPackageSet& packages = service.Packages();
+        Array<AssetId> before(env.allocator);
+        if (!entry || !packages.CollectOpen(before) || !packages.Open(entry.Value()->id)) {
+            return none;
+        }
+
+        const PackageWriteOptions expected = CookedOptions();
+        MemoryPackageSink sink(env.allocator);
+        CookContext context;
+        context.allocator = &env.allocator;
+        context.registry = &packages.Registry();
+        context.access = packages.Access();
+        context.package = packages.Find(entry.Value()->id)->package;
+        context.entry = entry.Value();
+        context.profile = &profile;
+        context.profileSettings = expected.profileSettings;
+        context.cookerVersion = expected.cookerVersion;
+        context.sink = &sink;
+        context.failure = &failure;
+        const bool cooked = FontCookProcessor().Cook(context).IsOk();
+        return packages.CloseOpened(before.View()) && cooked ? sink.Take() : Move(none);
+    }
+
     // path의 Font가 codePoint를 구웠는지다.
     bool Has(StringView path, uint32 codePoint) noexcept {
         return With<Font>(path, [codePoint](const Font& font, Package&) noexcept {
@@ -203,6 +242,8 @@ struct FakeBake {
     ProgressTaskId cancelTask{};
     usize cancelAt = 0;
     bool cancels = false;
+    // 받는 쪽이 글리프를 모두 받았다. 굽기 함수가 적는다.
+    bool deliveredAll = false;
 };
 
 FakeBake fakeBake;
@@ -250,6 +291,7 @@ Result<void> BakeSquares(Allocator& allocator, Span<const uint8>,
         }
     }
 
+    fakeBake.deliveredAll = true;
     if (fakeBake.cancels && fakeBake.cancelAt > count) {
         CHECK(ProgressHub::Get().RequestCancel(fakeBake.cancelTask));
     }
@@ -575,15 +617,16 @@ TEST(PrebakedFontImporter_Refusals) {
             at.PutBytes("Bad.otf"));
     CHECK(at.Refuses(ErrorCode::CorruptData, AssetDiagnosticCode::InvalidSource));
 
-    // Font의 경로는 되지만 페이지의 경로가 길이 상한을 넘는다.
+    // Font의 이름은 되지만 `_Page0`을 붙인 페이지의 이름이 길이 상한을 넘는다.
     REQUIRE(at.Put(RobotoPath, "Title.ttf"));
     const usize packages = PackageFiles(at.scene);
     String path(env.allocator);
     REQUIRE(path.TryAppend("/Game/"));
-    while (path.ByteCount() < MaxLogicalPathBytes - 5) {
+    for (usize count = 0; count < MaxNameComponentBytes; ++count) {
         REQUIRE(path.TryAppend("n"));
     }
 
+    REQUIRE(at.scene.layout.ParsePath(path.View()));
     CHECK(at.Import(path.View()) == ErrorCode::InvalidArgument &&
           at.failure.code == AssetDiagnosticCode::InvalidPath &&
           PackageFiles(at.scene) == packages);
@@ -810,14 +853,23 @@ TEST(PrebakedFontImporter_CancelChangesNothing) {
     const Array<uint8> font = at.File("Content/Title.rasset");
     const Array<uint8> page = at.File("Content/Title_Page0.rasset");
     for (const usize cancelAt : {usize{1}, usize{100000}}) {
-        BoundTask bound(env.allocator);
-        REQUIRE(bound.task.IsValid());
-        auto binding = ProgressBinding::Bind(bound.task.Id(), ProgressBindingRole::Primary);
-        REQUIRE(binding);
-        fakeBake = FakeBake{.cancelTask = bound.task.Id(), .cancelAt = cancelAt, .cancels = true};
-        CHECK(at.Refuses(ErrorCode::Cancelled, AssetDiagnosticCode::None));
-        CHECK(at.Reimport("/Game/Title", {"height=32", "characters=ABCDE"}) ==
-              ErrorCode::Cancelled);
+        // 취소한 작업은 되돌릴 수 없으므로 부를 때마다 새 작업을 만든다. 하나를 나눠 쓰면
+        // 둘째부터는 정한 자리에 이르기 전에 취소된다.
+        const auto cancelled = [&](auto&& run) noexcept {
+            BoundTask bound(env.allocator);
+            auto binding = ProgressBinding::Bind(bound.task.Id(), ProgressBindingRole::Primary);
+            fakeBake =
+                FakeBake{.cancelTask = bound.task.Id(), .cancelAt = cancelAt, .cancels = true};
+            const bool stopped = run();
+            return binding && stopped && fakeBake.deliveredAll == (cancelAt != 1);
+        };
+        CHECK(cancelled([&]() noexcept {
+            return at.Refuses(ErrorCode::Cancelled, AssetDiagnosticCode::None);
+        }));
+        CHECK(cancelled([&]() noexcept {
+            return at.Reimport("/Game/Title", {"height=32", "characters=ABCDE"}) ==
+                   ErrorCode::Cancelled;
+        }));
         CHECK(SameBytes(at.scene.files.Bytes("Content/Title.rasset"), font.View()) &&
               SameBytes(at.scene.files.Bytes("Content/Title_Page0.rasset"), page.View()));
 
@@ -830,10 +882,13 @@ TEST(PrebakedFontImporter_CancelChangesNothing) {
         options.Add("height=32").Add("characters=ABCDE");
         AcceptingObserver observer;
         AssetReimportOpenResult opened(env.allocator);
-        auto done =
-            at.service.ReimportOpen(at.scene.lock, "/Game/Title", {}, options.list.View(), observer,
-                                    at.diagnostics, opened, &at.warnings, &at.failure);
-        CHECK(!done && done.Error() == ErrorCode::Cancelled && !packages.Find(id)->dirty);
+        CHECK(cancelled([&]() noexcept {
+            auto done = at.service.ReimportOpen(at.scene.lock, "/Game/Title", {},
+                                                options.list.View(), observer, at.diagnostics,
+                                                opened, &at.warnings, &at.failure);
+            return !done && done.Error() == ErrorCode::Cancelled;
+        }));
+        CHECK(!packages.Find(id)->dirty);
         REQUIRE(packages.CloseTemporary(before.View()));
         CHECK(at.CharacterCount("/Game/Title") == 3);
         REQUIRE(packages.CloseOpened({}));
@@ -842,6 +897,30 @@ TEST(PrebakedFontImporter_CancelChangesNothing) {
     fakeBake = FakeBake{};
     REQUIRE(at.Reimport("/Game/Title", {"characters=ABCDE"}) == ErrorCode::None);
     CHECK(at.CharacterCount("/Game/Title") == 5);
+}
+
+// 임포트한 그대로 쿠킹 검사를 통과하고, 쿠킹한 글꼴은 페이지를 함께 로드할 의존으로 남긴다.
+TEST(PrebakedFontImporter_ImportedFontsCook) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    PrebakedScene at(env, sources, "prebaked-cook");
+    REQUIRE(at.ready && at.Put(RobotoPath, "Title.ttf"));
+    for (const bool distanceField : {false, true}) {
+        const StringView path = distanceField ? "/Game/Field" : "/Game/Mask";
+        REQUIRE((distanceField ? at.Import(path, {"characters=ABC", "distanceFieldAlpha=true"})
+                               : at.Import(path, {"characters=ABC"})) == ErrorCode::None);
+        REQUIRE(at.result.outputs.Size() == 1);
+        const AssetId page = at.result.outputs[0].id;
+        const Array<uint8> cooked = at.Cook(path);
+        PackageReadOptions options;
+        options.expectedKind = PackageKind::Cooked;
+        auto contents = ReadPackage(env.allocator, cooked.View(), options, nullptr);
+        REQUIRE(contents && contents.Value().dependencies.Size() == 1);
+        CHECK(contents.Value().dependencies[0].asset == page &&
+              contents.Value().dependencies[0].kind == PackageDependencyKind::Hard);
+    }
 }
 
 TEST(PrebakedFontImporter_AllocationFailures) {

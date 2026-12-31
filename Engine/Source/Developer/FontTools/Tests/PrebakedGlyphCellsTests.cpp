@@ -323,25 +323,33 @@ TEST(PrebakedGlyphCells_DistanceFieldBoxes) {
     CHECK(rig.At(*box, 2, -10) > 128 && rig.At(*box, 10, 0) < 128 && rig.At(*box, 1, 0) < 128);
 }
 
-// 밑줄의 값이 칸의 끝까지 같아 이웃과 이음매가 없다.
+// 밑줄의 값이 여백의 끝까지 같아 이웃과 이음매가 없다. 띠의 가운데가 칸의 끝보다 띠의 위아래에서
+// 더 먼 굵은 밑줄도 같다.
 TEST(PrebakedGlyphCells_DistanceFieldUnderlineHasNoSeam) {
-    CellRig rig;
-    UseDistanceField(rig.settings);
-    rig.settings.underline = true;
-    text::FontBakeMetrics metrics = LineOfEleven;
-    metrics.underlineCenter = 2.0f;
-    metrics.underlineThickness = 2.0f;
-    REQUIRE(rig.Begin(metrics) == ErrorCode::None);
-    REQUIRE(rig.Add(' ', {44.0f}) == ErrorCode::None);
-    const GlyphCell* cell = rig.Find(' ');
-    REQUIRE(cell != nullptr);
-    // 폭 5.5를 6으로 올리고 1씩 넓힌다. 띠는 기준선 아래 1–3화소다.
-    CHECK(IsBox(*cell, -1, 11, 8, 4) && !cell->hasInk && cell->advance == 5.5f);
-    for (int32 y = cell->verticalOffset; y < cell->verticalOffset + cell->height; ++y) {
-        const bool inside = y == 12 || y == 13;
-        for (int32 x = -1; x < 7; ++x) {
-            CHECK((rig.At(*cell, x, y) > 128) == inside);
-            CHECK(rig.At(*cell, x, y) == rig.At(*cell, 3, y));
+    for (const int32 thickness : {2, 6, 12}) {
+        CellRig rig;
+        UseDistanceField(rig.settings);
+        rig.settings.underline = true;
+        text::FontBakeMetrics metrics = LineOfEleven;
+        metrics.underlineThickness = static_cast<float>(thickness);
+        metrics.underlineCenter = 1.0f + metrics.underlineThickness * 0.5f;
+        REQUIRE(rig.Begin(metrics) == ErrorCode::None);
+        REQUIRE(rig.Add(' ', {44.0f}) == ErrorCode::None);
+        const GlyphCell* cell = rig.Find(' ');
+        REQUIRE(cell != nullptr);
+        // 폭 5.5를 6으로 올리고 1씩 넓힌다. 띠는 기준선의 1화소 아래에서 시작한다.
+        CHECK(IsBox(*cell, -1, 11, 8, thickness + 2) && !cell->hasInk && cell->advance == 5.5f);
+        for (int32 y = 9; y < 15 + thickness; ++y) {
+            // 화소 중심에서 띠의 가까운 변까지다. 안쪽이 음수다.
+            const float center = static_cast<float>(y) + 0.5f;
+            const float distance =
+                math::Max(12.0f - center, center - static_cast<float>(12 + thickness));
+            const float value = math::Clamp(0.5f - 0.5f * distance / 4.0f, 0.0f, 1.0f);
+            for (int32 x = -3; x < 9; ++x) {
+                CHECK(math::Abs(rig.At(*cell, x, y) - static_cast<int32>(value * 255.0f + 0.5f)) <=
+                      1);
+                CHECK(rig.At(*cell, x, y) == rig.At(*cell, 3, y));
+            }
         }
     }
 }

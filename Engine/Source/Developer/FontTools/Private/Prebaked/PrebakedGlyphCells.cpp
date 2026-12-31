@@ -257,7 +257,12 @@ Result<void> GlyphCellBuilder::BuildDistanceField(const text::GlyphBitmap& bitma
 
     const int64 columns = cell.width + 2 * int64{settings_.marginX};
     const int64 rows = cell.height + 2 * int64{settings_.marginY};
-    const int64 gridWidth = columns * scale;
+    // 격자 밖은 빈 곳으로 재므로 띠가 격자의 끝에서 끊긴다. 그 끝이 값에 닿지 않을 만큼 좌우로
+    // 더 잰다. 띠의 안쪽 깊이는 두께의 반까지이고 값은 반경에서 잘린다.
+    const float reach =
+        math::Min(static_cast<float>(underline_.thickness) * 0.5f, settings_.distanceFieldRadius);
+    const int64 side = hasBand ? static_cast<int64>(math::Ceil(reach)) + 1 : 0;
+    const int64 gridWidth = (columns + 2 * side) * scale;
     const int64 gridHeight = rows * scale;
     const int64 maximumSide = raster::MaxDistanceFieldDimension;
     if (gridWidth > maximumSide || gridHeight > maximumSide ||
@@ -279,7 +284,7 @@ Result<void> GlyphCellBuilder::BuildDistanceField(const text::GlyphBitmap& bitma
         return sized;
     }
 
-    const int64 originX = (int64{cell.horizontalOffset} - settings_.marginX) * scale;
+    const int64 originX = (int64{cell.horizontalOffset} - settings_.marginX - side) * scale;
     const int64 originY =
         (int64{cell.verticalOffset} - metrics_.ascent - settings_.marginY) * scale;
     if (cell.hasInk) {
@@ -293,7 +298,7 @@ Result<void> GlyphCellBuilder::BuildDistanceField(const text::GlyphBitmap& bitma
     }
 
     if (hasBand) {
-        // 여백 끝까지 잇는다. 글자마다 띠의 끝이 있으면 그 자리가 이음매로 보인다.
+        // 격자 끝까지 잇는다. 글자마다 띠의 끝이 있으면 그 자리가 이음매로 보인다.
         for (int64 y = bandTop; y < bandBottom; ++y) {
             float* row = coverage_.Data() + (y - originY) * gridWidth;
             for (int64 x = 0; x < gridWidth; ++x) {
@@ -317,7 +322,7 @@ Result<void> GlyphCellBuilder::BuildDistanceField(const text::GlyphBitmap& bitma
         const float* below = distances_.Data() + (row * scale + half) * gridWidth + half;
         const float* above = below - gridWidth;
         for (int64 column = 0; column < columns; ++column) {
-            const int64 x = column * scale;
+            const int64 x = (side + column) * scale;
             const float distance = (above[x - 1] + above[x] + below[x - 1] + below[x]) * 0.25f;
             const float value = math::Clamp(0.5f - distance * perPixel, 0.0f, 1.0f);
             *output++ = static_cast<uint8>(value * 255.0f + 0.5f);

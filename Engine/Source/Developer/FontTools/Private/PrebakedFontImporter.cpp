@@ -130,7 +130,8 @@ Result<void> CheckPrebakedSource(AssetImportContext& context, const AssetImportS
 
 // 굽기 함수의 실패를 알린다.
 Result<void> FailBake(AssetImportContext& context, const AssetImportSource& source,
-                      const text::FontBakeFailure& failure, Result<void> failed) noexcept {
+                      const BakeSettings& settings, const text::FontBakeFailure& failure,
+                      Result<void> failed) noexcept {
     using text::FontBakeProblem;
     StringView reason;
     AssetDiagnosticCode code = AssetDiagnosticCode::InvalidImportOption;
@@ -166,6 +167,16 @@ Result<void> FailBake(AssetImportContext& context, const AssetImportSource& sour
         reason = "the font has only bitmaps, which cannot be made italic";
         break;
     case FontBakeProblem::StrikesTooSmall:
+        if (settings.distanceField) {
+            Log::Error(LogFontTools,
+                       "'{Path}' cannot be baked: the font has only bitmaps and all of them are "
+                       "smaller than {Pixels} pixels, which is height ({Height}) times "
+                       "distanceFieldScale ({Scale}); use a smaller distanceFieldScale or height",
+                       source.path, int64{settings.height} * settings.scale, settings.height,
+                       settings.scale);
+            return context.Fail(code, failed.Error());
+        }
+
         reason = "the font has only bitmaps and all of them are smaller than height";
         break;
     }
@@ -284,7 +295,7 @@ Result<void> BakeSource(AssetImportContext& context, text::FontGlyphBaker baker,
     if (auto baked =
             baker(context.Registry().ObjectAllocator(), source.bytes, request, sink, failure);
         !baked) {
-        return FailBake(context, source, failure, Move(baked));
+        return FailBake(context, source, settings, failure, Move(baked));
     }
 
     if (result.builder.BakedCount() == 0) {
