@@ -2,6 +2,7 @@
 #include "ImportStateStep.h"
 
 #include <AssetDatabase/AssetReimportObserver.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/AssetEditing.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
