@@ -97,7 +97,119 @@ World Subsystem은 맵을 읽기 전에 초기화되므로 `Initialize`는 맵 �
 
 ## 12.7 플레이 중 덮어쓰기(NV12b)
 
-UE `ANavSystemConfigOverride`에 대응하는 Actor다. 스트리밍된 레벨이 BeginPlay에서 설정을 덮거나(Override) agent를 더한다(Append). 이미 플레이 중이므로 건너뛴 레벨 데이터를 다시 붙이는 길이 필요하다. 같은 World에서 주 맵을 바꿀 때 새 맵의 설정을 받는 일도 여기서 한다. NV12a 뒤에 이 절을 채우고 교차 검증한 다음 구현한다. 덮은 값은 저장하지 않으므로 `NavigationWorldSubsystem`이 갖는다(WTD6).
+스트리밍된 레벨이 맵의 내비게이션 설정을 덮거나 agent를 더하는 Actor다. 같은 World에서 주 맵을 바꿀 때 새 맵의 설정을 받는 일도 같은 길을 쓴다. 상태: 설계(교차 검증 반영), 미구현.
+
+### 12.7.1 UE 기준(5.8)
+
+- `ANavSystemConfigOverride`(`NS/Private/NavSystemConfigOverride.cpp`): 게임은 `BeginPlay`(67), 편집 World는 컴포넌트 등록(151)에서 적용한다. 편집 쪽은 쿠킹 중과 스트리밍 레벨을 새로 고치는 중에는 적용하지 않는다.
+- 정책(73–92, 기본 `Override`): `Override`는 navigation system을 자기 설정으로 새로 만든다. `Append`는 꺼진 agent를 켠다(`NavigationSystem.cpp:6485`). `Skip`은 이미 있으면 아무것도 하지 않는다. navigation system이 없으면 정책과 상관없이 새로 만든다. 설정이 null이면 만들지 않는다(121).
+- `Override`를 플레이 중에 하면 옛 navmesh의 tile을 지운다. `Dynamic`은 처음부터 다시 짓고, `Static`은 짓지 않아 비어 있게 된다. crowd에 등록한 agent와 비동기 질의도 새 system으로 옮겨지지 않는다.
+- `Append`는 더한 agent의 navmesh를 만들지 않는다(6503의 todo). 그 agent의 질의는 보통 다른 agent의 navmesh로 간다.
+- 게임에서는 Actor가 내려가도 되돌리지 않는다. 편집 World는 `Override`만 되돌린다(210).
+- `bLoadOnClient`(기본 거짓)가 거짓이면 네트워크 클라이언트에서 이 Actor를 없앤다.
+
+따르지 않는 것: UE의 `Static` `Override`와 `Append`는 켠 agent의 navmesh가 비는 결함이 있다. Rocks는 저장한 데이터나 형상으로 채운다. 바뀌지 않은 agent의 navmesh, crowd, 비동기 질의는 그대로 둔다.
+
+### 12.7.2 Actor
+
+`NavigationSettingsOverride`(Navigation 모듈, `Actor` 파생)의 필드:
+
+| 필드 | 기본 | 뜻 |
+| --- | --- | --- |
+| `settings` | `WorldNavigationSettings` 기본값 | 덮을 값이다. navigation을 없애려면 `enabled`를 끈다 |
+| `policy` | `Override` | `Override`·`Append`·`Skip` |
+| `loadOnClient` | 거짓 | 거짓이면 권한 없는 World는 이 Actor를 무시한다 |
+
+공간으로 스트리밍하지 않는 것이 기본이다. `OnFrameworkComponentsRegistered`에서 subsystem에 등록하고 `OnFrameworkComponentsUnregistering`에서 뺀다(편집 World에서도 불리는 짝이다). 편집으로 값이 바뀌면 `OnNavigationValueAssigned` 길로 다시 읽게 한다. 모르는 agent 이름의 Warning은 등록할 때와 값이 바뀔 때 한 번이다.
+
+### 12.7.3 유효 설정
+
+이름은 읽을 때 agent 번호로 푼다. subsystem은 푼 값(`agent bit 집합`, `기본 agent`, `갱신 방식`)만 다룬다. bit 집합이 비면 navigation이 없는 것이다. 빈 이름만 있는 목록은 모든 agent다.
+
+| 지금 값 | `Override` | `Append` | `Skip` |
+| --- | --- | --- | --- |
+| navigation 있음 | 덮는 값으로 바꾼다 | bit를 합친다. 기본 agent는 없을 때만 채운다. 갱신 방식은 그대로 | 그대로 |
+| navigation 없음 | 덮는 값으로 바꾼다 | 덮는 값으로 바꾼다 | 덮는 값으로 바꾼다 |
+
+클라이언트 허락(`allowClientSideNavigation`)은 맨 끝에 본다. 어떤 덮어쓰기도 프로젝트가 막은 것을 켜지 못한다(ND97).
+
+- **게임·Tryout World**는 결과 값 하나를 쌓아 간다. 새 덮어쓰기는 지금 값에 적용하고, Actor가 내려가도 되돌리지 않는다(UE와 같다). 레벨이 다시 올라오면 다시 적용한다. 맵의 값은 플레이 전과 주 Level 편입 때만 읽는다. 앞 주 Level이 내려가 유효 WorldSettings가 persistent Level의 것으로 돌아간 사이와, 플레이 중 필드를 직접 쓴 것은 보지 않는다(ND99).
+- **편집 World**는 12.7.8절을 따른다.
+
+### 12.7.4 적용하는 때
+
+- **플레이 전**: 12.5절의 때에는 맵의 값만 적용한다. `OnWorldBeginPlay`가 그때 등록된 덮어쓰기를 등록 차례로 모두 적용한 뒤 짓는다. UE와 달리 두 번 짓지 않는다.
+- **플레이 중**: 등록은 줄에 넣기만 한다. 다음 `OnTick`에서 비동기 결과를 전달한 뒤, 셀 줄을 처리하기 전에 한 번 적용한다(지금 `PollMapSettings`의 자리). 그 사이 내려간 Actor의 것도 적용한다.
+- **주 Level 편입**: `OnLevelAdopting`의 맨 앞에서 적용한다(12.7.7절). 예약만 한 주 Level은 플레이 중에는 보지 않는다. 편입이 실패할 수 있기 때문이다.
+
+### 12.7.5 레벨 데이터 장부
+
+agent를 나중에 켜려면 레벨마다 무엇을 가졌는지 알아야 한다. 지금은 꺼진 agent의 몫을 버리고, navigation이 없으면 레벨을 적지도 않는다. subsystem에 장부를 둔다. `levelData_` 밖에 두어 `ConfigureGeneration`이 지우지 않게 한다.
+
+게임·Tryout World는 편입하는 레벨마다 한 항목을 적는다. `OnLevelAdopting`에서 일찍 돌아가는 모든 길보다 먼저 적고, `OnLevelRemoving`에서 늘 지운다.
+
+| 항목 | 쓰임 |
+| --- | --- |
+| 편입 차례 | tile 쌓기의 `order`다. 나중에 붙여도 원래 차례를 쓴다 |
+| 종류 | 데이터 없음, 걷는 영역 없음, 한 덩어리, 셀로 나눈 맵의 주 데이터, 셀. 옮긴 레벨(5.4절)은 데이터 없음이다 |
+| 데이터에 있는 agent의 bit | 켠 agent가 이 레벨에 없으면 알린다 |
+| byte | 아직 붙이지 않은 몫을 붙일 때 쓴다 |
+
+byte를 쥐는 규칙:
+- 빌린 byte(패키지에서 바로 읽은 것)는 늘 쥔다. 레벨이 내려갈 때까지 유효하고 메모리가 더 들지 않는다.
+- 가져온 byte는 프로젝트에 있는 agent 가운데 붙이지 않은 몫이 있을 때만 쥔다. 모두 붙이면 놓는다. 한 번 붙였다가 끈 agent도 붙이지 않은 몫으로 센다.
+- 갱신 방식이 `Dynamic`인 World와, 프로젝트가 막아 navigation이 없는 클라이언트는 가져온 byte를 쥐지 않는다.
+
+저장은 켜진 agent만 쓰므로 보통 맵에는 붙이지 않은 몫이 없다.
+
+레벨 데이터가 꺼진 agent의 것뿐이면 붙이기 결과를 새 값 `Kept`로 한다. "쓸 데이터가 없음" Warning을 내지 않고 `levelsWithoutData`에도 넣지 않는다. 다음 Tick에 자기 Actor가 그 agent를 켤 레벨이 다시 저장하라는 말을 듣지 않게 한다.
+
+**데이터 World**는 데이터를 붙이는 갱신 방식이면서 장부에 한 덩어리나 주 데이터가 하나라도 있는 World다. byte를 놓았어도 같다. 형상으로 지을지는 붙은 레벨 수가 아니라 이것으로 정한다. 모든 agent를 껐다 켜도 데이터 World가 형상 World로 바뀌지 않는다.
+
+### 12.7.6 agent를 끄고 켜기
+
+`SwitchAgents`를 agent 하나씩 끄고 켜는 두 함수로 바꾼다. 바뀌지 않은 agent의 navmesh, 대기 tile, 도는 job은 건드리지 않는다. 플레이 전에도 같은 길을 쓴다. 따라서 12.5절 2의 "먼저 붙인 데이터는 떼고 데이터 없는 레벨로 센다"는 없어진다.
+
+**끄기**
+- 비우는 것: navmesh, 대기 tile과 job, `NavAgentLevelState` 전체, 레벨 기록에서 그 agent의 몫, 셀 줄에서 그 agent의 일.
+- 몫이 하나도 남지 않은 레벨도 기록에 둔다. 붙은 레벨 수로 판단하는 자리가 흔들리지 않는다.
+- 관찰하던 경로는 `CheckWatchedPaths`가 무효로 알린다. 대기 중이거나 끝났지만 아직 전달하지 않은 비동기 질의는 대기로 돌리고 agent를 다시 고른다.
+
+**켜기**: 아래 두 일을 차례로 한다. 해당하지 않으면 건너뛴다.
+1. 형상으로 지은 World(`geometryBuilt_`)와 `Dynamic` World: 그 agent만 형상으로 짓는다. 활성 tile 모드는 빈 navmesh를 만들고 다음 invoker 갱신이 채운다. 전체 `Rebuild`는 부르지 않는다. 데이터가 붙은 World에서는 거부되어 매 Tick 되풀이되고, 다른 agent의 경로도 모두 무효가 된다.
+2. 데이터를 붙이는 World: 장부에서 그 agent의 몫을 편입 차례로 붙인다. 셀로 나눈 맵은 주 데이터가 먼저고, 올라온 셀은 셀 줄에 넣는다.
+
+켠 뒤:
+- `DynamicModifiersOnly`: 붙인 좌표를 모두 다시 짓게 한다. 저장한 tile은 플레이 중에 바뀐 modifier를 모른다. 셀로 나눈 agent는 `streamed.allChanged`를 세워 나중에 오는 셀도 다시 짓는다. 바뀐 좌표 목록은 agent가 켜져 있던 동안만 쌓이기 때문이다.
+- 장부의 레벨 가운데 데이터에 그 agent가 없거나, 있었지만 byte를 놓은 레벨을 하나씩 Warning으로 알린다. 걷는 영역이 없는 레벨, 셀, 패키지에서 오지 않은 데이터 없는 레벨은 뺀다.
+
+**나중에 붙이는 함수**는 `AttachLevel`을 다시 부르지 않는다. 그 함수는 이미 적힌 레벨을 거부하고, 주 데이터면 모든 셀을 떼고 앞 맵을 잊는다. 새 함수 `AttachLevelAgentLater(level, agent)`는 있는 기록에 몫을 더하고, 장부의 차례를 쓰고, 맵 교체 단계를 하지 않는다. 쌓기는 `order`를 보고 제자리에 넣는다. `NavCellWork`는 기록의 몫을 번호 짝이 아니라 agent로 찾는다. 지금 짝(`parts[i]`와 `sources[i]`)은 몫을 더하거나 빼면 다른 agent의 tile을 붙인다.
+
+**navigation이 없던 World가 켜짐**: BeginPlay의 뒷부분을 `StartNavigation`으로 떼어 함께 쓴다. 데이터 World면 장부에서 붙이고, 아니면 형상으로 짓는다. 지금 `TickNavMeshes`는 `built_`가 거짓이면 바로 돌아가므로, 이 일은 설정을 적용하는 자리에서 한다. `DynamicModifiersOnly`의 색인도 그때 채운다.
+
+**갱신 방식**: 플레이 중 덮어쓰기는 `Static`으로만 바꿀 수 있다. 실행 중 갱신을 멈추고 지금 tile을 둔다. 활성 tile 모드였으면 켜진 agent를 형상으로 한 번 짓는다. `Dynamic`에서 바뀐 World가 셀을 스트리밍하면 그 뒤에 오는 셀에 navmesh가 없으므로 Warning을 한 번 낸다. `Static`에서 다른 방식으로 바꾸는 덮어쓰기는 agent만 받고 방식은 Warning 뒤 그대로 둔다. 플레이 전과 주 Level을 바꿀 때는 어느 쪽으로든 바뀐다.
+
+### 12.7.7 같은 World에서 주 맵 바꾸기
+
+새 주 Level을 편입할 때:
+1. 새 맵의 값에서 시작해, 남는 레벨에 살아 있는 덮어쓰기를 등록 차례로 다시 적용한다. 파괴를 기다리는 레벨과 앞 맵의 셀은 남는 레벨이 아니다. 내려간 레벨이 남긴 덮어쓰기는 여기서 사라진다.
+2. 앞 맵 셀의 장부 항목은 byte를 놓고 데이터 없음으로 바꾼다. 원점과 지문이 같으면 새 맵에 붙을 수 있기 때문이다.
+3. 갱신 방식이 그대로면 agent를 하나씩 끄고 켠다. 바뀌면 모든 navmesh를 비우고 `ConfigureGeneration` 뒤 장부에 남은 레벨을 다시 붙인다. 비우지 않으면 앞 맵의 tile 위에 새 맵의 데이터가 쌓인다.
+4. 새 주 Level의 데이터를 지금 길로 붙인다.
+5. 다음 Tick에 데이터 World가 아니면 형상으로 짓는다. 편입 중에는 Actor가 아직 등록되지 않았다.
+
+NV12a의 "다른 설정" Warning은 없앤다. 새 주 Level 없이 앞 주 Level만 내려가면 설정을 바꾸지 않는다.
+
+### 12.7.8 편집 World와 저장
+
+덮는 레벨이 게임에서 늘 올라와 있지는 않다. 덮은 결과대로 저장하면 주 맵의 데이터가 줄거나 지워진다. 그래서 편집 World의 agent 집합은 **WorldSettings가 켠 것과 등록된 덮어쓰기가 켜는 것의 합집합**이다.
+
+- 덮어쓰기는 agent를 빼거나 navigation을 끄지 못한다. 저장한 데이터를 지우는 것은 합집합이 빌 때뿐이다.
+- 기본 agent는 12.7.3절의 표를 등록 차례로 적용한 결과다. 갱신 방식은 늘 `Dynamic`이다. 권한과 `loadOnClient`는 보지 않는다.
+- 값은 Tick마다 처음부터 다시 구한다. 덮어쓰기를 놓거나 지우거나 고치면 12.5절의 기다림 뒤에 적용한다. UE의 `ApplyChanges` 버튼은 두지 않는다.
+- 게임과 다르게 보이는 점: 덮어쓰기가 끄는 agent도 편집 화면에는 보인다.
+
+쿠킹 검사(12.8절)는 WorldSettings만 본다. 덮어쓰기가 켜는 agent가 데이터에 없으면 실행 중 Warning이 알린다.
 
 ## 12.8 쿠킹 검사
 
@@ -110,7 +222,9 @@ UE `ANavSystemConfigOverride`에 대응하는 Actor다. 스트리밍된 레벨�
 | 단계 | 내용 |
 | --- | --- |
 | NV12a(WT7) | `WorldNavigationSettings`, agent 고르기, 갱신 방식, 클라이언트 기본값. 구현, 미빌드 |
-| NV12b | 플레이 중 덮어쓰기 Actor |
+| NV12b1 | 레벨 데이터 장부, agent 하나씩 끄고 켜기(플레이 전 포함), `Kept` |
+| NV12b2 | 덮어쓰기 Actor, 플레이 중 적용, 갱신 방식, 편집 World의 합집합 |
+| NV12b3 | 같은 World의 주 맵 바꾸기 |
 
 NV12a 시험(`NavMapConfig_`, 고르기 표와 이름 pool은 `NavSubsystem_`, 쿠킹은 `NavLevelAttach_`·`LevelNavigationCook_`, 이동 요청은 `AiMove_`):
 - agent 둘 가운데 하나만 고름: 그 agent만 navmesh가 있고, 꺼진 이름·작은 크기의 질의도 켜진 agent로 간다. 레벨 저장에 켜진 agent만 들어간다.
@@ -133,6 +247,19 @@ NV12a 시험(`NavMapConfig_`, 고르기 표와 이름 pool은 `NavSubsystem_`, �
 - 설정과 World의 이름 pool이 다를 때 `preferredAgent`가 맞는다.
 - `SelectNavAgent` 표: 규칙 1–5마다 하나씩, 마스크 전부면 지금 결과와 같음.
 
+NV12b 시험(`NavOverride_`):
+- 정책 셋과 "navigation 있음·없음"의 표 여섯 칸. 모르는 이름, 빈 이름만 있는 목록.
+- 데이터 World에서 agent를 켬: 저장한 tile이 붙고, 이미 있던 agent의 navmesh와 관찰하던 경로는 그대로다. 겹치는 레벨 둘의 쌓기 차례가 편입 차례와 같다.
+- 형상으로 지은 뒤 데이터 레벨이 얹힌 World에서 agent를 켬: 두 영역이 모두 있고, 다음 Tick들에 다시 짓기가 되풀이되지 않는다.
+- 처음부터 올라온 레벨의 덮어쓰기: 붙은 데이터를 쓰고 형상으로 짓지 않는다(짓기 수 0).
+- navigation을 끈 채 시작한 World를 켬. 껐다 켬: byte를 놓은 레벨마다 Warning, 형상으로 짓지 않음.
+- 셀로 나눈 맵: 셀이 줄에서 붙는 중에 agent를 켜고 끔. 다른 agent의 tile이 섞이지 않는다.
+- `DynamicModifiersOnly`: 문을 치운 뒤 켠 agent도 문이 없는 길을 찾는다. 나중에 온 셀도 같다.
+- 끈 agent로 끝난 비동기 질의가 전달 전이면 켜진 agent가 답한다.
+- 주 맵 바꾸기: 설정이 다른 두 맵, 갱신 방식이 다른 두 맵(앞 맵의 tile이 남지 않음), 내려간 레벨의 덮어쓰기가 새 맵에 남지 않음, 두 맵 사이에 온 덮어쓰기.
+- 편집 World: `enabled`를 끈 덮어쓰기가 올라와 있어도 저장한 데이터가 줄지 않는다. 켜는 agent는 더해진다.
+- 클라이언트: `loadOnClient`와 프로젝트 허락의 네 조합.
+
 ## 12.10 결정
 
 | ID | 결정 | 버린 안 |
@@ -143,3 +270,8 @@ NV12a 시험(`NavMapConfig_`, 고르기 표와 이름 pool은 `NavSubsystem_`, �
 | ND97 | 클라이언트 기본은 UE와 같이 꺼짐이고, 맵은 끌 수만 있다 | 맵이 프로젝트의 끔을 이기는 세 갈래 값: UE에 없는 규칙이고, 프로젝트 설정만 보고 클라이언트 비용을 알 수 없게 된다 |
 | ND98 | 맞는 agent가 없으면 모두로 넓히지 않고 끈다 | 넓히기: 이름 오타가 의도와 다른 navmesh를 만든다 |
 | ND99 | 플레이 중에는 맵 설정을 바꾸지 않는다 | 바로 적용: 건너뛴 레벨 데이터를 다시 붙일 길이 없어 켠 agent의 navmesh가 빈 채로 남는다(NV12b가 만든다) |
+| ND100 | 게임에서 덮어쓰기는 레벨이 내려가도 남는다(UE와 같다). 주 맵을 바꾸면 사라진다 | 내려가면 되돌림: UE와 다르고, 스트리밍 경계를 넘나들 때마다 navmesh를 비우고 다시 붙인다 |
+| ND101 | 편집 World는 덮어쓰기를 합집합으로만 본다 | 게임과 똑같이 보임: 덮는 레벨을 연 채 저장하면 주 맵의 데이터가 줄거나 지워진다 |
+| ND102 | 레벨 데이터 장부를 갱신 상태 밖에 둔다 | 붙은 레벨 기록만 봄: 꺼진 agent와 navigation이 없던 동안의 레벨을 알 수 없어 조용한 구멍이 생긴다 |
+| ND103 | 가져온 byte는 붙이지 않은 몫이 있을 때만 쥔다 | 늘 쥠: 덮어쓰기를 쓰지 않는 게임도 tile 메모리가 두 배다. 끈 agent를 숨겨 둔 채 붙임: 끈 agent의 메모리를 그대로 쓴다 |
+| ND104 | 플레이 중 덮어쓰기는 갱신 방식을 `Static`으로만 바꾼다 | 어느 쪽으로든: 형상을 모으고 색인을 새로 채우는 일이 플레이 도중에 생기고, 붙은 데이터를 버려야 한다. 쓰는 곳이 없다 |
