@@ -75,7 +75,8 @@ TEST(MeshLodCommand_AddsALod) {
     CHECK((saved.importedWithBase && saved.file.IsEmpty()));
 }
 
-// 파일에 법선이 없으면 새 LOD가 계산한다.
+// 파일에 접선이 없으면 새 LOD가 계산한다. 법선이 없는 glTF는 읽기가 면의 법선을 채우므로(glTF
+// 규칙), 법선은 다시 계산하지 않는다.
 TEST(MeshLodCommand_FileWithoutNormals) {
     MeshLodCommandScene scene("lod-command-normals");
     REQUIRE(MakeRock(scene));
@@ -83,7 +84,7 @@ TEST(MeshLodCommand_FileWithoutNormals) {
     CHECK(scene.ImportLod(Rock, "1", "Flat.gltf") == 0);
     SavedMesh saved(scene.allocator);
     REQUIRE(scene.Read(Rock, 1, saved));
-    CHECK(saved.triangles == 1);
+    CHECK((saved.triangles == 1 && !saved.recomputesNormals && saved.recomputesTangents));
 }
 
 // 다시 부르면 그 LOD만 바꾸고, 화면 크기와 이름이 같은 섹션의 값을 지킨다. 기본 메시를 다시
@@ -143,7 +144,10 @@ TEST(MeshLodCommand_FailuresLeaveTheMesh) {
              scene.project.WriteFile("Notes.txt", "notes")));
     String before(scene.allocator);
     REQUIRE(scene.ReadBytes(RockFile, before));
+    REQUIRE(scene.MakeAsset("SkeletalMesh", "/Game/Hero"));
 
+    CHECK(scene.ImportLod("/Game/Hero", "1", "Good.gltf") == 1);
+    CHECK(scene.HasError("Unsupported: /Game/Hero: the asset is not a static mesh"));
     CHECK(scene.ImportLod("/Game/Missing", "1", "Good.gltf") == 1);
     CHECK(scene.HasError("/Game/Missing"));
     CHECK(scene.ImportLod(Rock, "2", "Good.gltf") == 1);

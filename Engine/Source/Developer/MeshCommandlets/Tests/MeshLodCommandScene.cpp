@@ -98,6 +98,11 @@ bool MeshLodCommandScene::ImportMesh(StringView path, StringView file) noexcept 
     return Call(&RunAssetImportCommand, &assets, args) == 0;
 }
 
+bool MeshLodCommandScene::MakeAsset(StringView type, StringView path) noexcept {
+    const StringView args[] = {type, path};
+    return Call(&RunAssetNewCommand, &assets, args) == 0;
+}
+
 bool MeshLodCommandScene::Reimport(StringView path) noexcept {
     const StringView args[] = {path};
     return Call(&RunAssetReimportCommand, &assets, args) == 0;
@@ -171,6 +176,7 @@ bool MeshLodCommandScene::Read(StringView path, uint32 lod, SavedMesh& out) noex
     out.triangles = data.Count(MeshElement::Triangle);
     out.screenSize = source.screenSize.defaultValue;
     out.recomputesNormals = source.build.recomputeNormals;
+    out.recomputesTangents = source.build.recomputeTangents;
     out.importedWithBase = source.importedWithBase;
     bool done = static_cast<bool>(out.file.TryAssign(source.importFile.path.View()));
     out.slots.Clear();
