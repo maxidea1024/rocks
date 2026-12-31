@@ -99,7 +99,11 @@ bool AgentValueWriter::WriteAt(const Target& target, JsonValue value,
         return false;
     }
 
-    const ValueKind kind = reflection_text::SlotValueType(path.slot).type.kind;
+    // 필드 전체면 필드의 종류를 본다. SlotValueType은 목록 필드에서도 원소의 형식을 준다.
+    const reflection_text::TextSlot& slot = path.slot;
+    const ValueKind kind = slot.field && slot.part == reflection_text::TextSlotPart::Field
+                               ? slot.field->value.kind
+                               : reflection_text::SlotValueType(slot).type.kind;
     if (kind == ValueKind::Struct) {
         if (value.IsObject()) {
             StringBuilder<256> member(allocator_);
