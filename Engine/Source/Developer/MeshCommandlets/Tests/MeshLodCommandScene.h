@@ -24,6 +24,7 @@ struct SavedMesh {
     usize triangles = 0;
     float screenSize = 0;
     bool recomputesNormals = false;
+    bool recomputesTangents = false;
     bool importedWithBase = false;
     // 슬롯 이름을 쉼표로 이은 글이다.
     String slots;
@@ -45,11 +46,13 @@ class MeshLodCommandScene {
 public:
     explicit MeshLodCommandScene(const char* tag) noexcept;
 
-    // 섹션마다 삼각형 하나인 파일이다. hasNormals가 거짓이면 법선이 없다.
+    // 섹션마다 삼각형 하나인 파일이다. 접선은 늘 없고, hasNormals가 거짓이면 법선도 없다.
     bool WriteGltf(StringView file, std::initializer_list<StringView> sections,
                    bool hasNormals = true) noexcept;
 
     bool ImportMesh(StringView path, StringView file) noexcept;
+    // 값이 기본인 에셋을 만든다(asset-new).
+    bool MakeAsset(StringView type, StringView path) noexcept;
     bool Reimport(StringView path) noexcept;
     bool Set(StringView path, std::initializer_list<StringView> assignments) noexcept;
 
