@@ -18,8 +18,6 @@ using namespace render::virtual_shadow_layout;
 constexpr double PlaceError = 0.02;
 // 래스터가 정점을 texel의 1/256에 맞추므로, 표면을 따라 그만큼 밀린다. 여유를 둔다.
 constexpr double SnapTexels = 0.02;
-// 직교 깊이를 float로 담아 잃는 정밀도다. 담는 깊이의 비율이다.
-constexpr double OrthographicShare = 2.5e-7;
 // 광선과 평면의 각도의 sine이 이보다 작으면 견주지 않는다.
 constexpr double MinIncidence = 0.05;
 // 페이지의 둘레는 모두 보고 안쪽은 이만큼씩 건너뛴다.
@@ -56,8 +54,9 @@ VirtualShadowPlaneCheck::Hit VirtualShadowPlaneCheck::Trace(const VirtualShadowT
         render::VirtualShadowTexelSize(projection, hit.depth) * static_cast<double>(1u << page.mip);
     // 래스터의 밀림이 표면에서 갖는 길이다.
     const double shift = texel * SnapTexels * ray.Length() / incidence + PlaceError;
-    hit.error = shift + PlaceError +
-                (projection.orthographic ? projection.depthRange * OrthographicShare : 0.0);
+    hit.error =
+        shift + PlaceError +
+        (projection.orthographic ? projection.depthRange * VirtualShadowTestDepthShare : 0.0);
     const Vec3d place = start + ray * hit.depth - plane_.corner;
     const bool stillOnly = page.layer == VirtualShadowPoolStaticLayer;
     for (uint32 tile = 0;

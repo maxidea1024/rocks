@@ -4,6 +4,7 @@
 #include "NavInstancedMeshTestSupport.h"
 #include "NavStreamedLevelFixture.h"
 
+#include <Config/CVarAccess.h>
 #include <Navigation/NavGeometryExport.h>
 #include <Physics/PhysicsSettings.h>
 
@@ -115,7 +116,9 @@ TEST(NavInstancedMesh_FollowsComponentTransform) {
 
         CHECK(HasNav(fixture, at.translation));
 
-        // 바뀐 tile만 지은 것이 새로 지은 World와 같다.
+        // 바뀐 tile만 지은 것이 새로 지은 World와 같다. full의 설정 문맥이 이 스레드의 CVar 묶음을
+        // 가져가면 다음 차례에 fixture를 Tick할 수 없다.
+        const cvar::ContextLaneBinding lane{fixture.settings.Context()};
         AttachFixture full;
         REQUIRE(full.ready);
         const CubeMesh fullMesh(full);

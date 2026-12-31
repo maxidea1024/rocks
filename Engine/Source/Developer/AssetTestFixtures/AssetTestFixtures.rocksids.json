@@ -2670,13 +2670,6 @@
     },
     {
       "kind": "field",
-      "name": "rocks::asset_fixture::EditableSubobject::declared",
-      "id": "f4758ba3168442f4a190c3d03cc84bcb",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "field",
       "name": "rocks::asset_fixture::EditableSubobject::level",
       "id": "9ed16ccc37a44fb9898d139b718be284",
       "aliases": [],
@@ -2707,6 +2700,13 @@
       "kind": "field",
       "name": "rocks::asset_fixture::EditableSubobjectPart::level",
       "id": "f532eeb275534fa593b9657d474fab08",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::EditableSubobjectWithPart::declared",
+      "id": "f4758ba3168442f4a190c3d03cc84bcb",
       "aliases": [],
       "retired": false
     },
@@ -3629,7 +3629,7 @@
     },
     {
       "kind": "subobject",
-      "name": "rocks::asset_fixture::EditableSubobject::part",
+      "name": "rocks::asset_fixture::EditableSubobjectWithPart::part",
       "id": "12017bcf1f974fea85056290aa7f6898",
       "aliases": [],
       "retired": false
@@ -4072,6 +4072,13 @@
       "kind": "type",
       "name": "rocks::asset_fixture::EditableSubobjectPart",
       "id": "6f38a34ac28c45038665853ffaab3ad5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::asset_fixture::EditableSubobjectWithPart",
+      "id": "d4f79d20d49745b081c443ae4373ad55",
       "aliases": [],
       "retired": false
     },

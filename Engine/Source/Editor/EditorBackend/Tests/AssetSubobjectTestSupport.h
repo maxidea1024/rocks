@@ -34,6 +34,7 @@ using namespace rocks::editor_set_test;
 using asset_fixture::EditableOwnerAsset;
 using asset_fixture::EditableSubobject;
 using asset_fixture::EditableSubobjectPart;
+using asset_fixture::EditableSubobjectWithPart;
 using editor::AssetSubobjectRemoval;
 using editor::AssetSubobjectSlot;
 
@@ -287,11 +288,12 @@ struct SubobjectScene {
     }
 
     // 만들어 목록에 넣는 편집 하나다.
+    template <class T = EditableSubobject>
     ObjectHandle Add(StringView name, uint64 id = OwnerId) noexcept {
         ObjectHandle made{};
         const bool done = Transact("Add Part", [&](uint64 transaction) noexcept {
-            auto created = editor::NewAssetSubobjectRecorded<EditableSubobject>(
-                History(), *set, Owner(id), name, Slot(id));
+            auto created =
+                editor::NewAssetSubobjectRecorded<T>(History(), *set, Owner(id), name, Slot(id));
             made = created ? created.Value() : ObjectHandle{};
             return !made.IsNull() && AddToList(made, transaction, id);
         });

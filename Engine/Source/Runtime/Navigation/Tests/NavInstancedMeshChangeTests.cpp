@@ -5,6 +5,7 @@
 #include "NavMapSettingsTestSupport.h"
 #include "NavStreamedLevelFixture.h"
 
+#include <Config/CVarAccess.h>
 #include <World/Physics/BodyGeometry.h>
 #include <World/Physics/MoveOptions.h>
 #include <World/Primitives/BoxComponent.h>
@@ -75,6 +76,9 @@ bool SameAsFresh(AttachFixture& fixture, ObjectHandle component) noexcept {
                read;
     }
 
+    // fresh의 설정 문맥이 이 스레드의 CVar 묶음을 가져가면, fresh가 없어진 뒤 fixture를 Tick할 수
+    // 없다.
+    const cvar::ContextLaneBinding lane{fixture.settings.Context()};
     AttachFixture fresh;
     const CubeMesh mesh(fresh);
     if (!read || !fresh.ready || !mesh.ready || !fresh.AddWideFloor() ||

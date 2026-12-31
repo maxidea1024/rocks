@@ -200,7 +200,7 @@ Result<void> FontFaceDetailsLayout::AddFaceRows(InspectorLayoutBuilder& layout,
         row.filterText = Text(FacesText);
         Text value = Text::Format(FaceValueText, {{"Family", Text::FromValue(face.family.View())},
                                                   {"Style", Text::FromValue(face.style.View())},
-                                                  {"Count", Text::Integer(face.glyphCount)}});
+                                                  {"Count", face.glyphCount}});
         row.makeValue = InspectorRowFactory::CreateLambda(
             [self,
              value = Move(value)](Allocator& allocator) noexcept -> Result<SharedPtr<ui::Element>> {
