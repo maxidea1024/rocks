@@ -390,11 +390,14 @@ bool NetWorldReplication::NoteFollowed(const NetInterestSource::Followed& follow
     return followed.isChanged;
 }
 
-void NetWorldReplication::FollowAudiences() noexcept {
-    if (TryFollowAudiences()) {
-        CheckFollowed();
-        followedMarks_ = replication_.AudienceMarks();
+bool NetWorldReplication::FollowAudiences() noexcept {
+    if (!TryFollowAudiences()) {
+        return false;
     }
+
+    CheckFollowed();
+    followedMarks_ = replication_.AudienceMarks();
+    return true;
 }
 
 bool NetWorldReplication::TryFollowAudiences() noexcept {

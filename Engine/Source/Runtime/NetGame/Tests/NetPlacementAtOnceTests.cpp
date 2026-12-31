@@ -608,7 +608,7 @@ TEST(NetPlacementAtOnce_PlainMovesKeepTheirGroup) {
         CHECK(skipped() == 1);
     }
 
-    CHECK(skipped() == 1); // 아직 움직이는 중이다
+    CHECK(skipped() == 0); // 속도만 있는 것은 이동으로 적히지 않는다
     CHECK(bed.world.With<SceneComponent>(
         RootOf(bed.world, mover),
         [](SceneComponent& scene) noexcept { scene.SetComponentVelocity(Vec3d()); }));
@@ -627,11 +627,11 @@ TEST(NetPlacementAtOnce_PlainMovesKeepTheirGroup) {
 
     CHECK((bed.IsWith(mover, mover) && bed.IsWith(other, other)));
 
-    // 붙은 것은 한 단계씩 쓴다. 그 길이 속도 때문에 다시 적는 것도 묶음은 그대로다.
+    // 붙은 것도 속도가 바뀔 때만 이동으로 적힌다.
     AttachActor(bed.world, mover, RootOf(bed.world, other));
     CHECK(skipped() == 0);
     accelerate(mover);
-    CHECK((skipped() == 1 && skipped() == 1 && skipped() == 1));
+    CHECK((skipped() == 1 && skipped() == 0 && skipped() == 0));
 }
 
 // 게임이 재정의한 Velocity는 무엇이든 바꿀 수 있다. 함께 빌린 주소가 옛것이 되어도 그것에 쓰거나 그

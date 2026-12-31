@@ -345,6 +345,7 @@ TEST(NetTransform_WeldedCratesStayWelded) {
     server.MarkActorMoved(MovedActor{.actor = rider, .ownMoved = true});
     REQUIRE(link.Step());
     CHECK(placements.WrittenAtOnce() > before);
+    CHECK(placements.MovingCount() == 1); // 부모만 다시 읽는다
     CHECK(server.With<NetTransform>(
         placements.TransformOf(link.server.Find(rider)),
         [](NetTransform& value) noexcept { CHECK(value.Velocity() == Vec3d()); }));
