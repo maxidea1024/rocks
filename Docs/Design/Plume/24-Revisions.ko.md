@@ -293,3 +293,4 @@
 - [24.181 PU6d 머티리얼 계약 설계](24-Revisions/24.181-Pu6dDesign.ko.md)
 - [24.182 PU6d1 리뷰 반영과 PU6d2 렌더러 쿠킹 제외 구현](24-Revisions/24.182-Pu6d2RendererCookOut.ko.md)
 - [24.183 PU6d2 리뷰 반영과 PU6d3 static bool 머티리얼 구현](24-Revisions/24.183-Pu6d3StaticSwitchMaterial.ko.md)
+- [24.184 PU6e 설계](24-Revisions/24.184-Pu6eDesign.ko.md)

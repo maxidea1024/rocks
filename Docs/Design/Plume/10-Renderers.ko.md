@@ -117,3 +117,4 @@ UE `UNiagaraSpriteRendererProperties` 필드 전부를 같은 의미로 둔다.
 - [10.17 PU7d Mesh 준비](10-Renderers/10.17-Pu7dMeshPrep.ko.md)
 - [10.18 PU6c 렌더 데이터](10-Renderers/10.18-Pu6cRenderData.ko.md)
 - [10.19 PU6d 머티리얼 계약](10-Renderers/10.19-Pu6dMaterialContract.ko.md)
+- [10.20 PU6e 클라이언트 대상 연결과 Sandbox Sprite 장면](10-Renderers/10.20-Pu6eSandboxScene.ko.md)
