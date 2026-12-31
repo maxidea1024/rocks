@@ -152,6 +152,11 @@ TextBench::~TextBench() {
         CHECK(rig.world->Shutdown());
         rig.world.Reset();
     }
+
+    // 읽던 글꼴의 콜백은 AssetManager의 다음 Pump가 놓는다. 콜백은 rig의 할당자를 쓴다.
+    if (assets.rig.manager) {
+        CHECK(assets.rig.Settle());
+    }
 }
 
 bool TextBench::Begin(const TextBenchOptions& options) noexcept {
@@ -208,14 +213,16 @@ bool TextBench::Begin(const TextBenchOptions& options) noexcept {
     }
 
     actor = spawned.Value();
-    auto added = world.AddComponent<TextRenderComponent>(actor);
+    auto added = world.AddComponentDeferred<TextRenderComponent>(actor);
     if (!added) {
         return false;
     }
 
     component = added.Value();
-    // 이 환경에는 엔진 글꼴이 없다. 시험이 고르기 전에는 글꼴이 없는 글자다.
-    return SetFont(0) && SetText("AB") && (!drawn_ || Prime(rig));
+    // 이 환경에는 엔진 글꼴이 없다. 등록하기 전에 비워 기본 글꼴을 찾지 않게 한다. 시험이 고르기
+    // 전에는 글꼴이 없는 글자다.
+    return SetFont(0) && SetText("AB") && world.FinishAddingComponent(component) &&
+           (!drawn_ || Prime(rig));
 }
 
 bool TextBench::SetFont(uint64 id) noexcept {

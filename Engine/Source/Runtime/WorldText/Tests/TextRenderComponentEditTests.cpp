@@ -18,6 +18,11 @@ using namespace component_edit_test_support;
 
 namespace {
 
+// 쓸 때 읽는 PrimitiveComponent의 필드다.
+constexpr const char* FieldsWithoutApply[] = {"canCharacterStepUpOn_", "ignoreRadialImpulse_",
+                                              "ignoreRadialForce_", "returnMaterialOnMove_",
+                                              "traceComplexOnMove_"};
+
 const float Infinity = NumericLimits<float>::Max() * 2.0f;
 
 // 최상위 필드 name의 id다.
@@ -54,7 +59,7 @@ TEST(TextRenderComponentEdit_EveryEditFieldHasASetter) {
     target.allocator = &bench.rig.allocator;
     target.component = bench.component;
     target.type = GeneratedType<TextRenderComponent>::Id();
-    CHECK(BrokenEditFields<TextRenderComponent>(target) == 0);
+    CHECK(BrokenEditFields<TextRenderComponent>(target, FieldsWithoutApply) == 0);
 }
 
 // 되돌리기는 setter를 거치지 않는다. 그림과 크기가 되돌린 글을 따른다.
@@ -109,10 +114,14 @@ TEST(TextRenderComponentEdit_SaveRoundTrip) {
     auto bytes =
         SaveObjectGraph(source.rig.allocator, from.Objects(), from.Access(), source.component);
     REQUIRE(bytes);
+    // 저장한 컴포넌트는 Actor 아래에 있으므로 다른 Actor 아래로 읽는다.
+    const auto owner = from.SpawnActor<SceneActor>();
+    REQUIRE(owner);
     auto permit = from.BeginExternalCreation();
     REQUIRE(permit);
     ObjectGraphLoadOptions load;
     load.worldOnlyCreationKey = permit.Value().CreationKey();
+    load.baseOuter = owner.Value();
     auto root = LoadObjectGraph(source.rig.allocator, from.Objects(), source.rig.types,
                                 from.Access(), bytes.Value().View(), load);
     REQUIRE(root);
