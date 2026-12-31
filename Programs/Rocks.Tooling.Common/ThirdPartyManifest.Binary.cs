@@ -127,6 +127,14 @@ public sealed record ThirdPartyBinary(string Name, ThirdPartyBinaryOrigin Origin
 public sealed partial record ThirdPartyManifest
 {
     /// <summary>
+    /// 셰이더 도구인가다(Docs/Design/ShaderSystem 9절): 셰이더 컴파일 워커가 여는 <see cref="ThirdPartyFileRole.Runtime"/>이나 실행하는
+    /// <see cref="ThirdPartyFileRole.Tool"/> 파일이 어느 호스트에든 있는 binary 라이브러리다. 도구 표와 도구 참조 정책이 이 값 하나를 쓴다. 실행 파일 옆에
+    /// 복사하거나 링크만 하는 라이브러리(CEF, NVIDIA DLSS, Intel XeSS)는 출처와 상관없이 셰이더 도구가 아니다.
+    /// </summary>
+    public bool IsShaderTool => Binary is { } binary &&
+        binary.Hosts.Values.Any(host => host.Files.Any(file => file.Role is ThirdPartyFileRole.Runtime or ThirdPartyFileRole.Tool));
+
+    /// <summary>
     /// binary 호스트 키다(<c>&lt;플랫폼&gt;-&lt;아키텍처&gt;</c>, 소문자). 지원 개발 호스트는 Windows·macOS뿐이고, x64·ARM64 산출물을
     /// 섞지 않도록 아키텍처를 키에 넣는다.
     /// </summary>
@@ -167,10 +175,17 @@ public sealed partial record ThirdPartyManifest
     public const string BuildDirectory = "Build";
 
     /// <summary>
-    /// build.scripts가 받는 확장자다. Windows 스크립트(.ps1·.cmd), macOS 스크립트(.sh), 스크립트가 작업 디렉터리에 복사해 쓰는 CMake
-    /// 래퍼(.cmake, 업스트림 원본을 고치지 않고 빌드 대상을 더할 때)다.
+    /// build 출처 archive에서 재배포 파일을 두는 맨 위 폴더 이름이다. 그 아래 상대 경로가 실행 파일 폴더에서도 그대로다(예:
+    /// <c>redist/Cef/libcef.dll</c>은 <c>&lt;out&gt;/bin/Cef/libcef.dll</c>).
     /// </summary>
-    public static readonly IReadOnlyList<string> BuildScriptExtensions = [".ps1", ".cmd", ".sh", ".cmake"];
+    public const string RedistDirectory = "redist";
+
+    /// <summary>
+    /// build.scripts가 받는 확장자다. Windows 스크립트(.ps1·.cmd), macOS 스크립트(.sh), 스크립트가 작업 디렉터리에 복사해 쓰는 CMake
+    /// 래퍼(.cmake, 업스트림 원본을 고치지 않고 빌드 대상을 더할 때), 스크립트가 함께 빌드해 묶음에 넣는 Rocks 프로그램(.cpp, 예: CEF의 자식
+    /// 프로세스 프로그램)이다.
+    /// </summary>
+    public static readonly IReadOnlyList<string> BuildScriptExtensions = [".ps1", ".cmd", ".sh", ".cmake", ".cpp"];
 
     private static ThirdPartyManifest ParseBinary(JsonElement root)
     {
@@ -470,6 +485,13 @@ public sealed partial record ThirdPartyManifest
             {
                 throw new FormatException($"{item}.role: only a download binary has header and link files ('{path}')");
             }
+
+            if (origin == ThirdPartyBinaryOrigin.Build && role == ThirdPartyFileRole.Redist !=
+                path.StartsWith(RedistDirectory + "/", StringComparison.Ordinal))
+            {
+                throw new FormatException($"{item}: a built binary keeps its redist files, and only them, under {RedistDirectory}/ ('{path}')");
+            }
+
             if (origin == ThirdPartyBinaryOrigin.System)
             {
                 if (role != ThirdPartyFileRole.Tool || path.Contains('/'))

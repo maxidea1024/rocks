@@ -17,7 +17,7 @@ namespace embree
       typedef InstanceArrayPrimitive Primitive;
 
       struct Precalculations {
-        __forceinline Precalculations (const Ray& ray, const void *ptr) {}
+        __forceinline Precalculations (const Ray& ray [[maybe_unused]], const void *ptr [[maybe_unused]]) {}
       };
 
       static void intersect(const Precalculations& pre, RayHit& ray, RayQueryContext* context, const Primitive& prim);
@@ -30,7 +30,7 @@ namespace embree
       typedef InstanceArrayPrimitive Primitive;
 
       struct Precalculations {
-        __forceinline Precalculations (const Ray& ray, const void *ptr) {}
+        __forceinline Precalculations (const Ray& ray [[maybe_unused]], const void *ptr [[maybe_unused]]) {}
       };
       
       static void intersect(const Precalculations& pre, RayHit& ray, RayQueryContext* context, const Primitive& prim);
@@ -44,7 +44,7 @@ namespace embree
       typedef InstanceArrayPrimitive Primitive;
       
       struct Precalculations {
-        __forceinline Precalculations (const vbool<K>& valid, const RayK<K>& ray) {}
+        __forceinline Precalculations (const vbool<K>& valid [[maybe_unused]], const RayK<K>& ray [[maybe_unused]]) {}
       };
       
       static void intersect(const vbool<K>& valid_i, const Precalculations& pre, RayHitK<K>& ray, RayQueryContext* context, const Primitive& prim);
@@ -66,7 +66,7 @@ namespace embree
       typedef InstanceArrayPrimitive Primitive;
       
       struct Precalculations {
-        __forceinline Precalculations (const vbool<K>& valid, const RayK<K>& ray) {}
+        __forceinline Precalculations (const vbool<K>& valid [[maybe_unused]], const RayK<K>& ray [[maybe_unused]]) {}
       };
       
       static void intersect(const vbool<K>& valid_i, const Precalculations& pre, RayHitK<K>& ray, RayQueryContext* context, const Primitive& prim);

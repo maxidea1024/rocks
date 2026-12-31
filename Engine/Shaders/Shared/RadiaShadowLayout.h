@@ -1,5 +1,6 @@
-// surface cache가 추적하는 directional 광원의 그림자 격자 배치다(Docs/Design/Renderer 37.5i절). 채우는 쪽은
-// Renderer/RadiaShadowGrid(격자 표)와 Radia/RadiaShadow*.rsf(목록), 읽는 쪽은 Radia/RadiaLightShadow.rsf다.
+// surface cache가 추적하는 directional 광원의 그림자 격자 배치다(Docs/Design/Renderer 37.5i절).
+// 채우는 쪽은 Renderer/RadiaShadowGrid(격자 표)와 Radia/RadiaShadow*.rsf(목록), 읽는 쪽은
+// Radia/RadiaLightShadow.rsf다.
 #pragma once
 
 #include "ShaderStaticAssert.h"
@@ -29,7 +30,8 @@ ROCKS_RADIA_SHADOW_CONSTANT RadiaShadowGridLight = 3u;
 ROCKS_RADIA_SHADOW_CONSTANT RadiaShadowGridFloat4Count = 4u;
 
 // ---- 묶음 목록: 묶음마다 uint 둘(목록 번호, 격자 << 16 | 묶음 y << 8 | 묶음 x) ----
-// 목록 번호는 거리장 객체의 번호이거나, 지형이면 RadiaHeightfieldEntry | 카드 번호(RadiaSceneLayout.h)다.
+// 목록 번호는 거리장 객체의 번호이거나, 지형이면 RadiaHeightfieldEntry | 카드
+// 번호(RadiaSceneLayout.h)다.
 ROCKS_RADIA_SHADOW_CONSTANT RadiaShadowBlockUints = 2u;
 ROCKS_RADIA_SHADOW_CONSTANT RadiaShadowBlockGridShift = 16u;
 ROCKS_RADIA_SHADOW_CONSTANT RadiaShadowBlockYShift = 8u;
@@ -49,7 +51,8 @@ ROCKS_RADIA_SHADOW_CONSTANT RadiaShadowStateBlocks = 0u;
 ROCKS_RADIA_SHADOW_CONSTANT RadiaShadowStateListed = 1u;
 ROCKS_RADIA_SHADOW_CONSTANT RadiaShadowStateUints = 4u;
 
-ROCKS_SHADER_STATIC_ASSERT(RadiaShadowMaxTilesPerSide / RadiaShadowBlockTiles <= RadiaShadowBlockMask + 1u,
+ROCKS_SHADER_STATIC_ASSERT(RadiaShadowMaxTilesPerSide / RadiaShadowBlockTiles <=
+                               RadiaShadowBlockMask + 1u,
                            "block coordinates fit in eight bits");
 
 #undef ROCKS_RADIA_SHADOW_CONSTANT

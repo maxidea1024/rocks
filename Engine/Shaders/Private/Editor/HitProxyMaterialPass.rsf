@@ -17,8 +17,7 @@ EditorHitProxyTargets HitProxyMaterialPixel(VertexInputVaryings varyings, bool i
 #if MATERIAL_USES_OPACITY_MASK
     MeshPassClipMask(MeshPassMaterialPixelInputs(varyings, isFrontFace));
 #endif
-    return EditorHitProxyOutput(VertexInputGetInstanceIndex(varyings),
-                                MeshDraw.drawFlags >> EditorPickDrawSectionShift);
+    return EditorHitProxyDrawOutput(VertexInputGetInstanceIndex(varyings), MeshDraw.drawFlags);
 }
 
 // 마스크면 버리고 선택 코드를 쓴다.

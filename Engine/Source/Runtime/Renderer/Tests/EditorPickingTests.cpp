@@ -249,7 +249,7 @@ TEST(EditorPick_EncodeDecodeRoundTrip) {
 // InvalidArgument다.
 TEST(EditorPick_CarriesFrameAndElements) {
     SystemAllocator allocator;
-    CHECK(render::EditorPickFormatVersion == 5);
+    CHECK(render::EditorPickFormatVersion == 6);
     CHECK(render::EditorPickElementGenerationValue == NumericLimits<uint32>::Max());
     CHECK(render::EditorPickMaxElementProxies == render::EditorPickMaxElementProxiesValue);
     EditorPickResult point(allocator);
@@ -313,7 +313,7 @@ TEST(EditorPick_CarriesFrameAndElements) {
 // 쓰기는 칸 수 불일치, 인스턴스가 아닌 칸의 섹션, 상한 밖 섹션, 사각형의 섹션을 거부한다.
 TEST(EditorPick_CarriesSections) {
     SystemAllocator allocator;
-    CHECK(render::EditorPickFormatVersion == 5);
+    CHECK(render::EditorPickFormatVersion == 6);
     constexpr uint32 LastSection = render::EditorPickMaxSectionValue - 1;
     EditorPickResult point(allocator);
     point.kind = EditorPickKind::Point;
@@ -369,6 +369,65 @@ TEST(EditorPick_CarriesSections) {
     REQUIRE(render::DecodeEditorPickResult(blob.View(), decoded));
     CHECK(decoded.sections.IsEmpty() && decoded.instances.Size() == 1);
     REQUIRE(rect.sections.TryPushBack(0u));
+    CHECK(rejects(rect));
+}
+
+// 49.10절: 카메라가 LOD를 고른 묶음의 칸에는 LOD 번호가 있다. 섹션과 같은 texel이지만 서로를
+// 바꾸지 않는다. 쓰기는 칸 수 불일치, 인스턴스가 아닌 칸의 LOD, 상한 밖 LOD, 사각형의 LOD를
+// 거부한다.
+TEST(EditorPick_CarriesLods) {
+    SystemAllocator allocator;
+    constexpr uint8 LastLod = static_cast<uint8>(render::EditorPickMaxLodValue - 1);
+    constexpr uint32 LastSection = render::EditorPickMaxSectionValue - 1;
+    EditorPickResult point(allocator);
+    point.kind = EditorPickKind::Point;
+    point.size = IntVec2(4, 1);
+    const uint8 lods[] = {0, LastLod, render::EditorPickNoLod, render::EditorPickNoLod};
+    const uint32 sections[] = {LastSection, 0, 3, render::EditorPickNoSection};
+    for (uint32 cell = 0; cell < 4; ++cell) {
+        REQUIRE(point.instances.TryPushBack(cell < 3 ? RenderInstanceId{SlotHandle{cell, 3}}
+                                                     : RenderInstanceId{}));
+        REQUIRE(point.sections.TryPushBack(sections[cell]));
+        REQUIRE(point.lods.TryPushBack(lods[cell]));
+    }
+
+    Array<uint8> blob(allocator);
+    EditorPickResult decoded(allocator);
+    REQUIRE(render::EncodeEditorPickResult(point, blob));
+    REQUIRE(render::DecodeEditorPickResult(blob.View(), decoded));
+    REQUIRE(decoded.lods.Size() == 4 && decoded.sections.Size() == 4);
+    for (uint32 cell = 0; cell < 4; ++cell) {
+        CHECK(decoded.lods[cell] == lods[cell] && decoded.sections[cell] == sections[cell]);
+    }
+
+    const auto rejects = [&](const EditorPickResult& result) noexcept {
+        Array<uint8> out(allocator);
+        auto encoded = render::EncodeEditorPickResult(result, out);
+        return !encoded && encoded.Error() == ErrorCode::InvalidArgument;
+    };
+    point.lods[3] = 0;
+    CHECK(rejects(point));
+    point.lods[3] = render::EditorPickNoLod;
+    point.lods[0] = LastLod + 1;
+    CHECK(rejects(point));
+    point.lods[0] = 0;
+    REQUIRE(point.lods.TryPushBack(render::EditorPickNoLod));
+    CHECK(rejects(point));
+    // LOD 자료 없이 써도 된다. 풀면 칸마다 없음이다.
+    point.lods.Clear();
+    REQUIRE(render::EncodeEditorPickResult(point, blob));
+    REQUIRE(render::DecodeEditorPickResult(blob.View(), decoded));
+    REQUIRE(decoded.lods.Size() == 4);
+    CHECK(decoded.lods[0] == render::EditorPickNoLod && decoded.sections[0] == LastSection);
+
+    EditorPickResult rect(allocator);
+    rect.kind = EditorPickKind::Rect;
+    rect.size = IntVec2(10, 10);
+    REQUIRE(rect.instances.TryPushBack(RenderInstanceId{SlotHandle{1, 1}}));
+    REQUIRE(render::EncodeEditorPickResult(rect, blob));
+    REQUIRE(render::DecodeEditorPickResult(blob.View(), decoded));
+    CHECK(decoded.lods.IsEmpty());
+    REQUIRE(rect.lods.TryPushBack(0));
     CHECK(rejects(rect));
 }
 
@@ -642,11 +701,15 @@ TEST(EditorPick_DecodeRejectsCorruptBlobs) {
     CHECK(corruptAt(render::EditorPickHeaderVersion, 2u));
     CHECK(corruptAt(render::EditorPickHeaderVersion, 3u));
     CHECK(corruptAt(render::EditorPickHeaderVersion, 4u));
+    CHECK(corruptAt(render::EditorPickHeaderVersion, 5u));
     // 세대가 0인데 자리가 있는 항목이다.
     CHECK(corruptAt(render::EditorPickHeaderTexels + 2, 5u));
     const usize entry = render::EditorPickHeaderTexels;
-    CHECK(corruptAt(entry + 4, render::EditorPickMaxSectionValue + 1));
-    CHECK(!corruptAt(entry + 4, render::EditorPickMaxSectionValue));
+    // 섹션 위는 LOD + 1이다. 가장 큰 LOD를 넘거나 그 위의 bit가 있으면 손상이다.
+    CHECK(corruptAt(entry + 4, (render::EditorPickMaxLodValue + 1) << 16));
+    CHECK(corruptAt(entry + 4, 1u << 20) && corruptAt(entry + 4, 1u << 31));
+    CHECK(!corruptAt(entry + 4,
+                     render::EditorPickMaxSectionValue | (render::EditorPickMaxLodValue << 16)));
     // 항목을 (index, generation, section 값)으로 바꾼 blob을 거부하는가다.
     const auto corruptEntry = [&](uint32 index, uint32 section = 0,
                                   uint32 generation =
@@ -674,7 +737,7 @@ TEST(EditorPick_DecodeRejectsCorruptBlobs) {
     CHECK(corruptEntry(0u));
     CHECK(corruptEntry(render::EditorPickMaxElementProxies + 1));
     CHECK(!corruptEntry(1u));
-    CHECK(corruptEntry(1u, 1u));
+    CHECK(corruptEntry(1u, 1u) && corruptEntry(1u, 1u << 16));
     CHECK(corruptEntry(0u, 1u, 0u));
     CHECK(!corruptEntry(0u, 0u, 0u));
     CHECK(!corruptEntry(render::EditorPickTerrainMarker | 1u, 0u, 1u));

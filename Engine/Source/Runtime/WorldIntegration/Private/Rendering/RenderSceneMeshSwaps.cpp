@@ -244,15 +244,14 @@ void RenderSceneSubsystem::CompleteMeshSwap(uint32 index) noexcept {
     primitive.canRestorePredecessor = false;
     primitive.meshBuild = changesBuilt_;
 
-    // 행에 있는 것은 옛 프리미티브가 보낸 것이다. 아직 보내지 못한 변경도 이어받는다.
+    // 행에 있는 것은 옛 프리미티브가 보낸 것이다. 아직 보내지 못한 변경도 이어받는다. LOD 목록은
+    // CommitInstanceLods가 이어받았다.
     primitive.transformDirty = former.transformDirty;
     primitive.velocityReset = former.velocityReset;
     primitive.splineDirty = former.splineDirty;
-    primitive.virtualTextureLodsSent = former.virtualTextureLodsSent;
-    former.virtualTextureLodsSent = VirtualTextureLodLists::None;
     primitive.indirectMeshSent = former.indirectMeshSent;
     primitive.indirectSectionsSent = former.indirectSectionsSent;
-    former.indirectMeshSent = VirtualTextureLodLists::None;
+    former.indirectMeshSent = InstanceLodLists::None;
     primitive.selectionSent = primitive.selectionInFlight;
     primitive.sectionRevisionSent = primitive.sectionRevisionInFlight;
     primitive.visibilityRevisionSent = primitive.visibilityRevisionInFlight;

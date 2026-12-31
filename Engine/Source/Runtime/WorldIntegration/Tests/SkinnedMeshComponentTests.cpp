@@ -15,7 +15,7 @@ TEST(SkinnedMesh_DefaultsMatchUe) {
     REQUIRE(world.Initialize());
     const ObjectHandle mesh = fixture.AddMesh();
     REQUIRE(!mesh.IsNull());
-    CHECK(world.With<SkeletalMeshComponent>(mesh, [](SkeletalMeshComponent& component) noexcept {
+    const auto checkDefaults = [](SkeletalMeshComponent& component) noexcept {
         CHECK(component.CollisionProfileName() == rocks::StringView("NoCollision"));
         CHECK(component.CanCharacterStepUpOn() == rocks::CanBeCharacterBase::Owner);
         CHECK(component.CastsShadow() && component.UsesAsOccluder());
@@ -49,7 +49,8 @@ TEST(SkinnedMesh_DefaultsMatchUe) {
         CHECK(!component.DisplaysBones());
 #endif
         CHECK(component.Mobility() == rocks::ComponentMobility::Movable);
-    }));
+    };
+    CHECK(world.With<SkeletalMeshComponent>(mesh, checkDefaults));
     REQUIRE(world.Shutdown());
 }
 
@@ -157,21 +158,21 @@ TEST(SkinnedMesh_ReflectionAndSaveRoundTrip) {
     // transformUpdated 사건 CM16a2a·NV2a canEverAffectNavigation·PhysicsModule 9.9.10절
     // alwaysCreatePhysicsState·5.4.1절 접촉 쌍 시작·끝 포함). SkinnedMeshComponent가
     // 32(physicsAssetOverride 포함 — PhysicsModule 9.5절, 에디터 데이터 빌드는 displayBones 하나
-    // 더), SkeletalMeshComponent가 56(38.9절, constraintBroken 이벤트 포함 — PhysicsModule 9.5절,
+    // 더), SkeletalMeshComponent가 57(38.9절, constraintBroken 이벤트 포함 — PhysicsModule 9.5절,
     // 천 칸 11 — ClothSimulation 4.1절, 컴포지션 이벤트 2·slotLayers·스크립트 이벤트
     // 2·rootMotionMode — AnimationComposition 6.9절·7.2절, initialBlendInput —
     // AnimationBlend 6.6절, animationGraph·initialParameters·animationRandomSeed·그래프 이벤트 —
     // AnimationGraph 15장, postProcessGraph·postProcessEnabled·postProcessMaxLod — 같은 문서
-    // 19.9절, scriptAnimationStateChanged — 20.2절)을 더한다. Primitive 굽기
-    // 필드(Docs/Design/Ignis 14.8.1절 IG3a)는 lightmapType 하나와 에디터 데이터 빌드의 EditorOnly
-    // lightBakeSettings다(StaticMeshComponentTests와 같다).
+    // 19.9절, scriptAnimationStateChanged — 20.2절, attributeRootMotion — MotionWarping 4.6절)을
+    // 더한다. Primitive 굽기 필드(Docs/Design/Ignis 14.8.1절 IG3a)는 lightmapType 하나와 에디터
+    // 데이터 빌드의 EditorOnly lightBakeSettings다(StaticMeshComponentTests와 같다).
     constexpr usize SkinnedEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     constexpr usize PrimitiveBakeFields = 1 + (ROCKS_WITH_EDITOR_DATA ? 1 : 0);
     // Component의 편집 전용 이름(componentLabel — Docs/Design/RocksStrata 47장 CT3)이다.
     constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     constexpr usize SkinnedFields =
         93 + PrimitiveBakeFields + ComponentEditorFields + 32 + SkinnedEditorFields;
-    constexpr usize SkeletalFields = SkinnedFields + 56;
+    constexpr usize SkeletalFields = SkinnedFields + 57;
     const Expected expected[] = {
         {rocks::ObjectTypeIdOf<rocks::SkinnedMeshComponent>(),
          rocks::ObjectTypeIdOf<rocks::MeshComponent>(), SkinnedFields, true},
@@ -297,7 +298,7 @@ TEST(SkinnedMesh_BoolSetters) {
     REQUIRE(world.Initialize());
     const ObjectHandle mesh = fixture.AddMesh();
     REQUIRE(!mesh.IsNull());
-    CHECK(world.With<SkeletalMeshComponent>(mesh, [](SkeletalMeshComponent& c) noexcept {
+    const auto changeSettings = [](SkeletalMeshComponent& c) noexcept {
         c.SetSyncAttachParentLod(false);
         c.SetIgnoreLeaderPoseComponentLod(true);
         c.SetSkinWeightProfileOnRenderThread(true);
@@ -330,7 +331,8 @@ TEST(SkinnedMesh_BoolSetters) {
         c.SetDisplayBones(true);
         CHECK(c.DisplaysBones());
 #endif
-    }));
+    };
+    CHECK(world.With<SkeletalMeshComponent>(mesh, changeSettings));
     REQUIRE(world.Shutdown());
 }
 

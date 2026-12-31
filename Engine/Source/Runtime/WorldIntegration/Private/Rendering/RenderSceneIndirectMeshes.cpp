@@ -22,9 +22,9 @@ constexpr uint32 IndirectMeshKeepFrames = 120;
 
 // 간접 조명이 쓸 LOD 하나다. 따로 보낼 것이 없으면 lodCount가 0이고 그리는 메시를 쓴다. LOD를
 // 고정하는 CVar는 화면만 바꾼다.
-VirtualTextureLodSource IndirectSourceOf(const StaticMeshComponent& component, ObjectHandle version,
-                                         float targetScreenSize) noexcept {
-    VirtualTextureLodSource source;
+InstanceLodSource IndirectSourceOf(const StaticMeshComponent& component, ObjectHandle version,
+                                   float targetScreenSize) noexcept {
+    InstanceLodSource source;
     const StaticMeshLoadInfo& info = component.LoadedMeshInfo();
     if (component.RuntimeMesh() || component.ForcedLodModel() > 0 || info.hasPolyte) {
         return source;
@@ -68,7 +68,7 @@ void RenderSceneSubsystem::UpdateIndirectMeshNeed() noexcept {
 void RenderSceneSubsystem::PrepareIndirectMesh(uint32 index, bool changed) noexcept {
     Primitive& primitive = primitives_[index];
     if (!changed && !indirectMeshesChanged_ && !primitive.indirectMeshStale &&
-        (primitive.indirectMesh == VirtualTextureLodLists::None ||
+        (primitive.indirectMesh == InstanceLodLists::None ||
          indirectMeshes_.IsComplete(primitive.indirectMesh))) {
         return;
     }
@@ -89,14 +89,14 @@ void RenderSceneSubsystem::PrepareIndirectMesh(uint32 index, bool changed) noexc
 
             const AssetLease* held = MeshLeaseOf(primitive.component);
             const ObjectHandle version = held != nullptr ? held->Object() : ObjectHandle{};
-            const VirtualTextureLodSource source =
+            const InstanceLodSource source =
                 IndirectSourceOf(component, version, indirectTargetScreenSize_);
             if (auto chosen = ChooseIndirectMesh(primitive, source, component); !chosen) {
                 prepared = Move(chosen);
                 return;
             }
 
-            if (primitive.indirectMesh != VirtualTextureLodLists::None) {
+            if (primitive.indirectMesh != InstanceLodLists::None) {
                 prepared =
                     indirectMeshes_.Prepare(primitive.indirectMesh, *connection_, held, component);
             }
@@ -104,14 +104,13 @@ void RenderSceneSubsystem::PrepareIndirectMesh(uint32 index, bool changed) noexc
     if (!prepared) {
         // 만들지 못했으면 다음 프레임에 다시 만든다. 만든 것은 끝날 때까지 이어서 한다.
         primitive.indirectMeshStale =
-            primitive.indirectMeshStale || primitive.indirectMesh == VirtualTextureLodLists::None;
+            primitive.indirectMeshStale || primitive.indirectMesh == InstanceLodLists::None;
         ReportLodFailure(primitive.component, prepared.Error());
     }
 }
 
 Result<void>
-RenderSceneSubsystem::ChooseIndirectMesh(Primitive& primitive,
-                                         const VirtualTextureLodSource& source,
+RenderSceneSubsystem::ChooseIndirectMesh(Primitive& primitive, const InstanceLodSource& source,
                                          const StaticMeshComponent& component) noexcept {
     uint32& current = primitive.indirectMesh;
     if (source.lodCount == 0) {
@@ -120,7 +119,7 @@ RenderSceneSubsystem::ChooseIndirectMesh(Primitive& primitive,
         return Result<void>::Success();
     }
 
-    if (!primitive.indirectMeshStale && current != VirtualTextureLodLists::None &&
+    if (!primitive.indirectMeshStale && current != InstanceLodLists::None &&
         indirectMeshes_.SourceOf(current) == source) {
         return Result<void>::Success();
     }
@@ -130,9 +129,9 @@ RenderSceneSubsystem::ChooseIndirectMesh(Primitive& primitive,
     // 살아났을 수 있으므로 새로 잡는다.
     const uint32 former = primitive.predecessor != NoPrimitive
                               ? primitives_[primitive.predecessor].indirectMesh
-                              : VirtualTextureLodLists::None;
+                              : InstanceLodLists::None;
     const auto isAny = [](const SceneMaterialRef&) noexcept { return true; };
-    if (former != VirtualTextureLodLists::None && indirectMeshes_.SourceOf(former) == source &&
+    if (former != InstanceLodLists::None && indirectMeshes_.SourceOf(former) == source &&
         !indirectMeshes_.HasRecovered(former, isAny) &&
         indirectMeshes_.HasMaterialsOf(former, *connection_, component)) {
         current = indirectMeshes_.AddUser(former);
@@ -140,7 +139,7 @@ RenderSceneSubsystem::ChooseIndirectMesh(Primitive& primitive,
         return Result<void>::Success();
     }
 
-    auto created = indirectMeshes_.Create(source);
+    auto created = indirectMeshes_.Create(source, {});
     if (!created) {
         return Result<void>::Failure(created.Error());
     }
@@ -152,7 +151,7 @@ RenderSceneSubsystem::ChooseIndirectMesh(Primitive& primitive,
 
 void RenderSceneSubsystem::NoteIndirectMeshRefreshed(Primitive& primitive,
                                                      const RenderResourceSwap& swap) noexcept {
-    if (primitive.indirectMesh == VirtualTextureLodLists::None) {
+    if (primitive.indirectMesh == InstanceLodLists::None) {
         return;
     }
 
@@ -183,15 +182,14 @@ bool RenderSceneSubsystem::SendsIndirectMesh(const Primitive& primitive) const n
 
     // 새것이 끝날 때까지는 보낸 것으로 찍는다.
     const uint32 mesh = primitive.indirectMesh;
-    if (mesh != VirtualTextureLodLists::None && !indirectMeshes_.IsComplete(mesh)) {
+    if (mesh != InstanceLodLists::None && !indirectMeshes_.IsComplete(mesh)) {
         return false;
     }
 
     // 이번에 더하는 인스턴스에는 아직 없다.
-    const uint32 sent =
-        primitive.addSent ? primitive.indirectMeshSent : VirtualTextureLodLists::None;
-    if (mesh == VirtualTextureLodLists::None || !indirectMeshes_.HasLods(mesh)) {
-        return sent != VirtualTextureLodLists::None && sent != mesh;
+    const uint32 sent = primitive.addSent ? primitive.indirectMeshSent : InstanceLodLists::None;
+    if (mesh == InstanceLodLists::None || !indirectMeshes_.HasLods(mesh)) {
+        return sent != InstanceLodLists::None && sent != mesh;
     }
 
     return (mesh != sent || IndirectSectionsOf(primitive) != primitive.indirectSectionsSent) &&
@@ -249,12 +247,12 @@ Result<void> RenderSceneSubsystem::BuildIndirectMeshes(FrameArena& arena,
         primitive.indirectMeshInFlight = true;
         primitive.indirectSectionsInFlight = 0;
         // 보낼 것이 없거나 LOD가 실패했으면 null이 되어 앞에 보낸 것을 지운다.
-        if (primitive.indirectMesh == VirtualTextureLodLists::None ||
+        if (primitive.indirectMesh == InstanceLodLists::None ||
             !indirectMeshes_.HasLods(primitive.indirectMesh)) {
             continue;
         }
 
-        const VirtualTextureLodSource& source = indirectMeshes_.SourceOf(primitive.indirectMesh);
+        const InstanceLodSource& source = indirectMeshes_.SourceOf(primitive.indirectMesh);
         const RenderMeshKey key{source.mesh, source.firstLod, RenderMeshKind::Static,
                                 source.version};
         const EditorSections* const sections = EditorSectionsOf(primitive.component);

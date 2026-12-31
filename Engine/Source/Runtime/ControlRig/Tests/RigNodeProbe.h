@@ -58,12 +58,10 @@ struct RigNodeProbe : RigScene {
 
     template <typename... Elements>
     void AimAll(uint32 pin, Elements... elements) noexcept {
-        const uint32 list[] = {elements...};
         const RigValueSlot slot = Input(pin);
         CHECK(slot.Resize(sizeof...(elements)));
-        for (uint32 index = 0; index < sizeof...(elements); ++index) {
-            slot.Values<RigElementRef>()[index] = RefTo(list[index]);
-        }
+        [[maybe_unused]] uint32 index = 0;
+        ((slot.Values<RigElementRef>()[index++] = RefTo(elements)), ...);
     }
 
     RigElementRef RefTo(uint32 element) const noexcept {

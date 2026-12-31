@@ -150,8 +150,8 @@ struct SplitScene {
 } // namespace
 
 // 값이 가리키는 추가 Actor(second)만 고르면 본문 집합 추가 칸은 그것 하나이고, 그 집합으로 원형을
-// spawn하면 holder.partner가 새로 만든 그 Actor를 가리킨다. 원형 칸은 고른 값이 쓰는 holder 하나, 교차 고침은 없고,
-// typeVersions는 고른 항목 노드 타입 행만이다.
+// spawn하면 holder.partner가 새로 만든 그 Actor를 가리킨다. 원형 칸은 고른 값이 쓰는 holder 하나,
+// 교차 고침은 없고, typeVersions는 고른 항목 노드 타입 행만이다.
 TEST(PrefabApplySplit_BodyCompactsAddedNodes) {
     SplitScene split(770);
     REQUIRE(split.Build());

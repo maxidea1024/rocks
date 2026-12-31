@@ -659,7 +659,7 @@ namespace embree
          is actually required only for motion blur node intersections (because different rays may
          have different times), so for regular nodes vmask is simply overwritten. */
       static __forceinline bool intersect(const typename BVHN<N>::NodeRef& node, size_t i,
-                                          const TravRayKFast<K>& ray, const vfloat<K>& time, vfloat<K>& dist, vbool<K>& vmask)
+                                          const TravRayKFast<K>& ray, const vfloat<K>& time [[maybe_unused]], vfloat<K>& dist, vbool<K>& vmask)
       {
         vmask = intersectNodeK<N,K>(node.getAABBNode(), i, ray, dist);
         return true;
@@ -670,7 +670,7 @@ namespace embree
     struct BVHNNodeIntersectorK<N, K, BVH_AN1, true>
     {
       static __forceinline bool intersect(const typename BVHN<N>::NodeRef& node, size_t i,
-                                          const TravRayKRobust<K>& ray, const vfloat<K>& time, vfloat<K>& dist, vbool<K>& vmask)
+                                          const TravRayKRobust<K>& ray, const vfloat<K>& time [[maybe_unused]], vfloat<K>& dist, vbool<K>& vmask)
       {
         vmask = intersectNodeKRobust<N,K>(node.getAABBNode(), i, ray, dist);
         return true;
@@ -703,7 +703,7 @@ namespace embree
     struct BVHNNodeIntersectorK<N, K, BVH_AN1_UN1, false>
     {
       static __forceinline bool intersect(const typename BVHN<N>::NodeRef& node, size_t i,
-                                          const TravRayKFast<K>& ray, const vfloat<K>& time, vfloat<K>& dist, vbool<K>& vmask)
+                                          const TravRayKFast<K>& ray, const vfloat<K>& time [[maybe_unused]], vfloat<K>& dist, vbool<K>& vmask)
       {
         if (likely(node.isAABBNode()))              vmask = intersectNodeK<N,K>(node.getAABBNode(), i, ray, dist);
         else /*if (unlikely(node.isOBBNode()))*/ vmask = intersectNodeK<N,K>(node.ungetAABBNode(), i, ray, dist);
@@ -715,7 +715,7 @@ namespace embree
     struct BVHNNodeIntersectorK<N, K, BVH_AN1_UN1, true>
     {
       static __forceinline bool intersect(const typename BVHN<N>::NodeRef& node, size_t i,
-                                          const TravRayKRobust<K>& ray, const vfloat<K>& time, vfloat<K>& dist, vbool<K>& vmask)
+                                          const TravRayKRobust<K>& ray, const vfloat<K>& time [[maybe_unused]], vfloat<K>& dist, vbool<K>& vmask)
       {
         if (likely(node.isAABBNode()))              vmask = intersectNodeKRobust<N,K>(node.getAABBNode(), i, ray, dist);
         else /*if (unlikely(node.isOBBNode()))*/ vmask = intersectNodeK<N,K>(node.ungetAABBNode(), i, ray, dist);

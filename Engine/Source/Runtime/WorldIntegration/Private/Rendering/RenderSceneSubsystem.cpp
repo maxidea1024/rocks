@@ -278,7 +278,7 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
       terrains_(allocator), freeTerrains_(allocator), terrainRemoves_(allocator),
       terrainEditorDisplays_(allocator), terrainPolyteLinks_(allocator),
       terrainGrassMaps_(allocator), virtualTextureVolumes_(allocator),
-      virtualTextureVolumeComponents_(allocator), virtualTextureLods_(allocator),
+      virtualTextureVolumeComponents_(allocator), instanceLods_(allocator),
       indirectMeshes_(allocator), decalRemoves_(allocator) {
 }
 
@@ -384,7 +384,7 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
             Primitive& primitive = primitives_[index];
             if (primitive.state != PrimitiveState::Free) {
                 ReleaseUses(primitive);
-                ReleaseVirtualTextureLods(primitive);
+                ReleaseInstanceLods(primitive);
                 ReleaseParticleRow(index);
                 ReleaseIndirectMesh(primitive);
                 primitive.state = PrimitiveState::Free;
@@ -588,7 +588,7 @@ Result<uint32> RenderSceneSubsystem::AllocatePrimitive(ObjectHandle component,
 
 void RenderSceneSubsystem::FreePrimitive(uint32 index) noexcept {
     ReleaseUses(primitives_[index]);
-    ReleaseVirtualTextureLods(primitives_[index]);
+    ReleaseInstanceLods(primitives_[index]);
     ReleaseParticleRow(index);
     ReleaseIndirectMesh(primitives_[index]);
     primitives_[index].state = PrimitiveState::Free;
@@ -1173,7 +1173,7 @@ void RenderSceneSubsystem::FlushReleasedUses() noexcept {
     releasedParticleMaterials_.Clear();
     releasedMeshes_.Clear();
     releasedTextures_.Clear();
-    virtualTextureLods_.Flush(*connection_);
+    instanceLods_.Flush(*connection_);
     indirectMeshes_.Flush(*connection_);
 }
 
@@ -1189,13 +1189,12 @@ void RenderSceneSubsystem::RestartPrimitive(uint32 index, RestartReason reason) 
                          (primitives_[index].IsDrawn() || primitives_[index].canRestorePredecessor);
     const bool clothReported = primitives_[index].clothInvalidReported;
     // LOD만 바뀐 물체는 가상 텍스처의 그림과 간접 메시가 같다. 새 인스턴스도 같은 것을 쓴다.
-    const uint32 virtualTextureLods =
-        reason == RestartReason::LodChanged
-            ? virtualTextureLods_.AddUser(primitives_[index].virtualTextureLods)
-            : VirtualTextureLodLists::None;
+    const uint32 instanceLods = reason == RestartReason::LodChanged
+                                    ? instanceLods_.AddUser(primitives_[index].instanceLods)
+                                    : InstanceLodLists::None;
     const uint32 indirectMesh = reason == RestartReason::LodChanged
                                     ? indirectMeshes_.AddUser(primitives_[index].indirectMesh)
-                                    : VirtualTextureLodLists::None;
+                                    : InstanceLodLists::None;
     const uint32 generation = primitives_[index].generation;
     const ObjectHandle component = primitives_[index].component;
     const render::RenderInstanceKind kind = primitives_[index].kind;
@@ -1218,13 +1217,13 @@ void RenderSceneSubsystem::RestartPrimitive(uint32 index, RestartReason reason) 
 
             FreeInstance(primitives_[index]);
             ReleaseUses(primitives_[index]);
-            ReleaseVirtualTextureLods(primitives_[index]);
+            ReleaseInstanceLods(primitives_[index]);
             ReleaseIndirectMesh(primitives_[index]);
         }
     } else {
         FreeInstance(primitives_[index]);
         ReleaseUses(primitives_[index]);
-        ReleaseVirtualTextureLods(primitives_[index]);
+        ReleaseInstanceLods(primitives_[index]);
         ReleaseIndirectMesh(primitives_[index]);
     }
 
@@ -1237,7 +1236,7 @@ void RenderSceneSubsystem::RestartPrimitive(uint32 index, RestartReason reason) 
     primitive.predecessor = predecessor;
     primitive.canRestorePredecessor = lodOnly;
     primitive.clothInvalidReported = clothReported;
-    primitive.virtualTextureLods = virtualTextureLods;
+    primitive.instanceLods = instanceLods;
     primitive.indirectMesh = indirectMesh;
 }
 
@@ -1292,7 +1291,7 @@ void RenderSceneSubsystem::RestorePredecessor(Primitive& primitive) noexcept {
     Primitive& drawn = primitives_[drawnIndex];
     const uint32 drawnGeneration = drawn.generation;
     ReleaseUses(primitive);
-    ReleaseVirtualTextureLods(primitive);
+    ReleaseInstanceLods(primitive);
     ReleaseIndirectMesh(primitive);
     primitive = Move(drawn);
     primitive.generation = generation;
@@ -1431,10 +1430,9 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
             continue;
         }
 
-        if (Primitive& primitive = primitives_[index];
-            changedRuntimeMaterials_ != nullptr && primitive.usesRuntimeMaterial) {
-            primitive.textures.usesDirty = primitive.textures.usesDirty ||
-                                           HasChangedRuntimeTextures(primitive.materials.View());
+        if (Primitive& primitive = primitives_[index]; changedRuntimeMaterials_ != nullptr) {
+            primitive.textures.usesDirty =
+                primitive.textures.usesDirty || HasChangedRuntimeTextures(primitive);
         }
 
         if (Primitive& primitive = primitives_[index]; changedRuntimeMaterials_ != nullptr) {
@@ -1571,28 +1569,34 @@ void RenderSceneSubsystem::NoteResourcesRefreshed(const RenderResourceSwap& swap
             RestartPrimitive(index, RestartReason::LodChanged);
         }
 
-        NoteVirtualTextureLodsRefreshed(primitives_[index], swap);
+        NoteInstanceLodsRefreshed(primitives_[index], swap);
         NoteIndirectMeshRefreshed(primitives_[index], swap);
     }
 
     // 머티리얼의 새 판은 다른 텍스처를 쓸 수 있다. 다시 시작한 것도 옛 모습이 남아 있는 동안 센다.
     // 텍스처를 기다리는 것도 적어 둔 것이 있다.
-    for (Primitive& primitive : primitives_) {
-        // LOD 목록의 머티리얼도 있으므로 가리지 않고 다시 적는다.
-        primitive.pageTextures.usesDirty = primitive.pageTextures.usesDirty || primitive.drawsPages;
-        if (primitive.textures.usesDirty) {
-            continue;
-        }
-
-        for (usize section = 0; section < primitive.materials.Size(); ++section) {
-            const AssetId drawn = primitive.materialIds[section].IsNull()
-                                      ? EngineDefaultSurfaceMaterialId
-                                      : primitive.materials[section].asset;
+    const auto drawsListed = [&](Span<const SceneMaterialRef> materials,
+                                 Span<const render::RenderMaterialId> ids) noexcept {
+        for (usize section = 0; section < materials.Size(); ++section) {
+            const AssetId drawn =
+                ids[section].IsNull() ? EngineDefaultSurfaceMaterialId : materials[section].asset;
             if (listed(swap.materials, drawn) || listed(swap.refilledMaterials, drawn)) {
-                primitive.textures.usesDirty = true;
-                break;
+                return true;
             }
         }
+
+        return false;
+    };
+    for (Primitive& primitive : primitives_) {
+        // 페이지의 기록은 가리지 않고 다시 적는다.
+        primitive.pageTextures.usesDirty = primitive.pageTextures.usesDirty || primitive.drawsPages;
+        primitive.textures.usesDirty =
+            primitive.textures.usesDirty ||
+            drawsListed(primitive.materials.View(), primitive.materialIds.View()) ||
+            drawsListed(instanceLods_.MaterialsOf(primitive.instanceLods),
+                        instanceLods_.MaterialIdsOf(primitive.instanceLods)) ||
+            drawsListed(instanceLods_.MaterialsOf(primitive.instanceLodsSent),
+                        instanceLods_.MaterialIdsOf(primitive.instanceLodsSent));
 
         ForEachIndirectMesh(
             primitive, [&](const RenderMeshKey&, Span<const SceneMaterialRef> materials) noexcept {
@@ -2476,7 +2480,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         return built;
     }
 
-    if (auto built = BuildVirtualTextureLods(arena, out); !built) {
+    if (auto built = BuildInstanceLods(arena, out); !built) {
         return built;
     }
 
@@ -2945,7 +2949,7 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
                 });
         }
 
-        CommitVirtualTextureLods(primitive, accepted);
+        CommitInstanceLods(primitive, accepted);
         CommitIndirectMesh(primitive, accepted);
         primitive.groupInFlight = false;
         primitive.selectionUpdateInFlight = false;

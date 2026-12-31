@@ -59,7 +59,8 @@ bool HoldsOnly(const Struct& value, SoundPinType type) noexcept {
                        type != SoundPinType::Audio && type != SoundPinType::Trigger;
     return (value.floatValue == PromoteFloat) == real &&
            (value.intValue == PromoteInt) == integer && value.boolValue == boolean &&
-           (value.timeValue == PromoteTime) == time && (value.clipAsset.value == PromoteClip) == clip &&
+           (value.timeValue == PromoteTime) == time &&
+           (value.clipAsset.value == PromoteClip) == clip &&
            (value.waveTableBankAsset.value == PromoteBank) == bank &&
            value.stringValue.IsEmpty() == !text && value.arrayValue.Size() == (array ? 1u : 0u);
 }

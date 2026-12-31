@@ -211,7 +211,7 @@ Result<uint32> BakeFinisher::PrepareDenoiser(uint32 count, bool isSplit) noexcep
     uint64 largest = 0;
     for (uint32 index = next_; index < next_ + count; ++index) {
         const BakeTexelRect whole = WholeBakeAllocation(input_.scene.allocations[pending_[index]]);
-        largest = math::Max(largest, whole.TexelCount());
+        largest = math::Max(largest, uint64{whole.TexelCount()});
         (void)images.TryPushBack(isTiled ? BakeImageSize{BakeTileSize, BakeTileSize}
                                          : BakeImageSize{whole.width, whole.height});
     }

@@ -558,15 +558,39 @@ public static partial class PolicyChecks
     /// <summary>
     /// 엔진이 소유한 native 소스(.h·.c·.cpp·.mm)다. 외부 라이브러리 원본 디렉터리는 제외한다. 제외 범위는 각 라이브러리
     /// manifest의 <c>upstreamDirectory</c>와 정확히 같은 디렉터리뿐이다(이름이 비슷한 디렉터리·읽을 수 없는 manifest의
-    /// 디렉터리는 계속 검사한다). 원본은 <see cref="ThirdParty"/> 검사가 SHA-256·지시문 목록으로 대신 확인한다.
+    /// 디렉터리는 계속 검사한다). binary 묶음과 함께 오프라인으로 빌드하는 소스(manifest의 <c>build.scripts</c>)도 엔진 타깃에
+    /// 들지 않아 엔진 헤더를 쓸 수 없으므로 제외한다. 원본은 <see cref="ThirdParty"/> 검사가 SHA-256·지시문 목록으로 대신 확인한다.
     /// </summary>
     public static IReadOnlyList<string> NativeSources(string root, IReadOnlyList<string>? folders = null)
     {
         IReadOnlyList<string> upstream = UpstreamDirectories(root);
+        IReadOnlySet<string> offline = OfflineBuildSources(root);
         return Files(root, folders ?? OwnedSourceRoots).Where(path =>
                 Path.GetExtension(path).ToLowerInvariant() is ".h" or ".c" or ".cpp" or ".mm" &&
+                !offline.Contains(Relative(root, path)) &&
                 !upstream.Any(directory => Relative(root, path).StartsWith(directory, StringComparison.Ordinal)))
             .ToArray();
+    }
+
+    // 유효한 manifest가 build.scripts에 적은 파일(저장소 상대)이다. manifest 오류는 UpstreamDirectories처럼 무시한다.
+    private static HashSet<string> OfflineBuildSources(string root)
+    {
+        HashSet<string> sources = new(StringComparer.Ordinal);
+        foreach (string library in ThirdPartyManifest.LibraryDirectories(root))
+        {
+            try
+            {
+                foreach (string script in ThirdPartyManifest.Read(library).Binary?.Build?.Scripts ?? [])
+                {
+                    sources.Add($"{Relative(Path.GetFullPath(root), library)}/{script}");
+                }
+            }
+            catch (FormatException)
+            {
+            }
+        }
+
+        return sources;
     }
 
     /// <summary>

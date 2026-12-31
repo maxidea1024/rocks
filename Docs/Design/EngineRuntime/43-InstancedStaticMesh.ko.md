@@ -303,7 +303,7 @@ UE 근거(`IDM.cpp` = `E/Private/InstancedStaticMesh/ISMInstanceDataManager.cpp`
 | `instancingRandomSeed` 0 | 컴포넌트마다 정해진 값을 계산한다: World가 가진 소유 Actor의 영속 id(GUID)와 컴포넌트 이름의 CRC32, 0이면 42다. UE는 객체 경로의 해시다(`InitializeInstancingRandomSeed` — `ISM.cpp:5846–5883`). 경로는 이름을 바꾸면 달라지므로 GUID를 쓴다. 필드는 0인 채 둔다(저장 값을 몰래 바꾸지 않는다). 런타임에 만든 Actor는 만들 때마다 새 GUID를 받으므로 실행마다 값이 다르다. 같은 값이 필요하면 seed를 정한다. 컴포넌트의 이름을 바꾸면 값도 바뀌는데, 렌더러에는 그 컴포넌트의 다음 변경 때 모든 random이 함께 간다 |
 | custom data | 있는 그대로다. 개수가 바뀌면 전체를 다시 보낸다 |
 | `instanceStartCullDistance`·`instanceEndCullDistance`·`instanceMinDrawDistance` | 렌더러 55.5절. 바뀌면 묶음 값만 다시 보낸다(인스턴스도 프리미티브도 그대로 — `instancingRandomSeed`는 random만 다시 보낸다) |
-| `instanceLodDistanceScale`·`useGpuLodSelection` | 묶음은 화면 크기로 LOD를 고르지 않는다. 컴포넌트가 정한 LOD 하나(`render.force_lod`, 고정 LOD, 최소 LOD의 차례 — 30.9.3절)를 모든 인스턴스에 쓴다. 묶음 전체의 경계로 고르면 카메라 곁의 인스턴스도 거친 LOD가 되기 때문이다. chunk마다 고르는 단계(렌더러 55.6절)가 두 필드를 읽는다. 그때까지 값만 저장한다 |
+| `instanceLodDistanceScale`·`useGpuLodSelection` | 렌더러가 view마다 인스턴스마다 LOD를 고른다(렌더러 55.6절). 컴포넌트는 묶음 값 `lodScreenScale`과 `lodSelection`으로 보낸다. `useGpuLodSelection`이 거짓이면 묶음 전체의 경계로 고른다(UE와 같다). 고정 LOD와 `render.force_lod`는 모든 인스턴스에 그 LOD를 쓴다. 바뀌면 묶음 값만 다시 보낸다 |
 
 **bounds.** 메시의 상자만 보낸다(`RenderInstanceDesc.localBounds`). 묶음 전체의 상자는 렌더러가 그리는 행렬로 구한다(렌더러 55.3절). 43.4절의 합친 bounds는 게임 쪽 질의의 것이다.
 

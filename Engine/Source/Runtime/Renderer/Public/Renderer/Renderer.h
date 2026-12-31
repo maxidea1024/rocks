@@ -22,6 +22,7 @@
 #include <Renderer/IndirectLighting.h>
 #include <Renderer/ForwardLightRecords.h>
 #include <Renderer/InstanceBatches.h>
+#include <Renderer/InstanceLodSelection.h>
 #include <Renderer/LightFunctionAtlas.h>
 #include <Renderer/LightGrid.h>
 #include <Renderer/LightShaft.h>
@@ -350,7 +351,7 @@ struct ShadowFrame {
     explicit ShadowFrame(Allocator& allocator) noexcept
         : views(allocator), groups(allocator), batches(allocator), ranges(allocator),
           staticCasters(allocator), terrainDraws(allocator), polyteCasters(allocator),
-          polyteBins(allocator), idleMovables(allocator) {
+          polyteBins(allocator), instanceLods(allocator), idleMovables(allocator) {
     }
 
     // group 묶음의 그림자 view들이다. 묶음이 없으면(아직 만들지 않은 프레임) 비었다.
@@ -376,6 +377,9 @@ struct ShadowFrame {
     // (view마다 번호 오름차순)이다(범위는 ShadowViewBatches::polyte*).
     Array<uint32> polyteCasters;
     Array<PolyteShadingBin> polyteBins;
+    // 묶음 0의 화면 view가 둘 이상일 때 그 view들이 같이 쓰는 그림자의 LOD 판정표다(55.6절). view가
+    // 하나인 묶음은 그 view의 RenderViewResult::instanceLods를 쓴다.
+    InstanceLodSelection instanceLods;
     // local 그림자 view마다 움직이지 않는 Movable 물체의 행(범위는 ShadowViewBatches::idleMovable*)
     // 이다. 세는 프레임(IdleMovableShadows::IsCounting)에만 채운다.
     Array<uint32> idleMovables;
@@ -418,8 +422,8 @@ struct RenderViewResult {
     explicit RenderViewResult(Allocator& allocator) noexcept
         : pathTracingGrid(allocator), localFogVolumes(allocator), heterogeneousVolumes(allocator),
           heterogeneousVolumeShadows(allocator), lightShaftBlooms(allocator),
-          visibleRows(allocator), visibleInstances(allocator), polyte(allocator),
-          polyteLists(allocator), batches(allocator), velocityBatches(allocator),
+          visibleRows(allocator), visibleInstances(allocator), instanceLods(allocator),
+          polyte(allocator), polyteLists(allocator), batches(allocator), velocityBatches(allocator),
           materialVelocityBatches(allocator), motionVectorOffsetBatches(allocator),
           materialDepthBatches(allocator), baseBatches(allocator), skyBatches(allocator),
           translucentBatches(allocator), distortionBatches(allocator),
@@ -534,6 +538,8 @@ struct RenderViewResult {
     Array<uint32> visibleRows;
     // visibleRows의 인스턴스 묶음 가운데 보이는 chunk다(55.5절).
     VisibleInstances visibleInstances;
+    // 이 카메라가 인스턴스 묶음마다 고른 LOD다(55.6절). 보이지 않는 묶음도 있다(cascade가 읽는다).
+    InstanceLodSelection instanceLods;
     // visibleRows를 나눈 것이다(Docs/Design/Polyte 5.1.1절). Polyte로 그리는 인스턴스가 없으면
     // 비었다.
     PolyteViewRows polyte;
@@ -543,14 +549,19 @@ struct RenderViewResult {
 
     // 이 view가 그리는 행 전부와 묶음의 보이는 부분이다.
     DrawRows VisibleDrawRows() const noexcept {
-        return DrawRows(visibleRows.View(), &visibleInstances);
+        return DrawRowsOf(visibleRows.View());
+    }
+
+    // visibleRows 가운데 rows만 그리는 목록이다.
+    DrawRows DrawRowsOf(Span<const uint32> rows) const noexcept {
+        return DrawRows(rows, &visibleInstances, &instanceLods);
     }
 
     // depth prepass, velocity, base pass를 보통 메시로 그리는 행이다. 이 pass들의 간추리기 후보
     // 번호는 이 목록에서 센다(CandidatesOfRow).
     DrawRows MeshRows() const noexcept {
-        return DrawRows(polyte.candidates.IsEmpty() ? visibleRows.View() : polyte.meshRows.View(),
-                        &visibleInstances);
+        return DrawRowsOf(polyte.candidates.IsEmpty() ? visibleRows.View()
+                                                      : polyte.meshRows.View());
     }
 
     // depth prepass 묶음이다(offset은 Renderer::InstanceIndices() 안).
@@ -1359,6 +1370,13 @@ private:
     // 오류: 할당 실패.
     Result<void> AddShadowGroup(const RenderScene& scene, usize firstView, usize viewCount,
                                 const uint32* directionalRow) noexcept;
+    // 화면 view 여럿이 같이 쓰는 그림자의 LOD를 고른다(55.6절 — ShadowFrame::instanceLods). 오류:
+    // 할당 실패.
+    Result<void> SelectSharedShadowLods(const RenderScene& scene) noexcept;
+    // 그림자 묶음의 view들이 같이 쓰는 그림자(local, 물체별)의 판정표와, 그림자 view 하나의
+    // 판정표다. voxel 태양 그림자는 카메라와 무관하므로 null(첫 LOD)이다.
+    const InstanceLodSelection* GroupShadowLods(const ShadowViewGroup& group) const noexcept;
+    const InstanceLodSelection* ShadowLodsOf(const ShadowViewSetup& setup) const noexcept;
     // 만들고 있는 묶음에 그림자 view 하나를 더한다. firstView는 그 묶음의 첫 view다.
     Result<void> PushShadowView(ShadowViewSetup setup, usize firstView) noexcept;
     // directional의 물체별 그림자(53.3·30.6.6절 — RendererObjectShadows.cpp)를 만들고 있는 묶음에

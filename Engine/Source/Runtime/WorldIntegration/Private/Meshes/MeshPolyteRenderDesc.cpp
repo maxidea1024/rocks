@@ -77,6 +77,7 @@ Result<void> MakeMeshPolyteRenderDesc(const MeshPolyte& polyte, Span<const uint8
     out.desc.texCoordChannels = polyte.texCoordChannels;
     out.desc.colors = polyte.colors;
     out.desc.voxels = polyte.HasVoxels();
+    out.desc.fallbackError = polyte.fallbackError;
     out.desc.uvDensities = out.uvDensities.View();
     out.desc.tables = out.tables.View();
     out.desc.pageBytes = out.pageBytes.View();

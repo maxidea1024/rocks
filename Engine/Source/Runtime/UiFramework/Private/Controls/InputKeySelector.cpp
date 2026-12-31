@@ -39,8 +39,7 @@ Result<void> InputKeySelector::Construct(Args&& args) noexcept {
     return result;
 }
 
-InputKeySelector::InputKeySelector(Allocator& allocator) noexcept
-    : Button(allocator) {
+InputKeySelector::InputKeySelector(Allocator& allocator) noexcept : Button(allocator) {
     // 키 이름은 가운데다(UE SInputKeySelector의 ETextJustify::Center).
     SetContentAlignment(StackAlignment::Center, StackAlignment::Center);
 }

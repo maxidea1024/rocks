@@ -325,7 +325,7 @@ namespace embree
 namespace embree
 {
   /*! set affinity of the calling thread */
-  void setAffinity(ssize_t affinity)
+  void setAffinity(ssize_t affinity [[maybe_unused]])
   {
 #if !defined(__ARM_NEON) // affinity seems not supported on M1 chip
     

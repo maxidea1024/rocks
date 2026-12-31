@@ -717,7 +717,7 @@ OIDN_NAMESPACE_BEGIN
   // Opaque locally unique identifier (LUID) of a physical device
   struct LUID
   {
-    union
+    __extension__ union
     {
       struct
       {

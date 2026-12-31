@@ -74,8 +74,8 @@ void RenderSceneSubsystem::NotePageChanges() noexcept {
                               Span<const SceneMaterialRef> materials) noexcept {
             record.usesDirty = record.usesDirty || HasChangedRuntimeTextures(materials);
         };
-        virtualTextureLods_.ForEachReadyLod(primitive.virtualTextureLods, note);
-        virtualTextureLods_.ForEachReadyLod(primitive.virtualTextureLodsSent, note);
+        instanceLods_.ForEachReadyLod(primitive.instanceLods, note);
+        instanceLods_.ForEachReadyLod(primitive.instanceLodsSent, note);
     }
 
     // 런타임 머티리얼은 Prepare가 화면의 기록과 함께 본다.
@@ -97,8 +97,8 @@ VirtualTextureIds RenderSceneSubsystem::VirtualTexturesOf(ObjectHandle component
 void RenderSceneSubsystem::RecordPageTextures(TextureUseRecorder& recorder, Primitive& primitive,
                                               ErrorCode& failure) noexcept {
     TextureUserRecord& record = primitive.pageTextures;
-    const uint64 lods = virtualTextureLods_.RevisionOf(primitive.virtualTextureLods);
-    const uint64 lodsSent = virtualTextureLods_.RevisionOf(primitive.virtualTextureLodsSent);
+    const uint64 lods = instanceLods_.RevisionOf(primitive.instanceLods);
+    const uint64 lodsSent = instanceLods_.RevisionOf(primitive.instanceLodsSent);
     record.usesDirty =
         record.usesDirty || lods != primitive.pageLods || lodsSent != primitive.pageLodsSent;
     // 인스턴스와 자세는 알리지 않고 배율을 바꾼다.
@@ -137,9 +137,9 @@ Result<void> RenderSceneSubsystem::WritePageTextures(TextureUseRecorder& recorde
     values.scale = values.worldScale / texel;
     // 렌더러가 LOD 목록을 받기 전에는 인스턴스의 메시로 그린다. 새 목록을 기다리는 동안에는 보낸
     // 것으로 그린다.
-    TextureUserSections sections[1 + 2 * render::RenderMaxVirtualTextureLods];
+    TextureUserSections sections[1 + 2 * render::RenderMaxInstanceLods];
     usize count = 0;
-    if (primitive.virtualTextureLodsSent == VirtualTextureLodLists::None) {
+    if (primitive.instanceLodsSent == InstanceLodLists::None) {
         sections[count].mesh = primitive.sceneMesh ? nullptr : &primitive.mesh;
         sections[count].materials = primitive.materials.View();
         sections[count].drawn = primitive.materialIds.View();
@@ -152,9 +152,9 @@ Result<void> RenderSceneSubsystem::WritePageTextures(TextureUseRecorder& recorde
         sections[count].materials = materials;
         ++count;
     };
-    virtualTextureLods_.ForEachReadyLod(primitive.virtualTextureLodsSent, add);
-    if (primitive.virtualTextureLods != primitive.virtualTextureLodsSent) {
-        virtualTextureLods_.ForEachReadyLod(primitive.virtualTextureLods, add);
+    instanceLods_.ForEachReadyLod(primitive.instanceLodsSent, add);
+    if (primitive.instanceLods != primitive.instanceLodsSent) {
+        instanceLods_.ForEachReadyLod(primitive.instanceLods, add);
     }
 
     return WriteTextureUse(recorder, values, Span<const TextureUserSections>(sections, count),

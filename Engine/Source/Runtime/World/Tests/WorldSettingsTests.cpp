@@ -762,16 +762,16 @@ TEST(WorldSettings_RepairLevel) {
         params.level = source.Value();
         auto night = fixture.author->SpawnActor<ArenaNightWorldSettings>(params);
         REQUIRE(night);
-        REQUIRE(fixture.author->With<ArenaNightWorldSettings>(
-            night.Value(), [](ArenaNightWorldSettings& value) noexcept {
-                value.rounds = 7;
-                value.moonlight = 0.5f;
+        const auto fillSettings = [](ArenaNightWorldSettings& value) noexcept {
+            value.rounds = 7;
+            value.moonlight = 0.5f;
 #if ROCKS_WITH_EDITOR_DATA
-                return value.SetLabel("Night Settings");
+            return value.SetLabel("Night Settings");
 #else
-                return Result<void>::Success();
+            return Result<void>::Success();
 #endif
-            }));
+        };
+        REQUIRE(fixture.author->With<ArenaNightWorldSettings>(night.Value(), fillSettings));
         const Guid guid =
             fixture.author
                 ->With<Actor>(night.Value(),

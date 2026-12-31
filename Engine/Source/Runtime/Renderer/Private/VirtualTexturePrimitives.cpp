@@ -145,27 +145,6 @@ Result<void> VirtualTexturePrimitives::Reserve(const SceneChangeList& changes,
         }
     }
 
-    for (const RenderVirtualTextureLods& update : changes.virtualTextureLods) {
-        const uint32 row = update.id.slot.index;
-        if (update.id.IsNull() || row >= entries_.Size() || !entries_[row]) {
-            continue;
-        }
-
-        usize materials = 0;
-        for (const RenderVirtualTextureLod& lod : update.lods) {
-            materials += lod.sectionMaterials.Size();
-        }
-
-        Entry& entry = *entries_[row];
-        if (auto grown = entry.lods.TryEnsureCapacity(update.lods.Size()); !grown) {
-            return grown;
-        }
-
-        if (auto grown = entry.lodMaterials.TryEnsureCapacity(materials); !grown) {
-            return grown;
-        }
-    }
-
     return EnsureLists();
 }
 
@@ -202,7 +181,7 @@ Result<void> VirtualTexturePrimitives::EnsureEntry(uint32 row, usize rowCount) n
         return Result<void>::Success();
     }
 
-    auto created = UniquePtr<Entry>::TryMake(*allocator_, *allocator_);
+    auto created = UniquePtr<Entry>::TryMake(*allocator_);
     if (!created) {
         return Result<void>::Failure(created.Error());
     }
@@ -300,38 +279,11 @@ void VirtualTexturePrimitives::Remove(uint32 row) noexcept {
         removedSorted_ = false;
     }
 
-    entry->lods.Clear();
-    entry->lodMaterials.Clear();
     const uint32 last = rows_[rows_.Size() - 1];
     rows_[entry->listIndex] = last;
     entries_[last]->listIndex = entry->listIndex;
     entry->listIndex = NoIndex;
     (void)rows_.TryPopBack();
-}
-
-void VirtualTexturePrimitives::SetLods(uint32 row,
-                                       Span<const RenderVirtualTextureLod> lods) noexcept {
-    Entry& entry = *entries_[row];
-    entry.lods.Clear();
-    entry.lodMaterials.Clear();
-    // 자리는 Reserve가 잡았다.
-    for (const RenderVirtualTextureLod& lod : lods) {
-        (void)entry.lods.TryPushBack(
-            VirtualTextureLod{lod.lod, lod.mesh, static_cast<uint32>(entry.lodMaterials.Size()),
-                              static_cast<uint32>(lod.sectionMaterials.Size())});
-        (void)entry.lodMaterials.TryAppend(lod.sectionMaterials);
-    }
-
-    Touch(row);
-}
-
-Span<const VirtualTextureLod> VirtualTexturePrimitives::Lods(uint32 row) const noexcept {
-    return Find(row) != nullptr ? entries_[row]->lods.View() : Span<const VirtualTextureLod>();
-}
-
-Span<const RenderMaterialId>
-VirtualTexturePrimitives::LodMaterials(uint32 row, const VirtualTextureLod& lod) const noexcept {
-    return entries_[row]->lodMaterials.View().Slice(lod.firstMaterial, lod.materialCount);
 }
 
 uint32 VirtualTexturePrimitives::SetFlags(uint32 row, uint32 flags) noexcept {

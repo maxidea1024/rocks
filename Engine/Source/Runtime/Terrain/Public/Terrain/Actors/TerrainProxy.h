@@ -235,6 +235,14 @@ public:
                    Help = "Maximum draw distance of the terrain components (0 means no limit).")
     float maxDrawDistance = 0.0f;
 
+    // 텍스처 스트리밍이 화면에 필요한 크기에 곱하는 값이다(UE StreamingDistanceMultiplier —
+    // 덮어쓰기 가능). 크면 더 멀리서도 선명한 텍스처를 올린다. 0이면 가장 작은 mip만 요구한다.
+    // 음수는 0으로 본다. 가상 텍스처의 페이지에 그릴 때 필요한 크기에는 곱하지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "Texture Streaming", Advanced, Min = 0,
+                   Help = "Scales the distance at which the textures of the terrain material are "
+                          "streamed in. Higher values keep sharper textures at a distance.")
+    float streamingDistanceMultiplier = 1.0f;
+
     // bounds의 Z 넓힘(cm)이다(UE Negative·PositiveZBoundsExtension — 덮어쓰기 가능, world position
     // offset으로 모양을 바꾸는 머티리얼용).
     ROCKS_PROPERTY(Edit, Category = "Terrain", Units = "Centimeters",

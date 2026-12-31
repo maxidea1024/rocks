@@ -39,8 +39,8 @@ ROCKS_POLYTE_SHADING_CONSTANT PolyteBinArgsGroupSize = 64u;
 ROCKS_POLYTE_SHADING_CONSTANT PolyteMaterialClusterGroupSize = 64u;
 // 칸 수에 더하는 플래그다: 고정 기능 섹션도 자기 bin의 칸에 넣는다(5.8.4절).
 ROCKS_POLYTE_SHADING_CONSTANT PolyteListEveryBin = 1u << 31u;
-// voxel을 가진 메시가 있다(10.6.5절). 보통은 view의 마지막 칸이 voxel이고, PolyteListEveryBin이면 자기 bin의 칸에
-// 삼각형과 섞여 든다.
+// voxel을 가진 메시가 있다(10.6.5절). 보통은 view의 마지막 칸이 voxel이고, PolyteListEveryBin이면
+// 자기 bin의 칸에 삼각형과 섞여 든다.
 ROCKS_POLYTE_SHADING_CONSTANT PolyteListVoxels = 1u << 30u;
 
 // ---- bin의 플래그(PolyteBinFlags) ----

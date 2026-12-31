@@ -2,11 +2,11 @@
 
 #include <Config/CVar.h>
 
-// CVar CVR4 시험이다(Docs/Design/CVarSystem/README.ko.md 9·12절): 봉인 때 부팅 값을 불변 부팅 블록으로
-// 굳히고 봉인 뒤 snapshot이 공유한다, 봉인 뒤 직접 쓰기(콘솔)는 BootSealed로 넣을 때 거부, 파일 층
-// 변경은 재시작 대기(되돌리면 없어진다), 파생·휘발 층은 BootValueIgnored, UserSetting 부팅 변수의
-// 사용자 층 쓰기는 다음 실행용 대기, 봉인 뒤 등록한 부팅 변수는 등록 때 값으로 굳는다(봉인 뒤 바로
-// 쓰는 층의 대기 값은 받지 않고 BootSealed), 남은 쓰기가 있으면 봉인은 Busy, 대기 값 늦은
+// CVar CVR4 시험이다(Docs/Design/CVarSystem/README.ko.md 9·12절): 봉인 때 부팅 값을 불변 부팅
+// 블록으로 굳히고 봉인 뒤 snapshot이 공유한다, 봉인 뒤 직접 쓰기(콘솔)는 BootSealed로 넣을 때 거부,
+// 파일 층 변경은 재시작 대기(되돌리면 없어진다), 파생·휘발 층은 BootValueIgnored, UserSetting 부팅
+// 변수의 사용자 층 쓰기는 다음 실행용 대기, 봉인 뒤 등록한 부팅 변수는 등록 때 값으로 굳는다(봉인
+// 뒤 바로 쓰는 층의 대기 값은 받지 않고 BootSealed), 남은 쓰기가 있으면 봉인은 Busy, 대기 값 늦은
 // 적용(LateBound), ReportUnresolved(`did you mean`·명령 이름·멱등), TakeDiagnostics(넘친 수·자기
 // 자신), DescribeConsoleSetting.
 // 봉인 전 BootCVar::Get의 Fatal은 CVarThreadTests.cpp의 사망 시험이다.

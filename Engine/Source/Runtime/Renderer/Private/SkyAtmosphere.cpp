@@ -1371,7 +1371,8 @@ bool IntegrateSkyAerialPerspective(const RenderSkyAtmosphereDesc& atmosphere,
         return false;
     }
 
-    const SkyAerialRay ray = MakeSkyAerialRay(atmosphere, view, PlanetCameraKm(view), direction, lengthKm);
+    const SkyAerialRay ray =
+        MakeSkyAerialRay(atmosphere, view, PlanetCameraKm(view), direction, lengthKm);
     if (!ray.isInAtmosphere) {
         return false;
     }

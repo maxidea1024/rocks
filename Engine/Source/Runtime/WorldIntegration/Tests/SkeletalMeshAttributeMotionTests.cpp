@@ -1,4 +1,5 @@
 #include "GivenPoseRig.h"
+#include "MeshScriptTestSupport.h"
 
 #include <Animation/ClipPlaybackAttribute.h>
 #include <Animation/RootMotionMode.generated.h>
@@ -26,7 +27,20 @@ constexpr float PlayedSpeed = 96.0f;
 constexpr float PlayedArmX = 60.0f;
 
 // 자세를 계산할 때마다 뿌리 본에 같은 이동량을 적는 자리에, 값이 하나뿐인 클립 속성을 쓴다.
+// 컴포넌트가 속성을 글자로 찾으므로 World에 이름 pool이 있어야 한다.
 struct DeltaRig : PlayRig {
+    DeltaRig() noexcept {
+        ready = ready && mesh_script_fixture::UseWorldWithNames(*this) && MakeRoot();
+        // 앞의 것은 바꾸기 전 World의 컴포넌트다.
+        source = ready ? fixture.AddMesh() : ObjectHandle{};
+        ready = !source.IsNull();
+    }
+
+    ~DeltaRig() noexcept {
+        // 이름 pool이 World보다 먼저 사라지지 않게 한다.
+        fixture.world.Reset();
+    }
+
     bool AddDelta(AnimationClipData& data) noexcept {
         ClipPlaybackAttribute attribute(fixture.allocator);
         attribute.bone = N("root");

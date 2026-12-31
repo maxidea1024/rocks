@@ -438,7 +438,7 @@ namespace embree
                                        Vec3vf4& p1,
                                        Vec3vf4& p2,
                                        Vec3vf4& p3,
-                                       const QuadMesh* mesh,
+                                       const QuadMesh* mesh [[maybe_unused]],
                                        const Scene *const scene,
                                        const int itime) const
   {

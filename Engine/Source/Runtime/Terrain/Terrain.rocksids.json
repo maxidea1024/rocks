@@ -1186,6 +1186,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainProxy::streamingDistanceMultiplier",
+      "id": "6e4e5fe470804bf6bca2a7f197dbefb6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainProxy::stripPhysicsWhenCookedServer",
       "id": "6225096c455b4394bf7c11b15095b24d",
       "aliases": [],

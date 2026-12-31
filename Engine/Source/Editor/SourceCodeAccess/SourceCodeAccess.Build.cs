@@ -24,13 +24,17 @@ public sealed class SourceCodeAccess : EngineModuleRules
     {
         string backend = $"{ModuleDirectory}/Private";
         bool windows = context.Platform == NativePlatform.Windows;
+        bool mac = context.Platform == NativePlatform.MacOS;
+        string platformDirectory = windows ? "Win64" : mac ? "Mac" : "Unsupported";
         NativeModuleInput input = base.Configure(context);
         return input with
         {
-            Sources = [ModuleEntrySource(context), .. context.Sources($"{backend}/Common", windows ? $"{backend}/Win64" : $"{backend}/Unsupported")],
+            Sources = [ModuleEntrySource(context), .. context.Sources($"{backend}/Common", $"{backend}/{platformDirectory}")],
             // advapi32 reads the Visual Studio Code open command from the registry (RegGetValueW). ole32 and oleaut32 call a running Visual
             // Studio (running object table, IDispatch, BSTR and VARIANT); shell32 finds the vswhere folder (SHGetKnownFolderPath).
-            SystemLibraries = windows ? ["advapi32", "ole32", "oleaut32", "shell32"] : []
+            SystemLibraries = windows ? ["advapi32", "ole32", "oleaut32", "shell32"] : [],
+            // Cocoa finds the Visual Studio Code application by its bundle identifier (NSWorkspace).
+            Frameworks = mac ? ["Cocoa"] : []
         };
     }
 }

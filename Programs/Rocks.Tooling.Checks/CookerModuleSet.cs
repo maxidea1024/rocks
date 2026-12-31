@@ -17,6 +17,10 @@ public static class CookerModuleSet
 
     private const string Rule = "cooker-module-set";
 
+    // 쿠커가 링크하지 않아도 되는 엔진 모듈이다(3.10절 4항). 셰이더 타입·에셋 타입이 없고, 링크하면 실행 파일 폴더에 큰 재배포 파일이 따라온다:
+    // 웹 페이지 엔진과 CEF(약 400 MB — Docs/Design/UiToolkit 54.4절).
+    private static readonly HashSet<string> HostOnlyModules = new(StringComparer.Ordinal) { "WebBrowserChromium", "Cef" };
+
     // Commandlet이 빌드되는 호스트다.
     private static readonly (NativePlatform Platform, NativeArchitecture Architecture)[] Hosts =
     [
@@ -112,7 +116,7 @@ public static class CookerModuleSet
                 NativeModuleInput module = byName[name];
                 bool engineModule = module.Kind != NativeModuleKind.Executable && !pluginModules.Contains(name) &&
                                     module.Type is ModuleType.Runtime or ModuleType.ClientOnly;
-                if (engineModule && !cooker.Contains(name))
+                if (engineModule && !cooker.Contains(name) && !HostOnlyModules.Contains(name))
                 {
                     failures.Add(new($"target {target}", 0, Rule,
                         $"{Rule}: target {target} ({platform} Release) module {name} is not linked into the {CookerTarget}"));

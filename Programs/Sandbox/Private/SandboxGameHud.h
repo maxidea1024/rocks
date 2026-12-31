@@ -201,6 +201,8 @@ private:
     bool OpenPauseMenu() noexcept;
 
     void UpdateConversation() noexcept;
+    // 웹 페이지 엔진이 있으면 HUD의 웹 화면에 잇는다. HUD Widget을 붙이기 전에 부른다.
+    void AttachWebBrowsers(Engine& engine, screen::ScreenHost& screen) noexcept;
     // 화면 판독기와 UI 자동화 도구를 잇는다(Docs/Design/UiToolkit 53.14.5절).
     void AttachAccessibility() noexcept;
     // HUD의 편집 칸을 창의 IME에 잇는다(Docs/Design/UiToolkit 53.18절). SetTextInputEnabled로

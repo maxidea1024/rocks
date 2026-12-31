@@ -4,6 +4,7 @@
 
 #include "MaterialSelfCheckMenus.h"
 
+#include <Core/Text/String.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <ToolElements/ToolBars/ToolBar.h>
 #include <ToolElements/ToolBars/ToolBarComboButton.h>
@@ -100,8 +101,9 @@ ui::MenuRow* FindIconRow(ui::Element& root, const ui::VectorImageKey& icon) noex
     return nullptr;
 }
 
-// 넘침 메뉴에서 아이콘이 icon인 하위 메뉴까지 펼쳐 캡처한다.
-bool CaptureOverflowMenu(ui::ToolBar& bar, const ui::VectorImageKey& icon, StringView capture,
+// 넘침 메뉴에서 findRow(메뉴 내용)가 찾은 하위 메뉴까지 펼쳐 캡처한다.
+template <class FindRow>
+bool CaptureOverflowMenu(ui::ToolBar& bar, const FindRow& findRow, StringView capture,
                          const PanelSelfCheckContext& context) noexcept {
     ui::ToolBarComboButton* overflow = bar.OverflowButton();
     if (overflow == nullptr || !overflow->Open()) {
@@ -109,7 +111,7 @@ bool CaptureOverflowMenu(ui::ToolBar& bar, const ui::VectorImageKey& icon, Strin
     }
 
     ui::MenuRow* row = context.drawFrames.Execute() && overflow->MenuContent() != nullptr
-                           ? FindIconRow(*overflow->MenuContent(), icon)
+                           ? findRow(*overflow->MenuContent())
                            : nullptr;
     const bool shown = row != nullptr && !row->LabelText().IsEmpty() && row->Open() &&
                        context.drawFrames.Execute() && row->IsOpen() &&
@@ -154,8 +156,29 @@ bool CaptureIconMenu(ui::Element& root, const ui::VectorImageKey& icon, StringVi
                      const PanelSelfCheckContext& context) noexcept {
     ui::ToolBarComboButton* combo = FindIconCombo(root, icon);
     ui::ToolBar* bar = combo != nullptr ? FindOverflowingToolBar(*combo) : nullptr;
-    return bar != nullptr ? CaptureOverflowMenu(*bar, icon, capture, context)
+    const auto findRow = [&icon](ui::Element& menu) noexcept { return FindIconRow(menu, icon); };
+    return bar != nullptr ? CaptureOverflowMenu(*bar, findRow, capture, context)
                           : CaptureComboMenu(combo, capture, context);
+}
+
+bool CaptureSettingsMenu(Allocator& allocator, ui::Element& root, StringView capture,
+                         const PanelSelfCheckContext& context) noexcept {
+    ui::ToolBarComboButton* combo = FindSettingsCombo(root);
+    ui::ToolBar* bar = combo != nullptr ? FindOverflowingToolBar(*combo) : nullptr;
+    if (bar == nullptr) {
+        return CaptureComboMenu(combo, capture, context);
+    }
+
+    // 넘침 메뉴에서 옵션 콤보는 아이콘 없이 이름만 있는 줄이다.
+    String label(allocator);
+    if (!root.ResolveDisplayText(combo->Block()->OverflowLabel(), label)) {
+        return false;
+    }
+
+    const auto findRow = [&label](ui::Element& menu) noexcept {
+        return FindMenuRow(&menu, label.View());
+    };
+    return CaptureOverflowMenu(*bar, findRow, capture, context);
 }
 
 ui::MenuRow* FindMenuRow(ui::Element* root, StringView label) noexcept {
