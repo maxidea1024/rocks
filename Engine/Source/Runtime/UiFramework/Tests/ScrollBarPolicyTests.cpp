@@ -4,7 +4,9 @@
 #include <UiFramework/Application/UiTimer.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Scrolling/ScrollView.h>
+#include <UiFramework/Text/TextLabel.h>
 
 // 스크롤 막대 표시 정책 시험이다(Docs/Design/UiToolkit 23.6절 — UE SScrollBar GetThumbOpacity·
 // ShouldBeVisible·bHideWhenNotInUse·AlwaysShowScrollbar): 불투명도 식(주입 시각 0·0.2·0.3·0.4초),
@@ -187,6 +189,36 @@ TEST(UiFramework_ScrollViewMeasuresItsContentAtTheWidthItGets) {
     // 폭 100에서는 맞고 막대 칸을 빼면 넘치는 내용은 막대 없이 둔다.
     show(4900);
     CHECK(shown == PolicyView);
+    app.Shutdown();
+}
+
+// 스크롤 창은 배치할 때마다 칸의 폭으로 재지만, 글은 놓인 폭의 자리에 남는다. 글의 기하가 그대로라
+// 다시 놓지 않으면 칸의 가운데로 옮겨진 채 그려진다.
+TEST(UiFramework_ScrollViewMeasuringDoesNotMoveCenteredText) {
+    SystemAllocator allocator;
+    Application app(allocator);
+    auto scroll = SharedPtr<ScrollView>::TryMake(allocator, allocator);
+    auto column = SharedPtr<VerticalStack>::TryMake(allocator, allocator);
+    auto made = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    REQUIRE(scroll && column && made);
+    TextLabel& label = *made.Value();
+    const text::TextCluster letters[] = {{.byteEnd = 1, .advance = 50},
+                                         {.byteEnd = 2, .advance = 50}};
+    REQUIRE(label.SetShapedText("AB", letters, {}, 12, false));
+    REQUIRE(label.SetLayoutOptions(0, text::TextAlignment::Center, false));
+    REQUIRE(column.Value()->TryAddSlot(made.Value(), {.alignment = StackAlignment::Start}));
+    REQUIRE(scroll.Value()->TryAddChild(column.Value()));
+    app.SetRoot(scroll.Value());
+    const auto draw = [&](float height) noexcept {
+        CHECK(app.UpdatePaintCache(Geometry::Root({300, height}, {}), 1));
+        CHECK(label.GetGeometry().size.x == 100);
+        return label.Layout().VisualClusters()[0].x;
+    };
+    CHECK(draw(50) == 0);
+    // 이미 보이는 것을 보이게 해 달라는 요청은 스크롤 창만 다시 놓는다.
+    scroll.Value()->RequestScrollIntoView(made.Value(), ScrollIntoViewAlignment::Nearest);
+    CHECK(draw(50) == 0);
+    CHECK(draw(60) == 0);
     app.Shutdown();
 }
 
