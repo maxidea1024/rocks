@@ -36,7 +36,8 @@ void FailEditorCookHandle(EditorPrepareHandleSlot& slot, ErrorCode error,
     slot.diagnostic.asset = slot.asset;
 }
 
-// 일 결과를 실패로 둔다(기록 전체의 실패 — 거두기가 기록에 옮긴다).
+// 일 결과를 실패로 둔다(기록 전체의 실패 — 거두기가 기록에 옮긴다). 취소가 아니면 부르기 전에
+// 원인을 로그로 남긴다 — 진단에 그렇게 적으므로 AssetManager와 그 위는 다시 남기지 않는다(22.11절).
 void FailEditorJob(EditorPrepareJob& job, ErrorCode error, AssetDiagnosticCode code, AssetId asset,
                    AssetId related) noexcept {
     job.state = EditorPrepareRecordState::Failed;
@@ -46,9 +47,10 @@ void FailEditorJob(EditorPrepareJob& job, ErrorCode error, AssetDiagnosticCode c
     job.diagnostic.error = error;
     job.diagnostic.asset = asset;
     job.diagnostic.related = related;
+    job.diagnostic.reported = error != ErrorCode::None && error != ErrorCode::Cancelled;
 }
 
-// 기록 전체를 실패로 둔다.
+// 기록 전체를 실패로 둔다. 부르기 전에 원인을 로그로 남긴다.
 void FailEditorCookRecord(EditorPrepareRecord& record, ErrorCode error, AssetDiagnosticCode code,
                           AssetId asset, AssetId related) noexcept {
     record.state = EditorPrepareRecordState::Failed;
@@ -58,10 +60,11 @@ void FailEditorCookRecord(EditorPrepareRecord& record, ErrorCode error, AssetDia
     record.diagnostic.error = error;
     record.diagnostic.asset = asset;
     record.diagnostic.related = related;
+    record.diagnostic.reported = true;
 }
 
 // diagnostics의 경고·오류를 로그로 남기고(쿠킹 7) 가장 앞(CookDiagnosticBefore 순) 오류 진단을
-// first에 고른다.
+// first에 고른다. 원인을 찾은 곳이 이미 Error를 남긴 진단은 Info다(22.11절 EPS23).
 void LogEditorCookDiagnostics(AssetId root, Span<const CookDiagnostic> diagnostics,
                               const CookDiagnostic*& first) noexcept {
     for (const CookDiagnostic& diagnostic : diagnostics) {
@@ -73,10 +76,18 @@ void LogEditorCookDiagnostics(AssetId root, Span<const CookDiagnostic> diagnosti
             continue;
         }
 
-        Log::Error(detail::LogEditorAssetSource,
-                   "Editor source preparation of {Root}: {Code} {Asset} {Related}: {Error}", root,
-                   AssetDiagnosticName(diagnostic.code), diagnostic.asset, diagnostic.related,
-                   ErrorCodeName(diagnostic.error));
+        if (diagnostic.reported) {
+            Log::Info(detail::LogEditorAssetSource,
+                      "Editor source preparation of {Root}: {Code} {Asset} {Related}: {Error}",
+                      root, AssetDiagnosticName(diagnostic.code), diagnostic.asset,
+                      diagnostic.related, ErrorCodeName(diagnostic.error));
+        } else {
+            Log::Error(detail::LogEditorAssetSource,
+                       "Editor source preparation of {Root}: {Code} {Asset} {Related}: {Error}",
+                       root, AssetDiagnosticName(diagnostic.code), diagnostic.asset,
+                       diagnostic.related, ErrorCodeName(diagnostic.error));
+        }
+
         if (first == nullptr || CookDiagnosticBefore(diagnostic, *first)) {
             first = &diagnostic;
         }
@@ -292,6 +303,12 @@ Result<void> RunEditorCook(EditorAssetSource::Impl& impl) noexcept {
     Result<void> cooked = CookPackages(allocator, runRequest, run);
     job.cooked = run.cooked;
     if (!cooked) {
+        // 앞에서 실패한 에셋의 원인은 함수 오류(할당 등)와 다르므로 버리지 않는다. 놓여 취소된 일은
+        // 볼 사람이 없다.
+        if (cooked.Error() != ErrorCode::Cancelled) {
+            LogEditorCookDiagnostics(job.root, run.diagnostics.View(), first);
+        }
+
         return cooked;
     }
 
@@ -469,6 +486,7 @@ bool PrepareEditorJob(EditorAssetSource::Impl& impl, uint32 recordIndex) noexcep
     Result<void> collected = impl.derived.Refresh();
     if (collected) {
         collected = CollectEditorCookRoots(impl, recordIndex, job.rootIds);
+        detail::LogEditorHandleFailures(impl, recordIndex);
     }
 
     if (!collected) {

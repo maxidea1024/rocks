@@ -252,7 +252,8 @@ private:
 
     // 에셋을 요청하고 준비 callback을 건다.
     Result<void> Request(AssetId material, Version& version) noexcept;
-    void OnReady(AssetId material, uint64 serial, Result<AssetLease> lease) noexcept;
+    // reported: 실패의 원인을 이미 Error로 남겼다(AssetDiagnostic::reported).
+    void OnReady(AssetId material, uint64 serial, Result<AssetLease> lease, bool reported) noexcept;
     // 판 번호가 바뀌었으면 새 판을 만든다(준비하던 새 판은 버린다).
     void StartNext(AssetId material, Entry& entry) noexcept;
     void DropNext(Entry& entry) noexcept;

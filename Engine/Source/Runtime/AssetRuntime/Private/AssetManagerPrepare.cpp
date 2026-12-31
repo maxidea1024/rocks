@@ -90,9 +90,18 @@ void AssetManager::Impl::AdvancePreparing(uint32 index) noexcept {
             return;
         }
 
-        Log::Error(LogAssetManager, "Preparing asset {Asset} failed: {Error} ({Code})",
-                   ticket.asset, ErrorCodeName(status.error),
-                   AssetDiagnosticName(status.diagnostic.code));
+        // 준비자가 원인을 이미 남겼으면 Error를 되풀이하지 않는다(22.11절 EPS23).
+        if (status.diagnostic.reported) {
+            Log::Info(LogAssetManager, "Preparing asset {Asset} failed: {Error} ({Code})",
+                      ticket.asset, ErrorCodeName(status.error),
+                      AssetDiagnosticName(status.diagnostic.code));
+        } else {
+            Log::Error(LogAssetManager, "Preparing asset {Asset} failed: {Error} ({Code})",
+                       ticket.asset, ErrorCodeName(status.error),
+                       AssetDiagnosticName(status.diagnostic.code));
+        }
+
+        ticket.diagnostic.reported = true;
         return;
     }
 
