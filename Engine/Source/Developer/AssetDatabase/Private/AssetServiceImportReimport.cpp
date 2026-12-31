@@ -2,6 +2,7 @@
 #include "AssetImportFailure.h"
 #include "AssetImportRoles.h"
 #include "AssetImportRun.h"
+#include "EditorPackageReferences.h"
 
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/ImportRecord.h>
@@ -161,19 +162,15 @@ Result<void> AssetService::CheckRecordedReferences(ImportRun& run,
     }
 
     // 그 밖의 미해결 import가 있으면 저장할 수 없다(asset-set과 같다 — 복제·ID 수정과 같은 규칙).
-    const PackageUnresolvedImport* lost =
-        set_.FirstUnresolved(*set_.Find(run.mainId), run.lostReferences.View());
-    if (lost == nullptr) {
-        return Result<void>::Success();
+    AssetDiagnostic diagnostic;
+    auto checked = editor_package_detail::CheckReferences(*allocator_, set_.Registry(),
+                                                          set_.Access(), *set_.Find(run.mainId),
+                                                          run.lostReferences.View(), diagnostic);
+    if (!checked && failure != nullptr) {
+        *failure = diagnostic;
     }
 
-    auto refused = FailImport<void>(failure, AssetDiagnosticCode::MissingDependency,
-                                    ErrorCode::InvalidArgument, run.mainId);
-    if (failure != nullptr) {
-        failure->related = lost->target;
-    }
-
-    return refused;
+    return checked;
 }
 
 Result<void> AssetService::PrepareReimport(ImportRun& run, Span<const AssetId> before, bool open,

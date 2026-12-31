@@ -1,6 +1,7 @@
 #include "AssetDatabaseInternal.h"
 #include "AssetImportFailure.h"
 #include "AssetImportRun.h"
+#include "EditorPackageReferences.h"
 
 #include <AssetDatabase/AssetReimportObserver.h>
 #include <AssetDatabase/AssetService.h>
@@ -490,15 +491,9 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
                     diagnostic.error = ErrorCode::PermissionDenied;
                     diagnostic.asset = referencer;
                     step = Result<void>::Failure(ErrorCode::PermissionDenied);
-                } else if (const PackageUnresolvedImport* lost =
-                               step && info != nullptr ? set_.FirstUnresolved(*info) : nullptr;
-                           lost != nullptr) {
-                    diagnostic = AssetDiagnostic{};
-                    diagnostic.code = AssetDiagnosticCode::MissingDependency;
-                    diagnostic.error = ErrorCode::InvalidArgument;
-                    diagnostic.asset = referencer;
-                    diagnostic.related = lost->target;
-                    step = Result<void>::Failure(ErrorCode::InvalidArgument);
+                } else if (step && info != nullptr) {
+                    step = editor_package_detail::CheckReferences(
+                        allocator, set_.Registry(), set_.Access(), *info, {}, diagnostic);
                 }
 
                 if (step) {
@@ -572,18 +567,14 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
     }
 
     const auto checkReferences = [&](AssetId id) noexcept -> Result<void> {
-        const PackageUnresolvedImport* lost = set_.FirstUnresolved(*set_.Find(id), gone.View());
-        if (lost == nullptr) {
-            return Result<void>::Success();
+        AssetDiagnostic diagnostic;
+        auto checked = editor_package_detail::CheckReferences(
+            allocator, set_.Registry(), set_.Access(), *set_.Find(id), gone.View(), diagnostic);
+        if (!checked && failure != nullptr) {
+            *failure = diagnostic;
         }
 
-        auto refused = FailImport<void>(failure, AssetDiagnosticCode::MissingDependency,
-                                        ErrorCode::InvalidArgument, id);
-        if (failure != nullptr) {
-            failure->related = lost->target;
-        }
-
-        return refused;
+        return checked;
     };
     for (current = 0; current < runs.Size(); ++current) {
         for (const MadeOutput& made : runs[current]->context->Outputs()) {

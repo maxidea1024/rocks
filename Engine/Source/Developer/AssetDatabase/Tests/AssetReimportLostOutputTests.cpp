@@ -136,16 +136,16 @@ TEST(AssetReimportLostOutput_MayStayGone) {
     REQUIRE(service.Reimport(at.scene.lock, "/Game/Rock", {}, {}, at.diagnostics, at.result,
                              &warnings, &at.failure));
     CHECK(at.result.outputs.IsEmpty() && !at.scene.files.Has("Content/Rock_extra.rasset"));
+    // 열 때 끊긴 참조를 알리고, 저장할 때 같은 참조를 비웠다고 알린다. 다른 경고는 없다.
+    usize lost = 0;
     usize dropped = 0;
     for (const EditorWarning& warning : warnings) {
-        dropped += warning.kind == EditorWarningKind::DroppedUnresolvedImport &&
-                           warning.diagnostic.asset == at.rock &&
-                           warning.diagnostic.related == at.lost
-                       ? 1
-                       : 0;
+        CHECK(warning.diagnostic.asset == at.rock && warning.diagnostic.related == at.lost);
+        lost += warning.kind == EditorWarningKind::UnresolvedImport ? 1 : 0;
+        dropped += warning.kind == EditorWarningKind::DroppedUnresolvedImport ? 1 : 0;
     }
 
-    CHECK(dropped > 0 && dropped == warnings.Size());
+    CHECK(dropped > 0 && dropped == lost && lost + dropped == warnings.Size());
     REQUIRE(service.Packages().Open(at.rock));
     const TestAsset* rock = Representative(service.Packages(), at.rock);
     REQUIRE(rock != nullptr);
@@ -279,7 +279,10 @@ TEST(AssetReimportLostOutput_AdoptedOutputsMayPointAtLostOnes) {
     REQUIRE(service.ReimportOpen(scene.lock, "/Game/Rock", {}, {}, observer, diagnostics, opened,
                                  nullptr, &failure));
     REQUIRE(opened.imported.outputs.Size() == 2);
-    CHECK(opened.imported.outputs[1].id == fresh);
+    // 결과는 이어받은 출력이 먼저이고 다시 만든 출력이 뒤다.
+    CHECK(opened.imported.outputs[0].key.View() == "fresh" &&
+          opened.imported.outputs[0].id == fresh &&
+          opened.imported.outputs[1].key.View() == "extra");
 }
 
 // 기록 출력이 아닌 에셋을 잃은 것은 임포트가 고칠 수 없다. 임포터를 부르기 전에 막는다.
