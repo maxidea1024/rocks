@@ -1,10 +1,11 @@
-#include <TestSupport/Test.h>
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <NetSocket/NetConditionSimulator.h>
 #include <NetTestFixtures/NetConnectionBed.h>
 #include <NetTransport/NetPacketWriter.h>
 #include <NetTransport/NetTransportStats.h>
+#include <TestSupport/Test.h>
 
 // 이쪽이 멈춘 시간을 상대나 회선의 탓으로 돌리지 않는 것이다(Docs/Design/GameNetworking 7.54절).
 namespace rocks::net::test {
