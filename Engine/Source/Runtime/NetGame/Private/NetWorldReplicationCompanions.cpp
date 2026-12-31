@@ -392,8 +392,19 @@ bool NetWorldReplication::NoteFollowed(const NetInterestSource::Followed& follow
 void NetWorldReplication::FollowAudiences() noexcept {
     for (;;) {
         interestSource_.MarkUngrouped();
+        // ServerReplication으로 바로 바꾼 것도 여기에 붙은 것이 안다.
+        for (NetObjectId id = replication_.TakeAudienceChanged(); !id.IsNull();
+             id = replication_.TakeAudienceChanged()) {
+            placements_.MarkChanged(replication_.Parts(id)[0].object);
+        }
+
         const auto moved = placements_.Take();
-        if (!moved || moved.Value().IsEmpty()) {
+        if (!moved) {
+            return;
+        }
+
+        if (moved.Value().IsEmpty()) {
+            CheckFollowed();
             return;
         }
 
@@ -404,12 +415,13 @@ void NetWorldReplication::FollowAudiences() noexcept {
                 continue;
             }
 
-            const bool isCompanion = replication_.IsCompanion(object);
-            if (entry.isLoose && !isCompanion && placements_.ReadsAtOnce() &&
-                interestSource_.StandsAlone(entry.actor, object)) {
+            // 붙은 곳이 그대로고 위쪽도 다시 정하라고 하지 않았다. 거의 모든 이동이다.
+            if (!entry.isRelinked && placements_.ReadsAtOnce()) {
                 ++followsSkipped_;
-                continue; // 거의 모든 이동이다
+                continue;
             }
+
+            const bool isCompanion = replication_.IsCompanion(object);
 
             auto changed = isCompanion ? FollowAudience(entry.actor, object)
                                        : Result<bool>::Success(NoteFollowed(
@@ -427,6 +439,31 @@ void NetWorldReplication::FollowAudiences() noexcept {
             return; // 방금 표시한 것을 다시 꺼내면 끝나지 않는다
         }
     }
+}
+
+void NetWorldReplication::CheckFollowed() const noexcept {
+#if ROCKS_BUILD_DEBUG
+    for (const MovedActor& entry : placements_.Taken()) {
+        const NetObjectId object = replication_.Find(entry.actor);
+        if (object.IsNull()) {
+            continue;
+        }
+
+        const ObjectHandle leader =
+            replication_.IsCompanion(object) ? LeaderOf(entry.actor) : ObjectHandle{};
+        if (leader.IsNull()) {
+            ROCKS_ASSERT(interestSource_.IsFollowing(entry.actor, object));
+            continue;
+        }
+
+        // 이끄는 것이 아직 등록되지 않았으면 앞의 것을 둔다.
+        const NetObjectId from = replication_.Find(leader);
+        ROCKS_ASSERT(from.IsNull() ||
+                     (replication_.FilterOf(object) == replication_.FilterOf(from) &&
+                      replication_.OwnerOf(object) == replication_.OwnerOf(from) &&
+                      replication_.GroupOf(object) == replication_.GroupOf(from)));
+    }
+#endif
 }
 
 void NetWorldReplication::StopCompanionsOf(ObjectHandle actor) noexcept {

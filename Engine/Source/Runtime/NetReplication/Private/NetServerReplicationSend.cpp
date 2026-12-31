@@ -162,6 +162,7 @@ void NetServerReplication::DropLostObjects(uint32 revision) noexcept {
         }
 
         if (!StateOf(slot.parts[0]).IsValid()) {
+            ++lostRegistrations_;
             if (const StringView why = mistake(slot.parts[0].object); !why.IsEmpty()) {
                 Log::Error(LogNetRepl, "Object {Index} of {Type} is no longer replicated: {Reason}",
                            index, table_->At(slot.parts[0].schema)->Schema().Name(), why);
@@ -177,6 +178,7 @@ void NetServerReplication::DropLostObjects(uint32 revision) noexcept {
                 continue;
             }
 
+            ++lostRegistrations_;
             if (const StringView why = mistake(part.object); !why.IsEmpty()) {
                 Log::Error(LogNetRepl,
                            "Subobject {Number} of {Type} of object {Index} is no longer "

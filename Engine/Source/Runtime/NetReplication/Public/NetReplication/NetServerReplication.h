@@ -403,6 +403,25 @@ public:
     // 바뀌면 다시 부른다. 바뀌었으면 참이고, 이것에 붙은 것도 다시 부른다. 스스로 정하게 되었으면
     // NotePlace를 기다린다. Custom이 아니거나 옛 번호면 거짓이다.
     ROCKS_NETREPLICATION_API bool FollowJudgement(NetObjectId id, NetObjectId above) noexcept;
+    // 그때 정할 답이다. 바꾸지 않는다. Custom이 아니거나 옛 번호면 null이다.
+    ROCKS_NETREPLICATION_API NetObjectId JudgeUnder(NetObjectId id,
+                                                    NetObjectId above) const noexcept;
+
+    // 받는 연결을 정하는 것(필터와 그 값, 소유 연결, 그룹, 판정을 빌리는 곳)이 바뀐 객체를 하나
+    // 꺼낸다. 더 없으면 null이다. 거기에 붙은 객체가 그것과 함께 보이는지(IsSeenWith)가 달라지므로,
+    // 붙은 곳을 아는 쪽이 패스마다 다 꺼내 다시 정한다. 어느 함수로 바꿨든 나온다. 새로 등록한 것은
+    // 나오지 않는다.
+    ROCKS_NETREPLICATION_API NetObjectId TakeAudienceChanged() noexcept;
+    // 그렇게 바뀐 횟수다. 앞에 읽은 답이 아직 맞는지를 값 하나로 안다.
+    uint64 AudienceMarks() const noexcept {
+        return audienceMarks_;
+    }
+
+    // 등록을 풀지 않았는데 잃은 객체와 부분의 수다. 타입을 다시 읽지 못한 것도 들며, 그때는 살아
+    // 있는 Actor를 더 가리킬 수 없다.
+    uint32 LostRegistrations() const noexcept {
+        return lostRegistrations_;
+    }
     // 판정을 정하는 객체다. 스스로 정하면 자기다. Custom이 아니거나 옛 번호면 null이다.
     ROCKS_NETREPLICATION_API NetObjectId JudgeOf(NetObjectId id) const noexcept;
 
@@ -1535,6 +1554,8 @@ private:
     void Refresh(Connection& connection, uint32 index, bool isLosing = false) const noexcept;
     // 이번 패스에 바뀐 객체를 받는 연결에만 알린다. 연결을 jobs로 나눈다. null이면 혼자 한다.
     void RefreshChanged(NetJobRunner* jobs) noexcept;
+    // 자리는 언제나 있다. 실패하지 않는다.
+    void NoteAudience(uint32 index) noexcept;
     void SetPending(Connection& connection, uint32 index, bool on,
                     bool isLosing = false) const noexcept;
     // 너무 커서 보내지 못한다. 기다리던 RPC도 버린다.
@@ -1764,6 +1785,12 @@ private:
     uint32 countedConnection_ = 0;
     // RefreshChanged가 쓰는 bitmap이다. slots_의 자리를 모두 담고, 부르지 않는 동안 비어 있다.
     Array<uint64> changedObjects_;
+    // TakeAudienceChanged가 꺼낼 것이다. slots_의 자리를 모두 담는다.
+    Array<uint64> audienceChanged_;
+    usize audienceNext_ = 0;
+    uint64 audienceMarks_ = 0;
+    uint32 lostRegistrations_ = 0;
+    bool hasAudienceChanged_ = false;
     // 다음 패스에 바뀐 것으로 칠 자리다. slots_만큼 자리를 잡아 둔다.
     Array<uint32> touched_;
     // InitialOnlyFields::wanted를 기다리는 자리다. slots_만큼 자리를 잡아 둔다.

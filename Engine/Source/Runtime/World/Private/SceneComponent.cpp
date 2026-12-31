@@ -119,6 +119,11 @@ void SceneComponent::ApplyEditEffects(uint16 effects) noexcept {
         // dirty로 만든다.
         if ((effects & EditEffectBit(EditEffect::AbsoluteFlags)) != 0) {
             worldDirty_ = false;
+            MarkRelinked();
+            if (HasWorld()) {
+                // 아래에 붙은 것은 이것을 거쳐 위의 Actor를 따라갈 수도, 아닐 수도 있게 됐다.
+                GetWorld().MarkAttachedMoved(Handle());
+            }
         }
 
         MarkDirty();
@@ -1333,6 +1338,7 @@ Result<void> SceneComponent::LinkParent(ObjectHandle parent, StringView socket) 
         OnDetachingFromParent();
         attachSocket_ = Move(socketName);
         worldDirty_ = false;
+        MarkRelinked();
         MarkDirty();
         return Result<void>::Success();
     }
@@ -1362,6 +1368,7 @@ Result<void> SceneComponent::LinkParent(ObjectHandle parent, StringView socket) 
     attachSocket_ = Move(socketName);
     // 부모가 바뀌면 이미 dirty였더라도 새 부모 기준으로 다시 계산하도록 자손까지 표시한다.
     worldDirty_ = false;
+    MarkRelinked();
     MarkDirty();
     // 이미 dirty인 자손과 부모의 이동을 따로 적지 않는 것에는 위의 표시가 닿지 않는다.
     world.MarkAttachedMoved(self);
@@ -1528,6 +1535,7 @@ void SceneComponent::DetachForDestroy() noexcept {
             component.attachParent_ = {};
             component.attachSocket_.Clear();
             component.worldDirty_ = false;
+            component.MarkRelinked();
             component.MarkDirty();
         });
         (void)orphaned;

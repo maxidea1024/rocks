@@ -180,20 +180,14 @@ NetInterestSource::Followed NetInterestSource::FollowRoot(ObjectHandle actor,
     return Follow(object.Index(), FindRoot(actor, object));
 }
 
-bool NetInterestSource::StandsAlone([[maybe_unused]] ObjectHandle actor,
-                                    NetObjectId object) const noexcept {
-    const NetObjectFilter filter = replication_.FilterOf(object);
-    const bool standsAlone = filter == NetObjectFilter::Custom ? IsJudge(object)
-                             : filter == NetObjectFilter::Spatial
-                                 ? replication_.Interest().RootOf(object.Index()) == object.Index()
-                                 : true;
-#if ROCKS_BUILD_DEBUG
-    ObjectHandle component = RootOf(world_, actor);
-    ROCKS_ASSERT(ParentOf(world_, component).IsNull());
-    ROCKS_ASSERT(!standsAlone || filter != NetObjectFilter::Spatial ||
-                 FindRoot(actor, object) == object.Index());
-#endif
-    return standsAlone;
+bool NetInterestSource::IsFollowing(ObjectHandle actor, NetObjectId object) const noexcept {
+    if (replication_.FilterOf(object) == NetObjectFilter::Custom) {
+        ObjectHandle component = RootOf(world_, actor);
+        return replication_.JudgeOf(object) == replication_.JudgeUnder(object, Climb(component));
+    }
+
+    return !IsSpatial(object) ||
+           replication_.Interest().RootOf(object.Index()) == FindRoot(actor, object);
 }
 
 NetInterestSource::Followed NetInterestSource::FollowLeader(NetObjectId object,

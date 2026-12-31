@@ -82,6 +82,11 @@ public:
     // 복제를 끝내기 직전이다. 마지막 자리를 쓴다. 실패한 것은 마지막으로 쓴 값이 간다.
     void WriteLast(ObjectHandle actor) noexcept;
 
+    // Take가 꺼냈고 Update가 아직 쓰지 않은 것이다.
+    Span<const MovedActor> Taken() const noexcept {
+        return moved_.View();
+    }
+
     // 등록한 actor의 NetTransform이다. 없으면 null이다.
     ObjectHandle TransformOf(NetObjectId object) const noexcept;
 

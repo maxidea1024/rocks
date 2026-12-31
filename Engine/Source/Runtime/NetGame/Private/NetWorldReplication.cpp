@@ -253,6 +253,7 @@ void NetWorldReplication::Prepare() noexcept {
         Sweep();
     }
 
+    RecheckAfterLoss();
     AdvanceCompanions();
     owners_.Recheck();
     dependencies_.Advance();
@@ -1004,6 +1005,19 @@ void NetWorldReplication::Sweep() noexcept {
         SyncActor(actor);
         if (restarts) {
             RestartPlacement(actor);
+        }
+    });
+}
+
+void NetWorldReplication::RecheckAfterLoss() noexcept {
+    if (replication_.LostRegistrations() == lostSeen_) {
+        return;
+    }
+
+    lostSeen_ = replication_.LostRegistrations();
+    world_.ForEachActor([this](ObjectHandle actor) noexcept {
+        if (!replication_.Find(actor).IsNull()) {
+            placements_.MarkChanged(actor);
         }
     });
 }

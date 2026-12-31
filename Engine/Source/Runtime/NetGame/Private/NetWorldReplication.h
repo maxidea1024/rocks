@@ -151,7 +151,7 @@ public:
         return owners_;
     }
 
-    // 움직였지만 붙은 곳을 다시 찾지 않은 횟수다(NetInterestSource::StandsAlone).
+    // 움직였지만 붙은 곳을 다시 찾지 않은 횟수다(MovedActor::isRelinked).
     uint64 FollowsSkipped() const noexcept {
         return followsSkipped_;
     }
@@ -311,6 +311,12 @@ private:
     // 움직인 것 모두의 묶음(7.15절)과 딸린 것의 받는 연결을 맞춘다. 배치를 쓰기 앞에 부른다.
     // 메모리가 없어 못 한 것은 표시가 남아 다음에 다시 한다.
     void FollowAudiences() noexcept;
+    // 디버그 빌드에서, 꺼낸 것 모두의 묶음과 받는 연결이 다시 구한 것과 같은지 본다. 다시 정하라고
+    // 적는 곳이 빠지면 여기서 드러난다.
+    void CheckFollowed() const noexcept;
+    // 살아 있는데 복제를 잃은 것이 있으면 등록한 모든 Actor를 다시 정하게 한다. 거기에 붙은 것이
+    // 무엇인지는 이미 알 수 없다.
+    void RecheckAfterLoss() noexcept;
     // actor를 클라이언트에 남기며 끝내기 앞이다. LeaderOf가 actor인 딸린 것을 가장 아래의 것부터
     // 같은 방식으로 끝낸다.
     void StopCompanionsOf(ObjectHandle actor) noexcept;
@@ -387,6 +393,7 @@ private:
     NetPlacementSource placementSource_;
     NetInterestSource interestSource_;
     uint64 followsSkipped_ = 0;
+    uint32 lostSeen_ = 0;
     NetPlacementWriter placements_;
     NetComponentWriter componentStates_;
     NetOwnerTree owners_;
