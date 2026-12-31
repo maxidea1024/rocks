@@ -6,6 +6,7 @@
 #include <UiCore/LinkService.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Scrolling/ScrollView.h>
 #include <UiFramework/Text/Markdown/MarkdownView.h>
 
@@ -99,7 +100,80 @@ public:
     uint32 calls = 0;
 };
 
+// 표 안 링크의 주소를 한 줄로 적어 두고 요소를 하나 준다. 링크가 둘보다 적으면 주지 않는다.
+struct FooterMaker {
+    explicit FooterMaker(MarkdownTestBench& bench) noexcept : allocator(bench.allocator) {
+        bench.view->SetTableFooter(MarkdownView::TableFooter::CreateRaw(this, &FooterMaker::Make));
+    }
+
+    Result<SharedPtr<Element>> Make(Span<const StringView> links) noexcept {
+        ++calls;
+        seen.Clear();
+        for (const StringView link : links) {
+            seen.Append(link).Append(" ");
+        }
+
+        if (links.Size() < 2) {
+            return Result<SharedPtr<Element>>::Success({});
+        }
+
+        auto made = SharedPtr<Frame>::TryMake(allocator, allocator);
+        if (!made) {
+            return Result<SharedPtr<Element>>::Failure(made.Error());
+        }
+
+        made.Value()->SetDesiredSize({50, 16});
+        return Result<SharedPtr<Element>>::Success(made.Value());
+    }
+
+    Allocator& allocator;
+    StringBuilder<128> seen{allocator};
+    uint32 calls = 0;
+};
+
 } // namespace
+
+// 표 아래 요소는 표 바로 아래에 놓이고 뒤 블록을 민다. 표 밖의 링크는 받지 않는다.
+TEST(UiFramework_MarkdownTableFooterFollowsTheTable) {
+    MarkdownTestBench bench;
+    REQUIRE(bench.Make());
+    FooterMaker maker(bench);
+    REQUIRE(bench.Set("[out](app:0)\n\n| a |\n|---|\n| [x](app:1) |\n| [y](app:2&3) |\n\nend"));
+    REQUIRE(bench.Layout(200));
+    CHECK(maker.seen.View() == "app:1 app:2&3 ");
+    const usize table = bench.Find(MarkdownBlockKind::Table);
+    const usize end = bench.Find(MarkdownBlockKind::Paragraph, 1);
+    REQUIRE(table != MaxSize && end != MaxSize);
+    const SharedPtr<Element> footer = bench.view->TableFooterElement(table);
+    REQUIRE(static_cast<bool>(footer));
+    const MarkdownStyle& style = DefaultMarkdownStyle();
+    const float top = footer->GetGeometry().layout.Apply({}).y;
+    CHECK(top == bench.Bounds(table).max.y + style.itemSpacing);
+    CHECK(bench.Bounds(end).min.y == top + 16 + style.blockSpacing);
+}
+
+// 답이 흘러오는 동안: 줄이 더 붙은 표만 아래 요소를 다시 만들고 앞의 것은 뗀다. 끝난 표는 그대로다.
+TEST(UiFramework_MarkdownTableFooterKeepsUpWithNewRows) {
+    MarkdownTestBench bench;
+    REQUIRE(bench.Make());
+    FooterMaker maker(bench);
+    REQUIRE(bench.Set("| a |\n|---|\n| [x](app:1) |"));
+    const usize table = bench.Find(MarkdownBlockKind::Table);
+    REQUIRE(table != MaxSize);
+    CHECK(!bench.view->TableFooterElement(table));
+    REQUIRE(bench.Set("| a |\n|---|\n| [x](app:1) |\n| [y](app:2) |"));
+    const SharedPtr<Element> two = bench.view->TableFooterElement(table);
+    REQUIRE(static_cast<bool>(two));
+    REQUIRE(bench.Set("| a |\n|---|\n| [x](app:1) |\n| [y](app:2) |\n| [z](app:3) |"));
+    const SharedPtr<Element> three = bench.view->TableFooterElement(table);
+    REQUIRE(static_cast<bool>(three));
+    CHECK(three.Get() != two.Get());
+    CHECK(two->Parent() == nullptr && three->Parent() == bench.view.Get());
+    const uint32 calls = maker.calls;
+    REQUIRE(bench.Set("| a |\n|---|\n| [x](app:1) |\n| [y](app:2) |\n| [z](app:3) |\n\nend"));
+    CHECK(maker.calls == calls);
+    CHECK(bench.view->TableFooterElement(table).Get() == three.Get());
+}
 
 // 블록은 위에서 아래로 쌓이고(블록 간격·제목 위 간격), 코드 바탕·구분선은 줄 끝까지다.
 TEST(UiFramework_MarkdownViewStacksBlocks) {

@@ -198,8 +198,8 @@ const MarkdownDocument* MarkdownView::Document() const noexcept {
 
 void MarkdownView::ChangeStyle(const MarkdownStyle& style) noexcept {
     // 제목 비율·인용 글자색은 블록 RichText에 구워 두므로 다시 만든다(28.3절). 그 밖은 배치만 다시.
-    bool textChanged = !(style.quoteText == style_.quoteText) ||
-                       style.lineHeightScale != style_.lineHeightScale;
+    bool textChanged =
+        !(style.quoteText == style_.quoteText) || style.lineHeightScale != style_.lineHeightScale;
     for (usize i = 0; i < MarkdownStyle::HeadingLevels; ++i) {
         textChanged = textChanged || style.headingScale[i] != style_.headingScale[i];
     }
@@ -281,6 +281,15 @@ void MarkdownView::SetPlatform(const Platform& platform) noexcept {
 void MarkdownView::SetCopiesCode(bool copies) noexcept {
     blocksStale_ = blocksStale_ || copiesCode_ != copies;
     copiesCode_ = copies;
+}
+
+void MarkdownView::SetTableFooter(TableFooter&& footer) noexcept {
+    tableFooter_ = Move(footer);
+    blocksStale_ = true;
+}
+
+SharedPtr<Element> MarkdownView::TableFooterElement(usize index) const noexcept {
+    return index < records_.Size() ? records_[index].footer : SharedPtr<Element>{};
 }
 
 usize MarkdownView::BlockCount() const noexcept {
@@ -516,6 +525,22 @@ Result<SharedPtr<Button>> MarkdownView::MakeCopyButton(StringView code) noexcept
     return made ? Move(button) : Made::Failure(made.Error());
 }
 
+Result<SharedPtr<Element>> MarkdownView::MakeTableFooter(const MarkdownDocument& document,
+                                                         usize table, usize end) noexcept {
+    Array<StringView> links(allocator_);
+    for (const MarkdownLink& link : document.Links()) {
+        if (link.block <= table || link.block >= end) {
+            continue;
+        }
+
+        if (auto added = links.TryPushBack(document.Href(link)); !added) {
+            return Result<SharedPtr<Element>>::Failure(added.Error());
+        }
+    }
+
+    return tableFooter_.Execute(links.View());
+}
+
 Result<void> MarkdownView::BuildRecords(const MarkdownDocument& document, usize kept,
                                         Array<BlockRecord>& records) noexcept {
     const Span<const MarkdownBlock> blocks = document.Blocks();
@@ -540,6 +565,26 @@ Result<void> MarkdownView::BuildRecords(const MarkdownDocument& document, usize 
         records[i].text = records_[i].text;
         records[i].marker = records_[i].marker;
         records[i].copy = records_[i].copy;
+    }
+
+    for (usize i = 0; tableFooter_.IsBound() && i < blocks.Size(); ++i) {
+        if (blocks[i].kind != MarkdownBlockKind::Table) {
+            continue;
+        }
+
+        // 뒤에 줄이 더 붙은 표는 다시 만든다.
+        const usize end = records[i].subtreeEnd;
+        if (end <= kept && end == records_[i].subtreeEnd) {
+            records[i].footer = records_[i].footer;
+            continue;
+        }
+
+        auto footer = MakeTableFooter(document, i, end);
+        if (!footer) {
+            return Result<void>::Failure(footer.Error());
+        }
+
+        records[i].footer = Move(footer.Value());
     }
 
     for (usize i = kept; i < blocks.Size(); ++i) {
@@ -591,19 +636,32 @@ Result<void> MarkdownView::BuildRecords(const MarkdownDocument& document, usize 
     return Result<void>::Success();
 }
 
-void MarkdownView::DetachRecords(usize first) noexcept {
-    for (usize i = first; i < records_.Size(); ++i) {
-        const BlockRecord& record = records_[i];
-        if (record.text) {
-            (void)Element::RemoveChild(*record.text);
+Result<void> MarkdownView::AttachRecord(const BlockRecord& record) noexcept {
+    const SharedPtr<Element> children[] = {record.text, record.marker, record.copy, record.footer};
+    for (const SharedPtr<Element>& child : children) {
+        // 앞 화면에서 그대로 쓰는 것은 이미 붙어 있다.
+        if (!child || child->Parent() == this) {
+            continue;
         }
 
-        if (record.marker) {
-            (void)Element::RemoveChild(*record.marker);
+        if (auto added = Element::TryAddChild(child); !added) {
+            return added;
         }
+    }
 
-        if (record.copy) {
-            (void)Element::RemoveChild(*record.copy);
+    return Result<void>::Success();
+}
+
+void MarkdownView::DetachRecord(const BlockRecord& record, const BlockRecord* shared) noexcept {
+    const Element* const kept[] = {shared != nullptr ? shared->text.Get() : nullptr,
+                                   shared != nullptr ? shared->marker.Get() : nullptr,
+                                   shared != nullptr ? shared->copy.Get() : nullptr,
+                                   shared != nullptr ? shared->footer.Get() : nullptr};
+    const SharedPtr<Element> children[] = {record.text, record.marker, record.copy, record.footer};
+    for (usize index = 0; index < sizeof(children) / sizeof(children[0]); ++index) {
+        const SharedPtr<Element>& child = children[index];
+        if (child && child.Get() != kept[index] && child->Parent() == this) {
+            (void)Element::RemoveChild(*child);
         }
     }
 }
@@ -624,29 +682,15 @@ Result<void> MarkdownView::Rebuild(StringView markdown, bool keepsBlocks) noexce
 
     // 새 블록을 모두 붙인 뒤에 앞 블록을 뗀다 — 붙이다 실패하면 새로 붙인 것만 떼고 앞 화면
     // 그대로다.
-    usize attached = kept;
+    usize tried = 0;
     Result<void> added = Result<void>::Success();
-    for (usize i = kept; added && i < records.Size(); ++i) {
-        const SharedPtr<Element> children[] = {records[i].text, records[i].marker,
-                                               records[i].copy};
-        for (const SharedPtr<Element>& child : children) {
-            if (child && added) {
-                added = Element::TryAddChild(child);
-            }
-        }
-
-        attached = i + 1;
+    for (; added && tried < records.Size(); ++tried) {
+        added = AttachRecord(records[tried]);
     }
 
     if (!added) {
-        for (usize i = kept; i < attached; ++i) {
-            const SharedPtr<Element> children[] = {records[i].text, records[i].marker,
-                                                   records[i].copy};
-            for (const SharedPtr<Element>& child : children) {
-                if (child && child->Parent() == this) {
-                    (void)Element::RemoveChild(*child);
-                }
-            }
+        for (usize i = 0; i < tried; ++i) {
+            DetachRecord(records[i], i < kept ? &records_[i] : nullptr);
         }
 
         Log::Warning(LogMarkdownView, "Markdown blocks could not be attached: {Error}",
@@ -654,7 +698,9 @@ Result<void> MarkdownView::Rebuild(StringView markdown, bool keepsBlocks) noexce
         return added;
     }
 
-    DetachRecords(kept);
+    for (usize i = 0; i < records_.Size(); ++i) {
+        DetachRecord(records_[i], i < kept ? &records[i] : nullptr);
+    }
 
     UniquePtr<MarkdownDocument> previous = Move(document_);
     document_ = Move(staging_);

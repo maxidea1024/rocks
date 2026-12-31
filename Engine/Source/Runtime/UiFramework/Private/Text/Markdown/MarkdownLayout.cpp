@@ -217,6 +217,16 @@ void MarkdownView::ArrangeCopyButton(usize index, Vec2 origin) noexcept {
     }
 }
 
+void MarkdownView::ArrangeTableFooter(usize index, Vec2 origin) noexcept {
+    Element& footer = *records_[index].footer;
+    auto arranged = footer.ArrangeIfNeeded(
+        GetGeometry().MakeChild(footer.GetDesiredSize(), {1, 0, 0, 1, origin.x, origin.y}, {}, {}));
+    if (!arranged) {
+        Log::Warning(LogMarkdownLayout, "A table footer could not be arranged: {Error}",
+                     ErrorCodeName(arranged.Error()));
+    }
+}
+
 Vec2 MarkdownView::LayoutBlocks(float width, bool apply) noexcept {
     if (!document_) {
         return {};
@@ -347,6 +357,17 @@ Vec2 MarkdownView::LayoutBlocks(float width, bool apply) noexcept {
 
         right = math::Max(right, indent + blockWidth);
         y += height;
+        if (record.footer) {
+            y += style_.itemSpacing;
+            if (apply) {
+                ArrangeTableFooter(i, {indent, y});
+            }
+
+            const Vec2 size = record.footer->GetDesiredSize();
+            right = math::Max(right, indent + size.x);
+            y += size.y;
+        }
+
         // 표는 하위 블록을 LayoutTable이 놓았다.
         i = block.kind == MarkdownBlockKind::Table ? record.subtreeEnd : i + 1;
     }
