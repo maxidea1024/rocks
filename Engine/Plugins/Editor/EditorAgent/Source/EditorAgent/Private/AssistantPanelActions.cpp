@@ -501,17 +501,24 @@ void AssistantPanel::OpenChat(StringView id) noexcept {
     dirty_ = true;
 }
 
+void AssistantPanel::TellIfKept(bool changed) noexcept {
+    if (!changed) {
+        Tell(Loc("EditorAgent.Tell.OtherEditor",
+                 "Another editor is using this chat. Nothing was changed."));
+    }
+
+    dirty_ = true;
+}
+
 void AssistantPanel::RenameChat(StringView id, StringView title) noexcept {
     if (AgentChatSession* const session = Find(id); session != nullptr) {
-        args_.library.Rename(*session, title);
-        dirty_ = true;
+        TellIfKept(args_.library.Rename(*session, title));
     }
 }
 
 void AssistantPanel::PinChat(StringView id, bool pinned) noexcept {
     if (AgentChatSession* const session = Find(id); session != nullptr) {
-        args_.library.SetPinned(*session, pinned);
-        dirty_ = true;
+        TellIfKept(args_.library.SetPinned(*session, pinned));
     }
 }
 
@@ -549,12 +556,7 @@ void AssistantPanel::DeleteChat(StringView id) noexcept {
                 composer_->ForgetChat();
             }
 
-            if (!args_.library.Delete(*deleted)) {
-                Log::Warning(LogEditorAgent,
-                             "The chat was not deleted because another editor is using it");
-            }
-
-            dirty_ = true;
+            TellIfKept(args_.library.Delete(*deleted));
         }));
 }
 

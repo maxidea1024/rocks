@@ -37,8 +37,8 @@ void MakeToken(String& out) noexcept {
 AgentChatSession::AgentChatSession(Allocator& allocator, AgentChatStore& store,
                                    const AgentChatSessionHooks& hooks, AgentChatRecord&& record,
                                    bool isSaved) noexcept
-    : allocator_(allocator), store_(store), hooks_(hooks), record_(Move(record)),
-      token_(allocator), words_(allocator), wordsRead_(!isSaved), saved_(isSaved) {
+    : allocator_(allocator), store_(store), hooks_(hooks), record_(Move(record)), token_(allocator),
+      words_(allocator), wordsRead_(!isSaved), saved_(isSaved) {
 }
 
 AgentChatSession::~AgentChatSession() noexcept {
@@ -71,6 +71,8 @@ Result<void> AgentChatSession::Open() noexcept {
             access_ = AgentChatAccess::OtherEditor;
         }
 
+        // 목록을 읽은 뒤에 다른 에디터가 이어 말했을 수 있다. 읽지 못하면 아는 것으로 연다.
+        static_cast<void>(store_.Read(record_));
         AgentChatLog log(allocator_);
         if (auto read = store_.ReadLog(record_, log); !read) {
             Log::Warning(LogEditorAgent, "The chat {Chat} could not be opened ({Error})",
@@ -130,20 +132,49 @@ void AgentChatSession::Adopt(StringView agent, StringView command) noexcept {
     Save();
 }
 
-void AgentChatSession::Rename(StringView title) noexcept {
-    if (chat_) {
-        chat_->Rename(title);
-        return;
+template <typename Change>
+bool AgentChatSession::ChangeClosed(Change&& change) noexcept {
+    platform::FileLock lock;
+    if (!store_.Lock(record_, lock)) {
+        return false;
     }
 
-    record_.titleByUser = !title.TrimAscii().IsEmpty();
-    static_cast<void>(record_.title.TryAssign(title.TrimAscii()));
+    static_cast<void>(store_.Read(record_));
+    change();
     Save();
+    // 다 쓰기 전에 잠금을 놓으면 다른 에디터가 앞 내용을 읽는다.
+    store_.Flush();
+    return true;
 }
 
-void AgentChatSession::SetPinned(bool pinned) noexcept {
-    record_.pinned = pinned;
-    Save();
+bool AgentChatSession::Rename(StringView title) noexcept {
+    if (access_ == AgentChatAccess::OtherEditor) {
+        return false;
+    }
+
+    if (chat_) {
+        chat_->Rename(title);
+        return true;
+    }
+
+    return ChangeClosed([&]() noexcept {
+        record_.titleByUser = !title.TrimAscii().IsEmpty();
+        static_cast<void>(record_.title.TryAssign(title.TrimAscii()));
+    });
+}
+
+bool AgentChatSession::SetPinned(bool pinned) noexcept {
+    if (access_ == AgentChatAccess::OtherEditor) {
+        return false;
+    }
+
+    if (chat_) {
+        record_.pinned = pinned;
+        Save();
+        return true;
+    }
+
+    return ChangeClosed([&]() noexcept { record_.pinned = pinned; });
 }
 
 bool AgentChatSession::Erase() noexcept {

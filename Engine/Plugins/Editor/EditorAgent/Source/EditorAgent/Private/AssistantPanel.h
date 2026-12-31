@@ -152,6 +152,8 @@ private:
     Text PictureProblem() const noexcept;
     // 잠깐 보이는 알림이다.
     void Tell(Text&& text) noexcept;
+    // changed가 거짓이면 다른 에디터가 쓰는 대화라 바꾸지 못했다고 알린다.
+    void TellIfKept(bool changed) noexcept;
     // 쓰던 말의 붙인 것이다. 대화가 없으면 nullptr이다.
     Array<AgentChatAttachment>* Attached() noexcept;
     void Ask(Text&& title, Text&& message, Delegate<void()>&& confirmed) noexcept;

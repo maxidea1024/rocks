@@ -101,19 +101,9 @@ Result<void> AgentChatStore::List(Array<AgentChatRecord>& out) noexcept {
         }
 
         AgentChatRecord record(allocator_);
-        String path(allocator_);
-        Array<uint8> bytes(allocator_);
         Result<void> read = record.id.TryAssign(folder.View());
         if (read) {
-            read = PathOf(record, "chat.json", path);
-        }
-
-        if (read) {
-            read = ReadText(path.View(), MaxRecordBytes, bytes);
-        }
-
-        if (read) {
-            read = ReadAgentChatRecord(TextOf(bytes), record);
+            read = Read(record);
         }
 
         if (read) {
@@ -131,6 +121,34 @@ Result<void> AgentChatStore::List(Array<AgentChatRecord>& out) noexcept {
     }
 
     return Result<void>::Success();
+}
+
+Result<void> AgentChatStore::Read(AgentChatRecord& record) noexcept {
+    if (!IsOpen()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    AgentChatRecord fresh(allocator_);
+    String path(allocator_);
+    Array<uint8> bytes(allocator_);
+    Result<void> read = fresh.id.TryAssign(record.id.View());
+    if (read) {
+        read = PathOf(record, "chat.json", path);
+    }
+
+    if (read) {
+        read = ReadText(path.View(), MaxRecordBytes, bytes);
+    }
+
+    if (read) {
+        read = ReadAgentChatRecord(TextOf(bytes), fresh);
+    }
+
+    if (read) {
+        record = Move(fresh);
+    }
+
+    return read;
 }
 
 Result<void> AgentChatStore::ReadLog(const AgentChatRecord& record, AgentChatLog& out) noexcept {
@@ -189,8 +207,8 @@ Result<void> AgentChatStore::Lock(const AgentChatRecord& record,
         return made;
     }
 
-    platform::FileStatus status = platform::MakeDirectoryTree(
-        disk_.Files(), folder.View().Data(), folder.View().ByteCount());
+    platform::FileStatus status =
+        platform::MakeDirectoryTree(disk_.Files(), folder.View().Data(), folder.View().ByteCount());
     if (status) {
         status = lock.Acquire(path.View().Data(), path.View().ByteCount(), 0);
     }
@@ -204,6 +222,10 @@ void AgentChatStore::SaveRecord(const AgentChatRecord& record) noexcept {
     if (IsOpen() && WriteAgentChatRecord(record, text) && PathOf(record, "chat.json", path)) {
         disk_.Replace(path.View(), text.View());
     }
+}
+
+void AgentChatStore::Flush() noexcept {
+    disk_.Flush();
 }
 
 void AgentChatStore::AppendLog(const AgentChatRecord& record, StringView lines) noexcept {

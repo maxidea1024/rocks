@@ -37,12 +37,17 @@ public:
 
     // 이 프로젝트의 대화를 모두 읽는다. 읽지 못한 대화는 로그를 남기고 건너뛴다.
     Result<void> List(Array<AgentChatRecord>& out) noexcept;
+    // record.id의 chat.json을 다시 읽는다. 없으면 NotFound, 깨졌으면 CorruptData이고 record는
+    // 그대로다.
+    Result<void> Read(AgentChatRecord& record) noexcept;
     // 붙인 그림까지 읽는다. 기록이 없으면 NotFound다.
     Result<void> ReadLog(const AgentChatRecord& record, AgentChatLog& out) noexcept;
     // 대화를 이 에디터가 맡는다. 다른 에디터가 맡고 있으면 Busy다.
     Result<void> Lock(const AgentChatRecord& record, platform::FileLock& lock) noexcept;
 
     void SaveRecord(const AgentChatRecord& record) noexcept;
+    // 지금까지 맡긴 쓰기가 끝날 때까지 기다린다.
+    void Flush() noexcept;
     void AppendLog(const AgentChatRecord& record, StringView lines) noexcept;
     void SaveImages(const AgentChatRecord& record, const AgentChatEntry& entry) noexcept;
     void Remove(const AgentChatRecord& record) noexcept;

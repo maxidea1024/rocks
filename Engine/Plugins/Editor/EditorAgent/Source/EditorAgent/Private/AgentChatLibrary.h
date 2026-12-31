@@ -70,8 +70,9 @@ public:
     void Select(AgentChatSession& chat) noexcept;
     // 디스크에서도 지운다. 보던 대화면 새 대화를 연다. 다른 에디터가 쓰고 있으면 거짓이다.
     bool Delete(AgentChatSession& chat) noexcept;
-    void SetPinned(AgentChatSession& chat, bool pinned) noexcept;
-    void Rename(AgentChatSession& chat, StringView title) noexcept;
+    // 아래 둘도 다른 에디터가 쓰고 있으면 거짓이다.
+    bool SetPinned(AgentChatSession& chat, bool pinned) noexcept;
+    bool Rename(AgentChatSession& chat, StringView title) noexcept;
     // 읽기만 하던 대화를 지금 에이전트가 잇게 한다.
     void Adopt(AgentChatSession& chat) noexcept;
 

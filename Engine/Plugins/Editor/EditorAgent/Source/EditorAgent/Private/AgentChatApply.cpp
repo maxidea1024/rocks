@@ -144,10 +144,9 @@ void AgentChat::ApplyTool(AgentChatTool&& tool) noexcept {
         // 사용자가 거절한 것을 에이전트는 실패로 알린다.
         const bool declined = known->tool->state == AgentChatToolState::Declined;
         known->tool->Merge(Move(tool));
-        known->tool->state =
-            declined && known->tool->state == AgentChatToolState::Failed
-                ? AgentChatToolState::Declined
-                : known->tool->state;
+        known->tool->state = declined && known->tool->state == AgentChatToolState::Failed
+                                 ? AgentChatToolState::Declined
+                                 : known->tool->state;
         ++known->revision;
     }
 
@@ -174,6 +173,14 @@ void AgentChat::ApplyPlan(Array<AgentChatPlanStep>&& steps) noexcept {
 }
 
 void AgentChat::ApplyRequest(AgentChatRequest&& request) noexcept {
+    if (IsStopping()) {
+        // 멈추라는 말과 엇갈린 물음이다. 사용자는 이미 정했다.
+        StringBuilder<512> lines(allocator_);
+        const auto written = dialect_->Answer(request, nullptr, {}, lines);
+        static_cast<void>(Post(lines, written));
+        return;
+    }
+
     CloseText();
     request.number = ++lastNumber_;
     if (AgentChatEntry* tool = FindTool(request.tool.View()); tool != nullptr) {

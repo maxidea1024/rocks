@@ -82,8 +82,9 @@ public:
 
     // 답할 에이전트를 바꾼다. 새 에이전트는 앞 대화를 모르므로 다음 말이 새 세션이다.
     void Adopt(StringView agent, StringView command) noexcept;
-    void Rename(StringView title) noexcept;
-    void SetPinned(bool pinned) noexcept;
+    // 다른 에디터가 쓰고 있으면 거짓이고 그대로다.
+    bool Rename(StringView title) noexcept;
+    bool SetPinned(bool pinned) noexcept;
     // 프로그램을 끝내고 디스크에서 지운다. 다른 에디터가 쓰고 있으면 거짓이다.
     bool Erase() noexcept;
 
@@ -111,6 +112,10 @@ private:
     void OnTurn(const AgentChat& chat, const AgentChatTurn& turn) noexcept override;
     void OnInfo(const AgentChat& chat) noexcept override;
     void Save() noexcept;
+    // 열지 않은 대화의 기록을 고친다. 그동안만 잠근다. 다른 에디터가 고쳤을 수 있으므로 다시 읽은
+    // 것에 change를 한다.
+    template <typename Change>
+    bool ChangeClosed(Change&& change) noexcept;
     void AddWords(const AgentChatEntry& entry) noexcept;
 
     Allocator& allocator_;

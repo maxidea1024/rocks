@@ -253,14 +253,16 @@ bool AgentChatLibrary::Delete(AgentChatSession& chat) noexcept {
     return true;
 }
 
-void AgentChatLibrary::SetPinned(AgentChatSession& chat, bool pinned) noexcept {
-    chat.SetPinned(pinned);
+bool AgentChatLibrary::SetPinned(AgentChatSession& chat, bool pinned) noexcept {
+    const bool changed = chat.SetPinned(pinned);
     Sort();
+    return changed;
 }
 
-void AgentChatLibrary::Rename(AgentChatSession& chat, StringView title) noexcept {
-    chat.Rename(title);
-    ++revision_;
+bool AgentChatLibrary::Rename(AgentChatSession& chat, StringView title) noexcept {
+    const bool changed = chat.Rename(title);
+    Sort();
+    return changed;
 }
 
 void AgentChatLibrary::Adopt(AgentChatSession& chat) noexcept {
