@@ -14,6 +14,8 @@
 #define RENDER_PATH_DEFERRED 0
 #define RENDER_PATH_FORWARD_PLUS 1
 #define MATERIAL_SUPPLY_SCENE 1
+// 이 pass의 sceneDepth는 물을 그리기 전의 깊이다. 재질의 SceneDepthWithoutWater가 그것을 읽는다.
+#define MATERIAL_PASS_SCENE_DEPTH_WITHOUT_WATER 1
 // 물 EnvBRDF는 PreintegratedGF 표다(UE BasePassPixelShader.usf:46 — SingleLayerWater는 표를 묶는다).
 #define SKY_LIGHTING_PREINTEGRATED_GF forwardLight_preintegratedGf
 // 머티리얼의 하늘 값을 LUT에서 준다(53.6절).
