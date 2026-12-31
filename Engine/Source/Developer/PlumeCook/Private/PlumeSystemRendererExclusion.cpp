@@ -1,19 +1,16 @@
 #include "PlumeSystemRendererExclusion.h"
 
 #include "PlumeCookLog.h"
+#include "PlumeReadRendererStaticState.h"
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetRuntime/PackageHardDependencies.h>
 #include <Core/Text/NamePool.h>
 #include <Object/ObjectRegistry.h>
-#include <Plume/PlumeEmitterSlot.h>
 #include <Plume/PlumeEmitterVersion.generated.h>
 #include <Plume/PlumeEmitterVersion.h>
 #include <Plume/PlumeRendererProperties.generated.h>
 #include <Plume/PlumeRendererProperties.h>
-#include <Plume/PlumeResolveStaticBool.h>
-#include <Plume/PlumeSystem.generated.h>
-#include <Plume/PlumeSystem.h>
 #include <Plume/PlumeSystemRenderers.h>
 #include <PlumeSchema/PlumeCookOutTags.h>
 #include <TargetProfiles/TargetProfile.h>
@@ -77,22 +74,12 @@ bool HasCookOutMarker(const CookContext& context) noexcept {
     return false;
 }
 
-// 렌더러 하나의 판정 입력이다(Borrow 안에서 읽는다).
-struct ExclusionRenderer {
-    bool enabled = true;
-    bool bound = false;
-    // 저장 칸 resolvedStaticEnabled다(비었으면 hasSaved 거짓).
-    bool hasSaved = false;
-    bool saved = false;
-    // 컴파일 값이 거짓으로 풀렸는가, 참으로 풀렸는가(둘 다 거짓이면 풀리지 않음).
-    bool compiledFalse = false;
-    bool compiledTrue = false;
-};
+StringView StaticText(const Optional<bool>& value, StringView missing) noexcept {
+    if (!value.HasValue()) {
+        return missing;
+    }
 
-StringView CompiledText(const ExclusionRenderer& renderer) noexcept {
-    return renderer.compiledTrue
-               ? StringView("true")
-               : (renderer.compiledFalse ? StringView("false") : StringView("unresolved"));
+    return value.Value() ? StringView("true") : StringView("false");
 }
 
 #endif
@@ -117,22 +104,10 @@ Result<void> PlumeSystemRendererExclusion::Plan(const CookContext& context, Obje
     excluded_.Clear();
     entries_.Clear();
 
-    // slot 이름이다(이미터 이름공간 풀이 — 시스템 Borrow는 이름을 모으는 동안만).
+    // slot 이름이다(이미터 이름공간 풀이).
     Array<Name> slotNames(*allocator_);
-    {
-        auto borrowed = registry.Resolve<PlumeSystem>(access, system);
-        auto value =
-            borrowed ? borrowed.Value().Get() : Result<PlumeSystem*>::Failure(borrowed.Error());
-        if (!value) {
-            return ExclusionFail(context, AssetDiagnosticCode::None, value.Error());
-        }
-
-        const PlumeSystem& systemValue = *value.Value();
-        for (usize index = 0; index < systemValue.emitters.Size(); ++index) {
-            if (auto pushed = slotNames.TryPushBack(systemValue.emitters[index].name); !pushed) {
-                return ExclusionFail(context, AssetDiagnosticCode::None, pushed.Error());
-            }
-        }
+    if (auto collected = PlumeCollectSlotNames(registry, access, system, slotNames); !collected) {
+        return ExclusionFail(context, AssetDiagnosticCode::None, collected.Error());
     }
 
     Array<PlumeSystemRendererEntry> renderers(*allocator_);
@@ -149,63 +124,42 @@ Result<void> PlumeSystemRendererExclusion::Plan(const CookContext& context, Obje
         }
 
         const StringView emitterName = lease.Value().View();
-        ExclusionRenderer renderer;
-        {
-            auto borrowed = registry.Resolve<PlumeRendererProperties>(access, entry.handle);
-            auto value = borrowed ? borrowed.Value().Get()
-                                  : Result<PlumeRendererProperties*>::Failure(borrowed.Error());
-            if (!value) {
-                return ExclusionFail(context, AssetDiagnosticCode::None, value.Error());
-            }
-
-            const PlumeRendererProperties& properties = *value.Value();
-            renderer.enabled = properties.enabled;
-            renderer.bound = !properties.enabledBinding.rootName.IsEmpty();
-            renderer.hasSaved = properties.resolvedStaticEnabled.HasValue();
-            renderer.saved = renderer.hasSaved && properties.resolvedStaticEnabled.Value();
-            if (renderer.bound) {
-                auto resolved = PlumeResolveStaticBool(compiled, properties.enabledBinding,
-                                                       properties.SourceMode(), emitterName);
-                if (!resolved) {
-                    return ExclusionFail(context, AssetDiagnosticCode::None, resolved.Error());
-                }
-
-                const bool known = resolved.Value().status == PlumeStaticBoolStatus::Resolved;
-                renderer.compiledTrue = known && resolved.Value().value;
-                renderer.compiledFalse = known && !resolved.Value().value;
-            }
+        PlumeRendererStaticState renderer;
+        if (auto read = PlumeReadRendererStaticState(registry, access, entry.handle, compiled,
+                                                     emitterName, renderer);
+            !read) {
+            return ExclusionFail(context, AssetDiagnosticCode::None, read.Error());
         }
 
+        const bool compiledFalse = renderer.compiled.HasValue() && !renderer.compiled.Value();
         // 저장 칸과 컴파일 값을 견준다(10.19.4.4절). 칸이 렌더러를 빼는 쪽으로 낡았으면(그 칸이
         // 실제로 빼기를 정하는 쿠킹에서) 오류, 남기는 쪽으로 낡았으면 경고다.
-        const bool savedFalse = renderer.bound && renderer.hasSaved && !renderer.saved;
+        const bool savedFalse =
+            renderer.bound && renderer.saved.HasValue() && !renderer.saved.Value();
         const bool drives = marker && setting && renderer.enabled;
-        if (renderer.bound && savedFalse && !renderer.compiledFalse) {
+        if (savedFalse && !compiledFalse) {
             if (drives) {
                 Log::Error(LogPlumeCook,
                            "Plume system cook of {Asset}: renderer {Renderer} of emitter {Emitter} "
                            "has a stale static enabled value (saved false, compiled {Compiled}); "
                            "{Hint}",
-                           asset, entry.renderer, emitterName, CompiledText(renderer),
-                           ExclusionRefreshHint);
+                           asset, entry.renderer, emitterName,
+                           StaticText(renderer.compiled, "unresolved"), ExclusionRefreshHint);
                 return ExclusionFail(context, AssetDiagnosticCode::PlumeRendererStaticValueStale,
                                      ErrorCode::InvalidArgument,
                                      (static_cast<uint64>(entry.slot) << 32) | entry.renderer);
             }
         }
 
-        const bool outdated = renderer.bound && renderer.compiledFalse && !savedFalse;
-        const bool staleUnused = renderer.bound && savedFalse && !renderer.compiledFalse && !drives;
+        const bool outdated = compiledFalse && !savedFalse;
+        const bool staleUnused = savedFalse && !compiledFalse && !drives;
         if (outdated || staleUnused) {
             Log::Warning(LogPlumeCook,
                          "Plume system cook of {Asset}: renderer {Renderer} of emitter {Emitter} "
                          "has an outdated static enabled value (saved {Saved}, compiled "
                          "{Compiled}); {Hint}",
-                         asset, entry.renderer, emitterName,
-                         renderer.hasSaved
-                             ? (renderer.saved ? StringView("true") : StringView("false"))
-                             : StringView("empty"),
-                         CompiledText(renderer), ExclusionRefreshHint);
+                         asset, entry.renderer, emitterName, StaticText(renderer.saved, "empty"),
+                         StaticText(renderer.compiled, "unresolved"), ExclusionRefreshHint);
             const uint32 setting16 = ((entry.slot & 0xFFFFu) << 16) | (entry.renderer & 0xFFFFu);
             if (auto warned = ExclusionWarn(
                     context, AssetDiagnosticCode::PlumeRendererStaticValueOutdated, setting16);

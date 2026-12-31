@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetCooker/CookProcessor.h>
+#include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 
 // PlumeSystem 쿠킹 처리기다(Docs/Design/Plume/08-Simulation/08.22-Pu5hWorldAndComponent.ko.md
@@ -72,6 +73,20 @@ public:
                            const PackageDependencyEntry& dependency) const noexcept override;
 
     Result<void> Cook(CookContext& context) const noexcept override;
+
+    // 시스템을 쿠킹과 같은 길(이미터 검사·해석기·컴파일·메시지 로그)로 컴파일해 결과 형식 byte를
+    // format에 둔다(이전 내용은 지운다). 쓰기·교환은 하지 않는다. context는 Cook과 같은 문맥이되
+    // allocator·registry·access·package·dependencies가 있어야 하고(없으면 InvalidArgument), entry·
+    // index·nuggets·failure·warnings는 있으면 쓴다. 저장 칸 다시 고치기(명령
+    // plume-refresh-static-values — 10-Renderers/10.19-Pu6dMaterialContract.ko.md 10.19.4.4절)가
+    // 부른다. 진단은 Cook과 같다.
+    //
+    // 사용 예:
+    //   Array<uint8> format(allocator);
+    //   if (auto compiled = processor.Compile(context, format); !compiled) { return compiled; }
+    //   PlumeCompiledSystemData data;
+    //   ReadPlumeCompiledSystemData(format.View(), data);
+    Result<void> Compile(CookContext& context, Array<uint8>& format) const noexcept;
 
 private:
     Allocator* allocator_;
