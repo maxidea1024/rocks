@@ -5,7 +5,6 @@
 #include <Object/ModuleRegistration.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <ReflectionTestFixtures/ReflectionFixture.generated.h>
-#include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 #include <Serialization/PackedRecordsReader.h>
 #include <Serialization/PackedRecordsWriter.h>
 #include <Serialization/RecordList.h>
@@ -144,6 +143,14 @@ inline FieldSchema StructArray(Guid id, const char* name, TypeId type,
     field.value = ValueType{container, {}};
     field.element = ValueType{ValueKind::Struct, type};
     field.maxElements = maxElements;
+    return field;
+}
+
+// 키가 uint32이고 값이 struct인 Map 필드다.
+inline FieldSchema StructMap(Guid id, const char* name, TypeId type,
+                             FieldFlags flags = FieldFlags::None) noexcept {
+    FieldSchema field = StructArray(id, name, type, ValueKind::Map, DefaultMaxElements, flags);
+    field.key = ValueType{ValueKind::UInt32, {}};
     return field;
 }
 
@@ -370,9 +377,12 @@ struct FixtureOptions {
     Result<void> (*validateSpot)(const void* value) noexcept = nullptr;
 };
 
+// ReflectionTestFixtures 모듈의 타입을 모두 등록한다(TextureGroup이 든다).
+bool RegisterReflectionFixtures(ModuleRegistration& registration) noexcept;
+
 inline bool RegisterFixture(ModuleRegistration& registration,
                             const FixtureOptions& options) noexcept {
-    if (!generated::ReflectionTestFixtures::RegisterModuleTypes(registration)) {
+    if (!RegisterReflectionFixtures(registration)) {
         return false;
     }
 

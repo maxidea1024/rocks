@@ -9,9 +9,11 @@
 // 저장된 byte를 스키마 없이 걷는 함수와 SameWireValue가 묶음 배열을 다루는지 본다(Docs/Design/
 // PackedStructArray.ko.md 4.5·6.3절).
 using namespace rocks;
-using namespace packed_array_fixture;
 
 namespace packed_array_walk_tests_file {
+
+using namespace packed_array_fixture;
+
 namespace {
 
 constexpr uint32 Tag(WireType wire) noexcept {

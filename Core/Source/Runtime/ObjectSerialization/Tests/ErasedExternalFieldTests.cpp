@@ -1199,6 +1199,9 @@ struct ArrayWorld {
     RuntimeFieldOps fieldOps[2];
 };
 
+// 진단을 받기만 한다.
+class IgnoreDiagnostics final : public FieldCodecHooks {};
+
 // bytes 안 필드 id의 wire tag를 바꾼다(한 번만 나와야 한다). 필드 머리는 Guid 뒤에 tag가 온다.
 bool Retag(Array<uint8>& bytes, Guid id, WireType wire) noexcept {
     uint8 key[sizeof(uint64) * 2];
@@ -1303,6 +1306,9 @@ TEST(ErasedExternalField_ArrayElements) {
                 for (RetypedFieldPolicy retyped :
                      {RetypedFieldPolicy::Reject, RetypedFieldPolicy::SkipAndReport}) {
                     ObjectGraphLoadOptions options;
+                    // 건너뛰는 정책은 진단을 받을 hook이 있어야 한다.
+                    IgnoreDiagnostics hooks;
+                    options.hooks = &hooks;
                     options.policy.retypedField = retyped;
                     CHECK(LoadObjectGraph(allocator, registry, world.types, access,
                                           bytes.Value().View(), options)

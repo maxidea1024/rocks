@@ -151,9 +151,9 @@ Result<uint32> EncodeArrayField(const Container& array, ArchiveWriter& out,
         return Result<uint32>::Success(static_cast<uint32>(WireType::Bytes));
     } else {
         // 소유 타입이 Packed로 지정한 숫자 struct 배열은 그래프에 묶음 하나로 쓴다(Docs/Design/
-        // PackedStructArray.ko.md 4.1절). 빈 배열과 멤버를 빼는 저장은 아래의 RecordList다.
-        if constexpr (ReflectedStructField<Element>::Supported &&
-                      IsSameV<Container, Array<Element>>) {
+        // PackedStructArray.ko.md 4.1절). NetArray·NetList도 원소는 이어진 배열이다. 빈 배열과
+        // 멤버를 빼는 저장은 아래의 RecordList다.
+        if constexpr (ReflectedStructField<Element>::Supported && !Traits::Registry) {
             if (count != 0 && HasFlag(field.flags, FieldFlags::Packed) &&
                 context.PacksStructArrays()) {
                 auto packed = EncodePackedArray(array.Data(), count, sizeof(Element), out, context);

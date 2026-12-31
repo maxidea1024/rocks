@@ -150,7 +150,7 @@ internal static class MetaProbeIdentity
             .. Enumerable.Range(0, 3).Select(level => $"probe::PackedLevel{level}")];
 
     private static readonly string[] PackedFields =
-        ["probe::Value::tiles", "probe::Value::layer", "probe::PackedCell::x", "probe::PackedCell::y", "probe::PackedLayer::inner",
+        ["probe::Value::tiles", "probe::Value::layer", "probe::Value::shared", "probe::Value::listed", "probe::PackedCell::x", "probe::PackedCell::y", "probe::PackedLayer::inner",
             "probe::PackedInner::good", "probe::PackedInner::id",
             .. new[] { "cell", "a", "b", "c", "d", "e", "f", "g", "h", "on", "mode", "id", "name", "codes", "good", "inner", "rest" }
                 .Select(name => "probe::PackedTile::" + name),

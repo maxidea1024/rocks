@@ -10,9 +10,11 @@
 // 옛 버전 struct가 든 묶음 배열의 이관 시험이다(Docs/Design/PackedStructArray.ko.md 4.3절). 이관
 // 함수는 지금처럼 온전한 Record를 받고, 결과는 태그형 배열을 읽은 것과 같아야 한다.
 using namespace rocks;
-using namespace packed_array_fixture;
 
 namespace packed_array_migration_tests_file {
+
+using namespace packed_array_fixture;
+
 namespace {
 
 uint32 PlateMigrations = 0;
@@ -368,6 +370,41 @@ TEST(PackedArrayMigration_ChecksResultsAndLimits) {
     }
 
     CHECK(brokenFixture.Close());
+    CHECK(fixture.Close());
+}
+
+// 레벨 한도(LevelAssets MakeLevelGraphLimits)가 배열 원소 수 한도(MaxArrayElements)까지 찬 배열의
+// 이관을 담는다. 청구는 원소 수에 비례하므로 원소 수와 한도를 똑같이 1/1024로 줄여 본다.
+TEST(PackedArrayMigration_LevelLimitsHoldTheLargestArray) {
+    constexpr uint32 Scale = 1024;
+    constexpr uint32 Count = (1u << 24) / Scale;
+    SystemAllocator allocator;
+    FixtureOptions upgrade;
+    upgrade.plateVersion = 2;
+    upgrade.plateMigrate = &MigratePlate;
+    Fixture fixture(allocator, upgrade);
+    REQUIRE(fixture.ok);
+    {
+        ObjectGraphLoadOptions level;
+        level.limits.maxTotalFields = (1u << 24) / Scale;
+        level.limits.maxTotalElements = (1u << 26) / Scale;
+        level.limits.maxBytes = (usize{1} << 30) / Scale;
+        level.limits.maxValueBytes = (usize{256} << 20) / Scale;
+        level.limits.maxMigrationBytes = (usize{256} << 20) / Scale;
+        level.limits.maxWork =
+            8 * ((uint64{1} << 24) + (uint64{1} << 26) + (uint64{1} << 30)) / Scale;
+        PackedSample plates(allocator);
+        PlateSample(plates, Count);
+        const Array<uint8> packed = plates.Packed(Count);
+        auto graph = HolderGraph(allocator, PlatesId, WireType::PackedRecords, packed.View());
+        REQUIRE(plates.ok && graph);
+        PlateMigrations = 0;
+        CHECK(WithLoaded(allocator, fixture, graph.Value().View(), level, [](const Holder& holder) {
+            return holder.plates.Size() == Count && holder.plates[Count - 1].width == 2.0f * Count;
+        }));
+        CHECK(PlateMigrations == Count);
+    }
+
     CHECK(fixture.Close());
 }
 

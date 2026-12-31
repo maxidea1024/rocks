@@ -374,7 +374,8 @@ Result<void> ReissuePrefabTexts(const AssetTypeHookContext& context, Span<const 
                     const PrefabNestedTargets* nestedTargets =
                         made.nested.IsEmpty() ? nullptr : &trusted;
                     step = "checking the content revision";
-                    // 묶음 전에 저장한 본문은 묶지 않고 인코딩해야 저장된 revision과 같다.
+                    // 묶음 전에 저장한 본문은 묶지 않고 인코딩해야 저장된 revision과 같다. 새
+                    // 본문도 원본의 형식을 따라야 고른 id가 없을 때 byte가 그대로다.
                     auto normalized = ComputePrefabNormalizedRevision(
                         allocator, temporary, context.types, access, roots.View(), lookup, self,
                         info.View(), composition, nullptr, nestedTargets, {}, packed.Value());
@@ -390,9 +391,10 @@ Result<void> ReissuePrefabTexts(const AssetTypeHookContext& context, Span<const 
                         } else {
                             rewritten = texts.Value();
                             step = "encoding the body";
-                            if (auto encodedBody = EncodePrefabBody(
-                                    allocator, temporary, context.types, access, roots.View(),
-                                    lookup, encoded, nullptr, rewrite, nestedTargets);
+                            if (auto encodedBody =
+                                    EncodePrefabBody(allocator, temporary, context.types, access,
+                                                     roots.View(), lookup, encoded, nullptr,
+                                                     rewrite, nestedTargets, packed.Value());
                                 !encodedBody) {
                                 error = encodedBody.Error();
                             }
@@ -402,7 +404,8 @@ Result<void> ReissuePrefabTexts(const AssetTypeHookContext& context, Span<const 
                             step = "counting the content revision";
                             auto counted = ComputePrefabNormalizedRevision(
                                 allocator, temporary, context.types, access, roots.View(), lookup,
-                                self, info.View(), composition, nullptr, nestedTargets, rewrite);
+                                self, info.View(), composition, nullptr, nestedTargets, rewrite,
+                                packed.Value());
                             if (!counted) {
                                 error = counted.Error();
                             } else {

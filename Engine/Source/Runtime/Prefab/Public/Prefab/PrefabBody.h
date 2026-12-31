@@ -156,8 +156,8 @@ ROCKS_PREFAB_API Guid PrefabSubobjectNodeGuid(const Guid& owner, const Guid& sub
 // MaxPrefabNestingDepth 초과 CapacityExceeded·PrefabDepthExceeded, 행 수가 MaxPrefabCrossReferences
 // 초과 CapacityExceeded·PrefabCrossReferenceLimit.
 //
-// packStructArrays: WorldBodyEncodeOptions::packStructArrays다. 저장된 본문과 견줄 때만 끈다(새로
-// 저장할 본문은 늘 켠다).
+// packStructArrays: WorldBodyEncodeOptions::packStructArrays다. 저장된 본문과 견주거나 그 본문을
+// 제자리에서 고칠 때(문구 재발급)만 끈다(그 밖의 새 본문은 늘 켠다).
 ROCKS_PREFAB_API Result<void> EncodePrefabBody(
     Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
     const ObjectAccessContext& access, Span<const ObjectHandle> roots, const PrefabNodeGuids& guids,
@@ -204,8 +204,8 @@ struct PrefabNormalizedRevision {
 // 제자리 재발급은 textCopy가 self이고 textIds가 고른 옛 id — Localization 07.03 LZ5c3e2b1b2).
 //
 // packStructArrays: 저장된 contentRevision과 견줄 때 저장된 본문이 묶음 전 형식이면 끈다(Docs/
-// Design/PackedStructArray.ko.md 6.2절 — PrefabBodyPacksArrays가 답한다). 새로 저장할 revision은
-// 늘 켠다.
+// Design/PackedStructArray.ko.md 6.2절 — PrefabBodyPacksArrays가 답한다). 그 형식 그대로 제자리에서
+// 고치는 본문의 새 revision도 같다. 그 밖에는 늘 켠다.
 ROCKS_PREFAB_API Result<PrefabNormalizedRevision> ComputePrefabNormalizedRevision(
     Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
     const ObjectAccessContext& access, Span<const ObjectHandle> roots, const PrefabNodeGuids& guids,

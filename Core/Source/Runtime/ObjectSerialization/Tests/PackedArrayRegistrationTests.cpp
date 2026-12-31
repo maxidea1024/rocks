@@ -1,4 +1,5 @@
 #include <Base/InitializerList.h>
+#include <Core/Containers/OrderedMap.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 
@@ -7,9 +8,11 @@
 // Packed를 지정할 수 있는 필드의 조건을 타입 등록이 지키는지 본다(Docs/Design/
 // PackedStructArray.ko.md 2.2절). MetaCompiler를 거치지 않는 등록도 같은 규칙이다.
 using namespace rocks;
-using namespace packed_array_fixture;
 
 namespace packed_array_registration_tests_file {
+
+using namespace packed_array_fixture;
+
 namespace {
 
 struct Frame {
@@ -30,9 +33,33 @@ struct FrameRack final : Object {
     Array<Frame> items;
 };
 
+// Packed를 달 수 없는 모양의 필드다.
+struct SingleRack final : Object {
+    Plate items;
+};
+
+struct FixedRack final : Object {
+    Plate items[2];
+};
+
+struct TableRack final : Object {
+    explicit TableRack(Allocator& allocator) noexcept : items(allocator) {
+    }
+
+    OrderedMap<uint32, Plate> items;
+};
+
+struct NumberRack final : Object {
+    explicit NumberRack(Allocator& allocator) noexcept : items(allocator) {
+    }
+
+    Array<float> items;
+};
+
 constexpr TypeId FrameId{0x50524b, 1};
 constexpr TypeId PlateRackId{0x50524b, 2};
 constexpr TypeId FrameRackId{0x50524b, 3};
+constexpr TypeId OtherRackId{0x50524b, 4};
 constexpr Guid RackItemsId{0x505246, 1};
 constexpr Guid FramePlateId{0x505246, 2};
 
@@ -74,6 +101,8 @@ struct GeneratedType<packed_array_registration_tests_file::Frame> {
 namespace packed_array_registration_tests_file {
 namespace {
 
+constexpr ErrorCode Accepted = ErrorCode::AlreadyExists;
+
 // 원소 Plate의 멤버를 plateFields로 바꿔 등록한 뒤, field를 가진 클래스의 등록 결과다. 앞 단계의
 // 실패는 DependencyFailed다.
 struct Case {
@@ -84,6 +113,22 @@ struct Case {
     bool nested = false;
 };
 
+// field 하나를 가진 클래스 Rack의 등록 결과다. 성공은 어떤 거부에도 쓰지 않는 값(Accepted)이다.
+template <class Rack>
+ErrorCode RegisterRack(ModuleRegistration& registration, TypeId id, const FieldSchema& field,
+                       const void* element) noexcept {
+    TypeSchema rack;
+    rack.id = id;
+    rack.fields = Span<const FieldSchema>(&field, 1);
+    rack.name = Chars("Rack");
+    const RuntimeFieldOps codec = ClassCodecField<&Rack::items>(RackItemsId, element);
+    RuntimeTypeOps ops = MakeRuntimeTypeOps<Rack>();
+    ops.fields = Span<const RuntimeFieldOps>(&codec, 1);
+    ops.completeFieldLayout = true;
+    auto registered = registration.RegisterIfAbsent(rack, Move(ops));
+    return registered ? Accepted : registered.Error();
+}
+
 ErrorCode RegisterCase(Allocator& allocator, const Case& test) noexcept {
     TypeRegistry types(allocator);
     ErrorCode outcome = ErrorCode::DependencyFailed;
@@ -92,26 +137,15 @@ ErrorCode RegisterCase(Allocator& allocator, const Case& test) noexcept {
         TypeSchema plate = GeneratedType<Plate>::Schema();
         plate.fields = test.plateFields;
         const bool ready =
-            generated::ReflectionTestFixtures::RegisterModuleTypes(registration) &&
+            RegisterReflectionFixtures(registration) &&
             registration.RegisterStructIfAbsent(plate, MakeStructOps<Plate>(test.plateOps)) &&
             registration.RegisterStructIfAbsent(GeneratedType<Frame>::Schema(),
                                                 GeneratedType<Frame>::Ops());
         if (ready) {
-            TypeSchema rack;
-            rack.id = test.nested ? FrameRackId : PlateRackId;
-            rack.fields = Span<const FieldSchema>(&test.field, 1);
-            rack.name = Chars("Rack");
-            const RuntimeFieldOps field =
-                test.nested
-                    ? ClassCodecField<&FrameRack::items>(RackItemsId, NativeTypeKey<Frame>())
-                    : ClassCodecField<&PlateRack::items>(RackItemsId, NativeTypeKey<Plate>());
-            RuntimeTypeOps ops =
-                test.nested ? MakeRuntimeTypeOps<FrameRack>() : MakeRuntimeTypeOps<PlateRack>();
-            ops.fields = Span<const RuntimeFieldOps>(&field, 1);
-            ops.completeFieldLayout = true;
-            auto registered = registration.RegisterIfAbsent(rack, Move(ops));
-            // 성공은 어떤 거부에도 쓰지 않는 값으로 나타낸다.
-            outcome = registered ? ErrorCode::AlreadyExists : registered.Error();
+            outcome = test.nested ? RegisterRack<FrameRack>(registration, FrameRackId, test.field,
+                                                            NativeTypeKey<Frame>())
+                                  : RegisterRack<PlateRack>(registration, PlateRackId, test.field,
+                                                            NativeTypeKey<Plate>());
         }
 
         if (!registration.Unregister()) {
@@ -122,11 +156,31 @@ ErrorCode RegisterCase(Allocator& allocator, const Case& test) noexcept {
     return types.Shutdown() ? outcome : ErrorCode::DependencyFailed;
 }
 
-constexpr ErrorCode Accepted = ErrorCode::AlreadyExists;
-
-FieldSchema PackedField(TypeId element, ValueKind container = ValueKind::Array) noexcept {
-    return StructArray(RackItemsId, "items", element, container, DefaultMaxElements,
+FieldSchema PackedField(TypeId element) noexcept {
+    return StructArray(RackItemsId, "items", element, ValueKind::Array, DefaultMaxElements,
                        FieldFlags::Packed);
+}
+
+// 지정하지 않은 field는 등록되고, Packed를 더하면 거부되는지다.
+template <class Rack>
+bool RejectsOnlyPacked(Allocator& allocator, FieldSchema field, const void* element) noexcept {
+    TypeRegistry types(allocator);
+    bool rejected = false;
+    {
+        ModuleRegistration registration(types, allocator);
+        const bool ready = RegisterReflectionFixtures(registration) &&
+                           registration.RegisterStructIfAbsent(GeneratedType<Plate>::Schema(),
+                                                               GeneratedType<Plate>::Ops());
+        FieldSchema packed = field;
+        packed.flags |= static_cast<uint32>(FieldFlags::Packed);
+        rejected = ready &&
+                   RegisterRack<Rack>(registration, OtherRackId, packed, element) ==
+                       ErrorCode::InvalidArgument &&
+                   RegisterRack<Rack>(registration, OtherRackId, field, element) == Accepted;
+        rejected = registration.Unregister() && rejected;
+    }
+
+    return types.Shutdown() && rejected;
 }
 
 } // namespace
@@ -206,24 +260,18 @@ TEST(PackedArrayRegistration_ChecksTheLayoutSize) {
           ErrorCode::InvalidArgument);
 }
 
-// struct 원소의 가변 배열이 아닌 필드에는 지정할 수 없다.
+// struct 원소의 가변 배열이 아닌 필드에는 지정할 수 없다. 지정만 빼면 모두 등록된다.
 TEST(PackedArrayRegistration_AcceptsOnlyStructArrays) {
     SystemAllocator allocator;
-    const Span<const FieldSchema> plate = GeneratedType<Plate>::Schema().fields;
-    const RuntimeStructFieldOps ops[] = {detail::StructFieldOps<Plate, &Plate::width>(WidthId),
-                                         detail::StructFieldOps<Plate, &Plate::height>(HeightId)};
-    CHECK(RegisterCase(allocator, {plate, ops, PackedField(PlateId), false}) == Accepted);
-    for (ValueKind container : {ValueKind::StaticArray, ValueKind::Map, ValueKind::Set}) {
-        CHECK(RegisterCase(allocator, {plate, ops, PackedField(PlateId, container), false}) ==
-              ErrorCode::InvalidArgument);
-    }
-
-    FieldSchema numbers = PackedField({});
+    const void* const plate = NativeTypeKey<Plate>();
+    CHECK(RejectsOnlyPacked<SingleRack>(
+        allocator, Scalar(RackItemsId, "items", ValueKind::Struct, PlateId), plate));
+    CHECK(RejectsOnlyPacked<FixedRack>(
+        allocator, StructArray(RackItemsId, "items", PlateId, ValueKind::StaticArray, 2), plate));
+    CHECK(RejectsOnlyPacked<TableRack>(allocator, StructMap(RackItemsId, "items", PlateId), plate));
+    FieldSchema numbers = StructArray(RackItemsId, "items", {});
     numbers.element.kind = ValueKind::Float32;
-    CHECK(RegisterCase(allocator, {plate, ops, numbers, false}) == ErrorCode::InvalidArgument);
-    const FieldSchema scalar =
-        Scalar(RackItemsId, "items", ValueKind::Struct, PlateId, FieldFlags::Packed);
-    CHECK(RegisterCase(allocator, {plate, ops, scalar, false}) == ErrorCode::InvalidArgument);
+    CHECK(RejectsOnlyPacked<NumberRack>(allocator, numbers, nullptr));
 }
 
 } // namespace packed_array_registration_tests_file

@@ -11,9 +11,11 @@
 // Packed를 지정한 배열을 그래프에 묶음으로 쓰는
 // 시험이다(Docs/Design/PackedStructArray.ko.md 4.1절).
 using namespace rocks;
-using namespace packed_encode_fixture;
 
 namespace packed_array_encode_tests_file {
+
+using namespace packed_encode_fixture;
+
 namespace {
 
 ObjectGraphSaveOptions TaggedOptions() noexcept {
@@ -198,8 +200,8 @@ TEST(PackedArrayEncode_KeepsTheTaggedFormElsewhere) {
     CHECK(fixture.Close());
 }
 
-// struct 안, Atomic struct 안, struct 원소 배열 안의 지정한 배열도 묶고, 읽어 다시 저장하면 같은
-// byte다. 태그형으로 저장한 옛 그래프도 같은 값으로 읽어 묶음으로 저장한다.
+// struct 안, Atomic struct 안, struct 원소 배열과 Map 안의 지정한 배열, NetArray와 NetList도 묶고,
+// 읽어 다시 저장하면 같은 byte다. 태그형으로 저장한 옛 그래프도 같은 값으로 읽어 묶음으로 저장한다.
 TEST(PackedArrayEncode_RoundTripsEveryPlacement) {
     SystemAllocator allocator;
     BoardFixture fixture(allocator);
@@ -214,7 +216,9 @@ TEST(PackedArrayEncode_RoundTripsEveryPlacement) {
                      AddTiles(board.layers[index].tiles, index);
             }
 
-            return ok;
+            Layer group(board.layers.GetAllocator());
+            ok = ok && AddTiles(group.tiles, 2) && board.groups.Insert(1u, Move(group));
+            return ok && AddTiles(board.shared, 5) && AddTiles(board.listed, 6);
         };
         auto packed = SaveBoard(allocator, fixture, fill);
         auto tagged = SaveBoard(allocator, fixture, fill, TaggedOptions());
@@ -228,6 +232,10 @@ TEST(PackedArrayEncode_RoundTripsEveryPlacement) {
         CHECK(FieldOfRecord(allocator, seal.payload, SealId, SealTilesId)
                   .Is(WireType::PackedRecords));
         CHECK(FieldOf(allocator, packed.Value().View(), LayersId).Is(WireType::RecordList));
+        for (Guid field : {SharedId, ListedId}) {
+            CHECK(FieldOf(allocator, packed.Value().View(), field).Is(WireType::PackedRecords));
+            CHECK(FieldOf(allocator, tagged.Value().View(), field).Is(WireType::RecordList));
+        }
 
         auto again = LoadAndSave(allocator, fixture.base, packed.Value().View());
         auto upgraded = LoadAndSave(allocator, fixture.base, tagged.Value().View());
@@ -238,7 +246,8 @@ TEST(PackedArrayEncode_RoundTripsEveryPlacement) {
     CHECK(fixture.Close());
 }
 
-// 포함 필터가 원소의 멤버를 빼면 RecordList다. Atomic struct 안에서는 멤버가 모두 남아 묶는다.
+// 포함 필터가 원소의 안쪽 struct에서 뒤의 멤버만 빼도 RecordList다. Atomic struct 안에서는 멤버가
+// 모두 남아 묶는다.
 TEST(PackedArrayEncode_FallsBackWhenTheFilterDropsMembers) {
     SystemAllocator allocator;
     BoardFixture fixture(allocator);
@@ -268,8 +277,8 @@ TEST(PackedArrayEncode_FallsBackWhenTheFilterDropsMembers) {
     CHECK(fixture.Close());
 }
 
-// 차이 저장은 태그형 기본값 레코드와 형식 차이를 풀어 견준다. 같은 값은 생략하고 그래프 버전에도
-// 세지 않는다.
+// 차이 저장은 태그형 기본값 레코드와 형식 차이를 풀어 견준다(Map 값 안의 배열도). 같은 값은
+// 생략하고 그래프 버전에도 세지 않는다.
 TEST(PackedArrayEncode_OmitsValuesEqualToTheClassDefaults) {
     SystemAllocator allocator;
     BoardFixture fixture(allocator, 3);
@@ -285,6 +294,7 @@ TEST(PackedArrayEncode_OmitsValuesEqualToTheClassDefaults) {
         CHECK(FieldOf(allocator, same.Value().View(), LooseId).wire == 0);
         CHECK(FieldOf(allocator, same.Value().View(), LayerFieldId).wire == 0);
         CHECK(FieldOf(allocator, same.Value().View(), SealFieldId).wire == 0);
+        CHECK(FieldOf(allocator, same.Value().View(), GroupsId).wire == 0);
 
         // 값 하나, 원소 수, Atomic struct 안의 값이 다르면 그 필드만 저장한다.
         auto one = save([](Board& board) {
@@ -311,6 +321,20 @@ TEST(PackedArrayEncode_OmitsValuesEqualToTheClassDefaults) {
         CHECK(FieldOf(allocator, sealed.Value().View(), SealFieldId).Is(WireType::Record));
         CHECK(VersionOf(sealed.Value().View()) == PackedObjectGraphFormatVersion);
 
+        auto grouped = save([](Board& board) {
+            Layer* group = board.groups.Find(Board::DefaultGroup);
+            if (group == nullptr) {
+                return false;
+            }
+
+            group->tiles[0].at.y = 9.0;
+            return true;
+        });
+        REQUIRE(grouped);
+        CHECK(FieldOf(allocator, grouped.Value().View(), GroupsId).wire != 0);
+        CHECK(FieldOf(allocator, grouped.Value().View(), SealFieldId).wire == 0);
+        CHECK(VersionOf(grouped.Value().View()) == PackedObjectGraphFormatVersion);
+
         // 비운 배열은 기본값과 다르고 묶음이 없다.
         auto cleared = save([](Board& board) {
             board.tiles.Clear();
@@ -319,7 +343,7 @@ TEST(PackedArrayEncode_OmitsValuesEqualToTheClassDefaults) {
         REQUIRE(cleared);
         CHECK(FieldOf(allocator, cleared.Value().View(), TilesId).Is(WireType::RecordList));
         CHECK(VersionOf(cleared.Value().View()) == ObjectGraphFormatVersion);
-        for (const Result<Array<uint8>>* graph : {&one, &longer, &sealed, &cleared}) {
+        for (const Result<Array<uint8>>* graph : {&one, &longer, &sealed, &grouped, &cleared}) {
             auto loaded = LoadAndSave(allocator, fixture.base, graph->Value().View());
             CHECK(loaded);
         }
@@ -388,8 +412,8 @@ TEST(PackedArrayEncode_CountsTheLayoutOnce) {
     {
         auto fill = [](Board& board) { return AddTiles(board.tiles, 1000); };
         ObjectGraphSaveOptions options;
-        // Board 필드 여섯, struct 필드의 멤버 둘, 구성 노드 다섯이다.
-        options.limits.maxTotalFields = 6 + 2 + 5;
+        // Board 필드 아홉, struct 필드의 멤버 둘, 구성 노드 다섯이다.
+        options.limits.maxTotalFields = 9 + 2 + 5;
         CHECK(SaveBoard(allocator, fixture, fill, options));
         options.limits.maxTotalFields -= 1;
         auto fewer = SaveBoard(allocator, fixture, fill, options);
@@ -421,8 +445,9 @@ TEST(PackedArrayEncode_CountsTheLayoutOnce) {
     CHECK(fixture.Close());
 }
 
-// 값이 잘못된 원소는 태그형과 같은 오류와 진단으로 저장을 막는다.
-TEST(PackedArrayEncode_ReportsBadValuesLikeTheTaggedForm) {
+// 선언되지 않은 enum 값이 든 원소는 태그형과 같은 오류로 저장을 막는다. 숫자 잎의 저장 오류는
+// 태그형도 진단을 내지 않는다.
+TEST(PackedArrayEncode_RejectsBadValuesLikeTheTaggedForm) {
     SystemAllocator allocator;
     BoardFixture fixture(allocator);
     REQUIRE(fixture.ok);
@@ -435,23 +460,10 @@ TEST(PackedArrayEncode_ReportsBadValuesLikeTheTaggedForm) {
 
             return ok;
         };
-        DiagnosticLog packedLog;
-        DiagnosticLog taggedLog;
-        ObjectGraphSaveOptions options;
-        options.hooks = &packedLog;
-        auto packed = SaveBoard(allocator, fixture, fill, options);
-        ObjectGraphSaveOptions off = TaggedOptions();
-        off.hooks = &taggedLog;
-        auto tagged = SaveBoard(allocator, fixture, fill, off);
-        CHECK(!packed && !tagged && packed.Error() == tagged.Error());
-        CHECK(packedLog.count == taggedLog.count);
-        for (usize index = 0; index < packedLog.count && index < 16; ++index) {
-            const DiagnosticLog::Entry& left = packedLog.entries[index];
-            const DiagnosticLog::Entry& right = taggedLog.entries[index];
-            CHECK(left.kind == right.kind && left.field == right.field &&
-                  left.value == right.value && left.depth == right.depth &&
-                  left.path[0].index == right.path[0].index);
-        }
+        auto packed = SaveBoard(allocator, fixture, fill);
+        auto tagged = SaveBoard(allocator, fixture, fill, TaggedOptions());
+        CHECK(!packed && packed.Error() == ErrorCode::InvalidArgument);
+        CHECK(!tagged && tagged.Error() == ErrorCode::InvalidArgument);
     }
 
     CHECK(fixture.Close());

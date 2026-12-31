@@ -1,5 +1,8 @@
 #pragma once
 
+#include <Core/Containers/OrderedMap.h>
+#include <Object/NetContainers.h>
+
 #include "PackedArrayTestSupport.h"
 
 // 묶음 배열 쓰기 시험의 타입이다(Docs/Design/PackedStructArray.ko.md 4.1절). 읽기 시험의 타입과
@@ -50,17 +53,25 @@ struct Seal {
 struct Board final : Object {
     explicit Board(Allocator& allocator) noexcept
         : tiles(allocator), loose(allocator), marks(allocator), layer(allocator), seal(allocator),
-          layers(allocator) {
+          layers(allocator), shared(allocator), listed(allocator), groups(allocator) {
         for (uint32 index = 0; index < DefaultTiles; ++index) {
             Tile tile;
             tile.angle = static_cast<double>(index);
             defaultsOk = defaultsOk && tiles.TryPushBack(tile) && loose.TryPushBack(tile) &&
                          layer.tiles.TryPushBack(tile) && seal.tiles.TryPushBack(tile);
         }
+
+        if (DefaultTiles != 0) {
+            Layer group(allocator);
+            defaultsOk = defaultsOk && group.tiles.TryPushBack(Tile{}) &&
+                         groups.Insert(DefaultGroup, Move(group));
+        }
     }
 
     // 생성자가 채우는 원소 수다. 클래스 기본값이 비어 있지 않은 경우를 만든다.
     static inline uint32 DefaultTiles = 0;
+    // 기본값이 있을 때 groups에 드는 키다.
+    static constexpr uint32 DefaultGroup = 7;
     bool defaultsOk = true;
     Array<Tile> tiles;
     // tiles와 같지만 지정하지 않았다.
@@ -69,6 +80,10 @@ struct Board final : Object {
     Layer layer;
     Seal seal;
     Array<Layer> layers;
+    // 원소 단위로 복제하는 컨테이너도 저장은 배열과 같다.
+    NetArray<Tile> shared;
+    NetList<Tile> listed;
+    OrderedMap<uint32, Layer> groups;
 };
 
 constexpr TypeId BoardId{0x50454b, 1};
@@ -99,6 +114,9 @@ constexpr Guid MarksId{0x504546, 18};
 constexpr Guid LayerFieldId{0x504546, 19};
 constexpr Guid SealFieldId{0x504546, 20};
 constexpr Guid LayersId{0x504546, 21};
+constexpr Guid SharedId{0x504546, 22};
+constexpr Guid ListedId{0x504546, 23};
+constexpr Guid GroupsId{0x504546, 24};
 
 constexpr uint32 MarkLimit = 8;
 constexpr FieldFlags PackedSaveGame = static_cast<FieldFlags>(
@@ -119,9 +137,10 @@ struct GeneratedType<packed_encode_fixture::Cell> {
 
     static const TypeSchema& Schema() noexcept {
         using namespace packed_encode_fixture;
-        static const FieldSchema fields[] = {Scalar(CellXId, "x", ValueKind::Float64),
-                                             Scalar(CellYId, "y", ValueKind::Float64),
-                                             Scalar(CellZId, "z", ValueKind::Float64)};
+        // 세이브게임 필터가 뒤쪽 멤버만 빼게 한다.
+        static const FieldSchema fields[] = {
+            Scalar(CellXId, "x", ValueKind::Float64, {}, FieldFlags::SaveGame),
+            Scalar(CellYId, "y", ValueKind::Float64), Scalar(CellZId, "z", ValueKind::Float64)};
         static const TypeSchema schema{Id(), 1, fields, {"Cell", 4}};
         return schema;
     }
@@ -150,8 +169,9 @@ struct GeneratedType<packed_encode_fixture::Tile> {
 
     static const TypeSchema& Schema() noexcept {
         using namespace packed_encode_fixture;
-        static const FieldSchema fields[] = {Scalar(AtId, "at", ValueKind::Struct, CellId),
-                                             Scalar(AngleId, "angle", ValueKind::Float64)};
+        static const FieldSchema fields[] = {
+            Scalar(AtId, "at", ValueKind::Struct, CellId, FieldFlags::SaveGame),
+            Scalar(AngleId, "angle", ValueKind::Float64)};
         static const TypeSchema schema{Id(), 1, fields, {"Tile", 4}};
         return schema;
     }
@@ -284,7 +304,12 @@ struct GeneratedType<packed_encode_fixture::Board> {
             StructArray(MarksId, "marks", MarkId, ValueKind::Array, MarkLimit, FieldFlags::Packed),
             Scalar(LayerFieldId, "layer", ValueKind::Struct, LayerId),
             Scalar(SealFieldId, "seal", ValueKind::Struct, SealId, FieldFlags::SaveGame),
-            StructArray(LayersId, "layers", LayerId)};
+            StructArray(LayersId, "layers", LayerId),
+            StructArray(SharedId, "shared", TileId, ValueKind::Array, DefaultMaxElements,
+                        FieldFlags::Packed),
+            StructArray(ListedId, "listed", TileId, ValueKind::Array, DefaultMaxElements,
+                        FieldFlags::Packed),
+            StructMap(GroupsId, "groups", LayerId)};
         static const TypeSchema schema{Id(), 1, fields, {"Board", 5}};
         return schema;
     }
@@ -297,7 +322,10 @@ struct GeneratedType<packed_encode_fixture::Board> {
             ClassCodecField<&Board::marks>(MarksId, NativeTypeKey<Mark>()),
             ClassCodecField<&Board::layer>(LayerFieldId, NativeTypeKey<Layer>()),
             ClassCodecField<&Board::seal>(SealFieldId, NativeTypeKey<Seal>()),
-            ClassCodecField<&Board::layers>(LayersId, NativeTypeKey<Layer>())};
+            ClassCodecField<&Board::layers>(LayersId, NativeTypeKey<Layer>()),
+            ClassCodecField<&Board::shared>(SharedId, NativeTypeKey<Tile>()),
+            ClassCodecField<&Board::listed>(ListedId, NativeTypeKey<Tile>()),
+            ClassCodecField<&Board::groups>(GroupsId, NativeTypeKey<Layer>())};
         auto ops = MakeRuntimeTypeOps<Board>();
         ops.fields = fields;
         ops.completeFieldLayout = true;
@@ -417,7 +445,8 @@ inline Tile MakeTile(uint32 index) noexcept {
     return Tile{Cell{value + 0.5, value + 0.25, -value}, value * 3.0};
 }
 
-inline bool AddTiles(Array<Tile>& tiles, uint32 count) noexcept {
+template <class Tiles>
+bool AddTiles(Tiles& tiles, uint32 count) noexcept {
     for (uint32 index = 0; index < count; ++index) {
         if (!tiles.TryPushBack(MakeTile(index))) {
             return false;

@@ -15,6 +15,7 @@
 #include <LevelAssetsEditor/LevelDuplicateRecord.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Object/ConstructionContext.h>
+#include <ObjectSerialization/ObjectGraph.h>
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
 #include <World/Actor.generated.h>
@@ -1058,6 +1059,8 @@ struct LevelTextReissueWork {
     const AssetTypeHookContext* context = nullptr;
     Span<const Guid> chosen{};
     LevelBodyEncodeResult* encoded = nullptr;
+    // 원본 본문이 숫자 struct 배열을 묶었는지다. 새 본문도 같은 형식으로 쓴다.
+    bool packStructArrays = true;
 };
 
 // 배치 원소 타입의 hook이다(제자리 문구 재발급 — user는 LevelTextReissueWork, 없으면 null).
@@ -1081,15 +1084,17 @@ Result<void> ReissueLevelTextsWork(void* user, ObjectRegistry& temporary,
 
     return EncodeLevelBody(context.registry.ObjectAllocator(), temporary, context.types, access,
                            root, LevelSaveConfig::Editor, *work->encoded,
-                           WorldBodyRewrite{{}, context.asset, work->chosen});
+                           WorldBodyRewrite{{}, context.asset, work->chosen}, nullptr, {},
+                           work->packStructArrays);
 }
 
 // LevelAsset 제자리 문구 재발급 hook이다(Docs/Design/Localization 7.3절 "LZ5c3e2b1 구현 규칙" —
 // text-fix-ids `--apply`). 본문을 임시 Registry에 올려 배치 override payload의 고른 id를 바꾸고
 // (RewriteLevelPlacementTextIds), 본문을 자기 id와 고른 id로 다시 인코딩해(WorldBodyRewrite
-// textIds) 본문 bulk를 바꾼다. Entity·instance Guid·Soft 값·행은 그대로다. 다시 인코딩한 byte가
-// 원본과 같으면(고른 id가 본문에 없음) 바꾸지 않는다. 오류: 본문 읽기·해석·인코딩 오류, 클래스
-// 배치가 저장 뒤 바뀜 Unsupported(Error 로그 — 먼저 다시 저장), 할당 실패.
+// textIds) 본문 bulk를 바꾼다. 본문의 배열 형식(묶음 전 버전 3)은 원본을 따른다. Entity·instance
+// Guid·Soft 값·행은 그대로다. 다시 인코딩한 byte가 원본과 같으면(고른 id가 본문에 없음) 바꾸지
+// 않는다. 오류: 본문 읽기·해석·인코딩 오류, 클래스 배치가 저장 뒤 바뀜 Unsupported(Error 로그 —
+// 먼저 다시 저장), 할당 실패.
 Result<void> ReissueLevelTexts(const AssetTypeHookContext& context, Span<const Guid> chosen,
                                AssetDuplicateSink& sink) noexcept {
     Allocator& allocator = context.registry.ObjectAllocator();
@@ -1103,8 +1108,14 @@ Result<void> ReissueLevelTexts(const AssetTypeHookContext& context, Span<const G
         return Result<void>::Failure(bytes.Error());
     }
 
+    auto version = ReadGraphFormatVersion(bytes.Value());
+    if (!version) {
+        return Result<void>::Failure(version.Error());
+    }
+
     LevelBodyEncodeResult encoded(allocator);
-    LevelTextReissueWork work{&context, chosen, &encoded};
+    LevelTextReissueWork work{&context, chosen, &encoded,
+                              version.Value() >= PackedObjectGraphFormatVersion};
     if (auto done = WithLevelCopy(context, source, bytes.Value(), "text reissue",
                                   &ReissueLevelTextsWork, &work);
         !done) {

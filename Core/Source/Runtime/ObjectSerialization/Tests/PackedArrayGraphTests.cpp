@@ -8,9 +8,11 @@
 // 묶음 배열(WireType::PackedRecords)을 그래프에서 읽는 시험이다(Docs/Design/PackedStructArray.ko.md
 // 4.2·4.4절). 구성에 관한 규칙은 같은 내용을 RecordList로 저장해 읽은 결과와 견준다.
 using namespace rocks;
-using namespace packed_array_fixture;
 
 namespace packed_array_graph_tests_file {
+
+using namespace packed_array_fixture;
+
 namespace {
 
 // Spot의 숫자 잎을 모두 담은 구성이다(스키마와 다른 순서).

@@ -14,6 +14,7 @@
 #include <Core/Containers/OrderedSet.h>
 #include <Core/Optional.h>
 #include <Core/ScopeExit.h>
+#include <Platform/Memory.h>
 
 namespace rocks::detail {
 
@@ -403,7 +404,12 @@ Result<void> CopyTargetValue(const T& source, FieldValue& value) noexcept {
                          Target == ValueKind::WeakObjectReference) {
         value.reference = source.Handle();
     } else if constexpr (Target == ValueKind::Bool) {
-        value.boolean = source;
+        // 메모리에 0이나 1이 아닌 byte가 있어도 참으로 읽는다. bool로 바로 읽으면 정의되지 않은
+        // 동작이라 그 byte가 그대로 저장될 수 있다.
+        static_assert(sizeof(T) == 1);
+        uint8 stored = 0;
+        platform::MemoryCopy(&stored, &source, sizeof(stored));
+        value.boolean = stored != 0;
     } else if constexpr (Target == ValueKind::Guid) {
         value.guid = source;
     } else if constexpr (Target == ValueKind::Float32) {

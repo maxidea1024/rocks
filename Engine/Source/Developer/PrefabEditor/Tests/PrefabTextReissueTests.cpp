@@ -386,9 +386,9 @@ TEST(PrefabAsset_ReissueChosenBodyTextIds) {
 }
 
 // 묶음 전에 저장한 본문(Docs/Design/PackedStructArray.ko.md 6.2절): 숫자 struct 배열이 태그형인
-// 옛 본문도 낡은 것이 아니다. 확인은 태그형으로 인코딩해 저장된 contentRevision과 견주고, 재발급과
-// 복제가 새로 쓰는 본문은 묶음이며 그 revision은 묶음 본문의 해시다. revision이 정말 어긋난 옛
-// 본문은 그대로 Unsupported다.
+// 옛 본문도 낡은 것이 아니다. 확인은 태그형으로 인코딩해 저장된 contentRevision과 견준다. 재발급은
+// 태그형을 지켜 고른 id가 없으면 아무것도 바꾸지 않고, 복제가 새로 쓰는 본문은 묶음이며 그
+// revision은 묶음 본문의 해시다. revision이 정말 어긋난 옛 본문은 그대로 Unsupported다.
 TEST(PrefabAsset_BodySavedBeforePackedArraysIsNotStale) {
     SaveScene save("prefab-body-before-packed");
     REQUIRE(save.ready);
@@ -437,13 +437,18 @@ TEST(PrefabAsset_BodySavedBeforePackedArraysIsNotStale) {
     asset->body = staged.Value();
     asset->contentRevision = revision;
 
+    const Guid missing[] = {Guid{0x7e57, 9}};
+    ReissueCapture untouched(allocator, *store);
+    REQUIRE(ReissueIn(save, OuterId, Span<const Guid>(missing), untouched));
+    CHECK((untouched.bulkCalls == 0 && untouched.fields.Get() == nullptr));
+
     const Guid chosen[] = {ReissueTitleId};
     ReissueCapture capture(allocator, *store);
     REQUIRE(ReissueIn(save, OuterId, Span<const Guid>(chosen), capture));
     REQUIRE((capture.bulkCalls == 1 && capture.fields.Get() != nullptr));
     auto reissued = PrefabBodyPacksArrays(capture.bytes.View());
     REQUIRE(reissued);
-    CHECK(reissued.Value());
+    CHECK(!reissued.Value());
     ObjectRegistry& registry = save.scene.set->Registry();
     const ObjectAccessContext access = save.scene.set->Access();
     const ObjectHandle representative = ReissueRepresentative(save, OuterId);

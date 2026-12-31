@@ -1,6 +1,6 @@
 # 숫자 struct 배열 묶음 저장 설계
 
-개정 6(UE처럼 필드를 지정하는 방식), 2026-12-31. PA4(쓰기)까지 구현했다. 측정과 큰 레벨 시험(PA5)이 남았다.
+개정 7(UE처럼 필드를 지정하는 방식), 2026-12-31. PA4(쓰기)와 PA5의 측정 장면·큰 레벨 시험을 구현했다. 측정이 남았다.
 
 struct 배열은 원소마다 태그형 Record로 저장하는 것이 기본이다. 소유 타입이 `Packed`로 지정한 숫자 struct 배열만 원소의 필드 구성을 한 번 적은 뒤 값을 이어 붙여 저장한다. UE의 `BulkSerialize`에 대응한다. 바탕 문서는 [리플렉션·빌드 보강](ReflectionFoundations.ko.md)(아래 RF) 4.4·5.4–5.6절이다.
 
@@ -77,7 +77,7 @@ RF 결정 10은 "struct 값은 용량보다 유연성을 택해 모두 태그형
 
 ### 2.2 어떤 배열인가
 
-네이티브 타입의 `Array<S>` 필드에 `ROCKS_PROPERTY(Packed)`를 단다. MetaCompiler가 다음을 검사하고 어긋나면 오류로 끝낸다. 조건에 맞지 않는 배열이 조용히 태그형으로 돌아가는 일은 없다.
+네이티브 타입의 `Array<S>` 필드에 `ROCKS_PROPERTY(Packed)`를 단다. 원소 단위로 복제하는 `NetArray<S>`와 `NetList<S>`도 저장은 `Array`와 같으므로 달 수 있다. MetaCompiler가 다음을 검사하고 어긋나면 오류로 끝낸다. 조건에 맞지 않는 배열이 조용히 태그형으로 돌아가는 일은 없다.
 
 1. S의 필드가 모두 숫자 잎이거나 같은 조건을 만족하는 중첩 struct다. 숫자 잎은 `Bool`, 정수(8–64비트), `Enum`, `Float32`, `Float64`다.
 2. S와 중첩 struct에 `Transient`, `EditorOnly`, `DuplicateTransient`, `NonTryoutDuplicateTransient` 필드가 없다. UE의 `BulkSerialize`도 모든 멤버를 쓰는 struct만 받는다. 구성이 에디터와 쿠킹에서 같아진다.
@@ -307,7 +307,9 @@ prefab 본문은 그래프라 묶인다. 원형 노드의 레코드는 본문 by
 
 하나라도 빠지면 바꾸지 않은 배열이 override로 굳어 이후 원형의 변경을 받지 못한다. `PrefabOverrideMigrate.cpp` 532·610행은 양쪽이 모두 override 값이라 섞이지 않고, `PrefabRevertPlanner.cpp`와 `PrefabInheritedText.cpp`는 struct 배열의 byte를 보지 않는다.
 
-`contentRevision`은 본문 byte의 해시다. 복제와 문구 재발급은 본문을 다시 인코딩해 저장된 해시와 다르면 낡은 것으로 보고 멈춘다(`PrefabAssetHooks.cpp` 1316행, `PrefabTextReissue.cpp` 372행). 옛 본문을 새 형식으로 다시 인코딩하면 늘 다르다. 저장된 본문의 그래프 버전이 3이면 `packStructArrays`를 끄고 인코딩해 견준다. 묶기를 끄는 것은 이 확인 호출뿐이다. 새 본문과 새 해시는 묶어서 만든다. 묶을 배열이 없는 본문도 버전 3이지만, 묶지 않아도 같은 byte라 판정이 틀리지 않는다. `ComputePrefabNormalizedRevision`·`EncodePrefabBody`·`EncodeWorldBody`가 옵션 `packStructArrays`를 받고, 본문의 버전은 `PrefabBodyPacksArrays`(`ReadGraphFormatVersion`)가 읽는다.
+`contentRevision`은 본문 byte의 해시다. 복제와 문구 재발급은 본문을 다시 인코딩해 저장된 해시와 다르면 낡은 것으로 보고 멈춘다(`PrefabAssetHooks.cpp` 1316행, `PrefabTextReissue.cpp` 372행). 옛 본문을 새 형식으로 다시 인코딩하면 늘 다르다. 저장된 본문의 그래프 버전이 3이면 `packStructArrays`를 끄고 인코딩해 견준다. 복제가 만드는 새 본문과 새 해시는 묶는다. 문구 재발급은 제자리 고침이라 새 본문과 새 해시도 원본의 형식을 따른다(레벨의 재발급도 같다). 형식을 바꾸면 고른 문구 id가 본문에 없을 때도 byte가 달라져 파일을 다시 쓴다. 묶을 배열이 없는 본문도 버전 3이지만, 묶지 않아도 같은 byte라 판정이 틀리지 않는다. `ComputePrefabNormalizedRevision`·`EncodePrefabBody`·`EncodeWorldBody`가 옵션 `packStructArrays`를 받고, 본문의 버전은 `PrefabBodyPacksArrays`(`ReadGraphFormatVersion`)가 읽는다.
+
+본문이 버전 4인데 저장한 뒤 어느 필드의 `Packed`를 달거나 떼면 다시 인코딩한 byte가 달라져 낡은 것으로 본다. 클래스에 필드를 더했을 때와 같은 동작이고, 오류도 "다시 저장하라"로 같다. 판정을 위해 필드마다의 형식을 따로 기억하지 않는다.
 
 ### 6.3 저장 byte를 직접 걷는 함수
 
@@ -347,11 +349,11 @@ prefab 본문은 그래프라 묶인다. 원형 노드의 레코드는 본문 by
 - 걷기 함수마다 묶음이 섞인 레코드에서 `opaque`가 0. `SameWireValue`의 11·20 섞임(같음·값 하나 다름·원소 수 다름)과 컨테이너 안쪽에서 섞임. `WriteItemRecord` 결과가 태그형 저장의 항목과 같은 byte.
 - prefab: 버전 3 본문의 원형과 인스턴스를 견주어 override가 생기지 않음(배열, Map 안의 배열). 버전 3 본문의 복제와 문구 재발급이 낡음으로 판정되지 않음. 원형 갱신이 인스턴스에 전파됨.
 - 한도: 필드 누계가 노드 수만큼만 늘어남, `MaxElements`·`MaxArrayElements`·값 byte의 경계. 1 MiB를 넘는 월드 상태 저장. 지금 `MaxArrayElements`까지 채우는 시험(`GraphLimitTests`, `ArrayGraphTests`, `BytesGraphTests`, `PropertyBagContainerTests`)은 필요한 수를 명시한 상수로 바꾼다.
-- 레벨: 인스턴스 1,300,000개를 컴포넌트 여럿에 나눈 레벨과 컴포넌트 하나에 넣은 레벨의 저장 검증·저장·열기. 뒤의 것은 struct 버전을 올린 채로도 연다.
+- 레벨: 인스턴스 1,300,000개를 컴포넌트 여럿에 나눈 레벨과 컴포넌트 하나에 넣은 레벨의 저장 검증·저장·열기. 레벨 한도로 `MaxArrayElements`까지 찬 배열의 이관은, 엔진 struct의 버전을 시험에서 올릴 수 없으므로 원소 수와 한도를 똑같이 1/1024로 줄여 Core에서 본다. 청구가 원소 수에 비례해 줄인 비율과 무관하다.
 
 ## 8. 측정
 
-`Programs/LevelBench`에 인스턴스 장면을 더한다. 저장 옵션 `packStructArrays`를 꺼서 **같은 실행 파일로 앞뒤를** 잰다.
+`Programs/LevelBench`에 인스턴스 장면을 더한다(`--instances N[xC]`: 인스턴스 합 N, 컴포넌트 C개). 저장 옵션 `packStructArrays`를 꺼서 **같은 실행 파일로 앞뒤를** 잰다.
 
 | 장면 | 인스턴스 | 앞 형식 |
 |---|---|---|
@@ -401,6 +403,7 @@ prefab 본문은 그래프라 묶인다. 원형 노드의 레코드는 본문 by
 
 ## 12. 변경 이력
 
+- 개정 7(2026-12-31): PA4 리뷰를 반영했다. `NetArray`·`NetList`도 묶는다(2.2절). 문구 재발급은 원본의 형식을 지키고, 저장 뒤 지정을 바꾸면 낡은 본문으로 본다(6.2절). 레벨의 이관 한도 시험을 줄인 한도로 바꾸고(7절) LevelBench 인자를 적었다(8절).
 - 개정 6(2026-12-31): PA4를 구현하며 달라진 점을 적었다. 원소 순서로 쓰고 구간을 원소 경계 너머로 잇는다(4.1절). 타입 표 지문은 목록 뒤에 덧붙인다(3.4절). 본문의 버전을 읽는 함수 이름을 적었다(6.2절). 지정자 오류 코드는 RMC2215, descriptor는 29판이다(2.2절).
 - 개정 5(2026-12-31): PA2를 구현하며 달라진 점을 적었다. 이관용 문맥 함수의 이름과 나누는 방식(4.3절), 관찰 struct와 present 알림의 규칙(4.2절), `wants`가 태그형에도 적용됨, `RewriteWireRecords`가 `Bytes`를 `opaque`로 세지 않음(6.3절).
 - 개정 4(2026-12-31): 사용자 결정 "언리얼 방식을 따라"를 반영했다. 숫자 struct 배열을 모두 자동으로 묶던 것을 소유 타입이 `Packed`로 지정한 필드만 묶게 바꿨다(PA-D1·D2). 그 결과 저장·관찰 hook의 `WantsStruct`, 스크립트 타입의 중첩 값 주소 함수, 스크립트·정적 배열의 묶음 읽기, 구성마다 달라지는 대상 판정이 필요 없어져 뺐다. 바뀐 부분을 다시 확인해 쿠킹 키, 플래그 비트, 스크립트 배열의 읽기, 걷기 함수의 인자, UE 식생 설명을 바로잡았다.
