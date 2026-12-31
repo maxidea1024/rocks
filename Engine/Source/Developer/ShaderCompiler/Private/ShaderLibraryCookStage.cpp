@@ -511,7 +511,8 @@ private:
         config.scheduler = request_.scheduler;
         config.workerExecutable = StringView(worker_);
         config.workRoot = StringView(work_);
-        config.workerCount = config_.workerCount;
+        config.workerCount =
+            request_.workerProcesses != 0 ? request_.workerProcesses : config_.workerCount;
         return config;
     }
 
