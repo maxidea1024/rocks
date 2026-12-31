@@ -24,6 +24,7 @@
 #include <NetTransport/NetRttEstimator.h>
 #include <NetTransport/NetSendBudget.h>
 #include <NetTransport/NetSendLedger.h>
+#include <Platform/Atomics.h>
 
 namespace rocks::net {
 
@@ -184,7 +185,7 @@ public:
 
     // 다음에 보낼 패킷의 번호다. NetPacketFate::number가 이보다 작으면 지금보다 전에 보낸 것이다.
     uint64 NextPacketNumber() const noexcept {
-        return session_.send.NextCounter();
+        return nextNumber_.Load<platform::MemoryOrder::Acquire>();
     }
 
     // 상대가 보낼 수 있는 메시지의 최대 크기와, 순서를 기다리며 붙잡아 둘 메시지 수를 바꾼다.
@@ -328,6 +329,7 @@ public:
 
 private:
     friend class NetEndpoint;
+    friend class NetLaneKeepAlive;
     friend struct detail::NetConnectionTestAccess;
     // UniquePtr가 비공개 생성자를 부르게 하는 열쇠다.
     struct ConstructionKey {};
@@ -390,6 +392,12 @@ private:
     // NextDatagram에 채운 본문을 봉인하고 적는다. 실패하면 연결을 끝내기로 하고 거짓이다.
     bool SealPacket(const NetPacketWriter& packet, const NetAddress& target,
                     const SealOptions& options) noexcept;
+    // 멈춘 게임 스레드를 대신해 수신 lane이 송신 문을 쥐고 부른다. 봉인기, 다음 번호, 보낸 수만
+    // 만진다. Ping 하나를 datagram에 봉인하고 그 길이를 돌려준다. 봉인할 수 없으면 0이다.
+    usize SealLanePing(uint32 remoteIndex, Span<uint8> datagram) noexcept;
+    // 문을 쥔 게임 스레드가 lane이 낸 수를 통계와 이벤트로 거두고 돌려준다. stallNs는 멈춘
+    // 시간이다.
+    uint32 CollectLanePings(uint64 nowNs, uint64 stallNs) noexcept;
     // 신뢰 메시지와 위 계층의 frame을 쓴다. 더 보낼 것이 남았으면 참이다.
     bool WriteContent(NetPacketWriter& packet, uint32 worker) noexcept;
     // 이번 송신이 끝났다. 예산 때문에 남긴 것을 센다.
@@ -424,6 +432,10 @@ private:
 
     UniquePtr<NetHandshakeClient> handshake_; // Connecting인 동안만 있다
     crypto::ChannelSession session_;
+    // 다음에 봉인할 번호다. 봉인기는 송신 문을 쥐고만 보므로 문 밖에서는 이것을 읽는다.
+    platform::Atomic<uint64> nextNumber_{0};
+    uint32 lanePingCount_ = 0; // lane이 내고 아직 거두지 않은 수다. 송신 문이 지킨다
+    bool isKept_ = false;      // lane이 보는 목록에 있다. 게임 스레드의 것이다
     NetReceiveHistory history_;
     NetSendLedger ledger_;
     NetRttEstimator rtt_;

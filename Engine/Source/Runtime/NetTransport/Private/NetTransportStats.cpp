@@ -78,6 +78,10 @@ constinit NetStat StatSocketRecvQueueFull{
     "net.socket.recv_queue_full", NetStatKind::Counter,
     NetStatScope::Lane,           NetStatAlways,
     NetStatUnit::Count,           "Times the receive lane stopped because its queue was full"};
+constinit NetStat StatSocketLanePings{
+    "net.socket.lane_pings", NetStatKind::Counter,
+    NetStatScope::Lane,      NetStatAlways,
+    NetStatUnit::Count,      "Pings the receive lane sent while the game thread was stalled"};
 constinit NetStat StatSocketSendDropped{
     "net.socket.send_dropped", NetStatKind::Counter,
     NetStatScope::Lane,        NetStatAlways,
@@ -337,6 +341,7 @@ Result<void> TryRegisterNetTransportStats() noexcept {
                               &StatSocketUnknownType,
                               &StatSocketUnknownIndex,
                               &StatSocketRecvQueueFull,
+                              &StatSocketLanePings,
                               &StatSocketSendDropped,
                               &StatCryptoSealNs,
                               &StatCryptoOpenNs,

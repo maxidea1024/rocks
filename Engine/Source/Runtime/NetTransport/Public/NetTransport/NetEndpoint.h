@@ -15,7 +15,9 @@
 namespace rocks::net {
 
 class NetHandshakeServer;
+class NetLaneKeepAlive;
 class NetReceiveLane;
+struct NetLaneKeepAliveReport;
 
 // 끝점이 소켓을 읽는 길이다(Docs/Design/GameNetworking 7.52절). datagram을 처리하는 코드는 어느
 // 것이든 같다.
@@ -42,6 +44,11 @@ struct NetEndpointDesc {
     // 줄에 담는 datagram 수다(Inline이 아닐 때). 2의 거듭제곱으로 올린다. 하나가
     // NetMaxDatagramBytes다.
     uint32 receiveQueueCapacity = 4096;
+    // Lane으로 받는 서버의 게임 스레드가 stallPingMs 동안 보내지 않으면 읽는 스레드가 그 간격으로
+    // keep-alive를 보낸다(7.53절). 0이면 InvalidArgument다. 멈춘 지 stallLimitMs가 지나면 그만둔다.
+    // 0이면 보내지 않는다(net.conn.stall_limit).
+    uint32 stallPingMs = 250;
+    uint32 stallLimitMs = 60'000;
     // 로그에 주소를 가려서 적는다(net.log.mask_address).
     bool maskAddresses = true;
 };
@@ -236,6 +243,8 @@ private:
     static constexpr uint32 BatchCount = 64;
 
     struct Buffers;
+    // 게임 스레드가 송신 문을 쥔 구간이다(Docs/Design/GameNetworking 7.53절).
+    class GateGuard;
 
     bool IsReady() const noexcept {
         return static_cast<bool>(socket_);
@@ -269,11 +278,14 @@ private:
     // 다음 송신 묶음의 buffer다. 가득 찼으면 먼저 내보낸다.
     Span<uint8> NextSendBuffer() noexcept;
     void CommitSend(const NetAddress& address, usize byteCount) noexcept;
-    // 다음 Flush가 먼저 보낼 것에 더한다. 자리가 없으면 거짓이다.
-    bool PushBacklog(const NetAddress& address, Span<const uint8> datagram) noexcept;
     void Flush() noexcept;
-    // 지난번에 보내지 못한 것부터 보낸다. 남으면 거짓이다.
-    bool FlushBacklog() noexcept;
+    // 문을 쥔 쪽이 부른다.
+    void FlushHeld() noexcept;
+    // 수신 lane이 살릴 목록을 다시 쓰고 그동안 보낸 것을 거둔다. 앞의 것은 문을 쥐고 부른다.
+    NetLaneKeepAliveReport RewriteKeptHeld() noexcept;
+    void RewriteKept() noexcept;
+    void LogStall(const NetLaneKeepAliveReport& report) const noexcept;
+    void NoteActive() noexcept;
     uint32 SendDatagrams(Span<const NetSendDatagram> datagrams) noexcept;
     void RemoveClosed(uint64 nowNs) noexcept;
     void LogState(const NetConnection& connection, const char* text) const noexcept;
@@ -287,6 +299,7 @@ private:
     bool maskAddresses_ = true;
     uint32 nextId_ = 1;
     UniquePtr<NetSocket> socket_;
+    UniquePtr<NetLaneKeepAlive> keepAlive_; // 수신 lane이 쓴다. Lane으로 받는 서버에만 있다
     UniquePtr<NetReceiveLane> receiveLane_; // 소켓을 읽는다. Inline이면 없다
     UniquePtr<NetHandshakeServer> server_;
     UniquePtr<Buffers> buffers_;
@@ -301,7 +314,6 @@ private:
     Array<NetClosedConnection> closed_;
     uint32 closedCount_ = 0; // 지금까지 끝난 수
     uint32 sendCount_ = 0;
-    uint32 backlogCount_ = 0;
     uint32 sentThisCall_ = 0;
     uint32 welcomeCount_ = 0; // 이번 Receive에서 읽어 본 Welcome
     ErrorCode socketError_ = ErrorCode::None;

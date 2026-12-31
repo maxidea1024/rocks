@@ -94,7 +94,6 @@ struct LaneBed {
         return true;
     }
 
-    // 지금 와 있는 것을 lane에게 읽힌다.
     // 도는 lane이 보낸 것을 모두 넣을 때까지 기다려 꺼낸다.
     bool TakeAll() noexcept {
         return WaitUntil([this]() noexcept {
@@ -103,6 +102,7 @@ struct LaneBed {
         });
     }
 
+    // 지금 와 있는 것을 lane에게 읽힌다.
     void Read() noexcept {
         REQUIRE(lane.Resume());
         lane.Pause();
@@ -130,6 +130,71 @@ struct LaneBed {
 };
 
 } // namespace
+
+// 읽는 스레드가 바퀴마다 하는 다른 일이다. 답한 시간이 지나면 줄이 찼든 소켓이 조용하든 다시
+// 부른다.
+TEST(NetReceiveLane_RunsOtherWorkWhileItWaits) {
+    struct Work {
+        static Result<uint64> Run(void* context, NetStatBlock&) noexcept {
+            Work& self = *static_cast<Work*>(context);
+            self.calls.FetchAdd<platform::MemoryOrder::AcquireRelease>(1);
+            return self.fails.Load<platform::MemoryOrder::Acquire>()
+                       ? Result<uint64>::Failure(ErrorCode::IoError)
+                       : Result<uint64>::Success(
+                             self.waitNs.Load<platform::MemoryOrder::Acquire>());
+        }
+
+        platform::Atomic<uint32> calls{0};
+        platform::Atomic<uint64> waitNs{1};
+        platform::Atomic<bool> fails{false};
+    };
+    SystemAllocator system;
+    Work work;
+    LaneBed bed(system);
+    REQUIRE(bed.Open({.slotCount = 8, .work = &Work::Run, .workContext = &work}));
+    REQUIRE(bed.lane.TryStart(*bed.target));
+    const auto keepsRunning = [&]() noexcept {
+        const uint32 before = work.calls.Load<platform::MemoryOrder::Acquire>();
+        return WaitUntil([&]() noexcept {
+            return work.calls.Load<platform::MemoryOrder::Acquire>() > before + 5;
+        });
+    };
+    CHECK(keepsRunning()); // 소켓이 조용하다
+    REQUIRE(bed.Send(20));
+    REQUIRE(
+        WaitUntil([&]() noexcept { return bed.lane.Stats().Total(StatSocketRecvQueueFull) == 1; }));
+    CHECK(keepsRunning()); // 줄이 찼다
+    CHECK(bed.lane.Stats().Total(StatSocketRecvQueueFull) == 1);
+    CHECK(bed.TakeAll());
+
+    // 아주 긴 시간을 답해도 멈추라는 요청과 온 datagram에 깬다.
+    work.waitNs.Store<platform::MemoryOrder::Release>(~uint64{0});
+    CHECK(WaitUntil([&]() noexcept { return bed.Send(1) && bed.TakeAll(); }));
+    bed.lane.Pause();
+    // 멈춰 있어도 한 바퀴에 한 번은 부른다.
+    const uint32 calls = work.calls.Load<platform::MemoryOrder::Acquire>();
+    bed.Read();
+    CHECK(work.calls.Load<platform::MemoryOrder::Acquire>() > calls);
+
+    // 오류는 읽기의 오류와 같다.
+    work.fails.Store<platform::MemoryOrder::Release>(true);
+    bed.Read();
+    CHECK(bed.lane.Error() == ErrorCode::IoError);
+    work.fails.Store<platform::MemoryOrder::Release>(false);
+    bed.lane.ForgetError();
+    REQUIRE(bed.Send(3));
+    bed.Read();
+    CHECK((bed.lane.Error() == ErrorCode::None && bed.Take() == 3));
+
+    // 스레드가 없으면 부르지 않는다.
+    Work idle;
+    LaneBed stepped(system);
+    REQUIRE(stepped.Open(
+        {.slotCount = 8, .isThreaded = false, .work = &Work::Run, .workContext = &idle}));
+    REQUIRE(stepped.lane.TryStart(*stepped.target));
+    stepped.lane.Step();
+    CHECK(idle.calls.Load<platform::MemoryOrder::Acquire>() == 0);
+}
 
 TEST(NetReceiveLane_AFullQueueStopsReadingAndLosesNothing) {
     for (const bool isThreaded : {true, false}) {
