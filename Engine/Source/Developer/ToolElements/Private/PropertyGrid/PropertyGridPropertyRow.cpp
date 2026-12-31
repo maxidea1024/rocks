@@ -48,7 +48,8 @@ float RowHeight(float content, float warning) noexcept {
     return math::Max(PropertyGridRowMinHeight, content + PropertyGridRowSeparator) + warning;
 }
 
-// stack 안에서 target이 시작하는 x다. 앞의 칸은 모두 Auto라 원하는 폭 그대로 놓인다.
+// stack 안에서 target이 시작하는 x다. 앞의 칸은 모두 Auto라 원하는 폭 그대로 놓인다. 칸 사이
+// 간격(spacing)이 0인 쌓기만 받는다.
 float SlotStart(const StackPanel& stack, const Element& target) noexcept {
     float start = 0;
     for (usize i = 0; i < stack.ChildCount(); ++i) {

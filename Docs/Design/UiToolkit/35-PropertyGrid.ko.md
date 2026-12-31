@@ -298,6 +298,6 @@ UW4d3 리뷰어 한 명의 지적 23건을 모두 반영했다.
 - **어느 행에나 보인다.** 배열·Set 원소, 원본이 `MakeNameElement`로 이름을 만든 행, `MakeWholeRowElement`의 행(요소 아래, 요소가 시작하는 자리에 맞춤)도 같다. 전에는 앞의 둘이 경고를 버렸다. 범주와 고급 펼침 행에는 없다.
 - **`nameNote`는 이름 칸에 남는다.** 이름 바로 아래의 짧은 설명이라 이름과 함께 읽는다. 경고는 그 아래다.
 - **상태와 입력.** 꺼진 행에서는 아이콘과 글이 이름처럼 흐려진다. 경고 위에서도 이름의 툴팁이 뜬다(전체 폭 행은 이름이 없어 뜨지 않는다). 누름은 행으로 올라가므로 고르기와 오른쪽 누름 메뉴가 행과 같다.
-- **오른쪽에서 왼쪽 언어.** 격자의 열이 아직 뒤집히지 않으므로 경고 줄도 뒤집지 않는다. 열을 뒤집을 때 함께 한다.
+- **알려진 한계: 오른쪽에서 왼쪽 언어.** 열의 순서(`Splitter`)와 경고 줄은 뒤집히지 않지만, 이름 칸의 내용과 전체 폭 행의 요소는 `StackPanel`이 이미 뒤집는다. 그래서 띠와 이름은 이름 칸의 오른쪽 끝에서 시작하고 경고 줄의 띠와 아이콘은 행의 왼쪽에 남는다. 띠가 이어지지 않고 맞춤도 어긋난다. 지금 에디터는 영어만 쓰므로 미룬다. `Splitter`를 뒤집을 때 `PropertyGridRowIndent`와 경고 줄을 함께 맞춘다.
 - **파일.** 경고 줄은 `PropertyGridRowWarning`(비공개 Element)이다.
 - 시험: `ToolElements_PropertyGridNameWarnings`, `ToolElements_PropertyGridNameWarningWraps`, `ToolElements_PropertyGridWarningUsesTheWholeRow`, `ToolElements_PropertyGridWarningAlignsWithTheName`, `ToolElements_PropertyGridWarningShowsOnEveryRowShape`, `ToolElements_PropertyGridWarningFollowsTheRow`.
