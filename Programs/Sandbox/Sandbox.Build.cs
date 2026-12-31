@@ -52,6 +52,8 @@ using static Rocks.Build.PackageText;
 // EnginePlume and PlumeRender: the levels of the Plume scene hold effect components, and the game World draws them (Docs/Design/Plume/
 // 10-Renderers/10.20-Pu6eSandboxScene.ko.md section 10.20.2). The modules offer their World subsystems at module start, and the product
 // registries already register the Plume asset hooks and cook processors for the source, so linking is enough.
+// PlumeTools: the plume-sprites showcase assembles its effect systems with the Plume graph and asset assembly API and saves them before the
+// level (section 10.20.3); assembling reads EditorOnly graphs, so only SandboxSource has it.
 public sealed class SandboxProgram : ModuleRules
 {
     public override NativeModuleInput Configure(BuildContext context)
@@ -131,7 +133,7 @@ public sealed class SandboxProgram : ModuleRules
                 .. (sparksDictionaryExport ? ["SparksDictionaryExport"] : Array.Empty<string>()),
                 .. (polyteBuild ? ["PolyteBuild"] : Array.Empty<string>()),
                 .. (windowTestFixtures ? ["PlatformWindowTestFixtures"] : Array.Empty<string>()),
-                .. (editorSource ? ["AssetDatabase", "ContentHashing", "DynamicMesh", "DynamicMeshFramework", "EditorAssetSourceHost", "LevelAssetsEditor", "Material", "ProceduralMesh", "TerrainTools", "World"] : Array.Empty<string>())]
+                .. (editorSource ? ["AssetDatabase", "ContentHashing", "DynamicMesh", "DynamicMeshFramework", "EditorAssetSourceHost", "LevelAssetsEditor", "Material", "PlumeTools", "ProceduralMesh", "TerrainTools", "World"] : Array.Empty<string>())]
         };
     }
 }
