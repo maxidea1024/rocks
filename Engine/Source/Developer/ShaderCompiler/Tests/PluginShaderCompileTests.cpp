@@ -9,7 +9,7 @@
 #include <ShaderCompiler/DevelopmentShaderStatistics.h>
 #include <ShaderCompiler/ShaderCompileCommandlet.h>
 
-// 엔진 플러그인의 셰이더를 실제로 컴파일하는 두 길의 시험이다(Docs/Design/ShaderSystem 16.7절):
+// 엔진 플러그인의 셰이더를 실제로 컴파일하는 두 길의 시험이다(Docs/Design/ShaderSystem 16.9절):
 // 개발 셰이더 공급자(에디터·개발 게임)와 `shader-compile` 명령. 쿠킹은
 // ShaderLibraryCookStageTests가 본다. 워커나 도구 저장소가 없으면 SKIP이다.
 namespace rocks::plugin_shader_compile_test {

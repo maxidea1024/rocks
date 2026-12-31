@@ -4,7 +4,7 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
-// 엔진 플러그인의 셰이더 폴더 연결 시험이다(Docs/Design/ShaderSystem 16.7절 SSD108·SSD109): 켜진
+// 엔진 플러그인의 셰이더 폴더 연결 시험이다(Docs/Design/ShaderSystem 16.9절 SSD117·SSD118): 켜진
 // 것과 기대는 것만 연결하고, 폴더가 없으면 건너뛰며, 어긋나면 이유와 함께 실패한다. 원문만 읽으므로
 // 워커와 도구 저장소가 필요 없다.
 namespace rocks::plugin_shader_sources_test {
@@ -79,7 +79,7 @@ TEST(PluginShaderSources_MountsTheEnabledPlugins) {
     Array<uint8> bytes(TestAllocator());
     CHECK(tree.Load("/Plugin/Other/Other.rsf", bytes).code == ShaderSourceError::UnknownMount);
 
-    // 진단의 가상 경로가 실제 파일로 풀린다(SSD110).
+    // 진단의 가상 경로가 실제 파일로 풀린다(SSD119).
     String disk(TestAllocator());
     REQUIRE(tree.ResolveDiskPath("/Plugin/Canvas/Canvas.rsh", disk));
     CHECK(disk.View().EndsWith("/Plugins/Runtime/Canvas/Shaders/Canvas.rsh",

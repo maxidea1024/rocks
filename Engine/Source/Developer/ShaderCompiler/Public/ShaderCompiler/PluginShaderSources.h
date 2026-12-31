@@ -7,8 +7,8 @@
 #include <Core/Text/StringView.h>
 #include <ShaderCompiler/ShaderSourceTree.h>
 
-// 엔진 플러그인의 셰이더 폴더를 원문 트리에 연결한다(Docs/Design/ShaderSystem 16.7절 SSD108·
-// SSD109): `<엔진>/Plugins/…/<이름>/Shaders`가 `/Plugin/<이름>`이 된다. 엔진 셰이더를 컴파일하는
+// 엔진 플러그인의 셰이더 폴더를 원문 트리에 연결한다(Docs/Design/ShaderSystem 16.9절 SSD117·
+// SSD118): `<엔진>/Plugins/…/<이름>/Shaders`가 `/Plugin/<이름>`이 된다. 엔진 셰이더를 컴파일하는
 // 곳은 MountEngineShaderSources 바로 뒤에서 둘 가운데 하나를 부른다. 플러그인은 폴더를 두기만 하면
 // 되고 따로 등록하지 않는다.
 //

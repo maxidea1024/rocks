@@ -6,7 +6,7 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
-// 켜진 플러그인 고르기 시험이다(Docs/Design/ShaderSystem 16.7절 SSD108·SSD109): 모듈 이름으로 고른
+// 켜진 플러그인 고르기 시험이다(Docs/Design/ShaderSystem 16.9절 SSD117·SSD118): 모듈 이름으로 고른
 // 플러그인과 이름으로 고른 플러그인이, 기대는 플러그인을 몇 단계든 함께 데려온다.
 using namespace rocks;
 using namespace rocks::projects_test;

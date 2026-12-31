@@ -52,7 +52,7 @@
 // MaterialBundleState로 읽는다.
 //
 // 첫 요청에서 준비한다: 원문 /Engine = <engine>/Shaders, 켜진 엔진 플러그인의 셰이더 폴더
-// (/Plugin/<이름> — Docs/Design/ShaderSystem 16.7절), 호스트 원문 디렉터리의 mount, 형식 정의
+// (/Plugin/<이름> — Docs/Design/ShaderSystem 16.9절), 호스트 원문 디렉터리의 mount, 형식 정의
 // <engine>/Config/ShaderFormats, ShaderCompileWorker(실행 파일 옆, 없으면 같은 출력 뿌리의
 // <도구>-<플랫폼>-shadercompileworker-<구성>/bin), 너겟 캐시, 컴파일 관리자. 준비가 실패하면 그
 // 뒤 요청은 모두 같은 설명으로 실패한다.

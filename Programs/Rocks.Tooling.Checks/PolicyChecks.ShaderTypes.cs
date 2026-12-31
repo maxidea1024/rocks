@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 
 namespace Rocks.Tooling.Checks;
 
-// 셰이더 타입을 등록하는 모듈을 소스에서 찾는다(Docs/Design/ShaderSystem 16.7절 SSD111). 모듈의 종류·단계·링크는 ShaderTypeModules가 본다.
+// 셰이더 타입을 등록하는 모듈을 소스에서 찾는다(Docs/Design/ShaderSystem 16.9절 SSD120). 모듈의 종류·단계·링크는 ShaderTypeModules가 본다.
 public static partial class PolicyChecks
 {
     // 등록부와 등록 도우미를 정의하는 모듈이다. 여기만 등록부를 직접 부른다.
