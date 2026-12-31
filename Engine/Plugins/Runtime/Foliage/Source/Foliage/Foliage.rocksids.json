@@ -261,6 +261,13 @@
       "retired": false
     },
     {
+      "kind": "subobject",
+      "name": "rocks::FoliageDisplayActor::sceneRoot",
+      "id": "459e3337e2c04046bbfd2ba45863203a",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::FoliageBaseRef",
       "id": "e3cecfe6e0a945fb84b2634ad3197cb2",
@@ -278,6 +285,20 @@
       "kind": "type",
       "name": "rocks::FoliageCellComponent",
       "id": "8a5fa04f74f6411dbe9b02d227b37c93",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FoliageDisplayActor",
+      "id": "909ed2a11a2c4275a3886c1b7ca13293",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FoliageInstancedStaticMeshComponent",
+      "id": "9a54417bd0a747649a15046ebcc177a8",
       "aliases": [],
       "retired": false
     },

@@ -3,19 +3,25 @@
 #include <Config/ConfigContext.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Module/ModuleEntry.h>
+#include <Foliage/Display/FoliageWorldSubsystem.h>
 #include <Foliage/Foliage.module.generated.h>
 #include <Foliage/FoliageAllocator.h>
 #include <Foliage/FoliageConsoleSettings.h>
 #include <Foliage/FoliageModule.h>
 #include <Foliage/FoliageSettings.generated.h>
 #include <Foliage/FoliageSettings.h>
+#include <ModuleLoader/HostServices.h>
+#include <ModuleLoader/ModuleStartContext.h>
+#include <World/SubsystemCatalogOffer.h>
+#include <World/WorldSubsystemCatalog.h>
 
 namespace rocks {
 
 namespace {
 
 // Foliage 모듈의 수명 객체다(Docs/Design/ModuleLoader 3.2절). 설정과 콘솔 변수는 HostSettings가
-// 설정 파일을 읽기 전에 모든 모듈의 RegisterSettings를 부를 때 등록한다.
+// 설정 파일을 읽기 전에 모든 모듈의 RegisterSettings를 부를 때 등록한다. World Subsystem은
+// Startup에서 World catalog에 올린다.
 class FoliageModuleImplementation final : public ModuleImplementation {
 public:
     static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
@@ -25,6 +31,19 @@ public:
 
         return foliage::RegisterFoliageConsoleSettings(context);
     }
+
+    Result<void> Startup(ModuleStartContext& context) noexcept override {
+        static const WorldSubsystemType types[] = {FoliageWorldSubsystem::Type()};
+        return offer_.Offer(context.Services().Find<WorldSubsystemCatalog>(), "Foliage",
+                            Span<const WorldSubsystemType>(types));
+    }
+
+    void Shutdown() noexcept override {
+        offer_.Withdraw();
+    }
+
+private:
+    SubsystemCatalogOffer<WorldSubsystemCatalog> offer_;
 };
 
 } // namespace

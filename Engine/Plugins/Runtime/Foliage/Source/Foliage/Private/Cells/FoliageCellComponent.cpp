@@ -9,6 +9,8 @@
 #include <Core/Move.h>
 #include <Foliage/Cells/FoliageCellComponent.generated.h>
 #include <Foliage/Cells/FoliageEditDataFormat.h>
+#include <Foliage/Cells/FoliageVariation.h>
+#include <Foliage/Display/FoliageWorldSubsystem.h>
 #include <Foliage/FoliageAllocator.h>
 #include <World/World.h>
 #if ROCKS_WITH_EDITOR_DATA
@@ -22,7 +24,7 @@ FoliageCellComponent::FoliageCellComponent(Allocator& allocator) noexcept
 #if ROCKS_WITH_EDITOR_DATA
       bases_(allocator),
 #endif
-      blocks_(FoliageAllocator()) {
+      blocks_(FoliageAllocator()), removed_(FoliageAllocator()) {
     SetMobility(ComponentMobility::Static);
 }
 
@@ -41,7 +43,83 @@ Result<void> FoliageCellComponent::OnRegister() noexcept {
     }
 #endif
 
-    return SceneComponent::OnRegister();
+    if (auto registered = SceneComponent::OnRegister(); !registered) {
+        return registered;
+    }
+
+    if (auto* foliage = GetWorld().GetSubsystem<FoliageWorldSubsystem>()) {
+        foliage->RegisterCell(*this);
+    }
+
+    return Result<void>::Success();
+}
+
+void FoliageCellComponent::OnUnregister() noexcept {
+    if (auto* foliage = GetWorld().GetSubsystem<FoliageWorldSubsystem>()) {
+        foliage->UnregisterCell(Handle());
+    }
+
+    SceneComponent::OnUnregister();
+}
+
+uint64 FoliageCellComponent::BlockRevision([[maybe_unused]] uint32 block) const noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    return block < blocks_.Size() ? blocks_[block].revision : 0;
+#else
+    return 0;
+#endif
+}
+
+Result<void>
+FoliageCellComponent::CollectInstances([[maybe_unused]] uint32 block, [[maybe_unused]] IntVec2 cell,
+                                       Array<FoliagePlacedInstance>& out) const noexcept {
+    out.Clear();
+#if ROCKS_WITH_EDITOR_DATA
+    if (block >= blocks_.Size() || block >= types_.Size()) {
+        return Result<void>::Success();
+    }
+
+    const Array<FoliageInstance>& instances = blocks_[block].instances;
+    if (auto reserved = out.TryReserve(instances.Size()); !reserved) {
+        return reserved;
+    }
+
+    const AssetId& type = types_[block].asset;
+    for (const FoliageInstance& instance : instances) {
+        (void)out.TryPushBack(
+            FoliagePlacedInstance{.position = instance.position,
+                                  .rotation = instance.rotation,
+                                  .scale = instance.scale,
+                                  .variation = FoliageVariation::Of(cell, type, instance.id)});
+    }
+#endif
+
+    return Result<void>::Success();
+}
+
+Span<const uint32> FoliageCellComponent::RemovedInstances(uint32 block) const noexcept {
+    return block < removed_.Size() ? removed_[block].indices.View() : Span<const uint32>();
+}
+
+Result<void> FoliageCellComponent::ReserveRemovedInstance(uint32 block) noexcept {
+    if (block >= removed_.Size()) {
+        if (auto resized = removed_.TryResize(usize{block} + 1); !resized) {
+            return resized;
+        }
+    }
+
+    Array<uint32>& indices = removed_[block].indices;
+    return indices.TryReserve(indices.Size() + 1);
+}
+
+void FoliageCellComponent::AddRemovedInstance(uint32 block, uint32 index) noexcept {
+    Array<uint32>& indices = removed_[block].indices;
+    usize at = indices.Size();
+    while (at != 0 && indices[at - 1] > index) {
+        --at;
+    }
+
+    (void)indices.TryInsert(index, at);
 }
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -52,6 +130,10 @@ FoliageEditBlock* FoliageCellComponent::FindBlock(uint32 block) noexcept {
 
 void FoliageCellComponent::MarkBlockChanged(FoliageEditBlock& block) noexcept {
     block.revision = ++revision_;
+    const usize index = static_cast<usize>(&block - blocks_.Data());
+    if (index < removed_.Size()) {
+        removed_[index].indices.Clear();
+    }
 }
 
 Result<void> FoliageCellComponent::FillBlocks() noexcept {
@@ -324,6 +406,10 @@ usize FoliageCellComponent::RemoveUnusedTypes() noexcept {
     }
 
     const usize removed = types_.Size() - kept;
+    if (removed != 0) {
+        removed_.Clear();
+    }
+
     (void)types_.TryRemoveAt(kept, types_.Size() - kept);
     (void)blocks_.TryRemoveAt(kept, blocks_.Size() - kept);
     return removed;

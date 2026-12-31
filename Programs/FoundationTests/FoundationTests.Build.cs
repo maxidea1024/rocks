@@ -292,7 +292,7 @@ public abstract class TestsModule : ModuleRules
         // The font asset tests (Docs/Design/Font section 10 FV8) save and load packages with the asset test support.
         // The foliage type tests round trip foliage packages with the asset fixtures, and the settings tests read a Config test fixture context
         // (Docs/Design/Foliage/08-Fl1Details.ko.md). The cook processor tests classify dependencies of an index entry for target profiles.
-        ["Foliage"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing"],
+        ["Foliage"] = ["Ai", "AssetTestFixtures", "Collision", "ConfigTestFixtures", "ContentHashing", "Engine", "EngineAssets", "Gameplay", "ObjectSerialization", "WorldIntegration"],
         ["FoliageTools"] = ["AssetDatabase", "AssetTestFixtures", "ContentHashing", "LevelAssets", "LevelAssetsEditor", "TargetProfiles"],
         ["Font"] = ["AssetTestFixtures", "ContentHashing"],
         ["Config"] = ["ConfigTestFixtures", "CoreTypeBindings"],

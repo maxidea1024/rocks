@@ -1,0 +1,445 @@
+// 묶음의 인스턴스를 놓기(Docs/Design/Foliage 8.5절, 8.7절 — UE FFoliageStaticMesh).
+#include <Base/Compiler.h>
+#include <Base/NumericLimits.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
+#include <Foliage/Cells/FoliageCellActor.generated.h>
+#include <Foliage/Cells/FoliageCellActor.h>
+#include <Foliage/Cells/FoliageCellComponent.generated.h>
+#include <Foliage/Cells/FoliageCellComponent.h>
+#include <Foliage/Cells/FoliageVariation.h>
+#include <Foliage/Display/FoliageDisplayActor.generated.h>
+#include <Foliage/Display/FoliageDisplayActor.h>
+#include <Foliage/Display/FoliageInstancedStaticMeshComponent.generated.h>
+#include <Foliage/Display/FoliageInstancedStaticMeshComponent.h>
+#include <World/SceneComponent.generated.h>
+#include <World/World.h>
+#include <WorldIntegration/Components/InstancedStaticMeshInstances.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
+
+#include "../FoliageLog.h"
+#include "FoliageWorldSubsystemState.h"
+
+namespace rocks {
+
+namespace {
+
+// 컴포넌트 하나에 담는 인스턴스 수다. 장치의 장면 한도가 더 작으면 그것을 쓴다.
+constexpr uint32 MaxInstancesPerPart = 65536;
+
+} // namespace
+
+void FoliageWorldSubsystem::State::Tick() noexcept {
+    for (const ObjectHandle actor : retiredActors) {
+        // Level과 함께 이미 사라졌으면 할 일이 없다.
+        (void)world.DestroyActor(actor);
+    }
+
+    retiredActors.Clear();
+    hasPending = false;
+    if (cells.IsEmpty()) {
+        return;
+    }
+
+    ReadConsole();
+    const usize budget = static_cast<usize>(math::Max(console.maxInstancesPerFrame, 1));
+    usize placed = 0;
+    for (const UniquePtr<FoliageDisplayCell>& owned : cells) {
+        FoliageDisplayCell& cell = *owned;
+        if (!SyncCell(cell)) {
+            continue;
+        }
+
+        if (!cell.isDiscardKnown) {
+            cell.isDiscardKnown = true;
+            cell.discardsOnLoad = IsGameWorld() && console.discardOnLoad;
+        }
+
+        for (usize index = 0; index < cell.blocks.Size(); ++index) {
+            FoliageDisplayBlock& block = cell.blocks[index];
+            hasPending = hasPending || block.state == FoliageDisplayState::Loading;
+            if (block.state != FoliageDisplayState::Ready || !block.isStale) {
+                continue;
+            }
+
+            // 캐릭터가 아직 없는 나무를 지나가지 않게 충돌은 기다리지 않는다.
+            const bool isImmediate = IsGameWorld() && block.hasCollision;
+            if (!isImmediate && placed >= budget) {
+                hasPending = true;
+                continue;
+            }
+
+            const usize count = PlaceBlock({cell, block, static_cast<uint32>(index)});
+            placed += isImmediate ? 0 : count;
+        }
+    }
+}
+
+void FoliageWorldSubsystem::State::ReadConsole() noexcept {
+    FoliageConsoleValues next = FoliageConsoleValues::Current();
+    if (isDensityPaused) {
+        next.densityScale = 1.0f;
+    }
+
+    if (isConsoleRead && next == console) {
+        return;
+    }
+
+    const bool isDensityChanged = next.densityScale != console.densityScale;
+    const bool isCullChanged = next.cullDistanceScale != console.cullDistanceScale;
+    isConsoleRead = true;
+    console = next;
+    for (const UniquePtr<FoliageDisplayCell>& cell : cells) {
+        for (FoliageDisplayBlock& block : cell->blocks) {
+            block.isStale = block.isStale || (isDensityChanged && block.ScalesDensity());
+            if (!isCullChanged || block.parts.IsEmpty() ||
+                !block.values->enableCullDistanceScaling) {
+                continue;
+            }
+
+            for (const FoliageDisplayPart& part : block.parts) {
+                (void)world.With<FoliageInstancedStaticMeshComponent>(
+                    part.component, [&](FoliageInstancedStaticMeshComponent& component) noexcept {
+                        component.SetCullDistances(
+                            block.values->ScaledStartCullDistance(console.cullDistanceScale),
+                            block.values->ScaledEndCullDistance(console.cullDistanceScale));
+                    });
+            }
+        }
+    }
+}
+
+usize FoliageWorldSubsystem::State::PlaceBlock(const Placement& at) noexcept {
+    // 실패해도 다시 하지 않는다. 같은 까닭으로 매 프레임 실패하지 않게 한다. 묶음이나 타입이나
+    // 배율이 바뀌면 다시 한다.
+    at.block.isStale = false;
+    auto placed = TryPlaceBlock(at);
+    if (placed) {
+        return placed.Value();
+    }
+
+    // 일부만 바뀐 묶음을 남기지 않는다.
+    DestroyParts(at.block, 0);
+    Log::Error(foliage::LogFoliage,
+               "Foliage type {Asset} of cell (slot {Slot}) is not shown: {Error}", at.block.type,
+               at.cell.component.slot, ErrorCodeName(placed.Error()));
+    return 0;
+}
+
+Result<usize> FoliageWorldSubsystem::State::TryPlaceBlock(const Placement& at) noexcept {
+    if (auto selected = SelectInstances(at); !selected) {
+        return Result<usize>::Failure(selected.Error());
+    }
+
+    if (at.block.needsNewParts) {
+        DestroyParts(at.block, 0);
+        at.block.needsNewParts = false;
+    }
+
+    // 장면의 한도를 넘는 컴포넌트는 통째로 그려지지 않는다.
+    const auto* scene = world.GetSubsystem<RenderSceneSubsystem>();
+    const usize limit =
+        math::Max(scene != nullptr ? math::Min(MaxInstancesPerPart, scene->MaxSceneInstances())
+                                   : MaxInstancesPerPart,
+                  1u);
+    const Span<const uint32> kept = scratchKept.View();
+    usize count = 0;
+    for (usize first = 0; first < kept.Size(); first += limit) {
+        const usize size = math::Min(limit, kept.Size() - first);
+        if (auto placed = PlacePart(at, count, kept.Slice(first, size)); !placed) {
+            return Result<usize>::Failure(placed.Error());
+        }
+
+        ++count;
+    }
+
+    DestroyParts(at.block, count);
+    return Result<usize>::Success(kept.Size());
+}
+
+Result<void> FoliageWorldSubsystem::State::SelectInstances(const Placement& at) noexcept {
+    scratchKept.Clear();
+    if (at.cell.discardsOnLoad && at.block.values->enableDiscardOnLoad) {
+        return Result<void>::Success();
+    }
+
+    ObjectHandle owner;
+    (void)world.With<FoliageCellComponent>(
+        at.cell.component,
+        [&](FoliageCellComponent& component) noexcept { owner = component.GetOwner(); });
+    IntVec2 number{};
+    // 칸 Actor가 아닌 곳에 둔 컴포넌트는 번호가 없다. 그래도 값은 정해진다.
+    (void)world.With<FoliageCellActor>(
+        owner, [&](FoliageCellActor& actor) noexcept { number = actor.cell; });
+    const float density = at.block.ScalesDensity() ? console.densityScale : 1.0f;
+    return world.With<FoliageCellComponent>(
+        at.cell.component, [&](FoliageCellComponent& component) noexcept -> Result<void> {
+            if (auto read = component.CollectInstances(at.blockIndex, number, scratchPlaced);
+                !read) {
+                return read;
+            }
+
+            if (auto reserved = scratchKept.TryReserve(scratchPlaced.Size()); !reserved) {
+                return reserved;
+            }
+
+            const Span<const uint32> removed = component.RemovedInstances(at.blockIndex);
+            usize next = 0;
+            for (usize index = 0; index < scratchPlaced.Size(); ++index) {
+                const uint32 source = static_cast<uint32>(index);
+                if (next < removed.Size() && removed[next] == source) {
+                    ++next;
+                    continue;
+                }
+
+                if (FoliageVariation::IsKept(scratchPlaced[index].variation, density)) {
+                    (void)scratchKept.TryPushBack(source);
+                }
+            }
+
+            return Result<void>::Success();
+        });
+}
+
+Result<void> FoliageWorldSubsystem::State::PlacePart(const Placement& at, usize index,
+                                                     Span<const uint32> sources) noexcept {
+    Array<InstancedStaticMeshInstanceData> placed(FoliageAllocator());
+    Array<float> randoms(FoliageAllocator());
+    Array<uint32> kept(FoliageAllocator());
+    if (!placed.TryResize(sources.Size()) || !randoms.TryResize(sources.Size()) ||
+        !kept.TryAppend(sources)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize slot = 0; slot < sources.Size(); ++slot) {
+        const FoliagePlacedInstance& plant = scratchPlaced[sources[slot]];
+        // float로 단위 길이인 회전도 double로 보면 어긋난다.
+        const Quaternion<float>& turn = plant.rotation;
+        auto rotation = Quatd(turn.x, turn.y, turn.z, turn.w).TryNormalize();
+        if (!rotation) {
+            return Result<void>::Failure(rotation.Error());
+        }
+
+        placed[slot].transform =
+            Transform(rotation.Value(), Vec3d(plant.position.x, plant.position.y, plant.position.z),
+                      Vec3d(plant.scale.x, plant.scale.y, plant.scale.z));
+        randoms[slot] = FoliageVariation::Random(plant.variation);
+    }
+
+    InstancedStaticMeshInstances instances(FoliageAllocator());
+    if (auto assigned = instances.Assign(Move(placed), Array<float>(FoliageAllocator()), 0);
+        !assigned) {
+        return assigned;
+    }
+
+    if (auto assigned = instances.SetRandoms(Move(randoms)); !assigned) {
+        return assigned;
+    }
+
+    Array<FoliageDisplayPart>& parts = at.block.parts;
+    if (index < parts.Size()) {
+        Result<void> set = world.With<FoliageInstancedStaticMeshComponent>(
+            parts[index].component,
+            [&](FoliageInstancedStaticMeshComponent& component) noexcept -> Result<void> {
+                return component.SetInstances(Move(instances));
+            });
+        if (set) {
+            parts[index].sources = Move(kept);
+        }
+
+        return set;
+    }
+
+    if (auto reserved = parts.TryReserve(index + 1); !reserved) {
+        return reserved;
+    }
+
+    auto added = AddPart(at, Move(instances), static_cast<uint32>(index));
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    (void)parts.TryEmplaceBack();
+    parts[index].component = added.Value();
+    parts[index].sources = Move(kept);
+    return Result<void>::Success();
+}
+
+Result<ObjectHandle> FoliageWorldSubsystem::State::AddPart(const Placement& at,
+                                                           InstancedStaticMeshInstances&& instances,
+                                                           uint32 part) noexcept {
+    auto actor = EnsureActor(at.cell);
+    if (!actor) {
+        return actor;
+    }
+
+    ObjectHandle root;
+    (void)world.With<FoliageDisplayActor>(actor.Value(), [&](FoliageDisplayActor& value) noexcept {
+        root = value.SceneRootHandle();
+    });
+    auto added = world.AddComponentDeferred<FoliageInstancedStaticMeshComponent>(actor.Value());
+    if (!added) {
+        return added;
+    }
+
+    const ObjectHandle component = added.Value();
+    Result<void> ready = world.With<FoliageInstancedStaticMeshComponent>(
+        component, [&](FoliageInstancedStaticMeshComponent& value) noexcept -> Result<void> {
+            if (auto set =
+                    at.block.values->Apply(value, at.block.hasCollision, console.cullDistanceScale);
+                !set) {
+                return set;
+            }
+
+            if (auto set = value.SetInstances(Move(instances)); !set) {
+                return set;
+            }
+
+            value.SetVisibility(at.cell.isVisible);
+            return value.AttachTo(root);
+        });
+    if (ready) {
+        auto indexed =
+            partsByComponent.Insert(component, PartPlace{at.cell.component, at.blockIndex, part});
+        ready = indexed ? world.FinishAddingComponent(component)
+                        : Result<void>::Failure(indexed.Error());
+    }
+
+    if (!ready) {
+        (void)partsByComponent.Erase(component);
+        (void)world.DestroyComponent(component);
+        return Result<ObjectHandle>::Failure(ready.Error());
+    }
+
+    return added;
+}
+
+Result<ObjectHandle> FoliageWorldSubsystem::State::EnsureActor(FoliageDisplayCell& cell) noexcept {
+    if (!cell.actor.IsNull()) {
+        return Result<ObjectHandle>::Success(cell.actor);
+    }
+
+    ObjectHandle owner;
+    (void)world.With<FoliageCellComponent>(
+        cell.component,
+        [&](FoliageCellComponent& component) noexcept { owner = component.GetOwner(); });
+    auto level = world.GetActorLevel(owner);
+    if (!level) {
+        return level;
+    }
+
+    SpawnParams params = SpawnParams::At(cell.placed, level.Value());
+    params.replacesRootTransform = true;
+    params.transient = true;
+    auto spawned = world.SpawnActor<FoliageDisplayActor>(params);
+    if (!spawned) {
+        return spawned;
+    }
+
+    (void)world.With<FoliageDisplayActor>(spawned.Value(),
+                                          [&](FoliageDisplayActor& actor) noexcept {
+                                              if (cell.isHiddenInGame) {
+                                                  (void)actor.SetActorHiddenInGame(true);
+                                              }
+
+#if ROCKS_WITH_EDITOR_DATA
+                                              if (cell.isHiddenInEditor) {
+                                                  actor.SetTemporarilyHiddenInEditor(true);
+                                              }
+#endif
+                                          });
+    cell.actor = spawned.Value();
+    return spawned;
+}
+
+void FoliageWorldSubsystem::State::DestroyParts(FoliageDisplayBlock& block, usize first) noexcept {
+    while (block.parts.Size() > first) {
+        const ObjectHandle component = block.parts[block.parts.Size() - 1].component;
+        (void)partsByComponent.Erase(component);
+        (void)world.DestroyComponent(component);
+        (void)block.parts.TryPopBack();
+    }
+}
+
+FoliageDisplayPart* FoliageWorldSubsystem::State::FindPart(const PartPlace& place) const noexcept {
+    FoliageDisplayCell* cell = Find(place.cell);
+    if (cell == nullptr || place.block >= cell->blocks.Size() ||
+        place.part >= cell->blocks[place.block].parts.Size()) {
+        return nullptr;
+    }
+
+    return &cell->blocks[place.block].parts[place.part];
+}
+
+Optional<FoliageInstancePlace> FoliageWorldSubsystem::State::FindInstance(ObjectHandle component,
+                                                                          int32 index) noexcept {
+    const PartPlace* place = partsByComponent.Find(component);
+    const FoliageDisplayPart* part = place != nullptr ? FindPart(*place) : nullptr;
+    if (part == nullptr || index < 0 || static_cast<usize>(index) >= part->sources.Size()) {
+        return {};
+    }
+
+    FoliageInstancePlace found;
+    found.cell = place->cell;
+    found.block = place->block;
+    found.index = part->sources[static_cast<usize>(index)];
+#if ROCKS_WITH_EDITOR_DATA
+    (void)world.With<FoliageCellComponent>(found.cell, [&](FoliageCellComponent& cell) noexcept {
+        // 편집 데이터가 바뀌고 아직 다시 놓지 않았으면 번호가 맞지 않을 수 있다.
+        const auto blocks = cell.Blocks();
+        if (found.block < blocks.Size() && found.index < blocks[found.block].instances.Size()) {
+            found.id = blocks[found.block].instances[found.index].id;
+        }
+    });
+#endif
+
+    return found;
+}
+
+Result<void> FoliageWorldSubsystem::State::RemoveInstance(ObjectHandle component,
+                                                          int32 index) noexcept {
+    if (!IsGameWorld()) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    const PartPlace* place = partsByComponent.Find(component);
+    FoliageDisplayPart* part = place != nullptr ? FindPart(*place) : nullptr;
+    if (part == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (index < 0 || static_cast<usize>(index) >= part->sources.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const PartPlace at = *place;
+    if (Result<void> reserved = world.With<FoliageCellComponent>(
+            at.cell,
+            [&](FoliageCellComponent& cell) noexcept -> Result<void> {
+                return cell.ReserveRemovedInstance(at.block);
+            });
+        !reserved) {
+        return reserved;
+    }
+
+    if (Result<void> removed = world.With<FoliageInstancedStaticMeshComponent>(
+            component,
+            [&](FoliageInstancedStaticMeshComponent& value) noexcept -> Result<void> {
+                return value.RemoveInstance(index);
+            });
+        !removed) {
+        return removed;
+    }
+
+    // 컴포넌트가 끝의 인스턴스를 빈 자리로 옮긴다(SetSupportRemoveAtSwap).
+    const uint32 source = part->sources[static_cast<usize>(index)];
+    (void)part->sources.TryRemoveAtSwap(static_cast<usize>(index));
+    (void)world.With<FoliageCellComponent>(at.cell, [&](FoliageCellComponent& cell) noexcept {
+        cell.AddRemovedInstance(at.block, source);
+    });
+    return Result<void>::Success();
+}
+
+} // namespace rocks

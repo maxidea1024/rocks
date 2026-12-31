@@ -1,0 +1,109 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Containers/Span.h>
+#include <Core/Hash/TypeHash.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Foliage/Cells/FoliagePlacedInstance.h>
+#include <Foliage/Display/FoliageWorldSubsystem.h>
+#include <Foliage/FoliageAllocator.h>
+#include <Foliage/FoliageConsoleValues.h>
+
+#include "FoliageDisplayCell.h"
+
+namespace rocks {
+
+class FoliageCellComponent;
+class InstancedStaticMeshInstances;
+struct ComponentAssetReady;
+
+// FoliageWorldSubsystem의 내부다(Docs/Design/Foliage 8.5절).
+struct FoliageWorldSubsystem::State {
+    // 컴포넌트가 어느 칸의 어느 부분인지다.
+    struct PartPlace {
+        ObjectHandle cell;
+        uint32 block = 0;
+        uint32 part = 0;
+    };
+
+    // 묶음 하나를 놓는 동안의 값이다.
+    struct Placement {
+        FoliageDisplayCell& cell;
+        FoliageDisplayBlock& block;
+        uint32 blockIndex = 0;
+    };
+
+    explicit State(World& owner) noexcept : world(owner) {
+    }
+
+    // --- 칸과 타입(FoliageDisplayCells.cpp) ---
+
+    FoliageDisplayCell* Find(ObjectHandle component) const noexcept;
+    void Register(const FoliageCellComponent& component) noexcept;
+    void Unregister(ObjectHandle component) noexcept;
+    void Clear() noexcept;
+
+    // 칸의 지금 값을 읽어 표시 Actor와 묶음 표에 옮긴다. 칸이 사라졌으면 거짓이다.
+    bool SyncCell(FoliageDisplayCell& cell) noexcept;
+    // component의 타입 표와 묶음의 판을 읽는다. 할당 실패는 거짓이다.
+    bool ReadBlocks(const FoliageCellComponent& component) noexcept;
+    // 읽은 표에 cell의 묶음을 맞춘다. 새 타입은 요청한다.
+    void SyncBlocks(FoliageDisplayCell& cell) noexcept;
+    void ResetBlock(FoliageDisplayCell& cell, uint32 block) noexcept;
+    void RequestType(FoliageDisplayCell& cell, uint32 block) noexcept;
+    // ComponentAssetLoader의 통지다.
+    static void OnTypeReady(const ComponentAssetReady& ready) noexcept;
+    void ReceiveType(const ComponentAssetReady& ready) noexcept;
+    void WarnType(const AssetId& type, const FoliageTypeReadFailure& failure) noexcept;
+
+    // --- 인스턴스(FoliageDisplayBlocks.cpp) ---
+
+    void Tick() noexcept;
+    // 콘솔 변수가 바뀌었으면 영향받는 묶음을 다시 놓게 하거나 거리를 다시 준다.
+    void ReadConsole() noexcept;
+    // 묶음을 놓고 놓은 수를 돌려준다. 실패하면 Error를 남기고 그 묶음을 비운다.
+    usize PlaceBlock(const Placement& at) noexcept;
+    Result<usize> TryPlaceBlock(const Placement& at) noexcept;
+    // 놓을 식생의 번호를 kept에 담는다.
+    Result<void> SelectInstances(const Placement& at) noexcept;
+    // parts의 index 번에 sources의 식생을 놓는다. 없으면 컴포넌트를 만든다.
+    Result<void> PlacePart(const Placement& at, usize index, Span<const uint32> sources) noexcept;
+    Result<ObjectHandle> AddPart(const Placement& at, InstancedStaticMeshInstances&& instances,
+                                 uint32 part) noexcept;
+    Result<ObjectHandle> EnsureActor(FoliageDisplayCell& cell) noexcept;
+    // 부분들을 first부터 끝까지 지운다.
+    void DestroyParts(FoliageDisplayBlock& block, usize first) noexcept;
+
+    Optional<FoliageInstancePlace> FindInstance(ObjectHandle component, int32 index) noexcept;
+    Result<void> RemoveInstance(ObjectHandle component, int32 index) noexcept;
+    FoliageDisplayPart* FindPart(const PartPlace& place) const noexcept;
+
+    bool IsGameWorld() const noexcept {
+        return world.Kind() == WorldKind::Game || world.Kind() == WorldKind::Tryout;
+    }
+
+    World& world;
+    // 등록한 차례다. 만드는 차례이기도 하다.
+    Array<UniquePtr<FoliageDisplayCell>> cells{FoliageAllocator()};
+    HashMap<ObjectHandle, FoliageDisplayCell*> cellsByComponent{FoliageAllocator()};
+    HashMap<ObjectHandle, PartPlace> partsByComponent{FoliageAllocator()};
+    // 칸이 등록을 풀어 다음 Tick에 지울 표시 Actor다. hook 안에서는 World를 바꾸지 않는다.
+    Array<ObjectHandle> retiredActors{FoliageAllocator()};
+    // Warning을 남긴 타입이다. 읽히면 뺀다.
+    Array<AssetId> warnedTypes{FoliageAllocator()};
+    FoliageConsoleValues console;
+    // console을 읽은 적이 있는지다.
+    bool isConsoleRead = false;
+    bool isDensityPaused = false;
+    bool hasPending = false;
+    bool isLoaderWarned = false;
+    // 한 번 쓰고 버리는 자리다. 묶음마다 새로 할당하지 않게 둔다.
+    Array<AssetId> scratchTypes{FoliageAllocator()};
+    Array<uint64> scratchRevisions{FoliageAllocator()};
+    Array<FoliagePlacedInstance> scratchPlaced{FoliageAllocator()};
+    Array<uint32> scratchKept{FoliageAllocator()};
+};
+
+} // namespace rocks

@@ -752,18 +752,14 @@ void ClampBodyValues(BodySettings& settings) noexcept {
     settings.maxAngularVelocity = math::Max(settings.maxAngularVelocity, 0.0f);
 }
 
-bool IsFiniteVector(const Vec3d& value) noexcept {
-    return math::IsFinite(value.x) && math::IsFinite(value.y) && math::IsFinite(value.z);
-}
-
 bool HasFiniteBodyValues(const BodySettings& settings) noexcept {
     return math::IsFinite(settings.massInKgOverride) && math::IsFinite(settings.massScale) &&
            math::IsFinite(settings.linearDamping) && math::IsFinite(settings.angularDamping) &&
            math::IsFinite(settings.maxAngularVelocity) &&
            math::IsFinite(settings.walkableSlope.angleDegrees) &&
-           IsFiniteVector(settings.centerOfMassOffset) &&
-           IsFiniteVector(settings.inertiaTensorScale) &&
-           IsFiniteVector(settings.customDofPlaneNormal);
+           component_checks::FiniteVector(settings.centerOfMassOffset) &&
+           component_checks::FiniteVector(settings.inertiaTensorScale) &&
+           component_checks::FiniteVector(settings.customDofPlaneNormal);
 }
 
 } // namespace

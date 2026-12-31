@@ -126,27 +126,28 @@ UE에 있으나 지금 넣지 않는 것:
 `FoliageWorldSubsystem`이 등록된 `FoliageCellComponent`마다 인스턴스 컴포넌트를 만든다. 편집 World, Tryout, 게임이 같은 길이다. 다른 것은 자료가 편집 자료인지 쿠킹한 것인지뿐이다.
 
 - 인스턴스 컴포넌트는 저장하지 않는 `FoliageDisplayActor`(`SpawnParams::transient`)에 둔다. 칸 액터와 같은 Level에 하나씩 만든다. 칸 액터에 두면 저장과 되돌리기와 Inspector에 섞인다. 지형 grass와 같다(`TerrainGrassActor`). 목록에 나오지 않고 고를 수 없다.
-- 표시 액터를 칸 컴포넌트에 **붙이지 않는다**. 칸을 지울 때 편집기가 붙은 자식을 떼는 기록을 남겨, 되돌리면 이미 없는 자식을 찾는다(`StructuralEdits.cpp`). 칸의 월드 변환에 만들고 Tick에서 따라간다.
+- 표시 액터를 칸 컴포넌트에 **붙이지 않는다**. 칸을 지울 때 편집기가 붙은 자식을 떼는 기록을 남겨, 되돌리면 이미 없는 자식을 찾는다(`StructuralEdits.cpp`). 칸의 월드 변환에 만들고, 칸이 옮겨지거나 숨거나 보이게 되면 Tick에서 따라간다.
 - `FoliageInstancedStaticMeshComponent`는 묶음마다 하나 이상이다. 하나에 `min(65,536, RenderSceneSubsystem::MaxSceneInstances())`개까지 담는다. 장면의 한도를 넘으면 들어가지 못한 컴포넌트가 통째로 그려지지 않고 렌더러가 "GPU Scene is full" Error를 남긴다. 그래서 따로 세지 않는다.
 - 충돌 질의의 결과에서 칸과 인스턴스를 찾는 함수를 준다: `FoliageWorldSubsystem::FindInstance(component, index)`가 칸 컴포넌트, 묶음, 묶음 안의 번호, 식생 번호(편집 자료일 때)를 준다.
 
 **인스턴스의 난수.** 머티리얼의 PerInstanceRandom은 지금 `seed와 배열의 번호`로 정해진다. seed가 0이면 액터의 entityId에서 얻는데, 저장하지 않는 액터는 만들 때마다 새 번호라 칸을 다시 읽을 때마다 색이 바뀐다. seed를 고정해도 순서에 걸린다. 쿠킹은 순서를 바꾸고(8.8절), 하나를 지우면 뒤의 모든 나무가 바뀐다.
 
-그래서 인스턴스마다 `variation`(`uint16`)을 둔다. `칸 좌표, 타입 에셋 번호, 식생 번호`의 해시다. 편집 World에서는 그때 구하고, 쿠킹 결과에는 저장한다. 난수와 밀도 순위(8.7절)가 모두 여기서 나온다. 순위는 `variation`의 아래 8 bit이고, 난수는 `variation`을 한 번 더 섞은 값이다. 그대로 쓰면 밀도를 줄일 때 남는 나무의 색이 한쪽으로 몰린다.
+그래서 인스턴스마다 `variation`(`uint16`)을 둔다. `칸 좌표, 타입 에셋 번호, 식생 번호`의 해시다. 칸 액터가 아닌 곳에 둔 컴포넌트는 칸 좌표를 0으로 본다. 편집 World에서는 그때 구하고, 쿠킹 결과에는 저장한다. 난수와 밀도 순위(8.7절)가 모두 여기서 나온다. 순위는 `variation`의 아래 8 bit이고, 난수는 `variation`을 한 번 더 섞은 값이다. 그대로 쓰면 밀도를 줄일 때 남는 나무의 색이 한쪽으로 몰린다.
 
 엔진에 더하는 것: `InstancedStaticMeshInstances`에 인스턴스마다의 난수 배열(선택)을 넣는다. 있으면 `seed와 번호` 대신 쓴다. 저장하지 않는 값이고 컴포넌트의 다른 사용자는 그대로다.
 
 **차례.**
 
 1. 칸 컴포넌트가 등록되면 `types_`의 에셋을 `ComponentAssetLoader`로 요청한다(slot = 묶음 번호).
-2. 준비되면 값을 `FoliageTypeValues`로 옮긴다. 같은 에셋의 칸들은 공유 값(`AddShared`)을 나눠 쓴다. 에셋이 다시 저장되면 같은 통지로 새 값을 받아 컴포넌트를 고친다.
+2. 준비되면 값을 `FoliageTypeValues`로 옮긴다. 같은 에셋의 칸들은 공유 값(`AddShared`)을 나눠 쓴다. 에셋이 다시 저장되면 같은 통지로 새 값을 받아 그 묶음의 컴포넌트를 새로 만든다. 새 판을 읽지 못하면 앞의 값으로 계속 보인다.
 3. World의 Tick에서 준비된 묶음을 만든다. 편집 World에서도 Tick을 받는다(`TickInEditor`, 일이 남았으면 `WantsEditorFrame`).
    - 게임과 Tryout에서 **충돌이 있는 묶음은 한도 없이 바로** 만든다. 캐릭터가 아직 없는 나무를 지나가지 않게 하기 위해서다.
    - 나머지는 한 프레임에 `foliage.max_instances_per_frame`(기본 65,536)개까지다. 묶음 하나는 넘어도 한 번에 만든다. 시간이 아니라 수로 자르므로 결과가 컴퓨터의 속도에 따라 달라지지 않는다.
-   - 셀의 스트리밍이 끝났다는 답(`IsStreamingCompleted`)은 이 일을 모른다. `FoliageWorldSubsystem::HasPendingInstances()`를 따로 준다. 이동 화면을 걷는 쪽이 둘을 함께 본다.
+   - 묶음을 만들지 못하면 Error를 한 번 남기고 그 묶음을 비운다. 자료나 타입이나 배율이 바뀔 때까지 다시 하지 않는다.
+   - `World::IsLoadSettled`가 이 일을 기다린다(`World::AddLoadQuery`). 한 자리의 셀만 묻는 `IsStreamingCompleted`는 모르므로 그것을 쓰는 쪽은 `FoliageWorldSubsystem::HasPendingInstances()`를 함께 본다.
 4. 등록이 풀리면 요청을 거두고 표시 액터를 지운다. Level이 내려갈 때는 표시 액터도 함께 사라진다.
 
-편집 자료가 바뀌면 컴포넌트는 바뀐 묶음만 다시 만든다. 인스턴스마다 고치는 빠른 길은 FL2가 획을 보여 줄 때 더한다.
+편집 자료가 바뀐 것은 통지로 알리지 않는다. 칸 컴포넌트가 묶음마다 바뀐 횟수(`BlockRevision`)를 세고, 표시하는 쪽이 Tick마다 견주어 바뀐 묶음만 인스턴스를 다시 놓는다. 등록이 풀렸다 다시 되거나 되돌리기가 자료를 통째로 바꿔도 따로 챙길 것이 없다. 인스턴스마다 고치는 빠른 길은 FL2가 획을 보여 줄 때 더한다.
 
 **게임에서 나무 없애기.** `FoliageWorldSubsystem::RemoveInstance(component, index)`가 인스턴스를 없애고 칸 컴포넌트에 "없앤 것"으로 적는다. 배율을 바꿔 다시 만들어도 돌아오지 않는다. 칸이 내려갔다 올라오면 돌아온다. UE도 같다. 저장 게임에 남기는 것은 게임의 일이다. 편집 World에서는 거절한다.
 
@@ -158,7 +159,7 @@ UE에 있으나 지금 넣지 않는 것:
 
 - NV13의 스펙은 확정됐다(2026-12-31, 내비게이션 문서의 13장 `13-InstancedMeshes`). 타일을 만들 때 타일과 겹치는 인스턴스의 변환만 물어, 메시 형상 하나를 되풀이한다.
 - 등록된 컴포넌트에 `SetInstances`로 새 묶음을 넣으면 같은 번호끼리 견줘 변환이 달라진 자리의 타일만 다시 만든다. 그래서 편집 자료가 바뀐 묶음을 다시 만들 때 인스턴스의 순서를 지킨다(식생 번호 순, 8.4절). 하나를 지우면 뒤가 모두 당겨지므로, 지우기에는 인스턴스 하나를 지우는 함수를 쓴다.
-- 들어가는 조건은 UE와 같다. 질의 충돌이 켜졌고 Pawn이나 Vehicle을 막아야 한다. 타입의 `navigationGeometryExport`(`WhenCollidable` 기본, `Always`, `Never`. UE `CustomNavigableGeometry`)로 바꾼다. 컴포넌트에 같은 이름으로 생기는 값에 그대로 옮긴다.
+- 들어가는 조건은 UE와 같다. 질의 충돌이 켜졌고 Pawn이나 Vehicle을 막아야 한다. 타입의 `navigationGeometryExport`(`WhenCollidable` 기본, `Always`, `Never`. UE `CustomNavigableGeometry`)로 바꾼다. 이 값은 NV13이 더하는 `PrimitiveComponent::SetNavigationGeometryExport`에 그대로 옮긴다.
 - FL1e가 끝나기 전에는 식생 컴포넌트에 `SetCanEverAffectNavigation(false)`를 건다. 원점의 엉뚱한 메시가 길을 막지 않게 하기 위해서다.
 
 ## 8.7 배율

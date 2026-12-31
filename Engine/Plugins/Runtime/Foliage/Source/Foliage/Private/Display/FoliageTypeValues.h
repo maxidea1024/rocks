@@ -1,0 +1,89 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Collision/BodySettings.h>
+#include <Core/Containers/Array.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Text/String.h>
+#include <EngineAssets/ComponentAssetLoader.h>
+#include <Foliage/FoliageAllocator.h>
+#include <Material/MaterialBase.h>
+#include <Mesh/StaticMesh/StaticMesh.h>
+#include <Object/SoftObjectRef.h>
+#include <World/Lights/LightingChannels.h>
+#include <World/Primitives/PrimitiveTypes.h>
+#include <World/SceneComponent.h>
+
+namespace rocks {
+
+class FoliageInstancedStaticMeshComponent;
+class FoliageType;
+class World;
+
+// 타입 에셋을 읽지 못한 까닭이다.
+struct FoliageTypeReadFailure {
+    ErrorCode error = ErrorCode::None;
+    // Warning에 적을 영어 문장이다.
+    StringView reason;
+};
+
+// 식생 타입 에셋의 값을 옮긴 것이다(Docs/Design/Foliage 8.5절). 에셋 객체는 다른 Registry에 있고
+// 다시 저장하면 바뀌므로, 만드는 쪽은 이 사본만 읽는다. 같은 에셋을 쓰는 칸들이 나눠 쓰고, 만든 뒤
+// 바뀌지 않는다. 각 값의 뜻은 FoliageType을 본다.
+struct FoliageTypeValues final : ComponentAssetShared {
+    // 준비 통지의 에셋을 읽는다. 실패하면 null이고 failure를 채운다.
+    static SharedPtr<FoliageTypeValues> TryRead(const ComponentAssetReady& ready,
+                                                FoliageTypeReadFailure& failure) noexcept;
+
+    // 이 World의 충돌 프로필로 볼 때 부딪히거나 겹치는지다. 프로필이 표에 없으면 bodySettings의
+    // 값을 본다(컴포넌트의 규칙과 같다).
+    bool HasCollision(const World& world) const noexcept;
+
+    // foliage.cull_distance_scale을 곱한 거리다(cm). 0(자르지 않음)이 아니던 거리는 0이 되지
+    // 않는다.
+    int32 ScaledStartCullDistance(float scale) const noexcept;
+    int32 ScaledEndCullDistance(float scale) const noexcept;
+
+    // 새 컴포넌트에 값을 넣는다. 등록하기 전에 부른다. hasCollision은 HasCollision의 답이다. 오류:
+    // 컴포넌트 setter의 오류.
+    Result<void> Apply(FoliageInstancedStaticMeshComponent& component, bool hasCollision,
+                       float cullDistanceScale) const noexcept;
+
+    SoftObjectRef<StaticMesh> mesh{FoliageAllocator()};
+    Array<SoftObjectRef<MaterialBase>> overrideMaterials{FoliageAllocator()};
+    ComponentMobility mobility = ComponentMobility::Static;
+    int32 startCullDistance = 0;
+    int32 endCullDistance = 0;
+    bool castShadow = true;
+    bool castDynamicShadow = true;
+    bool castContactShadow = true;
+    bool castShadowAsTwoSided = false;
+    bool affectDynamicIndirectLighting = true;
+    bool affectDistanceFieldLighting = false;
+    bool receivesDecals = false;
+    bool visibleInRayTracing = true;
+    bool visibleInReflectionCaptures = true;
+    bool evaluateWorldPositionOffset = true;
+    int32 worldPositionOffsetDisableDistance = 0;
+    LightingChannels lightingChannels{};
+    bool renderCustomDepth = false;
+    RendererStencilMask customDepthStencilWriteMask = RendererStencilMask::Default;
+    int32 customDepthStencilValue = 0;
+    int32 translucencySortPriority = 0;
+    Array<SoftObjectRef<Object>> virtualTextures{FoliageAllocator()};
+    int32 virtualTextureCullMips = 0;
+    VirtualTextureMainPass virtualTextureMainPass = VirtualTextureMainPass::FromVirtualTexture;
+    String collisionProfileName{FoliageAllocator()};
+    BodySettings bodySettings{FoliageAllocator()};
+    bool enableDensityScaling = false;
+    bool enableCullDistanceScaling = false;
+    bool enableDiscardOnLoad = false;
+
+private:
+    Result<void> CopyFrom(const FoliageType& type) noexcept;
+    Result<void> ApplyRendering(FoliageInstancedStaticMeshComponent& component) const noexcept;
+    Result<void> ApplyCollision(FoliageInstancedStaticMeshComponent& component,
+                                bool hasCollision) const noexcept;
+};
+
+} // namespace rocks

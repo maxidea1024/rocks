@@ -3,9 +3,12 @@
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/IntVector.h>
 #include <Core/Result.h>
 #include <Foliage/Cells/FoliageBaseRef.h>
 #include <Foliage/Cells/FoliageEditBlock.h>
+#include <Foliage/Cells/FoliagePlacedInstance.h>
+#include <Foliage/Cells/FoliageRemovedInstances.h>
 #include <Foliage/FoliageType.h>
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
@@ -44,6 +47,19 @@ public:
     Span<const SoftObjectRef<FoliageType>> Types() const noexcept {
         return types_.View();
     }
+
+    // 묶음이 바뀔 때마다 커지는 수다. 보이는 쪽이 견주어 바뀐 묶음만 다시 만든다. 표 밖이면 0이다.
+    uint64 BlockRevision(uint32 block) const noexcept;
+
+    // 묶음의 식생을 순서대로 out에 담는다(먼저 비운다). cell은 이 칸의
+    // 번호(FoliageCellActor::cell)로 식생마다의 수(FoliageVariation)에 든다. 묶음이 표 밖이면 비운
+    // 채 성공이다. 오류: 할당 실패.
+    Result<void> CollectInstances(uint32 block, IntVec2 cell,
+                                  Array<FoliagePlacedInstance>& out) const noexcept;
+
+    // 게임이 없앤 식생의 묶음 안 번호다(FoliageWorldSubsystem::RemoveInstance). 작은 것부터다.
+    // 편집 데이터를 바꾸면 그 묶음의 것은 잊는다.
+    Span<const uint32> RemovedInstances(uint32 block) const noexcept;
 
 #if ROCKS_WITH_EDITOR_DATA
     // 이 칸의 식생이 놓인 바닥이다. FoliageInstance::base가 이 번호다.
@@ -107,11 +123,19 @@ public:
 #endif
 
 protected:
-    // 행이 없는 칸(읽기 hook이 불리지 않는다)에 타입 수만큼 빈 묶음을 만든다. 묶음이 타입보다
-    // 많으면 InvalidArgument와 Error 로그다.
+    // 행이 없는 칸(읽기 hook이 불리지 않는다)에 타입 수만큼 빈 묶음을 만들고
+    // FoliageWorldSubsystem에 알린다. 묶음이 타입보다 많으면 InvalidArgument와 Error 로그다.
     Result<void> OnRegister() noexcept override;
+    void OnUnregister() noexcept override;
 
 private:
+    friend class FoliageWorldSubsystem;
+
+    // 없앤 식생 하나를 더 적을 자리를 잡는다. 다음 AddRemovedInstance는 실패하지 않는다. 오류: 할당
+    // 실패.
+    Result<void> ReserveRemovedInstance(uint32 block) noexcept;
+    void AddRemovedInstance(uint32 block, uint32 index) noexcept;
+
 #if ROCKS_WITH_EDITOR_DATA
     // block이 표 안이면 그 묶음, 아니면 null이다.
     FoliageEditBlock* FindBlock(uint32 block) noexcept;
@@ -131,6 +155,7 @@ private:
 
     ROCKS_NATIVE() Array<FoliageEditBlock> blocks_;
     ROCKS_NATIVE() uint64 revision_ = 0;
+    ROCKS_NATIVE() Array<FoliageRemovedInstances> removed_;
 };
 
 } // namespace rocks

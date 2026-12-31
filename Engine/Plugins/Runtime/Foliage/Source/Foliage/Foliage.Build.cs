@@ -12,9 +12,11 @@ public sealed class Foliage : PluginModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     // ObjectRuntime: reflection. AssetRuntime: the Asset base of the foliage types. Collision: the body settings of a type. CoreTypeBindings:
-    // reflection of the math fields. Mesh and Material: what a type draws. World: the component enums a type copies to its components.
-    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "AssetRuntime", "Collision", "CoreTypeBindings", "Material", "Mesh", "World"];
+    // reflection of the math fields. Mesh and Material: what a type draws. World: the component enums a type copies to its components and the
+    // world subsystem. WorldIntegration: the instanced mesh component that shows a block.
+    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "AssetRuntime", "Collision", "CoreTypeBindings", "Material", "Mesh", "World", "WorldIntegration"];
 
-    // Config: the settings and console variables the module object registers. ModuleLoader: the module object.
-    protected override string[] PrivateDependencies => ["Config", "ModuleLoader"];
+    // Config: the settings and console variables the module object registers. EngineAssets: the subsystem loads the foliage types through
+    // ComponentAssetLoader. ModuleLoader: the module object.
+    protected override string[] PrivateDependencies => ["Config", "EngineAssets", "ModuleLoader"];
 }

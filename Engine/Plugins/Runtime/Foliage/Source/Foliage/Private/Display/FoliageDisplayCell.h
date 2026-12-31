@@ -1,0 +1,68 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Math/Transform.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Foliage/FoliageAllocator.h>
+#include <Object/AssetId.h>
+#include <Object/ObjectHandle.h>
+
+#include "FoliageTypeValues.h"
+
+namespace rocks {
+
+// 묶음 하나를 보이는 컴포넌트 하나다. 한 컴포넌트에 담을 수 있는 수를 넘으면 여럿이 된다.
+struct FoliageDisplayPart {
+    ObjectHandle component;
+    // 컴포넌트의 인스턴스마다 그 식생의 묶음 안 번호다.
+    Array<uint32> sources{FoliageAllocator()};
+};
+
+enum class FoliageDisplayState : uint8 {
+    // 타입 에셋을 읽는 중이다.
+    Loading,
+    Ready,
+    // 타입이 비었거나 읽지 못했다. 보이지 않는다.
+    Failed
+};
+
+// 칸의 묶음 하나다. 번호는 칸의 타입 표와 같다.
+struct FoliageDisplayBlock {
+    AssetId type;
+    FoliageDisplayState state = FoliageDisplayState::Loading;
+    SharedPtr<const FoliageTypeValues> values;
+    bool hasCollision = false;
+    // 인스턴스를 다시 놓아야 한다.
+    bool isStale = false;
+    // 타입의 값이 바뀌어 컴포넌트도 새로 만들어야 한다.
+    bool needsNewParts = false;
+    // 만든 때의 FoliageCellComponent::BlockRevision이다.
+    uint64 revision = 0;
+    Array<FoliageDisplayPart> parts{FoliageAllocator()};
+
+    // foliage.density_scale을 따르는지다. 충돌이 있으면 서버와 클라이언트가 달라지므로 따르지
+    // 않는다.
+    bool ScalesDensity() const noexcept {
+        return state == FoliageDisplayState::Ready && values->enableDensityScaling && !hasCollision;
+    }
+};
+
+// 등록된 칸 하나다.
+struct FoliageDisplayCell {
+    // FoliageCellComponent다.
+    ObjectHandle component;
+    // FoliageDisplayActor다. 첫 컴포넌트를 만들 때 생긴다.
+    ObjectHandle actor;
+    // 칸의 지금 상태이고 표시 Actor에 옮긴 값이다.
+    Transform placed;
+    bool isHiddenInGame = false;
+    bool isVisible = true;
+    bool isHiddenInEditor = false;
+    // foliage.discard_on_load를 본 적이 있는지와 그 답이다. 읽은 뒤에 바꾼 값은 듣지 않는다.
+    bool isDiscardKnown = false;
+    bool discardsOnLoad = false;
+    Array<FoliageDisplayBlock> blocks{FoliageAllocator()};
+};
+
+} // namespace rocks

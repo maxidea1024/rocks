@@ -1,0 +1,104 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
+#include <Core/Result.h>
+#include <Core/TypeKey.h>
+#include <Foliage/Display/FoliageInstancePlace.h>
+#include <Object/ObjectHandle.h>
+#include <World/World.h>
+
+namespace rocks {
+
+class FoliageCellComponent;
+
+// 놓은 식생을 화면과 충돌로 만드는 World subsystem이다(Docs/Design/Foliage 8.5절, 8.7절). 등록된
+// FoliageCellComponent마다 타입 에셋을 읽고 인스턴스 컴포넌트를 만든다. 편집 World, Tryout, 게임이
+// 같은 길이다. Foliage 모듈이 World subsystem catalog에 올리므로 플러그인을 켠 프로젝트의 World에
+// 생긴다.
+//
+// 게임과 Tryout에서는 충돌이 있는 식생을 타입이 준비된 첫 Tick에 모두 만든다. 나머지는 한 프레임에
+// foliage.max_instances_per_frame개까지다.
+//
+// 사용 예(총에 맞은 나무를 없앤다):
+//   auto* foliage = world.GetSubsystem<FoliageWorldSubsystem>();
+//   if (foliage != nullptr && foliage->FindInstance(hit.component, hit.item)) {
+//       (void)foliage->RemoveInstance(hit.component, hit.item);
+//   }
+//
+// 수명: World가 소유한다. 스레드: World의 게임 스레드 전용이다.
+class ROCKS_FOLIAGE_API FoliageWorldSubsystem final : public WorldSubsystem {
+public:
+    FoliageWorldSubsystem() noexcept;
+    ~FoliageWorldSubsystem() override;
+
+    // catalog와 WorldDesc에 넣는 형 설명이다(이름 "Foliage").
+    static WorldSubsystemType Type() noexcept;
+
+    Result<void> Initialize(World& world) noexcept override;
+    void Deinitialize(World& world) noexcept override;
+
+    bool IsTickable() const noexcept override {
+        return true;
+    }
+
+    // 멈춘 게임에서도 옵션 화면이 바꾼 밀도를 바로 보인다.
+    bool TickWhenPaused() const noexcept override {
+        return true;
+    }
+
+    bool TickInEditor() const noexcept override {
+        return true;
+    }
+
+    bool WantsEditorFrame() const noexcept override {
+        return HasPendingInstances();
+    }
+
+    void OnTick(World& world, const TickContext& context) noexcept override;
+
+    // 읽는 중인 타입이나 아직 만들지 않은 묶음이 있는지다. World::IsLoadSettled의 답에 들어 있다.
+    // 한 자리의 셀만 보는 WorldStreamingSubsystem의 답에는 없으므로 그때는 함께 본다.
+    bool HasPendingInstances() const noexcept;
+
+    // 인스턴스 컴포넌트의 index 번이 어느 식생인지다. 충돌 질의의 결과를 그대로 넣는다. 식생의
+    // 컴포넌트가 아니거나 번호가 범위 밖이면 비움이다.
+    Optional<FoliageInstancePlace> FindInstance(ObjectHandle component, int32 index) const noexcept;
+
+    // 게임에서 식생 하나를 없앤다. 콘솔 변수로 밀도를 바꿔도 돌아오지 않고, 칸이 내려갔다 올라오면
+    // 돌아온다. 저장 게임에 남기는 것은 게임의 일이다. 그 컴포넌트의 다른 인스턴스의 번호가 바뀔 수
+    // 있다. 오류(그대로다): 게임이나 Tryout World가 아니면 Unsupported, 식생의 컴포넌트가 아니면
+    // NotFound, 번호가 범위 밖이면 InvalidArgument, 할당 실패 OutOfMemory.
+    Result<void> RemoveInstance(ObjectHandle component, int32 index) noexcept;
+
+    // 칸의 묶음 하나를 보이는 컴포넌트를 out 뒤에 붙인다. 아직 만들지 않았거나 없는 칸이면 붙이지
+    // 않는다. 오류: 할당 실패(out은 그대로다).
+    Result<void> AppendComponents(ObjectHandle cell, uint32 block,
+                                  Array<ObjectHandle>& out) const noexcept;
+
+    // 참이면 foliage.density_scale을 1로 본다. 식생을 칠하는 사람은 모든 인스턴스를 봐야 한다.
+    void SetDensityScalingPaused(bool paused) noexcept;
+    bool IsDensityScalingPaused() const noexcept;
+
+private:
+    friend class FoliageCellComponent;
+
+    struct State;
+
+    // World::IsLoadSettled에 답한다.
+    static bool IsLoadSettled(void* owner, World& world, StringBuilderBase* waiting) noexcept;
+
+    // 칸 컴포넌트의 등록 hook이 부른다.
+    void RegisterCell(const FoliageCellComponent& cell) noexcept;
+    void UnregisterCell(ObjectHandle cell) noexcept;
+
+    UniquePtr<State> state_;
+};
+
+} // namespace rocks
+
+// 다른 모듈(식생 모드, 게임)이 GetSubsystem으로 찾으므로 모듈 사이에 같은 키를 export한다
+// (World/Subsystem.h SubsystemKeyOf).
+ROCKS_DECLARE_NATIVE_TYPE_KEY(rocks::FoliageWorldSubsystem, ROCKS_FOLIAGE_API)
