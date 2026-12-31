@@ -438,7 +438,7 @@ Result<void> Translator::ExpandFunctions() noexcept {
         }
     }
 
-    return Result<void>::Success();
+    return ReportUnexpandedProblems();
 }
 
 Result<void> Translator::ExpandCall(usize index, bool sample) noexcept {
@@ -558,6 +558,12 @@ Translator::FlattenedSnapshotGraph(const nodegraph::GraphDocument& document,
         }
     }
 
+    for (const SnapshotProblem& known : snapshotProblems_) {
+        if (known.document == &document) {
+            return Result<const nodegraph::Graph*>::Success(&main);
+        }
+    }
+
     auto made = UniquePtr<nodegraph::Graph>::TryMake(allocator_, allocator_);
     if (!made) {
         return Result<const nodegraph::Graph*>::Failure(made.Error());
@@ -565,19 +571,24 @@ Translator::FlattenedSnapshotGraph(const nodegraph::GraphDocument& document,
 
     // 함수 그래프 노드의 진단은 호출 노드 위치로 올라가므로 원래 그래프는 기록하지 않는다.
     Array<nodegraph::FlattenedNodeOwner> owners(allocator_);
-    nodegraph::FlattenProblem problem;
+    Array<nodegraph::FlattenProblem> problems(allocator_);
     auto flat = use_ == GraphUse::List
                     ? MergeCollapsedGraphs(document, main, input_.names, *made.Value())
                     : nodegraph::FlattenCollapsedGraphs(document, main, input_.names, *made.Value(),
-                                                        owners, problem);
+                                                        owners, problems);
     if (!flat) {
         return Result<const nodegraph::Graph*>::Failure(flat.Error());
     }
 
-    if (problem.kind != nodegraph::FlattenProblemKind::None) {
+    if (!problems.IsEmpty()) {
         hasFlattenProblem_ = true;
-        if (auto reported = ReportFlattenProblem(problem); !reported) {
-            return Result<const nodegraph::Graph*>::Failure(reported.Error());
+        // 호출 노드를 아는 쪽이 알린다(ReportSnapshotProblems).
+        for (const nodegraph::FlattenProblem& problem : problems) {
+            if (auto added = snapshotProblems_.TryPushBack(
+                    SnapshotProblem{&document, problem, Guid{}, false});
+                !added) {
+                return Result<const nodegraph::Graph*>::Failure(added.Error());
+            }
         }
 
         return Result<const nodegraph::Graph*>::Success(&main);
@@ -934,6 +945,10 @@ Result<void> Translator::ExpandAsset(Guid callId, Guid asset, bool sample, bool 
     }
 
     info.snapshot = snapshotIndex;
+    if (auto reported = ReportSnapshotProblems(callId, snapshotIndex); !reported) {
+        return reported;
+    }
+
     const bool isListing = use_ == GraphUse::List;
     const usize maxNodes = isListing ? MaxListedMaterialNodes : MaxExpandedMaterialNodes;
     if (expanded_.nodes.Size() + source->nodes.Size() > maxNodes ||
@@ -962,6 +977,8 @@ Result<void> Translator::ExpandAsset(Guid callId, Guid asset, bool sample, bool 
                !read) {
         return read;
     }
+
+    NoteProblemCall(callId);
 
     // 함수 용도 검사다(UE UMaterialFunction::ValidateFunctionUsage — 6.12절 MS2e3). 용도가 틀린
     // 호출은 번역할 때 진단한다. 파라미터를 모을 때는 그대로 펼친다.

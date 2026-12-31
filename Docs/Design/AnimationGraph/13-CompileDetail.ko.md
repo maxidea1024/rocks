@@ -192,7 +192,7 @@ using AnimationValueFn = void (*)(AnimationValueContext& context, const void* se
 ## 13.7 컴파일 순서
 
 1. 문서의 도메인과 불변식을 확인한다. 불변식을 어긴 문서는 여기서 멈춘다.
-2. 접힌 그래프를 편다(`FlattenCollapsedGraphs`).
+2. 접힌 그래프를 편다(`FlattenCollapsedGraphs`). 주 그래프를 펴지 못해도 나머지 그래프까지 보고 문제를 모두 알린다. 접힌 노드와 재경유만 지나는 고리(`Loop`)는 지나는 노드 모두에 `Cycle`이고, 나머지 문제는 `CollapsedInvalid`다([NodeGraph](../NodeGraph/10-NodeRegistration.ko.md) 10.1절 개정 93).
 3. 출력 노드를 찾는다. 없거나 둘이면 오류다. 저장 노드 전부의 버전, 속성, 이름, 이름의 겹침도 여기서 본다. 이어지지 않은 저장 노드도 본다. 읽기 노드가 이름으로 찾아가려면 먼저 알아야 하기 때문이다.
 4. 출력에서 입력을 따라 내려가며 쓰는 노드를 모은다. 노드에 닿으면 종류, 버전, 속성을 확인하고, 틀렸으면 진단하고 그 아래로 가지 않는다. 재경유 노드는 지나간다. 읽기 노드는 같은 이름의 저장 노드로 이어진 것으로 본다. 여기서 닿지 않은 노드는 검사하지도 넣지도 않는다.
 5. 순환을 찾아 고리 위의 노드 모두에 알린다. 저장한 pose를 거친 순환은 코드가 다르다.
@@ -343,7 +343,7 @@ byte는 little-endian이고 `RAGP`와 형식 번호로 시작한다. 이름은 �
 | `DuplicateOutput` | 그 그래프의 결과 노드 모두 |
 | `DuplicateSavedPose`, `DuplicateInputPose`, `DuplicateCall`, `DuplicateName` | 이름이 같은 노드 모두. 파라미터와 이름이 겹친 입력 pose는 그 노드 하나다 |
 | `DuplicateSlot` | 같은 그래프에서 같은 슬롯을 쓰는 노드 모두 |
-| `Cycle`, `SavedPoseCycle` | 고리 위의 노드 모두. 고리에 이어지기만 한 노드에는 표시하지 않는다. 노드 사이에 낀 재경유에도 표시하지 않는다. 재경유만으로 된 고리는 그 재경유 모두다 |
+| `Cycle`, `SavedPoseCycle` | 고리 위의 노드 모두. 고리에 이어지기만 한 노드에는 표시하지 않는다. 노드 사이에 낀 재경유에도 표시하지 않는다. 계산하는 노드가 없는 고리는 그 재경유와 접힌 노드 모두다(13.7절 2단계) |
 
 노드마다 같은 문제는 한 번만 낸다. 고리는 공용 `algo::ForEachStrongComponent`로 찾으므로, 노드를 나눠 쓰는 고리가 여럿이어도 빠지는 노드가 없다. 고리에 저장한 pose를 읽는 노드가 있으면 고리의 노드 모두가 `SavedPoseCycle`이다.
 

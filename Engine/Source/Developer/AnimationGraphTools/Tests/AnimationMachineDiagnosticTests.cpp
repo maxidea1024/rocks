@@ -659,4 +659,31 @@ TEST(AnimationMachineDiagnostics_CycleInACondition) {
     CHECK(scene.FailsOnlyAt(Code::Cycle, {{first, graph}, {second, graph}}));
 }
 
+// 주 그래프의 접힌 노드를 펼치지 못해도 조건 그래프의 문제를 함께 알린다.
+TEST(AnimationMachineDiagnostics_CollapsedLoopsInEveryGraph) {
+    constexpr Guid SecondInnerGraphId{0x414e494d47524150ull, 78};
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    TwoStateDocument scene(env);
+    const Guid parents[] = {MainGraphId, scene.go.graph};
+    const Guid inside[] = {InnerGraphId, SecondInnerGraphId};
+    Guid owners[2];
+    for (usize index = 0; index < 2; ++index) {
+        owners[index] =
+            scene.AddTo(parents[index], nodegraph::CollapsedNodeTypeName, scene.NoProperties());
+        const auto inner = scene.AddCollapsed(owners[index], inside[index], "In", "Out");
+        scene.ConnectIn(inside[index], inner.entry, "In", inner.exit, "Out");
+        scene.ConnectIn(parents[index], owners[index], "Out", owners[index], "In");
+    }
+
+    const auto compiled = scene.Compile();
+    CHECK(!compiled && compiled.Error() == ErrorCode::InvalidArgument);
+    REQUIRE(scene.diagnostics.items.Size() == 2);
+    for (usize index = 0; index < 2; ++index) {
+        const nodegraph::GraphDiagnostic& item = scene.diagnostics.items[index];
+        CHECK(item.code == static_cast<uint32>(Code::Cycle));
+        CHECK(item.node == owners[index] && item.graph == parents[index]);
+    }
+}
+
 } // namespace animation_machine_diagnostic_tests

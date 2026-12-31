@@ -1,5 +1,6 @@
 #include <MaterialCompiler/MaterialFunctionCallPins.h>
 
+#include "Translation/MergeCollapsedGraphs.h"
 #include "Translation/ReadFunctionSignature.h"
 
 #include <Core/Containers/Array.h>
@@ -98,9 +99,15 @@ Result<void> WithFunctionSignature(Allocator& allocator, NamePool& names,
 
     nodegraph::Graph flat(allocator);
     Array<nodegraph::FlattenedNodeOwner> owners(allocator);
-    nodegraph::FlattenProblem problem;
+    Array<nodegraph::FlattenProblem> problems(allocator);
     auto flattened =
-        nodegraph::FlattenCollapsedGraphs(function, *source, names, flat, owners, problem);
+        nodegraph::FlattenCollapsedGraphs(function, *source, names, flat, owners, problems);
+    if (flattened && !problems.IsEmpty()) {
+        // 입출력은 노드만 보고 읽는다. 펼치지 못해도 접힌 그래프 안의 핀이 빠지면 안 된다. 문제는
+        // 번역이 진단한다.
+        flattened = detail::MergeCollapsedGraphs(function, *source, names, flat);
+    }
+
     if (!flattened) {
         return Result<void>::Failure(flattened.Error());
     }

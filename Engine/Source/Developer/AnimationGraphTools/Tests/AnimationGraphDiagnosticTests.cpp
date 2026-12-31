@@ -242,7 +242,23 @@ TEST(AnimationGraphDiagnostics_RerouteCycleThroughACollapsedGraph) {
     scene.ConnectIn(InnerGraphId, inner.entry, "In", inside, nodegraph::ReroutePinIn);
     scene.ConnectIn(InnerGraphId, inside, nodegraph::ReroutePinOut, inner.exit, "Out");
 
-    CHECK(scene.FailsOnlyAt(Code::Cycle, {{outside}, {inside, InnerGraphId}}));
+    // 고리 위의 노드 모두에, 저마다 자기 그래프의 자리로 난다.
+    CHECK(scene.FailsOnlyAt(Code::Cycle, {{collapsed}, {outside}, {inside, InnerGraphId}}));
+}
+
+// 접힌 노드의 출력을 자기 입력에 이으면 안의 노드가 순환이다. 연결이 조용히 사라지지 않는다.
+TEST(AnimationGraphDiagnostics_CollapsedNodeFeedsItself) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    GraphScene scene(env);
+    const Guid collapsed = scene.Add(nodegraph::CollapsedNodeTypeName);
+    const GraphScene::Collapsed inner = scene.AddCollapsed(collapsed, InnerGraphId, "In", "Out");
+    const Guid sum = scene.AddTo(InnerGraphId, "Animation.Add.Float", Array<uint8>(env.Memory()));
+    scene.ConnectIn(InnerGraphId, inner.entry, "In", sum, "A");
+    scene.ConnectIn(InnerGraphId, sum, "Result", inner.exit, "Out");
+    scene.Connect(collapsed, "Out", collapsed, "In");
+    scene.AddWeightOutput(collapsed, "Out");
+    CHECK(scene.FailsOnlyWith(Code::Cycle, sum, InnerGraphId));
 }
 
 TEST(AnimationGraphDiagnostics_PropertiesAndPinValues) {

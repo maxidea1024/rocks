@@ -23,6 +23,8 @@ constexpr Guid InnerGraphId{CollapsedIdHigh, 2};
 constexpr Guid FunctionAsset{CollapsedIdHigh, 3};
 constexpr Guid FunctionInputId{CollapsedIdHigh, 4};
 constexpr Guid FunctionOutputId{CollapsedIdHigh, 5};
+constexpr Guid LayerAsset{CollapsedIdHigh, 6};
+constexpr Guid LayerOutputId{CollapsedIdHigh, 7};
 constexpr float Half = 0.5f;
 constexpr float Two = 2.0f;
 constexpr float Quarter = 0.25f;
@@ -258,6 +260,99 @@ TEST(MaterialCollapsed_InsideFunction) {
     EmitEmissive(main, call, PinKey(env, FunctionOutputId));
     REQUIRE(function.graph.ready);
     CHECK(Translate(main, &sources) == Half * Two);
+}
+
+// 접힌 노드의 출력을 자기 입력에 이으면 순환이다. 안에서 계산하면 안의 노드들이 고리로 남고,
+// 지나가기만 하면 접힌 노드의 오류다. 어느 쪽도 연결이 조용히 사라지지 않는다.
+TEST(MaterialCollapsed_NodeThatFeedsItselfIsACycle) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const auto cyclesIn = [](const MaterialTranslation& out, Guid graph) noexcept {
+        usize found = 0;
+        for (const nodegraph::GraphDiagnostic& item : out.diagnostics.items) {
+            found += item.code == static_cast<uint32>(MaterialDiagnosticCode::Cycle) &&
+                             item.graph == graph
+                         ? 1
+                         : 0;
+        }
+
+        return found;
+    };
+    {
+        GraphFixture main(env);
+        const Collapsed collapsed = AddCollapsed(main, 0, OuterGraphId);
+        MultiplyByTwo(main, collapsed);
+        main.Connect(collapsed.node, OutKey, collapsed.node, InKey);
+        EmitEmissive(main, collapsed.node, OutKey);
+        MaterialTranslation out(env.allocator);
+        REQUIRE(main.ready && TranslateWithSources(main, nullptr, out));
+        CHECK(!out.succeeded && cyclesIn(out, OuterGraphId) != 0);
+    }
+
+    GraphFixture main(env);
+    const Collapsed outer = AddCollapsed(main, 0, OuterGraphId);
+    const Collapsed inner = AddCollapsed(main, outer.graphIndex, InnerGraphId);
+    ConnectIn(main, inner.graphIndex, inner.input, InKey, inner.output, OutKey);
+    ConnectIn(main, outer.graphIndex, outer.input, InKey, inner.node, InKey);
+    ConnectIn(main, outer.graphIndex, inner.node, OutKey, outer.output, OutKey);
+    main.Connect(outer.node, OutKey, outer.node, InKey);
+    EmitEmissive(main, outer.node, OutKey);
+    MaterialTranslation out(env.allocator);
+    REQUIRE(main.ready && TranslateWithSources(main, nullptr, out));
+    CHECK(!out.succeeded);
+    CHECK(cyclesIn(out, main.document.mainGraph) == 1 && cyclesIn(out, OuterGraphId) == 1);
+    CHECK(HasMessageAt(out, outer.node,
+                       "The node is part of a cycle that has only collapsed graphs and reroute "
+                       "nodes"));
+    // 남은 접힌 노드의 순환과 모르는 종류를 다시 알리지 않는다.
+    CHECK(CountErrors(out) == 2);
+}
+
+// 함수 안의 고리는 호출 노드에 함수 이름과 함께 나고, 안쪽 위치는 함수 문서의 접힌 노드다.
+TEST(MaterialCollapsed_LoopInsideFunctionIsReportedAtTheCall) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    FunctionFixture function(env, FunctionAsset, "F");
+    const Guid output = AddFunctionOutput(function.graph, FunctionOutputId);
+    const Collapsed collapsed = AddCollapsed(function.graph, 0, OuterGraphId);
+    ConnectIn(function.graph, collapsed.graphIndex, collapsed.input, InKey, collapsed.output,
+              OutKey);
+    function.graph.Connect(collapsed.node, OutKey, collapsed.node, InKey);
+    function.graph.Connect(collapsed.node, OutKey, output, "A");
+    MemorySources sources(env.allocator);
+    REQUIRE(sources.AddFunction(function.snapshot));
+
+    GraphFixture main(env);
+    const Guid outputs[] = {FunctionOutputId};
+    const Guid call = AddCall(main, FunctionAsset, Span<const Guid>(), outputs);
+    EmitEmissive(main, call, PinKey(env, FunctionOutputId));
+    MaterialTranslation out(env.allocator);
+    REQUIRE(function.graph.ready && main.ready && TranslateWithSources(main, &sources, out));
+    CHECK(!out.succeeded);
+    REQUIRE(CountErrors(out) == 1 && out.innerSites.Size() == 1);
+    CHECK(out.diagnostics.items[0].graph == main.document.mainGraph);
+    CHECK(HasMessageAt(out, call,
+                       "(Function F) The node is part of a cycle that has only collapsed graphs "
+                       "and reroute nodes"));
+    CHECK((out.innerSites[0].site == MaterialInnerSite{FunctionAsset, collapsed.node}));
+
+    // 이 함수의 출력을 읽는 레이어 함수는 출력의 종류를 몰라 펼치지 못한다. 그래도 까닭을 알린다.
+    FunctionFixture layer(env, LayerAsset, "L");
+    layer.snapshot.usage = MaterialFunctionUsage::Layer;
+    const Guid inner = AddCall(layer.graph, FunctionAsset, Span<const Guid>(), outputs);
+    const Guid layerOutput = AddFunctionOutput(layer.graph, LayerOutputId);
+    layer.graph.Connect(inner, PinKey(env, FunctionOutputId), layerOutput, "A");
+    REQUIRE(sources.AddFunction(layer.snapshot));
+    GraphFixture user(env);
+    const Guid layerOutputs[] = {LayerOutputId};
+    const Guid layerCall = AddCall(user, LayerAsset, Span<const Guid>(), layerOutputs);
+    EmitEmissive(user, layerCall, PinKey(env, LayerOutputId));
+    MaterialTranslation nested(env.allocator);
+    REQUIRE(layer.graph.ready && user.ready && TranslateWithSources(user, &sources, nested));
+    CHECK(!nested.succeeded);
+    CHECK(HasMessageAt(nested, layerCall,
+                       "(Function F) The node is part of a cycle that has only collapsed graphs "
+                       "and reroute nodes"));
 }
 
 } // namespace material_collapsed_graph_tests_file

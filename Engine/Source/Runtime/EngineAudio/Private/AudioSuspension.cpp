@@ -91,6 +91,26 @@ void AudioEngineSubsystem::ReleaseAudioFocus() noexcept {
     focusHeld_ = true;
 }
 
+void AudioEngineSubsystem::LogUnfocusedVolume(Engine& engine) noexcept {
+    const float volume =
+        engine.Settings() != nullptr ? engine_audio_detail::UnfocusedVolumeVar.Get() : 0.0f;
+    const bool changed = !foreground_ && !traits_.audioMuted && volume != 1.0f;
+    if (changed == unfocusedVolumeLogged_) {
+        return;
+    }
+
+    unfocusedVolumeLogged_ = changed;
+    if (changed) {
+        Log::Info(LogEngineAudio,
+                  "Audio output volume is multiplied by {Volume} while the window is not in the "
+                  "foreground (audio.unfocused.volume)",
+                  volume);
+    } else {
+        Log::Info(LogEngineAudio, "Audio output volume is back to normal: the window is in the "
+                                  "foreground or audio.unfocused.volume is 1");
+    }
+}
+
 void AudioEngineSubsystem::SetSuspended(bool suspended) noexcept {
     if (suspended_ == suspended || drained_) {
         return;

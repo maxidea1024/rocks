@@ -76,3 +76,4 @@
 - [3.65 AU13 — 재생 맞춤 유지, 믹스 프로필, Patch 곡선(개정 230–234)](03.65-Au13SyncProfilesAndCurves.ko.md)
 - [3.66 AU14 — Patch 곡선의 키 편집(개정 238)](03.66-Au14PatchCurveKeys.ko.md)
 - [3.67 AU15 — 에셋 종류의 빈틈(개정 242)](03.67-Au15AssetKinds.ko.md)
+- [3.68 그래프 오류가 표시되는 노드와 출력 로그(개정 243)](03.68-GraphErrorsAndOutputLog.ko.md)
