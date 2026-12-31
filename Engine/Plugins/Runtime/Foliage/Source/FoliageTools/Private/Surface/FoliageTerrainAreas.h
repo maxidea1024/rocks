@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
@@ -30,7 +31,7 @@ public:
     bool Contains(const FoliageTerrainGround& ground, const Vec3d& local) const noexcept;
 
 private:
-    static constexpr usize NoItem = static_cast<usize>(-1);
+    static constexpr usize NoItem = NumericLimits<usize>::Max();
 
     // 지형의 칸 하나에 걸친 사각형이다.
     struct Item {
