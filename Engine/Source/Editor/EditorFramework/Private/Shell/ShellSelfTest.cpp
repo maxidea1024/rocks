@@ -5062,6 +5062,11 @@ int32 RunShellSelfTest(
                                    test, expect);
             }
         }
+
+        // 섬네일이 실패해도 종류 아이콘이 보이므로 화면만으로는 알아채기 어렵다.
+        expect(assetEditors == nullptr || assetEditors->Thumbnails() == nullptr ||
+                   assetEditors->Thumbnails()->FailureCount() == 0,
+               "every thumbnail that was asked for is made");
     } else {
         Log::Info(LogEditorFramework,
                   "The checks that change content are skipped on a user project");

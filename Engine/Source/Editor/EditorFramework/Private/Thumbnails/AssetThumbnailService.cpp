@@ -918,6 +918,7 @@ void AssetThumbnailService::Fail(Entry& entry, const ContentHash& key, ErrorCode
                      "The thumbnail of asset {Asset} could not be made ({Error}); its type icon "
                      "is shown until the asset changes",
                      entry.asset, ErrorCodeName(error));
+        ++failureCount_;
     }
 
     entry.hasFailed = true;
