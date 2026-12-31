@@ -10,6 +10,7 @@
 #include <AssetCooker/CookPublish.h>
 #include <AssetCooker/CookRootLock.h>
 #include <Core/FileRead.h>
+#include <Core/ScopeExit.h>
 #include <Config/ConfigContext.h>
 #include <HostConfig/HostSettings.h>
 #include <TraceControl/TraceSettings.generated.h>
@@ -17,6 +18,7 @@
 #include <AssetNugget/NuggetCacheSettings.h>
 #include <AssetNugget/NuggetFileSystemBackend.h>
 #include <AssetNugget/NuggetRecord.h>
+#include <AssetNugget/SharedShaderNuggets.h>
 #include <AssetRuntime/CookedManifest.h>
 #include <Base/InitializerList.h>
 #include <Platform/File.h>
@@ -1813,16 +1815,95 @@ TEST(NuggetGcCommand_CollectsAndRejects) {
     CHECK(usage({"--max-bytes=0", "--unused-days=0", "extra"}));
 }
 
+// nugget-gc --shared-shaders(9.2.5절): 여러 worktree가 함께 쓰는 셰이더 폴더만 정리하고, 옵션이
+// 없으면 그 폴더를 건드리지 않는다. 폴더를 정하지 않았거나 --project와 함께 쓰면 사용법 오류다.
+TEST(NuggetGcCommand_CollectsSharedShaders) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CommandScene scene("nugget-gc-shared");
+    REQUIRE(scene.ready);
+    ImporterState state;
+    Run run(env.allocator, state);
+    StringBuilder<512> project(env.allocator);
+    StringBuilder<512> local(env.allocator);
+    StringBuilder<512> relative(env.allocator);
+    REQUIRE(project.TryAppendFormat("--project={}", scene.root.Root()) &&
+            local.TryAppendFormat("{}/{}", scene.root.Root(), NuggetDefaultLocalPath) &&
+            relative.TryAppendFormat("{}/SharedShaders", scene.root.Root()));
+    auto shared = AbsoluteCommandPath(env.allocator, relative.View());
+    REQUIRE(shared.IsOk());
+    const StringView folders[] = {local.View(), shared.Value().View()};
+    for (const StringView folder : folders) {
+        NuggetSystemClock clock;
+        NuggetFileSystemBackend backend(env.allocator, platform::PhysicalFileSystem(), folder,
+                                        clock);
+        REQUIRE(backend.Open());
+        const uint8 value[] = {1, 2, 3, 4};
+        const NuggetPutValue values[] = {{0, value}};
+        REQUIRE(backend.Put(NuggetBackendPut{NuggetBucketShader, ContentHash{}, values}).status ==
+                NuggetStatus::Stored);
+    }
+
+    const auto gc = [&run](std::initializer_list<StringView> args) noexcept {
+        return run.Call(&RunNuggetGcCommand, Span<const StringView>(args.begin(), args.size()));
+    };
+    const StringView all = "--max-bytes=0";
+    const StringView days = "--unused-days=4294967295";
+    CHECK(gc({all, days, "--shared-shaders"}) == 2 && run.Error("ROCKS_SHADER_NUGGET_PATH"));
+
+    REQUIRE(SetSharedShaderNuggetPath(shared.Value().View()));
+    ROCKS_ON_SCOPE_EXIT {
+        (void)SetSharedShaderNuggetPath(StringView());
+    };
+    CHECK(gc({project.View(), all, days, "--shared-shaders"}) == 2);
+    CHECK(gc({all, days, "--shared-shaders", "--shared-shaders"}) == 2);
+    // 프로젝트를 정리해도 공유 폴더는 그대로다.
+    CHECK(gc({project.View(), all, days}) == 0 && run.Out("nugget-gc: removed 1 ("));
+    CHECK(gc({"--max-bytes=18446744073709551615", days, "--shared-shaders"}) == 0);
+    CHECK(run.Out("nugget-gc: removed 0 (0 bytes) kept 1 ("));
+    CHECK(gc({all, days, "--shared-shaders"}) == 0);
+    CHECK(run.Out("nugget-gc: removed 1 (") && run.Out(" kept 0 (0 bytes) skipped 0"));
+}
+
 namespace {
+
+// 할당 실패 전수를 나눠 맡은 몫이다: count개 가운데 index번째(0부터)가 번호를 count칸씩 건너며
+// 본다. 번호로 자른 구간이 아니라 전체 할당 수가 늘어도 빈틈이 없고, 뒤로 갈수록 오래 걸리는 시도가
+// 고르게 나뉜다.
+struct SweepPart {
+    uint64 index = 0;
+    uint64 count = 1;
+
+    // 번호 allocations개 가운데 이 몫의 수다. 모든 몫을 더하면 allocations다.
+    constexpr uint64 SizeOf(uint64 allocations) const noexcept {
+        return (allocations + count - 1 - index) / count;
+    }
+};
+
+// 오래 걸리는 명령의 전수를 나누는 수다. 몫마다 시험 하나라 프로세스를 나눠 돌릴 수 있다.
+constexpr uint64 SweepPartCount = 3;
 
 // 명령 한 번(call — 종료 코드, 함수 오류면 -1)을 failing의 n번째 할당 실패마다 부르고 OutOfMemory로
 // 끝난 수를 돌려준다. 실패가 아니면 종료 코드는 expected이고 표준 출력에 out이 있다. 실패한 시도가
-// 남긴 상태(staging·잠금·임시 파일·너겟)가 다음 시도를 막지 않는다. first번째 할당부터 본다.
+// 남긴 상태(staging·잠금·임시 파일·너겟)가 다음 시도를 막지 않는다. first번째 할당부터 part의 몫만
+// 본다. 실패 없는 명령의 할당 수를 먼저 세어, 그 안의 몫을 하나도 빠뜨리지 않았는지 확인한다.
 template <class Call>
 uint32 SweepCommand(test::NFailAllocator& failing, Run& run, Call&& call, int32 expected,
-                    StringView out, uint64 first = 1) noexcept {
+                    StringView out, uint64 first = 1, SweepPart part = {}) noexcept {
+    failing.DisableFailure();
+    CHECK(call() == expected && run.Out(out));
+    const uint64 total = failing.Attempts();
+    CHECK(first <= total);
+    const uint64 swept = first <= total ? total - first + 1 : 0;
+    uint64 allParts = 0;
+    for (uint64 index = 0; index < part.count; ++index) {
+        allParts += SweepPart{index, part.count}.SizeOf(swept);
+    }
+
+    CHECK(allParts == swept);
     uint32 failures = 0;
-    for (uint64 attempt = first;; ++attempt) {
+    uint64 tried = 0;
+    for (uint64 attempt = first + part.index;; attempt += part.count) {
         failing.FailOnAttempt(attempt);
         const int32 code = call();
         const bool exhausted = failing.Attempts() < attempt;
@@ -1834,7 +1915,10 @@ uint32 SweepCommand(test::NFailAllocator& failing, Run& run, Call&& call, int32 
             CHECK(code == expected && run.Out(out));
         }
 
-        if (exhausted) {
+        tried += attempt <= total ? 1 : 0;
+        // 앞선 실패의 흔적으로 이번 할당 수가 달라져도 total까지는 모두 본다.
+        if (exhausted && attempt > total) {
+            CHECK(tried == part.SizeOf(swept));
             return failures;
         }
     }
@@ -1907,19 +1991,39 @@ struct SweepScene {
 // 할당 실패 전수(14.1.119 후속 1번): 명령 문맥 Allocator의 n번째 할당이 실패하면 명령 함수는
 // OutOfMemory로 실패하고(진단 줄로 바꾸지 않는다 — 호스트가 쓴다), 실패가 없으면 기준과 같은 종료
 // 코드·출력이다. 같은 프로젝트에서 이어 부르므로 실패한 시도의 흔적이 다음 시도를 막지 않는지도
-// 본다. 명령마다 시험 하나다(나눠 돌릴 수 있게 — 쿠킹은 할당이 8천 번쯤이라 오래 걸린다).
+// 본다. 명령마다 시험 하나이고, 오래 걸리는 명령은 몫마다 하나다(나눠 돌릴 수 있게 — 할당이
+// 수천 번이고 시도마다 명령을 처음부터 다시 부른다).
+namespace {
+
 // asset-cook --verify-nuggets: 전체 쿠킹 — 너겟 비교·게시다.
-TEST(AssetCommands_AllocationFailuresVerifyCook) {
-    SweepScene scene("command-allocation-verify");
+void SweepVerifyCook(const char* tag, uint64 index) noexcept {
+    SweepScene scene(tag);
     REQUIRE(scene.ready);
     CHECK(SweepCommand(
               scene.failing, scene.cook.run,
               [&]() noexcept { return scene.cook.Cook({"--verify-nuggets"}); }, 0,
-              "published targets 2 cooked 2 reused 0 bytes ") > 0);
+              "published targets 2 cooked 2 reused 0 bytes ", 1,
+              SweepPart{index, SweepPartCount}) > 0);
+}
+
+} // namespace
+
+static_assert(SweepPartCount == 3); // 아래 시험이 몫마다 하나씩이다.
+
+TEST(AssetCommands_AllocationFailuresVerifyCook1) {
+    SweepVerifyCook("command-allocation-verify-1", 0);
+}
+
+TEST(AssetCommands_AllocationFailuresVerifyCook2) {
+    SweepVerifyCook("command-allocation-verify-2", 1);
+}
+
+TEST(AssetCommands_AllocationFailuresVerifyCook3) {
+    SweepVerifyCook("command-allocation-verify-3", 2);
 }
 
 // asset-cook: 전부 재사용이다. 앞부분(세션 열기, 프로필, 클래스 기본값)은 --verify-nuggets 쿠킹과
-// 같은 할당을 같은 순서로 하고 위 시험이 하나씩 실패시켰으므로, 둘이 갈라지는 할당부터 본다.
+// 같은 할당을 같은 순서로 하고 위 시험들이 하나씩 실패시켰으므로, 둘이 갈라지는 할당부터 본다.
 TEST(AssetCommands_AllocationFailuresReuseCook) {
     SweepScene scene("command-allocation-reuse");
     REQUIRE(scene.ready);
@@ -1958,13 +2062,30 @@ TEST(AssetCommands_AllocationFailuresNuggetGc) {
               "nugget-gc: removed 0 (0 bytes) kept ") > 0);
 }
 
-TEST(AssetCommands_AllocationFailuresClassDefaults) {
-    SweepScene scene("command-allocation-defaults");
+namespace {
+
+// class-defaults-dump: 등록된 클래스마다 할당하므로 클래스가 늘수록 오래 걸린다.
+void SweepClassDefaults(const char* tag, uint64 index) noexcept {
+    SweepScene scene(tag);
     REQUIRE(scene.ready);
     CHECK(SweepCommand(
               scene.failing, scene.cook.run,
               [&]() noexcept { return scene.cook.run.Call(&RunClassDefaultsDumpCommand, {}); }, 0,
-              " present ") > 0);
+              " present ", 1, SweepPart{index, SweepPartCount}) > 0);
+}
+
+} // namespace
+
+TEST(AssetCommands_AllocationFailuresClassDefaults1) {
+    SweepClassDefaults("command-allocation-defaults-1", 0);
+}
+
+TEST(AssetCommands_AllocationFailuresClassDefaults2) {
+    SweepClassDefaults("command-allocation-defaults-2", 1);
+}
+
+TEST(AssetCommands_AllocationFailuresClassDefaults3) {
+    SweepClassDefaults("command-allocation-defaults-3", 2);
 }
 
 // 명령의 worker 풀: 상한이 0이면 띄우지 않고, 할당이 실패하면 풀 없이(직렬로) 이어 간다.

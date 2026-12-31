@@ -248,14 +248,14 @@ TEST(EditorAnimation_BlendPreviewAsksToSaveANewBlend) {
     REQUIRE(bench.assets.Change<AnimationBlend>(
         bench.assets.Asset(NewBlendId),
         [&](AnimationBlend& blend) noexcept { return bench.assets.FillBlend(blend, NewBlendId); }));
-    bench.blendId = NewBlendId;
+    bench.assetId = NewBlendId;
     REQUIRE(bench.Open() && bench.LoadMesh());
     CHECK(Shows(bench, Message::NotSaved) && bench.Preview().PlayedAsset().IsNull());
     // 고쳐도 마찬가지다.
     REQUIRE(bench.Place(0, 100.0f));
     CHECK(Shows(bench, Message::NotSaved) && bench.PreviewWrites() == 0);
 
-    REQUIRE(bench.SaveBlend());
+    REQUIRE(bench.SaveAsset());
     const AssetId played = bench.Preview().PlayedAsset();
     CHECK(bench.PreviewWrites() > 0 && !played.IsNull() && !(played == FixedId(NewBlendId)));
     REQUIRE(bench.LoadBlend());

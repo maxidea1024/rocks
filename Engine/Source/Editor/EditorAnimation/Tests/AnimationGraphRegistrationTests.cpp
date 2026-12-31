@@ -9,6 +9,7 @@
 #include <EditorAnimation/AnimationGraphEditorIds.h>
 #include <EditorFramework/Shell/AssetCategory.h>
 #include <Localization/Loc.h>
+#include <SkeletonView/SkeletonViewCommands.h>
 #include <ToolElements/Docking/DockManager.h>
 
 // 애니메이션 그래프 편집기의 셸 등록 시험이다(Docs/Design/AnimationGraph 24.2절).
@@ -65,7 +66,7 @@ TEST(EditorAnimation_GraphRegistrationRegistersTheKindCreationAndEditor) {
     CHECK(creation.defaultName == NewAnimationGraphName);
 
     CHECK(bench.extensions.AssetEditorName(type) == AnimationGraphEditorName);
-    CHECK(bench.extensions.AssetEditorLayoutVersion(type) == 4);
+    CHECK(bench.extensions.AssetEditorLayoutVersion(type) == 7);
     CHECK(bench.extensions.AssetPreSave().Find(type) != nullptr);
 
     CHECK(bench.registration.Register(bench.Shell(), {}).Error() == ErrorCode::AlreadyExists);
@@ -83,7 +84,7 @@ TEST(EditorAnimation_GraphCommandsAndToolBar) {
     const ui::CommandSet* const set = bench.commands.FindSet(AnimationGraphEditorCommandSetName);
     REQUIRE(set != nullptr);
     CHECK(set->Parent() == &bench.sets.graphEditor);
-    constexpr usize OwnCommands = 6;
+    constexpr usize OwnCommands = 8;
     constexpr usize NodeCommands = static_cast<usize>(AnimationGraphNodeAction::Count);
     usize previewCommands = 0;
     for (usize index = 0; index < static_cast<usize>(AnimationPreviewCommand::Count); ++index) {
@@ -91,7 +92,9 @@ TEST(EditorAnimation_GraphCommandsAndToolBar) {
         previewCommands += HasAnimationPreviewCommand(AnimationPreviewKind::Live, command) ? 1 : 0;
     }
 
-    CHECK(set->Commands().Size() == OwnCommands + NodeCommands + previewCommands);
+    constexpr usize SkeletonCommands = static_cast<usize>(SkeletonViewCommand::Count);
+    CHECK(set->Commands().Size() ==
+          OwnCommands + NodeCommands + SkeletonCommands + previewCommands);
     const ui::CommandInfo* const find = set->Find(AnimationGraphEditorFindCommand);
     REQUIRE(find != nullptr);
     CHECK((find->defaults.primary == ui::KeyChord{.key = input::Key::F, .control = true}));
@@ -118,11 +121,12 @@ TEST(EditorAnimation_GraphCommandsAndToolBar) {
     REQUIRE(host);
     REQUIRE(bench.menus.RegisterMenu(host.Value(), AnimationGraphEditorToolBarName,
                                      {.kind = MenuKind::ToolBar}));
-    const StringView toolBar[] = {AnimationGraphEditorToolsSection, "Compile", "Find", "Home",
-                                  AnimationGraphEditorGraphSection, "AutoArrange", "Wires",
-                                  // 묶음과 그것을 채우는 것이다.
-                                  AnimationGraphEditorPreviewMeshSection,
-                                  AnimationGraphEditorPreviewMeshSection};
+    const StringView toolBar[] = {
+        AnimationGraphEditorToolsSection, "Compile", "Find", "Home",
+        AnimationGraphEditorGraphSection, "AutoArrange", "Wires",
+        // 묶음과 그것을 채우는 것이다.
+        AnimationGraphEditorPreviewMeshSection, AnimationGraphEditorPreviewMeshSection,
+        AnimationGraphEditorDebugTargetSection, AnimationGraphEditorDebugTargetSection};
     const StringView wires[] = {AnimationGraphEditorWireShapeSection, "CurveWires", "LineWires"};
     CHECK(OutlineIs(bench, AnimationGraphEditorToolBarName, toolBar));
     CHECK(OutlineIs(bench, AnimationGraphEditorWiresMenuName, wires));

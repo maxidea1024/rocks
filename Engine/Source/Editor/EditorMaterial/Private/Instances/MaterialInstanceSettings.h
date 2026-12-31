@@ -64,9 +64,16 @@ Result<void> OpenMaterialSettingAssets(EditorPackageSet& packages,
                                        const MaterialInstanceObject& settings,
                                        MaterialSettingAssets& out) noexcept;
 
+// 새로 고른 Polyte 대체 머티리얼이 머티리얼인지 본다. 이 속성은 Soft 참조라 id만 저장하므로 쓰기
+// 전에 부른다. instance에 이미 있는 값, 꺼진 값, 없음은 보지 않는다. 색인에 없는 에셋은 막지
+// 않는다: 물려받은 대체 머티리얼이 지워졌어도 속성을 켜고 없음으로 바꿀 수 있어야 한다.
+// 오류: 머티리얼이 아니면 TypeMismatch, instance를 읽거나 에셋을 열지 못함.
+Result<void> CheckPolyteMaterialSetting(EditorPackageSet& packages, ObjectHandle instance,
+                                        const MaterialInstanceObject& settings) noexcept;
+
 // settings를 instance에 쓴다. 꺼진 속성의 override는 지운다. 바뀐 것이 있으면 참이다. 기록과 통지는
 // 하지 않는다(편집 명령 안에서 부른다). 오류: instance를 쓸 수 없음, 가리킨 에셋의 형이 다르면
-// TypeMismatch.
+// TypeMismatch(Polyte 대체 머티리얼은 CheckPolyteMaterialSetting이 본다).
 Result<bool> WriteMaterialSettings(EditorPackageSet& packages, ObjectHandle instance,
                                    const MaterialInstanceObject& settings,
                                    const MaterialSettingAssets& assets) noexcept;

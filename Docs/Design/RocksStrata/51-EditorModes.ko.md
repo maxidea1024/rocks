@@ -38,7 +38,7 @@
 | 장면 위 선과 삼각형은 `DrawSceneViewElements`가 낸다 | 37.14절 2 |
 | 명령 셋은 이름으로 등록한다. 셋을 떼어도 사용자가 고친 단축키는 남고, 같은 id가 다시 등록되면 적용된다 | 26장, `ui::BindingManager` |
 | 메뉴 등록부가 바뀌면 메인 툴바가 다음 프레임에 다시 짓는다 | 20.11절 STD165 |
-| 레벨 viewport의 Delete는 Strata가 넣었다(`LevelSelection::Delete`, push 전). gizmo를 끄는 동안 편집 키는 꺼진다. Actor 복제·복사·붙이기는 아직 없다 | `feature/rocks-strata`, 44장 |
+| 레벨 viewport의 Delete는 Strata가 넣었다(`LevelSelection::Delete`, push 전). gizmo를 끄는 동안 편집 키는 꺼진다. Actor 복사·붙이기는 아직 없다(복제는 [61장](61-DuplicateCommand.ko.md)) | `feature/rocks-strata`, 44장 |
 | 창 단위 명령 목록은 창을 만드는 쪽만 더한다(`ui::Application::AddWindowCommands`). 기능 모듈이 더할 길이 없다 | `ShellLevels.cpp:247` |
 | 메뉴와 툴바는 채울 때 받은 명령 목록에 없는 명령을 건너뛴다. 동적 묶음은 자기 목록을 줄 수 있다 | `MenuRegistryFill.cpp`, `WorldOverrideMenu.cpp:139–166` |
 | 편집 World 서비스의 `ended`는 등록의 역순이다. 지형은 LevelEditor보다 늦게 등록하므로 먼저 끝난다 | `EditorWorldServices.cpp:135` |
@@ -51,7 +51,7 @@
 - **STD333 레벨이 바뀌면 Selection이다.** 레벨을 열거나 새로 만들거나 닫으면, 앞 World를 놓기 전에 활성 모드를 끝낸다. 자리는 레벨 세션 관찰자의 `OnLevelClosing`이다(새로 더한다). 이것은 편집 World 서비스의 `ended`보다 먼저다. 그래서 지형 병합 같은 서비스가 살아 있을 때 모드가 끝난다. 저장 물음은 이미 끝났으므로 `Exit`에서 문서를 새로 편집하지 않는다. 진행 중이던 누름은 물음 창이 뜰 때 이미 끝난다(초점을 잃는다). 새 레벨에서 다시 켜지 않는다(UE와 같다). 셸이 끝날 때는 창과 패널을 부수기 전에 Selection으로 돌아간다(`ShellExtensions::OnDetaching`).
 - **STD334 Tryout 중에도 모드는 남는다.** 입력도 준다. 모드는 `EditorModeManager::Block()`이 `None`이 아니면 편집하지 않고 그 까닭을 자기 화면에 보인다. 까닭은 `NoLevel`과 `Tryout`이다. 까닭이 바뀌면 관찰자의 `OnUpdateRequested`가 불린다. 모드마다 거절하는 방법이 다르므로 틀이 입력을 막지 않는다. 단, Tryout이 쓰는 키(Esc = Stop 등)는 모드보다 Tryout이 먼저다. 조종을 놓아 게임 World를 보이는 viewport는 모드를 건너뛴다([54장](54-TryoutWorldViews.ko.md) STD396).
 - **STD335 입력은 모드가 먼저다.** 순서는 모드 → gizmo → picking → 카메라다. 모드가 `GizmoTarget()`을 주는 동안만 gizmo가 모드보다 먼저다. 모드의 표시(새 지형의 테두리)가 gizmo 축과 겹치면 위에 그려진 gizmo를 잡아야 하기 때문이다. 왼쪽, 오른쪽, 가운데 단추 모두 그렇다. 지형은 Ctrl+Alt+오른쪽 끌기로 붓 크기를 바꾼다. 누름을 받은 쪽이 그 단추를 뗄 때까지 주인이다. 카메라를 끄는 중에 누른 키는 모드에 주지 않는다. 비행 키(WASD)와 도구 단축키가 겹치기 때문이다(UE는 준다).
-- **STD336 편집 명령은 모드에 먼저 묻는다.** 다섯 명령(Delete, Cut, Copy, Paste, Duplicate)이다. viewport, Modes 패널, Outliner 모두 묻는다. 넘기면 지금의 동작을 한다: Delete는 Strata의 `LevelSelection::Delete`이고, 나머지 넷은 Actor 복사가 생길 때까지 꺼져 있다. gizmo를 끄는 동안과 Tryout 중에는 묻지 않고 끈다. 묻고 실행하는 코드는 `LevelEditCommands` 하나이고 세 곳이 모두 이것을 쓴다.
+- **STD336 편집 명령은 모드에 먼저 묻는다.** 다섯 명령(Delete, Cut, Copy, Paste, Duplicate)이다. viewport, Modes 패널, Outliner 모두 묻는다. 넘기면 지금의 동작을 한다: Delete는 Strata의 `LevelSelection::Delete`이고, Duplicate는 고른 Actor의 복제([61장](61-DuplicateCommand.ko.md))다. 나머지 셋은 Actor 복사가 생길 때까지 꺼져 있다. gizmo를 끄는 동안과 Tryout 중에는 묻지 않고 끈다. 묻고 실행하는 코드는 `LevelEditCommands` 하나이고 세 곳이 모두 이것을 쓴다.
 - **STD337 선택 막기는 선택 명령이 거른다.** 새로 고르려는 대상을 하나씩 모드에 묻고, 거부된 것만 뺀다. 화면과 Outliner는 모두 `EditCommands::Select`를 쓰므로 한 곳에서 거른다. 묻지 않는 것은 셋이다: 이미 고른 것을 빼기, 실행 취소, 새로 만든 Actor를 고르기(`WorldCommands` — 만든 쪽의 뜻이다). 고른 Actor를 따라 자기 대상을 바꾸는 모드(지형)는 문서의 선택을 구독한다.
 - **STD338 화면은 Modes 패널 하나다.** 패널 id는 `EditorModes`이고 탭 이름은 활성 모드의 것이다. 화면이 있는 모드를 켜면 열고, 끝내면 닫는다. 사용자가 탭을 닫아도 모드는 그대로이고 Window 메뉴로 다시 연다.
 - **STD339 화면 자리는 UE와 같다.** viewport 왼쪽의 닫힌 자리, 몫 0.23(0.3 ÷ 1.3)이다. 모드 콤보는 `Shell.MainToolBar`의 File 묶음과 Content 묶음 사이다. 하위 도구 묶음(UE integrated palette)은 모드 화면이 `SegmentedControl`로 직접 그린다.
@@ -248,4 +248,4 @@ public:
 - 메인 툴바 아래의 보조 모드 툴바. 쓰는 모드가 생기면 더한다.
 - 휠을 모드가 먼저 받기. 지형 모드는 쓰지 않는다.
 - 탭 아이콘. 셸 패널 탭 모두에 아이콘을 넣을 때 함께 넣는다.
-- Actor의 Cut·Copy·Paste·Duplicate. Strata의 별도 단계다.
+- Actor의 Cut·Copy·Paste. Strata의 별도 단계다.

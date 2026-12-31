@@ -5,11 +5,13 @@
 #include "AnimationCompositionItemNumbers.h"
 #include "AnimationCompositionProblem.h"
 #include "AnimationCompositionSegmentState.h"
+#include "AnimationCompositionShownTimes.h"
 
 #include <Animation/AnimationClip.h>
 #include <AnimationTools/AnimationCompositionDraft.h>
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Optional.h>
 #include <Core/Time/FrameRate.h>
 #include <Localization/Text.h>
@@ -20,6 +22,7 @@ namespace rocks {
 
 class AnimationComposition;
 class EditorPackageSet;
+class NamePool;
 
 } // namespace rocks
 
@@ -30,7 +33,7 @@ class EditDocument;
 // 초안을 고치는 함수다. 실패하면 에셋은 그대로다.
 using AnimationCompositionDraftEdit = Delegate<Result<void>(AnimationCompositionDraft&)>;
 
-// 에셋의 필드를 바로 고치는 함수다. 클립, 줄, 섹션, 이벤트는 초안으로 고친다.
+// 에셋의 필드를 바로 고치는 함수다. 클립, 줄, 섹션, 이벤트, 커브는 초안으로 고친다.
 using AnimationCompositionAssetEdit = Delegate<Result<void>(AnimationComposition&)>;
 
 // 열린 컴포지션 에셋 하나를 읽고 고친다(Docs/Design/AnimationComposition 13.14.3절). 트랙 화면의
@@ -99,9 +102,20 @@ public:
         return hasMoved_ ? moved_ : read_;
     }
 
-    // 에셋에 있는 값이다. 끄는 동안에는 끌기 전의 값이다.
+    // 에셋에 있는 값이다. 끄는 동안에는 끌기 전의 값이다. 이벤트 트랙이 없는 에셋이면 이벤트에 맞춰
+    // 만든 트랙이 있다(AnimationEventDraft::EnsureTracks). 다음 편집에 함께 쓴다.
     const AnimationCompositionDraft& Stored() const noexcept {
         return read_;
+    }
+
+    // 섹션과 이벤트의 시간을 어느 값으로 보일지다. 마지막 Preview가 정한다. 끌지 않으면 Edited다.
+    AnimationCompositionShownTimes ShownTimes() const noexcept {
+        return shownTimes_;
+    }
+
+    // ShownTimes에 맞는 값이다. 섹션과 이벤트의 시간만 읽는다.
+    const AnimationCompositionDraft& TimeDraft() const noexcept {
+        return shownTimes_ == AnimationCompositionShownTimes::Stored ? read_ : Draft();
     }
 
     // 눈금의 frame rate다. 클립들의 것 가운데 가장 크고, 클립이 없으면 30이다.
@@ -120,6 +134,8 @@ public:
     const AnimationCompositionDiagnostic* FindSegmentIssue(uint32 track,
                                                            uint32 segment) const noexcept;
     const AnimationCompositionDiagnostic* FindSectionIssue(uint32 section) const noexcept;
+    const AnimationCompositionDiagnostic* FindEventIssue(uint32 event) const noexcept;
+    const AnimationCompositionDiagnostic* FindCurveIssue(uint32 curve) const noexcept;
     // problem이 그 세그먼트의 것인지다. 클립의 문제면 그 클립을 쓰는 세그먼트 모두의 것이다.
     bool IsProblemOf(const AnimationCompositionProblem& problem, uint32 track,
                      uint32 segment) const noexcept;
@@ -131,6 +147,10 @@ public:
     // 어떤 클립의 frame rate가 눈금의 frame rate를 나누지 못하는지다.
     bool HasUnevenFrameRates() const noexcept;
 
+    // 고치는 에셋이다. Start 전이거나 Release 뒤면 null이다.
+    AssetId Asset() const noexcept;
+    // 새 이름을 만드는 곳이다. Start 전이거나 Release 뒤면 null이다.
+    NamePool* Names() const noexcept;
     // 이름의 글이다. None이거나 Release 뒤면 빈 Text다.
     Text NameText(Name name) const noexcept;
     // 클립의 이름이다. 없는 클립이면 빈 Text다.
@@ -152,16 +172,25 @@ public:
     uint32 TrackNumber(uint32 track) const noexcept;
     uint32 SegmentNumber(uint32 track, uint32 segment) const noexcept;
     uint32 SectionNumber(uint32 section) const noexcept;
+    uint32 EventNumber(uint32 event) const noexcept;
+    uint32 EventTrackNumber(uint32 track) const noexcept;
+    uint32 CurveNumber(uint32 curve) const noexcept;
     // 번호의 항목이 지금 Draft의 어디에 있는지다. 없어졌으면 비어 있다.
     Optional<uint32> FindTrack(uint32 number) const noexcept;
     Optional<AnimationCompositionSegmentIndex> FindSegment(uint32 number) const noexcept;
     Optional<uint32> FindSection(uint32 number) const noexcept;
+    Optional<uint32> FindEvent(uint32 number) const noexcept;
+    Optional<uint32> FindEventTrack(uint32 number) const noexcept;
+    Optional<uint32> FindCurve(uint32 number) const noexcept;
     // 번호의 항목이 Stored의 어디에 있는지다. 끄는 동안 Preview에 줄 자리를 찾을 때 쓴다.
     Optional<AnimationCompositionSegmentIndex> FindStoredSegment(uint32 number) const noexcept;
     Optional<uint32> FindStoredSection(uint32 number) const noexcept;
+    Optional<uint32> FindStoredEvent(uint32 number) const noexcept;
+    Optional<uint32> FindStoredEventTrack(uint32 number) const noexcept;
+    Optional<uint32> FindStoredCurve(uint32 number) const noexcept;
 
     // Edit에 준 함수 안에서 draft에 더한 것의 번호를 미리 안다. 편집이 되면 그 번호가 된다. 인자는
-    // draft의 안쪽 번호(TrackId, SegmentId, SectionId)다.
+    // draft의 안쪽 번호(TrackId, SegmentId, SectionId, 이벤트와 커브 초안의 것)다.
     //
     // 사용 예(넣은 세그먼트를 고른다):
     //   auto at = draft.InsertSegment(track, time, clip);
@@ -187,6 +216,9 @@ public:
     // packages의 열린 에셋이어야 한다. 길이와 가산 종류는 보지 않는다.
     AnimationClipProblem ReadClip(ObjectHandle clip, AnimationCompositionDraftClip& out,
                                   AdditiveType& additiveType) const noexcept;
+    // clip의 이벤트를 out에 더한다. 시간, 길이, 트랙, 이름, 종류, 즉시만 채운다. 설정은 자기 타입의
+    // 등록을 붙잡으므로 뜨지 않는다. 오류: Release 뒤 NotReady, 여는 오류, 클립이 아님, 할당 실패.
+    Result<void> ReadClipEvents(AssetId clip, Array<ClipEvent>& out) const noexcept;
     // 줄의 가산 종류를 정하는 세그먼트의 것이다. without을 바꾸는 중이면 그것은 빼고 본다. 정하는
     // 세그먼트가 없으면 비어 있다.
     Optional<AdditiveType> TrackAdditiveType(uint32 track,
@@ -209,18 +241,30 @@ public:
     bool BeginEdit() noexcept;
     // 묶음을 열 때의 값에 edit를 한 것을 지금 보일 값으로 삼는다. 앞의 Preview에 더하지 않는다.
     // 에셋에는 EndEdit이 쓴다. 묶이지 않은 edit면 끌기 전의 값이다. 오류: 고칠 수 없음
-    // PermissionDenied, edit의 오류. 실패하면 앞의 값이 남는다. 묶음이 열려 있어야 한다.
-    Result<void> Preview(const AnimationCompositionDraftEdit& edit) noexcept;
-    // 묶음을 닫는다. apply면 보이던 값을 한 단계로 쓴다. 끄는 사이에 에셋이 바뀌었으면 쓰지 않고
-    // 알린다. 묶음이 열려 있어야 한다.
-    void EndEdit(bool apply, StringView title) noexcept;
+    // PermissionDenied, edit의 오류. 실패하면 앞의 값과 title과 times가 남는다. 묶음이 열려 있어야
+    // 한다.
+    //
+    // title은 실행 취소 목록에 보이는 이름이고 EndEdit까지 산다. 끄는 것이 무엇인지는 끌면서 정해질
+    // 수 있어 마지막 것을 쓴다. times는 그동안 섹션과 이벤트의 시간을 어느 값으로 보일지다.
+    Result<void>
+    Preview(StringView title, const AnimationCompositionDraftEdit& edit,
+            AnimationCompositionShownTimes times = AnimationCompositionShownTimes::Edited) noexcept;
+    // 묶음을 닫는다. apply면 보이던 값을 마지막 Preview의 title로 한 단계로 쓴다. 끄는 사이에
+    // 에셋이 바뀌었으면 쓰지 않고 알린다. 묶음이 열려 있어야 한다.
+    void EndEdit(bool apply) noexcept;
 
 private:
     Result<void> Read() noexcept;
     Result<void> ReadClips(const AnimationComposition& composition,
                            Array<AnimationCompositionDraftClip>& clips) noexcept;
+    // draft의 이벤트마다 모든 값의 해시를 out에 쓴다. 구하지 못한 것은 비어 있다. 오류: 할당 실패.
+    Result<void> HashEvents(const AnimationCompositionDraft& draft,
+                            Array<Optional<ContentHash>>& out) const noexcept;
     // 진단의 자리를 번호로 바꿔 둔다.
     Result<void> ReadProblems(const AnimationComposition& composition) noexcept;
+    // 초안이 만들지 않은 트랙의 이벤트를 문제로 둔다. 에셋에 트랙이 없으면 검사는 모든 번호를
+    // 받는다.
+    Result<void> ReadMissingTracks() noexcept;
     // 다시 읽는다. 읽지 못하면 비우고 Warning을 남긴다. 그때는 다음에 읽을 때까지 고칠 수 없다.
     // 묶음이 열린 동안에는 부르지 않는다.
     void Reload() noexcept;
@@ -243,7 +287,13 @@ private:
                                                              uint32 number) const noexcept;
     Optional<uint32> FindSectionIn(const AnimationCompositionDraft& draft,
                                    uint32 number) const noexcept;
-    const AnimationCompositionDiagnostic* FindIssue(AnimationCompositionItemKind kind,
+    Optional<uint32> FindEventIn(const AnimationCompositionDraft& draft,
+                                 uint32 number) const noexcept;
+    Optional<uint32> FindEventTrackIn(const AnimationCompositionDraft& draft,
+                                      uint32 number) const noexcept;
+    Optional<uint32> FindCurveIn(const AnimationCompositionDraft& draft,
+                                 uint32 number) const noexcept;
+    const AnimationCompositionDiagnostic* FindIssue(AnimationTimelineItemKind kind,
                                                     uint32 number) const noexcept;
 
     Allocator& allocator_;
@@ -271,6 +321,8 @@ private:
     AnimationCompositionDraft moved_;
     bool isEditing_ = false;
     bool hasMoved_ = false;
+    StringView title_{};
+    AnimationCompositionShownTimes shownTimes_ = AnimationCompositionShownTimes::Edited;
 };
 
 } // namespace rocks::editor

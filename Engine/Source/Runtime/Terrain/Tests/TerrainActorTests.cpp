@@ -267,6 +267,7 @@ TEST(Terrain_ActorClassesAndDefaultsMatchUe) {
         CHECK(proxy.customDepthStencilWriteMask == RendererStencilMask::Default);
         CHECK(proxy.customDepthStencilValue == 0);
         CHECK(proxy.maxDrawDistance == 0.0f);
+        CHECK(proxy.streamingDistanceMultiplier == 1.0f);
         CHECK(proxy.negativeZBoundsExtension == 0.0f && proxy.positiveZBoundsExtension == 0.0f);
         CHECK(!proxy.enablePolyte && proxy.polyteGroups.IsEmpty());
         CHECK(proxy.virtualTextures.IsEmpty() && !proxy.virtualTextureRenderWithQuad &&

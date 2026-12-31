@@ -670,6 +670,12 @@ Result<UiWindow*> UiWindowSet::AddWindow(UniquePtr<platform::Window> window,
         return Result<UiWindow*>::Failure(chromed.Error());
     }
 
+    if (modal) {
+        // 요소 초점이 없어도 대화상자가 Enter·Escape를 받는다(20.7절 창 키 대상 — UE 대화상자는
+        // SWindow 자신이다).
+        host.app_.SetWindowKeyTarget(host.content_);
+    }
+
     host.app_.SetVectorImageResolver(&icons_);
     host.surfaces_.SetVectorImages(&icons_);
     auto initialized = host.app_.SetCommands({}, commands_);

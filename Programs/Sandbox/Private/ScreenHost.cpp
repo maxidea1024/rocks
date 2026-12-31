@@ -18,6 +18,7 @@
 #include <Gameplay/LocalPlayer.generated.h>
 #include <Gameplay/LocalPlayer.h>
 #include <MetalGraphics/MetalDevice.h>
+#include <Platform/Clock.h>
 #include <Renderer/RendererSettings.h>
 #include <Renderer/TemporalUpscalerSelection.h>
 #include <Renderer/ViewResolution.h>
@@ -42,6 +43,10 @@ namespace sandbox::screen {
 namespace {
 
 inline constexpr LogCategory LogSandboxScreen{"Sandbox.Screen"};
+
+// 표시를 기다리는 동안 창 메시지를 처리하는 간격과, 그냥 진행하는 상한이다(BeginInput).
+constexpr uint32 DisplayWaitStepMs = 4;
+constexpr uint64 DisplayWaitLimitMs = 1000;
 
 // Sandbox 장면이다(18.5절 1항). 카메라(PlayerStart 원점, +X를 본다) 앞 500 cm에 cube 셋, 그 위에
 // Pending 텍스처 cube 하나, 아래 100 cm에 바닥 plane(20 m × 20 m, 중간 회색 0.18)을 둔다.
@@ -573,6 +578,23 @@ Result<void> ScreenHost::Start(platform::Window& window, render::RenderLaneMode 
     return Result<void>::Success();
 }
 
+void ScreenHost::BeginInput(const render::RenderLanePump& pump) noexcept {
+    if (IsRunning() && !surfaceLost_ && renderer_.IsPaced()) {
+        const uint64 start = platform::MonotonicMilliseconds();
+        while (!displayGate_.Wait(DisplayWaitStepMs)) {
+            if (pump.pump != nullptr) {
+                pump.pump(pump.context);
+            }
+
+            if (platform::MonotonicMilliseconds() - start >= DisplayWaitLimitMs) {
+                break;
+            }
+        }
+    }
+
+    inputTime_ = platform::MonotonicNanoseconds();
+}
+
 void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
     if (!started_ || failed_ || surfaceLost_ || width_ == 0 || height_ == 0) {
         ShareSceneView(client, nullptr);
@@ -685,6 +707,8 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
                                 : graphics::ClearColor{0.0f, 0.0f, 0.0f, 1.0f};
     packet.tonemap = tonemap_;
     packet.capture = capture_;
+    packet.generatedCapture = generatedCapture_;
+    packet.inputTime = inputTime_;
     packet.captureSlot = captureSlot_;
     packet.number = submitted_ + 1;
     packet.inspecting = selected_ < inspectors_.Size();
@@ -732,6 +756,8 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
         packet.volumetricCloud = render::VolumetricCloudSettingsFromCVars();
         // 그 밖의 실행 중 렌더러 설정(그림자·안개·SSR 등 — Renderer 53.1절 FU1)도 같이 싣는다.
         packet.system = render::RendererSystemSettingsFromCVars();
+        // 프레임 생성 설정(render.frame_generation — Renderer 57.7절)도 같이 싣는다.
+        render::FillFrameGenerationSettings(packet.frameGeneration);
         scenes_->SetVirtualTextureTileSettings(packet.system.virtualTexture.TileSettings());
         UpdateHdrOutput();
         contentReadyThisFrame_ = false;
@@ -748,6 +774,10 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
                              ErrorCodeName(built.Error()));
             }
         }
+    }
+
+    if (renderer_.IsPaced()) {
+        packet.ticket = displayGate_.Begin();
     }
 
     const bool submitted =
@@ -1786,6 +1816,20 @@ Result<void> ScreenHost::RequestCapture() noexcept {
     return lane_.PostResource(CaptureCreate{capture_, width_, height_}, &CreateCapture);
 }
 
+Result<void> ScreenHost::RequestGeneratedCapture() noexcept {
+    if (!started_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto handle = lane_.ReserveHandle(render::RenderResourceKind::Texture);
+    if (!handle) {
+        return Result<void>::Failure(handle.Error());
+    }
+
+    generatedCapture_ = handle.Value();
+    return lane_.PostResource(CaptureCreate{generatedCapture_, width_, height_}, &CreateCapture);
+}
+
 void ScreenHost::BlockFrames() noexcept {
     if (started_) {
         lane_.BlockFrames();
@@ -1833,6 +1877,10 @@ Result<uint64> ScreenHost::DrainRetires() noexcept {
 
         if (!capture_.IsNull()) {
             (void)lane_.Retire(capture_);
+        }
+
+        if (!generatedCapture_.IsNull()) {
+            (void)lane_.Retire(generatedCapture_);
         }
     }
 

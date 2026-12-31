@@ -210,6 +210,21 @@ bool UploadSrgbLayer(render::RenderGraph& graph, Allocator& allocator, const Ima
     return true;
 }
 
+// 선형 색을 RGBA8UnormSrgb 텍스처가 담는 값으로 바꾼다.
+void RoundToSrgbLayer(Image& image) noexcept {
+    const IntVec2 size = image.Size();
+    for (int32 y = 0; y < size.y; ++y) {
+        for (int32 x = 0; x < size.x; ++x) {
+            for (uint32 channel = 0; channel < ColorChannels; ++channel) {
+                const double stored = LinearToSrgb(static_cast<double>(image.At(x, y, channel)));
+                const int32 level = static_cast<int32>(math::Clamp(stored, 0.0, 1.0) * 255.0 + 0.5);
+                image.Set(x, y, channel,
+                          static_cast<float>(SrgbToLinear(static_cast<double>(level) / 255.0)));
+            }
+        }
+    }
+}
+
 class Harness {
 public:
     Harness(graphics::Device& device, Allocator& allocator, render::ShaderSet& shaders) noexcept
@@ -233,6 +248,13 @@ public:
             !Draw(desc, tick - 1, truth) || !DrawGeometry(desc, tick)) {
             InterpolationCheck(false, "the frame inputs are built");
             return false;
+        }
+
+        // 층이 8 bit면 그 시각에 직접 그린 그림도 8 bit다.
+        if (desc.srgbLayer) {
+            RoundToSrgbLayer(current);
+            RoundToSrgbLayer(previous);
+            RoundToSrgbLayer(truth);
         }
 
         hasGenerated = false;
@@ -909,9 +931,9 @@ bool CheckLens(Harness& harness, const Pattern& dark, const Pattern& bright) noe
     frame.lensShift = 40;
     double errors[2] = {};
     for (uint32 index = 0; index < 2; ++index) {
-        frame.lensLut = index != 0;
+        // 앞 시험은 LUT 없이 끝났다. LUT를 주고 빼는 것만으로도 이력이 다시 시작한다.
+        frame.lensLut = index == 0;
         frame.frame = 0;
-        // LUT를 주거나 빼는 것만으로도 이력이 다시 시작한다.
         if (!harness.Run(frame)) {
             return false;
         }
@@ -929,13 +951,13 @@ bool CheckLens(Harness& harness, const Pattern& dark, const Pattern& bright) noe
                                                   scene.objectMin.y + scene.objectSize.y + 2 * 8)});
     }
 
-    if (!(errors[1] <= 0.5 * errors[0])) {
+    if (!(errors[0] <= 0.5 * errors[1])) {
         printf("    frame interpolation with lens distortion: %.4f without and %.4f with the "
                "table\n",
-               errors[0], errors[1]);
+               errors[1], errors[0]);
     }
 
-    InterpolationCheck(errors[1] <= 0.5 * errors[0],
+    InterpolationCheck(errors[0] <= 0.5 * errors[1],
                        "the lens distortion table puts the motion where the image is");
     return true;
 }
@@ -978,8 +1000,6 @@ bool CheckScRgb(Harness& harness, const Pattern& bright) noexcept {
 
 // SDR 창의 장면 층(RGBA8UnormSrgb)으로도 이력을 쌓고 생성한다. 형식이 바뀐 프레임은 다시 시작한다.
 bool CheckSrgbLayer(Harness& harness, const Pattern& pattern) noexcept {
-    // 8 bit sRGB의 반올림이 가장 밝은 자리에서 만드는 선형 오차다(반 단계 × 기울기 2.3 미만).
-    constexpr float SrgbRounding = 0.5f * 2.3f / 255.0f;
     Scene scene;
     scene.background = &pattern;
     FrameDesc frame;
@@ -1001,7 +1021,7 @@ bool CheckSrgbLayer(Harness& harness, const Pattern& pattern) noexcept {
     }
 
     InterpolationCheck(harness.hasGenerated, "an sRGB scene layer keeps a history");
-    CheckSameImage(harness.generated, harness.current, WholeWindow(), SameColor + SrgbRounding,
+    CheckSameImage(harness.generated, harness.current, WholeWindow(), SameColor,
                    "a still frame of an sRGB scene layer keeps its colors");
     scene.backgroundStep = IntVec2(6, -3);
     if (!Restart(harness, frame, 2)) {

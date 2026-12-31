@@ -1,9 +1,11 @@
 #pragma once
 
+#include "AudioAssetKinds.h"
 #include "ControlGeneratorEditorRegistration.h"
 #include "ControlMixEditorRegistration.h"
 #include "ControlPatchEditorRegistration.h"
 #include "EditorControlMixes.h"
+#include "ImpulseResponseCreation.h"
 #include "Inspector/AudioInspectorRegistration.h"
 #include "SoundGraphEditorRegistration.h"
 #include "SoundPreviewPlayer.h"
@@ -81,9 +83,6 @@ public:
     }
 
 private:
-    // 오디오 종류 수다(종류 테이블과 같다).
-    static constexpr usize KindCount = 21;
-
     Allocator& allocator_;
     SoundPreviewPlayer player_;
     TryoutAudio tryout_;
@@ -93,8 +92,9 @@ private:
     ControlGeneratorEditorRegistration generatorEditors_;
     ControlPatchEditorRegistration patchEditor_;
     AudioInspectorRegistration inspector_;
-    AssetKindToken kinds_[KindCount];
+    AssetKindToken kinds_[AudioAssetKinds::Count];
     MenuOwnerToken menus_;
+    ImpulseResponseCreation impulse_;
     MenuOwnerToken volumeMenu_;
     ShellExtensionToken frame_;
     bool registered_ = false;

@@ -58,6 +58,7 @@ void AnimationTimelineRowList::Release() noexcept {
 
     RemoveCells(0);
     tops_.Clear();
+    PressTrack(ui::TrackItemId::None);
     args_ = {};
 }
 
@@ -107,17 +108,51 @@ Result<void> AnimationTimelineRowList::ReadTops() noexcept {
     return done;
 }
 
-Result<void> AnimationTimelineRowList::ShowRows(usize first, usize count, bool rebind) noexcept {
-    RemoveCells(count);
+Result<void> AnimationTimelineRowList::KeepRenamedCell(usize first, usize count) noexcept {
+    usize from = 0;
+    while (from < cells_.Size() && !cells_[from]->IsRenaming()) {
+        ++from;
+    }
+
+    if (from == cells_.Size()) {
+        return Result<void>::Success();
+    }
+
+    const ui::TrackItemId row = cells_[from]->Row().id;
+    usize to = 0;
+    while (to < count && args_.source->RowAt(first + to).id != row) {
+        ++to;
+    }
+
+    if (to == count) {
+        cells_[from]->CancelRename();
+        return Result<void>::Success();
+    }
+
     auto done = Result<void>::Success();
+    while (done && cells_.Size() <= to) {
+        done = AddCell();
+    }
+
+    if (done && from != to) {
+        SharedPtr<AnimationTimelineRowCell> moved = Move(cells_[from]);
+        cells_[from] = Move(cells_[to]);
+        cells_[to] = Move(moved);
+    }
+
+    return done;
+}
+
+Result<void> AnimationTimelineRowList::ShowRows(usize first, usize count, bool rebind) noexcept {
+    auto done = KeepRenamedCell(first, count);
+    RemoveCells(count);
     for (usize index = 0; done && index < count; ++index) {
-        const bool isNew = index >= cells_.Size();
-        if (isNew) {
+        if (index >= cells_.Size()) {
             done = AddCell();
         }
 
         const usize lane = first + index;
-        if (done && (isNew || rebind || cells_[index]->Lane() != lane)) {
+        if (done && (rebind || !cells_[index]->IsBound() || cells_[index]->Lane() != lane)) {
             done = cells_[index]->Bind(lane, args_.source->RowAt(lane));
         }
     }
@@ -173,9 +208,21 @@ void AnimationTimelineRowList::SetCollapsed(usize lane, bool collapsed) noexcept
     }
 }
 
-void AnimationTimelineRowList::FocusTracks(uint32 user) noexcept {
+void AnimationTimelineRowList::PressRow(ui::TrackItemId row, uint32 user) noexcept {
+    pressedRow_ = row;
+    lastRow_ = row;
     if (args_.lanes) {
         ui::TakePointerFocus(*args_.lanes, user);
+    }
+}
+
+Text AnimationTimelineRowList::RenameProblem(ui::TrackItemId row, StringView name) const noexcept {
+    return args_.source != nullptr ? args_.source->RenameProblem(row, name) : Text();
+}
+
+void AnimationTimelineRowList::RenameRow(ui::TrackItemId row, StringView name) noexcept {
+    if (args_.source != nullptr) {
+        args_.source->RenameRow(row, name);
     }
 }
 

@@ -307,7 +307,8 @@ TEST(WorldIntegration_RenderSceneKeepsMovesMadeBeforeCommit) {
 }
 
 // 정적 메시의 고정 LOD다(MeshEditor 13.3절 MXR17): 메시를 기다리는 동안 바꿔도, 그린 뒤 바꿔도 그
-// 번호의 메시를 요청하고 옛 인스턴스를 뺀다. LOD 수보다 큰 번호는 마지막 LOD다.
+// 번호의 메시를 요청하고, 그린 뒤에는 인스턴스를 둔 채 메시만 바꾼다. LOD 수보다 큰 번호는 마지막
+// LOD다.
 TEST(WorldIntegration_RenderSceneStaticForcedLod) {
     SceneRig rig;
     REQUIRE(rig.Begin());
@@ -346,8 +347,9 @@ TEST(WorldIntegration_RenderSceneStaticForcedLod) {
     CHECK(rig.resources.lastMeshKey ==
           (RenderMeshKey{MeshAsset, MeshLodCount - 1, RenderMeshKind::Static}));
     const render::SceneChangeList& changed = frame.packets[0].changes;
-    REQUIRE(changed.removes.Size() == 1 && changed.adds.Size() == 1);
-    CHECK(changed.removes[0] == first && changed.adds[0].desc.mesh != firstMesh);
+    REQUIRE(changed.meshUpdates.Size() == 1);
+    CHECK(changed.removes.IsEmpty() && changed.adds.IsEmpty());
+    CHECK(changed.meshUpdates[0].id == first && changed.meshUpdates[0].mesh != firstMesh);
     rig.connection->Commit(true);
 
     // 자동은 LOD 0이다.
@@ -388,6 +390,7 @@ TEST(WorldIntegration_RenderSceneKeepsLodUntilNextIsReady) {
     const auto unchanged = [&]() noexcept {
         const bool same = rig.Frame(frame) && frame.packets[0].changes.adds.IsEmpty() &&
                           frame.packets[0].changes.removes.IsEmpty() &&
+                          frame.packets[0].changes.meshUpdates.IsEmpty() &&
                           rig.scene->LivePrimitives() + rig.scene->PendingPrimitives() == 1;
         rig.connection->Commit(true);
         return same;
@@ -413,19 +416,17 @@ TEST(WorldIntegration_RenderSceneKeepsLodUntilNextIsReady) {
     CHECK(unchanged());
     rig.resources.Ensure(SecondMaterial).state = MaterialRenderState::Ready;
     REQUIRE(rig.Frame(frame));
-    REQUIRE(frame.packets[0].changes.removes.Size() == 1 &&
-            frame.packets[0].changes.adds.Size() == 1);
-    CHECK(frame.packets[0].changes.removes[0] == first);
-    const render::RenderInstanceId second = frame.packets[0].changes.adds[0].id;
+    REQUIRE(frame.packets[0].changes.meshUpdates.Size() == 1);
+    CHECK(frame.packets[0].changes.removes.IsEmpty() && frame.packets[0].changes.adds.IsEmpty());
+    CHECK(frame.packets[0].changes.meshUpdates[0].id == first);
     const Span<const render::RenderMaterialId> materials =
-        frame.packets[0].changes.adds[0].desc.sectionMaterials;
+        frame.packets[0].changes.meshUpdates[0].sectionMaterials;
     REQUIRE(materials.Size() == 2);
     CHECK(!materials[0].IsNull() && !materials[1].IsNull() && materials[0] != materials[1]);
-    // 받아들여지기 전과 빠진 인스턴스는 답이 없다.
-    CHECK(!rig.scene->FindInstanceLod(second).HasValue());
+    // 받아들여지기 전에는 앞 LOD를 그린다.
+    CHECK(rig.scene->FindInstanceLod(first) == 0u);
     rig.connection->Commit(true);
-    CHECK(rig.scene->FindInstanceLod(second) == 1u);
-    CHECK(!rig.scene->FindInstanceLod(first).HasValue());
+    CHECK(rig.scene->FindInstanceLod(first) == 1u);
 
     // 준비되지 않은 LOD로 갔다가 되돌린다.
     rig.resources.waitingLod = 2;
@@ -440,10 +441,9 @@ TEST(WorldIntegration_RenderSceneKeepsLodUntilNextIsReady) {
     // section 하나인 LOD로 돌아가면 머티리얼도 하나다.
     REQUIRE(force(1));
     REQUIRE(rig.Frame(frame));
-    REQUIRE(frame.packets[0].changes.removes.Size() == 1 &&
-            frame.packets[0].changes.adds.Size() == 1);
-    CHECK(frame.packets[0].changes.removes[0] == second);
-    CHECK(frame.packets[0].changes.adds[0].desc.sectionMaterials.Size() == 1);
+    REQUIRE(frame.packets[0].changes.meshUpdates.Size() == 1);
+    CHECK(frame.packets[0].changes.meshUpdates[0].id == first);
+    CHECK(frame.packets[0].changes.meshUpdates[0].sectionMaterials.Size() == 1);
     rig.connection->Commit(true);
 
     // 실패한 LOD다.

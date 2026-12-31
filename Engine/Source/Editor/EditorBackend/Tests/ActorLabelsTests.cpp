@@ -153,6 +153,22 @@ TEST(ActorLabels_SeesShownNames) {
     CHECK(label.View() == "Crate2");
 }
 
+// 화면에 보이는 이름은 label이고, 비었으면 타입 이름이다.
+TEST(ActorLabels_ReadsDisplayName) {
+    LabelWorld fixture;
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    const ObjectHandle hero = fixture.Spawn("Hero");
+    auto unnamed = world.SpawnActor<PointLight>();
+    REQUIRE(!hero.IsNull() && unnamed);
+    String name(fixture.allocator);
+    REQUIRE(editor::ReadActorDisplayName(world, hero, name));
+    CHECK(name.View() == "Hero");
+    REQUIRE(editor::ReadActorDisplayName(world, unnamed.Value(), name));
+    CHECK(name.View() == "PointLight");
+    CHECK(!editor::ReadActorDisplayName(world, {}, name) && name.View().IsEmpty());
+}
+
 } // namespace actor_labels_tests_file
 
 #endif // ROCKS_WITH_EDITOR_DATA

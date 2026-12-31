@@ -4,12 +4,12 @@
 #include "../Curves/CurveInfoState.h"
 #include "SkeletonBonePose.h"
 #include "SkeletonEditing.h"
-#include "SkeletonPoseSource.h"
 #include "SkeletonState.h"
 
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <SkeletonView/SkeletonPoseSource.h>
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Text/TextShaper.h>
 

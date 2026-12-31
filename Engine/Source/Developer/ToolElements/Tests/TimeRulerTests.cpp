@@ -4,6 +4,8 @@
 #include <ToolElements/Time/TimeRuler.h>
 #include <ToolElements/Time/TimeScale.h>
 
+#include <Base/InitializerList.h>
+
 // 시간 눈금 줄과 재생 위치 선이다(Docs/Design/UiToolkit 53.12.8절).
 
 namespace rocks::ui {
@@ -122,6 +124,20 @@ TEST(ToolElements_TimeRulerScrubs) {
     REQUIRE(bench.Drag(200, 280, input::MouseButton::Middle));
     CHECK(Near(bench.scale->CurrentTime(), 7) && !bench.scale->IsEvaluated());
     CHECK(bench.evaluated == 0 && bench.log.begun == 0);
+
+    // 가운데 긁기를 취소해도 화면은 그대로 두고, 왼쪽 긁기를 취소하면 처음 시간으로 되돌린다.
+    REQUIRE(bench.Send(PointerEventType::Down, 200, input::MouseButton::Middle));
+    REQUIRE(bench.Send(PointerEventType::Move, 240, input::MouseButton::Middle));
+    REQUIRE(bench.Tap(input::Key::Escape));
+    CHECK(Near(bench.scale->CurrentTime(), 7) && bench.evaluated == 0);
+    CHECK(!bench.scale->IsEvaluated());
+    REQUIRE(bench.Send(PointerEventType::Up, 240, input::MouseButton::Middle));
+    REQUIRE(bench.Send(PointerEventType::Down, 200));
+    REQUIRE(bench.Send(PointerEventType::Move, 240));
+    REQUIRE(bench.Tap(input::Key::Escape));
+    CHECK(Near(bench.scale->CurrentTime(), 7) && bench.evaluated == 2);
+    CHECK(bench.scale->IsEvaluated());
+    REQUIRE(bench.Send(PointerEventType::Up, 240));
 }
 
 TEST(ToolElements_TimeRulerMovesRangeEnds) {
@@ -240,6 +256,19 @@ TEST(ToolElements_TimeRulerKeysAndTicks) {
     const input::InputEvent up = input::InputEvent::KeyDown(input::Key::Up);
     CHECK(!bench.ruler->OnKeyEvent(KeyEvent{.input = up, .navigation = FocusDirection::Up})
                .IsHandled());
+
+    // 끄면 키를 위로 넘긴다. 긁기는 그대로다.
+    bench.ruler->SetHandlesPlayheadKeys(false);
+    const double time = bench.scale->CurrentTime();
+    for (const input::Key key :
+         {input::Key::Right, input::Key::Left, input::Key::Home, input::Key::End}) {
+        const input::InputEvent down = input::InputEvent::KeyDown(key);
+        CHECK(!bench.ruler->OnKeyEvent(KeyEvent{.input = down}).IsHandled());
+        CHECK(bench.scale->CurrentTime() == time);
+    }
+
+    REQUIRE(bench.Drag(200, 200));
+    CHECK(Near(bench.scale->CurrentTime(), 5));
 }
 
 TEST(ToolElements_PlayheadOverlayFollowsTheTime) {

@@ -2,9 +2,11 @@
 
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Text/NamePool.h>
 #include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
+#include <World/Primitives/ShapeLineList.h>
 #include <World/Tests/ComponentEditRig.h>
 #include <World/Tests/ComponentEditTestSupport.h>
 #include <WorldStreaming/StreamingSourceComponent.generated.h>
@@ -305,9 +307,11 @@ TEST(StreamingSourceComponent_EditsFields) {
     REQUIRE(rig.Add<StreamingSourceComponent>());
     REQUIRE(rig.Edit("streamingSourceEnabled", false));
     REQUIRE(rig.EditEnum("targetState", StreamingSourceTargetState::Loaded));
+    REQUIRE(rig.Edit("defaultVisualizerLoadingRange", int32{500}));
     CHECK(rig.Of<StreamingSourceComponent>([](const StreamingSourceComponent& value) noexcept {
         return !value.IsStreamingSourceEnabled() &&
-               value.TargetState() == StreamingSourceTargetState::Loaded;
+               value.TargetState() == StreamingSourceTargetState::Loaded &&
+               value.DefaultVisualizerLoadingRange() == 500;
     }));
 
     EditRecorder recorder(rig);
@@ -317,6 +321,134 @@ TEST(StreamingSourceComponent_EditsFields) {
     CHECK(rig.Of<StreamingSourceComponent>([](const StreamingSourceComponent& value) noexcept {
         return value.TargetBehavior() == StreamingSourceTargetBehavior::Include;
     }));
+}
+
+namespace {
+
+constexpr double LineTolerance = 1.0e-3;
+
+// source를 고르면 그릴 선을 모은다.
+bool CollectLines(World& world, ObjectHandle source, ShapeLineList& lines) noexcept {
+    lines.Clear();
+    return world
+               .With<StreamingSourceComponent>(source,
+                                               [&](const StreamingSourceComponent& value) noexcept {
+                                                   value.AppendEditorSelectionLines(lines);
+                                               })
+               .IsOk() &&
+           !lines.HasFailed();
+}
+
+// 선이 있고, 선의 끝이 모두 center에서 radius만큼 떨어졌는지다.
+bool IsSphere(const ShapeLineList& lines, const Vec3d& center, double radius) noexcept {
+    for (const ShapeLine& line : lines.Lines()) {
+        if (math::Abs((line.start - center).Length() - radius) > LineTolerance ||
+            math::Abs((line.end - center).Length() - radius) > LineTolerance) {
+            return false;
+        }
+    }
+
+    return !lines.Lines().IsEmpty();
+}
+
+} // namespace
+
+TEST(StreamingSourceComponent_DrawsItsRange) {
+    SourceWorld fixture(WorldKind::Editor);
+    REQUIRE(fixture.world);
+    World& world = *fixture.world;
+    const Vec3d place(100.0, -50.0, 25.0);
+    const Quatd turned = Rotator<double>(0.0, QuarterTurn, 0.0).ToQuaternion();
+    const ObjectHandle actor = SpawnAt(world, place, turned);
+    REQUIRE(!actor.IsNull());
+    auto source = world.AddComponent<StreamingSourceComponent>(actor);
+    REQUIRE(source);
+    ShapeLineList lines(fixture.allocator);
+
+    // 모양이 없으면 미리보기 반지름의 구 하나다. 꺼도 그린다.
+    int32 range = 0;
+    REQUIRE(world.With<StreamingSourceComponent>(source.Value(),
+                                                 [&](StreamingSourceComponent& value) noexcept {
+                                                     CHECK(value.HasEditorSelectionLines());
+                                                     range = value.DefaultVisualizerLoadingRange();
+                                                     value.SetStreamingSourceEnabled(false);
+                                                 }));
+    CHECK(range == 10'000);
+    REQUIRE(CollectLines(world, source.Value(), lines));
+    CHECK(IsSphere(lines, place, static_cast<double>(range)));
+    CHECK(lines.Lines()[0].color == Color::White() && !lines.Lines()[0].isForeground);
+
+    const auto setShape = [&](const StreamingSourceShape& shape) noexcept {
+        return world
+            .With<StreamingSourceComponent>(source.Value(),
+                                            [&](StreamingSourceComponent& value) noexcept {
+                                                return value.SetShapes(
+                                                    Span<const StreamingSourceShape>(&shape, 1));
+                                            })
+            .IsOk();
+    };
+
+    // 배율은 미리보기 반지름에 곱한다.
+    StreamingSourceShape shape;
+    shape.loadingRangeScale = 0.5f;
+    REQUIRE(setShape(shape) && CollectLines(world, source.Value(), lines));
+    CHECK(IsSphere(lines, place, static_cast<double>(range) * 0.5));
+
+    // 모양의 자리는 소유 Actor의 회전을 따른다(+X가 +Y로 돈다). 360도 부채꼴은 구다.
+    shape.useGridLoadingRange = false;
+    shape.radius = 700.0f;
+    shape.location = Vec3d(300.0, 0.0, 0.0);
+    shape.isSector = true;
+    shape.sectorAngle = 360.0f;
+    const Vec3d center = place + Vec3d(0.0, 300.0, 0.0);
+    REQUIRE(setShape(shape) && CollectLines(world, source.Value(), lines));
+    CHECK(IsSphere(lines, center, 700.0));
+
+    // 부채꼴은 꼭짓점이 모양의 자리이고, +Y 축에서 반각(30도) 안에 있다.
+    shape.sectorAngle = 60.0f;
+    REQUIRE(setShape(shape) && CollectLines(world, source.Value(), lines));
+    const double edge = 700.0 * math::Cos(math::DegreesToRadians(30.0));
+    bool touchesApex = false;
+    bool touchesTip = false;
+    bool stays = true;
+    const auto visit = [&](const Vec3d& point) noexcept {
+        const Vec3d offset = point - center;
+        const double length = offset.Length();
+        touchesApex = touchesApex || length <= LineTolerance;
+        touchesTip = touchesTip || math::Abs(offset.y - 700.0) <= LineTolerance;
+        stays = stays &&
+                (length <= LineTolerance || (length <= 700.0 + LineTolerance &&
+                                             offset.y >= edge * length / 700.0 - LineTolerance));
+    };
+    for (const ShapeLine& line : lines.Lines()) {
+        visit(line.start);
+        visit(line.end);
+    }
+
+    CHECK(touchesApex && touchesTip && stays);
+
+    // 비어 있는 모양은 그리지 않는다.
+    shape.sectorAngle = 0.0f;
+    REQUIRE(setShape(shape) && CollectLines(world, source.Value(), lines));
+    CHECK(lines.Lines().IsEmpty());
+}
+
+TEST(StreamingSourceComponent_DrawsAtOriginWithoutRoot) {
+    SourceWorld fixture(WorldKind::Editor);
+    REQUIRE(fixture.world);
+    auto actor = fixture.world->SpawnActor<Actor>();
+    REQUIRE(actor);
+    auto source = fixture.world->AddComponent<StreamingSourceComponent>(actor.Value());
+    REQUIRE(source);
+    ShapeLineList lines(fixture.allocator);
+    REQUIRE(CollectLines(*fixture.world, source.Value(), lines));
+    CHECK(IsSphere(lines, Vec3d(), 10'000.0));
+
+    // World 밖의 컴포넌트는 아무것도 그리지 않는다.
+    StreamingSourceComponent loose(fixture.allocator);
+    lines.Clear();
+    loose.AppendEditorSelectionLines(lines);
+    CHECK(lines.Lines().IsEmpty() && !lines.HasFailed());
 }
 #endif
 

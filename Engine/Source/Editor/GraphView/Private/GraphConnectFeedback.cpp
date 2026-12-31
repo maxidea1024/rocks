@@ -56,6 +56,7 @@ GraphConnectIcon ConnectMessageIcon(GraphConnectMessage message) noexcept {
     case GraphConnectMessage::ReplaceInput:
     case GraphConnectMessage::ReplaceOutput:
     case GraphConnectMessage::ReplaceBoth:
+    case GraphConnectMessage::Relink:
         return GraphConnectIcon::Allowed;
     case GraphConnectMessage::Conversion:
     case GraphConnectMessage::ConversionReplacing:
@@ -73,6 +74,8 @@ GraphConnectIcon ConnectMessageIcon(GraphConnectMessage message) noexcept {
     case GraphConnectMessage::ConversionInvalid:
     case GraphConnectMessage::ConversionExists:
     case GraphConnectMessage::GraphFull:
+    case GraphConnectMessage::RelinkMismatch:
+    case GraphConnectMessage::RelinkBreaksOthers:
         break;
     }
 
@@ -124,6 +127,14 @@ Text ConnectMessageText(GraphConnectMessage message) noexcept {
     case GraphConnectMessage::DomainReason:
         // 사유 문구는 줄이 쥔다(GraphConnectLine::text) — 열거값만으로는 근사 문구다.
         return Text(Loc("GraphView.ConnectFeedback.Denied", "Cannot connect these pins"));
+    case GraphConnectMessage::Relink:
+        return Text(Loc("GraphView.ConnectFeedback.Relink", "Move connection"));
+    case GraphConnectMessage::RelinkMismatch:
+        return Text(
+            Loc("GraphView.ConnectFeedback.RelinkMismatch", "This connection cannot go there"));
+    case GraphConnectMessage::RelinkBreaksOthers:
+        return Text(
+            Loc("GraphView.ConnectFeedback.RelinkBreaksOthers", "Would break another connection"));
     case GraphConnectMessage::PlaceNode:
         break;
     }

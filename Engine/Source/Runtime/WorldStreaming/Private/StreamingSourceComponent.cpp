@@ -1,14 +1,21 @@
+#include <Base/Compiler.h>
+#include <Core/Math/Color.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Math/Quaternion.h>
+#include <Core/Math/Rotator.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Move.h>
 #include <Object/NameField.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
+#include <World/Primitives/ShapeLineList.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 #include <World/Streaming/StreamingSource.h>
 #include <World/World.h>
 #include <WorldStreaming/StreamingSourceComponent.generated.h>
 #include <WorldStreaming/StreamingSourceComponent.h>
+#include <WorldStreaming/StreamingVolume.h>
 #include <WorldStreaming/WorldStreamingSubsystem.h>
 
 // Actor에 붙이는 스트리밍 소스다(Docs/Design/WorldStreaming 2.6.4절).
@@ -100,23 +107,8 @@ StreamingSourceComponent::AppendStreamingSources(Array<StreamingSource>& out) co
     }
 
     StreamingSource source(out.GetAllocator());
-    World& world = GetWorld();
-    ObjectHandle root;
-    auto placed = world.With<Actor>(GetOwner(), [&](const Actor& actor) noexcept {
-        source.location = actor.ActorLocation();
-        root = actor.RootComponent();
-    });
-    if (!placed) {
+    if (auto placed = ReadPlacement(source.location, source.rotation); !placed) {
         return placed;
-    }
-
-    if (!root.IsNull()) {
-        auto turned = world.With<SceneComponent>(root, [&](const SceneComponent& scene) noexcept {
-            source.rotation = scene.WorldQuaternion();
-        });
-        if (!turned) {
-            return turned;
-        }
     }
 
     source.targetState = targetState_;
@@ -133,6 +125,61 @@ StreamingSourceComponent::AppendStreamingSources(Array<StreamingSource>& out) co
     return out.TryPushBack(Move(source)) ? Result<void>::Success()
                                          : Result<void>::Failure(ErrorCode::OutOfMemory);
 }
+
+Result<void> StreamingSourceComponent::ReadPlacement(Vec3d& location,
+                                                     Quatd& rotation) const noexcept {
+    World& world = GetWorld();
+    ObjectHandle root;
+    auto placed = world.With<Actor>(GetOwner(), [&](const Actor& actor) noexcept {
+        location = actor.ActorLocation();
+        root = actor.RootComponent();
+    });
+    if (!placed || root.IsNull()) {
+        return placed;
+    }
+
+    return world.With<SceneComponent>(
+        root, [&](const SceneComponent& scene) noexcept { rotation = scene.WorldQuaternion(); });
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+void StreamingSourceComponent::AppendEditorSelectionLines(ShapeLineList& lines) const noexcept {
+    Vec3d location;
+    Quatd rotation = Quatd::Identity();
+    if (!HasWorld() || !ReadPlacement(location, rotation) || !location.IsFinite() ||
+        !rotation.IsFinite()) {
+        return;
+    }
+
+    // 실제 격자가 2D여도 3D로 그린다(UE bInProjectIn2D = false).
+    const auto append = [&](const StreamingSourceShape& shape) noexcept {
+        const auto volume =
+            MakeStreamingVolume(location, rotation, false, shape, defaultVisualizerLoadingRange_);
+        if (!volume) {
+            return;
+        }
+
+        const StreamingVolume& value = volume.Value();
+        const ShapeAxes axes =
+            ShapeAxes::FromRotation(Rotator<double>::FromDirection(value.axis).ToQuaternion());
+        if (value.angle >= 360.0) {
+            lines.AddSphere(value.center, axes, value.radius, Color::White());
+        } else {
+            lines.AddCappedCone(value.center, axes, value.radius, value.angle * 0.5,
+                                Color::White());
+        }
+    };
+
+    if (shapes_.IsEmpty()) {
+        append(StreamingSourceShape());
+        return;
+    }
+
+    for (const StreamingSourceShape& shape : shapes_) {
+        append(shape);
+    }
+}
+#endif
 
 Result<void> StreamingSourceComponent::OnRegister() noexcept {
     if (auto registered = Component::OnRegister(); !registered) {

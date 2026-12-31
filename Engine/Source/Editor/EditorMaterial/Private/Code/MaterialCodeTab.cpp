@@ -27,6 +27,7 @@
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Popups/TextToolTip.h>
+#include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
@@ -35,7 +36,6 @@ namespace rocks::editor {
 
 namespace {
 
-constexpr TextLiteral MaterialCodeCopyText = Loc("MaterialEditor.Code.Copy", "Copy");
 constexpr TextLiteral MaterialCodeCopyToolTipText =
     Loc("MaterialEditor.Code.CopyToolTip", "Copies all HLSL code to the clipboard.");
 constexpr TextLiteral MaterialCodeNoticeText =
@@ -104,7 +104,7 @@ Result<void> MaterialCodeTab::Start(Args&& args) noexcept {
 
     // 단추는 이 객체보다 오래 살 수 있어 Stop이 콜백을 뗀다.
     Result<void> built = copy.Value()->Initialize(
-        {.text = Text(MaterialCodeCopyText),
+        {.text = Text(ui::CommonText::Copy),
          .icon = ui::icons::Copy,
          .onClicked = Delegate<void()>::CreateLambda([this]() noexcept { CopyCode(); })});
     if (built) {

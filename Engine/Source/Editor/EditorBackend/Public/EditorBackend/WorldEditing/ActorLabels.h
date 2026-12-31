@@ -35,6 +35,18 @@ namespace rocks::editor {
 ROCKS_EDITORBACKEND_API Result<void>
 MakeUniqueActorLabel(World& world, StringView base, ObjectHandle ignore, String& out) noexcept;
 
+// 화면에 보이는 Actor의 이름을 out에 쓴다: label, 비었으면 타입의 도구 이름이다. Outliner의 행과
+// 같다. 편집 World와 도는 게임의 World에 모두 쓴다.
+//
+// 사용 예:
+//   String name(allocator);
+//   if (ReadActorDisplayName(world, actor, name)) { ... name.View() ... }
+//
+// 오류: 이 World의 Actor가 아니거나 타입을 읽지 못하면 그 오류, 할당 실패 OutOfMemory. 그때 out은
+// 비어 있다. 게임 스레드 전용이다.
+ROCKS_EDITORBACKEND_API Result<void> ReadActorDisplayName(World& world, ObjectHandle actor,
+                                                          String& out) noexcept;
+
 } // namespace rocks::editor
 
 #endif // ROCKS_WITH_EDITOR_DATA

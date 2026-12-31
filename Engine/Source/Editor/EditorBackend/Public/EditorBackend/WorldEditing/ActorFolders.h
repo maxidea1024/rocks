@@ -76,6 +76,7 @@ public:
     static constexpr StringView RenameTitle = "Rename Folder";
     static constexpr StringView DeleteTitle = "Delete Folder";
     static constexpr StringView MoveTitle = "Move to Folder";
+    static constexpr StringView DuplicateTitle = "Duplicate Folders";
     // 새 폴더 이름의 앞부분이다(뒤에 1부터 빈 번호 — UE GetDefaultFolderName).
     static constexpr StringView DefaultName = "NewFolder";
 
@@ -101,6 +102,20 @@ public:
     static CommandResult MoveTo(const ActorFolderTarget& target, uint64 revision,
                                 const Guid& parent, Span<const ObjectHandle> actors,
                                 Span<const Guid> folders) noexcept;
+
+    // folders를 같은 자리에 복제하고 copies를 새 폴더로 옮긴다(Docs/Design/RocksStrata/
+    // 61-DuplicateCommand.ko.md 61.6절). copies는 방금 복제한 Actor이고 아직 소스와 같은 폴더에
+    // 있다. 고른 폴더의 부모도 골랐으면 새 부모 아래에 두고, 아니면 겹치지 않게 이름의 번호를
+    // 올린다. 옮기는 사본은 이 레벨에 있고, 폴더가 folders에 들었고, 붙어 있지 않은 것이다. 붙어
+    // 있는 사본은 부모를 따른다. created에 folders와 같은 차례로 새 id를 둔다(같은 폴더 둘은 같은
+    // id, 실패면 비어 있다). folders가 비면 Rejected·NoTargets다.
+    //
+    // 사용 예(Outliner의 Duplicate — 열린 범위 안):
+    //   Array<Guid> created(allocator);
+    //   auto made = ActorFolders::Duplicate(target, last.revision, folders, copies, created);
+    static CommandResult Duplicate(const ActorFolderTarget& target, uint64 revision,
+                                   Span<const Guid> folders, Span<const ObjectHandle> copies,
+                                   Array<Guid>& created) noexcept;
 
     // folder를 새 Actor가 들어갈 현재 폴더로 한다(46.6절 — 영이면 없앤다). 레벨 내용이 아니라
     // dirty가 되지 않지만 되돌릴 수 있다(UE와 같다).

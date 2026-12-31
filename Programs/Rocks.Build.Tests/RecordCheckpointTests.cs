@@ -35,22 +35,29 @@ internal static class RecordCheckpointTests
         bool unchanged = true;
         Exception? unreadable = null;
         Action during = () => store.Publish(Action("during"), "key");
+        var notices = new List<string>();
         var checkpoints = new RecordCheckpoints(store, _ =>
         {
             during();
             return unreadable is null ? unchanged : throw unreadable;
-        });
+        }, notices.Add);
         checkpoints.Take(CancellationToken.None);
         Check(Saved().SequenceEqual(["first"]) && checkpoints.IsConfirmed("first") && !checkpoints.IsConfirmed("during"),
             "an action that finishes during the check waits for the next one: " + string.Join(", ", Saved()));
+
+        Check(notices is [string saved] && saved.StartsWith("Build records: saved 1 action record(s); the input check took ", StringComparison.Ordinal),
+            "a passed check says what it saved: " + string.Join(" | ", notices));
 
         during = () => { };
         unreadable = new IOException("in use");
         checkpoints.Take(CancellationToken.None);
         Check(!checkpoints.InputsChanged && Saved().SequenceEqual(["first"]), "an unreadable input decides nothing");
+        Check(notices.Count == 2 && notices[1].EndsWith("the next check tries again: in use", StringComparison.Ordinal), "an unreadable input is reported: " + notices[^1]);
         unreadable = null;
         checkpoints.Take(CancellationToken.None);
         Check(Saved().SequenceEqual(["during", "first"]), "the next check keeps it");
+        checkpoints.Take(CancellationToken.None);
+        Check(notices.Count == 4 && notices[3] == "Build records: no action finished since the previous check.", "a turn without new records is reported: " + notices[^1]);
 
         // 확정한 뒤 다시 돈 액션의 새 기록은 확정이 아니다.
         store.Publish(Action("first"), "other key");
@@ -79,19 +86,35 @@ internal static class RecordCheckpointTests
         using var entered = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
         using var stop = new CancellationTokenSource();
+        ThreadPriority whileRunning = default;
+        ThreadPriority afterCancel = default;
         var slow = new RecordCheckpoints(store, _ =>
         {
+            whileRunning = Thread.CurrentThread.Priority;
             entered.Set();
             release.Wait();
+            afterCancel = Thread.CurrentThread.Priority;
             return true;
         });
         Task running = slow.RunAsync(new CheckpointSchedule(_ => Task.CompletedTask), stop.Token);
         entered.Wait();
         store.Publish(Action("beside"), "key");
         Check(!running.IsCompleted && store.Snapshot().ContainsKey("beside"), "records are written while a check runs");
+
+        // 확인 도중에 끝난 빌드의 마지막 일이 낮춘 우선순위로 돌면 CPU가 찬 PC에서 거의 진행하지 못한다. 확인을 붙잡은 동안 기다리기 시작하므로
+        // 이어지는 코드는 반드시 확인이 끝난 뒤에 돈다.
+        Task<ThreadPriority> next = PriorityAfterAsync(running);
         stop.Cancel();
         release.Set();
+        ThreadPriority resumed = await next;
+        Check(whileRunning == ThreadPriority.BelowNormal && afterCancel == ThreadPriority.Normal, $"a cancelled check hurries: {whileRunning}, {afterCancel}");
+        Check(resumed == ThreadPriority.Normal, $"the code after the checks runs at normal priority: {resumed}");
+    }
+
+    private static async Task<ThreadPriority> PriorityAfterAsync(Task running)
+    {
         await running;
+        return Thread.CurrentThread.Priority;
     }
 
     // 도는 중에 남긴 파일을 떠 두고, 취소가 쓴 파일 대신 그것을 되돌려 강제로 꺼진 빌드를 흉내 낸다.

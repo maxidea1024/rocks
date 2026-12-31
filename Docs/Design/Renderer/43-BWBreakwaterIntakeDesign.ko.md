@@ -328,11 +328,11 @@ BW 커밋을 각 부모와 비교하고 UE 5.8과 대조했다. 현재 Rocks의 
   - 그 view가 이번 프레임에 캐시를 다시 쓴다(`ShadowCacheMode`가 "복사 + 움직임"). 캐시가 꺼졌거나, 예산을 넘었거나, 광원이 매 프레임 움직이는 view는 바꿔도 이득이 없다. 방식은 `PrepareShadowCache`가 정하므로 거기서 센다.
   - `ShapeFrame(row)` 뒤로 흐른 게임 시간이 `render.shadow.idle_movable_seconds` 이상이다. 새로 넣은 물체도 추가 때부터 센다.
 - **directional은 세지 않는다.** CSM 캐시(43.5d절)는 기본이 끔이고, 카메라가 움직이면 정적 물체도 다시 그린다.
-- **시간.** 프레임 수가 아니라 게임 시간으로 잰다. 장면이 멈춘 동안에도 렌더 프레임 번호는 오르므로, 프레임 수로 재면 일시정지한 게임의 모든 물체가 걸린다. 장면마다 "게임 시간 → 렌더 프레임 번호"를 기준 시간만큼 기억해, 기준 시간 전의 프레임 번호와 `ShapeFrame`을 견준다. 게임 시간이 흐르지 않은 프레임에는 세지 않는다. 게임 장면(광원 desc의 `inGameScene`)만 센다.
+- **시간.** 프레임 수가 아니라 게임 시간으로 잰다. 장면이 멈춘 동안에도 렌더 프레임 번호는 오르므로, 프레임 수로 재면 일시정지한 게임의 모든 물체가 걸린다. 장면마다 "게임 시간 → 렌더 프레임 번호"를 기준 시간만큼 기억해, 기준 시간 전의 프레임 번호와 `ShapeFrame`을 견준다. 게임 시간이 흐르지 않은 프레임에는 세지 않는다. 게임 장면(광원 desc의 `inGameScene`)만 센다. 표시는 기준 시간의 1/32마다 남기므로 그만큼과 세는 간격(1초)만큼 늦게 알 수 있고, 일찍 알지는 않는다. 시간이 거꾸로 가거나 기준 시간을 바꾸면 처음부터 다시 잰다.
 - **결과.** 장면마다 크기를 정한 목록 하나다. 물체마다 `RenderInstanceId`와 view 수를 담고, view 수가 많은 것부터 64개까지다. 전체 물체 수와 쌍의 수도 담는다. 장면마다 1초(게임 시간)에 한 번 만든다.
 - **알림.** 쌍의 수가 `render.shadow.idle_movable_draws` 이상이면 장면마다 Warning을 한 번 남긴다. 알렸다는 표지는 `RenderScene`이 갖는다.
   - `{Objects} Movable meshes have not moved for {Seconds} seconds but are redrawn into cached local shadows every frame ({Draws} caster and shadow view pairs). If they never move, use Static or Stationary mobility; render.shadow.list_idle_movables prints them.`
-- **이름.** 콘솔 명령 `render.shadow.list_idle_movables`가 마지막 결과를 적는다. 렌더 lane이 고른 `RenderInstanceId`를 게임 lane으로 돌려주고, `RenderSceneSubsystem::FindComponent`로 component를 찾아 actor·component 이름, view 수, 부모의 Mobility를 적는다. 게임 lane은 따로 세지 않으므로 경고와 목록이 어긋나지 않는다. 그 사이에 없어진 물체는 건너뛴다. World가 여럿이면 마지막에 시작한 World다(`SmartObjectCommands`와 같다).
+- **이름.** 콘솔 명령 `render.shadow.list_idle_movables`가 마지막 결과를 적는다. 렌더 lane이 고른 `RenderInstanceId`를 게임 lane으로 돌려주고, `RenderSceneSubsystem::FindComponent`로 component를 찾아 actor·component 이름, view 수, 부모의 Mobility를 적는다. 게임 lane은 따로 세지 않으므로 경고와 목록이 어긋나지 않는다. 그 사이에 없어진 물체는 이름 없이 수만 적고, 64개를 넘은 나머지도 수를 적는다. 아직 세지 않았으면 그렇게 말한다. World가 여럿이면 마지막에 시작한 World다(`SmartObjectCommands`와 같다). 에셋 미리보기 World는 명령을 받지 않는다.
 - **설정.** 렌더러 실행 설정(`RendererSystemSettings::shadows`)으로 렌더 lane에 간다.
   - `render.shadow.idle_movable_seconds`(0–3600, 기본 10, 0 = 끔)
   - `render.shadow.idle_movable_draws`(1 이상, 기본 64)
@@ -346,4 +346,5 @@ BW 커밋을 각 부모와 비교하고 UE 5.8과 대조했다. 현재 Rocks의 
   - 단위(세기): Movable 정적 메시는 기준 시간부터 세고 바로 앞에서는 세지 않는다. 움직이면 처음부터 다시 센다. 스킨드·WPO·거리 의존 묶음·Static·GPU 행을 기다리는 행은 세지 않는다. 캐시 끔, 예산 초과, 움직이는 광원, directional만 있는 장면은 0이다. 게임 시간이 멈추면 아무리 많은 프레임이 지나도 세지 않는다. point 면 셋에 든 물체는 물체 1, 쌍 3이다.
   - 단위(알림): 경고는 장면마다 한 번이고 문턱 아래에서는 없다. 명령은 이름·순서·64개를 넘을 때의 나머지 수를 적고, 없어진 물체를 건너뛴다.
   - 데모: 라이팅 룸의 메시를 Movable로 되돌린 실행에서는 경고가 나오고, 지금 판에서는 나오지 않는다. 기본 문턱은 이때 잰 값으로 확인한다.
+- **코드.** `IdleMovableShadows`(Renderer, 장면마다 하나)가 시간 표시, 세기, 결과, 경고를 갖는다. `Renderer::BuildShadows`가 local 그림자 view마다 대상인 행을 `ShadowFrame::idleMovables`에 적고(세는 프레임만), `PrepareShadowCache` 뒤에 `Count`가 캐시를 다시 쓴 view의 것만 센다. 결과는 `RenderIdleMovableReport`(RenderData)로 돌아간다. World마다 하나를 `RenderSceneConnection`이 갖고 packet이 가리킨다. 렌더러는 새로 센 다음 프레임에 결과를 적고, 처음부터 다시 재기 시작했으면 "세지 않음"을 적는다. 명령은 `IdleMovableCommands`(WorldIntegration)다.
 - **나눔.** IM1(세기·경고·CVar)과 IM2(결과를 게임 lane으로 돌려주기·명령)로 나눈다.

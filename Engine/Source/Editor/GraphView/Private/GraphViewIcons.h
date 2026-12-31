@@ -18,6 +18,9 @@ inline constexpr ui::VectorImageKey FindNode = ui::VectorImageKey::FromPath("Gra
 inline constexpr ui::VectorImageKey FindComment =
     ui::VectorImageKey::FromPath("GraphView/FindComment");
 
+// 화살표의 머리다(오른쪽을 가리킨다 — 진행 방향으로 돌려 그린다, 11.4.23절 GD-V170).
+inline constexpr ui::VectorImageKey ArrowHead = ui::VectorImageKey::FromPath("GraphView/ArrowHead");
+
 // 주석 상자의 오른쪽 아래 크기 조절 손잡이다(빗금 셋 — UE Graph.Node.Comment.Handle).
 inline constexpr ui::VectorImageKey CommentHandle =
     ui::VectorImageKey::FromPath("GraphView/CommentHandle");

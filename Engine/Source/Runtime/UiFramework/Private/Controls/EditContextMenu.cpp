@@ -16,8 +16,6 @@ namespace {
 constexpr TextLiteral ContextMenuHeading =
     Loc("UiFramework.EditableText.ModifyText", "Modify Text",
         {.note = "Heading of the context menu of a text box."});
-constexpr TextLiteral CutLabel =
-    Loc("UiFramework.EditableText.Cut", "Cut", {.note = "Verb. Command name."});
 
 // 명령 단축키 표시다(Cmd인지는 호스트가 Platform으로 알린다 — 키 처리의 command 규칙).
 KeyChord CommandChord(input::Key key, bool super) noexcept {
@@ -153,7 +151,7 @@ Result<SharedPtr<Element>> EditContextMenu::Make() noexcept {
                   {.execute = action(EditMenuCommand::Undo), .canExecute = Enabled(state.canUndo)},
                   CommandChord(input::Key::Z, super));
     menu.BeginSection();
-    menu.AddEntry(CutLabel,
+    menu.AddEntry(CommonText::Cut,
                   {.execute = action(EditMenuCommand::Cut),
                    .canExecute = Enabled(state.canEdit && state.canCopy && state.hasSelection)},
                   CommandChord(input::Key::X, super));

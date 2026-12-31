@@ -27,7 +27,7 @@ BoxSphereBounds<double> SceneInstanceWorldBounds(const RenderScene& scene,
     BoxSphereBounds<double> bounds = TransformBoxSphereBounds(
         BoxSphereBounds<double>{mesh.center, mesh.extent, mesh.sphereRadius},
         SceneInstanceToWorld(scene, instance));
-    const double pad = scene.WorldOffsetExtent(instance.row);
+    const double pad = scene.FirstLodWorldOffsetExtent(instance.row);
     bounds.boxExtent = bounds.boxExtent + Vec3d(pad, pad, pad);
     bounds.sphereRadius += pad * math::Sqrt(3.0);
     return bounds;

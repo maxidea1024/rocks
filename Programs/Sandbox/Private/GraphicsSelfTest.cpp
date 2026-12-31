@@ -606,7 +606,7 @@ public:
 
 void RunD3D12CreateReportProbe(Allocator& allocator) noexcept;
 
-// Polyte 검사 전부다. --self-test-scenes의 이름 POLYTE로 이것만 고를 수 있다.
+// Polyte 검사 전부다. NamedRendererChecks의 이름 POLYTE다.
 uint32 RunPolyteChecks(const char* name, graphics::Device& device, Allocator& allocator) noexcept {
     uint32 failed = 0;
     failed += RunPolyteCullChecks(name, device, allocator);
@@ -615,6 +615,33 @@ uint32 RunPolyteChecks(const char* name, graphics::Device& device, Allocator& al
     failed += RunPolyteExportChecks(name, device, allocator);
     failed += RunPolyteShadingChecks(name, device, allocator);
     return failed;
+}
+
+// 이름으로 하나씩 고를 수 있는 렌더러 검사다(--self-test-scenes, Renderer 22.11절).
+struct NamedRendererCheck {
+    const char* name;
+    uint32 (*run)(const char* backend, graphics::Device& device, Allocator& allocator) noexcept;
+};
+
+constexpr NamedRendererCheck NamedRendererChecks[] = {
+    {"HDRCOMPOSITE", &RunHdrCompositeChecks},
+    {"LENSFLARE", &RunPostLensFlareChecks},
+    {"OPTICALFLOW", &RunOpticalFlowChecks},
+    {"FRAMEINTERPOLATION", &RunFrameInterpolationChecks},
+    {"FRAMEGENERATION", &RunFrameGenerationChecks},
+    {"POLYTE", &RunPolyteChecks},
+};
+
+uint32 RunNamedRendererChecks(const char* backend, graphics::Device& device,
+                              Allocator& allocator) noexcept {
+    uint32 found = 0;
+    for (const NamedRendererCheck& check : NamedRendererChecks) {
+        if (MaterialSceneSelected(StringView(check.name))) {
+            found += check.run(backend, device, allocator);
+        }
+    }
+
+    return found;
 }
 
 // 한 backend에서 삼각형·사각형을 그려 픽셀을 검사한다.
@@ -685,10 +712,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
     }
 
     if (rendererOnly && !RendererChecksSelected()) {
-        if (MaterialSceneSelected("POLYTE")) {
-            failures += RunPolyteChecks(name, device, result.triangle.GetAllocator());
-        }
-
+        failures += RunNamedRendererChecks(name, device, result.triangle.GetAllocator());
         failures +=
             RunMaterialSceneChecks(name, device, result.triangle.GetAllocator(), *selfTestModules);
         result.passed = failures == before;

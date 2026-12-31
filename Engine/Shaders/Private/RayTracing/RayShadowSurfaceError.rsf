@@ -1,0 +1,55 @@
+// Polyte로 그린 표면과 광선이 닿는 대체 메시가 어긋난 크기(cm)를 픽셀마다 구하는 CS다(엔진 셰이더 타입
+// RayShadowSurfaceErrorCompute — Docs/Design/RayScene 7.3.1절). 광원마다의 추적 CS가 뒷면을 지나칠 거리를 이 값으로
+// 정한다. Polyte로 그리지 않은 픽셀은 0이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/RayShadowSurfaceErrorParameters.rsh"
+#include "/Engine/Private/Polyte/PolyteDeform.rsh"
+#include "/Engine/Private/Polyte/PolyteDrawCluster.rsh"
+#include "/Engine/Private/Polyte/PolyteVisibility.rsh"
+#include "/Engine/Shared/GpuSceneLayout.h"
+#include "/Engine/Shared/PolyteLayout.h"
+
+// 원래 메시를 그린 cluster의 오차다. LOD를 고를 때 쓴 값과 같다.
+float LoadRayShadowClusterError(uint place) {
+    const uint page = (place >> PolytePlaceUnitShift) * PolyteRootPageWords;
+    const uint header = page + PolytePageHeaderWords + (place & PolytePlaceClusterBits) * PolyteClusterWords;
+    return f16tof32(polytePages.Load((header + PolyteClusterErrorWord) * 4u) & 0xFFFFu);
+}
+
+// 메시의 길이에 곱해 world 길이의 상한을 얻는다: 가장 큰 축의 배율과, 휘는 메시가 오차를 늘리는 배율이다.
+float LoadRayShadowErrorScale(uint row) {
+    const uint columns = row * GpuSceneInstanceFloat4Count + GpuSceneCurrentMatrixFloat4;
+    const float3 x = polyteScene[columns].xyz;
+    const float3 y = polyteScene[columns + 1u].xyz;
+    const float3 z = polyteScene[columns + 2u].xyz;
+    const float3 squared = x * x + y * y + z * z;
+    const float axis = sqrt(max(squared.x, max(squared.y, squared.z)));
+    const uint link = PolyteSplineLink(row);
+    float bend = 1.0;
+    if (link != 0u) {
+        bend = polyteInstanceCustomData[SplineMeshFirstRow(link, false) + SplineMeshPolyteFloat4].y;
+    }
+
+    return axis * bend;
+}
+
+[numthreads(8, 8, 1)]
+void RayShadowSurfaceErrorCompute(uint3 threadId : SV_DispatchThreadID) {
+    if (any(float2(threadId.xy) >= renderSize)) {
+        return;
+    }
+
+    // visibility buffer는 view 사각형의 크기다.
+    const PolyteSurface surface = DecodePolyteSurface(polyteVisibilityRead.Load(int3(threadId.xy, 0)));
+    const float depth = sceneDepth.Load(int3(int2(threadId.xy) + int2(viewRectMin), 0));
+    float error = 0.0;
+    if (surface.covered && !IsPolyteSurfaceHidden(surface, depth)) {
+        const PolyteDrawCluster draw = LoadPolyteDrawCluster(surface.visible);
+        const uint mesh = (uint)polyteScene[draw.row * GpuSceneInstanceFloat4Count + GpuSceneWorldOffsetFloat4].z;
+        const float fallback = mesh != 0u ? asfloat(polyteMeshes[mesh - 1u].z) : 0.0;
+        error = (LoadRayShadowClusterError(draw.place) + fallback) * LoadRayShadowErrorScale(draw.row);
+    }
+
+    rayShadowSurfaceErrorOutput[threadId.xy] = error;
+}

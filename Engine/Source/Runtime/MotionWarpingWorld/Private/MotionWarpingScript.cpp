@@ -72,6 +72,27 @@ Result<void> MotionWarpingComponent::ScriptRemoveTarget(StringView name) noexcep
     return RemoveTarget(motion_warping_script::FindName(*this, name));
 }
 
+Result<void>
+MotionWarpingComponent::ScriptAddTargetRule(StringView target, MotionWarpRuleEffect effect,
+                                            const Array<MotionWarpCondition>& conditions) noexcept {
+    NamePool* const names = motion_warping_script::WorldNames(*this);
+    if (names == nullptr) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (target.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const auto interned = names->TryIntern(target);
+    return interned ? AddTargetRule(interned.Value(), effect, conditions.View())
+                    : Result<void>::Failure(interned.Error());
+}
+
+void MotionWarpingComponent::ScriptRemoveTargetRules(StringView target) noexcept {
+    RemoveTargetRules(motion_warping_script::FindName(*this, target));
+}
+
 bool MotionWarpingComponent::ScriptHasTarget(StringView name) const noexcept {
     return FindTarget(motion_warping_script::FindName(*this, name)) != nullptr;
 }

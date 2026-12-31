@@ -345,10 +345,13 @@ void TimeRuler::CancelGesture() noexcept {
     const Gesture ended = gesture_;
     gesture_ = Gesture::None;
     switch (ended) {
-    case Gesture::Scrub:
-        scale_->SetCurrentTime(startTime_, startEvaluated_);
-        onScrub_.ExecuteIfBound(startTime_, EditChange::Final, startEvaluated_);
+    case Gesture::Scrub: {
+        // 화면을 옮긴 긁기만 화면을 되돌린다.
+        const bool hasEvaluated = button_ != input::MouseButton::Middle;
+        scale_->SetCurrentTime(startTime_, hasEvaluated || startEvaluated_);
+        onScrub_.ExecuteIfBound(startTime_, EditChange::Final, hasEvaluated);
         break;
+    }
     case Gesture::Range:
         WriteRange(startRange_, EditChange::Final);
         if (listener_) {
@@ -414,7 +417,7 @@ KeyReply TimeRuler::OnKeyEvent(const KeyEvent& key) noexcept {
     // 수정 키를 함께 누른 것은 단축키다. 기본 처리에 맡기면 화살표가 창의 단축키보다 먼저 초점을
     // 옮긴다.
     const ModifierKeys keys = ModifiersOf(*this, key.user);
-    if (keys.shift || keys.control || keys.alt) {
+    if (!handlesPlayheadKeys_ || keys.shift || keys.control || keys.alt) {
         return KeyReply::Unhandled();
     }
 

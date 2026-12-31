@@ -84,16 +84,15 @@ struct DrawsBench : PaintedMaterialSource, GroupBench {
 
     // index 행에 lods 번호의 목록을 준다. 메시는 LodMeshes를 순서대로 쓴다.
     bool SendLods(uint32 index, Span<const uint32> lods) noexcept {
-        RenderVirtualTextureLod entries[3];
+        RenderInstanceLod entries[3];
         for (usize entry = 0; entry < lods.Size(); ++entry) {
-            entries[entry] =
-                RenderVirtualTextureLod{lods[entry], LodMeshes[entry], PaintedMaterials};
+            entries[entry] = RenderInstanceLod{lods[entry], LodMeshes[entry], PaintedMaterials};
         }
 
-        const RenderVirtualTextureLods list{
-            GroupId(index), Span<const RenderVirtualTextureLod>(entries, lods.Size())};
+        const RenderInstanceLods list{GroupId(index),
+                                      Span<const RenderInstanceLod>(entries, lods.Size())};
         SceneChangeList changes;
-        changes.virtualTextureLods = Span<const RenderVirtualTextureLods>(&list, 1);
+        changes.instanceLods = Span<const RenderInstanceLods>(&list, 1);
         return Apply(changes);
     }
 

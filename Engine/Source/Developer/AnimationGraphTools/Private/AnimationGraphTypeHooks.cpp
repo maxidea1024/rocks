@@ -2,7 +2,11 @@
 
 #include <AnimationGraph/AnimationGraph.generated.h>
 #include <AnimationGraph/AnimationGraph.h>
+#include <AnimationGraphTools/AnimationGraphSlots.h>
+#include <AnimationTools/AnimationSlotTag.h>
+#include <AssetRuntime/PackageFormat.h>
 #include <AssetRuntime/Package.generated.h>
+#include <Base/Compiler.h>
 #include <Core/Move.h>
 #include <Object/ObjectRegistry.h>
 
@@ -63,6 +67,54 @@ Result<void> CollectBuildDependencies(const AssetTypeHookContext& context,
     return AddDependencies(context, value.Value()->graphs.View(), sink);
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+
+// 카탈로그 없이 문서를 바로 읽는다. 저장하는 길마다 저장 전 단계를 거치지는 않으므로 다른 곳이 채워
+// 둔 값을 옮겨 적으면 옛 이름이 남는다.
+Result<void> CollectTags(const AssetTypeHookContext& context, AssetTagSink& sink) noexcept {
+    if (auto base = context.CallBaseTags(sink); !base) {
+        return base;
+    }
+
+    NamePool* const names = context.registry.Names();
+    auto borrowed = context.registry.Resolve<AnimationGraph>(context.access, context.object);
+    auto value =
+        borrowed ? borrowed.Value().Get() : Result<AnimationGraph*>::Failure(borrowed.Error());
+    if (!value || names == nullptr) {
+        return Result<void>::Failure(!value ? value.Error() : ErrorCode::InvalidArgument);
+    }
+
+    AnimationGraphSlots slots(context.registry.ObjectAllocator());
+    if (auto read = ReadAnimationGraphSlots(value.Value()->document, *names, slots); !read) {
+        return read;
+    }
+
+    bool hasUnreadable = slots.hasUnreadable;
+    for (const String& slot : slots.names) {
+        // 태그에 담을 수 없는 글이다.
+        if (slot.View().ByteCount() > PackageMaxStringBytes) {
+            hasUnreadable = true;
+            continue;
+        }
+
+        if (auto added = sink.Add(AnimationSlotTagKey, slot.View()); !added) {
+            return added;
+        }
+    }
+
+    // 읽을 수 없는 노드가 있어도 저장은 막지 않고, 모른다는 것을 남긴다.
+    if (hasUnreadable) {
+        if (auto added = sink.Add(AnimationSlotUnreadableTagKey, "true"); !added) {
+            return added;
+        }
+    }
+
+    return slots.names.IsEmpty() ? sink.Add(AnimationSlotTagKey, NoAnimationSlotTagValue)
+                                 : Result<void>::Success();
+}
+
+#endif // ROCKS_WITH_EDITOR_DATA
+
 } // namespace animation_graph_type_hooks
 
 Result<void> RegisterAnimationGraphTypeHooks(void* state, AssetTypeHookTable& table,
@@ -74,6 +126,9 @@ Result<void> RegisterAnimationGraphTypeHooks(void* state, AssetTypeHookTable& ta
 
     AssetTypeHooks hooks;
     hooks.buildDependencies = &animation_graph_type_hooks::CollectBuildDependencies;
+#if ROCKS_WITH_EDITOR_DATA
+    hooks.tags = &animation_graph_type_hooks::CollectTags;
+#endif
     auto token = table.Register(TypeIdOf<AnimationGraph>(), hooks);
     if (!token) {
         return Result<void>::Failure(token.Error());

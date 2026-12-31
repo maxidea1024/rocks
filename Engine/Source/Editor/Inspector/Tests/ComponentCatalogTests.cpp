@@ -12,6 +12,7 @@
 #include "InspectorTestFixture.h"
 
 #include <Core/Text/String.h>
+#include <EditorBackend/WorldEditing/ComponentTypes.h>
 #include <Input/InputEvent.h>
 #include <Localization/TextCollator.h>
 #include <Object/ModuleRegistration.h>
@@ -205,13 +206,13 @@ TEST(ComponentCatalog_OrdersGroupsAndNames) {
         CHECK(entry.type != ObjectTypeIdOf<Component>());
         auto lease = setup.types.Acquire(entry.type);
         REQUIRE(lease);
-        CHECK(ComponentCatalog::IsAddable(lease.Value()));
+        CHECK(editor::IsAddableComponentType(lease.Value()));
     }
 
     // Component가 아닌 타입이다.
     auto actor = setup.types.Acquire(ObjectTypeIdOf<Actor>());
     REQUIRE(actor);
-    CHECK(!ComponentCatalog::IsAddable(actor.Value()));
+    CHECK(!editor::IsAddableComponentType(actor.Value()));
 }
 
 TEST(ComponentCatalog_LeavesOutMissingTypes) {

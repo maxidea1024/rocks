@@ -3,6 +3,7 @@
 #include <Animation/AnimationAttributeLookup.h>
 #include <Animation/AnimationAttributeType.h>
 #include <Animation/AnimationClip.h>
+#include <Animation/AttributeRootMotion.h>
 #include <Animation/Composition/AnimationCompositionHandle.h>
 #include <Animation/RootMotionMode.h>
 #include <AnimationGraph/AnimationDebugVisitor.h>
@@ -11,12 +12,14 @@
 #include <AnimationGraph/AnimationTransitionRequestOptions.h>
 #include <AnimationGraph/AnimationValueRef.h>
 #include <AnimationGraph/AnimationValueSlot.h>
+#include <AnimationGraph/Trace/AnimationPoseCaptureKey.h>
 #include <AnimationRuntime/Attributes/AnimationAttributeValue.h>
 #include <AnimationRuntime/Blend/AnimationBlendEventHit.h>
 #include <AnimationRuntime/ClipBinding.h>
 #include <AnimationRuntime/ClipBindingReport.h>
 #include <AnimationRuntime/ClipEventHit.h>
 #include <AnimationRuntime/Composition/AnimationCompositionLink.h>
+#include <AnimationRuntime/Composition/AnimationCompositionPlaySource.h>
 #include <AnimationRuntime/Composition/AnimationCompositionRootMotionSource.h>
 #include <AnimationRuntime/Composition/AnimationCompositionRootMotionSourceList.h>
 #include <AnimationRuntime/PoseChannels.h>
@@ -50,6 +53,7 @@
 #include <WorldIntegration/Components/AnimationGraphParameterValue.h>
 #include <WorldIntegration/Components/AnimationGraphShared.h>
 #include <WorldIntegration/Components/AnimationLayerChoice.h>
+#include <WorldIntegration/Components/AnimationLayerState.h>
 #include <WorldIntegration/Components/AnimationSlotClipShared.h>
 #include <WorldIntegration/Components/AnimationMode.h>
 #include <WorldIntegration/Components/AnimationTickPrerequisites.h>
@@ -89,12 +93,14 @@ class PoseUpdateRate;
 class SkeletalMeshAnimationCompositions;
 class SkeletalMeshAnimationText;
 class SkeletalMeshAttributeModes;
+class SkeletalMeshAttributeMotion;
 class SkeletalMeshBlendPlayback;
 class SkeletalMeshClothInstance;
 class SkeletalMeshGivenPose;
 class SkeletalMeshGraphPlayback;
 class SkeletalMeshInertialPose;
 class SkeletalMeshShownPose;
+struct AnimationCapturedPose;
 struct AnimationGraphEvaluation;
 struct AnimationGraphTrace;
 struct AnimationBlendSamplePlayback;
@@ -105,6 +111,8 @@ struct SkeletalMeshAnimationSource;
 struct SkeletalMeshBoneQuery;
 struct ClothSimulationUpdate;
 struct SkeletalMeshClothSources;
+struct SkeletalMeshDebugCurves;
+struct SkeletalMeshDebugPose;
 struct SkeletalMeshPostProcess;
 struct SkeletalMeshPreviewBase;
 struct SkeletalMeshPreviewPose;
@@ -1184,6 +1192,30 @@ public:
     Result<void> DebugSetPlaybackPosition(Name graph, const ContentHash& program, uint32 node,
                                           double position) noexcept;
 
+    // role의 그래프에서 keys의 노드가 내는 자세를 평가마다 남긴다. 부탁은 평가
+    // AnimationPoseCaptureEvaluations번 뒤에 저절로 끝나므로 보는 동안 프레임마다 부른다. 새 열쇠가
+    // 있었으면 참이다. 그래프를 다시 시작하거나 새 판이 들어오면 부탁도 사라진다. 자세한 것은
+    // AnimationGraphInstance의 같은 함수에 있다. 오류: 그 그래프가 돌지 않음
+    // NotReady(CollectAnimationTrace와 같다), 할당 실패.
+    Result<bool> DebugCapturePoses(SkeletalMeshGraphRole role,
+                                   Span<const AnimationPoseCaptureKey> keys) noexcept;
+    // 남긴 자세다. 부탁한 적이 없거나 끝났거나 그 그래프가 돌지 않으면 nullptr이다. 이 컴포넌트를
+    // 다시 진행하거나 바꾸기 전까지만 읽는다.
+    const AnimationCapturedPose*
+    DebugCapturedPose(SkeletalMeshGraphRole role,
+                      const AnimationPoseCaptureKey& key) const noexcept;
+
+    // path의 Layer 노드에 고른 그래프가 어떻게 됐는지와 그 자리에서 지금 도는 그래프다.
+    // AnimationLayer는 고른 것만 답하지만 이것은 넣지 못한 까닭도 답한다. 로드하지 못하거나 맞지
+    // 않아 버린 것의 까닭은 같은 경로를 다시 고르거나 다른 그래프를 넣을 때까지 남는다. path는
+    // SetAnimationLayer의 것과 같다. 재생하지 않는 동안에는 고른 것이 있으면 Pending, 없으면
+    // Default다.
+    //
+    // 사용 예(편집기의 레이어 줄):
+    //   const AnimationLayerState state = mesh.DebugAnimationLayer(upper);
+    //   if (state.placement == AnimationLayerPlacement::Rejected) { ...state.status... }
+    AnimationLayerState DebugAnimationLayer(Name path) const noexcept;
+
     // role의 그래프를 처음부터 다시 시작한다(편집기의 Restart). 새 판을 로드했을 때와 같은 길을
     // 간다. 준 파라미터 값과 고른 레이어, 도는 컴포지션은 남는다. 기다리던 전이 요청은 버리고,
     // 주 그래프면 관성 블렌드도 버려 앞 자세에서 섞지 않는다. 진행 중이던 구간 이벤트는 끝을 낸다.
@@ -1193,6 +1225,29 @@ public:
     // 처리기 안 Busy, 다시 시작하지 못함(할당 실패). 마지막 경우에는 새 판을 시작하지 못했을 때처럼
     // 재생이 멈춘다.
     Result<void> DebugRestartAnimation(SkeletalMeshGraphRole role) noexcept;
+
+    // 다른 캐릭터에서 읽은 자세를 그대로 보인다. 부르는 동안 자기 재생, 컴포지션, 후처리는 시간이
+    // 멈추고 이벤트를 내지 않는다. 다음에 부르거나 그만둘 때까지 같은 자세다. 두 World 사이라
+    // leader pose를 쓸 수 없는 편집기의 미리 보기가 Tryout의 캐릭터를 따라 할 때 쓴다.
+    //
+    // mesh는 자세가 나온 메시다. 이 컴포넌트에도 같은 메시를 먼저 넣는다. lod는 morphs의 차례를
+    // 정하는 LOD(그 캐릭터의 RenderLod)이고, 그릴 LOD는 SetForcedLodModel로 따로 맞춘다. pose는
+    // component 공간의 모든 본이다. 받은 값은 복사한다. 화면에는 다음 진행(AdvanceInEditor)이
+    // 보낸다.
+    //
+    // 사용 예(프레임마다. pose와 morphs는 다른 World에서 복사해 둔 것이다):
+    //   (void)mesh.SetForcedLodModel(lod + 1);
+    //   (void)mesh.DebugShowPose(heroMesh, lod, pose.View(), morphs.View());
+    //   (void)mesh.AdvanceInEditor(0.0);
+    //
+    // 오류: 다른 컴포넌트의 pose를 따르는 중 Unsupported, 애니메이션 이벤트의 처리기 안 Busy,
+    // 메시가 다르거나 아직 로드하지 않았거나 본이나 morph의 수가 다름(다른 판) NotReady, 할당 실패.
+    // 실패하면 앞의 자세가 그대로다.
+    Result<void> DebugShowPose(AssetId mesh, int32 lod, Span<const Transform3f> pose,
+                               Span<const float> morphs) noexcept;
+    // 받은 자세를 버리고 자기 재생으로 돌아간다. 시간은 멈춘 데서 이어진다. 보이는 것이 없으면
+    // 할 일이 없다.
+    void DebugStopShowingPose() noexcept;
 
     // 준 파라미터 값을 values로 통째로 바꾼다. SetAnimationParameter로 준 것도 사라지고, 빠진
     // 파라미터는 시작 값이나 그래프의 기본값으로 돌아간다. 다음 갱신부터 쓴다. 이름은 경로이고
@@ -1209,6 +1264,23 @@ public:
     // 없고 메시도 없어 경로를 읽을 수 없음 NotReady, 할당 실패. 실패하면 앞의 것이 그대로다.
     Result<void>
     DebugReplaceAnimationParameters(Span<const AnimationGraphParameterValue> values) noexcept;
+
+    // 재생이 끝난 커브(컴포지션과 후처리까지)를 values로 덮는다. 정한 값 전부를 바꾸고, 빈 목록이면
+    // 덮지 않는다. 재생하는 것이 없거나 allowAnimCurveEvaluation을 꺼도 덮는다. 다음
+    // AdvanceInEditor부터 morph와 PoseView가 덮은 값을 쓴다. 메시나 그래프를 바꿔도 남는다. 재생과
+    // 관성 블렌드는 덮은 값을 모르므로 풀면 곧 원래 값이다. EvaluateAnimationBones 같은 질의도
+    // 덮지 않는다.
+    //
+    // 사용 예(편집기의 Curves 탭):
+    //   const CurveValue smile[] = {{smileName, 1.0f}};
+    //   (void)mesh.DebugOverrideCurves(smile);
+    //
+    // 오류: 빈 이름이나 겹치는 이름, 유한하지 않은 값 InvalidArgument, World의 종류가 Editor나
+    // Preview가 아님 Unsupported, 할당 실패. 실패하면 앞의 것이 그대로다.
+    Result<void> DebugOverrideCurves(Span<const CurveValue> values) noexcept;
+    // 덮기 전의 커브다. 차례는 CurveSet::Values와 같다. 덮은 것까지 든 커브는 PoseView().curves다.
+    // 다음에 자세를 평가할 때까지 유효하다.
+    Span<const CurveValue> DebugAnimatedCurves() const noexcept;
 #endif
 
     // --- 후처리 그래프(Docs/Design/AnimationGraph 19.9절 — UE Post Process Animation Blueprint)
@@ -1369,6 +1441,20 @@ public:
     Result<void>
     CopyAnimationCompositionLinkOverrides(AnimationCompositionHandle handle,
                                           Array<AnimationCompositionLink>& out) const noexcept;
+    // PlayAnimationComposition이나 PreloadAnimationComposition이 로드한 자료다. 에셋의 새 판이 오면
+    // 다른 객체가 된다. 도는 재생은 시작할 때의 자료를 끝까지 쓰므로, 편집기는 이것을
+    // FindAnimationCompositionSource의 data와 견주어 다시 시작할지 정한다.
+    //
+    // 새 판을 로드하지 못하면 앞의 자료가 그대로 나온다. 까닭은 로그에 남는다.
+    //
+    // 오류: 처음 로드하는 중이면 NotReady, 요청하지 않았거나 처음부터 로드하지 못했거나 놓았으면
+    // NotFound, 같은 id를 PlayClipInSlot의 클립으로 쓰고 있으면 TypeMismatch.
+    Result<SharedPtr<const AnimationCompositionShared>>
+    LoadedAnimationComposition(AssetId composition) const noexcept;
+    // 재생 하나의 자료와, 그것을 메시와 이은 것이다. 특정 자리까지의 root motion을 미리 뽑을 때
+    // 쓴다(ExtractAnimationCompositionRootMotion). 로드를 기다리거나 끝난 재생이면 비어 있다.
+    Optional<AnimationCompositionPlaySource>
+    FindAnimationCompositionSource(AnimationCompositionHandle handle) const noexcept;
     // slotGroup에서 활성인 재생 가운데 가장 나중에 시작한 것이다. slotGroup이 None이면 모든 슬롯
     // 그룹에서 찾는다. 없으면 null이다.
     AnimationCompositionHandle ActiveAnimationComposition(Name slotGroup) const noexcept;
@@ -1405,8 +1491,30 @@ public:
         ChangeField(&SkeletalMeshComponent::AssignRootMotionMode, mode);
     }
 
+    // 자세에 든 root의 움직임(뿌리 본의 변환 속성 RootMotionDelta)으로 Actor를 옮길지다. 기본은
+    // Off다. 자세를 계산하는 쪽이 움직임을 정하는 게임에 쓴다(UE AttributeBasedRootMotionComponent
+    // — Docs/Design/MotionWarping 4.6절).
+    //
+    // 사용 예(Control Rig가 Set Animation Attribute로 몸의 움직임을 적는 캐릭터):
+    //   mesh.SetAttributeRootMotion(AttributeRootMotion::Velocity);
+    //
+    // 속성의 값은 앞 평가 뒤로 root가 움직인 양이고 component 공간이다. 평가할 때마다 새로 적어야
+    // 한다. 클립에 구운 값은 그 시각의 키라서 프레임 속도에 따라 움직인 양이 달라진다. 움직임은 한
+    // 프레임 늦게 나오고, rootMotionMode가 None이나 Discard면 나오지 않는다. root motion이 있는
+    // 컴포지션을 재생하는 동안은 컴포지션이 움직인다. 0.5초 넘게 자세를 계산하지 않으면 멈추므로
+    // 화면 밖에서도 움직여야 하면 visibilityBasedPoseTick을 AlwaysTickPoseAndRefreshBones로 둔다.
+    rocks::AttributeRootMotion AttributeRootMotion() const noexcept {
+        return attributeRootMotion_;
+    }
+
+    // 다음 시간 진행과 pose 평가부터 쓴다. 끄면 모아 둔 움직임을 버린다.
+    void SetAttributeRootMotion(rocks::AttributeRootMotion mode) noexcept {
+        ChangeField(&SkeletalMeshComponent::AssignAttributeRootMotion, mode);
+    }
+
     // 지금 Actor를 움직이는 root motion을 재생하는지다(UE IsPlayingRootMotion).
-    // AnimationCompositionsOnly면 root motion이 있는 활성 재생이 있을 때, Everything이면 늘 참이다.
+    // AnimationCompositionsOnly면 root motion이 있는 활성 재생이 있거나 자세의 속성이 움직임을 낼
+    // 때(attributeRootMotion), Everything이면 늘 참이다.
     // 다른 pose를 따르거나 애니메이션 시간을 진행하지 않는 컴포넌트(enableAnimation이 꺼짐,
     // pauseAnims, noSkeletonUpdate)는 거짓이다.
     bool IsPlayingRootMotion() const noexcept override;
@@ -1423,7 +1531,9 @@ public:
     //
     // 진행한 차례이고, 한 진행 안에서는 재생을 시작한 차례다. AdvanceRootMotion이 앞서 갖고 있던
     // 움직임을 함께 주면 같은 재생이 두 번 나올 수 있다. AnimationCompositionsOnly에서는 motion을
-    // 순서대로 이어 붙인 값이 내놓은 움직임이다. 단일 클립과 그래프의 움직임은 항목이 없다.
+    // 순서대로 이어 붙인 값이 내놓은 움직임이다. 단일 클립과 그래프의 움직임, 자세의
+    // 속성(attributeRootMotion)이 낸 움직임은 항목이 없다. 앞서 갖고 있던 움직임과 이번 움직임
+    // 가운데 하나만 속성의 것이면 항목은 나머지 하나의 것만 있다.
     //
     // 사용 예:
     //   if (const auto motion = mesh.AdvanceRootMotion(delta); motion) {
@@ -1577,6 +1687,17 @@ public:
     // 아니거나 shared가 null이면 InvalidArgument. 그때 그대로다.
     Result<void> ApplyLoadedPreviewBaseClip(AssetId requested,
                                             SharedPtr<const AnimationClipShared> shared) noexcept;
+
+    // --- 컴포지션의 미리 보기 슬롯(Docs/Design/AnimationComposition 13.15.3절) ---
+
+    // slot 하나만 온몸에 보인다. slotLayers 대신 쓰고 저장하지 않는다. 컴포지션이 쓰는 다른 슬롯은
+    // 보이지 않아도 알리지 않는다. 애니메이션 그래프를 재생하는 동안에는 slotLayers처럼 쓰지
+    // 않는다. 빈 이름을 주면 slotLayers로 돌아간다. 다음 pose 평가부터 쓴다. slot은 World의 이름
+    // 풀에 있는 이름이다. 오류: 할당 실패. 실패하면 그대로다.
+    //
+    // 사용 예(편집기에서 둘째 트랙만 보기):
+    //   if (auto set = mesh.SetPreviewSlot(shared->tracks[1].slot); !set) { return set; }
+    Result<void> SetPreviewSlot(Name slot) noexcept;
 #endif
 
     // 컴포지션 재생의 상태가 바뀌었다(UE OnMontageStarted·OnMontageEnded 등). 이벤트는 clipEvent로
@@ -2399,7 +2520,7 @@ private:
     // 미룬 마무리를 한다(UE FinalizeAnimationUpdate — skinning·소켓 자식·overlap·bounds·follower).
     void FinalizeDeferredPose() noexcept;
     // 애니메이션 시간을 진행할 수 있는 컴포넌트인지다(AnimationComposition 6.9절). leader의 pose를
-    // 따르거나 애니메이션을 껐으면 거짓이다.
+    // 따르거나, 밖에서 받은 자세를 보이거나, 애니메이션을 껐으면 거짓이다.
     bool CanAnimate() const noexcept;
     // 이번 프레임의 시간 진행(이동이 이미 했으면 건너뛴다), Actor 이동, pose 평가, 이벤트를 차례로
     // 한다. pose를 계산하는 Tick이었는지 돌려준다.
@@ -2414,6 +2535,18 @@ private:
     Optional<Transform3f> CollectRootMotion(bool compositionsAdvanced) noexcept;
     // 단일 클립이 방금 진행한 시간에 낸 움직임이다. 없으면 비어 있다.
     Optional<Transform3f> ClipRootMotion() const noexcept;
+    // 자세의 속성이 낸 움직임으로 Actor를 옮기는지다. 재생 중인 컴포지션은 보지 않는다
+    // (SkeletalMeshAttributeRootMotion.cpp).
+    bool IsMovedByAttribute() const noexcept;
+    // 주 재생이나 후처리를 deltaSeconds만큼 갱신했다.
+    void AddAttributeMotionTime(double deltaSeconds) noexcept;
+    // 방금 계산한 자세의 이동량을 모은다.
+    void TakeAttributeMotion() noexcept;
+    // deltaSeconds 동안의 움직임이다. 재생의 움직임을 쓸 차례면 비어 있다.
+    // compositionMoves는 컴포지션이 이번 진행의 움직임을 정하는지다.
+    Optional<Transform3f> AdvanceAttributeMotion(double deltaSeconds,
+                                                 bool compositionMoves) noexcept;
+    void StopAttributeMotion() noexcept;
     // 스스로 진행한 Tick의 움직임을 Actor에 쓰거나, 직접 움직이는 Actor를 위해 갖고 있는다.
     void ApplyOwnRootMotion(double deltaSeconds) noexcept;
     // 움직임을 Actor에 써도 되는지다. 떼였거나 파괴를 기다리면 거짓이다.
@@ -2669,7 +2802,8 @@ private:
     void EndStoppedPostProcessEvents() noexcept;
     // 쓸 후처리 그래프가 없는데 시작 값에 후처리의 것이 있으면 Warning을 낸다.
     void ReportUnusedPostProcessParameters() const noexcept;
-    void AdvancePostProcess(double deltaSeconds) noexcept;
+    // 갱신했으면 참이다.
+    bool AdvancePostProcess(double deltaSeconds) noexcept;
     Result<void> UpdatePostProcess(double deltaSeconds, bool isStarting) noexcept;
     // 새로 계산한 clipLocal_과 clipChannels_를 고친다. 실패하면 Warning을 내고 그대로 둔다.
     void ApplyPostProcess(const SkinnedMeshShared& mesh) noexcept;
@@ -2737,6 +2871,7 @@ private:
     void OnGraphStartValueAssigned() noexcept;
     void OnPostProcessFieldAssigned() noexcept;
     void OnSlotLayersAssigned() noexcept;
+    void OnAttributeRootMotionAssigned() noexcept;
     void OnClothFieldAssigned() noexcept;
     // 편집한 시작 값으로 돌고 있는 재생을 다시 시작한다.
     void ApplyEditedStartValues() noexcept;
@@ -2876,10 +3011,16 @@ private:
 #endif
     }
 
+    // morph와 PoseView가 보는 커브다. 편집기가 덮었으면 덮은 것이다.
+    const CurveSet& ShownCurves() const noexcept;
+
     // ShownLocalPose로 component 공간을 채운다. 편집 미리 보기가 옮긴 본을 더한다.
     void FillAnimationPose(const SkinnedMeshShared& mesh, Span<Transform3f> component) noexcept;
 
 #if ROCKS_WITH_EDITOR_DATA
+    // 지금 커브에 편집기의 값을 다시 덮는다. 덮은 것이 없으면 할 일이 없다.
+    void ShowDebugCurves() noexcept;
+
     // 목록이 없으면 만든다. 오류: 할당 실패.
     Result<void> MakePreviewPose() noexcept;
     // 목록이 바뀐 뒤 자세를 다시 계산한다. 시간을 진행하는 중이면 그 뒤의 평가에 맡긴다.
@@ -2956,6 +3097,12 @@ private:
 
     // 가중치를 0으로 하고 커브와 override를 차례로 쓴다.
     void WriteMorphWeights(Span<float> weights) noexcept;
+#if ROCKS_WITH_EDITOR_DATA
+    // DebugShowPose가 받은 가중을 같은 이름의 target에 쓴다. 계약: 보이는 중이고 weights는 모두 0,
+    // 길이는 targets와 같다.
+    void WriteDebugMorphs(const SkinnedMeshShared& mesh, Span<const SkinnedMorphTarget> targets,
+                          Span<float> weights) const noexcept;
+#endif
     // names·values override를 weights(targets 순)에 쓴다. maxWeight는 처음 쓸 때 읽는다.
     static void ApplyMorphOverrides(Span<const Name> names, Span<const float> values,
                                     Span<const SkinnedMorphTarget> targets, Span<float> weights,
@@ -3051,6 +3198,13 @@ private:
                           "compositions move the actor.")
     rocks::RootMotionMode rootMotionMode_ = rocks::RootMotionMode::AnimationCompositionsOnly;
     ROCKS_SETTER(AssignRootMotionMode, rootMotionMode_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnAttributeRootMotionAssigned",
+                   Name = "attributeRootMotion", Edit, Category = "Animation",
+                   EnableIf = "enableAnimation",
+                   Help = "Moves the actor by the RootMotionDelta attribute that a control rig "
+                          "writes on the root bone. Velocity stays smooth when poses are skipped.")
+    rocks::AttributeRootMotion attributeRootMotion_ = rocks::AttributeRootMotion::Off;
+    ROCKS_SETTER(AssignAttributeRootMotion, attributeRootMotion_)
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "pauseAnims",
                    Edit, Advanced, Category = "Animation", EnableIf = "enableAnimation")
     bool pauseAnims_ = false;
@@ -3302,6 +3456,8 @@ private:
     // AdvanceRootMotion이 가져가거나 다음에 스스로 진행할 때 버린다.
     ROCKS_NATIVE() SkeletalMeshAnimationAdvance animationAdvance_;
     ROCKS_NATIVE() Optional<Transform3f> keptRootMotion_;
+    // 자세의 속성이 낸 움직임이다. attributeRootMotion을 켜고 처음 시간을 진행할 때 만든다.
+    ROCKS_NATIVE() UniquePtr<SkeletalMeshAttributeMotion> attributeMotion_;
     // 위 움직임이 나온 재생이다(8.6절). 아직 내놓지 않은 것도 들어 있고, 내놓은 뒤에만 보인다.
     ROCKS_NATIVE() AnimationCompositionRootMotionSourceList rootMotionSources_;
     ROCKS_NATIVE() bool offersRootMotionSources_ = false;
@@ -3337,8 +3493,14 @@ private:
     // 편집 미리 보기가 옮긴 본이다. 비면 다음 평가가 없앤다. 에디터 데이터가 없는 빌드에서는 늘
     // null이다.
     ROCKS_NATIVE() UniquePtr<SkeletalMeshPreviewPose> previewPose_;
+    // 밖에서 받은 자세를 보이는 중이면 있다. 에디터 데이터가 없는 빌드에서는 늘 null이다.
+    ROCKS_NATIVE() UniquePtr<SkeletalMeshDebugPose> debugPose_;
+    // 편집기가 덮은 커브다. 덮지 않거나 에디터 데이터가 없는 빌드면 null이다.
+    ROCKS_NATIVE() UniquePtr<SkeletalMeshDebugCurves> debugCurves_;
     // 가산 블렌드의 미리 보기 바탕이다. 주지 않았거나 에디터 데이터가 없는 빌드면 null이다.
     ROCKS_NATIVE() UniquePtr<SkeletalMeshPreviewBase> previewBase_;
+    // slotLayers 대신 쓸 레이어다. 미리 보기 슬롯이 없거나 에디터 데이터가 없는 빌드면 비어 있다.
+    ROCKS_NATIVE() Array<AnimationSlotLayer> previewSlotLayers_;
     // morph override(UE transient MorphTargetCurves — 저장하지 않는다)다. 같은 순서의 이름·값이다.
     ROCKS_NATIVE() Array<Name> morphOverrideNames_;
     ROCKS_NATIVE() Array<float> morphOverrideValues_;

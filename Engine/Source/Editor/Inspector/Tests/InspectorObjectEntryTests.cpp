@@ -256,6 +256,7 @@ TEST(InspectorObjectEntry_LabelAndPick) {
     InspectorAssetMenu* menu = box->Menu().Get();
     REQUIRE(menu != nullptr);
     CHECK(LabelIs(*menu, StringView("None")));
+    CHECK(menu->ToolTip().SourcePattern() == StringView("None"));
     CHECK(!menu->HasValue() && menu->IsClearable());
     CHECK(box->ChildCount() == 1u);
 
@@ -269,9 +270,12 @@ TEST(InspectorObjectEntry_LabelAndPick) {
     CHECK(scene.editing->History().UndoCount() == undo);
     REQUIRE(box->Refresh().IsOk());
     CHECK(LabelIs(*menu, StringView("Wheel")) && menu->Read().pickable);
+    CHECK(menu->ToolTip().SourcePattern() == StringView("/Game/Kit/Wheel"));
     ui::StackPanel* line = LineOf(*box);
     REQUIRE(line != nullptr);
     CHECK(line->ChildAt(BrowseChild)->IsEnabled());
+    // 콤보 어디서나 경로 툴팁이 뜬다(ST6d29).
+    CHECK(line->ChildAt(ComboChild)->HasToolTip() && line->ChildAt(ComboChild)->MakeToolTip());
 
     // 같은 값이면 부르지 않는다. 형이 맞지 않는 Cart·모르는 id는 Warning만 남긴다.
     menu->Pick(FixedId(WheelId));
@@ -560,6 +564,33 @@ TEST(InspectorAssetEntry_PickAndClear) {
     InspectorAssetEntryArgs unbound;
     CHECK(InspectorAssetEntryBox::Make(scene.allocator, scene.RowUi(), Move(unbound)).Error() ==
           ErrorCode::InvalidArgument);
+}
+
+// 값이 비면 대신 쓰이는 에셋의 이름을 보인다. 값이 아니므로 복사하거나 찾아갈 수 없다.
+TEST(InspectorAssetEntry_Fallback) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    AssetId value{};
+    AssetId fallback = FixedId(AxleId);
+    auto made = InspectorAssetEntryBox::Make(
+        scene.allocator, scene.RowUi(),
+        {.allowedType = AxleType(),
+         .current = Delegate<AssetId()>::CreateLambda([&value]() noexcept { return value; }),
+         .onChanged = Delegate<void(AssetId)>::CreateLambda(
+             [&value](AssetId asset) noexcept { value = asset; }),
+         .fallback =
+             Delegate<AssetId()>::CreateLambda([&fallback]() noexcept { return fallback; })});
+    REQUIRE(made.IsOk());
+    InspectorAssetMenu& menu = *made.Value()->Menu();
+    CHECK(LabelIs(menu, StringView("Axle")) && menu.ShowsFallback());
+    CHECK(!menu.HasValue() && !menu.CanCopy() && !menu.CanBrowse());
+    // 같은 에셋이라도 고르면 값이다.
+    menu.Pick(FixedId(AxleId));
+    CHECK(value == FixedId(AxleId) && !menu.ShowsFallback() && menu.CanBrowse());
+    menu.Clear();
+    CHECK(value.IsNull() && menu.ShowsFallback());
+    fallback = AssetId{};
+    CHECK(LabelIs(menu, StringView("None")) && !menu.ShowsFallback());
 }
 
 // accepts가 거른 에셋은 고르거나 붙일 수 없고, 이미 정한 값은 그대로 보인다.

@@ -54,13 +54,14 @@ struct DragEvent;
 
 namespace rocks::editor {
 
+class AnimationGraphLive;
 class AnimationGraphMemberDragOperation;
 class AnimationGraphMemberRow;
 class AnimationGraphSignatures;
 class EditCommands;
 class GraphCanvas;
 class GraphCommands;
-class GraphNavigator;
+struct GraphActiveCanvas;
 struct GraphDropSpot;
 
 // Members 탭의 재료다. 포인터가 가리키는 것은 Stop까지 산다.
@@ -72,8 +73,10 @@ struct AnimationGraphMembersArgs {
     // 열린 창들의 적용한 서명이다. 적용한 때를 안다.
     const AnimationGraphSignatures* signatures = nullptr;
     SharedPtr<GraphSessionModel> model;
-    SharedPtr<GraphCanvas> canvas;
-    GraphNavigator* navigator = nullptr;
+    // 활성 캔버스와 그 이동이다. 선택과 붙여넣기는 이 캔버스에 한다.
+    SharedPtr<GraphActiveCanvas> active;
+    // 도는 그래프의 줄을 강조한다. 없으면 강조하지 않는다.
+    const AnimationGraphLive* live = nullptr;
     AssetId asset{};
     ObjectHandle object{};
     // 공용 편집 명령 셋(Rename, Delete, Copy 등)과 단축키다.
@@ -83,6 +86,11 @@ struct AnimationGraphMembersArgs {
     Delegate<void(Text&&, Text&&)> notify{};
     // 노드들을 Find Results 탭에 보인다.
     Delegate<void(Span<const Guid>)> showReferences{};
+    // 그래프를 보일 캔버스를 고른다(GraphTabs::Reveal). 꼭 있어야 한다.
+    Delegate<SharedPtr<GraphCanvas>(Guid)> reveal{};
+    // 두 번 누른 그래프를 연다. Shift를 누르고 있었으면 inNewTab이 참이다(GraphTabs::Open). 꼭
+    // 있어야 한다.
+    Delegate<bool(Guid graph, bool inNewTab)> openGraph{};
 };
 
 // 애니메이션 그래프 편집기의 Members 탭이다(Docs/Design/AnimationGraph 24.7절). 그래프의 나무,
@@ -92,7 +100,8 @@ struct AnimationGraphMembersArgs {
 //
 // 사용 예(창):
 //   auto members = SharedPtr<AnimationGraphMembersView>::TryMake(allocator, allocator, shaper);
-//   if (auto started = members.Value()->Start({.model = model, .canvas = canvas, ...}); !started) {
+//   if (auto started = members.Value()->Start({.model = model, .active = tabs.Active(), ...});
+//   !started) {
 //       return started;
 //   }
 //   members.Value()->Update();   // 프레임마다
@@ -164,6 +173,9 @@ public:
     uint64 SelectedKey() const noexcept;
     // 멤버를 고르고 보인다. 그래프 선택은 비운다. 보이지 않는 멤버면 아무 일도 하지 않는다.
     void SelectMember(uint64 key) noexcept;
+    // key가 지금 도는 그래프인지다: 그 그래프를 가진 노드가 돈다. 주 그래프면 도는 상태를 보이고
+    // 있는 동안이다.
+    bool IsRunning(uint64 key) const noexcept;
     // 화면에 있는 줄이다. 없으면 null이다.
     AnimationGraphMemberRow* RowFor(uint64 key) const noexcept;
     uint32 CommandUser() const noexcept;
@@ -192,7 +204,9 @@ public:
     // 캔버스에 끌어 놓은 파라미터를 받는다(창의 GraphDropHandler). 이 탭의 끌기가 아니면
     // Unhandled와 거짓이다.
     ui::DragOverReply JudgeDrop(const GraphDropSpot& spot, const ui::DragEvent& event) noexcept;
-    bool DropMember(const GraphDropSpot& spot, const ui::DragEvent& event) noexcept;
+    // canvas는 놓은 캔버스다. 놓은 노드를 거기서 고른다.
+    bool DropMember(GraphCanvas& canvas, const GraphDropSpot& spot,
+                    const ui::DragEvent& event) noexcept;
     void LeaveDrop(const ui::DragEvent& event) noexcept;
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
@@ -235,6 +249,9 @@ private:
     void OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool own) noexcept override;
     void OnModelClosed() noexcept override;
 
+    // 활성 캔버스다. 시작한 뒤에는 늘 있다.
+    SharedPtr<GraphCanvas> Canvas() const noexcept;
+
     // ---- 목록(AnimationGraphMembersView.cpp) ----
     Result<void> BuildLayout() noexcept;
     Result<void> BuildTree() noexcept;
@@ -246,6 +263,8 @@ private:
     // 끄는 중이거나 이름을 고치는 중이면 다시 채우기를 미룬다.
     bool MustWait() const noexcept;
     bool IsRenaming() const noexcept;
+    // 도는 그래프의 줄을 강조한다.
+    void ShowRunning() noexcept;
     void OnTreeSelectionChanged(ui::SelectionCause cause) noexcept;
     void SelectSilently(uint64 key) noexcept;
     void RevealMember(uint64 key) noexcept;
@@ -359,6 +378,8 @@ private:
     bool started_ = false;
     bool rebuildPending_ = false;
     bool shownEditable_ = false;
+    // 마지막으로 강조한 실행 자료의 번호다. 0은 없다는 뜻이다.
+    uint64 shownLive_ = 0;
     // 이 보기가 고르거나 그래프로 옮기는 중이다. 서로의 선택을 풀지 않는다.
     bool syncing_ = false;
 };

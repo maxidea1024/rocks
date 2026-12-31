@@ -79,12 +79,18 @@ Result<void> AnimationGraphPreviewParameters::Initialize(Args&& args) noexcept {
 }
 
 AnimationGraphPreviewParameters::Seen AnimationGraphPreviewParameters::Look() const noexcept {
-    const bool showsPins = rows_->HasPins() && ui::Application::Find(*this) != nullptr;
+    const bool isFollowing = preview_->IsFollowing();
+    const bool showsPlayed =
+        (isFollowing || rows_->HasPins()) && ui::Application::Find(*this) != nullptr;
+    const AnimationGraphPreviewOuter::Content* const outer = preview_->ShownOuter();
     return {.values = preview_->Values().Revision(),
             .reads = preview_->Tree().ReadCount(),
-            .advances = showsPins ? preview_->AdvanceCount() : 0,
+            .outerValues = outer != nullptr ? outer->values.Revision() : 0,
+            .outerReads = outer != nullptr ? outer->tree.ReadCount() : 0,
+            .advances = showsPlayed ? preview_->AdvanceCount() : 0,
             .request = rows_->RequestRevision(),
-            .canRequest = rows_->CanRequest()};
+            .canRequest = rows_->CanRequest(),
+            .isFollowing = isFollowing};
 }
 
 bool AnimationGraphPreviewParameters::NeedsUpdate() const noexcept {
@@ -105,7 +111,9 @@ void AnimationGraphPreviewParameters::Update() noexcept {
 
     const Seen now = Look();
     // 핀의 값만 바뀐 프레임에는 줄의 상태가 그대로다.
-    const bool isStateSame = now.values == seen_.values && now.request == seen_.request;
+    const bool isStateSame = now.values == seen_.values && now.request == seen_.request &&
+                             now.outerValues == seen_.outerValues &&
+                             now.isFollowing == seen_.isFollowing;
     seen_ = now;
     rows_->ShowValues();
     if (!isStateSame) {

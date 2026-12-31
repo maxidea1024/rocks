@@ -6,6 +6,7 @@
 
 #include "ActorDuplicator.h"
 #include "DuplicateEntries.h"
+#include "DuplicateGraph.h"
 #include "ReservedRecord.h"
 #include "StructuralEntry.h"
 
@@ -35,17 +36,12 @@ Result<ActorDuplicateRefusal> CheckActorDuplicate(World& world, ObjectHandle act
         return Out::Success(ActorDuplicateRefusal::PrefabInstance);
     }
 
-    auto lease = world.Objects().AcquireType(world.Access(), actor);
-    if (!lease) {
-        return Out::Failure(lease.Error());
+    auto unsaved = detail::IsUnsavedActor(world, actor);
+    if (!unsaved) {
+        return Out::Failure(unsaved.Error());
     }
 
-    auto unsaveable = IsUnsaveableObject(world.Objects(), world.Access(), actor, lease.Value());
-    if (!unsaveable) {
-        return Out::Failure(unsaveable.Error());
-    }
-
-    if (unsaveable.Value() || world.IsTransientActor(actor) || world.IsEditorPreviewActor(actor)) {
+    if (unsaved.Value()) {
         return Out::Success(ActorDuplicateRefusal::Transient);
     }
 

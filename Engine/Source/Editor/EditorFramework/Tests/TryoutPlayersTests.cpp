@@ -15,6 +15,7 @@
 #include <Core/Move.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
+#include <EditorFramework/Shell/ShellTryoutSession.h>
 #include <EditorFramework/Shell/TryoutViewports.h>
 #include <Engine/Engine.h>
 #include <Gameplay/GameInstance.generated.h>
@@ -46,6 +47,7 @@ using namespace rocks;
 using namespace asset_test;
 using namespace tryout_session_test;
 using namespace tryout_window_test;
+using editor::ShellTryoutSession;
 using editor::TryoutActivity;
 using editor::TryoutExtension;
 using editor::TryoutPlayer;
@@ -372,14 +374,17 @@ TEST(TryoutPlayers_ReachesEverySession) {
     PlayersRig rig;
     REQUIRE(rig.ready);
     Engine* reached[3]{};
+    ShellTryoutSession sessions[3]{};
     uint32 count = 0;
-    const auto run = Delegate<void(Engine&)>::CreateLambda([&](Engine& engine) noexcept {
-        if (count < 3) {
-            reached[count] = &engine;
-        }
+    const auto run = Delegate<void(Engine&, const ShellTryoutSession&)>::CreateLambda(
+        [&](Engine& engine, const ShellTryoutSession& session) noexcept {
+            if (count < 3) {
+                reached[count] = &engine;
+                sessions[count] = session;
+            }
 
-        ++count;
-    });
+            ++count;
+        });
     CHECK(rig.players.RunInEverySession(run).Error() == ErrorCode::NotReady);
     REQUIRE(rig.Start(3));
     rig.Tick();
@@ -387,7 +392,13 @@ TEST(TryoutPlayers_ReachesEverySession) {
     CHECK(count == 3);
     for (int32 index = 0; index < 3; ++index) {
         CHECK(reached[index] == rig.players.At(index).Session()->GetEngine());
+        CHECK(sessions[index].player == index && sessions[index].playerCount == 3 &&
+              !sessions[index].isPaused);
     }
+
+    CHECK(sessions[0].id != 0 && sessions[0].id != sessions[1].id &&
+          sessions[1].id != sessions[2].id && sessions[0].id != sessions[2].id);
+    const uint32 lastId = sessions[2].id;
 
     // 프레임 안이면 아무 게임에도 닿지 않는다. 끝내기를 요청한 게임은 건너뛴다.
     rig.activity.ticking = true;
@@ -399,6 +410,17 @@ TEST(TryoutPlayers_ReachesEverySession) {
     CHECK(count == 5);
     rig.players.RequestStop();
     CHECK(rig.players.RunInEverySession(run).Error() == ErrorCode::NotReady);
+
+    // 다시 시작한 게임은 새 번호다.
+    rig.players.Finish();
+    REQUIRE(rig.Start(1));
+    rig.Tick();
+    rig.players.SetPaused(true);
+    rig.Tick();
+    count = 0;
+    REQUIRE(rig.players.RunInEverySession(run));
+    CHECK(count == 1 && sessions[0].id > lastId && sessions[0].playerCount == 1 &&
+          sessions[0].isPaused);
 }
 
 // 멈춤, 한 프레임 가기, 이어 가기를 함께 한다.

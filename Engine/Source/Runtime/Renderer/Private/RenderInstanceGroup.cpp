@@ -94,6 +94,11 @@ uint64 PayloadOccupied(const RenderInstancePayload& payload, uint32 chunk,
     return payload.occupied.IsEmpty() ? inside : payload.occupied[chunk] & inside;
 }
 
+// 자리마다의 경계 구를 갖는 묶음인가다.
+bool KeepsSpheres(const RenderInstanceGroupValues& values) noexcept {
+    return values.lodSelection == RenderInstanceLodSelection::Instance;
+}
+
 // 상자를 모으는 값이다.
 struct BoxSum {
     void Add(const Vec3d& low, const Vec3d& high) noexcept {
@@ -130,9 +135,9 @@ bool SameBounds(const RenderLocalBounds& left, const RenderLocalBounds& right) n
 
 RenderInstanceGroup::RenderInstanceGroup(Allocator& allocator) noexcept
     : allocator_(&allocator), locals_(allocator), randoms_(allocator), customData_(allocator),
-      generations_(allocator), occupied_(allocator), mirrored_(allocator), chunks_(allocator),
-      chunkDirty_(allocator), previous_(allocator), previousLocals_(allocator), moving_(allocator),
-      changedSlots_(allocator), scratchBits_(allocator) {
+      generations_(allocator), spheres_(allocator), occupied_(allocator), mirrored_(allocator),
+      chunks_(allocator), chunkDirty_(allocator), previous_(allocator), previousLocals_(allocator),
+      moving_(allocator), changedSlots_(allocator), scratchBits_(allocator) {
 }
 
 Result<void> RenderInstanceGroup::Reserve(const RenderInstanceGroupUpdate& update) noexcept {
@@ -153,6 +158,7 @@ Result<void> RenderInstanceGroup::Reserve(const RenderInstanceGroupUpdate& updat
     ensure(randoms_, slots);
     ensure(customData_, slots * update.values.customDataCount);
     ensure(generations_, slots);
+    ensure(spheres_, KeepsSpheres(update.values) ? slots : 0u);
     ensure(occupied_, chunks);
     ensure(mirrored_, chunks);
     ensure(chunks_, chunks);
@@ -176,6 +182,11 @@ const char* RenderInstanceGroup::Violation(const RenderInstanceGroupUpdate& upda
     if (!math::IsFinite(values.fadeStartDistance) || !math::IsFinite(values.fadeEndDistance) ||
         !math::IsFinite(values.minDrawDistance)) {
         return "a draw distance is not finite";
+    }
+
+    if (values.lodSelection > RenderInstanceLodSelection::Instance ||
+        !math::IsFinite(values.lodScreenScale) || values.lodScreenScale < 0.0f) {
+        return "the LOD selection is unknown or its screen scale is negative or not finite";
     }
 
     (void)scratchBits_.TryResize(usize{InstanceChunkCount(values.slotCount)} * ScratchPlanes);
@@ -300,6 +311,7 @@ RenderInstanceGroup::Changes RenderInstanceGroup::Apply(const RenderInstanceGrou
     Changes changes;
     if (update.all) {
         ApplyAll(update);
+        ResizeSpheres();
         allChangedFrame_ = frame;
         changes.shape = true;
         changes.materialInputs = true;
@@ -310,6 +322,7 @@ RenderInstanceGroup::Changes RenderInstanceGroup::Apply(const RenderInstanceGrou
     changes.shape = !update.transformSlots.IsEmpty() || !update.emptied.IsEmpty();
     changes.materialInputs = !update.randomSlots.IsEmpty() || !update.customSlots.IsEmpty();
     ApplySlots(update);
+    ResizeSpheres();
     BuildMoving();
     return changes;
 }
@@ -439,6 +452,22 @@ void RenderInstanceGroup::ApplySlots(const RenderInstanceGroupUpdate& update) no
     }
 }
 
+void RenderInstanceGroup::ResizeSpheres() noexcept {
+    if (!KeepsSpheres(values_)) {
+        spheres_ = Array<Vec4>(*allocator_);
+        return;
+    }
+
+    if (spheres_.IsEmpty()) {
+        for (uint8& chunk : chunkDirty_) {
+            chunk = 1;
+        }
+    }
+
+    // 자리는 Reserve가 잡았다.
+    (void)spheres_.TryResize(values_.slotCount);
+}
+
 void RenderInstanceGroup::SetLocal(uint32 slot, const RenderInstanceMatrix& local) noexcept {
     liveCount_ += TestAndSetBit(occupied_.View(), slot) ? 0u : 1u;
     locals_[slot] = local;
@@ -477,6 +506,7 @@ void RenderInstanceGroup::Reset() noexcept {
     randoms_.Clear();
     customData_.Clear();
     generations_.Clear();
+    spheres_.Clear();
     occupied_.Clear();
     mirrored_.Clear();
     chunks_.Clear();
@@ -613,6 +643,8 @@ void RenderInstanceGroup::UpdateChunk(uint32 chunk, const BoxSphereBounds<double
     BoxSum relative;
     BoxSum local;
     double largestRadius = 0.0;
+    double smallestRadius = NumericLimits<double>::Max();
+    const bool keepsSpheres = !spheres_.IsEmpty();
     for (uint64 left = occupied_[chunk]; left != 0; left &= left - 1) {
         const uint32 slot =
             chunk * InstanceChunkSlots + platform::PlatformMath::CountTrailingZeros64(left);
@@ -620,6 +652,13 @@ void RenderInstanceGroup::UpdateChunk(uint32 chunk, const BoxSphereBounds<double
             TransformBoxSphereBounds(mesh, InstanceWorldMatrix(locals_[slot], linearToWorld));
         relative.Add(drawn.origin - drawn.boxExtent, drawn.origin + drawn.boxExtent);
         largestRadius = math::Max(largestRadius, drawn.sphereRadius);
+        if (keepsSpheres) {
+            smallestRadius = math::Min(smallestRadius, drawn.sphereRadius);
+            spheres_[slot] =
+                Vec4(static_cast<float>(drawn.origin.x), static_cast<float>(drawn.origin.y),
+                     static_cast<float>(drawn.origin.z), static_cast<float>(drawn.sphereRadius));
+        }
+
         const BoxSphereBounds<double> placed =
             TransformBoxSphereBounds(mesh, InstanceLocalMatrix(locals_[slot]));
         local.Add(placed.origin - placed.boxExtent, placed.origin + placed.boxExtent);
@@ -631,6 +670,7 @@ void RenderInstanceGroup::UpdateChunk(uint32 chunk, const BoxSphereBounds<double
     out.localMin = OutwardFloat3(local.minimum, false);
     out.localMax = OutwardFloat3(local.maximum, true);
     out.largestRadius = OutwardFloat(largestRadius, true);
+    out.smallestRadius = keepsSpheres ? math::Max(OutwardFloat(smallestRadius, false), 0.0f) : 0.0f;
 }
 
 void RenderInstanceGroup::MergeChunks() noexcept {

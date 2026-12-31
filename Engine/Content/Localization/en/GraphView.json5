@@ -188,6 +188,18 @@
     "GraphView.ConnectFeedback.PlaceNode": {
       "source": "Place a new node."
     },
+    "GraphView.ConnectFeedback.Relink": {
+      "source": "Move connection"
+    },
+    "GraphView.ConnectFeedback.RelinkBreaksOthers": {
+      "source": "Would break another connection"
+    },
+    "GraphView.ConnectFeedback.RelinkMany": {
+      "source": "Move {Count} connections"
+    },
+    "GraphView.ConnectFeedback.RelinkMismatch": {
+      "source": "This connection cannot go there"
+    },
     "GraphView.ConnectFeedback.ReplaceBoth": {
       "source": "Replace existing connections"
     },
@@ -238,9 +250,6 @@
     },
     "GraphView.ContextMenu.BreakThisLink": {
       "source": "Break This Link"
-    },
-    "GraphView.ContextMenu.Delete": {
-      "source": "Delete"
     },
     "GraphView.ContextMenu.DeleteOrphanedPin": {
       "source": "Delete Orphaned Pin"
@@ -562,6 +571,9 @@
     "GraphView.QuickJump.SetTitle": {
       "source": "Set Quick Jump",
       "note": "Undo history entry"
+    },
+    "GraphView.RelinkConnection": {
+      "source": "Relink Connection"
     },
     "GraphView.RenameComment": {
       "source": "Rename Comment"

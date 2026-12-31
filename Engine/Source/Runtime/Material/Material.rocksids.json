@@ -556,6 +556,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MaterialInstance::overrideVirtualizedGeometry",
+      "id": "3afd31381aa240989fc79e5fe09f5fa9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MaterialInstance::overridesLayerStack",
       "id": "4783056a85404d58b1d154f25d455ab5",
       "aliases": [],

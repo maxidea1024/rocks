@@ -490,7 +490,8 @@ TEST(EnginePlume_EffectNoSubsystem) {
     CHECK(fixture.world->IsPendingDestroy(component));
 }
 
-// 아직 쓰지 않는 필드를 바꾸면 필드마다 한 번 경고하고, 실행 중 setter는 Unsupported다.
+// 아직 쓰지 않는 필드를 바꾸면 필드마다 한 번 경고하고, 실행 중 setter는 Unsupported다. 그리기
+// 필드(renderingEnabled·maxTimeBeforeForceUpdateTransform)는 PU6c2부터 쓰므로 경고하지 않는다.
 TEST(EnginePlume_EffectDeferredFields) {
     Fixture fixture;
     REQUIRE(fixture.started);
@@ -499,18 +500,21 @@ TEST(EnginePlume_EffectDeferredFields) {
     const ObjectHandle component = fixture.Spawn();
     REQUIRE(fixture.On(component, [](EffectComponent& value) noexcept {
         value.renderingEnabled = false;
+        value.maxTimeBeforeForceUpdateTransform = 1.0f;
         value.allowScalability = false;
     }));
     REQUIRE(fixture.Load(component, SystemAsset, fixture.data));
     REQUIRE(fixture.On(component, [](EffectComponent& value) noexcept {
         value.Activate(true);
         value.Activate(true);
-        CHECK(value.SetRenderingEnabled(true).Error() == ErrorCode::Unsupported);
+        CHECK(!value.IsRenderingEffective());
+        CHECK(value.SetRenderingEnabled(true));
+        CHECK(value.renderingEnabled);
+        CHECK(value.IsRenderingEffective());
         CHECK(value.SetAllowScalability(true).Error() == ErrorCode::Unsupported);
-        CHECK(!value.renderingEnabled);
         CHECK(!value.allowScalability);
     }));
-    CHECK(logs.Count(DeferredWarning) == 2);
+    CHECK(logs.Count(DeferredWarning) == 1);
 }
 
 // 실효 phase(8.22.6절): ForceFirst·ForceLast·컴포넌트 tick 단계, 부착 부모 선행(없음·PrePhysics·

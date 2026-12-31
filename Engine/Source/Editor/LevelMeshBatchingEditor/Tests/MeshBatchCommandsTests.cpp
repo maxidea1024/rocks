@@ -156,6 +156,69 @@ TEST(MeshBatchCommands_CreateAsksForAFreeNameBesideTheLevel) {
     CHECK(scene.prompts.asked == 4);
 }
 
+// 물음이 열린 채 명령이 사라지면 그 뒤의 답은 아무것도 하지 않는다.
+TEST(MeshBatchCommands_LateAnswersDoNothing) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    {
+        CommandScene scene(env);
+        REQUIRE(scene.ready);
+        scene.prompts.holds = true;
+        scene.Create();
+        REQUIRE(scene.prompts.held.IsBound());
+        scene.kept.Reset();
+        scene.prompts.held.Execute(BatchPath);
+        CHECK(!scene.jobs.HasAsset(BatchPath));
+    }
+
+    CommandScene scene(env);
+    REQUIRE((scene.ready && scene.jobs.scene.levels->Open(FixedId(OtherLevelId))));
+    REQUIRE(!scene.jobs.scene.Spawn().IsNull());
+    scene.saving.holds = true;
+    scene.Create();
+    REQUIRE((scene.saving.asked == 1 && scene.saving.held.IsBound()));
+    scene.kept.Reset();
+    scene.saving.held.Execute();
+    CHECK(!scene.jobs.HasAsset(BatchPath));
+}
+
+// 갱신과 다시 만들기의 저장 물음도 같다.
+TEST(MeshBatchCommands_LateSavingAnswersDoNothing) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CommandScene scene(env);
+    REQUIRE((scene.ready && scene.jobs.OpenMain()));
+    scene.Create();
+    const ObjectHandle picked[] = {scene.PlaceBatchActor()};
+    REQUIRE((!picked[0].IsNull() && scene.Select(picked)));
+    const AssetId prefab = scene.IdOf(BatchPath);
+    REQUIRE((!prefab.IsNull() && scene.SetDirty(FixedId(OtherLevelId), true)));
+    const editor::WorldDocument& document = *scene.jobs.scene.levels->Document();
+    const usize records = document.History().UndoCount();
+    const ContentHash content = scene.ContentOf(BatchPath);
+
+    scene.saving.holds = true;
+    mesh_batch_test::ScriptedSaving::Continuation late[4];
+    scene.commands.UpdateBatchesOf(FixedId(OtherLevelId));
+    late[0] = Move(scene.saving.held);
+    scene.commands.RebuildPrefab(prefab);
+    late[1] = Move(scene.saving.held);
+    scene.commands.RebuildSelectedActors();
+    late[2] = Move(scene.saving.held);
+    scene.commands.UpdateOpenLevel();
+    late[3] = Move(scene.saving.held);
+    REQUIRE(scene.saving.asked == 4);
+
+    REQUIRE(scene.SetDirty(FixedId(OtherLevelId), false));
+    scene.kept.Reset();
+    for (const auto& answer : late) {
+        REQUIRE(answer.IsBound());
+        answer.Execute();
+    }
+
+    CHECK((document.History().UndoCount() == records && scene.ContentOf(BatchPath) == content));
+}
+
 // 열린 레벨을 고친 채 묶으면 먼저 저장을 묻는다.
 TEST(MeshBatchCommands_CreateAsksToSaveTheOpenLevel) {
     AssetEnv env;

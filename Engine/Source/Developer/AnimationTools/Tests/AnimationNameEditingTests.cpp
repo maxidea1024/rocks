@@ -1,6 +1,7 @@
 #include <Animation/Tests/ClipTestSupport.h>
 #include <AnimationTools/AnimationAdditiveTag.h>
 #include <AnimationTools/AnimationNameEditing.h>
+#include <AnimationTools/AnimationSlotTag.h>
 #include <AnimationTools/AnimationTypeHooks.h>
 #include <AnimationTools/NameReplacePlan.h>
 #include <Base/InitializerList.h>
@@ -274,8 +275,10 @@ TEST(AnimationNameEditing_TagsNames) {
         AssetTagSink none(env.allocator);
         REQUIRE(collect(clip, ClipType(), 0x7a0, none) &&
                 collect(skeleton, SkeletonType(), 0x7a1, none));
-        // 이름이 없어도 클립의 가산 종류는 남는다.
-        REQUIRE(none.Tags().Size() == 1u);
+        // 이름이 없어도 클립의 가산 종류와 스켈레톤의 슬롯 태그는 남는다.
+        REQUIRE(none.Tags().Size() == 2u);
+        CHECK(none.Tags()[1].key.View() == AnimationSlotTagKey &&
+              none.Tags()[1].value.View() == NoAnimationSlotTagValue);
         CHECK(none.Tags()[0].key.View() == AnimationAdditiveTagKey &&
               none.Tags()[0].value.View() == AnimationAdditiveTagValue(AdditiveType::None));
     }
@@ -309,11 +312,17 @@ TEST(AnimationNameEditing_TagsNames) {
     REQUIRE(asset_test::WithBorrow<Skeleton>(source, skeleton, [&](Skeleton& value) noexcept {
         SkeletonCurveInfo curve(source.ObjectAllocator());
         curve.name = Intern(*source.Names(), "Blink");
-        return value.curves.TryPushBack(Move(curve)).IsOk();
+        AnimationSlotGroup group(source.ObjectAllocator());
+        group.name = Intern(*source.Names(), "Body");
+        return group.slots.TryPushBack(Intern(*source.Names(), "UpperBody")) &&
+               value.slotGroups.TryPushBack(Move(group)) && value.curves.TryPushBack(Move(curve));
     }));
     AssetTagSink curves(env.allocator);
     REQUIRE(collect(skeleton, SkeletonType(), 0x7a1, curves));
-    CHECK(curves.Tags().Size() == 1u && curves.Tags()[0].value.View() == "Blink");
+    REQUIRE(curves.Tags().Size() == 2u);
+    CHECK(curves.Tags()[0].value.View() == "Blink");
+    CHECK(curves.Tags()[1].key.View() == AnimationSlotTagKey &&
+          curves.Tags()[1].value.View() == "UpperBody");
     tokens.Clear();
 }
 

@@ -21,9 +21,14 @@
 #include <GraphView/GraphInnerPinHost.h>
 #include <GraphView/GraphPinValueSink.h>
 #include <GraphView/GraphPinValueWriter.h>
+#include <GraphView/GraphNodeActivity.h>
+#include <GraphView/GraphNodeActivitySource.h>
 #include <GraphView/GraphNodeBodySource.h>
 #include <GraphView/GraphNodeButton.h>
 #include <GraphView/GraphNodeControls.h>
+#include <GraphView/GraphNodeLiveContentSource.h>
+#include <GraphView/GraphNodeMark.h>
+#include <GraphView/GraphNodeMarkSource.h>
 #include <GraphView/GraphPinPresenter.h>
 #include <GraphView/GraphPinVisibility.h>
 #include <GraphView/GraphPreviewWire.h>
@@ -73,13 +78,20 @@ inline constexpr float GraphFadedOpacity = 0.5f;
 class GraphActionDragOperation;
 class GraphActionMenu;
 struct GraphArrangeGroups;
+struct GraphArrowEntry;
+class GraphArrowLayer;
+class GraphCaptionLayer;
 class GraphCommentLayer;
 struct GraphBoxItem;
+struct GraphConnectLine;
 struct GraphNodeContent;
+struct GraphNodeToolTip;
 class GraphNodeElement;
 class GraphNodeLayer;
+class GraphNodeMarkLayer;
 class GraphOverlayLayer;
 struct GraphPointerModifiers;
+class GraphThumbnail;
 class GraphWireLayer;
 
 // 그래프 캔버스다(Docs/Design/NodeGraph 11.4절 NG5a — UE SNodePanel·SGraphPanel의 배경·이동·확대).
@@ -222,6 +234,12 @@ public:
     // 받지 않는다. canHandle은 두 명령을 켤지 정한다(비면 언제나 켠다). 꺼진 명령의 키는 캔버스가
     // 받지 않는다. 캔버스가 쥔다. GraphNavigator가 쓴다.
     void SetOnNavigate(NavigateHandler&& handler, CanNavigateHandler&& canHandle = {}) noexcept;
+    // 보던 그래프가 문서에서 사라졌으면 남은 부모로 지금 옮긴다. 다음 배치가 할 일이다. 뒤에 가려져
+    // 배치하지 않는 캔버스에 부른다(GraphTabs).
+    void SyncGraph() noexcept;
+    // 초점이 밖에서 이 캔버스나 그 자손(핀 값 칸 등)으로 들어왔을 때 부른다. 초점 통지 안이므로
+    // 화면 나무와 초점을 바꾸지 않는다. 캔버스가 쥔다. GraphTabs가 활성 캔버스를 정하는 데 쓴다.
+    void SetOnFocusEntered(Delegate<void()>&& handler) noexcept;
     // 노드의 제목이 문서의 변경 없이 바뀌었을 때 부른다(핀 처리기를 바꾸거나 처리기의 답이
     // 달라졌다). 노드 제목을 캔버스 밖에 보이는 쪽이 다시 읽는다. 배치 안에서도 부르므로 거기서
     // 문서를 고치지 않는다. 캔버스가 쥔다. GraphNavigator가 쓴다.
@@ -232,6 +250,15 @@ public:
     // 사용 예(도구 모음의 단추):
     //   (void)canvas->Navigate(GraphNavigation::Parent);
     bool Navigate(GraphNavigation where) noexcept;
+
+    // 모델을 고칠 수 있어도 이 캔버스에서는 고치지 못하게 한다. 고르기와 보기 옮기기는 된다. 켜면
+    // 하던 몸짓을 취소하고 메뉴를 닫는다.
+    //
+    // 사용 예(다른 그래프를 곁에 보이기만 할 때):
+    //   canvas->SetReadOnly(true);
+    void SetReadOnly(bool isReadOnly) noexcept;
+    // 이 캔버스에서 고칠 수 없는가다(SetReadOnly, 읽기 전용 모델, 모델 없음).
+    bool IsReadOnly() const noexcept;
 
     const GraphViewTransform& View() const noexcept {
         return view_;
@@ -548,12 +575,45 @@ public:
     //       [this](const GraphPinRef& pin) noexcept { return DescribePin(pin); }));
     void SetPinToolTipSource(PinToolTipSource&& source) noexcept;
     // 떠 있는 핀 툴팁의 글을 다시 묻는다. 글이 자주 바뀌는 쪽(재생 중인 값)이 부른다. 툴팁은 닫히지
-    // 않는다. 떠 있지 않으면 할 일이 없다.
+    // 않는다. 핀에 들어갈 때 비었던 글이 생겼으면 그때부터 툴팁을 단다.
     void RefreshPinToolTip() noexcept;
     // 연결선의 세기를 주는 쪽이다(GraphWireActivity.h). 빈 처리기를 주면 평소 모양이다. 캔버스가
     // 쥔다. 세기가 바뀌면 RefreshWireActivity를 부른다.
     void SetWireActivitySource(GraphWireActivitySource&& source) noexcept;
     void RefreshWireActivity() noexcept;
+    // 도는 그래프의 상태를 노드에 보이는 처리기다(11.4.24절 GD-V178). null이면 모든 노드가 평소
+    // 모양이다. 처리기가 쓰는 재료보다 캔버스가 오래 살면 먼저 뗀다. 문서는 바뀌지 않는다.
+    void SetNodeActivitySource(const SharedPtr<GraphNodeActivitySource>& source) noexcept;
+    // 지금 그래프의 모든 노드에 상태를 다시 묻는다. 값이 바뀐 프레임마다 부른다. 노드의 크기는 다시
+    // 재지 않는다. 처리기가 없으면 할 일이 없다.
+    //
+    // 사용 예:
+    //   running->Read(trace);
+    //   canvas->RefreshNodeActivity();
+    //   canvas->RefreshWireActivity();
+    void RefreshNodeActivity() noexcept;
+    // node의 지금 상태다(값은 0에서 1로 잘랐다). 없는 노드면 None이다.
+    GraphNodeActivity NodeActivity(Guid node) const noexcept;
+    // 활동의 글의 층이다(시험·진단).
+    const GraphCaptionLayer* CaptionLayer() const noexcept;
+
+    // 노드 안의 실행 칸을 주는 처리기다(11.4.24절 GD-V182). null이면 모든 노드가 처음 크기로
+    // 돌아간다. 처리기가 쓰는 재료보다 캔버스가 오래 살면 먼저 뗀다.
+    void SetNodeLiveContentSource(const SharedPtr<GraphNodeLiveContentSource>& source) noexcept;
+    // 지금 그래프의 모든 노드에 실행 칸의 크기를 다시 묻고, 달라진 노드만 다시 채운다. 대상을
+    // 고르거나 없앨 때 부른다.
+    void RefreshNodeLiveContent() noexcept;
+
+    // 노드의 왼쪽 위 모서리에 누를 수 있는 작은 표시를 다는 처리기다(11.4.25절 GD-V184). null이면
+    // 표시가 없다. 처리기가 쓰는 재료보다 캔버스가 오래 살면 먼저 뗀다. 문서는 바뀌지 않는다.
+    void SetNodeMarkSource(const SharedPtr<GraphNodeMarkSource>& source) noexcept;
+    // 화면 둘레의 노드에 표시를 다시 묻는다(다음 배치에서). 표시가 바뀐 때만 부른다. 새로 보이는
+    // 노드에는 부르지 않아도 묻는다.
+    void RefreshNodeMarks() noexcept;
+    // 마지막 배치에서 놓인 node의 표시 상자(패널 좌표)다. 표시가 없거나, 화면 둘레에 없거나, 다른
+    // 노드가 가렸으면 비었다.
+    Optional<Box2<float>> NodeMarkBounds(Guid node) const noexcept;
+
     // 마지막 배치에서 화면 안에 있는 연결선을 edges 끝에 더한다. 오류: 할당 실패.
     Result<void> CollectVisibleWires(Array<nodegraph::GraphEdge>& edges) const noexcept;
 
@@ -570,6 +630,8 @@ public:
     // 패널 좌표 점의 적중이다(위에 그린 노드부터 — 핀 위젯 상자는 MediumDetail 이상). 배치 전이면
     // 없음이다.
     GraphHit HitTestGraph(Vec2 panelPoint) const noexcept;
+    // 화살표의 끝을 빼고 적중을 찾는다(메뉴와 놓기처럼 다시 잇지 않는 조작 — GD-V173).
+    GraphHit HitTestItems(Vec2 panelPoint) const noexcept;
     // 핀의 연결선 끝점이다(패널 좌표 — 패널 밖 노드도 있다). 노드·핀이 없거나 측정 전이면 비었다.
     Optional<Vec2> PinEndpoint(const GraphPinRef& pin) const noexcept;
     // 노드의 측정 상자다(그래프 좌표, 말풍선 제외). 노드가 없거나 측정 전이면 비었다.
@@ -888,6 +950,15 @@ public:
     void SetCornerText(const Text& text) noexcept;
     // 지금 글의 레이블이다(없으면 null — 시험·진단).
     const ui::TextLabel* CornerLabel() const noexcept;
+    // 그래프 왼쪽 위에 뜨는 경고다. 보이는 것이 문서와 다를 때처럼, 그래프를 보는 동안 알아야 하는
+    // 것을 적는다. 노드 위에 그리고 누름은 받지 않는다. 빈 글이면 없앤다. 만들지 못하면 Warning이고
+    // 알림이 없는 채다.
+    //
+    // 사용 예:
+    //   canvas->SetNotice(isOld ? Text(OldVersionText) : Text());
+    void SetNotice(const Text& text) noexcept;
+    // 지금 알림의 상자다(없으면 null — 시험·진단).
+    const ui::Element* NoticeBox() const noexcept;
     bool CanCutSelection() const noexcept;
     bool CanPasteClipboard() const noexcept;
     bool CanDuplicateSelection() const noexcept;
@@ -1045,6 +1116,11 @@ public:
     usize PreviewWireCount() const noexcept;
     Optional<GraphPreviewWire> PreviewWireAt(usize index) const noexcept;
 
+    // 화살표의 끝을 끌어 다시 잇는 중인가다(11.4.23절 GD-V173).
+    bool IsRelinking() const noexcept {
+        return leftGesture_ == LeftGesture::Relink;
+    }
+
     // 그리는 marquee 사각형이다(그래프 좌표 — 움직임 문턱을 넘은 뒤만, 진단·시험).
     Optional<Box2<float>> MarqueeBox() const noexcept;
     // 노드 drag bracket이 열려 있는지다(진단·시험).
@@ -1081,6 +1157,16 @@ public:
     // 노드 Element 수와 찾기다(시험·진단).
     usize NodeElementCount() const noexcept;
     const GraphNodeElement* FindNodeElement(Guid node) const noexcept;
+    // node가 두 노드 사이의 화살표 위에 놓이는 연결 노드인가다(11.4.23절 GD-V169). 자리를 캔버스가
+    // 정하므로 옮길 수 없고, 문서에 적힌 자리는 뜻이 없다. 보이는 그래프에 없으면 거짓이다.
+    //
+    // 사용 예(노드의 자리로 판정하기 앞):
+    //   if (canvas.IsLinkNode(node)) {
+    //       continue;
+    //   }
+    bool IsLinkNode(Guid node) const noexcept;
+    // 화살표의 층이다(시험·진단).
+    const GraphArrowLayer* ArrowLayer() const noexcept;
     // 마지막 배치에서 node가 화면에 걸쳤는지다. 보이지 않는 노드의 일을 미룰 때 쓴다.
     bool IsNodeInView(Guid node) const noexcept;
     // 그리기 순서 index번째 노드 Element다(그래프 노드 순서 — 범위 밖이면 null).
@@ -1110,6 +1196,7 @@ public:
     void OnKeyCancelled(uint32 userId, input::Key key) noexcept override;
     void OnFocusLost(uint32 userId) noexcept override;
     void OnFocusHolderEnabledChanged(uint32 user, bool enabled) noexcept override;
+    void OnFocusWithinChanged(uint32 user, bool within) noexcept override;
     // 주석 제목은 이동, 가장자리는 크기 조절 커서다(고칠 수 있을 때만).
     input::MouseCursor QueryMouseCursor(Vec2 position) const noexcept override;
 
@@ -1121,6 +1208,8 @@ private:
         NodePress,
         // 노드·주석 drag bracket이 열렸다.
         NodeDrag,
+        // 테두리 노드의 테두리를 눌렀다(문턱 안 — 떼면 클릭, 넘으면 연결 drag — 11.4.23절).
+        BorderPress,
         // 주석 가장자리를 눌렀다(문턱 안 — 떼면 클릭, 넘으면 크기 조절).
         CommentEdgePress,
         // 주석 크기 조절 bracket이 열렸다.
@@ -1129,6 +1218,8 @@ private:
         Marquee,
         // 핀에서 연결 drag 중이다(NG5d — 문턱 없이 누를 때부터).
         Connect,
+        // 화살표의 끝을 끄는 중이다(11.4.23절 GD-V173 — 문턱 없이 누를 때부터).
+        Relink,
         // 자르기 선을 긋는 중이다(11.4.15절 GD-V128 — 문턱 안에서 떼면 누른 연결선 하나).
         Slice,
         // 핀을 Shift로 눌렀다(문턱 안에서 떼면 표시, 넘으면 연결 복사 — 11.4.15절 GD-V129).
@@ -1136,6 +1227,8 @@ private:
         // 노드의 단추를 눌렀다(11.4.11절 ME0c·11.4.17절 — 놓을 때 위에 있으면 그 일을 한다, drag
         // 없음).
         ButtonPress,
+        // 노드의 표시를 눌렀다(11.4.25절 GD-V184 — 놓을 때 정한다, drag 없음).
+        NodeMarkPress,
         // 취소·실패한 몸짓이다(버튼을 뗄 때 capture만 놓는다).
         Ended
     };
@@ -1144,6 +1237,20 @@ private:
     struct DragNode {
         Guid node;
         Vec2 start;
+    };
+
+    // 화살표의 끝을 끄는 동안의 상태다(11.4.23절 GD-V173).
+    struct RelinkDrag {
+        explicit RelinkDrag(Allocator& allocator) noexcept : links(allocator) {
+        }
+
+        GraphArrowEnd end;
+        // 옮길 연결 노드다. 비었으면 edge를 옮긴다.
+        Array<Guid> links;
+        nodegraph::GraphEdge edge;
+        // 포인터 아래의 새 끝과, 그리로 옮길 수 있는가다.
+        Optional<GraphPinRef> target;
+        bool allowed = false;
     };
 
     // 노드 하나의 화면 상태다(인접 간선 — GD15, 다시 채움 판단용 배치 값).
@@ -1167,6 +1274,11 @@ private:
         bool looksStale = false;
         // 핀 흐림을 정한 연결 drag 판정의 번호다(connectDimEpoch_와 다르면 다시 정한다).
         uint32 dimEpoch = 0;
+        // 처리기가 마지막으로 답한 상태다(범위 안으로 자른 값). 노드를 다시 채워도 남는다.
+        GraphNodeActivity activity;
+        // 처리기가 답한 표시와 그때의 nodeMarkRevision_이다. 다르면 보일 때 다시 묻는다.
+        GraphNodeMark mark;
+        uint64 markRevision = 0;
     };
 
     // 노드 하나의 진단 표지다(가장 높은 심각도와 줄로 나눈 글 전부).
@@ -1346,6 +1458,8 @@ private:
     Result<nodegraph::ConnectCheck> CheckConnectPins(const nodegraph::GraphReadView& view,
                                                      const GraphPinRef& start,
                                                      const GraphPinRef& other) noexcept;
+    // lines를 피드백 상자로 보인다(비면 지운다). 줄의 글을 가져간다.
+    void ShowConnectLines(Array<GraphConnectLine>& lines) noexcept;
     // 피드백 상자(ui::ToolTip)를 지금 문구로 다시 만들어 덧층에 둔다(문구가 없으면 지운다).
     void RebuildConnectFeedback() noexcept;
     // 노드 하나의 핀 흐림을 시작 핀 판정으로 다시 정한다.
@@ -1360,6 +1474,7 @@ private:
                              Array<GraphPinRef>& pins) noexcept;
     // 미리보기 선과 피드백 자리를 정한다(배치에서 — 노드를 놓은 뒤).
     void PlaceConnectPreview() noexcept;
+    void PlaceWirePreview() noexcept;
     bool IsConnectStart(const GraphPinRef& pin) const noexcept;
     // 시작 핀의 연결선 모양이다(미리보기 선).
     GraphWireLook ConnectStartLook(const GraphPinRef& pin) const noexcept;
@@ -1581,6 +1696,8 @@ private:
 
     // 펼친 노드의 본문을 채우거나 뗀다(FillNode — 실패는 Warning, 자리는 빈 채다).
     void FillNodeBody(Guid node, bool shown, GraphNodeElement& element) noexcept;
+    // 실행 칸의 내용을 채우거나 뗀다(규칙은 FillNodeBody와 같다).
+    void FillNodeLiveContent(Guid node, bool shown, GraphNodeElement& element) noexcept;
     // 노드 Element를 다시 채우거나 만든 뒤 화살표 줄 바탕을 맞춘다. 다시 채우지 않은 Element의
     // 바탕은 둔다. 다시 채운 Element는 줄이 옮겨졌을 수 있어 hover를 지우고(다음 포인터 이동이 다시
     // 건다), 누르는 중의 Pressed만 되건다.
@@ -1768,10 +1885,22 @@ private:
     void SetHover(const Optional<GraphPinRef>& pin,
                   const Optional<nodegraph::GraphEdge>& wire) noexcept;
     // hover 핀이나 연결선의 툴팁을 달거나 뗀다(GraphCanvasActivity.cpp). hover가 바뀔 때 부른다.
-    void UpdatePinToolTip() noexcept;
+    void UpdateToolTip() noexcept;
     // 연결선 툴팁의 두 끝이다(11.4.15절 GD-V132). 끝 핀이 없으면 거짓이다.
     bool HoveredWireEnds(PinSlot& from, PinSlot& to) const noexcept;
     // 그 글이다(접근성 설명 — 줄마다 노드 제목이나 핀 이름).
+    // 노드 툴팁이다(GraphCanvasNodeToolTip.cpp — 11.4.23절 GD-V174).
+    // 지금 올린 것이 노드 툴팁을 띄울 자리인가다.
+    bool OffersNodeToolTip() const noexcept;
+    // 올린 노드가 바뀌었다. 노드 툴팁만 맞추고 떠 있는 핀 툴팁은 건드리지 않는다.
+    void FollowNodeToolTip() noexcept;
+    // 노드 툴팁을 달았으면 닫고 늦춤부터 다시 기다린다.
+    void RestartNodeToolTip() noexcept;
+    // 떠 있는 작은 그림에서 모델과 처리기를 뗀다.
+    void ClearNodeThumbnail() noexcept;
+    Result<SharedPtr<ui::Element>> MakeNodeToolTip() noexcept;
+    Result<void> DescribeHoveredNode(GraphNodeToolTip& out) noexcept;
+    Result<SharedPtr<GraphThumbnail>> MakeNodeThumbnail(const GraphNodeToolTip& content) noexcept;
     Text HoveredWireToolTip() const noexcept;
     Result<SharedPtr<ui::Element>> MakeWireToolTip() noexcept;
     // 포인터 아래 핀의 툴팁 글이다(없으면 빈 Text).
@@ -1784,6 +1913,76 @@ private:
     // 재경유 점이다(11.4.15절 NG6c1 — GraphCanvasReroute.cpp).
     // 점으로 그리는 재경유면 그 Element, 아니면 null이다.
     const GraphNodeElement* RerouteDot(Guid node) const noexcept;
+
+    // 테두리 노드다(GraphCanvasBorder.cpp — 11.4.23절 GD-V168).
+    // node가 테두리 노드면 그 Element다(아니면 nullptr).
+    const GraphNodeElement* BorderNode(Guid node) const noexcept;
+    // 테두리 노드의 direction 쪽 핀이다(테두리 노드가 아니거나 그쪽 핀이 없으면 비었다).
+    Optional<GraphPinRef> BorderPin(Guid node, nodegraph::PinDirection direction) const noexcept;
+    // 노드 로컬 점이 테두리면 hit을 출력 핀으로 바꾼다. hit은 노드로 들어온다.
+    void HitTestBorder(const GraphNodeElement& node, Vec2 local, GraphHit& hit) const noexcept;
+    // 테두리의 적중을 본문의 것으로 바꾼다. 다른 적중은 그대로다.
+    GraphHit BorderAsNode(GraphHit hit) const noexcept;
+    // 테두리의 누름이다. 끌면 이을 누름을 시작했으면 참이다. 본문처럼 다룰 누름이면 hit을 노드로
+    // 바꾸고 거짓이다.
+    bool PressBorder(const ui::PointerEvent& event, GraphHit& hit) noexcept;
+    // 문턱을 넘은 끌기다. 누른 테두리에서 연결 drag를 시작한다(시작하지 못하면 Ended).
+    void StartBorderConnect(Vec2 local) noexcept;
+    // 다시 잇기다(GraphCanvasRelink.cpp — 11.4.23절 GD-V173).
+    // 점에서 잡을 수 있는 가장 가까운 화살표 끝을 hit에 채운다(없으면 거짓이고 hit은 그대로다).
+    bool HitTestArrowEnds(Vec2 graphPoint, GraphHit& hit) const noexcept;
+    // 손잡이를 보일 끝을 바꾼다.
+    void SetHoverArrowEnd(const Optional<GraphArrowEnd>& end) noexcept;
+    // 화살표 끝의 누름이다. 다시 잇기를 시작했으면 참이고, 다른 누름으로 다룰 것이면 거짓이다.
+    bool PressArrowEnd(const ui::PointerEvent& event, const GraphArrowEnd& end,
+                       Vec2 local) noexcept;
+    // 점 아래에서 새 끝이 될 핀이다.
+    Optional<GraphPinRef> RelinkTargetAt(Vec2 local) const noexcept;
+    void MoveRelink(Vec2 local) noexcept;
+    // target으로 옮길 수 있는지 정하고 보일 줄을 lines에 더한다.
+    void CheckRelinkTarget(const GraphPinRef& target, Array<GraphConnectLine>& lines) noexcept;
+    // 놓는다. 옮길 수 있으면 실행 취소 하나로 옮긴다.
+    void EndRelink(Vec2 local) noexcept;
+    void DiscardRelink() noexcept;
+    // 옮긴 뒤의 화살표와 피드백의 자리를 정한다(배치에서).
+    void PlaceRelinkPreview() noexcept;
+    // 연결 drag가 node의 핀에서 시작했는가다.
+    bool StartsConnect(Guid node) const noexcept;
+    // 연결 drag의 상대가 될 핀이 없는 테두리 노드 위인가다. 놓아도 빈 곳이 아니라 아무 일이 없다.
+    bool RefusesConnect(const GraphHit& hit) const noexcept;
+    // 연결 drag에서 이을 수 없는 테두리 노드를 흐리게 한다.
+    void ApplyBorderDim(const nodegraph::GraphReadView& view, GraphNodeElement& element) noexcept;
+    // 관련 없는 노드, 이을 수 없는 노드, 돌지 않는 노드의 흐림 가운데 가장 낮은 투명도다. 노드의
+    // 투명도는 여기서만 정한다.
+    float NodeOpacity(Guid node, const NodeEntry& entry) const noexcept;
+    // NodeOpacity를 노드와 그 글에 준다.
+    void ApplyNodeOpacity(Guid node, NodeEntry& entry) noexcept;
+    // 상태를 노드에 준다. 글의 번호가 바뀌었으면 참이다.
+    bool ApplyNodeActivity(Guid node, const GraphNodeActivity& activity, NodeEntry& entry) noexcept;
+    // 화살표 하나의 세기다(연결 노드들의 상태에서).
+    float ArrowActivity(const GraphArrowEntry& arrow) const noexcept;
+    // 화살표마다의 세기를 다시 정하고 바뀌었으면 다시 그린다.
+    void RefreshArrowActivity() noexcept;
+    // 화면 둘레의 노드 위에 글을 놓는다(배치에서, 노드를 놓은 뒤).
+    Result<void> PlaceCaptions(const ui::Geometry& geometry) noexcept;
+
+    // 노드의 표시다(GraphCanvasNodeMarks.cpp — 11.4.25절 GD-V184).
+    // 패널 점 위의 표시의 노드다. 연결이나 에셋을 끌어 놓을 자리에는 쓰지 않는다.
+    Optional<Guid> NodeMarkAt(Vec2 panelPoint) const noexcept;
+    // 올린 표시를 바꾸고 툴팁을 맞춘다. 노드의 hover는 SetHoverNode가 따로 바꾼다.
+    void SetHoverNodeMark(const Optional<Guid>& node) noexcept;
+    Text HoveredNodeMarkToolTip() const noexcept;
+    Result<SharedPtr<ui::Element>> MakeNodeMarkToolTip() noexcept;
+    ui::PointerReply PressNodeMark(const ui::PointerEvent& event, Guid node) noexcept;
+    void EndNodeMarkPress(const ui::PointerEvent& event) noexcept;
+    // 표시를 누르고 있으면 버린다. 버튼을 떼도 아무 일이 없다.
+    void DropNodeMarkPress() noexcept;
+    // node의 표시다. 다시 물을 때가 되었으면 묻는다.
+    GraphNodeMark NodeMarkOf(Guid node, NodeEntry& entry) noexcept;
+    // 화면 둘레의 노드의 표시를 놓는다(배치에서, 노드를 놓은 뒤).
+    Result<void> PlaceNodeMarks(const ui::Geometry& geometry) noexcept;
+    // 시작 핀 가운데 하나라도 pin에 이을 수 있는가다. 판정하지 못하면 참이다(놓을 때 다시 본다).
+    bool AcceptsConnect(const nodegraph::GraphReadView& view, const GraphPinRef& pin) noexcept;
     // 재경유 점의 direction 쪽 핀이다(점이 아니면 비었다).
     Optional<GraphPinRef> ReroutePin(Guid node, nodegraph::PinDirection direction) const noexcept;
     // 재경유 사슬을 거슬러 처음 나온 재경유 아닌 출력 핀이다(들어오는 연결이 없으면 비었다).
@@ -1829,6 +2028,31 @@ private:
     // 화면에 걸친 노드 가운데 아직 정하지 않은 것의 핀 흐림을 정한다(GD-V140).
     void ApplyVisibleConnectDims() noexcept;
     void ClearNodes() noexcept;
+
+    // 연결 노드와 화살표다(GraphCanvasLinks.cpp — 11.4.23절 GD-V169–GD-V172).
+    //
+    // 곡선 대신 화살표로 그리는 간선인가다.
+    bool IsArrowEdge(const nodegraph::GraphEdge& edge) const noexcept;
+    // 고른 노드 가운데 자리를 옮길 수 있는 것(연결 노드가 아닌 것)의 수와 목록(그래프 순서)이다.
+    usize PlacedSelectionCount() const noexcept;
+    Result<void> CollectPlacedSelection(const nodegraph::Graph& graph,
+                                        Array<Guid>& out) const noexcept;
+    // 연결 노드마다 출발에서 도착으로 바로 이은 배치 연결을 out에 더한다(두 끝이 모두 ids일 때).
+    Result<void> AppendLinkedArrangeLinks(const nodegraph::Graph& graph, Span<const Guid> ids,
+                                          Array<nodegraph::ArrangeLink>& out) const noexcept;
+    // 화살표의 묶음을 지금 노드로 다시 만든다. 오류: 할당 실패(일부만 있다).
+    Result<void> BuildArrows() noexcept;
+    // 화살표 하나와 그 연결 노드의 자리를 두 끝 상자에서 계산한다.
+    void PlaceArrow(GraphArrowEntry& arrow) noexcept;
+    // 바뀐 화살표의 자리와 모양을 정한다(배치에서 — 노드를 잰 바로 뒤, 보기를 정하기 앞).
+    void PlaceLinks() noexcept;
+    // 올린 것, 고른 것, 흐린 것이 바뀌었다. 다음 배치에서 화살표의 모양을 다시 정한다.
+    void MarkArrowLooksStale() noexcept;
+    void UpdateArrowLooks() noexcept;
+    // 도메인이 준 함께 올릴 노드를 relatedNodes_에 담는다.
+    void CollectRelatedToHover() noexcept;
+    // 테두리 노드에서 잇는 중이면 화살표로 미리 보이고 참이다.
+    bool PlaceArrowPreview() noexcept;
     // 주석 상자에 흐림을 맞춘다(노드는 채울 때 맞춘다).
     void ApplyCommentFade() noexcept;
 
@@ -1836,7 +2060,10 @@ private:
     SharedPtr<ui::TextShaper> shaper_;
     SharedPtr<GraphCommentLayer> commentLayer_;
     SharedPtr<GraphWireLayer> wireLayer_;
+    SharedPtr<GraphArrowLayer> arrowLayer_;
     SharedPtr<GraphNodeLayer> nodeLayer_;
+    SharedPtr<GraphCaptionLayer> captionLayer_;
+    SharedPtr<GraphNodeMarkLayer> nodeMarkLayer_;
     SharedPtr<GraphOverlayLayer> overlayLayer_;
     SharedPtr<const GraphVisualRegistry> visuals_;
     // visuals_가 없을 때 쓰는 빈 등록표다(공통 기본색).
@@ -1854,12 +2081,19 @@ private:
     Array<PendingEdge> edgeOps_;
     // 핀 목록 실패 Error 로그를 이미 남긴 노드다(노드마다 한 번).
     HashMap<Guid, bool> loggedPinFailures_;
+    // 핀이 등록한 꼴과 맞지 않아 Warning을 남긴 노드다.
+    HashMap<Guid, bool> loggedFormMismatches_;
     bool nodeRebuildPending_ = false;
     // 닿은 연결선의 끝점, 색과 두께를 다시 정할 노드다. All은 목록을 담지 못했거나 모두 바뀌었다.
     Array<Guid> staleWireNodes_;
     Array<Guid> staleLookNodes_;
     bool staleWiresAll_ = false;
     bool staleLooksAll_ = false;
+    // 화살표의 묶음(간선, 꼴, 차례)이나 모양(올림, 고름, 흐림)을 다시 정해야 한다.
+    bool arrowsStale_ = false;
+    bool arrowLooksStale_ = false;
+    // 올린 노드와 함께 올린 모양인 노드다(presenter가 준 것).
+    Array<Guid> relatedNodes_;
     // 끝점, 색과 두께를 다시 정한 연결선 수의 누계다(시험·진단).
     uint64 wirePlaceCount_ = 0;
     uint64 wireLookCount_ = 0;
@@ -1876,6 +2110,17 @@ private:
     Optional<GraphPinRef> hoveredPin_;
     SharedPtr<GraphPinPresenter> pinPresenter_;
     SharedPtr<GraphNodeBodySource> bodySource_;
+    SharedPtr<GraphNodeActivitySource> activitySource_;
+    SharedPtr<GraphNodeLiveContentSource> liveContentSource_;
+    // 글이 있는 노드가 있었다(없으면 배치에서 찾지 않는다).
+    bool hasCaptions_ = false;
+    // 배치에서 다시 쓰는 목록이다.
+    Array<Guid> captionNodes_;
+    SharedPtr<GraphNodeMarkSource> nodeMarkSource_;
+    // 표시를 다시 물을 때마다 커진다. 0은 묻지 않은 노드다.
+    uint64 nodeMarkRevision_ = 1;
+    Array<Guid> nodeMarkNodes_;
+    Optional<Guid> hoveredNodeMark_;
     SharedPtr<GraphNodeControls> controls_;
     SharedPtr<GraphNodeInnerPins> innerPins_;
     PreviewNodeHandler onPreviewNode_;
@@ -1889,6 +2134,10 @@ private:
     bool pinPresentationPending_ = false;
     // 처리기의 상태가 바뀌어 노드를 다시 채운다(머문 핀의 툴팁을 다시 정한다).
     bool pinPresentationChanged_ = false;
+    // 노드 툴팁을 단 노드다.
+    Optional<Guid> toolTipNode_;
+    WeakPtr<GraphThumbnail> nodeThumbnail_;
+    bool readOnly_ = false;
     PinToolTipSource pinToolTipSource_;
     // 마지막으로 만든 핀 툴팁의 레이블이다(닫혔으면 비었다).
     WeakPtr<ui::TextLabel> pinToolTipLabel_;
@@ -1942,6 +2191,7 @@ private:
     SelectionChangedHandler onSelectionChanged_;
     NodeDoubleClickedHandler onNodeDoubleClicked_;
     GraphSwitchedHandler onGraphSwitched_;
+    Delegate<void()> onFocusEntered_;
     NavigateHandler onNavigate_;
     CanNavigateHandler canNavigate_;
     Delegate<void()> onPresentationChanged_;
@@ -2011,9 +2261,12 @@ private:
     Optional<GraphPinRef> connectTarget_;
     Array<nodegraph::ConnectCheck> connectChecks_;
     Array<uint8> connectMessages_;
+    Optional<RelinkDrag> relink_;
     // connectMessages_와 같은 차례의 표시 문구다(도메인 사유는 schema 문구 원문 — GD-V50).
     Array<Text> connectTexts_;
     bool connectStale_ = false;
+    // 이을 핀이 없는 테두리 노드 위다(RefusesConnect — 새 노드 안내를 보이지 않는다).
+    bool connectRefused_ = false;
     // 연결 drag가 옮기기 bracket을 쥐었다(놓으면 commit, 그 밖의 끝은 되돌림 — GD-V41·GD-V42).
     bool connectMove_ = false;
     // 옮기기를 시작한 누른 핀이다(연결선 옮기기는 비었다 — 그대로 놓으면 되돌림, GD-V41).

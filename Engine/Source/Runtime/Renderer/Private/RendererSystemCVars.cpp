@@ -12,6 +12,7 @@
 #include "IndirectQualityCVars.h"
 #include "RadiaCVars.h"
 #include "RaySceneCVars.h"
+#include "IdleMovableShadowCVars.h"
 #include "RayShadowCVars.h"
 #include "PathTracingCVars.h"
 #include "RayTracedGiCVars.h"
@@ -684,6 +685,7 @@ ShadowSettings ShadowSettingsFromCVars() noexcept {
     settings.atlasMaxSize = static_cast<uint32>(cvars::AtlasMaxSizeVar.Get());
     settings.polyteLodBias = cvars::ShadowPolyteLodBiasVar.Get();
     settings.cache = ShadowCacheSettingsFromCVars();
+    settings.idleMovables = IdleMovableShadowSettingsFromCVars();
     settings.unbuilt.distance = cvars::UnbuiltDistanceVar.Get();
     settings.unbuilt.cascades = static_cast<uint32>(cvars::UnbuiltCascadesVar.Get());
     settings.unbuilt.previewInGame = cvars::UnbuiltPreviewInGameVar.Get() != 0;
@@ -716,6 +718,10 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
     }
 
     if (auto registered = RegisterRaySceneCVars(context); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterIdleMovableShadowCVars(context); !registered) {
         return registered;
     }
 

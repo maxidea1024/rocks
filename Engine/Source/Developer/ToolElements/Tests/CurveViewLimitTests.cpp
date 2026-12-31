@@ -277,14 +277,44 @@ TEST(ToolElements_LabelPoolSkipsCoveredLabels) {
     // 8 px 글자는 폭 4 px, 높이 10 px이다. 값의 글자는 (3, 88)–(15, 98)이다.
     labels.Begin();
     REQUIRE(labels.Add(shaper, "0.0", 8, color, {3, 98}, {0, 1}));
-    REQUIRE(labels.AddUnlessCovered(1, shaper, "-1", 8, color, {10, 97}, {0, 1}));
+    REQUIRE(labels.AddIfClear(1, 20, shaper, "-1", 8, color, {10, 97}, {0, 1}));
     CHECK(labels.Count() == 1);
     // 맞닿기만 한 것은 겹침이 아니다.
-    REQUIRE(labels.AddUnlessCovered(1, shaper, "0", 8, color, {15, 97}, {0, 1}));
-    REQUIRE(labels.AddUnlessCovered(1, shaper, "1", 8, color, {16, 97}, {0, 1}));
+    REQUIRE(labels.AddIfClear(1, 20, shaper, "0", 8, color, {15, 97}, {0, 1}));
+    REQUIRE(labels.AddIfClear(1, 20, shaper, "1", 8, color, {16, 97}, {0, 1}));
+    // (17, 97)에 놓으면 오른쪽 한계 20을 1 px 넘는다.
+    REQUIRE(labels.AddIfClear(1, 20, shaper, "2", 8, color, {17, 97}, {0, 1}));
     labels.End();
     REQUIRE(labels.Count() == 3);
     CHECK(labels.TextAt(0) == "0.0" && labels.TextAt(1) == "0" && labels.TextAt(2) == "1");
+}
+
+// 오른쪽 끝에서 잘릴 시간 글자는 내지 않는다. 자리가 있으면 낸다.
+TEST(ToolElements_CurveViewTimeLabelsStayWhole) {
+    Bench bench;
+    bench.drawsText = true;
+    REQUIRE(bench.Make());
+    // 10초의 글자(8 px)가 차지하는 끝과, 화면 밖까지 나간 글자 수다.
+    const auto labelsPast = [&](float left) noexcept {
+        PaintList list(bench.allocator);
+        CHECK(bench.view->OnPaint(list, 0));
+        usize found = 0;
+        for (const PaintBox& box : list.Boxes()) {
+            const Vec2 at = box.geometry.render.Apply({0, 0});
+            const bool timeText =
+                box.geometry.size == Vec2(DrawnTextShaper::DrawnSize, DrawnTextShaper::DrawnSize) &&
+                at.y > CurveViewport.y - DrawnTextShaper::DrawnSize * 2;
+            found += timeText && at.x + box.geometry.size.x > left ? 1u : 0u;
+        }
+
+        return found;
+    };
+    // 10초가 392.2 px이다. 글자는 395.2–403.2 px이라 잘린다.
+    REQUIRE(bench.view->SetView({0, 10.2}, {-1, 1}) && bench.Paint());
+    CHECK(labelsPast(0) > 0 && labelsPast(390) == 0);
+    // 10초가 380.95 px이다. 글자는 383.95–391.95 px이라 들어간다.
+    REQUIRE(bench.view->SetView({0, 10.5}, {-1, 1}) && bench.Paint());
+    CHECK(labelsPast(390) == 1);
 }
 
 // 가로가 시간이 아닌 곡선이다: 눈금에 초 표시가 없고 칸 이름을 바꾼다.

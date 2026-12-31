@@ -3,8 +3,10 @@
 #include "CookedSelfTestShaders.h"
 #include "CookedTextureLibrary.h"
 #include "EngineHostChild.h"
+#include "FrameGenerationScreenTest.h"
 #include "GraphicsDeviceTraits.h"
 #include "InputEventLog.h"
+#include "MaterialSceneSelection.h"
 #include "MaterialShowcaseExhibits.h"
 #include "MaterialShowcaseLayout.h"
 #include "MaterialShowcaseTour.h"
@@ -323,6 +325,10 @@ public:
         uint64 hudUiOnlyUntilFrame = 0;
         // 시험용: 0이 아니면 이 번째 PumpEvents에서 창 client 크기를 시험 크기로 바꾼다.
         uint64 resizeAtFrame = 0;
+        // 시험용: 장면이 준비된 프레임에서 센 크기 바꾸기와 설정 바꾸기다(EngineHostOptions와
+        // 같다).
+        uint64 resizeAfterSceneReady = 0;
+        Span<const EngineSettingStep> settingSteps;
         // 시험용: 창·게임패드 입력을 pawn에 넘기지 않는다(`--ignore-input` — 사람이 창을 건드려도
         // 카메라가 시작점에 머문다). 시험이 넣는 키(injectKeyAtFrame)는 그대로 넘긴다.
         bool ignoreInput = false;
@@ -366,6 +372,8 @@ public:
         uint64 captureAfterSceneReady = 0;
         // 첫 프레임부터 찍는다(장면 준비 캡처의 영상). captureAtFrame은 끝낼 프레임만 정한다.
         bool captureFromStart = false;
+        // capture할 때 생성 프레임도 담는다(`--capture-generated`).
+        bool captureGenerated = false;
         uint64 sceneReadyDeadline = 0;
         // 장면이 준비된 뒤 스트리밍 셀을 내리거나 다시 올린다(`--streaming-cells`). 그때부터 K를
         // 센다.
@@ -581,8 +589,13 @@ public:
             engine.RequestExit();
         }
 
+        ApplySettingSteps(engine);
         if (options_.window != nullptr) {
-            if (options_.resizeAtFrame != 0 && pumped_ == options_.resizeAtFrame) {
+            const bool resizesAfterReady =
+                options_.resizeAfterSceneReady != 0 && sceneReadyFrame_ != 0 &&
+                pumped_ == sceneReadyFrame_ + options_.resizeAfterSceneReady;
+            if (resizesAfterReady ||
+                (options_.resizeAtFrame != 0 && pumped_ == options_.resizeAtFrame)) {
                 if (auto resized =
                         options_.window->SetClientSize(ResizeTestWidth, ResizeTestHeight);
                     !resized) {
@@ -590,6 +603,10 @@ public:
                                ErrorCodeName(resized.Error()));
                     engine.RequestExit();
                 }
+            }
+
+            if (screen_ != nullptr) {
+                screen_->BeginInput(LanePump());
             }
 
             pumping_ = &engine;
@@ -734,6 +751,12 @@ public:
                 if (auto requested = screen_->RequestCapture(); !requested) {
                     Log::Error(LogSandboxHost, "The screen capture could not be requested: {Error}",
                                ErrorCodeName(requested.Error()));
+                } else if (options_.captureGenerated) {
+                    if (auto generated = screen_->RequestGeneratedCapture(); !generated) {
+                        Log::Error(LogSandboxHost,
+                                   "The generated frame capture could not be requested: {Error}",
+                                   ErrorCodeName(generated.Error()));
+                    }
                 }
             }
 
@@ -1046,6 +1069,25 @@ private:
         if (terrainReadyExitFrame_ != 0 && pumped_ == terrainReadyExitFrame_) {
             terrainReadyExitRequested_ = true;
             engine.RequestExit();
+        }
+    }
+
+    // 장면이 준비된 뒤 정한 프레임에 설정을 바꾼다(`--set-after-scene-ready`).
+    void ApplySettingSteps(Engine& engine) noexcept {
+        for (const EngineSettingStep& step : options_.settingSteps) {
+            if (sceneReadyFrame_ == 0 || pumped_ != sceneReadyFrame_ + step.frame) {
+                continue;
+            }
+
+            config::ConfigContext* const settings = engine.Settings();
+            auto changed = settings != nullptr
+                               ? settings->AddAssignment(config::ConfigLayer::Console,
+                                                         "scene-ready-step", step.name, step.value)
+                               : Result<void>::Failure(ErrorCode::NotReady);
+            if (!changed) {
+                Log::Error(LogSandboxHost, "The test could not set {Name} to {Value}: {Error}",
+                           step.name, step.value, ErrorCodeName(changed.Error()));
+            }
         }
     }
 
@@ -1893,6 +1935,27 @@ bool WriteScreenCapture(Allocator& allocator, const screen::ScreenHost* screen,
     return true;
 }
 
+// 마지막으로 담은 생성 프레임을 RGBA8 PNG로 쓴다(`--capture-generated` — Docs/Design/Renderer
+// 57.7절). lane이 멈춘 뒤 부른다. 생성 프레임이 없었으면 Error 로그 후 false다.
+bool WriteGeneratedCapture(Allocator& allocator, const screen::ScreenHost* screen,
+                           const char* path) noexcept {
+    if (screen == nullptr || screen->Renderer().GeneratedPixels().IsEmpty()) {
+        Log::Error(LogSandboxHost, "No generated frame was captured (frame generation is off, not "
+                                   "supported, or had no history yet)");
+        return false;
+    }
+
+    const screen::ScreenRenderer& renderer = screen->Renderer();
+    if (!WritePngFile(allocator, path, renderer.GeneratedPixels().View(), renderer.CaptureWidth(),
+                      renderer.CaptureHeight())) {
+        return false;
+    }
+
+    Log::Info(LogSandboxHost, "Generated frame capture written: {Path} ({Width}x{Height})",
+              StringView(path), renderer.CaptureWidth(), renderer.CaptureHeight());
+    return true;
+}
+
 #if SANDBOX_EDITOR_SOURCE
 // 소스 모드의 장치 backend다(화면 장치 선택과 소스 형식의 graphics backend 한 쌍).
 struct SandboxSourceBackend {
@@ -2106,6 +2169,9 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     hookOptions.injectKeyAtFrames[1] = options.injectKeyAtFrames[1];
     hookOptions.hudUiOnlyUntilFrame = options.hudUiOnlyUntilFrame;
     hookOptions.resizeAtFrame = options.resizeAtFrame;
+    hookOptions.resizeAfterSceneReady = options.resizeAfterSceneReady;
+    hookOptions.settingSteps =
+        Span<const EngineSettingStep>(options.settingSteps, options.settingStepCount);
     hookOptions.ignoreInput = options.ignoreInput;
     hookOptions.logInput = options.logInput;
     hookOptions.window = window.Get();
@@ -2158,6 +2224,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         hookOptions.captureAtFrame = 0;
         hookOptions.captureAfterSceneReady = options.captureAfterSceneReady;
         hookOptions.captureFromStart = options.captureVideoPath != nullptr;
+        hookOptions.captureGenerated = options.captureGeneratedPath != nullptr;
         hookOptions.sceneReadyDeadline = options.frames;
         hookOptions.streamingCells = options.streamingCells;
         hookOptions.textureStreaming = options.textureStreaming;
@@ -2755,6 +2822,11 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
 
     if (options.capturePath != nullptr &&
         !WriteScreenCapture(allocator, screenHost.Get(), options.capturePath)) {
+        exitCode = 1;
+    }
+
+    if (options.captureGeneratedPath != nullptr &&
+        !WriteGeneratedCapture(allocator, screenHost.Get(), options.captureGeneratedPath)) {
         exitCode = 1;
     }
 
@@ -6167,6 +6239,11 @@ uint32 RunGameHudSelfTest() noexcept {
 }
 
 uint32 RunEngineHostSelfTest() noexcept {
+    // 이 창 시험만 고른 실행이다(--self-test-scenes, Renderer 22.11절).
+    if (SelectsMaterialScenes() && MaterialSceneSelected("FRAMEGENERATIONSCREEN")) {
+        return CheckFrameGenerationScreen() == 1 ? 1u : 0u;
+    }
+
     char frames[24];
     FixedStringBuilder framesText{Span<char>(frames)};
     (void)framesText.TryAppendFormat("{}", SelfTestFrames);
@@ -6254,6 +6331,7 @@ uint32 RunEngineHostSelfTest() noexcept {
     const uint32 streamedCornell = CheckStreamedCornellBox();
     const uint32 meshBatch = CheckMeshBatch();
     const uint32 textureStreaming = CheckTextureStreamingScreen();
+    const uint32 frameGeneration = CheckFrameGenerationScreen();
     const uint32 showcase = CheckMaterialShowcase();
     const uint32 tunnel = CheckMaterialShowcaseTunnelExposure();
     const uint32 hdri = CheckHdriSky();
@@ -6265,7 +6343,8 @@ uint32 RunEngineHostSelfTest() noexcept {
            (terminated ? 0u : 1u) + (input ? 0u : 1u) + (shaderStep == 1 ? 1u : 0u) +
            (worldScreen == 1 ? 1u : 0u) + (streamedCornell == 1 ? 1u : 0u) +
            (meshBatch == 1 ? 1u : 0u) + (textureStreaming == 1 ? 1u : 0u) +
-           (windowLifecycle == 1 ? 1u : 0u) + (levelMap == 1 ? 1u : 0u);
+           (frameGeneration == 1 ? 1u : 0u) + (windowLifecycle == 1 ? 1u : 0u) +
+           (levelMap == 1 ? 1u : 0u);
 }
 
 } // namespace sandbox

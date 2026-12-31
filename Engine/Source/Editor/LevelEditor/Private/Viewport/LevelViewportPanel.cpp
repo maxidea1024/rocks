@@ -8,6 +8,7 @@
 #include "../Selection/LevelCommandMapping.h"
 #include "../Selection/LevelEditorCommands.h"
 #include "../Selection/LevelSelectionDelete.h"
+#include "../Selection/LevelSelectionDuplicate.h"
 #include "../Selection/SimulationKeeping.h"
 #include "LevelViewportFocus.h"
 #include "LevelViewportGizmo.h"
@@ -300,6 +301,8 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     gizmo_ = Move(gizmo.Value());
     gizmo_->SetGuideView(guide_.Get());
     gizmo_->SetModes(args_.modes);
+    gizmo_->SetNotifications(args_.notifications);
+    gizmo_->SetTryout(args_.tryout);
     auto interaction =
         UniquePtr<LevelViewportInteraction>::TryMake(allocator_, *viewport_, *gizmo_, args_.modes);
     if (!interaction) {
@@ -1344,6 +1347,14 @@ Result<void> LevelViewportPanel::BuildGenericCommands() noexcept {
          .deleteSelection = Delegate<void()>::CreateLambda([self]() noexcept {
              self->deletion_.Run(
                  {.source = *self->worldSource_, .from = *self, .shaper = self->shaper_});
+         }),
+         .canDuplicate = Delegate<bool()>::CreateLambda([self]() noexcept {
+             return CanDuplicateLevelSelection(self->allocator_, *self->worldSource_,
+                                               self->args_.tryout);
+         }),
+         .duplicateSelection = Delegate<void()>::CreateLambda([self]() noexcept {
+             DuplicateLevelSelection(self->allocator_, *self->worldSource_, self->args_.tracker,
+                                     self->args_.notifications);
          })});
     auto mapped = edits_.Map(*list.Value(), *generic);
     if (mapped) {

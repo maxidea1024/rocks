@@ -2,9 +2,15 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Private/Composition/AnimationCompositionCurveEditing.h"
+#include "../Private/Composition/AnimationCompositionEventEditing.h"
+#include "../Private/Composition/AnimationCompositionRows.h"
 #include "../Private/Composition/AnimationCompositionTracks.h"
+#include "../Private/Curves/AnimationCurveTracks.h"
+#include "../Private/Events/AnimationEventTracks.h"
 #include "../Private/Timeline/AnimationTimelineRowCell.h"
 #include "../Private/Timeline/AnimationTimelineRowList.h"
+#include "../Private/Timeline/AnimationTimelineRowStack.h"
 #include "../Private/Timeline/AnimationTimelineView.h"
 #include "AnimationCompositionEditorTestBench.h"
 
@@ -14,8 +20,10 @@
 #include <UiFramework/Controls/ComboButton.h>
 #include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Controls/SpinBox.h>
+#include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/Splitter.h>
 #include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Menus/MenuRow.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 
@@ -26,16 +34,20 @@ namespace animation_timeline_view_tests_file {
 using namespace rocks;
 using namespace rocks::editor;
 using namespace rocks::editor::animation_composition_editor_test_support;
-using Kind = AnimationCompositionItemKind;
+using Kind = AnimationTimelineItemKind;
 
 namespace {
 
 constexpr usize Header = 0;
 constexpr usize Base = 1;
 constexpr usize Upper = 2;
+// 트랙 다음의 줄이다: Events 머리 줄, 이벤트 트랙 하나, Curves 머리 줄.
+constexpr usize OtherRows = 3;
 
 struct TimelineBench {
-    TimelineBench() noexcept : tracks(assets.edits) {
+    TimelineBench() noexcept
+        : tracks(assets.edits), eventEditing(assets.edits), eventTracks(eventEditing),
+          curveEditing(assets.edits), curveTracks(curveEditing), rows(screen.allocator) {
         ready = assets.ready && Make();
     }
 
@@ -57,13 +69,16 @@ struct TimelineBench {
                 ++optionChanges;
                 shown = options;
             }));
-        view->SetOnTimeChanged(
-            AnimationTimelineView::TimeHandler::CreateLambda([this](double time) noexcept {
+        view->SetOnTimeChanged(AnimationTimelineView::TimeHandler::CreateLambda(
+            [this](double time, bool evaluate) noexcept {
                 ++timeChanges;
                 lastTime = time;
+                evaluates = evaluate;
             }));
-        if (!view->Initialize({.source = &tracks,
-                               .listener = &tracks,
+        if (!ConnectAnimationCompositionRows(rows, assets.edits, tracks, eventTracks,
+                                             curveTracks) ||
+            !view->Initialize({.source = &rows,
+                               .listener = &rows,
                                .shaper = screen.MakeShaper(),
                                .platform = BlendWindowBench::Clipboard(),
                                .preferences = &preferences})) {
@@ -113,12 +128,18 @@ struct TimelineBench {
     CompositionBench assets;
     GridBenchBase screen;
     AnimationCompositionTracks tracks;
+    AnimationCompositionEventEditing eventEditing;
+    AnimationEventTracks eventTracks;
+    AnimationCompositionCurveEditing curveEditing;
+    AnimationCurveTracks curveTracks;
+    AnimationTimelineRowStack rows;
     AnimationTimelinePreferences preferences;
     SharedPtr<AnimationTimelineView> view;
     AnimationTimelineOptions shown{};
     int32 optionChanges = 0;
     int32 timeChanges = 0;
     double lastTime = -1.0;
+    bool evaluates = false;
     bool ready = false;
 };
 
@@ -129,7 +150,7 @@ TEST(EditorAnimation_TimelineViewLinesUpNamesAndTracks) {
     TimelineBench bench;
     REQUIRE(bench.ready);
     CHECK(bench.optionChanges == 1 && bench.shown == AnimationTimelineOptions{});
-    REQUIRE(bench.view->Rows()->CellCount() == 3);
+    REQUIRE(bench.view->Rows()->CellCount() == 3 + OtherRows);
     const float tracksTop = bench.Lanes().GetGeometry().render.Apply({0, 0}).y;
     float top = tracksTop;
     for (usize lane = 0; lane < 3; ++lane) {
@@ -149,7 +170,7 @@ TEST(EditorAnimation_TimelineViewCollapsesAndFilters) {
     REQUIRE(bench.ready);
     REQUIRE(bench.screen.Click(bench.At(*bench.Cell(Header).Arrow(), 0.5f, 0.5f)));
     REQUIRE(bench.Refresh());
-    CHECK(bench.tracks.LaneCount() == 1 && bench.view->Rows()->CellCount() == 1);
+    CHECK(bench.tracks.LaneCount() == 1 && bench.view->Rows()->CellCount() == 1 + OtherRows);
     REQUIRE(bench.screen.Click(bench.At(*bench.Cell(Header).Arrow(), 0.5f, 0.5f)));
     REQUIRE(bench.Refresh());
     CHECK(bench.tracks.LaneCount() == 3);
@@ -160,7 +181,7 @@ TEST(EditorAnimation_TimelineViewCollapsesAndFilters) {
     CHECK(!bench.tracks.LaneOfTrack(0).HasValue() && bench.tracks.LaneOfTrack(1).HasValue());
     bench.tracks.ShowAllRows();
     REQUIRE(bench.Refresh());
-    CHECK(bench.tracks.LaneCount() == 3 && bench.view->Rows()->CellCount() == 3);
+    CHECK(bench.tracks.LaneCount() == 3 && bench.view->Rows()->CellCount() == 3 + OtherRows);
 }
 
 // 막대를 끌면 놓을 때 한 단계로 쓰고, Esc를 누르면 그대로다.
@@ -220,11 +241,19 @@ TEST(EditorAnimation_TimelineViewCurrentTime) {
     REQUIRE(bench.screen.MoveTo(bench.At(ruler, 0.999f, 0.8f)));
     CHECK(Near(view.CurrentTime(), 2.5));
     REQUIRE(bench.screen.Up(bench.At(ruler, 0.999f, 0.8f)));
+    CHECK(bench.evaluates && !view.IsScrubbing());
+    // 가운데 단추는 자세를 그대로 두라고 알린다.
+    const auto middle = [&bench, &ruler](ui::PointerEventType type, float x) noexcept {
+        return bench.screen.Send(type, bench.At(ruler, x, 0.8f), input::MouseButton::Middle);
+    };
+    REQUIRE(middle(ui::PointerEventType::Down, 0.5f) && middle(ui::PointerEventType::Move, 0.9f));
+    CHECK(view.IsScrubbing() && !bench.evaluates && Near(bench.lastTime, view.CurrentTime()));
+    REQUIRE(middle(ui::PointerEventType::Up, 0.9f));
 
-    // 컴포지션이 짧아지면 끝으로 온다.
+    // 컴포지션이 짧아지면 끝으로 온다. 사용자가 옮긴 것이 아니라 알리지 않는다.
     const int32 changes = bench.timeChanges;
     view.SetTimeline(1.0, Optional<FrameRate>(bench.assets.edits.TimelineRate()));
-    CHECK(Near(view.CurrentTime(), 1.0) && bench.timeChanges == changes + 1);
+    CHECK(Near(view.CurrentTime(), 1.0) && bench.timeChanges == changes);
     // 프레임 속도를 모르면 초로 보인다.
     REQUIRE(bench.preferences.SetDisplay(ui::TimeDisplay::Frames));
     view.SetTimeline(1.0, {});
@@ -254,6 +283,45 @@ TEST(EditorAnimation_TimelineViewKeepsTheUnitWhileTyping) {
     REQUIRE(bench.screen.app.SetFocus(0, bench.Lanes()) && bench.Refresh());
     CHECK(view.Scale().Format().display == ui::TimeDisplay::Seconds && bench.optionChanges == 2);
     CHECK(Near(view.CurrentTime(), 1.5) && Near(view.TimeBox()->Value(), 1.5));
+}
+
+// 칸에 들어갔다 나오기만 하면 옮기지 않는다. 프레임 사이의 시간이 잘리지 않는다.
+TEST(EditorAnimation_TimelineViewTimeBoxKeepsAnUntouchedTime) {
+    TimelineBench bench;
+    REQUIRE(bench.ready);
+    AnimationTimelineView& view = *bench.view;
+    constexpr double BetweenFrames = 1.51;
+    view.SetCurrentTime(BetweenFrames);
+    REQUIRE(bench.Refresh() && bench.screen.Click(bench.At(*view.TimeBox(), 0.5f, 0.5f)));
+    REQUIRE(view.TimeBox()->IsEditing());
+    REQUIRE(bench.screen.app.SetFocus(0, bench.Lanes()) && bench.Refresh());
+    CHECK(view.CurrentTime() == BetweenFrames && bench.timeChanges == 0);
+}
+
+// 아래 줄에 붙인 것은 Options 왼쪽에 보이고, 놓으면 떨어진다.
+TEST(EditorAnimation_TimelineViewFooter) {
+    TimelineBench bench;
+    REQUIRE(bench.ready);
+    const auto box = [&bench]() noexcept {
+        auto made = SharedPtr<ui::SizeBox>::TryMake(bench.screen.allocator, bench.screen.allocator);
+        CHECK(made);
+        if (made) {
+            CHECK(made.Value()->SetWidthOverride(40.0f) && made.Value()->SetHeightOverride(10.0f));
+        }
+
+        return made ? made.Value() : SharedPtr<ui::SizeBox>();
+    };
+    const SharedPtr<ui::SizeBox> first = box();
+    const SharedPtr<ui::SizeBox> second = box();
+    REQUIRE(first && second && bench.view->SetFooter(first) && bench.Refresh());
+    const Vec2 end = bench.At(*first, 1.0f, 0.5f);
+    // Options 왼쪽의 남는 폭을 모두 받는다.
+    CHECK(first->GetGeometry().size.x > 40.0f);
+    CHECK(end.x <= bench.At(*bench.view->OptionsButton(), 0.0f, 0.5f).x);
+    REQUIRE(bench.view->SetFooter(second) && bench.Refresh());
+    CHECK(first->Parent() == nullptr && second->Parent() != nullptr);
+    bench.view->Release();
+    CHECK(second->Parent() == nullptr);
 }
 
 TEST(EditorAnimation_TimelineViewZoomsToTheLength) {
@@ -300,6 +368,63 @@ TEST(EditorAnimation_TimelineViewOptionsMenu) {
     seconds->Invoke();
     CHECK(bench.shown.display == ui::TimeDisplay::Seconds);
     CHECK(bench.view->Scale().Format().display == ui::TimeDisplay::Seconds);
+    // 이벤트에 붙는 것은 처음에 꺼져 있다.
+    CHECK(!bench.shown.snapsToEvents);
+    ui::MenuRow* const events = row("Events");
+    REQUIRE(events != nullptr);
+    events->Invoke();
+    CHECK(bench.preferences.Options().snapsToEvents && bench.shown.snapsToEvents);
+}
+
+// 커브의 표시는 Options 메뉴가 아니라 커브 줄의 메뉴에 있다.
+TEST(EditorAnimation_TimelineViewCurveOptions) {
+    TimelineBench bench;
+    REQUIRE(bench.ready);
+    ui::ComboButton& options = *bench.view->OptionsButton();
+    REQUIRE(options.Open() && bench.screen.Paint());
+    CHECK(BlendWindowBench::FindRow(options.MenuContent(), "Show Curve Keys") == nullptr);
+    options.Close();
+    auto context = ui::MenuContext::ForElement(bench.screen.allocator, options,
+                                               bench.screen.MakeShaper(), options);
+    REQUIRE(context);
+    ui::MenuBuilder menu(context.Value(), &options);
+    bench.view->FillCurveOptions(menu);
+    auto panel = menu.MakePanel();
+    REQUIRE(panel);
+    ui::MenuRow* const row = BlendWindowBench::FindRow(panel.Value().Get(), "Show Curve Keys");
+    REQUIRE(row != nullptr && !bench.shown.showsCurveKeys);
+    row->Invoke();
+    CHECK(bench.preferences.Options().showsCurveKeys && bench.shown.showsCurveKeys);
+}
+
+// Timing 줄의 메뉴다. 고른 것은 설정에 남고 바로 알린다.
+TEST(EditorAnimation_TimelineViewTimingOptions) {
+    TimelineBench bench;
+    REQUIRE(bench.ready);
+    ui::ComboButton& options = *bench.view->OptionsButton();
+    auto context = ui::MenuContext::ForElement(bench.screen.allocator, options,
+                                               bench.screen.MakeShaper(), options);
+    REQUIRE(context);
+    ui::MenuBuilder menu(context.Value(), &options);
+    bench.view->FillTimingOptions(menu);
+    auto panel = menu.MakePanel();
+    REQUIRE(panel);
+    CHECK(bench.shown.timing == AnimationTimingOptions{});
+    const auto turn = [&](StringView label) noexcept {
+        ui::MenuRow* const row = BlendWindowBench::FindRow(panel.Value().Get(), label);
+        if (row != nullptr) {
+            row->Invoke();
+        }
+
+        return row != nullptr;
+    };
+    REQUIRE(turn("Sections") && turn("Ranged Event Ends") && turn("Show Numbers in Tracks"));
+    const AnimationTimingOptions chosen{
+        .showsSections = false, .showsEventEnds = false, .showsInTracks = true};
+    CHECK(bench.shown.timing == chosen && bench.preferences.Options().timing == chosen);
+    REQUIRE(turn("Events") && turn("Immediate Events") && turn("Sections"));
+    CHECK(bench.shown.timing.showsSections && !bench.shown.timing.showsEvents &&
+          !bench.shown.timing.showsImmediateEvents);
 }
 
 // 줄의 단추와 오른쪽 클릭은 같은 메뉴를 연다. 포인터가 줄 위에 있을 때만 단추가 보인다.
@@ -362,10 +487,12 @@ TEST(EditorAnimation_TimelineViewScrollsBothSides) {
     REQUIRE(bench.screen.Paint());
     CHECK(bench.view->Rows()->FindCell(Header) == nullptr);
 
-    bench.view->RevealLane(42);
+    // 섹션과 이벤트와 커브의 줄까지 세어 마지막 줄이다.
+    const usize last = bench.rows.LaneCount() - 1;
+    bench.view->RevealLane(last);
     REQUIRE(bench.screen.Paint());
     CHECK(Near(bench.Lanes().ScrollOffset(), bench.Lanes().MaxScrollOffset()));
-    CHECK(bench.view->Rows()->FindCell(42) != nullptr);
+    CHECK(bench.view->Rows()->FindCell(last) != nullptr);
     // 더 넘길 곳이 없으면 부모에게 남긴다.
     CHECK(!bench.view->Rows()->OnPointerEvent(wheel).handled);
     bench.view->RevealLane(0);

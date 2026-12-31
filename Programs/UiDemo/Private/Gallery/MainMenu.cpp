@@ -138,7 +138,7 @@ Result<SharedPtr<MenuBar>> BuildMainMenu(GalleryContext& context, Application& a
          Loc("UiDemo.Menu.RedoToolTip", "Redoes the last undone action"),
          {.key = input::Key::Y, .control = true}},
         {MenuCommand::Cut,
-         Loc("UiDemo.Menu.Cut", "Cut"),
+         ui::CommonText::Cut,
          Loc("UiDemo.Menu.CutToolTip", "Cuts the selection"),
          {.key = input::Key::X, .control = true}},
         {MenuCommand::Copy,

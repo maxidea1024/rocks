@@ -163,6 +163,10 @@ struct TerrainRenderDesc {
     uint32 editorFlags = 0;
     // 최대 그리기 거리(cm — 0 = 끝없음)다.
     double maxDrawDistance = 0.0;
+    // 화면에 필요한 텍스처의 크기에 곱하는 값이다(UE StreamingDistanceMultiplier — 0 이상).
+    // 텍스처의 사용을 적는 WorldIntegration이 읽고 렌더러는 읽지 않는다. 가상 텍스처의 페이지에
+    // 필요한 크기에는 곱하지 않는다(Docs/Design/TextureStreaming 5.10.6절).
+    float streamingDistanceMultiplier = 1.0f;
 
     // mip 사이 최대 높이 차(LOD 오차 bounds 보정 — UE MipToMipMaxDeltas)다.
     Span<const float> mipToMipMaxDeltas;

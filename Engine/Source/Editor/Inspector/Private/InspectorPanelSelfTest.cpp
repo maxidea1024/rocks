@@ -37,7 +37,9 @@
 // 뒤에 배율 잠금이 있고, Undo로 돌아가 값 칸이 다시 읽는지, 잠그면 다른 선택(label 붙은 Actor)에도
 // 첫 Actor를 보이고 풀면 지금 선택을 따르는지, 컴포넌트 트리에서 고르면 선택·속성·이름 줄이
 // 맞는지(47장 — InspectorComponents.ppm), 더하기 목록이 열리고(InspectorAddComponent.ppm)
-// 도형을 더하면 이름 편집이 열리는지(InspectorRenameComponent.ppm), 점 광원을 고르면 컴포넌트 행이
+// 도형을 더하면 이름 편집이 열리는지(InspectorRenameComponent.ppm), Ctrl+D가 그 도형을 복제하고
+// 이름 편집을 여는지(InspectorDuplicateComponent.ppm), 문맥 메뉴가 열리는지
+// (InspectorComponentMenu.ppm), 점 광원을 고르면 컴포넌트 행이
 // 함께 보이는지 (InspectorActorFields.ppm), 선택을 비우면 대상 없음 안내인지 확인하고 레벨을 닫는다
 // (셸 self-test는 레벨 없는 상태를 다시 본다).
 namespace rocks::editor {
@@ -61,6 +63,8 @@ constexpr StringView InspectorTreeCaptureFileName = "InspectorComponents.ppm";
 constexpr StringView InspectorFieldsCaptureFileName = "InspectorActorFields.ppm";
 constexpr StringView InspectorAddCaptureFileName = "InspectorAddComponent.ppm";
 constexpr StringView InspectorRenameCaptureFileName = "InspectorRenameComponent.ppm";
+constexpr StringView InspectorDuplicateCaptureFileName = "InspectorDuplicateComponent.ppm";
+constexpr StringView InspectorComponentMenuCaptureFileName = "InspectorComponentMenu.ppm";
 // 더하기 흐름이 놓을 기본 도형이다.
 constexpr StringView AddedShapePath = "/Engine/BasicShapes/Cube";
 // 이름 편집이 열리기를 기다리는 프레임 수다(트리가 기다리는 상한과 같다).
@@ -390,34 +394,76 @@ bool InspectorPanel::CheckComponentEdit(const PanelSelfCheckContext& context,
     const SelectionSet& selection = session_.Document()->Selection();
     expect(selection.Count() == 2 && selection.Contains(actor) && selection.Contains(added),
            "the added component is selected with its actor");
-    const auto editing = [this, added]() noexcept {
-        const uint32 item = components_->Model().FindByObject(added);
+    const auto editing = [this](ObjectHandle component) noexcept {
+        const uint32 item = components_->Model().FindByObject(component);
         const ComponentTreeRow* row = item != ComponentTreeNoItem
                                           ? components_->RowFor(components_->Model().Item(item).key)
                                           : nullptr;
         return row != nullptr && row->Editor() != nullptr ? row->Editor() : nullptr;
     };
-    bool opened = false;
-    for (uint32 frame = 0; frame < RenameOpenFrames && !opened; ++frame) {
-        opened = context.drawFrames.Execute() && editing() != nullptr && editing()->IsInEditMode();
-    }
-
-    if (expect(opened, "the added component opens its name for editing")) {
-        if (context.capture.IsBound()) {
-            expect(context.capture.Execute(InspectorRenameCaptureFileName),
-                   "the component name edit is captured");
+    // 이름 편집이 열리기를 기다려 fileName으로 찍고 닫는다.
+    const auto captureName = [&](ObjectHandle component, StringView fileName,
+                                 StringView openCheck) noexcept {
+        bool opened = false;
+        for (uint32 frame = 0; frame < RenameOpenFrames && !opened; ++frame) {
+            const bool drawn = context.drawFrames.Execute();
+            const ui::InlineEditableText* editor = editing(component);
+            opened = drawn && editor != nullptr && editor->IsInEditMode();
         }
 
-        if (ui::InlineEditableText* editor = editing()) {
+        if (!expect(opened, openCheck)) {
+            return;
+        }
+
+        if (context.capture.IsBound()) {
+            expect(context.capture.Execute(fileName), "the component name edit is captured");
+        }
+
+        if (ui::InlineEditableText* editor = editing(component)) {
             editor->CancelEditMode();
         }
-    }
+    };
+    captureName(added, InspectorRenameCaptureFileName,
+                "the added component opens its name for editing");
 
     WorldDocument& document = *session_.Document();
-    expect(session_.Commands()
-                   .Undo(CommandHeader{.requestId = ++requestId_, .document = document.Id()})
-                   .status == CommandStatus::Success,
-           "the added component is undone");
+    const auto undo = [&](StringView check) noexcept {
+        expect(session_.Commands()
+                       .Undo(CommandHeader{.requestId = ++requestId_, .document = document.Id()})
+                       .status == CommandStatus::Success,
+               check);
+    };
+    const input::InputEvent duplicateKey = input::InputEvent::KeyDown(input::Key::D);
+    expect(
+        components_
+            ->OnKeyEvent({.input = duplicateKey, .chord = {.key = input::Key::D, .control = true}})
+            .IsHandled(),
+        "Ctrl+D works in the component tree");
+    const ObjectHandle copy =
+        components_->Picked().Size() == 1 ? components_->Picked()[0] : ObjectHandle{};
+    if (expect(components_->Model().ItemCount() == before + 2 && !copy.IsNull() && copy != added,
+               "Ctrl+D duplicates the component and selects the copy")) {
+        captureName(copy, InspectorDuplicateCaptureFileName,
+                    "the duplicated component opens its name for editing");
+        ui::MenuAnchor* menu = components_->ContextMenu();
+        if (expect(menu != nullptr && menu->Open().IsOk() && context.drawFrames.Execute() &&
+                       menu->IsOpen(),
+                   "the component menu opens")) {
+            if (context.capture.IsBound()) {
+                expect(context.capture.Execute(InspectorComponentMenuCaptureFileName),
+                       "the component menu is captured");
+            }
+
+            menu->Close();
+        }
+
+        undo("the duplicated component is undone");
+        view_->FlushPending();
+        expect(components_->Model().ItemCount() == before + 1,
+               "the undo removes the duplicated component from the tree");
+    }
+
+    undo("the added component is undone");
     view_->FlushPending();
     expect(components_->Model().ItemCount() == before,
            "the undo removes the added component from the tree");

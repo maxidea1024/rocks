@@ -45,4 +45,10 @@ SummarizeAnimationComposition(Span<const AnimationCompositionProblem> problems, 
             .issues = 0};
 }
 
+class AnimationCompositionEdits;
+
+// edits가 지금 보이는 값의 상태다. 다음 Revision이나 편집까지의 값이다.
+AnimationCompositionStatus
+SummarizeAnimationComposition(const AnimationCompositionEdits& edits) noexcept;
+
 } // namespace rocks::editor

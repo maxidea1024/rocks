@@ -3,6 +3,7 @@
 #include "Win64AccessibilityEvents.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Platform/Sync.h>
 #include <Platform/Thread.h>
@@ -22,6 +23,8 @@ namespace rocks::platform::testing {
 namespace {
 
 using windows::ComRef;
+
+constexpr LogCategory LogAccessibilityClient{"PlatformWindow.AccessibilityClient"};
 
 // OS 호출과 이벤트를 기다리는 한도다. 부하가 큰 기계에서도 시험이 시간으로 갈리지 않게 넉넉히 둔다.
 constexpr uint32 ClientTimeoutMs = 60'000;
@@ -182,6 +185,12 @@ Result<void> ToResult(HRESULT result) noexcept {
     return SUCCEEDED(result) ? Result<void>::Success() : Result<void>::Failure(ErrorOf(result));
 }
 
+// 클라이언트를 만드는 구간을 프로세스에서 하나씩만 지나게 한다. 여러 스레드가 UI Automation을
+// 동시에 처음 쓰면 OS의 CreateCacheRequest가 먼저 온 하나 말고는 E_FAIL을 돌려준다(엔진 없는
+// 프로그램으로도 같다). 마지막 클라이언트와 MTA가 끝나면 OS가 다시 처음 상태로 돌아가므로, 한 번
+// 준비해 두는 것으로는 부족하고 만들 때마다 잡아야 한다. 만든 뒤의 읽기와 동작은 잠그지 않는다.
+constinit Mutex clientStartMutex;
+
 class Win64AccessibilityClient final : public AccessibilityClient {
 public:
     Win64AccessibilityClient(Allocator& allocator, HWND window) noexcept
@@ -199,18 +208,41 @@ public:
     Win64AccessibilityClient& operator=(const Win64AccessibilityClient&) = delete;
 
     Result<void> Start() noexcept {
-        HRESULT made = CoCreateInstance(__uuidof(CUIAutomation8), nullptr, CLSCTX_INPROC_SERVER,
-                                        IID_PPV_ARGS(automation_.Out()));
+        LockGuard lock(clientStartMutex);
+        HRESULT made = S_OK;
+        StringView call;
+        // 앞 호출이 실패했으면 부르지 않는다. call에는 마지막으로 부른 것이 남는다.
+        const auto run = [&](StringView name, auto&& invoke) noexcept {
+            if (SUCCEEDED(made)) {
+                call = name;
+                made = invoke();
+            }
+        };
+        run("CoCreateInstance", [&]() noexcept {
+            return CoCreateInstance(__uuidof(CUIAutomation8), nullptr, CLSCTX_INPROC_SERVER,
+                                    IID_PPV_ARGS(automation_.Out()));
+        });
         // 초점을 스스로 옮기지 않게 한다(시험이 창을 앞으로 가져오지 않는다).
-        made = SUCCEEDED(made) ? automation_->put_AutoSetFocus(FALSE) : made;
-        made = SUCCEEDED(made) ? automation_->put_ConnectionTimeout(ClientTimeoutMs) : made;
-        made = SUCCEEDED(made) ? automation_->put_TransactionTimeout(ClientTimeoutMs) : made;
-        made = SUCCEEDED(made) ? automation_->CreateCacheRequest(cache_.Out()) : made;
+        run("put_AutoSetFocus", [&]() noexcept { return automation_->put_AutoSetFocus(FALSE); });
+        run("put_ConnectionTimeout",
+            [&]() noexcept { return automation_->put_ConnectionTimeout(ClientTimeoutMs); });
+        run("put_TransactionTimeout",
+            [&]() noexcept { return automation_->put_TransactionTimeout(ClientTimeoutMs); });
+        run("CreateCacheRequest",
+            [&]() noexcept { return automation_->CreateCacheRequest(cache_.Out()); });
         for (const PROPERTYID property : CachedProperties) {
-            made = SUCCEEDED(made) ? cache_->AddProperty(property) : made;
+            run("AddProperty", [&]() noexcept { return cache_->AddProperty(property); });
         }
 
-        made = SUCCEEDED(made) ? automation_->get_RawViewWalker(walker_.Out()) : made;
+        run("get_RawViewWalker",
+            [&]() noexcept { return automation_->get_RawViewWalker(walker_.Out()); });
+        if (FAILED(made)) {
+            // 부른 쪽은 DependencyFailed만 받으므로 OS가 준 까닭을 여기서 남긴다.
+            Log::Error(LogAccessibilityClient,
+                       "The UI Automation client failed to start in {Call} (HRESULT 0x{Result:x})",
+                       call, static_cast<uint32>(made));
+        }
+
         return ToResult(made);
     }
 

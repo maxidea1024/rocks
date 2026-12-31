@@ -6,9 +6,12 @@
 #include "AgentTypes.h"
 #include "AgentValueReader.h"
 #include "AgentValueWriter.h"
+#include "EditorAgentLog.h"
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/ProjectLayout.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
 #include <Core/Move.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/Commands/EditCommands.h>
@@ -304,8 +307,11 @@ void AgentTools::MarkSeen(uint64 connection) noexcept {
         seen.selection = editor_.levels->Document()->Selection().Serial();
     }
 
-    // 자리를 얻지 못하면 다음 결과가 이미 본 것을 다시 알릴 뿐이다.
-    static_cast<void>(seen_.InsertOrAssign(connection, seen));
+    // 자리를 얻지 못하면 다음 호출도 처음 부르는 것으로 보아, 그 사이에 바뀐 것을 알리지 못한다.
+    if (auto kept = seen_.InsertOrAssign(connection, seen); !kept) {
+        Log::Warning(LogEditorAgent, "What agent {Agent} has seen could not be kept ({Error})",
+                     connection, ErrorCodeName(kept.Error()));
+    }
 }
 
 void AgentTools::WriteInstructions(uint64 connection, StringBuilderBase& out) noexcept {
@@ -350,6 +356,11 @@ AgentCallStatus AgentTools::Call(uint64 connection, StringView name, JsonValue a
 }
 
 void AgentTools::WriteNotes(uint64 connection, StringBuilderBase& out) noexcept {
+    // 처음 부르는 연결에는 지난번이 없다(시작 메시지 없이 바로 도구를 부르는 클라이언트).
+    if (!seen_.Contains(connection)) {
+        return;
+    }
+
     const Seen seen = SeenBy(connection);
     StringBuilder<512> notes(allocator_);
     if (seen.world != world_) {

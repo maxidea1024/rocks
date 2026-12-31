@@ -70,7 +70,7 @@ TEST(MotionWarp_PointsArriveWhateverTheTurn) {
         settings.rotationType =
             random.NextBool() ? MotionWarpRotationType::Target : MotionWarpRotationType::Facing;
         settings.rotationMethod = static_cast<MotionWarpRotationMethod>(random.NextUInt32Below(4));
-        settings.rotationTimeRatio = static_cast<float>(Between(random, 0.2, 1.0));
+        settings.rotationPace.endRatio = static_cast<float>(Between(random, 0.2, 1.0));
         settings.maxRotationRate = static_cast<float>(Between(random, 20.0, 400.0));
         settings.rotationOffset =
             Rotator<double>(Between(random, -30.0, 30.0), Between(random, -180.0, 180.0), 0.0);

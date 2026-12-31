@@ -15,19 +15,25 @@ class TrackLaneView;
 namespace rocks::editor {
 
 class AnimationCompositionEdits;
-class AnimationCompositionTracks;
-class AnimationTimelineView;
+struct AnimationCompositionWorkspace;
 
 // 트랙 화면에서 고른 것을 지금 초안(AnimationCompositionEdits::Draft)의 자리로 나눈 것이다. 다음
 // Revision이나 편집까지 맞다.
 struct AnimationCompositionSelection {
     explicit AnimationCompositionSelection(Allocator& allocator) noexcept
-        : sections(allocator), segments(allocator) {
+        : sections(allocator), segments(allocator), events(allocator) {
+    }
+
+    void Clear() noexcept {
+        sections.Clear();
+        segments.Clear();
+        events.Clear();
     }
 
     Array<uint32> sections;
     // 줄, 시작의 순서다.
     Array<AnimationCompositionSegmentIndex> segments;
+    Array<uint32> events;
 };
 
 // 사용 예:
@@ -39,14 +45,10 @@ Result<void> ReadAnimationCompositionSelection(const ui::TrackLaneView& lanes,
                                                const AnimationCompositionEdits& edits,
                                                AnimationCompositionSelection& out) noexcept;
 
-// items만 고르고 첫째가 보이게 옮긴다. 접거나 걸러 보이지 않는 줄에 있으면 모두 펼친다. 방금 고친
-// 것도 화면이 읽은 뒤 고른다. 고르지 못하면 Warning이다.
-void SelectAnimationCompositionItems(AnimationTimelineView& timeline,
-                                     AnimationCompositionTracks& tracks,
-                                     Span<const ui::TrackItemId> items) noexcept;
-
-// 슬롯 줄(초안의 자리)이 보이게 넘긴다. 접거나 걸러 보이지 않으면 모두 펼친다.
-void ShowAnimationCompositionTrack(AnimationTimelineView& timeline,
-                                   AnimationCompositionTracks& tracks, uint32 track) noexcept;
+// 에셋을 다시 읽고 workspace의 화면에서 고른 것을 읽는다. 읽지 못하면 비어 있고 Warning이다.
+// workspace는 IsReady여야 한다.
+AnimationCompositionSelection
+ReadAnimationCompositionSelection(const AnimationCompositionWorkspace& workspace,
+                                  Allocator& allocator) noexcept;
 
 } // namespace rocks::editor

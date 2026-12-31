@@ -10,10 +10,13 @@ namespace rocks::editor {
 // IContentBrowserSingleton::CreateNewAsset). 글자는 부르는 동안만 산다.
 //
 // 사용 예(고른 머티리얼의 인스턴스):
-//   (void)browsing.BeginCreate({.folder = "/Game/Materials",
-//                               .name = "M_Rock_Inst",
-//                               .type = ObjectTypeIdOf<MaterialInstance>(),
-//                               .create = AssetCreator::CreateLambda(...)});
+//   auto begun = browsing.BeginCreate({.folder = "/Game/Materials",
+//                                      .name = "M_Rock_Inst",
+//                                      .type = ObjectTypeIdOf<MaterialInstance>(),
+//                                      .create = AssetCreator::CreateLambda(...)});
+//   if (begun) {
+//       naming_ = Move(begun.Value());  // 멤버다. 결과를 버리면 요청이 바로 취소된다.
+//   }
 struct AssetInlineCreateArgs {
     // 만들 폴더의 논리 경로다("/Game" 아래).
     StringView folder{};
@@ -21,7 +24,8 @@ struct AssetInlineCreateArgs {
     StringView name{};
     // 만들 에셋의 대표 타입이다(항목의 아이콘과 형식 글).
     TypeId type{};
-    // 이름을 확정하면 부른다. 비면 그 종류의 만드는 함수다. 실패 알림은 만드는 쪽이 한다.
+    // 이름을 확정하면 한 번 부른다. 토큰을 놓으면 부르지 않는다. 비면 그 종류의 만드는 함수다. 실패
+    // 알림은 만드는 쪽이 한다.
     AssetCreator create{};
 };
 

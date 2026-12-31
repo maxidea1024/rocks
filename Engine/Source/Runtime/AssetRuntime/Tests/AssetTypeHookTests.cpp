@@ -363,6 +363,47 @@ TEST(AssetTypeHooks_FindExtensionByTypeAndKind) {
     CHECK(table.Count() == 0);
 }
 
+// 확장 모으기(Docs/Design/Prefab 16.44.2절): 그 종류로 등록한 확장만 등록한 차례로 out 끝에 더한다.
+// 다른 종류와 타입 hook은 섞이지 않고, 등록을 풀면 빠진다. 종류 0이면 아무것도 더하지 않는다.
+TEST(AssetTypeHooks_CollectExtensionsOfAKind) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    AssetTypeHookTable table(env.allocator, env.types);
+    constexpr Guid Kind{0xe7e7e7e700000000ull, 3};
+    constexpr Guid OtherKind{0xe7e7e7e700000000ull, 4};
+    static constexpr uint32 First = 1;
+    static constexpr uint32 Second = 2;
+    static constexpr uint32 Other = 3;
+    const auto extend = [&](TypeId type, Guid kind, const uint32& payload) noexcept {
+        AssetTypeHooks hooks;
+        hooks.extension = &payload;
+        hooks.extensionKind = kind;
+        return table.Register(type, hooks);
+    };
+
+    auto first = extend(IdOf<DerivedGameAsset>(), Kind, First);
+    auto other = extend(IdOf<DerivedGameAsset>(), OtherKind, Other);
+    auto second = extend(IdOf<BaseGameAsset>(), Kind, Second);
+    auto hooks = table.Register(IdOf<BaseGameAsset>(), {&BaseTags, nullptr, nullptr});
+    REQUIRE(first && other && second && hooks);
+
+    Array<const void*> found(env.allocator);
+    REQUIRE(table.CollectExtensions(Kind, found));
+    REQUIRE(found.Size() == 2);
+    CHECK(found[0] == &First && found[1] == &Second);
+    REQUIRE(table.CollectExtensions(OtherKind, found));
+    REQUIRE(found.Size() == 3);
+    CHECK(found[2] == &Other);
+    REQUIRE(table.CollectExtensions(Guid{}, found));
+    CHECK(found.Size() == 3);
+
+    first.Value().Release();
+    found.Clear();
+    REQUIRE(table.CollectExtensions(Kind, found));
+    REQUIRE(found.Size() == 1);
+    CHECK(found[0] == &Second);
+}
+
 TEST(AssetTypeHooks_Sinks) {
     SystemAllocator allocator;
     AssetTagSink sink(allocator);

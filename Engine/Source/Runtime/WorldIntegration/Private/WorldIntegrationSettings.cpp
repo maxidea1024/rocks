@@ -7,6 +7,7 @@
 #include "Physics/RagdollSettings.h"
 #include "PoseUpdateRateSettings.h"
 #include "RenderLodSettings.h"
+#include "Rendering/IdleMovableCommands.h"
 #include "Rendering/PostProcessDefaultSettings.h"
 #include "Rendering/ShadowSettings.h"
 #include "Rendering/SparseVolumeStreamingSettings.h"
@@ -118,6 +119,12 @@ constinit CVar<float> SkeletalMeshRadiusScaleVar =
         .Help("Scale of the screen radius used to select skeletal mesh LODs, 0.25 to 1 (UE "
               "r.SkeletalMeshLODRadiusScale).");
 
+constinit CVar<float> IndirectMeshTargetScreenSizeVar =
+    cvar::Var("render.radia.surface_cache.mesh_target_screen_size",
+              DefaultIndirectMeshTargetScreenSize)
+        .Help("Indirect lighting draws the coarsest mesh LOD whose screen size is at least this "
+              "value (UE r.LumenScene.SurfaceCache.MeshTargetScreenSize).");
+
 int32 ForcedLod() noexcept {
     const int32 value = CanReadSettings() ? ForceLodVar.Get() : DefaultForceLod;
     return value < 0 ? DefaultForceLod : value;
@@ -129,6 +136,11 @@ float StaticMeshDistanceScale() noexcept {
 
 float SkeletalMeshRadiusScale() noexcept {
     return CanReadSettings() ? SkeletalMeshRadiusScaleVar.Get() : DefaultSkeletalMeshRadiusScale;
+}
+
+float IndirectMeshTargetScreenSize() noexcept {
+    return CanReadSettings() ? IndirectMeshTargetScreenSizeVar.Get()
+                             : DefaultIndirectMeshTargetScreenSize;
 }
 
 } // namespace render_lod_settings
@@ -341,6 +353,10 @@ constinit CVar<float> LocalExposureShadowContrastVar =
 } // namespace post_process_default_settings
 
 Result<void> RegisterWorldIntegrationSettings(config::ConfigContext& context) noexcept {
+    if (auto registered = detail::RegisterIdleMovableCommands(context); !registered) {
+        return registered;
+    }
+
     if (auto region = context.RegisterConsoleRegion("animation_update_rate");
         !region && region.Error() != ErrorCode::AlreadyExists) {
         return region;
@@ -354,6 +370,7 @@ Result<void> RegisterWorldIntegrationSettings(config::ConfigContext& context) no
         pose_update_rate_settings::DebugForceInterpolationVar, render_lod_settings::ForceLodVar,
         render_lod_settings::StaticMeshDistanceScaleVar,
         render_lod_settings::SkeletalMeshRadiusScaleVar,
+        render_lod_settings::IndirectMeshTargetScreenSizeVar,
         shadow_settings::ForceSingleSampleStationaryVar,
         sparse_volume_streaming_settings::RequestMipBiasVar, ragdoll_settings::RagdollEnabledVar,
         skeletal_mesh_cloth_settings::ClothEnabledVar,

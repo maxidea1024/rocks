@@ -36,8 +36,9 @@
 // AU10h1 사운드 준비 시험이다(Docs/Design/AudioSystem 3.60.4절): 쿠킹한 사운드 패키지를 실제
 // AssetManager로 읽어, PrepareAudioData가 Hard로 닿는 clip·bank·임펄스 응답을 올리는지,
 // MakeLoadedPlayable로 만든 스냅숏에서 소리가 나는지, 언어가 바뀐 뒤에도 로드할 때의 판을
-// 준비하는지, 다시 부를 때·다시 로드한 뒤·손상 데이터·Pump callback 안을 본다. sidecar clip, 대사
-// 음성, 버스 효과의 임펄스 응답, 디코더 없는 codec, 사운드와 무관한 에셋도 본다. 시간 대기 없음.
+// 준비하는지, 다시 부를 때·다시 로드한 뒤·참조를 바꾼 뒤·손상 데이터·Pump callback 안을 본다.
+// sidecar clip, 대사 음성, 버스 효과의 임펄스 응답, 디코더 없는 codec, 사운드와 무관한 에셋도 본다.
+// 시간 대기 없음.
 using namespace rocks;
 
 namespace audio_data_preparation_tests_file {
@@ -509,6 +510,76 @@ TEST(EngineAudio_PrepareGraphReachesClipsAndBanks) {
     REQUIRE(direct.IsValid());
     REQUIRE(scene.audio.audio->PrepareAudioData(assets, direct));
     CHECK(clip->PcmRevision() == revision);
+}
+
+// 준비한 뒤에 그래프의 clip을 바꾸면, 다음 Pump 뒤의 재생이 새 clip을 준비해 소리가 난다. Pump
+// 전에는 새 참조가 의존 목록에 없어 NotReady다.
+TEST(EngineAudio_PrepareAgainAfterAReferenceChange) {
+    AssetEnv env;
+    PreparationScene scene(env);
+    REQUIRE(scene.Prepare());
+    const AssetLease lease = scene.Load(GraphAsset);
+    const AssetLease next = scene.Load(KoreanClipAsset);
+    REQUIRE(lease.IsValid() && next.IsValid());
+    AssetManager& assets = *scene.rig.manager;
+    ObjectRegistry& registry = assets.Registry();
+    AudioEngineSubsystem& audio = *scene.audio.audio;
+    REQUIRE(audio.MakeLoadedPlayable(assets, lease, env.allocator));
+    SoundClip* clip = scene.Loaded<SoundClip>(KoreanClipAsset);
+    REQUIRE(clip != nullptr);
+    CHECK(!clip->HasCookedData());
+
+    REQUIRE(WithBorrow<SoundGraph>(registry, lease.Object(), [&](SoundGraph& graph) {
+        return registry
+            .SetReferenceAt(registry.OwnerAccess(), lease.Object(), graph.clips, 0, next.Object())
+            .IsOk();
+    }));
+    CHECK(audio.MakeLoadedPlayable(assets, lease, env.allocator).Error() == ErrorCode::NotReady);
+    CHECK(!clip->HasCookedData());
+
+    REQUIRE(scene.rig.Settle());
+    auto sound = audio.MakeLoadedPlayable(assets, lease, env.allocator);
+    REQUIRE(sound);
+    CHECK(clip->HasCookedData());
+    CHECK(PlayFrames(scene.audio, sound.Value()).peak > PreparationAudibleLevel);
+
+    // 다시 준비한 기록이 남아 다음 재생은 데이터를 다시 올리지 않는다.
+    const uint64 revision = clip->PcmRevision();
+    CHECK(audio.MakeLoadedPlayable(assets, lease, env.allocator));
+    CHECK(clip->PcmRevision() == revision);
+}
+
+// 다시 준비해도 데이터가 없으면 NotReady이고, 다시 준비하다 실패하면 그 오류다. 어느 쪽이든 고치면
+// 다음 재생이 된다.
+TEST(EngineAudio_PrepareAgainFails) {
+    AssetEnv env;
+    PreparationScene scene(env);
+    REQUIRE(scene.Prepare());
+    const AssetLease lease = scene.Load(ClipAsset);
+    REQUIRE(lease.IsValid());
+    AssetManager& assets = *scene.rig.manager;
+    AudioEngineSubsystem& audio = *scene.audio.audio;
+    REQUIRE(audio.MakeLoadedPlayable(assets, lease, env.allocator));
+    SoundClip* clip = scene.Loaded<SoundClip>(ClipAsset);
+    REQUIRE(clip != nullptr);
+
+    // 필드가 올린 데이터와 어긋나면 재생 값이 NotReady이고, 다시 올리면 CorruptData다.
+    clip->frameCount = PreparationClipFrames - 1;
+    CHECK(audio.MakeLoadedPlayable(assets, lease, env.allocator).Error() == ErrorCode::CorruptData);
+    // 실패한 준비는 기록을 남기지 않는다.
+    CHECK(audio.PrepareAudioData(assets, lease).Error() == ErrorCode::CorruptData);
+
+    // 쿠킹 데이터가 없는 clip은 준비할 것이 없다. 되풀이해 불러도 같다.
+    const BulkDataRef cooked = clip->platformData;
+    clip->platformData = BulkDataRef{};
+    for (uint32 round = 0; round < 2; ++round) {
+        CHECK(audio.MakeLoadedPlayable(assets, lease, env.allocator).Error() ==
+              ErrorCode::NotReady);
+    }
+
+    clip->platformData = cooked;
+    clip->frameCount = PreparationClipFrames;
+    CHECK(audio.MakeLoadedPlayable(assets, lease, env.allocator));
 }
 
 // 사운드가 아닌 에셋을 준비하면 그것이 가리키는 clip과 임펄스 응답이 올라온다. 그 에셋으로 재생하려

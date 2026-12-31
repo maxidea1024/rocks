@@ -38,7 +38,7 @@
 | `UControlRigComponent`(`PL/Animation/ControlRig`) | `ControlRigComponent` | CR40, CM7 | CM22 |
 | `UIKRigComponent`(`PL/Animation/IKRig`) | `IkRigComponent` | CR41, CM7 | CM22 |
 | `UMotionWarpingComponent`(`PL/Animation/MotionWarping`, 베타) | `MotionWarpingComponent` | CR42·CR19, CM13 | CM22 |
-| `UAttributeBasedRootMotionComponent`(같은 플러그인 — 애니메이션 속성 값으로 root motion을 캐릭터에 적용) | 같은 이름 | CR42, CM13 | CM22 |
+| `UAttributeBasedRootMotionComponent`(같은 플러그인 — 애니메이션 속성 값으로 root motion을 캐릭터에 적용) | 컴포넌트가 아니라 `SkeletalMeshComponent`의 설정 `attributeRootMotion`([Motion Warping 4.6절](../MotionWarping/04-Integration.ko.md), 구현) | CR42, CM13 | CM22 |
 | `USkeletalMeshComponentBudgeted`(`PL/Runtime/AnimationBudgetAllocator`) | `BudgetedSkeletalMeshComponent` | CR44, CM7 | CM22 |
 | `UPhysicsControlComponent`·`UPhysicsControlInitializerComponent`(`PL/Animation/PhysicsControl`) | 같은 이름 | CR43, CM7·CM14 | CM23 |
 
@@ -171,7 +171,7 @@ UE에서 실험 플러그인(`IsExperimentalVersion: true`)이지만 계획이 �
 |---|---|---|---|---|
 | CR40 | Control Rig 런타임: rig 그래프 실행기(UE RigVM 대응)·control·space switching·본 constraint | 설계(2026-12-28 — [Control Rig](../ControlRig/README.ko.md), 단계 CTR1–CTR13) | EIP 24.1절 표 "Control Rig / IK Retarget P2 · M6–M7" | Control Rig 문서 |
 | CR41 | IK Rig·retarget: IK solver 묶음, retarget profile | 없음 | 같은 행 | [IK Rig](../IkRig/README.ko.md), [포즈 리타깃](../PoseRetarget/README.ko.md) |
-| CR42 | Motion Warping: warp target·애니메이션 notify window·root motion 수정자, 애니메이션 속성 기반 root motion | 일부 구현(2026-12-28 — [Motion Warping](../MotionWarping/README.ko.md) 단계 MW1–MW5. 네트워크 동기화 MW6과 편집기 MW7부터는 남음) | EIP 15절 "Motion Warping·stride/orientation warping·foot placement" | EIP 15절 |
+| CR42 | Motion Warping: warp target·애니메이션 notify window·root motion 수정자, 애니메이션 속성 기반 root motion | 일부 구현(2026-12-30 — [Motion Warping](../MotionWarping/README.ko.md) 단계 MW1–MW5, MW8. 네트워크 동기화 MW6, 편집기 MW7, 실험 기능 MW9는 남음) | EIP 15절 "Motion Warping·stride/orientation warping·foot placement" | EIP 15절 |
 | CR43 | 물리 기반 애니메이션 제어: body별 constraint drive·control 집합(UE Physics Control) | 없음 | EIP 15절 "ragdoll은 physics result를 bone별 blend weight로 합성". 2부 `PhysicalAnimationComponent`(CM14, 필수)와 같은 역할의 UE 정식 플러그인(표지 없음)이다 | 물리 문서, CR16·CR19 위 |
 | CR44 | 애니메이션 tick 예산: significance에 따라 skeletal mesh tick 빈도를 낮추고 보간(UE AnimationBudgetAllocator) | 일부 구현(2026-12-28 — [애니메이션 예산](../AnimationBudget.ko.md) 단계 BG1–BG5. 측정이 남음) | EIP 15절 "animation budget allocator는 거리·가시성·중요도별 update rate를 조절" | 애니메이션 문서 |
 | CR45 | 능력 체계: attribute·effect·stack·duration·ability·cue(UE GAS 대응, [Abilities](../Abilities/README.ko.md) 단계 AB0–AB10). 예측은 prediction key가 아니라 네트워킹의 예측 스텝을 쓴다(ABD12). CR31의 gameplay task 위 | 구현(2026-12-26 — AB9 예측만 남음) | EIP 24.2절 "능력 체계는 attribute base/current value, modifier aggregation, …" | EIP 24.2절 |

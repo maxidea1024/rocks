@@ -85,7 +85,7 @@ bool GraphActionIsResourceError(ErrorCode error) noexcept {
 
 // 자동 잇기가 판정 하나를 쓰는 방법이다(UE AutowireNewNode — MAKE는 잇고 BREAK_OTHERS_A는 끼운다).
 enum class GraphAutowireStep : uint8 {
-    // 이 핀으로는 잇지 않는다(거부·변환 노드 판정 — UE도 변환 판정은 자동 잇기에 쓰지 않는다).
+    // 바로 이을 수 없다(거부·변환 노드 판정).
     Skip,
     // 그대로 잇는다.
     Connect,
@@ -114,10 +114,17 @@ GraphAutowireStep GraphAutowireStepFor(PinDirection from, ConnectAction action) 
     return GraphAutowireStep::Skip;
 }
 
-// 자동 잇기가 이 판정 결과를 받는가(막힘 없음 — 메뉴 거르기와 자동 잇기가 같은 기준을 쓴다).
+// 이 판정으로 바로 이을 수 있는가(막힘 없음).
 bool GraphAutowireAccepts(PinDirection from, const ConnectCheck& check) noexcept {
     return check.block == ConnectBlock::None &&
            GraphAutowireStepFor(from, check.verdict.action) != GraphAutowireStep::Skip;
+}
+
+// 사이에 변환 노드를 넣어 이을 수 있는가. 바로 이을 핀이 없을 때 쓰는 둘째 후보다(11.4.23절
+// GD-V175 — UE AutowireNewNode의 BackupConnection).
+bool GraphAutowireAcceptsConversion(const ConnectCheck& check) noexcept {
+    return check.block == ConnectBlock::None &&
+           check.verdict.action == ConnectAction::MakeWithConversion;
 }
 
 // 시험 노드 판정에서 뺀 종류다(Warning 하나로 남긴다).
@@ -229,6 +236,8 @@ struct GraphActionProbeHost {
     Guid hostItem;
     // 끈 핀의 서술이다.
     Optional<PinDescriptor> dragged;
+    // 연결선에서 연 메뉴다. 선에 끼울 때는 변환 노드가 드는 핀을 쓰지 않는다(FindWireEndCheck).
+    bool isOnWire = false;
 };
 
 // 시험 노드(문서에 없음)의 핀 가운데 끈 핀과 자동 잇기로 이을 수 있는 것이 있는지다. 할당 밖 판정
@@ -287,7 +296,8 @@ Result<bool> ProbeNodeConnects(const GraphReadView& view, const Graph& graph,
             continue;
         }
 
-        if (GraphAutowireAccepts(from.direction, check.Value())) {
+        if (GraphAutowireAccepts(from.direction, check.Value()) ||
+            (!host.isOnWire && GraphAutowireAcceptsConversion(check.Value()))) {
             return Result<bool>::Success(true);
         }
     }
@@ -355,7 +365,8 @@ uint32 UsedInputEdges(Span<const Name> used, Name pin) noexcept {
 
 // 끈 핀의 기존 간선 반대쪽 끝을 새 노드에서 끈 핀과 같은 방향의 이을 수 있는 첫 핀에 잇는다(UE
 // InsertNewNode — 끈 핀이 입력이면 기존 출처 → 새 노드 입력, 출력이면 새 노드 출력 → 기존 첫 대상).
-// 기존 간선이나 이을 핀이 없으면 아무것도 더하지 않는다.
+// 기존 간선이나 이을 핀이 없으면 아무것도 더하지 않는다. 변환 노드가 드는 핀은 맞지 않는 핀이다:
+// 이미 이어진 입구를 새 상태로 옮길 때 새 상태에서 옛 상태로 가는 전이가 생기지 않는다.
 Result<void> ConnectOldEnd(const GraphReadView& view, const Graph& graph, const GraphMenuPin& from,
                            const GraphNode& node, const PinList& pins, Allocator& scratch,
                            Array<Name>& used, GraphCommandList& out) noexcept {
@@ -397,7 +408,8 @@ Result<void> ConnectOldEnd(const GraphReadView& view, const Graph& graph, const 
             return Result<void>::Failure(check.Error());
         }
 
-        if (check.Value().Allowed()) {
+        if (check.Value().Allowed() &&
+            check.Value().verdict.action != ConnectAction::MakeWithConversion) {
             if (pin.direction == PinDirection::Input) {
                 if (auto noted = used.TryPushBack(pin.key); !noted) {
                     return noted;
@@ -411,11 +423,26 @@ Result<void> ConnectOldEnd(const GraphReadView& view, const Graph& graph, const 
     return Result<void>::Success();
 }
 
-// 끈 핀 하나를 새 노드에 잇는다(UE MaterialGraphNode_Base::AutowireNewNode). used는 새 노드 입력
-// 핀에 이은 키 목록이다(이 함수가 더한다). 이었으면 참이다.
+// 끈 핀 하나를 새 노드에 잇는다(UE AutowireNewNode). 바로 이을 수 있는 첫 핀을 쓰고, 없으면 변환
+// 노드를 넣어 이을 수 있는 첫 핀을 쓴다. used는 새 노드 입력 핀에 이은 키 목록이다(이 함수가
+// 더한다). 이었으면 참이다.
 Result<bool> AutowirePin(const GraphReadView& view, const Graph& graph, const GraphMenuPin& from,
                          const GraphNode& node, const PinList& pins, Allocator& scratch,
                          Array<Name>& used, GraphCommandList& out) noexcept {
+    // 이은 새 노드 핀을 적고 잇기를 더한다.
+    const auto connect = [&](const PinDescriptor& pin, const GraphEdge& edge) noexcept {
+        if (pin.direction == PinDirection::Input) {
+            if (auto noted = used.TryPushBack(pin.key); !noted) {
+                return Result<bool>::Failure(noted.Error());
+            }
+        }
+
+        auto connected = out.Connect(graph.id, edge);
+        return connected ? Result<bool>::Success(true) : Result<bool>::Failure(connected.Error());
+    };
+
+    const PinDescriptor* conversionPin = nullptr;
+    GraphEdge conversionEdge;
     for (const PinDescriptor& pin : pins.View()) {
         if (pin.direction == from.direction) {
             continue;
@@ -434,6 +461,11 @@ Result<bool> AutowirePin(const GraphReadView& view, const Graph& graph, const Gr
         }
 
         const ConnectCheck& result = check.Value();
+        if (conversionPin == nullptr && GraphAutowireAcceptsConversion(result)) {
+            conversionPin = &pin;
+            conversionEdge = result.edge;
+        }
+
         if (!GraphAutowireAccepts(from.direction, result)) {
             continue;
         }
@@ -448,20 +480,11 @@ Result<bool> AutowirePin(const GraphReadView& view, const Graph& graph, const Gr
             }
         }
 
-        if (pin.direction == PinDirection::Input) {
-            if (auto noted = used.TryPushBack(pin.key); !noted) {
-                return Result<bool>::Failure(noted.Error());
-            }
-        }
-
-        if (auto connected = out.Connect(graph.id, result.edge); !connected) {
-            return Result<bool>::Failure(connected.Error());
-        }
-
-        return Result<bool>::Success(true);
+        return connect(pin, result.edge);
     }
 
-    return Result<bool>::Success(false);
+    return conversionPin != nullptr ? connect(*conversionPin, conversionEdge)
+                                    : Result<bool>::Success(false);
 }
 
 // 메뉴가 가진 두 핀을 잇는 간선이다(연결선에서 연 메뉴 — 출력, 입력 차례). 아니면 비었다.
@@ -745,6 +768,7 @@ Result<void> CollectGraphActions(const GraphMenuQuery& query, Allocator& scratch
 
     const GraphSchema* schema = registry.FindSchema(document.domain);
     const Graph* context = FindContextGraph(document, *graph);
+    const bool isOnWire = FindJoiningEdge(view, *graph, query.fromPins).HasValue();
     GraphActionProbeFailures failures;
     for (const RegisteredNodeType* type : types) {
         if (!IsMenuNodeType(registry, *type)) {
@@ -764,10 +788,12 @@ Result<void> CollectGraphActions(const GraphMenuQuery& query, Allocator& scratch
         }
 
         if (!query.fromPins.IsEmpty()) {
-            auto connects =
-                ProbeNodeConnects(view, *graph, query.fromPins[0], *type,
-                                  {.prepare = nullptr, .hostItem = {}, .dragged = dragged.Value()},
-                                  scratch, failures);
+            auto connects = ProbeNodeConnects(view, *graph, query.fromPins[0], *type,
+                                              {.prepare = nullptr,
+                                               .hostItem = {},
+                                               .dragged = dragged.Value(),
+                                               .isOnWire = isOnWire},
+                                              scratch, failures);
             if (!connects) {
                 return fail(connects.Error());
             }
@@ -884,10 +910,13 @@ Result<GraphActionBlock> CheckGraphAction(const GraphMenuQuery& query,
     }
 
     GraphActionProbeFailures failures;
-    auto connects = ProbeNodeConnects(
-        view, *graph, query.fromPins[0], *type,
-        {.prepare = query.prepareNode, .hostItem = entry.hostItem, .dragged = dragged.Value()},
-        scratch, failures);
+    auto connects =
+        ProbeNodeConnects(view, *graph, query.fromPins[0], *type,
+                          {.prepare = query.prepareNode,
+                           .hostItem = entry.hostItem,
+                           .dragged = dragged.Value(),
+                           .isOnWire = FindJoiningEdge(view, *graph, query.fromPins).HasValue()},
+                          scratch, failures);
     if (!connects) {
         return Result<GraphActionBlock>::Failure(connects.Error());
     }

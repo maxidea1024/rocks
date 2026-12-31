@@ -3,6 +3,7 @@
 #include "../Details/AnimationCells.h"
 #include "AnimationGraphNameLists.h"
 
+#include <Base/Guid.h>
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
 #include <Core/Delegate.h>
@@ -59,12 +60,19 @@ struct AnimationGraphDetailsArgs {
     AssetId asset{};
     // 하지 못한 편집을 창 알림으로 보인다. 글과 보조 글이다.
     Delegate<void(Text&&, Text&&)> notify{};
+    // Slot 노드의 단추가 Slot Manager를 연다. None이면 슬롯을 고르지 않는다.
+    Delegate<void(Name)> openSlotManager{};
+    // 전이의 단추가 문서의 하위 그래프로 들어간다.
+    Delegate<void(Guid)> openGraph{};
+    // 고른 전이의 전이 그래프로 들어간다. 없으면 만든다.
+    Delegate<void()> editBlendGraph{};
 };
 
 // 애니메이션 그래프 창의 Details 탭이다(Docs/Design/AnimationGraph 24.8.3절). 그래프에서 고른 노드,
 // 없으면 Members에서 고른 멤버, 그것도 없으면 에셋을 보인다. 고친 값은 문서의 규칙에 맞춘다:
 //   - 노드의 이름을 고치면 그 이름을 가리키는 노드도 함께 고친다. 받지 않는 이름이면 쓰지 않는다.
 //   - 부르는 그래프를 바꾸면 핀도 그 그래프의 것으로 바꾼다. 자기를 부르게 되면 쓰지 않는다.
+//   - 전이의 섞는 방식을 Custom으로 바꾸면 전이 그래프도 만든다.
 //
 // 사용 예(창):
 //   if (auto made = nodeDetails_.Initialize(); !made) { ... }
@@ -97,6 +105,8 @@ public:
     void Release() noexcept;
 
     void OnGraphSelectionChanged() noexcept;
+    // 활성 캔버스가 바뀌었다. 그 선택을 따라간다.
+    void SetCanvas(const SharedPtr<GraphCanvas>& canvas) noexcept;
     // Members의 선택을 따라가고 보이는 줄을 문서에 맞춘다. Members를 갱신한 뒤에 부른다.
     void Update() noexcept;
     bool NeedsUpdate() const noexcept;
@@ -116,6 +126,9 @@ private:
     Result<void> AdjustCall(GraphNodePropertyChange& change, GraphNodePropertyEdit& edit) noexcept;
     Result<void> FitCall(AssetId called, GraphNodePropertyChange& change,
                          GraphNodePropertyEdit& edit) noexcept;
+    // 섞는 방식이 Custom으로 바뀌었고 전이 그래프가 없으면 만드는 명령을 더한다.
+    Result<void> AdjustBlend(GraphNodePropertyChange& change,
+                             const GraphNodePropertyEdit& edit) noexcept;
     Text TakeRejectReason() noexcept;
 
     static constexpr usize LayoutCount = 2;
