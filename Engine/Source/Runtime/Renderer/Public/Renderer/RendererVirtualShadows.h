@@ -16,6 +16,7 @@
 #include <Renderer/VirtualShadowMapList.h>
 #include <Renderer/VirtualShadowMeshDraws.h>
 #include <Renderer/VirtualShadowPageRun.h>
+#include <Renderer/VirtualShadowSceneState.h>
 #include <Renderer/VirtualShadowSettings.h>
 
 namespace rocks {
@@ -166,11 +167,14 @@ public:
 
 private:
     struct SceneMaps {
-        SceneMaps(Allocator& allocator, RenderSceneId id) noexcept : scene(id), maps(allocator) {
+        SceneMaps(Allocator& allocator, RenderSceneId id) noexcept
+            : scene(id), maps(allocator), state(allocator) {
         }
 
         RenderSceneId scene;
         VirtualShadowMapList maps;
+        // 풀에 그려 둔 물체의 상태다.
+        VirtualShadowSceneState state;
     };
 
     // 맵 목록의 광원 하나다. 목록의 번호와 차례가 같다.
@@ -193,10 +197,13 @@ private:
                                 VirtualShadowMapList& maps) noexcept;
     Result<void> AddDirectionalLights(const VirtualShadowBuildInputs& inputs,
                                       VirtualShadowMapList& maps) noexcept;
+    Result<void> UpdateState(const VirtualShadowBuildInputs& inputs,
+                             VirtualShadowSceneState& state) const noexcept;
     Result<void> CollectDraws(const VirtualShadowBuildInputs& inputs,
-                              const VirtualShadowMapList& maps) noexcept;
-    Result<VirtualShadowMapList*> MapsFor(RenderSceneId scene) noexcept;
-    Result<void> BuildFrame(const VirtualShadowBuildInputs& inputs) noexcept;
+                              const VirtualShadowMapList& maps,
+                              const VirtualShadowSceneState& state) noexcept;
+    Result<SceneMaps*> MapsFor(RenderSceneId scene) noexcept;
+    Result<void> BuildFrame(const VirtualShadowBuildInputs& inputs, SceneMaps& entry) noexcept;
     // 이 화면이 그 광원을 광선 추적 마스크로 읽는가다.
     static bool TracesRays(const RenderViewResult& view, RenderLightId light) noexcept;
 

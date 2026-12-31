@@ -1,0 +1,493 @@
+#include <Renderer/VirtualShadowSceneState.h>
+
+#include <Core/Algorithms.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/Matrix4.h>
+#include <Platform/PlatformMath.h>
+#include <RenderData/SceneChangeList.h>
+#include <Renderer/InstanceVisibility.h>
+#include <Renderer/InstanceWorldMatrix.h>
+#include <Renderer/PolyteRowSource.h>
+#include <Renderer/RenderInstanceGroup.h>
+#include <Renderer/RenderScene.h>
+#include <Renderer/RenderTerrainTable.h>
+#include <Renderer/Renderer.h>
+#include <Renderer/TerrainDraws.h>
+#include <Task/ParallelFor.h>
+
+#include "OutwardFloat.h"
+
+namespace rocks::render {
+
+namespace virtual_shadow_scene_state {
+
+// 행 하나를 견주는 일은 가볍다. 이보다 적게 나누면 나누는 비용이 더 크다.
+constexpr usize MinBatchRows = 4096;
+
+// 값 여럿을 하나로 섞는다(FNV-1a).
+constexpr uint64 HashOffset = 0xCBF2'9CE4'8422'2325ull;
+constexpr uint64 HashPrime = 0x0000'0100'0000'01B3ull;
+
+uint64 Mix(uint64 hash, uint64 value) noexcept {
+    return (hash ^ value) * HashPrime;
+}
+
+// 거리로 꺼지는 WPO만으로 달라지는 물체인가다. 스킨 메시나 거리로 갈리는 묶음은 WPO가 꺼져도
+// 달라진다.
+bool IsOffsetByDistance(const RenderScene& scene, uint32 row) noexcept {
+    if (!scene.WorldOffsetActive(row) || scene.WorldOffsetDisableDistanceSquared(row) <= 0.0) {
+        return false;
+    }
+
+    const RenderInstanceGroup* const group = scene.InstanceGroup(row);
+    return group != nullptr ? !DependsOnViewDistance(group->Values())
+                            : scene.Kind(row) == RenderInstanceKind::StaticMesh ||
+                                  scene.Kind(row) == RenderInstanceKind::SplineMesh;
+}
+
+} // namespace virtual_shadow_scene_state
+
+using namespace virtual_shadow_scene_state;
+
+VirtualShadowSceneState::VirtualShadowSceneState(Allocator& allocator) noexcept
+    : rows_(allocator), terrains_(allocator), changes_(allocator), touched_(allocator) {
+}
+
+uint32 VirtualShadowSceneState::SlotOf(uint64 key) const noexcept {
+    for (uint32 slot = 0; slot < VirtualShadowViewSlots; ++slot) {
+        if ((usedSlots_ >> slot & 1u) != 0 && slotKeys_[slot] == key) {
+            return slot;
+        }
+    }
+
+    return NoVirtualShadowViewSlot;
+}
+
+Result<void> VirtualShadowSceneState::AssignSlots(const VirtualShadowStateInputs& inputs) noexcept {
+    uint32 kept = 0;
+    const auto keep = [&](uint64 key) noexcept {
+        const uint32 slot = SlotOf(key);
+        kept |= slot != NoVirtualShadowViewSlot ? 1u << slot : 0u;
+    };
+    for (const VirtualShadowStateView& view : inputs.views) {
+        keep(view.key);
+    }
+
+    for (const uint64 key : inputs.idleViews) {
+        keep(key);
+    }
+
+    usedSlots_ = kept;
+    activeSlots_ = 0;
+    freshSlots_ = 0;
+    for (const VirtualShadowStateView& view : inputs.views) {
+        uint32 slot = SlotOf(view.key);
+        for (uint32 free = 0; slot == NoVirtualShadowViewSlot && free < VirtualShadowViewSlots;
+             ++free) {
+            if ((usedSlots_ >> free & 1u) == 0) {
+                slot = free;
+                freshSlots_ |= 1u << free;
+            }
+        }
+
+        if (slot == NoVirtualShadowViewSlot) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        usedSlots_ |= 1u << slot;
+        activeSlots_ |= 1u << slot;
+        slotKeys_[slot] = view.key;
+        slotViews_[slot] = view.view;
+    }
+
+    return Result<void>::Success();
+}
+
+// 목록에 있는 행의 지금 값이다. lastChange와 changes, RowStill은 known의 것이다.
+VirtualShadowSceneState::Row
+VirtualShadowSceneState::ReadRow(const VirtualShadowStateInputs& inputs, uint32 row,
+                                 const Row& known) const noexcept {
+    const RenderScene& scene = *inputs.scene;
+    const BoxSphereBounds<double>& bounds = scene.WorldBounds(row);
+    Row now;
+    now.center = bounds.origin;
+    now.extent = OutwardFloat3(bounds.boxExtent, true);
+    now.generation = scene.Generation(row);
+    now.shapeFrame = scene.ShapeFrame(row);
+    now.materialRevision = static_cast<uint32>(scene.MaterialRevision(row));
+    now.lastChange = known.lastChange;
+    now.changes = known.changes;
+    const bool byDistance = IsOffsetByDistance(scene, row);
+    uint32 flags = RowPresent | RowKnown | (known.flags & RowStill);
+    flags |= inputs.polyte->IsActive() && inputs.polyte->Draws(row) ? RowPolyte : 0u;
+    flags |= inputs.polyte->HasAllGpuRows(row) ? RowComplete : 0u;
+    flags |= scene.HasUnboundedWorldOffset(row) ? RowUnbounded : 0u;
+    flags |= byDistance ? RowOffsetByDistance : 0u;
+    flags |= !byDistance && ShadowCasterDeforms(scene, row) ? RowDeforms : 0u;
+    const DrawDistanceRange& range = scene.DrawDistance(row);
+    if (range.IsUnlimited()) {
+        now.views = NumericLimits<uint32>::Max();
+        flags |= RowInLocalRange;
+    } else {
+        // 쉬는 화면의 bit는 마지막에 본 값 그대로다. 돌아온 프레임에 그 값과 견준다.
+        now.views = known.views & ~activeSlots_;
+        for (uint32 left = activeSlots_; left != 0; left &= left - 1) {
+            const uint32 slot = platform::PlatformMath::CountTrailingZeros32(left);
+            const Span<const RenderViewResult> view(slotViews_[slot], 1);
+            now.views |= ShadowCasterInDrawDistance(now.center, range, view) ? 1u << slot : 0u;
+        }
+
+        flags |=
+            ShadowCasterInDrawDistance(now.center, range, inputs.screens) ? RowInLocalRange : 0u;
+    }
+
+    now.flags = static_cast<uint16>(flags);
+    return now;
+}
+
+bool VirtualShadowSceneState::NeedsUpdate(const Row& known, const Row& now) const noexcept {
+    if (known.flags != now.flags || known.generation != now.generation ||
+        known.shapeFrame != now.shapeFrame || known.materialRevision != now.materialRevision ||
+        ((known.views ^ now.views) & usedSlots_) != 0 || !(known.center == now.center) ||
+        !(known.extent == now.extent) || (now.flags & RowComplete) == 0) {
+        return true;
+    }
+
+    // 정적 층으로 돌아갈 때가 된 행이다.
+    return (now.flags & (RowStill | RowDeforms)) == 0 &&
+           updates_ - now.lastChange >= VirtualShadowStillUpdates;
+}
+
+Result<void>
+VirtualShadowSceneState::FindTouchedRows(const VirtualShadowStateInputs& inputs) noexcept {
+    const usize count = math::Max(rows_.Size(), static_cast<usize>(inputs.scene->RowCount()));
+    if (auto sized = rows_.TryResize(count); !sized) {
+        return sized;
+    }
+
+    if (auto sized = touched_.TryResize(count); !sized) {
+        return sized;
+    }
+
+    const auto visit = [this, &inputs](usize begin, usize end) noexcept {
+        const Span<const uint32> casters = inputs.casterRows;
+        // begin 이상인 첫 행부터 나란히 걷는다.
+        usize next = algo::LowerBound(casters, static_cast<uint32>(begin));
+        for (usize index = begin; index < end; ++index) {
+            Row& known = rows_[index];
+            const bool present = next < casters.Size() && casters[next] == index;
+            next += present ? 1u : 0u;
+            if (!present) {
+                touched_[index] = (known.flags & RowPresent) != 0 ? 1u : 0u;
+                continue;
+            }
+
+            const Row now = ReadRow(inputs, static_cast<uint32>(index), known);
+            // 새 화면의 방향광은 그려 둔 것이 없으므로 견줄 것도 없다.
+            known.views = (known.views & ~freshSlots_) | (now.views & freshSlots_);
+            touched_[index] = NeedsUpdate(known, now) ? 1u : 0u;
+        }
+    };
+    ParallelForOptions options;
+    options.minBatchSize = MinBatchRows;
+    return ParallelFor(*inputs.scheduler, rows_.GetAllocator(), count, visit, options);
+}
+
+Result<void> VirtualShadowSceneState::AddRowBox(const Row& row, bool touchesStatic) noexcept {
+    VirtualShadowChange change;
+    change.center = row.center;
+    change.extent = row.extent;
+    change.touchesStatic = touchesStatic;
+    change.unbounded = (row.flags & RowUnbounded) != 0;
+    return changes_.TryPushBack(change);
+}
+
+Result<void> VirtualShadowSceneState::AddSlotChanges(const RenderScene& scene, uint32 row,
+                                                     bool readsValues, bool touchesStatic,
+                                                     bool& changed) noexcept {
+    const RenderInstanceGroup& group = *scene.InstanceGroup(row);
+    const RenderLocalBounds& local = scene.LocalBounds(row);
+    const BoxSphereBounds<double> mesh{local.center, local.extent, local.sphereRadius};
+    const Vec3d pad = Vec3d::Splat(static_cast<double>(scene.WorldOffsetExtent(row)));
+    const auto add = [&](const RenderInstanceMatrix& instance) noexcept {
+        const BoxSphereBounds<double> bounds =
+            TransformBoxSphereBounds(mesh, InstanceWorldMatrix(instance, scene.LocalToWorld(row)));
+        VirtualShadowChange change;
+        change.center = bounds.origin;
+        change.extent = OutwardFloat3(bounds.boxExtent + pad, true);
+        change.touchesStatic = touchesStatic;
+        change.unbounded = scene.HasUnboundedWorldOffset(row);
+        changed = true;
+        return changes_.TryPushBack(change);
+    };
+    for (const RenderInstanceGroup::ShapeChange& slot : group.ShapeChanges(scene.LastFrame())) {
+        if (slot.wasOccupied) {
+            if (auto added = add(slot.old); !added) {
+                return added;
+            }
+        }
+
+        if (group.IsOccupied(slot.slot)) {
+            if (auto added = add(group.Local(slot.slot)); !added) {
+                return added;
+            }
+        }
+    }
+
+    if (readsValues) {
+        for (const uint32 slot : group.ValueSlots(scene.LastFrame())) {
+            if (auto added = add(group.Local(slot)); !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> VirtualShadowSceneState::UpdateKnownRow(const RenderScene& scene, uint32 row,
+                                                     Row& now) noexcept {
+    const Row& old = rows_[row];
+    const RenderInstanceGroup* const group = scene.InstanceGroup(row);
+    const bool wasStatic = IsStaticFlags(old.flags);
+    const bool isComplete = (now.flags & RowComplete) != 0;
+    // 제자리에서 늘 변하는 물체는 덮는 페이지가 언제나 낡은 것으로 표시된다(9.4절). 상자가 바뀔
+    // 때만 알린다.
+    const bool inPlace = (old.flags & now.flags & RowDeforms) != 0;
+    const bool shape = old.shapeFrame != now.shapeFrame;
+    const bool slotsOnly = group != nullptr && shape && group->RowShapeFrame() <= old.shapeFrame &&
+                           scene.ApplyCount() <= seenApply_ + 1 &&
+                           !group->AllChanged(scene.LastFrame());
+    const bool moved = !(old.center == now.center) || !(old.extent == now.extent);
+    // 물체 스스로 바뀐 것이다. 덜 온 GPU 행이나 Polyte page가 온 것은 다시 그릴 뿐 움직임이 아니다.
+    const uint32 kinds = old.flags ^ now.flags;
+    const bool acted = !slotsOnly && (moved || (shape && (!inPlace || group != nullptr)));
+    const bool changedKind = (kinds & (RowUnbounded | RowDeforms | RowOffsetByDistance)) != 0;
+    const bool whole =
+        acted || changedKind || (kinds & (RowPolyte | RowComplete)) != 0 || !isComplete;
+    const bool byDistance = (now.flags & RowOffsetByDistance) != 0;
+    const usize firstChange = changes_.Size();
+
+    bool changedPart = false;
+    if (slotsOnly && !whole) {
+        const bool touchesStatic = wasStatic || byDistance;
+        if (auto added = AddSlotChanges(scene, row, !inPlace, touchesStatic, changedPart); !added) {
+            return added;
+        }
+    }
+
+    if (!whole && !inPlace && old.materialRevision != now.materialRevision) {
+        changedPart = true;
+        if (auto added = AddRowBox(now, wasStatic || byDistance); !added) {
+            return added;
+        }
+    }
+
+    bool still = (old.flags & RowStill) != 0;
+    const uint32 age = updates_ - old.lastChange;
+    if (acted || changedKind) {
+        still = false;
+        now.lastChange = updates_;
+        now.changes = 0;
+    } else if (changedPart) {
+        now.changes = age < VirtualShadowStillUpdates ? static_cast<uint16>(old.changes + 1) : 1u;
+        now.lastChange = updates_;
+        still = still && now.changes < VirtualShadowStaticChangeLimit;
+        now.changes = still ? now.changes : 0u;
+    } else {
+        still = still || age >= VirtualShadowStillUpdates;
+    }
+
+    still = still && (now.flags & RowDeforms) == 0;
+    now.flags = static_cast<uint16>(still ? now.flags | RowStill : now.flags & ~RowStill);
+    const bool isStatic = IsStaticFlags(now.flags);
+    if (whole || isStatic != wasStatic) {
+        // 상자 하나가 앞의 작은 상자를 모두 덮는다. 옛 상자는 물체가 있던 층, 새 상자는 층이
+        // 바뀌었으면 두 층이다.
+        if (auto trimmed = changes_.TryResize(firstChange); !trimmed) {
+            return trimmed;
+        }
+
+        const bool touchesStatic = wasStatic || isStatic || byDistance || !isComplete;
+        const bool sameBox = !moved && ((old.flags ^ now.flags) & RowUnbounded) == 0;
+        if (!sameBox) {
+            if (auto added = AddRowBox(old, wasStatic || (old.flags & RowOffsetByDistance) != 0 ||
+                                                (old.flags & RowComplete) == 0);
+                !added) {
+                return added;
+            }
+        }
+
+        if (auto added = AddRowBox(now, touchesStatic); !added) {
+            return added;
+        }
+    } else {
+        // 그리는 거리의 경계를 지난 화면에서만 나타나거나 사라진다.
+        const uint32 crossed = (old.views ^ now.views) & usedSlots_;
+        const bool crossedLocal = (kinds & RowInLocalRange) != 0;
+        if (crossed != 0 || crossedLocal) {
+            if (auto added = AddRowBox(now, wasStatic || byDistance); !added) {
+                return added;
+            }
+
+            changes_.Last().views = crossed;
+            changes_.Last().localLights = crossedLocal;
+        }
+    }
+
+    rows_[row] = now;
+    return Result<void>::Success();
+}
+
+Result<void> VirtualShadowSceneState::UpdateRow(const RenderScene& scene, uint32 row,
+                                                Row now) noexcept {
+    Row& known = rows_[row];
+    const bool isPresent = (now.flags & RowPresent) != 0;
+    const bool isSameObject = !isPresent || known.generation == now.generation;
+    if ((known.flags & RowPresent) != 0) {
+        if (isPresent && isSameObject) {
+            return UpdateKnownRow(scene, row, now);
+        }
+
+        const bool touchesStatic = IsStaticFlags(known.flags) ||
+                                   (known.flags & RowOffsetByDistance) != 0 ||
+                                   (known.flags & RowComplete) == 0;
+        if (auto added = AddRowBox(known, touchesStatic); !added) {
+            return added;
+        }
+
+        // 숨긴 것도 바뀐 것이다. 곧 다시 나타나면 동적 층에서 시작한다.
+        known.flags = static_cast<uint16>(known.flags & ~RowPresent);
+        known.lastChange = updates_;
+    }
+
+    if (!isPresent) {
+        return Result<void>::Success();
+    }
+
+    const bool wasRecent = isSameObject && (known.flags & RowKnown) != 0 &&
+                           updates_ - known.lastChange < VirtualShadowStillUpdates;
+    const bool still = (now.flags & RowDeforms) == 0 && !wasRecent &&
+                       (scene.Flags(row) & RenderInstanceMovable) == 0;
+    now.flags = static_cast<uint16>(still ? now.flags | RowStill : now.flags & ~RowStill);
+    now.lastChange = updates_;
+    now.changes = 0;
+    known = now;
+    return AddRowBox(now, IsStaticFlags(now.flags) || (now.flags & RowOffsetByDistance) != 0 ||
+                              (now.flags & RowComplete) == 0);
+}
+
+VirtualShadowSceneState::TerrainRow
+VirtualShadowSceneState::ReadTerrain(const VirtualShadowStateInputs& inputs,
+                                     uint32 row) const noexcept {
+    TerrainRow now;
+    const RenderTerrainTable& table = inputs.scene->Terrains();
+    if (row >= table.RowCount() || !inputs.terrain ||
+        !TerrainRowCastsShadow(table, row, inputs.terrainPolyte)) {
+        return now;
+    }
+
+    const TerrainRenderDesc& desc = table.Desc(row);
+    now.present = true;
+    now.center = desc.bounds.origin;
+    now.extent = OutwardFloat3(desc.bounds.boxExtent +
+                                   Vec3d::Splat(static_cast<double>(table.WorldOffsetExtent(row))),
+                               true);
+    now.revision = table.Revision(row);
+    now.heightmapRevision = desc.heightmapRevision;
+    now.unbounded = table.HasUnboundedWorldOffset(row);
+    now.still = !table.WorldOffsetActive(row);
+    // LOD마다 머티리얼이 다를 수 있다. 어느 LOD를 그렸는지는 페이지마다 다르므로 모두 본다.
+    now.materials = HashOffset;
+    for (int32 lod = 0; lod <= desc.lastLodIndex; ++lod) {
+        TerrainDrawItem item;
+        uint64 revision = 0;
+        const bool draws = ChooseTerrainShadowItem(table, *inputs.materials, row,
+                                                   static_cast<float>(lod), item, &revision);
+        now.materials = Mix(now.materials, draws ? revision + 1 : 0u);
+    }
+
+    return now;
+}
+
+Result<void> VirtualShadowSceneState::AddTerrainBox(const TerrainRow& row) noexcept {
+    VirtualShadowChange change;
+    change.center = row.center;
+    change.extent = row.extent;
+    change.touchesStatic = row.still;
+    change.unbounded = row.unbounded;
+    return changes_.TryPushBack(change);
+}
+
+Result<void>
+VirtualShadowSceneState::UpdateTerrains(const VirtualShadowStateInputs& inputs) noexcept {
+    const usize count = inputs.scene->Terrains().RowCount();
+    if (auto sized = terrains_.TryResize(math::Max(terrains_.Size(), count)); !sized) {
+        return sized;
+    }
+
+    for (usize index = 0; index < terrains_.Size(); ++index) {
+        TerrainRow& known = terrains_[index];
+        const TerrainRow now = ReadTerrain(inputs, static_cast<uint32>(index));
+        const bool sameBox = known.center == now.center && known.extent == now.extent &&
+                             known.unbounded == now.unbounded && known.still == now.still;
+        // 늘 흔들리는 지형은 상자가 같으면 알릴 것이 없다(제자리에서 변하는 물체와 같다).
+        const bool sameShape = !now.still || (known.revision == now.revision &&
+                                              known.heightmapRevision == now.heightmapRevision &&
+                                              known.materials == now.materials);
+        if (known.present == now.present && (!now.present || (sameBox && sameShape))) {
+            known = now;
+            continue;
+        }
+
+        if (known.present && !(now.present && sameBox)) {
+            if (auto added = AddTerrainBox(known); !added) {
+                return added;
+            }
+        }
+
+        if (now.present) {
+            if (auto added = AddTerrainBox(now); !added) {
+                return added;
+            }
+        }
+
+        known = now;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> VirtualShadowSceneState::Update(const VirtualShadowStateInputs& inputs) noexcept {
+    ++updates_;
+    changes_.Clear();
+    if (auto assigned = AssignSlots(inputs); !assigned) {
+        return assigned;
+    }
+
+    if (auto found = FindTouchedRows(inputs); !found) {
+        return found;
+    }
+
+    for (usize index = 0; index < rows_.Size(); ++index) {
+        if (touched_[index] == 0) {
+            continue;
+        }
+
+        const uint32 row = static_cast<uint32>(index);
+        const bool present = algo::BinarySearch(inputs.casterRows, row) != algo::NotFound;
+        const Row now = present ? ReadRow(inputs, row, rows_[index]) : Row{};
+        if (auto updated = UpdateRow(*inputs.scene, row, now); !updated) {
+            return updated;
+        }
+    }
+
+    if (auto updated = UpdateTerrains(inputs); !updated) {
+        return updated;
+    }
+
+    seenApply_ = inputs.scene->ApplyCount();
+    return Result<void>::Success();
+}
+
+} // namespace rocks::render

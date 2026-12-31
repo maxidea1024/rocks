@@ -20,6 +20,7 @@ namespace rocks::render {
 
 class RenderScene;
 class TerrainPolyteChoice;
+class VirtualShadowSceneState;
 struct RenderViewResult;
 struct VirtualShadowMap;
 
@@ -72,7 +73,7 @@ struct VirtualShadowCasterRules {
 // 광원 하나가 그릴 물체를 고른다. 광원마다 Collect를 부르고 결과를 쓴 뒤 다음 광원에 다시 쓴다.
 //
 // 사용 예(렌더 lane):
-//   VirtualShadowCasters casters(allocator, scene, polyteRows);
+//   VirtualShadowCasters casters(allocator, scene, polyteRows, state);
 //   for (광원마다) {
 //       (void)casters.Collect(maps.Maps().Slice(first, count), rules, casterRows, scheduler);
 //       ... casters.Polyte()를 PolyteMapCandidate로, 보통 메시를 VirtualShadowMeshDraws로 옮긴다
@@ -80,9 +81,11 @@ struct VirtualShadowCasterRules {
 //   }
 class VirtualShadowCasters {
 public:
-    // scene과 polyte는 이 값보다 오래 살아야 한다.
+    // state는 이 프레임에 Update를 마친 것이고, 물체를 정적 층에 그리는지 답한다. scene, polyte,
+    // state는 이 값보다 오래 살아야 한다.
     ROCKS_RENDERER_API VirtualShadowCasters(Allocator& allocator, const RenderScene& scene,
-                                            const PolyteRowSource& polyte) noexcept;
+                                            const PolyteRowSource& polyte,
+                                            const VirtualShadowSceneState& state) noexcept;
 
     // maps는 광원 하나의 맵이다. rows는 그림자를 드리우는 장면 행(오름차순)으로, 광원과 상관없는
     // 규칙(살아 있음, 그림자를 드리움, 인스턴스가 있음)을 이미 통과한 것이다. 지형을 대신하는
@@ -136,6 +139,7 @@ private:
     Allocator* allocator_;
     const RenderScene* scene_;
     const PolyteRowSource* source_;
+    const VirtualShadowSceneState* state_;
     // 닿는 행과 그 가운데 묶음의 행이다.
     Array<Row> rows_;
     Array<uint32> groupRows_;

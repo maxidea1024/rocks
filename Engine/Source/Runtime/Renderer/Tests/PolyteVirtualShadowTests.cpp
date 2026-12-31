@@ -561,7 +561,7 @@ TEST(VirtualShadowCasters_SurvivesFailedAllocations) {
     bool finished = false;
     uint32 failures = 0;
     for (uint64 attempt = 1; attempt < 200 && !finished; ++attempt) {
-        VirtualShadowCasters casters(allocator, scene.scene, *bench.source);
+        VirtualShadowCasters casters(allocator, scene.scene, *bench.source, bench.state);
         PolyteVirtualShadowBatch batch(allocator);
         const auto run = [&]() noexcept -> Result<void> {
             if (auto done = casters.Collect(bench.lights.MapsOf(bench.lights.lamp), {}, rows,

@@ -164,23 +164,24 @@ void RendererVirtualShadows::RemoveScene(RenderSceneId scene) noexcept {
     }
 }
 
-Result<VirtualShadowMapList*> RendererVirtualShadows::MapsFor(RenderSceneId scene) noexcept {
+Result<RendererVirtualShadows::SceneMaps*>
+RendererVirtualShadows::MapsFor(RenderSceneId scene) noexcept {
     for (UniquePtr<SceneMaps>& entry : scenes_) {
         if (entry->scene == scene) {
-            return Result<VirtualShadowMapList*>::Success(&entry->maps);
+            return Result<SceneMaps*>::Success(entry.Get());
         }
     }
 
     auto created = UniquePtr<SceneMaps>::TryMake(*allocator_, *allocator_, scene);
     if (!created) {
-        return Result<VirtualShadowMapList*>::Failure(created.Error());
+        return Result<SceneMaps*>::Failure(created.Error());
     }
 
     if (auto pushed = scenes_.TryPushBack(Move(created.Value())); !pushed) {
-        return Result<VirtualShadowMapList*>::Failure(pushed.Error());
+        return Result<SceneMaps*>::Failure(pushed.Error());
     }
 
-    return Result<VirtualShadowMapList*>::Success(&scenes_.Last()->maps);
+    return Result<SceneMaps*>::Success(scenes_.Last().Get());
 }
 
 bool RendererVirtualShadows::TracesRays(const RenderViewResult& view,
@@ -339,12 +340,38 @@ Result<void> RendererVirtualShadows::AddDirectionalLights(const VirtualShadowBui
     return Result<void>::Success();
 }
 
+Result<void> RendererVirtualShadows::UpdateState(const VirtualShadowBuildInputs& inputs,
+                                                 VirtualShadowSceneState& state) const noexcept {
+    Array<VirtualShadowStateView> views(*allocator_);
+    for (const uint32 reader : readers_) {
+        const RenderViewResult& view = inputs.views[reader];
+        if (auto pushed = views.TryPushBack(
+                VirtualShadowStateView{renderer_virtual_shadows::KeyOf(view.view.id.slot), &view});
+            !pushed) {
+            return pushed;
+        }
+    }
+
+    VirtualShadowStateInputs current;
+    current.scene = inputs.scene;
+    current.polyte = inputs.polyte;
+    current.casterRows = inputs.casterRows;
+    current.views = views.View();
+    current.screens = inputs.views.Slice(0, inputs.screenViews);
+    current.terrain = inputs.terrain;
+    current.terrainPolyte = inputs.terrainPolyte;
+    current.materials = inputs.materials;
+    current.scheduler = inputs.scheduler;
+    return state.Update(current);
+}
+
 Result<void> RendererVirtualShadows::CollectDraws(const VirtualShadowBuildInputs& inputs,
-                                                  const VirtualShadowMapList& maps) noexcept {
+                                                  const VirtualShadowMapList& maps,
+                                                  const VirtualShadowSceneState& state) noexcept {
     const RenderScene& scene = *inputs.scene;
     const PolyteRowSource& polyte = *inputs.polyte;
     const Span<const RenderViewResult> screens = inputs.views.Slice(0, inputs.screenViews);
-    VirtualShadowCasters casters(*allocator_, scene, polyte);
+    VirtualShadowCasters casters(*allocator_, scene, polyte, state);
     // 화면마다의 bin 집합이다.
     Array<PolyteBinSet> bins(*allocator_);
     for (usize number = 0; polyte.IsActive() && number < readers_.Size(); ++number) {
@@ -448,13 +475,9 @@ Result<void> RendererVirtualShadows::CollectDraws(const VirtualShadowBuildInputs
     return Result<void>::Success();
 }
 
-Result<void> RendererVirtualShadows::BuildFrame(const VirtualShadowBuildInputs& inputs) noexcept {
-    auto found = MapsFor(inputs.scene->Id());
-    if (!found) {
-        return Result<void>::Failure(found.Error());
-    }
-
-    VirtualShadowMapList& maps = *found.Value();
+Result<void> RendererVirtualShadows::BuildFrame(const VirtualShadowBuildInputs& inputs,
+                                                SceneMaps& entry) noexcept {
+    VirtualShadowMapList& maps = entry.maps;
     maps.Begin(settings_);
     Result<void> status = AddLocalLights(inputs, maps);
     if (status) {
@@ -491,7 +514,11 @@ Result<void> RendererVirtualShadows::BuildFrame(const VirtualShadowBuildInputs& 
         view.marks.Clear();
     }
 
-    if (auto collected = CollectDraws(inputs, maps); !collected) {
+    if (auto updated = UpdateState(inputs, entry.state); !updated) {
+        return updated;
+    }
+
+    if (auto collected = CollectDraws(inputs, maps, entry.state); !collected) {
         return collected;
     }
 
@@ -505,9 +532,16 @@ Result<void> RendererVirtualShadows::Build(const VirtualShadowBuildInputs& input
         return Result<void>::Success();
     }
 
-    Result<void> built = BuildFrame(inputs);
+    auto found = MapsFor(inputs.scene->Id());
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    Result<void> built = BuildFrame(inputs, *found.Value());
     if (!built) {
         ClearFrame();
+        // 물체의 기억이 그려 둔 것보다 앞섰을 수 있다. 다음 프레임이 모든 페이지를 새로 받는다.
+        found.Value()->maps.Reset();
     }
 
     return built;

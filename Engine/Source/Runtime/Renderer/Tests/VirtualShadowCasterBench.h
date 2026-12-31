@@ -9,6 +9,7 @@
 #include <Renderer/PolyteRowSource.h>
 #include <Renderer/VirtualShadowCasters.h>
 #include <Renderer/VirtualShadowMapList.h>
+#include <Renderer/VirtualShadowSceneState.h>
 #include <Task/WorkerScheduler.h>
 
 // 가상 그림자의 맵과 그 맵에 그릴 물체를 만드는 시험 도우미다. Polyte와 보통 메시의 시험이 함께
@@ -92,7 +93,8 @@ private:
 
 struct CasterBench {
     explicit CasterBench(uint32 growthRows = GpuSceneGrowthRows)
-        : scene(growthRows), lights(scene.allocator), scheduler(scene.allocator) {
+        : scene(growthRows), lights(scene.allocator), scheduler(scene.allocator),
+          state(scene.allocator) {
     }
 
     // 렌더러처럼 프레임의 갱신이 끝난 뒤에 만든다. 섹션 표는 그때 정해진다.
@@ -106,8 +108,17 @@ struct CasterBench {
         }
 
         source = Move(madeSource.Value());
+        VirtualShadowStateInputs current;
+        current.scene = &scene.scene;
+        current.polyte = source.Get();
+        current.casterRows = rows;
+        current.scheduler = &scheduler;
+        if (!state.Update(current)) {
+            return false;
+        }
+
         auto madeCasters = UniquePtr<VirtualShadowCasters>::TryMake(
-            scene.allocator, scene.allocator, scene.scene, *source);
+            scene.allocator, scene.allocator, scene.scene, *source, state);
         if (!madeCasters) {
             return false;
         }
@@ -124,6 +135,8 @@ struct CasterBench {
     polyte_scene_test::PolyteSceneBench scene;
     MapBench lights;
     WorkerScheduler scheduler;
+    // 물체가 어느 층에 드는지다. Collect마다 갱신한다.
+    VirtualShadowSceneState state;
     UniquePtr<PolyteRowSource> source;
     UniquePtr<VirtualShadowCasters> casters;
 };

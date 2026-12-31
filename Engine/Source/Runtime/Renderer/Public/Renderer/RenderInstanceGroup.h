@@ -51,6 +51,14 @@ public:
         bool materialInputs = false;
     };
 
+    // 한 프레임에 모양이 바뀐 자리 하나다. 지금 모양은 IsOccupied와 Local이다.
+    struct ShapeChange {
+        uint32 slot = 0;
+        // 바뀌기 전에 인스턴스가 있었는가다. 거짓이면 old는 뜻이 없다.
+        bool wasOccupied = false;
+        RenderInstanceMatrix old;
+    };
+
     // update를 검사하고 적용하는 데 쓸 용량을 확보한다. 오류: 할당 실패(내용은 그대로).
     Result<void> Reserve(const RenderInstanceGroupUpdate& update) noexcept;
 
@@ -177,6 +185,37 @@ public:
         return changedFrame_ == frame ? changedSlots_.View() : Span<const uint32>();
     }
 
+    // frame에 모양이 바뀐 자리와 그 옛 행렬이다. 자리는 한 번씩만 나온다. AllChanged(frame)이면
+    // 다 적지 않았을 수 있다.
+    //
+    // 사용 예(바뀐 자리의 옛 그림자를 지운다):
+    //   for (const RenderInstanceGroup::ShapeChange& change : group.ShapeChanges(frame)) {
+    //       if (change.wasOccupied) {
+    //           const Mat4d world = InstanceWorldMatrix(change.old, scene.LocalToWorld(row));
+    //       }
+    //   }
+    Span<const ShapeChange> ShapeChanges(uint64 frame) const noexcept {
+        return changedFrame_ == frame ? shapeChanges_.View() : Span<const ShapeChange>();
+    }
+
+    // frame에 random이나 custom data를 받은 자리다. ChangedSlots의 일부다.
+    Span<const uint32> ValueSlots(uint64 frame) const noexcept {
+        const Span<const uint32> changed = ChangedSlots(frame);
+        return changed.IsEmpty() ? changed
+                                 : changed.Slice(firstValueSlot_, changed.Size() - firstValueSlot_);
+    }
+
+    // 자리의 갱신이 아닌 까닭(변환, 메시, 머티리얼 배정, 플래그)으로 장면 행의 그리는 모양이
+    // 바뀌었다고 적는다. RenderScene::ShapeFrame은 두 까닭을 가리지 않는다.
+    void MarkRowShape(uint64 frame) noexcept {
+        rowShapeFrame_ = frame;
+    }
+
+    // MarkRowShape의 마지막 프레임이다.
+    uint64 RowShapeFrame() const noexcept {
+        return rowShapeFrame_;
+    }
+
 private:
     struct PreviousMatrix {
         uint32 slot = 0;
@@ -216,13 +255,18 @@ private:
     bool previousAll_ = false;
     // chunk마다 이 프레임에 움직인 자리의 bit다. HasMoving()일 때만 뜻이 있다.
     Array<uint64> moving_;
+    // 직전에 움직인 자리, 모양이 바뀐 자리, 값을 받은 자리의 차례다. 마지막 것이
+    // firstValueSlot_에서 시작한다.
     Array<uint32> changedSlots_;
+    usize firstValueSlot_ = 0;
+    Array<ShapeChange> shapeChanges_;
     // Violation이 자리 중복을 보는 bit다.
     Array<uint64> scratchBits_;
     uint32 liveCount_ = 0;
     uint64 changedFrame_ = 0;
     uint64 allChangedFrame_ = 0;
     uint64 updateFrame_ = 0;
+    uint64 rowShapeFrame_ = 0;
     // 갱신 뒤 합친 상자를 아직 구하지 않았다.
     bool boundsStale_ = false;
     // 상자를 마지막으로 구한 primitive 행렬(이동 제외)과 메시 상자다.

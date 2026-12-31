@@ -323,10 +323,13 @@ struct ShadowViewBatches {
 // 받는다.
 inline constexpr uint32 MaxPolyteShadowViews = 2048;
 
+// 변환이 그대로여도 프레임마다 그림자가 달라질 수 있는 물체인가다: skinned 인스턴스와 입자, 켜진
+// WPO 머티리얼 section이 있는 행(RenderScene::WorldOffsetActive), 거리에 따라 달라지는 인스턴스
+// 묶음(DependsOnViewDistance — 55.5절). row는 살아 있는 행이다.
+ROCKS_RENDERER_API bool ShadowCasterDeforms(const RenderScene& scene, uint32 row) noexcept;
+
 // 그림자 캐시에서 자주 움직이는 물체인가다(43.5c절 BW3a — UE often moving: Mobility Movable ∨ 캐시
-// 후보 아님). RenderInstanceMovable, skinned 인스턴스, 켜진 WPO 머티리얼 section이 있는 행
-// (RenderScene::WorldOffsetActive), 거리에 따라 달라지는 인스턴스 묶음(DependsOnViewDistance —
-// 55.5절)이면 참이다. row는 살아 있는 행이다.
+// 후보 아님). RenderInstanceMovable이거나 ShadowCasterDeforms이면 참이다. row는 살아 있는 행이다.
 ROCKS_RENDERER_API bool ShadowCasterOftenMoving(const RenderScene& scene, uint32 row) noexcept;
 
 // atlas 하나를 나눠 쓰는 그림자 묶음이다(53.3절 — RS-T19). 묶음 0은 화면 view들이고 capture view는

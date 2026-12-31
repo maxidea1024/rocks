@@ -11,6 +11,7 @@
 #include <Renderer/Renderer.h>
 #include <Renderer/TerrainDraws.h>
 #include <Renderer/VirtualShadowMeshDraws.h>
+#include <Renderer/VirtualShadowSceneState.h>
 #include <Shared/GpuSceneLayout.h>
 #include <Shared/PolyteCullLayout.h>
 #include <TestSupport/NFailAllocator.h>
@@ -373,6 +374,117 @@ TEST(VirtualShadowCasters_SelectsTerrain) {
     rules.unbuilt = UnbuiltCasterRule::SkipStatic;
     REQUIRE(bench.Collect(bench.lights.lamp, none, rules));
     CHECK(bench.casters->TerrainRows().IsEmpty());
+}
+
+// 지형의 상태를 지난번과 견주는 시험이다(9.1절). 물체는 없다.
+struct TerrainStateBench {
+    explicit TerrainStateBench(ViewDrawsBench& owner) : bench(owner), state(owner.scene.allocator) {
+    }
+
+    bool Update(bool terrain = true) noexcept {
+        PolyteRowSource source(bench.scene.scene, bench.scene.gpu, bench.scene.meshes,
+                               bench.scene.polyte);
+        VirtualShadowStateInputs inputs;
+        inputs.scene = &bench.scene.scene;
+        inputs.polyte = &source;
+        inputs.terrain = terrain;
+        inputs.materials = &bench.scene.materials.table;
+        inputs.scheduler = &bench.scheduler;
+        return state.Update(inputs).IsOk();
+    }
+
+    // 지형 하나를 갱신하고 견준다.
+    bool Change(uint32 index, const TerrainRenderDesc& desc) noexcept {
+        const RenderTerrainUpdate update{Terrain(index), desc};
+        SceneChangeList changes;
+        changes.terrainUpdates = Span<const RenderTerrainUpdate>(&update, 1);
+        return bench.Apply(changes) && bench.FinishUpload() && Update();
+    }
+
+    ViewDrawsBench& bench;
+    VirtualShadowSceneState state;
+};
+
+// 지형은 모양이나 머티리얼이 바뀔 때만 상자를 낸다. 상자가 그대로면 하나, 옮기면 옛 것과 새 것이다.
+TEST(VirtualShadowSceneState_TerrainChanges) {
+    ViewDrawsBench bench;
+    REQUIRE(bench.ready);
+    const RenderMaterialId plain[] = {DrawMaterialId};
+    const RenderMaterialId twoSided[] = {PolyteSceneBench::TwoSidedId};
+    RenderTerrainAdd adds[] = {TerrainOf(0, plain), TerrainOf(1, plain)};
+    REQUIRE(bench.AddTerrains(adds));
+    TerrainStateBench states(bench);
+    const VirtualShadowSceneState& state = states.state;
+    REQUIRE(states.Update() && state.Changes().Size() == 2);
+    CHECK(state.Changes()[0].touchesStatic && !state.Changes()[0].unbounded);
+    CHECK(state.Changes()[0].center == adds[0].desc.bounds.origin);
+    REQUIRE(states.Update() && state.Changes().IsEmpty());
+    REQUIRE(bench.Apply() && bench.FinishUpload() && states.Update());
+    CHECK(state.Changes().IsEmpty());
+
+    // 높이가 바뀐다.
+    TerrainRenderDesc desc = adds[1].desc;
+    ++desc.heightmapRevision;
+    REQUIRE(states.Change(1, desc) && state.Changes().Size() == 1);
+    CHECK(state.Changes()[0].center == desc.bounds.origin && state.Changes()[0].touchesStatic);
+
+    // 머티리얼을 갈아 끼운다.
+    desc.materials = twoSided;
+    REQUIRE(states.Change(1, desc) && state.Changes().Size() == 1);
+
+    // 행은 그대로이고 머티리얼의 내용만 바뀐다. 그것을 쓰는 지형만 나온다.
+    REQUIRE(states.Update() && state.Changes().IsEmpty());
+    REQUIRE(bench.scene.materials.table.Replace(DrawMaterialId, bench.limited.Desc()));
+    bench.scene.scene.Terrains().MarkMaterialsChanged();
+    REQUIRE(bench.Apply() && bench.FinishUpload() && states.Update());
+    REQUIRE(!state.Changes().IsEmpty());
+    for (const VirtualShadowChange& change : state.Changes()) {
+        CHECK(change.center == adds[0].desc.bounds.origin);
+    }
+
+    // 옮기면 옛 자리도 다시 그린다.
+    const Vec3d oldCenter = desc.bounds.origin;
+    desc.bounds.origin = oldCenter + Vec3d(0.0, 0.0, 700.0);
+    REQUIRE(states.Change(1, desc) && state.Changes().Size() == 2);
+    CHECK(state.Changes()[0].center == oldCenter);
+    CHECK(state.Changes()[1].center == desc.bounds.origin);
+
+    // 그림자를 끄면 한 번, 지형 그림자를 모두 끄면 남은 것이 한 번 나온다.
+    desc.castShadow = false;
+    REQUIRE(states.Change(1, desc) && state.Changes().Size() == 1);
+    REQUIRE(states.Update(false) && state.Changes().Size() == 1);
+    REQUIRE(states.Update(false) && state.Changes().IsEmpty());
+    REQUIRE(states.Update() && state.Changes().Size() == 1);
+
+    // 지운 지형은 그려 둔 자리를 지운다.
+    const RenderTerrainId removed[] = {Terrain(0)};
+    SceneChangeList removal;
+    removal.terrainRemoves = removed;
+    REQUIRE(bench.Apply(removal) && bench.FinishUpload() && states.Update());
+    REQUIRE(state.Changes().Size() == 1);
+    CHECK(state.Changes()[0].center == adds[0].desc.bounds.origin);
+}
+
+// 머티리얼이 흔드는 지형은 늘 동적 층이다. 상자가 최대 변위만큼 넓고, 상자가 그대로면 알릴 것이
+// 없다.
+TEST(VirtualShadowSceneState_TerrainWorldOffsets) {
+    ViewDrawsBench bench;
+    REQUIRE(bench.ready);
+    const RenderMaterialId limited[] = {LimitedId};
+    const RenderMaterialId unbounded[] = {PolyteSceneBench::WorldOffsetId};
+    RenderTerrainAdd adds[] = {TerrainOf(0, limited)};
+    REQUIRE(bench.AddTerrains(adds));
+    TerrainStateBench states(bench);
+    const VirtualShadowSceneState& state = states.state;
+    REQUIRE(states.Update() && state.Changes().Size() == 1);
+    CHECK(!state.Changes()[0].touchesStatic && !state.Changes()[0].unbounded);
+    TerrainRenderDesc desc = adds[0].desc;
+    CHECK(state.Changes()[0].extent.x >= desc.bounds.boxExtent.x + LimitedOffset);
+    ++desc.heightmapRevision;
+    REQUIRE(states.Change(0, desc) && state.Changes().IsEmpty());
+    desc.materials = unbounded;
+    REQUIRE(states.Change(0, desc) && state.Changes().Size() == 2);
+    CHECK(state.Changes()[1].unbounded && !state.Changes()[1].touchesStatic);
 }
 
 // 지형의 그리기는 화면마다 atlas와 같다. 같은 화면을 쓰는 광원은 그리기를 나눠 쓴다.

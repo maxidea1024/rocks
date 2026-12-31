@@ -132,7 +132,7 @@ RenderInstanceGroup::RenderInstanceGroup(Allocator& allocator) noexcept
     : allocator_(&allocator), locals_(allocator), randoms_(allocator), customData_(allocator),
       generations_(allocator), occupied_(allocator), mirrored_(allocator), chunks_(allocator),
       chunkDirty_(allocator), previous_(allocator), previousLocals_(allocator), moving_(allocator),
-      changedSlots_(allocator), scratchBits_(allocator) {
+      changedSlots_(allocator), shapeChanges_(allocator), scratchBits_(allocator) {
 }
 
 Result<void> RenderInstanceGroup::Reserve(const RenderInstanceGroupUpdate& update) noexcept {
@@ -163,6 +163,7 @@ Result<void> RenderInstanceGroup::Reserve(const RenderInstanceGroupUpdate& updat
     ensure(moving_, chunks);
     ensure(changedSlots_, previous_.Size() + moved + update.randomSlots.Size() +
                               update.customSlots.Size() + update.emptied.Size());
+    ensure(shapeChanges_, moved + update.emptied.Size());
     return reserved;
 }
 
@@ -392,6 +393,7 @@ void RenderInstanceGroup::ApplySlots(const RenderInstanceGroupUpdate& update) no
             continue;
         }
 
+        (void)shapeChanges_.TryPushBack(ShapeChange{slot, true, locals_[slot]});
         SetBit(occupied_.View(), slot, false);
         --liveCount_;
         MarkChunk(slot);
@@ -417,6 +419,7 @@ void RenderInstanceGroup::ApplySlots(const RenderInstanceGroupUpdate& update) no
         }
 
         generations_[slot] = update.generations[index];
+        (void)shapeChanges_.TryPushBack(ShapeChange{slot, IsOccupied(slot), locals_[slot]});
         SetLocal(slot, local);
         (void)changedSlots_.TryPushBack(slot);
     }
@@ -424,6 +427,7 @@ void RenderInstanceGroup::ApplySlots(const RenderInstanceGroupUpdate& update) no
     previous_.Sort([](const PreviousMatrix& left, const PreviousMatrix& right) noexcept {
         return left.slot < right.slot;
     });
+    firstValueSlot_ = changedSlots_.Size();
     for (usize index = 0; index < update.randomSlots.Size(); ++index) {
         randoms_[update.randomSlots[index]] = update.randoms[index];
         (void)changedSlots_.TryPushBack(update.randomSlots[index]);
@@ -452,6 +456,7 @@ void RenderInstanceGroup::MarkChunk(uint32 slot) noexcept {
 
 void RenderInstanceGroup::BeginChanges(uint64 frame) noexcept {
     changedSlots_.Clear();
+    shapeChanges_.Clear();
     changedFrame_ = frame;
     if (previousAll_) {
         allChangedFrame_ = frame;
@@ -461,6 +466,7 @@ void RenderInstanceGroup::BeginChanges(uint64 frame) noexcept {
         (void)changedSlots_.TryPushBack(moved.slot);
     }
 
+    firstValueSlot_ = changedSlots_.Size();
     previous_.Clear();
     previousAll_ = false;
 }
@@ -489,6 +495,9 @@ void RenderInstanceGroup::Reset() noexcept {
     liveCount_ = 0;
     changedFrame_ = 0;
     allChangedFrame_ = 0;
+    rowShapeFrame_ = 0;
+    firstValueSlot_ = 0;
+    shapeChanges_.Clear();
     updateFrame_ = 0;
     boundsStale_ = false;
     boundsLinear_ = Mat4d::Zero();

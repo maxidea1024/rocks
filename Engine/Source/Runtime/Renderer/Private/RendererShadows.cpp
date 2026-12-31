@@ -96,7 +96,11 @@ bool AnyViewDrawsPolyte(Span<const RenderViewResult> views) noexcept {
 }
 
 bool ShadowCasterOftenMoving(const RenderScene& scene, uint32 row) noexcept {
-    if ((scene.Flags(row) & RenderInstanceMovable) != 0 || scene.WorldOffsetActive(row)) {
+    return (scene.Flags(row) & RenderInstanceMovable) != 0 || ShadowCasterDeforms(scene, row);
+}
+
+bool ShadowCasterDeforms(const RenderScene& scene, uint32 row) noexcept {
+    if (scene.WorldOffsetActive(row)) {
         return true;
     }
 

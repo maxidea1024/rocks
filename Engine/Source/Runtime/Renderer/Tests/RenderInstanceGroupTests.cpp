@@ -419,6 +419,68 @@ TEST(RenderInstanceGroup_ShapeFrameFollowsShape) {
     CHECK(bench.scene.ShapeFrame(0) == bench.frame);
 }
 
+// 모양이 바뀐 자리는 옛 행렬과 함께 한 번씩만 나오고, 값만 받은 자리는 따로 나온다. 다음 프레임에는
+// 남지 않는다.
+TEST(RenderInstanceGroup_ShapeChangesKeepTheOldTransforms) {
+    LineScene bench(100, 1);
+    REQUIRE(bench.ready);
+    GroupUpdate update(bench.allocator, LineScene::Id, GroupValues(100, 1));
+    update.Place(10, GroupLocalAt(5.0, 0.0, 0.0));
+    GroupUpdate::Push(update.emptied, 20u);
+    const float one[] = {1.0f};
+    update.Custom(30, one);
+    REQUIRE(bench.ApplyUpdate(update.View()));
+    REQUIRE(!bench.Group().AllChanged(bench.frame));
+    const auto changes = bench.Group().ShapeChanges(bench.frame);
+    REQUIRE(changes.Size() == 2);
+    bool moved = false;
+    bool emptied = false;
+    for (const RenderInstanceGroup::ShapeChange& change : changes) {
+        moved |= change.slot == 10 && change.wasOccupied && change.old.columns[0][3] == 1000.0f;
+        emptied |= change.slot == 20 && change.wasOccupied && change.old.columns[0][3] == 2000.0f;
+    }
+
+    CHECK(moved && emptied && !bench.Group().IsOccupied(20));
+    const Span<const uint32> values = bench.Group().ValueSlots(bench.frame);
+    REQUIRE(values.Size() == 1);
+    CHECK(values[0] == 30);
+
+    // 빈 자리를 다시 채우면 옛 모양이 없다.
+    GroupUpdate refill(bench.allocator, LineScene::Id, GroupValues(100, 1));
+    refill.Spawn(20, GroupLocalAt(7.0, 0.0, 0.0), 0.5f, 2);
+    REQUIRE(bench.ApplyUpdate(refill.View()));
+    REQUIRE(bench.Group().ShapeChanges(bench.frame).Size() == 1);
+    CHECK(bench.Group().ShapeChanges(bench.frame)[0].slot == 20);
+    CHECK(!bench.Group().ShapeChanges(bench.frame)[0].wasOccupied);
+
+    // 앞 프레임에 움직인 자리는 GPU 항목만 다시 올린다. 모양이 바뀐 것은 아니다.
+    REQUIRE(bench.Apply(SceneChangeList{}));
+    CHECK(bench.Group().ShapeChanges(bench.frame).IsEmpty());
+    CHECK(bench.Group().ValueSlots(bench.frame).IsEmpty());
+}
+
+// 묶음 전체의 모양(변환, 플래그)이 바뀐 프레임과 자리만 바뀐 프레임을 가린다.
+TEST(RenderInstanceGroup_RowShapeFrameIgnoresSlots) {
+    LineScene bench(4);
+    REQUIRE(bench.ready);
+    REQUIRE(bench.Apply(SceneChangeList{}));
+    const uint64 before = bench.Group().RowShapeFrame();
+    CHECK(before < bench.frame);
+    GroupUpdate update(bench.allocator, LineScene::Id, GroupValues(4));
+    update.Place(1, GroupLocalAt(5.0, 0.0, 0.0));
+    REQUIRE(bench.ApplyUpdate(update.View()));
+    CHECK(bench.Group().RowShapeFrame() == before);
+    CHECK(bench.scene.ShapeFrame(0) == bench.frame);
+
+    RenderInstanceTransform transform;
+    transform.id = LineScene::Id;
+    transform.localToWorld = Mat4d::Translation(Vec3d(0.0, 0.0, 50.0));
+    SceneChangeList changes;
+    changes.transforms = Span<const RenderInstanceTransform>(&transform, 1);
+    REQUIRE(bench.Apply(changes));
+    CHECK(bench.Group().RowShapeFrame() == bench.frame);
+}
+
 // chunk 상자의 면은 float에서 바깥으로 반올림하므로 손으로 구한 값과 조금 다르다.
 bool IsNear(const Vec3d& actual, const Vec3d& expected) noexcept {
     return (actual - expected).Length() < 1e-3;

@@ -10,6 +10,7 @@
 #include <Renderer/ShadowCasterLists.h>
 #include <Renderer/TerrainDraws.h>
 #include <Renderer/VirtualShadowMapList.h>
+#include <Renderer/VirtualShadowSceneState.h>
 #include <Shared/PolyteCullLayout.h>
 
 #include "RowInstances.h"
@@ -56,8 +57,9 @@ uint32 VirtualShadowMapsTouching(Span<const VirtualShadowMap> maps, const Vec3d&
 }
 
 VirtualShadowCasters::VirtualShadowCasters(Allocator& allocator, const RenderScene& scene,
-                                           const PolyteRowSource& polyte) noexcept
-    : allocator_(&allocator), scene_(&scene), source_(&polyte), rows_(allocator),
+                                           const PolyteRowSource& polyte,
+                                           const VirtualShadowSceneState& state) noexcept
+    : allocator_(&allocator), scene_(&scene), source_(&polyte), state_(&state), rows_(allocator),
       groupRows_(allocator), chunks_(allocator), chunkMaps_(allocator), polyteRows_(allocator),
       polyteCasters_(allocator), meshRows_(allocator), meshCasters_(allocator),
       terrainRows_(allocator) {
@@ -104,8 +106,6 @@ Result<void> VirtualShadowCasters::Append(const Row& entry) noexcept {
         return reserved;
     }
 
-    // GPU 행을 기다리는 물체는 다음 프레임에 나타난다. 정적 층에 담으면 빠진 채로 남는다.
-    const bool still = !ShadowCasterOftenMoving(*scene_, row) && source_->HasAllGpuRows(row);
     // 그림자만 양면으로 드리우는 물체는 섹션의 단면을 무시한다(ShadowCasterLists와 같다). 보통
     // 메시는 컬 방향이 그리기에 있다.
     const bool twoSided =
@@ -113,7 +113,7 @@ Result<void> VirtualShadowCasters::Append(const Row& entry) noexcept {
     const uint32 flags =
         (twoSided ? polyte_layout::PolyteDrawsTwoSided : 0u) |
         (scene_->HasUnboundedWorldOffset(row) ? polyte_layout::PolyteAlwaysVisible : 0u) |
-        (still ? polyte_layout::PolyteDrawsStatic : 0u);
+        (state_->IsStatic(row) ? polyte_layout::PolyteDrawsStatic : 0u);
     const VisibleInstanceGroup* const group = chunks_.Find(row);
     const auto append = [&](InstanceFacing facing) noexcept {
         const usize first = out.Size();

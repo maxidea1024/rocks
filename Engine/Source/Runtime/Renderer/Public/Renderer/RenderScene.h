@@ -799,7 +799,9 @@ private:
     bool CheckLive(RenderInstanceId id, const char* command) noexcept;
     void Violation(const char* command, RenderInstanceId id, const char* reason) noexcept;
     void MarkDirty(uint32 row, uint64 frame) noexcept;
-    // 모양 변경 프레임을 적고 변경 행으로 둔다.
+    // 자리의 갱신이 아닌 까닭으로 모양이 바뀐 프레임을 적는다(ShapeFrame).
+    void MarkRowShape(uint32 row, uint64 frame) noexcept;
+    // MarkRowShape에 더해 변경 행으로 둔다.
     void MarkShapeDirty(uint32 row, uint64 frame) noexcept;
     void UpdateWorldState(uint32 row) noexcept;
     // meshBounds_에 WPO 최대 변위를 더해 worldBounds_를 정한다(UE PadBounds).
