@@ -1,5 +1,8 @@
 #include "AssistantSetupCard.h"
 
+#include "AgentChatCommand.h"
+#include "AgentChatPath.h"
+#include "AgentChatProgram.h"
 #include "AssistantStyle.h"
 #include "AssistantText.h"
 
@@ -94,6 +97,50 @@ Result<void> AssistantSetupCard::Refresh(const Shown& shown) noexcept {
     return parts_.Take();
 }
 
+void AssistantSetupCard::AddPlaces(StringView command) noexcept {
+    Allocator& allocator = parts_.GetAllocator();
+    if (!command.IsEmpty()) {
+        String program(allocator);
+        // 빈 명령줄처럼 읽지 못하면 말할 것이 없다.
+        if (!ReadAgentProgramName(command, program)) {
+            return;
+        }
+
+        const Text name = Text::FromValue(program.View());
+        parts_.Add(content_,
+                   parts_.Paragraph(
+                       IsAgentPathAbsolute(program.View())
+                           ? Text::Format(Loc("EditorAgent.Setup.LookedAt",
+                                              "There is no program at {Program}."),
+                                          {{"Program", name}})
+                           : Text::Format(Loc("EditorAgent.Setup.LookedInPath",
+                                              "{Program} was not found in the folders of the PATH "
+                                              "variable."),
+                                          {{"Program", name}}),
+                       AssistantStyle::Small(), AssistantStyle::Dim()));
+        return;
+    }
+
+    AgentChatProgramPlaces places(allocator);
+    StringBuilder<512> list(allocator);
+    if (!parts_.Check(places.ReadFromSystem())) {
+        return;
+    }
+
+    WriteClaudeCodePlaces(places, list);
+    if (!parts_.Check(list.Status())) {
+        return;
+    }
+
+    parts_.Add(content_,
+               parts_.Paragraph(Loc("EditorAgent.Setup.LookedInPlaces",
+                                    "It was not found in the folders of the PATH variable or in "
+                                    "these places:"),
+                                AssistantStyle::Small(), AssistantStyle::Dim()));
+    parts_.Add(content_,
+               parts_.Selectable(list.View(), AssistantStyle::Mono(), AssistantStyle::Dim()));
+}
+
 void AssistantSetupCard::Fill(const Shown& shown) noexcept {
     const bool allows = shown.problem == AgentChatProblem::NotAllowed;
     const bool installs = shown.problem == AgentChatProblem::NotInstalled;
@@ -119,7 +166,8 @@ void AssistantSetupCard::Fill(const Shown& shown) noexcept {
                            "It runs with your permissions and can use the network. What it may "
                            "change without asking is up to the mode below."),
                        AssistantStyle::Body(), AssistantStyle::Dim()));
-        if (shown.readsProject) {
+        // 직접 넣은 명령의 에이전트는 프로젝트 폴더의 설정을 읽는다.
+        if (!shown.command.IsEmpty()) {
             parts_.Add(content_,
                        parts_.Paragraph(
                            Loc("EditorAgent.Setup.ReadsProject",
@@ -135,6 +183,10 @@ void AssistantSetupCard::Fill(const Shown& shown) noexcept {
                               DetailPadding,
                               parts_.Selectable(shown.detail, AssistantStyle::Mono(),
                                                 ui::ColorRef{ui::ColorSource::Foreground})));
+    }
+
+    if (installs) {
+        AddPlaces(shown.command);
     }
 
     if (allows && !shown.folder.IsEmpty()) {

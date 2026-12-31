@@ -23,6 +23,9 @@ constexpr Vec4 MenuHeading{8, 5, 8, 8};
 constexpr float TableRowRadius = 6.0f;
 constexpr float CodeRadius = 6.0f;
 constexpr float InlineCodeRadius = 4.0f;
+constexpr float TextBoxRadius = 6.0f;
+constexpr Vec4 TextBoxPadding{10, 6, 10, 6};
+constexpr float DoneShade = 0.6f;
 
 } // namespace
 
@@ -91,6 +94,25 @@ ui::MenuStyle AssistantStyle::Menu(bool checksAtEnd) noexcept {
     style.checkIcon = assistant_icons::Done;
     style.checksAtEnd = checksAtEnd;
     return style;
+}
+
+ui::EditableTextBoxStyle AssistantStyle::TextBox() noexcept {
+    ui::EditableTextBoxStyle style = ui::DefaultEditableTextBoxStyle();
+    style.normal = ui::StyleBrush::RoundedBox(ui::ThemeSlot::Input, TextBoxRadius,
+                                              ui::ThemeSlot::Dropdown, Outline);
+    style.hovered = ui::StyleBrush::RoundedBox(ui::ThemeSlot::Input, TextBoxRadius,
+                                               ui::ThemeSlot::Hover, Outline);
+    style.focused = ui::StyleBrush::RoundedBox(ui::ThemeSlot::Input, TextBoxRadius,
+                                               ui::ThemeSlot::Hover2, Outline);
+    style.readOnly = style.normal;
+    style.padding = TextBoxPadding;
+    return style;
+}
+
+ui::ColorRef AssistantStyle::Done() noexcept {
+    ui::ColorRef color = Slot(ui::ThemeSlot::Success);
+    color.valueScale = DoneShade;
+    return color;
 }
 
 ui::MarkdownStyle AssistantStyle::Markdown() noexcept {

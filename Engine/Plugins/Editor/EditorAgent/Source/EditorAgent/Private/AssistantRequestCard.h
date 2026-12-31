@@ -38,7 +38,8 @@ public:
     ui::KeyReply OnKeyEvent(const ui::KeyEvent& key) noexcept override;
 
 private:
-    void AddDetail(const AgentChatRequest& request, const SharedPtr<ui::VerticalStack>& column) noexcept;
+    void AddDetail(const AgentChatRequest& request,
+                   const SharedPtr<ui::VerticalStack>& column) noexcept;
     void AddQuestions(const AgentChatRequest& request,
                       const SharedPtr<ui::VerticalStack>& column) noexcept;
     void AddAnswers(const AgentChatRequest& request,
@@ -46,6 +47,9 @@ private:
     void PickChoice(usize question, usize choice) noexcept;
     void WriteAnswer(usize question) noexcept;
     void Reply(usize answer) noexcept;
+    void ShowReason(bool shown) noexcept;
+    // 입력 칸의 Escape다. 물음을 거절하지 않고 칸에서 나온다.
+    ui::KeyReply LeaveText(const ui::KeyEvent& key, bool isReason) noexcept;
 
     // 물음 하나에 고른 것들이다.
     struct Question {
@@ -68,6 +72,9 @@ private:
     String detail_;
     Array<Question> questions_;
     SharedPtr<ui::Element> first_;
+    // 까닭을 적는 칸을 여닫는 단추와 그 칸이다.
+    SharedPtr<ui::Button> why_;
+    SharedPtr<ui::Frame> whyIcon_;
     SharedPtr<ui::Frame> reason_;
     SharedPtr<ui::EditableTextBox> reasonBox_;
 };

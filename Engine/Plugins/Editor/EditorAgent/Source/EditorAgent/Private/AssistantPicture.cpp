@@ -53,8 +53,13 @@ Result<void> AssistantPicture::Build(Span<const uint8> file, Vec2 maxSize) noexc
     ui::StyleBrush brush = ui::StyleBrush::RoundedBox(
         LinearColor{1, 1, 1, 1}, AssistantStyle::ChipRadius, LinearColor{0, 0, 0, 0}, 0.0f);
     brush.resource = texture_;
-    SetDesiredSize({math::Max(size.x, 1.0f), math::Max(size.y, 1.0f)});
+    size_ = {math::Max(size.x, 1.0f), math::Max(size.y, 1.0f)};
+    SetDesiredSize(size_);
     return SetStyleBrush(brush);
+}
+
+Vec2 AssistantPicture::MeasureForWidth(float width) noexcept {
+    return size_.x > 0 ? size_ * math::Min(1.0f, math::Max(0.0f, width) / size_.x) : size_;
 }
 
 } // namespace rocks::editor

@@ -333,6 +333,12 @@ Result<void> BuildAgentChatCommand(const AgentChatCommandArgs& args,
     return command.acp ? BuildAcp(args, places, command) : BuildClaude(args, places, command);
 }
 
+Result<void> ReadAgentProgramName(StringView commandLine, String& out) noexcept {
+    Array<String> tokens(out.GetAllocator());
+    auto split = SplitCommandLine(commandLine, tokens);
+    return split ? out.TryAssign(tokens[0].View()) : Move(split);
+}
+
 Result<void> FindAgentOfCommandLine(StringView commandLine, StringView project,
                                     const AgentChatProgramPlaces& places, String& out) noexcept {
     if (commandLine.IsEmpty()) {

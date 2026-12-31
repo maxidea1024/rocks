@@ -3,6 +3,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
+#include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
 
 namespace rocks::editor {
@@ -39,6 +40,10 @@ Result<void> FindAgentChatProgram(StringView name, StringView project,
 // 없으면 NotFound다. macOS와 Linux에서 셸만 아는 자리에 있으면 역시 NotFound다.
 Result<void> FindClaudeCode(StringView project, const AgentChatProgramPlaces& places,
                             String& out) noexcept;
+
+// FindClaudeCode가 PATH 다음에 보는 파일들을 그 순서로 한 줄에 하나씩 쓴다. 코드 편집기의 확장은
+// 편집기의 폴더만 쓴다. 첫 오류는 out이 기억한다.
+void WriteClaudeCodePlaces(const AgentChatProgramPlaces& places, StringBuilderBase& out) noexcept;
 
 // 배치 파일인지다. cmd를 거쳐야 띄울 수 있다.
 bool IsAgentBatchFile(StringView path) noexcept;

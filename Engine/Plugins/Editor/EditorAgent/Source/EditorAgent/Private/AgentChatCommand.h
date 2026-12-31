@@ -84,6 +84,9 @@ Result<void> BuildAgentChatCommand(const AgentChatCommandArgs& args,
 Result<void> FindAgentOfCommandLine(StringView commandLine, StringView project,
                                     const AgentChatProgramPlaces& places, String& out) noexcept;
 
+// 명령줄의 첫 낱말, 곧 프로그램의 이름이나 경로다. 오류는 BuildAgentChatCommand와 같다.
+Result<void> ReadAgentProgramName(StringView commandLine, String& out) noexcept;
+
 // 연결 프로그램에 줄 인자를 배열로 쓴다. 첫 오류는 JsonWriter가 기억한다.
 Result<void> WriteAgentChatBridgeArguments(uint32 editorProcess, StringView token,
                                            JsonWriter& json) noexcept;

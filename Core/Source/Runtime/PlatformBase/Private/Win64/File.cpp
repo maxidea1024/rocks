@@ -196,6 +196,10 @@ public:
                 exists = false;
                 return {};
             }
+            if (error == ERROR_CANT_ACCESS_FILE && detail::PathIsAppAlias(native.Value())) {
+                exists = true;
+                return {};
+            }
             return NativeError(error);
         }
         const auto type = detail::QueryFileType(handle, fileTypeOps);

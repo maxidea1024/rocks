@@ -3,7 +3,9 @@
 #include "AgentChatAcpReading.h"
 #include "AgentChatJson.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Move.h>
+#include <Core/Text/StringView.h>
 
 #include <stdio.h>
 
@@ -44,6 +46,25 @@ Result<void> CloneInto(const Array<AgentChatOption>& from, Array<AgentChatOption
     }
 
     return Result<void>::Success();
+}
+
+bool AsksToSignIn(JsonValue error) noexcept {
+    if (CodeOf(error) != AcpAuthRequired) {
+        return false;
+    }
+
+    // JSON-RPC가 구현에 맡긴 첫 번호라 다른 실패에 쓰는 에이전트가 있다. 말이 없으면 ACP의 뜻이다.
+    const StringView message = AgentChatTextOf(error.Find("message")).TrimAscii();
+    bool asks = message.IsEmpty();
+    for (const StringView word :
+         {StringView("auth"), StringView("log in"), StringView("login"), StringView("sign in"),
+          StringView("signin"), StringView("credential"), StringView("api key")}) {
+        for (usize at = 0; at + word.ByteCount() <= message.ByteCount() && !asks; ++at) {
+            asks = EqualsIgnoringAsciiCase(message.SliceBytes(at, word.ByteCount()), word);
+        }
+    }
+
+    return asks;
 }
 
 } // namespace
@@ -474,7 +495,7 @@ Result<void> AgentChatAcpDialect::ReadError(const Sent& sent, JsonValue error,
         return signals.Put(AgentChatSignalKind::OptionRefused, sent.option.View());
     }
 
-    const bool signIn = CodeOf(error) == AcpAuthRequired;
+    const bool signIn = AsksToSignIn(error);
     if (sent.call == Call::Resume && !signIn) {
         // 앞 대화가 없어졌다. 새로 시작하면 이번 말에는 답할 수 있다.
         auto told = signals.Put(AgentChatSignalKind::Problem, {}, AgentChatFault::Forgot);

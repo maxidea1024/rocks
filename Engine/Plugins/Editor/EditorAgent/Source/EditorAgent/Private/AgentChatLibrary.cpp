@@ -36,6 +36,12 @@ bool IsRunning(const AgentChatSession& chat) noexcept {
     return chat.Chat() != nullptr && chat.Chat()->IsRunning();
 }
 
+// 마지막 차례가 멈추거나 실패하지 않고 끝났는지다.
+bool HasFinished(const AgentChat& chat) noexcept {
+    return !chat.Turns().IsEmpty() &&
+           (chat.LastState() == AgentChatTurnState::Completed || chat.EndedByDecline());
+}
+
 } // namespace
 
 AgentChatLibrary::AgentChatLibrary(Allocator& allocator, AgentChatStore& store,
@@ -142,7 +148,19 @@ void AgentChatLibrary::SetAgent(const AgentChatAgent& agent) noexcept {
         return;
     }
 
+    AgentChat* const before =
+        current_ != nullptr && !current_->IsSaved() ? current_->Chat() : nullptr;
     New();
+    // 아직 말하지 않은 대화에 쓰던 글은 새 에이전트에게 갈 글이다. 에이전트의 명령을 고치거나 다른
+    // 에이전트를 골라도 남아야 한다.
+    AgentChat* const now = current_ != nullptr ? current_->Chat() : nullptr;
+    if (before != nullptr && now != nullptr && before != now && now->Draft().text.IsEmpty() &&
+        now->Draft().attachments.IsEmpty()) {
+        now->Draft().text = Move(before->Draft().text);
+        now->Draft().attachments = Move(before->Draft().attachments);
+        before->Draft().text.Clear();
+        before->Draft().attachments.Clear();
+    }
 }
 
 void AgentChatLibrary::SetDefaultMode(StringView mode) noexcept {
@@ -372,6 +390,28 @@ void AgentChatLibrary::StartProgram() noexcept {
     }
 }
 
+void AgentChatLibrary::Reconnect() noexcept {
+    if (current_ == nullptr || current_->Chat() == nullptr) {
+        return;
+    }
+
+    AgentChat& chat = *current_->Chat();
+    chat.EndNow();
+    chat.ClearProblem();
+    StartProgram();
+    current_->reconnectedAt = chat.IsRunning() ? hooks_.clock.milliseconds() : 0;
+}
+
+AgentChatEditorLink AgentChatLibrary::EditorLink(const AgentChatSession& chat) const noexcept {
+    if (chat.connection != 0) {
+        return AgentChatEditorLink::Connected;
+    }
+
+    const bool waits = IsRunning(chat) && chat.reconnectedAt != 0 &&
+                       hooks_.clock.milliseconds() - chat.reconnectedAt < ReconnectWaitMilliseconds;
+    return waits ? AgentChatEditorLink::Connecting : AgentChatEditorLink::None;
+}
+
 void AgentChatLibrary::EndAll() noexcept {
     for (const UniquePtr<AgentChatSession>& chat : chats_) {
         if (chat->Chat() != nullptr) {
@@ -411,23 +451,18 @@ void AgentChatLibrary::UpdateChat(AgentChatSession& chat, uint64 now) noexcept {
         chat.wasWorking = true;
     } else if (chat.idleSince == 0) {
         chat.idleSince = now;
-        const bool finished =
-            !talk.Turns().IsEmpty() &&
-            (talk.LastState() == AgentChatTurnState::Completed || talk.EndedByDecline());
         // 멈추거나 실패한 뒤에는 사용자가 다시 보낼 때까지 기다린다.
-        chat.mayContinue = chat.mayContinue && (finished || talk.Turns().IsEmpty());
-        if (finished && chat.wasWorking && !chat.wasConnected && !chat.toldNoEditor &&
-            !chat.Record().command.IsEmpty()) {
-            // Claude Code는 연결하지 못한 것을 스스로 알리지만 ACP에는 그런 말이 없다.
-            chat.toldNoEditor = true;
-            talk.Report(AgentChatFault::NoEditor, {});
-        }
-
+        chat.mayContinue = chat.mayContinue && (HasFinished(talk) || talk.Turns().IsEmpty());
         if (&chat == current_ && isWatched_) {
             talk.MarkSeen();
         }
 
         ++revision_;
+    }
+
+    if (ShouldTellNoEditor(chat, now)) {
+        chat.toldNoEditor = true;
+        talk.Report(AgentChatFault::NoEditor, {});
     }
 
     if (talk.OptionsRevision() != chat.optionsSeen) {
@@ -447,9 +482,22 @@ void AgentChatLibrary::UpdateChat(AgentChatSession& chat, uint64 now) noexcept {
     }
 }
 
+bool AgentChatLibrary::ShouldTellNoEditor(const AgentChatSession& chat, uint64 now) const noexcept {
+    // Claude Code는 연결하지 못한 것을 스스로 알리지만 ACP에는 그런 말이 없다.
+    const AgentChat* const talk = chat.Chat();
+    return talk != nullptr && !talk->IsWorking() && chat.wasWorking && !chat.wasConnected &&
+           !chat.toldNoEditor && !chat.Record().command.IsEmpty() && chat.idleSince != 0 &&
+           now - chat.idleSince >= ConnectWaitMilliseconds && HasFinished(*talk);
+}
+
 bool AgentChatLibrary::NeedsUpdate() const noexcept {
+    const uint64 now = hooks_.clock.milliseconds();
     for (const UniquePtr<AgentChatSession>& chat : chats_) {
         const AgentChat* talk = chat->Chat();
+        if (ShouldTellNoEditor(*chat, now)) {
+            return true;
+        }
+
         if (talk != nullptr &&
             (talk->HasEvents() || (chat->mayContinue && !talk->IsWorking() &&
                                    !talk->Waiting().IsEmpty() && WorkingCount() < MaxWorking))) {
@@ -610,6 +658,7 @@ bool AgentChatLibrary::Connect(uint64 connection, StringView token) noexcept {
 
             chat->connection = connection;
             chat->wasConnected = true;
+            ++revision_;
             return true;
         }
     }
@@ -621,6 +670,7 @@ void AgentChatLibrary::Disconnect(uint64 connection) noexcept {
     for (const UniquePtr<AgentChatSession>& chat : chats_) {
         if (chat->connection == connection) {
             chat->connection = 0;
+            ++revision_;
         }
     }
 }

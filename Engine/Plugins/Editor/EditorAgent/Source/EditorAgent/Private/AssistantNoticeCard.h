@@ -22,10 +22,14 @@ public:
 
 private:
     void ShowRetry() noexcept;
+    void ShowLink() noexcept;
 
     uint64 entry_;
     // Try Again이다. 보낼 수 없는 동안 꺼진다.
     SharedPtr<ui::Element> retry_;
+    // Reconnect다. 잇는 동안과 이어진 뒤에는 꺼지고 그 상태를 말한다.
+    SharedPtr<ui::Button> reconnect_;
+    SharedPtr<ui::TextLabel> reconnectText_;
     // 에이전트의 말이다. 없으면 nullptr이다.
     SharedPtr<ui::RichText> said_;
     // 로그인하는 명령이다.

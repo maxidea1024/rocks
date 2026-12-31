@@ -76,6 +76,14 @@ struct ChatScene {
         return line.Status() && Hear(line.View());
     }
 
+    // ACP의 마지막 요청이 실패한다. error는 JSON-RPC의 오류 객체다.
+    bool ReplyWithError(StringView error) noexcept {
+        StringBuilder<512> line(allocator);
+        line.Append(R"({"jsonrpc":"2.0","id":)").Append(link.LastText("\"id\":", ","));
+        line.Append(R"(,"error":)").Append(error).Append("}");
+        return line.Status() && Hear(line.View());
+    }
+
     // 띄운 프로그램을 말할 수 있는 데까지 이끈다.
     bool Ready() noexcept {
         if (!acp) {

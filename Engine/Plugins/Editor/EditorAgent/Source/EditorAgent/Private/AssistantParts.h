@@ -22,6 +22,7 @@
 namespace rocks::ui {
 
 class Button;
+class EditableTextBox;
 class Element;
 class Frame;
 class HorizontalStack;
@@ -122,6 +123,13 @@ public:
     // 폭에 맞춰 줄을 바꾼다.
     SharedPtr<ui::TextLabel> Paragraph(const Text& text, const ui::FontStyle& font,
                                        ui::ColorRef color) noexcept;
+    // paragraph를 lines줄까지만 보인다. 넘치면 마지막 줄을 말줄임표로 줄이고 툴팁에 전체를 보인다.
+    // paragraph는 Paragraph가 font로 만든 것이고, 높이는 minHeight보다 작지 않다.
+    SharedPtr<ui::SizeBox> Limited(const SharedPtr<ui::TextLabel>& paragraph,
+                                   const ui::FontStyle& font, uint32 lines,
+                                   float minHeight = 0) noexcept;
+    // 한 줄 입력 칸이다. hint는 비었을 때 흐리게 보인다.
+    SharedPtr<ui::EditableTextBox> TextBox(const Text& hint) noexcept;
     // 줄을 바꾸고 마우스로 골라 복사할 수 있다. text는 꾸밈이 없는 글이다.
     SharedPtr<ui::RichText> Selectable(StringView text, const ui::FontStyle& font,
                                        ui::ColorRef color) noexcept;

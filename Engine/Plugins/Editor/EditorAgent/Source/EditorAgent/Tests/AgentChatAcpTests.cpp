@@ -223,6 +223,19 @@ TEST(AgentChatAcp_StartsAgainAfterSignIn) {
     CHECK(scene.Last().fault == AgentChatFault::Reported && !scene.link.running);
 }
 
+// 같은 번호를 다른 실패에 쓰는 에이전트에게 로그인하라고 하지 않는다.
+TEST(AgentChatAcp_TellsSignInFromOtherErrors) {
+    ChatScene scene(true);
+    REQUIRE(scene.Send("hello") && scene.Ready());
+    REQUIRE(scene.ReplyWithError(R"({"code":-32000,"message":"The model is overloaded"})"));
+    CHECK(scene.Last().fault == AgentChatFault::Reported);
+    CHECK(scene.Last().text.View().Contains("overloaded"));
+
+    REQUIRE(scene.Send("again"));
+    REQUIRE(scene.ReplyWithError(R"({"code":-32000,"message":"Please LOG IN first"})"));
+    CHECK(scene.Last().fault == AgentChatFault::SignIn);
+}
+
 TEST(AgentChatAcp_ContinuesSession) {
     ChatScene scene(true);
     REQUIRE(scene.Send("hello"));

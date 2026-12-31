@@ -19,9 +19,10 @@ namespace rocks::editor {
 
 namespace {
 
-constexpr Vec4 BodyPadding{14, 10, 14, 12};
-constexpr Vec4 FootPadding{14, 0, 14, 12};
-constexpr Vec4 ClosedFootPadding{14, 7, 14, 12};
+constexpr float Side = AssistantStyle::CardPadding;
+constexpr Vec4 BodyPadding{Side, 10, Side, 12};
+constexpr Vec4 FootPadding{Side, 0, Side, 12};
+constexpr Vec4 ClosedFootPadding{Side, 7, Side, 12};
 constexpr Vec4 NamePadding{4, 2, 4, 2};
 // 바뀐 필드는 Actor의 이름보다 안쪽에 둔다.
 constexpr Vec4 FieldPadding{22, 0, 0, 0};
@@ -129,6 +130,7 @@ Result<void> AssistantChangesCard::Refresh(const AgentChat& chat) noexcept {
     card_->SetHead(assistant_icons::Changes, AssistantStyle::Dim(),
                    ChangesTitle(summary, entry->files.Size()),
                    ChangesDetail(summary, entry->reverted));
+    ShowCounts(*entry, open);
     card_->SetOpen(open);
     if (open) {
         Fill(chat, *entry, summary);
@@ -140,6 +142,32 @@ Result<void> AssistantChangesCard::Refresh(const AgentChat& chat) noexcept {
 
     isBuilt_ = parts.IsGood();
     return parts.Take();
+}
+
+void AssistantChangesCard::ShowCounts(const AgentChatEntry& entry, bool open) noexcept {
+    AssistantParts& parts = view_.parts;
+    const SharedPtr<ui::HorizontalStack>& row = card_->HeadEnd();
+    while (row->ChildCount() > 0) {
+        row->RemoveSlot(*row->ChildAt(row->ChildCount() - 1));
+    }
+
+    AssistantDiffCounts total;
+    Array<AssistantDiffRun> runs(parts.GetAllocator());
+    for (usize index = 0; index < entry.files.Size() && !open; ++index) {
+        const AgentChatFileChange& file = entry.files[index];
+        runs.Clear();
+        if (!parts.Check(MakeAssistantDiff(file.before.View(), file.after.View(), runs))) {
+            return;
+        }
+
+        const AssistantDiffCounts counts = CountAssistantDiff(runs.View());
+        total.added += counts.added;
+        total.removed += counts.removed;
+    }
+
+    AddAssistantDiffCounts(parts, row, total);
+    row->SetVisibility(row->ChildCount() > 0 ? ui::Visibility::HitTestInvisible
+                                             : ui::Visibility::Collapsed);
 }
 
 void AssistantChangesCard::ReadFiles(const AgentChat& chat, const AgentChatEntry& entry) noexcept {

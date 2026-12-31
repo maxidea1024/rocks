@@ -47,6 +47,8 @@ private:
     void ReadFiles(const AgentChat& chat, const AgentChatEntry& entry) noexcept;
     uint64 Shape(const AgentChatEntry& entry, const AgentChangeSummary& summary,
                  AgentReversalBlock block, bool open) const noexcept;
+    // 접힌 머리에 모든 파일의 늘고 준 줄 수를 보인다. 펼치면 파일마다 있다.
+    void ShowCounts(const AgentChatEntry& entry, bool open) noexcept;
     void Fill(const AgentChat& chat, const AgentChatEntry& entry,
               const AgentChangeSummary& summary) noexcept;
     void FillFoot(const AgentChangeSummary& summary, AgentReversalBlock block) noexcept;

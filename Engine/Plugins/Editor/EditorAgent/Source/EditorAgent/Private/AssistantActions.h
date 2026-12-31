@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AgentChatEditorLink.h"
 #include "AgentChangeSummary.h"
 #include "AgentChatEntry.h"
 #include "AgentFileReversal.h"
@@ -62,6 +63,8 @@ public:
     virtual void RevertFile(uint64 entry, usize file, bool reapplies) noexcept = 0;
     // 레벨에 한 일과 그대로 있는 파일을 모두 되돌린다. 레벨을 되돌리지 못하면 파일도 두고 간다.
     virtual void UndoAll(uint64 entry) noexcept = 0;
+    // 연 프로젝트의 폴더다. 열지 않았으면 비어 있다. 파일의 경로를 짧게 보이는 데 쓴다.
+    virtual StringView ProjectFolder() const noexcept = 0;
     // 레벨에서 고르고 카메라를 옮긴다. id는 AgentObjectIds의 번호다.
     virtual void ShowObject(uint32 id) noexcept = 0;
     virtual void OpenFile(StringView path) noexcept = 0;
@@ -76,6 +79,8 @@ public:
     // 대화는 그대로인데 화면만 다시 맞춰야 할 때다.
     virtual void RefreshSoon() noexcept = 0;
     virtual void Reconnect() noexcept = 0;
+    // 보이는 대화의 프로그램이 레벨 도구에 이어졌는지다.
+    virtual AgentChatEditorLink EditorLink() const noexcept = 0;
     virtual void OpenLog() noexcept = 0;
     virtual void OpenSettings() noexcept = 0;
     // 보이는 대화의 에이전트로 로그인하는 명령이다. 모르면 비어 있다.

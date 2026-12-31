@@ -13,6 +13,7 @@
 namespace rocks::ui {
 
 class Button;
+class HorizontalStack;
 class VerticalStack;
 
 } // namespace rocks::ui
@@ -42,6 +43,11 @@ public:
         return open_;
     }
 
+    // 제목과 덧글 사이에 두는 것이다. 접혀 있으므로 채운 뒤 보이게 한다.
+    const SharedPtr<ui::HorizontalStack>& HeadEnd() const noexcept {
+        return end_;
+    }
+
     const SharedPtr<ui::VerticalStack>& Body() const noexcept {
         return body_;
     }
@@ -56,6 +62,7 @@ private:
     SharedPtr<ui::Frame> icon_;
     SharedPtr<ui::Element> spinner_;
     SharedPtr<ui::TextLabel> title_;
+    SharedPtr<ui::HorizontalStack> end_;
     SharedPtr<ui::TextLabel> detail_;
     SharedPtr<ui::Frame> chevron_;
     SharedPtr<ui::VerticalStack> body_;

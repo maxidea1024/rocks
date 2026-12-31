@@ -12,6 +12,7 @@
 #include <Localization/Loc.h>
 #include <UiCore/KeyEvent.h>
 #include <UiCore/Styles/CoreIcons.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
@@ -40,6 +41,8 @@ constexpr float ChoiceRadius = 6.0f;
 constexpr Vec4 ChoicePadding{10, 6, 10, 6};
 constexpr float ChoiceGap = 2.0f;
 constexpr StringView AnswerSeparator = ", ";
+// 까닭을 여는 단추의 크기다. 옆의 글 단추와 높이가 같다.
+constexpr float WhySize = 24.0f;
 
 ui::ButtonStyle ChoiceStyle(bool picked) noexcept {
     ui::ButtonStyle style =
@@ -156,8 +159,8 @@ void AssistantRequestCard::AddDetail(const AgentChatRequest& request,
         }
     }
 
-    // 명령의 설명처럼 제목에 쓰지 않은 말이다.
-    const bool titleUsed = request.kind == AgentChatRequestKind::Other;
+    // 명령의 설명처럼 제목에 쓰지 않은 말이다. 바꿀 파일은 위에서 이미 보인다.
+    const bool titleUsed = request.kind == AgentChatRequestKind::Other || !request.files.IsEmpty();
     if (!titleUsed && request.kind != AgentChatRequestKind::Question && !request.title.IsEmpty() &&
         request.title.View() != request.detail.View()) {
         parts.Add(column, parts.Paragraph(Text::FromValue(request.title.View()),
@@ -232,16 +235,15 @@ void AssistantRequestCard::AddQuestions(const AgentChatRequest& request,
             parts.Add(box, button);
         }
 
-        auto other = parts.Make<ui::EditableTextBox>(parts.Shaper(), parts.GetPlatform(),
-                                                     /*multiline*/ false);
+        auto other = parts.TextBox(
+            asked.choices.IsEmpty() ? Text(Loc("EditorAgent.Request.AnswerHint", "Your answer"))
+                                    : Text(Loc("EditorAgent.Request.OtherHint", "Something else")));
         if (other) {
-            parts.Check(other->Initialize({}, AssistantStyle::Body()));
-            parts.Check(other->Editor().SetHintText(
-                asked.choices.IsEmpty()
-                    ? Text(Loc("EditorAgent.Request.AnswerHint", "Your answer"))
-                    : Text(Loc("EditorAgent.Request.OtherHint", "Something else"))));
             other->Editor().SetOnTextChanged(Delegate<void(StringView)>::CreateLambda(
                 [this, index](StringView) noexcept { WriteAnswer(index); }));
+            other->Editor().SetOnKeyPreview(
+                Delegate<ui::KeyReply(const ui::KeyEvent&)>::CreateLambda(
+                    [this](const ui::KeyEvent& key) noexcept { return LeaveText(key, false); }));
         }
 
         question.other = other;
@@ -324,23 +326,27 @@ void AssistantRequestCard::AddAnswers(const AgentChatRequest& request,
                                                                            : rejectButton;
     const bool takesReason = hasReject_ && request.kind != AgentChatRequestKind::Question;
     if (takesReason) {
-        auto why = parts.IconButton(
-            ui::icons::ChevronDown, AssistantStyle::ChevronSize, AssistantStyle::SendSize * 0.8f,
-            Loc("EditorAgent.Request.Why", "Tell the agent why or what to do instead"),
-            Delegate<void()>::CreateLambda([this]() noexcept {
-                const bool shows = reason_->GetVisibility() == ui::Visibility::Collapsed;
-                reason_->SetVisibility(shows ? ui::Visibility::Visible : ui::Visibility::Collapsed);
-            }));
-        if (why) {
-            parts.Check(buttons->TryAddSlot(why, {}));
+        const Text name =
+            Loc("EditorAgent.Request.Why", "Tell the agent why or what to do instead");
+        whyIcon_ = parts.Icon(ui::icons::ChevronDown, AssistantStyle::ChevronSize,
+                              ui::ColorRef{ui::ColorSource::Foreground});
+        why_ = parts.ButtonOf(whyIcon_, AssistantStyle::PlainButton(AssistantStyle::ChipRadius),
+                              Delegate<void()>::CreateLambda([this]() noexcept {
+                                  ShowReason(reason_->GetVisibility() == ui::Visibility::Collapsed);
+                              }));
+        if (why_ && buttons) {
+            why_->SetDesiredSize({WhySize, WhySize});
+            parts.Name(why_, name);
+            parts.ToolTip(why_, name);
+            parts.Check(buttons->TryAddSlot(why_, {}));
         }
 
-        reasonBox_ = parts.Make<ui::EditableTextBox>(parts.Shaper(), parts.GetPlatform(),
-                                                     /*multiline*/ false);
+        reasonBox_ = parts.TextBox(
+            Loc("EditorAgent.Request.WhyHint", "What to do instead. Enter sends it."));
         if (reasonBox_) {
-            parts.Check(reasonBox_->Initialize({}, AssistantStyle::Body()));
-            parts.Check(reasonBox_->Editor().SetHintText(
-                Loc("EditorAgent.Request.WhyHint", "What to do instead. Enter sends it.")));
+            reasonBox_->Editor().SetOnKeyPreview(
+                Delegate<ui::KeyReply(const ui::KeyEvent&)>::CreateLambda(
+                    [this](const ui::KeyEvent& key) noexcept { return LeaveText(key, true); }));
             reasonBox_->Editor().SetOnTextCommitted(
                 Delegate<void(StringView, ui::TextCommitReason)>::CreateLambda(
                     [this](StringView, ui::TextCommitReason reason) noexcept {
@@ -358,6 +364,33 @@ void AssistantRequestCard::AddAnswers(const AgentChatRequest& request,
 
     parts.Add(column, buttons);
     parts.Add(column, reason_);
+}
+
+void AssistantRequestCard::ShowReason(bool shown) noexcept {
+    reason_->SetVisibility(shown ? ui::Visibility::Visible : ui::Visibility::Collapsed);
+    view_.parts.SetIcon(whyIcon_, shown ? ui::icons::ChevronUp : ui::icons::ChevronDown,
+                        AssistantStyle::ChevronSize, ui::ColorRef{ui::ColorSource::Foreground});
+    // 열면 바로 적을 수 있고, 닫으면 연 단추로 돌아간다.
+    if (ui::Application* const application = ui::Application::Find(*this)) {
+        const uint32 user = application->LastInputUser();
+        static_cast<void>(shown ? application->SetFocus(user, reasonBox_->Editor())
+                                : application->SetFocus(user, why_));
+    }
+}
+
+ui::KeyReply AssistantRequestCard::LeaveText(const ui::KeyEvent& key, bool isReason) noexcept {
+    if (key.input.type != input::InputEventType::KeyDown || key.chord.key != input::Key::Escape) {
+        return ui::KeyReply::Unhandled();
+    }
+
+    if (isReason) {
+        ShowReason(false);
+    } else if (ui::Application* const application = ui::Application::Find(*this);
+               application != nullptr && first_) {
+        static_cast<void>(application->SetFocus(key.user, first_));
+    }
+
+    return ui::KeyReply::Handled();
 }
 
 void AssistantRequestCard::Reply(usize answer) noexcept {

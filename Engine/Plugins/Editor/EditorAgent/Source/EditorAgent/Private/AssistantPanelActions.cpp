@@ -514,12 +514,13 @@ void AssistantPanel::RefreshSoon() noexcept {
 }
 
 void AssistantPanel::Reconnect() noexcept {
-    if (AgentChat* const chat = Chat(); chat != nullptr) {
-        chat->EndNow();
-        chat->ClearProblem();
-        args_.library.StartProgram();
-        dirty_ = true;
-    }
+    args_.library.Reconnect();
+    dirty_ = true;
+}
+
+AgentChatEditorLink AssistantPanel::EditorLink() const noexcept {
+    const AgentChatSession* const session = args_.library.Current();
+    return session != nullptr ? args_.library.EditorLink(*session) : AgentChatEditorLink::None;
 }
 
 void AssistantPanel::OpenLog() noexcept {

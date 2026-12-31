@@ -10,7 +10,7 @@
 // Changes 카드의 문구다. 비어 있으면 보일 것이 없다.
 namespace rocks::editor {
 
-// "14 actors, 28 fields, 2 files". 0인 것은 뺀다.
+// "14 actors, 28 fields, 2 files changed". 0인 것은 뺀다.
 Text ChangesTitle(const AgentChangeSummary& summary, usize files) noexcept;
 // 머리의 오른쪽에 두는 말이다. reverted는 저장된 것이고, 상태를 모를 때 쓴다.
 Text ChangesDetail(const AgentChangeSummary& summary, bool reverted) noexcept;

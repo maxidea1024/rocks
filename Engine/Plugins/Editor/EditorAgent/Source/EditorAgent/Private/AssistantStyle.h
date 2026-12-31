@@ -4,6 +4,7 @@
 #include <Core/Math/Vector4.h>
 #include <UiCore/ColorRef.h>
 #include <UiCore/Styles/ButtonStyle.h>
+#include <UiCore/Styles/EditableTextBoxStyle.h>
 #include <UiCore/Styles/FontStyle.h>
 #include <UiCore/Styles/MarkdownStyle.h>
 #include <UiCore/Styles/MenuStyle.h>
@@ -49,9 +50,14 @@ struct AssistantStyle {
     static constexpr float CardRadius = 11.0f;
     static constexpr float CardHeadHeight = 44.0f;
     static constexpr float CardRowHeight = 37.0f;
+    // 카드의 줄은 머리보다 이만큼 안쪽에서 시작한다.
+    static constexpr float CardRowIndent = 22.0f;
+    static constexpr float CardPadding = 14.0f;
     static constexpr float ChipHeight = 18.0f;
     static constexpr float ChipRadius = 4.0f;
     static constexpr float Outline = 1.0f;
+    // 카드의 테두리 안쪽에 그리는 바탕의 반경이다.
+    static constexpr float CardInnerRadius = CardRadius - Outline;
 
     // ---- 입력 칸 ----
     static constexpr float ComposerRadius = 15.0f;
@@ -76,6 +82,10 @@ struct AssistantStyle {
     // 이 창의 메뉴다. checksAtEnd면 체크를 오른쪽에 그린다(에이전트 메뉴).
     static ui::MenuStyle Menu(bool checksAtEnd) noexcept;
     static ui::MarkdownStyle Markdown() noexcept;
+    // 카드 안의 한 줄 입력 칸이다.
+    static ui::EditableTextBoxStyle TextBox() noexcept;
+    // 끝난 일의 체크 색이다. 글보다 눈에 띄지 않게 어둡다.
+    static ui::ColorRef Done() noexcept;
 
     static ui::FontStyle Body() noexcept {
         return {.size = BodySize};

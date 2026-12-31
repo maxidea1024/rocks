@@ -2,6 +2,7 @@
 
 #include "AgentChatPath.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Text/StringBuilder.h>
 #include <Platform/Environment.h>
 #include <Platform/File.h>
@@ -92,7 +93,7 @@ Result<void> TakeFrom(StringView folder, StringView name, StringView project,
 }
 
 // PATH의 항목을 앞에서부터 본다. visit이 NotFound 밖의 결과를 돌려주면 그만한다.
-template<typename Visitor>
+template <typename Visitor>
 Result<void> ForEachPathFolder(StringView path, Visitor&& visit) noexcept {
     const char separator = IsWindows() ? ';' : ':';
     usize begin = 0;
@@ -168,10 +169,10 @@ struct NewestExtension {
 
         const usize head = ClaudeExtension.ByteCount();
         const StringView version = name.SliceBytes(head, name.ByteCount() - head);
-        const StringView known = newest.name.IsEmpty()
-                                     ? StringView()
-                                     : newest.name.View().SliceBytes(
-                                           head, newest.name.ByteCount() - head);
+        const StringView known =
+            newest.name.IsEmpty()
+                ? StringView()
+                : newest.name.View().SliceBytes(head, newest.name.ByteCount() - head);
         if (known.IsEmpty() || CompareVersions(version, known) > 0) {
             newest.failed = !newest.name.TryAssign(name);
         }
@@ -212,6 +213,31 @@ Result<void> FindExtension(StringView project, StringView home, String& out) noe
     }
 
     return Result<void>::Failure(ErrorCode::NotFound);
+}
+
+// 설치 프로그램이 Claude Code를 두는 자리다. folder는 비어 있지 않다.
+template <typename Visitor>
+void ForEachClaudePlace(const AgentChatProgramPlaces& places, Visitor&& visit) noexcept {
+    struct Place {
+        StringView folder;
+        StringView rest;
+    };
+
+    const Place windowsPlaces[] = {
+        {places.home.View(), "/.local/bin/claude.exe"},
+        {places.cache.View(), "/Microsoft/WinGet/Links/claude.exe"},
+    };
+    const Place posixPlaces[] = {
+        {places.home.View(), "/.local/bin/claude"},
+        {"/opt/homebrew/bin", "/claude"},
+        {"/usr/local/bin", "/claude"},
+    };
+    for (const Place& place :
+         IsWindows() ? Span<const Place>(windowsPlaces) : Span<const Place>(posixPlaces)) {
+        if (!place.folder.IsEmpty()) {
+            visit(place.folder, place.rest);
+        }
+    }
 }
 
 Result<void> TakePlace(StringView folder, StringView rest, StringView project,
@@ -261,35 +287,38 @@ Result<void> FindClaudeCode(StringView project, const AgentChatProgramPlaces& pl
     const bool windows = IsWindows();
     // npm이 PATH에 두는 claude.cmd는 JSON 인자를 cmd로 넘기지 못하므로 그 옆의 프로그램을 쓴다.
     Result<void> found = ForEachPathFolder(places.path.View(), [&](StringView folder) noexcept {
-        Result<void> here =
-            TakePlace(folder, windows ? "/claude.exe" : "/claude", project, out);
+        Result<void> here = TakePlace(folder, windows ? "/claude.exe" : "/claude", project, out);
         return windows && IsMissing(here) ? TakePlace(folder, ClaudePackage, project, out)
                                           : Move(here);
     });
-    struct Place {
-        StringView folder;
-        StringView rest;
-    };
-
-    const Place windowsPlaces[] = {
-        {places.home.View(), "/.local/bin/claude.exe"},
-        {places.cache.View(), "/Microsoft/WinGet/Links/claude.exe"},
-    };
-    const Place posixPlaces[] = {
-        {places.home.View(), "/.local/bin/claude"},
-        {"/opt/homebrew/bin", "/claude"},
-        {"/usr/local/bin", "/claude"},
-    };
-    for (const Place& place :
-         windows ? Span<const Place>(windowsPlaces) : Span<const Place>(posixPlaces)) {
-        if (IsMissing(found) && !place.folder.IsEmpty()) {
-            found = TakePlace(place.folder, place.rest, project, out);
+    ForEachClaudePlace(places, [&](StringView folder, StringView rest) noexcept {
+        if (IsMissing(found)) {
+            found = TakePlace(folder, rest, project, out);
         }
-    }
+    });
 
     return IsMissing(found) && !places.home.IsEmpty()
                ? FindExtension(project, places.home.View(), out)
                : Move(found);
+}
+
+void WriteClaudeCodePlaces(const AgentChatProgramPlaces& places, StringBuilderBase& out) noexcept {
+    const auto write = [&out](StringView folder, StringView rest) noexcept {
+        out.Append(out.IsEmpty() ? "" : "\n");
+        for (const StringView part : {folder, rest}) {
+            for (usize index = 0; index < part.ByteCount(); ++index) {
+                const char character = part.Data()[index];
+                out.Append(IsWindows() && character == '/' ? StringView("\\")
+                                                           : part.SliceBytes(index, 1));
+            }
+        }
+    };
+    ForEachClaudePlace(places, write);
+    for (const StringView place : EditorExtensions) {
+        if (!places.home.IsEmpty()) {
+            write(places.home.View(), place);
+        }
+    }
 }
 
 } // namespace rocks::editor

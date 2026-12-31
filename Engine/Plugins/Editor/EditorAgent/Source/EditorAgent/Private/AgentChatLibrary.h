@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AgentChatEditorLink.h"
 #include "AgentChatArchive.h"
 #include "AgentChatConnections.h"
 #include "AgentChatSelection.h"
@@ -34,6 +35,11 @@ public:
     // 것이다.
     static constexpr usize MaxRunning = 6;
     static constexpr uint64 IdleProgramMilliseconds = 10 * 60 * 1000;
+    // 답을 마친 에이전트가 레벨 도구에 이어지기를 기다리는 때다. 짧게 답하는 에이전트는 도구를
+    // 준비하기 전에 답을 마칠 수 있다.
+    static constexpr uint64 ConnectWaitMilliseconds = 5000;
+    // 사용자가 다시 잇게 한 프로그램을 기다리는 때다. 프로그램이 새로 뜨는 시간이 든다.
+    static constexpr uint64 ReconnectWaitMilliseconds = 15000;
 
     AgentChatLibrary(Allocator& allocator, AgentChatStore& store,
                      AgentChatSessionHooks&& hooks) noexcept;
@@ -88,6 +94,9 @@ public:
     void WarmUp() noexcept;
     // 사용자가 다시 해 보라고 했을 때 어느 에이전트든 띄운다. 못 띄운 까닭은 그 대화의 Problem이다.
     void StartProgram() noexcept;
+    // 보는 대화의 프로그램을 끝내고 새로 띄워 레벨 도구에 다시 잇게 한다.
+    void Reconnect() noexcept;
+    AgentChatEditorLink EditorLink(const AgentChatSession& chat) const noexcept;
     // 모든 프로그램을 끝낸다. 대화는 남는다.
     void EndAll() noexcept;
     // 일하는 모든 대화를 멈춘다. 그 순간부터 레벨을 고치지 못한다. 기다리는 말은 남는다.
@@ -125,6 +134,8 @@ private:
     void Remember(const AgentChatSession& chat) noexcept;
     AgentChatKnownOptions* KnownOptions(StringView agent, bool make) noexcept;
     void UpdateChat(AgentChatSession& chat, uint64 now) noexcept;
+    // 답은 마쳤는데 레벨 도구에 이어지지 않은 것을 알릴 때가 되었는지다.
+    bool ShouldTellNoEditor(const AgentChatSession& chat, uint64 now) const noexcept;
     // 프로그램 하나를 더 띄울 자리를 만든다. 만들 수 없으면 거짓이다.
     bool MakeRoom(const AgentChatSession& chat) noexcept;
     void ReadOneForSearch() noexcept;

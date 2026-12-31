@@ -158,6 +158,15 @@ public:
     }
 
     void Reconnect() noexcept override {
+        ++reconnects;
+    }
+
+    editor::AgentChatEditorLink EditorLink() const noexcept override {
+        return link;
+    }
+
+    StringView ProjectFolder() const noexcept override {
+        return "C:/Game";
     }
 
     void OpenLog() noexcept override {
@@ -171,6 +180,8 @@ public:
 
     const editor::AgentChat* chat = nullptr;
     uint32 inputFocuses = 0;
+    uint32 reconnects = 0;
+    editor::AgentChatEditorLink link = editor::AgentChatEditorLink::None;
     bool maySend = true;
 };
 

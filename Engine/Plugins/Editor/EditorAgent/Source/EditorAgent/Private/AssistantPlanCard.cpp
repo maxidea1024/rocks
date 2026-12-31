@@ -30,8 +30,8 @@ Result<void> AssistantPlanCard::Build() noexcept {
     card_ = parts.Make<AssistantCard>(parts);
     if (card_) {
         parts.Check(card_->Build(Delegate<void()>::CreateLambda([this]() noexcept {
-            view_.actions.SetFold(entry_, card_->IsOpen() ? AgentChatFold::Closed
-                                                          : AgentChatFold::Open);
+            view_.actions.SetFold(entry_,
+                                  card_->IsOpen() ? AgentChatFold::Closed : AgentChatFold::Open);
         })));
         parts.Check(SetStyleBrush(ui::StyleBrush::None()));
         parts.Check(TryAddChild(card_));
@@ -62,15 +62,14 @@ Result<void> AssistantPlanCard::Refresh(const AgentChat& chat) noexcept {
         if (isActive && chat.IsWorking()) {
             mark = parts.Spinner(AssistantStyle::IconSize);
         } else if (isDone) {
-            mark = parts.Icon(assistant_icons::Done, AssistantStyle::IconSize,
-                              AssistantStyle::Slot(ui::ThemeSlot::Success));
+            mark =
+                parts.Icon(assistant_icons::Done, AssistantStyle::IconSize, AssistantStyle::Done());
         } else {
             // 빈 동그라미다. 아직 하지 않은 일을 색이 아니라 모양으로 보인다.
-            auto ring = parts.Box(ui::StyleBrush::RoundedBox(ui::ThemeSlot::Recessed,
-                                                             AssistantStyle::IconSize * 0.5f,
-                                                             ui::ThemeSlot::Hover2,
-                                                             AssistantStyle::Outline),
-                                  {}, {});
+            auto ring = parts.Box(
+                ui::StyleBrush::RoundedBox(ui::ThemeSlot::Recessed, AssistantStyle::IconSize * 0.5f,
+                                           ui::ThemeSlot::Hover2, AssistantStyle::Outline),
+                {}, {});
             if (ring) {
                 ring->SetDesiredSize({AssistantStyle::IconSize, AssistantStyle::IconSize});
             }

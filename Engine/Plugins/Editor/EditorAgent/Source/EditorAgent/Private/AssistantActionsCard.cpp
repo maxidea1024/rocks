@@ -68,6 +68,7 @@ Result<void> AssistantActionsCard::Refresh(const AgentChat& chat) noexcept {
     AssistantParts& parts = view_.parts;
     const AgentChatFold fold = entries[index].cardFold;
     usize count = 0;
+    usize failed = 0;
     usize order = sizeof(StateOrder) / sizeof(StateOrder[0]) - 1;
     uint64 started = 0;
     uint64 ended = 0;
@@ -76,6 +77,7 @@ Result<void> AssistantActionsCard::Refresh(const AgentChat& chat) noexcept {
         const AgentChatEntry& entry = entries[index];
         const usize mine = OrderOf(entry.tool->state);
         order = mine < order ? mine : order;
+        failed += entry.tool->state == AgentChatToolState::Failed ? 1 : 0;
         only = count == 0 ? entry.tool.Get() : nullptr;
         if (entry.tool->started != 0 && (started == 0 || entry.tool->started < started)) {
             started = entry.tool->started;
@@ -98,18 +100,29 @@ Result<void> AssistantActionsCard::Refresh(const AgentChat& chat) noexcept {
         }
     }
 
+    for (usize row = 0; row < rows_.Size(); ++row) {
+        rows_[row]->SetLast(row + 1 == rows_.Size());
+    }
+
     const AgentChatToolState state = StateOrder[order];
-    const bool isOpen = state == AgentChatToolState::Waiting || state == AgentChatToolState::Running;
-    // 하나뿐인 도구가 끝났으면 접힌 머리에 그 하는 일을 적는다. 펼치지 않아도 알 수 있다.
-    const Text title = only != nullptr
-                           ? AssistantText::ToolTitle(*only)
-                           : Text::Format(Loc("EditorAgent.Actions.Title",
-                                              "{Count, plural, one {# action} other {# actions}}"),
-                                          {{"Count", count}});
+    const bool isBusy =
+        state == AgentChatToolState::Waiting || state == AgentChatToolState::Running;
+    const bool isOpen = fold == AgentChatFold::Auto ? isBusy : fold == AgentChatFold::Open;
+    // 하나뿐인 도구는 접힌 머리에 그 하는 일을 적는다. 펼치지 않아도 알 수 있다.
+    const Text title =
+        only != nullptr && !isOpen ? AssistantText::ToolTitle(*only)
+        : failed > 0
+            ? Text::Format(Loc("EditorAgent.Actions.TitleFailed",
+                               "{Count, plural, one {# action} other {# actions}}, {Failed} "
+                               "failed"),
+                           {{"Count", count}, {"Failed", failed}})
+            : Text::Format(Loc("EditorAgent.Actions.Title",
+                               "{Count, plural, one {# action} other {# actions}}"),
+                           {{"Count", count}});
     const AssistantText::Mark mark = AssistantText::ToolMark(state);
     card_->SetHead(mark.icon, mark.color, title,
-                   isOpen ? Text() : AssistantText::Duration(started, ended));
-    card_->SetOpen(fold == AgentChatFold::Auto ? isOpen : fold == AgentChatFold::Open);
+                   isBusy ? Text() : AssistantText::Duration(started, ended));
+    card_->SetOpen(isOpen);
     return parts.Take();
 }
 

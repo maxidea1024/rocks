@@ -43,8 +43,8 @@ public:
         StringView detail;
         // 프로그램을 띄울 폴더다.
         StringView folder;
-        // 프로젝트 폴더의 설정을 읽는 에이전트다.
-        bool readsProject = false;
+        // 대화의 에이전트를 띄우는 명령줄이다. 비면 Claude Code다.
+        StringView command;
     };
 
     // 같은 것이면 아무 일도 없다.
@@ -52,6 +52,8 @@ public:
 
 private:
     void Fill(const Shown& shown) noexcept;
+    // 프로그램을 찾아본 곳이다. 설치했는데도 찾지 못하는 까닭을 사용자가 알 수 있다.
+    void AddPlaces(StringView command) noexcept;
 
     AssistantParts& parts_;
     AssistantActions& actions_;

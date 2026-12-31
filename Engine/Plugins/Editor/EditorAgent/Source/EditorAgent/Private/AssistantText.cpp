@@ -166,7 +166,7 @@ AssistantText::Mark AssistantText::ToolMark(AgentChatToolState state) noexcept {
     case AgentChatToolState::Running:
         return {};
     case AgentChatToolState::Done:
-        return {assistant_icons::Done, AssistantStyle::Slot(ui::ThemeSlot::Success)};
+        return {assistant_icons::Done, AssistantStyle::Done()};
     case AgentChatToolState::Failed:
         return {assistant_icons::Failed, AssistantStyle::Slot(ui::ThemeSlot::Error)};
     case AgentChatToolState::Declined:

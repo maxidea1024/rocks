@@ -428,7 +428,8 @@ void AgentTools::WriteNotes(uint64 connection, StringBuilderBase& out) noexcept 
     }
 
     if (errors != 0) {
-        notes.AppendFormat("{} new errors; log since={}\n", errors, seen.log);
+        notes.AppendFormat("{} new error{}; log since={}\n", errors, errors == 1 ? "" : "s",
+                           seen.log);
     }
 
     if (!notes.IsEmpty()) {

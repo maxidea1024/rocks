@@ -126,6 +126,25 @@ TEST(AgentChatProgram_FindsTheNewestExtension) {
     CHECK(scene.Is(out, local.View()));
 }
 
+// 찾지 못했을 때 사용자에게 보이는 목록이다.
+TEST(AgentChatProgram_TellsWhereItLooks) {
+    Places scene("program-places");
+    REQUIRE(scene.places.home.TryAssign("C:/Users/me"));
+    StringBuilder<512> places(scene.folder.allocator);
+    editor::WriteClaudeCodePlaces(scene.places, places);
+    REQUIRE(places.Status());
+    const bool windows = IsWindows();
+    CHECK(places.View().StartsWith(windows ? "C:\\Users\\me\\.local\\bin\\claude.exe\n"
+                                           : "C:/Users/me/.local/bin/claude\n"));
+    CHECK(places.View().Contains(windows ? ".vscode\\extensions" : ".vscode/extensions"));
+    CHECK(!places.View().EndsWith("\n"));
+
+    String program(scene.folder.allocator);
+    REQUIRE(editor::ReadAgentProgramName("\"C:/My Tools/agent.exe\" --acp", program));
+    CHECK(program.View() == "C:/My Tools/agent.exe");
+    CHECK(!editor::ReadAgentProgramName("  ", program));
+}
+
 TEST(AgentChatCommand_StartsClaudeSafely) {
     Places scene("command-claude");
     const StringView program = IsWindows() ? "bin/claude.exe" : "bin/claude";

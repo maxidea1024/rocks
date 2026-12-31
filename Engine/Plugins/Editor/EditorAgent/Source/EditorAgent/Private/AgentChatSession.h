@@ -101,6 +101,8 @@ public:
     // 지금 프로그램이 도구 연결을 한 번이라도 했는지와, 하지 못한 것을 대화에 적었는지다.
     bool wasConnected = false;
     bool toldNoEditor = false;
+    // 사용자가 다시 잇게 한 때다(ms). 하지 않았으면 0이다.
+    uint64 reconnectedAt = 0;
     // 사용자가 보던 자리다. 비면 맨 아래다. 저장하지 않는다.
     Optional<ui::ListPlace> place;
     // 연 뒤로 일하는 것을 보았는지다. 디스크에서 읽은 차례와 가른다.

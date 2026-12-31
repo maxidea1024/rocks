@@ -173,7 +173,7 @@ private:
     bool PutFile(const AgentChatEntry& changes, usize file, bool reapplies) noexcept;
     // 레벨을 먼저, 이어서 그대로 있는 파일을 되돌린다. 하나라도 하지 못하면 거짓이다.
     bool TakeBack(const AgentChatEntry& changes) noexcept;
-    StringView ProjectFolder() const noexcept;
+    StringView ProjectFolder() const noexcept override;
     // 디스크의 파일을 붙인다. 붙이지 못한 그림은 까닭을 알린다.
     void AttachFile(StringView path, Array<AgentChatAttachment>& attached) noexcept;
     // 지금 보이는 viewport의 화면을 붙인다.
@@ -215,6 +215,7 @@ private:
     void RedoChanges(uint64 entry) noexcept override;
     uint64 ChangesStamp() const noexcept override;
     AgentFileState FileState(uint64 entry, usize file) const noexcept override;
+    AgentChatEditorLink EditorLink() const noexcept override;
     void RevertFile(uint64 entry, usize file, bool reapplies) noexcept override;
     void UndoAll(uint64 entry) noexcept override;
     void ShowObject(uint32 id) noexcept override;
@@ -301,6 +302,7 @@ private:
     uint64 seen_ = 0;
     uint64 changesSeen_ = 0;
     uint64 linksSeen_ = 0;
+    AgentChatEditorLink linkSeen_ = AgentChatEditorLink::None;
     float footHeight_ = 0;
     uint32 shownContext_ = 0;
     bool attachesSelection_ = false;

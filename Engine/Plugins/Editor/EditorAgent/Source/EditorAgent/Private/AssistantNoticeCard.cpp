@@ -48,6 +48,7 @@ Result<void> AssistantNoticeCard::Refresh(const AgentChat& chat) noexcept {
 
     if (filled_) {
         ShowRetry();
+        ShowLink();
         return view_.parts.Take();
     }
 
@@ -111,16 +112,26 @@ Result<void> AssistantNoticeCard::Refresh(const AgentChat& chat) noexcept {
                   [this]() noexcept { view_.actions.Copy(signIn_.View()); }));
     }
 
+    if (entry->fault == AgentChatFault::NoEditor) {
+        reconnectText_ =
+            parts.Label(Text(), AssistantStyle::Small(), ui::ColorRef{ui::ColorSource::Foreground});
+        reconnect_ = parts.ButtonOf(
+            reconnectText_, AssistantStyle::CardButton(true),
+            Delegate<void()>::CreateLambda([this]() noexcept { view_.actions.Reconnect(); }));
+        if (reconnect_ && buttons) {
+            parts.Check(buttons->TryAddSlot(reconnect_, {}));
+        }
+
+        ShowLink();
+    }
+
     if (!harmless && view_.actions.HasMessage(turn)) {
-        retry_ = offer(Loc("EditorAgent.Notice.Retry", "Try Again"), signIn_.IsEmpty(),
+        // 강조하는 단추는 하나다. 먼저 할 일이 따로 있으면 그것이다.
+        const bool isFirst = signIn_.IsEmpty() && !reconnect_;
+        retry_ = offer(Loc("EditorAgent.Notice.Retry", "Try Again"), isFirst,
                        Delegate<void()>::CreateLambda(
                            [this, turn]() noexcept { view_.actions.Retry(turn, false); }));
         ShowRetry();
-    }
-
-    if (entry->fault == AgentChatFault::NoEditor) {
-        offer(Loc("EditorAgent.Notice.Reconnect", "Reconnect"), true,
-              Delegate<void()>::CreateLambda([this]() noexcept { view_.actions.Reconnect(); }));
     }
 
     if (entry->fault == AgentChatFault::NotStarted) {
@@ -150,6 +161,22 @@ Result<void> AssistantNoticeCard::Refresh(const AgentChat& chat) noexcept {
 Result<void> AssistantNoticeCard::CollectSaid(Array<AssistantSaid::Part>& out) const noexcept {
     return said_ ? out.TryPushBack({.text = said_->GetPlainText(), .shown = said_})
                  : Result<void>::Success();
+}
+
+void AssistantNoticeCard::ShowLink() noexcept {
+    if (!reconnect_) {
+        return;
+    }
+
+    const AgentChatEditorLink link = view_.actions.EditorLink();
+    const Text name = link == AgentChatEditorLink::Connected
+                          ? Text(Loc("EditorAgent.Notice.Connected", "Connected"))
+                      : link == AgentChatEditorLink::Connecting
+                          ? Text(Loc("EditorAgent.Notice.Connecting", "Connecting…"))
+                          : Text(Loc("EditorAgent.Notice.Reconnect", "Reconnect"));
+    view_.parts.SetText(reconnectText_, name, AssistantStyle::Small());
+    view_.parts.Name(reconnect_, name);
+    reconnect_->SetEnabled(link == AgentChatEditorLink::None);
 }
 
 void AssistantNoticeCard::ShowRetry() noexcept {

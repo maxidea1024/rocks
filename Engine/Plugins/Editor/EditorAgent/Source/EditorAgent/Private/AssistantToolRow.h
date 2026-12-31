@@ -18,8 +18,11 @@ public:
 
     Result<void> Build() noexcept override;
     Result<void> Refresh(const AgentChat& chat) noexcept override;
+    // 카드의 마지막 줄인지다. 마지막이면 누를 때의 바탕이 카드의 둥근 모서리를 따른다.
+    void SetLast(bool last) noexcept;
 
 private:
+    void ShowHead() noexcept;
     // 에이전트가 본 그림이다. 접혀 있어도 보인다.
     void ShowPicture(const AgentChatEntry& entry) noexcept;
     void FillDetails(const AgentChatEntry& entry) noexcept;
@@ -27,6 +30,9 @@ private:
     uint64 entry_;
     Optional<uint32> shown_;
     bool open_ = false;
+    bool tellsWhy_ = false;
+    bool last_ = false;
+    bool rounded_ = false;
     String input_;
     String output_;
     String activity_;

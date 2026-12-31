@@ -545,16 +545,89 @@ TEST(AgentChatLibrary_TellsWhenToolsNeverConnect) {
     editor.Say(*link, "{}", R"({"sessionId":"s1"})");
     CHECK(told(chat) == 0);
     editor.Say(*link, "{}", R"({"stopReason":"end_turn"})");
+    // 도구를 준비하기 전에 답을 마쳤을 수 있으므로 조금 기다린다.
+    CHECK(told(chat) == 0 && !editor.library.NeedsUpdate());
+    FakeTime::Now() += AgentChatLibrary::ConnectWaitMilliseconds;
+    CHECK(editor.library.NeedsUpdate());
+    editor.library.Update();
     CHECK(told(chat) == 1);
     // 한 번만 알린다.
     REQUIRE(editor.Send("two"));
     editor.Say(*link, "{}", R"({"stopReason":"end_turn"})");
     REQUIRE(!chat.IsWorking());
+    FakeTime::Now() += AgentChatLibrary::ConnectWaitMilliseconds;
+    editor.library.Update();
     CHECK(told(chat) == 1);
 
     FakeLink* const other = editor.Start("connected");
     editor.Answer(*other, "s2", "ok");
+    FakeTime::Now() += AgentChatLibrary::ConnectWaitMilliseconds;
+    editor.library.Update();
     CHECK(told(*editor.library.Current()->Chat()) == 0);
+
+    // 답을 마친 뒤 기다리는 사이에 이어지면 알리지 않는다.
+    FakeLink* const late = editor.Start("late");
+    editor.Say(*late, "{}", R"({"protocolVersion":1,"agentCapabilities":{}})");
+    editor.Say(*late, "{}", R"({"sessionId":"s3"})");
+    editor.Say(*late, "{}", R"({"stopReason":"end_turn"})");
+    CHECK(editor.library.Connect(77, editor.token.View()));
+    FakeTime::Now() += AgentChatLibrary::ConnectWaitMilliseconds;
+    editor.library.Update();
+    CHECK(told(*editor.library.Current()->Chat()) == 0);
+}
+
+// 쓰던 글은 에이전트를 바꿔도 남는다. 말한 대화의 글은 그 대화의 것이다.
+TEST(AgentChatLibrary_KeepsTheDraftWhenTheAgentChanges) {
+    TestFolder folder("library-draft");
+    REQUIRE(folder.made);
+    Editor editor(folder, "agent --acp");
+    editor.library.New();
+    REQUIRE(editor.library.Current()->Chat()->Draft().text.TryAssign("half a thought"));
+    editor::AgentChatAgent other(editor.allocator);
+    REQUIRE(other.name.TryAssign("Other") && other.command.TryAssign("other --acp"));
+    editor.library.SetAgent(other);
+    AgentChatSession* const moved = editor.library.Current();
+    CHECK(moved->Record().agent.View() == "Other");
+    CHECK(moved->Chat()->Draft().text.View() == "half a thought");
+
+    FakeLink* const link = editor.Start("said");
+    CHECK(link != nullptr);
+    AgentChatSession* const said = editor.library.Current();
+    REQUIRE(said->Chat()->Draft().text.TryAssign("next"));
+    REQUIRE(other.name.TryAssign("Third"));
+    editor.library.SetAgent(other);
+    CHECK(editor.library.Current() != said);
+    CHECK(editor.library.Current()->Chat()->Draft().text.IsEmpty());
+    CHECK(said->Chat()->Draft().text.View() == "next");
+}
+
+TEST(AgentChatLibrary_ReconnectsAndTellsTheState) {
+    using editor::AgentChatEditorLink;
+    TestFolder folder("library-reconnect");
+    REQUIRE(folder.made);
+    Editor editor(folder, "agent --acp");
+    FakeLink* const link = editor.Start("one");
+    editor.Say(*link, "{}", R"({"protocolVersion":1,"agentCapabilities":{}})");
+    editor.Say(*link, "{}", R"({"sessionId":"s1"})");
+    editor.Say(*link, "{}", R"({"stopReason":"end_turn"})");
+    const AgentChatSession& chat = *editor.library.Current();
+    // 사용자가 시키지 않았으면 기다리는 중이라고 하지 않는다.
+    CHECK(editor.library.EditorLink(chat) == AgentChatEditorLink::None);
+
+    const uint32 starts = link->starts;
+    editor.library.Reconnect();
+    CHECK(link->starts == starts + 1);
+    CHECK(editor.library.EditorLink(chat) == AgentChatEditorLink::Connecting);
+    const uint64 revision = editor.library.Revision();
+    CHECK(editor.library.Connect(9, editor.token.View()));
+    CHECK(editor.library.Revision() != revision);
+    CHECK(editor.library.EditorLink(chat) == AgentChatEditorLink::Connected);
+
+    // 끝내 이어지지 않으면 다시 누를 수 있다.
+    editor.library.Disconnect(9);
+    CHECK(editor.library.EditorLink(chat) == AgentChatEditorLink::Connecting);
+    FakeTime::Now() += AgentChatLibrary::ReconnectWaitMilliseconds;
+    CHECK(editor.library.EditorLink(chat) == AgentChatEditorLink::None);
 }
 
 TEST(AgentChatLibrary_LimitsWorkingChats) {

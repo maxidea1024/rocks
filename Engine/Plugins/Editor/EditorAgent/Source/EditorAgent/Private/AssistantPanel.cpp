@@ -278,8 +278,8 @@ uint64 AssistantPanel::Seen() const noexcept {
 }
 
 bool AssistantPanel::NeedsRefresh() const noexcept {
-    return dirty_ || Seen() != seen_ || IsQuiet() != wasQuiet_ || ChangesStamp() != changesSeen_ ||
-           LinksStamp() != linksSeen_ ||
+    return dirty_ || Seen() != seen_ || IsQuiet() != wasQuiet_ || EditorLink() != linkSeen_ ||
+           ChangesStamp() != changesSeen_ || LinksStamp() != linksSeen_ ||
            args_.preferences.AttachesSelection() != attachesSelection_ ||
            (attachesSelection_ && attachments_.SelectionSerial() != selectionSeen_);
 }
@@ -545,7 +545,7 @@ void AssistantPanel::Refresh() noexcept {
                    : problem == AgentChatProblem::NotAllowed ? chat->ProgramShown()
                                                              : StringView(),
          .folder = chat != nullptr ? chat->ProgramFolder() : StringView(),
-         .readsProject = session != nullptr && !session->Record().command.IsEmpty()}));
+         .command = session != nullptr ? session->Record().command.View() : StringView()}));
     ShowRequests(chat);
     parts_.Check(
         waiting_->Refresh(chat, chat != nullptr && !chat->IsWorking() && !session->mayContinue));
@@ -556,6 +556,7 @@ void AssistantPanel::Refresh() noexcept {
                                      .fresh = fresh}));
     seen_ = Seen();
     wasQuiet_ = IsQuiet();
+    linkSeen_ = EditorLink();
     changesSeen_ = ChangesStamp();
     linksSeen_ = LinksStamp();
     InvalidateArrangement();

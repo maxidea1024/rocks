@@ -37,7 +37,8 @@ Text ChangesTitle(const AgentChangeSummary& summary, usize files) noexcept {
     }
 
     return title.IsEmpty() ? Text(Loc("EditorAgent.Changes.Nothing", "No change remains"))
-                           : Move(title);
+                           : Text::Format(Loc("EditorAgent.Changes.Title", "{What} changed"),
+                                          {{"What", title}});
 }
 
 Text ChangesDetail(const AgentChangeSummary& summary, bool reverted) noexcept {

@@ -19,17 +19,24 @@ namespace rocks::editor {
 namespace {
 
 constexpr float RowGap = 9.0f;
-constexpr Vec4 HeadPadding{14, 0, 14, 0};
-// 이름과 같은 자리에서 시작한다(여백 14 + 아이콘 16 + 사이 9).
-constexpr Vec4 FailurePadding{39, 0, 14, 9};
-constexpr Vec4 DetailsPadding{39, 2, 14, 12};
+constexpr float LeftPadding = AssistantStyle::CardPadding + AssistantStyle::CardRowIndent;
+constexpr float RightPadding = AssistantStyle::CardPadding;
+constexpr float HeadMargin = 6.0f;
+constexpr Vec4 HeadPadding{LeftPadding, HeadMargin, RightPadding, HeadMargin};
+constexpr uint32 TitleLines = 2;
+// 시간의 끝과 꺽쇠의 그림 사이다. 꺽쇠의 그림은 제 칸보다 좁다.
+constexpr float ChevronGap = 4.0f;
+// 이름과 같은 자리에서 시작한다.
+constexpr float TitleLeft = LeftPadding + AssistantStyle::IconSize + RowGap;
+constexpr Vec4 FailurePadding{TitleLeft, 0, RightPadding, 9};
+constexpr Vec4 DetailsPadding{LeftPadding, 2, RightPadding, 12};
 constexpr float DetailsGap = 10.0f;
 constexpr float SectionGap = 4.0f;
 constexpr float TextRadius = 6.0f;
 constexpr Vec4 TextPadding{8, 6, 8, 6};
 constexpr float CopySize = 20.0f;
 constexpr Vec2 PictureSize{260, 180};
-constexpr Vec4 PicturePadding{39, 0, 14, 10};
+constexpr Vec4 PicturePadding{TitleLeft, 0, RightPadding, 10};
 // 화면에 펼쳐 보일 만큼이다. Copy는 가진 것을 모두 복사한다.
 constexpr usize MaxShownBytes = usize{4} << 10;
 constexpr usize MaxShownLines = 40;
@@ -44,6 +51,21 @@ StringView ShownPart(StringView text) noexcept {
     }
 
     return text.LeftBytesAtCodePoint(MaxShownBytes);
+}
+
+ui::ButtonStyle HeadStyle(bool rounded) noexcept {
+    ui::ButtonStyle style = AssistantStyle::PlainButton(0);
+    style.hovered = ui::StyleBrush::Color(ui::ThemeSlot::Panel);
+    style.pressed = ui::StyleBrush::Color(ui::ThemeSlot::Dropdown);
+    if (rounded) {
+        constexpr float Radius = AssistantStyle::CardInnerRadius;
+        style.hovered = ui::StyleBrush::RoundedBox(ui::ThemeSlot::Panel, Radius);
+        style.pressed = ui::StyleBrush::RoundedBox(ui::ThemeSlot::Dropdown, Radius);
+        style.hovered.cornerRadii = {0, 0, Radius, Radius};
+        style.pressed.cornerRadii = style.hovered.cornerRadii;
+    }
+
+    return style;
 }
 
 } // namespace
@@ -61,8 +83,9 @@ Result<void> AssistantToolRow::Build() noexcept {
     auto row = parts.Row(RowGap);
     icon_ = parts.Icon(assistant_icons::Done, AssistantStyle::IconSize, AssistantStyle::Dim());
     spinner_ = parts.Spinner(AssistantStyle::IconSize);
-    title_ = parts.Label(Text(), AssistantStyle::Body(), ui::ColorRef{ui::ColorSource::Foreground});
-    time_ = parts.Label(Text(), AssistantStyle::Small(), AssistantStyle::Dim());
+    title_ =
+        parts.Paragraph(Text(), AssistantStyle::Body(), ui::ColorRef{ui::ColorSource::Foreground});
+    time_ = parts.Label(Text(), AssistantStyle::Body(), AssistantStyle::Dim());
     chevron_ =
         parts.Icon(ui::icons::ChevronDown, AssistantStyle::ChevronSize, AssistantStyle::Dim());
     const ui::StackSlot middle{.alignment = ui::StackAlignment::Center};
@@ -70,14 +93,13 @@ Result<void> AssistantToolRow::Build() noexcept {
     wide.alignment = ui::StackAlignment::Center;
     parts.Add(row, icon_, middle);
     parts.Add(row, spinner_, middle);
-    parts.Add(row, title_, wide);
+    parts.Add(row,
+              parts.Limited(title_, AssistantStyle::Body(), TitleLines,
+                            AssistantStyle::CardRowHeight - HeadMargin * 2),
+              wide);
     parts.Add(row, time_, middle);
-    parts.Add(row, chevron_, middle);
-    ui::ButtonStyle style = AssistantStyle::PlainButton(0);
-    style.hovered = ui::StyleBrush::Color(ui::ThemeSlot::Panel);
-    style.pressed = ui::StyleBrush::Color(ui::ThemeSlot::Dropdown);
-    head_ = parts.ButtonOf(parts.Sized(0, AssistantStyle::CardRowHeight, row), style,
-                           Delegate<void()>::CreateLambda([this]() noexcept {
+    parts.Add(row, chevron_, {.before = ChevronGap, .alignment = ui::StackAlignment::Center});
+    head_ = parts.ButtonOf(row, HeadStyle(false), Delegate<void()>::CreateLambda([this]() noexcept {
                                view_.actions.SetFold(entry_, open_ ? AgentChatFold::Closed
                                                                    : AgentChatFold::Open);
                            }));
@@ -118,16 +140,15 @@ Result<void> AssistantToolRow::Refresh(const AgentChat& chat) noexcept {
     parts.Check(head_->SetAccessibility(title, AssistantText::ToolState(tool.state),
                                         ui::AccessibleBehavior::Custom,
                                         ui::AccessibleBehavior::Custom, false));
-    parts.SetText(time_, AssistantText::Duration(tool.started, tool.ended),
-                  AssistantStyle::Small());
+    parts.SetText(time_, AssistantText::Duration(tool.started, tool.ended), AssistantStyle::Body());
 
     open_ = entry->fold == AgentChatFold::Open;
     parts.SetIcon(chevron_, open_ ? ui::icons::ChevronUp : ui::icons::ChevronDown,
                   AssistantStyle::ChevronSize, AssistantStyle::Dim());
     const StringView why = AssistantText::FailureLine(tool);
-    const bool tellsWhy = !open_ && !why.IsEmpty();
-    failure_->SetVisibility(tellsWhy ? ui::Visibility::Visible : ui::Visibility::Collapsed);
-    if (tellsWhy) {
+    tellsWhy_ = !open_ && !why.IsEmpty();
+    failure_->SetVisibility(tellsWhy_ ? ui::Visibility::Visible : ui::Visibility::Collapsed);
+    if (tellsWhy_) {
         parts.SetText(failureText_, Text::FromValue(why), AssistantStyle::Small());
     }
 
@@ -141,7 +162,24 @@ Result<void> AssistantToolRow::Refresh(const AgentChat& chat) noexcept {
         FillDetails(*entry);
     }
 
+    ShowHead();
     return parts.Take();
+}
+
+void AssistantToolRow::SetLast(bool last) noexcept {
+    if (last_ != last) {
+        last_ = last;
+        ShowHead();
+    }
+}
+
+void AssistantToolRow::ShowHead() noexcept {
+    const bool rounded = last_ && !open_ && !tellsWhy_ && !picture_;
+    if (rounded_ != rounded) {
+        rounded_ = rounded;
+        view_.parts.Check(head_->SetStyle(HeadStyle(rounded)));
+        view_.parts.Check(head_->SetContentPadding(HeadPadding));
+    }
 }
 
 void AssistantToolRow::ShowPicture(const AgentChatEntry& entry) noexcept {
@@ -153,7 +191,9 @@ void AssistantToolRow::ShowPicture(const AgentChatEntry& entry) noexcept {
     AssistantParts& parts = view_.parts;
     if (auto picture = parts.Picture(entry.attachments[0].image.View(), PictureSize)) {
         auto line = parts.Row();
-        parts.Add(line, picture);
+        // 좁은 창에서는 그림이 줄어든다.
+        parts.Add(line, picture,
+                  {.rule = ui::StackSizeRule::Fill, .maxSize = picture->GetDesiredSize().x});
         picture_ = parts.Pad(PicturePadding, line);
         parts.Add(stack_, picture_);
     }

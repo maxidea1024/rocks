@@ -4,12 +4,16 @@
 #include "AssistantPictureButton.h"
 #include "AssistantStyle.h"
 
+#include <Base/NumericLimits.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 #include <UiCore/Brush.h>
 #include <UiCore/ThemeColors.h>
 #include <UiFramework/Controls/ActivityIndicator.h>
 #include <UiFramework/Controls/Button.h>
+#include <UiFramework/Controls/EditableText.h>
+#include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/SizeBox.h>
@@ -179,6 +183,34 @@ SharedPtr<ui::TextLabel> AssistantParts::Paragraph(const Text& text, const ui::F
         {.lineHeightScale = AssistantStyle::LineHeight, .centersLines = true}, {},
         LinearColor{0, 0, 0, 0}));
     return Move(label.Value());
+}
+
+SharedPtr<ui::SizeBox> AssistantParts::Limited(const SharedPtr<ui::TextLabel>& paragraph,
+                                               const ui::FontStyle& font, uint32 lines,
+                                               float minHeight) noexcept {
+    auto box = Sized(0, 0, paragraph);
+    if (!good_) {
+        return {};
+    }
+
+    Check(
+        ui::EnableEllipsis(*paragraph, allocator_, shaper_, font, ui::TextOverflow::MultiLineEnd));
+    // 배치에서 생기는 소수 차이로 마지막 줄이 숨지 않게 한다.
+    constexpr float Slack = 0.5f;
+    const float tallest = paragraph->LineStride() * static_cast<float>(lines) + Slack;
+    Check(box->SetSizeRange({0, minHeight},
+                            {NumericLimits<float>::Max(), math::Max(minHeight, tallest)}));
+    return box;
+}
+
+SharedPtr<ui::EditableTextBox> AssistantParts::TextBox(const Text& hint) noexcept {
+    auto box = Make<ui::EditableTextBox>(shaper_, platform_, /*multiline*/ false);
+    if (box && Check(box->Initialize({}, AssistantStyle::Body()))) {
+        Check(box->SetStyle(AssistantStyle::TextBox()));
+        Check(box->Editor().SetHintText(hint));
+    }
+
+    return box;
 }
 
 SharedPtr<ui::RichText> AssistantParts::Selectable(StringView text, const ui::FontStyle& font,
