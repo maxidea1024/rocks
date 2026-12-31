@@ -20,6 +20,8 @@
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <Material/MaterialModule.h>
+#include <Progress/ProgressHub.h>
+#include <Progress/ProgressSnapshot.h>
 #include <Projects/EngineDirectory.h>
 #include <StaticLighting/LevelLightingData.generated.h>
 #include <StaticLighting/LevelLightingData.h>
@@ -133,6 +135,40 @@ struct LightingNotices {
     SharedPtr<ui::Overlay> root;
     SharedPtr<ui::NotificationList> list;
     bool ready = false;
+};
+
+// 진행 중계를 켠다.
+struct LightingProgressHub {
+    explicit LightingProgressHub(Allocator& allocator) noexcept
+        : snapshot(allocator), ready(ProgressHub::Get().Initialize(allocator, {}).IsOk()) {
+    }
+
+    ~LightingProgressHub() {
+        if (ready) {
+            ProgressHub::Get().Shutdown();
+        }
+    }
+
+    // 상태 표시줄의 취소처럼 보이는 작업을 하나씩 취소한다. RequestCancelAllTopLevel은 뒤에
+    // 시작하는 작업도 취소한다.
+    bool CancelShownTasks() noexcept {
+        if (!ProgressHub::Get().Snapshot(snapshot, cursor)) {
+            return false;
+        }
+
+        bool cancelled = false;
+        for (const ProgressTaskView& task : snapshot.tasks) {
+            if (task.parent == NoProgressTask) {
+                cancelled = ProgressHub::Get().RequestCancel(task.id).IsOk() || cancelled;
+            }
+        }
+
+        return cancelled;
+    }
+
+    ProgressSnapshot snapshot;
+    uint64 cursor = 0;
+    bool ready;
 };
 
 // 예:

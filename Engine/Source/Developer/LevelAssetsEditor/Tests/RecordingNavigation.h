@@ -89,6 +89,10 @@ public:
         return false;
     }
 
+    bool HasNavigation() const noexcept override {
+        return hasNavigation;
+    }
+
     void OnNavigationElementChanged(PrimitiveComponent&, NavElementChange) noexcept override {
     }
 
@@ -132,6 +136,32 @@ public:
         return status;
     }
 
+    // requestError가 None이 아니면 그 오류다. 아니면 짓는 중으로 둔다. 끝내는 것은 시험이 status로
+    // 한다.
+    Result<void> RequestBuild() noexcept override {
+        ++requests;
+        if (requestError != ErrorCode::None) {
+            return Result<void>::Failure(requestError);
+        }
+
+        status.building = true;
+        return Result<void>::Success();
+    }
+
+    void CancelBuild() noexcept override {
+        ++cancels;
+        status.building = false;
+        status.cancelled = true;
+    }
+
+    void SetAutoUpdate(bool enabled) noexcept override {
+        autoUpdate = enabled;
+    }
+
+    void SetBuildPaused(bool isPaused) noexcept override {
+        paused = isPaused;
+    }
+
     bool FinishBuild(uint32 milliseconds) noexcept override {
         ++finishes;
         finishMilliseconds = milliseconds;
@@ -139,9 +169,15 @@ public:
     }
 
     NavigationBuildStatus status;
+    ErrorCode requestError = ErrorCode::None;
+    uint32 requests = 0;
+    uint32 cancels = 0;
+    bool autoUpdate = true;
+    bool paused = false;
 #endif
 
     SystemAllocator allocator;
+    bool hasNavigation = true;
     Array<uint8> exportBytes;
     ErrorCode exportError = ErrorCode::None;
     uint32 exportPending = 0;

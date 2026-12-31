@@ -36,6 +36,7 @@
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellLightingState.h>
 #include <EditorFramework/Shell/ShellLightingViews.h>
+#include <EditorFramework/Shell/ShellNavigationState.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
 #include <EditorFramework/Shell/TryoutViewports.h>
 #include <EditorViewport/EditorViewportCommands.h>
@@ -111,6 +112,28 @@ struct ViewportPanelLighting final : ShellLightingState {
     }
 
     usize count = 0;
+    MulticastDelegate<void()> changed;
+};
+
+// navmesh를 다시 지어야 하는지 시험이 정하는 상태다.
+struct ViewportPanelNavigation final : ShellNavigationState {
+    explicit ViewportPanelNavigation(Allocator& allocator) noexcept : changed(allocator) {
+    }
+
+    bool NeedsRebuild() const noexcept override {
+        return needed;
+    }
+
+    MulticastDelegate<void()>& OnNeedsRebuildChanged() noexcept override {
+        return changed;
+    }
+
+    void Set(bool value) noexcept {
+        needed = value;
+        changed.Broadcast();
+    }
+
+    bool needed = false;
     MulticastDelegate<void()> changed;
 };
 
@@ -665,6 +688,45 @@ TEST(LevelViewportPanel_ShowsUnbuiltLighting) {
 
     // 패널이 사라진 뒤의 알림은 아무도 받지 않는다.
     lighting.Set(1);
+}
+
+// navmesh가 낡았으면 조명 알림의 아랫줄에 알린다(Docs/Design/Navigation 15.7절).
+TEST(LevelViewportPanel_ShowsOutdatedNavigation) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ViewportPanelScene scene(env);
+    REQUIRE(scene.Start(env));
+    auto shaper =
+        SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(env.allocator, env.allocator);
+    REQUIRE(shaper);
+    ViewportPanelLighting lighting(env.allocator);
+    ViewportPanelNavigation navigation(env.allocator);
+    navigation.needed = true;
+    const LevelViewportPanelArgs args{.views = &scene.views,
+                                      .commands = &scene.commands,
+                                      .lighting = &lighting,
+                                      .navigation = &navigation,
+                                      .tracker = &scene.tracker};
+    {
+        auto made = SharedPtr<LevelViewportPanel>::TryMake(env.allocator, env.allocator,
+                                                           *scene.levels, shaper.Value(), args);
+        REQUIRE(made);
+        LevelViewportPanel& panel = *made.Value();
+        REQUIRE(panel.Initialize());
+        CHECK(panel.NavigationNoticeText() == "NAVMESH NEEDS TO BE REBUILT");
+        CHECK(panel.LightingNoticeText().IsEmpty());
+        // 두 알림은 서로 상관없이 뜨고 사라진다.
+        lighting.Set(2);
+        CHECK(panel.NavigationNoticeText() == "NAVMESH NEEDS TO BE REBUILT");
+        navigation.Set(false);
+        CHECK(panel.NavigationNoticeText().IsEmpty());
+        CHECK(!panel.LightingNoticeText().IsEmpty());
+        navigation.Set(true);
+        CHECK(!panel.NavigationNoticeText().IsEmpty());
+    }
+
+    // 패널이 사라진 뒤의 알림은 아무도 받지 않는다.
+    navigation.Set(false);
 }
 
 // 구운 조명을 보는 보기 모드(Docs/Design/Ignis 14.19.7절): 명령이 이어지고, 모드가 바뀔 때마다

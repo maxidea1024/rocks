@@ -43,6 +43,9 @@
 #include "Shell/ShellLightingSettingsNotice.h"
 #include "Shell/ShellLightingValidity.h"
 #include "Shell/ShellLightingViewFeed.h"
+#include "Shell/ShellNavigationBuild.h"
+#include "Shell/ShellNavigationMenu.h"
+#include "Shell/ShellNavigationPreferences.h"
 #include "Shell/ShellMajorTabs.h"
 #include "Shell/ShellMenuBar.h"
 #include "Shell/ShellMenus.h"
@@ -107,6 +110,8 @@
 #include <EditorBackend/Documents/EditorStartupSettings.generated.h>
 #include <EditorBackend/Lighting/LightingBuildUserSettings.generated.h>
 #include <EditorBackend/Lighting/LightingBuildUserSettings.h>
+#include <EditorBackend/Navigation/NavigationBuildUserSettings.generated.h>
+#include <EditorBackend/Navigation/NavigationBuildUserSettings.h>
 #include <EditorBackend/ProjectBuild/PlatformProjectBuildProcess.h>
 #include <EditorBackend/ProjectBuild/SdkBuildTool.h>
 #include <EditorBackend/Documents/EditorStartupSettings.h>
@@ -450,6 +455,17 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 구운 조명을 보는 보기 모드의 자료다(Docs/Design/Ignis 14.19.7절). 패널보다 먼저 만든다.
     ShellLightingViewFeed lightingViews(allocator, levels.Session(), assets.Session());
     ShellLightingSettingsNotice lightingSettingsNotice(allocator, levels.Session(), shaper.Value());
+    // navmesh 짓기와 그 설정이다(Docs/Design/Navigation 15.7절). 사람 없는 실행은 사용자 설정
+    // 파일을 쓰지 않는다.
+    ShellNavigationPreferences navigationPreferences(args.settings);
+    if (args.settings != nullptr && !headless) {
+        navigationPreferences.Attach(*args.settings, platform::PhysicalFileSystem());
+    }
+
+    ShellNavigationBuild navigationBuild(allocator, {.levels = &levels.Session(),
+                                                     .tryout = &tryout,
+                                                     .preferences = &navigationPreferences,
+                                                     .notifications = &notifications});
     ShellLightBake* shellLightBake = &lightBake;
     levels.SetCloseBlocker(Delegate<bool()>::CreateLambda(
         [shellLightBake]() noexcept { return shellLightBake->WarnIfBuilding(); }));
@@ -678,6 +694,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        .tryout = &tryout,
                                        .lighting = &unbuiltLighting,
                                        .lightingViews = &lightingViews,
+                                       .navigation = &navigationBuild,
                                        .notifications = &notifications,
                                        .assetBrowsing = &assetBrowsing,
                                        .saving = &folderSaving,
@@ -1012,6 +1029,14 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
+    // 그 아래의 navigation 항목이다(Docs/Design/Navigation 15.7절).
+    ShellNavigationMenu navigationMenu(menus, navigationBuild, navigationPreferences);
+    if (auto registered = navigationMenu.Register(); !registered) {
+        Log::Error(LogEditorFramework, "The navigation menu could not be registered ({Error})",
+                   ErrorCodeName(registered.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
     // 에셋 편집기 공통 메뉴다(MaterialEditor 5.7절 세부 5 — Window·Tools·Help가 주 창 메뉴를
     // 부모로 둔다).
     if (auto registered = assetEditors.RegisterMenus(); !registered) {
@@ -1045,6 +1070,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         const ShellLightBake* lightBake;
         const ShellUnbuiltLighting* unbuiltLighting;
         const ShellLightingViewFeed* lightingViews;
+        const ShellNavigationBuild* navigationBuild;
         const ShellSceneConnection* sceneConnection;
         const ShellSceneRendering* scenes;
         const SourceCodeAccess* sourceCode;
@@ -1063,6 +1089,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                         .lightBake = &lightBake,
                                         .unbuiltLighting = &unbuiltLighting,
                                         .lightingViews = &lightingViews,
+                                        .navigationBuild = &navigationBuild,
                                         .sceneConnection = &sceneConnection,
                                         .scenes = &scenes,
                                         .sourceCode = &sourceCode,
@@ -1164,6 +1191,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                background->lightBake->IsBuilding() ||
                background->unbuiltLighting->HasPendingWork() ||
                background->lightingViews->HasPendingWork() ||
+               background->navigationBuild->HasPendingWork() ||
                background->sceneConnection->HasPendingWork() ||
                !background->scenes->AreTexturesSettled() ||
                background->levels->Session().HasPendingWorldFrame() ||
@@ -1187,6 +1215,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         ShellUnbuiltLighting* unbuiltLighting;
         ShellLightingViewFeed* lightingViews;
         ShellLightingSettingsNotice* lightingSettingsNotice;
+        ShellNavigationBuild* navigationBuild;
         ShellSceneConnection* sceneConnection;
         ShellTryout* tryout;
         ShellProgress* progress;
@@ -1219,6 +1248,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                               .unbuiltLighting = &unbuiltLighting,
                               .lightingViews = &lightingViews,
                               .lightingSettingsNotice = &lightingSettingsNotice,
+                              .navigationBuild = &navigationBuild,
                               .sceneConnection = &sceneConnection,
                               .tryout = &tryout,
                               .progress = &progress,
@@ -1292,6 +1322,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         frame->unbuiltLighting->Tick();
         frame->lightingViews->Tick();
         frame->lightingSettingsNotice->Tick();
+        // 앞 프레임까지 지은 navmesh의 진행과 알림이다(Docs/Design/Navigation 15.7절).
+        frame->navigationBuild->Tick(seconds);
         // 기능 모듈의 프레임 일이다(사운드 미리듣기 등 — Docs/Design/AudioSystem 3.60.5절).
         frame->extensions->TickFrameExtensions();
         frame->progress->SyncWindow();
@@ -1343,6 +1375,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         ShellLightingValidity* lightingValidity;
         ShellUnbuiltLighting* unbuiltLighting;
         ShellLightingViewFeed* lightingViews;
+        // 편집 World가 navmesh를 짓기 전에 설정을 넘긴다(Docs/Design/Navigation 15.7절).
+        ShellNavigationBuild* navigationBuild;
         // 열린 에셋 미리보기 World도 같은 자리에서 갱신한다(48장 48.4절 2).
         ShellPreviewWorlds* previewWorlds;
         // 텍스처 미리보기는 장면 프레임 다음이다(TextureEditor 7.2절).
@@ -1355,6 +1389,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                   .lightingValidity = &lightingValidity,
                                   .unbuiltLighting = &unbuiltLighting,
                                   .lightingViews = &lightingViews,
+                                  .navigationBuild = &navigationBuild,
                                   .previewWorlds = &previewWorlds,
                                   .texturePreview = &textures};
     PreDrawTargets* preDraw = &preDrawTargets;
@@ -1366,6 +1401,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                 : static_cast<double>(now - preDraw->lastFrame) * NanosecondsToSeconds;
         preDraw->lastFrame = now;
         preDraw->sceneRendering->BeginWorldFrame();
+        preDraw->navigationBuild->PrepareWorldFrame();
         preDraw->levelSession->UpdateWorldFrame(frameSeconds);
         preDraw->lightingValidity->UpdateWorld(preDraw->levelSession->GetWorld());
         preDraw->unbuiltLighting->Update(preDraw->lightingValidity->Provider());
@@ -2223,6 +2259,11 @@ Result<void> EditorFrameworkModule::RegisterSettings(config::ConfigContext& cont
 
     // 조명 굽기의 품질·알림(Docs/Design/Ignis 14.16.7절)이다.
     if (auto registered = context.RegisterSettings<LightingBuildUserSettings>(); !registered) {
+        return registered;
+    }
+
+    // navmesh 자동 갱신과 알림(Docs/Design/Navigation 15.7절)이다.
+    if (auto registered = context.RegisterSettings<NavigationBuildUserSettings>(); !registered) {
         return registered;
     }
 

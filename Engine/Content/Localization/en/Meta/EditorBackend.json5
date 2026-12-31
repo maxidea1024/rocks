@@ -144,6 +144,10 @@
       "source": "Always Center Window to Screen",
       "context": "rocks::editor::TryoutPlaySettings::centerNewWindow DisplayName"
     },
+    "64136c8b-836f-7697-fe2d-f10103b3502c": {
+      "source": "Show Unbuilt Navigation Message",
+      "context": "rocks::editor::NavigationBuildUserSettings::showUnbuiltMessage DisplayName"
+    },
     "66f27128-094d-a522-c4a7-213920daa2ec": {
       "source": "Has Description",
       "context": "rocks::editor::GraphNodeObject::hasDescription DisplayName"
@@ -220,6 +224,10 @@
       "source": "Width of the game view in a new window, in pixels. 0 uses three quarters of the work area.",
       "context": "rocks::editor::TryoutPlaySettings::newWindowWidth Help"
     },
+    "8d13d808-e148-496c-ea5d-837b77444ef1": {
+      "source": "How the editor builds navigation.",
+      "context": "rocks::editor::NavigationBuildUserSettings Help"
+    },
     "9237d552-474d-2e87-b866-c6d85a411e4b": {
       "source": "Route 1st Gamepad to 2nd Player",
       "context": "rocks::editor::TryoutPlaySettings::routeGamepadToSecondPlayer DisplayName"
@@ -268,6 +276,10 @@
       "source": "Height of the game view in a new window, in pixels. 0 uses three quarters of the work area.",
       "context": "rocks::editor::TryoutPlaySettings::newWindowHeight Help"
     },
+    "a8315fbc-9db1-8c81-bbfc-173ed1341772": {
+      "source": "Whether the level viewport shows a message when the navmesh needs to be rebuilt.",
+      "context": "rocks::editor::NavigationBuildUserSettings::showUnbuiltMessage Help"
+    },
     "aba6f7d4-2867-9ec8-3d4c-a46640db628b": {
       "source": "Show Mouse Control Label",
       "context": "rocks::editor::TryoutPlaySettings::showMouseControlLabel DisplayName"
@@ -283,6 +295,10 @@
     "af0bd931-851a-1bca-2c94-81040ca569eb": {
       "source": "Preview Game Language",
       "context": "rocks::editor::RegionAndLanguageSettings::previewGameLanguage DisplayName"
+    },
+    "b01b1278-dc15-3e6f-6791-cca1bd9d1404": {
+      "source": "Navigation Build",
+      "context": "rocks::editor::NavigationBuildUserSettings DisplayName"
     },
     "b0e091b8-6d79-dc69-8f70-38c14fb9910d": {
       "source": "Selected Viewport",
@@ -363,6 +379,14 @@
     "c64d8b0e-9321-2995-b44c-4c3985677371": {
       "source": "Stream Cells",
       "context": "rocks::editor::TryoutPlaySettings::worldStreaming DisplayName"
+    },
+    "c6eef730-01b8-b14d-6e50-74ccddc1970a": {
+      "source": "Update Navigation Automatically",
+      "context": "rocks::editor::NavigationBuildUserSettings::updateAutomatically DisplayName"
+    },
+    "ca90a37f-9291-9443-0227-5a66da45dfd2": {
+      "source": "Whether the navmesh is rebuilt where the level changes. If this is off, use Build Paths to update it.",
+      "context": "rocks::editor::NavigationBuildUserSettings::updateAutomatically Help"
     },
     "cc35eb2d-3c04-8d01-dd26-1e721b827024": {
       "source": "Node Type",

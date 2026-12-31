@@ -51,6 +51,9 @@ struct LevelSaveResult {
     // 대상 레벨을 정하지 못한 다른 Level SoftEntityId 값 수다(4.4절 — 상주하지 않고 이전 행도 없음,
     // 경고).
     uint32 unresolvedEntityLevels = 0;
+    // 저장한 navigation 데이터를 레벨보다 낡은 것으로 적었다(Docs/Design/Navigation 15.6절). 옛
+    // 표시를 그대로 두었으면 거짓이다.
+    bool navigationOutdated = false;
 };
 
 // level(world의 편입한 Level)을 asset 레벨 패키지로 저장한다(asset이 열려 있지 않으면 연다). lock은

@@ -203,6 +203,7 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
 
     levelId_ = id;
     openResult_ = opened.Value();
+    navigationSavedOutdated_ = false;
     if (openResult_.readOnly) {
         Log::Warning(LogEditorBackend,
                      "The level was opened read-only ({Skipped} skipped objects, {Dropped} dropped "
@@ -260,9 +261,26 @@ Result<LevelSaveResult> EditorLevelSession::Save(AssetDiagnostic* failure) noexc
     auto saved = document_->SaveLevel(levelId_, scope.Value().Lock(), failure);
     if (saved) {
         ForgetAutosaved(levelId_);
+        navigationSavedOutdated_ = saved.Value().navigationOutdated;
     }
 
     return saved;
+}
+
+bool EditorLevelSession::NoteNavigationRebuilt() noexcept {
+    if (IsOpen() && !IsReadOnly()) {
+        TransactionHistory& history = document_->History();
+        if (!history.CheckIdle()) {
+            return false;
+        }
+
+        const ObjectHandle level = openResult_.level;
+        history.MarkPackages(Span<const ObjectHandle>(&level, 1));
+        history.NoteUnrecorded();
+    }
+
+    navigationSavedOutdated_ = false;
+    return true;
 }
 
 bool EditorLevelSession::LevelPath(String& out) const noexcept {
@@ -427,6 +445,7 @@ Result<void> EditorLevelSession::Teardown() noexcept {
     const AssetId id = levelId_;
     levelId_ = AssetId{};
     openResult_ = LevelOpenResult{};
+    navigationSavedOutdated_ = false;
     skippedTypes_.Clear();
     if (!config_.assets->IsOpen()) {
         return Result<void>::Success();

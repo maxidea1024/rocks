@@ -127,6 +127,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::NavigationBuildUserSettings::showUnbuiltMessage",
+      "id": "e0295016f27641f7af344ad40a21c786",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::NavigationBuildUserSettings::updateAutomatically",
+      "id": "7b451f2c9eaa44ce988d2b39b5340e58",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::RegionAndLanguageSettings::editorFormatCulture",
       "id": "cf1c25c1273545339989ce048f09edd1",
       "aliases": [],
@@ -335,6 +349,13 @@
       "aliases": [
         "rocks::editor::AutosaveSettings"
       ],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::NavigationBuildUserSettings",
+      "id": "d2d895f72d874c52b7c42103b7215a7c",
+      "aliases": [],
       "retired": false
     },
     {

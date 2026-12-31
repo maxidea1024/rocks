@@ -593,6 +593,9 @@
         "N": "number"
       }
     },
+    "LevelEditor.Viewport.RebuildNavigation": {
+      "source": "NAVMESH NEEDS TO BE REBUILT"
+    },
     "LevelEditor.Viewport.ResidencyOne": {
       "source": "1 mip level missing"
     },

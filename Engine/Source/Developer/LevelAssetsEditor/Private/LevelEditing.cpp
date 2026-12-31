@@ -1159,6 +1159,8 @@ Result<LevelSaveResult> SaveLevel(Allocator& allocator, EditorPackageSet& set,
     LevelSaveFields fields = prepared.Fields(body.Value());
     fields.componentData = componentData.View();
     StageLevelNavigation(allocator, set, world, level, asset, false, prepared.streaming, fields);
+    prepared.result.navigationOutdated =
+        fields.navigationOutdated.HasValue() && fields.navigationOutdated.Value();
     // 쓰기가 실패하면 필드는 그대로이므로(WriteLevelSaveFields는 모두 쓰거나 아무것도 쓰지 않는다)
     // 이번에 둔 bulk를 모두 뗀다. 저장(Save) 실패 뒤에는 필드가 이 bulk를 가리키므로 두고, 다음
     // 저장이 같은 byte의 행을 이어 쓴다.
