@@ -38,12 +38,17 @@ struct MeshBuild {
     uint64 failure = 0;
     // 쿠킹 LOD 순서의 굽기 LOD 빌드 결과다.
     Array<StaticMeshBuildResult> lods;
-    // 머티리얼이 읽는 물체 경계다(런타임 컴포넌트의 지역 경계 — 메시는 LOD 0의 경계, 휜 모양은
-    // 곡선의 DeformBounds).
+    // 부품을 붙인 조립 메시다(14.8.9절). LOD는 부품까지 펼친 하나뿐이고 라이트맵을 받지 않는다.
+    bool isAssembly = false;
+    // 머티리얼이 읽는 물체 경계다(런타임 컴포넌트의 지역 경계 — 메시는 LOD 0의 경계에 에셋의 bounds
+    // 확장을 더한 것, 휜 모양은 곡선의 DeformBounds).
     MeshBuildBounds materialBounds;
+    // 에셋에 bounds 확장이 있는지다. 그때만 materialBounds가 레벨 지문에 든다.
+    bool hasBoundsExtension = false;
     // 메시 슬롯 머티리얼이다(빈 값 = 슬롯에 머티리얼 없음).
     Array<AssetId> slotMaterials;
-    // 제약을 적용한 메시 라이트맵 해상도·좌표 번호와 바뀐 칸 bit(IGN031 detail)다.
+    // 제약을 적용한 메시 라이트맵 해상도(조립 메시는 에셋의 값 그대로)·좌표 번호와 바뀐 칸
+    // bit(IGN031 detail)다.
     int32 resolution = 0;
     uint32 lightmapChannel = 0;
     uint64 adjusted = 0;

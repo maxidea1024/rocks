@@ -43,7 +43,7 @@ bool Same(const StaticMeshBuildResult& left, const StaticMeshBuildResult& right)
         const MeshBuildSection& a = left.sections[index];
         const MeshBuildSection& b = right.sections[index];
         if (a.materialIndex != b.materialIndex || a.firstIndex != b.firstIndex ||
-            a.triangleCount != b.triangleCount) {
+            a.triangleCount != b.triangleCount || a.castShadow != b.castShadow) {
             return false;
         }
     }
@@ -388,6 +388,32 @@ TEST(StaticMeshBakeOccluder_ShapeKey) {
     CHECK(keyWith(
               scene.mesh, [](StaticMesh& value) noexcept { value.virtualGeometry.lerpUvs = false; },
               [](StaticMesh& value) noexcept { value.virtualGeometry.lerpUvs = true; }) != first);
+    CHECK(keyWith(
+              scene.mesh,
+              [](StaticMesh& value) noexcept { value.virtualGeometry.explicitTangents = true; },
+              [](StaticMesh& value) noexcept { value.virtualGeometry.explicitTangents = false; }) !=
+          first);
+    CHECK(keyWith(
+              scene.mesh,
+              [](StaticMesh& value) noexcept { value.virtualGeometry.keepPercentTriangles = 0.5f; },
+              [](StaticMesh& value) noexcept {
+                  value.virtualGeometry.keepPercentTriangles = 1.0f;
+              }) != first);
+    CHECK(keyWith(
+              scene.mesh,
+              [](StaticMesh& value) noexcept { value.virtualGeometry.maxEdgeLengthFactor = 2.0f; },
+              [](StaticMesh& value) noexcept {
+                  value.virtualGeometry.maxEdgeLengthFactor = 0.0f;
+              }) != first);
+    CHECK(keyWith(
+              scene.mesh,
+              [](StaticMesh& value) noexcept {
+                  value.virtualGeometry.shapePreservation =
+                      VirtualGeometryShapePreservation::PreserveArea;
+              },
+              [](StaticMesh& value) noexcept {
+                  value.virtualGeometry.shapePreservation = VirtualGeometryShapePreservation::None;
+              }) != first);
     for (const ObjectHandle mesh : {scene.mesh, part}) {
         CHECK(keyWith(
                   mesh,
@@ -404,6 +430,12 @@ TEST(StaticMeshBakeOccluder_ShapeKey) {
                   },
                   [](StaticMesh& value) noexcept {
                       value.sourceLods[0].reduction.percentTriangles = 1.0f;
+                  }) != first);
+        CHECK(keyWith(
+                  mesh,
+                  [](StaticMesh& value) noexcept { value.sectionInfo[0].info.materialIndex = 1; },
+                  [](StaticMesh& value) noexcept {
+                      value.sectionInfo[0].info.materialIndex = 0;
                   }) != first);
         // 그림자, 충돌, 라이트맵 설정은 모양이 아니다.
         CHECK(keyWith(

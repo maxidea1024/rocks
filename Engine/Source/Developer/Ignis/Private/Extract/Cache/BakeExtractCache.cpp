@@ -60,13 +60,28 @@ uint64 LodBytes(const Array<StaticMeshBuildResult>& lods) noexcept {
     return bytes;
 }
 
-// 가장 큰 것의 키와 크기, 그리고 모두 더한 크기다.
+// 먼저 버릴 것의 키와 크기, 그리고 모두 더한 크기다.
 template <typename K>
 struct LargestItem {
     K key{};
     uint64 bytes = 0;
     uint64 total = 0;
+    // 부품까지 다시 지어야 해서 나중에 버릴 것이다.
+    bool isCostly = false;
 };
+
+bool IsCostly(const bake_extract::MeshBuild& mesh) noexcept {
+    return mesh.isAssembly;
+}
+
+// 휜 모양은 간직한 곧은 메시를 다시 휘기만 하면 된다.
+bool IsCostly(const bake_extract::BentMeshBuild&) noexcept {
+    return false;
+}
+
+bool IsDroppedBefore(uint64 bytes, bool isCostly, uint64 otherBytes, bool isOtherCostly) noexcept {
+    return isCostly != isOtherCostly ? isOtherCostly : bytes > otherBytes;
+}
 
 template <typename K, typename V>
 LargestItem<K> FindLargest(const bake_extract::KeptItems<K, V>& items) noexcept {
@@ -74,8 +89,11 @@ LargestItem<K> FindLargest(const bake_extract::KeptItems<K, V>& items) noexcept 
     items.Items().ForEach([&](const K& key, const V& value) noexcept {
         const uint64 bytes = LodBytes(value.lods);
         largest.total += bytes;
-        if (bytes > largest.bytes) {
+        const bool isCostly = IsCostly(value);
+        if (bytes != 0 && (largest.bytes == 0 ||
+                           IsDroppedBefore(bytes, isCostly, largest.bytes, largest.isCostly))) {
             largest.bytes = bytes;
+            largest.isCostly = isCostly;
             largest.key = key;
         }
     });
@@ -132,7 +150,8 @@ void BakeExtractCache::Trim(uint64 maxBytes) noexcept {
             break;
         }
 
-        if (mesh.bytes >= bent.bytes) {
+        if (bent.bytes == 0 || (mesh.bytes != 0 && !IsDroppedBefore(bent.bytes, bent.isCostly,
+                                                                    mesh.bytes, mesh.isCostly))) {
             (void)meshes.Take(mesh.key);
         } else {
             (void)bentMeshes.Take(bent.key);

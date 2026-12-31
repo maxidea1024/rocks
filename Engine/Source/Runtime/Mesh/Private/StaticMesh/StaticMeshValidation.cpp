@@ -155,9 +155,14 @@ Result<void> ValidateStaticMesh(const StaticMesh& mesh, const Package& package, 
 }
 
 MeshBounds StaticMeshExtendedBounds(const StaticMesh& mesh) noexcept {
-    return mesh_render_checks::ExtendBounds(mesh.renderData.box, mesh.renderData.sphereRadius,
-                                            mesh.positiveBoundsExtension,
-                                            mesh.negativeBoundsExtension);
+    return ExtendStaticMeshBounds(MeshBounds{mesh.renderData.box, mesh.renderData.sphereRadius},
+                                  mesh.positiveBoundsExtension, mesh.negativeBoundsExtension);
+}
+
+MeshBounds ExtendStaticMeshBounds(const MeshBounds& bounds, const Vec3d& positiveExtension,
+                                  const Vec3d& negativeExtension) noexcept {
+    return mesh_render_checks::ExtendBounds(bounds.box, bounds.sphereRadius, positiveExtension,
+                                            negativeExtension);
 }
 
 } // namespace rocks

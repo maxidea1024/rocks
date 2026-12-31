@@ -2,6 +2,7 @@
 
 #include "../Bulk/BakeBulk.h"
 #include "../Bulk/BakeBulkSource.h"
+#include "../ReadAssemblyMesh.h"
 #include "../Validity/PassingFailure.h"
 #include "Cache/BakeExtractCache.h"
 #include "Cache/NoteRead.h"
@@ -14,12 +15,15 @@
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <Mesh/StaticMesh/StaticMeshLightmapRestrictions.h>
+#include <Mesh/StaticMesh/StaticMeshValidation.h>
 #include <MeshTools/StaticMeshBakeInput.h>
 #include <MeshTools/StaticMeshBakeLods.h>
+#include <MeshTools/StaticMeshBakeOccluder.h>
 #include <MeshTools/StaticMeshBakeShapeKey.h>
 #include <MeshTools/StaticMeshLightmapRules.h>
 #include <MeshTools/StaticMeshLodAdjustment.h>
 #include <Object/ObjectRegistry.h>
+#include <Progress/ProgressBindingSuspend.h>
 
 namespace rocks::bake_extract {
 
@@ -30,7 +34,7 @@ namespace {
 // 메시에서 읽은 것이다. 빌드가 끝나면 MeshAsset에 넣는다.
 struct MeshRead {
     explicit MeshRead(Allocator& allocator) noexcept
-        : input(allocator), bulks(allocator), slotMaterials(allocator) {
+        : input(allocator), assembly(allocator), bulks(allocator), slotMaterials(allocator) {
     }
 
     MeshRead(MeshRead&&) noexcept = default;
@@ -40,7 +44,9 @@ struct MeshRead {
     uint32 mesh = 0;
     // 읽었다. 거짓이면 빌드하지 않는다.
     bool isRead = false;
+    // 조립 메시(MeshBuild::isAssembly)는 assembly에, 그 밖은 input에 읽는다.
     StaticMeshBakeInput input;
+    StaticMeshBakeOccluderInput assembly;
     Array<bake_bulk::BakeBulk> bulks;
     // 메시를 담은 Registry의 이름 저장소다. 아무 스레드에서나 읽을 수 있다.
     NamePool* names = nullptr;
@@ -52,6 +58,9 @@ struct MeshRead {
     int32 lightMapResolution = 0;
     int32 lightMapCoordinateIndex = 0;
     bool shareLods = true;
+    // 에셋의 bounds 확장이다(StaticMesh::positiveBoundsExtension, negativeBoundsExtension).
+    Vec3d positiveExtension{};
+    Vec3d negativeExtension{};
 };
 
 // 진단이 아니라 실패로 돌려줄 오류다. 나머지 열기·빌드 오류는 IGN032로 바꾼다.
@@ -80,38 +89,102 @@ AssetId AssetOfObject(EditorPackageSet& packages, ObjectHandle object) noexcept 
     return info != nullptr ? info->id : AssetId{};
 }
 
-// 빌드가 읽을 원본의 자리를 찾는다.
+// package 안에서 빌드가 읽을 원본 하나의 자리를 찾는다.
+Result<void> LocateBulk(const EditorPackageSet& packages, AssetId package, const BulkDataRef& ref,
+                        Array<bake_bulk::BakeBulk>& out) noexcept {
+    bake_bulk::BakeBulk bulk(out.GetAllocator());
+    bulk.package = package;
+    bulk.ref = ref;
+    if (auto located = bake_bulk::LocateBakeBulk(packages, bulk); !located) {
+        return located;
+    }
+
+    return out.TryPushBack(Move(bulk));
+}
+
 Result<void> LocateBulks(const EditorPackageSet& packages, AssetId asset, MeshRead& out) noexcept {
-    Allocator& allocator = out.bulks.GetAllocator();
-    Array<BulkDataRef> refs(allocator);
+    Array<BulkDataRef> refs(out.bulks.GetAllocator());
     if (auto listed = out.input.ListBulks(refs); !listed) {
         return listed;
     }
 
     for (const BulkDataRef& ref : refs) {
-        bake_bulk::BakeBulk bulk(allocator);
-        bulk.package = asset;
-        bulk.ref = ref;
-        if (auto located = bake_bulk::LocateBakeBulk(packages, bulk); !located) {
+        if (auto located = LocateBulk(packages, asset, ref, out.bulks); !located) {
             return located;
-        }
-
-        if (auto pushed = out.bulks.TryPushBack(Move(bulk)); !pushed) {
-            return pushed;
         }
     }
 
     return Result<void>::Success();
 }
 
-// 열린 메시에서 빌드에 드는 값과 제약 전의 라이트맵 설정을 읽는다.
-Result<void> ReadMesh(EditorPackageSet& packages, const TargetProfile& profile,
-                      const StaticMesh& mesh, MeshAsset& asset, MeshRead& out) noexcept {
-    out.names = packages.Registry().Names();
-    if (out.names == nullptr) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+// 조립 메시는 부품과 높이 텍스처의 패키지에서도 읽는다.
+Result<void> LocateAssemblyBulks(const EditorPackageSet& packages, MeshRead& out) noexcept {
+    Array<StaticMeshBakeBulk> listed(out.bulks.GetAllocator());
+    if (auto added = out.assembly.ListBulks(listed); !added) {
+        return added;
     }
 
+    for (const StaticMeshBakeBulk& bulk : listed) {
+        if (auto located = LocateBulk(packages, bulk.package, bulk.ref, out.bulks); !located) {
+            return located;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 슬롯의 머티리얼, 라이트맵 해상도, bounds 확장이다. 조립 메시도 부품이 아니라 자기 것을 쓴다.
+Result<void> ReadMeshValues(EditorPackageSet& packages, const StaticMesh& mesh,
+                            MeshRead& out) noexcept {
+    if (auto reserved = out.slotMaterials.TryReserve(mesh.materialSlots.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (usize slot = 0; slot < mesh.materialSlots.Size(); ++slot) {
+        (void)out.slotMaterials.TryPushBack(
+            AssetOfObject(packages, mesh.materialSlots[slot].material.Handle()));
+    }
+
+    out.lightMapResolution = mesh.lightMapResolution;
+    out.positiveExtension = mesh.positiveBoundsExtension;
+    out.negativeExtension = mesh.negativeBoundsExtension;
+    return Result<void>::Success();
+}
+
+// 조립 메시의 빌드에 드는 값을 읽는다. 부품을 열 수 있으므로 메시를 빌리지 않은 채로 부른다.
+Result<void> ReadAssembly(ExtractState& state, ExtractGame& game, ObjectHandle mesh,
+                          MeshAsset& asset, MeshRead& out) noexcept {
+    Array<AssetId> parts(out.bulks.GetAllocator());
+    const Result<void> read = detail::ReadAssemblyMesh(game.packages, asset.asset, mesh,
+                                                       state.profile, out.assembly, parts);
+    // 읽지 못한 부품도 적는다. 그것을 고치면 메시를 다시 읽어야 한다.
+    for (const AssetId& part : parts) {
+        if (auto noted = NoteRead(state, game, part, asset.dependencies); !noted) {
+            return noted;
+        }
+    }
+
+    if (!read) {
+        if (IsHardFailure(read.Error())) {
+            return Result<void>::Failure(read.Error());
+        }
+
+        SetFailure(asset, MeshBuildFailed, read.Error());
+        return Result<void>::Success();
+    }
+
+    if (auto located = LocateAssemblyBulks(game.packages, out); !located) {
+        return located;
+    }
+
+    out.shapeKey = out.assembly.ShapeKey();
+    out.isRead = true;
+    return Result<void>::Success();
+}
+
+// 열린 보통 메시에서 빌드에 드는 값과 제약 전의 라이트맵 설정을 읽는다.
+Result<void> ReadMesh(EditorPackageSet& packages, const TargetProfile& profile,
+                      const StaticMesh& mesh, MeshAsset& asset, MeshRead& out) noexcept {
     if (mesh.sourceLods.IsEmpty()) {
         asset.empty = true;
         return Result<void>::Success();
@@ -148,24 +221,36 @@ Result<void> ReadMesh(EditorPackageSet& packages, const TargetProfile& profile,
         out.shapeKeyError = shapeKey ? uvKey.Error() : shapeKey.Error();
     }
 
-    if (auto reserved = out.slotMaterials.TryReserve(mesh.materialSlots.Size()); !reserved) {
-        return reserved;
+    if (auto values = ReadMeshValues(packages, mesh, out); !values) {
+        return values;
     }
 
-    for (usize slot = 0; slot < mesh.materialSlots.Size(); ++slot) {
-        (void)out.slotMaterials.TryPushBack(
-            AssetOfObject(packages, mesh.materialSlots[slot].material.Handle()));
-    }
-
-    out.lightMapResolution = mesh.lightMapResolution;
     out.lightMapCoordinateIndex = mesh.lightMapCoordinateIndex;
     out.shareLods = StaticMeshLodsShareStaticLighting(mesh);
     out.isRead = true;
     return Result<void>::Success();
 }
 
+// 조립 메시면 참을 주고 부품과 관계없는 값만 읽는다. 아니면 모두 읽는다.
+Result<bool> ReadOpenMesh(EditorPackageSet& packages, const TargetProfile& profile,
+                          ObjectHandle object, MeshAsset& asset, MeshRead& out) noexcept {
+    using Out = Result<bool>;
+    auto mesh = packages.Registry().Resolve<StaticMesh>(packages.Access(), object);
+    auto value = mesh ? mesh.Value().Get() : Result<StaticMesh*>::Failure(mesh.Error());
+    if (!value) {
+        SetFailure(asset, MeshOpenFailed, value.Error());
+        return Out::Success(false);
+    }
+
+    const StaticMesh& opened = *value.Value();
+    asset.isAssembly = !opened.assembly.IsEmpty();
+    const Result<void> read = asset.isAssembly ? ReadMeshValues(packages, opened, out)
+                                               : ReadMesh(packages, profile, opened, asset, out);
+    return read ? Out::Success(asset.isAssembly) : Out::Failure(read.Error());
+}
+
 // 메시 에셋 하나를 열고 읽는다. 열 수 없거나 StaticMesh가 아니면 failure = 1이다.
-Result<void> OpenMesh(ExtractGame& game, const TargetProfile& profile, MeshAsset& asset,
+Result<void> OpenMesh(ExtractState& state, ExtractGame& game, MeshAsset& asset,
                       MeshRead& out) noexcept {
     auto opened = game.Open(asset.asset);
     if (!opened) {
@@ -179,27 +264,31 @@ Result<void> OpenMesh(ExtractGame& game, const TargetProfile& profile, MeshAsset
 
     ObjectRegistry& registry = game.packages.Registry();
     const ObjectAccessContext access = game.packages.Access();
+    out.names = registry.Names();
+    if (out.names == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     auto representative = registry.FindChild(access, opened.Value(), "");
-    auto mesh = representative ? registry.Resolve<StaticMesh>(access, representative.Value())
-                               : Result<Borrow<StaticMesh>>::Failure(representative.Error());
-    if (!mesh) {
-        SetFailure(asset, MeshOpenFailed, mesh.Error());
+    if (!representative) {
+        SetFailure(asset, MeshOpenFailed, representative.Error());
         return Result<void>::Success();
     }
 
-    auto value = mesh.Value().Get();
-    if (!value) {
-        SetFailure(asset, MeshOpenFailed, value.Error());
-        return Result<void>::Success();
+    const ObjectHandle mesh = representative.Value();
+    auto isAssembly = ReadOpenMesh(game.packages, state.profile, mesh, asset, out);
+    if (!isAssembly) {
+        return Result<void>::Failure(isAssembly.Error());
     }
 
-    return ReadMesh(game.packages, profile, *value.Value(), asset, out);
+    return isAssembly.Value() ? ReadAssembly(state, game, mesh, asset, out)
+                              : Result<void>::Success();
 }
 
 // 메시를 읽고, 읽은 판과 기댄 에셋을 적는다(창구의 일).
 Result<void> ReadMeshAsset(ExtractState& state, ExtractGame& game, MeshAsset& asset,
                            MeshRead& out) noexcept {
-    if (auto opened = OpenMesh(game, state.profile, asset, out); !opened) {
+    if (auto opened = OpenMesh(state, game, asset, out); !opened) {
         return opened;
     }
 
@@ -242,32 +331,30 @@ Result<void> ApplyRestrictions(const MeshRead& read, MeshAsset& asset) noexcept 
     return Result<void>::Success();
 }
 
-// 읽어 둔 메시 하나를 빌드한다(아무 스레드).
-Result<void> BuildMesh(ExtractState& state, MeshRead& read, MeshAsset& asset) noexcept {
-    bake_bulk::BakeBulkSource source(state.lane, read.bulks.View(), state.allocator);
-    if (auto built = BuildStaticMeshBakeLods(read.input, source, *read.names, asset.lods); !built) {
-        if (IsHardFailure(built.Error())) {
-            return built;
-        }
-
-        SetFailure(asset, MeshBuildFailed, built.Error());
-        asset.isComplete = true;
-        return Result<void>::Success();
+// 빌드하지 못했다. 진단으로 바꿀 오류면 적고 성공을 돌려준다.
+Result<void> EndFailedBuild(MeshAsset& asset, ErrorCode error) noexcept {
+    if (IsHardFailure(error)) {
+        return Result<void>::Failure(error);
     }
 
-    if (read.shapeKeyError != ErrorCode::None) {
-        return Result<void>::Failure(read.shapeKeyError);
-    }
+    SetFailure(asset, MeshBuildFailed, error);
+    asset.isComplete = true;
+    return Result<void>::Success();
+}
 
+// 라이트맵 설정 밖의 결과를 채운다. LOD는 하나 이상이다.
+Result<void> EndBuild(MeshRead& read, MeshAsset& asset) noexcept {
     asset.shapeKey = read.shapeKey;
-    asset.uvKey = read.uvKey;
     asset.slotMaterials = Move(read.slotMaterials);
-    if (auto applied = ApplyRestrictions(read, asset); !applied) {
-        return applied;
-    }
-
-    asset.materialBounds = asset.lods[0].bounds;
-    asset.shareLods = read.shareLods;
+    const MeshBuildBounds& built = asset.lods[0].bounds;
+    const MeshBounds extended = ExtendStaticMeshBounds(
+        MeshBounds{Box<double>(built.boxMin, built.boxMax), built.sphereRadius},
+        read.positiveExtension, read.negativeExtension);
+    asset.materialBounds.boxMin = extended.box.min;
+    asset.materialBounds.boxMax = extended.box.max;
+    asset.materialBounds.sphereRadius = extended.sphereRadius;
+    asset.hasBoundsExtension =
+        read.positiveExtension != Vec3d() || read.negativeExtension != Vec3d();
     const usize lodCount = asset.lods.Size();
     if (!asset.checks.TryResize(lodCount) || !asset.isChecked.TryResize(lodCount) ||
         !asset.lodMismatch.TryResize(lodCount) || !asset.isCompared.TryResize(lodCount)) {
@@ -276,6 +363,93 @@ Result<void> BuildMesh(ExtractState& state, MeshRead& read, MeshAsset& asset) no
 
     asset.usable = true;
     asset.isComplete = true;
+    return Result<void>::Success();
+}
+
+// 읽어 둔 조립 메시 하나를 부품까지 펼친다. 안에서 scheduler로 나눈다.
+Result<void> BuildAssembly(ExtractState& state, MeshRead& read, MeshAsset& asset) noexcept {
+    bake_bulk::BakeBulkSource source(state.lane, read.bulks.View(), state.allocator);
+    auto lod = asset.lods.TryEmplaceBack(asset.lods.GetAllocator());
+    if (!lod) {
+        return Result<void>::Failure(lod.Error());
+    }
+
+    if (auto built = BuildStaticMeshBakeOccluder(read.assembly, source, *read.names,
+                                                 state.scheduler, &state.allocator, *lod.Value());
+        !built) {
+        asset.lods.Clear();
+        return EndFailedBuild(asset, built.Error());
+    }
+
+    if (lod.Value()->indices.IsEmpty()) {
+        asset.lods.Clear();
+        asset.empty = true;
+        asset.isComplete = true;
+        return Result<void>::Success();
+    }
+
+    asset.resolution = read.lightMapResolution;
+    return EndBuild(read, asset);
+}
+
+// 읽어 둔 보통 메시 하나를 빌드한다(아무 스레드).
+Result<void> BuildMesh(ExtractState& state, MeshRead& read, MeshAsset& asset) noexcept {
+    bake_bulk::BakeBulkSource source(state.lane, read.bulks.View(), state.allocator);
+    if (auto built = BuildStaticMeshBakeLods(read.input, source, *read.names, asset.lods); !built) {
+        return EndFailedBuild(asset, built.Error());
+    }
+
+    if (read.shapeKeyError != ErrorCode::None) {
+        return Result<void>::Failure(read.shapeKeyError);
+    }
+
+    asset.uvKey = read.uvKey;
+    if (auto applied = ApplyRestrictions(read, asset); !applied) {
+        return applied;
+    }
+
+    asset.shareLods = read.shareLods;
+    return EndBuild(read, asset);
+}
+
+// 보통 메시는 나눠 빌드하고, 조립 메시는 그 뒤에 하나씩 빌드한다. 조립 메시는 하나하나가 안에서
+// 나뉘고, 한꺼번에 빌드하면 메모리가 메시 수만큼 는다.
+Result<void> BuildMeshes(ExtractState& state, Array<MeshRead>& reads) noexcept {
+    auto built = RunExtractTasks(state, reads.Size(), [&](usize index) noexcept {
+        MeshRead& read = reads[index];
+        MeshAsset& asset = state.meshes[read.mesh];
+        if (!read.isRead || asset.isAssembly) {
+            return ErrorCode::None;
+        }
+
+        auto one = BuildMesh(state, read, asset);
+        // 원본의 사본은 빌드가 끝나면 쓰지 않는다.
+        read.bulks.Reset();
+        return one ? ErrorCode::None : one.Error();
+    });
+    if (!built) {
+        return built;
+    }
+
+    for (MeshRead& read : reads) {
+        MeshAsset& asset = state.meshes[read.mesh];
+        if (!read.isRead || !asset.isAssembly) {
+            continue;
+        }
+
+        if (state.cancel.IsCancellationRequested()) {
+            return Result<void>::Failure(ErrorCode::Cancelled);
+        }
+
+        // 부른 스레드도 나눈 일을 하므로 그 안의 구간이 추출의 진행을 흐리지 않게 한다.
+        ProgressBindingSuspend suspend;
+        if (auto one = BuildAssembly(state, read, asset); !one) {
+            return one;
+        }
+
+        read.bulks.Reset();
+    }
+
     return Result<void>::Success();
 }
 
@@ -351,17 +525,7 @@ Result<void> LoadMeshes(ExtractState& state) noexcept {
         return copied;
     }
 
-    return RunExtractTasks(state, reads.Size(), [&](usize index) noexcept {
-        MeshRead& read = reads[index];
-        if (!read.isRead) {
-            return ErrorCode::None;
-        }
-
-        auto built = BuildMesh(state, read, state.meshes[read.mesh]);
-        // 원본의 사본은 빌드가 끝나면 쓰지 않는다.
-        read.bulks.Reset();
-        return built ? ErrorCode::None : built.Error();
-    });
+    return BuildMeshes(state, reads);
 }
 
 } // namespace rocks::bake_extract

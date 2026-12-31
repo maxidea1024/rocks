@@ -48,6 +48,25 @@ struct SavedAssetFixture {
         return Rebuild();
     }
 
+    // 닫아 둔 에셋의 파일 가운데를 망가뜨린다. 머리는 남아 색인에 그대로 있다.
+    bool DamageFile(StringView name) noexcept {
+        if (!RemoveFile(name)) {
+            return false;
+        }
+
+        Array<uint8> damaged(fixture.env.allocator);
+        auto path = TryFormat(fixture.env.allocator, "Ignis/{}.rasset", name);
+        if (!path || !damaged.TryAppend(removed.View())) {
+            return false;
+        }
+
+        for (usize index = damaged.Size() / 2; index < damaged.Size(); ++index) {
+            damaged[index] = static_cast<uint8>(~damaged[index]);
+        }
+
+        return fixture.project.files.AddFile(path.Value().View(), damaged.View()) && Rebuild();
+    }
+
     // 마지막에 지운 파일을 되돌린다.
     bool RestoreFile(StringView name) noexcept {
         auto path = TryFormat(fixture.env.allocator, "Ignis/{}.rasset", name);

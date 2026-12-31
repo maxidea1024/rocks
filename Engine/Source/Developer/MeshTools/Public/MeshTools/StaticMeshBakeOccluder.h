@@ -35,10 +35,10 @@ struct StaticMeshBakeBulk {
 //
 // 예:
 //   StaticMeshBakeOccluderInput input(allocator);
-//   auto read = ReadStaticMeshBakeOccluder(context, mesh, input, dependencies);   // 메시를 연
-//   스레드
-//   ...
-//   auto built = BuildStaticMeshBakeOccluder(input, bulk, names, nullptr, nullptr, mesh);
+//   // 메시를 연 스레드에서 읽는다.
+//   auto read = ReadStaticMeshBakeOccluder(context, mesh, input, dependencies);
+//   // 빌드는 아무 스레드에서나 한다.
+//   auto built = BuildStaticMeshBakeOccluder(input, bulk, names, nullptr, nullptr, out);
 class ROCKS_MESHTOOLS_API StaticMeshBakeOccluderInput final {
 public:
     explicit StaticMeshBakeOccluderInput(Allocator& allocator) noexcept;
