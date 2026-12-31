@@ -224,7 +224,7 @@ render::ViewDesc MakeRayShadowPolyteView() noexcept {
     return view;
 }
 
-void CheckRayShadowPolyteScene(const RayShadowPolyteImages& images,
+void CheckRayShadowPolyteScene(const RayShadowPolyteImages& images, bool keepsNearLimit,
                                RayShadowPolyteCheckFn check) noexcept {
     using Image = RayShadowPolyteImage;
     using Object = RayShadowPolyteObject;
@@ -249,8 +249,10 @@ void CheckRayShadowPolyteScene(const RayShadowPolyteImages& images,
     for (const Object object : Repaired) {
         check(fixed.lit[at(object)].Bright() < 0.1,
               "scene RS Polyte spheres shadow themselves with the fixed distance");
-        check(widened.lit[at(object)].Bright() > 0.995,
-              "scene RS Polyte spheres are lit with the widened distance");
+        if (keepsNearLimit) {
+            check(widened.lit[at(object)].Bright() > 0.995,
+                  "scene RS Polyte spheres are lit with the widened distance");
+        }
     }
 
     // 박아 놓은 상자의 그림자는 그대로 남는다.
@@ -269,9 +271,12 @@ void CheckRayShadowPolyteScene(const RayShadowPolyteImages& images,
           "scene RS Polyte surfaces without an error are lit with the fixed distance");
 
     // 거친 cluster의 오차만으로도 거리가 늘어난다.
-    check(coarseFixed.lit[at(Object::Exact)].Bright() < 0.9 &&
-              coarseWidened.lit[at(Object::Exact)].Bright() > 0.99,
-          "scene RS Polyte widens the distance by the error of the drawn clusters");
+    check(coarseFixed.lit[at(Object::Exact)].Bright() < 0.9,
+          "scene RS Polyte coarse clusters shadow themselves with the fixed distance");
+    if (keepsNearLimit) {
+        check(coarseWidened.lit[at(Object::Exact)].Bright() > 0.99,
+              "scene RS Polyte widens the distance by the error of the drawn clusters");
+    }
 
     // 어긋남이 없거나 거리를 늘리지 않는 픽셀은 값이 그대로다.
     const render::ViewDesc view = MakeRayShadowPolyteView();

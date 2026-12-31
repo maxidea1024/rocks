@@ -1,5 +1,6 @@
 // 가속 구조 self-test 셰이더다(Docs/Design/RayScene 6.3절). TraceCS가 광선 여덟을 쏘고 결과를
-// 광선마다 float4 둘로 적는다. C++ 거울은 AccelerationStructureSelfTest.cpp다.
+// 광선마다 float4 둘로 적는다. NearLimitCS는 장치가 광선의 가장 짧은 거리를 지키는지 볼 거리만
+// 적는다. C++ 거울은 AccelerationStructureSelfTest.cpp다.
 #include "/Engine/Private/RayTracing/RayQueryCommon.rsh"
 
 struct TestRay {
@@ -13,6 +14,17 @@ struct TestRay {
 RaytracingAccelerationStructure RayScene;
 StructuredBuffer<TestRay> Rays;
 RWStructuredBuffer<uint4> Hits;
+
+struct NearLimitRay {
+    float3 origin;
+    float minDistance;
+    float3 direction;
+    float maxDistance;
+};
+
+StructuredBuffer<NearLimitRay> NearLimitRays;
+// 맞은 거리다. 맞지 않으면 -1이다.
+RWStructuredBuffer<float> NearLimitDistances;
 
 [numthreads(8, 1, 1)] void TraceCS(uint3 id : SV_DispatchThreadID) {
     const TestRay source = Rays[id.x];
@@ -37,4 +49,15 @@ RWStructuredBuffer<uint4> Hits;
         uint4(hit.primitive, hit.frontFace ? 1u : 0u, candidates,
               uint(round(hit.barycentrics.x * 256.0)) |
                   (uint(round(hit.barycentrics.y * 256.0)) << 16));
+}
+
+[numthreads(64, 1, 1)] void NearLimitCS(uint3 id : SV_DispatchThreadID) {
+    const NearLimitRay source = NearLimitRays[id.x];
+    SceneRayQuery query;
+    query.TraceRayInline(RayScene, RAY_FLAG_NONE, 0xffu,
+                         MakeRay(source.origin, source.minDistance, source.direction, source.maxDistance));
+    while (query.Proceed()) {
+    }
+
+    NearLimitDistances[id.x] = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? query.CommittedRayT() : -1.0;
 }

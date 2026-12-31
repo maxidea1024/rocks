@@ -26,6 +26,8 @@ SANDBOX_PIXEL_REQUIRES_IF(ImageAtomic64MarkPS, "ImageAtomic64.rsf", "MarkPS",
 SANDBOX_COMPUTE_IF(ImageAtomic64ReadCS, "ImageAtomic64.rsf", "ReadCS", Image64Formats)
 SANDBOX_COMPUTE_REQUIRES(AccelerationStructureTraceCS, "AccelerationStructure.rsf", "TraceCS",
                          ::rocks::shader::ShaderFeatureRayQuery)
+SANDBOX_COMPUTE_REQUIRES(RayNearLimitCS, "AccelerationStructure.rsf", "NearLimitCS",
+                         ::rocks::shader::ShaderFeatureRayQuery)
 
 SANDBOX_VERTEX(BufferBlackVS, "Buffer.rsf", "BlackVS")
 SANDBOX_PIXEL(BufferColorPS, "Buffer.rsf", "ColorPS")

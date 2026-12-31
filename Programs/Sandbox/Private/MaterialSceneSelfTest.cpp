@@ -100,6 +100,7 @@
 #include "MaterialSceneSubsurfaceTiles.h"
 #include "MaterialSceneSuperResolution.h"
 #include "MaterialSceneTransmission.h"
+#include "AccelerationStructureSelfTest.h"
 #include "AmbientCubemapSelfTest.h"
 #include "TranslucencyLightingVolumeSelfTest.h"
 
@@ -17910,7 +17911,17 @@ void RunRayShadowPolyteScene(graphics::Device& device, Allocator& allocator,
     if (ok && draws) {
         Check(next == ImageCount, "scene RS Polyte loads every page and draws every image");
         if (next == ImageCount) {
-            CheckRayShadowPolyteScene(images, &Check);
+            const RayNearLimit limit = ProbeRayNearLimit(device, allocator);
+            Check(limit != RayNearLimit::Unknown,
+                  "scene RS Polyte knows whether the device keeps the near limit of a ray");
+            if (limit == RayNearLimit::Ignored) {
+                const StringView adapter = device.Info().adapterName;
+                printf("  [NOT RUN] %s material scene: scene RS Polyte spheres are lit with the "
+                       "widened distance (%.*s reports hits closer than the near limit of a ray)\n",
+                       backendName, static_cast<int>(adapter.ByteCount()), adapter.Data());
+            }
+
+            CheckRayShadowPolyteScene(images, limit != RayNearLimit::Ignored, &Check);
         }
     }
 
