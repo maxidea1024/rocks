@@ -438,6 +438,7 @@ Result<void> ShaderCompileManager::Start() noexcept {
         launch.worker = index;
         launch.keepInput = config_.keepInput;
         launch.testHooks = config_.testHooks;
+        launch.hungJobMilliseconds = config_.hungJobMilliseconds;
         if (auto started = channel->Start(launch, config_.channelHooks, &state->queue); !started) {
             Shutdown();
             return started;

@@ -159,6 +159,7 @@ struct ChannelCase {
         launch.executable = StringView(worker, strlen(worker));
         launch.workDirectory = StringView(directory, strlen(directory));
         launch.testHooks = testHooks;
+        launch.hungJobMilliseconds = hungJobMilliseconds;
         ready = static_cast<bool>(channel.Start(launch, hooks));
         return true;
     }
@@ -174,6 +175,8 @@ struct ChannelCase {
     }
 
     Fixture fixture;
+    // Make 전에 바꾼다.
+    uint32 hungJobMilliseconds = DefaultShaderHungJobMilliseconds;
     ShaderWorkerChannel channel;
     ShaderWorkerBatchResult result;
 };
@@ -1074,6 +1077,115 @@ TEST(ShaderWorkerChannel_CancelsTheRepeatedBatch) {
     CHECK(test.result.outcome == ShaderWorkerBatchOutcome::Cancelled);
     CHECK(count.reported == 0 && test.result.reportedJobs == 0);
     CHECK(test.channel.WorkersStarted() == 1);
+}
+
+// 멈춘 워커 시험(16.8절 SSD115)의 시계다. 워커가 멈췄다고 알린(held) 뒤에만 시간이 가고, 한도에
+// 닿으면 다시 멈춘다. 그래서 다시 하는 묶음은 멈춘 것으로 보이지 않는다. 채널 스레드만 쓴다.
+struct HangClock {
+    static constexpr uint64 NanosecondsPerMillisecond = 1'000'000;
+    static constexpr uint64 Steps = 6;
+
+    static ShaderWorkerHeldAction Held(void* context, uint32, uint32, Span<const uint32>) noexcept {
+        auto& self = *static_cast<HangClock*>(context);
+        ++self.held;
+        self.left = Steps;
+        return ShaderWorkerHeldAction::Keep;
+    }
+
+    static ShaderWorkerWatchSample Sample(void* context) noexcept {
+        auto& self = *static_cast<HangClock*>(context);
+        if (self.left > 0) {
+            --self.left;
+            const uint64 step = ShaderWorkerWatch::MaxStepMilliseconds * NanosecondsPerMillisecond;
+            self.sample.now += step;
+            self.sample.cpu += self.isSpinning ? step : 0;
+        }
+
+        return self.sample;
+    }
+
+    ShaderWorkerWatchSample sample;
+    uint64 left = 0;
+    uint32 held = 0;
+    bool isSpinning = false;
+};
+
+// 멈춘 job만 실패하고 다시 하지 않는다. 나머지는 새 워커가 한다. 도는 멈춤과 자는 멈춤이 같다.
+TEST(ShaderWorkerChannel_StopsTheHungWorkerAndFinishesTheRest) {
+    for (const bool isSpinning : {false, true}) {
+        HangClock clock;
+        clock.isSpinning = isSpinning;
+        ShaderWorkerChannelHooks hooks;
+        hooks.held = &HangClock::Held;
+        hooks.sample = &HangClock::Sample;
+        hooks.context = &clock;
+        ChannelCase test;
+        test.hungJobMilliseconds =
+            static_cast<uint32>(HangClock::Steps) * ShaderWorkerWatch::MaxStepMilliseconds;
+        bool ready = false;
+        if (!test.Make("workerhang", true, ready, hooks)) {
+            SkipWithoutWorker("ShaderWorkerChannel_StopsTheHungWorkerAndFinishesTheRest");
+            return;
+        }
+
+        REQUIRE(ready);
+        constexpr uint32 JobCount = 4;
+        constexpr uint32 Hung = 1;
+        RequestBuilder batch;
+        for (uint32 job = 0; job < JobCount; ++job) {
+            REQUIRE(AddMarkedJob(batch, job == Hung ? worker_test_marker::Hang : nullptr));
+        }
+
+        ProgressCount count;
+        REQUIRE(RunCounted(test, batch, count));
+        if (test.result.outcome != ShaderWorkerBatchOutcome::Completed) {
+            PrintResult("hang", test.result);
+        }
+
+        REQUIRE(test.result.outcome == ShaderWorkerBatchOutcome::Completed);
+        REQUIRE(FailedJobsAre(test.result, {Hung}));
+        CHECK(test.result.failures[0].diagnostics.View().Contains("timed out",
+                                                                  StringComparison::CaseSensitive));
+        CHECK(test.result.recovered.IsEmpty());
+        for (uint32 job = 0; job < JobCount; ++job) {
+            CHECK(test.result.response.jobs[job].diagnostics.View().Contains(
+                      "TestFormat", StringComparison::CaseSensitive) == (job != Hung));
+        }
+
+        // 멈춘 job은 한 번만 했다.
+        CHECK(clock.held == 1 && test.channel.WorkersStarted() == 2);
+        CHECK(count.reported == JobCount - 1 && test.result.reportedJobs == count.reported);
+    }
+}
+
+// 다시 할 수 없는 요청이 멈추면 묶음 전체가 실패한다. 다음 묶음은 새 워커가 한다.
+TEST(ShaderWorkerChannel_FailsTheHungBatchThatCannotBeRepeated) {
+    HangClock clock;
+    ShaderWorkerChannelHooks hooks;
+    hooks.held = &HangClock::Held;
+    hooks.sample = &HangClock::Sample;
+    hooks.context = &clock;
+    ChannelCase test;
+    test.hungJobMilliseconds =
+        static_cast<uint32>(HangClock::Steps) * ShaderWorkerWatch::MaxStepMilliseconds;
+    bool ready = false;
+    if (!test.Make("workerhangwhole", true, ready, hooks)) {
+        SkipWithoutWorker("ShaderWorkerChannel_FailsTheHungBatchThatCannotBeRepeated");
+        return;
+    }
+
+    REQUIRE(ready);
+    RequestBuilder batch;
+    REQUIRE(batch.AddJob(ShaderWorkerJobKind::Hold, "TestFormat", ShaderStageCompute, ""));
+    REQUIRE(test.Run(batch));
+    CHECK(test.result.outcome == ShaderWorkerBatchOutcome::WorkerExited);
+    CHECK(test.result.diagnostics.View().Contains("timed out", StringComparison::CaseSensitive));
+    CHECK(clock.held == 1 && test.channel.WorkersStarted() == 1);
+    RequestBuilder plain;
+    REQUIRE(AddMarkedJob(plain, nullptr));
+    REQUIRE(test.Run(plain));
+    CHECK(test.result.outcome == ShaderWorkerBatchOutcome::Completed &&
+          test.channel.WorkersStarted() == 2);
 }
 
 TEST(ShaderWorkerChannel_ParentDeathEndsWorkerAndGrandchild) {

@@ -87,6 +87,9 @@ inline constexpr char CrashBeforeJobs[] = "RocksTestWorkerEarlyCrash";
 inline constexpr char CrashAfterJobsOnce[] = "RocksTestWorkerLateCrashOnce";
 // 묶음을 끝냈다고 알린 바로 뒤에 한 번만 죽는다.
 inline constexpr char CrashAfterBatchOnce[] = "RocksTestWorkerIdleCrashOnce";
+// 그 job을 하다가 `held <seq>`를 쓰고 멈춘다(Hold job과 같되 Compile job이라 묶음을 다시 할 수 있다
+// — 16.8절 SSD115).
+inline constexpr char Hang[] = "RocksTestWorkerHang";
 
 } // namespace worker_test_marker
 

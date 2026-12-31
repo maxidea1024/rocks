@@ -2,7 +2,9 @@
 
 #include <Base/InitializerList.h>
 #include <Base/PlacementNew.h>
+#include <Core/Diagnostics/Log.h>
 #include <Platform/Atomics.h>
+#include <Platform/Clock.h>
 #include <Platform/File.h>
 #include <Platform/Path.h>
 #include <Platform/Sync.h>
@@ -25,6 +27,10 @@ constexpr usize ReadChunkBytes = 512;
 constexpr usize MaxWorkerArguments = 10;
 // 10진 숫자 버퍼다.
 constexpr usize NumberBytes = 16;
+// 시간 초과 진단의 버퍼다.
+constexpr usize TimeoutMessageBytes = 192;
+constexpr uint64 NanosecondsPerSecond = 1'000'000'000;
+constexpr LogCategory LogShaderWorkerChannel{"ShaderCompiler"};
 
 constexpr StringView DonePrefix("done ");
 constexpr StringView HeldPrefix("held ");
@@ -43,11 +49,13 @@ struct RunTrace {
     // 뜻한 종료라고 알린 코드다(`fail <code>`).
     bool announced = false;
     uint32 code = 0;
+    // 멈춰서 채널이 끝냈다(16.8절 SSD115).
+    bool timedOut = false;
 };
 
 // 워커가 끝난 뒤 묶음을 어떻게 할지다.
 enum class WorkerDeath : uint8 {
-    // 하던 job이 있다: 그 job을 떼어 혼자 다시 한다.
+    // 하던 job이 있다: 그 job을 떼어 혼자 다시 한다(시간 초과면 다시 하지 않는다).
     Suspect,
     // 하던 job이 없거나 파일이 잠긴 경우다: 전체를 한 번 다시 한다.
     Whole,
@@ -125,6 +133,10 @@ struct ShaderWorkerChannel::State {
     uint32 sequence = 0;
     Array<char> line;
     worker_channel_detail::RunTrace trace;
+    // 지금 하는 요청과 멈춤 판정이다. watching이 false면 표본을 읽지 못했다.
+    Span<const uint8> current;
+    ShaderWorkerWatch watch{0};
+    bool watching = false;
     // 띄운 워커 수다(다른 스레드가 읽는다 — 원자).
     uint32 started = 0;
 
@@ -242,6 +254,11 @@ struct ShaderWorkerChannel::State {
     worker_channel_detail::WorkerDeath
     ClassifyDeath(const platform::ProcessExit& exit) const noexcept {
         using namespace worker_channel_detail;
+        if (trace.timedOut) {
+            // 다시 하면 또 그만큼 걸린다. 하던 job을 모르면 묶음 전체를 실패로 둔다.
+            return trace.running != NoJob ? WorkerDeath::Suspect : WorkerDeath::Final;
+        }
+
         if (EndedOnPurpose(exit)) {
             switch (static_cast<ShaderWorkerExit>(exit.code)) {
             case ShaderWorkerExit::Success:
@@ -289,15 +306,83 @@ struct ShaderWorkerChannel::State {
         // EOF·오류(워커가 끝났다)다.
         Ended,
         // token이 취소됐다.
-        Cancelled
+        Cancelled,
+        // 워커가 멈췄다(watch가 이유를 안다).
+        Hung
     };
 
-    // 출력 pipe에서 줄 하나를 읽는다(끝 \r 제거). 남은 줄이 없을 때마다 token을 보고, 취소될 수
-    // 있는 token이면 시간 제한 읽기로 다시 본다.
+    bool Sample(ShaderWorkerWatchSample& sample) const noexcept {
+        if (hooks.sample != nullptr) {
+            sample = hooks.sample(hooks.context);
+            return true;
+        }
+
+        sample.now = platform::MonotonicNanoseconds();
+        return static_cast<bool>(process.CpuTime(sample.cpu));
+    }
+
+    // 워커가 다음 일을 시작했다. 멈춤을 처음부터 다시 잰다.
+    void BeginWatch() noexcept {
+        ShaderWorkerWatchSample sample;
+        watching = Sample(sample);
+        watch.Begin(sample);
+    }
+
+    // 줄을 기다리는 동안 멈췄는지 본다. 오래 걸리는 job은 로그에 남긴다.
+    bool IsHung() noexcept {
+        ShaderWorkerWatchSample sample;
+        if (!watching || !Sample(sample)) {
+            return false;
+        }
+
+        switch (watch.Observe(sample)) {
+        case ShaderWorkerWatchVerdict::Running:
+            break;
+        case ShaderWorkerWatchVerdict::Slow:
+            LogSlow();
+            break;
+        case ShaderWorkerWatchVerdict::Spinning:
+        case ShaderWorkerWatchVerdict::Sleeping:
+            return true;
+        }
+
+        return false;
+    }
+
+    // 10분에 한 번이라 요청을 다시 풀어 이름을 얻는다.
+    void LogSlow() const noexcept {
+        using namespace worker_channel_detail;
+        ShaderWorkerRequest request(allocator);
+        if (!DecodeShaderWorkerRequest(current, request) || trace.running >= request.jobs.Size()) {
+            return;
+        }
+
+        const ShaderWorkerJob& job = request.jobs[trace.running];
+        Log::Info(
+            LogShaderWorkerChannel,
+            "{Shader} for {Format} is still compiling after {Waited} s ({Cpu} s of worker CPU "
+            "time)",
+            job.entry.View(), job.formatId.View(), watch.WaitedNanoseconds() / NanosecondsPerSecond,
+            watch.CpuNanoseconds() / NanosecondsPerSecond);
+    }
+
+    uint32 ReadTimeout(const CancelToken& cancel) const noexcept {
+        if (watching && hooks.sample != nullptr) {
+            return 0;
+        }
+
+        if (cancel.CanBeCancelled()) {
+            return ShaderWorkerCancelPollMilliseconds;
+        }
+
+        return watching ? ShaderWorkerWatchPollMilliseconds : platform::InfiniteTimeout;
+    }
+
+    // 출력 pipe에서 줄 하나를 읽는다(끝 \r 제거). 남은 줄이 없을 때마다 token과 워커의 CPU 시간을
+    // 본다. 그럴 필요가 없으면 시간 제한 없이 읽는다.
     LineRead ReadLine(StringView& text, const CancelToken& cancel) noexcept {
         using namespace worker_channel_detail;
-        const uint32 timeout = cancel.CanBeCancelled() ? ShaderWorkerCancelPollMilliseconds
-                                                       : platform::InfiniteTimeout;
+        const uint32 timeout = ReadTimeout(cancel);
         while (true) {
             for (usize index = 0; index < line.Size(); ++index) {
                 if (line[index] != '\n') {
@@ -327,6 +412,10 @@ struct ShaderWorkerChannel::State {
             const platform::FileTransfer read =
                 process.Read(platform::ProcessStream::Output, chunk, sizeof(chunk), timeout);
             if (read.status.code == platform::FileCode::NoProgress) {
+                if (IsHung()) {
+                    return LineRead::Hung;
+                }
+
                 continue;
             }
 
@@ -337,8 +426,8 @@ struct ShaderWorkerChannel::State {
         }
     }
 
-    // 취소된 묶음을 끝낸다: 워커(와 자손)를 강제 종료·회수하고 남은 입력·출력 파일을 지운다.
-    void CancelBatch(ShaderWorkerBatchResult& out, const char* input, const char* output) noexcept {
+    // 워커(와 자손)를 강제 종료·회수하고 남은 입력·출력 파일을 지운다.
+    void StopWorker(ShaderWorkerBatchResult& out, const char* input, const char* output) noexcept {
         (void)process.Terminate();
         WorkerEnded(out, input);
         // 워커는 output.<seq>.tmp에 쓴 뒤 이름을 바꾼다 — 둘 다 지운다.
@@ -355,9 +444,21 @@ struct ShaderWorkerChannel::State {
                 (void)platform::PhysicalFileSystem().Delete(path, strlen(path));
             }
         }
+    }
 
-        Fail(out, ShaderWorkerBatchOutcome::Cancelled,
-             "the shader compile was cancelled; the worker was terminated");
+    // 멈춘 워커를 끝낸다. 진단은 하던 job(없으면 묶음)의 것이다.
+    void StopHungWorker(ShaderWorkerBatchResult& out, const char* input,
+                        const char* output) noexcept {
+        using namespace worker_channel_detail;
+        StopWorker(out, input, output);
+        trace.timedOut = true;
+        char message[TimeoutMessageBytes];
+        snprintf(message, sizeof(message),
+                 "the shader compile timed out: ShaderCompileWorker made no progress for %llu s "
+                 "(%llu s of CPU time) and was terminated",
+                 static_cast<unsigned long long>(watch.WaitedNanoseconds() / NanosecondsPerSecond),
+                 static_cast<unsigned long long>(watch.CpuNanoseconds() / NanosecondsPerSecond));
+        Fail(out, ShaderWorkerBatchOutcome::WorkerExited, StringView(message));
     }
 
     static void ResetResult(ShaderWorkerBatchResult& out) noexcept {
@@ -475,18 +576,23 @@ struct ShaderWorkerChannel::State {
                 continue;
             }
 
-            auto failure = gathered.failures.TryEmplaceBack(allocator);
-            ShaderWorkerJobResult& result = gathered.jobs[job];
-            result.status = ShaderWorkerJobStatus::ToolError;
-            if (!failure || !result.diagnostics.TryAssign(out.diagnostics.View())) {
-                return OutOfMemory(out);
-            }
-
-            failure.Value()->job = job;
-            failure.Value()->exit = out.exit;
-            failure.Value()->diagnostics = Move(out.diagnostics);
-            return true;
+            return FailJob(out, job, gathered);
         }
+    }
+
+    // job을 앞 실행(out)의 종료와 진단으로 실패시킨다.
+    bool FailJob(ShaderWorkerBatchResult& out, uint32 job, Gathered& gathered) noexcept {
+        auto failure = gathered.failures.TryEmplaceBack(allocator);
+        ShaderWorkerJobResult& result = gathered.jobs[job];
+        result.status = ShaderWorkerJobStatus::ToolError;
+        if (!failure || !result.diagnostics.TryAssign(out.diagnostics.View())) {
+            return OutOfMemory(out);
+        }
+
+        failure.Value()->job = job;
+        failure.Value()->exit = out.exit;
+        failure.Value()->diagnostics = Move(out.diagnostics);
+        return true;
     }
 
     static bool OutOfMemory(ShaderWorkerBatchResult& out) noexcept {
@@ -522,9 +628,15 @@ struct ShaderWorkerChannel::State {
             wholeRepeated = death == WorkerDeath::Whole;
             if (death == WorkerDeath::Suspect) {
                 const usize suspect = trace.running;
-                if (suspect >= remaining.Size() ||
-                    !RunAlone(out, request, remaining[suspect], gathered, progress, cancel) ||
-                    !remaining.TryRemoveAt(suspect)) {
+                if (suspect >= remaining.Size()) {
+                    break;
+                }
+
+                const uint32 job = remaining[suspect];
+                const bool settled = trace.timedOut
+                                         ? FailJob(out, job, gathered)
+                                         : RunAlone(out, request, job, gathered, progress, cancel);
+                if (!settled || !remaining.TryRemoveAt(suspect)) {
                     break;
                 }
 
@@ -570,6 +682,7 @@ struct ShaderWorkerChannel::State {
         using namespace worker_channel_detail;
         ResetResult(out);
         trace = RunTrace{};
+        current = request;
         if (cancel.IsCancellationRequested()) {
             Fail(out, ShaderWorkerBatchOutcome::Cancelled,
                  "the shader compile was cancelled before the worker started the batch");
@@ -581,16 +694,16 @@ struct ShaderWorkerChannel::State {
         }
 
         out.workerProcessId = process.Id();
-        const uint32 current = ++sequence;
+        const uint32 batch = ++sequence;
         char name[ChannelNameBytes];
         char temporary[MaxChannelPathBytes];
         char input[MaxChannelPathBytes];
         char output[MaxChannelPathBytes];
-        snprintf(name, sizeof(name), "input.%u.tmp", current);
+        snprintf(name, sizeof(name), "input.%u.tmp", batch);
         const bool pathTemporary = PathOf(name, temporary);
-        snprintf(name, sizeof(name), "input.%u", current);
+        snprintf(name, sizeof(name), "input.%u", batch);
         const bool pathInput = PathOf(name, input);
-        snprintf(name, sizeof(name), "output.%u", current);
+        snprintf(name, sizeof(name), "output.%u", batch);
         if (!pathTemporary || !pathInput || !PathOf(name, output)) {
             Fail(out, ShaderWorkerBatchOutcome::ChannelFailed, "shader worker path is too long");
             return;
@@ -614,17 +727,25 @@ struct ShaderWorkerChannel::State {
         }
 
         char control[ChannelNameBytes];
-        snprintf(control, sizeof(control), "%u\n", current);
+        snprintf(control, sizeof(control), "%u\n", batch);
         if (!WriteControl(control)) {
             WorkerEnded(out, input);
             return;
         }
 
+        BeginWatch();
         while (true) {
             StringView text;
             const LineRead read = ReadLine(text, cancel);
             if (read == LineRead::Cancelled) {
-                CancelBatch(out, input, output);
+                StopWorker(out, input, output);
+                Fail(out, ShaderWorkerBatchOutcome::Cancelled,
+                     "the shader compile was cancelled; the worker was terminated");
+                return;
+            }
+
+            if (read == LineRead::Hung) {
+                StopHungWorker(out, input, output);
                 return;
             }
 
@@ -638,7 +759,7 @@ struct ShaderWorkerChannel::State {
                 ParseNumber(text.SliceBytes(DonePrefix.ByteCount(),
                                             text.ByteCount() - DonePrefix.ByteCount()),
                             value) &&
-                value == current) {
+                value == batch) {
                 ReadOutput(out, output);
                 return;
             }
@@ -649,8 +770,9 @@ struct ShaderWorkerChannel::State {
                 if (ParsePair(text.SliceBytes(JobPrefix.ByteCount(),
                                               text.ByteCount() - JobPrefix.ByteCount()),
                               value, index) &&
-                    value == current) {
+                    value == batch) {
                     trace.running = NoJob;
+                    BeginWatch();
                     ++out.reportedJobs;
                     if (progress.job != nullptr) {
                         progress.job(progress.context, index < jobs.Size() ? jobs[index] : index);
@@ -666,9 +788,10 @@ struct ShaderWorkerChannel::State {
                 if (ParsePair(text.SliceBytes(StartPrefix.ByteCount(),
                                               text.ByteCount() - StartPrefix.ByteCount()),
                               value, index) &&
-                    value == current) {
+                    value == batch) {
                     trace.running = index;
                     trace.anyStarted = true;
+                    BeginWatch();
                     continue;
                 }
             }
@@ -695,10 +818,10 @@ struct ShaderWorkerChannel::State {
                 ParseNumber(text.SliceBytes(HeldPrefix.ByteCount(),
                                             text.ByteCount() - HeldPrefix.ByteCount()),
                             value) &&
-                value == current) {
+                value == batch) {
                 const ShaderWorkerHeldAction action =
                     hooks.held != nullptr
-                        ? hooks.held(hooks.context, current, process.Id(), out.children.View())
+                        ? hooks.held(hooks.context, batch, process.Id(), out.children.View())
                         : ShaderWorkerHeldAction::Release;
                 if (action == ShaderWorkerHeldAction::Terminate) {
                     (void)process.Terminate();
@@ -797,6 +920,7 @@ Result<void> ShaderWorkerChannel::Start(const ShaderWorkerLaunch& launch,
     state->worker = launch.worker;
     state->keepInput = launch.keepInput;
     state->testHooks = launch.testHooks;
+    state->watch = ShaderWorkerWatch(launch.hungJobMilliseconds);
     state->hooks = hooks;
     if (!state->executable.TryAssign(launch.executable) ||
         !state->directory.TryAssign(launch.workDirectory)) {

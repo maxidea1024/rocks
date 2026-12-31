@@ -398,6 +398,16 @@ private:
                 }
 
                 CrashForTest(request, job);
+                if (HasMarker(job, worker_test_marker::Hang)) {
+                    if (!Hold(sequence, endOfInput)) {
+                        return Exit(ShaderWorkerExit::GeneralFailure);
+                    }
+
+                    if (endOfInput) {
+                        return Exit(ShaderWorkerExit::Success);
+                    }
+                }
+
                 const uint64 jobStart = platform::MonotonicNanoseconds();
                 CompileJob(job, *result.Value());
                 result.Value()->compileNanoseconds = platform::MonotonicNanoseconds() - jobStart;
