@@ -39,7 +39,8 @@ struct ValleyRoads;
 // 장면의 것을 쓴다).
 //
 // capturePath가 있으면 활공 경로의 카메라 자리와 땅에 가까운 자리를 차례로 찍어 <이름>_<번호>.png로
-// 쓰고 스스로 끝낸다. 첫 화면은 호스트가 capturePath에 쓴다.
+// 쓰고 스스로 끝낸다. 첫 화면은 호스트가 capturePath에 쓴다. tourStart도 있으면 활공의 그 순간 한
+// 장만 찍는다.
 class ValleyShowcase final : public SourceShowcase {
 public:
     // allocator, packages, capturePath는 이 객체보다 오래 산다.
@@ -63,6 +64,9 @@ private:
     rocks::Result<void> ReadGround(rocks::World& world, ValleyLand& land) noexcept;
     // 한 종류를 구역과 거리 단계마다 인스턴스 컴포넌트 하나로 심는다.
     rocks::Result<void> Plant(rocks::World& world, const ValleyPlants& plants) noexcept;
+    // path의 데칼을 땅과 길에 얹는다.
+    rocks::Result<void> LayDecals(rocks::World& world, rocks::StringView path, double extent,
+                                  const rocks::ContentHash& ground) noexcept;
     // 물의 평면과 먼 산이다.
     rocks::Result<void> SpawnHorizon(rocks::World& world) noexcept;
     // 골짜기 바닥의 안개다.
@@ -76,6 +80,8 @@ private:
     rocks::Result<void> SetLook(rocks::World& world, rocks::uint32 look) noexcept;
     // 첫 카메라로 활공의 경로를 따라간다. 경로의 끝에 닿았거나 이어 갈 수 없으면 참이다.
     bool Fly(const SourceShowcaseFrame& frame) noexcept;
+    // 활공의 한 순간만 찍는가다.
+    bool IsMoment() const noexcept;
     bool Fail(const char* what, rocks::ErrorCode error) noexcept;
 
     rocks::Allocator& allocator_;

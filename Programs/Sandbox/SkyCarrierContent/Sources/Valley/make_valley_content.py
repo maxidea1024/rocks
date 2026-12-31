@@ -27,6 +27,7 @@ SOURCES = HERE.parent
 PROJECT = SOURCES.parent
 REPO = HERE.parents[4]
 sys.dont_write_bytecode = True
+import valley_decals  # noqa: E402
 import valley_materials  # noqa: E402
 import valley_sheets  # noqa: E402
 from valley_land import EXTENT, SEED, WATER, fractal, ridged, smoothstep  # noqa: E402
@@ -160,13 +161,14 @@ def water_plane():
 
 def track_strip(length=18.0, half=3.2):
     """SM_ValleyTrack: one piece of the road for the splines, along X from 0. Two wheel ruts, a crown between them where some grass grows, and
-    edges that go into the ground. Vertex colours: R open to the sky, G how solid (0 at the edge), B worn by wheels, A grass."""
+    edges that go into the ground. V is metres across the road, over 3. The mesh has only a shallow bed for the wheels: the material draws the
+    tracks, which wander (valley_materials.py LANE). Vertex colours: G is how solid (0 at the edge)."""
     rows = np.arange(0, length + .01, .5); across = np.unique(np.round(np.concatenate((np.linspace(-half, half, 17), np.linspace(-1.35, -.35, 9), np.linspace(.35, 1.35, 9))), 3)); x, y = np.meshgrid(rows, across, indexing="ij")
-    away = np.abs(y); rut = np.exp(-((away - .85) / .24)**2); crown = np.exp(-(away / .42)**2); edge = smoothstep(2.0, half, away)
+    away = np.abs(y); rut = np.exp(-((away - .85) / .34)**2); crown = np.exp(-(away / .42)**2); edge = smoothstep(2.0, half, away)
     # The two ends are the same, so pieces meet without a step.
-    wave = np.sin(2 * np.pi * x / length + np.sign(y) * .9) * .5 + .25 * np.sin(4 * np.pi * x / length + y); z = .045 * (1 - smoothstep(0, 2.4, away)) - .055 * rut * (1 + .25 * wave) + .02 * crown - .22 * smoothstep(2.7, half, away)
+    wave = np.sin(2 * np.pi * x / length + np.sign(y) * .9) * .5 + .25 * np.sin(4 * np.pi * x / length + y); z = .045 * (1 - smoothstep(0, 2.4, away)) - .022 * rut * (1 + .5 * wave) + .02 * crown - .22 * smoothstep(2.7, half, away)
     points = np.stack((x, y, z), -1).reshape(-1, 3); gy = np.gradient(z, across, axis=1); gx = np.gradient(z, rows, axis=0); normals = np.stack((-gx, -gy, np.ones_like(z)), -1).reshape(-1, 3); normals /= np.linalg.norm(normals, axis=1, keepdims=True)
-    colours = np.stack((1 - .30 * rut, 1 - edge, rut, crown), -1).reshape(-1, 4); triangles = upward(points, grid_triangles(len(rows), len(across), False))
+    colours = np.stack((edge * 0 + 1, 1 - edge, edge * 0, edge * 0 + 1), -1).reshape(-1, 4); triangles = upward(points, grid_triangles(len(rows), len(across), False))
     save("SM_ValleyTrack", points, normals, points[:, :2] / 3.0, triangles, colours)
 
 
@@ -183,7 +185,7 @@ LITTER = {
     "Meadow": {"SM_StoneD_1": (3., (6000., 9000.), (.05, .28))},
     "Pebbles": {"SM_StoneA_1": (26., (7000., 10000.), (.05, .22)), "SM_StoneD_1": (34., (7000., 10000.), (.04, .20)), "SM_StoneF_1": (20., (7000., 10000.), (.05, .26))},
     "Woods": {"SM_FernA_0": (5., (4500., 6500.), (.45, 1.05)), "SM_Log_1": (14., (3500., 5000.), (.03, .13)), "SM_StoneA_1": (5., (5000., 7000.), (.05, .30)), "SM_ValleyGrassShort": (260., (5000., 7500.), (.6, 1.2))},
-    "Verge": {"SM_StoneA_1": (90., (4000., 6000.), (.02, .10)), "SM_StoneD_1": (120., (4000., 6000.), (.02, .08)), "SM_StoneF_1": (60., (4500., 6500.), (.03, .16)), "SM_ValleyGrassShort": (420., (5000., 7500.), (.5, 1.1)), "SM_ValleyGrassTall": (90., (5000., 7500.), (.5, 1.0))},
+    "Verge": {"SM_StoneA_1": (90., (4000., 6000.), (.02, .10)), "SM_StoneD_1": (120., (4000., 6000.), (.02, .08)), "SM_StoneF_1": (60., (4500., 6500.), (.03, .16)), "SM_ValleyGrassShort": (700., (5500., 8000.), (.6, 1.25)), "SM_ValleyGrassTall": (260., (5500., 8000.), (.5, 1.1))},
 }
 LITTER_MESHES = sorted({name for parts in LITTER.values() for name in parts} - set(GRASS))
 
@@ -224,6 +226,8 @@ def surfaces():
     made["MI_Plants_0"] = ("M_ValleyLeaf", {"Sway": 6, "Flutter": 1.2, "InnerShade": .45}, {"ToneLow": (.88, .90, .84), "ToneHigh": (1.12, 1.08, .98), "Through": (1.1, 1.15, .7)},
                            {"BaseColor": "T_Small_Plants_C", "Normal": "T_Small_Plants_N"})
     made["MI_Plants_1"] = ("M_ValleyLeafFar", {"InnerShade": .45}, {"ToneLow": (.88, .90, .84), "ToneHigh": (1.12, 1.08, .98), "Through": (1.1, 1.15, .7)}, {"BaseColor": "T_Small_Far_Plants_C"})
+    for kind in valley_decals.KINDS:
+        made[f"MI_Decal{kind}"] = ("M_ValleyDecal", {"Specular": .5} if kind.startswith("Puddle") else {}, {}, {"BaseColor": f"T_Decal{kind}_C", "Relief": f"T_Decal{kind}_R"})
     for name in ("Stone1", "Stone2", "Log"):
         made[f"MI_{name}"] = ("M_ValleyStone", {}, {}, {"BaseColor": f"T_{name}_C", "Normal": f"T_{name}_N"})
     return made
@@ -321,6 +325,9 @@ def imports(only):
         name = sheet.stem
         options = MASK if name == "T_ValleyWater_M" else NORMAL if name.endswith("_N") else CUT if any(p in name for p in ("Leaf", "Far", "Plants")) else []
         step(f"{ROOT}/Textures/{name}", ["asset-import", f"{ROOT}/Textures/{name}", relative(sheet), f"--asset-id={asset_id(name)}", *options])
+    for sheet in sorted(valley_decals.SHEETS.glob("T_Decal*.png")):
+        options = [] if sheet.stem.endswith("_C") else ["--srgb=false"]
+        step(f"{ROOT}/Textures/{sheet.stem}", ["asset-import", f"{ROOT}/Textures/{sheet.stem}", relative(sheet), "--compressionSettings=BC7", *options, f"--asset-id={asset_id(sheet.stem)}"])
     for kind, options in (("BH", []), ("NRA", ["--srgb=false"])):
         name = f"T_ValleyGround_{kind}"; slices = ",".join(relative(valley_sheets.SHEETS / f"{name}_{part}.png") for part in valley_sheets.NAMES)
         step(f"{ROOT}/Textures/{name}", ["asset-import", f"{ROOT}/Textures/{name}", f"--array={slices}", "--compressionSettings=BC7", *options, f"--asset-id={asset_id(name)}"])
@@ -349,7 +356,7 @@ def imports(only):
         for i, (m, density, fade, scale) in enumerate(parts):
             p = f"varieties[{i}]"
             values += [f"{p}={{}}", f"{p}.grassMesh={ROOT}/Meshes/{m}", f"{p}.grassDensity.defaultValue={density}", f"{p}.startCullDistance.defaultValue={fade[0]}",
-                       f"{p}.endCullDistance.defaultValue={fade[1]}", f"{p}.scaleX.min={scale[0]}", f"{p}.scaleX.max={scale[1]}"]
+                       f"{p}.endCullDistance.defaultValue={fade[1]}", f"{p}.receivesDecals=false", f"{p}.scaleX.min={scale[0]}", f"{p}.scaleX.max={scale[1]}"]
         step(f"{ROOT}/Ground/GT_Valley{grass}", ["asset-new", "TerrainGrassType", f"{ROOT}/Ground/GT_Valley{grass}", *values, f"--asset-id={asset_id(f'GT_Valley{grass}')}"])
     step(f"{ROOT}/Materials/M_ValleyGround", ["asset-import", f"{ROOT}/Materials/M_ValleyGround", relative(SOURCES / "Materials/M_ValleyGround.rmaterial"), f"--asset-id={asset_id('M_ValleyGround')}"])
 

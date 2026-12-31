@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Hash/ContentHash.h>
+#include <Core/Math/Color.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Transform.h>
 #include <Core/Math/Vector3.h>
@@ -96,6 +97,27 @@ struct ValleyPlants {
     rocks::Array<rocks::Transform> places;
 };
 
+// 땅에 얹는 데칼 하나다(자국, 웅덩이, 돌, 낙엽, 풀, 맨땅, 바위의 얼룩).
+struct ValleyDecal {
+    // 자리는 월드 cm이고 땅의 가운데가 원점이다. 회전의 지역 X축이 땅을 본다.
+    rocks::Transform place = rocks::Transform::Identity();
+    // 상자의 반 크기(cm)다: 깊이, 폭, 길이.
+    rocks::Vec3d size;
+    // rgb는 그림에 곱하는 색, a는 진하기다.
+    rocks::LinearColor tint;
+};
+
+// 한 종류의 데칼이다. 재질은 MI_Decal<이름>이다.
+struct ValleyDecals {
+    explicit ValleyDecals(rocks::Allocator& allocator) noexcept : places(allocator) {
+    }
+
+    rocks::StringView Name() const noexcept;
+
+    char name[ValleyPlants::NameBytes + 1] = {};
+    rocks::Array<ValleyDecal> places;
+};
+
 // path의 땅을 out에 읽는다. 오류: 파일이 없으면 NotFound, 형식이 다르면 CorruptData, 읽기와 할당의
 // 오류. 까닭은 Error로 남긴다.
 rocks::Result<void> ReadValleyLand(rocks::Allocator& allocator, rocks::StringView path,
@@ -135,5 +157,11 @@ rocks::Result<void> ReadValleyStrips(rocks::Allocator& allocator, rocks::StringV
 rocks::Result<void> ReadValleyPlants(rocks::Allocator& allocator, rocks::StringView path,
                                      double extent, const rocks::ContentHash& ground,
                                      rocks::Array<ValleyPlants>& out) noexcept;
+
+// path의 데칼을 종류마다 out에 읽는다. 오류는 ReadValleyPlants와 같다: 다른 땅에 맞춘 파일이면
+// valley_decals.py를 다시 돌려야 한다.
+rocks::Result<void> ReadValleyDecals(rocks::Allocator& allocator, rocks::StringView path,
+                                     double extent, const rocks::ContentHash& ground,
+                                     rocks::Array<ValleyDecals>& out) noexcept;
 
 } // namespace sandbox

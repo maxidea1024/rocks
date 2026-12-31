@@ -31,19 +31,24 @@ SIZE = 2048
 
 # name: Poly Haven asset, width in metres, mean colour (linear) it gets, saturation, md5 of diff, nor_dx, arm and disp at 2k.
 SLICES = (
-    ("Meadow", "sparse_grass", 2.0, (.076, .083, .031), .75, ("7de88637c54d5fa32953e89b9a31af67", "ed2f81c673da092cecbf67431935c9bd", "a956382aab773678ca3ee079c6a9fd04", "c9f328ac5e7e29d65abe10b9943efb64")),
-    ("Forest", "forrest_ground_01", 2.0, (.074, .066, .034), .85, ("cda857d84802f75a7c4e9e4868ead076", "e03d3123694ae92b3dded0faa8222ff9", "79c5204ba03bfd14482b3bb59a5a420d", "a5450e0b6a21239a8cc37faac9ad641c")),
-    ("Dry", "withered_grass", 2.0, (.155, .128, .066), 1., ("38a66a21db92da34acdd78a1e6c70b3a", "c2e8888901fc6df4b0e4ce05399cc8e5", "8f82a947ac2db42befe1bce04b7ab0f1", "a6d219647337243e13f4ec72ea24c53e")),
+    ("Meadow", "leafy_grass", 2.0, (.079, .092, .032), 1., ("91c82271318a5bbe69182404c6dff730", "47eec13603149d9cbbe7aeaf824a117c", "1ea54cc3044070188a5b524cec83dac2", "540555d31b8bf2d674b818a7e2e61125")),
+    ("Forest", "forrest_ground_01", 2.0, (.066, .070, .031), .85, ("cda857d84802f75a7c4e9e4868ead076", "e03d3123694ae92b3dded0faa8222ff9", "79c5204ba03bfd14482b3bb59a5a420d", "a5450e0b6a21239a8cc37faac9ad641c")),
+    ("Dry", "withered_grass", 2.0, (.132, .124, .052), 1., ("38a66a21db92da34acdd78a1e6c70b3a", "c2e8888901fc6df4b0e4ce05399cc8e5", "8f82a947ac2db42befe1bce04b7ab0f1", "a6d219647337243e13f4ec72ea24c53e")),
     ("Scree", "rocky_trail", 2.0, (.165, .140, .108), .8, ("b30275e28ce5cdcea7b2e027b662e446", "456ebbf17d07fc0cbe0535e134c95afb", "58912210d470fa89645fdcf78b864d7d", "ffd41dcf54282ede6cde77f6a8d7be0f")),
     ("Rock", "marble_cliff_02", 6.8, (.190, .176, .155), .5, ("64f6436c42f59d637752b0fa62d99afc", "ab5329d76867361dcfdcde9569a4e602", "159f4c22aa3cab5993090b97ea359185", "18e0cce30dc64c836c6d32f52d28424a")),
-    ("Track", "gravel_ground_01", 3.0, (.175, .142, .100), .8, ("0821237a54f4b6ca9272515dc4ed992d", "dc311b06e00c68cca33bc4c989248eb5", "b57bef46dbf9cb5f241ae54b1ec812bc", "546208ea6e11d34ff3843e07da60d946")),
-    ("MeadowFar", "aerial_grass_rock", 15.0, (.076, .083, .031), .7, ("114960c35c481881102fa82ccad17030", "17e256cc59a176f8ca3e9705d4ae6d94", "f7759ea8bcd895db1bf0e2e07d027c84", "9934919189ea7d4f7e233bfeeb667f6f")),
+    ("Track", "rocks_ground_03", 3.0, (.168, .140, .102), .75, ("b1880baa855a13aa29c063721e1175f2", "40ee0d0955ee276d9638d11c670fac37", "aedb7e2faf13392bd74d2bd963ebb76d", "c8ad47fde5a37b48a1e27f634d776c6d")),
+    ("MeadowFar", "aerial_grass_rock", 15.0, (.079, .092, .032), .7, ("114960c35c481881102fa82ccad17030", "17e256cc59a176f8ca3e9705d4ae6d94", "f7759ea8bcd895db1bf0e2e07d027c84", "9934919189ea7d4f7e233bfeeb667f6f")),
     ("ScreeFar", "aerial_rocks_01", 80.0, (.165, .140, .108), .8, ("6718fb0c3398d08cff997c311eca5809", "39a935b4d8c01479ae9e8b19a7752bf3", "8b9e6d7f66df6850d8508d0ebddcd44c", "0f3d1017ec2a4a7cd926d06801c32c83")),
     ("RockFar", "aerial_rocks_04", 80.0, (.190, .176, .155), .5, ("81c67c77ad22947494a8a51db62c58c6", "1f5332627655fceaebbd670dbe67144b", "838cc127f60c8544f5afb52e0fd09c9f", "9b440062e8e958d7e3e26451a1b5b984")),
 )
 NAMES = tuple(s[0] for s in SLICES)
 # How far the hue goes to that mean colour (0: only the brightness). Grass and bare rock in one picture: pulling one gives the other a wrong colour.
-HUE = {"MeadowFar": .25, "Meadow": .55, "ScreeFar": .6, "RockFar": .6}
+HUE = {"MeadowFar": 1., "Meadow": 1., "ScreeFar": .6, "RockFar": .6}
+# How far every texel of a picture of grass goes to that hue by itself: the scans have pink and orange litter between the blades, which turns
+# the whole meadow brown once it is smaller than a pixel. The rest of the difference stays, so stones in it are still paler than the grass.
+GREEN = {"MeadowFar": .40, "Meadow": .50}
+# A single white stone shows every repeat of its picture: nothing in these is brighter than so many times the mean.
+BRIGHTEST = {"Track": 1.3}
 
 
 def linear(c):
@@ -72,6 +77,10 @@ def even(channel, width):
 def pack(name, asset, metres, mean, saturation, md5):
     colour, normal, arm, height = (original(asset, kind, m) for kind, m in zip(("diff", "nor_dx", "arm", "disp"), md5))
     colour = linear(colour[..., :3]); grey = (colour @ (.2126, .7152, .0722))[..., None]; colour = grey + (colour - grey) * saturation
+    if share := GREEN.get(name):
+        colour += (grey * np.array(mean) / np.dot(mean, (.2126, .7152, .0722)) - colour) * share
+    if most := BRIGHTEST.get(name):
+        light = colour @ (.2126, .7152, .0722); light = light / light.mean() / most; colour *= (np.tanh(light) / np.maximum(light, 1e-4))[..., None]
     colour /= (even(colour @ (.2126, .7152, .0722), .11)**(.85 if metres < 10 else .5))[..., None]; gain = np.array(mean) / colour.mean((0, 1)); light = np.dot(mean, (.2126, .7152, .0722)) / np.dot(colour.mean((0, 1)), (.2126, .7152, .0722)); colour *= light * (gain / light)**HUE.get(name, .8)
     height = height[..., 0]; height = height - gaussian_filter(height, SIZE * .15, mode="wrap") * .7; low, high = np.percentile(height, (1, 99)); height = np.clip((height - low) / (high - low), 0, 1)
     xy = normal[..., :2] * 2 - 1; slope = xy / np.sqrt(np.maximum(1 - (xy**2).sum(-1), 1e-4))[..., None]; slope -= slope.mean((0, 1)); xy = slope / np.sqrt(1 + (slope**2).sum(-1))[..., None]      # a scan can lean to one side

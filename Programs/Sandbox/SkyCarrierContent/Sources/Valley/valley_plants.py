@@ -3,10 +3,13 @@
 Every thing is set on the lowest of all the surfaces the terrain can show at its distance (valley_ground.py), measured at its middle
 and round its foot, so nothing stands in the air at any level of detail. --check measures everything again from the written file.
 
+    python valley_plants.py --keep <file>  # the same, but what an older valley.plants has stays at its place, set on the new ground,
+                                           # and only what is missing comes in between. A new road moves no tree that way.
     python valley_plants.py            # reads Export/Valley/valley.ground, writes valley.plants, then checks them
     python valley_plants.py --check    # only checks
 """
 import argparse
+import functools
 import pathlib
 import struct
 import sys
@@ -35,7 +38,10 @@ KINDS = {
 TREES = ("FirA", "FirB", "BroadA", "SmallA", "SaplingA", "SaplingB")
 SPACE = {"FirA": 2.3, "FirB": 2.1, "BroadA": 5.2, "SmallA": 1.5, "SaplingA": 1.4, "SaplingB": 1.1}      # metres of room round the trunk at scale 1
 STONE_SINK = {"StoneA": .10, "StoneB": .10, "StoneC": .10, "StoneD": .16, "StoneE": .2, "StoneF": .25}
+TILT = {"BushA": .5, "Log": 1., "BloomA": 1., "BloomB": 1., "BloomC": 1., "FernA": .9, **dict.fromkeys(STONE_SINK, .8)}      # how far a thing lies along the slope
+SINK = {**STONE_SINK, "Log": .10, "FernA": .03}
 ROADSIDE, ROADSIDE_TREES = 5.0, 8.0                    # metres from the middle of a road where nothing grows
+DENSE_END = 1300.0                                      # metres from the flight where the woods get no more trees between the old ones
 NEAR_FLIGHT = 700.0                                     # metres: from higher up nothing small is seen, so the flight there asks for no plants
 MAX_DEPTH = 1.2                                         # how much deeper than the full ground a tree may stand
 
@@ -73,7 +79,8 @@ class Planting:
     def __init__(self, land, flight):
         self.land, self.rng, self.sets = land, np.random.default_rng(SEED + 900), {k: [] for k in KINDS}
         steps = [m for cut in flight.cuts for m in flight.moments(cut)]; self.path, self.eyes = np.array([m.lifter for m in steps]), np.array([m.eye for m in steps])
-        near = np.concatenate((self.path, self.eyes)); self.route = cKDTree(near[near[:, 2] < NEAR_FLIGHT][:, :2])
+        near = np.concatenate((self.path, self.eyes)); self.route = cKDTree(near[near[:, 2] < NEAR_FLIGHT][:, :2]); self.low = cKDTree(self.eyes)
+        side = np.arange(0, EXTENT + 1, 24.); gx, gy = np.meshgrid(side, side); self.reach = self.route.query(np.stack((gx.ravel(), gy.ravel()), 1))[0].reshape(gx.shape)
         self.seat = flight.named("Roadside").camera[0]    # the camera that stands beside the road
 
     def add(self, kind, xy, scale, tilt, turn=None, sink=0.):
@@ -115,6 +122,49 @@ class Planting:
         for k in TREES:
             m = keep[kind[keep] == k]; fine = self.add(k, xy[m], scale[m], 0.); self.trunks.append(xy[m][fine])
         self.trunks = np.concatenate(self.trunks); self.wood = cKDTree(self.trunks)
+
+    def around(self, step, most):
+        """One point in every cell of a grid within most metres of the flight, and how far away it is. A coarse map tells first where to look."""
+        xy = scattered(self.rng, step, (60, 60), (EXTENT - 60, EXTENT - 60)); i, j = np.rint(xy.T / 24.).astype(int); xy = xy[self.reach[j, i] < most + 18]; away = self.route.query(xy)[0]; return xy[away < most], away[away < most]
+
+    def keep(self, old):
+        """Sets what an older file planted on this ground, where it was. What stands on a new road or in the way of the flight goes."""
+        gone = 0; self.trunks = []; self.rooms = []
+        for kind, items in old.items():
+            fine = self.add(kind, items[:, :2], items[:, 7], TILT.get(kind, 0.), 2 * np.arctan2(items[:, 5], items[:, 6]), SINK.get(kind, 0.)); gone += (~fine).sum()
+            if kind in TREES:
+                self.trunks.append(items[fine, :2]); self.rooms.append(SPACE[kind] * items[fine, 7])
+        self.trunks = np.concatenate(self.trunks); self.rooms = np.concatenate(self.rooms); self.wood = cKDTree(self.trunks); print(gone, "of the old ones have no place any more")
+
+    def between(self):
+        """More trees between the ones that stand, where the flight passes: full woods, groups of trees on the open slopes, young ones round them."""
+        land, rng = self.land, self.rng; xy, away = self.around(3.6, DENSE_END)
+        x, y = xy.T; z = land.pick(land.height, x, y); slope = land.pick(land.slopes, x, y); steep = np.hypot(*slope.T); grass = land.pick(land.weights, x, y)[:, 0]; shore = land.pick(land.shore, x, y); up = z - WATER
+        shade = np.clip(slope[:, 0] * .616 + slope[:, 1] * .788, -.6, .6); want = fractal(x / 520, y / 520, 3, SEED + 910) * .8 + fractal(x / 90, y / 90, 3, SEED + 914) * .35 + shade * .45 - up / 460 + .60 - .35 * smoothstep(.6, .95, steep)
+        woods = smoothstep(.0, .35, want); groups = smoothstep(.16, .46, fractal(x / 38, y / 38, 3, SEED + 916)) * smoothstep(520, 330, up)
+        chance = np.maximum(woods * .72, groups * .50) * smoothstep(.35, .75, grass) * (steep < .85) * smoothstep(6, 14, shore) * smoothstep(DENSE_END, DENSE_END * .30, away)
+        m = rng.random(len(xy)) < chance; xy, woods, up, z = xy[m], woods[m], up[m], z[m]; x, y = xy.T; n = len(xy); roll = rng.random(n); leafy = smoothstep(-.05, .4, fractal(x / 260, y / 260, 3, SEED + 920)) * (1 - smoothstep(60, 170, up))
+        edge = 1 - smoothstep(.35, .9, woods); kind = np.where(rng.random(n) < .5, "FirA", "FirB").astype(object); young = roll < .28 + .25 * edge; kind[young] = np.where(rng.random(young.sum()) < .5, "SaplingA", "SaplingB")
+        kind[~young & (rng.random(n) < leafy * .45)] = "BroadA"; kind[~young & (rng.random(n) < edge * .35 * (up < 200))] = "SmallA"
+        scale = np.clip(np.select([kind == "BroadA", kind == "SmallA", young], [rng.uniform(.55, .95, n), rng.uniform(.9, 1.8, n), rng.uniform(.4, 1.1, n)], rng.uniform(.62, 1.12, n)) * (1 - .3 * smoothstep(220, 480, up)), .35, 1.9)
+        room = np.array([SPACE[k] for k in kind]) * scale * .8; old = len(self.trunks); keep = apart(np.concatenate((self.trunks, xy)), np.concatenate((self.rooms * .8, room)), np.concatenate((np.full(old, 9.), (~young) * .5 + rng.random(n))))
+        keep = keep[keep >= old] - old; keep = keep[np.hypot(x[keep] - self.seat[0], y[keep] - self.seat[1]) > 16]; trunks = [self.trunks]
+        for k in TREES:
+            m = keep[kind[keep] == k]; fine = self.add(k, xy[m], scale[m], 0.); trunks.append(xy[m][fine])
+        print(sum(map(len, trunks)) - old, "trees between the old ones"); self.trunks = np.concatenate(trunks); self.wood = cKDTree(self.trunks)
+
+    def undergrowth(self):
+        """Bushes along the edges of the woods and beside the roads, ferns under the trees, flowers in drifts along the road."""
+        land, rng = self.land, self.rng; xy, _ = self.around(3.6, 480.); x, y = xy.T; grass = land.pick(land.weights, x, y)[:, 0]; shore = land.pick(land.shore, x, y); steep = np.hypot(*land.pick(land.slopes, x, y).T)
+        near = self.wood.query(xy)[0]; road = land.roads.query(xy)[0]; patch = fractal(x / 24, y / 24, 3, SEED + 932); side = smoothstep(18, 8, road) * smoothstep(5.8, 7.5, road); rim = smoothstep(1.2, 2.2, near) * smoothstep(13, 5, near)
+        chance = smoothstep(-.05, .40, patch) * smoothstep(.40, .75, grass) * (steep < .85) * (shore > 4) * np.maximum(np.maximum(rim * .55, side * .40), .07) * (np.hypot(x - self.seat[0], y - self.seat[1]) > 13); bushes = np.concatenate([v[:, :2] for v in self.sets["BushA"]])
+        chance *= cKDTree(bushes).query(xy)[0] > 1.3; m = rng.random(len(xy)) < chance; self.add("BushA", xy[m], rng.uniform(.5, 1.5, m.sum()), .5)
+        xy, _ = self.around(2.0, 170.); x, y = xy.T; low = land.pick(land.height, x, y); eyes = self.low.query(np.column_stack((x, y, low)))[0]; xy = xy[eyes < 120]
+        x, y = xy.T; near = self.wood.query(xy)[0]; shore = land.pick(land.shore, x, y); grass = land.pick(land.weights, x, y)[:, 0]; road = land.roads.query(xy)[0]; far = np.hypot(x - self.seat[0], y - self.seat[1]) > 62
+        m = (rng.random(len(xy)) < .42 * smoothstep(7, 2, near) * smoothstep(-.1, .4, fractal(x / 12, y / 12, 3, SEED + 966)) * (near > .7) * (shore > 7)) & far; self.add("FernA", xy[m], rng.uniform(.7, 1.4, m.sum()), .9)
+        m = (rng.random(len(xy)) < .8 * smoothstep(14, 7, road) * (road > 5.2) * smoothstep(-.05, .35, fractal(x / 17, y / 17, 3, SEED + 968)) * smoothstep(.15, .5, grass) * (near > 1.5) * (shore > 1)) & far; xy = xy[m]; tone = fractal(*(xy.T / 14), 2, SEED + 964) + rng.normal(0, .22, len(xy)); size = rng.uniform(.8, 1.4, len(xy))
+        for kind, part in (("BloomA", tone > .12), ("BloomC", np.abs(tone) <= .12), ("BloomB", tone < -.12)):
+            self.add(kind, xy[part], size[part], 1.)
 
     def bushes(self):
         land, rng = self.land, self.rng; xy = scattered(rng, 5., (60, 60), (EXTENT - 60, EXTENT - 60)); xy = xy[self.route.query(xy)[0] < 700]; x, y = xy.T; grass = land.pick(land.weights, x, y)[:, 0]; shore = land.pick(land.shore, x, y)
@@ -162,8 +212,8 @@ def write(land, planting):
     (OUT / "valley.plants").write_bytes(struct.pack("<4sI32sI", b"RKVP", 2, land.hash, len(parts)) + b"".join(struct.pack("<16sI", k.encode(), len(v)) for k, v in parts) + b"".join(v.astype("<f4").tobytes() for _, v in parts))
 
 
-def read():
-    raw = (OUT / "valley.plants").read_bytes(); magic, version, ground, count = struct.unpack_from("<4sI32sI", raw); assert magic == b"RKVP" and version == 2; at = 44 + 20 * count; result = {}
+def read(path=None):
+    raw = (path or OUT / "valley.plants").read_bytes(); magic, version, ground, count = struct.unpack_from("<4sI32sI", raw); assert magic == b"RKVP" and version == 2; at = 44 + 20 * count; result = {}
     for i in range(count):
         name, n = struct.unpack_from("<16sI", raw, 44 + 20 * i); result[name.rstrip(b"\0").decode()] = np.frombuffer(raw, "<f4", n * 8, at).reshape(-1, 8).astype(np.float64); at += n * 32
     assert at == len(raw); return ground, result
@@ -187,10 +237,10 @@ def check():
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); parser.add_argument("--check", action="store_true"); args = parser.parse_args()
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); parser.add_argument("--check", action="store_true"); parser.add_argument("--keep", type=pathlib.Path, help="an older valley.plants whose things stay where they are"); args = parser.parse_args()
     if not args.check:
-        started = time.time(); land = Land(); planting = Planting(land, valley_glide.Flight())
-        for step in (planting.forest, planting.bushes, planting.shores, planting.slopes, planting.meadow):
-            step(); print(f"{step.__name__} {time.time() - started:.0f} s", flush=True)
+        started = time.time(); old = read(args.keep)[1] if args.keep else None; land = Land(); planting = Planting(land, valley_glide.Flight())
+        for step in (functools.partial(planting.keep, old), planting.between, planting.undergrowth) if old else (planting.forest, planting.bushes, planting.shores, planting.slopes, planting.meadow):
+            step(); print(f"{getattr(step, '__name__', 'keep')} {time.time() - started:.0f} s", flush=True)
         write(land, planting)
     sys.exit(0 if check() else 1)

@@ -10,6 +10,7 @@
 #include "SkyCarrierSky.h"
 #include "TerrainShowcaseSupport.h"
 #include "ValleyFiles.h"
+#include "ValleyGroundDecals.h"
 #include "ValleyRoadSplines.h"
 #include "ValleyRoadStrips.h"
 
@@ -350,6 +351,14 @@ Result<void> ValleyShowcase::Populate(World& world) noexcept {
         }
     }
 
+    if (auto named = use("/valley.decals"); !named) {
+        return named;
+    }
+
+    if (auto laid = LayDecals(world, path.View(), extent, ground); !laid) {
+        return laid;
+    }
+
     if (auto spawned = SpawnHorizon(world); !spawned) {
         return spawned;
     }
@@ -622,6 +631,41 @@ Result<void> ValleyShowcase::Plant(World& world, const ValleyPlants& plants) noe
     return Result<void>::Success();
 }
 
+Result<void> ValleyShowcase::LayDecals(World& world, StringView path, double extent,
+                                       const ContentHash& ground) noexcept {
+    Array<ValleyDecals> decals(allocator_);
+    if (auto read = ReadValleyDecals(allocator_, path, extent, ground, decals); !read) {
+        return read;
+    }
+
+    for (const ValleyDecals& kind : decals) {
+        char text[48];
+        FixedStringBuilder name{Span<char>(text)};
+        if (!name.TryAppendFormat("MI_Decal{}", kind.Name())) {
+            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        auto material = FindAsset("Materials", name.View());
+        if (!material) {
+            return Result<void>::Failure(material.Error());
+        }
+
+        // 화면으로 볼 때 셰이더 공급이 데칼의 재질도 기다린다.
+        if (auto waited = materials_.TryPushBack(material.Value()); !waited) {
+            return waited;
+        }
+
+        if (auto spawned = SpawnValleyDecals(world, material.Value(), kind.places.View());
+            !spawned) {
+            return spawned;
+        }
+
+        Log::Info(LogValley, "{Kind}: {Count} decals", kind.Name(), kind.places.Size());
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> ValleyShowcase::SpawnHorizon(World& world) noexcept {
     auto water = FindAsset("Meshes", "SM_ValleyWater");
     auto far = FindAsset("Meshes", "SM_ValleyFar");
@@ -754,6 +798,11 @@ Result<void> ValleyShowcase::SpawnCameras(World& world) noexcept {
         return cameras_.TryPushBack(actor.Value());
     };
 
+    if (IsMoment()) {
+        const ShowcaseTourPose pose = SkyCarrierGlideCameraAt(tourStart_.Value());
+        return place(pose.location, pose.rotation, static_cast<float>(pose.fieldOfView));
+    }
+
     for (uint32 cut = 0; cut < SkyCarrierGlideCutCount; ++cut) {
         const double start = SkyCarrierGlideCutStart(cut);
         for (const double share : CutShares) {
@@ -785,6 +834,10 @@ bool ValleyShowcase::Fail(const char* what, ErrorCode error) noexcept {
                ErrorCodeName(error));
     failed_ = true;
     return true;
+}
+
+bool ValleyShowcase::IsMoment() const noexcept {
+    return capturePath_ != nullptr && tourStart_.HasValue();
 }
 
 Result<void> ValleyShowcase::SetLook(World& world, uint32 look) noexcept {
@@ -850,6 +903,13 @@ bool ValleyShowcase::Fly(const SourceShowcaseFrame& frame) noexcept {
     if (!flying_ && supply_.IsSettled() &&
         frame.number >= math::Max(supply_.SettledFrame(), viewFrame_) + SettleFrames) {
         flying_ = true;
+        // 소스 쇼케이스는 갈무리를 스스로 요청한다. 여기서 요청하면 영상에 비행만 담긴다.
+        if (frame.screen.HasVideo()) {
+            if (auto requested = frame.screen.RequestCapture(); !requested) {
+                return Fail("record its flight", requested.Error());
+            }
+        }
+
         Log::Info(LogValley, "The flight starts at frame {Frame}, {Seconds} s into the glide",
                   frame.number, flown_);
     }
@@ -915,7 +975,8 @@ bool ValleyShowcase::Update(const SourceShowcaseFrame& frame) noexcept {
         }
 
         // 활공의 카메라가 앞에, 컷마다 같은 수로 있다.
-        const usize cut = shot_ / (sizeof(CutShares) / sizeof(CutShares[0]));
+        const usize cut = IsMoment() ? SkyCarrierGlideCutAt(tourStart_.Value())
+                                     : shot_ / (sizeof(CutShares) / sizeof(CutShares[0]));
         if (auto lit =
                 SetLook(frame.world, cut < SkyCarrierGlideCutCount ? static_cast<uint32>(cut)
                                                                    : SkyCarrierGlideRoamingLook);

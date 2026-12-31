@@ -31,9 +31,12 @@ constexpr char GroundMagic[4] = {'R', 'K', 'V', 'G'};
 constexpr char RoadsMagic[4] = {'R', 'K', 'V', 'R'};
 constexpr char PlantsMagic[4] = {'R', 'K', 'V', 'P'};
 constexpr char StripsMagic[4] = {'R', 'K', 'V', 'S'};
+constexpr char DecalsMagic[4] = {'R', 'K', 'V', 'D'};
 // 지형이 받는 가장 큰 정점 수와 한 파일의 가장 많은 종류다.
 constexpr uint32 MaxLandSize = 8193;
 constexpr uint32 MaxKinds = 256;
+// 한 종류의 가장 많은 데칼이다.
+constexpr uint32 MaxDecals = 65536;
 // 한 파일의 가장 많은 길과 조절점, 구간이다.
 constexpr uint32 MaxRoads = 64;
 constexpr uint32 MaxRoadParts = 65536;
@@ -53,6 +56,21 @@ struct PlaceRecord {
 };
 
 static_assert(sizeof(PlaceRecord) == 32);
+
+// 데칼 하나의 기록이다: 자리(m), 회전(xyzw), 반 크기(m), 색과 진하기.
+struct DecalRecord {
+    float x;
+    float y;
+    float z;
+    float rotation[4];
+    float depth;
+    float width;
+    float length;
+    float tint[3];
+    float strength;
+};
+
+static_assert(sizeof(DecalRecord) == 56);
 
 // 길의 조절점 하나의 기록이다: 자리(m)와 방향(도).
 struct RoadPointRecord {
@@ -159,6 +177,7 @@ constexpr const char* RunRoads = "run Sources/Valley/valley_roads.py first";
 constexpr const char* RunSave =
     "save the level first (--showcase sky-carrier-valley --save-level), which writes it";
 constexpr const char* RunPlants = "run Sources/Valley/valley_plants.py first";
+constexpr const char* RunDecals = "run Sources/Valley/valley_decals.py first";
 
 template <class T>
 Result<void> Append(Array<uint8>& bytes, const T* values, usize count) noexcept {
@@ -209,6 +228,10 @@ Result<void> ReadLand(StringView path, Span<const uint8> bytes, const char (&mag
 } // namespace
 
 StringView ValleyPlants::Name() const noexcept {
+    return StringView(name);
+}
+
+StringView ValleyDecals::Name() const noexcept {
     return StringView(name);
 }
 
@@ -492,6 +515,79 @@ Result<void> ReadValleyPlants(Allocator& allocator, StringView path, double exte
             if (auto added = places.TryPushBack(Transform(
                     rotation.Value(), at * CentimetersPerMeter, Vec3d(scale, scale, scale)));
                 !added) {
+                return added;
+            }
+        }
+    }
+
+    return reader.IsAtEnd()
+               ? Result<void>::Success()
+               : Fail(path, "it is longer than its list of kinds says", ErrorCode::CorruptData);
+}
+
+Result<void> ReadValleyDecals(Allocator& allocator, StringView path, double extent,
+                              const ContentHash& ground, Array<ValleyDecals>& out) noexcept {
+    Array<uint8> bytes(allocator);
+    if (auto read = ReadFile(path, RunDecals, bytes); !read) {
+        return read;
+    }
+
+    ByteReader reader(bytes.View());
+    ContentHash laidOn;
+    uint32 kinds = 0;
+    if (!HasHeader(reader, DecalsMagic) || !reader.Read(laidOn.bytes) || !reader.Read(kinds) ||
+        kinds > MaxKinds) {
+        return Fail(path, "it is no valley decals file of this version", ErrorCode::CorruptData);
+    }
+
+    if (!(laidOn == ground)) {
+        return Fail(path, "the ground has changed since; run Sources/Valley/valley_decals.py again",
+                    ErrorCode::NotReady);
+    }
+
+    uint32 counts[MaxKinds] = {};
+    for (uint32 kind = 0; kind < kinds; ++kind) {
+        ValleyDecals decals(allocator);
+        if (!reader.Read(decals.name, ValleyPlants::NameBytes) || !reader.Read(counts[kind]) ||
+            counts[kind] > MaxDecals) {
+            return Fail(path, "its list of kinds is broken", ErrorCode::CorruptData);
+        }
+
+        if (auto added = out.TryPushBack(Move(decals)); !added) {
+            return added;
+        }
+    }
+
+    for (uint32 kind = 0; kind < kinds; ++kind) {
+        Array<ValleyDecal>& places = out[kind].places;
+        if (auto reserved = places.TryReserve(counts[kind]); !reserved) {
+            return reserved;
+        }
+
+        for (uint32 index = 0; index < counts[kind]; ++index) {
+            DecalRecord record;
+            if (!reader.Read(record)) {
+                return Fail(path, "it ends in the middle of the decals", ErrorCode::CorruptData);
+            }
+
+            // 저장한 회전은 float라 길이를 다시 1로 맞춘다.
+            const float (&turn)[4] = record.rotation;
+            const auto rotation = Quatd(turn[0], turn[1], turn[2], turn[3]).TryNormalize();
+            if (!rotation || !(record.depth > 0.0f) || !(record.width > 0.0f) ||
+                !(record.length > 0.0f)) {
+                return Fail(path, "a decal has a broken transform", ErrorCode::CorruptData);
+            }
+
+            ValleyDecal decal;
+            decal.place =
+                Transform(rotation.Value(),
+                          Vec3d(record.x - extent * 0.5, record.y - extent * 0.5, record.z) *
+                              CentimetersPerMeter,
+                          Vec3d(1.0, 1.0, 1.0));
+            decal.size = Vec3d(record.depth, record.width, record.length) * CentimetersPerMeter;
+            decal.tint =
+                LinearColor(record.tint[0], record.tint[1], record.tint[2], record.strength);
+            if (auto added = places.TryPushBack(decal); !added) {
                 return added;
             }
         }

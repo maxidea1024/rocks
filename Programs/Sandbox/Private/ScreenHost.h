@@ -530,7 +530,14 @@ public:
 
     // capture하는 프레임을 path에 이어 쓴다(ScreenRenderer::OpenVideo). RequestCapture 전에 부른다.
     Result<void> OpenVideo(const char* path) noexcept {
-        return renderer_.OpenVideo(path);
+        auto opened = renderer_.OpenVideo(path);
+        hasVideo_ = opened.IsOk();
+        return opened;
+    }
+
+    // OpenVideo가 성공했는가다. 갈무리를 스스로 요청하는 쇼케이스가 영상을 시작할 때를 정한다.
+    bool HasVideo() const noexcept {
+        return hasVideo_;
     }
 
     uint64 FramesSubmitted() const noexcept {
@@ -560,6 +567,7 @@ public:
 
 private:
     ScreenDebugView debugView_;
+    bool hasVideo_ = false;
     graphics::Device& device_;
     // 렌더 lane과 창 표면보다 오래 산다(표시 스레드가 표를 돌려준다).
     graphics::PacedFrameGate displayGate_;
