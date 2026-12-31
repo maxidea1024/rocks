@@ -19,13 +19,13 @@ static_assert(CellGridSide * CellGridSide == NavMaxInstanceCells);
 // 이보다 먼 상자는 원점을 뺀 float 좌표가 넘칠 수 있어 뺀다(cm).
 constexpr double MaxCoordinate = 1.0e30;
 
-bool InRange(double value) noexcept {
+bool InCoordinateRange(double value) noexcept {
     return math::Abs(value) <= MaxCoordinate;
 }
 
 // NaN도 거짓이다(비교가 거짓).
-bool InRange(const Vec3d& value) noexcept {
-    return InRange(value.x) && InRange(value.y) && InRange(value.z);
+bool InCoordinateRange(const Vec3d& value) noexcept {
+    return InCoordinateRange(value.x) && InCoordinateRange(value.y) && InCoordinateRange(value.z);
 }
 
 // 한 축을 CellGridSide칸으로 나눈 값의 칸 번호다. 폭이 0이면 한 칸이다.
@@ -83,7 +83,7 @@ NavInstancedSurface::Create(Array<Vec3d>&& vertices, Array<uint32>&& indices,
 
     Box<double> local = Box<double>::Empty();
     for (const Vec3d& vertex : vertices) {
-        if (!InRange(vertex)) {
+        if (!InCoordinateRange(vertex)) {
             return Created::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -116,7 +116,7 @@ NavInstancedSurface::Create(Array<Vec3d>&& vertices, Array<uint32>&& indices,
         bool finite = true;
         navigation::ForEachCorner(local, [&](const Vec3d& corner) noexcept {
             const Vec3d point = toWorld.TransformPoint(corner);
-            finite = finite && InRange(point);
+            finite = finite && InCoordinateRange(point);
             box = box.ExpandedToInclude(point);
         });
         if (!finite) {

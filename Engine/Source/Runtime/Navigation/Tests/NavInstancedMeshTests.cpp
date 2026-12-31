@@ -246,8 +246,40 @@ TEST(NavInstancedMesh_ModifiersOnlyFreezes) {
     CHECK(navigation.FrozenInstancedCount() == 1u);
 }
 
+TEST(NavInstancedMesh_LeavesOutPendingDestroy) {
+    // 파괴를 요청한 메시는 등록이 풀리기 전이라도 그 Tick에 짓는 tile에 들지 않는다(일반 메시와
+    // 같다). scheduler가 없어 tile은 그 Tick에 짓는다.
+    AttachFixture fixture{StringView(DynamicLayer)};
+    REQUIRE(fixture.ready);
+    const CubeMesh mesh(fixture);
+    REQUIRE(mesh.ready && fixture.AddWideFloor());
+    const Instances instances;
+    const ObjectHandle component =
+        AddInstanced(fixture, &mesh, Transform::Identity(), instances.values);
+    REQUIRE(!component.IsNull());
+    REQUIRE(fixture.world->BeginPlay());
+    REQUIRE(!HasNav(fixture, InstanceSpots[0]));
+
+    ObjectHandle owner;
+    REQUIRE(EditInstances(fixture, component, [&](InstancedStaticMeshComponent& value) noexcept {
+        owner = value.GetOwner();
+    }));
+    // tile 경계가 어디든 둘 가운데 하나는 인스턴스가 놓인 tile에 든다.
+    const Vec3d holes[] = {InstanceSpots[0] - Vec3d(400.0, 0.0, 0.0),
+                           InstanceSpots[0] + Vec3d(400.0, 0.0, 0.0)};
+    for (const Vec3d& hole : holes) {
+        REQUIRE(!fixture.AddHole(hole).IsNull());
+    }
+
+    REQUIRE(fixture.world->DestroyActor(owner));
+    REQUIRE(fixture.Tick());
+    CHECK(!HasNav(fixture, holes[0]) && !HasNav(fixture, holes[1]));
+    CHECK(HasNav(fixture, InstanceSpots[0]));
+}
+
 TEST(NavInstancedMesh_UnloadedCellDropsFrozen) {
-    // 셀이 고정한 인스턴스 형상은 셀을 내리면 거둬진다. 여러 번 되풀이해도 쌓이지 않는다.
+    // 셀이 고정한 인스턴스 형상은 셀을 내리면 거둬진다. 여러 번 되풀이해도 쌓이지 않는다. 처음에는
+    // 구멍이 tile을 다시 짓게 해 World 전체를 고정하고, 그 뒤에는 편입한 셀만 고정한다.
     const Instances instances;
     const SplitLevel split = Split(
         LevelData(
@@ -268,6 +300,7 @@ TEST(NavInstancedMesh_UnloadedCellDropsFrozen) {
     fixture.FinishAdoption(main);
     REQUIRE(fixture.world->BeginPlay());
     NavigationWorldSubsystem& navigation = fixture.Navigation();
+    const Vec3d hole = InstanceSpots[0] + Vec3d(400.0, 0.0, 0.0);
     constexpr int Rounds = 4;
     for (int round = 0; round < Rounds; ++round) {
         const ObjectHandle cell = AdoptCellOf(fixture, split, split.CellAt(SouthWest));
@@ -277,8 +310,14 @@ TEST(NavInstancedMesh_UnloadedCellDropsFrozen) {
         REQUIRE(
             !AddInstanced(fixture, &mesh, Transform::Identity(), instances.values, cell).IsNull());
         fixture.FinishAdoption(cell);
+        if (round == 0) {
+            REQUIRE(!fixture.AddHole(hole).IsNull());
+        }
+
         REQUIRE(SettleTiles(fixture));
+        REQUIRE(navigation.GeometryFreezeCount() == 1u);
         CHECK(navigation.FrozenInstancedCount() == 1u);
+        CHECK(!HasNav(fixture, hole));
         CHECK(!HasNav(fixture, InstanceSpots[0]));
         REQUIRE(fixture.world->DestroyLevel(cell));
         REQUIRE(fixture.TickAfterDestroy() && SettleTiles(fixture));

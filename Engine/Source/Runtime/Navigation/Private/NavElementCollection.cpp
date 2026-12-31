@@ -6,6 +6,7 @@
 #include <Navigation/NavCollectWarnings.h>
 #include <Navigation/NavGeometryExport.h>
 #include <Navigation/NavInstancedSurface.h>
+#include <World/World.h>
 
 namespace rocks::navigation {
 
@@ -34,10 +35,14 @@ Result<void> CollectHandles(World& world, const PhysicsSettings& physics, const 
 
         Result<void> added = Result<void>::Success();
         if (const NavIndexedElement* element = state.index.Find(handle); element != nullptr) {
-            added = element->instanced ? AppendInstanced(element->instanced, box, geometry)
-                                       : CollectNavElements(world, physics, areas,
-                                                            Span<const ObjectHandle>(&handle, 1),
-                                                            geometry, &warnings);
+            if (!element->instanced) {
+                added =
+                    CollectNavElements(world, physics, areas, Span<const ObjectHandle>(&handle, 1),
+                                       geometry, &warnings);
+            } else if (!world.IsPendingDestroy(handle)) {
+                // 파괴를 기다리는 것은 CollectNavElements처럼 뺀다.
+                added = AppendInstanced(element->instanced, box, geometry);
+            }
         } else if (const NavFrozenRange* frozen = state.frozenRanges.Find(handle);
                    frozen != nullptr) {
             added = AppendFrozenSurface(state.frozenGeometry, *frozen, box, geometry);
