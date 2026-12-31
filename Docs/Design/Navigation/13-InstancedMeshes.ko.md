@@ -174,7 +174,7 @@ virtual void OnNavigationInstancesChanged(PrimitiveComponent& primitive,
 | NV13a | `NavInstancedSurface`, 수집·나누기·rasterize·색인·고정 형상·디버그 표시, World 접점, 관여, 빌드 판 올리기 | 구현, 빌드 전 |
 | NV13b | 앞·뒤 transform 알림, 대기와 Tick 처리, 영역 만들기 | 구현, 빌드 전 |
 | NV13c | `navigationGeometryExport` | 구현, 빌드 전 |
-| NV13d | 65,536개에서 표면 만들기·tile 하나 짓기·전체 빌드 시간 재기 | 설계 |
+| NV13d | 65,536개에서 표면 만들기·tile 하나 짓기·전체 빌드 시간 재기(`StreamingBench`의 인스턴스 메시 항목) | 측정 코드 구현, 빌드 뒤 잼 |
 
 NV13a 시험(`NavInstancedSurfaceTests.cpp`, `NavInstancedMeshTests.cpp`, `MeshBatchNavigationTests.cpp`). 결함을 되살리는 시험 둘(일반 메시와 같은지, 묶기 앞뒤가 같은지)을 먼저 넣었다:
 
