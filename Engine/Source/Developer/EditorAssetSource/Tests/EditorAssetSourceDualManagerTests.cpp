@@ -581,7 +581,10 @@ TEST(EditorAssetSource_ClosedPreviewLeavesNoError) {
     REQUIRE(scene.Reindex());
     REQUIRE(rig.second.Drive(*rig.source, missing));
     CHECK(missing.leases.IsEmpty() && missing.error == ErrorCode::NotFound);
-    CHECK(logs.Count(LogLevel::Error, "Preparing asset", "MissingFile") == 1);
+    // 원인을 아는 소스만 Error를 남긴다. AssetManager는 Info다(22.11절).
+    CHECK(logs.Count(LogLevel::Error, "Editor source preparation of", "MissingFile") == 1);
+    CHECK(logs.Count(LogLevel::Error, "") == 1);
+    CHECK(logs.Count(LogLevel::Info, "Preparing asset", "MissingFile") == 1);
 }
 
 TEST(EditorAssetSource_DualManagersLoadOnce) {
