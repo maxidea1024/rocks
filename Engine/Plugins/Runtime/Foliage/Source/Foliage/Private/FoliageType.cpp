@@ -1,4 +1,5 @@
 // 식생 타입의 기본값과 값 검사(Docs/Design/Foliage 8.3절, 9.3절).
+#include <Base/Compiler.h>
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
 #include <Foliage/FoliageType.h>

@@ -132,16 +132,21 @@ TEST(Foliage_CellTypesAndBasesAreShared) {
 
     FoliageBaseRef rock = BaseRef(rig.allocator, 1);
     CHECK(rig.cell.FindOrAddBase(rock).Value() == 0);
-    // 같은 바닥이면 변환이 달라도 같은 번호이고 저장된 변환은 그대로다.
-    rock.worldTransform.translation = Vec3d(5.0, 0.0, 0.0);
     CHECK(rig.cell.FindOrAddBase(rock).Value() == 0);
+    // 같은 컴포넌트라도 변환이 다르면 다른 번호다. 앞의 것은 그대로다.
+    rock.worldTransform.translation = Vec3d(5.0, 0.0, 0.0);
+    CHECK(rig.cell.FindOrAddBase(rock).Value() == 1);
     CHECK(rig.cell.Bases()[0].worldTransform.translation == Vec3d(0.0, 0.0, 0.0));
+    rock.worldTransform.scale = Vec3d(1.0, 1.0, 2.0);
+    CHECK(rig.cell.FindOrAddBase(rock).Value() == 2);
+    // 옛 식생을 맞춘 뒤에는 앞의 번호를 준다.
     REQUIRE(rig.cell.SetBaseTransform(0, rock.worldTransform));
     CHECK(rig.cell.Bases()[0].worldTransform.translation == Vec3d(5.0, 0.0, 0.0));
-    CHECK(rig.cell.FindOrAddBase(BaseRef(rig.allocator, 1, "other")).Value() == 1);
+    CHECK(rig.cell.FindOrAddBase(rock).Value() == 0);
+    CHECK(rig.cell.FindOrAddBase(BaseRef(rig.allocator, 1, "other")).Value() == 3);
     CHECK(rig.cell.FindOrAddBase(FoliageBaseRef(rig.allocator)).Error() ==
           ErrorCode::InvalidArgument);
-    CHECK(!rig.cell.SetBaseTransform(2, Transform{}));
+    CHECK(!rig.cell.SetBaseTransform(4, Transform{}));
 }
 
 TEST(Foliage_CellNeverReusesInstanceIds) {

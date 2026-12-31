@@ -88,9 +88,10 @@ public:
     // type의 묶음 번호다. 없으면 빈 묶음을 끝에 더한다. 오류: 빈 참조 InvalidArgument, 할당 실패.
     Result<uint32> FindOrAddType(const SoftObjectRef<FoliageType>& type) noexcept;
 
-    // base와 같은 컴포넌트를 가리키는 바닥의 번호다. 없으면 끝에 더한다. 있으면 저장된 변환은
-    // 그대로 둔다. 그 변환에 맞춰 놓인 인스턴스가 있기 때문이다. 오류: 빈 참조 InvalidArgument,
-    // 할당 실패.
+    // base와 컴포넌트도 변환도 같은 바닥의 번호다. 없으면 끝에 더한다. 바닥이 움직였는데 식생을
+    // 아직 맞추지 않았으면 같은 컴포넌트라도 새 번호를 준다. 옛 번호의 식생만 옮겨야 하기
+    // 때문이다. 그래서 한 컴포넌트의 번호가 여럿일 수 있다. 오류: 빈 참조 InvalidArgument, 할당
+    // 실패.
     Result<uint32> FindOrAddBase(const FoliageBaseRef& base) noexcept;
 
     // 바닥의 저장된 변환을 바꾼다. 그 바닥의 인스턴스를 새 변환에 맞춰 옮긴 뒤 부른다. 오류: base가

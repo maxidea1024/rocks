@@ -2,6 +2,8 @@
 // InstancedFoliage.cpp에 있다.
 #include <FoliageTools/Placement/FoliagePlacementRules.h>
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Base/NumericLimits.h>

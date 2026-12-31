@@ -24,6 +24,15 @@ struct ROCKS_FOLIAGE_API FoliageBaseRef {
                component.subPath.View() == other.component.subPath.View();
     }
 
+    // 같은 바닥 컴포넌트이고 식생을 맞춘 때의 변환도 같은지다. 거짓이면 두 식생을 옮길 거리가
+    // 다르므로 바닥 번호를 나눠 쓸 수 없다.
+    bool IsSameBase(const FoliageBaseRef& other) const noexcept {
+        return IsSameComponent(other) &&
+               worldTransform.translation == other.worldTransform.translation &&
+               worldTransform.rotation == other.worldTransform.rotation &&
+               worldTransform.scale == other.worldTransform.scale;
+    }
+
     // 바닥 컴포넌트다. 칸 액터의 Level을 기준으로 푼다(World::Resolve).
     ROCKS_PROPERTY() SoftEntityId component;
 

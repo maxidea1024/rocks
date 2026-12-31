@@ -14,8 +14,10 @@ public sealed class FoliageTools : PluginModuleRules
     protected override string[] PublicDependencies => ["Core", "AssetCooker", "Foliage", "LevelAssetsEditor", "ObjectRuntime", "World"];
 
     // AssetDatabase: the index entry a processor reads. AssetNugget: the key writer of the level rows. AssetRuntime: the codes of the
-    // cook warnings and the hook table. Collision: which foliage types a dedicated server leaves out. MeshTools: the size of the mesh of a
-    // foliage type. ModuleLoader: the module object. ProductCookProcessors: the registry of the
-    // cook processors of plugins. TargetProfiles: the profile argument of the dependency rule.
-    protected override string[] PrivateDependencies => ["AssetDatabase", "AssetNugget", "AssetRuntime", "Collision", "MeshTools", "ModuleLoader", "ProductCookProcessors", "TargetProfiles"];
+    // cook warnings and the hook table. Collision: which foliage types a dedicated server leaves out, and which components block the search
+    // for a surface. EngineAssets, Mesh and MeshRepresentation: the vertex colors at the point a trace hits. Material: the blend mode of a
+    // surface. MeshTools: the size of the mesh of a foliage type. ModuleLoader: the module object. ProceduralMesh, Terrain and
+    // WorldIntegration: the components foliage grows on. ProductCookProcessors: the registry of the cook processors of plugins.
+    // TargetProfiles: the profile argument of the dependency rule.
+    protected override string[] PrivateDependencies => ["AssetDatabase", "AssetNugget", "AssetRuntime", "Collision", "EngineAssets", "Material", "Mesh", "MeshRepresentation", "MeshTools", "ModuleLoader", "ProceduralMesh", "ProductCookProcessors", "TargetProfiles", "Terrain", "WorldIntegration"];
 }

@@ -216,7 +216,7 @@ Result<uint32> FoliageCellComponent::FindOrAddBase(const FoliageBaseRef& base) n
     }
 
     for (usize index = 0; index < bases_.Size(); ++index) {
-        if (bases_[index].IsSameComponent(base)) {
+        if (bases_[index].IsSameBase(base)) {
             return Out::Success(static_cast<uint32>(index));
         }
     }

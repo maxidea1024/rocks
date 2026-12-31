@@ -49,7 +49,7 @@ public:
     explicit PlantAssets(uint64 contextHigh) noexcept : cooked(env, contextHigh) {
         cooked.refreshable = true;
         isReady = env.Ready() && RegisterWorldIntegrationTypes(env.modules) &&
-                  RegisterFoliageTypes(env.modules) && AddMesh();
+                  RegisterFoliageTypes(env.modules) && AddPlantMesh();
     }
 
     ~PlantAssets() {
@@ -83,29 +83,42 @@ public:
         return isFilled && cooked.Add(Move(package.Value()), id);
     }
 
+    // 식생이 아닌 메시를 하나 더한다. fill은 메시와 그 핸들을 받아 성공했는지를 돌려준다. bulk는
+    // Publish가 끝날 때까지 살아야 한다. 메시를 돌려주고 실패하면 null이다.
+    template <class Fill>
+    ObjectHandle AddMesh(uint64 id, Fill&& fill, PackageBulkSource* bulk = nullptr) noexcept {
+        ObjectRegistry& registry = *env.source;
+        auto package = NewPackage(registry, registry.OwnerAccess(), asset_test::FixedId(id),
+                                  PackageKind::Cooked);
+        if (!package) {
+            return {};
+        }
+
+        const ObjectHandle mesh = asset_test::Make<StaticMesh>(
+            registry, GeneratedType<StaticMesh>::Id(), package.Value().Handle(), "");
+        const bool isFilled = asset_test::WithBorrow<StaticMesh>(
+            registry, mesh, [&](StaticMesh& value) noexcept { return fill(value, mesh); });
+        return isFilled && cooked.Add(Move(package.Value()), id, bulk) ? mesh : ObjectHandle{};
+    }
+
     asset_test::AssetEnv env;
     ai_cooked::AiCookedScene cooked;
     bool isReady = false;
 
 private:
-    bool AddMesh() noexcept {
-        ObjectRegistry& registry = *env.source;
-        auto package = NewPackage(registry, registry.OwnerAccess(), asset_test::FixedId(PlantMesh),
-                                  PackageKind::Cooked);
-        if (!package) {
-            return false;
-        }
-
-        mesh_ = asset_test::Make<StaticMesh>(registry, GeneratedType<StaticMesh>::Id(),
-                                             package.Value().Handle(), "");
-        const bool isFilled =
-            asset_test::WithBorrow<StaticMesh>(registry, mesh_, [](StaticMesh& value) noexcept {
-                value.renderData.box.min = Vec3d(-10.0, -10.0, 0.0);
-                value.renderData.box.max = Vec3d(10.0, 10.0, 20.0);
-                value.renderData.sphereRadius = 20.0;
-                return true;
-            });
-        return isFilled && cooked.Add(Move(package.Value()), PlantMesh);
+    // 가로세로 20 cm, 높이 20 cm이고 충돌은 같은 크기의 상자다.
+    bool AddPlantMesh() noexcept {
+        mesh_ = AddMesh(PlantMesh, [](StaticMesh& value, ObjectHandle) noexcept {
+            value.renderData.box.min = Vec3d(-10.0, -10.0, 0.0);
+            value.renderData.box.max = Vec3d(10.0, 10.0, 20.0);
+            value.renderData.sphereRadius = 20.0;
+            CollisionBox box;
+            box.center = Vec3d(0.0, 0.0, 10.0);
+            box.size = Vec3d(20.0, 20.0, 20.0);
+            value.complexity = CollisionComplexity::SimpleAsComplex;
+            return value.simpleCollision.boxes.TryPushBack(box).IsOk();
+        });
+        return !mesh_.IsNull();
     }
 
     ObjectHandle mesh_;
@@ -177,19 +190,22 @@ struct FoliageConfig {
     bool isReady = false;
 };
 
-// 식생 Subsystem이 있는 World다. assets가 이 World보다 오래 산다.
+// 식생 Subsystem이 있는 World다. extra는 더 넣을 Subsystem이다(예: 물리). assets가 이 World보다
+// 오래 산다.
 struct FoliageWorldRig {
-    explicit FoliageWorldRig(PlantAssets& plants, WorldKind kind = WorldKind::Game) noexcept
+    explicit FoliageWorldRig(PlantAssets& plants, WorldKind kind = WorldKind::Game,
+                             Span<const WorldSubsystemType> extra = {}) noexcept
         : assets(plants) {
-        const WorldSubsystemType subsystems[] = {ComponentAssetLoader::Type(),
-                                                 FoliageWorldSubsystem::Type()};
+        Array<WorldSubsystemType> subsystems(allocator);
+        CHECK(subsystems.TryAppend(extra) && subsystems.TryPushBack(ComponentAssetLoader::Type()) &&
+              subsystems.TryPushBack(FoliageWorldSubsystem::Type()));
         WorldDesc desc;
         desc.name = "Foliage";
         desc.context = {0x464f4c57ull, 1};
         desc.timeStep = {ai_cooked::FrameSeconds, 0.25, 8};
         desc.kind = kind;
         desc.objects.names = assets.env.source->Names();
-        desc.subsystems = Span<const WorldSubsystemType>(subsystems);
+        desc.subsystems = subsystems.View();
         desc.settings = &config.fixture.Context();
         auto made = UniquePtr<World>::TryMake(allocator, allocator, assets.env.types, desc);
         if (!config.isReady || !assets.cooked.manager || !made) {

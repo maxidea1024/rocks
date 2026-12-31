@@ -115,7 +115,7 @@ UE에 있으나 지금 넣지 않는 것:
 - 0 byte 행은 `types_`가 비었을 때만 쓴다. 인스턴스를 모두 지운 칸은 묶음과 다음 번호를 그대로 적는다. 0 byte로 쓰면 다음 번호를 잃어 지운 번호를 다시 쓰게 된다.
 - 행이 없으면(hook을 부르지 않는다) 등록할 때 `types_`의 수만큼 빈 묶음을 만든다.
 
-**바꾸는 함수.** `FoliageCellComponent`의 `AddInstances`, `RemoveInstances`(번호), `SetInstances`(번호와 새 값), `RestoreInstances`(지운 것을 옛 번호로 되살린다), `FindOrAddType`, `FindOrAddBase`, `SetBaseTransform`이다. 같은 바닥을 다시 더하면 저장된 변환은 바꾸지 않는다. 그 변환에 맞춰 놓인 인스턴스가 있기 때문이다. 배열을 먼저 확보하므로 실패하면 바뀌지 않는다. 되돌리기에 담는 것은 FL2가 이 함수 위에 만든다. 액터를 지우고 되돌리는 것은 native 편집 데이터 hook으로 이미 된다.
+**바꾸는 함수.** `FoliageCellComponent`의 `AddInstances`, `RemoveInstances`(번호), `SetInstances`(번호와 새 값), `RestoreInstances`(지운 것을 옛 번호로 되살린다), `FindOrAddType`, `FindOrAddBase`, `SetBaseTransform`이다. `FindOrAddBase`는 컴포넌트와 저장된 변환이 모두 같은 바닥에만 같은 번호를 준다(9.5절). 배열을 먼저 확보하므로 실패하면 바뀌지 않는다. 되돌리기에 담는 것은 FL2가 이 함수 위에 만든다. 액터를 지우고 되돌리는 것은 native 편집 데이터 hook으로 이미 된다.
 
 빈 묶음은 저장할 때도 남는다. 줄이는 것은 `RemoveUnusedTypes`이고 번호를 한 번에 다시 매긴다. 바닥은 `RemoveUnusedBases`다. FL2의 되돌리기 단계 안에서만 부른다.
 
