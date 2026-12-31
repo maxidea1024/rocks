@@ -17,7 +17,7 @@
 | FL2 | Foliage | 칠하기, 지우기, 채우기, 다시 적용의 계산(`FoliageTools`), 액터 식생(`FoliageTypeActor`: 저장되는 보통 액터를 놓고, 칸이 `SoftEntityId` 표로 가리킨다). FL2a–FL2f로 나눈다([9장](09-Fl2Details.ko.md)) | FL1 |
 | FL3 | Foliage | 식생 모드: 도구, 팔레트, 고르기, 되돌리기 단계. FL3a1–FL3a8로 나눈다([11장](11-Fl3Details.ko.md)) | FL0a, FL2 |
 | FL3b | Foliage | 바로 칠해 볼 임시 묶음(CC0 모델)과 숲 레벨, 1060 측정([10.5절](10-Presets.ko.md)) | FL3 |
-| FL4 | Foliage | 바닥 따라가기: 액터 이동과 삭제, 지형 높이 변경, 칸 옮기기. FL4a–FL4c로 나눈다([12장](12-Fl4Details.ko.md)) | FL2, 지형 `OnHeightsChanged` |
+| FL4 | Foliage | 바닥 따라가기: 액터 이동과 삭제, 지형 높이 변경, 칸 옮기기. FL4a–FL4d로 나눈다([12장](12-Fl4Details.ko.md)) | FL2, 지형 `OnHeightsChanged` |
 | FL5 | Foliage | 절차 배치: 모의, 볼륨, 막는 볼륨 | FL2 |
 | FL6 | Foliage | 닿으면 휘는 식생 | FL1 |
 | FL7 | PlantGraph | 식물 그래프 에셋, 도메인, 노드 틀, `PlantSkeleton`, 씨앗과 뼈대 고치기 노드 | FL0b |
