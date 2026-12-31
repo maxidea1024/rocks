@@ -117,7 +117,7 @@
 뒤:  [나 A] [차례 1] [차례 2] [나 B] [Undo Assistant Changes]
 ```
 
-- `TransactionHistory::Reverse(ids, filter)`가 `ReversalStep`을 만든다. 원래 단계를 함께 쥐고 반대쪽으로 적용한다. 원래 거래가 예산에서 밀려나도 단계는 산다.
+- `TransactionHistory::Reverse(ids, filter, title)`가 원래 단계를 함께 쥐고 반대쪽으로 적용하는 거래를 더한다([RocksStrata 15.16절](../RocksStrata/15-Transactions.ko.md)). 원래 거래가 예산에서 밀려나도 단계는 산다.
 - 순서를 바꾸는 방식은 쓰지 않는다. 지운 Actor의 기록은 Level 목록의 위치를, 부착의 기록은 자식 색인을 절대값으로 쥐므로 순서를 바꾸면 틀린다.
 - **충돌**은 값이 아니라 기록으로 본다. 그 단계 뒤에 다른 거래가 같은 (객체, 필드)를 썼으면 그 필드는 남긴다. 고르기만 한 거래는 세지 않는다.
 - 만든 Actor를 되돌릴 때 사용자가 그것을 고쳤거나 거기에 무언가를 붙였으면 그 Actor는 남긴다. 구조 단계는 쪼개지 않는다.

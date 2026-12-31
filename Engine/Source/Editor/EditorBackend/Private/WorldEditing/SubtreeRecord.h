@@ -188,6 +188,8 @@ public:
     // 항목마다 owner(Actor 루트는 Level, Component 루트는 소유 Actor — 지운 뒤에도 산다)와 안의
     // 부착 기록의 기준이다(19장 19.3절).
     void VisitPackageAnchors(PackageAnchorVisitor& visitor) const noexcept override;
+    // 노드의 있음을 쓰고 owner에 기댄다. 안의 부착 기록의 자리도 낸다.
+    Result<void> VisitClaims(StepClaimVisitor& visitor) const noexcept override;
 
 private:
     // Describe가 루트가 없는 항목을 어떻게 다루는지다. Prepare는 적용 앞 준비라 같은 Transaction의
@@ -199,6 +201,8 @@ private:
         Final
     };
 
+    // entry의 루트가 지금 World에 있고 파괴 대기가 아닌지다.
+    bool IsRootLive(const SubtreeEntry& entry) const noexcept;
     // 있는 항목을 mode로 다시 구하고 통지·덮개 목록을 새로 만든다.
     Result<void> DescribeEntries(DescribeMode mode) noexcept;
     // entry의 노드 목록·Level·위치를 지금 상태에서 구한다. 루트가 없으면 Final은 lost로 표시하고
