@@ -4,6 +4,8 @@
 #include <Core/Math/MathUtility.h>
 #include <Foliage/FoliageType.h>
 
+#include "FoliageLine.h"
+
 namespace rocks {
 
 namespace {
@@ -40,13 +42,6 @@ bool AreFoliageMasksValid(const FoliageVertexColorMasks& masks) noexcept {
            IsFoliageFraction(masks.green.threshold, 1.0f) &&
            IsFoliageFraction(masks.blue.threshold, 1.0f) &&
            IsFoliageFraction(masks.alpha.threshold, 1.0f);
-}
-
-// (0, first)에서 (1, last)로 가는 직선이다. 반만 들어가면 비운다.
-void SetFoliageLine(TangentCurve& curve, float first, float last) noexcept {
-    if (!curve.TryAddKey(0.0f, first) || !curve.TryAddKey(1.0f, last)) {
-        curve.Reset();
-    }
 }
 
 bool IsFoliagePaintingValid(const FoliageType& type) noexcept {

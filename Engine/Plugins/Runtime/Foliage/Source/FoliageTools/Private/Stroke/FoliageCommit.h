@@ -7,7 +7,7 @@
 #include <Core/Result.h>
 #include <Foliage/FoliageAllocator.h>
 #include <FoliageTools/Actors/FoliageActorSpawn.h>
-#include <FoliageTools/Stroke/FoliageBaseChange.h>
+#include <FoliageTools/Stroke/FoliageRowChanges.h>
 #include <FoliageTools/Stroke/FoliageBlockChange.h>
 #include <Object/ObjectHandle.h>
 #include <Meta/TypeSchema.h>
@@ -28,7 +28,7 @@ struct FoliageActorRemoval {
 // 한 번에 기록할 것이다(Docs/Design/Foliage 9.9절). 칸은 이미 바뀐 상태다.
 struct FoliageCommit {
     Array<FoliageBlockChange> changes{FoliageAllocator()};
-    Array<FoliageBaseChange> bases{FoliageAllocator()};
+    FoliageRowChanges rows;
     Array<FoliageActorSpawn> spawns{FoliageAllocator()};
     Array<FoliageActorRemoval> destroyed{FoliageAllocator()};
 };

@@ -127,8 +127,10 @@ struct FoliageWorldSubsystem::State {
 #if ROCKS_WITH_EDITOR_DATA
     FoliageActorLinks actorLinks;
     FoliageLiveTypes liveTypes;
-    // 등록된 FoliagePaletteActor다.
+    // 등록된 FoliagePaletteActor, FoliageVolume, FoliageBlockingVolume이다.
     Array<ObjectHandle> palettes{FoliageAllocator()};
+    Array<ObjectHandle> volumes{FoliageAllocator()};
+    Array<ObjectHandle> blockingVolumes{FoliageAllocator()};
     bool isPickable = false;
     // SyncLiveTypes가 한 번 쓰고 버리는 자리다.
     Array<AssetId> scratchChanged{FoliageAllocator()};

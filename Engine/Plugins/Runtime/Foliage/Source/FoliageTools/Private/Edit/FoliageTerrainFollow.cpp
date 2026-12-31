@@ -113,7 +113,7 @@ Result<FoliageInstance> FoliageEditState::OnSurface(const Target& target, const 
     const Transform pose(Quatd(after.rotation), local.Value(), Vec3d(after.scale));
     after.position =
         Vector3<float>(pose.TransformPoint(Vec3d(0.0, 0.0, static_cast<double>(after.zOffset))));
-    auto valid = after.Validate(NumericLimits<usize>::Max());
+    auto valid = after.Validate(NumericLimits<usize>::Max(), NumericLimits<usize>::Max());
     return valid ? Out::Success(after) : Out::Failure(valid.Error());
 }
 

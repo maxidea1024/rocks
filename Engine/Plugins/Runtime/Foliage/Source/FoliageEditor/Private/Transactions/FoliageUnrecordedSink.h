@@ -35,7 +35,7 @@ public:
     // 편집기가 여는 레벨은 영구 Level 하나다.
     bool CanEdit(World& world, ObjectHandle level) noexcept override;
     Result<void> Prepare(World& world, Array<FoliageBlockChange>&& changes,
-                         Array<FoliageBaseChange>&& bases) noexcept override;
+                         FoliageRowChanges&& rows) noexcept override;
     void Record(World& world) noexcept override;
 
 private:

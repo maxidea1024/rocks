@@ -58,13 +58,13 @@ public:
     }
 
     Result<void> Prepare(World&, Array<FoliageBlockChange>&& made,
-                         Array<FoliageBaseChange>&& madeBases) noexcept override {
+                         FoliageRowChanges&& madeRows) noexcept override {
         if (!canPrepare) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
         changes = Move(made);
-        bases = Move(madeBases);
+        rows = Move(madeRows);
         return Result<void>::Success();
     }
 
@@ -102,7 +102,7 @@ public:
     // 마지막 DestroyActors가 받은 Actor의 자리다.
     Array<Vec3d> destroyedAt{FoliageAllocator()};
     Array<FoliageBlockChange> changes{FoliageAllocator()};
-    Array<FoliageBaseChange> bases{FoliageAllocator()};
+    FoliageRowChanges rows;
 };
 
 struct StrokeBench {

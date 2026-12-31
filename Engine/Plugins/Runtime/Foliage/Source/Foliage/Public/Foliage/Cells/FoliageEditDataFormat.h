@@ -15,27 +15,35 @@ namespace rocks {
 // 컴포넌트의 리플렉션 필드이고 여기에는 그 번호만 있다. 같은 데이터는 늘 같은 byte다.
 //
 // little endian: 마커 "FOLE", uint16 판, uint32 묶음 수, 묶음마다 uint32 다음 번호와 uint32
-// 인스턴스 수와 필드별 열(식생 번호, 자리, 회전, 맞추기 전 회전, 크기, zOffset, 깃발, 바닥 번호).
+// 인스턴스 수와 uint8 열 깃발과 필드별 열(식생 번호, 자리, 회전, 맞추기 전 회전, 크기, zOffset,
+// 깃발, 바닥 번호, 볼륨 번호). 볼륨 번호의 열은 열 깃발에 HasVolumes가 있을 때만 있다. 볼륨이 심은
+// 것이 하나도 없는 묶음에는 없다. 판 1에는 열 깃발과 볼륨 번호가 없다. 모두 손으로 놓은 것으로
+// 읽는다.
 //
 // 사용 예:
 //   Array<uint8> bytes(FoliageAllocator());
 //   if (auto written = FoliageEditDataFormat::TryWrite(blocks.View(), bytes); !written) { ... }
-//   auto read = FoliageEditDataFormat::TryRead(bytes.View(), types.Size(), bases.Size());
+//   auto read = FoliageEditDataFormat::TryRead(bytes.View(), types.Size(), bases.Size(),
+//                                              volumes.Size());
 struct FoliageEditDataFormat {
-    static constexpr uint16 Version = 1;
-    // 인스턴스 하나의 byte 수다.
+    static constexpr uint16 Version = 2;
+    // 인스턴스 하나의 byte 수다. 볼륨 번호의 열이 있으면 VolumeBytes를 더한다.
     static constexpr usize InstanceBytes = 72;
+    static constexpr usize VolumeBytes = 4;
+    // 묶음의 열 깃발이다.
+    static constexpr uint8 HasVolumes = 1u << 0;
 
     // blocks를 out 끝에 붙인다. 오류: 묶음이나 인스턴스의 수가 uint32를 넘음 CapacityExceeded, 할당
     // 실패(out은 부르기 전의 크기로 돌아간다).
     ROCKS_FOLIAGE_API static Result<void> TryWrite(Span<const FoliageEditBlock> blocks,
                                                    Array<uint8>& out) noexcept;
 
-    // bytes를 읽는다. blockCount와 baseCount는 칸의 타입 수와 바닥 수다. 오류: 새 판 Unsupported,
-    // 그 밖의 어긋남(마커, 잘림, 남는 byte, 묶음 수, 오름차순이 아니거나 다음 번호보다 작지 않은
-    // 식생 번호, FoliageInstance::Validate가 거부하는 값) CorruptData, 할당 실패 OutOfMemory.
+    // bytes를 읽는다. 세 수는 칸의 타입, 바닥, 볼륨의 수다. 오류: 새 판 Unsupported,
+    // 그 밖의 어긋남(마커, 잘림, 남는 byte, 묶음 수, 모르는 열 깃발, 오름차순이 아니거나 다음
+    // 번호보다 작지 않은 식생 번호, FoliageInstance::Validate가 거부하는 값) CorruptData, 할당 실패
+    // OutOfMemory.
     ROCKS_FOLIAGE_API static Result<Array<FoliageEditBlock>>
-    TryRead(Span<const uint8> bytes, usize blockCount, usize baseCount) noexcept;
+    TryRead(Span<const uint8> bytes, usize blockCount, usize baseCount, usize volumeCount) noexcept;
 };
 
 } // namespace rocks

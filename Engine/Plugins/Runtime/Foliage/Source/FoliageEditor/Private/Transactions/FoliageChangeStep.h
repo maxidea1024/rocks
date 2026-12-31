@@ -12,8 +12,8 @@
 #include <Core/Result.h>
 #include <EditorBackend/Transactions/StructuralStep.h>
 #include <Foliage/FoliageAllocator.h>
-#include <FoliageTools/Stroke/FoliageBaseChange.h>
 #include <FoliageTools/Stroke/FoliageBlockChange.h>
+#include <FoliageTools/Stroke/FoliageRowChanges.h>
 
 namespace rocks {
 
@@ -24,7 +24,8 @@ class World;
 // 식생을 먼저 빼고, redo는 칸이 되살아난 뒤에 넣는다.
 class FoliageChangeStep final : public editor::StructuralStep {
 public:
-    // 바꾸기 하나와 그 상태다. Change는 FoliageBlockChange나 FoliageBaseChange다.
+    // 바꾸기 하나와 그 상태다. Change는 FoliageBlockChange, FoliageBaseChange, FoliageVolumeChange
+    // 중 하나다.
     template <class Change>
     struct Entry {
         Change change;
@@ -36,19 +37,19 @@ public:
 
     using BlockEntry = Entry<FoliageBlockChange>;
     using BaseEntry = Entry<FoliageBaseChange>;
+    using VolumeEntry = Entry<FoliageVolumeChange>;
 
-    // changes와 bases를 넘겨받아 만든다. 식생과 바닥은 이미 after의 상태다. 오류: 칸이 없음, 할당
+    // changes와 rows를 넘겨받아 만든다. 식생과 줄은 이미 after의 상태다. 오류: 칸이 없음, 할당
     // 실패.
     static Result<UniquePtr<editor::StructuralStep>>
-    Make(World& world, Array<FoliageBlockChange>&& changes,
-         Array<FoliageBaseChange>&& bases) noexcept;
+    Make(World& world, Array<FoliageBlockChange>&& changes, FoliageRowChanges&& rows) noexcept;
 
     // Make가 부른다.
     FoliageChangeStep(World& world, Array<BlockEntry>&& blocks, Array<BaseEntry>&& bases,
-                      FoliageStepLevels&& levels) noexcept;
+                      Array<VolumeEntry>&& volumes, FoliageStepLevels&& levels) noexcept;
 
     Result<void> CheckApply() const noexcept override;
-    // 옮기지 못한 묶음과 바닥은 Error 로그를 남기고 지나간다. 첫 오류를 돌려준다.
+    // 옮기지 못한 묶음과 줄은 Error 로그를 남기고 지나간다. 첫 오류를 돌려준다.
     Result<void> Apply(bool toRedoSide) noexcept override;
     usize AppendChanged(Array<ObjectHandle>& revived,
                         Array<ObjectHandle>& removed) const noexcept override;
@@ -79,8 +80,9 @@ private:
     World* world_ = nullptr;
     Array<BlockEntry> blocks_;
     Array<BaseEntry> bases_;
+    Array<VolumeEntry> volumes_;
     FoliageStepLevels levels_;
-    // 마지막 Apply가 옮긴 묶음과 바닥의 수다. 중간에 실패한 것도 센다.
+    // 마지막 Apply가 옮긴 묶음과 줄의 수다. 중간에 실패한 것도 센다.
     usize changed_ = 0;
 };
 

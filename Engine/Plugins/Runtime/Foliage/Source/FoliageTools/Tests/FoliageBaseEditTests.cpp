@@ -153,7 +153,7 @@ struct BaseBench {
 
     // 마지막 기록을 되돌리거나 다시 한다.
     bool ReplayAll(bool toBefore) noexcept {
-        for (const FoliageBaseChange& change : bench.sink.bases) {
+        for (const FoliageBaseChange& change : bench.sink.rows.bases) {
             if (!ApplyFoliageBaseChange(Current(), change, toBefore)) {
                 return false;
             }
@@ -239,7 +239,7 @@ TEST(FoliageTools_BaseMovedWithItsCell) {
     BaseBench rig;
     CHECK(rig.Follow(Shifted(60.0, 0.0, 0.0), true) && rig.changes.IsEmpty());
     CHECK(IsSame(rig.bench.CopyAll(), rig.before) && rig.AreRowsAt(Vec3d(60.0, 0.0, 0.0)));
-    CHECK(rig.bench.sink.changes.IsEmpty() && !rig.bench.sink.bases.IsEmpty());
+    CHECK(rig.bench.sink.changes.IsEmpty() && !rig.bench.sink.rows.bases.IsEmpty());
 }
 
 // 배율이 0이면 식생도 줄도 그대로다. 돌아오면 처음부터의 차이로 맞는다.
@@ -403,6 +403,42 @@ TEST(FoliageTools_PlantsAreCopiedWithTheirBase) {
     FoliageBaseEdit edit = rig.Begin();
     CHECK(edit.Remove(rig.rows.View()) && edit.Finish(rig.changes));
     CHECK(rig.bench.CountAll() == rig.keys.Size());
+}
+
+// 볼륨이 심은 식생은 바닥을 따라 칸을 넘어도, 바닥과 함께 복제돼도 그 볼륨의 것이다. 지운 볼륨의
+// 것은 칸을 넘을 때 손으로 놓은 것이 된다.
+TEST(FoliageTools_FollowingPlantsKeepTheirVolume) {
+    BaseBench rig(0.0);
+    World& world = rig.Current();
+    const Guid volume{7, 7};
+    REQUIRE(OwnAll(world, rig.keys, volume));
+    CHECK(rig.Follow(Shifted(60.0, 0.0, 0.0)) && !rig.changes.IsEmpty());
+    for (const FoliageInstanceKey& key : rig.keys) {
+        CHECK(VolumeOf(world, foliage_edit::Follow(rig.changes, key)) == volume);
+    }
+
+    const usize before = CountOwned(world, AllKeys(rig.bench), volume);
+    REQUIRE(before == rig.keys.Size());
+    const ObjectHandle copy = rig.bench.surface.AddPlate(5.0, 120.0);
+    REQUIRE(rig.bench.surface.rig.Tick());
+    CHECK(rig.CopyTo(copy));
+    CHECK(CountOwned(world, AllKeys(rig.bench), volume) == before * 2);
+}
+
+TEST(FoliageTools_PlantsOfARemovedVolumeCrossAsPainted) {
+    BaseBench rig(0.0);
+    World& world = rig.Current();
+    REQUIRE(OwnAll(world, rig.keys, Guid{7, 7}));
+    for (const FoliageInstanceKey& key : rig.keys) {
+        REQUIRE(world.With<FoliageCellComponent>(key.cell, [](FoliageCellComponent& cell) noexcept {
+            return cell.SetVolume(0, SoftEntityId(FoliageAllocator()));
+        }));
+    }
+
+    CHECK(rig.Follow(Shifted(60.0, 0.0, 0.0)) && !rig.changes.IsEmpty());
+    for (const FoliageKeyChange& change : rig.changes) {
+        CHECK(ValueOf(world, change.after).volume == FoliageInstance::NoVolume);
+    }
 }
 
 // 칸을 넘은 사본은 그 칸으로 간다. 누가 고른 적이 없으므로 바뀐 번호로 알리지 않는다.

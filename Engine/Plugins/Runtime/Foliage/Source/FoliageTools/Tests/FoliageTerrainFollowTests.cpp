@@ -63,7 +63,7 @@ bool Rebind(GroundBench& rig, const Array<FoliageRowKey>& rows, const Guid& terr
 
 // 마지막 기록을 되돌린다.
 bool UndoLast(GroundBench& rig) noexcept {
-    for (const FoliageBaseChange& change : rig.bench.sink.bases) {
+    for (const FoliageBaseChange& change : rig.bench.sink.rows.bases) {
         if (!ApplyFoliageBaseChange(rig.Current(), change, true)) {
             return false;
         }

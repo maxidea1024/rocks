@@ -20,7 +20,7 @@ public:
     Result<ObjectHandle> SpawnCell(World& world, const FoliageCellKey& key) noexcept override;
     void Discard(World& world, Span<const ObjectHandle> actors) noexcept override;
     Result<void> Prepare(World& world, Array<FoliageBlockChange>&& changes,
-                         Array<FoliageBaseChange>&& bases) noexcept override;
+                         FoliageRowChanges&& rows) noexcept override;
     Result<void> SpawnActors(World& world, Span<const FoliageActorSpawn> spawns) noexcept override;
     Result<void> DestroyActors(World& world, Span<const ObjectHandle> actors) noexcept override;
     void Record(World& world) noexcept override;

@@ -16,6 +16,28 @@ ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::FoliageWorldSubsystem)
 
 namespace rocks {
 
+#if ROCKS_WITH_EDITOR_DATA
+namespace {
+
+void AddFoliageActor(Array<ObjectHandle>& list, ObjectHandle actor, StringView what) noexcept {
+    if (auto added = list.TryPushBack(actor); !added) {
+        Log::Error(foliage::LogFoliage, "A {What} of the level is ignored: {Error}", what,
+                   ErrorCodeName(added.Error()));
+    }
+}
+
+void RemoveFoliageActor(Array<ObjectHandle>& list, ObjectHandle actor) noexcept {
+    for (usize index = 0; index < list.Size(); ++index) {
+        if (list[index] == actor) {
+            (void)list.TryRemoveAt(index);
+            return;
+        }
+    }
+}
+
+} // namespace
+#endif
+
 FoliageWorldSubsystem::FoliageWorldSubsystem() noexcept = default;
 
 FoliageWorldSubsystem::~FoliageWorldSubsystem() = default;
@@ -137,23 +159,47 @@ Span<const ObjectHandle> FoliageWorldSubsystem::Palettes() const noexcept {
     return state_ ? state_->palettes.View() : Span<const ObjectHandle>();
 }
 
-void FoliageWorldSubsystem::RegisterPalette(ObjectHandle palette) noexcept {
-    if (!state_) {
-        return;
-    }
+Span<const ObjectHandle> FoliageWorldSubsystem::Volumes() const noexcept {
+    return state_ ? state_->volumes.View() : Span<const ObjectHandle>();
+}
 
-    if (auto added = state_->palettes.TryPushBack(palette); !added) {
-        Log::Error(foliage::LogFoliage, "The foliage palette of a level is not shown: {Error}",
-                   ErrorCodeName(added.Error()));
+Span<const ObjectHandle> FoliageWorldSubsystem::BlockingVolumes() const noexcept {
+    return state_ ? state_->blockingVolumes.View() : Span<const ObjectHandle>();
+}
+
+void FoliageWorldSubsystem::RegisterPalette(ObjectHandle palette) noexcept {
+    if (state_) {
+        AddFoliageActor(state_->palettes, palette, "foliage palette");
     }
 }
 
 void FoliageWorldSubsystem::UnregisterPalette(ObjectHandle palette) noexcept {
-    for (usize index = 0; state_ && index < state_->palettes.Size(); ++index) {
-        if (state_->palettes[index] == palette) {
-            (void)state_->palettes.TryRemoveAt(index);
-            return;
-        }
+    if (state_) {
+        RemoveFoliageActor(state_->palettes, palette);
+    }
+}
+
+void FoliageWorldSubsystem::RegisterVolume(ObjectHandle volume) noexcept {
+    if (state_) {
+        AddFoliageActor(state_->volumes, volume, "foliage volume");
+    }
+}
+
+void FoliageWorldSubsystem::UnregisterVolume(ObjectHandle volume) noexcept {
+    if (state_) {
+        RemoveFoliageActor(state_->volumes, volume);
+    }
+}
+
+void FoliageWorldSubsystem::RegisterBlockingVolume(ObjectHandle volume) noexcept {
+    if (state_) {
+        AddFoliageActor(state_->blockingVolumes, volume, "foliage blocking volume");
+    }
+}
+
+void FoliageWorldSubsystem::UnregisterBlockingVolume(ObjectHandle volume) noexcept {
+    if (state_) {
+        RemoveFoliageActor(state_->blockingVolumes, volume);
     }
 }
 #endif

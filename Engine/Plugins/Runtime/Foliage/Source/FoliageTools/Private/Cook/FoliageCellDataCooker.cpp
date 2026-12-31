@@ -135,7 +135,7 @@ Result<bool> IsUnusedByServer(CookContext& context, const AssetId& type) noexcep
     });
 }
 
-// 편집 행을 읽는다. 바닥 번호는 쿠킹에 쓰지 않으므로 보지 않는다.
+// 편집 행을 읽는다. 바닥과 볼륨의 번호는 쿠킹에 쓰지 않으므로 보지 않는다.
 Result<Array<FoliageEditBlock>> ReadFoliageEditBlocks(const LevelComponentCookInput& input,
                                                       usize typeCount) noexcept {
     if (input.row->bytes.IsEmpty()) {
@@ -144,7 +144,8 @@ Result<Array<FoliageEditBlock>> ReadFoliageEditBlocks(const LevelComponentCookIn
                               : Result<Array<FoliageEditBlock>>::Failure(ErrorCode::CorruptData);
     }
 
-    return FoliageEditDataFormat::TryRead(input.row->bytes, typeCount, FoliageInstance::NoBase);
+    return FoliageEditDataFormat::TryRead(input.row->bytes, typeCount, FoliageInstance::NoBase,
+                                          FoliageInstance::NoVolume);
 }
 
 // 정렬할 자리 하나다.

@@ -78,7 +78,7 @@ Result<FoliageInstance> MovedFoliageInstance(const FoliageInstance& before, cons
     // 손으로 정한 높이다.
     after.zOffset = 0.0f;
     // 바닥 번호는 before의 것이라 맞다.
-    auto valid = after.Validate(NumericLimits<usize>::Max());
+    auto valid = after.Validate(NumericLimits<usize>::Max(), NumericLimits<usize>::Max());
     return valid ? Out::Success(after) : Out::Failure(valid.Error());
 }
 
@@ -465,7 +465,10 @@ Result<void> FoliageEditState::Duplicate() noexcept {
         }
 
         for (usize index = group.first; index < group.last; ++index) {
-            (void)copies.TryPushBack(targets[index].before);
+            // 사본은 손으로 놓은 것이다. 볼륨을 다시 뿌려도 남는다.
+            FoliageInstance copy = targets[index].before;
+            copy.volume = FoliageInstance::NoVolume;
+            (void)copies.TryPushBack(copy);
         }
 
         const TypeId actorClass = ActorClassOf(group);

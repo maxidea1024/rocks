@@ -183,7 +183,7 @@ Result<void> CommitFoliage(World& world, FoliageChangeSink& sink, FoliageCommit&
         (void)destroyed.TryPushBack(removal.actor);
     }
 
-    if (auto prepared = sink.Prepare(world, Move(commit.changes), Move(commit.bases)); !prepared) {
+    if (auto prepared = sink.Prepare(world, Move(commit.changes), Move(commit.rows)); !prepared) {
         return prepared;
     }
 

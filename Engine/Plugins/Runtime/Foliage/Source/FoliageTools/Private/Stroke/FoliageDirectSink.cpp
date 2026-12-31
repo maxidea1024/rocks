@@ -32,7 +32,7 @@ void FoliageDirectSink::Discard(World& world, Span<const ObjectHandle> actors) n
 }
 
 Result<void> FoliageDirectSink::Prepare(World&, Array<FoliageBlockChange>&&,
-                                        Array<FoliageBaseChange>&&) noexcept {
+                                        FoliageRowChanges&&) noexcept {
     return Result<void>::Success();
 }
 

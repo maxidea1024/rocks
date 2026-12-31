@@ -117,7 +117,7 @@ Result<FoliageInstance> MovedWithFoliageBase(const FoliageInstance& instance, co
 
     const Transform ground(Quatd(now.rotation), moved.Value(), Vec3d(now.scale));
     now.position = Vector3<float>(ground.TransformPoint(Vec3d(0.0, 0.0, raised)));
-    auto valid = now.Validate(NumericLimits<usize>::Max());
+    auto valid = now.Validate(NumericLimits<usize>::Max(), NumericLimits<usize>::Max());
     return valid ? Out::Success(now) : Out::Failure(valid.Error());
 }
 

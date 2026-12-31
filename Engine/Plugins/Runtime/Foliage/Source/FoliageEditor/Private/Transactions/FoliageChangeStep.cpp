@@ -26,6 +26,11 @@ Result<void> ApplyRecordedFoliage(World& world, const FoliageBaseChange& change,
     return ApplyFoliageBaseChange(world, change, toBefore);
 }
 
+Result<void> ApplyRecordedFoliage(World& world, const FoliageVolumeChange& change,
+                                  bool toBefore) noexcept {
+    return ApplyFoliageVolumeChange(world, change, toBefore);
+}
+
 template <class Change>
 Result<void> TakeFoliageChanges(World& world, Array<Change>&& changes, FoliageStepLevels& levels,
                                 Array<FoliageChangeStep::Entry<Change>>& out) noexcept {
@@ -50,31 +55,43 @@ usize FoliageRowBytes(const FoliageBaseRef& row) noexcept {
     return sizeof(FoliageBaseRef) + row.component.subPath.ByteCount();
 }
 
+usize FoliageRowBytes(const SoftEntityId& row) noexcept {
+    return sizeof(SoftEntityId) + row.subPath.ByteCount();
+}
+
 } // namespace
 
 FoliageChangeStep::FoliageChangeStep(World& world, Array<BlockEntry>&& blocks,
-                                     Array<BaseEntry>&& bases, FoliageStepLevels&& levels) noexcept
-    : world_(&world), blocks_(Move(blocks)), bases_(Move(bases)), levels_(Move(levels)) {
+                                     Array<BaseEntry>&& bases, Array<VolumeEntry>&& volumes,
+                                     FoliageStepLevels&& levels) noexcept
+    : world_(&world), blocks_(Move(blocks)), bases_(Move(bases)), volumes_(Move(volumes)),
+      levels_(Move(levels)) {
 }
 
 Result<UniquePtr<editor::StructuralStep>>
 FoliageChangeStep::Make(World& world, Array<FoliageBlockChange>&& changes,
-                        Array<FoliageBaseChange>&& bases) noexcept {
+                        FoliageRowChanges&& rows) noexcept {
     using Out = Result<UniquePtr<editor::StructuralStep>>;
     Array<BlockEntry> blockEntries(FoliageAllocator());
     Array<BaseEntry> baseEntries(FoliageAllocator());
+    Array<VolumeEntry> volumeEntries(FoliageAllocator());
     FoliageStepLevels levels;
     auto taken = TakeFoliageChanges(world, Move(changes), levels, blockEntries);
     if (taken) {
-        taken = TakeFoliageChanges(world, Move(bases), levels, baseEntries);
+        taken = TakeFoliageChanges(world, Move(rows.bases), levels, baseEntries);
+    }
+
+    if (taken) {
+        taken = TakeFoliageChanges(world, Move(rows.volumes), levels, volumeEntries);
     }
 
     if (!taken) {
         return Out::Failure(taken.Error());
     }
 
-    auto made = UniquePtr<FoliageChangeStep>::TryMake(FoliageAllocator(), world, Move(blockEntries),
-                                                      Move(baseEntries), Move(levels));
+    auto made =
+        UniquePtr<FoliageChangeStep>::TryMake(FoliageAllocator(), world, Move(blockEntries),
+                                              Move(baseEntries), Move(volumeEntries), Move(levels));
     if (!made) {
         return Out::Failure(made.Error());
     }
@@ -118,6 +135,7 @@ Result<void> FoliageChangeStep::Apply(bool toRedoSide) noexcept {
     auto first = Result<void>::Success();
     ApplyEach(blocks_, toRedoSide, first);
     ApplyEach(bases_, toRedoSide, first);
+    ApplyEach(volumes_, toRedoSide, first);
     return first;
 }
 
@@ -165,7 +183,8 @@ Result<bool> FoliageChangeStep::RemapObjects(const editor::ObjectRemapTable& tab
 
     const bool hasBlocks = RemapEach(blocks_, table);
     const bool hasBases = RemapEach(bases_, table);
-    return Result<bool>::Success(remapped.Value() || hasBlocks || hasBases);
+    const bool hasVolumes = RemapEach(volumes_, table);
+    return Result<bool>::Success(remapped.Value() || hasBlocks || hasBases || hasVolumes);
 }
 
 usize FoliageChangeStep::SnapshotBytes() const noexcept {
@@ -178,6 +197,10 @@ usize FoliageChangeStep::SnapshotBytes() const noexcept {
     }
 
     for (const BaseEntry& entry : bases_) {
+        bytes += FoliageRowBytes(entry.change.before) + FoliageRowBytes(entry.change.after);
+    }
+
+    for (const VolumeEntry& entry : volumes_) {
         bytes += FoliageRowBytes(entry.change.before) + FoliageRowBytes(entry.change.after);
     }
 

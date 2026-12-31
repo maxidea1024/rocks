@@ -126,7 +126,7 @@ UE는 볼륨의 값 `TileOverlap`(기본 0)으로 이음매를 다스린다. 0�
 
 ## 13.5 볼륨
 
-**`FoliageVolume : Volume`**(UE `AProceduralFoliageVolume`). `ROCKS_CLASS(EditorOnly)`라 쿠킹에서 빠진다. 선언 root는 `BoxComponent`에서 파생한 `FoliageVolumeBox`다. 타일의 경계를 그리는 것(13.9절) 말고는 `NavModifierVolume`의 상자와 같다: 충돌이 없고, 내비게이션에 들지 않고, 반 크기는 100 cm다. UE는 볼륨에 `UProceduralFoliageComponent`를 붙인다. 편집기 화면에는 그것을 다른 액터에 붙이는 길이 없어, 필드를 액터에 바로 둔다.
+**`FoliageVolume : Volume`**(UE `AProceduralFoliageVolume`). `ROCKS_CLASS(EditorOnly)`라 쿠킹에서 빠진다. 선언 root는 `BoxComponent`에서 파생한 `FoliageVolumeBox`다. 타일의 경계를 그리는 것(13.9절) 말고는 `NavModifierVolume`의 상자와 같다: 충돌이 없고, 내비게이션에 들지 않고, 반 크기는 100 cm다. 선언 subobject의 타입은 편집기 전용일 수 없어 이 클래스에는 `EditorOnly`가 없다. 볼륨이 빠지면 함께 빠진다. UE는 볼륨에 `UProceduralFoliageComponent`를 붙인다. 편집기 화면에는 그것을 다른 액터에 붙이는 길이 없어, 필드를 액터에 바로 둔다.
 
 | 필드 | 기본값 | 뜻 |
 |---|---|---|
@@ -146,7 +146,7 @@ UE의 `AllowBSP`는 없다. "Load Unloaded Areas" 단추도 없다. 편집기가
 
 레벨의 객체는 에셋을 `ObjectRef`로 쥘 수 없다(`LevelSaveChecks.cpp`의 `CrossLevelReference`). 그래서 `spawner`는 소프트 참조이고, 커브는 에셋을 가리킬 수 있는 `FloatCurveSource`가 아니라 값인 `TangentCurve`다.
 
-볼륨은 `FoliageWorldSubsystem`에 등록한다(`AppendVolumes`, `AppendBlockers`). 볼륨을 찾으려고 레벨의 액터를 모두 돌지 않는다.
+볼륨은 `FoliageWorldSubsystem`에 등록한다(`Volumes`, `BlockingVolumes`). 볼륨을 찾으려고 레벨의 액터를 모두 돌지 않는다.
 
 ## 13.6 만든 볼륨의 번호
 
@@ -154,9 +154,9 @@ UE의 `AllowBSP`는 없다. "Load Unloaded Areas" 단추도 없다. 편집기가
 
 - `FoliageInstance::volume`(`uint32`, 없으면 `NoVolume = 0xffffffff`). 칸의 표 `volumes`(`Array<SoftEntityId>`, `EditorOnly` 리플렉션)의 번호다. 표로 두는 까닭은 8.4절과 같다: 레벨을 복제하면 엔티티 번호는 리플렉션 필드만 바뀐다. 인스턴스는 72에서 76 byte가 된다.
 - UE의 `ProceduralGuid`는 따로 두지 않는다. 볼륨을 복제하면 UE는 새 번호를 준다. 여기서는 엔티티 번호가 다르므로 저절로 그렇다.
-- 칸을 넘을 때, 바닥을 따라갈 때, 타입을 바꿀 때 번호를 옮긴다. 다른 칸으로 가면 그 칸의 표에서 같은 볼륨을 찾거나 더한다.
+- 칸을 넘을 때, 바닥을 따라갈 때, 타입을 바꿀 때 번호를 옮긴다. 다른 칸으로 가면 그 칸의 표에서 같은 볼륨을 찾거나 더한다. 지운 볼륨의 것이면 `NoVolume`이 된다.
 - **복제.** 바위를 복제해 함께 복제된 식생(12.4절)은 볼륨의 것이다. 다시 뿌리면 새 바위에 맞춰 새로 심긴다(UE는 바닥을 복제해도 식생을 복제하지 않는다). 식생만 골라 손으로 복제하거나 붙여 넣은 것은 `NoVolume`이다. 손으로 놓은 것이 다시 뿌릴 때 사라지지 않는다. UE는 번호까지 복사해 사라진다.
-- **볼륨 줄의 변경.** 볼륨을 지우면 표의 줄을 비운다. 비우지 않으면 레벨을 저장할 때마다 없는 엔티티의 Warning이 난다. 줄의 변경은 바닥 줄의 변경(`FoliageBaseChange`)처럼 `FoliageChangeSink::Prepare`와 `FoliageChangeStep`에 실려 되돌아온다. `BasesRevision`은 올리지 않는다. 바닥 따라가기가 그 값이 바뀐 칸을 건너뛰기 때문이다.
+- **볼륨 줄의 변경.** 볼륨을 지우면 표의 줄을 비운다. 비우지 않으면 레벨을 저장할 때마다 없는 엔티티의 Warning이 난다. 줄의 변경은 `FoliageVolumeChange`다. 바닥 줄의 변경과 함께 `FoliageRowChanges`로 묶여 `FoliageChangeSink::Prepare`와 `FoliageChangeStep`에 실려 되돌아온다. `BasesRevision`은 올리지 않는다. 바닥 따라가기가 그 값이 바뀐 칸을 건너뛰기 때문이다.
 - 정리(`FoliageCleanup`)는 쓰지 않는 줄을 빼고 번호를 다시 매긴다. 바닥 표와 같은 길이다. 줄이 비었거나 볼륨을 찾을 수 없는데 식생이 남아 있으면 그 식생을 `NoVolume`으로 바꾼다.
 - `FoliageEditDataFormat`의 판을 2로 올려 번호의 열을 더한다. 묶음(타입)마다 모두 `NoVolume`이면 깃발만 적는다. 손으로 칠한 식생은 커지지 않는다. 판 1도 읽고, 그때는 모두 `NoVolume`이다. 크기를 미리 재는 검사 둘(`InstanceBytes`)도 판과 깃발을 본다.
 

@@ -15,7 +15,9 @@ namespace {
 
 constexpr uint8 FoliageEditMagic[] = {'F', 'O', 'L', 'E'};
 constexpr usize FoliageEditHeaderBytes = sizeof(FoliageEditMagic) + sizeof(uint16) + sizeof(uint32);
-constexpr usize FoliageEditBlockBytes = 2 * sizeof(uint32);
+constexpr usize FoliageEditBlockBytes = 2 * sizeof(uint32) + sizeof(uint8);
+// 열 깃발과 볼륨 번호가 생긴 판이다.
+constexpr uint16 FoliageVolumesVersion = 2;
 
 void WriteFoliageVector(ByteWriter& writer, const Vector3<float>& value) noexcept {
     writer.WriteF32LE(value.x);
@@ -47,9 +49,21 @@ Quaternion<float> ReadFoliageRotation(ByteReader& reader) noexcept {
     return value;
 }
 
+bool HasFoliageVolumes(const FoliageEditBlock& block) noexcept {
+    for (const FoliageInstance& instance : block.instances) {
+        if (instance.volume != FoliageInstance::NoVolume) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 void WriteFoliageBlock(ByteWriter& writer, const FoliageEditBlock& block) noexcept {
+    const bool hasVolumes = HasFoliageVolumes(block);
     writer.WriteU32LE(block.nextId);
     writer.WriteU32LE(static_cast<uint32>(block.instances.Size()));
+    writer.WriteU8(hasVolumes ? FoliageEditDataFormat::HasVolumes : uint8{0});
     for (const FoliageInstance& instance : block.instances) {
         writer.WriteU32LE(instance.id);
     }
@@ -81,9 +95,18 @@ void WriteFoliageBlock(ByteWriter& writer, const FoliageEditBlock& block) noexce
     for (const FoliageInstance& instance : block.instances) {
         writer.WriteU32LE(instance.base);
     }
+
+    if (!hasVolumes) {
+        return;
+    }
+
+    for (const FoliageInstance& instance : block.instances) {
+        writer.WriteU32LE(instance.volume);
+    }
 }
 
-void ReadFoliageColumns(ByteReader& reader, Array<FoliageInstance>& instances) noexcept {
+void ReadFoliageColumns(ByteReader& reader, bool hasVolumes,
+                        Array<FoliageInstance>& instances) noexcept {
     for (FoliageInstance& instance : instances) {
         instance.id = reader.ReadU32LE();
     }
@@ -115,16 +138,29 @@ void ReadFoliageColumns(ByteReader& reader, Array<FoliageInstance>& instances) n
     for (FoliageInstance& instance : instances) {
         instance.base = reader.ReadU32LE();
     }
+
+    if (!hasVolumes) {
+        return;
+    }
+
+    for (FoliageInstance& instance : instances) {
+        instance.volume = reader.ReadU32LE();
+    }
 }
 
-Result<void> ReadFoliageBlock(ByteReader& reader, usize baseCount,
-                              FoliageEditBlock& block) noexcept {
+Result<void> ReadFoliageBlock(ByteReader& reader, uint16 version, usize baseCount,
+                              usize volumeCount, FoliageEditBlock& block) noexcept {
     const auto corrupt = []() noexcept { return Result<void>::Failure(ErrorCode::CorruptData); };
     block.nextId = reader.ReadU32LE();
     const uint32 count = reader.ReadU32LE();
+    const uint8 columns = version >= FoliageVolumesVersion ? reader.ReadU8() : uint8{0};
+    const bool hasVolumes = (columns & FoliageEditDataFormat::HasVolumes) != 0;
+    const usize instanceBytes = FoliageEditDataFormat::InstanceBytes +
+                                (hasVolumes ? FoliageEditDataFormat::VolumeBytes : 0);
     // 수를 믿고 할당하기 전에 남은 byte와 견준다.
     if (reader.Failed() || block.nextId < FoliageEditBlock::FirstId ||
-        count > reader.Remaining() / FoliageEditDataFormat::InstanceBytes) {
+        (columns & ~FoliageEditDataFormat::HasVolumes) != 0 ||
+        count > reader.Remaining() / instanceBytes) {
         return corrupt();
     }
 
@@ -132,11 +168,11 @@ Result<void> ReadFoliageBlock(ByteReader& reader, usize baseCount,
         return resized;
     }
 
-    ReadFoliageColumns(reader, block.instances);
+    ReadFoliageColumns(reader, hasVolumes, block.instances);
     uint32 previous = 0;
     for (const FoliageInstance& instance : block.instances) {
         if (instance.id <= previous || instance.id >= block.nextId ||
-            !instance.Validate(baseCount)) {
+            !instance.Validate(baseCount, volumeCount)) {
             return corrupt();
         }
 
@@ -156,7 +192,9 @@ Result<void> FoliageEditDataFormat::TryWrite(Span<const FoliageEditBlock> blocks
     bool fits = blocks.Size() <= MaxCount;
     for (const FoliageEditBlock& block : blocks) {
         fits = fits && block.instances.Size() <= MaxCount;
-        bytes += FoliageEditBlockBytes + block.instances.Size() * InstanceBytes;
+        bytes +=
+            FoliageEditBlockBytes +
+            block.instances.Size() * (InstanceBytes + (HasFoliageVolumes(block) ? VolumeBytes : 0));
     }
 
     if (!fits) {
@@ -184,8 +222,8 @@ Result<void> FoliageEditDataFormat::TryWrite(Span<const FoliageEditBlock> blocks
 }
 
 Result<Array<FoliageEditBlock>> FoliageEditDataFormat::TryRead(Span<const uint8> bytes,
-                                                               usize blockCount,
-                                                               usize baseCount) noexcept {
+                                                               usize blockCount, usize baseCount,
+                                                               usize volumeCount) noexcept {
     using Out = Result<Array<FoliageEditBlock>>;
     ByteReader reader(bytes);
     for (const uint8 expected : FoliageEditMagic) {
@@ -214,7 +252,7 @@ Result<Array<FoliageEditBlock>> FoliageEditDataFormat::TryRead(Span<const uint8>
     }
 
     for (FoliageEditBlock& block : blocks) {
-        if (auto read = ReadFoliageBlock(reader, baseCount, block); !read) {
+        if (auto read = ReadFoliageBlock(reader, version, baseCount, volumeCount, block); !read) {
             return Out::Failure(read.Error());
         }
     }

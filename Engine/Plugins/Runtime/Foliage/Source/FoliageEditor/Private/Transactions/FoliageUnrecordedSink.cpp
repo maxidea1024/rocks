@@ -17,9 +17,9 @@ bool FoliageUnrecordedSink::CanEdit(World& world, ObjectHandle level) noexcept {
 }
 
 Result<void> FoliageUnrecordedSink::Prepare(World& world, Array<FoliageBlockChange>&& changes,
-                                            Array<FoliageBaseChange>&& bases) noexcept {
+                                            FoliageRowChanges&& rows) noexcept {
     // 단계는 어느 패키지가 바뀌었는지 묻는 데만 쓰고 버린다.
-    auto step = FoliageChangeStep::Make(world, Move(changes), Move(bases));
+    auto step = FoliageChangeStep::Make(world, Move(changes), Move(rows));
     if (!step) {
         return Result<void>::Failure(step.Error());
     }

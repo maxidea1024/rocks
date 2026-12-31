@@ -18,6 +18,8 @@
 #include <FoliageTools/Search/FoliageRowKey.h>
 #include <FoliageTools/Stroke/FoliageBaseChange.h>
 #include <FoliageTools/Stroke/FoliageBlockChange.h>
+#include <FoliageTools/Stroke/FoliageRowChanges.h>
+#include <FoliageTools/Stroke/FoliageVolumeChange.h>
 #include <Object/ObjectHandle.h>
 #include <Object/SoftObjectRef.h>
 #include <Meta/TypeSchema.h>
@@ -56,6 +58,10 @@ public:
     // 칸의 바닥 base의 줄을 value로 바꾼다. 그 바닥의 식생은 부르는 쪽이 Set으로 옮긴다. 오류(
     // 그대로다): FoliageCellComponent::SetBase의 오류.
     Result<void> SetBase(ObjectHandle cell, uint32 base, const FoliageBaseRef& value) noexcept;
+
+    // 칸의 볼륨 volume의 줄을 value로 바꾼다. 그 볼륨의 식생은 부르는 쪽이 지운다. 오류(그대로다):
+    // FoliageCellComponent::SetVolume의 오류.
+    Result<void> SetVolume(ObjectHandle cell, uint32 volume, const SoftEntityId& value) noexcept;
 
     // MoveTo가 옮긴 식생의 Actor를 어떻게 할지다.
     enum class MovedActors : uint8 {
@@ -121,8 +127,9 @@ private:
     // 없으면 만든다.
     Result<Edit*> FindEdit(ObjectHandle cell, uint32 block) noexcept;
     Result<void> BuildChange(const Edit& edit, FoliageBlockChange& out) const noexcept;
-    // 바뀐 바닥의 줄을 out에 더한다. 없어진 칸의 것은 빠진다.
+    // 바뀐 바닥과 볼륨의 줄을 out에 더한다. 없어진 칸의 것은 빠진다.
     Result<void> BuildBaseChanges(Array<FoliageBaseChange>& out) const noexcept;
+    Result<void> BuildVolumeChanges(Array<FoliageVolumeChange>& out) const noexcept;
     // 더한 식생 가운데 Actor가 없는 것마다 Actor의 번호를 정해 칸의 표에 적는다.
     Result<void> AssignActors(const Edit& edit) noexcept;
 
@@ -135,6 +142,8 @@ private:
     // 고친 바닥의 처음 줄이다. after는 기록할 때 채운다.
     Array<FoliageBaseChange> bases_{FoliageAllocator()};
     HashSet<FoliageRowKey> knownBases_{FoliageAllocator()};
+    // 고친 볼륨의 처음 줄이다. 몇 되지 않으므로 차례로 찾는다.
+    Array<FoliageVolumeChange> volumes_{FoliageAllocator()};
     FoliageStrokeActors actors_;
 };
 

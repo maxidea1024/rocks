@@ -210,7 +210,7 @@ TEST(FoliageEditor_DiscardedEditIsCanceled) {
     auto cell = rig.sink.SpawnCell(bench.Current(), key);
     REQUIRE(cell);
     REQUIRE(rig.sink.Prepare(bench.Current(), Array<FoliageBlockChange>(FoliageAllocator()),
-                             Array<FoliageBaseChange>(FoliageAllocator())));
+                             FoliageRowChanges{}));
     rig.sink.Discard(bench.Current(), {});
     rig.sink.End(true);
     CHECK(rig.History().UndoCount() == 0 && bench.CountCells() == 0);
@@ -257,7 +257,7 @@ TEST(FoliageEditor_RecordGrowsWithTheChange) {
     (void)bench.surface.AddPlate(0.0);
     REQUIRE(bench.PaintOnce(0.0, 0.0) == BrushCount);
     auto painted =
-        FoliageChangeStep::Make(bench.Current(), Move(bench.sink.changes), Move(bench.sink.bases));
+        FoliageChangeStep::Make(bench.Current(), Move(bench.sink.changes), Move(bench.sink.rows));
     REQUIRE(painted);
     CHECK(painted.Value()->SnapshotBytes() == BrushCount * sizeof(FoliageInstance));
     CHECK(painted.Value()->BoxCount() == 1 && !painted.Value()->TouchesObjects());
@@ -267,7 +267,7 @@ TEST(FoliageEditor_RecordGrowsWithTheChange) {
     FoliageInstanceEdit edit = BeginEdit(bench, Span<const FoliageInstanceKey>(&keys[0], 1));
     REQUIRE(edit.Move(Shift(0.0, 0.0, 5.0)) && edit.Finish(changes));
     auto moved =
-        FoliageChangeStep::Make(bench.Current(), Move(bench.sink.changes), Move(bench.sink.bases));
+        FoliageChangeStep::Make(bench.Current(), Move(bench.sink.changes), Move(bench.sink.rows));
     REQUIRE(moved);
     CHECK(moved.Value()->SnapshotBytes() == 2 * sizeof(FoliageInstance));
 
@@ -288,9 +288,9 @@ TEST(FoliageEditor_BaseRowsAreRecorded) {
     FoliageBaseRef rock(FoliageAllocator());
     rock.component.entity = Guid{7, 7};
     REQUIRE(rock.component.subPath.TryAssign("mesh"));
-    Array<FoliageBaseChange> rows(FoliageAllocator());
-    REQUIRE(rows.TryEmplaceBack());
-    FoliageBaseChange& row = rows[0];
+    FoliageRowChanges rows;
+    REQUIRE(rows.bases.TryEmplaceBack());
+    FoliageBaseChange& row = rows.bases[0];
     row.cell = cell;
     REQUIRE(rock.CopyTo(row.before));
     rock.worldTransform.translation = Vec3d(10.0, 0.0, 0.0);
@@ -337,7 +337,7 @@ TEST(FoliageEditor_ChangeStepFollowsReloadedCells) {
     const ObjectHandle first = bench.sink.changes[0].cell;
     const ObjectHandle second = bench.sink.changes[1].cell;
     const usize lost = bench.sink.changes[1].after.Size() * sizeof(FoliageInstance);
-    auto step = FoliageChangeStep::Make(world, Move(bench.sink.changes), Move(bench.sink.bases));
+    auto step = FoliageChangeStep::Make(world, Move(bench.sink.changes), Move(bench.sink.rows));
     REQUIRE(step);
     const usize bytes = step.Value()->SnapshotBytes();
 

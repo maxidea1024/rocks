@@ -188,12 +188,21 @@ ObjectHandle PlantCell(World& world, ObjectHandle level, ObjectHandle ground) no
             }
 
             FoliageInstance instances[4];
+            // 심은 볼륨으로도 바닥 Actor를 적는다. 표는 어느 Actor인지 보지 않는다.
+            SoftEntityId volume(FoliageAllocator());
+            volume.entity = base.component.entity;
+            auto owner = cell.FindOrAddVolume(volume);
+            if (!owner) {
+                return false;
+            }
+
             for (uint32 index = 0; index < 4; ++index) {
                 instances[index].position =
                     Vector3<float>(100.0f * static_cast<float>(index), -5.0f, 0.25f);
                 instances[index].scale = Vector3<float>(1.0f, 1.5f, 2.0f);
                 instances[index].base = number.Value();
                 instances[index].flags = FoliageInstance::AlignToNormal;
+                instances[index].volume = index == 3 ? owner.Value() : FoliageInstance::NoVolume;
             }
 
             Array<uint32> ids(FoliageAllocator());
@@ -214,7 +223,8 @@ ObjectHandle PlantCell(World& world, ObjectHandle level, ObjectHandle ground) no
 bool IsPlanted(World& world, ObjectHandle actor) noexcept {
     return WithFoliage(world, actor, [](FoliageCellComponent& cell) noexcept {
         if (cell.Types().Size() != 2 || cell.Blocks().Size() != 2 || cell.Bases().Size() != 1 ||
-            !(cell.Types()[0] == TypeRef(GrassId)) || !(cell.Types()[1] == TypeRef(RockId))) {
+            cell.Volumes().Size() != 1 || !(cell.Types()[0] == TypeRef(GrassId)) ||
+            !(cell.Types()[1] == TypeRef(RockId))) {
             return false;
         }
 
@@ -235,6 +245,7 @@ bool IsPlanted(World& world, ObjectHandle actor) noexcept {
             expected.scale = Vector3<float>(1.0f, 1.5f, 2.0f);
             expected.base = 0;
             expected.flags = FoliageInstance::AlignToNormal;
+            expected.volume = index == 2 ? 0 : FoliageInstance::NoVolume;
             if (!(grass[index] == expected)) {
                 return false;
             }
@@ -403,7 +414,8 @@ TEST(FoliageTools_CellSurvivesLevelSaveAndOpen) {
     CHECK(base.object == RootOf(*world, world->FindActorByEntityId(groundEntity)));
     CHECK(WithFoliage(*world, cell, [&groundEntity](FoliageCellComponent& foliage) noexcept {
         return foliage.Bases()[0].worldTransform.translation == Vec3d(10.0, 20.0, 30.0) &&
-               foliage.FindActor(1, 1) == groundEntity;
+               foliage.FindActor(1, 1) == groundEntity &&
+               foliage.Volumes()[0].entity == groundEntity;
     }));
 
     auto empty = FindFoliageCell(*world, KeyAt(level, IntVec2(0, 0)));
@@ -545,7 +557,7 @@ TEST(FoliageTools_CellFollowsLevelDuplicate) {
     CHECK(!base.object.IsNull() &&
           base.object == RootOf(*world, world->FindActorByEntityId(copied)));
     CHECK(WithFoliage(*world, cell, [&copied](FoliageCellComponent& foliage) noexcept {
-        return foliage.FindActor(1, 1) == copied;
+        return foliage.FindActor(1, 1) == copied && foliage.Volumes()[0].entity == copied;
     }));
 }
 

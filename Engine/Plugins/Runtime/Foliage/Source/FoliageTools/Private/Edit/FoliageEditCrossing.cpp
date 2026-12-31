@@ -46,6 +46,36 @@ Result<uint32> CopyFoliageBase(World& world, ObjectHandle from, uint32 number,
     });
 }
 
+// from의 볼륨 number와 같은 볼륨의 to에서의 번호다. 지운 볼륨이면 NoVolume이다. 둘 다 같은 Level의
+// 칸이다.
+Result<uint32> CopyFoliageVolumeRow(World& world, ObjectHandle from, uint32 number,
+                                    ObjectHandle to) noexcept {
+    using Out = Result<uint32>;
+    SoftEntityId volume(FoliageAllocator());
+    auto read = world.With<FoliageCellComponent>(
+        from, [&](const FoliageCellComponent& component) noexcept -> Result<void> {
+            if (number >= component.Volumes().Size()) {
+                return Result<void>::Failure(ErrorCode::NotFound);
+            }
+
+            const SoftEntityId& source = component.Volumes()[number];
+            volume.entity = source.entity;
+            return volume.subPath.TryAssign(source.subPath.View());
+        });
+    if (!read) {
+        return Out::Failure(read.Error());
+    }
+
+    if (volume.IsNull()) {
+        return Out::Success(FoliageInstance::NoVolume);
+    }
+
+    return world.With<FoliageCellComponent>(to,
+                                            [&volume](FoliageCellComponent& component) noexcept {
+                                                return component.FindOrAddVolume(volume);
+                                            });
+}
+
 // from의 묶음 block과 같은 종류의 to에서의 묶음이다.
 Result<uint32> CopyFoliageBlockType(World& world, ObjectHandle from, uint32 block,
                                     ObjectHandle to) noexcept {
@@ -199,8 +229,9 @@ Result<void> FoliageEditState::CrossTo(Span<const Crossing> crossings) noexcept 
         return reserved;
     }
 
-    // 옛 바닥 번호 → 새 바닥 번호다.
+    // 옛 바닥 번호 → 새 바닥 번호다. 볼륨도 같다.
     HashMap<uint32, uint32> bases(FoliageAllocator());
+    HashMap<uint32, uint32> volumes(FoliageAllocator());
     for (const Crossing& crossing : crossings) {
         const Target& target = targets[crossing.target];
         FoliageInstance instance = target.now;
@@ -223,6 +254,25 @@ Result<void> FoliageEditState::CrossTo(Span<const Crossing> crossings) noexcept 
             }
 
             instance.base = *known;
+        }
+
+        if (instance.volume != FoliageInstance::NoVolume) {
+            const uint32* known = volumes.Find(instance.volume);
+            if (known == nullptr) {
+                auto volume =
+                    CopyFoliageVolumeRow(world, from.component, instance.volume, to.Value());
+                if (!volume) {
+                    return Out::Failure(volume.Error());
+                }
+
+                if (auto added = volumes.Insert(instance.volume, volume.Value()); !added) {
+                    return Out::Failure(added.Error());
+                }
+
+                known = volumes.Find(instance.volume);
+            }
+
+            instance.volume = *known;
         }
 
         (void)ids.TryPushBack(target.key.id);

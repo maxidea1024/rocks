@@ -165,12 +165,12 @@ void FoliageEditorSink::Discard(World& world, Span<const ObjectHandle> actors) n
 }
 
 Result<void> FoliageEditorSink::Prepare(World& world, Array<FoliageBlockChange>&& changes,
-                                        Array<FoliageBaseChange>&& bases) noexcept {
+                                        FoliageRowChanges&& rows) noexcept {
     if (auto recording = CheckRecording(); !recording) {
         return recording;
     }
 
-    auto made = FoliageChangeStep::Make(world, Move(changes), Move(bases));
+    auto made = FoliageChangeStep::Make(world, Move(changes), Move(rows));
     if (!made) {
         return Result<void>::Failure(made.Error());
     }

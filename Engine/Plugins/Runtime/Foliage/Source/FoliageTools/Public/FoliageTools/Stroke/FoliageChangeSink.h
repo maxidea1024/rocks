@@ -8,8 +8,8 @@
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <FoliageTools/Actors/FoliageActorSpawn.h>
-#include <FoliageTools/Stroke/FoliageBaseChange.h>
 #include <FoliageTools/Stroke/FoliageBlockChange.h>
+#include <FoliageTools/Stroke/FoliageRowChanges.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks {
@@ -45,11 +45,11 @@ public:
     // 이미 없는 Actor는 건너뛴다. actors가 비어 있어도 부른다.
     virtual void Discard(World& world, Span<const ObjectHandle> actors) noexcept = 0;
 
-    // 끝난 획의 기록을 넘긴다. bases는 바닥 표에서 바뀐 줄이고, 바닥을 따라간 때(12.3절)에만 있다.
-    // 뒤의 Record가 실패할 수 없도록 여기서 단계를 다 만들고 자리를 잡는다. 인스턴스와 바닥은 이미
-    // after의 상태다. 오류를 주면 아무것도 기록하지 않아야 한다.
+    // 끝난 획의 기록을 넘긴다. rows는 바닥과 볼륨의 표에서 바뀐 줄이다. 뒤의 Record가 실패할 수
+    // 없도록 여기서 단계를 다 만들고 자리를 잡는다. 인스턴스와 줄은 이미 after의 상태다. 오류를
+    // 주면 아무것도 기록하지 않아야 한다.
     virtual Result<void> Prepare(World& world, Array<FoliageBlockChange>&& changes,
-                                 Array<FoliageBaseChange>&& bases) noexcept = 0;
+                                 FoliageRowChanges&& rows) noexcept = 0;
 
     // spawns의 Actor를 모두 만든다(PrepareFoliageActor를 거친다). 칸의 표는 이미 그 entityGuid를
     // 가리킨다. 오류를 주면 하나도 남기지 않아야 한다. 되돌리기가 있는 sink는 한 단계로 기록한다.
