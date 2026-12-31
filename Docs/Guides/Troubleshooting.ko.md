@@ -479,7 +479,7 @@
   - **가능성이 낮은 것:** 묶인 텍스처가 없을 때 셰이더가 선언한 차원과 상관없이 2D 흰 텍스처를 대신 묶는 길(`BoundTexture`, `SetTexture`). lavapipe로 같은 장면을 돌리며 중단점을 걸었더니 한 번도 지나지 않았다. 1060에서는 확인하지 않았다.
   - **다시 보면:** 먼저 System 기록에서 `nvlddmkm` 오류를 찾는다. 있으면 드라이버를 다시 시작하고(`Win+Ctrl+Shift+B`) 같은 실행 파일로 다시 돌린다. 그래도 깨지면 코드 문제이므로 그 실행 파일과 쿠킹 결과를 지우지 않고 남긴다.
   - **주의:** 손실이 나면 같은 GPU를 쓰던 다른 시험도 실패할 수 있다. 반복해서 돌리는 스크립트는 첫 손실에서 멈추게 한다.
-  - **주의:** `--self-test-device=d3d12`를 줘도 `--self-test`는 월드 화면 시험의 Vulkan 자식을 띄운다. 빼려면 `--renderer-self-test`를 쓰거나 `VK_DRIVER_FILES`를 없는 파일로 지정한다.
+  - **주의:** `--self-test`는 창을 여는 검사에서 Vulkan 자식도 띄운다. 빼려면 `--self-test-device=d3d12`처럼 장치를 고른다. 렌더러 개정 847(2026-12-31)보다 앞의 빌드는 장치를 골라도 띄우므로 `VK_DRIVER_FILES`를 없는 파일로 지정한다.
 
 ### 5.4 GPU trace에 빠진 프레임이 많다
 
@@ -965,9 +965,10 @@
 
 ### 7.39 `.rmaterial`을 고쳤는데 시험 장면이 그대로다
 
-- **증상:** 스킨 용도(SkinnedMesh)를 더했는데 스킨 메시가 기본 머티리얼로 나온다.
+- **증상:** 스킨 용도(SkinnedMesh)를 더했는데 스킨 메시가 기본 머티리얼로 나온다. 가리키는 에셋이 없어진 옛 `.rasset`이면 머티리얼이 `MissingDependency`로 실패한다.
 - **원인:** 쿠킹은 `.rmaterial`이 아니라 임포트한 `.rasset`을 읽는다. 다시 가져오지 않으면 옛 내용으로 쿠킹한다.
-- **고침:** `RocksCommandlet asset-reimport /Game/Materials/<이름> --source=<rmaterial> --project=<rproject>`로 다시 가져오고, `.rmaterial`과 `.rasset`을 함께 커밋한다.
+- **고침:** `RocksCommandlet asset-reimport /Game/Materials/<이름> --source=<rmaterial> --project=<rproject>`로 다시 가져오고, `.rmaterial`과 `.rasset`을 함께 커밋한다. `<rproject>`는 프로젝트 폴더다. Git Bash에서는 `/Game/…`이 Windows 경로로 바뀌므로 앞에 `MSYS_NO_PATHCONV=1`을 붙인다.
+- **찾는 법:** EngineTests의 `AssetDatabase_RepositoryAssetsMatchTheirSources`가 원본보다 옛것인 `.rasset`을 모두 찾아 다시 가져오는 명령과 함께 적는다. 쿠킹이 필요 없다.
 
 ### 7.40 다층 저장(layered storage)의 밝기가 CPU 기준과 1% 안팎으로 다르다
 
