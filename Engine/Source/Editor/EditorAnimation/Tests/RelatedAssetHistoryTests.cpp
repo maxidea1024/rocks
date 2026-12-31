@@ -55,7 +55,7 @@ TEST(RelatedAssetHistory_DropsOldest) {
 // 자리를 더 잡지 못해도 방금 연 에셋은 남는다.
 TEST(RelatedAssetHistory_AllocationFailure) {
     SystemAllocator system;
-    test::NFailAllocator allocator(system);
+    rocks::test::NFailAllocator allocator(system);
     RelatedAssetHistory history(allocator);
     allocator.FailFromAttempt(1);
     history.Record(Numbered(1));

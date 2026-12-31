@@ -171,7 +171,7 @@ TEST(RelatedAssetFinder_SkipsCopiesAndDuplicates) {
 TEST(RelatedAssetFinder_AllocationFailures) {
     RelatedBench bench;
     REQUIRE(bench.ready);
-    test::NFailAllocator allocator(bench.env.allocator);
+    rocks::test::NFailAllocator allocator(bench.env.allocator);
     const RelatedAssetSubject first = bench.BlendSubject();
     const RelatedAssetSubject second = bench.MeshSubject(BearId, BodyId);
     uint64 failed = 0;
