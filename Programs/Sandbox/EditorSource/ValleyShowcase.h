@@ -27,7 +27,8 @@ struct ValleyRoads;
 // 공중 항모 데모가 활공하는 골짜기다(`--showcase sky-carrier-valley` —
 // Docs/Design/SkyCarrierGlide.ko.md, SkyCarrierGlideJourney.ko.md). 스크립트가 쓴 땅과 길과 심은
 // 자리(ValleyFiles.h)를 읽어 지형, 스플라인으로 낸 길, 인스턴스 숲, 물, 먼 산, 안개를 만든다.
-// 길까지 만든 땅은 늘 valley.ground로 쓰고, 심은 자리가 그 땅에 맞춘 것이 아니면 실패한다:
+// 저장하는 실행은 길까지 만든 땅을 valley.ground로 쓰고, 화면으로 보는 실행은 그 땅을 그대로 놓는다
+// (스플라인은 편집 World에만 있다). 심은 자리가 그 땅에 맞춘 것이 아니면 실패한다:
 // valley_plants.py를 돌리고 다시 한다. `--save-level`로 /Game/SkyCarrier/Maps/L_Valley에 저장하면
 // 데모가 그 레벨을 읽는다.
 //
@@ -49,8 +50,11 @@ public:
 private:
     // /Game/SkyCarrier/Valley 아래 folder의 name 에셋이다. 없으면 까닭을 남기고 NotFound다.
     rocks::Result<rocks::AssetId> FindAsset(const char* folder, rocks::StringView name) noexcept;
-    // 지형을 만들고 길을 낸다. land는 길까지 병합한 땅으로 바뀐다.
-    rocks::Result<void> SpawnLand(rocks::World& world, const ValleyRoads& roads,
+    // land로 지형을 만든다. 병합은 하지 않는다.
+    rocks::Result<void> SpawnLand(rocks::World& world, const ValleyLand& land) noexcept;
+    // path의 길을 스플라인으로 내고 병합한다. land는 길까지 만든 땅으로 바뀐다. 편집 World에서만
+    // 된다.
+    rocks::Result<void> MakeRoads(rocks::World& world, rocks::StringView path, double extent,
                                   ValleyLand& land) noexcept;
     // 병합한 높이와 칠을 land에 읽는다.
     rocks::Result<void> ReadGround(rocks::World& world, ValleyLand& land) noexcept;
@@ -79,6 +83,7 @@ private:
     rocks::Vec3d closeEyes_[CloseViewCount];
     rocks::Vec3d closeTargets_[CloseViewCount];
     rocks::Guid terrainGuid_;
+    rocks::ObjectHandle terrain_;
     rocks::usize shot_ = 0;
     // 지금 카메라로 바꾼 프레임이다(0이면 아직 바꾸지 않았다).
     rocks::uint64 viewFrame_ = 0;

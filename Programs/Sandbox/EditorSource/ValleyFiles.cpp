@@ -121,6 +121,8 @@ Result<void> ReadFile(StringView path, const char* script, Array<uint8>& bytes) 
 }
 
 constexpr const char* RunRoads = "run Sources/Valley/valley_roads.py first";
+constexpr const char* RunSave =
+    "save the level first (--showcase sky-carrier-valley --save-level), which writes it";
 constexpr const char* RunPlants = "run Sources/Valley/valley_plants.py first";
 
 template <class T>
@@ -136,6 +138,39 @@ bool HasHeader(ByteReader& reader, const char (&magic)[4], uint32 expected = Fil
            reader.Read(version) && version == expected;
 }
 
+// 땅의 머리와 높이, 앞의 painted 층을 읽는다. 나머지 층은 비운다.
+Result<void> ReadLand(StringView path, Span<const uint8> bytes, const char (&magic)[4],
+                      usize painted, ValleyLand& out) noexcept {
+    ByteReader reader(bytes);
+    uint32 size = 0;
+    if (!HasHeader(reader, magic) || !reader.Read(size) || size < 2 || size > MaxLandSize ||
+        !reader.Read(out.cell) || !(out.cell > 0.0f)) {
+        return Fail(path, "it is not a valley land file of this kind", ErrorCode::CorruptData);
+    }
+
+    const usize count = static_cast<usize>(size) * size;
+    if (auto sized = out.heights.TryResize(count); !sized) {
+        return sized;
+    }
+
+    bool complete = reader.Read(out.heights.Data(), count * sizeof(uint16));
+    for (usize index = 0; index < ValleyLayerCount; ++index) {
+        Array<uint8>& layer = out.weights[index];
+        if (auto sized = layer.TryResize(index < painted ? count : 0); !sized) {
+            return sized;
+        }
+
+        complete = complete && reader.Read(layer.Data(), layer.Size());
+    }
+
+    if (!complete || !reader.IsAtEnd()) {
+        return Fail(path, "its size does not match its header", ErrorCode::CorruptData);
+    }
+
+    out.size = static_cast<int32>(size);
+    return Result<void>::Success();
+}
+
 } // namespace
 
 StringView ValleyPlants::Name() const noexcept {
@@ -148,35 +183,18 @@ Result<void> ReadValleyLand(Allocator& allocator, StringView path, ValleyLand& o
         return read;
     }
 
-    ByteReader reader(bytes.View());
-    uint32 size = 0;
-    if (!HasHeader(reader, LandMagic) || !reader.Read(size) || size < 2 || size > MaxLandSize ||
-        !reader.Read(out.cell) || !(out.cell > 0.0f)) {
-        return Fail(path, "it is not a valley land file", ErrorCode::CorruptData);
+    return ReadLand(path, bytes.View(), LandMagic, ValleyPaintedCount, out);
+}
+
+Result<void> ReadValleyGround(Allocator& allocator, StringView path, ValleyLand& out,
+                              ContentHash& hash) noexcept {
+    Array<uint8> bytes(allocator);
+    if (auto read = ReadFile(path, RunSave, bytes); !read) {
+        return read;
     }
 
-    const usize count = static_cast<usize>(size) * size;
-    if (auto sized = out.heights.TryResize(count); !sized) {
-        return sized;
-    }
-
-    bool complete = reader.Read(out.heights.Data(), count * sizeof(uint16));
-    out.weights[ValleyLayerCount - 1].Clear();
-    for (usize index = 0; index < ValleyPaintedCount; ++index) {
-        Array<uint8>& layer = out.weights[index];
-        if (auto sized = layer.TryResize(count); !sized) {
-            return sized;
-        }
-
-        complete = complete && reader.Read(layer.Data(), count);
-    }
-
-    if (!complete || !reader.IsAtEnd()) {
-        return Fail(path, "its size does not match its header", ErrorCode::CorruptData);
-    }
-
-    out.size = static_cast<int32>(size);
-    return Result<void>::Success();
+    hash = ContentHasher::Hash(bytes.View());
+    return ReadLand(path, bytes.View(), GroundMagic, ValleyLayerCount, out);
 }
 
 Result<void> ReadValleyRoads(Allocator& allocator, StringView path, double extent,

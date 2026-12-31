@@ -15,6 +15,7 @@
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetDatabase/ProjectLayout.h>
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
@@ -139,7 +140,8 @@ constexpr CloseView CloseViews[] = {
     {3500.0, 3580.0, 1.7, 3492.0, 3588.0, 0.4, 60.0f},
     // 물 위에서 본 건너편이다. 산이 물에 비친다.
     {4300.0, 3900.0, 6.0, 5000.0, 3400.0, 60.0, 65.0f},
-    // 길: 물가의 길을 선 높이와 낮게 나는 높이에서, 갈림길, 갈지자 비탈, 고개 앞의 굽이, 남쪽 골짜기.
+    // 길: 물가의 길을 선 높이와 낮게 나는 높이에서, 갈림길, 갈지자 비탈, 고개 앞의 굽이, 남쪽
+    // 골짜기.
     {3534.4, 3422.9, 1.7, 3558.1, 3441.2, 0.0, 60.0f},
     {3502.5, 3398.7, 18.0, 3655.3, 3576.2, 0.0, 60.0f},
     {3562.8, 2856.4, 14.0, 3717.3, 2787.6, 8.0, 60.0f},
@@ -238,35 +240,29 @@ ValleyShowcase::ValleyShowcase(Allocator& allocator, EditorPackageSet& packages,
 
 Result<void> ValleyShowcase::Populate(World& world) noexcept {
     ValleyLand land(allocator_);
-    ValleyRoads roads(allocator_);
+    ContentHash ground;
     Array<ValleyPlants> plants(allocator_);
-    String folder(allocator_);
-    if (auto named = folder.TryAppend(packages_.Layout().Root()); !named) {
-        return named;
-    }
-
-    if (auto named = folder.TryAppend(FilesFolder); !named) {
-        return named;
-    }
-
     String path(allocator_);
     const auto use = [&](StringView name) noexcept -> Result<void> {
         path.Clear();
-        if (auto named = path.TryAppend(folder.View()); !named) {
-            return named;
+        for (const StringView part : {packages_.Layout().Root(), StringView(FilesFolder), name}) {
+            if (auto named = path.TryAppend(part); !named) {
+                return named;
+            }
         }
 
-        if (auto named = path.TryAppend("/"); !named) {
-            return named;
-        }
-
-        return path.TryAppend(name);
+        return Result<void>::Success();
     };
-    if (auto named = use("valley.land"); !named) {
+    // 스플라인은 편집 World에만 있다. 게임 World(화면으로 볼 때)에는 저장하는 실행이 길까지 만들어
+    // 둔 땅을 그대로 놓는다.
+    const bool edits = world.Kind() == WorldKind::Editor;
+    if (auto named = use(edits ? "/valley.land" : "/valley.ground"); !named) {
         return named;
     }
 
-    if (auto read = ReadValleyLand(allocator_, path.View(), land); !read) {
+    if (auto read = edits ? ReadValleyLand(allocator_, path.View(), land)
+                          : ReadValleyGround(allocator_, path.View(), land, ground);
+        !read) {
         return read;
     }
 
@@ -277,26 +273,35 @@ Result<void> ValleyShowcase::Populate(World& world) noexcept {
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
-    if (auto named = use("valley.roads"); !named) {
-        return named;
-    }
-
-    if (auto read = ReadValleyRoads(allocator_, path.View(), extent, roads); !read) {
-        return read;
-    }
-
-    if (auto spawned = SpawnLand(world, roads, land); !spawned) {
+    if (auto spawned = SpawnLand(world, land); !spawned) {
         return spawned;
     }
 
-    // 심을 자리는 길까지 만든 땅에서 정한다. 땅이 달라졌으면 다시 정해야 한다.
-    ContentHash ground;
-    if (auto written = WriteValleyGround(allocator_, folder.View(), "valley.ground", land, ground);
-        !written) {
-        return written;
+    if (edits) {
+        if (auto named = use("/valley.roads"); !named) {
+            return named;
+        }
+
+        if (auto made = MakeRoads(world, path.View(), extent, land); !made) {
+            return made;
+        }
+
+        // 심을 자리는 길까지 만든 땅에서 정한다. 땅이 달라졌으면 다시 정해야 한다.
+        if (auto named = use(""); !named) {
+            return named;
+        }
+
+        if (auto written =
+                WriteValleyGround(allocator_, path.View(), "valley.ground", land, ground);
+            !written) {
+            return written;
+        }
+    } else if (auto processed = ProcessShowcaseTerrain(world, terrainGuid_, packages_);
+               !processed) {
+        return processed;
     }
 
-    if (auto named = use("valley.plants"); !named) {
+    if (auto named = use("/valley.plants"); !named) {
         return named;
     }
 
@@ -374,8 +379,7 @@ Result<AssetId> ValleyShowcase::FindAsset(const char* folder, StringView name) n
     return Result<AssetId>::Success(found.Value()->id);
 }
 
-Result<void> ValleyShowcase::SpawnLand(World& world, const ValleyRoads& roads,
-                                       ValleyLand& land) noexcept {
+Result<void> ValleyShowcase::SpawnLand(World& world, const ValleyLand& land) noexcept {
     constexpr int32 ComponentQuads = SubsectionQuads * Subsections;
     if ((land.size - 1) % ComponentQuads != 0) {
         Log::Error(LogValley, "A land of {Size} vertices does not fill whole terrain components",
@@ -436,9 +440,23 @@ Result<void> ValleyShowcase::SpawnLand(World& world, const ValleyRoads& roads,
     }
 
     terrainGuid_ = guid.Value();
-    if (auto made = SpawnValleyRoads(world, terrain.Value(), terrainGuid_, roads,
-                                     layers[ValleyLayerCount - 1].name);
-        !made) {
+    terrain_ = terrain.Value();
+    return Result<void>::Success();
+}
+
+Result<void> ValleyShowcase::MakeRoads(World& world, StringView path, double extent,
+                                       ValleyLand& land) noexcept {
+    ValleyRoads roads(allocator_);
+    if (auto read = ReadValleyRoads(allocator_, path, extent, roads); !read) {
+        return read;
+    }
+
+    auto track = world.Objects().Names()->TryIntern(StringView(LayerNames[ValleyLayerCount - 1]));
+    if (!track) {
+        return Result<void>::Failure(track.Error());
+    }
+
+    if (auto made = SpawnValleyRoads(world, terrain_, terrainGuid_, roads, track.Value()); !made) {
         return made;
     }
 

@@ -16,7 +16,7 @@ namespace sandbox {
 // 땅과 길은 Programs/Sandbox/SkyCarrierContent/Sources/Valley의 valley_roads.py가, 심은 것은
 // valley_plants.py가 쓴다. 값은 little-endian이다.
 
-// 풀, 자갈, 바위, 길이다. 땅 파일에는 앞의 셋만 있고, 길은 지형 스플라인이 칠한다.
+// 풀, 자갈, 바위, 길이다. valley.land에는 앞의 셋만 있고, 길은 지형 스플라인이 칠한다.
 inline constexpr rocks::usize ValleyLayerCount = 4;
 inline constexpr rocks::usize ValleyPaintedCount = 3;
 
@@ -33,7 +33,7 @@ struct ValleyLand {
     float cell = 0.0f;
     // 지형이 저장하는 부호다(TerrainHeightCodec, 세 축의 scale이 칸의 크기).
     rocks::Array<rocks::uint16> heights;
-    // 층의 비율이다. 읽은 땅에서는 앞의 셋이 정점마다 합 255이고 길은 비어 있다.
+    // 층의 비율이다. ReadValleyLand로 읽으면 앞의 셋이 정점마다 합 255이고 길은 비어 있다.
     rocks::Array<rocks::uint8> weights[ValleyLayerCount];
 };
 
@@ -87,6 +87,11 @@ struct ValleyPlants {
 // 오류. 까닭은 Error로 남긴다.
 rocks::Result<void> ReadValleyLand(rocks::Allocator& allocator, rocks::StringView path,
                                    ValleyLand& out) noexcept;
+
+// WriteValleyGround가 쓴 path의 땅을 네 층 모두 out에 읽는다. hash는 파일의 해시다. 오류는
+// ReadValleyLand와 같다.
+rocks::Result<void> ReadValleyGround(rocks::Allocator& allocator, rocks::StringView path,
+                                     ValleyLand& out, rocks::ContentHash& hash) noexcept;
 
 // path의 길을 out에 읽는다. extent는 땅 한 변의 길이(m)다. 오류는 ReadValleyLand와 같고, 없는
 // 조절점을 잇는 구간도 CorruptData다.
