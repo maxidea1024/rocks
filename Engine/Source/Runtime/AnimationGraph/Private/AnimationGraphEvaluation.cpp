@@ -1,9 +1,11 @@
 #include "AnimationGraphUnit.h"
+#include "AnimationPoseCaptures.h"
 
 #include <AnimationGraph/AnimationEvaluateContext.h>
 #include <AnimationGraph/AnimationGraphInstance.h>
 #include <AnimationRuntime/PoseBlend.h>
 #include <AnimationRuntime/PoseSkeleton.h>
+#include <Base/Compiler.h>
 #include <Core/Assert.h>
 #include <Core/Move.h>
 
@@ -13,6 +15,27 @@ namespace rocks {
 Result<void> AnimationGraphInstance::Evaluate(const RequiredBones& required, Pose& pose,
                                               PoseChannels& channels,
                                               const AnimationGraphEvaluation& options) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    // 노드가 받는 isQuery로 정하지 않는다. 같은 전이 그래프를 되풀이하는 평가가 그 값을 켠다.
+    if (captures_ && !options.isQuery) {
+        captures_->Begin();
+        auto evaluated = EvaluateGraph(required, pose, channels, options);
+        captures_->End(evaluated.IsOk());
+        if (captures_->IsEmpty()) {
+            captures_.Reset();
+        }
+
+        return evaluated;
+    }
+#endif
+
+    return EvaluateGraph(required, pose, channels, options);
+}
+
+Result<void>
+AnimationGraphInstance::EvaluateGraph(const RequiredBones& required, Pose& pose,
+                                      PoseChannels& channels,
+                                      const AnimationGraphEvaluation& options) noexcept {
     ROCKS_ASSERT(unit_);
     const PoseSkeleton& bones = unit_->Binding().Bones();
     ROCKS_ASSERT(pose.Local().Size() == bones.BoneCount());
@@ -96,6 +119,30 @@ Result<void> AnimationGraphUnit::EvaluateNodes(const RequiredBones& required,
 
 Result<void> AnimationGraphUnit::EvaluateNode(uint32 node, const RequiredBones& required,
                                               const AnimationGraphEvaluation& options) noexcept {
+    auto produced = ProduceNode(node, required, options);
+    if (produced) {
+        CapturePose(node, required);
+    }
+
+    return produced;
+}
+
+void AnimationGraphUnit::CapturePose([[maybe_unused]] uint32 node,
+                                     [[maybe_unused]] const RequiredBones& required) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    AnimationPoseCaptures* const captures = instance_.captures_.Get();
+    if (captures == nullptr || !captures->IsCapturing()) {
+        return;
+    }
+
+    captures->Capture({.graph = path_, .program = binding_->Data().programHash, .node = node},
+                      Program().Poses()[node].space, binding_->Bones(), required.Evaluate(),
+                      instance_.buffers_.Buffer(records_[node].output));
+#endif
+}
+
+Result<void> AnimationGraphUnit::ProduceNode(uint32 node, const RequiredBones& required,
+                                             const AnimationGraphEvaluation& options) noexcept {
     const AnimationPoseNode& pose = Program().Poses()[node];
     AnimationPoseRecord& record = records_[node];
     record.taken = false;

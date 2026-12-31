@@ -62,6 +62,11 @@ TEST(AnimationProgramMachine_LinksTheMachines) {
     CHECK(machines[0].name == env.Intern("Main") && machines[0].pose == 1);
     CHECK(machines[1].name == env.Intern("Inner") && machines[1].pose == 2);
     CHECK(!linked.Value()->UsesComponentInertia());
+    // 상태의 번호는 상태 기계 안의 것이다. 분기점에는 이름을 주지 않는다.
+    const AnimationGraphProgram& program = *linked.Value();
+    CHECK(program.FindStateName(0, 0) == env.Intern("A") && program.FindStateName(0, 1).IsNone());
+    CHECK(program.FindStateName(0, 2) == env.Intern("B") &&
+          program.FindStateName(1, 0) == env.Intern("A"));
 }
 
 // --- 형식 ---

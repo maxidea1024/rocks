@@ -83,7 +83,10 @@ constexpr CommandRow CommandRows[] = {
      Loc("AnimationPreview.Commands.RootMotionLoopAndReset", "Loop and Reset"),
      Loc("AnimationPreview.Commands.RootMotionLoopAndResetToolTip",
          "Preview mesh will consume root motion and return to the origin each time the animation "
-         "loops")}};
+         "loops")},
+    {Command::Events, Loc("AnimationPreview.Commands.Events", "Events"),
+     Loc("AnimationPreview.Commands.EventsToolTip",
+         "Show the names of the events that fire while the preview plays")}};
 
 // 자리가 있는 재생에서 앞으로 한 프레임의 키다. 뒤로 한 프레임(왼쪽 화살표)과 짝이다. 자리가 없는
 // 창에서는 화살표를 다른 곳이 쓴다.
@@ -135,6 +138,25 @@ bool IsPlayingTo(const AnimationPreviewControl& control, Direction direction) no
     return timeline != nullptr && control.IsPlaying() && timeline->Direction() == direction;
 }
 
+Text WhyStill(const AnimationPreviewControl& control) noexcept {
+    const AnimationPreviewTimeline* const timeline = control.Timeline();
+    return timeline != nullptr ? timeline->WhyStill() : control.WhyStill();
+}
+
+// 재생 단추를 켤지다.
+Delegate<bool()> AskPlay(const ControlRef& weak) noexcept {
+    return Ask(weak, [](const AnimationPreviewControl& control) noexcept {
+        return control.CanPlay() && WhyStill(control).IsEmpty();
+    });
+}
+
+Delegate<Text()> DescribeStill(const ControlRef& weak) noexcept {
+    return Delegate<Text()>::CreateLambda([weak]() noexcept {
+        const SharedPtr<AnimationPreviewControl> control = weak.Lock();
+        return control ? WhyStill(*control) : Text();
+    });
+}
+
 ui::VectorImageKey PlayIcon(Direction direction) noexcept {
     return direction == Direction::Forward ? ui::icons::Play : AnimationPreviewPlayReverseIcon;
 }
@@ -149,9 +171,8 @@ ui::CommandAction PlayToAction(const ControlRef& weak, Direction direction) noex
                                   timeline->Play(direction);
                               }
                           }),
-            .canExecute = Ask(
-                weak,
-                [](const AnimationPreviewControl& control) noexcept { return control.CanPlay(); }),
+            .canExecute = AskPlay(weak),
+            .describe = DescribeStill(weak),
             .label = Delegate<Text()>::CreateLambda([weak, direction]() noexcept {
                 const SharedPtr<AnimationPreviewControl> control = weak.Lock();
                 if (control && IsPlayingTo(*control, direction)) {
@@ -194,9 +215,8 @@ ui::CommandAction PlayPauseAction(const ControlRef& weak) noexcept {
                           [](AnimationPreviewControl& control) noexcept {
                               control.SetPlaying(!control.IsPlaying());
                           }),
-            .canExecute = Ask(
-                weak,
-                [](const AnimationPreviewControl& control) noexcept { return control.CanPlay(); }),
+            .canExecute = AskPlay(weak),
+            .describe = DescribeStill(weak),
             .label = Delegate<Text()>::CreateLambda([weak]() noexcept {
                 const SharedPtr<AnimationPreviewControl> control = weak.Lock();
                 return control && control->IsPlaying() ? Text(PauseText) : Text(PlayText);
@@ -252,6 +272,23 @@ ui::CommandAction RootMotionAction(const ControlRef& weak,
             })};
 }
 
+ui::CommandAction EventsAction(const ControlRef& weak) noexcept {
+    return {.execute = Do(weak,
+                          [](AnimationPreviewControl& control) noexcept {
+                              if (AnimationPreview* const preview = control.Preview()) {
+                                  preview->ShowEvents(!preview->AreEventsShown());
+                              }
+                          }),
+            .canExecute = Ask(weak,
+                              [](const AnimationPreviewControl& control) noexcept {
+                                  return control.Preview() != nullptr;
+                              }),
+            .isChecked = Ask(weak, [](const AnimationPreviewControl& control) noexcept {
+                const AnimationPreview* const preview = control.Preview();
+                return preview != nullptr && preview->AreEventsShown();
+            })};
+}
+
 ui::CommandAction ActionOf(const ControlRef& weak, Command command) noexcept {
     switch (command) {
     case Command::PlayPause:
@@ -301,14 +338,16 @@ ui::CommandAction ActionOf(const ControlRef& weak, Command command) noexcept {
     }
     case Command::ToStart:
         return SeekAction(weak,
-                          [](AnimationPreviewTimeline& timeline) noexcept { timeline.Seek(0.0); });
+                          [](AnimationPreviewTimeline& timeline) noexcept { timeline.ToStart(); });
     case Command::ToEnd:
         return SeekAction(weak,
-                          [](AnimationPreviewTimeline& timeline) noexcept { timeline.Seek(1.0); });
+                          [](AnimationPreviewTimeline& timeline) noexcept { timeline.ToEnd(); });
     case Command::Loop:
         return LoopAction(weak);
     case Command::RootMotionLoopAndReset:
         return RootMotionAction(weak, AnimationPreviewRootMotion::LoopAndReset);
+    case Command::Events:
+        return EventsAction(weak);
     default:
         break;
     }
@@ -327,7 +366,9 @@ bool HasAnimationPreviewCommand(AnimationPreviewKind kind,
         return kind == AnimationPreviewKind::Live;
     }
 
-    return command < AnimationPreviewCommand::PlayForward || kind == AnimationPreviewKind::Timeline;
+    const bool needsTimeline = command >= AnimationPreviewCommand::PlayForward &&
+                               command <= AnimationPreviewCommand::RootMotionLoopAndReset;
+    return !needsTimeline || kind == AnimationPreviewKind::Timeline;
 }
 
 Result<void> DefineAnimationPreviewCommands(ui::CommandSet& set, uint64 domain,

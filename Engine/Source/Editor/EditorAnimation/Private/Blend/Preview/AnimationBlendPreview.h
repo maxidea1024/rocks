@@ -39,6 +39,7 @@ class TextShaper;
 namespace rocks::editor {
 
 class AnimationBlendEdits;
+class AnimationSkeletonPreferences;
 class EditorViewportModuleApi;
 struct AssetEditorArgs;
 
@@ -47,6 +48,8 @@ struct AnimationBlendPreviewArgs {
     const AssetEditorArgs* editor = nullptr;
     // viewport에서 바꾼 조명을 저장할 모듈이다. 없어도 된다.
     EditorViewportModuleApi* viewports = nullptr;
+    // 스켈레톤 보기의 사용자 설정이다. 없으면 처음 값만 보이고 고칠 수 없다.
+    AnimationSkeletonPreferences* skeletons = nullptr;
     // 창의 블렌드다. 시작한 것이어야 한다.
     AnimationBlendEdits* edits = nullptr;
     AssetId asset{};
@@ -188,6 +191,15 @@ public:
     bool CanSeek() const noexcept override;
     double Position() const noexcept override;
     void Seek(double position) noexcept override;
+
+    void ToStart() noexcept override {
+        Seek(0.0);
+    }
+
+    void ToEnd() noexcept override {
+        Seek(1.0);
+    }
+
     Text PositionText() const noexcept override;
     Text PositionToolTip() const noexcept override;
 

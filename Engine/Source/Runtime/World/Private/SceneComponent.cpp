@@ -871,9 +871,6 @@ Optional<Color> SceneComponent::DisplayedEditorArrowColor() const noexcept {
     return fromActor ? fromActor.Value() : Optional<Color>{};
 }
 
-void SceneComponent::AppendEditorSelectionLines(ShapeLineList&) const noexcept {
-}
-
 bool SceneComponent::ShowsEditorSelectionLines() const noexcept {
     return HasEditorSelectionLines() || !DisplayedEditorSprite().IsNull();
 }

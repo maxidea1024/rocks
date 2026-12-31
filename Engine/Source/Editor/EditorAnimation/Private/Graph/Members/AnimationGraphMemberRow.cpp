@@ -12,6 +12,7 @@
 #include <AnimationGraphTools/AnimationGraphCatalog.h>
 #include <AnimationGraphTools/AnimationGraphSchema.h>
 #include <Core/Move.h>
+#include <GraphView/GraphNodeStyle.h>
 #include <Localization/Loc.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiCore/DragEvent.h>
@@ -166,6 +167,7 @@ Result<void> AnimationGraphMemberRow::Bind(ui::TableItem item) noexcept {
         bound = BindToolTip(*member);
     }
 
+    SetRunning(view_.IsRunning(item.key));
     ShowUnnamed();
     InvalidateLayout();
     return bound;
@@ -202,6 +204,16 @@ void AnimationGraphMemberRow::SetSelected(bool selected) noexcept {
         selected_ = selected;
         InvalidatePaint();
     }
+}
+
+void AnimationGraphMemberRow::SetRunning(bool running) noexcept {
+    if (running_ == running || !label_) {
+        return;
+    }
+
+    running_ = running;
+    label_->Label()->SetColor(running ? ui::ColorRef::Specified(GraphNodeStyle{}.activityColor)
+                                      : ui::ColorRef{ui::ColorSource::Foreground});
 }
 
 Vec2 AnimationGraphMemberRow::ComputeDesiredSize(float) const noexcept {

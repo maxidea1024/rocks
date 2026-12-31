@@ -70,7 +70,7 @@ UE `UPhysicalMaterialMask`(그림의 색으로 물리 재질을 나누는 에셋
 
 ### 19.7 마스크의 시험
 
-- 임포터(`UnrealExchangePhysicalMaterialMask_*`): BGRA8 그림의 색과 자리, mip이 여럿인 그림, 회색과 16 bit 그림, 모르는 색의 경고와 수, 설정 값, 그림이 없는 마스크로 재임포트, 형식 위반마다 실패, 할당 실패.
+- 임포터(`UnrealExchangePhysicalMaterialMask_*`): BGRA8 그림의 색과 자리, mip이 여럿인 그림, 회색과 16 bit 그림, 모르는 색의 경고와 수, 설정 값, 그림이 없는 마스크로 재임포트, 형식 위반마다 실패, 층이나 UDIM 블록이 둘 이상인 그림의 거부(`UnsupportedSourceLayout`), 할당 실패.
 - 명령: 마스크, 물리 재질, 머티리얼, 인스턴스를 한 묶음으로 임포트한다. 두 칸의 참조, 빈 칸, 재임포트가 옛 참조를 지움, 틀린 배열과 참조 모양의 거부, 실패한 마스크를 쓰는 에셋의 실패.
 - 정적 메시: `bSupportPhysicalMaterialMasks`가 명세로 가고 경고가 없다.
 - 계획: 마스크가 머티리얼보다 먼저이고, 없는 마스크는 경고다.

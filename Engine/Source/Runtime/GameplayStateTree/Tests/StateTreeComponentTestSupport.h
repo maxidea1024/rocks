@@ -88,7 +88,7 @@ struct BrainScene {
         }
 
         actor = owner.IsNull() ? game.Spawn<Actor>() : owner;
-        auto added = game.Current().AddComponent<T>(actor);
+        auto added = game.Current().template AddComponent<T>(actor);
         if (!added) {
             return false;
         }

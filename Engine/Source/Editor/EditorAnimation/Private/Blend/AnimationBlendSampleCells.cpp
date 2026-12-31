@@ -21,6 +21,7 @@
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/StackPanel.h>
 #include <UiFramework/Popups/TextToolTip.h>
+#include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -66,9 +67,6 @@ constexpr TextLiteral MoveText =
         {.note = "Button that moves a blend sample to the values measured from its animation."});
 constexpr TextLiteral MoveToolTip =
     Loc("AnimationBlendEditor.Sample.MoveToolTip", "Move this sample to the analyzed position");
-constexpr TextLiteral DuplicateText =
-    Loc("AnimationBlendEditor.Sample.Duplicate", "Duplicate",
-        {.note = "Button that copies a blend sample to the values measured from its animation."});
 constexpr TextLiteral DuplicateToolTip =
     Loc("AnimationBlendEditor.Sample.DuplicateToolTip",
         "Duplicate this sample and place it at the analyzed position");
@@ -172,7 +170,7 @@ Text AnimationBlendSampleCells::RowName(AnimationBlendSampleRow row) const noexc
     case Row::Move:
         return Text(MoveText);
     case Row::Duplicate:
-        return Text(DuplicateText);
+        return Text(ui::CommonText::Duplicate);
     }
 
     return Text();
@@ -215,7 +213,7 @@ AnimationBlendSampleCells::MakeName(AnimationBlendSampleRow row, uint32 sample,
     return args_.cells->MakeButton(
         allocator, ui,
         {.text = Delegate<Text()>::CreateLambda(
-             [moves]() noexcept { return Text(moves ? MoveText : DuplicateText); }),
+             [moves]() noexcept { return Text(moves ? MoveText : ui::CommonText::Duplicate); }),
          .icon = moves ? icons::BlendMove : ui::icons::Copy,
          .toolTip = Delegate<Text()>::CreateLambda(
              [moves]() noexcept { return Text(moves ? MoveToolTip : DuplicateToolTip); }),

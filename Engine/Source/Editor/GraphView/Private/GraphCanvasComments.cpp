@@ -192,6 +192,11 @@ Result<void> GraphCanvas::CollectGraphBoxes(const GraphViewRead& read,
 
     for (usize index = 0; index < NodeElementCount(); ++index) {
         const GraphNodeElement* element = NodeElementAt(index);
+        if (element != nullptr && element->Content().form == GraphNodeForm::Link) {
+            // 화살표를 따라다니므로 주석이 데리고 가지 않고, 주석의 크기도 정하지 않는다.
+            continue;
+        }
+
         const Optional<Box2<float>> measured =
             element != nullptr ? NodeBounds(element->Content().node) : Optional<Box2<float>>();
         if (!measured) {

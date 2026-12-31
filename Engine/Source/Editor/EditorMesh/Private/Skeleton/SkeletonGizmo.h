@@ -1,7 +1,5 @@
 #pragma once
 
-#include "SkeletonItemRef.h"
-
 #include <Animation/Skeleton.h>
 #include <Core/Math/Transform.h>
 #include <Core/Math/Vector2.h>
@@ -11,6 +9,7 @@
 #include <EditorViewport/EditorViewportGizmoDrag.h>
 #include <EditorViewport/EditorViewportGizmoModes.h>
 #include <EditorViewport/EditorViewportInteraction.h>
+#include <SkeletonView/SkeletonItemRef.h>
 
 namespace rocks::editor {
 

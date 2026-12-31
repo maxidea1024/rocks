@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <GraphView/GraphCanvas.h>
@@ -51,6 +52,11 @@ public:
     // 찾을 캔버스다(null이면 뗀다). 캔버스가 모델을 바꾼 뒤에도 다시 부른다. 모델이 바뀌면 결과를
     // 비우고 검색어는 둔다. 오류: Initialize 전 NotReady, 구독 할당 실패(떼어진 상태가 된다).
     Result<void> Connect(const SharedPtr<GraphCanvas>& canvas) noexcept;
+
+    // 결과로 갈 때 쓸 캔버스를 고르는 함수다. graph는 갈 그래프다. 탭이 여럿인 창이 그 그래프를
+    // 이미 보이는 탭을 준다(GraphTabs::Reveal). 정하지 않았거나 null을 주면 Connect한 캔버스다. 이
+    // 요소보다 먼저 사라지면 먼저 비운다.
+    void SetReveal(Delegate<SharedPtr<GraphCanvas>(Guid graph)>&& reveal) noexcept;
 
     // 편집기 고유의 검색 글이다(null이면 없음). 이 요소보다 먼저 사라지면 먼저 null로 바꾼다.
     void SetSource(GraphFindSource* source) noexcept {
@@ -118,6 +124,7 @@ private:
     WeakPtr<GraphCanvas> canvas_;
     WeakPtr<GraphViewModel> model_;
     GraphFindSource* source_ = nullptr;
+    Delegate<SharedPtr<GraphCanvas>(Guid)> reveal_;
     bool prunePending_ = false;
     // 핀 줄도 다시 봐야 하는지다.
     bool prunePins_ = false;

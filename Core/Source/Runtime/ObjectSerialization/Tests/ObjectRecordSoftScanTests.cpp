@@ -203,6 +203,25 @@ Result<void> CountGuid(const Guid& value, void* user) noexcept {
     return Result<void>::Success();
 }
 
+// 읽기 전용 Record 걷기가 넘긴 Record다.
+struct SeenRecords {
+    usize count = 0;
+    usize firstBytes = 0;
+    usize wrongType = 0;
+    ErrorCode fail = ErrorCode::None;
+};
+
+Result<void> SeeRecord(void* user, Guid type, Span<const uint8> record) noexcept {
+    SeenRecords& seen = *static_cast<SeenRecords*>(user);
+    if (seen.fail != ErrorCode::None) {
+        return Result<void>::Failure(seen.fail);
+    }
+
+    seen.firstBytes = seen.count++ == 0 ? record.Size() : seen.firstBytes;
+    seen.wrongType += type == ScanSchema ? 0 : 1;
+    return Result<void>::Success();
+}
+
 } // namespace
 
 // Guid 값 걷기(Docs/Design/SparksRelease.ko.md 4.1.1절): 필드·Set 원소·Map 키와 값의 Guid를 찾는다.
@@ -456,6 +475,76 @@ TEST(ObjectRecord_RewriteWireRecords) {
         REQUIRE(record.Value().TryResize(record.Value().Size() - CutBytes));
         CHECK(RewriteWireRecords(allocator, wire, record.Value().View(), &ShiftFirstSoft, &tally)
                   .Error() == ErrorCode::CorruptData);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 읽기 전용 Record 걷기(Docs/Design/Prefab 16.44.2절): RewriteWireRecords와 같은 Record를 바깥부터
+// 넘기고, Map 값과 Optional의 Record도 넘긴다. Bytes는 opaque로 세지 않고 모르는 wire는 센다.
+// 오류는 RewriteWireRecords와 같다.
+TEST(ObjectRecord_ScanWireRecords) {
+    SystemAllocator allocator;
+    {
+        auto record = AllPositions(allocator);
+        REQUIRE(record);
+        const uint32 wire = Tag(WireType::Record);
+        SeenRecords seen;
+        auto scanned = ScanWireRecords(allocator, wire, record.Value().View(), &SeeRecord, &seen);
+        REQUIRE(scanned);
+        // 바깥, 중첩(F), 목록(G), InstancedStruct(H)다.
+        constexpr usize Records = 4;
+        CHECK(scanned.Value().visited == Records && seen.count == Records);
+        CHECK(scanned.Value().opaque == 0 && seen.wrongType == 0);
+        CHECK(seen.firstBytes == record.Value().Size());
+
+        // Map 값과 Optional 안의 Record다.
+        auto held = SoftRecord(allocator, 0);
+        REQUIRE(held);
+        ArchiveWriter map(allocator);
+        REQUIRE(map.WriteU32(Tag(WireType::U32)) && map.WriteU32(wire) && map.WriteU32(2));
+        for (uint32 key = 1; key <= 2; ++key) {
+            REQUIRE(map.WriteU32(key) && map.WriteU64(held.Value().Size()) &&
+                    map.WriteRaw(held.Value().View()));
+        }
+
+        SeenRecords inMap;
+        auto mapped =
+            ScanWireRecords(allocator, Tag(WireType::Map), map.View(), &SeeRecord, &inMap);
+        REQUIRE(mapped);
+        CHECK(mapped.Value().visited == 2 && mapped.Value().opaque == 0 && inMap.count == 2);
+
+        // Optional 안의 값은 길이를 앞에 적지 않는다.
+        ArchiveWriter optional(allocator);
+        REQUIRE(optional.WriteBool(true) && optional.WriteU32(wire) &&
+                optional.WriteRaw(held.Value().View()));
+        SeenRecords inOptional;
+        auto opened = ScanWireRecords(allocator, Tag(WireType::Optional), optional.View(),
+                                      &SeeRecord, &inOptional);
+        REQUIRE(opened);
+        CHECK(opened.Value().visited == 1 && opened.Value().opaque == 0);
+
+        // Bytes는 볼 것이 없고, 모르는 wire는 보지 못한 자리다.
+        constexpr uint32 UnknownWire = 999;
+        const uint8 bytes[] = {1, 2, 3, 4};
+        SeenRecords none;
+        auto plain = ScanWireRecords(allocator, Tag(WireType::Bytes), Span<const uint8>(bytes),
+                                     &SeeRecord, &none);
+        auto unknown =
+            ScanWireRecords(allocator, UnknownWire, Span<const uint8>(bytes), &SeeRecord, &none);
+        REQUIRE(plain && unknown);
+        CHECK(plain.Value().opaque == 0 && unknown.Value().opaque == 1 && none.count == 0);
+
+        CHECK(ScanWireRecords(allocator, wire, record.Value().View(), nullptr, nullptr).Error() ==
+              ErrorCode::InvalidArgument);
+        SeenRecords failing{.fail = ErrorCode::Overflow};
+        CHECK(
+            ScanWireRecords(allocator, wire, record.Value().View(), &SeeRecord, &failing).Error() ==
+            ErrorCode::Overflow);
+        constexpr usize CutBytes = 3;
+        REQUIRE(record.Value().TryResize(record.Value().Size() - CutBytes));
+        CHECK(ScanWireRecords(allocator, wire, record.Value().View(), &SeeRecord, &seen).Error() ==
+              ErrorCode::CorruptData);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

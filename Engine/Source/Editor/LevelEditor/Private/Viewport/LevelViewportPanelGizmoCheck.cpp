@@ -45,6 +45,8 @@ struct GizmoCheckDrag {
     // 끄는 거리(논리 픽셀)다.
     Vec2d moved{};
     bool hasText = true;
+    // Alt를 누르고 끄는지다(61장 — 복제 끌기).
+    bool duplicates = false;
     StringView capture{};
 };
 
@@ -91,6 +93,7 @@ bool LevelViewportPanel::CheckGizmoGuides(const PanelSelfCheckContext& context) 
         return false;
     }
 
+    const ObjectHandle cube = selection.Elements()[0];
     const double dpi = static_cast<double>(viewport_->DpiScale());
     const double unitWorld =
         projection->WorldPerPixel(origin) * EditorViewportGizmoSizeCoefficient * dpi;
@@ -106,6 +109,13 @@ bool LevelViewportPanel::CheckGizmoGuides(const PanelSelfCheckContext& context) 
          .units = GizmoCheckTranslateUnits,
          .moved = Vec2d(0.0, -60.0),
          .capture = "LevelViewportGuideMove.ppm"},
+        {.mode = EditorViewportGizmoMode::Translate,
+         .part = EditorViewportGizmoPart::TranslateZ,
+         .direction = Vec3d::UnitZ(),
+         .units = GizmoCheckTranslateUnits,
+         .moved = Vec2d(0.0, -90.0),
+         .duplicates = true,
+         .capture = "LevelViewportAltDrag.ppm"},
         {.mode = EditorViewportGizmoMode::Rotate,
          .part = EditorViewportGizmoPart::RotateZ,
          .direction = ring,
@@ -154,6 +164,8 @@ bool LevelViewportPanel::CheckGizmoGuides(const PanelSelfCheckContext& context) 
             }
         }
 
+        pointer.modifiers.alt = drag.duplicates;
+
         if (!expect(gizmo_->Hovered() == drag.part && gizmo_->OnPress(pointer),
                     "the gizmo handle is grabbed")) {
             continue;
@@ -163,6 +175,12 @@ bool LevelViewportPanel::CheckGizmoGuides(const PanelSelfCheckContext& context) 
         pointer.pixel += drag.moved * dpi;
         gizmo_->OnDrag(pointer);
         expect(context.drawFrames.Execute(), "the shell draws while the gizmo is dragged");
+        // 복제 끌기는 원래 큐브를 두고 고른 사본을 끈다.
+        if (drag.duplicates) {
+            expect(selection.Count() == 1 && selection.Elements()[0] != cube,
+                   "an Alt drag moves a selected copy");
+        }
+
         expect(guide_->Guide().HasValue(), "a gizmo drag shows its guide");
         expect(guide_->LabelText().IsEmpty() != drag.hasText,
                "a single axis or ring drag shows its value");

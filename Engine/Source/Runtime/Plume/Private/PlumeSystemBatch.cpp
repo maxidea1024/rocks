@@ -8,6 +8,7 @@
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector3.h>
+#include <Platform/Atomics.h>
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
 #include <Plume/PlumeCompiledSystemData.h>
@@ -22,6 +23,16 @@
 
 namespace rocks {
 namespace {
+
+// 인스턴스 tick 표지의 고유 시작점이다(상위 32 bit — 여러 World가 다른 스레드에서 만들 수 있어
+// atomic). 0은 "본 적 없음"으로 남긴다.
+constinit uint64 PlumeInstanceSerialBaseCounter = 0;
+
+uint64 NextPlumeInstanceTickSerialBase() noexcept {
+    const uint64 previous = platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(
+        &PlumeInstanceSerialBaseCounter, 1);
+    return (previous + 1) << 32;
+}
 
 // 생성 프레임 새 행의 짧은 갱신 dt와 그 역수다(PUD131 — UE UpdateSystemInstances 2127–2165).
 constexpr float ShortUpdateDeltaTime = 0.0001f;
@@ -541,6 +552,7 @@ PlumeSystemBatch::AddInstance(const PlumeInstanceSimSettings& instanceSettings,
     instance.systemAsset_ = instanceSettings.systemAsset;
     instance.owner_ = instanceSettings.owner;
     instance.ownerTag_ = instanceSettings.ownerTag;
+    instance.tickSerial_ = NextPlumeInstanceTickSerialBase();
     if (auto users = InitializeUsers(instance); !users) {
         return InstanceResult::Failure(users.Error());
     }
@@ -1362,6 +1374,7 @@ Result<void> PlumeSystemBatch::GatherFrame(PlumeSystemInstance& instance,
     frame.emitters = instance.emitterFrames_.View();
     instance.age_ += args.deltaTime;
     ++instance.tickCount_;
+    ++instance.tickSerial_;
     return Result<void>::Success();
 }
 

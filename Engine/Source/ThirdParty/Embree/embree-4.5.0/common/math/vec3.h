@@ -17,7 +17,7 @@ namespace embree
   {
     enum { N  = 3 };
 
-    union {
+    __extension__ union {
       struct {
 	T x, y, z;
       };

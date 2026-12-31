@@ -184,14 +184,14 @@ namespace embree
               typename BVH::AABBNode::Create2(),
               typename BVH::AABBNode::Set2(),
               
-              [&] (const BuildRef* refs, const range<size_t>& range, const FastAllocator::CachedAllocator& alloc) -> NodeRef  {
+              [&] (const BuildRef* refs, const range<size_t>& range, const FastAllocator::CachedAllocator& alloc [[maybe_unused]]) -> NodeRef  {
                 assert(range.size() == 1);
                 return (NodeRef) refs[range.begin()].node;
               },
               [&] (BuildRef &bref, BuildRef *refs) -> size_t { 
                 return openBuildRef(bref,refs);
               },              
-              [&] (size_t dn) { bvh->scene->progressMonitor(0); },
+              [&] (size_t dn [[maybe_unused]]) { bvh->scene->progressMonitor(0); },
               refs.data(),extSize,pinfo,settings);
 #else
             NodeRef root = BVHBuilderBinnedSAH::build<NodeRef>(

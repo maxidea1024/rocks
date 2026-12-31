@@ -386,7 +386,7 @@ namespace embree
   template<int i0, int i1, int i2, int i3>
   __forceinline vuint4 shuffle(const vuint4& a, const vuint4& b) {
 #if !defined(_M_ARM64)
-    return vreinterpretq_s32_u8(vqtbl2q_u8( (uint8x16x2_t){(uint8x16_t)a.v, (uint8x16_t)b.v}, _MF_SHUFFLE(i0, i1, i2, i3)));
+    return vreinterpretq_s32_u8(vqtbl2q_u8( uint8x16x2_t{(uint8x16_t)a.v, (uint8x16_t)b.v}, _MF_SHUFFLE(i0, i1, i2, i3)));
 #else
     uint8x16x2_t _ab = {(uint8x16_t)a.v, (uint8x16_t)b.v};
     uint8x16_t _shuffle = _MF_SHUFFLE(i0, i1, i2, i3);

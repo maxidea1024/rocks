@@ -97,6 +97,13 @@ void FillVirtualTextureValues(const TerrainProxy& proxy,
     }
 }
 
+// proxy의 스트리밍 거리 배율이다. 손으로 고친 파일의 값이 필요한 크기를 셀 수 없게 만들지 않도록
+// 맞춘다(UE LandscapeRender.cpp:4294 — 음수는 0이다).
+float StreamingMultiplierOf(const TerrainProxy& proxy) noexcept {
+    const float multiplier = proxy.streamingDistanceMultiplier;
+    return math::IsFinite(multiplier) ? math::Max(multiplier, 0.0f) : 1.0f;
+}
+
 // 잡아 둔 weightmap들과 그 가운데 구멍이 있는 자리다.
 Result<void> FillWeightmapTextures(const TerrainWeightmaps& weightmaps,
                                    TerrainComponentRenderValues& out) noexcept {
@@ -154,6 +161,7 @@ Result<void> BuildTerrainComponentRenderValues(const TerrainComponent& component
                     proxy.positiveZBoundsExtension);
             desc.actorWorldPosition = proxy.ActorLocation();
             FillVirtualTextureValues(proxy, out);
+            desc.streamingDistanceMultiplier = StreamingMultiplierOf(proxy);
             out.lodGroupKey = proxy.lodGroupKey;
             out.materialParameters = proxy.MaterialParameterValues();
             out.materialParameterRevision = proxy.MaterialParameterRevision();

@@ -10,6 +10,7 @@
 #include <AssetCooker/CookPublish.h>
 #include <AssetCooker/CookRootLock.h>
 #include <Core/FileRead.h>
+#include <Core/ScopeExit.h>
 #include <Config/ConfigContext.h>
 #include <HostConfig/HostSettings.h>
 #include <TraceControl/TraceSettings.generated.h>
@@ -17,6 +18,7 @@
 #include <AssetNugget/NuggetCacheSettings.h>
 #include <AssetNugget/NuggetFileSystemBackend.h>
 #include <AssetNugget/NuggetRecord.h>
+#include <AssetNugget/SharedShaderNuggets.h>
 #include <AssetRuntime/CookedManifest.h>
 #include <Base/InitializerList.h>
 #include <Platform/File.h>
@@ -1811,6 +1813,56 @@ TEST(NuggetGcCommand_CollectsAndRejects) {
     CHECK(usage({"--max-bytes=18446744073709551616", "--unused-days=0"}));
     CHECK(usage({"--max-bytes=0", "--max-bytes=0", "--unused-days=0"}));
     CHECK(usage({"--max-bytes=0", "--unused-days=0", "extra"}));
+}
+
+// nugget-gc --shared-shaders(9.2.5절): 여러 worktree가 함께 쓰는 셰이더 폴더만 정리하고, 옵션이
+// 없으면 그 폴더를 건드리지 않는다. 폴더를 정하지 않았거나 --project와 함께 쓰면 사용법 오류다.
+TEST(NuggetGcCommand_CollectsSharedShaders) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CommandScene scene("nugget-gc-shared");
+    REQUIRE(scene.ready);
+    ImporterState state;
+    Run run(env.allocator, state);
+    StringBuilder<512> project(env.allocator);
+    StringBuilder<512> local(env.allocator);
+    StringBuilder<512> relative(env.allocator);
+    REQUIRE(project.TryAppendFormat("--project={}", scene.root.Root()) &&
+            local.TryAppendFormat("{}/{}", scene.root.Root(), NuggetDefaultLocalPath) &&
+            relative.TryAppendFormat("{}/SharedShaders", scene.root.Root()));
+    auto shared = AbsoluteCommandPath(env.allocator, relative.View());
+    REQUIRE(shared.IsOk());
+    const StringView folders[] = {local.View(), shared.Value().View()};
+    for (const StringView folder : folders) {
+        NuggetSystemClock clock;
+        NuggetFileSystemBackend backend(env.allocator, platform::PhysicalFileSystem(), folder,
+                                        clock);
+        REQUIRE(backend.Open());
+        const uint8 value[] = {1, 2, 3, 4};
+        const NuggetPutValue values[] = {{0, value}};
+        REQUIRE(backend.Put(NuggetBackendPut{NuggetBucketShader, ContentHash{}, values}).status ==
+                NuggetStatus::Stored);
+    }
+
+    const auto gc = [&run](std::initializer_list<StringView> args) noexcept {
+        return run.Call(&RunNuggetGcCommand, Span<const StringView>(args.begin(), args.size()));
+    };
+    const StringView all = "--max-bytes=0";
+    const StringView days = "--unused-days=4294967295";
+    CHECK(gc({all, days, "--shared-shaders"}) == 2 && run.Error("ROCKS_SHADER_NUGGET_PATH"));
+
+    REQUIRE(SetSharedShaderNuggetPath(shared.Value().View()));
+    ROCKS_ON_SCOPE_EXIT {
+        (void)SetSharedShaderNuggetPath(StringView());
+    };
+    CHECK(gc({project.View(), all, days, "--shared-shaders"}) == 2);
+    CHECK(gc({all, days, "--shared-shaders", "--shared-shaders"}) == 2);
+    // 프로젝트를 정리해도 공유 폴더는 그대로다.
+    CHECK(gc({project.View(), all, days}) == 0 && run.Out("nugget-gc: removed 1 ("));
+    CHECK(gc({"--max-bytes=18446744073709551615", days, "--shared-shaders"}) == 0);
+    CHECK(run.Out("nugget-gc: removed 0 (0 bytes) kept 1 ("));
+    CHECK(gc({all, days, "--shared-shaders"}) == 0);
+    CHECK(run.Out("nugget-gc: removed 1 (") && run.Out(" kept 0 (0 bytes) skipped 0"));
 }
 
 namespace {

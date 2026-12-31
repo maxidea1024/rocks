@@ -1226,6 +1226,8 @@ struct WireScan {
     WireGuidVisit guid = nullptr;
     // 있으면 Record마다 부른다(RewriteWireRecords — readBase·writeBase를 같이 쓴다).
     WireRecordVisit record = nullptr;
+    // 있으면 Record마다 부른다(ScanWireRecords — 읽기만 한다).
+    WireRecordScanVisit recordVisit = nullptr;
     const uint8* readBase = nullptr;
     uint8* writeBase = nullptr;
     usize rewritten = 0;
@@ -1466,8 +1468,12 @@ Result<void> ScanWireValue(WireScan& state, uint32 wire, Span<const uint8> paylo
     case WireType::Map:
     case WireType::ValueArray:
         break;
+    case WireType::Bytes:
+        // 수동 codec 값일 수 있어 안을 볼 수 없다. struct Record는 들지 않는다.
+        state.opaque += state.recordVisit == nullptr ? 1 : 0;
+        return Result<void>::Success();
     default:
-        // Bytes(수동 codec 값일 수 있다)와 모르는 tag는 안을 볼 수 없다.
+        // 모르는 tag는 안을 볼 수 없다.
         ++state.opaque;
         return Result<void>::Success();
     }
@@ -1558,6 +1564,18 @@ Result<void> ScanWireRecord(WireScan& state, Span<const uint8> record, uint32 de
         const Span<uint8> writable(state.writeBase + (record.Data() - state.readBase),
                                    record.Size());
         if (auto visited = state.record(state.user, header.Value().schema, writable); !visited) {
+            return visited;
+        }
+    }
+
+    if (state.recordVisit != nullptr) {
+        auto header = ReadRecordHeader(record);
+        if (!header) {
+            return Result<void>::Failure(header.Error());
+        }
+
+        ++state.visited;
+        if (auto visited = state.recordVisit(state.user, header.Value().schema, record); !visited) {
             return visited;
         }
     }
@@ -2141,6 +2159,26 @@ Result<WireRecordRewrite> RewriteWireRecords(Allocator& scratch, uint32 wireType
     result.visited = state.visited;
     result.opaque = state.opaque;
     return Result<WireRecordRewrite>::Success(result);
+}
+
+Result<WireRecordScan> ScanWireRecords(Allocator& scratch, uint32 wireType,
+                                       Span<const uint8> payload, WireRecordScanVisit visit,
+                                       void* user) noexcept {
+    if (visit == nullptr) {
+        return Result<WireRecordScan>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    WireScan state{scratch};
+    state.recordVisit = visit;
+    state.user = user;
+    if (auto scanned = ScanWireValue(state, wireType, payload, 0); !scanned) {
+        return Result<WireRecordScan>::Failure(scanned.Error());
+    }
+
+    WireRecordScan result;
+    result.visited = state.visited;
+    result.opaque = state.opaque;
+    return Result<WireRecordScan>::Success(result);
 }
 
 Result<WireTextScan> ScanWireTexts(Allocator& scratch, uint32 wireType, Span<const uint8> payload,

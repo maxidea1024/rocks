@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -25,7 +26,11 @@ public sealed record ProcessSpec(
     // 콜백이 던지면 그 뒤 줄은 넘기지 않고 EOF까지 읽어 버린 뒤(자식이 가득 찬 pipe에 막히지 않는다 — 32.117절 S1) 첫 예외로 실행이
     // 실패한다.
     Action<string>? OnOutputLine = null,
-    Action<string>? OnErrorLine = null);
+    Action<string>? OnErrorLine = null,
+    // 표준 출력을 문자열이 아니라 줄 앞 공백과 줄 끝(CR·LF)을 뺀 UTF-8 byte로 받는가(ProcessResult.Utf8StdOut — StdOut은 빈 값이다).
+    // 들여쓴 큰 JSON을 받는 실행만 켠다: JSON 문자열 안에는 줄 끝이 그대로 올 수 없으므로 뜻이 같다. clang -ast-dump=json은 약 70%가
+    // 들여쓰기라, 문자열로 모으면 실행 하나가 메모리를 몇 GB 쓴다. OnOutputLine과 함께 쓰지 않는다.
+    bool CompactUtf8Output = false);
 
 /// <summary>
 /// 프로세스 하나가 쓴 자원이다. <c>CpuTime</c>은 사용자·커널 CPU 시간의 합이다. <c>PeakWorkingSetBytes</c>는 실행 중 가장 컸던
@@ -38,6 +43,9 @@ public sealed record ProcessResult(int ExitCode, string StdOut, string StdErr)
 {
     // ProcessSpec.MeasureUsage로 청했고 호스트가 줄 수 있을 때만 있다(지금은 Windows 호스트). 그 밖에는 null이다.
     public ProcessUsage? Usage { get; init; }
+
+    // ProcessSpec.CompactUtf8Output으로 받은 표준 출력이다. 그 밖에는 비어 있다.
+    public ReadOnlyMemory<byte> Utf8StdOut { get; init; }
 }
 
 // 호출자가 정리 실패와 원래 프로세스 실패를 구분해 후속 리소스 삭제를 보류할 수 있다.
@@ -70,6 +78,11 @@ public static class ProcessRunner
             spec.Arguments.Any(value => value is null || value.Contains('\0')))
         {
             throw new ArgumentException("Process path/arguments cannot contain null characters.", nameof(spec));
+        }
+
+        if (spec.CompactUtf8Output && spec.OnOutputLine is not null)
+        {
+            throw new ArgumentException("CompactUtf8Output applies to collected output, not to OnOutputLine.", nameof(spec));
         }
 
         if (!Directory.Exists(spec.WorkingDirectory))
@@ -115,6 +128,7 @@ public static class ProcessRunner
         }
 
         Task? cleanupTask = null;
+        ArrayBufferWriter<byte> compact = new();
         Task<string> stdout = Task.FromResult("");
         Task<string> stderr = Task.FromResult("");
         bool started = false;
@@ -124,7 +138,8 @@ public static class ProcessRunner
             process.Start();
             started = true;
             // 양쪽 pipe를 동시에 비운다. parent 종료뿐 아니라 EOF 수신에도 같은 deadline을 적용한다.
-            stdout = spec.OnOutputLine is null ? process.StandardOutput.ReadToEndAsync(linked.Token)
+            stdout = spec.CompactUtf8Output ? ReadCompactAsync(process.StandardOutput.BaseStream, compact, linked.Token)
+                : spec.OnOutputLine is null ? process.StandardOutput.ReadToEndAsync(linked.Token)
                 : PumpLinesAsync(process.StandardOutput, spec.OnOutputLine, linked.Token);
             stderr = spec.OnErrorLine is null ? process.StandardError.ReadToEndAsync(linked.Token)
                 : PumpLinesAsync(process.StandardError, spec.OnErrorLine, linked.Token);
@@ -141,7 +156,8 @@ public static class ProcessRunner
             await Task.WhenAll(stdout, stderr).WaitAsync(linked.Token);
             var result = new ProcessResult(process.ExitCode, stdout.Result, stderr.Result)
             {
-                Usage = spec.MeasureUsage ? ProcessUsageReader.Read(process) : null
+                Usage = spec.MeasureUsage ? ProcessUsageReader.Read(process) : null,
+                Utf8StdOut = compact.WrittenMemory
             };
             // child가 끝났고 두 pipe의 EOF까지 읽었으므로 결과는 확정이다. 남은 handle 정리가 늦어도(바쁜
             // CI 러너에서 3초를 넘긴 적이 있다) 결과를 버리지 않는다 — 정리는 예약을 쥔 채 끝까지 진행하고
@@ -201,6 +217,50 @@ public static class ProcessRunner
         {
             // timeout 이후에도 실제 정리가 끝날 때까지 예약을 보유한다. 미완료 상태를 재사용하지 않는다.
             reservation.ReleaseAfter(cleanupTask ?? Task.CompletedTask);
+        }
+    }
+
+    // stream을 EOF까지 읽되 줄 앞의 공백과 CR·LF를 버리고 output에 모은다(ProcessSpec.CompactUtf8Output). 결과 문자열은 빈 값이다.
+    private static async Task<string> ReadCompactAsync(Stream stream, ArrayBufferWriter<byte> output, CancellationToken cancellationToken)
+    {
+        byte[] buffer = new byte[64 * 1024];
+        bool lineStart = true;
+        int count;
+        while ((count = await stream.ReadAsync(buffer, cancellationToken)) != 0)
+        {
+            AppendCompact(output, buffer.AsSpan(0, count), ref lineStart);
+        }
+
+        return "";
+    }
+
+    // part를 output에 잇는다. lineStart는 지금 자리가 줄 앞(아직 공백만 나온 곳)인지이고 조각 사이에 이어진다.
+    private static void AppendCompact(ArrayBufferWriter<byte> output, ReadOnlySpan<byte> part, ref bool lineStart)
+    {
+        while (!part.IsEmpty)
+        {
+            if (lineStart)
+            {
+                int content = part.IndexOfAnyExcept(" \r\n"u8);
+                if (content < 0)
+                {
+                    return;
+                }
+
+                part = part[content..];
+                lineStart = false;
+            }
+
+            int end = part.IndexOfAny((byte)'\r', (byte)'\n');
+            if (end < 0)
+            {
+                output.Write(part);
+                return;
+            }
+
+            output.Write(part[..end]);
+            part = part[(end + 1)..];
+            lineStart = true;
         }
     }
 

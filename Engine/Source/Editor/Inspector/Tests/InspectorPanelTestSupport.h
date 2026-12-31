@@ -73,13 +73,16 @@ struct InspectorPanelScene {
         return true;
     }
 
-    // 셸 Generic 셋(이름 바꾸기 F2·지우기 Delete)을 commands에 등록한다. Start 앞에 부르고
-    // Start에 {.commands = &commands}를 준다.
+    // 셸 Generic 셋(이름 바꾸기 F2·지우기 Delete·복제 Ctrl+D)을 commands에 등록한다. Start 앞에
+    // 부르고 Start에 {.commands = &commands}를 준다.
     bool RegisterGeneric() noexcept {
         if (!generic.Add(GenericRenameCommand, ui::CommonText::Rename, ui::CommonText::Rename,
                          {.primary = {.key = input::Key::F2}, .secondary = {}}) ||
             !generic.Add(GenericDeleteCommand, ui::CommonText::Delete, ui::CommonText::Delete,
-                         {.primary = {.key = input::Key::Delete}, .secondary = {}})) {
+                         {.primary = {.key = input::Key::Delete}, .secondary = {}}) ||
+            !generic.Add(GenericDuplicateCommand, ui::CommonText::Duplicate,
+                         ui::CommonText::Duplicate,
+                         {.primary = {.key = input::Key::D, .control = true}, .secondary = {}})) {
             return false;
         }
 

@@ -1,4 +1,10 @@
+#include "../Private/Composition/AnimationCompositionCurveEditing.h"
+#include "../Private/Composition/AnimationCompositionEventEditing.h"
+#include "../Private/Composition/AnimationCompositionRows.h"
 #include "../Private/Composition/AnimationCompositionTracks.h"
+#include "../Private/Curves/AnimationCurveTracks.h"
+#include "../Private/Events/AnimationEventTracks.h"
+#include "../Private/Timeline/AnimationTimelineRowStack.h"
 #include "AnimationCompositionEditsTestBench.h"
 
 #include <Core/Math/Interval.h>
@@ -11,7 +17,7 @@ namespace rocks::editor::animation_composition_tracks_tests {
 
 using namespace animation_composition_edits_test_support;
 
-using Kind = AnimationCompositionItemKind;
+using Kind = AnimationTimelineItemKind;
 using ui::EditChange;
 using ui::TrackItem;
 using ui::TrackItemId;
@@ -24,7 +30,11 @@ constexpr usize Base = 1;
 constexpr usize Upper = 2;
 
 struct TracksBench : CompositionBench {
-    TracksBench() noexcept : tracks(edits) {
+    TracksBench() noexcept
+        : tracks(edits), eventEditing(edits), eventTracks(eventEditing), curveEditing(edits),
+          curveTracks(curveEditing), rows(env.allocator) {
+        ready =
+            ready && ConnectAnimationCompositionRows(rows, edits, tracks, eventTracks, curveTracks);
         (void)tracks.Revision();
     }
 
@@ -59,7 +69,7 @@ struct TracksBench : CompositionBench {
     void Begin(TrackItemId pressed) noexcept {
         Array<ui::TrackSnapTime> snaps(env.allocator);
         CHECK(tracks.ReadSnapTimes(pressed, snaps));
-        tracks.BeginEdit(Text());
+        rows.BeginEdit(Text());
     }
 
     template <usize Count>
@@ -71,11 +81,16 @@ struct TracksBench : CompositionBench {
     void Drop(TrackItemId id) noexcept {
         const TrackItemPlace places[] = {Moved(id, 0.0, 0.0)};
         CHECK(Put(places, EditChange::Final));
-        tracks.EndEdit(true);
+        rows.EndEdit(true);
         (void)tracks.Revision();
     }
 
     AnimationCompositionTracks tracks;
+    AnimationCompositionEventEditing eventEditing;
+    AnimationEventTracks eventTracks;
+    AnimationCompositionCurveEditing curveEditing;
+    AnimationCurveTracks curveTracks;
+    AnimationTimelineRowStack rows;
 };
 
 TEST(EditorAnimation_CompositionTracksRows) {
@@ -272,7 +287,7 @@ TEST(EditorAnimation_CompositionTracksMoveSegments) {
     const TrackItemPlace home[] = {bench.Moved(walk, 0.0, 0.0)};
     const TrackItemPlace away[] = {bench.Moved(walk, 5.0, 5.0)};
     REQUIRE(bench.Put(away, EditChange::Interactive) && bench.Put(home, EditChange::Final));
-    tracks.EndEdit(false);
+    bench.rows.EndEdit(false);
     CHECK(bench.IsAt(walk, 1.0, 2.0) && bench.History().UndoCount() == 1);
     CHECK(bench.failures == 0);
 }
@@ -295,7 +310,7 @@ TEST(EditorAnimation_CompositionTracksMoveManyByThePressedOne) {
     REQUIRE(bench.Put(places, EditChange::Interactive));
     CHECK(bench.IsAt(walk, 1.25, 2.25) && bench.IsAt(jog, 1.25, 2.25));
     REQUIRE(bench.Put(places, EditChange::Final));
-    bench.tracks.EndEdit(true);
+    bench.rows.EndEdit(true);
     (void)bench.tracks.Revision();
     CHECK(bench.Order(0, "Run,Walk,Jog") && bench.Order(1, "Walk,Jog"));
     CHECK(bench.History().UndoCount() == 1);
@@ -347,7 +362,6 @@ TEST(EditorAnimation_CompositionTracksTrimSegments) {
 TEST(EditorAnimation_CompositionTracksMoveSections) {
     TracksBench bench;
     REQUIRE(bench.ready);
-    AnimationCompositionTracks& tracks = bench.tracks;
     const TrackItemId loop = bench.Section(1);
     bench.Begin(loop);
     // 끝의 한 프레임 앞에서 멈춘다.
@@ -361,7 +375,7 @@ TEST(EditorAnimation_CompositionTracksMoveSections) {
     CHECK(bench.History().NextUndoTitle() == "Move Section");
 
     // 키보드로 옮길 때는 화면이 ReadSnapTimes를 부르지 않는다.
-    tracks.BeginEdit(Text());
+    bench.rows.BeginEdit(Text());
     const TrackItemPlace step[] = {bench.Moved(loop, 0.25, 0.25)};
     REQUIRE(bench.Put(step, EditChange::Interactive));
     bench.Drop(loop);
@@ -381,19 +395,20 @@ TEST(EditorAnimation_CompositionTracksRemove) {
     REQUIRE(items.Size() == 2 && !items.Contains(first));
     tracks.KeepRequired(items);
     REQUIRE(items.Size() == 2);
-    tracks.BeginEdit(Text());
-    REQUIRE(tracks.RemoveItems(items.View()));
-    tracks.EndEdit(true);
+    bench.rows.BeginEdit(Text());
+    REQUIRE(bench.rows.RemoveItems(items.View()));
+    bench.rows.EndEdit(true);
     (void)tracks.Revision();
     CHECK(bench.Order(0, "Walk,Jog") && bench.edits.Draft().Sections().Size() == 1);
     CHECK(bench.History().UndoCount() == 1);
     CHECK(bench.History().NextUndoTitle() == "Delete Items");
 
     const TrackItemId walk[] = {bench.Segment(0, 0)};
-    tracks.BeginEdit(Text());
-    REQUIRE(tracks.RemoveItems(Span<const TrackItemId>(walk, 1)));
-    CHECK(tracks.RemoveItems(Span<const TrackItemId>(items.View())).Error() == ErrorCode::NotFound);
-    tracks.EndEdit(true);
+    bench.rows.BeginEdit(Text());
+    REQUIRE(bench.rows.RemoveItems(Span<const TrackItemId>(walk, 1)));
+    CHECK(bench.rows.RemoveItems(Span<const TrackItemId>(items.View())).Error() ==
+          ErrorCode::NotFound);
+    bench.rows.EndEdit(true);
     CHECK(bench.Order(0, "Jog") && bench.History().NextUndoTitle() == "Delete Segment");
     CHECK(bench.failures == 0);
 }
@@ -414,15 +429,15 @@ TEST(EditorAnimation_CompositionTracksNameTheStep) {
     bench.Begin(loop);
     const TrackItemPlace places[] = {bench.Moved(loop, 0.25, 0.25), bench.Moved(out, 0.25, 0.25)};
     REQUIRE(bench.Put(places, EditChange::Interactive) && bench.Put(places, EditChange::Final));
-    tracks.EndEdit(true);
+    bench.rows.EndEdit(true);
     (void)tracks.Revision();
     CHECK(bench.IsAt(loop, 1.25, 1.25) && bench.IsAt(out, 1.75, 1.75));
     CHECK(bench.History().NextUndoTitle() == "Move Sections");
 
     const auto removes = [&](Span<const TrackItemId> items) noexcept {
-        tracks.BeginEdit(Text());
-        const bool done = tracks.RemoveItems(items).IsOk();
-        tracks.EndEdit(true);
+        bench.rows.BeginEdit(Text());
+        const bool done = bench.rows.RemoveItems(items).IsOk();
+        bench.rows.EndEdit(true);
         (void)tracks.Revision();
         return done;
     };
@@ -462,19 +477,18 @@ TEST(EditorAnimation_CompositionTracksSnapTimes) {
 TEST(EditorAnimation_CompositionTracksRefuseWrites) {
     TracksBench bench;
     REQUIRE(bench.ready);
-    AnimationCompositionTracks& tracks = bench.tracks;
     const TrackItemId walk = bench.Segment(0, 0);
     const TrackItemPlace moved[] = {bench.Moved(walk, 5.0, 5.0)};
     // 묶음 밖의 쓰기와 다른 화면이 연 묶음이다.
     CHECK(bench.Put(moved, EditChange::Final).Error() == ErrorCode::Unsupported);
     REQUIRE(bench.edits.BeginEdit());
-    tracks.BeginEdit(Text());
+    bench.rows.BeginEdit(Text());
     CHECK(bench.Put(moved, EditChange::Interactive).Error() == ErrorCode::Unsupported);
-    tracks.EndEdit(true);
+    bench.rows.EndEdit(true);
     CHECK(bench.edits.IsEditing());
-    bench.edits.EndEdit(false, "Other");
+    bench.edits.EndEdit(false);
 
-    tracks.BeginEdit(Text());
+    bench.rows.BeginEdit(Text());
     const TrackItemPlace mixed[] = {bench.Moved(walk, 1.0, 1.0),
                                     bench.Moved(bench.Section(1), 1.0, 1.0)};
     CHECK(bench.Put(mixed, EditChange::Interactive).Error() == ErrorCode::InvalidArgument);
@@ -482,7 +496,7 @@ TEST(EditorAnimation_CompositionTracksRefuseWrites) {
     CHECK(bench.Put(turned, EditChange::Interactive).Error() == ErrorCode::InvalidArgument);
     const TrackItemPlace gone[] = {{ToTrackItemId(Kind::Segment, 999), 0.0, 1.0, Base}};
     CHECK(bench.Put(gone, EditChange::Interactive).Error() == ErrorCode::NotFound);
-    tracks.EndEdit(false);
+    bench.rows.EndEdit(false);
     CHECK(bench.Order(0, "Walk,Run,Jog") && bench.failures == 0);
 }
 
@@ -501,7 +515,7 @@ TEST(EditorAnimation_CompositionTracksKeepRowsWhileDragging) {
     (void)tracks.Revision();
     CHECK(tracks.LaneCount() == 3);
     // 놓으면 다시 읽고 접는다. 끌던 것은 버리고 알린다.
-    tracks.EndEdit(true);
+    bench.rows.EndEdit(true);
     (void)tracks.Revision();
     CHECK(tracks.LaneCount() == 1 && bench.edits.Draft().TrackCount() == 1);
     CHECK(bench.failures == 1 && bench.Order(0, "Walk,Run,Jog"));

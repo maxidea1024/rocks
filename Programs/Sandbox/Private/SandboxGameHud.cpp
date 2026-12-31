@@ -24,6 +24,8 @@
 #include <UiScreens/ScreenStackWidget.generated.h>
 #include <UiWindowHost/Services/UiAccessibilitySettings.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
+#include <UiWebBrowser/WebBrowserPresenter.h>
+#include <WebBrowser/BrowserEngineRegistry.h>
 #include <UiWorld/ActionIconWidget.generated.h>
 #include <UiWorld/BoundActionBarWidget.generated.h>
 #include <UiWorld/BoundActionButtonWidget.generated.h>
@@ -171,6 +173,7 @@ Result<bool> SandboxGameHud::Show(Engine& engine, GameInstanceClient& client,
         return Result<bool>::Failure(created.Error());
     }
 
+    AttachWebBrowsers(engine, screen);
     if (auto attached = subsystem->Attach(viewport_); !attached) {
         Log::Error(LogSandboxHud, "The game viewport UI could not be attached: {Error}",
                    ErrorCodeName(attached.Error()));
@@ -641,6 +644,20 @@ void SandboxGameHud::AttachAccessibility() noexcept {
     accessibility_ = Move(attached.Value());
     if (auto user = viewport_.PlayerUser(player_)) {
         accessibility_->SetUser(user.Value());
+    }
+}
+
+void SandboxGameHud::AttachWebBrowsers(Engine& engine, screen::ScreenHost& screen) noexcept {
+    const auto* browsers = engine.Modules()->Services().Find<web::BrowserEngineRegistry>();
+    if (browsers == nullptr || browsers->Engine() == nullptr) {
+        return;
+    }
+
+    if (auto attached = ui::WebBrowserPresenter::Attach(viewport_.App(), allocator_,
+                                                        *browsers->Engine(), screen.UiRenderer());
+        !attached) {
+        Log::Warning(LogSandboxHud, "The game HUD cannot show web pages: {Error}",
+                     ErrorCodeName(attached.Error()));
     }
 }
 

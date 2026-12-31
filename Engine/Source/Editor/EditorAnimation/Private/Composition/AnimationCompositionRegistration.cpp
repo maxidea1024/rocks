@@ -5,10 +5,15 @@
 #include "AnimationCompositionRegistration.h"
 
 #include "../EditorAnimationLog.h"
+#include "../Preview/AnimationPreview.h"
+#include "../Preview/AnimationPreviewMeshBar.h"
+#include "../Preview/AnimationPreviewPanel.h"
+#include "../Preview/AnimationSkeletonPreferences.h"
 #include "../Timeline/AnimationTimelinePreferences.h"
 #include "AnimationCompositionCommands.h"
 #include "AnimationCompositionCreate.h"
 #include "AnimationCompositionWindow.h"
+#include "Preview/AnimationCompositionPreview.h"
 
 #include <Animation/Composition/AnimationComposition.generated.h>
 #include <Animation/Composition/AnimationComposition.h>
@@ -25,6 +30,7 @@
 #include <EditorFramework/Shell/AssetEditorMenuContext.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
+#include <EditorViewport/EditorPreviewViewport.h>
 #include <Localization/Loc.h>
 #include <Object/NativeClass.h>
 #include <Platform/File.h>
@@ -54,7 +60,14 @@ constexpr StringView ClipMenuSection = "AnimationComposition";
 constexpr ui::VectorImageKey KindIcon =
     ui::VectorImageKey::FromPath("AssetBrowser/AnimationComposition");
 // 기본 배치를 바꾸면 올린다.
-constexpr uint32 LayoutVersion = 2;
+constexpr uint32 LayoutVersion = 4;
+// viewport 툴바에 더하는 LOD 묶음의 이름이다. 다른 편집기의 것과 달라야 한다.
+constexpr StringView LodSection = "AnimationCompositionLod";
+constexpr AnimationPreviewMeshBarDesc MeshBar{
+    .toolBar = AnimationCompositionEditorToolBarName,
+    .section = AnimationCompositionPreviewMeshSection,
+    .insert = {.position = MenuInsertPosition::Before, .target = AnimationCompositionStatusSection},
+    .applyCommand = AnimationCompositionApplyPreviewMeshCommand};
 
 // 메뉴는 고른 에셋을 다음 메뉴까지만 빌려 준다. 명령이 떠서 쥔다.
 struct ClipRequest {
@@ -113,6 +126,8 @@ Result<void> AnimationCompositionRegistration::Register(const Shell& shell,
     extensions_ = &shell.extensions;
     preferences_ = &shell.preferences;
     platform_ = shell.platform;
+    viewports_ = shell.viewports;
+    skeletons_ = &shell.skeletons;
     auto ready = RegisterKinds(shell, lease);
     if (ready) {
         ready = RegisterCommands(shell.commands, lease);
@@ -136,12 +151,21 @@ Result<void> AnimationCompositionRegistration::Register(const Shell& shell,
 }
 
 void AnimationCompositionRegistration::Release() noexcept {
+    // 답을 기다리는 만들기를 먼저 끝낸다.
+    pending_.Reset();
     editor_.Reset();
     menuOwner_.Reset();
     commandsToken_.Reset();
+    if (commandSet_) {
+        // 부모 셋은 셸의 것이다.
+        (void)commandSet_->SetParent(nullptr);
+    }
+
     creation_.Reset();
     kind_.Reset();
     windows_.Clear();
+    skeletons_ = nullptr;
+    viewports_ = nullptr;
     preferences_ = nullptr;
     extensions_ = nullptr;
 }
@@ -161,9 +185,19 @@ Result<void> AnimationCompositionRegistration::RegisterKinds(const Shell& shell,
     }
 
     kind_ = Move(kind.Value());
+    if (!pending_) {
+        auto pending = SharedPtr<AssetBrowsingToken>::TryMake(allocator_);
+        if (!pending) {
+            return Result<void>::Failure(pending.Error());
+        }
+
+        pending_ = Move(pending.Value());
+    }
+
     const SkeletonAssetCreateServices services{.allocator = allocator_,
                                                .extensions = shell.extensions,
-                                               .notifications = shell.notifications};
+                                               .notifications = shell.notifications,
+                                               .pending = pending_};
     auto creation =
         shell.kinds.RegisterCreation({.type = type,
                                       .displayName = Text(KindText),
@@ -191,7 +225,8 @@ Result<void> AnimationCompositionRegistration::RegisterCommands(EditorCommands& 
             return Result<void>::Failure(made.Error());
         }
 
-        if (auto defined = DefineAnimationCompositionCommands(*made.Value()); !defined) {
+        if (auto defined = DefineAnimationCompositionCommands(*made.Value(), allocator_);
+            !defined) {
             return defined;
         }
 
@@ -237,13 +272,22 @@ Result<void> AnimationCompositionRegistration::RegisterMenus(const Shell& shell,
              [this](ui::ToolBarBuilder& bar, const MenuFillContext& context) noexcept {
                  return FillToolBar(bar, context);
              })});
+    if (added) {
+        added = AddAnimationPreviewMeshBar(shell.menus, menuOwner_, MeshBar, *this, allocator_);
+    }
+
+    if (added) {
+        added = RegisterAnimationPreviewLod(shell.menus, menuOwner_, LodSection, *this);
+    }
+
     if (!added) {
         return added;
     }
 
     const SkeletonAssetCreateServices services{.allocator = allocator_,
                                                .extensions = shell.extensions,
-                                               .notifications = shell.notifications};
+                                               .notifications = shell.notifications,
+                                               .pending = pending_};
     return shell.menus.AddDynamicSection(
         menuOwner_, ClipMenuName,
         {.name = ClipMenuSection,
@@ -283,6 +327,7 @@ AnimationCompositionRegistration::Make(const AssetEditorArgs& args) noexcept {
     if (args.preview.settings != nullptr) {
         // 붙이지 못하면 까닭이 로그에 남고, 고른 것은 이번 실행에만 남는다.
         (void)preferences_->Attach(*args.preview.settings, platform::PhysicalFileSystem());
+        (void)skeletons_->Attach(*args.preview.settings, platform::PhysicalFileSystem());
     }
 
     auto made = SharedPtr<AnimationCompositionWindow>::TryMake(allocator_, allocator_);
@@ -294,7 +339,10 @@ AnimationCompositionRegistration::Make(const AssetEditorArgs& args) noexcept {
     auto built = window->Build({.editor = &args,
                                 .extensions = extensions_,
                                 .platform = platform_,
-                                .preferences = preferences_});
+                                .preferences = preferences_,
+                                .commandSet = commandSet_,
+                                .viewports = viewports_,
+                                .skeletons = skeletons_});
     if (built) {
         built = KeepWindow(window);
     }
@@ -308,6 +356,7 @@ AnimationCompositionRegistration::Make(const AssetEditorArgs& args) noexcept {
 
     return Made::Success(
         {.element = SharedPtr<ui::Element>(window->Docks()),
+         .commands = window->WindowCommands(),
          .docks = window->Docks(),
          .release = Move(release),
          .confirmSave = Delegate<Result<void>(AssetEditorCloseReply&&)>::CreateLambda(
@@ -335,6 +384,31 @@ AnimationCompositionRegistration::FindWindow(const ui::Element* docks) const noe
         if (window && !window->IsReleased() && docks != nullptr &&
             static_cast<const ui::Element*>(window->Docks().Get()) == docks) {
             return window;
+        }
+    }
+
+    return {};
+}
+
+AnimationPreviewWindow
+AnimationCompositionRegistration::FindPreviewWindow(const ui::Element* docks) const noexcept {
+    const SharedPtr<AnimationCompositionWindow> window = FindWindow(docks);
+    if (!window || !window->Preview()) {
+        return {};
+    }
+
+    return {.panel = window->Preview()->Panel(), .commands = window->WindowCommands()};
+}
+
+SharedPtr<AnimationPreviewControl>
+AnimationCompositionRegistration::FindPreview(const ui::Element* viewport) const noexcept {
+    for (const WeakPtr<AnimationCompositionWindow>& weak : windows_) {
+        const SharedPtr<AnimationCompositionWindow> window = weak.Lock();
+        const AnimationPreview* const shown =
+            window && window->Preview() ? window->Preview()->Preview() : nullptr;
+        if (shown != nullptr && viewport != nullptr &&
+            static_cast<const ui::Element*>(shown->Viewport().Get()) == viewport) {
+            return SharedPtr<AnimationPreviewControl>(window->Preview());
         }
     }
 

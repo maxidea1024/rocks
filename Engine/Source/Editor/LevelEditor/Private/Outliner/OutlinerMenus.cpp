@@ -41,8 +41,9 @@ Result<MenuOwnerToken> RegisterOutlinerMenus(MenuRegistry& registry, ModuleLease
     const struct {
         StringView name;
         Guid command;
-    } entries[] = {{OutlinerRenameEntry, GenericRenameCommand},
-                   {OutlinerDeleteEntry, GenericDeleteCommand}};
+    } entries[] = {{OutlinerDuplicateEntry, GenericDuplicateCommand},
+                   {OutlinerDeleteEntry, GenericDeleteCommand},
+                   {OutlinerRenameEntry, GenericRenameCommand}};
     for (const auto& item : entries) {
         if (registered) {
             registered = registry.AddEntry(

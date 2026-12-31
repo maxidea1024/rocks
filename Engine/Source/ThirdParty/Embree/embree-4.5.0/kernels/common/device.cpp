@@ -361,7 +361,7 @@ namespace embree
     return maxCacheSize;
   }
  
-  void Device::setCacheSize(size_t bytes) 
+  void Device::setCacheSize(size_t bytes [[maybe_unused]]) 
   {
 #if defined(EMBREE_GEOMETRY_SUBDIVISION)
     Lock<MutexSys> lock(g_mutex);
@@ -410,7 +410,7 @@ namespace embree
 #endif
   }
 
-  void Device::execute(bool join, const std::function<void()>& func)
+  void Device::execute(bool join [[maybe_unused]], const std::function<void()>& func)
   {
 #if USE_TASK_ARENA
     if (join) {
@@ -611,7 +611,7 @@ namespace embree
     return alignedMalloc(size,align);
   }
 
-  void* Device::malloc(size_t size, size_t align, EmbreeMemoryType type) {
+  void* Device::malloc(size_t size, size_t align, EmbreeMemoryType type [[maybe_unused]]) {
     return alignedMalloc(size,align);
   }
 

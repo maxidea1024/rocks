@@ -91,7 +91,7 @@ namespace embree
       stitchGridEdges(int_edge_points3,sheight,y0,y1,v_array,grid_u_res);  
   }
   
-  __forceinline void gridUVTessellator(const float edge_levels[4],  
+  __forceinline void gridUVTessellator(const float edge_levels [[maybe_unused]][4],  
                                        const unsigned int swidth,
                                        const unsigned int sheight,
                                        const unsigned int x0,

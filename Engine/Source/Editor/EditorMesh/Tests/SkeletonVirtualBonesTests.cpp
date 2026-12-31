@@ -2,12 +2,12 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "../Private/Skeleton/SkeletonNameHighlight.h"
 #include "../Private/Skeleton/SkeletonVirtualBones.h"
 #include "SkeletonModelTestSupport.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <SkeletonView/SkeletonNameHighlight.h>
 #include <TestSupport/Test.h>
 
 // 가상 본 배열의 규칙 시험이다(Docs/Design/MeshEditor 17.9절 MX9e1): 이름 바꾸기와 지우기가 이어진

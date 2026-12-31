@@ -135,6 +135,15 @@ bool ShellExtensions::RunAssetEditorSelfCheck(TypeId type, ui::Element& content,
     return !entry->desc.selfCheck.IsBound() || entry->desc.selfCheck.Execute(content, context);
 }
 
+Result<AssetId>
+ShellExtensions::MakeAssetEditorSample(TypeId type,
+                                       const AssetEditorSampleArgs& args) const noexcept {
+    const EditorEntry* entry = FindEditor(type);
+    return entry != nullptr && entry->desc.makeSample.IsBound()
+               ? entry->desc.makeSample.Execute(args)
+               : Result<AssetId>::Failure(ErrorCode::NotFound);
+}
+
 Result<AssetEditorContent> ShellExtensions::MakeAssetEditor(TypeId type,
                                                             const AssetEditorArgs& args) noexcept {
     const EditorEntry* entry = FindEditor(type);

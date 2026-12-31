@@ -49,6 +49,14 @@ public:
         return visibilityTagColumn_;
     }
 
+    // 보이기 tag binding이 입자가 아닌 값이면 그 이름·타입이다(slot 0, 이름이 비었으면 없음 — 그
+    // 값이 rendererVisibility와 다르면 렌더러 전체를 그리지 않는다, UE NRS:277–288 · Docs/Design/
+    // Plume/10-Renderers/10.18-Pu6cRenderData.ko.md 10.18.5절). 다음 Build나 이동 전까지만
+    // 유효하다.
+    const PlumeRendererParameterBinding& VisibilityTagBinding() const noexcept {
+        return visibilityTagBinding_;
+    }
+
     // 열을 찾은 dynamic parameter 자리마다 네 성분 bit다(번호 × 4 + 성분 — PUD201).
     uint32 MaterialParamValidMask() const noexcept {
         return materialParamValidMask_;
@@ -85,6 +93,7 @@ private:
     bool preciseMotionVectors_ = false;
     Array<PlumeRendererParameterBinding> parameterBindings_;
     PlumeRendererParameterBinding enabledBinding_;
+    PlumeRendererParameterBinding visibilityTagBinding_;
 };
 
 } // namespace rocks

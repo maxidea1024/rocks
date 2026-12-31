@@ -3,6 +3,7 @@
 #include "../AssetBrowserCommands.h"
 #include "../AssetBrowserLog.h"
 #include "AssetBrowserAssetRow.h"
+#include "AssetBrowserMenuRows.h"
 #include "AssetPreviewOverlay.h"
 
 #include <AssetBrowser/AssetBrowserIds.h>
@@ -33,21 +34,6 @@ constexpr Vec2 ItemMenuCaptureOffset{120.0f, 80.0f};
 // 미리듣기 재생 단추가 보이는 타일과 Playback 묶음이 있는 메뉴의 캡처 파일이다.
 constexpr StringView PreviewCaptureFileName = "AssetBrowserPreview.ppm";
 constexpr StringView PreviewMenuCaptureFileName = "AssetBrowserPreviewMenu.ppm";
-
-// root 아래에서 글자가 label인 메뉴 줄이다(없으면 null).
-const ui::MenuRow* FindKindsMenuRow(const ui::Element& root, StringView label) noexcept {
-    if (const auto* row = ui::ElementCast<ui::MenuRow>(&root); row && row->LabelText() == label) {
-        return row;
-    }
-
-    for (usize i = 0; i < root.ChildCount(); ++i) {
-        if (const ui::MenuRow* found = FindKindsMenuRow(*root.ChildAt(i), label)) {
-            return found;
-        }
-    }
-
-    return nullptr;
-}
 
 } // namespace
 
@@ -285,8 +271,8 @@ bool AssetBrowserView::CheckKinds(const PanelSelfCheckContext& context) noexcept
     // Reference Viewer...다(33.14절 5): 종류 메뉴가 물려받은 Explore 묶음에 있고 기본 단축키는
     // Shift+Alt+R이다. 셸 열기 연결이 있으면 켜진다.
     expect(kindMenu.IsOk() &&
-               FindKindsMenuRow(*kindMenu.Value(),
-                                AssetBrowserReferenceViewerCommandText.Source()) != nullptr,
+               FindAssetBrowserMenuRow(*kindMenu.Value(),
+                                       AssetBrowserReferenceViewerCommandText.Source()) != nullptr,
            "the asset context menu has Reference Viewer...");
     expect(ShortcutOf(AssetBrowserReferenceViewerCommand) == AssetBrowserReferenceViewerChord,
            "Reference Viewer... is bound to Shift+Alt+R");

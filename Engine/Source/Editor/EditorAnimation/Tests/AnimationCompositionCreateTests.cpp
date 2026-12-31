@@ -21,9 +21,16 @@ constexpr StringView Folder = "/Game/Moves";
 
 struct CreateBench : CompositionEditorBench {
     SkeletonAssetCreateServices Services() noexcept {
+        if (!pending) {
+            auto made = SharedPtr<AssetBrowsingToken>::TryMake(screen.allocator);
+            CHECK(made);
+            pending = made ? Move(made.Value()) : SharedPtr<AssetBrowsingToken>();
+        }
+
         return {.allocator = screen.allocator,
                 .extensions = extensions,
-                .notifications = notifications};
+                .notifications = notifications,
+                .pending = pending};
     }
 
     Result<AssetId> FromClip(StringView path, uint64 clip) noexcept {
@@ -60,6 +67,9 @@ struct CreateBench : CompositionEditorBench {
         const auto* const entry = assets.assets.Entry(path);
         return entry != nullptr ? entry->id : AssetId{};
     }
+
+    // 등록이 쥐는 자리다. 놓으면 요청이 끝난다.
+    SharedPtr<AssetBrowsingToken> pending;
 };
 
 } // namespace
@@ -160,6 +170,37 @@ TEST(EditorAnimation_CompositionCreateFromSelectedClips) {
     const AssetId jog[] = {FixedId(JogId)};
     bench.FromClips(jog, false);
     CHECK(!bench.Find("/Game/Jog_Composition").IsNull() && bench.browser.begun == 1);
+}
+
+// 고르거나 이름을 짓는 사이에 등록이 끝나면, 그 뒤의 답과 남은 메뉴는 아무것도 하지 않는다.
+TEST(EditorAnimation_CompositionCreateEndsWithTheRegistration) {
+    CreateBench bench;
+    REQUIRE(bench.ready);
+    BeginAnimationCompositionCreate(
+        bench.Services(), {.owner = *bench.root, .browsing = bench.browsing, .folder = Folder});
+    REQUIRE(bench.modals->isOpen && bench.pending->IsActive());
+    bench.pending.Reset();
+    const AssetId skeleton[] = {FixedId(OtherSkeletonId)};
+    bench.picked.onConfirmed.Execute(skeleton);
+    CHECK(!bench.modals->isOpen && bench.browser.begun == 0);
+
+    const AssetId clip[] = {FixedId(WalkId)};
+    const SkeletonAssetCreateServices left = bench.Services();
+    CreateAnimationCompositionsFromClips(left, clip, &bench.browsing);
+    REQUIRE(bench.browser.begun == 1 && bench.pending->IsActive());
+    bench.pending.Reset();
+    CHECK(bench.browser.create.Execute({.path = "/Game/Walk_Composition"}).Error() ==
+          ErrorCode::Cancelled);
+    CHECK(bench.Find("/Game/Walk_Composition").IsNull());
+
+    const int32 pickers = bench.pickers;
+    BeginAnimationCompositionCreate(
+        left, {.owner = *bench.root, .browsing = bench.browsing, .folder = Folder});
+    CreateAnimationCompositionsFromClips(left, clip, &bench.browsing);
+    CreateAnimationCompositionsFromClips(left, clip, nullptr);
+    CHECK(bench.pickers == pickers && bench.browser.begun == 1);
+    // 기능이 끝난 뒤이므로 알림은 없다.
+    CHECK(bench.Find("/Game/Walk_Composition").IsNull() && bench.list->Count() == 0);
 }
 
 } // namespace animation_composition_create_tests_file

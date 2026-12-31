@@ -70,10 +70,12 @@ struct LitRenderRig {
     }
 
     // 연결을 한 프레임 돌린다(accepted면 받아들인다).
-    bool Frame(RenderSceneFrame& frame, bool accepted = true) noexcept {
+    // views가 null이면 view가 없다.
+    bool Frame(RenderSceneFrame& frame, bool accepted = true,
+               RenderSceneViewSource views = nullptr) noexcept {
         (void)arena.Reset();
         connection->Update();
-        const bool built = connection->BuildFrame(arena, nullptr, nullptr, frame).IsOk();
+        const bool built = connection->BuildFrame(arena, views, nullptr, frame).IsOk();
         connection->Commit(built && accepted);
         return built;
     }

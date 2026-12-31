@@ -219,6 +219,14 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         CHECK((type->requiredFeatures & shader::ShaderFeatureRayQuery) != 0);
     }
 
+    // Polyte의 자원을 읽는 그림자 CS는 Polyte를 쿠킹하는 형식에만 있다.
+    const shader::ShaderTypeDesc* surfaceError = FindType("RayShadowSurfaceErrorCompute");
+    const shader::ShaderTypeDesc* polyteCull = FindType("PolyteInstanceCullCompute");
+    REQUIRE(surfaceError != nullptr && polyteCull != nullptr);
+    CHECK((surfaceError->requiredFeatures & shader::ShaderFeatureRayQuery) != 0);
+    CHECK(surfaceError->shouldCompile != nullptr &&
+          surfaceError->shouldCompile == polyteCull->shouldCompile);
+
     // 히트를 비추는 CS는 한 번 튕기는 것과 여러 번 튕기는 것 둘이다.
     const shader::ShaderTypeDesc* hitLighting = FindType("RadiaRayHitLightingCompute");
     REQUIRE(hitLighting != nullptr && FindType("RadiaRayBounceTraceCompute") != nullptr);

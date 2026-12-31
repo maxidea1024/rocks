@@ -44,8 +44,8 @@ constexpr double SlowResidualTolerance = 0.001;
 constexpr double FastBounceRelativeTolerance = 0.05;
 // 두 동적 body 시험: 자식 자리(부모 기준 — 구끼리 닿지 않는 간격)다.
 const Vec3d PairOffset(60.0, 0.0, 0.0);
-// 힘 시험: 한계 쪽 하중 가속도(cm/s²)와 각가속도(rad/s²), 시작할 때 한계 밖 거리(cm·rad — 첫 스텝부터
-// 한계가 활성이게)다. 속도는 힘 적용 뒤 값(a·dt)이 접근 속도다(UE Init 속도).
+// 힘 시험: 한계 쪽 하중 가속도(cm/s²)와 각가속도(rad/s²), 시작할 때 한계 밖 거리(cm·rad — 첫
+// 스텝부터 한계가 활성이게)다. 속도는 힘 적용 뒤 값(a·dt)이 접근 속도다(UE Init 속도).
 constexpr double LoadAcceleration = 500.0;
 constexpr double LoadAngularAcceleration = 30.0;
 constexpr double LoadStartBeyond = 0.01;
@@ -64,8 +64,8 @@ ConstraintLimits LinearLimits(uint32 limitedAxes, double restitution) noexcept {
     ConstraintLimits limits;
     ConstraintMotion* axes[] = {&limits.linearX, &limits.linearY, &limits.linearZ};
     for (uint32 axis = 0; axis < 3; ++axis) {
-        *axes[axis] =
-            (limitedAxes & (1u << axis)) != 0 ? ConstraintMotion::Limited : ConstraintMotion::Locked;
+        *axes[axis] = (limitedAxes & (1u << axis)) != 0 ? ConstraintMotion::Limited
+                                                        : ConstraintMotion::Locked;
     }
 
     limits.linearLimit = LinearLimit;
@@ -251,8 +251,8 @@ TEST(Physics_ConstraintLimitRestitutionIgnoredWhenSoftOrLocked) {
         {AngularLimits(ConstraintMotion::Free, ConstraintMotion::Free, ConstraintMotion::Locked,
                        FullRestitution),
          Vec3d(EntrySpin, 0.0, 0.0), true},
-        {AngularLimits(ConstraintMotion::Locked, ConstraintMotion::Locked,
-                       ConstraintMotion::Locked, FullRestitution),
+        {AngularLimits(ConstraintMotion::Locked, ConstraintMotion::Locked, ConstraintMotion::Locked,
+                       FullRestitution),
          Vec3d(EntrySpin, 0.0, 0.0), true},
     };
     for (SoftCase& item : lockedCases) {
@@ -308,9 +308,9 @@ TEST(Physics_ConstraintLimitRestitutionThreshold) {
         const PhysicsBodyHandle body = world.Sphere(0);
         PhysicsConstraintDesc desc;
         desc.child = body;
-        desc.parentFrame = Transform(
-            Quatd::FromUnitAxisAngle(Vec3d::Forward(), limit + StartBeyondRadians),
-            world.Read(body).location, Vec3d::One());
+        desc.parentFrame =
+            Transform(Quatd::FromUnitAxisAngle(Vec3d::Forward(), limit + StartBeyondRadians),
+                      world.Read(body).location, Vec3d::One());
         desc.limits = AngularLimits(ConstraintMotion::Free, ConstraintMotion::Free,
                                     ConstraintMotion::Limited, FullRestitution);
         auto created = world.scene->CreateConstraint(desc);

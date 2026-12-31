@@ -2513,6 +2513,14 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
             }
         }
 
+        // 입자 프레임(Renderer 53.13절 FU13, Plume 10.18.3절)은 view를 정한 뒤 공급자가 만든다.
+        // 이번 packet의 Particles 행 추가를 묶음이 가리켜도 된다(BuildChanges가 먼저 돌았다).
+        if (auto particles = world.BuildParticles(arena, packet.views, packet.particles);
+            !particles) {
+            ClearInFlight();
+            return particles;
+        }
+
         // World 디버그 그리기·시각화 컴포넌트(Renderer 39.5d·39.5e절)는 프레임마다 싣는다(화면 크기
         // 배율은 이 World의 view로).
         if (auto simple = world.BuildSimpleElements(

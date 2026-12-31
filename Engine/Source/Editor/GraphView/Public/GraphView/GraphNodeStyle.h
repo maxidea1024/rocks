@@ -158,6 +158,33 @@ struct GraphNodeStyle {
     // hover 테두리(MEG6 — 포인터가 노드 위, 선택 테두리가 있으면 그것만): 색(sRGB #5A5A5A)·두께.
     LinearColor hoverOutlineColor{0.1022f, 0.1022f, 0.1022f, 1.0f};
     float hoverOutlineWidth = 1.0f;
+    // 테두리 노드(11.4.23절 GD-V168)다: 끌어 잇는 테두리의 폭과 색(sRGB #484848), 올렸을 때의
+    // 색(#7A7A7A), 본문의 안쪽 여백과 최소 폭, 본문 모서리의 최소 반지름이다. 본문의 모서리는 바깥
+    // 모서리에서 테두리의 폭을 뺀 것이다.
+    float borderNodeWidth = 12.0f;
+    LinearColor borderNodeColor{0.0648f, 0.0648f, 0.0648f, 1.0f};
+    LinearColor borderNodeHoverColor{0.1946f, 0.1946f, 0.1946f, 1.0f};
+    GraphMargin borderNodePadding{10.0f, 6.0f, 10.0f, 6.0f};
+    float borderNodeMinWidth = 48.0f;
+    float borderNodeInnerRadius = 2.0f;
+    // 제목 앞 아이콘의 크기다.
+    float nodeIconSize = 16.0f;
+    // 연결 노드(11.4.23절 GD-V169)다: 원의 크기와 바탕색(sRGB #484848), 구석에 겹치는 작은 그림의
+    // 크기다. 아이콘은 원과 같은 크기의 그림이다.
+    Vec2 linkNodeSize{25.0f, 25.0f};
+    LinearColor linkNodeColor{0.0648f, 0.0648f, 0.0648f, 1.0f};
+    float linkBadgeSize = 10.0f;
+    // 작은 그림이 원의 상자 밖으로 나가는 만큼과, 그 뒤에 까는 바탕 원의 여백이다.
+    float linkBadgeOverhang = 3.0f;
+    float linkBadgePadding = 1.0f;
+    // 도는 노드의 색(11.4.24절 GD-V178 — sRGB #E08A2E)이다. 고르기의 하늘색과 다르다. 본문은 글자가
+    // 읽히게 어두운 값(#5A3C1E)을 쓴다. 연결 노드의 진행은 원 밖의 호다: 원과의 간격과 두께.
+    LinearColor activityColor{0.7454f, 0.2542f, 0.0273f, 1.0f};
+    LinearColor activityBodyColor{0.1022f, 0.0452f, 0.0130f, 1.0f};
+    float linkProgressGap = 1.0f;
+    float linkProgressWidth = 2.0f;
+    // 연결할 수 없는 노드 전체를 흐리게 하는 알파 배율이다(테두리 노드 — 핀의 그림이 없다).
+    float dimmedNodeAlpha = 0.35f;
     // 재경유 점 노드의 크기다(11.4.15절 GD-V121 — UE SGraphNodeKnot NodeSpacerSize). 점은 가운데다.
     Vec2 rerouteSize{42.0f, 24.0f};
     // 포인터가 올라간 핀과 표시한 핀(11.4.15절 GD-V129)의 바탕이다(UE Graph.Pin.BackgroundHovered).

@@ -1,3 +1,5 @@
+#include "TangentCurveKeyView.h"
+
 #include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
 #include <ToolElements/Curves/TangentCurveSource.h>
@@ -163,15 +165,7 @@ Result<void> TangentCurveSource::ReadKeys(Array<CurveKeyView>& out) noexcept {
     }
 
     for (const Entry& entry : entries) {
-        const TangentCurveKey& key = entry.key;
-        CurveKeyView view;
-        view.handle = entry.handle;
-        view.time = key.time;
-        view.value = key.value;
-        view.shape = {
-            key.interp,       key.tangentMode,         key.tangentWeight,     key.arriveTangent,
-            key.leaveTangent, key.arriveTangentWeight, key.leaveTangentWeight};
-        (void)out.TryPushBack(view);
+        (void)out.TryPushBack(MakeCurveKeyView(entry.handle, entry.key));
     }
 
     return Result<void>::Success();

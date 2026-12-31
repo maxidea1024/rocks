@@ -72,6 +72,7 @@ namespace {
     X(customDepthStencilValue, Overridable)                                                        \
     X(holdout, Overridable)                                                                        \
     X(maxDrawDistance, Overridable)                                                                \
+    X(streamingDistanceMultiplier, Overridable)                                                    \
     X(negativeZBoundsExtension, Overridable)                                                       \
     X(positiveZBoundsExtension, Overridable)                                                       \
     X(terrainMaterial, Overridable)                                                                \

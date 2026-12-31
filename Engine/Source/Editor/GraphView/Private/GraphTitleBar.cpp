@@ -318,8 +318,15 @@ void GraphTitleBar::Step(GraphHistoryDirection direction) noexcept {
 }
 
 void GraphTitleBar::OpenPlace(uint64 index) noexcept {
-    if (navigator_ != nullptr && index < places_.Size() &&
-        navigator_->Open(places_[static_cast<usize>(index)].graph)) {
+    if (navigator_ == nullptr || index >= places_.Size()) {
+        return;
+    }
+
+    const Guid graph = places_[static_cast<usize>(index)].graph;
+    const bool isOpened = navigator_->OpenByInput(graph);
+    // 새 탭으로 열었으면 초점은 그 탭의 것이다.
+    const SharedPtr<GraphCanvas> canvas = navigator_->Canvas();
+    if (isOpened && canvas && canvas->Graph() == graph) {
         FocusCanvas();
     }
 }

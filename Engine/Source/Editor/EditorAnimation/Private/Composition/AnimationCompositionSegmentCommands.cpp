@@ -6,7 +6,8 @@
 #include "../Timeline/AnimationTimelineView.h"
 #include "AnimationCompositionEdits.h"
 #include "AnimationCompositionIssueTexts.h"
-#include "AnimationCompositionItem.h"
+#include "../Timeline/AnimationTimelineItem.h"
+#include "../Timeline/AnimationTimelineReveal.h"
 #include "AnimationCompositionSegmentText.h"
 #include "AnimationCompositionTracks.h"
 
@@ -55,7 +56,7 @@ Result<void> AppendItems(const AnimationCompositionEdits& edits,
                          const AnimationCompositionInserted& inserted,
                          Array<ui::TrackItemId>& out) noexcept {
     for (const uint32 id : inserted.ids) {
-        if (auto added = out.TryPushBack(ToTrackItemId(AnimationCompositionItemKind::Segment,
+        if (auto added = out.TryPushBack(ToTrackItemId(AnimationTimelineItemKind::Segment,
                                                        edits.Numbers().SegmentNumber(id)));
             !added) {
             return added;
@@ -77,19 +78,7 @@ void AnimationCompositionSegmentCommands::Notify(const Text& reason) const noexc
 }
 
 AnimationCompositionSelection AnimationCompositionSegmentCommands::Read() const noexcept {
-    AnimationCompositionSelection picked(allocator_);
-    // 다시 읽어야 번호가 지금 에셋의 자리를 가리킨다.
-    (void)workspace_.edits->Revision();
-    if (auto read = ReadAnimationCompositionSelection(workspace_.timeline->Lanes(),
-                                                      *workspace_.edits, picked);
-        !read) {
-        Log::Warning(LogEditorAnimation, "The selected timeline items could not be read: {Error}",
-                     ErrorCodeName(read.Error()));
-        picked.sections.Clear();
-        picked.segments.Clear();
-    }
-
-    return picked;
+    return ReadAnimationCompositionSelection(workspace_, allocator_);
 }
 
 // ---- 되는 때 ----
@@ -266,7 +255,7 @@ void AnimationCompositionSegmentCommands::Duplicate() noexcept {
             return Result<void>::Success();
         }));
     if (done && workspace_.IsReady()) {
-        SelectAnimationCompositionItems(*workspace_.timeline, *workspace_.tracks, items.View());
+        SelectAnimationTimelineItems(*workspace_.timeline, *workspace_.rows, items.View());
     }
 }
 
@@ -373,7 +362,7 @@ void AnimationCompositionSegmentCommands::Paste(
         AnimationCompositionDraftEdit::CreateLambda(
             [&](AnimationCompositionDraft& draft) noexcept { return paste(draft, items); }));
     if (done && workspace_.IsReady()) {
-        SelectAnimationCompositionItems(*workspace_.timeline, *workspace_.tracks, items.View());
+        SelectAnimationTimelineItems(*workspace_.timeline, *workspace_.rows, items.View());
     }
 }
 

@@ -14,14 +14,17 @@
 
 namespace rocks::editor {
 
+struct CommandHeader;
 class EditDocument;
 class EditorMode;
 class EditorModeManager;
+class EditorNotifications;
 class EditorWorldSource;
 class EditorViewportGizmoGuideView;
 class EditorViewportGizmoTarget;
 class EditorViewportView;
 class SceneViewElements;
+class ShellTryoutState;
 
 // gizmo 끌기 대상 하나의 시작 상태다(Docs/Design/RocksStrata 42.8절 4 — Actor의 루트 컴포넌트나
 // 고른 SceneComponent다).
@@ -46,6 +49,11 @@ struct LevelViewportGizmoTarget {
 //
 // 대상: LevelSelectionView::ManipulationRoots다(42.8절 4·47장 STD295 — 컴포넌트를 골랐으면 그
 // SceneComponent, 아니면 actor의 루트. 파괴 대기·루트 없음·조상이 함께 선택된 것은 뺀다).
+//
+// 복제 끌기(61장 61.6절 — UE EditorTRSGizmo의 Alt 끌기): Alt를 누르고 옮기기 부위를 잡으면 끌기
+// 문턱을 넘을 때 고른 것(Actor나 컴포넌트 — 62장)을 제자리에 복제하고 사본을 끈다. 끄는 중에 Alt를
+// 새로 누르면 그 자리에 사본을 하나 남긴다. 사본이 끌리는 컴포넌트를 따라갈 자리면 남기지 않는다.
+// 복제할 수 없으면 Alt 누름을 받지 않는다(카메라 궤도).
 //
 // 편집 모드(51장 51.5절): 활성 모드가 GizmoTarget을 주면 선택 대신 그것을 움직인다. 기록은 그
 // 대상이 한다. 대상을 주지 않고 UsesTransformGizmo가 거짓이면 gizmo가 없다.
@@ -75,6 +83,17 @@ public:
     // 활성 모드를 물을 관리자다(null이면 늘 선택을 움직인다 — 시험). 이 객체보다 오래 산다.
     void SetModes(const EditorModeManager* modes) noexcept {
         modes_ = modes;
+    }
+
+    // 복제하지 못한 것을 알릴 자리다(null이면 로그만). 이 객체보다 오래 산다.
+    void SetNotifications(EditorNotifications* notifications) noexcept {
+        notifications_ = notifications;
+    }
+
+    // Tryout 상태다. 도는 동안 끌어 복제하지 않는다(null이면 늘 할 수 있다 — 시험). 이 객체보다
+    // 오래 산다.
+    void SetTryout(const ShellTryoutState* tryout) noexcept {
+        tryout_ = tryout;
     }
 
     // 활성 모드를 건너뛴다(조종을 놓은 화면 — Docs/Design/RocksStrata 54장 STD396). 켜면
@@ -146,6 +165,10 @@ public:
     // 모드 대상을 끄는 중이면 처음으로 되돌려 끝내고 참이다. 선택을 끄거나 끌기가 없으면 거짓이다.
     bool CancelTargetDrag() noexcept;
 
+    // Alt를 새로 눌렀다. 선택을 끄는 중이면 마우스가 멈춰 있어도 지금 자리에 사본을 남기고
+    // 참이다. control이면 사본은 남기지 않는다. 선택을 끄는 중이 아니면 거짓이다.
+    bool OnAltPressed(bool control) noexcept;
+
     bool OnPress(const EditorViewportPointer& pointer) noexcept override;
     void OnDrag(const EditorViewportPointer& pointer) noexcept override;
     void OnRelease(const EditorViewportPointer& pointer) noexcept override;
@@ -180,8 +203,30 @@ private:
     void DropLostTargets(World& world) noexcept;
     // 시작 대비 변화를 대상마다 쓴다(열린 Transaction 안 — 실패는 Warning 뒤 거짓).
     bool ApplyDelta(const EditorViewportGizmoDelta& delta) noexcept;
-    // pixel까지 끈 변화를 쓴다(앞 걸음이 실패했으면 버린다).
+    // pixel까지 끈 변화를 쓴다(앞 걸음이 실패했으면 버린다). 복제 끌기면 문턱을 넘은 첫 걸음에서
+    // 먼저 복제한다.
     void StepDrag(const Vec2d& pixel) noexcept;
+    // 끌면서 복제할 것이다: 고른 Actor들이거나 한 Actor의 컴포넌트들이다.
+    struct DuplicateSources {
+        explicit DuplicateSources(Allocator& allocator) noexcept : objects(allocator) {
+        }
+
+        Array<ObjectHandle> objects;
+        bool components = false;
+    };
+
+    // 고른 것을 끌면서 복제할 수 있으면 sources에 쓰고 참이다: Tryout이 돌지 않고, 모드가 복제를
+    // 맡거나 막지 않고, LevelDuplication::CanRun이고, 복제할 수 없는 것이 하나도 없다
+    // (LevelViewportGizmoDuplicate.cpp).
+    bool ReadDuplicateSources(DuplicateSources& sources) const noexcept;
+    // sources를 제자리에 복제한다(header의 Transaction 안). 실패하면 알린다.
+    bool RunDuplicate(const CommandHeader& header, const DuplicateSources& sources,
+                      bool select) noexcept;
+    // 열린 Transaction에서 고른 것을 제자리에 복제하고 끌기 대상을 사본으로 바꾼다. 실패하면
+    // 알리고 거짓이다.
+    bool DuplicateForDrag() noexcept;
+    // 지금 자리에 사본을 하나 남기고 끌기를 새 기록에서 잇는다. 할 수 없으면 그대로다.
+    void DropDuplicate() noexcept;
     // component의 relativeTransform 성분 path에 value를 쓴다(실패는 Warning 뒤 거짓).
     bool WriteComponent(ObjectHandle component, StringView path, double value) noexcept;
     // 끌기를 닫는다(바뀐 것이 있으면 EndTransaction, 없거나 쓰기가 실패했으면 CancelTransaction).
@@ -201,6 +246,8 @@ private:
     EditorViewportView& viewport_;
     EditorViewportGizmoGuideView* guide_ = nullptr;
     const EditorModeManager* modes_ = nullptr;
+    EditorNotifications* notifications_ = nullptr;
+    const ShellTryoutState* tryout_ = nullptr;
     // 끄는 중인 모드 대상이다(선택을 끌거나 끌기가 없으면 null). 모드가 끝나기 전에 끌기를 닫는다.
     EditorViewportGizmoTarget* dragTarget_ = nullptr;
     // 선택을 구독한 문서다(null이면 구독 없음).
@@ -226,6 +273,12 @@ private:
     bool rootsRead_ = false;
     // 열린 Transaction이다(0이면 없음).
     uint64 transaction_ = 0;
+    // 잡은 자리다(복제 끌기의 문턱).
+    Vec2d pressPixel_{};
+    // 복제 끌기인데 아직 문턱을 넘지 않았는지다.
+    bool duplicatePending_ = false;
+    // 마지막으로 본 Alt가 눌려 있었는지다(새로 누른 것만 사본을 남긴다).
+    bool altHeld_ = false;
     // 이번 끌기에서 쓴 것이 있는지다.
     bool written_ = false;
     // 이번 끌기에서 쓰기가 실패했는지다(놓을 때 모두 되돌린다).

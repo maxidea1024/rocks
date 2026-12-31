@@ -753,7 +753,7 @@ Result<void> RadiaScene::CollectPlacements(const RenderScene& scene, const Radia
         }
 
         const Vec3d origin = scene.LocalToWorld(row).GetTranslation();
-        const Vec3d pad = Vec3d::Splat(scene.WorldOffsetExtent(row));
+        const Vec3d pad = Vec3d::Splat(scene.FirstLodWorldOffsetExtent(row));
         for (uint32 chunk = 0; chunk < instances->ChunkCount(); ++chunk) {
             const uint64 occupied = instances->OccupiedMask(chunk);
             const InstanceChunk& box = instances->Chunk(chunk);

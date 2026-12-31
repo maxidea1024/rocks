@@ -53,7 +53,8 @@ public:
         EditListener* listener = nullptr;
     };
 
-    // 현재 시간을 옮긴다. evaluate가 거짓이면 화면을 그 시간으로 평가하지 않는다.
+    // 현재 시간을 옮긴다. evaluate가 거짓이면 화면을 그 시간으로 평가하지 않는다. 취소하면 처음
+    // 시간을 알리고, evaluate는 그 긁기가 화면을 옮겼는지다.
     using ScrubHandler = Delegate<void(double time, EditChange change, bool evaluate)>;
     using RangeHandler = Delegate<void(const Interval<double>& range, EditChange change)>;
     // 끌지 않은 오른쪽 클릭이다. time은 누른 자리의 시간(맞추지 않은 값)이다.
@@ -72,6 +73,9 @@ public:
     void SetOnRightClick(ClickHandler&& handler) noexcept;
     // 잠그면 재생 범위의 꺾쇠를 잡지 않는다.
     void SetPlayRangeLocked(bool locked) noexcept;
+    // 초점이 있을 때 왼쪽·오른쪽 화살표와 Home·End로 재생 위치를 옮길지다(기본 참). 창의 명령이 이
+    // 키로 재생을 옮기면 끈다. 그러면 키가 위로 간다.
+    void SetHandlesPlayheadKeys(bool handles) noexcept;
 
     // 창 좌표 지점에서 잡히는 것이다. 겹치면 재생 위치, 선택 범위, 재생 범위 순서다.
     TimeRulerPart HitTest(Vec2 position) const noexcept;
@@ -133,6 +137,7 @@ private:
     EditListener* listener_ = nullptr;
     float fontSize_ = 0;
     bool playRangeLocked_ = false;
+    bool handlesPlayheadKeys_ = true;
     ScrubHandler onScrub_;
     RangeHandler onPlayRange_;
     RangeHandler onSelectionRange_;

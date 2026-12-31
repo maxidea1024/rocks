@@ -1,9 +1,12 @@
+#include "AssetBrowsingRequest.h"
+
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Move.h>
 #include <Localization/Loc.h>
 #include <ToolElements/Dialogs/CustomDialog.h>
 #include <UiFramework/Application/Application.h>
@@ -22,12 +25,12 @@ constexpr usize PickerDialogOpenButton = 0;
 
 // 열린 대화상자 하나의 상태다(선택기 알림과 닫힘 콜백이 같이 쥔다 — 대화상자는 약하게).
 struct PickerDialogState {
-    explicit PickerDialogState(Allocator& allocator) noexcept : selected(allocator) {
+    PickerDialogState(Allocator& allocator, const SharedPtr<AssetBrowsingRequest>& asked) noexcept
+        : selected(allocator), request(asked) {
     }
 
     Array<AssetId> selected;
-    AssetPickerCallback onChosen{};
-    Delegate<void()> onCancelled{};
+    SharedPtr<AssetBrowsingRequest> request;
     WeakPtr<ui::CustomDialog> dialog{};
 };
 
@@ -84,16 +87,36 @@ ShellAssetBrowsing::MakeAssetPicker(AssetPickerConfig&& config) noexcept {
     return extensions_->MakeAssetPicker(pickerArgs_, Move(config));
 }
 
-Result<void> ShellAssetBrowsing::OpenAssetPicker(const ui::Element& owner,
-                                                 AssetPickerDialogArgs&& args) noexcept {
-    auto state = SharedPtr<PickerDialogState>::TryMake(allocator_, allocator_);
+Result<AssetBrowsingToken>
+ShellAssetBrowsing::OpenAssetPicker(const ui::Element& owner,
+                                    AssetPickerDialogArgs&& args) noexcept {
+    using Opened = Result<AssetBrowsingToken>;
+    // 실패하면 받은 함수도 돌아가기 전에 사라진다.
+    AssetPickerDialogArgs asked = Move(args);
+    auto request = SharedPtr<AssetBrowsingRequest>::TryMake(allocator_);
+    if (!request) {
+        return Opened::Failure(request.Error());
+    }
+
+    request.Value()->onChosen = Move(asked.onChosen);
+    request.Value()->onCancelled = Move(asked.onCancelled);
+    if (auto shown = ShowPickerDialog(owner, Move(asked), request.Value()); !shown) {
+        request.Value()->Cancel();
+        return Opened::Failure(shown.Error());
+    }
+
+    return Opened::Success(AssetBrowsingToken(request.Value()));
+}
+
+Result<void>
+ShellAssetBrowsing::ShowPickerDialog(const ui::Element& owner, AssetPickerDialogArgs&& args,
+                                     const SharedPtr<AssetBrowsingRequest>& request) noexcept {
+    auto state = SharedPtr<PickerDialogState>::TryMake(allocator_, allocator_, request);
     if (!state) {
         return Result<void>::Failure(state.Error());
     }
 
     PickerDialogState& kept = *state.Value();
-    kept.onChosen = Move(args.onChosen);
-    kept.onCancelled = Move(args.onCancelled);
     // 처음 고름은 알림이 없으므로 미리 둔다(목록에 없으면 선택기가 고르지 않는다 — Open은 그
     // id를 넘긴다, UE도 InitialAssetSelection을 그대로 둔다).
     if (!args.config.initialSelection.IsNull() &&
@@ -140,15 +163,9 @@ Result<void> ShellAssetBrowsing::OpenAssetPicker(const ui::Element& owner,
     kept.dialog = WeakPtr<ui::CustomDialog>(dialog.Value());
     auto shown = dialog.Value()->Show(
         owner, ui::CustomDialog::ClosedCallback::CreateLambda([shared](int32 result) noexcept {
-            const bool chosen =
-                result == static_cast<int32>(PickerDialogOpenButton) && !shared->selected.IsEmpty();
-            if (chosen) {
-                if (shared->onChosen.IsBound()) {
-                    shared->onChosen.Execute(shared->selected.View());
-                }
-            } else if (shared->onCancelled.IsBound()) {
-                shared->onCancelled.Execute();
-            }
+            shared->request->AnswerPick(result == static_cast<int32>(PickerDialogOpenButton)
+                                            ? Span<const AssetId>(shared->selected.View())
+                                            : Span<const AssetId>());
         }));
     if (!shown) {
         return shown;

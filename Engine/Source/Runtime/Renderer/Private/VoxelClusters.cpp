@@ -78,7 +78,8 @@ BoxSphereBounds<double> InstanceVoxelBounds(const RenderScene& scene, const Rend
         BoxSphereBounds<double>{mesh.bounds.center, mesh.bounds.extent, mesh.bounds.sphereRadius},
         VoxelInstanceLocalToWorld(scene, instance));
     bounds.boxExtent =
-        bounds.boxExtent + Vec3d::Splat(static_cast<double>(scene.WorldOffsetExtent(instance.row)));
+        bounds.boxExtent +
+        Vec3d::Splat(static_cast<double>(scene.FirstLodWorldOffsetExtent(instance.row)));
     return bounds;
 }
 
@@ -236,11 +237,11 @@ bool FindVoxelSlices(const VoxelLocalToVoxel& localToVoxel, const Vec3d& min, co
 }
 
 double VoxelClusterPadding(const RenderScene& scene, uint32 row, double voxelSize) noexcept {
-    if (!scene.WorldOffsetActive(row)) {
+    if (!scene.FirstLodWorldOffsetActive(row)) {
         return 0.0;
     }
 
-    const double extent = static_cast<double>(scene.WorldOffsetExtent(row));
+    const double extent = static_cast<double>(scene.FirstLodWorldOffsetExtent(row));
     return extent > 0.0 ? extent / voxelSize : -1.0;
 }
 

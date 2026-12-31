@@ -47,6 +47,11 @@ struct RayShadowSettings {
     float normalBias = 0.1f;
     // 이 거리까지는 뒷면을 지나친다. 가까운 자기 뒷면에 막히는 것을 피한다.
     float selfIntersectionDistance = 1.0f;
+    // Polyte로 그린 표면에서는 그 거리를, 그린 표면과 광선이 닿는 대체 메시가 어긋난 크기에 이
+    // 배율을 곱한 만큼까지 늘린다(7.3.1절). 0이면 늘리지 않는다.
+    float polyteErrorScale = 2.0f;
+    // 그렇게 늘린 거리의 상한이다.
+    float polyteErrorMaxDistance = 100.0f;
     // 그 뒤로는 뒷면도 빛을 막는다.
     bool twoSided = true;
     // 처음 맞은 면에서 멈춘다.

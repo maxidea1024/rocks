@@ -459,13 +459,20 @@ StartStrataTextServices(rocks::Span<const rocks::StringView> arguments, bool una
     return rocks::Result<StrataTextServices>::Success(rocks::Move(services));
 }
 
-// 사람 없는 실행(self-test·snapshot·명령 모드)은 시스템 오류 대화상자를 띄우지 않는다(16.5절 1,
-// 40.14절 1).
+// 프로세스 설정이다. 사람 없는 실행(self-test·snapshot·명령 모드)은 시스템 오류 대화상자를 띄우지
+// 않는다(16.5절 1, 40.14절 1).
 void Configure(rocks::Span<const rocks::StringView> arguments,
                rocks::launch::ApplicationSettings& settings) noexcept {
     if (HasArgument(arguments, SelfTestArgument) || HasArgument(arguments, SnapshotArgument) ||
         rocks::editor::IsStrataCommandRun(arguments)) {
         settings.suppressSystemErrorDialogs = true;
+    }
+
+    // 창을 띄우는 실행은 창 시스템 메인 스레드 호스트를 건다(macOS는 Cocoa run loop가 메인 스레드를
+    // 쓰고 본문은 게임 스레드에서 돈다 — Docs/Design/MacPlatform.ko.md 3절. 다른 데스크톱 플랫폼은
+    // 본문을 바로 부른다).
+    if (!rocks::editor::IsStrataCommandRun(arguments)) {
+        settings.mainThreadHost = &rocks::platform::RunMainThreadHost;
     }
 }
 

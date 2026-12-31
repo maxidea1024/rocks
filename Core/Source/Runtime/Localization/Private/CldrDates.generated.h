@@ -12,9 +12,11 @@
 //     95447c75a7e54f7f9900f696ca96881aa2f6fab26d3c1f897f5f3c2a21e876fb
 //   cldr-core/supplemental/parentLocales.json
 //     e6d0da73b9e49dec3d9b94ed0bc16e7704b2efb769b7094c9c238cd654afb191
-//   cldr-dates-full/main/*/{ca-gregorian,timeZoneNames}.json (856 files; SHA-256 of the sorted "name hash" lines)
+//   cldr-dates-full/main/*/{ca-gregorian,timeZoneNames}.json (856 files; SHA-256 of the sorted
+//   "name hash" lines)
 //     d6bf62b46635e4e04e64c856a91133049ae3c3ed64e98998b30b5335a7cfd53b
-// Date profiles 204 for 417 keys (Gregorian calendar), 689 patterns, 530 name lists, 23 time zone formats.
+// Date profiles 204 for 417 keys (Gregorian calendar), 689 patterns, 530 name lists, 23 time zone
+// formats.
 #pragma once
 
 #include "CldrRules.generated.h"

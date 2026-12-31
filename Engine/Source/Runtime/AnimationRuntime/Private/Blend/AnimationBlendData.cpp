@@ -133,6 +133,8 @@ Result<void> ReadRest(const AnimationBlend& blend, const Skeleton& skeleton,
         }
     }
 
+    out.usesGrid = blend.useGrid;
+    out.diagonal = blend.diagonal;
     out.skeleton = skeleton.Id();
     out.rateAxis = blend.rateAxis;
     out.eventMode = blend.eventMode;

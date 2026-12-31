@@ -10,6 +10,7 @@
 namespace rocks::editor {
 
 class GraphCanvas;
+struct GraphActiveCanvas;
 
 // 그래프 에셋 편집기의 창 명령이 나눠 쓰는 동작이다(Home, 연결선 모양). 창 명령 목록은 창보다
 // 오래 살 수 있으므로(host 메뉴 문맥이 쥔다) 모두 캔버스를 약하게 잡는다.
@@ -31,6 +32,11 @@ LockOpenGraphCanvas(const WeakPtr<GraphCanvas>& canvas) noexcept;
 // 사용 예:
 //   (void)list.Map(CurveWiresCommand, GraphWireShapeAction(canvas, GraphWireShape::Curve));
 ROCKS_GRAPHVIEW_API ui::CommandAction GraphWireShapeAction(WeakPtr<GraphCanvas> canvas,
+                                                           GraphWireShape shape) noexcept;
+
+// 위와 같되 부를 때의 활성 캔버스에 한다(탭이 여럿인 창 — GraphTabs::Active). active는 null이
+// 아니다.
+ROCKS_GRAPHVIEW_API ui::CommandAction GraphWireShapeAction(SharedPtr<GraphActiveCanvas> active,
                                                            GraphWireShape shape) noexcept;
 
 // 보이는 그래프에서 종류가 homeTypes에 드는 첫 노드(문서 순서)를 골라 보기 가운데에 둔다. 배율은

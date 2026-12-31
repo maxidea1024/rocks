@@ -190,6 +190,11 @@ public:
     // 이름이 같은 파라미터의 번호다. 없으면 파라미터의 수다.
     uint32 FindParameter(Name name) const noexcept;
 
+    // Machines의 machine번째 상태 기계에서 번호가 state인 상태의 이름이다. 편집기가 도는 그래프의
+    // 상태를 이름으로 가리킬 때 쓴다(Docs/Design/AnimationGraph 26.4절). 그런 상태가 없거나
+    // 분기점이면 빈 이름이다.
+    Name FindStateName(uint32 machine, uint32 state) const noexcept;
+
 private:
     friend class AnimationProgramLinker;
 

@@ -30,6 +30,11 @@ Result<void> AnimationTimelineTrackArea::Initialize() noexcept {
     return Result<void>::Success();
 }
 
+void AnimationTimelineTrackArea::SetOnPressed(
+    Delegate<void(const ui::PointerEvent&)>&& handler) noexcept {
+    onPressed_ = Move(handler);
+}
+
 void AnimationTimelineTrackArea::SetOnKey(KeyHandler&& handler) noexcept {
     ui::ReplaceHandler(onKey_, Move(handler));
 }
@@ -72,6 +77,12 @@ bool AnimationTimelineTrackArea::OnPreviewKeyChord(uint32 user, const input::Inp
     return (event.type == input::InputEventType::KeyDown && onKey_.IsBound() &&
             onKey_.Execute(key)) ||
            Overlay::OnPreviewKeyChord(user, event, chord);
+}
+
+ui::PointerReply
+AnimationTimelineTrackArea::OnPreviewPointerDown(const ui::PointerEvent& event) noexcept {
+    onPressed_.ExecuteIfBound(event);
+    return Overlay::OnPreviewPointerDown(event);
 }
 
 ui::DragOverReply AnimationTimelineTrackArea::OnDragOver(const ui::DragEvent& event) noexcept {

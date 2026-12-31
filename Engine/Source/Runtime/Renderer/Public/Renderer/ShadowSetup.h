@@ -242,7 +242,8 @@ struct ShadowViewSetup {
 // 정적 그림자 시전 물체 하나다(43.5c절 BW3a). 메시는 행과 그 행의 RenderScene::ShapeFrame·
 // MaterialRevision, 지형은 TerrainShadowCasterRowBit을 켠 행과 TerrainShadowShapeFrame·그리는
 // 머티리얼의 shadowRevision이다. 그림자 캐시가 만들 때의 목록을 저장하고 다음 프레임 목록과 정확히
-// 비교한다. Polyte로 그린 물체는 그 메시의 page
+// 비교한다. 카메라가 LOD를 고르는 인스턴스 묶음은 고른 결과의 해시(InstanceGroupLods::hash,
+// 55.6절)도 갖는다. Polyte로 그린 물체는 그 메시의 page
 // 번호(PolytePageStreaming::RevisionOf)도 가지며, 보통 메시와 지형은 0이다(Docs/Design/Polyte
 // 5.8.2절).
 struct ShadowStaticCaster {
@@ -250,6 +251,7 @@ struct ShadowStaticCaster {
     uint64 shapeFrame = 0;
     uint64 materialRevision = 0;
     uint64 polyteRevision = 0;
+    uint64 instanceLodHash = 0;
     bool operator==(const ShadowStaticCaster&) const noexcept = default;
 };
 

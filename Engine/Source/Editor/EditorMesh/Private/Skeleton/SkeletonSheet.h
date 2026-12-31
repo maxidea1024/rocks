@@ -1,7 +1,5 @@
 #pragma once
 
-#include "SkeletonBlendProfiles.h"
-#include "SkeletonItemRef.h"
 #include "SkeletonRetargeting.h"
 
 #include <Animation/Skeleton.h>
@@ -14,6 +12,8 @@
 #include <Core/Text/Name.h>
 #include <Core/Text/StringView.h>
 #include <Object/ObjectHandle.h>
+#include <SkeletonView/SkeletonBlendProfiles.h>
+#include <SkeletonView/SkeletonItemRef.h>
 
 namespace rocks {
 

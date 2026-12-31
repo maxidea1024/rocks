@@ -487,6 +487,13 @@ Result<void> AnimationCompositionPlayer::CollectSources(
     return Result<void>::Success();
 }
 
+Optional<AnimationCompositionPlaySource>
+AnimationCompositionPlayer::FindSource(AnimationCompositionHandle handle) const noexcept {
+    const Instance* const instance = FindLive(handle);
+    return instance != nullptr ? Optional<AnimationCompositionPlaySource>(instance->Source())
+                               : Optional<AnimationCompositionPlaySource>();
+}
+
 Result<void>
 AnimationCompositionPlayer::CollectHandles(Array<AnimationCompositionHandle>& out) const noexcept {
     out.Clear();

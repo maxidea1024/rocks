@@ -79,6 +79,7 @@ EditorBackend `WorldEditing/ActorFolders.h`의 `ActorFolders`가 한다. `EditCo
 |---|---|
 | Create Folder | 도구 줄 오른쪽 아이콘 단추, 빈 자리·Actor·폴더 문맥 메뉴. 만든 뒤 바로 이름 편집을 연다 |
 | Create Subfolder | 폴더 하나의 문맥 메뉴 |
+| 복제 | Ctrl+D, 문맥 메뉴 Duplicate(고른 폴더와 Actor), 폴더 하나의 문맥 메뉴 Duplicate Hierarchy(안의 것까지) — [61장](61-DuplicateCommand.ko.md) 61.6절 |
 | 이름 바꾸기 | F2, 고른 행 다시 누름, 문맥 메뉴 Rename |
 | 지우기 | Delete, 문맥 메뉴. Actor와 폴더를 함께 고르면 Actor는 지우고 폴더는 STD290을 따른다(기록 하나) |
 | Move To | 하위 메뉴: Create New Folder, 뿌리, 폴더 목록(검색 칸) |

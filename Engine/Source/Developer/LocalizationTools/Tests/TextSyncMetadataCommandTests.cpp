@@ -359,6 +359,43 @@ TEST(TextSyncMetadataCommand_ProblemsChangeNothing) {
     CHECK(scratch.Read("Engine/Content/Localization/ko/Meta/Retired.json5").View() == "<missing>");
 }
 
+// 엔진의 부하 시험 모듈(NetLoad)은 호스트가 싣지 않으므로 코드 문구도 귀속 파일도 읽지 않는다(7.3절
+// "루트와 모듈 찾기"). 경로로 가리므로 프로젝트의 같은 이름 모듈은 읽는다.
+TEST(TextSyncMetadataCommand_SkipsEngineLoadModule) {
+    MetaCommandRegistry registry;
+    CommandScratch scratch;
+    MakeMetaRepository(scratch);
+    const String root = RootArgument(scratch);
+    const StringView args[] = {root.View(), MetaToday};
+    CapturedOutput before;
+    CHECK(RunMetaCommand(&registry.types, Span<const StringView>(args), before) ==
+          TextSyncCommandSuccess);
+
+    const String load[] = {IdsEntry("type", "rocks::LoadMissing", MissingHex, false)};
+    const String loadIds = IdsFile(Span<const String>(load));
+    scratch.Write("Engine/Source/Developer/NetLoad/NetLoad.Build.cs", "// rules\n");
+    scratch.Write("Engine/Source/Developer/NetLoad/NetLoad.rocksids.json", loadIds.View());
+    scratch.Write("Engine/Source/Developer/NetLoad/Private/NetLoad.cpp",
+                  "auto l = Loc(\"NetLoad.X\", \"X\");\n");
+    const StringView checkArgs[] = {root.View(), MetaToday, "--check"};
+    CapturedOutput skipped;
+    CHECK(RunMetaCommand(&registry.types, Span<const StringView>(checkArgs), skipped) ==
+          TextSyncCommandSuccess);
+    CHECK(skipped.err.View().IsEmpty());
+
+    scratch.Write("Proj/Source/NetLoad/NetLoad.Build.cs", "// rules\n");
+    scratch.Write("Proj/Source/NetLoad/NetLoad.rocksids.json", loadIds.View());
+    const String project = RootArgument(scratch, "--project=", "Proj");
+    const StringView projectArgs[] = {root.View(), project.View(), MetaToday};
+    CapturedOutput read;
+    CHECK(RunMetaCommand(&registry.types, Span<const StringView>(projectArgs), read) ==
+          TextSyncCommandFailed);
+    CHECK(read.err.View() ==
+          "Source/NetLoad/NetLoad.rocksids.json: error: type 'rocks::LoadMissing' of module "
+          "NetLoad is not registered; the text-sync host must load every reflection module\n"
+          "text-sync: 1 errors in the reflection metadata; no file was changed\n");
+}
+
 TEST(TextSyncMetadataCommand_LexerErrorsFirstAndProjectPaths) {
     MetaCommandRegistry registry;
     CommandScratch scratch;

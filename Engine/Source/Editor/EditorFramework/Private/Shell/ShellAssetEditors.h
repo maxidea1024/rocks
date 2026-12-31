@@ -281,6 +281,13 @@ public:
     void OnWindowRemoved(ui::UiWindow& window) noexcept override;
 
 private:
+    // 저장 한 번의 결과다. Asked는 저장하지 못했지만 끊긴 참조를 묻고 있어 오류를 보이지 않는다.
+    enum class SaveResult : uint8 {
+        Saved,
+        Asked,
+        Failed
+    };
+
     // 창 하나다(창 서비스 — 공장 인자·메뉴 문맥이 가리킨다, 그래서 UniquePtr로 쥔다).
     struct Entry final : AssetEditorWindow {
         Entry(Allocator& allocator, ShellAssetEditors& editors) noexcept
@@ -307,6 +314,9 @@ private:
 
         void ShowError(const Text& errorTitle, const Text& message) noexcept override;
         void Notify(ui::NotificationInfo&& notice, bool showLog) noexcept override;
+        void SetStatusMessage(const Text& message) noexcept override;
+        bool SaveAsset(AssetId asset) noexcept override;
+        bool CanSaveAsset(AssetId asset) const noexcept override;
 
         // 창 목록의 주인이다(항목보다 오래 산다).
         ShellAssetEditors& owner;
@@ -462,10 +472,17 @@ private:
     void Save(AssetId id) noexcept;
     void AnswerSave(uint64 ticket, bool save) noexcept;
     // 묻지 않고 저장한다. 끊긴 참조 때문에 거부되면 그것을 묻고, 답이 버려도 된다고 한
-    // approvedDrops로 다시 저장한다.
-    void SaveNow(AssetId id, Span<const EditorApprovedDrop> approvedDrops = {}) noexcept;
-    // id 창에서 끊긴 참조를 묻는다. 묻지 못했으면 거짓이다.
-    bool AskMissing(AssetId id, const AssetDiagnostic& failure) noexcept;
+    // approvedDrops로 다시 저장한다. 물음과 오류는 from이 붙은 창 위에 보인다. 빈 값이면 물음은 id
+    // 창(없으면 주 창), 오류는 주 창 위다.
+    void SaveNow(AssetId id, Span<const EditorApprovedDrop> approvedDrops = {},
+                 const SharedPtr<ui::Element>& from = {}) noexcept;
+    // 저장하고 함께 저장된 것을 알린다. 끊긴 참조 때문에 거부되면 from이 붙은 창 위에서 묻고
+    // Asked다. Failed면 로그를 남기고 보일 글을 problem에 쓴다.
+    SaveResult TrySave(AssetId id, Span<const EditorApprovedDrop> approvedDrops,
+                       const SharedPtr<ui::Element>& from, Text& problem) noexcept;
+    // from이 붙은 창 위에서 끊긴 참조를 묻는다. 묻지 못했으면 거짓이다.
+    bool AskMissing(const SharedPtr<ui::Element>& from, AssetId id,
+                    const AssetDiagnostic& failure) noexcept;
     bool CanSave(AssetId id) const noexcept;
     void FindInAssetBrowser(AssetId id) noexcept;
     bool CanFindInAssetBrowser(AssetId id) const noexcept;

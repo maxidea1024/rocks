@@ -9,6 +9,8 @@
 #include <ShaderCore/ShaderParameterLayout.h>
 #include <ShaderCore/ShaderType.h>
 
+#include "PolyteShaderTypeDescs.h"
+
 // 광선 추적 장면의 엔진 셰이더 타입 desc다(Docs/Design/RayScene 4장). RendererShaderTypes.cpp만
 // include해 타입 목록에 넣는다(desc는 공개 헤더에 두지 않는다 — 셰이더 시스템 SSD2).
 namespace rocks::render::ray_scene {
@@ -22,6 +24,8 @@ inline constexpr char DecalPrepareSource[] = "/Engine/Private/RayTracing/RayDeca
 inline constexpr char SurfaceVisualizeSource[] =
     "/Engine/Private/RayTracing/RaySurfaceVisualize.rsf";
 inline constexpr char ShadowTraceSource[] = "/Engine/Private/RayTracing/RayShadowTrace.rsf";
+inline constexpr char ShadowSurfaceErrorSource[] =
+    "/Engine/Private/RayTracing/RayShadowSurfaceError.rsf";
 inline constexpr char ShadowSurfaceSource[] = "/Engine/Private/RayTracing/RayShadowSurface.rsf";
 inline constexpr char ShadowPrepareSource[] = "/Engine/Private/RayTracing/RayShadowPrepare.rsf";
 inline constexpr char ShadowFilterSource[] = "/Engine/Private/RayTracing/RayShadowFilter.rsf";
@@ -55,6 +59,9 @@ inline constexpr shader::ShaderParameterLayout ShadowTraceLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<RayShadowTraceParameters>(),
     shader::ShaderParameterLayoutOf<RayShadowTraceConstants>()};
+inline constexpr shader::ShaderParameterLayout ShadowSurfaceErrorLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<RayShadowSurfaceErrorParameters>()};
 inline constexpr shader::ShaderParameterLayout ShadowSurfaceLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<RayShadowSurfaceParameters>()};
@@ -87,6 +94,15 @@ MakeType(shader::ShaderTypeName name, StringView source,
     return desc;
 }
 
+// Polyte의 자원을 읽는 CS다. Polyte를 쿠킹하는 backend에만 넣는다.
+constexpr shader::ShaderTypeDesc
+MakePolyteType(shader::ShaderTypeName name, StringView source,
+               Span<const shader::ShaderParameterLayout> layouts) noexcept {
+    shader::ShaderTypeDesc desc = MakeType(name, source, layouts);
+    desc.shouldCompile = &polyte::ShouldCompile;
+    return desc;
+}
+
 inline constexpr shader::ShaderTypeDesc TriangleBuildComputeDesc =
     MakeType(RayTriangleBuildComputeType, TriangleBuildSource, TriangleBuildLayouts);
 inline constexpr shader::ShaderTypeDesc InstanceFillComputeDesc =
@@ -109,6 +125,8 @@ inline constexpr shader::ShaderTypeDesc SurfaceVisualizeComputeDesc =
     MakeType(RaySurfaceVisualizeComputeType, SurfaceVisualizeSource, SurfaceVisualizeLayouts);
 inline constexpr shader::ShaderTypeDesc ShadowTraceComputeDesc =
     MakeType(RayShadowTraceComputeType, ShadowTraceSource, ShadowTraceLayouts);
+inline constexpr shader::ShaderTypeDesc ShadowSurfaceErrorComputeDesc = MakePolyteType(
+    RayShadowSurfaceErrorComputeType, ShadowSurfaceErrorSource, ShadowSurfaceErrorLayouts);
 inline constexpr shader::ShaderTypeDesc ShadowSurfaceComputeDesc =
     MakeType(RayShadowSurfaceComputeType, ShadowSurfaceSource, ShadowSurfaceLayouts);
 inline constexpr shader::ShaderTypeDesc ShadowPrepareComputeDesc =

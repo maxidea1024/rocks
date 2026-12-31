@@ -55,15 +55,6 @@ struct VirtualTexturePrimitiveDesc {
     bool comparable = true;
 };
 
-// 행을 페이지에 그릴 때 고를 LOD 하나다(RenderVirtualTextureLod의 사본). 섹션 머티리얼은
-// VirtualTexturePrimitives::LodMaterials로 읽는다.
-struct VirtualTextureLod {
-    uint32 lod = 0;
-    RenderMeshId mesh;
-    uint32 firstMaterial = 0;
-    uint32 materialCount = 0;
-};
-
 // 런타임 가상 텍스처에 그리는 장면 행의 표다(Docs/Design/VirtualTexture 8.2절). RenderScene이
 // 메시의 것과 지형의 것(RenderTerrainVirtualTextures)을 따로 갖고, 행 번호는 그 테이블의 행 번호다.
 // 주 pass에서 뺄 행을 정하고 게임이 보낸 플래그를 그에 맞게 고친다. 행의 그림이 바뀐 범위도
@@ -80,8 +71,7 @@ public:
     // desc가 계약에 맞으면 nullptr, 아니면 까닭(영어 상수)이다.
     static const char* Violation(const RenderPrimitiveVirtualTextureDesc& desc) noexcept;
 
-    // 추가할 행의 자료를 만들고 LOD 목록의 자리를 잡는다. rowCount는 추가한 뒤의 장면 행 수다.
-    // 오류: 할당 실패.
+    // 추가할 행의 자료를 만든다. rowCount는 추가한 뒤의 장면 행 수다. 오류: 할당 실패.
     Result<void> Reserve(const SceneChangeList& changes, usize rowCount) noexcept;
 
     // 지형의 추가와 값 교체가 쓸 자리를 잡는다. rowCount는 추가한 뒤의 지형 행 수다.
@@ -102,17 +92,6 @@ public:
     // 그리던 그림은 FinishSettling까지 기억한다. 같은 적용에서 같은 그림이 다시 들어오면 다시 그릴
     // 것이 없다.
     void Remove(uint32 row) noexcept;
-
-    // 페이지에 그릴 LOD의 목록을 바꾼다. 비면 행의 메시로 그린다. 부른 쪽이 메시와 머티리얼의
-    // 사용자를 센다. row에 자료가 있고 Reserve에 있던 목록이어야 한다.
-    void SetLods(uint32 row, Span<const RenderVirtualTextureLod> lods) noexcept;
-
-    // LOD 번호가 작은 것부터다. 목록이 없거나 자료가 없는 행이면 비어 있다.
-    Span<const VirtualTextureLod> Lods(uint32 row) const noexcept;
-
-    // lod는 Lods(row)의 것이어야 한다.
-    Span<const RenderMaterialId> LodMaterials(uint32 row,
-                                              const VirtualTextureLod& lod) const noexcept;
 
     // 게임이 플래그를 바꿨다. 장면이 쓸 플래그를 돌려준다. 자료가 없는 행이면 flags 그대로다.
     uint32 SetFlags(uint32 row, uint32 flags) noexcept;
@@ -187,13 +166,7 @@ public:
 
 private:
     struct Entry {
-        explicit Entry(Allocator& allocator) noexcept : lods(allocator), lodMaterials(allocator) {
-        }
-
         VirtualTexturePrimitive primitive;
-        Array<VirtualTextureLod> lods;
-        // lods의 섹션 머티리얼을 이은 것이다.
-        Array<RenderMaterialId> lodMaterials;
         // stamp가 그림을 모두 말하는가다. 인스턴스 묶음과 지형은 아니다.
         bool comparable = false;
         // rows_의 자리다. 죽은 행이면 NoIndex다.

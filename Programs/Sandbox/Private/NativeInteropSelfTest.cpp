@@ -14,10 +14,12 @@ using namespace rocks;
 using namespace rocks::graphics;
 
 constexpr uint32 TextureSize = 8;
-// RGBA8Unorm의 native 형식 값이다(DXGI_FORMAT_R8G8B8A8_UNORM·VK_FORMAT_R8G8B8A8_UNORM — native
+// RGBA8Unorm의 native 형식 값이다(DXGI_FORMAT_R8G8B8A8_UNORM·VK_FORMAT_R8G8B8A8_UNORM·
+// MTLPixelFormatRGBA8Unorm — native
 // 헤더 없이 비교한다).
 constexpr uint32 DxgiRgba8Unorm = 28;
 constexpr uint32 VulkanRgba8Unorm = 37;
+constexpr uint32 MetalRgba8Unorm = 70;
 
 uint32 failures = 0;
 const char* backendName = "";
@@ -37,8 +39,9 @@ NativeApi ExpectedApi(Backend backend) noexcept {
         return NativeApi::D3D12;
     case Backend::Vulkan:
         return NativeApi::Vulkan;
-    case Backend::OpenGL:
     case Backend::Metal:
+        return NativeApi::Metal;
+    case Backend::OpenGL:
         break;
     }
 
@@ -100,14 +103,17 @@ void RunSupported(Device& device, Allocator& allocator, NativeApi api) noexcept 
     if (frame) {
         CommandContext& commands = *frame.Value();
         auto texture = commands.GetNativeTexture(source.Value());
-        const uint32 format = api == NativeApi::Vulkan ? VulkanRgba8Unorm : DxgiRgba8Unorm;
+        const uint32 format = api == NativeApi::Vulkan  ? VulkanRgba8Unorm
+                              : api == NativeApi::Metal ? MetalRgba8Unorm
+                                                        : DxgiRgba8Unorm;
         Check(texture.IsOk() && texture.Value().resource != nullptr &&
                   texture.Value().format == format && texture.Value().width == TextureSize &&
                   texture.Value().height == TextureSize && texture.Value().mipCount == 1 &&
                   texture.Value().sliceCount == 1,
               "GetNativeTexture gives the resource, format and size");
-        Check(api != NativeApi::Vulkan || (texture && texture.Value().view != nullptr),
-              "the Vulkan native texture carries its image view");
+        Check((api != NativeApi::Vulkan && api != NativeApi::Metal) ||
+                  (texture && texture.Value().view != nullptr),
+              "the Vulkan or Metal native texture carries its view");
         Check(commands.GetNativeTexture(TextureHandle{}).Error() == ErrorCode::InvalidArgument,
               "GetNativeTexture rejects a null handle");
         auto opened = commands.BeginNativeCommands();
@@ -165,7 +171,7 @@ uint32 RunNativeInteropChecks(const char* name, Device& device, Allocator& alloc
     const uint64 validationBefore = device.ValidationErrorCount();
     const NativeApi api = ExpectedApi(device.Info().backend);
     Check(device.Caps().features.nativeInterop == (api != NativeApi::None),
-          "nativeInterop is set for D3D11, D3D12 and Vulkan only");
+          "nativeInterop is set for D3D11, D3D12, Vulkan and Metal only");
     if (device.Caps().features.nativeInterop) {
         RunSupported(device, allocator, api);
     } else {

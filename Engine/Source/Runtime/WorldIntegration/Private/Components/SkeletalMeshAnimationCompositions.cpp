@@ -609,8 +609,13 @@ void SkeletalMeshAnimationCompositions::CheckSlots(SkeletalMeshComponent& owner,
     const SkinnedMeshShared* mesh = owner.LoadedSkinnedMesh();
     ROCKS_ASSERT(mesh != nullptr);
     const bool playsGraph = owner.IsAnimationGraphPlaying();
+    // 미리 보기 슬롯은 다른 슬롯을 일부러 감춘다.
+    if (!playsGraph && !owner.previewSlotLayers_.IsEmpty()) {
+        return;
+    }
+
     // 할당에 실패하면 다음 재생이 다시 본다.
-    if (!playsGraph && !slotLayers_.Prepare(*mesh, owner.SlotLayers())) {
+    if (!playsGraph && !slotLayers_.Prepare(*mesh, ShownSlotLayers(owner))) {
         return;
     }
 
@@ -701,6 +706,12 @@ void SkeletalMeshAnimationCompositions::ForgetMissingLayers(AssetId asset) noexc
     }
 }
 
+Span<const AnimationSlotLayer>
+SkeletalMeshAnimationCompositions::ShownSlotLayers(const SkeletalMeshComponent& owner) noexcept {
+    return owner.previewSlotLayers_.IsEmpty() ? owner.SlotLayers()
+                                              : owner.previewSlotLayers_.View();
+}
+
 void SkeletalMeshAnimationCompositions::OnSlotLayersChanged() noexcept {
     slotLayers_.Invalidate();
     missingLayers_.Clear();
@@ -709,7 +720,7 @@ void SkeletalMeshAnimationCompositions::OnSlotLayersChanged() noexcept {
 Result<bool>
 SkeletalMeshAnimationCompositions::PrepareLayers(const SkeletalMeshComponent& owner,
                                                  const SkinnedMeshShared& mesh) noexcept {
-    if (auto prepared = slotLayers_.Prepare(mesh, owner.SlotLayers()); !prepared) {
+    if (auto prepared = slotLayers_.Prepare(mesh, ShownSlotLayers(owner)); !prepared) {
         return Result<bool>::Failure(prepared.Error());
     }
 
@@ -731,7 +742,7 @@ Result<float>
 SkeletalMeshAnimationCompositions::BlendRootMotion(const SkeletalMeshComponent& owner,
                                                    const SkinnedMeshShared& mesh,
                                                    RootMotionAccumulator& motion) noexcept {
-    if (auto prepared = slotLayers_.Prepare(mesh, owner.SlotLayers()); !prepared) {
+    if (auto prepared = slotLayers_.Prepare(mesh, ShownSlotLayers(owner)); !prepared) {
         return Result<float>::Failure(prepared.Error());
     }
 
@@ -1433,6 +1444,22 @@ Result<void> SkeletalMeshAnimationCompositions::CopyLinkOverrides(
     AnimationCompositionHandle handle, Array<AnimationCompositionLink>& out) const noexcept {
     return FindWaiting(handle) != nullptr ? Result<void>::Failure(ErrorCode::NotReady)
                                           : player_.CopyLinkOverrides(handle, out);
+}
+
+Result<SharedPtr<const AnimationCompositionShared>>
+SkeletalMeshAnimationCompositions::Loaded(AssetId asset) const noexcept {
+    using LoadedResult = Result<SharedPtr<const AnimationCompositionShared>>;
+    const Entry* const entry = asset.IsNull() ? nullptr : FindEntry(asset);
+    if (entry == nullptr) {
+        return LoadedResult::Failure(ErrorCode::NotFound);
+    }
+
+    if (entry->kind != AssetKind::Composition) {
+        return LoadedResult::Failure(ErrorCode::TypeMismatch);
+    }
+
+    return entry->loaded ? LoadedResult::Success(entry->loaded.composition)
+                         : LoadedResult::Failure(ErrorCode::NotReady);
 }
 
 AnimationCompositionHandle

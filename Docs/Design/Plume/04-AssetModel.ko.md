@@ -34,7 +34,7 @@
 | `determinism`·`randomSeed` | bool·int32 | `bDeterminism`·`RandomSeed` | 8.10절 |
 | `fixedTick` | `Optional<float>` | `bFixedTickDelta`·`FixedTickDeltaTime` | 기본 0.01667 |
 | `largeWorld` | bool + tile 갱신 모드 | `bSupportLargeWorldCoordinates`·`LargeWorldCoordinateTileUpdateMode` | 5.5절 |
-| `renderOverrides` | 그림자·decal 수용·custom depth·stencil·반투명 정렬 우선순위·거리 offset의 Optional 묶음 | `bOverride*` 묶음 | Optional 하나로 표현(UE의 bool 쌍 대신) |
+| `renderOverrides` | 그림자·decal 수용·custom depth·stencil·반투명 정렬 우선순위·거리 offset의 Optional 묶음 | `bOverride*` 묶음 | Optional 하나로 표현(UE의 bool 쌍 대신), 효과 컴포넌트 필드에 쓰는 것은 PU6c2(10.18.4절 — UE의 stencil 값·mask 플래그 바뀜은 고침) |
 | `requireCurrentFrameData` | bool | `bRequireCurrentFrameData` | false면 렌더가 이전 프레임 데이터를 써서 tick과 겹친다 |
 | `maxEmitterImportance` | enum | `MaxEmitterImportance` | 이미터 중요도 상한 |
 | `bakerSettings` | `PlumeBakerSettings` | `BakerSettings` | 13.4절 |

@@ -299,7 +299,9 @@ public:
 
     // RenderLod의 skinning 행렬을 frame 이력에 쓴다(렌더 몫이 없으면 아무것도 하지 않는다). 같은
     // frame·같은 배치의 두 번째 부름은 그 frame을 다시 연다(이어진 이전은 지난 프레임 값, 아니면
-    // 이전 = 다시 쓴 현재). renderStatic이면 참조 pose다. 오류: 이력 할당 실패(이력 그대로).
+    // 이전 = 다시 쓴 현재). LOD가 바뀌면 지난 프레임의 행렬을 새 배치로 옮겨 이전으로 쓴다
+    // (EngineRuntime 30.9.7절 ML5c). renderStatic이면 참조 pose다. 오류: 이력 할당 실패(이력
+    // 그대로).
     Result<void> RefreshSkinning(uint64 frame) noexcept;
 
     // skinning 현재·이전 행렬이다(렌더 RS12가 읽는다 — 같은 길이, 메시 교체 뒤 첫 갱신 전·렌더 몫
@@ -685,6 +687,8 @@ public:
     // skinning 배치 키(ERD109 — 공유 값 세대 << 8 | LOD)의 LOD 비트 수와 mask다.
     static constexpr uint32 SkinningLayoutLodBits = 8;
     static constexpr uint64 SkinningLayoutLodMask = (uint64{1} << SkinningLayoutLodBits) - 1;
+    // 앞 LOD의 행렬이 없다(formerMatricesLod_).
+    static constexpr int32 NoFormerLod = -1;
 
 protected:
     AssetId MeshSlotMaterial(uint32 slot) const noexcept override;
@@ -808,6 +812,10 @@ protected:
     // 대기 중인 skinning이 있으면 frame으로 한 번 다시 쓴다(Tick과 같은 차례 셈). 실패는
     // Warning이다.
     void RefreshPendingSkinning(uint64 frame) noexcept;
+
+    // frame에 layout의 배치로 바뀌면 지난 frame에 그린 행렬을 formerMatrices_에 둔다. 이력을 열기
+    // 전에 부른다.
+    void KeepFormerMatrices(uint64 layout, uint64 frame) noexcept;
 
     // follower마다 이 컴포넌트의 지금 pose를 복사하고 bounds를 무효로 한 뒤 skinning을 frame으로
     // 다시 쓴다(UE RefreshFollowerComponents — 9.5절 PH9d2 end physics 마무리). 이 컴포넌트를 다시
@@ -1168,6 +1176,13 @@ private:
     ROCKS_NATIVE() uint64 skinningFrame_ = 0;
     ROCKS_NATIVE() uint64 skinningLayout_ = 0;
     ROCKS_NATIVE() bool hasSkinningFrame_ = false;
+    // LOD가 바뀐 frame(formerMatricesFrame_)의 앞 frame에 그린 행렬과 그 LOD다(없으면
+    // NoFormerLod). 같은 frame에 다시 갱신하면 다시 쓴다.
+    ROCKS_NATIVE() Array<SkinningMatrix> formerMatrices_;
+    ROCKS_NATIVE() int32 formerMatricesLod_ = NoFormerLod;
+    ROCKS_NATIVE() uint64 formerMatricesFrame_ = 0;
+    // 메모리가 모자라 앞 행렬을 두지 못한 것을 알렸다.
+    ROCKS_NATIVE() bool formerMatricesReported_ = false;
     ROCKS_NATIVE() uint8 skinningRefreshes_ = 0;
     // pose가 바뀔 때마다 느는 번호와, 마지막으로 복사한 leader pose의 번호다.
     ROCKS_NATIVE() uint64 poseRevision_ = 1;

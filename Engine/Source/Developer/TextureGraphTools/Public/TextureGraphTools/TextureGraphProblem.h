@@ -1,0 +1,45 @@
+#pragma once
+
+#include <Base/Guid.h>
+#include <Core/Text/StringView.h>
+
+// 텍스처 그래프를 계산할 수 없는 까닭이다(Docs/Design/TextureGraph.ko.md 6.3절).
+namespace rocks::texturegraph {
+
+enum class TextureGraphProblemKind : uint8 {
+    None,
+    // 문서에 주 그래프가 없거나 도메인이 다르다.
+    BadDocument,
+    // 접힌 노드를 펼 수 없다.
+    BadCollapsedNode,
+    // 등록하지 않은 노드 종류다.
+    UnknownNode,
+    // 노드가 자기 자신에게 돌아온다.
+    Cycle,
+    // 저장한 핀 값을 읽을 수 없다.
+    BadPinValue,
+    // 값 하나를 받는 핀에 그림을 이었다.
+    NeedsSingleValue,
+    // 설정 핀에 이었다.
+    NotConnectable,
+    // 이은 출력 핀이 없다.
+    MissingPin,
+    // Texture 노드의 에셋을 읽을 수 없다.
+    TextureNotLoaded,
+    // 출력 이름이 비었거나 에셋 이름에 쓸 수 없는 글자가 있다.
+    BadOutputName,
+    // 두 출력의 이름이 같다.
+    DuplicateOutputName
+};
+
+struct TextureGraphProblem {
+    TextureGraphProblemKind kind = TextureGraphProblemKind::None;
+    // 문제의 노드다. 문서 전체의 문제면 0이다.
+    Guid node{};
+};
+
+// kind를 사람에게 보이는 영어 문구다. None이면 빈 글이다. 정적 data다.
+ROCKS_TEXTUREGRAPHTOOLS_API StringView
+TextureGraphProblemMessage(TextureGraphProblemKind kind) noexcept;
+
+} // namespace rocks::texturegraph

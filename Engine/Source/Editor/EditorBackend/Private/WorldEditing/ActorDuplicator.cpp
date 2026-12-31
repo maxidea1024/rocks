@@ -6,8 +6,7 @@
 
 #include "ActorLabelSet.h"
 #include "ActorLabelText.h"
-#include "ImportExternals.h"
-#include "StructuralGraphLimits.h"
+#include "StructuralEntry.h"
 
 #include <EditorBackend/EditorBackendLog.h>
 
@@ -16,7 +15,6 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Guid.h>
 #include <Object/ConstructionContext.h>
-#include <Object/NativeEditData.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeLease.h>
 #include <World/Actor.generated.h>
@@ -34,11 +32,6 @@ namespace rocks::editor::detail {
 
 namespace {
 
-// 사본에 옮기지 않는 필드다(UE PPF_Duplicate).
-constexpr uint32 DuplicateSkippedFlags =
-    static_cast<uint32>(FieldFlags::DuplicateTransient) |
-    static_cast<uint32>(FieldFlags::NonTryoutDuplicateTransient);
-
 bool RemapFromLess(const EntityRemap& left, const EntityRemap& right) noexcept {
     return GuidLess(left.from, right.from);
 }
@@ -54,7 +47,7 @@ const EntityRemap* FindEntity(Span<const EntityRemap> sorted, const Guid& id) no
 ActorDuplicator::ActorDuplicator(Allocator& allocator, World& world) noexcept
     : allocator_(allocator), world_(world), levels_(allocator), sources_(allocator),
       nodes_(allocator), nodeSources_(allocator), nodeIndex_(allocator), skipped_(allocator),
-      scenes_(allocator), labels_(allocator), bytes_(allocator), held_(allocator),
+      scenes_(allocator), labels_(allocator), graph_(allocator), held_(allocator),
       ownIds_(allocator), copies_(allocator) {
 }
 
@@ -148,53 +141,17 @@ Result<void> ActorDuplicator::GatherSources(Span<const DuplicateEntry> sources) 
 }
 
 Result<void> ActorDuplicator::GatherNodes() noexcept {
-    ObjectRegistry& registry = world_.Objects();
-    Array<ObjectHandle> subtree(allocator_);
     for (usize index = 0; index < sources_.Size(); ++index) {
         DuplicateSource& source = sources_[index];
         source.firstNode = static_cast<uint32>(nodes_.Size());
-        subtree.Clear();
-        if (auto collected = world_.CollectSubtree(source.actor, subtree); !collected) {
-            return collected;
+        if (auto appended = AppendDuplicateNodes(world_, source.actor, nodes_, skipped_);
+            !appended) {
+            return appended;
         }
 
-        for (const ObjectHandle node : subtree) {
-            // 저장하지 않는 객체와 그 아래는 뺀다(Outer가 늘 앞에 온다).
-            auto outer = registry.GetOuter(world_.Access(), node);
-            if (!outer) {
-                return Result<void>::Failure(outer.Error());
-            }
-
-            bool skip = !outer.Value().IsNull() && skipped_.Contains(outer.Value());
-            if (!skip) {
-                auto lease = registry.AcquireType(world_.Access(), node);
-                if (!lease) {
-                    return Result<void>::Failure(lease.Error());
-                }
-
-                auto unsaveable =
-                    IsUnsaveableObject(registry, world_.Access(), node, lease.Value());
-                if (!unsaveable) {
-                    return Result<void>::Failure(unsaveable.Error());
-                }
-
-                skip = unsaveable.Value();
-            }
-
-            if (skip) {
-                if (auto added = skipped_.Add(node); !added) {
-                    return Result<void>::Failure(added.Error());
-                }
-
-                continue;
-            }
-
-            if (auto added = nodeIndex_.Insert(node, static_cast<uint32>(nodes_.Size())); !added) {
+        for (uint32 node = source.firstNode; node < nodes_.Size(); ++node) {
+            if (auto added = nodeIndex_.Insert(nodes_[node], node); !added) {
                 return Result<void>::Failure(added.Error());
-            }
-
-            if (auto pushed = nodes_.TryPushBack(node); !pushed) {
-                return pushed;
             }
 
             if (auto pushed = nodeSources_.TryPushBack(static_cast<uint32>(index)); !pushed) {
@@ -358,22 +315,11 @@ Result<void> ActorDuplicator::Create() noexcept {
 
     {
         ObjectAccessScope scope(world_.Access());
-        ImportAllExternals hooks;
-        ObjectGraphSaveOptions options;
-        options.limits = MakeStructuralGraphLimits();
-        options.unsaveable = UnsaveablePolicy::Exclude;
-        options.externals = GraphExternalPolicy::Admit;
-        options.weakExternals = GraphWeakExternalPolicy::Import;
-        options.writeNodeTable = true;
-        options.policy.excludedFlags = DuplicateSkippedFlags;
-        options.hooks = &hooks;
-        auto saved = SaveObjectGraphSet(allocator_, world_.Objects(), world_.Access(),
-                                        nodes_.View(), options);
-        if (!saved) {
-            return Result<void>::Failure(saved.Error());
+        if (auto saved = SaveDuplicateGraph(world_, nodes_.View(), graph_); !saved) {
+            return saved;
         }
 
-        if (auto built = Build(saved.Value()); !built) {
+        if (auto built = Build(); !built) {
             return built;
         }
     }
@@ -381,41 +327,13 @@ Result<void> ActorDuplicator::Create() noexcept {
     return Adopt();
 }
 
-Result<void> ActorDuplicator::Build(ObjectGraphSaveResult& saved) noexcept {
-    ObjectRegistry& registry = world_.Objects();
-    const Span<const GraphExternal> externals = saved.Externals();
-    Array<TypeId> importTypes(allocator_);
-    Array<ObjectHandle> imports(allocator_);
-    if (!importTypes.TryReserve(externals.Size()) || !imports.TryReserve(externals.Size())) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    for (const GraphExternal& external : externals) {
-        // 이미 없어진 weak 대상은 null이 된다.
-        const bool dead = external.type == TypeId{};
-        (void)importTypes.TryPushBack(external.type); // 예약했다
-        (void)imports.TryPushBack(dead ? ObjectHandle{} : external.target);
-    }
-
-    bytes_ = saved.TakeBytes();
-    ObjectGraphLoadOptions options;
-    options.limits = MakeStructuralGraphLimits();
-    // 함수를 찾지 못한 연결도 소스처럼 남긴다.
-    options.keepUnresolvedEventBindings = true;
-    auto made = UniquePtr<ObjectGraphStage>::TryMake(
-        allocator_, allocator_, registry, registry.Types(), world_.Access(), Move(options));
+Result<void> ActorDuplicator::Build() noexcept {
+    auto made = MakeDuplicateStage(world_, graph_);
     if (!made) {
         return Result<void>::Failure(made.Error());
     }
 
     stage_ = Move(made.Value());
-    ObjectGraphInput input;
-    input.bytes = bytes_.View();
-    input.importTypes = importTypes.View();
-    if (auto valid = stage_->Validate(input); !valid) {
-        return valid;
-    }
-
     auto permit = world_.BeginExternalCreation();
     if (!permit) {
         return Result<void>::Failure(permit.Error());
@@ -431,7 +349,7 @@ Result<void> ActorDuplicator::Build(ObjectGraphSaveResult& saved) noexcept {
         return created;
     }
 
-    if (auto applied = stage_->ApplyFields(transaction, imports.View()); !applied) {
+    if (auto applied = stage_->ApplyFields(transaction, graph_.imports.View()); !applied) {
         return applied;
     }
 
@@ -472,41 +390,10 @@ Result<void> ActorDuplicator::Build(ObjectGraphSaveResult& saved) noexcept {
         return committed;
     }
 
-    if (auto copied = CopyNativeData(); !copied) {
+    if (auto copied = CopyDuplicateNativeData(allocator_, world_, nodes_.View(), stage_->Nodes());
+        !copied) {
         world_.DiscardUnadopted(held_.View());
         return copied;
-    }
-
-    return Result<void>::Success();
-}
-
-Result<void> ActorDuplicator::CopyNativeData() noexcept {
-    ObjectRegistry& registry = world_.Objects();
-    const Span<const ObjectHandle> made = stage_->Nodes();
-    // 큰 지형의 편집 데이터는 수백 MB다. 노드 하나씩 옮겨 가장 큰 하나만큼만 든다.
-    Array<uint8> bytes(allocator_);
-    for (usize node = 0; node < nodes_.Size(); ++node) {
-        auto has = HasNativeEditData(registry, world_.Access(), nodes_[node]);
-        if (!has) {
-            return Result<void>::Failure(has.Error());
-        }
-
-        if (!has.Value()) {
-            continue;
-        }
-
-        bytes.Clear();
-        if (auto written = WriteNodeNativeEditData(registry, world_.Access(), nodes_[node],
-                                                   NativeEditDataPurpose::Duplicate, bytes);
-            !written) {
-            return written;
-        }
-
-        if (auto read = ReadNodeNativeEditData(registry, world_.Access(), made[node],
-                                               NativeEditDataPurpose::Duplicate, bytes.View());
-            !read) {
-            return read;
-        }
     }
 
     return Result<void>::Success();
@@ -829,13 +716,7 @@ Result<void> ActorDuplicator::CheckRegistered() const noexcept {
 }
 
 Result<void> ActorDuplicator::CollectAttached(Array<ObjectHandle>& out) noexcept {
-    struct Link {
-        ObjectHandle child{};
-        ObjectHandle parent{};
-        usize index = 0;
-    };
-
-    Array<Link> links(allocator_);
+    Array<ObjectHandle> children(allocator_);
     for (const DuplicateScene& scene : scenes_) {
         const bool inside = scene.parentNode != NotCopied
                                 ? nodeSources_[scene.parentNode] == nodeSources_[scene.node]
@@ -844,51 +725,12 @@ Result<void> ActorDuplicator::CollectAttached(Array<ObjectHandle>& out) noexcept
             continue;
         }
 
-        // 등록 hook이 다시 붙였을 수 있으므로 지금 부모를 읽는다.
-        Link link;
-        link.child = stage_->Nodes()[scene.node];
-        auto parent = world_.With<SceneComponent>(
-            link.child, [](SceneComponent& value) noexcept { return value.Parent(); });
-        if (!parent) {
-            // hook이 없앤 component는 기록할 부착이 없다.
-            continue;
-        }
-
-        link.parent = parent.Value();
-        if (link.parent.IsNull()) {
-            continue;
-        }
-
-        auto indexed =
-            world_.With<SceneComponent>(link.parent, [&](SceneComponent& value) noexcept {
-                const Span<const ObjectHandle> children = value.Children();
-                while (link.index < children.Size() && !(children[link.index] == link.child)) {
-                    ++link.index;
-                }
-            });
-        if (!indexed) {
-            return indexed;
-        }
-
-        if (auto pushed = links.TryPushBack(link); !pushed) {
+        if (auto pushed = children.TryPushBack(stage_->Nodes()[scene.node]); !pushed) {
             return pushed;
         }
     }
 
-    // 되살리기는 뒤에서부터 붙이므로 한 부모 안에서 색인이 큰 것부터 준다.
-    algo::Sort(links.View(), [](const Link& left, const Link& right) noexcept {
-        return left.parent == right.parent ? left.index > right.index
-                                           : ObjectHandleLess(left.parent, right.parent);
-    });
-    if (auto reserved = out.TryReserve(out.Size() + links.Size()); !reserved) {
-        return reserved;
-    }
-
-    for (const Link& link : links) {
-        (void)out.TryPushBack(link.child); // 예약했다
-    }
-
-    return Result<void>::Success();
+    return AppendAttached(world_, children.View(), out);
 }
 
 } // namespace rocks::editor::detail

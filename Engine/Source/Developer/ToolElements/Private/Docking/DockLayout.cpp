@@ -137,7 +137,7 @@ Result<void> DockManager::SaveLayout(uint32 version, Array<uint8>& output) const
         for (usize i = NextSidebarTab(side, MaxSize); i != MaxSize;
              i = NextSidebarTab(side, i), ++order) {
             const Tab& tab = tabs_[i];
-            if (tab.stack != stack) {
+            if (tab.stack != stack || !tab.persistent) {
                 continue;
             }
 
@@ -149,7 +149,7 @@ Result<void> DockManager::SaveLayout(uint32 version, Array<uint8>& output) const
             (void)writer.Key("order");
             (void)writer.UInt64(order);
             (void)writer.Key("index");
-            (void)writer.UInt64(tab.hiddenPlace);
+            (void)writer.UInt64(PersistentPlace(stack, tab.hiddenPlace));
             (void)writer.Key("fraction");
             (void)writer.Float(
                 math::Clamp(tab.drawer->TargetFraction(), MinDockShare, MaxDockShare));
@@ -161,7 +161,7 @@ Result<void> DockManager::SaveLayout(uint32 version, Array<uint8>& output) const
     // 묶음에서 닫힌 탭을 등록 순서로 쓴다(33.19절 1). 다음 실행에서도 닫은 자리에 다시 열린다.
     const auto writeClosed = [&](SlotHandle stack) noexcept {
         for (const Tab& tab : tabs_) {
-            if (tab.closedStack != stack) {
+            if (tab.closedStack != stack || !tab.persistent) {
                 continue;
             }
 
@@ -169,7 +169,7 @@ Result<void> DockManager::SaveLayout(uint32 version, Array<uint8>& output) const
             (void)writer.Key("tab");
             (void)writer.String(tab.id.View());
             (void)writer.Key("index");
-            (void)writer.UInt64(tab.hiddenPlace);
+            (void)writer.UInt64(PersistentPlace(stack, tab.hiddenPlace));
             (void)writer.EndObject();
         }
     };
@@ -180,32 +180,42 @@ Result<void> DockManager::SaveLayout(uint32 version, Array<uint8>& output) const
         }
 
         const Node& node = nodes_[handle];
+        // 저장하지 않는 탭만 있는 쪽은 적지 않는다. 옆 가지가 분할 자리를 차지한다(RestoreSplit과
+        // 같다).
+        if (node.kind != Kind::Stack && HasPersistent(node.first) != HasPersistent(node.second)) {
+            self(self, HasPersistent(node.first) ? node.first : node.second);
+            return;
+        }
+
         (void)writer.BeginObject();
         (void)writer.Key("type");
         if (node.kind == Kind::Stack) {
             (void)writer.String("stack");
             (void)writer.Key("activeTab");
-            if (node.tabs.IsEmpty()) {
-                // 탭을 모두 접었거나 닫은 묶음이다.
+            const usize active = ActivePersistent(node);
+            if (active == MaxSize) {
+                // 저장하는 탭을 모두 접었거나 닫은 묶음이다.
                 (void)writer.Null();
             } else {
-                (void)writer.String(tabs_[node.tabs[node.selected]].id.View());
+                (void)writer.String(tabs_[active].id.View());
             }
 
             (void)writer.Key("tabs");
             (void)writer.BeginArray();
             for (usize index : node.tabs) {
-                (void)writer.String(tabs_[index].id.View());
+                if (tabs_[index].persistent) {
+                    (void)writer.String(tabs_[index].id.View());
+                }
             }
 
             (void)writer.EndArray();
             // 숨긴 묶음만 선택 키를 쓴다(판을 올리지 않는다 — 옛 배치는 키가 없어 보인다, 33.20절).
-            if (node.hideTabWell) {
+            if (node.hideTabWell || node.hidesWhenAlone) {
                 (void)writer.Key("hideTabWell");
                 (void)writer.Bool(true);
             }
 
-            if (FindSidebarTabOf(handle, MaxSize) != MaxSize) {
+            if (HasPersistentHidden(handle, true)) {
                 (void)writer.Key("sidebar");
                 (void)writer.BeginArray();
                 writeSidebar(handle, DockSidebarSide::Left, SidebarLeftName);
@@ -213,7 +223,7 @@ Result<void> DockManager::SaveLayout(uint32 version, Array<uint8>& output) const
                 (void)writer.EndArray();
             }
 
-            if (HoldsClosedTab(handle)) {
+            if (HasPersistentHidden(handle, false)) {
                 (void)writer.Key("closed");
                 (void)writer.BeginArray();
                 writeClosed(handle);
@@ -231,7 +241,7 @@ Result<void> DockManager::SaveLayout(uint32 version, Array<uint8>& output) const
 
         (void)writer.EndObject();
     };
-    writeNode(writeNode, root_);
+    writeNode(writeNode, HasPersistent(root_) ? root_ : SlotHandle{});
     if (group_ != nullptr) {
         if (auto floating = group_->WriteFloatingWindows(*this, writer); !floating) {
             return floating;

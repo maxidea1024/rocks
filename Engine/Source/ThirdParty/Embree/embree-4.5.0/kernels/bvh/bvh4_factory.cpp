@@ -258,7 +258,7 @@ namespace embree
     selectIntersectors(ifeatures);
   }
 
-  void BVH4Factory::selectBuilders(int64_t features)
+  void BVH4Factory::selectBuilders(int64_t features [[maybe_unused]])
   {
     IF_ENABLED_TRIS (SELECT_SYMBOL_DEFAULT_AVX(features,BVH4BuilderTwoLevelTriangle4MeshSAH));
     IF_ENABLED_TRIS (SELECT_SYMBOL_DEFAULT_AVX(features,BVH4BuilderTwoLevelTriangle4iMeshSAH));
@@ -308,7 +308,7 @@ namespace embree
     IF_ENABLED_SUBDIV(SELECT_SYMBOL_DEFAULT_AVX(features,BVH4SubdivPatch1MBBuilderSAH));
   }
 
-  void BVH4Factory::selectIntersectors(int64_t features)
+  void BVH4Factory::selectIntersectors(int64_t features [[maybe_unused]])
   {
     IF_ENABLED_CURVES_OR_POINTS(SELECT_SYMBOL_DEFAULT_AVX_AVX2_AVX512_APX(features,VirtualCurveIntersector4i));
     IF_ENABLED_CURVES_OR_POINTS(SELECT_SYMBOL_INIT_AVX_AVX2_AVX512_APX(features,VirtualCurveIntersector8i));
@@ -561,7 +561,7 @@ namespace embree
     return Accel::Intersectors();
   }
 
-  Accel::Intersectors BVH4Factory::BVH4Triangle4Intersectors(BVH4* bvh, IntersectVariant ivariant)
+  Accel::Intersectors BVH4Factory::BVH4Triangle4Intersectors(BVH4* bvh, IntersectVariant ivariant [[maybe_unused]])
   {
     assert(ivariant == IntersectVariant::FAST);
     Accel::Intersectors intersectors;
@@ -578,7 +578,7 @@ namespace embree
     return intersectors;
   }
 
-  Accel::Intersectors BVH4Factory::BVH4Triangle4vIntersectors(BVH4* bvh, IntersectVariant ivariant)
+  Accel::Intersectors BVH4Factory::BVH4Triangle4vIntersectors(BVH4* bvh, IntersectVariant ivariant [[maybe_unused]])
   {
     assert(ivariant == IntersectVariant::ROBUST);
     Accel::Intersectors intersectors;
@@ -1306,7 +1306,7 @@ namespace embree
     return intersectors;
   }
 
-  Accel::Intersectors BVH4Factory::BVH4GridMBIntersectors(BVH4* bvh, IntersectVariant ivariant)
+  Accel::Intersectors BVH4Factory::BVH4GridMBIntersectors(BVH4* bvh, IntersectVariant ivariant [[maybe_unused]])
   {
     Accel::Intersectors intersectors;
     intersectors.ptr = bvh;
@@ -1319,7 +1319,7 @@ namespace embree
     return intersectors;
   }
 
-  Accel* BVH4Factory::BVH4Grid(Scene* scene, BuildVariant bvariant, IntersectVariant ivariant)
+  Accel* BVH4Factory::BVH4Grid(Scene* scene, BuildVariant bvariant [[maybe_unused]], IntersectVariant ivariant)
   {
     BVH4* accel = new BVH4(SubGridQBVH4::type,scene);
     Accel::Intersectors intersectors = BVH4GridIntersectors(accel,ivariant);
@@ -1333,7 +1333,7 @@ namespace embree
     return new AccelInstance(accel,builder,intersectors);    
   }
 
-  Accel* BVH4Factory::BVH4GridMB(Scene* scene, BuildVariant bvariant, IntersectVariant ivariant)
+  Accel* BVH4Factory::BVH4GridMB(Scene* scene, BuildVariant bvariant [[maybe_unused]], IntersectVariant ivariant)
   {
     BVH4* accel = new BVH4(SubGridQBVH4::type,scene);
     Accel::Intersectors intersectors = BVH4GridMBIntersectors(accel,ivariant);

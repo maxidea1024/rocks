@@ -59,8 +59,9 @@ public:
         return Fail(ErrorCode::CorruptData, format, args...);
     }
 
-    // 경로의 파일 이름이 extension(대소문자 구분)으로 끝나고 이름이 식별자인지 본다. name은 확장자를
-    // 뺀 파일 이름, folder는 바로 위 폴더 이름이다(없으면 빈 값). 둘 다 path 안을 가리킨다.
+    // 경로의 파일 이름이 extension(대소문자 구분)으로 끝나고 이름이 식별자인지 본다. name은
+    // 확장자를 뺀 파일 이름, folder는 바로 위 폴더 이름이다(없으면 빈 값). 둘 다 path 안을
+    // 가리킨다.
     bool ReadName(StringView extension, StringView& name, StringView& folder) noexcept;
 
     // 파일을 읽어 document에 엄격한 JSON(주석·끝 쉼표·중복 키 없음, 1 MiB, 깊이 16)으로 해석하고

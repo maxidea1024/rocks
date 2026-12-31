@@ -59,10 +59,13 @@ struct CallBench : MembersBench {
         return SetCalled(called) && Settle();
     }
 
-    bool SetCalled(AssetId graph) noexcept {
+    // input이 있으면 그 이름의 입력 pose 핀도 적는다.
+    bool SetCalled(AssetId graph, StringView input = {}) noexcept {
         nodegraph::NodePropertyWriter writer(screen.allocator,
                                              GeneratedType<AnimationCallGraphProperties>::Schema());
-        if (!writer.WriteText("name", "Upper") || !writer.WriteGuid("graph", graph.value)) {
+        if (!writer.WriteText("name", "Upper") || !writer.WriteGuid("graph", graph.value) ||
+            (!input.IsEmpty() &&
+             !writer.WriteTextArray("inputs", Span<const StringView>(&input, 1)))) {
             return false;
         }
 

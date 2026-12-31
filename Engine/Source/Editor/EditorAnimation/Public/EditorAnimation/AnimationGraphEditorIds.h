@@ -19,6 +19,13 @@ inline constexpr StringView AnimationGraphEditorPreviewSceneTab =
     "AnimationGraphEditor.PreviewScene";
 inline constexpr StringView AnimationGraphEditorPreviewParametersTab =
     "AnimationGraphEditor.PreviewParameters";
+inline constexpr StringView AnimationGraphEditorSlotManagerTab = "AnimationGraphEditor.SlotManager";
+inline constexpr StringView AnimationGraphEditorCurvesTab = "AnimationGraphEditor.Curves";
+inline constexpr StringView AnimationGraphEditorPoseWatchTab = "AnimationGraphEditor.PoseWatch";
+inline constexpr StringView AnimationGraphEditorSkeletonTreeTab =
+    "AnimationGraphEditor.SkeletonTree";
+inline constexpr StringView AnimationGraphEditorAssetBrowserTab =
+    "AnimationGraphEditor.AssetBrowser";
 
 // 명령 셋이다(부모는 GraphEditor 셋).
 inline constexpr StringView AnimationGraphEditorCommandSetName = "Strata.AnimationGraphEditor";
@@ -49,6 +56,28 @@ inline constexpr Guid AnimationGraphEditorRefreshPinsCommand{AnimationGraphEdito
 // 미리 보기의 메시를 에셋에 적는다.
 inline constexpr Guid AnimationGraphEditorApplyPreviewMeshCommand{AnimationGraphEditorCommandDomain,
                                                                   14};
+// 아래는 상태 기계의 노드 메뉴의 명령이다. 고른 상태나 전이 모두에 한다. 기본 단축키는 없다.
+inline constexpr Guid AnimationGraphEditorCreateSelfTransitionCommand{
+    AnimationGraphEditorCommandDomain, 15};
+inline constexpr Guid AnimationGraphEditorReverseTransitionCommand{
+    AnimationGraphEditorCommandDomain, 16};
+inline constexpr Guid AnimationGraphEditorEnableTransitionCommand{AnimationGraphEditorCommandDomain,
+                                                                  17};
+inline constexpr Guid AnimationGraphEditorDisableTransitionCommand{
+    AnimationGraphEditorCommandDomain, 18};
+// Custom으로 섞는 전이의 전이 그래프로 들어간다. 없으면 만든다.
+inline constexpr Guid AnimationGraphEditorEditBlendGraphCommand{AnimationGraphEditorCommandDomain,
+                                                                19};
+// 도는 상태 기계를 고른 상태로 바로 들어가게 한다. 문서를 바꾸지 않는다.
+inline constexpr Guid AnimationGraphEditorSetActiveStateCommand{AnimationGraphEditorCommandDomain,
+                                                                20};
+// 노드에 실행 상태를 보일 대상을 고른다: 이 창의 미리 보기, 없음.
+inline constexpr Guid AnimationGraphEditorDebugPreviewCommand{AnimationGraphEditorCommandDomain,
+                                                              21};
+inline constexpr Guid AnimationGraphEditorDebugNoneCommand{AnimationGraphEditorCommandDomain, 22};
+// 고른 노드들의 자세를 지켜보거나 그만둔다. 문서를 바꾸지 않는다. 기본 단축키는 없다.
+inline constexpr Guid AnimationGraphEditorTogglePoseWatchCommand{AnimationGraphEditorCommandDomain,
+                                                                 23};
 // 100부터는 미리 보기의 재생 명령이다(Private/Preview/AnimationPreviewCommands.h).
 
 inline constexpr StringView AnimationGraphEditorToolBarName =
@@ -57,6 +86,7 @@ inline constexpr StringView AnimationGraphEditorToolBarName =
 inline constexpr StringView AnimationGraphEditorToolsSection = "AnimationGraphTools";
 inline constexpr StringView AnimationGraphEditorGraphSection = "Graph";
 inline constexpr StringView AnimationGraphEditorPreviewMeshSection = "PreviewMesh";
+inline constexpr StringView AnimationGraphEditorDebugTargetSection = "DebugTarget";
 // 연결선 하위 메뉴와 그 묶음이다.
 inline constexpr StringView AnimationGraphEditorWiresMenuName =
     "AssetEditor.AnimationGraphEditor.ToolBar.Wires";

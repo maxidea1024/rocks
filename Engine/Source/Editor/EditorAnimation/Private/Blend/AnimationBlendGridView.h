@@ -44,7 +44,8 @@ inline constexpr float AnimationBlendLowSelfWeight = 0.2f;
 // 보이는 것과 재생이 같다. 단추와 숫자 칸, 상태 줄은 AnimationBlendGrid가 둘러싼다.
 //
 // 자료는 AnimationBlendGridSource로 빌린다. 화면이 소스보다 먼저 사라지거나 SetSource(nullptr)를
-// 불러야 한다. 밖에서 소스를 바꾸면(되돌리기 등) 다음 프레임에 스스로 다시 읽는다.
+// 불러야 한다. 밖에서 소스를 바꾸면(되돌리기 등) 다음 프레임에 스스로 다시 읽는다. readOnly면 읽지
+// 않는다.
 //
 // 스레드: UI 스레드 전용이다.
 //
@@ -63,6 +64,7 @@ public:
         // 글자의 크기다. 0이면 작은 글자 크기다.
         float fontSize = 0.0f;
         // 그리기만 한다. 고르기, 끌기, 포커스가 없고 입력을 부모가 받는다(그래프 노드 안의 그림).
+        // 소스가 바뀌는 것을 스스로 확인하지 않는다. 쓰는 쪽이 SetSource나 Refresh를 부른다.
         bool readOnly = false;
         // 축의 이름, 화살표, 양 끝의 값을 그린다.
         bool showsAxes = true;
@@ -87,6 +89,8 @@ public:
 
     void SetOptions(const AnimationBlendGridOptions& options) noexcept;
     const AnimationBlendGridOptions& Options() const noexcept;
+    // 마지막 배치에서 sample의 이름을 보였는지다. 자리가 없으면 이름을 켰어도 빠진다(시험·진단).
+    bool IsNameShown(uint32 sample) const noexcept;
 
     // 미리 보기의 입력과 완화한 입력(축 값)이다. 가중은 완화한 것으로 구한다. input이 비면 점이
     // 없고 옮길 수도 없다. smoothed가 비면 input과 같다. 비유한 값은 없는 것으로 본다. 끌고 있는
@@ -198,6 +202,8 @@ private:
         float weight = 0.0f;
         float selfWeight = 1.0f;
         bool isInvalid = false;
+        // 이름이 화면에 있는지다.
+        bool isNamed = false;
     };
 
     // 포인터가 가리키는 것이다. 표본이 미리 보기 점보다 먼저다.
@@ -228,6 +234,9 @@ private:
     Result<void> AddAxisLabels(AnimationBlendGridMargin& margin) noexcept;
     void PlaceAxisLabels() noexcept;
     Result<void> AddTags() noexcept;
+    // 표본들의 이름이다. 앞에 놓은 이름과 겹치는 것은 뺀다. 고른 표본의 것을 먼저 놓는다.
+    Result<void> AddNames() noexcept;
+    Result<void> AddName(uint32 sample) noexcept;
     // text를 anchor(글자 상자의 pivot 자리)에 놓고 바탕 상자를 더한다.
     Result<void> AddTag(const Text& text, Vec2 anchor, Vec2 pivot) noexcept;
     Result<void> AddLabel(const Text& text, ui::ColorRef color) noexcept;
