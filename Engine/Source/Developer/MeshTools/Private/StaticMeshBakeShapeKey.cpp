@@ -16,10 +16,23 @@ namespace StaticMeshBakeShapeKey_cpp {
 
 namespace {
 
-// 굽기 LOD마다 원본 정체성과 유효 빌드 설정을 적는다.
+// 정점과 UV에 닿지 않는 설정을 기본값으로 바꾼다.
+MeshBuildSettings KeepUvSettings(const MeshBuildSettings& settings) noexcept {
+    constexpr MeshBuildSettings Defaults;
+    MeshBuildSettings kept = settings;
+    kept.buildReversedIndexBuffer = Defaults.buildReversedIndexBuffer;
+    kept.useHighPrecisionTangentBasis = Defaults.useHighPrecisionTangentBasis;
+    kept.generateDistanceFieldAsIfTwoSided = Defaults.generateDistanceFieldAsIfTwoSided;
+    kept.distanceFieldResolutionScale = Defaults.distanceFieldResolutionScale;
+    kept.maxRadiaMeshCards = Defaults.maxRadiaMeshCards;
+    kept.supportFaceRemap = Defaults.supportFaceRemap;
+    return kept;
+}
+
+// 굽기 LOD마다 원본 정체성과 유효 빌드 설정을 적는다. isForUvs면 UV에 닿지 않는 설정을 뺀다.
 Result<void> WriteLods(ObjectRegistry& registry, const ObjectAccessContext& access,
                        const StaticMesh& mesh, const StaticMeshLodAdjustment& adjustment,
-                       NuggetKeyWriter& writer) noexcept {
+                       bool isForUvs, NuggetKeyWriter& writer) noexcept {
     NamePool* names = registry.Names();
     if (names == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -41,8 +54,9 @@ Result<void> WriteLods(ObjectRegistry& registry, const ObjectAccessContext& acce
             return Result<void>::Failure(written.Error());
         }
 
+        const MeshBuildSettings build = isForUvs ? KeepUvSettings(input.build) : input.build;
         if (auto written =
-                mesh_cook::WriteBuildSettingsKey(registry, access, allocator, writer, input.build);
+                mesh_cook::WriteBuildSettingsKey(registry, access, allocator, writer, build);
             !written) {
             return Result<void>::Failure(written.Error());
         }
@@ -69,7 +83,7 @@ ComputeStaticMeshBakeShapeKey(ObjectRegistry& registry, const ObjectAccessContex
     writer.WriteI64(mesh.lightMapResolution);
     writer.WriteI64(mesh.lightMapCoordinateIndex);
     auto written =
-        StaticMeshBakeShapeKey_cpp::WriteLods(registry, access, mesh, adjustment, writer);
+        StaticMeshBakeShapeKey_cpp::WriteLods(registry, access, mesh, adjustment, false, writer);
     return written ? writer.Finish() : Result<ContentHash>::Failure(written.Error());
 }
 
@@ -79,7 +93,7 @@ ComputeStaticMeshLightmapUvKey(ObjectRegistry& registry, const ObjectAccessConte
                                const StaticMeshLodAdjustment& adjustment) noexcept {
     NuggetKeyWriter writer;
     auto written =
-        StaticMeshBakeShapeKey_cpp::WriteLods(registry, access, mesh, adjustment, writer);
+        StaticMeshBakeShapeKey_cpp::WriteLods(registry, access, mesh, adjustment, true, writer);
     return written ? writer.Finish() : Result<ContentHash>::Failure(written.Error());
 }
 

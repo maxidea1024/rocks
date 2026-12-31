@@ -159,6 +159,14 @@ TEST(StaticMeshBakeShapeKey_UvKeyIgnoresResolution) {
     REQUIRE(scene.Edit(scene.first, [](StaticMesh& mesh) noexcept {
         mesh.lightMapResolution = NewResolution;
         mesh.lightMapCoordinateIndex = 1;
+        // 정점과 UV에 닿지 않는 빌드 설정이다.
+        MeshBuildSettings& build = mesh.sourceLods[0].build;
+        build.distanceFieldResolutionScale = 2.0f;
+        build.generateDistanceFieldAsIfTwoSided = true;
+        build.maxRadiaMeshCards = 4;
+        build.buildReversedIndexBuffer = false;
+        build.useHighPrecisionTangentBasis = true;
+        build.supportFaceRemap = true;
         return true;
     }));
     CHECK(scene.UvKey(scene.first) == first);

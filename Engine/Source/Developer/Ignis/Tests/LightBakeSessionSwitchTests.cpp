@@ -303,10 +303,10 @@ TEST(LightBakeSessionSwitch_SameSceneRefreshesPreview) {
     LightmapPreview* preview = scene.Preview();
     REQUIRE((preview != nullptr && preview->Levels().Size() == 2));
     session.SetEditing(true);
-    // 거리장 설정은 굽는 모양에 닿지 않지만 빌드 설정이라 키는 달라진다.
+    // 상자는 법선을 가중해도 모양이 같지만 메시의 키는 달라진다.
     REQUIRE(
         EditAsset<StaticMesh>(scene.service.Packages(), scene.mesh, [](StaticMesh& value) noexcept {
-            value.sourceLods[0].build.distanceFieldResolutionScale = 2.0f;
+            value.sourceLods[0].build.computeWeightedNormals = true;
         }));
     REQUIRE(session.Update(&scene.GetWorld()));
     CHECK(preview->IsChangedMesh(scene.mesh));

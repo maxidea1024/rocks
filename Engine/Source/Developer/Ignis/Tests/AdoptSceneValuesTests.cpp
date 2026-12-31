@@ -26,9 +26,9 @@ TEST(AdoptSceneValues_MatchesNewExtraction) {
     BakeExtractResult running;
     REQUIRE(ExtractBakeScene(fixture.GetWorld(), fixture.Options(), running));
     REQUIRE(setResolution(false));
-    // 거리장 설정은 굽는 모양에 닿지 않지만 메시의 키는 달라진다.
+    // 상자는 법선을 가중해도 모양이 같지만 메시의 키는 달라진다.
     REQUIRE(EditAsset<StaticMesh>(fixture.set, fixture.mesh, [](StaticMesh& value) noexcept {
-        value.sourceLods[0].build.distanceFieldResolutionScale = 2.0f;
+        value.sourceLods[0].build.computeWeightedNormals = true;
     }));
     BakeExtractResult edited;
     BakeExtractResult expected;

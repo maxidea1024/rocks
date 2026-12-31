@@ -32,9 +32,10 @@ ComputeStaticMeshBakeShapeKey(ObjectRegistry& registry, const ObjectAccessContex
                               const StaticMesh& mesh,
                               const StaticMeshLodAdjustment& adjustment) noexcept;
 
-// 굽기 LOD의 정점과 UV를 정하는 값만의 키다. 위의 키에서 라이트맵 해상도와 좌표 번호를 뺐다. 같으면
-// 앞서 구운 라이트맵의 자리가 지금 메시에도 맞는다(좌표 번호는 따로 견준다). 해상도만 고친 메시는
-// 키가 그대로다. 인자, 오류, 스레드는 ComputeStaticMeshBakeShapeKey와 같다.
+// 굽기 LOD의 정점과 UV를 정하는 값만의 키다. 위의 키에서 라이트맵 해상도와 좌표 번호, 거리장처럼
+// 정점과 UV에 닿지 않는 빌드 설정을 뺐다. 같으면 앞서 구운 라이트맵의 자리가 지금 메시에도
+// 맞는다(좌표 번호는 따로 견준다). 해상도만 고친 메시는 키가 그대로다. 인자, 오류, 스레드는
+// ComputeStaticMeshBakeShapeKey와 같다.
 //
 // 예(굽는 중의 미리보기가 메시의 옛 빛을 계속 써도 되는지):
 //   auto now = ComputeStaticMeshLightmapUvKey(set.Registry(), set.Access(), *mesh, adjustment);
