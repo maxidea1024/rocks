@@ -20,6 +20,9 @@ internal static class IdeScriptsTests
     // V6에 쓰는 작은 엔진 저장소 타깃이다.
     private const string SmallTarget = "MathBench";
 
+    // 도구 전체 빌드가 멈춘 것을 잡는 제한이다. 다른 빌드가 CPU를 모두 쓰면 바뀐 것이 거의 없는 도구 빌드도 10분 가까이 걸린다.
+    private static readonly TimeSpan ToolBuildLimit = TimeSpan.FromMinutes(20);
+
     public static async Task RunAsync(string repository)
     {
         if (!OperatingSystem.IsWindows() || !Tool("pwsh"))
@@ -138,7 +141,7 @@ internal static class IdeScriptsTests
         async Task<string> Prepare()
         {
             var run = await ProcessRunner.RunAsync(new("pwsh", ["-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-                Path.Combine(repository, "Build", "Tools.ps1")], repository));
+                Path.Combine(repository, "Build", "Tools.ps1")], repository, Timeout: ToolBuildLimit));
             Require(run.ExitCode == 0, "Tools.ps1 failed: " + run.StdOut + run.StdErr);
             return run.StdOut;
         }
