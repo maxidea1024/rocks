@@ -315,7 +315,7 @@ public:
         for (usize index = 0; index < module_.editRanges.Size(); ++index) {
             const BytecodeEditRange& range = module_.editRanges[index];
             out_.AppendFormat("edit{} = ", index);
-            EditRangeOwner(range);
+            FieldOwner(range.owner, range.field);
             out_.AppendFormat(" {}", BytecodeEditNumberKindName(range.kind));
             if ((range.flags & BytecodeEditMinSet) != 0) {
                 out_.Append(" min=");
@@ -339,6 +339,39 @@ public:
             out_.Append("\n");
         }
 
+        // 복제 필드 표(형식 27): 클래스.필드(struct 멤버는 struct.멤버), 조건, 쓴 인자.
+        for (usize index = 0; index < module_.netFields.Size(); ++index) {
+            const BytecodeNetField& net = module_.netFields[index];
+            out_.AppendFormat("net{} = ", index);
+            FieldOwner(net.owner, net.field);
+            out_.AppendFormat(" {}{}", BytecodeNetConditionName(net.condition),
+                              (net.flags & BytecodeNetPredicted) != 0 ? " predicted" : "");
+            if (net.group != NoBytecodeIndex) {
+                out_.AppendFormat(" group={}", module_.String(net.group));
+            }
+
+            if ((net.flags & BytecodeNetRange) != 0) {
+                out_.Append(" min=");
+                EditBound(net.rangeKind, net.min);
+                out_.Append(" max=");
+                EditBound(net.rangeKind, net.max);
+            }
+
+            if (net.precision != 0.0) {
+                out_.AppendFormat(" precision={}", net.precision);
+            }
+
+            if (net.maxCount != 0) {
+                out_.AppendFormat(" count={}", net.maxCount);
+            }
+
+            if (net.maxElementBytes != 0) {
+                out_.AppendFormat(" element-bytes={}", net.maxElementBytes);
+            }
+
+            out_.Append("\n");
+        }
+
         for (const BytecodeFunction& function : module_.functions) {
             Function(function);
         }
@@ -346,29 +379,27 @@ public:
 
 private:
     // 범위 항목의 `소유.필드`를 쓴다(검증한 모듈 — 번호가 표 안이다).
-    void EditRangeOwner(const BytecodeEditRange& range) noexcept {
-        if (range.owner == BytecodeEditOwner::ClassField) {
+    void FieldOwner(BytecodeEditOwner table, uint32 field) noexcept {
+        if (table == BytecodeEditOwner::ClassField) {
             for (const BytecodeClass& owner : module_.classes) {
-                if (range.field >= owner.firstField &&
-                    range.field - owner.firstField < owner.fieldCount) {
+                if (field >= owner.firstField && field - owner.firstField < owner.fieldCount) {
                     out_.AppendFormat("{}.", module_.String(owner.name));
                     break;
                 }
             }
 
-            out_.Append(module_.String(module_.classFields[range.field].name));
+            out_.Append(module_.String(module_.classFields[field].name));
             return;
         }
 
         for (const BytecodeType& owner : module_.types) {
-            if (range.field >= owner.firstField &&
-                range.field - owner.firstField < owner.fieldCount) {
+            if (field >= owner.firstField && field - owner.firstField < owner.fieldCount) {
                 out_.AppendFormat("{}.", module_.String(owner.name));
                 break;
             }
         }
 
-        out_.Append(module_.String(module_.typeFields[range.field].name));
+        out_.Append(module_.String(module_.typeFields[field].name));
     }
 
     void EditBound(BytecodeEditNumberKind kind, uint64 bits) noexcept {

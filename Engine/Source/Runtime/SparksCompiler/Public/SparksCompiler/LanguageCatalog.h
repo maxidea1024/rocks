@@ -52,6 +52,7 @@ struct LanguageAttributeArgument {
     bool fullOnly;        // core 패키지에서 쓸 수 없다(S1113)
     StringView help;      // 뜻(영어 한두 문장 — 언어 서버의 완성·hover)
     StringView excludes;  // 앞에 이 이름이 있으면 쓸 수 없다(빈 글자는 없음)
+    bool classOnly = false; // struct 필드에는 쓸 수 없다(값을 줄이는 `@net` 인자만 쓴다)
 };
 
 // Unity 이름 하나와 대응하는 Rocks 이름이다(SL 13절). hook이면 수명 hook 이름, 아니면 엔진 함수

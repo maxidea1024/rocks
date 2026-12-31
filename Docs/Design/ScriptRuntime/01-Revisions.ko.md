@@ -3,6 +3,10 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 444(2027-01-01): 컴파일러 버전을 0.5.0으로 올리고 구운 레벨·prefab의 클래스 키에 넣음(38장 b2-D7). 형식 번호 없이 코드 생성만 바뀌면 앞 컴파일러로 구운 산출물을 다시 썼다. `.sparkc`는 게임을 빌드할 때마다 다시 컴파일하므로 해당이 없다.
+- 개정 443(2027-01-01): 엔진 결함 둘을 고침(SL 3.3·5.3절, SparksRuntime 2.3절). 오른쪽이나 인자가 부른 함수가 같은 필드를 고치면 `Items[0] = Take()`·`Items.Add(Take())`가 그 변경을 지웠다 — 바깥 값을 쓰기 바로 앞에서 읽는다. 다른 instance의 Awake·Enable 안에서 활성 instance의 필드를 쓰면 `Changed`가 나가지 않았다 — 필드를 가진 instance로 판정한다.
+- 개정 442(2027-01-01): 56.6절 설계 — EI7b2 표준 복제 컨테이너(`NetArray`·`NetList`·`NetMap`·`NetSet`, S1011, 원소 이벤트, bytecode 형식 28). `NetTimer`·`NetStopwatch`는 엔진 타입이 생기는 NW11 뒤로 옮기고, RPC 테이블은 형식 29로 미룬다.
+- 개정 441(2027-01-01): 56장 설계 — EI7b1 복제 필드 등록(bytecode 형식 27, `FieldNetMeta` 변환, S1012). attribute 인자로 쓴 다른 모듈 상수의 변화를 reload가 놓치던 것도 고친다(7b-D9).
 - 개정 440(2026-12-28): 32.128절 — 레벨 편집 session의 프로그램 변화 알림(`ShellSparksEditScripts::SetChangeListener`, `SparksProgramChange`). 정본은 [SparksLevelScriptCommands](../SparksLevelScriptCommands.ko.md) 3.4절.
 - 개정 439(2026-12-27): EI13b3 리뷰 반영(55.4절) — `ButtonPressResult::failure`로 실패한 단계를 갈라 알림의 원인을 고른다. 버튼만 있는 범주의 제목을 번역되는 범주 문구로, 행 tag를 순번 대신 묶음 경로로, 첫 측정 폭을 2000으로 바꾸고, 검색 글에 도움말을 더했다. 간격은 UE 값으로 적었다.
 - 개정 438(2026-12-27): EI13b3 상세 설계(55.4절 b3-D1–D8) — 버튼 줄을 배치 함수보다 먼저 적는 자리, 하위 묶음, 검색, 누르기, 실패 알림, 버튼을 두지 않는 문서.

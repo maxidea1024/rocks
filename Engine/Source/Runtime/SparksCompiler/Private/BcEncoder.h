@@ -89,7 +89,11 @@ private:
     // Fail).
     bool AddEditRange(uint32 symbol, uint32 module, uint32 declaration, BytecodeEditOwner owner,
                       uint32 field) noexcept;
-    // 모은 struct 멤버 범위 항목을 editRanges 끝(클래스 항목 뒤)에 붙인다(EncodeDeclaredTypes 끝).
+    // `@net` 필드나 struct 멤버의 netFields 항목을 붙인다(형식 27 — ScriptRuntime 56장 7b-D5).
+    // 인자와 순서는 AddEditRange와 같다.
+    bool AddNetField(uint32 symbol, uint32 module, uint32 declaration, BytecodeEditOwner owner,
+                     uint32 field) noexcept;
+    // 모은 struct 멤버 범위·복제 항목을 표 끝(클래스 항목 뒤)에 붙인다(EncodeDeclaredTypes 끝).
     bool AppendMemberRanges() noexcept;
     // CLASS 필드의 타입 표기(형식 v5 — SparksReload K4)를 out에 붙인다.
     void AppendFieldType(StringBuilderBase& out, uint32 type) noexcept;
@@ -172,6 +176,7 @@ private:
     HashMap<uint64, uint32> fieldIndex_;
     // struct 멤버의 `@edit` 범위 항목(형식 20 — typeFields 순, EncodeDeclaredTypes가 붙인다).
     Array<BytecodeEditRange> memberRanges_;
+    Array<BytecodeNetField> memberNets_;
     bool tooLarge_ = false;
     bool keptLocals_ = false;    // 지금 본문은 지역을 범위 끝까지 살리고 문장마다 단어를 남긴다
     bool allocateAgain_ = false; // 그 할당이 한도를 넘었다(늘리지 않고 다시 한다)
