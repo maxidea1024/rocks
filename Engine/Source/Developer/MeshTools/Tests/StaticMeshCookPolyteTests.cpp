@@ -594,57 +594,60 @@ bool MatchesCookedLod(CookScene& scene, const StaticMeshCollisionBuild& built,
 
 } // namespace
 
-// 쿠킹 중에 만드는 충돌 소스(휘는 메시의 충돌)도 쿠킹한 메시와 같은 민 모양이다. 상자는 충돌 LOD와
-// 관계없이 쿠킹한 상자이고, 줄여서 만드는 충돌 LOD는 민 대체 메시를 줄이며, 자기 원본을 가진 충돌
-// LOD는 밀지 않는다. 높이 그림의 경고는 메시를 쿠킹할 때만 나온다.
-TEST(StaticMeshCookPolyte_BuildsDisplacedCollision) {
-    CookScene scene;
-    REQUIRE(scene.ready && MakeDisplacedSphere(scene, 73, true));
-    REQUIRE(scene.EditTexture([](Texture2D& value) noexcept {
-        value.srgb = 1;
-        return true;
-    }));
-    REQUIRE(scene.Edit([&](StaticMesh& value) noexcept {
-        // 라이트맵 UV는 뒤 LOD를 줄이는 결과를 바꾼다. 다른 메시를 만드는 빌드는 밀지 않는 LOD의
-        // 라이트맵 UV를 만들지 않으므로 끈다.
-        value.sourceLods[0].build.generateLightmapUVs = false;
-        StaticMeshSourceLod reduced(scene.allocator);
-        reduced.hasSource = false;
-        reduced.reduction.percentTriangles = 0.5f;
-        StaticMeshSourceLod own(scene.allocator);
-        MeshSource sphere(scene.allocator);
-        own.hasSource = true;
-        own.build.generateLightmapUVs = false;
-        return mesh_tools_test::BuildUvSphere(sphere, 50.0f, 24, 12) &&
-               sphere.Store(scene.sourceBulk, scene.names, own.source).IsOk() &&
-               value.sourceLods.TryPushBack(Move(reduced)).IsOk() &&
-               value.sourceLods.TryPushBack(Move(own)).IsOk();
-    }));
-    StaticMeshCookProcessor processor;
-    SceneDependencies dependencies(scene);
-    CookOut out(scene.allocator);
-    Loaded loaded;
-    REQUIRE(scene.Cook(processor, out, nullptr, false, &dependencies) &&
-            scene.Load(out.sink.Bytes(), loaded));
-    const StaticMesh* mesh = scene.LoadedMesh(loaded);
-    const Package* package = scene.LoadedPackage(loaded);
-    REQUIRE(mesh != nullptr && package != nullptr && mesh->renderData.lods.Size() == 3);
-    CHECK(CountDisplacementWarnings(out, 1) == 1);
-    SceneMeshDependencies opener(scene, dependencies);
-    for (const int32 lod : {0, 1, 2}) {
-        REQUIRE(scene.Edit([&](StaticMesh& value) noexcept {
-            value.lodForCollision = lod;
+// 쿠킹 중에 만드는 충돌 소스(휘는 메시의 충돌)는 쿠킹한 메시와 정점과 삼각형의 순서까지 같다. 배포
+// 빌드가 메시의 모서리 UV를 삼각형 번호로 찾기 때문이다. 상자는 충돌 LOD와 관계없이 쿠킹한 상자다.
+// 미는 메시면 줄여서 만드는 충돌 LOD는 민 대체 메시를 줄이고, 자기 원본을 가진 충돌 LOD는 밀지
+// 않는다. 높이 그림의 경고는 메시를 쿠킹할 때만 나온다.
+TEST(StaticMeshCookPolyte_BuildsCookedCollision) {
+    for (const bool isPushed : {true, false}) {
+        CookScene scene;
+        REQUIRE(scene.ready && MakeDisplacedSphere(scene, 73, true));
+        REQUIRE(scene.EditTexture([](Texture2D& value) noexcept {
+            value.srgb = 1;
             return true;
         }));
-        CookOut level(scene.allocator);
-        CookContext context = scene.MakeContext(level, &opener);
-        StaticMeshCollisionBuild built(scene.allocator);
-        REQUIRE(BuildStaticMeshCollision(context, scene.asset, built));
-        CHECK(level.warnings.IsEmpty());
-        const StaticMeshRenderData& data = mesh->renderData;
-        CHECK(built.box.min == data.box.min && built.box.max == data.box.max);
-        CHECK(built.sphereRadius == data.sphereRadius && built.box.max.x > 50.5);
-        CHECK(MatchesCookedLod(scene, built, *package, data.lods[static_cast<usize>(lod)]));
+        REQUIRE(scene.Edit([&](StaticMesh& value) noexcept {
+            value.virtualGeometry.enabled = isPushed;
+            // 라이트맵 UV의 이음매가 뒤 LOD의 축소를 바꾼다.
+            value.sourceLods[0].build.generateLightmapUVs = true;
+            StaticMeshSourceLod reduced(scene.allocator);
+            reduced.hasSource = false;
+            reduced.reduction.percentTriangles = 0.5f;
+            StaticMeshSourceLod own(scene.allocator);
+            MeshSource sphere(scene.allocator);
+            own.hasSource = true;
+            return mesh_tools_test::BuildUvSphere(sphere, 50.0f, 24, 12) &&
+                   sphere.Store(scene.sourceBulk, scene.names, own.source).IsOk() &&
+                   value.sourceLods.TryPushBack(Move(reduced)).IsOk() &&
+                   value.sourceLods.TryPushBack(Move(own)).IsOk();
+        }));
+        StaticMeshCookProcessor processor;
+        SceneDependencies dependencies(scene);
+        CookOut out(scene.allocator);
+        Loaded loaded;
+        REQUIRE(scene.Cook(processor, out, nullptr, false, &dependencies) &&
+                scene.Load(out.sink.Bytes(), loaded));
+        const StaticMesh* mesh = scene.LoadedMesh(loaded);
+        const Package* package = scene.LoadedPackage(loaded);
+        REQUIRE(mesh != nullptr && package != nullptr && mesh->renderData.lods.Size() == 3);
+        CHECK(CountDisplacementWarnings(out, 1) == (isPushed ? 1u : 0u));
+        SceneMeshDependencies opener(scene, dependencies);
+        for (const int32 lod : {0, 1, 2}) {
+            REQUIRE(scene.Edit([&](StaticMesh& value) noexcept {
+                value.lodForCollision = lod;
+                return true;
+            }));
+            CookOut level(scene.allocator);
+            CookContext context = scene.MakeContext(level, &opener);
+            StaticMeshCollisionBuild built(scene.allocator);
+            REQUIRE(BuildStaticMeshCollision(context, scene.asset, built));
+            CHECK(level.warnings.IsEmpty());
+            const StaticMeshRenderData& data = mesh->renderData;
+            CHECK(built.box.min == data.box.min && built.box.max == data.box.max);
+            CHECK(built.sphereRadius == data.sphereRadius);
+            CHECK((built.box.max.x > 50.5) == isPushed);
+            CHECK(MatchesCookedLod(scene, built, *package, data.lods[static_cast<usize>(lod)]));
+        }
     }
 }
 

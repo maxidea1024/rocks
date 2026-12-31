@@ -15,8 +15,10 @@
 // 7.1.30절 PH6e5a)와 거리장 대체 메시(Docs/Design/Renderer 37.5a절)가 함께 쓴다.
 namespace rocks::mesh_cook {
 
-// 다른 메시를 만드는 규칙의 버전이다. 같은 입력에서 결과가 달라지게 고치면 올린다.
-// 2: 충돌 LOD가 높이 그림으로 민 모양을 쓴다(Docs/Design/Polyte 9.8.4절).
+// 다른 메시를 만드는 규칙과, 메시 자신의 쿠킹이 민 대체 메시에서 충돌을 만드는 규칙의 버전이다.
+// 같은 입력에서 결과가 달라지게 고치면 올린다. Collision과 Cooked의 키, 미는 메시의 너겟 키에 든다.
+// 2: 충돌 LOD가 높이 그림으로 민 모양을 쓰고(Docs/Design/Polyte 9.8.4절), 삼각형 순서가 그리는
+// LOD와 같다.
 inline constexpr uint32 ReferencedMeshVersion = 2;
 
 // 대상 메시의 어느 LOD를 만드는지다.
@@ -27,6 +29,9 @@ enum class ReferencedMeshLod : uint8 {
     // 대상을 쿠킹했을 때의 LOD 0이다. 높이 그림으로 미는 메시면 민 모양이고, 결과의 bounds는 쿠킹한
     // 메시의 상자다(밀기 전과 민 뒤를 모두 담는다).
     Cooked,
+    // Cooked의 bounds만 쓴다. 밀지 않는 메시는 라이트맵 UV를 만들지 않아 빠르고, 그래서 삼각형과
+    // 정점의 순서는 쿠킹한 메시와 다를 수 있다.
+    Bounds,
     // 대상의 가장 고운 LOD다. 조립 메시가 아니면 밀기 전 모양이다.
     First,
     // 쿠킹하는 메시 자신의 가장 고운 LOD다(target에 self를 준다). 쿠킹이 만든 LOD 0과 같도록
@@ -55,10 +60,10 @@ struct ReferencedMeshInput {
     // 펼친 메시다(Docs/Design/Polyte 11.7절). Own과 Part는 늘 거짓이다.
     bool assembly = false;
     // 만들 LOD가 대상의 LOD 0이거나 그것을 줄인 것이고 대상을 높이 그림으로 민다. 그러면 LOD 0은 민
-    // 대체 메시다(Docs/Design/Polyte 9.8.4절). Collision과 Cooked만 참이고 조립 메시면
+    // 대체 메시다(Docs/Design/Polyte 9.8.4절). Collision, Cooked, Bounds만 참이고 조립 메시면
     // 거짓이다(펼친 메시에 민 바탕이 이미 있다).
     bool displaced = false;
-    // Cooked다. 결과의 bounds에 민 모양을 합친다.
+    // Cooked나 Bounds다. 결과의 bounds에 민 모양을 합친다.
     bool wantsCookedBounds = false;
 };
 

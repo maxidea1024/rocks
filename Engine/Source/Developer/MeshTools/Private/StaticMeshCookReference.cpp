@@ -246,13 +246,16 @@ Result<void> ReadTarget(CookContext& context, NamePool& names, Name profileName,
         lod == ReferencedMeshLod::Collision
             ? StaticMeshCollisionLod(MapLod(inputs.View(), mesh.lodForCollision), inputs.Size())
             : 0;
-    // 높이 그림의 UV 채널은 만든 라이트맵 UV일 수도 있고, 나뉜 정점은 대체 메시의 축소를 바꾼다. 민
-    // 모양과 펼친 모양은 쿠킹한 LOD 0과 같도록 라이트맵 UV까지 만들고 만든다.
-    const bool cooksShape = lod == ReferencedMeshLod::Collision || lod == ReferencedMeshLod::Cooked;
+    // 라이트맵 UV의 이음매는 정점을 나눠 축소의 결과와 삼각형 순서를 바꾸고, 높이 그림의 UV 채널은
+    // 만든 라이트맵 UV일 수도 있다. 삼각형이 쿠킹한 LOD와 같아야 하거나 미는 메시면 그것까지
+    // 만든다.
+    const bool cooksTriangles =
+        lod == ReferencedMeshLod::Collision || lod == ReferencedMeshLod::Cooked;
+    const bool cooksShape = cooksTriangles || lod == ReferencedMeshLod::Bounds;
     const bool assembled =
         (cooksShape || lod == ReferencedMeshLod::First) && !mesh.assembly.IsEmpty();
     const bool pushes = (cooksShape || assembled) && MayDisplace(mesh);
-    ChooseChain(inputs.View(), selected, own || pushes || (cooksShape && assembled), out);
+    ChooseChain(inputs.View(), selected, own || cooksTriangles || pushes, out);
     NuggetKeyWriter writer;
     writer.WriteGuid(target.value);
     for (const LodInput& input : Span<const LodInput>(out.chain, out.chainCount)) {
@@ -275,6 +278,10 @@ Result<void> ReadTarget(CookContext& context, NamePool& names, Name profileName,
     }
 
     writer.WriteI64(lod == ReferencedMeshLod::Collision ? mesh.lodForCollision : 0);
+    if (cooksTriangles) {
+        writer.WriteU32(ReferencedMeshVersion);
+    }
+
     auto key = writer.Finish();
     if (!key) {
         return ReferencedAssetFail(context, target, AssetDiagnosticCode::None, key.Error());
@@ -288,7 +295,7 @@ Result<void> ReadTarget(CookContext& context, NamePool& names, Name profileName,
     const bool fromFirst = out.chain[0].sourceLod == inputs[0].sourceLod;
     out.assembly = assembled && fromFirst;
     out.displaced = pushes && !assembled && fromFirst;
-    out.wantsCookedBounds = lod == ReferencedMeshLod::Cooked;
+    out.wantsCookedBounds = lod == ReferencedMeshLod::Cooked || lod == ReferencedMeshLod::Bounds;
     return Result<void>::Success();
 }
 

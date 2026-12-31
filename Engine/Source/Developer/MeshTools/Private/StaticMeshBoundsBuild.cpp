@@ -68,7 +68,7 @@ Bounds Build(CookContext& mesh, AssetId id) noexcept {
     mesh_cook::ReferencedMeshInput input;
     if (auto resolved = mesh_cook::ResolveReferencedMesh(
             mesh, *names, profileName, ObjectHandle{}, asset.Value(),
-            mesh_cook::ReferencedMeshLod::Cooked, input);
+            mesh_cook::ReferencedMeshLod::Bounds, input);
         !resolved) {
         return Bounds::Failure(resolved.Error());
     }

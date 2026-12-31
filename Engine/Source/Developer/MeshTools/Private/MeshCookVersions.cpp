@@ -53,8 +53,8 @@ constexpr MeshCookVersion SkeletalMeshVersions[] = {
     {"StaticMeshReductionVersion", StaticMeshReductionVersion},
 };
 
-// 조립 메시의 펼친 삼각형과 미는 메시의 삼각형은 Polyte 축소가 정한다. 미는 메시는 라이트맵 UV까지
-// 만들어 민다.
+// 조립 메시의 펼친 삼각형과 미는 메시의 삼각형은 Polyte 축소가 정한다. 라이트맵 UV의 이음매는 축소
+// 결과와 삼각형 순서를 바꾼다.
 constexpr MeshCookVersion CollisionVersions[] = {
     {"StaticMeshBuildVersion", StaticMeshBuildVersion},
     {"MeshMikkTSpacePatchVersion", MeshMikkTSpacePatchVersion},
