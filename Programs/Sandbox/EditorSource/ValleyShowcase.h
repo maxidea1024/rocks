@@ -75,7 +75,7 @@ private:
     rocks::Array<rocks::AssetId> materials_;
     rocks::Array<rocks::ObjectHandle> cameras_;
     // 땅에 가까운 화면의 눈과 보는 점이다(월드 cm).
-    static constexpr rocks::usize CloseViewCount = 5;
+    static constexpr rocks::usize CloseViewCount = 11;
     rocks::Vec3d closeEyes_[CloseViewCount];
     rocks::Vec3d closeTargets_[CloseViewCount];
     rocks::Guid terrainGuid_;
