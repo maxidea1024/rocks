@@ -36,16 +36,16 @@ NW9b에서 미뤄 둔 `send.prepare`와 `send.apply`의 설계다. 판정·쓰�
 | 적는 곳 | `isRelinked` |
 | --- | --- |
 | 상대 변환을 씀(`MarkDirty`), 부모가 움직임(`InvalidateWorld`), 속도가 바뀜(`MarkOwnerMoved`) | 거짓 |
-| 부모나 socket이 바뀜(`LinkParent`의 두 갈래, `UnlinkParent`, 부모가 없어져 고아가 됨, `RestoreAttachment`, `ApplyReceivedPlacement`, `LinkDeclaredSubobjects`) | 참. 자기 자신과 아래에 붙은 것 모두 |
-| 절대 플래그를 씀 | 참. 자기 자신과 아래에 붙은 것 모두. 뿌리를 찾는 `Climb`이 사이 component의 절대 위치를 본다 |
-| 용접이 바뀜(`MarkWeldChanged`) | 참 |
+| 부모나 socket이 바뀜(`LinkParent`의 두 갈래, `UnlinkParent`, 부모가 없어져 고아가 됨, `RestoreAttachment`, `ApplyReceivedPlacement`) | 참. 자기 자신과 아래에 붙은 것 모두. 같은 부모의 다른 socket으로 옮긴 것도 그렇다. 이름 없는 component의 socket은 그 아래에 붙은 것이 쓴다 |
+| 절대 플래그가 바뀜 | 참. 필드를 쓴 그 자리에서 적는다. 필드 경로로 쓴 값의 효과는 다음 Tick에 내지만 `Climb`은 새 값을 바로 읽는다. 같은 값을 쓴 것은 적지 않는다. 자기 자신과 아래에 붙은 것 모두. 뿌리를 찾는 `Climb`이 사이 component의 절대 위치를 본다 |
+| 용접이 바뀜(`MarkRelinked`) | 참 |
 | 루트가 바뀜(`OnActorRootChanged`), 다시 만듦 | 참 |
 | `MarkActorMoved(handle)`, `MarkComponentMoved(handle)`, `MarkAttachedMoved` | 참. 네트워킹이 "다시 정하라"고 부르는 것과 보임이 바뀐 것(`NoteStateChanged`)이 여기에 든다 |
 
 - 하나라도 참이면 참이다. 다시 표시할 때(`Write`의 실패, `Take`의 실패)는 꺼낸 값을 그대로 적는다.
-- `MarkOwnerMoved`와 `MarkWeldChanged`는 지금 같은 함수를 지난다. 인자로 가른다.
+- `MarkOwnerMoved`(속도)와 `MarkRelinked`를 가른다. 앞의 것은 거짓, 뒤의 것은 참이다. `LinkDeclaredSubobjects`는 아직 추적하지 않는 것만 다루므로 적지 않는다. 등록과 재생성이 뒤에 적는다.
 - **부모가 바뀐 component 자신을 참으로 적는 코드는 지금 없다.** 자기는 `MarkDirty`로만, 즉 상대 변환을 쓴 것과 같은 길로 적힌다. `LinkParent`, `UnlinkParent`, 고아가 되는 곳(`DetachForDestroy`), `RestoreAttachment`, `ApplyReceivedPlacement`에 자기 표시를 따로 더한다. 빠지면 옛 부모를 가리킨 채 새 부모에서의 자리가 나간다.
-- **용접의 빈틈 하나를 함께 고친다.** `PrimitiveComponent::WeldInto`가 자기에게 용접돼 있던 자손을 새 루트로 옮기다 실패하면 자손의 `weldRoot_`만 비고 아무 데도 적히지 않는다(`PrimitiveComponentWeld.cpp`). 지금은 그 자손이 다음에 움직일 때 고쳐졌다. 실패하면 `child.MarkWeldChanged()`를 부른다.
+- **용접의 빈틈 하나를 함께 고친다.** `PrimitiveComponent::WeldInto`가 자기에게 용접돼 있던 자손을 새 루트로 옮기다 실패하면 자손의 `weldRoot_`만 비고 아무 데도 적히지 않는다(`PrimitiveComponentWeld.cpp`). 지금은 그 자손이 다음에 움직일 때 고쳐졌다. 실패하면 `child.MarkRelinked()`를 부른다.
 - **`MarkAttachedMoved`는 소유자가 다르거나 그 소유자의 루트인 것에 적는다.** 지금은 소유자가 다른 것에만 적어서, 자기 Actor의 다른 component에 붙은 루트가 빠진다.
 - 부모 쪽이 바뀌는 일(등록과 해제, component의 복제를 켜고 끔, 받는 연결, 묶음의 새 뿌리)은 붙은 것에 `MarkAttachedMoved`나 `MarkAttachedTo`로 적는다. 가만히 붙어 있는 것도 맞아야 하므로 원래 빠짐없이 적혀야 하는 것이고, 이 설계는 움직이는 것도 거기에 기댄다. 빠져 있던 것은 아래의 NWD185가 채운다.
 
@@ -60,19 +60,18 @@ NW9b에서 미뤄 둔 `send.prepare`와 `send.apply`의 설계다. 판정·쓰�
 - 켤 때마다 횟수(`AudienceMarks()`)도 올린다. 꺼낸 뒤에 바뀌었는지를 7.48절이 본다.
 - 같은 값으로 다시 정하면 켜지 않으므로 `FollowAudiences`의 되풀이는 붙은 깊이만큼에서 끝난다.
 
-**복제가 스스로 등록을 푼 것.** 타입을 다시 읽다 실패한 객체나 부분은 살아 있는 채로 등록이 풀린다(`DropLostObjects`). 거기에 붙은 것은 이제 그것을 가리킬 수 없는데 아무 데도 적히지 않는다. 푼 뒤에는 번호로 Actor를 찾을 수 없으므로 bit로는 알릴 수 없다. `NetServerReplication`이 그 횟수를 세고, `NetWorldReplication`은 횟수가 달라졌으면 다음 `Prepare`에서 등록된 모든 Actor에 `MarkChanged`로 적는다. 핫 리로드가 실패한 때뿐이라 모두 훑어도 된다. 게임이 `NetServerReplication`의 등록과 해제를 바로 부르는 것은 지금처럼 허락하지 않는다(`NetHost.h`).
+**복제가 스스로 등록을 푼 것.** 타입을 다시 읽다 실패한 객체나 부분은 살아 있는 채로 등록이 풀린다(`DropLostObjects`). 거기에 붙은 것은 이제 그것을 가리킬 수 없는데 아무 데도 적히지 않는다. 푼 뒤에는 번호로 Actor를 찾을 수 없으므로 bit로는 알릴 수 없다. `NetServerReplication`이 그 횟수를 세고, `NetWorldReplication`은 횟수가 달라졌으면 `FollowAudiences`의 맨 앞에서 등록된 모든 Actor에 `MarkChanged`로 적는다. `FollowAudiences`는 `Prepare`보다 먼저 불릴 수도 있다(`StopReplication`, `RemoveGroup`). 핫 리로드가 실패한 때뿐이라 모두 훑어도 된다. 게임이 `NetServerReplication`의 등록과 해제를 바로 부르는 것은 지금처럼 허락하지 않는다(`NetHost.h`).
 
 ### 꺼내기(NWD179)
 
-이동의 내용을 장부(`ActorRecord`, `ComponentRecord`)가 아니라 **목록의 항목**에 적는다. 장부에는 목록의 몇 번째인지(`movedAt`)와 몇 회차의 목록인지(`movedRound`)만 둔다.
+이동의 내용을 장부(`ActorRecord`, `ComponentRecord`)가 아니라 **목록의 항목**에 적는다. 항목은 그 Actor나 component의 handle을 갖는다. 장부에는 목록의 몇 번째인지(`movedAt`)만 둔다.
 
-- 회차가 지금 것이고 그 자리의 항목이 이 handle의 것이면 거기에 합치고, 아니면 끝에 넣는다. 꺼내기는 목록을 옮겨 적고 회차를 하나 올린다. 장부를 읽지 않는다.
+- 그 자리에 있는 항목의 handle이 자기 것이면 거기에 합치고, 아니면 끝에 넣는다. 꺼내기는 목록을 옮겨 적고 비운다. 장부를 읽지 않는다. 꺼낸 뒤에 남은 `movedAt`은 다른 것의 자리이거나 목록의 밖이므로, 목록이 몇 번째 것인지는 적지 않아도 된다.
 - 목록에 넣을 메모리가 없으면 지금처럼 장부에 적는다. 장부에 적은 것이 있는 Actor는 꺼낼 때까지 장부에만 합친다. 꺼낼 때 장부를 모두 훑어 뒤에 붙인다.
-- 추적을 끄면(`None`) 항목의 handle과 장부의 `movedRound`, 장부에 적어 둔 것을 모두 비운다. 남기면 다시 켠 뒤에 옛 순간이동이 나온다. 꺼낼 때 빈 것은 건너뛴다. 없어진 Actor의 항목은 그대로 나올 수 있다. 받는 쪽은 이미 등록을 찾지 못한 것을 건너뛴다. 이 약속을 `TakeMovedActors`의 주석에 적는다.
-- 꺼내기가 실패하면(`OutOfMemory`) 목록과 회차는 그대로다.
-- 회차는 32 bit다. 0은 "없음"이고, 한 바퀴 돌면 모든 장부의 회차를 비운다.
-- `TakeActorTeleport`와 `TakeComponentTeleport`는 순간이동이 적힌 쪽(지금 회차의 항목이나 장부)에서 그것만 비운다.
-- World에 **이동을 적은 횟수**(`MoveMarks()`, 64 bit)를 둔다. Actor나 component의 이동을 적을 때마다, 이미 적혀 있던 것에 합쳐도 하나 오른다. Actor의 파괴를 요청해도 오른다. 빌려 둔 것은 파괴가 요청된 뒤로 쓰지 않기로 한 약속(`BorrowBatch`)을 지키기 위해서다. 꺼낸 뒤에 무엇이 더 적혔는지를 값 하나로 안다(7.48절).
+- 추적을 끄면(`None`) 항목의 handle과, 장부에 적어 둔 것을 비운다. 남기면 다시 켠 뒤에 옛 순간이동이 나온다. 꺼낼 때 빈 것은 건너뛴다. 없어진 Actor의 항목은 그대로 나올 수 있다. 받는 쪽은 이미 등록을 찾지 못한 것을 건너뛴다. 이 약속을 `TakeMovedActors`의 주석에 적는다.
+- 꺼내기가 실패하면(`OutOfMemory`) 목록은 그대로다.
+- `TakeActorTeleport`와 `TakeComponentTeleport`는 순간이동이 적힌 쪽(목록의 항목이나 장부)에서 그것만 비운다.
+- World에 **이동을 적은 횟수**(`MoveMarks()`, 64 bit)를 둔다. Actor나 component의 이동을 적을 때마다, 이미 적혀 있던 것에 합쳐도 하나 오른다. Actor나 component의 파괴를 요청해도 오른다. 빌려 둔 것은 파괴가 요청된 뒤로 쓰지 않기로 한 약속(`BorrowBatch`)을 지키기 위해서다. 꺼낸 뒤에 무엇이 더 적혔는지를 값 하나로 안다(7.48절).
 
 ### 묶음 따르기
 
@@ -156,7 +155,7 @@ NW9b에서 미뤄 둔 `send.prepare`와 `send.apply`의 설계다. 판정·쓰�
 | 단계 | 내용 | 시험 |
 | --- | --- | --- |
 | NW9b2a | NWD184 | 같은 byte 시험(`Serial`·`Shuffled`·`Elsewhere`·`Parallel`), 값이 바뀌는 패스에 끝내기 시작한 객체, 작업 안의 할당 0 |
-| NW9b2b | NWD178·179·185 | 적는 곳마다 `isRelinked`의 참·거짓(붙이기, 떼기, socket만, 고아, 용접과 그 실패, 절대 플래그, 루트, 자기 component에 붙은 루트, 다시 만들기, 부모만 움직임), 합치기, 목록의 메모리 실패와 장부에 남은 것의 순서, 꺼내기의 실패, 회차가 한 바퀴 돎, 추적을 껐다 켠 것과 없어진 것, 공개 함수마다 받는 연결을 바로 바꾸면 가만히 붙은 것도 따라감, 부모의 타입을 다시 읽다 실패함, `World::With` 안에서 바꿈 |
+| NW9b2b | NWD178·179·185 | 적는 곳마다 `isRelinked`의 참·거짓(붙이기, 떼기, socket만, 부모가 없어짐, 붙은 채 용접만 바꿈과 그 실패, 절대 플래그, 루트, 자기 component에 붙은 루트, 다시 만들기, 부모만 움직임), 합치기, 목록의 메모리 실패와 장부에 남은 것의 순서, 꺼내기의 실패, 앞에 꺼낸 자리를 다른 것이 쓰고 있음, 추적을 껐다 켠 것과 없어진 것, 공개 함수마다 받는 연결을 바로 바꾸면 가만히 붙은 것도 따라감, 부모나 붙은 component의 타입을 다시 읽다 실패함, 쓰지 못한 것과 두 번째 꺼내기에 실패한 것을 적힌 그대로 되돌려 적음, `World::With` 안에서 바꿈 |
 | NW9b2c | NWD182·183 | 빠른 길과 느린 길이 같은 값을 쓰는지 무작위로 견줌, 한 패스에 구성원의 자리를 한 번만 읽음, 읽지 못한 뿌리 |
 | NW9b2d | NWD180 | 위와 같음, 두 번 나온 객체, `Velocity()`가 루트를 바꾸거나 등록을 풀거나 유한하지 않은 값을 돌려주거나 앞뒤 차례의 객체를 옮기거나 떼고 붙이거나 파괴하거나 복제를 끄거나 필터를 바꿈(빠른 길과 느린 길 저마다), `Take`와 `Update` 사이의 이동, 자리를 잡지 못함, 부동소수점 환경을 바꾼 게임 스레드(worker 수 사이만 견줌) |
 | NW9b2e | NWD181 | 멈춘 뒤 0이 한 번 나감, 이동 없이 속도만 있는 것, 부모만 움직인 패스에 멈춤, 용접, 등록을 풀고 번호가 다시 쓰임, 메모리 실패, 속도가 있는 것이 다시 붙는 패스의 메모리 실패 |
@@ -175,6 +174,17 @@ NW9b에서 미뤄 둔 `send.prepare`와 `send.apply`의 설계다. 판정·쓰�
 | 7.34절: 속도가 있는 것은 World에 다시 적는다 | 쓰는 쪽이 번호로 갖는다 |
 
 **기대(계산값).** `steady` prepare 7.0 → 3–4 ms, `mixed` 26 → 8 ms쯤, `crowd` apply 9.9 → 2 ms쯤이다.
+
+**잰 값.** 최적화한 시험 빌드, 연결 100, worker 9, 세 번의 가운데 값(한 tick의 중앙값, ms)이다. 앞의 기준과 같은 조건이고 보낸 내용의 해시도 앞과 같다.
+
+| 단계 | `steady` | `crowd` | `mixed` |
+| --- | --- | --- | --- |
+| NW9b2a의 `send.apply` | 2.1 → 0.97 | 9.9 → 2.2 | 1.7 → 0.86 |
+| 그때의 합 | 14.1 → 12.4 | 27.7 → 17.6 | 32.7 → 27.4 |
+| NW9b2b의 `send.prepare` | 6.8 → 6.2 | 7.0 → 6.8 | 21.8 → 21.2 |
+| 그때의 합 | 12.4 → 11.6 | 17.6 → 18.0 | 27.4 → 26.6 |
+
+NW9b2b의 차이는 세 번을 잰 폭(`steady` 합 10.4–11.9 ms, `mixed` 합 26.4–27.8 ms) 안이다. 이 단계만으로 빨라졌다고 하지 않는다. 다음 단계들이 기대는 규칙(`isRelinked`, 받는 연결이 바뀐 것)을 세우는 단계다. 잰 것은 독립 리뷰를 반영하기 앞의 코드다. 반영한 것은 이동을 적는 곳 몇 군데와 디버그의 확인이라 시간은 다시 재지 않았다.
 
 **합격선은 아직 닿지 않는다.** `steady`에서 `receive.process` 0.85, capture 1.5, judge 0.85, write 1.25만으로 4.5 ms이고, 이 장을 모두 해도 합의 중앙값은 8–9 ms쯤이다(계산값). 합격선 4 ms는 재기 전에 정한 값이다. 이 장까지 구현한 뒤 Development 구성으로 재고, 무엇을 더 줄일지와 합격선을 함께 정한다. 그때까지 합격으로 적지 않는다.
 

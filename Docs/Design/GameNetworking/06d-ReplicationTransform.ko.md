@@ -330,7 +330,7 @@ class NetComponentState final : public Object {
 
 ### 서버: 바뀐 것 찾기
 
-`World::TrackComponentTransform(component, None / State / Own / WithParent)`와 `TakeMovedComponents`를 더한다. 6.29절과 같은 규칙이다: 표시는 레코드의 bit이고 목록은 빨리 찾기 위한 것이며, 꺼낸 뒤 쓰지 못하면 다시 표시한다. 루트의 추적(`TrackActorTransform`)과는 필드가 따로다. 한 component가 둘 다일 수 있다. 용접이 바뀐 표시(`MarkWeldChanged`)도 둘을 모두 본다. 속도(`SetComponentVelocity`)는 배치와 함께 보내지 않으므로 component에는 적지 않는다.
+`World::TrackComponentTransform(component, None / State / Own / WithParent)`와 `TakeMovedComponents`를 더한다. 6.29절과 같은 규칙이다: 표시는 레코드의 bit이고 목록은 빨리 찾기 위한 것이며, 꺼낸 뒤 쓰지 못하면 다시 표시한다. 루트의 추적(`TrackActorTransform`)과는 필드가 따로다. 한 component가 둘 다일 수 있다. 용접이 바뀐 표시(`MarkRelinked`)도 둘을 모두 본다. 속도(`SetComponentVelocity`)는 배치와 함께 보내지 않으므로 component에는 적지 않는다.
 
 - `visible`, `hiddenInGame`, `enabled`가 바뀌어도 표시한다(`State`부터). World 상태 되돌리기가 이 값들을 직접 쓰면 거기서도 표시한다. 루트는 `State`로만 본다. 자리는 `NetTransform`이 맡는다.
 - 6.29절의 "이동 말고도 배치가 바뀌는 때"가 그대로 든다. 어떤 component에 붙은 것을 표시하는 함수는 다른 Actor의 루트와, 자기·다른 Actor의 추적하는 component를 모두 표시한다.
