@@ -177,6 +177,17 @@ internal static class InputValidation
                 throw new ArgumentException($"Module {module.Name}: Exceptions is only for a third-party module (ThirdParty.json exceptions).");
             }
 
+            // C 표준도 같다(ThirdParty.json cStandard — Docs/Design/Compression.ko.md 3.3절).
+            if (!Enum.IsDefined(module.CStandard))
+            {
+                throw new ArgumentException($"Module {module.Name}: unsupported CStandard {module.CStandard}.");
+            }
+
+            if (module.CStandard != CLanguageStandard.C17 && !module.ThirdParty)
+            {
+                throw new ArgumentException($"Module {module.Name}: CStandard is only for a third-party module (ThirdParty.json cStandard).");
+            }
+
             bool posix = request.Toolchain.Platform != NativePlatform.Windows;
             GeneratedSources.Validate(module);
             ValidateReflectionSources(module);

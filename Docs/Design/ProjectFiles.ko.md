@@ -98,9 +98,11 @@ Foundation Debug에서 모듈 31개는 모든 파일이 같은 인자다. 나머
 | `/FI<src>/…/CoreSharedPch.h`·`ObjectSharedPch.h` | 전부 | `ForcedIncludeFiles` + `AdditionalOptions`의 `/Yu"<헤더>"` | PCH 경계 힌트(UE `VCProject.cs:1385, 1611`) |
 | `/clang:-std=c++23` | C++ 항목 | `/std:c++23preview`(V11에서 받지 않으면 `/std:c++latest`) | IntelliSense는 `/clang:`을 모른다. clang-cl 17 이상의 `/std:c++latest`는 C++26이다. `Compiler.h:19-20`이 `__cpp_if_consteval`을 요구한다 |
 | `/clang:-std=c17` | C 항목 | `/std:c17` | |
+| `/clang:-std=c23` | C23을 고른 서드파티의 C 항목(`/clang:-std=c17` 뒤) | `/std:clatest` | Visual Studio에는 C23의 번호 철자가 없다([압축 3.3절](Compression.ko.md)) |
 | `/TP` `/TC` | 전부 | 버림(확장자로 판정, 다르면 `CompileAs`) | C 소스는 `.c`다 |
 | `/MDd` `/MD` | 구성별 | `AdditionalOptions` | `_DEBUG`·`_DLL` 미리 정의 매크로 |
 | `/GR-` `/EHs-c-` `/Zc:__cplusplus` `/utf-8` | C++ 항목 | `AdditionalOptions` | `_CPPRTTI`·`__cpp_exceptions`·`__cplusplus` 값, 원본 문자 집합 |
+| `/GR` `/EHsc` | RTTI·예외를 켠 서드파티의 C++ 항목 | `AdditionalOptions` | 끄는 인자 뒤에 온다([압축 3.3절](Compression.ko.md)) |
 | `/fsanitize=address` | Asan | `AdditionalOptions` | `__SANITIZE_ADDRESS__` |
 | `--no-default-config` | 전부 | 버림 | clang 설정 파일 탐색만 바꾼다 |
 | `/nologo` `/c` `/W4` `/WX` `-Wunique-object-duplication` `-Wthread-safety` `/Z7` | 전부 | 버림 | 진단·출력 형식 |
