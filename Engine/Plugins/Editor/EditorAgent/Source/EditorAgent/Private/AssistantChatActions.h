@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 
 namespace rocks::editor {
@@ -23,7 +24,8 @@ public:
     virtual void DeleteChat(StringView id) noexcept = 0;
     // index는 AgentChatSelection::Agents의 자리다.
     virtual void ChooseAgent(usize index) noexcept = 0;
-    virtual bool IsInstalled(usize index) const noexcept = 0;
+    // 그 에이전트가 쓸 프로그램의 경로다. 이 PC에 없으면 거짓이다.
+    virtual bool FindProgram(usize index, String& program) const noexcept = 0;
     virtual void OpenAgentSettings() noexcept = 0;
     virtual void RefreshChats() noexcept = 0;
 

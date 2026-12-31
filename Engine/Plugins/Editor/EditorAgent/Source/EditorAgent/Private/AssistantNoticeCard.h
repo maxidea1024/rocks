@@ -2,6 +2,9 @@
 
 #include "AssistantBlock.h"
 
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Text/String.h>
+
 namespace rocks::editor {
 
 // 문제를 알리는 카드다. 까닭, 에이전트가 한 말, 할 수 있는 일의 단추가 있다.
@@ -17,7 +20,13 @@ public:
     Result<void> Refresh(const AgentChat& chat) noexcept override;
 
 private:
+    void ShowRetry() noexcept;
+
     uint64 entry_;
+    // Try Again이다. 보낼 수 없는 동안 꺼진다.
+    SharedPtr<ui::Element> retry_;
+    // 로그인하는 명령이다.
+    String signIn_{view_.parts.GetAllocator()};
     bool filled_ = false;
 };
 

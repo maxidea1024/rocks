@@ -13,6 +13,7 @@ using editor::AgentChatEntryKind;
 using editor::AgentChatFault;
 using editor::AgentChatGate;
 using editor::AgentChatMode;
+using editor::AgentChatOutcome;
 using editor::AgentChatRequestKind;
 using editor::AgentChatToolKind;
 using editor::AgentChatToolState;
@@ -130,6 +131,9 @@ TEST(AgentChatClaude_AsksBeforeCommands) {
     CHECK(!scene.link.sent.View().Contains("acceptEdits"));
     CHECK(scene.chat.Requests().IsEmpty());
     CHECK(scene.Last().tool->state == AgentChatToolState::Running);
+    // 무엇을 허락했는지 그 도구에 남는다.
+    REQUIRE(scene.Last().decision);
+    CHECK(scene.Last().decision->outcome == AgentChatOutcome::AllowedInChat);
 
     // 거절하면 까닭을 전하고, 프로그램이 실패라고 알려도 거절로 남는다.
     REQUIRE(scene.Hear(
@@ -140,6 +144,9 @@ TEST(AgentChatClaude_AsksBeforeCommands) {
     REQUIRE(scene.Hear(
         R"({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"b1","is_error":true,"content":"no"}]}})"));
     CHECK(scene.Last().tool->state == AgentChatToolState::Declined);
+    REQUIRE(scene.Last().decision);
+    CHECK(scene.Last().decision->outcome == AgentChatOutcome::Declined);
+    CHECK(scene.Last().decision->note.View() == "use git");
 
     // 거둔 물음은 사라지고 모르는 물음에는 오류로 답한다.
     REQUIRE(scene.Hear(
@@ -147,6 +154,9 @@ TEST(AgentChatClaude_AsksBeforeCommands) {
     CHECK(scene.chat.Requests().Size() == 1);
     REQUIRE(scene.Hear(R"({"type":"control_cancel_request","request_id":"q3"})"));
     CHECK(scene.chat.Requests().IsEmpty());
+    // 도구가 아직 없는 물음은 자기 항목으로 남는다.
+    REQUIRE(scene.Last().kind == AgentChatEntryKind::Request && scene.Last().decision);
+    CHECK(scene.Last().decision->outcome == AgentChatOutcome::Withdrawn);
     scene.link.sent.Clear();
     REQUIRE(scene.Hear(
         R"({"type":"control_request","request_id":"q4","request":{"subtype":"hook_callback"}})"));
@@ -220,6 +230,10 @@ TEST(AgentChatClaude_PlansThenOpensTheGate) {
 TEST(AgentChatClaude_AsksQuestions) {
     ChatScene scene(false);
     REQUIRE(Start(scene, "make a door"));
+    // 물음은 카드가 보이므로 도구 줄로 또 보이지 않는다.
+    REQUIRE(scene.Hear(
+        R"({"type":"assistant","message":{"content":[{"type":"tool_use","id":"a1","name":"AskUserQuestion","input":{"questions":[]}}]}})"));
+    CHECK(scene.Count(AgentChatEntryKind::Tool) == 0);
     REQUIRE(scene.Hear(
         R"({"type":"control_request","request_id":"q1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"Which side?","options":[{"label":"Left","description":"near"},{"label":"Right"}]}]}}})"));
     REQUIRE(scene.chat.Requests().Size() == 1);
@@ -229,6 +243,33 @@ TEST(AgentChatClaude_AsksQuestions) {
     scene.chat.SetQuestionAnswer(request.number, 0, "Left");
     scene.chat.Answer(request.number, 0, {});
     CHECK(scene.link.TookSent(R"("answers":{"Which side?":"Left"}})"));
+    REQUIRE(scene.Last().kind == AgentChatEntryKind::Request && scene.Last().decision);
+    const editor::AgentChatDecision& decision = *scene.Last().decision;
+    CHECK(decision.outcome == AgentChatOutcome::Allowed);
+    REQUIRE(decision.questions.Size() == 1);
+    CHECK(decision.questions[0].text.View() == "Which side?");
+    CHECK(decision.questions[0].answer.View() == "Left");
+}
+
+TEST(AgentChatClaude_ShowsWhatASubagentDid) {
+    ChatScene scene(false);
+    REQUIRE(Start(scene, "look around"));
+    REQUIRE(scene.Hear(
+        R"({"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Task","input":{"description":"Look"}}]}})"));
+    const usize shown = scene.chat.Entries().Size();
+    REQUIRE(scene.Hear(
+        R"({"type":"assistant","parent_tool_use_id":"t1","message":{"content":[{"type":"tool_use","id":"s1","name":"Read","input":{"file_path":"/project/a.txt"}}]}})"));
+    REQUIRE(scene.Hear(
+        R"({"type":"assistant","parent_tool_use_id":"t1","message":{"content":[{"type":"tool_use","id":"s2","name":"Bash","input":{"command":"ls"}}]}})"));
+    // 대화에 줄을 더하지 않고 맡긴 도구에 모은다.
+    REQUIRE(scene.chat.Entries().Size() == shown && scene.Last().tool);
+    const StringView activity = scene.Last().tool->activity.View();
+    CHECK(activity.Contains("a.txt") && activity.Contains("ls"));
+    CHECK(activity.Find("a.txt") < activity.Find("ls"));
+    // 모르는 도구의 것은 버린다.
+    REQUIRE(scene.Hear(
+        R"({"type":"assistant","parent_tool_use_id":"gone","message":{"content":[{"type":"tool_use","id":"s3","name":"Read","input":{"file_path":"b"}}]}})"));
+    CHECK(scene.chat.Entries().Size() == shown);
 }
 
 TEST(AgentChatClaude_StopsAndGoesOn) {

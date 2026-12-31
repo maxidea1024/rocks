@@ -4,6 +4,7 @@
 #include "AssistantAnswer.h"
 #include "AssistantBubble.h"
 #include "AssistantChangesCard.h"
+#include "AssistantDecisionRow.h"
 #include "AssistantNoticeCard.h"
 #include "AssistantPlanCard.h"
 #include "AssistantStyle.h"
@@ -116,6 +117,7 @@ void AssistantTranscript::Clear() noexcept {
     from_ = 0;
     limit_ = BlockStep;
     keeps_ = 0;
+    places_ = 0;
     reveals_ = 0;
     finder_.SetText({});
     follows_ = true;
@@ -128,6 +130,8 @@ Result<void> AssistantTranscript::Plan(const AgentChat& chat, Array<Block>& out)
     const Span<const AgentChatEntry> entries = chat.Entries();
     Result<void> planned = Result<void>::Success();
     bool answered = false;
+    // 다시 보내는 단추들이 켜지고 꺼지는 때다.
+    const uint64 may = view_.actions.MaySend() ? 1 : 0;
     for (usize index = 0; planned && index < entries.Size(); ++index) {
         const AgentChatEntry& entry = entries[index];
         Block block;
@@ -164,6 +168,11 @@ Result<void> AssistantTranscript::Plan(const AgentChat& chat, Array<Block>& out)
             break;
         case AgentChatEntryKind::Notice:
             block.kind = Kind::Notice;
+            block.signature = HashCombine(entry.revision, may);
+            break;
+        case AgentChatEntryKind::Request:
+            block.kind = Kind::Decision;
+            shown = static_cast<bool>(entry.decision);
             break;
         }
 
@@ -184,6 +193,7 @@ Result<void> AssistantTranscript::Plan(const AgentChat& chat, Array<Block>& out)
             Block tools;
             tools.kind = Kind::TurnTools;
             tools.first = turn;
+            tools.signature = may;
             planned = out.TryPushBack(Move(tools));
         }
 
@@ -210,6 +220,8 @@ SharedPtr<AssistantBlock> AssistantTranscript::Make(const Block& block) noexcept
         return parts.Make<AssistantChangesCard>(view_, block.first);
     case Kind::Notice:
         return parts.Make<AssistantNoticeCard>(view_, block.first);
+    case Kind::Decision:
+        return parts.Make<AssistantDecisionRow>(view_, block.first);
     case Kind::TurnTools:
         break;
     }
@@ -226,6 +238,16 @@ Result<void> AssistantTranscript::Refresh(const AgentChat& chat) noexcept {
 
     // 보일 첫 블록은 대화를 열 때 한 번 정한다. 글이 늘 때마다 옮기면 앞의 블록이 모두 바뀐다.
     usize start = 0;
+    while (from_ != 0 && start < planned.Size() &&
+           (planned[start].kind == Kind::TurnTools || planned[start].first != from_)) {
+        ++start;
+    }
+
+    if (from_ != 0 && start == planned.Size()) {
+        // 보던 항목이 없어졌다.
+        from_ = 0;
+    }
+
     if (from_ == 0 && !planned.IsEmpty()) {
         start = planned.Size() > limit_ ? planned.Size() - limit_ : 0;
         // 차례의 처음부터 보인다.
@@ -234,11 +256,6 @@ Result<void> AssistantTranscript::Refresh(const AgentChat& chat) noexcept {
         }
 
         from_ = planned[start].first;
-    } else {
-        while (start < planned.Size() &&
-               (planned[start].kind == Kind::TurnTools || planned[start].first != from_)) {
-            ++start;
-        }
     }
 
     earlier_->SetVisibility(start > 0 && start < planned.Size() ? ui::Visibility::Visible
@@ -306,6 +323,59 @@ void AssistantTranscript::ShowEarlier() noexcept {
     view_.actions.RefreshSoon();
 }
 
+Optional<float> AssistantTranscript::TopOf(const ui::Element& element) const noexcept {
+    ui::AffineTransform2D inverse;
+    if (!scroll_->GetGeometry().render.TryInverse(inverse)) {
+        return {};
+    }
+
+    return inverse.Apply(element.GetGeometry().render.Apply(Vec2{})).y;
+}
+
+Optional<AgentChatPlace> AssistantTranscript::Here() const noexcept {
+    if (follows_) {
+        return {};
+    }
+
+    for (const Block& block : blocks_) {
+        const Optional<float> top = TopOf(*block.element);
+        if (top && *top + block.element->GetGeometry().size.y > 0) {
+            return AgentChatPlace{.from = from_,
+                                  .entry = block.first,
+                                  .offset = -*top,
+                                  .isTurn = block.kind == Kind::TurnTools};
+        }
+    }
+
+    return {};
+}
+
+void AssistantTranscript::GoTo(const AgentChatPlace& place) noexcept {
+    place_ = place;
+    places_ = SettlingArrangements;
+    from_ = place.from;
+    follows_ = false;
+    ShowToEnd();
+}
+
+Result<void> AssistantTranscript::ScrollToPlace() noexcept {
+    for (const Block& block : blocks_) {
+        if (block.first != place_.entry || (block.kind == Kind::TurnTools) != place_.isTurn) {
+            continue;
+        }
+
+        const Optional<float> top = TopOf(*block.element);
+        if (!top) {
+            break;
+        }
+
+        const float offset = scroll_->GetScrollOffset() + *top + place_.offset;
+        return scroll_->SetScrollOffset(math::Clamp(offset, 0.0f, scroll_->GetMaxScrollOffset()));
+    }
+
+    return Result<void>::Success();
+}
+
 float AssistantTranscript::ViewTop() const noexcept {
     return scroll_->GetGeometry().render.Apply(Vec2{}).y;
 }
@@ -354,6 +424,7 @@ void AssistantTranscript::RevealFound() noexcept {
     if (result && result->total > 0) {
         follows_ = false;
         keeps_ = 0;
+        places_ = 0;
         reveals_ = SettlingArrangements;
         ShowToEnd();
         InvalidateArrangement();
@@ -382,12 +453,14 @@ void AssistantTranscript::Follow() noexcept {
     follows_ = true;
     reveals_ = 0;
     keeps_ = 0;
+    places_ = 0;
     scroll_->ScrollToEnd();
     ShowToEnd();
 }
 
 void AssistantTranscript::OnScrolled(float offset) noexcept {
     keeps_ = 0;
+    places_ = 0;
     reveals_ = 0;
     follows_ = scroll_->GetMaxScrollOffset() - offset <= FollowDistance;
     ShowToEnd();
@@ -428,6 +501,13 @@ Result<void> AssistantTranscript::Arrange(const ui::Geometry& geometry) noexcept
     if (keeps_ > 0) {
         --keeps_;
         return scroll_->SetScrollOffset(math::Max(0.0f, end - keptFromEnd_));
+    }
+
+    if (places_ > 0) {
+        --places_;
+        // 줄바꿈이 자리 잡는 동안 다시 맞춘다.
+        InvalidateArrangement();
+        return ScrollToPlace();
     }
 
     if (reveals_ > 0) {

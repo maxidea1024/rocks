@@ -19,11 +19,14 @@ namespace {
 constexpr Vec4 NoticePadding{14, 12, 14, 12};
 constexpr float NoticeGap = 9.0f;
 constexpr Vec2 ButtonGap{6, 6};
+constexpr float CommandRadius = 6.0f;
+constexpr Vec4 CommandPadding{8, 6, 8, 6};
 constexpr usize MaxReasonBytes = usize{4} << 10;
 
 bool IsHarmless(AgentChatFault fault) noexcept {
     return fault == AgentChatFault::Forgot || fault == AgentChatFault::NotChanged ||
-           fault == AgentChatFault::PicturesDropped;
+           fault == AgentChatFault::PicturesDropped || fault == AgentChatFault::NotOffered ||
+           fault == AgentChatFault::Damaged;
 }
 
 } // namespace
@@ -38,10 +41,15 @@ Result<void> AssistantNoticeCard::Build() noexcept {
 }
 
 Result<void> AssistantNoticeCard::Refresh(const AgentChat& chat) noexcept {
-    // 알림은 바뀌지 않는다.
+    // 알림은 바뀌지 않는다. 다시 보낼 수 있는지만 바뀐다.
     const AgentChatEntry* const entry = chat.Entry(entry_);
-    if (filled_ || entry == nullptr) {
+    if (entry == nullptr) {
         return Result<void>::Success();
+    }
+
+    if (filled_) {
+        ShowRetry();
+        return view_.parts.Take();
     }
 
     filled_ = true;
@@ -64,7 +72,22 @@ Result<void> AssistantNoticeCard::Refresh(const AgentChat& chat) noexcept {
         parts.Add(column, parts.Paragraph(help, AssistantStyle::Body(), AssistantStyle::Dim()));
     }
 
-    const StringView said = entry->text.View().TrimAscii();
+    if (entry->fault == AgentChatFault::SignIn) {
+        StringBuilder<256> command(parts.GetAllocator());
+        view_.actions.WriteSignIn(command);
+        parts.Check(signIn_.TryAssign(command.View()));
+        if (!signIn_.IsEmpty()) {
+            parts.Add(column,
+                      parts.Box(ui::StyleBrush::RoundedBox(ui::ThemeSlot::Input, CommandRadius),
+                                CommandPadding,
+                                parts.Selectable(signIn_.View(), AssistantStyle::Mono(),
+                                                 ui::ColorRef{ui::ColorSource::Foreground})));
+        }
+    }
+
+    // 잃은 줄의 수는 사용자가 할 일을 바꾸지 않는다. 로그에 있다.
+    const StringView said =
+        entry->fault == AgentChatFault::Damaged ? StringView() : entry->text.View().TrimAscii();
     if (!said.IsEmpty()) {
         parts.Add(column, parts.Selectable(said.LeftBytesAtCodePoint(MaxReasonBytes),
                                            AssistantStyle::Mono(), AssistantStyle::Dim()));
@@ -81,14 +104,22 @@ Result<void> AssistantNoticeCard::Refresh(const AgentChat& chat) noexcept {
         if (button && buttons) {
             parts.Check(buttons->TryAddSlot(button, {}));
         }
+
+        return button;
     };
 
     const uint64 turn = entry->turn;
-    const bool canRetry = !harmless && view_.actions.CanRetry(turn);
-    if (canRetry) {
-        offer(Loc("EditorAgent.Notice.Retry", "Try Again"), true,
+    if (!signIn_.IsEmpty()) {
+        offer(Loc("EditorAgent.Notice.CopyCommand", "Copy Command"), true,
               Delegate<void()>::CreateLambda(
-                  [this, turn]() noexcept { view_.actions.Retry(turn, false); }));
+                  [this]() noexcept { view_.actions.Copy(signIn_.View()); }));
+    }
+
+    if (!harmless && view_.actions.HasMessage(turn)) {
+        retry_ = offer(Loc("EditorAgent.Notice.Retry", "Try Again"), signIn_.IsEmpty(),
+                       Delegate<void()>::CreateLambda(
+                           [this, turn]() noexcept { view_.actions.Retry(turn, false); }));
+        ShowRetry();
     }
 
     if (entry->fault == AgentChatFault::NoEditor) {
@@ -118,6 +149,14 @@ Result<void> AssistantNoticeCard::Refresh(const AgentChat& chat) noexcept {
     }
 
     return parts.Take();
+}
+
+void AssistantNoticeCard::ShowRetry() noexcept {
+    if (retry_) {
+        const bool may = view_.actions.MaySend();
+        retry_->SetEnabled(may);
+        view_.parts.ToolTip(retry_, may ? Text() : AssistantText::MayNotSend());
+    }
 }
 
 } // namespace rocks::editor

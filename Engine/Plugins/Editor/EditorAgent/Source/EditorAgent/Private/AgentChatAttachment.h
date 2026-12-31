@@ -27,7 +27,8 @@ struct AgentChatAttachment {
     String name;
     // 문맥의 한 줄이다(예: "selected #12 Lamp:PointLightActor"). 제어 문자가 없다.
     String detail;
-    // File의 글이다. 에이전트가 읽을 수 없는 프로젝트 밖의 파일만 갖는다. 저장하지 않는다.
+    // File의 글이다. 에이전트가 읽을 수 없는 프로젝트 밖의 파일만 갖는다. 보낸 뒤에는
+    // 저장하지 않는다.
     String content;
     // Image의 PNG다.
     Array<uint8> image;

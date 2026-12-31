@@ -110,15 +110,51 @@ bool AgentChat::Send(StringView text, Array<AgentChatAttachment>&& attachments) 
 }
 
 bool AgentChat::Enqueue(StringView text, Array<AgentChatAttachment>&& attachments) noexcept {
+    if (!PutWaiting(text.TrimAscii(), Move(attachments), waiting_.Size())) {
+        return false;
+    }
+
+    if (title_.IsEmpty()) {
+        static_cast<void>(title_.TryAssign(FirstLine(text)));
+        RecordInfo();
+    }
+
+    RecordWaiting();
+    return true;
+}
+
+bool AgentChat::PutWaiting(StringView text, Array<AgentChatAttachment>&& attachments,
+                           usize index) noexcept {
     AgentChatWaiting waiting(allocator_);
     waiting.number = ++lastNumber_;
-    if (!Kept(waiting.text.TryAssign(text.TrimAscii()), "A message")) {
+    if (!Kept(waiting.text.TryAssign(text), "A message")) {
         return false;
     }
 
     waiting.attachments = Move(attachments);
     ++revision_;
-    return Kept(waiting_.TryPushBack(Move(waiting)), "A message");
+    return Kept(waiting_.TryInsert(Move(waiting), index), "A message");
+}
+
+void AgentChat::RecordWaiting() noexcept {
+    if (journal_ != nullptr) {
+        journal_->OnWaiting(*this);
+    }
+}
+
+void AgentChat::KeepWaiting() noexcept {
+    heard_ = clock_.milliseconds();
+    ++revision_;
+}
+
+void AgentChat::Report(AgentChatFault fault, StringView text) noexcept {
+    static_cast<void>(Add(AgentChatEntryKind::Notice, text, fault));
+    ++revision_;
+    Record();
+}
+
+bool AgentChat::EndedByDecline() const noexcept {
+    return declined_ && LastState() == AgentChatTurnState::Stopped;
 }
 
 bool AgentChat::SendWaiting() noexcept {
@@ -130,6 +166,8 @@ bool AgentChat::SendWaiting() noexcept {
     // 앞에서 지우기는 할당하지 않고 범위도 맞으므로 실패하지 않는다.
     static_cast<void>(waiting_.TryRemoveAt(0));
     if (Begin(next.text.View(), Move(next.attachments))) {
+        // 말을 기록한 뒤에 뺀다. 그 사이에 꺼지면 잃지 않고 둘 다 남는다.
+        RecordWaiting();
         return true;
     }
 
@@ -143,6 +181,7 @@ bool AgentChat::TakeWaiting(uint64 number, AgentChatWaiting& taken) noexcept {
             taken = Move(waiting_[index]);
             static_cast<void>(waiting_.TryRemoveAt(index));
             ++revision_;
+            RecordWaiting();
             return true;
         }
     }
@@ -165,6 +204,7 @@ bool AgentChat::AddTurn() noexcept {
 
     heard_ = turn.started;
     closed_ = false;
+    declined_ = false;
     ++revision_;
     if (journal_ != nullptr) {
         journal_->OnTurn(*this, turn);
@@ -339,10 +379,12 @@ void AgentChat::Stop() noexcept {
     }
 
     closed_ = true;
+    declined_ = false;
     if (!IsStopping()) {
         StringBuilder<512> lines(allocator_);
         if (toSay_ == 0 && dialect_->Cancel(lines) && Post(lines, Result<void>::Success())) {
             turns_.Last().state = AgentChatTurnState::Stopping;
+            RecordWithdrawn();
             DropRequests();
             ++revision_;
             return;
@@ -400,6 +442,7 @@ void AgentChat::EndTurn(AgentChatTurnState state) noexcept {
     }
 
     CloseText();
+    RecordWithdrawn();
     AgentChatTurn& turn = turns_.Last();
     turn.state = state;
     turn.ended = clock_.milliseconds();
@@ -644,7 +687,61 @@ void AgentChat::ClearProblem() noexcept {
     ++revision_;
 }
 
+void AgentChat::RecordDecision(const AgentChatRequest& request, AgentChatOutcome outcome,
+                               StringView answer, StringView note) noexcept {
+    auto made = UniquePtr<AgentChatDecision>::TryMake(allocator_, allocator_);
+    if (!made) {
+        static_cast<void>(Kept(Result<void>::Failure(made.Error()), "An answer"));
+        return;
+    }
+
+    AgentChatDecision& decision = *made.Value();
+    decision.kind = request.kind;
+    decision.outcome = outcome;
+    Result<void> kept = decision.answer.TryAssign(answer);
+    kept = kept ? decision.note.TryAssign(note.TrimAscii()) : Move(kept);
+    AgentChatEntry* entry = FindTool(request.tool.View());
+    if (entry != nullptr && entry->tool->state == AgentChatToolState::Waiting &&
+        outcome == AgentChatOutcome::Withdrawn) {
+        entry->tool->state = AgentChatToolState::Cancelled;
+        entry->tool->ended = clock_.milliseconds();
+    }
+
+    if (entry == nullptr) {
+        CloseText();
+        entry = Add(AgentChatEntryKind::Request, {});
+        kept = kept ? decision.title.TryAssign(request.title.View()) : Move(kept);
+        if (kept && request.kind != AgentChatRequestKind::Plan) {
+            // 계획은 이미 대화에 있다.
+            kept = decision.detail.TryAssign(request.detail.View());
+        }
+
+        // 물음은 이 뒤에 에이전트에게 답할 때도 쓴다.
+        for (const AgentChatQuestion& question : request.questions) {
+            AgentChatQuestion copy(allocator_);
+            kept = kept ? copy.text.TryAssign(question.text.View()) : Move(kept);
+            kept = kept ? copy.answer.TryAssign(question.answer.View()) : Move(kept);
+            kept = kept ? decision.questions.TryPushBack(Move(copy)) : Move(kept);
+        }
+    }
+
+    if (Kept(kept, "An answer") && entry != nullptr) {
+        entry->decision = Move(made.Value());
+        ++entry->revision;
+    }
+}
+
+void AgentChat::RecordWithdrawn() noexcept {
+    for (const AgentChatRequest& request : requests_) {
+        RecordDecision(request, AgentChatOutcome::Withdrawn, {}, {});
+    }
+}
+
 void AgentChat::Answer(uint64 number, usize answer, StringView note) noexcept {
+    Respond(number, answer, note, true);
+}
+
+void AgentChat::Respond(uint64 number, usize answer, StringView note, bool byUser) noexcept {
     usize index = 0;
     while (index < requests_.Size() && requests_[index].number != number) {
         ++index;
@@ -655,7 +752,7 @@ void AgentChat::Answer(uint64 number, usize answer, StringView note) noexcept {
     }
 
     ++revision_;
-    const AgentChatRequest request = Move(requests_[index]);
+    AgentChatRequest request = Move(requests_[index]);
     // 범위가 맞으므로 실패하지 않는다.
     static_cast<void>(requests_.TryRemoveAt(index));
     const AgentChatAnswer* chosen =
@@ -666,6 +763,14 @@ void AgentChat::Answer(uint64 number, usize answer, StringView note) noexcept {
         tool->tool->state = role == AgentChatAnswerRole::Reject ? AgentChatToolState::Declined
                                                                 : AgentChatToolState::Running;
         ++tool->revision;
+    }
+
+    if (byUser) {
+        RecordDecision(request,
+                       role == AgentChatAnswerRole::Reject        ? AgentChatOutcome::Declined
+                       : role == AgentChatAnswerRole::AllowInChat ? AgentChatOutcome::AllowedInChat
+                                                                  : AgentChatOutcome::Allowed,
+                       chosen != nullptr ? chosen->name.View() : StringView(), note);
     }
 
     for (usize asked = 0; asked < asked_.Size(); ++asked) {
@@ -702,6 +807,13 @@ void AgentChat::Answer(uint64 number, usize answer, StringView note) noexcept {
     const auto written = dialect_->Answer(request, chosen, said, lines);
     static_cast<void>(Post(lines, written));
     heard_ = clock_.milliseconds();
+    if (const StringView reason = note.TrimAscii();
+        !IsClaude() && role == AgentChatAnswerRole::Reject && !reason.IsEmpty() &&
+        PutWaiting(reason, Array<AgentChatAttachment>(allocator_), 0)) {
+        // 규격의 답에는 까닭을 적을 자리가 없다. 다음 말로 간다.
+        declined_ = true;
+        RecordWaiting();
+    }
 }
 
 void AgentChat::SetQuestionAnswer(uint64 number, usize question, StringView text) noexcept {
@@ -748,6 +860,7 @@ void AgentChat::Withdraw(uint64 number) noexcept {
 
     for (usize index = 0; index < requests_.Size(); ++index) {
         if (requests_[index].number == number) {
+            RecordDecision(requests_[index], AgentChatOutcome::Withdrawn, {}, {});
             static_cast<void>(requests_.TryRemoveAt(index));
             ++revision_;
             return;
@@ -832,6 +945,7 @@ bool AgentChat::TellWanted() noexcept {
     }
 
     if (next == nullptr) {
+        DropUnoffered();
         return false;
     }
 
@@ -850,6 +964,30 @@ bool AgentChat::TellWanted() noexcept {
     }
 
     return true;
+}
+
+void AgentChat::DropUnoffered() noexcept {
+    bool dropped = false;
+    for (usize index = 0; index < wanted_.Size();) {
+        const AgentChatOption* const option = Option(wanted_[index].option.View());
+        // 이 모델에 없는 선택은 다른 모델에서 다시 쓸 수 있어 남긴다.
+        if (option == nullptr || Offers(*option, wanted_[index].value.View())) {
+            ++index;
+            continue;
+        }
+
+        const Wanted lost = Move(wanted_[index]);
+        // 범위가 맞으므로 실패하지 않는다.
+        static_cast<void>(wanted_.TryRemoveAt(index));
+        static_cast<void>(
+            Add(AgentChatEntryKind::Notice, lost.value.View(), AgentChatFault::NotOffered));
+        dropped = true;
+    }
+
+    if (dropped) {
+        ++revision_;
+        RecordInfo();
+    }
 }
 
 bool AgentChat::IsChoosing(StringView option) const noexcept {
@@ -1048,6 +1186,15 @@ void AgentChat::Restore(Array<AgentChatTurn>&& turns, Array<AgentChatEntry>&& en
     ++revision_;
 }
 
+void AgentChat::RestoreWaiting(Array<AgentChatWaiting>&& waiting) noexcept {
+    waiting_ = Move(waiting);
+    for (AgentChatWaiting& each : waiting_) {
+        each.number = ++lastNumber_;
+    }
+
+    ++revision_;
+}
+
 AgentChatEntry* AgentChat::Add(AgentChatEntryKind kind, StringView text,
                                AgentChatFault fault) noexcept {
     AgentChatEntry entry(allocator_);
@@ -1069,7 +1216,8 @@ AgentChatEntry* AgentChat::Add(AgentChatEntryKind kind, StringView text,
 }
 
 void AgentChat::Record() noexcept {
-    if (journal_ == nullptr) {
+    // 말하기 전의 알림(선택을 바꾸지 못했다 등)은 첫 차례를 적은 뒤에 적는다.
+    if (journal_ == nullptr || turns_.IsEmpty()) {
         return;
     }
 

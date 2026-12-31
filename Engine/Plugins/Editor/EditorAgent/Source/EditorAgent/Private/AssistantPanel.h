@@ -84,6 +84,8 @@ public:
     bool NeedsRefresh() const noexcept;
     // 대화 목록을 새로 읽기 전에 부른다. 다음 Refresh까지 대화를 읽지 않는다.
     void ForgetChats() noexcept;
+    // 대화를 디스크에 적지 못한다고 알린다.
+    void TellUnsaved() noexcept;
 
     // 입력 칸에 초점을 준다.
     void Focus() noexcept;
@@ -125,6 +127,8 @@ public:
     SharedPtr<ui::Element> FocusDelegate() const noexcept override;
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
+    // Esc는 창의 어디에 초점이 있든 답을 멈춘다. 메뉴나 카드가 쓴 Esc는 오지 않는다.
+    ui::KeyReply OnKeyEvent(const ui::KeyEvent& key) noexcept override;
     bool OnPreviewKeyChord(uint32 user, const input::InputEvent& event,
                            ui::KeyChord chord) noexcept override;
     ui::DragOverReply OnDragOver(const ui::DragEvent& event) noexcept override;
@@ -146,6 +150,12 @@ private:
     void ShowRequests(const AgentChat* chat) noexcept;
     void ReadSelection() noexcept;
     void WarmUp() noexcept;
+    // 일하던 차례가 끝났으면 낭독기에 한 번 알린다.
+    void AnnounceEnd(const AgentChat* chat) noexcept;
+    // 덮는 동안에만 옆줄을 맨 위에 그린다. 아니면 Tab이 옆줄부터 가도록 맨 앞에 둔다.
+    void PlaceSidebar() noexcept;
+    // 에이전트가 오래 조용한지다. 시간만 지나도 바뀐다.
+    bool IsQuiet() const noexcept;
     // 화면에 영향을 주는 것들의 수를 더한 것이다.
     uint64 Seen() const noexcept;
     AgentChat* Chat() const noexcept;
@@ -155,6 +165,10 @@ private:
     const AgentChatEntry* ChangesOf(uint64 entry) const noexcept;
     // 되돌리거나 다시 적용한 결과를 사용자와 에이전트에게 알린다. 거짓이면 하지 못했다.
     bool TellReversal(uint64 entry, const AgentReversalResult& result, bool redone) noexcept;
+    // 파일 하나를 되돌리거나 다시 적용하고 알린다. 거짓이면 하지 못했다.
+    bool PutFile(const AgentChatEntry& changes, usize file, bool reapplies) noexcept;
+    // 레벨을 먼저, 이어서 그대로 있는 파일을 되돌린다. 하나라도 하지 못하면 거짓이다.
+    bool TakeBack(const AgentChatEntry& changes) noexcept;
     StringView ProjectFolder() const noexcept;
     // 디스크의 파일을 붙인다. 붙이지 못한 그림은 까닭을 알린다.
     void AttachFile(StringView path, Array<AgentChatAttachment>& attached) noexcept;
@@ -184,14 +198,19 @@ private:
     void CopyAnswer(uint64 turn) noexcept override;
     void EditMessage(uint64 entry) noexcept override;
     void Retry(uint64 turn, bool undoFirst) noexcept override;
-    bool CanRetry(uint64 turn) const noexcept override;
+    bool HasMessage(uint64 turn) const noexcept override;
+    bool MaySend() const noexcept override;
     bool HasUndoableChanges(uint64 turn) const noexcept override;
+    void KeepWaiting() noexcept override;
+    // 입력 칸의 단추도 부른다.
+    void StopWork() noexcept override;
     AgentReversalBlock JudgeChanges(uint64 entry, AgentChangeSummary& summary) noexcept override;
     void UndoChanges(uint64 entry, Span<const AgentChangeKey> excluded) noexcept override;
     void RedoChanges(uint64 entry) noexcept override;
     uint64 ChangesStamp() const noexcept override;
     AgentFileState FileState(uint64 entry, usize file) const noexcept override;
     void RevertFile(uint64 entry, usize file, bool reapplies) noexcept override;
+    void UndoAll(uint64 entry) noexcept override;
     void ShowObject(uint32 id) noexcept override;
     void OpenFile(StringView path) noexcept override;
     void OpenLink(StringView href) noexcept override;
@@ -202,6 +221,7 @@ private:
     void Reconnect() noexcept override;
     void OpenLog() noexcept override;
     void OpenSettings() noexcept override;
+    void WriteSignIn(StringBuilderBase& out) const noexcept override;
 
     // ---- AssistantChatActions ----
 
@@ -214,14 +234,13 @@ private:
     void FindInChat(StringView id) noexcept override;
     void DeleteChat(StringView id) noexcept override;
     void ChooseAgent(usize index) noexcept override;
-    bool IsInstalled(usize index) const noexcept override;
+    bool FindProgram(usize index, String& program) const noexcept override;
     void OpenAgentSettings() noexcept override;
     void RefreshChats() noexcept override;
 
     // ---- AssistantComposerActions ----
 
     void Submit() noexcept override;
-    void StopWork() noexcept override;
     void DraftChanged(StringView text) noexcept override;
     void ChooseOption(StringView option, StringView value) noexcept override;
     Result<void> FillAttachMenu(ui::MenuBuilder& menu) noexcept override;
@@ -276,6 +295,10 @@ private:
     float footHeight_ = 0;
     uint32 shownContext_ = 0;
     bool attachesSelection_ = false;
+    bool wasQuiet_ = false;
+    // 보이는 대화가 일하던 차례다. 0이면 쉬고 있었다.
+    uint64 watchedTurn_ = 0;
+    bool isSidebarOnTop_ = true;
     bool dirty_ = true;
     bool fresh_ = true;
     // 이 대화의 프로그램을 미리 띄워 본 뒤다.

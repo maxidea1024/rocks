@@ -17,6 +17,7 @@ using editor::AgentChatAccess;
 using editor::AgentChatAttachment;
 using editor::AgentChatDisk;
 using editor::AgentChatEntryKind;
+using editor::AgentChatFault;
 using editor::AgentChatLibrary;
 using editor::AgentChatLog;
 using editor::AgentChatMode;
@@ -84,6 +85,8 @@ struct Editor {
 
     // link의 프로그램이 준비되고 이번 차례에 답한다.
     void Answer(FakeLink& link, StringView session, StringView text) noexcept {
+        // 에이전트가 레벨 도구에 이어진다.
+        static_cast<void>(library.Connect(++connection, token.View()));
         Say(link, "{}", R"({"protocolVersion":1,"agentCapabilities":{"loadSession":true}})");
         StringBuilder<128> opened(allocator);
         opened.Append(R"({"sessionId":")").Append(session).Append("\"}");
@@ -141,6 +144,7 @@ struct Editor {
     SystemAllocator allocator;
     FakeLink* last = nullptr;
     String token{allocator};
+    uint64 connection = 100;
     AgentChatDisk disk;
     AgentChatStore store;
     AgentChatLibrary library;
@@ -213,6 +217,74 @@ TEST(AgentChatArchive_ReadsAnyCutLog) {
     CHECK(log.entries[0].text.View() == "한글 \"quoted\"\n");
     REQUIRE(log.entries[1].tool);
     CHECK(log.entries[1].tool->name.View() == "edit");
+}
+
+TEST(AgentChatArchive_KeepsDecisions) {
+    SystemAllocator allocator;
+    StringBuilder<1024> text(allocator);
+    editor::AgentChatEntry entry(allocator);
+    entry.number = 2;
+    entry.turn = 1;
+    entry.kind = AgentChatEntryKind::Request;
+    auto made = UniquePtr<editor::AgentChatDecision>::TryMake(allocator, allocator);
+    REQUIRE(made);
+    editor::AgentChatDecision& decision = *made.Value();
+    decision.kind = editor::AgentChatRequestKind::Question;
+    decision.outcome = editor::AgentChatOutcome::Declined;
+    REQUIRE(decision.title.TryAssign("Door") && decision.detail.TryAssign("d") &&
+            decision.answer.TryAssign("No") && decision.note.TryAssign("too big"));
+    editor::AgentChatQuestion question(allocator);
+    REQUIRE(question.text.TryAssign("Which side?") && question.answer.TryAssign("Left"));
+    REQUIRE(decision.questions.TryPushBack(Move(question)));
+    entry.decision = Move(made.Value());
+    REQUIRE(editor::WriteAgentChatEntry(entry, true, text));
+    entry.number = 3;
+    entry.kind = AgentChatEntryKind::Notice;
+    entry.fault = AgentChatFault::NotOffered;
+    entry.decision = {};
+    REQUIRE(editor::WriteAgentChatEntry(entry, true, text));
+
+    AgentChatLog log(allocator);
+    REQUIRE(editor::ReadAgentChatLog(text.View(), log));
+    REQUIRE(log.lost == 0 && log.entries.Size() == 2 && log.entries[0].decision);
+    const editor::AgentChatDecision& read = *log.entries[0].decision;
+    CHECK(log.entries[0].kind == AgentChatEntryKind::Request);
+    CHECK(read.kind == editor::AgentChatRequestKind::Question);
+    CHECK(read.outcome == editor::AgentChatOutcome::Declined);
+    CHECK(read.title.View() == "Door" && read.detail.View() == "d");
+    CHECK(read.answer.View() == "No" && read.note.View() == "too big");
+    REQUIRE(read.questions.Size() == 1);
+    CHECK(read.questions[0].text.View() == "Which side?" &&
+          read.questions[0].answer.View() == "Left");
+    CHECK(log.entries[1].fault == AgentChatFault::NotOffered && !log.entries[1].decision);
+}
+
+TEST(AgentChatArchive_KeepsWaitingMessages) {
+    SystemAllocator allocator;
+    Array<editor::AgentChatWaiting> waiting(allocator);
+    editor::AgentChatWaiting next(allocator);
+    REQUIRE(next.text.TryAssign("한글 \"quoted\""));
+    AgentChatAttachment picture(allocator);
+    picture.kind = editor::AgentChatAttachmentKind::Image;
+    REQUIRE(picture.name.TryAssign("Pasted"));
+    constexpr uint8 Bytes[] = {0x89, 0, 0xFF, 7};
+    REQUIRE(picture.image.TryAppend(Span<const uint8>(Bytes, 4)));
+    REQUIRE(next.attachments.TryPushBack(Move(picture)));
+    REQUIRE(waiting.TryPushBack(Move(next)));
+    StringBuilder<512> text(allocator);
+    REQUIRE(editor::WriteAgentChatWaiting(waiting.View(), text));
+
+    Array<editor::AgentChatWaiting> read(allocator);
+    REQUIRE(editor::ReadAgentChatWaiting(text.View(), read));
+    REQUIRE(read.Size() == 1 && read[0].attachments.Size() == 1);
+    CHECK(read[0].text.View() == "한글 \"quoted\"");
+    const AgentChatAttachment& kept = read[0].attachments[0];
+    CHECK(kept.kind == editor::AgentChatAttachmentKind::Image && kept.name.View() == "Pasted");
+    REQUIRE(kept.image.Size() == 4);
+    CHECK(kept.image[0] == 0x89 && kept.image[1] == 0 && kept.image[3] == 7);
+
+    const auto damaged = editor::ReadAgentChatWaiting("{", read);
+    CHECK(!damaged && damaged.Error() == ErrorCode::CorruptData);
 }
 
 TEST(AgentChatArchive_DoesNotTrustFiles) {
@@ -389,6 +461,100 @@ TEST(AgentChatLibrary_ChangesTheNewestRecord) {
     REQUIRE(again.Titled("renamed") != nullptr);
     CHECK(again.Titled("renamed")->Record().pinned);
     CHECK(again.library.Chats()[0].Get() == again.Titled("renamed"));
+}
+
+TEST(AgentChatLibrary_KeepsUnsentMessages) {
+    TestFolder folder("library-unsent");
+    REQUIRE(folder.made);
+    {
+        Editor first(folder, "agent --acp");
+        static_cast<void>(first.Start("one"));
+        REQUIRE(first.Send("two"));
+        REQUIRE(first.Send("three"));
+        editor::AgentChatWaiting taken(first.allocator);
+        AgentChat& chat = *first.library.Current()->Chat();
+        REQUIRE(chat.TakeWaiting(chat.Waiting()[0].number, taken));
+    }
+
+    Editor second(folder, "agent --acp");
+    AgentChatSession* const kept = second.Titled("one");
+    REQUIRE(kept != nullptr);
+    second.library.Select(*kept);
+    REQUIRE(kept->Chat() != nullptr && kept->Chat()->Waiting().Size() == 1);
+    CHECK(kept->Chat()->Waiting()[0].text.View() == "three");
+    // 다시 켰다고 저절로 가지 않는다.
+    second.library.Update();
+    second.library.Update();
+    CHECK(second.last->starts == 0 && !kept->Chat()->IsWorking());
+    second.library.Continue(*kept);
+    second.library.Update();
+    CHECK(kept->Chat()->IsWorking() && kept->Chat()->Waiting().IsEmpty());
+    second.disk.Flush();
+
+    Editor third(folder, "agent --acp");
+    AgentChatSession* const sent = third.Titled("one");
+    REQUIRE(sent != nullptr);
+    third.library.Select(*sent);
+    REQUIRE(sent->Chat() != nullptr);
+    CHECK(sent->Chat()->Waiting().IsEmpty());
+}
+
+TEST(AgentChatLibrary_TakesOverAClosedChat) {
+    TestFolder folder("library-takeover");
+    REQUIRE(folder.made);
+    Editor second(folder, "agent --acp");
+    AgentChatSession* theirs = nullptr;
+    {
+        Editor first(folder, "agent --acp");
+        FakeLink* const link = first.Start("one");
+        first.Answer(*link, "s1", "ok");
+        first.disk.Flush();
+        second.library.Load();
+        theirs = second.Titled("one");
+        REQUIRE(theirs != nullptr);
+        second.library.Select(*theirs);
+        CHECK(theirs->Access() == AgentChatAccess::OtherEditor);
+        // 아직 쓰고 있으면 그대로다.
+        CHECK(!second.library.TakeOver(*theirs));
+        CHECK(theirs->Access() == AgentChatAccess::OtherEditor && theirs->Chat() != nullptr);
+        REQUIRE(first.Send("two"));
+    }
+
+    // 닫은 뒤에는 그동안 더한 말까지 읽고 이어 말할 수 있다.
+    REQUIRE(second.library.TakeOver(*theirs));
+    CHECK(theirs->Access() == AgentChatAccess::Open);
+    REQUIRE(theirs->Chat() != nullptr && theirs->Chat()->Turns().Size() == 2);
+    CHECK(second.Send("three"));
+}
+
+TEST(AgentChatLibrary_TellsWhenToolsNeverConnect) {
+    TestFolder folder("library-no-tools");
+    REQUIRE(folder.made);
+    const auto told = [](const AgentChat& chat) noexcept {
+        usize count = 0;
+        for (const editor::AgentChatEntry& entry : chat.Entries()) {
+            count += entry.fault == AgentChatFault::NoEditor ? 1 : 0;
+        }
+
+        return count;
+    };
+    Editor editor(folder, "agent --acp");
+    FakeLink* const link = editor.Start("one");
+    const AgentChat& chat = *editor.library.Current()->Chat();
+    editor.Say(*link, "{}", R"({"protocolVersion":1,"agentCapabilities":{}})");
+    editor.Say(*link, "{}", R"({"sessionId":"s1"})");
+    CHECK(told(chat) == 0);
+    editor.Say(*link, "{}", R"({"stopReason":"end_turn"})");
+    CHECK(told(chat) == 1);
+    // 한 번만 알린다.
+    REQUIRE(editor.Send("two"));
+    editor.Say(*link, "{}", R"({"stopReason":"end_turn"})");
+    REQUIRE(!chat.IsWorking());
+    CHECK(told(chat) == 1);
+
+    FakeLink* const other = editor.Start("connected");
+    editor.Answer(*other, "s2", "ok");
+    CHECK(told(*editor.library.Current()->Chat()) == 0);
 }
 
 TEST(AgentChatLibrary_LimitsWorkingChats) {

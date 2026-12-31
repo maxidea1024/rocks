@@ -148,12 +148,18 @@ void EditorAgentService::Update() noexcept {
     SendFinished();
     if (ErrorCode error = ErrorCode::None; disk_.TakeFailure(error) && !diskNoted_) {
         diskNoted_ = true;
+        tellsUnsaved_ = true;
         Log::Error(LogEditorAgent,
                    "The chats could not be saved ({Error}). They are kept until the editor closes.",
                    ErrorCodeName(error));
     }
 
     if (const SharedPtr<AssistantPanel> panel = panel_.Lock(); panel) {
+        if (tellsUnsaved_) {
+            tellsUnsaved_ = false;
+            panel->TellUnsaved();
+        }
+
         panel->Refresh();
     }
 }
@@ -202,6 +208,7 @@ void EditorAgentService::FollowProject() noexcept {
     }
 
     project_ = Move(project);
+    diskNoted_ = false;
     if (const SharedPtr<AssistantPanel> panel = panel_.Lock(); panel) {
         panel->ForgetChats();
     }
@@ -325,9 +332,8 @@ void EditorAgentService::AllowProgram() noexcept {
     }
 }
 
-bool EditorAgentService::IsInstalled(const AgentChatAgent& agent) const noexcept {
+bool EditorAgentService::FindProgram(const AgentChatAgent& agent, String& program) const noexcept {
     String directory(allocator_);
-    String program(allocator_);
     AgentChatProgramPlaces places(allocator_);
     return ProjectDirectory(directory) && places.ReadFromSystem() &&
            FindAgentOfCommandLine(agent.command.View(), directory.View(), places, program);

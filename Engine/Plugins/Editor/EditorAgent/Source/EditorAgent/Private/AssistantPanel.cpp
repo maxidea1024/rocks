@@ -1,5 +1,6 @@
 #include "AssistantPanel.h"
 
+#include "AgentChatMarkdown.h"
 #include "AssistantComposer.h"
 #include "AssistantFindBar.h"
 #include "AssistantMentionList.h"
@@ -10,6 +11,7 @@
 #include "AssistantText.h"
 #include "AssistantTranscript.h"
 #include "AssistantWaitingList.h"
+#include "AssistantWorking.h"
 #include "EditorAgentLog.h"
 #include "EditorAgentService.h"
 
@@ -54,6 +56,7 @@ constexpr float KeyRadius = 4.0f;
 constexpr Vec4 KeyPadding{5, 1, 5, 1};
 // 문맥이 이만큼 차면 알린다. 그 전에는 할 일이 없으므로 보이지 않는다.
 constexpr uint32 ContextWarningPercent = 80;
+constexpr usize MaxAnnouncedBytes = 400;
 
 Result<void> Place(const SharedPtr<ui::Element>& element, const ui::Geometry& geometry, Vec2 at,
                    Vec2 size) noexcept {
@@ -180,6 +183,13 @@ Result<void> AssistantPanel::Initialize() noexcept {
                     dirty_ = true;
                 }
             }),
+            .takeOver = Delegate<void()>::CreateLambda([this]() noexcept {
+                if (AgentChatSession* const session = args_.library.Current(); session != nullptr) {
+                    TellIfKept(args_.library.TakeOver(*session));
+                    // 다른 에디터가 이어 말했을 수 있으므로 처음부터 다시 그린다.
+                    opened_ = false;
+                }
+            }),
             .adopt = Delegate<void()>::CreateLambda([this]() noexcept {
                 if (AgentChatSession* const session = args_.library.Current(); session != nullptr) {
                     args_.library.Adopt(*session);
@@ -214,8 +224,9 @@ Result<void> AssistantPanel::Initialize() noexcept {
     SetShown(find_, false);
     SetClipToBounds(true);
     // 뒤의 것이 위에 그려진다. 좁을 때 옆줄이 대화를 덮는다.
+    // Tab도 이 순서로 간다. 옆줄은 PlaceSidebar가 옮긴다.
     const SharedPtr<ui::Element> layers[] = {
-        transcript_, find_, heading_, tip_, foot_, composer_->Mentions(), titleBar_, sidebar_};
+        titleBar_, transcript_, find_, heading_, tip_, foot_, composer_->Mentions(), sidebar_};
     for (const SharedPtr<ui::Element>& layer : layers) {
         parts_.Check(TryAddChild(layer));
     }
@@ -242,10 +253,52 @@ uint64 AssistantPanel::Seen() const noexcept {
 }
 
 bool AssistantPanel::NeedsRefresh() const noexcept {
-    return dirty_ || Seen() != seen_ || ChangesStamp() != changesSeen_ ||
+    return dirty_ || Seen() != seen_ || IsQuiet() != wasQuiet_ || ChangesStamp() != changesSeen_ ||
            LinksStamp() != linksSeen_ ||
            args_.preferences.AttachesSelection() != attachesSelection_ ||
            (attachesSelection_ && attachments_.SelectionSerial() != selectionSeen_);
+}
+
+bool AssistantPanel::IsQuiet() const noexcept {
+    const AgentChat* const chat = Chat();
+    return chat != nullptr && chat->SilentFor() >= AssistantWorking::QuietMilliseconds;
+}
+
+void AssistantPanel::PlaceSidebar() noexcept {
+    if (const bool covers = Covers(); covers != isSidebarOnTop_) {
+        isSidebarOnTop_ = covers;
+        const usize last = ChildCount() - 1;
+        MoveChildWithin(covers ? 0 : last, covers ? last : 0);
+    }
+}
+
+void AssistantPanel::AnnounceEnd(const AgentChat* chat) noexcept {
+    const uint64 turn =
+        chat != nullptr && chat->IsWorking() ? chat->Turns()[chat->Turns().Size() - 1].number : 0;
+    const uint64 ended = watchedTurn_ != turn ? watchedTurn_ : 0;
+    watchedTurn_ = turn;
+    const AgentChatTurn* const done = chat != nullptr ? chat->Turn(ended) : nullptr;
+    const ui::Application* const application = ui::Application::Find(*this);
+    // 사용자가 멈춘 것은 스스로 안다.
+    if (done == nullptr || application == nullptr ||
+        (done->state != AgentChatTurnState::Completed &&
+         done->state != AgentChatTurnState::Failed)) {
+        return;
+    }
+
+    if (done->state == AgentChatTurnState::Failed) {
+        application->Announce(
+            Text::Format(Loc("EditorAgent.Announce.Failed", "{Agent} stopped because of a problem"),
+                         {{"Agent", Text::FromValue(agent_.View())}}));
+        return;
+    }
+
+    StringBuilder<1024> answer(allocator_);
+    WriteAgentChatAnswer(*chat, ended, answer);
+    application->Announce(Text::Format(
+        Loc("EditorAgent.Announce.Done", "{Agent} answered. {Answer}"),
+        {{"Agent", Text::FromValue(agent_.View())},
+         {"Answer", Text::FromValue(answer.View().LeftBytesAtCodePoint(MaxAnnouncedBytes))}}));
 }
 
 void AssistantPanel::ForgetChats() noexcept {
@@ -284,6 +337,10 @@ void AssistantPanel::ShowChat(const AgentChatSession* session) noexcept {
         SetShown(find_, false);
     }
 
+    if (AgentChatSession* const before = Find(shownChat_.View()); opened_ && before != nullptr) {
+        before->place = transcript_->Here();
+    }
+
     opened_ = true;
     sendsWhenReady_ = sendsWhenReady_ && !another;
     parts_.Check(shownChat_.TryAssign(id));
@@ -291,12 +348,17 @@ void AssistantPanel::ShowChat(const AgentChatSession* session) noexcept {
     view_.agent = agent_.View();
     // 에이전트의 이름이 든 카드들도 다시 만든다.
     transcript_->Clear();
+    if (session != nullptr && session->place) {
+        transcript_->GoTo(*session->place);
+    }
+
     while (asks_->ChildCount() > 0) {
         asks_->RemoveSlot(*asks_->ChildAt(asks_->ChildCount() - 1));
     }
 
     requests_.Clear();
     if (another) {
+        watchedTurn_ = 0;
         composer_->ReadDraft();
         warmed_ = false;
     }
@@ -381,6 +443,11 @@ void AssistantPanel::ShowRequests(const AgentChat* chat) noexcept {
             parts_.Check(card->Build());
             parts_.Add(asks_, card);
             parts_.Check(requests_.TryPushBack(card));
+            // 카드는 초점을 빼앗지 않으므로 보지 않는 사용자에게는 말로 알린다.
+            if (const ui::Application* const application = ui::Application::Find(*this);
+                application != nullptr) {
+                application->Announce(AssistantText::RequestTitle(request, agent_.View()));
+            }
         }
     }
 
@@ -411,6 +478,8 @@ void AssistantPanel::Refresh() noexcept {
     AgentChatSession* const session = args_.library.Current();
     AgentChat* const chat = session != nullptr ? session->Chat() : nullptr;
     ShowChat(session);
+    AnnounceEnd(chat);
+    PlaceSidebar();
     ReadSelection();
     // 화면에 붙어 있을 때만 본 것이고, 볼 때만 프로그램을 미리 띄운다.
     if (chat != nullptr && ui::Application::Find(*this) != nullptr) {
@@ -460,6 +529,7 @@ void AssistantPanel::Refresh() noexcept {
                                      .open = chat != nullptr && access == AgentChatAccess::Open,
                                      .fresh = fresh}));
     seen_ = Seen();
+    wasQuiet_ = IsQuiet();
     changesSeen_ = ChangesStamp();
     linksSeen_ = LinksStamp();
     InvalidateArrangement();
@@ -486,6 +556,8 @@ Result<void> AssistantPanel::Arrange(const ui::Geometry& geometry) noexcept {
         return Result<void>::Success();
     }
 
+    // 폭이 바뀌어 덮거나 덮지 않게 됐으면 다음 Refresh가 순서를 옮긴다.
+    dirty_ = dirty_ || Covers() != isSidebarOnTop_;
     const Vec2 size = geometry.size;
     const bool shows = args_.preferences.ShowsChats();
     // 옆줄이 덮어도 닫는 단추는 보여야 한다.
@@ -602,6 +674,22 @@ void AssistantPanel::CloseFind() noexcept {
     if (const AgentChat* const chat = Chat(); chat != nullptr) {
         transcript_->Find({}, *chat);
     }
+}
+
+ui::KeyReply AssistantPanel::OnKeyEvent(const ui::KeyEvent& key) noexcept {
+    const AgentChat* const chat = Chat();
+    if (key.input.type == input::InputEventType::KeyDown &&
+        key.chord == ui::KeyChord{.key = input::Key::Escape} && chat != nullptr &&
+        chat->IsWorking()) {
+        // 누르고 있는 동안 온 것으로 프로그램까지 끝내지 않는다.
+        if (!key.input.repeat) {
+            StopWork();
+        }
+
+        return ui::KeyReply::Handled();
+    }
+
+    return Element::OnKeyEvent(key);
 }
 
 bool AssistantPanel::OnPreviewKeyChord(uint32 user, const input::InputEvent& event,

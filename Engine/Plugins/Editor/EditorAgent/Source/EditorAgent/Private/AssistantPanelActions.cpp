@@ -155,6 +155,11 @@ void AssistantPanel::SetCardFold(uint64 entry, AgentChatFold fold) noexcept {
 void AssistantPanel::Answer(uint64 request, usize answer, StringView note) noexcept {
     if (AgentChat* const chat = Chat(); chat != nullptr) {
         chat->Answer(request, answer, note);
+        if (!note.IsEmpty() && !chat->Waiting().IsEmpty()) {
+            // 까닭을 답으로 받지 못하는 에이전트에게는 다음 말로 간다.
+            args_.library.Continue(*args_.library.Current());
+        }
+
         // 카드의 단추가 사라지므로 쓰던 자리로 돌아간다.
         composer_->Focus();
     }
@@ -202,14 +207,24 @@ void AssistantPanel::EditMessage(uint64 entry) noexcept {
     }
 }
 
-bool AssistantPanel::CanRetry(uint64 turn) const noexcept {
+bool AssistantPanel::HasMessage(uint64 turn) const noexcept {
+    return SaidIn(turn) != nullptr;
+}
+
+bool AssistantPanel::MaySend() const noexcept {
     const AgentChat* const chat = Chat();
-    return chat != nullptr && !chat->IsWorking() && SaidIn(turn) != nullptr &&
+    return chat != nullptr && !chat->IsWorking() &&
            args_.library.Current()->Access() == AgentChatAccess::Open;
 }
 
+void AssistantPanel::KeepWaiting() noexcept {
+    if (AgentChat* const chat = Chat(); chat != nullptr) {
+        chat->KeepWaiting();
+    }
+}
+
 void AssistantPanel::Retry(uint64 turn, bool undoFirst) noexcept {
-    if (!CanRetry(turn)) {
+    if (!HasMessage(turn) || !MaySend()) {
         return;
     }
 
@@ -220,10 +235,7 @@ void AssistantPanel::Retry(uint64 turn, bool undoFirst) noexcept {
             }
 
             // 되돌리지 못했으면 같은 일을 겹쳐 시키지 않는다.
-            if (!TellReversal(
-                    entry.number,
-                    args_.tools.Reversal().Undo(entry.edits.View(), {}, CommandOrigin::User),
-                    false)) {
+            if (!TakeBack(entry)) {
                 return;
             }
 
@@ -296,10 +308,23 @@ bool AssistantPanel::HasUndoableChanges(uint64 turn) const noexcept {
     for (const AgentChatEntry& entry : chat->Entries()) {
         if (entry.turn == turn && entry.kind == AgentChatEntryKind::Changes) {
             AgentChangeSummary summary(allocator_);
-            return summary.Build(entry.edits.View()) &&
-                   args_.tools.Reversal().Judge(entry.edits.View(), summary) ==
-                       AgentReversalBlock::None &&
-                   summary.Count(AgentChangeState::Applied) > 0;
+            if (!summary.Build(entry.edits.View())) {
+                return false;
+            }
+
+            // 레벨은 막혔는데 파일만 되돌리면 같은 일이 레벨에 겹친다.
+            if (summary.LineCount() > 0 &&
+                args_.tools.Reversal().Judge(entry.edits.View(), summary) !=
+                    AgentReversalBlock::None) {
+                return false;
+            }
+
+            bool undoes = summary.Count(AgentChangeState::Applied) > 0;
+            for (usize index = 0; !undoes && index < entry.files.Size(); ++index) {
+                undoes = FileState(entry.number, index) == AgentFileState::Applied;
+            }
+
+            return undoes;
         }
     }
 
@@ -373,7 +398,52 @@ void AssistantPanel::RevertFile(uint64 entry, usize file, bool reapplies) noexce
         return;
     }
 
-    const AgentChatFileChange& change = changes->files[file];
+    static_cast<void>(PutFile(*changes, file, reapplies));
+    // 접기를 그대로 다시 주어 이 카드를 고치게 한다.
+    Chat()->SetFold(entry, changes->fold);
+}
+
+void AssistantPanel::UndoAll(uint64 entry) noexcept {
+    if (const AgentChatEntry* const changes = ChangesOf(entry);
+        changes != nullptr && !Chat()->IsWorking()) {
+        static_cast<void>(TakeBack(*changes));
+        Chat()->SetFold(entry, changes->fold);
+    }
+}
+
+bool AssistantPanel::TakeBack(const AgentChatEntry& changes) noexcept {
+    AgentChangeSummary summary(allocator_);
+    if (!summary.Build(changes.edits.View())) {
+        return false;
+    }
+
+    if (summary.LineCount() > 0) {
+        const AgentReversalBlock block =
+            args_.tools.Reversal().Judge(changes.edits.View(), summary);
+        const bool undoes = summary.Count(AgentChangeState::Applied) > 0;
+        if (block != AgentReversalBlock::None ||
+            (undoes && !TellReversal(changes.number,
+                                     args_.tools.Reversal().Undo(changes.edits.View(), {},
+                                                                 CommandOrigin::User),
+                                     false))) {
+            return false;
+        }
+    }
+
+    // 하나를 쓰지 못해도 나머지는 되돌린다. 못 한 것은 PutFile이 알린다.
+    bool all = true;
+    for (usize index = 0; index < changes.files.Size(); ++index) {
+        if (FileState(changes.number, index) == AgentFileState::Applied) {
+            all = PutFile(changes, index, false) && all;
+        }
+    }
+
+    return all;
+}
+
+bool AssistantPanel::PutFile(const AgentChatEntry& changes, usize file, bool reapplies) noexcept {
+    const AgentChatFileChange& change = changes.files[file];
+    bool isDone = false;
     const auto done = RevertAgentFile(platform::PhysicalFileSystem(), allocator_, change,
                                       ProjectFolder(), reapplies);
     const Text name = Text::FromValue(AgentPathName(change.path.View()));
@@ -394,10 +464,10 @@ void AssistantPanel::RevertFile(uint64 entry, usize file, bool reapplies) noexce
                               : "The user reverted your change to ");
         note.Append(change.path.View());
         Chat()->Note(note.View());
+        isDone = true;
     }
 
-    // 접기를 그대로 다시 주어 이 카드를 고치게 한다.
-    Chat()->SetFold(entry, changes->fold);
+    return isDone;
 }
 
 void AssistantPanel::ShowObject(uint32 id) noexcept {
@@ -448,6 +518,15 @@ void AssistantPanel::OpenLog() noexcept {
 
 void AssistantPanel::OpenSettings() noexcept {
     OpenSettingsPage();
+}
+
+void AssistantPanel::WriteSignIn(StringBuilderBase& out) const noexcept {
+    if (const AgentChatSession* const session = args_.library.Current();
+        session != nullptr && session->Chat() != nullptr) {
+        AgentChatSelection::WriteSignIn(session->Record().agent.View(),
+                                        session->Record().command.View(),
+                                        session->Chat()->ProgramShown(), out);
+    }
 }
 
 void AssistantPanel::OpenSettingsPage() noexcept {
@@ -507,6 +586,12 @@ void AssistantPanel::OpenChat(StringView id) noexcept {
 
     composer_->Focus();
     dirty_ = true;
+}
+
+void AssistantPanel::TellUnsaved() noexcept {
+    navigator_.Tell(Loc("EditorAgent.Tell.Unsaved",
+                        "The chats could not be saved. They are kept until the editor closes. See "
+                        "the output log for the reason."));
 }
 
 void AssistantPanel::TellIfKept(bool changed) noexcept {
@@ -586,9 +671,9 @@ void AssistantPanel::ChooseAgent(usize index) noexcept {
     dirty_ = true;
 }
 
-bool AssistantPanel::IsInstalled(usize index) const noexcept {
+bool AssistantPanel::FindProgram(usize index, String& program) const noexcept {
     return index < args_.agents.Agents().Size() &&
-           args_.service.IsInstalled(args_.agents.Agents()[index]);
+           args_.service.FindProgram(args_.agents.Agents()[index], program);
 }
 
 void AssistantPanel::OpenAgentSettings() noexcept {
@@ -685,6 +770,8 @@ Array<AgentChatAttachment>* AssistantPanel::AttachedOrNew() noexcept {
 }
 
 void AssistantPanel::AttachSelection(Array<AgentChatAttachment>& attached) noexcept {
+    // 아직 읽지 않은 선택이면 다음 Refresh가 다시 붙인다.
+    ReadSelection();
     attachments_.AddSelection(attached);
     // 저절로 붙은 것과 두 번 보내지 않는다.
     selection_.Clear();

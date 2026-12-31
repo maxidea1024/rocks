@@ -2,6 +2,7 @@
 
 #include "AgentChatJson.h"
 
+#include <Core/Encoding/Base64.h>
 #include <Core/Move.h>
 
 namespace rocks::editor {
@@ -10,15 +11,18 @@ namespace {
 
 constexpr usize MaxSessionIdBytes = 128;
 constexpr usize ChatIdBytes = 16;
+// 기다리는 말에 붙인 그림까지 담는다. 쓴 쪽의 상한보다 넉넉하다.
+constexpr JsonReadOptions WaitingOptions{.maxInputBytes = uint64{1} << 30,
+                                         .maxStringBytes = uint64{64} << 20};
 
 // 파일에 적는 이름들이다. 순서는 enum과 같고, 바꾸면 앞서 적은 대화를 읽지 못한다.
 constexpr StringView TurnStates[] = {"running", "stopping", "completed",
                                      "stopped", "failed",   "interrupted"};
 constexpr StringView EntryKinds[] = {"user", "answer",  "thought", "tool",
-                                     "plan", "changes", "notice"};
-constexpr StringView Faults[] = {"none",   "reported",       "noEditor",   "forgot",
-                                 "signIn", "stoppedEarly",   "notChanged", "notStarted",
-                                 "ended",  "picturesDropped"};
+                                     "plan", "changes", "notice",  "request"};
+constexpr StringView Faults[] = {"none",   "reported",        "noEditor",   "forgot",
+                                 "signIn", "stoppedEarly",    "notChanged", "notStarted",
+                                 "ended",  "picturesDropped", "notOffered", "damaged"};
 constexpr StringView AttachmentKinds[] = {"actor", "asset", "file", "image", "log", "element"};
 constexpr StringView StepStates[] = {"pending", "active", "done"};
 constexpr StringView ToolKinds[] = {"other",  "level", "read",    "search", "edit",
@@ -26,6 +30,8 @@ constexpr StringView ToolKinds[] = {"other",  "level", "read",    "search", "edi
 constexpr StringView ToolStates[] = {"waiting",  "running",   "done",   "failed",
                                      "declined", "cancelled", "unknown"};
 constexpr StringView ChangeKinds[] = {"edited", "created", "deleted", "attached"};
+constexpr StringView RequestKinds[] = {"other", "command", "fileEdit", "level", "plan", "question"};
+constexpr StringView Outcomes[] = {"allowed", "allowedInChat", "declined", "withdrawn"};
 constexpr StringView OptionKinds[] = {"mode", "model", "effort", "other"};
 
 template <class Enum, usize Count>
@@ -166,6 +172,7 @@ void WriteTool(const AgentChatTool& tool, bool keepFiles, JsonWriter& json) noex
     PutText(json, "subject", tool.subject.View());
     PutText(json, "input", tool.input.View());
     PutText(json, "output", tool.output.View());
+    PutText(json, "activity", tool.activity.View());
     PutFlag(json, "inputCut", tool.inputCut);
     PutFlag(json, "outputCut", tool.outputCut);
     PutName(json, "kind", ToolKinds, tool.kind);
@@ -191,6 +198,7 @@ void ReadTool(Reader& reader, JsonValue json, AgentChatTool& tool) noexcept {
     reader.Text(json, "subject", tool.subject);
     reader.Text(json, "input", tool.input);
     reader.Text(json, "output", tool.output);
+    reader.Text(json, "activity", tool.activity);
     tool.inputCut = AgentChatFlagOf(json.Find("inputCut"));
     tool.outputCut = AgentChatFlagOf(json.Find("outputCut"));
     tool.kind = NameOf(json, "kind", ToolKinds, AgentChatToolKind::Other);
@@ -202,6 +210,65 @@ void ReadTool(Reader& reader, JsonValue json, AgentChatTool& tool) noexcept {
                 [&reader](JsonValue item, AgentChatFileChange& file) noexcept {
                     ReadFile(reader, item, file);
                 });
+}
+
+void WriteDecision(const AgentChatDecision& decision, JsonWriter& json) noexcept {
+    AgentChatOpenObject(json, "decision");
+    PutName(json, "kind", RequestKinds, decision.kind);
+    PutName(json, "outcome", Outcomes, decision.outcome);
+    PutText(json, "title", decision.title.View());
+    PutText(json, "detail", decision.detail.View());
+    PutText(json, "answer", decision.answer.View());
+    PutText(json, "note", decision.note.View());
+    if (!decision.questions.IsEmpty()) {
+        OpenList(json, "questions");
+        for (const AgentChatQuestion& question : decision.questions) {
+            static_cast<void>(json.BeginObject());
+            AgentChatPut(json, "text", question.text.View());
+            PutText(json, "answer", question.answer.View());
+            static_cast<void>(json.EndObject());
+        }
+
+        static_cast<void>(json.EndArray());
+    }
+
+    static_cast<void>(json.EndObject());
+}
+
+void ReadDecision(Reader& reader, JsonValue json, AgentChatDecision& decision) noexcept {
+    decision.kind = NameOf(json, "kind", RequestKinds, AgentChatRequestKind::Other);
+    decision.outcome = NameOf(json, "outcome", Outcomes, AgentChatOutcome::Withdrawn);
+    reader.Text(json, "title", decision.title);
+    reader.Text(json, "detail", decision.detail);
+    reader.Text(json, "answer", decision.answer);
+    reader.Text(json, "note", decision.note);
+    reader.List(json, "questions", decision.questions,
+                [&reader](JsonValue item, AgentChatQuestion& question) noexcept {
+                    reader.Text(item, "text", question.text);
+                    reader.Text(item, "answer", question.answer);
+                });
+}
+
+void WritePicture(Span<const uint8> png, Allocator& allocator, JsonWriter& json) noexcept {
+    const auto size = Base64EncodedSize(png.Size());
+    Array<char> encoded(allocator);
+    if (!png.IsEmpty() && size && encoded.TryResize(size.Value()) &&
+        TryBase64Encode(png, encoded.View())) {
+        AgentChatPut(json, "image", StringView(encoded.Data(), encoded.Size()));
+    }
+}
+
+void ReadPicture(Reader& reader, JsonValue json, Array<uint8>& png) noexcept {
+    const StringView encoded = AgentChatTextOf(json.Find("image"));
+    if (encoded.IsEmpty()) {
+        return;
+    }
+
+    reader.Keep(png.TryResize(encoded.ByteCount() / 4 * 3 + 3));
+    const auto size =
+        png.IsEmpty() ? Result<usize>::Success(0) : TryBase64Decode(encoded, png.View());
+    // 깨진 그림은 버린다. 글은 남는다.
+    static_cast<void>(png.TryResize(size ? size.Value() : 0));
 }
 
 void WriteEdit(const AgentLevelEditRecord& edit, JsonWriter& json) noexcept {
@@ -296,6 +363,17 @@ void ReadEntry(Reader& reader, JsonValue json, AgentChatEntry& entry) noexcept {
 
         entry.tool = Move(made.Value());
         ReadTool(reader, tool, *entry.tool);
+    }
+
+    if (const JsonValue decision = json.Find("decision"); decision.IsObject()) {
+        auto made = UniquePtr<AgentChatDecision>::TryMake(reader.allocator, reader.allocator);
+        if (!made) {
+            reader.Keep(Result<void>::Failure(made.Error()));
+            return;
+        }
+
+        entry.decision = Move(made.Value());
+        ReadDecision(reader, decision, *entry.decision);
     }
 }
 
@@ -408,6 +486,10 @@ Result<void> WriteAgentChatEntry(const AgentChatEntry& entry, bool keepFiles,
         WriteTool(*entry.tool, false, json);
     }
 
+    if (entry.decision) {
+        WriteDecision(*entry.decision, json);
+    }
+
     if (!entry.edits.IsEmpty()) {
         OpenList(json, "edits");
         for (const AgentLevelEditRecord& edit : entry.edits) {
@@ -516,6 +598,61 @@ Result<void> ReadAgentChatRecord(StringView text, AgentChatRecord& out) noexcept
     const StringView session = AgentChatTextOf(root.Find("session"));
     reader.Keep(out.session.TryAssign(IsAgentChatSessionId(session) ? session : StringView()));
     ReadPicks(reader, root, out.picks);
+    return Move(reader.status);
+}
+
+Result<void> WriteAgentChatWaiting(Span<const AgentChatWaiting> waiting,
+                                   StringBuilderBase& out) noexcept {
+    JsonWriter json(out, {.compact = true});
+    static_cast<void>(json.BeginObject());
+    AgentChatPutCount(json, "version", AgentChatArchiveVersion);
+    OpenList(json, "waiting");
+    for (const AgentChatWaiting& each : waiting) {
+        static_cast<void>(json.BeginObject());
+        AgentChatPut(json, "text", each.text.View());
+        OpenList(json, "attachments");
+        for (const AgentChatAttachment& attachment : each.attachments) {
+            static_cast<void>(json.BeginObject());
+            PutName(json, "kind", AttachmentKinds, attachment.kind);
+            AgentChatPut(json, "name", attachment.name.View());
+            PutText(json, "detail", attachment.detail.View());
+            PutText(json, "content", attachment.content.View());
+            WritePicture(attachment.image.View(), out.GetAllocator(), json);
+            static_cast<void>(json.EndObject());
+        }
+
+        static_cast<void>(json.EndArray());
+        static_cast<void>(json.EndObject());
+    }
+
+    static_cast<void>(json.EndArray());
+    return Finish(json);
+}
+
+Result<void> ReadAgentChatWaiting(StringView text, Array<AgentChatWaiting>& out) noexcept {
+    Allocator& allocator = out.GetAllocator();
+    JsonDocument document(allocator);
+    const JsonError parsed = document.Parse(text, WaitingOptions);
+    if (!parsed.Succeeded()) {
+        return Result<void>::Failure(parsed.code == JsonErrorCode::OutOfMemory
+                                         ? ErrorCode::OutOfMemory
+                                         : ErrorCode::CorruptData);
+    }
+
+    Reader reader{allocator};
+    reader.List(document.Root(), "waiting", out,
+                [&reader](JsonValue item, AgentChatWaiting& waiting) noexcept {
+                    reader.Text(item, "text", waiting.text);
+                    reader.List(item, "attachments", waiting.attachments,
+                                [&reader](JsonValue from, AgentChatAttachment& to) noexcept {
+                                    to.kind = NameOf(from, "kind", AttachmentKinds,
+                                                     AgentChatAttachmentKind::File);
+                                    reader.Text(from, "name", to.name);
+                                    reader.Text(from, "detail", to.detail);
+                                    reader.Text(from, "content", to.content);
+                                    ReadPicture(reader, from, to.image);
+                                });
+                });
     return Move(reader.status);
 }
 

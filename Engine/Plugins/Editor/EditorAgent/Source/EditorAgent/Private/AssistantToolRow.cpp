@@ -48,7 +48,8 @@ StringView ShownPart(StringView text) noexcept {
 } // namespace
 
 AssistantToolRow::AssistantToolRow(Allocator& allocator, AssistantView& view, uint64 entry) noexcept
-    : AssistantBlock(allocator, view), entry_(entry), input_(allocator), output_(allocator) {
+    : AssistantBlock(allocator, view), entry_(entry), input_(allocator), output_(allocator),
+      activity_(allocator) {
 }
 
 AssistantToolRow::~AssistantToolRow() noexcept = default;
@@ -136,7 +137,7 @@ Result<void> AssistantToolRow::Refresh(const AgentChat& chat) noexcept {
     }
 
     if (open_) {
-        FillDetails(tool);
+        FillDetails(*entry);
     }
 
     return parts.Take();
@@ -157,12 +158,14 @@ void AssistantToolRow::ShowPicture(const AgentChatEntry& entry) noexcept {
     }
 }
 
-void AssistantToolRow::FillDetails(const AgentChatTool& tool) noexcept {
+void AssistantToolRow::FillDetails(const AgentChatEntry& entry) noexcept {
+    const AgentChatTool& tool = *entry.tool;
     AssistantParts& parts = view_.parts;
     auto column = parts.Column(DetailsGap);
     details_ = parts.Pad(DetailsPadding, column);
     parts.Check(input_.TryAssign(tool.input.View()));
     parts.Check(output_.TryAssign(tool.output.View()));
+    parts.Check(activity_.TryAssign(tool.activity.View()));
 
     auto caption = parts.Row(RowGap);
     parts.Add(
@@ -172,8 +175,22 @@ void AssistantToolRow::FillDetails(const AgentChatTool& tool) noexcept {
     parts.Add(caption, parts.Label(AssistantText::ToolState(tool.state), AssistantStyle::Small(),
                                    AssistantStyle::Dim()));
     parts.Add(column, caption);
+    if (entry.decision) {
+        // 거절했으면 까닭까지 보인다.
+        const AgentChatDecision& decision = *entry.decision;
+        const Text said = AssistantText::Decision(decision);
+        parts.Add(column,
+                  parts.Paragraph(
+                      decision.note.IsEmpty()
+                          ? said.Clone()
+                          : Text::Format(
+                                Loc("EditorAgent.Decision.WithNote", "{Said}: {Note}"),
+                                {{"Said", said}, {"Note", Text::FromValue(decision.note.View())}}),
+                      AssistantStyle::Small(), AssistantStyle::Dim()));
+    }
 
-    const auto section = [&](const Text& title, StringView text, bool isCut, bool output) noexcept {
+    const auto section = [&](const Text& title, const String& kept, bool isCut) noexcept {
+        const StringView text = kept.View();
         if (text.IsEmpty()) {
             return;
         }
@@ -182,12 +199,11 @@ void AssistantToolRow::FillDetails(const AgentChatTool& tool) noexcept {
         auto head = parts.Row();
         parts.Add(head, parts.Label(title, AssistantStyle::Caption(), AssistantStyle::Dim()),
                   {.rule = ui::StackSizeRule::Fill, .alignment = ui::StackAlignment::Center});
-        parts.Add(head,
-                  parts.IconButton(ui::icons::Copy, AssistantStyle::ChevronSize, CopySize,
-                                   Loc("EditorAgent.ToolRow.Copy", "Copy all"),
-                                   Delegate<void()>::CreateLambda([this, output]() noexcept {
-                                       view_.actions.Copy(output ? output_.View() : input_.View());
-                                   })));
+        parts.Add(head, parts.IconButton(ui::icons::Copy, AssistantStyle::ChevronSize, CopySize,
+                                         Loc("EditorAgent.ToolRow.Copy", "Copy all"),
+                                         Delegate<void()>::CreateLambda([this, &kept]() noexcept {
+                                             view_.actions.Copy(kept.View());
+                                         })));
         parts.Add(box, head);
         const StringView shown = ShownPart(text);
         auto lines = parts.Column(SectionGap);
@@ -204,7 +220,7 @@ void AssistantToolRow::FillDetails(const AgentChatTool& tool) noexcept {
     };
 
     if (tool.files.IsEmpty()) {
-        section(Loc("EditorAgent.ToolRow.Input", "INPUT"), tool.input.View(), tool.inputCut, false);
+        section(Loc("EditorAgent.ToolRow.Input", "INPUT"), input_, tool.inputCut);
     }
 
     for (const AgentChatFileChange& change : tool.files) {
@@ -215,10 +231,11 @@ void AssistantToolRow::FillDetails(const AgentChatTool& tool) noexcept {
         }
     }
 
+    section(Loc("EditorAgent.ToolRow.Activity", "WHAT IT DID"), activity_, false);
     section(tool.state == AgentChatToolState::Failed
                 ? Text(Loc("EditorAgent.ToolRow.Error", "ERROR"))
                 : Text(Loc("EditorAgent.ToolRow.Output", "RESULT")),
-            tool.output.View(), tool.outputCut, true);
+            output_, tool.outputCut);
     parts.Add(stack_, details_);
 }
 

@@ -40,6 +40,11 @@ void AgentChatTool::Merge(AgentChatTool&& news) noexcept {
     Replace(subject, news.subject);
     Replace(input, news.input);
     Replace(output, news.output);
+    if (activity.ByteCount() + news.activity.ByteCount() <= MaxActivityBytes) {
+        // 자리가 없으면 화면에 덜 보일 뿐이다.
+        static_cast<void>(activity.TryAppend(news.activity.View()));
+    }
+
     if (!news.files.IsEmpty()) {
         files = Move(news.files);
     }

@@ -68,8 +68,8 @@ void AgentChatPreferences::Update(config::ConfigContext* config) noexcept {
 
     const auto* settings =
         config == nullptr ? nullptr
-                          : static_cast<const AgentChatUserSettings*>(config->FindSettings(
-                                GeneratedType<AgentChatUserSettings>::Id()));
+                          : static_cast<const AgentChatUserSettings*>(
+                                config->FindSettings(GeneratedType<AgentChatUserSettings>::Id()));
     if (settings == nullptr) {
         return;
     }
@@ -131,14 +131,17 @@ void AgentChatPreferences::SetShowsChats(bool shows) noexcept {
     }
 }
 
-Result<void> AgentChatPreferences::WriteKey(const AgentChatCommand& command,
-                                            StringView commandLine, String& out) const noexcept {
+Result<void> AgentChatPreferences::WriteKey(const AgentChatCommand& command, StringView commandLine,
+                                            String& out) const noexcept {
     // 사람이 알아볼 글 뒤에 정확한 값의 해시를 붙인다. 확장이 품은 Claude Code의 경로는 판마다
     // 바뀌므로 경로를 넣지 않는다.
     const StringView program = commandLine.IsEmpty() ? StringView("claude") : command.found.View();
     StringBuilder<512> exact(allocator_);
-    exact.Append(program).Append("\n").Append(commandLine).Append("\n").Append(
-        command.directory.View());
+    exact.Append(program)
+        .Append("\n")
+        .Append(commandLine)
+        .Append("\n")
+        .Append(command.directory.View());
     const StringView bytes = exact.View();
     char hex[ContentHash::HexBytes + 1];
     ContentHasher::Hash(
@@ -177,8 +180,7 @@ bool AgentChatPreferences::Allows(const AgentChatCommand& command,
     return Has(stored_, key.View()) || Has(allowed_, key.View());
 }
 
-void AgentChatPreferences::Allow(const AgentChatCommand& command,
-                                 StringView commandLine) noexcept {
+void AgentChatPreferences::Allow(const AgentChatCommand& command, StringView commandLine) noexcept {
     String key(allocator_);
     if (Allows(command, commandLine) || !WriteKey(command, commandLine, key)) {
         return;
@@ -190,12 +192,12 @@ void AgentChatPreferences::Allow(const AgentChatCommand& command,
     }
 
     list.Append(key.View());
-    static_cast<void>(allowed_.TryPushBack(Move(key)));
-
-    if (config_ != nullptr && writer_.Attach(*config_, platform::PhysicalFileSystem(),
-                                             GeneratedType<AgentChatUserSettings>::Id())) {
-        static_cast<void>(writer_.Write(AllowedProgramsSetting, list.View()));
-    }
+    const bool saved = config_ != nullptr &&
+                       writer_.Attach(*config_, platform::PhysicalFileSystem(),
+                                      GeneratedType<AgentChatUserSettings>::Id()) &&
+                       writer_.Write(AllowedProgramsSetting, list.View());
+    // 저장한 것은 설정만 따른다. 설정에서 지우면 바로 다시 묻는다.
+    static_cast<void>((saved ? stored_ : allowed_).TryPushBack(Move(key)));
 }
 
 } // namespace rocks::editor

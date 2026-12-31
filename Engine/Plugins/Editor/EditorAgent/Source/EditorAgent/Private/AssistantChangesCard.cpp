@@ -24,7 +24,8 @@ constexpr Vec4 FootPadding{14, 0, 14, 12};
 constexpr Vec4 ClosedFootPadding{14, 7, 14, 12};
 constexpr Vec4 NamePadding{4, 2, 4, 2};
 // 바뀐 필드는 Actor의 이름보다 안쪽에 둔다.
-constexpr Vec4 FieldPadding{26, 0, 0, 0};
+constexpr Vec4 FieldPadding{22, 0, 0, 0};
+constexpr Vec4 LinePadding{4, 1, 4, 1};
 constexpr float GroupGap = 9.0f;
 constexpr float LineGap = 3.0f;
 constexpr float NameGap = 6.0f;
@@ -104,10 +105,8 @@ Result<void> AssistantChangesCard::Refresh(const AgentChat& chat) noexcept {
     }
 
     isReviewing_ = isReviewing_ && open && summary.Count(AgentChangeState::Applied) > 0;
-    if (open) {
-        ReadFiles(chat, *entry);
-    }
-
+    isWorking_ = chat.IsWorking();
+    ReadFiles(chat, *entry);
     const uint64 shape = Shape(*entry, summary, block, open);
     if (isBuilt_ && shape == shape_) {
         return parts.Take();
@@ -135,7 +134,7 @@ Result<void> AssistantChangesCard::Refresh(const AgentChat& chat) noexcept {
         Fill(chat, *entry, summary);
     }
 
-    if (summary.LineCount() > 0) {
+    if (summary.LineCount() > 0 || AppliedFiles() > 1) {
         FillFoot(summary, block);
     }
 
@@ -158,11 +157,20 @@ void AssistantChangesCard::ReadFiles(const AgentChat& chat, const AgentChatEntry
     }
 }
 
+usize AssistantChangesCard::AppliedFiles() const noexcept {
+    usize count = 0;
+    for (const AgentFileState state : files_) {
+        count += state == AgentFileState::Applied ? 1 : 0;
+    }
+
+    return count;
+}
+
 uint64 AssistantChangesCard::Shape(const AgentChatEntry& entry, const AgentChangeSummary& summary,
                                    AgentReversalBlock block, bool open) const noexcept {
-    uint64 shape =
-        HashCombine(static_cast<uint64>(block),
-                    (open ? 1u : 0u) | (isReviewing_ ? 2u : 0u) | (entry.reverted ? 4u : 0u));
+    uint64 shape = HashCombine(static_cast<uint64>(block),
+                               (open ? 1u : 0u) | (isReviewing_ ? 2u : 0u) |
+                                   (entry.reverted ? 4u : 0u) | (isWorking_ ? 8u : 0u));
     for (const AgentChangeGroup& group : summary.Groups()) {
         shape = HashCombine(shape, group.actor);
         for (const AgentChangeLine& line : group.lines) {
@@ -171,12 +179,9 @@ uint64 AssistantChangesCard::Shape(const AgentChatEntry& entry, const AgentChang
     }
 
     shape = HashCombine(shape, entry.files.Size());
-    if (open) {
-        for (usize index = 0; index < entry.files.Size(); ++index) {
-            shape = HashCombine(shape, entry.files[index].ContentBytes());
-            shape =
-                HashCombine(shape, index < files_.Size() ? static_cast<uint64>(files_[index]) : 0);
-        }
+    for (usize index = 0; index < entry.files.Size(); ++index) {
+        shape = HashCombine(shape, entry.files[index].ContentBytes());
+        shape = HashCombine(shape, index < files_.Size() ? static_cast<uint64>(files_[index]) : 0);
     }
 
     return shape;
@@ -190,7 +195,7 @@ void AssistantChangesCard::Fill(const AgentChat& chat, const AgentChatEntry& ent
     auto list = parts.Column(GroupGap);
     AddLevel(summary, list);
     if (!isReviewing_) {
-        AddFiles(entry, list);
+        AddFiles(entry, summary, list);
         if (RanCommand(chat, entry.turn)) {
             parts.Add(list,
                       parts.Paragraph(Loc("EditorAgent.Changes.Commands",
@@ -308,7 +313,7 @@ void AssistantChangesCard::AddActor(const AgentChangeSummary& summary,
         }
 
         ++shown;
-        AddLine(summary, line, lines);
+        AddLine(summary, line, IsInLevel(group) ? group.actor : 0, lines);
     }
 
     if (const usize more = group.lines.Size() - shown; more > 0) {
@@ -324,7 +329,7 @@ void AssistantChangesCard::AddActor(const AgentChangeSummary& summary,
 }
 
 void AssistantChangesCard::AddLine(const AgentChangeSummary& summary, const AgentChangeLine& line,
-                                   const List& list) noexcept {
+                                   uint32 actor, const List& list) noexcept {
     AssistantParts& parts = view_.parts;
     const Text text = ChangeText(line);
     const bool canUndo = line.state == AgentChangeState::Applied;
@@ -335,11 +340,29 @@ void AssistantChangesCard::AddLine(const AgentChangeSummary& summary, const Agen
     }
 
     // 고칠 수 없는 것은 흐리게 보인다.
-    parts.Add(row,
-              parts.Paragraph(text, AssistantStyle::Small(),
-                              canUndo || !isReviewing_ ? ui::ColorRef{ui::ColorSource::Foreground}
-                                                       : AssistantStyle::Dim()),
-              ui::Fill(1));
+    auto words =
+        parts.Paragraph(text, AssistantStyle::Small(),
+                        canUndo || !isReviewing_ ? ui::ColorRef{ui::ColorSource::Foreground}
+                                                 : AssistantStyle::Dim());
+    // Review에서는 줄을 고르는 중이라 누를 것을 하나만 둔다.
+    if (actor != 0 && !isReviewing_) {
+        const uint32 object = line.last->object != 0 ? line.last->object : actor;
+        auto show = parts.ButtonOf(words, AssistantStyle::PlainButton(AssistantStyle::ChipRadius),
+                                   Delegate<void()>::CreateLambda([this, object]() noexcept {
+                                       view_.actions.ShowObject(object);
+                                   }));
+        if (show) {
+            parts.Check(show->SetContentPadding(LinePadding));
+        }
+
+        parts.Name(show, text);
+        parts.ToolTip(show, Loc("EditorAgent.Changes.ShowLine",
+                                "Select what was changed and move the camera to it"));
+        parts.Add(row, show, ui::Fill(1));
+    } else {
+        parts.Add(row, parts.Pad(isReviewing_ ? Vec4{} : LinePadding, words), ui::Fill(1));
+    }
+
     // 모두 같으면 머리나 단추가 이미 말한다.
     if (!canUndo && summary.Count(line.state) < summary.LineCount()) {
         parts.Add(row, parts.Label(ChangeStateText(line.state), AssistantStyle::Small(),
@@ -349,7 +372,8 @@ void AssistantChangesCard::AddLine(const AgentChangeSummary& summary, const Agen
     parts.Add(list, parts.Pad(FieldPadding, row));
 }
 
-void AssistantChangesCard::AddFiles(const AgentChatEntry& entry, const List& list) noexcept {
+void AssistantChangesCard::AddFiles(const AgentChatEntry& entry, const AgentChangeSummary& summary,
+                                    const List& list) noexcept {
     AssistantParts& parts = view_.parts;
     for (usize index = 0; index < entry.files.Size() && index < files_.Size(); ++index) {
         const AgentFileState state = files_[index];
@@ -369,10 +393,12 @@ void AssistantChangesCard::AddFiles(const AgentChatEntry& entry, const List& lis
                 view_.actions.RevertFile(entry_, index, reapplies);
             }));
         if (revert) {
-            revert->SetEnabled(state == AgentFileState::Applied || reapplies);
+            revert->SetEnabled(!isWorking_ && (state == AgentFileState::Applied || reapplies));
         }
 
-        parts.ToolTip(revert, ChangedFileToolTip(state));
+        parts.ToolTip(revert, isWorking_
+                                  ? ChangesBlockText(AgentReversalBlock::ChatWorking, summary)
+                                  : ChangedFileToolTip(state));
         parts.Add(end, revert, Middle);
         auto diff = parts.Make<AssistantDiffView>(view_);
         if (!diff) {
@@ -393,7 +419,11 @@ void AssistantChangesCard::FillFoot(const AgentChangeSummary& summary,
     if (isReviewing_) {
         AddSelected(summary, block, row);
     } else {
-        AddUndo(summary, block, row);
+        if (summary.LineCount() > 0) {
+            AddUndo(summary, block, row);
+        }
+
+        AddUndoAll(summary, block, row);
     }
 
     foot_ = parts.Pad(card_->IsOpen() ? FootPadding : ClosedFootPadding, row);
@@ -456,6 +486,38 @@ void AssistantChangesCard::AddUndo(const AgentChangeSummary& summary, AgentRever
                                 : ChangesBlockText(block, summary));
         parts.Add(row, redo, Middle);
     }
+}
+
+void AssistantChangesCard::AddUndoAll(const AgentChangeSummary& summary, AgentReversalBlock block,
+                                      const SharedPtr<ui::HorizontalStack>& row) noexcept {
+    const usize files = AppliedFiles();
+    const bool level = summary.Count(AgentChangeState::Applied) > 0;
+    if (level ? files == 0 : files < 2) {
+        return;
+    }
+
+    AssistantParts& parts = view_.parts;
+    const AgentReversalBlock blocked = isWorking_ ? AgentReversalBlock::ChatWorking
+                                       : level    ? block
+                                                  : AgentReversalBlock::None;
+    auto undo = parts.TextButton(level ? Loc("EditorAgent.Changes.UndoAll", "Undo Level and Files")
+                                       : Loc("EditorAgent.Changes.RevertAll", "Revert All Files"),
+                                 false, Delegate<void()>::CreateLambda([this]() noexcept {
+                                     view_.actions.UndoAll(entry_);
+                                 }));
+    if (undo) {
+        undo->SetEnabled(blocked == AgentReversalBlock::None);
+    }
+
+    parts.ToolTip(undo, blocked != AgentReversalBlock::None ? ChangesBlockText(blocked, summary)
+                        : level ? Text(Loc("EditorAgent.Changes.UndoAllToolTip",
+                                           "Take back what this answer did to the level, and put "
+                                           "the files it changed back. A file that was changed "
+                                           "again later stays as it is."))
+                                : Text(Loc("EditorAgent.Changes.RevertAllToolTip",
+                                           "Put back every file this answer changed. A file that "
+                                           "was changed again later stays as it is.")));
+    parts.Add(row, undo, Middle);
 }
 
 void AssistantChangesCard::AddSelected(const AgentChangeSummary& summary, AgentReversalBlock block,

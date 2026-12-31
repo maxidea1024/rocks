@@ -19,7 +19,11 @@ public:
     Result<void> Refresh(const AgentChat& chat) noexcept override;
 
 private:
+    void ShowRetry() noexcept;
+
     uint64 turn_;
+    // 다시 보내는 단추다. 보낼 수 없는 동안 꺼진다.
+    SharedPtr<ui::Element> retry_;
     bool filled_ = false;
 };
 

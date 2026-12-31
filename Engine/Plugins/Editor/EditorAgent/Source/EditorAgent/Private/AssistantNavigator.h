@@ -34,7 +34,7 @@ public:
     AssistantNavigator(const PanelContext& context, AgentObjectIds& ids,
                        const ui::Element& owner) noexcept;
 
-    // id는 AgentObjectIds의 번호다.
+    // 레벨에서 고르고 바로 카메라를 옮긴다. id는 AgentObjectIds의 번호다.
     void ShowObject(uint32 id) noexcept;
     // rocks:<번호>, /Game/…, 웹 주소, 파일 경로를 받는다.
     void OpenLink(StringView href) noexcept;
@@ -49,6 +49,10 @@ public:
     void Tell(Text&& text) noexcept;
 
 private:
+    // 고르기만 한다. 없어진 것이면 알리고 거짓이다.
+    bool SelectObject(StringView href) noexcept;
+    // 고른 것으로 카메라를 옮긴다.
+    void FocusSelection() noexcept;
     // 같은 것을 바로 앞에서도 눌렀는지다.
     bool IsSecondPress(StringView target) noexcept;
     bool ShowAsset(StringView path, bool opens) noexcept;

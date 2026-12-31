@@ -129,17 +129,17 @@ Result<void> AssistantComposerBar::MakeChoice(const AgentChatOption& option) noe
     ui::StackSlot chevron = middle;
     chevron.before = ChevronGap;
     auto row = parts_.Row();
-    choice.name = parts_.Label(Text(), AssistantStyle::Body(),
-                               ui::ColorRef{ui::ColorSource::Foreground});
+    choice.name =
+        parts_.Label(Text(), AssistantStyle::Body(), ui::ColorRef{ui::ColorSource::Foreground});
     parts_.Add(row,
                parts_.Icon(AssistantText::OptionIcon(option.kind), AssistantStyle::IconSize,
                            ui::ColorRef{ui::ColorSource::Foreground}),
                middle);
     parts_.Add(row, choice.name, name);
-    parts_.Add(row,
-               parts_.Icon(ui::icons::ChevronDown, AssistantStyle::ChevronSize,
-                           AssistantStyle::Dim()),
-               chevron);
+    parts_.Add(
+        row,
+        parts_.Icon(ui::icons::ChevronDown, AssistantStyle::ChevronSize, AssistantStyle::Dim()),
+        chevron);
     const usize index = choices_.Size();
     choice.button = parts_.MenuButton(
         row, AssistantStyle::PlainButton(AssistantStyle::ChipRadius), ui::MenuPlacement::Above,
@@ -201,7 +201,8 @@ Result<void> AssistantComposerBar::Refresh(const AgentChat* chat, bool maySend) 
             parts_.Check(choice.button->SetAccessibility(name, shown,
                                                          ui::AccessibleBehavior::Custom,
                                                          ui::AccessibleBehavior::Custom, false));
-            parts_.ToolTip(choice.button, name);
+            parts_.ToolTip(choice.button,
+                           option != nullptr ? AssistantText::OptionNote(*option) : Text());
             // 에디터의 확인을 모두 끄는 모드는 눈에 띄어야 한다.
             const bool unsafe = option != nullptr && option->kind == AgentChatOptionKind::Mode &&
                                 value == AgentChatMode::Bypass;
@@ -245,8 +246,8 @@ Result<void> AssistantComposerBar::FillOption(AssistantComposerBar& bar, StringV
     for (usize index = 0; index < option->choices.Size(); ++index) {
         const AgentChatChoice& choice = option->choices[index];
         // 메뉴가 열린 동안 에이전트가 목록을 바꿀 수 있어 값을 복사해 둔다.
-        auto picked = SharedPtr<AgentChatPick>::TryMake(bar.parts_.GetAllocator(),
-                                                        bar.parts_.GetAllocator());
+        auto picked =
+            SharedPtr<AgentChatPick>::TryMake(bar.parts_.GetAllocator(), bar.parts_.GetAllocator());
         if (!picked) {
             return Result<void>::Failure(picked.Error());
         }
@@ -257,15 +258,15 @@ Result<void> AssistantComposerBar::FillOption(AssistantComposerBar& bar, StringV
         }
 
         const bool current = choice.value.View() == option->current.View();
-        menu.AddEntry(AssistantText::ChoiceName(*option, choice),
-                      {.execute = Delegate<void()>::CreateLambda(
-                           [&actions = bar.actions_, pick = Move(picked.Value())]() noexcept {
-                               actions.ChooseOption(pick->option.View(), pick->value.View());
-                           }),
-                       .isChecked = Delegate<bool()>::CreateLambda(
-                           [current]() noexcept { return current; }),
-                       .check = ui::MenuCheckKind::Radio,
-                       .description = AssistantText::ChoiceNote(*option, choice)});
+        menu.AddEntry(
+            AssistantText::ChoiceName(*option, choice),
+            {.execute = Delegate<void()>::CreateLambda(
+                 [&actions = bar.actions_, pick = Move(picked.Value())]() noexcept {
+                     actions.ChooseOption(pick->option.View(), pick->value.View());
+                 }),
+             .isChecked = Delegate<bool()>::CreateLambda([current]() noexcept { return current; }),
+             .check = ui::MenuCheckKind::Radio,
+             .description = AssistantText::ChoiceNote(*option, choice)});
     }
 
     return Result<void>::Success();
@@ -296,7 +297,8 @@ Result<void> AssistantComposerBar::FillMore(ui::MenuBuilder& menu) noexcept {
                             [this, pick = Move(id.Value())](ui::MenuBuilder& items) noexcept {
                                 return FillOption(*this, pick->option.View(), false, items);
                             }),
-                        {.icon = AssistantText::OptionIcon(option.kind)});
+                        {.icon = AssistantText::OptionIcon(option.kind),
+                         .toolTip = AssistantText::OptionNote(option)});
     }
 
     return Result<void>::Success();

@@ -73,6 +73,8 @@ public:
     // 아래 둘도 다른 에디터가 쓰고 있으면 거짓이다.
     bool SetPinned(AgentChatSession& chat, bool pinned) noexcept;
     bool Rename(AgentChatSession& chat, StringView title) noexcept;
+    // 다른 에디터가 쓰던 대화를 다시 맡아 본다. 아직 쓰고 있으면 거짓이고 그대로다.
+    bool TakeOver(AgentChatSession& chat) noexcept;
     // 읽기만 하던 대화를 지금 에이전트가 잇게 한다.
     void Adopt(AgentChatSession& chat) noexcept;
 

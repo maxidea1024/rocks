@@ -74,6 +74,10 @@ public:
     bool SendWaiting() noexcept;
     // 기다리던 말을 뺀다. 돌려준 것은 부른 쪽이 고쳐 쓸 수 있다.
     bool TakeWaiting(uint64 number, AgentChatWaiting& taken) noexcept;
+    // 조용한 에이전트를 더 기다린다. SilentFor가 0부터 다시 간다.
+    void KeepWaiting() noexcept;
+    // 대화 밖에서 안 문제를 마지막 차례에 적는다.
+    void Report(AgentChatFault fault, StringView text) noexcept;
     // 다음 말의 문맥에 한 줄을 붙인다(예: 되돌린 사실).
     void Note(StringView line) noexcept;
     // 말하기 전에 프로그램을 띄워 고를 것의 목록을 받는다. 이미 돌고 있으면 아무 일도 없다.
@@ -85,6 +89,10 @@ public:
     void EndNow() noexcept;
     // 온 사건을 처리한다.
     void Update() noexcept;
+
+    // 거절의 까닭을 전할 말이 기다리는데 에이전트가 그 거절 때문에 차례를 끝냈는지다. 사용자가
+    // 멈춘 것이 아니므로 기다리는 말을 보내도 된다.
+    bool EndedByDecline() const noexcept;
 
     // 처리하지 않은 사건이 있는지다.
     bool HasEvents() const noexcept {
@@ -103,7 +111,8 @@ public:
 
     // ---- 물음과 선택 ----
 
-    // number의 물음에 answer번째로 답한다. 이미 끝난 물음이면 아무 일도 없다.
+    // number의 물음에 answer번째로 답한다. 이미 끝난 물음이면 아무 일도 없다. 거절하며 적은 까닭을
+    // 받을 자리가 없는 에이전트(ACP)에게는 까닭을 기다리는 말의 맨 앞에 넣는다.
     void Answer(uint64 number, usize answer, StringView note) noexcept;
     // Question의 답을 적어 둔다. Answer를 불러야 간다.
     void SetQuestionAnswer(uint64 number, usize question, StringView text) noexcept;
@@ -165,6 +174,11 @@ public:
 
     bool IsStopping() const noexcept {
         return IsWorking() && turns_.Last().state == AgentChatTurnState::Stopping;
+    }
+
+    // 마지막 차례의 상태다. 차례가 없으면 Completed다.
+    AgentChatTurnState LastState() const noexcept {
+        return turns_.IsEmpty() ? AgentChatTurnState::Completed : turns_.Last().state;
     }
 
     bool IsRetrying() const noexcept {
@@ -253,6 +267,8 @@ public:
     // 저장해 둔 것으로 채운다. 빈 대화에만 부른다. 끝나지 않은 차례는 Interrupted로 닫는다.
     void Restore(Array<AgentChatTurn>&& turns, Array<AgentChatEntry>&& entries, StringView session,
                  StringView title, bool titleByUser) noexcept;
+    // 보내지 못하고 남은 말이다. Restore 다음에 부른다. 사용자가 다시 보낼 때까지 기다린다.
+    void RestoreWaiting(Array<AgentChatWaiting>&& waiting) noexcept;
 
 private:
     // 에디터가 물은 것의 답을 받을 곳이다.
@@ -272,12 +288,25 @@ private:
     };
 
     bool Begin(StringView text, Array<AgentChatAttachment>&& attachments) noexcept;
+    // index 앞에 기다리는 말을 넣는다.
+    bool PutWaiting(StringView text, Array<AgentChatAttachment>&& attachments,
+                    usize index) noexcept;
+    void RecordWaiting() noexcept;
+    // byUser가 거짓이면 모드가 정한 답이라 대화에 적지 않는다.
+    void Respond(uint64 number, usize answer, StringView note, bool byUser) noexcept;
+    // 끝난 물음을 도구의 항목이나 새 항목에 적는다.
+    void RecordDecision(const AgentChatRequest& request, AgentChatOutcome outcome,
+                        StringView answer, StringView note) noexcept;
+    // 답하지 않은 물음을 모두 거둔 것으로 적는다. 물음은 그대로 둔다.
+    void RecordWithdrawn() noexcept;
     bool StartProgram() noexcept;
     // 준비됐으면 이번 차례의 말을 보낸다.
     void TrySay() noexcept;
     bool WriteContext(const AgentChatEntry& said, StringBuilderBase& out) noexcept;
     // 아직 전하지 않은 선택을 하나 전한다. 전할 것이 없으면 거짓이다.
     bool TellWanted() noexcept;
+    // 고른 값이 새 목록에 없으면 버리고 알린다.
+    void DropUnoffered() noexcept;
     void Want(StringView option, StringView value) noexcept;
     bool WantsBypass() const noexcept;
     // 거짓이면 프로그램을 끝냈으므로 남은 줄을 버린다.
@@ -365,7 +394,8 @@ private:
     String planFrom_;
     bool titleByUser_ = false;
     bool titleAsked_ = false;
-    bool closed_ = false; // 멈춘 뒤 다음 말까지 문을 닫는다
+    bool closed_ = false;   // 멈춘 뒤 다음 말까지 문을 닫는다
+    bool declined_ = false; // 이번 차례에 까닭을 적어 거절했다(EndedByDecline)
     bool ready_ = false;
     // 지금 프로그램이 대화 ID를 알렸는지다.
     bool started_ = false;

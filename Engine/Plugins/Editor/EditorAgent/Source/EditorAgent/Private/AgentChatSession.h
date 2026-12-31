@@ -3,12 +3,14 @@
 #include "AgentChat.h"
 #include "AgentChatJournal.h"
 #include "AgentChatLink.h"
+#include "AgentChatPlace.h"
 #include "AgentChatRecord.h"
 #include "AgentChatStore.h"
 
 #include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Platform/File.h>
@@ -35,7 +37,7 @@ struct AgentChatSessionHooks {
 };
 
 // 목록의 대화 하나다. 내용은 처음 열 때 읽고, 그 뒤로 대화가 일어나는 대로 디스크에 덧붙인다. 한
-// 번도 말하지 않은 대화는 디스크에 두지 않는다.
+// 번도 말하지 않은 대화는 디스크에 두지 않는다. 보내지 못하고 기다리는 말도 적어 둔다.
 //
 // 게임 스레드 전용이다. store와 hooks는 이 객체보다 오래 산다.
 class AgentChatSession final : private AgentChatJournal {
@@ -80,6 +82,9 @@ public:
         return saved_;
     }
 
+    // 다른 에디터가 놓았으면 이 에디터가 맡고, 그동안 바뀐 내용을 다시 읽는다. 아직 쓰고 있으면
+    // Busy이고 그대로다.
+    Result<void> TakeOver() noexcept;
     // 답할 에이전트를 바꾼다. 새 에이전트는 앞 대화를 모르므로 다음 말이 새 세션이다.
     void Adopt(StringView agent, StringView command) noexcept;
     // 다른 에디터가 쓰고 있으면 거짓이고 그대로다.
@@ -93,6 +98,13 @@ public:
 
     // 이어진 도구 연결이다. 0이면 없다.
     uint64 connection = 0;
+    // 지금 프로그램이 도구 연결을 한 번이라도 했는지와, 하지 못한 것을 대화에 적었는지다.
+    bool wasConnected = false;
+    bool toldNoEditor = false;
+    // 사용자가 보던 자리다. 비면 맨 아래다. 저장하지 않는다.
+    Optional<AgentChatPlace> place;
+    // 연 뒤로 일하는 것을 보았는지다. 디스크에서 읽은 차례와 가른다.
+    bool wasWorking = false;
     // 기다리는 말을 보내도 되는지다. 차례가 멈추거나 실패하면 거짓이 된다.
     bool mayContinue = false;
     // 쉬기 시작한 때다(ms). 일하는 중이면 0이다.
@@ -111,6 +123,9 @@ private:
     void OnEntry(const AgentChat& chat, const AgentChatEntry& entry) noexcept override;
     void OnTurn(const AgentChat& chat, const AgentChatTurn& turn) noexcept override;
     void OnInfo(const AgentChat& chat) noexcept override;
+    void OnWaiting(const AgentChat& chat) noexcept override;
+    // 디스크에 처음 적는다. 그 뒤로 다른 에디터가 맡지 못한다. 이미 적었으면 아무 일도 없다.
+    void StartRecord(DateTime when) noexcept;
     void Save() noexcept;
     // 열지 않은 대화의 기록을 고친다. 그동안만 잠근다. 다른 에디터가 고쳤을 수 있으므로 다시 읽은
     // 것에 change를 한다.

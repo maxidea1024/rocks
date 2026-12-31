@@ -127,17 +127,24 @@ bool AssistantNavigator::Select(Span<const ObjectHandle> objects) noexcept {
 void AssistantNavigator::ShowObject(uint32 id) noexcept {
     StringBuilder<32> target(allocator_);
     target.AppendFormat("rocks:{}", id);
-    const ObjectHandle object = ObjectOf(target.View());
-    if (!object.IsNull() && IsSecondPress(target.View())) {
-        if (context_.levelKeys != nullptr) {
-            static_cast<void>(context_.levelKeys->Process({.key = input::Key::F}, false));
-        }
-
-        return;
+    if (SelectObject(target.View())) {
+        FocusSelection();
     }
+}
 
+bool AssistantNavigator::SelectObject(StringView href) noexcept {
+    const ObjectHandle object = ObjectOf(href);
     if (object.IsNull() || !Select(Span<const ObjectHandle>(&object, 1))) {
         Tell(Loc("EditorAgent.Link.NoObject", "That object is no longer in the open level."));
+        return false;
+    }
+
+    return true;
+}
+
+void AssistantNavigator::FocusSelection() noexcept {
+    if (context_.levelKeys != nullptr) {
+        static_cast<void>(context_.levelKeys->Process({.key = input::Key::F}, false));
     }
 }
 
@@ -214,7 +221,12 @@ void AssistantNavigator::OpenSite(StringView url) noexcept {
 
 void AssistantNavigator::OpenLink(StringView href) noexcept {
     if (AssistantLinkChip::IsObjectLink(href)) {
-        ShowObject(AssistantLinkChip::ObjectId(href));
+        // 사이에 다른 것을 골랐을 수 있으므로 두 번째에도 다시 고른다.
+        const bool focuses = IsSecondPress(href);
+        if (SelectObject(href) && focuses) {
+            FocusSelection();
+        }
+
         return;
     }
 

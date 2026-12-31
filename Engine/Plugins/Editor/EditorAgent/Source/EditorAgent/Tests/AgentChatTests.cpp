@@ -36,6 +36,9 @@ struct Journal final : editor::AgentChatJournal {
         ++turns;
     }
 
+    void OnWaiting(const editor::AgentChat&) noexcept override {
+    }
+
     void OnInfo(const editor::AgentChat&) noexcept override {
         ++infos;
     }
@@ -327,6 +330,12 @@ TEST(AgentChat_NoticesSilence) {
     REQUIRE(scene.Send("hi"));
     FakeTime::Now() += 40'000;
     CHECK(scene.chat.SilentFor() == 40'000);
+    // 더 기다리겠다고 하면 다시 센다. 에이전트에는 아무것도 보내지 않는다.
+    scene.link.sent.Clear();
+    scene.chat.KeepWaiting();
+    CHECK(scene.chat.SilentFor() == 0 && scene.link.sent.IsEmpty() && scene.chat.IsWorking());
+    FakeTime::Now() += 5'000;
+    CHECK(scene.chat.SilentFor() == 5'000);
     REQUIRE(scene.Hear("{}"));
     CHECK(scene.chat.SilentFor() == 0);
 }

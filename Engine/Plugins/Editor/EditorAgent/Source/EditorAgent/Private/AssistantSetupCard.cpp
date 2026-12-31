@@ -184,6 +184,11 @@ void AssistantSetupCard::Fill(const Shown& shown) noexcept {
         }
     }
 
+    if (shown.problem == AgentChatProblem::None && shown.access == AgentChatAccess::OtherEditor) {
+        offer(Loc("EditorAgent.Setup.Check", "Check again"), false,
+              Delegate<void()>::CreateLambda([this]() noexcept { buttons_.takeOver.Execute(); }));
+    }
+
     if (shown.problem == AgentChatProblem::None && shown.access == AgentChatAccess::OtherAgent) {
         offer(Text::Format(Loc("EditorAgent.Setup.Adopt", "Continue with {Agent}"),
                            {{"Agent", Text::FromValue(shown.chosen)}}),

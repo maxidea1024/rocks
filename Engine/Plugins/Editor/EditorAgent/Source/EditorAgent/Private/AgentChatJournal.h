@@ -19,6 +19,8 @@ public:
     virtual void OnTurn(const AgentChat& chat, const AgentChatTurn& turn) noexcept = 0;
     // 제목, 대화 ID, 고른 선택이 바뀌었다.
     virtual void OnInfo(const AgentChat& chat) noexcept = 0;
+    // 기다리는 말(AgentChat::Waiting)이 바뀌었다.
+    virtual void OnWaiting(const AgentChat& chat) noexcept = 0;
 };
 
 } // namespace rocks::editor

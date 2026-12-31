@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AgentChatPlace.h"
 #include "AssistantBlock.h"
 #include "AssistantFinder.h"
 
@@ -50,6 +51,11 @@ public:
         return finder_.Result();
     }
 
+    // 지금 보는 자리다. 맨 아래를 보고 있으면 비어 있다.
+    Optional<AgentChatPlace> Here() const noexcept;
+    // Clear 다음에 부른다. 다음 Refresh가 그 자리를 보인다. 없어진 자리면 맨 아래다.
+    void GoTo(const AgentChatPlace& place) noexcept;
+
     // 맨 아래로 가서 새 글을 따라간다.
     void Follow() noexcept;
 
@@ -77,6 +83,7 @@ private:
         Plan,
         Changes,
         Notice,
+        Decision,
         TurnTools
     };
 
@@ -103,6 +110,9 @@ private:
     // 보이는 영역의 위 끝이다(창 좌표).
     float ViewTop() const noexcept;
     Result<void> ScrollToFound() noexcept;
+    // 요소의 위 끝을 보이는 영역에서 잰다. 아직 자리가 없으면 비어 있다.
+    Optional<float> TopOf(const ui::Element& element) const noexcept;
+    Result<void> ScrollToPlace() noexcept;
     void ShowToEnd() noexcept;
 
     AssistantView& view_;
@@ -121,6 +131,8 @@ private:
     float keptFromEnd_ = 0;
     float side_ = 0;
     uint32 keeps_ = 0;
+    AgentChatPlace place_;
+    uint32 places_ = 0;
     AssistantFinder finder_;
     uint32 reveals_ = 0;
     bool follows_ = true;

@@ -41,11 +41,19 @@ struct AssistantText {
 
     static Text OptionName(const AgentChatOption& option) noexcept;
     static Text ChoiceName(const AgentChatOption& option, const AgentChatChoice& choice) noexcept;
+    // 선택 단추의 툴팁이다.
+    static Text OptionNote(const AgentChatOption& option) noexcept;
     static Text ChoiceNote(const AgentChatOption& option, const AgentChatChoice& choice) noexcept;
     static ui::VectorImageKey OptionIcon(AgentChatOptionKind kind) noexcept;
 
     static Text RequestTitle(const AgentChatRequest& request, StringView agent) noexcept;
     static Text AnswerName(const AgentChatRequest& request, const AgentChatAnswer& answer) noexcept;
+
+    // 끝난 물음에 어떻게 답했는지다. title과 note는 부른 쪽이 따로 보인다.
+    static Text Decision(const AgentChatDecision& decision) noexcept;
+    static Mark DecisionMark(AgentChatOutcome outcome) noexcept;
+    // 보내는 단추가 꺼진 까닭이다.
+    static Text MayNotSend() noexcept;
 
     static Text ChatTitle(const AgentChatSession& chat) noexcept;
     static ui::VectorImageKey AttachmentIcon(AgentChatAttachmentKind kind) noexcept;

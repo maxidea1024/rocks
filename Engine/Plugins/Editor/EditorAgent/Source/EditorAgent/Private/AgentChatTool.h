@@ -38,10 +38,11 @@ struct AgentChatTool {
     // 화면에 보일 사본의 상한이다. 넘으면 자르고 표시한다.
     static constexpr usize MaxInputBytes = usize{16} << 10;
     static constexpr usize MaxOutputBytes = usize{32} << 10;
+    static constexpr usize MaxActivityBytes = usize{16} << 10;
 
     explicit AgentChatTool(Allocator& allocator) noexcept
         : id(allocator), name(allocator), title(allocator), subject(allocator), input(allocator),
-          output(allocator), files(allocator) {
+          output(allocator), activity(allocator), files(allocator) {
     }
 
     // 앞서 알린 것 위에 새로 알린 것을 덮는다. 새 것에서 빈 글과 빈 목록은 알리지 않은 것이다.
@@ -62,6 +63,8 @@ struct AgentChatTool {
     String subject;
     String input;
     String output;
+    // 이 도구가 띄운 하위 에이전트가 부른 것들이다(한 줄에 하나). Merge가 뒤에 잇는다.
+    String activity;
     Array<AgentChatFileChange> files;
     // 시작하고 끝난 때다(AgentChatClock의 ms). 모르면 0이다.
     uint64 started = 0;

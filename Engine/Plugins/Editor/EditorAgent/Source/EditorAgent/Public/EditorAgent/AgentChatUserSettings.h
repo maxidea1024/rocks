@@ -46,9 +46,11 @@ struct AgentChatCustomAgent {
     String name;
 
     // 띄우는 명령줄이다. 셸 문법은 쓰지 않는다.
-    ROCKS_PROPERTY(Edit, Category = "Agent", DisplayName = "Command",
-                   Help = "The command that starts the agent in Agent Client Protocol mode, for "
-                          "example: opencode acp. Put a path with spaces in double quotes.")
+    ROCKS_PROPERTY(
+        Edit, Category = "Agent", DisplayName = "Command",
+        Help = "The command that starts the agent in Agent Client Protocol mode, for "
+               "example: opencode acp. Put a path with spaces in double quotes. This is saved "
+               "as plain text, so do not write passwords or keys here.")
     String command;
 };
 

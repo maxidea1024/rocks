@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AgentChatAttachment.h"
+#include "AgentChatDecision.h"
 #include "AgentChatPlanStep.h"
 #include "AgentChatSignal.h"
 #include "AgentChatTool.h"
@@ -21,7 +22,8 @@ enum class AgentChatEntryKind : uint8 {
     Tool,
     Plan,
     Changes, // 차례가 레벨과 파일에 한 일이다. 차례의 끝에 온다
-    Notice   // 문제를 알린다. fault가 있다
+    Notice,  // 문제를 알린다. fault가 있다
+    Request  // 도구 줄이 없는 물음이 끝났다. decision이 있다
 };
 
 // 접은 것과 펼친 것이다. Auto는 화면이 정한다(일하는 동안 펼친다).
@@ -54,6 +56,7 @@ struct AgentChatEntry {
     Array<AgentChatAttachment> attachments; // User와 Tool(에이전트가 본 그림)
     Array<AgentChatPlanStep> steps;         // Plan
     UniquePtr<AgentChatTool> tool;          // Tool
+    UniquePtr<AgentChatDecision> decision;  // Request와 허락을 물은 Tool
     Array<AgentLevelEditRecord> edits;      // Changes
     Array<AgentChatFileChange> files;       // Changes
     // Changes를 되돌렸다.

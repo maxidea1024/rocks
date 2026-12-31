@@ -266,6 +266,22 @@ bool AgentChatLibrary::Rename(AgentChatSession& chat, StringView title) noexcept
     return changed;
 }
 
+bool AgentChatLibrary::TakeOver(AgentChatSession& chat) noexcept {
+    if (auto taken = chat.TakeOver(); !taken) {
+        if (taken.Error() != ErrorCode::Busy) {
+            Log::Error(LogEditorAgent, "The chat {Chat} could not be taken over ({Error})",
+                       chat.Record().id.View(), ErrorCodeName(taken.Error()));
+        }
+
+        return false;
+    }
+
+    CheckAgent(chat);
+    ShowKnownOptions(chat, false);
+    ++revision_;
+    return chat.Access() != AgentChatAccess::OtherEditor;
+}
+
 void AgentChatLibrary::Adopt(AgentChatSession& chat) noexcept {
     chat.Adopt(agent_.name.View(), agent_.command.View());
     ShowKnownOptions(chat, true);
@@ -392,13 +408,21 @@ void AgentChatLibrary::UpdateChat(AgentChatSession& chat, uint64 now) noexcept {
     talk.Update();
     if (talk.IsWorking()) {
         chat.idleSince = 0;
+        chat.wasWorking = true;
     } else if (chat.idleSince == 0) {
         chat.idleSince = now;
         const bool finished =
             !talk.Turns().IsEmpty() &&
-            talk.Turns()[talk.Turns().Size() - 1].state == AgentChatTurnState::Completed;
+            (talk.LastState() == AgentChatTurnState::Completed || talk.EndedByDecline());
         // 멈추거나 실패한 뒤에는 사용자가 다시 보낼 때까지 기다린다.
         chat.mayContinue = chat.mayContinue && (finished || talk.Turns().IsEmpty());
+        if (finished && chat.wasWorking && !chat.wasConnected && !chat.toldNoEditor &&
+            !chat.Record().command.IsEmpty()) {
+            // Claude Code는 연결하지 못한 것을 스스로 알리지만 ACP에는 그런 말이 없다.
+            chat.toldNoEditor = true;
+            talk.Report(AgentChatFault::NoEditor, {});
+        }
+
         if (&chat == current_ && isWatched_) {
             talk.MarkSeen();
         }
@@ -585,6 +609,7 @@ bool AgentChatLibrary::Connect(uint64 connection, StringView token) noexcept {
             }
 
             chat->connection = connection;
+            chat->wasConnected = true;
             return true;
         }
     }

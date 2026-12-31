@@ -90,6 +90,21 @@ Result<void> AgentChatSession::Open() noexcept {
 
             chat.Value()->Restore(Move(log.turns), Move(log.entries), record_.session.View(),
                                   record_.title.View(), record_.titleByUser);
+            if (log.lost != 0) {
+                StringBuilder<32> count(allocator_);
+                count << log.lost;
+                chat.Value()->Report(AgentChatFault::Damaged, count.View());
+            }
+
+            Array<AgentChatWaiting> waiting(allocator_);
+            if (auto kept = store_.ReadWaiting(record_, waiting); !kept) {
+                Log::Warning(LogEditorAgent,
+                             "The unsent messages of the chat {Chat} could not be read ({Error})",
+                             record_.id.View(), ErrorCodeName(kept.Error()));
+                chat.Value()->Report(AgentChatFault::Damaged, "1");
+            } else if (!waiting.IsEmpty()) {
+                chat.Value()->RestoreWaiting(Move(waiting));
+            }
         }
     }
 
@@ -103,8 +118,30 @@ Result<void> AgentChatSession::Open() noexcept {
     return Result<void>::Success();
 }
 
+Result<void> AgentChatSession::TakeOver() noexcept {
+    if (access_ != AgentChatAccess::OtherEditor) {
+        return Result<void>::Success();
+    }
+
+    if (auto locked = store_.Lock(record_, lock_); !locked) {
+        return locked;
+    }
+
+    if (chat_) {
+        chat_->SetJournal(nullptr);
+        chat_->EndNow();
+    }
+
+    chat_ = {};
+    link_ = {};
+    access_ = AgentChatAccess::Open;
+    return Open();
+}
+
 AgentChatProblem AgentChatSession::Prepare(AgentChatCommand& command) noexcept {
     connection = 0;
+    wasConnected = false;
+    toldNoEditor = false;
     MakeToken(token_);
     if (token_.IsEmpty() || !command.token.TryAssign(token_.View())) {
         return AgentChatProblem::Failed;
@@ -218,22 +255,43 @@ void AgentChatSession::OnInfo(const AgentChat& chat) noexcept {
 }
 
 void AgentChatSession::OnTurn(const AgentChat& chat, const AgentChatTurn& turn) noexcept {
+    StartRecord(turn.when);
     StringBuilder<512> lines(allocator_);
-    if (!saved_) {
-        saved_ = true;
-        record_.created = turn.when;
-        static_cast<void>(WriteAgentChatHeader(record_, lines));
-        if (!store_.Lock(record_, lock_)) {
-            Log::Warning(LogEditorAgent, "The chat {Chat} could not be locked", record_.id.View());
-        }
-    }
-
     if (WriteAgentChatTurn(turn, lines)) {
         store_.AppendLog(record_, lines.View());
     }
 
     record_.used = turn.when;
     OnInfo(chat);
+}
+
+void AgentChatSession::StartRecord(DateTime when) noexcept {
+    if (saved_) {
+        return;
+    }
+
+    saved_ = true;
+    record_.created = when;
+    if (!store_.Lock(record_, lock_)) {
+        Log::Warning(LogEditorAgent, "The chat {Chat} could not be locked", record_.id.View());
+    }
+
+    StringBuilder<512> header(allocator_);
+    if (WriteAgentChatHeader(record_, header)) {
+        store_.AppendLog(record_, header.View());
+    }
+}
+
+void AgentChatSession::OnWaiting(const AgentChat& chat) noexcept {
+    if (!saved_) {
+        // 자리가 없어 첫 말부터 기다리는 대화다.
+        StartRecord(hooks_.clock.now());
+        OnInfo(chat);
+    }
+
+    if (access_ == AgentChatAccess::Open) {
+        store_.SaveWaiting(record_, chat.Waiting());
+    }
 }
 
 void AgentChatSession::OnEntry(const AgentChat&, const AgentChatEntry& entry) noexcept {

@@ -32,6 +32,36 @@ void WriteTool(const AgentChatTool& tool, StringBuilderBase& out) noexcept {
     out.Append(ToolStateWord(tool.state)).Append("\n");
 }
 
+void WriteDecision(const AgentChatDecision& decision, StringBuilderBase& out) noexcept {
+    const bool asks = decision.kind == AgentChatRequestKind::Question;
+    switch (decision.outcome) {
+    case AgentChatOutcome::Allowed:
+    case AgentChatOutcome::AllowedInChat:
+        out.Append(asks ? "You answered" : "You allowed");
+        break;
+    case AgentChatOutcome::Declined:
+        out.Append(asks ? "You skipped" : "You declined");
+        break;
+    case AgentChatOutcome::Withdrawn:
+        out.Append("Not answered");
+        break;
+    }
+
+    if (!asks) {
+        out.Append(": ").Append(decision.kind == AgentChatRequestKind::Plan
+                                    ? StringView("the plan")
+                                    : decision.title.View());
+    }
+
+    for (const AgentChatQuestion& question : decision.questions) {
+        out.Append("\n- ").Append(question.text.View()).Append(" ").Append(question.answer.View());
+    }
+
+    if (!decision.note.IsEmpty()) {
+        out.Append("\n> ").Append(decision.note.View());
+    }
+}
+
 void WriteChanges(const AgentChatEntry& entry, StringBuilderBase& out) noexcept {
     usize changes = 0;
     for (const AgentLevelEditRecord& edit : entry.edits) {
@@ -64,15 +94,15 @@ void WriteAgentChatMarkdown(const AgentChat& chat, StringView agent,
     uint64 turn = 0;
     for (const AgentChatEntry& entry : chat.Entries()) {
         const bool user = entry.kind == AgentChatEntryKind::User;
-        const bool speakerChanges = turn != entry.turn || (last == AgentChatEntryKind::User) != user;
+        const bool speakerChanges =
+            turn != entry.turn || (last == AgentChatEntryKind::User) != user;
         if (entry.kind == AgentChatEntryKind::Thought) {
             continue;
         }
 
         const bool lists =
             entry.kind == AgentChatEntryKind::Tool || entry.kind == AgentChatEntryKind::Changes;
-        const bool listed =
-            last == AgentChatEntryKind::Tool || last == AgentChatEntryKind::Changes;
+        const bool listed = last == AgentChatEntryKind::Tool || last == AgentChatEntryKind::Changes;
         if (speakerChanges) {
             out.Append("\n\n## ").Append(user ? StringView("You") : agent).Append("\n\n");
         } else if (!lists || !listed) {
@@ -103,6 +133,11 @@ void WriteAgentChatMarkdown(const AgentChat& chat, StringView agent,
             }
 
             out.Append(entry.attachments.IsEmpty() ? "" : "\n").Append(entry.text.View());
+            break;
+        case AgentChatEntryKind::Request:
+            if (entry.decision) {
+                WriteDecision(*entry.decision, out);
+            }
             break;
         case AgentChatEntryKind::Answer:
         case AgentChatEntryKind::Notice:

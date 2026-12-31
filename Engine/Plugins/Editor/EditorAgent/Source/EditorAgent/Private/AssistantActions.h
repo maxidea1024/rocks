@@ -7,6 +7,7 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
+#include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
 
 namespace rocks::editor {
@@ -31,9 +32,15 @@ public:
     virtual void EditMessage(uint64 entry) noexcept = 0;
     // 같은 말을 다시 보낸다. undoFirst면 그 차례가 레벨에 한 일을 먼저 되돌린다.
     virtual void Retry(uint64 turn, bool undoFirst) noexcept = 0;
-    virtual bool CanRetry(uint64 turn) const noexcept = 0;
-    // 되돌릴 레벨 변경이 그 차례에 있는지다.
+    // 그 차례가 사용자의 말로 시작했는지다. 아니면 다시 보낼 것이 없다.
+    virtual bool HasMessage(uint64 turn) const noexcept = 0;
+    // 지금 바로 보낼 수 있는지다. 일하는 중이거나 읽기만 하는 대화면 거짓이다.
+    virtual bool MaySend() const noexcept = 0;
+    // 그 차례가 레벨과 파일에 한 일을 지금 모두 되돌릴 수 있는지다. 되돌릴 것이 없으면 거짓이다.
     virtual bool HasUndoableChanges(uint64 turn) const noexcept = 0;
+    // 조용한 에이전트를 더 기다린다.
+    virtual void KeepWaiting() noexcept = 0;
+    virtual void StopWork() noexcept = 0;
 
     // Changes 항목의 레벨 편집을 지금 되돌릴 수 있는지를 summary의 줄마다 적는다.
     virtual AgentReversalBlock JudgeChanges(uint64 entry, AgentChangeSummary& summary) noexcept = 0;
@@ -46,6 +53,8 @@ public:
     virtual AgentFileState FileState(uint64 entry, usize file) const noexcept = 0;
     // 파일을 고치기 전의 내용으로 되돌린다. reapplies면 되돌린 것을 다시 적용한다.
     virtual void RevertFile(uint64 entry, usize file, bool reapplies) noexcept = 0;
+    // 레벨에 한 일과 그대로 있는 파일을 모두 되돌린다. 레벨을 되돌리지 못하면 파일도 두고 간다.
+    virtual void UndoAll(uint64 entry) noexcept = 0;
     // 레벨에서 고르고 카메라를 옮긴다. id는 AgentObjectIds의 번호다.
     virtual void ShowObject(uint32 id) noexcept = 0;
     virtual void OpenFile(StringView path) noexcept = 0;
@@ -62,6 +71,8 @@ public:
     virtual void Reconnect() noexcept = 0;
     virtual void OpenLog() noexcept = 0;
     virtual void OpenSettings() noexcept = 0;
+    // 보이는 대화의 에이전트로 로그인하는 명령이다. 모르면 비어 있다.
+    virtual void WriteSignIn(StringBuilderBase& out) const noexcept = 0;
 
 protected:
     ~AssistantActions() = default;

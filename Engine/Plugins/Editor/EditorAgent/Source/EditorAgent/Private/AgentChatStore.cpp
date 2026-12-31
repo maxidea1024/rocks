@@ -17,6 +17,7 @@ namespace {
 constexpr uint64 MaxRecordBytes = uint64{1} << 20;
 constexpr uint64 MaxLogBytes = uint64{512} << 20;
 constexpr uint64 MaxImageBytes = uint64{32} << 20;
+constexpr uint64 MaxWaitingBytes = uint64{512} << 20;
 constexpr usize ProjectHashBytes = 16;
 constexpr usize MaxProjectNameBytes = 40;
 
@@ -232,6 +233,35 @@ void AgentChatStore::AppendLog(const AgentChatRecord& record, StringView lines) 
     String path(allocator_);
     if (IsOpen() && PathOf(record, "log.jsonl", path)) {
         disk_.Append(path.View(), lines);
+    }
+}
+
+Result<void> AgentChatStore::ReadWaiting(const AgentChatRecord& record,
+                                         Array<AgentChatWaiting>& out) noexcept {
+    String path(allocator_);
+    Array<uint8> bytes(allocator_);
+    if (!IsOpen()) {
+        return Result<void>::Success();
+    }
+
+    Result<void> read = PathOf(record, "waiting.json", path);
+    if (read) {
+        read = ReadText(path.View(), MaxWaitingBytes, bytes);
+    }
+
+    if (!read) {
+        return read.Error() == ErrorCode::NotFound ? Result<void>::Success() : Move(read);
+    }
+
+    return ReadAgentChatWaiting(TextOf(bytes), out);
+}
+
+void AgentChatStore::SaveWaiting(const AgentChatRecord& record,
+                                 Span<const AgentChatWaiting> waiting) noexcept {
+    String path(allocator_);
+    StringBuilder<1024> text(allocator_);
+    if (IsOpen() && WriteAgentChatWaiting(waiting, text) && PathOf(record, "waiting.json", path)) {
+        disk_.Replace(path.View(), text.View());
     }
 }
 

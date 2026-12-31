@@ -307,6 +307,10 @@ Text AssistantText::FaultTitle(const AgentChatEntry& entry, StringView agent) no
                             {{"Agent", name}});
     case AgentChatFault::PicturesDropped:
         return Loc("EditorAgent.Fault.PicturesDropped", "The pictures were not sent");
+    case AgentChatFault::NotOffered:
+        return Loc("EditorAgent.Fault.NotOffered", "A choice you made before is not offered now");
+    case AgentChatFault::Damaged:
+        return Loc("EditorAgent.Fault.Damaged", "A part of this chat could not be read");
     }
 
     return Loc("EditorAgent.Fault.Reported", "Something went wrong");
@@ -336,6 +340,13 @@ Text AssistantText::FaultHelp(const AgentChatEntry& entry, StringView agent) noe
         return Text::Format(Loc("EditorAgent.FaultHelp.PicturesDropped",
                                 "{Agent} does not take pictures. It was told what they show."),
                             {{"Agent", SaidBy(agent)}});
+    case AgentChatFault::NotOffered:
+        return Text::Format(
+            Loc("EditorAgent.FaultHelp.NotOffered", "{Agent} uses its default instead."),
+            {{"Agent", SaidBy(agent)}});
+    case AgentChatFault::Damaged:
+        return Loc("EditorAgent.FaultHelp.Damaged",
+                   "The rest is shown. The editor may have closed while it was writing.");
     case AgentChatFault::None:
     case AgentChatFault::Reported:
     case AgentChatFault::StoppedEarly:
@@ -409,6 +420,14 @@ Text AssistantText::ChoiceName(const AgentChatOption& option,
     }
 
     return SaidBy(value);
+}
+
+Text AssistantText::OptionNote(const AgentChatOption& option) noexcept {
+    return option.kind == AgentChatOptionKind::Mode
+               ? Text(Loc("EditorAgent.Option.ModeNote",
+                          "Mode: what the agent may do without asking. What you allowed in the "
+                          "agent's own settings runs without asking in every mode."))
+               : OptionName(option);
 }
 
 Text AssistantText::ChoiceNote(const AgentChatOption& option,
@@ -545,6 +564,49 @@ Text AssistantText::AnswerName(const AgentChatRequest& request,
     }
 
     return SaidBy(answer.id.View());
+}
+
+Text AssistantText::Decision(const AgentChatDecision& decision) noexcept {
+    const bool asks = decision.kind == AgentChatRequestKind::Question;
+    const bool plans = decision.kind == AgentChatRequestKind::Plan;
+    switch (decision.outcome) {
+    case AgentChatOutcome::Withdrawn:
+        return Loc("EditorAgent.Decision.Withdrawn", "This ended before you answered");
+    case AgentChatOutcome::Declined:
+        return asks    ? Loc("EditorAgent.Decision.Skipped", "You skipped the question")
+               : plans ? Loc("EditorAgent.Decision.KeptPlanning", "You asked for a better plan")
+                       : Loc("EditorAgent.Decision.Declined", "You did not allow this");
+    case AgentChatOutcome::Allowed:
+    case AgentChatOutcome::AllowedInChat:
+        break;
+    }
+
+    if (asks) {
+        return Loc("EditorAgent.Decision.Answered", "You answered");
+    }
+
+    if (plans) {
+        return Loc("EditorAgent.Decision.Approved", "You approved the plan");
+    }
+
+    if (!decision.answer.IsEmpty()) {
+        return Text::Format(Loc("EditorAgent.Decision.Chose", "You chose \"{Answer}\""),
+                            {{"Answer", SaidBy(decision.answer.View())}});
+    }
+
+    return decision.outcome == AgentChatOutcome::AllowedInChat
+               ? Loc("EditorAgent.Decision.AllowedInChat", "You allowed this in this chat")
+               : Loc("EditorAgent.Decision.Allowed", "You allowed this once");
+}
+
+AssistantText::Mark AssistantText::DecisionMark(AgentChatOutcome outcome) noexcept {
+    const bool allowed =
+        outcome == AgentChatOutcome::Allowed || outcome == AgentChatOutcome::AllowedInChat;
+    return {allowed ? assistant_icons::Done : assistant_icons::Failed, AssistantStyle::Dim()};
+}
+
+Text AssistantText::MayNotSend() noexcept {
+    return Loc("EditorAgent.Turn.MayNotSend", "Wait until the agent is done, or stop it");
 }
 
 Text AssistantText::ChatTitle(const AgentChatSession& chat) noexcept {

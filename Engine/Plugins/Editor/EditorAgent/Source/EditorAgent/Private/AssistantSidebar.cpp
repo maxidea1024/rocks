@@ -52,14 +52,13 @@ SharedPtr<ui::Button> AssistantSidebar::ToolRow(ui::VectorImageKey icon, const T
     ui::StackSlot wide = ui::Fill(1);
     wide.alignment = ui::StackAlignment::Center;
     label = parts_.Label(name, AssistantStyle::Body(), ui::ColorRef{ui::ColorSource::Foreground});
-    parts_.Add(row,
-               parts_.Icon(icon, AssistantStyle::IconSize,
-                           ui::ColorRef{ui::ColorSource::Foreground}),
-               middle);
+    parts_.Add(
+        row, parts_.Icon(icon, AssistantStyle::IconSize, ui::ColorRef{ui::ColorSource::Foreground}),
+        middle);
     parts_.Add(row, label, wide);
-    auto button = parts_.ButtonOf(parts_.Sized(0, ToolHeight, row),
-                                  AssistantStyle::PlainButton(AssistantStyle::ChipRadius),
-                                  Move(onClicked));
+    auto button =
+        parts_.ButtonOf(parts_.Sized(0, ToolHeight, row),
+                        AssistantStyle::PlainButton(AssistantStyle::ChipRadius), Move(onClicked));
     if (button) {
         parts_.Check(button->SetContentPadding(ToolPadding));
         parts_.Name(button, name);
@@ -76,8 +75,8 @@ Result<void> AssistantSidebar::Build() noexcept {
     wide.alignment = ui::StackAlignment::Center;
 
     auto agent = parts_.Row(NarrowContentGap);
-    agentName_ = parts_.Label(Text(), AssistantStyle::Strong(),
-                              ui::ColorRef{ui::ColorSource::Foreground});
+    agentName_ =
+        parts_.Label(Text(), AssistantStyle::Strong(), ui::ColorRef{ui::ColorSource::Foreground});
     ui::StackSlot name = wide;
     name.before = ContentGap - NarrowContentGap;
     parts_.Add(agent,
@@ -97,22 +96,22 @@ Result<void> AssistantSidebar::Build() noexcept {
                                ui::MenuFill::CreateRaw(this, &AssistantSidebar::FillAgents));
     new_ = ToolRow(assistant_icons::NewChat, Loc("EditorAgent.Chats.New", "New Chat"), newName_,
                    Delegate<void()>::CreateLambda([this]() noexcept { actions_.NewChat(); }));
-    searchButton_ = ToolRow(assistant_icons::Search, Loc("EditorAgent.Chats.Search", "Search chats"),
-                            searchName_, Delegate<void()>::CreateLambda([this]() noexcept {
-                                actions_.ShowChats(true);
-                                SearchSoon();
-                            }));
+    searchButton_ =
+        ToolRow(assistant_icons::Search, Loc("EditorAgent.Chats.Search", "Search chats"),
+                searchName_, Delegate<void()>::CreateLambda([this]() noexcept {
+                    actions_.ShowChats(true);
+                    SearchSoon();
+                }));
 
     search_ = parts_.Make<ui::SearchBox>(parts_.Shaper(), parts_.GetPlatform());
     if (search_) {
-        parts_.Check(search_->Initialize(
-            {.hint = Loc("EditorAgent.Chats.Search", "Search chats"),
-             .fontSize = AssistantStyle::BodySize,
-             .onTextChanged =
-                 Delegate<void(StringView)>::CreateLambda([this](StringView text) noexcept {
-                     library_.SetSearch(text);
-                     limit_ = RowStep;
-                 })}));
+        parts_.Check(search_->Initialize({.hint = Loc("EditorAgent.Chats.Search", "Search chats"),
+                                          .fontSize = AssistantStyle::BodySize,
+                                          .onTextChanged = Delegate<void(StringView)>::CreateLambda(
+                                              [this](StringView text) noexcept {
+                                                  library_.SetSearch(text);
+                                                  limit_ = RowStep;
+                                              })}));
         // 알약 모양이다.
         ui::EditableTextBoxStyle style = search_->Box()->GetStyle();
         style.normal = ui::StyleBrush::RoundedBox(ui::ThemeSlot::Input, SearchRadius);
@@ -162,6 +161,8 @@ Result<void> AssistantSidebar::FillAgents(ui::MenuBuilder& menu) noexcept {
     const Span<const AgentChatAgent> agents = agents_.Agents();
     for (usize index = 0; index < agents.Size(); ++index) {
         // 설치되지 않은 것도 고를 수 있다. 고르면 창이 설치하는 법을 알려 준다.
+        String program(parts_.GetAllocator());
+        const bool installed = actions_.FindProgram(index, program);
         menu.AddEntry(
             Text::FromValue(agents[index].name.View()),
             {.execute = Delegate<void()>::CreateLambda(
@@ -170,9 +171,11 @@ Result<void> AssistantSidebar::FillAgents(ui::MenuBuilder& menu) noexcept {
                  [this, index]() noexcept { return agents_.ChosenIndex() == index; }),
              .check = ui::MenuCheckKind::Radio,
              .icon = assistant_icons::Agent,
-             .description = actions_.IsInstalled(index)
-                                ? Text()
-                                : Text(Loc("EditorAgent.Agents.Missing", "Not installed"))});
+             .toolTip = installed ? Text::FromValue(program.View())
+                                  : Text(Loc("EditorAgent.Agents.MissingTip",
+                                             "Choose it to see how to install it")),
+             .description =
+                 installed ? Text() : Text(Loc("EditorAgent.Agents.Missing", "Not installed"))});
     }
 
     menu.AddSeparator();
@@ -191,8 +194,8 @@ Result<void> AssistantSidebar::Collect(DateTime now, Array<Line>& out,
         // 아직 말하지 않은 대화는 목록에 없다. + 단추가 그것이다.
         const bool spoken =
             chat->IsSaved() || (chat->Chat() != nullptr && !chat->Chat()->Turns().IsEmpty());
-        const bool wanted = searching ? library_.Matches(*chat)
-                                      : chat->Record().agent.View() == library_.Agent();
+        const bool wanted =
+            searching ? library_.Matches(*chat) : chat->Record().agent.View() == library_.Agent();
         if (!spoken || !wanted) {
             continue;
         }
@@ -239,10 +242,9 @@ void AssistantSidebar::Rebuild(const Array<Line>& lines) noexcept {
     for (usize index = 0; index < lines.Size(); ++index) {
         const AssistantChatGroup group = lines[index].group;
         if (index == 0 || lines[index - 1].group != group) {
-            parts_.Add(list_, parts_.Pad(HeadingPadding,
-                                         parts_.Label(AssistantChatGroupName(group),
-                                                      AssistantStyle::Caption(),
-                                                      AssistantStyle::Dim())));
+            parts_.Add(list_, parts_.Pad(HeadingPadding, parts_.Label(AssistantChatGroupName(group),
+                                                                      AssistantStyle::Caption(),
+                                                                      AssistantStyle::Dim())));
         }
 
         const StringView id = lines[index].chat->Record().id.View();
@@ -328,8 +330,8 @@ Result<void> AssistantSidebar::Refresh(bool narrow, DateTime now) noexcept {
         searches_ = false;
         if (ui::Application* const application = ui::Application::Find(*this)) {
             // 초점을 주지 못해도 칸은 보이므로 누르면 된다.
-            static_cast<void>(application->SetFocus(application->LastInputUser(),
-                                                    search_->Box()->Editor()));
+            static_cast<void>(
+                application->SetFocus(application->LastInputUser(), search_->Box()->Editor()));
         }
     }
 

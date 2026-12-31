@@ -16,20 +16,20 @@ struct ToolName {
 };
 
 constexpr ToolName ToolNames[] = {
-    {"Read", AgentChatToolKind::Read},          {"Glob", AgentChatToolKind::Search},
-    {"Grep", AgentChatToolKind::Search},        {"Edit", AgentChatToolKind::Edit},
-    {"Write", AgentChatToolKind::Edit},         {"NotebookEdit", AgentChatToolKind::Edit},
-    {"Bash", AgentChatToolKind::Command},       {"PowerShell", AgentChatToolKind::Command},
-    {"WebSearch", AgentChatToolKind::Fetch},    {"WebFetch", AgentChatToolKind::Fetch},
+    {"Read", AgentChatToolKind::Read},       {"Glob", AgentChatToolKind::Search},
+    {"Grep", AgentChatToolKind::Search},     {"Edit", AgentChatToolKind::Edit},
+    {"Write", AgentChatToolKind::Edit},      {"NotebookEdit", AgentChatToolKind::Edit},
+    {"Bash", AgentChatToolKind::Command},    {"PowerShell", AgentChatToolKind::Command},
+    {"WebSearch", AgentChatToolKind::Fetch}, {"WebFetch", AgentChatToolKind::Fetch},
 };
 
 constexpr StringView PlanTool = "ExitPlanMode";
 constexpr StringView StepsTool = "TodoWrite";
 constexpr StringView QuestionTool = "AskUserQuestion";
 
-// 카드나 할 일 목록으로 보이므로 도구 줄로는 보이지 않는다.
+// 카드와 그 기록이나 할 일 목록으로 보이므로 도구 줄로는 보이지 않는다.
 bool IsHidden(StringView name) noexcept {
-    return name == PlanTool || name == StepsTool;
+    return name == PlanTool || name == StepsTool || name == QuestionTool;
 }
 
 Result<void> SetName(StringView name, AgentChatTool& tool) noexcept {
@@ -49,8 +49,7 @@ Result<void> SetName(StringView name, AgentChatTool& tool) noexcept {
 
 Result<void> ReadSteps(JsonValue todos, AgentChatSignalWriter& signals) noexcept {
     auto added = signals.Add(AgentChatSignalKind::Plan, {});
-    Result<void> read =
-        added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+    Result<void> read = added ? Result<void>::Success() : Result<void>::Failure(added.Error());
     for (usize index = 0; read && todos.IsArray() && index < todos.Size(); ++index) {
         const JsonValue todo = todos.At(index);
         const StringView status = AgentChatTextOf(todo.Find("status"));
@@ -203,9 +202,8 @@ Result<void> ReadProposal(JsonValue input, AgentChatRequest& request) noexcept {
     }
 
     if (read) {
-        read = change.after.TryAssign(content.IsString()
-                                          ? content.GetString()
-                                          : AgentChatTextOf(input.Find("new_string")));
+        read = change.after.TryAssign(
+            content.IsString() ? content.GetString() : AgentChatTextOf(input.Find("new_string")));
     }
 
     return read ? request.files.TryPushBack(Move(change)) : Move(read);
@@ -294,6 +292,48 @@ Result<void> AgentChatReadClaudeMessage(JsonValue message,
     }
 
     return read;
+}
+
+Result<void> AgentChatReadClaudeSubagent(StringView parent, JsonValue message,
+                                         AgentChatSignalWriter& signals) noexcept {
+    const JsonValue content = message.Find("content");
+    StringBuilder<512> lines(signals.allocator);
+    for (usize index = 0; content.IsArray() && index < content.Size(); ++index) {
+        const JsonValue block = content.At(index);
+        if (AgentChatTextOf(block.Find("type")) != "tool_use") {
+            continue;
+        }
+
+        AgentChatTool called(signals.allocator);
+        auto read = SetName(AgentChatTextOf(block.Find("name")), called);
+        if (read) {
+            read = AgentChatReadToolInput(block.Find("input"), called);
+        }
+
+        if (!read) {
+            return read;
+        }
+
+        const StringView subject = called.subject.View();
+        const usize end = subject.Find("\n");
+        lines.Append(called.name.View())
+            .Append(subject.IsEmpty() ? "" : " ")
+            .Append(end == IndexNone ? subject : subject.SliceBytes(0, end).TrimAscii())
+            .Append("\n");
+    }
+
+    if (lines.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    AgentChatTool tool(signals.allocator);
+    tool.tellsState = false;
+    Result<void> made = tool.id.TryAssign(parent);
+    if (made) {
+        made = tool.activity.TryAssign(lines.View());
+    }
+
+    return made ? signals.PutTool(Move(tool)) : Move(made);
 }
 
 Result<void> AgentChatReadClaudeResults(JsonValue root, AgentChatSignalWriter& signals) noexcept {

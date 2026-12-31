@@ -4,6 +4,7 @@
 #include "AgentChatOption.h"
 #include "AgentChatRecord.h"
 #include "AgentChatTurn.h"
+#include "AgentChatWaiting.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
@@ -11,8 +12,8 @@
 #include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
 
-// 대화를 디스크에 적는 형식이다(Docs/Design/EditorAgent/02-AssistantChat.ko.md 2.8절). 파일을 만지지
-// 않고 글만 다룬다. 읽는 글은 믿지 않는다. 모르는 이름은 건너뛰고 없는 값은 기본값이다.
+// 대화를 디스크에 적는 형식이다(Docs/Design/EditorAgent/02-AssistantChat.ko.md 2.8절). 파일을
+// 만지지 않고 글만 다룬다. 읽는 글은 믿지 않는다. 모르는 이름은 건너뛰고 없는 값은 기본값이다.
 namespace rocks::editor {
 
 // 형식의 판이다. 더 높은 판의 대화는 읽기만 한다.
@@ -50,6 +51,12 @@ Result<void> WriteAgentChatRecord(const AgentChatRecord& record, StringBuilderBa
 // id는 폴더의 이름이 정하므로 채우지 않는다. JSON이 아니면 CorruptData, 판이 더 높으면
 // Unsupported다.
 Result<void> ReadAgentChatRecord(StringView text, AgentChatRecord& out) noexcept;
+
+// waiting.json이다. 보내지 못하고 남은 말을 붙인 것까지 적는다.
+Result<void> WriteAgentChatWaiting(Span<const AgentChatWaiting> waiting,
+                                   StringBuilderBase& out) noexcept;
+// JSON이 아니면 CorruptData다.
+Result<void> ReadAgentChatWaiting(StringView text, Array<AgentChatWaiting>& out) noexcept;
 
 // 에이전트마다 마지막으로 받은 선택의 목록이다. 새 대화가 목록을 받기 전에 보인다.
 struct AgentChatKnownOptions {

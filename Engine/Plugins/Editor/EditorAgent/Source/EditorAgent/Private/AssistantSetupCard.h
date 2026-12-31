@@ -21,6 +21,8 @@ public:
         Delegate<void()> allow;
         // 다시 찾아본다.
         Delegate<void()> check;
+        // 다른 에디터가 놓은 대화를 이 에디터가 맡는다.
+        Delegate<void()> takeOver;
         // 지금 고른 에이전트가 이 대화를 잇는다.
         Delegate<void()> adopt;
     };

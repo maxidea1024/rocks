@@ -146,6 +146,51 @@ TEST(AgentChatAcp_AsksForPermission) {
     CHECK(scene.link.TookSent("\"code\":-32601"));
 }
 
+TEST(AgentChatAcp_TellsWhyItWasDeclined) {
+    ChatScene scene(true);
+    REQUIRE(scene.Send("hello"));
+    REQUIRE(scene.Ready());
+    REQUIRE(scene.Hear(
+        R"({"jsonrpc":"2.0","id":7,"method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"t","title":"rm file","kind":"execute"},"options":[{"optionId":"y","kind":"allow_once"},{"optionId":"n","kind":"reject_once"}]}})"));
+    REQUIRE(scene.chat.Requests().Size() == 1);
+    REQUIRE(scene.Send("later"));
+    // 이 규약은 까닭을 받지 않으므로 다음 말로 보낸다. 기다리던 말보다 앞선다.
+    scene.chat.Answer(scene.chat.Requests()[0].number, 1, "use git");
+    CHECK(scene.link.TookSent(R"("optionId":"n")"));
+    REQUIRE(scene.chat.Waiting().Size() == 2);
+    CHECK(scene.chat.Waiting()[0].text.View() == "use git");
+    // 거절하면 차례를 취소로 끝내는 에이전트도 있다. 사용자가 멈춘 것과 다르다.
+    REQUIRE(scene.FinishTurnAs("cancelled"));
+    CHECK(scene.chat.EndedByDecline());
+    REQUIRE(scene.chat.SendWaiting());
+    CHECK(scene.link.TookSent("use git"));
+    CHECK(!scene.chat.EndedByDecline());
+    scene.chat.Stop();
+    REQUIRE(scene.FinishTurnAs("cancelled"));
+    CHECK(!scene.chat.EndedByDecline());
+}
+
+TEST(AgentChatAcp_TellsWhatIsNotOffered) {
+    ChatScene scene(true);
+    REQUIRE(scene.chat.Choose("m", "gone"));
+    REQUIRE(scene.Send("hello"));
+    REQUIRE(scene.ReplyToAcp(R"({"protocolVersion":1})"));
+    REQUIRE(scene.ReplyToAcp(
+        R"({"sessionId":"s1","configOptions":[{"id":"m","name":"Model","category":"model","currentValue":"big","options":[{"value":"big","name":"Big"},{"value":"small","name":"Small"}]}]})"));
+    usize told = 0;
+    for (const editor::AgentChatEntry& entry : scene.chat.Entries()) {
+        if (entry.kind == AgentChatEntryKind::Notice && entry.fault == AgentChatFault::NotOffered) {
+            ++told;
+            CHECK(entry.text.View() == "gone");
+        }
+    }
+
+    CHECK(told == 1);
+    CHECK(scene.chat.Option("m")->current.View() == "big");
+    // 말은 그대로 간다.
+    CHECK(scene.link.TookSent("\"method\":\"session/prompt\""));
+}
+
 TEST(AgentChatAcp_EndsAgentThatCannotStop) {
     ChatScene scene(true);
     REQUIRE(scene.Send("hello"));

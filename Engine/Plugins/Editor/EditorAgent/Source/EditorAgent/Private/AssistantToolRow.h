@@ -22,13 +22,14 @@ public:
 private:
     // 에이전트가 본 그림이다. 접혀 있어도 보인다.
     void ShowPicture(const AgentChatEntry& entry) noexcept;
-    void FillDetails(const AgentChatTool& tool) noexcept;
+    void FillDetails(const AgentChatEntry& entry) noexcept;
 
     uint64 entry_;
     uint32 shown_ = 0;
     bool open_ = false;
     String input_;
     String output_;
+    String activity_;
     SharedPtr<ui::VerticalStack> stack_;
     SharedPtr<ui::Button> head_;
     SharedPtr<ui::Frame> icon_;

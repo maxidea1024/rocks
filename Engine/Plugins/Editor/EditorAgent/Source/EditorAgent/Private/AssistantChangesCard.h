@@ -43,6 +43,7 @@ private:
     };
 
     // 파일을 읽어 상태를 적는다. 대화가 그대로면 앞에 읽은 것을 쓴다.
+    usize AppliedFiles() const noexcept;
     void ReadFiles(const AgentChat& chat, const AgentChatEntry& entry) noexcept;
     uint64 Shape(const AgentChatEntry& entry, const AgentChangeSummary& summary,
                  AgentReversalBlock block, bool open) const noexcept;
@@ -52,11 +53,16 @@ private:
     void AddLevel(const AgentChangeSummary& summary, const List& list) noexcept;
     void AddActor(const AgentChangeSummary& summary, const AgentChangeGroup& group,
                   const List& list) noexcept;
-    void AddLine(const AgentChangeSummary& summary, const AgentChangeLine& line,
+    // actor는 이 줄이 속한 Actor다. 레벨에 없으면 0이고 누를 수 없다.
+    void AddLine(const AgentChangeSummary& summary, const AgentChangeLine& line, uint32 actor,
                  const List& list) noexcept;
-    void AddFiles(const AgentChatEntry& entry, const List& list) noexcept;
+    void AddFiles(const AgentChatEntry& entry, const AgentChangeSummary& summary,
+                  const List& list) noexcept;
     void AddUndo(const AgentChangeSummary& summary, AgentReversalBlock block,
                  const SharedPtr<ui::HorizontalStack>& row) noexcept;
+    // 레벨과 파일을, 또는 파일 여럿을 한 번에 되돌리는 단추다. 한 번에 할 것이 없으면 없다.
+    void AddUndoAll(const AgentChangeSummary& summary, AgentReversalBlock block,
+                    const SharedPtr<ui::HorizontalStack>& row) noexcept;
     void AddSelected(const AgentChangeSummary& summary, AgentReversalBlock block,
                      const SharedPtr<ui::HorizontalStack>& row) noexcept;
 
@@ -82,6 +88,8 @@ private:
     uint64 shape_ = 0;
     uint64 filesSeen_ = 0;
     bool isBuilt_ = false;
+    // 일하는 동안에는 파일도 되돌리지 않는다.
+    bool isWorking_ = false;
     bool isReviewing_ = false;
     bool canUndoSelected_ = false;
 };

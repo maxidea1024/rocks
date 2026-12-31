@@ -313,9 +313,12 @@ Result<void> AgentChatClaudeDialect::Read(StringView line, Array<AgentChatSignal
         return ReadFinish(root, writer);
     }
 
-    // 하위 에이전트의 말이다. 부른 도구의 결과로 온다.
-    if (!AgentChatTextOf(root.Find("parent_tool_use_id")).IsEmpty()) {
-        return Result<void>::Success();
+    // 하위 에이전트의 말이다. 말은 부른 도구의 결과로 오므로 무엇을 부르는지만 그 도구에 적는다.
+    if (const StringView parent = AgentChatTextOf(root.Find("parent_tool_use_id"));
+        !parent.IsEmpty()) {
+        return type == "assistant"
+                   ? AgentChatReadClaudeSubagent(parent, root.Find("message"), writer)
+                   : Result<void>::Success();
     }
 
     if (type == "stream_event") {
@@ -594,7 +597,7 @@ Result<void> AgentChatClaudeDialect::ReadFinish(JsonValue root,
     AgentChatSignal& signal = *added.Value();
     const JsonValue usage = root.Find("usage");
     signal.cancelled = cancelled;
-    signal.fault = !failed                    ? AgentChatFault::None
+    signal.fault = !failed                     ? AgentChatFault::None
                    : reason.Contains("/login") ? AgentChatFault::SignIn
                                                : AgentChatFault::Reported;
     // 로그인은 다시 띄워야 읽는다.

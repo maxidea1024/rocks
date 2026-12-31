@@ -72,6 +72,7 @@ void AgentChat::Apply(AgentChatSignal& signal) noexcept {
     case AgentChatSignalKind::AskWithdrawn:
         for (usize index = 0; index < requests_.Size(); ++index) {
             if (requests_[index].key.View() == text) {
+                RecordDecision(requests_[index], AgentChatOutcome::Withdrawn, {}, {});
                 // 범위가 맞으므로 실패하지 않는다.
                 static_cast<void>(requests_.TryRemoveAt(index));
                 break;
@@ -211,7 +212,7 @@ void AgentChat::ApplyRequest(AgentChatRequest&& request) noexcept {
 
     if (allowed) {
         // 첫 답은 늘 한 번 허락이다(AgentChatReadClaudeAsk).
-        Answer(number, 0, {});
+        Respond(number, 0, {}, false);
     }
 }
 

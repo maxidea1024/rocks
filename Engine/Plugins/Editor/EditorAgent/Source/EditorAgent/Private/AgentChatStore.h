@@ -16,7 +16,8 @@ namespace rocks::editor {
 // 프로젝트 하나의 대화들을 두는 폴더다(Docs/Design/EditorAgent/02-AssistantChat.ko.md 2.8절).
 //
 //   <사용자 데이터>/Rocks/Assistant/options.json
-//   <사용자 데이터>/Rocks/Assistant/<프로젝트>/<대화>/{chat.json, log.jsonl, images/, lock}
+//   <사용자 데이터>/Rocks/Assistant/<프로젝트>/<대화>/{chat.json, log.jsonl,
+//       waiting.json, images/, lock}
 //
 // 읽기는 바로 하고 쓰기는 AgentChatDisk의 스레드가 한다. 읽기 전에 그 대화의 쓰기가 끝나 있어야
 // 하므로 같은 실행에서 쓴 것을 다시 읽지 않는다.
@@ -54,6 +55,9 @@ public:
     // 지금까지 맡긴 쓰기가 끝날 때까지 기다린다.
     void Flush() noexcept;
     void AppendLog(const AgentChatRecord& record, StringView lines) noexcept;
+    // 보내지 못하고 남은 말이다. 없으면 비어 있다.
+    Result<void> ReadWaiting(const AgentChatRecord& record, Array<AgentChatWaiting>& out) noexcept;
+    void SaveWaiting(const AgentChatRecord& record, Span<const AgentChatWaiting> waiting) noexcept;
     void SaveImages(const AgentChatRecord& record, const AgentChatEntry& entry) noexcept;
     void Remove(const AgentChatRecord& record) noexcept;
 
