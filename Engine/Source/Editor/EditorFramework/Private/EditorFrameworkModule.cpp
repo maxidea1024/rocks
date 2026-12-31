@@ -127,6 +127,7 @@
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <Platform/Clock.h>
+#include <Core/FileError.h>
 #include <Platform/File.h>
 #include <PlatformWindow/Window.h>
 #include <Projects/ProjectPluginSet.h>
@@ -2102,6 +2103,33 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
 
         if (args.selfTestList) {
             return ExitCode(ShellExit::Success);
+        }
+
+        if (!args.selfTestType.IsEmpty() && !selfTestPlan.Value().IsChosen("Panels")) {
+            Log::Error(LogEditorFramework,
+                       "--self-test-type is only used by the Panels check, which was not chosen");
+            return ExitCode(ShellExit::InvalidArguments);
+        }
+    }
+
+    // 같은 폴더를 쓰는 두 self-test는 서로의 프로젝트를 지운다.
+    platform::FileLock selfTestLock;
+    if (args.selfTest) {
+        StringBuilder<> lockPath(*args.allocator);
+        const StringView folder = ShellOutputFolder();
+        lockPath.Append(folder).Append("/SelfTest.lock");
+        platform::FileStatus locked = platform::MakeDirectoryTree(
+            platform::PhysicalFileSystem(), folder.Data(), folder.ByteCount());
+        if (locked) {
+            locked = selfTestLock.Acquire(lockPath.View().Data(), lockPath.ByteCount(), 0);
+        }
+
+        if (!locked) {
+            Log::Error(LogEditorFramework,
+                       "Another self-test may be using '{Folder}' ({Error}); give this one its own "
+                       "--self-test-folder",
+                       folder, ErrorCodeName(FileErrorCode(locked)));
+            return ExitCode(ShellExit::InvalidArguments);
         }
     }
 

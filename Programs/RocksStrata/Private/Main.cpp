@@ -143,6 +143,26 @@ rocks::StringView ArgumentValue(rocks::Span<const rocks::StringView> arguments,
     return {};
 }
 
+// 값을 빠뜨린 self-test 인자가 없는지다(RocksStrata 16.15절). `--self-test-only=`나
+// `--self-test-only Tryout`을 못 본 척하면 고른 것 대신 전부를 돈다.
+bool HasSelfTestValues(rocks::Span<const rocks::StringView> arguments) noexcept {
+    constexpr rocks::StringView Prefixes[] = {SelfTestTypeArgument, SelfTestScriptsArgument,
+                                              SelfTestOnlyArgument, SelfTestSkipArgument,
+                                              SelfTestPartArgument, SelfTestFolderArgument};
+    for (const rocks::StringView argument : arguments) {
+        for (const rocks::StringView prefix : Prefixes) {
+            if (argument == prefix || argument == prefix.SliceBytes(0, prefix.ByteCount() - 1)) {
+                rocks::Log::Error(rocks::editor::LogRocksStrata,
+                                  "{Argument} has no value; write it as {Prefix}<value>", argument,
+                                  prefix);
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 // 호스트 범위 진행 중계다(Docs/Design/RocksStrata 28장 STD98, ProgressReporting 7.1절). 켜지
 // 못하면 Warning이고 끄지 않는다.
 class StrataProgressHub {
@@ -551,6 +571,10 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     args.frameStats = HasArgument(arguments, FrameStatsArgument);
     args.graphicsValidation = HasArgument(arguments, GraphicsValidationArgument);
     args.gpuValidation = HasArgument(arguments, GpuValidationArgument);
+    if (!HasSelfTestValues(arguments)) {
+        return rocks::editor::ShellInvalidArgumentsExitCode;
+    }
+
     args.selfTestType = ArgumentValue(arguments, SelfTestTypeArgument);
     args.selfTestScripts = ArgumentValue(arguments, SelfTestScriptsArgument);
     args.selfTestOnly = ArgumentValue(arguments, SelfTestOnlyArgument);

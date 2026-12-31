@@ -2457,6 +2457,7 @@ void CheckMaterialCopy(Allocator& allocator, ui::UiWindowSet& windows, ShellAsse
                        AssetKindRegistry& kinds, ShellAssetEditors* editors,
                        const ShellExtensions& extensions, const auto& expect) noexcept {
     if (editors == nullptr) {
+        expect(false, "the material copy has its editor host");
         return;
     }
 
@@ -2541,6 +2542,7 @@ void CheckMaterialWindow(Allocator& allocator, ui::UiWindowSet& windows, ShellAs
                          AssetKindRegistry& kinds, ShellAssetEditors* assetEditors,
                          const ShellExtensions& extensions, const auto& expect) noexcept {
     if (assetEditors == nullptr) {
+        expect(false, "the material window has its editor host");
         return;
     }
 
@@ -2685,6 +2687,7 @@ void CheckEngineTestMaterial(Allocator& allocator, ui::UiWindowSet& windows, She
                              AssetKindRegistry& kinds, ShellAssetEditors* assetEditors,
                              GraphEditing* graphs, const auto& expect) noexcept {
     if (assetEditors == nullptr) {
+        expect(false, "the engine test material has its editor host");
         return;
     }
 
@@ -2741,6 +2744,7 @@ void CheckNewMaterial(Allocator& allocator, ui::UiWindowSet& windows, ShellAsset
                       AssetKindRegistry& kinds, ShellAssetEditors* assetEditors,
                       GraphEditing* graphs, const auto& expect) noexcept {
     if (assetEditors == nullptr) {
+        expect(false, "the new material has its editor host");
         return;
     }
 
@@ -3891,6 +3895,11 @@ void CheckMeshPreviews(Allocator& allocator, ui::UiWindowSet& windows, ShellAsse
                        AssetKindRegistry& kinds, ShellAssetEditors* assetEditors,
                        const ShellExtensions& extensions, ShellSceneRendering& scenes,
                        ShellSelfTestPlan& plan, const auto& expect) noexcept {
+    // 다른 검사는 모두 MeshPreview.Import에 기댄다.
+    if (!plan.IsChosen("MeshPreview.StaticMesh") && !plan.IsChosen("MeshPreview.Import")) {
+        return;
+    }
+
     RenderSceneConnection* connection = scenes.SceneConnection();
     if (assetEditors == nullptr || connection == nullptr) {
         expect(false, "the mesh previews have their editor host and scene connection");

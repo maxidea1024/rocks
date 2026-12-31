@@ -61,7 +61,7 @@ constexpr ShellSelfTestCheck Checks[] = {
     {.name = "NewAsset.InputAction", .scratchOnly = true},
     {.name = "NewAsset.InputContext", .scratchOnly = true},
     {.name = "NewAsset.HapticEffect", .scratchOnly = true},
-    {.name = "SampleAssets", .scratchOnly = true, .needs = "NewAsset.SoundGraph"},
+    {.name = "SampleAssets", .scratchOnly = true, .needs = {"NewAsset.SoundGraph"}},
     {.name = "NewAssetQuestions", .seconds = 2, .scratchOnly = true},
     {.name = "Dialogs.OpenLevel"},
     {.name = "Dialogs.NewLevel"},
@@ -72,9 +72,15 @@ constexpr ShellSelfTestCheck Checks[] = {
     {.name = "AssetSource", .scratchOnly = true},
     {.name = "Tryout", .seconds = 45, .scratchOnly = true},
     {.name = "Level", .seconds = 20, .scratchOnly = true},
-    {.name = "Level.Tryout", .seconds = 650, .scratchOnly = true, .needs = "Level"},
-    {.name = "Level.Picture", .seconds = 10, .scratchOnly = true, .needs = "Level"},
-    {.name = "Level.Viewport", .seconds = 400, .scratchOnly = true, .needs = "Level"},
+    {.name = "Level.Tryout",
+     .seconds = 650,
+     .scratchOnly = true,
+     .needs = {"Level", "NewAsset.SoundGraph"}},
+    {.name = "Level.Picture", .seconds = 10, .scratchOnly = true, .needs = {"Level"}},
+    {.name = "Level.Viewport",
+     .seconds = 400,
+     .scratchOnly = true,
+     .needs = {"Level", "NewAsset.SoundGraph"}},
     {.name = "AssetRefresh", .seconds = 200, .scratchOnly = true},
     {.name = "MissingReferences", .seconds = 2, .scratchOnly = true},
     {.name = "CurveCells", .seconds = 2, .scratchOnly = true},
@@ -86,15 +92,15 @@ constexpr ShellSelfTestCheck Checks[] = {
     {.name = "MeshPreview.SkeletalMesh",
      .seconds = 470,
      .scratchOnly = true,
-     .needs = "MeshPreview.Import"},
+     .needs = {"MeshPreview.Import"}},
     {.name = "Sample.AnimationGraph",
      .seconds = 72,
      .scratchOnly = true,
-     .needs = "MeshPreview.Import"},
+     .needs = {"MeshPreview.Import"}},
     {.name = "Sample.AnimationComposition",
      .seconds = 45,
      .scratchOnly = true,
-     .needs = "MeshPreview.Import"},
+     .needs = {"MeshPreview.Import"}},
     {.name = "Preview.Texture", .seconds = 5, .scratchOnly = true},
     {.name = "Preview.TextureCube", .seconds = 5, .scratchOnly = true},
     {.name = "Preview.Material", .seconds = 50, .scratchOnly = true},
@@ -204,27 +210,29 @@ Result<void> ShellSelfTestPlan::AddNeeds(Span<const bool> skipped) noexcept {
     // 기대는 것은 표에서 더 앞에 있으므로 뒤에서 한 번 훑으면 된다.
     for (usize left = checks_.Size(); left > 0; --left) {
         const ShellSelfTestCheck& check = checks_[left - 1];
-        if (states_[left - 1] == State::Left || check.needs.IsEmpty()) {
-            continue;
-        }
+        for (const StringView need : check.needs) {
+            if (states_[left - 1] == State::Left || need.IsEmpty()) {
+                continue;
+            }
 
-        const usize needed = Find(check.needs);
-        if (needed >= left - 1) {
-            Log::Error(LogEditorFramework,
-                       "The self-test check {Name} needs {Needed}, which is not before it",
-                       check.name, check.needs);
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
+            const usize needed = Find(need);
+            if (needed >= left - 1) {
+                Log::Error(LogEditorFramework,
+                           "The self-test check {Name} needs {Needed}, which is not before it",
+                           check.name, need);
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
 
-        if (needed < skipped.Size() && skipped[needed]) {
-            Log::Error(LogEditorFramework,
-                       "The self-test check {Name} needs {Needed}, which --self-test-skip leaves "
-                       "out",
-                       check.name, check.needs);
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
+            if (skipped[needed]) {
+                Log::Error(LogEditorFramework,
+                           "The self-test check {Name} needs {Needed}, which --self-test-skip "
+                           "leaves out",
+                           check.name, need);
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
 
-        states_[needed] = State::Chosen;
+            states_[needed] = State::Chosen;
+        }
     }
 
     return Result<void>::Success();
@@ -256,7 +264,9 @@ Result<void> ShellSelfTestPlan::KeepPart(Allocator& allocator, StringView part) 
     Array<bool> runs(allocator);
     Array<uint32> loads(allocator);
     Array<bool> placed(allocator);
-    if (!runs.TryResize(parts * size) || !loads.TryResize(parts) || !placed.TryResize(size)) {
+    Array<bool> group(allocator);
+    if (!runs.TryResize(parts * size) || !loads.TryResize(parts) || !placed.TryResize(size) ||
+        !group.TryResize(size)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -268,13 +278,28 @@ Result<void> ShellSelfTestPlan::KeepPart(Allocator& allocator, StringView part) 
         load = 0;
     }
 
-    // 몫 at에 검사 index를 더할 때 늘어나는 시간이다. take가 참이면 정말 넣는다.
+    // 몫 at에 검사 index와 그것이 기대는 것을 더할 때 늘어나는 시간이다. take가 참이면 정말 넣는다.
     const auto add = [&](usize at, usize index, bool take) noexcept {
+        for (bool& member : group) {
+            member = false;
+        }
+
         uint32 cost = 0;
-        for (usize next = index; next < size;
-             next = checks_[next].needs.IsEmpty() ? size : Find(checks_[next].needs)) {
-            bool& run = runs[at * size + next];
-            cost += run ? 0 : checks_[next].seconds;
+        group[index] = true;
+        // 기대는 것은 더 앞에 있다.
+        for (usize left = index + 1; left > 0; --left) {
+            if (!group[left - 1]) {
+                continue;
+            }
+
+            for (const StringView need : checks_[left - 1].needs) {
+                if (!need.IsEmpty()) {
+                    group[Find(need)] = true;
+                }
+            }
+
+            bool& run = runs[at * size + left - 1];
+            cost += run ? 0 : checks_[left - 1].seconds;
             run = run || take;
         }
 

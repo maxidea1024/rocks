@@ -15,8 +15,9 @@ struct ShellSelfTestCheck {
     uint32 seconds = 1;
     // self-test가 만든 프로젝트에서만 있는 검사다(콘텐츠를 바꾼다).
     bool scratchOnly = false;
-    // 앞서 돌아야 하는 검사다(그것이 만든 것을 쓴다). 표에서 더 앞에 있다.
-    StringView needs{};
+    // 앞서 돌아야 하는 검사들이다(그것이 만든 것을 쓴다). 표에서 더 앞에 있다. 빈 칸은 없는 것이다.
+    static constexpr usize MaxNeeds = 2;
+    StringView needs[MaxNeeds]{};
 };
 
 // self-test를 고르는 인자다. 명령줄의 글 그대로다.

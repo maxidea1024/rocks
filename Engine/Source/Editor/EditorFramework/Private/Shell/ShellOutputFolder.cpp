@@ -16,9 +16,18 @@ constexpr StringView MissingPart = "/SelfTestProject/MissingProject";
 class FolderPath {
 public:
     void Set(StringView folder, StringView part) noexcept {
-        platform::MemoryCopy(bytes_, folder.Data(), folder.ByteCount());
-        platform::MemoryCopy(bytes_ + folder.ByteCount(), part.Data(), part.ByteCount());
-        size_ = folder.ByteCount() + part.ByteCount();
+        size_ = folder.ByteCount();
+        for (usize index = 0; index < size_; ++index) {
+            bytes_[index] = folder.Data()[index] == '\\' ? '/' : folder.Data()[index];
+        }
+
+        // 끝의 /를 떼되 드라이브나 파일 시스템의 뿌리는 남긴다.
+        while (size_ > 1 && bytes_[size_ - 1] == '/' && bytes_[size_ - 2] != ':') {
+            --size_;
+        }
+
+        platform::MemoryCopy(bytes_ + size_, part.Data(), part.ByteCount());
+        size_ += part.ByteCount();
     }
 
     StringView View() const noexcept {
