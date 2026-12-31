@@ -1,4 +1,5 @@
 #include <Core/Diagnostics/Log.h>
+#include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Menus/MakeCommandAction.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuHeading.h>
@@ -78,6 +79,18 @@ Result<void> MenuBuilder::AddRow(const Text& label, MenuAction&& action, KeyChor
         keys = Move(made.Value());
     }
 
+    SharedPtr<TextLabel> description;
+    if (!action.description.IsEmpty()) {
+        FontStyle small = style.label.font;
+        small.size = SmallFontSize;
+        auto made = context_->MakeLabel(action.description, small);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        description = Move(made.Value());
+    }
+
     Allocator& allocator = context_->GetAllocator();
     auto row = SharedPtr<MenuRow>::TryMake(allocator, allocator, context_);
     if (!row) {
@@ -86,6 +99,7 @@ Result<void> MenuBuilder::AddRow(const Text& label, MenuAction&& action, KeyChor
 
     auto built = row.Value()->Construct({.label = Move(text.Value()),
                                          .keybinding = Move(keys),
+                                         .description = Move(description),
                                          .check = action.check,
                                          .isChecked = Move(action.isChecked),
                                          .canExecute = Move(action.canExecute),

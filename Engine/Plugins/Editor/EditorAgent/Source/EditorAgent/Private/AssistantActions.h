@@ -1,0 +1,52 @@
+#pragma once
+
+#include "AgentChatEntry.h"
+
+#include <Base/Types.h>
+#include <Core/Text/StringView.h>
+
+namespace rocks::editor {
+
+// 대화의 요소가 창에 시키는 일이다. 요소는 대화를 직접 바꾸지 않는다. 단추를 누른 자리에서 화면을
+// 다시 만들면 누른 단추가 그 안에서 사라지므로, 여기서는 대화만 바꾸고 화면은 다음 프레임에
+// 맞춘다.
+//
+// 번호는 AgentChat의 것이다. 이미 없어진 것이면 아무 일도 없다.
+class AssistantActions {
+public:
+    virtual void SetFold(uint64 entry, AgentChatFold fold) noexcept = 0;
+    virtual void SetCardFold(uint64 entry, AgentChatFold fold) noexcept = 0;
+
+    virtual void Answer(uint64 request, usize answer, StringView note) noexcept = 0;
+    virtual void SetQuestionAnswer(uint64 request, usize question, StringView text) noexcept = 0;
+
+    virtual void Copy(StringView text) noexcept = 0;
+    // 답 하나를 이룬 글을 모두 복사한다.
+    virtual void CopyAnswer(uint64 turn) noexcept = 0;
+    // 보낸 글을 입력 칸으로 옮긴다.
+    virtual void EditMessage(uint64 entry) noexcept = 0;
+    // 같은 말을 다시 보낸다. undoFirst면 그 차례가 레벨에 한 일을 먼저 되돌린다.
+    virtual void Retry(uint64 turn, bool undoFirst) noexcept = 0;
+    virtual bool CanRetry(uint64 turn) const noexcept = 0;
+    // 되돌릴 레벨 변경이 그 차례에 있는지다.
+    virtual bool HasUndoableChanges(uint64 turn) const noexcept = 0;
+
+    // Changes 항목의 레벨 편집을 되돌린다.
+    virtual void UndoChanges(uint64 entry) noexcept = 0;
+    virtual bool CanUndoChanges(uint64 entry) const noexcept = 0;
+    virtual void RevertFile(uint64 entry, usize file) noexcept = 0;
+    virtual bool CanRevertFile(uint64 entry, usize file) const noexcept = 0;
+    // 레벨에서 고르고 카메라를 옮긴다. id는 AgentObjectIds의 번호다.
+    virtual void ShowObject(uint32 id) noexcept = 0;
+    virtual void OpenFile(StringView path) noexcept = 0;
+    virtual void OpenLink(StringView href) noexcept = 0;
+
+    virtual void Reconnect() noexcept = 0;
+    virtual void OpenLog() noexcept = 0;
+    virtual void OpenSettings() noexcept = 0;
+
+protected:
+    ~AssistantActions() = default;
+};
+
+} // namespace rocks::editor

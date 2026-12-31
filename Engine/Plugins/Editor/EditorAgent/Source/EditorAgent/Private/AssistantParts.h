@@ -1,0 +1,163 @@
+#pragma once
+
+#include "AssistantMenu.h"
+
+#include <Core/Delegate.h>
+#include <Core/Math/Vector2.h>
+#include <Core/Math/Vector4.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Result.h>
+#include <Core/Text/StringView.h>
+#include <Localization/Text.h>
+#include <UiCore/ColorRef.h>
+#include <UiCore/Styles/ButtonStyle.h>
+#include <UiCore/Styles/FontStyle.h>
+#include <UiCore/Styles/StyleBrush.h>
+#include <UiCore/VectorImageKey.h>
+#include <UiFramework/Application/Platform.h>
+#include <UiFramework/Layout/StackPanel.h>
+
+namespace rocks::ui {
+
+class Button;
+class Element;
+class Frame;
+class HorizontalStack;
+class RichText;
+class SizeBox;
+class TextLabel;
+class TextShaper;
+class VerticalStack;
+
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+// Assistant 창의 요소를 짓는다. 첫 오류를 기억하고, 그 뒤의 부름은 아무 일도 하지 않고 nullptr을
+// 돌려준다. nullptr을 받아도 되므로 하나하나 확인하지 않고 끝에서 Take로 한 번만 본다.
+//
+// 게임 스레드 전용이다.
+//
+// 사용 예:
+//   auto row = parts.Row(6);
+//   parts.Add(row, parts.Icon(assistant_icons::Clock));
+//   parts.Add(row, parts.Label(title, AssistantStyle::Body()), ui::Fill(1));
+//   return parts.Take();
+class AssistantParts final {
+public:
+    using Click = Delegate<void()>;
+
+    AssistantParts(Allocator& allocator, SharedPtr<ui::TextShaper> shaper,
+                   ui::Platform platform) noexcept;
+    ~AssistantParts() noexcept;
+    AssistantParts(const AssistantParts&) = delete;
+    AssistantParts& operator=(const AssistantParts&) = delete;
+
+    Allocator& GetAllocator() const noexcept {
+        return allocator_;
+    }
+
+    const SharedPtr<ui::TextShaper>& Shaper() const noexcept {
+        return shaper_;
+    }
+
+    const ui::Platform& GetPlatform() const noexcept {
+        return platform_;
+    }
+
+    // 실패면 기억한다. 지금까지 실패가 없었으면 참이다.
+    bool Check(Result<void> result) noexcept;
+
+    bool IsGood() const noexcept {
+        return good_;
+    }
+
+    // 기억한 결과를 꺼낸다. 다음부터는 새로 센다.
+    Result<void> Take() noexcept;
+
+    // T를 만든다. T의 생성자는 allocator를 첫 인자로 받는다.
+    template <typename T, typename... Args>
+    SharedPtr<T> Make(Args&&... args) noexcept {
+        if (!good_) {
+            return {};
+        }
+
+        auto made = SharedPtr<T>::TryMake(allocator_, allocator_, static_cast<Args&&>(args)...);
+        if (!made) {
+            Fail(made.Error());
+            return {};
+        }
+
+        return static_cast<SharedPtr<T>&&>(made.Value());
+    }
+
+    // ---- 배치 ----
+
+    SharedPtr<ui::VerticalStack> Column(float spacing = 0) noexcept;
+    SharedPtr<ui::HorizontalStack> Row(float spacing = 0) noexcept;
+    void Add(const SharedPtr<ui::StackPanel>& stack, const SharedPtr<ui::Element>& child,
+             const ui::StackSlot& slot = {}) noexcept;
+    SharedPtr<ui::Frame> Box(const ui::StyleBrush& brush, Vec4 padding,
+                             const SharedPtr<ui::Element>& child) noexcept;
+    // 여백만 준다.
+    SharedPtr<ui::Frame> Pad(Vec4 padding, const SharedPtr<ui::Element>& child) noexcept;
+    // 0이면 내용의 크기다. 폭에 맞춰 높이가 바뀌는 글은 넣지 않는다.
+    SharedPtr<ui::SizeBox> Sized(float width, float height,
+                                 const SharedPtr<ui::Element>& child) noexcept;
+    // 높이 1의 가로선이다.
+    SharedPtr<ui::Frame> Line() noexcept;
+
+    // ---- 글 ----
+
+    // 한 줄이다. 넘치면 말줄임표로 줄이고 툴팁에 전체를 보인다.
+    SharedPtr<ui::TextLabel> Label(const Text& text, const ui::FontStyle& font,
+                                   ui::ColorRef color) noexcept;
+    // 폭에 맞춰 줄을 바꾼다.
+    SharedPtr<ui::TextLabel> Paragraph(const Text& text, const ui::FontStyle& font,
+                                       ui::ColorRef color) noexcept;
+    // 줄을 바꾸고 마우스로 골라 복사할 수 있다. text는 꾸밈이 없는 글이다.
+    SharedPtr<ui::RichText> Selectable(StringView text, const ui::FontStyle& font,
+                                       ui::ColorRef color) noexcept;
+    void SetSelectable(const SharedPtr<ui::RichText>& target, StringView text) noexcept;
+    // Label이나 Paragraph가 만든 것의 글을 바꾼다. font는 만들 때의 것이다.
+    void SetText(const SharedPtr<ui::TextLabel>& label, const Text& text,
+                 const ui::FontStyle& font) noexcept;
+
+    // ---- 그림과 단추 ----
+
+    SharedPtr<ui::Frame> Icon(ui::VectorImageKey key, float size, ui::ColorRef color) noexcept;
+    void SetIcon(const SharedPtr<ui::Frame>& icon, ui::VectorImageKey key, float size,
+                 ui::ColorRef color) noexcept;
+    // 일하는 중임을 보이는 도는 표시다.
+    SharedPtr<ui::Element> Spinner(float size) noexcept;
+    // name은 툴팁이고 낭독기가 읽는 이름이다.
+    SharedPtr<ui::Button> IconButton(ui::VectorImageKey key, float iconSize, float buttonSize,
+                                     const Text& name, Click&& onClicked) noexcept;
+    SharedPtr<ui::Button> TextButton(const Text& text, bool primary, Click&& onClicked) noexcept;
+    // 내용을 직접 주는 단추다.
+    SharedPtr<ui::Button> ButtonOf(const SharedPtr<ui::Element>& content,
+                                   const ui::ButtonStyle& style, Click&& onClicked) noexcept;
+    void ToolTip(const SharedPtr<ui::Element>& target, const Text& text) noexcept;
+    void Name(const SharedPtr<ui::Element>& target, const Text& name) noexcept;
+
+    // ---- 메뉴 ----
+
+    // 누르면 메뉴가 열리는 단추다. fill은 열 때마다 불린다.
+    SharedPtr<AssistantMenu> MenuButton(const SharedPtr<ui::Element>& content,
+                                        const ui::ButtonStyle& style, ui::MenuPlacement placement,
+                                        bool checksAtEnd, ui::MenuFill&& fill) noexcept;
+    // 마우스 자리에 여는 메뉴의 닻이다. 화면에는 보이지 않는다.
+    SharedPtr<AssistantMenu> ContextMenu(ui::MenuFill&& fill) noexcept;
+
+private:
+    void Fail(ErrorCode error) noexcept;
+
+    Allocator& allocator_;
+    SharedPtr<ui::TextShaper> shaper_;
+    ui::Platform platform_;
+    ErrorCode error_{};
+    bool good_ = true;
+};
+
+} // namespace rocks::editor

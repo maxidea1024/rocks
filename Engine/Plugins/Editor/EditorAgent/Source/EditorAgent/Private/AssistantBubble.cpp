@@ -1,0 +1,153 @@
+#include "AssistantBubble.h"
+
+#include "AssistantStyle.h"
+#include "AssistantText.h"
+
+#include <Core/Math/MathUtility.h>
+#include <Localization/Loc.h>
+#include <UiCore/Geometry.h>
+#include <UiCore/Styles/CoreIcons.h>
+#include <UiFramework/Controls/Button.h>
+#include <UiFramework/Layout/HorizontalStack.h>
+#include <UiFramework/Layout/VerticalStack.h>
+#include <UiFramework/Text/RichText/RichText.h>
+#include <UiFramework/Text/TextLabel.h>
+
+namespace rocks::editor {
+
+namespace {
+
+constexpr Vec4 BubblePadding{15, 10, 15, 10};
+constexpr float BubbleGap = 8.0f;
+constexpr float ToolSize = 24.0f;
+constexpr float ToolGap = 2.0f;
+
+} // namespace
+
+AssistantBubble::AssistantBubble(Allocator& allocator, AssistantView& view, uint64 entry) noexcept
+    : AssistantBlock(allocator, view), entry_(entry), text_(allocator) {
+}
+
+AssistantBubble::~AssistantBubble() noexcept = default;
+
+Result<void> AssistantBubble::Build() noexcept {
+    AssistantParts& parts = view_.parts;
+    content_ = parts.Column(BubbleGap);
+    bubble_ = parts.Box(ui::StyleBrush::RoundedBox(ui::ThemeSlot::Dropdown,
+                                                   AssistantStyle::BubbleRadius,
+                                                   ui::ThemeSlot::DropdownOutline,
+                                                   AssistantStyle::Outline),
+                        BubblePadding, content_);
+    tools_ = parts.Row(ToolGap);
+    parts.Add(tools_, parts.IconButton(ui::icons::Edit, AssistantStyle::SmallIconSize,
+                                       ToolSize,
+                                       Loc("EditorAgent.Bubble.Edit", "Edit and send again"),
+                                       Delegate<void()>::CreateLambda([this]() noexcept {
+                                           view_.actions.EditMessage(entry_);
+                                       })));
+    parts.Add(tools_, parts.IconButton(ui::icons::Copy, AssistantStyle::SmallIconSize, ToolSize,
+                                       Loc("EditorAgent.Bubble.Copy", "Copy"),
+                                       Delegate<void()>::CreateLambda([this]() noexcept {
+                                           view_.actions.Copy(text_.View());
+                                       })));
+    if (parts.IsGood()) {
+        parts.Check(SetStyleBrush(ui::StyleBrush::None()));
+        // Frame은 자식 하나만 받으므로 Element의 것으로 둘을 넣고 배치는 여기서 한다.
+        parts.Check(Element::TryAddChild(tools_));
+        parts.Check(Element::TryAddChild(bubble_));
+        ShowTools();
+    }
+
+    return parts.Take();
+}
+
+Result<void> AssistantBubble::Refresh(const AgentChat& chat) noexcept {
+    // 보낸 말은 바뀌지 않는다.
+    const AgentChatEntry* const entry = chat.Entry(entry_);
+    if (filled_ || entry == nullptr) {
+        return Result<void>::Success();
+    }
+
+    filled_ = true;
+    AssistantParts& parts = view_.parts;
+    if (!entry->attachments.IsEmpty()) {
+        auto chips = parts.Column(ToolGap);
+        for (const AgentChatAttachment& attachment : entry->attachments) {
+            auto row = parts.Row(BubbleGap * 0.5f);
+            const ui::StackSlot middle{.alignment = ui::StackAlignment::Center};
+            parts.Add(row,
+                      parts.Icon(AssistantText::AttachmentIcon(attachment.kind),
+                                 AssistantStyle::SmallIconSize, AssistantStyle::Dim()),
+                      middle);
+            auto name = parts.Label(Text::FromValue(attachment.name.View()),
+                                    AssistantStyle::Small(), AssistantStyle::Dim());
+            parts.Add(row, name, middle);
+            parts.Add(chips, row);
+        }
+
+        parts.Add(content_, chips);
+    }
+
+    parts.Check(text_.TryAssign(entry->text.View()));
+    parts.Add(content_, parts.Selectable(text_.View(), AssistantStyle::Body(),
+                                         AssistantStyle::Slot(ui::ThemeSlot::White)));
+    return parts.Take();
+}
+
+Vec2 AssistantBubble::ComputeDesiredSize(float) const noexcept {
+    return bubble_ ? bubble_->GetDesiredSize() : Vec2{};
+}
+
+Vec2 AssistantBubble::BubbleSize(float width) noexcept {
+    const float natural = bubble_->GetDesiredSize().x;
+    const float room = math::Max(0.0f, width * AssistantStyle::BubbleShare);
+    const float used = math::Min(natural, room);
+    return {used, bubble_->MeasureForWidth(used).y};
+}
+
+Vec2 AssistantBubble::MeasureForWidth(float width) noexcept {
+    return bubble_ ? Vec2{width, BubbleSize(width).y} : Vec2{};
+}
+
+Result<void> AssistantBubble::Arrange(const ui::Geometry& geometry) noexcept {
+    SetGeometry(geometry);
+    if (!bubble_) {
+        return Result<void>::Success();
+    }
+
+    const Vec2 size = BubbleSize(geometry.size.x);
+    const float left = geometry.size.x - size.x;
+    auto arranged = bubble_->ArrangeIfNeeded(
+        geometry.MakeChild(size, {1, 0, 0, 1, left, 0}, {}, {}));
+    if (!arranged) {
+        return arranged;
+    }
+
+    const Vec2 tools = tools_->GetDesiredSize();
+    return tools_->ArrangeIfNeeded(geometry.MakeChild(
+        tools, {1, 0, 0, 1, left - tools.x - BubbleGap, size.y - tools.y}, {}, {}));
+}
+
+void AssistantBubble::OnMouseEnter(uint32) noexcept {
+    ++hovers_;
+    ShowTools();
+}
+
+void AssistantBubble::OnMouseLeave(uint32) noexcept {
+    hovers_ -= hovers_ > 0 ? 1 : 0;
+    ShowTools();
+}
+
+void AssistantBubble::OnFocusWithinChanged(uint32, bool within) noexcept {
+    focuses_ = within ? focuses_ + 1 : focuses_ - (focuses_ > 0 ? 1 : 0);
+    ShowTools();
+}
+
+void AssistantBubble::ShowTools() noexcept {
+    // 접으면 Tab으로 닿을 수 없으므로 보이지 않게만 한다.
+    if (tools_) {
+        (void)tools_->SetRenderOpacity(hovers_ + focuses_ > 0 ? 1.0f : 0.0f);
+    }
+}
+
+} // namespace rocks::editor

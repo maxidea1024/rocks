@@ -6,6 +6,12 @@
 #include <Core/Text/String.h>
 #include <UiCore/VectorImageKey.h>
 
+namespace rocks {
+
+class Text;
+
+} // namespace rocks
+
 namespace rocks::ui {
 
 class Application;

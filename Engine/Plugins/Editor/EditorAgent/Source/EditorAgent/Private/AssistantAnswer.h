@@ -1,0 +1,36 @@
+#pragma once
+
+#include "AssistantBlock.h"
+
+#include <Core/Memory/SharedPtr.h>
+
+namespace rocks::ui {
+
+class MarkdownView;
+
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+// 에이전트의 답이다. 바탕 없는 마크다운이고, 흘러오는 동안 끝난 문단은 다시 만들지 않는다.
+// 객체와 에셋을 가리키는 링크는 칩으로 보인다(AssistantLinkDecorator).
+class AssistantAnswer final : public AssistantBlock {
+    ROCKS_UI_ELEMENT(AssistantAnswer, AssistantBlock)
+
+public:
+    AssistantAnswer(Allocator& allocator, AssistantView& view, uint64 entry) noexcept;
+    ~AssistantAnswer() noexcept override;
+
+    Result<void> Build() noexcept override;
+    Result<void> Refresh(const AgentChat& chat) noexcept override;
+
+private:
+    uint64 entry_;
+    uint32 shown_ = 0;
+    SharedPtr<ui::MarkdownView> markdown_;
+};
+
+// parts의 글꼴과 모양으로 마크다운을 만든다. 링크는 actions가 연다.
+SharedPtr<ui::MarkdownView> MakeAssistantMarkdown(AssistantView& view) noexcept;
+
+} // namespace rocks::editor

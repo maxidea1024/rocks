@@ -1,0 +1,134 @@
+#pragma once
+
+#include <Core/Math/Vector2.h>
+#include <Core/Math/Vector4.h>
+#include <UiCore/ColorRef.h>
+#include <UiCore/Styles/ButtonStyle.h>
+#include <UiCore/Styles/FontStyle.h>
+#include <UiCore/Styles/MarkdownStyle.h>
+#include <UiCore/Styles/MenuStyle.h>
+#include <UiCore/ThemeColors.h>
+#include <UiCore/VectorImageKey.h>
+
+namespace rocks::editor {
+
+// Assistant 창의 치수와 모양이다. 까닭과 잰 자리는 Docs/Design/EditorAgent/01-AssistantPanel의
+// 1.1절에 있다. 길이는 논리 픽셀, 글자 크기는 포인트다.
+struct AssistantStyle {
+    // ---- 글자 ----
+    static constexpr float BodySize = 10.5f;
+    static constexpr float SmallSize = 9.0f;
+    static constexpr float CaptionSize = 8.25f;
+    static constexpr float HeadingSize = 15.0f;
+    static constexpr int32 CaptionSpacing = 100;
+    static constexpr float LineHeight = 1.35f;
+
+    // ---- 옆줄 ----
+    static constexpr float RailWidth = 56.0f;
+    static constexpr float SidebarWidth = 318.0f;
+    static constexpr float SidebarMargin = 7.0f;
+    static constexpr float AgentButtonHeight = 29.0f;
+    static constexpr float SidebarRowStep = 36.0f;
+    static constexpr float SearchHeight = 28.5f;
+    static constexpr float ChatRowHeight = 25.0f;
+    static constexpr float ChatRowRadius = 5.0f;
+    // 펼친 옆줄이 대화를 밀 때 대화에 남아야 하는 폭이다. 모자라면 대화 위에 겹친다.
+    static constexpr float MinChatWidth = 320.0f;
+
+    // ---- 대화 ----
+    static constexpr float TitleHeight = 42.0f;
+    static constexpr float ChatMargin = 18.0f;
+    static constexpr float BlockGap = 18.0f;
+    static constexpr float TurnGap = 34.0f;
+    static constexpr float BubbleShare = 0.75f;
+    static constexpr float BubbleRadius = 15.0f;
+    static constexpr float CardRadius = 11.0f;
+    static constexpr float CardHeadHeight = 44.0f;
+    static constexpr float CardRowHeight = 37.0f;
+    static constexpr float ChipHeight = 18.0f;
+    static constexpr float ChipRadius = 4.0f;
+    static constexpr float Outline = 1.0f;
+
+    // ---- 입력 칸 ----
+    static constexpr float ComposerRadius = 15.0f;
+    static constexpr float ComposerPadding = 20.0f;
+    static constexpr float SendSize = 29.0f;
+    static constexpr usize ComposerLines = 8;
+
+    static constexpr float IconSize = 16.0f;
+    static constexpr float SmallIconSize = 14.0f;
+    static constexpr float ChevronSize = 12.0f;
+
+    // 바탕 없는 단추다. 올리거나 누르면 둥근 바탕이 나온다.
+    static ui::ButtonStyle PlainButton(float radius) noexcept;
+    // 늘 바탕이 있는 단추다.
+    static ui::ButtonStyle FilledButton(ui::ThemeSlot fill, ui::ThemeSlot hover,
+                                        float radius) noexcept;
+    // 허락 카드의 단추다. primary면 강조한다.
+    static ui::ButtonStyle CardButton(bool primary) noexcept;
+    // 이 창의 메뉴다. checksAtEnd면 체크를 오른쪽에 그린다(에이전트 메뉴).
+    static ui::MenuStyle Menu(bool checksAtEnd) noexcept;
+    static ui::MarkdownStyle Markdown() noexcept;
+
+    static ui::FontStyle Body() noexcept {
+        return {.size = BodySize};
+    }
+
+    static ui::FontStyle Strong() noexcept {
+        return {.typeface = ui::Typeface::Medium, .size = BodySize};
+    }
+
+    static ui::FontStyle Small() noexcept {
+        return {.size = SmallSize};
+    }
+
+    static ui::FontStyle Mono() noexcept {
+        return {.typeface = ui::Typeface::Mono, .size = SmallSize};
+    }
+
+    static ui::FontStyle Caption() noexcept {
+        return {.typeface = ui::Typeface::Medium,
+                .size = CaptionSize,
+                .letterSpacing = CaptionSpacing};
+    }
+
+    static ui::ColorRef Dim() noexcept {
+        return ui::ColorRef{ui::ColorSource::SubduedForeground};
+    }
+
+    static ui::ColorRef Slot(ui::ThemeSlot slot) noexcept {
+        return ui::ColorRef::FromTheme(slot);
+    }
+};
+
+namespace assistant_icons {
+
+inline constexpr ui::VectorImageKey Agent = ui::VectorImageKey::FromPath("Assistant/Agent");
+inline constexpr ui::VectorImageKey Asset = ui::VectorImageKey::FromPath("Assistant/Asset");
+inline constexpr ui::VectorImageKey Assistant = ui::VectorImageKey::FromPath("Assistant/Assistant");
+inline constexpr ui::VectorImageKey Attach = ui::VectorImageKey::FromPath("Assistant/Attach");
+inline constexpr ui::VectorImageKey Changes = ui::VectorImageKey::FromPath("Assistant/Changes");
+inline constexpr ui::VectorImageKey Clock = ui::VectorImageKey::FromPath("Assistant/Clock");
+inline constexpr ui::VectorImageKey Detach = ui::VectorImageKey::FromPath("Assistant/Detach");
+inline constexpr ui::VectorImageKey Done = ui::VectorImageKey::FromPath("Assistant/Done");
+inline constexpr ui::VectorImageKey Effort = ui::VectorImageKey::FromPath("Assistant/Effort");
+inline constexpr ui::VectorImageKey External = ui::VectorImageKey::FromPath("Assistant/External");
+inline constexpr ui::VectorImageKey Failed = ui::VectorImageKey::FromPath("Assistant/Failed");
+inline constexpr ui::VectorImageKey Mode = ui::VectorImageKey::FromPath("Assistant/Mode");
+inline constexpr ui::VectorImageKey Model = ui::VectorImageKey::FromPath("Assistant/Model");
+inline constexpr ui::VectorImageKey NewChat = ui::VectorImageKey::FromPath("Assistant/NewChat");
+inline constexpr ui::VectorImageKey Object = ui::VectorImageKey::FromPath("Assistant/Object");
+inline constexpr ui::VectorImageKey Question = ui::VectorImageKey::FromPath("Assistant/Question");
+inline constexpr ui::VectorImageKey Search = ui::VectorImageKey::FromPath("Assistant/Search");
+inline constexpr ui::VectorImageKey Send = ui::VectorImageKey::FromPath("Assistant/Send");
+inline constexpr ui::VectorImageKey SidebarClose =
+    ui::VectorImageKey::FromPath("Assistant/SidebarClose");
+inline constexpr ui::VectorImageKey SidebarOpen =
+    ui::VectorImageKey::FromPath("Assistant/SidebarOpen");
+inline constexpr ui::VectorImageKey Tasks = ui::VectorImageKey::FromPath("Assistant/Tasks");
+inline constexpr ui::VectorImageKey Thought = ui::VectorImageKey::FromPath("Assistant/Thought");
+inline constexpr ui::VectorImageKey ToEnd = ui::VectorImageKey::FromPath("Assistant/ToEnd");
+
+} // namespace assistant_icons
+
+} // namespace rocks::editor

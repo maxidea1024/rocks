@@ -1,8 +1,13 @@
 #include <UiFramework/Text/Markdown/MarkdownView.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Localization/Loc.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/UiHostServices.h>
+#include <UiFramework/Controls/Button.h>
+#include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Scrolling/ScrollView.h>
 
 namespace rocks::ui {
@@ -15,6 +20,7 @@ constexpr StringView MarkdownStyleName = "Markdown";
 // 블록 RichText 스타일 집합에 더하는 이름이다(28.2절 — 문서 마크업이 쓴다).
 constexpr StringView MarkdownStrikeStyle = "Strike";
 constexpr StringView MarkdownCodeStyle = "Code";
+constexpr Vec2 MarkdownCopyIconSize{14.0f, 14.0f};
 
 bool HasAncestor(Span<const MarkdownBlock> blocks, usize index, MarkdownBlockKind kind) noexcept {
     for (usize parent = blocks[index].parent; parent != MarkdownDocument::NoParent;
@@ -95,7 +101,7 @@ Result<void> MarkdownView::SetMarkdown(const Text& markdown) noexcept {
 
     Text copy = markdown.Clone();
 
-    if (auto rebuilt = Rebuild(source.View()); !rebuilt) {
+    if (auto rebuilt = Rebuild(source.View(), /*keepsBlocks*/ true); !rebuilt) {
         return rebuilt;
     }
 
@@ -137,7 +143,7 @@ Result<void> MarkdownView::Refresh() noexcept {
         return resolved;
     }
 
-    auto rebuilt = Rebuild(source.View());
+    auto rebuilt = Rebuild(source.View(), /*keepsBlocks*/ false);
     if (rebuilt) {
         shownSource_ = Move(source);
     }
@@ -176,7 +182,7 @@ void MarkdownView::ApplyTextContext(const UiHostServices&) noexcept {
         return;
     }
 
-    if (auto rebuilt = Rebuild(source.View()); !rebuilt) {
+    if (auto rebuilt = Rebuild(source.View(), /*keepsBlocks*/ false); !rebuilt) {
         Log::Error(LogMarkdownView,
                    "Markdown blocks could not be rebuilt for the window language: {Error}",
                    ErrorCodeName(rebuilt.Error()));
@@ -192,7 +198,8 @@ const MarkdownDocument* MarkdownView::Document() const noexcept {
 
 void MarkdownView::ChangeStyle(const MarkdownStyle& style) noexcept {
     // 제목 비율·인용 글자색은 블록 RichText에 구워 두므로 다시 만든다(28.3절). 그 밖은 배치만 다시.
-    bool textChanged = !(style.quoteText == style_.quoteText);
+    bool textChanged = !(style.quoteText == style_.quoteText) ||
+                       style.lineHeightScale != style_.lineHeightScale;
     for (usize i = 0; i < MarkdownStyle::HeadingLevels; ++i) {
         textChanged = textChanged || style.headingScale[i] != style_.headingScale[i];
     }
@@ -236,11 +243,13 @@ Result<void> MarkdownView::AddDecorator(const SharedPtr<RichTextDecorator>& deco
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    blocksStale_ = true;
     return decorators_.TryPushBack(decorator);
 }
 
 void MarkdownView::SetImageResolver(MarkdownDocument::ImageResolver&& resolver) noexcept {
     imageResolver_ = Move(resolver);
+    blocksStale_ = true;
 }
 
 bool MarkdownView::ResolveImage(StringView source, StringView alt, String& markup) noexcept {
@@ -267,6 +276,11 @@ void MarkdownView::SetPlatform(const Platform& platform) noexcept {
             record.text->SetPlatform(platform);
         }
     }
+}
+
+void MarkdownView::SetCopiesCode(bool copies) noexcept {
+    blocksStale_ = blocksStale_ || copiesCode_ != copies;
+    copiesCode_ = copies;
 }
 
 usize MarkdownView::BlockCount() const noexcept {
@@ -408,6 +422,11 @@ Result<SharedPtr<RichText>> MarkdownView::MakeBlockText(const MarkdownDocument& 
         ready = text.SetLayoutOptions(0, alignment, true);
     }
 
+    if (ready && style_.lineHeightScale != 1.0f && text.Label() != nullptr) {
+        ready = text.Label()->SetParagraphStyle({.lineHeightScale = style_.lineHeightScale}, {},
+                                                LinearColor{0, 0, 0, 0});
+    }
+
     // 이스케이프로 블록 마크업이 원문보다 커질 수 있어 상한을 넓힌다(" → &quot; 6배 등).
     if (ready) {
         ready = text.SetText(Text::FromValue(document.Markup(block)));
@@ -425,7 +444,79 @@ Result<SharedPtr<RichText>> MarkdownView::MakeBlockText(const MarkdownDocument& 
     return Result<SharedPtr<RichText>>::Success(Move(made.Value()));
 }
 
-Result<void> MarkdownView::BuildRecords(const MarkdownDocument& document,
+usize MarkdownView::CountKeptBlocks(const MarkdownDocument& document) const noexcept {
+    const Span<const MarkdownBlock> blocks = document.Blocks();
+    const Span<const MarkdownBlock> shown = document_->Blocks();
+    usize kept = 0;
+    while (kept < blocks.Size() && kept < records_.Size()) {
+        const MarkdownBlock& now = blocks[kept];
+        const MarkdownBlock& old = shown[kept];
+        // 부모가 같으면 인용 안인지도 같다(앞쪽 블록은 모두 같다).
+        const bool same = now.kind == old.kind && now.parent == old.parent &&
+                          now.level == old.level && now.ordered == old.ordered &&
+                          now.task == old.task && now.header == old.header &&
+                          now.delimiter == old.delimiter && now.number == old.number &&
+                          now.column == old.column && now.alignment == old.alignment &&
+                          document.Markup(now) == document_->Markup(old);
+        if (!same) {
+            break;
+        }
+
+        ++kept;
+    }
+
+    return kept;
+}
+
+Result<SharedPtr<Button>> MarkdownView::MakeCopyButton(StringView code) noexcept {
+    using Made = Result<SharedPtr<Button>>;
+    auto button = SharedPtr<Button>::TryMake(allocator_, allocator_);
+    auto icon = SharedPtr<Frame>::TryMake(allocator_, allocator_);
+    auto copied = SharedPtr<String>::TryMake(allocator_, allocator_);
+    if (!button || !icon || !copied) {
+        return Made::Failure(ErrorCode::OutOfMemory);
+    }
+
+    Result<void> made = copied.Value()->TryAppend(code);
+    icon.Value()->SetDesiredSize(MarkdownCopyIconSize);
+    icon.Value()->SetVisibility(Visibility::HitTestInvisible);
+    if (made) {
+        made = icon.Value()->SetStyleBrush(
+            StyleBrush::Svg(icons::Copy, MarkdownCopyIconSize, ThemeSlot::Foreground));
+    }
+
+    if (made) {
+        made = button.Value()->Construct(
+            {.content = icon.Value(),
+             .horizontalAlignment = StackAlignment::Center,
+             .verticalAlignment = StackAlignment::Center,
+             .onClicked = Delegate<void()>::CreateLambda(
+                 [text = copied.Value(), write = platform_.writeClipboardText]() noexcept {
+                     if (auto written = write(text->View()); !written) {
+                         Log::Warning(LogMarkdownView, "The code could not be copied: {Error}",
+                                      ErrorCodeName(written.Error()));
+                     }
+                 })});
+    }
+
+    if (made) {
+        made = button.Value()->SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle);
+    }
+
+    constexpr TextLiteral CopyText = Loc("UiFramework.Markdown.CopyCode", "Copy code");
+    if (made) {
+        made = button.Value()->SetAccessibility(CopyText, {}, AccessibleBehavior::Custom,
+                                                AccessibleBehavior::Auto, false);
+    }
+
+    if (made) {
+        made = SetTextToolTip(*button.Value(), allocator_, shaper_, CopyText);
+    }
+
+    return made ? Move(button) : Made::Failure(made.Error());
+}
+
+Result<void> MarkdownView::BuildRecords(const MarkdownDocument& document, usize kept,
                                         Array<BlockRecord>& records) noexcept {
     const Span<const MarkdownBlock> blocks = document.Blocks();
     if (auto sized = records.TryResize(blocks.Size()); !sized) {
@@ -445,8 +536,24 @@ Result<void> MarkdownView::BuildRecords(const MarkdownDocument& document,
         }
     }
 
-    for (usize i = 0; i < blocks.Size(); ++i) {
+    for (usize i = 0; i < kept; ++i) {
+        records[i].text = records_[i].text;
+        records[i].marker = records_[i].marker;
+        records[i].copy = records_[i].copy;
+    }
+
+    for (usize i = kept; i < blocks.Size(); ++i) {
         const MarkdownBlock& block = blocks[i];
+        if (block.kind == MarkdownBlockKind::CodeBlock && copiesCode_ &&
+            platform_.writeClipboardText != nullptr) {
+            auto copy = MakeCopyButton(document.Plain(block));
+            if (!copy) {
+                return Result<void>::Failure(copy.Error());
+            }
+
+            records[i].copy = Move(copy.Value());
+        }
+
         if (IsTextBlock(block.kind)) {
             auto text = MakeBlockText(document, block);
             if (!text) {
@@ -484,8 +591,9 @@ Result<void> MarkdownView::BuildRecords(const MarkdownDocument& document,
     return Result<void>::Success();
 }
 
-void MarkdownView::DetachRecords() noexcept {
-    for (const BlockRecord& record : records_) {
+void MarkdownView::DetachRecords(usize first) noexcept {
+    for (usize i = first; i < records_.Size(); ++i) {
+        const BlockRecord& record = records_[i];
         if (record.text) {
             (void)Element::RemoveChild(*record.text);
         }
@@ -493,17 +601,22 @@ void MarkdownView::DetachRecords() noexcept {
         if (record.marker) {
             (void)Element::RemoveChild(*record.marker);
         }
+
+        if (record.copy) {
+            (void)Element::RemoveChild(*record.copy);
+        }
     }
 }
 
-Result<void> MarkdownView::Rebuild(StringView markdown) noexcept {
+Result<void> MarkdownView::Rebuild(StringView markdown, bool keepsBlocks) noexcept {
     // 새 문서와 블록 요소를 모두 만든 뒤 바꿔 끼운다(실패하면 앞 화면 그대로 — 28.4절).
     if (auto parsed = staging_->Parse(markdown); !parsed) {
         return parsed;
     }
 
+    const usize kept = keepsBlocks && !blocksStale_ ? CountKeptBlocks(*staging_) : 0;
     Array<BlockRecord> records(allocator_);
-    if (auto built = BuildRecords(*staging_, records); !built) {
+    if (auto built = BuildRecords(*staging_, kept, records); !built) {
         Log::Warning(LogMarkdownView, "Markdown blocks could not be built: {Error}",
                      ErrorCodeName(built.Error()));
         return built;
@@ -511,13 +624,14 @@ Result<void> MarkdownView::Rebuild(StringView markdown) noexcept {
 
     // 새 블록을 모두 붙인 뒤에 앞 블록을 뗀다 — 붙이다 실패하면 새로 붙인 것만 떼고 앞 화면
     // 그대로다.
-    usize attached = 0;
+    usize attached = kept;
     Result<void> added = Result<void>::Success();
-    for (usize i = 0; added && i < records.Size(); ++i) {
-        const SharedPtr<RichText>* children[] = {&records[i].text, &records[i].marker};
-        for (const SharedPtr<RichText>* child : children) {
-            if (*child && added) {
-                added = Element::TryAddChild(*child);
+    for (usize i = kept; added && i < records.Size(); ++i) {
+        const SharedPtr<Element> children[] = {records[i].text, records[i].marker,
+                                               records[i].copy};
+        for (const SharedPtr<Element>& child : children) {
+            if (child && added) {
+                added = Element::TryAddChild(child);
             }
         }
 
@@ -525,11 +639,12 @@ Result<void> MarkdownView::Rebuild(StringView markdown) noexcept {
     }
 
     if (!added) {
-        for (usize i = 0; i < attached; ++i) {
-            const SharedPtr<RichText>* children[] = {&records[i].text, &records[i].marker};
-            for (const SharedPtr<RichText>* child : children) {
-                if (*child && (*child)->Parent() == this) {
-                    (void)Element::RemoveChild(**child);
+        for (usize i = kept; i < attached; ++i) {
+            const SharedPtr<Element> children[] = {records[i].text, records[i].marker,
+                                                   records[i].copy};
+            for (const SharedPtr<Element>& child : children) {
+                if (child && child->Parent() == this) {
+                    (void)Element::RemoveChild(*child);
                 }
             }
         }
@@ -539,13 +654,20 @@ Result<void> MarkdownView::Rebuild(StringView markdown) noexcept {
         return added;
     }
 
-    DetachRecords();
+    DetachRecords(kept);
 
     UniquePtr<MarkdownDocument> previous = Move(document_);
     document_ = Move(staging_);
     staging_ = Move(previous);
     records_ = Move(records);
-    arrangedWidth_ = 0;
+    blocksStale_ = false;
+    // 앞서 놓인 폭에서 다시 잰다. 줄바꿈 없는 크기로 한 프레임을 보내면 글이 덧붙을 때마다 스크롤
+    // 범위가 튄다.
+    if (arrangedWidth_ > 0) {
+        const Vec2 size = LayoutBlocks(arrangedWidth_, false);
+        arrangedSize_ = {math::Min(size.x, arrangedWidth_), size.y};
+    }
+
     InvalidateLayout();
     return Result<void>::Success();
 }

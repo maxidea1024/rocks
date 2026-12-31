@@ -10,6 +10,9 @@ namespace {
 
 // 아이콘 칸 폭은 아이콘 + 2다(UE WidthOverride(MenuIconSize + 2) — SMenuEntryBlock.cpp 588행).
 constexpr float IconColumnExtra = 2.0f;
+// 설명이 있는 항목에서 이름과 설명 사이, 그리고 글 위아래에 더하는 간격이다.
+constexpr float DescriptionGap = 2.0f;
+constexpr float DescriptionRowPadding = 6.0f;
 
 } // namespace
 
@@ -42,6 +45,16 @@ Result<void> MenuRow::Construct(Args&& args) noexcept {
         keybinding_ = Move(args.keybinding);
         keybinding_->SetColor(style.keybinding.color);
         added = TryAddChild(keybinding_);
+    }
+
+    if (added && args.description) {
+        description_ = Move(args.description);
+        description_->SetColor(ColorRef{ColorSource::SubduedForeground});
+        added = TryAddChild(description_);
+        if (added) {
+            added = SetAccessibility(Text(), description_->BoundText(), AccessibleBehavior::Auto,
+                                     AccessibleBehavior::Custom, true);
+        }
     }
 
     if (!added) {
@@ -166,7 +179,8 @@ Result<void> MenuRow::TryAddChild(const SharedPtr<Element>& child) noexcept {
 }
 
 bool MenuRow::HasBothColumns() const noexcept {
-    return check_ != MenuCheckKind::None && icon_ != VectorImageKey{};
+    return check_ != MenuCheckKind::None && icon_ != VectorImageKey{} &&
+           !context_->Style().checksAtEnd;
 }
 
 float MenuRow::IconColumnWidth() const noexcept {
@@ -178,7 +192,10 @@ float MenuRow::IconColumnWidth() const noexcept {
 
 float MenuRow::TrailingWidth() const noexcept {
     const MenuStyle& style = context_->Style();
-    return hasSubMenu_ ? style.subMenuGap + style.subMenuIconSize : 0.0f;
+    const float check = check_ != MenuCheckKind::None && style.checksAtEnd
+                            ? style.subMenuGap + style.iconSize + IconColumnExtra
+                            : 0.0f;
+    return check + (hasSubMenu_ ? style.subMenuGap + style.subMenuIconSize : 0.0f);
 }
 
 float MenuRow::ContentOffsetY() const noexcept {
@@ -187,11 +204,22 @@ float MenuRow::ContentOffsetY() const noexcept {
     return IsPressed() ? style.row.pressedPadding.y : style.row.normalPadding.y;
 }
 
+Vec2 MenuRow::TextSize() const noexcept {
+    const Vec2 label = label_ ? label_->GetDesiredSize() : Vec2{};
+    if (!description_) {
+        return label;
+    }
+
+    const Vec2 description = description_->GetDesiredSize();
+    return {math::Max(label.x, description.x),
+            label.y + DescriptionGap + description.y + DescriptionRowPadding * 2};
+}
+
 Vec2 MenuRow::ComputeDesiredSize(float) const noexcept {
     const MenuStyle& style = context_->Style();
     const Vec4 row = style.rowPadding;
     const Vec4 button = style.row.normalPadding;
-    const Vec2 label = label_ ? label_->GetDesiredSize() : Vec2{};
+    const Vec2 label = TextSize();
     const Vec2 keys = keybinding_ ? keybinding_->GetDesiredSize() : Vec2{};
     float width = row.x + IconColumnWidth() + style.labelPadding.x + label.x +
                   style.labelPadding.z + TrailingWidth() + row.z + button.x + button.z;
@@ -213,10 +241,12 @@ Result<void> MenuRow::Arrange(const Geometry& geometry) noexcept {
     const float top = row.y + ContentOffsetY();
     const float height = math::Max(0.0f, geometry.size.y - row.y - row.w -
                                              style.row.normalPadding.y - style.row.normalPadding.w);
-    const auto place = [&](TextLabel& label, float x, float width) noexcept {
+    // line은 글줄의 위쪽이다(칸 안에서). 음수면 칸 가운데에 놓는다.
+    const auto place = [&](TextLabel& label, float x, float width, float line = -1) noexcept {
         const float h = math::Min(height, label.GetDesiredSize().y);
-        return label.ArrangeIfNeeded(GetGeometry().MakeChild(
-            {math::Max(0.0f, width), h}, {1, 0, 0, 1, x, top + (height - h) * 0.5f}, {}, {}));
+        const float y = line < 0 ? (height - h) * 0.5f : line;
+        return label.ArrangeIfNeeded(GetGeometry().MakeChild({math::Max(0.0f, width), h},
+                                                             {1, 0, 0, 1, x, top + y}, {}, {}));
     };
 
     // 단축키는 오른쪽(하위 메뉴 표시 앞)에, 라벨은 아이콘 칸 뒤 남는 폭에 둔다.
@@ -233,7 +263,19 @@ Result<void> MenuRow::Arrange(const Geometry& geometry) noexcept {
     }
 
     const float labelX = row.x + IconColumnWidth() + style.labelPadding.x;
-    return place(*label_, labelX, right - style.labelPadding.z - labelX);
+    const float labelWidth = right - style.labelPadding.z - labelX;
+    if (!description_) {
+        return place(*label_, labelX, labelWidth);
+    }
+
+    const float first =
+        math::Max(0.0f, (height - TextSize().y) * 0.5f) + DescriptionRowPadding;
+    if (auto placed = place(*label_, labelX, labelWidth, first); !placed) {
+        return placed;
+    }
+
+    return place(*description_, labelX, labelWidth,
+                 first + label_->GetDesiredSize().y + DescriptionGap);
 }
 
 Result<void> MenuRow::OnPaintOverlay(PaintList& list, int32 layer) const noexcept {
@@ -246,10 +288,13 @@ Result<void> MenuRow::OnPaintOverlay(PaintList& list, int32 layer) const noexcep
     const Geometry& geometry = GetGeometry();
     const LinearColor ink = list.ForegroundColor();
     const float middle = geometry.size.y * 0.5f + ContentOffsetY() - style.row.normalPadding.y;
-    // 체크·라디오 표시는 첫 칸 가운데다.
+    // 체크·라디오 표시는 첫 칸(checksAtEnd면 끝 칸) 가운데다.
     if (check_ != MenuCheckKind::None) {
-        const float columnX = style.rowPadding.x + style.iconPadding.x;
         const float columnWidth = style.iconSize + IconColumnExtra;
+        const float columnX = style.checksAtEnd
+                                  ? geometry.size.x - style.rowPadding.z - TrailingWidth() +
+                                        style.subMenuGap
+                                  : style.rowPadding.x + style.iconPadding.x;
         if (check_ == MenuCheckKind::Check && IsChecked()) {
             const Vec2 size{style.iconSize, style.iconSize};
             const auto at = geometry.MakeChild(

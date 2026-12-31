@@ -33,6 +33,8 @@ public:
         SharedPtr<TextLabel> label{};
         // 단축키 글자(Small)다. 없으면 칸을 비운다.
         SharedPtr<TextLabel> keybinding{};
+        // 이름 아래의 둘째 줄이다(MenuAction::description).
+        SharedPtr<TextLabel> description{};
         MenuCheckKind check = MenuCheckKind::None;
         Delegate<bool()> isChecked{};
         Delegate<bool()> canExecute{};
@@ -100,12 +102,15 @@ private:
     float IconColumnWidth() const noexcept;
     float TrailingWidth() const noexcept;
     float ContentOffsetY() const noexcept;
+    // 이름과 설명을 쌓은 크기다.
+    Vec2 TextSize() const noexcept;
     // 하위 메뉴가 닫힐 때 초점이 그 안에 있었으면 이 항목으로 되돌린다.
     void OnSubMenuOpenChanged(bool open) noexcept;
 
     SharedPtr<MenuContext> context_;
     SharedPtr<TextLabel> label_;
     SharedPtr<TextLabel> keybinding_;
+    SharedPtr<TextLabel> description_;
     MenuCheckKind check_ = MenuCheckKind::None;
     Delegate<bool()> isChecked_;
     bool keepsMenuOpen_ = false;

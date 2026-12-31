@@ -5,6 +5,7 @@
 #include "MarkdownInline.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <UiFramework/Text/RichText/RichTextEscape.h>
 #include <md4c.h>
 
 namespace rocks::ui {
@@ -602,7 +603,7 @@ private:
         }
 
         if (made) {
-            made = markdown::AppendEscaped(markup_, encoded.View());
+            made = AppendRichTextEscaped(markup_, encoded.View());
         }
 
         if (made) {
@@ -647,7 +648,7 @@ private:
                 }
 
                 if (appended) {
-                    appended = markdown::AppendEscaped(markup_, path);
+                    appended = AppendRichTextEscaped(markup_, path);
                 }
 
                 if (appended) {
@@ -655,7 +656,7 @@ private:
                 }
 
                 if (appended) {
-                    appended = markdown::AppendEscaped(markup_, alt);
+                    appended = AppendRichTextEscaped(markup_, alt);
                 }
 
                 if (appended) {
@@ -687,7 +688,7 @@ private:
         }
 
         if (appended) {
-            appended = markdown::AppendEscaped(markup_, alt);
+            appended = AppendRichTextEscaped(markup_, alt);
         }
 
         if (appended) {
@@ -774,7 +775,7 @@ private:
 
         auto appended = Move(decoded);
         if (appended) {
-            appended = markdown::AppendEscaped(markup_, scratch_.View());
+            appended = AppendRichTextEscaped(markup_, scratch_.View());
         }
 
         if (appended) {
@@ -824,7 +825,7 @@ private:
         }
 
         if (appended) {
-            appended = markdown::AppendEscaped(markup_, scratch_.View());
+            appended = AppendRichTextEscaped(markup_, scratch_.View());
         }
 
         if (appended) {

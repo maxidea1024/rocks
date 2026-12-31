@@ -32,6 +32,8 @@ struct MenuStyle {
     TextStyle heading{};
     Vec4 headingPadding{};
     VectorImageKey checkIcon{};
+    // 켜면 체크 표시를 아이콘 앞이 아니라 항목의 오른쪽 끝에 그린다.
+    bool checksAtEnd = false;
     VectorImageKey subMenuIcon{};
     StyleBrush radioOff{};
     StyleBrush radioOn{};
