@@ -47,8 +47,9 @@ struct AgentEvent {
 // 스레드: 공개 함수는 소유 스레드(게임 스레드)에서만 부른다. queued는 받는 스레드에서 불린다.
 class AgentServer final {
 public:
-    // 동시에 붙을 수 있는 에이전트 수다. 넘친 연결은 바로 닫는다.
-    static constexpr usize MaxConnections = 4;
+    // 동시에 붙을 수 있는 수다. 대화 창의 프로그램 여섯과 밖에서 붙은 에이전트 넷이다
+    // (AgentChatTools::MaxOutsideConnections). 넘친 연결은 바로 닫는다.
+    static constexpr usize MaxConnections = 10;
     // 한 줄의 상한이다. 넘으면 그 연결을 끊는다.
     static constexpr usize MaxLineBytes = usize(4) << 20;
     // 게임 스레드가 아직 꺼내지 않은 메시지 수의 상한이다. 차면 받는 스레드가 기다린다.
@@ -79,6 +80,8 @@ public:
     // connection에 한 줄을 보낸다('\n'은 여기서 붙인다). 이미 끊긴 연결이면 버리고 성공이다. 답이
     // 너무 밀렸으면 연결을 끊고 CapacityExceeded, 할당 실패는 OutOfMemory다.
     Result<void> Send(uint64 connection, StringView line) noexcept;
+    // connection을 끊는다. 이미 끊겼으면 아무 일도 없다. Disconnected는 그대로 온다.
+    void Disconnect(uint64 connection) noexcept;
 
 private:
     enum class Phase : uint8 {

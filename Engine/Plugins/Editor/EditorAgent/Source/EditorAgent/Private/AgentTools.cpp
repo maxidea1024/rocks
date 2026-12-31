@@ -134,7 +134,7 @@ const AgentTools::Entry AgentTools::Entries[] = {
       .description = "Project, level, unsaved changes, selection, undo and actors. The same digest "
                      "is given when you connect.",
       .schema = R"({"type":"object","properties":{}})",
-      .readOnly = true},
+      .effect = AgentToolEffect::Reads},
      &AgentTools::State,
      false,
      false},
@@ -144,7 +144,7 @@ const AgentTools::Entry AgentTools::Entries[] = {
       .schema = R"({"type":"object","properties":{"name":{"type":"string"},)"
                 R"("type":{"type":"string"},"types":{"type":"string"},)"
                 R"("limit":{"type":"integer"}}})",
-      .readOnly = true},
+      .effect = AgentToolEffect::Reads},
      &AgentTools::Find,
      true,
      true},
@@ -154,7 +154,7 @@ const AgentTools::Entry AgentTools::Entries[] = {
       .schema = R"({"type":"object","properties":{"ids":{"type":"array","items":)"
                 R"({"type":["integer","string"]}},"paths":{"type":"array","items":)"
                 R"({"type":"string"}},"all":{"type":"boolean"}},"required":["ids"]})",
-      .readOnly = true},
+      .effect = AgentToolEffect::Reads},
      &AgentTools::Get,
      true,
      true},
@@ -174,20 +174,23 @@ const AgentTools::Entry AgentTools::Entries[] = {
           R"("label":{"type":"string"},"as":{"type":"string"},"at":{"type":"array"},)"
           R"("rot":{"type":"array"},"scale":{"type":"array"},)"
           R"("parent":{"type":["integer","string","null"]},"values":{"type":"object"}}}}},)"
-          R"("required":["ops"]})"},
+          R"("required":["ops"]})",
+      .effect = AgentToolEffect::Changes},
      &AgentTools::Edit,
      true,
      true},
     {{.name = "select",
       .description = "Select objects in the editor to show them to the user. Empty clears.",
       .schema = R"({"type":"object","properties":{"ids":{"type":"array","items":)"
-                R"({"type":["integer","string"]}}},"required":["ids"]})"},
+                R"({"type":["integer","string"]}}},"required":["ids"]})",
+      .effect = AgentToolEffect::Shows},
      &AgentTools::Select,
      true,
      true},
     {{.name = "undo",
       .description = "Undo the last step, or redo it. It may be a step of the user.",
-      .schema = R"({"type":"object","properties":{"redo":{"type":"boolean"}}})"},
+      .schema = R"({"type":"object","properties":{"redo":{"type":"boolean"}}})",
+      .effect = AgentToolEffect::Changes},
      &AgentTools::Undo,
      true,
      true},
@@ -196,7 +199,7 @@ const AgentTools::Entry AgentTools::Entries[] = {
       .schema = R"({"type":"object","properties":{"query":{"type":"string"},)"
                 R"("type":{"type":"string"},"folder":{"type":"string"},)"
                 R"("limit":{"type":"integer"}}})",
-      .readOnly = true},
+      .effect = AgentToolEffect::Reads},
      &AgentTools::Assets,
      false,
      true},
@@ -205,7 +208,7 @@ const AgentTools::Entry AgentTools::Entries[] = {
                      "warning (default) or error; `since` skips lines up to that number.",
       .schema = R"({"type":"object","properties":{"level":{"enum":["info","warning","error"]},)"
                 R"("since":{"type":"integer"},"limit":{"type":"integer"}}})",
-      .readOnly = true},
+      .effect = AgentToolEffect::Reads},
      &AgentTools::ReadLog,
      false,
      true},
@@ -213,7 +216,7 @@ const AgentTools::Entry AgentTools::Entries[] = {
 
 AgentTools::AgentTools(Allocator& allocator) noexcept
     : allocator_(allocator), ids_(allocator), changes_(allocator, ids_), seen_(allocator),
-      log_(allocator) {
+      lastEdit_(allocator), log_(allocator) {
 }
 
 AgentTools::~AgentTools() noexcept {
@@ -324,11 +327,12 @@ void AgentTools::WriteInstructions(uint64 connection, StringBuilderBase& out) no
     MarkSeen(connection);
 }
 
-AgentCallStatus AgentTools::Call(uint64 connection, StringView name, JsonValue arguments,
-                                 StringBuilderBase& out) noexcept {
+AgentCallStatus AgentTools::Call(const AgentCall& call, StringBuilderBase& out) noexcept {
+    const uint64 connection = call.connection;
+    lastEdit_ = AgentLevelEditRecord(allocator_);
     const Entry* entry = nullptr;
     for (const Entry& known : Entries) {
-        if (known.tool.name == name) {
+        if (known.tool.name == call.name) {
             entry = &known;
         }
     }
@@ -346,7 +350,7 @@ AgentCallStatus AgentTools::Call(uint64 connection, StringView name, JsonValue a
     }
 
     changes_.SetSource(connection);
-    const bool done = (this->*entry->handler)(connection, arguments, out);
+    const bool done = (this->*entry->handler)(connection, call.arguments, out);
     static_cast<void>(Follow());
     changes_.SetSource(AgentChangeByUser);
     if (entry->notes) {
@@ -681,19 +685,33 @@ bool AgentTools::Get(uint64, JsonValue arguments, StringBuilderBase& out) noexce
     return any;
 }
 
-bool AgentTools::Edit(uint64, JsonValue arguments, StringBuilderBase& out) noexcept {
+bool AgentTools::Edit(uint64 connection, JsonValue arguments, StringBuilderBase& out) noexcept {
     if (IsTryoutRunning()) {
         static_cast<void>(
             out.TryAppend("The game is running in the editor. Ask the user to stop it."));
         return false;
     }
 
+    // 처음 부르는 연결은 아직 본 것이 없으므로 낡았다고 할 수 없다.
+    AgentLevelView view;
+    const Seen seen = SeenBy(connection);
+    if (seen.world == world_) {
+        if (!changes_.Covers(seen.cursor)) {
+            static_cast<void>(out.TryAppend(
+                "Many objects changed after your last call. Read what you want to edit again."));
+            return false;
+        }
+
+        view = {.changes = &changes_, .cursor = seen.cursor, .reader = connection};
+    }
+
     const RemoteEditScope remote(*editor_.levels->Document());
     AgentLevelEdit edit(allocator_, *editor_.levels, ids_,
                         editor_.assets != nullptr && editor_.assets->IsOpen()
                             ? &editor_.assets->Service().Index()
-                            : nullptr);
-    return edit.Run(arguments, out);
+                            : nullptr,
+                        view);
+    return edit.Run(arguments, lastEdit_, out);
 }
 
 bool AgentTools::Select(uint64 connection, JsonValue arguments, StringBuilderBase& out) noexcept {
@@ -731,6 +749,12 @@ bool AgentTools::Select(uint64 connection, JsonValue arguments, StringBuilderBas
 }
 
 bool AgentTools::Undo(uint64, JsonValue arguments, StringBuilderBase& out) noexcept {
+    if (IsTryoutRunning()) {
+        static_cast<void>(
+            out.TryAppend("The game is running in the editor. Ask the user to stop it."));
+        return false;
+    }
+
     EditDocument& document = *editor_.levels->Document();
     const bool redo = FlagArgument(arguments, "redo");
     // 제목은 되돌리는 동안 옮겨지므로 미리 복사한다.

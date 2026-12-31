@@ -39,15 +39,15 @@ StringView ProgramMode(StringView mode) noexcept {
 
 Result<void> AddChoice(StringView value, AgentChatOption& option) noexcept {
     AgentChatChoice choice(option.id.GetAllocator());
-    const auto made = choice.value.TryAssign(value);
-    return made ? option.choices.TryPushBack(Move(choice)) : made;
+    auto made = choice.value.TryAssign(value);
+    return made ? option.choices.TryPushBack(Move(choice)) : Move(made);
 }
 
 Result<void> Begin(StringView id, AgentChatOptionKind kind, StringView current,
                    AgentChatOption& option) noexcept {
     option.kind = kind;
-    const auto made = option.id.TryAssign(id);
-    return made ? option.current.TryAssign(current) : made;
+    auto made = option.id.TryAssign(id);
+    return made ? option.current.TryAssign(current) : Move(made);
 }
 
 uint64 ContextIn(JsonValue usage) noexcept {
@@ -121,7 +121,7 @@ Result<void> AgentChatClaudeDialect::Open(const AgentChatCommand& command,
         begun = BeginControl(Call::Greet, "initialize", json);
     }
 
-    return begun ? EndControl(json) : begun;
+    return begun ? EndControl(json) : Move(begun);
 }
 
 Result<void> AgentChatClaudeDialect::AskSettings(StringView option,
@@ -132,7 +132,7 @@ Result<void> AgentChatClaudeDialect::AskSettings(StringView option,
         begun = sent_.Last().option.TryAssign(option);
     }
 
-    return begun ? EndControl(json) : begun;
+    return begun ? EndControl(json) : Move(begun);
 }
 
 Result<void> AgentChatClaudeDialect::Say(const AgentChatSay& say, StringBuilderBase& out) noexcept {
@@ -176,7 +176,7 @@ Result<void> AgentChatClaudeDialect::Choose(StringView option, StringView value,
         begun = sent_.Last().value.TryAssign(value);
     }
 
-    return begun ? EndControl(json) : begun;
+    return begun ? EndControl(json) : Move(begun);
 }
 
 Result<void> AgentChatClaudeDialect::NameChat(StringView about, StringBuilderBase& out) noexcept {
@@ -354,7 +354,7 @@ Result<void> AgentChatClaudeDialect::ReadInit(JsonValue root,
 
     return put && first && FailedToReachEditor(root)
                ? signals.Put(AgentChatSignalKind::Problem, {}, AgentChatFault::NoEditor)
-               : put;
+               : Move(put);
 }
 
 Result<void> AgentChatClaudeDialect::ReadReply(JsonValue response, AgentChatSignalWriter& signals,
@@ -380,8 +380,8 @@ Result<void> AgentChatClaudeDialect::ReadReply(JsonValue response, AgentChatSign
     const JsonValue result = response.Find("response");
     switch (sent.call) {
     case Call::Greet: {
-        const auto read = AgentChatReadClaudeModels(result.Find("models"), models_);
-        return read ? AskSettings({}, out) : read;
+        auto read = AgentChatReadClaudeModels(result.Find("models"), models_);
+        return read ? AskSettings({}, out) : Move(read);
     }
     case Call::Settings:
         return ReadSettings(sent, result.Find("applied"), signals);
@@ -398,7 +398,7 @@ Result<void> AgentChatClaudeDialect::ReadReply(JsonValue response, AgentChatSign
             kept = model_.TryAssign(sent.value.View());
         }
 
-        return kept ? AskSettings(sent.option.View(), out) : kept;
+        return kept ? AskSettings(sent.option.View(), out) : Move(kept);
     }
     case Call::Title: {
         const StringView title = AgentChatTextOf(result.Find("title"));
@@ -514,10 +514,10 @@ Result<void> AgentChatClaudeDialect::PutOptions(AgentChatSignalWriter& signals) 
     AgentChatOption efforts(allocator_);
     made = Begin(EffortOption, AgentChatOptionKind::Effort, effort_.View(), efforts);
     for (const String& effort : model->efforts) {
-        made = made ? AddChoice(effort.View(), efforts) : made;
+        made = made ? AddChoice(effort.View(), efforts) : Move(made);
     }
 
-    return made ? options.TryPushBack(Move(efforts)) : made;
+    return made ? options.TryPushBack(Move(efforts)) : Move(made);
 }
 
 Result<void> AgentChatClaudeDialect::ReadRequest(JsonValue root, AgentChatSignalWriter& signals,
@@ -559,7 +559,7 @@ Result<void> AgentChatClaudeDialect::ReadRequest(JsonValue root, AgentChatSignal
         read = asked_.TryPushBack(Move(kept));
     }
 
-    return read ? signals.Ask(Move(request)) : read;
+    return read ? signals.Ask(Move(request)) : Move(read);
 }
 
 Result<void> AgentChatClaudeDialect::ReadFinish(JsonValue root,

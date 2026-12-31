@@ -1,5 +1,6 @@
 #include "AgentChatJson.h"
 
+#include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 
 namespace rocks::editor {
@@ -11,8 +12,8 @@ Result<void> Write(JsonValue value, const JsonWriterOptions& options, String& ou
     JsonWriter json(text, options);
     // 첫 오류는 Finish가 돌려준다.
     static_cast<void>(json.Value(value));
-    const auto written = json.Finish();
-    return written ? out.TryAssign(text.View().TrimAscii()) : written;
+    auto written = json.Finish();
+    return written ? out.TryAssign(text.View().TrimAscii()) : Move(written);
 }
 
 } // namespace

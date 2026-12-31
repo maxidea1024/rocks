@@ -91,7 +91,7 @@ Result<void> ReadChoice(JsonValue choice, StringView valueKey, AgentChatOption& 
         copied = read.note.TryAssign(AgentChatTextOf(choice.Find("description")));
     }
 
-    return copied ? option.choices.TryPushBack(Move(read)) : copied;
+    return copied ? option.choices.TryPushBack(Move(read)) : Move(copied);
 }
 
 Result<void> ReadChoices(JsonValue list, StringView valueKey, AgentChatOption& option) noexcept {
@@ -132,7 +132,7 @@ Result<void> ReadOldOption(JsonValue state, StringView id, AgentChatOptionKind k
         read = ReadChoices(state.Find(listKey), valueKey, option);
     }
 
-    return read && !option.choices.IsEmpty() ? options.TryPushBack(Move(option)) : read;
+    return read && !option.choices.IsEmpty() ? options.TryPushBack(Move(option)) : Move(read);
 }
 
 } // namespace
@@ -172,7 +172,7 @@ Result<void> AgentChatReadAcpTool(JsonValue call, AgentChatTool& tool) noexcept 
     const StringView status = AgentChatTextOf(call.Find("status"));
     tool.state = StateOf(status);
     tool.tellsState = !status.IsEmpty();
-    return read ? ReadDiffs(content, tool) : read;
+    return read ? ReadDiffs(content, tool) : Move(read);
 }
 
 Result<void> AgentChatReadAcpOptions(JsonValue list, Array<AgentChatOption>& options) noexcept {
@@ -210,7 +210,7 @@ Result<void> AgentChatReadAcpModes(JsonValue session, Array<AgentChatOption>& op
                               "currentModeId", "availableModes", "id", options);
     return read ? ReadOldOption(session.Find("models"), "model", AgentChatOptionKind::Model,
                                 "currentModelId", "availableModels", "modelId", options)
-                : read;
+                : Move(read);
 }
 
 Result<void> AgentChatReadAcpPlan(JsonValue entries, Array<AgentChatPlanStep>& steps) noexcept {

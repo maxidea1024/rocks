@@ -88,7 +88,7 @@ Result<void> ReadToolUse(JsonValue block, AgentChatSignalWriter& signals) noexce
         read = AgentChatReadToolInput(input, tool);
     }
 
-    return read ? signals.PutTool(Move(tool)) : read;
+    return read ? signals.PutTool(Move(tool)) : Move(read);
 }
 
 // 고친 뒤의 파일 전체를 짓는다. 프로그램은 고치기 전 전체와 바꾼 글만 준다.
@@ -111,8 +111,8 @@ Result<void> ReplaceIn(StringView original, StringView before, StringView after,
     }
 
     text.Append(original.SliceBytes(begin, original.ByteCount() - begin));
-    const auto status = text.Status();
-    return status ? out.TryAssign(text.View()) : status;
+    auto status = text.Status();
+    return status ? out.TryAssign(text.View()) : Move(status);
 }
 
 Result<void> ReadFile(JsonValue result, AgentChatTool& tool) noexcept {
@@ -142,7 +142,7 @@ Result<void> ReadFile(JsonValue result, AgentChatTool& tool) noexcept {
         read = change.after.TryAssign(AgentChatTextOf(result.Find("newString")));
     }
 
-    return read ? tool.files.TryPushBack(Move(change)) : read;
+    return read ? tool.files.TryPushBack(Move(change)) : Move(read);
 }
 
 bool WasDeclined(JsonValue notes, StringView id) noexcept {
@@ -160,8 +160,8 @@ Result<void> AddAnswer(StringView id, AgentChatAnswerRole role,
                        AgentChatRequest& request) noexcept {
     AgentChatAnswer answer(request.key.GetAllocator());
     answer.role = role;
-    const auto made = answer.id.TryAssign(id);
-    return made ? request.answers.TryPushBack(Move(answer)) : made;
+    auto made = answer.id.TryAssign(id);
+    return made ? request.answers.TryPushBack(Move(answer)) : Move(made);
 }
 
 Result<void> ReadQuestions(JsonValue questions, AgentChatRequest& request) noexcept {
@@ -208,7 +208,7 @@ Result<void> ReadProposal(JsonValue input, AgentChatRequest& request) noexcept {
                                           : AgentChatTextOf(input.Find("new_string")));
     }
 
-    return read ? request.files.TryPushBack(Move(change)) : read;
+    return read ? request.files.TryPushBack(Move(change)) : Move(read);
 }
 
 } // namespace
@@ -353,19 +353,19 @@ Result<void> AgentChatReadClaudeAsk(JsonValue asked, bool rules,
     if (name == QuestionTool) {
         request.kind = AgentChatRequestKind::Question;
         keeps = false;
-        read = read ? ReadQuestions(input.Find("questions"), request) : read;
+        read = read ? ReadQuestions(input.Find("questions"), request) : Move(read);
     } else if (name == PlanTool) {
         request.kind = AgentChatRequestKind::Plan;
         keeps = false;
-        read = read ? request.detail.TryAssign(AgentChatTextOf(input.Find("plan"))) : read;
+        read = read ? request.detail.TryAssign(AgentChatTextOf(input.Find("plan"))) : Move(read);
     } else if (tool.kind == AgentChatToolKind::Command) {
         request.kind = AgentChatRequestKind::Command;
-        read = read ? request.detail.TryAssign(AgentChatTextOf(input.Find("command"))) : read;
+        read = read ? request.detail.TryAssign(AgentChatTextOf(input.Find("command"))) : Move(read);
     } else if (tool.kind == AgentChatToolKind::Edit) {
         // 이 대화 동안 허용은 모드를 바꾸는 것이라 규칙이 없어도 된다.
         request.kind = AgentChatRequestKind::FileEdit;
         keeps = true;
-        read = read ? ReadProposal(input, request) : read;
+        read = read ? ReadProposal(input, request) : Move(read);
     } else {
         request.detail = Move(tool.input);
     }
@@ -380,7 +380,7 @@ Result<void> AgentChatReadClaudeAsk(JsonValue asked, bool rules,
     }
 
     return read ? AddAnswer(AgentChatClaudeAnswer::Deny, AgentChatAnswerRole::Reject, request)
-                : read;
+                : Move(read);
 }
 
 } // namespace rocks::editor

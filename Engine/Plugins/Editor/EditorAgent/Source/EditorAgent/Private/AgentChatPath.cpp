@@ -1,0 +1,56 @@
+#include "AgentChatPath.h"
+
+namespace rocks::editor {
+
+bool IsAgentPathAbsolute(StringView path) noexcept {
+    if (path.IsEmpty()) {
+        return false;
+    }
+
+    const char first = path.Data()[0];
+    if (IsAgentPathSeparator(first)) {
+        return path.ByteCount() < 2 || !IsAgentPathSeparator(path.Data()[1]);
+    }
+
+    const bool letter = (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z');
+    return letter && path.ByteCount() > 2 && path.Data()[1] == ':' &&
+           IsAgentPathSeparator(path.Data()[2]);
+}
+
+bool IsAgentPathInside(StringView path, StringView folder) noexcept {
+    if (path.ByteCount() <= folder.ByteCount() || folder.IsEmpty()) {
+        return false;
+    }
+
+    for (usize index = 0; index < folder.ByteCount(); ++index) {
+        const char left = path.Data()[index];
+        const char right = folder.Data()[index];
+        const bool same =
+            IsAgentPathSeparator(left)
+                ? IsAgentPathSeparator(right)
+                : EqualsIgnoringAsciiCase(path.SliceBytes(index, 1), folder.SliceBytes(index, 1));
+        if (!same) {
+            return false;
+        }
+    }
+
+    return IsAgentPathSeparator(folder.Data()[folder.ByteCount() - 1]) ||
+           IsAgentPathSeparator(path.Data()[folder.ByteCount()]);
+}
+
+StringView AgentPathName(StringView path) noexcept {
+    usize begin = path.ByteCount();
+    while (begin > 0 && !IsAgentPathSeparator(path.Data()[begin - 1])) {
+        --begin;
+    }
+
+    return path.SliceBytes(begin, path.ByteCount() - begin);
+}
+
+StringView AgentPathFolder(StringView path) noexcept {
+    const usize name = AgentPathName(path).ByteCount();
+    return name == path.ByteCount() ? StringView()
+                                    : path.SliceBytes(0, path.ByteCount() - name - 1);
+}
+
+} // namespace rocks::editor

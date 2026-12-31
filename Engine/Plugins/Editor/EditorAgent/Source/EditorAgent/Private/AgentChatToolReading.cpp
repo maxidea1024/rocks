@@ -2,6 +2,7 @@
 
 #include "AgentChatJson.h"
 
+#include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 
 namespace rocks::editor {
@@ -124,14 +125,14 @@ Result<void> AgentChatReadToolInput(JsonValue input, AgentChatTool& tool) noexce
 
     return read ? tool.subject.TryAssign(
                       SubjectOf(input, tool).TrimAscii().LeftBytesAtCodePoint(SubjectBytes))
-                : read;
+                : Move(read);
 }
 
 Result<void> AgentChatReadToolOutput(JsonValue content, AgentChatTool& tool) noexcept {
     if (!content.IsArray()) {
         String shown(tool.output.GetAllocator());
-        const auto read = AgentChatWriteShown(content, shown);
-        return read ? tool.SetOutput(shown.View()) : read;
+        auto read = AgentChatWriteShown(content, shown);
+        return read ? tool.SetOutput(shown.View()) : Move(read);
     }
 
     StringBuilder<1024> all(tool.output.GetAllocator());
@@ -145,8 +146,8 @@ Result<void> AgentChatReadToolOutput(JsonValue content, AgentChatTool& tool) noe
         }
     }
 
-    const auto status = all.Status();
-    return status ? tool.SetOutput(all.View()) : status;
+    auto status = all.Status();
+    return status ? tool.SetOutput(all.View()) : Move(status);
 }
 
 } // namespace rocks::editor

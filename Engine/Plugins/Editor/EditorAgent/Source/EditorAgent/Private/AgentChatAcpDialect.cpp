@@ -39,7 +39,7 @@ Result<void> CloneInto(const Array<AgentChatOption>& from, Array<AgentChatOption
         const auto kept = copy ? to.TryPushBack(Move(copy.Value()))
                                : Result<void>::Failure(copy.Error());
         if (!kept) {
-            return kept;
+            return Result<void>::Failure(kept.Error());
         }
     }
 
@@ -173,7 +173,7 @@ Result<void> AgentChatAcpDialect::Say(const AgentChatSay& say, StringBuilderBase
     AgentChatPut(json, "sessionId", session_.View());
     static_cast<void>(json.Key("prompt"));
     written = AgentChatWriteSay(say, AgentChatImageForm::Acp, allocator_, json);
-    return written ? EndMessage(json) : written;
+    return written ? EndMessage(json) : Move(written);
 }
 
 Result<void> AgentChatAcpDialect::Reply(StringView id, StringView option,
@@ -220,7 +220,7 @@ void AgentChatAcpDialect::ForgetAsked(StringView key) noexcept {
 Result<void> AgentChatAcpDialect::Withdraw(AgentChatSignalWriter& signals) noexcept {
     Result<void> told = Result<void>::Success();
     for (const String& key : asked_) {
-        told = told ? signals.Put(AgentChatSignalKind::AskWithdrawn, key.View()) : told;
+        told = told ? signals.Put(AgentChatSignalKind::AskWithdrawn, key.View()) : Move(told);
     }
 
     asked_.Clear();
@@ -405,7 +405,7 @@ Result<void> AgentChatAcpDialect::ReadGreeting(JsonValue result, AgentChatSignal
     }
 
     auto told = signals.Put(AgentChatSignalKind::Problem, {}, AgentChatFault::Forgot);
-    return told ? OpenSession(Call::Create, out) : told;
+    return told ? OpenSession(Call::Create, out) : Move(told);
 }
 
 Result<void> AgentChatAcpDialect::PutOptions(AgentChatSignalWriter& signals) noexcept {
@@ -439,7 +439,7 @@ Result<void> AgentChatAcpDialect::ReadSession(JsonValue result,
     }
 
     ready_ = static_cast<bool>(read);
-    return read ? signals.Put(AgentChatSignalKind::Ready, {}) : read;
+    return read ? signals.Put(AgentChatSignalKind::Ready, {}) : Move(read);
 }
 
 Result<void> AgentChatAcpDialect::ReadStop(JsonValue result,
@@ -479,7 +479,7 @@ Result<void> AgentChatAcpDialect::ReadError(const Sent& sent, JsonValue error,
     if (sent.call == Call::Resume && !signIn) {
         // 앞 대화가 없어졌다. 새로 시작하면 이번 말에는 답할 수 있다.
         auto told = signals.Put(AgentChatSignalKind::Problem, {}, AgentChatFault::Forgot);
-        return told ? OpenSession(Call::Create, out) : told;
+        return told ? OpenSession(Call::Create, out) : Move(told);
     }
 
     prompting_ = false;
@@ -513,25 +513,25 @@ Result<void> AgentChatAcpDialect::ReadChosen(const Sent& sent, JsonValue result,
         read = PutOptions(signals);
     }
 
-    return read ? signals.Put(AgentChatSignalKind::OptionSet, sent.option.View()) : read;
+    return read ? signals.Put(AgentChatSignalKind::OptionSet, sent.option.View()) : Move(read);
 }
 
 Result<void> AgentChatAcpDialect::ReadUpdate(JsonValue update,
                                              AgentChatSignalWriter& signals) noexcept {
     const StringView kind = AgentChatTextOf(update.Find("sessionUpdate"));
     if (kind == "config_option_update") {
-        const auto read = AgentChatReadAcpOptions(update.Find("configOptions"), options_);
+        auto read = AgentChatReadAcpOptions(update.Find("configOptions"), options_);
         configures_ = true;
-        return read ? PutOptions(signals) : read;
+        return read ? PutOptions(signals) : Move(read);
     }
 
     if (kind == "current_mode_update") {
         AgentChatOption* mode = FindOption(options_, "mode");
-        const auto read =
+        auto read =
             mode != nullptr
                 ? mode->current.TryAssign(AgentChatTextOf(update.Find("currentModeId")))
                 : Result<void>::Success();
-        return read ? PutOptions(signals) : read;
+        return read ? PutOptions(signals) : Move(read);
     }
 
     if (kind == "session_info_update") {
@@ -554,8 +554,8 @@ Result<void> AgentChatAcpDialect::ReadUpdate(JsonValue update,
 
     if (kind == "tool_call" || kind == "tool_call_update") {
         AgentChatTool tool(allocator_);
-        const auto read = AgentChatReadAcpTool(update, tool);
-        return read ? signals.PutTool(Move(tool)) : read;
+        auto read = AgentChatReadAcpTool(update, tool);
+        return read ? signals.PutTool(Move(tool)) : Move(read);
     }
 
     if (kind == "plan") {
@@ -643,7 +643,7 @@ Result<void> AgentChatAcpDialect::ReadPermission(JsonValue root, AgentChatSignal
         }
     }
 
-    return read ? signals.Ask(Move(request)) : read;
+    return read ? signals.Ask(Move(request)) : Move(read);
 }
 
 } // namespace rocks::editor

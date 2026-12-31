@@ -2,6 +2,7 @@
 
 #include "AgentChanges.h"
 #include "AgentEditor.h"
+#include "AgentLevelChange.h"
 #include "AgentObjectIds.h"
 #include "AgentToolHost.h"
 
@@ -19,7 +20,7 @@ namespace rocks::editor {
 // 사용 예:
 //   AgentTools tools(allocator);
 //   tools.SetEditor({.levels = services.levels, ...});   // 프레임마다
-//   tools.Call(connection, "state", {}, out);
+//   tools.Call({.connection = connection, .name = "state"}, out);
 //
 // 게임 스레드 전용이다. SetEditor로 준 세션을 부수기 전에 SetEditor({})를 부른다.
 class AgentTools final : public AgentToolHost, private EditorWorldSourceListener {
@@ -36,8 +37,21 @@ public:
 
     Span<const AgentTool> Tools() const noexcept override;
     void WriteInstructions(uint64 connection, StringBuilderBase& out) noexcept override;
-    AgentCallStatus Call(uint64 connection, StringView name, JsonValue arguments,
-                         StringBuilderBase& out) noexcept override;
+    AgentCallStatus Call(const AgentCall& call, StringBuilderBase& out) noexcept override;
+
+    // 마지막 Call이 레벨에 한 일이다. 바꾸지 않았으면 transaction이 0이다. 가져가도 된다.
+    AgentLevelEditRecord& LastEdit() noexcept {
+        return lastEdit_;
+    }
+
+    // World가 바뀔 때마다 오른다.
+    uint64 WorldSerial() const noexcept {
+        return world_;
+    }
+
+    AgentObjectIds& Ids() noexcept {
+        return ids_;
+    }
 
 private:
     // 연결 하나가 어디까지 봤는지다.
@@ -91,6 +105,7 @@ private:
     AgentObjectIds ids_;
     AgentChanges changes_;
     HashMap<uint64, Seen> seen_;
+    AgentLevelEditRecord lastEdit_;
     bool following_ = false;
     uint64 world_ = 1; // World가 바뀔 때마다 오른다
     // 로그 기록의 끝쪽이다. 로그 도구와 새 오류 알림이 함께 본다.
