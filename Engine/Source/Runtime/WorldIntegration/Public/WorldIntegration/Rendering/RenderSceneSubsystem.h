@@ -225,7 +225,7 @@ public:
     // 값을 모두 정한 뒤에 쥐는 것이 좋다.
     //
     // 오류: null이면 InvalidArgument, 이 World의 것이 아닌 런타임 머티리얼이면 NotFound, World가
-    // 끝났으면 ShuttingDown, 할당 실패.
+    // 끝났으면 ShuttingDown, 할당 실패. 게임 스레드에서만 부른다.
     //
     // 사용 예(컷 3초 전):
     //   auto held = scene->HoldMaterial(valleyClouds);

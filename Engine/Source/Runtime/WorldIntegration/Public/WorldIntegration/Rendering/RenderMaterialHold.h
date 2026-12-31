@@ -21,9 +21,8 @@ class RenderMaterialHoldList;
 // 이동만 되고, 사라지거나 Reset하면 놓는다.
 //
 // - Ready는 머티리얼, 셰이더, 텍스처의 모든 mip이 올라와 있고 렌더러가 받았다는 뜻이다.
-// 파이프라인은
-//   약속하지 않으므로 처음 그리는 프레임이 길어질 수 있다. 가상 텍스처의 페이지와 sparse volume
-//   texture의 큰 mip은 화면이 읽어야 올라온다.
+//   파이프라인은 약속하지 않으므로 처음 그리는 프레임이 길어질 수 있다. 가상 텍스처의 페이지와
+//   sparse volume texture의 큰 mip은 화면이 읽어야 올라온다.
 // - 쥔 동안 텍스처의 모든 mip이 메모리에 남는다. 필요한 구간 바로 앞에서 쥐고 끝나면 놓는다.
 // - Loading이 끝난다는 보장은 없다. 기다리는 쪽이 시간의 상한을 둔다.
 // - 새 모습이 나온 뒤에 놓는다. 숨긴 컴포넌트나 메시를 읽는 중인 컴포넌트는 아직 머티리얼을 쓰지
@@ -40,7 +39,9 @@ class RenderMaterialHoldList;
 //   ...
 //   valleyCloudsHold_.Reset();                            // 새 구름이 나온 뒤
 //
-// 스레드: 게임 스레드에서만 쓰고 놓는다. World보다 오래 살아도 된다(그때는 Empty다).
+// 스레드: 게임 스레드에서만 쓰고 놓는다.
+// 수명: World보다 오래 살아도 된다(그때는 Empty다). World에 넘긴 allocator보다는 먼저 사라져야
+// 한다. 핸들이 가리키는 목록의 메모리를 그 allocator에 돌려주기 때문이다.
 class ROCKS_WORLDINTEGRATION_API RenderMaterialHold {
 public:
     RenderMaterialHold() noexcept = default;

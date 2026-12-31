@@ -286,9 +286,18 @@ public:
     // 판을 기다리는 동안에도 앞 판이 나오면 Ready이고, 읽지 못한 텍스처, 큰 mip, sparse volume
     // texture가 있어도 Ready이며 error로 알린다. 모든 mip을 스스로 요구하지 않는다
     // (RequireFullTextures를 따로 부른다).
+    //
+    // 사용 예(UseMaterial로 잡은 뒤, 프레임마다):
+    //   connection.RequireFullTextures(material);
+    //   const RenderMaterialHoldStatus status = connection.JudgeHeldMaterial(material);
+    //   if (status.state == RenderMaterialHoldState::Loading) { return; } // 다음 프레임에 다시
     RenderMaterialHoldStatus JudgeHeldMaterial(const SceneMaterialRef& material) const noexcept;
     // Polyte로 그릴 때 material 대신 쓸 머티리얼이다(MaterialRenderInfo::polyteOverride — 로드하지
-    // 못한 것일 수도 있다). 준비되지 않았거나 없으면 null이다.
+    // 못한 것일 수도 있다). 준비되지 않았거나 없으면 null이다. 답은 새 판에서 바뀔 수 있다.
+    //
+    // 사용 예(대체도 함께 잡는다):
+    //   const SceneMaterialRef polyte = connection.PolyteOverrideOf(material);
+    //   if (!polyte.IsNull()) { (void)connection.UseMaterial(polyte, kind); }
     SceneMaterialRef PolyteOverrideOf(const SceneMaterialRef& material) const noexcept;
     // material의 물리 재질 출력마다의 재질이다(MaterialRenderInfo::physicalMaterialOutputs). 이번
     // packet까지 보내면 렌더러가 그리는 판의 것이고, 그런 출력이 없으면 비어 있다. 출력이 있으면

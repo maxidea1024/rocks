@@ -129,19 +129,20 @@ void RenderMaterialHoldList::FinishPrepare(RenderSceneConnection& connection,
                                            bool usesPolyteOverrides) noexcept {
     for (usize index = 0; index < entries_.SlotCount(); ++index) {
         Entry* entry = entries_.FindAt(index);
-        if (entry == nullptr || !entry->isUsed) {
-            continue;
+        if (entry != nullptr && entry->isUsed && !entry->isReleased) {
+            SetPolyteOverride(connection, *entry,
+                              usesPolyteOverrides ? connection.PolyteOverrideOf(entry->material)
+                                                  : SceneMaterialRef{});
         }
+    }
 
-        if (entry->isReleased) {
+    // 놓는 것은 모두 잡은 뒤에 한다. 놓는 항목의 머티리얼을 뒤 항목이 대체로 잡을 수 있다.
+    for (usize index = 0; index < entries_.SlotCount(); ++index) {
+        Entry* entry = entries_.FindAt(index);
+        if (entry != nullptr && entry->isUsed && entry->isReleased) {
             UnuseAll(connection, *entry);
             Drop(entries_.HandleAt(index));
-            continue;
         }
-
-        SetPolyteOverride(connection, *entry,
-                          usesPolyteOverrides ? connection.PolyteOverrideOf(entry->material)
-                                              : SceneMaterialRef{});
     }
 }
 
@@ -192,7 +193,8 @@ void RenderMaterialHoldList::UnuseAll(RenderSceneConnection& connection, Entry& 
 
 void RenderMaterialHoldList::SetPolyteOverride(RenderSceneConnection& connection, Entry& entry,
                                                const SceneMaterialRef& next) noexcept {
-    if (entry.polyteOverride == next) {
+    // 거부된 요청은 메시처럼 프레임마다 다시 한다.
+    if (entry.polyteOverride == next && (entry.usesPolyteOverride || next.IsNull())) {
         return;
     }
 
@@ -214,7 +216,8 @@ RenderMaterialHoldStatus RenderMaterialHoldList::JudgeEntry(RenderSceneConnectio
         return status;
     }
 
-    // 대신 쓸 머티리얼이 실패하면 메시는 원래 머티리얼로 그린다. 준비된 것으로 보고 알린다.
+    // 대신 쓸 머티리얼을 읽지 못하면 메시는 원래 머티리얼로 그린다. 셰이더만 실패하면 메시가
+    // 대체를 그대로 쓴다. 어느 쪽이든 더 기다릴 것이 없으므로 준비된 것으로 보고 알린다.
     const RenderMaterialHoldStatus polyte =
         entry.usesPolyteOverride
             ? connection.JudgeHeldMaterial(entry.polyteOverride)

@@ -1,6 +1,6 @@
 # 머티리얼 미리 쥐기(MaterialHold) 설계
 
-기준일: 2026-12-31, 개정 3(MH1 구현). 구현은 Showcase 세션이 맡는다.
+기준일: 2026-12-31, 개정 4(MH1 구현과 코드 리뷰). 구현은 Showcase 세션이 맡는다.
 
 곧 쓸 머티리얼을 화면에 나오기 전에 올려 두는 방법을 정한다. 장면이 순간에 바뀌는 컷에서 새 머티리얼이 그 프레임에 바로 나오게 한다.
 
@@ -90,10 +90,11 @@ valleyCloudsHold_.Reset();
 1. 머티리얼 에셋과 셰이더 묶음을 읽었다. 소스 실행이면 셰이더 컴파일도 끝났다.
 2. 텍스처의 모든 mip이 올라와 있고, 쥔 동안 내려가지 않는다. 읽지 못한 텍스처나 mip이 있으면 있는 것까지로 준비된 것으로 보고 `Error()`로 알린다.
 3. 렌더러가 머티리얼을 받았다.
-4. Polyte 메시가 대신 쓰는 머티리얼(`MaterialRenderInfo::polyteOverride`)이 있으면 그것도 1–3을 만족하거나 실패가 정해졌다. 실패하면 메시는 원래 머티리얼로 그리고, `Error()`는 `DependencyFailed`다. 대체 머티리얼의 텍스처를 읽지 못했을 때도 같다.
+4. Polyte 메시가 대신 쓰는 머티리얼(`MaterialRenderInfo::polyteOverride`)이 있으면 그것도 1–3을 만족하거나 실패가 정해졌다. 읽지 못하면 메시는 원래 머티리얼로 그린다. 셰이더만 실패하면 메시가 대체를 그대로 쓴다. 어느 쪽이든 `Error()`는 `DependencyFailed`다. 대체 머티리얼의 텍스처를 읽지 못했을 때도 같다. 대체 요청이 거부되면 메시처럼 프레임마다 다시 한다.
 
 `Ready`가 약속하지 않는 것:
 - **파이프라인.** 처음 그리는 프레임은 드라이버 컴파일 때문에 길어질 수 있다. 지금은 그 자리에서 만들므로 그림은 틀리지 않는다. PipelinePrewarm 7장의 기다림이 들어오면 section이 빠지거나 기본 머티리얼로 그려질 수 있으므로, 그때 `Ready`의 뜻을 함께 고친다.
+- **메시가 기다리는 다른 것.** 메시의 교체는 그 메시가 쓰는 다른 머티리얼의 텍스처도 기다린다(`AwaitsTextures`, 최대 120프레임). section마다 다른 머티리얼을 바꾸면 모두 쥔다.
 - **화면이 읽어야 올라오는 것.** 가상 텍스처의 페이지와 sparse volume texture(SVT)의 큰 mip이다. 첫 프레임에는 성기게 보일 수 있다.
 
 **판정은 프레임마다 다시 한다.** `Ready`나 `Failed`를 굳히지 않는다. 실패한 에셋을 고쳐 저장하면 캐시가 새 판을 읽으므로 상태도 `Loading`을 거쳐 `Ready`가 된다. 요청 자체가 실패한 것만은 사용자가 없으므로 연결이 바뀔 때까지 `Failed`다.
@@ -106,7 +107,7 @@ valleyCloudsHold_.Reset();
 | 2 | 자원이 `Ready`가 아니다. 렌더러가 추가를 아직 받아들이지 않았다. 셰이더를 기다린다 | `Loading` |
 | 3 | 런타임 머티리얼의 `CheckLatest`가 `NotReady`다 | `Loading` |
 | 4 | `CheckLatest`가 `NotReady`와 `DependencyFailed` 말고 다른 오류다 | `Failed` |
-| 5 | 보이는 판의 텍스처 가운데 모든 mip이 올라오는 중인 것이 있다 | `Loading` |
+| 5 | 보이는 판의 텍스처 가운데 모든 mip이 올라오는 중인 것이 있다. 차원이 달라 읽지 못하는 텍스처의 새 판이 오는 중이다 | `Loading` |
 | 6 | 텍스처, 텍스처의 mip, 삽입한 텍스처 값, SVT 가운데 실패한 것이 있다 | `Ready`, `Error()`는 `DependencyFailed` |
 | 7 | 그 밖 | `Ready`, `Error()`는 `None` |
 
@@ -139,7 +140,7 @@ Result<RenderMaterialHold> HoldMaterial(const SceneMaterialRef& material) noexce
 
 1. `Prepare`의 처음: 새로 쥔 것을 `UseMaterial(Unmeasured)`로 잡고, 잡았는지를 항목에 적는다.
 2. 메시, 지형, 광원, 구름, 데칼, 후처리가 자기 머티리얼을 잡는다(지금과 같다).
-3. `Prepare`의 맨 끝: 쥔 머티리얼의 Polyte 대체 머티리얼을 맞춘다. 바뀌었으면 새것을 잡고 앞의 것을 놓는다. 그다음 놓은 항목을 `UnuseMaterial`로 놓는다. 지금의 `FlushReleasedUses`는 지형과 광원보다 앞에서 돌므로 쓰지 않는다.
+3. `Prepare`의 맨 끝: 쥔 머티리얼의 Polyte 대체 머티리얼을 맞춘다. 바뀌었으면 새것을 잡고 앞의 것을 놓는다. 모든 항목의 대체를 맞춘 다음에 놓은 항목을 `UnuseMaterial`로 놓는다. 지금의 `FlushReleasedUses`는 지형과 광원보다 앞에서 돌므로 쓰지 않는다.
 4. `BuildChanges`의 끝: 모든 항목의 상태를 판정하고 `RequireFullTextures`를 부른다.
 
 **잡은 것만 놓는다.** 첫 `Prepare` 전에 놓은 항목과 잡지 못한 항목은 `UnuseMaterial`을 부르지 않고 지운다. 연결은 누가 잡았는지 모르므로, 부르면 같은 머티리얼을 쓰는 다른 컴포넌트의 몫이 사라진다.
@@ -160,12 +161,13 @@ Result<RenderMaterialHold> HoldMaterial(const SceneMaterialRef& material) noexce
 | World가 끝난다 | 모두 놓는다 | `Empty`. 뒤에 `Reset`하거나 사라져도 아무것도 하지 않는다 |
 | subsystem이 핸들보다 먼저 사라진다 | 위와 같다 | 핸들은 목록을 약하게 가리킨다(`WeakPtr`) |
 
-핸들은 게임 스레드에서만 쓰고 놓는다.
+핸들은 게임 스레드에서만 쓰고 놓는다. World보다 오래 살아도 되지만 World에 넘긴 allocator보다는 먼저 사라져야 한다. 목록의 메모리를 그 allocator에 돌려준다.
 
 ### 4.3 실패와 기다림
 
 - 요청이 실패하면(`UseMaterial`의 오류) `Failed`이고 그 오류를 준다.
 - `Failed`가 되는 순간 Warning을 한 번 남긴다. 다시 준비됐다가 또 실패하면 다시 남긴다. 로그는 영어이고 머티리얼 이름과 까닭을 적는다.
+- **소스 실행에서 `Failed`가 잠깐 보일 수 있다.** 공급자의 번들 테이블에 아직 없는 번들은 `ProviderUnknown`이고 Fatal로 본다(`JudgeMaterialShaderReadiness`의 규칙). 테이블에 들어오면 `Loading`을 거쳐 `Ready`가 된다. 쿠킹한 실행에는 없다.
 - **`Loading`은 끝난다는 보장이 없다.** 셰이더 컴파일이 길 수 있고, id 한도나 메모리 때문에 profile이나 SVT를 잡지 못하면 연결이 프레임마다 다시 하며, 호스트가 프레임을 만들지 않으면 판정도 돌지 않는다. 기다리는 쪽이 상한을 둔다. 공개 주석과 예에 적는다.
 
 ## 5. 어디에 쓰이나
@@ -200,7 +202,10 @@ Result<RenderMaterialHold> HoldMaterial(const SceneMaterialRef& material) noexce
 11. 런타임 머티리얼: 쥔 직후, `Prepare` 전에 만든 쪽이 놓아도 값이 남는다. 텍스처 값을 바꾸면 `Loading`이 됐다가 돌아온다. 다른 World의 것은 `NotFound`다.
 12. 핸들 이동, 자기 자신에 이동, 쥔 핸들에 덮어쓰기.
 13. `BuildFrame`이 끝나고 `Commit` 전에 `Reset`해도 Fatal이 나지 않는다.
-14. `Ready` 뒤 `BuildFrame`을 130번 넘게 돌려도 모든 mip의 요구가 남는다.
+14. 한 핸들을 놓는 프레임에 다른 핸들이 같은 머티리얼을 대체로 잡으면 자원을 놓은 횟수가 0이다. 거부된 대체 요청은 살아나면 다시 잡는다. 대체의 텍스처도 기다린다.
+15. 차원이 다른 텍스처의 새 판이 오는 중이면 `Loading`이다.
+16. `HoldMaterial`의 할당이 하나씩 실패해도 런타임 머티리얼의 사용자가 새지 않는다.
+17. `Ready` 뒤 `BuildFrame`을 130번 넘게 돌려도 모든 mip의 요구가 남는다.
 
 ## 7. 결정
 
@@ -216,6 +221,7 @@ Result<RenderMaterialHold> HoldMaterial(const SceneMaterialRef& material) noexce
 
 ## 8. 개정
 
+- 개정 4(2026-12-31): MH1 코드 리뷰를 반영했다. 대체를 모두 맞춘 다음에 놓기, 거부된 대체를 다시 요청하기, 읽지 못하는 텍스처의 새 판을 기다리기, 핸들과 allocator의 수명, 소스 실행에서 잠깐 보이는 `Failed`를 적고 시험을 더했다.
 - 개정 3(2026-12-31): MH1을 구현했다. 공개 타입은 `RenderMaterialHold`, `RenderMaterialHoldState`, `RenderMaterialHoldStatus`이고 목록은 `Private/Rendering/RenderMaterialHoldList`다. 대체 머티리얼이 실패했을 때도 `DependencyFailed`로 알리는 것을 정했다. 지형 풀을 미리 심는 설계를 5장에 이었다.
 - 개정 2(2026-12-31): Rendering, Materials, 반례 리뷰를 반영했다. 잡지 않은 것을 놓지 않음, 상태를 굳히지 않고 프레임마다 판정, 셰이더를 먼저 봄, Polyte 대체 머티리얼을 함께 쥠, 큰 mip과 SVT의 실패를 알림, 모든 mip을 쥔 동안 고정, 장치를 잃었을 때, 기다림의 상한, 지형은 통하지 않음, 받아들여진 뒤에만 `Ready`.
 - 개정 1(2026-12-31): 처음 썼다. 조율과 Rendering의 의견(핸들, 실패 상태, 메모리 주석, 놓는 순서, 다시 컴파일된 머티리얼, 파이프라인을 약속하지 않는 이름)을 넣었다.

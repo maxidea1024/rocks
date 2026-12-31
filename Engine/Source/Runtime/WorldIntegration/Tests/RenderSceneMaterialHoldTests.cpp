@@ -54,9 +54,10 @@ struct HoldRig : LodRig {
         resources.Ensure(HeldAsset);
     }
 
-    // HeldAsset이 텍스처 하나를 읽는다. 텍스처의 상태는 state다.
-    FakeResources::Entry& UseTexture(TextureRenderState state) noexcept {
-        FakeResources::Entry& material = resources.Ensure(HeldAsset);
+    // reader가 텍스처 하나를 읽는다. 텍스처의 상태는 state다.
+    FakeResources::Entry& UseTexture(TextureRenderState state,
+                                     AssetId reader = HeldAsset) noexcept {
+        FakeResources::Entry& material = resources.Ensure(reader);
         material.desc = &texturedDesc;
         material.textures = Span<const AssetId>(&HeldTexture, 1);
         FakeResources::Entry& texture = resources.Ensure(HeldTexture);
@@ -267,6 +268,67 @@ TEST(WorldIntegration_MaterialHoldSurvivesFailedPolyteOverride) {
     }
 }
 
+// 거부된 대체 요청은 프레임마다 다시 한다. 메시도 그렇게 하므로, 살아나면 대체까지 준비한다.
+TEST(WorldIntegration_MaterialHoldRetriesRefusedPolyteOverride) {
+    HoldRig rig;
+    rig.resources.Ensure(HeldAsset).polyteOverride = HeldOverride;
+    rig.SetState(HeldOverride, MaterialRenderState::Ready);
+    rig.resources.missingMaterial = HeldOverride;
+    REQUIRE(rig.Begin());
+    RenderMaterialHold hold = rig.Take();
+    REQUIRE(rig.Settles(hold, HoldState::Ready));
+    CHECK(hold.Error() == ErrorCode::DependencyFailed && rig.Users(HeldOverride) == 0);
+    rig.resources.missingMaterial = AssetId{};
+    REQUIRE(rig.Step(HoldReleaseFrames));
+    CHECK(hold.State() == HoldState::Ready && hold.Error() == ErrorCode::None);
+    CHECK(rig.Users(HeldOverride) > 0);
+    hold.Reset();
+    REQUIRE(rig.Step(HoldReleaseFrames));
+    CHECK(rig.Users(HeldAsset) == 0 && rig.Users(HeldOverride) == 0);
+}
+
+// 대체의 텍스처도 모든 mip을 요구하고 기다린다. 읽지 못하면 준비된 것으로 보고 알린다.
+TEST(WorldIntegration_MaterialHoldWaitsForPolyteOverrideTextures) {
+    for (const bool fails : {false, true}) {
+        HoldRig rig;
+        rig.resources.Ensure(HeldAsset).polyteOverride = HeldOverride;
+        rig.SetState(HeldOverride, MaterialRenderState::Ready);
+        FakeResources::Entry& texture = rig.UseTexture(TextureRenderState::Ready, HeldOverride);
+        texture.textureTailOnly = true;
+        REQUIRE(rig.Begin());
+        RenderMaterialHold hold = rig.Take();
+        REQUIRE(rig.Step(HoldReleaseFrames));
+        CHECK(hold.State() == HoldState::Loading && rig.Users(HeldTexture) == 1);
+        texture.textureTailOnly = fails;
+        texture.textureTailFailed = fails;
+        REQUIRE(rig.Settles(hold, HoldState::Ready));
+        CHECK(hold.Error() == (fails ? ErrorCode::DependencyFailed : ErrorCode::None));
+    }
+}
+
+// 한 핸들을 놓는 프레임에 다른 핸들이 같은 머티리얼을 대체로 잡으면 자원이 내려가지 않는다.
+TEST(WorldIntegration_MaterialHoldTakesOverridesBeforeReleasing) {
+    HoldRig rig;
+    rig.loadsHeld = false;
+    rig.resources.Ensure(HeldAsset).polyteOverride = HeldOverride;
+    rig.SetState(HeldOverride, MaterialRenderState::Ready);
+    REQUIRE(rig.Begin());
+    RenderMaterialHold leaving = rig.Take(HeldOverride);
+    RenderMaterialHold hold = rig.Take();
+    REQUIRE(rig.Step(HoldReleaseFrames));
+    CHECK(leaving.State() == HoldState::Ready && hold.State() == HoldState::Loading);
+    const render::RenderMaterialId id = rig.connection->MaterialIdOf(HeldOverride);
+    REQUIRE(!id.IsNull());
+
+    // 원래 머티리얼이 준비되는 프레임에 대체를 처음 안다.
+    rig.SetState(HeldAsset, MaterialRenderState::Ready);
+    leaving.Reset();
+    REQUIRE(rig.Step(HoldReleaseFrames));
+    CHECK(hold.State() == HoldState::Ready && hold.Error() == ErrorCode::None);
+    CHECK(rig.connection->MaterialIdOf(HeldOverride) == id);
+    CHECK(rig.resources.Ensure(HeldOverride).releases == 0 && rig.Users(HeldOverride) > 0);
+}
+
 // 핸들마다 따로 센다.
 TEST(WorldIntegration_MaterialHoldCountsEachHandle) {
     HoldRig rig;
@@ -387,6 +449,28 @@ TEST(WorldIntegration_MaterialHoldWaitsForFullTextures) {
             REQUIRE(rig.Settles(hold, HoldState::Ready));
             CHECK(hold.Error() == (fails ? ErrorCode::DependencyFailed : ErrorCode::None));
         }
+    }
+}
+
+// 차원이 달라 읽지 못하는 텍스처의 새 판이 오는 중이면 기다린다. 새 판도 맞지 않으면 알린다.
+TEST(WorldIntegration_MaterialHoldWaitsForReplacedTexture) {
+    for (const bool fits : {false, true}) {
+        HoldRig rig;
+        FakeResources::Entry& texture = rig.UseTexture(TextureRenderState::Ready);
+        const render::RenderTextureRef read = rig.materialTextures[0];
+        rig.materialTextures[0] = render::RenderTextureRef{};
+        texture.textureRefreshing = true;
+        REQUIRE(rig.Begin());
+        RenderMaterialHold hold = rig.Take();
+        REQUIRE(rig.Step(HoldReleaseFrames));
+        CHECK(hold.State() == HoldState::Loading);
+        texture.textureRefreshing = false;
+        if (fits) {
+            rig.materialTextures[0] = read;
+        }
+
+        REQUIRE(rig.Settles(hold, HoldState::Ready));
+        CHECK(hold.Error() == (fits ? ErrorCode::None : ErrorCode::DependencyFailed));
     }
 }
 
@@ -542,8 +626,11 @@ TEST(WorldIntegration_MaterialHoldFollowsTheConnection) {
     REQUIRE(rig.Settles(hold, HoldState::Ready));
 }
 
-// 그래픽 장치를 잃으면 Failed로 남고, 그 뒤에 쥔 것도 같다.
+// 그래픽 장치를 잃으면 Failed로 남고, 그 뒤에 쥔 것도 같다. 핸들마다 한 번만 알리고, 연결을 다시
+// 붙이면 처음부터 잡는다.
 TEST(WorldIntegration_MaterialHoldLosesTheDevice) {
+    LogErrorCapture logs(HoldLogCategory);
+    REQUIRE(logs.started);
     HoldRig rig;
     REQUIRE(rig.Begin());
     RenderMaterialHold hold = rig.Take();
@@ -557,6 +644,62 @@ TEST(WorldIntegration_MaterialHoldLosesTheDevice) {
 
     const RenderMaterialHold late = rig.Take();
     CHECK(late.State() == HoldState::Failed && late.Error() == ErrorCode::Destroyed);
+    // 잃은 lane은 packet을 버리므로 lane을 기다리지 않는다.
+    const auto step = [&rig](int32 count) noexcept {
+        for (int32 round = 0; round < count; ++round) {
+            if (!rig.Frame(rig.frame)) {
+                return false;
+            }
+
+            rig.connection->Commit(true);
+        }
+
+        return true;
+    };
+    REQUIRE(step(HoldReleaseFrames));
+    for (const RenderMaterialHold* lost : {static_cast<const RenderMaterialHold*>(&hold), &late}) {
+        CHECK(lost->State() == HoldState::Failed && lost->Error() == ErrorCode::Destroyed);
+    }
+
+    CHECK(logs.Warnings() == 2);
+    REQUIRE(rig.scene->AttachConnection(nullptr));
+    CHECK(rig.Users(HeldAsset) == 0 && late.State() == HoldState::NoRenderer);
+    REQUIRE(rig.scene->AttachConnection(rig.connection.Get()));
+    REQUIRE(step(HoldReleaseFrames));
+    CHECK(hold.State() == HoldState::Ready && late.State() == HoldState::Ready);
+    CHECK(rig.Users(HeldAsset) > 0 && logs.Warnings() == 2);
+}
+
+// 쥐다가 할당에 실패하면 아무것도 남지 않고, 다시 하면 된다.
+TEST(WorldIntegration_MaterialHoldSurvivesAllocationFailures) {
+    HoldRig rig;
+    REQUIRE(rig.Begin());
+    RuntimeMaterialStore& store = rig.scene->RuntimeMaterials();
+    auto made = store.Create(HeldAsset);
+    REQUIRE(made);
+    const RuntimeMaterialId id = made.Value();
+    RenderMaterialHold hold;
+    uint64 failures = 0;
+    for (uint64 attempt = 1; !hold.IsValid(); ++attempt) {
+        rig.worldGate.FailOnAttempt(attempt);
+        auto held = rig.scene->HoldMaterial(id);
+        const bool failed = rig.worldGate.Attempts() >= attempt;
+        rig.worldGate.DisableFailure();
+        REQUIRE(failed != held.IsOk());
+        if (held) {
+            hold = Move(held.Value());
+        } else {
+            CHECK(held.Error() == ErrorCode::OutOfMemory);
+            ++failures;
+        }
+    }
+
+    // 목록을 만들 때와 항목을 더할 때다.
+    CHECK(failures >= 2);
+    REQUIRE(store.Release(id));
+    CHECK(store.Find(id) != nullptr);
+    hold.Reset();
+    CHECK(store.Find(id) == nullptr);
 }
 
 // World가 끝나면 모두 놓고 핸들은 빈다.

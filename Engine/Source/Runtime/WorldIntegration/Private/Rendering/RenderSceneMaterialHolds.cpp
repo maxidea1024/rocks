@@ -114,7 +114,7 @@ RenderSceneConnection::JudgeHeldMaterial(const SceneMaterialRef& material) const
 
 bool RenderSceneConnection::JudgeHeldTextures(const MaterialRenderInfo& info,
                                               bool& lacksTexture) const noexcept {
-    // 새 판을 준비하는 텍스처(refreshing)는 지금 판을 그리므로 기다리지 않는다.
+    // 새 판을 준비하는 텍스처(refreshing)는 지금 판을 그리고 있으면 기다리지 않는다.
     const auto isLoading = [](const TextureRenderInfo& texture) noexcept {
         return texture.state == TextureRenderState::Loading ||
                texture.state == TextureRenderState::Uploading;
@@ -132,10 +132,15 @@ bool RenderSceneConnection::JudgeHeldTextures(const MaterialRenderInfo& info,
             return false;
         }
 
-        // 준비된 텍스처의 칸이 비었으면 차원이 달라 이 머티리얼이 읽지 못한다.
+        // 준비된 텍스처의 칸이 비었으면 차원이 달라 이 머티리얼이 읽지 못한다. 새 판이 오는
+        // 중이면 그 판이 맞을 수 있으므로 기다린다.
         const bool isUnread =
             texture.state == TextureRenderState::Ready &&
             (index >= info.desc->textures.Size() || info.desc->textures[index].IsNull());
+        if (isUnread && texture.refreshing) {
+            return false;
+        }
+
         lacksTexture = lacksTexture || isUnread || texture.state == TextureRenderState::Failed;
     }
 
