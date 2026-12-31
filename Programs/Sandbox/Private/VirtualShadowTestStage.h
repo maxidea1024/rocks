@@ -81,6 +81,11 @@ public:
         return records_.View();
     }
 
+    // 이 프레임의 페이지 표다. EndPages가 내보낸 것이라 시험이 다시 내보내거나 회수하지 않는다.
+    rocks::render::RenderHandle Table() const noexcept {
+        return pages_.Table();
+    }
+
     // 장치가 쓰던 자원을 회수 목록에 넣는다. 렌더러를 닫기 전에 부른다.
     void Close() noexcept;
 

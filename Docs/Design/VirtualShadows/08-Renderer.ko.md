@@ -62,7 +62,7 @@ VS5에서 하는 일이다. 앞 장들이 만든 조각(맵 목록, 페이지 �
 
 읽는 자원 둘은 `VirtualShadowReads`(`Renderer/VirtualShadowReads.h`)로 묶어 pass마다 넘긴다. 메시 pass에서는 버퍼에만 이름의 자리가 필요하다(`VirtualShadowPagesSlot` = 22, `forwardLight_virtualShadowPages`). 풀은 텍스처라 파라미터의 이름으로 묶인다. Forward 조명을 정점에서 셈하는 반투명이 있으므로 정점과 픽셀 두 단계에 묶는다.
 
-가상 그림자를 쓰지 않는 화면에는 맵 하나보다 작은 빈 버퍼(`CreateEmptyVirtualShadowReads`)를 묶고 풀은 비워 둔다. 묶지 않은 텍스처는 장치가 1 × 1 대체 텍스처로 채우지만, 묶지 않은 버퍼는 그리기를 통째로 건너뛰게 하기 때문이다. 그래서 `pages`가 null이면 pass를 여는 함수가 InvalidArgument를 준다. 한 화면 안에서도 `addVirtualShadows`보다 먼저 여는 pass는 빈 것을 받는다.
+가상 그림자를 쓰지 않는 화면에는 맵 하나보다 작은 빈 버퍼와, 0(아무것도 그리지 않은 깊이)인 1 × 1 두 층 풀(`CreateEmptyVirtualShadowReads`)을 묶는다. 둘 다 null이면 안 된다. 묶지 않은 버퍼는 그리기를 통째로 건너뛰게 하고, 자원 지도로 읽기를 모으는 pass(반투명 조명 부피의 주입, 안개, 대기)는 셰이더가 읽는 null 텍스처를 InvalidArgument로 거절한다. 한 화면 안에서도 `addVirtualShadows`보다 먼저 여는 pass는 빈 것을 받는다.
 
 **없는 맵을 읽지 않기.** 읽는 함수는 먼저 버퍼의 크기(`GetDimensions`)로 그 맵 번호가 버퍼 안에 있는지 본다. 없으면 막히지 않음이다. 실패한 프레임(8.6절)에는 광원 자료의 음수가 남아 있는데 버퍼는 비어 있기 때문이다. 범위 밖의 읽기가 0이라는 약속은 장치마다 다르고 Vulkan에는 없다.
 
