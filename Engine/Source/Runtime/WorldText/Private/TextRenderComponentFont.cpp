@@ -64,6 +64,7 @@ void TextRenderComponent::OnUnregister() noexcept {
     }
 
     loadedFont_.Reset();
+    ReleasePages();
     drawn_.Reset();
     contentStale_ = true;
     refreshRequested_ = false;

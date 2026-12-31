@@ -8,6 +8,7 @@
 #include <World/World.h>
 #include <WorldText/TextRenderComponent.generated.h>
 #include <WorldText/TextRenderComponent.h>
+#include <WorldText/TextRenderSubsystem.h>
 
 namespace rocks {
 
@@ -15,8 +16,16 @@ SharedPtr<SceneMesh> TextRenderComponent::RuntimeMesh() const noexcept {
     return drawn_ ? drawn_->mesh : nullptr;
 }
 
-SceneMaterialRef TextRenderComponent::SectionMaterial(uint32) const noexcept {
-    // 구간은 글꼴의 페이지이고 머티리얼은 모두 슬롯 0이다.
+SceneMaterialRef TextRenderComponent::SectionMaterial(uint32 section) const noexcept {
+    if (drawn_ && section < drawn_->runs.Size()) {
+        for (const detail::TextRenderPageUse& use : drawn_->pages) {
+            if (use.page == drawn_->runs[section].page) {
+                return use.material;
+            }
+        }
+    }
+
+    // 머티리얼이 없거나 TextRenderSubsystem이 없는 World다.
     return RenderMaterial(0);
 }
 
@@ -32,12 +41,14 @@ Result<void> TextRenderComponent::CreateSystemState(SystemStateKind kind) noexce
 void TextRenderComponent::DestroySystemState(SystemStateKind kind) noexcept {
     if (kind == SystemStateKind::Render) {
         DestroyRenderPrimitive();
+        ReleasePages();
     } else {
         MeshComponent::DestroySystemState(kind);
     }
 }
 
 Result<void> TextRenderComponent::CreateRenderState() noexcept {
+    ReleasePages();
     if (!WantsRenderPrimitive()) {
         // 장면이 없거나 숨었다. 다시 그릴 때 지금 값으로 만든다.
         drawn_.Reset();
@@ -45,7 +56,64 @@ Result<void> TextRenderComponent::CreateRenderState() noexcept {
         BuildMesh();
     }
 
+    if (auto acquired = AcquirePages(); !acquired) {
+        ReleasePages();
+        return acquired;
+    }
+
     return CreateRenderPrimitive(drawn_ && drawn_->mesh);
+}
+
+Result<void> TextRenderComponent::AcquirePages() noexcept {
+    auto* const texts = GetWorld().GetSubsystem<TextRenderSubsystem>();
+    const SceneMaterialRef parent = RenderMaterial(0);
+    if (texts == nullptr || parent.IsNull() || !drawn_ || !drawn_->mesh) {
+        return Result<void>::Success();
+    }
+
+    const Array<AssetId>& textures = drawn_->font->pages;
+    Array<detail::TextRenderPageUse>& pages = drawn_->pages;
+    for (const detail::TextRenderRun& run : drawn_->runs) {
+        bool isHeld = false;
+        for (const detail::TextRenderPageUse& use : pages) {
+            isHeld = isHeld || use.page == run.page;
+        }
+
+        if (isHeld || run.page >= textures.Size()) {
+            continue;
+        }
+
+        if (auto reserved = pages.TryEnsureCapacity(pages.Size() + 1); !reserved) {
+            return reserved;
+        }
+
+        auto material = texts->AcquirePageMaterial(parent, textures[run.page]);
+        if (!material) {
+            return Result<void>::Failure(material.Error());
+        }
+
+        (void)pages.TryPushBack(detail::TextRenderPageUse{.page = run.page,
+                                                          .parent = parent,
+                                                          .texture = textures[run.page],
+                                                          .material = material.Value()});
+    }
+
+    return Result<void>::Success();
+}
+
+void TextRenderComponent::ReleasePages() noexcept {
+    if (!drawn_) {
+        return;
+    }
+
+    auto* const texts = HasWorld() ? GetWorld().GetSubsystem<TextRenderSubsystem>() : nullptr;
+    for (const detail::TextRenderPageUse& use : drawn_->pages) {
+        if (texts != nullptr) {
+            texts->ReleasePageMaterial(use.parent, use.texture);
+        }
+    }
+
+    drawn_->pages.Clear();
 }
 
 void TextRenderComponent::BuildMesh() noexcept {

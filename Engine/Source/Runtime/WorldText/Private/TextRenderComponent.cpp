@@ -175,7 +175,13 @@ bool TextRenderComponent::TryLocalBoundsFromAssets(ComponentAssetBoundsSource& s
 
     // 놓을 수 없는 글은 읽은 뒤에도 크기가 없다(Content).
     detail::TextRenderContent content(*allocator_);
-    local = LayContent(font->metrics, content) ? ContentBounds(content) : ComponentBounds{};
+    if (auto laid = LayContent(font->metrics, content); !laid) {
+        ReportProblem(layoutProblemReported_, "its text could not be laid out", laid.Error());
+        local = {};
+        return true;
+    }
+
+    local = ContentBounds(content);
     return true;
 }
 

@@ -225,6 +225,10 @@ private:
     // 지금 값의 메시를 새로 만든다(그릴 칸이 없으면 메시가 없다). 실패하면 drawn_이 null이다.
     void BuildMesh() noexcept;
     Result<void> FillDrawnMesh(const detail::TextRenderContent& content) noexcept;
+    // drawn_의 구간이 쓰는 페이지 머티리얼을 쥐고 놓는다. 슬롯 0에 머티리얼이 없거나
+    // TextRenderSubsystem이 없으면 쥐지 않는다. 오류: 할당 실패(쥔 것은 남는다).
+    Result<void> AcquirePages() noexcept;
+    void ReleasePages() noexcept;
     // 장면의 메시가 지금 값이거나 정점만 고쳐서 맞췄으면 참이다.
     bool TryUpdateMesh() noexcept;
 

@@ -3,17 +3,51 @@
 
 #include <AssetRuntime/AssetManager.h>
 #include <Core/Move.h>
+#include <Font/Font.generated.h>
 #include <Font/PrebakedFontReading.h>
 #include <Object/ObjectRegistry.h>
+#include <Texture/Texture.generated.h>
 
 namespace rocks::detail {
 
 namespace {
 
+// 글꼴이 Hard로 쥔 페이지 텍스처들의 에셋 번호를 읽는다.
+Result<void> AssignPages(ObjectRegistry& registry, ObjectHandle object,
+                         Array<AssetId>& pages) noexcept {
+    auto resolved = registry.Resolve<Font>(registry.OwnerAccess(), object);
+    if (!resolved) {
+        return Result<void>::Failure(resolved.Error());
+    }
+
+    auto font = resolved.Value().Get();
+    if (!font) {
+        return Result<void>::Failure(font.Error());
+    }
+
+    for (const ObjectHandle page : font.Value()->prebaked.pages.View()) {
+        auto texture = registry.Resolve<Texture2D>(registry.OwnerAccess(), page);
+        if (!texture) {
+            return Result<void>::Failure(texture.Error());
+        }
+
+        auto value = texture.Value().Get();
+        if (!value) {
+            return Result<void>::Failure(value.Error());
+        }
+
+        if (auto pushed = pages.TryPushBack(value.Value()->Id()); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> AssignFont(ObjectRegistry& registry, ObjectHandle object, AssetId asset,
-                        Allocator& allocator, PrebakedFontMetrics& metrics) noexcept {
+                        Allocator& allocator, TextFontShared& font) noexcept {
     auto problem =
-        ReadPrebakedFontMetrics(registry, registry.OwnerAccess(), object, allocator, metrics);
+        ReadPrebakedFontMetrics(registry, registry.OwnerAccess(), object, allocator, font.metrics);
     if (!problem) {
         return Result<void>::Failure(problem.Error());
     }
@@ -21,9 +55,10 @@ Result<void> AssignFont(ObjectRegistry& registry, ObjectHandle object, AssetId a
     if (problem.Value() != nullptr) {
         Log::Warning(LogWorldText, "Font {Asset} is not drawn by text render components: {Reason}",
                      asset, problem.Value());
+        return Result<void>::Success();
     }
 
-    return Result<void>::Success();
+    return AssignPages(registry, object, font.pages);
 }
 
 } // namespace
@@ -46,8 +81,7 @@ Result<SharedPtr<const TextFontShared>> ReadTextFont(const ComponentAssetReady& 
     SharedPtr<TextFontShared> font = Move(made.Value());
     Result<void> read = Result<void>::Success();
     auto opened = ready.manager->With(*ready.lease, [&](ObjectHandle object) noexcept {
-        read = AssignFont(ready.manager->Registry(), object, ready.asset, *ready.allocator,
-                          font->metrics);
+        read = AssignFont(ready.manager->Registry(), object, ready.asset, *ready.allocator, *font);
     });
     if (!opened || !read) {
         return FontResult::Failure(opened ? read.Error() : opened.Error());

@@ -183,23 +183,6 @@ TEST(TextRenderComponent_SizeAndBoundsFollowTheText) {
     }));
 }
 
-// 두 페이지 모두 슬롯 0의 머티리얼로 그린다.
-TEST(TextRenderComponent_EveryPageUsesTheOneMaterial) {
-    TextBench bench;
-    REQUIRE(StartDrawn(bench));
-    REQUIRE(bench.Do([&](TextRenderComponent& text) noexcept {
-        SoftObjectRef<MaterialBase> material(bench.rig.allocator);
-        material.asset = MaterialAsset;
-        CHECK(text.SetTextMaterial(material));
-        CHECK(text.OverrideMaterial(0) != nullptr && *text.OverrideMaterial(0) == material);
-        CHECK(text.SectionMaterial(0) == SceneMaterialRef(MaterialAsset) &&
-              text.SectionMaterial(1) == SceneMaterialRef(MaterialAsset));
-    }));
-    REQUIRE(bench.Settle());
-    REQUIRE(bench.changes->adds.Size() == 1);
-    CHECK(bench.changes->adds[0].desc.sectionMaterials.Size() == 2);
-}
-
 // 새 글꼴이 올 때까지 앞 글꼴로 그리고, 비우면 그리지 않는다.
 TEST(TextRenderComponent_ChangesFontsWithoutAGap) {
     TextBench bench;

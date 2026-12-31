@@ -1,5 +1,9 @@
+#include "TextRenderPageMaterials.h"
+
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
+#include <WorldIntegration/Materials/RuntimeMaterialStore.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 #include <WorldText/TextRenderComponent.generated.h>
 #include <WorldText/TextRenderComponent.h>
 #include <WorldText/TextRenderSubsystem.h>
@@ -10,7 +14,7 @@ ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::TextRenderSubsystem)
 namespace rocks {
 
 TextRenderSubsystem::TextRenderSubsystem(Allocator& allocator) noexcept
-    : texts_(allocator), stale_(allocator) {
+    : allocator_(allocator), texts_(allocator), stale_(allocator) {
 }
 
 TextRenderSubsystem::~TextRenderSubsystem() = default;
@@ -47,7 +51,41 @@ Result<void> TextRenderSubsystem::RequestRefresh(ObjectHandle component) noexcep
     return stale_.TryPushBack(component);
 }
 
+Result<RuntimeMaterialId> TextRenderSubsystem::AcquirePageMaterial(const SceneMaterialRef& parent,
+                                                                   AssetId page) noexcept {
+    RuntimeMaterialStore* const store = MaterialStore();
+    if (store == nullptr || !pageMaterials_) {
+        return Result<RuntimeMaterialId>::Failure(ErrorCode::NotReady);
+    }
+
+    return pageMaterials_->Acquire(*store, detail::TextRenderPageKey{parent, page});
+}
+
+void TextRenderSubsystem::ReleasePageMaterial(const SceneMaterialRef& parent,
+                                              AssetId page) noexcept {
+    if (pageMaterials_) {
+        pageMaterials_->Release(detail::TextRenderPageKey{parent, page});
+    }
+}
+
+RuntimeMaterialStore* TextRenderSubsystem::MaterialStore() const noexcept {
+    auto* const scene = world_ != nullptr ? world_->GetSubsystem<RenderSceneSubsystem>() : nullptr;
+    return scene != nullptr ? &scene->RuntimeMaterials() : nullptr;
+}
+
+bool TextRenderSubsystem::WantsEditorFrame() const noexcept {
+    const RuntimeMaterialStore* const store = pageMaterials_ ? MaterialStore() : nullptr;
+    return !stale_.IsEmpty() || (store != nullptr && pageMaterials_->NeedsUpdate(*store));
+}
+
 Result<void> TextRenderSubsystem::Initialize(World& world) noexcept {
+    auto made = UniquePtr<detail::TextRenderPageMaterials>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    pageMaterials_ = Move(made.Value());
+    world_ = &world;
     context_ = ContextFor(world.Kind());
     return Result<void>::Success();
 }
@@ -55,6 +93,9 @@ Result<void> TextRenderSubsystem::Initialize(World& world) noexcept {
 void TextRenderSubsystem::Deinitialize(World&) noexcept {
     texts_.Reset();
     stale_.Reset();
+    // 만든 머티리얼은 World의 저장소와 함께 없어진다.
+    pageMaterials_.Reset();
+    world_ = nullptr;
 }
 
 void TextRenderSubsystem::OnTick(World& world, const TickContext&) noexcept {
@@ -87,6 +128,10 @@ void TextRenderSubsystem::Refresh(World& world) noexcept {
     }
 
     stale_.Clear();
+    // 글자들이 쓸 머티리얼을 정한 뒤에 한다. 다시 쓰게 된 것은 지우지 않는다.
+    if (RuntimeMaterialStore* const store = MaterialStore(); store != nullptr && pageMaterials_) {
+        pageMaterials_->Update(*store);
+    }
 }
 
 } // namespace rocks
