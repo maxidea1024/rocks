@@ -189,7 +189,7 @@ TEST(FoliageEditor_SnapFindsTheGround) {
     FoliageToolSession& session = *rig.session;
     session.SetTool(FoliageToolKind::Select);
     session.Actions().SnapSelected();
-    CHECK(!session.NeedsTick()); // 고른 것이 없다
+    CHECK(!session.Actions().NeedsTick()); // 고른 것이 없다
     session.Actions().SelectAll();
     session.Actions().SnapSelected();
     constexpr int32 MaxFrames = 16;

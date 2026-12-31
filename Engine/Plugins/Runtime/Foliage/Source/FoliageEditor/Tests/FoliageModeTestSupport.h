@@ -10,6 +10,7 @@
 #include "../Private/FoliageEditorWorldService.h"
 #include "../Private/Mode/FoliageEditCommands.h"
 #include "../Private/Mode/FoliageEditorMode.h"
+#include "FoliagePaletteTestSupport.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/LogicalPath.h>
@@ -113,7 +114,7 @@ struct ModeScene {
         values.paintDensity = 1.0f;
         Mode()->Session().SetValues(values);
         return bush.TryAssign(FixedId(BushAsset), StringView()) &&
-               Mode()->Session().Types().Add(bush) && Settle();
+               foliage_palette::AddToPalette(Current(), Document().History(), bush) && Settle();
     }
 
     FoliageEditorMode* Mode() noexcept {

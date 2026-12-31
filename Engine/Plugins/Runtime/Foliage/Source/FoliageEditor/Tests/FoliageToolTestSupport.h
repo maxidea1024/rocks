@@ -91,6 +91,7 @@ struct ToolRig final : editor::TransactionListener {
         : editor(painted), types(painted) {
         if (withGrass) {
             types.Add(GrassType, &FillGrass);
+            CHECK(editor.AddToPalette(painted.type));
         }
 
         FoliageToolContext::Parts parts;
@@ -114,9 +115,6 @@ struct ToolRig final : editor::TransactionListener {
         values.paintDensity = 1.0f;
         session->SetValues(values);
         CHECK(editor.History().AddListener(*this));
-        if (withGrass) {
-            CHECK(session->Types().Add(painted.type));
-        }
     }
 
     ~ToolRig() {
@@ -140,7 +138,7 @@ struct ToolRig final : editor::TransactionListener {
     // 타입을 다 읽을 때까지 돌린다.
     void Load() noexcept {
         constexpr int32 MaxRounds = 8;
-        for (int32 round = 0; round < MaxRounds && session->Types().IsWaiting(); ++round) {
+        for (int32 round = 0; round < MaxRounds && session->NeedsTick(); ++round) {
             CHECK(editor.bench.surface.rig.Settle());
             session->Tick({});
         }

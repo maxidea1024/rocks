@@ -88,7 +88,7 @@ TEST(FoliageEditor_PaintTellsWhyNothingWasPlaced) {
     // 편집하는 판이 없는 타입이다.
     SoftObjectRef<FoliageType> missing(FoliageAllocator());
     REQUIRE(missing.TryAssign(asset_test::FixedId(MissingType), StringView()));
-    CHECK(rig.session->Types().Add(missing));
+    CHECK(rig.editor.AddToPalette(missing));
     CHECK(rig.Click(0.0, 0.0) && rig.Heard(FoliageEditNoticeKind::TypesBroken) == 1);
 
     // 붓이 지나친, 충돌이 없는 메시를 누르면 까닭을 알린다. 충돌 상자는 필터가 받지 않는다.
@@ -259,7 +259,7 @@ TEST(FoliageEditor_BrushIgnoresItsOwnPlants) {
     });
     SoftObjectRef<FoliageType> tree(FoliageAllocator());
     REQUIRE(tree.TryAssign(asset_test::FixedId(TreeType), StringView()) &&
-            rig.session->Types().Add(tree));
+            rig.editor.AddToPalette(tree));
     rig.Load();
     FoliageToolValues values = rig.session->Values();
     values.filter.foliage = true;
@@ -287,7 +287,7 @@ TEST(FoliageEditor_CycleAdvancesOnlyAfterPlacing) {
     rig.types.Add(TreeType, [](FoliageTypeStaticMesh&) noexcept {});
     SoftObjectRef<FoliageType> tree(FoliageAllocator());
     REQUIRE(tree.TryAssign(asset_test::FixedId(TreeType), StringView()) &&
-            rig.session->Types().Add(tree));
+            rig.editor.AddToPalette(tree));
     rig.Load();
     FoliageToolValues values = rig.session->Values();
     values.cyclesTypes = true;

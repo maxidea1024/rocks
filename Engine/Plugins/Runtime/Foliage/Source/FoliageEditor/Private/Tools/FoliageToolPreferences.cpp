@@ -40,8 +40,8 @@ Result<void> FoliagePreferencesFailed(StringView what, ErrorCode error) noexcept
 }
 
 // `{"FoliageEditor":{"brushSize":250,...}}`을 쓴다.
-Result<void> WriteFoliagePreferences(StringBuilderBase& out,
-                                     const FoliageToolValues& values) noexcept {
+Result<void> WriteFoliagePreferences(StringBuilderBase& out, const FoliageToolValues& values,
+                                     Span<const AssetId> turnedOff) noexcept {
     JsonWriter writer(out);
     Result<void> written = writer.BeginObject();
     const auto next = [&written](Result<void>&& result) noexcept {
@@ -66,10 +66,28 @@ Result<void> WriteFoliagePreferences(StringBuilderBase& out,
     flag("filterTerrain", values.filter.terrain);
     flag("filterStaticMeshes", values.filter.staticMeshes);
     flag("filterTranslucent", values.filter.translucent);
+    next(writer.Key("turnedOffTypes"));
+    next(writer.BeginArray());
+    for (const AssetId& type : turnedOff) {
+        auto id = TryFormat(FoliageAllocator(), "{}", type);
+        next(id ? writer.String(id.Value().View()) : Result<void>::Failure(id.Error()));
+    }
+
+    next(writer.EndArray());
     next(writer.EndObject());
     next(writer.EndObject());
     next(writer.Finish());
     return written;
+}
+
+bool IsSameList(Span<const AssetId> a, Span<const AssetId> b) noexcept {
+    for (usize index = 0; index < a.Size() && index < b.Size(); ++index) {
+        if (a[index] != b[index]) {
+            return false;
+        }
+    }
+
+    return a.Size() == b.Size();
 }
 
 } // namespace
@@ -101,17 +119,44 @@ FoliageToolValues FoliageToolPreferences::Load() noexcept {
     return loaded_;
 }
 
-Result<void> FoliageToolPreferences::Save(const FoliageToolValues& values) noexcept {
+Result<void> FoliageToolPreferences::AppendTurnedOff(Array<AssetId>& out) const noexcept {
+    const FoliageEditorUserSettings* const user = UserSettings();
+    if (user == nullptr) {
+        return Result<void>::Success();
+    }
+
+    for (const String& text : user->turnedOffTypes) {
+        if (const auto type = AssetId::TryParse(text.View()); type) {
+            if (auto added = out.TryPushBack(type.Value()); !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> FoliageToolPreferences::Save(const FoliageToolValues& values,
+                                          Span<const AssetId> turnedOff) noexcept {
     // 저장하지 않는 값은 견주지 않는다.
     FoliageToolValues stored = values.Clamped();
     stored.placesOne = loaded_.placesOne;
     stored.cyclesTypes = loaded_.cyclesTypes;
-    if (config_ == nullptr || stored == loaded_) {
+    if (config_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    Array<AssetId> savedOff(FoliageAllocator());
+    if (auto read = AppendTurnedOff(savedOff); !read) {
+        return FoliagePreferencesFailed("compared", read.Error());
+    }
+
+    if (stored == loaded_ && IsSameList(savedOff.View(), turnedOff)) {
         return Result<void>::Success();
     }
 
     StringBuilder<FoliagePreferencesTextBytes> text(FoliageAllocator());
-    if (auto written = WriteFoliagePreferences(text, stored); !written) {
+    if (auto written = WriteFoliagePreferences(text, stored, turnedOff); !written) {
         return FoliagePreferencesFailed("written", written.Error());
     }
 
@@ -149,7 +194,7 @@ FoliageEditorControlType FoliageToolPreferences::ControlType() const noexcept {
 }
 
 float FoliageToolPreferences::BrushOpacity() const noexcept {
-    const FoliageEditorUserSettings defaults;
+    const FoliageEditorUserSettings defaults(FoliageAllocator());
     const FoliageEditorUserSettings* user = UserSettings();
     const float opacity = user == nullptr ? defaults.brushOpacity : user->brushOpacity;
     return math::IsFinite(opacity) ? math::Clamp(opacity, 0.0f, 1.0f) : defaults.brushOpacity;

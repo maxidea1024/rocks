@@ -99,6 +99,8 @@ bool FoliageToolSession::Press(const Ray<double>& ray, const FoliageToolInput& i
         return false;
     }
 
+    // 바로 앞에 더한 타입도 칠한다.
+    RefreshTypes();
     // 획을 열지 못해도 누름은 먹는다. 넘기면 화면에서 집어 엉뚱한 까닭을 알린다.
     isPressed_ = true;
     if (tool_ != FoliageToolKind::Lasso) {
@@ -173,6 +175,7 @@ void FoliageToolSession::Pick(ObjectHandle component, int32 instance,
     }
 
     if (tool_ == FoliageToolKind::Fill) {
+        RefreshTypes();
         PickActor(component, instance, input.isShift);
         return;
     }
@@ -244,19 +247,20 @@ void FoliageToolSession::PickActor(ObjectHandle component, int32 instance,
 // --- 되풀이
 
 void FoliageToolSession::RefreshTypes() noexcept {
-    if (isTypeListStale_) {
-        isTypeListStale_ = false;
-        if (auto listed = context_.types.Refresh(); !listed) {
-            Log::Warning(LogFoliageEditor, "The foliage types could not be listed: {Error}",
-                         ErrorCodeName(listed.Error()));
-        }
+    if (!isTypeListStale_) {
+        return;
     }
 
-    context_.types.Update();
+    isTypeListStale_ = false;
+    if (auto listed = context_.types.Refresh(); !listed) {
+        Log::Warning(LogFoliageEditor, "The foliage types could not be listed: {Error}",
+                     ErrorCodeName(listed.Error()));
+    }
 }
 
 void FoliageToolSession::Tick(const FoliageToolInput& input) noexcept {
     RefreshTypes();
+    context_.types.Update();
     SetHeld(input);
     if (isPressed_ && controlType_ == FoliageEditorControlType::RequireCtrl && !input.isControl) {
         // Ctrl을 떼면 버튼을 뗀 것과 같다(UE). 버튼을 다시 누를 때까지 칠하지 않는다.
@@ -306,9 +310,9 @@ bool FoliageToolSession::OnTransactionEvent(editor::TransactionEventKind kind) n
     if (isApplied) {
         // 되돌리기가 고른 것을 정했다. 올가미가 처음 고른 것으로 덮지 않는다.
         lasso_.Forget();
-        isTypeListStale_ = true;
     }
 
+    isTypeListStale_ = true;
     return true;
 }
 

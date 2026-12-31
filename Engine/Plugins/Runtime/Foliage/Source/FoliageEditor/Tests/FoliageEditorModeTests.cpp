@@ -66,6 +66,42 @@ TEST(FoliageEditor_ModeEntersAndLeaves) {
     CHECK(!scene.Foliage().IsDensityScalingPaused());
 }
 
+// 꺼 둔 타입은 사용자 설정에 남아 모드를 다시 켜도 꺼져 있다.
+TEST(FoliageEditor_ModeRemembersTurnedOffTypes) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ModeScene scene(env);
+    REQUIRE(scene.EnterWithBush());
+    const AssetId bush = FixedId(BushAsset);
+    CHECK(scene.Mode()->Session().Types().SetEnabled(bush, false));
+    REQUIRE(scene.modes.Activate(editor::SelectionModeId) && scene.Enter());
+    FoliageToolTypes& types = scene.Mode()->Session().Types();
+    REQUIRE(types.Find(bush) != nullptr);
+    CHECK(!types.Find(bush)->isEnabled && types.SetEnabled(bush, true));
+    REQUIRE(scene.modes.Activate(editor::SelectionModeId) && scene.Enter());
+    CHECK(scene.Mode()->Session().Types().HasEnabled());
+}
+
+// 열어 둔 타입만 답하고 새로 열지 않는다.
+TEST(FoliageEditor_TypeSourceReadsOpenPackages) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ModeScene scene(env);
+    FoliageEditorTypeSource source(scene.worldServices);
+    float density = 0.0f;
+    const auto visit = FoliageTypeSource::Visitor::CreateLambda(
+        [&density](ObjectRegistry& registry, const ObjectAccessContext& access,
+                   ObjectHandle type) noexcept {
+            auto found = registry.Resolve<FoliageTypeActor>(access, type);
+            REQUIRE(found);
+            density = found.Value().Get().Value()->density;
+        });
+    const auto open = source.Read(FixedId(BushAsset), visit);
+    CHECK(open && open.Value() && density == 1000.0f);
+    const auto unknown = source.Read(FixedId(BushAsset + 1), visit);
+    CHECK(unknown && !unknown.Value());
+}
+
 // 열린 에셋 세션이 없으면 켜지지 않고 아무것도 남지 않는다.
 TEST(FoliageEditor_ModeNeedsTheLevel) {
     AssetEnv env;

@@ -23,6 +23,8 @@ struct FoliageToolType {
     SoftObjectRef<FoliageType> type{FoliageAllocator()};
     // 붓이 이 타입을 다루는지다.
     bool isEnabled = true;
+    // 열린 레벨에 놓인 수다(FoliageToolTypes::Refresh).
+    usize placed = 0;
     // 마지막으로 읽은 놓는 규칙과 모양이다. 아직 읽지 못했으면 비었다.
     Optional<FoliagePaintType> paint;
     // 값을 읽어야 하는지다. 읽지 못한 까닭이 NotReady면 참으로 남는다.
@@ -37,6 +39,8 @@ struct FoliageToolType {
         ErrorCode failure = ErrorCode::None;
     };
 
+    // 팔레트에 있거나 놓인 것이 있는지다. Refresh가 거짓인 것을 뺀다.
+    bool isListed = false;
     // 메시 타입의 쿠킹한 판을 메모리에 붙잡는다.
     LoadTicket ticket;
     SharedPtr<LoadEnd> loadEnd;

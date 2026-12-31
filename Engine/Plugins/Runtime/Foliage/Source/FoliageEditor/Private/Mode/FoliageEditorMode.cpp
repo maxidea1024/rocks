@@ -136,6 +136,15 @@ Result<void> FoliageEditorMode::MakeSession(const editor::PanelServices& service
     }
 
     session_ = Move(session.Value());
+    Array<AssetId> turnedOff(FoliageAllocator());
+    if (auto read = preferences_->AppendTurnedOff(turnedOff); !read) {
+        return read;
+    }
+
+    if (auto set = session_->Types().SetTurnedOff(turnedOff.View()); !set) {
+        return set;
+    }
+
     session_->SetTool(tool_);
     session_->SetValues(preferences_->Load());
     session_->SetControlType(preferences_->ControlType());
@@ -146,7 +155,7 @@ void FoliageEditorMode::Exit() noexcept {
     // 칠하던 것은 버튼을 뗀 것처럼 남긴다.
     session_->Suspend();
     // 저장하지 못한 까닭은 Save가 로그에 남긴다. 모드는 그대로 끝난다.
-    (void)preferences_->Save(session_->Values());
+    (void)preferences_->Save(session_->Values(), session_->Types().TurnedOff());
     Stop();
 }
 

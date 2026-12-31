@@ -44,12 +44,9 @@ public:
     FoliageToolTypes(const FoliageToolTypes&) = delete;
     FoliageToolTypes& operator=(const FoliageToolTypes&) = delete;
 
-    // World에 놓인 식생의 타입을 목록에 더한다. 이미 있는 것은 그대로 둔다. 오류: 할당 실패.
+    // 목록을 레벨의 팔레트와 놓인 식생의 타입으로 맞추고 놓인 수를 다시 센다. 이미 있는 것은 읽은
+    // 값을 그대로 둔다. 오류: 할당 실패. 그때는 아무것도 빼지 않는다.
     Result<void> Refresh() noexcept;
-
-    // type을 목록에 더하고 켠다. 이미 있으면 아무것도 하지 않는다. 오류: 빈 참조 InvalidArgument,
-    // 할당 실패.
-    Result<void> Add(const SoftObjectRef<FoliageType>& type) noexcept;
 
     usize Count() const noexcept {
         return types_.Size();
@@ -62,8 +59,17 @@ public:
     // 없으면 null이다.
     const FoliageToolType* Find(const AssetId& type) const noexcept;
 
-    // 모르는 타입이면 거짓이다.
+    // 붓이 type을 다루게 하거나 말게 한다. 모르는 타입이거나 끈 것을 적을 메모리가 없으면
+    // 거짓이다.
     bool SetEnabled(const AssetId& type, bool isEnabled) noexcept;
+
+    // 사용자가 꺼 둔 타입이다. 지금 목록에 없는 것도 있다(다른 레벨의 것). 사용자 설정에 저장한다.
+    Span<const AssetId> TurnedOff() const noexcept {
+        return turnedOff_.View();
+    }
+
+    // 저장한 것을 넣는다. 목록의 타입도 켜고 끈다. 오류: 할당 실패(그대로다).
+    Result<void> SetTurnedOff(Span<const AssetId> types) noexcept;
 
     bool HasEnabled() const noexcept;
 
@@ -86,6 +92,10 @@ public:
     double LargestSingleRadius() const noexcept;
 
 private:
+    // 이미 있으면 그것이다. 오류: 할당 실패.
+    Result<FoliageToolType*> Ensure(const SoftObjectRef<FoliageType>& type) noexcept;
+    Result<void> ListPlaced() noexcept;
+    bool IsTurnedOff(const AssetId& type) const noexcept;
     Result<void> Read(FoliageToolType& entry) noexcept;
     Result<void> ReadMesh(FoliageToolType& entry, const FoliageOpenType& source) noexcept;
     Result<void> ReadActor(FoliageToolType& entry, const FoliageOpenType& source) noexcept;
@@ -96,6 +106,7 @@ private:
     FoliageTypeOpener& sources_;
     // 주소가 바뀌지 않게 하나씩 둔다.
     Array<UniquePtr<FoliageToolType>> types_{FoliageAllocator()};
+    Array<AssetId> turnedOff_{FoliageAllocator()};
 };
 
 } // namespace rocks

@@ -1,6 +1,9 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Text/String.h>
 #include <FoliageEditor/FoliageEditorControlType.h>
 #include <Meta/Annotations.h>
 
@@ -14,6 +17,9 @@ ROCKS_STRUCT(Settings(Branch = "Editor", Section = "FoliageEditor"), DisplayName
              Help = "How the foliage editing mode uses the mouse and draws its brush.")
 struct FoliageEditorUserSettings {
     ROCKS_GENERATED_BODY()
+
+    explicit FoliageEditorUserSettings(Allocator& allocator) noexcept : turnedOffTypes(allocator) {
+    }
 
     // 식생 도구를 쓸 때 Ctrl을 어떻게 보는가다.
     ROCKS_PROPERTY(Edit, UserConfig, Category = "Controls",
@@ -37,6 +43,9 @@ struct FoliageEditorUserSettings {
     ROCKS_PROPERTY(UserConfig) bool filterTerrain = true;
     ROCKS_PROPERTY(UserConfig) bool filterStaticMeshes = true;
     ROCKS_PROPERTY(UserConfig) bool filterTranslucent = false;
+
+    // 팔레트에서 꺼 둔 타입의 에셋 번호다. 레벨마다 나누지 않는다. 읽을 수 없는 글은 지나간다.
+    ROCKS_PROPERTY(UserConfig) Array<String> turnedOffTypes;
 };
 
 } // namespace rocks

@@ -7,9 +7,12 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <FoliageEditor/FoliageEditorControlType.h>
+#include <Object/AssetId.h>
 
 namespace rocks {
 
@@ -37,7 +40,7 @@ inline constexpr StringView FoliageToolPreferencesTag = "foliage-tools";
 //   FoliageToolPreferences preferences(services.settings, platform::PhysicalFileSystem());
 //   FoliageToolValues values = preferences.Load();
 //   ...
-//   (void)preferences.Save(values); // Load와 같으면 아무것도 쓰지 않는다
+//   (void)preferences.Save(values, types.TurnedOff()); // 저장된 것과 같으면 쓰지 않는다
 //
 // 수명: config와 files를 빌린다. config는 null일 수 있다.
 class FoliageToolPreferences {
@@ -47,9 +50,13 @@ public:
     // 저장된 값이다. 범위 밖 값은 자른다.
     FoliageToolValues Load() noexcept;
 
-    // values가 Load와 다르면 사용자 층에 쓰고 저장한다. 사용자 층 폴더가 없으면(프로젝트 없음)
-    // 메모리에만 두고 Info를 한 번 남긴다. 오류(Error 로그): 층 입력 거부, 저장 실패, 할당 실패.
-    Result<void> Save(const FoliageToolValues& values) noexcept;
+    // 저장된 꺼 둔 타입을 out 뒤에 붙인다. 읽을 수 없는 글은 지나간다. 오류: 할당 실패.
+    Result<void> AppendTurnedOff(Array<AssetId>& out) const noexcept;
+
+    // values가 Load와 다르거나 turnedOff가 저장된 것과 다르면 사용자 층에 쓰고 저장한다. 사용자
+    // 층 폴더가 없으면(프로젝트 없음) 메모리에만 두고 Info를 한 번 남긴다. 오류(Error 로그): 층
+    // 입력 거부, 저장 실패, 할당 실패.
+    Result<void> Save(const FoliageToolValues& values, Span<const AssetId> turnedOff) noexcept;
 
     // 아래는 설정 화면에서 바꾸면 바로 따른다.
 

@@ -101,6 +101,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::FoliagePaletteActor::types",
+      "id": "de41dbf144be46468dd66cd35451b9e2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::FoliageSettings::gridSize",
       "id": "299a52472d7b433e82438ce6c7997837",
       "aliases": [],
@@ -740,6 +747,13 @@
       "kind": "type",
       "name": "rocks::FoliageInstancedStaticMeshComponent",
       "id": "9a54417bd0a747649a15046ebcc177a8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FoliagePaletteActor",
+      "id": "7e15f71e019e49409074f8e43e61027f",
       "aliases": [],
       "retired": false
     },

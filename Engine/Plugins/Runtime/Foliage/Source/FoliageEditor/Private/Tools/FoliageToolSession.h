@@ -150,7 +150,7 @@ private:
     FoliageEditorControlType controlType_ = FoliageEditorControlType::IgnoreCtrl;
     // 누른 뒤 획이 끝났어도 뗄 때까지 참이다.
     bool isPressed_ = false;
-    // 되돌리기가 모르는 타입의 식생을 놓았을 수 있다. 다음 Tick에 목록을 맞춘다.
+    // 팔레트나 놓인 식생이 바뀌었을 수 있다. 다음 Tick에 목록과 놓인 수를 맞춘다.
     bool isTypeListStale_ = false;
     Ray<double> ray_{};
     FoliageToolInput input_;

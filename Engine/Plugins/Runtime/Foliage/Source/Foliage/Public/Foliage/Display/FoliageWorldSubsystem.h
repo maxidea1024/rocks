@@ -17,6 +17,7 @@
 namespace rocks {
 
 class FoliageCellComponent;
+class FoliagePaletteActor;
 class FoliageTypeSource;
 
 // 놓은 식생을 화면과 충돌로 만드는 World subsystem이다(Docs/Design/Foliage 8.5절, 8.7절). 등록된
@@ -113,6 +114,10 @@ public:
     //
     // 예(편집기의 서비스): foliage->TypesChanged(packages);
     void TypesChanged(Span<const AssetId> types) noexcept;
+
+    // 편집 World에 등록된 팔레트(FoliagePaletteActor)다. 보통 하나거나 없고, 병합한 레벨에서는
+    // 둘일 수 있다. 다음에 World를 바꿀 때까지 유효하다.
+    Span<const ObjectHandle> Palettes() const noexcept;
 #endif
 
     // 게임에서 식생 하나를 없앤다. 메시가 여럿인 식생이면 모두 없앤다. 콘솔 변수로 밀도를 바꿔도
@@ -137,6 +142,7 @@ public:
 
 private:
     friend class FoliageCellComponent;
+    friend class FoliagePaletteActor;
 
     struct State;
 
@@ -146,6 +152,11 @@ private:
     // 칸 컴포넌트의 등록 hook이 부른다.
     void RegisterCell(const FoliageCellComponent& cell) noexcept;
     void UnregisterCell(ObjectHandle cell) noexcept;
+#if ROCKS_WITH_EDITOR_DATA
+    // 팔레트 Actor의 등록 hook이 부른다.
+    void RegisterPalette(ObjectHandle palette) noexcept;
+    void UnregisterPalette(ObjectHandle palette) noexcept;
+#endif
 
     UniquePtr<State> state_;
 };

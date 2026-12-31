@@ -1,5 +1,6 @@
 // 식생의 World subsystem(Docs/Design/Foliage 8.5절).
 #include <Base/Compiler.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
@@ -8,6 +9,7 @@
 #include <Foliage/FoliageAllocator.h>
 #include <World/World.h>
 
+#include "../FoliageLog.h"
 #include "FoliageWorldSubsystemState.h"
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::FoliageWorldSubsystem)
@@ -128,6 +130,30 @@ void FoliageWorldSubsystem::SetTypeSource(FoliageTypeSource* source) noexcept {
 void FoliageWorldSubsystem::TypesChanged(Span<const AssetId> types) noexcept {
     if (state_ && state_->liveTypes.Changed(types)) {
         state_->hasPending = true;
+    }
+}
+
+Span<const ObjectHandle> FoliageWorldSubsystem::Palettes() const noexcept {
+    return state_ ? state_->palettes.View() : Span<const ObjectHandle>();
+}
+
+void FoliageWorldSubsystem::RegisterPalette(ObjectHandle palette) noexcept {
+    if (!state_) {
+        return;
+    }
+
+    if (auto added = state_->palettes.TryPushBack(palette); !added) {
+        Log::Error(foliage::LogFoliage, "The foliage palette of a level is not shown: {Error}",
+                   ErrorCodeName(added.Error()));
+    }
+}
+
+void FoliageWorldSubsystem::UnregisterPalette(ObjectHandle palette) noexcept {
+    for (usize index = 0; state_ && index < state_->palettes.Size(); ++index) {
+        if (state_->palettes[index] == palette) {
+            (void)state_->palettes.TryRemoveAt(index);
+            return;
+        }
     }
 }
 #endif

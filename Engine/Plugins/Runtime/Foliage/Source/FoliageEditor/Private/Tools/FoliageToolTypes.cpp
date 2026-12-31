@@ -5,6 +5,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../FoliageEditorLog.h"
+#include "../Palette/FoliagePalette.h"
 #include "FoliageTypeOpener.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -48,55 +49,94 @@ FoliageToolTypes::FoliageToolTypes(World& world, FoliageTypeOpener& sources) noe
 }
 
 Result<void> FoliageToolTypes::Refresh() noexcept {
-    const auto* foliage = world_.GetSubsystem<FoliageWorldSubsystem>();
-    if (foliage == nullptr) {
-        return Result<void>::Success();
+    for (UniquePtr<FoliageToolType>& each : types_) {
+        each->isListed = false;
+        each->placed = 0;
     }
 
-    Array<ObjectHandle> cells(FoliageAllocator());
-    if (auto listed = foliage->AppendCells(cells); !listed) {
+    Array<SoftObjectRef<FoliageType>> palette(FoliageAllocator());
+    auto listed = AppendFoliagePalette(world_, palette);
+    for (usize index = 0; listed && index < palette.Size(); ++index) {
+        auto entry = Ensure(palette[index]);
+        if (entry) {
+            entry.Value()->isListed = true;
+        } else {
+            listed = Result<void>::Failure(entry.Error());
+        }
+    }
+
+    if (listed) {
+        listed = ListPlaced();
+    }
+
+    if (!listed) {
         return listed;
     }
 
-    for (const ObjectHandle cell : cells) {
-        auto added = Result<void>::Success();
-        // 지우는 중인 칸은 With가 실패한다. 없는 것으로 본다.
-        (void)world_.With<FoliageCellComponent>(
-            cell, [&](const FoliageCellComponent& value) noexcept {
-                for (usize block = 0; added && block < value.Types().Size(); ++block) {
-                    // 모두 지운 타입의 줄은 정리할 때까지 남는다.
-                    const bool isUsed = block < value.Blocks().Size() &&
-                                        !value.Blocks()[block].instances.IsEmpty() &&
-                                        !value.Types()[block].IsNull();
-                    if (isUsed) {
-                        added = Add(value.Types()[block]);
-                    }
-                }
-            });
-        if (!added) {
-            return added;
+    for (usize index = types_.Size(); index-- > 0;) {
+        if (!types_[index]->isListed) {
+            (void)types_.TryRemoveAt(index);
         }
     }
 
     return Result<void>::Success();
 }
 
-Result<void> FoliageToolTypes::Add(const SoftObjectRef<FoliageType>& type) noexcept {
-    if (type.asset.IsNull()) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+Result<void> FoliageToolTypes::ListPlaced() noexcept {
+    const auto* foliage = world_.GetSubsystem<FoliageWorldSubsystem>();
+    if (foliage == nullptr) {
+        return Result<void>::Success();
     }
 
-    if (Find(type.asset) != nullptr) {
-        return Result<void>::Success();
+    Array<ObjectHandle> cells(FoliageAllocator());
+    auto listed = foliage->AppendCells(cells);
+    for (usize index = 0; listed && index < cells.Size(); ++index) {
+        // 지우는 중인 칸은 With가 실패한다. 없는 것으로 본다.
+        (void)world_.With<FoliageCellComponent>(
+            cells[index], [&](const FoliageCellComponent& cell) noexcept {
+                const usize blocks = math::Min(cell.Types().Size(), cell.Blocks().Size());
+                for (usize block = 0; listed && block < blocks; ++block) {
+                    // 모두 지운 타입의 줄은 정리할 때까지 남는다.
+                    const usize count = cell.Blocks()[block].instances.Size();
+                    if (count == 0 || cell.Types()[block].IsNull()) {
+                        continue;
+                    }
+
+                    auto entry = Ensure(cell.Types()[block]);
+                    if (entry) {
+                        entry.Value()->isListed = true;
+                        entry.Value()->placed += count;
+                    } else {
+                        listed = Result<void>::Failure(entry.Error());
+                    }
+                }
+            });
+    }
+
+    return listed;
+}
+
+Result<FoliageToolType*> FoliageToolTypes::Ensure(const SoftObjectRef<FoliageType>& type) noexcept {
+    using Out = Result<FoliageToolType*>;
+    for (UniquePtr<FoliageToolType>& each : types_) {
+        if (each->type.asset == type.asset) {
+            return Out::Success(each.Get());
+        }
     }
 
     auto made = UniquePtr<FoliageToolType>::TryMake(FoliageAllocator());
     if (!made) {
-        return Result<void>::Failure(made.Error());
+        return Out::Failure(made.Error());
     }
 
-    auto copied = made.Value()->type.TryAssign(type.asset, type.objectPath.View());
-    return copied ? types_.TryPushBack(Move(made.Value())) : Move(copied);
+    FoliageToolType* const entry = made.Value().Get();
+    entry->isEnabled = !IsTurnedOff(type.asset);
+    if (auto copied = entry->type.TryAssign(type.asset, type.objectPath.View()); !copied) {
+        return Out::Failure(copied.Error());
+    }
+
+    auto added = types_.TryPushBack(Move(made.Value()));
+    return added ? Out::Success(entry) : Out::Failure(added.Error());
 }
 
 const FoliageToolType* FoliageToolTypes::Find(const AssetId& type) const noexcept {
@@ -109,15 +149,51 @@ const FoliageToolType* FoliageToolTypes::Find(const AssetId& type) const noexcep
     return nullptr;
 }
 
-bool FoliageToolTypes::SetEnabled(const AssetId& type, bool isEnabled) noexcept {
-    for (UniquePtr<FoliageToolType>& each : types_) {
-        if (each->type.asset == type) {
-            each->isEnabled = isEnabled;
+bool FoliageToolTypes::IsTurnedOff(const AssetId& type) const noexcept {
+    for (const AssetId& each : turnedOff_) {
+        if (each == type) {
             return true;
         }
     }
 
     return false;
+}
+
+bool FoliageToolTypes::SetEnabled(const AssetId& type, bool isEnabled) noexcept {
+    for (UniquePtr<FoliageToolType>& each : types_) {
+        if (each->type.asset != type) {
+            continue;
+        }
+
+        if (!isEnabled && !IsTurnedOff(type) && !turnedOff_.TryPushBack(type)) {
+            return false;
+        }
+
+        for (usize index = turnedOff_.Size(); isEnabled && index-- > 0;) {
+            if (turnedOff_[index] == type) {
+                (void)turnedOff_.TryRemoveAt(index);
+            }
+        }
+
+        each->isEnabled = isEnabled;
+        return true;
+    }
+
+    return false;
+}
+
+Result<void> FoliageToolTypes::SetTurnedOff(Span<const AssetId> types) noexcept {
+    Array<AssetId> next(FoliageAllocator());
+    if (auto copied = next.TryAppend(types); !copied) {
+        return copied;
+    }
+
+    turnedOff_ = Move(next);
+    for (UniquePtr<FoliageToolType>& each : types_) {
+        each->isEnabled = !IsTurnedOff(each->type.asset);
+    }
+
+    return Result<void>::Success();
 }
 
 bool FoliageToolTypes::HasEnabled() const noexcept {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FoliageEditorTypeSource.h"
 #include "FoliageEditorWorld.h"
 
 #include <Base/Compiler.h>
@@ -7,11 +8,14 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Lifetime/ModuleLease.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <EditorBackend/WorldEditing/EditorWorldServiceToken.h>
 #include <Foliage/FoliageAllocator.h>
+#include <Object/AssetId.h>
 
 namespace rocks {
 
@@ -22,7 +26,8 @@ class EditorWorldServices;
 } // namespace editor
 
 // 편집 World마다 식생 편집의 상태를 갖는 서비스다(Docs/Design/Foliage 11.4절). 모드가 아니라 여기에
-// 두는 까닭은, 모드를 끈 뒤에도 되돌리기가 고른 것을 바꾸기 때문이다.
+// 두는 까닭은, 모드를 끈 뒤에도 되돌리기가 고른 것을 바꾸기 때문이다. 저장하지 않은 타입의 편집도
+// 여기서 화면에 보인다(11.10절).
 //
 // 사용 예(모듈 Startup과 Shutdown):
 //   auto token = service.Register(shell->WorldServices(), context.Lease());
@@ -39,7 +44,7 @@ public:
     FoliageEditorWorldService(const FoliageEditorWorldService&) = delete;
     FoliageEditorWorldService& operator=(const FoliageEditorWorldService&) = delete;
 
-    // services에 등록한다. 열린 편집 World가 있으면 그 자리에서 붙는다. 오류:
+    // services에 등록한다. 한 번만 부른다. 열린 편집 World가 있으면 그 자리에서 붙는다. 오류:
     // EditorWorldServices::Add의 오류, Open의 오류.
     Result<editor::EditorWorldServiceToken> Register(editor::EditorWorldServices& services,
                                                      ModuleLease lease) noexcept;
@@ -57,7 +62,10 @@ private:
     static Result<void> Started(void* context, World& world,
                                 editor::TransactionHistory& history) noexcept;
     static void Ended(void* context, World& world) noexcept;
+    static void PackagesChanged(void* context, World& world, Span<const AssetId> packages) noexcept;
 
+    // Register가 만든다.
+    Optional<FoliageEditorTypeSource> typeSource_;
     Array<FoliageEditorWorld> worlds_{FoliageAllocator()};
 };
 

@@ -8,6 +8,7 @@
 #include "../../FoliageTools/Tests/FoliageEditTestSupport.h"
 #include "../Private/Selection/FoliageSelectionStep.h"
 #include "../Private/Transactions/FoliageEditorSink.h"
+#include "FoliagePaletteTestSupport.h"
 
 #include <Core/Memory/SharedPtr.h>
 #include <EditorBackend/RegistryEditing.h>
@@ -73,6 +74,11 @@ struct EditorRig {
     bool Redo() noexcept {
         auto redone = History().Redo();
         return redone && redone.Value().structuralFailed == 0 && bench.surface.rig.Tick();
+    }
+
+    // bench의 풀처럼 이미 레벨에 있던 타입이다. 되돌리기 기록은 비운다.
+    bool AddToPalette(const SoftObjectRef<FoliageType>& type) noexcept {
+        return foliage_palette::AddToPalette(Current(), History(), type);
     }
 
     StrokeBench& bench;
