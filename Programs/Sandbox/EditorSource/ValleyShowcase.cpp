@@ -731,6 +731,14 @@ Result<void> ValleyShowcase::SpawnCameras(World& world) noexcept {
             return SpawnFailed(camera.Error());
         }
 
+        // 비행은 카메라를 액터의 루트에서 찾는다.
+        auto rooted = world.With<Actor>(actor.Value(), [&](Actor& value) noexcept {
+            return value.SetRootComponent(camera.Value());
+        });
+        if (!rooted) {
+            return rooted;
+        }
+
         auto set = world.With<CameraComponent>(
             camera.Value(), [&](CameraComponent& value) noexcept -> Result<void> {
                 if (auto placed = value.SetRelativeTransform(at); !placed) {
