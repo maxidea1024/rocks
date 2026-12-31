@@ -3,6 +3,7 @@
 #include "TextRenderDrawnMesh.h"
 #include "WorldTextLog.h"
 
+#include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -43,6 +44,7 @@ PrebakedTextAlignment LayoutAlignment(TextRenderHorizontalAlignment alignment) n
 void ClearContent(detail::TextRenderContent& content) noexcept {
     content.resolved.Clear();
     content.runs.Clear();
+    content.bounds = Box<double>::Empty();
     content.layout.quads.Clear();
     content.layout.size = Vec2{};
     content.layout.lineHeight = 0.0f;
@@ -184,11 +186,9 @@ TextRenderComponent::ContentBounds(const detail::TextRenderContent& content) con
         return local;
     }
 
-    const Box<double> bounds = detail::TextRenderBounds(
-        content.layout, LayoutAlignment(horizontalAlignment_), Placement());
-    local.origin = bounds.Center();
+    local.origin = content.bounds.Center();
     // boundsScale은 UE처럼 크기에만 곱한다.
-    local.boxExtent = bounds.HalfExtents() * static_cast<double>(boundsScale_);
+    local.boxExtent = content.bounds.HalfExtents() * static_cast<double>(boundsScale_);
     local.sphereRadius = local.boxExtent.Length();
     return local;
 }
@@ -251,7 +251,8 @@ const detail::TextRenderContent* TextRenderComponent::Content() const noexcept {
     if (!content_) {
         auto made = UniquePtr<detail::TextRenderContent>::TryMake(*allocator_, *allocator_);
         if (!made) {
-            ReportProblem("its content could not be allocated", made.Error());
+            ReportProblem(layoutProblemReported_, "its content could not be allocated",
+                          made.Error());
             return nullptr;
         }
 
@@ -266,12 +267,12 @@ const detail::TextRenderContent* TextRenderComponent::Content() const noexcept {
         ClearContent(*content_);
         // 메모리가 모자란 글은 다음에 다시 놓는다. 나머지는 값이 바뀌어야 달라진다.
         contentStale_ = laid.Error() == ErrorCode::OutOfMemory;
-        ReportProblem("its text could not be laid out", laid.Error());
+        ReportProblem(layoutProblemReported_, "its text could not be laid out", laid.Error());
         return content_.Get();
     }
 
     contentStale_ = false;
-    problemReported_ = false;
+    layoutProblemReported_ = false;
     return content_.Get();
 }
 
@@ -310,15 +311,23 @@ Result<void> TextRenderComponent::LayContent(const PrebakedFontMetrics& metrics,
         return laid;
     }
 
+    // 놓은 글이 유한해도 세로 정렬이 옮긴 자리는 넘칠 수 있다.
+    content.bounds = detail::TextRenderBounds(content.layout, options.alignment, Placement());
+    if (content.layout.lineCount != 0 &&
+        (!content.bounds.min.IsFinite() || !content.bounds.max.IsFinite())) {
+        return Result<void>::Failure(ErrorCode::Overflow);
+    }
+
     return detail::CollectTextRenderRuns(content.layout.quads.View(), content.runs);
 }
 
-void TextRenderComponent::ReportProblem(const char* problem, ErrorCode error) const noexcept {
-    if (problemReported_) {
+void TextRenderComponent::ReportProblem(bool& reported, const char* problem,
+                                        ErrorCode error) const noexcept {
+    if (reported) {
         return;
     }
 
-    problemReported_ = true;
+    reported = true;
     Log::Warning(LogWorldText, "Text render component #{Slot} is not drawn: {Problem} ({Error})",
                  Handle().slot, problem, ErrorCodeName(error));
 }

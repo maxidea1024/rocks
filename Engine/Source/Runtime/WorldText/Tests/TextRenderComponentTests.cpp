@@ -347,7 +347,8 @@ TEST(TextRenderComponent_RejectsNumbersThatAreNotFinite) {
 TEST(TextRenderComponent_ReportsTextThatDoesNotFit) {
     ProblemLogs logs;
     TextBench bench;
-    REQUIRE(logs.ready && StartDrawn(bench));
+    // 높이는 유한해도 폭이 넘친다("ABC"는 25화소, 높이는 16화소다).
+    REQUIRE(logs.ready && StartDrawn(bench) && bench.SetText("ABC"));
     const auto resize = [&](float size) noexcept {
         return bench.Do([&](TextRenderComponent& text) noexcept {
             CHECK(text.SetWorldSize(size));
@@ -355,12 +356,22 @@ TEST(TextRenderComponent_ReportsTextThatDoesNotFit) {
     };
     REQUIRE(resize(NumericLimits<float>::Max()));
     CHECK(!bench.Drawn() && bench.Size() == Vec3d() && logs.Take() == 1);
-    REQUIRE(bench.SetText("BA") && bench.Frame());
+    REQUIRE(bench.SetText("BAC") && bench.Frame());
     CHECK(logs.Take() == 0);
     REQUIRE(resize(26.0f));
     CHECK(bench.Drawn());
     REQUIRE(resize(NumericLimits<float>::Max()));
     CHECK(logs.Take() == 1);
+
+    // 놓은 글은 유한해도 정렬한 자리가 넘치면 놓지 않는다. 경계는 늘 유한하다.
+    REQUIRE(bench.SetText("AB") && resize(NumericLimits<float>::Max()));
+    CHECK(bench.Drawn() && logs.Take() == 0);
+    REQUIRE(bench.Do([](TextRenderComponent& text) noexcept {
+        text.SetVerticalAlignment(TextRenderVerticalAlignment::QuadTop);
+    }));
+    REQUIRE(bench.Frame());
+    CHECK(!bench.Drawn() && bench.Size() == Vec3d() && logs.Take() == 1);
+    CHECK(bench.Bounds().origin == Vec3d() && bench.Bounds().boxExtent == Vec3d());
 }
 
 // 메모리가 모자라 그리지 못한 글도 다음 변경에서 되돌아온다.

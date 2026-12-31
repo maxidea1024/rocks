@@ -215,8 +215,8 @@ private:
     Result<void> LayContent(const PrebakedFontMetrics& metrics,
                             detail::TextRenderContent& content) const noexcept;
     ComponentBounds ContentBounds(const detail::TextRenderContent& content) const noexcept;
-    // 글의 문제를 고쳐질 때까지 한 번만 남긴다.
-    void ReportProblem(const char* problem, ErrorCode error) const noexcept;
+    // 글의 문제를 남긴다. reported가 참이면 남기지 않고, 남기면 참이 된다.
+    void ReportProblem(bool& reported, const char* problem, ErrorCode error) const noexcept;
     detail::TextRenderPlacement Placement() const noexcept;
     // World의 언어로 푼 글을 out에 쓴다.
     Result<void> ResolveContent(String& out) const noexcept;
@@ -277,7 +277,9 @@ private:
     // 놓은 글이다. 크기를 묻는 const 함수도 다시 놓는다.
     ROCKS_NATIVE() mutable UniquePtr<detail::TextRenderContent> content_;
     ROCKS_NATIVE() mutable bool contentStale_ = true;
-    ROCKS_NATIVE() mutable bool problemReported_ = false;
+    // 배치와 메시의 문제를 알렸다. 그것이 다시 될 때까지 되풀이해 알리지 않는다.
+    ROCKS_NATIVE() mutable bool layoutProblemReported_ = false;
+    ROCKS_NATIVE() bool meshProblemReported_ = false;
     // 다시 놓을 때마다 커지는 content_의 판이다.
     ROCKS_NATIVE() mutable uint64 contentRevision_ = 0;
     // 장면에 넣은 메시다(그리지 않으면 null).

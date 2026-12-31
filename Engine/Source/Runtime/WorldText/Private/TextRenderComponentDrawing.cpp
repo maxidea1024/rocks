@@ -58,8 +58,11 @@ void TextRenderComponent::BuildMesh() noexcept {
 
     if (auto filled = FillDrawnMesh(*content); !filled) {
         drawn_.Reset();
-        ReportProblem("its mesh could not be built", filled.Error());
+        ReportProblem(meshProblemReported_, "its mesh could not be built", filled.Error());
+        return;
     }
+
+    meshProblemReported_ = false;
 }
 
 Result<void> TextRenderComponent::FillDrawnMesh(const detail::TextRenderContent& content) noexcept {

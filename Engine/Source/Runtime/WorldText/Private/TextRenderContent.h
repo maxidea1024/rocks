@@ -16,6 +16,8 @@ struct TextRenderContent {
     String resolved;
     PrebakedTextLayout layout;
     Array<TextRenderRun> runs;
+    // 글의 지역 상자다(TextRenderBounds). 놓은 줄이 없으면 빈 상자다.
+    Box<double> bounds = Box<double>::Empty();
 };
 
 } // namespace rocks::detail
