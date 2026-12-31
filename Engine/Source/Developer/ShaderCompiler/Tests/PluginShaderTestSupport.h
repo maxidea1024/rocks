@@ -8,7 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 
-// 엔진 플러그인의 셰이더 폴더 시험(Docs/Design/ShaderSystem 16.7절)이 함께 쓰는 가짜 플러그인이다.
+// 엔진 플러그인의 셰이더 폴더 시험(Docs/Design/ShaderSystem 16.9절)이 함께 쓰는 가짜 플러그인이다.
 // fixture의 `Engine/Plugins` 아래에 쓴다.
 namespace rocks::plugin_shader_test {
 

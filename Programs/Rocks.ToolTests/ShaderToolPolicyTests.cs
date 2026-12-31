@@ -101,7 +101,7 @@ internal static class ShaderToolPolicyTests
             "a module that only defines or mentions the registration is not a shader type module: " + string.Join(", ", names));
     }
 
-    // 소스에서 셰이더 타입 모듈과 등록부 직접 호출을 찾는 검사의 양성·음성 대조다(Docs/Design/ShaderSystem 16.7절 SSD111).
+    // 소스에서 셰이더 타입 모듈과 등록부 직접 호출을 찾는 검사의 양성·음성 대조다(Docs/Design/ShaderSystem 16.9절 SSD120).
     private static void ShaderTypeSourceControls()
     {
         using TemporaryDirectory temporary = new();

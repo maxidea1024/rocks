@@ -16,7 +16,7 @@
 //
 // Run 흐름(SSD45): 형식 목록(graphicsBackends 순서) → 형식 정의 대조(위반 InvalidSetting) → 등록부
 // 원천에서 Freeze된 등록부(프로젝트 소속 타입이 있으면 Unsupported — ModuleLoader ML5b 전) → 원문
-// /Engine·켜진 엔진 플러그인의 셰이더 폴더(16.7절)·관리자·너겟(request.nuggets — null이면 없이) →
+// /Engine·켜진 엔진 플러그인의 셰이더 폴더(16.9절)·관리자·너겟(request.nuggets — null이면 없이) →
 // 형식마다 메모리 라이브러리와 cookKey(SSD46) → 같은 cookKey의 재사용 후보면 Reuse, 아니면 staging
 // 파일 + Produce. job 실패는 형식마다 진단 하나(UnsupportedCapability 또는 DependencyFailed —
 // 상세는 Log)이고 게시하지 않는다. verify 쿠킹은 캐시 없이 다시 만든 byte와 대조한다(다르면
@@ -64,7 +64,7 @@ struct ShaderLibraryCookStageConfig {
     // 워커 실행 파일이다. 비면 이 실행 파일 옆의 ShaderCompileWorker다.
     StringView workerExecutable{};
     // 이 실행 파일의 모듈 표다(ModuleLoader::Table). 표에 모듈이 든 엔진 플러그인의 셰이더 폴더를
-    // 연결한다(16.7절). 비면 플러그인을 연결하지 않는다.
+    // 연결한다(16.9절). 비면 플러그인을 연결하지 않는다.
     ModuleTable modules{};
     // /Engine과 플러그인 밖에 더 mount할 원문 디렉터리다.
     Span<const ShaderCookSourceDirectory> sourceDirectories{};

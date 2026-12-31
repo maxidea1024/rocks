@@ -45,7 +45,7 @@ public static partial class PolicyChecks
             "\\{\\s*,\\s*0[xX][fF]{8}u\\s*\\}"),
     };
 
-    // HLSL과 함께 쓰는 배치 헤더다(엔진의 Engine/Shaders/Shared와 엔진 플러그인의 <플러그인>/Shaders/Shared — Docs/Design/ShaderSystem 16.7절).
+    // HLSL과 함께 쓰는 배치 헤더다(엔진의 Engine/Shaders/Shared와 엔진 플러그인의 <플러그인>/Shaders/Shared — Docs/Design/ShaderSystem 16.9절).
     // HLSL에는 NumericLimits가 없으므로 uint의 모든 bit는 ~0u로만 적는다.
     private static readonly Regex SharedShaderHeader = Pattern("^Engine/(?:Plugins/(?:(?!Source/)[^/]+/)+)?Shaders/Shared/");
     private static readonly Regex SharedShaderAllBits = Pattern("~0u\\b");

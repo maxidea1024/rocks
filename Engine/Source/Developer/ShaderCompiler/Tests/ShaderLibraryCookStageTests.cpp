@@ -340,7 +340,7 @@ constexpr ShaderTypeDesc StagePaint =
 
 } // namespace
 
-// 켜진 엔진 플러그인의 셰이더 폴더를 등록 없이 쿠킹한다(16.7절): include한 파일이 바뀌면 다시
+// 켜진 엔진 플러그인의 셰이더 폴더를 등록 없이 쿠킹한다(16.9절): include한 파일이 바뀌면 다시
 // 만들고, 플러그인 폴더의 자리는 키에 들지 않는다. 표에 없거나 기술자를 읽지 못하면 진단이다.
 TEST(ShaderLibraryCookStage_CooksEnginePluginShaders) {
     using namespace rocks::plugin_shader_test;

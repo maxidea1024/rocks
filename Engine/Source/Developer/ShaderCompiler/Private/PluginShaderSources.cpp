@@ -6,7 +6,7 @@
 #include <Projects/PluginCatalog.h>
 #include <ShaderCore/ShaderVirtualPath.h>
 
-// 엔진 플러그인의 셰이더 폴더 연결이다(Docs/Design/ShaderSystem 16.7절). 규칙은 공개 헤더 주석을
+// 엔진 플러그인의 셰이더 폴더 연결이다(Docs/Design/ShaderSystem 16.9절). 규칙은 공개 헤더 주석을
 // 따른다.
 namespace rocks::shader {
 

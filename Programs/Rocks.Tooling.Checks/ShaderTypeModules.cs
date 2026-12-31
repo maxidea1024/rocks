@@ -18,7 +18,7 @@ public sealed record ShaderTypeModule(string Name, ModuleType Type, LoadingPhase
 }
 
 /// <summary>
-/// 셰이더 타입 모듈의 규칙이다(Docs/Design/ShaderSystem 16.7절 SSD111, rule <c>cooker-module-set</c>). 쿠킹한 라이브러리는 그 안의 셰이더 타입 목록이
+/// 셰이더 타입 모듈의 규칙이다(Docs/Design/ShaderSystem 16.9절 SSD120, rule <c>cooker-module-set</c>). 쿠킹한 라이브러리는 그 안의 셰이더 타입 목록이
 /// 여는 실행 파일의 것과 같아야 열린다. 그래서 쿠커와 게임이 같은 셰이더 타입 모듈을 시작해야 한다. <see cref="CookerModuleSet.Check"/>가
 /// 저장소 규칙으로 부르고, 음성 대조 시험은 두 함수를 직접 부른다.
 /// </summary>

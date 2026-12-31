@@ -6,7 +6,7 @@
 #include <Core/Text/StringView.h>
 #include <Projects/PluginCatalog.h>
 
-// 켜진 플러그인을 카탈로그에서 고른다(Docs/Design/ShaderSystem 16.7절 SSD108·SSD109). 플러그인을
+// 켜진 플러그인을 카탈로그에서 고른다(Docs/Design/ShaderSystem 16.9절 SSD117·SSD118). 플러그인을
 // 켜고 끄는 판단은 빌드가 이미 했으므로, 실행 파일의 모듈 표에 모듈이 든 플러그인이 곧 켜진 것이다.
 // 플러그인의 셰이더나 아이콘처럼 폴더로 찾는 것을 연결할 때 쓴다.
 //
