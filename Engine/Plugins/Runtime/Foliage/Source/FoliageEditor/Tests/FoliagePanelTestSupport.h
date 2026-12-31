@@ -5,14 +5,17 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 #include "../../../../../../Source/Developer/ToolElements/Tests/ToolElementsTestShaper.h"
+#include "../Private/Panel/FoliageDetailsPane.h"
 #include "../Private/Panel/FoliageEditorPanel.h"
 #include "../Private/Panel/FoliagePanelText.h"
 #include "../Private/Panel/FoliageToolOptions.h"
+#include "../Private/Panel/FoliageTypesArea.h"
 #include "FoliageModeTestSupport.h"
 
 #include <Base/InitializerList.h>
-#include <EditorFramework/Panels/PanelContext.h>
 #include <EditorFramework/Shell/ShellContentSaving.h>
+#include <Inspector/InspectorValueEditors.h>
+#include <Inspector/InspectorView.h>
 #include <Localization/TextContext.h>
 #include <ToolElements/Controls/NoticeBox.h>
 #include <ToolElements/ToolBars/ToolBar.h>
@@ -78,26 +81,38 @@ inline bool TypeNumber(ui::NumericEntryBox& box, StringView text) noexcept {
 }
 
 struct PanelScene : ModeScene {
-    explicit PanelScene(AssetEnv& env) noexcept : ModeScene(env), allocator(env.allocator) {
+    explicit PanelScene(AssetEnv& env) noexcept
+        : ModeScene(env), allocator(env.allocator), editors(env.allocator) {
     }
 
     ~PanelScene() {
         panel = {};
     }
 
-    // 켜진 모드가 셸에 하듯 패널을 만들어 viewport 옆에 붙인다.
+    // 켜진 모드의 패널을 만들어 viewport 옆에 붙인다. 시험에는 모듈이 없어 세부 정보의 값 칸은
+    // 장면의 것을 준다.
     bool Open() noexcept {
-        auto shaper = SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(allocator, allocator);
-        if (!shaper || !Mode()->HasPanel()) {
+        auto madeShaper =
+            SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(allocator, allocator);
+        if (!madeShaper || !Mode()->HasPanel() ||
+            (!hasEditors && !editor::RegisterDefaultValueEditors(editors))) {
             return false;
         }
 
-        editor::PanelContext context{.allocator = allocator, .shaper = shaper.Value()};
-        context.assets = &level.base.session;
-        context.commands = &commands;
-        context.saving = saving;
-        auto made = Mode()->MakePanel(context);
-        if (!made || !view->Parent()->TryAddChild(made.Value())) {
+        hasEditors = true;
+        shaper = madeShaper.Value();
+        auto made = SharedPtr<FoliageEditorPanel>::TryMake(allocator, allocator, shaper);
+        const FoliagePaletteServices palette{.shaper = shaper,
+                                             .assets = &level.base.session,
+                                             .saving = saving,
+                                             .commands = &commands};
+        if (!made ||
+            !made.Value()->Initialize(
+                {.mode = Mode(),
+                 .modes = &modes,
+                 .services = palette,
+                 .details = {.editors = &editors, .assets = {.assets = &level.base.session}}}) ||
+            !view->Parent()->TryAddChild(made.Value())) {
             return false;
         }
 
@@ -108,6 +123,10 @@ struct PanelScene : ModeScene {
     // 화면 한 프레임이다. 미룬 맞춤과 묶인 상태가 여기서 돈다.
     bool Show() noexcept {
         Panel().FlushPending();
+        if (FoliageDetailsPane* const details = Panel().Types()->Details(); details != nullptr) {
+            details->Inspector()->FlushPending();
+        }
+
         app.BeginFrame();
         return app.UpdatePaintCache(ui::Geometry::Root(ModeViewport, {}), 1).IsOk();
     }
@@ -155,6 +174,9 @@ struct PanelScene : ModeScene {
     Allocator& allocator;
     // 팔레트의 저장이다. Open 전에 준다.
     editor::ShellContentSaving* saving = nullptr;
+    SharedPtr<ui::TextShaper> shaper;
+    editor::InspectorValueEditors editors;
+    bool hasEditors = false;
     SharedPtr<ui::Element> panel;
 };
 

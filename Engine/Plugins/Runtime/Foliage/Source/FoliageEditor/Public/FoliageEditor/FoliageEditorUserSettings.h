@@ -51,6 +51,8 @@ struct FoliageEditorUserSettings {
     ROCKS_PROPERTY(UserConfig) bool paletteShowsList = false;
     ROCKS_PROPERTY(UserConfig) float paletteThumbnailScale = 0.3f;
     ROCKS_PROPERTY(UserConfig) bool paletteShowsToolTips = true;
+    ROCKS_PROPERTY(UserConfig) bool paletteShowsDetails = true;
+    ROCKS_PROPERTY(UserConfig) float paletteDetailsShare = 0.5f;
 };
 
 } // namespace rocks

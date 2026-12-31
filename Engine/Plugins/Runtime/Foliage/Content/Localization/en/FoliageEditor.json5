@@ -122,6 +122,24 @@
     "Foliage.Commands.ReflectSelectionToolTip": {
       "source": "Select the foliage types of the selected instances in the palette"
     },
+    "Foliage.Details.Nothing": {
+      "source": "Select foliage types to view their details"
+    },
+    "Foliage.Details.ReadOnly": {
+      "source": "The selected foliage types cannot be changed because at least one of their files is read-only."
+    },
+    "Foliage.Details.ReapplyToolTip": {
+      "source": "Whether the Reapply tool applies this setting again"
+    },
+    "Foliage.Details.Title": {
+      "source": "Details"
+    },
+    "Foliage.Details.TitleMany": {
+      "source": "Details: {Count} foliage types selected"
+    },
+    "Foliage.Details.TitleOne": {
+      "source": "Details: {Name}"
+    },
     "Foliage.Fill.Question": {
       "source": "This places about {Count} foliage instances and may take a while. Do you want to continue?"
     },

@@ -240,7 +240,7 @@ FL3b(CC0 묶음과 숲 레벨)는 이 뒤에 한다([10.5절](10-Presets.ko.md))
 - **아이콘의 자리.** 플러그인의 아이콘은 그 플러그인의 `Content/Editor/Icons`에 둔다. 셸이 켜진 플러그인마다 그 폴더의 SVG를 엔진 아이콘과 같은 규칙으로 등록한다. 플러그인을 끄면 아이콘도 없다. 이름이 겹치면 경고가 남으므로 플러그인 이름의 폴더 아래에 둔다(`Foliage/Paint`).
 - 팔레트의 위에는 `+ Foliage`, 찾기, 보기 설정(썸네일, 목록, 썸네일 크기, 툴팁 보이기)이 있다. 비어 있으면 넓은 칸에 `+ Drop Foliage Here`를 보인다. 끌고 있는 동안에는 팔레트 위에 `+ Foliage Type`을 덮어 보인다.
 - 세부 정보는 `InspectorView`를 넣어 쓴다. 여러 타입을 골라 함께 고칠 수 있고, 되돌리기와 저장 표시는 에셋 편집과 같다. 접을 수 있다.
-- Reapply일 때는 다시 적용할 수 있는 항목만 보이고, 항목마다 고르는 상자를 둔다. 고르지 않은 항목은 고칠 수 없다. `densityAdjustmentFactor`는 이때만 보인다. 다른 도구에서는 이 상자들을 숨긴다.
+- Reapply일 때는 다시 적용할 수 있는 항목만 보이고, 항목마다 고르는 상자를 둔다. 고르지 않은 항목은 고칠 수 없다. `densityAdjustmentFactor`는 이때만 보인다. 다른 도구에서는 이 상자들을 숨긴다. 자세한 것은 아래의 "세부 정보"에 적는다.
 - 막힌 까닭(열린 레벨 없음, Tryout 중, 읽기 전용 레벨)은 패널 위의 알림 칸에 적는다. 그동안 레벨을 고치는 도구와 단추는 꺼진다.
 
 만드는 차례는 셋이다. 패널은 FL3a6a부터 열린다.
@@ -250,6 +250,31 @@ FL3b(CC0 묶음과 숲 레벨)는 이 뒤에 한다([10.5절](10-Presets.ko.md))
 | FL3a6a | 패널의 틀, 막힌 까닭, 도구 줄, 붓 설정과 필터, 플러그인 아이콘 |
 | FL3a6b | 팔레트: 두 보기, 찾기, 보기 설정, 메뉴, 끌어다 놓기, 더하기 |
 | FL3a6c | 고른 타입의 세부 정보, 다시 적용할 항목의 상자 |
+
+**세부 정보(FL3a6c).**
+
+- **여러 타입을 한 문서로.** Inspector는 문서 하나의 객체만 보인다. 에셋 문서는 에셋마다 하나이므로, 고른 타입의 패키지를 모두 담는 문서를 플러그인에 둔다(`FoliageTypeDocument`). 편집 기록은 에셋 편집의 것을 그대로 쓴다. 그래서 여러 타입을 함께 고친 것이 되돌리기 하나이고, 저장 표시와 다른 에셋 창의 되돌리기도 그대로 맞는다. 레벨의 기록과는 따로다(11.10절).
+- **되돌리기의 키.** 초점이 세부 정보에 있으면 Undo와 Redo는 에셋의 기록에 듣는다. 다른 곳에서는 레벨의 기록이다. UE는 기록이 하나라 이 구별이 없다. 에셋의 기록에 되돌릴 것이 없으면 키를 넘긴다.
+- **묶음.** UE처럼 Mesh나 Actor, Painting, Placement, Instance Settings, Scalability, Virtual Texture의 차례다. 지금의 `Rendering`은 `Instance Settings`, `Collision`은 `Instance Settings|Collision`이 된다. `densityAdjustmentFactor`는 UE처럼 Painting의 `density` 다음에 둔다. Reapply 묶음은 늘 숨긴다.
+- **다시 적용의 상자.** Inspector의 필드 상자(`InspectorFieldToggle`)를 쓴다. 상자는 타입의 `reapply…` 값이고, 고른 타입끼리 다르면 섞인 모양이다.
+
+| 상자의 값 | 항목 | 함께 켜지고 꺼지는 항목 |
+|---|---|---|
+| `reapplyDensity` | `densityAdjustmentFactor` | |
+| `reapplyRadius` | `radius` | |
+| `reapplyScaling` | `scaling` | `scaleX`, `scaleY`, `scaleZ`는 이 상자가 켜졌을 때만 보이고 저마다 상자(`reapplyScaleX`–`Z`)가 있다 |
+| `reapplyVertexColorMask` | `vertexColorMasks` | |
+| `reapplyZOffset` | `zOffset` | |
+| `reapplyAlignToNormal` | `alignToNormal` | `alignMaxAngle` |
+| `reapplyRandomYaw` | `randomYaw` | |
+| `reapplyRandomPitchAngle` | `randomPitchAngle` | |
+| `reapplyGroundSlope` | `groundSlopeAngle` | |
+| `reapplyHeight` | `height` | |
+| `reapplyTerrainLayers` | `terrainLayers`, `exclusionTerrainLayers`(상자가 둘 다에 있고 값은 하나다) | `minimumLayerWeight`, `minimumExclusionLayerWeight` |
+| `reapplyCollisionWithWorld` | `collisionWithWorld` | `collisionScale` |
+
+- **읽기 전용.** 고른 타입 가운데 하나라도 쓸 수 없는 에셋이면 모두 고칠 수 없고, 위에 까닭을 적는다. 레벨을 고칠 수 없는 때(Tryout 중, 읽기 전용 레벨)에도 에셋은 고칠 수 있다.
+- **접기와 나누기.** 팔레트와 세부 정보 사이에 머리줄이 있다. 고른 타입의 이름이나 수를 적고, 누르면 세부 정보를 접는다. 그 아래의 선을 끌어 높이를 나눈다. 접었는지와 나눈 비율은 사용자 설정이다. 고른 것이 없으면 안내 글을 보인다.
 
 ## 11.12 에셋
 

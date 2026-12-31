@@ -54,72 +54,77 @@ public:
     // collisionProfileName을 넣다가 할당에 실패하면 이름이 빈다. 그때 ValidateValues가 거부한다.
     explicit FoliageType(Allocator& allocator) noexcept;
 
-    ROCKS_PROPERTY(Edit, Category = "Rendering",
+    ROCKS_PROPERTY(Edit, Category = "Instance Settings",
                    Help = "Whether the instances may move. Static instances are the cheapest.")
     ComponentMobility mobility = ComponentMobility::Static;
 
     // 흐려지기 시작하는 거리와 그리지 않는 거리(cm)다.
-    ROCKS_PROPERTY(Edit, Category = "Rendering", Min = 0, Units = "Centimeters",
+    ROCKS_PROPERTY(Edit, Category = "Instance Settings", Min = 0, Units = "Centimeters",
                    Help = "Distance where instances begin to fade out. Only materials that use the "
                           "per instance fade amount fade.")
     int32 startCullDistance = 0;
-    ROCKS_PROPERTY(Edit, Category = "Rendering", Min = 0, Units = "Centimeters",
+    ROCKS_PROPERTY(Edit, Category = "Instance Settings", Min = 0, Units = "Centimeters",
                    Help = "Distance beyond which instances are not drawn. 0 draws them at any "
                           "distance.")
     int32 endCullDistance = 0;
 
-    ROCKS_PROPERTY(Edit, Category = "Rendering", Help = "Whether the instances cast shadows.")
+    ROCKS_PROPERTY(Edit, Category = "Instance Settings",
+                   Help = "Whether the instances cast shadows.")
     bool castShadow = true;
-    ROCKS_PROPERTY(Edit, Category = "Rendering", EnableIf = "castShadow",
+    ROCKS_PROPERTY(Edit, Category = "Instance Settings", EnableIf = "castShadow",
                    Help = "Cast shadows from lights that are not baked.")
     bool castDynamicShadow = true;
-    ROCKS_PROPERTY(Edit, Category = "Rendering", EnableIf = "castShadow",
+    ROCKS_PROPERTY(Edit, Category = "Instance Settings", EnableIf = "castShadow",
                    DisplayName = "Contact Shadow", Help = "Cast screen-space contact shadows.")
     bool castContactShadow = true;
-    ROCKS_PROPERTY(Edit, Category = "Rendering", EnableIf = "castShadow && castDynamicShadow",
-                   DisplayName = "Shadow Two Sided",
+    ROCKS_PROPERTY(Edit, Category = "Instance Settings",
+                   EnableIf = "castShadow && castDynamicShadow", DisplayName = "Shadow Two Sided",
                    Help = "Cast shadows from both faces of each triangle. Use it for leaves made "
                           "of single planes.")
     bool castShadowAsTwoSided = false;
 
-    ROCKS_PROPERTY(Edit, Category = "Rendering", Help = "Contribute to dynamic indirect lighting.")
+    ROCKS_PROPERTY(Edit, Category = "Instance Settings",
+                   Help = "Contribute to dynamic indirect lighting.")
     bool affectDynamicIndirectLighting = true;
-    ROCKS_PROPERTY(Edit, Category = "Rendering",
+    ROCKS_PROPERTY(Edit, Category = "Instance Settings",
                    Help = "Contribute to distance field lighting and shadows.")
     bool affectDistanceFieldLighting = false;
-    ROCKS_PROPERTY(Edit, Category = "Rendering", Help = "Whether the instances receive decals.")
+    ROCKS_PROPERTY(Edit, Category = "Instance Settings",
+                   Help = "Whether the instances receive decals.")
     bool receivesDecals = false;
-    ROCKS_PROPERTY(Edit, Category = "Rendering",
+    ROCKS_PROPERTY(Edit, Category = "Instance Settings",
                    Help = "Visible in ray tracing effects and in path tracing.")
     bool visibleInRayTracing = true;
-    ROCKS_PROPERTY(Edit, Category = "Rendering", Advanced, Help = "Visible in reflection captures.")
+    ROCKS_PROPERTY(Edit, Category = "Instance Settings", Advanced,
+                   Help = "Visible in reflection captures.")
     bool visibleInReflectionCaptures = true;
 
     // 끄면 바람처럼 머티리얼이 정점을 옮기는 것을 하지 않는다.
-    ROCKS_PROPERTY(Edit, Category = "Rendering",
+    ROCKS_PROPERTY(Edit, Category = "Instance Settings",
                    Help = "Whether materials may move the vertices, for example to sway in the "
                           "wind. Turning it off is faster.")
     bool evaluateWorldPositionOffset = true;
-    ROCKS_PROPERTY(Edit, Category = "Rendering", EnableIf = "evaluateWorldPositionOffset", Min = 0,
-                   Units = "Centimeters",
+    ROCKS_PROPERTY(Edit, Category = "Instance Settings", EnableIf = "evaluateWorldPositionOffset",
+                   Min = 0, Units = "Centimeters",
                    Help = "Distance beyond which materials no longer move the vertices. 0 always "
                           "moves them.")
     int32 worldPositionOffsetDisableDistance = 0;
 
-    ROCKS_PROPERTY(Edit, Category = "Rendering", Advanced,
+    ROCKS_PROPERTY(Edit, Category = "Instance Settings", Advanced,
                    Help = "Lighting channels of the instances.")
     LightingChannels lightingChannels{};
-    ROCKS_PROPERTY(Edit, Category = "Rendering", Advanced, DisplayName = "Render CustomDepth Pass",
+    ROCKS_PROPERTY(Edit, Category = "Instance Settings", Advanced,
+                   DisplayName = "Render CustomDepth Pass",
                    Help = "Draw the instances into the custom depth buffer.")
     bool renderCustomDepth = false;
-    ROCKS_PROPERTY(Edit, Category = "Rendering", Advanced, EnableIf = "renderCustomDepth",
+    ROCKS_PROPERTY(Edit, Category = "Instance Settings", Advanced, EnableIf = "renderCustomDepth",
                    Help = "Stencil bits written with custom depth.")
     RendererStencilMask customDepthStencilWriteMask = RendererStencilMask::Default;
-    ROCKS_PROPERTY(Edit, Category = "Rendering", Advanced, EnableIf = "renderCustomDepth", Min = 0,
-                   Max = 255, DisplayName = "CustomDepth Stencil Value",
+    ROCKS_PROPERTY(Edit, Category = "Instance Settings", Advanced, EnableIf = "renderCustomDepth",
+                   Min = 0, Max = 255, DisplayName = "CustomDepth Stencil Value",
                    Help = "Stencil value written with custom depth.")
     int32 customDepthStencilValue = 0;
-    ROCKS_PROPERTY(Edit, Category = "Rendering", Advanced,
+    ROCKS_PROPERTY(Edit, Category = "Instance Settings", Advanced,
                    Help = "Sort order among translucent primitives. Higher values draw later.")
     int32 translucencySortPriority = 0;
 
@@ -140,11 +145,12 @@ public:
     VirtualTextureMainPass virtualTextureMainPass = VirtualTextureMainPass::FromVirtualTexture;
 
     // 충돌이 켜진 종류는 밀도 배율을 따르지 않는다(8.7절).
-    ROCKS_PROPERTY(Edit, Category = "Collision", DisplayName = "Collision Presets",
+    ROCKS_PROPERTY(Edit, Category = "Instance Settings|Collision",
+                   DisplayName = "Collision Presets",
                    Help = "Collision profile of the instances. Foliage has no collision unless a "
                           "profile that blocks or overlaps is chosen.")
     String collisionProfileName;
-    ROCKS_PROPERTY(Edit, Category = "Collision", FlattenStruct)
+    ROCKS_PROPERTY(Edit, Category = "Instance Settings|Collision", FlattenStruct)
     BodySettings bodySettings;
 
     ROCKS_PROPERTY(Edit, Category = "Scalability",
@@ -166,6 +172,11 @@ public:
                    DisplayName = "Density / 1Kuu",
                    Help = "Number of instances painted per 1000 x 1000 cm area.")
     float density = 100.0f;
+    // 다시 적용할 때 밀도에 곱한다(9.8절).
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Painting", EnableIf = "reapplyDensity", Min = 0,
+                   Max = 1000,
+                   Help = "Values above 1 add instances and values below 1 remove instances.")
+    float densityAdjustmentFactor = 1.0f;
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "Painting", Min = 0, Max = 100000,
                    Units = "Centimeters", Help = "Smallest distance between two instances.")
     float radius = 0.0f;
@@ -261,10 +272,6 @@ public:
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "Reapply",
                    Help = "Multiply the number of instances by Density Adjustment Factor.")
     bool reapplyDensity = false;
-    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Reapply", EnableIf = "reapplyDensity", Min = 0,
-                   Max = 1000,
-                   Help = "Values above 1 add instances and values below 1 remove instances.")
-    float densityAdjustmentFactor = 1.0f;
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "Reapply",
                    Help = "Remove instances that are closer than Radius to another instance.")
     bool reapplyRadius = false;

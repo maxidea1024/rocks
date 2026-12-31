@@ -6,11 +6,11 @@
 
 #include "../FoliageEditorLog.h"
 #include "../Mode/FoliageEditorMode.h"
-#include "FoliagePalettePane.h"
 #include "FoliagePanelLink.h"
 #include "FoliagePanelText.h"
 #include "FoliageToolOptions.h"
 #include "FoliageToolRow.h"
+#include "FoliageTypesArea.h"
 
 #include <Core/Delegate.h>
 #include <Core/Diagnostics/Log.h>
@@ -35,8 +35,6 @@ constexpr ui::StackSlot FoliagePaddedSlot{.before = FoliagePanelGap,
                                           .after = FoliagePanelGap,
                                           .crossBefore = FoliagePanelGap,
                                           .crossAfter = FoliagePanelGap};
-// 낮은 창에서도 타일 두 줄이 보인다.
-constexpr float PaletteMinHeight = 200.0f;
 
 } // namespace
 
@@ -60,7 +58,7 @@ Result<void> FoliageEditorPanel::Initialize(const Args& args) noexcept {
 
     auto built = BuildParts(*args.mode);
     if (built) {
-        built = BuildPalette(args.services);
+        built = BuildTypes(args.services, args.details);
     }
 
     if (built) {
@@ -109,15 +107,17 @@ Result<void> FoliageEditorPanel::BuildParts(FoliageEditorMode& mode) noexcept {
     return built ? options_->Initialize() : Move(built);
 }
 
-Result<void> FoliageEditorPanel::BuildPalette(FoliagePaletteServices services) noexcept {
+Result<void> FoliageEditorPanel::BuildTypes(FoliagePaletteServices services,
+                                            const FoliageDetailsServices& details) noexcept {
     services.shaper = shaper_;
-    auto palette = SharedPtr<FoliagePalettePane>::TryMake(allocator_, allocator_, services, link_);
-    if (!palette) {
-        return Result<void>::Failure(palette.Error());
+    auto types =
+        SharedPtr<FoliageTypesArea>::TryMake(allocator_, allocator_, services, details, link_);
+    if (!types) {
+        return Result<void>::Failure(types.Error());
     }
 
-    palette_ = Move(palette.Value());
-    return palette_->Initialize();
+    types_ = Move(types.Value());
+    return types_->Initialize();
 }
 
 Result<void> FoliageEditorPanel::BuildStack() noexcept {
@@ -141,7 +141,7 @@ Result<void> FoliageEditorPanel::BuildStack() noexcept {
 
     if (built) {
         built = stack.Value()->TryAddSlot(
-            palette_, {.rule = ui::StackSizeRule::Fill, .minSize = PaletteMinHeight});
+            types_, {.rule = ui::StackSizeRule::Fill, .minSize = FoliageTypesArea::MinHeight});
     }
 
     if (built) {
@@ -161,6 +161,10 @@ void FoliageEditorPanel::Release() noexcept {
     if (modes_ != nullptr) {
         modes_->RemoveListener(*this);
         modes_ = nullptr;
+    }
+
+    if (types_) {
+        types_->Release();
     }
 
     if (link_) {
@@ -231,7 +235,7 @@ void FoliageEditorPanel::Refresh() noexcept {
     }
 
     if (shown) {
-        shown = palette_->Refresh();
+        shown = types_->Refresh();
     }
 
     if (!shown) {

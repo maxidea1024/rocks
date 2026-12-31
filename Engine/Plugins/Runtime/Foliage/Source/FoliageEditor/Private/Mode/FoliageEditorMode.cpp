@@ -22,6 +22,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <Inspector/InspectorViewState.h>
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
@@ -329,8 +330,18 @@ FoliageEditorMode::MakePanel(const editor::PanelContext& context) noexcept {
         return Made::Failure(panel.Error());
     }
 
-    auto built = panel.Value()->Initialize(
-        {.mode = this, .modes = &modes_, .services = FoliagePaletteServices::Of(context)});
+    if (!detailsState_) {
+        // 실패하면 펼침을 기억하지 못할 뿐이다.
+        auto state =
+            SharedPtr<editor::InspectorViewState>::TryMake(FoliageAllocator(), FoliageAllocator());
+        detailsState_ = state ? Move(state.Value()) : SharedPtr<editor::InspectorViewState>();
+    }
+
+    auto built =
+        panel.Value()->Initialize({.mode = this,
+                                   .modes = &modes_,
+                                   .services = FoliagePaletteServices::Of(context),
+                                   .details = FoliageDetailsServices::Of(context, detailsState_)});
     return built ? Made::Success(Move(panel.Value())) : Made::Failure(built.Error());
 }
 

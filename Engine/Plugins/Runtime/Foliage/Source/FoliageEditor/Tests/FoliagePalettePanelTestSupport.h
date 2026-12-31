@@ -32,6 +32,9 @@ namespace rocks::test::foliage_palette_panel_support {
 
 using namespace rocks::test::foliage_panel_support;
 
+inline constexpr ui::KeyChord UndoKey{.key = input::Key::Z, .control = true};
+inline constexpr ui::KeyChord RedoKey{.key = input::Key::Y, .control = true};
+
 // 저장하라고 한 타입을 남긴다.
 class RecordingSaving final : public editor::ShellContentSaving {
 public:
@@ -87,12 +90,17 @@ struct PaletteScene : PanelScene {
 
     // 상자 타입과 함께 모드를 켜고 패널을 연다.
     bool Start() noexcept {
-        const bool isDefined = genericSet
-                                   .Add(editor::GenericDeleteCommand, Text::FromValue("Delete"),
-                                        Text::FromValue("Delete"),
-                                        {.primary = {.key = input::Key::Delete}, .secondary = {}},
-                                        Text::FromValue("Generic"))
-                                   .IsOk();
+        const auto define = [this](const Guid& id, StringView name,
+                                   const ui::KeyChord& key) noexcept {
+            return genericSet
+                .Add(id, Text::FromValue(name), Text::FromValue(name),
+                     {.primary = key, .secondary = {}}, Text::FromValue("Generic"))
+                .IsOk();
+        };
+        const bool isDefined =
+            define(editor::GenericDeleteCommand, "Delete", {.key = input::Key::Delete}) &&
+            define(editor::GenericUndoCommand, "Undo", UndoKey) &&
+            define(editor::GenericRedoCommand, "Redo", RedoKey);
         auto token = commands.RegisterSet(editor::GenericCommandSetName, genericSet);
         if (!isDefined || !token) {
             return false;
@@ -128,7 +136,7 @@ struct PaletteScene : PanelScene {
     }
 
     FoliagePalettePane& Pane() noexcept {
-        return *Panel().Palette();
+        return *Panel().Types()->Palette();
     }
 
     FoliagePaletteViews& Views() noexcept {

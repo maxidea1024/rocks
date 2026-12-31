@@ -41,6 +41,7 @@ class World;
 namespace editor {
 
 class EditorModeManager;
+class InspectorViewState;
 class WorldDocument;
 
 } // namespace editor
@@ -200,6 +201,8 @@ private:
     bool isListening_ = false;
     // 패널에 마지막으로 알린 타입 목록의 번호다(FoliageToolTypes::Revision).
     uint64 shownTypes_ = 0;
+    // 세부 정보 행의 펼침이다. 패널을 다시 만들어도 남는다.
+    SharedPtr<editor::InspectorViewState> detailsState_;
     // 팔레트가 고른 식생의 타입을 골라야 한다.
     bool isReflecting_ = false;
 

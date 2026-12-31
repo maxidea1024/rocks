@@ -66,6 +66,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::FoliageEditorUserSettings::paletteDetailsShare",
+      "id": "7da833bb07c3418a99e86dfcd4241320",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageEditorUserSettings::paletteShowsDetails",
+      "id": "a1bfa241fa9c47d6a213193f519d02c0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::FoliageEditorUserSettings::paletteShowsList",
       "id": "3270b38e36c240d285c37d5b63e040e9",
       "aliases": [],

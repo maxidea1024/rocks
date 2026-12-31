@@ -70,6 +70,8 @@ Result<void> WriteFoliagePreferences(StringBuilderBase& out, const FoliageToolVa
     flag("paletteShowsList", look.showsList);
     number("paletteThumbnailScale", look.thumbnailScale);
     flag("paletteShowsToolTips", look.showsToolTips);
+    flag("paletteShowsDetails", look.showsDetails);
+    number("paletteDetailsShare", look.detailsShare);
     next(writer.Key("turnedOffTypes"));
     next(writer.BeginArray());
     for (const AssetId& type : turnedOff) {
@@ -128,7 +130,9 @@ FoliagePaletteLook FoliageToolPreferences::Look() const noexcept {
     return user == nullptr ? FoliagePaletteLook{}
                            : FoliagePaletteLook{.showsList = user->paletteShowsList,
                                                 .thumbnailScale = user->paletteThumbnailScale,
-                                                .showsToolTips = user->paletteShowsToolTips}
+                                                .showsToolTips = user->paletteShowsToolTips,
+                                                .showsDetails = user->paletteShowsDetails,
+                                                .detailsShare = user->paletteDetailsShare}
                                  .Clamped();
 }
 
