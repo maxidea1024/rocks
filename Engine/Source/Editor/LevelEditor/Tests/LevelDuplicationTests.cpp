@@ -384,7 +384,7 @@ TEST(LevelDuplication_RefusedText) {
         return ActorDuplicateRefused{part, reason};
     };
 
-    CHECK(fixture.Tells({}, ""));
+    CHECK(DuplicationRefusedText(fixture.allocator, *fixture.world, {}).IsEmpty());
     const ActorDuplicateRefused alone[] = {refused(ActorDuplicateRefusal::ClassRefuses)};
     CHECK(fixture.Tells(alone, "Region cannot be duplicated."));
     REQUIRE(fixture.world->With<PartActor>(
