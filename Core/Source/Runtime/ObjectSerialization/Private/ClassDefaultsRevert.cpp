@@ -8,6 +8,7 @@
 #include <Object/DetachedPath.h>
 #include <Object/FieldValueParse.h>
 #include <Object/NameField.h>
+#include <Object/PropertyBagFieldCodec.h>
 #include <Object/PropertyBagTypes.h>
 #include <Object/PropertyPath.h>
 #include <Object/TypeRegistry.h>
@@ -120,6 +121,10 @@ public:
 
     Allocator& ObservationScratch() noexcept override {
         return allocator_;
+    }
+
+    TypeRegistry& Types() const noexcept {
+        return types_;
     }
 
     Result<void> AddFields(usize) noexcept override {
@@ -254,6 +259,8 @@ public:
 private:
     Result<void> Members(const RevertSteps& path, StructView view, uint32 flags,
                          Span<const uint8> record) noexcept;
+    Result<void> Bag(const RevertSteps& path, const RevertPosition& at, uint32 wire,
+                     Span<const uint8> payload) noexcept;
     Result<void> ValueArray(const RevertSteps& path, const RevertPosition& at, uint32 wire,
                             Span<const uint8> payload) noexcept;
     Result<void> Keyed(const RevertSteps& path, const RevertPosition& at, uint32 wire,
@@ -382,32 +389,8 @@ Result<void> RevertEmitter::Value(const RevertSteps& path, const RevertPosition&
         }
 
         return Append(RevertOperation::Kind::ClearInstanced, path, nullptr);
-    case ValueKind::PropertyBag: {
-        // 클래스 기본값 기준 묶음은 늘 비어 있다(생성자는 TypeRegistry 없이 배치를 만들 수 없다 —
-        // 리플렉션 B9n4). 다른 객체 기준(PlanRevertTo)의 비지 않은 묶음은 Unsupported다(28.6절
-        // 후속 — 서술 재생). 빈 묶음도 형식 버전·서술 수 byte가 있으므로 형식을 읽어 서술 수를
-        // 본다.
-        if (wire != static_cast<uint32>(WireType::PropertyBag)) {
-            return Result<void>::Failure(ErrorCode::TypeMismatch);
-        }
-
-        auto archive = ArchiveReader::Create(payload);
-        if (!archive) {
-            return Result<void>::Failure(archive.Error());
-        }
-
-        auto bag = ReadPropertyBagField(archive.Value(),
-                                        static_cast<uint32>(MaxPropertyBagProperties), nullptr);
-        if (!bag) {
-            return Result<void>::Failure(bag.Error());
-        }
-
-        if (!inspect_ && !bag.Value().IsEmpty()) {
-            return Result<void>::Failure(ErrorCode::Unsupported);
-        }
-
-        return Append(RevertOperation::Kind::ClearPropertyBag, path, nullptr);
-    }
+    case ValueKind::PropertyBag:
+        return Bag(path, at, wire, payload);
     case ValueKind::Array:
         if (!containers_) {
             // 1차 범위 밖이다(RuntimeClassMetadata 'A5b2 1차 구현 범위'). 검사
@@ -474,6 +457,79 @@ Result<void> RevertEmitter::Value(const RevertSteps& path, const RevertPosition&
     }
 
     return Append(RevertOperation::Kind::Write, path, &value);
+}
+
+// 매개변수 묶음(리플렉션 B9n5): 비운 뒤 기준 서술을 넣고 배치 struct의 멤버마다 재생한다. 비우기가
+// 앞서므로 같은 id의 옛 값은 남지 않는다.
+Result<void> RevertEmitter::Bag(const RevertSteps& path, const RevertPosition& at, uint32 wire,
+                                Span<const uint8> payload) noexcept {
+    if (wire != static_cast<uint32>(WireType::PropertyBag)) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    auto archive = ArchiveReader::Create(payload, RevertReadLimits().archive);
+    if (!archive) {
+        return Result<void>::Failure(archive.Error());
+    }
+
+    // 빈 묶음도 형식 버전·서술 수 byte가 있으므로 형식을 읽어 서술 수를 본다.
+    Array<PropertyBagWireDesc> stored(allocator_);
+    auto bag = ReadPropertyBagField(archive.Value(), static_cast<uint32>(MaxPropertyBagProperties),
+                                    &stored);
+    if (!bag) {
+        return Result<void>::Failure(bag.Error());
+    }
+
+    if (bag.Value().version != PropertyBagFormatVersion) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    // 클래스 기본값 기준 묶음은 늘 비어 있다(생성자는 TypeRegistry 없이 배치를 만들 수 없다).
+    if (inspect_ || bag.Value().IsEmpty()) {
+        return Append(RevertOperation::Kind::ClearPropertyBag, path, nullptr);
+    }
+
+    if (!containers_) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 저장된 schema를 믿지 않는다 — 서술에서 다시 계산한 배치 ID와 같아야 한다(decode 1단계와
+    // 같다).
+    Array<PropertyBagPropertyDesc> descs(allocator_);
+    auto layoutId = detail::CopyPropertyBagWireDescs(allocator_, stored.View(), descs);
+    if (!layoutId) {
+        return Result<void>::Failure(layoutId.Error());
+    }
+
+    if (!(layoutId.Value() == bag.Value().schema)) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    PropertyBagError reason = PropertyBagError::None;
+    auto layout = context_.Types().PropertyBags().Acquire(descs.View(), &reason);
+    if (!layout) {
+        // 서술 대상이 등록되지 않았거나 이 스레드가 배치를 만들 수 없으면 재생할 수 없는 기준이다.
+        const ErrorCode error = layout.Error();
+        if ((error == ErrorCode::NotFound && reason == PropertyBagError::TypeNotFound) ||
+            (error == ErrorCode::WrongThread && reason == PropertyBagError::LayoutNotRegistered)) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        return Result<void>::Failure(
+            detail::PropertyBagDescriptorViolation(error) ? ErrorCode::CorruptData : error);
+    }
+
+    if (auto cleared = Append(RevertOperation::Kind::ClearPropertyBag, path, nullptr); !cleared) {
+        return cleared;
+    }
+
+    if (auto described = Append(RevertOperation::Kind::SetPropertyBagDescs, path, nullptr);
+        !described) {
+        return described;
+    }
+
+    plan_.operations.Last().descs = Move(descs);
+    return Members(path, layout.Value().Struct(), at.flags, bag.Value().record);
 }
 
 // 단일 값 원소 배열: 비운 뒤 원소마다 끝에 넣는다.
@@ -860,6 +916,10 @@ Result<void> ApplyRevertOperation(ObjectRegistry& registry, const ObjectAccessCo
         step = PathSetPropertyBagDescs(registry, access, target, path,
                                        Span<const PropertyBagPropertyDesc>(), nullptr, failure);
         break;
+    case RevertOperation::Kind::SetPropertyBagDescs:
+        step = PathSetPropertyBagDescs(registry, access, target, path, operation.descs.View(),
+                                       nullptr, failure);
+        break;
     case RevertOperation::Kind::Clear:
         step = PathClear(registry, access, target, path, failure);
         break;
@@ -905,25 +965,30 @@ Result<void> ApplyRevertOperations(ObjectRegistry& registry, const ObjectAccessC
     return Result<void>::Success();
 }
 
-// first에서 시작하는 컨테이너 묶음의 끝(제외)이다: 비우기(Clear) 또는 key 지우기(EraseKey — Name
-// key 대소문자 변형 뒤 원형 key 넣기) 뒤로 같은 컨테이너 자리(단계 수와 필드 ID가 같음 — 끝 단계
-// 선택자만 다르다)의 연산이 이어지는 동안이다. 묶음이 아니면 first + 1이다.
+// first에서 시작하는 묶음의 끝(제외)이다. 컨테이너 묶음은 비우기(Clear) 또는 key 지우기(EraseKey —
+// Name key 대소문자 변형 뒤 원형 key 넣기) 뒤로 같은 컨테이너 자리(단계 수와 필드 ID가 같음 — 끝
+// 단계 선택자만 다르다)의 연산이 이어지는 동안이다. PropertyBag은 비우기(ClearPropertyBag) 뒤로 그
+// 자리와 그 안 멤버의 연산(필드 ID 사슬이 그 자리로 시작)이 이어지는 동안이다. 묶음이 아니면
+// first + 1이다.
 usize RevertGroupEnd(const RevertPlan& plan, usize first) noexcept {
     const RevertOperation& head = plan.operations[first];
     usize end = first + 1;
-    if (head.kind != RevertOperation::Kind::Clear && head.kind != RevertOperation::Kind::EraseKey) {
+    const bool bag = head.kind == RevertOperation::Kind::ClearPropertyBag;
+    if (!bag && head.kind != RevertOperation::Kind::Clear &&
+        head.kind != RevertOperation::Kind::EraseKey) {
         return end;
     }
 
     const PropertyPath container = head.Path();
     while (end < plan.operations.Size()) {
         const PropertyPath next = plan.operations[end].Path();
-        if (next.steps.Size() != container.steps.Size()) {
+        if (bag ? next.steps.Size() < container.steps.Size()
+                : next.steps.Size() != container.steps.Size()) {
             break;
         }
 
         bool same = true;
-        for (usize step = 0; step < next.steps.Size(); ++step) {
+        for (usize step = 0; step < container.steps.Size(); ++step) {
             same = same && next.steps[step].fieldId == container.steps[step].fieldId;
         }
 
@@ -937,16 +1002,13 @@ usize RevertGroupEnd(const RevertPlan& plan, usize first) noexcept {
     return end;
 }
 
-// 컨테이너 묶음(plan.operations[first, end) — RevertGroupEnd)을 그 컨테이너 자리 상자에 재생한 뒤
-// 묶음 게시 구간에서 원래 자리와 맞바꾸고 최상위 필드를 알린다(원자 — 원형 값이 지금 스키마 검증에
-// 걸려도 비우기·지우기만 게시되지 않는다). 상자는 컨테이너 자리 하나라 그 struct의 다른 멤버(강한
-// 참조 등)는 복사하지 않는다. 재생 원소는 단일 값이라 간선 변경이 없다(참조 원소 컨테이너는 계획이
-// Unsupported). 분리 전 변경 표지를 읽어 게시 구간이 대조한다(분리 뒤 변경은 Busy).
-Result<void> ApplyRevertGroup(ObjectRegistry& registry, const ObjectAccessContext& access,
-                              ObjectHandle object, const RevertPlan& plan, usize first, usize end,
-                              PropertyPathFailure* failure) noexcept {
+// 묶음(plan.operations[first, end) — RevertGroupEnd)을 앞 depth 단계 자리의 상자에 재생한 뒤 묶음
+// 게시 구간에서 원래 자리와 맞바꾸고 최상위 필드를 알린다(ApplyRevertGroup). 분리 전 변경 표지를
+// 읽어 게시 구간이 대조한다(분리 뒤 변경은 Busy).
+Result<void> ApplyRevertGroupAt(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                ObjectHandle object, const RevertPlan& plan, usize first, usize end,
+                                usize depth, PropertyPathFailure& failure) noexcept {
     const PropertyPath head = plan.operations[first].Path();
-    const usize depth = head.steps.Size();
     PathStep steps[MaxPropertyPathSteps]{};
     for (usize step = 0; step < depth; ++step) {
         steps[step] = PathStep{head.steps[step].fieldId, 0, PathSelector::None};
@@ -959,25 +1021,28 @@ Result<void> ApplyRevertGroup(ObjectRegistry& registry, const ObjectAccessContex
     }
 
     DetachedValue box(registry.ObjectAllocator());
-    if (auto detached = PathDetach(registry, access, object, container, box, failure); !detached) {
+    if (auto detached = PathDetach(registry, access, object, container, box, &failure); !detached) {
         return detached;
     }
 
-    // 상자 위 경로는 상자 필드(컨테이너 단계)에서 시작한다.
+    // 상자 위 경로는 상자 필드(분리한 자리의 단계)에서 시작한다. 실패 위치는 원래 경로의 단계로
+    // 옮긴다.
     for (usize index = first; index < end; ++index) {
         const RevertOperation& operation = plan.operations[index];
         const PropertyPath path = operation.Path();
-        const PropertyPath relative{path.steps.Slice(depth - 1, 1), path.keys};
+        const PropertyPath relative{path.steps.Slice(depth - 1, path.steps.Size() - (depth - 1)),
+                                    path.keys};
         if (auto step = ApplyRevertOperation(registry, access, PathTarget::Value(box), operation,
-                                             relative, failure);
+                                             relative, &failure);
             !step) {
+            failure.step += depth - 1;
             return step;
         }
     }
 
     PreparedAttach prepared;
     if (auto located =
-            PathPrepareAttach(registry, access, object, container, box, prepared, failure);
+            PathPrepareAttach(registry, access, object, container, box, prepared, &failure);
         !located) {
         return located;
     }
@@ -1004,8 +1069,33 @@ Result<void> ApplyRevertGroup(ObjectRegistry& registry, const ObjectAccessContex
     return Result<void>::Success();
 }
 
-// setter 없는 계획이다(ApplyRevertCounted): 컨테이너 묶음은 상자 게시로(원자), 그 밖의 연산은
-// 하나씩 적용한다.
+// 묶음 하나를 원자적으로 적용한다(원형 값이 지금 스키마 검증에 걸려도 비우기·지우기만 게시되지
+// 않는다). 상자는 컨테이너·PropertyBag 자리 하나라 그 struct의 다른 멤버(강한 참조 등)는 복사하지
+// 않는다. 재생하는 값에 강한 참조가 없어 간선 변경도 없다(참조 원소 컨테이너는 계획이 Unsupported,
+// 묶음의 Object는 weak다). 그 자리가 검증 hook 있는 struct 안이면 그 struct를 담은 가장 바깥
+// 자리로 상자를 넓혀 다시 재생한다(좁은 상자로는 바깥 hook을 볼 수 없어 게시가 거부된다).
+Result<void> ApplyRevertGroup(ObjectRegistry& registry, const ObjectAccessContext& access,
+                              ObjectHandle object, const RevertPlan& plan, usize first, usize end,
+                              PropertyPathFailure* failure) noexcept {
+    const usize depth = plan.operations[first].Path().steps.Size();
+    PropertyPathFailure found;
+    auto applied = ApplyRevertGroupAt(registry, access, object, plan, first, end, depth, found);
+    if (!applied && found.reason == PropertyPathError::InsideValidatedStruct &&
+        found.step + 1 < depth) {
+        const usize outer = found.step + 1;
+        found = PropertyPathFailure{};
+        applied = ApplyRevertGroupAt(registry, access, object, plan, first, end, outer, found);
+    }
+
+    if (!applied && failure != nullptr) {
+        *failure = found;
+    }
+
+    return applied;
+}
+
+// setter 없는 계획이다(ApplyRevertCounted): 묶음은 상자 게시로(원자), 그 밖의 연산은 하나씩
+// 적용한다.
 Result<void> ApplyRevertDirect(ObjectRegistry& registry, const ObjectAccessContext& access,
                                ObjectHandle object, const RevertPlan& plan,
                                PropertyPathFailure* failure, usize& applied) noexcept {
@@ -1058,9 +1148,9 @@ Result<void> ApplyRevertCounted(ObjectRegistry& registry, const ObjectAccessCont
     }
 
     if (!plan.throughSetter) {
-        // 컨테이너 묶음(Clear·EraseKey 뒤 넣기 — PlanRevertTo)은 그 자리 상자에 재생한 뒤 한 번에
-        // 게시한다: 원형 값이 지금 스키마 검증(MaxElements·값 규칙)에 걸려도 비우기·지우기만
-        // 게시되지 않게(원자).
+        // 컨테이너 묶음(Clear·EraseKey 뒤 넣기 — PlanRevertTo)과 PropertyBag 재생은 그 자리 상자에
+        // 재생한 뒤 한 번에 게시한다: 원형 값이 지금 스키마 검증(MaxElements·값 규칙)에 걸려도
+        // 비우기·지우기만 게시되지 않게(원자).
         return ApplyRevertDirect(registry, access, object, plan, failure, applied);
     }
 
@@ -1147,11 +1237,12 @@ bool RevertWouldChange(ObjectRegistry& registry, const ObjectAccessContext& acce
 
             break;
         }
+        case RevertOperation::Kind::SetPropertyBagDescs:
         case RevertOperation::Kind::Clear:
         case RevertOperation::Kind::InsertElement:
         case RevertOperation::Kind::InsertKey:
         case RevertOperation::Kind::EraseKey:
-            // 컨테이너·key 연산은 판정하지 않는다(클래스 기본값 계획은 만들지 않는다).
+            // 묶음 서술·컨테이너·key 연산은 판정하지 않는다(클래스 기본값 계획은 만들지 않는다).
             return true;
         }
     }

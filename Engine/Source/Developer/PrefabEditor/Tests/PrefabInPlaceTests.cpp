@@ -1,5 +1,7 @@
+#include <Object/PropertyBag.h>
 #include <PrefabEditor/PrefabExplicitOverrides.h>
 #include <TestSupport/Test.h>
+#include <WorldTestFixtures/CommandBagFixture.generated.h>
 #include "PrefabInPlaceTestScene.h"
 
 // 제자리 갱신의 기본·값 종류·건너뛰기 시험이다(Docs/Design/Prefab/16-Pf7bInPlace.ko.md 16.24.8절
@@ -17,6 +19,9 @@ constexpr int32 CachedValue = 3;
 constexpr uint32 TransientMarker = 7;
 // Name key 시험의 인스턴스 값이다(텍스트 대입 "7"과 같다).
 constexpr int32 NameKeyInstanceValue = 7;
+// 묶음 시험의 서술 id다.
+constexpr Guid BagCountId{0x494e4247, 1};
+constexpr Guid BagLabelId{0x494e4247, 2};
 
 // 레벨 인스턴스 하나에 명시 override를 주는 sync fill이다.
 struct ExplicitFill {
@@ -48,6 +53,51 @@ PrefabRebaseOptions WithStats(PrefabRebaseStats& stats) noexcept {
     PrefabRebaseOptions options;
     options.stats = &stats;
     return options;
+}
+
+// component의 bag을 Count = count와 (label이면) 문자열 Label 하나로 다시 만든다.
+void SetBag(InPlaceScene& scene, ObjectHandle component, int32 count, bool label) noexcept {
+    using world_fixture::CommandBagProbeComponent;
+    Array<PropertyBagPropertyDesc> descs(scene.Alloc());
+    PropertyBagPropertyDesc number(scene.Alloc());
+    number.id = BagCountId;
+    number.valueType = PropertyBagPropertyType::Int32;
+    REQUIRE(number.name.TryAssign("Count"));
+    REQUIRE(descs.TryPushBack(Move(number)));
+    if (label) {
+        PropertyBagPropertyDesc text(scene.Alloc());
+        text.id = BagLabelId;
+        text.valueType = PropertyBagPropertyType::String;
+        REQUIRE(text.name.TryAssign("Label"));
+        REQUIRE(descs.TryPushBack(Move(text)));
+    }
+
+    REQUIRE(scene.Edit().With<CommandBagProbeComponent>(
+        component, [&](CommandBagProbeComponent& value) noexcept {
+            value.bag.Reset();
+            REQUIRE(value.bag.AddProperties(scene.save.scene.env.types,
+                                            scene.Edit().Objects().ObjectAllocator(),
+                                            descs.View()));
+            REQUIRE(value.bag.SetInt64("Count", count));
+            if (label) {
+                REQUIRE(value.bag.SetString("Label", "revised"));
+            }
+        }));
+}
+
+// component의 bag을 단언한다(count가 음수면 빈 묶음).
+void CheckBag(World& world, ObjectHandle component, int32 count, bool label) noexcept {
+    using world_fixture::CommandBagProbeComponent;
+    REQUIRE(world.With<CommandBagProbeComponent>(
+        component, [&](CommandBagProbeComponent& value) noexcept {
+            CHECK(value.bag.IsEmpty() == (count < 0));
+            auto number = value.bag.GetInt64("Count");
+            CHECK(number.IsOk() == (count >= 0));
+            CHECK(!number || number.Value() == count);
+            auto text = value.bag.GetString("Label");
+            CHECK(text.IsOk() == label);
+            CHECK(!text || text.Value() == StringView("revised"));
+        }));
 }
 
 // 제자리 갱신을 단언한다(결과·계수).
@@ -278,6 +328,49 @@ TEST(PrefabInPlace_KeyedContainer) {
     CHECK(ScoreAt(scene.Edit(), main, 2) == 99);
     CHECK(ScoreAt(scene.Edit(), main, 3) == 30);
     CHECK(ScoreAt(scene.Edit(), main, 4) == -1);
+}
+
+// 원형 PropertyBag이 바뀌면(값과 서술, 그다음 다시 줄이기, 비우기) 다시 spawn하지 않고 제자리에서
+// 새 원형 묶음이 된다(리플렉션 B9n5 — 전에는 비지 않은 묶음이면 다시 spawn했다). 인스턴스가 바꾼
+// 묶음은 남는다.
+TEST(PrefabInPlace_PropertyBag) {
+    InPlaceScene scene("prefab-in-place-bag");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddMainComponent<world_fixture::CommandBagProbeComponent>());
+    SetBag(scene, scene.component, BaseValue, false);
+    REQUIRE(scene.Resave());
+    auto placed = scene.Place();
+    auto edited = scene.Place(SecondInstance, At(FirstX, 0.0, 0.0));
+    REQUIRE(placed && edited);
+    const ObjectHandle component = scene.Node(placed.Value(), ComponentNode);
+    const ObjectHandle kept = scene.Node(edited.Value(), ComponentNode);
+    REQUIRE(!component.IsNull() && !kept.IsNull());
+    CheckBag(scene.Edit(), component, BaseValue, false);
+    SetBag(scene, kept, InstanceValue, false);
+
+    const PrefabInstanceId instances[] = {placed.Value(), edited.Value()};
+    const auto rebase = [&]() noexcept {
+        REQUIRE(scene.Resave());
+        for (const PrefabInstanceId id : instances) {
+            PrefabRebaseResult result(scene.Alloc());
+            REQUIRE(scene.Rebase(id, result));
+            CheckInPlace(result, id);
+        }
+
+        CHECK(scene.Node(placed.Value(), ComponentNode) == component);
+        CheckBag(scene.Edit(), kept, InstanceValue, false);
+    };
+    SetBag(scene, scene.component, RevisedValue, true);
+    rebase();
+    CheckBag(scene.Edit(), component, RevisedValue, true);
+    SetBag(scene, scene.component, BaseValue, false);
+    rebase();
+    CheckBag(scene.Edit(), component, BaseValue, false);
+    REQUIRE(scene.Edit().With<world_fixture::CommandBagProbeComponent>(
+        scene.component,
+        [](world_fixture::CommandBagProbeComponent& value) noexcept { value.bag.Reset(); }));
+    rebase();
+    CheckBag(scene.Edit(), component, -1, false);
 }
 
 // setter 필드(SceneComponent relativeTransform)는 setter로 한 번 쓴다(멤버 단위가 여럿이어도 통지

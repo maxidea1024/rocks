@@ -2,6 +2,7 @@
 #include <ReflectionTestFixtures/NotifyFixture.generated.h>
 #include <ReflectionTestFixtures/PropertyBagFixture.generated.h>
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
+#include <ReflectionTestFixtures/ValidateFixture.generated.h>
 #include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Object/FieldNotifications.h>
@@ -25,7 +26,8 @@
 // ReadOnly 거부(아무것도 쓰지 않음), 1차 범위 밖(컨테이너·그것을 품은 struct)·원소 경로·Atomic
 // 멤버·Transient·빈 경로·레코드 없는 타입의 오류, 계획의 연산 목록, 계획 할당 실패. 다른 객체
 // Record를 기준으로 하는 PlanRevertTo(Docs/Design/Prefab 13.8.2절 — 컨테이너·key·참조 resolver)도
-// 여기서 본다. PropertyBag 필드는 ClearPropertyBag으로 비운다(리플렉션 B9n4a).
+// 여기서 본다. PropertyBag 필드는 클래스 기본값이면 ClearPropertyBag으로 비우고(리플렉션 B9n4a),
+// 다른 객체의 비지 않은 묶음이 기준이면 서술과 멤버를 재생한다(B9n5).
 using namespace rocks;
 namespace class_defaults_revert_tests_file {
 
@@ -36,6 +38,9 @@ using reflection_fixture::DefaultsKindPick;
 using reflection_fixture::DefaultsMode;
 using reflection_fixture::DefaultsRevert;
 using reflection_fixture::PropertyBagHolder;
+using reflection_fixture::PropertyBagWeakPoint;
+using reflection_fixture::ValidHolder;
+using reflection_fixture::ValidRange;
 
 namespace {
 
@@ -43,6 +48,22 @@ namespace {
 constexpr uint64 NegativeZeroBits = uint64{1} << 63;
 // 되돌리기 시험 묶음의 Count 서술 id다.
 constexpr Guid RevertBagCountId{0x52564247, 1};
+// 묶음 기준 시험의 나머지 서술 id다.
+constexpr Guid RevertBagLabelId{0x52564247, 2};
+constexpr Guid RevertBagSpeedsId{0x52564247, 3};
+constexpr Guid RevertBagMarksId{0x52564247, 4};
+constexpr Guid RevertBagCostsId{0x52564247, 5};
+constexpr Guid RevertBagTargetId{0x52564247, 6};
+constexpr Guid RevertBagPointId{0x52564247, 7};
+constexpr Guid RevertBagRangeId{0x52564247, 8};
+constexpr Guid RevertBagOldId{0x52564247, 9};
+// 기준 묶음의 값이다(범위는 low를 먼저 쓰면 중간 값이 hook을 어긴다 — 마지막에만 검증한다).
+constexpr int32 RevertBagCount = 12;
+constexpr int32 RevertBagPointValue = 34;
+constexpr int32 RevertBagRangeLow = 5;
+constexpr int32 RevertBagRangeHigh = 10;
+constexpr int32 RevertBagOldCount = 99;
+constexpr const char* RevertBagLabel = "a baseline label long enough to live on the heap";
 
 struct RevertFixture {
     explicit RevertFixture(Allocator& allocator) noexcept
@@ -186,6 +207,100 @@ struct Int32Key {
 
     uint8 bytes[sizeof(int64)]{};
 };
+
+// 서술 하나를 목록 끝에 넣는다.
+void PushBagDesc(Array<PropertyBagPropertyDesc>& descs, Allocator& allocator, Guid id,
+                 StringView name, PropertyBagPropertyType type, TypeId typeId = TypeId{},
+                 PropertyBagContainerType container = PropertyBagContainerType::None,
+                 PropertyBagPropertyType keyType = PropertyBagPropertyType::None) noexcept {
+    PropertyBagPropertyDesc desc(allocator);
+    desc.id = id;
+    desc.valueType = type;
+    desc.valueTypeId = typeId;
+    desc.container = container;
+    desc.keyType = keyType;
+    REQUIRE(desc.name.TryAssign(name));
+    REQUIRE(descs.TryPushBack(Move(desc)));
+}
+
+FieldValue BagInt32(Allocator& allocator, int32 number) noexcept {
+    FieldValue value(allocator);
+    value.kind = ValueKind::Int32;
+    value.signedInteger = number;
+    return value;
+}
+
+// 기준 묶음이다: 수·문자열·배열·Set·Map·weak Object·weak 멤버 struct·검증 hook struct. weak 둘은
+// target을 가리킨다.
+void FillBaselineBag(TypeRegistry& types, Allocator& allocator, PropertyBag& bag,
+                     ObjectHandle target) noexcept {
+    Array<PropertyBagPropertyDesc> descs(allocator);
+    PushBagDesc(descs, allocator, RevertBagCountId, "Count", PropertyBagPropertyType::Int32);
+    PushBagDesc(descs, allocator, RevertBagLabelId, "Label", PropertyBagPropertyType::String);
+    PushBagDesc(descs, allocator, RevertBagSpeedsId, "Speeds", PropertyBagPropertyType::Int32,
+                TypeId{}, PropertyBagContainerType::Array);
+    PushBagDesc(descs, allocator, RevertBagMarksId, "Marks", PropertyBagPropertyType::Int32,
+                TypeId{}, PropertyBagContainerType::Set);
+    PushBagDesc(descs, allocator, RevertBagCostsId, "Costs", PropertyBagPropertyType::Int32,
+                TypeId{}, PropertyBagContainerType::Map, PropertyBagPropertyType::Int32);
+    PushBagDesc(descs, allocator, RevertBagTargetId, "Target", PropertyBagPropertyType::Object,
+                TypeIdOf<PropertyBagHolder>());
+    PushBagDesc(descs, allocator, RevertBagPointId, "Point", PropertyBagPropertyType::Struct,
+                TypeIdOf<PropertyBagWeakPoint>());
+    PushBagDesc(descs, allocator, RevertBagRangeId, "Range", PropertyBagPropertyType::Struct,
+                TypeIdOf<ValidRange>());
+    REQUIRE(bag.AddProperties(types, allocator, descs.View()));
+    REQUIRE(bag.SetInt64("Count", RevertBagCount));
+    REQUIRE(bag.SetString("Label", RevertBagLabel));
+    auto speeds = bag.GetMutableArray("Speeds");
+    auto marks = bag.GetMutableSet("Marks");
+    auto costs = bag.GetMutableMap("Costs");
+    REQUIRE(speeds && marks && costs);
+    for (int32 number = 1; number <= 3; ++number) {
+        REQUIRE(speeds.Value().AddValue(BagInt32(allocator, number)));
+        REQUIRE(marks.Value().Add(BagInt32(allocator, number)));
+        REQUIRE(costs.Value().Set(BagInt32(allocator, number), BagInt32(allocator, number * 10)));
+    }
+
+    FieldValue weak(allocator);
+    weak.kind = ValueKind::WeakObjectReference;
+    weak.reference = target;
+    REQUIRE(bag.SetValue("Target", weak));
+    PropertyBagWeakPoint point;
+    point.target = WeakObjectRef<Object>(target);
+    point.value = RevertBagPointValue;
+    REQUIRE(bag.SetStruct("Point", TypeIdOf<PropertyBagWeakPoint>(), &point));
+    ValidRange range;
+    range.low = RevertBagRangeLow;
+    range.high = RevertBagRangeHigh;
+    REQUIRE(bag.SetStruct("Range", TypeIdOf<ValidRange>(), &range));
+}
+
+// 되돌리기 전의 다른 묶음이다: 같은 id의 다른 값과 기준에 없는 서술.
+void FillOldBag(TypeRegistry& types, Allocator& allocator, PropertyBag& bag) noexcept {
+    Array<PropertyBagPropertyDesc> descs(allocator);
+    PushBagDesc(descs, allocator, RevertBagOldId, "Old", PropertyBagPropertyType::String);
+    PushBagDesc(descs, allocator, RevertBagCountId, "Count", PropertyBagPropertyType::Int32);
+    REQUIRE(bag.AddProperties(types, allocator, descs.View()));
+    REQUIRE(bag.SetInt64("Count", RevertBagOldCount));
+    REQUIRE(bag.SetString("Old", RevertBagLabel));
+}
+
+// Count 멤버의 값이다(없으면 -1).
+int64 BagCountOf(const PropertyBag& bag) noexcept {
+    auto count = bag.GetInt64("Count");
+    return count ? count.Value() : -1;
+}
+
+RootRef<PropertyBagHolder> NewRevertBagHolder(ObjectRegistry& objects) noexcept {
+    auto made =
+        objects.NewObject<PropertyBagHolder>(objects.OwnerAccess(), TypeIdOf<PropertyBagHolder>());
+    if (!made) {
+        platform::Fatal("test object creation failed");
+    }
+
+    return Move(made.Value());
+}
 
 } // namespace
 
@@ -698,8 +813,7 @@ TEST(ClassDefaultsRevert_PlanOperations) {
 
 // PropertyBag 필드(리플렉션 B9n4a — Docs/Design/ReflectionExtensions.ko.md 28.6절): 기준(클래스
 // 기본값)은 빈 묶음이라 계획은 ClearPropertyBag 하나이고, 적용하면 서술까지 비며 다시 보면 바뀔
-// 것이 없다. 비어 있지 않은 묶음을 기준으로 삼는 PlanRevertTo는 Unsupported(되돌릴 배치를 만들지
-// 않는다), 다른 wire 기준은 TypeMismatch, ReadOnly 묶음은 Unsupported다.
+// 것이 없다. 다른 wire 기준은 TypeMismatch, ReadOnly 묶음은 Unsupported다.
 TEST(ClassDefaultsRevert_PropertyBagClears) {
     SystemAllocator allocator;
     RevertFixture fixture(allocator);
@@ -707,21 +821,16 @@ TEST(ClassDefaultsRevert_PropertyBagClears) {
         ObjectRegistry objects(allocator, fixture.types, {0x5256, 12});
         const TypeId type = TypeIdOf<PropertyBagHolder>();
         auto made = objects.NewObject<PropertyBagHolder>(objects.OwnerAccess(), type);
-        auto source = objects.NewObject<PropertyBagHolder>(objects.OwnerAccess(), type);
-        REQUIRE(made && source);
+        REQUIRE(made);
         const ObjectHandle handle = made.Value().Handle();
         PropertyBagPropertyDesc desc(allocator);
         desc.id = RevertBagCountId;
         desc.valueType = PropertyBagPropertyType::Int32;
         REQUIRE(desc.name.TryAssign("Count"));
-        const auto describe = [&](ObjectHandle target) noexcept {
-            EditNative<PropertyBagHolder>(objects, target, [&](PropertyBagHolder& value) noexcept {
-                REQUIRE(value.value.AddProperties(fixture.types, objects.ObjectAllocator(),
-                                                  Span<const PropertyBagPropertyDesc>(&desc, 1)));
-            });
-        };
-        describe(handle);
-        describe(source.Value().Handle());
+        EditNative<PropertyBagHolder>(objects, handle, [&](PropertyBagHolder& value) noexcept {
+            REQUIRE(value.value.AddProperties(fixture.types, objects.ObjectAllocator(),
+                                              Span<const PropertyBagPropertyDesc>(&desc, 1)));
+        });
 
         RevertPlan plan(allocator);
         const PropertyPathBuffer path = fixture.Path(type, "value");
@@ -741,15 +850,6 @@ TEST(ClassDefaultsRevert_PropertyBagClears) {
 #endif
         CHECK(MatchesDefaults(allocator, fixture, objects, handle, type));
 
-        // 비어 있지 않은 묶음 기준은 거부하고 값은 그대로다.
-        const Array<uint8> graph = SaveAll(allocator, objects, source.Value().Handle());
-        const Guid fields[] = {path.steps[0].fieldId};
-        auto refused = RevertTo(allocator, objects, handle, NodeRecord(graph.View()), fields);
-        CHECK(!refused && refused.Error() == ErrorCode::Unsupported);
-        EditNative<PropertyBagHolder>(objects, handle, [](PropertyBagHolder& value) noexcept {
-            CHECK(value.value.Layout() == nullptr);
-        });
-
         // 묶음 자리에 다른 wire 기준은 TypeMismatch다(계획은 비어 있다).
         constexpr uint8 U32Payload[] = {7, 0, 0, 0};
         const RevertBaseline mismatched{static_cast<uint32>(WireType::U32),
@@ -763,6 +863,299 @@ TEST(ClassDefaultsRevert_PropertyBagClears) {
         const PropertyPathBuffer locked = fixture.Path(type, "locked");
         auto readOnly = PlanRevert(objects, objects.OwnerAccess(), handle, locked, allocator, plan);
         CHECK(!readOnly && readOnly.Error() == ErrorCode::Unsupported);
+        made.Value().Reset();
+        CHECK(objects.Shutdown(objects.OwnerAccess()));
+    }
+}
+
+// 비지 않은 묶음 기준(리플렉션 B9n5): 비우기 → 서술 → 멤버 순서의 계획이고, 적용하면 서술과 모든
+// 멤버(수·문자열·배열·Set·Map·weak Object·struct 안 weak·검증 hook struct)가 기준과 같다. 기준에
+// 없는 옛 서술은 남지 않고, 기준의 weak 참조 번호는 resolver가 푼다. struct 멤버 자리의 묶음과 그
+// struct 통째도 같다. 다시 적용해도 같다.
+TEST(ClassDefaultsRevert_PropertyBagBaseline) {
+    SystemAllocator allocator;
+    RevertFixture fixture(allocator);
+    {
+        ObjectRegistry objects(allocator, fixture.types, {0x5256, 13});
+        const TypeId type = TypeIdOf<PropertyBagHolder>();
+        auto made = NewRevertBagHolder(objects);
+        auto source = NewRevertBagHolder(objects);
+        ObjectHandle handle = made.Handle();
+        const ObjectHandle from = source.Handle();
+        Allocator& storage = objects.ObjectAllocator();
+        EditNative<PropertyBagHolder>(objects, from, [&](PropertyBagHolder& value) noexcept {
+            FillBaselineBag(fixture.types, storage, value.value, from);
+            FillBaselineBag(fixture.types, storage, value.host.bag, from);
+            value.host.count = 8;
+        });
+        const auto spoil = [&]() noexcept {
+            EditNative<PropertyBagHolder>(objects, handle, [&](PropertyBagHolder& value) noexcept {
+                value.value.Reset();
+                value.host.bag.Reset();
+                FillOldBag(fixture.types, storage, value.value);
+                FillOldBag(fixture.types, storage, value.host.bag);
+                value.host.count = 1;
+            });
+        };
+        spoil();
+        const Array<uint8> graph = SaveAll(allocator, objects, from);
+        const Span<const uint8> record = NodeRecord(graph.View());
+        const Guid valueField[] = {fixture.Path(type, "value").steps[0].fieldId};
+        const PropertyPathBuffer nested = fixture.Path(type, "host.bag");
+        const Guid hostField[] = {nested.steps[0].fieldId};
+        const Guid bagField[] = {nested.steps[0].fieldId, nested.steps[1].fieldId};
+
+        // 계획의 앞 셋은 비우기·서술·첫 멤버(Count) 쓰기다.
+        RecordUnit unit;
+        bool found = false;
+        REQUIRE(FindRecordUnit(allocator, record, valueField, unit, found));
+        REQUIRE(found);
+        const RevertBaseline baseline{unit.wireType, unit.payload, &ResolveFirst, &handle};
+        RevertPlan plan(allocator);
+        const PropertyPathBuffer path = fixture.Path(type, "value");
+        REQUIRE(PlanRevertTo(objects, objects.OwnerAccess(), handle, path.View(), baseline,
+                             allocator, plan));
+        REQUIRE(plan.operations.Size() > 3);
+        CHECK(plan.operations[0].kind == RevertOperation::Kind::ClearPropertyBag);
+        CHECK(plan.operations[1].kind == RevertOperation::Kind::SetPropertyBagDescs);
+        CHECK(plan.operations[1].descs.Size() == 8);
+        CHECK(plan.operations[1].stepCount == 1);
+        CHECK(plan.operations[2].kind == RevertOperation::Kind::Write);
+        CHECK(plan.operations[2].stepCount == 2);
+        CHECK(plan.operations[2].value.signedInteger == RevertBagCount);
+#if ROCKS_WITH_EDITOR_DATA
+        CHECK(detail::RevertWouldChange(objects, objects.OwnerAccess(), handle, plan));
+#endif
+        REQUIRE(ApplyRevert(objects, objects.OwnerAccess(), plan));
+        REQUIRE(ApplyRevert(objects, objects.OwnerAccess(), plan));
+        EditNative<PropertyBagHolder>(objects, handle, [&](PropertyBagHolder& value) noexcept {
+            CHECK(BagCountOf(value.value) == RevertBagCount);
+            CHECK(!value.value.GetString("Old"));
+            FieldValue target(allocator);
+            REQUIRE(value.value.GetValue("Target", target));
+            CHECK(target.reference == handle);
+            auto point = value.value.GetStruct("Point", TypeIdOf<PropertyBagWeakPoint>());
+            REQUIRE(point);
+            const auto* weak = static_cast<const PropertyBagWeakPoint*>(point.Value());
+            CHECK(weak->target.Handle() == handle && weak->value == RevertBagPointValue);
+            // 다른 필드는 그대로다.
+            CHECK(value.host.count == 1);
+        });
+
+        // struct 멤버 자리의 묶음만 되돌리면 형제 멤버(count)는 그대로고, struct 통째면 함께
+        // 되돌린다. 그 뒤 두 객체의 저장 Record가 같다(weak는 둘 다 자기 자신 — 참조 번호 1).
+        REQUIRE(RevertTo(allocator, objects, handle, record, bagField, &ResolveFirst, &handle));
+        EditNative<PropertyBagHolder>(objects, handle, [](PropertyBagHolder& value) noexcept {
+            CHECK(value.host.count == 1);
+            CHECK(BagCountOf(value.host.bag) == RevertBagCount);
+        });
+        REQUIRE(RevertTo(allocator, objects, handle, record, hostField, &ResolveFirst, &handle));
+        const Array<uint8> restored = SaveAll(allocator, objects, handle);
+        CHECK(test::graph::SameBytes(NodeRecord(restored.View()), record));
+
+        // 비어 있는 묶음 기준은 비우기 하나다.
+        auto empty = NewRevertBagHolder(objects);
+        const Array<uint8> emptyGraph = SaveAll(allocator, objects, empty.Handle());
+        REQUIRE(RevertTo(allocator, objects, handle, NodeRecord(emptyGraph.View()), valueField));
+        EditNative<PropertyBagHolder>(objects, handle, [](PropertyBagHolder& value) noexcept {
+            CHECK(value.value.IsEmpty());
+        });
+        empty.Reset();
+        made.Reset();
+        source.Reset();
+        CHECK(objects.Shutdown(objects.OwnerAccess()));
+    }
+}
+
+// 묶음 재생은 원자적이다(리플렉션 B9n5): 적용 중 할당이 어디서 실패하든, 기준의 struct 멤버가 검증
+// hook에 걸리든 객체의 서술과 값이 그대로다(비우기·서술만 게시되지 않는다). 마지막 시도는
+// 성공한다.
+TEST(ClassDefaultsRevert_PropertyBagBaselineIsAtomic) {
+    SystemAllocator allocator;
+    RevertFixture fixture(allocator);
+    test::NFailAllocator failing(allocator);
+    {
+        ObjectRegistry objects(failing, fixture.types, {0x5256, 14});
+        const TypeId type = TypeIdOf<PropertyBagHolder>();
+        auto made = NewRevertBagHolder(objects);
+        auto source = NewRevertBagHolder(objects);
+        ObjectHandle handle = made.Handle();
+        const ObjectHandle from = source.Handle();
+        Allocator& storage = objects.ObjectAllocator();
+        EditNative<PropertyBagHolder>(objects, from, [&](PropertyBagHolder& value) noexcept {
+            FillBaselineBag(fixture.types, storage, value.value, from);
+            // 네이티브 대입은 hook을 부르지 않는다 — 지금 규칙을 어기는 기준이다.
+            FillBaselineBag(fixture.types, storage, value.spare, from);
+            ValidRange reversed;
+            reversed.low = RevertBagRangeHigh;
+            reversed.high = RevertBagRangeLow;
+            REQUIRE(value.spare.SetStruct("Range", TypeIdOf<ValidRange>(), &reversed));
+        });
+        EditNative<PropertyBagHolder>(objects, handle, [&](PropertyBagHolder& value) noexcept {
+            FillOldBag(fixture.types, storage, value.value);
+            FillOldBag(fixture.types, storage, value.spare);
+        });
+        const Array<uint8> graph = SaveAll(allocator, objects, from);
+        const Span<const uint8> record = NodeRecord(graph.View());
+        const Array<uint8> before = SaveAll(allocator, objects, handle);
+
+        const Guid spareField[] = {fixture.Path(type, "spare").steps[0].fieldId};
+        auto rejected =
+            RevertTo(allocator, objects, handle, record, spareField, &ResolveFirst, &handle);
+        CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+        {
+            const Array<uint8> after = SaveAll(allocator, objects, handle);
+            CHECK(test::graph::SameBytes(after.View(), before.View()));
+        }
+
+        const PropertyPathBuffer path = fixture.Path(type, "value");
+        const Guid valueField[] = {path.steps[0].fieldId};
+        RecordUnit unit;
+        bool found = false;
+        REQUIRE(FindRecordUnit(allocator, record, valueField, unit, found));
+        REQUIRE(found);
+        const RevertBaseline baseline{unit.wireType, unit.payload, &ResolveFirst, &handle};
+        RevertPlan plan(allocator);
+        REQUIRE(PlanRevertTo(objects, objects.OwnerAccess(), handle, path.View(), baseline,
+                             allocator, plan));
+        uint32 failures = 0;
+        for (uint64 attempt = 1;; ++attempt) {
+            failing.FailOnAttempt(attempt);
+            auto applied = ApplyRevert(objects, objects.OwnerAccess(), plan);
+            const bool exhausted = failing.Attempts() < attempt;
+            failing.DisableFailure();
+            if (exhausted) {
+                CHECK(applied);
+                break;
+            }
+
+            REQUIRE(!applied);
+            CHECK(applied.Error() == ErrorCode::OutOfMemory);
+            const Array<uint8> after = SaveAll(allocator, objects, handle);
+            CHECK(test::graph::SameBytes(after.View(), before.View()));
+            ++failures;
+        }
+
+        CHECK(failures > 0);
+        EditNative<PropertyBagHolder>(objects, handle, [](PropertyBagHolder& value) noexcept {
+            CHECK(BagCountOf(value.value) == RevertBagCount);
+            CHECK(BagCountOf(value.spare) == RevertBagOldCount);
+        });
+        made.Reset();
+        source.Reset();
+        CHECK(objects.Shutdown(objects.OwnerAccess()));
+    }
+}
+
+// 재생하지 못하는 묶음 기준은 계획에서 거부하고 아무것도 쓰지 않는다(리플렉션 B9n5): struct 원소
+// 배열 멤버 Unsupported, 잘린 payload CorruptData, resolver 없는 참조 번호 InvalidArgument. 계획은
+// 모두 비어 있다.
+TEST(ClassDefaultsRevert_PropertyBagBaselineRejections) {
+    SystemAllocator allocator;
+    RevertFixture fixture(allocator);
+    {
+        ObjectRegistry objects(allocator, fixture.types, {0x5256, 15});
+        const TypeId type = TypeIdOf<PropertyBagHolder>();
+        auto made = NewRevertBagHolder(objects);
+        auto source = NewRevertBagHolder(objects);
+        ObjectHandle handle = made.Handle();
+        const ObjectHandle from = source.Handle();
+        Allocator& storage = objects.ObjectAllocator();
+        EditNative<PropertyBagHolder>(objects, from, [&](PropertyBagHolder& value) noexcept {
+            FillBaselineBag(fixture.types, storage, value.value, from);
+            Array<PropertyBagPropertyDesc> descs(allocator);
+            PushBagDesc(descs, allocator, RevertBagCountId, "Count",
+                        PropertyBagPropertyType::Int32);
+            PushBagDesc(descs, allocator, RevertBagRangeId, "Ranges",
+                        PropertyBagPropertyType::Struct, TypeIdOf<ValidRange>(),
+                        PropertyBagContainerType::Array);
+            REQUIRE(value.spare.AddProperties(fixture.types, storage, descs.View()));
+            auto ranges = value.spare.GetMutableArray("Ranges");
+            REQUIRE(ranges);
+            const ValidRange range;
+            REQUIRE(ranges.Value().AddStruct(TypeIdOf<ValidRange>(), &range));
+        });
+        EditNative<PropertyBagHolder>(objects, handle, [&](PropertyBagHolder& value) noexcept {
+            FillOldBag(fixture.types, storage, value.value);
+            FillOldBag(fixture.types, storage, value.spare);
+        });
+        const Array<uint8> graph = SaveAll(allocator, objects, from);
+        const Span<const uint8> record = NodeRecord(graph.View());
+        const Array<uint8> before = SaveAll(allocator, objects, handle);
+        const auto refused = [&](StringView text, usize cut, RevertReferenceResolver resolve,
+                                 ErrorCode expected) noexcept {
+            const PropertyPathBuffer path = fixture.Path(type, text);
+            const Guid fields[] = {path.steps[0].fieldId};
+            RecordUnit unit;
+            bool found = false;
+            REQUIRE(FindRecordUnit(allocator, record, fields, unit, found));
+            REQUIRE(found);
+            const RevertBaseline baseline{
+                unit.wireType, unit.payload.Slice(0, unit.payload.Size() - cut), resolve, &handle};
+            RevertPlan plan(allocator);
+            auto planned = PlanRevertTo(objects, objects.OwnerAccess(), handle, path.View(),
+                                        baseline, allocator, plan);
+            CHECK(plan.operations.IsEmpty());
+            CHECK(!planned && planned.Error() == expected);
+        };
+        refused("spare", 0, &ResolveFirst, ErrorCode::Unsupported);
+        refused("value", 1, &ResolveFirst, ErrorCode::CorruptData);
+        refused("value", 0, nullptr, ErrorCode::InvalidArgument);
+        const Array<uint8> after = SaveAll(allocator, objects, handle);
+        CHECK(test::graph::SameBytes(after.View(), before.View()));
+        made.Reset();
+        source.Reset();
+        CHECK(objects.Shutdown(objects.OwnerAccess()));
+    }
+}
+
+// 검증 hook이 있는 struct 안의 컨테이너(outer.list.values — hook은 list의 "3개까지")도 되돌린다:
+// 컨테이너만 담은 상자로는 바깥 hook을 볼 수 없어 list 자리째 상자에 담아 재생하고 검증한다. 형제
+// 멤버는 그대로다. 기준이 hook에 걸리면(4개) InvalidArgument이고 값은 그대로다.
+TEST(ClassDefaultsRevert_ContainerInsideValidatedStruct) {
+    SystemAllocator allocator;
+    RevertFixture fixture(allocator);
+    {
+        ObjectRegistry objects(allocator, fixture.types, {0x5256, 16});
+        const TypeId type = TypeIdOf<ValidHolder>();
+        auto made = objects.NewObject<ValidHolder>(objects.OwnerAccess(), type);
+        auto source = objects.NewObject<ValidHolder>(objects.OwnerAccess(), type);
+        REQUIRE(made && source);
+        const ObjectHandle handle = made.Value().Handle();
+        const auto fill = [&](ObjectHandle target, int32 first, int32 count, int32 mark) noexcept {
+            EditNative<ValidHolder>(objects, target, [&](ValidHolder& value) noexcept {
+                value.outer.list.values.Clear();
+                for (int32 index = 0; index < count; ++index) {
+                    REQUIRE(value.outer.list.values.TryPushBack(first + index));
+                }
+
+                REQUIRE(value.outer.list.map.Add(mark));
+            });
+        };
+        fill(handle, 50, 1, 7);
+        fill(source.Value().Handle(), 1, 3, 8);
+        const PropertyPathBuffer path = fixture.Path(type, "outer.list.values");
+        const Guid fields[] = {path.steps[0].fieldId, path.steps[1].fieldId, path.steps[2].fieldId};
+        {
+            const Array<uint8> graph = SaveAll(allocator, objects, source.Value().Handle());
+            REQUIRE(RevertTo(allocator, objects, handle, NodeRecord(graph.View()), fields));
+        }
+
+        const auto expect = [&]() noexcept {
+            EditNative<ValidHolder>(objects, handle, [](ValidHolder& value) noexcept {
+                const Array<int32>& values = value.outer.list.values;
+                REQUIRE(values.Size() == 3);
+                CHECK(values[0] == 1 && values[1] == 2 && values[2] == 3);
+                CHECK(value.outer.list.map.Count() == 1 && value.outer.list.map.Contains(7));
+            });
+        };
+        expect();
+
+        fill(source.Value().Handle(), 1, 4, 8);
+        const Array<uint8> graph = SaveAll(allocator, objects, source.Value().Handle());
+        auto rejected = RevertTo(allocator, objects, handle, NodeRecord(graph.View()), fields);
+        CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+        expect();
         made.Value().Reset();
         source.Value().Reset();
         CHECK(objects.Shutdown(objects.OwnerAccess()));

@@ -3,6 +3,7 @@
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Object/ClassDefaults.h>
+#include <Object/PropertyBagTypes.h>
 #include <Object/PropertyPath.h>
 #include <Object/RuntimeTypeOps.h>
 #include <Object/TypeLease.h>
@@ -231,7 +232,9 @@ ForEachClassDefaults(TypeRegistry& types, Allocator& scratch, ClassDefaultsVisit
 // PathClearInstanced, Clear = PathClear(컨테이너 비우기), InsertElement = PathInsertElement(마지막
 // 단계 Index — 단일 값 원소), InsertKey = PathInsertKey(마지막 단계 Key — Set 원소), EraseKey =
 // PathEraseKey(마지막 단계 Key — 이미 없으면 성공), ClearPropertyBag = 빈 서술 목록의
-// PathSetPropertyBagDescs(묶음 비우기 — 리플렉션 B9n4). key 단계의 key는 연산이 소유한다(keyWire —
+// PathSetPropertyBagDescs(묶음 비우기 — 리플렉션 B9n4), SetPropertyBagDescs = descs의
+// PathSetPropertyBagDescs(비운 묶음에 기준 서술 넣기 — 리플렉션 B9n5, 이어지는 멤버 연산이 값을
+// 채운다). key 단계의 key는 연산이 소유한다(keyWire —
 // PathKey 정규형 byte). 이동 전용이다.
 struct RevertOperation {
     enum class Kind : uint8 {
@@ -243,10 +246,12 @@ struct RevertOperation {
         InsertElement,
         InsertKey,
         EraseKey,
-        ClearPropertyBag
+        ClearPropertyBag,
+        SetPropertyBagDescs
     };
 
-    explicit RevertOperation(Allocator& allocator) noexcept : value(allocator), keyWire(allocator) {
+    explicit RevertOperation(Allocator& allocator) noexcept
+        : value(allocator), keyWire(allocator), descs(allocator) {
     }
 
     RevertOperation(RevertOperation&&) noexcept = default;
@@ -273,6 +278,8 @@ struct RevertOperation {
     bool keyed = false;
     ValueKind keyKind = ValueKind::Opaque;
     Array<uint8> keyWire;
+    // SetPropertyBagDescs의 서술 목록이다(그 밖의 kind는 비어 있다).
+    Array<PropertyBagPropertyDesc> descs;
 
 private:
     // Path()가 내는 key view다(keyWire를 가리킨다 — 이동해도 버퍼가 따라가므로 Path()마다 다시
@@ -323,11 +330,15 @@ PlanRevert(ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHa
 // 계획의 연산을 순서대로 경로 API로 재생한다(EraseKey는 key가 이미 없으면 성공). 최상위 setter
 // 필드 계획은 그 필드를 상자 하나에 재생한 뒤 setter를 한 번 불러 원자적이다. setter 없는 계획의
 // 컨테이너 묶음(Clear 또는 EraseKey 뒤로 같은 컨테이너 자리 연산이 이어지는 것 — 통째 재생·Name
-// key 대소문자 변형)은 그 컨테이너 자리만 상자에 재생한 뒤 한 번 게시해 원자적이다(상자 위 실패면
-// 그 컨테이너는 그대로 — struct의 다른 멤버는 복사하지 않는다). 그 밖은 연산마다 원자적이고 계획
+// key 대소문자 변형)과 PropertyBag 재생(ClearPropertyBag 뒤로 그 묶음의 서술·멤버 연산이 이어지는
+// 것)은 그 자리만 상자에 재생한 뒤 한 번 게시해 원자적이다(상자 위 실패면 그 값은 그대로 —
+// struct의 다른 멤버는 복사하지 않는다. 검증 hook이 있는 struct 안이면 그 struct를 담은 자리째
+// 상자에 담는다). 그 밖은 연산마다 원자적이고 계획
 // 전체는 원자적이지 않다(중간 실패면 앞 연산은 이미 적용됐다). 남는
 // 실패는 경로 API의 수명·고정·할당 오류와, PlanRevertTo 계획이면 원형 값의 쓰기 검증
-// (CapacityExceeded·InvalidArgument — 계획이 지금 스키마로 검증하지 않는다)이다. failure가 있으면
+// (CapacityExceeded·InvalidArgument — 계획이 지금 스키마로 검증하지 않는다), 계획 뒤 회수된
+// PropertyBag 배치를 생성 스레드 밖에서 다시 만들어야 할 때(계획은 배치 lease를 쥐지 않는다)의
+// WrongThread다. failure가 있으면
 // 실패한 연산의 사유를 채운다.
 [[nodiscard]] ROCKS_OBJECTSERIALIZATION_API Result<void>
 ApplyRevert(ObjectRegistry& registry, const ObjectAccessContext& access, const RevertPlan& plan,
@@ -391,21 +402,24 @@ struct RevertBaseline {
 // object의 path를 baseline 값으로 되돌리는 계획을 만든다(Docs/Design/Prefab 13.8.2절 — PlanRevert의
 // 기준 일반화, Prefab 인스턴스를 원형 값으로 되돌리기). path는 필드 단계이고 마지막 단계만 Key일
 // 수 있다(그 필드가 Map·Set이고 path.keys 하나). 재생: 단일 값·struct·Optional·InstancedStruct는
-// PlanRevert와 같고(InstancedStruct는 기준이 비어 있어야 한다), 단일 값 원소 배열은 Clear +
-// 원소마다 InsertElement, Set은 Clear + 원소마다 InsertKey, 단일 값 Map은 Clear + 항목마다
-// Write(key), key 단계는 기준 컨테이너에 그 key가 있으면(컨테이너 동등 규칙 SamePathKey — Name은
-// 대소문자 무시) 기준 key byte로 InsertKey(Set)·Write(Map), 없으면 EraseKey다. Name key는 대소문자
-// 변형 항목이 남지 않게 EraseKey 뒤 넣는다(그 항목은 컨테이너 끝으로 간다). ReadOnly·setter
-// 규칙은 PlanRevert와 같다(최상위 setter 필드면 throughSetter). object 값은 바꾸지 않는다. 계획은
-// 원형 값을 지금 스키마로 검증하지 않는다(원소 수 MaxElements·값 규칙은 쓰기 때 경로 API가 본다 —
-// 클래스 기본값과 달리 기준이 지금 스키마를 통과한다는 보장이 없다).
+// PlanRevert와 같고(InstancedStruct는 기준이 비어 있어야 한다), PropertyBag은 ClearPropertyBag +
+// 기준 서술 SetPropertyBagDescs + 멤버마다 재생(기준이 비어 있으면 ClearPropertyBag 하나), 단일 값
+// 원소 배열은 Clear + 원소마다 InsertElement, Set은 Clear + 원소마다 InsertKey, 단일 값 Map은 Clear
+// + 항목마다 Write(key), key 단계는 기준 컨테이너에 그 key가 있으면(컨테이너 동등 규칙 SamePathKey
+// — Name은 대소문자 무시) 기준 key byte로 InsertKey(Set)·Write(Map), 없으면 EraseKey다. Name key는
+// 대소문자 변형 항목이 남지 않게 EraseKey 뒤 넣는다(그 항목은 컨테이너 끝으로 간다).
+// ReadOnly·setter 규칙은 PlanRevert와 같다(최상위 setter 필드면 throughSetter). object 값은 바꾸지
+// 않는다. 계획은 원형 값을 지금 스키마로 검증하지 않는다(원소 수 MaxElements·값 규칙은 쓰기 때 경로
+// API가 본다 — 클래스 기본값과 달리 기준이 지금 스키마를 통과한다는 보장이 없다).
 //
 // 오류(실패하면 out.operations는 비어 있다): 빈 경로·단계 수 초과·Key가 마지막이 아님·Map·Set이
 // 아닌 필드의 Key·keys 수 불일치 InvalidArgument, 없는 필드 NotFound, struct가 아닌 값 뒤의 단계
 // TypeMismatch, ReadOnly 위치·정적 배열·struct 원소 배열·참조 원소·struct 값 Map·ObjectRefMap·비지
-// 않은 InstancedStruct 기준 Unsupported, resolver 없는 0 아닌 참조 번호 InvalidArgument, resolver의
-// 오류, 기준 wire 불일치 TypeMismatch·payload 손상 CorruptData, Name intern·ClassRef 재판정 실패,
-// 할당 실패. scratch는 연산 목록·값 복사에 쓴다(out도 그 allocator여야 한다).
+// 않은 InstancedStruct 기준(그것을 담은 struct·PropertyBag도)·대상 타입이 등록되지 않은 PropertyBag
+// 서술·생성 스레드 밖의 새 PropertyBag 배치 Unsupported, resolver 없는 0 아닌 참조 번호
+// InvalidArgument, resolver의 오류, 기준 wire 불일치 TypeMismatch·payload 손상 CorruptData, Name
+// intern·ClassRef 재판정 실패, 할당 실패. scratch는 연산 목록·값 복사에 쓴다(out도 그 allocator여야
+// 한다).
 //
 // 사용 예(원형 노드 Record의 값으로 되돌리기):
 //   RevertBaseline baseline{unit.wireType, unit.payload, &ResolveNode, &nodes};
