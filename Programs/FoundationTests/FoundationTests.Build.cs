@@ -836,6 +836,9 @@ public abstract class TestsModule : ModuleRules
         // The root motion modifier tests use the recording modifier of WorldTestFixtures (Docs/Design/MotionWarping section 4.1).
         // The spline mesh tests compare the component values with the renderer formulas and the navigation export (Docs/Design/Renderer chapter 56).
         ["WorldIntegration"] = ["AnimationTestFixtures", "AssetDatabase", "AssetTestFixtures", "ConfigTestFixtures", "Navigation", "Physics", "Renderer", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "TextureTools", "VdbCodec", "WorldTestFixtures"],
+        // The world text tests draw cooked fonts of the Font tests, and the override test edits a prefab in the scene of the PrefabEditor tests
+        // (Docs/Design/Font section 18.11).
+        ["WorldText"] = ["AssetTestFixtures", "PrefabEditor", "WorldTestFixtures"],
         // The debugger category tests (Docs/Design/AnimationGraph section 20.5) play graphs with the component rigs of the WorldIntegration tests.
         ["AnimationDebug"] = ["Animation", "AnimationGraph", "AnimationRuntime", "Config", "Mesh", "ModuleLoader", "ObjectSerialization", "World"]
     };
@@ -856,7 +859,8 @@ public abstract class TestsModule : ModuleRules
         // ShellUnsavedEdits.h: the Apply tests drive the shell unsaved edits with the shell test support (Docs/Design/MaterialEditor chapter 12).
         ["EditorMaterial"] = ["AssetRuntime", "EditorFramework"],
         ["EditorTexture"] = ["AssetRuntime", "EditorFramework"],
-        ["EditorFont"] = ["AssetRuntime", "EditorFramework"],
+        // InspectorSource.h: the text render details test shows a component in the rows of the real details view.
+        ["EditorFont"] = ["AssetRuntime", "EditorFramework", "Inspector"],
         // ShellUnsavedEdits.h: the Apply tests and the preview window tests drive the shell unsaved edits with the shell test support
         // (Docs/Design/AnimationBlend section 10, Docs/Design/AnimationGraph section 23).
         ["EditorAnimation"] = ["EditorFramework"],
@@ -1040,13 +1044,13 @@ public abstract class TestsModule : ModuleRules
             // The editor runner's single render test source (RenderTestSupportSource) sees the RenderBase tests area. It needs RenderBase only, not the
             // modules of the whole RenderBase test group (the shader parameter fixture is outside the EditorTests closure).
             .. (editor ? [new SourceGroup(RenderTestSupportDirectory, "RenderBase", [])] : Array.Empty<SourceGroup>()),
-            // The editor runner's world text test sources (WorldTextTestSupportSources) see the same modules as the Font and WorldText test groups.
+            // The editor runner's world text test sources (WorldTextTestSupportSources) see the modules of the Font test group; the prefab scene of
+            // the WorldText test group is not among them.
             .. (editor
                 ?
                 [
                     new SourceGroup(FontTestSupportDirectory, "Font", TestGroupModules["Font"], TestGroupInternals["Font"]),
-                    new SourceGroup(WorldTextTestSupportDirectory, "WorldText", TestGroupModules.GetValueOrDefault("WorldText", []),
-                        TestGroupInternals["WorldText"])
+                    new SourceGroup(WorldTextTestSupportDirectory, "WorldText", ["AssetTestFixtures"], TestGroupInternals["WorldText"])
                 ]
                 : Array.Empty<SourceGroup>())];
 

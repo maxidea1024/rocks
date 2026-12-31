@@ -1,5 +1,6 @@
 #include "TextRenderPageMaterials.h"
 
+#include <Base/Compiler.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <WorldIntegration/Materials/RuntimeMaterialStore.h>

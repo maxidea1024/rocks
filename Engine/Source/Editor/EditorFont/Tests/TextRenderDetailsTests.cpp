@@ -3,11 +3,13 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../../../Runtime/WorldText/Tests/TextRenderBench.h"
+#include "../../Inspector/Private/InspectorSource.h"
 #include "../Private/TextRenderDetails.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
+#include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Style/ClassIcons.h>
 #include <Inspector/InspectorClassLayout.h>
 #include <Inspector/InspectorLayoutBuilder.h>
@@ -117,10 +119,11 @@ TEST(TextRenderDetails_ExplainsFontsThatAreNotDrawn) {
     CHECK(details.TakeRefreshes() == 1);
     REQUIRE(details.Build());
     CHECK(details.Warning().IsEmpty());
-    REQUIRE(bench.Settle() && details.Build());
+    REQUIRE(bench.Settle());
+    CHECK(details.TakeRefreshes() == 1);
+    REQUIRE(details.Build());
     CHECK(details.Warning() == InvalidText);
 
-    (void)details.TakeRefreshes();
     REQUIRE(bench.SetFont(0));
     CHECK(details.TakeRefreshes() == 1);
     REQUIRE(details.Build());
@@ -145,6 +148,64 @@ TEST(TextRenderDetails_ExplainsAnyOfTheSelection) {
     CHECK(details.TakeRefreshes() == 1);
     REQUIRE(details.Build(targets));
     CHECK(details.Warning() == OnDemandText);
+}
+
+// 고른 글꼴을 다른 종류로 다시 저장해도 글이 따라온다.
+TEST(TextRenderDetails_FollowsASavedFont) {
+    // Plain 자리에 OnDemand 글꼴을 다시 저장한 판이다.
+    TestFonts changed;
+    REQUIRE(changed.ready);
+    changed.EditFont().cacheType = FontCacheType::OnDemand;
+    const Array<font_test::CookedAsset> cooked = changed.Cook();
+    font_test::SavedFonts saved;
+    REQUIRE(saved.Cook(cooked.View()));
+
+    TextBench bench;
+    REQUIRE(bench.Begin({.kind = WorldKind::Editor, .refreshable = true}));
+    DetailsBench details(bench);
+    REQUIRE(bench.SetFont(TestFonts::Plain) && bench.Settle() && details.Build());
+    CHECK(details.Warning().IsEmpty());
+    REQUIRE(bench.assets.Refresh(saved, TestFonts::Plain));
+    REQUIRE(bench.Frame() && bench.Settle());
+    CHECK(details.TakeRefreshes() == 1);
+    REQUIRE(details.Build());
+    CHECK(details.Warning() == OnDemandText);
+}
+
+// 등록한 배치는 진짜 세부 보기의 글꼴 행에 까닭을 붙인다. 내리면 붙이지 않는다. 슬롯별 덮개
+// 머티리얼 칸은 배치와 상관없이 보이지 않는다.
+TEST(TextRenderDetails_RegisteredLayoutWarnsInItsRow) {
+    TextBench bench;
+    REQUIRE(bench.Begin({.kind = WorldKind::Editor}));
+    REQUIRE(bench.SetFont(TestFonts::OnDemand) && bench.Settle());
+    SystemAllocator& allocator = bench.rig.allocator;
+    editor::WorldDocument document(allocator, *bench.rig.world);
+    REQUIRE(document.Start());
+    editor::InspectorClassLayouts layouts(allocator);
+    REQUIRE(editor::RegisterTextRenderLayout(layouts));
+    const ObjectHandle targets[] = {bench.component};
+    editor::InspectorSource source(allocator);
+    source.SetClassLayouts(&layouts);
+    const auto warning = [&](ui::PropertyGridItem& item) noexcept {
+        const uint64 row = source.FindKey("TextRenderComponent/Text/font");
+        return row != 0 && source.Describe(row, item);
+    };
+    {
+        REQUIRE(source.SetTargets({.document = &document, .objects = targets}));
+        ui::PropertyGridItem item;
+        REQUIRE(warning(item));
+        CHECK(item.nameWarning.text.SourcePattern() == OnDemandText);
+        CHECK(!item.nameWarningIsError);
+        CHECK(source.FindKey("TextRenderComponent/Rendering/overlayMaterial") != 0);
+        CHECK(source.FindKey("TextRenderComponent/Rendering/materialSlotsOverlayMaterial") == 0);
+    }
+
+    CHECK(layouts.UnregisterOwner(editor::TextRenderLayoutOwner) == 1);
+    REQUIRE(source.SetTargets({.document = &document, .objects = targets}));
+    ui::PropertyGridItem item;
+    REQUIRE(warning(item));
+    CHECK(item.nameWarning.text.IsEmpty());
+    REQUIRE(source.SetTargets({}));
 }
 
 // 보기가 행을 놓으면 알림도 끊긴다.
