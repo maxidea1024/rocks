@@ -95,6 +95,8 @@ TEST(FoliageTools_SpawnValuesRefuseBadValues) {
     CHECK(refused([](FoliageType& type) noexcept { type.overlapPriority = NotANumber; }));
     CHECK(refused(
         [](FoliageType& type) noexcept { type.proceduralScale = Interval<float>{3.0f, 1.0f}; }));
+    CHECK(refused(
+        [](FoliageType& type) noexcept { type.proceduralScale = Interval<float>{1.0f, 101.0f}; }));
 
     SystemAllocator allocator;
     FoliageSpawner spawner(allocator);

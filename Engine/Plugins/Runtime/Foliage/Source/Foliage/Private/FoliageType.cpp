@@ -112,7 +112,8 @@ Result<void> FoliageType::ValidateProcedural() const noexcept {
                         IsFoliageFraction(initialSeedDensity, MaxInitialSeedDensity);
     const bool growth = IsFoliageFraction(maxInitialAge, MaxProceduralAge) &&
                         IsFoliageFraction(maxAge, MaxProceduralAge) &&
-                        math::IsFinite(overlapPriority) && IsFoliageScaleRange(proceduralScale);
+                        math::IsFinite(overlapPriority) && IsFoliageScaleRange(proceduralScale) &&
+                        proceduralScale.max <= MaxProceduralScale;
     const bool valid = distances && counts && growth;
     return valid ? Result<void>::Success() : Result<void>::Failure(ErrorCode::InvalidArgument);
 }

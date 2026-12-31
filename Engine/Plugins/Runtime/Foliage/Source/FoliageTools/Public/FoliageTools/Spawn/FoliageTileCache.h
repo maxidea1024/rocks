@@ -7,6 +7,7 @@
 #include <Base/Types.h>
 #include <Core/CancelToken.h>
 #include <Core/Containers/Array.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Foliage/FoliageAllocator.h>
 #include <FoliageTools/Spawn/FoliageSimulatedTile.h>
@@ -49,9 +50,15 @@ public:
     // variant의 타일이다. 없으면 만든다. 오류: SimulateFoliageTile과 Insert의 것.
     Result<const FoliageSimulatedTile*> Require(uint32 variant, const CancelToken& cancel) noexcept;
 
-    // 앞의 실패가 CapacityExceeded일 때 식물이 가장 많은 종류의 번호다.
-    uint32 CrowdedType() const noexcept {
+    // 마지막 Require, Insert, JoinFoliageTiles가 한 종류를 너무 많이 심어 CapacityExceeded였으면 그
+    // 번호다. 볼륨이 너무 커서였거나 성공했으면 비어 있다.
+    Optional<uint32> CrowdedType() const noexcept {
         return crowdedType_;
+    }
+
+    // JoinFoliageTiles가 시작할 때 부른다.
+    void ForgetCrowdedType() noexcept {
+        crowdedType_.Reset();
     }
 
 private:
@@ -64,7 +71,7 @@ private:
     FoliageSpawnLimits limits_;
     usize maxPlants_ = 0;
     usize plants_ = 0;
-    uint32 crowdedType_ = 0;
+    Optional<uint32> crowdedType_;
     Array<Slot> slots_{FoliageAllocator()};
 };
 

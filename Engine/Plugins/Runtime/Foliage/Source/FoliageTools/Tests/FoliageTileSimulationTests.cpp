@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Private/Spawn/FoliageRivalGrid.h"
 #include "FoliageSpawnTestSupport.h"
 
 #include <Base/InitializerList.h>
@@ -137,6 +138,14 @@ TEST(FoliageTools_TileStrongerWins) {
     REQUIRE(older.Value().plants.Size() == 1);
     CHECK(older.Value().plants[0].type == 0);
     CHECK(older.Value().plants[0].age > 5.0f);
+
+    // 나이도 같으면 배율이 큰 쪽이다.
+    plan.types[0].maxInitialAge = 0.0f;
+    plan.types[0].proceduralScale = Interval<float>{1.5f, 1.5f};
+    auto larger = SimulateFoliageTile(plan, 0);
+    REQUIRE(larger);
+    REQUIRE(larger.Value().plants.Size() == 1);
+    CHECK(larger.Value().plants[0].type == 0);
 }
 
 // 그늘만 닿으면 그늘에서 자라는 종류는 지지 않는다. 자라지 못하는 종류는 진다.
@@ -314,6 +323,79 @@ TEST(FoliageTools_TileLineageIsStable) {
 
         CHECK(same == 1);
     }
+
+    // distributionSeed가 다르면 그늘이 더 큰 종류를 더해도 자리가 밀리지 않는다.
+    plan.types[1].distributionSeed = 3;
+    plan.types[1].shadeRadius = 150.0f;
+    plan.types[1].overlapPriority = 0.0f;
+    auto shaded = SimulateFoliageTile(plan, 0);
+    REQUIRE(shaded);
+    CHECK(CountOf(shaded.Value().plants.View(), 0) == before.Value().plants.Size());
+}
+
+// 뿌린 것의 대부분이 죽는 숲이다. 도는 동안 죽은 것을 비워도 남은 것끼리 겹치지 않고, 그늘에서
+// 싹트는 종류도 제 나무 곁에 난다.
+TEST(FoliageTools_TileCrowdedForest) {
+    FoliageSpawnPlan plan = MakeSpawnPlan(SmallTile);
+    FoliageSpawnTypeValues tree = MakeSpreadingType(1, 60.0f);
+    tree.initialSeedDensity = 150.0f;
+    FoliageSpawnTypeValues fern = MakeSpreadingType(2, 20.0f);
+    fern.initialSeedDensity = 150.0f;
+    fern.canGrowInShade = true;
+    fern.spawnsInShade = true;
+    REQUIRE(AddSpawnType(plan, Move(tree)));
+    REQUIRE(AddSpawnType(plan, Move(fern)));
+    REQUIRE(plan.types[0].SeedCount(SmallTile) > 20000);
+    auto tile = SimulateFoliageTile(plan, 1);
+    auto again = SimulateFoliageTile(plan, 1);
+    REQUIRE(tile && again);
+    const Array<FoliageSpawnPlant>& plants = tile.Value().plants;
+    CHECK(SamePlants(plants.View(), again.Value().plants.View()));
+    CHECK(CountOf(plants.View(), 0) > 20);
+    CHECK(CountOf(plants.View(), 1) > 20);
+    CHECK(CountFights(plan, plants.View()) == 0);
+}
+
+// 그늘에서 자라는 둘은 그늘이 닿는 것만으로는 서로를 보지 않는다. 풀밭의 시간이 여기서 갈린다.
+TEST(FoliageTools_RivalsAreNeededOnly) {
+    FoliageSpawnPlan plan = MakeSpawnPlan(1000.0);
+    FoliageSpawnTypeValues grass = MakeSpawnType(1, 5.0f);
+    grass.shadeRadius = 200.0f;
+    grass.canGrowInShade = true;
+    FoliageSpawnTypeValues tree = MakeSpawnType(2, 10.0f);
+    tree.shadeRadius = 200.0f;
+    REQUIRE(AddSpawnType(plan, Move(grass)));
+    REQUIRE(AddSpawnType(plan, Move(tree)));
+    FoliageRivalGrid grid(plan);
+    FoliageSpawnPlant plant;
+    // 25 cm마다 풀 100포기와, 그 가운데의 나무 하나다.
+    for (uint32 number = 0; number < 100; ++number) {
+        plant.place = Vec2d((number % 10) * 25.0, (number / 10) * 25.0);
+        REQUIRE(grid.Add(number, plant));
+    }
+
+    plant.type = 1;
+    plant.place = Vec2d(110.0, 110.0);
+    REQUIRE(grid.Add(100, plant));
+    const auto countRivals = [&](uint32 type, bool& sawTree) noexcept {
+        FoliageSpawnPlant asking;
+        asking.type = type;
+        asking.place = Vec2d(112.0, 112.0);
+        usize count = 0;
+        grid.ForEachRival(asking, [&](uint32 number) noexcept {
+            sawTree = sawTree || number == 100;
+            ++count;
+            return true;
+        });
+        return count;
+    };
+    bool sawTree = false;
+    CHECK(countRivals(0, sawTree) < 12 && sawTree);
+    sawTree = false;
+    CHECK(countRivals(1, sawTree) == 101 && sawTree);
+    grid.Remove(100);
+    sawTree = false;
+    CHECK(countRivals(1, sawTree) == 100 && !sawTree);
 }
 
 // distributionSeed가 같은 종류는 같은 자리에서 시작한다.
@@ -380,6 +462,14 @@ TEST(FoliageTools_TileLimits) {
     crowded = 9;
     FoliageSpawnLimits seeds;
     seeds.seeds = 60;
+    CHECK(SimulateFoliageTile(plan, 0, {}, seeds, &crowded).Error() == ErrorCode::CapacityExceeded);
+    CHECK(crowded == 1);
+
+    // 씨앗이 많아 멈췄으면 자란 식물이 아니라 씨앗이 많은 종류를 알린다.
+    plan.types[0].initialSeedDensity = 3.0f;
+    plan.types[1].canGrowInShade = true;
+    plan.types[1].spawnsInShade = true;
+    crowded = 9;
     CHECK(SimulateFoliageTile(plan, 0, {}, seeds, &crowded).Error() == ErrorCode::CapacityExceeded);
     CHECK(crowded == 1);
 

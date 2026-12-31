@@ -1,6 +1,8 @@
 // 타일을 이어 붙이는 단계(Docs/Design/Foliage 13.4절).
 #include "FoliageTileJoiner.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "FoliageSpawnFight.h"
@@ -8,16 +10,23 @@
 
 #include <Core/Error.h>
 #include <Core/Move.h>
+#include <Foliage/FoliageHash.h>
 
 namespace rocks {
 
 namespace {
 
-// 좌표의 반올림 때문에 이웃을 놓치지 않게 더 보는 거리(cm)다.
-constexpr double FoliageJoinSlack = 1.0;
-
 // 한 번에 다룰 수 있는 식물의 수다.
 constexpr usize FoliageMaxJoinedPlants = 16777216;
+
+// 볼륨의 둘레와 사슬까지 더해 놓을 수 있는 타일의 수다.
+constexpr usize FoliageMaxLoadedTiles = 4 * MaxFoliageJoinTiles;
+
+uint64 FoliageTieOrder(const FoliageSpawnSpot& spot) noexcept {
+    uint64 order = AddFoliageHash(0, static_cast<uint32>(spot.tile.x));
+    order = AddFoliageHash(order, static_cast<uint32>(spot.tile.y));
+    return AddFoliageHash(order, spot.number);
+}
 
 } // namespace
 
@@ -79,6 +88,10 @@ Result<void> FoliageTileJoiner::Load(const IntVec2& home) noexcept {
         return Result<void>::Success();
     }
 
+    if (loaded_.Count() >= FoliageMaxLoadedTiles) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
     if (auto cancelled = cancel_.CheckCancelled(); !cancelled) {
         return cancelled;
     }
@@ -117,8 +130,7 @@ Result<void> FoliageTileJoiner::Load(const IntVec2& home) noexcept {
                     return added;
                 }
 
-                const double reach = FoliageReach(plan_, spot.plant);
-                if (auto added = grid_.Add(item, spot.plant.place, reach); !added) {
+                if (auto added = grid_.Add(item, spot.plant); !added) {
                     return added;
                 }
             }
@@ -202,7 +214,7 @@ Result<void> FoliageTileJoiner::Ask(uint32 spot) noexcept {
     question.firstRival = rivals_.Size();
     question.next = rivals_.Size();
     Result<void> added = Result<void>::Success();
-    grid_.ForEachNear(asked.plant.place, reach, [&](uint32 other) noexcept {
+    grid_.ForEachRival(asked.plant, [&](uint32 other) noexcept {
         const FoliageSpawnSpot& rival = spots_[other];
         // 같은 타일의 식물끼리는 자라면서 이미 풀었다.
         if (rival.tile != asked.tile && states_[other] != State::Dies && IsStronger(rival, asked) &&
@@ -225,6 +237,12 @@ bool FoliageTileJoiner::IsStronger(const FoliageSpawnSpot& spot,
     const int32 strength = CompareFoliageStrength(plan_, spot.plant, other.plant);
     if (strength != 0) {
         return strength > 0;
+    }
+
+    const uint64 order = FoliageTieOrder(spot);
+    const uint64 otherOrder = FoliageTieOrder(other);
+    if (order != otherOrder) {
+        return order > otherOrder;
     }
 
     if (spot.tile.x != other.tile.x) {

@@ -4,8 +4,9 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "FoliageSpawnGrid.h"
+#include "FoliageRivalGrid.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Math/RandomStream.h>
 #include <FoliageTools/Spawn/FoliageTileSimulation.h>
 
@@ -17,7 +18,7 @@ class FoliageTileGrowth {
 public:
     FoliageTileGrowth(const FoliageSpawnPlan& plan, uint32 variant, const CancelToken& cancel,
                       const FoliageSpawnLimits& limits) noexcept
-        : plan_(plan), cancel_(cancel), limits_(limits), variant_(variant) {
+        : plan_(plan), cancel_(cancel), limits_(limits), variant_(variant), grid_(plan) {
     }
 
     // 두 번(보통 식물, 그늘에서 싹트는 식물) 자라게 한다.
@@ -26,7 +27,8 @@ public:
     // 다 자란 식물을 자리마다 모은다. Run이 성공한 뒤 한 번 부른다.
     Result<FoliageSimulatedTile> Take() noexcept;
 
-    // 지금 식물이(없으면 씨앗이) 가장 많은 종류의 번호다.
+    // 한도를 넘은 까닭이 된 종류의 번호다. 씨앗이 많았으면 씨앗이, 식물이 많았으면 식물이 가장
+    // 많은 것이다.
     uint32 CrowdedType() const noexcept;
 
 private:
@@ -51,10 +53,13 @@ private:
     // 겹침을 풀어 진 이웃을 없앤다. plant가 지면 false이고 이웃은 그대로다.
     Result<bool> WinPlace(uint32 number, const FoliageSpawnPlant& plant) noexcept;
     void Kill(uint32 number) noexcept;
-    // 죽은 것을 빼고 이웃 찾기를 지금 배율로 다시 만든다. 차례는 그대로다.
+    // 죽은 것을 빼고 이웃 찾기를 지금 배율로 다시 만든다. 차례는 그대로다. pinned_의 앞과
+    // parent_는 죽었어도 남기고, parent_와 parents_를 새 번호로 고친다.
     Result<void> Rebuild() noexcept;
-    // 가끔 취소를 본다.
-    Result<void> CheckIn() noexcept;
+    // 종류 type의 씨앗을 count개 뿌린다고 적는다. 오류: 한도를 넘음 CapacityExceeded.
+    Result<void> CountSeeds(uint32 type, uint64 count) noexcept;
+    // amount만큼 일했다고 적고 가끔 취소를 본다.
+    Result<void> CheckIn(uint32 amount = 1) noexcept;
 
     const FoliageSpawnPlan& plan_;
     const CancelToken& cancel_;
@@ -63,11 +68,19 @@ private:
     bool inShade_ = false;
     uint32 work_ = 0;
     uint64 seeds_ = 0;
+    // 종류마다 뿌린 씨앗이다.
+    Array<uint64> seedsOfType_{FoliageAllocator()};
+    bool hasTooManySeeds_ = false;
+    // 번호가 이보다 작은 것은 죽어도 자리를 지킨다. 그늘에서 싹트는 씨앗이 번호로 나무를 고른다.
+    usize pinned_ = 0;
+    // 지금 씨앗을 떨어뜨리는 식물과, 이번 단계에 떨어뜨릴 식물의 수다.
+    usize parent_ = NumericLimits<usize>::Max();
+    usize parents_ = 0;
     usize aliveCount_ = 0;
     Array<FoliageSpawnPlant> plants_{FoliageAllocator()};
     Array<uint8> alive_{FoliageAllocator()};
     Array<uint32> losers_{FoliageAllocator()};
-    FoliageSpawnGrid grid_;
+    FoliageRivalGrid grid_;
 };
 
 } // namespace rocks

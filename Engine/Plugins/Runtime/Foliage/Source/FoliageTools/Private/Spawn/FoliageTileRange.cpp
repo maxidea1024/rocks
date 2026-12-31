@@ -1,6 +1,8 @@
 // 상자에 닿는 타일의 범위(Docs/Design/Foliage 13.4절).
 #include "FoliageTileRange.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Core/Error.h>

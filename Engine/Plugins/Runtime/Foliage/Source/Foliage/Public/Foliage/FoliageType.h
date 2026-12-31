@@ -50,6 +50,8 @@ public:
     static constexpr float MaxPlacementAngle = 359.0f;
     // 크기 구간의 가장 작은 값이다.
     static constexpr float MinPlacementScale = 0.001f;
+    // proceduralScale의 한도다.
+    static constexpr float MaxProceduralScale = 100.0f;
     // 평균 법선을 뽑는 자리 수의 끝이다. UE에는 끝이 없다. 붓이 멈추지 않게 둔다.
     static constexpr int32 MaxAverageNormalSamples = 1000;
     // 절차 배치에 쓰는 값의 끝이다(13.2절). UE에는 끝이 없어 큰 값을 넣으면 편집기가 멈춘다.

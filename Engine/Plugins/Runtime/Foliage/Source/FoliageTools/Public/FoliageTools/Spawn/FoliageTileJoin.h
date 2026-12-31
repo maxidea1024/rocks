@@ -35,6 +35,7 @@ inline constexpr uint64 MaxFoliageJoinTiles = 65536;
 //
 // 오류: 쓸 수 없는 area InvalidArgument, 너무 멀거나 커서 셀 수 없음 Overflow, 타일이
 // MaxFoliageJoinTiles를 넘거나 식물이 너무 많음 CapacityExceeded, 취소 Cancelled, 할당 실패.
+// CapacityExceeded가 종류 하나의 탓이면 tiles.CrowdedType이 그 번호다.
 //
 // 사용 예:
 //   FoliageTileCache tiles(plan);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
@@ -32,10 +33,10 @@ public:
     void Remove(uint32 item) noexcept;
 
     // place에서 radius 안에 닿을 수 있는 원마다 visit(번호)를 부른다. 실제로 닿는지는 부르는 쪽이
-    // 잰다. visit이 false를 돌려주면 멈춘다. 차례는 정해져 있지 않다. 도는 동안 격자를 바꾸지
-    // 않는다.
+    // 잰다. visit이 false를 돌려주면 멈추고 false를 돌려준다. 차례는 정해져 있지 않다. 도는 동안
+    // 격자를 바꾸지 않는다.
     template <typename Visit>
-    void ForEachNear(const Vec2d& place, double radius, Visit&& visit) const noexcept {
+    bool ForEachNear(const Vec2d& place, double radius, Visit&& visit) const noexcept {
         for (uint32 level = 0; level < LevelCount; ++level) {
             if (levelItems_[level] == 0) {
                 continue;
@@ -57,7 +58,7 @@ public:
                     if (entry.level == level && entry.x >= firstX && entry.x <= lastX &&
                         entry.y >= firstY && entry.y <= lastY &&
                         !visit(static_cast<uint32>(item))) {
-                        return;
+                        return false;
                     }
                 }
 
@@ -70,7 +71,7 @@ public:
                     while (item != None) {
                         const Entry& entry = entries_[item];
                         if (entry.level == level && entry.x == x && entry.y == y && !visit(item)) {
-                            return;
+                            return false;
                         }
 
                         item = entry.next;
@@ -78,10 +79,12 @@ public:
                 }
             }
         }
+
+        return true;
     }
 
 private:
-    static constexpr uint32 None = 0xffffffffu;
+    static constexpr uint32 None = NumericLimits<uint32>::Max();
     static constexpr uint32 LevelCount = 32;
     static constexpr usize FirstBuckets = 1024;
 

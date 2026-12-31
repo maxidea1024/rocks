@@ -1,6 +1,8 @@
 // 겹친 두 식물 가운데 남을 것(Docs/Design/Foliage 13.3절의 겹침).
 #include "FoliageSpawnFight.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "FoliageSpawnRandom.h"

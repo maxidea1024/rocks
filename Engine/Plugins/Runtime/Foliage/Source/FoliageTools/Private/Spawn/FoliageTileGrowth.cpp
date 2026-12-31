@@ -1,6 +1,8 @@
 // 타일 하나의 숲을 자라게 하는 단계(Docs/Design/Foliage 13.3절).
 #include "FoliageTileGrowth.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "FoliageSpawnFight.h"
@@ -16,10 +18,11 @@ namespace rocks {
 
 namespace {
 
-// 가장 고운 칸은 타일을 이만큼으로 나눈 것이다.
-constexpr double FoliageCellsPerTile = 1024.0;
+// 죽은 식물이 산 것보다 이만큼 더 많으면 비운다. 빽빽하게 뿌리면 대부분이 죽어, 두면 메모리가
+// 씨앗의 수만큼 커진다.
+constexpr usize FoliageDeadPlants = 4096;
 
-// 식물 이만큼마다 취소를 본다.
+// 식물이나 이웃 이만큼마다 취소를 본다.
 constexpr uint32 FoliageCancelEvery = 1024;
 
 // 표준 정규 난수를 자르는 곳이다. 열에 아홉은 이 안이다(UE와 같다).
@@ -28,6 +31,14 @@ constexpr double FoliageNormalLimit = 1.64;
 } // namespace
 
 Result<void> FoliageTileGrowth::Run() noexcept {
+    if (auto cancelled = cancel_.CheckCancelled(); !cancelled) {
+        return cancelled;
+    }
+
+    if (auto made = seedsOfType_.TryResize(plan_.types.Size()); !made) {
+        return made;
+    }
+
     for (const bool shade : {false, true}) {
         inShade_ = shade;
         if (auto grown = RunPass(); !grown) {
@@ -72,13 +83,9 @@ uint32 FoliageTileGrowth::CrowdedType() const noexcept {
     uint32 crowded = 0;
     uint64 most = 0;
     for (uint32 type = 0; type < plan_.types.Size(); ++type) {
-        uint64 count = 0;
-        for (usize number = 0; number < plants_.Size(); ++number) {
+        uint64 count = hasTooManySeeds_ ? seedsOfType_[type] : 0;
+        for (usize number = 0; !hasTooManySeeds_ && number < plants_.Size(); ++number) {
             count += alive_[number] != 0 && plants_[number].type == type ? 1 : 0;
-        }
-
-        if (aliveCount_ == 0) {
-            count = plan_.types[type].SeedCount(plan_.tileSize);
         }
 
         if (count > most) {
@@ -137,9 +144,8 @@ Result<void> FoliageTileGrowth::Sow() noexcept {
             continue;
         }
 
-        seeds_ += count;
-        if (seeds_ > limits_.seeds) {
-            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        if (auto counted = CountSeeds(type, count); !counted) {
+            return counted;
         }
 
         // distributionSeed가 같은 종류는 같은 자리를 뽑아, 거기서 가장 큰 그늘만큼 떨어져 난다.
@@ -152,7 +158,7 @@ Result<void> FoliageTileGrowth::Sow() noexcept {
             const FoliageSpawnTypeValues& shading = plan_.types[other];
             if (GrowsNow(other) && shading.distributionSeed == values.distributionSeed) {
                 const double shade = static_cast<double>(shading.shadeRadius) *
-                                     static_cast<double>(shading.proceduralScale.max);
+                                     static_cast<double>(shading.ScaleAt(shading.maxAge));
                 sower.shade = math::Max(sower.shade, shade);
             }
         }
@@ -165,6 +171,7 @@ Result<void> FoliageTileGrowth::Sow() noexcept {
     }
 
     const usize trees = inShade_ ? plants_.Size() : 0;
+    pinned_ = trees;
     for (uint64 number = 0; number < most; ++number) {
         for (Sower& sower : sowers) {
             if (number >= sower.count) {
@@ -177,6 +184,7 @@ Result<void> FoliageTileGrowth::Sow() noexcept {
         }
     }
 
+    pinned_ = 0;
     return Result<void>::Success();
 }
 
@@ -260,9 +268,9 @@ Result<void> FoliageTileGrowth::AgeAll(int32 step) noexcept {
 
 Result<void> FoliageTileGrowth::SpreadAll(int32 step) noexcept {
     // 이번 단계에 떨어진 씨앗은 이번에 퍼지지 않는다.
-    const usize parents = plants_.Size();
-    for (usize number = 0; number < parents; ++number) {
-        const uint32 type = plants_[number].type;
+    parents_ = plants_.Size();
+    for (parent_ = 0; parent_ < parents_; ++parent_) {
+        const uint32 type = plants_[parent_].type;
         const FoliageSpawnTypeValues& values = plan_.types[type];
         if (!GrowsAt(type, step)) {
             continue;
@@ -271,16 +279,16 @@ Result<void> FoliageTileGrowth::SpreadAll(int32 step) noexcept {
         const int32 left =
             static_cast<int32>(math::Floor(values.maxAge - static_cast<float>(step)));
         // 앞서 떨어진 제 씨앗이나 다른 씨앗에 져서 없어질 수 있어 씨앗마다 본다.
-        for (int32 seed = 0; seed < values.seedsPerStep && alive_[number] != 0; ++seed) {
+        for (int32 seed = 0; seed < values.seedsPerStep && alive_[parent_] != 0; ++seed) {
             if (auto checked = CheckIn(); !checked) {
                 return checked;
             }
 
-            if (++seeds_ > limits_.seeds) {
-                return Result<void>::Failure(ErrorCode::CapacityExceeded);
+            if (auto counted = CountSeeds(type, 1); !counted) {
+                return counted;
             }
 
-            const FoliageSpawnPlant parent = plants_[number];
+            const FoliageSpawnPlant parent = plants_[parent_];
             FoliageSpawnPlant child;
             child.key = AddFoliageHash(AddFoliageHash(parent.key, static_cast<uint32>(step)),
                                        static_cast<uint32>(seed));
@@ -314,6 +322,7 @@ Result<void> FoliageTileGrowth::SpreadAll(int32 step) noexcept {
         }
     }
 
+    parent_ = NumericLimits<usize>::Max();
     return Result<void>::Success();
 }
 
@@ -352,14 +361,21 @@ Result<void> FoliageTileGrowth::Plant(const FoliageSpawnPlant& plant) noexcept {
     }
 
     ++aliveCount_;
-    return grid_.Add(number, plant.place, FoliageReach(plan_, plant));
+    if (auto added = grid_.Add(number, plant); !added) {
+        return added;
+    }
+
+    const usize dead = plants_.Size() - aliveCount_;
+    return dead > aliveCount_ + pinned_ + FoliageDeadPlants ? Rebuild() : Result<void>::Success();
 }
 
 Result<bool> FoliageTileGrowth::WinPlace(uint32 number, const FoliageSpawnPlant& plant) noexcept {
     bool wins = true;
+    uint32 visited = 0;
     Result<void> added = Result<void>::Success();
     losers_.Clear();
-    grid_.ForEachNear(plant.place, FoliageReach(plan_, plant), [&](uint32 other) noexcept {
+    grid_.ForEachRival(plant, [&](uint32 other) noexcept {
+        ++visited;
         if (other == number) {
             return true;
         }
@@ -383,6 +399,10 @@ Result<bool> FoliageTileGrowth::WinPlace(uint32 number, const FoliageSpawnPlant&
         return Result<bool>::Failure(added.Error());
     }
 
+    if (auto checked = CheckIn(visited); !checked) {
+        return Result<bool>::Failure(checked.Error());
+    }
+
     if (wins) {
         for (const uint32 loser : losers_) {
             Kill(loser);
@@ -400,11 +420,22 @@ void FoliageTileGrowth::Kill(uint32 number) noexcept {
 
 Result<void> FoliageTileGrowth::Rebuild() noexcept {
     usize kept = 0;
+    usize keptParent = parent_;
+    usize keptParents = 0;
     for (usize number = 0; number < plants_.Size(); ++number) {
-        if (alive_[number] != 0) {
-            plants_[kept++] = plants_[number];
+        if (alive_[number] == 0 && number >= pinned_ && number != parent_) {
+            continue;
         }
+
+        keptParents += number < parents_ ? 1 : 0;
+        keptParent = number == parent_ ? kept : keptParent;
+        plants_[kept] = plants_[number];
+        alive_[kept] = alive_[number];
+        ++kept;
     }
+
+    parent_ = keptParent;
+    parents_ = keptParents;
 
     if (auto cut = plants_.TryResize(kept); !cut) {
         return cut;
@@ -414,11 +445,13 @@ Result<void> FoliageTileGrowth::Rebuild() noexcept {
         return cut;
     }
 
-    grid_.Reset(plan_.tileSize / FoliageCellsPerTile);
+    grid_.Reset();
     for (uint32 number = 0; number < kept; ++number) {
-        const FoliageSpawnPlant& plant = plants_[number];
-        alive_[number] = 1;
-        if (auto added = grid_.Add(number, plant.place, FoliageReach(plan_, plant)); !added) {
+        if (alive_[number] == 0) {
+            continue;
+        }
+
+        if (auto added = grid_.Add(number, plants_[number]); !added) {
             return added;
         }
     }
@@ -426,8 +459,22 @@ Result<void> FoliageTileGrowth::Rebuild() noexcept {
     return Result<void>::Success();
 }
 
-Result<void> FoliageTileGrowth::CheckIn() noexcept {
-    return work_++ % FoliageCancelEvery == 0 ? cancel_.CheckCancelled() : Result<void>::Success();
+Result<void> FoliageTileGrowth::CountSeeds(uint32 type, uint64 count) noexcept {
+    seeds_ += count;
+    seedsOfType_[type] += count;
+    hasTooManySeeds_ = seeds_ > limits_.seeds;
+    return hasTooManySeeds_ ? Result<void>::Failure(ErrorCode::CapacityExceeded)
+                            : Result<void>::Success();
+}
+
+Result<void> FoliageTileGrowth::CheckIn(uint32 amount) noexcept {
+    work_ += amount;
+    if (work_ < FoliageCancelEvery) {
+        return Result<void>::Success();
+    }
+
+    work_ = 0;
+    return cancel_.CheckCancelled();
 }
 
 } // namespace rocks

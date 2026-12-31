@@ -10,6 +10,9 @@
 
 namespace rocks {
 
+// 좌표의 반올림 때문에 이웃을 놓치지 않게 더 보는 거리(cm)다.
+inline constexpr double FoliageJoinSlack = 1.0;
+
 // 상자에 닿는 타일의 범위다. 두 끝이 모두 든다.
 struct FoliageTileRange {
     // area를 margin(cm)만큼 넓혀 구한다. 오류: 쓸 수 없는 area InvalidArgument, 번호로 적을 수 없이

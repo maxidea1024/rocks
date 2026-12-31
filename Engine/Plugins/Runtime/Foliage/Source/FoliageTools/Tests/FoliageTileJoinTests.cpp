@@ -34,6 +34,16 @@ usize CountSame(Span<const FoliageSpawnSpot> spots, const FoliageSpawnSpot& want
     return count;
 }
 
+bool HasVariant(const Array<uint32>& variants, uint32 wanted) noexcept {
+    for (const uint32 variant : variants) {
+        if (variant == wanted) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 // 나무와 그늘에서 싹트는 고사리다. 둘 다 타일 밖으로 넘친다.
 bool AddForest(FoliageSpawnPlan& plan) noexcept {
     FoliageSpawnTypeValues tree = MakeSpreadingType(1, 100.0f);
@@ -126,6 +136,24 @@ TEST(FoliageTools_JoinSeamDensity) {
     CHECK(outer < inner * 1.15);
 }
 
+// 값이 모두 같은 식물이 타일을 덮으면 이긴 쪽을 묻는 사슬이 생긴다. 한쪽으로 끝없이 이어지지
+// 않는다.
+TEST(FoliageTools_JoinChainsEnd) {
+    FoliageSpawnPlan plan = MakeSpawnPlan(JoinTile, 10);
+    FoliageSpawnTypeValues type = MakeSpawnType(1, 800.0f);
+    type.initialSeedDensity = 2.0f;
+    REQUIRE(AddSpawnType(plan, Move(type)));
+    FoliageTileCache tiles(plan);
+    auto joined = JoinFoliageTiles(tiles, AreaOf(0.0, 0.0, 5000.0, 5000.0));
+    REQUIRE(joined);
+    REQUIRE(joined.Value().Size() > 2);
+    for (usize a = 0; a < joined.Value().Size(); ++a) {
+        for (usize b = a + 1; b < joined.Value().Size(); ++b) {
+            CHECK(!CannotShare(plan, joined.Value()[a].plant, joined.Value()[b].plant));
+        }
+    }
+}
+
 // 미리 만들어 넣은 타일을 쓰면 그 자리에서 만든 것과 같다. 쓸 종류를 모두 알려 준다.
 TEST(FoliageTools_JoinUsesPreparedTiles) {
     FoliageSpawnPlan plan = MakeSpawnPlan(JoinTile, 8);
@@ -152,7 +180,8 @@ TEST(FoliageTools_JoinUsesPreparedTiles) {
     }
 
     for (uint32 variant = 0; variant < plan.uniqueTiles; ++variant) {
-        CHECK(lazy.Find(variant) == nullptr || prepared.Find(variant) != nullptr);
+        // prepared는 이어 붙이다가 모자란 것을 스스로 만든다. 알려 준 목록과 견준다.
+        CHECK(lazy.Find(variant) == nullptr || HasVariant(variants, variant));
     }
 }
 
@@ -182,9 +211,12 @@ TEST(FoliageTools_JoinVariantsAreEven) {
 // 같은 종류를 두 번 더하지 못한다. 쓸 수 없는 상자, 너무 많은 타일, 너무 많은 식물, 취소.
 TEST(FoliageTools_JoinRefusals) {
     FoliageSpawnPlan plan = MakeSpawnPlan(JoinTile);
-    REQUIRE(AddSpawnType(plan, MakeSpawnType(1, 0.0f)));
+    FoliageSpawnTypeValues few = MakeSpawnType(1, 0.0f);
+    few.initialSeedDensity = 1.0f;
+    REQUIRE(AddSpawnType(plan, Move(few)));
+    REQUIRE(AddSpawnType(plan, MakeSpawnType(2, 0.0f)));
     CHECK(plan.AddType(MakeSpawnType(1, 5.0f)).Error() == ErrorCode::AlreadyExists);
-    CHECK(plan.types.Size() == 1);
+    CHECK(plan.types.Size() == 2);
 
     FoliageTileCache tiles(plan);
     CHECK(JoinFoliageTiles(tiles, AreaOf(1.0, 0.0, 0.0, 1.0)).Error() ==
@@ -197,11 +229,20 @@ TEST(FoliageTools_JoinRefusals) {
     CHECK(AppendFoliageVariants(plan, AreaOf(0.0, 0.0, 1.0e9, 1.0e9), variants).Error() ==
           ErrorCode::CapacityExceeded);
     CHECK(variants.IsEmpty());
+    // 한도에 딱 맞춘 상자를 둘이 똑같이 거절한다. 가장자리에 닿는 타일도 센다.
+    const auto aligned = AreaOf(0.0, 0.0, 255.0 * JoinTile, 255.0 * JoinTile);
+    CHECK(AppendFoliageVariants(plan, aligned, variants).Error() == ErrorCode::CapacityExceeded);
+    CHECK(JoinFoliageTiles(tiles, aligned).Error() == ErrorCode::CapacityExceeded);
 
     FoliageTileCache small(plan, {}, 100);
     REQUIRE(small.Require(0, {}));
     CHECK(small.Require(1, {}).Error() == ErrorCode::CapacityExceeded);
-    CHECK(small.CrowdedType() == 0);
+    REQUIRE(small.CrowdedType());
+    CHECK(*small.CrowdedType() == 1);
+    // 볼륨이 너무 큰 것은 어느 종류의 탓도 아니다.
+    CHECK(JoinFoliageTiles(small, AreaOf(0.0, 0.0, 1.0e9, 1.0e9)).Error() ==
+          ErrorCode::CapacityExceeded);
+    CHECK(!small.CrowdedType());
     CHECK(small.Find(0) != nullptr);
     CHECK(small.Find(1) == nullptr);
     CHECK(small.Insert(4, FoliageSimulatedTile()).Error() == ErrorCode::InvalidArgument);

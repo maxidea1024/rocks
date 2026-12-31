@@ -1,6 +1,8 @@
 // 숲 하나의 다 자란 타일들(Docs/Design/Foliage 13.4절).
 #include <FoliageTools/Spawn/FoliageTileCache.h>
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Core/Error.h>
@@ -13,6 +15,7 @@ const FoliageSimulatedTile* FoliageTileCache::Find(uint32 variant) const noexcep
 }
 
 Result<void> FoliageTileCache::Insert(uint32 variant, FoliageSimulatedTile&& tile) noexcept {
+    ForgetCrowdedType();
     if (variant >= plan_.uniqueTiles) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -31,9 +34,12 @@ Result<void> FoliageTileCache::Insert(uint32 variant, FoliageSimulatedTile&& til
             ++counts[plant.type];
         }
 
-        for (uint32 type = 0; type < counts.Size(); ++type) {
-            crowdedType_ = type == 0 || counts[type] > counts[crowdedType_] ? type : crowdedType_;
+        uint32 crowded = 0;
+        for (uint32 type = 1; type < counts.Size(); ++type) {
+            crowded = counts[type] > counts[crowded] ? type : crowded;
         }
+
+        crowdedType_ = crowded;
 
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
@@ -54,12 +60,18 @@ Result<void> FoliageTileCache::Insert(uint32 variant, FoliageSimulatedTile&& til
 Result<const FoliageSimulatedTile*> FoliageTileCache::Require(uint32 variant,
                                                               const CancelToken& cancel) noexcept {
     using Out = Result<const FoliageSimulatedTile*>;
+    ForgetCrowdedType();
     if (const FoliageSimulatedTile* ready = Find(variant); ready != nullptr) {
         return Out::Success(ready);
     }
 
-    auto tile = SimulateFoliageTile(plan_, variant, cancel, limits_, &crowdedType_);
+    uint32 crowded = 0;
+    auto tile = SimulateFoliageTile(plan_, variant, cancel, limits_, &crowded);
     if (!tile) {
+        if (tile.Error() == ErrorCode::CapacityExceeded) {
+            crowdedType_ = crowded;
+        }
+
         return Out::Failure(tile.Error());
     }
 

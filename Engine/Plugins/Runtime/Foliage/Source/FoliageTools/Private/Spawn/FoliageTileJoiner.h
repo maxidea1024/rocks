@@ -4,7 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "FoliageSpawnGrid.h"
+#include "FoliageRivalGrid.h"
 
 #include <Core/Containers/HashSet.h>
 #include <FoliageTools/Spawn/FoliageTileJoin.h>
@@ -15,12 +15,11 @@ namespace rocks {
 //
 // 다른 타일의 식물과는 아직 겹침을 풀지 않았다. 식물은 자신을 이기는 더 센 식물 가운데 살아 있는
 // 것이 있으면 진다. 센 쪽이 살아 있는지를 다시 물어야 하므로, 필요한 식물부터 차례로 정하고 답을
-// 기억한다. 세기는 늘 커지므로 끝이 있다.
+// 기억한다. 세기는 늘 커지고, 값이 같을 때의 차례는 고르게 섞은 것이라 사슬이 짧다.
 class FoliageTileJoiner {
 public:
     FoliageTileJoiner(FoliageTileCache& tiles, const CancelToken& cancel) noexcept
-        : tiles_(tiles), plan_(tiles.Plan()), cancel_(cancel) {
-        grid_.Reset(plan_.tileSize / 1024.0);
+        : tiles_(tiles), plan_(tiles.Plan()), cancel_(cancel), grid_(tiles.Plan()) {
     }
 
     Result<Array<FoliageSpawnSpot>> Join(const Box2<double>& area) noexcept;
@@ -45,7 +44,7 @@ private:
     Result<void> Decide(uint32 spot) noexcept;
     // spot을 이기는 다른 타일의 식물을 모아 물을 차례로 만든다.
     Result<void> Ask(uint32 spot) noexcept;
-    // 값이 같으면 타일과 번호의 차례다. 같은 것이 없다.
+    // 값이 같으면 타일과 번호의 해시로 정한다. 타일의 차례로 정하면 사슬이 한쪽으로 끝없이 간다.
     bool IsStronger(const FoliageSpawnSpot& spot, const FoliageSpawnSpot& other) const noexcept;
 
     FoliageTileCache& tiles_;
@@ -57,7 +56,7 @@ private:
     Array<State> states_{FoliageAllocator()};
     Array<Question> questions_{FoliageAllocator()};
     Array<uint32> rivals_{FoliageAllocator()};
-    FoliageSpawnGrid grid_;
+    FoliageRivalGrid grid_;
 };
 
 } // namespace rocks
