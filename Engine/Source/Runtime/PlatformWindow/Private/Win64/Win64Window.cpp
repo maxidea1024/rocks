@@ -10,6 +10,7 @@
 #include <Input/TouchIndexAllocator.h>
 #include <PlatformWindow/Window.h>
 #include <PlatformWindow/MouseLockArea.h>
+#include <PlatformWindow/WorkAreaLimit.h>
 
 #include "../Common/DisplayFocus.h"
 #include "../Common/DisplayMode.h"
@@ -320,6 +321,18 @@ LONG ScaleUpForDpi(uint32 logical, UINT dpi) noexcept {
                              USER_DEFAULT_SCREEN_DPI);
 }
 
+// 창을 놓을 수 있는 작업 영역이다. 시험이 정한 상한(WorkAreaLimit)이 있으면 그만큼만 쓴다.
+RECT UsableWorkArea(const MONITORINFO& monitor) noexcept {
+    RECT work = monitor.rcWork;
+    const IntVec2 limit = WorkAreaLimit();
+    if (limit.x > 0 && limit.y > 0) {
+        work.right = math::Min(work.right, work.left + static_cast<LONG>(limit.x));
+        work.bottom = math::Min(work.bottom, work.top + static_cast<LONG>(limit.y));
+    }
+
+    return work;
+}
+
 // width×height 창을 reference 창 가운데에 놓을 왼쪽 위다(Docs/Design/UiToolkit 41.3절 — 모달 창).
 // reference가 최소화돼 있으면 그 모니터 작업 영역 가운데다. 크기는 작업 영역으로 줄이고 자리는 작업
 // 영역 안으로 밀어 넣는다. 창·모니터 정보를 못 읽으면 거짓이다.
@@ -330,7 +343,7 @@ bool PlaceOverWindow(HWND reference, LONG& width, LONG& height, POINT& placed) n
         return false;
     }
 
-    const RECT& work = monitor.rcWork;
+    const RECT work = UsableWorkArea(monitor);
     RECT rect = work;
     if (!IsIconic(reference) && !GetWindowRect(reference, &rect)) {
         return false;
@@ -920,7 +933,7 @@ public:
                     return Fail("GetMonitorInfoW", GetLastError());
                 }
 
-                const RECT& work = monitor.rcWork;
+                const RECT work = UsableWorkArea(monitor);
                 const LONG workWidth = work.right - work.left;
                 const LONG workHeight = work.bottom - work.top;
                 width = width < workWidth ? width : workWidth;
@@ -1430,7 +1443,7 @@ public:
         }
 
         // 전체 화면 창은 작업 표시줄을 덮으므로 모니터 전체가 팝업 영역이다.
-        RECT area = fullscreenStyle_ != 0 ? info.rcMonitor : info.rcWork;
+        RECT area = fullscreenStyle_ != 0 ? info.rcMonitor : UsableWorkArea(info);
         POINT corners[2] = {{area.left, area.top}, {area.right, area.bottom}};
         // 창이 화면 원점에 있으면 정상 결과도 0이므로 오류 코드로 구분한다.
         ::SetLastError(0);

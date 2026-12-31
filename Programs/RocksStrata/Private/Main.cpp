@@ -12,6 +12,7 @@
 #include <Core/Diagnostics/RingLogSink.h>
 #include <Core/Move.h>
 #include <Core/Optional.h>
+#include <Core/Text/NumberText.h>
 #include <Core/Text/StringBuilder.h>
 #include <ModuleLoader/HostServices.h>
 #include <EditorShellApi/EditorShell.h>
@@ -24,6 +25,7 @@
 #include <ModuleLoader/ProjectManifestPluginCheck.h>
 #include <Platform/Atomics.h>
 #include <PlatformWindow/Window.h>
+#include <PlatformWindow/WorkAreaLimit.h>
 #include <Progress/ProgressCounter.h>
 #include <Progress/ProgressHub.h>
 #include <Progress/ProgressTypes.h>
@@ -67,9 +69,14 @@ constexpr rocks::StringView SelfTestSkipArgument = "--self-test-skip=";
 constexpr rocks::StringView SelfTestPartArgument = "--self-test-part=";
 constexpr rocks::StringView SelfTestListArgument = "--self-test-list";
 constexpr rocks::StringView SelfTestFolderArgument = "--self-test-folder=";
+// 작은 화면에서 도는 것처럼 창을 놓는다(`--self-test-screen=1024x720` — 작업 영역의 크기).
+constexpr rocks::StringView SelfTestScreenArgument = "--self-test-screen=";
 // 시작 화면 제목·버전 칸이다(Docs/Design/SplashScreen 6.1절 — 프로젝트가 생기면 " — <프로젝트>").
 constexpr rocks::TextLiteral SplashTitle = rocks::Invariant("Rocks Strata");
 constexpr rocks::StringView SplashVersionPrefix = "Rocks Engine ";
+// self-test가 흉내 낼 수 있는 화면의 크기다(픽셀).
+constexpr rocks::uint32 SelfTestScreenMinimum = 320;
+constexpr rocks::uint32 SelfTestScreenMaximum = 16384;
 // 버전 칸 글자의 byte 상한이다(접두와 "65535.65535.65535"가 들어간다).
 constexpr rocks::usize SplashVersionBytes = 64;
 // 엔진 폴더 경로의 byte 상한이다(FindEngineDirectory).
@@ -148,9 +155,9 @@ rocks::StringView ArgumentValue(rocks::Span<const rocks::StringView> arguments,
 // 값을 빠뜨린 self-test 인자가 없는지다(RocksStrata 16.15절). `--self-test-only=`나
 // `--self-test-only Tryout`을 못 본 척하면 고른 것 대신 전부를 돈다.
 bool HasSelfTestValues(rocks::Span<const rocks::StringView> arguments) noexcept {
-    constexpr rocks::StringView Prefixes[] = {SelfTestTypeArgument, SelfTestScriptsArgument,
-                                              SelfTestOnlyArgument, SelfTestSkipArgument,
-                                              SelfTestPartArgument, SelfTestFolderArgument};
+    constexpr rocks::StringView Prefixes[] = {
+        SelfTestTypeArgument, SelfTestScriptsArgument, SelfTestOnlyArgument,  SelfTestSkipArgument,
+        SelfTestPartArgument, SelfTestFolderArgument,  SelfTestScreenArgument};
     for (const rocks::StringView argument : arguments) {
         for (const rocks::StringView prefix : Prefixes) {
             if (argument == prefix || argument == prefix.SliceBytes(0, prefix.ByteCount() - 1)) {
@@ -163,6 +170,31 @@ bool HasSelfTestValues(rocks::Span<const rocks::StringView> arguments) noexcept 
     }
 
     return true;
+}
+
+// self-test의 화면 크기를 정한다. 인자가 없으면 모니터 그대로다. 크기로 읽을 수 없으면 거짓이다.
+bool ApplySelfTestScreen(rocks::StringView size) noexcept {
+    if (size.IsEmpty()) {
+        return true;
+    }
+
+    const rocks::usize cross = size.Find("x");
+    if (cross != rocks::StringView::NotFound) {
+        const auto width = rocks::TryParseUInt32(size.SliceBytes(0, cross));
+        const auto height =
+            rocks::TryParseUInt32(size.SliceBytes(cross + 1, size.ByteCount() - cross - 1));
+        if (width && height && width.Value() >= SelfTestScreenMinimum &&
+            height.Value() >= SelfTestScreenMinimum && width.Value() <= SelfTestScreenMaximum &&
+            height.Value() <= SelfTestScreenMaximum) {
+            rocks::platform::SetWorkAreaLimit({static_cast<rocks::int32>(width.Value()),
+                                               static_cast<rocks::int32>(height.Value())});
+            return true;
+        }
+    }
+
+    rocks::Log::Error(rocks::editor::LogRocksStrata,
+                      "The self-test screen {Size} is not a size; write it as 1024x720", size);
+    return false;
 }
 
 // 호스트 범위 진행 중계다(Docs/Design/RocksStrata 28장 STD98, ProgressReporting 7.1절). 켜지
@@ -574,7 +606,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     args.graphicsValidation = HasArgument(arguments, GraphicsValidationArgument);
     args.gpuValidation = HasArgument(arguments, GpuValidationArgument);
     args.softwareDevice = HasArgument(arguments, WarpArgument);
-    if (!HasSelfTestValues(arguments)) {
+    if (!HasSelfTestValues(arguments) ||
+        (args.selfTest && !ApplySelfTestScreen(ArgumentValue(arguments, SelfTestScreenArgument)))) {
         return rocks::editor::ShellInvalidArgumentsExitCode;
     }
 
