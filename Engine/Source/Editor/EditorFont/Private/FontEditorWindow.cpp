@@ -7,8 +7,10 @@
 #include "CompositeFontPanel.h"
 #include "CompositeFontView.h"
 #include "EditorFontLog.h"
+#include "FontBaking.h"
 #include "FontEditorCommands.h"
 #include "FontFileImport.h"
+#include "FontPageFiles.h"
 #include "FontPages.h"
 #include "FontPagesPanel.h"
 #include "FontPreviewPanel.h"
@@ -114,6 +116,10 @@ Result<void> FontEditorWindow::Build(const FontEditorWindowArgs& args) noexcept 
 
     if (built) {
         built = BuildPreview(args);
+    }
+
+    if (built) {
+        built = BuildBaking(args);
     }
 
     if (built) {
@@ -286,8 +292,42 @@ Result<void> FontEditorWindow::BuildPreview(const FontEditorWindowArgs& args) no
                                  .preferences = args.preferences});
 }
 
+Result<void> FontEditorWindow::BuildBaking(const FontEditorWindowArgs& args) noexcept {
+    // 열린 대화상자는 창보다 오래 남을 수 있어 에셋 세션의 allocator를 쓴다.
+    Allocator& memory = packages_->Registry().ObjectAllocator();
+    auto baking = SharedPtr<FontBaking>::TryMake(memory, memory,
+                                                 FontBakingArgs{.details = args.editor->details,
+                                                                .extensions = args.extensions,
+                                                                .reimport = args.editor->reimport,
+                                                                .window = window_});
+    if (!baking) {
+        return Result<void>::Failure(baking.Error());
+    }
+
+    baking_ = Move(baking.Value());
+    if (!isPrebaked_) {
+        return Result<void>::Success();
+    }
+
+    auto files = SharedPtr<FontPageFiles>::TryMake(memory, memory,
+                                                   FontPageFilesArgs{.document = document_,
+                                                                     .font = font_,
+                                                                     .asset = asset_,
+                                                                     .packages = packages_,
+                                                                     .window = window_,
+                                                                     .shaper = shaper_});
+    if (!files) {
+        return Result<void>::Failure(files.Error());
+    }
+
+    pageFiles_ = Move(files.Value());
+    return Result<void>::Success();
+}
+
 Result<void> FontEditorWindow::BuildDetails(const FontEditorWindowArgs& args) noexcept {
-    detailsLayout_.Attach(*document_, font_);
+    detailsLayout_.Attach(*document_, font_,
+                          Delegate<void(FontCacheType)>::CreateWeak(
+                              SharedFromThis(), &FontEditorWindow::RequestType));
     detailsLayouts_[0] = detailsLayout_.MakeLayout();
     AssetDetailsArgs detailsArgs = args.editor->details;
     detailsArgs.instanceLayouts = detailsLayouts_;
@@ -397,6 +437,14 @@ void FontEditorWindow::Release() noexcept {
     // 묻는 창의 답이 놓인 패널에 닿지 않게 먼저 놓는다.
     if (import_) {
         import_->Release();
+    }
+
+    if (baking_) {
+        baking_->Release();
+    }
+
+    if (pageFiles_) {
+        pageFiles_->Release();
     }
 
     if (panel_) {
@@ -586,6 +634,88 @@ void FontEditorWindow::RequestColor(FontPreviewColor which) noexcept {
     }
 
     preview_->OpenColorPicker(which);
+}
+
+void FontEditorWindow::RequestType(FontCacheType type) noexcept {
+    if (!released_ && baking_ && docks_) {
+        baking_->RequestType(SharedPtr<ui::Element>(docks_), type);
+    }
+}
+
+bool FontEditorWindow::CanReimport() const noexcept {
+    return !released_ && isPrebaked_ && docks_ && baking_->CanReimport();
+}
+
+void FontEditorWindow::RequestReimport() noexcept {
+    if (CanReimport()) {
+        baking_->RequestReimport(SharedPtr<ui::Element>(docks_), pagesPanel_->HasEditedPages());
+    }
+}
+
+bool FontEditorWindow::CanBake() const noexcept {
+    return !released_ && isPrebaked_ && docks_ && baking_->CanBake();
+}
+
+void FontEditorWindow::RequestBake() noexcept {
+    if (CanBake()) {
+        baking_->RequestBake(SharedPtr<ui::Element>(docks_), pagesPanel_->HasEditedPages());
+    }
+}
+
+bool FontEditorWindow::HasPages() const noexcept {
+    if (released_ || !isPrebaked_ || !docks_) {
+        return false;
+    }
+
+    for (const FontPageView& page : pagesPanel_->Pages()) {
+        if (!page.texture.IsNull()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool FontEditorWindow::CanUpdatePage() const noexcept {
+    return HasPages() && pagesPanel_->ChosenPage() != nullptr && pageFiles_->CanUpdate();
+}
+
+void FontEditorWindow::RequestUpdatePage() noexcept {
+    if (CanUpdatePage()) {
+        pageFiles_->RequestUpdate(SharedPtr<ui::Element>(docks_),
+                                  pagesPanel_->ChosenPage()->texture);
+    }
+}
+
+bool FontEditorWindow::CanExportPage() const noexcept {
+    return HasPages() && pagesPanel_->ChosenPage() != nullptr && pageFiles_->CanExport();
+}
+
+void FontEditorWindow::RequestExportPage() noexcept {
+    if (CanExportPage()) {
+        pageFiles_->RequestExport(SharedPtr<ui::Element>(docks_),
+                                  pagesPanel_->ChosenPage()->texture);
+    }
+}
+
+bool FontEditorWindow::CanUpdateAllPages() const noexcept {
+    return HasPages() && pageFiles_->CanUpdate();
+}
+
+void FontEditorWindow::RequestUpdateAllPages() noexcept {
+    if (CanUpdateAllPages()) {
+        pageFiles_->RequestUpdate(SharedPtr<ui::Element>(docks_), {});
+    }
+}
+
+bool FontEditorWindow::CanExportAllPages() const noexcept {
+    return HasPages() && pageFiles_->CanExport();
+}
+
+void FontEditorWindow::RequestExportAllPages() noexcept {
+    if (CanExportAllPages()) {
+        pageFiles_->RequestExport(SharedPtr<ui::Element>(docks_), {});
+    }
 }
 
 bool FontEditorWindow::SelfCheck(const PanelSelfCheckContext& context) const noexcept {

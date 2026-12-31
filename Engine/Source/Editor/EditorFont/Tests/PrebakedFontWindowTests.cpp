@@ -158,14 +158,14 @@ TEST(PrebakedFontWindow_PreviewDrawsBakedCharacters) {
     at.Frames();
     const editor::PrebakedTextSample* const sample = preview.PrebakedSample();
     REQUIRE(sample != nullptr && preview.RowCount() == 0 && preview.Problem().IsEmpty());
-    // 칸이 있는 글자만 그린다. 빈칸은 이 글꼴에 없어 대신할 칸도 없다.
-    REQUIRE(sample->Glyphs().Size() == 3);
+    // 굽지 않은 빈칸은 없는 문자의 칸(U+007F)으로 그린다. 그 칸은 늘 굽는다.
+    REQUIRE(sample->Glyphs().Size() == 4);
     const Vec2 size = sample->Glyphs()[0].size;
     CHECK(sample->Glyphs()[0].resource != ui::NoUiTexture &&
           sample->Glyphs()[1].position.x > sample->Glyphs()[0].position.x);
     preview.SetPreviewScale(2.0f);
     at.Frames();
-    REQUIRE(sample->Glyphs().Size() == 3);
+    REQUIRE(sample->Glyphs().Size() == 4);
     CHECK(sample->Glyphs()[0].size.x == size.x * 2.0f &&
           sample->Glyphs()[0].size.y == size.y * 2.0f);
     // On Demand에만 있는 칸이다.

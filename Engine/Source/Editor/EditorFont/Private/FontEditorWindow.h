@@ -16,6 +16,7 @@
 #include <EditorBackend/Transactions/TransactionListener.h>
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
+#include <Font/FontEnums.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 
@@ -33,7 +34,9 @@ class AssetEditorWindow;
 class CompositeFontPanel;
 class EditedFontFiles;
 class EditedFontSource;
+class FontBaking;
 class FontFileImport;
+class FontPageFiles;
 class FontPagesPanel;
 class FontPreviewPanel;
 class ShellExtensions;
@@ -85,6 +88,26 @@ public:
     void RequestColor(FontPreviewColor which) noexcept;
     bool CanChooseColor() const noexcept;
 
+    // 종류를 바꾼다(Details의 Font Type). 먼저 묻고, 바뀌면 창의 내용을 다시 만든다.
+    void RequestType(FontCacheType type) noexcept;
+
+    // 아래는 Prebaked 글꼴의 명령이다(17.6·17.7절). On Demand면 Can…이 모두 거짓이다. 청한 일은
+    // Can…이 거짓이면 아무것도 하지 않는다. 결과와 까닭은 창이 알린다.
+    bool CanReimport() const noexcept;
+    void RequestReimport() noexcept;
+    bool CanBake() const noexcept;
+    void RequestBake() noexcept;
+    // 고른 페이지가 있어야 한다.
+    bool CanUpdatePage() const noexcept;
+    void RequestUpdatePage() noexcept;
+    bool CanExportPage() const noexcept;
+    void RequestExportPage() noexcept;
+    // 페이지가 하나라도 있어야 한다.
+    bool CanUpdateAllPages() const noexcept;
+    void RequestUpdateAllPages() noexcept;
+    bool CanExportAllPages() const noexcept;
+    void RequestExportAllPages() noexcept;
+
     const SharedPtr<ui::DockManager>& Docks() const noexcept {
         return docks_;
     }
@@ -129,6 +152,16 @@ public:
         return import_;
     }
 
+    // 다시 굽기와 종류 바꾸기다.
+    const SharedPtr<FontBaking>& Baking() const noexcept {
+        return baking_;
+    }
+
+    // 페이지 파일이다. On Demand면 null이다.
+    const SharedPtr<FontPageFiles>& PageFiles() const noexcept {
+        return pageFiles_;
+    }
+
     // 셸 self-test 내용 검사다: 그 종류의 탭이 모두 열려 있고, 패널이 typeface나 페이지를 보이고,
     // 미리보기가 글자나 그릴 것이 없는 까닭을 보인다. 실패는 Error 로그와 거짓이다.
     bool SelfCheck(const PanelSelfCheckContext& context) const noexcept;
@@ -142,10 +175,13 @@ private:
     Result<void> BuildPages(const FontEditorWindowArgs& args) noexcept;
     Result<void> BuildPreview(const FontEditorWindowArgs& args) noexcept;
     Result<void> BuildDetails(const FontEditorWindowArgs& args) noexcept;
+    Result<void> BuildBaking(const FontEditorWindowArgs& args) noexcept;
     Result<void> BuildDocks() noexcept;
     Result<void> Listen() noexcept;
     void ChooseFile(const TypefaceEntryRef& entry) noexcept;
     void ShowChosenPage() noexcept;
+    // 끊기지 않은 페이지가 하나라도 있는지다.
+    bool HasPages() const noexcept;
     // 글꼴의 지금 종류다. 읽지 못하면 지을 때의 종류다.
     bool ReadsPrebaked() const noexcept;
     // 글꼴이 packages 가운데 하나의 face나 페이지를 쓰는지다.
@@ -179,6 +215,8 @@ private:
     Array<AssetId> pageAssets_;
     Optional<uint64> pageAssetsRevision_{};
     SharedPtr<FontPreviewPanel> preview_;
+    SharedPtr<FontBaking> baking_;
+    SharedPtr<FontPageFiles> pageFiles_;
     SharedPtr<ui::CommandList> commands_;
     SharedPtr<ui::DockManager> docks_;
     bool isPrebaked_ = false;

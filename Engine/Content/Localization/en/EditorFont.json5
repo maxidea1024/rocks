@@ -17,20 +17,110 @@
     "FontEditor.AddFamilyToolTip": {
       "source": "Add a sub-font family to this composite font"
     },
+    "FontEditor.Bake.Bake": {
+      "source": "Bake"
+    },
+    "FontEditor.Bake.BakeToolTip": {
+      "source": "Draw the characters into texture pages"
+    },
+    "FontEditor.Bake.BrowseTitle": {
+      "source": "Choose Font File"
+    },
+    "FontEditor.Bake.BrowseToolTip": {
+      "source": "Choose a font file."
+    },
+    "FontEditor.Bake.EditedPages": {
+      "source": "Some texture pages were edited after baking. Baking again replaces those edits."
+    },
+    "FontEditor.Bake.Failed": {
+      "source": "The font could not be changed ({Error})."
+    },
+    "FontEditor.Bake.FailedTitle": {
+      "source": "Font Error"
+    },
+    "FontEditor.Bake.FileMissing": {
+      "source": "{Path} was not found. Choose a font file."
+    },
+    "FontEditor.Bake.FileNeeded": {
+      "source": "Choose a font file to bake."
+    },
+    "FontEditor.Bake.FontFile": {
+      "source": "Font File"
+    },
+    "FontEditor.Bake.FontFileToolTip": {
+      "source": "The font file whose characters are baked."
+    },
+    "FontEditor.Bake.InvalidCharacters": {
+      "source": "{Option} is not valid text."
+    },
+    "FontEditor.Bake.InvalidRange": {
+      "source": "Item {Index} of {Option} ends before it starts or is outside Unicode."
+    },
+    "FontEditor.Bake.NoFile": {
+      "source": "None"
+    },
+    "FontEditor.Bake.OutOfRange": {
+      "source": "{Option} must be between {Minimum} and {Maximum}."
+    },
+    "FontEditor.Bake.ScaleTooLarge": {
+      "source": "{Option} is too large for this font height. The largest scale is {Maximum}."
+    },
+    "FontEditor.Bake.Title": {
+      "source": "Bake Settings"
+    },
+    "FontEditor.Bake.UnknownValue": {
+      "source": "{Option} has an unknown value."
+    },
     "FontEditor.Commands.Background": {
       "source": "Background"
     },
     "FontEditor.Commands.BackgroundToolTip": {
       "source": "Changes the background color of the font preview"
     },
+    "FontEditor.Commands.BakeSettings": {
+      "source": "Bake Settings..."
+    },
+    "FontEditor.Commands.BakeSettingsToolTip": {
+      "source": "Changes the font file and the bake settings, and bakes the font again"
+    },
     "FontEditor.Commands.Category": {
       "source": "Font Editor"
+    },
+    "FontEditor.Commands.Export": {
+      "source": "Export"
+    },
+    "FontEditor.Commands.ExportAll": {
+      "source": "Export All"
+    },
+    "FontEditor.Commands.ExportAllToolTip": {
+      "source": "Writes every texture page to a PNG file"
+    },
+    "FontEditor.Commands.ExportToolTip": {
+      "source": "Writes the selected texture page to a PNG file"
     },
     "FontEditor.Commands.Foreground": {
       "source": "Foreground"
     },
     "FontEditor.Commands.ForegroundToolTip": {
       "source": "Changes the foreground color of the font preview"
+    },
+    "FontEditor.Commands.Reimport": {
+      "source": "Reimport"
+    },
+    "FontEditor.Commands.ReimportToolTip": {
+      "source": "Bakes the font again from its font file with the recorded settings"
+    },
+    "FontEditor.Commands.Update": {
+      "source": "Update"
+    },
+    "FontEditor.Commands.UpdateAll": {
+      "source": "Update All"
+    },
+    "FontEditor.Commands.UpdateAllToolTip": {
+      "source": "Replaces every texture page with the image files in a folder"
+    },
+    "FontEditor.Commands.UpdateToolTip": {
+      "source": "Replaces the selected texture page with an image file"
     },
     "FontEditor.CreateFailed": {
       "source": "{Name} could not be created"
@@ -218,6 +308,54 @@
     "FontEditor.PageDetails.NoPage": {
       "source": "Select a texture page to see its details."
     },
+    "FontEditor.PageFiles.ExportFailed": {
+      "source": "{File} could not be written ({Error})."
+    },
+    "FontEditor.PageFiles.ExportNotReady": {
+      "source": "The texture pages could not be exported ({Error})."
+    },
+    "FontEditor.PageFiles.ExportTitle": {
+      "source": "Export Texture Pages"
+    },
+    "FontEditor.PageFiles.Exported": {
+      "source": "{Count, plural, one {# texture page was exported} other {# texture pages were exported}}",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "FontEditor.PageFiles.Filter": {
+      "source": "Images"
+    },
+    "FontEditor.PageFiles.NoAlpha": {
+      "source": "{File} has no transparency. The characters of a page are in its alpha channel. No texture pages were changed."
+    },
+    "FontEditor.PageFiles.NotFound": {
+      "source": "{File} was not found. No texture pages were changed."
+    },
+    "FontEditor.PageFiles.Replace": {
+      "source": "{Count, plural, one {# file already exists} other {# files already exist}} in this folder. Do you want to replace them?",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "FontEditor.PageFiles.Unreadable": {
+      "source": "{File} is not a PNG or TGA image that can be read. No texture pages were changed."
+    },
+    "FontEditor.PageFiles.UpdateFailed": {
+      "source": "The texture pages could not be updated ({Error})."
+    },
+    "FontEditor.PageFiles.UpdateTitle": {
+      "source": "Update Texture Pages"
+    },
+    "FontEditor.PageFiles.Updated": {
+      "source": "{Count, plural, one {# texture page was updated} other {# texture pages were updated}}",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "FontEditor.PageFiles.WrongSize": {
+      "source": "{File} is {Width} x {Height} pixels, but the page is {PageWidth} x {PageHeight}. No texture pages were changed."
+    },
     "FontEditor.Pages.ListName": {
       "source": "Texture pages"
     },
@@ -299,6 +437,12 @@
     "FontEditor.Range.RemoveToolTip": {
       "source": "Remove this character range from the sub-font family"
     },
+    "FontEditor.Reimport.EditedPages": {
+      "source": "Some texture pages were edited after baking. Reimporting this font replaces those edits. Do you want to continue?"
+    },
+    "FontEditor.Reimport.Title": {
+      "source": "Reimport Font"
+    },
     "FontEditor.Tab.CompositeFont": {
       "source": "Composite Font"
     },
@@ -313,6 +457,15 @@
     },
     "FontEditor.Tab.TexturePages": {
       "source": "Texture Pages"
+    },
+    "FontEditor.Type.Title": {
+      "source": "Change Font Type"
+    },
+    "FontEditor.Type.ToOnDemand": {
+      "source": "Changing this font to On Demand discards its baked characters. The texture pages stay in their folder. You can undo this change. Do you want to continue?"
+    },
+    "FontEditor.Type.ToPrebaked": {
+      "source": "Changing this font to Prebaked discards its composite font. You can undo this change. Do you want to continue?"
     },
     "FontFaceEditor.Commands.Category": {
       "source": "Font Face Editor"

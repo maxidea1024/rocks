@@ -15,20 +15,22 @@ public sealed class EditorFont : EngineModuleRules
     // registers with the shell extensions and fails without the shell.
     protected override LoadingPhase LoadingPhase => LoadingPhase.PostEngineInit;
 
-    // ObjectRuntime, MetaSchema and CoreTypeBindings: the font editor user settings (their generated Settings reflection).
-    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "MetaSchema", "CoreTypeBindings"];
+    // ObjectRuntime, MetaSchema and CoreTypeBindings: the font editor user settings (their generated Settings reflection). Font: the bake
+    // settings object holds the import options of prebaked fonts.
+    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "MetaSchema", "CoreTypeBindings", "Font"];
 
     // ModuleLoader and EditorShellApi: the module entry and finding the shell. EditorFramework: the shell extensions, the menus and commands,
     // and the file dialogs. Inspector: the details rows and the asset boxes of the typeface entries. EditorBackend and AssetDatabase: the
-    // asset document and the font file in its package. AssetRuntime: the package bulk store. Font, TextLayout and TextLayoutBackend: the asset
-    // types, the font face description and the inspection of the font file. FontTools: the importer of the font files that the Font window
+    // asset document and the font file in its package. AssetRuntime: the package bulk store. TextLayout and TextLayoutBackend: the font face
+    // description and the inspection of the font file. FontTools: the importer of the font files that the Font window
     // adds. Texture, ImageCodec and RasterCodec: the pages of prebaked fonts and their image files. Config: the preview colors in the user
     // settings. UiWindowHost: the shell text renderer that draws the preview. ToolElements, UiFramework and UiCore: the window content.
-    // PlatformWindow: the text box clipboard. PlatformBase: the exported file. Localization: the text.
+    // PlatformWindow: the text box clipboard. PlatformBase: the exported file. Localization: the text. ReflectionText: the bake settings as
+    // import options.
     protected override string[] PrivateDependencies =>
     [
-        "ModuleLoader", "EditorShellApi", "EditorFramework", "Inspector", "EditorBackend", "AssetDatabase", "AssetRuntime", "Font",
+        "ModuleLoader", "EditorShellApi", "EditorFramework", "Inspector", "EditorBackend", "AssetDatabase", "AssetRuntime",
         "FontTools", "Texture", "ImageCodec", "RasterCodec", "Config", "TextLayout", "TextLayoutBackend", "UiWindowHost", "ToolElements",
-        "UiFramework", "UiCore", "PlatformWindow", "PlatformBase", "Localization"
+        "UiFramework", "UiCore", "PlatformWindow", "PlatformBase", "Localization", "ReflectionText"
     ];
 }

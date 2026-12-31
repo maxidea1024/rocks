@@ -3,6 +3,13 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::editor::FontBakeSettings::options",
+      "id": "0b72d53c2eb445b79fbe7213ed065775",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::FontEditorSettings::backgroundColor",
       "id": "24f23fba1e834b08a4c30f8074a3d086",
       "aliases": [],
@@ -12,6 +19,13 @@
       "kind": "field",
       "name": "rocks::editor::FontEditorSettings::foregroundColor",
       "id": "c477fc2763ee48a9acb532be9593a5f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::FontBakeSettings",
+      "id": "ea56f714938046628b68a5ffac4f35e4",
       "aliases": [],
       "retired": false
     },

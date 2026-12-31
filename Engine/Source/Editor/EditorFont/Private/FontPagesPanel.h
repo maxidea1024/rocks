@@ -33,7 +33,7 @@ class TextShaper;
 namespace rocks::editor {
 
 class EditDocument;
-class FontIssueMarker;
+class FontIssueLine;
 class FontPageTextures;
 class FontPageTile;
 
@@ -119,16 +119,13 @@ private:
     void Refresh() noexcept;
     Result<void> Update() noexcept;
     Result<void> ReadIssues() noexcept;
-    Result<void> ShowNote() noexcept;
     Result<void> ShowTile(FontPageTile& tile, uint32 page) noexcept;
     void NotifyChosen() noexcept;
 
     Allocator& allocator_;
     FrameUpdate update_;
     FontPagesPanelArgs args_{};
-    SharedPtr<ui::StackPanel> note_{};
-    SharedPtr<FontIssueMarker> noteMarker_{};
-    SharedPtr<ui::TextLabel> noteText_{};
+    SharedPtr<FontIssueLine> note_{};
     SharedPtr<ui::Grid> body_{};
     SharedPtr<RowSource> source_{};
     SharedPtr<ui::ListView> list_{};

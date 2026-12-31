@@ -42,7 +42,8 @@ bool IsBaked(PrebakedBench& at) noexcept {
     const editor::CompositeFontView& view = at.font.View();
     return at.IsPrebaked() && at.Pages().Size() == 1 && !at.Pages()[0].texture.IsNull() &&
            view.families.Size() == 2 && view.families[0].entries.IsEmpty() &&
-           at.font.Object()->prebaked.characters.Size() == 3;
+           // A·B·C와, 없는 문자를 그리는 칸이다.
+           at.font.Object()->prebaked.characters.Size() == 4;
 }
 
 } // namespace

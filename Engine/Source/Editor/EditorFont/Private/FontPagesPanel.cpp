@@ -5,7 +5,7 @@
 #include "FontPagesPanel.h"
 
 #include "EditorFontLog.h"
-#include "FontIssueMarker.h"
+#include "FontIssueLine.h"
 #include "FontPageTextures.h"
 #include "FontPageTile.h"
 
@@ -154,34 +154,15 @@ void FontPagesPanel::Release() noexcept {
 }
 
 Result<void> FontPagesPanel::BuildNote() noexcept {
-    auto note =
-        SharedPtr<ui::StackPanel>::TryMake(allocator_, allocator_, ui::StackDirection::Horizontal);
-    auto marker = SharedPtr<FontIssueMarker>::TryMake(allocator_, allocator_, args_.shaper);
-    auto text =
-        ui::MakePlainLabel(allocator_, args_.shaper, ui::BlankIfEmpty(Text()), ui::NormalFontSize);
-    if (!note || !marker || !text) {
-        return Result<void>::Failure(!text ? text.Error() : ErrorCode::OutOfMemory);
+    auto note = SharedPtr<FontIssueLine>::TryMake(allocator_, allocator_, args_.shaper);
+    if (!note) {
+        return Result<void>::Failure(note.Error());
     }
 
     note_ = Move(note.Value());
-    noteMarker_ = Move(marker.Value());
-    noteText_ = Move(text.Value());
-    note_->SetVisibility(ui::Visibility::Collapsed);
-    const float inset = ui::DefaultStyleMetrics().spacing.small;
-    Result<void> built = noteText_->SetLayoutOptions(0.0f, text::TextAlignment::Left, true);
-    if (built) {
-        built = note_->SetSpacing(inset);
-    }
-
-    if (built) {
-        built = note_->TryAddSlot(SharedPtr<ui::Element>(noteMarker_), ui::Auto);
-    }
-
-    if (built) {
-        built = note_->TryAddSlot(SharedPtr<ui::Element>(noteText_), ui::Fill(1.0f));
-    }
-
-    return built ? TryAddSlot(SharedPtr<ui::Element>(note_), ui::Auto) : Move(built);
+    const auto built = note_->Initialize();
+    return built ? TryAddSlot(SharedPtr<ui::Element>(note_), ui::Auto)
+                 : Result<void>::Failure(built.Error());
 }
 
 Result<void> FontPagesPanel::BuildList() noexcept {
@@ -350,7 +331,7 @@ Result<void> FontPagesPanel::Update() noexcept {
         updated = ReadIssues();
     }
 
-    return updated ? ShowNote() : Move(updated);
+    return updated ? note_->Show(issues_.general) : Move(updated);
 }
 
 Result<void> FontPagesPanel::ReadIssues() noexcept {
@@ -365,17 +346,6 @@ Result<void> FontPagesPanel::ReadIssues() noexcept {
     const auto font = borrowed ? borrowed.Value().Get() : Result<Font*>::Failure(borrowed.Error());
     return font ? CollectFontPageIssues(found.View(), font.Value()->prebaked, issues_)
                 : Result<void>::Failure(font.Error());
-}
-
-Result<void> FontPagesPanel::ShowNote() noexcept {
-    const FontIssueNotes& notes = issues_.general;
-    note_->SetVisibility(notes.IsEmpty() ? ui::Visibility::Collapsed : ui::Visibility::Visible);
-    if (auto shown = noteMarker_->Show(notes); !shown) {
-        return shown;
-    }
-
-    return ui::BindPlainLabel(*noteText_, args_.shaper, ui::BlankIfEmpty(notes.text),
-                              ui::NormalFontSize);
 }
 
 Result<void> FontPagesPanel::ShowTile(FontPageTile& tile, uint32 page) noexcept {

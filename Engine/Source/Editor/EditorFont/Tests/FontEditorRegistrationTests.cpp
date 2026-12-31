@@ -147,9 +147,10 @@ TEST(FontEditor_RegistersKindsAndEditors) {
     REQUIRE(fontSet != nullptr);
     CHECK(fontSet == registration.FontCommandSet() &&
           fontSet->Commands().Size() == editor::FontEditorCommandCount);
-    const StringView colors[] = {"Background", "Foreground"};
-    CHECK(shell.MenuHas(editor::FontEditorToolBarName, colors) &&
-          shell.MenuHas(editor::FontEditorAssetMenuName, colors));
+    const StringView fontMenu[] = {"Reimport", "BakeSettings", "Update",     "UpdateAll",
+                                   "Export",   "ExportAll",    "Background", "Foreground"};
+    CHECK(shell.MenuHas(editor::FontEditorToolBarName, fontMenu) &&
+          shell.MenuHas(editor::FontEditorAssetMenuName, fontMenu));
 
     // 두 번이면 AlreadyExists고, 다른 등록의 실패가 앞 등록을 건드리지 않는다.
     CHECK(registration.Register(shell.Shell(), {}).Error() == ErrorCode::AlreadyExists);

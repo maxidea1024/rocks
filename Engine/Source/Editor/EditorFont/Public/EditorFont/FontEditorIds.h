@@ -50,6 +50,9 @@ inline constexpr StringView FontEditorToolBarName = "AssetEditor.FontEditor.Tool
 inline constexpr StringView FontEditorAssetMenuName = "AssetEditor.FontEditor.MainMenu.Asset";
 // 미리보기 색을 고르는 묶음이다.
 inline constexpr StringView FontEditorPreviewSection = "FontPreview";
+// 다시 굽는 묶음과 페이지 파일의 묶음이다(Prebaked).
+inline constexpr StringView FontEditorBakeSection = "FontBake";
+inline constexpr StringView FontEditorPagesSection = "FontPages";
 
 // Font 창의 명령 셋이다. 사용자 단축키 파일이 id로 가리키므로 바꾸지 않는다.
 inline constexpr StringView FontEditorCommandSetName = "Strata.FontEditor";
@@ -58,6 +61,14 @@ inline constexpr uint64 FontEditorCommandDomain = 0x535452464F4E5445ull;
 // 미리보기의 배경색과 글자색을 고른다.
 inline constexpr Guid FontBackgroundColorCommand{FontEditorCommandDomain, 1};
 inline constexpr Guid FontForegroundColorCommand{FontEditorCommandDomain, 2};
-inline constexpr uint32 FontEditorCommandCount = 2;
+// 아래는 Prebaked 글꼴의 창에만 보인다. 앞의 둘은 다시 굽기다: 기록된 설정 그대로, 설정을 고쳐서.
+inline constexpr Guid FontReimportCommand{FontEditorCommandDomain, 3};
+inline constexpr Guid FontBakeSettingsCommand{FontEditorCommandDomain, 4};
+// 고른 페이지나 모든 페이지를 그림 파일로 바꾸고 내보낸다.
+inline constexpr Guid FontUpdatePageCommand{FontEditorCommandDomain, 5};
+inline constexpr Guid FontUpdateAllPagesCommand{FontEditorCommandDomain, 6};
+inline constexpr Guid FontExportPageCommand{FontEditorCommandDomain, 7};
+inline constexpr Guid FontExportAllPagesCommand{FontEditorCommandDomain, 8};
+inline constexpr uint32 FontEditorCommandCount = 8;
 
 } // namespace rocks::editor
