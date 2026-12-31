@@ -263,8 +263,8 @@ constexpr TextureNodePin TransformInputs[] = {
 
 constexpr TextureNodePin SplitOutputs[] = {ImagePin("R", "R"), ImagePin("G", "G"),
                                            ImagePin("B", "B"), ImagePin("A", "A")};
-constexpr TextureNodePin CombineInputs[] = {ImagePin("R", "R"), ImagePin("G", "G"),
-                                            ImagePin("B", "B"), ImagePin("A", "A", OpaqueWhite)};
+constexpr TextureNodePin CombineChannelsInputs[] = {
+    ImagePin("R", "R"), ImagePin("G", "G"), ImagePin("B", "B"), ImagePin("A", "A", OpaqueWhite)};
 
 constexpr TextureNodePin OutputInputs[] = {
     ImagePin("Image", "Image"),
@@ -405,7 +405,7 @@ constexpr TextureNodeType NodeTypes[] = {
     {"Texture.SplitChannels", TextureNodeOp::SplitChannels, "Split Channels", ChannelCategory,
      "break rgba", "Gives every channel as a gray image", ImageInputs, SplitOutputs},
     {"Texture.CombineChannels", TextureNodeOp::CombineChannels, "Combine Channels", ChannelCategory,
-     "make rgba pack orm", "Packs the red channels of four images into one", CombineInputs,
+     "make rgba pack orm", "Packs the red channels of four images into one", CombineChannelsInputs,
      ImageOutput},
 
     {"Texture.Output",
