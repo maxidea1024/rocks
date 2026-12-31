@@ -47,6 +47,7 @@
 #include "Shell/ShellMenuBar.h"
 #include "Shell/ShellMenus.h"
 #include "Shell/ShellOuterSubsystems.h"
+#include "Shell/ShellOutputFolder.h"
 #include "Shell/ShellSparksEditScripts.h"
 #include "Shell/ShellPanelWindows.h"
 #include "Shell/ShellPreviewText.h"
@@ -61,6 +62,7 @@
 #include "Shell/ShellPackageReclaim.h"
 #include "Shell/ShellMissingReferences.h"
 #include "Shell/ShellSaveContent.h"
+#include "Shell/ShellSelfTestPlan.h"
 #include "Shell/ShellSelfTestProject.h"
 #include "Shell/ShellSparksDebug.h"
 #include "Shell/ShellSparksDictionary.h"
@@ -125,6 +127,7 @@
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <Platform/Clock.h>
+#include <Core/FileError.h>
 #include <Platform/File.h>
 #include <PlatformWindow/Window.h>
 #include <Projects/ProjectPluginSet.h>
@@ -200,7 +203,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                  ShellSceneRendering& scenes, ShellTexturePreview& textures,
                  ShellExtensions& extensions, AssetKindRegistry& kinds, MenuRegistry& menus,
                  EditorCommands& commands, const ShellCommandSets& shellCommands,
-                 EditorNotifications& notifications, EditorWorldServices& worldServices) noexcept {
+                 EditorNotifications& notifications, EditorWorldServices& worldServices,
+                 ShellSelfTestPlan* selfTestPlan) noexcept {
     Allocator& allocator = *args.allocator;
     auto styles = MakeShellStyles(allocator);
     if (!styles) {
@@ -262,7 +266,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
             return ExitCode(ShellExit::ProjectOpenFailed);
         }
 
-        projectDirectory = SelfTestProjectDirectory;
+        projectDirectory = SelfTestProjectFolder();
         scratchProject = true;
     }
 
@@ -1934,7 +1938,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                      args.selfTest ? StringView("self-test") : StringView("snapshot"));
     }
 
-    if (args.selfTest) {
+    if (args.selfTest && selfTestPlan != nullptr) {
         return RunShellSelfTest(
             allocator, windows, *primary.Value(), content.Value(), panels, layout, outputLog,
             args.logs, menuBar, menus, extensions, assets, levels, commands, shortcuts,
@@ -1949,7 +1953,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
              .preferences = &lightingPreferences,
              .results = &lightingResults,
              .unbuilt = &unbuiltLighting},
-            {.majorTabs = majorTabs, .levelBar = menuBar, .homeBar = homeMenuBar}, assetBrowsing);
+            {.majorTabs = majorTabs, .levelBar = menuBar, .homeBar = homeMenuBar}, assetBrowsing,
+            *selfTestPlan);
     }
 
     if (args.snapshot) {
@@ -2069,11 +2074,79 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
         return ExitCode(ShellExit::InvalidArguments);
     }
 
+    const bool choosesChecks = !args.selfTestOnly.IsEmpty() || !args.selfTestSkip.IsEmpty() ||
+                               !args.selfTestPart.IsEmpty() || args.selfTestList;
+    if ((choosesChecks || !args.selfTestFolder.IsEmpty()) && !args.selfTest) {
+        Log::Error(LogEditorFramework,
+                   "--self-test-only, --self-test-skip, --self-test-part, --self-test-list and "
+                   "--self-test-folder need --self-test");
+        return ExitCode(ShellExit::InvalidArguments);
+    }
+
+    if (choosesChecks && args.homeTest) {
+        Log::Error(LogEditorFramework, "--home-test runs all of its checks; it cannot choose them");
+        return ExitCode(ShellExit::InvalidArguments);
+    }
+
+    if (auto folder = SetShellOutputFolder(args.selfTestFolder); !folder) {
+        Log::Error(LogEditorFramework, "The --self-test-folder path is too long ({Error})",
+                   ErrorCodeName(folder.Error()));
+        return ExitCode(ShellExit::InvalidArguments);
+    }
+
     // 게임 미리보기 언어는 설정에서 읽는다(Localization 8.4절 LZ3f3 — 호스트 계약).
     if (args.previewTextService != nullptr && args.settings == nullptr) {
         Log::Error(LogEditorFramework,
                    "The shell was given a game preview text service without settings");
         return ExitCode(ShellExit::InvalidArguments);
+    }
+
+    // 이름을 잘못 쓴 것을 장치를 만들기 전에 안다(16.15절). 실패 원인은 Make가 남긴다.
+    Optional<ShellSelfTestPlan> selfTestPlan;
+    if (args.selfTest && !args.homeTest) {
+        auto plan = ShellSelfTestPlan::Make(
+            *args.allocator, ShellSelfTestChecks(),
+            {.only = args.selfTestOnly, .skip = args.selfTestSkip, .part = args.selfTestPart},
+            args.projectDirectory.IsEmpty());
+        if (!plan) {
+            return ExitCode(ShellExit::InvalidArguments);
+        }
+
+        selfTestPlan.Emplace(Move(plan.Value()));
+        if (choosesChecks) {
+            selfTestPlan.Value().LogChosen();
+        }
+
+        if (args.selfTestList) {
+            return ExitCode(ShellExit::Success);
+        }
+
+        if (!args.selfTestType.IsEmpty() && !selfTestPlan.Value().IsChosen("Panels")) {
+            Log::Error(LogEditorFramework,
+                       "--self-test-type is only used by the Panels check, which was not chosen");
+            return ExitCode(ShellExit::InvalidArguments);
+        }
+    }
+
+    // 같은 폴더를 쓰는 두 self-test는 서로의 프로젝트를 지운다.
+    platform::FileLock selfTestLock;
+    if (args.selfTest) {
+        StringBuilder<> lockPath(*args.allocator);
+        const StringView folder = ShellOutputFolder();
+        lockPath.Append(folder).Append("/SelfTest.lock");
+        platform::FileStatus locked = platform::MakeDirectoryTree(
+            platform::PhysicalFileSystem(), folder.Data(), folder.ByteCount());
+        if (locked) {
+            locked = selfTestLock.Acquire(lockPath.View().Data(), lockPath.ByteCount(), 0);
+        }
+
+        if (!locked) {
+            Log::Error(LogEditorFramework,
+                       "Another self-test may be using '{Folder}' ({Error}); give this one its own "
+                       "--self-test-folder",
+                       folder, ErrorCodeName(FileErrorCode(locked)));
+            return ExitCode(ShellExit::InvalidArguments);
+        }
     }
 
     // 창을 띄우는 실행은 모니터별 DPI를 인식한다(UI 툴킷 19.2절). self-test·snapshot은 배율 1이다.
@@ -2113,7 +2186,8 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
     }
 
     // 렌더 lane과 그 자원이 모두 닫힌 뒤(종료 정리까지) 검증 오류를 센다.
-    const int32 exitCode = RunOnDevice(args, *created.Value());
+    const int32 exitCode = RunOnDevice(args, *created.Value(),
+                                       selfTestPlan.HasValue() ? &selfTestPlan.Value() : nullptr);
     const uint64 validationErrors = created.Value()->ValidationErrorCount();
     if (validationErrors == 0) {
         return exitCode;
@@ -2128,8 +2202,8 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
                : exitCode;
 }
 
-int32 EditorFrameworkModule::RunOnDevice(const EditorShellArgs& args,
-                                         graphics::Device& device) noexcept {
+int32 EditorFrameworkModule::RunOnDevice(const EditorShellArgs& args, graphics::Device& device,
+                                         ShellSelfTestPlan* selfTestPlan) noexcept {
     const bool headless = args.selfTest || args.snapshot;
     Allocator& allocator = *args.allocator;
 
@@ -2214,7 +2288,7 @@ int32 EditorFrameworkModule::RunOnDevice(const EditorShellArgs& args,
     }
 
     return RunWindows(args, renderer, font, scenes, textures, extensions_, kinds_, menus_,
-                      commands_, shellCommands_, notifications_, worldServices_);
+                      commands_, shellCommands_, notifications_, worldServices_, selfTestPlan);
 }
 
 EditorFrameworkModule::EditorFrameworkModule() noexcept
