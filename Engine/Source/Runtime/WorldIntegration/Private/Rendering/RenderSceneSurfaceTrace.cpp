@@ -110,7 +110,8 @@ Result<void> RenderSceneSubsystem::AppendSurfaceTraceDraws(
                               : Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    auto states = BuildSectionStates(arena, *primitive, EditorSectionsOf(component));
+    auto states = BuildSectionStates(arena, primitive->sceneMesh.Get(), primitive->mesh,
+                                     EditorSectionsOf(component), render::RenderSectionHidden);
     if (!states) {
         return Result<void>::Failure(states.Error());
     }

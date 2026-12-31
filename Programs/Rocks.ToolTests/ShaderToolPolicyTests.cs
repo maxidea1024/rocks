@@ -221,7 +221,7 @@ internal static class ShaderToolPolicyTests
         Verify.That(plugin.Count == 1 && plugin[0].Rule == "release-developer-module" && plugin[0].Module == "Importer",
             "plugin Developer module reached by a Release target escaped: " + string.Join('\n', plugin));
 
-        // UncookedOnly 모듈(플러그인의 머티리얼 노드 등)도 출시 실행 파일에 들어가지 않는다(3.3절 개정 56).
+        // UncookedOnly 모듈(플러그인의 머티리얼 노드 등)도 출시 실행 파일에 들어가지 않는다(3.3절 개정 63).
         NativeModuleInput[] uncooked = [.. modules, importer with { Type = Rocks.Build.Descriptors.ModuleType.UncookedOnly }];
         IReadOnlyList<ReleaseViolation> nodes = ReleaseExclusion.Analyze(uncooked, ReleaseExclusion.DeveloperModules(uncooked),
             [("Game", ["Game", "Importer"])], NativePlatform.Windows);

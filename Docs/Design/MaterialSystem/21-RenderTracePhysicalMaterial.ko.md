@@ -63,7 +63,7 @@ UE의 결함 여섯은 옮기지 않는다.
 - **단계로 시작.** 에디터, Sandbox, `asset-cook`은 실행 파일에 링크된 모듈을 `loadingPhase` 순서로 모두 시작한다. `asset-cook`은 셰이더 타입 등록부를 채우려고 프로젝트를 열기 전에 한다. 링크만 하면 등록된다.
 - **프로젝트의 목록으로 시작.** 그 밖의 에셋 명령과 에셋 원천 세션은 에셋 타입 모듈과 프로젝트가 켠 플러그인의 모듈만 시작한다(`ProjectPluginModules`). 이 목록은 Runtime·ClientOnly·ServerOnly 모듈뿐이었다.
 
-그래서 모듈 종류 `UncookedOnly`([BuildTargets 3.3절](../BuildTargets/03-Design/03.03-ModuleTypes.ko.md), 개정 56)를 더하고 `StartsWithProject`가 받는다. UE가 에디터 노드 모듈에 쓰라고 정한 종류다. Developer 모듈은 지금처럼 뺀다: 임포터는 호스트가 등록한다.
+그래서 모듈 종류 `UncookedOnly`([BuildTargets 3.3절](../BuildTargets/03-Design/03.03-ModuleTypes.ko.md), 개정 63)를 더하고 `StartsWithProject`가 받는다. UE가 에디터 노드 모듈에 쓰라고 정한 종류다. Developer 모듈은 지금처럼 뺀다: 임포터는 호스트가 등록한다.
 
 임포터의 기술자에 `"loadingPhase": "None"`을 적고 Developer 모듈을 모두 받는 안은 버렸다. 에디터는 `GltfImporter`와 `UsdImporter`를 단계로 시작하고, 두 모듈은 그때 자기 임포터를 `AssetImporterSetRegistry`에 올린다. `None`이면 에디터에서 glTF와 USD 가져오기가 사라진다.
 

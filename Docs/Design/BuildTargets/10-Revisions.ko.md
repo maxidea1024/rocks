@@ -60,4 +60,4 @@
 | 56 | 2026-12-31 | 3.8절: macOS `Modular` 링크는 `-Wl,-dead_strip_dylibs`로 쓰지 않는 엔진 모듈의 import를 뺀다. 규칙이 선언한 시스템 라이브러리·framework는 `-needed-l`·`-needed_framework`로 남긴다 |
 | 57 | 2026-12-31 | 3.8절: 정의가 .cpp에만 있는 공개 함수 템플릿은 명시적 인스턴스 대신 명시적 특수화로 export한다. macOS dyld가 `RTLD_LOCAL`로 연 라이브러리의 weak 심볼을 찾지 못한다 |
 | 58 | 2026-12-31 | 3.5절: binary 라이브러리 `build` 출처의 `redist` 파일과 `RedistributableRoot`(하위 폴더를 지키는 복사), `build.scripts`의 `.cpp`. 3.10절 4항: 쿠커 모듈 집합의 예외 `WebBrowserChromium`·`Cef`. 첫 사용처는 CEF([UI 툴킷](../UiToolkit/54-WebBrowser.ko.md) 54장). |
-| 59 | 2026-12-31 | 3.3절: 모듈 type `UncookedOnly`(UE와 같은 이름). 에디터 데이터가 있는 타깃에만 들어가고, 프로젝트를 여는 도구가 Runtime 모듈처럼 시작한다(3.10절 2항). 플러그인의 머티리얼 노드 모듈용이다 |
+| 63 | 2026-12-31 | 3.3절: 모듈 type `UncookedOnly`(UE와 같은 이름). 에디터 데이터가 있는 타깃에만 들어가고, 프로젝트를 여는 도구가 Runtime 모듈처럼 시작한다(3.10절 2항). 플러그인의 머티리얼 노드 모듈용이다 |

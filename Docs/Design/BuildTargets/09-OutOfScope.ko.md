@@ -6,7 +6,7 @@
 |---|---|
 | `BuildSettingsVersion`·`IncludeOrderVersion`(템플릿 `DefaultBuildSettings = V7`, `IncludeOrderVersion = Unreal5_8`) | 하위 호환용 버전 스위치다. Rocks는 하위 호환을 두지 않는다 |
 | 모듈 type `RuntimeNoCommandlet`·`EditorNoCommandlet`·`ClientOnlyNoCommandlet` | commandlet이 에디터 실행 파일 안에서 도는 UE 구조용이다. Rocks commandlet은 별도 Program이다 |
-| 모듈 type `CookedOnly`, 타깃의 `bBuildRequiresCookedData` | 쿠킹 데이터 요구를 타깃 축으로 두지 않는다(3.4절 로드). `UncookedOnly`는 에디터 데이터가 있는 타깃으로 판정한다(3.3절, 개정 56) |
+| 모듈 type `CookedOnly`, 타깃의 `bBuildRequiresCookedData` | 쿠킹 데이터 요구를 타깃 축으로 두지 않는다(3.4절 로드). `UncookedOnly`는 에디터 데이터가 있는 타깃으로 판정한다(3.3절, 개정 63) |
 | 모듈 type `Program`·UE `Developer`(Editor·Program 전용)·`RuntimeAndProgram`·`EditorAndProgram` | Program 전용 모듈은 Program 타깃만 참조하면 된다. 나머지는 3.3절 대응표로 합쳤다 |
 | 모듈 기술자의 `TargetAllowList`·`ProgramAllowList`·`GameTargetAllowList`·`PlatformArchitectureAllowList` 등 | 모듈 type과 `platforms`로 나타낸다. 필요가 생기면 BD12와 같은 허용 목록으로 더한다 |
 | 플러그인 기술자의 `SupportedPrograms`(Program 타깃은 목록에 없는 플러그인을 뺀다 — `UEBuildTarget.cs:5904-5909`) | 켠 플러그인의 모듈은 Program 타깃에도 지금처럼 빌드된다(타깃이 참조한 모듈만 링크된다). Program이 플러그인 모듈을 쓰는지는 타깃의 모듈 참조가 정한다 |
