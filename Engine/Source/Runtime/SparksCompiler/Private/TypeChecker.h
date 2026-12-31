@@ -2,6 +2,7 @@
 
 #include <Core/Text/Json.h>
 
+#include "LanguageNames.h"
 #include "NameBinder.h"
 #include "TypeFacts.h"
 
@@ -222,6 +223,11 @@ private:
     // package가 dependency에 (전이로) 의존하는지다.
     bool DependsOn(uint32 package, uint32 dependency) noexcept;
     bool HasChanged(uint32 field) const noexcept;
+    // 필드 field의 이벤트 이름 name이 원소 이벤트(`ItemAdded` 등, SL 14.2절)이면 그 종류다. 표준
+    // 복제 컨테이너 필드에만 있다.
+    BytecodeElementEvent ElementEventOf(uint32 field, StringView name) const noexcept;
+    // 검사를 마친 handler 경로의 원소 이벤트 종류다(다른 이벤트는 None).
+    BytecodeElementEvent HandlerElementEvent(uint32 module, uint32 path) const noexcept;
     // handler 경로 마디 segment가 이벤트 멤버가 있는 prelude 값(`CVars`)인지다. 그 원천의
     // `Changed`는 필드 바뀜이 아니라 언어 이벤트다(21-EI5d 25.6절 d3-D1).
     bool IsPreludeEventSource(uint32 module, uint32 segment) const noexcept;
@@ -436,10 +442,10 @@ private:
         NetStructState state = NetStructState::Unknown; // netStructs_의 기억 표지
         uint32 culprit = NoType;                        // obstacle을 만든 타입
     };
-    bool IsNetContainer(uint32 value) const noexcept;
     bool IsNetKey(uint32 type) const noexcept;
     // null을 스스로 나타내는 참조인지다(`T?`여도 따로 보내는 bit가 없다).
     bool IsNullableReference(uint32 value) const noexcept;
+    // 표준 복제 컨테이너는 기록 하나의 크기를 돌려준다(전체는 CheckNetCollection).
     // count는 type이 컨테이너일 때의 원소 상한, textBytes는 문자열 하나의 byte 상한이다.
     // predicted는 `Predicted` 필드 안인지다(엔진이 실수를 온전한 정밀도로 둔다 — struct 멤버까지
     // 이어진다).
@@ -455,6 +461,13 @@ private:
     // 저장 가능 판정을 지난 `@net` 필드의 모양(S1002)과 컨테이너 크기(S1012)다.
     void CheckNetField(const CheckContext& context, uint32 declaration, uint32 at,
                        uint32 type) noexcept;
+    // 표준 복제 컨테이너 필드의 원소 하나와 전체의 크기다(S1012).
+    void CheckNetCollection(const CheckContext& context, uint32 at, uint32 type,
+                            const NetFieldAttribute& attribute, bool readable) noexcept;
+    // 표준 복제 컨테이너 필드가 빈 생성식으로 시작하지 않는다(S1011).
+    void ReportNetStart(const CheckContext& context, uint32 at, uint32 type) noexcept;
+    // 표준 복제 컨테이너를 쓸 수 있는 자리(S1011 — CheckNetContainers.cpp)다.
+    void CheckNetContainers(uint32 module) noexcept;
     // 클래스 사슬의 `@net` 필드 수와 그룹 수다(S1012 — 넘게 만든 클래스에서 한 번).
     void CheckNetClassLimits(const CheckContext& context, uint32 symbol) noexcept;
     // 권한 시험(`Owner.HasAuthority`, Actor의 `HasAuthority`, 그것을 한 항으로 둔 `&&`)인지다.
@@ -584,6 +597,15 @@ private:
     bool IsEnumType(uint32 type) const noexcept;
     bool IsVector(uint32 type) const noexcept;
     bool IsLanguage(uint32 type, StringView name) const noexcept;
+    // 컨테이너 타입의 모양이다(`?` 여부는 보지 않는다. 다른 타입은 kind가 None이다).
+    CollectionInfo CollectionOf(uint32 type) const noexcept;
+    bool IsCollection(uint32 type) const noexcept {
+        return CollectionOf(type).kind != CollectionKind::None;
+    }
+    // 원소마다 복제하는 컨테이너(`NetArray<T>` 등)인지다.
+    bool IsNetCollection(uint32 type) const noexcept {
+        return CollectionOf(type).net;
+    }
     bool IsDerived(uint32 type, uint32 base) const noexcept;
     bool IsAssignable(uint32 from, uint32 to) noexcept;
     bool IsEquatable(uint32 type) const noexcept;

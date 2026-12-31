@@ -1,0 +1,40 @@
+struct Item {
+    var Count: int = 0;
+}
+
+class Bag : ScriptableComponent {
+    @net let Items = NetArray<Item>();
+    @net(MaxCount: 4) let Order = NetList<int>();
+    @net let Score = NetMap<string, int>();
+    @net let Marks = NetSet<int>();
+
+    fn Use() {
+        Items.Add(Item());
+        Items[0].Count += 1;
+        Items.RemoveAt(0);
+        Order.Insert(0, 1);
+        Score["a"] = 1;
+        _ = Marks.Add(2);
+        for (item in Order) {
+            _ = item;
+        }
+    }
+
+    on Items.ItemAdded(item: Item) {
+        _ = item;
+    }
+
+    on Order.ItemRemoved() {
+    }
+
+    on Score.ItemChanged(key: string, value: int) {
+        _ = key;
+        _ = value;
+    }
+
+    on Marks.Reset() {
+    }
+
+    on Marks.Changed() {
+    }
+}

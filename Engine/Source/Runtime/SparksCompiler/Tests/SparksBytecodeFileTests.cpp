@@ -440,7 +440,7 @@ TEST(SparksBytecodeFile_RoundTripIsByteIdentical) {
     CHECK(same);
     StringBuilder<4096> dump(allocator);
     REQUIRE(AppendBytecodeDump(dump, loaded));
-    CHECK(dump.View().StartsWith("module \"Main\"\ncompiler \"sparks 0.5.0\"\nprofile full\n"));
+    CHECK(dump.View().StartsWith("module \"Main\"\ncompiler \"sparks 0.6.0\"\nprofile full\n"));
     CHECK(dump.View().Contains("SWITCH"));
     CHECK(dump.View().Contains("LOADK"));
 }
@@ -1569,6 +1569,102 @@ TEST(SparksBytecodeFile_NetFieldTable) {
         Array<uint8> bad(allocator);
         REQUIRE(WriteBytecodeFile(changed, bad));
         CHECK(ReadError(allocator, bad.View()) == Bad);
+    }
+}
+
+// 원소 이벤트 handler(형식 28 — ScriptRuntime 56장 7b-D27): 종류가 왕복에 남고, verifier는 감시
+// 필드의 타입과 어긋나는 종류·이름·참조·재진입을 거부한다.
+TEST(SparksBytecodeFile_ElementHandlers) {
+    constexpr StringView Source = R"(class Bag : Actor {
+    @net let Items = NetArray<int>();
+    @net let Marks = NetSet<int>();
+    @net let Score = NetMap<string, int>();
+    var Plain: Array<int> = [];
+
+    on Items.ItemRemoved(item: int) { _ = item; }
+    on Items.ItemAdded(item: int) { _ = item; }
+    on Score.ItemChanged(key: string) { _ = key; }
+    on Marks.Reset() {}
+    on Marks.Changed() {}
+    on Plain.Changed() {}
+}
+)";
+    SystemAllocator allocator;
+    Array<uint8> file(allocator);
+    REQUIRE(CompileFile(allocator, file, Source));
+    BytecodeModule loaded(allocator);
+    BytecodeRejection rejection;
+    REQUIRE(ReadBytecodeFile(file.View(), loaded, rejection));
+    enum Entry : usize {
+        Removed,
+        Added,
+        Changed,
+        Reset,
+        Whole,
+        Other
+    };
+    REQUIRE(loaded.handlers.Size() == Other + 1);
+    constexpr BytecodeElementEvent Expected[] = {
+        BytecodeElementEvent::Removed, BytecodeElementEvent::Added, BytecodeElementEvent::Changed,
+        BytecodeElementEvent::Reset,   BytecodeElementEvent::None,  BytecodeElementEvent::None};
+    for (usize at = 0; at < loaded.handlers.Size(); ++at) {
+        CHECK(loaded.handlers[at].element == Expected[at]);
+        CHECK(loaded.handlers[at].eventRef == NoBytecodeIndex);
+    }
+
+    Array<uint8> again(allocator);
+    REQUIRE(WriteBytecodeFile(loaded, again));
+    REQUIRE(again.Size() == file.Size());
+    bool same = true;
+    for (usize index = 0; index < file.Size(); ++index) {
+        same = same && file[index] == again[index];
+    }
+
+    CHECK(same);
+    auto withEntry = [&](usize at, auto&& change) noexcept {
+        BytecodeModule module(allocator);
+        BytecodeRejection read;
+        if (!ReadBytecodeFile(file.View(), module, read)) {
+            return BytecodeLoadError::Truncated;
+        }
+
+        change(module, module.handlers[at]);
+        return VerifyBytecode(module).error;
+    };
+    constexpr BytecodeLoadError Bad = BytecodeLoadError::BadTable;
+    using Module = BytecodeModule;
+    using Handler = BytecodeHandler;
+    CHECK(withEntry(Added, [](Module&, Handler&) noexcept {}) == BytecodeLoadError::None);
+    // 정의 밖 종류, 이름과 다른 종류, 종류와 다른 이름.
+    CHECK(withEntry(Added, [](Module&, Handler& h) noexcept {
+              h.element = BytecodeElementEvent::Count;
+          }) == Bad);
+    CHECK(withEntry(Added, [](Module&, Handler& h) noexcept {
+              h.element = BytecodeElementEvent::Removed;
+          }) == Bad);
+    CHECK(withEntry(Added, [](Module& m, Handler& h) noexcept {
+              h.event = m.handlers[Whole].event;
+          }) == Bad);
+    // 이벤트 참조, 재진입 표시, 빈 경로.
+    CHECK(withEntry(Added, [](Module&, Handler& h) noexcept { h.eventRef = 0; }) == Bad);
+    CHECK(withEntry(Added, [](Module&, Handler& h) noexcept {
+              h.reentry = BytecodeReentry::Restart;
+          }) == Bad);
+    CHECK(withEntry(Added, [](Module&, Handler& h) noexcept { h.pathCount = 0; }) == Bad);
+    // NetSet에는 바뀐 원소가 없고, 보통 배열에는 원소 이벤트가 없다.
+    CHECK(withEntry(Changed, [](Module& m, Handler& h) noexcept {
+              h.firstPath = m.handlers[Reset].firstPath;
+          }) == Bad);
+    CHECK(withEntry(Added, [](Module& m, Handler& h) noexcept {
+              h.firstPath = m.handlers[Other].firstPath;
+          }) == Bad);
+    // 파일의 정의 밖 종류는 읽을 때 거부한다.
+    BytecodeModule broken(allocator);
+    REQUIRE(ReadBytecodeFile(file.View(), broken, rejection));
+    broken.handlers[Added].element = BytecodeElementEvent::Count;
+    Array<uint8> hostile(allocator);
+    if (WriteBytecodeFile(broken, hostile)) {
+        CHECK(ReadError(allocator, hostile.View()) == Bad);
     }
 }
 

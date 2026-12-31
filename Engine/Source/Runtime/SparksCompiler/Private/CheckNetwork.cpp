@@ -14,7 +14,6 @@ namespace {
 constexpr StringView StorablePreludeTypes[] = {"Rotator", "Color",       "Transform", "Tag",
                                                "TagSet",  "InputAction", "Soft",      "Row",
                                                "Clock",   "Class",       "mat4"};
-constexpr StringView StorableContainers[] = {"Array", "Map", "Set"};
 
 // 타입별 판정 기억 표의 상태다(타입마다 객체 허용 여부 둘).
 enum StorableState : uint8 {
@@ -72,11 +71,7 @@ bool TypeChecker::ComputeStorable(uint32 value, bool objects) noexcept {
             }
         }
 
-        for (const StringView name : StorableContainers) {
-            if (entry.name != name) {
-                continue;
-            }
-
+        if (CollectionOfName(entry.name).kind != CollectionKind::None) {
             const TypeEntry& shape = c.types_[value];
             for (uint32 index = 0; index < shape.argumentCount; ++index) {
                 if (!IsStorableType(c.typeArguments_[shape.firstArgument + index], objects)) {

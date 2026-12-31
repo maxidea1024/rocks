@@ -316,7 +316,12 @@ uint32 BytecodeEncoder::SymbolRef(BytecodeRefKind kind, uint32 symbol, uint32 ty
     }
 
     if (entry.owner != NoSymbol && entry.owner < c_.symbols_.Size()) {
-        name.Append(c_.symbols_[entry.owner].name).Append(".");
+        // `NetMap`·`NetSet`은 `Map`·`Set` 버퍼라 그 함수를 부른다(ScriptRuntime 56장 7b-D28).
+        const StringView owner = c_.symbols_[entry.owner].name;
+        const CollectionInfo collection = CollectionOfName(owner);
+        const bool shared = kind == BytecodeRefKind::LanguageFunction && collection.net &&
+                            collection.kind != CollectionKind::List;
+        name.Append(shared ? collection.plain : owner).Append(".");
     }
 
     name.Append(entry.name);
@@ -546,14 +551,18 @@ void BytecodeEncoder::AppendDescriptor(StringBuilderBase& out, uint32 type) noex
         auto argument = [&](uint32 index) noexcept {
             AppendDescriptor(out, c_.typeArguments_[shape.firstArgument + index]);
         };
-        if ((name == "Array" || name == "Set") && shape.argumentCount == 1) {
-            out.Append(name == "Array" ? "A<" : "S<");
+        const CollectionInfo collection = CollectionOfName(name);
+        if ((collection.kind == CollectionKind::List || collection.kind == CollectionKind::Set) &&
+            shape.argumentCount == 1) {
+            out.Append(collection.kind == CollectionKind::Set ? "S<"
+                       : collection.net                       ? "N<"
+                                                              : "A<");
             argument(0);
             out.Append(">");
             return;
         }
 
-        if (name == "Map" && shape.argumentCount == 2) {
+        if (collection.kind == CollectionKind::Map && shape.argumentCount == 2) {
             out.Append("M<");
             argument(0);
             out.Append(",");
@@ -2472,9 +2481,12 @@ void BytecodeEncoder::EncodeNew(const IrInstruction& i) noexcept {
         return;
     }
     case IrNewCollection: {
-        const bool map = checker_.IsLanguage(checker_.NonOptional(type), "Map");
-        const bool set = checker_.IsLanguage(checker_.NonOptional(type), "Set");
-        const Opcode op = map ? Opcode::NewM : set ? Opcode::NewSet : Opcode::NewA;
+        const CollectionInfo collection = checker_.CollectionOf(type);
+        const bool map = collection.kind == CollectionKind::Map;
+        const Opcode op = map                                      ? Opcode::NewM
+                          : collection.kind == CollectionKind::Set ? Opcode::NewSet
+                          : collection.net                         ? Opcode::NewNa
+                                                                   : Opcode::NewA;
         Word(EncodeABx(op, Phys(i.a), Bx(TypeRef(type))), span);
         if (map) {
             for (uint32 pair = 0; pair + 1 < i.c; pair += 2) {

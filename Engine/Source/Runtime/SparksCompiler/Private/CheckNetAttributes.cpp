@@ -32,7 +32,6 @@ enum NetArgument : uint32 {
 
 constexpr StringView NetArgumentNames[NetArgumentCount] = {
     "Group", "Min", "Max", "Precision", "MaxCount", "MaxElementBytes"};
-constexpr StringView NetContainers[] = {"Array", "Map", "Set"};
 
 constexpr StringView RpcTargets[] = {"Server", "AllClients", "OwnerClient"};
 constexpr StringView RpcReliability[] = {"Reliable", "Unreliable"};
@@ -227,6 +226,14 @@ void TypeChecker::CheckNetArguments(const CheckContext& context, uint32 declarat
                     return;
                 }
 
+                if (IsNetCollection(type)) {
+                    ReportAttributeArgument(context, argument,
+                                            "'Predicted' cannot be used on 'NetArray', 'NetList', "
+                                            "'NetMap' and 'NetSet' fields.",
+                                            "Remove 'Predicted'.");
+                    return;
+                }
+
                 predicted = true;
                 continue;
             }
@@ -297,16 +304,10 @@ void TypeChecker::CheckNetArguments(const CheckContext& context, uint32 declarat
 
             break;
         case NetMaxCount: {
-            bool counted = type == NoType || type == stringType_;
-            for (const StringView container : NetContainers) {
-                counted = counted || IsLanguage(type, container);
-            }
-
-            if (!counted) {
-                ReportAttributeArgument(
-                    context, argument,
-                    "'MaxCount' is only for 'string', 'Array', 'Map' and 'Set' fields.",
-                    "Remove 'MaxCount:'.");
+            if (type != NoType && type != stringType_ && !IsCollection(type)) {
+                ReportAttributeArgument(context, argument,
+                                        "'MaxCount' is only for 'string' and container fields.",
+                                        "Remove 'MaxCount:'.");
                 return;
             }
 
@@ -319,10 +320,10 @@ void TypeChecker::CheckNetArguments(const CheckContext& context, uint32 declarat
             break;
         }
         case NetMaxElementBytes: {
-            const bool map = type != NoType && IsLanguage(type, "Map");
+            const bool map = CollectionOf(type).kind == CollectionKind::Map;
             const bool holdsText =
                 type == NoType ||
-                (IsNetContainer(type) &&
+                (IsCollection(type) &&
                  (Argument(type, 0) == stringType_ || (map && Argument(type, 1) == stringType_)));
             if (!holdsText) {
                 ReportAttributeArgument(context, argument,

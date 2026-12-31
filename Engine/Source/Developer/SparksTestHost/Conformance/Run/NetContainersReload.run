@@ -1,0 +1,15 @@
+# Hot reload of standard replicated containers (ScriptRuntime 56.6 7b-D30, D31): elements keep their ids and values when their
+# struct changes, no element events come from the reload itself, a field whose container kind changed starts from its
+# initializer, and a list already past a smaller 'MaxCount' still shrinks and changes but does not grow.
+new #1 Bag
+hook #1 Enable
+Bag.Fill(#1)
+fields #1
+reload v2 keep
+fields #1
+Bag.Fill(#1)
+Bag.Grow(#1)
+Bag.Shrink(#1)
+fields #1
+detach #1
+close

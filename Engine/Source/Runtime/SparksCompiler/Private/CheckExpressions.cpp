@@ -611,6 +611,8 @@ ExpressionValue TypeChecker::CheckIdentifier(const CheckContext& context, uint32
 
     if (value.kind != ExpressionValue::Kind::Function &&
         value.kind != ExpressionValue::Kind::Error &&
+        !(value.kind == ExpressionValue::Kind::TypeName &&
+          CollectionOfName(compilation_.symbols_[symbol].name).net) &&
         RejectTypeArguments(context, compilation_.trees_[context.module].Child(node, 0),
                             compilation_.symbols_[symbol].name)) {
         return ExpressionValue{};
@@ -1379,10 +1381,11 @@ ExpressionValue TypeChecker::JudgeIndex(const CheckContext& context, uint32 node
 
     uint32 key = NoType;
     uint32 element = NoType;
-    if (IsLanguage(type, "Array")) {
+    const CollectionKind collection = CollectionOf(type).kind;
+    if (collection == CollectionKind::List) {
         key = intType_;
         element = Argument(type, 0);
-    } else if (IsLanguage(type, "Map")) {
+    } else if (collection == CollectionKind::Map) {
         key = Argument(type, 0);
         element = Argument(type, 1);
     } else {
@@ -1658,6 +1661,12 @@ ExpressionValue TypeChecker::CheckCollectionValue(const CheckContext& context, u
     const bool isArray = IsLanguage(target, "Array");
     const bool isSet = IsLanguage(target, "Set");
     const bool isMap = IsLanguage(target, "Map");
+    if (IsNetCollection(target)) {
+        ReportNetStart(context, node, target);
+        checkElements();
+        return result;
+    }
+
     if (expected != NoType && !isArray && !isSet && !isMap) {
         StringBuilder<CompilationMessageInlineBytes> message(allocator_);
         message.Append("A collection literal cannot be used as '");

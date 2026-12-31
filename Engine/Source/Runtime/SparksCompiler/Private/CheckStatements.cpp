@@ -352,6 +352,7 @@ void TypeChecker::CheckModule(uint32 module) noexcept {
             CheckAttributes(module); // 3.13절 S0620–S0623(attribute 인자의 const 사용을 표시한다)
             CheckResources(module);  // 3.14절 S0901–S0905
             CheckNetwork(module);    // 3.15절 S1001·S1002
+            CheckNetContainers(module); // 14.2절 S1011
         }
 
         CheckUnusedImports(module); // 3.11절 S0714
@@ -810,9 +811,10 @@ void TypeChecker::CheckForHead(const CheckContext& context, uint32 node) noexcep
         const ExpressionValue iterable = Check(context, iterableNode, NoType);
         if (iterable.kind != K::Error && RequireValue(context, iterable, iterableNode)) {
             const uint32 type = Materialize(context, iterable, iterableNode);
-            const bool array = IsLanguage(type, "Array") && !IsOptional(type);
-            const bool map = IsLanguage(type, "Map") && !IsOptional(type);
-            const bool set = IsLanguage(type, "Set") && !IsOptional(type);
+            const CollectionKind collection = CollectionOf(type).kind;
+            const bool array = collection == CollectionKind::List;
+            const bool map = collection == CollectionKind::Map;
+            const bool set = collection == CollectionKind::Set;
             if (IsOptional(type)) {
                 Report(context, DiagnosticCode::MayBeNull, iterableNode,
                        "The value may be null, so it cannot be iterated.", "",

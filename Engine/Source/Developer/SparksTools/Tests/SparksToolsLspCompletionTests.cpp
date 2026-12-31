@@ -234,6 +234,11 @@ constexpr LspCompletionProbe LspCompletionProbes[] = {
     {"context name RpcTime", "@@body", "_ = RpcT|;"},
     {"core: net arguments", "@@member", "@net(|) var Extra = 0;", true},
     {"net arguments of a struct field", "@@top", "struct Pack { @net(|) var Extra = 0; }"},
+    {"net container members", "@@member", "@net let Bag = NetArray<int>(); fn Use2() { Bag.|; }"},
+    {"on net container field", "@@member", "@net let Bag = NetArray<Guard>(); on Bag.|"},
+    {"on net set field", "@@member", "@net let Bag = NetSet<int>(); on Bag.|"},
+    {"on net container of a field", "@@member", "@net let Bag = NetMap<int, int>(); on Next.Bag.|"},
+    {"net container names", "@@member", "@net let Bag = Net|"},
 };
 
 // 사례 원문과 커서 위치다.
@@ -542,6 +547,10 @@ Loc 9 4Loc | Loc
 Log 9 4Log | Log
 Map 7 4Map | type Map<K, V>
 Math 9 4Math | Math
+NetArray 7 4NetArray | type NetArray<T>
+NetList 7 4NetList | type NetList<T>
+NetMap 7 4NetMap | type NetMap<K, V>
+NetSet 7 4NetSet | type NetSet<T>
 NextFixedTick 3 4NextFixedTick | async fn NextFixedTick()
 NextTick 3 4NextTick | async fn NextTick()
 Object 7 4Object | type Object
@@ -1046,6 +1055,36 @@ MaxCount: 10 1MaxCount: | The most string bytes or container elements sent. A lo
 MaxElementBytes: 10 1MaxElementBytes: | The most bytes of each string in the container. 1024 when omitted.
 Min: 10 1Min: | The smallest value sent. Written together with 'Max:'.
 Precision: 10 1Precision: | The step to which float and 'vec3' values are rounded when sent.
+== net container members
+Add 2 1Add | fn NetArray.Add(T)
+Clear 2 1Clear | fn NetArray.Clear()
+Contains 2 1Contains | fn NetArray.Contains(T): bool
+Count 10 1Count | let NetArray.Count: int
+IndexOf 2 1IndexOf | fn NetArray.IndexOf(T): int?
+Remove 2 1Remove | fn NetArray.Remove(T): bool
+RemoveAt 2 1RemoveAt | fn NetArray.RemoveAt(int)
+== on net container field
+Changed 23 1Changed | event Changed
+ItemAdded 23 1ItemAdded | event ItemAdded
+ItemChanged 23 1ItemChanged | event ItemChanged
+ItemRemoved 23 1ItemRemoved | event ItemRemoved
+Reset 23 1Reset | event Reset
+== on net set field
+Changed 23 1Changed | event Changed
+ItemAdded 23 1ItemAdded | event ItemAdded
+ItemRemoved 23 1ItemRemoved | event ItemRemoved
+Reset 23 1Reset | event Reset
+== on net container of a field
+Changed 23 1Changed | event Changed
+ItemAdded 23 1ItemAdded | event ItemAdded
+ItemChanged 23 1ItemChanged | event ItemChanged
+ItemRemoved 23 1ItemRemoved | event ItemRemoved
+Reset 23 1Reset | event Reset
+== net container names
+NetArray 7 4NetArray | type NetArray<T>
+NetList 7 4NetList | type NetList<T>
+NetMap 7 4NetMap | type NetMap<K, V>
+NetSet 7 4NetSet | type NetSet<T>
 )";
 
 } // namespace

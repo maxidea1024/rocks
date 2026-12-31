@@ -425,15 +425,8 @@ uint32 NameBinder::LookupTypePath(const BodyContext& context, uint32 path) noexc
 
         const uint32 language = FindName(SpaceKey(NameSpaceKind::Language, 0), first);
         if (language != NoSymbol && c.symbols_[language].kind == SymbolKind::PreludeType) {
-            // 이름만 예약한 타입(`WorldPosition`).
             if (context.reportUnknown) {
-                StringBuilder<CompilationMessageInlineBytes> message(allocator_);
-                message.AppendFormat("Type '{}' is reserved for a future engine type.", first);
-                if (Succeeded(message)) {
-                    Report(DiagnosticCode::UnknownType, source, firstSpan, message.View(),
-                           "The name is reserved, but the engine does not provide the type yet.",
-                           "Use another type.");
-                }
+                ReportReservedType(source, firstSpan, first);
             }
 
             return NoSymbol;
@@ -510,6 +503,16 @@ uint32 NameBinder::LookupTypePath(const BodyContext& context, uint32 path) noexc
     }
 
     return NoSymbol;
+}
+
+void NameBinder::ReportReservedType(SourceId source, SourceSpan span, StringView name) noexcept {
+    StringBuilder<CompilationMessageInlineBytes> message(allocator_);
+    message.AppendFormat("Type '{}' is reserved for a future engine type.", name);
+    if (Succeeded(message)) {
+        Report(DiagnosticCode::UnknownType, source, span, message.View(),
+               "The name is reserved, but the engine does not provide the type yet.",
+               "Use another type.");
+    }
 }
 
 uint32 NameBinder::ResolveTypeNode(const BodyContext& context, uint32 typeNode) noexcept {

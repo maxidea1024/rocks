@@ -106,6 +106,11 @@ ROCKS_SPARKSCOMPILER_API StringView LanguageOwnedNameAt(uint32 index) noexcept;
 ROCKS_SPARKSCOMPILER_API uint32 ReservedNameCount() noexcept;
 ROCKS_SPARKSCOMPILER_API StringView ReservedNameAt(uint32 index) noexcept;
 
+// 표준 복제 컨테이너 타입(`NetArray` 등)의 원소 이벤트 이름이다(`ItemAdded` — SL 14.2절). index가
+// 끝을 넘었거나 다른 타입이면 빈 글자다.
+//   for (uint32 at = 0; !ElementEventAt("NetMap", at).IsEmpty(); ++at) { ... }
+ROCKS_SPARKSCOMPILER_API StringView ElementEventAt(StringView typeName, uint32 index) noexcept;
+
 // 언어 이름 심볼(BuiltinType·PreludeType·PreludeValue)이 원문에 쓸 수 있는 이름인지다: 이름만
 // 예약한 타입(`WorldPosition` — S0318)과 언어 이름 표 밖의 타입(문맥 이름 `Time`의 타입)은
 // 거짓이다. 다른 종류의 심볼은 참이다.

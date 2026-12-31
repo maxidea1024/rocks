@@ -1,0 +1,22 @@
+struct Wide {
+    @net(MaxCount: 200) var Text: string = "";
+}
+
+class Fits : ScriptableComponent {
+    @net let Default = NetArray<int>();
+    @net(MaxCount: 65535) let Most = NetArray<bool>();
+    @net(MaxCount: 1044) let Largest = NetMap<int, vec3>();
+    @net(MaxCount: 127) let Texts = NetArray<string>();
+    @net(MaxElementBytes: 200) let Short = NetArray<string>();
+    @net let Wides = NetArray<Wide>();
+    @net(MaxElementBytes: 200) let Names = NetSet<string>();
+}
+
+class Over : ScriptableComponent {
+    @net let Texts = NetArray<string>();
+    @net(MaxCount: 300) let ManyTexts = NetList<string>();
+    @net(MaxElementBytes: 4096) let BigText = NetArray<string>();
+    @net let Named = NetMap<string, string>();
+    @net let Keys = NetSet<string>();
+    @net(MaxCount: 60000) let Rows = NetMap<int, vec3>();
+}

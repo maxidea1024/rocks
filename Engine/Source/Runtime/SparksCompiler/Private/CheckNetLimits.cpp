@@ -11,6 +11,11 @@ namespace rocks::sparks::detail {
 namespace {
 
 constexpr uint64 MaxContainerBits = 16 * 1024;
+// 표준 복제 컨테이너(SL 14.2절)의 기록 하나와 필드 전체다.
+constexpr uint64 MaxNetElementBits = 16 * 1024;
+constexpr uint64 MaxNetFieldBits = 2 * 1024 * 1024;
+constexpr uint64 ElementIdBits = 40;
+constexpr uint32 MinRemovedCount = 16; // 지운 키를 적어도 이만큼 함께 싣는다(NetTombstoneLimit)
 constexpr usize MaxFields = 256;
 constexpr usize MaxGroups = 8;
 constexpr uint32 DefaultCount = 64;
@@ -50,6 +55,12 @@ uint64 IntegerBits(uint32 bits) noexcept {
                : uint64((bits + VarIntGroupBits - 1) / VarIntGroupBits) * (VarIntGroupBits + 1);
 }
 
+// 기록 하나가 entry bit이고 count개까지 담는 표준 복제 컨테이너의 크기다.
+uint64 NetFieldBits(uint64 entry, uint32 count) noexcept {
+    return CappedBits(1 + BitsForRange(count) + entry * count +
+                      BitsForRange(count < MinRemovedCount ? MinRemovedCount : count));
+}
+
 bool SameLiteral(StringView left, StringView right) noexcept {
     StringLiteralReader a(left);
     StringLiteralReader b(right);
@@ -68,10 +79,6 @@ bool SameLiteral(StringView left, StringView right) noexcept {
 }
 
 } // namespace
-
-bool TypeChecker::IsNetContainer(uint32 value) const noexcept {
-    return IsLanguage(value, "Array") || IsLanguage(value, "Set") || IsLanguage(value, "Map");
-}
 
 bool TypeChecker::IsNetKey(uint32 type) const noexcept {
     if (type == NoType || IsOptional(type)) {
@@ -92,7 +99,8 @@ TypeChecker::NetValueFacts TypeChecker::NetFactsOf(uint32 type, uint32 count, ui
     }
 
     const uint32 value = NonOptional(type);
-    if (!IsNetContainer(value)) {
+    const CollectionKind collection = CollectionOf(value).kind;
+    if (collection == CollectionKind::None) {
         facts = NetPlainFacts(value, textBytes, predicted);
         // 참조는 null을 스스로 나타낸다. 그 밖의 `T?`는 값이 있는지 한 bit를 더 보낸다.
         facts.bits += IsOptional(type) && !IsNullableReference(value) ? 1 : 0;
@@ -109,8 +117,7 @@ TypeChecker::NetValueFacts TypeChecker::NetFactsOf(uint32 type, uint32 count, ui
         block(NetObstacle::OptionalContainer, type);
     }
 
-    const bool map = IsLanguage(value, "Map");
-    const uint32 parts = map ? 2 : 1;
+    const uint32 parts = collection == CollectionKind::Map ? 2 : 1;
     uint64 entry = 0;
     for (uint32 index = 0; index < parts; ++index) {
         const uint32 part = Argument(value, index);
@@ -119,9 +126,9 @@ TypeChecker::NetValueFacts TypeChecker::NetFactsOf(uint32 type, uint32 count, ui
         }
 
         const uint32 bare = NonOptional(part);
-        if (IsNetContainer(bare) || (IsOptional(part) && !IsNullableReference(bare))) {
+        if (IsCollection(bare) || (IsOptional(part) && !IsNullableReference(bare))) {
             block(NetObstacle::NestedContainer, part);
-        } else if (index == 0 && !IsLanguage(value, "Array") && !IsNetKey(part)) {
+        } else if (index == 0 && collection != CollectionKind::List && !IsNetKey(part)) {
             block(NetObstacle::KeyType, part);
         }
 
@@ -132,6 +139,12 @@ TypeChecker::NetValueFacts TypeChecker::NetFactsOf(uint32 type, uint32 count, ui
 
         facts.largest = inner.largest > facts.largest ? inner.largest : facts.largest;
         entry = CappedBits(entry + inner.bits);
+    }
+
+    // 표준 복제 컨테이너의 상한은 CheckNetCollectionLimits가 본다. 기록 하나의 크기만 돌려준다.
+    if (CollectionOf(value).net) {
+        facts.bits = entry + (collection == CollectionKind::List ? ElementIdBits : 0);
+        return facts;
     }
 
     facts.bits = CappedBits(BitsForRange(count) + entry * count);
@@ -347,13 +360,18 @@ void TypeChecker::CheckNetField(const CheckContext& context, uint32 declaration,
     NetFieldAttribute attribute;
     const bool readable =
         NetAttributeOf(context.module, declaration, type, attribute) && attribute.readable;
+    if (IsNetCollection(type)) {
+        CheckNetCollection(context, at, type, attribute, readable);
+        return;
+    }
+
     const NetValueFacts facts = NetMemberFacts(type, attribute, attribute.predicted);
     if (ReportNetObstacle(context, at, facts) || !readable || facts.largest <= MaxContainerBits) {
         return;
     }
 
     StringBuilder<CompilationMessageInlineBytes> message(allocator_);
-    const bool direct = IsNetContainer(type) && facts.largest == facts.bits;
+    const bool direct = IsCollection(type) && facts.largest == facts.bits;
     message.AppendFormat("{} can need {} bits, and a replicated container can use {}.",
                          direct ? "This field" : "A container inside this field", facts.largest,
                          MaxContainerBits);
@@ -361,14 +379,67 @@ void TypeChecker::CheckNetField(const CheckContext& context, uint32 declaration,
         return;
     }
 
-    const bool text = direct && (Argument(type, 0) == stringType_ ||
-                                 (IsLanguage(type, "Map") && Argument(type, 1) == stringType_));
+    const bool text =
+        direct &&
+        (Argument(type, 0) == stringType_ ||
+         (CollectionOf(type).kind == CollectionKind::Map && Argument(type, 1) == stringType_));
     Report(context, DiagnosticCode::NetSchemaLimit, at, message.View(),
            "A container is sent whole when one element changes, so its largest size is limited.",
            text     ? "Lower 'MaxCount:' or 'MaxElementBytes:'; without them a container counts 64 "
                       "elements and a string counts 1024 bytes."
            : direct ? "Lower 'MaxCount:' (64 when omitted), or make the element smaller."
                     : "Write '@net(MaxCount: ...)' on that container in the struct.");
+}
+
+void TypeChecker::CheckNetCollection(const CheckContext& context, uint32 at, uint32 type,
+                                     const NetFieldAttribute& attribute, bool readable) noexcept {
+    const uint32 count =
+        attribute.maxCount != 0 ? attribute.maxCount : BytecodeNetContainerDefaultCount;
+    const uint32 textBytes =
+        attribute.maxElementBytes != 0 ? attribute.maxElementBytes : DefaultTextBytes;
+    const NetValueFacts element = NetFactsOf(type, count, textBytes, false);
+    if (ReportNetObstacle(context, at, element) || !readable) {
+        return;
+    }
+
+    const uint64 whole = NetFieldBits(element.bits, count);
+    StringBuilder<CompilationMessageInlineBytes> message(allocator_);
+    StringBuilder<CompilationMessageInlineBytes> fix(allocator_);
+    const bool text =
+        Argument(type, 0) == stringType_ ||
+        (CollectionOf(type).kind == CollectionKind::Map && Argument(type, 1) == stringType_);
+    if (element.largest > MaxContainerBits) {
+        message.AppendFormat("A container inside this field can need {} bits, and a replicated "
+                             "container can use {}.",
+                             element.largest, MaxContainerBits);
+        fix.Append("Write '@net(MaxCount: ...)' on that container in the struct.");
+    } else if (element.bits > MaxNetElementBits) {
+        message.AppendFormat("One element can need {} bits, and a replicated element can use {}.",
+                             element.bits, MaxNetElementBits);
+        fix.Append(text ? StringView("Lower 'MaxElementBytes:' (1024 when omitted).")
+                        : StringView("Make the element smaller."));
+    } else if (whole > MaxNetFieldBits) {
+        // 지금 원소로 담을 수 있는 가장 큰 수다. 기록이 상한 안이므로 1 이상이다.
+        uint32 fitting = count;
+        const uint64 most = MaxNetFieldBits / element.bits;
+        fitting = most < fitting ? static_cast<uint32>(most) : fitting;
+        while (fitting > 1 && NetFieldBits(element.bits, fitting) > MaxNetFieldBits) {
+            --fitting;
+        }
+
+        message.AppendFormat("This field can need {} bits, and a replicated field can use {}.",
+                             whole, MaxNetFieldBits);
+        fix.AppendFormat("Write 'MaxCount: {}' or less (1024 when omitted), or make the element "
+                         "smaller{}.",
+                         fitting, text ? " with 'MaxElementBytes:'" : "");
+    } else {
+        return;
+    }
+
+    if (binder_.Succeeded(message) && binder_.Succeeded(fix)) {
+        Report(context, DiagnosticCode::NetSchemaLimit, at, message.View(),
+               "The largest size of every element and of the whole field is limited.", fix.View());
+    }
 }
 
 void TypeChecker::CheckNetClassLimits(const CheckContext& context, uint32 symbol) noexcept {

@@ -1,0 +1,4 @@
+# Standard replicated containers (SL 14.5, ScriptRuntime 56.6): 'NetArray', 'NetList', 'NetMap' and 'NetSet' live only in
+# '@net let' fields that start with an empty construction, and an expression reads them through members, elements and 'for'
+# (S1011). 'let' keeps the field from being assigned, not its elements from changing. Element events carry the element (key
+# and value for a map, 'T?' for objects); 'NetSet' has no 'ItemChanged'; their handlers do not wait.

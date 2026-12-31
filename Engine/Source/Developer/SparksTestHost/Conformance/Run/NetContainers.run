@@ -1,0 +1,61 @@
+# Standard replicated containers in a session (ScriptRuntime 56.6): elements are paired by id at the end of a fragment, so
+# 'Changed' comes first and removed, added and changed elements follow; an element added and removed in one fragment has no
+# event; more than 4096 events of one field become one Reset; a path source change delivers Reset; 'Add' past 'MaxCount' faults
+# and leaves the field; writes in Awake, in one's own Enable and in Disable are silent.
+new #1 Bag
+new #2 Viewer
+hook #1 Enable
+hook #2 Enable
+Viewer.Watch(#2, #1)
+Bag.Fill(#1)
+Bag.Touch(#1)
+Bag.SameValue(#1)
+Bag.CancelOut(#1)
+Bag.RemoveFirst(#1)
+Bag.Replace(#1)
+fields #1
+Bag.ClearItems(#1)
+Bag.Line(#1, "a")
+Bag.Line(#1, "b")
+Bag.First(#1, "c")
+Bag.Line(#1, "d")
+Bag.First(#1, "d")
+Bag.DropLine(#1, "c")
+Bag.DropLine(#1, "c")
+Bag.SetScore(#1, "x", 1)
+Bag.SetScore(#1, "x", 2)
+Bag.SetScore(#1, "x", 2)
+Bag.PutBack(#1, "x")
+Bag.SetScore(#1, "y", 3)
+Bag.SetScore(#1, "z", 4)
+Bag.Mark(#1, 5)
+Bag.Mark(#1, 5)
+Bag.Mark(#1, 6)
+Bag.Mark(#1, 7)
+Bag.Unmark(#1, 5)
+Bag.Sum(#1)
+Bag.Meet(#1, #1)
+Bag.Part(#1)
+Bag.Sum(#1)
+Viewer.Watch(#2, none)
+fields #1
+new #3 Starter
+hook #3 Enable
+Starter.Push(#3, 4)
+hook #3 Disable
+Starter.Push(#3, 5)
+hook #3 Enable
+Starter.Push(#3, 6)
+fields #3
+new #4 Crowd
+hook #4 Enable
+Crowd.Fill(#4, 2)
+Crowd.Fill(#4, 4097)
+Crowd.Clear(#4)
+Crowd.FillFew(#4, 1024)
+Crowd.FillFew(#4, 1)
+detach #4
+detach #1
+detach #2
+detach #3
+close

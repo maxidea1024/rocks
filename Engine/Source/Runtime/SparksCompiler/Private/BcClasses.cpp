@@ -189,15 +189,15 @@ bool BytecodeEncoder::FieldTargets(BytecodeTypeField& field, uint32 symbol) noex
           c_.symbols_[generic].index < c_.schemas_.Size() &&
           c_.schemas_[c_.symbols_[generic].index].schema.Types()[c_.symbols_[generic].item].kind ==
               SchemaTypeKind::Struct));
-    // 배열·Set 필드(`Array<T>`·`Set<T>` — Buf 1 slot)는 원소 T의 대상(객체 클래스·
-    // enum·struct, `Soft<A>` 원소면 A — 12절 EI2f8d1·f8d2a).
+    // 목록·Set 필드(`Array<T>`·`Set<T>`와 표준 복제 컨테이너 — Buf 1 slot)는 원소 T의 대상(객체
+    // 클래스· enum·struct, `Soft<A>` 원소면 A — 12절 EI2f8d1·f8d2a).
+    const CollectionKind collection = checker_.CollectionOf(nonOptional).kind;
     const bool array = field.bank == static_cast<uint8>(BytecodeBank::Buf) && field.slots == 1 &&
-                       generic != NoSymbol &&
-                       (c_.symbols_[generic].name == "Array" || c_.symbols_[generic].name == "Set");
+                       (collection == CollectionKind::List || collection == CollectionKind::Set);
     // Map 필드(`Map<K, V>` — Buf 1 slot)는 키 K의 대상을 targetId에, 값 V의 대상을
     // valueTargetId에 싣는다(형식 11 — 12절 EI2f8d2b1).
     const bool map = field.bank == static_cast<uint8>(BytecodeBank::Buf) && field.slots == 1 &&
-                     generic != NoSymbol && c_.symbols_[generic].name == "Map";
+                     collection == CollectionKind::Map;
     if (map) {
         if (!FieldTarget(checker_.Argument(nonOptional, 0), field.targetId) ||
             !FieldTarget(checker_.Argument(nonOptional, 1), field.valueTargetId)) {
@@ -592,14 +592,16 @@ bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
 
             const uint32 event =
                 names.IsEmpty() ? NoSymbol : c_.NodeSymbol(module_, names[names.Size() - 1]);
+            handler.element = checker_.HandlerElementEvent(module_, tree.Child(body, 2));
             const bool changed =
-                !names.IsEmpty() &&
+                handler.element == BytecodeElementEvent::None && !names.IsEmpty() &&
                 checker_.TokenText(module_, names[names.Size() - 1]) == "Changed" &&
                 !checker_.IsPreludeEventSource(module_, names[0]);
             if (!resolved) {
                 static_cast<void>(out_.handlerPaths.TryResize(handler.firstPath));
                 handler.pathCount = 0;
-            } else if (!changed && event != NoSymbol) {
+            } else if (!changed && handler.element == BytecodeElementEvent::None &&
+                       event != NoSymbol) {
                 handler.eventRef = SymbolRef(BytecodeRefKind::Event, event);
             }
 
