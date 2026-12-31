@@ -56,12 +56,30 @@ Result<void> TextRenderComponent::CreateRenderState() noexcept {
         BuildMesh();
     }
 
-    if (auto acquired = AcquirePages(); !acquired) {
+    // 페이지 머티리얼이 없으면 그리지 않는다. 슬롯 0으로 그리면 다른 텍스처의 네모가 보인다.
+    const Result<void> acquired = AcquirePages();
+    if (acquired) {
+        pageProblemReported_ = false;
+    } else {
         ReleasePages();
-        return acquired;
+        ReportProblem(pageProblemReported_, "its page materials could not be made",
+                      acquired.Error());
+        RetryIfOutOfMemory(acquired.Error());
     }
 
-    return CreateRenderPrimitive(drawn_ && drawn_->mesh);
+    // render state는 남겨 두어 머티리얼을 바꾸면 다시 만들게 한다.
+    auto created = CreateRenderPrimitive(acquired && drawn_ && drawn_->mesh);
+    if (!created) {
+        ReleasePages();
+    }
+
+    return created;
+}
+
+void TextRenderComponent::RetryIfOutOfMemory(ErrorCode error) noexcept {
+    if (error == ErrorCode::OutOfMemory) {
+        (void)RequestRefresh();
+    }
 }
 
 Result<void> TextRenderComponent::AcquirePages() noexcept {
@@ -120,6 +138,11 @@ void TextRenderComponent::BuildMesh() noexcept {
     // 장면이 쥔 앞 메시는 새 것과 한 번에 바뀐다.
     drawn_.Reset();
     const detail::TextRenderContent* const content = Content();
+    if (contentStale_) {
+        // 메모리가 모자라 글을 놓지 못했다.
+        RetryIfOutOfMemory(ErrorCode::OutOfMemory);
+    }
+
     if (content == nullptr) {
         return;
     }
@@ -127,6 +150,7 @@ void TextRenderComponent::BuildMesh() noexcept {
     if (auto filled = FillDrawnMesh(*content); !filled) {
         drawn_.Reset();
         ReportProblem(meshProblemReported_, "its mesh could not be built", filled.Error());
+        RetryIfOutOfMemory(filled.Error());
         return;
     }
 

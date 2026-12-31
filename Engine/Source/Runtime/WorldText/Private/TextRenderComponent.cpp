@@ -237,16 +237,18 @@ void TextRenderComponent::OnContentAssigned() noexcept {
 void TextRenderComponent::InvalidateContent() noexcept {
     contentStale_ = true;
     InvalidateBounds();
-    if (!IsRegistered() || refreshRequested_) {
-        return;
-    }
-
-    auto* const texts = GetWorld().GetSubsystem<TextRenderSubsystem>();
-    if (texts != nullptr && texts->RequestRefresh(Handle())) {
-        refreshRequested_ = true;
-    } else {
+    if (IsRegistered() && !RequestRefresh()) {
         MarkRenderStateDirtyIfPresent();
     }
+}
+
+bool TextRenderComponent::RequestRefresh() noexcept {
+    if (!refreshRequested_) {
+        auto* const texts = GetWorld().GetSubsystem<TextRenderSubsystem>();
+        refreshRequested_ = texts != nullptr && texts->RequestRefresh(Handle()).IsOk();
+    }
+
+    return refreshRequested_;
 }
 
 const detail::TextRenderContent* TextRenderComponent::Content() const noexcept {

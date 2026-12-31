@@ -108,7 +108,7 @@ UE는 세로 정렬을 render matrix로 한다. 결과는 같고, 정점에 넣�
 - `WantsSystemState(Render)`는 늘 참이다(`DynamicMeshComponent`와 같다). 그릴 칸이 없으면 render state는 있고 프리미티브만 없다. 그래서 빈 글로 시작한 컴포넌트도 `MarkRenderStateDirtyIfPresent`로 나타난다.
 - 바뀐 컴포넌트는 `TextRenderSubsystem`에 이름을 올리고, subsystem이 프레임에 한 번 맞춘다. 게임은 `OnFrameEnd`라 그 프레임에 바꾼 값이 같은 프레임에 보인다. 편집 월드는 `TickInEditor`의 `OnTick`이다. subsystem이 없는 월드에서는 render state를 다시 만들게 표시한다.
 - 렌더 장면이 없거나 숨은 컴포넌트는 메시를 만들지 않는다. 다시 보일 때 지금 값으로 만든다.
-- **`SceneMesh::UpdateVertices`로 값만 바꾸는 것은 정점 수, 구간의 범위와 페이지 번호, 글꼴의 판, 뒤집기가 모두 같을 때뿐이다.** 머티리얼이 바뀌면 `MeshComponent`가 render state를 다시 만들게 하므로 이 길에 오지 않는다. 페이지 머티리얼을 나눠 주는 TX3에서는 그것도 견준다. 점수의 숫자가 바뀌는 경우다. 이때는 render state를 다시 만들지 않는다. 그 밖에는 새 `SceneMesh`를 만든다. 새 머티리얼이 준비될 때까지 장면은 앞 메시를 옛 페이지로 계속 그리므로, 그 메시를 고치면 옛 페이지에 새 UV가 찍힌다.
+- **`SceneMesh::UpdateVertices`로 값만 바꾸는 것은 정점 수, 구간의 범위와 페이지 번호, 글꼴의 판, 뒤집기가 모두 같을 때뿐이다.** 머티리얼이 바뀌면 `MeshComponent`가 render state를 다시 만들게 하므로 이 길에 오지 않는다. 페이지 머티리얼도 그때 다시 쥔다. 점수의 숫자가 바뀌는 경우다. 이때는 render state를 다시 만들지 않는다. 그 밖에는 새 `SceneMesh`를 만든다. 새 머티리얼이 준비될 때까지 장면은 앞 메시를 옛 페이지로 계속 그리므로, 그 메시를 고치면 옛 페이지에 새 UV가 찍힌다.
 
 **경계.** 정렬에 쓴 상자와 칸들의 상자를 합친 것이다. 칸은 글자의 폭을 넘을 수 있어(16.3절) 정렬 상자만 쓰면 가장자리에서 글자가 사라진다.
 

@@ -208,6 +208,11 @@ private:
     // 놓은 글을 낡은 것으로 하고 메시를 다시 맞추게 한다. 배치에 쓰는 값이 바뀌면 모두 이것을
     // 부른다.
     void InvalidateContent() noexcept;
+    // TextRenderSubsystem에 RefreshDrawing을 부탁한다. 이미 부탁했어도 참이다. 거짓이면 subsystem이
+    // 없거나 메모리가 모자란다. 그리는 중에 부탁한 것은 다음 프레임에 한다.
+    bool RequestRefresh() noexcept;
+    // error가 OutOfMemory면 다음 프레임에 다시 그리게 한다. 그 밖의 오류는 값이 바뀌어야 달라진다.
+    void RetryIfOutOfMemory(ErrorCode error) noexcept;
     // 지금 값으로 놓은 글이다. 낡았으면 새로 놓는다. 그릴 수 없으면 칸도 줄도 없다. 메모리가
     // 모자라면 null이다.
     const detail::TextRenderContent* Content() const noexcept;
@@ -226,7 +231,8 @@ private:
     void BuildMesh() noexcept;
     Result<void> FillDrawnMesh(const detail::TextRenderContent& content) noexcept;
     // drawn_의 구간이 쓰는 페이지 머티리얼을 쥐고 놓는다. 슬롯 0에 머티리얼이 없거나
-    // TextRenderSubsystem이 없으면 쥐지 않는다. 오류: 할당 실패(쥔 것은 남는다).
+    // TextRenderSubsystem이 없으면 쥐지 않는다. 오류: 할당 실패, 지워진 런타임 머티리얼 NotFound.
+    // 실패해도 그때까지 쥔 것은 남는다.
     Result<void> AcquirePages() noexcept;
     void ReleasePages() noexcept;
     // 장면의 메시가 지금 값이거나 정점만 고쳐서 맞췄으면 참이다.
@@ -281,9 +287,10 @@ private:
     // 놓은 글이다. 크기를 묻는 const 함수도 다시 놓는다.
     ROCKS_NATIVE() mutable UniquePtr<detail::TextRenderContent> content_;
     ROCKS_NATIVE() mutable bool contentStale_ = true;
-    // 배치와 메시의 문제를 알렸다. 그것이 다시 될 때까지 되풀이해 알리지 않는다.
+    // 배치, 메시, 페이지 머티리얼의 문제를 알렸다. 그것이 다시 될 때까지 되풀이해 알리지 않는다.
     ROCKS_NATIVE() mutable bool layoutProblemReported_ = false;
     ROCKS_NATIVE() bool meshProblemReported_ = false;
+    ROCKS_NATIVE() bool pageProblemReported_ = false;
     // 다시 놓을 때마다 커지는 content_의 판이다.
     ROCKS_NATIVE() mutable uint64 contentRevision_ = 0;
     // 장면에 넣은 메시다(그리지 않으면 null).

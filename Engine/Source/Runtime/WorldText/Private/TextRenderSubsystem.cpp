@@ -120,14 +120,16 @@ void TextRenderSubsystem::Refresh(World& world) noexcept {
         });
     }
 
-    // 부탁한 뒤 사라진 컴포넌트는 With가 거른다.
-    for (usize index = 0; index < stale_.Size(); ++index) {
+    // 부탁한 뒤 사라진 컴포넌트는 With가 거른다. 이 동안 다시 부탁한 것(메모리가 모자라 그리지 못한
+    // 글자)은 다음 프레임에 한다.
+    const usize count = stale_.Size();
+    for (usize index = 0; index < count; ++index) {
+        const ObjectHandle text = stale_[index];
         (void)world.With<TextRenderComponent>(
-            stale_[index],
-            [](TextRenderComponent& component) noexcept { component.RefreshDrawing(); });
+            text, [](TextRenderComponent& component) noexcept { component.RefreshDrawing(); });
     }
 
-    stale_.Clear();
+    (void)stale_.TryRemoveAt(0, count);
     // 글자들이 쓸 머티리얼을 정한 뒤에 한다. 다시 쓰게 된 것은 지우지 않는다.
     if (RuntimeMaterialStore* const store = MaterialStore(); store != nullptr && pageMaterials_) {
         pageMaterials_->Update(*store);
