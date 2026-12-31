@@ -10,6 +10,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
+#include <CurveAssets/FloatCurveSource.h>
 #include <Foliage/FoliageScaling.h>
 #include <Foliage/FoliageVertexColorMasks.h>
 #include <Meta/Annotations.h>
@@ -51,6 +52,11 @@ public:
     static constexpr float MinPlacementScale = 0.001f;
     // 평균 법선을 뽑는 자리 수의 끝이다. UE에는 끝이 없다. 붓이 멈추지 않게 둔다.
     static constexpr int32 MaxAverageNormalSamples = 1000;
+    // 절차 배치에 쓰는 값의 끝이다(13.2절). UE에는 끝이 없어 큰 값을 넣으면 편집기가 멈춘다.
+    static constexpr float MaxProceduralDistance = 10000.0f;
+    static constexpr int32 MaxProceduralSteps = 100;
+    static constexpr float MaxInitialSeedDensity = 1000.0f;
+    static constexpr float MaxProceduralAge = 1.0e6f;
 
     // collisionProfileName을 넣다가 할당에 실패하면 이름이 빈다. 그때 ValidateValues가 거부한다.
     explicit FoliageType(Allocator& allocator) noexcept;
@@ -322,6 +328,78 @@ public:
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "Reapply",
                    Help = "Remove instances the vertex color masks do not accept.")
     bool reapplyVertexColorMask = false;
+
+    // ---- 절차 배치(13.2절). FoliageVolume이 숲을 퍼뜨릴 때만 쓴다. ----
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Procedural|Collision", Min = 0, Max = 10000,
+                   Units = "Centimeters",
+                   Help = "Radius other foliage may not grow in. It grows with the plant.")
+    float collisionRadius = 100.0f;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Procedural|Collision", Min = 0, Max = 10000,
+                   Units = "Centimeters",
+                   Help = "Radius of the shade. Foliage that cannot grow in shade may not grow in "
+                          "it. It grows with the plant.")
+    float shadeRadius = 100.0f;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Procedural|Clustering", Min = 0, Max = 100,
+                   Help = "Number of times the plants age and spread seeds.")
+    int32 numSteps = 3;
+    // UE처럼 제곱해서 쓴다.
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Procedural|Clustering", Min = 0, Max = 1000,
+                   Help = "Density of the first seeds. The squared value is the number of seeds "
+                          "per 10 m x 10 m.")
+    float initialSeedDensity = 1.0f;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Procedural|Clustering", Min = 0, Max = 10000,
+                   Units = "Centimeters",
+                   Help = "Average distance between a plant and its seeds, added to the distance "
+                          "where the two would touch when grown.")
+    float averageSpreadDistance = 50.0f;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Procedural|Clustering", Min = 0, Max = 10000,
+                   Units = "Centimeters",
+                   Help = "How much the distance between a plant and its seeds varies.")
+    float spreadVariance = 150.0f;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Procedural|Clustering", Min = 0, Max = 100,
+                   Help = "Number of seeds each plant spreads in a step.")
+    int32 seedsPerStep = 3;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Procedural|Clustering", Min = 0,
+                   Help = "Chooses where the first seeds fall. Types with the same value start "
+                          "close to each other.")
+    int32 distributionSeed = 0;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Procedural|Clustering", Min = 0, Max = 10000,
+                   Units = "Centimeters",
+                   Help = "Largest distance the first seeds are moved from the place the "
+                          "distribution seed gives.")
+    float maxInitialSeedOffset = 0.0f;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Procedural|Growth",
+                   Help = "Whether this type grows in the shade of other foliage.")
+    bool canGrowInShade = false;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Procedural|Growth", EnableIf = "canGrowInShade",
+                   Help = "Whether the first seeds fall in the shade of the types that need light. "
+                          "Those types are simulated first.")
+    bool spawnsInShade = false;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Procedural|Growth", Min = 0, Max = 1000000,
+                   Help = "Seeds start with an age between 0 and this value.")
+    float maxInitialAge = 0.0f;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Procedural|Growth", Min = 0, Max = 1000000,
+                   Help = "Age where a plant stops growing.")
+    float maxAge = 10.0f;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Procedural|Growth",
+                   Help = "When two plants overlap, the one with the higher priority stays. With "
+                          "equal priorities the older one stays.")
+    float overlapPriority = 0.0f;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Procedural|Growth",
+                   Help = "Scale of a new plant and of a fully grown plant.")
+    Interval<float> proceduralScale{1.0f, 3.0f};
+    // 가로는 나이 ÷ maxAge, 세로는 proceduralScale 안의 자리다. 0–1로 자른다. 비면 직선이다.
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Procedural|Growth",
+                   Help = "Scale over the age of the plant. 0 to 1 on both axes.")
+    FloatCurveSource scaleCurve;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Procedural|Falloff",
+                   Help = "Whether fewer instances are placed away from the center of the volume.")
+    bool useFalloffCurve = false;
+    // 가로는 볼륨의 가운데에서의 거리(0–1), 세로는 남길 확률이다. 비면 1에서 0으로 가는 직선이다.
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Procedural|Falloff", EnableIf = "useFalloffCurve",
+                   Help = "Chance to keep an instance over its distance from the center of the "
+                          "volume. 0 to 1 on both axes.")
+    FloatCurveSource falloffCurve;
 #endif
 
     // 모든 값이 쓸 수 있는 범위인지다: 거리는 0 이상이고 끝 거리는 0이거나 시작 거리 이상, 가상
@@ -335,6 +413,10 @@ public:
     // 이미 놓은 것은 보여야 하기 때문이다. 칠하기는 이것이 실패한 종류를 놓지 않는다. 오류: 끝이
     // 뒤집히거나 유한하지 않은 구간, 위 상수를 벗어난 값, 모르는 scaling은 InvalidArgument.
     Result<void> ValidatePlacement() const noexcept;
+
+    // 절차 배치의 값이 모두 쓸 수 있는 범위인지다. 칠하기는 보지 않는다. 커브는 보지 않는다. 오류:
+    // 위 상수를 벗어나거나 유한하지 않은 값, 뒤집힌 배율 구간은 InvalidArgument.
+    Result<void> ValidateProcedural() const noexcept;
 #endif
 };
 
