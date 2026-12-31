@@ -113,12 +113,11 @@ Result<void> FontFaceEditorWindow::Build(const FontFaceEditorWindowArgs& args) n
 Result<void> FontFaceEditorWindow::BuildPreview(const FontFaceEditorWindowArgs& args,
                                                 AssetId asset) noexcept {
     const AssetEditorArgs& editor = *args.editor;
-    const EditorPackageSet* const packages = &editor.details.assets->Packages();
+    EditorPackageSet* const packages = &editor.details.assets->Packages();
     auto preview = SharedPtr<FontFacePreviewPanel>::TryMake(
         allocator_, allocator_, shaper_,
         FontFacePreviewPanelArgs{.document = document_,
                                  .face = editor.details.object,
-                                 .asset = asset,
                                  .packages = packages,
                                  .text = editor.preview.text,
                                  .source = args.source,

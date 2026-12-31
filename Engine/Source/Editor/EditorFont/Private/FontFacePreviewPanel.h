@@ -9,7 +9,6 @@
 #include <Core/Text/String.h>
 #include <EditorBackend/Documents/DocumentListener.h>
 #include <Localization/Text.h>
-#include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <TextLayout/TextBackend.h>
 #include <UiCore/UiAssetKey.h>
@@ -46,8 +45,7 @@ struct EditedFontFile;
 struct FontFacePreviewPanelArgs {
     EditDocument* document = nullptr;
     ObjectHandle face{};
-    AssetId asset{};
-    const EditorPackageSet* packages = nullptr;
+    EditorPackageSet* packages = nullptr;
     ui::FontText* text = nullptr;
     EditedFontSource* source = nullptr;
     EditedFontFiles* files = nullptr;

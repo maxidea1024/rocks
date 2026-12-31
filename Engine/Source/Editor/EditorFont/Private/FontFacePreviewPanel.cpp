@@ -7,8 +7,8 @@
 #include "EditedFontFiles.h"
 #include "EditedFontSource.h"
 #include "EditorFontLog.h"
-#include "FontFaceIssueText.h"
 #include "FontFaceNames.h"
+#include "PreviewFace.h"
 
 #include <Core/Delegate.h>
 #include <Core/Diagnostics/Log.h>
@@ -16,13 +16,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <EditorBackend/Documents/EditDocument.h>
-#include <EditorBackend/Transactions/TransactionHistory.h>
-#include <Font/FontConversions.h>
-#include <Font/FontFace.generated.h>
-#include <Font/FontFace.h>
-#include <Font/FontValidation.h>
 #include <Localization/Loc.h>
-#include <Object/ObjectRegistry.h>
 #include <PlatformWindow/Clipboard.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/Styles/FontStyle.h>
@@ -65,12 +59,6 @@ constexpr TextLiteral ProjectNoteText =
         "Rasterization in the project settings to preview them.");
 constexpr TextLiteral NoRendererText =
     Loc("FontFaceEditor.Preview.NoRenderer", "The preview is not available here.");
-constexpr TextLiteral NoFileText = Loc(
-    "FontFaceEditor.Preview.NoFile", "This font face has no font file. Choose one with Reimport.");
-constexpr TextLiteral UnreadableFileText =
-    Loc("FontFaceEditor.Preview.UnreadableFile", "The font file could not be read ({Error}).");
-constexpr TextLiteral UnreadableFaceText =
-    Loc("FontFaceEditor.Preview.UnreadableFace", "The font face could not be read ({Error}).");
 
 constexpr ui::VectorImageKey RowsIcon = ui::VectorImageKey::FromPath("Common/Visible");
 // 크기 칸이 세 자리 수를 보일 폭이다.
@@ -206,7 +194,8 @@ Result<void> FontFacePreviewPanel::BuildSamples() noexcept {
         SharedPtr<ui::ScrollView>::TryMake(allocator_, allocator_, ui::StackDirection::Horizontal);
     auto stack = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
     auto grid = SharedPtr<ui::Grid>::TryMake(allocator_, allocator_);
-    auto message = ui::MakePlainLabel(allocator_, shaper_, Text(NoFileText), ui::NormalFontSize);
+    auto message =
+        ui::MakePlainLabel(allocator_, shaper_, Text(NoRendererText), ui::NormalFontSize);
     if (!rows || !columns || !stack || !grid || !message) {
         return Result<void>::Failure(!message ? message.Error() : ErrorCode::OutOfMemory);
     }
@@ -439,48 +428,15 @@ bool FontFacePreviewPanel::ReadSubject(Subject& out, Text& problem) noexcept {
         return false;
     }
 
-    const auto fail = [&problem](const TextLiteral& pattern, ErrorCode error) noexcept {
-        problem = Text::Format(pattern, {{"Error", Text::FromValue(ErrorCodeName(error))}});
-        return false;
-    };
-    const TransactionHistory& history = args_.document->History();
-    ObjectRegistry& registry = history.Registry();
-    Array<FontFaceIssue> issues(allocator_);
-    if (auto checked = ValidateFontFace(registry, history.Access(), args_.face, issues); !checked) {
-        return fail(UnreadableFaceText, checked.Error());
-    }
-
-    if (!issues.IsEmpty()) {
-        problem = Text(FontFaceIssueText(issues[0]));
+    PreviewFace face;
+    if (!ReadPreviewFace(allocator_, *args_.packages, *args_.files, args_.face, true, face,
+                         problem)) {
         return false;
     }
 
-    BulkDataRef source;
-    {
-        auto borrowed = registry.Resolve<FontFace>(history.Access(), args_.face);
-        auto face =
-            borrowed ? borrowed.Value().Get() : Result<FontFace*>::Failure(borrowed.Error());
-        if (!face) {
-            return fail(UnreadableFaceText, face.Error());
-        }
-
-        source = face.Value()->sourceData;
-        out.desc = MakeFontFaceDesc(*face.Value(), {}, 0, true);
-    }
-
-    if (source.IsEmpty()) {
-        problem = Text(NoFileText);
-        return false;
-    }
-
-    auto file = args_.files->Open(*args_.packages, args_.asset, source);
-    if (!file) {
-        return fail(UnreadableFileText, file.Error());
-    }
-
-    out.file = Move(file.Value());
+    out.file = Move(face.file);
+    out.desc = Move(face.desc);
     subFace_ = math::Clamp(subFace_, 0, static_cast<int32>(out.file->faces.Size()) - 1);
-    out.desc.data = out.file->data;
     out.desc.subFaceIndex = subFace_;
     out.conditions = {.isFaceEnabled = out.desc.distanceField.enabled,
                       .isProjectEnabled = args_.text->RasterPolicy().enabled,
