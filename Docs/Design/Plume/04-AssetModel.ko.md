@@ -121,7 +121,7 @@
 
 ## 4.7 `PlumeParameterCollection`
 
-`{ namespace: Name, parameters: Array<{name, type, default}>, sourceMaterialCollection: Optional<ObjectRef<MaterialParameterCollection>> }`. 컬렉션 값은 `NPC.<컬렉션 이름>.<매개변수>` 이름공간으로 스크립트가 읽는다(UE `NPC.`). 머티리얼 컬렉션과 연결하면 같은 값을 머티리얼도 본다. 인스턴스 자산은 값 override만 가진다. 월드는 컬렉션마다 기본 인스턴스 하나를 가진다(12.5절).
+`{ namespace: Name, parameters: Array<{name, type, default}>, sourceMaterialCollection: Optional<ObjectRef<MaterialParameterCollection>> }`. 컬렉션 값은 `NPC.<namespace>.<매개변수>` 이름공간으로 스크립트가 읽는다(UE `NPC.`). 머티리얼 컬렉션과 연결하면 같은 값을 머티리얼도 본다. 인스턴스 자산은 값 override만 가진다. 월드는 컬렉션마다 기본 인스턴스 하나를 가진다(12.5절).
 
 ## 4.8 `PlumeParameterLibrary`
 
@@ -161,7 +161,7 @@ PU3은 둘로 나눈다. PU3a는 이 장의 자산 클래스와 저장 형식이
 | `EmitterVersion.simStages`·`simStageLoops` | PU10a1 | 시뮬레이션 단계 struct·묶음 반복(8.32절) |
 | 렌더러 구체 클래스 | PU6·PU7·PU15 | 이 단계는 추상 기반 `PlumeRendererProperties`만(PU6a 공통 필드 — 10.12.2절) |
 | `EmitterSlot` 해석 이미터 참조, `AnalyticEmitterTemplate.modules` | PU14 | 해석 모듈 27종(14장) |
-| `PlumeChannel` 처리기 설정 | PU11 | 처리기 넷(12.4절) |
+| `PlumeChannel` 처리기 설정 | PU11 | 구체 처리기 셋(Global·Islands·GameplayBurst — Map은 추상 기반, 12.10.4절) |
 | `PlumeValidationRuleSet.rules` 원소 struct | PU23 | 규칙 26종 + Plume 추가(18.9절) |
 | 편집 데이터 `editorData`·`messages`·`parameterLibraries` | PU16–PU21 | 화면 상태는 그 화면과 함께 |
 | `EmitterVersion.importance`·`PlumeSystem.maxEmitterImportance` | PU12 | 규모 판정과 함께(11장) |

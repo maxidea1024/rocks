@@ -314,3 +314,4 @@
 - [24.202 PU10a2 나눔과 반복 정보 근원](24-Revisions/24.202-Pu10a2Split.ko.md)
 - [24.203 PU10a2b kernel 단계 함수 설계](24-Revisions/24.203-Pu10a2bKernelStages.ko.md)
 - [24.204 PU10a2c 단계 형식 설계](24-Revisions/24.204-Pu10a2cStageFormat.ko.md)
+- [24.205 PU11 계획](24-Revisions/24.205-Pu11Plan.ko.md)

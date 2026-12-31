@@ -56,6 +56,7 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUR28 | Renderer 53.13절(FU13 후속) | 입자 그리기의 GPU 버퍼 입력 갈래와 간접 draw 인자 버퍼 — 8.25.3절 | PU9f |
 | PUR29 | RenderGraph·Renderer | 외부 모듈이 프레임을 넘어 쥐는 GPU 버퍼의 export·import 규칙과 수명, 원자 연산 대상 raw 버퍼(GLES SSBO), 같은 버퍼의 raw UAV·typed SRV 두 view — 8.25.3절 | PU9c |
 | PUR30 | ShaderSystem·RenderBase(렌더링 세션) | 플러그인 셰이더 디렉터리 등록(`/Plugin/<이름>` → 플러그인 `Shaders`, 셰이더 쿠킹과 런타임이 함께 읽음 — UE `AddShaderSourceDirectoryMapping`) — 8.29.3절 | PU9b2 |
+| PUR31 | Materials | 머티리얼 컬렉션 월드 값(월드마다 컬렉션별 값 저장소, 이름으로 scalar·vector Get·Set — base 상속 포함, 바뀐 이름 알림 — UE `UMaterialParameterCollectionInstance`) — 12.10.3절 | PU11a3 |
 | PUR24 | Renderer(렌더링 세션) | 입자 CPU 정렬 결과 관찰: 켜면 프레임마다 view별로 입자 묶음(행 component·묶음 차례로 가림)의 정렬 결과(그린 입자 인덱스 차례)와 정렬했는지를 시험·도구가 받는다. 꺼져 있으면 복사·할당이 없다. Sandbox 레벨 검사가 같은 단계의 덤프를 두 번 실행에서 byte로 비교한다(10.20.4절 PUD453) | PU6e3 |
 
 ## 23.2 열린 항목
