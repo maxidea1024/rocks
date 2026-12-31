@@ -80,6 +80,7 @@
 #include "PacedPresentSelfTest.h"
 #include "SwapChainColorSpaceSelfTest.h"
 #include "SwapChainShareSelfTest.h"
+#include "WindowTextInputSelfTest.h"
 #include "ViewDimensionSelfTest.h"
 #include "VolumeLightmapSelfTest.h"
 #include "TextureViewSelfTest.h"
@@ -1448,6 +1449,8 @@ int RunGraphicsSelfTest(Allocator& allocator, ModuleLoader& modules, bool gpuVal
 
     // 카메라 입력(RenderBase 18.5절 4항): 헤드리스 엔진에 W·오른쪽 화살표를 넣는다.
     failures += RunPawnInputChecks(allocator, modules);
+    // 창 텍스트 입력(UiToolkit 19.2절): 확정의 처리기가 초점을 옮긴다.
+    failures += RunWindowTextInputChecks(allocator);
     Compare(d3d12, glesProfile, "D3D12 vs OpenGL ES");
     Compare(d3d12, glesDesktop, "D3D12 vs OpenGL ES on GL core");
     Compare(d3d12, warp, "D3D12 vs WARP");

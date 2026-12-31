@@ -3,6 +3,7 @@
 #include "TextInputRecord.h"
 
 #include <Core/Containers/Span.h>
+#include <Platform/Sync.h>
 #include <PlatformWindow/TextInputClient.h>
 
 // 창의 IME 기록 버퍼와 적용 규칙이다(Docs/Design/UiToolkit 19.2절 — 플랫폼 공용). OS 메시지 처리가
@@ -21,6 +22,11 @@
 // 번호는 다시 쓰지 않는다. Activate·Deactivate·Cancel이 남은 기록을 지우므로 큐에 남은 옛 표지는
 // 새 문맥의 기록을 처리하지 않는다.
 //
+// 스레드: 기록(Record·RecordEdit·RecordOverflow)과 AcceptsInputMethod는 어느 스레드에서나 부른다
+// (macOS는 메인 스레드가 기록하고 게임 lane이 적용한다). 나머지는 창 소유 스레드에서만 부른다.
+// 문맥의 함수는 창 소유 스레드에서, 잠금을 쥐지 않고 부른다. 그래서 문맥의 처리기가 초점을 옮기며
+// 이 세션을 다시 불러도 되고, 그동안 다른 스레드가 기록해도 된다.
+//
 // 사용 예(Win64 창):
 //   auto result = session.Record(TextInputRecordKind::Commit, text, 0);   // WM_IME_COMPOSITION
 //   if (result.serial) { queue.Push(InputEvent::TextInputMethod(*result.serial)); }
@@ -31,13 +37,16 @@ namespace rocks::platform {
 class ROCKS_PLATFORMWINDOW_API TextInputSession {
 public:
     TextInputClient* Active() const noexcept;
-    // IME 기록을 받는지다(활성 문맥이 있고 IME를 허용한다).
+    // IME 기록을 받는지다(활성 문맥이 있고, 켤 때나 마지막 UpdateInputMethodAllowed 때 IME를
+    // 허용했다). 문맥에 묻지 않으므로 어느 스레드에서나 부른다.
     bool AcceptsInputMethod() const noexcept;
     bool IsComposing() const noexcept;
     usize PendingCount() const noexcept;
 
     // 활성 문맥을 client로 바꾼다. 앞 문맥은 끝내지 않는다(호출자가 Deactivate를 먼저 한다).
     void Activate(TextInputClient& client) noexcept;
+    // 활성 문맥이 IME를 허용하는지 다시 묻는다(같은 문맥이 비밀번호·읽기 전용이 됐거나 풀렸다).
+    void UpdateInputMethodAllowed() noexcept;
     // client가 활성이면 남은 기록을 처리하고, 그래도 조합 중이면 미리보기를 그대로 확정한 뒤 끈다.
     // 껐으면 true다. 활성이 아니었거나, 확정의 처리기가 그사이 껐거나 다시 켰으면 false다(그때의
     // 활성 문맥은 그대로 둔다).
@@ -71,22 +80,32 @@ private:
         uint32 rangeLength;
     };
 
-    bool Fits(usize length) const noexcept;
-    uint32 Append(TextInputRecordKind kind, Span<const char16_t> text, uint32 cursor) noexcept;
-    void DropCompositions() noexcept;
-    void Clear() noexcept;
-    void BeginIfNeeded() noexcept;
-    void Apply(const Entry& entry) noexcept;
+    bool Fits(usize length) const noexcept ROCKS_REQUIRES(mutex_);
+    uint32 Append(TextInputRecordKind kind, Span<const char16_t> text, uint32 cursor) noexcept
+        ROCKS_REQUIRES(mutex_);
+    TextInputRecordResult AppendOrOverflow(TextInputRecordKind kind, Span<const char16_t> text,
+                                           uint32 cursor) noexcept ROCKS_REQUIRES(mutex_);
+    TextInputRecordResult Overflow() noexcept ROCKS_REQUIRES(mutex_);
+    void DropCompositions() noexcept ROCKS_REQUIRES(mutex_);
+    void Clear() noexcept ROCKS_REQUIRES(mutex_);
+    void BeginIfNeeded(TextInputClient& client) noexcept;
+    // 기록 하나를 문맥에 적용한다. text는 기록에서 복사한 글자다.
+    void Apply(TextInputClient& client, const Entry& entry, Span<const char16_t> text) noexcept;
     // TSF 기록 위치에 Rebase 어긋남을 더하고 문맥 글자 안으로 자른다.
-    uint32 Shift(uint32 position) const noexcept;
+    uint32 Shift(const TextInputClient& client, uint32 position) const noexcept;
 
-    TextInputClient* active_ = nullptr;
-    Entry entries_[MaxTextInputRecords]{};
-    char16_t text_[MaxTextInputCodeUnits]{};
-    usize head_ = 0;
-    usize count_ = 0;
-    usize textUsed_ = 0;
-    uint32 nextSerial_ = 1;
+    // 두 스레드가 만지는 기록이다. 쥔 채 문맥이나 다른 모듈을 부르지 않는다(다른 잠금을 잡지
+    // 않는다).
+    mutable Mutex mutex_;
+    TextInputClient* active_ ROCKS_GUARDED_BY(mutex_) = nullptr;
+    bool accepts_ ROCKS_GUARDED_BY(mutex_) = false;
+    Entry entries_[MaxTextInputRecords] ROCKS_GUARDED_BY(mutex_){};
+    char16_t text_[MaxTextInputCodeUnits] ROCKS_GUARDED_BY(mutex_){};
+    usize head_ ROCKS_GUARDED_BY(mutex_) = 0;
+    usize count_ ROCKS_GUARDED_BY(mutex_) = 0;
+    usize textUsed_ ROCKS_GUARDED_BY(mutex_) = 0;
+    uint32 nextSerial_ ROCKS_GUARDED_BY(mutex_) = 1;
+    // 아래는 창 소유 스레드만 만진다.
     // Activate를 부른 횟수다. 처리기 안에서 다시 켰는지 가린다.
     uint32 activations_ = 0;
     bool composing_ = false;

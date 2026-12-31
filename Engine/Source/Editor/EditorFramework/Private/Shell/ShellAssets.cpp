@@ -8,6 +8,7 @@
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ProductAssetHooks/ProductAssetHooks.h>
+#include <TextLayoutBackend/BakeFontGlyphs.h>
 #include <TextLayoutBackend/InspectFontFile.h>
 #include <TextureTools/TextureImport.h>
 
@@ -43,6 +44,7 @@ Result<void> ShellAssets::Open(StringView projectDirectory,
     }
 
     productImporters_.font.SetInspector(&text::InspectFontFile);
+    productImporters_.prebakedFont.SetBaker(&text::BakeFontGlyphs);
     if (auto registered = RegisterProductImporters(&productImporters_, importers_, importerTokens_);
         !registered) {
         Log::Error(LogEditorFramework,

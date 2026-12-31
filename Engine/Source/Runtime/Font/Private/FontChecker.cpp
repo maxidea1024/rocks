@@ -209,28 +209,113 @@ Result<void> FontChecker::CheckPrebaked(const PrebakedFontData& prebaked) noexce
         return added;
     }
 
-    for (usize index = 0; index < prebaked.pages.Size(); ++index) {
-        const ObjectHandle page = prebaked.pages[index];
-        bool readable = !page.IsNull();
-        if (readable) {
-            auto borrowed = registry_.Resolve<Texture2D>(access_, page);
-            if (!borrowed && !IsBrokenFontReference(borrowed.Error())) {
-                return Result<void>::Failure(borrowed.Error());
-            }
+    const float radius = prebaked.distanceFieldRadius;
+    if (auto added =
+            AddIf(!math::IsFinite(radius) || radius < 0.0f, Kind::InvalidDistanceFieldRadius);
+        !added) {
+        return added;
+    }
 
-            readable = static_cast<bool>(borrowed);
-        }
+    const bool hasPageSizes = prebaked.pageInfos.Size() == prebaked.pages.Size();
+    if (auto added = AddIf(!hasPageSizes, Kind::PageInfoMismatch); !added) {
+        return added;
+    }
 
-        if (auto added = AddIf(!readable, Kind::UnreadablePage, index); !added) {
+    if (auto checked = CheckPages(prebaked); !checked) {
+        return checked;
+    }
+
+    if (auto checked = CheckCharacters(prebaked, hasPageSizes); !checked) {
+        return checked;
+    }
+
+    for (const auto& mapping : prebaked.codePointMap) {
+        if (auto added =
+                AddIf(mapping.key > MaxFontCodePoint || mapping.value >= prebaked.characters.Size(),
+                      Kind::InvalidCodePointMapping, mapping.key);
+            !added) {
             return added;
         }
     }
 
+    return Result<void>::Success();
+}
+
+Result<void> FontChecker::CheckPages(const PrebakedFontData& prebaked) noexcept {
+    const bool hasInfos = prebaked.pageInfos.Size() == prebaked.pages.Size();
+    for (usize index = 0; index < prebaked.pages.Size(); ++index) {
+        const bool wrongSize = hasInfos && (prebaked.pageInfos[index].width < 1 ||
+                                            prebaked.pageInfos[index].height < 1);
+        if (auto added = AddIf(wrongSize, Kind::PageInfoMismatch, index); !added) {
+            return added;
+        }
+
+        const ObjectHandle page = prebaked.pages[index];
+        if (page.IsNull()) {
+            if (auto added = Add(Kind::UnreadablePage, index); !added) {
+                return added;
+            }
+
+            continue;
+        }
+
+        auto borrowed = registry_.Resolve<Texture2D>(access_, page);
+        if (!borrowed) {
+            if (!IsBrokenFontReference(borrowed.Error())) {
+                return Result<void>::Failure(borrowed.Error());
+            }
+
+            if (auto added = Add(Kind::UnreadablePage, index); !added) {
+                return added;
+            }
+
+            continue;
+        }
+
+        auto data = borrowed.Value().Get();
+        if (!data) {
+            return Result<void>::Failure(data.Error());
+        }
+
+        if (hasInfos && !wrongSize) {
+            if (auto checked = CheckPageSource(*data.Value(), prebaked.pageInfos[index], index);
+                !checked) {
+                return checked;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> FontChecker::CheckPageSource(const Texture2D& page, const FontPageInfo& info,
+                                          usize item) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    // 쿠킹한 텍스처에는 원본이 없다. 해시가 없는 글꼴은 임포터가 만든 것이 아니다.
+    if (page.source.sizeX == 0 || info.sourceHash == ContentHash{}) {
+        return Result<void>::Success();
+    }
+
+    if (page.source.sizeX != static_cast<uint32>(info.width) ||
+        page.source.sizeY != static_cast<uint32>(info.height)) {
+        return Add(Kind::PageSizeChanged, item);
+    }
+
+    return AddIf(page.source.bulk.hash != info.sourceHash, Kind::PageContentChanged, item);
+#else
+    (void)page;
+    (void)info;
+    (void)item;
+    return Result<void>::Success();
+#endif
+}
+
+Result<void> FontChecker::CheckCharacters(const PrebakedFontData& prebaked,
+                                          bool hasPageSizes) noexcept {
     for (usize index = 0; index < prebaked.characters.Size(); ++index) {
         const FontCharacter& character = prebaked.characters[index];
-        if (auto added = AddIf(character.pageIndex >= prebaked.pages.Size(),
-                               Kind::CharacterPageOutOfRange, index);
-            !added) {
+        const bool hasPage = character.pageIndex < prebaked.pages.Size();
+        if (auto added = AddIf(!hasPage, Kind::CharacterPageOutOfRange, index); !added) {
             return added;
         }
 
@@ -239,12 +324,18 @@ Result<void> FontChecker::CheckPrebaked(const PrebakedFontData& prebaked) noexce
         if (auto added = AddIf(negative, Kind::NegativeCharacterBox, index); !added) {
             return added;
         }
-    }
 
-    for (const auto& mapping : prebaked.codePointMap) {
+        if (hasPage && !negative && hasPageSizes) {
+            const FontPageInfo& info = prebaked.pageInfos[character.pageIndex];
+            const bool outside = int64{character.startU} + character.sizeU > info.width ||
+                                 int64{character.startV} + character.sizeV > info.height;
+            if (auto added = AddIf(outside, Kind::CharacterOutsidePage, index); !added) {
+                return added;
+            }
+        }
+
         if (auto added =
-                AddIf(mapping.key > MaxFontCodePoint || mapping.value >= prebaked.characters.Size(),
-                      Kind::InvalidCodePointMapping, mapping.key);
+                AddIf(!math::IsFinite(character.advance), Kind::CharacterMetricNotFinite, index);
             !added) {
             return added;
         }
