@@ -15,7 +15,7 @@ public static partial class PolicyChecks
         RegexLimits.MatchTimeout);
 
     // 이름을 다른 표기로 들여오는 선언이다: using C = AssetDiagnosticCode; 와 using enum AssetDiagnosticCode;
-    private static readonly Regex DiagnosticCodeAlias = new(@"\busing\s+(?:enum|\w+\s*=)\s*(?:\w+\s*::\s*)*AssetDiagnosticCode\s*;",
+    private static readonly Regex DiagnosticCodeAlias = new(@"\busing\s+(?:enum\b|\w+\s*=)\s*(?:::\s*)?(?:\w+\s*::\s*)*AssetDiagnosticCode\s*;",
         RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     // 공개 헤더에서는 따옴표 include도 본다. 그 밖의 파일은 꺾쇠로 직접 include해야 한다.
@@ -78,7 +78,7 @@ public static partial class PolicyChecks
 
             Match name = DiagnosticCodeName.Match(code);
             Match first = name.Success ? name : DiagnosticCodeAlias.Match(code);
-            if (first.Success && (!include.Success || include.Groups["quoted"].Success))
+            if (first.Success && !DiagnosticCodeListInclude.Matches(withLiterals).Any(match => !match.Groups["quoted"].Success))
             {
                 failures.Add(new(relative, LineOf(code, first.Index), DiagnosticCodeListRule,
                     $"this file names an asset diagnostic code but does not include <{DiagnosticCodeListHeader}> itself"));

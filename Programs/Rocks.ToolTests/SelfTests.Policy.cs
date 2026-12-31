@@ -1286,6 +1286,8 @@ internal static partial class SelfTests
             temporary.Write(module + "Private/Probe.cpp", list + "auto code = AssetDiagnosticCode::InvalidPath;\n");
             temporary.Write(module + "Private/ProbeCommon.h", "#pragma once\n" + list + "inline auto code = AssetDiagnosticCode::None;\n");
             temporary.Write(module + "Tests/ProbeAlias.h", "#pragma once\n" + list + "using C = AssetDiagnosticCode;\n");
+            temporary.Write(module + "Private/Both.cpp",
+                "#include \"AssetRuntime/AssetDiagnosticCode.h\"\n" + list + "auto code = AssetDiagnosticCode::InvalidPath;\n");
             temporary.Write(module + "Private/Forward.cpp", "#include <AssetRuntime/AssetDiagnostic.h>\nvoid Report(AssetDiagnosticCode code);\n");
             Verify.That(Check().Count == 0, "allowed uses were rejected: " + string.Join(", ", Check()));
             // 위반: 공개 헤더의 include와 이름(None도), 플러그인의 공개 헤더, 목록을 include하지 않은 소스와 별칭.
@@ -1297,7 +1299,7 @@ internal static partial class SelfTests
             temporary.Write(module + "Tests/MissingAlias.h", "#pragma once\nusing C = rocks::AssetDiagnosticCode;\n");
             temporary.Write(module + "Public/Probe/Quoted.h",
                 "#pragma once\n#include \"AssetRuntime/AssetDiagnosticCode.h\"\nusing C = AssetDiagnosticCode;\nusing enum AssetDiagnosticCode;\n");
-            temporary.Write(module + "Private/MissingEnum.cpp", "using enum rocks::AssetDiagnosticCode;\n");
+            temporary.Write(module + "Private/MissingEnum.cpp", "using enum ::rocks::AssetDiagnosticCode;\n");
             HashSet<(string, int)> expected =
             [
                 (module + "Public/Probe/Bad.h", 2), (module + "Public/Probe/Bad.h", 4), (module + "Public/Probe/Quoted.h", 2),
