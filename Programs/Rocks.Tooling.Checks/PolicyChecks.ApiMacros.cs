@@ -76,6 +76,7 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/NetReplication/Private/NetTrafficMeter.h",
         "Engine/Source/Runtime/NetTransport/Private/NetHandshakeClient.h",
         "Engine/Source/Runtime/NetTransport/Private/NetHandshakeServer.h",
+        "Engine/Source/Runtime/NetTransport/Private/NetReceiveLane.h",
         "Engine/Source/Runtime/NetGame/Private/NetPlacedParts.h",
         "Engine/Source/Runtime/NetGame/Private/NetPrefabStore.h",
         "Engine/Source/Runtime/NetGame/Private/NetRosterText.h",
