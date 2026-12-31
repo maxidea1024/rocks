@@ -18079,9 +18079,18 @@ public:
         constexpr double Reach = 100.0;
         meshes_[OffsetCube].desc.bounds.extent = Vec3d::Splat(Reach);
         meshes_[OffsetCube].desc.bounds.sphereRadius = Reach * 2.0;
+        if (IsWideVirtualShadowScenePart(part)) {
+            AddWide();
+            return;
+        }
+
         AddFloor(assets);
         for (uint32 index = 0; index < VirtualShadowSceneObjects; ++index) {
-            if (part == VirtualShadowScenePart::Objects) {
+            if (part == VirtualShadowScenePart::Layered) {
+                // 여러 겹 콘텐츠에는 상자의 머티리얼이 없어 엔진 기본으로 그린다.
+                AddBox(CubeMesh, VirtualShadowSceneBox(part, index), render::RenderMaterialId{},
+                       true);
+            } else if (part == VirtualShadowScenePart::Objects) {
                 AddObject(static_cast<VirtualShadowSceneObject>(index));
             } else if (part != VirtualShadowScenePart::Terrain ||
                        !IsVirtualShadowSceneRidge(index)) {
@@ -18114,6 +18123,26 @@ public:
         if (part_ == VirtualShadowScenePart::Fog) {
             changes.fogChanged = true;
             changes.fog = VirtualShadowSceneFog();
+        }
+
+        changes.toonProfileAdds = content_->toonProfileAdds.View();
+        changes.specularProfileAdds = content_->specularProfileAdds.View();
+        changes.volumetricCloudChanged =
+            part_ == VirtualShadowScenePart::Cloud || part_ == VirtualShadowScenePart::CloudCapture;
+        if (changes.volumetricCloudChanged) {
+            changes.volumetricCloud =
+                VirtualShadowSceneCloud(part_, MaterialIdOf(TestMaterial::VolumeConstantRayMarch));
+        }
+
+        changes.skyAtmosphereChanged =
+            part_ == VirtualShadowScenePart::Sky || part_ == VirtualShadowScenePart::SkyView;
+        if (changes.skyAtmosphereChanged) {
+            changes.skyAtmosphere = VirtualShadowSceneAtmosphere(part_);
+        }
+
+        changes.skyLightChanged = part_ == VirtualShadowScenePart::CloudCapture;
+        if (changes.skyLightChanged) {
+            changes.skyLight = VirtualShadowSceneSkyLight();
         }
     }
 
@@ -18169,7 +18198,29 @@ private:
         Add(desc, mesh, material, castsShadow);
     }
 
+    // 구름과 하늘의 부분이다: 해를 막는 판과, capture 부분에서는 하늘빛을 받는 기둥이다.
+    void AddWide() noexcept {
+        AddBox(CubeMesh, VirtualShadowSceneRoof(part_), MaterialIdOf(TestMaterial::UnlitConstant),
+               true);
+        // 화면에 나오면 하늘을 가린다.
+        instances_[instanceCount_ - 1].desc.flags |= render::RenderInstanceNoMainPass;
+        if (part_ == VirtualShadowScenePart::CloudCapture) {
+            AddBox(CubeMesh, VirtualShadowSceneCapturePillar(),
+                   MaterialIdOf(TestMaterial::LitConstant), false);
+        }
+    }
+
     void AddFloor(const VirtualShadowSceneAssets& assets) noexcept {
+        if (part_ == VirtualShadowScenePart::Layered) {
+            constexpr TestMaterial Materials[2] = {TestMaterial::LayerMix, TestMaterial::ToonLit};
+            for (uint32 side = 0; side < 2; ++side) {
+                AddBox(CubeMesh, VirtualShadowSceneHalfFloor(side), MaterialIdOf(Materials[side]),
+                       false);
+            }
+
+            return;
+        }
+
         if (part_ != VirtualShadowScenePart::Terrain) {
             AddBox(CubeMesh, VirtualShadowSceneFloor(part_),
                    MaterialIdOf(part_ == VirtualShadowScenePart::Objects
@@ -18291,6 +18342,13 @@ private:
     bool isReady_ = true;
 };
 
+// 이 콘텐츠에 부분의 머티리얼이 있는가다.
+bool HasVirtualShadowScenePart(const LoadedContent& content, VirtualShadowScenePart part) noexcept {
+    const TestMaterial needed =
+        part == VirtualShadowScenePart::Layered ? TestMaterial::LayerMix : TestMaterial::ViewOffset;
+    return content.materials[static_cast<uint32>(needed)] != nullptr;
+}
+
 // 장면 VS의 부분 하나를 그려 대조한다. 가상 그림자를 쓰지 못하는 장치면 skipped를 참으로 한다.
 void RunVirtualShadowScenePart(graphics::Device& device, Allocator& allocator,
                                render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
@@ -18308,6 +18366,7 @@ void RunVirtualShadowScenePart(graphics::Device& device, Allocator& allocator,
     desc.frameSlots = render::DefaultFrameSlots;
     desc.gpuSceneCapacity = 64;
     desc.maxLightGridEntries = device.Caps().limits.texelBufferElements;
+    desc.volumetricCloud = VirtualShadowSceneCloudSettings();
     render::Renderer renderer(allocator, desc);
     renderer.SetMaxTerrainDataElements(device.Caps().limits.texelBufferElements);
     render::RendererGpuDesc gpuDesc;
@@ -18316,6 +18375,7 @@ void RunVirtualShadowScenePart(graphics::Device& device, Allocator& allocator,
     gpuDesc.irisNormal = content.irisNormal;
     gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
     gpuDesc.depthPrepass = true;
+    gpuDesc.layeredSurfaceStorage = part == VirtualShadowScenePart::Layered;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     bool ok = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
               gpu.InstallMaterialContext(handles).IsOk();
@@ -18352,10 +18412,12 @@ void RunVirtualShadowScenePart(graphics::Device& device, Allocator& allocator,
         const render::RendererSystemSettings settings = VirtualShadowSceneSettings(shadow);
         renderer.SetSystemSettings(settings);
         gpu.SetSystemSettings(settings);
-        const render::ViewDesc view = MakeVirtualShadowSceneView(imageCount++);
+        const uint32 image = imageCount++;
         bool isDrawn = true;
         for (uint32 step = 0; isDrawn && step < frames; ++step) {
             ++frame;
+            const render::ViewDesc view =
+                MakeVirtualShadowSceneView(part, image, frames - 1 - step);
             gpu.CollectSceneReadbacks(device, VirtualShadowSceneId);
             render::RendererFramePacket packet;
             packet.scene = VirtualShadowSceneId;
@@ -18435,9 +18497,10 @@ void RunVirtualShadowScenePart(graphics::Device& device, Allocator& allocator,
 
     // Polyte의 page가 올라올 시간을 준다. 다 올라오지 않아도 모양은 같고 거칠 뿐이다.
     constexpr uint32 UnlitFrames = 6;
+    const uint32 frames = VirtualShadowSceneFrames(part);
     ok = ok && (skipped || draw(VirtualShadowSceneShadow::None, UnlitFrames, {}, {}, images.unlit));
     render::RenderLightId present;
-    for (uint32 light = 0; ok && !skipped && light < VirtualShadowSceneLights; ++light) {
+    for (uint32 light = 0; ok && !skipped && light < VirtualShadowSceneLightCount(part); ++light) {
         for (uint32 index = 0; ok && index < VirtualShadowSceneShadows; ++index) {
             const VirtualShadowSceneShadow shadow = static_cast<VirtualShadowSceneShadow>(index);
             const render::RenderLightId previous = present;
@@ -18446,7 +18509,7 @@ void RunVirtualShadowScenePart(graphics::Device& device, Allocator& allocator,
                 render::RenderLightId{SlotHandle{0, light * VirtualShadowSceneShadows + index + 1}};
             const render::RenderLightAdd add{present, VirtualShadowSceneLight(part, light, shadow)};
             ok =
-                draw(shadow, 1,
+                draw(shadow, frames,
                      Span<const render::RenderLightId>(&previous, previous.slot.IsNull() ? 0u : 1u),
                      Span<const render::RenderLightAdd>(&add, 1), images.Of(shadow));
         }
@@ -18470,8 +18533,25 @@ void RunVirtualShadowScene(graphics::Device& device, Allocator& allocator,
                            const render::SharedConstantSlotTable& slots, LoadedContent& content,
                            const MaterialMesh& cube,
                            Array<render::RenderHandle>& removals) noexcept {
-    if (content.materials[static_cast<uint32>(TestMaterial::ViewOffset)] == nullptr) {
-        // 다른 시험 콘텐츠에는 이 장면의 머티리얼이 없다.
+    // 여러 겹 저장이 있는 장치만 Layered 부분을 그린다.
+    const shader::ShaderFormatFacts& facts = projectShaders.Library().Facts();
+    const bool hasLayeredStorage =
+        render::SelectDeferredStorage(facts.renderPaths, device.Caps().features.pixelStores,
+                                      true) == render::DeferredStorage::LayeredSurface;
+    bool runs[VirtualShadowSceneParts];
+    bool runsAny = false;
+    for (uint32 index = 0; index < VirtualShadowSceneParts; ++index) {
+        const VirtualShadowScenePart part = static_cast<VirtualShadowScenePart>(index);
+        const bool isLayered = part == VirtualShadowScenePart::Layered;
+        runs[index] = HasVirtualShadowScenePart(content, part) && (!isLayered || hasLayeredStorage);
+        runsAny = runsAny || runs[index];
+        if (HasVirtualShadowScenePart(content, part) && !runs[index]) {
+            printf("    scene VS layered: skipped, this device has no layered surface storage\n");
+        }
+    }
+
+    if (!runsAny) {
+        // 이 콘텐츠에는 장면의 머티리얼이 없다.
         return;
     }
 
@@ -18481,9 +18561,11 @@ void RunVirtualShadowScene(graphics::Device& device, Allocator& allocator,
     Check(isReady, "scene VS creates its meshes and heightmaps");
     bool skipped = false;
     for (uint32 part = 0; isReady && !skipped && part < VirtualShadowSceneParts; ++part) {
-        RunVirtualShadowScenePart(device, allocator, handles, engineShaders, projectShaders, slots,
-                                  content, cube, *made.Value(),
-                                  static_cast<VirtualShadowScenePart>(part), removals, skipped);
+        if (runs[part]) {
+            RunVirtualShadowScenePart(device, allocator, handles, engineShaders, projectShaders,
+                                      slots, content, cube, *made.Value(),
+                                      static_cast<VirtualShadowScenePart>(part), removals, skipped);
+        }
     }
 
     if (skipped) {

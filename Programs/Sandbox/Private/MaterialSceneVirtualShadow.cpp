@@ -4,6 +4,7 @@
 #include "MaterialSceneTerrainContent.h"
 
 #include <Core/Math/MathUtility.h>
+#include <Core/Math/MatrixFactory.h>
 #include <Core/Math/Rotator.h>
 #include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
@@ -65,6 +66,37 @@ constexpr float FogDistance = 2500.0f;
 constexpr double VolumeHeight = 110.0;
 constexpr double VolumeVoxelSize = 10.0;
 
+// 구름과 하늘의 부분이다. 가상 그림자의 거친 페이지는 카메라에서 약 1.9 km까지 덮으므로, 보이는
+// 매질을 모두 그 안에 둔다.
+constexpr double CmPerKm = 100000.0;
+constexpr double CloudBottomKm = 0.6;
+constexpr double CloudHeightKm = 0.6;
+// 구름은 이 거리까지만 추적한다: 층에 들어가는 곳까지와, 층 안에서다. 하늘빛 capture는 지평선까지
+// 보므로 막지 않으면 거친 페이지 밖의 구름이 든다.
+constexpr float CloudEntryLimitKm = 1.2f;
+constexpr float CloudTraceLimitKm = 0.5f;
+constexpr double CloudRoofKm = 1.5;
+constexpr double SkyTopKm = 1.2;
+constexpr double SkyCameraKm = 1.5;
+constexpr double SkyRoofKm = 1.8;
+constexpr double SkyViewTopKm = 1.0;
+constexpr double SkyViewCameraKm = 0.3;
+constexpr double SkyViewRoofKm = 1.3;
+constexpr double SkyViewPitch = 60.0;
+constexpr Vec3d RoofHalfKm(6.0, 3.0, 0.01);
+constexpr double PlanetRadiusKm = 6360.0;
+// 얇은 대기에서도 밝게, 산란만 두고 키운다.
+constexpr double SkyScatteringScale = 10.0;
+// 지난 표를 읽는 부분에서 카메라가 한 프레임에 옮기는 거리다.
+constexpr double SkyViewStepKm = 0.15;
+constexpr double CloudCaptureStepKm = 0.2;
+constexpr double PillarDistance = 100.0;
+constexpr Vec3d PillarHalf(2000.0, 2000.0, 20000.0);
+constexpr double WideShadowDistance = 400000.0;
+// 해가 화면에 들지 않는다. y가 0이라 그늘의 경계가 카메라를 지난다.
+const Vec3d ToWideSun = Vec3d(0.3, 0.0, 0.95).NormalizedOr(Vec3d(0.0, 0.0, 1.0));
+const Vec3d ToSkyViewSun = Vec3d(-0.5, 0.0, 0.87).NormalizedOr(Vec3d(0.0, 0.0, 1.0));
+
 // 판정의 값이다. 표면과 매질이 다르다.
 struct Limits {
     // 둘레 화소의 atlas 몫이 이만큼 고른 화소만 견준다.
@@ -72,12 +104,12 @@ struct Limits {
     double evenness = 0.03;
     double tolerance = 0.05;
     double shade = 0.1;
+    double lit = 0.95;
     // 견주는 화소 가운데 그늘과 빛의 하한이다.
     uint32 minimumShade = 300;
     uint32 minimumLit = 2000;
 };
 
-constexpr double LitShare = 0.95;
 constexpr double OutlierFraction = 0.005;
 // 그림자 없는 빛이 가장 밝은 값의 이 비율보다 작은 화소는 보지 않는다.
 constexpr double MinimumLight = 0.02;
@@ -97,6 +129,17 @@ Limits LimitsOf(VirtualShadowScenePart part) noexcept {
         limits.tolerance = 0.1;
         limits.shade = 0.8;
         limits.minimumLit = 100;
+    } else if (part == VirtualShadowScenePart::CloudCapture) {
+        // 하늘빛은 온 하늘에서 오므로 면마다 그늘진 구름과 빛 받은 구름이 섞인다. 예상한 몫은
+        // 0.14와 0.86이고, 지난 표를 카메라가 옮긴 만큼 어긋나게 읽으면 0.05와 0.71이다.
+        limits.shade = 0.35;
+        limits.lit = 0.65;
+        limits.minimumShade = 1000;
+        limits.minimumLit = 1000;
+    } else if (IsWideVirtualShadowScenePart(part)) {
+        // 화면의 반이 그늘이고 반이 빛이다.
+        limits.minimumShade = 5000;
+        limits.minimumLit = 5000;
     }
 
     return limits;
@@ -247,9 +290,31 @@ struct Shares {
 } // namespace
 
 const char* VirtualShadowScenePartName(VirtualShadowScenePart part) noexcept {
-    constexpr const char* Names[VirtualShadowSceneParts] = {"objects", "terrain", "translucent",
-                                                            "water",   "fog",     "volume"};
+    constexpr const char* Names[VirtualShadowSceneParts] = {
+        "objects", "terrain", "translucent", "water",    "fog",          "volume",
+        "layered", "cloud",   "sky",         "sky view", "cloud capture"};
     return Names[static_cast<usize>(part)];
+}
+
+bool IsWideVirtualShadowScenePart(VirtualShadowScenePart part) noexcept {
+    return part == VirtualShadowScenePart::Cloud || part == VirtualShadowScenePart::Sky ||
+           part == VirtualShadowScenePart::SkyView || part == VirtualShadowScenePart::CloudCapture;
+}
+
+uint32 VirtualShadowSceneLightCount(VirtualShadowScenePart part) noexcept {
+    return IsWideVirtualShadowScenePart(part) ? 1u : VirtualShadowSceneLights;
+}
+
+uint32 VirtualShadowSceneFrames(VirtualShadowScenePart part) noexcept {
+    uint32 frames = 1;
+    if (part == VirtualShadowScenePart::SkyView) {
+        frames = 3;
+    } else if (part == VirtualShadowScenePart::CloudCapture) {
+        // capture한 하늘빛을 다음 프레임에 쓰더라도 지난 표로 찍은 것이다.
+        frames = 4;
+    }
+
+    return frames;
 }
 
 Vec3d VirtualShadowSceneCenter(VirtualShadowScenePart part, uint32 index) noexcept {
@@ -265,6 +330,32 @@ Mat4d VirtualShadowSceneBox(VirtualShadowScenePart part, uint32 index) noexcept 
 Mat4d VirtualShadowSceneFloor(VirtualShadowScenePart part) noexcept {
     const double top = part == VirtualShadowScenePart::Water ? -WaterDepth : 0.0;
     return Place(FloorHalf, Vec3d(0.0, 0.0, top - FloorHalf.z));
+}
+
+Mat4d VirtualShadowSceneHalfFloor(uint32 side) noexcept {
+    const double half = FloorHalf.y * 0.5;
+    return Place(Vec3d(FloorHalf.x, half, FloorHalf.z),
+                 Vec3d(0.0, side == 0 ? -half : half, -FloorHalf.z));
+}
+
+Mat4d VirtualShadowSceneRoof(VirtualShadowScenePart part) noexcept {
+    double height = CloudRoofKm;
+    if (part == VirtualShadowScenePart::Sky) {
+        height = SkyRoofKm;
+    } else if (part == VirtualShadowScenePart::SkyView) {
+        height = SkyViewRoofKm;
+    }
+
+    return Place(RoofHalfKm * CmPerKm, Vec3d(0.0, -RoofHalfKm.y, height) * CmPerKm);
+}
+
+Mat4d VirtualShadowSceneCapturePillar() noexcept {
+    constexpr double Turn = 45.0;
+    // 가장 가까운 모서리가 x = PillarDistance에 온다.
+    const double center = PillarDistance + PillarHalf.x * math::Sqrt(2.0);
+    return Mat4d::Scale(PillarHalf * (1.0 / CubeHalf)) *
+           MakeRotation(Rotator<double>(0.0, Turn, 0.0).ToQuaternion()) *
+           Mat4d::Translation(Vec3d(center, 0.0, 0.0));
 }
 
 Mat4d VirtualShadowSceneWater() noexcept {
@@ -378,15 +469,63 @@ VirtualShadowSceneVolume(render::RenderMaterialId material) noexcept {
     return desc;
 }
 
+render::RenderVolumetricCloudDesc
+VirtualShadowSceneCloud(VirtualShadowScenePart part, render::RenderMaterialId material) noexcept {
+    render::RenderVolumetricCloudDesc cloud;
+    cloud.present = true;
+    cloud.layerBottomAltitudeKm = static_cast<float>(CloudBottomKm);
+    cloud.layerHeightKm = static_cast<float>(CloudHeightKm);
+    cloud.tracingStartMaxDistanceKm = CloudEntryLimitKm;
+    cloud.tracingMaxDistanceKm = CloudTraceLimitKm;
+    cloud.material = material;
+    // capture 부분은 벽이 받는 하늘빛만 본다.
+    cloud.renderInMainPass = part == VirtualShadowScenePart::Cloud;
+    return cloud;
+}
+
+render::VolumetricCloudSettings VirtualShadowSceneCloudSettings() noexcept {
+    render::VolumetricCloudSettings settings;
+    // 이력을 쓰지 않는 방식이다.
+    settings.renderTargetMode = 1;
+    // 구름이 앞 프레임의 하늘빛을 받지 않아 해의 빛만 남는다.
+    settings.distantSkyLightSampling = false;
+    settings.skyCaptureShadowFromOpaque = true;
+    return settings;
+}
+
+render::RenderSkyAtmosphereDesc VirtualShadowSceneAtmosphere(VirtualShadowScenePart part) noexcept {
+    const double top = part == VirtualShadowScenePart::Sky ? SkyTopKm : SkyViewTopKm;
+    render::RenderSkyAtmosphereDesc atmosphere;
+    atmosphere.present = true;
+    atmosphere.bottomRadiusKm = static_cast<float>(PlanetRadiusKm);
+    atmosphere.topRadiusKm = static_cast<float>(PlanetRadiusKm + top);
+    // 그림자에 막히지 않는 빛(여러 번 산란한 빛, 지면이 되비친 빛)을 없앤다.
+    atmosphere.multiScatteringFactor = 0.0f;
+    atmosphere.groundAlbedo = Vec3d();
+    atmosphere.rayleighScattering = Vec3d(0.005802, 0.013558, 0.0331) * SkyScatteringScale;
+    atmosphere.planetCenterKm = Vec3d(0.0, 0.0, -PlanetRadiusKm);
+    return atmosphere;
+}
+
+render::RenderSkyLightDesc VirtualShadowSceneSkyLight() noexcept {
+    render::RenderSkyLightDesc sky;
+    sky.present = true;
+    sky.color = Vec3d::Splat(1.0);
+    sky.realTimeCapture = true;
+    sky.cubemapResolution = 32;
+    return sky;
+}
+
 render::RenderLightDesc VirtualShadowSceneLight(VirtualShadowScenePart part, uint32 light,
                                                 VirtualShadowSceneShadow shadow) noexcept {
     constexpr render::RenderLightKind Kinds[VirtualShadowSceneLights] = {
         render::RenderLightKind::Directional, render::RenderLightKind::Spot,
         render::RenderLightKind::Point, render::RenderLightKind::Rect};
-    const double scale =
-        part == VirtualShadowScenePart::Objects || part == VirtualShadowScenePart::Terrain
-            ? 1.0
-            : MediumLightScale;
+    const double scale = part == VirtualShadowScenePart::Objects ||
+                                 part == VirtualShadowScenePart::Terrain ||
+                                 part == VirtualShadowScenePart::Layered
+                             ? 1.0
+                             : MediumLightScale;
     render::RenderLightDesc desc;
     desc.kind = Kinds[light];
     desc.castShadows = shadow != VirtualShadowSceneShadow::None;
@@ -397,6 +536,17 @@ render::RenderLightDesc VirtualShadowSceneLight(VirtualShadowScenePart part, uin
         desc.tangent = radia_test::RadiaLightTangent(desc.direction);
         desc.color = SunColor * scale;
         desc.dynamicShadowDistance = ShadowDistance;
+        if (IsWideVirtualShadowScenePart(part)) {
+            desc.direction = part == VirtualShadowScenePart::SkyView ? ToSkyViewSun : ToWideSun;
+            desc.tangent = radia_test::RadiaLightTangent(desc.direction);
+            desc.atmosphereSunLightIndex = 0;
+            desc.castShadowsOnClouds = true;
+            desc.castShadowsOnAtmosphere = true;
+            // 구름과 대기는 가장 먼 단만 읽는다. 단이 하나면 화면을 모두 덮는다.
+            desc.dynamicShadowDistance = WideShadowDistance;
+            desc.dynamicShadowCascades = 1;
+        }
+
         return desc;
     }
 
@@ -425,11 +575,35 @@ render::RenderLightDesc VirtualShadowSceneLight(VirtualShadowScenePart part, uin
     return desc;
 }
 
-render::ViewDesc MakeVirtualShadowSceneView(uint32 image) noexcept {
+render::ViewDesc MakeVirtualShadowSceneView(VirtualShadowScenePart part, uint32 image,
+                                            uint32 framesLeft) noexcept {
     render::ViewDesc view = radia_test::MakeRadiaSceneView(VirtualShadowSceneSize);
     view.id = render::ViewId{SlotHandle{0, image + 1}};
     view.cameraLocation = Camera;
-    view.cameraRotation = Rotator<double>(CameraPitch, 0.0, 0.0);
+    double pitch = CameraPitch;
+    const double left = static_cast<double>(framesLeft);
+    switch (part) {
+    case VirtualShadowScenePart::Cloud:
+        view.cameraLocation = Vec3d();
+        pitch = 90.0;
+        break;
+    case VirtualShadowScenePart::Sky:
+        view.cameraLocation = Vec3d(0.0, 0.0, SkyCameraKm) * CmPerKm;
+        pitch = -90.0;
+        break;
+    case VirtualShadowScenePart::SkyView:
+        view.cameraLocation = Vec3d(0.0, left * SkyViewStepKm, SkyViewCameraKm) * CmPerKm;
+        pitch = SkyViewPitch;
+        break;
+    case VirtualShadowScenePart::CloudCapture:
+        view.cameraLocation = Vec3d(0.0, left * CloudCaptureStepKm, 0.0) * CmPerKm;
+        pitch = 90.0;
+        break;
+    default:
+        break;
+    }
+
+    view.cameraRotation = Rotator<double>(pitch, 0.0, 0.0);
     view.horizontalFov = math::DegreesToRadians(CameraFovDegrees);
     view.renderPath = render::RenderPath::Deferred;
     return view;
@@ -449,6 +623,8 @@ VirtualShadowSceneSettings(VirtualShadowSceneShadow shadow) noexcept {
     settings.translucencyLightingVolume.dim = 128;
     settings.translucencyLightingVolume.innerDistance = 2000.0f;
     settings.translucencyLightingVolume.blur = false;
+    // 하늘빛 capture를 프레임에 나누면 그림 하나의 프레임 안에 끝나지 않는다.
+    settings.skyLightTimeSlice.enabled = false;
     return settings;
 }
 
@@ -486,7 +662,7 @@ void CheckVirtualShadowScene(VirtualShadowScenePart part, uint32 light,
             const double difference = math::Abs(shares.At(shares.paged, x, y) - expected);
             ++compared;
             shade += expected <= limits.shade ? 1u : 0u;
-            lit += expected >= LitShare ? 1u : 0u;
+            lit += expected >= limits.lit ? 1u : 0u;
             outliers += difference > limits.tolerance ? 1u : 0u;
             if (difference > largest) {
                 largest = difference;
