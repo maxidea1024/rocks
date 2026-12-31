@@ -15,6 +15,7 @@
 #include <World/Level.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <stdio.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 namespace component_edit_test_support {
@@ -323,7 +324,11 @@ uint32 BrokenEditFields(ComponentEditTarget& target,
                Contains(withoutApply, StringView(field.name.Data(), field.name.Size())))));
         if (ops == nullptr || ops->setter == nullptr || !updates) {
             ++broken;
-            test::RecordFailure(field.name.Data(), __FILE__, __LINE__);
+            // 스키마의 이름은 0으로 끝나지 않는다.
+            char name[128];
+            (void)snprintf(name, sizeof(name), "%.*s", static_cast<int>(field.name.Size()),
+                           field.name.Data());
+            test::RecordFailure(name, __FILE__, __LINE__);
         }
     }
 
