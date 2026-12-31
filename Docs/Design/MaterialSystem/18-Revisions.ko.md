@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 226 | 2027-01-01 | 6.15절 리뷰 반영(독립 검토, UI): 페이지 텍스처의 사실을 노드 자리에서 키에 씀, 쿠킹한 표의 `isFont` 표시와 글꼴 파라미터 목록 `ListMaterialFontParameters`, 페이지를 고르는 규칙을 함수 하나로, 종류가 어긋난 override는 버림, 함께 고칠 곳(지형 풀 해시, Build 의존), UE 근거 둘 정정 |
 | 225 | 2027-01-01 | 6.15절: 미리 구운 글꼴의 페이지를 읽는 `FontSample`·`FontSampleParameter`와 파라미터 종류 "font"의 설계. 쿠킹한 표에는 텍스처 파라미터로 적고, 함수 인스턴스의 글꼴 override는 UE와 달리 효과가 있다. 코드는 없다(224는 Rendering의 가상 그림자가 쓴다) |
 | 223 | 2026-12-31 | 6.10절·결정 MD15: SceneDepthWithoutWater를 Single Layer Water 재질에서 연다. 셰이딩 모델 조건을 번역 끝에 보고, 공급하지 않는 pass는 0 대신 노드의 fallback을 준다. 번역 규칙 버전 17(216–222는 다른 작업이 쓴다) |
 | 222 | 2026-12-31 | 21장 RT5의 Sandbox 장면 SP: 물리 재질을 묻는 광선을 실제 장치에서 CPU로 아는 답과 견준다(21.11절 8번). 시험 머티리얼 `/Game/SurfaceTrace` 넷, `Sandbox` 타깃과 시험 콘텐츠의 `RenderTrace` 플러그인 |
