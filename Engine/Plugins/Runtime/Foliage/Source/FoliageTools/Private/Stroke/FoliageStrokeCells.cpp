@@ -101,63 +101,6 @@ Result<ObjectHandle> FoliageStroke::State::CellAt(ObjectHandle level,
     return component;
 }
 
-Result<ObjectHandle> FoliageStroke::State::BaseOf(const FoliageInstanceKey& key) noexcept {
-    using Out = Result<ObjectHandle>;
-    EntityRef entity(FoliageAllocator());
-    ObjectHandle level;
-    BaseKey known{key.cell, FoliageInstance::NoBase};
-    bool isKnown = false;
-    ObjectHandle resolved;
-    auto read = world.With<FoliageCellComponent>(
-        key.cell, [&](const FoliageCellComponent& cell) noexcept -> Result<void> {
-            using Read = Result<void>;
-            if (key.block >= cell.Blocks().Size()) {
-                return Read::Success();
-            }
-
-            const FoliageEditBlock& block = cell.Blocks()[key.block];
-            const usize at = block.Find(key.id);
-            if (at == block.instances.Size() || block.instances[at].base >= cell.Bases().Size()) {
-                return Read::Success();
-            }
-
-            known.base = block.instances[at].base;
-            if (const ObjectHandle* found = bases.Find(known)) {
-                isKnown = true;
-                resolved = *found;
-                return Read::Success();
-            }
-
-            auto ref = cell.Bases()[known.base].component.ToRef(FoliageAllocator());
-            if (!ref) {
-                return Read::Failure(ref.Error());
-            }
-
-            auto owner = world.GetActorLevel(cell.GetOwner());
-            if (!owner) {
-                return Read::Failure(owner.Error());
-            }
-
-            entity = Move(ref.Value());
-            level = owner.Value();
-            return Read::Success();
-        });
-    if (!read) {
-        return Out::Failure(read.Error());
-    }
-
-    if (isKnown || known.base == FoliageInstance::NoBase) {
-        return Out::Success(resolved);
-    }
-
-    resolved = world.Resolve(entity, level);
-    if (auto added = bases.Insert(known, resolved); !added) {
-        return Out::Failure(added.Error());
-    }
-
-    return Out::Success(resolved);
-}
-
 } // namespace rocks
 
 #endif // ROCKS_WITH_EDITOR_DATA

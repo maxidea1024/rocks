@@ -2,10 +2,8 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
-#include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Containers/Span.h>
-#include <Core/Hash/TypeHash.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Math/Transform.h>
@@ -18,6 +16,7 @@
 #include <FoliageTools/Search/FoliageInstanceGrid.h>
 #include <FoliageTools/Search/FoliageInstanceKey.h>
 #include <FoliageTools/Stroke/FoliageStroke.h>
+#include <FoliageTools/Surface/FoliageBaseLookup.h>
 #include <FoliageTools/Surface/FoliageSurfaceHit.h>
 #include <FoliageTools/Surface/FoliageSurfaceItem.h>
 #include <FoliageTools/Surface/FoliageSurfaceTracer.h>
@@ -52,19 +51,6 @@ struct FoliageStroke::State {
         IntVec2 cell{};
         // FoliageCellComponent다.
         ObjectHandle component;
-    };
-
-    struct BaseKey {
-        ObjectHandle cell;
-        uint32 base = 0;
-
-        bool operator==(const BaseKey&) const noexcept = default;
-    };
-
-    struct BaseKeyHash {
-        uint64 operator()(const BaseKey& key) const noexcept {
-            return HashCombine(Hash<ObjectHandle>{}(key.cell), key.base);
-        }
     };
 
     // 칸마다 모은 새 식생이다.
@@ -188,8 +174,6 @@ struct FoliageStroke::State {
     ObjectHandle LevelFor(const FoliageSurfaceHit& hit) const noexcept;
     // position을 받는 칸의 FoliageCellComponent다. 없으면 만든다.
     Result<ObjectHandle> CellAt(ObjectHandle level, const Vec3d& position) noexcept;
-    // 식생이 놓인 바닥의 컴포넌트다. 바닥이 없거나 찾지 못하면 null이다.
-    Result<ObjectHandle> BaseOf(const FoliageInstanceKey& key) noexcept;
 
     World& world;
     FoliageChangeSink& sink;
@@ -203,7 +187,7 @@ struct FoliageStroke::State {
     Array<KnownCell> cells{FoliageAllocator()};
     // 이 획이 만든 칸 Actor다.
     Array<ObjectHandle> spawnedCells{FoliageAllocator()};
-    HashMap<BaseKey, ObjectHandle, BaseKeyHash> bases{FoliageAllocator()};
+    FoliageBaseLookup bases;
     // 이 획이 이미 다시 적용한 식생이다.
     HashSet<FoliageInstanceKey> reapplied{FoliageAllocator()};
     // 다시 적용하는 동안 search가 맞춰진 구의 반지름이다. 가운데는 붓이다.

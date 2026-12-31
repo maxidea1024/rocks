@@ -5,22 +5,39 @@
 
 #include "FoliageEditorLog.h"
 #include "FoliageEditorWorldService.h"
+#include "Mode/FoliageEditCommands.h"
+#include "Mode/FoliageEditorMode.h"
 
+#include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Move.h>
 #include <EditorBackend/WorldEditing/EditorWorldServiceToken.h>
+#include <EditorFramework/Commands/CommandSetToken.h>
+#include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorShellApi/EditorShell.h>
+#include <EditorViewport/Modes/EditorModeManager.h>
+#include <EditorViewport/Modes/EditorModeToken.h>
+#include <Foliage/FoliageAllocator.h>
+#include <FoliageEditor/FoliageEditorUserSettings.generated.h>
+#include <LevelEditor/LevelEditorModuleApi.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
+#include <UiFramework/Application/Commands.h>
 
-// 식생 편집기 모듈의 수명 객체다(Docs/Design/Foliage 11.3절). 셸 뒤에 실린다.
+// 식생 편집기 모듈의 수명 객체다(Docs/Design/Foliage 11.3절, 11.7절). 셸과 레벨 편집기 뒤에
+// 실린다.
 namespace rocks {
 
 namespace {
 
 class FoliageEditorModule final : public ModuleImplementation {
 public:
+    // 붓의 값과 Ctrl의 규칙을 저장하는 사용자 설정이다.
+    static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
+        return context.RegisterSettings<FoliageEditorUserSettings>();
+    }
+
     Result<void> Startup(ModuleStartContext& context) noexcept override {
         auto* shell = context.Loader().Find<editor::EditorShell>(editor::EditorShell::ModuleName);
         if (shell == nullptr) {
@@ -29,26 +46,70 @@ public:
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
-        auto token = service_.Register(shell->WorldServices(), context.Lease());
-        if (!token) {
-            Log::Error(LogFoliageEditor,
-                       "The foliage world service could not be registered: {Error}",
-                       ErrorCodeName(token.Error()));
-            return Result<void>::Failure(token.Error());
+        auto* levelEditor = context.Loader().Find<editor::LevelEditorModuleApi>(
+            editor::LevelEditorModuleApi::ModuleName);
+        if (levelEditor == nullptr) {
+            Log::Error(LogFoliageEditor, "The foliage editor needs the module {Module}",
+                       StringView(editor::LevelEditorModuleApi::ModuleName));
+            return Result<void>::Failure(ErrorCode::NotFound);
         }
 
-        token_ = Move(token.Value());
+        if (auto registered = RegisterCommands(*shell, context); !registered) {
+            Log::Error(LogFoliageEditor, "The foliage commands could not be registered: {Error}",
+                       ErrorCodeName(registered.Error()));
+            return registered;
+        }
+
+        auto serviceToken = service_.Register(shell->WorldServices(), context.Lease());
+        if (!serviceToken) {
+            Log::Error(LogFoliageEditor,
+                       "The foliage world service could not be registered: {Error}",
+                       ErrorCodeName(serviceToken.Error()));
+            return Result<void>::Failure(serviceToken.Error());
+        }
+
+        serviceToken_ = Move(serviceToken.Value());
+        auto modeToken = RegisterFoliageEditorMode(levelEditor->Modes(), service_, context.Lease());
+        if (!modeToken) {
+            Log::Error(LogFoliageEditor, "The foliage mode could not be registered: {Error}",
+                       ErrorCodeName(modeToken.Error()));
+            return Result<void>::Failure(modeToken.Error());
+        }
+
+        modeToken_ = Move(modeToken.Value());
         return Result<void>::Success();
     }
 
     void Shutdown() noexcept override {
-        token_.Reset();
+        // 모드가 서비스와 명령을 쓴다.
+        modeToken_.Reset();
+        serviceToken_.Reset();
+        commandsToken_.Reset();
     }
 
 private:
+    Result<void> RegisterCommands(editor::EditorShell& shell,
+                                  ModuleStartContext& context) noexcept {
+        if (auto defined = DefineFoliageEditCommands(commandSet_); !defined) {
+            return defined;
+        }
+
+        auto token =
+            shell.Commands().RegisterSet(FoliageEditCommandSetName, commandSet_, context.Lease());
+        if (!token) {
+            return Result<void>::Failure(token.Error());
+        }
+
+        commandsToken_ = Move(token.Value());
+        return Result<void>::Success();
+    }
+
+    // 토큰은 자기가 가리키는 것보다 뒤에 둔다. 켜다가 실패하면 거꾸로 놓인다.
+    ui::CommandSet commandSet_{FoliageAllocator()};
+    editor::CommandSetToken commandsToken_;
     FoliageEditorWorldService service_;
-    // 서비스보다 먼저 놓는다.
-    editor::EditorWorldServiceToken token_;
+    editor::EditorWorldServiceToken serviceToken_;
+    editor::EditorModeToken modeToken_;
 };
 
 } // namespace

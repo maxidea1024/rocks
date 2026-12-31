@@ -12,7 +12,7 @@
 #include <FoliageTools/Surface/FoliageFootprint.h>
 #include <FoliageTools/Surface/FoliageTerrainWeights.h>
 #include <FoliageTools/Surface/FoliageVertexColors.h>
-#include <Mesh/Tests/StaticMeshLodTestSupport.h>
+#include "../../../../../../Source/Runtime/Mesh/Tests/StaticMeshLodTestSupport.h"
 #include <Terrain/Tests/TerrainWorldTestSupport.h>
 #include <WorldIntegration/Components/SplineMeshComponent.generated.h>
 #include <WorldIntegration/Components/SplineMeshComponent.h>

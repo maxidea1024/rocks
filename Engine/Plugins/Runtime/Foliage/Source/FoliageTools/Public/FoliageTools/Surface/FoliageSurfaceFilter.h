@@ -14,6 +14,8 @@ struct FoliageSurfaceFilter {
     bool staticMeshes = true;
     // 0번 머티리얼이 반투명인 메시도 받는다. 메시의 종류는 위의 둘이 따로 정한다.
     bool translucent = false;
+
+    bool operator==(const FoliageSurfaceFilter&) const noexcept = default;
 };
 
 } // namespace rocks

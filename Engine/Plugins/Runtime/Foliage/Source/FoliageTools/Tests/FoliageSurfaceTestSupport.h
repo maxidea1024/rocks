@@ -32,6 +32,35 @@ inline bool IsNear(double left, double right) noexcept {
     return math::Abs(left - right) <= Tolerance;
 }
 
+// actor에 z 높이의 정사각형 판을 단다: x, y ∈ [center − half, center + half]. slope는 x가 1 늘 때
+// 오르는 높이다. 판의 컴포넌트를 돌려준다.
+inline ObjectHandle AddPlateTo(World& world, ObjectHandle actor, double z, double centerX = 0.0,
+                               double half = 200.0, float slope = 0.0f) noexcept {
+    auto added = world.AddComponent<ProceduralMeshComponent>(actor);
+    if (!added) {
+        CHECK(added);
+        return {};
+    }
+
+    const float side = static_cast<float>(half);
+    const Vec3 corners[] = {Vec3(-side, -side, -side * slope), Vec3(side, -side, side * slope),
+                            Vec3(side, side, side * slope), Vec3(-side, side, -side * slope)};
+    constexpr uint32 Triangles[] = {0, 2, 1, 0, 3, 2};
+    ProceduralMeshStreams streams;
+    streams.positions = Span<const Vec3>(corners);
+    CHECK(world.With<ProceduralMeshComponent>(
+        added.Value(), [&](ProceduralMeshComponent& plate) noexcept -> Result<void> {
+            if (auto made =
+                    plate.CreateMeshSection(0, streams, Span<const uint32>(Triangles), true);
+                !made) {
+                return made;
+            }
+
+            return plate.SetRelativeLocation(Vec3d(centerX, 0.0, z));
+        }));
+    return added.Value();
+}
+
 // 식생 타입 둘(풀은 충돌이 없고 나무는 있다)과 편집 World다. grass는 풀의 값을 고친다.
 struct SurfaceBench {
     using EditGrass = void (*)(FoliageTypeStaticMesh&) noexcept;
@@ -67,34 +96,10 @@ struct SurfaceBench {
         return actor ? actor.Value() : ObjectHandle{};
     }
 
-    // z 높이의 정사각형 판이다: x, y ∈ [center − half, center + half]. actor가 null이면 새로
-    // 만든다. slope는 x가 1 늘 때 오르는 높이다.
+    // AddPlateTo와 같다. actor가 null이면 새로 만든다.
     ObjectHandle AddPlate(double z, double centerX = 0.0, double half = 200.0,
                           ObjectHandle actor = {}, float slope = 0.0f) noexcept {
-        auto added =
-            Current().AddComponent<ProceduralMeshComponent>(actor.IsNull() ? AddActor() : actor);
-        if (!added) {
-            CHECK(added);
-            return {};
-        }
-
-        const float side = static_cast<float>(half);
-        const Vec3 corners[] = {Vec3(-side, -side, -side * slope), Vec3(side, -side, side * slope),
-                                Vec3(side, side, side * slope), Vec3(-side, side, -side * slope)};
-        constexpr uint32 Triangles[] = {0, 2, 1, 0, 3, 2};
-        ProceduralMeshStreams streams;
-        streams.positions = Span<const Vec3>(corners);
-        CHECK(Current().With<ProceduralMeshComponent>(
-            added.Value(), [&](ProceduralMeshComponent& plate) noexcept -> Result<void> {
-                if (auto made =
-                        plate.CreateMeshSection(0, streams, Span<const uint32>(Triangles), true);
-                    !made) {
-                    return made;
-                }
-
-                return plate.SetRelativeLocation(Vec3d(centerX, 0.0, z));
-            }));
-        return added.Value();
+        return AddPlateTo(Current(), actor.IsNull() ? AddActor() : actor, z, centerX, half, slope);
     }
 
     // 모두 막는 충돌 상자다.

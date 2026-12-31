@@ -1,0 +1,358 @@
+// 식생 모드를 켜고 끄기, 명령, 알림. 입력과 그리기는 FoliageEditorModeInput.cpp다.
+#include "FoliageEditorMode.h"
+
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "../FoliageEditorLog.h"
+#include "../FoliageEditorWorld.h"
+#include "../FoliageEditorWorldService.h"
+#include "../Selection/FoliageSelectionState.h"
+#include "FoliageEditCommands.h"
+#include "FoliageEditText.h"
+
+#include <Base/Guid.h>
+#include <Core/Delegate.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
+#include <Core/Guid.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Move.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/Selection/SelectionSet.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
+#include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <EditorFramework/Commands/EditorCommands.h>
+#include <EditorFramework/Notifications/EditorNotifications.h>
+#include <EditorFramework/Panels/PanelRegistry.h>
+#include <EditorViewport/Modes/EditorModeDesc.h>
+#include <EditorViewport/Modes/EditorModeManager.h>
+#include <Foliage/Display/FoliageWorldSubsystem.h>
+#include <Foliage/FoliageAllocator.h>
+#include <Localization/Loc.h>
+#include <Platform/File.h>
+#include <Platform/PlatformMath.h>
+#include <UiCore/VectorImageKey.h>
+#include <UiFramework/Application/Commands.h>
+#include <UiFramework/Notifications/NotificationInfo.h>
+#include <UiFramework/Notifications/NotificationItem.h>
+#include <World/World.h>
+
+namespace rocks {
+
+namespace {
+
+constexpr Guid FoliageModeCommand{FoliageEditCommandDomain, 100};
+constexpr TextLiteral FoliageModeName = Loc("Foliage.Mode.Name", "Foliage");
+constexpr ui::VectorImageKey FoliageModeIcon = ui::VectorImageKey::FromPath("Foliage/Mode");
+
+// 단축키 한 번의 걸음이다(UE와 같다).
+constexpr float BrushSizeStep = 0.05f;
+constexpr float DensityStep = 0.02f;
+
+} // namespace
+
+FoliageEditorMode::FoliageEditorMode(FoliageEditorWorldService& service,
+                                     editor::EditorModeManager& modes,
+                                     FoliageFillAsk&& askFill) noexcept
+    : service_(service), modes_(modes), askFill_(Move(askFill)) {
+}
+
+FoliageEditorMode::~FoliageEditorMode() {
+    Stop();
+}
+
+// --- 켜고 끄기
+
+Result<void> FoliageEditorMode::Enter(const editor::PanelServices& services) noexcept {
+    Result<void> started = Start(services);
+    if (!started) {
+        Stop();
+    }
+
+    return started;
+}
+
+Result<void> FoliageEditorMode::Start(const editor::PanelServices& services) noexcept {
+    editor::EditorLevelSession* const levels = services.levels;
+    if (levels == nullptr || !levels->IsOpen() || levels->GetWorld() == nullptr ||
+        levels->Document() == nullptr || services.assets == nullptr || !services.assets->IsOpen()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    services_ = &services;
+    world_ = levels->GetWorld();
+    document_ = levels->Document();
+    if (auto made = MakeSession(services); !made) {
+        return made;
+    }
+
+    if (auto added = document_->History().AddListener(*this); !added) {
+        return added;
+    }
+
+    isListening_ = true;
+    BuildCommands(services);
+    PauseDensityScaling(true);
+    // 고른 Actor가 남으면 Delete와 F가 무엇을 다루는지 알 수 없다(UE FEdModeFoliage::Enter).
+    ClearActorSelection();
+    return Result<void>::Success();
+}
+
+Result<void> FoliageEditorMode::MakeSession(const editor::PanelServices& services) noexcept {
+    const FoliageEditorWorld* const state = service_.Find(*world_);
+    if (state == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    const auto seed = TryNewGuid();
+    if (!seed) {
+        return Result<void>::Failure(seed.Error());
+    }
+
+    preferences_.Emplace(services.settings, platform::PhysicalFileSystem());
+    sources_.Emplace(services.assets->Packages());
+    editor::EditorModeManager* const modes = &modes_;
+    editor::EditorLevelSession* const levels = services.levels;
+    FoliageToolContext::Parts parts;
+    parts.world = world_;
+    parts.history = &document_->History();
+    parts.selection = state->selection;
+    parts.sources = &*sources_;
+    parts.prompter = this;
+    parts.canEditLevel = Delegate<bool()>::CreateLambda(
+        [modes, levels]() noexcept { return modes->CanEdit() && !levels->IsReadOnly(); });
+    parts.notify = Delegate<void(const FoliageEditNotice&)>::CreateLambda(
+        [this](const FoliageEditNotice& notice) noexcept { Notify(notice); });
+    parts.gridSize = preferences_->GridSize();
+    parts.seed = seed.Value().low;
+    auto session = FoliageToolSession::Make(Move(parts));
+    if (!session) {
+        return Result<void>::Failure(session.Error());
+    }
+
+    session_ = Move(session.Value());
+    session_->SetTool(tool_);
+    session_->SetValues(preferences_->Load());
+    session_->SetControlType(preferences_->ControlType());
+    return Result<void>::Success();
+}
+
+void FoliageEditorMode::Exit() noexcept {
+    // 저장하지 못한 까닭은 Save가 로그에 남긴다. 모드는 그대로 끝난다.
+    (void)preferences_->Save(session_->Values());
+    Stop();
+}
+
+void FoliageEditorMode::Stop() noexcept {
+    if (isListening_) {
+        document_->History().RemoveListener(*this);
+        isListening_ = false;
+    }
+
+    // 여기까지 열려 있는 획은 되돌린다. 누름은 이미 OnPressLost로 끝났다.
+    session_.Reset();
+    if (world_ != nullptr) {
+        PauseDensityScaling(false);
+    }
+
+    commands_ = {};
+    sources_.Reset();
+    preferences_.Reset();
+    ForgetPointer();
+    isPlacingKeyDown_ = false;
+    shownNotice_ = {};
+    document_ = nullptr;
+    world_ = nullptr;
+    services_ = nullptr;
+}
+
+void FoliageEditorMode::PauseDensityScaling(bool isPaused) noexcept {
+    if (auto* const foliage = world_->GetSubsystem<FoliageWorldSubsystem>(); foliage != nullptr) {
+        foliage->SetDensityScalingPaused(isPaused);
+    }
+}
+
+void FoliageEditorMode::ClearActorSelection() noexcept {
+    if (auto changed = document_->Selection().Apply(
+            {.mode = editor::SelectionMode::Replace, .handles = Span<const ObjectHandle>()});
+        !changed) {
+        Log::Warning(LogFoliageEditor, "The foliage mode could not clear the selection: {Error}",
+                     ErrorCodeName(changed.Error()));
+    }
+}
+
+void FoliageEditorMode::OnTransactionEvent(const editor::TransactionEvent& event) noexcept {
+    switch (event.kind) {
+    case editor::TransactionEventKind::Finalized:
+    case editor::TransactionEventKind::Canceled:
+    case editor::TransactionEventKind::UndoApplied:
+    case editor::TransactionEventKind::RedoApplied:
+    case editor::TransactionEventKind::Unrecorded:
+        break;
+    case editor::TransactionEventKind::Started:
+    case editor::TransactionEventKind::HistoryChanged:
+    case editor::TransactionEventKind::StepRecorded:
+        return;
+    }
+
+    // 적용하는 도중일 수 있어 World는 다음 Tick에 읽는다.
+    session_->OnHistoryChanged(event.kind == editor::TransactionEventKind::UndoApplied ||
+                               event.kind == editor::TransactionEventKind::RedoApplied);
+    modes_.RequestUpdate();
+}
+
+// --- 도구와 값
+
+void FoliageEditorMode::SetTool(FoliageToolKind tool) noexcept {
+    tool_ = tool;
+    session_->SetTool(tool);
+    RefreshBrush();
+    modes_.RequestUpdate();
+}
+
+bool FoliageEditorMode::UsesBrushValues() const noexcept {
+    return IsFoliageBrushTool(session_->Tool()) && !session_->IsPlacingOne();
+}
+
+void FoliageEditorMode::StepBrushSize(float notches) noexcept {
+    if (!UsesBrushValues()) {
+        return;
+    }
+
+    FoliageToolValues values = session_->Values();
+    const float factor = notches < 0.0f ? 1.0f - BrushSizeStep : 1.0f + BrushSizeStep;
+    values.brushSize *= platform::PlatformMath::Pow(factor, math::Abs(notches));
+    session_->SetValues(values);
+    modes_.RequestUpdate();
+}
+
+void FoliageEditorMode::StepPaintDensity(int32 step) noexcept {
+    FoliageToolValues values = session_->Values();
+    values.paintDensity += DensityStep * static_cast<float>(step);
+    session_->SetValues(values);
+    modes_.RequestUpdate();
+}
+
+void FoliageEditorMode::StepEraseDensity(int32 step) noexcept {
+    FoliageToolValues values = session_->Values();
+    values.eraseDensity += DensityStep * static_cast<float>(step);
+    session_->SetValues(values);
+    modes_.RequestUpdate();
+}
+
+void FoliageEditorMode::BuildCommands(const editor::PanelServices& services) noexcept {
+    const ui::CommandSet* const set = services.commands != nullptr
+                                          ? services.commands->FindSet(FoliageEditCommandSetName)
+                                          : nullptr;
+    if (set == nullptr) {
+        Log::Warning(LogFoliageEditor,
+                     "The foliage commands are not registered; the foliage brush has no keys");
+        return;
+    }
+
+    auto list = SharedPtr<ui::CommandList>::TryMake(FoliageAllocator(), FoliageAllocator(), *set,
+                                                    services.commands->Bindings());
+    Result<void> mapped = list ? Result<void>::Success() : Result<void>::Failure(list.Error());
+    const auto map = [&](const Guid& id, const auto& run) noexcept {
+        if (mapped) {
+            const auto canRun = [this]() noexcept { return modes_.CanEdit() && UsesBrushValues(); };
+            mapped = list.Value()->Map(id, {.execute = Delegate<void()>::CreateLambda(run),
+                                            .canExecute = Delegate<bool()>::CreateLambda(canRun),
+                                            .repeat = true});
+        }
+    };
+    map(FoliageDecreaseBrushSizeCommand, [this]() noexcept { StepBrushSize(-1.0f); });
+    map(FoliageIncreaseBrushSizeCommand, [this]() noexcept { StepBrushSize(1.0f); });
+    map(FoliageDecreasePaintDensityCommand, [this]() noexcept { StepPaintDensity(-1); });
+    map(FoliageIncreasePaintDensityCommand, [this]() noexcept { StepPaintDensity(1); });
+    map(FoliageDecreaseEraseDensityCommand, [this]() noexcept { StepEraseDensity(-1); });
+    map(FoliageIncreaseEraseDensityCommand, [this]() noexcept { StepEraseDensity(1); });
+    if (!mapped) {
+        Log::Warning(LogFoliageEditor,
+                     "The foliage keys could not be connected: {Error}; the foliage brush has no "
+                     "keys",
+                     ErrorCodeName(mapped.Error()));
+        return;
+    }
+
+    commands_ = Move(list.Value());
+}
+
+SharedPtr<const ui::CommandList> FoliageEditorMode::Commands() const noexcept {
+    return commands_;
+}
+
+// --- 사람에게 알리기
+
+void FoliageEditorMode::Notify(const FoliageEditNotice& notice) noexcept {
+    if (services_ == nullptr || services_->notifications == nullptr) {
+        return;
+    }
+
+    if (const SharedPtr<ui::NotificationItem> shown = shownNotice_.Lock();
+        shown && !shown->IsFadingOut() && shownKind_ == notice.kind) {
+        // 수만 달라졌을 수 있다. 같은 까닭을 여러 줄로 쌓지 않는다.
+        if (auto changed = shown->SetText(FoliageEditNoticeText(notice)); changed) {
+            shown->ExpireAndFadeout();
+            return;
+        }
+    }
+
+    ui::NotificationInfo info(FoliageAllocator());
+    info.text = FoliageEditNoticeText(notice);
+    if (IsFoliageEditFailure(notice.kind)) {
+        info.defaultState = ui::NotificationCompletionState::Fail;
+    }
+
+    if (notice.kind == FoliageEditNoticeKind::EditFailed ||
+        notice.kind == FoliageEditNoticeKind::TypesBroken) {
+        (void)services_->notifications->AddShowLogLink(info);
+    }
+
+    auto added = services_->notifications->Add(Move(info));
+    if (!added) {
+        Log::Warning(LogFoliageEditor, "A foliage notice could not be shown: {Error}",
+                     ErrorCodeName(added.Error()));
+        return;
+    }
+
+    shownNotice_ = added.Value();
+    shownKind_ = notice.kind;
+}
+
+void FoliageEditorMode::AskFill(uint64 count, Delegate<void()>&& accept) noexcept {
+    if (askOrigin_ != nullptr) {
+        askFill_.ExecuteIfBound(*askOrigin_, services_->shaper, count, Move(accept));
+    }
+}
+
+// --- 등록
+
+Result<editor::EditorModeToken> RegisterFoliageEditorMode(editor::EditorModeManager& modes,
+                                                          FoliageEditorWorldService& service,
+                                                          ModuleLease lease) noexcept {
+    const auto make =
+        [&modes, &service](Allocator& allocator) noexcept -> Result<UniquePtr<editor::EditorMode>> {
+        using Made = Result<UniquePtr<editor::EditorMode>>;
+        auto mode = UniquePtr<FoliageEditorMode>::TryMake(
+            allocator, service, modes, FoliageFillAsk::CreateStatic(&AskFoliageFill));
+        return mode ? Made::Success(Move(mode.Value())) : Made::Failure(mode.Error());
+    };
+
+    return modes.Register(
+        {.id = FoliageEditorMode::Id,
+         .displayName = Text(FoliageModeName),
+         .icon = FoliageModeIcon,
+         .command = FoliageModeCommand,
+         .order = FoliageEditorMode::Order,
+         .make = Delegate<Result<UniquePtr<editor::EditorMode>>(Allocator&)>::CreateLambda(make),
+         .lease = Move(lease)});
+}
+
+} // namespace rocks
+
+#endif // ROCKS_WITH_EDITOR_DATA

@@ -94,7 +94,7 @@ Result<FoliageStrokeOutcome> FoliageStroke::State::EraseOnActor(const FoliagePai
         ObjectHandle known;
         bool isOnActor = false;
         for (usize index = first; index < keys.Size(); ++index) {
-            auto base = BaseOf(keys[index]);
+            auto base = bases.Find(keys[index]);
             if (!base) {
                 return Out::Failure(base.Error());
             }
@@ -146,7 +146,7 @@ Result<void> FoliageStroke::State::RemoveRandom(Span<const FoliageFoundInstance>
             continue;
         }
 
-        auto base = BaseOf(instance.key);
+        auto base = bases.Find(instance.key);
         if (!base) {
             return Result<void>::Failure(base.Error());
         }

@@ -18,6 +18,7 @@ class FoliageChangeSink;
 class FoliageInstanceSearch;
 class FoliagePaintType;
 class World;
+struct FoliageInstanceKey;
 
 // 단추를 누른 때부터 뗄 때까지의 획 하나다(Docs/Design/Foliage 9.7절). 붓이 움직일 때마다 함수
 // 하나를 부르고 Finish나 Cancel로 끝낸다. 끝내지 않고 없애면 취소다.
@@ -95,6 +96,11 @@ public:
     // 없음 DependencyFailed.
     Result<FoliageStrokeOutcome> EraseOnActor(const FoliagePaintType& type,
                                               ObjectHandle actor) noexcept;
+
+    // 이 획이 놓은 식생인지다. 끝난 획이면 거짓이다.
+    //
+    // 예: 붓의 자리를 찾을 때 이 획이 놓은 나무를 지나가, 붓이 나무를 타고 오르지 않게 한다.
+    bool HasPlaced(const FoliageInstanceKey& key) const noexcept;
 
     // 기록하고 끝낸다. 바뀐 것이 있으면 참이다. 바뀐 것이 없으면 sink에 기록하지 않는다. 오류(모두
     // 되돌리고 끝난다): sink의 Prepare, SpawnActors, DestroyActors 오류.

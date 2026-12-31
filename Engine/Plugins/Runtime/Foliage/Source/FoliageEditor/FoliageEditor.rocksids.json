@@ -1,0 +1,82 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::FoliageEditorUserSettings::brushOpacity",
+      "id": "ebe0e154ca544dd880d1926a9bf9b2c9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageEditorUserSettings::brushSize",
+      "id": "86307d17857c46499d0c13a62a62855d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageEditorUserSettings::eraseDensity",
+      "id": "f847b266d18649019f87199023318f8a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageEditorUserSettings::filterFoliage",
+      "id": "3792c12637eb4573b7e54596ff786f3e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageEditorUserSettings::filterStaticMeshes",
+      "id": "c8e1d5bc360b40b98a5458d963bfcab3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageEditorUserSettings::filterTerrain",
+      "id": "948612252a59493a8b1f539bfae6565d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageEditorUserSettings::filterTranslucent",
+      "id": "095a11ffa9254c4f8f50c49443a407c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageEditorUserSettings::foliageEditorControlType",
+      "id": "e3489ebec104458eb5333109a4088823",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageEditorUserSettings::paintDensity",
+      "id": "4b2ae8f6aec246299360969c632634c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FoliageEditorControlType",
+      "id": "1e26b1b3326543f69100b7c4411ff72a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FoliageEditorUserSettings",
+      "id": "0b242598fbb8499fbf290dd099eb436c",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

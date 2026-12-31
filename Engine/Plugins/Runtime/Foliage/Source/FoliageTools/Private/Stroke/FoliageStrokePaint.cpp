@@ -287,7 +287,7 @@ Result<void> FoliageStroke::State::CountBuckets(const FoliagePaintType& type,
     }
 
     for (const FoliageFoundInstance& instance : existing) {
-        auto base = BaseOf(instance.key);
+        auto base = bases.Find(instance.key);
         if (!base) {
             return Result<void>::Failure(base.Error());
         }

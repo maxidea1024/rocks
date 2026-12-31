@@ -1,0 +1,177 @@
+#pragma once
+
+#include "../Tools/FoliageEditNotice.h"
+#include "../Tools/FoliageEditPrompter.h"
+#include "../Tools/FoliagePackageTypeSources.h"
+#include "../Tools/FoliageToolKind.h"
+#include "../Tools/FoliageToolPreferences.h"
+#include "../Tools/FoliageToolSession.h"
+#include "FoliageFillQuestion.h"
+
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include <Base/Types.h>
+#include <Core/Math/Shapes.h>
+#include <Core/Math/Vector2.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Lifetime/ModuleLease.h>
+#include <Core/Optional.h>
+#include <Core/Result.h>
+#include <Core/Text/StringView.h>
+#include <EditorBackend/Transactions/TransactionListener.h>
+#include <EditorViewport/Modes/EditorMode.h>
+#include <EditorViewport/Modes/EditorModeToken.h>
+#include <FoliageTools/Surface/FoliageSurfaceHit.h>
+
+namespace rocks {
+
+class FoliageEditorWorldService;
+class World;
+
+namespace editor {
+
+class EditorModeManager;
+class WorldDocument;
+
+} // namespace editor
+
+namespace ui {
+
+class NotificationItem;
+
+} // namespace ui
+
+// 식생 편집 모드다(Docs/Design/Foliage 11.7절 — UE FEdModeFoliage). viewport 입력을 받아 도구에
+// 주고, 붓을 그리고, 하지 못한 까닭을 알림으로 보인다. 무엇을 하는지는 FoliageToolSession이 안다.
+//
+// - 왼쪽 버튼을 누르고 있는 동안 Tick마다 한 번 찍는다. 누름 하나가 되돌리기 하나다.
+// - 닿은 면이 없는 누름은 받지 않는다. 그러면 화면에서 집은 것이 OnPicked로 와서, Select와 Fill이
+//   쓰고 붓은 까닭을 알린다.
+// - 켜진 동안 밀도 배율을 멈춰 놓은 식생을 모두 보인다.
+//
+// 등록은 RegisterFoliageEditorMode로 한다. 함수는 셸 UI 스레드에서 EditorModeManager가 부른다.
+class FoliageEditorMode final : public editor::EditorMode,
+                                private editor::TransactionListener,
+                                private FoliageEditPrompter {
+public:
+    static constexpr StringView Id = "Foliage";
+    static constexpr int32 Order = 400;
+
+    // service와 modes는 이 객체보다 오래 산다. askFill은 많이 채우기 전에 묻는 창이다.
+    FoliageEditorMode(FoliageEditorWorldService& service, editor::EditorModeManager& modes,
+                      FoliageFillAsk&& askFill) noexcept;
+    ~FoliageEditorMode() override;
+
+    // 오류: 열린 레벨이나 에셋 세션이 없으면 NotReady, 도구를 만들지 못하면 그 오류.
+    Result<void> Enter(const editor::PanelServices& services) noexcept override;
+    void Exit() noexcept override;
+
+    // --- 패널과 명령이 쓰는 것. 모드가 켜진 동안만 부른다.
+
+    FoliageToolSession& Session() noexcept {
+        return *session_;
+    }
+
+    // 도구를 바꾼다. 하던 누름은 먼저 끝낸다. 모드를 껐다 켜도 남는다.
+    void SetTool(FoliageToolKind tool) noexcept;
+    // 붓을 notches걸음 키우거나(양수) 줄인다. 붓의 크기를 쓰지 않는 때면 아무 일도 없다.
+    void StepBrushSize(float notches) noexcept;
+    void StepPaintDensity(int32 step) noexcept;
+    void StepEraseDensity(int32 step) noexcept;
+    // 붓의 크기와 밀도를 쓰는 때인지다. 하나씩 놓을 때와 붓이 없는 도구에서는 거짓이다.
+    bool UsesBrushValues() const noexcept;
+
+    // --- EditorMode
+
+    bool OnKey(editor::EditorViewportView& view,
+               const editor::EditorViewportKey& key) noexcept override;
+    bool OnPress(editor::EditorViewportView& view,
+                 const editor::EditorViewportPointer& pointer) noexcept override;
+    void OnDrag(editor::EditorViewportView& view,
+                const editor::EditorViewportPointer& pointer) noexcept override;
+    void OnRelease(editor::EditorViewportView& view,
+                   const editor::EditorViewportPointer& pointer) noexcept override;
+    void OnPressLost(editor::EditorViewportView& view) noexcept override;
+    bool OnWheel(editor::EditorViewportView& view, const editor::EditorViewportPointer& pointer,
+                 float notches) noexcept override;
+    void OnHover(editor::EditorViewportView& view,
+                 const Optional<editor::EditorViewportPointer>& pointer) noexcept override;
+    bool OnMarquee(editor::EditorViewportView& view,
+                   const editor::EditorViewportMarquee& marquee) noexcept override;
+    bool OnPicked(editor::EditorViewportView& view, const editor::EditorViewportClick& click,
+                  const editor::EditorPickedItem& item) noexcept override;
+    bool NeedsTick() const noexcept override;
+    void Tick(editor::EditorViewportView& view, double seconds) noexcept override;
+    bool UsesTransformGizmo() const noexcept override;
+    editor::EditorViewportGizmoTarget* GizmoTarget() noexcept override;
+    bool AllowsSelection(ObjectHandle actor) const noexcept override;
+    editor::EditorModeEditState
+    EditCommandState(editor::EditorModeEdit edit) const noexcept override;
+    void RunEditCommand(editor::EditorModeEdit edit, const ui::Element& from) noexcept override;
+    Result<void> AppendElements(const editor::EditorViewportView& view,
+                                editor::SceneViewElements& elements) noexcept override;
+    SharedPtr<const ui::CommandList> Commands() const noexcept override;
+
+private:
+    void OnTransactionEvent(const editor::TransactionEvent& event) noexcept override;
+    void AskFill(uint64 count, Delegate<void()>&& accept) noexcept override;
+
+    Result<void> Start(const editor::PanelServices& services) noexcept;
+    Result<void> MakeSession(const editor::PanelServices& services) noexcept;
+    void Stop() noexcept;
+    void BuildCommands(const editor::PanelServices& services) noexcept;
+    void ClearActorSelection() noexcept;
+    void PauseDensityScaling(bool isPaused) noexcept;
+    void Notify(const FoliageEditNotice& notice) noexcept;
+
+    FoliageToolInput InputOf(const editor::EditorViewportModifiers& held,
+                             float pressure = 1.0f) const noexcept;
+    bool KeySelection(editor::EditorViewportView& view,
+                      const editor::EditorViewportKey& key) noexcept;
+    bool FrameSelection(editor::EditorViewportView& view) noexcept;
+    void ForgetPointer() noexcept;
+    // 포인터를 지나는 광선에서 붓의 자리를 다시 찾는다.
+    void RefreshBrush() noexcept;
+
+    FoliageEditorWorldService& service_;
+    editor::EditorModeManager& modes_;
+    FoliageFillAsk askFill_;
+    FoliageToolKind tool_ = FoliageToolKind::Paint;
+
+    // 켜진 동안만 있다.
+    const editor::PanelServices* services_ = nullptr;
+    World* world_ = nullptr;
+    editor::WorldDocument* document_ = nullptr;
+    Optional<FoliageToolPreferences> preferences_;
+    Optional<FoliagePackageTypeSources> sources_;
+    SharedPtr<FoliageToolSession> session_;
+    SharedPtr<ui::CommandList> commands_;
+    bool isListening_ = false;
+
+    // 하나씩 놓는 키(I)를 누르고 있다.
+    bool isPlacingKeyDown_ = false;
+    // 포인터가 있는 viewport와 그 자리다. 카메라를 끄는 동안과 viewport 밖에서는 없다.
+    const editor::EditorViewportView* pointerView_ = nullptr;
+    Optional<Vec2d> pointer_;
+    Optional<Ray<double>> ray_;
+    // 붓이 닿은 자리다.
+    Optional<FoliageSurfaceHit> brush_;
+    // 물음 창을 띄울 자리다. OnPicked가 도는 동안만 있다.
+    const ui::Element* askOrigin_ = nullptr;
+    // 마지막 알림이다. 아직 보이면 같은 까닭을 또 쌓지 않는다.
+    WeakPtr<ui::NotificationItem> shownNotice_;
+    FoliageEditNoticeKind shownKind_ = FoliageEditNoticeKind::EditFailed;
+};
+
+// modes에 식생 모드를 등록한다. 토큰을 놓으면 모드가 끝나고 사라진다. 오류는
+// EditorModeManager::Register의 것이다.
+Result<editor::EditorModeToken> RegisterFoliageEditorMode(editor::EditorModeManager& modes,
+                                                          FoliageEditorWorldService& service,
+                                                          ModuleLease lease) noexcept;
+
+} // namespace rocks
+
+#endif // ROCKS_WITH_EDITOR_DATA

@@ -53,7 +53,7 @@ FL3b(CC0 묶음과 숲 레벨)는 이 뒤에 한다([10.5절](10-Presets.ko.md))
 - `CheckApply`는 World가 바꿀 수 있는 때인지 본다(`World::CheckSettle`). `ChangesContent`는 참, `TouchesObjects`는 거짓, `Covers`는 거짓이다. 객체를 만들거나 없애지 않는다.
 - `VisitPackageAnchors`는 칸의 Level을 준다. `RemapObjects`는 칸의 핸들을 옮긴다. `SnapshotBytes`는 배열의 크기다.
 
-되돌리기의 이름은 UE와 같은 영어 문구다: `Foliage Editing`(획), `Snap Foliage To Ground`, `Add Foliage Type`, `Foliage Editing: Remove Mesh`, `Include Actors into Foliage`, `Exclude Actors from Foliage`. 모두 문구 테이블에 둔다.
+되돌리기의 이름은 UE와 같은 영어 문구다: `Foliage Editing`(획), `Snap Foliage To Ground`, `Add Foliage Type`, `Foliage Editing: Remove Mesh`, `Include Actors into Foliage`, `Exclude Actors from Foliage`. 고르기는 `Select Foliage`다. 모두 문구 테이블에 둔다.
 
 **칸을 넘은 액터.** 지금의 기록(`FoliageCommit`)은 묶음마다 액터의 줄이 생기고 없어진 것을 본다. 식생이 칸을 넘으면 같은 액터가 한쪽에서는 없어지고 다른 쪽에서는 생겨, 지웠다 같은 번호로 다시 만들게 된다. 기록 전체에서 같은 액터 번호의 짝을 찾아 만들지도 지우지도 않게 고친다. 정말로 지우는 액터는 고치기 전의 자리로 돌려놓고 지운다. 그래야 되돌렸을 때 옛 자리에 살아난다.
 
@@ -123,7 +123,7 @@ FL3b(CC0 묶음과 숲 레벨)는 이 뒤에 한다([10.5절](10-Presets.ko.md))
 
 `FoliageEditorMode`가 `EditorMode`를 구현한다. 차례(`Order`)는 지형(300) 다음인 400이다. 열린 레벨이 없거나 Tryout 중이면 막힌다.
 
-**켤 때**: 설정을 읽고, 뷰포트를 계속 그리게 하고(`SetRealtimeOverride`), 밀도 배율을 멈추고(`SetDensityScalingPaused`), 켜진 타입의 편집하는 에셋을 열고 그 메시의 쿠킹한 판을 요청한다. 놓는 규칙은 편집하는 에셋에만 있고 메시의 크기는 쿠킹한 판에서 읽기 때문이다(9.7절). 타입을 고치면 규칙을 다시 읽는다. **끌 때**: 열린 획을 끝내고(버튼을 뗀 것과 같다) 거꾸로 푼다. 창이 초점을 잃거나 누름을 빼앗기면(`OnPressLost`) 그때까지 칠한 것을 끝낸다. Esc는 획을 취소한다. Ctrl을 눌러야 칠하는 설정이면 Ctrl을 떼도 획이 끝난다(UE와 같다).
+**켤 때**: 설정을 읽고, 고른 Actor를 비우고, 밀도 배율을 멈추고(`SetDensityScalingPaused`), 목록에 있는 모든 타입의 편집하는 에셋을 열고 그 메시의 쿠킹한 판을 요청한다. 켜지 않은 타입도 준비해 두므로 켜자마자 칠할 수 있다. 놓는 규칙은 편집하는 에셋에만 있고 메시의 크기는 쿠킹한 판에서 읽기 때문이다(9.7절). 획을 시작할 때마다 규칙을 다시 읽으므로 타입을 고친 것이 다음 획부터 쓰인다. 뷰포트를 계속 그리게 하지는 않는다. 획이 열려 있거나 메시를 기다리는 동안만 `NeedsTick`으로 프레임을 얻고, 바뀐 것이 있으면 다시 그리기를 요청한다. **끌 때**: 열린 획을 끝내고(버튼을 뗀 것과 같다) 설정을 저장하고 거꾸로 푼다. Tryout이 시작되면 다음 Tick에서 획을 끝낸다. 창이 초점을 잃거나 누름을 빼앗기면(`OnPressLost`) 그때까지 칠한 것을 끝낸다. Esc는 획을 취소한다. Ctrl을 눌러야 칠하는 설정이면 Ctrl을 떼도 획이 끝난다(UE와 같다).
 
 **칠하기의 되풀이.** 버튼을 누르고 있는 동안 매 Tick 한 번 찍는다. 붓이 멈춰 있어도 찍는다(UE와 같다). 마우스가 한 Tick에 여러 번 움직여도 찍는 것은 마지막 자리 한 번이다.
 
@@ -131,6 +131,7 @@ FL3b(CC0 묶음과 숲 레벨)는 이 뒤에 한다([10.5절](10-Presets.ko.md))
 - 필터에 막혀 닿은 면이 없으면 붓을 그리지 않고 아무것도 놓지 않는다. 이때는 `OnPress`와 `OnClick`을 받지 않아 집기가 돌게 하고, `OnPicked`로 온 것이 충돌이 없는 메시면 까닭을 한 번 알린다. 모드가 집기를 따로 요청하는 길은 없다(Rocks Strata 51장).
 - 고른 타입마다 한 번씩 부른다. 아직 `NotReady`인 타입은 건너뛰고, 준비되면 다음 Tick부터 칠해진다. 획이 끝날 때까지 하나도 준비되지 않았으면 알린다.
 - 켜진 타입이 없으면 "칠할 타입을 고르세요"라고 알린다.
+- 같은 까닭이 되풀이되면 알림을 더 띄우지 않고 떠 있는 하나를 고친다.
 - 결과가 잘렸으면(`isTruncated`) 붓이 너무 크다고 획마다 한 번 알린다.
 
 **단축키와 마우스**
@@ -145,8 +146,8 @@ FL3b(CC0 묶음과 숲 레벨)는 이 뒤에 한다([10.5절](10-Presets.ko.md))
 | Ctrl + Shift + `[` `]` | 지우기 밀도 ±0.02 |
 | Ctrl + 휠 | 붓 크기 |
 | Delete | 고른 것 지우기(Select, Lasso) |
-| End | 고른 것을 바닥에 붙이기 |
-| F | 고른 것에 화면 맞추기 |
+| End | 고른 것을 바닥에 붙이기(Select, Lasso에서 고른 것이 있을 때) |
+| F | 고른 것에 화면 맞추기(위와 같음). 고른 것이 없으면 뷰포트의 F로 넘긴다 |
 | Alt + gizmo 끌기 | 복사해 옮기기 |
 | Esc | 획 취소. 획이 없으면 고른 것 비우기 |
 
@@ -171,7 +172,7 @@ FL3b(CC0 묶음과 숲 레벨)는 이 뒤에 한다([10.5절](10-Presets.ko.md))
 | Remove | 고른 것을 지운다 |
 
 - Single과 "하나씩 놓기"는 UE에서도 같은 동작의 두 입구다.
-- Fill은 누르기 전에 수를 어림한다(`EstimateFill`). 100,000을 넘으면 수를 보이고 묻는다. 한도를 넘으면 까닭을 알린다. 지형은 채울 수 없다.
+- Fill은 누르기 전에 수를 어림한다(`EstimateFill`). 100,000을 넘으면 모드가 수를 보이고 묻는다. 그러겠다고 하면 그때의 규칙으로 채운다. 답하기 전에 모드를 끄면 답은 버린다. 한도를 넘으면 까닭을 알린다. 지형은 채울 수 없다.
 - 보이는 설정은 도구를 따른다: 크기(Select, Fill 말고. Single에서는 보이지만 고칠 수 없다), 칠하기 밀도와 지우기 밀도와 차례(Paint, Single, Erase), 하나씩 놓기(Paint, Single, Erase, Reapply, Lasso), 필터(Select 말고 모두). UE와 같다. Fill의 필터에는 Terrain이 없다.
 - 필터의 기본은 Terrain과 Static Meshes다. 붓 크기 250, 칠하기 밀도 0.5, 지우기 밀도 0이다. 값은 사용자 설정에 저장한다.
 

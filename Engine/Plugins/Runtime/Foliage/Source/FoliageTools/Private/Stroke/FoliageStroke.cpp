@@ -27,7 +27,7 @@ FoliageStroke::State::State(World& ownerWorld, FoliageChangeSink& changeSink,
                             FoliagePaintSettings&& paintSettings, uint64 seed) noexcept
     : world(ownerWorld), sink(changeSink), search(instanceSearch), settings(Move(paintSettings)),
       random(seed), tracer(ownerWorld), colors(ownerWorld), weights(ownerWorld),
-      edits(ownerWorld, instanceSearch) {
+      edits(ownerWorld, instanceSearch), bases(ownerWorld) {
 }
 
 void FoliageStroke::State::Revert() noexcept {
@@ -138,6 +138,10 @@ Result<FoliageStrokeOutcome> FoliageStroke::EraseOnActor(const FoliagePaintType&
     auto open = CheckOpen();
     return open ? state_->EraseOnActor(type, actor)
                 : Result<FoliageStrokeOutcome>::Failure(open.Error());
+}
+
+bool FoliageStroke::HasPlaced(const FoliageInstanceKey& key) const noexcept {
+    return state_ && state_->edits.IsAdded(key);
 }
 
 Result<bool> FoliageStroke::Finish() noexcept {
