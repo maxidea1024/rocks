@@ -623,16 +623,6 @@ Result<void> MaterialInstanceDetails::AppendParameterRow(usize row,
         }
 
         made.nameNote = Move(note.Value());
-        const MaterialTextureFinding& finding = shown_.findings[row];
-        if (finding.problem != MaterialTextureProblem::None) {
-            made.nameWarning = DescribeMaterialTextureFinding(finding);
-            made.nameWarningIsError = finding.IsError();
-            // 줄에서는 잘릴 수 있다.
-            made.toolTip = Text::Format(
-                Text(InstanceDescribedText),
-                {{"Description", made.nameWarning.Clone()}, {"Place", Move(made.toolTip)}});
-        }
-
         break;
     }
     case MaterialInstanceCell::Curve:
@@ -644,6 +634,17 @@ Result<void> MaterialInstanceDetails::AppendParameterRow(usize row,
         break;
     default:
         break;
+    }
+
+    // 텍스처와 글꼴 칸만 찾은 것이 있다.
+    const MaterialTextureFinding& finding = shown_.findings[row];
+    if (finding.problem != MaterialTextureProblem::None) {
+        made.nameWarning = DescribeMaterialTextureFinding(finding);
+        made.nameWarningIsError = finding.IsError();
+        // 줄에서는 잘릴 수 있다.
+        made.toolTip =
+            Text::Format(Text(InstanceDescribedText), {{"Description", made.nameWarning.Clone()},
+                                                       {"Place", Move(made.toolTip)}});
     }
 
     return Result<void>::Success();

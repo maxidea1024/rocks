@@ -6,7 +6,7 @@
 
 미리 구운 [글꼴](../../Font/16-Ft5Design.ko.md)의 페이지 텍스처를 머티리얼이 읽는 두 노드와 파라미터 종류 "font"를 정한다. `FontSignedDistance`는 문맥 값을 읽는 노드라 이미 구현되어 있고 이 절과 무관하다.
 
-**상태: 설계. 코드는 없다.**
+**상태: FS1–FS3의 코드와 시험을 썼다(빌드 전). 남은 것은 FS4와 편집기 화면 확인이다.**
 
 UE 근거(`Runtime/Engine/Private/Materials`):
 
