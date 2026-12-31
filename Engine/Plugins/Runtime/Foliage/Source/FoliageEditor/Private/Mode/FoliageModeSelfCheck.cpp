@@ -344,7 +344,7 @@ bool FoliageModeSelfCheck::MeasureLargeAmounts() noexcept {
     const auto frame = mode_.Session().Gizmo().Frame(editor::EditorViewportGizmoSpace::World);
     const auto grab = frame ? editor::FindGizmoMoveGrab(view_, *frame, SelfCheckDragPixels)
                             : Optional<editor::EditorViewportGizmoGrab>();
-    if (!Expect(grab, "the selected plants have a gizmo")) {
+    if (!Expect(grab.HasValue(), "the selected plants have a gizmo")) {
         return false;
     }
 
