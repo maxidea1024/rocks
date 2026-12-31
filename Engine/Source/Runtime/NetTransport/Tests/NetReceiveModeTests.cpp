@@ -342,8 +342,9 @@ TEST(NetReceiveMode_PacketsToTheOldAddressAreNotLossesOfTheNew) {
 }
 
 #if ROCKS_WITH_NET_SIMULATION
-// 멈춘 뒤의 첫 송신이 옛 패킷을 손실로 세고, 이어서 읽은 ACK가 도착했거나 순서만 바뀌었다고 알린다.
-// 뺀 것이 손실과 같은 때에 놓여야 손실률이 0이다.
+// 멈춘 뒤의 첫 송신은 와 있는 ACK를 읽기 앞이다. 확인된 것을 손실로 세지 않는다. 순서가 바뀌어
+// 상대가 버린 것은 손실로 세고 ACK가 알린 수만큼 뺀다. 뺀 것이 손실과 같은 때에 놓여야 손실률이
+// 0이다.
 TEST(NetReceiveMode_LateNewsIsCountedWhenItIsHandled) {
     Meeting meeting;
     NetConnectionBedDesc desc = LaneDesc();
@@ -359,7 +360,8 @@ TEST(NetReceiveMode_LateNewsIsCountedWhenItIsHandled) {
         CHECK(meeting.ServerSide().LossPercent(bed.NowNs()) == 0.0);
     }
 
-    CHECK(meeting.ServerSide().Stats().Total(StatPacketAckUnknown) != 0);
+    CHECK(meeting.ServerSide().Stats().Total(StatPacketLost) != 0);
+    CHECK(meeting.ServerSide().Stats().Total(StatPacketAckUnknown) == 0);
     CHECK(bed.ClientConnection(0)->Stats().Total(StatPacketLate) != 0);
 }
 #endif

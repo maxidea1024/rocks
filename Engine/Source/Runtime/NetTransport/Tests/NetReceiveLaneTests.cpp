@@ -196,6 +196,18 @@ TEST(NetReceiveLane_RunsOtherWorkWhileItWaits) {
     CHECK(idle.calls.Load<platform::MemoryOrder::Acquire>() == 0);
 }
 
+// 조용한 소켓도 거듭 다시 본다. 다 읽은 때는 시한과 손실의 기준이다.
+TEST(NetReceiveLane_QuietSocketsAreReadAgain) {
+    SystemAllocator system;
+    LaneBed bed(system);
+    REQUIRE(bed.Open({.slotCount = 8}, true));
+    REQUIRE(bed.lane.TryStart(*bed.target));
+    for (uint32 round = 0; round < 3; ++round) {
+        const uint64 beginNs = bed.target->NowNs();
+        CHECK(WaitUntil([&]() noexcept { return bed.lane.ReadThroughNs() > beginNs; }));
+    }
+}
+
 TEST(NetReceiveLane_AFullQueueStopsReadingAndLosesNothing) {
     for (const bool isThreaded : {true, false}) {
         SystemAllocator system;
@@ -459,7 +471,7 @@ TEST(NetReceiveLane_ReadsWhileTheSameSocketSends) {
                 NetReceiveSlot slot;
                 slot.buffer = Span<uint8>(bytes);
                 auto received = bed.sender->TryReceive(Span<NetReceiveSlot>(&slot, 1), bed.stats);
-                answered += received ? received.Value() : 0;
+                answered += received ? received.Value().count : 0;
                 return answered == (round + 1) * 10;
             }));
             REQUIRE(bed.TakeAll());
@@ -490,7 +502,7 @@ TEST(NetReceiveLane_ReleasesWhatTheSimulatorHolds) {
             NetReceiveSlot slot;
             slot.buffer = Span<uint8>(bytes);
             auto received = bed.sender->TryReceive(Span<NetReceiveSlot>(&slot, 1), bed.stats);
-            answered += received ? received.Value() : 0;
+            answered += received ? received.Value().count : 0;
             return answered == 5;
         }));
         REQUIRE(bed.TakeAll());
@@ -576,15 +588,22 @@ TEST(NetReceiveLane_NeverMissesAReturnedSlot) {
     sender.count = 200'000;
     REQUIRE(bed.lane.TryStart(*bed.target));
     REQUIRE(sender.thread.Start(&SenderThread::Run, &sender) == platform::ThreadStatus::Success);
+    // 코어가 모자라면 자리 하나에 문맥 전환 하나가 들어 아주 느리다. 전체 시간이 아니라
+    // 나아가는지를 본다.
     uint32 total = 0;
-    const bool hasAll = WaitUntil([&]() noexcept {
-        total += bed.lane.Drain(2, [](const NetReceiveSlot&) noexcept {});
-        sender.handled.Store<platform::MemoryOrder::Relaxed>(total);
-        return total == sender.count;
-    });
+    bool hasMoved = true;
+    while (hasMoved && total != sender.count) {
+        hasMoved = WaitUntil([&]() noexcept {
+            const uint32 count = bed.lane.Drain(2, [](const NetReceiveSlot&) noexcept {});
+            total += count;
+            sender.handled.Store<platform::MemoryOrder::Relaxed>(total);
+            return count != 0;
+        });
+    }
+
     sender.handled.Store<platform::MemoryOrder::Relaxed>(sender.count);
     CHECK((sender.thread.Join() == platform::ThreadStatus::Success && sender.failed == 0));
-    CHECK(hasAll);
+    CHECK(total == sender.count);
 }
 
 // 여러 스레드가 쉬지 않고 보내는 동안 거듭 멈추고 돌린다. 소켓은 OS의 것이다.

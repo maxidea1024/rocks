@@ -520,7 +520,7 @@ TEST(NetComponentOrder_ReleasedObjectsDropWaitingParts) {
         (void)link.Resolve(lost, false);
         link.Settle();
         CHECK(link.client.IsLive(remote));
-        link.client.nowNs += 6 * Second;
+        link.client.Elapse(6 * Second);
         link.Settle(5);
         CHECK((link.client.IsLive(remote) && link.client.receiver->Find(remote).IsNull()));
         REQUIRE(link.client.IsLive(remoteRider));

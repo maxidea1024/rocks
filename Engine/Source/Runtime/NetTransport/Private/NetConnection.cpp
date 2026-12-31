@@ -142,8 +142,10 @@ Result<void> NetConnection::TryInitialize() noexcept {
 }
 
 void NetConnection::AttachSession(crypto::ChannelSession session, uint32 remoteIndex,
-                                  uint64 receiveNs, uint64 nowNs) noexcept {
+                                  uint64 receiveNs, uint64 nowNs,
+                                  NetWatchedTime startedAt) noexcept {
     nowNs_ = nowNs;
+    startedAt_ = startedAt;
     session_ = Move(session);
     nextNumber_.Store<platform::MemoryOrder::Release>(session_.send.NextCounter());
     remoteIndex_ = remoteIndex;
@@ -152,6 +154,7 @@ void NetConnection::AttachSession(crypto::ChannelSession session, uint32 remoteI
     heard_ = true; // 여는 응답을 받은 것이다
     violationStartNs_ = nowNs;
     receiveWindowNs_ = receiveNs;
+    startsWithoutSample_ = 0; // 접속하는 동안의 멈춤은 표본과 상관없다
     // 열리기 전에 정한 상한은 지킨다.
     if (maximumRate_ == 0) {
         maximumRate_ = accepted_ ? settings_.rate.maximum : settings_.clientMaximumRate;
@@ -241,7 +244,7 @@ void NetConnection::CloseAfterMessages(NetCloseReason reason, StringView text) n
     }
 
     closeAfterMessages_ = true;
-    closeDeadlineNs_ = 0; // 다음 갱신이 정한다. 그 앞에서 멈춘 시간은 세지 않는다
+    hasCloseStart_ = false; // 다음 갱신이 정한다
     closeReason_ = reason;
     StoreCloseText(text);
 }
@@ -250,29 +253,69 @@ void NetConnection::ResetRate(uint64 nowNs) noexcept {
     NetRateLimits limits = settings_.rate;
     limits.maximum = maximumRate_;
     rate_.Reset(limits, nowNs);
+    provenRate_ = rate_.BytesPerSecond();
     stats_.Set(StatRateCurrent, static_cast<double>(rate_.BytesPerSecond()));
 }
 
 void NetConnection::UpdateRate(uint64 nowNs) noexcept {
     if (rate_.IsDue(nowNs)) {
-        NetRateSample sample;
-        sample.lossPercent = loss_.Percent(nowNs, NetLossWindow::ShortBuckets);
-        sample.lossSampleCount = loss_.SampleCount(nowNs, NetLossWindow::ShortBuckets);
-        if (rtt_.HasSample()) {
-            sample.smoothedRttNs = rtt_.SmoothedNs();
-            sample.minimumRttNs = rtt_.MinimumNs();
-        }
-
         const uint32 before = rate_.BytesPerSecond();
-        const NetRateChange change = rate_.Evaluate(sample, nowNs);
-        if (change != NetRateChange::None) {
-            stats_.Add(change == NetRateChange::Lowered ? StatRateAdjustDown : StatRateAdjustUp);
-            stats_.Set(StatRateCurrent, static_cast<double>(rate_.BytesPerSecond()));
-            AddEvent(NetConnectionEventKind::RateChanged, before, rate_.BytesPerSecond());
-        }
+        NoteRateChange(rate_.Evaluate(MakeRateSample(nowNs), nowNs), before);
     }
 
     budget_.Refill(nowNs, rate_.BytesPerSecond(), settings_.messageSharePercent);
+}
+
+NetRateSample NetConnection::MakeRateSample(uint64 nowNs) const noexcept {
+    NetRateSample sample;
+    sample.lossPercent = loss_.Percent(nowNs, NetLossWindow::ShortBuckets);
+    sample.lossSampleCount = loss_.SampleCount(nowNs, NetLossWindow::ShortBuckets);
+    if (rtt_.HasSample()) {
+        sample.smoothedRttNs = rtt_.SmoothedNs();
+        sample.minimumRttNs = rtt_.MinimumNs();
+    }
+
+    return sample;
+}
+
+void NetConnection::NoteRateChange(NetRateChange change, uint32 before) noexcept {
+    if (change != NetRateChange::None) {
+        stats_.Add(change == NetRateChange::Lowered ? StatRateAdjustDown : StatRateAdjustUp);
+        stats_.Set(StatRateCurrent, static_cast<double>(rate_.BytesPerSecond()));
+        AddEvent(NetConnectionEventKind::RateChanged, before, rate_.BytesPerSecond());
+    }
+}
+
+void NetConnection::NoteProgress() noexcept {
+    loss_.Mark(nowNs_);
+    provenRate_ = rate_.BytesPerSecond();
+    wasCongested_ = NetRateController::IsCongested(MakeRateSample(nowNs_));
+}
+
+void NetConnection::RestoreRate() noexcept {
+    // 소식이 없던 동안 시간으로 정한 손실은 상대가 멈춰서 생긴 것이다. 남겨 두면 되돌린 속도를
+    // 다음 평가가 다시 낮춘다.
+    const uint32 forgiven = loss_.ForgiveSinceMark();
+    const uint32 before = rate_.BytesPerSecond();
+    if (!wasCongested_) {
+        NoteRateChange(rate_.Restore(provenRate_), before);
+    }
+
+    if (forgiven != 0) {
+        AddEvent(NetConnectionEventKind::LossForgiven, forgiven, rate_.BytesPerSecond());
+    }
+}
+
+void NetConnection::StartMeasuring(bool keepsConfirmations) noexcept {
+    if (startsWithoutSample_ < NetAckMaxStartsWithoutSample) {
+        ++startsWithoutSample_;
+        ledger_.StartMeasuring(keepsConfirmations);
+    }
+}
+
+void NetConnection::NoteStall() noexcept {
+    history_.NoteStall();
+    StartMeasuring(false);
 }
 
 void NetConnection::StoreCloseText(StringView text) noexcept {
@@ -563,7 +606,7 @@ void NetConnection::ObserveAddress(const NetReceivedPacket& packet) noexcept {
             return;
         }
 
-        candidate_.Begin(packet.address, nonce, nowNs_);
+        candidate_.Begin(packet.address, nonce, nowNs_, watched_);
         AddEvent(NetConnectionEventKind::PathProbe);
     }
 
@@ -573,10 +616,11 @@ void NetConnection::ObserveAddress(const NetReceivedPacket& packet) noexcept {
 void NetConnection::MoveTo(const NetAddress& address) noexcept {
     remote_ = address;
     // 다른 길이므로 잰 값이 맞지 않는다. 옛 주소로 보낸 것의 결말도 새 길의 값에 넣지 않는다.
-    ledger_.StartPath();
+    ledger_.StartMeasuring(false);
     lossRun_ = 0;
     rtt_.Reset();
     loss_.Reset();
+    wasCongested_ = false;
     budget_.Reset();
     ResetRate(nowNs_);
     stats_.Add(StatPathMigrated);
@@ -619,6 +663,15 @@ bool NetConnection::HandleControlFrame(const NetFrameView& frame, uint64 receive
 }
 
 bool NetConnection::HandleAck(const NetAckFrame& frame, uint64 receiveNs) noexcept {
+    // 상대가 멈췄다 풀린 뒤의 첫 ACK다. 이것이 확인하는 것은 상대의 소켓에서 기다렸으므로 재는 데
+    // 쓰지 않는다. 되돌리기는 확인을 처리하기 앞이다: 이 ACK가 드러내는 손실은 회선의 것이다.
+    const bool hasPeerStalled =
+        frame.stallCount != peerStallCount_ && startsWithoutSample_ < NetAckMaxStartsWithoutSample;
+    peerStallCount_ = frame.stallCount;
+    if (hasPeerStalled) {
+        RestoreRate();
+    }
+
     const NetAckResult result = ledger_.ProcessAck(frame, NextPacketNumber(), *this);
     if (result.outcome == NetAckOutcome::Invalid) {
         ReportViolation(NetViolation::InvalidAck, frame.largest);
@@ -630,9 +683,9 @@ bool NetConnection::HandleAck(const NetAckFrame& frame, uint64 receiveNs) noexce
     }
 
     if (result.unknownCount != 0) {
-        // 손실로 본 것이 도착했다. 손실률에서 뺀다. 옛 경로로 보낸 것은 손실률에 없다(MoveTo).
+        // 손실로 본 것이 도착했다. 손실률에서 뺀다. 상대가 멈춘 동안의 것은 이미 뺐다.
         stats_.Add(StatPacketAckUnknown, result.unknownCount);
-        loss_.AddLate(nowNs_, result.lateCount);
+        loss_.AddLate(nowNs_, hasPeerStalled ? 0 : result.lateCount);
     }
 
     if (result.hasConfirmedAck) {
@@ -644,7 +697,7 @@ bool NetConnection::HandleAck(const NetAckFrame& frame, uint64 receiveNs) noexce
         rtt_.AddPeerDelay(delayNs, receiveNs);
     }
 
-    if (result.hasRttSample && result.isSampleOwnPath) {
+    if (!hasPeerStalled && result.hasRttSample && result.isSampleMeasured) {
         const uint64 before = rtt_.SmoothedNs();
         const uint64 elapsed =
             receiveNs > result.largestSentNs ? receiveNs - result.largestSentNs : 0;
@@ -656,6 +709,7 @@ bool NetConnection::HandleAck(const NetAckFrame& frame, uint64 receiveNs) noexce
         }
 
         rtt_.AddSample(result.largestSentNs, receiveNs, delayNs);
+        startsWithoutSample_ = 0;
         stats_.Set(StatConnAckDelayMs, ToMilliseconds(delayNs));
     }
 
@@ -663,8 +717,16 @@ bool NetConnection::HandleAck(const NetAckFrame& frame, uint64 receiveNs) noexce
         rtt_.AddConfirmation(receiveNs - result.earliestSentNs, receiveNs);
     }
 
-    if (result.isForgotten) {
+    if (result.isForgotten && !hasPeerStalled) {
         rtt_.AddForgottenArrival(receiveNs);
+    }
+
+    if (hasPeerStalled) {
+        StartMeasuring(true);
+    }
+
+    if (result.hasNewlyConfirmed) {
+        NoteProgress();
     }
 
     return true;
@@ -688,12 +750,11 @@ bool NetConnection::HandleClose(const NetFrameView& frame) noexcept {
 }
 
 void NetConnection::OnPacketFate(const NetPacketFate& fate) noexcept {
-    const bool ownPath = fate.isOwnPath;
-    if (fate.eliciting && !dropping_ && !ownPath && !fate.delivered) {
+    if (fate.eliciting && !dropping_ && !fate.isMeasured && !fate.delivered) {
         stats_.Add(StatPacketLost);
     }
 
-    if (fate.eliciting && !dropping_ && ownPath) {
+    if (fate.eliciting && !dropping_ && fate.isMeasured) {
         if (fate.delivered) {
             loss_.AddDelivered(nowNs_);
             lossRun_ = 0;
@@ -744,12 +805,12 @@ void NetConnection::WatchSilence(uint64 nowNs) noexcept {
     unreadNs_ = math::Min(passed, MaxWatchedStepNs);
 }
 
-void NetConnection::UpdateTime(uint64 nowNs, NetTick tick) noexcept {
+void NetConnection::UpdateTime(uint64 nowNs, uint64 readThroughNs, NetTick tick) noexcept {
     nowNs_ = nowNs;
     tick_ = tick;
     const uint64 lossDelay = rtt_.LossDelayNs(NetMsToNs(settings_.ackDelayMs));
-    if (nowNs > lossDelay) {
-        ledger_.ExpireBefore(nowNs - lossDelay, *this);
+    if (readThroughNs > lossDelay) {
+        ledger_.ExpireBefore(readThroughNs - lossDelay, *this);
         if (state_ == NetConnectionState::Closed) {
             return;
         }
@@ -780,17 +841,18 @@ void NetConnection::UpdateTime(uint64 nowNs, NetTick tick) noexcept {
         unstableSecondsCounted_ = seconds;
     }
 
-    if (closeAfterMessages_ && closeDeadlineNs_ == 0) {
-        closeDeadlineNs_ = nowNs + CloseFlushNs;
+    if (closeAfterMessages_ && !hasCloseStart_) {
+        closeStart_ = watched_;
+        hasCloseStart_ = true;
     }
 
     if (closeAfterMessages_ && state_ == NetConnectionState::Open &&
-        (reliable_.QueuedBytes() == 0 || nowNs >= closeDeadlineNs_)) {
+        (reliable_.QueuedBytes() == 0 || watched_.NsSince(closeStart_) >= CloseFlushNs)) {
         Close(closeReason_, CloseText());
         return;
     }
 
-    if (candidate_.TakeExpired(nowNs)) {
+    if (candidate_.TakeExpired(watched_)) {
         stats_.Add(StatPathProbeFailed);
         AddEvent(NetConnectionEventKind::PathProbeFailed);
     }

@@ -90,8 +90,11 @@ public:
     void Step() noexcept;
 
     // 서버의 게임 스레드가 멈춘 동안의 tick이다. 클라이언트만 돌고, 서버에 온 것은 수신 lane이
-    // tick마다 읽는다(없으면 소켓에 쌓인다).
-    void StallServer(uint32 ticks) noexcept;
+    // tick마다 읽는다(없으면 소켓에 쌓인다). isLaneAlive가 거짓이면 lane도 함께 멈춘 것이다.
+    void StallServer(uint32 ticks, bool isLaneAlive = true) noexcept;
+
+    // 클라이언트들이 멈춘 동안의 tick이다. 서버만 돈다.
+    void StallClients(uint32 ticks) noexcept;
 
     void Run(uint32 ticks) noexcept {
         for (uint32 index = 0; index < ticks; ++index) {

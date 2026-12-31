@@ -52,6 +52,15 @@ struct NetSendDatagram {
     Span<const uint8> bytes;
 };
 
+// 한 번 받은 결과다.
+struct NetReceived {
+    // slots의 앞에서부터 채운 수다.
+    uint32 count = 0;
+    // 부르기 앞에 도착한 것을 모두 돌려주고 소켓이 빈 것을 보았는지다. 거짓이면 다시 부른다.
+    // count가 0이어도 거짓일 수 있다: 너무 긴 datagram이나 시뮬레이터가 버린 것만 이어졌다.
+    bool isDrained = false;
+};
+
 enum class NetWaitOutcome : uint8 {
     // 받을 것이 있거나 시뮬레이터가 내보낼 것이 있다. 이어서 TryReceive를 부른다. 드물게 받을 것이
     // 없을 수도 있다.
@@ -76,8 +85,9 @@ enum class NetWaitOutcome : uint8 {
 //       if (auto waited = socket.Value().TryWaitReadable(100); !waited) { break; }
 //       for (;;) {
 //           auto received = socket.Value().TryReceive(slots, laneStats);
-//           if (!received || received.Value() == 0) { break; }
-//           Handle(slots.Left(received.Value()));
+//           if (!received) { break; }
+//           Handle(slots.Left(received.Value().count));
+//           if (received.Value().isDrained) { break; }
 //       }
 //   }
 //
@@ -95,10 +105,10 @@ public:
     NetSocket& operator=(NetSocket&& other) noexcept;
     ~NetSocket() noexcept;
 
-    // 도착한 datagram을 slots의 앞에서부터 채우고 개수를 돌려준다. 없으면 0이고 기다리지 않는다.
-    // 0이 나올 때까지 다시 부른다. buffer보다 긴 datagram과 상대 쪽 오류(ICMP)는 건너뛴다. 오류는
-    // 소켓을 더 쓸 수 없을 때(IoError)뿐이다.
-    Result<uint32> TryReceive(Span<NetReceiveSlot> slots, NetStatBlock& stats) noexcept;
+    // 도착한 datagram을 slots의 앞에서부터 채운다. 기다리지 않는다. isDrained가 참일 때까지 다시
+    // 부른다. buffer보다 긴 datagram과 상대 쪽 오류(ICMP)는 건너뛴다. slots가 비었으면 읽지 않고
+    // 시뮬레이터가 붙잡은 송신만 내보낸다. 오류는 소켓을 더 쓸 수 없을 때(IoError)뿐이다.
+    Result<NetReceived> TryReceive(Span<NetReceiveSlot> slots, NetStatBlock& stats) noexcept;
 
     // 앞에서부터 보내고 처리한 개수를 돌려준다. 송신 버퍼가 차면 거기서 멈춘다 — 나머지를 나중에
     // 다시 넘긴다. 한 datagram만의 실패는 세고 넘어가며 처리한 개수에 든다. 오류는 TryReceive와

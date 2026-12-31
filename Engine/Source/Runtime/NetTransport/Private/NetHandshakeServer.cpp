@@ -301,10 +301,10 @@ void NetHandshakeServer::Remove(NetHalfOpen& entry) noexcept {
     pendingCount_ -= entry.completed ? 0 : 1;
 }
 
-void NetHandshakeServer::Update(uint64 nowNs) noexcept {
+void NetHandshakeServer::Update(uint64 nowNs, NetWatchedTime watched) noexcept {
     usize expired = 0;
     while (expired < entries_.Size() &&
-           nowNs >= entries_[expired]->startNs + NetMsToNs(limits_.halfOpenMs)) {
+           watched.NsSince(entries_[expired]->startedAt) >= NetMsToNs(limits_.halfOpenMs)) {
         Remove(*entries_[expired]);
         ++expired;
     }

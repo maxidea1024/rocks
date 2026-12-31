@@ -27,17 +27,45 @@ Guid RpcId(ReplicationTypes& types, StringView fullName) noexcept {
     return {};
 }
 
+// 멈추지 않고 ms만큼 돈다.
 void Pass(RpcEventBed& bed, uint64 ms) noexcept {
-    bed.now += ms * MsNs;
-    bed.Pass();
+    if (ms == 0) {
+        bed.Pass();
+    }
+
+    bed.Elapse(ms * MsNs);
 }
 
 void Pass(RpcBed& bed, uint64 ms) noexcept {
+    constexpr uint64 StepMs = 200;
+    for (; ms > StepMs; ms -= StepMs) {
+        bed.now += StepMs * MsNs;
+        bed.sender.BeginPass(bed.now, &bed.client.stats);
+    }
+
     bed.now += ms * MsNs;
     bed.sender.BeginPass(bed.now, &bed.client.stats);
 }
 
+// 이만큼 멈췄다가 한 번 돈다.
+void Stall(RpcEventBed& bed, uint64 ms) noexcept {
+    bed.now += ms * MsNs;
+    bed.Pass();
+}
+
+void Stall(RpcBed& bed, uint64 ms) noexcept {
+    bed.now += ms * MsNs;
+    bed.sender.BeginPass(bed.now, &bed.client.stats);
+}
+
+// 멈추지 않고 ms만큼 돈다.
 void Receive(RpcEventBed& bed, uint64 ms) noexcept {
+    constexpr uint64 StepMs = 200;
+    for (; ms > StepMs; ms -= StepMs) {
+        bed.now += StepMs * MsNs;
+        (void)bed.Client().replication.ApplyPending(bed.Client().context, bed.now);
+    }
+
     bed.now += ms * MsNs;
     (void)bed.Client().replication.ApplyPending(bed.Client().context, bed.now);
 }
@@ -187,7 +215,7 @@ TEST(NetRpcStalls_DroppedNumbersStartOver) {
     bed.Server(object).SendTell(2);
     CHECK(ServerText(bed, object.id).Has("RPCs to it: next 1, 0 RpcEvents::Tell ("));
     CHECK(!ServerText(bed, object.id).Has("the first for"));
-    Pass(bed, 1'000);
+    Stall(bed, 1'000);
     Pass(bed, 4'999);
     CHECK(heard.Take(Stuck) == 0);
     Pass(bed, 1);
@@ -268,7 +296,7 @@ TEST(NetRpcStalls_ReusedNumbersStartOverOnTheClient) {
     REQUIRE(fresh.id.Index() == old.id.Index());
     bed.On<RpcCommands>(fresh.id)->SendStep(2);
     RpcPacket second;
-    Pass(bed, 1'000);
+    Stall(bed, 1'000);
     bed.Write(second);
     Pass(bed, 4'999);
     CHECK(heard.Take(Stuck) == 0);
@@ -482,8 +510,7 @@ TEST(NetRpcLog_ShowsTheNumberOfTheSession) {
     (void)bed.Carry();
     bed.receiver.SetSettings(NeverRuns());
     bed.Run();
-    bed.now += 5'000 * MsNs;
-    bed.Run();
+    bed.Elapse(5'000 * MsNs);
     CHECK(heard.Take("from connection 71 have not moved") == 1);
     bed.receiver.SetSettings({});
     bed.now += 1'000 * MsNs;

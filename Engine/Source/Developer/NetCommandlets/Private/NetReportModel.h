@@ -11,8 +11,11 @@ struct NetReportConnection {
     NetCaptureConnection info; // address는 파일 byte를 빌린다
     uint64 packets[2] = {};    // NetCaptureDirection 순서
     uint64 bytes[2] = {};
-    uint64 delivered = 0; // 보낸 것 가운데 ACK로 확인된 수
-    uint64 lost = 0;      // 뒤의 것이 확인됐는데 끝내 확인되지 않은 수
+    uint64 delivered = 0;          // 보낸 것 가운데 ACK로 확인된 수
+    uint64 lost = 0;               // 뒤의 것이 확인됐는데 끝내 확인되지 않은 수
+    uint8 stallCount = 0;          // 받은 마지막 ACK의 것(NetAckFrame::stallCount)
+    uint8 startsWithoutSample = 0; // 표본 없이 이어서 시작한 재는 구간의 수
+    uint64 measuredFromNs = 0;     // 이보다 먼저 보낸 것은 왕복 시간을 재는 데 쓰지 않는다
 };
 
 struct NetReportEvent {

@@ -101,15 +101,16 @@ public:
         return Result<void>::Success();
     }
 
-    Result<uint32> Receive(Span<NetReceiveSlot> slots, NetStatBlock& stats) noexcept override {
+    Result<NetReceived> Receive(Span<NetReceiveSlot> slots, NetStatBlock& stats) noexcept override {
         uint32 count = 0;
+        bool isDrained = false;
         uint64 bytes = 0;
         uint64 truncated = 0;
         uint64 overflowed = 0;
         {
             platform::LockGuard guard(network_.mutex);
             if (node_.broken) {
-                return Result<uint32>::Failure(ErrorCode::IoError);
+                return Result<NetReceived>::Failure(ErrorCode::IoError);
             }
 
             overflowed = node_.overflowed;
@@ -137,6 +138,8 @@ public:
 
                 network_.pool.Return(*packet);
             }
+
+            isDrained = node_.first == nullptr;
         }
 
         stats.Add(StatSocketRecvOverflow, overflowed);
@@ -147,7 +150,7 @@ public:
             stats.Record(StatSocketBatchSize, count);
         }
 
-        return Result<uint32>::Success(count);
+        return Result<NetReceived>::Success({.count = count, .isDrained = isDrained});
     }
 
     Result<uint32> Send(Span<const NetSendDatagram> datagrams,

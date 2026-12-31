@@ -239,6 +239,7 @@ void NetSessionServer::AddPlayer(NetConnection& connection) noexcept {
     added.connection_ = &connection;
     added.id_ = connection.Id();
     added.openNs_ = connection.StartNs();
+    added.openedAt_ = connection.StartedAt();
     added.timeoutMs_ = connection.Settings().timeoutMs;
     connection.SetUserData(&added);
     connection.SetReceiveLimits(NetMaxSessionMessageBytes, NetMaxPendingMessages);
@@ -415,6 +416,7 @@ bool NetSessionServer::HandleJoinRequest(NetSessionPlayer& player,
 
     player.state_ = NetPlayerState::Verifying;
     player.verifyNs_ = endpoint_.NowNs();
+    player.verifyingAt_ = endpoint_.Watched();
     player.authRequest_ = nextAuthRequest_;
     ++nextAuthRequest_;
     NetAuthContext context;
@@ -606,7 +608,7 @@ void NetSessionServer::RejectPlayer(NetSessionPlayer& player, NetCloseReason rea
         written && player.connection_->TrySendMessage(Span<const uint8>(buffer, written.Value()));
     if (sent && asksForTypes) {
         player.state_ = NetPlayerState::WaitingSchemaList;
-        player.listNs_ = endpoint_.NowNs();
+        player.listedAt_ = endpoint_.Watched();
         return;
     }
 
@@ -622,7 +624,7 @@ bool NetSessionServer::HandleSchemaList(NetSessionPlayer& player,
     auto added = player.schemaList_.TryAdd(message);
     if (added) {
         // 느린 망에서도 다 받게 메시지마다 다시 센다. 메시지의 수가 정해져 있어 끝이 있다.
-        player.listNs_ = endpoint_.NowNs();
+        player.listedAt_ = endpoint_.Watched();
         if (added.Value()) {
             AnswerSchemaList(player);
         }
@@ -698,7 +700,7 @@ Result<void> NetSessionServer::TryStartPlayer(NetSessionPlayer& player,
 }
 
 void NetSessionServer::UpdateTimeouts() noexcept {
-    const uint64 nowNs = endpoint_.NowNs();
+    const NetWatchedTime now = endpoint_.Watched();
     NetStatBlock& stats = endpoint_.Stats().Host();
     uint32 pending = 0;
     for (usize index = 0; index < players_.Size(); ++index) {
@@ -709,18 +711,18 @@ void NetSessionServer::UpdateTimeouts() noexcept {
         }
 
         if (player.state_ == NetPlayerState::Joining) {
-            if (nowNs >= player.openNs_ + NetMsToNs(limits_.joinTimeoutMs)) {
+            if (now.NsSince(player.openedAt_) >= NetMsToNs(limits_.joinTimeoutMs)) {
                 stats.Add(StatSessionJoinPendingTimeout);
                 player.connection_->Close(NetCloseReason::JoinTimeout);
             } else {
                 ++pending;
             }
         } else if (player.state_ == NetPlayerState::Verifying &&
-                   nowNs >= player.verifyNs_ + NetMsToNs(limits_.authTimeoutMs)) {
+                   now.NsSince(player.verifyingAt_) >= NetMsToNs(limits_.authTimeoutMs)) {
             CancelVerification(player);
             RejectPlayer(player, NetCloseReason::AuthTimeout);
         } else if (player.state_ == NetPlayerState::WaitingSchemaList &&
-                   nowNs >= player.listNs_ + NetMsToNs(SchemaListTimeoutMs)) {
+                   now.NsSince(player.listedAt_) >= NetMsToNs(SchemaListTimeoutMs)) {
             player.connection_->Close(NetCloseReason::SchemaMismatch);
         }
     }

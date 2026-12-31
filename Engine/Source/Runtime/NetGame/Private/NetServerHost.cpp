@@ -398,7 +398,7 @@ void NetServerHost::StartPlayers(GameInstance& game) noexcept {
             continue;
         }
 
-        if (entry.start.IsLate(session_.Endpoint().NowNs(), timeoutMs)) {
+        if (entry.start.IsLate(session_.Endpoint().Watched(), timeoutMs)) {
             StringBuilder<256> text(NetAllocator());
             (void)entry.start.DescribeWait(*replication_, entry.link, text);
             Log::Warning(LogNetGame,
@@ -739,7 +739,9 @@ void NetServerHost::Replicate() noexcept {
     NetRpcOutbox& sent = replication_->Replication().Rpcs();
     sent.Configure(settings.rpc, &session_.Endpoint().Stats().Host());
     replication_->Capture(tick_.ToWire(),
-                          {.nowMs = session_.Endpoint().NowNs() / NetMsToNs(1), .tickMs = tickMs_},
+                          {.nowMs = session_.Endpoint().NowNs() / NetMsToNs(1),
+                           .tickMs = tickMs_,
+                           .watched = session_.Endpoint().Watched()},
                           &session_.Endpoint().Jobs());
     for (const Entry& entry : players_) {
         if (entry.link != 0) {
@@ -1167,7 +1169,7 @@ Result<void> NetServerHost::LoginPlayer(NetSessionPlayer& player) noexcept {
     for (Entry& known : players_) {
         if (known.player.Handle() == handle) {
             SyncPlayer(known);
-            known.start.Begin(session_.Endpoint().NowNs(),
+            known.start.Begin(session_.Endpoint().NowNs(), session_.Endpoint().Watched(),
                               player.Connection().Stats().Total(StatPacketSentBytes));
         }
     }
