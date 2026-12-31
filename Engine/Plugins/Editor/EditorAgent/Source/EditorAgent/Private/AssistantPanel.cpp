@@ -341,7 +341,7 @@ bool AssistantPanel::NeedsRefresh() const noexcept {
     return dirty_ || Seen() != seen_ || IsQuiet() != wasQuiet_ || EditorLink() != linkSeen_ ||
            ChangesStamp() != changesSeen_ || LinksStamp() != linksSeen_ ||
            args_.preferences.AttachesSelection() != attachesSelection_ ||
-           WantsGlass() != parts_.IsGlass() ||
+           args_.preferences.ShowsChats() != showsChats_ || WantsGlass() != parts_.IsGlass() ||
            (attachesSelection_ && attachments_.SelectionSerial() != selectionSeen_);
 }
 
@@ -453,7 +453,7 @@ void AssistantPanel::ShowChat(const AgentChatSession* session) noexcept {
 }
 
 void AssistantPanel::ShowTitle(const AgentChatSession* session) noexcept {
-    const bool shows = args_.preferences.ShowsChats();
+    const bool shows = showsChats_;
     parts_.SetIcon(toggleIcon_,
                    shows ? assistant_icons::SidebarClose : assistant_icons::SidebarOpen,
                    AssistantStyle::IconSize, ui::ColorRef{ui::ColorSource::Foreground});
@@ -560,6 +560,7 @@ void AssistantPanel::Refresh() noexcept {
     AgentChat* const chat = session != nullptr ? session->Chat() : nullptr;
     ShowChat(session);
     AnnounceEnd(chat);
+    showsChats_ = args_.preferences.ShowsChats();
     PlaceSidebar();
     ReadSelection();
     // 화면에 붙어 있을 때만 본 것이고, 볼 때만 프로그램을 미리 띄운다.
@@ -579,7 +580,7 @@ void AssistantPanel::Refresh() noexcept {
     SetShown(tip_, fresh && fitsTip_);
     ShowTitle(session);
     ShowContext(chat);
-    parts_.Check(sidebar_->Refresh(!args_.preferences.ShowsChats(), DateTime::UtcNow()));
+    parts_.Check(sidebar_->Refresh(!showsChats_, DateTime::UtcNow()));
     if (!fresh) {
         parts_.Check(transcript_->Refresh(*chat));
         if (IsFinding()) {
@@ -628,7 +629,7 @@ Vec2 AssistantPanel::ComputeDesiredSize(float) const noexcept {
 }
 
 bool AssistantPanel::Covers() const noexcept {
-    return AssistantLayout::ReadColumns(GetGeometry().size, args_.preferences.ShowsChats()).covers;
+    return AssistantLayout::ReadColumns(GetGeometry().size, showsChats_).covers;
 }
 
 AssistantLayout::Heights AssistantPanel::MeasureHeights(Vec2 size, float column) noexcept {
@@ -680,8 +681,7 @@ Result<void> AssistantPanel::Arrange(const ui::Geometry& geometry) noexcept {
     }
 
     const Vec2 size = geometry.size;
-    const AssistantLayout::Columns columns =
-        AssistantLayout::ReadColumns(size, args_.preferences.ShowsChats());
+    const AssistantLayout::Columns columns = AssistantLayout::ReadColumns(size, showsChats_);
     const AssistantLayout::Heights heights = MeasureHeights(size, columns.column);
     const AssistantLayout layout(size, columns, heights);
     // 덮거나 덮지 않게 됐거나 제목의 자리가 생기고 없어졌으면 다음 Refresh가 맞춘다.

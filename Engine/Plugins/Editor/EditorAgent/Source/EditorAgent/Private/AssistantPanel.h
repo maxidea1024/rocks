@@ -333,6 +333,9 @@ private:
     // 보이는 대화가 일하던 차례다. 0이면 쉬고 있었다.
     uint64 watchedTurn_ = 0;
     bool isSidebarOnTop_ = true;
+    // 배치가 쓰는 옆줄의 펼침이다. 설정은 단추를 누른 그 자리에서 바뀌므로 배치가 바로 읽으면
+    // 자리가 순서와 글자보다 한 프레임 먼저 바뀐다. Refresh가 함께 바꾼다.
+    bool showsChats_ = false;
     bool dirty_ = true;
     bool fresh_ = true;
     // 이 대화의 프로그램을 미리 띄워 본 뒤다.
