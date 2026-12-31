@@ -104,6 +104,10 @@ Result<PlayerJoinInfo> MakeJoinInfo(NetSessionPlayer& player, bool masksAddresse
     return Made::Success(info);
 }
 
+constexpr StringView BuildConfiguration = ROCKS_BUILD_RELEASE != 0       ? "Release"
+                                          : ROCKS_BUILD_DEVELOPMENT != 0 ? "Development"
+                                                                         : "Debug";
+
 } // namespace
 
 NetServerHost::NetServerHost(NetHostShared& shared) noexcept : shared_(shared) {
@@ -111,6 +115,7 @@ NetServerHost::NetServerHost(NetHostShared& shared) noexcept : shared_(shared) {
 
 NetServerHost::~NetServerHost() noexcept {
     if (listening_) {
+        metrics_.Finish(MetricsState());
         shared_.diagnostics.Remove(session_.Endpoint());
         shared_.SetRole(config::NetworkRole::Standalone);
     }
@@ -296,11 +301,12 @@ Result<void> NetServerHost::TryListen(World& world, const MapDesc& map) noexcept
     desc.skipContentCheck = shared_.SkipsContentCheck();
     const bool comparesContent = !(desc.contentHash == NetSessionHash{});
     const bool skipsContentCheck = desc.skipContentCheck;
+    const StringView serverName = host.serverName.IsEmpty() && shared_.settings != nullptr
+                                      ? NetServerNameSetting()
+                                      : host.serverName;
     desc.worldName = map.name;
     desc.worldOptions = map.options;
-    desc.serverName = host.serverName.IsEmpty() && shared_.settings != nullptr
-                          ? NetServerNameSetting()
-                          : host.serverName;
+    desc.serverName = serverName;
     desc.buildId = host.buildId;
     desc.auth = host.auth != nullptr ? host.auth : &unverified_;
     if (!IsNetSessionText(desc.serverName, NetMaxServerNameBytes)) {
@@ -344,7 +350,34 @@ Result<void> NetServerHost::TryListen(World& world, const MapDesc& map) noexcept
                   recordGuards_, checksumInterval_);
     }
 
+    StartMetrics(serverName, tickRate.Value());
     return Result<void>::Success();
+}
+
+void NetServerHost::StartMetrics(StringView serverName, uint32 tickRate) noexcept {
+    if (shared_.settings == nullptr || !shared_.dedicatedServer) {
+        return;
+    }
+
+    auto started =
+        metrics_.TryStart(session_.Endpoint(), {.settings = NetMetricsSetting(),
+                                                .serverName = serverName,
+                                                .build = shared_.desc.buildId,
+                                                .configuration = BuildConfiguration,
+                                                .run = session_.Instance(),
+                                                .maxPlayers = session_.Limits().maxPlayers,
+                                                .tickRate = tickRate});
+    if (!started) {
+        Log::Warning(LogNetGame, "The server runs without metrics: {Error}",
+                     ErrorCodeName(started.Error()));
+    }
+}
+
+NetMetricsState NetServerHost::MetricsState() noexcept {
+    return {.world = world_ != nullptr ? world_->Name() : StringView(),
+            .players = PlayerCount(),
+            .workers = workers_,
+            .objects = replication_ ? replication_->Replication().ObjectCount() : 0};
 }
 
 void NetServerHost::CloseWorld(GameInstance& game, World& world) noexcept {
@@ -643,6 +676,12 @@ void NetServerHost::RecordStages(const AllocationStats& memory) noexcept {
         replication_ ? replication_->Replication().Memory() : NetReplicationMemory{};
     host.Set(StatMemStoreBytes, static_cast<double>(used.storeBytes));
     host.Set(StatMemConnectionBytes, static_cast<double>(used.connectionBytes));
+    if (metrics_.IsStarted()) {
+        metrics_.NoteTick(times, shared_.tickStats != nullptr ? recordedTicks_.lastTickNs : 0);
+        // 방금 끝난 tick은 켜기 전의 것이다.
+        metrics_.SetInterval(NetMetricsSetting().intervalMs);
+        metrics_.Update(MetricsState());
+    }
 }
 
 void NetServerHost::Receive(GameInstance& game) noexcept {
@@ -694,6 +733,7 @@ void NetServerHost::SendOnce() noexcept {
         HandleSocketFailure(sent.Error());
     }
 
+    workers_ = session_.Endpoint().Jobs().WorkerCount();
     // 엔진의 것이다. World가 바뀌거나 끝날 수 있는 동안 쥐고 있지 않는다.
     session_.Endpoint().Jobs().SetWorkers(nullptr);
     // 예산이 없으면 WriteFrames가 불리지 않는다. 보낸 뒤에야 이번에 막혔는지를 안다.
@@ -1041,6 +1081,8 @@ void NetServerHost::HandleSocketFailure(ErrorCode error) noexcept {
     Log::Error(LogNetGame, "The server socket failed: {Error}; the engine will exit",
                ErrorCodeName(error));
     listening_ = false;
+    shared_.serverFailure = error;
+    metrics_.Finish(MetricsState());
     shared_.diagnostics.Remove(session_.Endpoint());
     shared_.SetRole(config::NetworkRole::Standalone);
     shared_.engine->RequestExit();

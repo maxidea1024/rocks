@@ -147,6 +147,8 @@ public:
         if (count != 0) {
             stats.Add(StatSocketRecvDatagrams, count);
             stats.Add(StatSocketRecvBytes, bytes);
+            stats.Add(StatSocketRecvWireBytes,
+                      bytes + uint64{count} * NetWireHeaderBytes(NetAddressKind::Memory));
             stats.Record(StatSocketBatchSize, count);
         }
 
@@ -184,6 +186,8 @@ public:
         if (sent != 0) {
             stats.Add(StatSocketSentDatagrams, sent);
             stats.Add(StatSocketSentBytes, bytes);
+            stats.Add(StatSocketSentWireBytes,
+                      bytes + sent * NetWireHeaderBytes(NetAddressKind::Memory));
             stats.Record(StatSocketBatchSize, static_cast<double>(sent));
         }
 

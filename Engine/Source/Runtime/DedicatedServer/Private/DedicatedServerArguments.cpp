@@ -40,6 +40,11 @@ Result<DedicatedServerArguments> ParseDedicatedServerArguments(Span<const String
             parsed.configPath = arguments[index + 1].Data();
             ++index;
             continue;
+        } else if (argument == StringView("--net-metrics-file") && hasValue &&
+                   !arguments[index + 1].IsEmpty()) {
+            parsed.metricsPath = arguments[index + 1];
+            ++index;
+            continue;
         } else if (IsBootArgument(argument)) {
             continue;
         }

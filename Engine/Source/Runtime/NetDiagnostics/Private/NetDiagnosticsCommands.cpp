@@ -5,6 +5,7 @@
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 #include <NetDiagnostics/NetDiagnostics.h>
+#include <NetDiagnostics/NetMetrics.h>
 
 namespace rocks::net {
 namespace net_diagnostics_detail {
@@ -20,6 +21,35 @@ constinit CVar<int32> MaxDumpsVar =
     cvar::Var("net.capture.max_dumps", 6)
         .Help("Captures written per minute after abnormal closes. 0 turns that off.")
         .Range(0, 600)
+        .Clamp();
+constinit CVar<int32> MetricsIntervalVar =
+    cvar::Var("net.metrics.interval_ms", static_cast<int32>(NetMetricsDefaultIntervalMs))
+        .Help("How often a server writes its metrics, in milliseconds, from 1000. 0 turns them "
+              "off.")
+        .Range(0, static_cast<int32>(NetMetricsMaxIntervalMs))
+        .Clamp();
+// 콘솔을 쓸 수 있는 사람이 기계의 아무 파일에나 쓰거나 아무 곳으로나 보내지 못한다.
+constinit CVar<String> MetricsFileVar =
+    cvar::Var("net.metrics.file", "")
+        .Help("File that gets one line of JSON for every batch of server metrics. Empty writes "
+              "them to the log only. Read when the server starts.")
+        .ConsoleReadOnly();
+constinit CVar<String> MetricsStatsdVar =
+    cvar::Var("net.metrics.statsd", "")
+        .Help("IP address and port of a statsd server that gets the server metrics over UDP. "
+              "Empty sends nothing. Read when the server starts.")
+        .ConsoleReadOnly();
+constinit CVar<String> MetricsPrefixVar =
+    cvar::Var("net.metrics.prefix", "")
+        .Help("Start of the statsd names. Empty is rocks.<machine>.<port>. Read when the "
+              "server starts.")
+        .ConsoleReadOnly();
+constinit CVar<int32> MetricsStopTimeoutVar =
+    cvar::Var("net.metrics.stop_timeout_ms", static_cast<int32>(NetMetricsWriter::DefaultStopMs))
+        .Help("How long a stopping server waits, in milliseconds, until its last metrics are "
+              "written. Keep it below the time the host gives a server to stop. Read when the "
+              "server starts.")
+        .Range(0, 60'000)
         .Clamp();
 
 // 대상이 없으면 안내를 쓰고 null이다.
@@ -281,12 +311,22 @@ uint32 MaxDumpsSetting() noexcept {
 
 } // namespace net_diagnostics_detail
 
+NetMetricsSettings NetMetricsSetting() noexcept {
+    using namespace net_diagnostics_detail;
+    return {.intervalMs = static_cast<uint32>(MetricsIntervalVar.Get()),
+            .filePath = MetricsFileVar.Get(),
+            .statsd = MetricsStatsdVar.Get(),
+            .prefix = MetricsPrefixVar.Get(),
+            .stopTimeoutMs = static_cast<uint32>(MetricsStopTimeoutVar.Get())};
+}
+
 Result<void> RegisterNetDiagnosticsSettings(config::ConfigContext& context) noexcept {
     using namespace net_diagnostics_detail;
-    return context.Register(CaptureDirectoryVar, MaxDumpsVar, ConnectionsCommand, ConnectionCommand,
-                            StatsCommand, ResetStatsCommand, SimulationCommand,
-                            ConnectionSimulationCommand, FreezeCommand, CaptureCommand,
-                            RebindCommand, FailPathCommand);
+    return context.Register(CaptureDirectoryVar, MaxDumpsVar, MetricsIntervalVar, MetricsFileVar,
+                            MetricsStatsdVar, MetricsPrefixVar, MetricsStopTimeoutVar,
+                            ConnectionsCommand, ConnectionCommand, StatsCommand, ResetStatsCommand,
+                            SimulationCommand, ConnectionSimulationCommand, FreezeCommand,
+                            CaptureCommand, RebindCommand, FailPathCommand);
 }
 
 } // namespace rocks::net
