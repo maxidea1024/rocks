@@ -265,6 +265,11 @@ void FoliageEditorMode::Tick(editor::EditorViewportView& view, double seconds) n
     }
 
     session_->Tick(InputOf(view.HeldModifiers()));
+    if (const uint64 types = session_->Types().Revision(); types != shownTypes_) {
+        shownTypes_ = types;
+        modes_.RequestUpdate();
+    }
+
     RefreshBrush();
     view.RequestRedraw();
 }

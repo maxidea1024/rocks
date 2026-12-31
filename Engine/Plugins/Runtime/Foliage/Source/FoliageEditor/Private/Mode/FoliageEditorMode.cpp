@@ -58,9 +58,8 @@ constexpr float DensityStep = 0.02f;
 } // namespace
 
 FoliageEditorMode::FoliageEditorMode(FoliageEditorWorldService& service,
-                                     editor::EditorModeManager& modes,
-                                     FoliageFillAsk&& askFill) noexcept
-    : service_(service), modes_(modes), askFill_(Move(askFill)) {
+                                     editor::EditorModeManager& modes, FoliageAsk&& ask) noexcept
+    : service_(service), modes_(modes), ask_(Move(ask)) {
 }
 
 FoliageEditorMode::~FoliageEditorMode() {
@@ -154,6 +153,7 @@ Result<void> FoliageEditorMode::MakeSession(const editor::PanelServices& service
     session_->SetTool(tool_);
     session_->SetValues(preferences_->Load());
     session_->SetControlType(preferences_->ControlType());
+    look_ = preferences_->Look();
     return Result<void>::Success();
 }
 
@@ -161,7 +161,7 @@ void FoliageEditorMode::Exit() noexcept {
     // 칠하던 것은 버튼을 뗀 것처럼 남긴다.
     session_->Suspend();
     // 저장하지 못한 까닭은 Save가 로그에 남긴다. 모드는 그대로 끝난다.
-    (void)preferences_->Save(session_->Values(), session_->Types().TurnedOff());
+    (void)preferences_->Save(session_->Values(), look_, session_->Types().TurnedOff());
     Stop();
 }
 
@@ -236,6 +236,40 @@ void FoliageEditorMode::SetValues(const FoliageToolValues& values) noexcept {
     modes_.RequestUpdate();
 }
 
+void FoliageEditorMode::SetPaletteLook(const FoliagePaletteLook& look) noexcept {
+    look_ = look.Clamped();
+    modes_.RequestUpdate();
+}
+
+void FoliageEditorMode::SetTypesEnabled(Span<const AssetId> types, bool isEnabled) noexcept {
+    for (const AssetId& type : types) {
+        (void)session_->Types().SetEnabled(type, isEnabled);
+    }
+
+    // 하나씩 놓는 붓의 크기가 켜진 타입을 따른다.
+    RefreshBrush();
+    modes_.RequestUpdate();
+}
+
+bool FoliageEditorMode::CanReflectSelection() const noexcept {
+    return session_ && session_->Actions().HasPresentSelection();
+}
+
+void FoliageEditorMode::ReflectSelection() noexcept {
+    isReflecting_ = true;
+    modes_.RequestUpdate();
+}
+
+bool FoliageEditorMode::TakeReflectRequest() noexcept {
+    const bool isTaken = isReflecting_;
+    isReflecting_ = false;
+    return isTaken;
+}
+
+void FoliageEditorMode::RequestUpdate() noexcept {
+    modes_.RequestUpdate();
+}
+
 Text FoliageEditorMode::BlockText() const noexcept {
     // 열린 레벨이 없으면 모드가 켜지지 않는다.
     if (!modes_.CanEdit()) {
@@ -295,7 +329,8 @@ FoliageEditorMode::MakePanel(const editor::PanelContext& context) noexcept {
         return Made::Failure(panel.Error());
     }
 
-    auto built = panel.Value()->Initialize({.mode = this, .modes = &modes_});
+    auto built = panel.Value()->Initialize(
+        {.mode = this, .modes = &modes_, .services = FoliagePaletteServices::Of(context)});
     return built ? Made::Success(Move(panel.Value())) : Made::Failure(built.Error());
 }
 
@@ -353,6 +388,14 @@ void FoliageEditorMode::BuildCommands(const editor::PanelServices& services) noe
     map(FoliageIncreasePaintDensityCommand, [this]() noexcept { StepPaintDensity(1); });
     map(FoliageDecreaseEraseDensityCommand, [this]() noexcept { StepEraseDensity(-1); });
     map(FoliageIncreaseEraseDensityCommand, [this]() noexcept { StepEraseDensity(1); });
+    if (mapped) {
+        mapped = list.Value()->Map(
+            FoliageReflectSelectionCommand,
+            {.execute = Delegate<void()>::CreateRaw(this, &FoliageEditorMode::ReflectSelection),
+             .canExecute =
+                 Delegate<bool()>::CreateRaw(this, &FoliageEditorMode::CanReflectSelection)});
+    }
+
     if (!mapped) {
         Log::Warning(LogFoliageEditor,
                      "The foliage keys could not be connected: {Error}; the foliage brush has no "
@@ -391,6 +434,7 @@ void FoliageEditorMode::Notify(const FoliageEditNotice& notice) noexcept {
     }
 
     if (notice.kind == FoliageEditNoticeKind::EditFailed ||
+        notice.kind == FoliageEditNoticeKind::TypeNotCreated ||
         notice.kind == FoliageEditNoticeKind::TypesBroken) {
         (void)services_->notifications->AddShowLogLink(info);
     }
@@ -408,8 +452,13 @@ void FoliageEditorMode::Notify(const FoliageEditNotice& notice) noexcept {
 
 void FoliageEditorMode::AskFill(uint64 count, Delegate<void()>&& accept) noexcept {
     if (askOrigin_ != nullptr) {
-        askFill_.ExecuteIfBound(*askOrigin_, services_->shaper, count, Move(accept));
+        Ask(*askOrigin_, FoliageFillQuestion(count), Move(accept));
     }
+}
+
+void FoliageEditorMode::Ask(const ui::Element& from, const FoliageQuestion& question,
+                            Delegate<void()>&& accept) noexcept {
+    ask_.ExecuteIfBound(from, services_->shaper, question, Move(accept));
 }
 
 // --- 등록
@@ -422,7 +471,7 @@ Result<editor::EditorModeToken> RegisterFoliageEditorMode(editor::EditorModeMana
         [&modes, &service](Allocator& allocator) noexcept -> Result<UniquePtr<editor::EditorMode>> {
         using Made = Result<UniquePtr<editor::EditorMode>>;
         auto mode = UniquePtr<FoliageEditorMode>::TryMake(
-            allocator, service, modes, FoliageFillAsk::CreateStatic(&AskFoliageFill));
+            allocator, service, modes, FoliageAsk::CreateStatic(&AskFoliageQuestion));
         return mode ? Made::Success(Move(mode.Value())) : Made::Failure(mode.Error());
     };
 

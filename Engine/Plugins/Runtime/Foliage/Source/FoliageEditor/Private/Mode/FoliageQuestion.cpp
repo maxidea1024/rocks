@@ -1,11 +1,10 @@
-#include "FoliageFillQuestion.h"
+#include "FoliageQuestion.h"
 
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../FoliageEditorLog.h"
-#include "FoliageEditText.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
@@ -21,8 +20,9 @@ namespace rocks {
 
 namespace {
 
-Result<void> OpenFillQuestion(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
-                              uint64 count, Delegate<void()>&& accept) noexcept {
+Result<void> OpenFoliageQuestion(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+                                 const FoliageQuestion& question,
+                                 Delegate<void()>&& accept) noexcept {
     // 람다는 옮기기만 하는 Delegate를 담지 못한다.
     auto kept = SharedPtr<Delegate<void()>>::TryMake(FoliageAllocator(), Move(accept));
     if (!kept) {
@@ -38,8 +38,8 @@ Result<void> OpenFillQuestion(const ui::Element& from, const SharedPtr<ui::TextS
     }
 
     if (auto made = dialog.Value()->Initialize({.type = ui::AppMessageType::YesNo,
-                                                .message = FoliageFillQuestionText(count),
-                                                .title = FoliageFillQuestionTitle()});
+                                                .message = question.message.Clone(),
+                                                .title = question.title.Clone()});
         !made) {
         return made;
     }
@@ -54,12 +54,10 @@ Result<void> OpenFillQuestion(const ui::Element& from, const SharedPtr<ui::TextS
 
 } // namespace
 
-void AskFoliageFill(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper, uint64 count,
-                    Delegate<void()>&& accept) noexcept {
-    if (auto shown = OpenFillQuestion(from, shaper, count, Move(accept)); !shown) {
-        Log::Warning(LogFoliageEditor,
-                     "The question about filling an actor could not be shown: "
-                     "{Error}",
+void AskFoliageQuestion(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+                        const FoliageQuestion& question, Delegate<void()>&& accept) noexcept {
+    if (auto shown = OpenFoliageQuestion(from, shaper, question, Move(accept)); !shown) {
+        Log::Warning(LogFoliageEditor, "A question about the foliage could not be shown: {Error}",
                      ErrorCodeName(shown.Error()));
     }
 }

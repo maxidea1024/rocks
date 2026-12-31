@@ -23,6 +23,7 @@ inline constexpr Guid FoliageDecreasePaintDensityCommand{FoliageEditCommandDomai
 inline constexpr Guid FoliageIncreasePaintDensityCommand{FoliageEditCommandDomain, 4};
 inline constexpr Guid FoliageDecreaseEraseDensityCommand{FoliageEditCommandDomain, 5};
 inline constexpr Guid FoliageIncreaseEraseDensityCommand{FoliageEditCommandDomain, 6};
+inline constexpr Guid FoliageReflectSelectionCommand{FoliageEditCommandDomain, 7};
 
 // set에 명령을 정의한다. 이미 있는 id는 그대로 둔다. 오류는 ui::CommandSet::Add의 것이다.
 //

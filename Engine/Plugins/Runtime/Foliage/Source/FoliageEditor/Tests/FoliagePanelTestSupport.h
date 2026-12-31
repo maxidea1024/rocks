@@ -10,7 +10,9 @@
 #include "../Private/Panel/FoliageToolOptions.h"
 #include "FoliageModeTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <EditorFramework/Panels/PanelContext.h>
+#include <EditorFramework/Shell/ShellContentSaving.h>
 #include <Localization/TextContext.h>
 #include <ToolElements/Controls/NoticeBox.h>
 #include <ToolElements/ToolBars/ToolBar.h>
@@ -91,6 +93,9 @@ struct PanelScene : ModeScene {
         }
 
         editor::PanelContext context{.allocator = allocator, .shaper = shaper.Value()};
+        context.assets = &level.base.session;
+        context.commands = &commands;
+        context.saving = saving;
         auto made = Mode()->MakePanel(context);
         if (!made || !view->Parent()->TryAddChild(made.Value())) {
             return false;
@@ -148,6 +153,8 @@ struct PanelScene : ModeScene {
     }
 
     Allocator& allocator;
+    // 팔레트의 저장이다. Open 전에 준다.
+    editor::ShellContentSaving* saving = nullptr;
     SharedPtr<ui::Element> panel;
 };
 

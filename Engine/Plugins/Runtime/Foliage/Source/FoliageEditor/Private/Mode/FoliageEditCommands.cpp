@@ -47,6 +47,12 @@ constexpr FoliageCommandRow FoliageCommandRows[] = {
      Loc("Foliage.Commands.IncreaseEraseDensityToolTip",
          "Increase the density of foliage that remains after erasing"),
      {.key = input::Key::RightBracket, .shift = true, .control = true}},
+    // UE처럼 처음에는 단축키가 없다. 보기 메뉴에도 있다.
+    {FoliageReflectSelectionCommand,
+     Loc("Foliage.Commands.ReflectSelection", "Reflect Selection in Palette"),
+     Loc("Foliage.Commands.ReflectSelectionToolTip",
+         "Select the foliage types of the selected instances in the palette"),
+     {}},
 };
 
 } // namespace

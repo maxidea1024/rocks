@@ -72,6 +72,7 @@ Result<void> FoliageToolTypes::Refresh() noexcept {
         }
     }
 
+    ++revision_;
     return Result<void>::Success();
 }
 
@@ -168,6 +169,7 @@ bool FoliageToolTypes::SetEnabled(const AssetId& type, bool isEnabled) noexcept 
             }
         }
 
+        revision_ += each->isEnabled != isEnabled ? 1 : 0;
         each->isEnabled = isEnabled;
         return true;
     }
@@ -186,6 +188,7 @@ Result<void> FoliageToolTypes::SetTurnedOff(Span<const AssetId> types) noexcept 
         each->isEnabled = !IsTurnedOff(each->type.asset);
     }
 
+    ++revision_;
     return Result<void>::Success();
 }
 
@@ -237,6 +240,9 @@ void FoliageToolTypes::Reread(Span<const AssetId> types) noexcept {
 void FoliageToolTypes::Update() noexcept {
     for (UniquePtr<FoliageToolType>& each : types_) {
         FoliageToolType& entry = *each;
+        const bool wasActor = entry.isActor;
+        const usize staleActors = entry.staleActors;
+        const ErrorCode problem = entry.problem;
         if (entry.isStale) {
             UpdateValues(entry);
         }
@@ -245,6 +251,10 @@ void FoliageToolTypes::Update() noexcept {
             entry.checksActors = false;
             entry.staleActors = entry.isActor && entry.placed > 0 ? CountStale(entry) : 0;
         }
+
+        const bool isSame = entry.isActor == wasActor && entry.staleActors == staleActors &&
+                            entry.problem == problem;
+        revision_ += isSame ? 0 : 1;
     }
 }
 

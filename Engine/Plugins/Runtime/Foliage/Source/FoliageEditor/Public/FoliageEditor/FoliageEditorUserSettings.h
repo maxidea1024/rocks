@@ -46,6 +46,11 @@ struct FoliageEditorUserSettings {
 
     // 팔레트에서 꺼 둔 타입의 에셋 번호다. 레벨마다 나누지 않는다. 읽을 수 없는 글은 지나간다.
     ROCKS_PROPERTY(UserConfig) Array<String> turnedOffTypes;
+
+    // 팔레트의 보기다(FoliagePaletteLook).
+    ROCKS_PROPERTY(UserConfig) bool paletteShowsList = false;
+    ROCKS_PROPERTY(UserConfig) float paletteThumbnailScale = 0.3f;
+    ROCKS_PROPERTY(UserConfig) bool paletteShowsToolTips = true;
 };
 
 } // namespace rocks

@@ -35,6 +35,8 @@ enum class FoliageEditNoticeKind : uint8 {
     NoInvalid,
     // count개는 틀렸는지 알 수 없었다.
     InvalidUndecided,
+    // 새 타입의 에셋을 만들지 못했다. 자세한 까닭은 로그에 있다.
+    TypeNotCreated,
     // 편집에 실패했다. 자세한 까닭은 로그에 있다.
     EditFailed
 };

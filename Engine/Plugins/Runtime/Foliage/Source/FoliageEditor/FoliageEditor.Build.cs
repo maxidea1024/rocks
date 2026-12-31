@@ -20,9 +20,10 @@ public sealed class FoliageEditor : PluginModuleRules
     // cooked meshes of the types, whose sizes the brush uses. Config: the user settings. EditorViewport, EditorFramework and RenderData: the
     // mode, its viewport input and the brush it draws. LevelEditor: the edit modes the foliage mode registers with. UiCore, UiFramework,
     // Localization and Input: the commands, their default keys and the notices. ToolElements and PlatformWindow: the question asked before an
-    // actor is filled with many plants, and its clipboard. PlatformBase: the file system the user settings are saved to. Task:
+    // actor is filled with many plants, and its clipboard. Mesh: static meshes dropped on
+    // the palette. PlatformBase: the file system the user settings are saved to. Task:
     // the lane that hears about loaded meshes.
     protected override string[] PrivateDependencies => ["AssetDatabase", "AssetRuntime", "Config", "EditorBackend", "EditorFramework",
-        "EditorShellApi", "EditorViewport", "EngineAssets", "Foliage", "FoliageTools", "Input", "LevelEditor", "Localization", "ModuleLoader",
+        "EditorShellApi", "EditorViewport", "EngineAssets", "Foliage", "FoliageTools", "Input", "LevelEditor", "Localization", "Mesh", "ModuleLoader",
         "PlatformBase", "PlatformWindow", "RenderData", "Task", "ToolElements", "UiCore", "UiFramework", "World"];
 }

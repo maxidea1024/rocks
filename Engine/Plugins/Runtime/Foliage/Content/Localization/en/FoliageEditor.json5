@@ -5,6 +5,12 @@
   "domain": "FoliageEditor",
   "use": "tools",
   "texts": {
+    "Foliage.Add.SaveSeveralTitle": {
+      "source": "Choose a Folder for the Foliage Types"
+    },
+    "Foliage.Add.SaveTitle": {
+      "source": "Create Foliage Type"
+    },
     "Foliage.Blocked.Tryout": {
       "source": "Foliage cannot be edited during a Tryout"
     },
@@ -110,6 +116,12 @@
     "Foliage.Commands.IncreasePaintDensityToolTip": {
       "source": "Increase how densely the foliage brush paints"
     },
+    "Foliage.Commands.ReflectSelection": {
+      "source": "Reflect Selection in Palette"
+    },
+    "Foliage.Commands.ReflectSelectionToolTip": {
+      "source": "Select the foliage types of the selected instances in the palette"
+    },
     "Foliage.Fill.Question": {
       "source": "This places about {Count} foliage instances and may take a while. Do you want to continue?"
     },
@@ -185,11 +197,246 @@
     "Foliage.Notice.SnapWaiting": {
       "source": "{Count} foliage instances were not moved because their types could not be loaded"
     },
+    "Foliage.Notice.TypeNotCreated": {
+      "source": "The foliage type could not be created. The output log has the details."
+    },
     "Foliage.Notice.TypesBroken": {
       "source": "The chosen foliage types cannot be used. Check that each one has a mesh. The output log has the details."
     },
     "Foliage.Notice.TypesNotReady": {
       "source": "Nothing was placed because the foliage types are still loading. Try again in a moment."
+    },
+    "Foliage.Palette.Add": {
+      "source": "Foliage"
+    },
+    "Foliage.Palette.Add.Create": {
+      "source": "Create"
+    },
+    "Foliage.Palette.Add.CreateActor": {
+      "source": "New Actor Foliage"
+    },
+    "Foliage.Palette.Add.CreateActor.ToolTip": {
+      "source": "Create a foliage type that places actors"
+    },
+    "Foliage.Palette.Add.CreateMesh": {
+      "source": "New Static Mesh Foliage"
+    },
+    "Foliage.Palette.Add.CreateMesh.ToolTip": {
+      "source": "Create a foliage type that places instances of a static mesh"
+    },
+    "Foliage.Palette.Add.Existing": {
+      "source": "Add Foliage Type or Static Mesh"
+    },
+    "Foliage.Palette.Add.ToolTip": {
+      "source": "Add a foliage type to the palette"
+    },
+    "Foliage.Palette.Column.Check": {
+      "source": "Active"
+    },
+    "Foliage.Palette.Column.CheckToolTip": {
+      "source": "Activate or deactivate all foliage types shown"
+    },
+    "Foliage.Palette.Column.Count": {
+      "source": "Count"
+    },
+    "Foliage.Palette.Column.CountToolTip": {
+      "source": "The number of placed instances in the level"
+    },
+    "Foliage.Palette.Column.Name": {
+      "source": "Foliage Type"
+    },
+    "Foliage.Palette.Count.Billion": {
+      "source": "{Value, number}B",
+      "args": {
+        "Value": "number"
+      }
+    },
+    "Foliage.Palette.Count.Million": {
+      "source": "{Value, number}M",
+      "args": {
+        "Value": "number"
+      }
+    },
+    "Foliage.Palette.Count.Thousand": {
+      "source": "{Value, number}K",
+      "args": {
+        "Value": "number"
+      }
+    },
+    "Foliage.Palette.Drop": {
+      "source": "+ Foliage Type"
+    },
+    "Foliage.Palette.Empty": {
+      "source": "+ Drop Foliage Here"
+    },
+    "Foliage.Palette.Item.Broken": {
+      "source": "This foliage type cannot be painted. The asset is missing or its settings are not valid."
+    },
+    "Foliage.Palette.Item.CheckToolTip": {
+      "source": "Whether the brush uses this foliage type. Changes all selected types when this one is selected."
+    },
+    "Foliage.Palette.Item.SaveToolTip": {
+      "source": "Save this foliage type. Saves all selected types when this one is selected."
+    },
+    "Foliage.Palette.Item.Stale": {
+      "source": "{Count, plural, one {# placed actor no longer matches} other {# placed actors no longer match}} this foliage type. Use Update Foliage Actors to recreate them.",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "Foliage.Palette.Item.ToolTip": {
+      "source": "{Name}\nSource Asset Type: {Type}\nInstance Count: {Count, number}",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "Foliage.Palette.Menu.Activate": {
+      "source": "Activate"
+    },
+    "Foliage.Palette.Menu.ActivateToolTip": {
+      "source": "Activate the selected foliage types. The brush uses only active types."
+    },
+    "Foliage.Palette.Menu.Deactivate": {
+      "source": "Deactivate"
+    },
+    "Foliage.Palette.Menu.DeactivateToolTip": {
+      "source": "Deactivate the selected foliage types. The brush uses only active types."
+    },
+    "Foliage.Palette.Menu.DeselectAll": {
+      "source": "Deselect All Instances"
+    },
+    "Foliage.Palette.Menu.DeselectAllToolTip": {
+      "source": "Remove all instances of the selected foliage types from the selection"
+    },
+    "Foliage.Palette.Menu.Exclude": {
+      "source": "Exclude Actors"
+    },
+    "Foliage.Palette.Menu.ExcludeToolTip": {
+      "source": "Turn all instances of the selected foliage types into regular actors"
+    },
+    "Foliage.Palette.Menu.Include": {
+      "source": "Include Actors"
+    },
+    "Foliage.Palette.Menu.IncludeToolTip": {
+      "source": "Turn all actors of the same class in the level into foliage"
+    },
+    "Foliage.Palette.Menu.Remove": {
+      "source": "Remove"
+    },
+    "Foliage.Palette.Menu.RemoveToolTip": {
+      "source": "Remove the selected foliage types and all of their instances from the level"
+    },
+    "Foliage.Palette.Menu.Replace": {
+      "source": "Replace With"
+    },
+    "Foliage.Palette.Menu.ReplaceToolTip": {
+      "source": "Replace the selected foliage types and all of their instances with another foliage type"
+    },
+    "Foliage.Palette.Menu.SaveToolTip": {
+      "source": "Save the selected foliage types"
+    },
+    "Foliage.Palette.Menu.SelectAll": {
+      "source": "Select All Instances"
+    },
+    "Foliage.Palette.Menu.SelectAllToolTip": {
+      "source": "Add all instances of the selected foliage types to the selection"
+    },
+    "Foliage.Palette.Menu.SelectInvalid": {
+      "source": "Select Invalid Instances"
+    },
+    "Foliage.Palette.Menu.SelectInvalidToolTip": {
+      "source": "Add the instances of the selected foliage types that are not on a valid surface to the selection"
+    },
+    "Foliage.Palette.Menu.Selection": {
+      "source": "Selection"
+    },
+    "Foliage.Palette.Menu.Show": {
+      "source": "Show in Asset Browser"
+    },
+    "Foliage.Palette.Menu.ShowToolTip": {
+      "source": "Show the selected foliage types in the Asset Browser"
+    },
+    "Foliage.Palette.Menu.Type": {
+      "source": "Foliage Type"
+    },
+    "Foliage.Palette.Menu.UpdateActors": {
+      "source": "Update Foliage Actors"
+    },
+    "Foliage.Palette.Menu.UpdateActorsToolTip": {
+      "source": "Recreate the placed actors that no longer match their foliage type"
+    },
+    "Foliage.Palette.Missing": {
+      "source": "Missing Foliage Type"
+    },
+    "Foliage.Palette.NoMatch": {
+      "source": "No foliage type matches the search."
+    },
+    "Foliage.Palette.Search": {
+      "source": "Search Foliage"
+    },
+    "Foliage.Palette.Total": {
+      "source": "{Types, plural, one {# foliage type} other {# foliage types}}, {Placed, plural, one {# instance} other {# instances}}",
+      "args": {
+        "Placed": "number",
+        "Types": "number"
+      }
+    },
+    "Foliage.Palette.UnknownKind": {
+      "source": "Foliage Type"
+    },
+    "Foliage.Palette.UpdateActors": {
+      "source": "Update Foliage Actors"
+    },
+    "Foliage.Palette.UpdateActors.ToolTip": {
+      "source": "Recreate all placed actors that no longer match their foliage type"
+    },
+    "Foliage.Palette.View": {
+      "source": "Palette View Options"
+    },
+    "Foliage.Palette.View.List": {
+      "source": "List"
+    },
+    "Foliage.Palette.View.List.ToolTip": {
+      "source": "Display foliage types as a list"
+    },
+    "Foliage.Palette.View.Mode": {
+      "source": "Palette View Mode"
+    },
+    "Foliage.Palette.View.Options": {
+      "source": "View Options"
+    },
+    "Foliage.Palette.View.Reflect": {
+      "source": "Reflect Selection in Palette"
+    },
+    "Foliage.Palette.View.Reflect.ToolTip": {
+      "source": "Select the foliage types of the selected instances in the palette"
+    },
+    "Foliage.Palette.View.Scale": {
+      "source": "Scale"
+    },
+    "Foliage.Palette.View.Scale.ToolTip": {
+      "source": "Adjust the size of the thumbnails"
+    },
+    "Foliage.Palette.View.Selection": {
+      "source": "Selection"
+    },
+    "Foliage.Palette.View.Thumbnails": {
+      "source": "Thumbnails"
+    },
+    "Foliage.Palette.View.Thumbnails.ToolTip": {
+      "source": "Display thumbnails for each foliage type"
+    },
+    "Foliage.Palette.View.ToolTips": {
+      "source": "Show Tooltips"
+    },
+    "Foliage.Palette.View.ToolTips.ToolTip": {
+      "source": "Whether to show tooltips when hovering over foliage types"
+    },
+    "Foliage.Remove.Question": {
+      "source": "This also removes {Count} foliage instances from the level. Do you want to continue?"
+    },
+    "Foliage.Remove.Title": {
+      "source": "Remove Foliage Type"
     },
     "Foliage.Tool.Erase": {
       "source": "Erase"

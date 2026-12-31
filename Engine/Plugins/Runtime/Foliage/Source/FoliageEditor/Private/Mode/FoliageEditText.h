@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Tools/FoliageEditNotice.h"
+#include "FoliageQuestion.h"
 
 #include <Base/Types.h>
 #include <Localization/Text.h>
@@ -16,8 +17,10 @@ bool IsFoliageEditFailure(FoliageEditNoticeKind kind) noexcept;
 // Tryout 동안 패널에 보이는 까닭이다.
 Text FoliageTryoutBlockText() noexcept;
 
-// count그루를 채울지 묻는 창의 제목과 물음이다.
-Text FoliageFillQuestionTitle() noexcept;
-Text FoliageFillQuestionText(uint64 count) noexcept;
+// count그루를 채울지 묻는 창이다.
+FoliageQuestion FoliageFillQuestion(uint64 count) noexcept;
+
+// 놓인 식생 count그루를 함께 지우며 타입을 뺄지 묻는 창이다.
+FoliageQuestion FoliageRemoveQuestion(uint64 count) noexcept;
 
 } // namespace rocks

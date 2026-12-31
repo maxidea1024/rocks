@@ -52,6 +52,13 @@ constexpr TextLiteral FillQuestion =
     Loc("Foliage.Fill.Question",
         "This places about {Count} foliage instances and may take a while. Do you want to "
         "continue?");
+constexpr TextLiteral RemoveTypeTitle = Loc("Foliage.Remove.Title", "Remove Foliage Type");
+constexpr TextLiteral RemoveTypeQuestion =
+    Loc("Foliage.Remove.Question",
+        "This also removes {Count} foliage instances from the level. Do you want to continue?");
+constexpr TextLiteral TypeNotCreatedText =
+    Loc("Foliage.Notice.TypeNotCreated",
+        "The foliage type could not be created. The output log has the details.");
 
 Text WithCount(const TextLiteral& literal, uint64 count) noexcept {
     return literal.Format({{"Count", count}});
@@ -89,6 +96,8 @@ Text FoliageEditNoticeText(const FoliageEditNotice& notice) noexcept {
         return Text(NoInvalidText);
     case FoliageEditNoticeKind::InvalidUndecided:
         return WithCount(InvalidUndecidedText, notice.count);
+    case FoliageEditNoticeKind::TypeNotCreated:
+        return Text(TypeNotCreatedText);
     case FoliageEditNoticeKind::EditFailed:
         break;
     }
@@ -104,12 +113,12 @@ Text FoliageTryoutBlockText() noexcept {
     return Text(TryoutBlockText);
 }
 
-Text FoliageFillQuestionTitle() noexcept {
-    return Text(FillTitle);
+FoliageQuestion FoliageFillQuestion(uint64 count) noexcept {
+    return {.title = Text(FillTitle), .message = WithCount(FillQuestion, count)};
 }
 
-Text FoliageFillQuestionText(uint64 count) noexcept {
-    return WithCount(FillQuestion, count);
+FoliageQuestion FoliageRemoveQuestion(uint64 count) noexcept {
+    return {.title = Text(RemoveTypeTitle), .message = WithCount(RemoveTypeQuestion, count)};
 }
 
 } // namespace rocks

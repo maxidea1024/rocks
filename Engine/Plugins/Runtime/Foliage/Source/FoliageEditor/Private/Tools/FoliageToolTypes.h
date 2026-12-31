@@ -74,6 +74,11 @@ public:
 
     bool HasEnabled() const noexcept;
 
+    // 화면에 보일 것(목록, 놓인 수, 켜고 끈 것, 까닭)이 바뀔 때마다 는다.
+    uint64 Revision() const noexcept {
+        return revision_;
+    }
+
     // 목록에 없는 type을 Unpin까지 목록에 두고 값을 읽는다(바꿀 타입). 하나만 둔다. 오류: 할당
     // 실패.
     Result<void> Pin(const SoftObjectRef<FoliageType>& type) noexcept;
@@ -118,6 +123,7 @@ private:
     Array<AssetId> turnedOff_{FoliageAllocator()};
     // Pin한 것이다. 없으면 빈 참조다.
     SoftObjectRef<FoliageType> pinned_{FoliageAllocator()};
+    uint64 revision_ = 0;
 };
 
 } // namespace rocks

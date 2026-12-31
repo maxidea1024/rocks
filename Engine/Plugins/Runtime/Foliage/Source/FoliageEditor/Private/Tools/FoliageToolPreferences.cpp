@@ -41,6 +41,7 @@ Result<void> FoliagePreferencesFailed(StringView what, ErrorCode error) noexcept
 
 // `{"FoliageEditor":{"brushSize":250,...}}`을 쓴다.
 Result<void> WriteFoliagePreferences(StringBuilderBase& out, const FoliageToolValues& values,
+                                     const FoliagePaletteLook& look,
                                      Span<const AssetId> turnedOff) noexcept {
     JsonWriter writer(out);
     Result<void> written = writer.BeginObject();
@@ -66,6 +67,9 @@ Result<void> WriteFoliagePreferences(StringBuilderBase& out, const FoliageToolVa
     flag("filterTerrain", values.filter.terrain);
     flag("filterStaticMeshes", values.filter.staticMeshes);
     flag("filterTranslucent", values.filter.translucent);
+    flag("paletteShowsList", look.showsList);
+    number("paletteThumbnailScale", look.thumbnailScale);
+    flag("paletteShowsToolTips", look.showsToolTips);
     next(writer.Key("turnedOffTypes"));
     next(writer.BeginArray());
     for (const AssetId& type : turnedOff) {
@@ -119,6 +123,15 @@ FoliageToolValues FoliageToolPreferences::Load() noexcept {
     return loaded_;
 }
 
+FoliagePaletteLook FoliageToolPreferences::Look() const noexcept {
+    const FoliageEditorUserSettings* const user = UserSettings();
+    return user == nullptr ? FoliagePaletteLook{}
+                           : FoliagePaletteLook{.showsList = user->paletteShowsList,
+                                                .thumbnailScale = user->paletteThumbnailScale,
+                                                .showsToolTips = user->paletteShowsToolTips}
+                                 .Clamped();
+}
+
 Result<void> FoliageToolPreferences::AppendTurnedOff(Array<AssetId>& out) const noexcept {
     const FoliageEditorUserSettings* const user = UserSettings();
     if (user == nullptr) {
@@ -137,6 +150,7 @@ Result<void> FoliageToolPreferences::AppendTurnedOff(Array<AssetId>& out) const 
 }
 
 Result<void> FoliageToolPreferences::Save(const FoliageToolValues& values,
+                                          const FoliagePaletteLook& look,
                                           Span<const AssetId> turnedOff) noexcept {
     // 저장하지 않는 값은 견주지 않는다.
     FoliageToolValues stored = values.Clamped();
@@ -151,12 +165,12 @@ Result<void> FoliageToolPreferences::Save(const FoliageToolValues& values,
         return FoliagePreferencesFailed("compared", read.Error());
     }
 
-    if (stored == loaded_ && IsSameList(savedOff.View(), turnedOff)) {
+    if (stored == loaded_ && look == Look() && IsSameList(savedOff.View(), turnedOff)) {
         return Result<void>::Success();
     }
 
     StringBuilder<FoliagePreferencesTextBytes> text(FoliageAllocator());
-    if (auto written = WriteFoliagePreferences(text, stored, turnedOff); !written) {
+    if (auto written = WriteFoliagePreferences(text, stored, look, turnedOff); !written) {
         return FoliagePreferencesFailed("written", written.Error());
     }
 

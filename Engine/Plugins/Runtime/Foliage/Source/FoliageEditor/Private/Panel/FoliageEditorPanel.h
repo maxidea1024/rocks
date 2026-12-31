@@ -1,5 +1,7 @@
 #pragma once
 
+#include "FoliagePaletteServices.h"
+
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -15,6 +17,7 @@ namespace rocks {
 
 class FoliageEditorMode;
 struct FoliagePanelLink;
+class FoliagePalettePane;
 class FoliageToolOptions;
 
 namespace editor {
@@ -37,8 +40,8 @@ class WrapStack;
 } // namespace ui
 
 // 식생 모드의 패널이다(Docs/Design/Foliage 11.11절 — UE SFoliageEdit). 위에서부터 편집할 수 없는
-// 까닭, 도구 줄, 고른 도구의 이름, 붓 설정과 필터다. 모드가 알리면(EditorModeListener) 다음
-// 프레임에 모아서 맞춘다.
+// 까닭, 도구 줄, 고른 도구의 이름, 붓 설정과 필터, 타입의 팔레트다. 모드가
+// 알리면(EditorModeListener) 다음 프레임에 모아서 맞춘다.
 //
 // 사용 예(FoliageEditorMode::MakePanel):
 //   auto panel = SharedPtr<FoliageEditorPanel>::TryMake(allocator, allocator, shaper);
@@ -53,6 +56,8 @@ public:
     struct Args {
         FoliageEditorMode* mode = nullptr;
         editor::EditorModeManager* modes = nullptr;
+        // 팔레트가 쓰는 셸의 것이다. shaper는 패널의 것을 쓴다.
+        FoliagePaletteServices services;
     };
 
     FoliageEditorPanel(Allocator& allocator, SharedPtr<ui::TextShaper> shaper) noexcept;
@@ -82,6 +87,9 @@ public:
     FoliageToolOptions* Options() const noexcept {
         return options_.Get();
     }
+    FoliagePalettePane* Palette() const noexcept {
+        return palette_.Get();
+    }
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
@@ -92,6 +100,7 @@ private:
                              editor::EditorMode* mode) noexcept override;
 
     Result<void> BuildParts(FoliageEditorMode& mode) noexcept;
+    Result<void> BuildPalette(FoliagePaletteServices services) noexcept;
     Result<void> BuildStack() noexcept;
     // 모드를 놓는다. 두 번 불러도 된다.
     void Release() noexcept;
@@ -110,6 +119,7 @@ private:
     SharedPtr<ui::WrapStack> tools_;
     SharedPtr<ui::TextLabel> toolName_;
     SharedPtr<FoliageToolOptions> options_;
+    SharedPtr<FoliagePalettePane> palette_;
 
     SharedPtr<ui::UiTimer> frameTimer_;
     // frameTimer_를 건 창이다. 탭이 다른 창으로 옮겨지거나 창이 먼저 사라질 수 있다.

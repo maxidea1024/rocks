@@ -6,6 +6,7 @@
 
 #include "../FoliageEditorLog.h"
 #include "../Mode/FoliageEditorMode.h"
+#include "FoliagePalettePane.h"
 #include "FoliagePanelLink.h"
 #include "FoliagePanelText.h"
 #include "FoliageToolOptions.h"
@@ -34,6 +35,8 @@ constexpr ui::StackSlot FoliagePaddedSlot{.before = FoliagePanelGap,
                                           .after = FoliagePanelGap,
                                           .crossBefore = FoliagePanelGap,
                                           .crossAfter = FoliagePanelGap};
+// 낮은 창에서도 타일 두 줄이 보인다.
+constexpr float PaletteMinHeight = 200.0f;
 
 } // namespace
 
@@ -56,6 +59,10 @@ Result<void> FoliageEditorPanel::Initialize(const Args& args) noexcept {
     }
 
     auto built = BuildParts(*args.mode);
+    if (built) {
+        built = BuildPalette(args.services);
+    }
+
     if (built) {
         built = BuildStack();
     }
@@ -102,6 +109,17 @@ Result<void> FoliageEditorPanel::BuildParts(FoliageEditorMode& mode) noexcept {
     return built ? options_->Initialize() : Move(built);
 }
 
+Result<void> FoliageEditorPanel::BuildPalette(FoliagePaletteServices services) noexcept {
+    services.shaper = shaper_;
+    auto palette = SharedPtr<FoliagePalettePane>::TryMake(allocator_, allocator_, services, link_);
+    if (!palette) {
+        return Result<void>::Failure(palette.Error());
+    }
+
+    palette_ = Move(palette.Value());
+    return palette_->Initialize();
+}
+
 Result<void> FoliageEditorPanel::BuildStack() noexcept {
     auto stack = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
     if (!stack) {
@@ -119,6 +137,11 @@ Result<void> FoliageEditorPanel::BuildStack() noexcept {
 
     if (built) {
         built = stack.Value()->TryAddSlot(options_, {});
+    }
+
+    if (built) {
+        built = stack.Value()->TryAddSlot(
+            palette_, {.rule = ui::StackSizeRule::Fill, .minSize = PaletteMinHeight});
     }
 
     if (built) {
@@ -207,8 +230,12 @@ void FoliageEditorPanel::Refresh() noexcept {
         shown = options_->Refresh();
     }
 
+    if (shown) {
+        shown = palette_->Refresh();
+    }
+
     if (!shown) {
-        Log::Warning(LogFoliageEditor, "The foliage panel could not show the current tool: {Error}",
+        Log::Warning(LogFoliageEditor, "The foliage panel could not be updated: {Error}",
                      ErrorCodeName(shown.Error()));
     }
 }

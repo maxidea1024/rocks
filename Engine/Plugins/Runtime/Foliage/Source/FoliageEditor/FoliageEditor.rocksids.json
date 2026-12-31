@@ -66,6 +66,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::FoliageEditorUserSettings::paletteShowsList",
+      "id": "3270b38e36c240d285c37d5b63e040e9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageEditorUserSettings::paletteShowsToolTips",
+      "id": "26df234f666246b1880768b0d95feb9a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageEditorUserSettings::paletteThumbnailScale",
+      "id": "6b1aab77bb2c41b6a10b1395cfb2824a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::FoliageEditorUserSettings::turnedOffTypes",
       "id": "7cb10f03952e405990c75786f9d2d693",
       "aliases": [],
