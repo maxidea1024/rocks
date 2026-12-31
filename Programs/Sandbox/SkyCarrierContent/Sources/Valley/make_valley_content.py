@@ -28,6 +28,7 @@ PROJECT = SOURCES.parent
 REPO = HERE.parents[4]
 sys.dont_write_bytecode = True
 import valley_materials  # noqa: E402
+import valley_sheets  # noqa: E402
 from valley_land import EXTENT, SEED, WATER, fractal, ridged, smoothstep  # noqa: E402
 import grass_meshes  # noqa: E402  (valley_materials put the terrain tools on the path)
 from make_showcase import asset_id, param_id, write_glb  # noqa: E402
@@ -46,20 +47,6 @@ LOOKS = {
     "Fir": {"Tint": (.92, 1.0, .80), "Through": (.85, 1.05, .45)}, "Sapling": {"Tint": (1.0, 1.08, .82), "Through": (.95, 1.15, .45)},
     "Broad": {"Tint": (1.05, 1.0, .72), "Through": (1.25, 1.30, .42)}, "Small": {"Tint": (1.05, 1.0, .75), "Through": (1.2, 1.25, .45)},
 }
-
-
-# --- the gravel of the roads ----------------------------------------------------------------------------------------
-
-def track_sheets():
-    """T_TerrainTrack_BH and _NRA, packed like the other layers of the terrain. "Gravel Ground 01" from Poly Haven (CC0): https://polyhaven.com/a/gravel_ground_01"""
-    md5 = {"diff": "0623c95826e91134453acd905df42ca7", "nor_dx": "161cdecd7bd71a0db74eca15df7158c5", "arm": "12e3d4cd89c8291e0ad13f46384e502e", "disp": "75e2627757a8655ae1ce605fc94b6e8e"}
-    TRACK.mkdir(parents=True, exist_ok=True); done = subprocess.run([sys.executable, "-I", "-c", PACK, str(TERRAIN), str(TRACK / "Originals"), str(TRACK), json.dumps(["Track", "gravel_ground_01", md5])])
-    if done.returncode:
-        sys.exit("make_valley_content.py: the pictures of the gravel road could not be packed")
-
-
-# pack_textures.py of the terrain with another list of layers.
-PACK = "import json, sys; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1]); import pack_textures as p; p.LAYERS = [json.loads(sys.argv[4])]; sys.argv = sys.argv[1:4]; p.main()"
 
 
 # --- the water, the horizon and the grass ---------------------------------------------------------------------------
@@ -191,7 +178,14 @@ GRASS = {  # blades, radius of the roots, heights, width (metres), how far they 
 
 # --- import ---------------------------------------------------------------------------------------------------------
 
-PEBBLES = {"SM_StoneA_1": (26., (.05, .22)), "SM_StoneD_1": (34., (.04, .20)), "SM_StoneF_1": (20., (.05, .26))}  # tufts per 100 m2, scale
+# Meshes that other plants already have, laid as grass of the terrain: {type: {mesh: (things per 100 m2, fade (cm), scale)}}.
+LITTER = {
+    "Meadow": {"SM_StoneD_1": (3., (6000., 9000.), (.05, .28))},
+    "Pebbles": {"SM_StoneA_1": (26., (7000., 10000.), (.05, .22)), "SM_StoneD_1": (34., (7000., 10000.), (.04, .20)), "SM_StoneF_1": (20., (7000., 10000.), (.05, .26))},
+    "Woods": {"SM_FernA_0": (5., (4500., 6500.), (.45, 1.05)), "SM_Log_1": (14., (3500., 5000.), (.03, .13)), "SM_StoneA_1": (5., (5000., 7000.), (.05, .30)), "SM_ValleyGrassShort": (260., (5000., 7500.), (.6, 1.2))},
+    "Verge": {"SM_StoneA_1": (90., (4000., 6000.), (.02, .10)), "SM_StoneD_1": (120., (4000., 6000.), (.02, .08)), "SM_StoneF_1": (60., (4500., 6500.), (.03, .16)), "SM_ValleyGrassShort": (420., (5000., 7500.), (.5, 1.1)), "SM_ValleyGrassTall": (90., (5000., 7500.), (.5, 1.0))},
+}
+LITTER_MESHES = sorted({name for parts in LITTER.values() for name in parts} - set(GRASS))
 
 
 def run(args):
@@ -327,10 +321,11 @@ def imports(only):
         name = sheet.stem
         options = MASK if name == "T_ValleyWater_M" else NORMAL if name.endswith("_N") else CUT if any(p in name for p in ("Leaf", "Far", "Plants")) else []
         step(f"{ROOT}/Textures/{name}", ["asset-import", f"{ROOT}/Textures/{name}", relative(sheet), f"--asset-id={asset_id(name)}", *options])
+    for kind, options in (("BH", []), ("NRA", ["--srgb=false"])):
+        name = f"T_ValleyGround_{kind}"; slices = ",".join(relative(valley_sheets.SHEETS / f"{name}_{part}.png") for part in valley_sheets.NAMES)
+        step(f"{ROOT}/Textures/{name}", ["asset-import", f"{ROOT}/Textures/{name}", f"--array={slices}", "--compressionSettings=BC7", *options, f"--asset-id={asset_id(name)}"])
+    step(f"{ROOT}/Textures/T_ValleyMap", ["asset-import", f"{ROOT}/Textures/T_ValleyMap", relative(valley_sheets.SHEETS / "T_ValleyMap.png"), "--compressionSettings=BC7", "--srgb=false", f"--asset-id={asset_id('T_ValleyMap')}"])
     for layer in valley_materials.GROUND:
-        for kind, options in (("BH", []), ("NRA", ["--srgb=false"])):
-            name = f"T_Terrain{layer.name}_{kind}"
-            step(f"{ROOT}/Ground/{name}", ["asset-import", f"{ROOT}/Ground/{name}", relative((TRACK if layer.name == "Track" else TERRAIN) / f"{name}.png"), "--compressionSettings=BC7", *options, f"--asset-id={terrain_id('asset', name)}"])
         colour = [f"layerUsageDebugColor.{c}={v}" for c, v in zip("rgba", (*layer.debug_color, 1))]
         step(f"{ROOT}/Ground/LI_{layer.name}", ["asset-new", "TerrainLayerInfo", f"{ROOT}/Ground/LI_{layer.name}", f"layerName={layer.name}", "blendMethod=PremultipliedAlphaBlending", "blendGroup=Ground", *colour,
                                                  f"--asset-id={asset_id('LI_Valley' + layer.name)}"])
@@ -340,15 +335,16 @@ def imports(only):
         step(f"{ROOT}/Materials/{name}", instance(name, parent, *values))
     for glb in sorted(OUT.glob("SM_*_0.glb")):
         plant(glb.stem.split("_")[1])
-    for name in PEBBLES:
-        mesh(name, [surface_of(name.split("_")[1], 1, slot) for slot in slots(OUT / f"{name}.glb")])
+    for name in LITTER_MESHES:
+        mesh(name, [surface_of(name.split("_")[1], int(name[-1]), slot) for slot in slots(OUT / f"{name}.glb")])
     for name in GRASS:
         mesh(name, ["M_ValleyBlade"])
     mesh("SM_ValleyFar", ["M_ValleyFar"]); mesh("SM_ValleyWater", ["M_ValleyWater"])
     step(f"{ROOT}/Materials/M_ValleyTrack", ["asset-import", f"{ROOT}/Materials/M_ValleyTrack", relative(SOURCES / "Materials/M_ValleyTrack.rmaterial"), f"--asset-id={asset_id('M_ValleyTrack')}"])
     mesh("SM_ValleyTrack", ["M_ValleyTrack"])
-    for grass, parts in (("Meadow", [(m, density, fade, scale) for m, (_, density, fade, scale) in GRASS.items()]),
-                         ("Pebbles", [(m, density, (7000., 10000.), scale) for m, (density, scale) in PEBBLES.items()])):
+    for grass in valley_materials.GRASS:
+        parts = [(m, density, fade, scale) for m, (_, density, fade, scale) in GRASS.items()] if grass == "Meadow" else []
+        parts += [(m, *values) for m, values in LITTER[grass].items()]
         values = []
         for i, (m, density, fade, scale) in enumerate(parts):
             p = f"varieties[{i}]"

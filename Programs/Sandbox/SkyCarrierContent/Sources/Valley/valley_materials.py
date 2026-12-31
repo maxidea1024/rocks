@@ -12,6 +12,7 @@ for folder in ("Programs/Sandbox/TestContent/Sources/Showcase", "Programs/Sandbo
     if str(REPO / folder) not in sys.path:
         sys.path.insert(0, str(REPO / folder))
 import make_terrain  # noqa: E402
+import valley_sheets  # noqa: E402
 from make_showcase import Graph, asset_id, param_id  # noqa: E402
 
 GROUND_CORNER = 4032.0                                  # metres from the corner of the ground to the middle of the world
@@ -128,70 +129,170 @@ def wetness(g, noise):
     return g.one_minus(g.smoothstep(g.scalar_param("WetFull", 12.0), g.scalar_param("WetEnd", 70.0), above))
 
 
+# The kinds of ground in the order of the code below: the slice up close, the slice far away, and where one gives way to the other (cm).
+KINDS = (("Meadow", "MeadowFar", 1500, 7000), ("Forest", "MeadowFar", 2500, 9000), ("Dry", "MeadowFar", 1500, 7000),
+         ("Scree", "ScreeFar", 2500, 14000), ("Rock", "RockFar", 6000, 26000), ("Track", "ScreeFar", 5000, 20000))
+
+# Reads only what a pixel shows: the kinds with a weight, the planes the surface faces, the picture for this distance. A picture is never
+# read as it lies: noise picks one of eight places in it and mixes it with the next, which leaves nothing that repeats.
+READ_GROUND = """
+const float Size[9] = { @SIZES@ };
+const int Close[6] = { @CLOSE@ };
+const int Away[6] = { @AWAY@ };
+const float2 Change[6] = { @CHANGE@ };
+const float3 Match[6] = { @MATCH@ };
+float grass = painted.x, stones = painted.y;
+float broken = shift.x - 0.5;
+// The road keeps to the middle of its paint; the rest of it is trodden, dry grass with stones.
+float road = smoothstep(0.50, 0.86, painted.w + broken * 0.45);
+float verge = saturate(painted.w - road);
+float woods = smoothstep(0.30, 0.75, chart.r + broken * 0.5);
+float parched = smoothstep(0.42, 0.78, chart.b + broken * 0.35) * (1.0 - woods);
+float brook = smoothstep(0.62, 0.95, chart.g + broken * 0.3);
+float w[6];
+w[0] = grass * (1.0 - woods) * (1.0 - parched) * (1.0 - brook * 0.6) + verge * 0.35;
+w[1] = grass * woods;
+w[2] = grass * parched + verge * 0.5 + stones * smoothstep(0.60, 0.20, chart.b + broken * 0.5) * 0.75;
+w[3] = stones + grass * brook * 0.6 + verge * 0.25;
+w[4] = painted.z;
+w[5] = road;
+float3 sharp = pow(abs(normal), 4.0);
+sharp /= dot(sharp, float3(1.0, 1.0, 1.0));
+float3 alongX = ddx(place), alongY = ddy(place);
+float4 whole = 0.0;
+float2 surface = 0.0;
+float3 bumps = 0.0;
+float total = 0.0;
+[loop] for (int kind = 0; kind < 6; ++kind) {
+    if (w[kind] < 0.015) { continue; }
+    float away = smoothstep(Change[kind].x, Change[kind].y, farAway);
+    bool steep = kind == 3 || kind == 4;
+    float4 seen = 0.0;
+    float2 rest = 0.0;
+    float3 push = 0.0;
+    float got = 0.0;
+    [loop] for (int plane = 0; plane < 3; ++plane) {
+        float facing = steep ? (plane == 0 ? sharp.z : plane == 1 ? sharp.y : sharp.x) : (plane == 0 ? 1.0 : 0.0);
+        if (facing < 0.05) { continue; }
+        float2 at = plane == 0 ? place.xy : plane == 1 ? place.xz : place.yz;
+        float2 atX = plane == 0 ? alongX.xy : plane == 1 ? alongX.xz : alongX.yz;
+        float2 atY = plane == 0 ? alongY.xy : plane == 1 ? alongY.xz : alongY.yz;
+        [loop] for (int range = 0; range < 2; ++range) {
+            float part = range == 0 ? 1.0 - away : away;
+            if (part < 0.01) { continue; }
+            int slice = range == 0 ? Close[kind] : Away[kind];
+            float scale = 1.0 / Size[slice];
+            float pick = (range == 0 ? shift.x : shift.y) * 8.0;
+            float whole8 = floor(pick);
+            float next = smoothstep(0.30, 0.70, pick - whole8);
+            [loop] for (int turn = 0; turn < 2; ++turn) {
+                float share = turn == 0 ? 1.0 - next : next;
+                if (share < 0.01) { continue; }
+                float2 moved = frac(float2(0.7548777, 0.5698403) * (whole8 + turn) + slice * 0.37);
+                float3 uv = float3(at * scale + moved, slice);
+                float amount = facing * part * share;
+                float4 colour = Colours.SampleGrad(ColoursSampler, uv, atX * scale, atY * scale);
+                float4 relief = Reliefs.SampleGrad(ReliefsSampler, uv, atX * scale, atY * scale);
+                if (range == 1) { colour.rgb *= Match[kind]; }
+                float2 lean = (relief.rg * 2.0 - 1.0) * amount;
+                seen += colour * amount;
+                rest += relief.ba * amount;
+                push += plane == 0 ? float3(lean, 0.0) : plane == 1 ? float3(lean.x, 0.0, lean.y) : float3(0.0, lean);
+                got += amount;
+            }
+        }
+    }
+    // Stones stand out of the soil first where two kinds meet.
+    float weight = w[kind] * exp2(seen.a / got * 4.0) / got;
+    whole += seen * weight;
+    surface += rest * weight;
+    bumps += push * weight;
+    total += weight * got;
+}
+total = max(total, 1.0e-5);
+Height = whole.a / total;
+Roughness = surface.x / total;
+Occlusion = surface.y / total;
+Bumps = bumps / total;
+// Dark in the hollows and bright on the ridges, and the same grass is not the same green everywhere.
+float3 tone = lerp(float3(0.84, 0.92, 0.80), float3(1.20, 1.08, 1.02), saturate(shift.y * 0.7 + shift.x * 0.3));
+return whole.rgb / total * tone * lerp(0.58, 1.10, chart.a);
+"""
+
+
+def read_ground():
+    entries = {s[0]: s for s in valley_sheets.SLICES}; number = {name: i for i, name in enumerate(valley_sheets.NAMES)}; row = lambda values: ", ".join(values)
+    match = [[near / far for near, far in zip(entries[close][3], entries[away][3])] for close, away, *_ in KINDS]
+    values = {"SIZES": row(f"{s[2]:.1f}" for s in valley_sheets.SLICES), "CLOSE": row(str(number[k[0]]) for k in KINDS), "AWAY": row(str(number[k[1]]) for k in KINDS),
+              "CHANGE": row(f"float2({k[2]:.1f}, {k[3]:.1f})" for k in KINDS), "MATCH": row("float3(" + row(f"{v:.4f}" for v in m) + ")" for m in match)}
+    code = READ_GROUND
+    for key, value in values.items():
+        code = code.replace(f"@{key}@", value)
+    return code
+
+
+def ground_at(g, metres, normal, painted):
+    """What the ground looks like at a place (metres from its corner): colour, height, roughness, occlusion and the lean of the normal."""
+    level = g.mask(metres, "rg"); noise = lambda size: g.texture("T_ValleyWater_M", g.div(level, size), "Masks")["R"]
+    chart = g.texture("T_ValleyMap", g.div(level, 2 * GROUND_CORNER), "LinearColor")["RGBA"]
+    sheets = {key: g.add("Material.TextureObject", "TextureObjectProperties", {"texture": {"assetId": asset_id(name), "expectedClass": "Texture2DArray"}, "samplerType": sampler})
+              for key, name, sampler in (("Colours", "T_ValleyGround_BH", "Color"), ("Reliefs", "T_ValleyGround_NRA", "LinearColor"))}
+    inputs = {**sheets, "place": metres, "normal": normal, "painted": painted, "chart": chart, "shift": g.append(noise(61.0), noise(1310.0)), "farAway": g.op("Material.PixelDepth")}
+    node = g.add("Material.CustomHlsl", "CustomHlslProperties", {
+        "code": read_ground(), "outputType": "Float3", "description": "the ground of the valley", "inputs": [{"inputName": name} for name in inputs],
+        "additionalOutputs": [{"outputName": name, "outputType": kind} for name, kind in (("Height", "Float1"), ("Roughness", "Float1"), ("Occlusion", "Float1"), ("Bumps", "Float3"))]})
+    for name, value in inputs.items():
+        g.link(value, node, name)
+    return {"BaseColor": node["Result"], **{name: node[name] for name in ("Height", "Roughness", "Occlusion", "Bumps")}, "chart": chart}
+
+
 def m_ground():
-    """Grass, scree and rock by the painted weights, dark and smooth where the lake keeps it wet, and the places of grass and stones."""
-    g = make_terrain.TerrainGraph("M_ValleyGround")
-    surface = make_terrain.Surface(g)
-    blend = g.add("Terrain.LayerBlend", "TerrainLayerBlendProperties", {
-        "layers": [{"id": make_terrain.terrain_id("layer", layer.name), "layerName": layer.name, "blendType": "HeightBlend", "previewWeight": 1.0} for layer in GROUND]})
-    for layer in GROUND:
-        attributes, height = make_terrain.layer_attributes(g, surface, layer)
-        g.link(attributes, blend, make_terrain.pin_key("L_", layer))
-        g.link(height, blend, make_terrain.pin_key("H_", layer))
-    parts = g.add("Material.BreakAttributes")
-    g.link(blend, parts, "MaterialAttributes")
-    # The noise of the ground lets the damp climb unevenly, so the wet edge is no line of one height.
-    rough_edge = g.mul(g.sub(g.mask(g.terrain_texture("T_TerrainScree_BH", g.div(surface.meters["XY"], 23.0), "Color"), "a"), .5), 85.0)
-    damp = wetness(g, rough_edge)
+    """The painted kinds of ground, dark and smooth where the lake keeps it wet, and the places of grass and stones."""
+    g = make_terrain.TerrainGraph("M_ValleyGround"); quad = g.scalar("QuadSize", "Mapping", 4.0); normal = g.vertex_normal()
+    metres = g.append(g.mul(g.layer_coords("XY"), quad), g.mask(g.mul(g.layer_coords("XZ"), quad), "g"))
+    weight = {layer.name: g.op("Terrain.LayerSample", "TerrainLayerSampleProperties", {"parameterName": layer.name, "previewWeight": .25}) for layer in GROUND}
+    ground = ground_at(g, metres, normal, g.append(g.append(weight["Grass"], weight["Scree"]), g.append(weight["Rock"], weight["Track"])))
+    # The bumps of the ground let the damp climb unevenly, so the wet edge is no line of one height.
+    damp = wetness(g, g.mul(g.sub(ground["Height"], .5), 85.0))
     under = g.one_minus(g.smoothstep(-160.0, 0.0, g.sub(g.mask(g.world_position(), "b"), WATER)))
-    base = g.mul(g.mul(parts["BaseColor"], g.lerp(1.0, .46, damp)), g.lerp((1.0, 1.0, 1.0), (.72, .80, .74), under))
+    base = g.mul(g.mul(ground["BaseColor"], g.lerp(1.0, .46, damp)), g.lerp((1.0, 1.0, 1.0), (.72, .80, .74), under))
     # From afar the bumps are smaller than a pixel: without them slopes and shores that face a low sun would shine like snow.
     distant = g.smoothstep(4000.0, 60000.0, g.op("Material.PixelDepth"))
-    rough = g.lerp(g.lerp(parts["Roughness"], .97, g.mul(distant, .8)), g.lerp(.22, .58, distant), g.mul(damp, .85))
+    rough = g.lerp(g.lerp(ground["Roughness"], .97, g.mul(distant, .8)), g.lerp(.22, .58, distant), g.mul(damp, .85))
     make = g.add("Material.MakeAttributes")
-    for pin, value in (("BaseColor", base), ("Specular", g.lerp(g.mul(parts["Specular"], g.lerp(1.0, .3, distant)), g.lerp(.5, .3, distant), damp)), ("Roughness", rough),
-                       ("Normal", parts["Normal"]), ("AmbientOcclusion", parts["AmbientOcclusion"])):
+    for pin, value in (("BaseColor", g.saturate(base)), ("Specular", g.lerp(g.mul(make_terrain.GROUND_SPECULAR, g.lerp(1.0, .3, distant)), g.lerp(.5, .3, distant), damp)), ("Roughness", rough),
+                       ("Normal", g.normalize(g.add_(normal, g.mul(ground["Bumps"], g.scalar("Bumps", "Color", 1.15))))), ("AmbientOcclusion", g.lerp(1.0, ground["Occlusion"], .85))):
         g.link(value, make, pin)
     g.link(make, g.output, "Attributes")
     node = g.add("Terrain.GrassOutput", "TerrainGrassOutputProperties", {
         "grassTypes": [{"id": make_terrain.terrain_id("grass", name), "name": name, "grassType": {"assetId": asset_id(f"GT_Valley{name}"), "expectedClass": "TerrainGrassType"}}
-                       for name, _ in GRASS]})
-    gentle = g.smoothstep(.55, .72, g.mask(surface.normal, "b"))
-    dry = g.smoothstep(28.0, 75.0, g.sub(g.mask(g.world_position(), "b"), WATER))
-    for name, layer in GRASS:
-        weight = g.op("Terrain.LayerSample", "TerrainLayerSampleProperties", {"parameterName": layer, "previewWeight": .25})
-        g.link(g.mul(g.mul(g.smoothstep(.30, .70, weight), gentle), dry if name == "Meadow" else 1.0), node, "G_" + make_terrain.terrain_id("grass", name).replace("-", ""))
-    return g.document("Valley ground (Docs/Design/SkyCarrierGlide.ko.md): the mountain layers with the look of the valley, wet along the water. "
+                       for name in GRASS]})
+    gentle = g.smoothstep(.55, .72, g.mask(normal, "b")); dry = g.smoothstep(28.0, 75.0, g.sub(g.mask(g.world_position(), "b"), WATER)); wood = g.smoothstep(.30, .75, g.mask(ground["chart"], "r"))
+    grass = g.mul(g.mul(g.smoothstep(.30, .70, weight["Grass"]), gentle), dry); edge = g.mul(g.smoothstep(.08, .30, weight["Track"]), g.one_minus(g.smoothstep(.55, .80, weight["Track"])))
+    for name, share in (("Meadow", g.mul(grass, g.one_minus(g.mul(wood, .65)))), ("Pebbles", g.mul(g.smoothstep(.30, .70, weight["Scree"]), gentle)), ("Woods", g.mul(grass, wood)), ("Verge", g.mul(g.mul(edge, gentle), dry))):
+        g.link(share, node, "G_" + make_terrain.terrain_id("grass", name).replace("-", ""))
+    return g.document("Valley ground (Docs/Design/SkyCarrierGlide.ko.md, SkyCarrierGlideJourney.ko.md): pictures for up close and from the air by the painted layers and the map of the valley, wet along the water. "
                       "A level that uses it needs grass maps (RocksStrata --run=terrain-grass).",
                       {"usage.vertexInputs": "Terrain", "traits.useMaterialAttributes": True, "traits.tangentSpaceNormal": False})
 
 
-class RoadGraph(make_terrain.TerrainGraph):
-    """The layers of the ground on a mesh that lies on it: the same places of the world give the same pictures, so the edge does not show."""
-
-    def layer_coords(self, mapping):
-        corner = self.add_(self.mul(self.mask(place_in_floats(self), {"XY": "rg", "XZ": "rb", "YZ": "gb"}[mapping]), .01), GROUND_CORNER if mapping == "XY" else 0.0)
-        return self.div(corner, self.scalar("QuadSize", "Mapping", 4.0))
-
-
 def m_track():
-    """The strip of a gravel road: the gravel of the ground, packed and smooth where wheels run, grass on the crown, a broken edge."""
-    g = RoadGraph("M_ValleyTrack"); surface = make_terrain.Surface(g); colour = g.add("Material.VertexColor"); parts, heights = {}, {}
-    for layer in (GROUND[0], GROUND[3]):
-        attributes, heights[layer.name] = make_terrain.layer_attributes(g, surface, layer); parts[layer.name] = g.add("Material.BreakAttributes"); g.link(attributes, parts[layer.name], "MaterialAttributes")
-    grass, gravel = parts["Grass"], parts["Track"]; patches = g.mask(g.terrain_texture("T_TerrainScree_BH", g.div(surface.meters["XY"], 7.0), "Color"), "a")
-    green = g.smoothstep(.55, .85, g.add_(g.mul(colour["A"], g.add_(.35, patches)), g.mul(g.sub(heights["Grass"], heights["Track"]), .35))); worn = g.mul(colour["B"], .75)
-    base = g.lerp(g.mul(gravel["BaseColor"], g.lerp(1.0, .80, worn)), grass["BaseColor"], green); distant = g.smoothstep(4000.0, 60000.0, g.op("Material.PixelDepth"))
-    g.surface("DefaultLit", BaseColor=base, Metallic=0.0, Roughness=g.lerp(g.lerp(gravel["Roughness"], .62, worn), grass["Roughness"], green), Specular=g.mul(gravel["Specular"], g.lerp(1.0, .3, distant)),
-              Normal=g.normalize(g.lerp(g.lerp(gravel["Normal"], surface.normal, g.mul(worn, .7)), grass["Normal"], green)))
+    """The strip of a gravel road: the gravel of the ground, packed, dark and smooth where wheels run, grass on the crown, a broken edge."""
+    g = Graph("M_ValleyTrack"); colour = g.add("Material.VertexColor"); normal = g.vertex_normal()
+    metres = g.add_(g.mul(place_in_floats(g), .01), (GROUND_CORNER, GROUND_CORNER, 0.0)); patches = g.texture("T_ValleyWater_M", g.div(g.mask(metres, "rg"), 23.0), "Masks")["R"]
+    green = g.smoothstep(.45, .95, g.mul(colour["A"], g.add_(.45, patches))); ground = ground_at(g, metres, normal, g.append(g.append(g.mul(green, .8), 0.0), g.append(0.0, g.one_minus(g.mul(green, .8)))))
+    worn = g.mul(colour["B"], g.lerp(.55, 1.0, patches)); distant = g.smoothstep(4000.0, 60000.0, g.op("Material.PixelDepth"))
+    base = g.mul(ground["BaseColor"], g.lerp(1.0, .62, worn))
+    g.surface("DefaultLit", BaseColor=g.saturate(base), Metallic=0.0, Roughness=g.lerp(ground["Roughness"], .55, g.mul(worn, .7)), Specular=g.mul(make_terrain.GROUND_SPECULAR, g.lerp(1.0, .3, distant)),
+              Normal=g.normalize(g.add_(normal, g.mul(ground["Bumps"], g.lerp(1.25, .45, worn)))))
     # Stones reach farther out than the sand between them; far away the strip gives way to the paint on the ground below it.
-    solid_ = g.saturate(g.mul(g.sub(g.add_(g.mul(colour["G"], 1.6), g.mul(heights["Track"], .6)), .55), 1.6)); near = g.one_minus(g.smoothstep(25000.0, 34000.0, g.op("Material.PixelDepth"))); at = g.add("Material.ScreenPosition")["PixelPosition"]
-    g.out(AmbientOcclusion=g.mul(gravel["AmbientOcclusion"], colour["R"]), OpacityMask=g.custom("dither of the edge", "return frac(52.9829189 * frac(dot(floor(at), float2(0.06711056, 0.00583715)))) < share ? 1.0 : 0.0;", "Float1", at=at, share=g.mul(solid_, near)))
+    solid_ = g.saturate(g.mul(g.sub(g.add_(g.mul(colour["G"], 1.6), g.mul(ground["Height"], .6)), .55), 1.6)); near = g.one_minus(g.smoothstep(25000.0, 34000.0, g.op("Material.PixelDepth"))); at = g.add("Material.ScreenPosition")["PixelPosition"]
+    g.out(AmbientOcclusion=g.mul(ground["Occlusion"], colour["R"]), OpacityMask=g.custom("dither of the edge", "return frac(52.9829189 * frac(dot(floor(at), float2(0.06711056, 0.00583715)))) < share ? 1.0 : 0.0;", "Float1", at=at, share=g.mul(solid_, near)))
     return g.document("Valley of the sky carrier demo: the strip of a gravel road, laid along the splines of the terrain", {"traits.blendMode": "Masked", "traits.tangentSpaceNormal": False, "usage.vertexInputs": "StaticMesh,SplineMesh"})
 
 
-# Terrain grass: (name, painted layer).
-GRASS = (("Meadow", "Grass"), ("Pebbles", "Scree"))
+# Terrain grass: GT_Valley<name>, where the output of the ground puts them.
+GRASS = ("Meadow", "Pebbles", "Woods", "Verge")
 
 
 def m_blade(g):
