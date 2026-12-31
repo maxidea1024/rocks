@@ -1,9 +1,17 @@
 #pragma once
 
 #include "AgentChatAcpDialect.h"
+#include "AgentChatAttachment.h"
 #include "AgentChatClaudeDialect.h"
+#include "AgentChatClock.h"
+#include "AgentChatEntry.h"
+#include "AgentChatGate.h"
+#include "AgentChatJournal.h"
 #include "AgentChatLink.h"
+#include "AgentChatRequest.h"
 #include "AgentChatSignal.h"
+#include "AgentChatTurn.h"
+#include "AgentChatWaiting.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
@@ -18,116 +26,170 @@ enum class AgentChatProblem : uint8 {
     TurnedOff,     // 프로젝트가 플러그인을 껐다
     NotListening,  // 에디터가 에이전트의 연결을 받지 못한다
     BridgeMissing, // RocksAgent가 없다
+    NotInstalled,  // 에이전트 프로그램을 찾지 못했다
+    NotAllowed,    // 이 프로그램을 실행해도 되는지 사용자가 아직 정하지 않았다
     Failed         // 명령을 만들지 못했다
 };
 
-enum class AgentChatEntryKind : uint8 {
-    User,
-    Agent,
-    Tool,
-    Error
-};
-
-// 대화에 보이는 한 덩어리다.
-struct AgentChatEntry {
-    explicit AgentChatEntry(Allocator& allocator) noexcept : text(allocator) {
-    }
-
-    AgentChatEntryKind kind = AgentChatEntryKind::User;
-    // Error에서만 쓴다.
-    AgentChatFault fault = AgentChatFault::None;
-    // 대화 안에서 커지기만 하는 번호다. 새 대화에서도 다시 쓰지 않는다.
-    uint64 number = 0;
-    // 글이 바뀔 때마다 커진다.
-    uint32 revision = 0;
-    String text;
-};
-
-// 에이전트가 기다리는 허락 하나다.
-struct AgentChatRequest {
-    explicit AgentChatRequest(Allocator& allocator) noexcept
-        : title(allocator), options(allocator) {
-    }
-
-    uint64 number = 0; // 커지기만 하는 번호다
-    String title;
-    Array<String> options;
-};
-
-struct AgentChatTokens {
-    uint64 read = 0;
-    uint64 cached = 0;
-    uint64 written = 0;
-};
-
-// 에디터 안에서 에이전트와 나누는 대화 하나다. 패널과 따로 살아서 패널을 닫았다 열어도 이어진다.
-// 프로그램은 첫 말에 띄우고 대화 동안 켜 둔다. 그래서 에디터 연결과 "지난번 뒤로 바뀐 것"이
-// 이어지고 앞 글을 다시 보내지 않는다. 프로그램이 끝났으면 다음 말에 같은 대화로 다시 띄운다.
+// 에이전트와 나누는 대화 하나다. 화면과 따로 살아서 창을 닫았다 열어도 이어지고, 쓰던 글과 펼친
+// 자리도 여기에 둔다.
 //
-// 게임 스레드 전용이다. link는 이 객체보다 오래 산다.
+// 프로그램은 첫 말(또는 WarmUp)에 띄우고 대화 동안 켜 둔다. 그래서 에디터 연결과 "지난번 뒤로
+// 바뀐 것"이 이어지고 앞 글을 다시 보내지 않는다. 프로그램이 끝났으면 다음 말에 같은 대화로 다시
+// 띄운다.
+//
+// 차례는 하나씩 돈다. 일하는 동안 보낸 말은 기다렸다가 차례가 정상으로 끝나면 하나씩 간다.
+// 멈추거나 실패하면 기다리던 말은 남고, 사용자가 다시 보낼 때 이어진다.
+//
+// 게임 스레드 전용이다. link와 journal은 이 객체보다 오래 산다.
 //
 // 사용 예:
 //   AgentChat chat(allocator, link, AgentChat::Prepare::CreateRaw(this, &Service::PrepareChat));
-//   (void)chat.Send("Put a lamp above the crate");
+//   (void)chat.Send("Put a lamp above the crate", {});
 //   chat.Update();   // 프레임마다. Revision이 바뀌면 화면을 고친다
 class AgentChat final {
 public:
-    // 띄울 명령을 채운다. session이 비지 않으면 그 대화를 잇는다.
-    using Prepare = Delegate<AgentChatProblem(StringView session, AgentChatCommand& command)>;
+    // 띄울 명령을 채운다. command.session과 command.bypass는 대화가 채워서 준다.
+    using Prepare = Delegate<AgentChatProblem(AgentChatCommand& command)>;
+    // 에디터가 물은 것의 답이다. 거두면 Reject로 온다.
+    using Answered = Delegate<void(AgentChatAnswerRole role, StringView note)>;
 
-    // 넘으면 오래된 것부터 화면에서 뺀다. 에이전트는 그 말을 여전히 기억한다.
-    static constexpr usize MaxEntries = 300;
-
-    AgentChat(Allocator& allocator, AgentChatLink& link, Prepare&& prepare) noexcept;
+    AgentChat(Allocator& allocator, AgentChatLink& link, Prepare&& prepare,
+              const AgentChatClock& clock = AgentChatClock::System()) noexcept;
     ~AgentChat() noexcept;
     AgentChat(const AgentChat&) = delete;
     AgentChat& operator=(const AgentChat&) = delete;
 
-    // 사용자의 말을 보낸다. 답을 기다리는 중이거나 빈 말이거나 시작할 수 없으면 대화에 넣지 않고
-    // 거짓이다. 시작할 수 없는 까닭은 Problem이다.
-    bool Send(StringView text) noexcept;
+    void SetJournal(AgentChatJournal* journal) noexcept;
+
+    // ---- 말하기 ----
+
+    // 사용자의 말을 보낸다. 일하는 중이면 기다리게 한다. 빈 말이거나 시작할 수 없으면 거짓이고
+    // 대화는 그대로다. 시작할 수 없는 까닭은 Problem이다. 참이면 attachments를 가져간다.
+    bool Send(StringView text, Array<AgentChatAttachment>&& attachments) noexcept;
+    // 기다리던 첫 말을 보낸다. 쉬는 중이 아니거나 기다리는 말이 없으면 거짓이다.
+    bool SendWaiting() noexcept;
+    // 기다리던 말을 뺀다. 돌려준 것은 부른 쪽이 고쳐 쓸 수 있다.
+    bool TakeWaiting(uint64 number, AgentChatWaiting& taken) noexcept;
+    // 다음 말의 문맥에 한 줄을 붙인다(예: 되돌린 사실).
+    void Note(StringView line) noexcept;
+    // 말하기 전에 프로그램을 띄워 고를 것의 목록을 받는다. 이미 돌고 있으면 아무 일도 없다.
+    void WarmUp() noexcept;
     // 답을 그만 받는다. 대화는 남고 다음 말이 이어진다. 그만하라는 말을 받는 에이전트는 하던 일을
     // 정리하고 끝내므로 잠시 더 기다린다. 한 번 더 부르면 바로 프로그램을 끝낸다.
     void Stop() noexcept;
     // 프로그램을 바로 끝낸다. 대화는 남고 다음 말이 이어진다.
     void EndNow() noexcept;
-    // 새 대화를 시작한다. 보이던 것을 모두 지운다. 에이전트를 바꿀 때도 부른다.
-    void Clear() noexcept;
-    // Request에 option번째로 답한다. 기다리는 것이 없으면 아무것도 하지 않는다.
-    void Answer(usize option) noexcept;
     // 온 사건을 처리한다.
     void Update() noexcept;
 
-    bool IsWaiting() const noexcept {
-        return waiting_;
-    }
+    // ---- 물음과 선택 ----
 
-    // 그만하라고 말하고 에이전트가 끝내기를 기다리는 중인지다.
-    bool IsStopping() const noexcept {
-        return stopping_;
-    }
+    // number의 물음에 answer번째로 답한다. 이미 끝난 물음이면 아무 일도 없다.
+    void Answer(uint64 number, usize answer, StringView note) noexcept;
+    // Question의 답을 적어 둔다. Answer를 불러야 간다.
+    void SetQuestionAnswer(uint64 number, usize question, StringView text) noexcept;
+    // 에디터가 사용자에게 묻는다. 답은 answered로 오고, 돌려준 번호로 거둘 수 있다. 0이면 묻지
+    // 못했다(answered는 불리지 않는다).
+    uint64 Ask(AgentChatRequest&& request, Answered&& answered) noexcept;
+    void Withdraw(uint64 number) noexcept;
+    // 선택을 바꾼다. 프로그램이 돌면 그쪽이 받아들일 때 바뀌고, 아니면 다음에 띄울 때 전한다.
+    // Bypass로 가거나 거기서 나오는 것은 프로그램을 다시 띄워야 하므로 쉬는 중에만 된다.
+    bool Choose(StringView option, StringView value) noexcept;
+    // 바꾸는 중인 선택인지다.
+    bool IsChoosing(StringView option) const noexcept;
+    // 앞서 받은 목록이다. 프로그램이 새 목록을 줄 때까지 보인다.
+    void SetOptions(Array<AgentChatOption>&& options) noexcept;
+    // 에이전트의 모드로 정할 수 없을 때 레벨을 고치기 전에 물을지다.
+    void SetAsksLevel(bool asks) noexcept;
+    // 레벨을 고치려는 부름을 어떻게 할지다.
+    AgentChatGate Gate() const noexcept;
 
-    // 모델에 다시 묻는 중인지다.
-    bool IsRetrying() const noexcept {
-        return retrying_;
-    }
-
-    // 사용자가 답해야 할 허락이다. 없으면 nullptr이다. 다음 멤버 호출까지 유효하다.
-    const AgentChatRequest* Request() const noexcept {
-        return requests_.IsEmpty() ? nullptr : &requests_[0];
-    }
-
-    AgentChatProblem Problem() const noexcept {
-        return problem_;
-    }
+    // ---- 보이는 것 ----
 
     Span<const AgentChatEntry> Entries() const noexcept {
         return entries_.View();
     }
 
-    // 마지막 차례의 토큰 수다. 에이전트가 알리지 않으면 0이다.
-    const AgentChatTokens& LastTokens() const noexcept {
-        return tokens_;
+    Span<const AgentChatTurn> Turns() const noexcept {
+        return turns_.View();
+    }
+
+    Span<const AgentChatWaiting> Waiting() const noexcept {
+        return waiting_.View();
+    }
+
+    Span<const AgentChatRequest> Requests() const noexcept {
+        return requests_.View();
+    }
+
+    Span<const AgentChatOption> Options() const noexcept {
+        return options_.View();
+    }
+
+    const AgentChatOption* Option(StringView id) const noexcept;
+    const AgentChatEntry* Entry(uint64 number) const noexcept;
+    const AgentChatTurn* Turn(uint64 number) const noexcept;
+    void SetFold(uint64 entry, AgentChatFold fold) noexcept;
+    void SetCardFold(uint64 entry, AgentChatFold fold) noexcept;
+
+    // 끝나지 않은 차례가 있는지다.
+    bool IsWorking() const noexcept {
+        return !turns_.IsEmpty() && turns_.Last().IsOpen();
+    }
+
+    bool IsStopping() const noexcept {
+        return IsWorking() && turns_.Last().state == AgentChatTurnState::Stopping;
+    }
+
+    bool IsRetrying() const noexcept {
+        return retrying_;
+    }
+
+    bool IsRunning() const noexcept {
+        return link_.IsRunning();
+    }
+
+    // 프로그램이 아직 고를 것을 알려 주지 않았다.
+    bool IsStarting() const noexcept {
+        return link_.IsRunning() && !ready_;
+    }
+
+    // 마지막 소식 뒤로 지난 ms다. 쉬는 중이면 0이다.
+    uint64 SilentFor() const noexcept;
+    bool TakesImages() const noexcept;
+    bool CanResume() const noexcept;
+
+    AgentChatProblem Problem() const noexcept {
+        return problem_;
+    }
+
+    void ClearProblem() noexcept;
+
+    // 제목이다. 비면 아직 정하지 않았다.
+    StringView Title() const noexcept {
+        return title_.View();
+    }
+
+    bool IsTitleByUser() const noexcept {
+        return titleByUser_;
+    }
+
+    // 사용자가 정한 제목은 에이전트가 바꾸지 않는다. 빈 글이면 다시 저절로 정한다.
+    void Rename(StringView title) noexcept;
+
+    // 에이전트가 기억하는 대화의 ID다.
+    StringView Session() const noexcept {
+        return session_.View();
+    }
+
+    // 문맥이 찬 정도다. 모르면 둘 다 0이다.
+    uint64 ContextUsed() const noexcept {
+        return contextUsed_;
+    }
+
+    uint64 ContextSize() const noexcept {
+        return contextSize_;
     }
 
     // 보이는 것이 바뀔 때마다 커진다.
@@ -135,44 +197,132 @@ public:
         return revision_;
     }
 
+    // 끝난 차례를 사용자가 아직 보지 않았는지다.
+    bool IsUnseen() const noexcept {
+        return unseen_;
+    }
+
+    void MarkSeen() noexcept {
+        unseen_ = false;
+    }
+
+    // 쓰다 만 글이다. 화면이 바꾼다.
+    AgentChatWaiting& Draft() noexcept {
+        return draft_;
+    }
+
+    // ---- 되살리기 ----
+
+    // 저장해 둔 것으로 채운다. 빈 대화에만 부른다. 끝나지 않은 차례는 Interrupted로 닫는다.
+    void Restore(Array<AgentChatTurn>&& turns, Array<AgentChatEntry>&& entries, StringView session,
+                 StringView title, bool titleByUser) noexcept;
+
 private:
+    // 에디터가 물은 것의 답을 받을 곳이다.
+    struct Asked {
+        uint64 number = 0;
+        Answered answered;
+    };
+
+    // 사용자가 고른 선택이다. 프로그램을 띄울 때마다 전한다.
+    struct Wanted {
+        explicit Wanted(Allocator& allocator) noexcept : option(allocator), value(allocator) {
+        }
+
+        String option;
+        String value;
+        bool told = false;
+    };
+
+    bool Begin(StringView text, Array<AgentChatAttachment>&& attachments) noexcept;
     bool StartProgram() noexcept;
+    // 준비됐으면 이번 차례의 말을 보낸다.
+    void TrySay() noexcept;
+    bool WriteContext(const AgentChatEntry& said, StringBuilderBase& out) noexcept;
+    // 아직 전하지 않은 선택을 하나 전한다. 전할 것이 없으면 거짓이다.
+    bool TellWanted() noexcept;
+    void Want(StringView option, StringView value) noexcept;
+    bool WantsBypass() const noexcept;
     // 거짓이면 프로그램을 끝냈으므로 남은 줄을 버린다.
     bool ReadLine(StringView line) noexcept;
-    // 보낼 것이 있으면 보낸다.
     bool Post(const StringBuilderBase& lines, const Result<void>& written) noexcept;
+
     void Apply(AgentChatSignal& signal) noexcept;
+    void ApplyText(AgentChatSignalKind kind, StringView text) noexcept;
+    void ApplyTool(AgentChatTool&& tool) noexcept;
+    void ApplyPlan(Array<AgentChatPlanStep>&& steps) noexcept;
+    void ApplyRequest(AgentChatRequest&& request) noexcept;
+    void ApplyChosen(StringView option, bool refused) noexcept;
+    void ApplyTitle(StringView title) noexcept;
     void Finish(const AgentChatSignal& signal) noexcept;
-    void EndTurn() noexcept;
+
+    bool AddTurn() noexcept;
+    void EndTurn(AgentChatTurnState state) noexcept;
     void EndProgram(StringView reason) noexcept;
+    void DropRequests() noexcept;
+    void CloseText() noexcept;
     AgentChatEntry* Add(AgentChatEntryKind kind, StringView text,
                         AgentChatFault fault = AgentChatFault::None) noexcept;
-    // 쓰는 중인 답이다. 없으면 nullptr이다.
-    AgentChatEntry* OpenAnswer() noexcept;
+    AgentChatEntry* FindEntry(uint64 number) noexcept;
+    AgentChatEntry* FindTool(StringView id) noexcept;
+    void AskForTitle() noexcept;
+    // 다 쓴 항목을 기록한다.
+    void Record() noexcept;
+    void RecordInfo() noexcept;
+    bool IsClaude() const noexcept {
+        return dialect_ == &claude_;
+    }
 
     Allocator& allocator_;
     AgentChatLink& link_;
     Prepare prepare_;
+    AgentChatClock clock_;
+    AgentChatJournal* journal_ = nullptr;
     AgentChatClaudeDialect claude_;
     AgentChatAcpDialect acp_;
     // 지금 프로그램이 쓰는 규격이다(claude_나 acp_).
     AgentChatDialect* dialect_;
+
+    Array<AgentChatTurn> turns_;
     Array<AgentChatEntry> entries_;
     Array<AgentChatRequest> requests_;
+    Array<Asked> asked_;
+    Array<AgentChatWaiting> waiting_;
+    Array<AgentChatOption> options_;
+    Array<Wanted> wanted_;
+    AgentChatWaiting draft_;
     // 사건을 읽는 동안 되쓰는 작업 공간이다.
     Array<AgentChatLinkEvent> events_;
     Array<AgentChatSignal> signals_;
+
     String session_;
-    AgentChatTokens tokens_{};
+    String title_;
+    String directory_;
+    // 다음 말에 붙일 줄들이다.
+    String notes_;
+    // 답을 기다리는 선택이다. 비면 없다.
+    String choosing_;
+    String choosingValue_;
     AgentChatProblem problem_ = AgentChatProblem::None;
     uint64 lastNumber_ = 0;
-    uint64 openAnswer_ = 0; // 쓰는 중인 답의 번호(0이면 없음)
+    uint64 openText_ = 0;  // 쓰는 중인 답이나 생각의 번호(0이면 없음)
+    uint64 toSay_ = 0;     // 아직 보내지 않은 사용자의 말의 번호(0이면 없음)
+    usize recorded_ = 0;   // 이 앞의 항목은 모두 기록했다
+    uint64 heard_ = 0;     // 마지막 소식이 온 때다(ms)
     uint64 revision_ = 1;
-    bool waiting_ = false;
-    bool stopping_ = false;
-    bool retrying_ = false;
+    uint64 contextUsed_ = 0;
+    uint64 contextSize_ = 0;
+    // Plan으로 가기 전의 모드다. 계획을 허락하면 여기로 돌아간다.
+    String planFrom_;
+    bool titleByUser_ = false;
+    bool titleAsked_ = false;
+    bool asksLevel_ = false;
+    bool closed_ = false; // 멈춘 뒤 다음 말까지 문을 닫는다
+    bool ready_ = false;
     // 지금 프로그램이 대화 ID를 알렸는지다.
     bool started_ = false;
+    bool retrying_ = false;
+    bool unseen_ = false;
 };
 
 } // namespace rocks::editor

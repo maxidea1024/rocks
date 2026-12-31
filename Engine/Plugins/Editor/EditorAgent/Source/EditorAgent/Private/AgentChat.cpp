@@ -1,5 +1,6 @@
 #include "AgentChat.h"
 
+#include "AgentChatMode.h"
 #include "EditorAgentLog.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -8,14 +9,78 @@
 
 namespace rocks::editor {
 
-AgentChat::AgentChat(Allocator& allocator, AgentChatLink& link, Prepare&& prepare) noexcept
-    : allocator_(allocator), link_(link), prepare_(Move(prepare)), claude_(allocator),
-      acp_(allocator), dialect_(&claude_), entries_(allocator), requests_(allocator),
-      events_(allocator), signals_(allocator), session_(allocator) {
+namespace {
+
+// 저절로 정하는 제목의 길이다(글자 수).
+constexpr usize TitleCodePoints = 40;
+
+StringView FirstLine(StringView text) noexcept {
+    const usize end = text.Find("\n");
+    const StringView line = (end == IndexNone ? text : text.SliceBytes(0, end)).TrimAscii();
+    const auto cut = line.TryLeftCodePoints(TitleCodePoints);
+    return cut ? cut.Value() : line.LeftBytesAtCodePoint(TitleCodePoints);
+}
+
+// 할당 실패를 로그로 남긴다. 대화는 이어 간다.
+bool Kept(const Result<void>& result, StringView what) noexcept {
+    if (!result) {
+        Log::Error(LogEditorAgent, "{What} could not be kept ({Error})", what,
+                   ErrorCodeName(result.Error()));
+    }
+
+    return static_cast<bool>(result);
+}
+
+AgentChatGate GateOfMode(StringView mode) noexcept {
+    if (mode == AgentChatMode::Manual) {
+        return AgentChatGate::Ask;
+    }
+
+    // 다른 에이전트의 모드는 이름이 제각각이다.
+    return mode.Contains("plan") || mode.Contains("read-only") || mode.Contains("readonly") ||
+                   mode.Contains("read_only")
+               ? AgentChatGate::ReadOnly
+               : AgentChatGate::Edit;
+}
+
+const AgentChatOption* ModeIn(const Array<AgentChatOption>& options) noexcept {
+    for (const AgentChatOption& option : options) {
+        if (option.kind == AgentChatOptionKind::Mode) {
+            return &option;
+        }
+    }
+
+    return nullptr;
+}
+
+bool Offers(const AgentChatOption& option, StringView value) noexcept {
+    for (const AgentChatChoice& choice : option.choices) {
+        if (choice.value.View() == value) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+} // namespace
+
+AgentChat::AgentChat(Allocator& allocator, AgentChatLink& link, Prepare&& prepare,
+                     const AgentChatClock& clock) noexcept
+    : allocator_(allocator), link_(link), prepare_(Move(prepare)), clock_(clock),
+      claude_(allocator), acp_(allocator), dialect_(&claude_), turns_(allocator),
+      entries_(allocator), requests_(allocator), asked_(allocator), waiting_(allocator),
+      options_(allocator), wanted_(allocator), draft_(allocator), events_(allocator),
+      signals_(allocator), session_(allocator), title_(allocator), directory_(allocator),
+      notes_(allocator), choosing_(allocator), choosingValue_(allocator), planFrom_(allocator) {
 }
 
 AgentChat::~AgentChat() noexcept {
     link_.Stop();
+}
+
+void AgentChat::SetJournal(AgentChatJournal* journal) noexcept {
+    journal_ = journal;
 }
 
 bool AgentChat::Post(const StringBuilderBase& lines, const Result<void>& written) noexcept {
@@ -32,43 +97,186 @@ bool AgentChat::Post(const StringBuilderBase& lines, const Result<void>& written
     return static_cast<bool>(sent);
 }
 
-bool AgentChat::Send(StringView text) noexcept {
+bool AgentChat::Send(StringView text, Array<AgentChatAttachment>&& attachments) noexcept {
     const StringView said = text.TrimAscii();
-    if (waiting_ || said.IsEmpty()) {
+    if (said.IsEmpty() && attachments.IsEmpty()) {
         return false;
     }
 
+    if (!IsWorking()) {
+        return Begin(said, Move(attachments));
+    }
+
+    AgentChatWaiting waiting(allocator_);
+    waiting.number = ++lastNumber_;
+    if (!Kept(waiting.text.TryAssign(said), "A message")) {
+        return false;
+    }
+
+    waiting.attachments = Move(attachments);
+    ++revision_;
+    return Kept(waiting_.TryPushBack(Move(waiting)), "A message");
+}
+
+bool AgentChat::SendWaiting() noexcept {
+    if (IsWorking() || waiting_.IsEmpty()) {
+        return false;
+    }
+
+    AgentChatWaiting next = Move(waiting_[0]);
+    // 앞에서 지우기는 할당하지 않고 범위도 맞으므로 실패하지 않는다.
+    static_cast<void>(waiting_.TryRemoveAt(0));
+    if (Begin(next.text.View(), Move(next.attachments))) {
+        return true;
+    }
+
+    static_cast<void>(Kept(waiting_.TryInsert(Move(next), 0), "A message"));
+    return false;
+}
+
+bool AgentChat::TakeWaiting(uint64 number, AgentChatWaiting& taken) noexcept {
+    for (usize index = 0; index < waiting_.Size(); ++index) {
+        if (waiting_[index].number == number) {
+            taken = Move(waiting_[index]);
+            static_cast<void>(waiting_.TryRemoveAt(index));
+            ++revision_;
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void AgentChat::Note(StringView line) noexcept {
+    static_cast<void>(notes_.TryAppend(line) && notes_.TryAppend("\n"));
+}
+
+bool AgentChat::AddTurn() noexcept {
+    AgentChatTurn turn;
+    turn.number = ++lastNumber_;
+    turn.started = clock_.milliseconds();
+    turn.when = clock_.now();
+    if (!Kept(turns_.TryPushBack(turn), "A turn")) {
+        return false;
+    }
+
+    heard_ = turn.started;
+    closed_ = false;
+    ++revision_;
+    if (journal_ != nullptr) {
+        journal_->OnTurn(*this, turn);
+    }
+
+    return true;
+}
+
+bool AgentChat::Begin(StringView text, Array<AgentChatAttachment>&& attachments) noexcept {
     ++revision_;
     if (!link_.IsRunning() && !StartProgram()) {
         return false;
     }
 
-    StringBuilder<1024> lines(allocator_);
-    const auto written = dialect_->Say(said, lines);
-    if (!Post(lines, written)) {
+    if (!AddTurn()) {
         return false;
     }
 
-    waiting_ = true;
-    openAnswer_ = 0;
-    static_cast<void>(Add(AgentChatEntryKind::User, said));
+    AgentChatEntry* said = Add(AgentChatEntryKind::User, text);
+    if (said == nullptr) {
+        EndTurn(AgentChatTurnState::Failed);
+        return false;
+    }
+
+    said->attachments = Move(attachments);
+    toSay_ = said->number;
+    if (title_.IsEmpty()) {
+        static_cast<void>(title_.TryAssign(FirstLine(text)));
+        RecordInfo();
+    }
+
+    Record();
+    TrySay();
     return true;
+}
+
+bool AgentChat::WriteContext(const AgentChatEntry& said, StringBuilderBase& out) noexcept {
+    bool any = !notes_.IsEmpty();
+    for (const AgentChatAttachment& attachment : said.attachments) {
+        any = any || !attachment.detail.IsEmpty();
+    }
+
+    if (!any) {
+        return true;
+    }
+
+    out.Append("<context>\n").Append(notes_.View());
+    for (const AgentChatAttachment& attachment : said.attachments) {
+        if (!attachment.detail.IsEmpty()) {
+            out.Append(attachment.detail.View()).Append("\n");
+        }
+    }
+
+    out.Append("</context>");
+    return static_cast<bool>(out.Status());
+}
+
+void AgentChat::TrySay() noexcept {
+    if (toSay_ == 0 || !ready_ || !choosing_.IsEmpty()) {
+        return;
+    }
+
+    const AgentChatEntry* said = Entry(toSay_);
+    toSay_ = 0;
+    StringBuilder<1024> context(allocator_);
+    StringBuilder<4096> lines(allocator_);
+    const bool told = said != nullptr && WriteContext(*said, context);
+    const auto written = told ? dialect_->Say({.context = context.View(),
+                                               .text = said->text.View(),
+                                               .attachments = said->attachments.View()},
+                                              lines)
+                              : Result<void>::Failure(ErrorCode::OutOfMemory);
+    if (Post(lines, written)) {
+        notes_.Clear();
+        return;
+    }
+
+    static_cast<void>(Add(AgentChatEntryKind::Notice, {}, AgentChatFault::Ended));
+    EndNow();
+}
+
+bool AgentChat::WantsBypass() const noexcept {
+    for (const Wanted& wanted : wanted_) {
+        if (wanted.option.View() == AgentChatMode::Option) {
+            return wanted.value.View() == AgentChatMode::Bypass;
+        }
+    }
+
+    return false;
 }
 
 bool AgentChat::StartProgram() noexcept {
     AgentChatCommand command(allocator_);
-    problem_ = prepare_.Execute(session_.View(), command);
+    command.bypass = WantsBypass();
+    problem_ = command.session.TryAssign(session_.View()) ? prepare_.Execute(command)
+                                                          : AgentChatProblem::Failed;
     if (problem_ != AgentChatProblem::None) {
         return false;
     }
 
     started_ = false;
+    ready_ = false;
+    choosing_.Clear();
+    for (Wanted& wanted : wanted_) {
+        wanted.told = false;
+    }
+
     dialect_ = &claude_;
     if (command.acp) {
         dialect_ = &acp_;
     }
 
-    if (auto started = link_.Start(command); !started) {
+    const auto placed = directory_.TryAssign(command.directory.View());
+    if (auto started = placed ? link_.Start(command) : Result<void>::Failure(placed.Error());
+        !started) {
         Log::Error(LogEditorAgent, "The agent program could not be started ({Error})",
                    ErrorCodeName(started.Error()));
         problem_ = AgentChatProblem::Failed;
@@ -86,16 +294,24 @@ bool AgentChat::StartProgram() noexcept {
     return true;
 }
 
+void AgentChat::WarmUp() noexcept {
+    if (!link_.IsRunning() && !IsWorking()) {
+        static_cast<void>(StartProgram());
+        ++revision_;
+    }
+}
+
 void AgentChat::Stop() noexcept {
-    if (!waiting_) {
+    if (!IsWorking()) {
         return;
     }
 
-    if (!stopping_) {
+    closed_ = true;
+    if (!IsStopping()) {
         StringBuilder<512> lines(allocator_);
-        if (dialect_->Cancel(lines) && Post(lines, Result<void>::Success())) {
-            stopping_ = true;
-            requests_.Clear();
+        if (toSay_ == 0 && dialect_->Cancel(lines) && Post(lines, Result<void>::Success())) {
+            turns_.Last().state = AgentChatTurnState::Stopping;
+            DropRequests();
             ++revision_;
             return;
         }
@@ -106,37 +322,60 @@ void AgentChat::Stop() noexcept {
 
 void AgentChat::EndNow() noexcept {
     link_.Stop();
-    EndTurn();
+    ready_ = false;
+    choosing_.Clear();
+    started_ = false;
+    EndTurn(AgentChatTurnState::Stopped);
 }
 
-void AgentChat::Clear() noexcept {
-    EndNow();
-    entries_.Clear();
-    session_.Clear();
-    tokens_ = {};
-    problem_ = AgentChatProblem::None;
+void AgentChat::DropRequests() noexcept {
+    requests_.Clear();
+    // 답을 받은 쪽이 다시 물을 수 있으므로 먼저 비운다.
+    Array<Asked> dropped = Move(asked_);
+    asked_ = Array<Asked>(allocator_);
+    for (Asked& asked : dropped) {
+        asked.answered.Execute(AgentChatAnswerRole::Reject, StringView());
+    }
 }
 
-void AgentChat::Answer(usize option) noexcept {
-    if (requests_.IsEmpty()) {
+void AgentChat::CloseText() noexcept {
+    if (AgentChatEntry* open = FindEntry(openText_); open != nullptr) {
+        open->ended = clock_.milliseconds();
+        ++open->revision;
+    }
+
+    openText_ = 0;
+}
+
+void AgentChat::EndTurn(AgentChatTurnState state) noexcept {
+    retrying_ = false;
+    toSay_ = 0;
+    ++revision_;
+    if (!IsWorking()) {
+        DropRequests();
         return;
     }
 
-    ++revision_;
-    StringBuilder<512> lines(allocator_);
-    const auto written = dialect_->Answer(option, lines);
-    static_cast<void>(Post(lines, written));
-    // 앞에서 지우기는 할당하지 않고 범위도 맞으므로 실패하지 않는다.
-    static_cast<void>(requests_.TryRemoveAt(0));
-}
+    CloseText();
+    AgentChatTurn& turn = turns_.Last();
+    turn.state = state;
+    turn.ended = clock_.milliseconds();
+    unseen_ = true;
+    for (AgentChatEntry& entry : entries_) {
+        if (entry.turn == turn.number && entry.tool && entry.tool->IsOpen()) {
+            entry.tool->state = state == AgentChatTurnState::Completed
+                                    ? AgentChatToolState::Unknown
+                                    : AgentChatToolState::Cancelled;
+            entry.tool->ended = turn.ended;
+            ++entry.revision;
+        }
+    }
 
-void AgentChat::EndTurn() noexcept {
-    waiting_ = false;
-    stopping_ = false;
-    retrying_ = false;
-    openAnswer_ = 0;
-    requests_.Clear();
-    ++revision_;
+    DropRequests();
+    Record();
+    if (journal_ != nullptr) {
+        journal_->OnTurn(*this, turn);
+    }
 }
 
 void AgentChat::Update() noexcept {
@@ -144,6 +383,7 @@ void AgentChat::Update() noexcept {
         return;
     }
 
+    heard_ = clock_.milliseconds();
     link_.Take(events_);
     for (const AgentChatLinkEvent& event : events_) {
         if (event.kind == AgentChatLinkEventKind::Ended) {
@@ -154,6 +394,7 @@ void AgentChat::Update() noexcept {
     }
 
     events_.Clear();
+    Record();
 }
 
 bool AgentChat::ReadLine(StringView line) noexcept {
@@ -180,137 +421,460 @@ bool AgentChat::ReadLine(StringView line) noexcept {
     return true;
 }
 
-void AgentChat::Apply(AgentChatSignal& signal) noexcept {
-    const StringView text = signal.text.View();
-    retrying_ = signal.kind == AgentChatSignalKind::Retry;
-    ++revision_;
-    switch (signal.kind) {
-    case AgentChatSignalKind::Started:
-        started_ = true;
-        if (!session_.TryAssign(text)) {
-            session_.Clear();
-        }
-
-        break;
-    case AgentChatSignalKind::Fragment:
-        if (AgentChatEntry* answer = OpenAnswer(); answer != nullptr) {
-            // 조각이 빠져도 다 쓴 답이 와서 대신한다.
-            static_cast<void>(answer->text.TryAppend(text));
-            ++answer->revision;
-        } else if (AgentChatEntry* added = Add(AgentChatEntryKind::Agent, text); added != nullptr) {
-            openAnswer_ = added->number;
-        }
-
-        break;
-    case AgentChatSignalKind::Message:
-        if (AgentChatEntry* answer = OpenAnswer(); answer != nullptr) {
-            static_cast<void>(answer->text.TryAssign(text));
-            ++answer->revision;
-        } else if (!text.TrimAscii().IsEmpty()) {
-            static_cast<void>(Add(AgentChatEntryKind::Agent, text));
-        }
-
-        openAnswer_ = 0;
-        break;
-    case AgentChatSignalKind::Tool:
-        openAnswer_ = 0;
-        static_cast<void>(Add(AgentChatEntryKind::Tool, text));
-        break;
-    case AgentChatSignalKind::Retry:
-        break;
-    case AgentChatSignalKind::Permission: {
-        AgentChatRequest request(allocator_);
-        request.number = ++lastNumber_;
-        request.title = Move(signal.text);
-        request.options = Move(signal.options);
-        if (auto kept = requests_.TryPushBack(Move(request)); !kept) {
-            Log::Error(LogEditorAgent, "A question from the agent could not be kept ({Error})",
-                       ErrorCodeName(kept.Error()));
-        }
-
-        break;
-    }
-    case AgentChatSignalKind::Problem:
-        openAnswer_ = 0;
-        static_cast<void>(Add(AgentChatEntryKind::Error, text, signal.fault));
-        break;
-    case AgentChatSignalKind::Finished:
-        Finish(signal);
-        break;
-    }
-}
-
-void AgentChat::Finish(const AgentChatSignal& signal) noexcept {
-    if (signal.fault != AgentChatFault::None) {
-        Log::Warning(LogEditorAgent, "The agent stopped: {Reason}", signal.text.View());
-        static_cast<void>(Add(AgentChatEntryKind::Error, signal.text.View(), signal.fault));
-    }
-
-    if (signal.restart) {
-        link_.Stop();
-        if (!started_) {
-            session_.Clear();
-        }
-
-        started_ = false;
-    }
-
-    tokens_ = {signal.tokensRead, signal.tokensCached, signal.tokensWritten};
-    EndTurn();
-}
-
 void AgentChat::EndProgram(StringView reason) noexcept {
     const bool started = started_;
     started_ = false;
-    if (!started) {
-        // 이어 갈 대화를 찾지 못했을 수 있다. 다음 말은 새 대화로 시작한다.
-        session_.Clear();
-    }
-
-    if (!waiting_) {
+    ready_ = false;
+    choosing_.Clear();
+    const bool stopping = IsStopping();
+    if (!IsWorking()) {
         return;
     }
 
+    if (!started && !session_.IsEmpty() && !stopping) {
+        // 이어 갈 대화를 찾지 못했을 수 있다. 새 대화로 같은 말을 다시 한다.
+        const uint64 turn = turns_.Last().number;
+        uint64 said = 0;
+        for (const AgentChatEntry& entry : entries_) {
+            said = entry.turn == turn && entry.kind == AgentChatEntryKind::User ? entry.number
+                                                                                : said;
+        }
+
+        Log::Warning(LogEditorAgent, "The agent could not continue the chat: {Reason}", reason);
+        session_.Clear();
+        static_cast<void>(Add(AgentChatEntryKind::Notice, {}, AgentChatFault::Forgot));
+        if (said != 0 && StartProgram()) {
+            toSay_ = said;
+            return;
+        }
+    }
+
     // 그만하라는 말에 프로그램을 끝내는 에이전트도 있다.
-    if (!stopping_) {
+    if (!stopping) {
         Log::Warning(LogEditorAgent, "The agent program ended before it answered: {Reason}",
                      reason);
-        static_cast<void>(Add(AgentChatEntryKind::Error, reason,
+        static_cast<void>(Add(AgentChatEntryKind::Notice, reason,
                               started ? AgentChatFault::Ended : AgentChatFault::NotStarted));
     }
 
-    EndTurn();
+    EndTurn(stopping ? AgentChatTurnState::Stopped : AgentChatTurnState::Failed);
+}
+
+uint64 AgentChat::SilentFor() const noexcept {
+    // 사용자의 답을 기다리는 동안은 에이전트가 조용한 것이 아니다.
+    const uint64 now = clock_.milliseconds();
+    return IsWorking() && requests_.IsEmpty() && now > heard_ ? now - heard_ : 0;
+}
+
+bool AgentChat::TakesImages() const noexcept {
+    return !ready_ || dialect_->TakesImages();
+}
+
+bool AgentChat::CanResume() const noexcept {
+    return !ready_ || dialect_->CanResume();
+}
+
+void AgentChat::ClearProblem() noexcept {
+    problem_ = AgentChatProblem::None;
+    ++revision_;
+}
+
+void AgentChat::Answer(uint64 number, usize answer, StringView note) noexcept {
+    usize index = 0;
+    while (index < requests_.Size() && requests_[index].number != number) {
+        ++index;
+    }
+
+    if (index == requests_.Size()) {
+        return;
+    }
+
+    ++revision_;
+    const AgentChatRequest request = Move(requests_[index]);
+    // 범위가 맞으므로 실패하지 않는다.
+    static_cast<void>(requests_.TryRemoveAt(index));
+    const AgentChatAnswer* chosen =
+        answer < request.answers.Size() ? &request.answers[answer] : nullptr;
+    const AgentChatAnswerRole role =
+        chosen != nullptr ? chosen->role : AgentChatAnswerRole::Reject;
+    if (AgentChatEntry* tool = FindTool(request.tool.View());
+        tool != nullptr && tool->tool->state == AgentChatToolState::Waiting) {
+        tool->tool->state = role == AgentChatAnswerRole::Reject ? AgentChatToolState::Declined
+                                                                : AgentChatToolState::Running;
+        ++tool->revision;
+    }
+
+    for (usize asked = 0; asked < asked_.Size(); ++asked) {
+        if (asked_[asked].number == number) {
+            Asked mine = Move(asked_[asked]);
+            static_cast<void>(asked_.TryRemoveAt(asked));
+            if (role == AgentChatAnswerRole::AllowInChat && IsClaude()) {
+                static_cast<void>(Choose(AgentChatMode::Option, AgentChatMode::Level));
+            } else if (role == AgentChatAnswerRole::AllowInChat) {
+                asksLevel_ = false;
+            }
+
+            mine.answered.Execute(role, note);
+            return;
+        }
+    }
+
+    StringView said = note;
+    if (IsClaude() && role == AgentChatAnswerRole::AllowInChat &&
+        request.kind == AgentChatRequestKind::FileEdit) {
+        static_cast<void>(Choose(AgentChatMode::Option, AgentChatMode::Files));
+    } else if (IsClaude() && request.kind == AgentChatRequestKind::Plan) {
+        if (role != AgentChatAnswerRole::Reject) {
+            // 문을 먼저 연다. 허락을 받은 에이전트가 바로 고치기 시작한다.
+            static_cast<void>(Choose(AgentChatMode::Option, planFrom_.IsEmpty()
+                                                                ? AgentChatMode::Level
+                                                                : planFrom_.View()));
+        } else if (note.IsEmpty()) {
+            said = "The user wants to keep planning. Ask what they want to change in the plan.";
+        }
+    }
+
+    StringBuilder<512> lines(allocator_);
+    const auto written = dialect_->Answer(request, chosen, said, lines);
+    static_cast<void>(Post(lines, written));
+    heard_ = clock_.milliseconds();
+}
+
+void AgentChat::SetQuestionAnswer(uint64 number, usize question, StringView text) noexcept {
+    for (AgentChatRequest& request : requests_) {
+        if (request.number == number && question < request.questions.Size()) {
+            static_cast<void>(Kept(request.questions[question].answer.TryAssign(text), "An answer"));
+            ++revision_;
+        }
+    }
+}
+
+uint64 AgentChat::Ask(AgentChatRequest&& request, Answered&& answered) noexcept {
+    const uint64 number = ++lastNumber_;
+    request.number = number;
+    if (AgentChatEntry* tool = FindTool(request.tool.View()); tool != nullptr) {
+        tool->tool->state = AgentChatToolState::Waiting;
+        ++tool->revision;
+    }
+
+    Asked asked;
+    asked.number = number;
+    asked.answered = Move(answered);
+    if (!Kept(asked_.TryPushBack(Move(asked)), "A question")) {
+        return 0;
+    }
+
+    if (!Kept(requests_.TryPushBack(Move(request)), "A question")) {
+        static_cast<void>(asked_.TryPopBack());
+        return 0;
+    }
+
+    ++revision_;
+    return number;
+}
+
+void AgentChat::Withdraw(uint64 number) noexcept {
+    for (usize index = 0; index < asked_.Size(); ++index) {
+        if (asked_[index].number == number) {
+            static_cast<void>(asked_.TryRemoveAt(index));
+            break;
+        }
+    }
+
+    for (usize index = 0; index < requests_.Size(); ++index) {
+        if (requests_[index].number == number) {
+            static_cast<void>(requests_.TryRemoveAt(index));
+            ++revision_;
+            return;
+        }
+    }
+}
+
+void AgentChat::Want(StringView option, StringView value) noexcept {
+    for (Wanted& wanted : wanted_) {
+        if (wanted.option.View() == option) {
+            static_cast<void>(Kept(wanted.value.TryAssign(value), "A choice"));
+            wanted.told = false;
+            return;
+        }
+    }
+
+    Wanted wanted(allocator_);
+    if (Kept(wanted.option.TryAssign(option), "A choice") &&
+        Kept(wanted.value.TryAssign(value), "A choice")) {
+        static_cast<void>(Kept(wanted_.TryPushBack(Move(wanted)), "A choice"));
+    }
+}
+
+bool AgentChat::Choose(StringView option, StringView value) noexcept {
+    const AgentChatOption* known = Option(option);
+    const bool mode = option == AgentChatMode::Option && (known == nullptr || IsClaude());
+    const bool bypass = value == AgentChatMode::Bypass;
+    if (mode && bypass != WantsBypass()) {
+        if (IsWorking()) {
+            return false;
+        }
+
+        // 묻지 않는 모드는 띄울 때만 정할 수 있다.
+        link_.Stop();
+        ready_ = false;
+        choosing_.Clear();
+    }
+
+    if (mode && value == AgentChatMode::Plan && known != nullptr &&
+        known->current.View() != value) {
+        static_cast<void>(planFrom_.TryAssign(known->current.View()));
+    }
+
+    Want(option, value);
+    ++revision_;
+    if (ready_) {
+        static_cast<void>(TellWanted());
+        return true;
+    }
+
+    for (AgentChatOption& shown : options_) {
+        if (shown.id.View() == option) {
+            static_cast<void>(Kept(shown.current.TryAssign(value), "A choice"));
+        }
+    }
+
+    RecordInfo();
+    return true;
+}
+
+bool AgentChat::TellWanted() noexcept {
+    if (!choosing_.IsEmpty() || !ready_) {
+        return !choosing_.IsEmpty();
+    }
+
+    Wanted* next = nullptr;
+    for (Wanted& wanted : wanted_) {
+        const AgentChatOption* option = Option(wanted.option.View());
+        if (wanted.told || option == nullptr || !Offers(*option, wanted.value.View()) ||
+            option->current.View() == wanted.value.View()) {
+            continue;
+        }
+
+        // 고를 수 있는 노력이 모델마다 다르므로 모델이 먼저다.
+        if (next == nullptr || option->kind == AgentChatOptionKind::Model) {
+            next = &wanted;
+        }
+    }
+
+    if (next == nullptr) {
+        return false;
+    }
+
+    next->told = true;
+    if (!Kept(choosing_.TryAssign(next->option.View()), "A choice") ||
+        !Kept(choosingValue_.TryAssign(next->value.View()), "A choice")) {
+        choosing_.Clear();
+        return false;
+    }
+
+    StringBuilder<512> lines(allocator_);
+    const auto written = dialect_->Choose(choosing_.View(), choosingValue_.View(), lines);
+    if (!Post(lines, written)) {
+        choosing_.Clear();
+        return false;
+    }
+
+    return true;
+}
+
+bool AgentChat::IsChoosing(StringView option) const noexcept {
+    return !choosing_.IsEmpty() && choosing_.View() == option;
+}
+
+void AgentChat::SetOptions(Array<AgentChatOption>&& options) noexcept {
+    options_ = Move(options);
+    for (const Wanted& wanted : wanted_) {
+        for (AgentChatOption& option : options_) {
+            if (option.id.View() == wanted.option.View() && Offers(option, wanted.value.View())) {
+                static_cast<void>(Kept(option.current.TryAssign(wanted.value.View()), "A choice"));
+            }
+        }
+    }
+
+    ++revision_;
+}
+
+void AgentChat::SetAsksLevel(bool asks) noexcept {
+    asksLevel_ = asks;
+    ++revision_;
+}
+
+AgentChatGate AgentChat::Gate() const noexcept {
+    if (closed_) {
+        return AgentChatGate::Closed;
+    }
+
+    const AgentChatOption* mode = ModeIn(options_);
+    AgentChatGate gate = asksLevel_ ? AgentChatGate::Ask : AgentChatGate::Edit;
+    if (mode != nullptr) {
+        gate = StricterGate(gate, GateOfMode(mode->current.View()));
+        if (IsChoosing(mode->id.View())) {
+            // 바뀌기 전까지는 둘 가운데 엄한 쪽이다.
+            gate = StricterGate(gate, GateOfMode(choosingValue_.View()));
+        }
+    }
+
+    return gate;
+}
+
+const AgentChatOption* AgentChat::Option(StringView id) const noexcept {
+    for (const AgentChatOption& option : options_) {
+        if (option.id.View() == id) {
+            return &option;
+        }
+    }
+
+    return nullptr;
+}
+
+const AgentChatEntry* AgentChat::Entry(uint64 number) const noexcept {
+    // 최근 것을 찾는 일이 많다.
+    for (usize index = entries_.Size(); number != 0 && index > 0; --index) {
+        if (entries_[index - 1].number == number) {
+            return &entries_[index - 1];
+        }
+    }
+
+    return nullptr;
+}
+
+AgentChatEntry* AgentChat::FindEntry(uint64 number) noexcept {
+    return const_cast<AgentChatEntry*>(Entry(number));
+}
+
+AgentChatEntry* AgentChat::FindTool(StringView id) noexcept {
+    for (usize index = entries_.Size(); !id.IsEmpty() && index > 0; --index) {
+        AgentChatEntry& entry = entries_[index - 1];
+        if (entry.tool && entry.tool->id.View() == id) {
+            return &entry;
+        }
+    }
+
+    return nullptr;
+}
+
+const AgentChatTurn* AgentChat::Turn(uint64 number) const noexcept {
+    for (usize index = turns_.Size(); index > 0; --index) {
+        if (turns_[index - 1].number == number) {
+            return &turns_[index - 1];
+        }
+    }
+
+    return nullptr;
+}
+
+void AgentChat::SetFold(uint64 entry, AgentChatFold fold) noexcept {
+    if (AgentChatEntry* found = FindEntry(entry); found != nullptr) {
+        found->fold = fold;
+        ++found->revision;
+        ++revision_;
+    }
+}
+
+void AgentChat::SetCardFold(uint64 entry, AgentChatFold fold) noexcept {
+    if (AgentChatEntry* found = FindEntry(entry); found != nullptr) {
+        found->cardFold = fold;
+        ++found->revision;
+        ++revision_;
+    }
+}
+
+void AgentChat::Rename(StringView title) noexcept {
+    const StringView given = title.TrimAscii();
+    titleByUser_ = !given.IsEmpty();
+    if (titleByUser_) {
+        static_cast<void>(Kept(title_.TryAssign(given), "The title"));
+    } else {
+        title_.Clear();
+        for (const AgentChatEntry& entry : entries_) {
+            if (entry.kind == AgentChatEntryKind::User) {
+                static_cast<void>(Kept(title_.TryAssign(FirstLine(entry.text.View())), "The title"));
+                break;
+            }
+        }
+    }
+
+    ++revision_;
+    RecordInfo();
+}
+
+void AgentChat::Restore(Array<AgentChatTurn>&& turns, Array<AgentChatEntry>&& entries,
+                        StringView session, StringView title, bool titleByUser) noexcept {
+    turns_ = Move(turns);
+    entries_ = Move(entries);
+    titleByUser_ = titleByUser;
+    titleAsked_ = true;
+    static_cast<void>(Kept(session_.TryAssign(session), "The chat ID"));
+    static_cast<void>(Kept(title_.TryAssign(title), "The title"));
+    for (AgentChatTurn& turn : turns_) {
+        lastNumber_ = turn.number > lastNumber_ ? turn.number : lastNumber_;
+        turn.state = turn.IsOpen() ? AgentChatTurnState::Interrupted : turn.state;
+    }
+
+    for (AgentChatEntry& entry : entries_) {
+        lastNumber_ = entry.number > lastNumber_ ? entry.number : lastNumber_;
+        entry.recorded = true;
+        if (entry.tool && entry.tool->IsOpen()) {
+            entry.tool->state = AgentChatToolState::Unknown;
+        }
+    }
+
+    recorded_ = entries_.Size();
+    ++revision_;
 }
 
 AgentChatEntry* AgentChat::Add(AgentChatEntryKind kind, StringView text,
                                AgentChatFault fault) noexcept {
-    if (entries_.Size() >= MaxEntries) {
-        // 앞에서 지우기는 할당하지 않고 범위도 맞으므로 실패하지 않는다.
-        static_cast<void>(entries_.TryRemoveAt(0));
-    }
-
     AgentChatEntry entry(allocator_);
     entry.kind = kind;
     entry.fault = fault;
     entry.number = ++lastNumber_;
+    entry.turn = turns_.IsEmpty() ? 0 : turns_.Last().number;
+    entry.started = clock_.milliseconds();
+    entry.when = clock_.now();
     auto copied = entry.text.TryAssign(text);
     auto added = copied ? entries_.TryEmplaceBack(Move(entry))
                         : Result<AgentChatEntry*>::Failure(copied.Error());
     if (!added) {
-        Log::Error(LogEditorAgent, "A chat message could not be kept ({Error})",
-                   ErrorCodeName(added.Error()));
+        static_cast<void>(Kept(Result<void>::Failure(added.Error()), "A chat message"));
         return nullptr;
     }
 
     return added.Value();
 }
 
-AgentChatEntry* AgentChat::OpenAnswer() noexcept {
-    // 쓰는 중인 답은 늘 마지막이다.
-    const usize count = entries_.Size();
-    return openAnswer_ != 0 && count != 0 && entries_[count - 1].number == openAnswer_
-               ? &entries_[count - 1]
-               : nullptr;
+void AgentChat::Record() noexcept {
+    if (journal_ == nullptr) {
+        return;
+    }
+
+    const bool working = IsWorking();
+    const uint64 openTurn = working ? turns_.Last().number : 0;
+    for (usize index = recorded_; index < entries_.Size(); ++index) {
+        AgentChatEntry& entry = entries_[index];
+        const bool open = entry.number == openText_ || (entry.tool && entry.tool->IsOpen()) ||
+                          (entry.kind == AgentChatEntryKind::Plan && entry.turn == openTurn);
+        if (!entry.recorded && !open) {
+            entry.recorded = true;
+            journal_->OnEntry(*this, entry);
+        }
+
+        if (entry.recorded && index == recorded_) {
+            ++recorded_;
+        }
+    }
+}
+
+void AgentChat::RecordInfo() noexcept {
+    if (journal_ != nullptr) {
+        journal_->OnInfo(*this);
+    }
 }
 
 } // namespace rocks::editor

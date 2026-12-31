@@ -1,5 +1,8 @@
 #include "AgentChatAcpDialect.h"
 
+#include "AgentChatAcpReading.h"
+#include "AgentChatJson.h"
+
 #include <Core/Move.h>
 
 #include <stdio.h>
@@ -11,50 +14,61 @@ namespace {
 constexpr uint64 AcpVersion = 1;
 constexpr int64 AcpAuthRequired = -32000;
 constexpr int64 JsonRpcMethodNotFound = -32601;
-// 도구와 허락 한 줄에 보일 상한이다.
-constexpr usize ShownTitleBytes = 240;
-
-StringView TitleOf(JsonValue tool) noexcept {
-    const StringView title = AgentChatTextOf(tool.Find("title")).TrimAscii();
-    return (title.IsEmpty() ? AgentChatTextOf(tool.Find("toolCallId")) : title)
-        .LeftBytesAtCodePoint(ShownTitleBytes);
-}
+constexpr JsonWriterOptions Compact{.compact = true};
 
 int64 CodeOf(JsonValue error) noexcept {
     const JsonValue code = error.Find("code");
     const auto value =
-        code.IsValid() ? code.TryGetInt64() : Result<int64>::Failure(ErrorCode::NotFound);
+        code.IsNumber() ? code.TryGetInt64() : Result<int64>::Failure(ErrorCode::NotFound);
     return value ? value.Value() : 0;
 }
 
-bool IsNumber(JsonValue value, uint64 expected) noexcept {
-    if (!value.IsValid() || !value.IsNumber()) {
-        return false;
+AgentChatOption* FindOption(Array<AgentChatOption>& options, StringView id) noexcept {
+    for (AgentChatOption& option : options) {
+        if (option.id.View() == id) {
+            return &option;
+        }
     }
 
-    const auto number = value.TryGetUInt64();
-    return number && number.Value() == expected;
+    return nullptr;
+}
+
+Result<void> CloneInto(const Array<AgentChatOption>& from, Array<AgentChatOption>& to) noexcept {
+    for (const AgentChatOption& option : from) {
+        auto copy = option.TryClone(to.GetAllocator());
+        const auto kept = copy ? to.TryPushBack(Move(copy.Value()))
+                               : Result<void>::Failure(copy.Error());
+        if (!kept) {
+            return kept;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace
 
 AgentChatAcpDialect::AgentChatAcpDialect(Allocator& allocator) noexcept
-    : allocator_(allocator), json_(allocator), bridge_(allocator), directory_(allocator),
-      session_(allocator), queued_(allocator), requests_(allocator) {
+    : allocator_(allocator), json_(allocator), sent_(allocator), asked_(allocator),
+      options_(allocator), bridge_(allocator), directory_(allocator), token_(allocator),
+      session_(allocator) {
 }
 
-void AgentChatAcpDialect::BeginRequest(JsonWriter& json, StringView method) noexcept {
-    awaited_ = ++lastId_;
-    // 첫 오류는 Finish가 돌려준다.
+Result<void> AgentChatAcpDialect::BeginRequest(Call call, StringView method,
+                                               JsonWriter& json) noexcept {
+    Sent sent(allocator_);
+    sent.id = ++lastId_;
+    sent.call = call;
+    if (auto kept = sent_.TryPushBack(Move(sent)); !kept) {
+        return kept;
+    }
+
     static_cast<void>(json.BeginObject());
-    static_cast<void>(json.Key("jsonrpc"));
-    static_cast<void>(json.String("2.0"));
-    static_cast<void>(json.Key("id"));
-    static_cast<void>(json.UInt64(awaited_));
-    static_cast<void>(json.Key("method"));
-    static_cast<void>(json.String(method));
-    static_cast<void>(json.Key("params"));
-    static_cast<void>(json.BeginObject());
+    AgentChatPut(json, "jsonrpc", "2.0");
+    AgentChatPutCount(json, "id", lastId_);
+    AgentChatPut(json, "method", method);
+    AgentChatOpenObject(json, "params");
+    return Result<void>::Success();
 }
 
 Result<void> AgentChatAcpDialect::EndMessage(JsonWriter& json) noexcept {
@@ -65,8 +79,16 @@ Result<void> AgentChatAcpDialect::EndMessage(JsonWriter& json) noexcept {
 
 Result<void> AgentChatAcpDialect::Open(const AgentChatCommand& command,
                                        StringBuilderBase& out) noexcept {
-    queued_.Clear();
-    requests_.Clear();
+    sent_.Clear();
+    asked_.Clear();
+    options_.Clear();
+    ready_ = false;
+    prompting_ = false;
+    takesImages_ = false;
+    resumes_ = false;
+    loads_ = false;
+    replaying_ = false;
+    configures_ = false;
     editorProcess_ = command.editorProcess;
     Result<void> copied = bridge_.TryAssign(command.bridge.View());
     if (copied) {
@@ -74,68 +96,64 @@ Result<void> AgentChatAcpDialect::Open(const AgentChatCommand& command,
     }
 
     if (copied) {
+        copied = token_.TryAssign(command.token.View());
+    }
+
+    if (copied) {
         copied = session_.TryAssign(command.session.View());
     }
 
-    return copied ? Greet(out) : Move(copied);
-}
+    JsonWriter json(out, Compact);
+    if (copied) {
+        copied = BeginRequest(Call::Greet, "initialize", json);
+    }
 
-Result<void> AgentChatAcpDialect::Greet(StringBuilderBase& out) noexcept {
-    phase_ = Phase::Greeting;
-    JsonWriter json(out, JsonWriterOptions{.compact = true});
-    BeginRequest(json, "initialize");
-    static_cast<void>(json.Key("protocolVersion"));
-    static_cast<void>(json.UInt64(AcpVersion));
-    static_cast<void>(json.Key("clientCapabilities"));
-    static_cast<void>(json.BeginObject());
-    static_cast<void>(json.Key("fs"));
-    static_cast<void>(json.BeginObject());
-    static_cast<void>(json.Key("readTextFile"));
-    static_cast<void>(json.Bool(false));
-    static_cast<void>(json.Key("writeTextFile"));
-    static_cast<void>(json.Bool(false));
+    if (!copied) {
+        return copied;
+    }
+
+    AgentChatPutCount(json, "protocolVersion", AcpVersion);
+    AgentChatOpenObject(json, "clientCapabilities");
+    AgentChatOpenObject(json, "fs");
+    AgentChatPutFlag(json, "readTextFile", false);
+    AgentChatPutFlag(json, "writeTextFile", false);
     static_cast<void>(json.EndObject());
-    static_cast<void>(json.Key("terminal"));
-    static_cast<void>(json.Bool(false));
+    AgentChatPutFlag(json, "terminal", false);
     static_cast<void>(json.EndObject());
-    static_cast<void>(json.Key("clientInfo"));
-    static_cast<void>(json.BeginObject());
-    static_cast<void>(json.Key("name"));
-    static_cast<void>(json.String("rocks-strata"));
-    static_cast<void>(json.Key("title"));
-    static_cast<void>(json.String("Rocks Strata"));
-    static_cast<void>(json.Key("version"));
-    static_cast<void>(json.String("1.0"));
+    AgentChatOpenObject(json, "clientInfo");
+    AgentChatPut(json, "name", "rocks-strata");
+    AgentChatPut(json, "title", "Rocks Strata");
+    AgentChatPut(json, "version", "1.0");
     static_cast<void>(json.EndObject());
     return EndMessage(json);
 }
 
-Result<void> AgentChatAcpDialect::OpenSession(Phase phase, StringBuilderBase& out) noexcept {
-    phase_ = phase;
-    const bool resuming = phase == Phase::Resuming;
-    char process[16];
-    const int bytes = snprintf(process, sizeof(process), "%u", editorProcess_);
-    JsonWriter json(out, JsonWriterOptions{.compact = true});
-    BeginRequest(json, resuming ? StringView("session/resume") : StringView("session/new"));
-    if (resuming) {
-        static_cast<void>(json.Key("sessionId"));
-        static_cast<void>(json.String(session_.View()));
+Result<void> AgentChatAcpDialect::OpenSession(Call call, StringBuilderBase& out) noexcept {
+    replaying_ = call == Call::Resume && loads_;
+    const StringView method = call == Call::Create ? StringView("session/new")
+                              : loads_             ? StringView("session/load")
+                                                   : StringView("session/resume");
+    JsonWriter json(out, Compact);
+    if (auto begun = BeginRequest(call, method, json); !begun) {
+        return begun;
     }
 
-    static_cast<void>(json.Key("cwd"));
-    static_cast<void>(json.String(directory_.View()));
+    if (call == Call::Resume) {
+        AgentChatPut(json, "sessionId", session_.View());
+    }
+
+    AgentChatPut(json, "cwd", directory_.View());
     static_cast<void>(json.Key("mcpServers"));
     static_cast<void>(json.BeginArray());
     static_cast<void>(json.BeginObject());
-    static_cast<void>(json.Key("name"));
-    static_cast<void>(json.String("rocks"));
-    static_cast<void>(json.Key("command"));
-    static_cast<void>(json.String(bridge_.View()));
+    AgentChatPut(json, "name", "rocks");
+    AgentChatPut(json, "command", bridge_.View());
     static_cast<void>(json.Key("args"));
-    static_cast<void>(json.BeginArray());
-    static_cast<void>(json.String("--process"));
-    static_cast<void>(json.String(StringView(process, static_cast<usize>(bytes))));
-    static_cast<void>(json.EndArray());
+    if (auto written = WriteAgentChatBridgeArguments(editorProcess_, token_.View(), json);
+        !written) {
+        return written;
+    }
+
     static_cast<void>(json.Key("env"));
     static_cast<void>(json.BeginArray());
     static_cast<void>(json.EndArray());
@@ -144,43 +162,31 @@ Result<void> AgentChatAcpDialect::OpenSession(Phase phase, StringBuilderBase& ou
     return EndMessage(json);
 }
 
-Result<void> AgentChatAcpDialect::Say(StringView text, StringBuilderBase& out) noexcept {
-    return phase_ == Phase::Ready ? Prompt(text, out) : queued_.TryAssign(text);
-}
+Result<void> AgentChatAcpDialect::Say(const AgentChatSay& say, StringBuilderBase& out) noexcept {
+    JsonWriter json(out, Compact);
+    auto written = BeginRequest(Call::Prompt, "session/prompt", json);
+    if (!written) {
+        return written;
+    }
 
-Result<void> AgentChatAcpDialect::Prompt(StringView text, StringBuilderBase& out) noexcept {
-    JsonWriter json(out, JsonWriterOptions{.compact = true});
-    BeginRequest(json, "session/prompt");
-    static_cast<void>(json.Key("sessionId"));
-    static_cast<void>(json.String(session_.View()));
+    prompting_ = true;
+    AgentChatPut(json, "sessionId", session_.View());
     static_cast<void>(json.Key("prompt"));
-    static_cast<void>(json.BeginArray());
-    static_cast<void>(json.BeginObject());
-    static_cast<void>(json.Key("type"));
-    static_cast<void>(json.String("text"));
-    static_cast<void>(json.Key("text"));
-    static_cast<void>(json.String(text));
-    static_cast<void>(json.EndObject());
-    static_cast<void>(json.EndArray());
-    return EndMessage(json);
+    written = AgentChatWriteSay(say, AgentChatImageForm::Acp, allocator_, json);
+    return written ? EndMessage(json) : written;
 }
 
-Result<void> AgentChatAcpDialect::Reply(const Request& request, StringView option,
+Result<void> AgentChatAcpDialect::Reply(StringView id, StringView option,
                                         StringBuilderBase& out) noexcept {
     // id는 받은 JSON 그대로여야 하므로 앞머리만 손으로 쓴다.
-    out.Append("{\"jsonrpc\":\"2.0\",\"id\":").Append(request.id.View()).Append(",\"result\":");
-    StringBuilder<256> result(request.id.GetAllocator());
-    JsonWriter json(result, JsonWriterOptions{.compact = true});
+    out.Append("{\"jsonrpc\":\"2.0\",\"id\":").Append(id).Append(",\"result\":");
+    StringBuilder<256> result(out.GetAllocator());
+    JsonWriter json(result, Compact);
     static_cast<void>(json.BeginObject());
-    static_cast<void>(json.Key("outcome"));
-    static_cast<void>(json.BeginObject());
-    static_cast<void>(json.Key("outcome"));
-    if (option.IsEmpty()) {
-        static_cast<void>(json.String("cancelled"));
-    } else {
-        static_cast<void>(json.String("selected"));
-        static_cast<void>(json.Key("optionId"));
-        static_cast<void>(json.String(option));
+    AgentChatOpenObject(json, "outcome");
+    AgentChatPut(json, "outcome", option.IsEmpty() ? "cancelled" : "selected");
+    if (!option.IsEmpty()) {
+        AgentChatPut(json, "optionId", option);
     }
 
     if (auto ended = EndMessage(json); !ended) {
@@ -191,57 +197,116 @@ Result<void> AgentChatAcpDialect::Reply(const Request& request, StringView optio
     return out.Status();
 }
 
-Result<void> AgentChatAcpDialect::Answer(usize option, StringBuilderBase& out) noexcept {
-    if (requests_.IsEmpty()) {
+bool AgentChatAcpDialect::IsAsked(StringView key) const noexcept {
+    for (const String& asked : asked_) {
+        if (asked.View() == key) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void AgentChatAcpDialect::ForgetAsked(StringView key) noexcept {
+    for (usize index = 0; index < asked_.Size(); ++index) {
+        if (asked_[index].View() == key) {
+            // 범위가 맞으므로 실패하지 않는다.
+            static_cast<void>(asked_.TryRemoveAt(index));
+            return;
+        }
+    }
+}
+
+Result<void> AgentChatAcpDialect::Withdraw(AgentChatSignalWriter& signals) noexcept {
+    Result<void> told = Result<void>::Success();
+    for (const String& key : asked_) {
+        told = told ? signals.Put(AgentChatSignalKind::AskWithdrawn, key.View()) : told;
+    }
+
+    asked_.Clear();
+    return told;
+}
+
+Result<void> AgentChatAcpDialect::Answer(const AgentChatRequest& request,
+                                         const AgentChatAnswer* answer, StringView,
+                                         StringBuilderBase& out) noexcept {
+    if (!IsAsked(request.key.View())) {
         return Result<void>::Success();
     }
 
-    const Request& request = requests_[0];
-    auto replied =
-        Reply(request,
-              option < request.options.Size() ? request.options[option].View() : StringView(), out);
-    auto removed = requests_.TryRemoveAt(0);
-    return replied ? Move(removed) : Move(replied);
+    ForgetAsked(request.key.View());
+    return Reply(request.key.View(), answer != nullptr ? answer->id.View() : StringView(), out);
+}
+
+Result<void> AgentChatAcpDialect::Choose(StringView option, StringView value,
+                                         StringBuilderBase& out) noexcept {
+    const AgentChatOption* known = FindOption(options_, option);
+    const bool mode = known != nullptr && known->kind == AgentChatOptionKind::Mode;
+    JsonWriter json(out, Compact);
+    auto written = BeginRequest(Call::Choose,
+                                configures_ ? StringView("session/set_config_option")
+                                : mode      ? StringView("session/set_mode")
+                                            : StringView("session/set_model"),
+                                json);
+    if (written) {
+        written = sent_.Last().option.TryAssign(option);
+    }
+
+    if (written) {
+        written = sent_.Last().value.TryAssign(value);
+    }
+
+    if (!written) {
+        return written;
+    }
+
+    AgentChatPut(json, "sessionId", session_.View());
+    if (configures_) {
+        AgentChatPut(json, "configId", option);
+    }
+
+    AgentChatPut(json, configures_ ? "value" : mode ? "modeId" : "modelId", value);
+    return EndMessage(json);
+}
+
+Result<void> AgentChatAcpDialect::NameChat(StringView, StringBuilderBase&) noexcept {
+    // 규격에 그런 말이 없다. 지을 줄 아는 에이전트는 session_info_update로 스스로 알린다.
+    return Result<void>::Success();
 }
 
 bool AgentChatAcpDialect::Cancel(StringBuilderBase& out) noexcept {
-    if (phase_ != Phase::Ready || awaited_ == 0) {
+    if (!ready_ || !prompting_) {
         return false;
     }
 
     // 규격은 기다리던 허락을 모두 취소로 답하라고 한다.
-    while (!requests_.IsEmpty()) {
-        if (!Answer(IndexNone, out)) {
+    for (const String& key : asked_) {
+        if (!Reply(key.View(), {}, out)) {
             return false;
         }
     }
 
-    JsonWriter json(out, JsonWriterOptions{.compact = true});
+    asked_.Clear();
+    JsonWriter json(out, Compact);
     static_cast<void>(json.BeginObject());
-    static_cast<void>(json.Key("jsonrpc"));
-    static_cast<void>(json.String("2.0"));
-    static_cast<void>(json.Key("method"));
-    static_cast<void>(json.String("session/cancel"));
-    static_cast<void>(json.Key("params"));
-    static_cast<void>(json.BeginObject());
-    static_cast<void>(json.Key("sessionId"));
-    static_cast<void>(json.String(session_.View()));
+    AgentChatPut(json, "jsonrpc", "2.0");
+    AgentChatPut(json, "method", "session/cancel");
+    AgentChatOpenObject(json, "params");
+    AgentChatPut(json, "sessionId", session_.View());
     return static_cast<bool>(EndMessage(json));
 }
 
 Result<void> AgentChatAcpDialect::RefuseMethod(JsonValue id, StringBuilderBase& out) noexcept {
-    JsonWriter json(out, JsonWriterOptions{.compact = true});
+    JsonWriter json(out,
+                    JsonWriterOptions{.mode = JsonNumberMode::Preserve, .compact = true});
     static_cast<void>(json.BeginObject());
-    static_cast<void>(json.Key("jsonrpc"));
-    static_cast<void>(json.String("2.0"));
+    AgentChatPut(json, "jsonrpc", "2.0");
     static_cast<void>(json.Key("id"));
     static_cast<void>(json.Value(id));
-    static_cast<void>(json.Key("error"));
-    static_cast<void>(json.BeginObject());
+    AgentChatOpenObject(json, "error");
     static_cast<void>(json.Key("code"));
     static_cast<void>(json.Int64(JsonRpcMethodNotFound));
-    static_cast<void>(json.Key("message"));
-    static_cast<void>(json.String("Method not found"));
+    AgentChatPut(json, "message", "Method not found");
     return EndMessage(json);
 }
 
@@ -257,8 +322,7 @@ Result<void> AgentChatAcpDialect::Read(StringView line, Array<AgentChatSignal>& 
     const JsonValue id = root.Find("id");
     const StringView method = AgentChatTextOf(root.Find("method"));
     if (method.IsEmpty()) {
-        return awaited_ != 0 && IsNumber(id, awaited_) ? ReadAnswer(root, writer, out)
-                                                       : Result<void>::Success();
+        return ReadReply(root, writer, out);
     }
 
     if (method == "session/update") {
@@ -272,24 +336,42 @@ Result<void> AgentChatAcpDialect::Read(StringView line, Array<AgentChatSignal>& 
     return id.IsValid() ? RefuseMethod(id, out) : Result<void>::Success();
 }
 
-Result<void> AgentChatAcpDialect::ReadAnswer(JsonValue root, AgentChatSignalWriter& signals,
-                                             StringBuilderBase& out) noexcept {
-    awaited_ = 0;
+bool AgentChatAcpDialect::TakeSent(JsonValue id, Sent& sent) noexcept {
+    const uint64 number = AgentChatCountOf(id);
+    for (usize index = 0; number != 0 && index < sent_.Size(); ++index) {
+        if (sent_[index].id == number) {
+            sent = Move(sent_[index]);
+            // 범위가 맞으므로 실패하지 않는다.
+            static_cast<void>(sent_.TryRemoveAt(index));
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<void> AgentChatAcpDialect::ReadReply(JsonValue root, AgentChatSignalWriter& signals,
+                                            StringBuilderBase& out) noexcept {
+    Sent sent(allocator_);
+    if (!TakeSent(root.Find("id"), sent)) {
+        return Result<void>::Success();
+    }
+
     if (const JsonValue error = root.Find("error"); error.IsObject()) {
-        return ReadError(error, signals, out);
+        return ReadError(sent, error, signals, out);
     }
 
     const JsonValue result = root.Find("result");
-    switch (phase_) {
-    case Phase::Closed:
-        break;
-    case Phase::Greeting:
+    switch (sent.call) {
+    case Call::Greet:
         return ReadGreeting(result, signals, out);
-    case Phase::Resuming:
-    case Phase::Creating:
-        return ReadSession(result, signals, out);
-    case Phase::Ready:
+    case Call::Resume:
+    case Call::Create:
+        return ReadSession(result, signals);
+    case Call::Prompt:
         return ReadStop(result, signals);
+    case Call::Choose:
+        return ReadChosen(sent, result, signals);
     }
 
     return Result<void>::Success();
@@ -297,10 +379,14 @@ Result<void> AgentChatAcpDialect::ReadAnswer(JsonValue root, AgentChatSignalWrit
 
 Result<void> AgentChatAcpDialect::ReadGreeting(JsonValue result, AgentChatSignalWriter& signals,
                                                StringBuilderBase& out) noexcept {
-    if (!IsNumber(result.Find("protocolVersion"), AcpVersion)) {
-        phase_ = Phase::Closed;
+    const JsonValue abilities = result.Find("agentCapabilities");
+    takesImages_ = AgentChatFlagOf(abilities.Find("promptCapabilities").Find("image"));
+    const bool resumes = abilities.Find("sessionCapabilities").Find("resume").IsObject();
+    loads_ = !resumes && AgentChatFlagOf(abilities.Find("loadSession"));
+    resumes_ = resumes || loads_;
+    if (AgentChatCountOf(result.Find("protocolVersion")) != AcpVersion) {
         auto finished = signals.Add(AgentChatSignalKind::Finished,
-                                    "The agent does not support Agent Client Protocol version 1.");
+                                    "The agent speaks another version of the protocol");
         if (!finished) {
             return Result<void>::Failure(finished.Error());
         }
@@ -310,59 +396,97 @@ Result<void> AgentChatAcpDialect::ReadGreeting(JsonValue result, AgentChatSignal
         return Result<void>::Success();
     }
 
-    const JsonValue resume =
-        result.Find("agentCapabilities").Find("sessionCapabilities").Find("resume");
     if (session_.IsEmpty()) {
-        return OpenSession(Phase::Creating, out);
+        return OpenSession(Call::Create, out);
     }
 
-    if (resume.IsObject()) {
-        return OpenSession(Phase::Resuming, out);
+    if (resumes_) {
+        return OpenSession(Call::Resume, out);
     }
 
     auto told = signals.Put(AgentChatSignalKind::Problem, {}, AgentChatFault::Forgot);
-    return told ? OpenSession(Phase::Creating, out) : Move(told);
+    return told ? OpenSession(Call::Create, out) : told;
 }
 
-Result<void> AgentChatAcpDialect::ReadSession(JsonValue result, AgentChatSignalWriter& signals,
-                                              StringBuilderBase& out) noexcept {
-    // session/resume의 답에는 ID가 없다.
-    if (phase_ == Phase::Creating) {
-        if (auto copied = session_.TryAssign(AgentChatTextOf(result.Find("sessionId"))); !copied) {
-            return copied;
-        }
+Result<void> AgentChatAcpDialect::PutOptions(AgentChatSignalWriter& signals) noexcept {
+    auto added = signals.Add(AgentChatSignalKind::Options, {});
+    return added ? CloneInto(options_, added.Value()->options)
+                 : Result<void>::Failure(added.Error());
+}
+
+Result<void> AgentChatAcpDialect::ReadSession(JsonValue result,
+                                              AgentChatSignalWriter& signals) noexcept {
+    // 이은 대화의 답에는 ID가 없을 수 있다.
+    replaying_ = false;
+    Result<void> read = Result<void>::Success();
+    if (const StringView session = AgentChatTextOf(result.Find("sessionId")); !session.IsEmpty()) {
+        read = session_.TryAssign(session);
     }
 
-    phase_ = Phase::Ready;
-    auto put = signals.Put(AgentChatSignalKind::Started, session_.View());
-    if (!put || queued_.IsEmpty()) {
-        return put;
+    const JsonValue configured = result.Find("configOptions");
+    configures_ = configured.IsArray();
+    if (read) {
+        read = configures_ ? AgentChatReadAcpOptions(configured, options_)
+                           : AgentChatReadAcpModes(result, options_);
     }
 
-    auto prompted = Prompt(queued_.View(), out);
-    queued_.Clear();
-    return prompted;
+    if (read) {
+        read = signals.Put(AgentChatSignalKind::Started, session_.View());
+    }
+
+    if (read) {
+        read = PutOptions(signals);
+    }
+
+    ready_ = static_cast<bool>(read);
+    return read ? signals.Put(AgentChatSignalKind::Ready, {}) : read;
 }
 
 Result<void> AgentChatAcpDialect::ReadStop(JsonValue result,
                                            AgentChatSignalWriter& signals) noexcept {
-    requests_.Clear();
-    const StringView reason = AgentChatTextOf(result.Find("stopReason"));
-    const bool done = reason == "end_turn" || reason == "cancelled";
-    return signals.Put(AgentChatSignalKind::Finished, done ? StringView() : reason,
-                       done ? AgentChatFault::None : AgentChatFault::StoppedEarly);
-}
-
-Result<void> AgentChatAcpDialect::ReadError(JsonValue error, AgentChatSignalWriter& signals,
-                                            StringBuilderBase& out) noexcept {
-    const bool signIn = CodeOf(error) == AcpAuthRequired;
-    if (phase_ == Phase::Resuming && !signIn) {
-        // 앞 대화가 없어졌다. 새로 시작하면 이번 말에는 답할 수 있다.
-        auto told = signals.Put(AgentChatSignalKind::Problem, {}, AgentChatFault::Forgot);
-        return told ? OpenSession(Phase::Creating, out) : Move(told);
+    prompting_ = false;
+    if (auto withdrawn = Withdraw(signals); !withdrawn) {
+        return withdrawn;
     }
 
-    requests_.Clear();
+    const StringView reason = AgentChatTextOf(result.Find("stopReason"));
+    const bool cancelled = reason == "cancelled";
+    const bool done = cancelled || reason == "end_turn";
+    auto finished = signals.Add(AgentChatSignalKind::Finished, done ? StringView() : reason);
+    if (!finished) {
+        return Result<void>::Failure(finished.Error());
+    }
+
+    AgentChatSignal& signal = *finished.Value();
+    const JsonValue usage = result.Find("usage");
+    signal.cancelled = cancelled;
+    signal.fault = done ? AgentChatFault::None : AgentChatFault::StoppedEarly;
+    signal.tokensCached = AgentChatCountOf(usage.Find("cachedReadTokens"));
+    signal.tokensRead = AgentChatCountOf(usage.Find("inputTokens")) +
+                        AgentChatCountOf(usage.Find("cachedWriteTokens")) + signal.tokensCached;
+    signal.tokensWritten = AgentChatCountOf(usage.Find("outputTokens"));
+    return Result<void>::Success();
+}
+
+Result<void> AgentChatAcpDialect::ReadError(const Sent& sent, JsonValue error,
+                                            AgentChatSignalWriter& signals,
+                                            StringBuilderBase& out) noexcept {
+    if (sent.call == Call::Choose) {
+        return signals.Put(AgentChatSignalKind::OptionRefused, sent.option.View());
+    }
+
+    const bool signIn = CodeOf(error) == AcpAuthRequired;
+    if (sent.call == Call::Resume && !signIn) {
+        // 앞 대화가 없어졌다. 새로 시작하면 이번 말에는 답할 수 있다.
+        auto told = signals.Put(AgentChatSignalKind::Problem, {}, AgentChatFault::Forgot);
+        return told ? OpenSession(Call::Create, out) : told;
+    }
+
+    prompting_ = false;
+    if (auto withdrawn = Withdraw(signals); !withdrawn) {
+        return withdrawn;
+    }
+
     auto finished =
         signals.Add(AgentChatSignalKind::Finished, AgentChatTextOf(error.Find("message")));
     if (!finished) {
@@ -371,74 +495,155 @@ Result<void> AgentChatAcpDialect::ReadError(JsonValue error, AgentChatSignalWrit
 
     finished.Value()->fault = signIn ? AgentChatFault::SignIn : AgentChatFault::Reported;
     // 로그인은 다시 띄워야 읽는 에이전트가 있다. 시작하지 못한 것도 처음부터 다시 한다.
-    finished.Value()->restart = signIn || phase_ != Phase::Ready;
-    if (finished.Value()->restart) {
-        phase_ = Phase::Closed;
+    finished.Value()->restart = signIn || !ready_;
+    return Result<void>::Success();
+}
+
+Result<void> AgentChatAcpDialect::ReadChosen(const Sent& sent, JsonValue result,
+                                             AgentChatSignalWriter& signals) noexcept {
+    Result<void> read = Result<void>::Success();
+    if (const JsonValue all = result.Find("configOptions"); all.IsArray()) {
+        read = AgentChatReadAcpOptions(all, options_);
+    } else if (AgentChatOption* option = FindOption(options_, sent.option.View());
+               option != nullptr) {
+        read = option->current.TryAssign(sent.value.View());
     }
 
-    return Result<void>::Success();
+    if (read) {
+        read = PutOptions(signals);
+    }
+
+    return read ? signals.Put(AgentChatSignalKind::OptionSet, sent.option.View()) : read;
 }
 
 Result<void> AgentChatAcpDialect::ReadUpdate(JsonValue update,
                                              AgentChatSignalWriter& signals) noexcept {
     const StringView kind = AgentChatTextOf(update.Find("sessionUpdate"));
-    if (kind == "agent_message_chunk") {
-        const StringView text = AgentChatTextOf(update.Find("content").Find("text"));
-        return text.IsEmpty() ? Result<void>::Success()
-                              : signals.Put(AgentChatSignalKind::Fragment, text);
+    if (kind == "config_option_update") {
+        const auto read = AgentChatReadAcpOptions(update.Find("configOptions"), options_);
+        configures_ = true;
+        return read ? PutOptions(signals) : read;
     }
 
-    return kind == "tool_call" ? signals.Put(AgentChatSignalKind::Tool, TitleOf(update))
-                               : Result<void>::Success();
+    if (kind == "current_mode_update") {
+        AgentChatOption* mode = FindOption(options_, "mode");
+        const auto read =
+            mode != nullptr
+                ? mode->current.TryAssign(AgentChatTextOf(update.Find("currentModeId")))
+                : Result<void>::Success();
+        return read ? PutOptions(signals) : read;
+    }
+
+    if (kind == "session_info_update") {
+        const StringView title = AgentChatTextOf(update.Find("title"));
+        return title.IsEmpty() ? Result<void>::Success()
+                               : signals.Put(AgentChatSignalKind::Title, title);
+    }
+
+    // 대화를 이을 때 지난 말을 다시 보내는 에이전트가 있다. 화면에는 이미 있다.
+    if (replaying_) {
+        return Result<void>::Success();
+    }
+
+    if (kind == "agent_message_chunk" || kind == "agent_thought_chunk") {
+        const StringView text = AgentChatTextOf(update.Find("content").Find("text"));
+        const auto fragment = kind == "agent_message_chunk" ? AgentChatSignalKind::Fragment
+                                                            : AgentChatSignalKind::ThoughtFragment;
+        return text.IsEmpty() ? Result<void>::Success() : signals.Put(fragment, text);
+    }
+
+    if (kind == "tool_call" || kind == "tool_call_update") {
+        AgentChatTool tool(allocator_);
+        const auto read = AgentChatReadAcpTool(update, tool);
+        return read ? signals.PutTool(Move(tool)) : read;
+    }
+
+    if (kind == "plan") {
+        auto added = signals.Add(AgentChatSignalKind::Plan, {});
+        return added ? AgentChatReadAcpPlan(update.Find("entries"), added.Value()->steps)
+                     : Result<void>::Failure(added.Error());
+    }
+
+    if (kind == "usage_update") {
+        auto added = signals.Add(AgentChatSignalKind::Usage, {});
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        added.Value()->contextUsed = AgentChatCountOf(update.Find("used"));
+        added.Value()->contextSize = AgentChatCountOf(update.Find("size"));
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> AgentChatAcpDialect::ReadPermission(JsonValue root, AgentChatSignalWriter& signals,
                                                  StringBuilderBase& out) noexcept {
     const JsonValue params = root.Find("params");
-    const JsonValue options = params.Find("options");
-    Request request(allocator_);
-    StringBuilder<64> id(allocator_);
-    JsonWriter json(id, JsonWriterOptions{.mode = JsonNumberMode::Preserve, .compact = true});
-    static_cast<void>(json.Value(root.Find("id")));
-    Result<void> read = json.Finish();
+    const JsonValue call = params.Find("toolCall");
+    AgentChatRequest request(allocator_);
+    AgentChatTool tool(allocator_);
+    String key(allocator_);
+    auto read = AgentChatWriteExact(root.Find("id"), request.key);
     if (read) {
-        read = request.id.TryAssign(id.View().TrimAscii());
+        read = AgentChatReadAcpAnswers(params.Find("options"), request.answers);
+    }
+
+    if (read && (!prompting_ || request.answers.IsEmpty())) {
+        // 묻지 않은 차례의 허락이거나 고를 것이 없다.
+        return Reply(request.key.View(), {}, out);
+    }
+
+    if (read) {
+        read = AgentChatReadAcpTool(call, tool);
+    }
+
+    if (read) {
+        read = key.TryAssign(request.key.View());
+    }
+
+    if (read) {
+        read = asked_.TryPushBack(Move(key));
     }
 
     if (!read) {
         return read;
     }
 
-    if (awaited_ == 0 || !options.IsArray() || options.Size() == 0) {
-        // 묻지 않은 차례의 허락이거나 고를 것이 없다.
-        return Reply(request, {}, out);
+    read = request.tool.TryAssign(tool.id.View());
+    if (read) {
+        read = request.title.TryAssign(tool.title.IsEmpty() ? tool.name.View()
+                                                            : tool.title.View());
     }
 
-    auto added = signals.Add(AgentChatSignalKind::Permission, TitleOf(params.Find("toolCall")));
-    if (!added) {
-        return Result<void>::Failure(added.Error());
+    if (tool.kind == AgentChatToolKind::Command) {
+        request.kind = AgentChatRequestKind::Command;
+        // 명령줄을 따로 주지 않으면 제목이 명령줄이다.
+        if (read) {
+            read = request.detail.TryAssign(tool.subject.IsEmpty() ? tool.title.View()
+                                                                   : tool.subject.View());
+        }
+    } else if (AgentChatTextOf(call.Find("kind")) == "switch_mode") {
+        request.kind = AgentChatRequestKind::Plan;
+        request.detail = Move(tool.output);
+    } else if (!tool.files.IsEmpty()) {
+        request.kind = AgentChatRequestKind::FileEdit;
+        request.files = Move(tool.files);
+    } else {
+        request.detail = Move(tool.input);
     }
 
-    AgentChatSignal& signal = *added.Value();
-    for (usize index = 0; read && index < options.Size(); ++index) {
-        const JsonValue option = options.At(index);
-        String name(allocator_);
-        String chosen(allocator_);
-        read = name.TryAssign(AgentChatTextOf(option.Find("name")));
+    // 도구를 먼저 알리지 않고 허락부터 묻는 에이전트가 있다.
+    if (read && request.kind != AgentChatRequestKind::Plan) {
+        AgentChatTool shown(allocator_);
+        read = AgentChatReadAcpTool(call, shown);
+        shown.state = AgentChatToolState::Waiting;
         if (read) {
-            read = chosen.TryAssign(AgentChatTextOf(option.Find("optionId")));
-        }
-
-        if (read) {
-            read = signal.options.TryPushBack(Move(name));
-        }
-
-        if (read) {
-            read = request.options.TryPushBack(Move(chosen));
+            read = signals.PutTool(Move(shown));
         }
     }
 
-    return read ? requests_.TryPushBack(Move(request)) : Move(read);
+    return read ? signals.Ask(Move(request)) : read;
 }
 
 } // namespace rocks::editor

@@ -1,0 +1,35 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <Core/Text/String.h>
+
+namespace rocks::editor {
+
+enum class AgentChatAttachmentKind : uint8 {
+    Actor,
+    Asset,
+    File,
+    Image,
+    Log,
+    Element // 에디터 화면의 요소다(F1)
+};
+
+// 말에 붙인 것 하나다. 화면에는 name이 칩으로 보이고 에이전트에게는 detail이 간다.
+struct AgentChatAttachment {
+    explicit AgentChatAttachment(Allocator& allocator) noexcept
+        : name(allocator), detail(allocator), image(allocator) {
+    }
+
+    Result<AgentChatAttachment> TryClone(Allocator& allocator) const noexcept;
+
+    String name;
+    // 문맥의 한 줄이다(예: "selected #12 Lamp:PointLightActor"). 제어 문자가 없다.
+    String detail;
+    // Image의 PNG다.
+    Array<uint8> image;
+    AgentChatAttachmentKind kind = AgentChatAttachmentKind::Actor;
+};
+
+} // namespace rocks::editor
