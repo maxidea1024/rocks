@@ -2408,7 +2408,7 @@ Vec2 WindowBottomRight(const Element& element) noexcept {
     return element.GetGeometry().layout.Apply(element.GetGeometry().size);
 }
 
-bool Near(float left, float right) noexcept {
+bool SameEdge(float left, float right) noexcept {
     return math::Abs(left - right) <= RowTolerance;
 }
 
@@ -2487,7 +2487,7 @@ TEST(ToolElements_PropertyGridWarningAlignsWithTheName) {
         REQUIRE(warning);
         const Element* icon = FindElementBefore(*row, *warning);
         REQUIRE(icon);
-        CHECK(Near(WindowTopLeft(*icon).x, WindowTopLeft(*row->NameLabel()).x));
+        CHECK(SameEdge(WindowTopLeft(*icon).x, WindowTopLeft(*row->NameLabel()).x));
     }
 
     CHECK(bench.PropertyRow(NotesKey)->EditCondition());
@@ -2498,11 +2498,11 @@ TEST(ToolElements_PropertyGridWarningAlignsWithTheName) {
     CHECK(indents[0]->GetGeometry().size.x > 0);
     CHECK(indents[0]->GetGeometry().size.x == indents[1]->GetGeometry().size.x);
     CHECK(!indents[0]->IsContinued() && indents[1]->IsContinued());
-    CHECK(Near(WindowTopLeft(*indents[0]).x, WindowTopLeft(*indents[1]).x));
-    CHECK(Near(WindowTopLeft(*indents[0]).y, WindowTopLeft(*deep).y));
-    CHECK(Near(WindowBottomRight(*indents[0]).y, WindowTopLeft(*indents[1]).y));
-    CHECK(Near(WindowBottomRight(*indents[1]).y,
-               WindowBottomRight(*deep).y - PropertyGridRowSeparator));
+    CHECK(SameEdge(WindowTopLeft(*indents[0]).x, WindowTopLeft(*indents[1]).x));
+    CHECK(SameEdge(WindowTopLeft(*indents[0]).y, WindowTopLeft(*deep).y));
+    CHECK(SameEdge(WindowBottomRight(*indents[0]).y, WindowTopLeft(*indents[1]).y));
+    CHECK(SameEdge(WindowBottomRight(*indents[1]).y,
+                   WindowBottomRight(*deep).y - PropertyGridRowSeparator));
     bench.app.Shutdown();
 }
 
@@ -2548,7 +2548,7 @@ TEST(ToolElements_PropertyGridWarningShowsOnEveryRowShape) {
     REQUIRE(warning);
     const Element* icon = FindElementBefore(*bias, *warning);
     REQUIRE(icon);
-    CHECK(Near(WindowTopLeft(*icon).x, WindowTopLeft(*bench.source.wholeRow).x));
+    CHECK(SameEdge(WindowTopLeft(*icon).x, WindowTopLeft(*bench.source.wholeRow).x));
     CHECK(WindowTopLeft(*warning).y >= WindowBottomRight(*bench.source.wholeRow).y);
 
     Element* category = grid.RowElement(TransformKey);
