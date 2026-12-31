@@ -338,6 +338,97 @@ TEST(EditorAssetSource_PreviewCopyIsSeparateAsset) {
     CHECK(CookEdited(scene, sink) != nullptr);
 }
 
+// 사본이 거둬져 끝난 handle인지다.
+bool IsCancelled(EditedScene& scene, AssetPrepareHandle handle) noexcept {
+    const AssetPrepareStatus status = scene.rig.client->Status(handle);
+    return status.state == AssetPrepareState::Failed && status.error == ErrorCode::Cancelled &&
+           status.diagnostic.code == AssetDiagnosticCode::None &&
+           status.diagnostic.asset == FixedId(PreviewId);
+}
+
+// 거둔 사본의 남은 준비(EPS22): 기다리던 것은 Cancelled로 끝나고 다음 Tick도 MissingFile로 바꾸지
+// 않는다. 끝난 준비와 원본의 준비는 그대로고, 같은 id로 다시 두면 옛 handle이 남아 있어도 준비된다.
+TEST(EditorAssetSource_ClearedPreviewCancelsPendingPrepares) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SourceLogs logs;
+    EditedScene scene(env, "source-preview-cancel");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.rig.Open(scene.thread.Config()));
+    EditorAssetSource& source = *scene.rig.source;
+    REQUIRE(scene.SetPreview(PreviewCopy));
+    TestSink sink(env.allocator);
+    const AssetPrepareHandle done = CookOnThread(scene.rig, PreviewId);
+    REQUIRE(done.generation != 0);
+    REQUIRE(scene.rig.client->Pump(sink, AssetPrepareWork::Deliver));
+    REQUIRE(IsReady(*scene.rig.client, done));
+
+    REQUIRE(scene.SetPreview(NextPreviewCopy));
+    logs.Clear();
+    auto waiting = scene.rig.client->Begin(FixedId(PreviewId), LoadPriority::Normal);
+    auto original = scene.rig.client->Begin(FixedId(EditedId), LoadPriority::Normal);
+    REQUIRE(waiting && original);
+    REQUIRE(source.ClearEditedCopy(FixedId(PreviewId)));
+    CHECK(IsCancelled(scene, waiting.Value()));
+    CHECK(IsReady(*scene.rig.client, done));
+    CHECK(scene.rig.client->Status(original.Value()).state == AssetPrepareState::Pending);
+
+    // 놓지 않은 handle이 있는 채로 준비가 돈다: 첫 Tick은 거둔 사본의 기록을 쿠킹 없이 끝내고,
+    // 둘째가 원본의 일을 넘긴다.
+    REQUIRE(source.Tick());
+    REQUIRE(source.Tick());
+    REQUIRE(HarvestThreadJob(source));
+    REQUIRE(scene.rig.client->Pump(sink, AssetPrepareWork::Deliver));
+    CHECK(IsReady(*scene.rig.client, original.Value()));
+    CHECK(IsCancelled(scene, waiting.Value()));
+    CHECK(logs.Count(LogLevel::Error, "", "") == 0);
+
+    // 닫았다가 다시 연 것이다.
+    REQUIRE(scene.SetPreview(PreviewCopy));
+    CHECK(CookEdited(scene, sink, PreviewId) != nullptr);
+    CHECK(IsCancelled(scene, waiting.Value()));
+    scene.rig.client->Release(waiting.Value());
+    scene.rig.client->Release(original.Value());
+    scene.rig.client->Release(done);
+}
+
+// 일이 도는 동안 거둠: gate에 멈춘 일의 handle도 그 자리에서 Cancelled고, 일이 끝나도 되살아나지
+// 않는다. 편집본을 지운 준비는 끝내지 않는다(저장된 파일로 이어진다).
+TEST(EditorAssetSource_ClearedPreviewCancelsRunningPrepare) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SourceLogs logs;
+    EditedScene scene(env, "source-preview-running");
+    REQUIRE(scene.ready);
+    PrepareGate gate;
+    REQUIRE(scene.rig.Open(scene.thread.Config()));
+    PrepareGateGuard openGate(gate);
+    EditorAssetSource& source = *scene.rig.source;
+    REQUIRE(scene.SetPreview(PreviewCopy));
+    REQUIRE(scene.SetCopy(FirstCopy));
+    logs.Clear();
+    scene.thread.processor.Arm(1, &gate);
+    auto running = scene.rig.client->Begin(FixedId(PreviewId), LoadPriority::High);
+    auto edited = scene.rig.client->Begin(FixedId(EditedId), LoadPriority::Low);
+    REQUIRE(running && edited);
+    REQUIRE(source.Tick());
+    REQUIRE(gate.entered.Wait() == platform::WaitResult::Signaled);
+    REQUIRE(source.ClearEditedCopy(FixedId(PreviewId)));
+    REQUIRE(source.ClearEditedCopy(FixedId(EditedId)));
+    CHECK(IsCancelled(scene, running.Value()));
+    CHECK(scene.rig.client->Status(edited.Value()).state == AssetPrepareState::Pending);
+    gate.release.Signal();
+    REQUIRE(HarvestThreadJob(source));
+    REQUIRE(HarvestThreadJob(source));
+    TestSink sink(env.allocator);
+    REQUIRE(scene.rig.client->Pump(sink, AssetPrepareWork::Deliver));
+    CHECK(IsCancelled(scene, running.Value()));
+    CHECK(IsReady(*scene.rig.client, edited.Value()));
+    CHECK(logs.Count(LogLevel::Error, "", "") == 0);
+    scene.rig.client->Release(running.Value());
+    scene.rig.client->Release(edited.Value());
+}
+
 // 원본과 타입이 다른 미리보기 사본(함수를 보이는 머티리얼 — MaterialEditor 15.6절): 원본은 쿠킹
 // 대상이 아닌 편집기 전용 에셋이어도 사본은 자기 타입으로 준비된다.
 TEST(EditorAssetSource_PreviewCopyHasOwnType) {

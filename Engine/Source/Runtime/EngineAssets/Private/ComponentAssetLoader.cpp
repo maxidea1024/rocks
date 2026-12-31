@@ -228,6 +228,11 @@ void ComponentAssetLoader::KeepCurrentVersion(const ComponentAssetReady& ready,
 
 void ComponentAssetLoader::ReportFailedVersion(const Entry& entry, ErrorCode error,
                                                const char* reason) const noexcept {
+    // 그만둔 새 판은 실패가 아니다.
+    if (error == ErrorCode::Cancelled) {
+        return;
+    }
+
     Log::Error(LogComponentAssetLoader,
                "The new version of asset {Asset} could not be {Reason}: {Error}; components keep "
                "the current version",

@@ -238,6 +238,11 @@ void MaterialRenderCache::OnReady(AssetId material, uint64 serial,
 
     version->info.state = MaterialRenderState::Failed;
     version->info.error = lease.Error();
+    // 그만둔 로드는 실패가 아니다(거둔 미리보기 사본).
+    if (lease.Error() == ErrorCode::Cancelled) {
+        return;
+    }
+
     if (version == entry->next.Get()) {
         // 실패한 새 판은 다음 Update가 지운다(여기는 그 티켓의 callback 안이다).
         Log::Error(LogMaterialRenderCache,

@@ -100,13 +100,14 @@ bool EditorCookTargetHas(const CookTargetSet& targets, AssetId asset) noexcept {
     return at < view.Size() && view[at].id == asset;
 }
 
-// 쿠킹 1단계: 기록에 붙은 handle의 에셋을 뿌리로 모은다. 색인에 없거나 같은 id 파일이 둘이거나
+// 쿠킹 1단계: 기록에 붙은 handle의 에셋을 뿌리로 모은다. 이미 실패한 handle(거둔 미리보기 사본의
+// Cancelled — 22.10절 EPS22)은 건너뛴다. 색인에 없거나 같은 id 파일이 둘이거나
 // EditorOnly 클래스가 된 에셋의 handle만 실패로 둔다. 오류: 그 밖의 조회 오류, 할당 실패.
 Result<void> CollectEditorCookRoots(EditorAssetSource::Impl& impl, uint32 recordIndex,
                                     Array<AssetId>& ids) noexcept {
     const EditorAssetSourceConfig& config = impl.config;
     for (EditorPrepareHandleSlot& slot : impl.handles) {
-        if (!slot.live || slot.record != recordIndex) {
+        if (!slot.live || slot.record != recordIndex || slot.error != ErrorCode::None) {
             continue;
         }
 
