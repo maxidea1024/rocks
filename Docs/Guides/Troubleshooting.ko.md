@@ -183,6 +183,7 @@
 | macOS에서 입력기로 글자를 확정하다가 프로그램이 멈춘다 | 8.22 |
 | 깨진 참조를 가진 객체를 지웠는데도 에셋 저장이 `MissingDependency`로 거부된다 | 8.23 |
 | 액터나 하위 객체의 삭제를 실행 취소해도 가끔 되살아나지 않거나, 지운 객체가 파일에 남는다 | 8.24 |
+| 에셋을 임포트하거나 복제하거나 새로 만들면 열려 있던 모든 창의 실행 취소 기록이 사라진다 | 8.25 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
 
@@ -1328,6 +1329,14 @@
 - **확인한 방법:** 코드를 읽고 찾았다. 시험 `SubobjectEdit_UndoDuringDeferredReclaim`과 `SubobjectEdit_FailedRestoreRecovers`를 더했다. 두 시험은 아직 실행하지 않았다.
 - **고침:** `HasRunningReclaim`이 참이면 되살리기 전에 회수를 끝낸다. 객체가 있는지는 적용할 때마다 다시 본다.
 - **스펙:** [RocksStrata 63.3절](../Design/RocksStrata/63-AssetSubobjects.ko.md)
+
+### 8.25 에셋을 임포트하거나 복제하거나 새로 만들면 열려 있던 모든 창의 실행 취소 기록이 사라진다
+
+- **증상:** 에셋 창에서 값을 고친 뒤 다른 에셋을 임포트, 복제, 고급 복사하거나 새로 만든다. 그러면 고친 창에서 실행 취소를 할 수 없다. 에셋 창이나 레벨을 열다가 실패해도 같다.
+- **원인:** 이 동작들은 패키지를 잠깐 열었다가 닫는다. 닫을 때 부른 `Close`와 `CloseOpened`가 닫기 guard(`AssetEditing`)에 알리고, guard는 무엇이 닫히든 실행 취소 기록을 모두 비운다.
+- **확인한 방법:** 코드를 읽고 찾았다. 시험 `AssetUndoKept_*` 넷과 `EditorPackageSave_DiscardOpened`, `EditorPackageSave_OpenedPackages`를 더했다. 이 시험들은 아직 실행하지 않았다.
+- **고침:** 한 호출이 연 패키지는 범위 객체 `OpenedPackages`가 닫는다. 이 객체는 guard에 묻지 않는 `DiscardOpened`를 부른다. 사용자가 볼 수 있는 패키지를 닫을 때는 지금처럼 묻는다. 임포트가 열려 있던 에셋을 직접 고쳤을 때는 앞의 기록이 맞지 않으므로 기록을 비운다(`OnContentReplaced`).
+- **스펙:** [RocksStrata 19.5절](../Design/RocksStrata/19-EditDocuments.ko.md)
 
 ## 3. 항목을 더하는 방법
 

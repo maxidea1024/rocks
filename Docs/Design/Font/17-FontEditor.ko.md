@@ -94,7 +94,7 @@ UT4f2가 올리는 것은 종류 둘과 `FontFaceEditor`, 그 명령 셋과 메�
 - 이름(`InlineEditableText`)은 그 entry의 글꼴로 그린다(UE와 같다. 읽지 못하는 face면 셸 글꼴): 빈 이름·"None"과 같은 typeface 안의 같은 이름은 까닭을 보이고 거절한다. 이름 비교는 `Name`의 비교(대소문자 무시)다.
 - 에셋 칸(`InspectorObjectEntryBox`, `FontFace`만). 바꾸면 하위 face 번호는 0이 된다(UE와 같다). 비울 수 있다.
 - 파일 고르기: 글꼴 파일 하나를 고른다(처음 폴더는 마지막으로 쓴 폴더) → 새 FontFace를 둘 곳을 묻는다(처음 폴더는 이 Font의 폴더. `/Engine` 글꼴이면 `/Game`. 이름은 파일 이름) → `EditorAssetSession::Import`로 가져온다(임포터는 `FontFaceImporter`, 옵션은 `createFont = No`) → entry에 넣고 → 그 FontFace 창을 연다. 가져오기는 새 파일이라 실행 취소되지 않고, entry에 넣는 것만 undo 하나다(UE와 같다).
-  - 지금 임포트는 열린 모든 창의 undo 기록을 지운다. `AssetServiceImport.cpp`의 끝 정리가 스스로 연 패키지를 닫을 때 `set_.CloseOpened`를 부르고, 그 guard가 `History().Reset()`을 부르기 때문이다. 스스로 열었고 고치지 않은 패키지는 `CloseTemporary`로 닫게 고친다. 이 화면만의 문제가 아니라 모든 임포트의 결함이다.
+  - 임포트는 열린 모든 창의 undo 기록을 지웠다. 끝 정리가 스스로 연 패키지를 닫을 때 닫기 guard를 거치는 `CloseOpened`를 불렀기 때문이다. 복제와 새 에셋 만들기도 같았다. UT4f4가 묻지 않고 닫는 `DiscardOpened`로 모두 고친다([RocksStrata 19.5절](../RocksStrata/19-EditDocuments.ko.md)).
 - 하위 face 콤보: face의 하위 face가 둘 이상일 때만 보인다. 줄은 `N: <family> <style>`이다. 이름은 원본에서 읽어 face의 자료마다 한 번 만든다(4.2절 — 저장하지 않는다). 읽지 못하면 번호만 보인다.
 - 삭제 단추. 기본 typeface의 마지막 entry도 지울 수 있다(UE와 같다. 검사가 알린다).
 - "Add Font" 칸: 이름 "Font"(쓰고 있으면 `Font_2`부터)로 더하고 바로 이름을 고치게 한다.
@@ -255,7 +255,7 @@ face가 entry 안에서는 멀쩡해도 face 자신이 잘못일 수 있다(`Val
 | 모듈 | 바뀌는 것 | 맡은 세션 |
 |---|---|---|
 | `EditorBackend` | [63장](../RocksStrata/63-AssetSubobjects.ko.md), `ReimportOpen`의 전환 인자(17.6절), undo된 첫 임포트의 새 패키지를 저장 목록에서 빼기 | UI(63장은 Strata가 맡김, 2026-12-31) |
-| `AssetDatabase` | 임포터를 지정한 첫 임포트, 임포트가 스스로 연 패키지를 `CloseTemporary`로 닫기(17.5절), 끊긴 참조의 자리(63.3절) | UI |
+| `AssetDatabase` | 임포터를 지정한 첫 임포트, 임포트가 스스로 연 패키지를 undo 기록을 지우지 않고 닫기(17.5절), 끊긴 참조의 자리(63.3절) | UI |
 | `Core` | `Core/Text/UnicodeBlocks.h` | UI |
 | `TextLayout` | 고정 래스터(17.9절 3) | UI |
 | `Font` | `MakeFontFaceDesc`, 거리장 묶음의 `ShowIf` | UI |
@@ -272,7 +272,7 @@ face가 entry 안에서는 멀쩡해도 face 자신이 잘못일 수 있다(`Val
 | UT4f1 | 글꼴 쪽 준비: 블록 표, 고정 래스터, `MakeFontFaceDesc`, `preview.text` | 17.14절 1–3 |
 | UT4f2 | `EditorFont` 모듈, 종류 옮기기, FontFace 창, FontFace의 첫 임포트 | 17.14절 4·5, 스냅샷 |
 | UT4f3 | 63장 AS1a | 63.5절 시험 |
-| UT4f4 | 셸과 에셋 쪽 준비: 창 내용 다시 만들기, 딸린 패키지, 끌기 취소, `CloseTemporary`, `ReimportOpen`의 전환 인자, 재임포트 옵션 | 17.14절 6 |
+| UT4f4 | 셸과 에셋 쪽 준비: 창 내용 다시 만들기, 딸린 패키지, 끌기 취소, 임포트·복제·만들기 뒤에도 남는 undo 기록, `ReimportOpen`의 전환 인자, 재임포트 옵션 | 17.14절 6 |
 | UT4f5 | Font 창(On Demand), 조합 글꼴 패널, Preview, 검사 표시 | 17.14절 7·8, 스냅샷 |
 | UT4f6 | Prebaked: Texture Pages, 페이지 파일, 종류 바꾸기, Bake Settings, Prebaked Preview | 17.14절 9, 스냅샷 |
 | UT4f7 | 썸네일, self-test 검사, 문서 | 17.14절 10 |
@@ -290,7 +290,7 @@ face가 entry 안에서는 멀쩡해도 face 자신이 잘못일 수 있다(`Val
    - 창 내용 다시 만들기: 배치가 variant마다 남음, 문서와 undo 기록이 그대로임, 처리기 안에서 청해도 안전함, 공장이 실패하면 창이 닫힘.
    - 딸린 패키지: Save가 함께 저장, 닫기 물음이 셈.
    - 끌기 도중 창을 닫으면 앞 값으로 돌아가고 열린 끌기가 없음.
-   - 임포트한 뒤에도 다른 창의 undo 기록 수가 그대로임. 고친 패키지는 닫지 않음.
+   - 임포트·복제·만들기 뒤에도 다른 창의 undo 기록 수가 그대로임. 임포트가 열린 에셋을 고쳤으면 기록이 비워짐.
    - 전환 인자: 첫 임포트, 같은 임포터의 기록, 다른 임포터의 기록 거부, 앞뒤 편집의 실패가 모두 취소, undo 하나.
    - 첫 임포트를 undo한 뒤 "모두 저장"이 페이지 파일을 만들지 않고, redo한 뒤에는 만듦.
 7. **조합 패널**: 17.5절의 편집마다 값, undo·redo, 거래 제목, 한 번에 undo 하나. 이름 거절 셋. "Sub-Font Family #1"을 그대로 확정하면 빈 이름. 칸의 수가 그대로인 편집 뒤 키 초점과 스크롤이 남음. 이름을 고치는 동안 undo로 목록이 바뀌면 버림. 구간의 글자 칸에 U+1F600, 결합 문자 둘이 든 글, 빈 글, `0x110000`. Cultures의 빈 항목과 중복. 보조 typeface를 지우고 저장한 파일에 그 객체가 없음. 다른 창이 고친 것이 패널에 나옴.
