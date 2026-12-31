@@ -62,6 +62,9 @@ struct VirtualShadowTraceQuery {
     // 광선이 떠나는 점(셰이더의 원점에서 잰 cm)과 그 면의 법선이다.
     float3 position;
     float3 normal;
+    // 카메라에서 화면의 표면까지의 거리(cm)다. 방향광의 단계는 이것으로 고른다. position은 법선 쪽으로 민 점이라, 그
+    // 거리로 고르면 화소가 요청한 단계와 어긋날 수 있다.
+    float surfaceDistance;
     // 광선의 앞부분에서 건너뛰는 거리(cm)다.
     float push;
     // 투과하는 표면이 얼룩지지 않게 넓히는 광원의 크기(sin)다. 0이면 넓히지 않는다.
@@ -203,10 +206,11 @@ VirtualShadowTraceResult TraceDirectionalVirtualShadow(uint firstMap, float3 toL
         return result;
     }
 
-    // 시작점에서 단계를 고르고, 그 자리에 페이지가 없으면 성긴 단계로 옮긴다. 광선 전체를 그 단계에서 따라간다.
+    // 화면의 표면에서 단계를 고르고, 시작점에 페이지가 없으면 성긴 단계로 옮긴다. 광선 전체를 그 단계에서 따라간다.
     const VirtualShadowPageMap first = LoadVirtualShadowMap(firstMap);
-    uint map = SelectVirtualShadowMap(firstMap, first, ForwardLightKindDirectional, query.position, query.position,
-                                      VirtualShadowAnyLevel);
+    const bool orthographicView = (first.flags & VirtualShadowMapOrthographicView) != 0u;
+    uint map = firstMap + VirtualShadowClipmapStep(firstMap, first.stepsLeft, query.surfaceDistance, orthographicView,
+                                                   VirtualShadowAnyLevel);
     VirtualShadowClipRows projection = LoadVirtualShadowClipRows(map);
     VirtualShadowPoint anchor = ProjectToVirtualShadow(projection, true, query.position);
     if (!anchor.inside) {
@@ -233,11 +237,8 @@ VirtualShadowTraceResult TraceDirectionalVirtualShadow(uint firstMap, float3 toL
     ray.anchor = float3(anchor.texel, anchor.depth);
 
     // 흩뜨리는 폭이 거리에 따라 매끄럽게 바뀌어 단계의 경계가 보이지 않는다. 직교 화면의 치우침은 화소 크기에 맞는 단계다.
-    const float cameraDistance = length(query.position);
     const float bias = LoadVirtualShadowMapFloat(firstMap, VirtualShadowMapBias);
-    const bool orthographicView = (first.flags & VirtualShadowMapOrthographicView) != 0u;
-    const float ditherWidth =
-        orthographicView ? exp2(bias - float(data.level)) : cameraDistance * exp2(bias - float(data.level));
+    const float ditherWidth = (orthographicView ? 1.0 : query.surfaceDistance) * exp2(bias - float(data.level));
     const float slopeLimit = VirtualShadowMaxDitherSlope / float(VirtualShadowMapTexels);
     const float2 slope = clamp(
         VirtualShadowDepthSlope(projection, true, 0u, query.position - projection.origin, query.normal), -slopeLimit,
@@ -246,7 +247,7 @@ VirtualShadowTraceResult TraceDirectionalVirtualShadow(uint firstMap, float3 toL
     const float widened = data.mask != VirtualShadowNone ? min(query.widenedSinRadius, VirtualShadowMaskedSinRadius)
                                                          : query.widenedSinRadius;
     const float radius = max(sinRadius, widened);
-    const float reach = VirtualShadowDirectionalRayScale * cameraDistance;
+    const float reach = VirtualShadowDirectionalRayScale * query.surfaceDistance;
     float3 tangent;
     float3 bitangent;
     BuildOrthonormalBasis(toLight, tangent, bitangent);

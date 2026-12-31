@@ -32,6 +32,7 @@
 #include <Renderer/VirtualShadowMeshReference.h>
 #include <Renderer/VirtualShadowPageReference.h>
 #include <Renderer/VirtualShadowPagesGpu.h>
+#include <Renderer/VirtualShadowTables.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <Shared/GpuSceneLayout.h>
@@ -530,7 +531,8 @@ void MeshRun::CompareList() noexcept {
 }
 
 // 변하는 물체가 이번에 그려진 페이지에는 표시가 있고, 그런 물체가 닿지 않는 페이지에는 없다. 받는
-// 곳 mask로 매 프레임 다시 그리는 맵에는 늘 없다.
+// 곳 mask로 매 프레임 다시 그리는 맵에는 늘 없다. 이번에 요청하지 않은 페이지는 그린 창 안에 있어도
+// 그려지지 않고, 지역 광원은 지난 표시도 푼다(다시 요청되면 새로 그린다).
 void MeshRun::CompareStale() noexcept {
     // 물체의 상자는 구를 감싸고 돌아가 있다. 그 상자를 감싸는 구의 배율이고, 여유는 texel이다.
     constexpr double BoxRadius = 1.7321;
@@ -551,8 +553,10 @@ void MeshRun::CompareStale() noexcept {
         const uint32 y = state >> VirtualShadowRecordPageYShift & 0xffu;
         const uint32 mip = state >> VirtualShadowRecordMipShift & 0xfu;
         const render::VirtualShadowMap& map = maps[number];
-        const bool keepsMarks =
-            map.mask == VirtualShadowNone || render::HasVirtualShadowCoarsePages(map);
+        const bool keepsMarks = !render::CullsByVirtualShadowMask(map);
+        const uint32 cell = map.table + render::VirtualShadowMipOffset(map.firstMip, mip) +
+                            y * (VirtualShadowMapPages >> mip) + x;
+        const bool requested = (table_[cell] & VirtualShadowTableHere) != 0;
         bool drawn = false;
         for (const VirtualShadowMeshReferenceItem& item : expected_) {
             const uint32 word = item.window;
@@ -588,7 +592,7 @@ void MeshRun::CompareStale() noexcept {
         const bool stale = (state & VirtualShadowDynamicStale) != 0;
         stalePages_ += stale ? 1u : 0u;
         steadyPages_ += stale ? 0u : 1u;
-        missing += keepsMarks && drawn && !stale ? 1u : 0u;
+        missing += keepsMarks && requested && drawn && !stale ? 1u : 0u;
         extra += stale && (!keepsMarks || !isNear) ? 1u : 0u;
     }
 

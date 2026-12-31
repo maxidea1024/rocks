@@ -14,6 +14,8 @@
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/VirtualShadowCoarsePages.h>
 #include <Renderer/VirtualShadowDetail.h>
+#include <Renderer/VirtualShadowScreen.h>
+#include <Renderer/VirtualShadowSurfaceCells.h>
 
 namespace rocks::render {
 
@@ -536,6 +538,7 @@ Result<void> RendererVirtualShadows::CollectDraws(const VirtualShadowBuildInputs
     const PolyteRowSource& polyte = *inputs.polyte;
     const Span<const RenderViewResult> screens = inputs.views.Slice(0, inputs.screenViews);
     VirtualShadowCasters casters(*allocator_, scene, polyte, state);
+    Array<VirtualShadowSurfaceBox> surfaces(*allocator_);
     // 화면마다의 bin 집합이다.
     Array<PolyteBinSet> bins(*allocator_);
     for (usize number = 0; polyte.IsActive() && number < readers_.Size(); ++number) {
@@ -637,6 +640,21 @@ Result<void> RendererVirtualShadows::CollectDraws(const VirtualShadowBuildInputs
             !marked) {
             return marked;
         }
+
+        // 반투명은 화소가 켜지 못한 칸을 읽는다.
+        const RenderViewResult& result = inputs.views[view.viewIndex];
+        surfaces.Clear();
+        if (auto added = AppendTranslucentShadowBoxes(scene, *inputs.materials, result, surfaces);
+            !added) {
+            return added;
+        }
+
+        if (auto added = AppendVirtualShadowSurfaceCells(
+                maps, static_cast<uint32>(number), VirtualShadowScreenOf(result.view, settings_),
+                surfaces.View(), view.cells);
+            !added) {
+            return added;
+        }
     }
 
     return Result<void>::Success();
@@ -684,6 +702,7 @@ Result<void> RendererVirtualShadows::BuildFrame(const VirtualShadowBuildInputs& 
         view.polyteLights.Clear();
         view.polyteBins.Clear();
         view.marks.Clear();
+        view.cells.Clear();
     }
 
     if (auto updated = UpdateState(inputs, maps, entry.state); !updated) {

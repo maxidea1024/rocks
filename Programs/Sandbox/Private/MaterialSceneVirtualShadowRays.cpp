@@ -4,9 +4,12 @@
 
 #include <Core/Math/IntVector.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Math/MatrixFactory.h>
+#include <Core/Math/Quaternion.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Vector3.h>
 #include <Platform/PlatformMath.h>
+#include <Renderer/VirtualShadowDetail.h>
 #include <stdio.h>
 
 namespace sandbox {
@@ -69,6 +72,32 @@ constexpr VirtualShadowRayMethod TransmissionMethods[] = {
     VirtualShadowRayMethod::Once};
 constexpr uint32 MethodCount = 4;
 
+// ReceiverMask의 해 둘이다. 앞의 것만 받는 곳 mask를 쓴다.
+constexpr float MaskSunSines[] = {0.001f,
+                                  static_cast<float>(render::VirtualShadowMaxMaskSine * 1.05)};
+constexpr uint32 MaskSuns = 2;
+constexpr VirtualShadowRayMethod MaskMethods[] = {
+    VirtualShadowRayMethod::Unshadowed, VirtualShadowRayMethod::Once, VirtualShadowRayMethod::Rays};
+constexpr uint32 MaskMethodCount = 3;
+// 화면의 오른쪽 절반은 기운 바닥이다. 왼쪽 절반은 반투명 판이고, 그 아래의 가는 띠들이 페이지를
+// 요청한다. 띠 사이의 칸은 판의 상자만 켠다.
+constexpr Vec3d SlopeHalf(1000.0, 260.0, 5.0);
+constexpr Vec3d SlopeCenter(0.0, 235.0, -20.0);
+constexpr double SlopeDegrees = 35.0;
+constexpr Vec3d GlassHalf(1000.0, 230.0, 2.0);
+constexpr Vec3d GlassCenter(0.0, -240.0, 0.0);
+constexpr uint32 Strips = 9;
+constexpr Vec3d StripHalf(1000.0, 3.0, 2.0);
+constexpr double StripStep = 47.0;
+constexpr double StripHeight = -60.0;
+// 그림자를 드리우는 상자들이다. 기운 바닥의 가장 높은 곳보다 위에 있다.
+constexpr uint32 BlockRows = 4;
+constexpr uint32 BlockColumns = 5;
+constexpr uint32 Blocks = BlockRows * BlockColumns;
+constexpr Vec2d BlockStep(150.0, 170.0);
+constexpr double BlockHeight = 260.0;
+static_assert(2 + Strips + Blocks <= VirtualShadowRayMaxObjects);
+
 // 가운데 띠의 행이다. 카메라에서 바닥까지의 거리가 고르다.
 constexpr int32 FirstRow = 34;
 constexpr int32 LastRow = 86;
@@ -82,6 +111,11 @@ constexpr double AtlasTolerance = 0.08;
 constexpr double TransmissionMargin = 40.0;
 constexpr uint32 MinimumPartialColumns = 6;
 constexpr uint32 MaximumHardColumns = 2;
+
+// 두 해의 그림자를 견주는 값이다. 한 번 읽은 그림자는 같은 texel을 읽으므로 같다.
+constexpr double MaskTolerance = 0.01;
+// 광선은 그늘의 가장자리에서 해의 크기만큼 다르다. 둘레가 모두 이보다 어두운(밝은) 화소만 본다.
+constexpr double DarkShare = 0.05;
 
 constexpr double SumTolerance = 0.015;
 constexpr double SumOutliers = 0.005;
@@ -138,6 +172,45 @@ double TransmissionShare(uint32 light, double x, double y) noexcept {
 
 Mat4d Place(const Vec3d& half, const Vec3d& center) noexcept {
     return Mat4d::Scale(half * (1.0 / CubeHalf)) * Mat4d::Translation(center);
+}
+
+Mat4d PlateOf(VirtualShadowRayPart part) noexcept {
+    if (part == VirtualShadowRayPart::ManyLights) {
+        return Place(RingBoxHalf, Vec3d(0.0, 0.0, RingBoxHeight));
+    }
+
+    const double height =
+        part == VirtualShadowRayPart::Penumbra ? PenumbraPlateHeight : TransmissionPlateHeight;
+    return Place(PlateHalf, Vec3d(0.0, -PlateHalf.y, height));
+}
+
+VirtualShadowRayObject MaskObjectOf(uint32 index) noexcept {
+    if (index == 0) {
+        const Mat4d turn = MakeRotation(
+            Quatd::FromUnitAxisAngle(Vec3d(1.0, 0.0, 0.0), math::DegreesToRadians(SlopeDegrees)));
+        return {Mat4d::Scale(SlopeHalf * (1.0 / CubeHalf)) * turn * Mat4d::Translation(SlopeCenter),
+                VirtualShadowRayRole::Floor};
+    }
+
+    if (index == 1) {
+        return {Place(GlassHalf, GlassCenter), VirtualShadowRayRole::Translucent};
+    }
+
+    index -= 2;
+    if (index < Strips) {
+        return {Place(StripHalf, Vec3d(0.0, -StripStep * (index + 1), StripHeight)),
+                VirtualShadowRayRole::Floor};
+    }
+
+    index -= Strips;
+    const uint32 row = index % BlockRows;
+    const uint32 column = index / BlockRows;
+    // 크기와 높이를 조금씩 다르게 한다.
+    const double size = 14.0 + 5.0 * static_cast<double>((index * 3) % 5);
+    const Vec3d center((row - (BlockRows - 1) * 0.5) * BlockStep.x + 20.0 * (column % 2),
+                       (column - (BlockColumns - 1) * 0.5) * BlockStep.y + 15.0 * (row % 3),
+                       BlockHeight + 9.0 * static_cast<double>(index % 4));
+    return {Place(Vec3d(size, size * 1.4, 8.0), center), VirtualShadowRayRole::Caster};
 }
 
 const char* LightName(uint32 light) noexcept {
@@ -305,18 +378,77 @@ void CheckManyLights(const VirtualShadowRayImages& images, VirtualShadowRayCheck
           "scene VS every light keeps its own shadow when the screen mask is full");
 }
 
+// 해와 방법마다의 그림이다. 첫 그림은 광원이 없다.
+constexpr uint32 MaskImageOf(uint32 sun, uint32 method) noexcept {
+    return 1 + sun * MaskMethodCount + method;
+}
+
+void CheckReceiverMask(const VirtualShadowRayImages& images, VirtualShadowRayCheck check) noexcept {
+    // 해마다 그림자 없는 그림으로 나눈다. 해의 크기가 바꾸는 반사가 함께 지워진다.
+    const auto shareOf = [&images](uint32 sun, uint32 method, int32 x, int32 y) noexcept {
+        const double open = images.Light(MaskImageOf(sun, 0), x, y);
+        return open > 0.0 ? images.Light(MaskImageOf(sun, method), x, y) / open : 1.0;
+    };
+    // 화면의 절반(반투명 판, 기운 바닥)마다의 화소 수다.
+    uint32 shaded[2] = {};
+    uint32 inner[2] = {};
+    uint32 wrong = 0;
+    uint32 wrongRays = 0;
+    double largest = 0.0;
+    for (int32 y = 1; y < Size.y - 1; ++y) {
+        for (int32 x = 1; x < Size.x - 1; ++x) {
+            const uint32 half = x * 2 < Size.x ? 0u : 1u;
+            const double expected = shareOf(1, 1, x, y);
+            const double error = math::Abs(shareOf(0, 1, x, y) - expected);
+            shaded[half] += expected < 0.5 ? 1u : 0u;
+            wrong += error > MaskTolerance ? 1u : 0u;
+            largest = math::Max(largest, error);
+            double low = 1.0;
+            double high = 0.0;
+            for (int32 row = y - 1; row <= y + 1; ++row) {
+                for (int32 column = x - 1; column <= x + 1; ++column) {
+                    const double share = shareOf(1, 2, column, row);
+                    low = math::Min(low, share);
+                    high = math::Max(high, share);
+                }
+            }
+
+            const double rays = shareOf(0, 2, x, y);
+            const bool isDark = high < DarkShare;
+            const bool isLit = low > 1.0 - DarkShare;
+            inner[half] += isDark ? 1u : 0u;
+            wrongRays += (isDark && rays > 0.5) || (isLit && rays < 0.5) ? 1u : 0u;
+        }
+    }
+
+    printf("    scene VS receiver mask: %u + %u shaded pixels, %u differ from the shadows without "
+           "the mask, largest %.3f; with rays %u + %u in the dark, %u wrong\n",
+           shaded[0], shaded[1], wrong, largest, inner[0], inner[1], wrongRays);
+    const uint32 minimum = static_cast<uint32>(Size.x * Size.y) / 100;
+    check(shaded[0] >= minimum && shaded[1] >= minimum && inner[0] + inner[1] >= minimum,
+          "scene VS sees shadows on a slope and on a translucent plate");
+    check(wrong == 0, "scene VS the receiver mask keeps each shadow that is read once");
+    check(wrongRays == 0, "scene VS the receiver mask keeps each shadow that rays read");
+}
+
 } // namespace virtual_shadow_ray_scene
 
 const char* VirtualShadowRayPartName(VirtualShadowRayPart part) noexcept {
-    constexpr const char* Names[VirtualShadowRayParts] = {"penumbra", "transmission",
-                                                          "many lights"};
+    constexpr const char* Names[VirtualShadowRayParts] = {"penumbra", "transmission", "many lights",
+                                                          "receiver mask"};
     return Names[static_cast<usize>(part)];
 }
 
 uint32 VirtualShadowRayImageCount(VirtualShadowRayPart part) noexcept {
     using namespace virtual_shadow_ray_scene;
-    return part == VirtualShadowRayPart::ManyLights ? 2 + VirtualShadowRayMaxLights
-                                                    : 1 + BasicLights * MethodCount;
+    switch (part) {
+    case VirtualShadowRayPart::ManyLights:
+        return 2 + VirtualShadowRayMaxLights;
+    case VirtualShadowRayPart::ReceiverMask:
+        return 1 + MaskSuns * MaskMethodCount;
+    default:
+        return 1 + BasicLights * MethodCount;
+    }
 }
 
 VirtualShadowRayImage VirtualShadowRayImageOf(VirtualShadowRayPart part, uint32 index) noexcept {
@@ -334,6 +466,13 @@ VirtualShadowRayImage VirtualShadowRayImageOf(VirtualShadowRayPart part, uint32 
         return image;
     }
 
+    if (part == VirtualShadowRayPart::ReceiverMask) {
+        image.firstLight = (index - 1) / MaskMethodCount;
+        image.lightCount = 1;
+        image.method = MaskMethods[(index - 1) % MaskMethodCount];
+        return image;
+    }
+
     const uint32 method = (index - 1) % MethodCount;
     image.firstLight = (index - 1) / MethodCount;
     image.lightCount = 1;
@@ -342,20 +481,22 @@ VirtualShadowRayImage VirtualShadowRayImageOf(VirtualShadowRayPart part, uint32 
     return image;
 }
 
-Mat4d VirtualShadowRayFloor() noexcept {
+uint32 VirtualShadowRayObjectCount(VirtualShadowRayPart part) noexcept {
     using namespace virtual_shadow_ray_scene;
-    return Place(FloorHalf, Vec3d(0.0, 0.0, -FloorHalf.z));
+    return part == VirtualShadowRayPart::ReceiverMask ? 2 + Strips + Blocks : 2;
 }
 
-Mat4d VirtualShadowRayPlate(VirtualShadowRayPart part) noexcept {
+VirtualShadowRayObject VirtualShadowRayObjectOf(VirtualShadowRayPart part, uint32 index) noexcept {
     using namespace virtual_shadow_ray_scene;
-    if (part == VirtualShadowRayPart::ManyLights) {
-        return Place(RingBoxHalf, Vec3d(0.0, 0.0, RingBoxHeight));
+    if (part == VirtualShadowRayPart::ReceiverMask) {
+        return MaskObjectOf(index);
     }
 
-    const double height =
-        part == VirtualShadowRayPart::Penumbra ? PenumbraPlateHeight : TransmissionPlateHeight;
-    return Place(PlateHalf, Vec3d(0.0, -PlateHalf.y, height));
+    if (index == 0) {
+        return {Place(FloorHalf, Vec3d(0.0, 0.0, -FloorHalf.z)), VirtualShadowRayRole::Floor};
+    }
+
+    return {PlateOf(part), VirtualShadowRayRole::Caster};
 }
 
 render::RenderLightDesc VirtualShadowRayLight(VirtualShadowRayPart part, uint32 light,
@@ -366,13 +507,18 @@ render::RenderLightDesc VirtualShadowRayLight(VirtualShadowRayPart part, uint32 
     render::RenderLightDesc desc;
     desc.castShadows = method != VirtualShadowRayMethod::Unshadowed;
     desc.rayShadow = render::RenderRayShadowMode::Disabled;
-    if (light == Sun) {
+    const bool isMask = part == VirtualShadowRayPart::ReceiverMask;
+    if (light == Sun || isMask) {
         desc.kind = render::RenderLightKind::Directional;
         desc.direction = ToSun;
         desc.tangent = radia_test::RadiaLightTangent(desc.direction);
         desc.color = SunColor;
         desc.sourceRadius = isWide ? SunSourceSine : 0.0f;
         desc.shadowSourceAngleFactor = isWide ? SunShadowScale : 1.0f;
+        if (isMask) {
+            desc.sourceRadius = MaskSunSines[light];
+        }
+
         return desc;
     }
 
@@ -480,6 +626,9 @@ void CheckVirtualShadowRays(VirtualShadowRayPart part, const VirtualShadowRayIma
         break;
     case VirtualShadowRayPart::Transmission:
         CheckTransmission(images, check);
+        break;
+    case VirtualShadowRayPart::ReceiverMask:
+        CheckReceiverMask(images, check);
         break;
     default:
         CheckManyLights(images, check);

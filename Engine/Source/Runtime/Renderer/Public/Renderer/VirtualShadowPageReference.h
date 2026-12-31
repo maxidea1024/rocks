@@ -163,6 +163,8 @@ private:
     Result<void> UpdatePages(const VirtualShadowPageRun& run) noexcept;
     Result<void> Allocate(const VirtualShadowPageRun& run) noexcept;
     void Link(const VirtualShadowPageRun& run) noexcept;
+    void MoveMask(const VirtualShadowPageRun& run, uint32 number, uint32 x, uint32 y,
+                  uint32 steps) noexcept;
     Result<void> Prepare(const VirtualShadowPageRun& run) noexcept;
 
     uint32 pageCount_;

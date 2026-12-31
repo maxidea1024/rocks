@@ -57,8 +57,8 @@ struct VirtualShadowMap {
     // 이번 프레임에 아무 화면도 읽지 않는다(KeepIdle). 페이지를 요청하지도 그리지도 않고, 바뀐
     // 물체가 버리게 하는 것만 받는다. view는 VirtualShadowAllViews다.
     bool idle = false;
-    // 화소 하나가 켜는 받는 곳 mask의 반지름(texel)이다. 방향광만 쓴다.
-    double maskRadius = 0.0;
+    // 방향광의 각반지름의 sin이다(VirtualShadowSourceSine). 받는 곳 mask를 켜는 폭을 정한다.
+    double sourceSine = 0.0;
     // 페이지 표, 플래그 피라미드, 받는 곳 mask 피라미드의 시작 자리다. mask가 없으면
     // VirtualShadowNone이다.
     uint32 table = 0;

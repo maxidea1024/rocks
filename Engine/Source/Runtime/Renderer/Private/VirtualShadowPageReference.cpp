@@ -5,6 +5,8 @@
 #include <Core/Move.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector4.h>
+#include <Renderer/VirtualShadowCoarsePages.h>
+#include <Renderer/VirtualShadowDetail.h>
 #include <Renderer/VirtualShadowInvalidation.h>
 #include <Renderer/VirtualShadowMapList.h>
 #include <Renderer/VirtualShadowProjection.h>
@@ -44,6 +46,20 @@ bool StepCoarser(Span<const VirtualShadowMap> maps, uint32& map, uint32& mip, ui
 
 double LargestOf(const Vec3d& value) noexcept {
     return math::Max(math::Max(math::Abs(value.x), math::Abs(value.y)), math::Abs(value.z));
+}
+
+// 받는 곳 mask에서 칸 하나의 자리다.
+struct MaskBit {
+    uint32 word = 0;
+    uint32 bits = 0;
+};
+
+// x, y는 맵 전체에서 센 칸(16 texel)이다.
+MaskBit MaskBitOf(const VirtualShadowMap& map, uint32 x, uint32 y) noexcept {
+    constexpr uint32 Cells = layout::VirtualShadowMaskCells;
+    const uint32 page = y / Cells * SideOf(0) + x / Cells;
+    const uint32 bit = y % Cells * Cells + x % Cells;
+    return {map.mask + page * layout::VirtualShadowMaskWords + bit / 32, 1u << (bit % 32)};
 }
 
 // 투영한 상자다. 자리는 맵 전체를 1로 본 것이고 y는 아래로 는다.
@@ -218,11 +234,20 @@ Result<void> VirtualShadowPageReference::Mark(const VirtualShadowPageRun& run) n
                 Request& request = requests_[CellOf(map, mark.mip, x, y)];
                 request.requested = true;
                 request.detail = request.detail || mark.detail;
-                if (map.mask != layout::VirtualShadowNone) {
-                    const uint32 place = map.mask + (y * SideOf(0) + x) * 2;
-                    flags_[place] = NumericLimits<uint32>::Max();
-                    flags_[place + 1] = NumericLimits<uint32>::Max();
-                }
+            }
+        }
+    }
+
+    for (const VirtualShadowCellMark& mark : run.cells) {
+        const VirtualShadowMap& map = maps[mark.map];
+        if (!CullsByVirtualShadowMask(map)) {
+            continue;
+        }
+
+        for (uint32 y = mark.firstY; y <= mark.lastY; ++y) {
+            for (uint32 x = mark.firstX; x <= mark.lastX; ++x) {
+                const MaskBit bit = MaskBitOf(map, x, y);
+                flags_[bit.word] |= bit.bits;
             }
         }
     }
@@ -493,9 +518,74 @@ void VirtualShadowPageReference::Link(const VirtualShadowPageRun& run) noexcept 
                             entry = layout::VirtualShadowTableAny |
                                     (steps << layout::VirtualShadowTableStepShift) |
                                     (found & 0xFFFFF);
+                            MoveMask(run, number, x, y, steps);
                             break;
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// 맵 number의 페이지 (x, y)를 읽으려던 광선은 steps단계 성긴 맵에서 시작한다. 그 광선이 닿을 수
+// 있는 칸을 그 맵부터, 빠짐없이 있는 맵이 나올 때까지 켠다.
+void VirtualShadowPageReference::MoveMask(const VirtualShadowPageRun& run, uint32 number, uint32 x,
+                                          uint32 y, uint32 steps) noexcept {
+    using namespace virtual_shadow_page_reference;
+    constexpr int32 Cells = layout::VirtualShadowMaskCells;
+    constexpr int32 Texels = layout::VirtualShadowMaskCellTexels;
+    const Span<const VirtualShadowMap> maps = run.maps->Maps();
+    const VirtualShadowMap& from = maps[number];
+    if (!CullsByVirtualShadowMask(from)) {
+        return;
+    }
+
+    const uint32 words = from.mask + (y * SideOf(0) + x) * layout::VirtualShadowMaskWords;
+    if (flags_[words] == 0 && flags_[words + 1] == 0) {
+        return;
+    }
+
+    // GPU가 읽는 단정밀도의 값이다.
+    const VirtualShadowMaskReach reach = VirtualShadowMaskReachOf(
+        from.sourceSine, VirtualShadowTexelSize(from.projection, 1.0), run.screen);
+    const int32 wide = math::CeilToInt32(static_cast<double>(static_cast<float>(reach.thick)));
+    const int32 page[2] = {static_cast<int32>(x), static_cast<int32>(y)};
+    int32 low[2] = {};
+    int32 high[2] = {};
+    for (uint32 axis = 0; axis < 2; ++axis) {
+        const int32 last = static_cast<int32>(layout::VirtualShadowMapTexels) - 1;
+        const int32 first = page[axis] * Cells * Texels;
+        low[axis] = math::Clamp(first - wide, 0, last) / Texels;
+        high[axis] = math::Clamp(first + Cells * Texels - 1 + wide, 0, last) / Texels;
+    }
+
+    bool complete = false;
+    for (uint32 step = 1; step <= from.stepsLeft && !complete; ++step) {
+        const VirtualShadowMap& before = maps[number + step - 1];
+        const int32 offset[2] = {before.nextOffset.x * Cells, before.nextOffset.y * Cells};
+        for (uint32 axis = 0; axis < 2; ++axis) {
+            low[axis] = low[axis] / 2 + offset[axis];
+            high[axis] = high[axis] / 2 + offset[axis];
+        }
+
+        if (step < steps) {
+            continue;
+        }
+
+        // 칸을 하나씩 켠다. 페이지가 없는 칸은 더 성긴 맵이 받는다.
+        const VirtualShadowMap& to = maps[number + step];
+        complete = true;
+        for (int32 cellY = low[1]; cellY <= high[1]; ++cellY) {
+            for (int32 cellX = low[0]; cellX <= high[0]; ++cellX) {
+                const uint32 entry = table_[CellOf(to, 0, static_cast<uint32>(cellX / Cells),
+                                                   static_cast<uint32>(cellY / Cells))];
+                if ((entry & layout::VirtualShadowTableHere) == 0) {
+                    complete = false;
+                } else if (CullsByVirtualShadowMask(to)) {
+                    const MaskBit bit =
+                        MaskBitOf(to, static_cast<uint32>(cellX), static_cast<uint32>(cellY));
+                    flags_[bit.word] |= bit.bits;
                 }
             }
         }
@@ -544,7 +634,7 @@ Result<void> VirtualShadowPageReference::Prepare(const VirtualShadowPageRun& run
             raise(base + 3, page.y + 1);
         }
 
-        if (map.mask != layout::VirtualShadowNone) {
+        if (CullsByVirtualShadowMask(map)) {
             // 칸 하나씩: level마다 칸의 폭이 두 배다.
             const uint32 base = map.mask + (page.y * SideOf(0) + page.x) * 2;
             const uint64 cells = flags_[base] | (uint64{flags_[base + 1]} << 32);
@@ -588,8 +678,8 @@ Result<void> VirtualShadowPageReference::Prepare(const VirtualShadowPageRun& run
         }
 
         if (drawDynamic) {
-            // 받는 곳 mask는 화소가 읽는 페이지만 덜 그리게 한다.
-            page.dynamicValid = map.mask == layout::VirtualShadowNone || page.coarseRequest;
+            // 받는 곳 mask로 거른 페이지에는 이번 화면이 읽는 칸의 물체만 있다.
+            page.dynamicValid = !CullsByVirtualShadowMask(map);
             page.dynamicStale = false;
             page.staticLodPending = page.staticLodPending && !drawStatic;
             page.dynamicLodPending = false;

@@ -1,5 +1,7 @@
 #include "PolyteShadowExpectation.h"
 
+#include "VirtualShadowPageCheck.h"
+
 #include <Core/Math/MathUtility.h>
 #include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
@@ -21,8 +23,6 @@ constexpr double MeshErrorShare = 0.0015;
 constexpr double PlaceError = 0.02;
 // voxel의 오차(texel)다. 줄인 메시의 오차에 칸의 두께가 더해진다.
 constexpr double VoxelTexels = 4.0;
-// 직교 깊이를 float로 담아 잃는 정밀도다. 담는 깊이의 비율이다.
-constexpr double OrthographicShare = 2.5e-7;
 // 페이지의 둘레는 모두 보고 안쪽은 이만큼씩 건너뛴다.
 constexpr uint32 InnerStep = 3;
 constexpr uint32 MaxReported = 4;
@@ -53,9 +53,10 @@ PolyteShadowExpectation::PolyteShadowExpectation(const render::VirtualShadowMap&
                             Dot(offset, projection.axisZ));
         const double texel = render::VirtualShadowTexelSize(projection, ball.center.z) *
                              static_cast<double>(1u << mip);
-        const double error = sphere.radius * MeshErrorShare + PlaceError + sphere.slack +
-                             texel * (sphere.voxel ? VoxelTexels : meshTexels) +
-                             (map.clipmap ? projection.depthRange * OrthographicShare : 0.0);
+        const double error =
+            sphere.radius * MeshErrorShare + PlaceError + sphere.slack +
+            texel * (sphere.voxel ? VoxelTexels : meshTexels) +
+            (map.clipmap ? projection.depthRange * VirtualShadowTestDepthShare : 0.0);
         ball.outer = sphere.radius + error;
         ball.inner = sphere.radius - error;
         ball.still = IsStillInMap(sphere, map);
@@ -122,12 +123,12 @@ PolyteShadowExpectation::Range PolyteShadowExpectation::RangeAt(const Vec2d& ndc
     return range;
 }
 
-void PolyteShadowExpectation::Compare(IntVec2 page, uint32 layer, const uint32* texels,
-                                      usize rowTexels, PolyteShadowTally& tally) const noexcept {
+void PolyteShadowExpectation::Compare(const VirtualShadowTestPage& page,
+                                      PolyteShadowTally& tally) const noexcept {
     using namespace polyte_shadow_expectation;
     const double side = static_cast<double>(VirtualShadowMapTexels >> mip_);
     const double nearest = Nearest();
-    const bool onlyStill = layer == VirtualShadowPoolStaticLayer;
+    const bool onlyStill = page.layer == VirtualShadowPoolStaticLayer;
     const auto isEdge = [](uint32 at) noexcept {
         return at == 0 || at + 1 == VirtualShadowPageTexels;
     };
@@ -137,13 +138,19 @@ void PolyteShadowExpectation::Compare(IntVec2 page, uint32 layer, const uint32* 
                 continue;
             }
 
-            const double placeX = page.x * static_cast<double>(VirtualShadowPageTexels) + x + 0.5;
-            const double placeY = page.y * static_cast<double>(VirtualShadowPageTexels) + y + 0.5;
+            if (!page.IsLit(x, y)) {
+                continue;
+            }
+
+            const double placeX =
+                page.page.x * static_cast<double>(VirtualShadowPageTexels) + x + 0.5;
+            const double placeY =
+                page.page.y * static_cast<double>(VirtualShadowPageTexels) + y + 0.5;
             const Vec2d ndc(placeX / side * 2.0 - 1.0, 1.0 - placeY / side * 2.0);
             const auto [front, back, thick] = RangeAt(ndc, onlyStill);
             // 꼭 덮인 texel이 그 면에 눌렸다.
             tally.clamped += back <= nearest ? 1u : 0u;
-            const double depth = DepthOf(texels[usize{y} * rowTexels + x]);
+            const double depth = DepthOf(page.texels[usize{y} * page.rowTexels + x]);
             ++tally.texels;
             const bool mustCover = back != Empty;
             tally.covered += mustCover ? 1u : 0u;
@@ -158,8 +165,8 @@ void PolyteShadowExpectation::Compare(IntVec2 page, uint32 layer, const uint32* 
             if (!same && tally.wrong++ < MaxReported) {
                 printf("    %s map level %d, mip %u, page (%d, %d), layer %u, texel (%u, %u): "
                        "depth %.3f cm, expected %.3f to %.3f\n",
-                       map_.clipmap ? "directional" : "local", map_.level, mip_, page.x, page.y,
-                       layer, x, y, depth, front, back);
+                       map_.clipmap ? "directional" : "local", map_.level, mip_, page.page.x,
+                       page.page.y, page.layer, x, y, depth, front, back);
             }
         }
     }

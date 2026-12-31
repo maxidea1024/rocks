@@ -7,6 +7,7 @@
 #include <Platform/PlatformMath.h>
 #include <RenderData/MaterialEnums.h>
 #include <Renderer/GBufferEncoding.h>
+#include <Renderer/VirtualShadowSettings.h>
 
 namespace sandbox {
 
@@ -65,7 +66,7 @@ bool VirtualShadowMaskWorld::BuildView(uint32 round) noexcept {
     }
 
     view_ = view.Value();
-    screen_ = render::VirtualShadowScreenOf(view_, 0.5f);
+    screen_ = render::VirtualShadowScreenOf(view_, render::VirtualShadowSettings{});
     return true;
 }
 

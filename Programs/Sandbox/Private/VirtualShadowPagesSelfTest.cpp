@@ -36,6 +36,7 @@ TraceScopeName PoolFillPass("SelfTest.VirtualShadowPoolFill");
 constexpr uint32 MaxViews = 2;
 constexpr uint64 SunKey = 100;
 constexpr uint32 MarksPerView = 40;
+constexpr uint32 CellMarksPerView = 60;
 constexpr uint32 InvalidationsPerFrame = 12;
 // 채우는 CS(VirtualShadowPool.rsf)의 그룹 한 변이다.
 constexpr uint32 FillGroupSide = 8;
@@ -49,10 +50,11 @@ uint32 PoolPattern(uint32 x, uint32 y, uint32 layer) noexcept {
 }
 
 struct ViewMarks {
-    explicit ViewMarks(Allocator& allocator) noexcept : marks(allocator) {
+    explicit ViewMarks(Allocator& allocator) noexcept : marks(allocator), cells(allocator) {
     }
 
     Array<render::VirtualShadowPageMark> marks;
+    Array<render::VirtualShadowCellMark> cells;
     render::VirtualShadowRunNumbers numbers;
     render::RenderHandle flags;
     render::RenderHandle state;
@@ -95,6 +97,17 @@ public:
 private:
     bool BuildMaps(const CaseDesc& desc) noexcept;
     bool BuildMarks() noexcept;
+    bool BuildCells(uint32 view) noexcept;
+    // 받는 곳 mask를 넓히는 폭이 0이 아니게 한다. 원점은 첫 화면의 카메라다.
+    render::VirtualShadowScreen Screen() const noexcept {
+        render::VirtualShadowScreen screen;
+        screen.camera = camera_;
+        screen.pixelSize = 0.001;
+        screen.normalBias = 0.0005;
+        screen.screenReach = 0.004;
+        return screen;
+    }
+
     bool BuildInvalidations() noexcept;
     bool Record(const CaseDesc& desc, bool restoreRecords, bool fill) noexcept;
     bool AddRecordsCopy(render::RenderGraph& graph, render::GraphBuffer records) noexcept;
@@ -146,6 +159,9 @@ private:
     // 쉬는 광원과, 정적 층을 쓰지 않는 맵의 수다.
     uint32 idleSeen_ = 0;
     uint32 uncachedSeen_ = 0;
+    // 요청한 페이지에 켠 칸 표시와, 페이지가 없는 단계에 켠 것의 수다.
+    uint32 cellMarks_ = 0;
+    uint32 finerCellMarks_ = 0;
     // 움직인 만큼이다.
     double lightTurn_ = 0.0;
     double lampShift_ = 0.0;
@@ -218,6 +234,7 @@ bool PagesTest::BuildMaps(const CaseDesc& desc) noexcept {
     sun.kind = render::RenderLightKind::Directional;
     sun.direction = Vec3d(0.0, math::Sin(sunTurn_), -math::Cos(sunTurn_));
     sun.tangent = Vec3d(1.0, 0.0, 0.0);
+    sun.sourceRadius = 0.005f;
     for (uint32 view = 0; view < viewCount_; ++view) {
         const Vec3d eye = camera_ + Vec3d(view * 3000.0, 0.0, 0.0);
         ok = ok && maps_.AddClipmap(SunKey, view, view + 1, sun, eye).IsOk();
@@ -268,6 +285,62 @@ bool PagesTest::BuildMarks() noexcept {
             if (!Check(marks.TryPushBack(mark).IsOk(), "the marks allocate")) {
                 return false;
             }
+        }
+
+        if (!BuildCells(view)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 요청한 페이지의 칸과, 그 페이지가 대신하는 더 또렷한 단계의 칸을 켠다. 뒤의 것은 페이지가
+// 없으므로 mask가 요청한 페이지로 옮겨 가야 한다.
+bool PagesTest::BuildCells(uint32 view) noexcept {
+    constexpr int32 Side = static_cast<int32>(VirtualShadowMapPages * VirtualShadowMaskCells);
+    constexpr int32 Cells = static_cast<int32>(VirtualShadowMaskCells);
+    const Span<const render::VirtualShadowMap> maps = maps_.Maps();
+    const Span<const render::VirtualShadowPageMark> marks = views_[view].marks.View();
+    Array<render::VirtualShadowCellMark>& cells = views_[view].cells;
+    cells.Clear();
+    for (uint32 count = 0; count < CellMarksPerView; ++count) {
+        const render::VirtualShadowPageMark& mark =
+            marks[random_.NextUInt32Below(static_cast<uint32>(marks.Size()))];
+        // mask가 없는 맵의 표시는 아무 일도 하지 않는다.
+        if (!maps[mark.map].clipmap) {
+            continue;
+        }
+
+        render::VirtualShadowCellMark cell;
+        cell.map = mark.map;
+        int32 x = static_cast<int32>(mark.firstX) * Cells;
+        int32 y = static_cast<int32>(mark.firstY) * Cells;
+        const bool finer = random_.NextUInt32Below(2) == 0 && mark.map > 0 &&
+                           maps[mark.map - 1].clipmap && maps[mark.map - 1].stepsLeft > 0;
+        if (finer) {
+            --cell.map;
+            const IntVec2 next = maps[cell.map].nextOffset;
+            x = (x - next.x * Cells) * 2;
+            y = (y - next.y * Cells) * 2;
+        }
+
+        x += static_cast<int32>(random_.NextUInt32Below(64)) - 16;
+        y += static_cast<int32>(random_.NextUInt32Below(64)) - 16;
+        const int32 lastX = x + static_cast<int32>(random_.NextUInt32Below(24));
+        const int32 lastY = y + static_cast<int32>(random_.NextUInt32Below(24));
+        if (x < 0 || y < 0 || lastX >= Side || lastY >= Side) {
+            continue;
+        }
+
+        cell.firstX = static_cast<uint32>(x);
+        cell.firstY = static_cast<uint32>(y);
+        cell.lastX = static_cast<uint32>(lastX);
+        cell.lastY = static_cast<uint32>(lastY);
+        cellMarks_ += finer ? 0u : 1u;
+        finerCellMarks_ += finer ? 1u : 0u;
+        if (!Check(cells.TryPushBack(cell).IsOk(), "the cell marks allocate")) {
+            return false;
         }
     }
 
@@ -445,7 +518,7 @@ bool PagesTest::Record(const CaseDesc& desc, bool restoreRecords, bool fill) noe
     render::GraphBuffer table;
     for (uint32 view = 0; view < viewCount_; ++view) {
         ViewMarks& target = views_[view];
-        auto buffers = pages_.BeginView(frame, view, render::VirtualShadowScreen{camera_});
+        auto buffers = pages_.BeginView(frame, view, Screen());
         if (!Check(buffers.IsOk(), "the view begins")) {
             return false;
         }
@@ -461,7 +534,7 @@ bool PagesTest::Record(const CaseDesc& desc, bool restoreRecords, bool fill) noe
             ok = ok && AddFill(graph, buffers.Value().depths, desc.poolPages);
         }
 
-        ok = ok && pages_.FinishView(frame, target.marks.View()).IsOk() &&
+        ok = ok && pages_.FinishView(frame, target.marks.View(), target.cells.View()).IsOk() &&
              AddNote(frame, *buffers.Value().redraw) &&
              exportBuffer(buffers.Value().flags, target.flags) &&
              exportBuffer(pages_.State(), target.state) &&
@@ -776,7 +849,8 @@ bool PagesTest::Compare(const CaseDesc& desc, Reference& reference, bool fill) n
         ViewMarks& target = views_[view];
         ok = Check(reference
                        .Run({&maps_, view, target.marks.View(), target.numbers, frame_,
-                             invalidations_.View(), camera_, redrawAll_, polyteRevision_})
+                             invalidations_.View(), camera_, redrawAll_, polyteRevision_,
+                             target.cells.View(), Screen()})
                        .IsOk(),
                    "the reference runs");
         if (ok) {
@@ -878,6 +952,8 @@ void PagesTest::Close() noexcept {
     (void)Check(listOverflows_ > 3 && redrawFrames_ > 6, "full lists make pages redraw");
     (void)Check(refinedLayers_ > 20, "coarsely drawn layers are drawn again");
     (void)Check(idleSeen_ != 0 && uncachedSeen_ != 0, "some lights rest and some never stop");
+    (void)Check(cellMarks_ > 100 && finerCellMarks_ > 100,
+                "cells are marked on given and on missing pages");
     (void)Check(device_.WaitIdle().IsOk(), "the device finishes the frames");
     pages_.Release(device_, retired_);
     RetireAll();

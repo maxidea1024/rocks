@@ -243,30 +243,73 @@ TEST(VirtualShadowCoarsePages_ReportsFailedAllocation) {
     CHECK(added.Error() == ErrorCode::OutOfMemory);
 }
 
-// 광선은 카메라까지의 거리의 1.5배만큼 가면서 각반지름만큼 벌어진다. 어느 단계를 읽는 점이든 그 옆
-// 이동이 반지름 안이어야 한다.
-TEST(VirtualShadowRequest_MaskRadiusHoldsTheRays) {
+// 광선은 화면의 깊이를 따라 건너뛰고 점을 법선 쪽으로 민 자리에서, 카메라까지의 거리의 1.5배만큼
+// 가면서 각반지름만큼 벌어진다. 어느 단계를 읽는 점이든 그 옆 이동이 반지름 안이어야 한다.
+TEST(VirtualShadowRequest_MaskReachHoldsTheRays) {
     RandomStream random(5);
+    uint32 orthographicViews = 0;
     for (uint32 round = 0; round < 2000; ++round) {
-        RenderLightDesc sun = Sun();
+        const RenderView view = RandomView(random);
+        const bool orthographic = view.projection == ViewProjection::Orthographic;
+        orthographicViews += orthographic ? 1 : 0;
+        VirtualShadowSettings settings;
+        settings.normalBias = random.NextFloatInRange(0.0f, 4.0f);
+        settings.screenRayLength = random.NextFloatInRange(0.0f, 0.1f);
+        const VirtualShadowScreen screen = VirtualShadowScreenOf(view, settings);
         const double angle = random.NextFloatInRange(0.0f, 0.1f);
-        sun.sourceRadius = static_cast<float>(platform::PlatformMath::Sin(angle));
+        const double sine = platform::PlatformMath::Sin(angle);
         const double distance = platform::PlatformMath::Pow(
             2.0, static_cast<double>(random.NextFloatInRange(7.0f, 22.0f)));
         const double bias = random.NextFloatInRange(0.0f, 3.0f);
         const int32 level = VirtualShadowClipmapLevelAt(distance, bias);
         const double texel = platform::PlatformMath::Pow(2.0, static_cast<double>(level - 11));
-        const double sideways = distance * VirtualShadowDirectionalRayLength *
-                                platform::PlatformMath::Sin(angle) / texel;
-        CHECK(sideways <= VirtualShadowMaskRadius(sun));
+        const VirtualShadowMaskReach reach = VirtualShadowMaskReachOf(sine, texel, screen);
+        // 화면의 깊이는 카메라까지의 거리를 넘지 않는다.
+        const double scale = orthographic ? 1.0 : distance;
+        const double pushed = math::Max(screen.normalBias * scale, 0.02);
+        const auto sideways = [&](double source) noexcept {
+            const double along =
+                distance * VirtualShadowDirectionalRayLength + screen.screenReach * scale;
+            return (along * source + pushed) / texel + 1.0;
+        };
+        CHECK(sideways(sine) <= reach.radius);
+        // 빛이 지나는 표면은 광선을 적어도 이만큼 벌린다.
+        CHECK(sideways(math::Max(sine, VirtualShadowMaxMaskSine)) <= reach.thick);
+        CHECK(reach.thick >= reach.radius);
     }
 
-    // 해(각지름 0.53°)는 두 칸쯤 움직인다.
+    CHECK(orthographicViews > 100 && orthographicViews < 1900);
+}
+
+// 해(각지름 0.53°)의 반지름은 두 칸쯤이고, 배율이 0이면 광선이 벌어지지 않는다.
+TEST(VirtualShadowRequest_MaskReachOfTheSun) {
+    const VirtualShadowScreen screen{Vec3d()};
     RenderLightDesc sun = Sun();
     sun.sourceRadius = 0.00467f;
-    CHECK(VirtualShadowMaskRadius(sun) > 16.0 && VirtualShadowMaskRadius(sun) < 48.0);
+    const VirtualShadowMaskReach reach =
+        VirtualShadowMaskReachOf(VirtualShadowSourceSine(sun), 1.0, screen);
+    CHECK(reach.radius > 16.0 && reach.radius < 48.0);
+    CHECK(reach.thick > 100.0 && reach.thick < 160.0);
     sun.shadowSourceAngleFactor = 0.0f;
-    CHECK(VirtualShadowMaskRadius(sun) < 8.0);
+    CHECK(VirtualShadowSourceSine(sun) == 0.0);
+    CHECK(VirtualShadowMaskReachOf(0.0, 1.0, screen).radius < 8.0);
+    // 화면 광선은 거리마다 screenReach만큼 받는 점을 옮긴다. 가장 먼 점은 카메라에서 4096
+    // texel이고, 광선이 기운 만큼만 옆으로 간다.
+    VirtualShadowScreen far{Vec3d()};
+    far.screenReach = 0.25;
+    const VirtualShadowMaskReach wide = VirtualShadowMaskReachOf(0.01, 1.0, far);
+    const VirtualShadowMaskReach narrow = VirtualShadowMaskReachOf(0.01, 1.0, screen);
+    CHECK(math::Abs(wide.radius - narrow.radius - 4096.0 * 0.25 * 0.01) < 1.0e-9);
+    CHECK(math::Abs(wide.thick - narrow.thick - 4096.0 * 0.25 * VirtualShadowMaxMaskSine) < 1.0e-9);
+    // 직교 화면의 값은 거리와 상관없는 cm다.
+    far.orthographic = true;
+    CHECK(math::Abs(VirtualShadowMaskReachOf(0.01, 0.5, far).radius -
+                    VirtualShadowMaskReachOf(0.01, 0.5, screen).radius - 0.25 / 0.5 * 0.01) <
+          1.0e-9);
+    // 사인은 1을 넘지 않는다.
+    sun.sourceRadius = 0.5f;
+    sun.shadowSourceAngleFactor = 4.0f;
+    CHECK(VirtualShadowSourceSine(sun) == 1.0);
 }
 
 // 넓은 방향광은 mask를 두지 않는다. 맵 자료에도 없다고 적힌다.
@@ -287,10 +330,16 @@ TEST(VirtualShadowRequest_WideSunHasNoMask) {
         for (const VirtualShadowMap& map : maps.Maps()) {
             CHECK((map.mask == VirtualShadowNone) == (wide != 0));
             uint32 data[VirtualShadowMapWords];
-            EncodeVirtualShadowMap(map, VirtualShadowScreen{Vec3d()}, data);
+            VirtualShadowScreen screen;
+            screen.normalBias = 0.001;
+            EncodeVirtualShadowMap(map, screen, data);
             CHECK(data[VirtualShadowMapMask] == map.mask);
+            const VirtualShadowMaskReach reach = VirtualShadowMaskReachOf(
+                VirtualShadowSourceSine(sun), VirtualShadowTexelSize(map.projection, 1.0), screen);
             CHECK(platform::BitCast<float>(data[VirtualShadowMapMaskRadius]) ==
-                  static_cast<float>(VirtualShadowMaskRadius(sun)));
+                  (wide != 0 ? 0.0f : static_cast<float>(reach.radius)));
+            CHECK(platform::BitCast<float>(data[VirtualShadowMapThickMaskRadius]) ==
+                  (wide != 0 ? 0.0f : static_cast<float>(reach.thick)));
             CHECK((data[VirtualShadowMapFlags] & VirtualShadowMapCoarseOnly) == 0);
         }
     }
@@ -358,12 +407,19 @@ TEST(VirtualShadowRequest_ScreenInTheMapData) {
         REQUIRE(maps.AddLocalLight(1, RandomLocalLight(random), 3.0, 10.0));
         REQUIRE(maps.AddClipmap(SunKey, 0, 1, Sun(), view.cameraLocation));
         REQUIRE(maps.Finish());
-        const VirtualShadowScreen screen = VirtualShadowScreenOf(view, 0.5f);
+        VirtualShadowSettings settings;
+        settings.normalBias = 0.5f;
+        settings.screenRayLength = 0.02f;
+        const VirtualShadowScreen screen = VirtualShadowScreenOf(view, settings);
         CHECK(screen.camera == view.cameraLocation);
         const double depth = 700.0;
         const double pixel = VirtualShadowPixelSize(view, depth);
         // 화면의 폭을 화소 크기로 다시 구한다.
         const double halfWidth = pixel * view.renderSize.x * 0.5;
+        // 화면을 따라 가는 거리는 화면 반높이의 몫이다.
+        const double halfHeight = pixel * view.renderSize.y * 0.5;
+        CHECK(math::Abs(screen.screenReach * (orthographic ? 1.0 : depth) - halfHeight * 0.02) <=
+              halfHeight * 1.0e-6);
         for (const VirtualShadowMap& map : maps.Maps()) {
             uint32 data[VirtualShadowMapWords];
             EncodeVirtualShadowMap(map, screen, data);

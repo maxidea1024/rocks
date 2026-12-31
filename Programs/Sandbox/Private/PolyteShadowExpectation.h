@@ -1,5 +1,7 @@
 #pragma once
 
+#include "VirtualShadowPageCheck.h"
+
 #include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
@@ -55,7 +57,7 @@ struct PolyteShadowTally {
 //
 // 사용 예:
 //   const PolyteShadowExpectation expected(map, mip, spheres);
-//   expected.Compare(page, layer, texels, rowTexels, tally);
+//   expected.Compare(page, tally);
 class PolyteShadowExpectation {
 public:
     static constexpr rocks::usize MaxSpheres = 16;
@@ -82,9 +84,8 @@ public:
     // 맵의 ndc를 지나는 광선의 답이다. 가까운 면보다 앞인 표면은 그 면에 눌린다.
     Range RangeAt(const rocks::Vec2d& ndc, bool onlyStill) const noexcept;
 
-    // texels는 페이지의 왼쪽 위 texel이고 다음 줄은 rowTexels 뒤다. 처음 틀린 몇 개는 찍는다.
-    void Compare(rocks::IntVec2 page, rocks::uint32 layer, const rocks::uint32* texels,
-                 rocks::usize rowTexels, PolyteShadowTally& tally) const noexcept;
+    // page는 이 맵의 이 mip에 있는 것이다. 켜지 않은 칸은 견주지 않는다. 처음 틀린 몇 개는 찍는다.
+    void Compare(const VirtualShadowTestPage& page, PolyteShadowTally& tally) const noexcept;
 
 private:
     // 맵의 축으로 잰 구다.

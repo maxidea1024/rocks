@@ -87,6 +87,12 @@ bool VirtualShadowHasCoarsePages(VirtualShadowPageMap map) {
            map.stepsLeft == 0u;
 }
 
+// 받는 곳 mask로 물체를 거르는 맵인가다. 거친 페이지가 있는 단계는 거르지 않는다. 화면의 표면이 아닌 곳(안개, 구름)이 어디든
+// 읽기 때문이다(10.10절).
+bool VirtualShadowCullsByMask(VirtualShadowPageMap map) {
+    return map.mask != VirtualShadowNone && !VirtualShadowHasCoarsePages(map);
+}
+
 float LoadVirtualShadowMapFloat(uint map, uint word) {
     return asfloat(VIRTUAL_SHADOW_MAPS.Load((map * VirtualShadowMapWords + word) * 4u));
 }
@@ -147,14 +153,13 @@ VirtualShadowPoint ProjectToVirtualShadow(VirtualShadowClipRows projection, bool
     return result;
 }
 
-// 방향광의 첫 맵에서 점이 읽는 단계까지의 수다. 원근 화면은 floor(log2(거리) + 치우침), 직교 화면은 화소 크기에 맞는
+// 방향광의 첫 맵에서, 카메라에서 distance(cm)만큼 떨어진 점이 읽는 단계까지의 수다. 원근 화면은 floor(log2(거리) + 치우침), 직교 화면은 화소 크기에 맞는
 // 단계(floor(치우침))와 점을 담는 단계 가운데 성긴 쪽이다(2.2절). finestLevel보다 또렷한 단계는 고르지 않는다.
-uint VirtualShadowClipmapStep(uint firstMap, uint stepsLeft, float3 position, bool orthographicView,
-                              int finestLevel) {
+uint VirtualShadowClipmapStep(uint firstMap, uint stepsLeft, float distance, bool orthographicView, int finestLevel) {
     const float bias = LoadVirtualShadowMapFloat(firstMap, VirtualShadowMapBias);
     const int firstLevel =
         asint(VIRTUAL_SHADOW_MAPS.Load((firstMap * VirtualShadowMapWords + VirtualShadowMapLevel) * 4u));
-    const float range = log2(max(length(position), VirtualShadowMinLogInput));
+    const float range = log2(max(distance, VirtualShadowMinLogInput));
     const int level = orthographicView ? max((int)floor(bias), (int)floor(range)) : (int)floor(range + bias);
     return (uint)clamp(max(level, finestLevel) - firstLevel, 0, (int)stepsLeft);
 }
@@ -181,7 +186,8 @@ uint SelectVirtualShadowMap(uint firstMap, VirtualShadowPageMap first, uint ligh
     uint map = firstMap;
     if ((first.flags & VirtualShadowMapClipmap) != 0u) {
         const bool orthographicView = (first.flags & VirtualShadowMapOrthographicView) != 0u;
-        map += VirtualShadowClipmapStep(firstMap, first.stepsLeft, levelPosition, orthographicView, finestLevel);
+        map += VirtualShadowClipmapStep(firstMap, first.stepsLeft, length(levelPosition), orthographicView,
+                                        finestLevel);
     } else if (lightKind != ForwardLightKindSpot) {
         const uint origin = (firstMap * VirtualShadowMapWords + VirtualShadowMapOrigin) * 4u;
         map += PointShadowFace(mapPosition - asfloat(VIRTUAL_SHADOW_MAPS.Load3(origin)));

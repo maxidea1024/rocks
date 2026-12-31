@@ -43,7 +43,8 @@ inline constexpr uint32 NoVirtualShadow = NumericLimits<uint32>::Max();
 // 화면 하나가 이 프레임에 가상 그림자에 그릴 것이다. GPU 쪽(RendererGpu)이 읽는다.
 struct VirtualShadowViewFrame {
     explicit VirtualShadowViewFrame(Allocator& allocator) noexcept
-        : draws(allocator), polyteLights(allocator), polyteBins(allocator), marks(allocator) {
+        : draws(allocator), polyteLights(allocator), polyteBins(allocator), marks(allocator),
+          cells(allocator) {
     }
 
     // Renderer::Views()의 번호다.
@@ -55,6 +56,8 @@ struct VirtualShadowViewFrame {
     Array<PolyteShadingBin> polyteBins;
     // 안개와 반투명이 읽을 거친 페이지다.
     Array<VirtualShadowPageMark> marks;
+    // 반투명 표면이 읽을 받는 곳 mask의 칸이다(10.10절).
+    Array<VirtualShadowCellMark> cells;
 };
 
 // RendererVirtualShadows::Build의 입력이다. 부르는 동안만 읽는다. 다만 views는 결과를 쓰는 동안

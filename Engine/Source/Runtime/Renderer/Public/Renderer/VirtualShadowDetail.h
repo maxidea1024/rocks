@@ -13,6 +13,7 @@ namespace rocks::render {
 
 struct RenderLightDesc;
 struct RenderView;
+struct VirtualShadowScreen;
 
 // 설정의 치우침이다. movement는 광원의 최근 움직임(0 멈춤 – 1 움직임 —
 // VirtualShadowMapList::Movement)이고 두 값을 잇는다. 움직일 때의 값이 멈춘 때의 값보다 작으면 멈춘
@@ -64,15 +65,36 @@ ROCKS_RENDERER_API double VirtualShadowLocalMip(const VirtualShadowProjection& p
 ROCKS_RENDERER_API double
 VirtualShadowFinestMip(const RenderView& view, const RenderLightDesc& light, double bias) noexcept;
 
-// 화소 하나가 방향광의 맵에서 읽는 범위의 반지름(texel)이다. 화면의 표면은 카메라까지의 거리의
-// VirtualShadowDirectionalRayLength배만큼 광원 쪽으로 광선을 따라가므로(6.2절), 광원의 각반지름만큼
-// 옆으로 움직인다. 이 안의 칸에 물체를 그려야 한다(받는 곳 mask — 3.4절).
-inline constexpr double VirtualShadowDirectionalRayLength = 1.5;
-ROCKS_RENDERER_API double VirtualShadowMaskRadius(const RenderLightDesc& light) noexcept;
+// 방향광의 각반지름의 sin(0–1)이다. 광원마다의 배율(shadowSourceAngleFactor)을 곱한 값이다.
+ROCKS_RENDERER_API double VirtualShadowSourceSine(const RenderLightDesc& light) noexcept;
 
-// 받는 곳 mask를 쓰는 가장 큰 반지름(texel)이다. 이보다 넓게 읽으면 칸을 거의 다 켜게 되어 mask가
-// 그리는 양을 줄이지 못한다.
-inline constexpr double VirtualShadowMaxMaskRadius = 128.0;
+// 받는 곳 mask(3.4·10.10절)를 쓰는 가장 큰 각반지름의 sin이다. 이보다 넓은 광원은 화소가 읽는
+// 범위가 넓어 칸을 거의 다 켜게 되고, mask가 그리는 양을 줄이지 못한다. 화면의 값으로는 정하지
+// 않는다. 시야각이 바뀔 때마다 페이지를 버리게 되기 때문이다. 빛이 지나는 표면은 광선을 이 폭까지
+// 넓혀 쏜다(VirtualShadowRays.rsh의 VirtualShadowMaskedSinRadius와 같다).
+inline constexpr double VirtualShadowMaxMaskSine = 0.02;
+
+// 화소 하나가 방향광의 맵에서 읽는 범위의 반지름(texel)이다. 이 안의 칸에 물체를 그려야 한다.
+struct VirtualShadowMaskReach {
+    double radius = 0.0;
+    // 빛이 지나는 표면의 화소다. 광선을 VirtualShadowMaxMaskSine까지 넓혀 쏜다.
+    double thick = 0.0;
+};
+
+// 화면의 표면은 카메라까지의 거리의 VirtualShadowDirectionalRayLength배만큼 광원 쪽으로 광선을
+// 따라간다(6.2절).
+inline constexpr double VirtualShadowDirectionalRayLength = 1.5;
+
+// 각반지름의 sin이 sourceSine인 방향광의 맵에서, screen의 화소가 읽는 범위다. texelSize는 그 맵의
+// texel 폭(cm)이다. 광원의 폭만큼 벌어지는 광선, 화면의 깊이를 따라 건너뛰는 거리, 점을 법선 쪽으로
+// 미는 거리, texel 흩뜨리기를 모두 더한다. 맵은 거친 페이지가 없는 것이어야 한다(그 단계에서는 점이
+// 카메라에서 4096 texel 안에 있다).
+//
+// 사용 예:
+//   const VirtualShadowMaskReach reach =
+//       VirtualShadowMaskReachOf(map.sourceSine, texelSize, VirtualShadowScreenOf(view, settings));
+ROCKS_RENDERER_API VirtualShadowMaskReach VirtualShadowMaskReachOf(
+    double sourceSine, double texelSize, const VirtualShadowScreen& screen) noexcept;
 
 // 표를 만들 가장 또렷한 mip을 [0, 7]에서 고른다. finest는 VirtualShadowFinestMip이다. previous는
 // 지난 프레임의 값(없으면 VirtualShadowNoMip)이다. 또렷해지는 쪽은 바로 따르고, 성겨지는 쪽은 반

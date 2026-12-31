@@ -4,6 +4,7 @@
 #include <Platform/PlatformMath.h>
 #include <RenderData/RenderLightDesc.h>
 #include <Renderer/RenderView.h>
+#include <Renderer/VirtualShadowScreen.h>
 #include <Shared/VirtualShadowLayout.h>
 
 namespace rocks::render {
@@ -92,16 +93,28 @@ double VirtualShadowFinestMip(const RenderView& view, const RenderLightDesc& lig
                                  VirtualShadowPixelSize(view, depth), bias);
 }
 
-double VirtualShadowMaskRadius(const RenderLightDesc& light) noexcept {
+double VirtualShadowSourceSine(const RenderLightDesc& light) noexcept {
+    return math::Clamp(static_cast<double>(light.sourceRadius) *
+                           static_cast<double>(light.shadowSourceAngleFactor),
+                       0.0, 1.0);
+}
+
+VirtualShadowMaskReach VirtualShadowMaskReachOf(double sourceSine, double texelSize,
+                                                const VirtualShadowScreen& screen) noexcept {
     // 단계 L을 읽는 점은 2^(L + 1) cm 안에 있고 texel은 2^(L − 11) cm다. 그래서 카메라까지의 거리는
     // 어느 단계에서든 4096 texel을 넘지 않는다.
     constexpr double MaxDistanceTexels = VirtualShadowMapTexels / 4.0;
-    // 시작점을 흩뜨리는 1 texel(6.2절)과, 화면을 2화소마다 보는 동안 건너뛴 이웃의 몫이다.
-    constexpr double Slack = 4.0;
-    const double sine = math::Clamp(static_cast<double>(light.sourceRadius) *
-                                        static_cast<double>(light.shadowSourceAngleFactor),
-                                    0.0, 1.0);
-    return MaxDistanceTexels * VirtualShadowDirectionalRayLength * sine + Slack;
+    // 점을 적어도 이만큼(cm) 민다. VirtualShadowSampling.rsh의 값과 같다.
+    constexpr double MinNormalBias = 0.02;
+    // 시작점을 흩뜨리는 1 texel과, 셰이더의 단정밀도 오차다.
+    constexpr double Slack = 2.0;
+    // 원근 화면의 값은 거리 1 cm마다의 것이라 가장 먼 점의 texel 수를 곱한다.
+    const double scale = screen.orthographic ? 1.0 / texelSize : MaxDistanceTexels;
+    const double along =
+        MaxDistanceTexels * VirtualShadowDirectionalRayLength + screen.screenReach * scale;
+    const double aside = math::Max(screen.normalBias * scale, MinNormalBias / texelSize) + Slack;
+    return {along * sourceSine + aside,
+            along * math::Max(sourceSine, VirtualShadowMaxMaskSine) + aside};
 }
 
 uint32 SelectVirtualShadowFirstMip(double finest, uint32 previous) noexcept {

@@ -1,12 +1,22 @@
 // 페이지가 없는 칸에 한 단계 성긴 곳의 페이지를 적는다(엔진 셰이더 타입 VirtualShadowLinkPagesCompute —
-// Docs/Design/VirtualShadows 3.5절 6번). 다른 칸에서는 "이 단계에 페이지가 있는 칸"만 믿는다. 이 pass는 그런 칸을 고치지
-// 않으므로 훑는 차례와 상관없이 같은 결과다.
+// Docs/Design/VirtualShadows 3.5절 6번). 대신 읽을 페이지의 받는 곳 mask도 켠다(10.10절). 다른 칸에서는 "이 단계에 페이지가 있는 칸"만 믿는다. 이 pass는 그런 칸을 고치지
+// 않고, mask도 페이지가 없는 칸의 것만 읽고 있는 칸의 것에만 쓴다. 그래서 훑는 차례와 상관없이 같은 결과다.
 #include "/Engine/Private/VirtualShadow/VirtualShadowPages.rsh"
+#include "/Engine/Private/VirtualShadow/VirtualShadowReceiverMask.rsh"
 
-uint FindVirtualShadowCoarserPage(VirtualShadowCell cell, VirtualShadowPageMap map) {
+// 페이지가 없는 자리를 대신하는 성긴 페이지다. entry는 표에 적을 값이고 0이면 없다.
+struct VirtualShadowCoarser {
+    uint entry;
+    uint steps;
+};
+
+VirtualShadowCoarser FindVirtualShadowCoarserPage(VirtualShadowCell cell, VirtualShadowPageMap map) {
     uint2 page = cell.page;
     uint mip = cell.mip;
     uint number = cell.map;
+    VirtualShadowCoarser result;
+    result.entry = 0u;
+    result.steps = 0u;
     const bool clipmap = (map.flags & VirtualShadowMapClipmap) != 0u;
     const uint steps = clipmap ? map.stepsLeft : VirtualShadowMipCount - 1u - cell.mip;
     [loop] for (uint step = 1u; step <= steps; ++step) {
@@ -23,11 +33,68 @@ uint FindVirtualShadowCoarserPage(VirtualShadowCell cell, VirtualShadowPageMap m
         if ((entry & VirtualShadowTableHere) != 0u) {
             const uint places = (VirtualShadowTablePageMask << VirtualShadowTablePageXShift) |
                                 (VirtualShadowTablePageMask << VirtualShadowTablePageYShift);
-            return VirtualShadowTableAny | (step << VirtualShadowTableStepShift) | (entry & places);
+            result.entry = VirtualShadowTableAny | (step << VirtualShadowTableStepShift) | (entry & places);
+            result.steps = step;
+            break;
         }
     }
 
-    return 0u;
+    return result;
+}
+
+// 맵의 칸 사각형(양 끝을 포함한다)을 켠다. 페이지가 있는 칸에만 쓴다. 없는 페이지에 걸치면 거짓이다.
+bool MarkVirtualShadowCells(VirtualShadowPageMap map, uint2 low, uint2 high) {
+    const uint2 lowPage = low / VirtualShadowMaskCells;
+    const uint2 highPage = high / VirtualShadowMaskCells;
+    bool complete = true;
+    [loop] for (uint y = lowPage.y; y <= highPage.y; ++y) {
+        [loop] for (uint x = lowPage.x; x <= highPage.x; ++x) {
+            const uint cell = VirtualShadowCellOf(0u, 0u, uint2(x, y));
+            const bool here = (virtualShadowTable.Load((map.table + cell) * 4u) & VirtualShadowTableHere) != 0u;
+            complete = complete && here;
+            if (here && VirtualShadowCullsByMask(map)) {
+                const uint2 origin = uint2(x, y) * VirtualShadowMaskCells;
+                const uint2 bits =
+                    VirtualShadowMaskBits(max(low, origin) - origin,
+                                          min(high, origin + (VirtualShadowMaskCells - 1u)) - origin);
+                const uint address = (map.mask + cell * VirtualShadowMaskWords) * 4u;
+                virtualShadowFlags.InterlockedOr(address, bits.x);
+                virtualShadowFlags.InterlockedOr(address + 4u, bits.y);
+            }
+        }
+    }
+
+    return complete;
+}
+
+// 화소가 읽으려던 페이지가 없으면 그 화소의 광선은 steps단계 성긴 맵에서 시작해 끝까지 그 맵을 읽는다. 그래서 이 페이지에서
+// 떠난 광선이 닿을 수 있는 범위를 그 맵에 켠다. 그 범위에 없는 페이지가 있으면 거기서는 더 성긴 맵을 읽으므로, 빠짐없이 있는
+// 맵이 나올 때까지 더 성긴 맵에도 켠다.
+void MoveVirtualShadowMask(VirtualShadowCell cell, VirtualShadowPageMap map, uint steps) {
+    const uint2 mask =
+        virtualShadowFlags.Load2((map.mask + VirtualShadowCellOf(0u, 0u, cell.page) * VirtualShadowMaskWords) * 4u);
+    if (all(mask == 0u)) {
+        return;
+    }
+
+    const int reach = int(ceil(LoadVirtualShadowMapFloat(cell.map, VirtualShadowMapThickMaskRadius)));
+    const int2 first = int2(cell.page * VirtualShadowPageTexels);
+    const int last = int(VirtualShadowMapTexels - 1u);
+    int2 low = clamp(first - reach, 0, last) / int(VirtualShadowMaskCellTexels);
+    int2 high = clamp(first + int(VirtualShadowPageTexels - 1u) + reach, 0, last) / int(VirtualShadowMaskCellTexels);
+    uint number = cell.map;
+    bool complete = false;
+    const uint stepsLeft = map.stepsLeft;
+    [loop] for (uint step = 1u; step <= stepsLeft && !complete; ++step) {
+        const int2 offset = map.next * int(VirtualShadowMaskCells);
+        low = (low >> 1) + offset;
+        high = (high >> 1) + offset;
+        ++number;
+        map = LoadVirtualShadowMap(number);
+        if (step >= steps) {
+            complete = MarkVirtualShadowCells(map, uint2(low), uint2(high));
+        }
+    }
 }
 
 [numthreads(64, 1, 1)]
@@ -42,6 +109,10 @@ void VirtualShadowLinkPagesCompute(uint3 groupId : SV_GroupID, uint groupIndex :
     const uint place = block * VirtualShadowBlockCells + groupIndex;
     const VirtualShadowCell cell = VirtualShadowCellAt(number, map, place);
     if (cell.valid && (virtualShadowTable.Load(place * 4u) & VirtualShadowTableHere) == 0u) {
-        virtualShadowTable.Store(place * 4u, FindVirtualShadowCoarserPage(cell, map));
+        const VirtualShadowCoarser coarser = FindVirtualShadowCoarserPage(cell, map);
+        virtualShadowTable.Store(place * 4u, coarser.entry);
+        if (coarser.steps != 0u && VirtualShadowCullsByMask(map)) {
+            MoveVirtualShadowMask(cell, map, coarser.steps);
+        }
     }
 }

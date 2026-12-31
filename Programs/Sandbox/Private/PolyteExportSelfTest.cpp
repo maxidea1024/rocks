@@ -395,8 +395,14 @@ bool PolyteExportRun::AddPasses(const render::SceneGpuFrame& frame, const Export
         layout::PolyteSectionPixelAnimation | ExportAnimatedBin << layout::PolyteSectionBinShift;
     constexpr uint32 Sections[] = {AnimatedState, AnimatedState};
     render::PolyteSettings settings = renderer_.Polyte().Settings();
-    // 가까운 다발도 voxel이 되게 한다.
-    settings.maxPixelsPerEdge = drawn.voxels ? 16.0f : settings.maxPixelsPerEdge;
+    if (drawn.assembly) {
+        // 붙임의 삼각형과 voxel이 함께 나온다. 더 크면 붙임이 하나로 합쳐진 cluster만 남는다.
+        settings.maxPixelsPerEdge = 2.0f;
+    } else if (drawn.voxels) {
+        // 가까운 다발도 voxel이 되게 한다.
+        settings.maxPixelsPerEdge = 16.0f;
+    }
+
     auto scene = render::UploadFloat4Buffer(graph, scene_.View(), "PolyteTestScene");
     auto groups = UploadNoInstanceValues(graph);
     auto custom = render::UploadFloat4Buffer(graph, custom_.View(), "PolyteTestCurves");
@@ -637,11 +643,10 @@ void PolyteExportRun::Compare(const ExportCase& drawn, const ExportImage& image)
 
             ++written;
             voxels += IsVoxel(image, code) ? 1u : 0u;
-            attached += image.visible[usize{cluster} * layout::PolyteItemWords + 2] >>
-                                    layout::PolyteItemAttachmentShift !=
-                                0
-                            ? 1u
-                            : 0u;
+            const uint32 attachment = image.visible[usize{cluster} * layout::PolyteItemWords + 2] >>
+                                          layout::PolyteItemAttachmentShift &
+                                      layout::PolyteItemAttachmentMask;
+            attached += attachment != 0 ? 1u : 0u;
             if (row >= instances_.Size()) {
                 ++wrongVelocity;
                 continue;

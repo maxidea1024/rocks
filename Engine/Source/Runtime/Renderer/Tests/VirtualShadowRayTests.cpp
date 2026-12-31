@@ -155,7 +155,7 @@ TEST(VirtualShadowRays_PenumbraMatchesTheCoveredDisk) {
                 const double x = center + width * place / 5.0;
                 Query query;
                 query.position = Vec3d(x, 0.0, 0.05);
-                query.camera = Vec3d(x, 0.0, Distance);
+                query.surfaceDistance = Distance;
                 query.push = DefaultPush * Distance;
                 query.rays = 64;
                 query.samples = 32;
@@ -205,7 +205,7 @@ TEST(VirtualShadowRays_BareGroundIsLit) {
             place.z = -(place.x * normal.x + place.y * normal.y) / normal.z;
             const double away = (place - camera).Length();
             Query query;
-            query.camera = camera;
+            query.surfaceDistance = away;
             query.normal = normal;
             // 화면 가로 90도, 기본 설정(0.5)의 법선 치우침이다.
             query.position = place + normal * math::Max(0.02, 0.0005 * away);
@@ -239,9 +239,9 @@ TEST(VirtualShadowRays_ThinPlateLeaksNoLight) {
         scene.DropPages(round % 2 == 1 ? 2u : 0u);
         for (uint32 pixel = 0; pixel < 60; ++pixel) {
             Query query;
-            query.camera = camera;
             query.position = Vec3d(random.NextFloatInRange(-1500.0f, 1500.0f),
                                    random.NextFloatInRange(-1500.0f, 1500.0f), 0.5);
+            query.surfaceDistance = (query.position - camera).Length();
             query.push = random.NextFloatInRange(0.0f, 10.0f);
             Randomize(random, query);
             const Answer answer = scene.Trace(0.005, query);
@@ -266,12 +266,12 @@ TEST(VirtualShadowRays_ContactShadowStartsAtTheWall) {
     uint32 wrong = 0;
     for (uint32 pixel = 0; pixel < 2000; ++pixel) {
         Query query;
-        query.camera = camera;
         const bool behind = pixel % 2 == 0;
         // 벽의 뒤는 그림자의 끝(200)에서 반그림자만큼 안쪽, 앞은 벽에서 떨어진 쪽이다.
         query.position = Vec3d(behind ? random.NextFloatInRange(-190.0f, -0.5f)
                                       : random.NextFloatInRange(21.0f, 300.0f),
                                random.NextFloatInRange(-50.0f, 50.0f), 0.1);
+        query.surfaceDistance = (query.position - camera).Length();
         Randomize(random, query);
         const double visible = scene.Trace(0.005, query).visibility;
         wrong += visible != (behind ? 0.0 : 1.0) ? 1u : 0u;
@@ -294,8 +294,8 @@ TEST(VirtualShadowRays_HiddenGroundBehindAnObjectIsNotABlocker) {
     uint32 dark = 0;
     for (uint32 pixel = 0; pixel < 1000; ++pixel) {
         Query query;
-        query.camera = camera;
         query.position = Vec3d(random.NextFloatInRange(85.0f, 120.0f), 0.0, 0.5);
+        query.surfaceDistance = (query.position - camera).Length();
         query.samples = 32;
         query.push = DefaultPush * 1000.0;
         Randomize(random, query);
@@ -306,8 +306,8 @@ TEST(VirtualShadowRays_HiddenGroundBehindAnObjectIsNotABlocker) {
     // 판 바로 아래에서는 판이 원판을 가리는 넓이만큼만 어둡다. 판의 뒤가 모두 막힌 것으로 치면 훨씬
     // 어둡다.
     Query query;
-    query.camera = camera;
     query.position = Vec3d(0.0, 0.0, 0.5);
+    query.surfaceDistance = (query.position - camera).Length();
     query.rays = 64;
     query.samples = 32;
     query.push = DefaultPush * 1000.0;
@@ -369,9 +369,9 @@ TEST(VirtualShadowRays_DegenerateInputsStayFinite) {
     Scene scene(allocator, toLight, camera);
     for (uint32 round = 0; round < 500; ++round) {
         Query query;
-        query.camera = camera;
         query.normal = round % 2 == 0 ? Vec3d(1.0, 0.0, 0.0) : Vec3d(0.0, 1.0, 0.0);
         query.position = Vec3d(random.NextFloatInRange(-1.0f, 1.0f), 0.0, 0.01);
+        query.surfaceDistance = (query.position - camera).Length();
         query.rays = 1 + random.NextUInt32Below(8);
         query.samples = 1 + random.NextUInt32Below(8);
         Randomize(random, query);

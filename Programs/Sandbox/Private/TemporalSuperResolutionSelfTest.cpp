@@ -1267,8 +1267,9 @@ bool SameOutput(const Image& a, const Image& b) noexcept {
 void CheckFailedGraph(Harness& harness, Allocator& allocator, bool fsr, bool kept) noexcept {
     constexpr uint32 FramesAfter = 3;
     const uint32 failures[] = {0, 1, 2, 9};
-    // 이력 자리를 처음 쓰는 프레임의 수다. 남기는 프레임이 있으면 첫 프레임이 그 자리를 따로 쓴다.
-    const uint32 restarts = fsr ? 1 : (kept ? 3 : 2);
+    // 이력 자리를 처음 쓰는 프레임의 수다. 이력은 두 자리를 번갈아 쓴다(FSR도 같다). 남기는
+    // 프레임이 있으면 첫 프레임이 그 자리를 따로 쓴다.
+    const uint32 restarts = kept ? 3 : 2;
     uint32 viewIndex = fsr ? 20 : (kept ? 40 : 60);
     for (const uint32 failing : failures) {
         FrameDesc frame;

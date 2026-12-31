@@ -126,6 +126,7 @@ void StartVirtualShadowTrace(VirtualShadowMaskPixel pixel, uint firstMap, float3
     const float reach =
         screenRatio * 0.5 * renderSize.y * VirtualShadowPixelSizeAt(firstMap, first, pixel.viewDepth);
     query.position = pixel.receiver.position;
+    query.surfaceDistance = length(pixel.receiver.position);
     // 가닥의 GBuffer 법선은 가닥의 방향이다.
     query.normal = pixel.shadingModel == ShadingModelHair ? toLight : pixel.receiver.normal;
     query.push = reach;
@@ -135,7 +136,7 @@ void StartVirtualShadowTrace(VirtualShadowMaskPixel pixel, uint firstMap, float3
     }
 
     if (!VirtualShadowSkipsScreenRay(pixel.shadingModel)) {
-        query.position += query.normal * VirtualShadowNormalPush(firstMap, first, length(query.position));
+        query.position += query.normal * VirtualShadowNormalPush(firstMap, first, query.surfaceDistance);
         query.push = reach > 0.0 ? VirtualShadowScreenReach(query.position, toLight, reach, query.stepNoise) : 0.0;
     }
 }

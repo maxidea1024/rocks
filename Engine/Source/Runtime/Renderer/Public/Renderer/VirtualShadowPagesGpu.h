@@ -92,9 +92,9 @@ struct VirtualShadowPageBuffers {
 //   pages.RequestReadback(frame);                 // 그래프 기록 전
 //   if (auto begun = pages.BeginFrame(frame, inputs); !begun) { ... }
 //   for (화면마다) {
-//       auto buffers = pages.BeginView(frame, view, VirtualShadowScreenOf(renderView, bias));
+//       auto buffers = pages.BeginView(frame, view, VirtualShadowScreenOf(renderView, settings));
 //       ... buffers.requests에 요청을 적는 pass들 ...
-//       auto done = pages.FinishView(frame, coarseMarks);
+//       auto done = pages.FinishView(frame, coarseMarks, translucentCells);
 //       ... 표를 읽고 그리는 pass들 ...
 //       auto merged = pages.MergeView(frame);
 //   }
@@ -133,9 +133,11 @@ public:
     ROCKS_RENDERER_API Result<VirtualShadowPageBuffers>
     BeginView(const SceneGpuFrame& frame, uint32 view, const VirtualShadowScreen& screen) noexcept;
 
-    // marks와 앞서 적은 요청으로 페이지를 주고, 표를 만들고, 새로 그릴 페이지를 초기화한다.
+    // marks와 앞서 적은 요청으로 페이지를 주고, 표를 만들고, 새로 그릴 페이지를 초기화한다. cells는
+    // 받는 곳 mask만 켠다.
     ROCKS_RENDERER_API Result<void> FinishView(const SceneGpuFrame& frame,
-                                               Span<const VirtualShadowPageMark> marks) noexcept;
+                                               Span<const VirtualShadowPageMark> marks,
+                                               Span<const VirtualShadowCellMark> cells) noexcept;
 
     // 새로 그린 정적 층을 읽는 층에 합친다(3.6절). FinishView가 준비한 페이지에 다 그린 뒤, 다음
     // BeginView 앞에 부른다. 오류: FinishView 뒤가 아니거나 두 번 부르면 InvalidArgument, 그 밖에는
@@ -234,8 +236,8 @@ private:
     void ReleasePool(Array<RenderHandle>& retired) noexcept;
     Result<void> PreparePool(const SceneGpuFrame& frame) noexcept;
     Result<void> ImportPreviousTable(const SceneGpuFrame& frame) noexcept;
-    Result<void> RecordRun(const SceneGpuFrame& frame,
-                           Span<const VirtualShadowPageMark> marks) noexcept;
+    Result<void> RecordRun(const SceneGpuFrame& frame, Span<const VirtualShadowPageMark> marks,
+                           Span<const VirtualShadowCellMark> cells) noexcept;
     void ReadStats(const StatsBoardInfo& info, Span<const uint32> words) noexcept;
 
     Allocator* allocator_;

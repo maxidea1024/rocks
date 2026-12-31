@@ -3,6 +3,7 @@
 #if SANDBOX_POLYTE_BUILD
 #include "SandboxShaders.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector4.h>
@@ -12,10 +13,12 @@
 #include <Renderer/RendererGpu.h>
 #include <Renderer/VirtualShadowScreen.h>
 #include <Renderer/VirtualShadowCasters.h>
+#include <Renderer/VirtualShadowCoarsePages.h>
 #include <Renderer/VirtualShadowDetail.h>
 #include <Renderer/VirtualShadowProjection.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
+#include <Renderer/VirtualShadowSettings.h>
 #include <Shared/VirtualShadowPageLayout.h>
 #include <stdio.h>
 
@@ -31,11 +34,11 @@ using namespace render::virtual_shadow_layout;
 constexpr uint32 PageBudget = 480;
 constexpr uint32 MaxPageAge = 1000;
 constexpr uint32 MaxMarkSide = 4;
-// 거친 페이지에서는 이보다 작은 물체(texel)가 빠질 수 있다(Docs/Design/VirtualShadows 5.2절). 문턱
-// 4에 여유를 둔다.
-constexpr double SmallCasterTexels = 8.0;
-// VirtualShadowSettings::normalBias다.
-constexpr float NormalBias = 0.5f;
+// 거친 페이지에서 빠질 수 있는 물체의 반지름(texel)이다(Docs/Design/VirtualShadows 5.2절). 움직이는
+// 보통 메시의 문턱 16(VirtualShadowOverlap.rsh)에 float의 여유를 더했다. Polyte의 문턱은 더 작다.
+constexpr double SmallCasterTexels = 16.1;
+// 셰이더가 보는 물체의 반지름은 구를 감싸는 상자의 대각선의 반이다.
+constexpr double BoxRadius = 1.7320508;
 // 점광원과 방향광이 움직이는 마지막 프레임이다(첫 프레임은 0). 그 뒤로는 가만히 있다. 몇 번을 이어
 // 움직이면 정적 층을 쓰지 않고, 멈추면 다시 쓴다.
 constexpr uint32 LastMovingFrame = 4;
@@ -45,6 +48,23 @@ static_assert(LastMovingFrame > render::VirtualShadowUncachedChanges &&
 // clipmap 안에 남을 만큼 작다.
 constexpr double LampStep = 5.0;
 constexpr double SunStep = 0.0001;
+
+// 거친 페이지에 그려지지 않을 수 있는 구인가다. 셰이더(VirtualShadowProjectedRadius)처럼 원근의
+// 크기를 광원까지의 거리로 잰다. 면의 깊이로 재면 옆으로 벗어난 구를 크게 본다.
+bool MayBeSkipped(const render::VirtualShadowMap& map, uint32 mip,
+                  const PolyteShadowSphere& sphere) noexcept {
+    if (sphere.missing ||
+        render::VirtualShadowMapsTouching(Span<const render::VirtualShadowMap>(&map, 1),
+                                          sphere.center, sphere.radius) == 0) {
+        return false;
+    }
+
+    const double distance =
+        map.clipmap ? 1.0 : math::Max((sphere.center - map.projection.origin).Length(), 1.0);
+    const double texel =
+        render::VirtualShadowTexelSize(map.projection, distance) * static_cast<double>(1u << mip);
+    return sphere.radius * BoxRadius < texel * SmallCasterTexels;
+}
 
 class SphereCheck final : public VirtualShadowPageCheck {
 public:
@@ -64,7 +84,7 @@ public:
         }
 
         const PolyteShadowExpectation expected(page.map, page.mip, spheres_);
-        expected.Compare(page.page, page.layer, page.texels, page.rowTexels, tally_);
+        expected.Compare(page, tally_);
     }
 
 private:
@@ -79,8 +99,8 @@ VirtualShadowTestStage::VirtualShadowTestStage(PolyteTestLog& log, PolyteTestRen
     : test_(log), renderer_(renderer), pages_(allocator), maps_(allocator),
       viewBlock_(allocator, shader::ShaderParameterLayoutOf<render::ViewConstants>(),
                  render::ConstantBlockLifetime::PerFrame),
-      bindings_(shaders::Host().SharedConstantSlots()), marks_(allocator), records_(allocator),
-      depths_(allocator) {
+      bindings_(shaders::Host().SharedConstantSlots()), marks_(allocator), cells_(allocator),
+      records_(allocator), depths_(allocator) {
 }
 
 bool VirtualShadowTestStage::Open(render::ShaderSet& shaders) noexcept {
@@ -103,7 +123,7 @@ bool VirtualShadowTestStage::Open(render::ShaderSet& shaders) noexcept {
 }
 
 render::VirtualShadowScreen VirtualShadowTestStage::Screen() const noexcept {
-    return render::VirtualShadowScreenOf(view_, virtual_shadow_test_stage::NormalBias);
+    return render::VirtualShadowScreenOf(view_, render::VirtualShadowSettings{});
 }
 
 bool VirtualShadowTestStage::BeginFrame(Span<const PolyteShadowSphere> spheres) noexcept {
@@ -118,19 +138,20 @@ bool VirtualShadowTestStage::BuildLights() noexcept {
     render::RenderLightDesc lamp;
     lamp.kind = render::RenderLightKind::Point;
     lamp.position = base + Vec3d(0.0, 0.0, 250.0);
-    lamp.direction = Vec3d(0.0, 0.0, -1.0);
+    // 광원의 direction은 빛이 오는 쪽이다.
+    lamp.direction = Vec3d(0.0, 0.0, 1.0);
     lamp.tangent = Vec3d(1.0, 0.0, 0.0);
     lamp.attenuationRadius = 2000.0;
     lamp.castShadows = true;
     render::RenderLightDesc spot = lamp;
     spot.kind = render::RenderLightKind::Spot;
     spot.position = base + Vec3d(-900.0, 0.0, 300.0);
-    spot.direction = Vec3d(0.96, 0.0, -0.28);
+    spot.direction = Vec3d(-0.96, 0.0, 0.28);
     spot.tangent = Vec3d(0.0, 1.0, 0.0);
     spot.cosOuterCone = 0.8f;
     render::RenderLightDesc sun = lamp;
     sun.kind = render::RenderLightKind::Directional;
-    sun.direction = VirtualShadowTestSunDirection;
+    sun.direction = VirtualShadowTestSunDirection * -1.0;
     // spot은 늘 가만히 있다.
     lamp.position.x += moved * LampStep;
     sun.direction = (sun.direction + Vec3d(0.0, moved * SunStep, 0.0)).NormalizedOr(sun.direction);
@@ -162,6 +183,7 @@ bool VirtualShadowTestStage::BuildMarks(Span<const PolyteShadowSphere> spheres) 
     using namespace virtual_shadow_test_stage;
     const Span<const render::VirtualShadowMap> maps = maps_.Maps();
     marks_.Clear();
+    cells_.Clear();
     uint32 pages = 0;
     while (pages + MaxMarkSide * MaxMarkSide <= PageBudget) {
         const uint32 number = random_.NextUInt32Below(static_cast<uint32>(maps.Size()));
@@ -193,11 +215,7 @@ bool VirtualShadowTestStage::BuildMarks(Span<const PolyteShadowSphere> spheres) 
         // 작은 구가 빠질 수 있는 거친 요청은 하지 않는다.
         bool small = false;
         for (const PolyteShadowSphere& other : spheres) {
-            const double depth =
-                math::Max(Dot(other.center - map.projection.origin, map.projection.axisZ), 1.0);
-            const double texel = render::VirtualShadowTexelSize(map.projection, depth) *
-                                 static_cast<double>(1u << mip);
-            small = small || other.radius < texel * SmallCasterTexels;
+            small = small || MayBeSkipped(map, mip, other);
         }
 
         render::VirtualShadowPageMark mark;
@@ -210,7 +228,80 @@ bool VirtualShadowTestStage::BuildMarks(Span<const PolyteShadowSphere> spheres) 
         mark.lastX = math::Min(mark.firstX + random_.NextUInt32Below(MaxMarkSide), last);
         mark.lastY = math::Min(mark.firstY + random_.NextUInt32Below(MaxMarkSide), last);
         pages += (mark.lastX - mark.firstX + 1) * (mark.lastY - mark.firstY + 1);
-        if (!test_.Check(marks_.TryPushBack(mark).IsOk(), "the marks allocate")) {
+        if (!test_.Check(marks_.TryPushBack(mark).IsOk() && AddCells(mark), "the marks allocate")) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 요청한 페이지의 칸을 켠다. 표시 셋 가운데 하나는 일부만 켜서, 거르는 pass가 켠 칸에 닿는 것을
+// 빠뜨리지 않는지 본다.
+bool VirtualShadowTestStage::AddCells(const render::VirtualShadowPageMark& mark) noexcept {
+    using namespace virtual_shadow_test_stage;
+    if (!render::CullsByVirtualShadowMask(maps_.Maps()[mark.map])) {
+        return true;
+    }
+
+    render::VirtualShadowCellMark cells;
+    cells.map = mark.map;
+    cells.firstX = mark.firstX * VirtualShadowMaskCells;
+    cells.firstY = mark.firstY * VirtualShadowMaskCells;
+    cells.lastX = mark.lastX * VirtualShadowMaskCells + VirtualShadowMaskCells - 1;
+    cells.lastY = mark.lastY * VirtualShadowMaskCells + VirtualShadowMaskCells - 1;
+    if (random_.NextUInt32Below(3) == 0) {
+        cells.firstX += random_.NextUInt32Below(cells.lastX - cells.firstX + 1);
+        cells.firstY += random_.NextUInt32Below(cells.lastY - cells.firstY + 1);
+        cells.lastX -= random_.NextUInt32Below(cells.lastX - cells.firstX + 1);
+        cells.lastY -= random_.NextUInt32Below(cells.lastY - cells.firstY + 1);
+    }
+
+    return cells_.TryPushBack(cells).IsOk();
+}
+
+uint64 VirtualShadowTestStage::LitCells(const render::VirtualShadowMap& map, uint32 pageX,
+                                        uint32 pageY) const noexcept {
+    using namespace virtual_shadow_test_stage;
+    if (!render::CullsByVirtualShadowMask(map)) {
+        return NumericLimits<uint64>::Max();
+    }
+
+    const uint32 number = static_cast<uint32>(&map - maps_.Maps().Data());
+    uint64 bits = 0;
+    for (const render::VirtualShadowCellMark& mark : cells_) {
+        for (uint32 cell = 0; cell < VirtualShadowMaskCells * VirtualShadowMaskCells; ++cell) {
+            const uint32 x = pageX * VirtualShadowMaskCells + cell % VirtualShadowMaskCells;
+            const uint32 y = pageY * VirtualShadowMaskCells + cell / VirtualShadowMaskCells;
+            const bool lit = mark.map == number && x >= mark.firstX && x <= mark.lastX &&
+                             y >= mark.firstY && y <= mark.lastY;
+            bits |= lit ? uint64{1} << cell : 0u;
+        }
+    }
+
+    return bits;
+}
+
+bool VirtualShadowTestStage::IsLit(const render::VirtualShadowMap& map,
+                                   const Vec2d& texel) const noexcept {
+    using namespace virtual_shadow_test_stage;
+    if (!render::CullsByVirtualShadowMask(map)) {
+        return true;
+    }
+
+    // 셰이더가 이웃 texel을 읽을 수 있다.
+    constexpr double Last = VirtualShadowMapTexels - 1.0;
+    for (uint32 corner = 0; corner < 4; ++corner) {
+        const uint32 x = static_cast<uint32>(
+                             math::Clamp(texel.x + ((corner & 1u) != 0 ? 1.0 : -1.0), 0.0, Last)) /
+                         VirtualShadowMaskCellTexels;
+        const uint32 y = static_cast<uint32>(
+                             math::Clamp(texel.y + ((corner & 2u) != 0 ? 1.0 : -1.0), 0.0, Last)) /
+                         VirtualShadowMaskCellTexels;
+        const uint32 cell =
+            y % VirtualShadowMaskCells * VirtualShadowMaskCells + x % VirtualShadowMaskCells;
+        if ((LitCells(map, x / VirtualShadowMaskCells, y / VirtualShadowMaskCells) >> cell & 1u) ==
+            0) {
             return false;
         }
     }
@@ -245,7 +336,8 @@ VirtualShadowTestStage::AddPages(const render::SceneGpuFrame& frame) noexcept {
     }
 
     auto buffers = pages_.BeginView(frame, 0, Screen());
-    if (!test_.Check(buffers.IsOk() && pages_.FinishView(frame, marks_.View()).IsOk(),
+    if (!test_.Check(buffers.IsOk() &&
+                         pages_.FinishView(frame, marks_.View(), cells_.View()).IsOk(),
                      "the pages are given")) {
         return nullptr;
     }
@@ -349,8 +441,12 @@ uint32 VirtualShadowTestStage::VisitPages(VirtualShadowPageCheck& check) noexcep
             const uint32* const texels =
                 &depths_[layerTexels * layer + usize{page / row} * VirtualShadowPageTexels * width +
                          usize{page % row} * VirtualShadowPageTexels];
+            // 정적 층은 거르지 않는다. 지난 프레임에 그린 페이지는 켠 칸이 없어 견주지 않는다.
+            const uint64 cells = layer == VirtualShadowPoolStaticLayer
+                                     ? NumericLimits<uint64>::Max()
+                                     : LitCells(maps[number], x, y);
             check.Check({maps[number], mip, IntVec2(static_cast<int32>(x), static_cast<int32>(y)),
-                         layer, texels, width, state});
+                         layer, texels, width, state, cells});
         }
     }
 

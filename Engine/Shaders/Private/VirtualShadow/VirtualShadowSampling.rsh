@@ -163,7 +163,8 @@ VirtualShadowSample SampleVirtualShadow(uint firstMap, uint lightKind, VirtualSh
     }
 
     const float3 mapPosition = position + query.mapOffset;
-    uint map = SelectVirtualShadowMap(firstMap, first, lightKind, position + query.levelOffset, mapPosition,
+    // 단계는 밀기 전의 점으로 고른다. 화소가 페이지를 요청한 단계와 같다.
+    uint map = SelectVirtualShadowMap(firstMap, first, lightKind, query.position + query.levelOffset, mapPosition,
                                       query.coarse ? (int)VirtualShadowFirstCoarseStep : VirtualShadowAnyLevel);
     VirtualShadowClipRows projection = LoadVirtualShadowClipRows(map);
     VirtualShadowPoint place = ProjectToVirtualShadow(projection, clipmap, mapPosition);

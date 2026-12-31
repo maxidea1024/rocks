@@ -233,7 +233,7 @@ RendererVirtualShadowsGpu::BeginView(const SceneGpuFrame& frame,
 
     const RendererVirtualShadows& shadows = *inputs_.shadows;
     auto pages = scene_->pages.BeginView(
-        frame, nextView_, VirtualShadowScreenOf(inputs.view->view, shadows.Settings().normalBias));
+        frame, nextView_, VirtualShadowScreenOf(inputs.view->view, shadows.Settings()));
     if (!pages) {
         return Out::Failure(pages.Error());
     }
@@ -257,7 +257,8 @@ RendererVirtualShadowsGpu::BeginView(const SceneGpuFrame& frame,
         }
     }
 
-    if (auto finished = scene_->pages.FinishView(frame, shadows.View(nextView_).marks.View());
+    if (auto finished = scene_->pages.FinishView(frame, shadows.View(nextView_).marks.View(),
+                                                 shadows.View(nextView_).cells.View());
         !finished) {
         return Out::Failure(finished.Error());
     }

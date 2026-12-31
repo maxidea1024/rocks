@@ -86,7 +86,7 @@ VirtualShadowMapList::Light VirtualShadowMapList::Describe(const RenderLightDesc
     if (out.clipmap) {
         // 축은 단계와 카메라에 달려 있지 않다.
         out.projection = MakeVirtualShadowClipmapLevel(light, Vec3d(), 0, 0.0).projection;
-        out.usesMask = VirtualShadowMaskRadius(light) <= VirtualShadowMaxMaskRadius;
+        out.usesMask = VirtualShadowSourceSine(light) <= VirtualShadowMaxMaskSine;
     } else {
         out.radius = light.attenuationRadius;
         out.projection = MakeVirtualShadowLocalProjection(light, 0);
@@ -237,7 +237,7 @@ Result<uint32> VirtualShadowMapList::AddClipmap(uint64 lightKey, uint32 view, ui
         clipmaps_[levels + step] = MakeVirtualShadowClipmapLevel(light, camera, level, depth);
     }
 
-    const double maskRadius = VirtualShadowMaskRadius(light);
+    const double sourceSine = VirtualShadowSourceSine(light);
     for (uint32 step = 0; step < count; ++step) {
         const VirtualShadowClipmapLevel& level = clipmaps_[levels + step];
         VirtualShadowMap& map = maps_[added.firstMap + step];
@@ -245,7 +245,7 @@ Result<uint32> VirtualShadowMapList::AddClipmap(uint64 lightKey, uint32 view, ui
         map.clipmap = true;
         map.level = level.level;
         map.view = view;
-        map.maskRadius = maskRadius;
+        map.sourceSine = sourceSine;
         map.usesStaticLayer = added.UsesStaticLayer();
         map.stepsLeft = count - 1 - step;
         if (map.stepsLeft > 0) {
@@ -436,7 +436,7 @@ Result<void> VirtualShadowMapList::AssignMaps() noexcept {
         VirtualShadowMap& map = maps_[number];
         VirtualShadowMapCells cells =
             map.clipmap ? VirtualShadowClipmapCells() : VirtualShadowLocalCells(map.firstMip);
-        if (map.maskRadius > VirtualShadowMaxMaskRadius) {
+        if (map.sourceSine > VirtualShadowMaxMaskSine) {
             cells.mask = 0;
         }
 

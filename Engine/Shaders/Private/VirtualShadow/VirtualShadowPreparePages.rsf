@@ -2,6 +2,7 @@
 // Docs/Design/VirtualShadows 3.2·3.6절): 표의 "그려도 된다" bit, 플래그와 mask의 피라미드, 페이지 사각형, 초기화할
 // 페이지의 목록.
 #include "/Engine/Private/VirtualShadow/VirtualShadowPages.rsh"
+#include "/Engine/Private/VirtualShadow/VirtualShadowReceiverMask.rsh"
 
 void MarkVirtualShadowRect(uint map, uint mip, uint kind, uint2 page) {
     const uint base =
@@ -21,24 +22,8 @@ void MarkVirtualShadowFlags(VirtualShadowPageMap map, uint mip, uint2 page, uint
     }
 }
 
-// 8 × 8칸의 mask를 가로세로 반으로 줄여(네 칸의 OR) 위 페이지의 네 조각 가운데 page의 자리에 놓는다.
-uint2 ReduceVirtualShadowMask(uint2 mask, uint2 page) {
-    uint reduced = 0u;
-    [loop] for (uint y = 0u; y < 4u; ++y) {
-        const uint word = y < 2u ? mask.x : mask.y;
-        const uint rows = (word >> (16u * (y & 1u))) & 0xFFFFu;
-        const uint pairs = (rows | (rows >> 8u)) & 0xFFu;
-        const uint joined = pairs | (pairs >> 1u);
-        const uint bits =
-            (joined & 1u) | ((joined >> 1u) & 2u) | ((joined >> 2u) & 4u) | ((joined >> 3u) & 8u);
-        reduced |= bits << (8u * y + 4u * (page.x & 1u));
-    }
-
-    return (page.y & 1u) == 0u ? uint2(reduced, 0u) : uint2(0u, reduced);
-}
-
 void MarkVirtualShadowMask(VirtualShadowPageMap map, uint2 page) {
-    if (map.mask == VirtualShadowNone) {
+    if (!VirtualShadowCullsByMask(map)) {
         return;
     }
 
@@ -105,8 +90,8 @@ void VirtualShadowPreparePagesCompute(uint3 groupId : SV_GroupID, uint groupInde
     }
 
     if (drawDynamic) {
-        // 받는 곳 mask를 쓰면 읽지 않는 칸에 그리지 않으므로 다음 실행이 믿을 수 없다. 거친 페이지는 모든 칸에 그린다.
-        const bool partial = map.mask != VirtualShadowNone && detail;
+        // 받는 곳 mask로 거르면 읽지 않는 칸에 그리지 않으므로 다음 실행이 믿을 수 없다.
+        const bool partial = VirtualShadowCullsByMask(map);
         record.state = partial ? record.state & ~VirtualShadowDynamicValid : record.state | VirtualShadowDynamicValid;
         // 지금의 모양으로 그린다. 제자리에서 변하는 물체와 성긴 Polyte는 이 뒤의 culling이 다시 적는다.
         record.state &= ~(VirtualShadowDynamicStale | VirtualShadowDynamicLodPending |

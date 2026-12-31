@@ -1559,6 +1559,7 @@ float2 ForwardVirtualShadowTerms(ForwardLight light, float3 P, float3 N, float v
         if (!isSurface && opticalDepth) {
             // atlas의 두께와 같은 점이다: 원근 그림자 한 장은 화면에서 줄인 위치, 여섯 면은 법선 안쪽이다.
             query.position = isPoint ? P - N * transmission.normalScale : transmission.shrunkPosition;
+            query.levelOffset = P - query.position;
         }
 
         const VirtualShadowSample found = SampleVirtualShadow(light.virtualShadow - 1u, light.kind, query);

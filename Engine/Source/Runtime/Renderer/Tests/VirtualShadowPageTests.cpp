@@ -5,6 +5,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/Memory.h>
 #include <RenderData/RenderLightDesc.h>
+#include <Renderer/VirtualShadowCoarsePages.h>
 #include <Renderer/VirtualShadowDetail.h>
 #include <Renderer/VirtualShadowMapData.h>
 #include <Renderer/VirtualShadowScreen.h>
@@ -99,6 +100,60 @@ uint32 CountBrokenPages(const VirtualShadowPageReference& pages,
     const uint64 count = pages.Pages().Size();
     broken += pages.Order().Size() != count || sum != count * (count - 1) / 2 ? 1 : 0;
     return broken;
+}
+
+// 받는 곳 mask에서 맵의 칸(16 texel) 하나가 켜졌는가다.
+bool ReadsCell(const VirtualShadowPageReference& pages, const VirtualShadowMap& map, uint32 x,
+               uint32 y) noexcept {
+    const uint32 page = y / 8 * VirtualShadowMapPages + x / 8;
+    const uint32 bit = y % 8 * 8 + x % 8;
+    return (pages.Flags()[map.mask + page * 2 + bit / 32] >> (bit % 32) & 1u) != 0;
+}
+
+// 화소가 읽으려던 페이지가 없으면 광선은 표가 가리키는 성긴 맵에서 시작한다. 그 광선이 지나는
+// 임의의 점에서 읽게 되는 페이지의 칸은 켜져 있어야 한다. 자리는 월드로 옮겨 견준다. 본 광선의 수를
+// 돌려준다.
+uint32 CheckMovedReads(const VirtualShadowPageReference& pages, const VirtualShadowMapList& maps,
+                       Span<const VirtualShadowCellMark> marks, const VirtualShadowScreen& screen,
+                       RandomStream& random) noexcept {
+    uint32 seen = 0;
+    const uint32 mapCount = static_cast<uint32>(maps.Maps().Size());
+    for (uint32 count = 0; count < 4000; ++count) {
+        const VirtualShadowCellMark& mark =
+            marks[random.NextUInt32Below(static_cast<uint32>(marks.Size()))];
+        const uint32 number = mark.map;
+        const VirtualShadowMap& map = maps.Maps()[number];
+        const uint32 x = mark.firstX + random.NextUInt32Below(mark.lastX - mark.firstX + 1);
+        const uint32 y = mark.firstY + random.NextUInt32Below(mark.lastY - mark.firstY + 1);
+        const uint32 entry = pages.Table()[CellOf(map, 0, x / 8, y / 8)];
+        if ((entry & VirtualShadowTableHere) != 0 || (entry & VirtualShadowTableAny) == 0 ||
+            !CullsByVirtualShadowMask(map)) {
+            continue;
+        }
+
+        const double texel = VirtualShadowTexelSize(map.projection, 1.0);
+        const double wide = VirtualShadowMaskReachOf(map.sourceSine, texel, screen).thick;
+        const double u = x * 16 + 8.0 + random.NextFloatInRange(-1.0f, 1.0f) * wide - 8192.0;
+        const double v = y * 16 + 8.0 + random.NextFloatInRange(-1.0f, 1.0f) * wide - 8192.0;
+        const Vec3d point = map.projection.origin + map.projection.axisX * (u * texel) -
+                            map.projection.axisY * (v * texel);
+        const uint32 steps = (entry >> VirtualShadowTableStepShift) & VirtualShadowTableStepMask;
+        bool found = false;
+        for (uint32 reads = number + steps; reads < mapCount && !found; ++reads) {
+            const VirtualShadowMap& coarse = maps.Maps()[reads];
+            const Vec2d place = VirtualShadowTexelOf(VirtualShadowClipOf(coarse.projection, point));
+            const uint32 cellX = static_cast<uint32>(place.x) / 16;
+            const uint32 cellY = static_cast<uint32>(place.y) / 16;
+            found = (pages.Table()[CellOf(coarse, 0, cellX / 8, cellY / 8)] &
+                     VirtualShadowTableHere) != 0;
+            if (found && CullsByVirtualShadowMask(coarse)) {
+                CHECK(ReadsCell(pages, coarse, cellX, cellY));
+                ++seen;
+            }
+        }
+    }
+
+    return seen;
 }
 
 } // namespace
@@ -772,6 +827,49 @@ TEST(VirtualShadowPages_SharesPagesBetweenViews) {
     SharePagesBetweenViews(true);
 }
 
+// 페이지가 드문드문 있을 때, 없는 페이지에 켠 칸의 광선이 읽는 자리는 모두 켜져 있다.
+TEST(VirtualShadowPages_MissingPagesMoveTheMask) {
+    SystemAllocator allocator;
+    RandomStream random(41);
+    uint32 seen = 0;
+    for (uint32 round = 0; round < 30; ++round) {
+        VirtualShadowSettings settings = SmallSettings();
+        settings.lastClipmapLevel = 13;
+        RenderLightDesc sun = Sun();
+        sun.sourceRadius = random.NextFloatInRange(0.0f, 0.02f);
+        VirtualShadowMapList maps(allocator);
+        maps.Begin(settings);
+        REQUIRE(maps.AddClipmap(SunKey, 0, 1, sun,
+                                Vec3d(random.NextFloatInRange(-5000.0f, 5000.0f),
+                                      random.NextFloatInRange(-5000.0f, 5000.0f), 0.0)));
+        REQUIRE(maps.Finish());
+        Array<VirtualShadowPageMark> marks(allocator);
+        Array<VirtualShadowCellMark> cells(allocator);
+        const uint32 mapCount = static_cast<uint32>(maps.Maps().Size());
+        for (uint32 number = 0; number < mapCount; ++number) {
+            for (uint32 count = 0; count < 60; ++count) {
+                REQUIRE(marks.TryPushBack(One(number, 0, 52 + random.NextUInt32Below(24),
+                                              52 + random.NextUInt32Below(24), true)));
+            }
+
+            const uint32 x = 400 + random.NextUInt32Below(200);
+            const uint32 y = 400 + random.NextUInt32Below(200);
+            REQUIRE(cells.TryPushBack({number, x, y, x + 20, y + 20}));
+        }
+
+        VirtualShadowPageReference pages(allocator, 1024);
+        VirtualShadowRunCounter runs;
+        runs.BeginFrame(1, 1000);
+        VirtualShadowPageRun run{&maps, 0, marks.View(), runs.Next(), 1};
+        run.cells = cells.View();
+        run.screen.normalBias = 0.001;
+        REQUIRE(pages.Run(run));
+        seen += CheckMovedReads(pages, maps, cells.View(), run.screen, random);
+    }
+
+    CHECK(seen > 4000);
+}
+
 // 임의의 요청과 이동을 되풀이한다: 받은 요청은 표에 있고, 없는 칸은 가장 가까운 성긴 페이지를
 // 가리키고, 플래그와 mask의 위 칸은 아래 칸을 빠뜨리지 않는다.
 TEST(VirtualShadowPages_RandomFrames) {
@@ -781,6 +879,7 @@ TEST(VirtualShadowPages_RandomFrames) {
     VirtualShadowRunCounter runs;
     RandomStream random(97);
     Array<VirtualShadowPageMark> marks(allocator);
+    Array<VirtualShadowCellMark> cells(allocator);
     Vec3d camera;
     uint32 failed = 0;
     uint32 idleMaps = 0;
@@ -832,9 +931,29 @@ TEST(VirtualShadowPages_RandomFrames) {
                                        math::Min(y + random.NextUInt32Below(6), side - 1)}));
         }
 
+        // 페이지를 요청하지 않고 mask만 켠다. mask를 쓰지 않는 맵이면 아무 일도 없다.
+        cells.Clear();
+        for (uint32 count = 0; count < 12; ++count) {
+            const uint32 number = maps.FirstMap(sun.Value()) + random.NextUInt32Below(3);
+            const uint32 x = random.NextUInt32Below(1024);
+            const uint32 y = random.NextUInt32Below(1024);
+            REQUIRE(
+                cells.TryPushBack({number, x, y, math::Min(x + random.NextUInt32Below(40), 1023u),
+                                   math::Min(y + random.NextUInt32Below(40), 1023u)}));
+        }
+
         runs.BeginFrame(1, 1000);
         const VirtualShadowRunNumbers numbers = runs.Next();
-        REQUIRE(pages.Run({&maps, 0, marks.View(), numbers, frame}));
+        VirtualShadowPageRun run{&maps, 0, marks.View(), numbers, frame};
+        run.cells = cells.View();
+        run.screen.normalBias = 0.001;
+        REQUIRE(pages.Run(run));
+        for (const VirtualShadowCellMark& mark : cells) {
+            const VirtualShadowMap& map = maps.Maps()[mark.map];
+            const uint32 x = mark.firstX + random.NextUInt32Below(mark.lastX - mark.firstX + 1);
+            const uint32 y = mark.firstY + random.NextUInt32Below(mark.lastY - mark.firstY + 1);
+            CHECK(ReadsCell(pages, map, x, y) == (map.level < 10));
+        }
         CHECK(CountBrokenPages(pages, maps) == 0);
         failed += pages.FailedRequests();
         // 받지 못한 요청의 수가 맞다.
@@ -887,11 +1006,12 @@ TEST(VirtualShadowPages_RandomFrames) {
         }
 
         // 맵과 mip마다 맨 위 플래그 칸은 이번에 쓴 페이지의 플래그를 모두 모은 것이고, 페이지
-        // 사각형은 그 페이지들을 꼭 맞게 감싼다. mask의 맨 위 칸은 요청이 있을 때만 켜진다.
+        // 사각형은 그 페이지들을 꼭 맞게 감싼다. mask의 맨 위 칸은 켜진 칸이 있는 페이지가 있을
+        // 때만 켜진다. 거친 페이지가 있는 마지막 단계의 mask는 늘 비어 있다.
         for (uint32 number = 0; number < mapCount; ++number) {
             const VirtualShadowMap& map = maps.Maps()[number];
             uint32 top = map.pageFlags;
-            uint32 used = 0;
+            uint32 read = 0;
             for (uint32 mip = map.firstMip; mip < (map.clipmap ? 1 : VirtualShadowMipCount);
                  ++mip) {
                 uint32 bits = 0;
@@ -902,7 +1022,12 @@ TEST(VirtualShadowPages_RandomFrames) {
                         continue;
                     }
 
-                    ++used;
+                    for (uint32 cell = 0; map.clipmap && cell < 64; ++cell) {
+                        read += ReadsCell(pages, map, page.x * 8 + cell % 8, page.y * 8 + cell / 8)
+                                    ? 1u
+                                    : 0u;
+                    }
+
                     const uint32 entry = pages.Table()[CellOf(map, mip, page.x, page.y)];
                     const bool drawn = (entry & VirtualShadowTableDrawDynamic) != 0;
                     uncachedPages += map.usesStaticLayer ? 0u : 1u;
@@ -935,12 +1060,121 @@ TEST(VirtualShadowPages_RandomFrames) {
 
             if (map.clipmap) {
                 const uint32 last = map.mask + (21845 - 1) * 2;
-                CHECK(((pages.Flags()[last] | pages.Flags()[last + 1]) != 0) == (used != 0));
+                CHECK(((pages.Flags()[last] | pages.Flags()[last + 1]) != 0) == (read != 0));
+                CHECK(map.level < 10 || read == 0);
             }
         }
     }
 
     CHECK(failed > 0 && idleMaps != 0 && uncachedPages != 0);
+}
+
+// 거친 페이지가 있는 단계는 거르지 않으므로, 화소가 읽는 페이지의 동적 층도 다음 프레임에 그대로
+// 쓴다. 거르는 단계는 읽는 칸이 달라질 수 있어 동적 층을 프레임마다 다시 그린다(10.10절).
+TEST(VirtualShadowPages_CoarseLevelsKeepTheDynamicLayer) {
+    SystemAllocator allocator;
+    VirtualShadowMapList maps(allocator);
+    VirtualShadowPageReference pages(allocator, 512);
+    VirtualShadowRunCounter runs;
+    const VirtualShadowPageMark marks[] = {One(0, 0, 64, 70, true), One(1, 0, 64, 70, true),
+                                           One(2, 0, 64, 70, true), One(2, 0, 65, 70, false)};
+    for (uint32 frame = 0; frame < 3; ++frame) {
+        maps.Begin(SmallSettings());
+        REQUIRE(maps.AddClipmap(SunKey, 0, 1, Sun(), Vec3d()));
+        REQUIRE(maps.Finish());
+        runs.BeginFrame(1, 1000);
+        REQUIRE(pages.Run(
+            {&maps, 0, Span<const VirtualShadowPageMark>(marks), runs.Next(), frame + 1}));
+        for (const VirtualShadowPageMark& mark : marks) {
+            const uint32 entry =
+                pages.Table()[CellOf(maps.Maps()[mark.map], 0, mark.firstX, mark.firstY)];
+            CHECK(((entry & VirtualShadowTableDrawStatic) != 0) == (frame == 0));
+            CHECK(((entry & VirtualShadowTableDrawDynamic) != 0) == (frame == 0 || mark.map < 2));
+        }
+    }
+}
+
+// 맵에서 켜진 받는 곳 mask의 칸 수다.
+uint32 CountReadCells(const VirtualShadowPageReference& pages, const VirtualShadowMap& map) {
+    uint32 count = 0;
+    for (uint32 cell = 0; cell < 1024 * 1024; ++cell) {
+        count += ReadsCell(pages, map, cell % 1024, cell / 1024) ? 1u : 0u;
+    }
+
+    return count;
+}
+
+// 칸의 표시는 그 칸만 켜고 페이지를 요청하지 않는다. 없는 페이지에 켠 것은 성긴 맵의 페이지로
+// 옮겨지고, 이미 빠짐없이 있는 맵보다 성긴 맵에는 켜지 않는다.
+TEST(VirtualShadowPages_CellMarksTurnOnTheirCells) {
+    SystemAllocator allocator;
+    VirtualShadowSettings settings = SmallSettings();
+    settings.lastClipmapLevel = 12;
+    VirtualShadowMapList maps(allocator);
+    maps.Begin(settings);
+    REQUIRE(maps.AddClipmap(SunKey, 0, 1, Sun(), Vec3d()));
+    REQUIRE(maps.Finish());
+    // 단계 8에는 페이지 (70, 70) 하나가 있고, 단계 9는 비었고, 단계 10과 11에는 가운데의 페이지가
+    // 있다. 페이지의 요청은 칸을 켜지 않는다.
+    const VirtualShadowPageMark marks[] = {
+        One(0, 0, 70, 70, true), {2, 0, true, 60, 60, 70, 70}, {3, 0, true, 60, 60, 64, 64}};
+    const VirtualShadowCellMark cells[] = {{0, 720, 720, 720, 720}};
+    VirtualShadowPageReference pages(allocator, 512);
+    VirtualShadowRunCounter runs;
+    runs.BeginFrame(1, 1000);
+    VirtualShadowPageRun run{&maps, 0, Span<const VirtualShadowPageMark>(marks), runs.Next(), 1};
+    run.cells = Span<const VirtualShadowCellMark>(cells);
+    REQUIRE(pages.Run(run));
+    CHECK(pages.NewRequests() == 1 + 121 + 25);
+    // 칸 (720, 720)의 페이지 (90, 90)은 없다. 단계 9에도 없어 단계 10의 페이지가 받는다.
+    const VirtualShadowMap& fine = maps.Maps()[0];
+    CHECK(ReadsCell(pages, fine, 720, 720) && !ReadsCell(pages, fine, 721, 720));
+    CHECK((pages.Table()[CellOf(fine, 0, 90, 90)] & VirtualShadowTableHere) == 0);
+    CHECK(((pages.Table()[CellOf(fine, 0, 90, 90)] >> VirtualShadowTableStepShift) &
+           VirtualShadowTableStepMask) == 2);
+    const auto countOf = [&](uint32 number) noexcept {
+        return CountReadCells(pages, maps.Maps()[number]);
+    };
+    // 단계 10에는 광선이 닿는 범위가 켜진다: 양쪽으로 넓힌 폭 125 texel이면 가로세로 24칸이고, 두
+    // 단계를 옮기면 6칸이나 7칸이다.
+    const uint32 moved = countOf(2);
+    CHECK(countOf(0) == 1 && countOf(1) == 0 && moved >= 36 && moved <= 49);
+    CHECK(ReadsCell(pages, maps.Maps()[2], 70 * 8 + 4, 70 * 8 + 4));
+    // 단계 10이 그 범위를 모두 담으므로 단계 11에는 켜지지 않는다.
+    CHECK(countOf(3) == 0);
+}
+
+// 대신 읽는 페이지의 옆이 비었으면, 거기를 지나는 광선이 읽는 더 성긴 페이지의 칸도 켠다.
+TEST(VirtualShadowPages_MovedCellsPassMissingNeighbors) {
+    SystemAllocator allocator;
+    VirtualShadowSettings settings = SmallSettings();
+    settings.lastClipmapLevel = 12;
+    VirtualShadowMapList maps(allocator);
+    maps.Begin(settings);
+    REQUIRE(maps.AddClipmap(SunKey, 0, 1, Sun(), Vec3d()));
+    REQUIRE(maps.Finish());
+    // 단계 8의 페이지 (90, 90)은 단계 9의 (77, 77)이 받는다. 광선이 닿는 범위는 (76, 76)까지
+    // 걸치는데 거기는 비어 있어 단계 10의 (70, 70)을 읽는다.
+    const VirtualShadowPageMark marks[] = {
+        One(1, 0, 77, 77, true), {2, 0, true, 60, 60, 70, 70}, {3, 0, true, 60, 60, 67, 67}};
+    const VirtualShadowCellMark cells[] = {{0, 720, 720, 720, 720}};
+    VirtualShadowPageReference pages(allocator, 512);
+    VirtualShadowRunCounter runs;
+    runs.BeginFrame(1, 1000);
+    VirtualShadowPageRun run{&maps, 0, Span<const VirtualShadowPageMark>(marks), runs.Next(), 1};
+    run.cells = Span<const VirtualShadowCellMark>(cells);
+    REQUIRE(pages.Run(run));
+    const VirtualShadowMap& fine = maps.Maps()[0];
+    CHECK(((pages.Table()[CellOf(fine, 0, 90, 90)] >> VirtualShadowTableStepShift) &
+           VirtualShadowTableStepMask) == 1);
+    // 단계 9에서는 있는 페이지의 칸만, 단계 10에서는 범위 전체가 켜진다. 거기서 모두 담기므로 단계
+    // 11에는 켜지지 않는다.
+    const uint32 moved = CountReadCells(pages, maps.Maps()[1]);
+    CHECK(moved >= 25 && moved <= 64);
+    CHECK(!ReadsCell(pages, maps.Maps()[1], 76 * 8 + 7, 76 * 8 + 7));
+    const uint32 coarser = CountReadCells(pages, maps.Maps()[2]);
+    CHECK(coarser >= 36 && coarser <= 49);
+    CHECK(CountReadCells(pages, maps.Maps()[3]) == 0);
 }
 
 } // namespace virtual_shadow_page_tests_file

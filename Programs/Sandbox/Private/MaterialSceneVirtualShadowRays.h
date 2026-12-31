@@ -13,7 +13,7 @@
 // 장면 VS의 화면 마스크 부분이다(Docs/Design/VirtualShadows 10.9절). 그림자 맵 안의 광선으로 만든
 // 화면 마스크가 조명까지 맞게 이어졌는지, 식으로 구한 값과 견준다.
 //
-// 카메라는 바닥을 똑바로 내려다본다. 화면의 오른쪽이 월드의 +Y다. 바닥 위에 뜬 판은 그림자만
+// 카메라는 바닥을 똑바로 내려다본다. 화면의 오른쪽이 월드의 +Y다. 바닥 위에 뜬 상자는 그림자만
 // 드리우고 화면에는 나오지 않는다. 그래서 바닥이 모두 보인다.
 //
 // 사용 예(부분 하나):
@@ -33,6 +33,9 @@ enum class VirtualShadowRayPart : rocks::uint8 {
     Transmission,
     // 해 하나와 spot 열일곱이다. 마스크의 자리 열여섯을 넘는다.
     ManyLights,
+    // 해의 각반지름 둘로 같은 장면을 그린다. 작은 쪽은 받는 곳 mask로 그릴 것을 거르고, 큰 쪽은
+    // 거르지 않는다(10.10절). 기운 바닥, 가는 띠, 그 위의 반투명 판에 상자들의 그림자가 진다.
+    ReceiverMask,
     Count
 };
 
@@ -69,9 +72,26 @@ rocks::uint32 VirtualShadowRayImageCount(VirtualShadowRayPart part) noexcept;
 VirtualShadowRayImage VirtualShadowRayImageOf(VirtualShadowRayPart part,
                                               rocks::uint32 index) noexcept;
 
-// 한 변 100 cm인 cube를 바닥으로, 그리고 떠 있는 판으로 바꾼다.
-rocks::Mat4d VirtualShadowRayFloor() noexcept;
-rocks::Mat4d VirtualShadowRayPlate(VirtualShadowRayPart part) noexcept;
+enum class VirtualShadowRayRole : rocks::uint8 {
+    // 그림자를 받는다.
+    Floor,
+    // 그림자만 드리운다.
+    Caster,
+    // 빛을 받는 반투명 판이다.
+    Translucent
+};
+
+// 장면에 놓는 물체 하나다. place는 한 변 100 cm인 cube를 그 물체로 바꾼다.
+struct VirtualShadowRayObject {
+    rocks::Mat4d place;
+    VirtualShadowRayRole role = VirtualShadowRayRole::Floor;
+};
+
+inline constexpr rocks::uint32 VirtualShadowRayMaxObjects = 32;
+
+rocks::uint32 VirtualShadowRayObjectCount(VirtualShadowRayPart part) noexcept;
+VirtualShadowRayObject VirtualShadowRayObjectOf(VirtualShadowRayPart part,
+                                                rocks::uint32 index) noexcept;
 
 rocks::render::RenderLightDesc VirtualShadowRayLight(VirtualShadowRayPart part, rocks::uint32 light,
                                                      VirtualShadowRayMethod method) noexcept;

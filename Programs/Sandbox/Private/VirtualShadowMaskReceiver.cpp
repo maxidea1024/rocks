@@ -139,7 +139,7 @@ VirtualShadowMaskReceiver::Start(const IntVec2& pixel, uint32 slot, const Surfac
         query.push = reach > 0.0 ? ScreenReach(position, toLight, reach, query.stepNoise) : 0.0;
     }
 
-    query.camera = screen.camera;
+    query.surfaceDistance = surface.position.Length();
     query.position = screen.camera + position;
     return query;
 }

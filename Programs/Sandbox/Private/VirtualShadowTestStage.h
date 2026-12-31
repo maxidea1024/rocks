@@ -8,6 +8,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/RandomStream.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <RenderBase/ShaderParameters.h>
@@ -31,6 +32,7 @@ enum VirtualShadowTestLight : rocks::uint32 {
     VirtualShadowTestLightCount
 };
 
+// 햇빛이 나아가는 방향이다. RenderLightDesc::direction은 이 반대(빛이 오는 쪽)다.
 inline constexpr rocks::Vec3d VirtualShadowTestSunDirection{0.0, 0.6, -0.8};
 // 방향광의 가까운 면(512000 cm)보다 앞인 물체의 거리(cm)다.
 inline constexpr double VirtualShadowTestHighDistance = 600000.0;
@@ -118,6 +120,15 @@ public:
         return marks_.View();
     }
 
+    // 이 프레임에 요청한 페이지에서 받는 곳 mask를 켠 칸의 bit(y × 8 + x)다. 거르지 않는 맵은 모두
+    // 켜진 값이고, 요청하지 않은 페이지는 0이다. map은 Maps().Maps()의 항목이다.
+    rocks::uint64 LitCells(const rocks::render::VirtualShadowMap& map, rocks::uint32 pageX,
+                           rocks::uint32 pageY) const noexcept;
+
+    // 맵의 texel과 그 이웃을 모두 켠 칸에서 읽는가다. map은 LitCells와 같다.
+    bool IsLit(const rocks::render::VirtualShadowMap& map,
+               const rocks::Vec2d& texel) const noexcept;
+
     // 맵 목록이 준 광원의 번호와 그 광원의 맵이다.
     rocks::uint32 LightNumber(rocks::uint32 light) const noexcept {
         return lights_[light];
@@ -130,6 +141,7 @@ public:
 private:
     bool BuildLights() noexcept;
     bool BuildMarks(rocks::Span<const PolyteShadowSphere> spheres) noexcept;
+    bool AddCells(const rocks::render::VirtualShadowPageMark& mark) noexcept;
     bool CommitView() noexcept;
     bool ReadRecords() noexcept;
 
@@ -152,6 +164,8 @@ private:
     bool holdsMarks_ = false;
     rocks::uint32 lights_[VirtualShadowTestLightCount] = {};
     rocks::Array<rocks::render::VirtualShadowPageMark> marks_;
+    // 표시마다 켠 받는 곳 mask다. 거르는 맵의 것만 있다.
+    rocks::Array<rocks::render::VirtualShadowCellMark> cells_;
     rocks::Array<rocks::uint32> records_;
     rocks::Array<rocks::uint32> depths_;
 };

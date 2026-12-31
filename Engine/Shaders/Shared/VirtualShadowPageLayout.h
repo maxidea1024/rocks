@@ -37,7 +37,7 @@ ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapLevel = 28u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapView = 29u;
 // mip 0의 texel 하나가 덮는 폭(float, cm)이다. 원근은 광원에서의 깊이 1 cm마다의 값이다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapTexelSize = 30u;
-// 화소 하나가 켜는 받는 곳 mask의 반지름(float, texel)이다.
+// 화소 하나가 켜는 받는 곳 mask의 반지름(float, texel)이다. 이 화면의 화소가 그 자리에서 읽는 범위를 모두 덮는다(10.10절).
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapMaskRadius = 31u;
 // 이 화면의 화소 하나의 폭과, 읽는 점을 법선 쪽으로 미는 거리(float, cm)다. 원근 화면은 앞의 것이 화면 깊이 1 cm,
 // 뒤의 것이 카메라 거리 1 cm마다의 값이다. 모든 맵이 같은 값을 갖는다.
@@ -46,6 +46,8 @@ ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapNormalBias = 33u;
 // 끄는 거리의 제곱이 이보다 작은 물체는 이 맵에 WPO 없이 그린다(float, cm² — 9.7절). 0이면 맵으로 정하지 않고
 // 카메라까지의 거리로 끈다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapWorldOffsetRange = 34u;
+// 빛이 지나는 표면의 화소가 켜는 반지름(float, texel)이다. 광선을 더 넓게 쏜다. VirtualShadowMapMaskRadius보다 작지 않다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapThickMaskRadius = 35u;
 
 // 맵의 플래그다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapClipmap = 1u << 0u;
@@ -64,8 +66,9 @@ ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRequested = 1u << 0u;
 // 화소가 직접 읽는다. 없으면 거친 페이지다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRequestDetail = 1u << 1u;
 
-// ---- CPU가 적는 요청의 항목: 4칸 ----
-// 맵 번호, mip(0) | 플래그(8), 처음 페이지 x(0) y(8)와 끝(포함) x(16) y(24)이다.
+// ---- CPU가 적는 표시의 항목: 4칸 ----
+// 맵 번호, mip(0) | 플래그(8), 그 mip의 처음 칸 x(0) y(16), 끝 칸(포함) x(0) y(16)이다. 칸은 받는 곳 mask의 것(페이지의
+// 8분의 1)이다. 플래그가 0이면 페이지를 요청하지 않고 칸만 켠다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMarkWords = 4u;
 
 // ---- CPU가 적는 무효화의 항목(9.3절): 9칸 ----

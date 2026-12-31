@@ -73,7 +73,7 @@ void NoteVirtualShadowPages(VirtualShadowPageMap map, uint mip, uint4 pages, Vir
 void MarkVirtualShadowStale(uint row, uint mapNumber, VirtualShadowPageMap map, uint mip, HzbBox box, float radius,
                             float coarse, uint rowPages) {
     // 받는 곳 mask를 쓰는 화소의 페이지는 어차피 매 프레임 다시 그린다.
-    if ((row & PolyteDeforms) == 0u || (map.mask != VirtualShadowNone && !VirtualShadowHasCoarsePages(map))) {
+    if ((row & PolyteDeforms) == 0u || VirtualShadowCullsByMask(map)) {
         return;
     }
 

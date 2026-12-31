@@ -43,10 +43,12 @@ struct Page {
 };
 
 struct Query {
-    // 광선이 떠나는 점과 화면의 카메라(세계, cm)다.
+    // 광선이 떠나는 점(세계, cm)이다.
     Vec3d position;
-    Vec3d camera;
     Vec3d normal{0.0, 0.0, 1.0};
+    // 카메라에서 화면의 표면까지의 거리(cm)다. 방향광의 단계와 광선의 길이를 정한다. position은
+    // 표면을 법선 쪽으로 민 점이라, 그 거리로 고르면 화소가 요청한 단계와 어긋날 수 있다.
+    double surfaceDistance = 0.0;
     double push = 0.0;
     // 화면 화소 하나가 그 점에서 덮는 폭(cm)이다. 지역 광원만 쓴다.
     double pixelSize = 1.0;
@@ -196,7 +198,7 @@ public:
     Answer Trace(const Vec3d& toLight, double sinRadius, const Query& query,
                  Span<RayOutcome> outcomes = {}) const noexcept {
         Answer answer;
-        const double distance = (query.position - query.camera).Length();
+        const double distance = query.surfaceDistance;
         uint32 step = StepAt(distance);
         Vec3d anchor = Project(step, query.position);
         if (!Inside(anchor)) {

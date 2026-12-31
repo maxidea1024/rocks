@@ -13644,6 +13644,7 @@ bool MakePolyteSceneAssembly(Allocator& allocator, bool explicitTangents, Polyte
     constexpr PolyteTestPlacement Placement{0.18f, 0.28f, 50.0f, 72.0f};
     const bool leaves = PolyteSceneHasLeaves(kind);
     const bool displaced = PolyteSceneIsDisplaced(kind);
+    const bool coarse = kind == PolyteSceneMeshKind::CoarseAssembly;
     PolyteTestShape base(allocator);
     PolyteTestShape first(allocator);
     PolyteTestShape second(allocator);
@@ -13652,8 +13653,18 @@ bool MakePolyteSceneAssembly(Allocator& allocator, bool explicitTangents, Polyte
                      second.MakeLeaves(700, 24.0f)
         : displaced
             ? base.MakeSphere(16, 32) && first.MakeSphere(8, 16) && second.MakeSphere(10, 12)
+        : coarse
+            ? base.MakeSphere(10, 20) && first.MakeSphere(6, 10) && second.MakeSphere(6, 8)
             : base.MakeSphere(64, 128) && first.MakeSphere(32, 64) && second.MakeSphere(24, 40);
     base.Shrink(BaseScale);
+    if (displaced) {
+        // 둘레의 물결 여섯을 둘로, 위아래의 둘을 하나로 줄인다. 이음매와 적도는 그대로 밀리지
+        // 않는다.
+        const Vec2 partWaves(1.0f / 3.0f, 0.5f);
+        first.ScaleFirstTexCoords(partWaves);
+        second.ScaleFirstTexCoords(partWaves);
+    }
+
     PolyteVoxelSettings voxels;
     voxels.enabled = leaves;
     voxels.level = 1;
@@ -14396,9 +14407,10 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
     PolyteSceneMesh meshes[PolyteSceneMeshCount] = {
         PolyteSceneMesh(allocator), PolyteSceneMesh(allocator), PolyteSceneMesh(allocator)};
     bool built = true;
-    // 왼쪽 물체는 tangent를 저장하고 오른쪽은 삼각형의 UV에서 만든다. 성긴 구는 둘 다 저장한다.
+    // 왼쪽 물체는 tangent를 저장하고 오른쪽은 삼각형의 UV에서 만든다. 성긴 것은 둘 다 저장한다.
     // 삼각형이 18도를 차지해, 만든 tangent가 정점의 것과 9도까지 다르기 때문이다.
-    const bool storesTangents = kind == PolyteSceneMeshKind::Coarse;
+    const bool storesTangents =
+        kind == PolyteSceneMeshKind::Coarse || kind == PolyteSceneMeshKind::CoarseAssembly;
     for (uint32 index = 0; built && index < PolyteSceneObjects; ++index) {
         built = MakePolyteSceneMesh(device, handles, allocator, index == 0 || storesTangents, kind,
                                     PolyteScenePushed::Formula, meshes[index]);
@@ -18784,6 +18796,13 @@ void RunVirtualShadowScenePart(graphics::Device& device, Allocator& allocator,
         renderer.SetSystemSettings(settings);
         gpu.SetSystemSettings(settings);
         const uint32 image = imageCount++;
+        // 구름을 추적하는 첫 자리는 프레임 번호를 8로 나눈 나머지로 고른 잡음이 정한다. 그림마다
+        // 같은 나머지로 시작해야 그림 사이의 차이가 그림자뿐이다.
+        constexpr uint64 NoiseFrames = 8;
+        if (image != 0) {
+            frame = (frame + NoiseFrames - 1) / NoiseFrames * NoiseFrames;
+        }
+
         bool isDrawn = true;
         for (uint32 step = 0; isDrawn && step < frames; ++step) {
             ++frame;
@@ -19457,24 +19476,27 @@ void RunVirtualShadowRayPart(graphics::Device& device, Allocator& allocator,
     render::RenderMeshAdd mesh;
     mesh.id = render::RenderMeshId{SlotHandle{0, 1}};
     mesh.desc = MeshDescOf(cube, false);
-    const render::RenderMaterialId surfaces[2] = {
+    // VirtualShadowRayRole의 차례다.
+    const render::RenderMaterialId surfaces[3] = {
         MaterialIdOf(part == VirtualShadowRayPart::Transmission ? TestMaterial::Subsurface
                                                                 : TestMaterial::LitConstant),
-        MaterialIdOf(TestMaterial::UnlitConstant)};
-    const Mat4d places[2] = {VirtualShadowRayFloor(), VirtualShadowRayPlate(part)};
-    // 판은 그림자만 드리운다.
-    const uint32 flags[2] = {render::RenderInstanceVisible, render::RenderInstanceVisible |
-                                                                render::RenderInstanceCastShadow |
-                                                                render::RenderInstanceNoMainPass};
-    render::RenderInstanceAdd instances[2];
-    for (uint32 index = 0; index < 2; ++index) {
+        MaterialIdOf(TestMaterial::UnlitConstant),
+        MaterialIdOf(TestMaterial::TranslucentContactOff)};
+    render::RenderInstanceAdd instances[VirtualShadowRayMaxObjects];
+    const uint32 instanceCount = VirtualShadowRayObjectCount(part);
+    for (uint32 index = 0; index < instanceCount; ++index) {
+        const VirtualShadowRayObject object = VirtualShadowRayObjectOf(part, index);
         render::RenderInstanceAdd& add = instances[index];
         add.id = render::RenderInstanceId{SlotHandle{index, 1}};
         add.desc.mesh = mesh.id;
-        add.desc.localToWorld = places[index];
-        add.desc.actorWorldPosition = places[index].GetTranslation();
-        add.desc.sectionMaterials = Span<const render::RenderMaterialId>(&surfaces[index], 1);
-        add.desc.flags = flags[index];
+        add.desc.localToWorld = object.place;
+        add.desc.actorWorldPosition = object.place.GetTranslation();
+        add.desc.sectionMaterials =
+            Span<const render::RenderMaterialId>(&surfaces[static_cast<uint32>(object.role)], 1);
+        add.desc.flags = render::RenderInstanceVisible;
+        if (object.role == VirtualShadowRayRole::Caster) {
+            add.desc.flags |= render::RenderInstanceCastShadow | render::RenderInstanceNoMainPass;
+        }
     }
 
     VirtualShadowCacheImage drawn(allocator);
@@ -19511,7 +19533,7 @@ void RunVirtualShadowRayPart(graphics::Device& device, Allocator& allocator,
             packet.changes.toonProfileAdds = content.toonProfileAdds.View();
             packet.changes.specularProfileAdds = content.specularProfileAdds.View();
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(&mesh, 1);
-            packet.changes.adds = instances;
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, instanceCount);
         }
 
         packet.changes.lightRemoves = Span<const render::RenderLightId>(removed, removedCount);
@@ -37579,7 +37601,8 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                         PolyteSceneMeshKind::SkinnedAssembly,
                         PolyteSceneMeshKind::DisplacedAssembly,
                         PolyteSceneMeshKind::LeavesAssembly,
-                        PolyteSceneMeshKind::Coarse};
+                        PolyteSceneMeshKind::Coarse,
+                        PolyteSceneMeshKind::CoarseAssembly};
                     for (const PolyteSceneMeshKind kind : PolyteMeshKinds) {
                         RunPolyteScene(device, allocator, handles, *resources.Shaders(),
                                        *resources.ProjectShaders(),

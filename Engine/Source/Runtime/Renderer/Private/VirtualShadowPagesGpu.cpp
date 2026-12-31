@@ -201,9 +201,12 @@ Result<GraphBufferView> UploadRemaps(RenderGraph& graph,
         "VirtualShadowRemaps");
 }
 
-Result<GraphBufferView> UploadMarks(RenderGraph& graph,
-                                    Span<const VirtualShadowPageMark> marks) noexcept {
-    auto words = graph.Arena().TryNewArray<uint32>(marks.Size() * layout::VirtualShadowMarkWords);
+// 페이지의 표시 뒤에 칸의 표시를 잇는다. GPU는 둘 다 칸으로 센다.
+Result<GraphBufferView> UploadMarks(RenderGraph& graph, Span<const VirtualShadowPageMark> marks,
+                                    Span<const VirtualShadowCellMark> cells) noexcept {
+    constexpr uint32 Cells = layout::VirtualShadowMaskCells;
+    auto words = graph.Arena().TryNewArray<uint32>((marks.Size() + cells.Size()) *
+                                                   layout::VirtualShadowMarkWords);
     if (!words) {
         return Result<GraphBufferView>::Failure(words.Error());
     }
@@ -215,8 +218,18 @@ Result<GraphBufferView> UploadMarks(RenderGraph& graph,
         uint32* const row = words.Value().Data() + number * layout::VirtualShadowMarkWords;
         row[0] = mark.map;
         row[1] = mark.mip | flags << 8;
-        row[2] = mark.firstX | mark.firstY << 8 | mark.lastX << 16 | mark.lastY << 24;
-        row[3] = 0;
+        row[2] = mark.firstX * Cells | mark.firstY * Cells << 16;
+        row[3] = (mark.lastX * Cells + Cells - 1) | (mark.lastY * Cells + Cells - 1) << 16;
+    }
+
+    for (usize number = 0; number < cells.Size(); ++number) {
+        const VirtualShadowCellMark& mark = cells[number];
+        uint32* const row =
+            words.Value().Data() + (marks.Size() + number) * layout::VirtualShadowMarkWords;
+        row[0] = mark.map;
+        row[1] = 0;
+        row[2] = mark.firstX | mark.firstY << 16;
+        row[3] = mark.lastX | mark.lastY << 16;
     }
 
     return engine_compute::UploadRawBuffer(
@@ -597,7 +610,8 @@ VirtualShadowPagesGpu::BeginView(const SceneGpuFrame& frame, uint32 view,
 }
 
 Result<void> VirtualShadowPagesGpu::RecordRun(const SceneGpuFrame& frame,
-                                              Span<const VirtualShadowPageMark> marks) noexcept {
+                                              Span<const VirtualShadowPageMark> marks,
+                                              Span<const VirtualShadowCellMark> cells) noexcept {
     using namespace virtual_shadow_pages_gpu;
     RenderGraph& graph = frame.graph;
     const uint32 pages = inputs_.poolPages;
@@ -608,7 +622,8 @@ Result<void> VirtualShadowPagesGpu::RecordRun(const SceneGpuFrame& frame,
     const uint32 requestCounts = 2 * blocks + 1;
     auto order = radia_lighting::CreateRawBuffer(
         graph, uint64{layout::VirtualShadowOrderPages} + pages, OrderLabel);
-    auto markRows = UploadMarks(graph, marks);
+    auto markRows = UploadMarks(graph, marks, cells);
+    const uint32 markCount = static_cast<uint32>(marks.Size() + cells.Size());
     const bool first = runIndex_ == 0;
     // 풀을 처음부터 다시 시작하거나 모두 다시 그리면 고를 것이 없다. 뒤 실행은 첫 실행이 이미 버린
     // 것을 이어받는다.
@@ -687,8 +702,8 @@ Result<void> VirtualShadowPagesGpu::RecordRun(const SceneGpuFrame& frame,
     const uint32 flags = (first ? RunFirst : 0u) | (first && reset_ ? RunReset : 0u) |
                          (first && redraws ? RunRedraw : 0u);
     VirtualShadowPageConstants constants{};
-    constants.virtualShadowPool = shader::ShaderUint4{pages, VirtualShadowPoolRowPages(pages),
-                                                      blocks, static_cast<uint32>(marks.Size())};
+    constants.virtualShadowPool =
+        shader::ShaderUint4{pages, VirtualShadowPoolRowPages(pages), blocks, markCount};
     constants.virtualShadowRun = shader::ShaderUint4{numbers_.run, numbers_.frameFirst,
                                                      numbers_.previousFrameFirst, numbers_.expired};
     constants.virtualShadowFrame = shader::ShaderUint4{
@@ -706,10 +721,9 @@ Result<void> VirtualShadowPagesGpu::RecordRun(const SceneGpuFrame& frame,
     }
 
     Recorder recorder(frame, constants);
-    if (!marks.IsEmpty()) {
-        recorder.Dispatch(
-            shaders_.mark, pageParameters, MarkPassName,
-            WrapGroupCount(GroupsFor(static_cast<uint32>(marks.Size()), SmallGroupThreads)));
+    if (markCount != 0) {
+        recorder.Dispatch(shaders_.mark, pageParameters, MarkPassName,
+                          WrapGroupCount(GroupsFor(markCount, SmallGroupThreads)));
     }
 
     if (!stale.IsEmpty()) {
@@ -747,13 +761,14 @@ Result<void> VirtualShadowPagesGpu::RecordRun(const SceneGpuFrame& frame,
 }
 
 Result<void> VirtualShadowPagesGpu::FinishView(const SceneGpuFrame& frame,
-                                               Span<const VirtualShadowPageMark> marks) noexcept {
+                                               Span<const VirtualShadowPageMark> marks,
+                                               Span<const VirtualShadowCellMark> cells) noexcept {
     if (step_ != Step::View) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     step_ = Step::Idle;
-    if (auto recorded = RecordRun(frame, marks); !recorded) {
+    if (auto recorded = RecordRun(frame, marks, cells); !recorded) {
         return recorded;
     }
 

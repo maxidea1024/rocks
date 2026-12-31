@@ -3,7 +3,6 @@
 #include <Core/Math/MathUtility.h>
 #include <Renderer/VirtualShadowCasters.h>
 #include <Renderer/VirtualShadowCoarsePages.h>
-#include <Shared/VirtualShadowPageLayout.h>
 #include <Task/ParallelFor.h>
 
 namespace rocks::render {
@@ -17,9 +16,8 @@ constexpr usize MinBatchChanges = 256;
 uint32 DynamicMapsOf(Span<const VirtualShadowMap> maps) noexcept {
     uint32 wanted = 0;
     for (usize index = 0; index < maps.Size(); ++index) {
-        const bool cached = maps[index].mask == virtual_shadow_layout::VirtualShadowNone ||
-                            HasVirtualShadowCoarsePages(maps[index]);
-        wanted |= cached ? 1u << index : 0u;
+        // 받는 곳 mask로 거르는 맵의 동적 층은 프레임마다 새로 그린다.
+        wanted |= CullsByVirtualShadowMask(maps[index]) ? 0u : 1u << index;
     }
 
     return wanted;

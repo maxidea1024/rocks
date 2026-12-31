@@ -8,6 +8,7 @@
 #include <Core/Math/Vector2.h>
 #include <Platform/PlatformMath.h>
 #include <Renderer/VirtualShadowCasters.h>
+#include <Renderer/VirtualShadowCoarsePages.h>
 #include <Renderer/VirtualShadowMeshDraws.h>
 #include <Renderer/VirtualShadowProjection.h>
 #include <Shared/GpuSceneLayout.h>
@@ -58,11 +59,32 @@ struct PageRect {
     }
 };
 
-// 한 mip에서 물체가 덮는 사각형이다. 모서리마다 오차 안의 두 자리를 갖는다.
+// 페이지 하나의 가로세로 칸(받는 곳 mask의 한 칸) 수다.
+constexpr int32 PageCells = layout::VirtualShadowMaskCells;
+
+// 한 mip에서 물체가 덮는 사각형(16 texel 칸)이다. 모서리마다 오차 안의 두 자리를 갖는다.
 struct FuzzyRect {
     int32 low[2][2] = {};
     int32 high[2][2] = {};
 };
+
+// 양 끝을 포함하는 칸 사각형이다.
+struct CellRect {
+    int32 low[2] = {};
+    int32 high[2] = {};
+};
+
+// 칸 사각형에서 페이지 사각형 안의 몫이다.
+CellRect ClipToPages(const CellRect& cells, const PageRect& pages) noexcept {
+    CellRect clipped;
+    for (uint32 axis = 0; axis < 2; ++axis) {
+        clipped.low[axis] = math::Max(cells.low[axis], pages.low[axis] * PageCells);
+        clipped.high[axis] =
+            math::Min(cells.high[axis], pages.high[axis] * PageCells + PageCells - 1);
+    }
+
+    return clipped;
+}
 
 Object LoadObject(const VirtualShadowMeshReferenceInputs& inputs, uint32 row) noexcept {
     const shader::ShaderFloat4* const entry =
@@ -213,9 +235,9 @@ Answer CoverTexels(const Projected& box, uint32 mip, double tolerance, FuzzyRect
             last[strict] = math::Min(to < 0.0 ? int64{0} : math::FloorToInt64(to),
                                      static_cast<int64>(side) - 1);
             out.low[axis][strict] =
-                static_cast<int32>(first[strict] >> layout::VirtualShadowPageShift);
+                static_cast<int32>(first[strict] / layout::VirtualShadowMaskCellTexels);
             out.high[axis][strict] =
-                static_cast<int32>(last[strict] >> layout::VirtualShadowPageShift);
+                static_cast<int32>(last[strict] / layout::VirtualShadowMaskCellTexels);
         }
 
         answer.Require(first[0] <= last[0], first[1] <= last[1]);
@@ -245,6 +267,7 @@ private:
                         const Projected& box) noexcept;
     PageRect DrawRect(uint32 number, uint32 mip) const noexcept;
     bool HasDetail(const VirtualShadowMap& map, uint32 mip, const PageRect& rect) const noexcept;
+    bool IsRead(const VirtualShadowMap& map, const CellRect& cells) const noexcept;
     Answer DrawsSize(const VirtualShadowMap& map, const Projected& box, uint32 mip, bool detail,
                      bool still) const noexcept;
     Result<void> AddWindows(const VirtualShadowMap& map, uint32 mip, const PageRect& rect,
@@ -343,6 +366,40 @@ bool Builder::HasDetail(const VirtualShadowMap& map, uint32 mip,
     return false;
 }
 
+// 받는 곳 mask의 피라미드는 사각형이 8 × 8칸 안에 드는 가장 또렷한 단을 읽으므로 둘레의 칸까지
+// 본다. 위의 단에는 페이지가 있는 자리의 칸만 들어 있다.
+bool Builder::IsRead(const VirtualShadowMap& map, const CellRect& cells) const noexcept {
+    uint32 shift = 0;
+    while ((cells.high[0] >> shift) - (cells.low[0] >> shift) >= PageCells ||
+           (cells.high[1] >> shift) - (cells.low[1] >> shift) >= PageCells) {
+        ++shift;
+    }
+
+    int32 low[2] = {};
+    int32 high[2] = {};
+    for (uint32 axis = 0; axis < 2; ++axis) {
+        low[axis] = cells.low[axis] >> shift << shift;
+        high[axis] = (((cells.high[axis] >> shift) + 1) << shift) - 1;
+    }
+
+    for (int32 y = low[1]; y <= high[1]; ++y) {
+        for (int32 x = low[0]; x <= high[0]; ++x) {
+            const uint32 page =
+                static_cast<uint32>(y / PageCells) * SideOf(0) + static_cast<uint32>(x / PageCells);
+            const uint32 bit = static_cast<uint32>(y % PageCells * PageCells + x % PageCells);
+            const uint32 word =
+                inputs_.flags[map.mask + page * layout::VirtualShadowMaskWords + bit / 32];
+            if ((word >> (bit % 32) & 1u) != 0 &&
+                (shift == 0 ||
+                 (inputs_.table[map.table + page] & layout::VirtualShadowTableHere) != 0)) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 Answer Builder::DrawsSize(const VirtualShadowMap& map, const Projected& box, uint32 mip,
                           bool detail, bool still) const noexcept {
     Answer answer;
@@ -431,21 +488,24 @@ Result<void> Builder::AddMip(const VirtualShadowMeshCandidate& candidate, uint32
         return Result<void>::Success();
     }
 
-    // 네 모서리가 저마다 어느 쪽 페이지에 들지 모르므로 모든 짝을 본다. 대부분은 짝이 모두 같다.
+    // 네 모서리가 저마다 어느 쪽 칸에 들지 모르므로 모든 짝을 본다. 대부분은 짝이 모두 같다.
     windows_.Clear();
     const PageRect drawn = DrawRect(number, mip);
     uint32 variants = 0;
     uint32 sure = 0;
     for (uint32 choice = 0; choice < 16; ++choice) {
         PageRect rect;
+        CellRect cells;
         bool repeated = false;
         for (uint32 axis = 0; axis < 2; ++axis) {
             const uint32 lowSide = choice >> axis & 1u;
             const uint32 highSide = choice >> (axis + 2) & 1u;
             repeated = repeated || (lowSide != 0 && fuzzy.low[axis][0] == fuzzy.low[axis][1]) ||
                        (highSide != 0 && fuzzy.high[axis][0] == fuzzy.high[axis][1]);
-            rect.low[axis] = math::Max(fuzzy.low[axis][lowSide], drawn.low[axis]);
-            rect.high[axis] = math::Min(fuzzy.high[axis][highSide], drawn.high[axis]);
+            cells.low[axis] = fuzzy.low[axis][lowSide];
+            cells.high[axis] = fuzzy.high[axis][highSide];
+            rect.low[axis] = math::Max(cells.low[axis] / PageCells, drawn.low[axis]);
+            rect.high[axis] = math::Min(cells.high[axis] / PageCells, drawn.high[axis]);
         }
 
         if (repeated) {
@@ -453,7 +513,8 @@ Result<void> Builder::AddMip(const VirtualShadowMeshCandidate& candidate, uint32
         }
 
         ++variants;
-        if (rect.IsEmpty()) {
+        if (rect.IsEmpty() ||
+            (!still && CullsByVirtualShadowMask(map) && !IsRead(map, ClipToPages(cells, rect)))) {
             continue;
         }
 
