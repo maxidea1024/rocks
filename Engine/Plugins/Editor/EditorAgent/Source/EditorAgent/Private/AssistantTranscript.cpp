@@ -180,7 +180,10 @@ Result<void> AssistantTranscript::PlanBlocks(const AgentChat& chat,
 
         const AgentChatTurn* const done =
             walked < turns.Size() && turns[walked].number == turn ? &turns[walked] : nullptr;
-        if (planned && answered && done != nullptr && !done->IsOpen()) {
+        // 답이 오기 전에 멈췄거나 에디터가 닫힌 차례도 왜 답이 없는지 말하고 다시 보낼 수 있다.
+        const bool cut = done != nullptr && (done->state == AgentChatTurnState::Stopped ||
+                                             done->state == AgentChatTurnState::Interrupted);
+        if (planned && done != nullptr && !done->IsOpen() && (answered || cut)) {
             Block tools;
             tools.kind = Kind::TurnTools;
             tools.first = turn;

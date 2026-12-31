@@ -18,6 +18,16 @@ constexpr float ToolGap = 4.0f;
 // 첫 단추의 끝에서 아이콘의 그림까지다.
 constexpr float IconInset = 6.0f;
 
+bool HasAnswer(const AgentChat& chat, uint64 turn) noexcept {
+    for (const AgentChatEntry& entry : chat.Entries()) {
+        if (entry.turn == turn && entry.kind == AgentChatEntryKind::Answer) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 } // namespace
 
 Result<void> AssistantTurnTools::Build() noexcept {
@@ -39,12 +49,15 @@ Result<void> AssistantTurnTools::Refresh(const AgentChat& chat) noexcept {
     AssistantParts& parts = view_.parts;
     auto row = parts.Row(ToolGap);
     const ui::StackSlot middle{.alignment = ui::StackAlignment::Center};
-    parts.Add(row,
-              parts.IconButton(ui::icons::Copy, AssistantStyle::SmallIconSize, ToolSize,
-                               Loc("EditorAgent.Turn.Copy", "Copy answer"),
-                               Delegate<void()>::CreateLambda(
-                                   [this]() noexcept { view_.actions.CopyAnswer(turn_); })),
-              middle);
+    if (HasAnswer(chat, turn_)) {
+        parts.Add(row,
+                  parts.IconButton(ui::icons::Copy, AssistantStyle::SmallIconSize, ToolSize,
+                                   Loc("EditorAgent.Turn.Copy", "Copy answer"),
+                                   Delegate<void()>::CreateLambda(
+                                       [this]() noexcept { view_.actions.CopyAnswer(turn_); })),
+                  middle);
+    }
+
     if (view_.actions.HasMessage(turn_)) {
         auto menu = parts.MenuButton(
             parts.Icon(assistant_icons::Retry, AssistantStyle::SmallIconSize,
