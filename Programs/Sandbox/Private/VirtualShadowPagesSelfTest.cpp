@@ -197,10 +197,9 @@ bool PagesTest::BuildMaps(const CaseDesc& desc) noexcept {
     };
     const uint32 lamps = random_.NextUInt32Below(4);
     for (uint32 lamp = 0; lamp < lamps; ++lamp) {
-        ok = ok && maps_
-                       .AddLocalLight(lamp, lampOf(lamp), random_.NextFloatInRange(0.0f, 4.0f),
-                                      10.0)
-                       .IsOk();
+        ok = ok &&
+             maps_.AddLocalLight(lamp, lampOf(lamp), random_.NextFloatInRange(0.0f, 4.0f), 10.0)
+                 .IsOk();
     }
 
     render::RenderLightDesc sun;

@@ -37,8 +37,9 @@ inline constexpr double VirtualShadowTestHighDistance = 600000.0;
 
 // 가상 그림자의 풀에 구를 그리는 GPU 시험의 무대다. 카메라, 광원 셋(점광원, spot, 방향광)의 맵,
 // 페이지 관리를 갖고, 구 둘레의 페이지를 임의로 요청한다. 그린 풀은 구의 식과 견준다. Polyte와 보통
-// 메시의 시험이 함께 쓴다. 점광원과 방향광은 처음 몇 프레임을 움직인다. 구의 자리는 PolytePlace(0, 0)의 둘레다. 구가 아닌 것을 그리는 시험은
-// 그것을 감싸는 구로 페이지를 요청하고 VisitPages로 견준다.
+// 메시의 시험이 함께 쓴다. 점광원과 방향광은 처음 몇 프레임을 움직인다. 구의 자리는 PolytePlace(0,
+// 0)의 둘레다. 구가 아닌 것을 그리는 시험은 그것을 감싸는 구로 페이지를 요청하고 VisitPages로
+// 견준다.
 //
 // 사용 예(프레임마다):
 //   ok = stage.BeginFrame(spheres);
@@ -71,7 +72,8 @@ public:
     void Compare(rocks::Span<const PolyteShadowSphere> spheres, PolyteShadowTally& tally) noexcept;
 
     // 풀을 읽어 페이지의 층마다 check를 부른다. 요청한 페이지가 모두 풀에 있는지도 본다. 부르는
-    // 때는 Compare와 같다. 정적 층을 쓰지 않는 맵의 정적 층은 부르지 않는다. 쓰인 페이지의 수를 돌려준다. 읽지 못하면 실패로 적고 0이다.
+    // 때는 Compare와 같다. 정적 층을 쓰지 않는 맵의 정적 층은 부르지 않는다. 쓰인 페이지의 수를
+    // 돌려준다. 읽지 못하면 실패로 적고 0이다.
     rocks::uint32 VisitPages(VirtualShadowPageCheck& check) noexcept;
 
     // 마지막 VisitPages나 Compare가 읽은 페이지 기록이다(페이지마다 VirtualShadowRecordWords칸).
