@@ -205,10 +205,12 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
     openResult_ = opened.Value();
     if (openResult_.readOnly) {
         Log::Warning(LogEditorBackend,
-                     "The level was opened read-only ({Skipped} skipped objects, {Dropped} dropped "
-                     "entries, {Failed} failed actors, {Placements} failed placements)",
-                     openResult_.skippedObjects, openResult_.droppedEntries,
-                     openResult_.failedActors, openResult_.failedPlacements);
+                     "The level was opened read-only ({Skipped} skipped objects, {Records} reset "
+                     "subobjects, {Dropped} dropped entries, {Failed} failed actors, {Placements} "
+                     "failed placements)",
+                     openResult_.skippedObjects, openResult_.skippedRecords,
+                     openResult_.droppedEntries, openResult_.failedActors,
+                     openResult_.failedPlacements);
     }
 
 #if ROCKS_WITH_EDITOR_DATA

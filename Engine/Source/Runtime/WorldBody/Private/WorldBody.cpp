@@ -970,12 +970,14 @@ struct WorldBodyAccess {
             // 타입이 빈 채 남는 것은 삭제된 선언 subobject 노드뿐이다(소유 노드 schema로 풀지
             // 않는다).
             removed += value.removed && value.declaredSubobject ? 1 : 0;
+            // 표는 저장할 때 만들었으므로 저장한 타입(recordType)으로 찾는다. 그 뒤 소유 클래스의
+            // SubobjectClass 교체가 바뀐 선언 subobject는 지금 타입의 행이 없다.
             // 표는 TypeId 정렬이라 이진 탐색한다(노드는 1M까지).
             usize low = 0;
             usize high = stage.types_.Size();
             while (low < high) {
                 const usize middle = low + (high - low) / 2;
-                if (BodyGuidLess(stage.types_[middle].type, value.type)) {
+                if (BodyGuidLess(stage.types_[middle].type, value.recordType)) {
                     low = middle + 1;
                 } else {
                     high = middle;
@@ -986,11 +988,12 @@ struct WorldBodyAccess {
             // 건너뛴 노드(LP9)는 Record를 읽지 않아 버전이 없다 — 행 쓰임만 센다(Outer를 따라
             // 건너뛴 선언 subobject 노드는 타입도 없다).
             if (value.skipped) {
-                if (row < stage.types_.Size() && stage.types_[row].type == value.type) {
+                if (row < stage.types_.Size() && stage.types_[row].type == value.recordType) {
                     typeUsed[row] = true;
                 }
-            } else if (row == stage.types_.Size() || stage.types_[row].type != value.type ||
-                       stage.types_[row].schemaVersion != value.version) {
+            } else if (row == stage.types_.Size() || stage.types_[row].type != value.recordType ||
+                       (!value.recordSkipped && stage.types_[row].schemaVersion != value.version)) {
+                // 저장한 타입이 등록되지 않은 노드는 버전을 읽지 못한다 — 행이 있는지만 본다.
                 return corrupt();
             } else {
                 typeUsed[row] = true;

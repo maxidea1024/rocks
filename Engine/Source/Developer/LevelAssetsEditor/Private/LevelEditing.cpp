@@ -1335,7 +1335,7 @@ Result<LevelOpenResult> OpenLevelBody(Allocator& allocator, EditorPackageSet& se
     }
 
     LevelOpenComponentRead componentRead{allocator, world, asset, componentPending.View(),
-                                         stage.Value()->SkippedNodes()};
+                                         stage.Value()->SkippedNodes() + hooks.skippedRecords};
     // 편집 World는 편입 전에 WorldSettings를 수리한다(Docs/Design/WorldSettings 4.3절).
     LevelBodyAdoptChecks checks;
     checks.level = asset;
@@ -1393,14 +1393,16 @@ Result<LevelOpenResult> OpenLevelBody(Allocator& allocator, EditorPackageSet& se
         if (result.readOnly || result.failedPlacements != 0 || result.orphanedReferences != 0) {
             Log::Warning(LogLevelEditing,
                          "Level {Level} opened as an instance is not complete ({Skipped} objects "
-                         "skipped, {Dropped} entries dropped, {Failed} actors failed, "
+                         "skipped, {Records} subobjects reset, {Dropped} entries dropped, {Failed} "
+                         "actors failed, "
                          "{FailedPlacements} placements failed, {Unkept} placements not kept, "
                          "{Orphaned} orphaned references, {FailedData} component data rows not "
                          "applied, {Retyped} retyped fields, body read-only: {BodyReadOnly})",
-                         asset.value, result.skippedObjects, result.droppedEntries,
-                         result.failedActors, result.failedPlacements, result.unkeptPlacements,
-                         result.orphanedReferences, result.failedComponentData,
-                         result.retypedFields, stage.Value()->ReadOnly());
+                         asset.value, result.skippedObjects, result.skippedRecords,
+                         result.droppedEntries, result.failedActors, result.failedPlacements,
+                         result.unkeptPlacements, result.orphanedReferences,
+                         result.failedComponentData, result.retypedFields,
+                         stage.Value()->ReadOnly());
         }
 
         return Result<Out>::Success(result);
@@ -1439,12 +1441,14 @@ Result<LevelOpenResult> OpenLevelBody(Allocator& allocator, EditorPackageSet& se
 
     if (result.readOnly) {
         Log::Warning(LogLevelEditing,
-                     "Level {Level} opened read-only ({Skipped} objects skipped, {Dropped} entries "
-                     "dropped, {Failed} actors failed, {FailedPlacements} placements failed with "
+                     "Level {Level} opened read-only ({Skipped} objects skipped, {Records} "
+                     "subobjects reset, {Dropped} entries dropped, {Failed} actors failed, "
+                     "{FailedPlacements} placements failed with "
                      "{Orphaned} orphaned references, {Unkept} placements not kept, "
                      "{FailedData} component data rows not applied); saving would lose data",
-                     asset.value, result.skippedObjects, result.droppedEntries, result.failedActors,
-                     result.failedPlacements, result.orphanedReferences, result.unkeptPlacements,
+                     asset.value, result.skippedObjects, result.skippedRecords,
+                     result.droppedEntries, result.failedActors, result.failedPlacements,
+                     result.orphanedReferences, result.unkeptPlacements,
                      result.failedComponentData);
         if (auto marked = set.MarkReadOnly(asset); !marked) {
             return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, marked.Error(), asset);

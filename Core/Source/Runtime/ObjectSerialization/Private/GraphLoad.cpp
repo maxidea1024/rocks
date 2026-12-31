@@ -783,6 +783,7 @@ Result<void> DecodeNode(Allocator& allocator, TypeRegistry& types, LoadNode& nod
     if (storedType.Value() == StoredSubobjectType::Unregistered) {
         // 저장 형 스키마가 없어 버전을 판정할 수 없다 — Record를 적용하지 않고 표 형의 subobject
         // 기본값으로 둔다(Docs/Design/Prefab 16.40.5절 개정 174).
+        node.recordSkipped = true;
         return context.Report(FieldDiagnosticKind::SubobjectRecordSkipped, 0, node.storedType);
     }
 

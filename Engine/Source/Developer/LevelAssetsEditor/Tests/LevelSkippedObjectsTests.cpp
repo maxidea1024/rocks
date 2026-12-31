@@ -19,7 +19,7 @@
 // BD65, LevelOpenResult::canRemoveSkipped): 뺀 객체와 그 빈자리뿐이면 버릴 수 있고, 저장하면 남은
 // 것만 있는 레벨이 된다. 끊은 부착처럼 다른 까닭이 함께 있거나, 쓰기 보호된 패키지이거나, 레벨
 // 인스턴스로 열면 버릴 수 없다. 저장한 클래스가 등록되지 않은 선언 subobject는 기본값으로 있고
-// 읽기 전용이다.
+// 읽기 전용이다. 저장한 클래스가 등록돼 있고 소유 클래스의 교체만 바뀌었으면 값을 그대로 읽는다.
 using namespace rocks;
 using namespace rocks::editor_set_test;
 using world_fixture::SaveActor;
@@ -133,7 +133,7 @@ struct ReducedTypes {
     TypeRegistry types;
     ModuleRegistration modules;
     SubobjectSchema entries[SwappedCount];
-    TypeRegistrationToken tokens[4];
+    TypeRegistrationToken tokens[6];
     usize tokenCount = 0;
     bool registered = false;
 };
@@ -330,6 +330,61 @@ TEST(LevelEditing_SkippedSubobjectRecords) {
     auto clean = OpenLevel(allocator, reopened, *again, FixedId(SkippedLevelId));
     REQUIRE(clean);
     CHECK(clean.Value().skippedRecords == 0 && !clean.Value().readOnly);
+}
+
+// 저장한 클래스는 있는데 소유 클래스가 그것을 더 쓰지 않으면(SubobjectClass 교체를 뺐다) 저장한
+// 값을 지금 클래스로 읽는다. 본문 타입 표에는 저장한 클래스만 있으므로 검증이 그 행으로 찾아야
+// 한다. 뺀 것이 없으니 고칠 수 있다.
+TEST(LevelEditing_ReadsSubobjectsOfReplacedClass) {
+    constexpr int32 AuthoredSetting = 41;
+    SkippedLevelScene scene("level-replaced-records");
+    REQUIRE(scene.ready);
+    Allocator& allocator = scene.env.allocator;
+    REQUIRE(SaveSkippedLevel(scene, [&](World& world, ObjectHandle level) noexcept {
+        auto actor = world.SpawnActor<SubobjectSwapActor>(In(level));
+        if (!actor) {
+            return false;
+        }
+
+        auto part = world.With<SubobjectSwapActor>(
+            actor.Value(), [](SubobjectSwapActor& value) noexcept { return value.Part(); });
+        return part &&
+               world
+                   .With<SubobjectSceneComponent>(part.Value(),
+                                                  [&](SubobjectSceneComponent& value) noexcept {
+                                                      value.setting = AuthoredSetting;
+                                                  })
+                   .IsOk();
+    }));
+
+    ReducedTypes reduced(true);
+    REQUIRE(reduced.registered && reduced.Add<SubobjectFancySceneComponent>() &&
+            reduced.Add<SubobjectQuietLogicComponent>());
+    EditorPackageSet set(allocator, scene.config);
+    REQUIRE(set.Initialize());
+    UniquePtr<World> world = MakeSkippedWorld(reduced.allocator, reduced.types, 9);
+    REQUIRE(world.Get() != nullptr);
+    Array<TypeId> types(allocator);
+    auto opened = OpenLevel(allocator, set, *world, FixedId(SkippedLevelId), nullptr, true, &types);
+    REQUIRE(opened);
+    CHECK(opened.Value().skippedRecords == 0 && opened.Value().skippedObjects == 0 &&
+          types.IsEmpty());
+    CHECK(!opened.Value().readOnly && !opened.Value().canRemoveSkipped);
+    usize found = 0;
+    world->ForEachActor([&](ObjectHandle handle) noexcept {
+        auto part = world->With<SubobjectSwapActor>(
+            handle, [](SubobjectSwapActor& value) noexcept { return value.Part(); });
+        if (!part) {
+            return;
+        }
+
+        auto kept = world->With<SubobjectSceneComponent>(
+            part.Value(), [&](SubobjectSceneComponent& value) noexcept {
+                return value.setting == AuthoredSetting;
+            });
+        found += kept && kept.Value() ? 1u : 0u;
+    });
+    CHECK(found == 1);
 }
 
 } // namespace level_skipped_objects_tests_file
