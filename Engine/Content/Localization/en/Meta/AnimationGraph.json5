@@ -120,10 +120,6 @@
       "source": "Always Follow",
       "context": "rocks::AnimationSyncRole::AlwaysFollow DisplayName"
     },
-    "14c3592b-cbc2-f94a-e724-f8bcf9c6f970": {
-      "source": "Events",
-      "context": "Category Events"
-    },
     "15b5dfa3-ad47-c3bb-ba49-d24c7a63c92f": {
       "source": "Bias",
       "context": "rocks::AnimationWeightInput::bias DisplayName"
@@ -181,7 +177,7 @@
       "context": "rocks::AnimationLayerMode DisplayName"
     },
     "227be9d0-0ce7-0430-099a-4b8fb74825ed": {
-      "source": "Mode",
+      "source": "Blend Logic",
       "context": "rocks::AnimationStateTransitionProperties::mode DisplayName"
     },
     "237e3080-1492-822c-06d0-4ff707444376": {
@@ -544,10 +540,6 @@
       "source": "Scale",
       "context": "rocks::AnimationCurveModifyMode::Scale DisplayName"
     },
-    "655e046a-2e77-92a1-c1fb-5f1aad2d0949": {
-      "source": "Automatic",
-      "context": "Category Automatic"
-    },
     "6598e76a-dfb3-b2d9-d199-f245627b13c3": {
       "source": "All States",
       "context": "rocks::AnimationStateAliasProperties::allStates DisplayName"
@@ -591,10 +583,6 @@
     "6d5c6217-d437-f165-e0be-725c5d1e6fbf": {
       "source": "Exclusive Lead",
       "context": "rocks::AnimationSyncRole::ExclusiveLead DisplayName"
-    },
-    "6da674f3-091b-8ec8-b381-99257f0b7bbd": {
-      "source": "Alias",
-      "context": "Category Alias"
     },
     "6dcbbb58-ece6-e066-7b9e-0bf32241b7da": {
       "source": "Name",
@@ -647,6 +635,10 @@
     "740d74cd-1e67-2309-ffe0-2137fca5ae73": {
       "source": "Custom",
       "context": "rocks::AnimationTransitionMode::Custom DisplayName"
+    },
+    "7516d41e-a715-0289-8e74-bf9d5888ab38": {
+      "source": "Notifications",
+      "context": "Category Notifications"
     },
     "753eab79-5162-de7d-b7b5-834123505bc2": {
       "source": "Weight",
@@ -723,6 +715,10 @@
     "867d92ae-ff54-4b4b-5d81-beb8629d10bd": {
       "source": "Slot",
       "context": "Category Slot"
+    },
+    "87633bd3-a7e0-9e49-71fc-f407f3a40d89": {
+      "source": "Preview Layer",
+      "context": "rocks::AnimationGraph::previewLayer DisplayName"
     },
     "87d2e406-9cd1-c241-9e0a-2680c0983aa8": {
       "source": "Animation State Change",
@@ -883,6 +879,10 @@
     "a9e471e0-f141-4dd6-9259-9dcf8fa7c6ca": {
       "source": "Min Loop Count",
       "context": "rocks::AnimationRandomEntry::minLoops DisplayName"
+    },
+    "ab1f5134-3f08-b97a-2fa8-9c940d9766eb": {
+      "source": "Preview Outer Graph",
+      "context": "rocks::AnimationGraph::previewOuterGraph DisplayName"
     },
     "abe90973-ffde-e68e-0a3b-ae09d944d42d": {
       "source": "Add",
@@ -1088,6 +1088,10 @@
       "source": "Animation Clip Node Properties",
       "context": "rocks::AnimationClipNodeProperties DisplayName"
     },
+    "d1942d1d-df7a-14d3-ae0e-531bdb23f3fc": {
+      "source": "State Alias",
+      "context": "Category State Alias"
+    },
     "d19a12c9-d905-ac1d-67e0-a6a72a2d912b": {
       "source": "Graph",
       "context": "rocks::AnimationSyncMethod::Graph DisplayName"
@@ -1251,6 +1255,10 @@
     "f7fee634-9e99-7d77-b5f3-bda678540da4": {
       "source": "In Max",
       "context": "rocks::AnimationWeightInput::inMax DisplayName"
+    },
+    "f87ba52d-f200-e482-2d5c-9ae000486d19": {
+      "source": "Blend Settings",
+      "context": "Category Blend Settings"
     },
     "fac6c0d3-fc25-d4b5-fd83-d9a6d11388f6": {
       "source": "Transition",
