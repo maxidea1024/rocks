@@ -265,6 +265,8 @@ Result<void> SimplifyInPlace(const WorkMesh& work, Span<const uint8> flags,
     // 따위)을 접지 못해 나머지 부분이 거칠어진다. 머티리얼 경계는 표시로 지킨다.
     input.mode = MeshSimplifyMode::CrossSeams;
     input.removeSmallParts = removeSmallParts;
+    // 비어 버린 LOD는 기준 사본이 되어 가장 무거운 LOD가 된다.
+    input.keepLargestPart = true;
     auto reduced = SimplifyMesh(input);
     if (!reduced) {
         return Result<void>::Failure(reduced.Error());
@@ -418,8 +420,10 @@ Result<void> BuildWorkMesh(const StaticMeshBuildResult& base, const WorkOptions&
     const uint32 baseValues = UvAt(base) + base.texCoordChannels * UvValues;
     work.attributeCount = baseValues + options.extraValues;
     Array<uint32> owners(scratch);
-    if (auto found = FindPositionOwners(base.positions.View(), options.weldingThreshold, owners);
-        !found) {
+    // 이음매 양쪽의 위치는 계산 오차만큼 어긋날 수 있다. 다르게 보면 이음매가 열린 경계가 되어
+    // 접기가 일찍 막히고 틈이 벌어진다.
+    const float threshold = math::Max(options.weldingThreshold, MeshPointsSameThreshold);
+    if (auto found = FindPositionOwners(base.positions.View(), threshold, owners); !found) {
         return found;
     }
 

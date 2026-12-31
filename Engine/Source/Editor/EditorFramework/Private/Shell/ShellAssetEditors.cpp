@@ -36,8 +36,10 @@
 #include <ToolElements/Docking/DockWindowController.h>
 #include <ToolElements/Drawers/DrawerBar.h>
 #include <ToolElements/Drawers/DrawerStyle.h>
+#include <UiCore/Styles/ToolBarStyle.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
+#include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Layout/VerticalStack.h>
@@ -720,7 +722,7 @@ Result<SharedPtr<ui::Element>> ShellAssetEditors::MakeWindowFrame(Entry& entry) 
     }
 
     entry.toolBarHost = Move(host.Value());
-    entry.toolBarLine = Move(line.row);
+    entry.toolBarEndCell = Move(line.endCell);
     entry.readOnlyBadge = Move(line.badge);
     entry.status = Move(status.Value());
     entry.drawerBar = Move(drawerBar);
@@ -742,10 +744,26 @@ ShellAssetEditors::MakeToolBarLine(const Entry& entry, bool isReadOnly,
     // GenerateToolbar의 가로 상자 — 툴바, 더한 위젯, Read Only).
     Result<void> added = line.row->TryAddSlot(host, ui::Fill(1));
     if (added && entry.content.toolBarEnd) {
-        ui::StackSlot slot = ui::Auto;
-        slot.before = ToolBarEndGap;
-        slot.alignment = ui::StackAlignment::Center;
-        added = line.row->TryAddSlot(entry.content.toolBarEnd, slot);
+        // 툴바와 한 띠로 보이게 같은 바탕의 칸에 넣는다(UE도 더한 위젯을 툴바 바탕으로 감싼다).
+        auto cell = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
+        if (!cell) {
+            return Result<ToolBarLine>::Failure(cell.Error());
+        }
+
+        line.endCell = Move(cell.Value());
+        line.endCell->SetContentAlignment(ui::StackAlignment::Fill, ui::StackAlignment::Center);
+        added = line.endCell->SetStyleBrush(ui::DefaultSlimToolBarStyle().background);
+        if (added) {
+            added = line.endCell->SetPadding({ToolBarEndGap, 0.0f, 0.0f, 0.0f});
+        }
+
+        if (added) {
+            added = line.endCell->TryAddChild(entry.content.toolBarEnd);
+        }
+
+        if (added) {
+            added = line.row->TryAddSlot(line.endCell, ui::Auto);
+        }
     }
 
     if (added && isReadOnly) {
@@ -767,8 +785,8 @@ ShellAssetEditors::MakeToolBarLine(const Entry& entry, bool isReadOnly,
 }
 
 void ShellAssetEditors::RemoveToolBarEnd(Entry& entry) noexcept {
-    if (entry.toolBarLine && entry.content.toolBarEnd) {
-        (void)entry.toolBarLine->RemoveSlot(*entry.content.toolBarEnd);
+    if (entry.toolBarEndCell && entry.content.toolBarEnd) {
+        (void)entry.toolBarEndCell->RemoveChild(*entry.content.toolBarEnd);
     }
 }
 

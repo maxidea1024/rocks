@@ -117,9 +117,9 @@ public:
 ## 20.5 요청
 
 - **MXR20 오른쪽 툴바 칸**(Strata — `ShellAssetEditors`): `AssetEditorContent::toolBarEnd`(`SharedPtr<ui::Element>`, 없으면 비움). UE `FAssetEditorToolkit::AddToolbarWidget`에 해당한다. 이 세션이 구현하고 Strata가 확인한다.
-  1. 순서는 툴바, `toolBarEnd`, Read Only 표시다(UE `AssetEditorToolkit.cpp` GenerateToolbar). `toolBarEnd` 왼쪽에 4의 여백이 있고 세로로는 가운데다.
+  1. 순서는 툴바, `toolBarEnd`, Read Only 표시다(UE `AssetEditorToolkit.cpp` GenerateToolbar). `toolBarEnd` 왼쪽에 4의 여백이 있고 세로로는 가운데다. 이 칸은 줄 높이를 채우고 툴바와 같은 바탕을 그린다(UE "AssetEditorToolbar.Background"). 그래서 툴바가 창의 오른쪽 끝까지 한 띠로 보인다.
   2. `toolBarEnd`가 있거나 읽기 전용일 때만 가로 줄을 만든다. 둘 다 없는 창의 배치는 전과 같다. 툴바를 다시 짓는 일은 툴바 자리 안에서만 일어난다.
-  3. 내용의 release를 부른 뒤에 줄에서 뺀다. 창을 여는 도중에 실패한 길도 같다. 요소는 `element`처럼 내용과 함께 놓는다(그때까지 모듈의 코드 lease를 쥔다).
+  3. 내용의 release를 부른 뒤에 칸에서 뺀다. 바탕은 창이 닫힐 때까지 남는다. 창을 여는 도중에 실패한 길도 같다. 요소는 `element`처럼 내용과 함께 놓는다(그때까지 모듈의 코드 lease를 쥔다).
 
 ## 20.6 시험
 
@@ -129,6 +129,6 @@ public:
 - 다시 찾기: 바뀐 것이 없으면 찾지 않음, 색인만 바뀜, 기록만 바뀜, 창의 값만 바뀜, 찾기 실패 뒤 앞 결과와 다음 성공.
 - 종류: 셸의 `PhysicsAsset` 줄(열 수 있고 만들 수 없음), 모듈 api로 두 번 얻은 기록이 같은 객체.
 - 줄: 눌린 칸, dirty의 켜짐과 꺼짐, 화살표의 있고 없음, 누르기가 연 에셋, 창의 에셋을 누름, 메뉴의 두 묶음, 고르기, 빈 고르기, 두 번 눌러 확정, 연 뒤의 기록, 열 수 없는 종류의 칸이 없음, release 뒤.
-- 창 틀: `toolBarEnd`의 자리와 폭, 읽기 전용 표시와의 순서, 툴바를 다시 지은 뒤, release 뒤, 여는 도중 실패, 좁은 창에서 툴바가 넘침 메뉴로 들어감.
+- 창 틀: `toolBarEnd`의 자리와 폭, 칸의 바탕과 높이, 읽기 전용 표시와의 순서, 툴바를 다시 지은 뒤, release 뒤, 여는 도중 실패, 좁은 창에서 툴바가 넘침 메뉴로 들어감.
 - 스킨 메시 창: 저장하지 않은 스켈레톤과 물리 에셋을 바로 따름, 스켈레톤을 비움, 기록이나 종류 등록부가 없는 창, 정적 메시 창, 등록이 만든 내용의 `toolBarEnd`, 창을 놓은 뒤.
 - self-test 캡처: `SkeletalMeshRelatedAssets.ppm`(스켈레톤을 고쳐 저장 안 됨 표시가 있는 줄), `SkeletalMeshRelatedAssetsMenu.ppm`(펼친 메뉴). 셸 self-test가 스킨 메시의 사본을 옆에 만들어 후보를 둘로 한다.
