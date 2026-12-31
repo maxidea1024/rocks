@@ -301,6 +301,8 @@ constexpr StringView SourceMeshInfoType = "MeshRendererInfoPort";
 constexpr StringView SourceParticleReadType = "ParticleReadPort";
 constexpr StringView SourceSpriteMemberPin = "SpriteRendererInfo";
 constexpr StringView SourceMeshMemberPin = "MeshRendererInfo";
+constexpr StringView SourceEmitterPropertiesType = "EmitterPropertiesPort";
+constexpr StringView SourceEmitterPropertiesMemberPin = "Emitter";
 
 PlumeTypeId SourceTypeOf(StringView name) noexcept {
     auto type = PlumeTypeRegistry::Find(name);
@@ -828,26 +830,27 @@ TEST(PlumeCompiler_PortNamespaceFlags) {
     }
 }
 
-TEST(PlumeCompiler_RendererInfoGpuTarget) {
-    // 렌더러 정보 함수는 CPU만이다(9.14.2절): GPU 이미터의 호출은 포트 대상 오류
-    // PortFunctionTargetUnsupported(subject 함수 이름)다. GPU 입자 단계 번역은 PU9b1부터 열려 포트
-    // 검사에 닿는다(08.27.1절, 9.14.11절 시험 줄 — 함수 대상 규칙은 PlumeScriptPortCallTests의
-    // GpuOnly, CPU만 등록은 PlumeRendererInfoPort 단위 시험).
+TEST(PlumeCompiler_CpuOnlyPortGpuTarget) {
+    // 엔진 포트의 CPU만 함수(EmitterPropertiesPort — GPU 함수는 PU9g4 이후)를 GPU 이미터가 부르면
+    // 포트 대상 오류 PortFunctionTargetUnsupported(subject 함수 이름)다. GPU 입자 단계 번역은
+    // PU9b1부터 열려 포트 검사에 닿는다(08.27.1절). 렌더러 정보 포트는 PU9g2부터 GPU 함수가 있어
+    // 이 시험이 그 포트에서 옮겨 왔다(08.29-Pu9g2InfoPortsGpu.ko.md 8.29.4절 — 함수 대상 규칙은
+    // PlumeScriptPortCallTests의 GpuOnly).
     PortScriptEnv env;
     ScriptDoc doc(env);
     const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
-    const Guid port = PortInput(doc, "Port", SourceMeshInfoType);
-    const Guid call = PortCall(doc, SourceTypeOf(SourceMeshInfoType), "GetNumMeshes");
-    const Guid set = doc.MapSet({{"Particles.Count", "int"}});
+    const Guid port = PortInput(doc, "Port", SourceEmitterPropertiesType);
+    const Guid call = PortCall(doc, SourceTypeOf(SourceEmitterPropertiesType), "GetLocalSpace");
+    const Guid set = doc.MapSet({{"Particles.Local", "bool"}});
     const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
     doc.Connect(map, "Output", set, "Source");
-    doc.Connect(port, "Output", call, SourceMeshMemberPin);
-    doc.Connect(call, "OutNumMeshes", set, "Particles.Count");
+    doc.Connect(port, "Output", call, SourceEmitterPropertiesMemberPin);
+    doc.Connect(call, "IsLocalSpace", set, "Particles.Local");
     doc.Connect(set, "Dest", output, "Source");
-    const PlumeScriptAttribute attributes[] = {{env.Intern("Particles.Count"), PlumeTypes::Int}};
+    const PlumeScriptAttribute attributes[] = {{env.Intern("Particles.Local"), PlumeTypes::Bool}};
     CHECK(OnlyMessage(
         doc.Compile(output, PlumeScriptRole::ParticleUpdate, attributes, {}, PlumeSimTarget::Gpu),
-        PlumeCompileMessageCode::PortFunctionTargetUnsupported, "GetNumMeshes"));
+        PlumeCompileMessageCode::PortFunctionTargetUnsupported, "GetLocalSpace"));
     CHECK(doc.Compile(output, PlumeScriptRole::ParticleUpdate, attributes).succeeded);
 }
 

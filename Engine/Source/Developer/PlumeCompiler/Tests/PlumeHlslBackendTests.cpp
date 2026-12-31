@@ -45,6 +45,21 @@ constexpr PlumeGpuKernelExternal HlslTestPortSpawnExternals[] = {{"PlumeCurvePor
 constexpr PlumeGpuKernelExternal HlslTestPortUpdateExternals[] = {
     {"PlumeCurlNoisePort_SampleNoiseField", 4}};
 constexpr uint32 HlslTestPortWords = 7;
+constexpr StringView HlslTestRendererInfoPortPath =
+    "/Engine/Shaders/Private/Plume/Ports/PlumeRendererInfoPort.rsh";
+constexpr StringView HlslTestMousePortPath =
+    "/Engine/Plugins/Samples/PlumeMousePositionSample/Shaders/Private/PlumeMousePositionPort.rsh";
+// 정보 포트 golden(08.29.4절)의 include(byte 순)와 외부 칸이다: 생성 sprite(word 7), 갱신 mesh(word
+// 5)·MousePosition(word 4).
+constexpr StringView HlslTestInfoIncludes[] = {
+    "/Engine/Private/Plume/Ports/PlumeRendererInfoPort.rsh",
+    "/Plugin/PlumeMousePositionSample/Private/PlumeMousePositionPort.rsh"};
+constexpr PlumeGpuKernelExternal HlslTestInfoSpawnExternals[] = {
+    {"PlumeRendererInfoPort_GetSubUVDetails", 0}};
+constexpr PlumeGpuKernelExternal HlslTestInfoUpdateExternals[] = {
+    {"PlumeRendererInfoPort_GetMeshLocalBounds", 7},
+    {"PlumeMousePositionPort_GetMousePosition", 12}};
+constexpr uint32 HlslTestInfoWords = 16;
 constexpr StringView HlslTestEventTemplate =
     "Plume HLSL backend cannot use event data set {DataSet} ({Side} IR instruction {Index}) on the "
     "GPU";
@@ -234,6 +249,47 @@ void HlslTestPorts(PlumeIrScript& spawn, PlumeIrScript& update) noexcept {
     update = Move(updated.Value());
 }
 
+// 정보 포트 kernel(08.29.4절): 생성은 sprite GetSubUVDetails(입력 없음 — blend를 남김 mask로),
+// 갱신은 mesh GetMeshLocalBounds(int 입력 — 크기 z만 씀)와 MousePosition(bool 입력 — y만 씀).
+void HlslTestInfoPorts(PlumeIrScript& spawn, PlumeIrScript& update) noexcept {
+    const PlumeIrType subUv[] = {PlumeIrType::Bool, PlumeIrType::Float, PlumeIrType::Float};
+    const PlumeIrType meshIndex[] = {PlumeIrType::Int};
+    const PlumeIrType nine[] = {PlumeIrType::Float, PlumeIrType::Float, PlumeIrType::Float,
+                                PlumeIrType::Float, PlumeIrType::Float, PlumeIrType::Float,
+                                PlumeIrType::Float, PlumeIrType::Float, PlumeIrType::Float};
+    const PlumeIrType normalizedInput[] = {PlumeIrType::Bool};
+    const PlumeIrType two[] = {PlumeIrType::Float, PlumeIrType::Float};
+    PlumeIrBuilder ir;
+    uint16 set = ir.AddDataSet({{2, 0, 0}, {2, 0, 0}});
+    const uint32 details = ir.AddExternal(0, "GetSubUVDetails", Span<const PlumeIrType>(), subUv);
+    const PlumeIrValue read = ir.ExternalCall(details, Span<const PlumeIrValue>());
+    const PlumeIrValue blend = ir.Project(read, 0);
+    const PlumeIrValue sizeX = ir.Project(read, 1);
+    const PlumeIrValue sizeY = ir.Project(read, 2);
+    ir.AcquireIndex(set, blend);
+    ir.Output(set, PlumeVmComponentKind::Float, 0, sizeX);
+    ir.Output(set, PlumeVmComponentKind::Float, 1, sizeY);
+    auto spawned = ir.Finish();
+    Need(static_cast<bool>(spawned), "info port spawn IR was rejected");
+    spawn = Move(spawned.Value());
+
+    set = ir.AddDataSet({{2, 0, 0}, {2, 0, 0}});
+    const uint32 bounds = ir.AddExternal(0, "GetMeshLocalBounds", meshIndex, nine);
+    const uint32 mouse = ir.AddExternal(1, "GetMousePosition", normalizedInput, two);
+    const PlumeIrValue index = ir.ConstantInt(1);
+    const PlumeIrValue box = ir.ExternalCall(bounds, {index});
+    const PlumeIrValue normalized = ir.ConstantBool(true);
+    const PlumeIrValue position = ir.ExternalCall(mouse, {normalized});
+    const PlumeIrValue sizeZ = ir.Project(box, 8);
+    const PlumeIrValue posY = ir.Project(position, 1);
+    ir.AcquireIndex(set, normalized);
+    ir.Output(set, PlumeVmComponentKind::Float, 0, sizeZ);
+    ir.Output(set, PlumeVmComponentKind::Float, 1, posY);
+    auto updated = ir.Finish();
+    Need(static_cast<bool>(updated), "info port update IR was rejected");
+    update = Move(updated.Value());
+}
+
 constexpr PlumeGpuThreadUniform HlslTestFullSpawnThreads[] = {
     {0, PlumeGpuThreadValue::SpawnInterval}, {1, PlumeGpuThreadValue::ExecutionCount}};
 constexpr PlumeGpuThreadUniform HlslTestFullUpdateThreads[] = {
@@ -319,6 +375,48 @@ bool HlslTestIdentifierByte(char byte) noexcept {
            (byte >= '0' && byte <= '9') || byte == '_';
 }
 
+// text의 줄 머리 함수 정의(반환 타입 단어 하나, 공백, 이름, '(')마다 이름이 prefix로 시작하지
+// 않는 수다. defined에 정의 수를 센다(08.29.1절 — 포트 include 안 모든 함수는 파일 이름으로 시작).
+uint32 HlslTestForeignDefinitions(StringView text, StringView prefix, uint32& defined) noexcept {
+    constexpr StringView Returns[] = {"void ",  "uint ", "int ",    "float ", "bool ",
+                                      "uint3 ", "int3 ", "float3 ", "float4 "};
+    uint32 foreign = 0;
+    defined = 0;
+    usize start = 0;
+    while (start < text.ByteCount()) {
+        usize end = start;
+        while (end < text.ByteCount() && text.Data()[end] != '\n') {
+            ++end;
+        }
+
+        const StringView line = text.SliceBytes(start, end - start);
+        for (const StringView type : Returns) {
+            if (!line.StartsWith(type, StringComparison::CaseSensitive)) {
+                continue;
+            }
+
+            usize cursor = type.ByteCount();
+            while (cursor < line.ByteCount() && HlslTestIdentifierByte(line.Data()[cursor])) {
+                ++cursor;
+            }
+
+            if (cursor > type.ByteCount() && cursor < line.ByteCount() &&
+                line.Data()[cursor] == '(') {
+                ++defined;
+                const StringView name =
+                    line.SliceBytes(type.ByteCount(), cursor - type.ByteCount());
+                if (!name.StartsWith(prefix, StringComparison::CaseSensitive)) {
+                    ++foreign;
+                }
+            }
+        }
+
+        start = end + 1;
+    }
+
+    return foreign;
+}
+
 // 주석(// 줄 끝까지)을 뺀 text에서 내장 함수 호출 name(이 바로 앞이 식별자 글자가 아닌 곳)의 수다.
 uint32 HlslTestIntrinsicCalls(StringView text, StringView name) noexcept {
     uint32 found = 0;
@@ -387,6 +485,24 @@ TEST(PlumeCompiler_HlslPortsGolden) {
     auto again = CompilePlumeIrToHlsl(request);
     REQUIRE(static_cast<bool>(again));
     CHECK(again.Value().source.View() == kernel.Value().source.View());
+}
+
+TEST(PlumeCompiler_HlslInfoPortsGolden) {
+    // 정보 포트 GPU 함수(08.29-Pu9g2InfoPortsGpu.ko.md 8.29.4절): 입력 없는 호출, int·bool 입력,
+    // 플러그인 include(/Plugin/…가 /Engine/… 뒤 — byte 순), 상수가 아닌 남김 mask.
+    PlumeIrScript spawn;
+    PlumeIrScript update;
+    HlslTestInfoPorts(spawn, update);
+    PlumeGpuKernelRequest request = HlslTestRequest(spawn, update);
+    request.spawnExternals = HlslTestInfoSpawnExternals;
+    request.updateExternals = HlslTestInfoUpdateExternals;
+    request.includes = HlslTestInfoIncludes;
+    request.portWords = HlslTestInfoWords;
+    auto kernel = CompilePlumeIrToHlsl(request);
+    REQUIRE(static_cast<bool>(kernel));
+    CHECK(HlslTestMatchesGolden("InfoPorts.hlsl", kernel.Value().source.View()));
+    CHECK(kernel.Value().info.portWords == HlslTestInfoWords);
+    CHECK(kernel.Value().info.floatComponents == 2);
 }
 
 TEST(PlumeCompiler_HlslRejectsBadPorts) {
@@ -688,6 +804,32 @@ TEST(PlumeCompiler_HlslOpCoverage) {
     CHECK(covered == 81);
 }
 
+TEST(PlumeCompiler_HlslPortIncludeNames) {
+    // 포트 include 안 모든 함수(서술에 없는 보조 함수 포함)는 파일 이름으로 시작한다(08.29.1절 —
+    // 등록의 HLSL 이름 겹침 검사는 서술 함수만 본다).
+    const struct {
+        StringView path;
+        StringView prefix;
+        uint32 minimum;
+    } includes[] = {{HlslTestCurvePortPath, "PlumeCurvePort", 4},
+                    {HlslTestCurlNoisePortPath, "PlumeCurlNoisePort", 1},
+                    {HlslTestRendererInfoPortPath, "PlumeRendererInfoPort", 7},
+                    {HlslTestMousePortPath, "PlumeMousePositionPort", 1}};
+    for (const auto& include : includes) {
+        String text(TestAllocator());
+        REQUIRE(HlslTestReadSource(include.path, text));
+        uint32 defined = 0;
+        CHECK(HlslTestForeignDefinitions(text.View(), include.prefix, defined) == 0);
+        CHECK(defined >= include.minimum);
+    }
+
+    // 검사 자체가 정의를 찾는다.
+    uint32 defined = 0;
+    CHECK(HlslTestForeignDefinitions("void PlumeXPort_A(uint b) {\nuint Other(uint a) {\n",
+                                     "PlumeXPort", defined) == 1);
+    CHECK(defined == 2);
+}
+
 TEST(PlumeCompiler_HlslIncludesAvoidIntrinsics) {
     // 7.12절과 뜻이 다르거나 정밀도가 장치마다 다른 내장 함수는 쓰지 않는다(8.26.4절).
     constexpr StringView Banned[] = {
@@ -695,8 +837,9 @@ TEST(PlumeCompiler_HlslIncludesAvoidIntrinsics) {
         "sign",  "step", "fmod",  "lerp",     "mad",      "isnan",   "isinf", "isfinite", "exp",
         "exp2",  "log",  "log2",  "sin",      "cos",      "tan",     "asin",  "acos",     "atan",
         "atan2", "pow",  "rcp",   "rsqrt",    "f32tof16", "f16tof32"};
-    const StringView files[] = {HlslTestOpsPath, HlslTestSimulationPath, HlslTestCurvePortPath,
-                                HlslTestCurlNoisePortPath};
+    const StringView files[] = {
+        HlslTestOpsPath,           HlslTestSimulationPath,       HlslTestCurvePortPath,
+        HlslTestCurlNoisePortPath, HlslTestRendererInfoPortPath, HlslTestMousePortPath};
     for (StringView file : files) {
         String text(TestAllocator());
         REQUIRE(HlslTestReadSource(file, text));

@@ -22,7 +22,7 @@ static const float PlumeCurlSmoothScale = asfloat(0x402EC33Eu);
 static const float PlumeCurlInt32RangeEnd = 2147483648.0f;
 
 // UE Rand3DPCG16: 성분마다 uint32 PCG 한 걸음, 섞기 두 번, 위 16 bit다.
-uint3 PlumeCurlRand3DPcg16(int3 p) {
+uint3 PlumeCurlNoisePortRand3DPcg16(int3 p) {
     uint x = asuint(p.x) * PlumeCurlPcgMultiplier + PlumeCurlPcgIncrement;
     uint y = asuint(p.y) * PlumeCurlPcgMultiplier + PlumeCurlPcgIncrement;
     uint z = asuint(p.z) * PlumeCurlPcgMultiplier + PlumeCurlPcgIncrement;
@@ -36,7 +36,7 @@ uint3 PlumeCurlRand3DPcg16(int3 p) {
 }
 
 // UE TruncToInt32 — int32 범위 밖·NaN은 0x80000000(CPU UeTruncToInt).
-int PlumeCurlTruncToInt(float value) {
+int PlumeCurlNoisePortTruncToInt(float value) {
     const uint inRange = PlumeMask(value >= -PlumeCurlInt32RangeEnd) &
                          PlumeMask(value < PlumeCurlInt32RangeEnd);
     const int truncated = (int)PlumeMaskF(inRange, value);
@@ -44,20 +44,20 @@ int PlumeCurlTruncToInt(float value) {
 }
 
 // UE FloorToInt32: I = TruncToInt32(F); I −= ((float)I > F) — 빼기는 감긴다.
-int PlumeCurlFloorToInt(float value) {
-    const int truncated = PlumeCurlTruncToInt(value);
+int PlumeCurlNoisePortFloorToInt(float value) {
+    const int truncated = PlumeCurlNoisePortTruncToInt(value);
     const uint borrow = ((float)truncated > value) ? 1u : 0u;
     return asint(asuint(truncated) - borrow);
 }
 
 // UE FMath::Clamp = Max(Min(X, Max), Min) — NaN이면 Max(CPU UeClamp).
-float PlumeCurlClamp(float value, float minimum, float maximum) {
+float PlumeCurlNoisePortClamp(float value, float minimum, float maximum) {
     const float upper = PlumeSelectF(PlumeMask(value < maximum), value, maximum);
     return PlumeSelectF(PlumeMask(minimum < upper), upper, minimum);
 }
 
 // UE SimplexGvec.
-float3 PlumeCurlGvec(uint rand) {
+float3 PlumeCurlNoisePortGvec(uint rand) {
     precise const float x = (float)(rand & 0x8000u) * PlumeCurlGradientScaleX - 1.0f;
     precise const float y = (float)(rand & 0x4000u) * PlumeCurlGradientScaleY - 1.0f;
     precise const float z = (float)(rand & 0x2000u) * PlumeCurlGradientScaleZ - 1.0f;
@@ -65,7 +65,7 @@ float3 PlumeCurlGvec(uint rand) {
 }
 
 // UE FVector3f::Dot(왼쪽부터 더함).
-float PlumeCurlDot(float3 a, float3 b) {
+float PlumeCurlNoisePortDot(float3 a, float3 b) {
     precise const float xx = a.x * b.x;
     precise const float yy = a.y * b.y;
     precise const float zz = a.z * b.z;
@@ -75,23 +75,25 @@ float PlumeCurlDot(float3 a, float3 b) {
 }
 
 // 꼭짓점 하나의 기여를 J(행 i = 장 i의 d/dx·d/dy·d/dz·값)에 더한다.
-void PlumeCurlCorner(float3 v, float3 corner, inout float4 j0, inout float4 j1, inout float4 j2) {
+void PlumeCurlNoisePortCorner(float3 v, float3 corner, inout float4 j0, inout float4 j1,
+                              inout float4 j2) {
     precise const float3 rel = v - corner;
     precise const float hashX = 6.0f * corner.x + 0.5f;
     precise const float hashY = 6.0f * corner.y + 0.5f;
     precise const float hashZ = 6.0f * corner.z + 0.5f;
     const int3 cell =
-        int3(PlumeCurlFloorToInt(hashX), PlumeCurlFloorToInt(hashY), PlumeCurlFloorToInt(hashZ));
-    const uint3 rand = PlumeCurlRand3DPcg16(cell);
-    const float3 g0 = PlumeCurlGvec(rand.x);
-    const float3 g1 = PlumeCurlGvec(rand.y);
-    const float3 g2 = PlumeCurlGvec(rand.z);
-    const float d0 = PlumeCurlDot(g0, rel);
-    const float d1 = PlumeCurlDot(g1, rel);
-    const float d2 = PlumeCurlDot(g2, rel);
-    const float squared = PlumeCurlDot(rel, rel);
+        int3(PlumeCurlNoisePortFloorToInt(hashX), PlumeCurlNoisePortFloorToInt(hashY),
+             PlumeCurlNoisePortFloorToInt(hashZ));
+    const uint3 rand = PlumeCurlNoisePortRand3DPcg16(cell);
+    const float3 g0 = PlumeCurlNoisePortGvec(rand.x);
+    const float3 g1 = PlumeCurlNoisePortGvec(rand.y);
+    const float3 g2 = PlumeCurlNoisePortGvec(rand.z);
+    const float d0 = PlumeCurlNoisePortDot(g0, rel);
+    const float d1 = PlumeCurlNoisePortDot(g1, rel);
+    const float d2 = PlumeCurlNoisePortDot(g2, rel);
+    const float squared = PlumeCurlNoisePortDot(rel, rel);
     precise const float doubled = squared + squared;
-    const float s = PlumeCurlClamp(doubled, 0.0f, 1.0f);
+    const float s = PlumeCurlNoisePortClamp(doubled, 0.0f, 1.0f);
     precise const float valueInner = 3.0f - s;
     precise const float valueMid = -3.0f + s * valueInner;
     precise const float valuePoly = 1.0f + s * valueMid;
@@ -118,7 +120,7 @@ void PlumeCurlCorner(float3 v, float3 corner, inout float4 j0, inout float4 j1, 
 }
 
 // UE JacobianSimplex_ALU의 CPU 판(PlumeJacobianSimplex)이다.
-void PlumeCurlJacobian(float3 v, out float4 j0, out float4 j1, out float4 j2) {
+void PlumeCurlNoisePortJacobian(float3 v, out float4 j0, out float4 j1, out float4 j2) {
     precise const float sumXy = v.x + v.y;
     precise const float sumXyz = sumXy + v.z;
     precise const float skew = sumXyz * PlumeCurlSkew;
@@ -141,10 +143,10 @@ void PlumeCurlJacobian(float3 v, out float4 j0, out float4 j1, out float4 j2) {
     precise const float3 corner1 = base + low;
     precise const float3 corner2 = base + high;
     precise const float3 corner3 = base + PlumeCurlCornerOffset3;
-    PlumeCurlCorner(v, base, j0, j1, j2);
-    PlumeCurlCorner(v, corner1, j0, j1, j2);
-    PlumeCurlCorner(v, corner2, j0, j1, j2);
-    PlumeCurlCorner(v, corner3, j0, j1, j2);
+    PlumeCurlNoisePortCorner(v, base, j0, j1, j2);
+    PlumeCurlNoisePortCorner(v, corner1, j0, j1, j2);
+    PlumeCurlNoisePortCorner(v, corner2, j0, j1, j2);
+    PlumeCurlNoisePortCorner(v, corner3, j0, j1, j2);
 }
 
 // SampleNoiseField(CurlNoisePort): XYZ + offset의 curl(J[1][2] − J[2][1], J[2][0] − J[0][2],
@@ -157,7 +159,7 @@ void PlumeCurlNoisePort_SampleNoiseField(uint base, uint x, uint y, uint z, out 
     float4 j0;
     float4 j1;
     float4 j2;
-    PlumeCurlJacobian(sample, j0, j1, j2);
+    PlumeCurlNoisePortJacobian(sample, j0, j1, j2);
     precise const float curlX = j1.z - j2.y;
     precise const float curlY = j2.x - j0.z;
     precise const float curlZ = j0.y - j1.x;

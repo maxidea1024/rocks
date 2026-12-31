@@ -307,3 +307,4 @@
 - [24.195 PU9a HLSL 백엔드 구현](24-Revisions/24.195-Pu9aCode.ko.md)
 - [24.196 PU9b1 GPU kernel 컴파일과 형식](24-Revisions/24.196-Pu9b1GpuCompileFormat.ko.md)
 - [24.197 PU9g1 포트 GPU 함수 틀](24-Revisions/24.197-Pu9g1PortGpuFunctions.ko.md)
+- [24.198 PU9g2 렌더러 정보·MousePosition 포트 GPU 함수](24-Revisions/24.198-Pu9g2InfoPortsGpu.ko.md)

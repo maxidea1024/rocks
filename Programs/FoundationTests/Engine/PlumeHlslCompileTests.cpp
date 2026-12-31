@@ -30,11 +30,14 @@ using namespace rocks::shader;
 // - VULKAN_SM5: DXC SPIR-V(Vulkan 1.1) → SPIRV-Tools 검증.
 // - GLES31_ANDROID: DXC SPIR-V → SPIRV-Cross ESSL 320, 저장 버퍼 수·texel 버퍼(typed SRV) 수 ≤
 //   형식 한도(PUD478 — 포트 golden Ports.hlsl은 포트 include 둘과 PlumePortData를 쓴다, 08.28-
-//   Pu9g1PortGpuFunctions.ko.md 8.28.7절).
+//   Pu9g1PortGpuFunctions.ko.md 8.28.7절 — InfoPorts.hlsl은 렌더러 정보와 플러그인 MousePosition
+//   include, 08.29.4절).
 // 도구 저장소가 없거나(bootstrap 전, CI) 호스트에 도구 구현이 없으면 SKIP이며 실패가 아니다.
 namespace {
 
 constexpr usize WorkingPathBytes = 1024;
+constexpr char MousePluginShaderDirectory[] =
+    "Engine/Plugins/Samples/PlumeMousePositionSample/Shaders";
 constexpr uint64 MaxSourceBytes = 1024u * 1024u;
 constexpr char KernelEntry[] = "/Engine/Private/Plume/PlumeSimulationKernel.rsf";
 constexpr StringView KernelInclude = "/Engine/Generated/Plume/PlumeSimulationKernel.rsh";
@@ -143,20 +146,28 @@ bool BuildOpsKernel(StringView ops, String& text, usize& opCount) noexcept {
     return text.TryAppend("    PlumeOpsOutput.Store(i * 4u, value);\n}\n").IsOk();
 }
 
-// 소스 트리(저장소 Engine/Shaders를 /Engine에)다.
-bool MountEngine(ShaderSourceTree& tree) noexcept {
+// 저장소 상대 디렉터리 relative를 가상 디렉터리 virtualRoot에 mount한다.
+bool MountRepositoryDirectory(ShaderSourceTree& tree, StringView virtualRoot,
+                              const char* relative) noexcept {
     char working[WorkingPathBytes];
-    char engine[WorkingPathBytes];
+    char directory[WorkingPathBytes];
     usize bytes = 0;
     if (!platform::GetStandardDirectory(platform::StandardDirectory::Working, working,
                                         sizeof(working), bytes)) {
         return false;
     }
 
-    const int count =
-        snprintf(engine, sizeof(engine), "%s/%s", working, EngineShaderSourceDirectory);
-    return count > 0 && static_cast<usize>(count) < sizeof(engine) &&
-           static_cast<bool>(tree.Mount("/Engine", engine));
+    const int count = snprintf(directory, sizeof(directory), "%s/%s", working, relative);
+    return count > 0 && static_cast<usize>(count) < sizeof(directory) &&
+           static_cast<bool>(tree.Mount(virtualRoot, directory));
+}
+
+// 소스 트리(저장소 Engine/Shaders를 /Engine에, MousePosition 샘플 플러그인 Shaders를
+// /Plugin/PlumeMousePositionSample에 — 08.29-Pu9g2InfoPortsGpu.ko.md 8.29.3절)다.
+bool MountEngine(ShaderSourceTree& tree) noexcept {
+    return MountRepositoryDirectory(tree, "/Engine", EngineShaderSourceDirectory) &&
+           MountRepositoryDirectory(tree, "/Plugin/PlumeMousePositionSample",
+                                    MousePluginShaderDirectory);
 }
 
 // source를 형식 formatId의 compute 정의로 고정 엔트리에 넣어 펼친다.
@@ -399,7 +410,7 @@ TEST(PlumeHlsl_GoldenKernelsCompileOnEveryBackend) {
 
     ShaderSourceTree tree(CompileTestAllocator());
     REQUIRE(MountEngine(tree));
-    const StringView goldens[] = {"Minimal.hlsl", "Full.hlsl", "Ports.hlsl"};
+    const StringView goldens[] = {"Minimal.hlsl", "Full.hlsl", "Ports.hlsl", "InfoPorts.hlsl"};
     for (const StringView name : goldens) {
         String source(CompileTestAllocator());
         REQUIRE(ReadGolden(name, source));

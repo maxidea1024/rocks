@@ -1,7 +1,11 @@
+#include "PlumeLog.h"
 #include "PlumeMeshRendererInfoRuntime.h"
 #include "PlumeRendererInfoPortNames.h"
 
+#include <Base/NumericLimits.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <Platform/Memory.h>
 #include <PlumeVm/PlumeVmExternal.h>
 
 // mesh 렌더러 정보 포트 실행 객체와 VM 함수다(Docs/Design/Plume/09-DataPorts/
@@ -119,6 +123,56 @@ Result<PlumeVmBoundExternal> PlumeMeshRendererInfoRuntime::Bind(const PlumePortB
     }
 
     return Result<PlumeVmBoundExternal>::Failure(ErrorCode::NotFound);
+}
+
+Result<void> PlumeMeshRendererInfoRuntime::WriteGpuWords(const void* instanceData,
+                                                         Span<uint32> words,
+                                                         Array<uint32>& data) const noexcept {
+    (void)instanceData;
+    if (words.Size() != mesh_info_names::MeshGpuWords) {
+        Log::Error(LogPlume,
+                   "Plume mesh renderer info port got {Count} GPU words instead of {Words}",
+                   words.Size(), mesh_info_names::MeshGpuWords);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 시작과 끝(시작 + 6N)이 uint32 안이어야 한다 — 이 검사가 N의 int32 범위도 덮는다.
+    const usize start = data.Size();
+    const usize maxFloats = NumericLimits<uint32>::Max() / mesh_info_names::GpuMeshDataFloats;
+    if (start > NumericLimits<uint32>::Max() || bounds_.Size() > maxFloats ||
+        bounds_.Size() * mesh_info_names::GpuMeshDataFloats >
+            NumericLimits<uint32>::Max() - start) {
+        Log::Error(LogPlume, "Plume mesh renderer info port GPU data is too large");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!data.TryReserve(start + bounds_.Size() * mesh_info_names::GpuMeshDataFloats)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    // 여유를 잡았으므로 더하기는 실패하지 않는다(UE MeshDataBuffer 차례 — min xyz, max xyz).
+    for (const PlumeMeshRendererInfoBounds& entry : bounds_) {
+        for (uint32 axis = 0; axis < MeshInfoAxes; ++axis) {
+            if (!data.TryPushBack(platform::BitCast<uint32>(entry.min[axis]))) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
+        for (uint32 axis = 0; axis < MeshInfoAxes; ++axis) {
+            if (!data.TryPushBack(platform::BitCast<uint32>(entry.max[axis]))) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+    }
+
+    words[mesh_info_names::GpuSubImageBlendWord] =
+        static_cast<uint32>(subImageBlend_ ? MeshInfoVmTrue : MeshInfoVmFalse);
+    words[mesh_info_names::GpuSubImageSizeWord] = platform::BitCast<uint32>(subImageSize_[0]);
+    words[mesh_info_names::GpuSubImageSizeWord + 1] = platform::BitCast<uint32>(subImageSize_[1]);
+    words[mesh_info_names::GpuMeshCountWord] =
+        static_cast<uint32>(static_cast<int32>(bounds_.Size()));
+    words[mesh_info_names::GpuMeshDataWord] = static_cast<uint32>(start);
+    return Result<void>::Success();
 }
 
 } // namespace rocks

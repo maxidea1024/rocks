@@ -149,3 +149,4 @@ GPU 경로는 Renderer의 compute·간접 dispatch·async compute 규칙을 따�
 - [8.26 PU9a HLSL 백엔드](08-Simulation/08.26-Pu9aHlslBackend.ko.md)
 - [8.27 PU9b1 GPU kernel 컴파일과 형식](08-Simulation/08.27-Pu9b1GpuCompileFormat.ko.md)
 - [8.28 PU9g1 포트 GPU 함수 틀](08-Simulation/08.28-Pu9g1PortGpuFunctions.ko.md)
+- [8.29 PU9g2 렌더러 정보·MousePosition 포트 GPU 함수](08-Simulation/08.29-Pu9g2InfoPortsGpu.ko.md)

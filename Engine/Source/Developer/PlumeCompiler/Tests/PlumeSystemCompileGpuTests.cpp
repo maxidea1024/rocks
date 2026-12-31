@@ -449,6 +449,55 @@ TEST(PlumeCompiler_SystemGpuKernelPorts) {
     CHECK(again.emitters[0].gpuKernel.source.View() == source);
 }
 
+TEST(PlumeCompiler_SystemGpuKernelRendererInfoPorts) {
+    // 렌더러 정보 포트를 부르는 GPU 이미터(08.29-Pu9g2InfoPortsGpu.ko.md 8.29.4절): 생성 sprite
+    // GetSubUVDetails(word 7), 갱신 mesh GetNumMeshes(word 5) — include 하나, portWords 12,
+    // 메시지는 GpuSimulationNotAvailable 하나다(PU9g2 전에는 PortFunctionTargetUnsupported).
+    PortScriptEnv env;
+    SystemEmitterDoc emitterDoc(env);
+    SystemDoc system(env, true, StringView(), {}, false, 1);
+    emitterDoc.WriteFloat(emitterDoc.emitterSpawn, "Emitter.Rate", SystemEmitterRate);
+    emitterDoc.Pass(emitterDoc.emitterUpdate);
+    ScriptDoc& doc = emitterDoc.doc;
+    const Guid sprite = PortInput(doc, "Sprite", "SpriteRendererInfoPort");
+    const Guid details = PortCall(doc, GpuPortType("SpriteRendererInfoPort"), "GetSubUVDetails");
+    const Guid spawnSet = doc.MapSet({{"Particles.SubImageSize", "vec2"}});
+    doc.Connect(sprite, "Output", details, "SpriteRendererInfo");
+    doc.Connect(emitterDoc.map, "Output", spawnSet, "Source");
+    doc.Connect(details, "SubImageSize", spawnSet, "Particles.SubImageSize");
+    doc.Connect(spawnSet, "Dest", emitterDoc.particleSpawn, "Source");
+    const Guid mesh = PortInput(doc, "Mesh", "MeshRendererInfoPort");
+    const Guid count = PortCall(doc, GpuPortType("MeshRendererInfoPort"), "GetNumMeshes");
+    const Guid updateSet = doc.MapSet({{"Particles.MeshCount", "int"}});
+    doc.Connect(mesh, "Output", count, "MeshRendererInfo");
+    doc.Connect(emitterDoc.map, "Output", updateSet, "Source");
+    doc.Connect(count, "OutNumMeshes", updateSet, "Particles.MeshCount");
+    doc.Connect(updateSet, "Dest", emitterDoc.particleUpdate, "Source");
+    PlumeSystemCompileEmitter emitters[] = {emitterDoc.Entry(0, SystemEmitterA)};
+    emitters[0].simTarget = PlumeSimTarget::Gpu;
+    const PlumeCompiledSystem compiled = system.Compile(env, emitters);
+    if (!compiled.succeeded) {
+        PrintCompileMessages(compiled.messages);
+    }
+
+    REQUIRE(compiled.succeeded);
+    REQUIRE(compiled.messages.Size() == 1);
+    CHECK(compiled.messages[0].code == PlumeCompileMessageCode::GpuSimulationNotAvailable);
+    const PlumeCompiledEmitter& emitter = compiled.emitters[0];
+    REQUIRE(emitter.hasGpuKernel);
+    CHECK(GpuPortTableIs(emitter));
+    CHECK(emitter.gpuPorts.Size() == 2);
+    CHECK(emitter.gpuKernel.info.portWords == 12);
+    CHECK(GpuPortCount(emitter, 0, 7) == 1);
+    CHECK(GpuPortCount(emitter, 1, 5) == 1);
+    const StringView source = emitter.gpuKernel.source.View();
+    CHECK(source.Contains("#define PLUME_USES_PORTS 1\n#define PLUME_PORT_WORDS 12\n"));
+    CHECK(source.Contains(
+        "#include \"/Engine/Private/Plume/Ports/PlumeRendererInfoPort.rsh\"\n\nvoid PlumeSpawn"));
+    CHECK(source.Contains("    PlumeRendererInfoPort_GetSubUVDetails(0u, "));
+    CHECK(source.Contains("    PlumeRendererInfoPort_GetNumMeshes(7u, "));
+}
+
 TEST(PlumeCompiler_SystemGpuKernelPortsInterpolated) {
     // 보간 생성(8.28.2절 2항): 쪽 0은 이은 스크립트라 갱신 쪽 호출(curl noise)도 쪽 0 칸이다.
     PortScriptEnv env;

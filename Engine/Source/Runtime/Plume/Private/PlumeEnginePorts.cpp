@@ -653,7 +653,7 @@ constexpr PlumePortFunction RendererInfoRead(StringView name, Span<const PlumePo
                              .description = description,
                              .experimentalMessage = {},
                              .version = version,
-                             .targets = PlumePortTargets::Cpu,
+                             .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
                              .roles = 0,
                              .flags = PlumePortFunctionFlags::Member};
 }
@@ -728,6 +728,25 @@ constexpr PlumePortFunction MeshRendererInfoFunctions[] = {
                       "Returns the sub image settings of the mesh renderer"},
                      renderer_info::MeshFunctionVersion),
 };
+
+// 렌더러 정보 GPU 서술이다(08.29.2절 — HLSL 이름은 PlumeRendererInfoPort_<UE 함수 이름>,
+// GetSubUVDetails는 두 class가 같은 함수).
+constexpr PlumePortGpuFunction SpriteRendererInfoGpuFunctions[] = {
+    {renderer_info::IsValid, "PlumeRendererInfoPort_IsValid"},
+    {renderer_info::GetSourceMode, "PlumeRendererInfoPort_GetSourceMode"},
+    {renderer_info::GetAlignment, "PlumeRendererInfoPort_GetAlignment"},
+    {renderer_info::GetFacingMode, "PlumeRendererInfoPort_GetFacingMode"},
+    {renderer_info::GetSubUVDetails, "PlumeRendererInfoPort_GetSubUVDetails"},
+};
+constexpr PlumePortGpuFunction MeshRendererInfoGpuFunctions[] = {
+    {renderer_info::GetNumMeshes, "PlumeRendererInfoPort_GetNumMeshes"},
+    {renderer_info::GetMeshLocalBounds, "PlumeRendererInfoPort_GetMeshLocalBounds"},
+    {renderer_info::GetSubUVDetails, "PlumeRendererInfoPort_GetSubUVDetails"},
+};
+constexpr PlumePortGpuDesc SpriteRendererInfoGpu{
+    renderer_info::GpuInclude, renderer_info::SpriteGpuWords, SpriteRendererInfoGpuFunctions};
+constexpr PlumePortGpuDesc MeshRendererInfoGpu{
+    renderer_info::GpuInclude, renderer_info::MeshGpuWords, MeshRendererInfoGpuFunctions};
 
 // mesh 렌더러 정보 포트 판 올림이다(9.14.5절 — UE UpgradeFunctionCall). 세 함수 모두 판 1로 올리고
 // 이름은 그대로다. GetMeshLocalBounds의 OutSize 핀은 새 서술로 핀을 다시 맞출 때 생긴다. UE는
@@ -923,16 +942,19 @@ constexpr EnginePort EnginePortTable[] = {
                                              PlumePortClassFlags::NoUserParameter),
                 detail::ParticleReadIssueKinds, ParticleReadIssues),
      particle_read_names::Type},
-    {WithIssues(EngineDesc<SpriteRendererInfoPort>(
-                    renderer_info::SpriteMemberPin, SpriteRendererInfoFunctions, NoInstanceData,
-                    RefreshInPlace, nullptr,
-                    PlumePortClassFlags::NoUserParameter | PlumePortClassFlags::NoSystemParameter),
-                detail::SpriteRendererInfoIssueKinds, RendererInfoIssues),
+    {WithIssues(
+         WithGpu(EngineDesc<SpriteRendererInfoPort>(
+                     renderer_info::SpriteMemberPin, SpriteRendererInfoFunctions, NoInstanceData,
+                     RefreshInPlace, nullptr,
+                     PlumePortClassFlags::NoUserParameter | PlumePortClassFlags::NoSystemParameter),
+                 SpriteRendererInfoGpu),
+         detail::SpriteRendererInfoIssueKinds, RendererInfoIssues),
      renderer_info::SpriteType},
-    {WithIssues(EngineDesc<MeshRendererInfoPort>(renderer_info::MeshMemberPin,
-                                                 MeshRendererInfoFunctions, NoInstanceData,
-                                                 RefreshInPlace, &UpgradeMeshRendererInfoCall,
-                                                 PlumePortClassFlags::NoUserParameter),
+    {WithIssues(WithGpu(EngineDesc<MeshRendererInfoPort>(
+                            renderer_info::MeshMemberPin, MeshRendererInfoFunctions, NoInstanceData,
+                            RefreshInPlace, &UpgradeMeshRendererInfoCall,
+                            PlumePortClassFlags::NoUserParameter),
+                        MeshRendererInfoGpu),
                 detail::MeshRendererInfoIssueKinds, RendererInfoIssues),
      renderer_info::MeshType},
     {ArrayDesc<FloatArrayPort>(
