@@ -1,0 +1,52 @@
+struct Stats {
+    var Count = 0;
+    var Last = 0;
+}
+
+class Box : ScriptableComponent {
+    var Items: Array<int> = [1, 2];
+    var Names: Map<string, int>;
+    var Info = Stats();
+    var Total = 10;
+
+    fn Take(): int {
+        Items.Add(9);
+        Names["take"] = 1;
+        Info.Last = 7;
+        Total += 5;
+        return 3;
+    }
+
+    fn SetElement() {
+        Items[0] = Take();
+    }
+
+    fn AddElement() {
+        Items.Add(Take());
+    }
+
+    fn SetKey() {
+        Names["set"] = Take();
+    }
+
+    fn SetMember() {
+        Info.Count = Take();
+    }
+
+    fn AddToMember() {
+        Info.Count += Take();
+    }
+
+    fn AddToField() {
+        Total += Take();
+    }
+
+    async fn TakeLater(): int {
+        await NextTick();
+        return Take();
+    }
+
+    async fn SetLater() {
+        Items[0] = await TakeLater();
+    }
+}

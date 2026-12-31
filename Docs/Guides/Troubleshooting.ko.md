@@ -163,6 +163,8 @@
 | 정책 검사가 맥에서만 `matches no declaration; remove it`으로 실패한다 | 7.70 |
 | 되던 Sparks 스크립트의 `@net` 필드가 S0623, S1002, S1012로 컴파일되지 않는다 | 7.79 |
 | 게임이나 쿠킹이 `the Sparks module ... was built by another engine version`으로 멈춘다 | 7.80 |
+| Sparks에서 `Items[0] = Take()`나 `Items.Add(Take())` 뒤에 `Take`가 더한 원소가 사라진다 | 7.81 |
+| 다른 스크립트의 `on Enable`에서 고친 필드의 `Changed`가 오지 않는다 | 7.82 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -1198,6 +1200,20 @@
 - **원인:** `.sparkc`의 bytecode 형식 버전이 실행 파일과 다르다. 파일은 멀쩡하다.
 - **고침:** 게임 타깃을 다시 빌드한다. `.sparkc`는 그때 만들어진다. 쿠킹한 콘텐츠에서 `cook the content again`이 나오면 빌드한 뒤 다시 쿠킹한다. Sparks 클래스를 쓰는 레벨과 prefab도 키에 형식 버전이 있어 함께 다시 구워진다.
 - **스펙:** [ScriptRuntime 56장](../Design/ScriptRuntime/56-EI7b.ko.md) 7b-D11
+
+### 7.81 Sparks에서 `Items[0] = Take()`나 `Items.Add(Take())` 뒤에 `Take`가 더한 원소가 사라진다
+
+- **증상:** 오른쪽이나 인자로 부른 함수가 같은 컨테이너나 struct 필드를 고치면 그 변경이 오류 없이 없어진다.
+- **원인:** 컴파일러가 컨테이너를 먼저 읽어 두고, 함수를 부른 뒤 그 앞 값에 고친 것을 통째로 다시 썼다.
+- **고침:** 바깥 값을 쓰기 바로 앞에서 읽게 했다. 이 수정이 없는 엔진에서 빌드한 `.sparkc`는 다시 빌드해야 한다.
+- **스펙:** [SparksLanguage 3.3절](../Design/SparksLanguage/03-Grammar/03.03-StatementsAndExpressions.ko.md)
+
+### 7.82 다른 스크립트의 `on Enable`에서 고친 필드의 `Changed`가 오지 않는다
+
+- **증상:** 병사가 `on Enable`에서 이미 활성인 분대의 `Count`를 올리면 값은 바뀌는데 `on Count.Changed`가 실행되지 않는다. `Awake`에서도 같다.
+- **원인:** `Awake`·`Enable`이 도는 동안에는 어느 instance의 필드든 `Changed`를 내지 않았다. 막아야 하는 것은 아직 활성이 아닌 그 instance의 필드뿐이다.
+- **고침:** 필드를 가진 instance가 활성인지로 판정한다. `on Disable`·`on Destroy` 안의 쓰기는 규칙대로 내지 않는다.
+- **스펙:** [SparksLanguage 5.3절](../Design/SparksLanguage/05-LifecycleAndEvents.ko.md)
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 

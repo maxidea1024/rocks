@@ -123,9 +123,25 @@ private:
     uint32 LowerCall(uint32 node, uint32 expected) noexcept;
     // `Launch(F(...))`를 내린다(this 수신자 CALLD — 결과 없음, ScriptRuntime 50장 dl-D5).
     void LowerLaunch(Span<const uint32> arguments) noexcept;
+    // 값 경로의 한 단계다(대입 대상·값을 바꾸는 메서드의 수신자). 객체·key는 PreparePath가 한 번만
+    // 평가하고, 앞 단계의 값(chained)은 LoadPath가 읽는다.
+    struct PathStep {
+        uint8 kind = 0;       // PathStepKind
+        bool chained = false; // object가 앞 단계의 값이다(다시 쓰기가 앞 단계로 이어진다)
+        uint32 node = NoNode;
+        uint32 symbol = NoSymbol; // 지역·필드 심볼
+        uint32 type = NoType;     // 이 단계가 가리키는 값의 타입
+        uint32 object = NoIrRegister;
+        uint32 key = NoIrRegister;
+        uint32 offset = 0; // 수학 타입 필드의 slot 구간
+        uint32 count = 0;
+    };
+
     // 함수 callee를 수신자(없으면 NoIrRegister)와 인자로 부른다. 결과는 type의 값 또는 대기 handle.
+    // changed가 비어 있지 않으면 값을 바꾸는 메서드다: 수신자를 인자 뒤에 그 경로에서 읽고, 부른 뒤
+    // 다시 쓴다.
     uint32 EmitCall(uint32 node, uint32 callee, uint32 receiver, Span<const uint32> arguments,
-                    uint32 type, uint8 sub) noexcept;
+                    uint32 type, uint8 sub, Span<PathStep> changed = {}) noexcept;
     uint32 LowerConstruct(uint32 node, uint32 typeSymbol, Span<const uint32> arguments,
                           uint32 type) noexcept;
     uint32 LowerLiteralCall(uint32 node, uint32 literal, Span<const uint32> arguments,
@@ -150,21 +166,15 @@ private:
     void LowerStripped(uint32 node) noexcept;
     void LowerLocal(uint32 node) noexcept;
     void LowerAssignment(uint32 node) noexcept;
-    // 값 경로의 한 단계다(대입 대상·값을 바꾸는 메서드의 수신자). 객체·key는 한 번만 평가한다.
-    struct PathStep {
-        uint8 kind = 0;       // PathStepKind
-        bool chained = false; // object가 앞 단계의 값이다(다시 쓰기가 앞 단계로 이어진다)
-        uint32 node = NoNode;
-        uint32 symbol = NoSymbol; // 지역·필드 심볼
-        uint32 object = NoIrRegister;
-        uint32 key = NoIrRegister;
-        uint32 offset = 0; // 수학 타입 필드의 slot 구간
-        uint32 count = 0;
-    };
-
-    // 경로 node를 왼쪽부터 평가해 단계를 path에 더하고 그 자리의 현재 값을 돌려준다(readLeaf가
-    // false면 마지막 단계의 값은 읽지 않는다 — 단순 대입).
-    uint32 EvaluatePath(uint32 node, Array<PathStep>& path, bool readLeaf) noexcept;
+    // 경로 node를 단계로 나누고 객체 참조와 key를 왼쪽부터 한 번씩 평가한다. 다시 쓸
+    // 값(필드·원소)은 읽지 않는다. 그 사이의 코드가 같은 필드를 고칠 수 있으므로 LoadPath로 쓰기
+    // 바로 앞에서 읽는다. 거짓이면 앞 단계가 이미 알린 오류다.
+    bool PreparePath(uint32 node, Array<PathStep>& path) noexcept;
+    // 준비한 경로의 값을 뿌리부터 읽고 끝 자리의 현재 값을 돌려준다(readLeaf가 false면 끝 자리는
+    // 읽지 않는다 — 단순 대입). 다시 부르면 새로 읽는다.
+    uint32 LoadPath(Span<PathStep> path, bool readLeaf) noexcept;
+    // node를 계산하는 동안 다른 코드(호출)가 돌 수 있는지다.
+    bool MayRunCode(uint32 node) const noexcept;
     // 경로의 끝에 value를 쓰고, 값 타입을 지난 단계는 바깥 값에 차례로 다시 쓴다.
     void StorePath(Span<const PathStep> path, uint32 value) noexcept;
     void LowerIf(uint32 node) noexcept;
