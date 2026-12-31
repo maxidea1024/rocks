@@ -63,7 +63,7 @@ bool PlumeSceneSameList(const Array<T>& left, const Array<T>& right) noexcept {
 
 PlumeSceneSubsystem::PlumeSceneSubsystem(Allocator& allocator) noexcept
     : allocator_(allocator), proxies_(allocator), indexOf_(allocator), materialScratch_(allocator),
-      textureScratch_(allocator) {
+      textureScratch_(allocator), dataWarnings_(allocator) {
 }
 
 PlumeSceneSubsystem::~PlumeSceneSubsystem() noexcept = default;
@@ -239,12 +239,16 @@ void PlumeSceneSubsystem::ReadRendererValues(EffectSceneProxy& proxy,
         if (auto built = PlumeBuildRendererStates(*data, defaultPixelCoverage_, proxy.renderers);
             !built) {
             proxy.data = SharedPtr<const PlumeSystemRuntimeData>();
+            PruneRuntimeDataWarnings();
             Log::Warning(LogPlumeRender,
                          "Effect component #{Slot} renderer states were not made ({Error}); it is "
                          "not drawn until its next tick",
                          proxy.component.slot, ErrorCodeName(built.Error()));
             return;
         }
+
+        NoteRuntimeData(data);
+        PruneRuntimeDataWarnings();
     }
 
     // 이 tick 뒤 첫 build가 buildSerial_ + 1이다.
@@ -399,6 +403,46 @@ Result<void> PlumeSceneSubsystem::BuildParticles(FrameArena& arena, Span<const r
     return written;
 }
 
+void PlumeSceneSubsystem::NoteRuntimeData(
+    const SharedPtr<const PlumeSystemRuntimeData>& data) noexcept {
+    for (const PlumeRuntimeDataWarnings& warnings : dataWarnings_) {
+        if (warnings.data.Get() == data.Get()) {
+            return;
+        }
+    }
+
+    PlumeWarnUndrawnRenderers(*data);
+    PlumeRuntimeDataWarnings warnings;
+    warnings.data = data;
+    (void)dataWarnings_.TryPushBack(Move(warnings));
+}
+
+void PlumeSceneSubsystem::PruneRuntimeDataWarnings() noexcept {
+    usize index = 0;
+    while (index < dataWarnings_.Size()) {
+        const PlumeSystemRuntimeData* data = dataWarnings_[index].data.Get();
+        bool used = false;
+        for (const EffectSceneProxy& proxy : proxies_) {
+            if (proxy.data.Get() == data) {
+                used = true;
+                break;
+            }
+        }
+
+        if (used) {
+            ++index;
+            continue;
+        }
+
+        // 차례는 뜻이 없으므로 마지막 원소를 그 자리로 옮긴다.
+        if (index + 1 != dataWarnings_.Size()) {
+            dataWarnings_[index] = Move(dataWarnings_[dataWarnings_.Size() - 1]);
+        }
+
+        (void)dataWarnings_.TryPopBack();
+    }
+}
+
 const EffectSceneProxy* PlumeSceneSubsystem::FindEffect(ObjectHandle component) const noexcept {
     const uint32* index = indexOf_.Find(component);
     return index != nullptr ? &proxies_[*index] : nullptr;
@@ -419,6 +463,7 @@ void PlumeSceneSubsystem::RemoveProxyAt(uint32 index) noexcept {
     }
 
     (void)proxies_.TryPopBack();
+    PruneRuntimeDataWarnings();
 }
 
 void PlumeSceneSubsystem::RemoveAllProxies() noexcept {
@@ -430,6 +475,7 @@ void PlumeSceneSubsystem::RemoveAllProxies() noexcept {
 
     proxies_.Clear();
     indexOf_.Clear();
+    dataWarnings_.Clear();
 }
 
 } // namespace rocks

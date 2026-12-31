@@ -1,5 +1,6 @@
 #include <Plume/PlumeMeshRendererSetup.h>
 
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/NamePool.h>
 #include <Platform/Fatal.h>
@@ -176,6 +177,12 @@ Result<void> PlumeMakeMeshRendererSettings(const PlumeMeshRendererProperties& re
     out.minCameraDistance = renderer.minCameraDistance;
     out.maxCameraDistance = renderer.maxCameraDistance;
     out.castShadows = renderer.castShadows;
+#if ROCKS_WITH_EDITOR_DATA
+    out.includeInHitProxy = renderer.includeInHitProxy;
+#else
+    out.includeInHitProxy = true;
+#endif
+    out.motionVectorSetting = renderer.motionVectorSetting;
     out.meshBoundsScale = Vec3(renderer.meshBoundsScale);
     return Result<void>::Success();
 }

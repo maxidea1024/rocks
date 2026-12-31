@@ -36,7 +36,7 @@ struct EffectSceneProxy {
     // 렌더러 상태를 만든 실행 설정이다(컴포넌트 SystemData — 바뀌면 다음 tick 알림에서 다시
     // 만든다). 쥐고 있어 상태가 가리키는 리더·설정이 사라지지 않는다.
     SharedPtr<const PlumeSystemRuntimeData> data;
-    // data의 Sprite 렌더러마다 상태다(10.18.5절).
+    // data의 렌더러마다 상태다(10.18.5절 — 실행 설정 rendererDrawOrder 차례, 10.21.2절).
     Array<PlumeRendererState> renderers;
     // renderers 값을 읽은 때의 인스턴스 tick 표지다(0은 읽은 적 없음). 지금 인스턴스의 표지와
     // 다르면(다시 만든 인스턴스가 아직 알림을 받지 않음) 옛 값이라 묶음을 내지 않는다.

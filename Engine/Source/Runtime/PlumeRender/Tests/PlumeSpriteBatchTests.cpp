@@ -297,11 +297,57 @@ TEST(PlumeRender_SpriteBatchAutomatic) {
          render::RenderSpriteFacing::FaceCameraDistanceBlend},
     };
     for (usize index = 0; index < states.Size(); ++index) {
-        CHECK(states[index].sprite == static_cast<uint32>(index));
-        CHECK(states[index].alignment == expected[index].alignment);
-        CHECK(states[index].facing == expected[index].facing);
+        CHECK(states[index].index == static_cast<uint32>(index));
+        CHECK(states[index].sprite.alignment == expected[index].alignment);
+        CHECK(states[index].sprite.facing == expected[index].facing);
         CHECK(!states[index].hasValues);
     }
+}
+
+// PU7e1b: 렌더러 상태는 그리기 순서 차례로 서고(Mesh가 Sprite보다 앞인 시스템도), 종류와 종류 목록
+// 안 번호를 가진다. 행 자원 머티리얼 칸은 Sprite 상태 차례로 매긴다. 아직 그리지 않는 종류는
+// 렌더러마다 경고 한 줄이다(10.21.2절).
+TEST(PlumeRender_SpriteBatchStatesDrawOrder) {
+    constexpr const char* UndrawnWarning =
+        "Plume {Kind} renderer {Index} of {System}.{Emitter} is not drawn yet";
+    BatchLogs logs;
+    LogInstallScope installed(logs.logs);
+    PlumeDataSetLayout empty;
+    PlumeSpriteRendererProperties particles(TestAllocator());
+    SpriteBatchData data;
+    REQUIRE(data.Add(particles, empty, false) != nullptr);
+    REQUIRE(data.Add(particles, empty, false) != nullptr);
+    // 그리기 순서: Mesh 0, Sprite 1, Ribbon 0, Sprite 0.
+    PlumeRendererDrawSlot mesh;
+    mesh.kind = PlumeRendererKind::Mesh;
+    mesh.renderer = 2;
+    PlumeRendererDrawSlot ribbon;
+    ribbon.kind = PlumeRendererKind::Ribbon;
+    ribbon.renderer = 3;
+    Array<PlumeRendererDrawSlot>& order = data.data.rendererDrawOrder;
+    REQUIRE(order.Size() == 2);
+    const PlumeRendererDrawSlot first = order[0];
+    const PlumeRendererDrawSlot second = order[1];
+    order.Clear();
+    REQUIRE(order.TryPushBack(mesh));
+    REQUIRE(order.TryPushBack(second));
+    REQUIRE(order.TryPushBack(ribbon));
+    REQUIRE(order.TryPushBack(first));
+
+    Array<PlumeRendererState> states(TestAllocator());
+    REQUIRE(PlumeBuildRendererStates(data.data, true, states));
+    REQUIRE(states.Size() == 4);
+    CHECK(states[0].kind == PlumeRendererKind::Mesh);
+    CHECK(states[1].kind == PlumeRendererKind::Sprite);
+    CHECK(states[1].index == 1);
+    CHECK(states[1].material.slot == 0);
+    CHECK(states[2].kind == PlumeRendererKind::Ribbon);
+    CHECK(states[3].kind == PlumeRendererKind::Sprite);
+    CHECK(states[3].index == 0);
+    CHECK(states[3].material.slot == 1);
+
+    PlumeWarnUndrawnRenderers(data.data);
+    CHECK(logs.Count(UndrawnWarning) == 2);
 }
 
 // pixel coverage: 모드마다 켜짐·색 비율(Enabled는 0), Automatic은 머티리얼 blend로(없으면 끔),
@@ -350,13 +396,13 @@ TEST(PlumeRender_SpriteBatchPixelCoverage) {
     rgb->settings.pixelCoverageBlend = -1.0f;
     Array<PlumeRendererState> states(TestAllocator());
     REQUIRE(PlumeBuildRendererStates(data.data, true, states));
-    CHECK(states[0].pixelCoverage == PlumePixelCoverageMode::Automatic);
-    CHECK(states[0].pixelCoverageBlend == 1.0f);
-    CHECK(states[1].pixelCoverage == PlumePixelCoverageMode::EnabledRgb);
-    CHECK(states[1].pixelCoverageBlend == 0.0f);
+    CHECK(states[0].sprite.pixelCoverage == PlumePixelCoverageMode::Automatic);
+    CHECK(states[0].sprite.pixelCoverageBlend == 1.0f);
+    CHECK(states[1].sprite.pixelCoverage == PlumePixelCoverageMode::EnabledRgb);
+    CHECK(states[1].sprite.pixelCoverageBlend == 0.0f);
     REQUIRE(PlumeBuildRendererStates(data.data, false, states));
-    CHECK(states[0].pixelCoverage == PlumePixelCoverageMode::Disabled);
-    CHECK(states[1].pixelCoverage == PlumePixelCoverageMode::EnabledRgb);
+    CHECK(states[0].sprite.pixelCoverage == PlumePixelCoverageMode::Disabled);
+    CHECK(states[1].sprite.pixelCoverage == PlumePixelCoverageMode::EnabledRgb);
 }
 
 // Emitter 소스 기본값: 입자 하나·값 복사 없음, binding Value는 기본값, Zero는 0, Default는 자리
@@ -399,10 +445,10 @@ TEST(PlumeRender_SpriteBatchDefaults) {
     sprite->drawOrder = FrontHint;
     PlumeRendererState state(TestAllocator());
     REQUIRE(SpriteBatchState(*sprite, 0, state));
-    state.pixelCoverage = PlumePixelCoverageMode::EnabledA;
-    state.pixelCoverageBlend = 0.5f;
-    state.alignment = render::RenderSpriteAlignment::CustomAlignment;
-    state.facing = render::RenderSpriteFacing::FaceCameraPlane;
+    state.sprite.pixelCoverage = PlumePixelCoverageMode::EnabledA;
+    state.sprite.pixelCoverageBlend = 0.5f;
+    state.sprite.alignment = render::RenderSpriteAlignment::CustomAlignment;
+    state.sprite.facing = render::RenderSpriteFacing::FaceCameraPlane;
     REQUIRE(SpriteBatchSetValue(*sprite, state, PlumeSpriteLayoutSlot::Size,
                                 PlumeRendererParameterState::Value, Vec4(3.0f, 4.0f, 0.0f, 0.0f)));
     REQUIRE(SpriteBatchSetValue(*sprite, state, PlumeSpriteLayoutSlot::Color,

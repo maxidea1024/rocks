@@ -1,10 +1,13 @@
 #include "PlumeRendererStates.h"
 
+#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <EnginePlume/PlumeSystemRuntimeData.h>
 #include <Plume/PlumeInstanceDataRow.h>
 #include <Plume/PlumeParameterStore.h>
 #include <Plume/PlumeSystemInstance.h>
+
+#include "PlumeRenderLog.h"
 
 namespace rocks {
 
@@ -118,41 +121,117 @@ void ReadSpriteMaterialValues(const PlumeRendererMaterialSettings& settings,
     }
 }
 
+// Sprite 렌더러 상태의 종류별 값과 목록 크기를 정한다. slot은 행 자원 목록 안 머티리얼 칸
+// 번호다. 할당 실패면 거짓이다.
+bool BuildSpriteRendererState(const PlumeRuntimeSpriteRenderer& sprite, bool defaultPixelCoverage,
+                              uint32 slot, PlumeRendererState& state) noexcept {
+    PlumeSpriteRendererState& out = state.sprite;
+    out.alignment = RendererStateAlignment(sprite);
+    out.facing = RendererStateFacing(sprite);
+    out.pixelCoverage = sprite.settings.pixelCoverageMode;
+    // 프로젝트 기본값이 Enabled가 아니면 Automatic은 끈다(NRS:113–117).
+    if (out.pixelCoverage == PlumePixelCoverageMode::Automatic && !defaultPixelCoverage) {
+        out.pixelCoverage = PlumePixelCoverageMode::Disabled;
+    }
+
+    out.pixelCoverageBlend = math::Clamp(sprite.settings.pixelCoverageBlend, 0.0f, 1.0f);
+    return state.values.TryResize(sprite.parameters.Count()) &&
+           state.userIndices.TryResize(sprite.parameters.Count()) &&
+           BuildSpriteMaterialState(sprite.material, slot, state.material);
+}
+
+// enabled 리더(원소 0개면 binding 없음)의 User 번호를 푼다.
+void ResolveEnabledUser(const PlumeRendererParameterReader& enabled,
+                        const PlumeParameterStore& users, PlumeRendererState& state) noexcept {
+    if (enabled.Count() == 1) {
+        enabled.ResolveUsers(users, Span<int32>(&state.enabledUserIndex, 1));
+    }
+}
+
+// enabled 값을 읽는다(binding이 없으면 읽지 않는다 — 값은 쓰지 않는다).
+void ReadEnabledValue(const PlumeRendererParameterReader& enabled,
+                      const PlumeSystemInstance& instance, const PlumeInstanceDataRow& at,
+                      PlumeRendererState& state) noexcept {
+    if (enabled.Count() == 1) {
+        enabled.Read(at.buffer, at.row, &instance.Frame(), &instance.Users(),
+                     Span<const int32>(&state.enabledUserIndex, 1),
+                     Span<PlumeRendererParameterValue>(&state.enabledValue, 1));
+    }
+}
+
+// Sprite 렌더러의 User 번호를 푼다(입자가 아닌 binding·enabled·보이기 tag·머티리얼).
+void ResolveSpriteUsers(const PlumeRuntimeSpriteRenderer& sprite, const PlumeParameterStore& users,
+                        PlumeRendererState& state) noexcept {
+    sprite.parameters.ResolveUsers(users, state.userIndices.View());
+    ResolveEnabledUser(sprite.enabled, users, state);
+    if (sprite.visibilityTag.Count() == 1) {
+        sprite.visibilityTag.ResolveUsers(users, Span<int32>(&state.visibilityTagUserIndex, 1));
+    }
+
+    ResolveSpriteMaterialUsers(sprite.material, users, state.material);
+}
+
+// Sprite 렌더러의 tick 직후 값을 읽는다.
+void ReadSpriteValues(const PlumeRuntimeSpriteRenderer& sprite, const PlumeSystemInstance& instance,
+                      const PlumeInstanceDataRow& at, PlumeRendererState& state) noexcept {
+    const PlumeParameterStore& users = instance.Users();
+    sprite.parameters.Read(at.buffer, at.row, &instance.Frame(), &users, state.userIndices.View(),
+                           state.values.View());
+    ReadEnabledValue(sprite.enabled, instance, at, state);
+    if (sprite.visibilityTag.Count() == 1) {
+        sprite.visibilityTag.Read(at.buffer, at.row, &instance.Frame(), &users,
+                                  Span<const int32>(&state.visibilityTagUserIndex, 1),
+                                  Span<PlumeRendererParameterValue>(&state.visibilityTagValue, 1));
+    }
+
+    ReadSpriteMaterialValues(sprite.material, instance, at, state.material);
+}
+
 } // namespace
 
 Result<void> PlumeBuildRendererStates(const PlumeSystemRuntimeData& data, bool defaultPixelCoverage,
                                       Array<PlumeRendererState>& out) noexcept {
     out.Clear();
-    if (auto reserved = out.TryReserve(data.spriteRenderers.Size()); !reserved) {
+    if (auto reserved = out.TryReserve(data.rendererDrawOrder.Size()); !reserved) {
         return reserved;
     }
 
     Allocator& allocator = out.GetAllocator();
-    for (usize index = 0; index < data.spriteRenderers.Size(); ++index) {
-        const PlumeRuntimeSpriteRenderer& sprite = data.spriteRenderers[index];
+    // 행 자원 목록은 지금 Sprite 렌더러의 머티리얼만 담는다(상태 차례 — 묶음 행 자원은 PU7e2).
+    uint32 materialSlot = 0;
+    for (const PlumeRendererDrawSlot& slot : data.rendererDrawOrder) {
         PlumeRendererState state(allocator);
-        state.sprite = static_cast<uint32>(index);
-        state.alignment = RendererStateAlignment(sprite);
-        state.facing = RendererStateFacing(sprite);
-        state.pixelCoverage = sprite.settings.pixelCoverageMode;
-        // 프로젝트 기본값이 Enabled가 아니면 Automatic은 끈다(NRS:113–117).
-        if (state.pixelCoverage == PlumePixelCoverageMode::Automatic && !defaultPixelCoverage) {
-            state.pixelCoverage = PlumePixelCoverageMode::Disabled;
-        }
+        state.kind = slot.kind;
+        state.index = slot.index;
+        if (slot.kind == PlumeRendererKind::Sprite) {
+            if (!BuildSpriteRendererState(data.spriteRenderers[slot.index], defaultPixelCoverage,
+                                          materialSlot, state)) {
+                out.Clear();
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
 
-        state.pixelCoverageBlend = math::Clamp(sprite.settings.pixelCoverageBlend, 0.0f, 1.0f);
-        if (!state.values.TryResize(sprite.parameters.Count()) ||
-            !state.userIndices.TryResize(sprite.parameters.Count()) ||
-            !BuildSpriteMaterialState(sprite.material, static_cast<uint32>(index),
-                                      state.material)) {
-            out.Clear();
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
+            ++materialSlot;
         }
 
         (void)out.TryPushBack(Move(state));
     }
 
     return Result<void>::Success();
+}
+
+void PlumeWarnUndrawnRenderers(const PlumeSystemRuntimeData& data) noexcept {
+    for (const PlumeRendererDrawSlot& slot : data.rendererDrawOrder) {
+        if (slot.kind == PlumeRendererKind::Sprite) {
+            continue;
+        }
+
+        const StringView emitter = slot.emitter < data.compiled.emitters.Size()
+                                       ? data.compiled.emitters[slot.emitter].name.View()
+                                       : StringView();
+        Log::Warning(LogPlumeRender,
+                     "Plume {Kind} renderer {Index} of {System}.{Emitter} is not drawn yet",
+                     PlumeRendererKindName(slot.kind), slot.renderer, data.name.View(), emitter);
+    }
 }
 
 void PlumeReadRendererStates(const PlumeSystemRuntimeData& data,
@@ -163,44 +242,45 @@ void PlumeReadRendererStates(const PlumeSystemRuntimeData& data,
     const uint64 instanceMark = instance.TickSerial() >> 32;
     const PlumeInstanceDataRow at = instance.InstanceDataRow();
     for (PlumeRendererState& state : states) {
-        const PlumeRuntimeSpriteRenderer& sprite = data.spriteRenderers[state.sprite];
-        const bool hasEnabled = sprite.enabled.Count() == 1;
-        const bool hasTag = sprite.visibilityTag.Count() == 1;
-        if (!state.usersResolved || state.usersInstance != instanceMark ||
-            state.usersVersion != users.LayoutVersion()) {
-            sprite.parameters.ResolveUsers(users, state.userIndices.View());
-            if (hasEnabled) {
-                sprite.enabled.ResolveUsers(users, Span<int32>(&state.enabledUserIndex, 1));
+        const bool resolve = !state.usersResolved || state.usersInstance != instanceMark ||
+                             state.usersVersion != users.LayoutVersion();
+        // Ribbon은 enabled만 읽는다(UE 리본은 parameter store를 읽지 않는다 — 10.21.2절). Mesh의
+        // 속성·User 객체 리더는 PU7e4, Light 리더는 PU7e6이 읽는다.
+        switch (state.kind) {
+        case PlumeRendererKind::Sprite: {
+            const PlumeRuntimeSpriteRenderer& sprite = data.spriteRenderers[state.index];
+            if (resolve) {
+                ResolveSpriteUsers(sprite, users, state);
             }
 
-            if (hasTag) {
-                sprite.visibilityTag.ResolveUsers(users,
-                                                  Span<int32>(&state.visibilityTagUserIndex, 1));
+            ReadSpriteValues(sprite, instance, at, state);
+            break;
+        }
+        case PlumeRendererKind::Ribbon: {
+            const PlumeRuntimeRibbonRenderer& ribbon = data.ribbonRenderers[state.index];
+            if (resolve) {
+                ResolveEnabledUser(ribbon.enabled, users, state);
             }
 
-            ResolveSpriteMaterialUsers(sprite.material, users, state.material);
+            ReadEnabledValue(ribbon.enabled, instance, at, state);
+            break;
+        }
+        case PlumeRendererKind::Mesh: {
+            const PlumeRuntimeMeshRenderer& mesh = data.meshRenderers[state.index];
+            if (resolve) {
+                ResolveEnabledUser(mesh.enabled, users, state);
+            }
 
-            state.usersVersion = users.LayoutVersion();
-            state.usersInstance = instanceMark;
-            state.usersResolved = true;
+            ReadEnabledValue(mesh.enabled, instance, at, state);
+            break;
+        }
+        case PlumeRendererKind::Light:
+            break;
         }
 
-        sprite.parameters.Read(at.buffer, at.row, &instance.Frame(), &users,
-                               state.userIndices.View(), state.values.View());
-        if (hasEnabled) {
-            sprite.enabled.Read(at.buffer, at.row, &instance.Frame(), &users,
-                                Span<const int32>(&state.enabledUserIndex, 1),
-                                Span<PlumeRendererParameterValue>(&state.enabledValue, 1));
-        }
-
-        if (hasTag) {
-            sprite.visibilityTag.Read(
-                at.buffer, at.row, &instance.Frame(), &users,
-                Span<const int32>(&state.visibilityTagUserIndex, 1),
-                Span<PlumeRendererParameterValue>(&state.visibilityTagValue, 1));
-        }
-
-        ReadSpriteMaterialValues(sprite.material, instance, at, state.material);
+        state.usersVersion = users.LayoutVersion();
+        state.usersInstance = instanceMark;
+        state.usersResolved = true;
         state.hasValues = true;
         state.tickDeltaSeconds = instance.Frame().deltaTime;
         state.tickedBuild = nextBuild;

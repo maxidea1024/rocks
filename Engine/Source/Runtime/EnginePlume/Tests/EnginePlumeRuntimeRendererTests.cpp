@@ -18,6 +18,8 @@
 #include <Plume/PlumeBounds.h>
 #include <Plume/PlumeEmitterInstance.h>
 #include <Plume/PlumeLightRendererProperties.h>
+#include <Plume/PlumeMaterialScalarParameter.h>
+#include <Plume/PlumeMaterialStaticBoolParameter.h>
 #include <Plume/PlumeMeshRendererProperties.generated.h>
 #include <Plume/PlumeMeshRendererProperties.h>
 #include <Plume/PlumeMeshRendererSetup.h>
@@ -68,6 +70,13 @@ constexpr const char* RibbonCustomWarning =
 constexpr const char* RibbonTilingWarning =
     "Plume ribbon renderer {Renderer} UV{Channel} tiling length is 0; the channel uses a U scale "
     "of 1";
+constexpr int32 RibbonLateHint = 4;
+constexpr const char* RibbonParameterWarning =
+    "Plume ribbon renderer {Index} of {Label} binds slot {Slot} to non-particle {Name}; ribbons "
+    "read particle attributes only and the binding is ignored";
+constexpr const char* StaticBoolWarning =
+    "Plume {Kind} renderer {Renderer} has {Count} static bool material parameters; they need a "
+    "cooked material instance and are not applied yet";
 constexpr const char* NoMeshWarning =
     "Plume mesh renderer {Index} of {Label} has no mesh; it is not created";
 constexpr const char* PortWarning =
@@ -504,6 +513,95 @@ TEST(EnginePlume_RuntimeDataRibbonWarnings) {
     CHECK(made.Value()->ribbonRenderers[0].generation.hasCustomU0);
     CHECK(logs.Count(RibbonCustomWarning) == 2);
     CHECK(logs.Count(RibbonTilingWarning) == 3);
+}
+
+// PU7e1b: Ribbon·Mesh 실행 설정은 그리기 설정·enabled 리더·머티리얼 덮어쓰기 사본을 가진다(Mesh는
+// material·User binding 없음). Ribbon의 입자가 아닌 binding은 binding마다 경고 한 번이고(PUD466),
+// static bool 목록은 렌더러마다 경고 한 번이다(PUD438). 그리기 순서 원소는 종류와 종류 목록 안
+// 번호를 가진다(10.21.2절).
+TEST(EnginePlume_RuntimeDataRibbonMeshCopies) {
+    BatchLogs logs;
+    LogInstallScope installed(logs.logs);
+    HandOptions options;
+    options.positions = true;
+    RuntimeSource source(options);
+    const StringView emitter = "A";
+    PlumeRibbonRendererProperties ribbon(TestAllocator());
+    ribbon.facingMode = PlumeRibbonFacingMode::CustomSideVector;
+    ribbon.drawDirection = PlumeRibbonDrawDirection::BackToFront;
+    ribbon.castShadows = false;
+    ribbon.useGeometryNormals = false;
+    ribbon.motionVectorSetting = PlumeRendererMotionVectorSetting::Disable;
+#if ROCKS_WITH_EDITOR_DATA
+    ribbon.includeInHitProxy = false;
+#endif
+    REQUIRE(PlumeSetBindingName(ribbon.colorBinding, "User.Tint",
+                                PlumeRendererSourceMode::Particles, emitter));
+    REQUIRE(PlumeSetBindingName(ribbon.enabledBinding, "User.State",
+                                PlumeRendererSourceMode::Particles, emitter));
+    PlumeMaterialScalarParameter scalar;
+    scalar.value = 2.0f;
+    REQUIRE(ribbon.materialParameters.scalarParameters.TryPushBack(scalar));
+    REQUIRE(ribbon.materialParameters.staticBoolParameters.TryPushBack(
+        PlumeMaterialStaticBoolParameter()));
+    ribbon.sortOrderHint = RibbonLateHint;
+    MeshRendererScene scene;
+    REQUIRE(scene.ready);
+    PlumeMeshRendererProperties& mesh = *scene.renderer;
+    mesh.motionVectorSetting = PlumeRendererMotionVectorSetting::Precise;
+#if ROCKS_WITH_EDITOR_DATA
+    mesh.includeInHitProxy = false;
+#endif
+    REQUIRE(PlumeSetBindingName(mesh.enabledBinding, "User.State",
+                                PlumeRendererSourceMode::Particles, emitter));
+    REQUIRE(mesh.materialParameters.scalarParameters.TryPushBack(scalar));
+    REQUIRE(mesh.materialParameters.scalarParameters.TryPushBack(scalar));
+    REQUIRE(mesh.materialParameters.staticBoolParameters.TryPushBack(
+        PlumeMaterialStaticBoolParameter()));
+    const PlumeRendererProperties* renderers[] = {&ribbon, &mesh};
+    PlumeSlotRenderers slots[1];
+    slots[0].renderers = renderers;
+    PlumeSystemRuntimeInput input = source.Input();
+    input.emitterRenderers = slots;
+    MissingLookup lookup;
+    input.meshBounds = &lookup;
+    auto made = MakePlumeSystemRuntimeData(source.Compiled(), input, TestAllocator());
+    REQUIRE(made);
+    const PlumeSystemRuntimeData& data = *made.Value();
+    REQUIRE(data.ribbonRenderers.Size() == 1);
+    REQUIRE(data.meshRenderers.Size() == 1);
+
+    const PlumeRuntimeRibbonRenderer& ribbonRuntime = data.ribbonRenderers[0];
+    CHECK(ribbonRuntime.draw.facingMode == PlumeRibbonFacingMode::CustomSideVector);
+    CHECK(ribbonRuntime.draw.drawDirection == PlumeRibbonDrawDirection::BackToFront);
+    CHECK(!ribbonRuntime.draw.castShadows);
+    CHECK(!ribbonRuntime.draw.useGeometryNormals);
+    CHECK(ribbonRuntime.draw.motionVectorSetting == PlumeRendererMotionVectorSetting::Disable);
+    CHECK(ribbonRuntime.draw.includeInHitProxy == !ROCKS_WITH_EDITOR_DATA);
+    CHECK(ribbonRuntime.enabled.Count() == 1);
+    REQUIRE(ribbonRuntime.material.entries.Size() == 1);
+    CHECK(ribbonRuntime.material.entries[0].kind == PlumeSpriteMaterialValueKind::Scalar);
+    CHECK(ribbonRuntime.material.entries[0].value.x == 2.0f);
+    CHECK(ribbonRuntime.material.user.Count() == 1);
+    CHECK(logs.Count(RibbonParameterWarning) == 1);
+
+    const PlumeRuntimeMeshRenderer& meshRuntime = data.meshRenderers[0];
+    CHECK(meshRuntime.settings.motionVectorSetting == PlumeRendererMotionVectorSetting::Precise);
+    CHECK(meshRuntime.settings.includeInHitProxy == !ROCKS_WITH_EDITOR_DATA);
+    CHECK(meshRuntime.enabled.Count() == 1);
+    CHECK(meshRuntime.material.material.IsNull());
+    CHECK(meshRuntime.material.userBinding.IsEmpty());
+    CHECK(meshRuntime.material.entries.Size() == 2);
+    CHECK(logs.Count(StaticBoolWarning) == 2);
+
+    // 그리기 순서: Mesh(hint 0)가 Ribbon(RibbonLateHint)보다 앞이다.
+    REQUIRE(data.rendererDrawOrder.Size() == 2);
+    CHECK(data.rendererDrawOrder[0].kind == PlumeRendererKind::Mesh);
+    CHECK(data.rendererDrawOrder[0].index == 0);
+    CHECK(data.rendererDrawOrder[0].renderer == 1);
+    CHECK(data.rendererDrawOrder[1].kind == PlumeRendererKind::Ribbon);
+    CHECK(data.rendererDrawOrder[1].index == 0);
+    CHECK(data.rendererDrawOrder[1].renderer == 0);
 }
 
 // PU7c: Light 렌더러는 모으기 설정(노출 혼합은 프로젝트 기본값)과 두 리더를 가진다. Emitter 소스

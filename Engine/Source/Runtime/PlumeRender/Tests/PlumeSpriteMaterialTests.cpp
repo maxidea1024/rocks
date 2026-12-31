@@ -69,10 +69,10 @@ constexpr const char* NonFiniteWarning =
     "Plume system {System} sprite renderer {Renderer} material parameter {Parameter} value is not "
     "finite; the override is not applied";
 constexpr const char* IgnoredBindingWarning =
-    "Plume sprite renderer {Renderer} material parameter {Parameter} binding {Variable} is "
+    "Plume {Kind} renderer {Renderer} material parameter {Parameter} binding {Variable} is "
     "ignored: {Reason}";
 constexpr const char* StaticBoolWarning =
-    "Plume sprite renderer {Renderer} has {Count} static bool material parameters; they need a "
+    "Plume {Kind} renderer {Renderer} has {Count} static bool material parameters; they need a "
     "cooked material instance and are not applied yet";
 
 // 시험 객체 handle을 에셋 id로 바꾼다.

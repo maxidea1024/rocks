@@ -44,7 +44,7 @@
 #include <Plume/PlumeTypeRegistry.h>
 
 #include "EnginePlumeLog.h"
-#include "PlumeSpriteMaterialCopy.h"
+#include "PlumeRendererMaterialCopy.h"
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::PlumeSystemRuntimeData)
 
@@ -324,7 +324,7 @@ Result<void> RuntimeSpriteDraw(const PlumeSpriteRendererProperties& sprite, Stri
 }
 
 // Sprite 렌더러 하나를 푼다: layout(RuntimeLayout과 같음) 다음 그리기 설정·머티리얼 사본이다
-// (10.18.5·10.18.6절). 오류: layout 오류, RuntimeSpriteDraw 오류, PlumeCopySpriteMaterial 오류.
+// (10.18.5·10.18.6절). 오류: layout 오류, RuntimeSpriteDraw 오류, PlumeCopyRendererMaterial 오류.
 Result<void> RuntimeSprite(const PlumeSpriteRendererProperties& sprite, usize slot, usize index,
                            const PlumeCompiledEmitterData& compiled,
                            const PlumeRendererBindingContext& context, StringView label,
@@ -342,8 +342,10 @@ Result<void> RuntimeSprite(const PlumeSpriteRendererProperties& sprite, usize sl
         return copied;
     }
 
-    if (auto copied = PlumeCopySpriteMaterial(sprite, context.sourceEmitterName, label, names,
-                                              runtime.material);
+    if (auto copied = PlumeCopyRendererMaterial(
+            PlumeRendererKind::Sprite, sprite.material.Handle(),
+            sprite.materialUserParamBinding.name, sprite.materialParameters,
+            context.sourceEmitterName, label, names, runtime.material);
         !copied) {
         return copied;
     }
@@ -368,13 +370,42 @@ void RuntimeWarnUvTiling(const PlumeRibbonUvSettings& uv, bool custom, uint32 ch
     }
 }
 
-// Ribbon 렌더러 하나를 푼다(10.15.8절): layout 다음 단면·나눔 설정·정점 자료 설정·UV 설정 복사다.
-// Custom 정점이 많아 Plane으로 그리거나 tiling 길이가 0인 채널은 경고한다.
-// 오류: layout 오류(RuntimeLayout과 같음), OutOfMemory(단면·목록).
+// Ribbon 그리기 설정을 복사한다(10.21.2절 — 저장 값 그대로).
+void RuntimeRibbonDraw(const PlumeRibbonRendererProperties& ribbon,
+                       PlumeRibbonDrawSettings& out) noexcept {
+    out.facingMode = ribbon.facingMode;
+    out.drawDirection = ribbon.drawDirection;
+    out.castShadows = ribbon.castShadows;
+#if ROCKS_WITH_EDITOR_DATA
+    out.includeInHitProxy = ribbon.includeInHitProxy;
+#else
+    out.includeInHitProxy = true;
+#endif
+    out.useGeometryNormals = ribbon.useGeometryNormals;
+    out.motionVectorSetting = ribbon.motionVectorSetting;
+}
+
+// Ribbon layout의 입자가 아닌 binding을 알린다(PUD466 — UE 리본은 parameter store를 읽지 않아
+// 말없이 기본값을 쓴다. Plume은 binding마다 Warning 한 번 뒤 같은 동작이다).
+void RuntimeWarnRibbonParameters(const PlumeRuntimeRibbonRenderer& runtime, usize index,
+                                 StringView label) noexcept {
+    for (const PlumeRendererParameterBinding& binding : runtime.layout.ParameterBindings()) {
+        Log::Warning(LogEnginePlume,
+                     "Plume ribbon renderer {Index} of {Label} binds slot {Slot} to non-particle "
+                     "{Name}; ribbons read particle attributes only and the binding is ignored",
+                     index, label, binding.slot, binding.name.View());
+    }
+}
+
+// Ribbon 렌더러 하나를 푼다(10.15.8·10.21.2절): layout 다음 단면·나눔 설정·정점 자료 설정·UV
+// 설정·그리기 설정·머티리얼 사본이다. Custom 정점이 많아 Plane으로 그리거나 tiling 길이가 0인
+// 채널, 입자가 아닌 binding은 경고한다. enabled·머티리얼 리더는 User 목록이 선 뒤
+// RuntimeRibbonReaders가 만든다.
+// 오류: layout 오류(RuntimeLayout과 같음), PlumeCopyRendererMaterial 오류, OutOfMemory(단면·목록).
 Result<void> RuntimeRibbon(const PlumeRibbonRendererProperties& ribbon, usize slot, usize index,
                            const PlumeCompiledEmitterData& compiled,
                            const PlumeRendererBindingContext& context, StringView label,
-                           Array<PlumeRuntimeRibbonRenderer>& list) noexcept {
+                           NamePool& names, Array<PlumeRuntimeRibbonRenderer>& list) noexcept {
     PlumeRuntimeRibbonRenderer runtime(list.GetAllocator());
     runtime.emitter = static_cast<uint32>(slot);
     runtime.renderer = static_cast<uint32>(index);
@@ -402,6 +433,16 @@ Result<void> RuntimeRibbon(const PlumeRibbonRendererProperties& ribbon, usize sl
     runtime.uv1 = ribbon.uv1Settings;
     RuntimeWarnUvTiling(runtime.uv0, runtime.generation.hasCustomU0, FirstUvChannel, label);
     RuntimeWarnUvTiling(runtime.uv1, runtime.generation.hasCustomU1, SecondUvChannel, label);
+    RuntimeRibbonDraw(ribbon, runtime.draw);
+    RuntimeWarnRibbonParameters(runtime, index, label);
+    if (auto copied = PlumeCopyRendererMaterial(
+            PlumeRendererKind::Ribbon, ribbon.material.Handle(),
+            ribbon.materialUserParamBinding.name, ribbon.materialParameters,
+            context.sourceEmitterName, label, names, runtime.material);
+        !copied) {
+        return copied;
+    }
+
     return list.TryPushBack(Move(runtime));
 }
 
@@ -423,11 +464,12 @@ Result<void> RuntimeLight(const PlumeLightRendererProperties& light, usize slot,
     return list.TryPushBack(Move(runtime));
 }
 
-// Mesh 렌더러 하나를 푼다(10.17.5절): layout 다음 설정 복사다. mesh나 meshUser가 있는 원소가 없으면
+// Mesh 렌더러 하나를 푼다(10.17.5·10.21.2절): layout 다음 설정·머티리얼 덮어쓰기 사본이다(Mesh는
+// material·User binding이 없다). mesh나 meshUser가 있는 원소가 없으면
 // Warning 뒤 목록에 넣지 않는다(UE CreateEmitterRenderer — PUD236, 렌더러 번호는 그대로). 리더는
 // User 목록이 선 뒤 RuntimeMeshReaders가 만든다.
 // 오류: layout 오류(RuntimeLayout과 같음), 설정 복사 오류(PlumeMakeMeshRendererSettings),
-// OutOfMemory(목록).
+// PlumeCopyRendererMaterial 오류, OutOfMemory(목록).
 Result<void> RuntimeMesh(const PlumeMeshRendererProperties& mesh, usize slot, usize index,
                          const PlumeCompiledEmitterData& compiled,
                          const PlumeRendererBindingContext& context, StringView label,
@@ -453,11 +495,51 @@ Result<void> RuntimeMesh(const PlumeMeshRendererProperties& mesh, usize slot, us
         return Result<void>::Success();
     }
 
+    if (auto copied = PlumeCopyRendererMaterial(PlumeRendererKind::Mesh, ObjectHandle(), Name(),
+                                                mesh.materialParameters, context.sourceEmitterName,
+                                                label, names, runtime.material);
+        !copied) {
+        return copied;
+    }
+
     return list.TryPushBack(Move(runtime));
 }
 
-// Mesh 렌더러마다 매개변수 리더(속성 정책)와 User 객체 리더를 만든다(10.17.5절 — 인스턴스 layout과
-// 노출 User 선언으로 근원을 정한다). 리더 경고 이름은 "시스템.이미터"다. 오류: OutOfMemory.
+// enabled binding 리더를 만든다(enabled 정책 — binding이 없으면 원소 0개). 오류: OutOfMemory.
+Result<void> RuntimeEnabledReader(const PlumeRendererParameterBinding& enabled,
+                                  const PlumeDataSetLayout& instanceLayout,
+                                  Span<const PlumeSimUserParameter> users,
+                                  PlumeRendererParameterReader& out) noexcept {
+    const usize enabledCount = enabled.name.IsEmpty() ? 0 : 1;
+    return out.Build(Span<const PlumeRendererParameterBinding>(&enabled, enabledCount),
+                     PlumeRendererParameterPolicy::Enabled, instanceLayout, users);
+}
+
+// Ribbon 렌더러마다 enabled·머티리얼 binding 리더를 만든다(10.21.2절 — Sprite와 같은 규칙). label은
+// 머티리얼 User 경고에 쓰는 시스템 이름이다. 오류: OutOfMemory, 엔진 타입 등록 오류.
+Result<void> RuntimeRibbonReaders(const PlumeDataSetLayout& instanceLayout,
+                                  Span<const PlumeSimUserParameter> users, StringView label,
+                                  Array<PlumeRuntimeRibbonRenderer>& ribbons) noexcept {
+    for (PlumeRuntimeRibbonRenderer& ribbon : ribbons) {
+        if (auto built = RuntimeEnabledReader(ribbon.layout.EnabledBinding(), instanceLayout, users,
+                                              ribbon.enabled);
+            !built) {
+            return built;
+        }
+
+        if (auto built =
+                PlumeBuildRendererMaterialReaders(instanceLayout, users, label, ribbon.material);
+            !built) {
+            return built;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// Mesh 렌더러마다 매개변수 리더(속성 정책)·User 객체 리더·enabled 리더·머티리얼 리더를
+// 만든다(10.17.5·10.21.2절 — 인스턴스 layout과 노출 User 선언으로 근원을 정한다). 리더 경고 이름은
+// "시스템.이미터"다. 오류: OutOfMemory, 엔진 타입 등록 오류.
 Result<void> RuntimeMeshReaders(const PlumeCompiledSystemData& compiled, StringView systemName,
                                 Span<const PlumeSimUserParameter> users,
                                 Array<PlumeRuntimeMeshRenderer>& meshes) noexcept {
@@ -482,6 +564,18 @@ Result<void> RuntimeMeshReaders(const PlumeCompiledSystemData& compiled, StringV
         }
 
         if (auto built = mesh.userObjects.Build(bindings.View(), users, label.View()); !built) {
+            return built;
+        }
+
+        if (auto built = RuntimeEnabledReader(mesh.layout.EnabledBinding(), compiled.instanceLayout,
+                                              users, mesh.enabled);
+            !built) {
+            return built;
+        }
+
+        if (auto built = PlumeBuildRendererMaterialReaders(compiled.instanceLayout, users,
+                                                           systemName, mesh.material);
+            !built) {
             return built;
         }
     }
@@ -618,11 +712,8 @@ Result<void> RuntimeLightReaders(const PlumeDataSetLayout& instanceLayout,
             return built;
         }
 
-        const PlumeRendererParameterBinding& enabled = light.layout.EnabledBinding();
-        const usize enabledCount = enabled.name.IsEmpty() ? 0 : 1;
-        if (auto built = light.enabled.Build(
-                Span<const PlumeRendererParameterBinding>(&enabled, enabledCount),
-                PlumeRendererParameterPolicy::Enabled, instanceLayout, users);
+        if (auto built = RuntimeEnabledReader(light.layout.EnabledBinding(), instanceLayout, users,
+                                              light.enabled);
             !built) {
             return built;
         }
@@ -645,11 +736,8 @@ Result<void> RuntimeSpriteReaders(const PlumeDataSetLayout& instanceLayout,
             return built;
         }
 
-        const PlumeRendererParameterBinding& enabled = sprite.layout.EnabledBinding();
-        const usize enabledCount = enabled.name.IsEmpty() ? 0 : 1;
-        if (auto built = sprite.enabled.Build(
-                Span<const PlumeRendererParameterBinding>(&enabled, enabledCount),
-                PlumeRendererParameterPolicy::Enabled, instanceLayout, users);
+        if (auto built = RuntimeEnabledReader(sprite.layout.EnabledBinding(), instanceLayout, users,
+                                              sprite.enabled);
             !built) {
             return built;
         }
@@ -664,7 +752,7 @@ Result<void> RuntimeSpriteReaders(const PlumeDataSetLayout& instanceLayout,
         }
 
         if (auto built =
-                PlumeBuildSpriteMaterialReaders(instanceLayout, users, label, sprite.material);
+                PlumeBuildRendererMaterialReaders(instanceLayout, users, label, sprite.material);
             !built) {
             return built;
         }
@@ -673,15 +761,18 @@ Result<void> RuntimeSpriteReaders(const PlumeDataSetLayout& instanceLayout,
     return Result<void>::Success();
 }
 
-// 종류별 목록의 렌더러를 그리기 순서 목록에 더한다.
+// 종류별 목록의 렌더러를 그리기 순서 목록에 더한다(index는 그 종류 목록 안 번호).
 template <class Runtime>
-Result<void> RuntimeDrawSlots(const Array<Runtime>& list,
+Result<void> RuntimeDrawSlots(const Array<Runtime>& list, PlumeRendererKind kind,
                               Array<PlumeRendererDrawSlot>& order) noexcept {
-    for (const Runtime& runtime : list) {
+    for (usize index = 0; index < list.Size(); ++index) {
+        const Runtime& runtime = list[index];
         PlumeRendererDrawSlot slot;
         slot.emitter = runtime.emitter;
         slot.renderer = runtime.renderer;
         slot.sortOrderHint = runtime.sortOrderHint;
+        slot.kind = kind;
+        slot.index = static_cast<uint32>(index);
         if (auto pushed = order.TryPushBack(slot); !pushed) {
             return pushed;
         }
@@ -701,10 +792,10 @@ Result<void> RuntimeDrawOrder(PlumeSystemRuntimeData& data) noexcept {
         return reserved;
     }
 
-    (void)RuntimeDrawSlots(data.spriteRenderers, order);
-    (void)RuntimeDrawSlots(data.ribbonRenderers, order);
-    (void)RuntimeDrawSlots(data.meshRenderers, order);
-    (void)RuntimeDrawSlots(data.lightRenderers, order);
+    (void)RuntimeDrawSlots(data.spriteRenderers, PlumeRendererKind::Sprite, order);
+    (void)RuntimeDrawSlots(data.ribbonRenderers, PlumeRendererKind::Ribbon, order);
+    (void)RuntimeDrawSlots(data.meshRenderers, PlumeRendererKind::Mesh, order);
+    (void)RuntimeDrawSlots(data.lightRenderers, PlumeRendererKind::Light, order);
     algo::Sort(order.View(),
                [](const PlumeRendererDrawSlot& a, const PlumeRendererDrawSlot& b) noexcept {
                    if (a.sortOrderHint != b.sortOrderHint) {
@@ -717,13 +808,9 @@ Result<void> RuntimeDrawOrder(PlumeSystemRuntimeData& data) noexcept {
 
                    return a.renderer < b.renderer;
                });
-    for (PlumeRuntimeSpriteRenderer& sprite : data.spriteRenderers) {
-        for (usize index = 0; index < order.Size(); ++index) {
-            if (order[index].emitter == sprite.emitter &&
-                order[index].renderer == sprite.renderer) {
-                sprite.drawOrder = static_cast<uint32>(index);
-                break;
-            }
+    for (usize index = 0; index < order.Size(); ++index) {
+        if (order[index].kind == PlumeRendererKind::Sprite) {
+            data.spriteRenderers[order[index].index].drawOrder = static_cast<uint32>(index);
         }
     }
 
@@ -798,7 +885,7 @@ RuntimeRenderers(const PlumeSystemRuntimeInput& input, usize slot,
                                   *input.names, data.spriteRenderers);
         } else if (const PlumeRibbonRendererProperties* ribbon = renderer.AsRibbon()) {
             built = RuntimeRibbon(*ribbon, slot, index, compiled, context, label.View(),
-                                  data.ribbonRenderers);
+                                  *input.names, data.ribbonRenderers);
         } else if (const PlumeMeshRendererProperties* mesh = renderer.AsMesh()) {
             built = RuntimeMesh(*mesh, slot, index, compiled, context, label.View(), *input.names,
                                 data.meshRenderers);
@@ -942,6 +1029,12 @@ MakeResult MakePlumeSystemRuntimeData(PlumeCompiledSystemData&& compiled,
 
     if (auto readers = RuntimeSpriteReaders(consumed.instanceLayout, data.userParameters.View(),
                                             input.name, data.spriteRenderers);
+        !readers) {
+        return MakeResult::Failure(readers.Error());
+    }
+
+    if (auto readers = RuntimeRibbonReaders(consumed.instanceLayout, data.userParameters.View(),
+                                            input.name, data.ribbonRenderers);
         !readers) {
         return MakeResult::Failure(readers.Error());
     }

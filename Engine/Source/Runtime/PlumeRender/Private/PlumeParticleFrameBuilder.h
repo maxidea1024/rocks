@@ -77,6 +77,9 @@ private:
         BlendMode blend = BlendMode::Opaque;
         uint32 firstOverride = 0;
         uint32 overrideCount = 0;
+        // 이 묶음까지의 overrides_ 끝 번호다(Write의 덮어쓰기 복사 범위 — Mesh 묶음은
+        // overrideCount가 0이고 덮어쓰기가 섹션 안에 있다, 10.21.2절).
+        uint32 overridesEnd = 0;
         uint32 count = 0;
         uint32 floats = 0;
         uint32 halves = 0;

@@ -158,8 +158,14 @@ Result<void> PlumeParticleFrameBuilder::Add(const PlumeSpriteBatchInput& input) 
         return Result<void>::Success();
     }
 
+    // 상태 차례(그리기 순서)로 본다. Ribbon·Mesh 묶음은 PU7e3·e4가, Light 광원 목록은 PU7e6이
+    // 더한다(그때까지는 상태를 만들 때 한 번 알린다 — 10.21.2절).
     for (PlumeRendererState& state : input.renderers) {
-        const PlumeRuntimeSpriteRenderer& sprite = data.spriteRenderers[state.sprite];
+        if (state.kind != PlumeRendererKind::Sprite) {
+            continue;
+        }
+
+        const PlumeRuntimeSpriteRenderer& sprite = data.spriteRenderers[state.index];
         const PlumeEmitterInstance& emitter = instance.Emitter(sprite.emitter);
         // 3. 이미터 완료.
         if (emitter.IsComplete()) {
@@ -245,6 +251,7 @@ Result<void> PlumeParticleFrameBuilder::AddRenderer(const PlumeSpriteBatchInput&
     }
 
     plan.overrideCount = static_cast<uint32>(overrides_.Size()) - plan.firstOverride;
+    plan.overridesEnd = static_cast<uint32>(overrides_.Size());
     auto stored = StoreInput(input);
     if (!stored) {
         return Result<void>::Failure(stored.Error());
@@ -351,9 +358,10 @@ Result<void> PlumeParticleFrameBuilder::Write(FrameArena& arena, render::RenderP
         intValues = made.Value();
     }
 
-    // 남긴 묶음의 덮어쓰기는 계획 차례라 앞 구간이다.
+    // 남긴 묶음의 덮어쓰기는 계획 차례라 앞 구간이다(묶음 칸이 아니라 계획의 덮어쓰기 끝 번호로
+    // 정한다 — Mesh 묶음은 덮어쓰기가 섹션 안에 있다, 10.21.2절).
     const Planned& lastKept = planned_[kept - 1];
-    const usize overrideCount = static_cast<usize>(lastKept.firstOverride) + lastKept.overrideCount;
+    const usize overrideCount = lastKept.overridesEnd;
     Span<render::RenderParticleMaterialOverride> overrides;
     if (overrideCount > 0) {
         auto made = arena.TryNewArray<render::RenderParticleMaterialOverride>(overrideCount);
@@ -546,13 +554,13 @@ void PlumeParticleFrameBuilder::Fill(const Planned& plan, render::RenderParticle
     batch.velocity = settings.motionVectorSetting != PlumeRendererMotionVectorSetting::Disable;
 
     render::RenderSpriteSettings& out = batch.sprite;
-    out.alignment = state.alignment;
-    out.facing = state.facing;
+    out.alignment = state.sprite.alignment;
+    out.facing = state.sprite.facing;
     out.localSpace = plan.localSpace;
     out.accurateMotion = particles && layout.PreciseMotionVectors();
     out.subImageBlend = settings.subImageBlend;
     // Automatic은 머티리얼 실효 blend로 푼다(머티리얼 정보가 없으면 끈다 — NRS:614–633).
-    PlumeResolveSpritePixelCoverage(state.pixelCoverage, state.pixelCoverageBlend,
+    PlumeResolveSpritePixelCoverage(state.sprite.pixelCoverage, state.sprite.pixelCoverageBlend,
                                     plan.hasBlend ? &plan.blend : nullptr, out.pixelCoverage,
                                     out.pixelCoverageColorBlend);
     out.removeHmdRoll = settings.removeHmdRollInVr;

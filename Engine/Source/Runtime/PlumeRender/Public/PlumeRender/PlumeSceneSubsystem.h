@@ -5,6 +5,7 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Hash/TypeHash.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
@@ -14,6 +15,7 @@
 #include <Object/ObjectHandle.h>
 #include <PlumeRender/EffectSceneProxy.h>
 #include <PlumeRender/PlumeRenderAssetLookup.h>
+#include <PlumeRender/PlumeRuntimeDataWarnings.h>
 #include <World/Materials/SceneMaterialRef.h>
 #include <World/World.h>
 #include <WorldIntegration/Rendering/RenderParticleSource.h>
@@ -144,6 +146,12 @@ private:
     void ReadRendererValues(EffectSceneProxy& proxy, const EffectComponent& effect) noexcept;
     // 렌더러 상태의 머티리얼·텍스처를 풀어 행 자원 목록이 바뀌었으면 보낸다(10.18.6절).
     void SendRendererResources(EffectSceneProxy& proxy, StringView system) noexcept;
+    // 표현이 새로 쓰기 시작한 실행 설정의 경고 표지를 찾거나 더하고, 실행 설정마다 한 번 낼
+    // 경고(아직 그리지 않는 종류)를 낸다(10.21.2절). 표지를 더하지 못하면(할당 실패) 경고는 내고
+    // 기억하지 않는다.
+    void NoteRuntimeData(const SharedPtr<const PlumeSystemRuntimeData>& data) noexcept;
+    // 어느 표현도 쓰지 않는 실행 설정의 경고 표지를 지운다.
+    void PruneRuntimeDataWarnings() noexcept;
 
     Allocator& allocator_;
     World* world_ = nullptr;
@@ -161,6 +169,8 @@ private:
     // 행 자원 목록을 모으는 작업 칸이다(효과마다 다시 쓴다).
     Array<SceneMaterialRef> materialScratch_;
     Array<AssetId> textureScratch_;
+    // 표현이 쓰는 실행 설정마다 한 번 낼 경고의 표지다(10.21.2·10.21.5절).
+    Array<PlumeRuntimeDataWarnings> dataWarnings_;
     bool defaultPixelCoverage_ = true;
     // BuildParticles마다 하나 오르는 장면 build 번호다(tick 뒤 첫 build에서만 묶음 deltaSeconds를
     // 싣는다 — World pause 중에도 오른다, PUD435).

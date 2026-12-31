@@ -253,7 +253,12 @@ Result<void> PlumeCollectRendererMaterialResources(const PlumeSystemRuntimeData&
     }
 
     for (PlumeRendererState& state : states) {
-        const PlumeRendererMaterialSettings& settings = data.spriteRenderers[state.sprite].material;
+        // 행 자원 목록은 지금 Sprite 머티리얼만 담는다(칸 번호는 Sprite 상태 차례 — 묶음은 PU7e2).
+        if (state.kind != PlumeRendererKind::Sprite) {
+            continue;
+        }
+
+        const PlumeRendererMaterialSettings& settings = data.spriteRenderers[state.index].material;
         PlumeRendererMaterialState& material = state.material;
         // User 값이 머티리얼이면 먼저다(UE GetUsedMaterials). 쓸 수 없는 값은 알리고 렌더러
         // material을 쓴다.
@@ -265,7 +270,7 @@ Result<void> PlumeCollectRendererMaterialResources(const PlumeSystemRuntimeData&
                              "Plume system {System} sprite renderer {Renderer} User material "
                              "{Binding} holds an object of another object space; the renderer "
                              "material is used",
-                             system, state.sprite, settings.userBinding.View());
+                             system, state.index, settings.userBinding.View());
             }
         } else if (!material.user.handle.IsNull()) {
             asset = lookup.MaterialAsset(material.user.handle);
@@ -274,7 +279,7 @@ Result<void> PlumeCollectRendererMaterialResources(const PlumeSystemRuntimeData&
                 Log::Warning(LogPlumeRender,
                              "Plume system {System} sprite renderer {Renderer} User material "
                              "{Binding} is not a material asset; the renderer material is used",
-                             system, state.sprite, settings.userBinding.View());
+                             system, state.index, settings.userBinding.View());
             }
         }
 
@@ -285,7 +290,7 @@ Result<void> PlumeCollectRendererMaterialResources(const PlumeSystemRuntimeData&
                 Log::Warning(LogPlumeRender,
                              "Plume system {System} sprite renderer {Renderer} material is not a "
                              "material asset; it is drawn with the default material",
-                             system, state.sprite);
+                             system, state.index);
             }
         }
 
@@ -315,7 +320,7 @@ Result<void> PlumeCollectRendererMaterialResources(const PlumeSystemRuntimeData&
                                  "Plume system {System} sprite renderer {Renderer} material "
                                  "texture parameter {Parameter} value is not a texture asset; "
                                  "the override is not applied",
-                                 system, state.sprite, settings.entryNames[index].View());
+                                 system, state.index, settings.entryNames[index].View());
                 }
 
                 continue;
@@ -395,7 +400,7 @@ PlumeAppendSpriteMaterialOverrides(const PlumeRuntimeSpriteRenderer& sprite,
                 Log::Warning(LogPlumeRender,
                              "Plume system {System} sprite renderer {Renderer} material has no "
                              "{Kind} parameter named {Parameter}; the override is not applied",
-                             system, state.sprite, SpriteMaterialKindName(entry.kind),
+                             system, state.index, SpriteMaterialKindName(entry.kind),
                              settings.entryNames[index].View());
             }
         }
@@ -411,7 +416,7 @@ PlumeAppendSpriteMaterialOverrides(const PlumeRuntimeSpriteRenderer& sprite,
 
         render::RenderParticleMaterialOverride value;
         if (!MakeSpriteMaterialOverride(sprite, material, index, *info.desc, lwcTile, scene,
-                                        primitive, system, state.sprite, value)) {
+                                        primitive, system, state.index, value)) {
             continue;
         }
 

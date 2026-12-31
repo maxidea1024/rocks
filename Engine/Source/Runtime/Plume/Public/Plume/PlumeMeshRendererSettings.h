@@ -10,6 +10,7 @@
 #include <Plume/PlumeMeshFacingMode.h>
 #include <Plume/PlumeMeshLockedAxisSpace.h>
 #include <Plume/PlumeMeshOverrideSettings.h>
+#include <Plume/PlumeRendererMotionVectorSetting.h>
 #include <Plume/PlumeRendererSourceMode.h>
 #include <Plume/PlumeSortMode.h>
 #include <Plume/PlumeSortPrecision.h>
@@ -23,6 +24,9 @@ namespace rocks {
 // - sortPrecision·gpuTranslucentLatency: 저장 값 그대로다(프로젝트 기본값 풀이는 PU7e — UE
 //   bSortHighPrecision·bGpuLowLatencyTranslucency). 정밀 motion vector(UE bAccurateMotionVectors)는
 //   layout PreciseMotionVectors()가 이미 풀었다.
+// - includeInHitProxy: 편집 데이터가 없는 빌드에서는 참이다(UE 쿠킹 기본값 — 10.21.2절).
+// - motionVectorSetting: 렌더러 공통 필드(UE MotionVectorSetting, NR:346 — Disable이면 묶음이
+//   velocity를 쓰지 않는다, 10.21.2절·PUD468).
 // 나머지는 PlumeMeshRendererProperties의 같은 이름 필드다(overrides는 overrideMaterials).
 //
 // 사용 예:
@@ -58,6 +62,9 @@ struct PlumeMeshRendererSettings {
     float minCameraDistance = 0.0f;
     float maxCameraDistance = 1000.0f;
     bool castShadows = true;
+    bool includeInHitProxy = true;
+    PlumeRendererMotionVectorSetting motionVectorSetting =
+        PlumeRendererMotionVectorSetting::AutoDetect;
     Vec3 meshBoundsScale = Vec3(1.0f, 1.0f, 1.0f);
 };
 
