@@ -332,35 +332,17 @@ SoundGraphCompilation::LoadPatch(uint32 index, uint32 parent,
         valid = valid && entry.main != nullptr;
         if (valid) {
             Array<nodegraph::FlattenedNodeOwner> owners(allocator_);
-            nodegraph::FlattenProblem problem;
+            Array<nodegraph::FlattenProblem> problems(allocator_);
             auto flattened = nodegraph::FlattenCollapsedGraphs(patch, *entry.main, input_.names,
-                                                               entry.flat, owners, problem);
+                                                               entry.flat, owners, problems);
             if (!flattened) {
                 return Loaded::Failure(flattened.Error());
             }
 
             entry.flattened = flattened.Value();
-            if (problem.kind != nodegraph::FlattenProblemKind::None) {
-                valid = false;
-                ++errors_;
-                const SoundGraphDiagnosticCode code =
-                    problem.kind == nodegraph::FlattenProblemKind::Disabled
-                        ? SoundGraphDiagnosticCode::CollapsedDisabled
-                    : problem.kind == nodegraph::FlattenProblemKind::MultipleEdges
-                        ? SoundGraphDiagnosticCode::CollapsedMultipleEdges
-                        : SoundGraphDiagnosticCode::CollapsedTooDeep;
-                Guid graph = entry.main->id;
-                for (const nodegraph::FlattenedNodeOwner& owner : owners) {
-                    graph = owner.node == problem.node ? owner.graph : graph;
-                }
-
-                if (auto added = diagnostics_.Add(nodegraph::GraphDiagnosticSeverity::Error,
-                                                  static_cast<uint32>(code), source.asset, graph,
-                                                  problem.node, Name(),
-                                                  "The collapsed node cannot be flattened");
-                    !added) {
-                    return Loaded::Failure(added.Error());
-                }
+            valid = problems.IsEmpty();
+            if (auto reported = ReportFlattenProblems(problems.View(), source.asset); !reported) {
+                return Loaded::Failure(reported.Error());
             }
         }
 

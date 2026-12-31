@@ -1,5 +1,6 @@
 #pragma once
 
+#include <NodeGraph/GraphFlatten.h>
 #include <SoundGraphTools/SoundGraphPatchTools.h>
 
 // Patch interface 모으기 내부다(Docs/Design/AudioSystem 3.57.46절). 공용 함수
@@ -16,5 +17,8 @@ Result<void> AppendNodes(Span<const nodegraph::GraphNode> nodes, const SoundGrap
 // 오류: 할당 실패.
 Result<void> Finish(Array<SoundPatchInterfacePin>& pins,
                     Array<SoundPatchInterfaceProblem>& problems) noexcept;
+
+// 평탄화 문제의 진단 코드다.
+SoundGraphDiagnosticCode CodeOf(nodegraph::FlattenProblemKind kind) noexcept;
 
 } // namespace rocks::soundgraph::patch_interface

@@ -34,9 +34,9 @@ Result<void> ControlRigCompilation::OpenCall(uint32 node) noexcept {
                 each.kind != RigPinKind::Execution && each.direction == RigPinDirection::Output;
         }
 
-        nodegraph::FlattenProblem problem;
+        Array<nodegraph::FlattenProblem> problems(allocator_);
         const ControlRigCompileDocument& document = library_.Main();
-        auto graph = library_.OpenGraph(document, checked_.graph->id, problem);
+        auto graph = library_.OpenGraph(document, checked_.graph->id, problems);
         return graph ? OpenFunction(node, document, *graph.Value(), checked_)
                      : Result<void>::Failure(graph.Error());
     }
@@ -79,16 +79,40 @@ Result<void> ControlRigCompilation::OpenCall(uint32 node) noexcept {
                       "Output");
     }
 
-    nodegraph::FlattenProblem problem;
-    auto graph = library_.OpenGraph(*document.Value(), id.Value(), problem);
+    Array<nodegraph::FlattenProblem> problems(allocator_);
+    auto graph = library_.OpenGraph(*document.Value(), id.Value(), problems);
     if (!graph) {
         return Result<void>::Failure(graph.Error());
     }
 
     return graph.Value() != nullptr
                ? OpenFunction(node, *document.Value(), *graph.Value(), function)
-               : Report(Code::CollapsedInvalid, node, Name(),
-                        "The function has a collapsed graph that cannot be expanded");
+               : ReportFunctionProblems(node, *document.Value(), problems.View());
+}
+
+Result<void> ControlRigCompilation::ReportFunctionProblems(
+    uint32 node, const ControlRigCompileDocument& document,
+    Span<const nodegraph::FlattenProblem> problems) noexcept {
+    bool hasLoop = false;
+    for (const nodegraph::FlattenProblem& problem : problems) {
+        hasLoop = hasLoop || problem.kind == nodegraph::FlattenProblemKind::Loop;
+    }
+
+    // 편집기가 열고 있는 문서의 함수면 그 자리에도 알린다. 검사하는 중이면 CheckFunction이 그
+    // 함수를 볼 때 알린다.
+    if (!IsChecking() && &document == &library_.Main()) {
+        if (auto reported =
+                ReportFlattenProblems(problems, nodegraph::GraphDiagnosticSeverity::Error);
+            !reported) {
+            return reported;
+        }
+    }
+
+    return hasLoop ? Report(Code::Cycle, node, Name(),
+                            "The function has a cycle that has only collapsed graphs and reroute "
+                            "nodes")
+                   : Report(Code::CollapsedInvalid, node, Name(),
+                            "The function has a collapsed graph that cannot be expanded");
 }
 
 Result<void> ControlRigCompilation::OpenFunction(uint32 node,

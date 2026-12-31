@@ -228,18 +228,21 @@ Result<void> AnimationGraphCompilation::Flatten() noexcept {
         return reserved;
     }
 
-    // 주 그래프가 처음이고 나머지는 문서의 순서다.
+    // 주 그래프가 처음이고 나머지는 문서의 순서다. 주 그래프를 펼치지 못해도 나머지의 문제를 함께
+    // 알린다.
+    bool hasMain = false;
     for (const nodegraph::Graph& graph : graphs) {
         if (graph.id == input_.document.mainGraph) {
+            hasMain = true;
             if (auto added = AddScope(graph, AnimationGraphRole::Main); !added) {
                 return added;
             }
         }
     }
 
-    if (scopes_.IsEmpty()) {
+    if (!hasMain) {
         // 불변식(GI12)이 막는다.
-        return hasErrors_ ? Result<void>::Success() : Result<void>::Failure(ErrorCode::CorruptData);
+        return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
     for (const nodegraph::Graph& graph : graphs) {
@@ -274,19 +277,29 @@ Result<void> AnimationGraphCompilation::AddScope(const nodegraph::Graph& graph,
             return Result<void>::Failure(flat.Error());
         }
 
-        nodegraph::FlattenProblem problem;
+        Array<nodegraph::FlattenProblem> problems(allocator_);
         auto flattened = nodegraph::FlattenCollapsedGraphs(input_.document, graph, names_,
-                                                           *flat.Value(), owners_, problem);
+                                                           *flat.Value(), owners_, problems);
         if (!flattened) {
             return Result<void>::Failure(flattened.Error());
         }
 
-        if (problem.kind != nodegraph::FlattenProblemKind::None) {
+        for (const nodegraph::FlattenProblem& problem : problems) {
             hasErrors_ = true;
-            return diagnostics_.Add(nodegraph::GraphDiagnosticSeverity::Error,
-                                    static_cast<uint32>(Code::CollapsedInvalid), input_.asset,
-                                    graph.id, problem.node, Name(),
-                                    "The collapsed graph cannot be expanded");
+            const Code code = problem.kind == nodegraph::FlattenProblemKind::Loop
+                                  ? Code::Cycle
+                                  : Code::CollapsedInvalid;
+            if (auto added = diagnostics_.Add(nodegraph::GraphDiagnosticSeverity::Error,
+                                              static_cast<uint32>(code), input_.asset,
+                                              problem.graph, problem.node, Name(),
+                                              nodegraph::FlattenProblemMessage(problem.kind));
+                !added) {
+                return added;
+            }
+        }
+
+        if (!problems.IsEmpty()) {
+            return Result<void>::Success();
         }
 
         if (flattened.Value()) {

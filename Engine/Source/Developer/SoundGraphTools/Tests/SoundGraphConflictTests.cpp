@@ -318,4 +318,54 @@ TEST(SoundGraphConflicts_PatchInterface) {
                  {first, same, other, out}));
 }
 
+// 접힌 노드의 출력을 자기 입력에 이으면 순환이다. 안에서 계산하면 안의 노드에, 지나가기만 하면
+// 접힌 노드와 그 안의 Reroute에 난다. 주 그래프든 Patch든 같다.
+TEST(SoundGraphConflicts_CollapsedNodeThatFeedsItself) {
+    SoundToolsEnv env;
+    REQUIRE(env.ready);
+    const Guid subId{0x534e44535542475aull, 7};
+    for (const bool computes : {true, false}) {
+        SoundDocument document(env);
+        const Guid collapsed = document.Add(nodegraph::CollapsedNodeTypeName);
+        nodegraph::Graph sub(env.allocator);
+        sub.id = subId;
+        sub.role = nodegraph::GraphRole::Collapsed;
+        sub.ownerNode = collapsed;
+        nodegraph::GraphBoundaryPin pin;
+        pin.type = env.Intern("Float");
+        pin.key = env.Intern("In0");
+        REQUIRE(sub.inputs.TryPushBack(pin));
+        pin.key = env.Intern("Out0");
+        REQUIRE(sub.outputs.TryPushBack(pin));
+        REQUIRE(document.document.graphs.TryPushBack(Move(sub)));
+        const Array<uint8> none(env.allocator);
+        const Guid entry = document.AddTo(subId, nodegraph::GraphInputNodeTypeName, none,
+                                          nodegraph::BoundarySchemaVersion);
+        const Guid exit = document.AddTo(subId, nodegraph::GraphOutputNodeTypeName, none,
+                                         nodegraph::BoundarySchemaVersion);
+        const Guid inside = document.AddTo(
+            subId, computes ? StringView("Sound.Add.Float") : nodegraph::RerouteNodeTypeName, none);
+        document.ConnectIn(subId, entry, "In0", inside, computes ? "A" : "In");
+        document.ConnectIn(subId, inside, "Out", exit, "Out0");
+        document.Connect(collapsed, "Out0", collapsed, "In0");
+        SendToOutput(document, collapsed, "Out0");
+        nodegraph::GraphDiagnosticList diagnostics(env.allocator);
+        CHECK(document.ready && !document.Compile(diagnostics, {}));
+        CHECK(computes ? OnlyAt(diagnostics, SoundGraphDiagnosticCode::Cycle, {inside})
+                       : OnlyAt(diagnostics, SoundGraphDiagnosticCode::Cycle, {collapsed, inside}));
+        for (const nodegraph::GraphDiagnostic& diagnostic : diagnostics.items) {
+            CHECK((diagnostic.graph == subId) == (diagnostic.node == inside));
+        }
+
+        // interface를 모으는 쪽은 펼치지 못한 그래프만 알린다.
+        Array<SoundPatchInterfacePin> pins(env.allocator);
+        Array<SoundPatchInterfaceProblem> problems(env.allocator);
+        REQUIRE(CollectSoundGraphPatchInterface(document.document, env.catalog, env.names,
+                                                env.allocator, pins, problems));
+        CHECK(computes
+                  ? problems.IsEmpty()
+                  : ProblemsAt(problems, SoundGraphDiagnosticCode::Cycle, {collapsed, inside}));
+    }
+}
+
 } // namespace sound_graph_conflict_tests_file

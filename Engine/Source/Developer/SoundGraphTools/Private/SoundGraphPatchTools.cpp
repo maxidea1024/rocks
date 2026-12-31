@@ -149,6 +149,22 @@ Result<void> AppendNodes(Span<const nodegraph::GraphNode> nodes, const SoundGrap
     return Result<void>::Success();
 }
 
+SoundGraphDiagnosticCode CodeOf(nodegraph::FlattenProblemKind kind) noexcept {
+    switch (kind) {
+    case nodegraph::FlattenProblemKind::Disabled:
+        return SoundGraphDiagnosticCode::CollapsedDisabled;
+    case nodegraph::FlattenProblemKind::MultipleEdges:
+        return SoundGraphDiagnosticCode::CollapsedMultipleEdges;
+    case nodegraph::FlattenProblemKind::Loop:
+        return SoundGraphDiagnosticCode::Cycle;
+    case nodegraph::FlattenProblemKind::TooDeep:
+    case nodegraph::FlattenProblemKind::None:
+        break;
+    }
+
+    return SoundGraphDiagnosticCode::CollapsedTooDeep;
+}
+
 Result<void> Finish(Array<SoundPatchInterfacePin>& pins,
                     Array<SoundPatchInterfaceProblem>& problems) noexcept {
     // 입력 형식 노드가 둘 이상이면 모두 DuplicateInputFormat이다(3.68.1절). 핀은 id가 가장 작은
@@ -317,21 +333,23 @@ Result<void> CollectSoundGraphPatchInterface(const nodegraph::GraphDocument& doc
     // interface 노드는 interface가 아니다.
     nodegraph::Graph flat(allocator);
     Array<nodegraph::FlattenedNodeOwner> owners(allocator);
-    nodegraph::FlattenProblem problem;
+    Array<nodegraph::FlattenProblem> collapsed(allocator);
     auto flattened =
-        nodegraph::FlattenCollapsedGraphs(document, *main, names, flat, owners, problem);
+        nodegraph::FlattenCollapsedGraphs(document, *main, names, flat, owners, collapsed);
     if (!flattened) {
         return Result<void>::Failure(flattened.Error());
     }
 
-    if (problem.kind != nodegraph::FlattenProblemKind::None) {
-        const SoundGraphDiagnosticCode code =
-            problem.kind == nodegraph::FlattenProblemKind::Disabled
-                ? SoundGraphDiagnosticCode::CollapsedDisabled
-            : problem.kind == nodegraph::FlattenProblemKind::MultipleEdges
-                ? SoundGraphDiagnosticCode::CollapsedMultipleEdges
-                : SoundGraphDiagnosticCode::CollapsedTooDeep;
-        return problems.TryPushBack(SoundPatchInterfaceProblem{code, problem.node});
+    for (const nodegraph::FlattenProblem& problem : collapsed) {
+        if (auto added = problems.TryPushBack(
+                SoundPatchInterfaceProblem{patch_interface::CodeOf(problem.kind), problem.node});
+            !added) {
+            return added;
+        }
+    }
+
+    if (!collapsed.IsEmpty()) {
+        return Result<void>::Success();
     }
 
     // 같은 입력을 여러 곳에 둔 노드는 핀 하나다(3.60a.7절).

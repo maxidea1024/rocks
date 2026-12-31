@@ -364,6 +364,9 @@ public:
 private:
     using Compiled = Result<SharedPtr<const SoundGraphProgram>>;
 
+    // 펼치지 못한 접힌 그래프의 문제를 노드마다 적는다. asset은 그 문서의 에셋이다.
+    Result<void> ReportFlattenProblems(Span<const nodegraph::FlattenProblem> problems,
+                                       Guid asset) noexcept;
     Result<void> ReportAt(SoundGraphDiagnosticCode code,
                           nodegraph::GraphDiagnosticSeverity severity, Guid node, Name pin,
                           StringView message) noexcept;

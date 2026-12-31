@@ -1,4 +1,5 @@
 #include "SoundGraphCompilation.h"
+#include "SoundGraphPatchInterface.h"
 
 #include <SoundGraphTools/SoundGraphProbeTable.h>
 
@@ -16,6 +17,23 @@ Result<void> SoundGraphCompilation::ReportAt(SoundGraphDiagnosticCode code,
     errors_ += severity == nodegraph::GraphDiagnosticSeverity::Error ? 1 : 0;
     return diagnostics_.Add(severity, static_cast<uint32>(code), input_.asset, graph, node, pin,
                             message);
+}
+
+Result<void>
+SoundGraphCompilation::ReportFlattenProblems(Span<const nodegraph::FlattenProblem> problems,
+                                             Guid asset) noexcept {
+    for (const nodegraph::FlattenProblem& problem : problems) {
+        ++errors_;
+        if (auto added = diagnostics_.Add(
+                nodegraph::GraphDiagnosticSeverity::Error,
+                static_cast<uint32>(patch_interface::CodeOf(problem.kind)), asset, problem.graph,
+                problem.node, Name(), nodegraph::FlattenProblemMessage(problem.kind));
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> SoundGraphCompilation::Report(SoundGraphDiagnosticCode code, uint32 node, Name pin,
@@ -94,22 +112,15 @@ Result<bool> SoundGraphCompilation::Prepare() noexcept {
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
     }
 
-    nodegraph::FlattenProblem problem;
+    Array<nodegraph::FlattenProblem> problems(allocator_);
     auto flattened =
-        nodegraph::FlattenCollapsedGraphs(document, *main_, input_.names, flat_, owners_, problem);
+        nodegraph::FlattenCollapsedGraphs(document, *main_, input_.names, flat_, owners_, problems);
     if (!flattened) {
         return Result<bool>::Failure(flattened.Error());
     }
 
-    if (problem.kind != nodegraph::FlattenProblemKind::None) {
-        const SoundGraphDiagnosticCode code =
-            problem.kind == nodegraph::FlattenProblemKind::Disabled
-                ? SoundGraphDiagnosticCode::CollapsedDisabled
-            : problem.kind == nodegraph::FlattenProblemKind::MultipleEdges
-                ? SoundGraphDiagnosticCode::CollapsedMultipleEdges
-                : SoundGraphDiagnosticCode::CollapsedTooDeep;
-        auto reported = ReportAt(code, nodegraph::GraphDiagnosticSeverity::Error, problem.node,
-                                 Name(), "The collapsed node cannot be flattened");
+    if (!problems.IsEmpty()) {
+        auto reported = ReportFlattenProblems(problems.View(), input_.asset);
         return reported ? Result<bool>::Success(false) : Result<bool>::Failure(reported.Error());
     }
 

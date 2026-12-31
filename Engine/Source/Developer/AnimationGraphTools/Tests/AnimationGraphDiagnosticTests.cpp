@@ -192,8 +192,35 @@ TEST(AnimationGraphDiagnostics_RerouteCycleThroughACollapsedGraph) {
 
     const auto compiled = scene.Compile();
     CHECK(!compiled && compiled.Error() == ErrorCode::InvalidArgument);
-    REQUIRE(scene.diagnostics.items.Size() == 1);
-    CHECK(scene.diagnostics.items[0].code == static_cast<uint32>(Code::Cycle));
+    // 고리 위의 노드 모두에, 저마다 자기 그래프의 자리로 난다.
+    REQUIRE(scene.diagnostics.items.Size() == 3);
+    for (const Guid& node : {collapsed, outside, inside}) {
+        usize found = 0;
+        for (const nodegraph::GraphDiagnostic& item : scene.diagnostics.items) {
+            const bool isInside = item.graph == InnerGraphId;
+            found += item.code == static_cast<uint32>(Code::Cycle) && item.node == node &&
+                             isInside == (node == inside)
+                         ? 1
+                         : 0;
+        }
+
+        CHECK(found == 1);
+    }
+}
+
+// 접힌 노드의 출력을 자기 입력에 이으면 안의 노드가 순환이다. 연결이 조용히 사라지지 않는다.
+TEST(AnimationGraphDiagnostics_CollapsedNodeFeedsItself) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    GraphScene scene(env);
+    const Guid collapsed = scene.Add(nodegraph::CollapsedNodeTypeName);
+    const GraphScene::Collapsed inner = scene.AddCollapsed(collapsed, InnerGraphId, "In", "Out");
+    const Guid sum = scene.AddTo(InnerGraphId, "Animation.Add.Float", Array<uint8>(env.Memory()));
+    scene.ConnectIn(InnerGraphId, inner.entry, "In", sum, "A");
+    scene.ConnectIn(InnerGraphId, sum, "Result", inner.exit, "Out");
+    scene.Connect(collapsed, "Out", collapsed, "In");
+    scene.AddWeightOutput(collapsed, "Out");
+    CHECK(scene.FailsOnlyWith(Code::Cycle, sum, InnerGraphId));
 }
 
 TEST(AnimationGraphDiagnostics_PropertiesAndPinValues) {
