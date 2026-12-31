@@ -138,8 +138,10 @@ Result<void> ShellLightBake::StartSession() noexcept {
     request.preview = desc_.preferences->ShowsPreview();
     request.showsPreviewBars = desc_.preferences->ShowsProgressBars();
     request.followEdits = FollowsEdits();
+    request.editDelayMilliseconds = desc_.editDelayMilliseconds;
     request.extraWorkerArguments = desc_.extraWorkerArguments;
     priority_.Reset();
+    prioritySent_ = 0;
     editStatus_ = {};
     auto started = session_.Start(*desc_.levels->GetWorld(), request);
     // Start가 끝낸 미룬 편집은 이미 장면에 있다.
@@ -251,8 +253,13 @@ void ShellLightBake::UpdatePreview() noexcept {
         return;
     }
 
-    if (priority_.Update(session_.PreviewObjects(), camera) &&
-        !session_.SetPreviewPriority(priority_.Keys())) {
+    if (!priority_.Update(session_.PreviewObjects(), camera)) {
+        return;
+    }
+
+    if (session_.SetPreviewPriority(priority_.Keys())) {
+        ++prioritySent_;
+    } else {
         // 메모리가 모자랐다. 순서일 뿐이므로 다음 프레임에 다시 한다.
         priority_.Reset();
     }
@@ -305,9 +312,8 @@ void ShellLightBake::Finish(const LightBakeOutcome& outcome) noexcept {
     failedTask_ = outcome.failedTask;
     if (outcome.longestJob.nanoseconds != 0) {
         Log::Info(LogEditorFramework,
-                  "The lighting build followed the edits with {Restarts} restarts. The longest job "
-                  "on the main thread was {Job}: {Ms:.1f} ms, of which {OpenMs:.1f} ms opened "
-                  "assets",
+                  "The lighting build restarted {Restarts} times for edits. The longest job on the "
+                  "main thread was {Job}: {Ms:.1f} ms, of which {OpenMs:.1f} ms opened assets",
                   outcome.restarts, outcome.longestJob.name,
                   Milliseconds(outcome.longestJob.nanoseconds),
                   Milliseconds(outcome.longestJob.openNanoseconds));

@@ -287,9 +287,12 @@ TEST(ShellLightingResults_ShowsBlockedEdits) {
     // 굽기는 아직 돈다.
     CHECK(!results.StatusText().SourcePattern().IsEmpty());
 
+    // 까닭이 같으면 앞에 준 글도 그대로 쓸 수 있다.
     uint64 version = results.Version();
+    const StringView path = results.At(0).location.path;
     results.ShowBlocked(diagnostics.View(), ErrorCode::None);
     CHECK((results.Version() == version && results.Count() == 2 && results.ProblemCount() == 2));
+    CHECK((results.At(0).location.path.Data() == path.Data() && path == LightingDataPath));
     diagnostics[0].asset = FixedId(LightingLevelId);
     results.ShowBlocked(diagnostics.View(), ErrorCode::None);
     CHECK(results.Version() != version);

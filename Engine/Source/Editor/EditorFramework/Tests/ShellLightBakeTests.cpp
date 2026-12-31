@@ -185,6 +185,13 @@ TEST(ShellLightBake_FollowsEdits) {
     CHECK(scene.HasResult("IGN027"));
     CHECK(scene.results->ProblemCount() == 0);
 
+    // 문서를 거치지 않은 편집을 알려도 고친 장면으로 끝난다.
+    scene.bake->Build();
+    REQUIRE(scene.bake->IsBuilding());
+    scene.bake->NoteEdited();
+    scene.FinishFollowing();
+    CHECK(scene.notices.Last() == CompletedNotice);
+
     // 미리보기가 꺼져 있으면 따라가지 않는다.
     scene.preferences.SetShowsPreview(false);
     scene.bake->Build();
@@ -192,6 +199,37 @@ TEST(ShellLightBake_FollowsEdits) {
     CHECK(scene.bake->Session().State() != LightBakeState::Extracting);
     CHECK(scene.bake->Session().EditStatus().state == LightBakeEditState::Off);
     REQUIRE(scene.Finish());
+}
+
+// 문서를 거치지 않은 편집도 알려 주면, 읽던 것을 멈추고 더 고치지 않기를 기다린다.
+TEST(ShellLightBake_NotedEditsRestartReading) {
+    // 시험이 도는 동안 끝나지 않는 대기다.
+    constexpr uint32 LongDelay = 3'600'000;
+    LightingScene scene("shell-light-bake-noted", "shell-light-bake-noted-engine", true, LongDelay);
+    REQUIRE(scene.ready);
+    REQUIRE(scene.OpenDisabledLevel());
+    scene.preferences.SetFollowsEdits(true);
+    scene.bake->Build();
+    REQUIRE(scene.bake->IsBuilding());
+    CHECK(scene.bake->Session().EditStatus().state != LightBakeEditState::Waiting);
+    scene.bake->NoteEdited();
+    const auto isWaiting = [&scene]() noexcept {
+        return scene.bake->Session().EditStatus().state == LightBakeEditState::Waiting;
+    };
+    while (scene.bake->IsBuilding() && !isWaiting()) {
+        scene.bake->Tick();
+        platform::SleepFor(1);
+    }
+
+    for (uint32 frame = 0; frame < WaitingFrames; ++frame) {
+        scene.bake->Tick();
+        CHECK(isWaiting());
+    }
+
+    REQUIRE(scene.bake->IsBuilding());
+    scene.bake->Cancel();
+    scene.FinishFollowing();
+    CHECK(scene.notices.Last() == CancelledNotice);
 }
 
 // 굽는 동안 막힌 일은 까닭을 알린다. 취소하면 저장하지 않고 끝난다.

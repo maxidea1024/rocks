@@ -92,6 +92,7 @@ void ShellLightingResults::Start() noexcept {
 void ShellLightingResults::ShowBlocked(Span<const BakeDiagnostic> diagnostics,
                                        ErrorCode error) noexcept {
     Array<Message> shown(Move(messages_));
+    const uint32 shownProblems = problems_;
     messages_ = Array<Message>(allocator_);
     problems_ = 0;
     if (auto added = AddBlocked(diagnostics, error); !added) {
@@ -104,7 +105,14 @@ void ShellLightingResults::ShowBlocked(Span<const BakeDiagnostic> diagnostics,
         isSame = shown[index] == messages_[index];
     }
 
-    version_ += isSame ? 0 : 1;
+    if (isSame) {
+        // Version이 그대로면 앞에 준 글의 view도 그대로여야 한다(MessageLogListing).
+        messages_ = Move(shown);
+        problems_ = shownProblems;
+        return;
+    }
+
+    ++version_;
 }
 
 void ShellLightingResults::Finish(const LightBakeOutcome& outcome) noexcept {

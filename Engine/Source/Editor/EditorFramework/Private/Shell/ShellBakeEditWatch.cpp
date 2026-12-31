@@ -29,7 +29,8 @@ bool ShellBakeEditWatch::TakeEdited() noexcept {
     const WorldDocument* document = levels_.Document();
     const uint64 generation = levels_.Generation();
     const uint64 revision = document != nullptr ? document->Revision() : 0;
-    const bool isEdited = generation != generation_ || revision != revision_;
+    const bool isEdited = isNoted_ || generation != generation_ || revision != revision_;
+    isNoted_ = false;
     generation_ = generation;
     revision_ = revision;
     return isEdited;

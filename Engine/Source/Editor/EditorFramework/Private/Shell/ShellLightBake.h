@@ -6,6 +6,7 @@
 
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/AssetEditing/AssetWriteScope.h>
+#include <Ignis/LightBakeRequest.h>
 #include <Ignis/LightBakeSession.h>
 #include <Progress/ProgressTypes.h>
 
@@ -58,6 +59,8 @@ struct ShellLightBakeDesc {
     // 없으면(시험 셸) 설정 기본값으로 굽는다.
     config::ConfigContext* settings = nullptr;
     uint32 lockRetryMilliseconds = DefaultLockRetryMilliseconds;
+    // 고친 뒤 이만큼 더 고치지 않으면 장면을 다시 읽는다.
+    uint32 editDelayMilliseconds = DefaultLightBakeEditDelayMilliseconds;
     // worker의 명령줄 끝에 더 붙일 인자다(시험용).
     Span<const StringView> extraWorkerArguments{};
 };
@@ -87,6 +90,12 @@ public:
     // null로 뗀다.
     void SetAssetEditing(const AssetEditing* editing) noexcept {
         edits_.SetAssetEditing(editing);
+    }
+
+    // 레벨 문서를 거치지 않고 편집 World를 바꿨다고 알린다(Sparks 스크립트를 다시 읽음). 굽는
+    // 중이면 다음 Tick이 고친 장면을 읽는다.
+    void NoteEdited() noexcept {
+        edits_.NoteEdited();
     }
 
     LightBakeOffReason OffReason() const noexcept;
@@ -125,6 +134,11 @@ public:
         return priority_.Keys();
     }
 
+    // 이번 굽기에서 그 목록을 보낸 횟수다. 고친 장면으로 다시 띄우면 목록이 같아도 다시 보낸다.
+    uint32 PreviewPrioritySent() const noexcept {
+        return prioritySent_;
+    }
+
     // 마지막 굽기를 실패로 끝낸 진행 작업이다. 그 실패의 알림은 진행 표시가 낸다. 없으면
     // NoProgressTask다.
     ProgressTaskId FailedTask() const noexcept {
@@ -156,6 +170,7 @@ private:
     // 위의 둘을 가리키므로 먼저 부서진다.
     LightBakeSession session_;
     ShellPreviewPriority priority_;
+    uint32 prioritySent_ = 0;
     ShellBakeEditWatch edits_;
     // 이 굽기에서 마지막으로 보인 편집의 상태다.
     LightBakeEditStatus editStatus_;

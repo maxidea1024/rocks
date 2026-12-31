@@ -143,7 +143,8 @@ struct LightingNotices {
 //   scene.bake->Build();
 //   REQUIRE(scene.Finish());
 struct LightingScene {
-    LightingScene(const char* projectTag, const char* engineTag, bool withProfile = true) noexcept
+    LightingScene(const char* projectTag, const char* engineTag, bool withProfile = true,
+                  uint32 editDelayMilliseconds = DefaultLightBakeEditDelayMilliseconds) noexcept
         : base(env, projectTag, engineTag), catalog(env.allocator),
           notices(env.allocator, notifications), kinds(env.allocator, &env.types),
           preferences(nullptr, nullptr) {
@@ -151,7 +152,7 @@ struct LightingScene {
         ready = env.Ready() && catalog.ready && notices.ready && RegisterTypes() &&
                 base.Prepare(env, nullptr) && (!withProfile || CopyProfiles()) &&
                 RegisterLevelAssetHooks(base.hooks) && base.Open(env) && MakeFiles() &&
-                MakeSessions();
+                MakeSessions(editDelayMilliseconds);
     }
 
     ~LightingScene() {
@@ -241,7 +242,7 @@ struct LightingScene {
         return value && value.Value()->lightingData.TryAssign(FixedId(LightingDataId), "");
     }
 
-    bool MakeSessions() noexcept {
+    bool MakeSessions(uint32 editDelayMilliseconds) noexcept {
         EditorLevelSessionConfig config;
         config.assets = &base.session;
         config.types = &env.types;
@@ -276,6 +277,7 @@ struct LightingScene {
         desc.results = results.Get();
         desc.notifications = &notifications;
         desc.lockRetryMilliseconds = 0;
+        desc.editDelayMilliseconds = editDelayMilliseconds;
         auto madeBake = UniquePtr<ShellLightBake>::TryMake(env.allocator, env.allocator, desc);
         if (!madeBake) {
             return false;

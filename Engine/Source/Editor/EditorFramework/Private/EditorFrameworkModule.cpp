@@ -455,6 +455,14 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ROCKS_ON_SCOPE_EXIT {
         levels.SetCloseBlocker({});
     };
+    // 스크립트를 다시 읽으면 문서의 판은 그대로인 채 편집 World의 객체가 새 것이 된다. 굽던 조명이
+    // 바뀐 장면을 다시 읽게 한다(Docs/Design/Ignis 14.20.9절).
+    sparksEditScripts.SetObjectsListener(
+        [](void* bake) noexcept { static_cast<ShellLightBake*>(bake)->NoteEdited(); },
+        shellLightBake);
+    ROCKS_ON_SCOPE_EXIT {
+        sparksEditScripts.SetObjectsListener(nullptr, nullptr);
+    };
 
     // 종류 조회의 부모 사슬은 셸 타입 세션으로 걷는다(33장 STD147 — 에셋 재료보다 먼저 뗀다).
     // 편집기 없는 엔진 형식의 기본 종류도 등록한다(STD148). 실패하면 그 형식들은 일반 아이콘과

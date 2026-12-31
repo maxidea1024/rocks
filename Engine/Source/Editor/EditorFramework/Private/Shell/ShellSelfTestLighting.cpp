@@ -273,43 +273,73 @@ bool SetBackend(World& world, LightBakeBackend backend) noexcept {
 
 // 굽는 동안 고친 것을 굽기가 따라가는지다(Docs/Design/Ignis 14.20.9절). 고친 것은 다음 Tick이
 // Update보다 먼저 알리므로, 계산이 그사이 끝났어도 앞의 장면으로 저장하지 않는다. 끝나면 광원의
-// 세기는 LastIntensity다.
-bool BuildFollowsEdits(Allocator& allocator, ui::UiWindowSet& windows, EditorLevelSession& session,
-                       const ShellLightingParts& lighting) noexcept {
-    const LightBakeSession& bake = lighting.bake->Session();
+// 세기는 LastIntensity다. expect(조건, 이름)은 조건을 돌려주고, 거짓이면 이름을 남긴다. 처음 틀린
+// 곳에서 그만두며, 그때 굽기는 돌고 있을 수 있다.
+template <class Expect>
+bool CheckFollowedEdits(Allocator& allocator, ui::UiWindowSet& windows, EditorLevelSession& session,
+                        const ShellLightingParts& lighting, const Expect& expect) noexcept {
+    const ShellLightBake& shell = *lighting.bake;
+    const LightBakeSession& bake = shell.Session();
     World& world = *session.GetWorld();
-    const auto restarted = [&](uint32 count) noexcept {
-        return [&bake, count]() noexcept {
-            return !bake.IsRunning() || (bake.EditStatus().restarts == count &&
-                                         bake.EditStatus().state == LightBakeEditState::Current);
-        };
+    // 굽기가 그사이 끝나면 더 기다리지 않는다.
+    const auto reaches = [&](auto&& isDone) noexcept {
+        return StepUntil(windows, [&]() noexcept { return !bake.IsRunning() || isDone(); }) &&
+               bake.IsRunning();
     };
     const auto isBlocked = [&]() noexcept {
         return bake.EditStatus().state == LightBakeEditState::Blocked;
     };
-    if (!StepUntil(windows,
-                   [&]() noexcept {
-                       return !bake.IsRunning() || bake.State() == LightBakeState::Baking;
-                   }) ||
-        !ChangeLight(allocator, session, FollowedIntensity) || !StepUntil(windows, restarted(1)) ||
-        !bake.IsRunning()) {
+    if (!expect(reaches([&]() noexcept { return shell.PreviewPrioritySent() != 0; }),
+                "the second lighting build sends the objects in view to the worker")) {
+        return false;
+    }
+
+    const uint32 sent = shell.PreviewPrioritySent();
+    if (!expect(ChangeLight(allocator, session, FollowedIntensity) && reaches([&]() noexcept {
+                    return bake.EditStatus().restarts == 1 &&
+                           bake.EditStatus().state == LightBakeEditState::Current;
+                }),
+                "changing the light restarts the running build") ||
+        !expect(reaches([&]() noexcept { return shell.PreviewPrioritySent() > sent; }),
+                "the restarted build sends the objects in view again")) {
         return false;
     }
 
     // GPU 백엔드가 없으므로 이 장면은 구울 수 없다. 설정은 명령으로 바꾸지 않아 광원이 알린다.
-    if (!SetBackend(world, LightBakeBackend::Gpu) ||
-        !ChangeLight(allocator, session, BlockedIntensity) ||
-        !StepUntil(windows, [&]() noexcept { return !bake.IsRunning() || isBlocked(); }) ||
-        !isBlocked() || lighting.results->ProblemCount() == 0) {
+    if (!expect(SetBackend(world, LightBakeBackend::Gpu) &&
+                    ChangeLight(allocator, session, BlockedIntensity) && reaches(isBlocked),
+                "a scene that cannot be built blocks the running build") ||
+        !expect(lighting.results->ProblemCount() != 0,
+                "the lighting results say why the scene cannot be built")) {
         return false;
     }
 
-    return SetBackend(world, LightBakeBackend::Auto) &&
-           ChangeLight(allocator, session, LastIntensity) &&
-           StepUntil(windows, [&]() noexcept { return !bake.IsRunning() || !isBlocked(); }) &&
-           bake.IsRunning() && lighting.results->Count() == 0 &&
-           StepUntil(windows, [&]() noexcept { return !bake.IsRunning(); }) &&
-           bake.Outcome().result == LightBakeResult::Succeeded && bake.Outcome().restarts == 2;
+    // 고쳤지만 여전히 구울 수 없으면 다시 읽고도 그대로다. 같은 까닭이라 목록도 그대로다. 막힌
+    // 동안에는 고치지 않아도 되풀이해 읽을 수 있어, 고친 것 때문에 읽었는지는 가리지 않는다.
+    const uint64 shown = lighting.results->Version();
+    const uint32 blocks = bake.EditStatus().blocks;
+    if (!expect(ChangeLight(allocator, session, FollowedIntensity) &&
+                    reaches([&]() noexcept { return bake.EditStatus().blocks > blocks; }) &&
+                    isBlocked(),
+                "the scene still cannot be built after it is read again") ||
+        !expect(lighting.results->Version() == shown,
+                "the same reason leaves the lighting results alone")) {
+        return false;
+    }
+
+    if (!expect(SetBackend(world, LightBakeBackend::Auto) &&
+                    ChangeLight(allocator, session, LastIntensity) &&
+                    reaches([&]() noexcept { return !isBlocked(); }),
+                "a scene that can be built again continues the build") ||
+        !expect(lighting.results->Count() == 0, "the reason is gone from the lighting results")) {
+        return false;
+    }
+
+    return expect(StepUntil(windows, [&]() noexcept { return !bake.IsRunning(); }),
+                  "the second lighting build ends") &&
+           expect(bake.Outcome().result == LightBakeResult::Succeeded,
+                  "the second lighting build succeeds") &&
+           expect(bake.Outcome().restarts == 2, "the second lighting build restarted twice");
 }
 
 // 굽는 중의 미리보기가 설정을 따르는지다. 방금 시작한 굽기에서 부른다. worker가 뜨기 전이라 굽기는
@@ -393,7 +423,6 @@ bool RunLightingSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ShellAs
                "Build Lighting is enabled with an open level")) {
         lighting.preferences->SetFollowsEdits(false);
         bake.Build();
-        lighting.preferences->SetFollowsEdits(true);
     }
 
     if (expect(bake.IsBuilding(), "the lighting build starts")) {
@@ -404,10 +433,19 @@ bool RunLightingSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ShellAs
         expect(PreviewFollowsSettings(bake, *lighting.preferences, *session.GetWorld()),
                "the preview of the lighting build follows the settings");
         expect(bake.PreviewPriority().Size() == 1, "the floor in view is built first");
-        expect(StepUntil(windows, [&]() noexcept { return !bake.IsBuilding(); }),
+        bool isFollowing = bake.Session().EditStatus().state != LightBakeEditState::Off;
+        expect(StepUntil(windows,
+                         [&]() noexcept {
+                             isFollowing = isFollowing || bake.Session().EditStatus().state !=
+                                                              LightBakeEditState::Off;
+                             return !bake.IsBuilding();
+                         }),
                "the lighting build ends");
+        expect(!isFollowing && bake.Session().Outcome().restarts == 0,
+               "the first lighting build does not follow edits");
     }
 
+    lighting.preferences->SetFollowsEdits(true);
     expect(lighting.results->ProblemCount() == 0, "the lighting build has no problems");
     for (usize index = 0; index < lighting.results->Count(); ++index) {
         const MessageLogMessageView message = lighting.results->At(index);
@@ -436,17 +474,21 @@ bool RunLightingSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ShellAs
                "redoing the change of the light needs lighting to be rebuilt");
         bake.Build();
         expect(bake.IsBuilding(), "the second lighting build starts");
-        expect(BuildFollowsEdits(allocator, windows, session, lighting),
-               "the second lighting build follows the edits");
-        expect(bake.PreviewPriority().Size() == 1, "the rebuilt floor in view is built first");
-        expect(StepUntil(windows, [&]() noexcept { return !bake.IsBuilding(); }),
-               "the second lighting build ends");
-        expect(StepUntil(windows, [&]() noexcept { return lighting.unbuilt->UnbuiltCount() == 0; }),
-               "nothing needs lighting to be rebuilt after the second build");
-        const ShownLighting second = ShownLightingOf(world);
-        expect(second.data == first.data && second.isSettled &&
-                   !(second.publishId == first.publishId),
-               "the second build replaces the lighting that is shown");
+        if (CheckFollowedEdits(allocator, windows, session, lighting, expect)) {
+            expect(bake.PreviewPriority().Size() == 1, "the rebuilt floor in view is built first");
+            expect(StepUntil(windows,
+                             [&]() noexcept { return lighting.unbuilt->UnbuiltCount() == 0; }),
+                   "nothing needs lighting to be rebuilt after the second build");
+            const ShownLighting second = ShownLightingOf(world);
+            expect(second.data == first.data && second.isSettled &&
+                       !(second.publishId == first.publishId),
+                   "the second build replaces the lighting that is shown");
+        } else {
+            // 뒤의 검사가 도는 굽기에 막히지 않게 한다.
+            (void)SetBackend(*world, LightBakeBackend::Auto);
+            bake.Cancel();
+            (void)StepUntil(windows, [&]() noexcept { return !bake.IsBuilding(); });
+        }
     }
 
     // 바꾼 아이콘의 그림까지 준비된 뒤에 찍는다.

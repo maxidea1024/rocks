@@ -80,6 +80,13 @@ TEST(ShellBakeEditWatch_SeesLevelEdits) {
     REQUIRE(commands.CancelTransaction(LevelHeader(scene, group.transactionId)).IsSuccess());
     CHECK(!watch.IsEditing());
 
+    // 문서를 거치지 않은 편집은 알려 준 것을 한 번 센다.
+    watch.NoteEdited();
+    CHECK((watch.TakeEdited() && !watch.TakeEdited()));
+    watch.NoteEdited();
+    watch.Start();
+    CHECK(!watch.TakeEdited());
+
     scene.tryout.inProgress = true;
     CHECK(watch.IsEditing());
     scene.tryout.inProgress = false;

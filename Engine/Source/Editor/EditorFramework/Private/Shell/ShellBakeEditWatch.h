@@ -30,8 +30,14 @@ public:
     // 지금까지 고친 것은 이미 안다고 둔다. 굽기를 시작한 뒤에 부른다.
     void Start() noexcept;
 
-    // 앞에 부른 뒤로 레벨을 고쳤으면(편집, undo, redo, 다시 엶) 참이다. 에셋을 고친 것은
-    // LightBakeSession이 스스로 안다.
+    // 문서를 거치지 않고 편집 World를 바꿨다고 알린다(Sparks 스크립트를 다시 읽음). 문서의 판은
+    // 그대로라 이 객체가 스스로 알 수 없다. 다음 TakeEdited가 참이다.
+    void NoteEdited() noexcept {
+        isNoted_ = true;
+    }
+
+    // 앞에 부른 뒤로 레벨을 고쳤으면(편집, undo, redo, 다시 엶, NoteEdited) 참이다. 에셋을 고친
+    // 것은 LightBakeSession이 스스로 안다.
     bool TakeEdited() noexcept;
 
     // 끌기나 Transaction이 열려 있거나 Tryout 중이면 참이다. 그동안의 World는 굽는 장면이 아니다.
@@ -44,6 +50,7 @@ private:
     // 마지막으로 본 레벨과 그 문서의 판이다.
     uint64 generation_ = 0;
     uint64 revision_ = 0;
+    bool isNoted_ = false;
 };
 
 } // namespace rocks::editor
