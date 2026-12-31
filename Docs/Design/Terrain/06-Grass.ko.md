@@ -18,11 +18,12 @@
 | 밀도 | `grassDensity`(품질 수준별, 10 m × 10 m당 수, 0–1000, 기본 400), `allowedDensityRange`(0–1 — 벗어나면 검사가 거부한다) |
 | 배치 | `useGrid`(참), `placementJitter`(0–1, 기본 1), `scaling`(Uniform·Free·LockXY), `scaleX`·`scaleY`·`scaleZ`(최소·최대, 1–1. 0과 음수도 받는다), `weightAttenuatesMaxScale`(끔), `maxScaleWeightAttenuation`(0.5), `randomRotation`(참), `alignToSurface`(참), `alignToTriangleNormals`(참) |
 | 거리 | `startCullDistance`·`endCullDistance`(품질 수준별, cm, 0–1,000,000, 기본 10000) |
-| 그리기 | `receivesDecals`(참), `affectDistanceFieldLighting`(끔), `castDynamicShadow`(참), `castContactShadow`(참), `lightingChannels` |
+| 그리기 | `worldPositionOffsetDisableDistance`(cm, 0 이상, 기본 0 = 끄지 않음), `receivesDecals`(참), `affectDistanceFieldLighting`(끔), `castDynamicShadow`(참), `castContactShadow`(참), `lightingChannels` |
 
 - `alignToTriangleNormals`는 `alignToSurface`와 `useGrid`가 모두 켜졌을 때만 뜻이 있다(편집 조건). Halton 배치는 늘 삼각형 법선을 쓴다.
 - UE의 `bKeepInstanceBufferCPUCopy`는 두지 않는다. Rocks 컴포넌트는 CPU 데이터를 늘 갖는다. `ShadowCacheInvalidationBehavior`는 가상 그림자 맵이 생기는 단계에 더한다.
-- UE 필드 둘은 읽는 쪽이 생기는 단계에 더한다: `bUseLandscapeLightmap`(인스턴스가 지형 lightmap을 읽는 길 — Ignis), `InstanceWorldPositionOffsetDisableDistance`(렌더러가 그 거리를 읽을 때). 읽지 않는 필드를 먼저 저장하지 않는다.
+- `worldPositionOffsetDisableDistance`(개정 315)는 UE `InstanceWorldPositionOffsetDisableDistance`다. 그 거리 밖의 인스턴스는 머티리얼의 WPO를 계산하지 않는다. 컴포넌트의 같은 이름 값에 그대로 넣고, 컬링 거리와 달리 거리 배율과 품질 수준을 곱하지 않는다(UE `LandscapeGrass.cpp:3192`). UE의 `uint32` 대신 컴포넌트와 같은 `int32`다.
+- UE `bUseLandscapeLightmap`(인스턴스가 지형 lightmap을 읽는 길)은 읽는 쪽이 생기는 Ignis 단계에 더한다. 읽지 않는 필드를 먼저 저장하지 않는다.
 - 그림자: 인스턴스 컴포넌트의 `castShadow`는 `castDynamicShadow`나 `castContactShadow` 가운데 하나라도 켜졌는지다(UE `LandscapeGrass.cpp:3186`). shadow map에는 `castDynamicShadow`가 켜졌을 때만 들어간다.
 - 품질별 값은 지금의 `TerrainPerQualityFloat`를 쓴다. 품질 수준은 CVar 묶음 `quality.terrain`이다.
 - 상태 해시 `StateHash()`는 모든 필드의 해시다. 에셋을 고치면 그 type의 인스턴스만 다시 만든다. grass map은 그대로다.

@@ -93,6 +93,12 @@ Result<void> SetUpGrassComponent(GrassInstancedStaticMeshComponent& component,
         component.SetOverrideMinLod(true);
     }
 
+    if (auto set = component.SetWorldPositionOffsetDisableDistance(
+            values.worldPositionOffsetDisableDistance);
+        !set) {
+        return set;
+    }
+
     for (usize slot = 0; slot < values.overrideMaterials.Size(); ++slot) {
         if (auto set =
                 component.SetMaterial(static_cast<int32>(slot), values.overrideMaterials[slot]);

@@ -111,3 +111,4 @@
 - 개정 111(2026-12-30): UE가 돌린 자세와 견주는 Control Rig golden과, UE가 낸 값과 견주는 애니메이션 속성 golden을 넣었다(12.3절). 시험의 노드 목록을 UE 헤더에서 뽑은 것에서 UE가 등록한 것으로 바꿨다. 빠져 있던 RBF 노드 10개를 옮긴다(28.10절). 견줘서 알게 된 차이를 적었다(28.13절). 저장하지 않은 rig의 종류도 맞게 내보내고, 임시 패키지를 가리키는 의존은 진단하지 않는다.
 - 개정 112(2026-12-30): 머티리얼과 인스턴스의 `NaniteOverrideMaterial`을 `virtualizedGeometryOverride`로 옮긴다(8.7절 7번과 14번 UX4b2 6, Polyte 12장). 머티리얼은 UE처럼 `bEnableOverride`를 보지 않는다. `Flatten`의 멤버 행에 `Reference`와 `Ignore`를 쓸 수 있다(10.6절). 두 임포터의 버전 4.
 - 개정 113(2026-12-30): 물리 재질 마스크의 시험 목록에 층이나 UDIM 블록이 둘 이상인 그림의 거부를 더했다(19.7절). 동작은 그대로다.
+- 개정 115(2026-12-31): grass 종류의 `InstanceWorldPositionOffsetDisableDistance`를 `worldPositionOffsetDisableDistance`로 옮긴다(24.2절). 임포터의 버전 2. 개정 114는 다른 브랜치에 있다.
