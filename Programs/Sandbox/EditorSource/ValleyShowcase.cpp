@@ -65,46 +65,24 @@ constexpr const char* LandFile = "/Sources/Export/Valley/valley.land";
 constexpr const char* PlantsFile = "/Sources/Export/Valley/valley.plants";
 constexpr const char* LayerNames[ValleyLayerCount] = {"Grass", "Scree", "Rock"};
 
-// 한 종류를 거리마다 다른 메시로 그리는 단계 하나다. 거리는 cm다. 앞 단계가 옅어지는 동안 다음
-// 단계가 이미 서 있도록 구간을 겹친다.
-struct PlantLevel {
-    // 메시의 번호다(SM_<종류>_<번호>).
-    int32 mesh;
-    int32 from;
-    int32 fade;
-    int32 to;
-    // 땅의 한 변을 나누는 구역 수다. 가까이서만 그리는 단계는 잘게 나눠 먼 구역을 통째로 건너뛴다.
-    int32 zones;
-    bool castsShadow;
-};
-
-constexpr PlantLevel TreeLevels[] = {{0, 0, 6000, 7200, 8, true},
-                                     {1, 5800, 24000, 27000, 8, true},
-                                     {2, 23500, 120000, 120000, 4, true},
-                                     {2, 120000, 1800000, 1800000, 4, false}};
-constexpr PlantLevel SmallTreeLevels[] = {{0, 0, 3600, 4300, 8, true},
-                                          {1, 3400, 14000, 16000, 8, true},
-                                          {2, 13500, 60000, 60000, 4, true},
-                                          {2, 60000, 700000, 800000, 4, false}};
-constexpr PlantLevel BushLevels[] = {{0, 0, 3500, 4300, 8, true}, {1, 3400, 35000, 42000, 8, true}};
-constexpr PlantLevel StoneLevels[] = {{0, 0, 6000, 7000, 8, true},
-                                      {1, 5500, 90000, 110000, 8, true}};
-constexpr PlantLevel ReedLevels[] = {{0, 0, 4000, 5000, 8, true},
-                                     {1, 3900, 45000, 52000, 8, false}};
-constexpr PlantLevel FlowerLevels[] = {{0, 0, 1500, 1900, 8, true},
-                                       {1, 1300, 22000, 28000, 8, false}};
-
+// 심은 종류 하나를 그리는 규칙이다. 거리마다의 모양은 메시의 LOD이고, 렌더러가 인스턴스마다 화면
+// 크기로 고른다(make_valley_content.py PLANTS).
 struct PlantRule {
     const char* prefix;
-    Span<const PlantLevel> levels;
+    // 여기부터 옅어지고 여기서 사라지는 거리(cm)다.
+    int32 fade;
+    int32 end;
 };
 
 // 이름이 prefix로 시작하는 첫 줄을 쓴다.
-const PlantRule PlantRules[] = {{"Fir", TreeLevels},        {"Broad", TreeLevels},
-                                {"Small", SmallTreeLevels}, {"Sapling", SmallTreeLevels},
-                                {"Bush", BushLevels},       {"Stone", StoneLevels},
-                                {"Log", StoneLevels},       {"Reed", ReedLevels},
-                                {"Bloom", FlowerLevels},    {"Fern", FlowerLevels}};
+constexpr PlantRule PlantRules[] = {{"Fir", 1800000, 1800000}, {"Broad", 1800000, 1800000},
+                                    {"Small", 700000, 800000}, {"Sapling", 700000, 800000},
+                                    {"Bush", 35000, 42000},    {"Stone", 90000, 110000},
+                                    {"Log", 90000, 110000},    {"Reed", 45000, 52000},
+                                    {"Bloom", 22000, 28000},   {"Fern", 22000, 28000}};
+
+// 땅의 한 변을 나누는 구역 수다. 구역마다 컴포넌트 하나라 보이지 않는 구역을 통째로 건너뛴다.
+constexpr int32 PlantZones = 8;
 
 // 심은 것과 물의 머티리얼이다. 셰이더 공급이 가라앉기를 기다리는 데 쓴다.
 constexpr const char* PlantMaterials[] = {
@@ -195,7 +173,7 @@ double GroundAt(const ValleyLand& land, double x, double y) noexcept {
 }
 
 // 다 정한 뒤 스폰을 끝내는 인스턴스 컴포넌트 하나를 둔다.
-Result<void> SpawnInstances(World& world, AssetId mesh, const PlantLevel& level,
+Result<void> SpawnInstances(World& world, AssetId mesh, const PlantRule& rule,
                             Span<const Transform> places) noexcept {
     auto actor = world.SpawnActorDeferred<Actor>(SpawnParams::At(Transform::Identity()));
     if (!actor) {
@@ -213,15 +191,13 @@ Result<void> SpawnInstances(World& world, AssetId mesh, const PlantLevel& level,
     auto set = world.With<InstancedStaticMeshComponent>(
         component.Value(), [&](InstancedStaticMeshComponent& value) noexcept -> Result<void> {
             value.SetMobility(ComponentMobility::Static);
-            value.SetCastShadow(level.castsShadow);
             value.SetAffectDistanceFieldLighting(false);
             value.SetAffectDynamicIndirectLighting(false);
             value.SetVisibleInRayTracing(false);
             value.SetReceivesDecals(false);
             value.SetGenerateOverlapEvents(false);
             value.SetCanEverAffectNavigation(false);
-            value.SetInstanceMinDrawDistance(level.from);
-            value.SetCullDistances(level.fade, level.to);
+            value.SetCullDistances(rule.fade, rule.end);
             if (auto off = value.SetDisableCollision(true); !off) {
                 return off;
             }
@@ -433,51 +409,44 @@ Result<void> ValleyShowcase::Plant(World& world, const ValleyPlants& plants) noe
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
+    char text[48];
+    FixedStringBuilder name{Span<char>(text)};
+    if (!name.TryAppendFormat("SM_{}", plants.Name())) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    auto mesh = FindAsset("Meshes", name.View());
+    if (!mesh) {
+        return Result<void>::Failure(mesh.Error());
+    }
+
+    const auto zoneOf = [](double at) noexcept {
+        const double side = SkyCarrierValleyExtent * CentimetersPerMeter;
+        return math::Clamp(static_cast<int32>((at / side + 0.5) * PlantZones), 0, PlantZones - 1);
+    };
     uint32 components = 0;
     Array<Transform> places(allocator_);
-    for (const PlantLevel& level : rule->levels) {
-        char text[48];
-        FixedStringBuilder name{Span<char>(text)};
-        if (!name.TryAppendFormat("SM_{}_{}", plants.Name(), level.mesh)) {
-            return Result<void>::Failure(ErrorCode::CapacityExceeded);
-        }
-
-        auto mesh = FindAsset("Meshes", name.View());
-        if (!mesh) {
-            return Result<void>::Failure(mesh.Error());
-        }
-
-        const double zone = SkyCarrierValleyExtent * CentimetersPerMeter / level.zones;
-        const auto zoneOf = [&](double at) noexcept {
-            return math::Clamp(
-                static_cast<int32>((at + SkyCarrierValleyExtent * CentimetersPerMeter * 0.5) /
-                                   zone),
-                0, level.zones - 1);
-        };
-        for (int32 wanted = 0; wanted < level.zones * level.zones; ++wanted) {
-            places.Clear();
-            for (const Transform& place : plants.places) {
-                if (zoneOf(place.translation.y) * level.zones + zoneOf(place.translation.x) !=
-                    wanted) {
-                    continue;
-                }
-
-                if (auto added = places.TryPushBack(place); !added) {
-                    return added;
-                }
+    for (int32 wanted = 0; wanted < PlantZones * PlantZones; ++wanted) {
+        places.Clear();
+        for (const Transform& place : plants.places) {
+            if (zoneOf(place.translation.y) * PlantZones + zoneOf(place.translation.x) != wanted) {
+                continue;
             }
 
-            for (usize first = 0; first < places.Size(); first += MaxInstances) {
-                const usize count = math::Min(MaxInstances, places.Size() - first);
-                if (auto spawned =
-                        SpawnInstances(world, mesh.Value(), level,
-                                       Span<const Transform>(places.Data() + first, count));
-                    !spawned) {
-                    return spawned;
-                }
-
-                ++components;
+            if (auto added = places.TryPushBack(place); !added) {
+                return added;
             }
+        }
+
+        for (usize first = 0; first < places.Size(); first += MaxInstances) {
+            const usize count = math::Min(MaxInstances, places.Size() - first);
+            if (auto spawned = SpawnInstances(world, mesh.Value(), *rule,
+                                              Span<const Transform>(places.Data() + first, count));
+                !spawned) {
+                return spawned;
+            }
+
+            ++components;
         }
     }
 

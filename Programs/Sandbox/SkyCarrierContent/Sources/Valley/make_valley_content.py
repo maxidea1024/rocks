@@ -10,8 +10,10 @@ Needs:   numpy, Pillow, the meshes and pictures of valley_trees.py and valley_sm
          the Debug build of this repository).
 """
 import json
+import math
 import os
 import pathlib
+import re
 import shutil
 import struct
 import subprocess
@@ -162,6 +164,9 @@ GRASS = {  # blades, radius of the roots, heights, width (metres), how far they 
 
 # --- import ---------------------------------------------------------------------------------------------------------
 
+PEBBLES = {"SM_StoneA_1": (26., (.05, .22)), "SM_StoneD_1": (34., (.04, .20)), "SM_StoneF_1": (20., (.05, .26))}  # tufts per 100 m2, scale
+
+
 def run(args):
     done = subprocess.run([TOOL, *args, f"--project={PROJECT}"], cwd=REPO, capture_output=True, text=True, encoding="utf-8")
     if done.returncode:
@@ -203,14 +208,40 @@ def surfaces():
     return made
 
 
-def surface_of(mesh, slot):
-    """The material instance for a slot of SM_<kind><variant>_<level>."""
-    _, kind, level = mesh.split("_"); kind = kind[:-1] if kind != "Log" else kind
+def surface_of(name, level, slot):
+    """The material instance for a slot of level <level> of the plant <name>, a kind and its variant (FirA)."""
+    kind = name if name == "Log" else name[:-1]
     if slot in ("Stone1", "Stone2", "Log"):
         return f"MI_{slot}"
     if slot in ("Small", "SmallFar"):
         return f"MI_Plants_{level}"
     return f"MI_{kind}_Far" if slot == "Far" else f"MI_{kind}_{slot}_{level}"
+
+
+# What a plant looks like from afar: the distance (metres) at which each further level takes over for a plant of its natural size, and
+# whether the last level drops shadows. The renderer picks a level for every plant by its size on the screen, so a small one changes nearer.
+PLANTS = {"Fir": ((65, 250), True), "Broad": ((65, 250), True), "Small": ((40, 148), True), "Sapling": ((40, 148), True), "Bush": ((38,), True),
+          "Stone": ((62,), True), "Log": ((62,), True), "Reed": ((45,), False), "Bloom": ((16,), False), "Fern": ((16,), False)}
+# Half of the angle the glide sees from the top of the screen to its bottom (65 degrees across, 16:9).
+HALF_VIEW = math.tan(math.radians(65 / 2)) * 9 / 16
+
+
+def screen_size(glb, metres):
+    """The part of the screen height that the bounds of a mesh cover from this far."""
+    data = glb.read_bytes(); accessors = (head := json.loads(data[20:20 + struct.unpack("<I", data[12:16])[0]]))["accessors"]
+    boxes = [accessors[p["attributes"]["POSITION"]] for m in head["meshes"] for p in m["primitives"]]
+    size = [max(b["max"][i] for b in boxes) - min(b["min"][i] for b in boxes) for i in range(3)]
+    return math.hypot(*size) / (2 * metres * HALF_VIEW)
+
+
+def renamed(glb, names):
+    """A copy of the file with other material names: a further level with its own material needs its own slot."""
+    data = glb.read_bytes(); length = struct.unpack("<I", data[12:16])[0]; head = json.loads(data[20:20 + length])
+    for material in head["materials"]:
+        material["name"] = names[material["name"]]
+    text = json.dumps(head).encode(); text += b" " * (-len(text) % 4); rest = data[20 + length:]
+    path = OUT / "Lods" / glb.name; path.parent.mkdir(exist_ok=True)
+    path.write_bytes(data[:8] + struct.pack("<I", 20 + len(text) + len(rest)) + struct.pack("<I4s", len(text), b"JSON") + text + rest); return path
 
 
 def imports(only):
@@ -233,6 +264,38 @@ def imports(only):
              ["asset-set", path, *[f"materialSlots[{i}].material={ROOT}/Materials/{m}" for i, m in enumerate(materials)], "sourceLods[0].build.generateLightmapUVs=false"],
              *(["asset-delete", f"{path}_Material_{i}"] for i in range(len(materials))))
 
+    def plant(name):
+        """SM_<name> with every level as a LOD of the one mesh."""
+        path = f"{ROOT}/Meshes/SM_{name}"
+        if only not in path:
+            return
+        kind = name if name == "Log" else name[:-1]; distances, shaded = PLANTS[kind]
+        levels = [OUT / f"SM_{name}_{i}.glb" for i in range(len(distances) + 1)]
+        # The materials in the order the import adds their slots: a level with another material brings a slot of its own.
+        materials, files = {}, []
+        for i, glb in enumerate(levels):
+            wanted = {slot: surface_of(name, i, slot) for slot in slots(glb)}
+            names = {slot: slot if materials.get(slot, m) == m else f"{slot}{i}" for slot, m in wanted.items()}
+            materials |= {names[slot]: m for slot, m in wanted.items()}
+            files.append(renamed(glb, names) if any(a != b for a, b in names.items()) else glb)
+        fresh(path)
+        run(["asset-import", path, relative(files[0]), f"--asset-id={asset_id('SM_' + name)}"])
+        for i, glb in enumerate(files[1:], 1):
+            run(["asset-import-lod", path, str(i), relative(glb)])
+        values = ["autoComputeLodScreenSize=false", "sourceLods[0].screenSize.defaultValue=1"]
+        values += [f"sourceLods[{i}].screenSize.defaultValue={screen_size(levels[0], d):.4f}" for i, d in enumerate(distances, 1)]
+        values += [f"sourceLods[{i}].build.generateLightmapUVs=false" for i in range(len(levels))]
+        values += [f"materialSlots[{i}].material={ROOT}/Materials/{m}" for i, m in enumerate(materials.values())]
+        if not shaded:
+            info = run(["asset-info", path, "--all"]); last = len(levels) - 1
+            entries = re.findall(rf"^sectionInfo\[(\d+)\]\.lod={last}\r?$", info, re.M)
+            if not entries:
+                sys.exit(f"make_valley_content.py: {path} has no section values for LOD {last}")
+            values += [f"sectionInfo[{entry}].info.castShadow=false" for entry in entries]
+        run(["asset-set", path, *values])
+        for i in range(len(slots(levels[0]))):
+            run(["asset-delete", f"{path}_Material_{i}"])
+
     for sheet in sorted(SHEETS.glob("T_*.png")):
         name = sheet.stem
         options = MASK if name == "T_ValleyWater_M" else NORMAL if name.endswith("_N") else CUT if any(p in name for p in ("Leaf", "Far", "Plants")) else []
@@ -248,13 +311,15 @@ def imports(only):
         step(f"{ROOT}/Materials/{name}", ["asset-import", f"{ROOT}/Materials/{name}", relative(SOURCES / f"Materials/{name}.rmaterial"), f"--asset-id={asset_id(name)}"])
     for name, (parent, *values) in surfaces().items():
         step(f"{ROOT}/Materials/{name}", instance(name, parent, *values))
-    for glb in sorted(OUT.glob("SM_*_[012].glb")):
-        mesh(glb.stem, [surface_of(glb.stem, slot) for slot in slots(glb)])
+    for glb in sorted(OUT.glob("SM_*_0.glb")):
+        plant(glb.stem.split("_")[1])
+    for name in PEBBLES:
+        mesh(name, [surface_of(name.split("_")[1], 1, slot) for slot in slots(OUT / f"{name}.glb")])
     for name in GRASS:
         mesh(name, ["M_ValleyBlade"])
     mesh("SM_ValleyFar", ["M_ValleyFar"]); mesh("SM_ValleyWater", ["M_ValleyWater"])
     for grass, parts in (("Meadow", [(m, density, fade, scale) for m, (_, density, fade, scale) in GRASS.items()]),
-                         ("Pebbles", [("SM_StoneA_1", 26., (7000., 10000.), (.05, .22)), ("SM_StoneD_1", 34., (7000., 10000.), (.04, .20)), ("SM_StoneF_1", 20., (7000., 10000.), (.05, .26))])):
+                         ("Pebbles", [(m, density, (7000., 10000.), scale) for m, (density, scale) in PEBBLES.items()])):
         values = []
         for i, (m, density, fade, scale) in enumerate(parts):
             p = f"varieties[{i}]"
