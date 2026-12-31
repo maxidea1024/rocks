@@ -810,6 +810,272 @@ TEST(ShaderWorkerChannel_ReportsCrashAndAssert) {
     }
 }
 
+// 죽은 워커의 묶음을 다시 하는 시험(16.8절 SSD114)의 job이다. 형식 정의를 넣지 않으므로 도구
+// 저장소가 없어도 모든 job이 ToolError로 끝난다. marker는 worker_test_marker의 이름이고 nullptr이면
+// 평범한 job이다.
+bool AddMarkedJob(RequestBuilder& builder, const char* marker) noexcept {
+    return builder.AddJob(ShaderWorkerJobKind::Compile, "TestFormat", ShaderStageCompute,
+                          marker != nullptr ? marker : "void main() {}\n");
+}
+
+// 진행 줄의 순계수다. 버린 줄을 뺀다.
+struct ProgressCount {
+    static void Job(void* context, uint32) noexcept {
+        ++static_cast<ProgressCount*>(context)->reported;
+    }
+
+    static void Dropped(void* context, uint32 count) noexcept {
+        auto& self = *static_cast<ProgressCount*>(context);
+        self.reported -= count;
+        self.dropped += count;
+        if (self.cancel != nullptr) {
+            self.cancel->Cancel();
+        }
+    }
+
+    ShaderWorkerProgress Sink() noexcept {
+        ShaderWorkerProgress progress;
+        progress.job = &Job;
+        progress.dropped = &Dropped;
+        progress.context = this;
+        return progress;
+    }
+
+    uint32 reported = 0;
+    uint32 dropped = 0;
+    CancelSource* cancel = nullptr;
+};
+
+bool RunCounted(ChannelCase& test, RequestBuilder& builder, ProgressCount& count,
+                const CancelToken& cancel = {}) noexcept {
+    Array<uint8> bytes(TestAllocator());
+    if (!builder.Encode(bytes)) {
+        return false;
+    }
+
+    ShaderWorkerTicket ticket;
+    ticket.request = bytes.View();
+    ticket.out = &test.result;
+    ticket.progress = count.Sink();
+    ticket.cancel = cancel;
+    test.channel.Post(ticket);
+    ShaderWorkerChannel::Wait(ticket);
+    return true;
+}
+
+// 실패 목록이 expected(오름차순이 아니어도 된다)와 같은가다.
+bool FailedJobsAre(const ShaderWorkerBatchResult& result,
+                   std::initializer_list<uint32> expected) noexcept {
+    if (result.failures.Size() != expected.size()) {
+        return false;
+    }
+
+    for (const uint32 job : expected) {
+        bool found = false;
+        for (const ShaderWorkerJobFailure& failure : result.failures) {
+            found = found || failure.job == job;
+        }
+
+        if (!found) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool AsksForRebuild(const String& diagnostics) noexcept {
+    return diagnostics.View().Contains("rebuild", StringComparison::CaseSensitive);
+}
+
+// 한 job이 워커를 죽이면 그 job만 실패한다. 종료 코드 3으로 죽어도 버전 불일치로 알리지 않는다.
+TEST(ShaderWorkerChannel_FindsTheJobThatKillsTheWorker) {
+    ChannelCase test;
+    bool ready = false;
+    if (!test.Make("workersuspect", true, ready)) {
+        SkipWithoutWorker("ShaderWorkerChannel_FindsTheJobThatKillsTheWorker");
+        return;
+    }
+
+    REQUIRE(ready);
+    constexpr uint32 JobCount = 5;
+    constexpr uint32 Culprit = 2;
+    uint32 started = 0;
+    for (const char* marker : {worker_test_marker::Crash, worker_test_marker::Abort}) {
+        RequestBuilder batch;
+        for (uint32 job = 0; job < JobCount; ++job) {
+            REQUIRE(AddMarkedJob(batch, job == Culprit ? marker : nullptr));
+        }
+
+        ProgressCount count;
+        REQUIRE(RunCounted(test, batch, count));
+        if (test.result.outcome != ShaderWorkerBatchOutcome::Completed) {
+            PrintResult(marker, test.result);
+        }
+
+        REQUIRE(test.result.outcome == ShaderWorkerBatchOutcome::Completed);
+        REQUIRE(test.result.response.jobs.Size() == JobCount);
+        REQUIRE(FailedJobsAre(test.result, {Culprit}));
+        const ShaderWorkerJobFailure& failure = test.result.failures[0];
+        CHECK(failure.exit.code != 0 && !failure.diagnostics.IsEmpty() &&
+              !AsksForRebuild(failure.diagnostics));
+        CHECK(test.result.recovered.IsEmpty());
+        // 나머지 job은 자기 결과를 받는다(이 형식은 없다는 진단).
+        for (uint32 job = 0; job < JobCount; ++job) {
+            const ShaderWorkerJobResult& result = test.result.response.jobs[job];
+            CHECK(result.status == ShaderWorkerJobStatus::ToolError);
+            CHECK(result.diagnostics.View().Contains(
+                      "TestFormat", StringComparison::CaseSensitive) == (job != Culprit));
+        }
+
+        // 첫 실행의 두 줄을 버리고 나머지 넷만 센다.
+        CHECK(count.reported == JobCount - 1 && count.dropped == Culprit &&
+              test.result.reportedJobs == count.reported);
+        // 묶음, 혼자, 나머지의 워커 셋이다. 나머지를 한 워커는 다음 묶음이 이어 쓴다.
+        started += started == 0 ? 3u : 2u;
+        CHECK(test.channel.WorkersStarted() == started);
+    }
+}
+
+// 여러 job이 죽여도 그 job들만 실패한다(횟수 상한이 없다). 첫 job과 마지막 job도 든다.
+TEST(ShaderWorkerChannel_FindsEveryJobThatKillsTheWorker) {
+    ChannelCase test;
+    bool ready = false;
+    if (!test.Make("workersuspects", true, ready)) {
+        SkipWithoutWorker("ShaderWorkerChannel_FindsEveryJobThatKillsTheWorker");
+        return;
+    }
+
+    REQUIRE(ready);
+    constexpr uint32 JobCount = 12;
+    RequestBuilder batch;
+    for (uint32 job = 0; job < JobCount; ++job) {
+        const bool culprit = job == 0 || job == 3 || job == 4 || job == JobCount - 1;
+        REQUIRE(AddMarkedJob(batch, culprit ? worker_test_marker::Crash : nullptr));
+    }
+
+    ProgressCount count;
+    REQUIRE(RunCounted(test, batch, count));
+    REQUIRE(test.result.outcome == ShaderWorkerBatchOutcome::Completed);
+    CHECK(FailedJobsAre(test.result, {0, 3, 4, JobCount - 1}));
+    CHECK(count.reported == JobCount - 4 && test.result.reportedJobs == count.reported);
+
+    // 모든 job이 죽이면 성공한 결과 없이 모두 실패다.
+    RequestBuilder all;
+    REQUIRE(AddMarkedJob(all, worker_test_marker::Crash));
+    REQUIRE(AddMarkedJob(all, worker_test_marker::Crash));
+    ProgressCount none;
+    REQUIRE(RunCounted(test, all, none));
+    CHECK(test.result.outcome == ShaderWorkerBatchOutcome::Completed);
+    CHECK(FailedJobsAre(test.result, {0, 1}));
+    CHECK(none.reported == 0 && test.result.reportedJobs == 0);
+}
+
+// 묶음에서만 죽는 job은 혼자 다시 해서 결과를 받는다.
+TEST(ShaderWorkerChannel_RecoversTheJobThatOnlyDiesInABatch) {
+    ChannelCase test;
+    bool ready = false;
+    if (!test.Make("workerrecover", true, ready)) {
+        SkipWithoutWorker("ShaderWorkerChannel_RecoversTheJobThatOnlyDiesInABatch");
+        return;
+    }
+
+    REQUIRE(ready);
+    RequestBuilder batch;
+    REQUIRE(AddMarkedJob(batch, nullptr));
+    REQUIRE(AddMarkedJob(batch, worker_test_marker::CrashInBatch));
+    REQUIRE(AddMarkedJob(batch, nullptr));
+    ProgressCount count;
+    REQUIRE(RunCounted(test, batch, count));
+    REQUIRE(test.result.outcome == ShaderWorkerBatchOutcome::Completed);
+    CHECK(test.result.failures.IsEmpty());
+    REQUIRE(test.result.recovered.Size() == 1);
+    CHECK(test.result.recovered[0] == 1);
+    CHECK(count.reported == 3 && test.result.reportedJobs == 3);
+    for (const ShaderWorkerJobResult& result : test.result.response.jobs) {
+        CHECK(result.diagnostics.View().Contains("TestFormat", StringComparison::CaseSensitive));
+    }
+
+    // 혼자 한 워커가 나머지도 한다.
+    CHECK(test.channel.WorkersStarted() == 2);
+}
+
+// 하던 job 없이 죽으면 아무도 의심하지 않고 묶음 전체를 한 번만 다시 한다.
+TEST(ShaderWorkerChannel_RepeatsTheBatchOnceWithoutASuspect) {
+    struct Expected {
+        const char* marker;
+        ShaderWorkerBatchOutcome outcome;
+        // 표지가 든 묶음까지 띄운 워커 수다.
+        uint32 workers;
+        // 그 묶음 뒤에 보낸 평범한 묶음까지 띄운 워커 수다.
+        uint32 workersAfter;
+    };
+
+    const Expected expectations[] = {
+        {worker_test_marker::CrashAfterJobsOnce, ShaderWorkerBatchOutcome::Completed, 2, 2},
+        // 묶음은 이미 끝났다. 다음 묶음이 죽은 워커를 만난다.
+        {worker_test_marker::CrashAfterBatchOnce, ShaderWorkerBatchOutcome::Completed, 1, 2},
+        {worker_test_marker::CrashBeforeJobs, ShaderWorkerBatchOutcome::WorkerExited, 2, 3}};
+    for (const Expected& expected : expectations) {
+        ChannelCase test;
+        bool ready = false;
+        if (!test.Make("workerwhole", true, ready)) {
+            SkipWithoutWorker("ShaderWorkerChannel_RepeatsTheBatchOnceWithoutASuspect");
+            return;
+        }
+
+        REQUIRE(ready);
+        RequestBuilder batch;
+        REQUIRE(AddMarkedJob(batch, nullptr));
+        REQUIRE(AddMarkedJob(batch, expected.marker));
+        ProgressCount count;
+        REQUIRE(RunCounted(test, batch, count));
+        if (test.result.outcome != expected.outcome) {
+            PrintResult(expected.marker, test.result);
+        }
+
+        CHECK(test.result.outcome == expected.outcome);
+        CHECK(test.result.failures.IsEmpty() && test.result.recovered.IsEmpty());
+        const bool completed = expected.outcome == ShaderWorkerBatchOutcome::Completed;
+        CHECK(count.reported == (completed ? 2u : 0u) &&
+              test.result.reportedJobs == count.reported);
+        CHECK(completed || !AsksForRebuild(test.result.diagnostics));
+        CHECK(test.channel.WorkersStarted() == expected.workers);
+
+        RequestBuilder plain;
+        REQUIRE(AddMarkedJob(plain, nullptr));
+        ProgressCount after;
+        REQUIRE(RunCounted(test, plain, after));
+        CHECK(test.result.outcome == ShaderWorkerBatchOutcome::Completed &&
+              test.result.failures.IsEmpty() && after.reported == 1);
+        CHECK(test.channel.WorkersStarted() == expected.workersAfter);
+    }
+}
+
+// 다시 하는 동안의 취소도 묶음을 Cancelled로 끝낸다. 첫 실행의 줄을 버릴 때 취소하므로 다시 하는
+// 실행은 워커를 띄우지 않는다.
+TEST(ShaderWorkerChannel_CancelsTheRepeatedBatch) {
+    ChannelCase test;
+    bool ready = false;
+    if (!test.Make("workerrepeatcancel", true, ready)) {
+        SkipWithoutWorker("ShaderWorkerChannel_CancelsTheRepeatedBatch");
+        return;
+    }
+
+    REQUIRE(ready);
+    auto source = CancelSource::Create(TestAllocator());
+    REQUIRE(source);
+    RequestBuilder batch;
+    REQUIRE(AddMarkedJob(batch, nullptr));
+    REQUIRE(AddMarkedJob(batch, worker_test_marker::Crash));
+    ProgressCount count;
+    count.cancel = &source.Value();
+    REQUIRE(RunCounted(test, batch, count, source.Value().Token()));
+    CHECK(test.result.outcome == ShaderWorkerBatchOutcome::Cancelled);
+    CHECK(count.reported == 0 && test.result.reportedJobs == 0);
+    CHECK(test.channel.WorkersStarted() == 1);
+}
+
 TEST(ShaderWorkerChannel_ParentDeathEndsWorkerAndGrandchild) {
     REQUIRE(ParentProbeRegistered);
     char worker[ChannelPathBytes];

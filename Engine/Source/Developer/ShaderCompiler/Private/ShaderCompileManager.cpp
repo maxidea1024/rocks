@@ -32,6 +32,8 @@ constexpr LogCategory LogShaderCompileManager{"ShaderCompiler"};
 constexpr usize MaxManagerPathBytes = 4096;
 // 백분율 분모다.
 constexpr uint32 PercentDenominator = 100;
+// 죽은 워커의 job 진단 버퍼다(진입점·형식 이름과 종료 코드).
+constexpr usize WorkerFailureDetailBytes = 512;
 // u32 10진 자릿수 상한이다.
 constexpr usize MaxPidDigits = 10;
 
@@ -112,6 +114,7 @@ bool HasSystemTool(const ShaderFormatDefinition& format) noexcept {
 }
 
 void ProvisionalJob(void* context, uint32) noexcept;
+void ProvisionalDropped(void* context, uint32 count) noexcept;
 
 } // namespace compile_manager_detail
 
@@ -575,6 +578,12 @@ public:
         (void)AtomicFetchAdd(&state_.provisional, 1u);
         (void)provisional_.FetchAdd<MemoryOrder::AcquireRelease>(1u);
         Report();
+    }
+
+    // 죽은 워커의 잠정 값을 뺀다(그 job들은 다시 한다 — 16.8절 SSD114).
+    void DropProvisional(uint32 count) noexcept {
+        (void)AtomicFetchSub(&state_.provisional, static_cast<uint64>(count));
+        (void)provisional_.FetchSub<MemoryOrder::AcquireRelease>(static_cast<uint64>(count));
     }
 
 private:
@@ -1093,6 +1102,7 @@ private:
             batch->ticket.request = batch->request.View();
             batch->ticket.out = &batch->result;
             batch->ticket.progress.job = &ProvisionalJob;
+            batch->ticket.progress.dropped = &ProvisionalDropped;
             batch->ticket.progress.context = this;
             batch->ticket.cancel = control_.cancel;
             (void)tickets.TryPushBack(&batch->ticket);
@@ -1203,8 +1213,24 @@ private:
             return;
         }
 
+        LogRecovered(batch);
         for (usize item = 0; item < batch.jobs.Size(); ++item) {
             const usize index = batch.jobs[item];
+            if (const ShaderWorkerJobFailure* failure = FailureOf(result, item)) {
+                char detail[WorkerFailureDetailBytes];
+                const ShaderCompileJob& failed = jobs_[index];
+                const StringView format = failed.format->definition.Id();
+                // 길면 snprintf가 끝을 잘라 준다(이름이 먼저 온다).
+                snprintf(detail, sizeof(detail),
+                         "while compiling %.*s for %.*s, exit kind %u code %u",
+                         static_cast<int>(failed.entryPoint.ByteCount()), failed.entryPoint.Data(),
+                         static_cast<int>(format.ByteCount()), format.Data(),
+                         static_cast<unsigned>(failure->exit.kind), failure->exit.code);
+                Fail(index, ShaderCompileStatus::WorkerFailed, failure->diagnostics.View(),
+                     StringView(detail));
+                continue;
+            }
+
             const ShaderWorkerJobResult& job = result.response.jobs[item];
             out_[index].compileNanoseconds = job.compileNanoseconds;
             if (job.status != ShaderWorkerJobStatus::Success) {
@@ -1243,6 +1269,38 @@ private:
             }
 
             Count(index);
+        }
+    }
+
+    // 혼자 다시 해도 워커가 죽은 job이면 그 실패다.
+    static const ShaderWorkerJobFailure* FailureOf(const ShaderWorkerBatchResult& result,
+                                                   usize item) noexcept {
+        for (const ShaderWorkerJobFailure& failure : result.failures) {
+            if (failure.job == item) {
+                return &failure;
+            }
+        }
+
+        return nullptr;
+    }
+
+    // 묶음에서는 워커가 죽고 혼자서는 성공한 job을 알린다(16.8절 SSD114). 앞 job이 망가뜨린 메모리
+    // 때문에 죽었을 수 있으므로 묶음에 든 이름을 순서대로 적는다.
+    void LogRecovered(const Batch& batch) const noexcept {
+        for (const uint32 item : batch.result.recovered) {
+            String names(state_.allocator);
+            for (const usize index : batch.jobs) {
+                if ((!names.IsEmpty() && !names.TryAppend(", ")) ||
+                    !names.TryAppend(jobs_[index].entryPoint)) {
+                    break;
+                }
+            }
+
+            const ShaderCompileJob& job = jobs_[batch.jobs[item]];
+            Log::Warning(LogShaderCompileManager,
+                         "ShaderCompileWorker ended while compiling {Shader} for {Format}; the "
+                         "retry succeeded. Shaders in the batch: {Names}",
+                         job.entryPoint, job.format->definition.Id(), names.View());
         }
     }
 
@@ -1421,6 +1479,10 @@ private:
 
 void ProvisionalJob(void* context, uint32) noexcept {
     static_cast<Session*>(context)->Provisional();
+}
+
+void ProvisionalDropped(void* context, uint32 count) noexcept {
+    static_cast<Session*>(context)->DropProvisional(count);
 }
 
 } // namespace compile_manager_detail

@@ -30,6 +30,30 @@ constexpr StringView DonePrefix("done ");
 constexpr StringView HeldPrefix("held ");
 constexpr StringView ChildPrefix("child ");
 constexpr StringView JobPrefix("job ");
+constexpr StringView StartPrefix("start ");
+constexpr StringView FailPrefix("fail ");
+// 의심 job이 없다는 번호다.
+constexpr uint32 NoJob = NumericLimits<uint32>::Max();
+
+// 워커 하나가 묶음을 하는 동안 받은 줄로 아는 것이다(16.8절 SSD114).
+struct RunTrace {
+    // 시작했지만 끝났다고 알리지 않은 job이다(그 실행의 요청 안 번호).
+    uint32 running = NoJob;
+    bool anyStarted = false;
+    // 뜻한 종료라고 알린 코드다(`fail <code>`).
+    bool announced = false;
+    uint32 code = 0;
+};
+
+// 워커가 끝난 뒤 묶음을 어떻게 할지다.
+enum class WorkerDeath : uint8 {
+    // 하던 job이 있다: 그 job을 떼어 혼자 다시 한다.
+    Suspect,
+    // 하던 job이 없거나 파일이 잠긴 경우다: 전체를 한 번 다시 한다.
+    Whole,
+    // 어느 job이든 같은 결과다(버전 불일치·잘못된 인자).
+    Final
+};
 
 bool ParseNumber(StringView text, uint32& value) noexcept {
     if (text.IsEmpty() || text.ByteCount() >= NumberBytes) {
@@ -50,6 +74,29 @@ bool ParseNumber(StringView text, uint32& value) noexcept {
     }
 
     value = static_cast<uint32>(parsed);
+    return true;
+}
+
+// `<seq> <index>`를 읽는다.
+bool ParsePair(StringView text, uint32& sequence, uint32& index) noexcept {
+    StringView first;
+    StringView second;
+    return text.Split(" ", first, second, StringComparison::CaseSensitive) &&
+           ParseNumber(first, sequence) && ParseNumber(second, index);
+}
+
+// 채널이 다시 할 수 있는 요청이다: 시험 hook이 없는 Compile 묶음(도구 조회는 job이 없다).
+bool IsRepeatable(const ShaderWorkerRequest& request) noexcept {
+    if (request.kind != ShaderWorkerRequestKind::Compile || request.jobs.IsEmpty()) {
+        return false;
+    }
+
+    for (const ShaderWorkerJob& job : request.jobs) {
+        if (job.kind != ShaderWorkerJobKind::Compile) {
+            return false;
+        }
+    }
+
     return true;
 }
 
@@ -77,6 +124,7 @@ struct ShaderWorkerChannel::State {
     platform::Process process;
     uint32 sequence = 0;
     Array<char> line;
+    worker_channel_detail::RunTrace trace;
     // 띄운 워커 수다(다른 스레드가 읽는다 — 원자).
     uint32 started = 0;
 
@@ -171,6 +219,51 @@ struct ShaderWorkerChannel::State {
         return true;
     }
 
+    // 워커가 뜻하고 끝낸 것인지다. `fail` 줄이 근거다. 이 줄을 모르는 옛 워커는 첫 요청에서 버전
+    // 불일치나 인자 오류로 끝나므로, 아무 job도 시작하지 않은 그 두 코드도 받아들인다.
+    bool EndedOnPurpose(const platform::ProcessExit& exit) const noexcept {
+        if (exit.kind != platform::ProcessExitKind::Exited) {
+            return false;
+        }
+
+        if (exit.code == static_cast<uint32>(ShaderWorkerExit::Success)) {
+            return true;
+        }
+
+        if (trace.announced) {
+            return trace.code == exit.code;
+        }
+
+        return !trace.anyStarted &&
+               (exit.code == static_cast<uint32>(ShaderWorkerExit::BadMessageVersion) ||
+                exit.code == static_cast<uint32>(ShaderWorkerExit::BadArguments));
+    }
+
+    worker_channel_detail::WorkerDeath
+    ClassifyDeath(const platform::ProcessExit& exit) const noexcept {
+        using namespace worker_channel_detail;
+        if (EndedOnPurpose(exit)) {
+            switch (static_cast<ShaderWorkerExit>(exit.code)) {
+            case ShaderWorkerExit::Success:
+            case ShaderWorkerExit::GeneralFailure:
+            case ShaderWorkerExit::OutOfMemory:
+                break;
+            case ShaderWorkerExit::BadInputFile:
+            case ShaderWorkerExit::CannotDeleteInput:
+            case ShaderWorkerExit::CannotSaveOutput:
+                return WorkerDeath::Whole;
+            case ShaderWorkerExit::BadMessageVersion:
+            case ShaderWorkerExit::BadFormatVersion:
+            case ShaderWorkerExit::BadToolTable:
+            case ShaderWorkerExit::BadArguments:
+            case ShaderWorkerExit::BadToolchain:
+                return WorkerDeath::Final;
+            }
+        }
+
+        return trace.running != NoJob ? WorkerDeath::Suspect : WorkerDeath::Whole;
+    }
+
     // 워커가 끝났다(EOF·강제 종료). 종료를 회수해 보고하고 다음 묶음에서 다시 띄운다.
     void WorkerEnded(ShaderWorkerBatchResult& out, const char* input) noexcept {
         (void)process.Wait();
@@ -181,7 +274,7 @@ struct ShaderWorkerChannel::State {
         out.exit = exit;
         out.diagnostics.Clear();
         (void)out.diagnostics.TryAppend(
-            exit.kind == platform::ProcessExitKind::Exited
+            EndedOnPurpose(exit)
                 ? StringView(ShaderWorkerExitDiagnostic(static_cast<int32>(exit.code)))
                 : StringView("ShaderCompileWorker crashed or was terminated"));
         // 워커가 지우기 전에 끝났으면 입력이 남는다(다음 seq와 겹치지 않지만 정리한다).
@@ -271,6 +364,8 @@ struct ShaderWorkerChannel::State {
         out.outcome = ShaderWorkerBatchOutcome::ChannelFailed;
         out.diagnostics.Clear();
         out.children.Clear();
+        out.failures.Clear();
+        out.recovered.Clear();
         out.reportedJobs = 0;
         out.exit = platform::ProcessExit{};
     }
@@ -284,7 +379,203 @@ struct ShaderWorkerChannel::State {
     void Batch(ShaderWorkerBatchResult& out, Span<const uint8> request,
                const ShaderWorkerProgress& progress, const CancelToken& cancel) noexcept {
         using namespace worker_channel_detail;
+        RunOnce(out, request, progress, {}, cancel);
+        if (out.outcome != ShaderWorkerBatchOutcome::WorkerExited ||
+            ClassifyDeath(out.exit) == WorkerDeath::Final) {
+            return;
+        }
+
+        ShaderWorkerRequest whole(allocator);
+        if (DecodeShaderWorkerRequest(request, whole) && IsRepeatable(whole)) {
+            Repeat(out, request, static_cast<uint32>(whole.jobs.Size()), progress, cancel);
+        }
+    }
+
+    // 죽어서 버리는 실행의 진행 줄을 되돌린다.
+    static void DropProgress(ShaderWorkerBatchResult& out,
+                             const ShaderWorkerProgress& progress) noexcept {
+        if (out.reportedJobs != 0 && progress.dropped != nullptr) {
+            progress.dropped(progress.context, out.reportedJobs);
+        }
+
+        out.reportedJobs = 0;
+    }
+
+    // request에서 jobs(오름차순)만 골라 돌린다. 요청을 풀어 나머지를 빼고 다시 싼다.
+    void RunSome(ShaderWorkerBatchResult& out, Span<const uint8> request, Span<const uint32> jobs,
+                 const ShaderWorkerProgress& progress, const CancelToken& cancel) noexcept {
+        ShaderWorkerRequest part(allocator);
+        Array<uint8> bytes(allocator);
+        bool built = static_cast<bool>(DecodeShaderWorkerRequest(request, part));
+        usize kept = jobs.Size();
+        for (usize index = part.jobs.Size(); built && index-- > 0;) {
+            if (kept > 0 && jobs[kept - 1] == index) {
+                --kept;
+            } else {
+                built = static_cast<bool>(part.jobs.TryRemoveAt(index));
+            }
+        }
+
+        if (!built || !EncodeShaderWorkerRequest(part, bytes)) {
+            ResetResult(out);
+            Fail(out, ShaderWorkerBatchOutcome::ChannelFailed,
+                 "cannot build the retry of a shader compile batch");
+            return;
+        }
+
+        RunOnce(out, bytes.View(), progress, jobs, cancel);
+        if (out.outcome == ShaderWorkerBatchOutcome::Completed &&
+            out.response.jobs.Size() != jobs.Size()) {
+            Fail(out, ShaderWorkerBatchOutcome::ChannelFailed,
+                 "the ShaderCompileWorker output does not match the retried batch");
+        }
+    }
+
+    // 다시 하는 묶음이 모은 결과다.
+    struct Gathered {
+        explicit Gathered(Allocator& allocator) noexcept
+            : jobs(allocator), failures(allocator), recovered(allocator) {
+        }
+
+        Array<ShaderWorkerJobResult> jobs;
+        Array<ShaderWorkerJobFailure> failures;
+        Array<uint32> recovered;
+        uint32 reportedJobs = 0;
+    };
+
+    // 의심 job을 혼자 돌린다. 결과나 실패가 정해지면 true다. false면 묶음 전체가 out의 상태로
+    // 끝난다(취소·채널 실패·버전 불일치·할당 실패).
+    bool RunAlone(ShaderWorkerBatchResult& out, Span<const uint8> request, uint32 job,
+                  Gathered& gathered, const ShaderWorkerProgress& progress,
+                  const CancelToken& cancel) noexcept {
+        using namespace worker_channel_detail;
+        // 하던 job 없이 죽으면 한 번 더 한다(그 job 탓인지 알 수 없다).
+        bool again = false;
+        while (true) {
+            RunSome(out, request, Span<const uint32>(&job, 1), progress, cancel);
+            if (out.outcome == ShaderWorkerBatchOutcome::Completed) {
+                gathered.jobs[job] = Move(out.response.jobs[0]);
+                gathered.reportedJobs += out.reportedJobs;
+                out.reportedJobs = 0;
+                return gathered.recovered.TryPushBack(job) || OutOfMemory(out);
+            }
+
+            if (out.outcome != ShaderWorkerBatchOutcome::WorkerExited) {
+                return false;
+            }
+
+            DropProgress(out, progress);
+            const WorkerDeath death = ClassifyDeath(out.exit);
+            if (death == WorkerDeath::Final) {
+                return false;
+            }
+
+            if (death == WorkerDeath::Whole && !again) {
+                again = true;
+                continue;
+            }
+
+            auto failure = gathered.failures.TryEmplaceBack(allocator);
+            ShaderWorkerJobResult& result = gathered.jobs[job];
+            result.status = ShaderWorkerJobStatus::ToolError;
+            if (!failure || !result.diagnostics.TryAssign(out.diagnostics.View())) {
+                return OutOfMemory(out);
+            }
+
+            failure.Value()->job = job;
+            failure.Value()->exit = out.exit;
+            failure.Value()->diagnostics = Move(out.diagnostics);
+            return true;
+        }
+    }
+
+    static bool OutOfMemory(ShaderWorkerBatchResult& out) noexcept {
+        Fail(out, ShaderWorkerBatchOutcome::ChannelFailed,
+             "out of memory while retrying a shader compile batch");
+        return false;
+    }
+
+    // 죽은 워커의 묶음을 다시 한다(16.8절 SSD114). 한 번 죽을 때마다 의심 job 하나가 빠지거나 전체
+    // 재시도 하나를 쓰므로 끝난다. 횟수 상한은 두지 않는다: 상한을 두면 어느 job이 실패하는지가
+    // 채널이 끝나는 순서에 달린다. 앞 실행의 결과(out·trace)에서 시작한다.
+    void Repeat(ShaderWorkerBatchResult& out, Span<const uint8> request, uint32 count,
+                const ShaderWorkerProgress& progress, const CancelToken& cancel) noexcept {
+        using namespace worker_channel_detail;
+        Gathered gathered(allocator);
+        Array<uint32> remaining(allocator);
+        DropProgress(out, progress);
+        for (uint32 job = 0; job < count; ++job) {
+            if (!gathered.jobs.TryEmplaceBack(allocator) || !remaining.TryPushBack(job)) {
+                (void)OutOfMemory(out);
+                return;
+            }
+        }
+
+        bool finished = false;
+        bool wholeRepeated = false;
+        while (!finished) {
+            const WorkerDeath death = ClassifyDeath(out.exit);
+            if (death == WorkerDeath::Final || (death == WorkerDeath::Whole && wholeRepeated)) {
+                break;
+            }
+
+            wholeRepeated = death == WorkerDeath::Whole;
+            if (death == WorkerDeath::Suspect) {
+                const usize suspect = trace.running;
+                if (suspect >= remaining.Size() ||
+                    !RunAlone(out, request, remaining[suspect], gathered, progress, cancel) ||
+                    !remaining.TryRemoveAt(suspect)) {
+                    break;
+                }
+
+                if (remaining.IsEmpty()) {
+                    finished = true;
+                    break;
+                }
+            }
+
+            RunSome(out, request, remaining.View(), progress, cancel);
+            if (out.outcome == ShaderWorkerBatchOutcome::Completed) {
+                for (usize index = 0; index < remaining.Size(); ++index) {
+                    gathered.jobs[remaining[index]] = Move(out.response.jobs[index]);
+                }
+
+                finished = true;
+            } else if (out.outcome != ShaderWorkerBatchOutcome::WorkerExited) {
+                break;
+            } else {
+                DropProgress(out, progress);
+            }
+        }
+
+        out.reportedJobs += gathered.reportedJobs;
+        if (!finished) {
+            // 묶음 전체의 실패다(out의 outcome·exit·diagnostics가 이유다).
+            return;
+        }
+
+        out.outcome = ShaderWorkerBatchOutcome::Completed;
+        out.exit = platform::ProcessExit{};
+        out.diagnostics.Clear();
+        out.response.jobs = Move(gathered.jobs);
+        out.failures = Move(gathered.failures);
+        out.recovered = Move(gathered.recovered);
+    }
+
+    // 요청 하나를 워커 하나에 한 번 맡긴다. jobs는 요청 안의 번호를 맡긴 묶음의 번호로 바꾼다(비면
+    // 그대로다).
+    void RunOnce(ShaderWorkerBatchResult& out, Span<const uint8> request,
+                 const ShaderWorkerProgress& progress, Span<const uint32> jobs,
+                 const CancelToken& cancel) noexcept {
+        using namespace worker_channel_detail;
         ResetResult(out);
+        trace = RunTrace{};
+        if (cancel.IsCancellationRequested()) {
+            Fail(out, ShaderWorkerBatchOutcome::Cancelled,
+                 "the shader compile was cancelled before the worker started the batch");
+            return;
+        }
+
         if (!process.IsStarted() && !StartWorker(out)) {
             return;
         }
@@ -354,20 +645,42 @@ struct ShaderWorkerChannel::State {
 
             // `job <seq> <index>`: 잠정 완료(진행 보고 10.3절).
             if (text.StartsWith(JobPrefix, StringComparison::CaseSensitive)) {
-                const StringView rest = text.SliceBytes(JobPrefix.ByteCount(),
-                                                        text.ByteCount() - JobPrefix.ByteCount());
-                StringView first;
-                StringView second;
                 uint32 index = 0;
-                if (rest.Split(" ", first, second, StringComparison::CaseSensitive) &&
-                    ParseNumber(first, value) && value == current && ParseNumber(second, index)) {
+                if (ParsePair(text.SliceBytes(JobPrefix.ByteCount(),
+                                              text.ByteCount() - JobPrefix.ByteCount()),
+                              value, index) &&
+                    value == current) {
+                    trace.running = NoJob;
                     ++out.reportedJobs;
                     if (progress.job != nullptr) {
-                        progress.job(progress.context, index);
+                        progress.job(progress.context, index < jobs.Size() ? jobs[index] : index);
                     }
 
                     continue;
                 }
+            }
+
+            // `start <seq> <index>`: 워커가 죽으면 의심할 job이다(16.8절 SSD114).
+            if (text.StartsWith(StartPrefix, StringComparison::CaseSensitive)) {
+                uint32 index = 0;
+                if (ParsePair(text.SliceBytes(StartPrefix.ByteCount(),
+                                              text.ByteCount() - StartPrefix.ByteCount()),
+                              value, index) &&
+                    value == current) {
+                    trace.running = index;
+                    trace.anyStarted = true;
+                    continue;
+                }
+            }
+
+            // `fail <code>`: 뜻한 종료다. 뒤이어 EOF가 온다.
+            if (text.StartsWith(FailPrefix, StringComparison::CaseSensitive) &&
+                ParseNumber(text.SliceBytes(FailPrefix.ByteCount(),
+                                            text.ByteCount() - FailPrefix.ByteCount()),
+                            value)) {
+                trace.announced = true;
+                trace.code = value;
+                continue;
             }
 
             if (text.StartsWith(ChildPrefix, StringComparison::CaseSensitive) &&

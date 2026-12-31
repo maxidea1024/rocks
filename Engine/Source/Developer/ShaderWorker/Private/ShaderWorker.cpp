@@ -9,6 +9,7 @@
 #include <Platform/Memory.h>
 #include <Platform/File.h>
 #include <Platform/Process.h>
+#include <Platform/ProcessEntry.h>
 #include <ShaderCompilerCommon/ShaderFormatBackend.h>
 #include <ShaderCompilerCommon/ShaderWorkerProtocol.h>
 #include <ShaderFormatD3D/D3DShaderFormat.h>
@@ -33,7 +34,7 @@ constexpr StringView KeepInputOption("--keep-input");
 constexpr StringView TestHooksOption("--test-hooks");
 // u32 10진 자릿수 상한이다.
 constexpr usize MaxDecimalDigits = 10;
-// "done "·"held "·"child " 뒤 숫자를 붙인 줄의 버퍼다.
+// "done "·"held "·"child "·"start "·"fail " 뒤 숫자를 붙인 줄의 버퍼다.
 constexpr usize ControlReplyBytes = 32;
 // 처리기 임시 디렉터리 이름(<work-dir> 아래, SH1e E1)이다.
 constexpr char ScratchDirectoryName[] = "Backend";
@@ -120,13 +121,21 @@ public:
             uint64 sequence = 0;
             if (!ParseUnsigned(StringView(line, bytes), NumericLimits<uint32>::Max(), sequence)) {
                 Log("invalid control line");
-                return Exit(ShaderWorkerExit::GeneralFailure);
+                return Announce(Exit(ShaderWorkerExit::GeneralFailure));
             }
 
             bool endOfInput = false;
             const int32 code = Batch(static_cast<uint32>(sequence), endOfInput);
-            if (code != Exit(ShaderWorkerExit::Success) || endOfInput) {
+            if (code != Exit(ShaderWorkerExit::Success)) {
+                return Announce(code);
+            }
+
+            if (endOfInput) {
                 return code;
+            }
+
+            if (idleCrash_) {
+                CrashNow();
             }
         }
 
@@ -135,6 +144,59 @@ public:
     }
 
 private:
+    // 뜻한 종료라고 알린다(`fail <code>`, 16.8절 SSD114). 이 줄이 없으면 채널은 충돌로 본다: 외부
+    // 컴파일러의 abort()도 우리 종료 코드와 같은 값으로 끝날 수 있다. 쓰지 못해도 끝낸다.
+    int32 Announce(int32 code) noexcept {
+        (void)Reply("fail", static_cast<uint64>(code));
+        return code;
+    }
+
+    // 시험용 충돌이다(접근 위반).
+    void CrashNow() noexcept {
+        Log("test hook: crash");
+        volatile int32* volatile target = crashTarget_;
+        *target = 1;
+    }
+
+    // --test-hooks 워커가 원문의 표지를 본다.
+    bool HasMarker(const ShaderWorkerJob& job, const char* marker) const noexcept {
+        return arguments_.testHooks && job.kind == ShaderWorkerJobKind::Compile &&
+               job.source.View().Contains(StringView(marker), StringComparison::CaseSensitive);
+    }
+
+    bool AnyMarker(const ShaderWorkerRequest& request, const char* marker) const noexcept {
+        for (const ShaderWorkerJob& job : request.jobs) {
+            if (HasMarker(job, marker)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // 작업 디렉터리에 흔적을 남긴다. 이미 있으면 false다(한 번만 죽는 시험).
+    bool LeaveTrace(const char* name) noexcept {
+        char path[MaxShaderWorkerPathBytes];
+        bool exists = false;
+        platform::File file;
+        return Path(name, path) &&
+               platform::PhysicalFileSystem().FileExists(path, strlen(path), exists) && !exists &&
+               file.Open(path, platform::FileOpenMode::CreateAlways) && file.Close();
+    }
+
+    // job을 시작한 뒤 죽는 시험이다.
+    void CrashForTest(const ShaderWorkerRequest& request, const ShaderWorkerJob& job) noexcept {
+        if (HasMarker(job, worker_test_marker::Abort)) {
+            platform::ExitProcessWithoutTeardown(
+                static_cast<int>(ShaderWorkerExit::BadFormatVersion));
+        }
+
+        if (HasMarker(job, worker_test_marker::Crash) ||
+            (request.jobs.Size() > 1 && HasMarker(job, worker_test_marker::CrashInBatch))) {
+            CrashNow();
+        }
+    }
+
     void OpenLog() noexcept {
         char path[MaxShaderWorkerPathBytes];
         if (Path("worker.log", path)) {
@@ -300,6 +362,10 @@ private:
         if (request.kind == ShaderWorkerRequestKind::ToolQuery) {
             QueryTools(response);
         } else {
+            if (AnyMarker(request, worker_test_marker::CrashBeforeJobs)) {
+                CrashNow();
+            }
+
             for (const ShaderWorkerJob& job : request.jobs) {
                 auto result = response.jobs.TryEmplaceBack(allocator_);
                 if (!result) {
@@ -326,6 +392,12 @@ private:
                     (void)Tools(ignored);
                 }
 
+                // 워커가 죽으면 채널은 시작했는데 끝나지 않은 job을 의심한다(16.8절 SSD114).
+                if (!ReplyPair("start", sequence, response.jobs.Size() - 1)) {
+                    return Exit(ShaderWorkerExit::GeneralFailure);
+                }
+
+                CrashForTest(request, job);
                 const uint64 jobStart = platform::MonotonicNanoseconds();
                 CompileJob(job, *result.Value());
                 result.Value()->compileNanoseconds = platform::MonotonicNanoseconds() - jobStart;
@@ -337,6 +409,13 @@ private:
             }
         }
 
+        if (AnyMarker(request, worker_test_marker::CrashAfterJobsOnce) &&
+            LeaveTrace("test-late-crash")) {
+            CrashNow();
+        }
+
+        idleCrash_ = AnyMarker(request, worker_test_marker::CrashAfterBatchOnce) &&
+                     LeaveTrace("test-idle-crash");
         Array<uint8> output(allocator_);
         if (const Result<void> encoded = EncodeShaderWorkerResponse(response, output); !encoded) {
             Log("cannot encode output");
@@ -595,12 +674,9 @@ private:
         }
 
         switch (job.kind) {
-        case ShaderWorkerJobKind::Crash: {
-            Log("test hook: crash");
-            volatile int32* volatile target = crashTarget_;
-            *target = 1;
+        case ShaderWorkerJobKind::Crash:
+            CrashNow();
             return false;
-        }
         case ShaderWorkerJobKind::Assert:
             Log("test hook: assert");
             platform::Fatal("ShaderCompileWorker test hook assert");
@@ -683,6 +759,8 @@ private:
     bool scratchReady_ = false;
     // Crash hook이 쓰는 주소(null)다.
     int32* crashTarget_ = nullptr;
+    // 이 묶음을 알린 뒤 죽는다(시험 표지 CrashAfterBatchOnce).
+    bool idleCrash_ = false;
 };
 
 } // namespace shader_worker_detail

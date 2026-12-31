@@ -23,6 +23,12 @@
 // 결과에 모은다. 워커가 끝나면(EOF) 종료 종류·코드와 진단으로 그 묶음을 실패로 보고하고 다음
 // 묶음에서 워커를 다시 띄운다.
 //
+// 죽은 워커(16.8절 SSD114): Compile job만 든 묶음이면 채널이 바로 다시 한다. 워커는 job을 시작할 때
+// `start <seq> <index>`, 끝낼 때 `job <seq> <index>`를 쓰므로 시작했는데 끝나지 않은 job이 의심
+// job이다. 그 job만 혼자 다시 하고, 또 죽으면 그 job만 실패(failures)다. 나머지는 따로 다시 한다.
+// 의심 job이 없으면 묶음 전체를 한 번만 다시 한다. 워커가 뜻하고 끝낼 때는 `fail <code>`를 쓴다. 이
+// 줄 없이 끝났으면 종료 코드가 무엇이든 충돌로 본다.
+//
 // 취소(11.1절 SC4 묶음 취소, 진행 보고 PG5): ticket의 token이 꺼낼 때 취소면 워커를 띄우지 않고
 // Cancelled다. 진행 중이면 출력 pipe를 ShaderWorkerCancelPollMilliseconds 시간 제한으로 읽고
 // 사이사이 token을 보며, 취소면 워커(와 자손)를 강제 종료·회수하고 남은 입력·출력 파일을 지운 뒤
@@ -74,9 +80,21 @@ enum class ShaderWorkerBatchOutcome : uint8 {
 ROCKS_SHADERCOMPILER_API const char*
 ShaderWorkerBatchOutcomeName(ShaderWorkerBatchOutcome outcome) noexcept;
 
+// 혼자 다시 해도 워커가 죽은 job 하나다.
+struct ShaderWorkerJobFailure {
+    explicit ShaderWorkerJobFailure(Allocator& allocator) noexcept : diagnostics(allocator) {
+    }
+
+    // 요청 안의 번호다.
+    uint32 job = 0;
+    platform::ProcessExit exit;
+    String diagnostics;
+};
+
 struct ShaderWorkerBatchResult {
     explicit ShaderWorkerBatchResult(Allocator& allocator) noexcept
-        : response(allocator), diagnostics(allocator), children(allocator) {
+        : response(allocator), diagnostics(allocator), children(allocator), failures(allocator),
+          recovered(allocator) {
     }
 
     ShaderWorkerBatchOutcome outcome = ShaderWorkerBatchOutcome::ChannelFailed;
@@ -89,13 +107,20 @@ struct ShaderWorkerBatchResult {
     uint32 workerProcessId = 0;
     // 워커가 알린 자식 PID(`child <pid>`, 시험 hook)다.
     Array<uint32> children;
-    // 받은 job 진행 줄(`job <seq> <index>`) 수다(잠정 완료 — 진행 보고 10.3절).
+    // 받은 job 진행 줄(`job <seq> <index>`) 수다(잠정 완료 — 진행 보고 10.3절). 죽어서 버린 실행의
+    // 줄은 progress.dropped로 빼고 세지 않는다.
     uint32 reportedJobs = 0;
+    // outcome이 Completed여도 여기 든 job은 결과가 없다(응답의 그 자리는 ToolError다).
+    Array<ShaderWorkerJobFailure> failures;
+    // 묶음에서는 워커가 죽었지만 혼자 다시 해서 끝난 job 번호다(결과를 쓴다).
+    Array<uint32> recovered;
 };
 
 // 묶음 하나의 job 진행 줄을 받는 곳이다(채널 스레드가 부른다 — 관리자의 잠정 완료 계수).
 struct ShaderWorkerProgress {
     void (*job)(void* context, uint32 index) noexcept = nullptr;
+    // 앞서 알린 줄 가운데 count개를 버렸다(워커가 죽어 그 job들을 다시 한다). 없어도 된다.
+    void (*dropped)(void* context, uint32 count) noexcept = nullptr;
     void* context = nullptr;
 };
 

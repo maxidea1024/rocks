@@ -934,6 +934,105 @@ TEST(ShaderCompileManager_IsolatesFailingBatch) {
     CHECK(refused.status == ShaderCompileStatus::InvalidJob);
 }
 
+// 묶음에서는 죽고 혼자서는 성공한 job의 Warning을 모은다(16.8절 SSD114).
+class RecoveredLogCapture final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.level == LogLevel::Warning &&
+            event.message.Contains("the retry succeeded", StringComparison::CaseSensitive)) {
+            ++count;
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 count = 0;
+};
+
+// 셰이더가 워커를 죽이면 그 셰이더만 실패하고 이름이 진단에 남는다. 실패 목록과 나머지 결과는 워커
+// 수와 묶음 크기에 상관없이 같다(16.8절 SSD114).
+TEST(ShaderCompileManager_FailsOnlyTheShaderThatKillsTheWorker) {
+    ManagerCase test;
+    const char* skip = nullptr;
+    if (!test.Make("managerculprit", skip)) {
+        if (skip != nullptr) {
+            printf("[SKIP] ShaderCompileManager_FailsOnlyTheShaderThatKillsTheWorker: %s\n", skip);
+        }
+
+        return;
+    }
+
+    constexpr usize ShaderCount = 6;
+    constexpr usize Culprits[] = {1, 4};
+    constexpr usize BatchOnly = 3;
+    char paths[ShaderCount][64];
+    char entries[ShaderCount][32];
+    Array<ShaderCompileJob> jobs(TestAllocator());
+    for (usize index = 0; index < ShaderCount; ++index) {
+        const bool culprit = index == Culprits[0] || index == Culprits[1];
+        const char* marker = culprit              ? worker_test_marker::Crash
+                             : index == BatchOnly ? worker_test_marker::CrashInBatch
+                                                  : "RocksTestWorkerPlain";
+        char source[512];
+        char file[64];
+        snprintf(entries[index], sizeof(entries[index]), "Shader%zuMain", index);
+        snprintf(paths[index], sizeof(paths[index]), "/Project/Culprit%zu.rsf", index);
+        snprintf(file, sizeof(file), "Project/Shaders/Culprit%zu.rsf", index);
+        snprintf(source, sizeof(source),
+                 "static const float %s = %zu.0;\n"
+                 "float4 %s(float4 position : SV_Position) : SV_Target {\n"
+                 "    return position * %s;\n}\n",
+                 marker, index + 1, entries[index], marker);
+        REQUIRE(test.fixture.Write(file, source));
+        ShaderCompileJob job;
+        job.format = &test.vulkan;
+        job.entryPath = paths[index];
+        job.entryPoint = entries[index];
+        job.stage = ShaderStagePixel;
+        job.options = DefaultShaderCompileOptions(test.vulkan.definition);
+        REQUIRE(jobs.TryPushBack(job));
+    }
+
+    for (const uint32 workers : {1u, 3u}) {
+        for (const uint32 batchJobs : {1u, 32u}) {
+            RecoveredLogCapture recovered;
+            LogSystemConfig logConfig;
+            logConfig.mode = LogMode::Manual;
+            LogSystem logs(TestAllocator(), logConfig);
+            REQUIRE(logs.Start());
+            REQUIRE(logs.AddSink(recovered));
+            LogInstallScope installed(logs);
+            char work[32];
+            snprintf(work, sizeof(work), "Work%u-%u", workers, batchJobs);
+            ShaderCompileManagerConfig config = test.Config(work);
+            config.workerCount = workers;
+            config.maxBatchJobs = batchJobs;
+            config.testHooks = true;
+            ShaderCompileManager manager(config);
+            REQUIRE(manager.Start());
+            Array<ShaderCompileJobResult> results(TestAllocator());
+            REQUIRE(manager.Compile(jobs.View(), results));
+            REQUIRE(results.Size() == ShaderCount);
+            for (usize index = 0; index < ShaderCount; ++index) {
+                const bool culprit = index == Culprits[0] || index == Culprits[1];
+                CHECK(results[index].status ==
+                      (culprit ? ShaderCompileStatus::WorkerFailed : ShaderCompileStatus::Success));
+                CHECK(results[index].values.Has(ShaderNuggetValue::Code) == !culprit);
+                CHECK(!culprit || Contains(results[index].diagnostics, entries[index]));
+            }
+
+            const ShaderCompileProgress progress = manager.Progress();
+            CHECK(progress.failed == 2 && progress.completed == ShaderCount - 2 &&
+                  progress.provisional == 0);
+            manager.Shutdown();
+            REQUIRE(logs.Flush());
+            // 워커 하나에 큰 묶음이면 여섯이 한 묶음이라 BatchOnly가 죽었다가 살아난다.
+            CHECK(batchJobs != 1 || recovered.count == 0);
+            CHECK(workers != 1 || batchJobs == 1 || recovered.count == 1);
+        }
+    }
+}
+
 // 병렬 준비(ShaderSystem 16.6절 SSD94): scheduler가 있으면 job 준비를 ParallelFor로 나눈다. 실패가
 // 섞여도 결과·진단·키·계수가 호출 스레드 혼자 준비한 것과 같다.
 TEST(ShaderCompileManager_PreparesInParallelLikeSerial) {
