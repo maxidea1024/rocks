@@ -1316,6 +1316,25 @@ Result<void> PlumeSystemCookProcessor::Cook(CookContext& context) const noexcept
         return collected;
     }
 
+    // 저장 태그 자기 확인에 줄 쿠킹 로드 의존의 사본이다(교환 뒤 heldLoads는 편집 값을 쥔다).
+    Array<ObjectHandle> cookedLoads(allocator);
+    for (const ObjectHandle load : heldLoads) {
+        if (auto pushed = cookedLoads.TryPushBack(load); !pushed) {
+            SystemCookDiscardPorts(registry, access, portObjects);
+            return SystemCookFail(context, AssetDiagnosticCode::None, pushed.Error());
+        }
+    }
+
+    // 남은 Sprite 렌더러의 static bool 머티리얼(10.19.5절 — 파생 instance를 연다). 칸을 빼기 전에
+    // 모아 진단의 렌더러 번호가 편집 목록 번호다. 교환은 다른 교환 뒤에 하고 가장 먼저 되돌린다
+    // (실패 길은 소멸자가 되돌린다).
+    PlumeStaticSwitchCook switches(allocator);
+    if (auto collected = switches.Collect(context, system, compiledData, exclusion.Excluded());
+        !collected) {
+        SystemCookDiscardPorts(registry, access, portObjects);
+        return collected;
+    }
+
     // 9) 빠지는 렌더러 칸을 이미터 사본 목록에서 빼고(실패 길은 소멸자가 되돌린다), 남은 렌더러만
     // cutout 굽기(10.13.4절 — 시스템 패키지 하위 객체, 실패 진단은 공용 단계가 채운다)와 Mesh LOD
     // 값(10.17.2절 — 컴파일 결과의 static 변수 기록)을 모은다.
@@ -1337,15 +1356,6 @@ Result<void> PlumeSystemCookProcessor::Cook(CookContext& context) const noexcept
 
     PlumeMeshLodCook lods(allocator);
     if (auto collected = SystemCookCollectLods(context, system, compiledData, lods); !collected) {
-        SystemCookDiscardPorts(registry, access, portObjects);
-        return collected;
-    }
-
-    // 남은 Sprite 렌더러의 static bool 머티리얼(10.19.5절 — 파생 instance를 연다). 교환은 다른
-    // 교환 뒤에 하고 가장 먼저 되돌린다(실패 길은 소멸자가 되돌린다).
-    PlumeStaticSwitchCook switches(allocator);
-    if (auto collected = switches.Collect(context, system, compiledData, exclusion.Excluded());
-        !collected) {
         SystemCookDiscardPorts(registry, access, portObjects);
         return collected;
     }
@@ -1410,7 +1420,7 @@ Result<void> PlumeSystemCookProcessor::Cook(CookContext& context) const noexcept
     write.bulkSource = &bulk;
     write.excludedObjects = exclusion.Excluded();
     // 저장 태그 자기 확인은 모든 교환 뒤에 한다(포트 로드 의존까지 쓰기와 같은 Hard 의존을 본다).
-    Result<void> cooked = exclusion.CheckTags(context, heldLoads.View());
+    Result<void> cooked = exclusion.CheckTags(context, cookedLoads.View());
     if (cooked) {
         cooked = WriteCookedPackage(write, 0);
     }

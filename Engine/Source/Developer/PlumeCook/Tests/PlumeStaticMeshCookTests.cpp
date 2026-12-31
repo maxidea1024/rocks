@@ -5,14 +5,18 @@
 #include "PlumeSystemCookLoadRig.h"
 
 #include <AssetRuntime/PackageReader.h>
+#include <AssetRuntime/PackageTags.h>
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Transform.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
 #include <EnginePlume/PlumeStaticMeshSourceMode.h>
 #include <EnginePlume/StaticMeshPort.generated.h>
 #include <EnginePlume/StaticMeshPort.h>
+#include <PlumeSchema/PlumeCookOutTags.h>
 #include <World/Actor.h>
 #include <World/SceneComponent.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
@@ -310,6 +314,38 @@ TEST(PlumeStaticMeshCook_LoadDependencies) {
         CHECK(HardCount(scene.env.allocator, out.sink.Bytes(), previewMesh) == 0);
         CHECK(scene.At<PlumeSystem>(scene.system).portLoadDependencies.Size() == 0);
     }
+}
+
+// 저장 태그 자기 확인(10.19.4.2절): 저장 태그가 뺀다고 한 기본 메시를 포트 로드 의존(9.20.4절)이
+// Hard로 올려 쿠킹 패키지에 남아도 낡음이 아니다. 색인 항목에 그 메시의 Soft 간선이 없어도 같다
+// (확인은 교환 전 쿠킹 로드 의존을 본다 — 교환 뒤 시스템 칸은 편집 값이다).
+TEST(PlumeStaticMeshCook_CookOutTagPortLoad) {
+    EnginePlumeCookScene scene;
+    REQUIRE(scene.ready);
+    SystemCookShape shape;
+    shape.callScript = false;
+    shape.userStaticMesh = true;
+    shape.spawnCount = LoadArraySpawnCount;
+    scene.Build(shape);
+    SystemCookOpener opener;
+    RootRef<Package> packages[2];
+    AddMeshPort(scene, opener, packages, Mode::Default, LoadMeshThreeQuads, LoadMeshOneQuad, false);
+    const AssetId defaultMesh = SystemCookId(LoadMeshThreeQuads);
+    auto text = TryFormat(scene.env.allocator, "{}", defaultMesh);
+    REQUIRE(text);
+    const StringView tags[][2] = {{PlumeCookOutVersionTagKey, PlumeCookOutVersionValue},
+                                  {PlumeCookOutStaticTagKey, text.Value().View()}};
+    for (const auto& pair : tags) {
+        PackageTag tag(scene.env.allocator);
+        REQUIRE(tag.key.TryAssign(pair[0]));
+        REQUIRE(tag.value.TryAssign(pair[1]));
+        REQUIRE(scene.entry.tags.TryPushBack(Move(tag)));
+    }
+
+    REQUIRE(scene.profile.plumeCookOutStaticDisabledRenderers);
+    SystemCookOut out(scene.env.allocator);
+    REQUIRE(scene.Cook(out, &opener));
+    CHECK(HardCount(scene.env.allocator, out.sink.Bytes(), defaultMesh) == 1);
 }
 
 // 끝에서 끝(기본 메시): 모드 Default 시스템을 회전(Z 90°)·비균등 scale (2, 1, 1)·이동한 효과

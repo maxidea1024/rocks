@@ -11,6 +11,7 @@
 #include <AssetRuntime/DerivedAsset.h>
 #include <AssetRuntime/OutermostPackage.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/String.h>
 #include <Material/MaterialBase.generated.h>
@@ -99,8 +100,7 @@ struct StaticSwitchRenderer {
 
 PlumeStaticSwitchCook::~PlumeStaticSwitchCook() noexcept {
     if (exchanged_) {
-        usize swapped = 0;
-        (void)SwapRange(jobs_.Size(), swapped);
+        (void)RestoreExchanged();
     }
 }
 
@@ -168,6 +168,7 @@ Result<void> PlumeStaticSwitchCook::Collect(const CookContext& context, ObjectHa
         usize bad = 0;
         uint64 staleDetail = 0;
         bool stale = false;
+        bool applies = false;
         Result<void> made = Result<void>::Success();
         {
             auto borrowed = registry.Resolve<PlumeRendererProperties>(access, entry.handle);
@@ -198,11 +199,15 @@ Result<void> PlumeStaticSwitchCook::Collect(const CookContext& context, ObjectHa
                 continue;
             }
 
+            // 이 쿠킹이 렌더러를 실제로 바꾸는가다(표지 태그와 머티리얼이 있어야 레시피를 쓴다).
+            // 바꾸지 않으면 낡은 값·쓸 수 없는 이름은 결과를 바꾸지 않으므로 Warning이다(10.19.4절
+            // 빼기 판정과 같은 규칙).
+            applies = marker && !renderer.material.IsNull();
             if (conflict) {
                 Log::Warning(LogPlumeCook,
                              "Plume system cook of {Asset}: renderer {Renderer} of emitter "
                              "{Emitter} is shared by slots whose static variable values differ; "
-                             "those static bool values are treated as unresolved",
+                             "those static bool bindings are treated as unresolved",
                              asset, entry.renderer, emitterName);
             }
 
@@ -222,7 +227,16 @@ Result<void> PlumeStaticSwitchCook::Collect(const CookContext& context, ObjectHa
                 if (variable) {
                     const Optional<bool> wanted =
                         index < variables.Size() ? variables[index] : Optional<bool>();
-                    if (!(binding.resolvedStaticValue == wanted)) {
+                    if (!(binding.resolvedStaticValue == wanted) && !applies) {
+                        Log::Warning(LogPlumeCook,
+                                     "Plume system cook of {Asset}: static bool binding {Binding} "
+                                     "of renderer {Renderer} of emitter {Emitter} has a stale "
+                                     "static value (saved {Saved}, compiled {Compiled}); it is "
+                                     "not applied in this cook; {Hint}",
+                                     asset, index, entry.renderer, emitterName,
+                                     StaticSwitchText(binding.resolvedStaticValue),
+                                     StaticSwitchText(wanted), StaticSwitchRefreshHint);
+                    } else if (!(binding.resolvedStaticValue == wanted)) {
                         Log::Error(LogPlumeCook,
                                    "Plume system cook of {Asset}: static bool binding {Binding} of "
                                    "renderer {Renderer} of emitter {Emitter} has a stale static "
@@ -261,6 +275,16 @@ Result<void> PlumeStaticSwitchCook::Collect(const CookContext& context, ObjectHa
         if (stale) {
             return StaticSwitchFail(context, AssetDiagnosticCode::PlumeRendererStaticValueStale,
                                     ErrorCode::InvalidArgument, staleDetail);
+        }
+
+        if (!made && made.Error() == ErrorCode::InvalidArgument && !applies) {
+            Log::Warning(LogPlumeCook,
+                         "Plume system cook of {Asset}: static bool binding {Binding} of renderer "
+                         "{Renderer} of emitter {Emitter} names a material parameter that cannot "
+                         "be used (';', '=', '|', control characters and invalid UTF-8 are not "
+                         "allowed); it is not applied in this cook",
+                         asset, bad, entry.renderer, emitterName);
+            continue;
         }
 
         if (!made) {
@@ -352,6 +376,7 @@ Result<void> PlumeStaticSwitchCook::Collect(const CookContext& context, ObjectHa
 
     return Result<void>::Success();
 #else
+    (void)context;
     (void)system;
     (void)compiled;
     (void)excluded;
@@ -359,40 +384,59 @@ Result<void> PlumeStaticSwitchCook::Collect(const CookContext& context, ObjectHa
 #endif
 }
 
-Result<void> PlumeStaticSwitchCook::SwapRange(usize count, usize& swapped) noexcept {
-    swapped = 0;
+Result<void> PlumeStaticSwitchCook::SwapOne(PlumeStaticSwitchCookJob& job) noexcept {
 #if ROCKS_WITH_EDITOR_DATA
-    for (; swapped < count; ++swapped) {
-        PlumeStaticSwitchCookJob& job = jobs_[swapped];
-        auto borrowed =
-            registry_->ResolveForWrite<PlumeSpriteRendererProperties>(access_, job.renderer);
-        auto value = borrowed ? borrowed.Value().Get()
-                              : Result<PlumeSpriteRendererProperties*>::Failure(borrowed.Error());
-        if (!value) {
-            return Result<void>::Failure(value.Error());
-        }
-
-        PlumeSpriteRendererProperties& sprite = *value.Value();
-        const ObjectHandle held = sprite.material.Handle();
-        if (auto set =
-                registry_->SetReference(access_, job.renderer, sprite.material, job.material);
-            !set) {
-            return set;
-        }
-
-        job.material = held;
+    auto borrowed =
+        registry_->ResolveForWrite<PlumeSpriteRendererProperties>(access_, job.renderer);
+    auto value = borrowed ? borrowed.Value().Get()
+                          : Result<PlumeSpriteRendererProperties*>::Failure(borrowed.Error());
+    if (!value) {
+        return Result<void>::Failure(value.Error());
     }
-#endif
 
+    PlumeSpriteRendererProperties& sprite = *value.Value();
+    const ObjectHandle held = sprite.material.Handle();
+    if (auto set = registry_->SetReference(access_, job.renderer, sprite.material, job.material);
+        !set) {
+        return set;
+    }
+
+    job.material = held;
+    job.exchanged = !job.exchanged;
     return Result<void>::Success();
+#else
+    (void)job;
+    return Result<void>::Failure(ErrorCode::Unsupported);
+#endif
+}
+
+Result<void> PlumeStaticSwitchCook::RestoreExchanged() noexcept {
+    Result<void> first = Result<void>::Success();
+    bool remaining = false;
+    for (PlumeStaticSwitchCookJob& job : jobs_) {
+        if (!job.exchanged) {
+            continue;
+        }
+
+        if (auto restored = SwapOne(job); !restored) {
+            remaining = true;
+            if (first) {
+                first = Move(restored);
+            }
+        }
+    }
+
+    exchanged_ = remaining;
+    return first;
 }
 
 Result<void> PlumeStaticSwitchCook::Exchange(const CookContext& context) noexcept {
-    usize swapped = 0;
-    if (auto exchanged = SwapRange(jobs_.Size(), swapped); !exchanged) {
-        usize restored = 0;
-        (void)SwapRange(swapped, restored);
-        return StaticSwitchFail(context, AssetDiagnosticCode::None, exchanged.Error());
+    for (PlumeStaticSwitchCookJob& job : jobs_) {
+        if (auto exchanged = SwapOne(job); !exchanged) {
+            exchanged_ = true;
+            (void)RestoreExchanged();
+            return StaticSwitchFail(context, AssetDiagnosticCode::None, exchanged.Error());
+        }
     }
 
     exchanged_ = !jobs_.IsEmpty();
@@ -404,9 +448,7 @@ Result<void> PlumeStaticSwitchCook::Restore(const CookContext& context) noexcept
         return Result<void>::Success();
     }
 
-    exchanged_ = false;
-    usize swapped = 0;
-    if (auto restored = SwapRange(jobs_.Size(), swapped); !restored) {
+    if (auto restored = RestoreExchanged(); !restored) {
         return StaticSwitchFail(context, AssetDiagnosticCode::None, restored.Error());
     }
 

@@ -24,6 +24,8 @@
 #include <MaterialSchema/VertexInputUsage.h>
 #include <Plume/PlumeBindingNames.h>
 #include <Plume/PlumeCompiledFormat.h>
+#include <Plume/PlumeCompiledStaticVariable.h>
+#include <Plume/PlumeEmitterSlot.h>
 #include <Plume/PlumeMaterialStaticBoolParameter.h>
 #include <Plume/PlumeRendererMaterialParameters.h>
 #include <Plume/PlumeRendererProperties.generated.h>
@@ -312,14 +314,16 @@ TEST(PlumeStaticSwitch_CookSwapsMaterial) {
     CHECK(scene.At<PlumeSpriteRendererProperties>(sprite).material.Handle() == fixture.material);
 }
 
-// 변수 모드 저장 칸이 컴파일 값과 다르거나 한쪽만 비면 Error(detail = slot << 32 | 렌더러 번호)다.
-// 둘 다 비면(풀리지 않는 변수) 건너뛰고, 목록이 비면 바꾸지 않는다.
+// 변수 모드 저장 칸이 컴파일 값과 다르거나 한쪽만 비면 Error(detail = slot << 32 | 렌더러 번호 —
+// 앞의 빠지는 렌더러를 센 편집 목록 번호)다. 둘 다 비면(풀리지 않는 변수) 건너뛰고, 목록이 비면
+// 바꾸지 않는다.
 TEST(PlumeStaticSwitch_VariableMode) {
     for (const Optional<bool>& saved : {Optional<bool>(false), Optional<bool>()}) {
         SwitchCookScene fixture;
         REQUIRE(fixture.ready);
         SystemCookScene& scene = fixture.scene;
-        (void)SwitchSprite(scene, "First", ObjectHandle{});
+        const ObjectHandle first = SwitchSprite(scene, "First", ObjectHandle{});
+        scene.At<PlumeRendererProperties>(first).enabled = false;
         const ObjectHandle sprite = SwitchSprite(scene, "Sprite", fixture.material);
         SwitchBinding(scene, sprite, "Lit", Optional<bool>(), "Emitter.Show", saved);
         SwitchMarker(scene);
@@ -390,6 +394,89 @@ TEST(PlumeStaticSwitch_KeepsMaterial) {
         SystemCookOut out(scene.env.allocator);
         REQUIRE(fixture.Cook(out, {}));
         CHECK(SwitchHardCount(scene.env.allocator, out.sink.Bytes(), fixture.materialId) == 1);
+    }
+}
+
+// 렌더러를 바꾸지 않는 쿠킹에서는 낡은 변수 값·쓸 수 없는 이름이 Warning이다: 표지 없는 옛 에셋
+// (저장 칸이 아직 없는 변수 모드 binding), 머티리얼이 빈 렌더러. 둘 다 원래대로 쿠킹된다.
+TEST(PlumeStaticSwitch_StaleWithoutSwap) {
+    for (const bool marker : {false, true}) {
+        for (const bool badName : {false, true}) {
+            SwitchCookScene fixture;
+            REQUIRE(fixture.ready);
+            SystemCookScene& scene = fixture.scene;
+            const ObjectHandle sprite =
+                SwitchSprite(scene, "Sprite", marker ? ObjectHandle{} : fixture.material);
+            SwitchBinding(scene, sprite, "Lit", Optional<bool>(), "Emitter.Show");
+            if (badName) {
+                SwitchBinding(scene, sprite, "A;B", Optional<bool>(true));
+            }
+
+            if (marker) {
+                SwitchMarker(scene);
+            }
+
+            SystemCookOut out(scene.env.allocator);
+            REQUIRE(fixture.Cook(out, {}));
+            CHECK(SwitchHardCount(scene.env.allocator, out.sink.Bytes(), fixture.materialId) ==
+                  (marker ? 0U : 1U));
+        }
+    }
+}
+
+// slot 둘이 한 Sprite를 함께 쓰고 변수 값이 slot마다 다르면 그 binding만 값 없음이다: 다시 고치기는
+// 그 binding 저장 칸을 비우고(바뀜의 binding 번호), 상수 binding은 그대로다. 값이 같으면 그 값이다
+// (손으로 만든 컴파일 기록 — 두 slot A·B).
+TEST(PlumeStaticSwitch_SharedSlotConflict) {
+    for (const bool differ : {true, false}) {
+        SwitchCookScene fixture;
+        REQUIRE(fixture.ready);
+        SystemCookScene& scene = fixture.scene;
+        const ObjectHandle sprite = SwitchSprite(scene, "Sprite", fixture.material);
+        SwitchBinding(scene, sprite, "Flag", Optional<bool>(true));
+        SwitchBinding(scene, sprite, "Lit", Optional<bool>(), "Emitter.Show", Optional<bool>(true));
+        const ObjectHandle emitter =
+            scene.At<PlumeSystem>(scene.system).emitters[0].emitter.Handle();
+        scene.WithOwner<PlumeSystem>(scene.system, [&](PlumeSystem& value) noexcept {
+            auto added = scene.Objects().AddElement(scene.Access(), scene.system, value.emitters);
+            if (!added) {
+                return false;
+            }
+
+            PlumeEmitterSlot& slot = value.emitters[added.Value()];
+            slot.id = StageEmitterId(1);
+            slot.name = scene.env.Intern("B");
+            return scene.Objects()
+                .SetElementReference(scene.Access(), scene.system, value.emitters, added.Value(),
+                                     slot.emitter, emitter)
+                .IsOk();
+        });
+
+        PlumeCompiledSystemData compiled;
+        for (const StringView name : {StringView("A.Show"), StringView("B.Show")}) {
+            PlumeCompiledStaticVariable variable(scene.env.allocator);
+            variable.type = PlumeTypes::Bool;
+            variable.value = name == "B.Show" && differ ? 0 : 1;
+            REQUIRE(variable.name.TryAppend(name));
+            REQUIRE(compiled.staticVariables.TryPushBack(Move(variable)));
+        }
+
+        Array<PlumeRendererStaticValueChange> changes(scene.env.allocator);
+        REQUIRE(PlumeRefreshRendererStaticValues(scene.Objects(), scene.Access(), scene.system,
+                                                 compiled, true, changes));
+        const auto& bindings =
+            scene.At<PlumeSpriteRendererProperties>(sprite).materialParameters.staticBoolParameters;
+        CHECK(bindings[0].staticValue == Optional<bool>(true));
+        if (differ) {
+            REQUIRE(changes.Size() == 1);
+            CHECK(changes[0].handle == sprite);
+            CHECK(changes[0].binding == 1);
+            CHECK(!changes[0].after.HasValue());
+            CHECK(!bindings[1].resolvedStaticValue.HasValue());
+        } else {
+            CHECK(changes.IsEmpty());
+            CHECK(bindings[1].resolvedStaticValue == Optional<bool>(true));
+        }
     }
 }
 
