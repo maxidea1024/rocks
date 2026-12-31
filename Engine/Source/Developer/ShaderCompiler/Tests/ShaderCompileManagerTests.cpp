@@ -1212,7 +1212,16 @@ TEST(ShaderLibraryCook_CooksFiltersAndPublishes) {
     CHECK(registry.RegisterVertexInputTypes(badInputs).Error() == ErrorCode::InvalidArgument);
     CHECK(registry.VertexInputTypes().IsEmpty());
     REQUIRE(registry.RegisterVertexInputTypes(CookVertexInputs));
+    // 두 번째 쿠킹이 너겟에 적중하게 캐시를 둔다.
+    REQUIRE(test.fixture.Write("Project/Config/AssetNuggets.json5", NuggetSettings));
+    char project[ManagerPathBytes];
+    REQUIRE(test.fixture.Child("Project", project, sizeof(project)));
+    NuggetSystemClock clock;
+    NuggetCache cache(TestAllocator(), platform::PhysicalFileSystem(), clock);
+    REQUIRE(OpenShaderNuggetCache(cache, TestAllocator(), platform::PhysicalFileSystem(),
+                                  StringView(project), nullptr));
     ShaderCompileManagerConfig config = test.Config("CookWork");
+    config.cache = &cache;
     ShaderCompileManager manager(config);
     REQUIRE(manager.Start());
     char output[ManagerPathBytes];
@@ -1376,6 +1385,7 @@ TEST(ShaderLibraryCook_CooksFiltersAndPublishes) {
           memcmp(memory.Data(), developmentBytes.Data(), memory.Size()) == 0);
     CHECK(!CompileShaderLibrary(desc, memoryReport, memory));
     manager.Shutdown();
+    cache.Shutdown(0);
 }
 
 namespace {

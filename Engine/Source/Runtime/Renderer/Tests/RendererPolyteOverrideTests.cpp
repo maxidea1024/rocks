@@ -8,6 +8,8 @@
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
 
+#include <stdio.h>
+
 // 렌더러가 view마다 물체를 대체 머티리얼의 Polyte와 원래 머티리얼의 보통 메시 가운데 하나로만
 // 그리는 시험이다(Docs/Design/Polyte 12.3.1절).
 using namespace rocks;
@@ -180,14 +182,31 @@ struct RendererBench {
         const RenderViewResult& result = renderer.Views()[view];
         const uint32 translucent = Plain | (usesPolyte ? 0u : Glass);
         const bool hasFrontLayer = result.view.renderPath == RenderPath::Deferred;
-        return result.visibleRows.Size() == ObjectCount &&
-               result.polyte.candidates.Size() == (usesPolyte ? 3u : 0u) &&
-               ObjectsIn(result.translucentBatches) == translucent &&
-               ObjectsIn(result.distortionBatches) == translucent &&
-               ObjectsIn(result.translucentVelocityBatches) == translucent &&
-               ObjectsIn(result.radiaFrontLayerBatches) == (hasFrontLayer ? translucent : 0u) &&
-               ObjectsIn(result.waterBatches) == (usesPolyte ? 0u : Water) &&
-               ObjectsIn(result.volumetricFogVoxelizeBatches) == (usesPolyte ? 0u : Volume);
+        const struct {
+            const char* name;
+            uint32 found;
+            uint32 expected;
+        } lists[] = {
+            {"visible", static_cast<uint32>(result.visibleRows.Size()), ObjectCount},
+            {"polyte", static_cast<uint32>(result.polyte.candidates.Size()), usesPolyte ? 3u : 0u},
+            {"translucent", ObjectsIn(result.translucentBatches), translucent},
+            {"distortion", ObjectsIn(result.distortionBatches), translucent},
+            {"velocity", ObjectsIn(result.translucentVelocityBatches), translucent},
+            {"front layer", ObjectsIn(result.radiaFrontLayerBatches),
+             hasFrontLayer ? translucent : 0u},
+            {"water", ObjectsIn(result.waterBatches), usesPolyte ? 0u : Water},
+            {"volume", ObjectsIn(result.volumetricFogVoxelizeBatches), usesPolyte ? 0u : Volume}};
+        bool same = true;
+        for (const auto& list : lists) {
+            if (list.found != list.expected) {
+                same = false;
+                fprintf(stderr, "view %llu %s: 0x%x (expected 0x%x)\n",
+                        static_cast<unsigned long long>(view), list.name, list.found,
+                        list.expected);
+            }
+        }
+
+        return same;
     }
 
     // 물체별 반투명 그림자를 가진 물체의 비트다.

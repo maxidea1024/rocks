@@ -153,8 +153,11 @@ TEST(AssetPluginModules_StartsUncookedOnlyModule) {
     const int32 opened = run.Open(scene.root.Root(), session);
     CHECK(run.Error().IsEmpty());
     REQUIRE(opened == 0);
-    REQUIRE(session.plugins.Linked().Size() == 1);
-    CHECK(session.plugins.Linked()[0] == "RenderTraceMaterial");
+    // 기본으로 켜진 임포터 플러그인의 모듈도 함께 시작한다.
+    constexpr StringView Module = "RenderTraceMaterial";
+    CHECK(HasName(session.plugins.Linked(), Module));
+    CHECK(run.context.modules->IsStarted(Module));
+    CHECK(session.plugins.NotLinked().IsEmpty() && session.plugins.NotLinkedTools().IsEmpty());
     constexpr StringView Properties = "RenderTracePhysicalMaterialOutputProperties";
     CHECK(static_cast<bool>(session.types.Types().AcquireByToolName(
         Span<const char>(Properties.Data(), Properties.ByteCount()))));

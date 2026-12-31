@@ -3243,6 +3243,15 @@ void CompileMeshPassTypes(StringView formatId) noexcept {
 
         return false;
     };
+    // 조합이 요구하는 기능이다. 그림자의 픽셀 셰이더처럼 형식에 따라 더 요구하는 것도 쿠킹처럼
+    // 넣는다.
+    const auto featuresOf = [](const shader::ShaderTypeDesc& type, shader::VertexInputTypeId input,
+                               uint32 permutation,
+                               const shader::ShaderFormatFacts& facts) noexcept {
+        return type.requiredFeatures | (type.materialFeatures != nullptr
+                                            ? type.materialFeatures({}, input, permutation, facts)
+                                            : 0u);
+    };
     Array<shader::ShaderCompileJob> jobs(allocator);
     Array<JobInfo> infos(allocator);
     Array<usize> formatBegins(allocator);
@@ -3321,7 +3330,9 @@ void CompileMeshPassTypes(StringView formatId) noexcept {
                         job.stage = type->stage;
                         job.options = shader::DefaultShaderCompileOptions(snapshot->definition);
                         job.parameterLayouts = type->parameterLayouts;
-                        job.requiredFeatures = type->requiredFeatures;
+                        job.requiredFeatures = featuresOf(
+                            *type, vertexInputAxis ? mainInputType->id : shader::NoVertexInputType,
+                            permutation, facts);
                         job.defines = Span<const shader::ShaderDefine>(&made.Value()->define, 1);
                         if (materialType) {
                             job.materialSource = sources[index]->View();
@@ -3418,7 +3429,7 @@ void CompileMeshPassTypes(StringView formatId) noexcept {
                     job.stage = type->stage;
                     job.options = shader::DefaultShaderCompileOptions(snapshot->definition);
                     job.parameterLayouts = type->parameterLayouts;
-                    job.requiredFeatures = type->requiredFeatures;
+                    job.requiredFeatures = featuresOf(*type, mainInput, permutation, facts);
                     if (mainInputType != nullptr) {
                         job.vertexInputSource = mainInputType->sourcePath;
                     }
