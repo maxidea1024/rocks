@@ -1,3 +1,4 @@
+#include "PlumeArrayPortIssues.h"
 #include "PlumeArrayPortNames.h"
 #include "PlumeArrayPortRuntime.h"
 #include "PlumeArrayPortSignatures.h"
@@ -896,11 +897,80 @@ constexpr PlumePortClassDesc CurveDesc(const CurvePortNames& names,
                       detail::CurveIssueKinds, CurveIssues);
 }
 
+// 배열 GPU 서술이다(08.30.1절 — 읽기 넷, Get은 원소 성분 수마다 HLSL 함수 하나).
+constexpr PlumePortGpuFunction ArrayGpuFunctions1[] = {
+    {array_names::Length, "PlumeArrayPort_Length"},
+    {array_names::IsValidIndex, "PlumeArrayPort_IsValidIndex"},
+    {array_names::LastIndex, "PlumeArrayPort_LastIndex"},
+    {array_names::Get, "PlumeArrayPort_Get1"},
+};
+constexpr PlumePortGpuDesc ArrayGpu1{array_names::GpuInclude, array_names::GpuWords,
+                                     ArrayGpuFunctions1};
+constexpr PlumePortGpuFunction ArrayGpuFunctions2[] = {
+    {array_names::Length, "PlumeArrayPort_Length"},
+    {array_names::IsValidIndex, "PlumeArrayPort_IsValidIndex"},
+    {array_names::LastIndex, "PlumeArrayPort_LastIndex"},
+    {array_names::Get, "PlumeArrayPort_Get2"},
+};
+constexpr PlumePortGpuDesc ArrayGpu2{array_names::GpuInclude, array_names::GpuWords,
+                                     ArrayGpuFunctions2};
+constexpr PlumePortGpuFunction ArrayGpuFunctions3[] = {
+    {array_names::Length, "PlumeArrayPort_Length"},
+    {array_names::IsValidIndex, "PlumeArrayPort_IsValidIndex"},
+    {array_names::LastIndex, "PlumeArrayPort_LastIndex"},
+    {array_names::Get, "PlumeArrayPort_Get3"},
+};
+constexpr PlumePortGpuDesc ArrayGpu3{array_names::GpuInclude, array_names::GpuWords,
+                                     ArrayGpuFunctions3};
+constexpr PlumePortGpuFunction ArrayGpuFunctions4[] = {
+    {array_names::Length, "PlumeArrayPort_Length"},
+    {array_names::IsValidIndex, "PlumeArrayPort_IsValidIndex"},
+    {array_names::LastIndex, "PlumeArrayPort_LastIndex"},
+    {array_names::Get, "PlumeArrayPort_Get4"},
+};
+constexpr PlumePortGpuDesc ArrayGpu4{array_names::GpuInclude, array_names::GpuWords,
+                                     ArrayGpuFunctions4};
+constexpr PlumePortGpuFunction ArrayGpuFunctions16[] = {
+    {array_names::Length, "PlumeArrayPort_Length"},
+    {array_names::IsValidIndex, "PlumeArrayPort_IsValidIndex"},
+    {array_names::LastIndex, "PlumeArrayPort_LastIndex"},
+    {array_names::Get, "PlumeArrayPort_Get16"},
+};
+constexpr PlumePortGpuDesc ArrayGpu16{array_names::GpuInclude, array_names::GpuWords,
+                                      ArrayGpuFunctions16};
+
+// 원소 성분 수 Components의 배열 GPU 서술이다.
+template <uint32 Components>
+constexpr const PlumePortGpuDesc& ArrayGpuFor() noexcept {
+    static_assert(Components == 1 || Components == 2 || Components == 3 || Components == 4 ||
+                      Components == 16,
+                  "an array element has 1, 2, 3, 4 or 16 components");
+    if constexpr (Components == 1) {
+        return ArrayGpu1;
+    } else if constexpr (Components == 2) {
+        return ArrayGpu2;
+    } else if constexpr (Components == 3) {
+        return ArrayGpu3;
+    } else if constexpr (Components == 4) {
+        return ArrayGpu4;
+    } else {
+        return ArrayGpu16;
+    }
+}
+
 template <class Port>
 constexpr PlumePortClassDesc ArrayDesc(Span<const PlumePortFunction> functions) noexcept {
     using Element = typename PlumeArrayPortTraits<Port>::Element;
-    return EngineDesc<Port>(array_names::MemberPin, functions, ArrayInstanceSize<Element>(),
-                            RefreshInPlace, &UpgradeArrayCall);
+#if ROCKS_WITH_EDITOR_DATA
+    constexpr PlumePortIssueFunction collect = &detail::CollectArrayPortIssues<Port>;
+#else
+    constexpr PlumePortIssueFunction collect = nullptr;
+#endif
+    return WithIssues(
+        WithGpu(EngineDesc<Port>(array_names::MemberPin, functions, ArrayInstanceSize<Element>(),
+                                 RefreshInPlace, &UpgradeArrayCall),
+                ArrayGpuFor<detail::PlumeArrayElement<Element>::Components>()),
+        detail::ArrayIssueKinds, collect);
 }
 
 // 서술과 등록 이름(포트 class 이름 = Plume 타입 이름 — 예약, 9.11.7절)이다.

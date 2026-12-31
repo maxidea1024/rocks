@@ -60,6 +60,21 @@ constexpr PlumeGpuKernelExternal HlslTestInfoUpdateExternals[] = {
     {"PlumeRendererInfoPort_GetMeshLocalBounds", 7},
     {"PlumeMousePositionPort_GetMousePosition", 12}};
 constexpr uint32 HlslTestInfoWords = 16;
+constexpr StringView HlslTestArrayPortPath =
+    "/Engine/Shaders/Private/Plume/Ports/PlumeArrayPort.rsh";
+// 배열 포트 golden(08.30.5절)의 include와 외부 칸이다: 생성 matrix(word 0)·vec2(word 2), 갱신
+// float(word 4)·vec3(word 6)·color(word 8) — Get 다섯 꼴과 읽기 셋을 모두 부른다.
+constexpr StringView HlslTestArrayIncludes[] = {"/Engine/Private/Plume/Ports/PlumeArrayPort.rsh"};
+constexpr PlumeGpuKernelExternal HlslTestArraySpawnExternals[] = {
+    {"PlumeArrayPort_LastIndex", 0}, {"PlumeArrayPort_Get16", 0}, {"PlumeArrayPort_Get2", 2}};
+constexpr PlumeGpuKernelExternal HlslTestArrayUpdateExternals[] = {
+    {"PlumeArrayPort_Length", 4},
+    {"PlumeArrayPort_IsValidIndex", 4},
+    {"PlumeArrayPort_Get1", 4},
+    {"PlumeArrayPort_Get3", 6},
+    {"PlumeArrayPort_Get4", 8}};
+constexpr uint32 HlslTestArrayWords = 10;
+constexpr uint32 HlslTestMatrixComponents = 16;
 constexpr StringView HlslTestEventTemplate =
     "Plume HLSL backend cannot use event data set {DataSet} ({Side} IR instruction {Index}) on the "
     "GPU";
@@ -290,6 +305,60 @@ void HlslTestInfoPorts(PlumeIrScript& spawn, PlumeIrScript& update) noexcept {
     update = Move(updated.Value());
 }
 
+// 배열 포트 kernel(08.30.5절): 생성은 matrix LastIndex → Get16(성분 0·15)과 vec2 Get2(상수 index),
+// 갱신은 float Length → IsValidIndex(남김 mask)·Get1, vec3 Get3, color Get4.
+void HlslTestArrayPorts(PlumeIrScript& spawn, PlumeIrScript& update) noexcept {
+    const PlumeIrType oneInt[] = {PlumeIrType::Int};
+    const PlumeIrType oneBool[] = {PlumeIrType::Bool};
+    PlumeIrType floats[HlslTestMatrixComponents];
+    for (PlumeIrType& type : floats) {
+        type = PlumeIrType::Float;
+    }
+
+    const auto floatOutputs = [&](usize count) noexcept {
+        return Span<const PlumeIrType>(floats, count);
+    };
+    PlumeIrBuilder ir;
+    uint16 set = ir.AddDataSet({{3, 0, 0}, {3, 0, 0}});
+    const uint32 lastIndex = ir.AddExternal(0, "LastIndex", Span<const PlumeIrType>(), oneInt);
+    const uint32 get16 = ir.AddExternal(0, "Get", oneInt, floatOutputs(HlslTestMatrixComponents));
+    const uint32 get2 = ir.AddExternal(1, "Get", oneInt, floatOutputs(2));
+    const PlumeIrValue last = ir.Project(ir.ExternalCall(lastIndex, Span<const PlumeIrValue>()), 0);
+    const PlumeIrValue matrix = ir.ExternalCall(get16, {last});
+    const PlumeIrValue first = ir.Project(matrix, 0);
+    const PlumeIrValue fifteenth = ir.Project(matrix, HlslTestMatrixComponents - 1);
+    const PlumeIrValue pairIndex = ir.ConstantInt(3);
+    const PlumeIrValue pairY = ir.Project(ir.ExternalCall(get2, {pairIndex}), 1);
+    ir.AcquireIndex(set, ir.ConstantBool(true));
+    ir.Output(set, PlumeVmComponentKind::Float, 0, first);
+    ir.Output(set, PlumeVmComponentKind::Float, 1, fifteenth);
+    ir.Output(set, PlumeVmComponentKind::Float, 2, pairY);
+    auto spawned = ir.Finish();
+    Need(static_cast<bool>(spawned), "array port spawn IR was rejected");
+    spawn = Move(spawned.Value());
+
+    set = ir.AddDataSet({{3, 0, 0}, {3, 0, 0}});
+    const uint32 length = ir.AddExternal(0, "Length", Span<const PlumeIrType>(), oneInt);
+    const uint32 valid = ir.AddExternal(0, "IsValidIndex", oneInt, oneBool);
+    const uint32 get1 = ir.AddExternal(0, "Get", oneInt, floatOutputs(1));
+    const uint32 get3 = ir.AddExternal(1, "Get", oneInt, floatOutputs(3));
+    const uint32 get4 = ir.AddExternal(2, "Get", oneInt, floatOutputs(4));
+    const PlumeIrValue count = ir.Project(ir.ExternalCall(length, Span<const PlumeIrValue>()), 0);
+    const PlumeIrValue keep = ir.Project(ir.ExternalCall(valid, {count}), 0);
+    const PlumeIrValue value = ir.Project(ir.ExternalCall(get1, {count}), 0);
+    const PlumeIrValue vectorIndex = ir.ConstantInt(2);
+    const PlumeIrValue vectorZ = ir.Project(ir.ExternalCall(get3, {vectorIndex}), 2);
+    const PlumeIrValue colorIndex = ir.ConstantInt(0);
+    const PlumeIrValue colorW = ir.Project(ir.ExternalCall(get4, {colorIndex}), 3);
+    ir.AcquireIndex(set, keep);
+    ir.Output(set, PlumeVmComponentKind::Float, 0, value);
+    ir.Output(set, PlumeVmComponentKind::Float, 1, vectorZ);
+    ir.Output(set, PlumeVmComponentKind::Float, 2, colorW);
+    auto updated = ir.Finish();
+    Need(static_cast<bool>(updated), "array port update IR was rejected");
+    update = Move(updated.Value());
+}
+
 constexpr PlumeGpuThreadUniform HlslTestFullSpawnThreads[] = {
     {0, PlumeGpuThreadValue::SpawnInterval}, {1, PlumeGpuThreadValue::ExecutionCount}};
 constexpr PlumeGpuThreadUniform HlslTestFullUpdateThreads[] = {
@@ -503,6 +572,25 @@ TEST(PlumeCompiler_HlslInfoPortsGolden) {
     CHECK(HlslTestMatchesGolden("InfoPorts.hlsl", kernel.Value().source.View()));
     CHECK(kernel.Value().info.portWords == HlslTestInfoWords);
     CHECK(kernel.Value().info.floatComponents == 2);
+}
+
+TEST(PlumeCompiler_HlslArrayPortsGolden) {
+    // 배열 포트 GPU 읽기(08.30-Pu9g3ArrayPortsGpuRead.ko.md 8.30.5절): Get1·2·3·4·16과
+    // Length·IsValidIndex·LastIndex를 모두 부른다(ESSL은 부르지 않는 함수를 버리므로 golden이 모든
+    // 함수를 부른다 — 8.28.7절).
+    PlumeIrScript spawn;
+    PlumeIrScript update;
+    HlslTestArrayPorts(spawn, update);
+    PlumeGpuKernelRequest request = HlslTestRequest(spawn, update);
+    request.spawnExternals = HlslTestArraySpawnExternals;
+    request.updateExternals = HlslTestArrayUpdateExternals;
+    request.includes = HlslTestArrayIncludes;
+    request.portWords = HlslTestArrayWords;
+    auto kernel = CompilePlumeIrToHlsl(request);
+    REQUIRE(static_cast<bool>(kernel));
+    CHECK(HlslTestMatchesGolden("ArrayPorts.hlsl", kernel.Value().source.View()));
+    CHECK(kernel.Value().info.portWords == HlslTestArrayWords);
+    CHECK(kernel.Value().info.floatComponents == 3);
 }
 
 TEST(PlumeCompiler_HlslRejectsBadPorts) {
@@ -814,7 +902,8 @@ TEST(PlumeCompiler_HlslPortIncludeNames) {
     } includes[] = {{HlslTestCurvePortPath, "PlumeCurvePort", 4},
                     {HlslTestCurlNoisePortPath, "PlumeCurlNoisePort", 1},
                     {HlslTestRendererInfoPortPath, "PlumeRendererInfoPort", 7},
-                    {HlslTestMousePortPath, "PlumeMousePositionPort", 1}};
+                    {HlslTestMousePortPath, "PlumeMousePositionPort", 1},
+                    {HlslTestArrayPortPath, "PlumeArrayPort", 8}};
     for (const auto& include : includes) {
         String text(TestAllocator());
         REQUIRE(HlslTestReadSource(include.path, text));
@@ -839,7 +928,8 @@ TEST(PlumeCompiler_HlslIncludesAvoidIntrinsics) {
         "atan2", "pow",  "rcp",   "rsqrt",    "f32tof16", "f16tof32"};
     const StringView files[] = {
         HlslTestOpsPath,           HlslTestSimulationPath,       HlslTestCurvePortPath,
-        HlslTestCurlNoisePortPath, HlslTestRendererInfoPortPath, HlslTestMousePortPath};
+        HlslTestCurlNoisePortPath, HlslTestRendererInfoPortPath, HlslTestMousePortPath,
+        HlslTestArrayPortPath};
     for (StringView file : files) {
         String text(TestAllocator());
         REQUIRE(HlslTestReadSource(file, text));

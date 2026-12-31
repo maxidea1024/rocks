@@ -1,5 +1,7 @@
 #include "PlumeCurvePortIssues.h"
 
+#include "PlumeGpuKernelPortUse.h"
+
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -7,12 +9,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Plume/CurvePortBase.generated.h>
 #include <Plume/CurvePortBase.h>
-#include <Plume/PlumeCompiledEmitterData.h>
-#include <Plume/PlumeCompiledGpuKernelData.h>
-#include <Plume/PlumeCompiledPortData.h>
-#include <Plume/PlumeCompiledScriptData.h>
 #include <Plume/PlumeCompiledSystemData.h>
-#include <Plume/PlumeGpuKernelPort.h>
 #include <Plume/PlumePortIssue.h>
 #include <Plume/PlumePortIssueContext.h>
 
@@ -20,25 +17,6 @@
 namespace rocks::detail {
 
 namespace {
-
-// compiled의 GPU kernel 포트 칸 가운데 근원 source를 쓰는 것이 있는가.
-bool CurveIssueUsedOnGpu(const PlumeCompiledSystemData& compiled, uint32 source) noexcept {
-    for (const PlumeCompiledEmitterData& emitter : compiled.emitters) {
-        if (!emitter.hasGpuKernel) {
-            continue;
-        }
-
-        for (const PlumeGpuKernelPort& port : emitter.gpuKernel.ports) {
-            const PlumeCompiledScriptData& script =
-                port.side == 0 ? emitter.particleSpawn : emitter.particleUpdate;
-            if (port.slot < script.ports.Size() && script.ports[port.slot].source == source) {
-                return true;
-            }
-        }
-    }
-
-    return false;
-}
 
 // 포트 객체의 useLut이다.
 Result<bool> CurveIssueUseLut(const PlumePortIssueContext& context) noexcept {
@@ -70,7 +48,7 @@ Result<void> CollectCurvePortIssues(const PlumePortIssueContext& context,
     }
 
     if (useLut.Value() || context.source == PlumePortIssueNoSource ||
-        !CurveIssueUsedOnGpu(*context.compiled, context.source)) {
+        !PlumeGpuKernelUsesPortSource(*context.compiled, context.source)) {
         return Result<void>::Success();
     }
 

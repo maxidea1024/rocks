@@ -854,4 +854,22 @@ TEST(PlumeCompiler_CpuOnlyPortGpuTarget) {
     CHECK(doc.Compile(output, PlumeScriptRole::ParticleUpdate, attributes).succeeded);
 }
 
+TEST(PlumeCompiler_ArrayWriteGpuTarget) {
+    // 배열 쓰기 함수는 PU9g3b 전까지 CPU만이라(08.30-Pu9g3ArrayPortsGpuRead.ko.md 8.30.1절) GPU
+    // 입자 갱신의 Add는 PortFunctionTargetUnsupported(subject Add)다. 같은 그래프는 CPU면 된다.
+    PortScriptEnv env;
+    ScriptDoc doc(env);
+    const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
+    const Guid port = PortInput(doc, "Values", "FloatArrayPort");
+    const Guid add = PortCall(doc, SourceTypeOf("FloatArrayPort"), "Add");
+    const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
+    doc.Connect(map, "Output", add, "Source");
+    doc.Connect(port, "Output", add, "Array interface");
+    doc.Connect(add, "Dest", output, "Source");
+    CHECK(OnlyMessage(
+        doc.Compile(output, PlumeScriptRole::ParticleUpdate, {}, {}, PlumeSimTarget::Gpu),
+        PlumeCompileMessageCode::PortFunctionTargetUnsupported, "Add"));
+    CHECK(doc.Compile(output, PlumeScriptRole::ParticleUpdate, {}).succeeded);
+}
+
 } // namespace rocks::plume_port_source_test

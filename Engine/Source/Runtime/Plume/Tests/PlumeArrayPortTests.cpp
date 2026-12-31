@@ -4,6 +4,7 @@
 
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Tests/AssetTestSupport.h>
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
@@ -17,9 +18,16 @@
 #include <Plume/IdArrayPort.generated.h>
 #include <Plume/Int32ArrayPort.generated.h>
 #include <Plume/MatrixArrayPort.generated.h>
+#include <Plume/PlumeArrayIssueKind.h>
 #include <Plume/PlumeArrayPortTraits.h>
+#include <Plume/PlumeCollectPortIssues.h>
+#include <Plume/PlumeCompiledEmitterData.h>
+#include <Plume/PlumeCompiledPortData.h>
+#include <Plume/PlumeCompiledPortSourceData.h>
 #include <Plume/PlumeCompiledSpecifierData.h>
+#include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeDataPort.generated.h>
+#include <Plume/PlumeGpuKernelPort.h>
 #include <Plume/PlumeModule.h>
 #include <Plume/PlumePortArgument.h>
 #include <Plume/PlumePortBindInfo.h>
@@ -27,7 +35,11 @@
 #include <Plume/PlumePortCopy.h>
 #include <Plume/PlumePortFunction.h>
 #include <Plume/PlumePortFunctionFlags.h>
+#include <Plume/PlumePortGpuDesc.h>
 #include <Plume/PlumePortInstanceContext.h>
+#include <Plume/PlumePortIssue.h>
+#include <Plume/PlumePortIssueContext.h>
+#include <Plume/PlumePortIssueKindDesc.h>
 #include <Plume/PlumePortLimits.h>
 #include <Plume/PlumePortRegistry.h>
 #include <Plume/PlumePortRoles.h>
@@ -44,6 +56,7 @@
 #include <Plume/Vector2ArrayPort.generated.h>
 #include <Plume/Vector4ArrayPort.generated.h>
 #include <Plume/VectorArrayPort.generated.h>
+#include <PlumeTestFixtures/PlumeCompilerTestLogs.h>
 #include <PlumeTestFixtures/PlumeFixturePorts.h>
 #include <PlumeVm/PlumeVmExecution.h>
 #include <PlumeVm/PlumeVmExternal.h>
@@ -309,8 +322,8 @@ struct ArrayRig {
     static constexpr uint32 C = detail::PlumeArrayElement<T>::Components;
 
     ArrayRig(Allocator& allocator, Span<const T> initial, int32 maxElements = 0,
-             bool atomics = false) noexcept
-        : runtime(allocator, Copy(initial), maxElements, TestTypeName, atomics) {
+             bool atomics = false, bool syncCpuToGpu = true) noexcept
+        : runtime(allocator, Copy(initial), maxElements, TestTypeName, atomics, syncCpuToGpu) {
         ready = runtime.InitInstance(data, PlumePortInstanceContext{}).IsOk();
     }
 
@@ -637,7 +650,22 @@ void CheckDescription(StringView typeName, StringView value, bool atomics) noexc
     REQUIRE(desc != nullptr);
     CHECK(desc->objectType == TypeIdOf<Port>());
     CHECK(desc->memberPinName == names::MemberPin);
-    CHECK(desc->targets == PlumePortTargets::Cpu);
+    CHECK(desc->targets == (PlumePortTargets::Cpu | PlumePortTargets::Gpu));
+    // GPU 서술(08.30.1절): include 하나, word 2, 읽기 넷 — Get은 원소 성분 수의 HLSL 함수.
+    REQUIRE(desc->gpu != nullptr);
+    CHECK(desc->gpu->include == "/Engine/Private/Plume/Ports/PlumeArrayPort.rsh");
+    CHECK(desc->gpu->words == 2);
+    REQUIRE(desc->gpu->functions.Size() == 4);
+    CHECK(desc->gpu->functions[0].hlsl == "PlumeArrayPort_Length");
+    CHECK(desc->gpu->functions[1].hlsl == "PlumeArrayPort_IsValidIndex");
+    CHECK(desc->gpu->functions[2].hlsl == "PlumeArrayPort_LastIndex");
+    CHECK(desc->gpu->functions[3].name == names::Get);
+    const StringView getNames[] = {"", "PlumeArrayPort_Get1", "PlumeArrayPort_Get2",
+                                   "PlumeArrayPort_Get3", "PlumeArrayPort_Get4"};
+    const uint32 components = detail::PlumeArrayElement<T>::Components;
+    CHECK(desc->gpu->functions[3].hlsl == (components == MatrixComponents
+                                               ? StringView("PlumeArrayPort_Get16")
+                                               : getNames[components]));
     CHECK(desc->upgrade != nullptr);
     CHECK(desc->instanceDataSize == sizeof(detail::PlumeArrayPortInstance<T>));
     CHECK(desc->runtime == PlumePortRuntimeFlags::RefreshInPlace);
@@ -649,7 +677,10 @@ void CheckDescription(StringView typeName, StringView value, bool atomics) noexc
         CHECK(function.name == golden.name);
         CHECK(function.version == names::FunctionVersion);
         CHECK(function.specifiers.IsEmpty());
-        CHECK(function.targets == PlumePortTargets::Cpu);
+        // 읽기 넷은 CPU·GPU, 쓰기는 CPU만이다(GPU 쓰기는 PU9g3b — 08.30절).
+        CHECK(function.targets == (golden.mutating
+                                       ? PlumePortTargets::Cpu
+                                       : (PlumePortTargets::Cpu | PlumePortTargets::Gpu)));
         CHECK(function.flags == (golden.mutating ? MutatingFlags : PlumePortFunctionFlags::Member));
         CHECK(function.roles == (golden.emitterAndSystem ? EmitterAndSystemRoles : 0u));
         REQUIRE(function.inputs.Size() == golden.inputCount);
@@ -720,6 +751,203 @@ void CheckBind(ArrayScene& scene, StringView name, bool atomics) noexcept {
 }
 
 } // namespace
+
+// GPU 함수가 하는 일(08.30.3절)을 따라 해 rig의 GPU word·데이터가 VM 읽기 함수 출력과 같은
+// bit인지 본다. 이미 든 data 뒤에 붙고 원소 N개 뒤에 기본값 하나다.
+template <typename T>
+void CheckGpuWords(Span<const T> initial) noexcept {
+    constexpr uint32 C = detail::PlumeArrayElement<T>::Components;
+    constexpr uint32 Earlier = 3;
+    SystemAllocator allocator;
+    ArrayRig<T> rig(allocator, initial);
+    REQUIRE(rig.ready);
+    uint32 words[2] = {};
+    Array<uint32> data(TestAllocator());
+    for (uint32 index = 0; index < Earlier; ++index) {
+        REQUIRE(data.TryPushBack(index));
+    }
+
+    REQUIRE(rig.runtime.WriteGpuWords(rig.data, Span<uint32>(words), data));
+    const int32 count = static_cast<int32>(initial.Size());
+    CHECK(static_cast<int32>(words[0]) == count);
+    CHECK(words[1] == Earlier);
+    REQUIRE(data.Size() == Earlier + (initial.Size() + 1) * C);
+    CHECK(rig.Length() == static_cast<int32>(words[0]));
+    int32 last = 0;
+    REQUIRE(rig.IntOut(names::LastIndex, nullptr, last));
+    CHECK(last == static_cast<int32>(words[0]) - 1);
+    const int32 indices[] = {
+        -1, 0, count - 1, count, NumericLimits<int32>::Min(), NumericLimits<int32>::Max()};
+    for (const int32 index : indices) {
+        int32 valid = 1;
+        REQUIRE(rig.IntOut(names::IsValidIndex, &index, valid));
+        CHECK(valid == ((index >= 0 && index < count) ? VmTrue : VmFalse));
+        Components<T> out;
+        REQUIRE(rig.Get(index, out));
+        const int32 top = count - 1 > 0 ? count - 1 : 0;
+        const int32 at = index < 0 ? 0 : (index > top ? top : index);
+        const usize start = words[1] + static_cast<usize>(at) * C;
+        for (uint32 component = 0; component < C; ++component) {
+            if constexpr (IntElement<T>) {
+                CHECK(static_cast<uint32>(out.ints[component]) == data[start + component]);
+            } else {
+                CHECK(platform::BitCast<uint32>(out.floats[component]) == data[start + component]);
+            }
+        }
+    }
+}
+
+TEST(PlumeArrayPort_GpuWords) {
+    // GPU 읽기 word(08.30-Pu9g3ArrayPortsGpuRead.ko.md 8.30.5절).
+    const float floats[] = {1.5f, -2.0f, 0.25f};
+    const Vec3 vectors[] = {Vec3(1.0f, 2.0f, 3.0f), Vec3(-4.0f, 5.0f, -6.0f)};
+    const LinearColor colors[] = {LinearColor(0.5f, 0.25f, 1.0f, 0.75f)};
+    const Quat quats[] = {Quat(0.0f, 0.0f, 0.70710677f, 0.70710677f), Quat::Identity()};
+    Mat4 shifted = Mat4::Identity();
+    shifted.m[12] = 10.0f;
+    shifted.m[1] = -2.5f;
+    const Mat4 matrices[] = {shifted, Mat4::Identity()};
+    const int32 ints[] = {7, -3, NumericLimits<int32>::Min()};
+    const uint8 bytes[] = {0, 200, 255};
+    const bool bools[] = {true, false, true};
+    const PlumeParticleId ids[] = {{.index = 4, .acquireTag = 9}, {.index = -1, .acquireTag = 2}};
+    CheckGpuWords<float>(floats);
+    CheckGpuWords<Vec3>(vectors);
+    CheckGpuWords<LinearColor>(colors);
+    CheckGpuWords<Quat>(quats);
+    CheckGpuWords<Mat4>(matrices);
+    CheckGpuWords<int32>(ints);
+    CheckGpuWords<uint8>(bytes);
+    CheckGpuWords<bool>(bools);
+    CheckGpuWords<PlumeParticleId>(ids);
+    // 빈 배열: N 0, 데이터는 기본값 하나(색 (1, 1, 1, 1)·id (−1, −1)).
+    CheckGpuWords<float>(Span<const float>());
+    CheckGpuWords<LinearColor>(Span<const LinearColor>());
+    CheckGpuWords<PlumeParticleId>(Span<const PlumeParticleId>());
+
+    // SyncCpuToGpu면 수정 사본, 아니면 실행 객체 배열이다(UE bShouldSyncToGpu).
+    for (const bool sync : {true, false}) {
+        SystemAllocator allocator;
+        ArrayRig<float> rig(allocator, Span<const float>(floats), 0, false, sync);
+        REQUIRE(rig.ready);
+        REQUIRE(rig.Resize(5));
+        REQUIRE(rig.State().modified);
+        uint32 words[2] = {};
+        Array<uint32> data(TestAllocator());
+        REQUIRE(rig.runtime.WriteGpuWords(rig.data, Span<uint32>(words), data));
+        CHECK(words[0] == (sync ? 5u : 3u));
+    }
+
+    // null 인스턴스·길이 다름은 InvalidArgument와 Error다.
+    plume_compiler_test::PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    SystemAllocator allocator;
+    ArrayRig<float> rig(allocator, Span<const float>(floats));
+    REQUIRE(rig.ready);
+    uint32 words[3] = {};
+    Array<uint32> data(TestAllocator());
+    auto noInstance = rig.runtime.WriteGpuWords(nullptr, Span<uint32>(words, 2), data);
+    CHECK((!noInstance && noInstance.Error() == ErrorCode::InvalidArgument));
+    auto wrongSize = rig.runtime.WriteGpuWords(rig.data, Span<uint32>(words), data);
+    CHECK((!wrongSize && wrongSize.Error() == ErrorCode::InvalidArgument));
+    CHECK(data.IsEmpty());
+    CHECK(logs.CountWith(LogLevel::Error,
+                         "Plume array port {Class} has no instance data for GPU words",
+                         "Class=TestArrayPort;") == 1);
+    CHECK(logs.CountWith(LogLevel::Error,
+                         "Plume array port {Class} got {Count} GPU words instead of {Words}",
+                         "Class=TestArrayPort;Count=3;Words=2;") == 1);
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+// 배열 포트 class Port의 객체(원소 count개)가 GPU 칸 근원 0에서 ArrayTooLargeForGpu를 내는가.
+template <class Port>
+void CheckTooLarge(ArrayScene& scene, StringView typeName, StringView name, usize count,
+                   bool expected) noexcept {
+    ObjectHandle handle;
+    Port* port = scene.New<Port>(name, handle);
+    REQUIRE(port != nullptr);
+    REQUIRE(port->values.TryResize(count).IsOk());
+    auto type = PlumeTypeRegistry::Find(typeName);
+    REQUIRE(type.IsOk());
+    // 근원 0은 갱신 쪽 slot 0(GPU 칸), 근원 1은 생성 쪽 slot 0(GPU 칸 없음).
+    PlumeCompiledSystemData compiled;
+    for (usize index = 0; index < 2; ++index) {
+        REQUIRE(static_cast<bool>(compiled.portSources.TryEmplaceBack(TestAllocator())));
+        compiled.portSources.Last().type = type.Value();
+    }
+
+    REQUIRE(static_cast<bool>(compiled.emitters.TryEmplaceBack()));
+    PlumeCompiledEmitterData& emitter = compiled.emitters[0];
+    REQUIRE(static_cast<bool>(emitter.particleUpdate.ports.TryEmplaceBack(TestAllocator())));
+    emitter.particleUpdate.ports[0].type = type.Value();
+    emitter.particleUpdate.ports[0].source = 0;
+    REQUIRE(static_cast<bool>(emitter.particleSpawn.ports.TryEmplaceBack(TestAllocator())));
+    emitter.particleSpawn.ports[0].type = type.Value();
+    emitter.particleSpawn.ports[0].source = 1;
+    emitter.hasGpuKernel = true;
+    REQUIRE(static_cast<bool>(emitter.gpuKernel.ports.TryPushBack(PlumeGpuKernelPort{1, 0, 0, 2})));
+    emitter.gpuKernel.portWords = 2;
+    ObjectRegistry& registry = scene.Registry();
+    const ObjectAccessContext& access = registry.OwnerAccess();
+    const auto collect = [&](uint32 source, Array<PlumePortIssue>& out) noexcept {
+        const PlumePortIssueContext context{.registry = registry,
+                                            .access = access,
+                                            .port = handle,
+                                            .system = ObjectHandle(),
+                                            .compiled = &compiled,
+                                            .source = source};
+        return PlumeCollectPortIssues(context, out);
+    };
+
+    Array<PlumePortIssue> issues(TestAllocator());
+    REQUIRE(collect(0, issues).IsOk());
+    REQUIRE(issues.Size() == (expected ? 1u : 0u));
+    if (expected) {
+        CHECK(issues[0].kind == static_cast<uint32>(PlumeArrayIssueKind::ArrayTooLargeForGpu));
+        CHECK(issues[0].detail.IsEmpty());
+        const PlumePortIssueKindDesc* kind =
+            PlumePortRegistry::FindIssueKind(issues[0].portType, issues[0].kind);
+        REQUIRE(kind != nullptr);
+        CHECK(kind->severity == PlumePortIssueSeverity::Error);
+        CHECK(kind->summary.source == "Array too large for GPU");
+        CHECK(kind->fix == nullptr);
+    }
+
+    // GPU 칸이 아닌 근원·근원 없음·GPU kernel 없음은 크기와 상관없이 문제가 없다.
+    for (const uint32 source : {uint32(1), PlumePortIssueNoSource}) {
+        Array<PlumePortIssue> none(TestAllocator());
+        REQUIRE(collect(source, none).IsOk());
+        CHECK(none.IsEmpty());
+    }
+
+    {
+        Array<PlumePortIssue> none(TestAllocator());
+        auto outside = collect(2, none);
+        CHECK((!outside && outside.Error() == ErrorCode::InvalidArgument));
+    }
+
+    emitter.hasGpuKernel = false;
+    Array<PlumePortIssue> cpuOnly(TestAllocator());
+    REQUIRE(collect(0, cpuOnly).IsOk());
+    CHECK(cpuOnly.IsEmpty());
+}
+
+TEST(PlumeArrayPort_TooLargeForGpuIssue) {
+    // 포트 문제 ArrayTooLargeForGpu(08.30.2절): GPU 칸 근원의 (원소 수 + 1) × 성분 수가
+    // PlumeGpuPortDataMaxWords를 넘을 때만 Error 하나(경계 바로 안은 없음).
+    ArrayScene scene;
+    REQUIRE(scene.ready);
+    constexpr usize MaxWords = PlumeGpuPortDataMaxWords;
+    CheckTooLarge<FloatArrayPort>(scene, names::FloatType, "FloatFits", MaxWords - 1, false);
+    CheckTooLarge<FloatArrayPort>(scene, names::FloatType, "FloatTooLarge", MaxWords, true);
+    CheckTooLarge<MatrixArrayPort>(scene, names::MatrixType, "MatrixFits",
+                                   MaxWords / MatrixComponents - 1, false);
+    CheckTooLarge<MatrixArrayPort>(scene, names::MatrixType, "MatrixTooLarge",
+                                   MaxWords / MatrixComponents, true);
+    CheckTooLarge<IdArrayPort>(scene, names::IdType, "IdTooLarge", MaxWords / 2, true);
+}
+#endif
 
 TEST(PlumeArrayPort_Description) {
     ArrayScene scene;

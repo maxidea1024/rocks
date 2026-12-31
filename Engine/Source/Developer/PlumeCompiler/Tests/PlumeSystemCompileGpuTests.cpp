@@ -498,6 +498,52 @@ TEST(PlumeCompiler_SystemGpuKernelRendererInfoPorts) {
     CHECK(source.Contains("    PlumeRendererInfoPort_GetNumMeshes(7u, "));
 }
 
+TEST(PlumeCompiler_SystemGpuKernelArrayPorts) {
+    // 배열 포트 읽기를 부르는 GPU 이미터(08.30-Pu9g3ArrayPortsGpuRead.ko.md 8.30.5절): 갱신에서
+    // float 배열 LastIndex → Get — 같은 포트 slot이라 칸 하나(word 2), include 하나, 메시지는
+    // GpuSimulationNotAvailable 하나다(PU9g3a 전에는 PortFunctionTargetUnsupported).
+    PortScriptEnv env;
+    SystemEmitterDoc emitterDoc(env);
+    SystemDoc system(env, true, StringView(), {}, false, 1);
+    emitterDoc.WriteFloat(emitterDoc.emitterSpawn, "Emitter.Rate", SystemEmitterRate);
+    emitterDoc.Pass(emitterDoc.emitterUpdate);
+    emitterDoc.Pass(emitterDoc.particleSpawn);
+    ScriptDoc& doc = emitterDoc.doc;
+    const PlumeTypeId arrayType = GpuPortType("FloatArrayPort");
+    const Guid values = PortInput(doc, "Values", "FloatArrayPort");
+    const Guid last = PortCall(doc, arrayType, "LastIndex");
+    const Guid get = PortCall(doc, arrayType, "Get");
+    const Guid updateSet = doc.MapSet({{"Particles.Value", "float"}});
+    doc.Connect(values, "Output", last, "Array interface");
+    doc.Connect(values, "Output", get, "Array interface");
+    doc.Connect(last, "Index", get, "Index");
+    doc.Connect(emitterDoc.map, "Output", updateSet, "Source");
+    doc.Connect(get, "Value", updateSet, "Particles.Value");
+    doc.Connect(updateSet, "Dest", emitterDoc.particleUpdate, "Source");
+    PlumeSystemCompileEmitter emitters[] = {emitterDoc.Entry(0, SystemEmitterA)};
+    emitters[0].simTarget = PlumeSimTarget::Gpu;
+    const PlumeCompiledSystem compiled = system.Compile(env, emitters);
+    if (!compiled.succeeded) {
+        PrintCompileMessages(compiled.messages);
+    }
+
+    REQUIRE(compiled.succeeded);
+    REQUIRE(compiled.messages.Size() == 1);
+    CHECK(compiled.messages[0].code == PlumeCompileMessageCode::GpuSimulationNotAvailable);
+    const PlumeCompiledEmitter& emitter = compiled.emitters[0];
+    REQUIRE(emitter.hasGpuKernel);
+    CHECK(GpuPortTableIs(emitter));
+    CHECK(emitter.gpuPorts.Size() == 1);
+    CHECK(emitter.gpuKernel.info.portWords == 2);
+    CHECK(GpuPortCount(emitter, 1, 2) == 1);
+    const StringView source = emitter.gpuKernel.source.View();
+    CHECK(source.Contains("#define PLUME_USES_PORTS 1\n#define PLUME_PORT_WORDS 2\n"));
+    CHECK(source.Contains(
+        "#include \"/Engine/Private/Plume/Ports/PlumeArrayPort.rsh\"\n\nvoid PlumeSpawn"));
+    CHECK(source.Contains("    PlumeArrayPort_LastIndex(0u, "));
+    CHECK(source.Contains("    PlumeArrayPort_Get1(0u, "));
+}
+
 TEST(PlumeCompiler_SystemGpuKernelPortsInterpolated) {
     // 보간 생성(8.28.2절 2항): 쪽 0은 이은 스크립트라 갱신 쪽 호출(curl noise)도 쪽 0 칸이다.
     PortScriptEnv env;
