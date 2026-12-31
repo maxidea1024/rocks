@@ -118,6 +118,7 @@ inline constexpr ui::VectorImageKey Mode = ui::VectorImageKey::FromPath("Assista
 inline constexpr ui::VectorImageKey Model = ui::VectorImageKey::FromPath("Assistant/Model");
 inline constexpr ui::VectorImageKey NewChat = ui::VectorImageKey::FromPath("Assistant/NewChat");
 inline constexpr ui::VectorImageKey Object = ui::VectorImageKey::FromPath("Assistant/Object");
+inline constexpr ui::VectorImageKey Pin = ui::VectorImageKey::FromPath("Assistant/Pin");
 inline constexpr ui::VectorImageKey Question = ui::VectorImageKey::FromPath("Assistant/Question");
 inline constexpr ui::VectorImageKey Search = ui::VectorImageKey::FromPath("Assistant/Search");
 inline constexpr ui::VectorImageKey Send = ui::VectorImageKey::FromPath("Assistant/Send");

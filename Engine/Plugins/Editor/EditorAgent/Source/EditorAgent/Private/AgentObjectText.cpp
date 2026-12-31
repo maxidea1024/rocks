@@ -15,6 +15,7 @@ namespace {
 
 // 위치는 0.01 cm까지만 쓴다.
 constexpr double LocationSteps = 100.0;
+constexpr usize MaxWordBytes = 80;
 
 double ShortNumber(double value) noexcept {
     const double rounded = math::Round(value * LocationSteps) / LocationSteps;
@@ -22,6 +23,32 @@ double ShortNumber(double value) noexcept {
 }
 
 } // namespace
+
+void WriteAgentWord(StringView text, StringBuilderBase& out) noexcept {
+    constexpr uint8 FirstVisible = 0x20;
+    constexpr uint8 Delete = 0x7F;
+    const StringView shown = text.LeftBytesAtCodePoint(MaxWordBytes);
+    usize written = 0;
+    const auto flush = [&](usize end) noexcept {
+        static_cast<void>(out.TryAppend(shown.SliceBytes(written, end - written)));
+        written = end + 1;
+    };
+    for (usize index = 0; index < shown.ByteCount(); ++index) {
+        const uint8 letter = static_cast<uint8>(shown.Data()[index]);
+        if (letter < FirstVisible || letter == Delete || letter == '<' || letter == '>') {
+            flush(index);
+            static_cast<void>(out.TryAppend(letter == '<' ? "(" : letter == '>' ? ")" : " "));
+        }
+    }
+
+    if (written < shown.ByteCount()) {
+        flush(shown.ByteCount());
+    }
+
+    if (shown.ByteCount() < text.ByteCount()) {
+        static_cast<void>(out.TryAppend("..."));
+    }
+}
 
 uint32 AgentActorId(World& world, AgentObjectIds& ids, ObjectHandle actor) noexcept {
     const auto entity =
@@ -41,17 +68,20 @@ void WriteAgentTypeName(World& world, ObjectHandle object, StringBuilderBase& ou
     static_cast<void>(out.TryAppend(StringView(name.Data(), name.Size())));
 }
 
-void WriteAgentName(World& world, ObjectHandle object, StringBuilderBase& out) noexcept {
-    const usize start = out.ByteCount();
+void WriteAgentLabel(World& world, ObjectHandle object, StringBuilderBase& out) noexcept {
     const auto labelled = world.With<Actor>(
-        object, [&](Actor& actor) noexcept { static_cast<void>(out.TryAppend(actor.Label())); });
+        object, [&](Actor& actor) noexcept { WriteAgentWord(actor.Label(), out); });
     if (!labelled) {
         String name(out.GetAllocator());
         if (world.Objects().GetName(world.Access(), object, name)) {
-            static_cast<void>(out.TryAppend(name.View()));
+            WriteAgentWord(name.View(), out);
         }
     }
+}
 
+void WriteAgentName(World& world, ObjectHandle object, StringBuilderBase& out) noexcept {
+    const usize start = out.ByteCount();
+    WriteAgentLabel(world, object, out);
     StringBuilder<128> type(out.GetAllocator());
     WriteAgentTypeName(world, object, type);
     const StringView name = out.View().SliceBytes(start, out.ByteCount() - start);

@@ -50,6 +50,9 @@ public:
         return agents_.View();
     }
 
+    // name의 에이전트를 설치하는 명령이나 안내 주소다. 모르면 빈 글이다.
+    static StringView InstallHelp(StringView name) noexcept;
+
     usize ChosenIndex() const noexcept;
     const AgentChatAgent& Chosen() const noexcept {
         return chosen_;

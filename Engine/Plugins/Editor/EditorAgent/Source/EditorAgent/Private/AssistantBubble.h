@@ -36,6 +36,7 @@ private:
     SharedPtr<ui::VerticalStack> content_;
     SharedPtr<ui::Frame> bubble_;
     SharedPtr<ui::HorizontalStack> tools_;
+    float arrangedHeight_ = 0;
     uint32 hovers_ = 0;
     uint32 focuses_ = 0;
     bool filled_ = false;

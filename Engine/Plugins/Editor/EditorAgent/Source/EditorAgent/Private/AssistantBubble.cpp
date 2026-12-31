@@ -95,14 +95,19 @@ Result<void> AssistantBubble::Refresh(const AgentChat& chat) noexcept {
 }
 
 Vec2 AssistantBubble::ComputeDesiredSize(float) const noexcept {
-    return bubble_ ? bubble_->GetDesiredSize() : Vec2{};
+    if (!bubble_) {
+        return {};
+    }
+
+    // 줄바꿈 글과 같은 규칙이다: 마지막으로 놓인 폭에서의 높이다.
+    return arrangedHeight_ > 0 ? Vec2{0, arrangedHeight_} : bubble_->GetDesiredSize();
 }
 
 Vec2 AssistantBubble::BubbleSize(float width) noexcept {
-    const float natural = bubble_->GetDesiredSize().x;
+    // 글이 원하는 폭은 앞서 줄을 바꾼 결과라, 창이 넓어지면 다시 재야 말풍선도 넓어진다.
     const float room = math::Max(0.0f, width * AssistantStyle::BubbleShare);
-    const float used = math::Min(natural, room);
-    return {used, bubble_->MeasureForWidth(used).y};
+    const Vec2 measured = bubble_->MeasureForWidth(room);
+    return {math::Min(math::Ceil(measured.x) + 1, room), measured.y};
 }
 
 Vec2 AssistantBubble::MeasureForWidth(float width) noexcept {
@@ -116,9 +121,14 @@ Result<void> AssistantBubble::Arrange(const ui::Geometry& geometry) noexcept {
     }
 
     const Vec2 size = BubbleSize(geometry.size.x);
+    if (size.y != arrangedHeight_) {
+        arrangedHeight_ = size.y;
+        InvalidateLayout();
+    }
+
     const float left = geometry.size.x - size.x;
-    auto arranged = bubble_->ArrangeIfNeeded(
-        geometry.MakeChild(size, {1, 0, 0, 1, left, 0}, {}, {}));
+    auto arranged =
+        bubble_->ArrangeIfNeeded(geometry.MakeChild(size, {1, 0, 0, 1, left, 0}, {}, {}));
     if (!arranged) {
         return arranged;
     }

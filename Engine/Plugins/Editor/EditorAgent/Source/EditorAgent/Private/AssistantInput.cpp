@@ -1,0 +1,169 @@
+#include "AssistantInput.h"
+
+#include "AssistantStyle.h"
+
+#include <Core/Math/MathUtility.h>
+#include <Core/Text/StringBuilder.h>
+#include <TextLayout/TextLayoutModel.h>
+#include <UiCore/Geometry.h>
+#include <UiCore/Styles/EditableTextStyle.h>
+#include <UiFramework/Controls/EditableText.h>
+#include <UiFramework/Controls/EditableTextBox.h>
+#include <UiFramework/Text/TextLabel.h>
+
+namespace rocks::editor {
+
+namespace {
+
+constexpr bool WrapsToWidth = true;
+constexpr usize MaxMentionBytes = 80;
+
+// UTF-16 자리를 바이트 자리로 바꾼다.
+usize ByteOffsetOf(StringView text, uint32 units) noexcept {
+    uint32 passed = 0;
+    for (usize index = 0; index < text.ByteCount(); ++index) {
+        const uint8 byte = static_cast<uint8>(text.Data()[index]);
+        const bool starts = (byte & 0xC0) != 0x80;
+        if (starts && passed >= units) {
+            return index;
+        }
+
+        // 네 바이트 글자는 UTF-16에서 두 자리다.
+        passed += starts ? (byte >= 0xF0 ? 2 : 1) : 0;
+    }
+
+    return text.ByteCount();
+}
+
+bool IsBlank(char letter) noexcept {
+    return letter == ' ' || letter == '\n' || letter == '\t' || letter == '\r';
+}
+
+} // namespace
+
+AssistantInput::AssistantInput(Allocator& allocator) noexcept
+    : Element(allocator), allocator_(allocator) {
+}
+
+AssistantInput::~AssistantInput() noexcept = default;
+
+Result<void> AssistantInput::Build(AssistantParts& parts) noexcept {
+    box_ = parts.Make<ui::EditableTextBox>(parts.Shaper(), parts.GetPlatform(),
+                                           /*multiline*/ true);
+    if (!box_ || !parts.Check(box_->Initialize({}, AssistantStyle::Body()))) {
+        return parts.Take();
+    }
+
+    ui::EditableTextBoxStyle style = box_->GetStyle();
+    style.normal = ui::StyleBrush::None();
+    style.hovered = style.normal;
+    style.focused = style.normal;
+    style.readOnly = style.normal;
+    style.padding = {};
+    parts.Check(box_->SetStyle(style));
+    // Esc는 창이 멈추기에 쓴다.
+    Editor().SetRevertTextOnEscape(false);
+    parts.Check(Editor().Label().SetLayoutOptions(0, rocks::text::TextAlignment::Left,
+                                                  WrapsToWidth));
+    parts.Check(TryAddChild(box_));
+    return parts.Take();
+}
+
+ui::EditableText& AssistantInput::Editor() const noexcept {
+    return box_->Editor();
+}
+
+StringView AssistantInput::Text() const noexcept {
+    return Editor().GetText();
+}
+
+Result<void> AssistantInput::SetText(StringView text) noexcept {
+    auto set = Editor().SetText(text);
+    if (set) {
+        Editor().MoveCaret(text.ByteCount(), false);
+        InvalidateLayout();
+    }
+
+    return set;
+}
+
+Result<void> AssistantInput::Replace(usize begin, usize end, StringView text) noexcept {
+    const StringView old = Text();
+    StringBuilder<512> next(allocator_);
+    next.Append(old.SliceBytes(0, begin)).Append(text);
+    next.Append(old.SliceBytes(end, old.ByteCount() - end));
+    auto written = next.Status();
+    if (written) {
+        written = Editor().SetText(next.View());
+    }
+
+    if (written) {
+        Editor().MoveCaret(begin + text.ByteCount(), false);
+        InvalidateLayout();
+    }
+
+    return written;
+}
+
+AssistantInput::Word AssistantInput::MentionWord() const noexcept {
+    uint32 begin = 0;
+    uint32 length = 0;
+    Editor().GetSelection(begin, length);
+    if (length != 0 || Editor().IsComposing()) {
+        return {};
+    }
+
+    const StringView text = Text();
+    const usize caret = ByteOffsetOf(text, begin);
+    for (usize index = caret; index > 0 && caret - index < MaxMentionBytes; --index) {
+        const char letter = text.Data()[index - 1];
+        if (letter == '@') {
+            const bool alone = index == 1 || IsBlank(text.Data()[index - 2]);
+            return {.begin = index - 1, .end = caret, .found = alone};
+        }
+
+        if (IsBlank(letter)) {
+            break;
+        }
+    }
+
+    return {};
+}
+
+float AssistantInput::HeightFor(float width) const noexcept {
+    const float line = Editor().Label().LineStride();
+    const float most = line * static_cast<float>(AssistantStyle::ComposerLines);
+    // 비었을 때는 힌트의 높이다. 좁은 창에서는 힌트도 줄을 바꾼다.
+    const float text = Text().IsEmpty() ? math::Max(line, Editor().GetDesiredSize().y)
+                                        : Editor().MeasureContentHeight(width);
+    return math::Ceil(math::Clamp(text, line, math::Max(line, most)));
+}
+
+Vec2 AssistantInput::ComputeDesiredSize(float) const noexcept {
+    return {0, arrangedHeight_ > 0 ? arrangedHeight_
+                                   : (box_ ? box_->GetDesiredSize().y : 0.0f)};
+}
+
+Vec2 AssistantInput::MeasureForWidth(float width) noexcept {
+    return {width, box_ ? HeightFor(width) : 0};
+}
+
+Result<void> AssistantInput::Arrange(const ui::Geometry& geometry) noexcept {
+    SetGeometry(geometry);
+    if (!box_) {
+        return Result<void>::Success();
+    }
+
+    if (const float height = HeightFor(geometry.size.x); height != arrangedHeight_) {
+        arrangedHeight_ = height;
+        InvalidateLayout();
+    }
+
+    return box_->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {}, {}, {}));
+}
+
+SharedPtr<ui::Element> AssistantInput::FocusDelegate() const noexcept {
+    return box_ ? box_->FocusDelegate() : SharedPtr<ui::Element>();
+}
+
+} // namespace rocks::editor

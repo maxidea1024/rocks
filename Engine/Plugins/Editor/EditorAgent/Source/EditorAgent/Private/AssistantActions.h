@@ -41,6 +41,8 @@ public:
     virtual void OpenFile(StringView path) noexcept = 0;
     virtual void OpenLink(StringView href) noexcept = 0;
 
+    // 대화는 그대로인데 화면만 다시 맞춰야 할 때다.
+    virtual void RefreshSoon() noexcept = 0;
     virtual void Reconnect() noexcept = 0;
     virtual void OpenLog() noexcept = 0;
     virtual void OpenSettings() noexcept = 0;

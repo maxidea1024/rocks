@@ -1,0 +1,251 @@
+#include "AssistantAttachments.h"
+
+#include "AgentChatPath.h"
+#include "AgentObjectText.h"
+#include "AgentTypes.h"
+
+#include <AssetDatabase/AssetIndex.h>
+#include <Core/Diagnostics/RingLogSink.h>
+#include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/Selection/SelectionSet.h>
+#include <EditorBackend/WorldEditing/ActorListing.h>
+#include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <Object/TypeLease.h>
+#include <Object/TypeRegistry.h>
+#include <World/Actor.generated.h>
+#include <World/Actor.h>
+
+namespace rocks::editor {
+
+namespace {
+
+constexpr StringView PathSeparator = "/";
+
+bool Finish(AgentChatAttachment&& made, const StringBuilderBase& name,
+            const StringBuilderBase& detail, Array<AgentChatAttachment>& out) noexcept {
+    return name.Status() && detail.Status() && made.name.TryAssign(name.View()) &&
+           made.detail.TryAssign(detail.View()) && out.TryPushBack(Move(made));
+}
+
+bool Fits(StringView name, StringView text, bool starts) noexcept {
+    // 앞에서 이미 찾은 것은 두 번째에서 뺀다.
+    return starts ? name.StartsWith(text) : !name.StartsWith(text) && name.Contains(text);
+}
+
+} // namespace
+
+AssistantAttachments::AssistantAttachments(Allocator& allocator, AgentObjectIds& ids,
+                                           EditorLevelSession* levels, EditorAssetSession* assets,
+                                           TypeRegistry* types) noexcept
+    : allocator_(allocator), ids_(ids), levels_(levels), assets_(assets), types_(types) {
+}
+
+uint64 AssistantAttachments::SelectionSerial() const noexcept {
+    return levels_ != nullptr && levels_->IsOpen() ? levels_->Document()->Selection().Serial() : 0;
+}
+
+void AssistantAttachments::AddSelection(Array<AgentChatAttachment>& out) noexcept {
+    if (levels_ == nullptr || !levels_->IsOpen()) {
+        return;
+    }
+
+    World& world = *levels_->GetWorld();
+    const Span<const ObjectHandle> selected = levels_->Document()->Selection().Elements();
+    const auto describe = [&](ObjectHandle object, StringBuilderBase& detail) noexcept {
+        const bool actor = static_cast<bool>(world.With<Actor>(object, [](Actor&) noexcept {}));
+        detail.AppendFormat("selected #{} ",
+                            actor ? AgentActorId(world, ids_, object) : ids_.IdOf(object));
+        WriteAgentName(world, object, detail);
+    };
+    if (selected.Size() <= MaxSelectionChips) {
+        for (const ObjectHandle object : selected) {
+            AgentChatAttachment made(allocator_);
+            StringBuilder<128> name(allocator_);
+            StringBuilder<256> detail(allocator_);
+            WriteAgentLabel(world, object, name);
+            describe(object, detail);
+            static_cast<void>(Finish(Move(made), name, detail, out));
+        }
+
+        return;
+    }
+
+    AgentChatAttachment made(allocator_);
+    StringBuilder<128> name(allocator_);
+    StringBuilder<1024> detail(allocator_);
+    name.AppendFormat("{} selected", selected.Size());
+    for (usize index = 0; index < selected.Size() && index < MaxListedSelection; ++index) {
+        detail.Append(index == 0 ? "" : "\n");
+        describe(selected[index], detail);
+    }
+
+    if (selected.Size() > MaxListedSelection) {
+        detail.AppendFormat("\nand {} more selected", selected.Size() - MaxListedSelection);
+    }
+
+    static_cast<void>(Finish(Move(made), name, detail, out));
+}
+
+bool AssistantAttachments::AddActor(ObjectHandle actor, Array<AgentChatAttachment>& out) noexcept {
+    if (levels_ == nullptr || !levels_->IsOpen()) {
+        return false;
+    }
+
+    World& world = *levels_->GetWorld();
+    if (!world.With<Actor>(actor, [](Actor&) noexcept {})) {
+        return false;
+    }
+
+    AgentChatAttachment made(allocator_);
+    StringBuilder<128> name(allocator_);
+    StringBuilder<256> detail(allocator_);
+    WriteAgentLabel(world, actor, name);
+    detail.Append("actor ");
+    WriteAgentActorLine(world, ids_, actor, detail);
+    return Finish(Move(made), name, detail, out);
+}
+
+bool AssistantAttachments::AddAsset(StringView path, Array<AgentChatAttachment>& out) noexcept {
+    if (assets_ == nullptr || !assets_->IsOpen() || types_ == nullptr) {
+        return false;
+    }
+
+    const AssetIndex& index = assets_->Service().Index();
+    const auto parsed = ParseLogicalPath(allocator_, path);
+    if (!parsed) {
+        return false;
+    }
+
+    const auto entry = index.FindByPath(parsed.Value());
+    if (!entry) {
+        return false;
+    }
+
+    AgentChatAttachment made(allocator_);
+    made.kind = AgentChatAttachmentKind::Asset;
+    StringBuilder<128> name(allocator_);
+    StringBuilder<256> detail(allocator_);
+    name.Append(AgentPathName(path));
+    const auto type = types_->Acquire(entry.Value()->type);
+    detail.AppendFormat("asset {} {}", path,
+                        type ? AgentTypeName(type.Value()) : StringView("?"));
+    return Finish(Move(made), name, detail, out);
+}
+
+bool AssistantAttachments::AddFile(StringView path, Array<AgentChatAttachment>& out) noexcept {
+    AgentChatAttachment made(allocator_);
+    made.kind = AgentChatAttachmentKind::File;
+    StringBuilder<128> name(allocator_);
+    StringBuilder<512> detail(allocator_);
+    name.Append(AgentPathName(path));
+    detail.Append("file ").Append(path);
+    return !path.IsEmpty() && Finish(Move(made), name, detail, out);
+}
+
+bool AssistantAttachments::AddLog(RingLogSink& log, Array<AgentChatAttachment>& out) noexcept {
+    Array<RingLogEntry> entries(allocator_);
+    uint64 epoch = 0;
+    if (!log.ReadSince(0, epoch, entries)) {
+        return false;
+    }
+
+    // 뒤에서부터 세어 마지막 것들만 남긴다.
+    usize first = entries.Size();
+    usize count = 0;
+    while (first > 0 && count < MaxLogLines) {
+        --first;
+        count += entries[first].level >= LogLevel::Warning ? 1 : 0;
+    }
+
+    if (count == 0) {
+        return false;
+    }
+
+    AgentChatAttachment made(allocator_);
+    made.kind = AgentChatAttachmentKind::Log;
+    StringBuilder<128> name(allocator_);
+    StringBuilder<2048> detail(allocator_);
+    name.AppendFormat("{} log lines", count);
+    detail.Append("output log:");
+    for (usize index = first; index < entries.Size(); ++index) {
+        const RingLogEntry& entry = entries[index];
+        if (entry.level >= LogLevel::Warning) {
+            detail.Append(entry.level >= LogLevel::Error ? "\nerror " : "\nwarning ")
+                .Append(entry.category.View())
+                .Append(": ");
+            WriteAgentWord(entry.message.View(), detail);
+        }
+    }
+
+    return Finish(Move(made), name, detail, out);
+}
+
+void AssistantAttachments::SearchActors(StringView text, bool starts, usize limit,
+                                        Array<AssistantMention>& out) noexcept {
+    if (levels_ == nullptr || !levels_->IsOpen()) {
+        return;
+    }
+
+    World& world = *levels_->GetWorld();
+    world.ForEachActor([&](ObjectHandle actor) noexcept {
+        if (out.Size() >= limit) {
+            return;
+        }
+
+        const auto listed = IsListedInEditor(world, actor);
+        AssistantMention mention(allocator_);
+        const auto fits = world.With<Actor>(actor, [&](Actor& value) noexcept {
+            return Fits(value.Label(), text, starts) && mention.name.TryAssign(value.Label());
+        });
+        if (!listed || !listed.Value() || !fits || !fits.Value()) {
+            return;
+        }
+
+        StringBuilder<128> type(allocator_);
+        WriteAgentTypeName(world, actor, type);
+        mention.actor = actor;
+        if (mention.note.TryAssign(type.View())) {
+            static_cast<void>(out.TryPushBack(Move(mention)));
+        }
+    });
+}
+
+void AssistantAttachments::SearchAssets(StringView text, bool starts, usize limit,
+                                        Array<AssistantMention>& out) noexcept {
+    if (assets_ == nullptr || !assets_->IsOpen() || types_ == nullptr) {
+        return;
+    }
+
+    const AssetIndex& index = assets_->Service().Index();
+    for (usize position = 0; position < index.Count() && out.Size() < limit; ++position) {
+        const AssetIndexEntry& entry = index.At(position);
+        const StringView name = AgentPathName(entry.path.View());
+        // 글에 /가 있으면 경로에서 찾는다.
+        const StringView where = text.Contains(PathSeparator) ? entry.path.View() : name;
+        if (!Fits(where, text, starts)) {
+            continue;
+        }
+
+        AssistantMention mention(allocator_);
+        mention.kind = AgentChatAttachmentKind::Asset;
+        const auto type = types_->Acquire(entry.type);
+        if (mention.name.TryAssign(name) && mention.path.TryAssign(entry.path.View()) &&
+            mention.note.TryAssign(type ? AgentTypeName(type.Value()) : StringView())) {
+            static_cast<void>(out.TryPushBack(Move(mention)));
+        }
+    }
+}
+
+void AssistantAttachments::Search(StringView text, usize limit,
+                                  Array<AssistantMention>& out) noexcept {
+    // 에셋이 많은 이름에도 Actor가 나오고, Actor가 많은 이름에도 에셋이 나오게 절반씩 준다.
+    const usize actors = out.Size() + (limit + 1) / 2;
+    SearchActors(text, true, actors, out);
+    SearchActors(text, false, actors, out);
+    SearchAssets(text, true, limit, out);
+    SearchAssets(text, false, limit, out);
+}
+
+} // namespace rocks::editor

@@ -21,17 +21,19 @@ constexpr StringView AgentSetting = "Editor.AIAgent.agent";
 struct Preset {
     StringView name;
     StringView command;
+    // 설치하는 명령이다. 운영 체제마다 다르면 안내 주소다.
+    StringView install;
 };
 
 // 명령은 ACP 등록부(https://agentclientprotocol.com)의 것이다. Codex만 이어 주는 npm 패키지를 받아
 // 실행한다.
 constexpr Preset Presets[] = {
-    {"Claude Code", ""},
-    {"Codex", "npx -y @agentclientprotocol/codex-acp"},
-    {"Gemini CLI", "gemini --acp"},
-    {"GitHub Copilot", "copilot --acp"},
-    {"Cursor", "cursor-agent acp"},
-    {"OpenCode", "opencode acp"},
+    {"Claude Code", "", "npm install -g @anthropic-ai/claude-code"},
+    {"Codex", "npx -y @agentclientprotocol/codex-acp", "https://nodejs.org"},
+    {"Gemini CLI", "gemini --acp", "npm install -g @google/gemini-cli"},
+    {"GitHub Copilot", "copilot --acp", "npm install -g @github/copilot"},
+    {"Cursor", "cursor-agent acp", "https://cursor.com/cli"},
+    {"OpenCode", "opencode acp", "npm install -g opencode-ai"},
 };
 
 const AgentChatUserSettings* FindSettings(const config::ConfigContext* config) noexcept {
@@ -184,6 +186,16 @@ void AgentChatSelection::Choose(usize index) noexcept {
     if (!saved && !unsaved_.TryAssign(name)) {
         unsaved_.Clear();
     }
+}
+
+StringView AgentChatSelection::InstallHelp(StringView name) noexcept {
+    for (const Preset& preset : Presets) {
+        if (preset.name == name) {
+            return preset.install;
+        }
+    }
+
+    return {};
 }
 
 usize AgentChatSelection::ChosenIndex() const noexcept {

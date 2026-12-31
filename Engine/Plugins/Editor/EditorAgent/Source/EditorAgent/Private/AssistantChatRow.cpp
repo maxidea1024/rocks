@@ -1,0 +1,295 @@
+#include "AssistantChatRow.h"
+
+#include "AssistantStyle.h"
+#include "AssistantText.h"
+
+#include <Core/Move.h>
+#include <Localization/Loc.h>
+#include <ToolElements/Controls/InlineEditableText.h>
+#include <UiCore/Geometry.h>
+#include <UiCore/KeyEvent.h>
+#include <UiCore/Styles/CoreIcons.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/Button.h>
+#include <UiFramework/Layout/HorizontalStack.h>
+#include <UiFramework/Layout/SizeBox.h>
+#include <UiFramework/Text/PlainLabel.h>
+#include <UiFramework/Text/TextLabel.h>
+
+namespace rocks::editor {
+
+namespace {
+
+constexpr Vec4 RowPadding{8, 0, 3, 0};
+constexpr Vec4 NarrowPadding{6, 0, 2, 0};
+constexpr float RowGap = 6.0f;
+constexpr float MarkSize = 12.0f;
+constexpr float DotSize = 7.0f;
+constexpr float MoreSize = 19.0f;
+constexpr float NarrowMoreWidth = 14.0f;
+constexpr usize InitialCount = 2;
+constexpr usize MaxTitleLetters = 200;
+
+ui::ButtonStyle RowStyle(bool selected) noexcept {
+    ui::ButtonStyle style =
+        selected ? AssistantStyle::FilledButton(ui::ThemeSlot::Primary, ui::ThemeSlot::PrimaryHover,
+                                                AssistantStyle::ChatRowRadius)
+                 : AssistantStyle::PlainButton(AssistantStyle::ChatRowRadius);
+    if (selected) {
+        style.normalForeground = AssistantStyle::Slot(ui::ThemeSlot::White);
+        style.hoveredForeground = style.normalForeground;
+        style.pressedForeground = style.normalForeground;
+    }
+
+    return style;
+}
+
+// 앞 글자 둘이다. 한글이나 한자도 글자 단위로 센다.
+StringView Initials(StringView title) noexcept {
+    usize letters = 0;
+    for (usize index = 0; index < title.ByteCount(); ++index) {
+        const bool starts = (static_cast<uint8>(title.Data()[index]) & 0xC0) != 0x80;
+        if (starts && letters++ == InitialCount) {
+            return title.SliceBytes(0, index);
+        }
+    }
+
+    return title;
+}
+
+} // namespace
+
+AssistantChatRow::AssistantChatRow(Allocator& allocator, AssistantParts& parts,
+                                   AssistantChatActions& actions) noexcept
+    : Frame(allocator), parts_(parts), actions_(actions), id_(allocator), title_(allocator) {
+}
+
+AssistantChatRow::~AssistantChatRow() noexcept = default;
+
+Result<void> AssistantChatRow::Build(StringView id) noexcept {
+    parts_.Check(id_.TryAssign(id));
+    icon_ = parts_.Icon(assistant_icons::Mode, MarkSize, AssistantStyle::Dim());
+    spinner_ = parts_.Spinner(MarkSize);
+    name_ = parts_.Make<ui::InlineEditableText>(parts_.Shaper(), parts_.GetPlatform());
+    if (name_) {
+        parts_.Check(name_->Initialize(
+            {.fontSize = AssistantStyle::BodySize,
+             .readOnly = true,
+             .maximumLength = MaxTitleLetters,
+             .delayedLeftClickEntersEditMode = false,
+             .onTextCommitted = Delegate<void(StringView, ui::TextCommitReason)>::CreateLambda(
+                 [this](StringView text, ui::TextCommitReason reason) noexcept {
+                     // 비우면 다시 저절로 정한 제목이 된다.
+                     if (reason != ui::TextCommitReason::Cleared && text != title_.View()) {
+                         actions_.RenameChat(id_.View(), text.TrimAscii());
+                     }
+                 }),
+             .onExitEditingMode = Delegate<void()>::CreateLambda(
+                 [this]() noexcept { name_->SetReadOnly(true); })}));
+        parts_.Check(ui::EnableEllipsis(*name_->Label(), parts_.GetAllocator(), parts_.Shaper(),
+                                        AssistantStyle::Body()));
+    }
+
+    initials_ = parts_.Label(Text(), AssistantStyle::Body(),
+                             ui::ColorRef{ui::ColorSource::Foreground});
+    agent_ = parts_.Label(Text(), AssistantStyle::Small(), AssistantStyle::Dim());
+    more_ = parts_.MenuButton(
+        parts_.Icon(ui::icons::EllipsisVerticalNarrow, AssistantStyle::SmallIconSize,
+                    ui::ColorRef{ui::ColorSource::Foreground}),
+        AssistantStyle::PlainButton(AssistantStyle::ChipRadius), ui::MenuPlacement::Below,
+        /*checksAtEnd*/ false, ui::MenuFill::CreateRaw(this, &AssistantChatRow::FillMenu));
+    context_ = parts_.ContextMenu(ui::MenuFill::CreateRaw(this, &AssistantChatRow::FillMenu));
+    const Text more = Loc("EditorAgent.Chats.More", "Chat options");
+    parts_.Name(more_, more);
+    parts_.ToolTip(more_, more);
+
+    auto row = parts_.Row(RowGap);
+    const ui::StackSlot middle{.alignment = ui::StackAlignment::Center};
+    ui::StackSlot wide = ui::Fill(1);
+    wide.alignment = ui::StackAlignment::Center;
+    parts_.Add(row, icon_, middle);
+    parts_.Add(row, spinner_, middle);
+    parts_.Add(row, name_, wide);
+    parts_.Add(row, initials_, wide);
+    parts_.Add(row, agent_, middle);
+    parts_.Add(row, more_, middle);
+    parts_.Add(row, context_);
+    button_ = parts_.ButtonOf(
+        parts_.Sized(0, AssistantStyle::ChatRowHeight, row), RowStyle(false),
+        Delegate<void()>::CreateLambda([this]() noexcept { actions_.OpenChat(id_.View()); }));
+    if (!parts_.IsGood()) {
+        return parts_.Take();
+    }
+
+    button_->SetContentAlignment(ui::StackAlignment::Fill, ui::StackAlignment::Center);
+    // 여는 동안에도 ⋮가 사라지지 않아야 메뉴가 제자리에 남는다.
+    more_->SetOnOpenChanged(
+        Delegate<void(bool)>::CreateLambda([this](bool) noexcept { ShowMore(); }));
+    parts_.Check(SetStyleBrush(ui::StyleBrush::None()));
+    parts_.Check(TryAddChild(button_));
+    return parts_.Take();
+}
+
+AssistantChatRow::Mark AssistantChatRow::MarkOf(const AgentChatSession& chat) noexcept {
+    const AgentChat* const talk = chat.Chat();
+    if (talk == nullptr) {
+        return Mark::None;
+    }
+
+    return !talk->Requests().IsEmpty() ? Mark::Asks
+           : talk->IsWorking()         ? Mark::Works
+           : talk->IsUnseen()          ? Mark::Unseen
+                                       : Mark::None;
+}
+
+Result<void> AssistantChatRow::Refresh(const AgentChatSession& chat, const Shown& shown) noexcept {
+    const Text title = AssistantText::ChatTitle(chat);
+    String said(parts_.GetAllocator());
+    parts_.Check(ResolveDisplayText(title, said));
+    const Mark mark = MarkOf(chat);
+    const bool renamed = said.View() != title_.View();
+    const bool arranged = !drawn_ || shown.selected != shown_.selected ||
+                          shown.narrow != shown_.narrow || shown.tellsAgent != shown_.tellsAgent;
+    pinned_ = chat.Record().pinned;
+    if ((!drawn_ || renamed) && !IsRenaming()) {
+        parts_.Check(name_->SetText(said.View()));
+        parts_.SetText(initials_, Text::FromValue(Initials(said.View())), AssistantStyle::Body());
+        parts_.ToolTip(button_, title);
+        parts_.Name(button_, title);
+        title_ = Move(said);
+    }
+
+    if (arranged) {
+        shown_ = shown;
+        parts_.Check(button_->SetStyle(RowStyle(shown.selected)));
+        parts_.Check(button_->SetContentPadding(shown.narrow ? NarrowPadding : RowPadding));
+        more_->SetDesiredSize({shown.narrow ? NarrowMoreWidth : MoreSize, MoreSize});
+        agent_->SetVisibility(shown.tellsAgent && !shown.narrow ? ui::Visibility::HitTestInvisible
+                                                                : ui::Visibility::Collapsed);
+        parts_.SetText(agent_, Text::FromValue(chat.Record().agent.View()),
+                       AssistantStyle::Small());
+    }
+
+    if (arranged || mark != mark_) {
+        ShowMark(mark);
+    }
+
+    drawn_ = true;
+    ShowMore();
+    if (renames_) {
+        renames_ = false;
+        const ui::Application* const application = ui::Application::Find(*this);
+        name_->SetReadOnly(false);
+        name_->EnterEditingMode(application != nullptr ? application->LastInputUser() : 0);
+        // 시작하지 못했으면 누름을 가로채지 않게 되돌린다.
+        name_->SetReadOnly(!name_->IsInEditMode());
+    }
+
+    return parts_.Take();
+}
+
+void AssistantChatRow::ShowMark(Mark mark) noexcept {
+    mark_ = mark;
+    const bool works = mark == Mark::Works;
+    const bool draws = mark == Mark::Asks || mark == Mark::Unseen;
+    spinner_->SetVisibility(works ? ui::Visibility::HitTestInvisible : ui::Visibility::Collapsed);
+    icon_->SetVisibility(draws ? ui::Visibility::HitTestInvisible : ui::Visibility::Collapsed);
+    // 좁은 줄에는 표시와 글자가 함께 들어가지 않는다.
+    name_->SetVisibility(shown_.narrow ? ui::Visibility::Collapsed : ui::Visibility::Visible);
+    initials_->SetVisibility(shown_.narrow && mark == Mark::None ? ui::Visibility::HitTestInvisible
+                                                                 : ui::Visibility::Collapsed);
+    if (mark == Mark::Asks) {
+        parts_.SetIcon(icon_, assistant_icons::Mode, MarkSize,
+                       AssistantStyle::Slot(ui::ThemeSlot::Warning));
+    } else if (mark == Mark::Unseen) {
+        // 고른 줄의 바탕이 Primary이므로 그 위에서는 흰 점이다.
+        icon_->SetDesiredSize({DotSize, DotSize});
+        parts_.Check(icon_->SetStyleBrush(ui::StyleBrush::RoundedBox(
+            shown_.selected ? ui::ThemeSlot::White : ui::ThemeSlot::Primary, DotSize * 0.5f)));
+    }
+}
+
+void AssistantChatRow::ShowMore() noexcept {
+    const bool shows = !IsRenaming() && (shown_.selected || hovers_ > 0 || more_->IsOpen());
+    more_->SetVisibility(shows ? ui::Visibility::Visible : ui::Visibility::Collapsed);
+}
+
+bool AssistantChatRow::IsRenaming() const noexcept {
+    return name_ && name_->IsInEditMode();
+}
+
+void AssistantChatRow::StartRenaming() noexcept {
+    // 메뉴가 닫히면서 초점을 돌려주므로 다음 프레임에 시작한다. 좁은 줄에는 쓸 자리가 없다.
+    renames_ = true;
+    if (shown_.narrow) {
+        actions_.ShowChats(true);
+    }
+
+    actions_.RefreshChats();
+}
+
+Result<void> AssistantChatRow::FillMenu(ui::MenuBuilder& menu) noexcept {
+    menu.AddEntry(Loc("EditorAgent.Chats.Rename", "Rename"),
+                  {.execute = Delegate<void()>::CreateRaw(this, &AssistantChatRow::StartRenaming),
+                   .icon = ui::icons::Edit},
+                  ui::KeyChord{.key = input::Key::F2});
+    menu.AddEntry(pinned_ ? Text(Loc("EditorAgent.Chats.Unpin", "Unpin"))
+                          : Text(Loc("EditorAgent.Chats.Pin", "Pin")),
+                  {.execute = Delegate<void()>::CreateLambda(
+                       [this]() noexcept { actions_.PinChat(id_.View(), !pinned_); }),
+                   .icon = assistant_icons::Pin});
+    menu.AddEntry(Loc("EditorAgent.Chats.CopyMarkdown", "Copy as Markdown"),
+                  {.execute = Delegate<void()>::CreateLambda(
+                       [this]() noexcept { actions_.CopyChat(id_.View()); }),
+                   .icon = ui::icons::Copy});
+    menu.AddSeparator();
+    menu.AddEntry(Loc("EditorAgent.Chats.Delete", "Delete"),
+                  {.execute = Delegate<void()>::CreateLambda(
+                       [this]() noexcept { actions_.DeleteChat(id_.View()); }),
+                   .icon = ui::icons::Delete},
+                  ui::KeyChord{.key = input::Key::Delete});
+    return Result<void>::Success();
+}
+
+ui::KeyReply AssistantChatRow::OnKeyEvent(const ui::KeyEvent& key) noexcept {
+    if (key.input.type == input::InputEventType::KeyDown && !IsRenaming()) {
+        if (key.chord == ui::KeyChord{.key = input::Key::F2}) {
+            StartRenaming();
+            return ui::KeyReply::Handled();
+        }
+
+        if (key.chord == ui::KeyChord{.key = input::Key::Delete}) {
+            actions_.DeleteChat(id_.View());
+            return ui::KeyReply::Handled();
+        }
+    }
+
+    return Frame::OnKeyEvent(key);
+}
+
+ui::PointerReply AssistantChatRow::OnPointerEvent(const ui::PointerEvent& event) noexcept {
+    if (event.type != ui::PointerEventType::Down || event.button != input::MouseButton::Right) {
+        return Frame::OnPointerEvent(event);
+    }
+
+    ui::AffineTransform2D inverse;
+    if (context_->GetGeometry().render.TryInverse(inverse)) {
+        // 열지 못한 까닭은 메뉴가 남긴다.
+        static_cast<void>(context_->OpenAt(inverse.Apply(event.position), event.userId,
+                                           ui::FocusCause::Pointer));
+    }
+
+    return {.handled = true};
+}
+
+void AssistantChatRow::OnMouseEnter(uint32) noexcept {
+    ++hovers_;
+    ShowMore();
+}
+
+void AssistantChatRow::OnMouseLeave(uint32) noexcept {
+    hovers_ -= hovers_ > 0 ? 1 : 0;
+    ShowMore();
+}
+
+} // namespace rocks::editor
