@@ -86,7 +86,8 @@ uint64 AgentChatDisk::Put(Work work, StringView path, Span<const uint8> bytes) n
     if (!thread_.IsJoinable()) {
         platform::ThreadOptions options;
         options.name = "EditorAgentDisk";
-        options.priority = platform::ThreadPriority::BelowNormal;
+        // 우선순위를 낮추지 않는다. 화면이 Flush로 이 스레드를 기다리는데, 빌드가 도는 컴퓨터에서는
+        // 낮은 스레드가 몇 분 동안 차례를 받지 못한다.
         if (thread_.Start(&WorkThread, this, options) != platform::ThreadStatus::Success) {
             Fail(ErrorCode::DependencyFailed);
             return 0;

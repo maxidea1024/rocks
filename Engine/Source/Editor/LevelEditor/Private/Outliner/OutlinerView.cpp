@@ -895,11 +895,10 @@ Result<void> OutlinerView::Arrange(const ui::Geometry& geometry) noexcept {
             stack_->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {1, 0, 0, 1, 0, 0}, {}, {}));
     } else {
         // 안내 글·단추는 가운데에 둔다(UE SSceneOutliner 빈 목록 글).
-        const Vec2 size = emptyArea_->GetDesiredSize();
-        arranged = emptyArea_->ArrangeIfNeeded(geometry.MakeChild(
-            size,
-            {1, 0, 0, 1, (geometry.size.x - size.x) * 0.5f, (geometry.size.y - size.y) * 0.5f}, {},
-            {}));
+        // 폭은 모두 준다. 좁으면 단추가 줄을 바꾼다.
+        const Vec2 size{geometry.size.x, emptyArea_->MeasureForWidth(geometry.size.x).y};
+        arranged = emptyArea_->ArrangeIfNeeded(
+            geometry.MakeChild(size, {1, 0, 0, 1, 0, (geometry.size.y - size.y) * 0.5f}, {}, {}));
     }
 
     // 문맥 메뉴 자리 anchor는 원점에 크기 0이다(지점은 OpenAt이 준다 — UiToolkit 26.9절).

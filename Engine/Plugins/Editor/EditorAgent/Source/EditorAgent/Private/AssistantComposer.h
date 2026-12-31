@@ -79,14 +79,12 @@ private:
 
     AssistantParts& parts_;
     AssistantComposerActions& actions_;
-    SharedPtr<AssistantChips> selection_;
     SharedPtr<AssistantChips> chips_;
     SharedPtr<AssistantInput> input_;
     SharedPtr<AssistantComposerBar> bar_;
     SharedPtr<AssistantMentionList> mentionList_;
     Array<AssistantMention> mentions_;
     Shown shown_{};
-    usize selectionCount_ = 0;
     // 부른 앞 말의 순서에 1을 더한 것이다. 0이면 쓰던 글이다.
     usize recalled_ = 0;
     bool readsDraft_ = true;

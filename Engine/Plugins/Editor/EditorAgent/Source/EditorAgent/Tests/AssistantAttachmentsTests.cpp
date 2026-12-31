@@ -52,6 +52,36 @@ TEST(AssistantAttachments_DescribesElements) {
     CHECK(!scene.Detail().Contains("<") && !scene.Detail().Contains("\n"));
 }
 
+// 붙인 객체를 고르고 있어도 한 번만 보이고 한 번만 간다. 객체가 아닌 것과 다른 객체는 남는다.
+TEST(AssistantAttachments_DropsTheSelectionThatIsAttached) {
+    Attachments scene;
+    Array<AgentChatAttachment> attached(scene.allocator);
+    const auto add = [&](Array<AgentChatAttachment>& out, uint32 object) noexcept {
+        AgentChatAttachment made(scene.allocator);
+        made.object = object;
+        CHECK(out.TryPushBack(Move(made)));
+    };
+    add(scene.made, 3);
+    add(scene.made, 0);
+    add(scene.made, 5);
+    add(attached, 0);
+    add(attached, 5);
+    AssistantAttachments::DropRepeated(scene.made, attached.View());
+    REQUIRE(scene.made.Size() == 2);
+    CHECK(scene.made[0].object == 3 && scene.made[1].object == 0);
+    const auto copy = attached[1].TryClone(scene.allocator);
+    CHECK(copy && copy.Value().object == 5);
+}
+
+// 같은 파일을 두 번 놓아도 하나다.
+TEST(AssistantAttachments_AttachesAFileOnce) {
+    Attachments scene;
+    REQUIRE(scene.maker.AddFile("C:/Nowhere/Notes.md", false, scene.made));
+    REQUIRE(scene.maker.AddFile("C:/Nowhere/Other.md", false, scene.made));
+    REQUIRE(scene.maker.AddFile("C:/Nowhere/Notes.md", false, scene.made));
+    CHECK(scene.made.Size() == 2);
+}
+
 TEST(AssistantAttachments_KeepsPickedLogLines) {
     Attachments scene;
     CHECK(!scene.maker.AddLogLines({}, scene.made) && scene.made.IsEmpty());
@@ -59,6 +89,9 @@ TEST(AssistantAttachments_KeepsPickedLogLines) {
     CHECK(scene.made.Last().kind == AgentChatAttachmentKind::Log);
     CHECK(scene.made.Last().name.View() == "2 log lines");
     CHECK(scene.Detail().EndsWith("\n[Asset] one\n[Asset] two"));
+
+    REQUIRE(scene.maker.AddLogLines("[Asset] one", scene.made));
+    CHECK(scene.made.Last().name.View() == "1 log line");
 
     // 많으면 마지막 줄들이다.
     constexpr usize Extra = 5;

@@ -60,7 +60,12 @@ public:
     // 지금 고른 것을 out 뒤에 붙인다.
     void AddSelection(Array<AgentChatAttachment>& out) noexcept;
 
-    // 만들지 못하면(지운 Actor, 없는 에셋) 거짓이고 out은 그대로다.
+    // selection에서 attached에 이미 있는 객체를 뺀다. 같은 것이 두 번 보이거나 가지 않게 한다.
+    static void DropRepeated(Array<AgentChatAttachment>& selection,
+                             Span<const AgentChatAttachment> attached) noexcept;
+
+    // 만들지 못하면(지운 Actor, 없는 에셋) 거짓이고 out은 그대로다. 이미 붙은 것이면 새것으로 그
+    // 자리를 바꾼다.
     bool AddActor(ObjectHandle actor, Array<AgentChatAttachment>& out) noexcept;
     // path는 /Game/…이다.
     bool AddAsset(StringView path, Array<AgentChatAttachment>& out) noexcept;

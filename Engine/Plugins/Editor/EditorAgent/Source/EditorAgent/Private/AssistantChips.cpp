@@ -53,21 +53,6 @@ Result<void> AssistantChips::Build() noexcept {
     return parts_.Take();
 }
 
-bool AssistantChips::IsShown(Span<const AgentChatAttachment> attachments) const noexcept {
-    if (attachments.Size() != names_.Size()) {
-        return false;
-    }
-
-    for (usize index = 0; index < names_.Size(); ++index) {
-        if (names_[index].View() != attachments[index].name.View() ||
-            pictures_[index] != attachments[index].image.Size()) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
 SharedPtr<ui::Element> AssistantChips::MakeChip(const AgentChatAttachment& attachment,
                                                 usize index) noexcept {
     const Text name = Text::FromValue(attachment.name.View());
@@ -113,8 +98,19 @@ SharedPtr<ui::Element> AssistantChips::MakeChip(const AgentChatAttachment& attac
         removable ? RemovablePadding : ChipPadding, parts_.Sized(0, ChipHeight, row));
 }
 
-Result<void> AssistantChips::Show(Span<const AgentChatAttachment> attachments) noexcept {
-    if (IsShown(attachments)) {
+Result<void> AssistantChips::Show(Span<const AgentChatAttachment> first,
+                                  Span<const AgentChatAttachment> second) noexcept {
+    const usize count = first.Size() + second.Size();
+    const auto at = [&](usize index) noexcept -> const AgentChatAttachment& {
+        return index < first.Size() ? first[index] : second[index - first.Size()];
+    };
+    bool isSame = count == names_.Size();
+    for (usize index = 0; index < count && isSame; ++index) {
+        isSame = names_[index].View() == at(index).name.View() &&
+                 pictures_[index] == at(index).image.Size();
+    }
+
+    if (isSame) {
         return Result<void>::Success();
     }
 
@@ -124,17 +120,17 @@ Result<void> AssistantChips::Show(Span<const AgentChatAttachment> attachments) n
 
     names_.Clear();
     pictures_.Clear();
-    for (usize index = 0; index < attachments.Size() && parts_.IsGood(); ++index) {
+    for (usize index = 0; index < count && parts_.IsGood(); ++index) {
         String name(parts_.GetAllocator());
-        parts_.Check(name.TryAssign(attachments[index].name.View()));
+        parts_.Check(name.TryAssign(at(index).name.View()));
         parts_.Check(names_.TryPushBack(Move(name)));
-        parts_.Check(pictures_.TryPushBack(attachments[index].image.Size()));
-        if (auto chip = MakeChip(attachments[index], index); chip) {
+        parts_.Check(pictures_.TryPushBack(at(index).image.Size()));
+        if (auto chip = MakeChip(at(index), index); chip) {
             parts_.Check(list_->TryAddSlot(chip, {}));
         }
     }
 
-    SetVisibility(attachments.IsEmpty() ? ui::Visibility::Collapsed : ui::Visibility::Visible);
+    SetVisibility(count == 0 ? ui::Visibility::Collapsed : ui::Visibility::Visible);
     return parts_.Take();
 }
 

@@ -12,7 +12,7 @@ class Frame;
 
 // 툴바 단추의 겹침 그림을 상태에 묶는 속성이다(IconAttribute와 같은 규칙). 소유 Element의 멤버로
 // 둔다. 속성 갱신 단계마다 source를 묻고, 바뀌었을 때만 칸의 그림을 바꾼다. source가 빈 그림을
-// 돌려주는 동안은 겹침이 보이지 않는다.
+// 돌려주는 동안과 약하게 묶은 대상이 사라진 뒤에는 겹침이 보이지 않는다.
 //
 // 사용 예:
 //   overlay_.Bind(overlayFrame, {16, 16}, Delegate<ToolBarOverlay()>::CreateLambda(

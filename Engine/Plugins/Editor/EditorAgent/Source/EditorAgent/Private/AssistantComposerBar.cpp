@@ -100,7 +100,7 @@ Result<void> AssistantComposerBar::Build() noexcept {
         parts_.Check(TryAddChild(more_));
         parts_.Check(TryAddChild(stop_));
         parts_.Check(TryAddChild(send_));
-        more_->SetVisibility(ui::Visibility::Collapsed);
+        more_->SetVisibility(ui::Visibility::Hidden);
         stop_->SetVisibility(ui::Visibility::Collapsed);
         send_->SetEnabled(false);
     }
@@ -133,8 +133,8 @@ Result<void> AssistantComposerBar::MakeChoice(const AgentChatOption& option) noe
     Choice choice(parts_.GetAllocator());
     parts_.Check(choice.id.TryAssign(option.id.View()));
     const ui::StackSlot middle{.alignment = ui::StackAlignment::Center};
-    ui::StackSlot name{
-        .before = NameGap, .alignment = ui::StackAlignment::Center, .shrinkWeight = 1};
+    // 간격은 이름의 상자 안에 둔다. 이름을 빼면 간격도 함께 0으로 줄어든다.
+    const ui::StackSlot name{.alignment = ui::StackAlignment::Center, .shrinkWeight = 1};
     ui::StackSlot chevron = middle;
     chevron.before = ChevronGap;
     auto row = parts_.Row();
@@ -144,7 +144,8 @@ Result<void> AssistantComposerBar::MakeChoice(const AgentChatOption& option) noe
                parts_.Icon(AssistantText::OptionIcon(option.kind), ToolIcon,
                            ui::ColorRef{ui::ColorSource::Foreground}),
                middle);
-    parts_.Add(row, choice.name, name);
+    choice.nameBox = parts_.Pad({NameGap, 0, 0, 0}, choice.name);
+    parts_.Add(row, choice.nameBox, name);
     parts_.Add(
         row,
         parts_.Icon(ui::icons::ChevronDown, AssistantStyle::ChevronSize, AssistantStyle::Dim()),
@@ -325,6 +326,14 @@ void AssistantComposerBar::Show(const SharedPtr<ui::Element>& element, bool show
     }
 }
 
+void AssistantComposerBar::ShowInLayout(const SharedPtr<ui::Element>& element, bool shows,
+                                        ui::Visibility shown) noexcept {
+    const ui::Visibility wanted = shows ? shown : ui::Visibility::Hidden;
+    if (element->GetVisibility() != wanted) {
+        element->SetVisibility(wanted);
+    }
+}
+
 Vec2 AssistantComposerBar::ComputeDesiredSize(float) const noexcept {
     return {0, BarHeight};
 }
@@ -365,16 +374,12 @@ Result<void> AssistantComposerBar::Arrange(const ui::Geometry& geometry) noexcep
     for (usize index = 0; index < count; ++index) {
         Choice& choice = choices_[index];
         choice.folded = index >= shown;
-        Show(choice.button, !choice.folded);
-        const ui::Visibility name =
-            named ? ui::Visibility::HitTestInvisible : ui::Visibility::Collapsed;
-        if (choice.name->GetVisibility() != name) {
-            choice.name->SetVisibility(name);
-        }
+        ShowInLayout(choice.button, !choice.folded);
+        ShowInLayout(choice.nameBox, named, ui::Visibility::HitTestInvisible);
     }
 
     const bool needsMore = hasOthers_ || shown < count;
-    Show(more_, needsMore);
+    ShowInLayout(more_, needsMore);
 
     Result<void> placed = Result<void>::Success();
     const auto place = [&](const SharedPtr<ui::Element>& child, float left, Vec2 size) noexcept {

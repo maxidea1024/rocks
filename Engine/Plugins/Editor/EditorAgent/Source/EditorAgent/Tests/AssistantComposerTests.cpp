@@ -1,3 +1,4 @@
+#include "../Private/AssistantChips.h"
 #include "../Private/AssistantComposer.h"
 #include "../Private/AssistantComposerActions.h"
 #include "../Private/AssistantComposerBar.h"
@@ -8,6 +9,7 @@
 #include "AssistantBlockScene.h"
 
 #include <UiCore/Geometry.h>
+#include <UiFramework/Application/Application.h>
 
 // 입력 칸의 시험이다(Docs/Design/EditorAgent 1.11.1절): 글과 아래 줄의 자리, 좁을 때 접는 순서.
 // 글자의 폭은 5다.
@@ -92,7 +94,7 @@ struct ComposerScene {
     const ui::Element* Shown(usize index) const noexcept {
         for (usize at = 0; at < bar->ChildCount(); ++at) {
             const ui::Element* const child = bar->ChildAt(at);
-            if (child->GetVisibility() != ui::Visibility::Collapsed && index-- == 0) {
+            if (child->GetVisibility() == ui::Visibility::Visible && index-- == 0) {
                 return child;
             }
         }
@@ -148,6 +150,73 @@ TEST(AssistantComposerBar_FoldsFromTheRightWhenNarrow) {
     }
 }
 
+// 폭이 바뀌어 다시 보이는 단추와 이름은 그 배치 한 번에 제 크기를 갖는다. 다음 갱신을 기다리지
+// 않는다.
+TEST(AssistantComposerBar_ShowsWhatItUnfoldsInTheSameLayout) {
+    ComposerScene scene;
+    REQUIRE(scene.Build() && scene.chat.FinishTurn());
+    REQUIRE(scene.bar->Refresh(&scene.chat.chat, false) && scene.Arrange(152));
+    // 붙이기, 선택 하나, ⋯, 보내기다.
+    REQUIRE(scene.Shown(3) != nullptr && scene.Shown(4) == nullptr);
+    CHECK(scene.Shown(2)->GetDesiredSize().x > 0 && scene.Shown(2)->GetGeometry().size.x == 28);
+
+    REQUIRE(scene.Arrange(700));
+    for (usize index = 1; index <= 3; ++index) {
+        const ui::Element* const choice = scene.Shown(index);
+        REQUIRE(choice != nullptr);
+        // 이름까지 보인 단추는 제 내용보다 좁지 않다.
+        CHECK(choice->GetDesiredSize().x > 50 &&
+              choice->GetGeometry().size.x >= choice->GetDesiredSize().x);
+    }
+}
+
+// 대화를 바꾸면 앞 대화를 잊은 뒤 같은 프레임에 새 대화를 보인다. 빈 줄이 한 프레임도 보이지
+// 않는다.
+TEST(AssistantComposer_KeepsTheBarWhileTheChatChanges) {
+    ComposerScene scene;
+    REQUIRE(scene.Build());
+    auto composer = scene.scene.parts.Make<AssistantComposer>(scene.scene.parts, scene.actions);
+    REQUIRE(composer && composer->Build());
+    const AssistantComposer::Shown shown{.chat = &scene.chat.chat, .selection = {}, .open = true};
+    ui::Application app{scene.scene.allocator};
+    app.SetRoot(composer);
+    const auto draw = [&]() noexcept {
+        REQUIRE(app.UpdatePaintCache(ui::Geometry::Root({400, 96}, {}), 1));
+    };
+    REQUIRE(composer->Refresh(shown));
+    draw();
+    draw();
+    const ui::Element* bar = nullptr;
+    const ui::Element* const column = composer->ChildAt(0);
+    for (usize index = 0; index < column->ChildCount(); ++index) {
+        bar = column->ChildAt(index)->IsA<AssistantComposerBar>() ? column->ChildAt(index) : bar;
+    }
+
+    REQUIRE(bar != nullptr);
+    const auto count = [bar]() noexcept {
+        usize shownCount = 0;
+        for (usize index = 0; index < bar->ChildCount(); ++index) {
+            const ui::Element& child = *bar->ChildAt(index);
+            shownCount += child.GetVisibility() == ui::Visibility::Visible &&
+                                  child.GetGeometry().size.x > 0 && child.GetDesiredSize().x > 0
+                              ? 1
+                              : 0;
+        }
+
+        return shownCount;
+    };
+    const usize before = count();
+    CHECK(before >= 5);
+    composer->ForgetChat();
+    CHECK(count() == before);
+    draw();
+    CHECK(count() == before);
+    REQUIRE(composer->Refresh(shown));
+    draw();
+    CHECK(count() == before);
+    app.SetRoot({});
+}
+
 // 글의 왼쪽 끝은 상자의 끝에서 20이고 오른쪽도 20이다. 빈 칸의 높이는 정한 값이다.
 TEST(AssistantComposer_AlignsTheTextWithTheFirstIcon) {
     ComposerScene scene;
@@ -171,6 +240,37 @@ TEST(AssistantComposer_AlignsTheTextWithTheFirstIcon) {
     CHECK(ComposerScene::Left(*input) == 20 && input->GetGeometry().size.x == 360);
     CHECK(ComposerScene::Left(*bar) == 20 - AssistantComposerBar::TextInset);
     CHECK(ComposerScene::Left(*bar) + bar->GetGeometry().size.x == 388);
+}
+
+// 고른 것과 붙인 것은 한 줄에 이어진다. ×의 순서도 이어진 순서다.
+TEST(AssistantComposer_ShowsTheSelectionAndTheAttachmentsInOneLine) {
+    ComposerScene scene;
+    REQUIRE(scene.Build());
+    const auto add = [&](Array<AgentChatAttachment>& out, StringView name) noexcept {
+        AgentChatAttachment made(scene.scene.allocator);
+        CHECK(made.name.TryAssign(name) && out.TryPushBack(Move(made)));
+    };
+    Array<AgentChatAttachment> selection(scene.scene.allocator);
+    add(selection, "Ball");
+    add(scene.chat.chat.Draft().attachments, "Crate");
+    auto composer = scene.scene.parts.Make<AssistantComposer>(scene.scene.parts, scene.actions);
+    REQUIRE(composer && composer->Build());
+    REQUIRE(
+        composer->Refresh({.chat = &scene.chat.chat, .selection = selection.View(), .open = true}));
+    REQUIRE(composer->Prepass(1));
+    const float height = composer->MeasureForWidth(400).y;
+    REQUIRE(composer->ArrangeIfNeeded(ui::Geometry::Root({400, height}, {})));
+    const ui::Element* const column = composer->ChildAt(0);
+    const ui::Element* chips = nullptr;
+    for (usize index = 0; index < column->ChildCount(); ++index) {
+        chips = column->ChildAt(index)->IsA<AssistantChips>() ? column->ChildAt(index) : chips;
+    }
+
+    REQUIRE(chips != nullptr && chips->ChildAt(0)->ChildCount() == 2);
+    const ui::Element& ball = *chips->ChildAt(0)->ChildAt(0);
+    const ui::Element& crate = *chips->ChildAt(0)->ChildAt(1);
+    CHECK(ball.GetGeometry().render.Apply(Vec2{}).y == crate.GetGeometry().render.Apply(Vec2{}).y);
+    CHECK(ComposerScene::Left(crate) == ComposerScene::Left(ball) + ball.GetGeometry().size.x + 5);
 }
 
 // 기다리는 말의 목록은 언제 가는지를 말한다: 이 차례가 끝나면, 다른 대화가 끝나면(이 대화는 쉬는데

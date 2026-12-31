@@ -1,6 +1,7 @@
 #include "../Private/AgentChatProgram.h"
 #include "../Private/AgentPicture.h"
 #include "../Private/AssistantActionsCard.h"
+#include "../Private/AssistantBubble.h"
 #include "../Private/AssistantDiffView.h"
 #include "../Private/AssistantNoticeCard.h"
 #include "../Private/AssistantPictureButton.h"
@@ -377,6 +378,46 @@ TEST(AssistantRequestCard_NamesTheFileOnce) {
     CHECK(request.title.IsEmpty() || FindLabel(*card, request.title.View()) == nullptr);
 }
 
+// 말에 붙인 것들은 말풍선 안에서 옆으로 이어지고, 모자랄 때만 줄을 바꾼다.
+TEST(AssistantBubble_PutsTheAttachmentsSideBySide) {
+    CardScene bench;
+    Array<AgentChatAttachment> attached(bench.chat.allocator);
+    for (const StringView name : {StringView("Crate"), StringView("Ball")}) {
+        AgentChatAttachment made(bench.chat.allocator);
+        REQUIRE(made.name.TryAssign(name) && attached.TryPushBack(Move(made)));
+    }
+
+    REQUIRE(bench.chat.chat.Send("hello", Move(attached)));
+    auto bubble = bench.scene.parts.Make<AssistantBubble>(bench.scene.view,
+                                                          bench.chat.chat.Entries()[0].number);
+    REQUIRE(bubble && bubble->Build() && bubble->Refresh(bench.chat.chat));
+    CardScene::Arrange(*bubble, Width);
+    const ui::TextLabel* const crate = FindLabel(*bubble, "Crate");
+    const ui::TextLabel* const ball = FindLabel(*bubble, "Ball");
+    REQUIRE(crate != nullptr && ball != nullptr);
+    CHECK(Place(*crate).y == Place(*ball).y && Place(*ball).x > Place(*crate).x);
+    constexpr float Narrow = 130;
+    CardScene::Arrange(*bubble, Narrow);
+    CHECK(Place(*crate).y < Place(*ball).y);
+}
+
+// 계획은 대화에 답으로 남으므로 카드에는 제목과 단추만 있다.
+TEST(AssistantRequestCard_DoesNotRepeatThePlan) {
+    CardScene bench;
+    REQUIRE(bench.chat.Send("go") && bench.chat.Ready());
+    REQUIRE(bench.chat.Hear(
+        R"({"type":"control_request","request_id":"q1","request":{"subtype":"can_use_tool",)"
+        R"("tool_name":"ExitPlanMode","input":{"plan":"Build the walls"}}})"));
+    REQUIRE(bench.chat.chat.Requests().Size() == 1);
+    CHECK(bench.chat.Last().text.View() == "Build the walls");
+    auto card = bench.scene.parts.Make<AssistantRequestCard>(bench.scene.view,
+                                                             bench.chat.chat.Requests()[0].number);
+    REQUIRE(card && card->Build() && card->Refresh(bench.chat.chat));
+    CHECK(FindLabel(*card, "Claude Code made a plan") != nullptr);
+    CHECK(FindLabel(*card, "Build the walls") == nullptr);
+    CHECK(card->FirstButton());
+}
+
 // 창에 놓인 허락 카드다. 명령이 길어 다 보이려면 창보다 높아야 한다.
 struct RequestScene {
     explicit RequestScene(uint32 lines = 1) noexcept {
@@ -407,8 +448,6 @@ struct RequestScene {
         card->SetRoom(room);
         CHECK(card->Prepass(1));
         const float height = card->MeasureForWidth(Width).y;
-        CHECK(app.UpdatePaintCache(ui::Geometry::Root({Width, height}, {}), 1));
-        // 스크롤 칸은 배치에서 잰 폭으로 한 번 더 놓인다.
         CHECK(app.UpdatePaintCache(ui::Geometry::Root({Width, height}, {}), 1));
         return height;
     }

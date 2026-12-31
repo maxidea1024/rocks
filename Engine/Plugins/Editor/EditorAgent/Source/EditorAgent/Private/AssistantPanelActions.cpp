@@ -737,6 +737,7 @@ void AssistantPanel::Submit() noexcept {
     }
 
     dirty_ = true;
+    DropRepeatedSelection();
     // 보내지 못하면 쓰던 것이 그대로 남아야 하므로 복사해서 보낸다.
     Array<AgentChatAttachment> all(allocator_);
     sendsWhenReady_ = !CloneAll(selection_.View(), allocator_, all) ||

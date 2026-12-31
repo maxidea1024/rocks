@@ -441,6 +441,27 @@ TEST(AssistantTranscript_CopiesTheSelectionOutOfView) {
     CHECK(scene.app.GetFocus(0).Get() == rich);
 }
 
+// 답이 오기 전에 에디터가 닫힌 차례는 말풍선만 남지 않고 까닭을 말한다. 복사할 답은 없다.
+TEST(AssistantTranscript_TellsWhyThereIsNoAnswer) {
+    TranscriptScene scene;
+    agent_chat_test::ChatScene old(false);
+    Array<AgentChatTurn> turns(old.allocator);
+    AgentChatTurn turn;
+    turn.number = 4;
+    REQUIRE(turns.TryPushBack(turn));
+    Array<AgentChatEntry> entries(old.allocator);
+    AgentChatEntry said(old.allocator);
+    said.number = 9;
+    said.turn = 4;
+    REQUIRE(said.text.TryAssign("hello") && entries.TryPushBack(Move(said)));
+    old.chat.Restore(Move(turns), Move(entries), "c7", "Old", true);
+    scene.transcript->Clear();
+    scene.Open(old);
+    scene.Draw();
+    CHECK(ShowsText(*scene.transcript, "The editor closed before this ended"));
+    CHECK(scene.transcript->BlockCount() == 2);
+}
+
 // 에디터와의 연결은 대화의 내용이 아니다. 대화가 그대로여도 연결이 달라지면 알림 카드가 바뀐다.
 TEST(AssistantTranscript_FollowsTheEditorLink) {
     TranscriptScene scene;

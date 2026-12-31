@@ -29,6 +29,11 @@ public:
     Result<void> Build() noexcept;
     // chat이 nullptr이면 고를 것이 없다.
     Result<void> Refresh(const AgentChat* chat, bool maySend) noexcept;
+    // 대화가 사라지기 전에 부른다. 보이는 것은 다음 Refresh까지 그대로 둔다(비웠다 채우면 대화를
+    // 바꿀 때마다 줄이 한 프레임 비어 보인다).
+    void ForgetChat() noexcept {
+        chat_ = nullptr;
+    }
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Vec2 MeasureForWidth(float width) noexcept override;
@@ -45,6 +50,8 @@ private:
         String shown;
         SharedPtr<AssistantMenu> button;
         SharedPtr<ui::TextLabel> name;
+        // 이름과 그 앞의 간격이다.
+        SharedPtr<ui::Frame> nameBox;
         bool folded = false;
     };
 
@@ -56,7 +63,11 @@ private:
     Result<void> FillMore(ui::MenuBuilder& menu) noexcept;
     // 이름을 보일 때의 폭이다.
     static float FullWidth(const Choice& choice) noexcept;
-    void Show(const SharedPtr<ui::Element>& element, bool shows) noexcept;
+    static void Show(const SharedPtr<ui::Element>& element, bool shows) noexcept;
+    // 폭에 따라 보이는 것은 Collapsed가 아니라 Hidden으로 뺀다. 숨긴 것도 크기를 재 두므로 배치하는
+    // 중에 보이게 바꿔도 그 프레임에 제 크기로 그려진다.
+    static void ShowInLayout(const SharedPtr<ui::Element>& element, bool shows,
+                             ui::Visibility shown = ui::Visibility::Visible) noexcept;
 
     AssistantParts& parts_;
     AssistantComposerActions& actions_;

@@ -11,6 +11,7 @@
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/VerticalStack.h>
+#include <UiFramework/Layout/WrapStack.h>
 #include <UiFramework/Text/RichText/RichText.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -23,6 +24,7 @@ constexpr float BubbleGap = 8.0f;
 constexpr float ToolSize = 24.0f;
 constexpr float ToolGap = 2.0f;
 constexpr Vec2 PictureSize{260, 180};
+constexpr Vec2 AttachmentSpacing{10, 4};
 
 } // namespace
 
@@ -71,16 +73,21 @@ Result<void> AssistantBubble::Refresh(const AgentChat& chat) noexcept {
     filled_ = true;
     AssistantParts& parts = view_.parts;
     if (!entry->attachments.IsEmpty()) {
-        auto chips = parts.Column(ToolGap);
-        for (usize index = 0; index < entry->attachments.Size(); ++index) {
+        // 입력 칸의 칩처럼 옆으로 잇고 모자라면 줄을 바꾼다.
+        auto chips = parts.Make<ui::WrapStack>();
+        if (!chips) {
+            return parts.Take();
+        }
+
+        chips->SetUseAllottedSize(true);
+        parts.Check(chips->SetSpacing(AttachmentSpacing));
+        for (usize index = 0; index < entry->attachments.Size() && parts.IsGood(); ++index) {
             const AgentChatAttachment& attachment = entry->attachments[index];
             Array<uint8> png(parts.GetAllocator());
             if (auto picture = chat.CopyPicture(entry_, index, png)
                                    ? parts.Picture(png.View(), PictureSize)
                                    : SharedPtr<AssistantPictureButton>()) {
-                ui::StackSlot start;
-                start.alignment = ui::StackAlignment::Start;
-                parts.Add(chips, picture, start);
+                parts.Check(chips->TryAddSlot(picture, {}));
                 continue;
             }
 
@@ -96,7 +103,9 @@ Result<void> AssistantBubble::Refresh(const AgentChat& chat) noexcept {
             ui::StackSlot wide = ui::Fill(1);
             wide.alignment = ui::StackAlignment::Center;
             parts.Add(row, name, wide);
-            parts.Add(chips, row);
+            if (row) {
+                parts.Check(chips->TryAddSlot(row, {.shrinksToLine = true}));
+            }
         }
 
         parts.Add(content_, chips);

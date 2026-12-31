@@ -807,7 +807,14 @@ Result<void> TextLabel::TryAddChild(const SharedPtr<Element>&) noexcept {
 
 Vec2 TextLabel::MeasureForWidth(float width) noexcept {
     // 그 폭으로 줄을 다시 나눈 결과의 크기다. 실패하면(폭이 유한하지 않음 등) 지금 크기다.
+    const float before = allottedWidth_;
     (void)ArrangeForWidth(math::Max(0.0f, width));
+    // 크기가 그대로여도 줄의 자리는 이 폭으로 옮겨졌다. 재기만 한 부모가 뒤이어 놓을 때 기하가
+    // 같다고 건너뛰지 않게 한다.
+    if (allottedWidth_ != before && (autoWrap_ || alignment_ != text::TextAlignment::Left)) {
+        InvalidateArrangement();
+    }
+
     return ComputeDesiredSize(1);
 }
 
