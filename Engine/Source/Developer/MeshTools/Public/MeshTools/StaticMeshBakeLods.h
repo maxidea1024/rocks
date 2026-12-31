@@ -4,7 +4,6 @@
 #include <Core/Result.h>
 #include <MeshSource/MeshSourceTypes.h>
 #include <MeshTools/StaticMeshBuilder.h>
-#include <Object/ObjectHandle.h>
 
 namespace rocks {
 
@@ -13,7 +12,6 @@ class Package;
 class PackageBulkSource;
 class StaticMesh;
 class StaticMeshBakeInput;
-struct CookContext;
 struct StaticMeshLodAdjustment;
 
 // 정적 메시의 굽기 LOD 자료를 빌드한다(Docs/Design/Ignis 14.8.4절 — 정적 조명 굽기 추출). out에
@@ -23,7 +21,7 @@ struct StaticMeshLodAdjustment;
 // 반올림(float → half → float)으로 낮춘다(굽기와 런타임이 같은 UV를 본다 — 14.7.4절 끝).
 //
 // 조립 메시(StaticMesh::assembly)는 바탕의 LOD만 준다. 라이트맵을 쓰지 않으므로 라이트맵 UV를
-// 만들지 않는다. 부품까지 펼친 모양은 BuildStaticMeshBakeOccluder가 준다.
+// 만들지 않는다. 부품까지 펼친 모양은 BuildStaticMeshBakeOccluder(StaticMeshBakeOccluder.h)가 준다.
 //
 // 인자:
 // - mesh: 에디터에서 연 정적 메시(원본 LOD가 있어야 한다).
@@ -69,31 +67,5 @@ ROCKS_MESHTOOLS_API Result<void> BuildStaticMeshBakeLods(const StaticMeshBakeInp
                                                          Array<StaticMeshBuildResult>& out,
                                                          MeshDiagnostic* failure = nullptr,
                                                          uint32* failedLod = nullptr) noexcept;
-
-// 굽기에서 빛을 가리는 LOD 0이다. 조립 메시면 부품까지 펼친 메시이고(Docs/Design/Polyte 11.7절)
-// 보통 메시면 BuildStaticMeshBakeLods의 LOD 0에서 라이트맵 UV를 뺀 것이다. 조립 메시는 붙임들이
-// 같은 UV를 나눠 쓰므로 라이트맵을 받지 않는다.
-//
-// 인자:
-// - context: allocator, registry, access, package, entry, profile을 채운다. dependencies는 부품
-//   패키지를 여는 길이다. mesh가 context.package 안에 있지 않아도 그것으로 연다. scheduler와
-//   scratch가 있으면 나눠 만든다.
-// - mesh: StaticMesh다. 부르는 동안 빌리지 않는다.
-// - out: 성공하면 통째로 바뀐다. 실패하면 그대로다.
-//
-// 오류(진단은 context.failure): mesh가 비었음 InvalidArgument, 조립 목록이 틀림 InvalidSetting, 열
-// 수 없는 메시나 부품 MissingDependency, 원본 읽기와 빌드의 오류, 할당 실패.
-//
-// 예:
-//   EditorDependencyOpener opener(packages, opens);
-//   context.dependencies = &opener;
-//   StaticMeshBuildResult occluder(allocator);
-//   if (auto built = BuildStaticMeshBakeOccluder(context, mesh, occluder); !built) { return built;
-//   }
-//
-// 스레드: context의 Registry 소유 스레드에서 부른다.
-ROCKS_MESHTOOLS_API Result<void> BuildStaticMeshBakeOccluder(CookContext& context,
-                                                             ObjectHandle mesh,
-                                                             StaticMeshBuildResult& out) noexcept;
 
 } // namespace rocks
