@@ -1,4 +1,5 @@
 #include "../../../Developer/AssetDatabase/Tests/AssetImportInspectTestSupport.h"
+#include "../../../Developer/AssetDatabase/Tests/PluginTypeTestSupport.h"
 #include "../../EditorBackend/Tests/EditorAssetImportTestSupport.h"
 #include "../Private/Shell/ShellAssetEditing.h"
 #include "../Private/Shell/ShellAssetReimport.h"
@@ -354,6 +355,69 @@ TEST(ShellAssetReimport_Failures) {
     CHECK(bench.errors.count == 4 && bench.reimport->CanReimport());
     CHECK(bench.Value() == 3 && !bench.Info(bench.rock).dirty && bench.list->Count() == 0 &&
           history.UndoCount() == 0);
+}
+
+// 임포터가 없으면 원본이 없어도 파일을 묻지 않고 까닭을 알린다(Docs/Design/BuildTargets 3.15절
+// BD69).
+TEST(ShellAssetReimport_MissingImporter) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ReimportBench bench(env, "shell-reimport-importer-project", "shell-reimport-importer-engine");
+    REQUIRE(bench.ready);
+    plugin_type_test::PluginTypeScene stones(env.allocator, "shell-reimport-importer-plugin",
+                                             GeneratedType<TestImportOptions>::Id(),
+                                             PluginTypeState::Disabled);
+    REQUIRE(stones.ready);
+    bench.Session().SetPlugins(stones.plugins, *stones.loader);
+    bench.scene.token = AssetImporterRegistration{};
+    REQUIRE(bench.scene.RemoveSource("Rock.trock"));
+    int done = 0;
+    REQUIRE(bench.reimport->Request(
+        AssetReimportMode::Recorded,
+        ShellAssetReimport::DoneCallback::CreateLambda([&done](bool reimported) noexcept {
+            CHECK(!reimported);
+            ++done;
+        })));
+    CHECK(done == 1 && bench.modal->Count() == 0 && bench.errors.count == 1 &&
+          bench.errors.title.View() == "Reimport");
+    CHECK(bench.errors.message.View() ==
+          "'Rock' could not be reimported: it needs the Stones and Moss plugin, which this project "
+          "turns off.");
+
+    // 새 파일을 고르려 해도 같다.
+    REQUIRE(bench.reimport->Request(AssetReimportMode::NewFile));
+    CHECK(bench.modal->Count() == 0 && bench.errors.count == 2 && bench.reimport->CanReimport() &&
+          bench.Value() == 3);
+}
+
+// 확장자를 알리지 않는 임포터의 에셋은 파일을 묻지 않는다: 새 파일을 청하면 까닭을 알리고, 원본이
+// 없으면 재임포트가 없는 원본을 알린다(Docs/Design/BuildTargets 3.15절 BD69).
+TEST(ShellAssetReimport_SourceNotPickable) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ReimportBench bench(env, "shell-reimport-bundle-project", "shell-reimport-bundle-engine");
+    REQUIRE(bench.ready);
+    AssetImporterInfo info = TestImporterInfo();
+    info.extensions = {};
+    TestImporter bundle(info);
+    bench.scene.token = AssetImporterRegistration{};
+    auto token = bench.scene.importers.Register(bundle);
+    REQUIRE(token);
+    REQUIRE(bench.reimport->Request(AssetReimportMode::NewFile));
+    CHECK(bench.modal->Count() == 0 && bench.errors.count == 1);
+    CHECK(bench.errors.message.View() ==
+          "'Rock' could not be reimported: its importer (TestImporter) reads a set of files "
+          "written by a tool, not one chosen file.");
+
+    REQUIRE(bench.scene.RemoveSource("Rock.trock"));
+    REQUIRE(bench.reimport->Request(AssetReimportMode::Recorded));
+    CHECK(bench.modal->Count() == 0 && bench.errors.count == 2 && bundle.calls == 0 &&
+          bench.errors.message.View().Contains("MissingSource") && bench.Value() == 3);
+
+    // 원본이 있으면 기록된 원본으로 고친다.
+    REQUIRE(bench.scene.PutSource("Rock.trock", "value=7\noutputs=extra\n"));
+    REQUIRE(bench.reimport->Request(AssetReimportMode::Recorded));
+    CHECK(bench.Value() == 7 && bench.errors.count == 2 && bundle.calls == 1);
 }
 
 // 다른 에셋의 추가 출력, 임포트하지 않은 에셋, 쓸 수 없는 에셋은 꺼져 있다. 파일을 고르는 동안 쓸

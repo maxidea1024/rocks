@@ -1,3 +1,4 @@
+#include "../../../Developer/AssetDatabase/Tests/PluginTypeTestSupport.h"
 #include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
 #include "../Private/Model/AssetBrowserModel.h"
 
@@ -6,6 +7,7 @@
 #include <AssetTestFixtures/ValueAssets.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
+#include <Localization/TextContext.h>
 #include <TestSupport/Test.h>
 
 #include <Base/InitializerList.h>
@@ -389,6 +391,43 @@ TEST(AssetBrowserModel_TypesAndEngine) {
     REQUIRE(model.Rebuild(scene.session, &env.types, &kinds));
     CHECK(!model.Type(editable).hasKind && model.Type(editable).label.View() == editableName[0]);
     valueKind.Value().Reset();
+}
+
+// 풀지 못한 형식은 그 플러그인과 할 일을 안다(Docs/Design/BuildTargets 3.15절 BD64). 푼 형식과 어느
+// 플러그인의 것도 아닌 형식에는 까닭이 없다.
+TEST(AssetBrowserModel_UnknownTypeReason) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SessionScene scene(env, "browser-unknown", "browser-unknown-engine");
+    REQUIRE(scene.Prepare(env, nullptr));
+    REQUIRE(scene.Open(env));
+    REQUIRE(CreateTyped(scene, "/Game/Rock", GeneratedType<EditableAsset>::Id(), RockAId));
+    REQUIRE(CreateTyped(scene, "/Game/Stone", GeneratedType<SimpleAsset>::Id(), StoneId));
+    plugin_type_test::PluginTypeScene stones(env.allocator, "browser-unknown-plugin",
+                                             GeneratedType<EditableAsset>::Id(),
+                                             PluginTypeState::Disabled);
+    REQUIRE(stones.ready);
+    scene.session.SetPlugins(stones.plugins, *stones.loader);
+
+    AssetBrowserModel unknown(env.allocator);
+    REQUIRE(unknown.Rebuild(scene.session, nullptr));
+    const uint32 owned = unknown.FindTypeIndex(GeneratedType<EditableAsset>::Id());
+    const uint32 other = unknown.FindTypeIndex(GeneratedType<SimpleAsset>::Id());
+    REQUIRE(owned != editor::AssetBrowserNoType && other != editor::AssetBrowserNoType);
+    CHECK(unknown.Type(owned).name.View() == UnknownAssetTypeName &&
+          unknown.Type(other).name.View() == UnknownAssetTypeName &&
+          unknown.Type(other).unknownReason.IsEmpty());
+    auto reason = ResolveText(unknown.Type(owned).unknownReason, TextContextSnapshot::Source());
+    REQUIRE(reason);
+    CHECK(reason.Value().value.View() ==
+          "This asset needs the Stones and Moss plugin, which this project turns off. Turn it on "
+          "in Quarry.rocksproject and restart the editor.");
+
+    AssetBrowserModel known(env.allocator);
+    REQUIRE(known.Rebuild(scene.session, &env.types));
+    const uint32 resolved = known.FindTypeIndex(GeneratedType<EditableAsset>::Id());
+    REQUIRE(resolved != editor::AssetBrowserNoType);
+    CHECK(known.Type(resolved).unknownReason.IsEmpty());
 }
 
 TEST(AssetBrowserModel_RebuildKeepsKeys) {

@@ -547,6 +547,7 @@ Result<void> EditorAssetSession::CheckReimportable(const AssetIndexEntry& main,
 
         importer = importers_->FindById(summary.importerId);
         if (importer == nullptr) {
+            DescribeRefusedImporter(main.path.View(), id, report);
             return refuse(AssetDiagnosticCode::UnsupportedSourceFormat, ErrorCode::Unsupported);
         }
 

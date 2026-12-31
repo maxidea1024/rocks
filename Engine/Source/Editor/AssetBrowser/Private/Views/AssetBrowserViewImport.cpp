@@ -280,7 +280,15 @@ void AssetBrowserView::ReimportSelectionWithNewFile() noexcept {
         return;
     }
 
-    RequestFileDialog(AssetBrowserFileDialogPurpose::ReimportWithFile, paths[0]);
+    auto checked = actions_->CheckNewSource(paths[0]);
+    if (!checked) {
+        WarnImportStart(Result<void>::Failure(checked.Error()), "reimport");
+        return;
+    }
+
+    if (checked.Value()) {
+        RequestFileDialog(AssetBrowserFileDialogPurpose::ReimportWithFile, paths[0]);
+    }
 }
 
 void AssetBrowserView::ShowDialogFailure(AssetBrowserFileDialogPurpose purpose,

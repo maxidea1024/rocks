@@ -7,6 +7,7 @@
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/AssetEditing/RecordedEdit.h>
 #include <EditorBackend/EditorBackendLog.h>
+#include <Projects/ProjectPluginSet.h>
 #include <ReflectionText/TextDiagnostics.h>
 
 // 열린 채 재임포트의 세션 진입점이다(Docs/Design/MeshEditor 10.11절). 차례: 앞검사 → 쓰기 구간 →
@@ -141,6 +142,12 @@ Result<void> EditorAssetSession::ReimportOpen(StringView path, StringView newSou
         history.CancelReservation(1);
         RestoreFailedReimport(history, transaction, set, before.View(), title.View(),
                               target.Value().Text());
+        if (report.diagnostic.code == AssetDiagnosticCode::UnsupportedSourceFormat) {
+            if (auto entry = service_->Index().FindByPath(target.Value()); entry) {
+                DescribeRefusedImporter(path, entry.Value()->id, report);
+            }
+        }
+
         return done;
     }
 
@@ -176,13 +183,84 @@ Result<void> EditorAssetSession::ReimportStatus(StringView path, AssetImportStat
     if (auto entry = service_->Index().FindByPath(target.Value()); entry) {
         const AssetId id = entry.Value()->id;
         if (Packages().Find(id) != nullptr) {
-            return service_->OpenImportStatus(id, out, &report.diagnostic,
-                                              AssetImportSourceCheck::Presence);
+            auto shown = service_->OpenImportStatus(id, out, &report.diagnostic,
+                                                    AssetImportSourceCheck::Presence);
+            if (shown) {
+                DescribeMissingImporter(out, report);
+            }
+
+            return shown;
         }
     }
 
-    return service_->ImportStatus(path, out, &report.warnings, &report.diagnostic,
-                                  AssetImportSourceCheck::Presence);
+    auto shown = service_->ImportStatus(path, out, &report.warnings, &report.diagnostic,
+                                        AssetImportSourceCheck::Presence);
+    if (shown) {
+        DescribeMissingImporter(out, report);
+    }
+
+    return shown;
+}
+
+void EditorAssetSession::SetPlugins(const ProjectPluginSet& plugins,
+                                    const ModuleLoader& modules) noexcept {
+    plugins_ = &plugins;
+    modules_ = &modules;
+    pluginTypesRead_ = false;
+}
+
+Optional<PluginTypeOwner> EditorAssetSession::FindPluginType(const TypeId& type) noexcept {
+    if (type == TypeId{} || plugins_ == nullptr) {
+        return {};
+    }
+
+    if (!pluginTypesRead_) {
+        pluginTypesRead_ = static_cast<bool>(pluginTypes_.Read(*plugins_, *modules_));
+    }
+
+    return pluginTypes_.Find(type);
+}
+
+StringView EditorAssetSession::ProjectFile() const noexcept {
+    return plugins_ != nullptr ? plugins_->ProjectFile() : StringView();
+}
+
+bool EditorAssetSession::CanPickSource(const AssetImportStatus& status) const noexcept {
+    const AssetImporter* importer =
+        importers_ != nullptr ? importers_->FindById(status.importerId) : nullptr;
+    return importer != nullptr && (!importer->Info().extensions.IsEmpty() ||
+                                   !importer->Info().readableExtensions.IsEmpty());
+}
+
+void EditorAssetSession::DescribeRefusedImporter(StringView path, AssetId id,
+                                                 AssetOperationReport& report) noexcept {
+    // 까닭을 알리는 재료일 뿐이라 기록을 읽지 못해도 거부는 같다.
+    AssetImportStatus status(*allocator_);
+    const auto shown =
+        Packages().Find(id) != nullptr
+            ? service_->OpenImportStatus(id, status, nullptr, AssetImportSourceCheck::Presence)
+            : service_->ImportStatus(path, status, nullptr, nullptr,
+                                     AssetImportSourceCheck::Presence);
+    if (shown) {
+        DescribeMissingImporter(status, report);
+    }
+}
+
+void EditorAssetSession::DescribeMissingImporter(const AssetImportStatus& status,
+                                                 AssetOperationReport& report) noexcept {
+    MissingImporter& missing = report.missingImporter;
+    missing.Clear();
+    if (!status.Owned() || status.importer != AssetDiagnosticCode::UnsupportedSourceFormat) {
+        return;
+    }
+
+    missing.isMissing = true;
+    // 이름을 옮기지 못하면 이름 없이 알린다.
+    (void)missing.importer.TryAssign(status.importerName.View());
+    const Optional<PluginTypeOwner> owner = FindPluginType(status.optionsType);
+    if (owner.HasValue() && missing.plugin.TryAssign(owner->pluginTitle)) {
+        missing.state = owner->state;
+    }
 }
 
 } // namespace rocks::editor
