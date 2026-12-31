@@ -1,0 +1,136 @@
+#pragma once
+
+#include <Base/Compiler.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Result.h>
+#include <Foliage/Cells/FoliageBaseRef.h>
+#include <Foliage/Cells/FoliageEditBlock.h>
+#include <Foliage/FoliageType.h>
+#include <Meta/Annotations.h>
+#include <Object/SoftObjectRef.h>
+#include <World/SceneComponent.h>
+
+namespace rocks {
+
+class NativeEditDataReader;
+class NativeEditDataWriter;
+
+// 한 칸에 놓은 식생이다(Docs/Design/Foliage 8.4절 — UE AInstancedFoliageActor의 FoliageInfos).
+// 이 컴포넌트는 데이터만 갖는다. 그리고 부딪히는 인스턴스 컴포넌트는 FoliageWorldSubsystem이 여기서
+// 읽어 따로 만든다.
+//
+// 타입과 바닥은 리플렉션 표이고 인스턴스는 그 번호를 적는다. 에셋을 합치거나 옮기는 도구, 쿠킹의
+// 의존 찾기, 레벨 복제가 리플렉션 값만 고치기 때문이다. 인스턴스는 타입마다 한 묶음이고 레벨
+// 패키지의 행(native 편집 데이터)으로 저장한다. 게임에는 인스턴스의 편집 데이터와 바닥 표가 없다.
+//
+// 바꾸는 함수는 모두 실패하면 아무것도 바꾸지 않는다. 되돌리기는 기록하지 않는다. 부르는
+// 쪽(칠하기)이 자기 단계로 남긴다.
+//
+// 사용 예:
+//   auto block = cell.FindOrAddType(grassType);
+//   Array<uint32> ids(FoliageAllocator());
+//   if (block && cell.AddInstances(block.Value(), instances, ids)) { ... }
+//
+// 스레드: World의 게임 스레드 전용이다.
+ROCKS_CLASS(DisplayName = "Foliage Cell", HiddenInPicker)
+class ROCKS_FOLIAGE_API FoliageCellComponent final : public SceneComponent {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit FoliageCellComponent(Allocator& allocator) noexcept;
+
+    // 이 칸에 놓은 식생 타입이다. 번호가 묶음 번호다. 지워진 에셋도 자리를 지킨다.
+    Span<const SoftObjectRef<FoliageType>> Types() const noexcept {
+        return types_.View();
+    }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 이 칸의 식생이 놓인 바닥이다. FoliageInstance::base가 이 번호다.
+    Span<const FoliageBaseRef> Bases() const noexcept {
+        return bases_.View();
+    }
+
+    // 타입마다의 인스턴스다. 등록된 컴포넌트에서는 Types()와 수가 같다.
+    Span<const FoliageEditBlock> Blocks() const noexcept {
+        return blocks_.View();
+    }
+
+    // type의 묶음 번호다. 없으면 빈 묶음을 끝에 더한다. 오류: 빈 참조 InvalidArgument, 할당 실패.
+    Result<uint32> FindOrAddType(const SoftObjectRef<FoliageType>& type) noexcept;
+
+    // base와 같은 컴포넌트를 가리키는 바닥의 번호다. 없으면 끝에 더한다. 있으면 저장된 변환은
+    // 그대로 둔다. 그 변환에 맞춰 놓인 인스턴스가 있기 때문이다. 오류: 빈 참조 InvalidArgument,
+    // 할당 실패.
+    Result<uint32> FindOrAddBase(const FoliageBaseRef& base) noexcept;
+
+    // 바닥의 저장된 변환을 바꾼다. 그 바닥의 인스턴스를 새 변환에 맞춰 옮긴 뒤 부른다. 오류: base가
+    // 표 밖 InvalidArgument.
+    Result<void> SetBaseTransform(uint32 base, const Transform& worldTransform) noexcept;
+
+    // 묶음 끝에 인스턴스를 더하고 새 식생 번호를 ids 끝에 차례로 붙인다. instances의 id는 보지
+    // 않는다. 오류: block이 표 밖이거나 FoliageInstance::Validate가 거부함 InvalidArgument, 식생
+    // 번호가 바닥남 CapacityExceeded, 할당 실패.
+    Result<void> AddInstances(uint32 block, Span<const FoliageInstance> instances,
+                              Array<uint32>& ids) noexcept;
+
+    // 지웠던 인스턴스를 옛 식생 번호로 되살린다(되돌리기). instances는 식생 번호 순이고 어느 것도
+    // 지금 묶음에 없어야 한다. 오류: block이 표 밖, 순서가 틀림, 이미 줬던 번호가 아님, 값이 틀림
+    // InvalidArgument, 이미 있는 번호 AlreadyExists, 할당 실패.
+    Result<void> RestoreInstances(uint32 block, Span<const FoliageInstance> instances) noexcept;
+
+    // 번호가 ids인 인스턴스를 지운다. 순서는 상관없다. 오류: block이 표 밖이거나 ids에 같은 번호가
+    // 둘 InvalidArgument, 없는 번호 NotFound, 할당 실패.
+    Result<void> RemoveInstances(uint32 block, Span<const uint32> ids) noexcept;
+
+    // id가 같은 인스턴스를 새 값으로 바꾼다. 오류: block이 표 밖이거나 값이 틀림 InvalidArgument,
+    // 없는 번호 NotFound.
+    Result<void> SetInstances(uint32 block, Span<const FoliageInstance> instances) noexcept;
+
+    // 인스턴스가 없는 타입을 표에서 빼고 번호를 다시 매긴다. 뺀 타입의 다음 식생 번호도 사라지므로
+    // 되돌리기 단계 하나 안에서만 부른다. 뺀 수를 돌려준다.
+    usize RemoveUnusedTypes() noexcept;
+
+    // 아무 인스턴스도 놓이지 않은 바닥을 표에서 빼고 번호를 다시 매긴다. 뺀 수를 돌려준다. 오류:
+    // 할당 실패.
+    Result<usize> RemoveUnusedBases() noexcept;
+
+    // 레벨 저장, 되돌리기, 복제의 hook 짝이다(<Object/NativeEditData.h>). 직접 부르지 않는다.
+    //
+    // 쓰기: 타입이 없으면 아무것도 쓰지 않는다. 오류: 묶음이 타입보다 많음 InvalidArgument,
+    // TryWrite의 오류.
+    Result<void> WriteNativeEditData(NativeEditDataWriter& out) const noexcept;
+
+    // 읽기: 타입과 바닥 표가 이미 채워진 뒤에 불린다. 오류(묶음을 비운다): 타입이 있는데 0 byte
+    // CorruptData, TryRead의 오류.
+    Result<void> ReadNativeEditData(NativeEditDataReader& in) noexcept;
+#endif
+
+protected:
+    // 행이 없는 칸(읽기 hook이 불리지 않는다)에 타입 수만큼 빈 묶음을 만든다. 묶음이 타입보다
+    // 많으면 InvalidArgument와 Error 로그다.
+    Result<void> OnRegister() noexcept override;
+
+private:
+#if ROCKS_WITH_EDITOR_DATA
+    // block이 표 안이면 그 묶음, 아니면 null이다.
+    FoliageEditBlock* FindBlock(uint32 block) noexcept;
+
+    // 묶음이 바뀌었음을 적는다.
+    void MarkBlockChanged(FoliageEditBlock& block) noexcept;
+
+    // 타입 수만큼 빈 묶음을 채운다.
+    Result<void> FillBlocks() noexcept;
+#endif
+
+    ROCKS_PROPERTY(Name = "types") Array<SoftObjectRef<FoliageType>> types_;
+
+#if ROCKS_WITH_EDITOR_DATA
+    ROCKS_PROPERTY(EditorOnly, Name = "bases") Array<FoliageBaseRef> bases_;
+#endif
+
+    ROCKS_NATIVE() Array<FoliageEditBlock> blocks_;
+    ROCKS_NATIVE() uint64 revision_ = 0;
+};
+
+} // namespace rocks

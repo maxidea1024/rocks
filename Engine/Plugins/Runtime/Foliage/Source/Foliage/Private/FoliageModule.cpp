@@ -1,7 +1,10 @@
 // Foliage 모듈의 진입점과 형식·설정 등록(Docs/Design/Foliage 8.2절).
+#include <Base/PlacementNew.h>
 #include <Config/ConfigContext.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <Core/Module/ModuleEntry.h>
 #include <Foliage/Foliage.module.generated.h>
+#include <Foliage/FoliageAllocator.h>
 #include <Foliage/FoliageConsoleSettings.h>
 #include <Foliage/FoliageModule.h>
 #include <Foliage/FoliageSettings.generated.h>
@@ -25,6 +28,14 @@ public:
 };
 
 } // namespace
+
+Allocator& FoliageAllocator() noexcept {
+    // 소멸하지 않는 정적 저장소다. 프로세스가 끝날 때 남은 식생 데이터가 있어도 할당기가 먼저
+    // 사라지지 않는다.
+    alignas(SystemAllocator) static unsigned char storage[sizeof(SystemAllocator)];
+    static SystemAllocator* allocator = ::new (static_cast<void*>(storage)) SystemAllocator();
+    return *allocator;
+}
 
 Result<void> RegisterFoliageTypes(ModuleRegistration& registration) noexcept {
     return generated::Foliage::RegisterModuleTypes(registration);

@@ -26,7 +26,7 @@
 | 모듈 | 종류 | 공개 의존 | 하는 일 |
 |---|---|---|---|
 | `Foliage` | Runtime, 단계 `Default` | Core, ObjectRuntime, AssetRuntime, Mesh, Material, World, WorldIntegration | 타입, 액터, 컴포넌트, 표시, 쿠킹 결과 읽기 |
-| `FoliageTools` | Developer, 단계 `Default`, `requiresEditorData` | Foliage, LevelAssetsEditor, AssetCooker, AssetDatabase, ProductCookProcessors | 쿠커, 에셋의 크기 확장 |
+| `FoliageTools` | Developer, 단계 `Default`, `requiresEditorData` | Core, AssetCooker, Foliage, ObjectRuntime, World(비공개: AssetDatabase, ModuleLoader, ProductCookProcessors, TargetProfiles) | 칸 찾기와 만들기, 쿠커, 에셋의 크기 확장 |
 
 - `Foliage` 모듈은 설정(`FoliageSettings`)과 콘솔 변수를 `RegisterSettings`에서, `FoliageWorldSubsystem`을 `Startup`에서 `WorldSubsystemCatalog`에 올린다(`TerrainModule.cpp`와 같다).
 - `FoliageTools`는 `AssetTypeHookSetRegistry`와 `PluginCookProcessorRegistry`에 자기 것을 올린다.
@@ -77,9 +77,9 @@ UE에 있으나 지금 넣지 않는 것:
 
 - 칸 좌표는 `floor(x ÷ gridSize)`, `floor(y ÷ gridSize)`다. UE는 높이로도 나눈다. Rocks의 스트리밍 셀은 기본이 2차원이라 높이로 나눠도 같은 셀에 들어가고 액터만 는다.
 - `FoliageCellActor`는 칸의 가운데(z = 0)에 놓인다. 필드는 `cell`(정수 둘)과 만들 때의 `gridSize`다.
-- 칠하기가 인스턴스를 더하는 칸은 같은 Level에서 `cell`과 `gridSize`와 월드 레이어(`worldLayers`)와 `runtimeGrid`가 모두 같고 **제자리에 있는** 액터다. 여럿이면(복제, 레벨 합치기) entityGuid가 가장 작은 것이다. 없으면 새로 만든다.
+- 칠하기가 인스턴스를 더하는 칸은 같은 Level에서 `cell`과 `gridSize`와 월드 레이어(`worldLayers`)와 `runtimeGrid`가 모두 같고 **제자리에 있는** 액터다. 여럿이면(복제, 레벨 합치기) entityGuid가 가장 작은 것이다. 없으면 새로 만든다. 저장하지 않는 액터와 prefab이 펼친 액터는 보지 않는다. 찾기와 만들기는 `FoliageTools/Cells/FoliageCellLookup.h`의 `FindFoliageCell`, `FindOrCreateFoliageCell`이다. 칠하기와 절차 배치가 함께 쓴다.
 - 옮긴 칸 액터는 "제자리"가 아니다. 나무는 액터와 함께 옮겨져 보이고, 지울 수 있고, 새로 더해지지는 않는다. 옮기기를 막는 장치는 두지 않는다.
-- 배치 prefab이 펼친 객체의 native 편집 데이터는 저장되지 않는다(레벨 패키지 7.3절). 지금은 저장할 때 Warning만 남고 나무가 사라진다. 지형도 같다. 그래서 prefab을 만들거나 액터를 prefab에 넣을 때 native 편집 데이터가 있는 객체를 **거절하고 이름을 말하는** 검사를 엔진에 더한다(FL1b).
+- 배치 prefab이 펼친 객체의 native 편집 데이터는 저장되지 않는다(레벨 패키지 7.3절). 그대로 두면 저장할 때 Warning만 남고 나무가 사라진다. 지형도 같다. 그래서 prefab으로 저장하거나 원형에 올릴 때 native 편집 데이터가 있는 객체를 **거절하고 이름을 말한다**(`PrefabNativeEditData.h`, FL1b에서 엔진에 넣었다).
 
 **컴포넌트.** 루트는 선언 subobject `FoliageCellComponent`(SceneComponent, Static)다. 자료는 모두 여기에 있다.
 
@@ -87,25 +87,27 @@ UE에 있으나 지금 넣지 않는 것:
 |---|---|---|
 | `types_`: `Array<SoftObjectRef<FoliageType>>` | 본문 | 실린다. 레벨 본문의 참조라 쿠킹은 hard로 다룬다 |
 | `bases_`: `Array<FoliageBaseRef>` | 본문, EditorOnly | 없다 |
-| 인스턴스(`FoliageCellEditData`) | `componentData` 행(native 편집 데이터) | 없다 |
+| 인스턴스 `blocks_`: `Array<FoliageEditBlock>` | `componentData` 행(native 편집 데이터) | 없다 |
 | 쿠킹한 인스턴스(`FoliageCookedCellData`) | — | `componentData` 행 |
 
 - 타입과 바닥은 리플렉션 필드이고 인스턴스는 그 **번호**를 적는다. 에셋을 합치거나 옮기는 도구, 쿠킹의 의존 찾기, 엔티티 번호를 바꾸는 레벨 복제가 리플렉션 필드만 고치고 행의 byte는 그대로 옮기기 때문이다. 에셋이나 액터의 번호를 인스턴스 자료에 적으면 그때 어긋난다. 절차 배치의 볼륨(FL5)과 액터 식생의 액터(FL2)도 같은 까닭으로 리플렉션 표에 두고 번호로 가리킨다.
-- `FoliageBaseRef`는 `SoftEntityId`, 컴포넌트 경로, **마지막으로 맞춘 월드 변환**이다. 식생을 열지 않은 동안 바닥이 움직이면(다른 레벨의 바위) FL4가 이 변환과 지금 변환의 차이로 옮긴다. UE `FFoliageInstanceBaseInfo`가 같은 값을 갖는다. FL4보다 먼저 저장한 레벨에도 있어야 하므로 지금 넣는다.
+- `FoliageBaseRef`는 바닥 컴포넌트(`component`: `SoftEntityId`, 그 `subPath`가 컴포넌트 경로다)와 **마지막으로 맞춘 월드 변환**(`worldTransform`)이다. 식생을 열지 않은 동안 바닥이 움직이면(다른 레벨의 바위) FL4가 이 변환과 지금 변환의 차이로 옮긴다. UE `FFoliageInstanceBaseInfo`가 같은 값을 갖는다. FL4보다 먼저 저장한 레벨에도 있어야 하므로 지금 넣는다.
 
 **인스턴스 하나.**
 
 | 값 | 형식 |
 |---|---|
 | 식생 번호 | `uint32`. 묶음 안에서 겹치지 않고 다시 쓰지 않는다 |
-| 자리 | `Vec3f`, 컴포넌트 공간 |
-| 회전, 법선에 맞추기 전의 회전 | `Quatf` 둘 |
-| 크기 | `Vec3f` |
+| 자리 | `Vector3<float>`, 컴포넌트 공간 |
+| 회전, 법선에 맞추기 전의 회전 | `Quaternion<float>` 둘 |
+| 크기 | `Vector3<float>` |
 | `zOffset` | `float` |
 | 깃발 | `uint32`: 법선에 맞춤, 임의 yaw를 쓰지 않음 |
 | 바닥 번호 | `uint32`. 없으면 `0xffffffff` |
 
 묶음(`FoliageEditBlock`)은 타입 하나의 인스턴스이고 `types_`와 순서와 수가 같다. 인스턴스는 식생 번호 순이다. 새 번호는 늘 가장 크므로 끝에 붙고, 지우면 순서를 지키며 당긴다. 그래서 번호로 찾기는 이분 탐색이고 해시가 필요 없다. 묶음마다 다음 번호를 저장한다.
+
+에디터에서 칸 액터를 복제하면 `bases_`의 바닥 가운데 함께 복제한 액터만 사본으로 바뀌고 나머지는 원래 바닥을 가리킨다(`ActorDuplicator`). 사본도 제자리이므로 새 식생은 entityGuid가 작은 쪽이 받는다. 에셋 고르기는 기반 타입을 따라 올라가며 견주므로 `FoliageType` 필드에 파생 에셋이 모두 보인다(`AssetPicker.cpp`).
 
 **저장 형식.** `FoliageEditDataFormat`: 마커, 판 1, 묶음 수, 묶음마다 다음 번호와 인스턴스 수와 필드별 열. 같은 자료는 같은 byte다.
 
@@ -113,9 +115,9 @@ UE에 있으나 지금 넣지 않는 것:
 - 0 byte 행은 `types_`가 비었을 때만 쓴다. 인스턴스를 모두 지운 칸은 묶음과 다음 번호를 그대로 적는다. 0 byte로 쓰면 다음 번호를 잃어 지운 번호를 다시 쓰게 된다.
 - 행이 없으면(hook을 부르지 않는다) 등록할 때 `types_`의 수만큼 빈 묶음을 만든다.
 
-**바꾸는 함수.** `FoliageCellComponent`의 `AddInstances`, `RemoveInstances`(번호), `SetInstances`(번호와 새 값), `FindOrAddType`, `FindOrAddBase`다. 배열을 먼저 확보하므로 실패하면 바뀌지 않는다. 되돌리기에 담는 것은 FL2가 이 함수 위에 만든다. 액터를 지우고 되돌리는 것은 native 편집 데이터 hook으로 이미 된다.
+**바꾸는 함수.** `FoliageCellComponent`의 `AddInstances`, `RemoveInstances`(번호), `SetInstances`(번호와 새 값), `RestoreInstances`(지운 것을 옛 번호로 되살린다), `FindOrAddType`, `FindOrAddBase`, `SetBaseTransform`이다. 같은 바닥을 다시 더하면 저장된 변환은 바꾸지 않는다. 그 변환에 맞춰 놓인 인스턴스가 있기 때문이다. 배열을 먼저 확보하므로 실패하면 바뀌지 않는다. 되돌리기에 담는 것은 FL2가 이 함수 위에 만든다. 액터를 지우고 되돌리는 것은 native 편집 데이터 hook으로 이미 된다.
 
-빈 묶음은 저장할 때도 남는다. 줄이는 것은 `RemoveUnusedTypes`이고 번호를 한 번에 다시 매긴다. FL2의 되돌리기 단계 안에서만 부른다.
+빈 묶음은 저장할 때도 남는다. 줄이는 것은 `RemoveUnusedTypes`이고 번호를 한 번에 다시 매긴다. 바닥은 `RemoveUnusedBases`다. FL2의 되돌리기 단계 안에서만 부른다.
 
 타입의 에셋이 지워지면 `types_`의 원소는 번호를 그대로 갖고 읽기만 실패한다. 비어 있는 원소, 읽지 못한 원소, 값이 틀린 원소를 같게 다룬다. 표시하지 않고, 묶음은 그대로 두고, Warning을 한 번 남긴다. 다른 타입으로 바꾸면 그대로 살아난다.
 
@@ -225,7 +227,7 @@ Ignis와 정한 모양:
 | 단계 | 시험 |
 |---|---|
 | FL1a | 플러그인을 켜면 타입과 Subsystem과 쿠커가 있고 끄면 없음, 타입의 기본값, 틀린 값, 쿠킹 왕복, 메시와 재질이 게임 패키지에 실림(전용 서버 포함) |
-| FL1b | 자료를 바꾸는 함수와 번호 규칙, 할당 실패 때 그대로임, 저장 형식의 왕복과 같은 byte, 손상된 입력(잘림, 순서, 번호, 유한하지 않은 값, 남는 byte), 인스턴스를 모두 지운 칸이 번호를 다시 쓰지 않음, 행이 없는 칸, 레벨 저장과 열기, 액터를 지우고 되돌리기, Tryout 복제, 다른 레벨의 바닥, 레벨 복제 뒤 바닥이 사본을 가리킴, prefab에 넣기가 거절됨 |
+| FL1b | 자료를 바꾸는 함수와 번호 규칙, 할당 실패 때 그대로임, 저장 형식의 왕복과 같은 byte, 손상된 입력(잘림, 순서, 번호, 유한하지 않은 값, 남는 byte), 인스턴스를 모두 지운 칸이 번호를 다시 쓰지 않음, 행이 없는 칸, 레벨 저장과 열기, 지우고 되돌릴 때 쓰는 데이터 왕복(에디터의 되돌리기는 FL3의 시험이 본다), Tryout 복제, 다른 레벨의 바닥, 레벨 복제 뒤 바닥이 사본을 가리킴, prefab에 넣기가 거절됨 |
 | FL1c | 묶음마다 컴포넌트의 수와 값, 65,536개 경계, 타입이 늦게 준비됨, 준비되기 전에 등록이 풀림, 타입을 다시 저장함, 지워진 타입, 표시 액터가 저장되지 않음, 칸을 지우고 되돌려도 경고가 없음, 옮긴 칸, 충돌 있는 묶음이 한도와 상관없이 먼저 생김, 배율마다 남는 인스턴스와 하나를 지웠을 때 나머지(남는 것과 난수)가 그대로임, 없앤 나무가 배율을 바꿔도 돌아오지 않음, 배율이 충돌 있는 타입에 듣지 않음 |
 | FL1d | 편집과 쿠킹의 인스턴스와 난수가 같음, 서버 프로필, 빈 타입, 빈 칸, 키가 따르는 것(타입의 수정)과 따르지 않는 것, 게임 패키지에 편집 자료가 없음, 스트리밍 셀에 칸이 하나씩 들어감, 메시를 바꾸고 다시 저장하면 크기가 따름, 손상된 행 |
 | FL1e | 나무마다 navmesh에 구멍이 남, 하나를 지우면 그 자리만 다시 만듦, 막지 않는 타입은 들어가지 않음 |
@@ -236,5 +238,4 @@ Ignis와 정한 모양:
 
 - 묶음을 만드는 일을 워커로 옮길지. FL1c가 끝나면 재고 정한다.
 - 쿠킹한 자료를 컴포넌트를 만든 뒤에도 들고 있다. 배율이 듣지 않는 타입은 놓아도 되는지 FL1c에서 잰다.
-- 에디터의 에셋 고르기가 추상 타입의 필드에 파생 에셋을 보이는지, 에디터에서 칸 액터를 복제할 때 `bases_`가 어떻게 되는지. FL1b에서 확인한다.
 - UE의 `foliage.MaxEndCullDistance`, `foliage.LODDistanceScale`. 쓰는 곳이 생기면 더한다.

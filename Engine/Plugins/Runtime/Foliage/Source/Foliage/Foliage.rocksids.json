@@ -3,6 +3,48 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::FoliageBaseRef::component",
+      "id": "a965ff4087e74ad8be89d2ad43284780",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageBaseRef::worldTransform",
+      "id": "a77fd3db5b644e6a8c2e3492b7535e5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageCellActor::cell",
+      "id": "e93f56185747491a842340d0c193c9f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageCellActor::gridSize",
+      "id": "0c10540007094623864b7d98000e8824",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageCellComponent::bases_",
+      "id": "b80ceb7b9c86423ca47820e51edd6a00",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageCellComponent::types_",
+      "id": "3367ec97e4054a4088e640ec13bf73e5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::FoliageSettings::gridSize",
       "id": "299a52472d7b433e82438ce6c7997837",
       "aliases": [],
@@ -208,6 +250,34 @@
       "kind": "field",
       "name": "rocks::FoliageTypeStaticMesh::overrideMaterials",
       "id": "bc8a7ab8f09640fb9d1c463ecc10898c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::FoliageCellActor::foliage",
+      "id": "4fa390aa90554003b3320d8452d242f5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FoliageBaseRef",
+      "id": "e3cecfe6e0a945fb84b2634ad3197cb2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FoliageCellActor",
+      "id": "9d5040d5e2bc4fe9b275e76d7baa26ea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FoliageCellComponent",
+      "id": "8a5fa04f74f6411dbe9b02d227b37c93",
       "aliases": [],
       "retired": false
     },

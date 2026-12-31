@@ -1,0 +1,438 @@
+#include <Foliage/Cells/FoliageCellComponent.h>
+
+#include "../FoliageLog.h"
+
+#include <Base/Compiler.h>
+#include <Base/NumericLimits.h>
+#include <Core/Algorithms.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
+#include <Foliage/Cells/FoliageCellComponent.generated.h>
+#include <Foliage/Cells/FoliageEditDataFormat.h>
+#include <Foliage/FoliageAllocator.h>
+#include <World/World.h>
+#if ROCKS_WITH_EDITOR_DATA
+#include <Object/NativeEditData.h>
+#endif
+
+namespace rocks {
+
+FoliageCellComponent::FoliageCellComponent(Allocator& allocator) noexcept
+    : SceneComponent(allocator), types_(allocator),
+#if ROCKS_WITH_EDITOR_DATA
+      bases_(allocator),
+#endif
+      blocks_(FoliageAllocator()) {
+    SetMobility(ComponentMobility::Static);
+}
+
+Result<void> FoliageCellComponent::OnRegister() noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    if (blocks_.Size() > types_.Size()) {
+        Log::Error(foliage::LogFoliage,
+                   "Foliage cell of actor {Entity} holds {Blocks} instance blocks for {Types} "
+                   "foliage types; the cell is not shown",
+                   GetWorld().GetEntityId(GetOwner()), blocks_.Size(), types_.Size());
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto filled = FillBlocks(); !filled) {
+        return filled;
+    }
+#endif
+
+    return SceneComponent::OnRegister();
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+
+FoliageEditBlock* FoliageCellComponent::FindBlock(uint32 block) noexcept {
+    return block < blocks_.Size() && block < types_.Size() ? &blocks_[block] : nullptr;
+}
+
+void FoliageCellComponent::MarkBlockChanged(FoliageEditBlock& block) noexcept {
+    block.revision = ++revision_;
+}
+
+Result<void> FoliageCellComponent::FillBlocks() noexcept {
+    if (auto reserved = blocks_.TryReserve(types_.Size()); !reserved) {
+        return reserved;
+    }
+
+    while (blocks_.Size() < types_.Size()) {
+        (void)blocks_.TryEmplaceBack();
+        MarkBlockChanged(blocks_[blocks_.Size() - 1]);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<uint32>
+FoliageCellComponent::FindOrAddType(const SoftObjectRef<FoliageType>& type) noexcept {
+    using Out = Result<uint32>;
+    if (type.asset.IsNull()) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize index = 0; index < types_.Size(); ++index) {
+        if (types_[index] == type) {
+            return Out::Success(static_cast<uint32>(index));
+        }
+    }
+
+    if (types_.Size() >= static_cast<usize>(NumericLimits<uint32>::Max())) {
+        return Out::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    auto copy = type.TryClone(types_.GetAllocator());
+    if (!copy) {
+        return Out::Failure(copy.Error());
+    }
+
+    // 묶음 자리를 먼저 잡는다. 타입만 늘고 묶음이 없는 상태를 남기지 않는다.
+    if (auto reserved = blocks_.TryReserve(types_.Size() + 1); !reserved) {
+        return Out::Failure(reserved.Error());
+    }
+
+    if (auto pushed = types_.TryPushBack(Move(copy.Value())); !pushed) {
+        return Out::Failure(pushed.Error());
+    }
+
+    (void)FillBlocks();
+    return Out::Success(static_cast<uint32>(types_.Size() - 1));
+}
+
+Result<uint32> FoliageCellComponent::FindOrAddBase(const FoliageBaseRef& base) noexcept {
+    using Out = Result<uint32>;
+    if (base.component.IsNull()) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize index = 0; index < bases_.Size(); ++index) {
+        if (bases_[index].IsSameComponent(base)) {
+            return Out::Success(static_cast<uint32>(index));
+        }
+    }
+
+    if (bases_.Size() >= static_cast<usize>(FoliageInstance::NoBase)) {
+        return Out::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    FoliageBaseRef copy(bases_.GetAllocator());
+    if (auto assigned = copy.component.subPath.TryAssign(base.component.subPath.View());
+        !assigned) {
+        return Out::Failure(assigned.Error());
+    }
+
+    copy.component.entity = base.component.entity;
+    copy.worldTransform = base.worldTransform;
+    if (auto pushed = bases_.TryPushBack(Move(copy)); !pushed) {
+        return Out::Failure(pushed.Error());
+    }
+
+    return Out::Success(static_cast<uint32>(bases_.Size() - 1));
+}
+
+Result<void> FoliageCellComponent::SetBaseTransform(uint32 base,
+                                                    const Transform& worldTransform) noexcept {
+    if (base >= bases_.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    bases_[base].worldTransform = worldTransform;
+    return Result<void>::Success();
+}
+
+Result<void> FoliageCellComponent::AddInstances(uint32 block, Span<const FoliageInstance> instances,
+                                                Array<uint32>& ids) noexcept {
+    FoliageEditBlock* target = FindBlock(block);
+    if (target == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const FoliageInstance& instance : instances) {
+        if (auto valid = instance.Validate(bases_.Size()); !valid) {
+            return valid;
+        }
+    }
+
+    if (instances.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    // nextId는 마지막 번호를 준 뒤에도 uint32 안이어야 한다.
+    if (instances.Size() > static_cast<usize>(NumericLimits<uint32>::Max() - target->nextId)) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    if (auto reserved = ids.TryReserve(ids.Size() + instances.Size()); !reserved) {
+        return reserved;
+    }
+
+    // 값을 쓰는 곳이 자기 묶음을 가리켜도 되게, 자리를 늘리는 일은 배열이 맡는다.
+    const usize first = target->instances.Size();
+    if (auto appended = target->instances.TryAppend(instances); !appended) {
+        return appended;
+    }
+
+    for (usize index = first; index < target->instances.Size(); ++index) {
+        target->instances[index].id = target->nextId;
+        (void)ids.TryPushBack(target->nextId);
+        ++target->nextId;
+    }
+
+    MarkBlockChanged(*target);
+    return Result<void>::Success();
+}
+
+Result<void>
+FoliageCellComponent::RestoreInstances(uint32 block,
+                                       Span<const FoliageInstance> instances) noexcept {
+    FoliageEditBlock* target = FindBlock(block);
+    if (target == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    uint32 previous = 0;
+    for (const FoliageInstance& instance : instances) {
+        if (instance.id <= previous || instance.id >= target->nextId ||
+            !instance.Validate(bases_.Size())) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (target->Find(instance.id) < target->instances.Size()) {
+            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        }
+
+        previous = instance.id;
+    }
+
+    if (instances.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    // 둘 다 번호 순이므로 새 배열에 차례로 합친다.
+    Array<FoliageInstance> merged(FoliageAllocator());
+    if (auto reserved = merged.TryReserve(target->instances.Size() + instances.Size()); !reserved) {
+        return reserved;
+    }
+
+    usize next = 0;
+    for (const FoliageInstance& kept : target->instances) {
+        while (next < instances.Size() && instances[next].id < kept.id) {
+            (void)merged.TryPushBack(instances[next]);
+            ++next;
+        }
+
+        (void)merged.TryPushBack(kept);
+    }
+
+    (void)merged.TryAppend(instances.Slice(next, instances.Size() - next));
+    target->instances = Move(merged);
+    MarkBlockChanged(*target);
+    return Result<void>::Success();
+}
+
+Result<void> FoliageCellComponent::RemoveInstances(uint32 block, Span<const uint32> ids) noexcept {
+    FoliageEditBlock* target = FindBlock(block);
+    if (target == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Array<uint32> sorted(FoliageAllocator());
+    if (auto copied = sorted.TryAppend(ids); !copied) {
+        return copied;
+    }
+
+    algo::Sort(sorted.View());
+    for (usize index = 0; index < sorted.Size(); ++index) {
+        if (index != 0 && sorted[index - 1] == sorted[index]) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (target->Find(sorted[index]) == target->instances.Size()) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+    }
+
+    if (sorted.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    // 순서를 지키며 당긴다. 번호로 찾기가 이분 탐색이기 때문이다.
+    usize kept = 0;
+    usize removed = 0;
+    for (usize index = 0; index < target->instances.Size(); ++index) {
+        if (removed < sorted.Size() && target->instances[index].id == sorted[removed]) {
+            ++removed;
+            continue;
+        }
+
+        target->instances[kept] = target->instances[index];
+        ++kept;
+    }
+
+    (void)target->instances.TryResize(kept);
+    MarkBlockChanged(*target);
+    return Result<void>::Success();
+}
+
+Result<void> FoliageCellComponent::SetInstances(uint32 block,
+                                                Span<const FoliageInstance> instances) noexcept {
+    FoliageEditBlock* target = FindBlock(block);
+    if (target == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const FoliageInstance& instance : instances) {
+        if (auto valid = instance.Validate(bases_.Size()); !valid) {
+            return valid;
+        }
+
+        if (target->Find(instance.id) == target->instances.Size()) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+    }
+
+    if (instances.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    for (const FoliageInstance& instance : instances) {
+        target->instances[target->Find(instance.id)] = instance;
+    }
+
+    MarkBlockChanged(*target);
+    return Result<void>::Success();
+}
+
+usize FoliageCellComponent::RemoveUnusedTypes() noexcept {
+    usize kept = 0;
+    const usize count = blocks_.Size() < types_.Size() ? blocks_.Size() : types_.Size();
+    for (usize index = 0; index < count; ++index) {
+        if (blocks_[index].instances.IsEmpty()) {
+            continue;
+        }
+
+        if (kept != index) {
+            types_[kept] = Move(types_[index]);
+            blocks_[kept] = Move(blocks_[index]);
+            MarkBlockChanged(blocks_[kept]);
+        }
+
+        ++kept;
+    }
+
+    const usize removed = types_.Size() - kept;
+    (void)types_.TryRemoveAt(kept, types_.Size() - kept);
+    (void)blocks_.TryRemoveAt(kept, blocks_.Size() - kept);
+    return removed;
+}
+
+Result<usize> FoliageCellComponent::RemoveUnusedBases() noexcept {
+    // 옛 번호 → 새 번호다. NoBase는 쓰이지 않는 바닥이다.
+    Array<uint32> numbers(FoliageAllocator());
+    if (auto resized = numbers.TryResize(bases_.Size()); !resized) {
+        return Result<usize>::Failure(resized.Error());
+    }
+
+    for (uint32& number : numbers) {
+        number = FoliageInstance::NoBase;
+    }
+
+    for (const FoliageEditBlock& block : blocks_) {
+        for (const FoliageInstance& instance : block.instances) {
+            if (instance.base != FoliageInstance::NoBase) {
+                numbers[instance.base] = 0;
+            }
+        }
+    }
+
+    uint32 kept = 0;
+    for (usize index = 0; index < bases_.Size(); ++index) {
+        if (numbers[index] == FoliageInstance::NoBase) {
+            continue;
+        }
+
+        if (kept != index) {
+            bases_[kept] = Move(bases_[index]);
+        }
+
+        numbers[index] = kept;
+        ++kept;
+    }
+
+    const usize removed = bases_.Size() - kept;
+    if (removed == 0) {
+        return Result<usize>::Success(removed);
+    }
+
+    // 바닥 번호는 보이는 것이 아니므로 묶음의 revision은 그대로 둔다.
+    (void)bases_.TryRemoveAt(kept, removed);
+    for (FoliageEditBlock& block : blocks_) {
+        for (FoliageInstance& instance : block.instances) {
+            if (instance.base != FoliageInstance::NoBase) {
+                instance.base = numbers[instance.base];
+            }
+        }
+    }
+
+    return Result<usize>::Success(removed);
+}
+
+Result<void> FoliageCellComponent::WriteNativeEditData(NativeEditDataWriter& out) const noexcept {
+    if (types_.IsEmpty() && blocks_.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    if (blocks_.Size() != types_.Size()) {
+        // 등록하지 않아 빈 묶음을 아직 만들지 않은 칸은 채운 것과 같게 쓴다.
+        if (!blocks_.IsEmpty()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        Array<FoliageEditBlock> filled(FoliageAllocator());
+        if (auto resized = filled.TryResize(types_.Size()); !resized) {
+            return resized;
+        }
+
+        Array<uint8> bytes(FoliageAllocator());
+        if (auto written = FoliageEditDataFormat::TryWrite(filled.View(), bytes); !written) {
+            return written;
+        }
+
+        return out.Write(bytes.View());
+    }
+
+    Array<uint8> bytes(FoliageAllocator());
+    if (auto written = FoliageEditDataFormat::TryWrite(blocks_.View(), bytes); !written) {
+        return written;
+    }
+
+    return out.Write(bytes.View());
+}
+
+Result<void> FoliageCellComponent::ReadNativeEditData(NativeEditDataReader& in) noexcept {
+    blocks_.Clear();
+    const Span<const uint8> bytes = in.Bytes();
+    if (bytes.IsEmpty()) {
+        return types_.IsEmpty() ? Result<void>::Success()
+                                : Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    auto read = FoliageEditDataFormat::TryRead(bytes, types_.Size(), bases_.Size());
+    if (!read) {
+        return Result<void>::Failure(read.Error());
+    }
+
+    blocks_ = Move(read.Value());
+    for (FoliageEditBlock& block : blocks_) {
+        MarkBlockChanged(block);
+    }
+
+    return Result<void>::Success();
+}
+
+#endif
+
+} // namespace rocks

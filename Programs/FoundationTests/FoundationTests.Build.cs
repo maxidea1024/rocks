@@ -293,7 +293,7 @@ public abstract class TestsModule : ModuleRules
         // The foliage type tests round trip foliage packages with the asset fixtures, and the settings tests read a Config test fixture context
         // (Docs/Design/Foliage/08-Fl1Details.ko.md). The cook processor tests classify dependencies of an index entry for target profiles.
         ["Foliage"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing"],
-        ["FoliageTools"] = ["AssetDatabase", "AssetTestFixtures", "ContentHashing", "TargetProfiles"],
+        ["FoliageTools"] = ["AssetDatabase", "AssetTestFixtures", "ContentHashing", "LevelAssets", "LevelAssetsEditor", "TargetProfiles"],
         ["Font"] = ["AssetTestFixtures", "ContentHashing"],
         ["Config"] = ["ConfigTestFixtures", "CoreTypeBindings"],
         // The segment stream negative tests compress their payloads.

@@ -21,6 +21,8 @@ struct FoliageSettings {
     // 자리를 float로 적을 때 mm보다 거칠어진다.
     static constexpr int32 MinGridSize = 1600;
     static constexpr int32 MaxGridSize = 1638400;
+    // gridSize의 기본값이다.
+    static constexpr int32 DefaultGridSize = 12800;
 
     // 식생을 나눠 저장하는 칸 한 변의 길이(cm)다. 기본은 월드 스트리밍 셀의 기본 크기와 같다(UE
     // InstancedFoliageGridSize는 25600). 바꿔도 이미 놓은 칸은 만들 때의 크기 그대로다.
@@ -29,7 +31,7 @@ struct FoliageSettings {
                           "size of world streaming, or foliage loads from farther away than it "
                           "needs to. The streaming grid origin must be a multiple of it. Foliage "
                           "that is already placed keeps the size it was made with.")
-    int32 gridSize = 12800;
+    int32 gridSize = DefaultGridSize;
 
     // 설정 문맥이 층을 게시할 때 부른다(Validate 훅 — 어긴 층은 얹을 때 거부한다). 오류: gridSize가
     // [MinGridSize, MaxGridSize] 밖이면 InvalidArgument(칸 이름을 담은 Warning을 남긴다).
