@@ -319,6 +319,13 @@ TEST(NavMapSwitch_LaterDataHasNoEarlierGeometry) {
     REQUIRE(maps.HasFloorAt(SidePoint, "Walker"));
     REQUIRE(maps.Leave());
     REQUIRE(maps.AdoptSecond(both.View()));
+    // 다시 지은 tile은 데이터가 아니라 World의 바닥을 담으므로 새 맵에도 바닥을 놓는다. 경계는
+    // 데이터의 것을 쓴다.
+    const Vec3d floorHalf(FloorHalfX, FloorHalfY, SlabHalfZ);
+    REQUIRE(maps.fixture.AddBox(Vec3d(-FloorCenterX, 0.0, -SlabHalfZ), floorHalf, maps.main));
+    REQUIRE(maps.fixture.AddBox(Vec3d(FloorCenterX, 0.0, -SlabHalfZ), floorHalf, maps.main));
+    REQUIRE(maps.fixture.AddBox(Vec3d(0.0, 0.0, -SlabHalfZ),
+                                Vec3d(BridgeHalfX, WideBridge, SlabHalfZ), maps.main));
     REQUIRE(!SpawnOverride(*maps.fixture.world, OnlyAgent("Runner"),
                            NavigationOverridePolicy::Append, false, maps.main)
                  .IsNull());
@@ -448,8 +455,9 @@ TEST(NavMapSwitch_StartsToFollowWithEarlierModifiers) {
 }
 
 TEST(NavMapSwitch_DataWithAnotherOriginIsAttached) {
-    // 앞 맵의 데이터와 원점이 tile 격자에서 어긋난 새 맵도 자기 원점의 navmesh로 시작한다.
-    const Array<uint8> moved = BothAgentsData(Vec3d(130.0, 70.0, 0.0));
+    // 앞 맵의 데이터와 원점이 다른 새 맵은 자기 원점의 navmesh로 시작한다. 원점은 tile 격자에
+    // 맞추므로 몇 tile 떨어진 바닥이라야 달라진다.
+    const Array<uint8> moved = BothAgentsData(ShiftedLevel);
     const Array<uint8> both = BothAgentsData();
     REQUIRE(!moved.IsEmpty() && !both.IsEmpty());
     for (const char* layer : {WalkerRunnerLayer, WalkerRunnerModifiersLayer}) {

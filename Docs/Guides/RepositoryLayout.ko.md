@@ -141,7 +141,7 @@ public sealed class Core : CoreModuleRules
    모듈 표에 기술자 단계로 싣는다(UE처럼 — [빌드 타깃](../Design/BuildTargets/03-Design/03.09-EnginePlugins.ko.md) 3.9절). Program 타깃은
    `enabledByDefault`를 받지 않고 명시한 플러그인만 켠다. 타깃 규칙 `Plugins`가 같은 이름의 프로젝트 참조를 이긴다.
    엔진 저장소 빌드도 `Engine/Plugins`에 같은 규칙을 적용한다(플러그인 모듈 규칙은 `PluginModuleRules`). 설치 SDK는 엔진
-   플러그인을 내보내지 않는다.
+   플러그인을 미리 빌드해 싣고, 게임이 켠 것만 링크한다([빌드 타깃](../Design/BuildTargets/03-Design/03.14-SdkEnginePlugins.ko.md) 3.14절).
 
 | 조건 | 이유 |
 |---|---|
