@@ -8,16 +8,16 @@
 
 | 묶음 | 필드(기본값) |
 |---|---|
-| 칠하기 | `density`(100, 10 m × 10 m당 수, 0–10000), `radius`(0, 다른 인스턴스와의 최소 거리), 하나씩 놓을 때의 반지름, 밀도 감쇠 곡선, `scaling`(Uniform·Free·LockXY·LockXZ·LockYZ), `scaleX`·`scaleY`·`scaleZ`(1–1) |
+| 칠하기 | `density`(100, 10 m × 10 m당 수, 0–10000), `radius`(0, 다른 인스턴스와의 최소 거리), 하나씩 놓을 때의 반지름, `scaling`(Uniform·Free·LockXY·LockXZ·LockYZ), `scaleX`·`scaleY`·`scaleZ`(1–1) |
 | 놓기 | `zOffset`(0–0), `alignToNormal`(켬), `averageNormal`(끔), `averageNormalSingleComponent`(켬), `averageNormalSampleCount`(10), `alignMaxAngle`(0), `randomYaw`(켬), `randomPitchAngle`(0) |
-| 놓을 수 있는 곳 | `groundSlopeAngle`(0–45도), `height`(−262144–262144), `terrainLayers`, `minimumLayerWeight`(0.5), `exclusionTerrainLayers`, `minimumExclusionLayerWeight`, `collisionWithWorld`(끔), `collisionScale`(0.9, 0.9, 0.9), 정점 색 마스크 |
+| 놓을 수 있는 곳 | `groundSlopeAngle`(0–45도), `height`(−262144–262144), `terrainLayers`, `minimumLayerWeight`(0.5), `exclusionTerrainLayers`, `minimumExclusionLayerWeight`(0), `collisionWithWorld`(끔), `collisionScale`(0.9, 0.9, 0.9), 정점 색 마스크 |
 | 그리기 | `mobility`(Static), `cullDistance`(0–0), 그림자, 라이트맵, 거리장, 데칼, 조명 채널, custom depth, WPO 거리, 가상 텍스처, 반투명 순서 |
 | 물리 | `bodySettings`(NoCollision), `customNavigableGeometry` |
 | 품질 | `enableDensityScaling`(끔), `enableCullDistanceScaling`(끔), `enableDiscardOnLoad`(끔) |
 | 절차 배치 | 2.5절 |
 | 다시 적용 | 항목마다의 `reapply…`와 `densityAdjustmentFactor`(1) |
 
-- 렌더러가 아직 읽지 않는 필드는 저장하지 않는다. 구현할 때 하나씩 확인해 빼는 것과 까닭을 이 표에 적는다(지형 6.8.1절과 같은 규칙). FL1의 필드와 뺀 것은 8.3절이다. 칠하기와 놓기의 필드는 FL2에서, 절차 배치의 필드는 FL5에서 더한다.
+- 렌더러가 아직 읽지 않는 필드는 저장하지 않는다. 구현할 때 하나씩 확인해 빼는 것과 까닭을 이 표에 적는다(지형 6.8.1절과 같은 규칙). FL1의 필드와 뺀 것은 8.3절이다. 칠하기와 놓기의 필드는 FL2(9.3절)에서, 절차 배치의 필드와 밀도 감쇠 곡선은 FL5에서 더한다.
 - 에셋을 고치면 이미 놓은 인스턴스의 그리기 설정은 바로 바뀐다. 자리와 크기는 "다시 적용"을 해야 바뀐다.
 - `FoliageTypeSkinnedMesh`는 메시와 `poseSource`(`SkinnedInstancePoseSource`)를 가진다. 메시를 끌어다 타입을 만들 때, 그 메시를 가리키는 자세 에셋이 하나뿐이면 채워 준다. 비면 바인드 자세로 서 있다.
 - `FoliageTypeActor`는 액터 클래스를 놓는다. 정적 메시로 바꿔 묶는 UE의 `bStaticMeshOnly`도 넣는다.
@@ -45,6 +45,8 @@
 실행 중에는 밀도 배율 CVar `foliage.density_scale`이 `enableDensityScaling`인 타입의 인스턴스를 줄인다. 어느 것을 남길지는 밀도 순위로 정한다. 순위는 식생 번호의 해시라, 나무 하나를 지워도 다른 나무가 나타나거나 사라지지 않고 편집기와 게임이 같은 모양이다. 충돌이 있는 식생에 이 값을 켜면 전용 서버와 클라이언트의 충돌이 달라진다. 그래서 충돌이 켜진 타입에는 적용하지 않고 쿠킹에서 Warning을 낸다.
 
 ## 2.3 칠하기
+
+구현할 수 있게 푼 것은 [9장](09-Fl2Details.ko.md)이다.
 
 붓 하나가 한 번 찍힐 때(`FE/Private/FoliageEdMode.cpp`):
 
