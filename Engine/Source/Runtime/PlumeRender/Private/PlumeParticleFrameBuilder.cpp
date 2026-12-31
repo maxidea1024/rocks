@@ -231,7 +231,7 @@ Result<void> PlumeParticleFrameBuilder::AddRenderer(const PlumeSpriteBatchInput&
     plan.firstOverride = static_cast<uint32>(overrides_.Size());
     if (input.scene != nullptr) {
         const ParticleMaterialState material =
-            input.scene->ParticleMaterialOf(input.primitive, state.material.slot);
+            input.scene->ParticleMaterialOf(input.primitive, state.material.slot, 0);
         if (material.state == ParticleResourceState::Pending) {
             return Result<void>::Success();
         }
@@ -239,7 +239,7 @@ Result<void> PlumeParticleFrameBuilder::AddRenderer(const PlumeSpriteBatchInput&
         plan.material = material.id;
         MaterialRenderInfo info;
         if (material.state == ParticleResourceState::Ready && !material.id.IsNull() &&
-            input.scene->FindParticleMaterial(input.primitive, state.material.slot, info)) {
+            input.scene->FindParticleMaterial(input.primitive, state.material.slot, 0, info)) {
             plan.hasBlend = PlumeSpriteMaterialBlend(info, plan.blend);
             if (auto appended =
                     PlumeAppendSpriteMaterialOverrides(sprite, state, info, lwcTile, *input.scene,

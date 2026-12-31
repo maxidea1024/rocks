@@ -15,9 +15,11 @@
 #include <Object/ObjectHandle.h>
 #include <PlumeRender/EffectSceneProxy.h>
 #include <PlumeRender/PlumeRenderAssetLookup.h>
+#include <PlumeRender/PlumeResourceGroupRange.h>
 #include <PlumeRender/PlumeRuntimeDataWarnings.h>
 #include <World/Materials/SceneMaterialRef.h>
 #include <World/World.h>
+#include <WorldIntegration/Rendering/ParticleResourceGroup.h>
 #include <WorldIntegration/Rendering/RenderParticleSource.h>
 
 namespace rocks {
@@ -40,9 +42,9 @@ class RenderSceneSubsystem;
 //   다르면 렌더러 값을 읽고(binding·enabled·보이기 tag — 그 tick 번호를 기억) EffectComponent::
 //   UpdateSceneBounds를 부른다(참이면 SceneBounds를 행 경계로 보낸다).
 // - 값을 읽은 뒤 렌더러마다 머티리얼(User binding 값이 머티리얼이면 그것, 아니면 렌더러 material)과
-//   덮어쓰기 텍스처를 에셋 id로 풀어(PlumeRenderAssetLookup) 행 자원 목록을 만들고, 마지막으로
-//   받아들여진 목록과 다를 때만 SetParticleResources로 보낸다(10.18.6절 — 실패는 Warning, 앞 목록이
-//   남는다).
+//   덮어쓰기 텍스처를 에셋 id로 풀어(PlumeRenderAssetLookup) 렌더러 상태마다 행 자원 묶음을 만들고,
+//   마지막으로 받아들여진 묶음과 다를 때만 SetParticleResources로 보낸다(10.18.6·10.21.3절 — 실패는
+//   Warning, 앞 묶음이 남는다).
 // - BuildParticles는 행이 실린 효과마다 Sprite 묶음을 낸다(10.18.5절). 실효 그리기가 거짓이거나,
 //   인스턴스가 없거나 다른 실행 설정으로 돌거나, 지금 인스턴스 값을 아직 읽지 않았으면 그 효과를
 //   건너뛴다. 머티리얼 칸이 준비 중이면 그 렌더러 묶음을 빼고, 준비되면 머티리얼과 매개변수
@@ -144,7 +146,7 @@ private:
     void UpdateTickedProxy(EffectSceneProxy& proxy) noexcept;
     // 실행 설정이 바뀌었으면 렌더러 상태를 다시 만들고 tick 직후 값을 읽는다.
     void ReadRendererValues(EffectSceneProxy& proxy, const EffectComponent& effect) noexcept;
-    // 렌더러 상태의 머티리얼·텍스처를 풀어 행 자원 목록이 바뀌었으면 보낸다(10.18.6절).
+    // 렌더러 상태의 머티리얼·텍스처를 풀어 행 자원 묶음이 바뀌었으면 보낸다(10.18.6·10.21.3절).
     void SendRendererResources(EffectSceneProxy& proxy, StringView system) noexcept;
     // 표현이 새로 쓰기 시작한 실행 설정의 경고 표지를 찾거나 더하고, 실행 설정마다 한 번 낼
     // 경고(아직 그리지 않는 종류)를 낸다(10.21.2절). 표지를 더하지 못하면(할당 실패) 경고는 내고
@@ -166,9 +168,12 @@ private:
     // 머티리얼·텍스처 에셋 찾기다(lookup_이 null이면 registryLookup_ — Initialize가 만든다).
     const PlumeRenderAssetLookup* lookup_ = nullptr;
     UniquePtr<PlumeRenderAssetLookup> registryLookup_;
-    // 행 자원 목록을 모으는 작업 칸이다(효과마다 다시 쓴다).
+    // 행 자원 묶음을 모으는 작업 칸이다(효과마다 다시 쓴다 — groupScratch_는 rangeScratch_ 범위로
+    // 두 목록을 나눈 장면 묶음).
     Array<SceneMaterialRef> materialScratch_;
     Array<AssetId> textureScratch_;
+    Array<PlumeResourceGroupRange> rangeScratch_;
+    Array<ParticleResourceGroup> groupScratch_;
     // 표현이 쓰는 실행 설정마다 한 번 낼 경고의 표지다(10.21.2·10.21.5절).
     Array<PlumeRuntimeDataWarnings> dataWarnings_;
     bool defaultPixelCoverage_ = true;

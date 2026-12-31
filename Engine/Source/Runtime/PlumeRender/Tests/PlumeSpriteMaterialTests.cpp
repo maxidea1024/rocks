@@ -50,8 +50,6 @@ constexpr AssetId SpriteMaterialB{Guid{0x504c534d41540000ull, 2}};
 constexpr AssetId SpriteMask{Guid{0x504c535458000000ull, 3}};
 constexpr uint32 MaskWidth = 64;
 constexpr uint32 MaskHeight = 32;
-// 칸 번호 다시 찾기 시험의 다른 텍스처다.
-constexpr AssetId SpriteNoise{Guid{0x504c535458000000ull, 4}};
 // quiet NaN의 float bit다.
 constexpr uint32 MaterialNaNBits = 0x7FC00000u;
 
@@ -565,7 +563,7 @@ TEST(PlumeRender_SpriteMaterialTextures) {
     CHECK(proxy->sentTextures[0] == SpriteMask);
     const PlumeRendererState* state = FirstState(rig, component);
     REQUIRE(state != nullptr);
-    CHECK(state->material.textureSlots[0] == 0);
+    CHECK(state->material.textureAssets[0] == SpriteMask);
 
     // 텍스처가 아직 Ready가 아니면 덮지 않는다(묶음은 낸다).
     RenderSceneFrame frame;
@@ -644,32 +642,6 @@ TEST(PlumeRender_SpriteMaterialNonFinite) {
     }
 
     CHECK(logs.Count(NonFiniteWarning) == 1);
-}
-
-// 장면이 새 목록을 받지 않으면 텍스처 칸 번호를 장면에 남은 목록에서 다시 찾는다. 그 목록에 없는
-// 에셋은 −1(덮지 않음)이라 다른 텍스처를 싣지 않는다.
-TEST(PlumeRender_SpriteMaterialTextureRebase) {
-    PlumeRendererState state(TestAllocator());
-    PlumeRendererMaterialState& material = state.material;
-    REQUIRE(material.textureAssets.TryResize(3));
-    REQUIRE(material.textureSlots.TryResize(3));
-    material.textureAssets[0] = SpriteMask;
-    material.textureAssets[1] = AssetId();
-    material.textureAssets[2] = SpriteNoise;
-    for (usize index = 0; index < 3; ++index) {
-        material.textureSlots[index] = static_cast<int32>(index);
-    }
-
-    const AssetId sent[] = {SpriteNoise, SpriteMask};
-    PlumeRebaseSpriteMaterialTextures(Span<PlumeRendererState>(&state, 1),
-                                      Span<const AssetId>(sent));
-    CHECK(material.textureSlots[0] == 1);
-    CHECK(material.textureSlots[1] == -1);
-    CHECK(material.textureSlots[2] == 0);
-
-    PlumeRebaseSpriteMaterialTextures(Span<PlumeRendererState>(&state, 1), Span<const AssetId>());
-    CHECK(material.textureSlots[0] == -1);
-    CHECK(material.textureSlots[2] == -1);
 }
 
 } // namespace plume_sprite_material_tests_file

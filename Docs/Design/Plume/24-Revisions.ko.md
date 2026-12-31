@@ -296,3 +296,4 @@
 - [24.184 PU6e 설계](24-Revisions/24.184-Pu6eDesign.ko.md)
 - [24.185 PU6e1–PU6e3a 구현과 리뷰 반영](24-Revisions/24.185-Pu6e3aLevelCheck.ko.md)
 - [24.186 PU7e 설계](24-Revisions/24.186-Pu7eDesign.ko.md)
+- [24.187 PU7e2 입자 행 자원 묶음 구현](24-Revisions/24.187-Pu7e2ResourceGroups.ko.md)

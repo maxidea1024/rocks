@@ -199,8 +199,9 @@ bool MakeSpriteMaterialOverride(const PlumeRuntimeSpriteRenderer& sprite,
     if (entry.kind == PlumeSpriteMaterialValueKind::Texture) {
         // 값이 없거나 Ready가 아니면 덮지 않는다(부모 머티리얼 기본값 — UE 같은 함수).
         TextureRenderInfo info;
-        const int32 slot = state.textureSlots[index];
-        if (slot < 0 || !scene.FindParticleTexture(primitive, static_cast<uint32>(slot), info)) {
+        // 칸 번호가 아니라 에셋으로 묶음이 지금 답하는 칸에서 찾는다(옛 묶음을 보여 주는
+        // 동안·보내기 실패 뒤에도 다른 텍스처를 싣지 않는다 — 10.21.3절).
+        if (!scene.FindParticleTexture(primitive, state.slot, state.textureAssets[index], info)) {
             return false;
         }
 
@@ -240,20 +241,28 @@ bool MakeSpriteMaterialOverride(const PlumeRuntimeSpriteRenderer& sprite,
 
 } // namespace
 
-Result<void> PlumeCollectRendererMaterialResources(const PlumeSystemRuntimeData& data,
-                                                   const PlumeRenderAssetLookup& lookup,
-                                                   StringView system,
-                                                   Span<PlumeRendererState> states,
-                                                   Array<SceneMaterialRef>& materials,
-                                                   Array<AssetId>& textures) noexcept {
+Result<void> PlumeCollectRendererMaterialResources(
+    const PlumeSystemRuntimeData& data, const PlumeRenderAssetLookup& lookup, StringView system,
+    Span<PlumeRendererState> states, Array<SceneMaterialRef>& materials, Array<AssetId>& textures,
+    Array<PlumeResourceGroupRange>& groups) noexcept {
     materials.Clear();
     textures.Clear();
+    groups.Clear();
     if (auto reserved = materials.TryReserve(states.Size()); !reserved) {
         return reserved;
     }
 
+    if (auto reserved = groups.TryReserve(states.Size()); !reserved) {
+        return reserved;
+    }
+
     for (PlumeRendererState& state : states) {
-        // 행 자원 목록은 지금 Sprite 머티리얼만 담는다(칸 번호는 Sprite 상태 차례 — 묶음은 PU7e2).
+        // 묶음은 렌더러 상태마다 하나다(묶음 번호 = 상태 번호). 아직 Sprite만 자원을 담는다
+        // (Ribbon·Mesh는 PU7e3·e4, Light 묶음은 빈다).
+        (void)groups.TryPushBack(PlumeResourceGroupRange{});
+        PlumeResourceGroupRange& group = groups.Last();
+        group.materialBegin = static_cast<uint32>(materials.Size());
+        group.textureBegin = static_cast<uint32>(textures.Size());
         if (state.kind != PlumeRendererKind::Sprite) {
             continue;
         }
@@ -296,10 +305,10 @@ Result<void> PlumeCollectRendererMaterialResources(const PlumeSystemRuntimeData&
 
         material.asset = asset;
         (void)materials.TryPushBack(SceneMaterialRef(asset));
+        group.materialCount = 1;
         for (usize index = 0; index < settings.entries.Size(); ++index) {
             const PlumeSpriteMaterialEntry& entry = settings.entries[index];
             material.textureAssets[index] = AssetId();
-            material.textureSlots[index] = -1;
             if (entry.kind != PlumeSpriteMaterialValueKind::Texture) {
                 continue;
             }
@@ -331,35 +340,15 @@ Result<void> PlumeCollectRendererMaterialResources(const PlumeSystemRuntimeData&
             }
 
             material.textureAssets[index] = texture;
-            material.textureSlots[index] = static_cast<int32>(textures.Size());
             if (auto pushed = textures.TryPushBack(texture); !pushed) {
                 return pushed;
             }
+
+            ++group.textureCount;
         }
     }
 
     return Result<void>::Success();
-}
-
-void PlumeRebaseSpriteMaterialTextures(Span<PlumeRendererState> states,
-                                       Span<const AssetId> sent) noexcept {
-    for (PlumeRendererState& state : states) {
-        PlumeRendererMaterialState& material = state.material;
-        for (usize index = 0; index < material.textureSlots.Size(); ++index) {
-            material.textureSlots[index] = -1;
-            const AssetId texture = material.textureAssets[index];
-            if (texture.IsNull()) {
-                continue;
-            }
-
-            for (usize slot = 0; slot < sent.Size(); ++slot) {
-                if (sent[slot] == texture) {
-                    material.textureSlots[index] = static_cast<int32>(slot);
-                    break;
-                }
-            }
-        }
-    }
 }
 
 bool PlumeSpriteMaterialBlend(const MaterialRenderInfo& info, BlendMode& out) noexcept {

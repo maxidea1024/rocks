@@ -338,13 +338,14 @@ TEST(PlumeRender_SpriteBatchStatesDrawOrder) {
     REQUIRE(PlumeBuildRendererStates(data.data, true, states));
     REQUIRE(states.Size() == 4);
     CHECK(states[0].kind == PlumeRendererKind::Mesh);
+    CHECK(states[0].material.slot == 0);
     CHECK(states[1].kind == PlumeRendererKind::Sprite);
     CHECK(states[1].index == 1);
-    CHECK(states[1].material.slot == 0);
+    CHECK(states[1].material.slot == 1);
     CHECK(states[2].kind == PlumeRendererKind::Ribbon);
     CHECK(states[3].kind == PlumeRendererKind::Sprite);
     CHECK(states[3].index == 0);
-    CHECK(states[3].material.slot == 1);
+    CHECK(states[3].material.slot == 3);
 
     PlumeWarnUndrawnRenderers(data.data);
     CHECK(logs.Count(UndrawnWarning) == 2);

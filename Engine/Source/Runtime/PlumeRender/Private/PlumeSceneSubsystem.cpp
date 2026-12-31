@@ -43,6 +43,27 @@ const SubsystemKey* PlumeSceneOptionalDependencies() noexcept {
 
 constexpr usize PlumeSceneOptionalDependencyCount = 2;
 
+// 범위마다 두 목록을 나눠 장면 묶음을 out에 채운다(10.21.3절 — 메시 칸은 PU7e4). 앞 내용을
+// 지운다. 오류: OutOfMemory.
+Result<void> PlumeSceneGroups(const Array<SceneMaterialRef>& materials,
+                              const Array<AssetId>& textures,
+                              const Array<PlumeResourceGroupRange>& ranges,
+                              Array<ParticleResourceGroup>& out) noexcept {
+    out.Clear();
+    if (auto reserved = out.TryReserve(ranges.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const PlumeResourceGroupRange& range : ranges) {
+        ParticleResourceGroup group;
+        group.materials = materials.View().Slice(range.materialBegin, range.materialCount);
+        group.textures = textures.View().Slice(range.textureBegin, range.textureCount);
+        (void)out.TryPushBack(group);
+    }
+
+    return Result<void>::Success();
+}
+
 // 두 목록이 같은가다.
 template <class T>
 bool PlumeSceneSameList(const Array<T>& left, const Array<T>& right) noexcept {
@@ -63,7 +84,8 @@ bool PlumeSceneSameList(const Array<T>& left, const Array<T>& right) noexcept {
 
 PlumeSceneSubsystem::PlumeSceneSubsystem(Allocator& allocator) noexcept
     : allocator_(allocator), proxies_(allocator), indexOf_(allocator), materialScratch_(allocator),
-      textureScratch_(allocator), dataWarnings_(allocator) {
+      textureScratch_(allocator), rangeScratch_(allocator), groupScratch_(allocator),
+      dataWarnings_(allocator) {
 }
 
 PlumeSceneSubsystem::~PlumeSceneSubsystem() noexcept = default;
@@ -266,10 +288,10 @@ void PlumeSceneSubsystem::SendRendererResources(EffectSceneProxy& proxy,
 
     const PlumeRenderAssetLookup& lookup = lookup_ != nullptr ? *lookup_ : *registryLookup_;
     if (auto collected = PlumeCollectRendererMaterialResources(
-            *proxy.data, lookup, system, proxy.renderers.View(), materialScratch_, textureScratch_);
+            *proxy.data, lookup, system, proxy.renderers.View(), materialScratch_, textureScratch_,
+            rangeScratch_);
         !collected) {
-        // 장면은 옛 목록을 가진다. 칸 번호를 그 목록에 맞춰 다른 텍스처를 싣지 않는다.
-        PlumeRebaseSpriteMaterialTextures(proxy.renderers.View(), proxy.sentTextures.View());
+        // 장면은 옛 묶음을 가진다(텍스처 덮어쓰기는 에셋으로 찾으므로 다른 텍스처를 싣지 않는다).
         if (!proxy.resourcesWarned) {
             proxy.resourcesWarned = true;
             Log::Warning(LogPlumeRender,
@@ -281,16 +303,20 @@ void PlumeSceneSubsystem::SendRendererResources(EffectSceneProxy& proxy,
         return;
     }
 
-    if (PlumeSceneSameList(materialScratch_, proxy.sentMaterials) &&
+    if (PlumeSceneSameList(rangeScratch_, proxy.sentGroups) &&
+        PlumeSceneSameList(materialScratch_, proxy.sentMaterials) &&
         PlumeSceneSameList(textureScratch_, proxy.sentTextures)) {
         proxy.resourcesWarned = false;
         return;
     }
 
-    if (auto set = scene_->SetParticleResources(proxy.primitive, materialScratch_.View(),
-                                                textureScratch_.View());
-        !set) {
-        PlumeRebaseSpriteMaterialTextures(proxy.renderers.View(), proxy.sentTextures.View());
+    Result<void> set =
+        PlumeSceneGroups(materialScratch_, textureScratch_, rangeScratch_, groupScratch_);
+    if (set) {
+        set = scene_->SetParticleResources(proxy.primitive, groupScratch_.View());
+    }
+
+    if (!set) {
         if (!proxy.resourcesWarned) {
             proxy.resourcesWarned = true;
             Log::Warning(LogPlumeRender,
@@ -304,13 +330,16 @@ void PlumeSceneSubsystem::SendRendererResources(EffectSceneProxy& proxy,
 
     proxy.resourcesWarned = false;
 
-    // 기록이 실패하면 다음 tick에 같은 목록을 다시 보낸다(장면은 같은 목록을 그대로 받는다).
+    // 기록이 실패하면 다음 tick에 같은 묶음을 다시 보낸다(장면은 내용이 같은 묶음을 그대로 둔다).
     proxy.sentMaterials.Clear();
     proxy.sentTextures.Clear();
+    proxy.sentGroups.Clear();
     if (!proxy.sentMaterials.TryAppend(materialScratch_.View()) ||
-        !proxy.sentTextures.TryAppend(textureScratch_.View())) {
+        !proxy.sentTextures.TryAppend(textureScratch_.View()) ||
+        !proxy.sentGroups.TryAppend(rangeScratch_.View())) {
         proxy.sentMaterials.Clear();
         proxy.sentTextures.Clear();
+        proxy.sentGroups.Clear();
     }
 }
 

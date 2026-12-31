@@ -83,14 +83,13 @@ bool BuildSpriteMaterialState(const PlumeRendererMaterialSettings& settings, uin
         !out.valueUserIndices.TryResize(settings.values.Count()) ||
         !out.objects.TryResize(settings.objects.Count()) ||
         !out.objectUserIndices.TryResize(settings.objects.Count()) ||
-        !out.textureAssets.TryResize(entries) || !out.textureSlots.TryResize(entries) ||
-        !out.parameters.TryResize(entries) || !out.flags.TryResize(entries)) {
+        !out.textureAssets.TryResize(entries) || !out.parameters.TryResize(entries) ||
+        !out.flags.TryResize(entries)) {
         return false;
     }
 
     for (usize index = 0; index < entries; ++index) {
         out.textureAssets[index] = AssetId();
-        out.textureSlots[index] = -1;
         out.parameters[index] = -1;
         out.flags[index] = 0;
     }
@@ -121,8 +120,8 @@ void ReadSpriteMaterialValues(const PlumeRendererMaterialSettings& settings,
     }
 }
 
-// Sprite 렌더러 상태의 종류별 값과 목록 크기를 정한다. slot은 행 자원 목록 안 머티리얼 칸
-// 번호다. 할당 실패면 거짓이다.
+// Sprite 렌더러 상태의 종류별 값과 목록 크기를 정한다. slot은 행 자원 묶음 번호(렌더러 상태
+// 번호)다. 할당 실패면 거짓이다.
 bool BuildSpriteRendererState(const PlumeRuntimeSpriteRenderer& sprite, bool defaultPixelCoverage,
                               uint32 slot, PlumeRendererState& state) noexcept {
     PlumeSpriteRendererState& out = state.sprite;
@@ -197,22 +196,22 @@ Result<void> PlumeBuildRendererStates(const PlumeSystemRuntimeData& data, bool d
     }
 
     Allocator& allocator = out.GetAllocator();
-    // 행 자원 목록은 지금 Sprite 렌더러의 머티리얼만 담는다(상태 차례 — 묶음 행 자원은 PU7e2).
-    uint32 materialSlot = 0;
+    // 행 자원 묶음 번호는 렌더러 상태 번호다(10.21.3절 — 종류와 상관없이 상태마다 묶음 하나).
+    uint32 group = 0;
     for (const PlumeRendererDrawSlot& slot : data.rendererDrawOrder) {
         PlumeRendererState state(allocator);
         state.kind = slot.kind;
         state.index = slot.index;
         if (slot.kind == PlumeRendererKind::Sprite) {
             if (!BuildSpriteRendererState(data.spriteRenderers[slot.index], defaultPixelCoverage,
-                                          materialSlot, state)) {
+                                          group, state)) {
                 out.Clear();
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
-
-            ++materialSlot;
         }
 
+        state.material.slot = group;
+        ++group;
         (void)out.TryPushBack(Move(state));
     }
 
