@@ -42,6 +42,8 @@ namespace rocks {
 //   인스턴스는 없다. 저장하지 않은 Level은 빈 id로 들어간다.
 // - levels: BakeInstance::level 번호마다의 대상 Level이다. 0이 주 Level이고 나머지는 (에셋 id,
 //   인스턴스 Guid) 순이다. status가 Disabled면 빈다.
+// - hasPassingFailure: 쓰는 에셋을 읽지 못한 까닭에 잠깐의 것이 있다(다른 프로그램이 파일을 쥠 등).
+//   status가 Blocked여도, 고치지 않고 조금 뒤에 다시 추출하면 될 수 있다.
 //
 // 예:
 //   BakeExtractResult result;
@@ -72,6 +74,7 @@ struct ROCKS_IGNIS_API BakeExtractResult {
     AssetId mainLevel;
     Array<AssetId> publishLevels;
     Array<BakeTargetLevel> levels;
+    bool hasPassingFailure = false;
 };
 
 } // namespace rocks

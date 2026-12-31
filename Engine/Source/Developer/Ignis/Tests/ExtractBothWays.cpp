@@ -152,6 +152,7 @@ bool SameExtraction(const BakeExtractResult& left, const BakeExtractResult& righ
     same = SameArray(left.lightFingerprints, right.lightFingerprints, "lightFingerprints") && same;
     same = SameArray(left.levelFingerprints, right.levelFingerprints, "levelFingerprints") && same;
     same = Check(left.bakeFingerprint == right.bakeFingerprint, "bakeFingerprint") && same;
+    same = Check(left.hasPassingFailure == right.hasPassingFailure, "hasPassingFailure") && same;
     same = SameArray(left.bakedObjects, right.bakedObjects, "bakedObjects", SameReference) && same;
     same = SameArray(left.allocationObjects, right.allocationObjects, "allocationObjects") && same;
     same = SameArray(left.allocationGroups, right.allocationGroups, "allocationGroups") && same;

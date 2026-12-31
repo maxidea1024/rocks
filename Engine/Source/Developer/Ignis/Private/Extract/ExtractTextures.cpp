@@ -475,6 +475,7 @@ Result<void> ApplySky(ExtractState& state, TextureJob& job) noexcept {
     SkyRecord& record = state.skies[0];
     if (job.failure.failed) {
         record.usable = false;
+        state.hasPassingFailure = state.hasPassingFailure || job.failure.isPassing;
         return AddDiagnostic(state, IgnisDiagnosticCode::ReferencedTextureMissing,
                              IgnisDiagnosticSeverity::Error, record.component, record.sky.key,
                              TextureFailureDetail(SkyTextureDetail, job.failure));
@@ -546,6 +547,7 @@ Result<void> ApplyLightTexture(ExtractState& state, const TextureJob& job) noexc
     for (const uint32 index : job.lights) {
         LightRecord& record = LightAt(state, index);
         if (job.failure.failed) {
+            state.hasPassingFailure = state.hasPassingFailure || job.failure.isPassing;
             if (auto added =
                     AddDiagnostic(state, IgnisDiagnosticCode::ReferencedTextureMissing,
                                   IgnisDiagnosticSeverity::Error, record.component,

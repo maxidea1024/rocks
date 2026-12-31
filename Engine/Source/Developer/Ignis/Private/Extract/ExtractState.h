@@ -433,6 +433,8 @@ struct ExtractState {
     // usedAssets다.
     BakeExtractCache* cache = nullptr;
     Array<AssetId> usedAssets;
+    // 쓰는 에셋을 읽지 못한 까닭에 잠깐의 것이 있다(BakeExtractResult::hasPassingFailure).
+    bool hasPassingFailure = false;
 };
 
 // 섹션의 머티리얼이다: 컴포넌트 override → 메시 슬롯 머티리얼 → 엔진 기본 머티리얼(렌더러와 같은

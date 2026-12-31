@@ -432,6 +432,97 @@ TEST(BakeExtractCache_StampsFollowAssets) {
     }
 }
 
+// 읽지 못한 까닭이 잠깐의 것인지 알린다. 파일이 풀리면 고친 것이 없어도 다시 읽는다.
+TEST(BakeExtractCache_ReportsPassingFailure) {
+    SavedMeshScene scene;
+    REQUIRE(scene.ready);
+    Fixture& fixture = scene.fixture;
+    MemoryFaults& faults = fixture.project.files.faults;
+    const auto extract = [&](BakeExtractResult& result) noexcept {
+        BakeExtractOptions options = fixture.Options();
+        options.cache = &fixture.cache;
+        return ExtractBakeScene(fixture.GetWorld(), options, result).IsOk();
+    };
+    faults.openRead = MemoryBusy;
+    faults.readSuffix = EditorPackageExtension.Data();
+    BakeExtractResult held;
+    REQUIRE(extract(held));
+    CHECK((held.status == BakeExtractStatus::Blocked && held.hasPassingFailure));
+    faults.openRead = platform::FileStatus{};
+    faults.readSuffix = nullptr;
+    BakeExtractResult freed;
+    REQUIRE(extract(freed));
+    CHECK((freed.status == BakeExtractStatus::Ok && !freed.hasPassingFailure));
+
+    REQUIRE(UseMaterial(fixture, CornellPart::Floor, LostId));
+    BakeExtractResult lost;
+    REQUIRE(extract(lost));
+    CHECK((lost.status == BakeExtractStatus::Blocked && !lost.hasPassingFailure));
+}
+
+// 추출이 끝까지 가면 읽은 에셋을 지켜본다. 나눠 견줘도 한 바퀴 안에 바뀐 것을 찾는다.
+TEST(BakeExtractCache_WatchFindsChanges) {
+    using bake_extract::AssetChanges;
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    constexpr AssetId Ids[] = {SlabId, LostId, AssetId{Guid{0x57415443u, 1}}};
+    constexpr StringView Paths[] = {"/Game/Ignis/M_Read", "/Game/Ignis/M_Pointed",
+                                    "/Game/Ignis/M_Used"};
+    for (usize index = 0; index < 3; ++index) {
+        REQUIRE(MakeSlab(fixture, Ids[index], Paths[index]));
+    }
+
+    bake_extract::BakeAssetStamps stamps(fixture.env.allocator);
+    AssetChanges changes(fixture.env.allocator);
+    // 셋째는 앞의 추출이 읽었고 이번에는 간직한 것을 쓴다.
+    REQUIRE(stamps.NoteContent(fixture.set, Ids[2]).IsOk());
+    REQUIRE(stamps.Begin(fixture.set, changes).IsOk());
+    REQUIRE(stamps.NoteContent(fixture.set, Ids[0]).IsOk());
+    REQUIRE(stamps.NoteReference(fixture.set, Ids[1]).IsOk());
+    const auto findInRound = [&](usize limit) noexcept {
+        stamps.StartRound();
+        while (!stamps.IsRoundDone()) {
+            if (stamps.FindChange(fixture.set, limit)) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    // 지켜보기 전에는 견줄 것이 없다.
+    CHECK((!findInRound(1) && !stamps.FindChange(fixture.set, 8)));
+    const Span<const AssetId> used(&Ids[2], 1);
+    REQUIRE(stamps.Watch(used).IsOk());
+    CHECK((!findInRound(1) && !findInRound(2) && !findInRound(8)));
+    stamps.StartRound();
+    CHECK((!stamps.FindChange(fixture.set, 2) && !stamps.IsRoundDone()));
+    CHECK((!stamps.FindChange(fixture.set, 2) && stamps.IsRoundDone()));
+
+    // 가리키기만 한 것은 내용이 바뀌어도 된다. 한 번 찾으면 다음 추출까지 다시 알리지 않는다.
+    REQUIRE(fixture.set.MarkDirty(Ids[1]).IsOk());
+    CHECK(!findInRound(1));
+    for (const usize index : {usize{0}, usize{2}}) {
+        REQUIRE(fixture.set.MarkDirty(Ids[index]).IsOk());
+        CHECK((findInRound(1) && !findInRound(8)));
+        REQUIRE(stamps.Begin(fixture.set, changes).IsOk());
+        REQUIRE(stamps.NoteContent(fixture.set, Ids[0]).IsOk());
+        REQUIRE(stamps.NoteReference(fixture.set, Ids[1]).IsOk());
+        REQUIRE(stamps.NoteContent(fixture.set, Ids[2]).IsOk());
+        REQUIRE(stamps.Watch({}).IsOk());
+        CHECK(!findInRound(1));
+    }
+
+    REQUIRE(fixture.set.Close(Ids[1]).IsOk());
+    CHECK(findInRound(8));
+
+    // 이번에 쓰지 않은 것은 지켜보지 않는다.
+    REQUIRE(stamps.Begin(fixture.set, changes).IsOk());
+    REQUIRE(stamps.NoteContent(fixture.set, Ids[0]).IsOk());
+    REQUIRE(stamps.Watch({}).IsOk());
+    REQUIRE(fixture.set.MarkDirty(Ids[2]).IsOk());
+    CHECK(!findInRound(8));
+}
+
 // 파일이 없는 파생 에셋은 원본이 바뀌어도 판이 같다. 내용을 읽었으면 다음 추출이 다시 읽는다.
 TEST(BakeExtractCache_DerivedAssetsAreReadAgain) {
     using bake_extract::AssetChange;
@@ -455,6 +546,13 @@ TEST(BakeExtractCache_DerivedAssetsAreReadAgain) {
     REQUIRE(stamps.Begin(fixture.set, changes).IsOk());
     const AssetChange* found = changes.Find(derived.Value());
     CHECK(changes.Count() == 1 && found != nullptr && *found == AssetChange::Content);
+
+    // 지켜보는 동안에는 원본을 고치면 안다.
+    REQUIRE(stamps.NoteContent(fixture.set, derived.Value()).IsOk());
+    REQUIRE(stamps.Watch({}).IsOk());
+    CHECK(!stamps.FindChange(fixture.set, 8));
+    REQUIRE(fixture.set.MarkDirty(Materials.white).IsOk());
+    CHECK(stamps.FindChange(fixture.set, 8));
 }
 
 // 저장한 메시를 고치고, 버리고, 다시 고쳐도 지금 것을 본다. 열고 닫기만 하면 그대로 쓴다.

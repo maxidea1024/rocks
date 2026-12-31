@@ -2,6 +2,7 @@
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/EditorPackageSet.h>
+#include <Core/Math/MathUtility.h>
 
 namespace rocks::bake_extract {
 
@@ -27,6 +28,14 @@ bool IsDerived(const EditorPackageSet& packages, AssetId asset) noexcept {
 
     auto entry = index->FindById(asset);
     return entry && entry.Value()->derived;
+}
+
+// 파생 에셋을 만드는 원본이다. 모르면 null이다.
+AssetId SourceOf(const EditorPackageSet& packages, AssetId derived) noexcept {
+    const AssetIndex* index = packages.Index();
+    const DerivedAssetRecipe* recipe =
+        index != nullptr ? index->FindDerivedRecipe(derived) : nullptr;
+    return recipe != nullptr ? recipe->source : AssetId{};
 }
 
 } // namespace
@@ -95,7 +104,9 @@ Result<void> BakeAssetStamps::NoteContent(const EditorPackageSet& packages,
     entry.isContentRead = true;
     entry.isDerived = IsDerived(packages, asset);
     entry.round = round_;
-    return Result<void>::Success();
+    // 파생 에셋의 판은 원본을 고쳐도 그대로다. 아래에서 entry의 자리가 바뀔 수 있다.
+    const AssetId source = entry.isDerived ? SourceOf(packages, asset) : AssetId{};
+    return source.IsNull() ? Result<void>::Success() : NoteContent(packages, source);
 }
 
 Result<void> BakeAssetStamps::NoteReference(const EditorPackageSet& packages,
@@ -133,6 +144,37 @@ bool BakeAssetStamps::IsCurrent(const EditorPackageSet& packages,
         isCurrent = isCurrent && (entry.round != round_ || IsSame(packages, asset, entry));
     });
     return isCurrent;
+}
+
+Result<void> BakeAssetStamps::Watch(Span<const AssetId> used) noexcept {
+    watched_.Clear();
+    next_ = 0;
+    left_ = 0;
+    Result<void> listed = watched_.TryAppend(used);
+    entries_.ForEach([&](const AssetId& asset, const Entry& entry) noexcept {
+        if (listed && entry.round == round_) {
+            listed = watched_.TryPushBack(asset);
+        }
+    });
+    return listed;
+}
+
+bool BakeAssetStamps::FindChange(const EditorPackageSet& packages, usize limit) noexcept {
+    const usize count = math::Min(limit, watched_.Size());
+    for (usize index = 0; index < count; ++index) {
+        const AssetId asset = watched_[next_];
+        next_ = (next_ + 1) % watched_.Size();
+        left_ -= left_ != 0 ? 1u : 0u;
+        const Entry* entry = entries_.Find(asset);
+        if (entry == nullptr || !IsSame(packages, asset, *entry)) {
+            watched_.Clear();
+            next_ = 0;
+            left_ = 0;
+            return true;
+        }
+    }
+
+    return false;
 }
 
 } // namespace rocks::bake_extract

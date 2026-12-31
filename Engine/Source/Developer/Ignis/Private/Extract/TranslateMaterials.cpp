@@ -239,6 +239,12 @@ Result<void> NoteParents(const MaterialPass& pass, ObjectHandle representative,
     return Result<void>::Success();
 }
 
+// 머티리얼을 쓰지 못한 까닭이 잠깐의 것이면 적는다.
+void NoteFailure(const MaterialPass& pass, ErrorCode error) noexcept {
+    pass.state.hasPassingFailure =
+        pass.state.hasPassingFailure || bake_validity::IsPassingFailure(error);
+}
+
 // 준비한 머티리얼이 기댄 에셋을 record에 적는다.
 Result<void> NotePrepared(MaterialPass& pass, ObjectHandle representative,
                           MaterialRecord& record) noexcept {
@@ -262,6 +268,7 @@ Result<void> NotePrepared(MaterialPass& pass, ObjectHandle representative,
             bake_validity::ReadAssetStamp(pass.game.packages, reference.asset).kind !=
                 bake_validity::AssetStamp::Kind::Missing) {
             pass.isKnown = false;
+            pass.state.hasPassingFailure = true;
         }
     }
 
@@ -286,6 +293,7 @@ Result<ObjectHandle> PrepareMaterial(MaterialPass& pass, MaterialRecord& record,
         // 준비에 실패하면 무엇에 기댔는지 알 수 없어 간직하지 않는다. 추출하는 사이에 사라졌는지는
         // 본다.
         pass.isKnown = false;
+        NoteFailure(pass, error);
         if (auto noted = NoteRead(pass.state, pass.game, asset, record.dependencies); !noted) {
             return Result<ObjectHandle>::Failure(noted.Error());
         }
@@ -405,6 +413,7 @@ Result<void> TranslateRecord(MaterialPass& pass, MaterialRecord& record) noexcep
     // 여기서 실패한 까닭이 잠깐의 것이면 간직하지 않는다.
     const auto failed = [&](ErrorCode error, uint64 detail) noexcept {
         pass.isKnown = pass.isKnown && !bake_validity::IsPassingFailure(error);
+        NoteFailure(pass, error);
         return IsHardFailure(error) ? Result<void>::Failure(error)
                                     : AddFailure(record.notes, detail);
     };

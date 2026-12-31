@@ -23,6 +23,8 @@ enum class ExtractJobKind : uint8 {
     // 셀에 나눌 라이트맵의 묶음이다.
     AssignAtlasGroups,
     MakeEntityRef,
+    // 저장된 자료가 최신인지 보는 일이다.
+    CheckCurrent,
     // 일들이 연 패키지를 닫는 일이다.
     ClosePackages
 };

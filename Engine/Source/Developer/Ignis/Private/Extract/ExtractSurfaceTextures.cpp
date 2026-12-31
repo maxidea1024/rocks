@@ -195,6 +195,7 @@ Result<bool> BindMaterialTextures(ExtractState& state, const MaterialRecord& rec
         }
 
         isUsable = false;
+        state.hasPassingFailure = state.hasPassingFailure || failure.isPassing;
         if (seenBefore(index, source)) {
             continue;
         }

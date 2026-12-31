@@ -439,10 +439,10 @@ struct Fixture {
 
 // id 패키지의 대표 객체를 고치고, 에디터처럼 저장하지 않은 편집으로 표시한다.
 template <typename T, typename Edit>
-bool EditAsset(Fixture& fixture, AssetId id, Edit&& edit) noexcept {
-    ObjectRegistry& registry = fixture.set.Registry();
-    const ObjectAccessContext access = fixture.set.Access();
-    auto package = fixture.set.Open(id);
+bool EditAsset(EditorPackageSet& packages, AssetId id, Edit&& edit) noexcept {
+    ObjectRegistry& registry = packages.Registry();
+    const ObjectAccessContext access = packages.Access();
+    auto package = packages.Open(id);
     if (!package) {
         return false;
     }
@@ -463,7 +463,12 @@ bool EditAsset(Fixture& fixture, AssetId id, Edit&& edit) noexcept {
     }
 
     edit(*value.Value());
-    return fixture.set.MarkDirty(id).IsOk();
+    return packages.MarkDirty(id).IsOk();
+}
+
+template <typename T, typename Edit>
+bool EditAsset(Fixture& fixture, AssetId id, Edit&& edit) noexcept {
+    return EditAsset<T>(fixture.set, id, edit);
 }
 
 inline usize CountCode(const BakeExtractResult& result, IgnisDiagnosticCode code) noexcept {

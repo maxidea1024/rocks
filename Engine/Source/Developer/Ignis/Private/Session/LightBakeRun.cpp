@@ -2,12 +2,12 @@
 
 #include "../Extract/BakeLevels.h"
 #include "../IgnisAllocator.h"
-#include "../Publish/PublishTarget.h"
+#include "../OpenPackages.h"
 #include "../Worker/QueryBakeWorkerVersion.h"
-#include "ApplyLightingData.h"
-#include "AssignAtlasGroups.h"
 #include "CheckPublishLevels.h"
 #include "CollectLevelStatistics.h"
+#include "Follow/BuildBakeCandidate.h"
+#include "HasBakeError.h"
 #include "IsBakeCurrent.h"
 
 #include <AssetDatabase/AssetService.h>
@@ -15,7 +15,6 @@
 #include <Core/Math/MathUtility.h>
 #include <Ignis/BakeSceneExtract.h>
 #include <Ignis/MergeBakeRunDiagnostics.h>
-#include <IgnisCore/Scene/BakeSceneFile.h>
 #include <Platform/Clock.h>
 #include <Progress/ProgressBinding.h>
 #include <Progress/ProgressScope.h>
@@ -24,49 +23,28 @@
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
 
+// 굽기 세션의 시작과 끝이다(Docs/Design/Ignis 14.16.4절): 검사, 게임 스레드의 추출, worker 띄우기,
+// 보고.
 namespace rocks {
 
 namespace LightBakeRun_cpp {
 
 namespace {
 
+using bake_session::BakeAttempt;
+using bake_session::BakeCandidateScene;
 using bake_session::BakeSessionStage;
-using bake_session::BakeThreadPhase;
+using bake_session::HasBakeError;
 
 // 지문만 만드는 추출이 추출 전체에서 차지하는 몫이다. 표면을 평가하지 않아 짧다.
 constexpr double CheckExtractWeight = 1.0;
 constexpr double FullExtractWeight = 4.0;
-
-bool HasError(Span<const BakeDiagnostic> diagnostics) noexcept {
-    for (const BakeDiagnostic& diagnostic : diagnostics) {
-        if (diagnostic.severity == IgnisDiagnosticSeverity::Error) {
-            return true;
-        }
-    }
-
-    return false;
-}
 
 Result<void> AddGpuUnavailable(Array<BakeDiagnostic>& diagnostics) noexcept {
     BakeDiagnostic diagnostic(detail::IgnisAllocator());
     diagnostic.code = IgnisDiagnosticCode::GpuBackendUnavailable;
     diagnostic.severity = IgnisDiagnosticSeverity::Error;
     return diagnostics.TryPushBack(Move(diagnostic));
-}
-
-BakeExtractOptions ExtractOptionsOf(const LightBakeRequest& request,
-                                    const CancelToken& cancel) noexcept {
-    BakeExtractOptions out;
-    out.buildLevels = request.buildLevels;
-    out.packages = &request.assets->Packages();
-    out.profile = request.profile;
-    out.formats = request.formats;
-    out.scheduler = request.scheduler;
-    out.nuggets = request.nuggets;
-    out.supportLowQualityLightmaps = request.supportLowQualityLightmaps;
-    out.overrides = request.overrides;
-    out.cancel = cancel;
-    return out;
 }
 
 ProgressOutcome ProgressOutcomeOf(LightBakeResult result) noexcept {
@@ -136,41 +114,71 @@ Result<void> CopyLevelResults(Span<const BakePublishLevelResult> from,
     return Result<void>::Success();
 }
 
+// state에서 난, 진단으로 나타낼 수 없는 실패의 결과다. worker의 실패는 EndWithThread가 끝낸다.
+LightBakeResult FailedResultOf(LightBakeState state) noexcept {
+    switch (state) {
+    case LightBakeState::Extracting:
+        return LightBakeResult::Blocked;
+    case LightBakeState::Baking:
+        return LightBakeResult::ComputeFailed;
+    case LightBakeState::Idle:
+    case LightBakeState::Assembling:
+    case LightBakeState::Publishing:
+    case LightBakeState::Finished:
+        break;
+    }
+
+    return LightBakeResult::PublishFailed;
+}
+
 } // namespace
 
 } // namespace LightBakeRun_cpp
 
 LightBakeSession::Run::Run(LightBakeOutcome& report) noexcept
-    : outcome(report), outputDirectory(detail::IgnisAllocator()),
-      intermediateDirectory(detail::IgnisAllocator()), workerPath(detail::IgnisAllocator()),
-      workerArguments(detail::IgnisAllocator()), workerArgumentViews(detail::IgnisAllocator()),
-      workerVersion(detail::IgnisAllocator()), images(detail::IgnisAllocator()) {
+    : editDiagnostics(detail::IgnisAllocator()), outcome(report),
+      buildLevels(detail::IgnisAllocator()), buildLevelAssets(detail::IgnisAllocator()),
+      outputDirectory(detail::IgnisAllocator()), intermediateDirectory(detail::IgnisAllocator()),
+      workerPath(detail::IgnisAllocator()), workerArguments(detail::IgnisAllocator()),
+      workerArgumentViews(detail::IgnisAllocator()), workerVersion(detail::IgnisAllocator()),
+      images(detail::IgnisAllocator()) {
 }
 
 LightBakeSession::Run::~Run() {
+    // 둘 다 먼저 멈추게 한 뒤에 기다린다.
     cancelSource.Cancel();
-    thread.Stop();
-    folder.DeletePreview();
+    candidate.RequestStop();
+    if (attempt.Get() != nullptr) {
+        attempt->RequestStop();
+        attempt->thread.Stop();
+        bake_session::BakeSessionFolder::DeletePreview(attempt->folder);
+    }
+
+    (void)candidate.Join();
     publisher.Discard();
     (void)progress.Finish(ProgressOutcome::Cancelled);
 }
 
-Result<void> LightBakeSession::Run::Start(World& world, const LightBakeRequest& request) noexcept {
+Result<void> LightBakeSession::Run::Start(World& world, const LightBakeRequest& desc) noexcept {
     using namespace LightBakeRun_cpp;
     stageStart = platform::MonotonicNanoseconds();
-    if (request.assets == nullptr || request.assets->Packages().Index() == nullptr ||
-        request.intermediateDirectory.IsEmpty() || request.profile == nullptr) {
+    if (desc.assets == nullptr || desc.assets->Packages().Index() == nullptr ||
+        desc.intermediateDirectory.IsEmpty() || desc.profile == nullptr ||
+        desc.assetChecksPerUpdate == 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     // 저장할 때 쓰는 잠금을 몇 시간 뒤가 아니라 지금 본다.
-    if (request.lock != nullptr &&
-        !request.lock->IsHeldFor(request.assets->Packages().Index()->Layout())) {
+    if (desc.lock != nullptr && !desc.lock->IsHeldFor(desc.assets->Packages().Index()->Layout())) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (auto copied = CopyRequest(request); !copied) {
+    if (auto copied = CopyRequest(desc); !copied) {
         return copied;
+    }
+
+    if (auto listed = ListBuildLevelAssets(world); !listed) {
+        return listed;
     }
 
     auto source = CancelSource::CreateLinked(detail::IgnisAllocator(), request.cancel);
@@ -179,6 +187,17 @@ Result<void> LightBakeSession::Run::Start(World& world, const LightBakeRequest& 
     }
 
     cancelSource = Move(source.Value());
+    bakedWorld = &world;
+    persistentLevel = world.PersistentLevel();
+    if (IsFollowing()) {
+        // 편집을 막지 않으므로 진행 창을 띄우지 않는다.
+        cancel = progress.BeginExtract(cancelSource.Token(), ProgressPresentation::Background);
+        auto started = StartCandidate(world);
+        isStarted = true;
+        UpdateStatus();
+        return started;
+    }
+
     cancel = progress.BeginExtract(cancelSource.Token());
     // 바로 앞의 편집이 변환이나 파괴를 미뤄 두었으면 추출이 옛 값을 읽는다.
     if (!world.IsSettled()) {
@@ -188,67 +207,75 @@ Result<void> LightBakeSession::Run::Start(World& world, const LightBakeRequest& 
     }
 
     Array<BakeDiagnostic> checks(detail::IgnisAllocator());
-    if (auto checked = Check(world, request, checks); !checked) {
+    if (auto checked = Check(world, checks); !checked) {
         return checked;
     }
 
-    if (HasError(checks.View())) {
+    if (HasBakeError(checks.View())) {
         outcome.diagnostics = Move(checks);
         return Finish(LightBakeResult::Blocked);
     }
 
-    auto isCurrent = Extract(world, request);
-    if (!isCurrent) {
-        return Result<void>::Failure(isCurrent.Error());
+    BakeCandidateScene scene;
+    if (auto extracted = ExtractNow(world, scene); !extracted) {
+        return extracted;
     }
 
-    // 굽지 않아도 알린다. 게시하지 않으면 다른 Level의 자료를 볼 까닭이 없다.
-    if (extracted.status != BakeExtractStatus::Blocked && !cancel.IsCancellationRequested() &&
-        !IsWritingOnly()) {
-        if (auto listed =
-                bake_session::ListStaleLevels(assets->Packages(), extracted, outcome.staleLevels);
-            !listed) {
+    isStarted = true;
+    return Begin(&world, scene);
+}
+
+Result<void> LightBakeSession::Run::Begin(World* world,
+                                          bake_session::BakeCandidateScene& scene) noexcept {
+    const BakeExtractStatus status = scene.extracted->status;
+    // 굽지 않아도 알린다.
+    if (status != BakeExtractStatus::Blocked && !cancel.IsCancellationRequested()) {
+        if (auto listed = ListStaleLevels(*scene.extracted); !listed) {
             return listed;
         }
     }
 
-    if (isCurrent.Value()) {
+    // 추출을 다 한 뒤에 누른 취소도 놓치지 않는다. Launch에서 token이 바뀐다.
+    const bool isCancelled = cancel.IsCancellationRequested();
+    if (status == BakeExtractStatus::Ok && !scene.isCurrent && !isCancelled) {
+        return Launch(world, scene);
+    }
+
+    auto made = MakeAttempt(scene);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    attempt = Move(made.Value());
+    if (scene.isCurrent) {
         return Finish(LightBakeResult::UpToDate);
     }
 
-    if (extracted.status == BakeExtractStatus::Blocked) {
+    if (status == BakeExtractStatus::Blocked) {
         return Finish(LightBakeResult::Blocked);
     }
 
-    // 추출을 다 한 뒤에 누른 취소도 놓치지 않는다. 아래에서 token이 바뀐다.
-    if (cancel.IsCancellationRequested()) {
+    if (isCancelled) {
         return Finish(LightBakeResult::Cancelled);
     }
 
-    if (extracted.status == BakeExtractStatus::Ok) {
-        if (auto grouped = bake_session::AssignAtlasGroups(world, assets->Packages(),
-                                                           request.streamingRows, extracted);
-            !grouped) {
-            return grouped;
-        }
-    }
-
     cancel = progress.BeginBake(cancelSource.Token());
-    return extracted.status == BakeExtractStatus::Disabled ? StartDisabled()
-                                                           : StartBaking(world, request);
+    return StartDisabled();
 }
 
-Result<void> LightBakeSession::Run::CopyRequest(const LightBakeRequest& request) noexcept {
-    assets = request.assets;
-    lock = request.lock;
-    isKeepingIntermediate = request.keepIntermediate;
-    if (!outputDirectory.TryAssign(request.outputDirectory) ||
-        !intermediateDirectory.TryAssign(request.intermediateDirectory) ||
-        !workerPath.TryAssign(request.workerPath)) {
+Result<void> LightBakeSession::Run::CopyRequest(const LightBakeRequest& desc) noexcept {
+    request = desc;
+    lock = desc.lock;
+    isFollowRequested = desc.followEdits;
+    areBarsShown = desc.showsPreviewBars;
+    edits.SetDelay(uint64{desc.editDelayMilliseconds} * 1'000'000);
+    if (!outputDirectory.TryAssign(desc.outputDirectory) ||
+        !intermediateDirectory.TryAssign(desc.intermediateDirectory) ||
+        !workerPath.TryAssign(desc.workerPath) || !buildLevels.TryAppend(desc.buildLevels)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    for (const StringView argument : request.extraWorkerArguments) {
+    for (const StringView argument : desc.extraWorkerArguments) {
         String copy(detail::IgnisAllocator());
         if (!copy.TryAssign(argument) || !workerArguments.TryPushBack(Move(copy))) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -262,11 +289,30 @@ Result<void> LightBakeSession::Run::CopyRequest(const LightBakeRequest& request)
         }
     }
 
+    request.outputDirectory = outputDirectory.View();
+    request.intermediateDirectory = intermediateDirectory.View();
+    request.workerPath = workerPath.View();
+    request.buildLevels = buildLevels.View();
+    request.extraWorkerArguments = workerArgumentViews.View();
     return Result<void>::Success();
 }
 
-Result<void> LightBakeSession::Run::Check(World& world, const LightBakeRequest& request,
-                                          Array<BakeDiagnostic>& checks) noexcept {
+Result<void> LightBakeSession::Run::ListBuildLevelAssets(const World& world) noexcept {
+    for (const ObjectHandle level : buildLevels) {
+        auto asset = world.GetLevelAsset(level);
+        if (!asset) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (auto pushed = buildLevelAssets.TryPushBack(asset.Value()); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> LightBakeSession::Run::Check(World& world, Array<BakeDiagnostic>& checks) noexcept {
     using namespace LightBakeRun_cpp;
     LightBakeWorldSettings settings;
     bool isDisabled = false;
@@ -300,23 +346,31 @@ Result<void> LightBakeSession::Run::Check(World& world, const LightBakeRequest& 
         return listed;
     }
 
-    EditorPackageSet* packages = IsWritingOnly() ? nullptr : &assets->Packages();
+    EditorPackageSet* packages = IsWritingOnly() ? nullptr : &request.assets->Packages();
     if (auto checked = bake_session::CheckPublishLevels(packages, levels.View(), checks);
         !checked) {
         return checked;
     }
 
-    if (HasError(checks.View())) {
+    if (HasBakeError(checks.View())) {
         return Result<void>::Success();
     }
 
-    if (auto locked = LockLevels(request, levels.View(), checks); !locked) {
+    if (auto locked = LockLevels(levels.View(), checks); !locked) {
         return locked;
     }
 
-    if (isDisabled || HasError(checks.View())) {
+    // 다시 읽을 때는 묻지 않는다. 프로세스 하나를 띄우는 동안 편집이 멈춘다. 처음 장면은 답을
+    // 최신인지 보는 데 쓰므로 설정이 바뀌면 다시 묻는다.
+    const bool isAsked =
+        hasLaunched || (!workerVersion.IsEmpty() && askedDenoise == settings.denoise &&
+                        askedDenoiser == settings.denoiser);
+    if (isDisabled || isAsked || HasBakeError(checks.View())) {
         return Result<void>::Success();
     }
+
+    askedDenoise = settings.denoise;
+    askedDenoiser = settings.denoiser;
 
     // 추출은 몇 분 걸릴 수 있다. denoiser가 없으면 그 전에 알린다.
     bake_session::BakeWorkerVersionQuery query;
@@ -326,8 +380,7 @@ Result<void> LightBakeSession::Run::Check(World& world, const LightBakeRequest& 
     return bake_session::QueryBakeWorkerVersion(query, workerVersion, checks);
 }
 
-Result<void> LightBakeSession::Run::LockLevels(const LightBakeRequest& request,
-                                               Span<const bake_extract::BakeLevel> levels,
+Result<void> LightBakeSession::Run::LockLevels(Span<const bake_extract::BakeLevel> levels,
                                                Array<BakeDiagnostic>& checks) noexcept {
     Array<AssetId> locked(detail::IgnisAllocator());
     AssetId owner;
@@ -358,9 +411,12 @@ Result<void> LightBakeSession::Run::LockLevels(const LightBakeRequest& request,
         }
     }
 
+    // 다시 읽을 때는 새로 든 Level만 더 잠근다. 뺀 Level의 잠금은 끝날 때 놓는다.
     AssetId busyLevel;
-    if (auto held = folder.Lock(request.intermediateDirectory, locked.View(), owner, busyLevel);
-        !held) {
+    auto held = folder.IsLocked()
+                    ? folder.LockMore(locked.View(), busyLevel)
+                    : folder.Lock(request.intermediateDirectory, locked.View(), owner, busyLevel);
+    if (!held) {
         return held;
     }
 
@@ -369,366 +425,196 @@ Result<void> LightBakeSession::Run::LockLevels(const LightBakeRequest& request,
                                                          busyLevel, 0, checks);
 }
 
-Result<bool> LightBakeSession::Run::Extract(World& world,
-                                            const LightBakeRequest& request) noexcept {
+BakeExtractOptions LightBakeSession::Run::ExtractOptions() const noexcept {
+    BakeExtractOptions out;
+    out.buildLevels = request.buildLevels;
+    out.packages = &request.assets->Packages();
+    out.profile = request.profile;
+    out.formats = request.formats;
+    out.scheduler = request.scheduler;
+    out.nuggets = request.nuggets;
+    out.supportLowQualityLightmaps = request.supportLowQualityLightmaps;
+    out.overrides = request.overrides;
+    out.cancel = cancel;
+    return out;
+}
+
+Result<void> LightBakeSession::Run::ExtractNow(World& world,
+                                               bake_session::BakeCandidateScene& scene) noexcept {
     using namespace LightBakeRun_cpp;
     auto binding = ProgressBinding::Bind(progress.Task(BakeSessionStage::Extract),
                                          ProgressBindingRole::Primary);
+    EditorPackageSet& packages = request.assets->Packages();
     const bool isChecking = request.skipIfCurrent && !IsWritingOnly();
     ProgressScope scope(FullExtractWeight + (isChecking ? CheckExtractWeight : 0.0));
-    BakeExtractOptions options = ExtractOptionsOf(request, cancel);
     if (isChecking) {
         scope.EnterStep(CheckExtractWeight);
+        BakeExtractOptions options = ExtractOptions();
         options.evaluateSurfaces = false;
-        if (auto quick = ExtractBakeScene(world, options, extracted); !quick) {
-            return Result<bool>::Failure(quick.Error());
+        auto quick = UniquePtr<BakeExtractResult>::TryMake(detail::IgnisAllocator());
+        if (!quick) {
+            return Result<void>::Failure(quick.Error());
         }
 
-        if (extracted.status != BakeExtractStatus::Blocked) {
-            bool isStreaming = false;
-            if (auto read = world.WithWorldSettings<WorldSettings>(
-                    [&](const WorldSettings& settings) noexcept {
-                        isStreaming = settings.streaming.enabled;
-                    });
-                !read) {
-                return Result<bool>::Failure(read.Error());
-            }
-
-            auto current = bake_session::IsBakeCurrent(*options.packages, extracted,
-                                                       workerVersion.View(), isStreaming);
-            if (!current || current.Value()) {
-                return current;
-            }
+        if (auto ran = ExtractBakeScene(world, options, *quick.Value()); !ran) {
+            return ran;
         }
 
         // 막힌 장면도 다시 추출한다. 표면까지 평가해야 진단이 모두 나온다.
-        options.evaluateSurfaces = true;
+        if (quick.Value()->status != BakeExtractStatus::Blocked) {
+            auto current =
+                bake_session::IsSceneCurrent(world, packages, *quick.Value(), workerVersion.View());
+            if (!current) {
+                return Result<void>::Failure(current.Error());
+            }
+
+            if (current.Value()) {
+                scene.extracted = Move(quick.Value());
+                scene.isCurrent = true;
+                return Result<void>::Success();
+            }
+        }
     }
 
     scope.EnterStep(FullExtractWeight);
-    auto full = ExtractBakeScene(world, options, extracted);
-    return full ? Result<bool>::Success(false) : Result<bool>::Failure(full.Error());
+    bake_session::BakeCandidateDesc desc;
+    desc.extract = ExtractOptions();
+    desc.streamingRows = request.streamingRows;
+    desc.folder = &folder;
+    // 추출 전에 열려 있던 패키지는 닫지 않는다.
+    Array<AssetId> before(detail::IgnisAllocator());
+    if (auto listed = detail::ListOpenPackages(packages, before); !listed) {
+        return listed;
+    }
+
+    bake_extract::ExtractGameLane lane(world, packages);
+    auto built = bake_session::BuildBakeCandidate(lane, desc, scene);
+    auto closed = packages.CloseTemporary(before.View());
+    return built ? Move(closed) : Move(built);
 }
 
-Result<void> LightBakeSession::Run::StartDisabled() noexcept {
-    outcome.extractNanoseconds = TakeStageTime();
-    state = LightBakeState::Publishing;
-    if (IsWritingOnly()) {
-        if (auto opened = writer.Open(outputDirectory.View()); !opened) {
-            return opened;
-        }
-
-        if (auto written = writer.Finish(extracted, thread.ResultFile(), {}, {}, {}); !written) {
-            return written;
-        }
-
-        return Finish(LightBakeResult::Succeeded);
-    }
-
-    // 한 번도 굽지 않은 Level에는 비울 자료가 없다.
-    Array<AssetId> linked(detail::IgnisAllocator());
-    for (const AssetId& level : extracted.publishLevels) {
-        bake_publish::PublishTarget target(detail::IgnisAllocator());
-        auto resolved = bake_publish::ResolvePublishTarget(assets->Packages(), level, target);
-        if (resolved && !target.isLinked) {
-            continue;
-        }
-
-        if (auto pushed = linked.TryPushBack(level); !pushed) {
-            return pushed;
-        }
-    }
-
-    extracted.publishLevels = Move(linked);
-    if (extracted.publishLevels.IsEmpty()) {
-        return Finish(LightBakeResult::Succeeded);
-    }
-
-    auto opened = OpenPublisher();
-    return opened ? Result<void>::Success() : Result<void>::Failure(opened.Error());
+Result<void> LightBakeSession::Run::ListStaleLevels(const BakeExtractResult& extracted) noexcept {
+    outcome.staleLevels.Clear();
+    isStaleListed = true;
+    // 게시하지 않으면 다른 Level의 자료를 볼 까닭이 없다.
+    return IsWritingOnly() ? Result<void>::Success()
+                           : bake_session::ListStaleLevels(request.assets->Packages(), extracted,
+                                                           outcome.staleLevels);
 }
 
-Result<void> LightBakeSession::Run::StartBaking(World& world,
-                                                const LightBakeRequest& request) noexcept {
-    Array<uint8> scene(detail::IgnisAllocator());
-    if (auto packed = WriteBakeScene(extracted.scene, scene); !packed) {
-        return packed;
+Result<UniquePtr<bake_session::BakeAttempt>>
+LightBakeSession::Run::MakeAttempt(bake_session::BakeCandidateScene& scene) noexcept {
+    auto made = UniquePtr<bake_session::BakeAttempt>::TryMake(detail::IgnisAllocator());
+    if (made) {
+        made.Value()->extracted = Move(scene.extracted);
+        made.Value()->revision = scene.revision;
+        made.Value()->folder = Move(scene.folder);
     }
 
-    auto revision = ReadBakeSceneRevision(scene.View());
-    if (!revision) {
-        return Result<void>::Failure(revision.Error());
+    return made;
+}
+
+Result<void> LightBakeSession::Run::Launch(World* world,
+                                           bake_session::BakeCandidateScene& scene) noexcept {
+    using namespace LightBakeRun_cpp;
+    auto made = MakeAttempt(scene);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
     }
 
-    if (auto opened = folder.Open(revision.Value(), scene.View()); !opened) {
-        return opened;
+    UniquePtr<BakeAttempt> last = Move(attempt);
+    attempt = Move(made.Value());
+    // 앞 작업에서 누른 취소는 새 작업으로 넘어오지 않는다.
+    TakeProgressCancel();
+    cancel = progress.BeginBake(cancelSource.Token());
+    auto linked = CancelSource::CreateLinked(detail::IgnisAllocator(), cancel);
+    if (!linked) {
+        return Result<void>::Failure(linked.Error());
     }
 
-    if (request.preview) {
-        preview.SetBars(request.showsPreviewBars);
-        preview.Begin(world, extracted, revision.Value(), folder.OutDirectory(), cancel);
+    attempt->cancelSource = Move(linked.Value());
+    if (last.Get() != nullptr) {
+        bake_session::BakeSessionFolder::DeletePreview(last->folder);
+    }
+
+    BakeExtractResult& extracted = *attempt->extracted;
+    if (request.preview && world != nullptr) {
+        attempt->preview.SetHidden(isPreviewHidden);
+        attempt->preview.SetBars(areBarsShown);
+        // worker만 멈춰도 화면의 것이 남도록 시도가 아니라 세션의 취소에 잇는다.
+        attempt->preview.Begin(*world, extracted, attempt->revision,
+                               attempt->folder.outDirectory.View(), cancelSource.Token());
+    }
+
+    if (last.Get() != nullptr &&
+        attempt->preview.Status().state != LightBakePreviewState::Preparing) {
+        last->preview.End(world);
     }
 
     bake_session::BakeSessionThreadDesc desc;
     desc.extracted = &extracted;
     desc.scheduler = request.scheduler;
-    desc.worker.scenePath = folder.ScenePath();
-    desc.worker.sceneRevision = revision.Value();
-    desc.worker.outDirectory = folder.OutDirectory();
+    desc.worker.scenePath = attempt->folder.scenePath.View();
+    desc.worker.sceneRevision = attempt->revision;
+    desc.worker.outDirectory = attempt->folder.outDirectory.View();
     desc.worker.threads = request.threads;
     desc.worker.memoryBudgetMiB = memoryBudgetMiB;
-    desc.worker.parent = progress.Task(bake_session::BakeSessionStage::Bake);
-    desc.worker.cancel = cancel;
+    desc.worker.parent = progress.Task(BakeSessionStage::Bake);
+    desc.worker.cancel = attempt->cancelSource.Token();
     desc.worker.stallLimitMilliseconds = request.stallLimitMilliseconds;
-    desc.worker.workerPath = workerPath.View();
-    desc.worker.extraArguments = workerArgumentViews.View();
-    preview.Connect(desc.worker);
-    if (auto started = thread.Start(desc); !started) {
-        preview.End(&world);
+    desc.worker.workerPath = request.workerPath;
+    desc.worker.extraArguments = request.extraWorkerArguments;
+    attempt->preview.Connect(desc.worker);
+    auto replaced = last.Get() != nullptr ? Move(last->extracted) : UniquePtr<BakeExtractResult>();
+    if (auto started = attempt->thread.Start(desc, Move(replaced)); !started) {
+        attempt->preview.End(world);
         return started;
     }
 
+    attempt->hasStarted = true;
     outcome.bakedObjects = static_cast<uint32>(extracted.bakedObjects.Size());
-    outcome.extractNanoseconds = TakeStageTime();
+    if (hasLaunched) {
+        ++outcome.restarts;
+    } else {
+        outcome.extractNanoseconds = TakeStageTime();
+    }
+
+    hasLaunched = true;
     state = LightBakeState::Baking;
-    UpdateProgressMessage();
+    UpdateStatus();
     return Result<void>::Success();
+}
+
+void LightBakeSession::Run::SetPreviewHidden(bool isHidden) noexcept {
+    isPreviewHidden = isHidden;
+    if (bake_preview::BakePreviewFeed* feed = Preview()) {
+        feed->SetHidden(isHidden);
+    }
+}
+
+void LightBakeSession::Run::SetPreviewBars(bool areShown) noexcept {
+    areBarsShown = areShown;
+    if (bake_preview::BakePreviewFeed* feed = Preview()) {
+        feed->SetBars(areShown);
+    }
 }
 
 Result<void> LightBakeSession::Run::Update(World* world) noexcept {
+    TakeProgressCancel();
     // 취소했으면 worker가 끝나기를 기다리지 않고 앞의 조명으로 돌아간다.
-    preview.Update(world);
-    auto updated = UpdateState(world);
-    if (!updated || state == LightBakeState::Finished) {
+    if (bake_preview::BakePreviewFeed* feed = Preview()) {
+        feed->Update(world);
+    }
+
+    auto updated = IsFollowPhase() ? UpdateFollowing(world) : UpdateState(world);
+    bake_preview::BakePreviewFeed* feed = Preview();
+    if (feed != nullptr && (!updated || state == LightBakeState::Finished)) {
         // 게시를 마친 것은 이미 넘겼다.
-        preview.End(world);
+        feed->End(world);
     }
 
-    UpdateProgressMessage();
+    UpdateStatus();
     return updated;
-}
-
-void LightBakeSession::Run::UpdateProgressMessage() noexcept {
-    progress.ShowPreparing(state == LightBakeState::Baking &&
-                           preview.Status().state == LightBakePreviewState::Preparing);
-}
-
-Result<void> LightBakeSession::Run::UpdateState(World* world) noexcept {
-    switch (state) {
-    case LightBakeState::Baking:
-        return UpdateBaking();
-    case LightBakeState::Assembling:
-        return UpdateAssembling();
-    case LightBakeState::Publishing:
-        return UpdatePublishing(world);
-    case LightBakeState::Idle:
-    case LightBakeState::Extracting:
-    case LightBakeState::Finished:
-        break;
-    }
-
-    return Result<void>::Success();
-}
-
-Result<void> LightBakeSession::Run::UpdateBaking() noexcept {
-    const bake_session::BakeThreadPhase phase = thread.Phase();
-    if (phase == bake_session::BakeThreadPhase::Baking) {
-        return Result<void>::Success();
-    }
-
-    outcome.bakeNanoseconds = TakeStageTime();
-    if (phase == bake_session::BakeThreadPhase::Done &&
-        thread.Outcome().status != BakeWorkerRunStatus::Ok) {
-        return EndWithThread();
-    }
-
-    progress.FinishStage(bake_session::BakeSessionStage::Bake);
-    state = LightBakeState::Assembling;
-    outcome.atlases = static_cast<uint32>(thread.Atlases().Size());
-    if (IsWritingOnly()) {
-        if (auto opened = writer.Open(outputDirectory.View()); !opened) {
-            return opened;
-        }
-    }
-
-    return UpdateAssembling();
-}
-
-bool LightBakeSession::Run::NeedsLock() const noexcept {
-    const bool isSaving =
-        state == LightBakeState::Assembling || state == LightBakeState::Publishing;
-    return isSaving && lock == nullptr && !IsWritingOnly();
-}
-
-Result<void> LightBakeSession::Run::SetLock(const AssetDatabaseLock& held) noexcept {
-    if (!NeedsLock() || !held.IsHeldFor(assets->Packages().Index()->Layout())) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    lock = &held;
-    // 잠금을 기다린 시간은 저장한 시간이 아니다.
-    (void)TakeStageTime();
-    return Result<void>::Success();
-}
-
-Result<bool> LightBakeSession::Run::OpenPublisher() noexcept {
-    if (isPublisherOpen) {
-        return Result<bool>::Success(true);
-    }
-
-    if (lock == nullptr) {
-        return Result<bool>::Success(false);
-    }
-
-    BakePublishDesc desc;
-    desc.assets = assets;
-    desc.lock = lock;
-    desc.extracted = &extracted;
-    desc.result = &thread.ResultFile();
-    desc.atlases = thread.Atlases();
-    desc.entries = thread.Entries();
-    desc.depthMaps = thread.DepthMaps();
-    desc.volume = &thread.Volume();
-    desc.intermediateDirectory = intermediateDirectory.View();
-    if (auto begun = publisher.Begin(desc); !begun) {
-        return Result<bool>::Failure(begun.Error());
-    }
-
-    isPublisherOpen = true;
-    return Result<bool>::Success(true);
-}
-
-Result<void> LightBakeSession::Run::UpdateAssembling() noexcept {
-    if (cancel.IsCancellationRequested()) {
-        return Finish(LightBakeResult::Cancelled);
-    }
-
-    if (!IsWritingOnly()) {
-        auto opened = OpenPublisher();
-        if (!opened) {
-            return Result<void>::Failure(opened.Error());
-        }
-
-        if (!opened.Value()) {
-            // 스레드가 실패했으면 저장할 것이 없으므로 잠금을 기다리지 않는다.
-            const bool hasFailed = thread.Phase() == bake_session::BakeThreadPhase::Done &&
-                                   thread.Outcome().status != BakeWorkerRunStatus::Ok;
-            return hasFailed ? EndWithThread() : Result<void>::Success();
-        }
-    }
-
-    if (images.IsEmpty()) {
-        // 끝났는지를 먼저 본다. 그 뒤에 남은 atlas가 없으면 더 오지 않는다.
-        const bool isDone = thread.Phase() == bake_session::BakeThreadPhase::Done;
-        if (!thread.TakeImages(images)) {
-            if (!isDone) {
-                return Result<void>::Success();
-            }
-
-            return thread.Outcome().status == BakeWorkerRunStatus::Ok ? StartPublishing()
-                                                                      : EndWithThread();
-        }
-    }
-
-    return SaveNextAtlas();
-}
-
-Result<void> LightBakeSession::Run::SaveNextAtlas() noexcept {
-    BakedLightmapImages& image = images[nextImage];
-    auto saved = IsWritingOnly() ? writer.AddAtlas(image) : publisher.AddAtlas(Move(image));
-    if (!saved) {
-        return saved;
-    }
-
-    if (++nextImage == images.Size()) {
-        images.Clear();
-        nextImage = 0;
-    }
-
-    progress.Report(bake_session::BakeSessionStage::Assemble, ++savedAtlases,
-                    thread.Atlases().Size());
-    return Result<void>::Success();
-}
-
-Result<void> LightBakeSession::Run::StartPublishing() noexcept {
-    progress.FinishStage(bake_session::BakeSessionStage::Assemble);
-    state = LightBakeState::Publishing;
-    if (!IsWritingOnly()) {
-        return Result<void>::Success();
-    }
-
-    if (auto written = writer.Finish(extracted, thread.ResultFile(), folder.OutDirectory(),
-                                     thread.Atlases(), thread.Entries());
-        !written) {
-        return written;
-    }
-
-    return Finish(LightBakeResult::Succeeded);
-}
-
-Result<void> LightBakeSession::Run::UpdatePublishing(World* world) noexcept {
-    // 구운 조명을 끈 레벨은 여기서 처음 잠금을 기다린다.
-    auto opened = OpenPublisher();
-    if (!opened) {
-        return Result<void>::Failure(opened.Error());
-    }
-
-    if (!opened.Value()) {
-        return cancel.IsCancellationRequested() ? Finish(LightBakeResult::Cancelled)
-                                                : Result<void>::Success();
-    }
-
-    const usize levelCount = publisher.Levels().Size();
-    if (!isApplyPending) {
-        if (cancel.IsCancellationRequested()) {
-            return Finish(LightBakeResult::Cancelled);
-        }
-
-        if (auto published = publisher.PublishLevel(nextLevel); !published) {
-            return published;
-        }
-
-        isApplyPending = publisher.Levels()[nextLevel].isPublished;
-        progress.Report(bake_session::BakeSessionStage::Publish, ++nextLevel, levelCount);
-    }
-
-    if (isApplyPending) {
-        const BakePublishLevelResult& published = publisher.Levels()[nextLevel - 1];
-        if (world != nullptr &&
-            !bake_session::ApplyLightingData(*world, published.level, published.data)) {
-            return Result<void>::Success();
-        }
-
-        isApplyPending = false;
-    }
-
-    if (nextLevel < levelCount) {
-        return Result<void>::Success();
-    }
-
-    preview.Finish(world, publisher.Levels());
-    for (const BakePublishLevelResult& level : publisher.Levels()) {
-        if (level.error != ErrorCode::None) {
-            return Finish(LightBakeResult::PublishFailed);
-        }
-    }
-
-    return Finish(LightBakeResult::Succeeded);
-}
-
-Result<void> LightBakeSession::Run::EndWithThread() noexcept {
-    const bake_session::BakeThreadOutcome& ended = thread.Outcome();
-    if (ended.error == ErrorCode::Cancelled) {
-        return Finish(LightBakeResult::Cancelled);
-    }
-
-    if (ended.error != ErrorCode::None) {
-        (void)Finish(LightBakeResult::ComputeFailed, ended.error);
-        return Result<void>::Failure(ended.error);
-    }
-
-    return Finish(ended.status == BakeWorkerRunStatus::Cancelled ? LightBakeResult::Cancelled
-                                                                 : LightBakeResult::ComputeFailed);
 }
 
 Result<void> LightBakeSession::Run::Fail(ErrorCode error) noexcept {
@@ -741,11 +627,7 @@ Result<void> LightBakeSession::Run::Fail(ErrorCode error) noexcept {
         return Finish(LightBakeResult::Cancelled);
     }
 
-    // 계산의 실패는 EndWithThread가 끝낸다. 그 뒤에 남는 실패는 모두 저장이다.
-    const LightBakeResult result = state == LightBakeState::Extracting
-                                       ? LightBakeResult::Blocked
-                                       : LightBakeResult::PublishFailed;
-    (void)Finish(result, error);
+    (void)Finish(LightBakeRun_cpp::FailedResultOf(state), error);
     return Result<void>::Failure(error);
 }
 
@@ -753,13 +635,22 @@ Result<void> LightBakeSession::Run::Finish(LightBakeResult result, ErrorCode err
     using namespace LightBakeRun_cpp;
     // 아직 도는 스레드를 멈춘다. 모두 끝났으면 할 일이 없다.
     cancelSource.Cancel();
-    thread.Stop();
+    candidate.RequestStop();
+    if (attempt.Get() != nullptr) {
+        attempt->RequestStop();
+        attempt->thread.Stop();
+    }
+
+    (void)candidate.Join();
     publisher.Discard(DiscardReason(result, error));
     outcome.result = result;
     outcome.error = error;
     if (state == LightBakeState::Extracting) {
         outcome.extractNanoseconds = TakeStageTime();
-    } else if (state != LightBakeState::Baking) {
+    } else if (state == LightBakeState::Baking) {
+        // UpdateBaking이 이미 적었으면 더할 것이 거의 없다.
+        outcome.bakeNanoseconds += TakeStageTime();
+    } else {
         outcome.publishNanoseconds = TakeStageTime();
     }
 
@@ -769,10 +660,10 @@ Result<void> LightBakeSession::Run::Finish(LightBakeResult result, ErrorCode err
         outcome.error = collected.Error();
     }
 
-    if (result == LightBakeResult::Succeeded && !isKeepingIntermediate) {
-        folder.Delete();
-    } else {
-        folder.DeletePreview();
+    if (result == LightBakeResult::Succeeded && !request.keepIntermediate) {
+        folder.DeleteRevisions();
+    } else if (attempt.Get() != nullptr) {
+        bake_session::BakeSessionFolder::DeletePreview(attempt->folder);
     }
 
     const ProgressOutcome ended = ProgressOutcomeOf(result);
@@ -783,6 +674,13 @@ Result<void> LightBakeSession::Run::Finish(LightBakeResult result, ErrorCode err
 
 Result<void> LightBakeSession::Run::CollectOutcome() noexcept {
     using namespace LightBakeRun_cpp;
+    // 처음 장면을 다 읽기 전에 끝났으면 보고할 것이 없다.
+    if (attempt.Get() == nullptr) {
+        return Result<void>::Success();
+    }
+
+    BakeExtractResult& extracted = *attempt->extracted;
+    const bake_session::BakeSessionThread& thread = attempt->thread;
     if (auto merged = MergeBakeRunDiagnostics(thread.Diagnostics(), extracted); !merged) {
         return merged;
     }

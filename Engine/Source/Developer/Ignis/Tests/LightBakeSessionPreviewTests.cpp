@@ -228,9 +228,9 @@ TEST(LightBakeSessionPreview_ProgressSaysPreparing) {
         (void)progress.BeginExtract(CancelToken());
         (void)progress.BeginBake(CancelToken());
         CHECK(ShowsMessage(snapshot, Building));
-        progress.ShowPreparing(true);
+        progress.ShowMessage(bake_session::BakeProgressMessage::PreparingPreview);
         CHECK(ShowsMessage(snapshot, Preparing));
-        progress.ShowPreparing(false);
+        progress.ShowMessage(bake_session::BakeProgressMessage::None);
         CHECK(ShowsMessage(snapshot, Building));
         (void)progress.Finish(ProgressOutcome::Cancelled);
     }

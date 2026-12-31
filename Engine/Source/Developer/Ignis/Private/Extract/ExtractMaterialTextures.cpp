@@ -181,6 +181,7 @@ Result<SlotCheck> CheckSlot(TexturePass& pass, const MaterialRecord& record,
     }
 
     MaterialTextureCheck& check = state.materialTextureChecks[*pass.index.Find(texture)];
+    state.hasPassingFailure = state.hasPassingFailure || check.isPassing;
     if (check.unavailable) {
         result.reason = MaterialTextureCannotBuild;
         return Result<SlotCheck>::Success(result);

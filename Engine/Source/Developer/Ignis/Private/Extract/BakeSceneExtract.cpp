@@ -144,8 +144,9 @@ Result<void> CheckCurrent(ExtractState& state) noexcept {
 
     using bake_extract::ExtractGame;
     return state.lane.Run(bake_extract::ExtractJobKind::Setup, [&](ExtractGame& game) noexcept {
-        return state.cache->stamps.IsCurrent(game.packages, state.usedAssets.View())
-                   ? Result<void>::Success()
+        bake_extract::BakeAssetStamps& stamps = state.cache->stamps;
+        return stamps.IsCurrent(game.packages, state.usedAssets.View())
+                   ? stamps.Watch(state.usedAssets.View())
                    : Result<void>::Failure(ErrorCode::NotReady);
     });
 }

@@ -599,6 +599,7 @@ bool DiagnosticLess(const PendingDiagnostic& left, const PendingDiagnostic& righ
 // 진단을 정렬해 EntityRef로 바꾸고 상태를 정한다.
 Result<void> FillDiagnostics(ExtractState& state, BakeExtractResult& out) noexcept {
     algo::Sort(state.diagnostics.View(), DiagnosticLess);
+    out.hasPassingFailure = state.hasPassingFailure;
     if (auto reserved = out.diagnostics.TryReserve(state.diagnostics.Size()); !reserved) {
         return reserved;
     }

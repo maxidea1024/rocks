@@ -133,6 +133,7 @@ Result<void> AddMeshDiagnostics(ExtractState& state) noexcept {
                 continue;
             }
 
+            state.hasPassingFailure = state.hasPassingFailure || mesh.isPassing;
             if (auto added = AddDiagnostic(state, IgnisDiagnosticCode::MeshSourceUnavailable,
                                            IgnisDiagnosticSeverity::Error, mesh.firstUser,
                                            mesh.firstUserKey, mesh.failure);

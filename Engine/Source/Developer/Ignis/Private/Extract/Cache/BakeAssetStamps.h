@@ -3,6 +3,7 @@
 #include "../../Validity/AssetStamp.h"
 #include "AssetChanges.h"
 
+#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 
@@ -18,7 +19,8 @@ namespace rocks::bake_extract {
 //   if (!stamps.IsCurrent(packages, used)) { }    // 추출의 끝: 다르면 결과를 버린다
 class ROCKS_IGNIS_API BakeAssetStamps {
 public:
-    explicit BakeAssetStamps(Allocator& allocator) noexcept : entries_(allocator) {
+    explicit BakeAssetStamps(Allocator& allocator) noexcept
+        : entries_(allocator), watched_(allocator) {
     }
 
     // 새 추출을 시작한다. 적어 둔 판과 달라진 에셋을 changes에 담는다. 그것들은 다시 읽기 전까지
@@ -26,9 +28,9 @@ public:
     // 읽었으면 늘 달라진 것으로 본다. 오류: 할당 실패. 이때는 적은 것이 바뀌지 않는다.
     Result<void> Begin(const EditorPackageSet& packages, AssetChanges& changes) noexcept;
 
-    // 방금 내용을 읽은 asset의 판을 적는다. 이미 다른 판이 적혀 있으면 앞의 것을 읽은 뒤에 바뀐
-    // 것이라 이번 추출의 결과는 쓸 수 없다. 가리키기만 한 에셋이 그 뒤에 사라졌거나 생겼어도
-    // 같다. 오류: 할당 실패.
+    // 방금 내용을 읽은 asset의 판을 적는다. 파생 에셋이면 그 원본의 판도 적는다. 이미 다른 판이
+    // 적혀 있으면 앞의 것을 읽은 뒤에 바뀐 것이라 이번 추출의 결과는 쓸 수 없다. 가리키기만 한
+    // 에셋이 그 뒤에 사라졌거나 생겼어도 같다. 오류: 할당 실패.
     Result<void> NoteContent(const EditorPackageSet& packages, AssetId asset) noexcept;
 
     // 내용은 읽지 않고 가리키기만 한 asset을 적는다. 사라졌는지만 본다. 오류: 할당 실패.
@@ -36,6 +38,25 @@ public:
 
     // 이번 추출이 읽은 에셋과, 간직한 것을 쓰면서 기댄 에셋(used)이 모두 적은 판 그대로인지다.
     bool IsCurrent(const EditorPackageSet& packages, Span<const AssetId> used) const noexcept;
+
+    // 추출이 끝까지 갔다. IsCurrent가 견준 에셋을 이제부터 지켜본다. 오류: 할당 실패.
+    Result<void> Watch(Span<const AssetId> used) noexcept;
+
+    // 지켜보는 에셋을 앞에 멈춘 곳부터 limit개까지 견준다. 바뀐 것이 있으면 참이고, 다음 Watch까지
+    // 더 지켜보지 않는다. 추출하는 동안에는 부르지 않는다.
+    //
+    // 예: if (stamps.FindChange(packages, 256)) { ... 장면을 다시 추출한다 ... }
+    bool FindChange(const EditorPackageSet& packages, usize limit) noexcept;
+
+    // 지금부터 한 바퀴를 새로 견준다. 끝났는지는 IsRoundDone이 답한다.
+    void StartRound() noexcept {
+        left_ = watched_.Size();
+    }
+
+    // StartRound 뒤에 FindChange가 지켜보는 에셋을 모두 견줬고 바뀐 것이 없다.
+    bool IsRoundDone() const noexcept {
+        return left_ == 0;
+    }
 
 private:
     struct Entry {
@@ -56,6 +77,11 @@ private:
 
     HashMap<AssetId, Entry, SeededHash<AssetId>> entries_;
     uint32 round_ = 0;
+    Array<AssetId> watched_;
+    // 다음에 견줄 자리다.
+    usize next_ = 0;
+    // 이번 바퀴에서 아직 견주지 않은 수다.
+    usize left_ = 0;
 };
 
 } // namespace rocks::bake_extract
