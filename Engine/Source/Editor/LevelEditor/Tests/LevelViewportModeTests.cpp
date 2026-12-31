@@ -343,6 +343,37 @@ TEST(LevelViewportMode_ClickGoesToModeFirst) {
     CHECK(!input.OnPicked({}, {hit}) && router.a.Take(""));
 }
 
+TEST(LevelViewportMode_WheelGoesToModeFirst) {
+    AssetEnv env;
+    RouterScene scene(env);
+    REQUIRE(scene.Start(env));
+    const EditorViewportPointer far = scene.At(ModeFarPixel);
+    CHECK(!scene.interaction->OnWheel(far, 1.0f));
+    CHECK(scene.a.Take("W") && scene.a.notches == 1.0f);
+    scene.a.takesWheel = true;
+    CHECK(scene.interaction->OnWheel(far, -2.0f));
+    CHECK(scene.a.Take("W") && scene.a.notches == -2.0f);
+
+    // 모드가 받은 누름 중에도 온다. gizmo를 끄는 동안에는 오지 않는다.
+    scene.a.takesPress = true;
+    REQUIRE(scene.interaction->OnPress(far));
+    CHECK(scene.interaction->OnWheel(far, 1.0f));
+    scene.interaction->OnRelease(far);
+    CHECK(scene.a.Take("PWR"));
+    CountingTarget target;
+    scene.a.target = &target;
+    REQUIRE(scene.interaction->OnPress(scene.Handle()) && target.begun == 1);
+    CHECK(!scene.interaction->OnWheel(scene.Handle(), 1.0f));
+    CHECK(scene.a.Take(""));
+    scene.interaction->OnRelease(scene.Handle());
+    scene.a.target = nullptr;
+
+    REQUIRE(scene.modes.Activate(SelectionModeId));
+    CHECK(scene.a.Take("X"));
+    CHECK(!scene.interaction->OnWheel(far, 1.0f));
+    CHECK(scene.a.Take(""));
+}
+
 TEST(LevelViewportMode_KeyOwners) {
     AssetEnv env;
     REQUIRE(env.Ready());

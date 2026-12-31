@@ -78,6 +78,7 @@ public:
     void OnDrag(const EditorViewportPointer& pointer) noexcept override;
     void OnRelease(const EditorViewportPointer& pointer) noexcept override;
     void OnPressLost() noexcept override;
+    bool OnWheel(const EditorViewportPointer& pointer, float notches) noexcept override;
     void OnHover(const Optional<EditorViewportPointer>& pointer) noexcept override;
     Optional<input::MouseCursor>
     Cursor(const EditorViewportPointer& pointer) const noexcept override;

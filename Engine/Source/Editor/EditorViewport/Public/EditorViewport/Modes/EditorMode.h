@@ -69,6 +69,10 @@ public:
     virtual void OnRelease(EditorViewportView& view, const EditorViewportPointer& pointer) noexcept;
     // 받은 누름이 뗌 없이 끝났다(창 전환, 모드 바뀜). 마지막으로 받은 값으로 마무리한다.
     virtual void OnPressLost(EditorViewportView& view) noexcept;
+    // 휠이다. notches는 칸 수이고 위로 굴리면 양수다. 받으면 참이고 카메라는 움직이지 않는다.
+    // 카메라나 gizmo를 끄는 중에는 오지 않는다. 예: 식생 모드는 Ctrl과 함께면 붓 크기를 바꾼다.
+    virtual bool OnWheel(EditorViewportView& view, const EditorViewportPointer& pointer,
+                         float notches) noexcept;
     // 단추 없이 움직인 자리다. 표시를 바꿨으면 view.RequestRedraw()를 부른다. 빈 값이면 포인터가
     // viewport를 떠났거나 모드가 끝난다.
     virtual void OnHover(EditorViewportView& view,

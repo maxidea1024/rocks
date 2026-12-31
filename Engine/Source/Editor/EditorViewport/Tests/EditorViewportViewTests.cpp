@@ -1021,6 +1021,10 @@ struct KeyInteraction final : public editor::EditorViewportInteraction {
     void OnPressLost() noexcept override {
         ++losts;
     }
+    bool OnWheel(const editor::EditorViewportPointer&, float notches) noexcept override {
+        wheeled += notches;
+        return takeWheel;
+    }
     void OnOtherButtonDown(EditorViewportButton other) noexcept override {
         ++otherButtons;
         lastOther = other;
@@ -1039,6 +1043,8 @@ struct KeyInteraction final : public editor::EditorViewportInteraction {
     int32 losts = 0;
     bool take = true;
     bool takeLeft = false;
+    bool takeWheel = false;
+    float wheeled = 0.0f;
     int32 downs = 0;
     int32 ups = 0;
     int32 repeats = 0;
@@ -1069,6 +1075,37 @@ TEST(EditorViewportView_HeldModifiersFollowKeys) {
     (void)bench.Key(input::Key::LeftShift, false);
     CHECK(!view.HeldModifiers().shift);
     REQUIRE(bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Left));
+    view.SetInteraction(nullptr);
+}
+
+// 휠은 hook이 카메라보다 먼저 받는다. 카메라를 끄는 동안에는 카메라 몫이다.
+TEST(EditorViewportView_WheelHookFirst) {
+    ViewportBench bench(EditorViewportType::Perspective);
+    REQUIRE(bench.ok);
+    EditorViewportView& view = *bench.view;
+    KeyInteraction hook;
+    view.SetInteraction(&hook);
+    const uint64 start = view.Navigation().Revision();
+    hook.takeWheel = true;
+    CHECK(bench.Wheel(ViewTestCenter, 1.0f));
+    CHECK(hook.wheeled == 1.0f && view.Navigation().Revision() == start);
+    hook.takeWheel = false;
+    CHECK(bench.Wheel(ViewTestCenter, 1.0f));
+    CHECK(hook.wheeled == 2.0f && view.Navigation().Revision() != start);
+
+    // hook이 받은 누름 중의 휠은 받지 않아도 카메라에 가지 않는다.
+    hook.takeLeft = true;
+    REQUIRE(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Left));
+    const uint64 pressed = view.Navigation().Revision();
+    CHECK(bench.Wheel(ViewTestCenter, 1.0f));
+    CHECK(hook.wheeled == 3.0f && view.Navigation().Revision() == pressed);
+    REQUIRE(bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Left));
+
+    hook.takeWheel = true;
+    REQUIRE(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Right));
+    CHECK(bench.Wheel(ViewTestCenter, 1.0f));
+    CHECK(hook.wheeled == 3.0f);
+    REQUIRE(bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Right));
     view.SetInteraction(nullptr);
 }
 

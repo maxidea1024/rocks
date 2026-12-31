@@ -6,7 +6,7 @@
 
 레벨 편집기에서 한 가지 일에 집중하는 상태(지형 편집, 식생 칠하기 등)를 기능 모듈이 더하는 틀이다. 모드는 viewport 입력을 먼저 받고, 자기 화면을 Modes 패널에 넣고, 장면 위에 표시를 그리고, 편집 명령을 가로챌 수 있다. 첫 사용자는 지형 편집 모드다([지형](../Terrain/07-EditorMode.ko.md) 7.3절의 요구, 요청 번호 TNR11).
 
-상태: 개정 14(2027-01-01 — `OnPicked`가 맞은 인스턴스의 번호도 줌: 식생의 고르기). 개정 13(2026-12-28 — 조종을 놓은 화면은 모드를 건너뜀: STD334). 개정 12(2026-12-25 — 모드가 받지 않은 클릭의 picking 결과를 모드에 먼저 물음 `OnPicked`: 지형 spline의 메시). 개정 11(2026-12-24 — 모드가 viewport의 gizmo 모드를 읽고 잠깐 바꿈: 지형 spline의 접선). 개정 10(2026-12-24 — `RequestInspect`가 Actor나 컴포넌트가 아닌 레벨 객체도 보임: 지형의 edit layer). 개정 9(2026-12-23 — 편집 명령이 명령을 낸 요소를 함께 넘김: 모드가 까닭을 창으로 보임). 개정 8(2026-12-23 — 모드의 gizmo 대상을 끄는 동안 Esc는 끌기를 되돌림). 개정 7(2026-12-23 — gizmo 대상이 자기에게 보일 gizmo의 모드를 정함). 개정 6(2026-12-23 — TNR11c 리뷰 반영: Selection을 떠날 때의 알림, 움직이는 기본 단축키. 모드가 고른 것을 Inspector에 보이는 `RequestInspect`). 개정 5(2026-12-23 — TNR11c 구현: 모드 명령과 콤보, Modes 패널과 탭, 이 셋의 단위 시험과 실제 셸 검사). 개정 4(2026-12-23 — TNR11b 구현: 숨긴 gizmo 부위, Tryout이 바뀐 알림, 편집 명령을 묻는 곳 하나, View Modes 메뉴에 항목 더하기). 개정 3(2026-12-23 — 모드가 자기 gizmo 대상을 주면 gizmo가 모드보다 먼저). 개정 2(2026-12-23 — 리뷰 반영: 모든 단추를 모드가 먼저 받음, 모드 전용 gizmo 대상, 커서, 켤 때 셸 재료, 레벨 닫기 순서, 누름·키의 주인). 개정 1(2026-12-23 — 첫 판, 지형 세션이 쓰고 구현한다). 결정 번호는 STD330부터 쓴다.
+상태: 개정 15(2027-01-01 — 휠을 모드가 카메라보다 먼저 받음 `OnWheel`: 식생의 붓 크기). 개정 14(2027-01-01 — `OnPicked`가 맞은 인스턴스의 번호도 줌: 식생의 고르기). 개정 13(2026-12-28 — 조종을 놓은 화면은 모드를 건너뜀: STD334). 개정 12(2026-12-25 — 모드가 받지 않은 클릭의 picking 결과를 모드에 먼저 물음 `OnPicked`: 지형 spline의 메시). 개정 11(2026-12-24 — 모드가 viewport의 gizmo 모드를 읽고 잠깐 바꿈: 지형 spline의 접선). 개정 10(2026-12-24 — `RequestInspect`가 Actor나 컴포넌트가 아닌 레벨 객체도 보임: 지형의 edit layer). 개정 9(2026-12-23 — 편집 명령이 명령을 낸 요소를 함께 넘김: 모드가 까닭을 창으로 보임). 개정 8(2026-12-23 — 모드의 gizmo 대상을 끄는 동안 Esc는 끌기를 되돌림). 개정 7(2026-12-23 — gizmo 대상이 자기에게 보일 gizmo의 모드를 정함). 개정 6(2026-12-23 — TNR11c 리뷰 반영: Selection을 떠날 때의 알림, 움직이는 기본 단축키. 모드가 고른 것을 Inspector에 보이는 `RequestInspect`). 개정 5(2026-12-23 — TNR11c 구현: 모드 명령과 콤보, Modes 패널과 탭, 이 셋의 단위 시험과 실제 셸 검사). 개정 4(2026-12-23 — TNR11b 구현: 숨긴 gizmo 부위, Tryout이 바뀐 알림, 편집 명령을 묻는 곳 하나, View Modes 메뉴에 항목 더하기). 개정 3(2026-12-23 — 모드가 자기 gizmo 대상을 주면 gizmo가 모드보다 먼저). 개정 2(2026-12-23 — 리뷰 반영: 모든 단추를 모드가 먼저 받음, 모드 전용 gizmo 대상, 커서, 켤 때 셸 재료, 레벨 닫기 순서, 누름·키의 주인). 개정 1(2026-12-23 — 첫 판, 지형 세션이 쓰고 구현한다). 결정 번호는 STD330부터 쓴다.
 
 ### 51.1 확인한 UE 5.8 사실
 
@@ -87,6 +87,7 @@ public:
     virtual void OnDrag(EditorViewportView&, const EditorViewportPointer&) noexcept;
     virtual void OnRelease(EditorViewportView&, const EditorViewportPointer&) noexcept;
     virtual void OnPressLost(EditorViewportView&) noexcept;
+    virtual bool OnWheel(EditorViewportView&, const EditorViewportPointer&, float notches) noexcept;
     virtual void OnHover(EditorViewportView&, const Optional<EditorViewportPointer>&) noexcept;
     virtual bool OnClick(EditorViewportView&, const EditorViewportClick&) noexcept;
     virtual bool OnMarquee(EditorViewportView&, const EditorViewportMarquee&) noexcept;
@@ -163,6 +164,7 @@ public:
 | 키 | Tryout 키(세션 중) → 모드 `OnKey` → 모드 명령 목록 → 비행 키 → viewport 명령 목록 |
 | 누름 | 모드 → gizmo(왼쪽) → 사각형·클릭 후보 → 카메라. 모드의 gizmo 대상이 있으면 gizmo(왼쪽) → 모드 |
 | 끌기·뗌·잃음 | 누름을 받은 쪽만 |
+| 휠 | 모드 → 카메라. 카메라나 사각형을 끄는 중이면 카메라만, gizmo를 끄는 중이면 아무도 받지 않는다 |
 | hover·커서 | 모드 → gizmo. 모드의 gizmo 대상이 있으면 gizmo → 모드 |
 | 클릭 | 모드 `OnClick` → picking(다음 프레임들) → 모드 `OnPicked` → Actor 선택 |
 | 사각형 | 모드 → picking |
@@ -216,10 +218,11 @@ public:
   - 등록: 순서, 같은 순서일 때 등록 순, 빈 칸과 겹침 거부, 토큰을 놓으면 목록에서 빠짐.
   - 전환: `Exit` → `Enter` 순서, 같은 모드 다시 켜기, 만들기 실패와 `Enter` 실패, 켜진 모드의 등록을 뗌, 객체를 다시 씀, 모드 함수 안의 `Activate`가 뒤로 밀림, `Enter`와 알림 안의 `Activate`는 `Busy`, 레벨이나 셸 재료가 없으면 `NotReady`.
   - 알림: 관찰자가 앞 모드 id를 받고, 알림 안에서 관찰자를 떼도 안전함.
-  - viewport hook: 비행 키보다 먼저, 카메라 끌기 중에 누른 키는 뗌까지 조작 몫, 받은 키의 뗌, 초점을 잃을 때의 뗌, 오른쪽·가운데 누름, 커서.
+  - viewport hook: 비행 키보다 먼저, 카메라 끌기 중에 누른 키는 뗌까지 조작 몫, 받은 키의 뗌, 초점을 잃을 때의 뗌, 오른쪽·가운데 누름, 커서, 휠(받음, 받지 않음, 누름 중, 카메라를 끄는 중).
 - **EditorBackend 단위 시험**: `OnLevelClosing`이 서비스의 `ended`보다 먼저이고 문서와 World가 살아 있음, 선택 거르기(Replace·Add·Toggle, 모두 거부, 실행 취소와 새 Actor는 묻지 않음).
 - **LevelEditor 단위 시험**
   - 입력 순서: 모드가 받으면 gizmo와 picking이 모름, 받지 않으면 지금과 같음, Tryout 키가 먼저, gizmo 끌기 중 키와 편집 명령 막힘.
+  - 휠: 모드가 먼저, 모드의 누름 중, gizmo를 끄는 중, 모드가 없을 때.
   - 주인: 누름 중과 gizmo 끌기 중에 모드가 바뀔 때, 그 뒤의 끌기와 뗌이 버려짐, 쥔 키.
   - 맞은 것(`OnPicked`): 원래 컴포넌트와 빈 곳, 받으면 선택이 그대로, 받지 않으면 보통 선택, 사각형은 묻지 않음, 기다리는 동안 모드가 바뀌었다 돌아와도 묻지 않음, 거부와 잃음.
   - gizmo 모드: 바꾸고 되돌리기, 거듭 바꾸기, 사용자가 그사이 바꾼 때, 끄는 중의 무시, 모드가 바뀐 뒤의 잊기.
@@ -248,6 +251,5 @@ public:
 - 여러 모드를 함께 켜기, 에셋 편집기 창의 모드. 관리자를 창마다 만들 수 있게만 해 둔다.
 - UE Interactive Tools Framework에 해당하는 도구 관리자. 지형 도구는 지형 모듈이 갖는다(지형 7.4절). 둘째 사용자(메시 편집, 식생)가 생기면 공통 몫을 뽑는다.
 - 메인 툴바 아래의 보조 모드 툴바. 쓰는 모드가 생기면 더한다.
-- 휠을 모드가 먼저 받기. 지형 모드는 쓰지 않는다.
 - 탭 아이콘. 셸 패널 탭 모두에 아이콘을 넣을 때 함께 넣는다.
 - Actor의 Cut·Copy·Paste. Strata의 별도 단계다.

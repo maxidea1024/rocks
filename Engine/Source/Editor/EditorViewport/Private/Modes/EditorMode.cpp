@@ -33,6 +33,14 @@ void EditorMode::OnPressLost(EditorViewportView& view) noexcept {
     (void)view;
 }
 
+bool EditorMode::OnWheel(EditorViewportView& view, const EditorViewportPointer& pointer,
+                         float notches) noexcept {
+    (void)view;
+    (void)pointer;
+    (void)notches;
+    return false;
+}
+
 void EditorMode::OnHover(EditorViewportView& view,
                          const Optional<EditorViewportPointer>& pointer) noexcept {
     (void)view;
