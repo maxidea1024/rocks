@@ -1,0 +1,39 @@
+name: Mac check (temporary)
+# Temporary build of the merged tree on macOS. Never merged.
+on:
+  push:
+    branches: [claude/project-thread-hnqdzk]
+    paths: [.github/workflows/mac-check.yml]
+permissions:
+  contents: read
+jobs:
+  target:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: EngineTests, configuration: Debug, run: "bin/EngineTests --filter Browser", second: "bin/EngineTests --filter ChromiumEngine" }
+          - { target: Sandbox, configuration: Development }
+          - { target: RocksStrata, configuration: Development }
+          - { target: UiDemo, configuration: Development }
+    name: ${{ matrix.target }}
+    runs-on: macos-15
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - shell: pwsh
+        run: ./Build/InstallIspc.ps1
+      - name: Bootstrap
+        run: |
+          dotnet build Programs/Rocks.Tools.csproj -v q
+          dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library Cef
+      - name: Build
+        run: dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:HeaderChecks=off /p:Configuration=${{ matrix.configuration }} /p:RocksTarget=${{ matrix.target }} /p:NativeOutput=out/mac /v:minimal
+      - name: Run
+        if: matrix.run
+        run: |
+          out/mac/${{ matrix.run }}
+          out/mac/${{ matrix.second }}
