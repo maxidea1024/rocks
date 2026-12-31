@@ -376,8 +376,7 @@ double SkyCarrierMusicSecondsAt(double seconds) noexcept {
     SkyCarrierSortieLeg leg = SkyCarrierSortieLeg::Launch;
     double legSeconds = 0.0;
     if (SkyCarrierTourSortieAt(seconds, leg, legSeconds) && leg == SkyCarrierSortieLeg::Glide) {
-        // 활공 앞의 마디를 되풀이한다.
-        return StartOf(GlideShot) - SkyCarrierGlideSeconds + legSeconds;
+        return StartOf(GlideShot) + legSeconds;
     }
 
     const double lap = SkyCarrierDeckLapSecondsAt(seconds);

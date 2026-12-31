@@ -21,8 +21,9 @@ double SkyCarrierDeckLapSeconds() noexcept;
 // 투어 시작에서 seconds 뒤가 갑판의 몇 초인지다(한 바퀴 안).
 double SkyCarrierDeckLapSecondsAt(double seconds) noexcept;
 
-// 투어 시작에서 seconds 뒤에 배경음악이 있어야 할 곡의 위치(초)다. 활공과 터널은 자기 길이만큼
-// 되돌아가 같은 마디를 다시 친다(SkyCarrierGlidePath.h, SkyCarrierTunnel.h).
+// 투어 시작에서 seconds 뒤에 배경음악이 있어야 할 곡의 위치(초)다. 터널은 자기 길이만큼 되돌아가
+// 같은 마디를 다시 친다(SkyCarrierTunnel.h). 활공이 시작하면 잦아드는 동안 그대로 흐르고, 활공이
+// 끝나면 시작한 자리부터 잇는다(SkyCarrierTrack.h).
 double SkyCarrierMusicSecondsAt(double seconds) noexcept;
 
 // 투어 시작에서 seconds 뒤가 몇 번째 장면인지다(한 바퀴마다 되풀이한다).

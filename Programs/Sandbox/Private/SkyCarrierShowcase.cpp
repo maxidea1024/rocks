@@ -117,6 +117,7 @@ struct TrackPlacement {
 
 constexpr TrackPlacement Tracks[] = {
     {"/Game/SkyCarrier/Sounds/S_CarrierTheme", SkyCarrierTrackKind::Music},
+    {"/Game/SkyCarrier/Sounds/S_CarrierGlide", SkyCarrierTrackKind::Glide},
     {"/Game/SkyCarrier/Sounds/S_CarrierRadio", SkyCarrierTrackKind::Radio},
 };
 constexpr const char* EmblemPath = "/Game/SkyCarrier/Materials/M_CarrierEmblem";

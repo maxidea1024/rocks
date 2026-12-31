@@ -731,8 +731,13 @@ def instance(name, parent, scalars, vectors, textures):
 
 # "Unholy Surge" by vitalezzz, public domain (CC0): https://opengameart.org/content/unholy-surge
 MUSIC = "Music/UnholySurge.flac"
+# "Vltava" (The Moldau) by Bedrich Smetana, played by the Musopen Symphony, public domain:
+# https://commons.wikimedia.org/wiki/File:Smetana_-_M%C3%A1_Vlast_-_Vltava_(Musopen_Symphony).flac (sha1 503422b5cdbde1266b1ffd92390a0aa4d7462e27)
+# Its springs, the theme of the river and the hunt, up to where the music fades by itself:
+# ffmpeg -ss 45 -t 180 -i <the original> -map 0:a -map_metadata -1 -c:a flac -sample_fmt s16 Music/Vltava.flac
+GLIDE = "Music/Vltava.flac"
 # Long sounds that follow the tour: the radio comes from make_radio.py.
-TRACKS = {"S_CarrierTheme": MUSIC, "S_CarrierRadio": "Radio/CarrierRadio.flac"}
+TRACKS = {"S_CarrierTheme": MUSIC, "S_CarrierGlide": GLIDE, "S_CarrierRadio": "Radio/CarrierRadio.flac"}
 
 
 def run(args):

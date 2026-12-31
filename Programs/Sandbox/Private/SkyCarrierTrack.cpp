@@ -1,6 +1,7 @@
 #include "SkyCarrierTrack.h"
 
 #include "SkyCarrierCourse.h"
+#include "SkyCarrierGlidePath.h"
 #include "SkyCarrierRadio.h"
 #include "SkyCarrierTour.h"
 
@@ -27,6 +28,13 @@ inline constexpr rocks::LogCategory LogSkyCarrierTrack{"Sandbox.SkyCarrierTrack"
 constexpr const char TrackLoadSite[] = "Sky carrier track";
 // 기관 소리와 종소리가 묻히지 않는 음량이다.
 constexpr float MusicVolume = 0.5f;
+// 활공 곡의 음량이다. 관현악 녹음은 배경음악보다 4 LU 작다.
+constexpr float GlideVolume = 0.8f;
+// 활공이 시작할 때 배경음악이 잦아드는 시간, 활공 곡이 떠오르는 시간과 끝에서 사라지는
+// 시간(초)이다.
+constexpr double MusicFadeSeconds = 4.0;
+constexpr double GlideRiseSeconds = 1.5;
+constexpr double GlideFadeSeconds = 2.0;
 // 링을 뚫는 순간 줄이는 몫과 되돌아오는 빠르기(초)다. 굉음이 앞으로 나오되 곡의 박자는 끊기지
 // 않는다.
 constexpr double RingDuck = 0.28;
@@ -48,7 +56,32 @@ rocks::uint64 StarvedFrames(rocks::AudioEngineSubsystem& engine) noexcept {
 }
 
 rocks::StringView NameOf(SkyCarrierTrackKind kind) noexcept {
-    return kind == SkyCarrierTrackKind::Music ? "music" : "radio";
+    switch (kind) {
+    case SkyCarrierTrackKind::Music:
+        return "music";
+    case SkyCarrierTrackKind::Glide:
+        return "glide music";
+    case SkyCarrierTrackKind::Radio:
+        return "radio";
+    }
+
+    return "sound";
+}
+
+// 투어 시각이 활공 안이면 활공이 시작한 뒤의 초이고, 아니면 음수다.
+double GlideSecondsAt(double tour) noexcept {
+    SkyCarrierSortieLeg leg = SkyCarrierSortieLeg::Launch;
+    double legSeconds = 0.0;
+    return tour >= 0.0 && SkyCarrierTourSortieAt(tour, leg, legSeconds) &&
+                   leg == SkyCarrierSortieLeg::Glide
+               ? legSeconds
+               : -1.0;
+}
+
+// 0에서 1로 부드럽게 간다.
+double Smooth(double share) noexcept {
+    const double at = rocks::math::Clamp(share, 0.0, 1.0);
+    return at * at * (3.0 - 2.0 * at);
 }
 
 } // namespace
@@ -99,15 +132,15 @@ void SkyCarrierTrack::OnTick(const rocks::TickContext&) noexcept {
 
     const double tour = SkyCarrierTourSecondsIn(GetWorld(), tour_);
     const bool music = kind_ == SkyCarrierTrackKind::Music;
+    const bool isGlide = kind_ == SkyCarrierTrackKind::Glide;
     // 투어의 시작을 기다리는 동안에는 곡도 기다린다.
     bool held = false;
     (void)GetWorld().With<SkyCarrierTourCamera>(
         tour_, [&held](SkyCarrierTourCamera& camera) noexcept { held = camera.IsHeld(); });
-    // 활공 동안 갑판의 시각이 멈추므로 무전도 멈췄다가 이어진다.
-    SkyCarrierSortieLeg leg = SkyCarrierSortieLeg::Launch;
-    double legSeconds = 0.0;
-    const bool paused = !music && tour >= 0.0 && SkyCarrierTourSortieAt(tour, leg, legSeconds) &&
-                        leg == SkyCarrierSortieLeg::Glide;
+    // 활공 동안 갑판의 시각이 멈추므로 무전도 멈췄다가 이어진다. 배경음악은 잦아든 뒤에 멈추고,
+    // 활공 곡은 활공이 아니면 멈춘다.
+    const double glide = GlideSecondsAt(tour);
+    const bool paused = isGlide ? glide < 0.0 : music ? glide >= MusicFadeSeconds : glide >= 0.0;
     if (held || paused || (!music && tour < 0.0)) {
         Stop();
         seconds_ = paused ? -1.0 : tour;
@@ -115,6 +148,7 @@ void SkyCarrierTrack::OnTick(const rocks::TickContext&) noexcept {
     }
 
     const double seconds = tour < 0.0 ? tour
+                           : isGlide  ? glide
                            : music    ? SkyCarrierMusicSecondsAt(tour)
                                       : SkyCarrierDeckLapSecondsAt(tour);
     // 새 바퀴나 활공·터널 장면이거나 투어를 방금 켰으면 곡을 투어 시각에 다시 맞춘다.
@@ -136,6 +170,16 @@ void SkyCarrierTrack::OnTick(const rocks::TickContext&) noexcept {
 float SkyCarrierTrack::VolumeAt(double seconds) const noexcept {
     if (kind_ == SkyCarrierTrackKind::Radio) {
         return SkyCarrierRadioVolume;
+    }
+
+    const double glide = GlideSecondsAt(seconds);
+    if (kind_ == SkyCarrierTrackKind::Glide) {
+        return static_cast<float>(GlideVolume * Smooth(glide / GlideRiseSeconds) *
+                                  Smooth((SkyCarrierGlideSeconds - glide) / GlideFadeSeconds));
+    }
+
+    if (glide >= 0.0) {
+        return static_cast<float>(MusicVolume * (1.0 - Smooth(glide / MusicFadeSeconds)));
     }
 
     SkyCarrierSortieLeg leg = SkyCarrierSortieLeg::Launch;
