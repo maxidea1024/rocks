@@ -98,7 +98,7 @@ namespace Rocks.Build.Cli
                 "sdk" => new HashSet<string>(["root", "target", "configuration", "configurations", "output", "compiler", "rules", "jobs", "destination", "register", SdkExportCommand.VariantsOption, SdkExportCommand.EditorTargetOption, SdkExportCommand.ServerTargetOption, MetadataLayout.VerifySourcesOption, PublicHeaderChecks.Option, RequireVerifiedToolchainOption, .. BuildModeOptions], StringComparer.Ordinal),
                 "build" or "test" => new HashSet<string>(["root", "target", "configuration", "output", "compiler", "rules", "jobs", "platform", SingleFileCommand.Option, "android-abi", "android-api", "android-ndk", "adb", .. IosOptions, MetadataLayout.VerifySourcesOption, PlanOnlyOption, PublicHeaderChecks.Option, RequireVerifiedToolchainOption, .. BuildModeOptions], StringComparer.Ordinal),
                 // 미리 빌드한 바이너리를 사용자 저장소에 받는다(build·test는 받지 않는다, Docs/Design/ShaderSystem 8절 2항).
-                "bootstrap" => new HashSet<string>(["root", "library", "store", "mirror", "offline", "windows-sdk"], StringComparer.Ordinal),
+                "bootstrap" => new HashSet<string>(["root", "library", "store", "mirror", "offline", "check", "windows-sdk"], StringComparer.Ordinal),
                 // bootstrap한 도구 파일의 BLAKE3를 manifest에 기록한다(Docs/Design/ContentHash.ko.md 4.1.3절).
                 ThirdPartyRecordBlake3Command.Name => new HashSet<string>(["root", "library", "store"], StringComparer.Ordinal),
                 // 출력 디렉터리 하나를 비운다(Docs/Design/ProjectFiles.ko.md 7.3절 — Visual Studio Clean·Rebuild가 부른다).
@@ -942,7 +942,7 @@ namespace Rocks.Build.Cli
 
         internal static Dictionary<string, string> Parse(string[] args)
         {
-            var allowed = new HashSet<string>(["root", "target", "configuration", "output", "compiler", "rules", "jobs", "destination", "sdk", "project", "platform", "android-abi", "android-api", "android-ndk", "adb", .. IosOptions, "library", "store", "mirror", "offline", MetadataLayout.VerifySourcesOption, PlanOnlyOption, PublicHeaderChecks.Option, .. BuildModeOptions, "windows-sdk", RequireVerifiedToolchainOption, .. UnityProfileCommand.Options, .. ProjectFilesCommand.Options, .. SdkCommands.Options, .. SdkExportCommand.Options, .. NewProjectCommand.Options, .. SparksCommand.Options, SingleFileCommand.Option], StringComparer.Ordinal);
+            var allowed = new HashSet<string>(["root", "target", "configuration", "output", "compiler", "rules", "jobs", "destination", "sdk", "project", "platform", "android-abi", "android-api", "android-ndk", "adb", .. IosOptions, "library", "store", "mirror", "offline", "check", MetadataLayout.VerifySourcesOption, PlanOnlyOption, PublicHeaderChecks.Option, .. BuildModeOptions, "windows-sdk", RequireVerifiedToolchainOption, .. UnityProfileCommand.Options, .. ProjectFilesCommand.Options, .. SdkCommands.Options, .. SdkExportCommand.Options, .. NewProjectCommand.Options, .. SparksCommand.Options, SingleFileCommand.Option], StringComparer.Ordinal);
             var values = new Dictionary<string, string>(StringComparer.Ordinal);
             for (var index = 0; index < args.Length; index += 2)
             {

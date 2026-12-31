@@ -13,6 +13,7 @@
 #include <Core/Text/NameOrder.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
+#include <EditorFramework/Shell/MissingPluginText.h>
 #include <Localization/TextSort.h>
 #include <Object/TypeLease.h>
 #include <Object/TypeRegistry.h>
@@ -273,7 +274,28 @@ Result<uint32> AssetBrowserModel::FindOrAddFolder(StringView path, StringView ke
     return Result<uint32>::Success(index);
 }
 
-Result<uint32> AssetBrowserModel::FindOrAddType(const TypeId& id, TypeRegistry* types,
+Result<void> AssetBrowserModel::DescribeUnknownType(EditorAssetSession& session, ErrorCode error,
+                                                    AssetBrowserType& type) noexcept {
+    // 캐시가 id마다 한 번만 남긴다(22.5절 ST8a4 5).
+    if (const Optional<PluginTypeOwner> owner = session.FindPluginType(type.id); owner.HasValue()) {
+        Log::Warning(LogAssetBrowser,
+                     "The asset type {Type} of the {Plugin} plugin is not available ({Reason}); it "
+                     "is shown as Unknown",
+                     owner->typeName, owner->pluginTitle, MissingPluginReason(owner->state));
+        type.unknownReason = MissingPluginText(Text(AssetBrowserUnknownTypeSubjectText), *owner,
+                                               session.ProjectFile());
+    } else {
+        Log::Warning(LogAssetBrowser,
+                     "The asset type {Type} could not be resolved ({Error}); it is shown as "
+                     "Unknown",
+                     type.id, ErrorCodeName(error));
+    }
+
+    return type.name.TryAssign(UnknownAssetTypeName);
+}
+
+Result<uint32> AssetBrowserModel::FindOrAddType(EditorAssetSession& session, const TypeId& id,
+                                                TypeRegistry* types,
                                                 const AssetKindRegistry* kinds) noexcept {
     if (const uint32* found = typeIndex_.Find(id)) {
         return Result<uint32>::Success(*found);
@@ -295,12 +317,7 @@ Result<uint32> AssetBrowserModel::FindOrAddType(const TypeId& id, TypeRegistry* 
             schema.toolName.Size() != 0 ? ToView(schema.toolName) : ToView(schema.name);
         named = type.name.TryAssign(name);
     } else {
-        // 캐시가 id마다 한 번만 남긴다(22.5절 ST8a4 5).
-        Log::Warning(LogAssetBrowser,
-                     "The asset type {Type} could not be resolved ({Error}); it is shown as "
-                     "Unknown",
-                     id, ErrorCodeName(lease.Error()));
-        named = type.name.TryAssign(UnknownAssetTypeName);
+        named = DescribeUnknownType(session, lease.Error(), type);
     }
 
     if (!named) {
@@ -541,7 +558,7 @@ Result<void> AssetBrowserModel::ResolveTypeLabels(bool& changed) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> AssetBrowserModel::SyncKinds(TypeRegistry* types,
+Result<void> AssetBrowserModel::SyncKinds(EditorAssetSession& session, TypeRegistry* types,
                                           const AssetKindRegistry* kinds) noexcept {
     const uint64 revision = kinds != nullptr ? kinds->Revision() : 0;
     if (kinds == syncedKinds_ && revision == kindsRevision_) {
@@ -562,7 +579,7 @@ Result<void> AssetBrowserModel::SyncKinds(TypeRegistry* types,
                 continue;
             }
 
-            if (auto added = FindOrAddType(kinds->At(at).type, types, kinds); !added) {
+            if (auto added = FindOrAddType(session, kinds->At(at).type, types, kinds); !added) {
                 return Result<void>::Failure(added.Error());
             }
         }
@@ -576,7 +593,7 @@ Result<void> AssetBrowserModel::SyncKinds(TypeRegistry* types,
 Result<void> AssetBrowserModel::Rebuild(EditorAssetSession& session, TypeRegistry* types,
                                         const AssetKindRegistry* kinds) noexcept {
     Clear();
-    if (auto synced = SyncKinds(types, kinds); !synced) {
+    if (auto synced = SyncKinds(session, types, kinds); !synced) {
         return synced;
     }
 
@@ -687,7 +704,7 @@ Result<void> AssetBrowserModel::Rebuild(EditorAssetSession& session, TypeRegistr
             continue;
         }
 
-        auto type = FindOrAddType(entry->type, types, kinds);
+        auto type = FindOrAddType(session, entry->type, types, kinds);
         Result<void> added = type ? AddItem(fullPath, fullKey, parent, type.Value(), entry->id)
                                   : Result<void>::Failure(type.Error());
         if (!added) {

@@ -82,6 +82,8 @@ internal static class PolicyCommand
                 ReleaseExclusionResult result = ReleaseExclusion.Check(root, rulesAssembly);
                 return new(result.Failures, [.. result.Notices.Select(notice => "note: " + notice)]);
             },
+            // 모든 타깃은 자기 종류와 구성에 들어가는 모듈만 짓는다(Docs/Design/BuildTargets 3.3절).
+            () => new(TargetReach.Check(root, rulesAssembly)),
             // 쿠커 모듈 집합(Docs/Design/BuildTargets 3.10절 BS10): Commandlet ⊇ 출시 타깃의 엔진 Runtime·ClientOnly 모듈.
             () => new(CookerModuleSet.Check(root, rulesAssembly)),
             () => new(EngineRuntimeCoverage.Check(root, rulesAssembly)),
@@ -111,6 +113,7 @@ internal static class PolicyCommand
             () => new(PolicyChecks.RawLimitLiterals(root)),
             () => new(PolicyChecks.InitializerListDeductions(root)),
             () => new(PolicyChecks.CVarRegistrations(root)),
+            () => new(PolicyChecks.ShaderTypeRegistrations(root)),
             () => new(PolicyChecks.CompileTimeMessages(root)),
             () => new(PolicyChecks.EnglishSourceLiterals(root)),
             () => new(PolicyChecks.EnglishBuildFiles(root)),

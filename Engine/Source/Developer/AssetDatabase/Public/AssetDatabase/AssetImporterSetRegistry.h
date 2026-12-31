@@ -11,6 +11,8 @@ namespace rocks {
 
 class AssetImporterRegistration;
 class AssetImporterTable;
+class DisabledPluginImporters;
+class ProjectPluginSet;
 
 // 임포터 묶음 하나를 table에 등록하고 토큰을 tokens에 붙이는 함수다(RegisterGltfImporters 등).
 using AssetImporterSetFunction = Result<void> (*)(
@@ -25,10 +27,11 @@ using AssetImporterSetFunction = Result<void> (*)(
 // 사용 예(플러그인 모듈):
 //   Result<void> Startup(ModuleStartContext& context) noexcept override {
 //       registry_ = context.Services().Find<AssetImporterSetRegistry>();
-//       return registry_ != nullptr ? registry_->Add("glTF", &RegisterGltfImporters, &importers_)
-//                                   : Result<void>::Failure(ErrorCode::NotFound);
+//       return registry_ != nullptr
+//                  ? registry_->Add("GltfImporter", &RegisterGltfImporters, &importers_)
+//                  : Result<void>::Failure(ErrorCode::NotFound);
 //   }
-//   void Shutdown() noexcept override { registry_->Remove("glTF"); }
+//   void Shutdown() noexcept override { registry_->Remove("GltfImporter"); }
 class ROCKS_ASSETDATABASE_API AssetImporterSetRegistry final {
 public:
     // allocator는 목록 저장소용이며 이 객체보다 오래 산다.
@@ -37,9 +40,10 @@ public:
     AssetImporterSetRegistry(const AssetImporterSetRegistry&) = delete;
     AssetImporterSetRegistry& operator=(const AssetImporterSetRegistry&) = delete;
 
-    // name(사람이 읽는 묶음 이름 — 로그)으로 묶음을 더한다. name의 글자와 state는 Remove할 때까지
-    // 살아야 하고, 그 묶음을 등록한 표보다 오래 산다. 오류: 빈 이름·null 함수 InvalidArgument, 같은
-    // 이름 AlreadyExists, 할당 실패(목록은 그대로다).
+    // name으로 묶음을 더한다. name은 올리는 모듈의 이름이다 — 어느 플러그인의 묶음인지 이 이름으로
+    // 찾는다(RegisterEnabled). name의 글자와 state는 Remove할 때까지 살아야 하고, 그 묶음을 등록한
+    // 표보다 오래 산다. 오류: 빈 이름·null 함수 InvalidArgument, 같은 이름 AlreadyExists, 할당
+    // 실패(목록은 그대로다).
     Result<void> Add(StringView name, AssetImporterSetFunction registerSet, void* state) noexcept;
 
     // name 묶음을 뺀다. 없으면 거짓이다. 이미 표에 등록한 임포터는 그대로다.
@@ -50,6 +54,18 @@ public:
     // 돌려준다(나머지 묶음은 등록돼 있다).
     Result<void> RegisterAll(AssetImporterTable& table,
                              Array<AssetImporterRegistration>& tokens) const noexcept;
+
+    // plugins(Load와 Resolve를 마친 것)가 켠 플러그인의 묶음은 RegisterAll처럼 table에 등록하고, 끈
+    // 플러그인의 묶음은 disabled에 더한다(Docs/Design/BuildTargets 3.15절 BD68 — 끈 플러그인의
+    // 모듈도 시작하는 명령 도구가 쓴다). 어느 플러그인의 것도 아닌 묶음은 table에 등록한다.
+    // disabled에 더하지 못한 묶음은 Warning으로 남긴다(알림을 돕는 정보다). 오류: table 등록의 처음
+    // 오류, 할당 실패.
+    //
+    // 사용 예:
+    //   auto registered = sets->RegisterEnabled(plugins, table, tokens, disabled);
+    Result<void> RegisterEnabled(const ProjectPluginSet& plugins, AssetImporterTable& table,
+                                 Array<AssetImporterRegistration>& tokens,
+                                 DisabledPluginImporters& disabled) const noexcept;
 
     // 더한 묶음 수다.
     usize Count() const noexcept {

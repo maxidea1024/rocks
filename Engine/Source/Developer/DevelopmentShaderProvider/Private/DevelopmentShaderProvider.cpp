@@ -27,6 +27,7 @@
 #include <Progress/ProgressCounter.h>
 #include <Progress/ProgressHub.h>
 #include <ShaderCompiler/MaterialShaderStatistics.h>
+#include <ShaderCompiler/PluginShaderSources.h>
 #include <ShaderCompiler/ShaderCompileManager.h>
 #include <ShaderCompiler/ShaderDiagnostics.h>
 #include <ShaderCompiler/ShaderJobKey.h>
@@ -423,8 +424,14 @@ struct DevelopmentShaderProvider::State {
 
     bool PrepareSteps() noexcept {
         char engine[ProviderPathBytes] = {};
-        auto found = FindEngineDirectory(Span<char>(engine, sizeof(engine)));
-        if (!found) {
+        if (!options.engineDirectory.IsEmpty()) {
+            if (options.engineDirectory.ByteCount() >= sizeof(engine)) {
+                Note("the engine folder path is too long");
+                return false;
+            }
+
+            CopyText(engine, sizeof(engine), options.engineDirectory);
+        } else if (!FindEngineDirectory(Span<char>(engine, sizeof(engine)))) {
             Note("cannot find the engine folder");
             return false;
         }
@@ -434,6 +441,13 @@ struct DevelopmentShaderProvider::State {
             char note[ProviderNoteBytes];
             snprintf(note, sizeof(note), "cannot mount %s: %s", mounted.path, mounted.message);
             Note(StringView(note));
+            return false;
+        }
+
+        // 켜진 엔진 플러그인의 셰이더 폴더다.
+        String problem(allocator);
+        if (!MountBuiltPluginShaderSources(tree, StringView(engine), options.modules, problem)) {
+            Note(problem.View());
             return false;
         }
 

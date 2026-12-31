@@ -204,6 +204,9 @@ try
             case "ide-plan":
                 await IdePlanTests.RunAsync(request, root, Pass);
                 break;
+            case "project-files":
+                await RepositoryProjectFilesTests.RunAsync(request, root, repository, Pass);
+                break;
             case "android-package":
                 await AndroidPackageTests.RunAsync(request);
                 Pass("Android APK executables");
@@ -214,7 +217,7 @@ try
                 break;
             default:
                 throw new ArgumentException(
-                    $"Unknown test group '{group}'. Groups: core, dependency, step-records, file-identity, action-limits, unity, pch, dynamic, module-table, modular, buildinfo, ispc, plugins, ownership, action-order, record-checkpoints, publish, c-language, target-kinds, descriptors, unity-profile, windows-headers, ide-plan, android-package, ios-package.");
+                    $"Unknown test group '{group}'. Groups: core, dependency, step-records, file-identity, action-limits, unity, pch, dynamic, module-table, modular, buildinfo, ispc, plugins, ownership, action-order, record-checkpoints, publish, c-language, target-kinds, descriptors, unity-profile, windows-headers, ide-plan, project-files, android-package, ios-package.");
         }
 
         if (!coreOnly)
@@ -464,6 +467,7 @@ try
 
         // IDE 계획 모드와 IntelliSense 모델(Docs/Design/ProjectFiles.ko.md PJ0). 하위 묶음마다 PASS를 센다.
         await IdePlanTests.RunAsync(request, root, Pass);
+        await RepositoryProjectFilesTests.RunAsync(request, root, repository, Pass);
 
         await WindowsHeaderPairTests.RunAsync(request, root, repository, Pass);
 

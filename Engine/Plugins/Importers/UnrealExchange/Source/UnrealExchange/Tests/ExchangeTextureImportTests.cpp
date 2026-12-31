@@ -1,4 +1,5 @@
 #include "../../../../../../Source/Developer/AssetDatabase/Tests/AssetDatabaseTestSupport.h"
+#include "ExchangeTestProject.h"
 #include "ExchangeTestSupport.h"
 
 #include <AssetCommandlets/AssetEditCommandlet.h>
@@ -8,7 +9,6 @@
 #include <UnrealExchange/ExchangeCommand.h>
 #include <UnrealExchange/ExchangePaths.h>
 #include <UnrealExchange/ExchangeServiceKind.h>
-#include <UnrealExchange/UnrealExchangeImporterSet.h>
 #include <ContentHashing/ContentHasher.h>
 
 // 교환 텍스처 임포트 시험이다(Docs/Design/UnrealExchange 4.6절 7번, 10.6절): 디스크 프로젝트에 합성
@@ -39,12 +39,11 @@ struct Captured {
     String error;
 };
 
-// 텍스처 임포터를 건 명령 문맥이다.
+// 교환 명령의 문맥이다. 임포터는 프로젝트가 켠 플러그인이 올린다.
 struct Tool {
     explicit Tool(Allocator& allocator) noexcept : captured(allocator) {
         assets.allocator = &allocator;
         assets.modules = &test::ProcessModules();
-        assets.importers = {&RegisterUnrealExchangeImporters, &importers};
         unreal.assets = &assets;
         unreal.kinds = {&RegisterExchangeServiceKinds, &kind};
     }
@@ -82,7 +81,6 @@ struct Tool {
         return StringView(captured.error.View()).Contains(text, StringComparison::CaseSensitive);
     }
 
-    UnrealExchangeImporterSet importers;
     ExchangeServiceKind kind;
     commandlet_host::AssetCommandContext assets;
     UnrealExchangeCommandContext unreal;
@@ -159,9 +157,8 @@ struct Scene {
         : allocator(allocator), root(tag), project(allocator) {
         const ContentHash digest = ContentHasher::Hash(Span<const uint8>(PixelBytes));
         digest.ToHex(hex);
-        ready =
-            root.made && project.TryAppendFormat("--project={}", root.Root()) &&
-            WriteText("Scene.rocksproject", "{ \"fileVersion\": 1, \"engineVersion\": \"0.1\" }\n");
+        ready = root.made && project.TryAppendFormat("--project={}", root.Root()) &&
+                WriteText("Scene.rocksproject", exchange_test::ExchangeProjectDescriptor);
     }
 
     bool WriteBytes(StringView relative, Span<const uint8> bytes) noexcept {

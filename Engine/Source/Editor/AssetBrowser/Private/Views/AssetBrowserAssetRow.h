@@ -20,6 +20,7 @@ namespace rocks::editor {
 class AssetBrowserRowHost;
 class AssetPreviewOverlay;
 class AssetThumbnail;
+struct AssetBrowserType;
 
 // 자산 보기 항목이다(Docs/Design/RocksStrata 22.5절 ST8a4 1 — 견본 BrowserAssetRow, UE
 // SAssetTileItem·SAssetListItem). 타일은 [썸네일(52장 — 준비 전은 종류 그림) / 이름 / 형식], 목록은
@@ -85,8 +86,8 @@ private:
     // 썸네일과 종류 그림을 지금 크기로 보인다.
     Result<void> ShowPicture(AssetId asset, ui::VectorImageKey icon, ui::ThemeSlot tint,
                              bool isFolder) noexcept;
-    // 이름과 형식 글의 보임과 이름 툴팁을 지금 크기에 맞춘다.
-    Result<void> SyncCaption(StringView name, bool isFolder) noexcept;
+    // 이름과 형식 글의 보임과 툴팁을 지금 크기에 맞춘다. type은 폴더 카드면 null이다.
+    Result<void> SyncCaption(StringView name, const AssetBrowserType* type) noexcept;
     Result<void> ArrangeTile(const ui::Geometry& geometry) noexcept;
     Result<void> ArrangeListRow(const ui::Geometry& geometry) noexcept;
     Result<void> ArrangeBareRow(const ui::Geometry& geometry) noexcept;
