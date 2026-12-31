@@ -1,5 +1,5 @@
 // 머티리얼 셰이더로 Polyte 삼각형을 그리는 pass가 함께 쓰는 정점 읽기다(Docs/Design/Polyte 5.7.2절과 5.8절).
-// polytePages, polyteVisibleRead, polyteBinStateRead, polyteSections를 선언하는 파라미터 묶음과 MeshPassCommon.rsh를
+// polytePages, polyteAttachments, polyteVisibleRead, polyteBinStateRead, polyteSections를 선언하는 파라미터 묶음과 MeshPassCommon.rsh를
 // 먼저 include한다.
 //
 // 그리기 하나가 목록 하나다: MeshDraw.instanceListOffset이 목록의 줄 번호, MeshDraw.vertexInputRecord가 셰이딩 bin
@@ -11,6 +11,9 @@
 // 변위 머티리얼은 cluster 대신 나눈 작은 삼각형을 그린다(9.4절): instance는 하나이고 정점 셋이 줄의 작은 삼각형 하나다.
 // polyteTessellationRead와 polyteDisplacement를 더 읽는다. pass는 그 clip 위치를 구하는 MESH_PASS_POLYTE_CLIP_POSITION을
 // 먼저 정의할 수 있다(없으면 view의 것). 깊이만 다르면 되므로 w만 쓴다.
+//
+// 그리기 하나에 view 여럿이 섞이는 pass는 둘을 더 정의한다. MESH_PASS_POLYTE_BEGIN(visible)은 머티리얼을 계산하기 전에 cluster의
+// 자리를 주고, MESH_PASS_POLYTE_DISPLACEMENT_IN_VIEW(use)는 줄의 변위 값을 그 view의 값으로 바꾼다.
 #pragma once
 
 #ifndef MESH_PASS_POLYTE_EVERY_SECTION
@@ -18,6 +21,12 @@
 #endif
 #ifndef MESH_PASS_POLYTE_CLIP_POSITION
 #define MESH_PASS_POLYTE_CLIP_POSITION(translated) MeshPassClipPosition(translated)
+#endif
+#ifndef MESH_PASS_POLYTE_BEGIN
+#define MESH_PASS_POLYTE_BEGIN(visible)
+#endif
+#ifndef MESH_PASS_POLYTE_DISPLACEMENT_IN_VIEW
+#define MESH_PASS_POLYTE_DISPLACEMENT_IN_VIEW(use) (use)
 #endif
 #if MATERIAL_USES_DISPLACEMENT && !MESH_PASS_POLYTE_EVERY_SECTION
 #define MESH_PASS_POLYTE_DISPLACED 1
@@ -69,10 +78,13 @@ bool IsMeshPassPolyteSection(uint state, uint bin) {
 #endif
 }
 
-// 앞면이 도는 방향이 반대인가다. 음수 배율과, 곡선이 거울상으로 시작하는 것 가운데 하나만 참일 때다(Renderer 56.5절 —
-// PolyteDeform.rsh의 PolyteIsFlipped와 같다). 변위로 민 삼각형도 같은 규칙이다.
-bool IsMeshPassPolyteFlipped(GpuSceneInstance instance) {
-    const bool negative = (instance.flags & GpuSceneInstanceFlagNegativeDeterminant) != 0u;
+// 앞면이 도는 방향이 반대인가다. 음수 배율, 거울상으로 시작하는 곡선, 거울상으로 놓은 부품 가운데 참인 것이 홀수일 때다
+// (Renderer 56.5절 — PolyteDeform.rsh의 PolyteIsFlipped와 같다). 변위로 민 삼각형도 같은 규칙이다.
+bool IsMeshPassPolyteFlipped(PolyteDrawCluster draw) {
+    const GpuSceneInstance instance = LoadGpuSceneInstance(draw.row);
+    const bool mirrored =
+        PolyteAttachmentIsMirrored(sceneResources_instanceData, polyteAttachments, draw.row, draw.attachment);
+    const bool negative = ((instance.flags & GpuSceneInstanceFlagNegativeDeterminant) != 0u) != mirrored;
     if (StaticMeshBends(instance)) {
         return negative != (SplineMeshFacingSign(LoadSplineMesh(instance, false)) < 0.0);
     }
@@ -118,7 +130,8 @@ VertexInputVaryings MeshPassPolyteDisplacedVertex(MeshPassPolyteAttributes attri
     const float3 base = PolytePatchMix(vertices[0].translatedWorldPosition, vertices[1].translatedWorldPosition,
                                        vertices[2].translatedWorldPosition, weights);
     vertex.position = MeshPassClipPosition(base);
-    const PolyteDisplacementUse use = LoadPolyteDisplacement(MeshDraw.instanceListOffset);
+    const PolyteDisplacementUse use =
+        MESH_PASS_POLYTE_DISPLACEMENT_IN_VIEW(LoadPolyteDisplacement(MeshDraw.instanceListOffset));
     const float scale =
         sqrt(max(dot(toWorld[0], toWorld[0]), max(dot(toWorld[1], toWorld[1]), dot(toWorld[2], toWorld[2]))));
     precise const float4 clip = MESH_PASS_POLYTE_CLIP_POSITION(base);
@@ -150,12 +163,14 @@ MeshPassPolyteCorner LoadMeshPassPolyteCorner(uint vertexId, uint instanceId) {
                         (micro >> PolyteMicroPatchShift) * PolytePatchWords) * 4u;
     const uint4 patch = polyteTessellationRead.Load4(place);
     const uint3 factors = UnpackPolytePatchFactors(polyteTessellationRead.Load(place + 16u));
-    const PolyteDrawCluster draw = LoadPolyteDrawCluster((patch.x >> PolyteVisibilityTriangleBits) - 1u);
+    const uint visible = (patch.x >> PolyteVisibilityTriangleBits) - 1u;
+    MESH_PASS_POLYTE_BEGIN(visible);
+    const PolyteDrawCluster draw = LoadPolyteDrawCluster(visible);
     const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
     const uint index = patch.x & PolyteVisibilityTriangleMask;
     const uint section = LoadPolyteSection(polytePages, cluster, index);
     const uint state = MeshPassPolyteSectionState(draw.row, section);
-    const bool flipped = IsMeshPassPolyteFlipped(LoadGpuSceneInstance(draw.row));
+    const bool flipped = IsMeshPassPolyteFlipped(draw);
     const float3 weights = PolytePatchWeights(PolyteMicroCorner(
         patch.yzw, factors, PolytePatchCount(factors), micro & PolyteMicroTriangleMask, vertexId % 3u));
     MeshPassPolyteCorner result = (MeshPassPolyteCorner)0;
@@ -187,6 +202,7 @@ uint LoadMeshPassPolyteListItem(uint instanceId) {
 MeshPassPolyteCorner LoadMeshPassPolyteCorner(uint vertexId, uint instanceId) {
     const uint bin = MeshDraw.vertexInputRecord;
     const uint visible = LoadMeshPassPolyteListItem(instanceId);
+    MESH_PASS_POLYTE_BEGIN(visible);
     const PolyteDrawCluster draw = LoadPolyteDrawCluster(visible);
     const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
     const uint index = vertexId / 3u;
@@ -195,7 +211,7 @@ MeshPassPolyteCorner LoadMeshPassPolyteCorner(uint vertexId, uint instanceId) {
         const uint section = LoadPolyteSection(polytePages, cluster, index);
         const uint state = MeshPassPolyteSectionState(draw.row, section);
         if (IsMeshPassPolyteSection(state, bin)) {
-            const bool flipped = IsMeshPassPolyteFlipped(LoadGpuSceneInstance(draw.row));
+            const bool flipped = IsMeshPassPolyteFlipped(draw);
             result.visible = true;
             result.row = draw.row;
             result.section = section;

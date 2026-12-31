@@ -519,6 +519,8 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumePortDefaultUnused));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::HardDependencyBudgetExceeded));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::EmptyMesh));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PolyteAssemblyPart));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PolyteFallbackLimited));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::UnknownMaskColors));
     CHECK(StringView(AssetDiagnosticName(AssetDiagnosticCode::UnknownMaskColors)) ==
           "UnknownMaskColors");

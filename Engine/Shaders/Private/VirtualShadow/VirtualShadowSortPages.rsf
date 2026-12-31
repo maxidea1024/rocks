@@ -1,0 +1,36 @@
+// 페이지를 비었음, 뺏어도 됨, 씀의 차례로 늘어놓는다(엔진 셰이더 타입 VirtualShadowSortPagesCompute —
+// Docs/Design/VirtualShadows 3.5절). 무리 안에서는 지난 차례를 지킨다.
+#include "/Engine/Private/VirtualShadow/VirtualShadowPages.rsh"
+
+#define GROUP_OPERATION_THREADS 128
+#include "/Engine/Private/Common/WaveOperations.rsh"
+
+[numthreads(128, 1, 1)]
+void VirtualShadowSortPagesCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint pageCount = VirtualShadowPages.virtualShadowPool.x;
+    const uint groups = DivideAndRoundUp(pageCount, 128u);
+    const uint index = groupId.x * 128u + groupIndex;
+    uint page = index;
+    uint group = 0u;
+    uint counted = 0u;
+    if (index < pageCount) {
+        if ((VirtualShadowPages.virtualShadowFrame.w & VirtualShadowRunReset) == 0u) {
+            const uint head = virtualShadowPreviousOrder.Load(VirtualShadowOrderHead * 4u);
+            page = virtualShadowPreviousOrder.Load((VirtualShadowOrderPages + (head + index) % pageCount) * 4u);
+        }
+
+        group = (LoadVirtualShadowRecord(page).state & VirtualShadowGroupMask) >> VirtualShadowGroupShift;
+        counted = 1u << (8u * group);
+    }
+
+    const uint before = GroupPrefixSumUint(counted, groupIndex);
+    if (index < pageCount) {
+        const uint place = virtualShadowOffsets[group * groups + groupId.x] + ((before >> (8u * group)) & 0xFFu);
+        virtualShadowOrder.Store((VirtualShadowOrderPages + place) * 4u, page);
+    }
+
+    if (index == 0u) {
+        virtualShadowState.Store(VirtualShadowStateFree * 4u,
+                                 virtualShadowOffsets[VirtualShadowGroupUsed * groups]);
+    }
+}

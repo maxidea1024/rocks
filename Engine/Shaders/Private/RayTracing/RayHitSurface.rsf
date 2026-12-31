@@ -380,9 +380,14 @@ RaySurface EvaluateRayHit(uint4 source, RayHitRecord hit, uint slot, uint seed, 
     const float2 stepY = RayConeNeighbor(plane, geometryNormal, hit.direction, up * hit.coneWidth);
     // 화면 자리는 광선 번호에서 만든다. 자리로 흩뿌리는 노드가 광선마다 다른 값을 받는다.
     const float2 place = float2(float(slot & 1023u), float(slot >> 10u));
-    MaterialNeighborX = RayHitInputs(RayMaterialVaryings(corners, center + stepX, place + float2(1.0, 0.0)), 1u, hit);
-    MaterialNeighborY = RayHitInputs(RayMaterialVaryings(corners, center + stepY, place + float2(0.0, 1.0)), 2u, hit);
-    MaterialInputs inputs = RayHitInputs(RayMaterialVaryings(corners, center, place), 0u, hit);
+    RayMaterialPlaces places;
+    places.here = RayMaterialVaryings(corners, center, place);
+    places.right = RayMaterialVaryings(corners, center + stepX, place + float2(1.0, 0.0));
+    places.below = RayMaterialVaryings(corners, center + stepY, place + float2(0.0, 1.0));
+    PrepareRayMaterialPlaces(places);
+    MaterialNeighborX = RayHitInputs(places.right, 1u, hit);
+    MaterialNeighborY = RayHitInputs(places.below, 2u, hit);
+    MaterialInputs inputs = RayHitInputs(places.here, 0u, hit);
     FinishRayMaterialInputs(inputs);
 
     RaySurface surface = (RaySurface)0;

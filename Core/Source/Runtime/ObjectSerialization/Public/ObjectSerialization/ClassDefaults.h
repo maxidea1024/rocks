@@ -19,6 +19,11 @@ namespace rocks {
 
 class TypeRegistry;
 
+// 지문이 넣는 레코드 형식 버전이다. 레코드 형식을 바꾸면 올린다(모든 지문이 바뀐다). 기본값
+// 레코드에는 묶음 배열이 없으므로 그래프 버전 4와 무관하다(Docs/Design/PackedStructArray.ko.md
+// 3.3절).
+inline constexpr uint32 ClassDefaultsFormatVersion = 3;
+
 // 레코드 경로 조회 결과다: 그 값의 wire와 payload(레코드 byte 안 — 레코드를 지키는 lease 수명 동안
 // 유효).
 struct DefaultPayload {
@@ -31,7 +36,7 @@ struct DefaultPayload {
 // — FieldEncodeContext::RawSource), 두 editor 인코딩이 같은지 본 뒤 첫 인스턴스를 cooked 정책으로
 // 한 번 더 인코딩하고 지문을 계산해 게시한다(TypeLease::ResolveClassDefaults — 생성 잠금 안 한 번,
 // TypeRegistry allocator로 복사). ObjectRegistry를 받지 않으므로 어느 스레드에서나 부를 수 있다.
-// 지문 = SHA-256("RocksClassDefaults" ‖ 구성 byte ‖ ObjectGraphFormatVersion(u32 LE) ‖ 레코드
+// 지문 = SHA-256("RocksClassDefaults" ‖ 구성 byte ‖ ClassDefaultsFormatVersion(u32 LE) ‖ 레코드
 // byte). 레코드의 강한·weak 참조는 null만이고(아니면 NonNullReference), non-null Soft 참조는
 // ClassDefaults::SoftReferences 목록에 담는다. Name은 None만, ClassRef는 TypeRegistry::Acquire로
 // 판정한다.

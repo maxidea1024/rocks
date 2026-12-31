@@ -2,6 +2,7 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Hash/Crc32.h>
+#include <Graphics/EmptyPass.h>
 #include <Graphics/PacedFrameGate.h>
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
@@ -1304,7 +1305,7 @@ Result<CommandContext*> RecordingDevice::BeginPass(const PassDesc& pass) noexcep
             return Result<CommandContext*>::Failure(ErrorCode::Unsupported);
         }
 
-        if (pass.colorCount != 0 || !pass.depth.texture.IsNull()) {
+        if (pass.colorCount != 0 || !pass.depth.texture.IsNull() || !pass.emptyExtent.IsZero()) {
             return Result<CommandContext*>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -1315,6 +1316,17 @@ Result<CommandContext*> RecordingDevice::BeginPass(const PassDesc& pass) noexcep
         Record(Op::BeginCompute);
         return Result<CommandContext*>::Success(this);
     }
+
+    // 렌더 타깃 없는 패스의 규칙은 실제 장치와 같은 함수로 본다.
+    const char* emptyDetail = nullptr;
+    if (auto empty = graphics::CheckEmptyPass(caps_.limits, pass.emptyExtent,
+                                              pass.colorCount != 0 || !pass.depth.texture.IsNull(),
+                                              emptyDetail);
+        !empty) {
+        return Result<CommandContext*>::Failure(empty.Error());
+    }
+
+    emptyExtent_ = pass.emptyExtent;
 
     // attachment는 살아 있는 텍스처여야 한다(attachment 없는 패스는 compute·복사 기록이다).
     for (uint32 index = 0; index < pass.colorCount; ++index) {
@@ -1902,7 +1914,8 @@ Result<void> RecordingDevice::CopyBuffer(BufferHandle destination, uint64 destin
     (void)source;
     (void)sourceOffset;
     (void)size;
-    return Result<void>::Failure(ErrorCode::Unsupported);
+    return acceptsBufferCommands_ ? Result<void>::Success()
+                                  : Result<void>::Failure(ErrorCode::Unsupported);
 }
 
 Result<void> RecordingDevice::BuildBottomLevels(Span<const BottomLevelBuild> builds) noexcept {
@@ -1999,7 +2012,8 @@ Result<void> RecordingDevice::ClearWritableBufferView(BufferViewHandle view,
                                                       uint32 value) noexcept {
     (void)view;
     (void)value;
-    return Result<void>::Failure(ErrorCode::Unsupported);
+    return acceptsBufferCommands_ ? Result<void>::Success()
+                                  : Result<void>::Failure(ErrorCode::Unsupported);
 }
 
 void RecordingDevice::Retire(BufferHandle buffer) noexcept {

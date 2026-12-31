@@ -5,6 +5,7 @@
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Error.h>
 #include <Core/Text/String.h>
+#include <EditorBackend/AssetEditing/AssetOperationReport.h>
 
 namespace rocks::editor {
 
@@ -12,7 +13,7 @@ namespace rocks::editor {
 // 또는 대상 논리 경로(재임포트), detail은 덧붙일 경로(LeftInTrash의 휴지통 경로 — 비면 없음)다.
 struct AssetBrowserImportFailure {
     explicit AssetBrowserImportFailure(Allocator& allocator) noexcept
-        : source(allocator), detail(allocator) {
+        : source(allocator), detail(allocator), missingImporter(allocator) {
     }
 
     AssetBrowserImportFailure(AssetBrowserImportFailure&&) noexcept = default;
@@ -23,6 +24,8 @@ struct AssetBrowserImportFailure {
     ErrorCode error = ErrorCode::None;
     AssetDiagnosticCode diagnostic{};
     String detail;
+    // reason이 MissingImporter일 때의 까닭이다.
+    MissingImporter missingImporter;
 };
 
 } // namespace rocks::editor

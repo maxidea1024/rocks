@@ -1847,8 +1847,15 @@ Result<void> Collector::CompareUnit(Span<const Guid> unit) noexcept {
     // 명시 단위는 원형과 같아도 기록한다(13.8.1절 — key 단위 필드는 명시 key로만).
     const bool keyed = unit.Size() == 1 && IsPrefabKeyField(field);
     const bool forced = !keyed && explicitUnits_ != nullptr && MarkExplicit(unit);
-    if (known && archetype.wireType == instance.wireType &&
-        prefab_editor_detail::OverrideSameBytes(archetype.payload, instance.payload)) {
+    // 원형은 저장된 본문이라 배열이 묶음일 수 있고 인스턴스는 늘 태그형이다.
+    auto same = known ? SameWireValue(allocator_, archetype.wireType, archetype.payload,
+                                      instance.wireType, instance.payload)
+                      : Result<bool>::Success(false);
+    if (!same) {
+        return Result<void>::Failure(same.Error());
+    }
+
+    if (same.Value()) {
         return forced ? AddValue(unit, instance) : Result<void>::Success();
     }
 
@@ -1985,7 +1992,14 @@ Result<void> Collector::CompareKeys(Span<const Guid> unit, const FieldSchema& fi
         } else {
             const KeyedEntry& current = now.entries[left++];
             const KeyedEntry& old = before.entries[right++];
-            if (!set && !prefab_editor_detail::OverrideSameBytes(current.value, old.value)) {
+            auto same = set ? Result<bool>::Success(true)
+                            : SameWireValue(allocator_, now.valueWire, current.value,
+                                            before.valueWire, old.value);
+            if (!same) {
+                return Result<void>::Failure(same.Error());
+            }
+
+            if (!same.Value()) {
                 if (auto added =
                         AddKey(unit, keyKind, current.key, false, valueWire, current.value);
                     !added) {

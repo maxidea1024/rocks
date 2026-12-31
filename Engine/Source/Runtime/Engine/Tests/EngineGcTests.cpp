@@ -2,6 +2,8 @@
 
 #include <Core/Memory/SystemAllocator.h>
 #include <Engine/Engine.h>
+#include <Task/WorkerScheduler.h>
+#include <TestSupport/NFailAllocator.h>
 #include <World/Actor.generated.h>
 
 // 엔진이 소유하는 GC scheduler와 전체 수집 요청의 시험이다(GC 설계 17.4절 —
@@ -80,6 +82,40 @@ TEST(Engine_GcWorkersZeroMeansSerialMarking) {
         auto created = engine.CreateWorld(desc);
         REQUIRE(created);
         CHECK(created.Value()->GcScheduler() == nullptr);
+        REQUIRE(engine.Shutdown());
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 엔진의 scheduler는 worker마다 기록 넷을 잡아 두고 다시 쓴다. 프레임마다 나누는 쪽(GC 표식,
+// 네트워크 송신)이 그때마다 할당하지 않게 한다.
+TEST(Engine_GcSchedulerReusesItsRecords) {
+    constexpr uint32 Workers = 2;
+    SystemAllocator allocator;
+    {
+        test::NFailAllocator counted(allocator);
+        EngineConfig config;
+        config.modules = &test::ProcessModules();
+        config.gcWorkers = Workers;
+        Engine engine(counted);
+        REQUIRE(engine.Initialize(config));
+        REQUIRE(engine.GcScheduler() != nullptr);
+        for (uint32 round = 0; round < 3; ++round) {
+            WorkerTaskEvent events[Workers * 4];
+            const uint64 before = counted.Attempts();
+            for (WorkerTaskEvent& event : events) {
+                auto made = engine.GcScheduler()->TryCreateEvent();
+                REQUIRE(made);
+                event = Move(made.Value());
+            }
+
+            CHECK(counted.Attempts() == before);
+            for (WorkerTaskEvent& event : events) {
+                CHECK(event.TryTrigger());
+            }
+        }
+
         REQUIRE(engine.Shutdown());
     }
 

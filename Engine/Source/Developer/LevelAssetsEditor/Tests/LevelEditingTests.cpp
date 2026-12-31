@@ -16,6 +16,7 @@
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <LevelAssetsEditor/TryoutLevelCopy.h>
 #include <Object/ConstructionContext.h>
+#include <ObjectSerialization/ObjectGraph.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
 #include <World/SceneComponent.generated.h>
@@ -26,6 +27,7 @@
 #include <WorldTestFixtures/DuplicateTextFixture.generated.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
 #include <WorldTestFixtures/PrefabFixture.generated.h>
+#include <WorldTestFixtures/PrefabOverrideFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 #include <string.h>
@@ -1009,6 +1011,107 @@ TEST(LevelEditing_ReissueChosenTextIds) {
     CHECK(rejected.bytes.IsEmpty());
     // 원본 대표 칸은 그대로다.
     CHECK(asset->body == originalBody);
+}
+
+// 묶음 전에 저장한 본문(숫자 struct 배열이 태그형 — Docs/Design/PackedStructArray.ko.md 6.2절)의
+// 재발급은 태그형을 지킨다. 고른 id가 본문에 없으면 형식이 옛것이라는 까닭만으로 다시 쓰지 않는다.
+TEST(LevelEditing_ReissueKeepsTheArrayFormOfOldBodies) {
+    using world_fixture::DuplicateTextActor;
+    using world_fixture::PrefabOverrideActor;
+    using world_fixture::PrefabOverridePoint;
+    constexpr uint64 OldBodyId = 5409;
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterWorldTypes(env.modules));
+    REQUIRE(RegisterLevelAssetsTypes(env.modules));
+    REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(env.modules));
+    TempProject root("level-reissue-old-body");
+    REQUIRE(root.made);
+    Project project(env.allocator, root.Root());
+    REQUIRE(project.ready && project.Rebuild());
+    AssetTypeHookTable hooks(env.allocator, env.types);
+    auto registration = RegisterLevelAssetHooks(hooks);
+    REQUIRE(registration);
+    EditorPackageSetConfig config = Config(env, project);
+    config.hooks = &hooks;
+    EditorPackageSet set(env.allocator, config);
+    REQUIRE(set.Initialize());
+    AssetDatabaseLock lock;
+    REQUIRE(lock.Acquire(project.layout, 0));
+    auto path = ParseLogicalPath(env.allocator, "/Game/Maps/ReissueOldBody");
+    REQUIRE(path);
+    REQUIRE(NewLevelAsset(env.allocator, set, env.types, path.Value(), FixedId(OldBodyId)));
+    LevelBodyEncodeResult tagged(env.allocator);
+    {
+        UniquePtr<World> world = MakeEditorWorld(env, 8);
+        REQUIRE(world.Get() != nullptr);
+        auto opened = OpenLevel(env.allocator, set, *world, FixedId(OldBodyId));
+        REQUIRE(opened);
+        SpawnParams params;
+        params.level = opened.Value().level;
+        auto text = world->SpawnActor<DuplicateTextActor>(params);
+        auto points = world->SpawnActor<PrefabOverrideActor>(params);
+        REQUIRE(text && points);
+        REQUIRE(
+            world->With<DuplicateTextActor>(text.Value(), [&](DuplicateTextActor& value) noexcept {
+                value.title = MakeTestText(TitleTextId, "Title");
+            }));
+        auto filled = world->With<PrefabOverrideActor>(
+            points.Value(), [](PrefabOverrideActor& value) noexcept {
+                return value.points.TryPushBack(PrefabOverridePoint{1, 2}).IsOk() &&
+                       value.points.TryPushBack(PrefabOverridePoint{3, 4}).IsOk();
+            });
+        REQUIRE(filled && filled.Value());
+        REQUIRE(
+            SaveLevel(env.allocator, set, lock, *world, opened.Value().level, FixedId(OldBodyId)));
+        REQUIRE(EncodeLevelBody(env.allocator, world->Objects(), env.types, world->Access(),
+                                opened.Value().level, LevelSaveConfig::Editor, tagged, {}, nullptr,
+                                {}, false));
+        REQUIRE(world->Shutdown());
+    }
+
+    ObjectRegistry& registry = set.Registry();
+    const ObjectAccessContext access = set.Access();
+    auto package = set.Open(FixedId(OldBodyId));
+    REQUIRE(package);
+    auto representative = registry.FindChild(access, package.Value(), StringView());
+    REQUIRE(representative);
+    LevelAsset* asset = Pointer<LevelAsset>(registry, representative.Value());
+    REQUIRE(asset != nullptr);
+    const EditorPackageInfo* info = set.Find(FixedId(OldBodyId));
+    REQUIRE(info != nullptr && info->store != nullptr);
+    {
+        auto saved = info->store->ReadBulk(asset->body);
+        REQUIRE(saved);
+        auto version = ReadGraphFormatVersion(saved.Value());
+        REQUIRE(version);
+        CHECK(version.Value() == PackedObjectGraphFormatVersion);
+    }
+
+    auto old = ReadGraphFormatVersion(tagged.bytes.View());
+    REQUIRE(old);
+    CHECK(old.Value() == ObjectGraphFormatVersion);
+    auto staged = set.StageBulk(FixedId(OldBodyId), Move(tagged.bytes));
+    REQUIRE(staged);
+    asset->body = staged.Value();
+    auto type = registry.AcquireType(access, representative.Value());
+    REQUIRE(type);
+    const TypeId levelType = type.Value().Id();
+
+    const Guid missing[] = {TextId{0x7e57, 9}};
+    CaptureDuplicate none(env.allocator, *info->store);
+    REQUIRE(hooks.PrepareTextReissue(registry, access, representative.Value(), levelType,
+                                     FixedId(OldBodyId), Span<const Guid>(missing), none));
+    CHECK(none.bytes.IsEmpty());
+
+    const Guid chosen[] = {TitleTextId};
+    CaptureDuplicate changed(env.allocator, *info->store);
+    REQUIRE(hooks.PrepareTextReissue(registry, access, representative.Value(), levelType,
+                                     FixedId(OldBodyId), Span<const Guid>(chosen), changed));
+    REQUIRE(!changed.bytes.IsEmpty());
+    auto version = ReadGraphFormatVersion(changed.bytes.View());
+    REQUIRE(version);
+    CHECK(version.Value() == ObjectGraphFormatVersion);
 }
 
 namespace {

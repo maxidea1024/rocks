@@ -485,7 +485,7 @@ hb_blob_t::try_make_writable ()
     return true;
 
 
-  DEBUG_MSG_FUNC (BLOB, this, "current data is -> %p\n", this->data);
+  DEBUG_MSG_FUNC (BLOB, this, "current data is -> %p\n", (const void *) this->data);
 
   char *new_data;
 
@@ -493,7 +493,7 @@ hb_blob_t::try_make_writable ()
   if (unlikely (!new_data))
     return false;
 
-  DEBUG_MSG_FUNC (BLOB, this, "dupped successfully -> %p\n", this->data);
+  DEBUG_MSG_FUNC (BLOB, this, "dupped successfully -> %p\n", (const void *) this->data);
 
   hb_memcpy (new_data, this->data, this->length);
   this->destroy_user_data ();

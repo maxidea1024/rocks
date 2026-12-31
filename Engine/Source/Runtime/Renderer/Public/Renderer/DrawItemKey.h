@@ -94,10 +94,16 @@ enum class MeshPass : uint8 {
     // 행에 항목이 없는 그리기 전용 pass다. 페이지마다 물체와 LOD를 따로 골라
     // (AppendRuntimeVirtualTextureDraws) RuntimeVirtualTextureVertex·RuntimeVirtualTexturePixel로
     // 그린다.
-    RuntimeVirtualTexture = 25
+    RuntimeVirtualTexture = 25,
+    // 가상 그림자의 풀(Docs/Design/VirtualShadows 8.1절, UE EMeshPass::VSMShadowDepth)이다. 행에
+    // 항목이 없는 그리기 전용 pass다. ShadowDepth 항목을 광원과 페이지 단계마다 고른
+    // 것(VirtualShadowMeshDraws)을 VirtualShadowDepthVertex·VirtualShadowDepthPixel로 그린다.
+    VirtualShadowDepth = 26,
+    // 같은 풀에 ShadowMaterial 항목을 그 머티리얼의 그림자 셰이더로 그린다. 역시 그리기 전용이다.
+    VirtualShadowMaterial = 27
 };
 
-inline constexpr uint32 MeshPassCount = 26;
+inline constexpr uint32 MeshPassCount = 28;
 
 struct DrawItemKey {
     MeshPass pass = MeshPass::PositionDepth;

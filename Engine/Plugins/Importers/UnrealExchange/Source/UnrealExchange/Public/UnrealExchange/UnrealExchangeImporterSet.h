@@ -25,10 +25,11 @@
 // 교환 A2f 임포터 묶음이다(Docs/Design/UnrealExchange 4.6절 1번 텍스처 다섯, 5.5절 10번 정적
 // 메시, 6.4절 8번 스켈레톤·스킨 메시, 7.2절 7번 애니메이션 클립, 8.7절 머티리얼, 19.2절 물리 재질,
 // 22.2절 물리 에셋, 24.2절 지형 grass 종류, 21.3절 스칼라 커브, 21.6절 AnimMontage, 23.6절 Blend
-// Space, 25.6절 IK rig, 26.6절 리타기터, 28.4절 Control Rig). 호스트가 명령 동안 쥐고 임포터 테이블
-// 등록 hook(AssetImporterSetup 모양)에 넘긴다.
+// Space, 25.6절 IK rig, 26.6절 리타기터, 28.4절 Control Rig). UnrealExchange 모듈이 하나를 갖고
+// AssetImporterSetRegistry에 올린다. 그래서 프로젝트가 플러그인을 켜면 세션의 임포터 표에 든다. 표
+// 하나에 묶음을 두 번 등록할 수 없으므로 플러그인을 켠 세션에 직접 등록하지 않는다.
 //
-// 사용 예(제품 임포터 묶음):
+// 사용 예(세션 없이 표 하나에 등록할 때):
 //   UnrealExchangeImporterSet unrealImporters;
 //   auto registered = RegisterUnrealExchangeImporters(&unrealImporters, table, tokens);
 namespace rocks {

@@ -30,6 +30,9 @@ class ConfigContext;
 
 namespace rocks::editor {
 
+// 인자를 잘못 준 종료 코드다(호스트와 셸이 같은 값을 쓴다).
+inline constexpr int32 ShellInvalidArgumentsExitCode = 2;
+
 // 프로젝트를 열지 못한 종료 코드다(Docs/Design/RocksStrata 22.2절 STD43 — 호스트가 위치 인자를 풀지
 // 못할 때와 셸이 세션을 열지 못할 때 같은 값을 쓴다).
 inline constexpr int32 ShellProjectOpenFailedExitCode = 12;
@@ -116,6 +119,22 @@ struct EditorShellArgs {
     // 프로그램을 읽고 파일은 바꾸지 않는다. 프로젝트 인자 없는 self-test에서만 쓴다. RunShell이
     // 끝날 때까지 산다.
     StringView selfTestScripts{};
+    // self-test 가운데 돌 검사다(Docs/Design/RocksStrata 16.15절). selfTest와 함께만 쓰고 홈 창
+    // self-test와는 쓰지 않는다. 쉼표로 나눈 이름이며 끝의 *는 앞이 같은 것 모두다. only가 비면
+    // 전부다. RunShell이 끝날 때까지 산다.
+    //
+    // 사용 예: `--self-test --self-test-only=Tryout,NewAsset.*
+    // --self-test-skip=NewAsset.StaticMesh`
+    StringView selfTestOnly{};
+    StringView selfTestSkip{};
+    // 고른 검사를 나눈 몫이다(`--self-test-part=2/3` — 셋으로 나눈 둘째). 몫을 모두 돌리면 빠지는
+    // 검사가 없다. 비면 나누지 않는다.
+    StringView selfTestPart{};
+    // 참이면 고른 검사의 이름과 걸리는 시간만 로그로 알리고 끝낸다. 장치와 창을 만들지 않는다.
+    bool selfTestList = false;
+    // self-test 프로젝트와 캡처를 둘 폴더다(현재 폴더 기준). 비면 Saved/RocksStrata다. 여러
+    // self-test를 함께 돌릴 때 저마다 다른 폴더를 준다. 앞 실행의 프로젝트를 지우고 새로 만든다.
+    StringView selfTestFolder{};
     // 시작 때 열 레벨의 논리 경로다(`--level=/Game/Maps/Arena` — Docs/Design/RocksStrata 38장
     // STD204, UE 명령줄 맵 토큰). Load Level at Startup 설정보다 먼저 본다. 비면 설정을 따른다.
     // 사람 없는 실행·엔진 전용·게임 모듈을 붙이지 못한 실행은 Warning과 함께 무시한다. RunShell이

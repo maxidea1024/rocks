@@ -91,14 +91,16 @@ internal static class DependencyTests
             "an include outside the header directories must be tracked by the dependency record");
         pass("a header edit recompiles only the translation units that opened it, including an include outside the header directories");
 
-        // __has_include 반례: 없던 헤더가 생기면 이름 목록이 바뀌어 그 디렉터리를 보는 TU가 다시 컴파일되고 결과가 바뀐다.
+        // __has_include 반례: 없던 헤더가 생기면 이름 목록이 바뀌어 그 디렉터리를 보는 TU가 다시 컴파일되고 결과가 바뀐다. 정밀 include 검증
+        // (Docs/Design/BuildReuse 10장)을 켜면 그 이름을 묻는 TU만 다시 컴파일한다.
+        string[] consumers = NativeIncludeChecks.FromEnvironment() == NativeIncludeCheck.On ? [betaId] : [.. new[] { alphaId, betaId }.Order(StringComparer.Ordinal)];
         string optional = Write("include second/optional.h", "#pragma once\n#define OPTIONAL_VALUE 30\n");
         NativeBuildResult withOptional = await Build();
-        Check(Compiled(withOptional).SequenceEqual(new[] { alphaId, betaId }.Order(StringComparer.Ordinal)) && (await Run(withOptional)) is 92 or -1,
+        Check(Compiled(withOptional).SequenceEqual(consumers) && (await Run(withOptional)) is 92 or -1,
             "a new header must rebuild the consumers of that include directory (__has_include)");
         File.Delete(optional);
         NativeBuildResult withoutOptional = await Build();
-        Check(Compiled(withoutOptional).Length == 2 && (await Run(withoutOptional)) is 62 or -1, "a deleted header must rebuild its consumers");
+        Check(Compiled(withoutOptional).SequenceEqual(consumers) && (await Run(withoutOptional)) is 62 or -1, "a deleted header must rebuild its consumers");
         // 새 shadow header: 앞선 include 디렉터리에 같은 철자가 생기면 다시 빌드되어 그 헤더를 쓴다.
         string shadow = Write("include first/alpha.h", "#pragma once\ninline int Alpha() noexcept { return 3; }\n");
         NativeBuildResult shadowed = await Build();

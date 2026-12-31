@@ -29,6 +29,8 @@ constexpr uint32 PolyteMaxSceneNodes =
 constexpr uint32 PolyteMaxRequests = polyte_layout::PolyteNodeRequestMask + 1u;
 constexpr uint32 PolyteMaxGroupPages =
     NumericLimits<uint32>::Max() >> polyte_layout::PolyteNodeRequestCountShift;
+// GPU Scene 항목이 표의 자리를 float로 갖는다. 이보다 큰 정수는 그대로 적히지 않는다.
+constexpr uint32 PolyteMaxAttachmentElements = 1u << 24u;
 // 화질을 낮춘 채로 이만큼의 요청이 이어지면 한 번 알린다(60 Hz에서 10초).
 constexpr uint32 PolyteReducedReportUpdates = 600;
 
@@ -42,6 +44,10 @@ static_assert(polyte_layout::PolyteRootPageWords / polyte_layout::PolyteClusterW
 uint32 NodePlacesOf(const PolyteTableCounts& counts) noexcept {
     return counts.nodes +
            (counts.nodeBoneWords + PolyteHierarchyNodeWords - 1) / PolyteHierarchyNodeWords;
+}
+
+uint32 AttachmentElementsOf(Span<const uint32> words) noexcept {
+    return static_cast<uint32>(words.Size() / PolyteAttachmentRowWords);
 }
 
 uint32 PolytePlace(uint32 unit, uint32 cluster) noexcept {
@@ -90,6 +96,8 @@ struct PolytePageStreaming::Mesh {
     uint32 format = 0;
     bool voxels = false;
     uint32 firstNode = 0;
+    // 붙임 표의 첫 원소다. 표가 비었으면 뜻이 없다.
+    uint32 firstAttachmentElement = 0;
     // 0번 page의 요청 번호다.
     uint32 firstRequest = 0;
     uint32 meshIndex = 0;
@@ -121,10 +129,11 @@ struct PolytePageStreaming::Read {
 PolytePageStreaming::PolytePageStreaming(Allocator& allocator) noexcept
     : allocator_(&allocator), pages_(allocator), meshes_(allocator), freeRows_(allocator),
       rowOfMesh_(allocator), reads_(allocator), nodeRanges_(allocator, PolyteMaxSceneNodes),
-      requestRanges_(allocator, PolyteMaxRequests), hierarchy_(allocator), leaves_(allocator),
-      meshRows_(allocator), dirtyNodes_(allocator), dirtyLeaves_(allocator),
-      dirtyMeshes_(allocator), uploads_(allocator), uploadData_(allocator), wanted_(allocator),
-      victims_(allocator) {
+      requestRanges_(allocator, PolyteMaxRequests),
+      attachmentRanges_(allocator, PolyteMaxAttachmentElements), hierarchy_(allocator),
+      leaves_(allocator), meshRows_(allocator), attachments_(allocator), dirtyNodes_(allocator),
+      dirtyLeaves_(allocator), dirtyMeshes_(allocator), dirtyAttachments_(allocator),
+      uploads_(allocator), uploadData_(allocator), wanted_(allocator), victims_(allocator) {
 }
 
 PolytePageStreaming::~PolytePageStreaming() noexcept {
@@ -267,6 +276,12 @@ Result<void> PolytePageStreaming::Track(uint32 meshIndex,
         return Result<void>::Failure(requests.Error());
     }
 
+    if (auto placed = PlaceAttachments(mesh); !placed) {
+        nodeRanges_.Free(nodes.Value(), nodePlaces);
+        requestRanges_.Free(requests.Value(), counts.pages);
+        return placed;
+    }
+
     using namespace polyte_layout;
     mesh.fallbackError = desc.fallbackError;
     mesh.format = (static_cast<uint32>(desc.positionPrecision) + PolytePrecisionBias) |
@@ -299,12 +314,13 @@ Result<void> PolytePageStreaming::Track(uint32 meshIndex,
             // 안쪽 칸이 가리키는 번호를 메시 안 번호에서 표 전체의 번호로 바꾼다.
             uint32* info = words + PolyteNodeChildInfo + usize{child} * PolyteNodeChildInfoWords;
             info[2] += info[2] != 0 ? firstBoneWord : 0u;
-            if ((info[1] & PolyteNodeInterior) != 0) {
+            const bool gate = (info[1] & PolyteNodeGate) != 0;
+            if ((info[1] & PolyteNodeInterior) != 0 && !gate) {
                 words[PolyteNodeBoxExtent + child * 4 + 3] += mesh.firstNode;
                 continue;
             }
 
-            // 잎 칸의 page 범위는 요청 번호의 범위로 바꾼다.
+            // 잎과 문의 page 범위는 요청 번호의 범위로 바꾼다.
             const uint32 first = info[0] & PolyteNodePageMask;
             const uint32 count = info[0] >> PolyteNodePageCountShift;
             const bool streamed = first + count > counts.rootPages;
@@ -334,6 +350,46 @@ Result<void> PolytePageStreaming::Track(uint32 meshIndex,
     return Result<void>::Success();
 }
 
+Result<void> PolytePageStreaming::PlaceAttachments(Mesh& mesh) noexcept {
+    const Span<const uint32> words = mesh.tables.AttachmentWords();
+    const uint32 elements = AttachmentElementsOf(words);
+    if (elements == 0) {
+        return Result<void>::Success();
+    }
+
+    if (auto reserved = dirtyAttachments_.Reserve(elements); !reserved) {
+        return reserved;
+    }
+
+    auto first = attachmentRanges_.Allocate(elements);
+    if (!first) {
+        return Result<void>::Failure(first.Error());
+    }
+
+    if (attachments_.Size() < attachmentRanges_.Size()) {
+        if (auto grown = attachments_.TryResize(attachmentRanges_.Size()); !grown) {
+            attachmentRanges_.Free(first.Value(), elements);
+            return grown;
+        }
+    }
+
+    mesh.firstAttachmentElement = first.Value();
+    platform::MemoryCopy(attachments_.Data() + mesh.firstAttachmentElement, words.Data(),
+                         words.Size() * sizeof(uint32));
+    for (uint32 element = 0; element < elements; ++element) {
+        (void)dirtyAttachments_.Mark(mesh.firstAttachmentElement + element);
+    }
+
+    return Result<void>::Success();
+}
+
+void PolytePageStreaming::FreeAttachments(const Mesh& mesh) noexcept {
+    const uint32 elements = AttachmentElementsOf(mesh.tables.AttachmentWords());
+    if (elements != 0) {
+        attachmentRanges_.Free(mesh.firstAttachmentElement, elements);
+    }
+}
+
 void PolytePageStreaming::Untrack(uint32 meshIndex) noexcept {
     const uint32 row = RowOf(meshIndex);
     if (row == NoPolyteMesh) {
@@ -354,6 +410,7 @@ void PolytePageStreaming::Untrack(uint32 meshIndex) noexcept {
     ReleasePages(mesh);
     nodeRanges_.Free(mesh.firstNode, NodePlacesOf(mesh.tables.Counts()));
     requestRanges_.Free(mesh.firstRequest, mesh.tables.Counts().pages);
+    FreeAttachments(mesh);
     mesh.tracked = false;
     ++releasing_;
     if (mesh.reads == 0) {
@@ -363,6 +420,15 @@ void PolytePageStreaming::Untrack(uint32 meshIndex) noexcept {
 
 uint32 PolytePageStreaming::RowOf(uint32 meshIndex) const noexcept {
     return meshIndex < rowOfMesh_.Size() ? rowOfMesh_[meshIndex] : NoPolyteMesh;
+}
+
+uint32 PolytePageStreaming::AttachmentsOf(uint32 row) const noexcept {
+    if (row >= meshes_.Size() || meshes_[row] == nullptr || !meshes_[row]->tracked ||
+        meshes_[row]->tables.AttachmentWords().IsEmpty()) {
+        return 0;
+    }
+
+    return meshes_[row]->firstAttachmentElement + 1;
 }
 
 bool PolytePageStreaming::IsReady(uint32 row) const noexcept {
@@ -452,9 +518,10 @@ Result<void> PolytePageStreaming::Update() noexcept {
     }
 
     // 도중에 실패해도 이미 바꾼 것은 올릴 수 있게 구간을 만든다.
-    DirtyElementList* lists[] = {&dirtyNodes_, &dirtyLeaves_, &dirtyMeshes_};
-    const usize sizes[] = {nodeRanges_.Size(), leaves_.Size(), meshRows_.Size()};
-    for (uint32 index = 0; index < 3; ++index) {
+    DirtyElementList* lists[] = {&dirtyNodes_, &dirtyLeaves_, &dirtyMeshes_, &dirtyAttachments_};
+    const usize sizes[] = {nodeRanges_.Size(), leaves_.Size(), meshRows_.Size(),
+                           attachmentRanges_.Size()};
+    for (uint32 index = 0; index < 4; ++index) {
         auto built = lists[index]->BuildRanges(static_cast<uint32>(sizes[index]));
         if (updated && !built) {
             updated = Result<void>::Failure(built.Error());
@@ -478,7 +545,7 @@ Result<void> PolytePageStreaming::ReserveInstall(const Mesh& mesh, uint32 page) 
         const PolytePartRecord part = mesh.tables.Part(record.firstPart + index);
         const PolyteGroupRecord group = mesh.tables.Group(part.group);
         leafMarks += group.parentCount;
-        nodeMarks += group.partCount;
+        nodeMarks += group.partCount + 1;
     }
 
     if (auto reserved = dirtyLeaves_.Reserve(leafMarks); !reserved) {
@@ -511,12 +578,24 @@ void PolytePageStreaming::PlacePage(Mesh& mesh, uint32 page, uint32 unit,
     }
 }
 
-void PolytePageStreaming::WriteLeafSlot(const Mesh& mesh, uint32 slot, uint32 place) noexcept {
+void PolytePageStreaming::WriteSlot(const Mesh& mesh, uint32 slot, uint32 place) noexcept {
     const uint32 node = mesh.firstNode + slot / polyte_layout::PolyteNodeChildren;
     const uint32 child = slot % polyte_layout::PolyteNodeChildren;
     hierarchy_[usize{node} * PolyteHierarchyNodeWords + polyte_layout::PolyteNodeBoxExtent +
                child * 4 + 3] = place;
     (void)dirtyNodes_.Mark(node);
+}
+
+void PolytePageStreaming::CloseGroup(const Mesh& mesh, const PolyteGroupRecord& group) noexcept {
+    for (uint32 step = 0; step < group.partCount; ++step) {
+        // 붙임만 가진 묶음의 조각은 문 칸을 가리킨다.
+        WriteSlot(mesh, mesh.tables.Part(group.firstPart + step).hierarchySlot,
+                  polyte_layout::PolyteNodeNotLoaded);
+    }
+
+    if (group.gateSlot != PolyteNoGate) {
+        WriteSlot(mesh, group.gateSlot, polyte_layout::PolyteNodeNotLoaded);
+    }
 }
 
 void PolytePageStreaming::LinkGroups(Mesh& mesh, uint32 page) noexcept {
@@ -532,8 +611,16 @@ void PolytePageStreaming::LinkGroups(Mesh& mesh, uint32 page) noexcept {
         const PolyteGroupRecord group = mesh.tables.Group(number);
         for (uint32 step = 0; step < group.partCount; ++step) {
             const PolytePartRecord part = mesh.tables.Part(group.firstPart + step);
-            WriteLeafSlot(mesh, part.hierarchySlot,
+            if (part.clusterCount != 0) {
+                WriteSlot(mesh, part.hierarchySlot,
                           PolytePlace(mesh.pages[part.page].unit, part.firstCluster));
+            }
+        }
+
+        // 부모의 "지금은 잎" bit를 지우는 갱신에서 문도 연다. 따로 열면 부모와 붙임이 함께
+        // 그려지거나 둘 다 빠진다.
+        if (group.gateSlot != PolyteNoGate) {
+            WriteSlot(mesh, group.gateSlot, mesh.firstNode + group.gateChild);
         }
 
         for (const uint32 parent : mesh.tables.Parents(group)) {
@@ -945,10 +1032,7 @@ Result<void> PolytePageStreaming::EvictPage(Mesh& mesh, uint32 page) noexcept {
         }
 
         const PolyteGroupRecord group = mesh.tables.Group(number);
-        for (uint32 step = 0; step < group.partCount; ++step) {
-            WriteLeafSlot(mesh, mesh.tables.Part(group.firstPart + step).hierarchySlot,
-                          polyte_layout::PolyteNodeNotLoaded);
-        }
+        CloseGroup(mesh, group);
 
         for (const uint32 parent : mesh.tables.Parents(group)) {
             const uint32 unit = mesh.pages[parent >> PolytePlacePageShift].unit;
@@ -1167,12 +1251,8 @@ void PolytePageStreaming::Reset() noexcept {
 
         ReleasePages(*mesh);
         const PolyteTableCounts& counts = mesh->tables.Counts();
-        for (uint32 part = 0; part < counts.parts; ++part) {
-            const uint32 slot = mesh->tables.Part(part).hierarchySlot;
-            const uint32 node = mesh->firstNode + slot / polyte_layout::PolyteNodeChildren;
-            const uint32 child = slot % polyte_layout::PolyteNodeChildren;
-            hierarchy_[usize{node} * PolyteHierarchyNodeWords + polyte_layout::PolyteNodeBoxExtent +
-                       child * 4 + 3] = polyte_layout::PolyteNodeNotLoaded;
+        for (uint32 group = 0; group < counts.groups; ++group) {
+            CloseGroup(*mesh, mesh->tables.Group(group));
         }
 
         meshRows_[row].y = 0;
@@ -1196,6 +1276,7 @@ void PolytePageStreaming::MarkUploaded() noexcept {
     dirtyNodes_.Clear();
     dirtyLeaves_.Clear();
     dirtyMeshes_.Clear();
+    dirtyAttachments_.Clear();
 }
 
 PolyteStreamingStats PolytePageStreaming::Stats() const noexcept {

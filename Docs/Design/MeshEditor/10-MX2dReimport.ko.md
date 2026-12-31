@@ -103,7 +103,7 @@
 
 | 단계 | 내용 | 선행 |
 |---|---|---|
-| MX2d1 | 임포터 등록 확장점과 glTF·USD 등록. Asset Browser의 Import에도 나타나므로, 스킨이 든 파일은 스킨 메시 임포터를 고르는 규칙과 외부 버퍼·그림을 함께 모으는 규칙을 넣는다. UnrealExchange는 등록하지 않는다(서비스로만 쓴다) | 없음(Strata 동의 2026-12-23) |
+| MX2d1 | 임포터 등록 확장점과 glTF·USD 등록. Asset Browser의 Import에도 나타나므로, 스킨이 든 파일은 스킨 메시 임포터를 고르는 규칙과 외부 버퍼·그림을 함께 모으는 규칙을 넣는다. UnrealExchange는 [빌드 타깃](../BuildTargets/03-Design/03.15-MissingPluginTypes.ko.md) BS15b에서 자기 묶음을 올린다(기본 확장자가 없어 Import에는 나타나지 않는다) | 없음(Strata 동의 2026-12-23) |
 | MX2d2a | 임포터 보존 규칙(MXD19)과 LOD 원본 기록 필드(MXD17) | 없음 |
 | MX2d2b | `RecordObject`, 값 기록이 받는 모양 넓히기(10.7절 1), `CloseTemporary` 계약 | 없음(Strata 동의 2026-12-23) |
 | MX2d2c | 서비스 `ReimportOpen`(MXD13·MXD14), 남은 새 출력 다시 쓰기, 저장 순서(MXD20) | MX2d2a·MX2d2b |

@@ -4,6 +4,10 @@
 // root 상수 PolyteCull: polyteControl = (단계 PolyteCullAll·Main·Post, 인스턴스 후보 수, 만들 인자의 종류, 0이면 첫 구간),
 // polyteCapacity = (노드 목록, cluster 후보 목록, 보이는 cluster 목록의 항목 수, 적을 수 있는 page 요청 번호의
 // 수)이다.
+//
+// POLYTE_VIRTUAL_SHADOWS면 가상 그림자의 view(맵과 mip의 짝 — Docs/Design/VirtualShadows 5.2절)를 고른다. 단계는 늘
+// PolyteCullAll이고, 후보는 PolyteMapCandidateWords, 상자는 그릴 페이지와의 겹침까지 본다. polyteShadowPool.x는 풀의
+// 가로 페이지 수다.
 #pragma once
 
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
@@ -14,8 +18,13 @@
 #include "/Engine/Shared/PolyteLayout.h"
 #include "/Engine/Generated/RendererShaders/PolyteCullConstants.rsh"
 #include "/Engine/Generated/RendererShaders/PolyteCullParameters.rsh"
+#include "/Engine/Private/Polyte/PolyteAttachment.rsh"
 #include "/Engine/Private/Polyte/PolyteCullBend.rsh"
 #include "/Engine/Private/Polyte/PolyteSkin.rsh"
+#if POLYTE_VIRTUAL_SHADOWS
+#include "/Engine/Private/Polyte/PolyteWindow.rsh"
+#include "/Engine/Private/VirtualShadow/VirtualShadowOverlap.rsh"
+#endif
 
 // 안쪽 칸을 비교할 때 투영 배율에 곱한다. 안쪽 칸의 구는 잎의 구를 감싸지만 반올림 때문에 잎만 통과하는 일이 없어야 한다.
 static const float PolyteInteriorScale = 1.0 - 1.0 / 1024.0;
@@ -27,6 +36,8 @@ struct PolyteItem {
     uint row;
     uint target;
     uint view;
+    // 붙임 번호 + 1이다(0이면 붙임에 속하지 않는다).
+    uint attachment;
 };
 
 struct PolyteView {
@@ -44,6 +55,10 @@ struct PolyteBoxTest {
     // 보이는 자리에 있지만 HZB보다 뒤에 있다.
     bool occluded;
     bool crossesNear;
+#if POLYTE_VIRTUAL_SHADOWS
+    // 그릴 페이지의 범위다(VirtualShadowOverlap::pages).
+    uint4 pages;
+#endif
 };
 
 bool PolyteIsPost() {
@@ -148,24 +163,53 @@ PolyteSkinnedBox PolyteWholeInstanceBox(uint row) {
     return box;
 }
 
+// 상자를 휘고, 행의 여유(WPO와 머티리얼 변위가 옮기는 길이, cm)만큼 늘린다(Renderer 53.5절, Polyte 9.5절).
+void PadPolyteBox(uint row, HzbObject object, PolyteCullBend bend, inout float3 center, inout float3 extent) {
+    BendPolyteBox(bend, center, extent);
+    extent += HzbLocalPad(HzbAxisScale(object),
+                          polyteScene[row * GpuSceneInstanceFloat4Count + GpuSceneBoundsPadFloat4].x);
+}
+
+#if POLYTE_VIRTUAL_SHADOWS
+// view가 그리는 맵과 mip이다.
+struct PolyteShadowView {
+    uint map;
+    uint mip;
+    VirtualShadowPageMap data;
+};
+
+PolyteShadowView LoadPolyteShadowView(uint view) {
+    const uint word = (uint)polyteViews[view * PolyteViewFloat4Count + PolyteViewPreviousCameraLow].w;
+    PolyteShadowView result;
+    result.map = word / PolyteViewMapScale;
+    result.mip = word % PolyteViewMapScale;
+    result.data = LoadVirtualShadowMap(result.map);
+    return result;
+}
+#endif
+
 // 메시 local 상자를 bend로 휘어 현재 화면과 HZB로 본다(UE FBoxCull FrustumHZB). 이미 휜 상자는 NoPolyteCullBend를 준다.
 // item.row에 늘 보임 플래그가 있으면 늘 보인다.
 PolyteBoxTest TestPolyteBox(PolyteItem item, PolyteView view, HzbObject object, HzbCamera camera,
                             PolyteCullBend bend, float3 boxCenter, float3 boxExtent) {
     const uint row = item.row & PolyteRowMask;
     const bool always = (item.row & PolyteAlwaysVisible) != 0u;
-    // WPO와 머티리얼 변위가 옮기는 길이(cm)만큼 상자를 늘린다(Renderer 53.5절, Polyte 9.5절).
-    const float worldPad = polyteScene[row * GpuSceneInstanceFloat4Count + GpuSceneBoundsPadFloat4].x;
     float3 center = boxCenter;
     float3 extent = boxExtent;
-    BendPolyteBox(bend, center, extent);
-    extent += HzbLocalPad(HzbAxisScale(object), worldPad);
+    PadPolyteBox(row, object, bend, center, extent);
     const HzbBox box = HzbProjectBox(object, camera, center, extent);
-    const HzbRect rect = HzbRectOf(box, camera.viewSize);
     PolyteBoxTest result;
-    result.visible = always || (box.between && !box.outside && rect.coversPixel);
     result.occluded = false;
     result.crossesNear = always || box.crossesNear;
+#if POLYTE_VIRTUAL_SHADOWS
+    const PolyteShadowView shadow = LoadPolyteShadowView(item.view);
+    const VirtualShadowOverlap overlap =
+        FindVirtualShadowBoxOverlap(item.row, shadow.map, shadow.data, shadow.mip, box);
+    result.visible = overlap.visible;
+    result.pages = overlap.pages;
+#else
+    const HzbRect rect = HzbRectOf(box, camera.viewSize);
+    result.visible = always || (box.between && !box.outside && rect.coversPixel);
     const uint phase = PolyteCull.polyteControl.x;
     if (result.visible && !always) {
         if (phase == PolyteCullPost) {
@@ -179,8 +223,7 @@ PolyteBoxTest TestPolyteBox(PolyteItem item, PolyteView view, HzbObject object, 
             if (bend.deform.bends) {
                 previousCenter = boxCenter;
                 previousExtent = boxExtent;
-                BendPolyteBox(LoadPolyteCullBend(row, true), previousCenter, previousExtent);
-                previousExtent += HzbLocalPad(HzbAxisScale(object), worldPad);
+                PadPolyteBox(row, object, LoadPolyteCullBend(row, true), previousCenter, previousExtent);
             }
 
             const HzbBox previousBox =
@@ -191,6 +234,7 @@ PolyteBoxTest TestPolyteBox(PolyteItem item, PolyteView view, HzbObject object, 
                               !HzbRectVisible(polyteHzb, previousRect, previousCamera.hzbSize, previousCamera.hzbMips);
         }
     }
+#endif
 
     return result;
 }
@@ -205,7 +249,13 @@ PolyteItem DecodePolyteItem(uint3 words) {
     item.row = words.x;
     item.target = words.y;
     item.view = words.z & PolyteItemViewMask;
+    item.attachment = (words.z >> PolyteItemAttachmentShift) & PolyteItemAttachmentMask;
     return item;
+}
+
+// DecodePolyteItem이 푸는 word 셋이다. target은 item의 것 대신 적는 값이다.
+uint3 EncodePolyteItem(PolyteItem item, uint target) {
+    return uint3(item.row, target, item.view | (item.attachment << PolyteItemAttachmentShift));
 }
 
 // 노드 하나를 넣는다. 자리가 없으면 버린다(합계 카운터가 용량을 넘어 CPU가 안다).
@@ -216,7 +266,7 @@ void PushPolyteNode(PolyteItem item, bool toPost) {
     if (total < capacity) {
         uint at = 0u;
         polyteState.InterlockedAdd((toPost ? PolyteStatePostNodes : PolyteStateMainNodes) * 4u, 1u, at);
-        polyteNodes.Store3(PolyteItemOffset(at, capacity, toPost), uint3(item.row, item.target, item.view));
+        polyteNodes.Store3(PolyteItemOffset(at, capacity, toPost), EncodePolyteItem(item, item.target));
     }
 }
 
@@ -232,7 +282,7 @@ void PushPolyteClusters(PolyteItem item, uint count, bool toPost) {
         [loop]
         for (uint index = 0u; index < accepted; ++index) {
             polyteClusters.Store3(PolyteItemOffset(first + index, capacity, toPost),
-                                  uint3(item.row, item.target + index, item.view));
+                                  EncodePolyteItem(item, item.target + index));
         }
     }
 }

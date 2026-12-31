@@ -30,6 +30,8 @@ constexpr Vec3d VisualizeSoftwareVoxelColor{0.0, 0.7, 0.75};
 constexpr Vec3d VisualizeHardwareVoxelColor{0.95, 0.85, 0.05};
 constexpr Vec3d VisualizeMaskColor{0.0, 1.0, 0.0};
 constexpr Vec3d VisualizeFixedRasterColor{0.1, 0.0, 0.3};
+constexpr Vec3d VisualizeAssemblyColor{0.0, 0.0, 0.2};
+constexpr Vec3d VisualizeNoAssemblyColor{0.15, 0.15, 0.15};
 // 구분 색의 가장 밝은 성분(선형)이다.
 constexpr double VisualizeDistinctPeak = 0.7874;
 constexpr double VisualizeHueTolerance = 0.04;
@@ -119,6 +121,11 @@ struct VisualizeCluster {
     uint32 row = 0;
     uint32 place = 0;
     uint32 group = 0;
+    // 붙임 번호 + 1이다.
+    uint32 attachment = 0;
+    // 붙임의 부품 번호다.
+    uint32 part = 0;
+    bool assembly = false;
     bool hardware = false;
     bool voxels = false;
     // 같은 섹션이 이어지는 구간의 수다.
@@ -159,13 +166,27 @@ bool FindCluster(const PolyteVisualizeImage& image, uint32 code,
     cluster.row = image.visible[item] & layout::PolyteRowMask;
     cluster.place = image.visible[item + 1];
     cluster.hardware = (image.visible[item + 2] & layout::PolyteItemHardware) != 0;
+    cluster.attachment = image.visible[item + 2] >> layout::PolyteItemAttachmentShift &
+                         layout::PolyteItemAttachmentMask;
     const usize header =
         usize{cluster.place >> layout::PolytePlaceUnitShift} * layout::PolyteRootPageWords +
         layout::PolytePageHeaderWords +
         usize{cluster.place & layout::PolytePlaceClusterBits} * layout::PolyteClusterWords;
     if (header + layout::PolyteClusterWords > image.pages.Size() ||
-        cluster.row >= image.bins.Size()) {
+        cluster.row >= image.bins.Size() || cluster.row >= image.assemblies.Size()) {
         return false;
+    }
+
+    cluster.assembly = image.assemblies[cluster.row];
+    if (cluster.attachment != 0) {
+        const usize info = (usize{cluster.attachment - 1} * layout::PolyteAttachmentFloat4Count +
+                            layout::PolyteAttachmentInfoFloat4) *
+                           4;
+        if (!cluster.assembly || info + 4 > image.attachments.Size()) {
+            return false;
+        }
+
+        cluster.part = static_cast<uint32>(platform::BitCast<float>(image.attachments[info + 3]));
     }
 
     const Span<const uint32> words = image.pages.Slice(header, layout::PolyteClusterWords);
@@ -189,6 +210,12 @@ const Vec3d* FixedColorOf(PolyteVisualization mode, const VisualizeCluster& clus
         return &VisualizeMaskColor;
     case PolyteVisualization::RasterBins:
         return &VisualizeFixedRasterColor;
+    case PolyteVisualization::AssemblyParts:
+        if (cluster.attachment != 0) {
+            return nullptr;
+        }
+
+        return cluster.assembly ? &VisualizeAssemblyColor : &VisualizeNoAssemblyColor;
     default:
         return nullptr;
     }
@@ -197,20 +224,22 @@ const Vec3d* FixedColorOf(PolyteVisualization mode, const VisualizeCluster& clus
 // 같으면 색도 같아야 하는 값이다.
 uint64 KeyOf(const PolyteVisualizeImage& image, const VisualizeCluster& cluster,
              uint32 code) noexcept {
-    const uint64 row = uint64{cluster.row} << 32;
     switch (image.mode) {
     case PolyteVisualization::Triangles:
         return code;
     case PolyteVisualization::Clusters:
         return code >> layout::PolyteVisibilityTriangleBits;
     case PolyteVisualization::Groups:
-        return row | cluster.group;
+        // 시험의 행은 몇 개뿐이라 겹치지 않는다.
+        return uint64{cluster.row} << 48 | uint64{cluster.attachment} << 32 | cluster.group;
     case PolyteVisualization::Instances:
         return cluster.row;
     case PolyteVisualization::Pages:
         return cluster.place >> layout::PolytePlaceUnitShift;
     case PolyteVisualization::ShadingBins:
         return image.bins[cluster.row];
+    case PolyteVisualization::AssemblyParts:
+        return cluster.part;
     default:
         // MaterialCount다.
         return cluster.sectionRanges;

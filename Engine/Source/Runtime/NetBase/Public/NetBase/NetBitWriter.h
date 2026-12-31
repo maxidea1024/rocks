@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Endian.h>
 #include <Base/NumericLimits.h>
 #include <Base/TypeTraits.h>
 #include <Base/Types.h>
@@ -79,8 +80,7 @@ public:
             return;
         }
 
-        PutBits(bitPosition_, value & NetLowBitMask(bitCount), bitCount);
-        bitPosition_ += bitCount;
+        AppendBits(value & NetLowBitMask(bitCount), bitCount);
     }
 
     // 1 bit다.
@@ -132,7 +132,7 @@ public:
         WriteBits(platform::BitCast<uint64>(value), sizeof(uint64) * NetBitsPerByte);
     }
 
-    // bytes를 지금 위치에 쓴다. byte 경계면 복사 한 번이고 아니면 8 byte씩 밀어 쓴다. 길이는 싣지
+    // bytes를 지금 위치에 쓴다. byte 경계면 복사 한 번이고 아니면 4 byte씩 밀어 쓴다. 길이는 싣지
     // 않는다. 전부 들어가지 않으면 하나도 쓰지 않고 넘침이다.
     void WriteBytes(Span<const uint8> bytes) noexcept;
 
@@ -157,6 +157,24 @@ public:
     void PatchBits(usize bitPosition, uint64 value, uint32 bitCount) noexcept;
 
 private:
+    static constexpr uint32 WordBits = sizeof(uint64) * NetBitsPerByte;
+
+    // 끝에 붙인다. 범위와 상위 bit는 호출자가 검사했다. 끝의 뒤는 언제나 0이므로 걸친 byte만 읽고 8
+    // byte를 한꺼번에 쓴다. 뒤까지 읽으면 방금 쓴 것과 어긋나게 겹쳐 CPU가 그 쓰기를 기다린다. 9
+    // byte에 걸치거나 buffer의 끝이면 1 byte씩 쓴다.
+    void AppendBits(uint64 value, uint32 bitCount) noexcept {
+        const usize byte = bitPosition_ / NetBitsPerByte;
+        const uint32 offset = static_cast<uint32>(bitPosition_ % NetBitsPerByte);
+        if (offset + bitCount <= WordBits &&
+            bitCapacity_ / NetBitsPerByte - byte >= sizeof(uint64)) {
+            StoreLittleEndian<uint64>(data_ + byte, data_[byte] | value << offset);
+        } else {
+            PutBits(bitPosition_, value, bitCount);
+        }
+
+        bitPosition_ += bitCount;
+    }
+
     // 빈(0인) 자리에 value를 넣는다. 범위와 상위 bit는 호출자가 검사했다.
     void PutBits(usize position, uint64 value, uint32 bitCount) noexcept {
         while (bitCount != 0) {

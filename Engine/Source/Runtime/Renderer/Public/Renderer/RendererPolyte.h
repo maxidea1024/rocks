@@ -8,6 +8,7 @@
 #include <Core/Result.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderPolyteReport.h>
+#include <Renderer/PolyteOverrideRules.h>
 #include <Renderer/PolytePageStreaming.h>
 #include <Renderer/PolyteSectionTable.h>
 #include <Renderer/PolyteSettings.h>
@@ -43,7 +44,8 @@ public:
         return settings_;
     }
 
-    // PolytePageStreaming::Track·Untrack·RowOf다. 켜져 있지 않아도 메시마다 부른다.
+    // PolytePageStreaming::Track·Untrack·RowOf와, 그 행의 AttachmentsOf다. 켜져 있지 않아도
+    // 메시마다 부른다.
     Result<void> TrackMesh(uint32 meshIndex, const RenderMeshPolyteDesc& desc) noexcept {
         return streaming_.Track(meshIndex, desc);
     }
@@ -54,6 +56,10 @@ public:
 
     uint32 RowOf(uint32 meshIndex) const noexcept {
         return streaming_.RowOf(meshIndex);
+    }
+
+    uint32 AttachmentsOf(uint32 meshIndex) const noexcept {
+        return streaming_.AttachmentsOf(streaming_.RowOf(meshIndex));
     }
 
     // 켤지 정하고, 켜져 있으면 스트리밍을 한 번 갱신한다. 한 렌더러 프레임에 장면이 여럿이면 첫
@@ -83,6 +89,10 @@ public:
     // 지금 스킨 메시를 Polyte로 그릴 수 있는가다(8.1.1절). Polyte 메시가 없어도 답한다. view의
     // 조건은 보지 않는다.
     RenderPolyteUse Use() const noexcept;
+
+    // 장면이 Polyte 대체 머티리얼을 쓰는 규칙이다(Docs/Design/Polyte 12.3.3절). Polyte 메시가
+    // 없어도 답한다.
+    PolyteOverrideRules OverrideRules() const noexcept;
 
     // page 버퍼가 가질 수 있는 칸 수다(장치 상한).
     uint32 PageSlotLimit() const noexcept;

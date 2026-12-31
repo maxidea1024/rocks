@@ -247,10 +247,32 @@ Result<void> ShellAssetReimport::Request(AssetReimportMode mode, DoneCallback&& 
         return Result<void>::Success();
     }
 
+    // 임포터가 없으면 원본을 골라도 소용없으므로 파일을 묻기 전에 알린다(Docs/Design/BuildTargets
+    // 3.15절 BD69).
+    if (report.missingImporter.isMissing) {
+        LogMissingImporter(editing_.PathOf(id_), report.missingImporter);
+        ShowFailure(MissingImporterReasonText(report.missingImporter));
+        Finish(false);
+        return Result<void>::Success();
+    }
+
     const AssetImportSourceStatus* source = MainSource(status);
     // 읽지 못하는 원본(InvalidSource)은 묻지 않는다 — 임포트가 까닭을 알린다.
     const bool missing = source != nullptr && source->state == AssetDiagnosticCode::MissingSource;
-    if (mode == AssetReimportMode::NewFile || missing) {
+    // 고른 파일 하나로 원본을 바꿀 수 없는 임포터다. 새 파일을 청했으면 알리고, 기록된 원본이
+    // 없으면 묻지 않고 재임포트가 없는 원본을 알리게 한다.
+    const bool pickable = editing_.Assets().CanPickSource(status);
+    if (mode == AssetReimportMode::NewFile && !pickable) {
+        Log::Warning(LogEditorFramework,
+                     "'{Path}' cannot be reimported from a chosen file: its importer {Importer} "
+                     "takes no file extensions",
+                     editing_.PathOf(id_), status.importerName.View());
+        ShowFailure(ImportSourceNotPickableReasonText(status.importerName.View()));
+        Finish(false);
+        return Result<void>::Success();
+    }
+
+    if (mode == AssetReimportMode::NewFile || (missing && pickable)) {
         // 루트를 지금 배치에서 풀지 못했으면(path가 빔) 이름만 안다. 상대 경로를 폴더로 주면 현재
         // 폴더 기준의 엉뚱한 곳을 가리킬 수 있다.
         const StringView directory =

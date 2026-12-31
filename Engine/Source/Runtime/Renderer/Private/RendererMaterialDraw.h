@@ -6,6 +6,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/IntVector.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <Graphics/DeviceTypes.h>
@@ -65,6 +66,13 @@ inline constexpr uint32 PolyteTileListSlot = TerrainDataSlot;
 inline constexpr uint32 PolyteSectionsSlot = ParticleDataSlot;
 inline constexpr uint32 PolyteTessellationReadSlot = 17;
 inline constexpr uint32 PolyteDisplacementSlot = 18;
+inline constexpr uint32 PolyteAttachmentsSlot = 19;
+// 가상 그림자의 풀에도 그리는 그림자 셰이더만 읽는다(Docs/Design/VirtualShadows 5.6절).
+inline constexpr uint32 VirtualShadowMapsSlot = 20;
+inline constexpr uint32 VirtualShadowTableSlot = 21;
+// 가상 그림자의 페이지 표다(ForwardLightResources::virtualShadowPages — 같은 문서 8.3절). 반투명,
+// 물, 구름, 이종 볼륨이 읽는다.
+inline constexpr uint32 VirtualShadowPagesSlot = 22;
 // 지형 정점 입력의 heightmap 텍스처·샘플러 이름이다(TerrainVertexFetch.rsh — 그리기마다 묶는다).
 inline constexpr StringView TerrainHeightmapName("TerrainHeightmap");
 inline constexpr StringView TerrainHeightmapSamplerName("TerrainHeightmapSampler");
@@ -189,6 +197,8 @@ void FindMaterialVirtualTextureSlots(const shader::ShaderBindingLayout& layout, 
 // 피드백 판의 쓰기 텍스처 자리다(VirtualTexture 7.8절). 자리 0은 다층 저장과 Polyte의 것이고,
 // 반투명 조명 볼륨의 표지 pass는 이 자리도 자기 이미지로 바꾼다.
 inline constexpr uint32 VirtualTextureFeedbackSlot = 1;
+// 가상 그림자의 깊이 풀의 쓰기 텍스처 자리다.
+inline constexpr uint32 VirtualShadowDepthsSlot = 2;
 
 // 머티리얼 그리기의 묶기 값이다(그래프 arena — 23.5절). 지도는 머티리얼 GPU 자원의 것이다(그래프
 // 실행까지 그대로다: 머티리얼 자원은 다음 AddScenePasses에서만 바뀐다).
@@ -197,6 +207,8 @@ struct MaterialDraw {
     bool compute = false;
     SharedConstantSlotMap slotMap;
     const ShaderResourceMap* resourceMap = nullptr;
+    // pass만의 자원(MaterialPassShaders::passMap)의 지도다. null이면 없다.
+    const ShaderResourceMap* passMap = nullptr;
     graphics::ConstantBufferHandle constants;
     uint32 constantSlots[MaterialStageCount] = {};
     uint32 sharedWrapSlots[MaterialStageCount] = {};
@@ -220,6 +232,9 @@ struct MaterialDraw {
 
 ROCKS_RENDERER_API graphics::PipelineBindingNames MeshPassBindingNames() noexcept;
 
+// 가상 그림자의 풀에도 그리는 그림자 머티리얼 pass의 이름 표다.
+graphics::PipelineBindingNames ShadowMaterialBindingNames() noexcept;
+
 // Polyte 정점 입력으로 그리는 메시 pass의 이름 표다.
 ROCKS_RENDERER_API graphics::PipelineBindingNames PolyteMeshPassBindingNames() noexcept;
 
@@ -239,9 +254,20 @@ bool IsStaticLightingResource(const shader::ShaderBindingResource& resource) noe
 ROCKS_RENDERER_API bool
 IsMeshPassExternalResource(const shader::ShaderBindingResource& resource) noexcept;
 
-// 같은 판정에 Polyte 자원(표면, 머티리얼 래스터, cluster 목록)을 더한 것이다(자기
+// 같은 판정에 가상 그림자의 풀(VirtualShadowDrawParameters)을 더한 것이다.
+bool IsShadowMaterialExternalResource(const shader::ShaderBindingResource& resource) noexcept;
+
+// IsMeshPassExternalResource에 Polyte 자원(표면, 머티리얼 래스터, cluster 목록)을 더한 것이다(자기
 // 지도로 따로 묶는다).
 bool IsPolyteMeshPassExternalResource(const shader::ShaderBindingResource& resource) noexcept;
+
+// 단계들(stages, 이름은 names)이 읽는 자원 가운데 layout의 것만 묶는 지도를 만든다. 나머지는 부른
+// 쪽이 다른 지도로 묶는다. 셰이더가 layout의 자원을 하나도 쓰지 않으면 null이다. 실패하면 reason에
+// 까닭(영어)을 쓴다.
+Result<UniquePtr<ShaderResourceMap>>
+BuildPassResourceMap(Allocator& allocator, const shader::ShaderParameterLayout& layout,
+                     Span<const shader::ShaderBindingLayout* const> stages,
+                     const graphics::PipelineBindingNames& names, const char** reason) noexcept;
 
 uint32 SlotOrNone(Result<uint32> slot) noexcept;
 

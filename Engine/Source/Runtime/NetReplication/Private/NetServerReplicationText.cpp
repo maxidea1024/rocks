@@ -133,11 +133,11 @@ void NetServerReplication::DescribeConnection(uint32 number, uint32 index,
         notes.AddIf(record->messageInFlight, "message in flight");
         notes.AddIf(record->blocked, "blocked: too large to send");
         notes.AddIf(HasConfirmed(*ConnectionOf(number), index), "up to date");
-        if (slots_[index].filter == NetObjectFilter::Spatial && !sending_) {
+        if (slots_[index].filter == NetObjectFilter::Spatial) {
             notes.AddIf(interest_.IsNear(number, index), "near");
         }
 
-        notes.AddIf(!sending_ && IsLeaving(number, index), "leaving");
+        notes.AddIf(IsLeaving(number, index), "leaving");
     }
 
     out.Append("\n");
@@ -147,7 +147,7 @@ void NetServerReplication::DescribeConnection(uint32 number, uint32 index,
 void NetServerReplication::DescribePart(const Slot& slot, usize number,
                                         const NetObjectTextOptions& options,
                                         const NetValueContext& context,
-                                        StringBuilderBase& out) const noexcept {
+                                        StringBuilderBase& out) noexcept {
     const NetObjectPart& part = slot.parts[number];
     const NetSchema& schema = table_->At(part.schema)->Schema();
     out.AppendFormat("  part {} ", number);
@@ -187,6 +187,7 @@ void NetServerReplication::DescribePart(const Slot& slot, usize number,
     const NetAudience audience = connection != nullptr && slot.controller == options.connection
                                      ? NetAudience::Controller
                                      : NetAudience::Observer;
+    NetSumReferences names(registry_->Names(), references_->PlacedNames());
     // 끝낸 객체의 마지막 상태에는 견줄 객체도 표시도 없다.
     const bool live = !part.last.IsValid();
     NetValueContext own = WithReferences(context);
@@ -207,8 +208,8 @@ void NetServerReplication::DescribePart(const Slot& slot, usize number,
         const bool missing = seen && (since == 0 || revision > since);
         out.AppendFormat("  {}{}{} {} = ", seen ? "*" : " ", missing ? "+" : " ", field,
                          fields[field].name);
-        if (auto written = schema.DescribeValue(field, store_.State(ref), audience,
-                                                sumReferences_.Get(), {}, out);
+        if (auto written =
+                schema.DescribeValue(field, store_.State(ref), audience, &names, {}, out);
             !written) {
             return; // out이 실패를 기억한다
         }
@@ -283,7 +284,11 @@ void NetServerReplication::DescribeRoot(uint32 index, StringBuilderBase& out) co
 Result<void> NetServerReplication::DescribeObject(NetObjectId id,
                                                   const NetObjectTextOptions& options,
                                                   const NetValueContext& context,
-                                                  StringBuilderBase& out) const noexcept {
+                                                  StringBuilderBase& out) noexcept {
+    if (IsSending()) {
+        return out.TryAppend(NetJudgingText);
+    }
+
     const uint32 index = id.Index();
     if (id.IsNull() || !(IdAt(index) == id)) {
         return Result<void>::Failure(ErrorCode::NotFound);
@@ -321,7 +326,7 @@ Result<void> NetServerReplication::DescribeObject(NetObjectId id,
         }
     }
 
-    if (slot.filter == NetObjectFilter::Spatial && slot.state == SlotState::Live && !sending_) {
+    if (slot.filter == NetObjectFilter::Spatial && slot.state == SlotState::Live) {
         DescribeRoot(index, out);
     }
 
@@ -353,11 +358,16 @@ Result<void> NetServerReplication::DescribeObject(NetObjectId id,
 
 Result<void> NetServerReplication::DescribeState(uint32 connection, uint32 shownConnection,
                                                  StringBuilderBase& out) const noexcept {
+    if (IsSending()) {
+        return out.TryAppend(NetJudgingText);
+    }
+
     const Connection* target = ConnectionOf(connection);
     if (target == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
+    NetSumReferences names(registry_->Names(), references_->PlacedNames());
     out.AppendFormat("server, connection {}\nrevision {}, server tick {}, {} objects\n",
                      shownConnection, revision_, serverTick_, liveCount_);
     out.Append("not confirmed:");
@@ -405,7 +415,7 @@ Result<void> NetServerReplication::DescribeState(uint32 connection, uint32 shown
                                   .initial = InitialFieldsOf(slot, part),
                                   .audience =
                                       controlling ? NetAudience::Controller : NetAudience::Observer,
-                                  .references = sumReferences_.Get()});
+                                  .references = &names});
         }
     }
 
@@ -413,19 +423,30 @@ Result<void> NetServerReplication::DescribeState(uint32 connection, uint32 shown
 }
 
 void NetServerReplication::SetTrafficDetail(bool detailed) noexcept {
+    RequireNotSending();
     if (meter_) {
         meter_->SetDetailed(detailed);
     }
 }
 
 void NetServerReplication::AdvanceTraffic(uint64 nowNs) noexcept {
+    RequireNotSending();
     if (meter_) {
         meter_->Advance(nowNs, traffic_.View());
+        for (const UniquePtr<Connection>& connection : connections_) {
+            if (connection) {
+                connection->traffic.SetOn(meter_->IsDetailed());
+            }
+        }
     }
 }
 
 Result<void> NetServerReplication::DescribeTraffic(NetTrafficView view, uint32 connection,
                                                    StringBuilderBase& out) const noexcept {
+    if (IsSending()) {
+        return out.TryAppend(NetJudgingText);
+    }
+
     const Connection* target = ConnectionOf(connection);
     if (!meter_ || (connection != 0 && target == nullptr)) {
         return Result<void>::Failure(ErrorCode::NotFound);

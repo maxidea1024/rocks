@@ -149,7 +149,7 @@ Foundation Debug에서 모듈 31개는 모든 파일이 같은 인자다. 나머
 
 ### 6.2 프로젝트 배치
 
-**타깃 정의 디렉터리.** 타깃 T의 정의 디렉터리는 T의 규칙 타입을 선언한 `.Target.cs` 파일의 디렉터리다. 생성기는 규칙 어셈블리와 같은 glob(`Build/Rules/Rocks.Engine.Rules.csproj`: `Core/Source/**`·`Engine/Source/**`·`Engine/Plugins/**`·`Programs/**`의 `*.Target.cs`, `Programs/Rocks.*` 제외)으로 파일을 모으고, `class <타입 이름>` 선언이 정확히 한 파일에 있는지 찾는다(0개나 2개 이상이면 생성 오류). UE도 타깃마다 `.Target.cs` 경로를 안다. `ModuleDirectory`(선택 칸, Program 모듈은 비어 있음)나 주 모듈의 소스 공통 접두는 쓰지 않는다. 앞은 비어 있고, 뒤는 `ReflectionFixtures`처럼 주 모듈이 `Core/`에 있는 Program 타깃을 엔진 쪽으로 잘못 보낸다.
+**타깃 정의 디렉터리.** 타깃 T의 정의 디렉터리는 T의 규칙 타입을 선언한 `.Target.cs` 파일의 디렉터리다. 생성기는 규칙 어셈블리와 같은 glob(`Build/Rules/Rocks.Engine.Rules.csproj`: `Core/Source/**`·`Engine/Source/**`·`Engine/Plugins/**`·`Programs/**`의 `*.Target.cs`, `Programs/Rocks.*` 제외)으로 파일을 모으고, `class <타입 이름>` 선언이 정확히 한 파일에 있는지 찾는다(0개나 2개 이상이면 생성 오류). 규칙 로드가 모듈 목록을 펼치려고 타깃을 감싸도 규칙 타입은 `TargetRules.RuleType`이 알려 준다(실제 저장소의 규칙으로 보는 시험은 `Rocks.Build.Tests --group project-files`). UE도 타깃마다 `.Target.cs` 경로를 안다. `ModuleDirectory`(선택 칸, Program 모듈은 비어 있음)나 주 모듈의 소스 공통 접두는 쓰지 않는다. 앞은 비어 있고, 뒤는 `ReflectionFixtures`처럼 주 모듈이 `Core/`에 있는 Program 타깃을 엔진 쪽으로 잘못 보낸다.
 
 | 솔루션 폴더 | 프로젝트 | 구성 원천 | 파일 |
 |---|---|---|---|

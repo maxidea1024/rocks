@@ -1,0 +1,13 @@
+{
+  "fileVersion": 1,
+  "version": 1,
+  "versionName": "0.1",
+  "friendlyName": "Render Trace",
+  "description": "Finds the physical material that a surface material shows at a point: a material output node with one weight per physical material and an asynchronous request for game code.",
+  "category": "Physics",
+  "enabledByDefault": false,
+  "modules": [
+    { "name": "RenderTrace", "type": "Runtime" },
+    { "name": "RenderTraceMaterial", "type": "UncookedOnly" }
+  ]
+}

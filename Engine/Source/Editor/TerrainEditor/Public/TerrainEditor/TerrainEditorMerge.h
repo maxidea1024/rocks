@@ -15,6 +15,7 @@
 #include <Object/EditChange.h>
 #include <Object/EditObjects.h>
 #include <Object/ObjectHandle.h>
+#include <Terrain/World/TerrainHeightsChangeKind.h>
 #include <Terrain/World/TerrainMergeKind.h>
 #include <TerrainEditor/TerrainEditorBrushBindings.h>
 #include <TerrainEditor/TerrainEditorBrushes.h>
@@ -25,6 +26,7 @@
 #include <TerrainEditor/TerrainEditorPropagation.h>
 #include <TerrainEditor/TerrainEditorSplineSockets.h>
 #include <TerrainEditor/TerrainEditorSplineUpdate.h>
+#include <TerrainTools/World/TerrainHeightChanges.h>
 
 namespace rocks {
 
@@ -103,6 +105,10 @@ class TransactionHistory;
 //   구간이 필요 없고 끄는 동안에도 한다. 실패는 처리 쪽이 Error를 남기고 예약은 다음 처리가 한다.
 // - 닫기 직전·통지 뒤·프레임 처리가 실패하면 Warning, 저장 전 처리가 실패하면 Error를 남긴다
 //   (예약은 남아 다음 처리 지점이 다시 한다).
+//
+// 바닥이 바뀐 알림(6.7절 — TerrainWorldSubsystem::OnHeightsChanged): 병합이 바꾼 높이와 구멍을
+// 모았다가 Transaction을 닫기 직전(Edited), undo·redo·Cancel 뒤(Restored), 프레임과 저장 전
+// (Unrecorded)에 알린다. 획을 끄는 동안과 Interactive 편집이 열린 동안에는 모으기만 한다.
 //
 // 재저장 목록(등록 맞추기가 바꾼 proxy — TerrainInfo::ModifiedProxyCount)은 시작·통지 뒤·저장 전에
 // 패키지를 dirty로 두고 비운다(MarkModifiedProxies, TN2d5). 레벨을 연 뒤에는 겹친 정점을 검사해
@@ -344,6 +350,24 @@ private:
     // Tick의 병합 몫이다.
     void TickMerge() noexcept;
 
+    // OnTransactionEvent와 OnTransactionClosing의 병합 몫이다.
+    void MergeAfterTransaction(const editor::TransactionEvent& event) noexcept;
+    void MergeBeforeClosing(uint64 id) noexcept;
+
+    // 생기거나 없어진 칸을 본다. Transaction 안에서 바뀐 칸은 바뀐 바닥으로도 모은다(6.7절).
+    bool CheckComponents() noexcept;
+
+    // 모은 바닥의 변화가 있고 받는 쪽도 있는지다. 받는 쪽이 없으면 모은 것을 버린다.
+    bool HasHeightChanges() noexcept;
+
+    // 모은 변화를 지형마다 한 번 알리고 비운다. 부르는 쪽이 Transaction이나 기록 없는 구간을 연
+    // 채로 부른다.
+    void PublishHeightChanges(TerrainHeightsChangeKind kind) noexcept;
+
+    // Transaction 밖에서 기록 없는 구간을 열고 알린다. 지금 편집할 수 없으면 모은 것을 두고 다음
+    // 때에 알린다.
+    void PublishOutsideTransaction(TerrainHeightsChangeKind kind) noexcept;
+
     // LOD 그룹 이웃의 드나듦과 이동을 본다(9.3.1절). 끄는 동안에는 보지 않는다. 예약했으면 참이다.
     // retryFailed면 앞서 실패한 지형도 다시 견준다.
     bool CheckGroups(bool retryFailed = false) noexcept;
@@ -511,6 +535,8 @@ private:
     bool deferredPending_ = false;
     // 끄는 동안 처리가 실패해 그 끄는 상태 동안 멈췄다.
     bool dragStopped_ = false;
+    // 병합이 바꾼 바닥이다. 다음에 알릴 때까지 모은다(6.7절).
+    TerrainHeightChanges heightChanges_;
 };
 
 } // namespace rocks

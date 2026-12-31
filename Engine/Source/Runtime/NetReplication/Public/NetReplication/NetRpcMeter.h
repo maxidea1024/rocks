@@ -27,6 +27,23 @@ enum class NetRpcTally : uint8 {
     Count,
 };
 
+// 연결의 패킷을 쓰는 작업 하나가 RPC마다 센 것이다(Docs/Design/GameNetworking 7.35절). 함께 도는
+// 작업이 NetRpcMeter 하나를 같이 고치지 않게 한다. TryPrepare가 만들고 AddTo로 적고 Take가 더한다.
+class ROCKS_NETREPLICATION_API NetRpcSentCounts {
+public:
+    NetRpcSentCounts() noexcept;
+
+private:
+    friend class NetRpcMeter;
+
+    struct Row {
+        uint64 counts[static_cast<usize>(NetRpcTally::Count)] = {};
+    };
+
+    Array<Row> rows_;
+    bool isUsed_ = false;
+};
+
 // World 하나에서 RPC마다 무엇이 얼마나 있었는지 센다(Docs/Design/GameNetworking 8.19절 — net.rpcs).
 // 뜻은 같은 이름의 통계와 같다. 상속한 RPC는 부른 클래스와 무관하게 한 칸이다.
 //
@@ -47,6 +64,13 @@ public:
     // rpc는 함수의 안정 ID(FunctionSchema::id)다. 표에 없는 RPC는 세지 않는다.
     void Add(const Guid& rpc, NetRpcTally what, uint64 count = 1) noexcept;
     void AddDrop(const Guid& rpc, NetRpcStage stage, NetRpcDrop why, uint64 count = 1) noexcept;
+    // counts에 이 표의 칸을 만든다. TryInitialize 뒤에 부른다. 오류: OutOfMemory.
+    Result<void> TryPrepare(NetRpcSentCounts& counts) const noexcept;
+    // Add와 같되 counts에 적는다. 이 표를 바꾸지 않으므로 여러 작업이 함께 불러도 된다.
+    void AddTo(NetRpcSentCounts& counts, const Guid& rpc, NetRpcTally what,
+               uint64 count = 1) const noexcept;
+    // counts를 더하고 비운다.
+    void Take(NetRpcSentCounts& counts) noexcept;
     // 부른 뒤 빈도의 bucket을 얼마나 썼는지다. 1이면 다 썼다. 가장 큰 값만 남는다.
     void NoteRate(const Guid& rpc, double used) noexcept;
 

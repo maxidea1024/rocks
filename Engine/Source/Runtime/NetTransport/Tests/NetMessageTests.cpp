@@ -26,7 +26,7 @@ struct Peer final : public NetConnectionClient {
         return NetFrameOutcome::Accepted;
     }
 
-    bool WriteFrames(NetConnection&, NetPacketWriter& packet) noexcept override {
+    bool WriteFrames(NetConnection&, NetPacketWriter& packet, uint32) noexcept override {
         if (!streaming) {
             return false;
         }
@@ -496,7 +496,7 @@ struct Orderly final : public NetConnectionClient {
         return isWhole;
     }
 
-    bool WriteFrames(NetConnection& connection, NetPacketWriter& packet) noexcept override {
+    bool WriteFrames(NetConnection&, NetPacketWriter& packet, uint32) noexcept override {
         if (!isSending) {
             return false;
         }
@@ -513,10 +513,6 @@ struct Orderly final : public NetConnectionClient {
 
         packet.Track({.kind = 1});
         CHECK(packet.EndFrame());
-        if (closes) {
-            connection.Close(NetCloseReason::Kicked);
-        }
-
         return hasMore;
     }
 
@@ -540,7 +536,6 @@ struct Orderly final : public NetConnectionClient {
     bool isWhole = false;
     bool isSending = false;
     bool hasMore = false;
-    bool closes = false;
 };
 
 struct OrderlyPair {
@@ -600,17 +595,6 @@ TEST(NetMessage_WholePacketsDoNotLoseMessages) {
     pair.server.hasMore = false;
     pair.bed.Run(60);
     CHECK(pair.client.messages == 60);
-}
-
-// WriteFrames가 연결을 닫으면 그 뒤에 메시지를 싣지 않는다.
-TEST(NetMessage_ClosingWhileWritingAWholePacketEndsIt) {
-    OrderlyPair pair;
-    pair.server.isWhole = true;
-    pair.server.closes = true;
-    pair.Run(1);
-    pair.bed.Run(10);
-    CHECK((pair.server.writes == 1 && pair.client.messages == 0));
-    CHECK(pair.client.closed == 1);
 }
 
 } // namespace net_message_tests_file

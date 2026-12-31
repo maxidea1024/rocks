@@ -70,8 +70,8 @@ public:
           externalPolicy_(options.externals),
           importWeak_(options.weakExternals == GraphWeakExternalPolicy::Import),
           collectNames_(options.writeNodeTable || options.declaredSubobjects != nullptr),
-          referencesOnly_(options.referencesOnly), referenceMaskAt_(allocator),
-          referenceMasks_(allocator),
+          referencesOnly_(options.referencesOnly), packStructArrays_(options.packStructArrays),
+          referenceMaskAt_(allocator), referenceMasks_(allocator),
           excludeUnsaveable_(options.unsaveable == UnsaveablePolicy::Exclude),
           unsaveableMask_(options.unsaveableTypeFlags),
           packagePolicy_(registry.Policy().packageNativeType != nullptr),
@@ -93,7 +93,7 @@ public:
     Result<bool> BeginStructBaseline() noexcept override;
     void EndStructBaseline() noexcept override;
     Result<bool> OmitCurrent(uint32 wire, Span<const uint8> payload,
-                             usize referenceMark) noexcept override;
+                             const FieldEncodeMark& mark) noexcept override;
     Result<bool> BaselineHoldsTextId(Guid id) noexcept override;
 
     // 기준과 같아도 생략하지 않을 최상위 필드 두 개다(선언 subobject의 소유 구조 — Root 필드와 부착
@@ -104,8 +104,21 @@ public:
         forcedSecond_ = second;
     }
 
-    usize ReferenceMark() const noexcept override {
-        return positions_.Size() + weakDeferrals_.Size();
+    FieldEncodeMark Mark() const noexcept override {
+        return {positions_.Size() + weakDeferrals_.Size(), packedArrays_};
+    }
+
+    bool PacksStructArrays() const noexcept override {
+        return packStructArrays_;
+    }
+
+    void NotePackedArray() noexcept override {
+        ++packedArrays_;
+    }
+
+    // 출력에 남은 묶음 배열이 있는지다(그래프 형식 버전을 정한다). 생략한 값은 세지 않는다.
+    bool HasPackedArrays() const noexcept {
+        return packedArrays_ != 0;
     }
 
     // 노드 하나의 encode를 시작한다. fileBytes는 이 노드 앞까지의 출력 byte 누계다(위치 표 메모리
@@ -257,6 +270,9 @@ private:
     // Include·이름(GraphSaveSet.cpp), 기대 타입 캐시(GraphSave.cpp), 외부 참조(GraphExternal.cpp)
     // 다.
     Result<void> RejectExternal() noexcept;
+    // OmitCurrent의 판정이다(묶음 누계는 바꾸지 않는다).
+    Result<bool> MatchesBaseline(uint32 wire, Span<const uint8> payload,
+                                 const FieldEncodeMark& mark) noexcept;
     Result<uint32> IncludeNode(ObjectHandle target, TypeLease lease) noexcept;
     Result<uint32> AddNode(ObjectHandle handle, ObjectHandle outer, TypeLease lease) noexcept;
     Result<void> AppendName(SaveNode& node) noexcept;
@@ -293,6 +309,7 @@ private:
     // 노드 이름을 모으는지다(NodeTable을 쓰거나 선언 subobject를 가려 내놓을 때).
     bool collectNames_;
     bool referencesOnly_;
+    bool packStructArrays_;
     // 참조만 저장의 타입별 방문 표(TypeId → referenceMasks_ 안 시작 위치)다.
     HashMap<TypeId, usize> referenceMaskAt_;
     Array<bool> referenceMasks_;
@@ -334,6 +351,8 @@ private:
         RecordReader reader;
     };
     Array<BaselineLevel> baselines_;
+    // 쓴 묶음 배열 수다. 기준과 같아 생략한 값의 몫은 되돌린다.
+    usize packedArrays_ = 0;
     const OverrideSet* overrides_ = nullptr;
     Guid forcedFirst_{};
     Guid forcedSecond_{};

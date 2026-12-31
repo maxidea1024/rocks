@@ -21,6 +21,7 @@ struct TerrainGrassVarietyValues {
     TerrainPerQualityFloat endCullDistance{TerrainAllocator()};
     TerrainGrassRules rules;
     int32 minLod = -1;
+    int32 worldPositionOffsetDisableDistance = 0;
     LightingChannels lightingChannels{};
     bool receivesDecals = true;
     bool affectDistanceFieldLighting = false;

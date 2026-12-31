@@ -11,6 +11,8 @@ struct PolyteDrawCluster {
     uint row;
     uint flags;
     uint view;
+    // 붙임 번호 + 1이다(0이면 붙임에 속하지 않는다).
+    uint attachment;
     uint place;
 };
 
@@ -22,5 +24,6 @@ PolyteDrawCluster LoadPolyteDrawCluster(uint place) {
     result.flags = words.x & ~PolyteRowMask;
     result.place = words.y;
     result.view = words.z & PolyteItemViewMask;
+    result.attachment = (words.z >> PolyteItemAttachmentShift) & PolyteItemAttachmentMask;
     return result;
 }

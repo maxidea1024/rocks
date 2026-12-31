@@ -2,6 +2,10 @@
 // NaniteHierarchyTraversal.ush NodeCull). 노드의 자식 칸마다 thread 하나다. 부모 오차가 허용 오차보다 크고 상자가 보이면
 // 안쪽 칸은 자식 노드를, 잎 칸은 cluster들을 넣는다. Main에서 가려진 칸은 그 칸만 볼 노드로 보류한다. 보이는 잎 칸은
 // 묶음이 올라와 있지 않아도 그 page를 요청한다(4.2절, UE NaniteStreaming.ush RequestPageRange).
+//
+// 조립 메시(11.5.2절)의 문 칸은 잎 칸과 같은 자리이므로 같은 식으로 견주고 같은 page를 요청한 뒤, 그 page가 모두 올라와 있을
+// 때만 아래의 붙임 칸들로 내려간다. 붙임 칸은 부품 트리의 뿌리를 붙임 번호와 함께 넣고, 그 아래의 값은 붙임의 변환으로
+// 옮긴다.
 #include "/Engine/Private/Polyte/PolyteCull.rsh"
 
 // 판에 적는 요청의 값이다(Shared/PolyteLayout.h). ratio는 지금 그리는 거친 단계의 오차가 허용 오차의 몇 배인가다.
@@ -28,13 +32,15 @@ uint LoadPolyteNodeBone(uint place, uint index) {
     return (pair >> (index % PolyteBonesPerWord * PolyteBoneListShift)) & PolyteBoneListMask;
 }
 
-// 칸의 상자를 이번 pose로 옮긴다(8.6절). bones는 칸의 본 목록 word다.
-PolyteSkinnedBox PolyteNodeBox(uint row, uint bones, float3 center, float3 extent) {
+// 칸의 상자를 이번 pose로 옮긴다(8.6절, 부품이면 11.5.2절). bones는 칸의 본 목록 word다. 부품의 칸에는 본 목록이 없다.
+PolyteSkinnedBox PolyteNodeBox(uint row, PolyteAttachment attachment, uint bones, float3 center, float3 extent) {
     PolyteSkinnedBox box = PolyteRigidBox(center, extent);
-    const uint pose = LoadPolyteRowPose(polyteScene, polyteSkin, row).current;
+    const uint pose = LoadPolyteRowBones(polyteScene, polyteSkin, row, false);
     const uint count = bones >> PolyteNodeBoneCountShift;
     const uint place = bones & PolyteNodeBonePlaceMask;
-    if (pose != 0u && count == 0u) {
+    if (attachment.placed) {
+        box = PlacePolyteBox(PosePolyteAttachment(polyteSkin, polyteAttachments, attachment, pose), center, extent);
+    } else if (pose != 0u && count == 0u) {
         box = PolyteWholeInstanceBox(row);
     } else if (pose != 0u) {
         PolyteSkinnedBoxSum sum =
@@ -67,6 +73,7 @@ void PolyteNodeCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_Grou
         const uint info = infos.y;
         const uint4 extent = polyteHierarchy[base + PolyteNodeBoxExtent / 4u + child];
         const bool interior = (info & PolyteNodeInterior) != 0u;
+        const bool gate = (info & PolyteNodeGate) != 0u;
         // 0은 빈 칸이다.
         if (info != 0u && ((childBits >> child) & 1u) != 0u) {
             const uint row = item.row & PolyteRowMask;
@@ -75,31 +82,39 @@ void PolyteNodeCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_Grou
             const HzbObject object = LoadPolyteObject(row, false);
             const float3 axisScale = HzbAxisScale(object);
             const uint4 center = polyteHierarchy[base + PolyteNodeBoxCenter / 4u + child];
+            const PolyteAttachment attachment =
+                LoadPolyteAttachment(polyteScene, polyteAttachments, row, item.attachment);
             const PolyteCullBend bend = LoadPolyteCullBend(row, false);
-            precise const float4 sphere =
-                BendPolyteSphere(bend, asfloat(polyteHierarchy[base + PolyteNodeLodSphere / 4u + child]));
+            precise const float4 sphere = BendPolyteSphere(
+                bend, PlacePolyteSphere(attachment,
+                                        asfloat(polyteHierarchy[base + PolyteNodeLodSphere / 4u + child])));
             precise const float projected = PolyteProjectedScale(
                 view, object, camera, max(axisScale.x, max(axisScale.y, axisScale.z)), sphere);
             precise const float smallestAxis =
                 max(min(axisScale.x, min(axisScale.y, axisScale.z)) * bend.errorScale, PolyteMinAxisScale);
             // cluster가 자기 오차와 비교하는 식(PolyteClusterCull.rsf)과 같은 순서로 곱한다.
-            precise const float threshold = view.lodScale * smallestAxis * f16tof32(center.w >> 16u);
-            const bool detailed = (interior ? projected * PolyteInteriorScale : projected) <= threshold;
+            precise const float threshold =
+                view.lodScale * smallestAxis * (f16tof32(center.w >> 16u) * attachment.stretch);
+            const bool detailed = (interior && !gate ? projected * PolyteInteriorScale : projected) <= threshold;
             if (detailed) {
                 const PolyteSkinnedBox posed =
-                    PolyteNodeBox(row, infos.z, asfloat(center.xyz), asfloat(extent.xyz));
+                    PolyteNodeBox(row, attachment, infos.z, asfloat(center.xyz), asfloat(extent.xyz));
                 const PolyteBoxTest box =
                     TestPolyteBox(item, view, object, camera, bend, posed.center, posed.extent);
                 if (box.visible && !box.occluded) {
-                    if (interior) {
-                        item.target = extent.w | (PolyteItemAllChildren << PolyteItemChildShift);
-                        PushPolyteNode(item, post);
-                    } else {
+                    if (!interior || gate) {
                         RequestPolytePages(infos.x,
                                            EncodePolytePageRequest(threshold / max(projected, 1.0e-20),
                                                                    (view.flags & PolyteViewPrimary) != 0u));
-                        // 묶음의 page가 모두 올라오기 전에는 거친 단계가 그려진다.
-                        if (extent.w != PolyteNodeNotLoaded) {
+                    }
+
+                    // 묶음의 page가 모두 올라오기 전에는 거친 단계가 그려진다.
+                    if (extent.w != PolyteNodeNotLoaded) {
+                        if (interior) {
+                            item.target = extent.w | (PolyteItemAllChildren << PolyteItemChildShift);
+                            item.attachment = infos.w != 0u ? infos.w : item.attachment;
+                            PushPolyteNode(item, post);
+                        } else {
                             item.target = extent.w;
                             PushPolyteClusters(item, info & PolyteNodeClusterCountMask, post);
                         }

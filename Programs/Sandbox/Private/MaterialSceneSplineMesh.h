@@ -83,6 +83,10 @@ struct SplineMeshSceneGeometry {
 bool MakeSplineMeshSceneMesh(rocks::uint32 mesh, double frontSign,
                              SplineMeshSceneGeometry& out) noexcept;
 
+// 장면 SM의 첫 조각(메시 0을 휜 S자 관)을 location에 놓은 물체다. 그림자가 두껍게 단면을 키웠다.
+// mesh, sectionMaterials, flags는 부르는 쪽이 채운다.
+rocks::render::RenderInstanceDesc SplineMeshSceneTube(const rocks::Vec3d& location) noexcept;
+
 // 한 프레임의 변경이다. 배열을 갖고 있으므로 렌더러가 packet을 적용할 때까지 살아 있어야 한다.
 // meshes는 MakeSplineMeshSceneMesh의 번호 순이다.
 class SplineMeshSceneChanges {

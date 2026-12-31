@@ -180,4 +180,21 @@ TEST(ProjectPluginSet_Contexts) {
     CHECK(tool.platform == server.platform && tool.configuration == server.configuration);
 }
 
+// UncookedOnly 모듈은 에디터 문맥에만 들어간다. Developer와 달리 Debug 게임에도 없다.
+TEST(ProjectPluginSet_UncookedOnlyModules) {
+    ModuleDescriptor nodes;
+    nodes.type = DescriptorModuleType::UncookedOnly;
+    CHECK(EnabledPluginSet::IncludesModule(nodes, MakeToolPluginContext()));
+    PluginResolveContext game = MakePluginContext(DescriptorTargetType::Game);
+    game.configuration = DescriptorConfiguration::Debug;
+    CHECK(!EnabledPluginSet::IncludesModule(nodes, game));
+    CHECK(
+        !EnabledPluginSet::IncludesModule(nodes, MakePluginContext(DescriptorTargetType::Server)));
+    CHECK(
+        !EnabledPluginSet::IncludesModule(nodes, MakePluginContext(DescriptorTargetType::Client)));
+    ModuleDescriptor tools;
+    tools.type = DescriptorModuleType::Developer;
+    CHECK(EnabledPluginSet::IncludesModule(tools, game));
+}
+
 } // namespace project_plugin_set_tests_file

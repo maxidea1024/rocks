@@ -364,6 +364,7 @@ Result<void> RendererGpu::AddSkyCloudCapturePasses(graphics::Device& device,
 
             trace.lightData = lightData.Value();
             trace.shadowAtlas = source.shadowAtlas;
+            trace.virtualShadows = source.virtualShadows;
             trace.aerialPerspective = aerialPerspective;
             trace.aerialPerspectiveSeparated = emptyVolume.Value();
             trace.volumetricFogIntegrated = emptyVolume.Value();

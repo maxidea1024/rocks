@@ -449,6 +449,45 @@ Result<uint32> AppendTerrainCullEntries(const RenderTerrainTable& table,
     return Result<uint32>::Success(skipped);
 }
 
+bool TerrainRowCastsShadow(const RenderTerrainTable& table, uint32 row,
+                           const TerrainPolyteChoice* polyte) noexcept {
+    return table.IsRowAlive(row) && table.GpuRow(row) != NoTerrainGpuRow &&
+           table.LodCell(row) != NoTerrainLodCell && table.Desc(row).castShadow &&
+           (polyte == nullptr || !polyte->ReplacesTerrain(row));
+}
+
+bool ChooseTerrainShadowItem(const RenderTerrainTable& table, const RenderMaterialTable& materials,
+                             uint32 row, float lodValue, TerrainDrawItem& out,
+                             uint64* shadowRevision) noexcept {
+    const TerrainRenderDesc& desc = table.Desc(row);
+    const uint32 lod = TerrainDrawLod(desc, lodValue);
+    const TerrainMaterialPick pick = table.ChooseMaterial(row, lod, materials);
+    if (pick.outcome != TerrainMaterialOutcome::Draw) {
+        return false;
+    }
+
+    // 투명·Volume은 이 그림자를 드리우지 않는다(메시와 같다 — 투명의 볼륨 그림자는
+    // BuildTranslucentShadows). 물은 드리운다.
+    const material::MaterialShaderTraitsFixed& traits = pick.material->traits;
+    if (traits.domain == MaterialDomain::Volume || TranslucentPassNeeded(traits)) {
+        return false;
+    }
+
+    const graphics::CullMode cull = desc.castShadowTwoSided
+                                        ? graphics::CullMode::None
+                                        : TerrainCull(table, row, *pick.material);
+    out = ShadowDepthMaterialNeeded(traits)
+              ? TerrainDrawItem{row, lod, pick.id, MeshPass::ShadowMaterial, cull}
+              : TerrainDrawItem{row, lod, {}, MeshPass::ShadowDepth, cull};
+    if (shadowRevision != nullptr) {
+        // 고르기가 엔진 기본으로 바꿨으면 엔진 기본의 번호다(번호는 머티리얼 테이블 전체에서
+        // 하나뿐이라 고른 머티리얼이 바뀌어도 서명이 달라진다).
+        *shadowRevision = pick.material->shadowRevision;
+    }
+
+    return true;
+}
+
 Result<void> AppendTerrainShadowDraws(const RenderTerrainTable& table,
                                       const RenderMaterialTable& materials,
                                       const ShadowViewSetup& setup, Span<const float> lodBlock,
@@ -456,49 +495,30 @@ Result<void> AppendTerrainShadowDraws(const RenderTerrainTable& table,
                                       Array<ShadowStaticCaster>& staticCasters,
                                       const TerrainPolyteChoice* polyte) noexcept {
     for (uint32 row = 0; row < table.RowCount(); ++row) {
-        if (!table.IsRowAlive(row) || table.GpuRow(row) == NoTerrainGpuRow ||
-            (polyte != nullptr && polyte->ReplacesTerrain(row))) {
+        if (!TerrainRowCastsShadow(table, row, polyte)) {
             continue;
         }
 
         const uint32 cell = table.LodCell(row);
         const TerrainRenderDesc& desc = table.Desc(row);
-        if (cell == NoTerrainLodCell || cell >= lodBlock.Size() || !desc.castShadow ||
-            !ShadowCasterOverlaps(setup, desc.bounds.origin, desc.bounds.sphereRadius)) {
+        TerrainDrawItem item;
+        uint64 shadowRevision = 0;
+        if (cell >= lodBlock.Size() ||
+            !ShadowCasterOverlaps(setup, desc.bounds.origin, desc.bounds.sphereRadius) ||
+            !ChooseTerrainShadowItem(table, materials, row, lodBlock[cell], item,
+                                     &shadowRevision)) {
             continue;
         }
 
-        const uint32 lod = TerrainDrawLod(desc, lodBlock[cell]);
-        const TerrainMaterialPick pick = table.ChooseMaterial(row, lod, materials);
-        if (pick.outcome != TerrainMaterialOutcome::Draw) {
-            continue;
-        }
-
-        // 투명·Volume은 이 그림자를 드리우지 않는다(메시와 같다 — 투명의 볼륨 그림자는
-        // BuildTranslucentShadows). 물은 드리운다.
-        const material::MaterialShaderTraitsFixed& traits = pick.material->traits;
-        if (traits.domain == MaterialDomain::Volume || TranslucentPassNeeded(traits)) {
-            continue;
-        }
-
-        const graphics::CullMode cull = desc.castShadowTwoSided
-                                            ? graphics::CullMode::None
-                                            : TerrainCull(table, row, *pick.material);
-        const TerrainDrawItem item =
-            ShadowDepthMaterialNeeded(traits)
-                ? TerrainDrawItem{row, lod, pick.id, MeshPass::ShadowMaterial, cull}
-                : TerrainDrawItem{row, lod, {}, MeshPass::ShadowDepth, cull};
         if (auto pushed = out.TryPushBack(item); !pushed) {
             return pushed;
         }
 
         if (split) {
-            // 고르기가 엔진 기본으로 바꿨으면 엔진 기본의 번호다(번호는 머티리얼 테이블 전체에서
-            // 하나뿐이라 고른 머티리얼이 바뀌어도 서명이 달라진다).
             const ShadowStaticCaster caster{
                 TerrainShadowCasterRowBit | row,
-                TerrainShadowShapeFrame(table.Revision(row), desc.heightmapRevision, lod),
-                pick.material->shadowRevision};
+                TerrainShadowShapeFrame(table.Revision(row), desc.heightmapRevision, item.lod),
+                shadowRevision};
             if (auto pushed = staticCasters.TryPushBack(caster); !pushed) {
                 return pushed;
             }

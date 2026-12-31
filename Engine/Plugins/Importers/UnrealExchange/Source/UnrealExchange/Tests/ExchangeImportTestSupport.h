@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../../../../../Source/Developer/AssetDatabase/Tests/AssetDatabaseTestSupport.h"
+#include "ExchangeTestProject.h"
 #include "ExchangeTestSupport.h"
 
 #include <AssetCommandlets/AssetEditCommandlet.h>
@@ -9,7 +10,6 @@
 #include <TestSupport/Test.h>
 #include <UnrealExchange/ExchangeCommand.h>
 #include <UnrealExchange/ExchangeServiceKind.h>
-#include <UnrealExchange/UnrealExchangeImporterSet.h>
 #include <stdio.h>
 
 // 교환 임포트 명령 시험 공용 도구다(Docs/Design/UnrealExchange 5.5절 12번·6.4절 10번): 교환
@@ -31,12 +31,11 @@ struct Captured {
     String error;
 };
 
-// 교환 임포터(텍스처·정적 메시)를 건 명령 문맥이다(에셋 타입 모듈은 기본 목록).
+// 교환 명령의 문맥이다(에셋 타입 모듈은 기본 목록). 임포터는 프로젝트가 켠 플러그인이 올린다.
 struct Tool {
     explicit Tool(Allocator& allocator) noexcept : captured(allocator) {
         assets.allocator = &allocator;
         assets.modules = &test::ProcessModules();
-        assets.importers = {&RegisterUnrealExchangeImporters, &importers};
         unreal.assets = &assets;
         unreal.kinds = {&RegisterExchangeServiceKinds, &kind};
     }
@@ -84,7 +83,6 @@ struct Tool {
                static_cast<int>(captured.error.View().ByteCount()), captured.error.View().Data());
     }
 
-    UnrealExchangeImporterSet importers;
     ExchangeServiceKind kind;
     commandlet_host::AssetCommandContext assets;
     UnrealExchangeCommandContext unreal;
@@ -96,8 +94,7 @@ struct Scene {
     explicit Scene(Allocator& allocator, const char* tag) noexcept
         : allocator(allocator), root(tag), project(allocator), bundle(allocator) {
         ready = root.made && project.TryAppendFormat("--project={}", root.Root()) &&
-                WriteText("Scene.rocksproject",
-                          "{ \"fileVersion\": 1, \"engineVersion\": \"0.1\" }\n") &&
+                WriteText("Scene.rocksproject", ExchangeProjectDescriptor) &&
                 FixtureSourcePath("Golden.rxbundle", bundle);
     }
 

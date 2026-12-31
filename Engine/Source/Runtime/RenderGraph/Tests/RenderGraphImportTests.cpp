@@ -151,6 +151,56 @@ TEST(RenderGraph_FindsImportedTextures) {
     REQUIRE(graph.Execute());
 }
 
+// 준비되지 않은 handle은 들이기 전에 알 수 있다. 묻는 것만으로 그래프가 실패하지 않는다.
+TEST(RenderGraph_CanImportOnlyReadyHandles) {
+    GraphBench bench;
+    const RenderHandle ready = bench.ExternalTarget();
+    auto pending = bench.handles.Reserve(RenderResourceKind::Texture);
+    auto failed = bench.handles.Reserve(RenderResourceKind::Buffer);
+    REQUIRE(pending && failed);
+    REQUIRE(bench.handles.MarkFailed(failed.Value(), ErrorCode::Cancelled));
+    RenderGraph graph(bench.Next());
+    CHECK(graph.CanImport(ready));
+    CHECK(!graph.CanImport(pending.Value()));
+    CHECK(!graph.CanImport(failed.Value()));
+    CHECK(!graph.CanImport({}));
+    REQUIRE(graph.ImportTexture(ready, "Target"));
+    CHECK(graph.CanImport(ready));
+    CHECK(graph.Execute().IsOk());
+    CHECK(!graph.CanImport(ready));
+}
+
+// 실패한 그래프가 내보낸 handle은 다음 그래프가 들일 수 없고, 묻지 않고 들이면 그 그래프도
+// 실패한다.
+TEST(RenderGraph_CannotImportExportsOfFailedGraph) {
+    GraphBench bench;
+    RenderHandle exported;
+    {
+        RenderGraph graph(bench.Next());
+        auto texture = graph.CreateTexture(TargetDesc(), "History");
+        REQUIRE(texture);
+        GraphPassAccesses accesses(graph);
+        accesses.RenderTarget(texture.Value());
+        REQUIRE(graph.AddPass(WriteName, GraphPassKind::Raster, GraphPassFlags::None, accesses,
+                              [](GraphPassContext& pass) noexcept { pass.Commands().Draw(3); }));
+        auto handle = graph.ExportTexture(texture.Value());
+        REQUIRE(handle);
+        exported = handle.Value();
+        CHECK(!graph.ImportTexture({}, "Missing"));
+        CHECK(!graph.Execute());
+    }
+
+    {
+        RenderGraph graph(bench.Next());
+        CHECK(!graph.CanImport(exported));
+        CHECK(graph.Execute().IsOk());
+    }
+
+    RenderGraph graph(bench.Next());
+    CHECK(!graph.ImportTexture(exported, "History"));
+    CHECK(!graph.Execute());
+}
+
 // 한 pass가 두 import로 같은 텍스처를 읽고 쓰면 장치에 닿기 전에 거절한다.
 TEST(RenderGraph_SameHandleReadWriteConflicts) {
     GraphBench bench;

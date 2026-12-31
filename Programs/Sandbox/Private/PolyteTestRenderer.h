@@ -65,7 +65,7 @@ rocks::Result<rocks::render::GraphTextureView>
 MakePolyteTestHzb(rocks::render::RenderGraph& graph, const rocks::render::PolyteCullCamera& camera,
                   float depth) noexcept;
 
-// 렌더러의 Polyte 자원을 그래프 하나씩으로 돌린다.
+// 렌더러의 Polyte 자원을 그래프 하나씩으로 돌린다. 메시를 더하지 않으면 그래프만 돌린다.
 //
 // 사용 예:
 //   PolyteTestRenderer renderer(log, device, allocator, shaders);
@@ -139,6 +139,10 @@ public:
     rocks::uint32 MeshRow(rocks::uint32 slot) const noexcept {
         return polyte_.RowOf(slot) + 1;
     }
+
+    // scene의 항목마다 그 메시의 붙임 표를 잇는다. 조립 메시가 아니면 0이다. 메시를 모두 Track한
+    // 뒤에 부른다.
+    void LinkAttachments(rocks::Array<rocks::shader::ShaderFloat4>& scene) const noexcept;
 
     // 올린 page를 자리에 놓은 사본이다.
     rocks::Span<const rocks::uint32> Pages() const noexcept {

@@ -72,7 +72,7 @@ offset size 필드
 | 패키지(에디터·쿠킹) | `PackageFormatVersion` | 4 |
 | sidecar(.rbsc·.rbso) | `SidecarFormatVersion` | 2 |
 | 쿠킹 매니페스트 | `CookedManifestFormatVersion` | 11 |
-| 쿠커 cookKey | `CookerVersion` | 4 |
+| 쿠커 cookKey | `CookerVersion` | 5 |
 | AssetIndex 캐시 | `AssetIndexCacheFormatVersion` | 3 |
 | import 기록 | `ImportRecordVersion` | 3 |
 | 너겟 키·파일·기록 | `NuggetKeyFormatVersion`·`NuggetFileVersion`·`NuggetRecordSchemaVersion` | 2, 3, 2 |

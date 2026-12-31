@@ -73,6 +73,8 @@
 // 대기 광원 0의 불투명 그림자(44.5d절 VC4b2 — 구름 상수 cloudOpaqueShadow)다.
 #define ATMOSPHERE_OPAQUE_SHADOW_LIGHT_DATA forwardLight_lightData
 #define ATMOSPHERE_OPAQUE_SHADOW_ATLAS forwardLight_shadowAtlas
+#define ATMOSPHERE_OPAQUE_SHADOW_PAGES forwardLight_virtualShadowPages
+#define ATMOSPHERE_OPAQUE_SHADOW_POOL forwardLight_virtualShadowPool
 #include "/Engine/Private/Lighting/AtmosphereOpaqueShadow.rsh"
 // 구름 안개(44.5f절 VC6b): height fog(공유 slot Fog — 먼 하늘빛 LUT skyDistantLightLut는 mesh pass 파라미터)와 볼륨
 // 안개(적분 볼륨 volumetricFogIntegrated — UE처럼 삼선형)다. 지역 안개 볼륨은 추적 CS만 읽는다(44.5g절 VC8d —
@@ -665,7 +667,9 @@ void VolumetricCloudTraceEvaluate(float4 svPosition, bool minMax, out float4 out
                     shadow2Light1 = float3(light1Octave2, light1Octave2, light1Octave2);
 #endif
                     // 대기 광원 0의 불투명 그림자(44.5d절 VC4b2 — UE :1038–1058)를 광원 0의 항 셋 모두에 곱한다.
-                    const float opaque = AtmosphereOpaqueShadow(cloudOpaqueShadow, translated);
+                    const float opaque =
+                        AtmosphereOpaqueShadow(cloudOpaqueShadow, translated, cloudOpaqueShadowLevelOffset.xyz,
+                                               cloudOpaqueShadowMapOffset.xyz);
                     shadow0Light0 *= opaque;
                     shadow1Light0 *= opaque;
                     shadow2Light0 *= opaque;

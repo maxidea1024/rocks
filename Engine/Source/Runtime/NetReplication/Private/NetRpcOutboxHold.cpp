@@ -62,7 +62,7 @@ NetRpcSubmit NetRpcOutbox::Hold(const Target& target, ObjectHandle object, uint3
     }
 
     NetBitWriter writer{buffer.Value()};
-    references_->Begin(stats_, literals);
+    references_->Begin(stats_.Get(), literals);
     references_->SetMeasuring(true);
     values.Write(writer, {.references = references_.Get()});
     references_->SetMeasuring(false);
@@ -108,7 +108,7 @@ NetRpcSubmit NetRpcOutbox::Hold(const Target& target, ObjectHandle object, uint3
 
     if (made && replication_->RpcLog().IsOn()) {
         NetHeldRpc& call = *made.Value();
-        references_->Begin(stats_, call.literals);
+        references_->Begin(stats_.Get(), call.literals);
         replication_->RpcLog().Write("held:", {.rpc = schema.FullName(),
                                                .object = target.reference,
                                                .handle = object,
@@ -249,8 +249,8 @@ usize NetRpcOutbox::HeldCalls() const noexcept {
     return hold_->Count();
 }
 
-void NetRpcOutbox::ReportHeld() const noexcept {
-    if (stats_ != nullptr) {
+void NetRpcOutbox::ReportHeld() noexcept {
+    if (stats_) {
         stats_->Set(StatRpcHolding, static_cast<double>(hold_->Count()));
     }
 }

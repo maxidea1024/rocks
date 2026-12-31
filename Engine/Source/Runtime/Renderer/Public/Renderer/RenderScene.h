@@ -15,6 +15,7 @@
 #include <Renderer/DrawDistance.h>
 #include <Renderer/DrawItemKey.h>
 #include <Renderer/IdleMovableShadows.h>
+#include <Renderer/PolyteOverrideRules.h>
 #include <Renderer/RenderClothSlot.h>
 #include <Renderer/RenderLightTable.h>
 #include <Renderer/ReflectionCaptureTable.h>
@@ -59,6 +60,7 @@ namespace rocks::render {
 class RenderLightmapAtlasTable;
 class RenderMeshTable;
 struct RenderMesh;
+struct SectionMaterialSummary;
 
 // skin 헤더 자리가 없는 행의 값이다.
 inline constexpr uint32 NoSkinSlot = NumericLimits<uint32>::Max();
@@ -151,6 +153,14 @@ public:
     void SetViewDistanceScale(double scale) noexcept {
         viewDistanceScaleChanged_ = viewDistanceScaleChanged_ || viewDistanceScale_ != scale;
         viewDistanceScale_ = scale;
+    }
+
+    // Polyte 대체 머티리얼을 쓰는 규칙이다(Docs/Design/Polyte 12.3.3절). 바뀌면 이어지는
+    // ApplyMaterialChanges가 대체 목록이 있는 행만 다시 만든다. 처음에는 쓰지 않는다.
+    void SetPolyteOverrideRules(const PolyteOverrideRules& rules) noexcept {
+        polyteOverrideRulesChanged_ =
+            polyteOverrideRulesChanged_ || !(polyteOverrideRules_ == rules);
+        polyteOverrideRules_ = rules;
     }
 
     // 모든 인스턴스를 지운다(메시·머티리얼 사용자 수를 내린다 — 장면을 버리기 전에 부른다). 제거 행
@@ -384,17 +394,26 @@ public:
     }
 
     // 정점을 움직이는(WPO) 머티리얼이 켜져 있는가다(53.5절 — 끄기 거리는 view마다 셰이더가 본다).
+    // Polyte 대체 머티리얼을 쓰는 행은 둘 가운데 하나라도 켜지면 참이다.
     bool WorldOffsetActive(uint32 row) const noexcept {
         return rows_[row].worldOffsetActive;
     }
 
-    // 켜진 WPO의 최대 변위(cm)다. WPO가 꺼져 있거나 제한이 없으면 0이다.
+    // 광선 장면이 보는 WPO다. 광선은 행의 메시를 원래 머티리얼로만 그린다(LOD 목록의
+    // 다른 LOD와 Polyte 대체 머티리얼은 보지 않는다).
+    bool RayWorldOffsetActive(uint32 row) const noexcept {
+        return rows_[row].rayWorldOffsetActive;
+    }
+
+    // 켜진 WPO의 최대 변위(cm)다. WPO가 꺼져 있거나 제한이 없으면 0이다. Polyte 대체 머티리얼을
+    // 쓰는 행은 둘 가운데 큰 값이다.
     float WorldOffsetExtent(uint32 row) const noexcept {
         return rows_[row].worldOffsetExtent;
     }
 
     // 행의 메시만 본 켜진 WPO와 그 최대 변위(cm)다. LOD 목록이 있는 묶음의 위 두 값은 모든 LOD를
-    // 합친 것이다. 첫 LOD만 그리는 쪽(광선 장면, voxel, 거리장, Radia)이 쓴다(55.6절).
+    // 합친 것이다. 첫 LOD만 그리는 쪽(voxel, 거리장, Radia)이 쓴다(55.6절). 광선 장면은 대체
+    // 머티리얼도 빼므로 RayWorldOffsetActive를 쓴다.
     bool FirstLodWorldOffsetActive(uint32 row) const noexcept {
         return rows_[row].firstLodWorldOffsetActive;
     }
@@ -430,15 +449,29 @@ public:
     }
 
     // 머티리얼이 거리장에 넣을 수 있는 구성인가다(37.5b절 1 — UE StaticMeshSceneProxy):
-    // 불투명·마스크 section이 하나 이상이고 하늘·Single Layer Water section이 없다. 바뀌면 변경
-    // 행이 된다.
+    // 불투명·마스크 section이 하나 이상이고 하늘·Single Layer Water section이 없다. Polyte 대체
+    // 머티리얼을 쓰는 행은 대체로 본다. 바뀌면 변경 행이 된다.
     bool HasDistanceFieldMaterials(uint32 row) const noexcept {
         return rows_[row].distanceField;
     }
 
-    // 머티리얼 구성이 Polyte로 그릴 수 있는가다(Docs/Design/Polyte 1.3절 5). 바뀌면 변경 행이 된다.
+    // 머티리얼 구성이 Polyte로 그릴 수 있는가다(Docs/Design/Polyte 1.3절 5). 대체 머티리얼이
+    // 적용되는 행은 대체로 본다. 바뀌면 변경 행이 된다.
     PolyteMaterials PolyteMaterialsOf(uint32 row) const noexcept {
         return rows_[row].polyte;
+    }
+
+    // Polyte로 그릴 때 대체 머티리얼을 쓰는 행인가다(Docs/Design/Polyte 12.2절). view와 page의
+    // 상태를 보지 않으므로, 장면에 하나뿐인 거리장, 카드, voxel의 머티리얼을 이것으로 정한다.
+    // 바뀌면 변경 행이 된다.
+    bool UsesPolyteOverride(uint32 row) const noexcept {
+        return rows_[row].usesPolyteOverride;
+    }
+
+    // section 순 Polyte 대체 머티리얼이다. 비면 대체가 없고, null인 칸은 원래 머티리얼을 쓴다.
+    Span<const RenderMaterialId> PolyteSectionMaterials(uint32 row) const noexcept {
+        return polyteOverrides_[row] != nullptr ? polyteOverrides_[row]->materials.View()
+                                                : Span<const RenderMaterialId>();
     }
 
     // 머티리얼을 기다리는(Wait) section이 있는가다.
@@ -460,7 +493,9 @@ public:
 
     // IndirectDrawItems에 머티리얼을 기다리는(Wait) section이 있는가다.
     bool HasWaitingIndirectSections(uint32 row) const noexcept {
-        return UsesIndirectMesh(row) ? indirectRows_[row]->waiting != 0 : HasWaitingSections(row);
+        // 대체 머티리얼을 쓰는 행은 그 항목이 모두 준비되었다.
+        return UsesIndirectMesh(row) ? indirectRows_[row]->waiting != 0
+                                     : !UsesPolyteOverride(row) && HasWaitingSections(row);
     }
 
     // 그리기 거리와 WPO 끄기 거리의 배율이다(SetViewDistanceScale).
@@ -543,10 +578,22 @@ public:
         return order == 0 ? SectionStates(row) : CoarserLods(row)[order - 1].states.View();
     }
 
+    // Polyte로 그릴 때의 항목이다(Docs/Design/Polyte 12.3절). 대체 머티리얼이 적용되면 대체로 만든
+    // 깊이 항목과 BasePass 항목뿐이고, 아니면 DrawItems(row)다.
+    Span<const DrawItemKey> PolyteDrawItems(uint32 row) const noexcept {
+        return rows_[row].appliesPolyteOverride ? polyteOverrides_[row]->items.View()
+                                                : rows_[row].items.View();
+    }
+
     // 카드 캡처와 voxel화가 그릴 항목이다. 간접 메시를 쓰면 그 메시의 깊이 항목과 BasePass
-    // 항목뿐이고(라이트맵 없음), 아니면 DrawItems(row)다.
+    // 항목뿐이고(라이트맵 없음), Polyte 대체 머티리얼을 쓰면 PolyteDrawItems(row), 아니면
+    // DrawItems(row)다.
     Span<const DrawItemKey> IndirectDrawItems(uint32 row) const noexcept {
-        return UsesIndirectMesh(row) ? indirectRows_[row]->items.View() : rows_[row].items.View();
+        if (UsesIndirectMesh(row)) {
+            return indirectRows_[row]->items.View();
+        }
+
+        return UsesPolyteOverride(row) ? PolyteDrawItems(row) : rows_[row].items.View();
     }
 
     // 변위 한도가 없는 WPO가 켜져 있는가다. bounds 밖으로 움직일 수 있어 bounds로 버리지 못한다.
@@ -794,6 +841,13 @@ public:
     void ApplyTerrains(const SceneChangeList& changes, RenderMaterialTable& materials,
                        GpuScene& gpuScene) noexcept;
 
+    // 지형의 최대 WPO 변위를 GPU 행에 적는다(RenderTerrainTable::UpdateWorldOffsets). 머티리얼의
+    // 변화까지 적용한 뒤, GpuScene::Update 앞에 부른다.
+    void UpdateTerrainWorldOffsets(const RenderMaterialTable& materials,
+                                   GpuScene& gpuScene) noexcept {
+        terrains_.UpdateWorldOffsets(materials, gpuScene);
+    }
+
     // 가상 텍스처에 그리는 지형이다(Docs/Design/VirtualTexture 8.2절). 행 번호는 Terrains의 것이다.
     RenderTerrainVirtualTextures& TerrainVirtualTextures() noexcept {
         return terrainVirtualTextures_;
@@ -839,7 +893,9 @@ private:
     bool CheckLive(RenderInstanceId id, const char* command) noexcept;
     void Violation(const char* command, RenderInstanceId id, const char* reason) noexcept;
     void MarkDirty(uint32 row, uint64 frame) noexcept;
-    // 모양 변경 프레임을 적고 변경 행으로 둔다.
+    // 자리의 갱신이 아닌 까닭으로 모양이 바뀐 프레임을 적는다(ShapeFrame).
+    void MarkRowShape(uint32 row, uint64 frame) noexcept;
+    // MarkRowShape에 더해 변경 행으로 둔다.
     void MarkShapeDirty(uint32 row, uint64 frame) noexcept;
     void UpdateWorldState(uint32 row) noexcept;
     // meshBounds_에 WPO 최대 변위를 더해 worldBounds_를 정한다(UE PadBounds).
@@ -902,6 +958,37 @@ private:
                !rows_[row].hasPolyteMesh;
     }
 
+    // Polyte 대체 목록이 명령의 계약을 지키는가다(위반이면 이유 — 통과면 nullptr).
+    static const char* PolyteOverrideViolation(uint32 flags, usize sectionCount,
+                                               Span<const RenderMaterialId> polyteMaterials,
+                                               const RenderMaterialTable& materials) noexcept;
+    // 대체 목록과 그 항목이 들어갈 자리를 잡는다. 적용은 실패하지 않는다.
+    Result<void> ReservePolyteOverrides(const SceneChangeList& changes) noexcept;
+    Result<void> ReservePolyteOverride(uint32 row, usize sectionCount) noexcept;
+    // 행의 대체 목록을 바꾸고 머티리얼 사용자를 맞춘다. 모든 칸이 null이면 빈 목록이 된다. 항목은
+    // RebuildDrawItems가 다시 만든다.
+    void SetPolyteOverride(uint32 row, Span<const RenderMaterialId> polyteMaterials,
+                           RenderMaterialTable& materials) noexcept;
+    // section 하나의 대체를 바꾼다. 바뀌었으면 참이다.
+    bool AssignPolyteOverride(uint32 row, uint32 section, RenderMaterialId material,
+                              RenderMaterialTable& materials) noexcept;
+    // 행의 대체 목록이 적용되는가다(Docs/Design/Polyte 12.3절).
+    bool AppliesPolyteOverride(uint32 row) const noexcept;
+    // Polyte로 그릴 항목을 다시 만들고 그 머티리얼의 값을 summary에 모은다. 적용되는 대체가 없으면
+    // 항목을 비우고 거짓을 준다.
+    bool RebuildPolyteItems(uint32 row, const RenderMaterialTable& materials,
+                            SectionMaterialSummary& summary) noexcept;
+    // 쓸 수 없는 대체를 머티리얼마다 한 번 알린다.
+    void ReportUnusablePolyteOverride(RenderMaterialId material,
+                                      const MeshSectionMaterial& chosen) noexcept;
+    // section의 BasePass 항목이다. 라이트맵으로 그리면 그 atlas와 UV 쌍을 갖는다.
+    DrawItemKey BasePassItem(uint32 row, RenderMeshId mesh, uint32 section,
+                             const RenderMaterial& material, RenderMaterialId id,
+                             graphics::CullMode cull) const noexcept;
+    // 라이트맵으로 그리는 항목이면 atlas와 UV 쌍을 넣는다(30.6.3절).
+    DrawItemKey WithLightmap(uint32 row, const RenderMaterial& material,
+                             DrawItemKey item) const noexcept;
+
     // 이번 적용이 이미 추가하거나 고친 행도 뺄 수 있다.
     void RemoveTouchedRow(uint32 row, RenderMeshTable& meshes,
                           RenderMaterialTable& materials) noexcept;
@@ -957,6 +1044,11 @@ private:
         PolyteMaterials polyte = PolyteMaterials::Unsupported;
         // 그리는 메시가 Polyte를 가졌는가다.
         bool hasPolyteMesh = false;
+        // section의 원래 머티리얼에 켜진 WPO가 있는가다.
+        bool rayWorldOffsetActive = false;
+        // Polyte 대체 목록이 적용되는가와, 그것으로 그릴 수 있는가다(Docs/Design/Polyte 12.3절).
+        bool appliesPolyteOverride = false;
+        bool usesPolyteOverride = false;
         // 판정을 다시 만든 횟수다(행을 다시 써도 이어 센다).
         uint64 materialStamp = 0;
         uint64 indirectStamp = 0;
@@ -987,23 +1079,6 @@ private:
         uint32 count = 0;
     };
 
-    // 섹션을 훑으며 모으는 행의 값이다.
-    struct SectionTotals {
-        // 그리는 모든 section의 켜진 WPO와 최대 변위다(UE bAnyMaterialHasWorldPositionOffset·
-        // MaxWPOExtent — 변위는 WPO가 없는 머티리얼의 값도 센다).
-        bool worldOffsetActive = false;
-        float worldOffsetExtent = 0.0f;
-        float displacementReach = 0.0f;
-        bool pixelAnimation = false;
-        // 거리장 구성이다(37.5b절 1).
-        bool opaqueSection = false;
-        bool excludedSection = false;
-        // 모든 section을 불투명이나 마스크로 그릴 수 있어야 Polyte로 그린다(UE
-        // Nanite::IsSupportedMaterial — 한 section이라도 아니면 인스턴스 전체가 대체 메시다).
-        bool polyteSupported = true;
-        bool maskedSection = false;
-    };
-
     Span<const RowSections> CoarserLods(uint32 row) const noexcept {
         return row < rowLods_.Size() && rowLods_[row]
                    ? rowLods_[row]->lods.View().Slice(0, rowLods_[row]->count)
@@ -1021,10 +1096,11 @@ private:
     // 목록에서 둘째 LOD부터의 섹션을 다시 만든다. 묶음이 아니거나 고를 수 없으면 비운다. 그리기
     // 항목은 RebuildDrawItems가 만든다.
     void ResetRowLods(uint32 row, const RenderMeshTable& meshes) noexcept;
-    // section 판정과 그리기 항목을 만들고 totals에 더한다. order는 LOD 목록의 순번이고 0은 행의
-    // 메시다.
+    // section 판정과 그리기 항목을 만들고 머티리얼의 값을 summary에 더한다. order는 LOD 목록의
+    // 순번이고 0은 행의 메시다.
     void BuildSectionItems(uint32 row, uint32 order, RenderMeshId mesh, RowSections& sections,
-                           const RenderMaterialTable& materials, SectionTotals& totals) noexcept;
+                           const RenderMaterialTable& materials,
+                           SectionMaterialSummary& summary) noexcept;
     // 섹션이 고른 머티리얼이 바뀐 까닭을 로그에 남긴다.
     void ReportSectionChoice(uint32 row, uint32 order, uint32 section, const SectionState& state,
                              RenderMaterialId own) const noexcept;
@@ -1034,6 +1110,16 @@ private:
     static RenderMaterialChange ChangeOf(const RowSections& sections,
                                          const RenderMaterialTable& materials,
                                          RenderMaterialChange defaultChange) noexcept;
+
+    // 행 하나의 Polyte 대체 머티리얼이다. materials가 비면 대체가 없다.
+    struct RowPolyteOverride {
+        explicit RowPolyteOverride(Allocator& allocator) noexcept
+            : materials(allocator), items(allocator) {
+        }
+
+        Array<RenderMaterialId> materials;
+        Array<DrawItemKey> items;
+    };
 
     // 행 하나의 skin pose다(38.5a절 RS12a — skinned 인스턴스만 채운다).
     struct RowSkin {
@@ -1172,6 +1258,12 @@ private:
     Array<uint32> groupsMovedLast_;
     // 간접 메시를 받은 행의 자료다. 한 번도 받지 않은 행은 null이다.
     Array<UniquePtr<RowIndirectMesh>> indirectRows_;
+    // Polyte 대체 머티리얼을 받은 행의 자료다. 한 번도 받지 않은 행은 null이다.
+    Array<UniquePtr<RowPolyteOverride>> polyteOverrides_;
+    // 쓸 수 없다고 이미 알린 대체 머티리얼이다.
+    Array<RenderMaterialId> reportedPolyteOverrides_;
+    PolyteOverrideRules polyteOverrideRules_;
+    bool polyteOverrideRulesChanged_ = false;
     // SplineMesh 행의 자료다. 한 번도 그 종류가 아니었던 행은 null이다.
     Array<UniquePtr<RowSplineMesh>> splines_;
     // 이번 프레임과 직전 프레임에 휜 행이다.

@@ -102,6 +102,9 @@ public:
     // asset 가상 텍스처의 사실이다(없으면 nullptr).
     const material::MaterialVirtualTextureFacts* FindVirtualTexture(Guid asset) const noexcept;
 
+    // asset을 PhysicalMaterial 역할로 모았고 그 클래스의 객체를 찾았는가다.
+    bool HasPhysicalMaterial(Guid asset) const noexcept override;
+
     // asset 컬렉션의 layout이다(없으면 nullptr).
     const material::MaterialCollectionLayout* FindCollection(Guid asset) const noexcept;
 

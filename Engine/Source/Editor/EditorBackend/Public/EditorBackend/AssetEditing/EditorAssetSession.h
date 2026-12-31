@@ -5,6 +5,7 @@
 #include <AssetDatabase/AssetIndexWatch.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/DuplicateNameSequence.h>
+#include <AssetDatabase/PluginTypeOwners.h>
 #include <AssetDatabase/ProjectLayout.h>
 #include <Base/NumericLimits.h>
 #include <Core/Build/EngineVersion.h>
@@ -524,7 +525,9 @@ public:
     // ReimportStatus: path를 다시 임포트할 원본이 있는지 본다(내용은 견주지 않는다 — 원본마다 상태
     // None·MissingSource·InvalidSource). 열려 있으면 메모리의 기록을, 아니면 파일의 기록을 본다.
     // 화면이 재임포트 앞에 불러 원본이 없으면 파일을 묻는다. path는 지금 경로다(옛 경로의 별칭을
-    // 주면 열려 있어도 파일의 기록으로 답한다). 오류: 열리지 않음 InvalidArgument,
+    // 주면 열려 있어도 파일의 기록으로 답한다). 기록된 임포터가 없으면(out.importer가
+    // UnsupportedSourceFormat) report.missingImporter에 까닭을 둔다. 오류: 열리지 않음
+    // InvalidArgument,
     // 경로 규칙 InvalidPath, AssetService::OpenImportStatus·ImportStatus의 오류.
     //
     // 사용 예:
@@ -541,6 +544,36 @@ public:
     // report.diagnostic — 기록 없음은 InvalidArgument·진단 None).
     Result<void> ImportStatus(StringView path, AssetImportStatus& out,
                               AssetOperationReport& report) noexcept;
+
+    // status(ReimportStatus의 결과)의 임포터가 사용자가 고른 파일 하나를 새 원본으로 받을 수
+    // 있는지다. 확장자를 하나도 알리지 않는 임포터(다른 도구가 쓴 파일 묶음을 읽는다)와 등록되지
+    // 않은 임포터면 거짓이다. 화면이 새 파일을 묻기 전에 본다.
+    //
+    // 사용 예:
+    //   if (session.ReimportStatus(path, status, report) && session.CanPickSource(status)) {
+    //       /* 파일을 묻는다 */
+    //   }
+    bool CanPickSource(const AssetImportStatus& status) const noexcept;
+
+    // SetPlugins: 없는 임포터와 모르는 타입이 어느 플러그인의 것인지 찾을 재료다
+    // (Docs/Design/BuildTargets 3.15절 BD64·BD69). 주지 않으면 report.missingImporter는 임포터
+    // 이름만 알고 FindPluginType은 늘 비어 있다. 둘은 세션을 쓰는 동안 산다. 플러그인 파일은 처음
+    // 찾을 때 한 번 읽는다.
+    //
+    // 사용 예(셸): assets.Session().SetPlugins(shellPlugins.Set(), *args.modules);
+    void SetPlugins(const ProjectPluginSet& plugins, const ModuleLoader& modules) noexcept;
+
+    // 등록되지 않은 type을 가진 플러그인이다. 어느 플러그인의 것도 아니거나 SetPlugins 전이면 빈
+    // 값이다. 문자열은 SetPlugins를 다시 부르거나 세션이 사라질 때까지 유효하다.
+    //
+    // 사용 예:
+    //   if (const auto owner = session.FindPluginType(entry.type); owner.HasValue()) {
+    //       tip = MissingPluginText(subject, *owner, session.ProjectFile());
+    //   }
+    Optional<PluginTypeOwner> FindPluginType(const TypeId& type) noexcept;
+
+    // 플러그인을 켜고 끄는 프로젝트 기술자의 경로다. SetPlugins 전이면 비어 있다.
+    StringView ProjectFile() const noexcept;
 
     // 되돌리기 기록부다(22.5절 ST8a5a — 조작 넷이 성공하면 단계를 남긴다, report.recorded).
     const AssetOperationHistory& History() const noexcept {
@@ -734,6 +767,15 @@ private:
     Result<void> CheckStepId(StringView path, AssetId expected,
                              AssetOperationReport& report) noexcept;
 
+    // id 에셋의 기록된 임포터가 없으면 까닭을 report.missingImporter에 둔다(기록을 읽지 못하면
+    // 그대로다). 재임포트가 UnsupportedSourceFormat으로 거부된 뒤 부른다.
+    void DescribeRefusedImporter(StringView path, AssetId id,
+                                 AssetOperationReport& report) noexcept;
+    // status의 임포터가 없으면 까닭을 report.missingImporter에 둔다. 플러그인을 찾지 못하면(할당
+    // 실패 포함) 임포터 이름만 둔다.
+    void DescribeMissingImporter(const AssetImportStatus& status,
+                                 AssetOperationReport& report) noexcept;
+
     Allocator* allocator_;
     ProjectLayout layout_;
     UniquePtr<AssetService> service_;
@@ -755,6 +797,11 @@ private:
     TypeId worldSettingsType_{};
     AssetImporterTable* importers_ = nullptr;
     AssetImportTranslator translator_{};
+    // 없는 임포터의 플러그인을 찾는 재료다(SetPlugins).
+    const ProjectPluginSet* plugins_ = nullptr;
+    const ModuleLoader* modules_ = nullptr;
+    PluginTypeOwners pluginTypes_;
+    bool pluginTypesRead_ = false;
     AssetOperationHistory history_;
     // 열린 묶음의 단계를 모으는 대기 기록이다(가장 바깥 묶음이 끝날 때 기록부에 들어간다).
     AssetOperationRecord pending_;

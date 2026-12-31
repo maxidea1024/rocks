@@ -69,7 +69,7 @@ bool PolytePageView::Holds(uint32 place, uint64 bits) const noexcept {
 }
 
 Result<PolytePageView> PolytePageView::Open(Span<const uint32> words, uint32 sectionCount,
-                                            uint32 boneCount) noexcept {
+                                            uint32 boneCount, bool assembly) noexcept {
     const PolytePageView view(words);
     if (words.Size() < PolytePageHeaderWords || words.Size() > PolyteStreamingPageWords ||
         words[PolytePageVersion] != PolyteLayoutVersion) {
@@ -83,7 +83,8 @@ Result<PolytePageView> PolytePageView::Open(Span<const uint32> words, uint32 sec
     }
 
     for (uint32 index = 0; index < clusters; ++index) {
-        if (!view.CheckCluster(index, sectionCount) || !view.CheckSkin(index, boneCount)) {
+        if (!view.CheckCluster(index, sectionCount) ||
+            !view.CheckSkin(index, boneCount, assembly)) {
             return Result<PolytePageView>::Failure(ErrorCode::CorruptData);
         }
     }
@@ -326,11 +327,11 @@ PolytePageInfluence PolytePageView::Influence(const PolytePageCluster& cluster, 
     return result;
 }
 
-bool PolytePageView::CheckSkin(uint32 index, uint32 boneCount) const noexcept {
+bool PolytePageView::CheckSkin(uint32 index, uint32 boneCount, bool assembly) const noexcept {
     const PolytePageCluster cluster = Cluster(index);
     if (cluster.influences == 0) {
-        return boneCount == 0 && cluster.skinPlace == 0 && cluster.boneIndexBits == 0 &&
-               cluster.boneWeightBits == 0 && cluster.boneCount == 0;
+        return (boneCount == 0 || assembly) && cluster.skinPlace == 0 &&
+               cluster.boneIndexBits == 0 && cluster.boneWeightBits == 0 && cluster.boneCount == 0;
     }
 
     const bool weighted = cluster.influences > 1;

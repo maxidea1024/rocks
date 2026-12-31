@@ -292,19 +292,13 @@ Result<void> GlesDevice::Initialize(const DeviceDesc& desc, const OpenGLDeviceOp
     // RGBA8에서도 dither가 허용되므로 backend 간 결과가 ±1 달라지지 않게 끈다.
     gl_.Disable(GL_DITHER);
 
-    const uint8 white[4] = {255, 255, 255, 255};
-    TextureDesc whiteDesc;
-    whiteDesc.width = 1;
-    whiteDesc.height = 1;
-    whiteDesc.format = PixelFormat::RGBA8Unorm;
-    auto whiteTexture = CreateTexture(whiteDesc, Span<const uint8>(white, 4));
-    if (!whiteTexture) {
-        failure.Set(whiteTexture.Error(), "CreateTexture", 0, "default white texture failed");
+    auto substitutes = substitutes_.Create(*this);
+    if (!substitutes) {
+        failure.Set(substitutes.Error(), "CreateTexture", 0, "substitute texture failed");
         failure.detail.Text(": ").Text(lastError_.View());
-        return Result<void>::Failure(whiteTexture.Error());
+        return substitutes;
     }
 
-    white_ = whiteTexture.Value();
     return Result<void>::Success();
 }
 
@@ -1053,7 +1047,7 @@ void GlesDevice::Retire(TextureHandle handle) noexcept {
     }
 
     TextureRecord* record = textures_.Find(handle.slot);
-    if (record == nullptr || handle == white_ || record->retirePending) {
+    if (record == nullptr || substitutes_.Contains(handle) || record->retirePending) {
         return;
     }
 

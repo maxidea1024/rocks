@@ -90,7 +90,8 @@ NavGeometry::NavGeometry() noexcept
     : vertices(NavigationAllocator()), indices(NavigationAllocator()),
       modifiers(NavigationAllocator()), modifierPoints(NavigationAllocator()),
       links(NavigationAllocator()), fillUnderneath(NavigationAllocator()),
-      heightfields(NavigationAllocator()), fillMasks(NavigationAllocator()) {
+      heightfields(NavigationAllocator()), instancedSurfaces(NavigationAllocator()),
+      fillMasks(NavigationAllocator()) {
 }
 
 Result<void> NavGeometry::AddLink(const NavOffMeshLink& link) noexcept {
@@ -180,6 +181,19 @@ Result<void> NavGeometry::AddHeightfield(const SharedPtr<HeightfieldData>& sampl
     }
 
     if (!heightfields.TryPushBack(Move(field))) {
+        return Fail(ErrorCode::OutOfMemory);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void>
+NavGeometry::AddInstancedSurface(const SharedPtr<const NavInstancedSurface>& surface) noexcept {
+    if (!surface) {
+        return Fail(ErrorCode::InvalidArgument);
+    }
+
+    if (!instancedSurfaces.TryPushBack(surface)) {
         return Fail(ErrorCode::OutOfMemory);
     }
 

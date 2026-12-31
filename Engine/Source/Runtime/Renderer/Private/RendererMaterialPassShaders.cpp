@@ -104,6 +104,7 @@ RendererGpu::ChooseMaterialPassShaders(const graphics::DeviceFeatures& features,
         baked = &passes.gbufferBaked;
         break;
     case MeshPass::ShadowMaterial:
+    case MeshPass::VirtualShadowMaterial:
         choice.shaders = passes.hasShadow ? &passes.shadow : nullptr;
         break;
     case MeshPass::Translucent:
@@ -200,6 +201,7 @@ RendererGpu::ChooseMaterialPassShaders(const graphics::DeviceFeatures& features,
     case MeshPass::PositionDepth:
     case MeshPass::Velocity:
     case MeshPass::ShadowDepth:
+    case MeshPass::VirtualShadowDepth:
     case MeshPass::VolumetricFogVoxelize:
         // 머티리얼을 묶지 않거나(위치 전용) 자기 기록 함수가 따로 있는 pass다.
         break;

@@ -2,6 +2,8 @@
 
 #include "../Texture/BakeTextureBuild.h"
 #include "../Texture/BakeTextureInput.h"
+#include "CopyUnsavedBulks.h"
+#include "ExtractGameLane.h"
 #include "ExtractParallel.h"
 
 #include <Core/Algorithms.h>
@@ -12,17 +14,58 @@ namespace {
 
 namespace extract_surface_textures {
 
-// 빌드 하나다. 입력은 게임 스레드가 읽어 둔다.
+// 빌드 하나다. bulk의 자리는 창구에서 받는다.
 struct BuildJob {
-    explicit BuildJob(Allocator& allocator) noexcept : input(allocator) {
+    explicit BuildJob(Allocator& allocator) noexcept : bulks(allocator) {
     }
 
     BuildJob(BuildJob&&) noexcept = default;
     BuildJob& operator=(BuildJob&&) noexcept = default;
 
     uint32 source = 0;
-    bake_texture::BakeTextureInput input;
+    Array<bake_bulk::BakeBulk> bulks;
 };
+
+// job의 텍스처를 읽을 자리를 찾고, 파일에 없는 bulk를 복사한다.
+Result<void> LocateJobs(ExtractState& state, const bake_texture::BakeTextureOptions& options,
+                        Array<BuildJob>& jobs) noexcept {
+    auto located = state.lane.RunEach(ExtractJobKind::ReadSurfaceTexture, jobs.Size(),
+                                      [&](ExtractGame& game, usize index) noexcept {
+                                          BuildJob& job = jobs[index];
+                                          return bake_texture::LocateBakeTexture(
+                                              game.packages, state.materialTextures[job.source],
+                                              options, job.bulks);
+                                      });
+    if (!located) {
+        return located;
+    }
+
+    Array<bake_bulk::BakeBulk*> bulks(state.allocator);
+    for (BuildJob& job : jobs) {
+        for (bake_bulk::BakeBulk& bulk : job.bulks) {
+            if (auto pushed = bulks.TryPushBack(&bulk); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    return CopyUnsavedBulks(state.lane, ExtractJobKind::ReadSurfaceTexture, bulks.View());
+}
+
+// job의 텍스처를 읽고 빌드한다. 쓸 수 없으면 failure에 남긴다.
+Result<void> RunBuildJob(ExtractState& state, const bake_texture::BakeTextureOptions& options,
+                         const BuildJob& job, bake_texture::BakeTexture& out,
+                         bake_texture::BakeTextureFailure& failure) noexcept {
+    const bake_texture::BakeTextureSource& source = state.materialTextures[job.source];
+    bake_texture::BakeTextureInput input(state.allocator);
+    if (auto read = bake_texture::ReadBakeTextureInput(state.lane, source, options,
+                                                       job.bulks.View(), input, failure);
+        !read || failure.failed) {
+        return read;
+    }
+
+    return bake_texture::BuildBakeTexture(state.allocator, source, input, options, out, failure);
+}
 
 } // namespace extract_surface_textures
 
@@ -38,7 +81,7 @@ Result<void> SurfaceTextures::Initialize() noexcept {
 }
 
 Result<void> SurfaceTextures::Load(Span<const uint32> wanted) noexcept {
-    using extract_surface_textures::BuildJob;
+    using namespace extract_surface_textures;
     for (Entry& entry : entries_) {
         entry.wanted = false;
     }
@@ -65,17 +108,6 @@ Result<void> SurfaceTextures::Load(Span<const uint32> wanted) noexcept {
 
         BuildJob job(allocator);
         job.source = source;
-        if (auto read =
-                bake_texture::ReadBakeTextureInput(state_.packages, state_.materialTextures[source],
-                                                   options, job.input, entry.failure);
-            !read) {
-            return read;
-        }
-
-        if (entry.failure.failed) {
-            continue;
-        }
-
         auto made = UniquePtr<bake_texture::BakeTexture>::TryMake(allocator, allocator);
         if (!made) {
             return Result<void>::Failure(made.Error());
@@ -87,14 +119,16 @@ Result<void> SurfaceTextures::Load(Span<const uint32> wanted) noexcept {
         }
     }
 
+    if (auto located = LocateJobs(state_, options, jobs); !located) {
+        return located;
+    }
+
     auto built = RunExtractTasks(state_, jobs.Size(), [&](usize index) noexcept {
         BuildJob& job = jobs[index];
         Entry& entry = entries_[job.source];
-        auto done =
-            bake_texture::BuildBakeTexture(allocator, state_.materialTextures[job.source],
-                                           job.input, options, *entry.texture, entry.failure);
-        // 다 쓴 입력은 바로 버린다.
-        job.input = bake_texture::BakeTextureInput(allocator);
+        auto done = RunBuildJob(state_, options, job, *entry.texture, entry.failure);
+        // 다 쓴 사본은 바로 버린다.
+        job.bulks.Reset();
         return done ? ErrorCode::None : done.Error();
     });
     if (!built) {
@@ -161,6 +195,7 @@ Result<bool> BindMaterialTextures(ExtractState& state, const MaterialRecord& rec
         }
 
         isUsable = false;
+        state.hasPassingFailure = state.hasPassingFailure || failure.isPassing;
         if (seenBefore(index, source)) {
             continue;
         }

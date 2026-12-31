@@ -3,6 +3,7 @@
 #include "NetInterestTestSupport.h"
 
 #include <NetReplication/NetFilter.h>
+#include <Platform/Sync.h>
 
 // 게임이 정하는 필터를 World의 Actor에 쓰는 시험의 도구다(Docs/Design/GameNetworking 7.25–7.27절).
 namespace rocks::net::test {
@@ -22,12 +23,16 @@ public:
 
     bool Allows(const NetFilterConnection& connection,
                 const NetFilterObject& object) const noexcept override {
-        ++asked;
-        if (object.filterData < MaxData) {
-            ++askedOf[object.filterData];
+        {
+            const platform::LockGuard lock(gate);
+            ++asked;
+            if (object.filterData < MaxData) {
+                ++askedOf[object.filterData];
+            }
+
+            last = object;
         }
 
-        last = object;
         switch (rule) {
         case Rule::Team:
             return object.filterData != 0 && object.filterData == connection.filterData;
@@ -52,6 +57,7 @@ public:
     Rule rule;
     uint32 slicePasses;
     bool isOpen = false;
+    mutable platform::Mutex gate; // 엔진의 worker들이 함께 묻는다
     mutable uint32 asked = 0;
     mutable uint32 askedOf[MaxData] = {};
     mutable NetFilterObject last{};

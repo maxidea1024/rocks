@@ -498,7 +498,9 @@ using WireRecordVisit = Result<void> (*)(void* user, Guid type, Span<uint8> reco
 struct WireRecordRewrite {
     // visit에 넘긴 Record 수다.
     usize visited = 0;
-    // 걸을 수 없는 자리 수다(ScanWireNumbers와 같은 뜻 — 그 안의 Record는 넘기지 못했다).
+    // 걸을 수 없는 자리 수다(그 안의 Record는 넘기지 못했다). 모르는 wire tag·자를 수 없는 원소와,
+    // 제자리에서 고칠 수 없는 묶음 배열(PackedRecords)이다. Bytes는 struct Record를 담지 않으므로
+    // 세지 않는다.
     usize opaque = 0;
 };
 
@@ -523,6 +525,10 @@ RewriteWireRecords(Allocator& scratch, uint32 wireType, Span<uint8> payload, Wir
 using WireRecordScanVisit = Result<void> (*)(void* user, Guid type,
                                              Span<const uint8> record) noexcept;
 
+// 이 struct의 Record를 받을지 답하는 콜백이다. 묶음 배열은 참인 struct가 구성에 있을 때만 원소를
+// Record로 펼친다(원소가 수십만 개일 수 있다).
+using WireRecordWants = bool (*)(void* user, Guid type) noexcept;
+
 // ScanWireRecords의 결과다.
 struct WireRecordScan {
     // visit에 넘긴 Record 수다.
@@ -533,18 +539,36 @@ struct WireRecordScan {
 };
 
 // RewriteWireRecords와 같은 곳을 읽기만 하며 걸어 struct Record를 모두 visit에 넘긴다. 저장한 값
-// 안에서 어떤 struct를 찾을 때 쓴다(Docs/Design/Prefab 16.44절).
+// 안에서 어떤 struct를 찾을 때 쓴다(Docs/Design/Prefab 16.44절). wants가 있으면 참이라고 답한
+// struct의 Record만 넘기고, null이면 모두 넘긴다. 묶음 배열의 원소도 태그형과 같은 byte의 Record로
+// 펼쳐 넘긴다. 찾는 struct가 정해져 있으면 wants를 준다.
 //
 // 사용 예:
 //   auto scanned = ScanWireRecords(allocator, value.wireType, value.payload.View(),
-//                                  &CollectSlots, &found);
+//                                  &CollectSlots, &found, &IsSlot);
 //   if (scanned && scanned.Value().opaque != 0) { /* 보지 못한 자리가 있다 */ }
 //
 // 오류: visit null InvalidArgument, Record·컨테이너 손상 CorruptData, 중첩 깊이가 MaxStructDepth를
 // 넘음 CapacityExceeded, visit의 오류, 할당 실패.
 ROCKS_OBJECTSERIALIZATION_API Result<WireRecordScan>
 ScanWireRecords(Allocator& scratch, uint32 wireType, Span<const uint8> payload,
-                WireRecordScanVisit visit, void* user) noexcept;
+                WireRecordScanVisit visit, void* user, WireRecordWants wants = nullptr) noexcept;
+
+// 저장된 필드 값 둘이 같은 값인지 본다. byte와 tag가 모두 같으면 참이다. 다르면 컨테이너
+// 안까지 나란히 내려가며 견주고, 같은 배열을 한쪽은 묶음(PackedRecords)으로, 다른 쪽은
+// RecordList로 저장했으면 원소마다 펼쳐 견준다. 그 밖에 byte가 다르면 거짓이다(항목 순서만 다른
+// Map·Set도 거짓이다). 그래프에서 꺼낸 값과 그래프 밖에서 저장한 값을 견줄 때 byte 비교 대신 쓴다.
+//
+// 사용 예:
+//   auto same = SameWireValue(allocator, before.wireType, before.payload, after.wireType,
+//                             after.payload);
+//   if (!same) { return Result<void>::Failure(same.Error()); }
+//
+// 오류: Record·컨테이너 손상 CorruptData, 중첩 깊이가 MaxStructDepth를 넘음 CapacityExceeded, 할당
+// 실패.
+ROCKS_OBJECTSERIALIZATION_API Result<bool> SameWireValue(Allocator& scratch, uint32 leftWire,
+                                                         Span<const uint8> left, uint32 rightWire,
+                                                         Span<const uint8> right) noexcept;
 
 // ScanWireTexts가 찾은 에셋 문구(Localized)·코드 문구(CodeLiteral) Text 값 하나를 받는 콜백이다.
 // value의 원문·키는 payload를 가리키는 view라 콜백 동안만 유효하다(id는 값이다). 실패를 돌려주면

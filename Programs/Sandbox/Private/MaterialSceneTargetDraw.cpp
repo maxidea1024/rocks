@@ -907,6 +907,7 @@ private:
         request.time = static_cast<float>(TargetTimeOf(target));
         request.realTime = request.time * 2.0f;
         request.deltaTime = request.time * 0.5f;
+        request.realDeltaTime = request.time;
         sent_[requestCount_++] = TargetSent{name, expected, false};
     }
 

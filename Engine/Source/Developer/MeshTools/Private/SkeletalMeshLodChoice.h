@@ -15,6 +15,10 @@ struct SkeletalMeshSourceLod;
 struct SkeletalLodBuildChoice {
     // 만들 수 있는지다. 거짓이면 쿠킹은 이 LOD를 뺀다.
     bool hasInput = false;
+    // 조립 메시인데 바탕에 원본이 없어, 빈 바탕을 만들거나 그것을 줄이는
+    // LOD인지다(Docs/Design/Polyte 11.6.2절). 이때 hasInput은 거짓이고 data는 null이다. 쿠킹만 이런
+    // LOD를 만든다.
+    bool emptyBase = false;
     // 자료를 가진 원본 LOD다. 앞 LOD를 줄이는 LOD면 그 기준의 것이다. 못 만들면 MeshNoIndex다.
     uint32 dataLod = MeshNoIndex;
     // 섹션 정보 표에서 읽을 LOD다. 앞 LOD를 줄이는 LOD이고 자기 섹션이 표에 모두 있지 않으면 기준의
@@ -37,12 +41,22 @@ struct SkeletalLodBuildChoice {
     // 법선·tangent가 이미 들어 있다, MeshAnimationAssets 5.5.2절 5). 앞 LOD를 줄이면 가중치
     // 정밀도는 기준의 것이다.
     SkinnedMeshBuildSettings settings;
+
+    // 쿠킹이 이 LOD를 만드는지다.
+    bool IsCooked() const noexcept {
+        return hasInput || emptyBase;
+    }
+
+    // 고른 원본의 섹션 수다.
+    uint32 SectionCount() const noexcept {
+        return data != nullptr ? data->polygonGroupCount : 0;
+    }
 };
 
 // mesh의 lod번 원본 LOD를 만드는 방법을 고른다. 규칙(쿠킹과 같다): 생성
 // LOD(IsSkeletalMeshLodGenerated)에 baked가 있으면 baked를 빌드한다. 생성 LOD에 baked가 없으면 축소
 // 설정의 기준 LOD를 줄인다. 그 밖은 원본을 빌드한다. 원본이 없는 LOD 0과, 기준을 만들 수 없는 LOD는
-// 입력이 없다. 할당하지 않는다.
+// 입력이 없다(조립 메시면 emptyBase가 참이다). 할당하지 않는다.
 //
 // 사용 예:
 //   const SkeletalLodBuildChoice choice = ChooseSkeletalLodBuild(mesh, lod);

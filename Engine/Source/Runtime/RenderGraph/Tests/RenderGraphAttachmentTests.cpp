@@ -155,6 +155,112 @@ TEST(RenderGraph_RejectsInvalidAttachments) {
     CHECK(graph.Stats().validationErrors == 5);
 }
 
+// 렌더 타깃 없이 그리는 raster pass(RenderBase GX15): 범위가 장치 pass에 그대로 가고, 픽셀 셰이더가
+// 쓴 텍스처를 뒤 pass가 읽는다. 결과를 아무도 쓰지 않으면 다른 pass처럼 없어진다.
+TEST(RenderGraph_RasterizesWithoutTargets) {
+    const GraphMode modes[] = {GraphMode::Deferred, GraphMode::Immediate};
+    for (const GraphMode mode : modes) {
+        GraphBench bench;
+        bench.device.MutableCaps().limits.emptyPassExtent = 4096;
+        graphics::PassExtent seen;
+        {
+            RenderGraph graph(bench.Next(mode));
+            graphics::TextureDesc poolDesc = TargetDesc();
+            poolDesc.format = graphics::PixelFormat::R32Uint;
+            poolDesc.usage = graphics::TextureUsage::Storage;
+            auto pool = graph.CreateTexture(poolDesc, "Pool");
+            auto output = graph.CreateTexture(TargetDesc(), "Output");
+            REQUIRE(pool && output);
+            GraphPassAccesses depth(graph);
+            depth.Texture(pool.Value(), ResourceAccess::UavGraphics).EmptyTarget({4096, 512});
+            CHECK(depth.Target().kind == GraphTargetKind::Texture);
+            REQUIRE(graph.AddPass(DrawName, GraphPassKind::Raster, GraphPassFlags::None, depth,
+                                  [&](GraphPassContext& pass) noexcept {
+                                      seen = bench.device.LastEmptyExtent();
+                                      pass.Commands().Draw(3);
+                                  }));
+            GraphPassAccesses read(graph);
+            read.Texture(pool.Value(), ResourceAccess::SrvGraphics).RenderTarget(output.Value());
+            REQUIRE(graph.AddPass(ReadName, GraphPassKind::Raster, GraphPassFlags::HasSideEffects,
+                                  read, Draw()));
+            REQUIRE(graph.Execute());
+            CHECK(graph.Stats().validationErrors == 0);
+            CHECK(graph.Stats().executedPasses == 2);
+        }
+
+        CHECK((seen == graphics::PassExtent{4096, 512}));
+        // 뒤 pass는 렌더 타깃이 있으므로 범위가 0이다.
+        CHECK(bench.device.LastEmptyExtent().IsZero());
+        CHECK(bench.Count(RecordingDevice::Op::Draw) == 2);
+        CHECK(bench.device.ValidationErrorCount() == 0);
+    }
+
+    // 쓴 텍스처를 읽는 pass가 없으면 실행하지 않는다(Deferred).
+    GraphBench unused;
+    unused.device.MutableCaps().limits.emptyPassExtent = 4096;
+    {
+        RenderGraph graph(unused.Next(GraphMode::Deferred));
+        graphics::TextureDesc poolDesc = TargetDesc();
+        poolDesc.format = graphics::PixelFormat::R32Uint;
+        poolDesc.usage = graphics::TextureUsage::Storage;
+        auto pool = graph.CreateTexture(poolDesc, "Pool");
+        REQUIRE(pool);
+        GraphPassAccesses depth(graph);
+        depth.Texture(pool.Value(), ResourceAccess::UavGraphics).EmptyTarget({16, 16});
+        REQUIRE(
+            graph.AddPass(DrawName, GraphPassKind::Raster, GraphPassFlags::None, depth, Draw()));
+        REQUIRE(graph.Execute());
+        CHECK(graph.Stats().executedPasses == 0);
+    }
+
+    CHECK(unused.Count(RecordingDevice::Op::Draw) == 0);
+}
+
+// 렌더 타깃 없는 pass의 규칙 위반: 범위 0, 한 변만 0, 한도 초과, attachment와 함께, 지원하지 않는
+// 장치, raster가 아닌 pass.
+TEST(RenderGraph_RejectsInvalidEmptyTargets) {
+    GraphBench bench;
+    bench.device.MutableCaps().limits.emptyPassExtent = 64;
+    RenderGraph graph(bench.Next());
+    auto target = graph.CreateTexture(TargetDesc(), "Target");
+    REQUIRE(target);
+    const auto add = [&graph](GraphPassKind kind, const graphics::PassExtent& extent,
+                              GraphTexture color) noexcept {
+        GraphPassAccesses accesses(graph);
+        accesses.EmptyTarget(extent);
+        if (!color.IsNull()) {
+            accesses.RenderTarget(color);
+        }
+
+        auto added =
+            graph.AddPass(DrawName, kind, GraphPassFlags::HasSideEffects, accesses, Draw());
+        return added ? ErrorCode::None : added.Error();
+    };
+    CHECK(add(GraphPassKind::Raster, {0, 0}, {}) == ErrorCode::InvalidArgument);
+    CHECK(ContainsText(graph.LastError(), "no attachments"));
+    CHECK(add(GraphPassKind::Raster, {64, 0}, {}) == ErrorCode::InvalidArgument);
+    CHECK(ContainsText(graph.LastError(), "one side"));
+    CHECK(add(GraphPassKind::Raster, {64, 65}, {}) == ErrorCode::Unsupported);
+    CHECK(ContainsText(graph.LastError(), "larger than the device supports"));
+    CHECK(add(GraphPassKind::Raster, {64, 64}, target.Value()) == ErrorCode::InvalidArgument);
+    CHECK(ContainsText(graph.LastError(), "a pass with attachments"));
+    CHECK(add(GraphPassKind::Compute, {64, 64}, {}) == ErrorCode::InvalidArgument);
+    CHECK(ContainsText(graph.LastError(), "cannot bind a render target"));
+    CHECK(graph.Stats().validationErrors == 5);
+    CHECK(add(GraphPassKind::Raster, {64, 64}, {}) == ErrorCode::None);
+
+    // 지원하지 않는 장치다(기본값 0).
+    GraphBench plain;
+    RenderGraph unsupported(plain.Next());
+    GraphPassAccesses accesses(unsupported);
+    accesses.EmptyTarget({1, 1});
+    CHECK(unsupported
+              .AddPass(DrawName, GraphPassKind::Raster, GraphPassFlags::HasSideEffects, accesses,
+                       Draw())
+              .Error() == ErrorCode::Unsupported);
+    CHECK(ContainsText(unsupported.LastError(), "cannot rasterize without render targets"));
+}
+
 // 렌더 타깃이 없는 Compute·Copy pass는 attachment 없는 기록을 연다.
 TEST(RenderGraph_ComputeAndCopyPassesOpenTheirOwnRecording) {
     GraphBench bench;

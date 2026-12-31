@@ -31,7 +31,7 @@ struct NetComponentStates {
 // 사용 예:
 //   auto added = components.TryAdd(actor, object, component, index, context); // 부분을 더한 뒤
 //   ...
-//   components.Update(); // 패스마다, 상태를 담기 앞
+//   components.Update(true); // 패스마다, 상태를 담기 앞
 //   components.Remove(component);
 //   // Actor의 등록을 풀 때
 //   NetComponentStates states;
@@ -74,8 +74,9 @@ public:
     void Drop(ObjectHandle actor, const NetComponentStates& states) noexcept;
 
     // 표시된 component의 값을 쓴다. 쓰지 못한 것은 다음에 다시 한다. NetPlacementWriter::Update와
-    // 같은 때에 부른다.
-    void Update() noexcept;
+    // 같은 때에 부른다. 받는 연결이 바뀌었는데 그것에 붙은 것을 아직 다시 정하게 하지 않았으면
+    // areAudiencesFollowed가 거짓이다. 그때는 모두 붙은 곳부터 다시 찾는다.
+    void Update(bool areAudiencesFollowed) noexcept;
 
     // 복제를 끝내기 직전이다. 마지막 값을 쓴다. 실패한 것은 마지막으로 쓴 값이 간다.
     void WriteLast(ObjectHandle actor, NetObjectId object,
@@ -84,6 +85,16 @@ public:
     // 시험이 센다.
     usize Count() const noexcept {
         return states_.Count();
+    }
+
+    // NetPlacementWriter::SetReadsAtOnce와 같다.
+    void SetReadsAtOnce(bool atOnce) noexcept {
+        readsAtOnce_ = atOnce;
+    }
+
+    // 붙은 곳을 다시 찾지 않고 자리만 쓴 횟수다.
+    uint64 WrittenAtOnce() const noexcept {
+        return writtenAtOnce_;
     }
 
 private:
@@ -96,6 +107,24 @@ private:
         ObjectHandle state{};
     };
 
+    // 빌려 둔 것과 앞에 쓴 것이 아직 맞는지를 가리는 횟수들이다. 하나라도 늘면 맞지 않을 수 있다.
+    // 상태 객체를 뺀 것은 여기에 없다. 추적도 함께 끝나므로 WriteAtOnce가 그것으로 안다. 다시
+    // 더하면 이동으로 적힌다.
+    struct Marks {
+        uint64 moves = 0;     // World에 적힌 이동과 파괴 요청
+        uint64 audiences = 0; // 받는 연결이 바뀐 것
+
+        bool operator==(const Marks&) const noexcept = default;
+    };
+
+    Marks Now() const noexcept;
+    // 함께 빌릴 수 있는 만큼이다. isAtOnce면 자리만 바뀐 것은 WriteAtOnce로 쓴다. 쓰는 동안 게임이
+    // 무엇이든 바꾸면 거기서부터는 하나씩 다시 읽고 거짓을 돌려준다. 남은 묶음도 그래야 한다.
+    bool UpdateBatch(Span<const MovedComponent> moved, bool isAtOnce) noexcept;
+    // 앞에 쓴 곳에 그대로 붙어 있는 component의 자리만 고쳐 쓴다. 그런 것이 아니면 아무것도 하지
+    // 않고 거짓이다. 그때는 Write가 한다.
+    bool WriteAtOnce(const MovedComponent& moved, NetObjectId object, const SceneComponent* scene,
+                     NetComponentState* state) noexcept;
     // settled가 거짓이면 아직 더하는 중이다. 가리킬 수 없는 것을 알리지 않는다. last면 끝내기 바로
     // 앞이라 다시 할 때가 없다. 할 수 있는 것은 모두 쓴다.
     Result<void> Write(const Target& target, bool teleported, bool settled,
@@ -119,6 +148,8 @@ private:
     World& world_;
     NetServerReplication& replication_;
     const NetPlacementSource& source_;
+    bool readsAtOnce_ = true;
+    uint64 writtenAtOnce_ = 0;
     // component와 그 상태 객체다.
     HashMap<ObjectHandle, ObjectHandle> states_;
     Array<MovedComponent> moved_;

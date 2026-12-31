@@ -427,8 +427,8 @@ TEST(ObjectRecord_RewriteWireSoftReferencesAllPositions) {
 
 // Record 걷기(Docs/Design/VirtualTexture 5.4절 4): 바깥 Record가 먼저고 중첩 Record·Record 목록
 // 원소·InstancedStruct의 Record를 모두 넘긴다. 콜백은 제자리에서 고친다(고친 바깥 Record의 나머지
-// 필드도 그대로 걷는다). Bytes는 opaque다. visit null은 InvalidArgument, 콜백 오류는 그대로, 잘린
-// Record는 CorruptData다.
+// 필드도 그대로 걷는다). Bytes는 opaque로 세지 않는다. visit null은 InvalidArgument, 콜백 오류는
+// 그대로, 잘린 Record는 CorruptData다.
 TEST(ObjectRecord_RewriteWireRecords) {
     SystemAllocator allocator;
     {
@@ -442,7 +442,7 @@ TEST(ObjectRecord_RewriteWireRecords) {
         // 바깥, 중첩(F), 목록(G), InstancedStruct(H)다.
         constexpr usize Records = 4;
         CHECK(rewritten.Value().visited == Records && tally.count == Records);
-        CHECK(rewritten.Value().opaque == 1);
+        CHECK(rewritten.Value().opaque == 0);
         CHECK(tally.firstBytes == record.Value().Size());
 
         // 네 Record의 첫 Soft 값(A, F, G, H)만 바뀌었다. A는 Set에도 하나 있다.

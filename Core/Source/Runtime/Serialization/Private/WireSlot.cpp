@@ -100,6 +100,7 @@ Result<WireValueShape> WireSlotShape(WireSlot slot, uint32 wire) noexcept {
     case WireType::Optional:
     case WireType::Set:
     case WireType::Map:
+    case WireType::PackedRecords:
         break;
     }
 

@@ -9,6 +9,7 @@
 #include "EditorMaterialLog.h"
 #include "Functions/MaterialFunctionPinRename.h"
 #include "GraphTools/MaterialOperatorEdit.h"
+#include "GraphTools/MaterialPinElements.h"
 #include "GraphTools/MaterialReroutes.h"
 #include "MaterialNodeAssets.h"
 #include "Parameters/MaterialParameterGroups.h"
@@ -135,13 +136,17 @@ Result<void> MaterialEditorWindow::AdjustNodeEdit(GraphNodePropertyChange& chang
         return fitted;
     }
 
-    // 이름이 같은 파라미터 노드를 먼저 맞춘다(MED71). 그 노드의 에셋에도 샘플러 종류나 함수 핀이
-    // 따라온다.
     nodegraph::GraphIdSource* ids = model_ ? model_->Ids() : nullptr;
     if (ids == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    if (auto kept = KeepPinElementsDistinct(allocator_, *nodeCatalog_, *ids, change); !kept) {
+        return kept;
+    }
+
+    // 이름이 같은 파라미터 노드를 먼저 맞춘다(MED71). 그 노드의 에셋에도 샘플러 종류나 함수 핀이
+    // 따라온다.
     if (auto matched = MatchSameMaterialParameters(allocator_, *nodeCatalog_, *ids, change);
         !matched) {
         return matched;

@@ -21,6 +21,7 @@
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <RendererShaders/RoughRefractionShaderTypes.h>
+#include <RendererShaders/VirtualShadowShaderTypes.h>
 #include <RendererShaders/VirtualTextureShaderTypes.h>
 #include <RendererShaders/VolumeLightmapShaderTypes.h>
 #include <ShaderCompiler/ShaderCompileManager.h>
@@ -188,10 +189,16 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 가상 텍스처의 페이지 테이블을 고치는 VS·PS(VirtualTexture 4.2절)와 페이지를 그리는
     // VS·PS(머티리얼 — 6.3절), 압축과 정리 CS(6.5절)가 더해졌다.
     // voxel cluster를 그리는 타입 열(Polyte 10.6절 PY14c–PY14e)이 더해졌다.
+    // 가상 그림자의 페이지 관리 CS 아홉(VirtualShadows 3장 VS2)이 더해졌다.
+    // 화면 화소의 페이지 요청 CS(3.4절)가 더해졌다.
+    // 가상 그림자에 Polyte를 그리는 VS·PS 넷(5.4절)과 두 층을 합치는 CS(3.6절)가 더해졌다.
+    // 가상 그림자에 보통 메시를 그리는 CS 셋과 VS·PS(5.5절)가 더해졌다.
     // 프레임 생성의 보간 CS 열하나(57.5절 FG2)와 optical flow CS 일곱(57.5절 FG1b)이 더해졌다.
     // Polyte로 그린 표면이 광선 추적 장면의 표면과 어긋난 거리를 구하는 CS(RayScene 개정 212)가
     // 더해졌다.
-    REQUIRE(types.Size() == 565);
+    // 표면의 물리 재질을 읽는 VS·PS(MaterialSystem 21.6절)가 더해졌다.
+    // 가상 그림자의 페이지를 버리는 CS(VirtualShadows 9.3절)가 더해졌다.
+    REQUIRE(types.Size() == 588);
     CHECK(FindType("GlobalDistanceFieldTerrainPagesCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainCompositeCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainObjectsCompute") != nullptr);
@@ -223,11 +230,11 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
 
     // Polyte의 자원을 읽는 그림자 CS는 Polyte를 쿠킹하는 형식에만 있다.
     const shader::ShaderTypeDesc* surfaceError = FindType("RayShadowSurfaceErrorCompute");
-    const shader::ShaderTypeDesc* polyteCull = FindType("PolyteInstanceCullCompute");
-    REQUIRE(surfaceError != nullptr && polyteCull != nullptr);
+    const shader::ShaderTypeDesc* polyteArguments = FindType("PolyteRasterArgsCompute");
+    REQUIRE(surfaceError != nullptr && polyteArguments != nullptr);
     CHECK((surfaceError->requiredFeatures & shader::ShaderFeatureRayQuery) != 0);
     CHECK(surfaceError->shouldCompile != nullptr &&
-          surfaceError->shouldCompile == polyteCull->shouldCompile);
+          surfaceError->shouldCompile == polyteArguments->shouldCompile);
 
     // 히트를 비추는 CS는 한 번 튕기는 것과 여러 번 튕기는 것 둘이다.
     const shader::ShaderTypeDesc* hitLighting = FindType("RadiaRayHitLightingCompute");
@@ -663,7 +670,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     const StringView engineTypes[] = {"DepthPositionOnlyVertex", "VelocityPositionOnlyVertex",
                                       "VelocityPositionOnlyPixel"};
     // 그림자 depth(26.6절 RS3b): 머티리얼 둘·엔진 메시 pass 둘, 파라미터는 메시 pass 넷 +
-    // ShadowDepth.
+    // ShadowDepth다. 머티리얼 둘은 가상 그림자의 풀(VirtualShadows 5.6절)도 묶는다.
     const StringView shadowMaterialTypes[] = {"ShadowDepthVertex", "ShadowDepthPixel"};
     const StringView shadowEngineTypes[] = {"ShadowDepthPositionOnlyVertex",
                                             "ShadowDepthLinearPixel"};
@@ -672,7 +679,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         REQUIRE(type != nullptr);
         CHECK(type->flags ==
               (shader::ShaderTypeMaterialShader | shader::ShaderTypeVertexInputAxis));
-        CHECK(type->materialShouldCompile != nullptr && type->parameterLayouts.Size() == 5 &&
+        CHECK(type->materialShouldCompile != nullptr && type->parameterLayouts.Size() == 6 &&
               type->renderPaths == 0);
     }
 
@@ -760,13 +767,17 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // Polyte 타입이다. 64 bit 저장 이미지가 있는 형식에만 있다(Polyte 5.5절). voxel을 그리는
         // 타입은 열이다(10.6절).
         usize polyteCombinations;
+        // 가상 그림자의 CS 열둘, Polyte를 풀에 그리는 VS·PS 넷, Polyte culling CS 셋의 가상
+        // 그림자 판, 보통 메시의 CS 셋, 메시 정점 입력 다섯과 지형의 VS·PS다(VirtualShadows 3·5장).
+        // Polyte와 같은 형식에만 있다.
+        usize virtualShadowCombinations;
         usize heterogeneousVolumeCombinations;
         usize sparseVolumeTextureCombinations;
         // illuminance 계 stamp PS(51.4.5절 PP1e4 — GBuffer D 판은 색 대상 다섯이라 GLES에서
         // 빠진다)다.
         usize illuminanceMeterStampCombinations;
-        // 다층 표면(LayeredSurface 8.7절)의 해독 PS 열둘과 조명 PS 넷 둘, 거친 굴절 PS 하나, Radia
-        // 표면 PS 둘이다. adaptiveSurface가 있는 형식에만 있다.
+        // 다층 표면(LayeredSurface 8.7절)의 해독 PS 열둘과 조명·반사 PS 둘씩, 거친 굴절 PS 하나,
+        // Radia 표면 PS 둘이다. adaptiveSurface가 있는 형식에만 있다.
         usize layeredSurfaceCombinations;
         // reflection capture 밝기 CS(30.6.8절 RS7e3)와 볼륨 라이트맵 올리기·옮기기·색인
         // CS(30.6.10절 RS7e4)다. GLES는 올리기와 옮기기가 퍼뮤테이션 하나씩이다.
@@ -774,8 +785,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 가상 텍스처의 페이지를 압축하는 CS(BC 일곱, D3D가 아니면 ETC 일곱도)와 정리하는 CS
         // 넷(VirtualTexture 6.5절)이다. 픽셀 저장 이미지가 있는 형식에만 있다.
         usize virtualTexturePageCombinations;
-    } enumerations[] = {{"D3D12_SM6", 2, 11, 18, 37, 80, 33, 23, 47, 18, 13, 2, 23, 6, 11},
-                        {"GLES31_PC", 1, 0, 0, 0, 0, 0, 0, 0, 8, 6, 1, 0, 4, 18}};
+    } enumerations[] = {{"D3D12_SM6", 2, 11, 18, 37, 80, 33, 23, 47, 34, 18, 13, 2, 19, 6, 11},
+                        {"GLES31_PC", 1, 0, 0, 0, 0, 0, 0, 0, 0, 8, 6, 1, 0, 4, 18}};
     for (const auto& expected : enumerations) {
         const shader::ShaderFormatFacts facts = FormatFacts(expected.format);
         Array<shader::ShaderLibraryCombination> combinations(manager_test::TestAllocator());
@@ -899,10 +910,10 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             VolumetricFogVoxelizeTypeCount + VolumetricCloudTypeCount + expected.fsrCombinations +
             expected.frameGenerationCombinations + expected.superResolutionCombinations +
             expected.radiaCombinations + expected.distanceFieldCombinations +
-            expected.polyteCombinations + SkyCloudComposeTypeCount + EditorPickTypeCount +
-            expected.bakedLightingCombinations + DebugPrintTypeCount + DepthOfFieldTypeCount +
-            MotionBlurTypeCount + LensTypeCount + ConvolutionBloomTypeCount +
-            CustomStencilCopyTypeCount + MotionVectorOffsetTypeCount +
+            expected.polyteCombinations + expected.virtualShadowCombinations +
+            SkyCloudComposeTypeCount + EditorPickTypeCount + expected.bakedLightingCombinations +
+            DebugPrintTypeCount + DepthOfFieldTypeCount + MotionBlurTypeCount + LensTypeCount +
+            ConvolutionBloomTypeCount + CustomStencilCopyTypeCount + MotionVectorOffsetTypeCount +
             expected.heterogeneousVolumeCombinations + expected.sparseVolumeTextureCombinations +
             expected.illuminanceMeterStampCombinations + expected.rayTracingCombinations;
         if (combinations.Size() != expectedCount) {
@@ -938,22 +949,22 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 화면 AO CS 여섯, 산란 타일 분류 CS 둘(32.8.3절 RS9b3a)과 setup·분리형 CS 둘(32.8.4절
         // RS9b3b), SingleLayerWater 합성 PS 하나(32.13절 RS9d3c), 반사 합성 PS 퍼뮤테이션 넷(34.2절
         // RS10a), SSR PS 품질 넷(34.2절 RS10b)·SSR 시간 필터 PS 하나(RS10c), DefaultLit 전용 조명
-        // PS 퍼뮤테이션 넷(43.5b절 BW2), 반투명 조명 볼륨 clear·표본 대조 CS 둘(52.5절 TLV1)과
+        // PS 하나(43.5b절 BW2), 반투명 조명 볼륨 clear·표본 대조 CS 둘(52.5절 TLV1)과
         // 광원 주입 CS 하나(52.6절 TLV2), 공간 필터 CS 하나(52.9절 TLV4a), ambient cubemap 주입 CS
         // 하나와 합성 PS 퍼뮤테이션 넷(52.9절 TLV4b), temporal CS 하나(52.10절 TLV5a)가
         // 더해진다(정점 입력 축 없음). 표지 소비(52.11절 TLV5b3)가 주입·필터·temporal CS를 Bool
         // 퍼뮤테이션 둘로 늘리고(+3) 표지 CS 넷(dilate·gather·간접 인자·표지 밖 복사)을 더한다.
         // voxel 구 시각화 VS·PS(52.12절 TLV7a), 볼륨 debug CS 둘(TLV7b2)과 illuminance 노출 계산
-        // CS 퍼뮤테이션 넷(51.4.6절 PP1f4), Toon 조명·반사 합성 PS 퍼뮤테이션 여덟씩, 표면 저장
+        // CS 퍼뮤테이션 넷(51.4.6절 PP1f4), Toon 조명·반사 합성 PS 퍼뮤테이션 둘씩, 표면 저장
         // 시각화 PS 하나(LayeredSurface 13.4절), 정적 AO PS(30.6.8절 RS7e3)와 다층 표면 PS를
-        // 더한다.
+        // 더한다. 결과가 같은 퍼뮤테이션은 세지 않는다(DeferredLightingPermutationMask).
         shader::ShaderFormatFacts bothPaths = facts;
         bothPaths.renderPaths = shader::AllShaderRenderPaths;
         Array<shader::ShaderLibraryCombination> withDeferred(manager_test::TestAllocator());
         REQUIRE(shader::EnumerateShaderLibraryCombinations(
             registry.Types(), registry.VertexInputTypes(), bothPaths,
             shader::ShaderLibraryKind::Engine, false, withDeferred));
-        const usize deferredOnlyCount = 78 + expected.layeredSurfaceCombinations;
+        const usize deferredOnlyCount = 63 + expected.layeredSurfaceCombinations;
         if (withDeferred.Size() != combinations.Size() + deferredOnlyCount) {
             PrintRendererShaderCombinationCounts("both paths", withDeferred);
         }
@@ -1291,6 +1302,56 @@ TEST(RendererShaders_TerrainGrassNeedsTheOutput) {
             }
 
             CHECK(terrain == (grass ? 2u : 0u) && other == 0);
+        }
+    }
+}
+
+// 표면 물리 재질 셰이더는 그 출력이 있는 Surface 머티리얼에, 메시 정점 입력마다 있다. 엔진 기본
+// 머티리얼에는 없다.
+TEST(RendererShaders_SurfaceMaterialTraceNeedsTheOutput) {
+    const uint64 meshInputs[] = {
+        render::StaticMeshVertexInputName.hash, render::SkinnedMeshVertexInputName.hash,
+        render::SkinnedMeshMorphVertexInputName.hash, render::SkinnedMeshClothVertexInputName.hash,
+        render::SplineMeshVertexInputName.hash};
+    constexpr usize StagesPerInput = 2;
+    constexpr usize MeshInputCount = sizeof(meshInputs) / sizeof(meshInputs[0]);
+    struct Case {
+        bool traced;
+        bool engineDefault;
+        usize expected;
+    };
+    const Case cases[] = {
+        {false, false, 0}, {true, false, StagesPerInput * MeshInputCount}, {false, true, 0}};
+    for (const Case& test : cases) {
+        MaterialShaderTraits traits(manager_test::TestAllocator());
+        traits.shadingModels = Bit(ShadingModel::DefaultLit);
+        traits.usesSurfaceMaterialTrace = test.traced;
+        traits.engineDefaultMaterial = test.engineDefault;
+        const Array<uint8> bytes = TraitsBytes(traits);
+        for (const StringView format : {StringView("D3D12_SM6"), StringView("D3D11_SM5"),
+                                        StringView("VULKAN_SM5"), StringView("GLES31_PC")}) {
+            Array<shader::ShaderLibraryCombination> plans(manager_test::TestAllocator());
+            REQUIRE(shader::EnumerateMaterialShaderCombinations(
+                render::RendererShaderTypes(), render::RendererVertexInputTypes(),
+                FormatFacts(format), bytes.View(), 7, false, plans));
+            usize mesh = 0;
+            usize other = 0;
+            for (const shader::ShaderLibraryCombination& plan : plans) {
+                if (plan.type->nameHash != render::SurfaceMaterialTraceVertexType.hash &&
+                    plan.type->nameHash != render::SurfaceMaterialTracePixelType.hash) {
+                    continue;
+                }
+
+                bool isMesh = false;
+                for (const uint64 input : meshInputs) {
+                    isMesh = isMesh || plan.vertexInputType == input;
+                }
+
+                mesh += isMesh ? 1u : 0u;
+                other += isMesh ? 0u : 1u;
+            }
+
+            CHECK(mesh == test.expected && other == 0);
         }
     }
 }
@@ -1887,6 +1948,68 @@ TEST(RendererShaders_PolytePassesFollowTheTraits) {
             }
         }
     }
+}
+
+// 가상 그림자의 풀에 쓰는 형식에서만 그림자 픽셀 셰이더가 저장 이미지 기능을 바란다. 다른 형식에
+// 바라면 그 기능이 없는 장치에서 atlas 그림자까지 잃는다(Docs/Design/VirtualShadows 5.6절).
+TEST(RendererShaders_ShadowMaterialStorage) {
+    struct Shader {
+        const shader::ShaderTypeName& vertex;
+        const shader::ShaderTypeName& pixel;
+        uint64 vertexInput = 0;
+    };
+    struct Case {
+        StringView format;
+        bool pool = false;
+    };
+    const Shader shaders[] = {{render::PolyteShadowMaterialVertexType,
+                               render::PolyteShadowMaterialPixelType,
+                               render::PolyteVertexInputName.hash},
+                              {render::ShadowDepthVertexType, render::ShadowDepthPixelType,
+                               render::StaticMeshVertexInputName.hash}};
+    const Case cases[] = {{"D3D12_SM6", true},  {"VULKAN_SM5", true}, {"D3D11_SM5", false},
+                          {"METAL_SM5", false}, {"GLES31_PC", false}, {"GLES31_ANDROID", false}};
+    for (const Shader& each : shaders) {
+        const shader::ShaderTypeDesc* const vertex = FindType(each.vertex.name);
+        const shader::ShaderTypeDesc* const pixel = FindType(each.pixel.name);
+        REQUIRE(vertex != nullptr && pixel != nullptr);
+        CHECK(vertex->materialFeatures == nullptr);
+        REQUIRE(pixel->materialFeatures != nullptr);
+        for (const Case& expected : cases) {
+            const uint32 features =
+                pixel->materialFeatures({}, each.vertexInput, 0, FormatFacts(expected.format));
+            CHECK(features == (expected.pool ? shader::ShaderFeaturePixelStorage : 0u));
+        }
+    }
+}
+
+// 가상 그림자의 엔진 그림자 셰이더는 메시와 지형의 정점 입력마다, 풀이 있는 형식에만 있다
+// (Docs/Design/VirtualShadows 5.5절). 입자는 머티리얼의 셰이더로 그린다.
+TEST(RendererShaders_VirtualShadowDepthFilter) {
+    const shader::ShaderTypeDesc* const types[] = {
+        FindType(render::VirtualShadowDepthVertexType.name),
+        FindType(render::VirtualShadowDepthPixelType.name)};
+    const uint64 meshes[] = {
+        render::StaticMeshVertexInputName.hash,       render::SkinnedMeshVertexInputName.hash,
+        render::SkinnedMeshMorphVertexInputName.hash, render::SkinnedMeshClothVertexInputName.hash,
+        render::SplineMeshVertexInputName.hash,       render::TerrainVertexInputName.hash};
+    const uint64 others[] = {render::PolyteVertexInputName.hash};
+    for (const shader::ShaderTypeDesc* const type : types) {
+        REQUIRE(type != nullptr && type->shouldCompile != nullptr);
+        for (const uint64 mesh : meshes) {
+            CHECK(type->shouldCompile(mesh, 0, FormatFacts("D3D12_SM6")));
+            CHECK(type->shouldCompile(mesh, 0, FormatFacts("VULKAN_SM5")));
+            CHECK(!type->shouldCompile(mesh, 0, FormatFacts("D3D11_SM5")));
+            CHECK(!type->shouldCompile(mesh, 0, FormatFacts("GLES31_PC")));
+        }
+
+        for (const uint64 other : others) {
+            CHECK(!type->shouldCompile(other, 0, FormatFacts("D3D12_SM6")));
+        }
+    }
+
+    CHECK(types[0]->requiredFeatures == 0);
+    CHECK(types[1]->requiredFeatures == shader::ShaderFeaturePixelStorage);
 }
 
 // 거르기 테이블이다(21.4절): traits 조합 × 형식 등급마다 네 타입의 컴파일 여부가 스펙 식과 같다.
@@ -3120,6 +3243,15 @@ void CompileMeshPassTypes(StringView formatId) noexcept {
 
         return false;
     };
+    // 조합이 요구하는 기능이다. 그림자의 픽셀 셰이더처럼 형식에 따라 더 요구하는 것도 쿠킹처럼
+    // 넣는다.
+    const auto featuresOf = [](const shader::ShaderTypeDesc& type, shader::VertexInputTypeId input,
+                               uint32 permutation,
+                               const shader::ShaderFormatFacts& facts) noexcept {
+        return type.requiredFeatures | (type.materialFeatures != nullptr
+                                            ? type.materialFeatures({}, input, permutation, facts)
+                                            : 0u);
+    };
     Array<shader::ShaderCompileJob> jobs(allocator);
     Array<JobInfo> infos(allocator);
     Array<usize> formatBegins(allocator);
@@ -3198,7 +3330,9 @@ void CompileMeshPassTypes(StringView formatId) noexcept {
                         job.stage = type->stage;
                         job.options = shader::DefaultShaderCompileOptions(snapshot->definition);
                         job.parameterLayouts = type->parameterLayouts;
-                        job.requiredFeatures = type->requiredFeatures;
+                        job.requiredFeatures = featuresOf(
+                            *type, vertexInputAxis ? mainInputType->id : shader::NoVertexInputType,
+                            permutation, facts);
                         job.defines = Span<const shader::ShaderDefine>(&made.Value()->define, 1);
                         if (materialType) {
                             job.materialSource = sources[index]->View();
@@ -3295,7 +3429,7 @@ void CompileMeshPassTypes(StringView formatId) noexcept {
                     job.stage = type->stage;
                     job.options = shader::DefaultShaderCompileOptions(snapshot->definition);
                     job.parameterLayouts = type->parameterLayouts;
-                    job.requiredFeatures = type->requiredFeatures;
+                    job.requiredFeatures = featuresOf(*type, mainInput, permutation, facts);
                     if (mainInputType != nullptr) {
                         job.vertexInputSource = mainInputType->sourcePath;
                     }
@@ -3677,6 +3811,49 @@ TEST(RendererShaders_MeshPassSystemTextures) {
         if (found != nullptr) {
             CHECK(found->samplerName == StringView(entry.sampler));
             CHECK(found->shape == entry.shape);
+        }
+    }
+}
+
+// 결과가 같은 퍼뮤테이션은 컴파일하지 않고, 렌더러가 찾는 id는 늘 남긴 퍼뮤테이션이다(ShaderSystem
+// 16.7절 SSD112). 찾는 id는 OpenDeferredLighting과 같은 함수로 만든다.
+TEST(RendererShaders_LightingPermutationsKeepOnlyDistinctResults) {
+    struct Expected {
+        shader::ShaderTypeName type;
+        // 그 타입에만 있는 비트다(없으면 0).
+        uint32 typeBit;
+        uint32 kept;
+    };
+
+    const Expected expectations[] = {
+        {render::DeferredLightingPixelType, 0, 4},
+        {render::ReflectionEnvironmentPixelType, 0, 4},
+        {render::DeferredDefaultLitPixelType, 0, 1},
+        {render::DeferredToonLightingPixelType, render::DeferredToonUnifiedDiffuse, 2},
+        {render::ReflectionEnvironmentToonPixelType, render::ReflectionEnvironmentToonQuantization,
+         2},
+        {render::LayeredClosureLightingPixelType, 0, 2},
+        {render::LayeredClosureReflectionPixelType, 0, 2}};
+    const shader::ShaderFormatFacts format;
+    for (const Expected& expected : expectations) {
+        const shader::ShaderTypeDesc* type = FindType(expected.type.name);
+        REQUIRE(type != nullptr);
+        const auto compiles = [&](uint32 id) noexcept {
+            return type->shouldCompile == nullptr ||
+                   type->shouldCompile(shader::NoVertexInputType, id, format);
+        };
+        const uint32 count = 1u << type->permutation.dimensions.Size();
+        uint32 kept = 0;
+        for (uint32 id = 0; id < count; ++id) {
+            kept += compiles(id) ? 1u : 0u;
+        }
+
+        CHECK(kept == expected.kept);
+        // 설정 네 조합과 타입 비트 둘의 어느 요청도 컴파일한 id로 간다. 뜻 있는 비트는 그대로다.
+        const uint32 mask = render::DeferredLightingPermutationMask(expected.type);
+        for (uint32 id = 0; id < count; ++id) {
+            CHECK(compiles(id & mask));
+            CHECK((id & mask & expected.typeBit) == (id & expected.typeBit));
         }
     }
 }

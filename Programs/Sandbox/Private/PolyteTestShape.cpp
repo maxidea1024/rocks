@@ -175,6 +175,18 @@ bool PolyteTestShape::MakeTwoSided(const PolyteTestShape& leaves) noexcept {
     return true;
 }
 
+void PolyteTestShape::Shrink(float factor) noexcept {
+    for (Vec3& position : positions) {
+        position = position * factor;
+    }
+}
+
+void PolyteTestShape::ScaleFirstTexCoords(const Vec2& scale) noexcept {
+    for (Vec2& texCoord : texCoords.View().Left(VertexCount())) {
+        texCoord = Vec2(texCoord.x * scale.x, texCoord.y * scale.y);
+    }
+}
+
 bool PolyteTestShape::AddBones() noexcept {
     const usize influences = positions.Size() * InfluencesPerVertex;
     if (!bones.TryResize(influences) || !boneWeights.TryResize(influences)) {

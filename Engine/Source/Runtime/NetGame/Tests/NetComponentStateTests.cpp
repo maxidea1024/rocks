@@ -104,6 +104,41 @@ bool Turns(World& world, ClientWorld& client, ObjectHandle component) noexcept {
 
 } // namespace
 
+// 쓰다가 어디서 메모리가 모자라도 다음 송신에 맞는다. 쓰지 못한 것은 적힌 그대로 되돌려 적는다.
+TEST(NetComponentState_FailedWritesAreRetried) {
+    uint32 returns = 0;
+    bool reached = true;
+    for (uint64 attempt = 1; reached; ++attempt) {
+        REQUIRE(attempt < 2'000);
+        PlacementLink link;
+        World& server = link.Server();
+        const ObjectHandle actor = link.Add();
+        const ObjectHandle other = link.Add();
+        const ObjectHandle mounts[] = {MountOf(server, actor), MountOf(server, other)};
+        link.Settle();
+        REQUIRE((link.MatchesPart(mounts[0]) && link.MatchesPart(mounts[1])));
+        AttachComponent(server, mounts[0], ArmOf(server, actor), "Grip");
+        SetFollows(server, mounts[1], false);
+        link.server.failing.FailOnAttempt(attempt);
+        link.server.Send();
+        reached = link.server.failing.Attempts() >= attempt;
+        link.server.failing.DisableFailure();
+        Array<MovedComponent> returned(link.server.allocator);
+        REQUIRE(server.TakeMovedComponents(returned));
+        for (const MovedComponent& moved : returned) {
+            CHECK(moved.isRelinked);
+            server.MarkComponentMoved(moved);
+        }
+
+        returns += returned.IsEmpty() ? 0 : 1;
+        link.Settle();
+        CHECK((link.MatchesPart(mounts[0]) && link.MatchesPart(mounts[1])));
+        CHECK(!IsHeld(link.Client(), link.RemoteOf(mounts[1])));
+    }
+
+    CHECK(returns != 0);
+}
+
 // 어느 갈래든 옮기고, 돌리고, 다른 component·socket·Actor에 붙이고, 떼고, 숨기고, 끄면 그대로
 // 보인다. 처음부터 있던 것도, 있던 Actor에 더한 것도 같다.
 TEST(NetComponentState_EveryKindFollows) {
@@ -177,6 +212,28 @@ TEST(NetComponentState_EveryKindFollows) {
             CHECK((logs.replicationWarnings == 0 && link.error == ErrorCode::None));
             CHECK(link.Client().Objects().Stats().netWatchedObjects > 0);
         }
+    }
+}
+
+// 붙은 부모가 그대로면 움직이는 component와 붙은 Actor의 자리도 작업이 담는다. 포탑과 문이 매 tick
+// 게임 스레드에 남으면 안 된다.
+TEST(NetComponentState_MovingPartsAreSharedWork) {
+    PlacementLink link;
+    link.client.Open({});
+    World& server = link.Server();
+    const ObjectHandle mother = link.Add();
+    const ObjectHandle rider = link.Add();
+    const ObjectHandle part = MakePart(server, mother, PartKind::DeclaredArm);
+    AttachComponent(server, RootOf(server, rider), ArmOf(server, mother), "Grip");
+    link.Settle();
+    for (uint32 pass = 1; pass <= 3; ++pass) {
+        MoveComponent(server, part, Vec3d(10.0 * pass, 20.0, 30.0));
+        MoveComponent(server, RootOf(server, rider), Vec3d(0.0, 5.0 * pass, 0.0));
+        link.server.Frame();
+        link.server.Send();
+        const NetCaptureResult& made = link.server.Server().LastCapture();
+        CHECK((made.fields >= 2 && made.shared == made.fields));
+        CHECK((link.Step() && link.MatchesPart(part) && link.Matches(rider)));
     }
 }
 

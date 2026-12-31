@@ -13,7 +13,8 @@ namespace Rocks.Build;
 /// 알 수 없다. 입력이 다시 돌아와도 같으므로 빌드는 새 액션을 시작하지 않고 실패로 끝낸다.</item>
 /// <item>입력을 읽지 못했으면(다른 프로그램이 잠깐 연 파일 등) 판정하지 않고 다음 차례에 다시 본다.</item>
 /// </list>
-/// 확인은 낮은 우선순위의 스레드 하나에서 돌고 액션을 멈추지 않으며, 차례마다 결과와 걸린 시간을 한 줄로 알린다. 사용 예:
+/// 확인은 스레드 하나에서 돌고 액션을 멈추지 않으며, 차례마다 결과와 걸린 시간을 한 줄로 알린다. 오래 끝나지 않는 확인은 도는 동안에도 알린다.
+/// 그 스레드의 우선순위는 낮추지 않는다. 낮추면 CPU가 꽉 찬 PC에서 컴파일러에 밀려 끝나지 않는다. 사용 예:
 /// <code>
 /// var checkpoints = new RecordCheckpoints(store, stop => InputsUnchanged(stop));
 /// Task running = checkpoints.RunAsync(CheckpointSchedule.Default, stop.Token);
@@ -47,9 +48,9 @@ internal sealed class RecordCheckpoints(IncrementalStore store, Func<Cancellatio
             while (!InputsChanged)
             {
                 await schedule.Next(stop);
-                // 이어지는 코드(여기와, 이 작업을 기다리는 빌드의 끝)가 우선순위를 낮춘 스레드에서 돌지 않게 한다.
-                await Task.Factory.StartNew(() => TakeInBackground(stop), CancellationToken.None,
-                    TaskCreationOptions.LongRunning | TaskCreationOptions.RunContinuationsAsynchronously, TaskScheduler.Default);
+                Task check = Task.Factory.StartNew(() => Take(stop), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                await ReportLateAsync(check, schedule, stop);
+                await check;
                 schedule.Taken?.Invoke();
             }
         }
@@ -58,12 +59,29 @@ internal sealed class RecordCheckpoints(IncrementalStore store, Func<Cancellatio
         }
     }
 
-    // 자기 스레드에서만 부른다(우선순위를 바꾼다). 취소되면 빌드의 끝이 이 확인을 기다리므로 우선순위를 되돌려 곧 끝나게 한다.
-    private void TakeInBackground(CancellationToken stop)
+    // 확인이 끝나거나 취소될 때까지 기다리며, 늦을 때마다 한 줄을 남긴다. 확인의 예외는 부른 쪽이 받는다.
+    private async Task ReportLateAsync(Task check, CheckpointSchedule schedule, CancellationToken stop)
     {
-        Thread.CurrentThread.Priority = ThreadPriority.BelowNormal;
-        using CancellationTokenRegistration hurry = stop.Register(thread => ((Thread)thread!).Priority = ThreadPriority.Normal, Thread.CurrentThread);
-        Take(stop);
+        if (schedule.Late is null)
+        {
+            return;
+        }
+
+        long started = Stopwatch.GetTimestamp();
+        using var ended = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        while (true)
+        {
+            Task late = schedule.Late(ended.Token);
+            await Task.WhenAny(check, late);
+            if (check.IsCompleted || !late.IsCompletedSuccessfully)
+            {
+                break;
+            }
+
+            Notify($"the input check has been running for {Seconds(started)}, so nothing was saved since the previous check. A build that is killed now runs those actions again.");
+        }
+
+        ended.Cancel();
     }
 
     /// <summary>한 번 확인하고, 통과하면 확인을 시작하기 전에 끝난 액션의 기록을 남긴다.</summary>

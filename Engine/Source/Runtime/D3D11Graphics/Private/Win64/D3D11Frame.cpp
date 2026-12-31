@@ -349,7 +349,8 @@ void D3D11Device::SetTexture(ShaderStage stage, uint32 slot, TextureHandle handl
     const TextureRecord* record = textures_.Find(handle.slot);
     SlotHandle bound = handle.slot;
     if (record == nullptr || !record->srv) {
-        bound = white_.slot;
+        // 그리기 때 대체 텍스처로 푼다(BoundTexture).
+        bound = {};
         ++nullTextureBindings_;
     }
 
@@ -364,7 +365,7 @@ void D3D11Device::ClearTexture(ShaderStage stage, uint32 slot) noexcept {
         return;
     }
 
-    // 기록 시작 때와 같은 빈 칸이다(BoundTexture가 흰 텍스처로 풀고 세지 않는다).
+    // 기록 시작 때와 같은 빈 칸이다(BoundTexture가 대체 텍스처로 풀고 세지 않는다).
     boundTextures_[stageIndex][slot] = {};
 }
 

@@ -13,7 +13,8 @@
 // 17-StructuralChanges.ko.md 17.11절 ST4c3a2·ST4c3a3). 원소 블록을 멤버마다 복사해 기록하고, 적용은
 // 블록 소유를 배열과 맞바꾼다. 블록 안의 강한 참조는 handle 값일 뿐이다(간선도 root도 아니다).
 // struct 필드는 자리를 옮길 수 없으므로 사본 하나를 기록하고, 적용은 멤버마다 살아 있는 값과
-// 맞바꾼다.
+// 맞바꾼다. struct가 담은 ObjectRefArray·StructRefArray 멤버는 사본도 같은 배열이고(ST4c3a4),
+// 적용은 배열 객체를 그대로 두고 버퍼만 맞바꾼다.
 namespace rocks::detail {
 
 // PreparedStructElements의 묶음 정보와 블록을 undo 기록과 주고받는 통로다.
@@ -100,10 +101,12 @@ Result<void*> CloneStruct(const StructView& type, void* source, Allocator& alloc
 void DestroyStruct(const StructView& type, void* block, Allocator& allocator) noexcept;
 
 // live(객체 안 값)를 recorded(사본)로 바꾸는 묶음 게시 선언을 붙인다. 자리마다 비교해 handle이 같은
-// 자리는 그대로 둔다(대상이 죽어 있어도 받는다). 오류: 새 대상이 죽었으면 StaleHandle, 기대 타입이
-// 아니면 TypeMismatch, 할당 실패.
+// 자리는 그대로 둔다(대상이 죽어 있어도 받는다). 배열 멤버는 배열마다 옛·새 handle의 다중집합
+// 차이를 선언한다(counts는 그 계산의 임시 자리다). 오류: 새 대상이 죽었으면 StaleHandle, 기대
+// 타입이 아니면 TypeMismatch, 두 배열의 allocator가 다르면 InvalidArgument, 할당 실패.
 Result<void> AppendStructSwapChanges(ObjectRegistry& registry, const ObjectAccessContext& access,
                                      const StructView& type, void* live, void* recorded,
+                                     HashMap<ObjectHandle, usize>& counts,
                                      Array<BatchTargetCheck>& targets,
                                      Array<BatchEdgeChange>& edges) noexcept;
 

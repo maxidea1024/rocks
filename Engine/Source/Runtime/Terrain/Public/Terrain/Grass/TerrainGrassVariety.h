@@ -82,6 +82,13 @@ struct ROCKS_TERRAIN_API TerrainGrassVariety {
                    Help = "Most detailed LOD to draw. -1 uses the setting of the mesh.")
     int32 minLod = -1;
 
+    // 이 거리(cm) 밖의 인스턴스는 머티리얼이 정점을 옮기지 않는다(바람 등). 0이면 늘 옮긴다. 거리
+    // 배율과 품질 수준은 곱하지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "Grass", Min = 0, Units = "Centimeters",
+                   Help = "Distance beyond which materials no longer move the vertices, for "
+                          "example to sway in the wind. 0 always moves them.")
+    int32 worldPositionOffsetDisableDistance = 0;
+
     // 이 범위 안의 weight에만 놓는다(최소는 넘어야 하고 최대는 같아도 된다).
     ROCKS_PROPERTY(Edit, Category = "Grass", Advanced,
                    Help = "Instances are placed only where the weight is above the minimum and not "
@@ -152,9 +159,10 @@ struct ROCKS_TERRAIN_API TerrainGrassVariety {
     bool castContactShadow = true;
 
     // 값이 범위 안인지다: 밀도 [0, MaxGrassDensity], 거리 [0, MaxGrassCullDistance], minLod [-1,
-    // LastMinLod], placementJitter·maxScaleWeightAttenuation·allowedDensityRange [0, 1], 구간의
-    // 순서와 유한함. 배율은 0과 음수도 받는다(UE와 같다: 0은 보이지 않고 음수는 뒤집힌다). 고르지
-    // 않은 축의 배율은 보지 않는다. 오류: 하나라도 어긋나면 InvalidArgument.
+    // LastMinLod], worldPositionOffsetDisableDistance 0 이상,
+    // placementJitter·maxScaleWeightAttenuation·allowedDensityRange [0, 1], 구간의 순서와 유한함.
+    // 배율은 0과 음수도 받는다(UE와 같다: 0은 보이지 않고 음수는 뒤집힌다). 고르지 않은 축의 배율은
+    // 보지 않는다. 오류: 하나라도 어긋나면 InvalidArgument.
     Result<void> ValidateValues() const noexcept;
 };
 

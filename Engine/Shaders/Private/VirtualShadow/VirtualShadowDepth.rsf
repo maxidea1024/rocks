@@ -1,0 +1,30 @@
+// 머티리얼이 필요 없는 메시를 가상 그림자의 풀에 그린다(엔진 셰이더 타입 VirtualShadowDepthVertex·Pixel —
+// Docs/Design/VirtualShadows 5.5절). 대상이 없는 pass이고 instance 하나가 창 하나다. 정점 입력마다 있고, 그림자 atlas의 짝은
+// Shadow/ShadowDepthPositionOnly.rsf다. 그리기 거리는 목록을 만들 때 보았다.
+
+#define VERTEX_INPUT_POSITION_ONLY 1
+#define VERTEX_INPUT_MATERIAL_PASS 0
+#define GPU_SCENE_DRAWS_VIRTUAL_SHADOW true
+#include "/Engine/Generated/VertexInput.rsh"
+#include "/Engine/Generated/RendererShaders/VirtualShadowDrawParameters.rsh"
+#include "/Engine/Private/VirtualShadow/VirtualShadowMeshTarget.rsh"
+
+struct VirtualShadowDepthVaryings {
+    precise float4 position : SV_Position;
+    nointerpolation uint4 target : TEXCOORD0;
+};
+
+VirtualShadowDepthVaryings VirtualShadowDepthVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
+    uint vertexInstance;
+    const VirtualShadowTarget target = LoadVirtualShadowMeshTarget(instanceId, vertexInstance);
+    const GpuSceneInstance instance = LoadGpuSceneInstance(GetVertexInputInstanceIndex(vertexInstance));
+    const float3 translated = GpuSceneTranslatedWorldPosition(instance, GetVertexInputLocalPosition(input, instance));
+    VirtualShadowDepthVaryings varyings;
+    varyings.position = VirtualShadowTargetClip(target, translated);
+    varyings.target = PackVirtualShadowMeshTarget(target);
+    return varyings;
+}
+
+void VirtualShadowDepthPixel(VirtualShadowDepthVaryings varyings) {
+    WriteVirtualShadowMeshDepth(varyings.target, varyings.position.xy, varyings.position.z);
+}

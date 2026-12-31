@@ -552,6 +552,13 @@ enum class AssetDiagnosticCode : uint16 {
     PlumeRendererStaticValueOutdated,
     PlumeCookOutTagStale,
     PlumeRendererExcludedReferences,
+    // Polyte 메시의 쿠킹 경고 둘이다(Docs/Design/Polyte 3.6·11.3절 — 수는 로그). 조립 메시에서
+    // 부품의 붙임이 거친 단계로 합쳐지지 않아 멀리서도 부품마다 그린다(PolyteAssemblyPart, setting
+    // = 부품 번호. 0xFFFFFFFF면 아주 작은 부품이 지나치게 많아 메시에 굽지 못했다). 대체 메시를
+    // 설정대로 만들지 못했다(PolyteFallbackLimited, setting = 남긴 삼각형의 비율, %. 조립 메시가
+    // 너무 커서 상한까지 줄였을 때다. 0이면 모두 없어져 원본을 그대로 쓴다).
+    PolyteAssemblyPart,
+    PolyteFallbackLimited,
     // 미리 구운 글꼴의 임포트가 On Demand인 Font를 거부했다(Docs/Design/Font 17.6절 — 오류). 구운
     // 자료를 쓰지 않는 글꼴이라 종류를 Prebaked로 바꾼 뒤에 굽는다.
     FontNotPrebaked

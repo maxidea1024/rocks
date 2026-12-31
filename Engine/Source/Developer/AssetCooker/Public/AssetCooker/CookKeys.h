@@ -26,8 +26,9 @@ inline constexpr Guid CookerProcessorGuid{0x524f434b434f4f4bull, 0x0000000000000
 inline constexpr Guid CookerKeyVersion{0x524f434b4b455931ull, 0x0000000000000002ull};
 // 쿠커 버전이다(매니페스트 cookerVersion — 출력 의미가 바뀌면 올린다). 3: 처리기의 의존 판정이
 // 대상을 바꾼다(AssetSystem 10.2절 "IG1c1 개정" — 옛 매니페스트를 부분 쿠킹에 병합하지 않는다). 4:
-// 플랫폼별 값을 대상 프로파일의 값으로 쓴다(Docs/Design/VirtualTexture 5.4절).
-inline constexpr uint32 CookerVersion = 4;
+// 플랫폼별 값을 대상 프로파일의 값으로 쓴다(Docs/Design/VirtualTexture 5.4절). 5: Packed 필드의
+// 숫자 struct 배열을 묶어 쓴다(Docs/Design/PackedStructArray.ko.md 3.4절).
+inline constexpr uint32 CookerVersion = 5;
 // SCC 외부 튜플의 역할 이름이다.
 inline constexpr StringView CookBuildRole = "Build";
 inline constexpr StringView CookHardRole = "Hard";
@@ -124,9 +125,11 @@ ComputeCookKeys(Allocator& allocator, const CookKeyRequest& request, CookKeySet&
 
 // 등록 타입 전체 목록의 지문이다(ListTypeVersions — 개수, 칸마다 TypeId·종류·버전). 스크립트
 // 프로그램이 등록한 타입은 뺀다(TypeVersionEntry::script — 레벨과 프리팹은 클래스 코드를 따로
-// 키에 넣는다, Docs/Design/ScriptRuntime/54-EI11.ko.md 54.6절). 오류: ListTypeVersions의 오류,
-// 할당 실패.
+// 키에 넣는다, Docs/Design/ScriptRuntime/54-EI11.ko.md 54.6절). Packed 필드가 있는 타입은 목록
+// 뒤에 그 필드 ID를 덧붙인다(지정자를 달거나 떼면 저장 byte가 바뀐다 — Docs/Design/
+// PackedStructArray.ko.md 3.4절). 그런 타입이 없으면 덧붙이는 것이 없다. 소유 스레드 전용이다.
+// 오류: ListTypeVersions의 오류, 타입 열기 오류, 할당 실패.
 ROCKS_ASSETCOOKER_API Result<ContentHash> HashTypeTable(Allocator& allocator,
-                                                        const TypeRegistry& types) noexcept;
+                                                        TypeRegistry& types) noexcept;
 
 } // namespace rocks

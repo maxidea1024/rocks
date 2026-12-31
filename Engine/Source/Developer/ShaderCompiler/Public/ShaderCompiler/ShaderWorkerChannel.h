@@ -8,12 +8,15 @@
 #include <Core/Text/String.h>
 #include <Platform/Process.h>
 #include <Platform/Sync.h>
+#include <ShaderCompiler/ShaderWorkerCompletions.h>
+#include <ShaderCompiler/ShaderWorkerQueue.h>
 #include <ShaderCompilerCommon/ShaderWorkerProtocol.h>
 
 // 워커 채널이다(Docs/Design/ShaderSystem 11.1절 SC4·SC7). 워커 하나를 전용 채널 스레드가
 // 소유한다: P1 Process는 한 객체를 한 스레드만 다루고 다른 스레드에서 막힌 Read를 깨우는 취소가
 // 없으므로, 그 Process의 시작·쓰기·읽기·종료를 모두 채널 스레드가 한다. 다른 스레드는 Run으로
-// 묶음을 맡기고 결과를 기다린다(요청 큐).
+// 묶음을 맡기고 결과를 기다린다. 채널 여럿이 큐 하나(ShaderWorkerQueue)를 함께 쓰면 먼저 끝난
+// 채널이 남은 묶음을 가져간다.
 //
 // 묶음 하나: 요청 byte를 `input.<seq>.tmp`에 다 쓰고 no-replace 이동으로 `input.<seq>`에 둔 뒤 입력
 // pipe에 `<seq>\n`을 쓴다. 출력 pipe에서 `done <seq>`를 받은 뒤에만 `output.<seq>`를 읽고 지운다
@@ -106,6 +109,12 @@ struct ShaderWorkerTicket {
     // 이 묶음의 취소다(기본은 취소될 수 없는 token).
     CancelToken cancel;
     platform::ManualResetEvent done;
+    // 끝난 순서대로 받을 때 쓰는 목록이다(선택 — null이면 done만 켠다). ticket이 끝날 때까지 살아
+    // 있어야 한다.
+    ShaderWorkerCompletions* completions = nullptr;
+    // 묶음을 잇는 자리다. 기다릴 때는 ShaderWorkerQueue, 끝난 뒤에는 ShaderWorkerCompletions가
+    // 쓴다.
+    ShaderWorkerTicket* next = nullptr;
 };
 
 // 워커가 `held <seq>`를 썼을 때 고르는 동작이다(SC7 — 명시 gate).
@@ -137,8 +146,10 @@ public:
 
     // 채널 스레드를 시작한다(워커는 첫 묶음에서 띄운다). 문자열은 복사한다. 오류: 이미 시작함
     // AlreadyExists, 빈 경로 InvalidArgument, 스레드 시작 실패 DependencyFailed, 할당 실패.
-    Result<void> Start(const ShaderWorkerLaunch& launch,
-                       const ShaderWorkerChannelHooks& hooks = {}) noexcept;
+    // shared를 주면 그 큐의 자리 하나로 돈다(큐는 채널보다 오래 산다). 이때 Run·Post로 맡긴 묶음도
+    // 그 큐로 가므로 다른 채널이 돌 수 있다.
+    Result<void> Start(const ShaderWorkerLaunch& launch, const ShaderWorkerChannelHooks& hooks = {},
+                       ShaderWorkerQueue* shared = nullptr) noexcept;
 
     // 요청 파일 byte(EncodeShaderWorkerRequest 결과)를 워커에 맡기고 결과를 기다린다. 여러 스레드가
     // 불러도 들어온 순서로 하나씩 처리한다. 시작 전이거나 닫혔으면 out.outcome이 ShutDown이다.
@@ -155,8 +166,8 @@ public:
     // 지금까지 띄운 워커 수다(재시작 포함 — 다른 스레드에서 불러도 된다).
     uint32 WorkersStarted() const noexcept;
 
-    // 새 묶음을 막고 남은 묶음을 끝낸 뒤 입력 pipe를 닫아 워커 종료를 기다리고 스레드를 회수한다.
-    // 여러 번 불러도 된다.
+    // 새 묶음을 막고 남은 묶음을 끝낸 뒤(공유 큐면 남은 묶음은 다른 채널이 끝낸다) 입력 pipe를 닫아
+    // 워커 종료를 기다리고 스레드를 회수한다. 여러 번 불러도 된다.
     void Shutdown() noexcept;
 
     struct State;

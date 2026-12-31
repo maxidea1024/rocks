@@ -332,6 +332,36 @@ TEST(WorldIntegration_SkinnedLodWaitsForResources) {
           rig.Users(LightFunctionAsset) == 1);
 }
 
+// 실행 중에 LOD bias를 바꿔도 새 LOD를 올릴 때까지 지금 LOD로 계속 움직인다.
+TEST(WorldIntegration_SkinnedLodBiasWaitsForResources) {
+    SkinnedLodRig rig;
+    REQUIRE(rig.ShowSkinned());
+    rig.resources.waitingLod = 1;
+    REQUIRE(rig.settings.Assign("render.skeletal_mesh.lod_bias", "1"));
+    uint64 poseFrame = 0;
+    for (int32 frameIndex = 0; frameIndex < 3; ++frameIndex) {
+        constexpr uint64 FrameStep = 1000;
+        poseFrame += FrameStep;
+        REQUIRE(rig.Skinned(rig.component, [&](SkeletalMeshComponent& mesh) noexcept {
+            return mesh.RefreshSkinning(poseFrame).IsOk();
+        }));
+        RenderSceneFrame frame;
+        REQUIRE(rig.ViewFrame(frame));
+        CHECK(KeepsInstances(frame) && Changes(frame).skinPoses.Size() == 1);
+        rig.connection->Commit(true);
+        CHECK(rig.Lod(rig.component) == 0 && rig.resources.lastMeshKey.lod == 1);
+    }
+
+    rig.resources.waitingLod = NumericLimits<uint32>::Max();
+    CHECK(rig.SwitchesTo(1));
+    CHECK(rig.StaysFor(2));
+    REQUIRE(rig.settings.Assign("render.skeletal_mesh.lod_bias", "0"));
+    CHECK(rig.SwitchesTo(0));
+    CHECK(rig.StaysFor(2));
+    REQUIRE(Accept(rig));
+    CHECK(rig.Users(HeroAsset) == 1);
+}
+
 // 기다리는 동안 원하는 LOD가 바뀌면 올리던 것을 놓는다. 지금 LOD로 돌아오면 놓기만 한다.
 TEST(WorldIntegration_SkinnedLodChangesMindWhileWaiting) {
     SkinnedLodRig rig;

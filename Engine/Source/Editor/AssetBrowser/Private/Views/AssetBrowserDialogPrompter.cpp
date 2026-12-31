@@ -212,6 +212,10 @@ Text ImportReasonText(const AssetBrowserImportFailure& failure) noexcept {
     case AssetBrowserImportFailureReason::LeftInTrash:
         return Text::Format(LeftInTrashReasonText,
                             {{"Trash", Text::FromValue(failure.detail.View())}});
+    case AssetBrowserImportFailureReason::MissingImporter:
+        return MissingImporterReasonText(failure.missingImporter);
+    case AssetBrowserImportFailureReason::SourceNotPickable:
+        return ImportSourceNotPickableReasonText(failure.detail.View());
     case AssetBrowserImportFailureReason::Failed:
         break;
     }

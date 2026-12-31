@@ -1,6 +1,8 @@
+#include "Cache/BakeExtractCache.h"
 #include "ExtractParallel.h"
 #include "ExtractState.h"
 #include "MakeStepCounter.h"
+#include "SkyCaptureKey.h"
 #include "SkyMaterialRow.h"
 #include "SkyMaterials.h"
 #include "SkyMedium.h"
@@ -157,7 +159,43 @@ public:
           rowErrors_(state.allocator), failures_(state.allocator) {
     }
 
-    Result<void> Run(bool hasTargets) noexcept {
+    // hasTargets는 하늘에 찍는 물체가 있는지다. 간직한 cube의 key가 같으면 계산하지 않는다.
+    Result<void> Run(bool hasTargets, const ContentHash& key) noexcept {
+        if (state_.cache == nullptr) {
+            return Compute(hasTargets);
+        }
+
+        Optional<CapturedSky>& kept = state_.cache->sky;
+        if (kept.HasValue() && kept.Value().key == key) {
+            const CapturedSky& sky = kept.Value();
+            overflowRays_.Store<platform::MemoryOrder::Relaxed>(sky.overflowRays);
+            rejectedSamples_.Store<platform::MemoryOrder::Relaxed>(sky.rejectedSamples);
+            if (auto copied = scene_.sky.Value().faces.TryAppend(sky.faces.View()); !copied) {
+                return copied;
+            }
+
+            return ReportSamples();
+        }
+
+        ++state_.cache->made.skies;
+        if (auto computed = Compute(hasTargets); !computed || HasError(state_)) {
+            return computed;
+        }
+
+        CapturedSky made(state_.allocator);
+        made.key = key;
+        made.overflowRays = overflowRays_.Load<platform::MemoryOrder::Relaxed>();
+        made.rejectedSamples = rejectedSamples_.Load<platform::MemoryOrder::Relaxed>();
+        if (auto copied = made.faces.TryAppend(scene_.sky.Value().faces.View()); !copied) {
+            return copied;
+        }
+
+        kept.Emplace(Move(made));
+        return Result<void>::Success();
+    }
+
+private:
+    Result<void> Compute(bool hasTargets) noexcept {
         Array<LinearColor> faces(state_.allocator);
         const usize texels =
             static_cast<usize>(resolution_) * resolution_ * bake_texture::BakeCubeFaces;
@@ -196,7 +234,6 @@ public:
         return ReportSamples();
     }
 
-private:
     // 메모리가 모자란다(IGN019). bytes는 쓰고 있거나 필요한 양이다.
     Result<void> ReportBudget(ObjectHandle object, const LightBakeKey& key, uint64 bytes) noexcept {
         return AddDiagnostic(state_, IgnisDiagnosticCode::CpuMemoryBudgetExceeded,
@@ -541,7 +578,8 @@ Result<void> PrepareCloud(ExtractState& state) noexcept {
 
 } // namespace extract_sky_capture
 
-Result<void> CaptureSky(ExtractState& state, BakeScene& scene) noexcept {
+Result<void> CaptureSky(ExtractState& state, BakeExtractResult& out) noexcept {
+    BakeScene& scene = out.scene;
     if (!state.CapturesSky() || !scene.sky.HasValue()) {
         return Result<void>::Success();
     }
@@ -580,7 +618,17 @@ Result<void> CaptureSky(ExtractState& state, BakeScene& scene) noexcept {
         return Result<void>::Success();
     }
 
-    return extract_sky_capture::SkyCapture(state, scene).Run(hasTargets);
+    ContentHash key{};
+    if (state.cache != nullptr) {
+        auto made = SkyCaptureKey(state, out, hasTargets);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        key = made.Value();
+    }
+
+    return extract_sky_capture::SkyCapture(state, scene).Run(hasTargets, key);
 }
 
 } // namespace rocks::bake_extract

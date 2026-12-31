@@ -436,7 +436,7 @@ Polyte 조합에는 벡터 `TerrainWeightmapUvScaleBias`가 하나 더 있다. �
 - LayerWeight는 Layer가 연결됐을 때만 weight를 읽는다. 쓰지 않는 weightmap을 셰이더에 남기지 않는다.
 - LayerCoords의 회전은 `CosPi(각도 / 180)`, `SinPi(각도 / 180)`로 계산한다. 90도의 상수에 오차가 없다.
 - 읽는 곳이 없다는 Warning의 코드는 `PrerequisiteMissing`이다.
-- 물리 재질 참조는 Build 의존이다. 머티리얼의 의존 hook이 Hard 필드로 옮기는 역할만 빼고 모두 더하므로 따로 고친 곳은 없다.
+- 물리 재질 참조는 Hard다. 참조 동기화가 머티리얼의 `referencedPhysicalMaterials`에 담는다(MaterialSystem 21.5절). 처음에는 Build 의존이었다.
 
 **Unreal 교환(TN5c2).** 노드 8개가 교환의 번역 대상이 된다. 일반 칸은 이름 규칙으로 옮겨지고, 다음은 새 규칙이다.
 

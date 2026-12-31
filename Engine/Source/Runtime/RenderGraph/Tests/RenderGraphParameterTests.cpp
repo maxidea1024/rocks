@@ -631,6 +631,19 @@ TEST(RenderGraph_ParameterStructCollectorRejectsMisuse) {
                                    nullptr, &reason)
               .Error() == ErrorCode::InvalidArgument);
     CHECK(ContainsText(StringView(reason), "generated"));
+    // 렌더 타깃 멤버의 emptyExtent는 렌더 타깃 없는 pass가 된다(RenderBase GX15). Raster만 받는다.
+    parameters->targets.emptyExtent = {256, 128};
+    GraphPassAccesses empty(graph);
+    REQUIRE(CollectGraphPassAccesses(empty, GraphPassKind::Raster, CompositeLayout, parameters,
+                                     nullptr));
+    CHECK(empty.Target().kind == GraphTargetKind::Texture);
+    CHECK(empty.Target().colorCount == 0 && !empty.Target().hasDepth);
+    CHECK((empty.Target().emptyExtent == graphics::PassExtent{256, 128}));
+    GraphPassAccesses emptyCompute(graph);
+    CHECK(CollectGraphPassAccesses(emptyCompute, GraphPassKind::Compute, CompositeLayout,
+                                   parameters, nullptr, &reason)
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(ContainsText(StringView(reason), "only raster passes"));
     // Raster pass의 텍스처 UAV 멤버는 PS storage image다(UavGraphics, ShaderSystem 7.2절 13항).
     // Compute pass의 같은 멤버는 UavCompute다.
     FixtureReduce* storage = graph.AllocateParameters<FixtureReduce>();

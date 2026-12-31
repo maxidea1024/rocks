@@ -304,16 +304,106 @@ TEST(StaticMeshView_ShowsUvChannel) {
     CHECK(!bench.Shows("Showing UV channel 5 for LOD 0") && bench.mesh.geometryReads == 1u);
 }
 
+// 라이트맵이 쓰는 채널에서만 잘못된 texel을 칠하고 수를 적는다. 해상도나 메시가 바뀌면 다시 찾는다.
+TEST(StaticMeshView_MarksLightmapUv) {
+    ViewBench bench;
+    REQUIRE(bench.ready);
+    const editor::StaticMeshOverlay& overlay = *bench.tool.Overlay();
+    bench.mesh.info.Value().lightmap =
+        Optional<editor::MeshDrawLightmap>(editor::MeshDrawLightmap{.channel = 0, .resolution = 4});
+    // 채널 0에서 두 삼각형을 포갠다.
+    bench.mesh.uvs[3] = Vec2(1.0f, 0.0f);
+    bench.tool.Views().SetUvChannel(Optional<uint32>(1));
+    REQUIRE(bench.Draw());
+    CHECK(!overlay.UvEdges().IsEmpty() && overlay.UvMarks().IsEmpty());
+
+    // 안쪽은 2×2이고 대각선 위의 한 texel이 두 삼각형에 덮인다.
+    bench.tool.Views().SetUvChannel(Optional<uint32>(0));
+    REQUIRE(bench.Draw());
+    REQUIRE(overlay.UvMarks().Size() == 1u);
+    CHECK((overlay.UvMarks()[0] == editor::LightmapUvMark{{0.5f, 0.0f}, {1.0f, 0.5f}}));
+    CHECK(bench.Shows("Overlapping lightmap texels: 1 of 4x4"));
+
+    // 채널을 껐다 켜거나 그대로 다시 그려도 남는다.
+    REQUIRE(bench.Draw());
+    CHECK(overlay.UvMarks().Size() == 1u);
+    bench.tool.Views().SetUvChannel({});
+    REQUIRE(bench.Draw());
+    CHECK(overlay.UvMarks().IsEmpty() && !bench.Shows("Overlapping lightmap texels: 1 of 4x4"));
+    bench.tool.Views().SetUvChannel(Optional<uint32>(0));
+    REQUIRE(bench.Draw());
+    CHECK(overlay.UvMarks().Size() == 1u && bench.Shows("Overlapping lightmap texels: 1 of 4x4"));
+
+    bench.mesh.info.Value().lightmap.Value().resolution = 6;
+    REQUIRE(bench.Draw());
+    CHECK(overlay.UvMarks().Size() == 3u && bench.Shows("Overlapping lightmap texels: 6 of 6x6"));
+
+    // 라이트맵이 다른 채널을 쓰면 지운다.
+    bench.mesh.info.Value().lightmap.Value().channel = 1;
+    REQUIRE(bench.Draw());
+    CHECK(overlay.UvMarks().IsEmpty() && !bench.Shows("Overlapping lightmap texels: 6 of 6x6"));
+
+    // 다른 LOD의 UV가 깨끗하면 칠하지 않는다.
+    bench.mesh.info.Value().lightmap.Value().channel = 0;
+    REQUIRE(bench.Draw());
+    CHECK(!overlay.UvMarks().IsEmpty());
+    bench.mesh.uvs[3] = Vec2(0.0f, 1.0f);
+    bench.mesh.info.Value().key.lod = 1;
+    REQUIRE(bench.Draw());
+    CHECK(!overlay.UvEdges().IsEmpty() && overlay.UvMarks().IsEmpty());
+
+    // 그릴 것이 없어졌다가 같은 메시가 돌아와도 다시 찾는다.
+    const Optional<MeshDrawInfo> shown = bench.mesh.info;
+    bench.mesh.uvs[3] = Vec2(1.0f, 0.0f);
+    bench.mesh.info = {};
+    REQUIRE(bench.Draw());
+    bench.mesh.info = shown;
+    REQUIRE(bench.Draw());
+    CHECK(!overlay.UvMarks().IsEmpty());
+}
+
+// 라이트맵이 없거나 찾지 못하면 변만 남는다. 실패는 한 번만 알린다.
+TEST(StaticMeshView_KeepsUvWithoutMarks) {
+    WarningCapture warnings;
+    ViewBench bench;
+    REQUIRE(bench.ready);
+    const editor::StaticMeshOverlay& overlay = *bench.tool.Overlay();
+    bench.mesh.uvs[3] = Vec2(1.0f, 0.0f);
+    bench.tool.Views().SetUvChannel(Optional<uint32>(0));
+    (void)warnings.Take();
+    REQUIRE(bench.Draw());
+    CHECK(!overlay.UvEdges().IsEmpty() && overlay.UvMarks().IsEmpty() && warnings.Take() == 0u);
+
+    // 받지 않는 해상도다(읽는 쪽이 걸러 실제로는 오지 않는다).
+    bench.mesh.info.Value().lightmap = Optional<editor::MeshDrawLightmap>(
+        editor::MeshDrawLightmap{.channel = 0, .resolution = 4097});
+    REQUIRE(bench.Draw() && bench.Draw());
+    CHECK(!overlay.UvEdges().IsEmpty() && overlay.UvMarks().IsEmpty() && warnings.Take() == 1u);
+
+    // 같은 메시면 채널을 껐다 켜도 다시 찾지 않는다.
+    bench.tool.Views().SetUvChannel({});
+    REQUIRE(bench.Draw());
+    bench.tool.Views().SetUvChannel(Optional<uint32>(0));
+    REQUIRE(bench.Draw());
+    CHECK(!overlay.UvEdges().IsEmpty() && warnings.Take() == 0u);
+}
+
 // 변이 너무 많은 메시는 상자 대신 글이 까닭을 알린다. 채널을 끄면 사라진다.
 TEST(StaticMeshView_SkipsTooManyUvEdges) {
     ViewBench bench;
     REQUIRE(bench.ready);
     REQUIRE(bench.mesh.triangles.TryResize((editor::StaticMeshMaxUvEdges + 1) * 3));
+    // 상자가 없으므로 라이트맵의 texel도 찾지 않는다.
+    bench.mesh.uvs[3] = Vec2(1.0f, 0.0f);
+    bench.mesh.info.Value().lightmap =
+        Optional<editor::MeshDrawLightmap>(editor::MeshDrawLightmap{.channel = 0, .resolution = 4});
     bench.tool.Views().SetUvChannel(Optional<uint32>(0));
     REQUIRE(bench.Draw() && bench.Draw());
     CHECK(bench.tool.Overlay()->UvEdges().IsEmpty() &&
           bench.Shows("Too many elements to draw: UV") &&
           bench.Shows("Showing UV channel 0 for LOD 0"));
+    CHECK(bench.tool.Overlay()->UvMarks().IsEmpty() &&
+          !bench.Shows("Overlapping lightmap texels: 1 of 4x4"));
     bench.tool.Views().SetUvChannel({});
     REQUIRE(bench.Draw());
     CHECK(!bench.Shows("Too many elements to draw: UV"));

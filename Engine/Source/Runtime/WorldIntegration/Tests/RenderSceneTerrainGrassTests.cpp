@@ -440,4 +440,23 @@ TEST(WorldIntegration_TerrainGrassMapGivesOneResultPerRequest) {
           ErrorCode::NotFound);
 }
 
+// 장치를 잃으면 lane이 결과를 보내지 않는다. 보낸 것과 기다리는 것이 모두 NotReady로 끝난다.
+TEST(WorldIntegration_TerrainGrassMapEndsWithTheDevice) {
+    GrassRig grass;
+    REQUIRE(grass.Begin());
+    const uint32 sent = grass.Request();
+    REQUIRE(grass.Send() == 1);
+    const uint32 waiting = grass.Request();
+    REQUIRE((sent != 0 && waiting != 0));
+    grass.rig.device.InjectLost();
+    REQUIRE(grass.PassNotices());
+    REQUIRE(grass.terrain->TakeGrassMap(grass.result));
+    CHECK(grass.result.request == sent && grass.result.error == ErrorCode::NotReady);
+    CHECK(grass.TakeOnly(waiting) == ErrorCode::NotReady);
+    // 그 뒤의 요청도 끝난다.
+    const uint32 later = grass.Request();
+    REQUIRE(grass.PassNotices());
+    CHECK(grass.TakeOnly(later) == ErrorCode::NotReady);
+}
+
 } // namespace rocks::test
