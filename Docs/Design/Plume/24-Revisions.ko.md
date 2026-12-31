@@ -304,3 +304,4 @@
 - [24.192 PU7e5b Mesh static bool 머티리얼](24-Revisions/24.192-Pu7e5bMeshStaticSwitch.ko.md)
 - [24.193 PU9 GPU 시뮬레이션 계획](24-Revisions/24.193-Pu9Plan.ko.md)
 - [24.194 PU9a HLSL 백엔드 설계](24-Revisions/24.194-Pu9aDesign.ko.md)
+- [24.195 PU9a HLSL 백엔드 구현](24-Revisions/24.195-Pu9aCode.ko.md)

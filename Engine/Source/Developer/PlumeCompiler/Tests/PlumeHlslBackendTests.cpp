@@ -1,0 +1,566 @@
+#include <PlumeTestFixtures/PlumeCompilerTestEnv.h>
+#include <PlumeTestFixtures/PlumeCompilerTestLogs.h>
+
+#include <Core/Text/String.h>
+#include <Core/Text/StringBuilder.h>
+#include <PlumeCompiler/PlumeHlslBackend.h>
+#include <PlumeCompiler/PlumeIrSignature.h>
+#include <TestSupport/RepositoryFile.h>
+#include <TestSupport/Test.h>
+
+// HLSL 백엔드 시험이다(Docs/Design/Plume/08-Simulation/08.26-Pu9aHlslBackend.ko.md 8.26.5절 모듈
+// 시험). 원문만 본다: golden 원문(Tests/Golden/Hlsl), 오류, 연산 덮개(PlumeVmOps.rsh 정의와 원문
+// 호출), 금지 내장 함수, 결정성. 원문을 셰이더 컴파일러로 컴파일하는 시험은 시험 runner
+// (Programs/FoundationTests)에 있다 — 도구 열기 허용 위치.
+namespace rocks::plume_compiler_test {
+
+namespace {
+
+constexpr uint64 HlslTestMaxFileBytes = 1024u * 1024u;
+constexpr StringView HlslTestOpsPath = "/Engine/Shaders/Private/Plume/PlumeVmOps.rsh";
+constexpr StringView HlslTestSimulationPath = "/Engine/Shaders/Private/Plume/PlumeSimulation.rsh";
+constexpr StringView HlslTestGoldenFolder =
+    "/Engine/Source/Developer/PlumeCompiler/Tests/Golden/Hlsl/";
+constexpr StringView HlslTestExternalTemplate =
+    "Plume HLSL backend cannot call external function '{Name}' ({Side} IR instruction {Index}) on "
+    "the GPU yet";
+constexpr StringView HlslTestEventTemplate =
+    "Plume HLSL backend cannot use event data set {DataSet} ({Side} IR instruction {Index}) on the "
+    "GPU";
+
+// 저장소 파일 relative('/'로 시작)를 text에 읽는다(TestSupport — 실행 파일 위치에서 위로 찾음).
+bool HlslTestReadSource(StringView relative, String& text) noexcept {
+    Array<uint8> bytes(TestAllocator());
+    return test::LoadRepositoryFile(relative, HlslTestMaxFileBytes, bytes) &&
+           text.TryAssign(StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size()))
+               .IsOk();
+}
+
+// text 안 line번째(0부터) 줄이다. 없으면 빈 값이다.
+StringView HlslTestLine(StringView text, usize line) noexcept {
+    usize start = 0;
+    for (usize index = 0; index < line; ++index) {
+        while (start < text.ByteCount() && text.Data()[start] != '\n') {
+            ++start;
+        }
+
+        if (start >= text.ByteCount()) {
+            return StringView();
+        }
+
+        ++start;
+    }
+
+    usize end = start;
+    while (end < text.ByteCount() && text.Data()[end] != '\n') {
+        ++end;
+    }
+
+    return StringView(text.Data() + start, end - start);
+}
+
+// 두 글의 첫 다른 줄 번호다.
+usize HlslTestFirstDifferentLine(StringView left, StringView right) noexcept {
+    usize line = 0;
+    usize index = 0;
+    while (index < left.ByteCount() && index < right.ByteCount() &&
+           left.Data()[index] == right.Data()[index]) {
+        if (left.Data()[index] == '\n') {
+            ++line;
+        }
+
+        ++index;
+    }
+
+    return line;
+}
+
+// text가 Golden/Hlsl/name과 byte로 같은가. 다르면 첫 다른 줄(실제 원문 쪽)을 실패로 남긴다.
+bool HlslTestMatchesGolden(StringView name, StringView text) noexcept {
+    String relative(TestAllocator());
+    String expected(TestAllocator());
+    const bool located = relative.TryAppend(HlslTestGoldenFolder).IsOk() &&
+                         relative.TryAppend(name).IsOk() &&
+                         HlslTestReadSource(relative.View(), expected);
+    if (located && expected.View() == text) {
+        return true;
+    }
+
+    const usize line = located ? HlslTestFirstDifferentLine(expected.View(), text) : 0;
+    StringBuilder<> message(TestAllocator());
+    const bool built = located
+                           ? message
+                                 .TryAppendFormat("generated HLSL differs from {} at line {}: {}",
+                                                  name, line + 1, HlslTestLine(text, line))
+                                 .IsOk()
+                           : message.TryAppendFormat("golden HLSL file {} is missing", name).IsOk();
+    if (built) {
+        test::RecordFailure(message.CString(), __FILE__, __LINE__);
+    }
+
+    return false;
+}
+
+// 최소 kernel(8.26.5절 "상수 하나 쓰기"·"입력 → 계산 → 출력"·죽은 값 제거): 생성은 상수 쓰기,
+// 갱신은 입력 + 상수, 남김 mask는 둘 다 상수 참(압축 없음), uniform 0개.
+void HlslTestMinimal(PlumeIrScript& spawn, PlumeIrScript& update) noexcept {
+    PlumeIrBuilder ir;
+    uint16 set = ir.AddDataSet({{1, 0, 0}, {1, 0, 0}});
+    const PlumeIrValue one = ir.ConstantFloat(1.0f);
+    ir.AcquireIndex(set, ir.ConstantBool(true));
+    ir.Output(set, PlumeVmComponentKind::Float, 0, one);
+    auto spawned = ir.Finish();
+    Need(static_cast<bool>(spawned), "minimal spawn IR was rejected");
+    spawn = Move(spawned.Value());
+
+    set = ir.AddDataSet({{1, 0, 0}, {1, 0, 0}});
+    const PlumeIrValue x = ir.Input(set, PlumeVmComponentKind::Float, 0);
+    const PlumeIrValue sum = ir.Compute(PlumeVmOp::Add, {x, ir.ConstantFloat(2.0f)});
+    // 죽은 값: 원문에 나오지 않는다.
+    static_cast<void>(ir.Compute(PlumeVmOp::Mul, {x, x}));
+    ir.AcquireIndex(set, ir.ConstantBool(true));
+    ir.Output(set, PlumeVmComponentKind::Float, 0, sum);
+    auto updated = ir.Finish();
+    Need(static_cast<bool>(updated), "minimal update IR was rejected");
+    update = Move(updated.Value());
+}
+
+// 전체 kernel: 성분 float 2·int 1·half 1, 영속 ID, 계산한 남김 mask(압축), thread uniform(생성
+// SpawnInterval·ExecutionCount, 갱신 ExecutionCount), 난수·noise, 통계 구간(원문에 안 나옴).
+void HlslTestFull(PlumeIrScript& spawn, PlumeIrScript& update) noexcept {
+    PlumeIrBuilder ir;
+    uint16 set = ir.AddDataSet({{2, 1, 1}, {2, 1, 1}});
+    const uint32 interval = ir.AddUniform(PlumeIrType::Float);
+    const uint32 count = ir.AddUniform(PlumeIrType::Int);
+    const uint32 scale = ir.AddUniform(PlumeIrType::Float);
+    const PlumeIrValue ids = ir.AcquireId(set);
+    const PlumeIrValue spacing = ir.Uniform(interval);
+    const PlumeIrValue factor = ir.Uniform(scale);
+    const PlumeIrValue random = ir.Compute(PlumeVmOp::Random, {factor});
+    const PlumeIrValue noise = ir.Compute(PlumeVmOp::Noise3D, {random, spacing, factor});
+    const PlumeIrValue executions = ir.Uniform(count);
+    const PlumeIrValue row = ir.ExecIndex();
+    ir.AcquireIndex(set, ir.Compute(PlumeVmOp::CmpLtI, {row, executions}));
+    ir.Output(set, PlumeVmComponentKind::Float, 0, random);
+    ir.Output(set, PlumeVmComponentKind::Float, 1, noise);
+    const PlumeIrValue id = ir.Project(ids, 0);
+    ir.Output(set, PlumeVmComponentKind::Int32, 0, id);
+    ir.Output(set, PlumeVmComponentKind::Half, 0, spacing);
+    ir.UpdateId(set, id);
+    auto spawned = ir.Finish();
+    Need(static_cast<bool>(spawned), "full spawn IR was rejected");
+    spawn = Move(spawned.Value());
+
+    set = ir.AddDataSet({{2, 1, 1}, {2, 1, 1}});
+    const uint32 previous = ir.AddUniform(PlumeIrType::Int);
+    const uint32 delta = ir.AddUniform(PlumeIrType::Float);
+    ir.EnterStat(ir.AddStatScope("Move"));
+    const PlumeIrValue position = ir.Input(set, PlumeVmComponentKind::Float, 0);
+    const PlumeIrValue moved = ir.Compute(PlumeVmOp::Add, {position, ir.Uniform(delta)});
+    const PlumeIrValue age = ir.Input(set, PlumeVmComponentKind::Float, 1);
+    const PlumeIrValue persistent = ir.Input(set, PlumeVmComponentKind::Int32, 0);
+    const PlumeIrValue color = ir.Input(set, PlumeVmComponentKind::Half, 0);
+    const PlumeIrValue limit = ir.Compute(PlumeVmOp::I2F, {ir.Uniform(previous)});
+    const PlumeIrValue alive = ir.Compute(PlumeVmOp::CmpLt, {age, limit});
+    ir.ExitStat();
+    ir.AcquireIndex(set, alive);
+    ir.Output(set, PlumeVmComponentKind::Float, 0, moved);
+    ir.Output(set, PlumeVmComponentKind::Float, 1, age);
+    ir.Output(set, PlumeVmComponentKind::Int32, 0, persistent);
+    ir.Output(set, PlumeVmComponentKind::Half, 0, color);
+    ir.UpdateId(set, persistent);
+    auto updated = ir.Finish();
+    Need(static_cast<bool>(updated), "full update IR was rejected");
+    update = Move(updated.Value());
+}
+
+constexpr PlumeGpuThreadUniform HlslTestFullSpawnThreads[] = {
+    {0, PlumeGpuThreadValue::SpawnInterval}, {1, PlumeGpuThreadValue::ExecutionCount}};
+constexpr PlumeGpuThreadUniform HlslTestFullUpdateThreads[] = {
+    {0, PlumeGpuThreadValue::ExecutionCount}};
+
+PlumeGpuKernelRequest HlslTestRequest(const PlumeIrScript& spawn,
+                                      const PlumeIrScript& update) noexcept {
+    PlumeGpuKernelRequest request;
+    request.spawn = &spawn;
+    request.update = &update;
+    return request;
+}
+
+// 상수만 쓰는 갱신 IR(출력 float 1·int 1)이다. 생성 IR 짝은 HlslTestSpawnFor.
+PlumeIrScript HlslTestOpUpdate(PlumeVmOp op) noexcept {
+    PlumeIrSignature signature;
+    Need(PlumeIrComputeSignature(op, signature), "op has no compute signature");
+    PlumeIrBuilder ir;
+    const uint16 set = ir.AddDataSet({{1, 1, 0}, {1, 1, 0}});
+    PlumeIrValue operands[PlumeIrMaxComputeInputs];
+    for (uint32 position = 0; position < signature.inputCount; ++position) {
+        PlumeIrType type = signature.inputs[position];
+        if (signature.generic) {
+            type = position == 0 ? PlumeIrType::Bool : PlumeIrType::Float;
+        }
+
+        operands[position] = type == PlumeIrType::Float ? ir.ConstantFloat(0.5f)
+                             : type == PlumeIrType::Int ? ir.ConstantInt(3)
+                                                        : ir.ConstantBool(true);
+    }
+
+    const PlumeIrValue result =
+        ir.Compute(op, Span<const PlumeIrValue>(operands, signature.inputCount));
+    ir.AcquireIndex(set, ir.ConstantBool(true));
+    const PlumeIrType resultType = signature.generic ? PlumeIrType::Float : signature.result;
+    if (resultType == PlumeIrType::Float) {
+        ir.Output(set, PlumeVmComponentKind::Float, 0, result);
+    } else {
+        ir.Output(set, PlumeVmComponentKind::Int32, 0, result);
+    }
+
+    auto script = ir.Finish();
+    Need(static_cast<bool>(script), "op update IR was rejected");
+    return Move(script.Value());
+}
+
+PlumeIrScript HlslTestSpawnFor(const uint16 (&outputs)[3]) noexcept {
+    PlumeIrBuilder ir;
+    const uint16 set = ir.AddDataSet({{0, 0, 0}, {outputs[0], outputs[1], outputs[2]}});
+    ir.AcquireIndex(set, ir.ConstantBool(true));
+    auto script = ir.Finish();
+    Need(static_cast<bool>(script), "empty spawn IR was rejected");
+    return Move(script.Value());
+}
+
+bool HlslTestContains(StringView text, StringView part) noexcept {
+    if (part.ByteCount() > text.ByteCount()) {
+        return false;
+    }
+
+    for (usize start = 0; start + part.ByteCount() <= text.ByteCount(); ++start) {
+        if (StringView(text.Data() + start, part.ByteCount()) == part) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool HlslTestIdentifierByte(char byte) noexcept {
+    return (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') ||
+           (byte >= '0' && byte <= '9') || byte == '_';
+}
+
+// 주석(// 줄 끝까지)을 뺀 text에서 내장 함수 호출 name(이 바로 앞이 식별자 글자가 아닌 곳)의 수다.
+uint32 HlslTestIntrinsicCalls(StringView text, StringView name) noexcept {
+    uint32 found = 0;
+    bool comment = false;
+    for (usize index = 0; index < text.ByteCount(); ++index) {
+        const char byte = text.Data()[index];
+        if (byte == '\n') {
+            comment = false;
+            continue;
+        }
+
+        if (comment) {
+            continue;
+        }
+
+        if (byte == '/' && index + 1 < text.ByteCount() && text.Data()[index + 1] == '/') {
+            comment = true;
+            continue;
+        }
+
+        const usize end = index + name.ByteCount();
+        if (end < text.ByteCount() && text.Data()[end] == '(' &&
+            StringView(text.Data() + index, name.ByteCount()) == name &&
+            (index == 0 || !HlslTestIdentifierByte(text.Data()[index - 1]))) {
+            ++found;
+        }
+    }
+
+    return found;
+}
+
+} // namespace
+
+TEST(PlumeCompiler_HlslMinimalGolden) {
+    PlumeIrScript spawn;
+    PlumeIrScript update;
+    HlslTestMinimal(spawn, update);
+    auto kernel = CompilePlumeIrToHlsl(HlslTestRequest(spawn, update));
+    REQUIRE(static_cast<bool>(kernel));
+    CHECK(HlslTestMatchesGolden("Minimal.hlsl", kernel.Value().source.View()));
+    const PlumeGpuKernelInfo& info = kernel.Value().info;
+    CHECK(info.floatComponents == 1);
+    CHECK(info.intComponents == 0);
+    CHECK(info.halfComponents == 0);
+    CHECK(info.spawnUniformSlots == 0);
+    CHECK(info.updateUniformSlots == 0);
+    CHECK(!info.usesIds);
+    CHECK(!info.usesCompaction);
+    CHECK(!info.usesNoise);
+    CHECK(!info.usesRandom);
+}
+
+TEST(PlumeCompiler_HlslFullGolden) {
+    PlumeIrScript spawn;
+    PlumeIrScript update;
+    HlslTestFull(spawn, update);
+    PlumeGpuKernelRequest request = HlslTestRequest(spawn, update);
+    request.spawnThreadUniforms = HlslTestFullSpawnThreads;
+    request.updateThreadUniforms = HlslTestFullUpdateThreads;
+    auto kernel = CompilePlumeIrToHlsl(request);
+    REQUIRE(static_cast<bool>(kernel));
+    CHECK(HlslTestMatchesGolden("Full.hlsl", kernel.Value().source.View()));
+    const PlumeGpuKernelInfo& info = kernel.Value().info;
+    CHECK(info.floatComponents == 2);
+    CHECK(info.intComponents == 1);
+    CHECK(info.halfComponents == 1);
+    CHECK(info.spawnUniformSlots == 3);
+    CHECK(info.updateUniformSlots == 2);
+    CHECK(info.usesIds);
+    CHECK(info.usesCompaction);
+    CHECK(info.usesNoise);
+    CHECK(info.usesRandom);
+
+    // 같은 요청은 같은 byte다.
+    auto again = CompilePlumeIrToHlsl(request);
+    REQUIRE(static_cast<bool>(again));
+    CHECK(again.Value().source.View() == kernel.Value().source.View());
+}
+
+TEST(PlumeCompiler_HlslRejectsGpuGaps) {
+    PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    PlumeIrScript spawn;
+    PlumeIrScript update;
+    HlslTestMinimal(spawn, update);
+
+    // 외부 함수 호출(포트 GPU 함수는 PU9g).
+    PlumeIrBuilder ir;
+    uint16 set = ir.AddDataSet({{1, 0, 0}, {1, 0, 0}});
+    const PlumeIrType inputs[] = {PlumeIrType::Float};
+    const PlumeIrType outputs[] = {PlumeIrType::Float};
+    const uint32 external = ir.AddExternal(0, "SampleCurve", inputs, outputs);
+    const PlumeIrValue x = ir.Input(set, PlumeVmComponentKind::Float, 0);
+    const PlumeIrValue sampled = ir.Project(ir.ExternalCall(external, {x}), 0);
+    ir.AcquireIndex(set, ir.ConstantBool(true));
+    ir.Output(set, PlumeVmComponentKind::Float, 0, sampled);
+    auto calling = ir.Finish();
+    REQUIRE(static_cast<bool>(calling));
+    auto rejected = CompilePlumeIrToHlsl(HlslTestRequest(spawn, calling.Value()));
+    CHECK(!rejected && rejected.Error() == ErrorCode::Unsupported);
+    CHECK(logs.Count(LogLevel::Error, HlslTestExternalTemplate) == 1);
+
+    // 이벤트 데이터셋(1 이상).
+    set = ir.AddDataSet({{1, 0, 0}, {1, 0, 0}});
+    const uint16 events = ir.AddDataSet({{0, 0, 0}, {1, 0, 0}});
+    const PlumeIrValue y = ir.Input(set, PlumeVmComponentKind::Float, 0);
+    ir.AcquireIndex(set, ir.ConstantBool(true));
+    ir.Output(set, PlumeVmComponentKind::Float, 0, y);
+    ir.AcquireIndex(events, ir.ConstantBool(true));
+    ir.Output(events, PlumeVmComponentKind::Float, 0, y);
+    auto eventing = ir.Finish();
+    REQUIRE(static_cast<bool>(eventing));
+    rejected = CompilePlumeIrToHlsl(HlslTestRequest(spawn, eventing.Value()));
+    CHECK(!rejected && rejected.Error() == ErrorCode::Unsupported);
+    CHECK(logs.Count(LogLevel::Error, HlslTestEventTemplate) == 1);
+}
+
+TEST(PlumeCompiler_HlslRejectsBadScripts) {
+    PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    PlumeIrScript spawn;
+    PlumeIrScript update;
+    HlslTestMinimal(spawn, update);
+
+    // IR이 없음.
+    PlumeGpuKernelRequest request;
+    request.update = &update;
+    auto rejected = CompilePlumeIrToHlsl(request);
+    CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+
+    // 갱신 IR 입력 ≠ 출력.
+    PlumeIrBuilder ir;
+    uint16 set = ir.AddDataSet({{2, 0, 0}, {1, 0, 0}});
+    ir.AcquireIndex(set, ir.ConstantBool(true));
+    auto uneven = ir.Finish();
+    REQUIRE(static_cast<bool>(uneven));
+    rejected = CompilePlumeIrToHlsl(HlslTestRequest(spawn, uneven.Value()));
+    CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+
+    // 생성 IR 출력 ≠ 갱신 IR 출력.
+    const uint16 wider[3] = {2, 0, 0};
+    const PlumeIrScript wideSpawn = HlslTestSpawnFor(wider);
+    rejected = CompilePlumeIrToHlsl(HlslTestRequest(wideSpawn, update));
+    CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+
+    // 생성 IR이 입자 데이터를 읽음.
+    set = ir.AddDataSet({{1, 0, 0}, {1, 0, 0}});
+    const PlumeIrValue read = ir.Input(set, PlumeVmComponentKind::Float, 0);
+    ir.AcquireIndex(set, ir.ConstantBool(true));
+    ir.Output(set, PlumeVmComponentKind::Float, 0, read);
+    auto reading = ir.Finish();
+    REQUIRE(static_cast<bool>(reading));
+    rejected = CompilePlumeIrToHlsl(HlslTestRequest(reading.Value(), update));
+    CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+
+    // 갱신 IR의 noAdvance 입력.
+    set = ir.AddDataSet({{1, 0, 0}, {1, 0, 0}});
+    const PlumeIrValue first = ir.Input(set, PlumeVmComponentKind::Float, 0, true);
+    ir.AcquireIndex(set, ir.ConstantBool(true));
+    ir.Output(set, PlumeVmComponentKind::Float, 0, first);
+    auto fixed = ir.Finish();
+    REQUIRE(static_cast<bool>(fixed));
+    rejected = CompilePlumeIrToHlsl(HlslTestRequest(spawn, fixed.Value()));
+    CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+
+    // 갱신 IR의 AcquireId.
+    set = ir.AddDataSet({{1, 1, 0}, {1, 1, 0}});
+    const PlumeIrValue acquired = ir.Project(ir.AcquireId(set), 0);
+    ir.AcquireIndex(set, ir.ConstantBool(true));
+    ir.Output(set, PlumeVmComponentKind::Int32, 0, acquired);
+    auto acquiring = ir.Finish();
+    REQUIRE(static_cast<bool>(acquiring));
+    const uint16 withInt[3] = {1, 1, 0};
+    const PlumeIrScript intSpawn = HlslTestSpawnFor(withInt);
+    rejected = CompilePlumeIrToHlsl(HlslTestRequest(intSpawn, acquiring.Value()));
+    CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+}
+
+TEST(PlumeCompiler_HlslRejectsBadThreadUniforms) {
+    PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    PlumeIrScript spawn;
+    PlumeIrScript update;
+    HlslTestFull(spawn, update);
+    PlumeGpuKernelRequest request = HlslTestRequest(spawn, update);
+
+    // slot 밖.
+    const PlumeGpuThreadUniform outside[] = {{3, PlumeGpuThreadValue::SpawnInterval}};
+    request.spawnThreadUniforms = outside;
+    auto rejected = CompilePlumeIrToHlsl(request);
+    CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+
+    // 같은 slot 둘.
+    const PlumeGpuThreadUniform twice[] = {{0, PlumeGpuThreadValue::SpawnInterval},
+                                           {0, PlumeGpuThreadValue::InterpStartDt}};
+    request.spawnThreadUniforms = twice;
+    rejected = CompilePlumeIrToHlsl(request);
+    CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+
+    // 형 불일치(slot 0은 Float인데 SpawnGroup은 Int).
+    const PlumeGpuThreadUniform mistyped[] = {{0, PlumeGpuThreadValue::SpawnGroup}};
+    request.spawnThreadUniforms = mistyped;
+    rejected = CompilePlumeIrToHlsl(request);
+    CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+
+    // 갱신 쪽은 ExecutionCount만(slot 1은 Float이라 형은 맞음).
+    request.spawnThreadUniforms = HlslTestFullSpawnThreads;
+    const PlumeGpuThreadUniform updateInterval[] = {{1, PlumeGpuThreadValue::SpawnInterval}};
+    request.updateThreadUniforms = updateInterval;
+    rejected = CompilePlumeIrToHlsl(request);
+    CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+
+    // 바른 표는 통과한다.
+    request.updateThreadUniforms = HlslTestFullUpdateThreads;
+    CHECK(static_cast<bool>(CompilePlumeIrToHlsl(request)));
+}
+
+// thread uniform 다섯(8.26.5절)이 모두 생성 thread의 PlumeSpawnInfo 칸으로 읽히고 slot uniform
+// 읽기로 나오지 않는다.
+TEST(PlumeCompiler_HlslThreadUniformsReadSpawnInfo) {
+    PlumeIrBuilder ir;
+    uint16 set = ir.AddDataSet({{0, 0, 0}, {2, 3, 0}});
+    const uint32 executions = ir.AddUniform(PlumeIrType::Int);
+    const uint32 interval = ir.AddUniform(PlumeIrType::Float);
+    const uint32 startDt = ir.AddUniform(PlumeIrType::Float);
+    const uint32 group = ir.AddUniform(PlumeIrType::Int);
+    const uint32 total = ir.AddUniform(PlumeIrType::Int);
+    ir.AcquireIndex(set, ir.ConstantBool(true));
+    ir.Output(set, PlumeVmComponentKind::Float, 0, ir.Uniform(interval));
+    ir.Output(set, PlumeVmComponentKind::Float, 1, ir.Uniform(startDt));
+    ir.Output(set, PlumeVmComponentKind::Int32, 0, ir.Uniform(executions));
+    ir.Output(set, PlumeVmComponentKind::Int32, 1, ir.Uniform(group));
+    ir.Output(set, PlumeVmComponentKind::Int32, 2, ir.Uniform(total));
+    auto spawned = ir.Finish();
+    REQUIRE(static_cast<bool>(spawned));
+
+    set = ir.AddDataSet({{2, 3, 0}, {2, 3, 0}});
+    ir.AcquireIndex(set, ir.ConstantBool(true));
+    ir.Output(set, PlumeVmComponentKind::Float, 0, ir.Input(set, PlumeVmComponentKind::Float, 0));
+    auto updated = ir.Finish();
+    REQUIRE(static_cast<bool>(updated));
+
+    const PlumeGpuThreadUniform threads[] = {{0, PlumeGpuThreadValue::ExecutionCount},
+                                             {1, PlumeGpuThreadValue::SpawnInterval},
+                                             {2, PlumeGpuThreadValue::InterpStartDt},
+                                             {3, PlumeGpuThreadValue::SpawnGroup},
+                                             {4, PlumeGpuThreadValue::TotalSpawnedParticles}};
+    PlumeGpuKernelRequest request = HlslTestRequest(spawned.Value(), updated.Value());
+    request.spawnThreadUniforms = threads;
+    auto kernel = CompilePlumeIrToHlsl(request);
+    REQUIRE(static_cast<bool>(kernel));
+    const StringView source = kernel.Value().source.View();
+    CHECK(HlslTestContains(source, "= info.executionCount;"));
+    CHECK(HlslTestContains(source, "= info.spawnInterval;"));
+    CHECK(HlslTestContains(source, "= info.interpStartDt;"));
+    CHECK(HlslTestContains(source, "= info.spawnGroup;"));
+    CHECK(HlslTestContains(source, "= info.totalSpawnedParticles;"));
+    CHECK(!HlslTestContains(source, "PlumeSpawnUniform("));
+    CHECK(kernel.Value().info.spawnUniformSlots == 5);
+}
+
+TEST(PlumeCompiler_HlslOpCoverage) {
+    String ops(TestAllocator());
+    REQUIRE(HlslTestReadSource(HlslTestOpsPath, ops));
+    const uint16 outputs[3] = {1, 1, 0};
+    const PlumeIrScript spawn = HlslTestSpawnFor(outputs);
+    uint32 covered = 0;
+    for (uint16 code = 0; code < PlumeVmOpCount; ++code) {
+        const PlumeVmOp op = static_cast<PlumeVmOp>(code);
+        const PlumeVmOpInfo& opInfo = PlumeVmOpInfoOf(op);
+        if (opInfo.form != PlumeVmOpForm::Compute) {
+            continue;
+        }
+
+        // include에 정의가 있다.
+        StringBuilder<> definition(TestAllocator());
+        REQUIRE(static_cast<bool>(
+            definition.TryAppendFormat("uint PlumeOp_{}(", StringView(opInfo.name))));
+        CHECK(HlslTestContains(ops.View(), definition.View()));
+
+        // 원문이 그 연산을 부른다.
+        const PlumeIrScript update = HlslTestOpUpdate(op);
+        auto kernel = CompilePlumeIrToHlsl(HlslTestRequest(spawn, update));
+        REQUIRE(static_cast<bool>(kernel));
+        StringBuilder<> call(TestAllocator());
+        REQUIRE(static_cast<bool>(call.TryAppendFormat(" = PlumeOp_{}(", StringView(opInfo.name))));
+        CHECK(HlslTestContains(kernel.Value().source.View(), call.View()));
+        ++covered;
+    }
+
+    // 계산 꼴 연산 수(7.12절 표 — 입출력·효과·done을 뺀 VM 연산).
+    CHECK(covered == 81);
+}
+
+TEST(PlumeCompiler_HlslIncludesAvoidIntrinsics) {
+    // 7.12절과 뜻이 다르거나 정밀도가 장치마다 다른 내장 함수는 쓰지 않는다(8.26.4절).
+    constexpr StringView Banned[] = {
+        "min",   "max",  "clamp", "saturate", "frac",     "floor",   "ceil",  "trunc",    "round",
+        "sign",  "step", "fmod",  "lerp",     "mad",      "isnan",   "isinf", "isfinite", "exp",
+        "exp2",  "log",  "log2",  "sin",      "cos",      "tan",     "asin",  "acos",     "atan",
+        "atan2", "pow",  "rcp",   "rsqrt",    "f32tof16", "f16tof32"};
+    const StringView files[] = {HlslTestOpsPath, HlslTestSimulationPath};
+    for (StringView file : files) {
+        String text(TestAllocator());
+        REQUIRE(HlslTestReadSource(file, text));
+        for (StringView name : Banned) {
+            CHECK(HlslTestIntrinsicCalls(text.View(), name) == 0);
+        }
+    }
+
+    // 검사 자체가 호출을 찾는다(주석·식별자 일부는 세지 않음).
+    CHECK(HlslTestIntrinsicCalls("x = min(a, b);", "min") == 1);
+    CHECK(HlslTestIntrinsicCalls("x = PlumeOp_min(a, b); // min(a, b)", "min") == 0);
+}
+
+} // namespace rocks::plume_compiler_test
