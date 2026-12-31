@@ -162,7 +162,7 @@ level-mesh-batch --update-of=<레벨이나 prefab> [--check|--force] [--project=
 
 1. **모듈**: Developer 모듈 `LevelMeshBatchingCommandlets`. `AssetCommandlets`에 넣으면 그 모듈이 `WorldIntegration`과 레벨 타입 모듈까지 끌고 오므로 나눈다(`IgnisCommandlets`와 같은 구조). `RocksCommandlet`이 등록하고 `EngineTests`가 같은 프로세스에서 부른다.
 2. **인수**: 레벨과 prefab은 논리 경로나 AssetId다. `--level`과 `--prefab`은 짝이고 `--update-of`와 함께 쓰지 못한다. `--check`와 `--force`도 함께 쓰지 못한다. 같은 옵션 두 번, 빈 값, 모르는 옵션은 사용법 오류다.
-3. **에셋 이름 풀기**: `level-data-drop`이 혼자 갖고 있던 풀이를 `AssetCommandletSupport`의 `ResolveAssetArgument`로 옮겨 함께 쓴다. 줄 문구와 종료 코드는 그대로다. AssetId는 색인에 있는지 보지 않는다(여는 쪽이 `NotFound`를 낸다). `bake-lighting`에도 같은 풀이가 있고, 바꾸는 일은 Ignis 세션 몫이다.
+3. **에셋 이름 풀기**: `level-data-drop`이 혼자 갖고 있던 풀이를 `AssetCommandletSupport`의 `ResolveAssetArgument`로 옮겨 함께 쓴다. 줄 문구와 종료 코드는 그대로다. 경로가 색인에 없으면 별칭으로 찾고 경고 줄 `AliasResolved`를 쓴다([AssetSystem 7.1-17](../AssetSystem/07-AssetIndex.ko.md) A2e1). 그래서 옮긴 에셋의 옛 경로도 된다. AssetId는 색인에 있는지 보지 않는다(여는 쪽이 `NotFound`를 낸다). `bake-lighting`에도 같은 풀이가 있고, 바꾸는 일은 Ignis 세션 몫이다.
 4. **새 prefab**: `--prefab`이 비어 있는 경로면 `PrefabAsset`을 만들어 묶는다. 묶기에 실패하면 파일이 생기지 않는다(첫 저장이 파일을 만든다). `--check`에서는 만들지 않고 낡은 것으로 센다.
 5. **잠금**: `--check`가 아니면 프로젝트 쓰기 잠금을 잡는다. `--check`는 읽기로만 연다.
 6. **타입과 설정**: 레벨에 놓을 수 있지만 에셋 타입 모듈의 의존에 없는 모듈을 올린다. 목록과 함수(`StartLevelTypeModules`)는 `bake-lighting`과 함께 쓴다(Ignis 14.16.5절). 모르는 타입이 있는 레벨은 온전히 열리지 않아 묶이지 않는다(MB7). Sparks 프로그램은 올리지 않으므로 Sparks 클래스의 Actor가 있는 레벨도 이 명령으로는 묶지 못한다(`bake-lighting`과 같다). 편집기에서는 된다. 편집기와 같은 값을 읽도록 프로젝트의 `Engine.json5`도 적용한다.
