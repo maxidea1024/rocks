@@ -38,6 +38,7 @@ class EditorNotifications;
 class EditorViewportModuleApi;
 class MenuFillContext;
 class MenuRegistry;
+class RelatedAssetHistory;
 class ShellExtensions;
 
 // 컴포지션 편집기의 셸 등록이다(Docs/Design/AnimationComposition 13.2, 13.14절): 에셋 종류, 빈
@@ -69,6 +70,8 @@ public:
         ui::Platform platform{};
         // 미리 보기의 조명 설정을 맡은 모듈이다. 없으면 Preview Scene Settings 탭이 없다.
         EditorViewportModuleApi* viewports = nullptr;
+        // 연 에셋의 기록이다. 없으면 창에 관련 에셋 줄이 없다.
+        RelatedAssetHistory* relatedAssets = nullptr;
     };
 
     explicit AnimationCompositionRegistration(Allocator& allocator) noexcept;
@@ -105,6 +108,7 @@ private:
     AnimationTimelinePreferences* preferences_ = nullptr;
     ui::Platform platform_{};
     EditorViewportModuleApi* viewports_ = nullptr;
+    RelatedAssetHistory* relatedAssets_ = nullptr;
     AnimationSkeletonPreferences* skeletons_ = nullptr;
     // 툴바와 self-test가 독 영역으로 찾는다.
     Array<WeakPtr<AnimationCompositionWindow>> windows_;
