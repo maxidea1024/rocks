@@ -756,8 +756,6 @@
     {symbol: "PlumeParameterBinding", name: "name", reason: "parameter name and type name the renderer binds (identifier, UE FNiagaraParameterBinding), not shown as translated text"},
     {symbol: "PlumeParameterBinding", name: "type", reason: "parameter name and type name the renderer binds (identifier, UE FNiagaraParameterBinding), not shown as translated text"},
     {symbol: "PrebakedFontImportOptions", name: "characters", reason: "characters to bake into the font (import input), not shown as text"},
-    {symbol: "PrebakedFontImportOptions", name: "charactersFile", reason: "path or URL, not translated"},
-    {symbol: "PrebakedFontImportOptions", name: "sourceFile", reason: "path or URL, not translated"},
     {symbol: "PrimitiveComponent", name: "collisionProfileName_", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "RetargetOverride", name: "field", reason: "property path the retarget profile changes (identifier), not shown as text"},
     {symbol: "RetargetOverride", name: "value", reason: "property value written as text (serialized data), not shown as text"},
