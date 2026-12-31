@@ -269,8 +269,9 @@ struct PeerClient final : public NetSessionClientHandler {
         return state != nullptr ? state->OnMessage(connection, message) : NetFrameOutcome::Accepted;
     }
 
-    bool WriteFrames(NetConnection& connection, NetPacketWriter& packet) noexcept override {
-        return state != nullptr && state->WriteFrames(connection, packet);
+    bool WriteFrames(NetConnection& connection, NetPacketWriter& packet,
+                     uint32 worker) noexcept override {
+        return state != nullptr && state->WriteFrames(connection, packet, worker);
     }
 
     String worldName{NetAllocator()};
@@ -329,7 +330,8 @@ struct PeerServer final : public NetSessionServerHandler {
         }
     }
 
-    bool WriteFrames(NetSessionPlayer& player, NetPacketWriter& packet) noexcept override {
+    bool WriteFrames(NetSessionPlayer& player, NetPacketWriter& packet,
+                     uint32 worker) noexcept override {
         if (stateFrames > 0) {
             // 머리도 다 들지 않은 State frame이다.
             --stateFrames;
@@ -338,7 +340,13 @@ struct PeerServer final : public NetSessionServerHandler {
             return false;
         }
 
-        return state != nullptr && state->WriteFrames(player, packet);
+        return state != nullptr && state->WriteFrames(player, packet, worker);
+    }
+
+    void OnFramesWritten() noexcept override {
+        if (state != nullptr) {
+            state->OnFramesWritten();
+        }
     }
 
     NetFrameOutcome OnMessage(NetSessionPlayer& player,

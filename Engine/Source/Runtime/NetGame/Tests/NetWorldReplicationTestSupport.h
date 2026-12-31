@@ -31,7 +31,7 @@ public:
 
     uint32 warnings = 0;
     uint32 errors = 0;
-    // 비어 있지 않으면 이 글이 든 NetGame의 경고는 expected로만 센다.
+    // 비어 있지 않으면 이 글이 든 NetGame의 경고와 오류는 expected로만 센다.
     StringView expectedText;
     uint32 expected = 0;
     // 그 가운데 마지막 것의 글이다.
@@ -75,12 +75,15 @@ public:
     WorldTypeSet(const WorldTypeSet&) = delete;
     WorldTypeSet& operator=(const WorldTypeSet&) = delete;
 
-    // 시험이 나중에 등록한 타입이다. 모듈의 타입을 기반으로 하므로 그보다 먼저 뺀다.
+    static constexpr uint32 MaxLate = 2;
+
+    // 시험이 나중에 등록한 타입이다. 모듈의 타입을 기반으로 하므로 그보다 먼저, 뒤의 것부터 뺀다.
     void Hold(Result<TypeRegistrationToken> token) noexcept;
 
 private:
     TypeRegistry& types_;
-    Optional<TypeRegistrationToken> late_;
+    Optional<TypeRegistrationToken> late_[MaxLate];
+    uint32 lateCount_ = 0;
     ModuleRegistration& modules_;
     ModuleTypeRegistrations registrations_;
     bool attached_ = false;

@@ -92,7 +92,8 @@ public:
     // 움직인 Actor의 배치를 쓰고, 바뀐 상태를 읽고, 거리로 받을 연결을 정한다. 소유와 조종, 연결의
     // 시점과 고정(NetInterest::SetViews·SetPins)을 적은 뒤에 부른다. 실패해도 담긴 것은 보낼 수
     // 있다.
-    void Capture(uint32 serverTick, const NetInterestPass& pass) noexcept;
+    void Capture(uint32 serverTick, const NetInterestPass& pass,
+                 NetJobRunner* jobs = nullptr) noexcept;
     // 등록한 객체의 1/portion에서 표시 없이 바뀐 필드를 찾아 알린다(net.debug.verify_dirty). 0이면
     // 하지 않는다. Capture 뒤에 부른다.
     void VerifyDirty(uint32 portion) noexcept;
@@ -115,6 +116,10 @@ public:
     // 레벨의 번호와 큰 레코드다. 레벨이 먼저다.
     void SendMessages(uint32 connection, NetMessageSender& sender) noexcept;
     bool WriteState(uint32 connection, NetPacketWriter& packet) noexcept;
+    // NetServerReplication의 같은 이름과 같다. 연결을 쓰는 작업이 부르고, 송신이 끝나면
+    // FinishWrites로 센 것을 합친다.
+    bool WriteStateAs(uint32 worker, uint32 connection, NetPacketWriter& packet) const noexcept;
+    void FinishWrites() noexcept;
 
     NetServerReplication& Replication() noexcept {
         return replication_;
@@ -146,9 +151,20 @@ public:
         return owners_;
     }
 
-    // 움직였지만 붙은 곳을 다시 찾지 않은 횟수다(NetInterestSource::StandsAlone).
+    // 움직였지만 붙은 곳을 다시 찾지 않은 횟수다(MovedActor::isRelinked).
     uint64 FollowsSkipped() const noexcept {
         return followsSkipped_;
+    }
+
+    // NetPlacementWriter, NetComponentWriter, NetInterestSource의 SetReadsAtOnce다.
+    void SetReadsAtOnce(bool atOnce) noexcept {
+        placements_.SetReadsAtOnce(atOnce);
+        componentStates_.SetReadsAtOnce(atOnce);
+        interestSource_.SetReadsAtOnce(atOnce);
+    }
+
+    const NetInterestSource& InterestSource() const noexcept {
+        return interestSource_;
     }
 
     NetPlacementWriter& Placements() noexcept {
@@ -305,7 +321,16 @@ private:
     bool NoteFollowed(const NetInterestSource::Followed& followed) noexcept;
     // 움직인 것 모두의 묶음(7.15절)과 딸린 것의 받는 연결을 맞춘다. 배치를 쓰기 앞에 부른다.
     // 메모리가 없어 못 한 것은 표시가 남아 다음에 다시 한다.
-    void FollowAudiences() noexcept;
+    bool FollowAudiences() noexcept;
+    // 끝까지 맞췄으면 참이다. 못 맞추는 것은 딸린 것뿐이고 component의 배치는 딸린 것을 가리키지
+    // 않는다. 그래도 그 패스는 앞에 쓴 것을 믿지 않는다.
+    bool TryFollowAudiences() noexcept;
+    // 디버그 빌드에서, 꺼낸 것 모두의 묶음과 받는 연결이 다시 구한 것과 같은지 본다. 다시 정하라고
+    // 적는 곳이 빠지면 여기서 드러난다.
+    void CheckFollowed() const noexcept;
+    // 살아 있는데 복제를 잃은 것이 있으면 등록한 모든 Actor를 다시 정하게 한다. 거기에 붙은 것이
+    // 무엇인지는 이미 알 수 없다.
+    void RecheckAfterLoss() noexcept;
     // actor를 클라이언트에 남기며 끝내기 앞이다. LeaderOf가 actor인 딸린 것을 가장 아래의 것부터
     // 같은 방식으로 끝낸다.
     void StopCompanionsOf(ObjectHandle actor) noexcept;
@@ -382,6 +407,9 @@ private:
     NetPlacementSource placementSource_;
     NetInterestSource interestSource_;
     uint64 followsSkipped_ = 0;
+    // FollowAudiences가 끝까지 맞춘 때의 AudienceMarks다. 그 뒤로 바뀌었으면 붙은 것이 아직 모른다.
+    uint64 followedMarks_ = 0;
+    uint32 lostSeen_ = 0;
     NetPlacementWriter placements_;
     NetComponentWriter componentStates_;
     NetOwnerTree owners_;

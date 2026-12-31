@@ -3,6 +3,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Memory/UniquePtr.h>
+#include <NetBase/Tests/NetJobWorkers.h>
 #include <TestSupport/Test.h>
 #include <stdio.h>
 
@@ -65,8 +66,9 @@ public:
     static constexpr uint32 FilterCount = 3; // 마지막 이름에는 필터가 없을 때가 많다
     static constexpr uint32 DelayPasses = 2;
 
-    RandomFilters(ReplicationTypes& types, uint32 seed) noexcept
+    RandomFilters(ReplicationTypes& types, uint32 seed, NetJobRunner* judges) noexcept
         : scene_(types, Clients), random_(seed) {
+        scene_.bed.server.judges = judges;
         constexpr uint32 Slices[] = {1, 3, 64};
         constexpr StringView Names[] = {"One", "Two", "Three"};
         for (uint32 at = 0; at < FilterCount; ++at) {
@@ -469,8 +471,18 @@ private:
 
 TEST(NetServerFilter_RandomChangesFollowTheAnswers) {
     ReplicationTypes types;
+    NetJobWorkers workers(3);
+    NetJobRunner judges;
+    judges.SetWorkers(&workers.scheduler);
     for (uint32 seed = 1; seed <= 24; ++seed) {
-        auto run = UniquePtr<RandomFilters>::TryMake(types.allocator, types, seed * 7'919);
+        if (seed % 2 == 0) {
+            judges.SetParallel();
+        } else {
+            judges.SetShuffled(seed, 3);
+        }
+
+        auto run = UniquePtr<RandomFilters>::TryMake(types.allocator, types, seed * 7'919,
+                                                     seed % 3 == 0 ? nullptr : &judges);
         REQUIRE(run);
         if (!run.Value()->Run()) {
             printf("  seed %u\n", seed);

@@ -242,7 +242,7 @@ Result<void> NetWorldReplication::RemoveGroup(NetGroupId group) noexcept {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    FollowAudiences();
+    (void)FollowAudiences();
     return replication_.RemoveGroup(group);
 }
 
@@ -258,14 +258,15 @@ void NetWorldReplication::Prepare() noexcept {
     dependencies_.Advance();
 }
 
-void NetWorldReplication::Capture(uint32 serverTick, const NetInterestPass& pass) noexcept {
-    FollowAudiences();
-    placements_.Update();
+void NetWorldReplication::Capture(uint32 serverTick, const NetInterestPass& pass,
+                                  NetJobRunner* jobs) noexcept {
+    const bool areFollowed = FollowAudiences();
+    replication_.NotePrepareWork(placements_.Update(jobs, areFollowed));
     interestSource_.Finish();
-    componentStates_.Update();
+    componentStates_.Update(followedMarks_ == replication_.AudienceMarks());
     JudgePlaced();
-    auto captured = replication_.BeginPass(serverTick, Context());
-    replication_.JudgePass(pass); // 담지 못한 것이 있어도 받을 연결은 정한다
+    auto captured = replication_.BeginPass(serverTick, Context(), jobs);
+    replication_.JudgePass(pass, jobs); // 담지 못한 것이 있어도 받을 연결은 정한다
     if (stats_ != nullptr) {
         stats_->Set(StatReplCompanions, static_cast<double>(placements_.CompanionCount()));
         const NetInterestCounts& judged = replication_.Interest().Counts();
@@ -355,6 +356,15 @@ void NetWorldReplication::SendMessages(uint32 connection, NetMessageSender& send
 
 bool NetWorldReplication::WriteState(uint32 connection, NetPacketWriter& packet) noexcept {
     return replication_.WriteState(connection, packet, Context());
+}
+
+bool NetWorldReplication::WriteStateAs(uint32 worker, uint32 connection,
+                                       NetPacketWriter& packet) const noexcept {
+    return replication_.WriteStateAs(worker, connection, packet, Context());
+}
+
+void NetWorldReplication::FinishWrites() noexcept {
+    replication_.FinishWrites(stats_);
 }
 
 void NetWorldReplication::OnActor(void* context, World&, const ActorNotice& notice) noexcept {
@@ -692,7 +702,7 @@ void NetWorldReplication::LeaveOnClients(ObjectHandle actor) noexcept {
     ROCKS_ASSERT(stopping_.IsNull()); // 끝내는 동안 게임 코드를 부르지 않는다
     stopping_ = actor;
     // 같은 프레임에 붙은 것은 아직 앞의 묶음과 필터다. 맞추지 않으면 붙은 값으로 나가지 않는다.
-    FollowAudiences();
+    (void)FollowAudiences();
     if (placements_.CompanionCount() != 0 || !waiting_.IsEmpty()) {
         StopCompanionsOf(actor);
     }
@@ -994,6 +1004,19 @@ void NetWorldReplication::Sweep() noexcept {
         SyncActor(actor);
         if (restarts) {
             RestartPlacement(actor);
+        }
+    });
+}
+
+void NetWorldReplication::RecheckAfterLoss() noexcept {
+    if (replication_.LostRegistrations() == lostSeen_) {
+        return;
+    }
+
+    lostSeen_ = replication_.LostRegistrations();
+    world_.ForEachActor([this](ObjectHandle actor) noexcept {
+        if (!replication_.Find(actor).IsNull()) {
+            placements_.MarkChanged(actor);
         }
     });
 }
