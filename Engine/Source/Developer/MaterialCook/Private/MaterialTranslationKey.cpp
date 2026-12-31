@@ -54,6 +54,8 @@ StringView RoleName(MaterialAssetReferenceRole role) noexcept {
         return "PhysicalMaterial";
     case MaterialAssetReferenceRole::SpecularProfile:
         return "SpecularProfile";
+    case MaterialAssetReferenceRole::Font:
+        return "Font";
     case MaterialAssetReferenceRole::Opaque:
         return "Opaque";
     }
@@ -149,6 +151,27 @@ void WriteTextureFacts(NuggetKeyWriter& writer, const MaterialCookSources& sourc
     } else {
         writer.WriteNone();
     }
+}
+
+// asset 글꼴의 page번 페이지 텍스처다. 글꼴이나 페이지가 없으면 null이다.
+Guid ChosenFontPage(const MaterialCookSources& sources, Guid asset, int32 page) noexcept {
+    const material::MaterialFontFacts* font = sources.FindFont(asset);
+    return font != nullptr ? material::MaterialFontPage(*font, page) : Guid{};
+}
+
+// 글꼴 참조 하나다. 페이지 수는 진단의 문구에 든다. 페이지 텍스처의 사실은 위치 목록이 담는다.
+void WriteFont(NuggetKeyWriter& writer, const MaterialCookSources& sources, Guid asset,
+               int32 page) noexcept {
+    writer.WriteU32(static_cast<uint32>(page));
+    const material::MaterialFontFacts* font = sources.FindFont(asset);
+    if (font == nullptr) {
+        writer.WriteNone();
+        return;
+    }
+
+    writer.WriteBool(font->isPrebaked);
+    writer.WriteList(font->pages.Size());
+    writer.WriteGuid(material::MaterialFontPage(*font, page));
 }
 
 void WriteCurve(NuggetKeyWriter& writer,
@@ -325,6 +348,13 @@ void WriteFunctionOverrides(
             WriteTextureFacts(writer, *desc.sources, MaterialAssetReferenceRole::VirtualTexture,
                               entry.texture);
             break;
+        // 글꼴의 id와 내용은 Font 역할 의존이 담는다. 여기에는 어느 페이지인가와 그 텍스처의 사실만
+        // 쓴다.
+        case material::MaterialParameterType::Font:
+            writer.WriteU32(static_cast<uint32>(entry.fontPage));
+            WriteTextureFacts(writer, *desc.sources, MaterialAssetReferenceRole::Texture,
+                              ChosenFontPage(*desc.sources, entry.texture, entry.fontPage));
+            break;
         default:
             break;
         }
@@ -367,6 +397,20 @@ Result<void> CollectTextureSites(const MaterialTranslationKeyDesc& desc, Guid gr
     }
 
     for (const MaterialGraphReference& reference : references) {
+        if (reference.role == MaterialAssetReferenceRole::Font) {
+            // 글꼴 노드의 자리에는 고른 페이지의 텍스처를 쓴다(6.15절 2항). 페이지의 샘플러 종류와
+            // 가상 텍스처 여부가 번역을 바꾼다.
+            const Guid page = ChosenFontPage(*desc.sources, reference.asset.value, reference.page);
+            if (auto pushed = out.TryPushBack(
+                    TextureSite{graphAsset, reference.node, reference.field, page,
+                                reference.parameterDefault, MaterialAssetReferenceRole::Texture});
+                !pushed) {
+                return pushed;
+            }
+
+            continue;
+        }
+
         if (reference.role != MaterialAssetReferenceRole::Texture &&
             reference.role != MaterialAssetReferenceRole::CurveAtlas &&
             reference.role != MaterialAssetReferenceRole::SparseVolumeTexture &&
@@ -806,6 +850,10 @@ Result<ContentHash> ComputeMaterialTranslationKey(const MaterialTranslationKeyDe
         case MaterialAssetReferenceRole::SubsurfaceProfile:
         case MaterialAssetReferenceRole::ToonProfile:
         case MaterialAssetReferenceRole::SpecularProfile:
+            break;
+
+        case MaterialAssetReferenceRole::Font:
+            WriteFont(writer, *desc.sources, asset, reference.page);
             break;
 
         // 물리 재질은 있는지만 번역에 든다(없으면 그 입력의 오류다).

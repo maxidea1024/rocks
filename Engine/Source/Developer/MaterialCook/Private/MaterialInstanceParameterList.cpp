@@ -6,6 +6,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
+#include <Material/FontPage.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <Material/MaterialFunctionInstance.h>
@@ -70,12 +71,22 @@ auto FindOverride(const List& overrides, const MaterialInstanceParameter& parame
     return found;
 }
 
-// 텍스처 override다. None으로 덮은 것은 실행이 건너뛰므로 그 뒤에 값이 있는 것이 먼저다.
+// 에셋을 가리키는 override의 객체다.
+template <typename Item>
+ObjectHandle OverrideTarget(const Item& item) noexcept {
+    return item.value.Handle();
+}
+
+ObjectHandle OverrideTarget(const FontParameterOverride& item) noexcept {
+    return item.font.Handle();
+}
+
+// 에셋을 가리키는 override다. None으로 덮은 것은 실행이 건너뛰므로 그 뒤에 값이 있는 것이 먼저다.
 template <typename List>
 auto FindTextureOverride(const List& overrides, const MaterialInstanceParameter& parameter,
                          detail::OverrideMatch match) noexcept {
     for (usize index = 0; index < overrides.Size(); ++index) {
-        if (!overrides[index].value.Handle().IsNull() && match(overrides[index].key, parameter)) {
+        if (!OverrideTarget(overrides[index]).IsNull() && match(overrides[index].key, parameter)) {
             return &overrides[index];
         }
     }
@@ -100,11 +111,11 @@ Result<bool> FindInstanceOverride(ObjectRegistry& registry, const ObjectAccessCo
         return Result<bool>::Success(item != nullptr);
     };
     const auto object = [&](const auto* item) noexcept {
-        if (item == nullptr || item->value.Handle().IsNull()) {
+        if (item == nullptr || OverrideTarget(*item).IsNull()) {
             return Result<bool>::Success(item != nullptr);
         }
 
-        auto id = detail::MaterialPackageAssetId(registry, access, item->value.Handle());
+        auto id = detail::MaterialPackageAssetId(registry, access, OverrideTarget(*item));
         if (!id) {
             return Result<bool>::Failure(id.Error());
         }
@@ -170,16 +181,37 @@ Result<bool> FindInstanceOverride(ObjectRegistry& registry, const ObjectAccessCo
     case material::MaterialParameterType::ParameterCollection:
         return reference(FindOverride(instance.collectionOverrides, parameter, Match));
     case material::MaterialParameterType::Font:
-        if (const auto* item = FindOverride(instance.fontOverrides, parameter, Match)) {
-            out.asset = item->font.assetId.value;
+        if (const auto* item = FindTextureOverride(instance.fontOverrides, parameter, Match)) {
             out.fontPage = item->page;
-            return Result<bool>::Success(true);
+            return object(item);
         }
 
         break;
     }
 
     return Result<bool>::Success(false);
+}
+
+// 실행이 instance의 값을 쓰는가다. 쓰지 않으면 부모의 값이다: 에셋을 None으로 덮었거나 쓸 수 없는
+// 글꼴 페이지다(ApplyMaterialInstanceOverrides).
+Result<bool> IsUsedAtRuntime(ObjectRegistry& registry, const ObjectAccessContext& access,
+                             const MaterialInstance& instance,
+                             const MaterialInstanceParameter& parameter,
+                             const MaterialParameterValue& value) noexcept {
+    if (!material::HasReferenceValue(parameter.type)) {
+        return Result<bool>::Success(true);
+    }
+
+    if (value.asset == Guid{} || parameter.type != material::MaterialParameterType::Font) {
+        return Result<bool>::Success(!(value.asset == Guid{}));
+    }
+
+    const auto* item = FindTextureOverride(instance.fontOverrides, parameter,
+                                           detail::OverrideMatchOf<MaterialInstance>());
+    auto page = ResolveFontPage(
+        registry, access, item != nullptr ? item->font.Handle() : ObjectHandle{}, value.fontPage);
+    return page ? Result<bool>::Success(page.Value().issue == FontPageIssue::None)
+                : Result<bool>::Failure(page.Error());
 }
 
 } // namespace
@@ -259,12 +291,16 @@ Result<void> ReadMaterialParameterValue(ObjectRegistry& registry, const ObjectAc
             return Result<void>::Failure(found.Error());
         }
 
-        // 텍스처를 None으로 덮으면 실행은 부모의 값을 쓴다(ApplyMaterialInstanceOverrides).
-        const bool isEmptyTexture =
-            value.asset == Guid{} && material::HasReferenceValue(parameter.type);
-        if (found.Value() && !isEmptyTexture) {
-            out = value;
-            return Result<void>::Success();
+        if (found.Value()) {
+            auto used = IsUsedAtRuntime(registry, access, *instance.Value(), parameter, value);
+            if (!used) {
+                return Result<void>::Failure(used.Error());
+            }
+
+            if (used.Value()) {
+                out = value;
+                return Result<void>::Success();
+            }
         }
 
         auto parent = FollowMaterialAsset(opener, instance.Value()->parent.Handle());
@@ -380,7 +416,8 @@ Result<void> FillParameterMetadata(const material::MaterialListedParameter& list
 
     out.defaultValue.asset =
         listed.functionOverride != nullptr ? listed.functionOverride->texture : metadata.texture;
-    out.defaultValue.fontPage = metadata.fontPage;
+    out.defaultValue.fontPage =
+        listed.functionOverride != nullptr ? listed.functionOverride->fontPage : metadata.fontPage;
     return Result<void>::Success();
 }
 

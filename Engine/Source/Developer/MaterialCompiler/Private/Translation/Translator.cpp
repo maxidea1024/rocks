@@ -757,15 +757,30 @@ Result<void> Translator::BuildIndex() noexcept {
         }
     }
 
-    const Span<const LoweringEntry> groups[] = {
-        ConstantLowerings(),        MathLowerings(),          FlowLowerings(),
-        ContextValueLowerings(),    CoordinateLowerings(),    TransformLowerings(),
-        SwitchLowerings(),          InterpolatorLowerings(),  SupplyLowerings(),
-        ParameterLowerings(),       TextureLowerings(),       SparseVolumeTextureLowerings(),
-        VirtualTextureLowerings(),  SceneLowerings(),         SurfaceLowerings(),
-        SurfaceOperatorLowerings(), SurfaceHelperLowerings(), OutputInputLowerings(),
-        AttributeLowerings(),       FunctionLowerings(),      AdvancedLowerings(),
-        NoiseLowerings(),           CustomLowerings()};
+    const Span<const LoweringEntry> groups[] = {ConstantLowerings(),
+                                                MathLowerings(),
+                                                FlowLowerings(),
+                                                ContextValueLowerings(),
+                                                CoordinateLowerings(),
+                                                TransformLowerings(),
+                                                SwitchLowerings(),
+                                                InterpolatorLowerings(),
+                                                SupplyLowerings(),
+                                                ParameterLowerings(),
+                                                TextureLowerings(),
+                                                SparseVolumeTextureLowerings(),
+                                                VirtualTextureLowerings(),
+                                                FontLowerings(),
+                                                SceneLowerings(),
+                                                SurfaceLowerings(),
+                                                SurfaceOperatorLowerings(),
+                                                SurfaceHelperLowerings(),
+                                                OutputInputLowerings(),
+                                                AttributeLowerings(),
+                                                FunctionLowerings(),
+                                                AdvancedLowerings(),
+                                                NoiseLowerings(),
+                                                CustomLowerings()};
     for (Span<const LoweringEntry> group : groups) {
         for (const LoweringEntry& entry : group) {
             if (auto added = AddLowering(entry.type, NodeLowering{entry.fn, nullptr},

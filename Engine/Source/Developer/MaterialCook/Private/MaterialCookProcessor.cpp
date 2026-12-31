@@ -682,6 +682,7 @@ private:
         input.layerWeights = LayerWeights();
         input.sparseVolumeTextures = sources_.SparseVolumeTextures();
         input.virtualTextures = sources_.VirtualTextures();
+        input.fonts = sources_.Fonts();
         input.previewNode = viewedNode_;
         input.nodes = &catalog_.Nodes();
         material::MaterialTranslation translation(allocator_);

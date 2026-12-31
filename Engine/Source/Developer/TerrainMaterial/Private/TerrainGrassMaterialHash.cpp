@@ -140,6 +140,10 @@ void WriteGrassFunctionOverrides(
         }
 
         writer.WriteGuid(entry.texture);
+        // 글꼴의 페이지만 바꿔도 풀을 다시 만든다.
+        if (entry.type == material::MaterialParameterType::Font) {
+            writer.WriteU32(static_cast<uint32>(entry.fontPage));
+        }
     }
 }
 

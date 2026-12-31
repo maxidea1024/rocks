@@ -1462,7 +1462,7 @@ TEST(UnrealExchange_MaterialGraphReach) {
         const ExchangeAsset& golden = bundle.Assets()[FindAsset(bundle, GoldenMaterialPath)];
 
         for (StringView reachedClass : {StringView(R"("MaterialExpressionCollectionParameter")"),
-                                        StringView(R"("MaterialExpressionFontSample")")}) {
+                                        StringView(R"("MaterialExpressionTextureCollection")")}) {
             const JsonEdit edit[] = {{"data.nodes.0.class", reachedClass}};
             Attempt attempt(allocator);
             Run(env, allocator, golden, edit, attempt);
@@ -1895,14 +1895,15 @@ TEST(UnrealExchange_MaterialGraphFunction) {
         }
 
         // 닿는 번역 못 한 노드는 구조 도달로 실패, 닿지 않으면 빠진다.
-        const JsonEdit reached[] = {{"data.nodes.2.class", R"("MaterialExpressionFontSample")"}};
+        const JsonEdit reached[] = {
+            {"data.nodes.2.class", R"("MaterialExpressionTextureCollection")"}};
         Attempt failed(allocator);
         RunWith(env, allocator, function, reached, failed, nullptr, true, true);
         CHECK(Rejected(failed, AssetDiagnosticCode::UntranslatedMaterialNode,
                        ErrorCode::Unsupported, 1));
         const JsonEdit unreached[] = {
             {"data.nodes.+",
-             R"({"name": "V0", "class": "MaterialExpressionFontSample",)"
+             R"({"name": "V0", "class": "MaterialExpressionTextureCollection",)"
              R"( "position": [0, 0], "inputs": [], "outputs": [{"name": "", "mask": null}],)"
              R"( "properties": {}})"}};
         Attempt dropped(allocator);
@@ -1953,7 +1954,8 @@ TEST(UnrealExchange_MaterialGraphFunctionCalls) {
 
         // 호출 입력에서 거꾸로 닿는 번역 못 한 노드는 닿음이다(판정 번역이 호출 입력을 보지
         // 않는다).
-        const JsonEdit callInput[] = {{"data.nodes.0.class", R"("MaterialExpressionFontSample")"}};
+        const JsonEdit callInput[] = {
+            {"data.nodes.0.class", R"("MaterialExpressionTextureCollection")"}};
         Attempt upstream(allocator);
         RunWith(env, allocator, user, callInput, upstream, &references, false, false);
         CHECK(Rejected(upstream, AssetDiagnosticCode::UntranslatedMaterialNode,

@@ -10,6 +10,8 @@
 #include <CurveAssets/ColorCurveAsset.h>
 #include <CurveAtlas/ColorCurveAtlas.generated.h>
 #include <CurveAtlas/ColorCurveAtlas.h>
+#include <Font/Font.generated.h>
+#include <Font/Font.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <Material/MaterialFunction.generated.h>
@@ -101,6 +103,14 @@ struct MaterialCookSources::OwnedCollection {
     uint32 vectors = 0;
 };
 
+// 소유한 글꼴의 페이지 목록이다.
+struct MaterialCookSources::OwnedFont {
+    explicit OwnedFont(Allocator& allocator) noexcept : pages(allocator) {
+    }
+
+    Array<Guid> pages;
+};
+
 // 소유한 사용자 aggregate다(칸 이름은 text 한 버퍼에 이어 담고 snapshot이 빌린다).
 struct MaterialCookSources::OwnedAggregate {
     explicit OwnedAggregate(Allocator& allocator) noexcept
@@ -125,7 +135,23 @@ bool ReferenceLess(const MaterialCookReference& left, const MaterialCookReferenc
         return static_cast<uint8>(left.role) < static_cast<uint8>(right.role);
     }
 
-    return GuidLess(left.asset.value, right.asset.value);
+    if (!(left.asset == right.asset)) {
+        return GuidLess(left.asset.value, right.asset.value);
+    }
+
+    return left.page < right.page;
+}
+
+// 사실을 에셋 순으로 늘어놓는다.
+template <typename Facts>
+void SortFactsByAsset(Array<Facts>& facts) noexcept {
+    for (usize index = 1; index < facts.Size(); ++index) {
+        for (usize at = index; at > 0 && GuidLess(facts[at].asset, facts[at - 1].asset); --at) {
+            const Facts swap = facts[at];
+            facts[at] = facts[at - 1];
+            facts[at - 1] = swap;
+        }
+    }
 }
 
 // 대표 에셋 handle의 패키지 AssetId다(null이면 null). 오류: Registry 조회 오류.
@@ -157,9 +183,9 @@ Result<AssetId> AssetOfObject(const MaterialCookGatherContext& context,
 
 MaterialCookSources::MaterialCookSources(Allocator& allocator) noexcept
     : allocator_(&allocator), graphs_(allocator), curves_(allocator), atlases_(allocator),
-      ownedCollections_(allocator), aggregates_(allocator), textures_(allocator),
-      sparseVolumeTextures_(allocator), virtualTextures_(allocator), collections_(allocator),
-      references_(allocator), bases_(allocator) {
+      ownedCollections_(allocator), aggregates_(allocator), ownedFonts_(allocator),
+      textures_(allocator), sparseVolumeTextures_(allocator), virtualTextures_(allocator),
+      fonts_(allocator), collections_(allocator), references_(allocator), bases_(allocator) {
 }
 
 MaterialCookSources::~MaterialCookSources() = default;
@@ -170,9 +196,11 @@ void MaterialCookSources::Clear() noexcept {
     atlases_.Clear();
     ownedCollections_.Clear();
     aggregates_.Clear();
+    ownedFonts_.Clear();
     textures_.Clear();
     sparseVolumeTextures_.Clear();
     virtualTextures_.Clear();
+    fonts_.Clear();
     collections_.Clear();
     references_.Clear();
     bases_.Clear();
@@ -198,7 +226,8 @@ Result<void> MaterialCookSources::Gather(const MaterialCookGatherContext& contex
         }
 
         for (const MaterialGraphReference& item : found) {
-            if (auto pushed = pending.TryPushBack(MaterialCookReference{item.role, item.asset, {}});
+            if (auto pushed = pending.TryPushBack(
+                    MaterialCookReference{item.role, item.asset, {}, item.page});
                 !pushed) {
                 return pushed;
             }
@@ -210,7 +239,7 @@ Result<void> MaterialCookSources::Gather(const MaterialCookGatherContext& contex
         }
     }
 
-    // 닫힘을 연다(깊이 우선 — 같은 (역할, AssetId)는 한 번).
+    // 닫힘을 연다(깊이 우선 — 같은 (역할, AssetId, 글꼴 페이지)는 한 번).
     while (!pending.IsEmpty()) {
         auto popped = pending.TryPopBack();
         if (!popped) {
@@ -220,7 +249,8 @@ Result<void> MaterialCookSources::Gather(const MaterialCookGatherContext& contex
         MaterialCookReference reference = popped.Value();
         bool seen = false;
         for (const MaterialCookReference& existing : references_) {
-            seen = seen || (existing.role == reference.role && existing.asset == reference.asset);
+            seen = seen || (existing.role == reference.role && existing.asset == reference.asset &&
+                            existing.page == reference.page);
         }
 
         if (seen) {
@@ -246,34 +276,10 @@ Result<void> MaterialCookSources::Gather(const MaterialCookGatherContext& contex
         }
     }
 
-    for (usize index = 1; index < textures_.Size(); ++index) {
-        for (usize at = index; at > 0 && GuidLess(textures_[at].asset, textures_[at - 1].asset);
-             --at) {
-            const material::MaterialTextureFacts swap = textures_[at];
-            textures_[at] = textures_[at - 1];
-            textures_[at - 1] = swap;
-        }
-    }
-
-    for (usize index = 1; index < sparseVolumeTextures_.Size(); ++index) {
-        for (usize at = index; at > 0 && GuidLess(sparseVolumeTextures_[at].asset,
-                                                  sparseVolumeTextures_[at - 1].asset);
-             --at) {
-            const material::MaterialSparseVolumeTextureFacts swap = sparseVolumeTextures_[at];
-            sparseVolumeTextures_[at] = sparseVolumeTextures_[at - 1];
-            sparseVolumeTextures_[at - 1] = swap;
-        }
-    }
-
-    for (usize index = 1; index < virtualTextures_.Size(); ++index) {
-        for (usize at = index;
-             at > 0 && GuidLess(virtualTextures_[at].asset, virtualTextures_[at - 1].asset); --at) {
-            const material::MaterialVirtualTextureFacts swap = virtualTextures_[at];
-            virtualTextures_[at] = virtualTextures_[at - 1];
-            virtualTextures_[at - 1] = swap;
-        }
-    }
-
+    SortFactsByAsset(textures_);
+    SortFactsByAsset(sparseVolumeTextures_);
+    SortFactsByAsset(virtualTextures_);
+    SortFactsByAsset(fonts_);
     for (usize index = 1; index < ownedCollections_.Size(); ++index) {
         for (usize at = index;
              at > 0 && GuidLess(ownedCollections_[at]->asset, ownedCollections_[at - 1]->asset);
@@ -419,6 +425,14 @@ Result<void> MaterialCookSources::Visit(const MaterialCookGatherContext& context
 
         reference.object = object.Value();
         return AddVirtualTexture(context, asset, object.Value());
+    case MaterialAssetReferenceRole::Font:
+        // 다른 클래스면 사실이 없다. 번역이 그 노드에서 진단한다.
+        if (!type.Value().IsA(TypeIdOf<Font>())) {
+            return Result<void>::Success();
+        }
+
+        reference.object = object.Value();
+        return AddFont(context, reference, pending);
     case MaterialAssetReferenceRole::PhysicalMaterial:
         // 번역은 내용을 읽지 않는다. object가 없는 것은 출력마다의 물리 재질을 주는 노드에서 번역이
         // 진단한다(HasPhysicalMaterial). 지형의 출력은 목록을 주지 않으므로 여기서 알린다.
@@ -495,7 +509,8 @@ MaterialCookSources::CollectFunctionOverrides(const MaterialCookGatherContext& c
     ObjectRegistry& registry = *context.registry;
     // (key, type)가 아직 없으면 넣는다(부른 인스턴스 → 부모 순이라 처음 것이 가장 가깝다).
     const auto add = [&](const material::ParameterKey& key, material::MaterialParameterType type,
-                         const double* values, usize count, Guid texture) noexcept {
+                         const double* values, usize count, Guid texture,
+                         int32 fontPage = 0) noexcept {
         const Span<const Guid> path = key.scope.callPath.View();
         if (material::FindMaterialFunctionParameterOverride(graph.overrides.View(), key.parameterId,
                                                             path, type) != nullptr) {
@@ -520,6 +535,7 @@ MaterialCookSources::CollectFunctionOverrides(const MaterialCookGatherContext& c
         }
 
         entry.texture = texture;
+        entry.fontPage = fontPage;
         usize at = graph.overrides.Size();
         while (at > 0 && OverrideLess(entry, graph.overrides[at - 1])) {
             --at;
@@ -675,12 +691,41 @@ MaterialCookSources::CollectFunctionOverrides(const MaterialCookGatherContext& c
             }
         }
 
+        // 글꼴 override는 글꼴과 페이지 번호를 그대로 넘긴다. 쓸 수 없는 번호는 그 노드를 번역할 때
+        // 진단한다(닿지 않는 노드의 값이 쿠킹을 막지 않는다 — 6.15절 3항).
+        for (usize at = 0; at < instance.fontOverrides.Size(); ++at) {
+            const FontParameterOverride& item = instance.fontOverrides[at];
+            if (item.font.Handle().IsNull()) {
+                continue;
+            }
+
+            const AssetId font = PackageOf(registry, context.access, item.font.Handle());
+            if (font == AssetId{}) {
+                Log::Warning(LogMaterialCook,
+                             "Material function instance {Asset}: the font override of parameter "
+                             "{Parameter} has no package; it is not applied",
+                             instance.Id(), item.key.parameterId);
+                continue;
+            }
+
+            if (auto added =
+                    add(item.key, MaterialParameterType::Font, nullptr, 0, font.value, item.page);
+                !added) {
+                return added;
+            }
+
+            if (auto pushed = pending.TryPushBack(MaterialCookReference{
+                    material::MaterialAssetReferenceRole::Font, font, {}, item.page});
+                !pushed) {
+                return pushed;
+            }
+        }
+
         // 아직 적용하지 않는 종류다(조용히 버리지 않는다 — MS6a와 같은 대기 종류).
         const struct {
             usize count;
             StringView kind;
-        } pendingKinds[] = {{instance.fontOverrides.Size(), "font"},
-                            {instance.textureCollectionOverrides.Size(), "texture collection"},
+        } pendingKinds[] = {{instance.textureCollectionOverrides.Size(), "texture collection"},
                             {instance.collectionOverrides.Size(), "parameter collection"},
                             {instance.staticEnumOverrides.Size(), "static enum"}};
         for (const auto& kind : pendingKinds) {
@@ -828,7 +873,8 @@ Result<void> MaterialCookSources::AddGraph(const MaterialCookGatherContext& cont
     }
 
     for (const MaterialGraphReference& item : found) {
-        if (auto pushed = pending.TryPushBack(MaterialCookReference{item.role, item.asset, {}});
+        if (auto pushed =
+                pending.TryPushBack(MaterialCookReference{item.role, item.asset, {}, item.page});
             !pushed) {
             return pushed;
         }
@@ -1077,6 +1123,62 @@ Result<void> MaterialCookSources::AddVirtualTexture(const MaterialCookGatherCont
                                               .isAdaptive = pointer.Value()->isAdaptive});
 }
 
+Result<void> MaterialCookSources::AddFont(const MaterialCookGatherContext& context,
+                                          const MaterialCookReference& reference,
+                                          Array<MaterialCookReference>& pending) noexcept {
+    const Guid asset = reference.asset.value;
+    if (FindFont(asset) == nullptr) {
+        auto owned = UniquePtr<OwnedFont>::TryMake(*allocator_, *allocator_);
+        if (!owned) {
+            return Result<void>::Failure(owned.Error());
+        }
+
+        material::MaterialFontFacts facts;
+        facts.asset = asset;
+        Array<ObjectHandle> handles(*allocator_);
+        {
+            auto borrow = context.registry->Resolve<Font>(context.access, reference.object);
+            auto font = borrow ? borrow.Value().Get() : Result<Font*>::Failure(borrow.Error());
+            if (!font) {
+                return Result<void>::Failure(font.Error());
+            }
+
+            facts.isPrebaked = font.Value()->cacheType == FontCacheType::Prebaked;
+            if (facts.isPrebaked) {
+                if (auto copied = handles.TryAppend(font.Value()->prebaked.pages.View()); !copied) {
+                    return copied;
+                }
+            }
+        }
+
+        for (const ObjectHandle handle : handles) {
+            auto page = AssetOfObject(context, handle);
+            if (!page) {
+                return Result<void>::Failure(page.Error());
+            }
+
+            if (auto pushed = owned.Value()->pages.TryPushBack(page.Value().value); !pushed) {
+                return pushed;
+            }
+        }
+
+        facts.pages = owned.Value()->pages.View();
+        if (auto pushed = ownedFonts_.TryPushBack(Move(owned.Value())); !pushed) {
+            return pushed;
+        }
+
+        if (auto pushed = fonts_.TryPushBack(facts); !pushed) {
+            return pushed;
+        }
+    }
+
+    // 고른 페이지 하나만 연다. 나머지 페이지는 머티리얼과 무관하다.
+    const Guid page = material::MaterialFontPage(*FindFont(asset), reference.page);
+    return page == Guid{} ? Result<void>::Success()
+                          : pending.TryPushBack(MaterialCookReference{
+                                material::MaterialAssetReferenceRole::Texture, AssetId{page}, {}});
+}
+
 Result<void> MaterialCookSources::AddBase(const MaterialCookGatherContext& context,
                                           ObjectHandle object) noexcept {
 #if !ROCKS_WITH_EDITOR_DATA
@@ -1186,6 +1288,16 @@ MaterialCookSources::FindSparseVolumeTexture(Guid asset) const noexcept {
 const material::MaterialVirtualTextureFacts*
 MaterialCookSources::FindVirtualTexture(Guid asset) const noexcept {
     for (const material::MaterialVirtualTextureFacts& facts : virtualTextures_) {
+        if (facts.asset == asset) {
+            return &facts;
+        }
+    }
+
+    return nullptr;
+}
+
+const material::MaterialFontFacts* MaterialCookSources::FindFont(Guid asset) const noexcept {
+    for (const material::MaterialFontFacts& facts : fonts_) {
         if (facts.asset == asset) {
             return &facts;
         }
