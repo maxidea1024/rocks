@@ -648,9 +648,7 @@ Result<void> FontFamilySection::SyncEntries(const FontFamilyView& family,
 
 Result<void> FontFamilySection::WriteDefaultName(String& out) const noexcept {
     return ResolveDisplayText(
-        Text::Format(SubTitleText,
-                     {{"Number", Text::Integer(static_cast<int64>(family_.subIndex) + 1)}}),
-        out);
+        Text::Format(SubTitleText, {{"Number", static_cast<int64>(family_.subIndex) + 1}}), out);
 }
 
 bool FontFamilySection::HasOverridableName() const noexcept {
