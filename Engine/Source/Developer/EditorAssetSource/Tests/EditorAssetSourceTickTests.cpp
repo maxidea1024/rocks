@@ -150,10 +150,13 @@ public:
     }
 
     Result<void> Cook(CookContext& context) const noexcept override {
+        ++calls;
         context.failure->code = AssetDiagnosticCode::InvalidSetting;
         context.failure->reported = reported_;
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
+
+    mutable uint32 calls = 0;
 
 private:
     bool reported_;
@@ -490,6 +493,49 @@ TEST(EditorAssetSource_TickReportedFailures) {
                          "Editor source preparation of", "InvalidSetting") == 1);
         rig.client->Release(leaf.Value());
     }
+}
+
+// 쿠킹 함수가 할당 실패로 끝나도 그 전에 실패한 에셋의 원인은 로그에 남는다(22.11절 — 전에는 함수
+// 오류만 남아 원인이 사라졌다). 할당을 하나씩 실패시켜 처리기가 실패한 뒤의 함수 오류를 만든다.
+TEST(EditorAssetSource_TickFunctionErrorKeepsDiagnostics) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SourceLogs logs;
+    SourceScene scene(env, "source-tick-function-error");
+    REQUIRE(scene.ready);
+    const FailingTickProcessor processor(false);
+    const CookProcessorTable processors(env.allocator, env.types, processor);
+    test::NFailAllocator failing(env.allocator);
+    EditorAssetSourceConfig config = scene.Config();
+    config.allocator = &failing;
+    config.processors = &processors;
+    uint32 kept = 0;
+    bool done = false;
+    for (uint64 attempt = 1; !done; ++attempt) {
+        REQUIRE(attempt < 100000);
+        TickRig rig(scene);
+        REQUIRE(rig.Open(config));
+        auto villain = rig.client->Begin(FixedId(VillainId), LoadPriority::Normal);
+        REQUIRE(villain);
+        logs.Clear();
+        processor.calls = 0;
+        failing.FailOnAttempt(attempt);
+        (void)rig.source->Tick();
+        done = failing.Attempts() < attempt;
+        failing.DisableFailure();
+        const AssetPrepareStatus status = rig.client->Status(villain.Value());
+        REQUIRE(status.state == AssetPrepareState::Failed);
+        CHECK(status.diagnostic.reported && logs.Count(LogLevel::Error, "") > 0);
+        // 처리기가 둘째 에셋에 닿았으면 첫 에셋의 진단은 이미 모였다.
+        if (status.error == ErrorCode::OutOfMemory && processor.calls >= 2) {
+            CHECK(logs.Count(LogLevel::Error, "InvalidSetting") > 0);
+            ++kept;
+        }
+
+        rig.client->Release(villain.Value());
+    }
+
+    CHECK(kept > 0);
 }
 
 // 기록 실패: 대상 계산의 오류 진단(지운 Hard 의존 — MissingDependency)은 기록 전체의 Failed이고
