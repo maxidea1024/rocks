@@ -69,10 +69,6 @@ bool HasFixedRoot(StringView path) noexcept {
     return root && root.Value() != PathRoot::Relative;
 }
 
-bool LacksAttribute(const MeshSource& source, StringView name) noexcept {
-    return source.FindAttribute(MeshElement::Corner, name) == MeshNoAttribute;
-}
-
 // 파일을 스킨 메시로 읽을지다.
 Result<bool> ReadsSkinned(const MeshFileReader& reader, MeshFileUse use,
                           const MeshFile& file) noexcept {
@@ -161,10 +157,7 @@ usize ReportMeshFile(StringView subject, StringView path, const MeshFile& file,
 
 Result<void> DescribeMeshInput(const MeshFile& file, bool record,
                                MeshLodImportInput& input) noexcept {
-    const mesh_import::InterchangeMesh& mesh = file.mesh;
-    input.recomputeNormals = LacksAttribute(mesh.source, MeshAttributeName::Normal);
-    input.recomputeTangents = input.recomputeNormals || mesh.missingTangents ||
-                              LacksAttribute(mesh.source, MeshAttributeName::Tangent);
+    DescribeImportedNormals(file.mesh, input);
     if (!record) {
         return Result<void>::Success();
     }

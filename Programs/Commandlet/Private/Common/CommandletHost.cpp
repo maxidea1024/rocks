@@ -30,6 +30,7 @@
 #include <LocalizationTools/TextImportCommandlet.h>
 #include <LocalizationTools/TextStatusCommandlet.h>
 #include <LocalizationTools/TextSyncCommandlet.h>
+#include <MeshCommandlets/MeshLodImportCommandlet.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <NetCommandlets/NetQueryCommandlet.h>
 #include <NetCommandlets/NetReportCommandlet.h>
@@ -61,6 +62,8 @@ namespace rocks::commandlet_host {
 namespace {
 
 constexpr LogCategory LogCommandletHost{"Commandlet.Host"};
+// 메시 파일 읽기를 올리는 플러그인 모듈이다(asset-import-lod).
+constexpr StringView MeshReaderModules[] = {"GltfImporter", "UsdImporter"};
 
 // 프로젝트를 열지 않는 명령(엔진 콘텐츠로 가져오기)도 쓰는 임포터 플러그인 모듈이다. Startup에서
 // 자기 임포터 묶음을 AssetImporterSetRegistry에 올린다. 프로젝트가 끈 플러그인의 모듈도 시작한다.
@@ -557,6 +560,13 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
 
     registered = registry.Register({"asset-import", "Import a source file into a new asset.",
                                     &RunAssetImportCommand, &assetContext});
+    if (!registered) {
+        return 1;
+    }
+
+    MeshLodCommandContext lodContext{&assetContext, MeshReaderModules};
+    registered = registry.Register({MeshLodImportName, "Read a mesh file into a static mesh LOD.",
+                                    &RunMeshLodImportCommand, &lodContext});
     if (!registered) {
         return 1;
     }

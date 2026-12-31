@@ -20,6 +20,12 @@ class EditorPackageSet;
 class MeshSource;
 class StaticMesh;
 
+namespace mesh_import {
+
+struct InterchangeMesh;
+
+} // namespace mesh_import
+
 // 고칠 메시와 그 Registry다.
 struct MeshLodImportContext {
     ObjectRegistry& registry;
@@ -46,6 +52,15 @@ struct MeshLodImportInput {
     // 지운다. 스킨 메시만 쓴다.
     Span<const Name> keptMorphs{};
 };
+
+// mesh(파일에서 읽은 메시)에 법선·접선이 없으면 input의 다시 계산할지를 켜고, 있으면 끈다. 법선을
+// 다시 계산하면 접선도 다시 계산한다.
+//
+// 사용 예:
+//   auto parsed = reader.read(file.sources.View(), mesh);
+//   DescribeImportedNormals(mesh, input);
+ROCKS_MESHTOOLS_API void DescribeImportedNormals(const mesh_import::InterchangeMesh& mesh,
+                                                 MeshLodImportInput& input) noexcept;
 
 // mesh를 id 패키지의 저장 전 bulk로 두고 그것을 가리키는 원본 값을 out에 만든다. 패키지는 열려
 // 있어야 한다. 오류: 열려 있지 않음 NotFound, 원본 저장(MeshSource::Store)의 오류, 할당 실패.

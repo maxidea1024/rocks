@@ -1,5 +1,6 @@
 #include <MeshTools/Import/MeshLodImport.h>
 
+#include <MeshTools/Import/InterchangeMesh.h>
 #include <MeshTools/MeshLodEditing.h>
 #include <MeshTools/MeshSectionEditing.h>
 
@@ -17,6 +18,17 @@
 
 // 메시 LOD 임포트의 데이터 단계다(Docs/Design/MeshEditor 10.14절).
 namespace rocks {
+
+void DescribeImportedNormals(const mesh_import::InterchangeMesh& mesh,
+                             MeshLodImportInput& input) noexcept {
+    const auto lacks = [&](StringView name) noexcept {
+        return mesh.source.FindAttribute(MeshElement::Corner, name) == MeshNoAttribute;
+    };
+
+    input.recomputeNormals = lacks(MeshAttributeName::Normal);
+    input.recomputeTangents =
+        input.recomputeNormals || mesh.missingTangents || lacks(MeshAttributeName::Tangent);
+}
 
 Result<void> StageMeshSource(EditorPackageSet& packages, AssetId id, const MeshSource& mesh,
                              NamePool& names, MeshSourceData& out) noexcept {
