@@ -544,6 +544,48 @@ TEST(PlumeCompiler_SystemGpuKernelArrayPorts) {
     CHECK(source.Contains("    PlumeArrayPort_Get1(0u, "));
 }
 
+TEST(PlumeCompiler_SystemGpuKernelEmitterPropertiesPort) {
+    // 이미터 속성 포트를 부르는 GPU 이미터(08.31-Pu9g4EmitterPropertiesGpu.ko.md 8.31.7절):
+    // 갱신에서 GetBounds — 칸 하나 word 15, include 하나, 메시지는 GpuSimulationNotAvailable
+    // 하나다(PU9g4 전에는 PortFunctionTargetUnsupported).
+    PortScriptEnv env;
+    SystemEmitterDoc emitterDoc(env);
+    SystemDoc system(env, true, StringView(), {}, false, 1);
+    emitterDoc.WriteFloat(emitterDoc.emitterSpawn, "Emitter.Rate", SystemEmitterRate);
+    emitterDoc.Pass(emitterDoc.emitterUpdate);
+    emitterDoc.Pass(emitterDoc.particleSpawn);
+    ScriptDoc& doc = emitterDoc.doc;
+    const Guid properties = PortInput(doc, "Properties", "EmitterPropertiesPort");
+    const Guid bounds = PortCall(doc, GpuPortType("EmitterPropertiesPort"), "GetBounds");
+    const Guid updateSet = doc.MapSet({{"Particles.Extent", "vec3"}});
+    doc.Connect(properties, "Output", bounds, "Emitter");
+    doc.Connect(emitterDoc.map, "Output", updateSet, "Source");
+    doc.Connect(bounds, "Local Max", updateSet, "Particles.Extent");
+    doc.Connect(updateSet, "Dest", emitterDoc.particleUpdate, "Source");
+    PlumeSystemCompileEmitter emitters[] = {emitterDoc.Entry(0, SystemEmitterA)};
+    emitters[0].simTarget = PlumeSimTarget::Gpu;
+    const PlumeCompiledSystem compiled = system.Compile(env, emitters);
+    if (!compiled.succeeded) {
+        PrintCompileMessages(compiled.messages);
+    }
+
+    REQUIRE(compiled.succeeded);
+    REQUIRE(compiled.messages.Size() == 1);
+    CHECK(compiled.messages[0].code == PlumeCompileMessageCode::GpuSimulationNotAvailable);
+    const PlumeCompiledEmitter& emitter = compiled.emitters[0];
+    REQUIRE(emitter.hasGpuKernel);
+    CHECK(GpuPortTableIs(emitter));
+    CHECK(emitter.gpuPorts.Size() == 1);
+    CHECK(emitter.gpuKernel.info.portWords == 15);
+    CHECK(GpuPortCount(emitter, 1, 15) == 1);
+    const StringView source = emitter.gpuKernel.source.View();
+    CHECK(source.Contains("#define PLUME_USES_PORTS 1\n#define PLUME_PORT_WORDS 15\n"));
+    CHECK(
+        source.Contains("#include \"/Engine/Private/Plume/Ports/PlumeEmitterPropertiesPort.rsh\"\n"
+                        "\nvoid PlumeSpawn"));
+    CHECK(source.Contains("    PlumeEmitterPropertiesPort_GetBounds(0u, "));
+}
+
 TEST(PlumeCompiler_SystemGpuKernelPortsInterpolated) {
     // 보간 생성(8.28.2절 2항): 쪽 0은 이은 스크립트라 갱신 쪽 호출(curl noise)도 쪽 0 칸이다.
     PortScriptEnv env;

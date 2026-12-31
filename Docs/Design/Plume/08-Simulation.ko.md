@@ -151,3 +151,4 @@ GPU 경로는 Renderer의 compute·간접 dispatch·async compute 규칙을 따�
 - [8.28 PU9g1 포트 GPU 함수 틀](08-Simulation/08.28-Pu9g1PortGpuFunctions.ko.md)
 - [8.29 PU9g2 렌더러 정보·MousePosition 포트 GPU 함수](08-Simulation/08.29-Pu9g2InfoPortsGpu.ko.md)
 - [8.30 PU9g3a 배열 포트 GPU 읽기](08-Simulation/08.30-Pu9g3ArrayPortsGpuRead.ko.md)
+- [8.31 PU9g4 EmitterPropertiesPort GPU 함수](08-Simulation/08.31-Pu9g4EmitterPropertiesGpu.ko.md)

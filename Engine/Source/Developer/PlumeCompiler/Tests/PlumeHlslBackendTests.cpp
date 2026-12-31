@@ -75,6 +75,19 @@ constexpr PlumeGpuKernelExternal HlslTestArrayUpdateExternals[] = {
     {"PlumeArrayPort_Get4", 8}};
 constexpr uint32 HlslTestArrayWords = 10;
 constexpr uint32 HlslTestMatrixComponents = 16;
+constexpr StringView HlslTestEmitterPropertiesPortPath =
+    "/Engine/Shaders/Private/Plume/Ports/PlumeEmitterPropertiesPort.rsh";
+// 이미터 속성 golden(08.31.7절)의 include와 외부 칸이다: 생성 쪽 칸(word 0–14), 갱신 쪽 칸(word
+// 15–29).
+constexpr StringView HlslTestEmitterPropertiesIncludes[] = {
+    "/Engine/Private/Plume/Ports/PlumeEmitterPropertiesPort.rsh"};
+constexpr PlumeGpuKernelExternal HlslTestEmitterPropertiesSpawnExternals[] = {
+    {"PlumeEmitterPropertiesPort_GetLocalSpace", 0}};
+constexpr PlumeGpuKernelExternal HlslTestEmitterPropertiesUpdateExternals[] = {
+    {"PlumeEmitterPropertiesPort_GetBounds", 15},
+    {"PlumeEmitterPropertiesPort_GetFixedBounds", 15}};
+constexpr uint32 HlslTestEmitterPropertiesWords = 30;
+constexpr uint32 HlslTestBoundsOutputs = 7;
 constexpr StringView HlslTestEventTemplate =
     "Plume HLSL backend cannot use event data set {DataSet} ({Side} IR instruction {Index}) on the "
     "GPU";
@@ -359,6 +372,43 @@ void HlslTestArrayPorts(PlumeIrScript& spawn, PlumeIrScript& update) noexcept {
     update = Move(updated.Value());
 }
 
+// 이미터 속성 kernel(08.31.7절): 생성은 GetLocalSpace(남김 mask), 갱신은 GetBounds(Valid 남김 mask·
+// Max z)와 GetFixedBounds(Min x).
+void HlslTestEmitterPropertiesPorts(PlumeIrScript& spawn, PlumeIrScript& update) noexcept {
+    const PlumeIrType oneBool[] = {PlumeIrType::Bool};
+    const PlumeIrType box[] = {PlumeIrType::Bool,  PlumeIrType::Float, PlumeIrType::Float,
+                               PlumeIrType::Float, PlumeIrType::Float, PlumeIrType::Float,
+                               PlumeIrType::Float};
+    PlumeIrBuilder ir;
+    uint16 set = ir.AddDataSet({{2, 0, 0}, {2, 0, 0}});
+    const uint32 localSpace =
+        ir.AddExternal(0, "GetLocalSpace", Span<const PlumeIrType>(), oneBool);
+    const PlumeIrValue local =
+        ir.Project(ir.ExternalCall(localSpace, Span<const PlumeIrValue>()), 0);
+    const PlumeIrValue value = ir.ConstantFloat(1.5f);
+    ir.AcquireIndex(set, local);
+    ir.Output(set, PlumeVmComponentKind::Float, 0, value);
+    ir.Output(set, PlumeVmComponentKind::Float, 1, value);
+    auto spawned = ir.Finish();
+    Need(static_cast<bool>(spawned), "emitter properties spawn IR was rejected");
+    spawn = Move(spawned.Value());
+
+    set = ir.AddDataSet({{2, 0, 0}, {2, 0, 0}});
+    const uint32 bounds = ir.AddExternal(0, "GetBounds", Span<const PlumeIrType>(), box);
+    const uint32 fixedBounds = ir.AddExternal(0, "GetFixedBounds", Span<const PlumeIrType>(), box);
+    const PlumeIrValue current = ir.ExternalCall(bounds, Span<const PlumeIrValue>());
+    const PlumeIrValue valid = ir.Project(current, 0);
+    const PlumeIrValue maxZ = ir.Project(current, HlslTestBoundsOutputs - 1);
+    const PlumeIrValue minX =
+        ir.Project(ir.ExternalCall(fixedBounds, Span<const PlumeIrValue>()), 1);
+    ir.AcquireIndex(set, valid);
+    ir.Output(set, PlumeVmComponentKind::Float, 0, maxZ);
+    ir.Output(set, PlumeVmComponentKind::Float, 1, minX);
+    auto updated = ir.Finish();
+    Need(static_cast<bool>(updated), "emitter properties update IR was rejected");
+    update = Move(updated.Value());
+}
+
 constexpr PlumeGpuThreadUniform HlslTestFullSpawnThreads[] = {
     {0, PlumeGpuThreadValue::SpawnInterval}, {1, PlumeGpuThreadValue::ExecutionCount}};
 constexpr PlumeGpuThreadUniform HlslTestFullUpdateThreads[] = {
@@ -591,6 +641,24 @@ TEST(PlumeCompiler_HlslArrayPortsGolden) {
     CHECK(HlslTestMatchesGolden("ArrayPorts.hlsl", kernel.Value().source.View()));
     CHECK(kernel.Value().info.portWords == HlslTestArrayWords);
     CHECK(kernel.Value().info.floatComponents == 3);
+}
+
+TEST(PlumeCompiler_HlslEmitterPropertiesGolden) {
+    // 이미터 속성 GPU 함수(08.31-Pu9g4EmitterPropertiesGpu.ko.md 8.31.7절): 읽기 셋을 모두 부르고,
+    // 같은 포트를 두 쪽이 부르면 칸 둘(생성 base 0, 갱신 base 15).
+    PlumeIrScript spawn;
+    PlumeIrScript update;
+    HlslTestEmitterPropertiesPorts(spawn, update);
+    PlumeGpuKernelRequest request = HlslTestRequest(spawn, update);
+    request.spawnExternals = HlslTestEmitterPropertiesSpawnExternals;
+    request.updateExternals = HlslTestEmitterPropertiesUpdateExternals;
+    request.includes = HlslTestEmitterPropertiesIncludes;
+    request.portWords = HlslTestEmitterPropertiesWords;
+    auto kernel = CompilePlumeIrToHlsl(request);
+    REQUIRE(static_cast<bool>(kernel));
+    CHECK(HlslTestMatchesGolden("EmitterPropertiesPort.hlsl", kernel.Value().source.View()));
+    CHECK(kernel.Value().info.portWords == HlslTestEmitterPropertiesWords);
+    CHECK(kernel.Value().info.floatComponents == 2);
 }
 
 TEST(PlumeCompiler_HlslRejectsBadPorts) {
@@ -903,7 +971,8 @@ TEST(PlumeCompiler_HlslPortIncludeNames) {
                     {HlslTestCurlNoisePortPath, "PlumeCurlNoisePort", 1},
                     {HlslTestRendererInfoPortPath, "PlumeRendererInfoPort", 7},
                     {HlslTestMousePortPath, "PlumeMousePositionPort", 1},
-                    {HlslTestArrayPortPath, "PlumeArrayPort", 8}};
+                    {HlslTestArrayPortPath, "PlumeArrayPort", 8},
+                    {HlslTestEmitterPropertiesPortPath, "PlumeEmitterPropertiesPort", 4}};
     for (const auto& include : includes) {
         String text(TestAllocator());
         REQUIRE(HlslTestReadSource(include.path, text));
@@ -927,9 +996,9 @@ TEST(PlumeCompiler_HlslIncludesAvoidIntrinsics) {
         "exp2",  "log",  "log2",  "sin",      "cos",      "tan",     "asin",  "acos",     "atan",
         "atan2", "pow",  "rcp",   "rsqrt",    "f32tof16", "f16tof32"};
     const StringView files[] = {
-        HlslTestOpsPath,           HlslTestSimulationPath,       HlslTestCurvePortPath,
-        HlslTestCurlNoisePortPath, HlslTestRendererInfoPortPath, HlslTestMousePortPath,
-        HlslTestArrayPortPath};
+        HlslTestOpsPath,           HlslTestSimulationPath,           HlslTestCurvePortPath,
+        HlslTestCurlNoisePortPath, HlslTestRendererInfoPortPath,     HlslTestMousePortPath,
+        HlslTestArrayPortPath,     HlslTestEmitterPropertiesPortPath};
     for (StringView file : files) {
         String text(TestAllocator());
         REQUIRE(HlslTestReadSource(file, text));

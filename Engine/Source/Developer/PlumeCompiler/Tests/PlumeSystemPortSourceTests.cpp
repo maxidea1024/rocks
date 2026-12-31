@@ -299,6 +299,7 @@ constexpr StringView SourceSpriteInfoType = "SpriteRendererInfoPort";
 constexpr StringView SourceMeshInfoType = "MeshRendererInfoPort";
 // ParticleRead 포트도 NoUserParameter다(9.16.1절 PU8f5 — PlumeParticleRead_UserRejected).
 constexpr StringView SourceParticleReadType = "ParticleReadPort";
+constexpr StringView SourceParticleReadMemberPin = "Particle Reader";
 constexpr StringView SourceSpriteMemberPin = "SpriteRendererInfo";
 constexpr StringView SourceMeshMemberPin = "MeshRendererInfo";
 constexpr StringView SourceEmitterPropertiesType = "EmitterPropertiesPort";
@@ -831,20 +832,20 @@ TEST(PlumeCompiler_PortNamespaceFlags) {
 }
 
 TEST(PlumeCompiler_CpuOnlyPortGpuTarget) {
-    // 엔진 포트의 CPU만 함수(EmitterPropertiesPort — GPU 함수는 PU9g4 이후)를 GPU 이미터가 부르면
-    // 포트 대상 오류 PortFunctionTargetUnsupported(subject 함수 이름)다. GPU 입자 단계 번역은
-    // PU9b1부터 열려 포트 검사에 닿는다(08.27.1절). 렌더러 정보 포트는 PU9g2부터 GPU 함수가 있어
-    // 이 시험이 그 포트에서 옮겨 왔다(08.29-Pu9g2InfoPortsGpu.ko.md 8.29.4절 — 함수 대상 규칙은
-    // PlumeScriptPortCallTests의 GpuOnly).
+    // 엔진 포트의 CPU만 class(ParticleReadPort — GPU 함수는 PU9g5 이후)의 함수를 GPU 이미터가
+    // 부르면 포트 대상 오류 PortFunctionTargetUnsupported(subject 함수 이름)다. GPU 입자 단계
+    // 번역은 PU9b1부터 열려 포트 검사에 닿는다(08.27.1절). 렌더러 정보(PU9g2)·이미터 속성(PU9g4)이
+    // GPU 함수를 얻어 이 시험이 ParticleReadPort로 옮겨 왔다(08.31-Pu9g4EmitterPropertiesGpu.ko.md
+    // 8.31.6절 — 함수 대상 규칙은 PlumeScriptPortCallTests의 GpuOnly).
     PortScriptEnv env;
     ScriptDoc doc(env);
     const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
-    const Guid port = PortInput(doc, "Port", SourceEmitterPropertiesType);
-    const Guid call = PortCall(doc, SourceTypeOf(SourceEmitterPropertiesType), "GetLocalSpace");
+    const Guid port = PortInput(doc, "Port", SourceParticleReadType);
+    const Guid call = PortCall(doc, SourceTypeOf(SourceParticleReadType), "GetLocalSpace");
     const Guid set = doc.MapSet({{"Particles.Local", "bool"}});
     const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
     doc.Connect(map, "Output", set, "Source");
-    doc.Connect(port, "Output", call, SourceEmitterPropertiesMemberPin);
+    doc.Connect(port, "Output", call, SourceParticleReadMemberPin);
     doc.Connect(call, "IsLocalSpace", set, "Particles.Local");
     doc.Connect(set, "Dest", output, "Source");
     const PlumeScriptAttribute attributes[] = {{env.Intern("Particles.Local"), PlumeTypes::Bool}};
@@ -852,6 +853,24 @@ TEST(PlumeCompiler_CpuOnlyPortGpuTarget) {
         doc.Compile(output, PlumeScriptRole::ParticleUpdate, attributes, {}, PlumeSimTarget::Gpu),
         PlumeCompileMessageCode::PortFunctionTargetUnsupported, "GetLocalSpace"));
     CHECK(doc.Compile(output, PlumeScriptRole::ParticleUpdate, attributes).succeeded);
+}
+
+TEST(PlumeCompiler_EmitterPropertiesSetGpuTarget) {
+    // Cpu|Gpu class 안의 Cpu만 함수(EmitterPropertiesPort SetFixedBounds — UE에서도 CPU만)를 GPU
+    // 입자 갱신이 부르면 PortFunctionTargetUnsupported(subject SetFixedBounds)다. 번역기는 대상
+    // 검사가 역할 검사보다 먼저다(08.31.7절 — PlumeScriptTranslatorPorts.cpp).
+    PortScriptEnv env;
+    ScriptDoc doc(env);
+    const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
+    const Guid port = PortInput(doc, "Port", SourceEmitterPropertiesType);
+    const Guid call = PortCall(doc, SourceTypeOf(SourceEmitterPropertiesType), "SetFixedBounds");
+    const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
+    doc.Connect(map, "Output", call, "Source");
+    doc.Connect(port, "Output", call, SourceEmitterPropertiesMemberPin);
+    doc.Connect(call, "Dest", output, "Source");
+    CHECK(OnlyMessage(
+        doc.Compile(output, PlumeScriptRole::ParticleUpdate, {}, {}, PlumeSimTarget::Gpu),
+        PlumeCompileMessageCode::PortFunctionTargetUnsupported, "SetFixedBounds"));
 }
 
 TEST(PlumeCompiler_ArrayWriteGpuTarget) {

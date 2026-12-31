@@ -309,3 +309,4 @@
 - [24.197 PU9g1 포트 GPU 함수 틀](24-Revisions/24.197-Pu9g1PortGpuFunctions.ko.md)
 - [24.198 PU9g2 렌더러 정보·MousePosition 포트 GPU 함수](24-Revisions/24.198-Pu9g2InfoPortsGpu.ko.md)
 - [24.199 PU9g3a 배열 포트 GPU 읽기](24-Revisions/24.199-Pu9g3aArrayPortsGpuRead.ko.md)
+- [24.200 PU9g4 EmitterPropertiesPort GPU 함수](24-Revisions/24.200-Pu9g4EmitterPropertiesGpu.ko.md)

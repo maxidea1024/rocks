@@ -220,7 +220,7 @@ constexpr PlumePortFunction EmitterPropertiesRead(StringView name,
                              .description = description,
                              .experimentalMessage = {},
                              .version = 0,
-                             .targets = PlumePortTargets::Cpu,
+                             .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
                              .roles = 0,
                              .flags = PlumePortFunctionFlags::Member};
 }
@@ -258,6 +258,15 @@ constexpr PlumePortFunction EmitterPropertiesFunctions[] = {
                                PlumePortFunctionFlags::RequiresExecPin |
                                PlumePortFunctionFlags::RequiresSerial},
 };
+
+// 이미터 속성 GPU 서술이다(08.31.1절 — 읽기 셋, SetFixedBounds는 UE에서도 CPU만).
+constexpr PlumePortGpuFunction EmitterPropertiesGpuFunctions[] = {
+    {emitter_properties::GetLocalSpace, "PlumeEmitterPropertiesPort_GetLocalSpace"},
+    {emitter_properties::GetBounds, "PlumeEmitterPropertiesPort_GetBounds"},
+    {emitter_properties::GetFixedBounds, "PlumeEmitterPropertiesPort_GetFixedBounds"},
+};
+constexpr PlumePortGpuDesc EmitterPropertiesGpu{
+    emitter_properties::GpuInclude, emitter_properties::GpuWords, EmitterPropertiesGpuFunctions};
 
 namespace export_port = plume_export_port;
 
@@ -995,9 +1004,10 @@ constexpr EnginePort EnginePortTable[] = {
     {WithGpu(EngineDesc<CurlNoisePort>(plume_curl_noise_port::MemberPin, CurlNoiseFunctions),
              CurlNoiseGpu),
      plume_curl_noise_port::Type},
-    {WithIssues(EngineDesc<EmitterPropertiesPort>(
-                    emitter_properties::MemberPin, EmitterPropertiesFunctions,
-                    static_cast<uint32>(sizeof(PlumeEmitterPropertiesInstance))),
+    {WithIssues(WithGpu(EngineDesc<EmitterPropertiesPort>(
+                            emitter_properties::MemberPin, EmitterPropertiesFunctions,
+                            static_cast<uint32>(sizeof(PlumeEmitterPropertiesInstance))),
+                        EmitterPropertiesGpu),
                 detail::EmitterPropertiesIssueKinds, EmitterPropertiesIssues),
      emitter_properties::Type},
     {EngineDesc<ExportPort>(export_port::MemberPin, ExportFunctions,

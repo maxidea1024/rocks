@@ -31,7 +31,8 @@ using namespace rocks::shader;
 // - GLES31_ANDROID: DXC SPIR-V → SPIRV-Cross ESSL 320, 저장 버퍼 수·texel 버퍼(typed SRV) 수 ≤
 //   형식 한도(PUD478 — 포트 golden Ports.hlsl은 포트 include 둘과 PlumePortData를 쓴다, 08.28-
 //   Pu9g1PortGpuFunctions.ko.md 8.28.7절 — InfoPorts.hlsl은 렌더러 정보와 플러그인 MousePosition
-//   include, 08.29.4절, ArrayPorts.hlsl은 배열 Get 다섯 꼴과 읽기 셋, 08.30.5절).
+//   include, 08.29.4절, ArrayPorts.hlsl은 배열 Get 다섯 꼴과 읽기 셋, 08.30.5절,
+//   EmitterPropertiesPort.hlsl은 이미터 속성 읽기 셋, 08.31.7절).
 // 도구 저장소가 없거나(bootstrap 전, CI) 호스트에 도구 구현이 없으면 SKIP이며 실패가 아니다.
 namespace {
 
@@ -410,8 +411,9 @@ TEST(PlumeHlsl_GoldenKernelsCompileOnEveryBackend) {
 
     ShaderSourceTree tree(CompileTestAllocator());
     REQUIRE(MountEngine(tree));
-    const StringView goldens[] = {"Minimal.hlsl", "Full.hlsl", "Ports.hlsl", "InfoPorts.hlsl",
-                                  "ArrayPorts.hlsl"};
+    const StringView goldens[] = {"Minimal.hlsl",    "Full.hlsl",
+                                  "Ports.hlsl",      "InfoPorts.hlsl",
+                                  "ArrayPorts.hlsl", "EmitterPropertiesPort.hlsl"};
     for (const StringView name : goldens) {
         String source(CompileTestAllocator());
         REQUIRE(ReadGolden(name, source));
