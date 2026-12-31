@@ -959,6 +959,10 @@ bool GraphCanvas::ResetPinValue(const GraphPinRef& pin) noexcept {
                          ErrorCodeName(added.Error()));
             return false;
         }
+
+        if (!pinValues_.AddFollowUp({graph_, pin.node, pin.pin}, *node, nullptr, list)) {
+            return false;
+        }
     }
 
     return RunContextCommand(list, GraphPinValueWriter::ResetTitle());

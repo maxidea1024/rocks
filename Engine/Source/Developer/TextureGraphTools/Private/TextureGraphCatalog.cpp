@@ -1,6 +1,11 @@
+#include "TextureGraphInterface.h"
+
 #include <Core/Assert.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
+#include <Meta/GeneratedType.h>
+#include <TextureGraph/TextureGraphCall.generated.h>
+#include <TextureGraph/TextureGraphCall.h>
 #include <TextureGraphTools/TextureGraphCatalog.h>
 
 // `Texture` 도메인의 등록이다(Docs/Design/TextureGraph.ko.md 4.2절).
@@ -106,8 +111,12 @@ Result<void> TextureGraphCatalog::RegisterTypes(nodegraph::NodeTypeRegistry& reg
                            .keywords = type.keywords,
                            .tooltip = type.tooltip};
         // 그림을 만드는 노드는 결과를 바로 보인다.
-        descriptor.bodyExpanded =
-            type.op != TextureNodeOp::Float && type.op != TextureNodeOp::Color;
+        descriptor.bodyExpanded = !IsTextureValueNode(type.op) && HasTextureImage(type.op);
+        if (type.op == TextureNodeOp::Graph) {
+            descriptor.propertiesStruct = GeneratedType<TextureGraphCallProperties>::Id();
+            descriptor.dynamicPins = &CollectTextureGraphCallPins;
+        }
+
         auto registered = registry.RegisterNodeType(domain_, descriptor, lease);
         if (!registered) {
             return Result<void>::Failure(registered.Error());

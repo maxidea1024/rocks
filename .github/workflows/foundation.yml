@@ -120,6 +120,10 @@ jobs:
       - name: Build EngineTests (Windows)
         if: runner.os == 'Windows' && matrix.suite == 'main'
         run: dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=Debug /p:RocksTarget=EngineTests /p:NativeOutput=out/ci-engine /v:minimal
+      # The Rocks Strata self-test draws its window on the WARP device, so it compiles the editor shaders for D3D12_SM6.
+      - name: Download the shader compiler (Windows)
+        if: runner.os == 'Windows' && matrix.suite == 'main'
+        run: dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library DirectXShaderCompiler
       # Rocks Strata (Docs/Design/RocksStrata section 16.7, ST3e): the first Editor target. Development build, then the shell self-test (hidden
       # window on the WARP device, structure and pixel sample checks). Editor module tests run through the EditorTests runner.
       - name: Build and self-test Rocks Strata (Windows)

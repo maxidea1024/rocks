@@ -51,22 +51,28 @@ try {
     # Passes every spec for each revision. MetaCompiler merges and compares per side by ID, so a PR that moved a spec to another module path
     # (ids move) is not treated as having lost IDs.
     $sides = @('--base', '--ours', '--theirs', '--merged')
+    # Windows limits a command line to 32767 characters and every spec is named once per side, so the paths are relative to <temp> and
+    # hold only the side and the file name (<side>/<spec>). A name that a side holds more than once gets a numbered directory.
+    $compiler = [IO.Path]::GetFullPath($MetaCompiler, (Get-Location).ProviderPath)
     $arguments = @('ids', 'merge-check')
     for ($index = 0; $index -lt 4; $index++) {
         $count = 0
+        $used = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($name in $sets[$index]) {
-            # Placed at <temp>/<side>/<repository-relative path> so diagnostics show the original spec path.
-            $file = Join-Path (Join-Path $temporary $sides[$index].TrimStart('-')) $name
+            $relative = $sides[$index].TrimStart('-') + '/' + [IO.Path]::GetFileName($name)
+            if (-not $used.Add($relative)) { $relative = "$($sides[$index].TrimStart('-'))/$count/$([IO.Path]::GetFileName($name))" }
+            $file = Join-Path $temporary $relative
             [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($file))
             $content = Invoke-Git -GitArguments @('show', ($revisions[$index] + ':' + $name))
             [IO.File]::WriteAllText($file, $content, [Text.UTF8Encoding]::new($false, $true))
-            $arguments += @($sides[$index], $file)
+            $arguments += @($sides[$index], $relative)
             $count++
         }
         if ($count -eq 0) { $arguments += @($sides[$index], 'none') }
     }
     Write-Host "Checking stable identity history across $($all.Count) manifest path(s)"
-    & dotnet $MetaCompiler @arguments
+    Push-Location -LiteralPath $temporary
+    try { & dotnet $compiler @arguments } finally { Pop-Location }
     if ($LASTEXITCODE -ne 0) { throw 'Identity merge check failed.' }
     Write-Host "Stable identity history checked: $($all.Count) manifest path(s)."
 } finally {

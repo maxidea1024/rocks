@@ -25,6 +25,16 @@ StringView TextureGraphProblemMessage(TextureGraphProblemKind kind) noexcept {
         return "A connection starts from an output that does not exist";
     case TextureGraphProblemKind::TextureNotLoaded:
         return "The texture of a Texture node could not be read";
+    case TextureGraphProblemKind::MaterialNotLoaded:
+        return "The material of a node could not be drawn";
+    case TextureGraphProblemKind::MaterialNotReady:
+        return "The material of a node is being prepared";
+    case TextureGraphProblemKind::GraphNotLoaded:
+        return "The graph of a Texture Graph node could not be read";
+    case TextureGraphProblemKind::GraphCallsItself:
+        return "A graph uses itself through its Texture Graph nodes";
+    case TextureGraphProblemKind::TooManyNodes:
+        return "The graph and the graphs that it uses have too many nodes";
     case TextureGraphProblemKind::BadOutputName:
         return "An output name must have only letters, digits and underscores";
     case TextureGraphProblemKind::DuplicateOutputName:

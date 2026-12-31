@@ -1,4 +1,5 @@
 #include "TextureNodeKernels.h"
+#include "TextureNodeSettings.h"
 #include "TexturePixels.h"
 
 #include <Base/NumericLimits.h>
@@ -8,16 +9,11 @@ namespace rocks::texturegraph {
 
 namespace {
 
-// 나눗셈에 쓰는 가장 좁은 범위다.
-constexpr float MinToneRange = 1.0e-4f;
-
-// Position이 0이면 모두 검정, 1이면 모두 흰색이다. Contrast는 그 사이의 경계가 얼마나 날카로운지다.
 Result<void> RunHistogramScan(const TextureNodeCall& call, TextureImage& out) noexcept {
     const TexturePixelReader image(*call.images[0]);
-    const float range = math::Max(1.0f - Saturate(call.Float(2)), MinToneRange);
-    const float start = (1.0f - Saturate(call.Float(1))) * (1.0f + range) - range;
+    const HistogramScanRange range = HistogramScanRangeOf(call);
     return ShadeTextureInputs(call, out, [&](uint32 x, uint32 y) noexcept {
-        return GrayColor(Saturate((image.At(x, y).Luminance() - start) / range));
+        return GrayColor(Saturate((image.At(x, y).Luminance() - range.start) / range.width));
     });
 }
 

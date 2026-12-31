@@ -1,5 +1,6 @@
 #include "TextureCellHash.h"
 #include "TextureNodeKernels.h"
+#include "TextureNodeSettings.h"
 #include "TexturePixels.h"
 
 #include <Base/NumericLimits.h>
@@ -12,8 +13,6 @@ namespace {
 
 using platform::PlatformMath;
 
-// 0으로 나누지 않게 하는 가장 작은 반지름이다.
-constexpr float MinHalfSize = 1.0e-6f;
 // 옥타브의 칸 수 상한이다. 텍스처 상한보다 훨씬 촘촘한 옥타브는 더해도 보이지 않는다.
 constexpr uint64 MaxNoiseCells = 65536;
 // 2차원 Perlin 노이즈의 최댓값(반지름 1인 기울기 — sqrt(1/2))을 1로 만드는 배율이다.
@@ -90,16 +89,6 @@ float WorleyNoiseAt(const NoiseCell& cell, uint32 cellsX, uint32 cellsY, uint32 
     return PlatformMath::Sqrt(nearest);
 }
 
-struct NoiseSettings {
-    TextureNoiseKind kind;
-    uint32 cellsX;
-    uint32 cellsY;
-    uint32 octaves;
-    uint32 lacunarity;
-    float persistence;
-    uint32 seed;
-};
-
 float FractalNoiseAt(const NoiseSettings& settings, float u, float v) noexcept {
     float sum = 0.0f;
     float total = 0.0f;
@@ -142,6 +131,12 @@ float ShapeDistance(TextureShapeKind kind, Vec2 point, Vec2 half, uint32 sides,
         const Vec2 outside(math::Max(dx, 0.0f), math::Max(dy, 0.0f));
         return PlatformMath::Sqrt(outside.LengthSquared()) + math::Min(math::Max(dx, dy), 0.0f);
     }
+    case TextureShapeKind::Segment: {
+        // 양 끝의 반원까지 Size의 폭 안에 든다.
+        const float halfThickness = math::Min(thickness * scale, half.x);
+        const float beyond = math::Max(math::Abs(point.x) - (half.x - halfThickness), 0.0f);
+        return PlatformMath::Sqrt(beyond * beyond + point.y * point.y) - halfThickness;
+    }
     case TextureShapeKind::Polygon: {
         // 꼭짓점 하나가 위를 향한다. 가장 가까운 변의 가운데 방향으로 잰다.
         const float sector = math::TwoPi<float> / static_cast<float>(sides);
@@ -162,41 +157,21 @@ float ShapeDistance(TextureShapeKind kind, Vec2 point, Vec2 half, uint32 sides,
 } // namespace
 
 Result<void> RunTextureNoiseNode(const TextureNodeCall& call, TextureImage& out) noexcept {
-    constexpr uint32 MaxOctaves = 10;
-    const uint32 scale = call.Count(1);
-    // 정사각형이 아닌 그림에서도 칸이 정사각형에 가깝고 양쪽 끝이 이어진다.
-    const float rows = static_cast<float>(scale) * static_cast<float>(call.height) /
-                       static_cast<float>(call.width);
-    const NoiseSettings settings{
-        .kind = call.Choice<TextureNoiseKind>(0),
-        .cellsX = scale,
-        .cellsY = static_cast<uint32>(math::Max(PlatformMath::Round(rows), 1.0f)),
-        .octaves = math::Min(call.Count(2), MaxOctaves),
-        .lacunarity = call.Count(3),
-        .persistence = call.Float(4),
-        .seed = static_cast<uint32>(call.values[5].integer)};
+    const NoiseSettings settings = NoiseSettingsOf(call);
     return ShadeTextureUv(call, out, [&](float u, float v) noexcept {
         return GrayColor(FractalNoiseAt(settings, u, v));
     });
 }
 
 Result<void> RunTextureShapeNode(const TextureNodeCall& call, TextureImage& out) noexcept {
-    const auto kind = call.Choice<TextureShapeKind>(0);
-    const Vec2 center = call.Vector(1);
-    const Vec2 size = call.Vector(2);
-    const Vec2 half(math::Max(size.x * 0.5f, MinHalfSize), math::Max(size.y * 0.5f, MinHalfSize));
-    const float angle = math::DegreesToRadians(call.Float(3));
-    const float cosine = PlatformMath::Cos(angle);
-    const float sine = PlatformMath::Sin(angle);
-    // 가장자리는 적어도 한 화소에 걸쳐 바뀐다.
-    const float softness = math::Max(call.Float(4), 1.0f / static_cast<float>(call.width));
-    const uint32 sides = math::Max(call.Count(5), 3u);
-    const float thickness = Saturate(call.Float(6));
+    const ShapeSettings shape = ShapeSettingsOf(call);
     return ShadeTextureUv(call, out, [&](float u, float v) noexcept {
-        const Vec2 offset(u - center.x, v - center.y);
-        const Vec2 point(offset.x * cosine + offset.y * sine, offset.y * cosine - offset.x * sine);
-        const float distance = ShapeDistance(kind, point, half, sides, thickness);
-        return GrayColor(Saturate(0.5f - distance / softness));
+        const Vec2 offset(u - shape.center.x, v - shape.center.y);
+        const Vec2 point(offset.x * shape.cosine + offset.y * shape.sine,
+                         offset.y * shape.cosine - offset.x * shape.sine);
+        const float distance =
+            ShapeDistance(shape.kind, point, shape.half, shape.sides, shape.thickness);
+        return GrayColor(Saturate(0.5f - distance / shape.softness));
     });
 }
 
