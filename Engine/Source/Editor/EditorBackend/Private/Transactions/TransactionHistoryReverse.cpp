@@ -324,7 +324,8 @@ struct TransactionHistory::ReversalWork {
     void NoteClaims(ReversalKeep reason, bool created) noexcept {
         for (const StepClaim& claim : scratch) {
             if (IsChange(claim)) {
-                Note(claim.object, claim.field, reason, created);
+                Note(claim.object, claim.field, reason,
+                     created && claim.kind == StepClaimKind::Exists);
             }
         }
     }
@@ -353,8 +354,13 @@ struct TransactionHistory::ReversalWork {
             }
         }
 
-        for (usize index = 0; reason == ReversalKeep::None && index < scratch.Size(); ++index) {
-            reason = Judge(scratch[index]);
+        // 뒤의 거래와 부딪히면 그것이 까닭이다. 남기는 객체 안이라는 까닭보다 먼저 알린다.
+        for (usize index = 0;
+             (reason == ReversalKeep::None || reason == ReversalKeep::CreatedObjectKept) &&
+             index < scratch.Size();
+             ++index) {
+            const ReversalKeep judged = Judge(scratch[index]);
+            reason = judged != ReversalKeep::None ? judged : reason;
         }
 
         const bool creates = CreatesObjects(link);

@@ -264,7 +264,7 @@ UE 근거: `UTransBuffer::OnObjectsReinstanced`(`Editor/UnrealEd/Private/EditorT
 3. **순서.** 새 거래의 단계는 고른 거래의 가장 늦은 단계부터 적는다.
 4. **충돌은 값이 아니라 기록으로 본다.** 단계가 쓰는 자리는 `StepClaim{object, field, kind}`다.
    - 값 단계: (객체, 필드)를 쓰고(Write), 참조 기록이 담은 객체에 기댄다(Use). 뒤에 남는 단계는 지금 필드가 가리키는 객체에도 기댄다.
-   - 구조 단계: `StructuralStep::VisitClaims`로 말한다. 만들기와 지우기는 노드의 있음(Exists)을 쓰고 owner 안에 있다(Inside). 부착은 child의 `relativeTransform`과 부착 자리를 쓰고 앞뒤 부모에 기댄다. 루트 지정은 Actor의 루트 자리를 쓰고 두 루트에 기댄다. 재정의하지 않은 내용 단계는 패키지 기준 객체의 있음을 쓴다고 본다.
+   - 구조 단계: `StructuralStep::VisitClaims`로 말한다. 만들기와 지우기는 노드의 있음(Exists)을 쓰고 owner 안에 있다(Inside). 부착은 child의 `relativeTransform`과 부착 자리를 쓰고 앞뒤 부모에 기댄다. 루트 지정은 Actor의 루트 자리를 쓰고 두 루트에 기댄다. 재정의하지 않은 내용 단계는 패키지 기준 객체와 만든 객체(`CreatedObjects`)의 있음을 쓴다고 본다. 에셋 안 객체처럼 목록과 함께 되돌아가야 하는 만들기와 지우기는 목록 필드의 쓰기(Write)도 말한다(UI 세션의 63장 AssetSubobjects 63.4절).
    - 기대는 것(Use, Inside)은 있음하고만 겹친다. 두 자리가 겹치는 때: 같은 객체이고, 어느 한쪽이 있음이거나, 둘 다 쓰면서 필드가 같을 때다.
    - 늦은 단계부터 걸으며, 되돌리지 않고 남는 단계의 자리를 모은다. 고른 단계가 그것과 겹치면 남기고 그 자리도 더한다.
    - 내용이 아닌 단계(선택, 숨김, 현재 폴더)는 세지 않고 되돌리지도 않는다.

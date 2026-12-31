@@ -574,6 +574,82 @@ TEST(TransactionReversal_KeepsActorsInUse) {
     }
 }
 
+// 자리를 직접 내지 않는 구조 단계다. 만든 객체는 알린다.
+class PlainStep final : public StructuralStep {
+public:
+    PlainStep(ObjectHandle anchor, ObjectHandle created) noexcept
+        : anchor_(anchor), created_{created} {
+    }
+
+    Result<void> CheckApply() const noexcept override {
+        return Result<void>::Success();
+    }
+
+    Result<void> Apply(bool) noexcept override {
+        ++applied;
+        return Result<void>::Success();
+    }
+
+    bool Covers(ObjectHandle) const noexcept override {
+        return false;
+    }
+
+    Result<bool> RemapObjects(const ObjectRemapTable&) noexcept override {
+        return Result<bool>::Success(false);
+    }
+
+    usize BoxCount() const noexcept override {
+        return 1;
+    }
+
+    Span<const ObjectHandle> CreatedObjects() const noexcept override {
+        return created_;
+    }
+
+    void VisitPackageAnchors(PackageAnchorVisitor& visitor) const noexcept override {
+        visitor.Visit(anchor_);
+    }
+
+    uint32 applied = 0;
+
+private:
+    ObjectHandle anchor_{};
+    ObjectHandle created_[1];
+};
+
+// 자리를 내지 않는 단계가 만든 객체도 사용자가 고쳤으면 남긴다.
+TEST(TransactionReversal_DefaultClaimsCoverCreatedObjects) {
+    for (const bool edited : {false, true}) {
+        Fixture fixture;
+        REQUIRE(fixture.Start());
+        ObjectHandle owner;
+        ObjectHandle made;
+        fixture.Place(owner);
+        const ObjectHandle madeRoot = fixture.Place(made);
+        auto plain = UniquePtr<PlainStep>::TryMake(fixture.allocator, owner, madeRoot);
+        REQUIRE(plain);
+        PlainStep* const step = plain.Value().Get();
+        UniquePtr<StructuralStep> recorded = Move(plain.Value());
+        uint64 create = 0;
+        {
+            TransactionScope scope(fixture.History(), "Create");
+            create = fixture.History().OpenId();
+            REQUIRE(fixture.History().RecordStructural(recorded));
+        }
+
+        REQUIRE(!edited || fixture.Hide(madeRoot, false) != 0);
+        const uint64 ids[] = {create};
+        ReversalPlan plan(fixture.allocator);
+        REQUIRE(fixture.History().PlanReversal(ids, {}, plan));
+        REQUIRE(plan.Find(madeRoot, {}) != nullptr);
+        CHECK(plan.Find(madeRoot, {})->created);
+        CHECK(plan.Find(madeRoot, {})->keep ==
+              (edited ? ReversalKeep::EditedLater : ReversalKeep::None));
+        REQUIRE(fixture.Reverse({create}));
+        CHECK(step->applied == (edited ? 0u : 1u));
+    }
+}
+
 // 뒤에 사용자가 지운 객체의 편집은 남는다(되살리지 않는다).
 TEST(TransactionReversal_RemovedLater) {
     Fixture fixture;
