@@ -1,6 +1,6 @@
 """The land under the clouds: heights and layer weights of the valley the assault lifter glides through.
 
-Rivers carve ridges out of rising ground (stream power erosion on a grid that doubles its detail four times), then loose
+Rivers carve ridges out of rising ground (stream power erosion on scattered points, four times twice as many a side), then loose
 soil slides down the steep sides and settles. The same seed gives the same land. Heights are metres above the valley floor.
 
     python valley_land.py [--quick]      # writes Export/Valley/land.npz (--quick: a quarter of the vertices per side)
@@ -49,10 +49,17 @@ def gradient_noise(x, y, seed):
     return (a * (1 - v) + b * v) * 1.5
 
 
+def octave_at(x, y, octave):
+    """x and y of one octave. Every finer octave is turned by another angle: the lattice of the noise would show as straight lines."""
+    turn = 1.13 * octave
+    c, s = np.cos(turn) * 2**octave, np.sin(turn) * 2**octave
+    return x * c - y * s, x * s + y * c
+
+
 def fractal(x, y, octaves, seed):
     total, share = np.zeros_like(x), 1.0
     for octave in range(octaves):
-        total += share * gradient_noise(x * 2**octave, y * 2**octave, seed + octave)
+        total += share * gradient_noise(*octave_at(x, y, octave), seed + octave)
         share *= .5
     return total
 
@@ -60,7 +67,7 @@ def fractal(x, y, octaves, seed):
 def ridged(x, y, octaves, seed):
     total, share, weight, scale = np.zeros_like(x), 1.0, np.ones_like(x), 0.0
     for octave in range(octaves):
-        ridge = (1 - np.abs(gradient_noise(x * 2**octave, y * 2**octave, seed + octave)))**2 * weight
+        ridge = (1 - np.abs(gradient_noise(*octave_at(x, y, octave), seed + octave)))**2 * weight
         total += share * ridge
         scale += share
         weight, share = np.clip(ridge * 1.6, 0, 1), share * .5
@@ -75,14 +82,22 @@ def river(x, y):
         for t in np.linspace(0, 1, 24, endpoint=False):
             points.append(.5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (3 * p1 - p0 - 3 * p2 + p3) * t**3))
     points = np.array([RIVER[0], *points, RIVER[-2], RIVER[-1]]) * (EXTENT, EXTENT, 1)
-    best, width = np.full(x.shape, np.inf), np.zeros(x.shape)
-    for a, b in zip(points[:-1], points[1:]):
-        d = b[:2] - a[:2]
-        t = np.clip(((x - a[0]) * d[0] + (y - a[1]) * d[1]) / (d @ d), 0, 1)
-        far = np.hypot(x - a[0] - t * d[0], y - a[1] - t * d[1])
-        nearer = far < best
-        best = np.where(nearer, far, best)
-        width = np.where(nearer, a[2] + t * (b[2] - a[2]), width)
+    best, width, total = np.full(x.shape, np.inf), np.zeros(x.shape), np.zeros(x.shape)
+
+    def pieces():
+        for a, b in zip(points[:-1], points[1:]):
+            d = b[:2] - a[:2]
+            t = np.clip(((x - a[0]) * d[0] + (y - a[1]) * d[1]) / (d @ d), 0, 1)
+            yield np.hypot(x - a[0] - t * d[0], y - a[1] - t * d[1]), a[2] + t * (b[2] - a[2])
+
+    for far, _ in pieces():
+        np.minimum(best, far, out=best)
+    # The width is a mean of the near pieces: taking the nearest one alone leaves a step in the land inside every bend.
+    for far, half in pieces():
+        weight = np.exp((best - far) / (20 + .12 * best))
+        width += weight * half
+        total += weight
+    width /= total
     return best, width
 
 
@@ -102,26 +117,56 @@ def uplift(x, y):
     return np.clip(rise, 0, 1.4) * smoothstep(.01, .10, edge)
 
 
+def web(size, cell, seed):
+    """Scattered points, one per vertex of the grid and close to it, and the triangles between them. Water that runs along
+    these edges has no favourite directions; on the grid itself it leaves straight ridges along both axes.
+
+    Returns the triangulation and, for every point, where its neighbours start, the neighbours and how far they are."""
+    from scipy.spatial import Delaunay
+    y, x = np.mgrid[0:size, 0:size].astype(float)
+    rng = np.random.default_rng(seed)
+    x[1:-1, 1:-1] += rng.uniform(-.42, .42, (size - 2, size - 2))
+    y[1:-1, 1:-1] += rng.uniform(-.42, .42, (size - 2, size - 2))
+    mesh = Delaunay(np.stack([x.ravel(), y.ravel()], -1))
+    start, other = mesh.vertex_neighbor_vertices
+    if (np.diff(start) == 0).any():
+        raise SystemExit("a point of the land was left out of the triangles")
+    owner = np.repeat(np.arange(size * size), np.diff(start))
+    far = np.hypot(*(mesh.points[owner] - mesh.points[other]).T) * cell
+    return mesh, start.astype(np.int64), other.astype(np.int32), far
+
+
+def to_points(height, mesh):
+    from scipy.ndimage import map_coordinates
+    return map_coordinates(height, mesh.points.T[::-1], order=3, mode="nearest").reshape(height.shape)
+
+
+def to_grid(height, mesh):
+    from scipy.interpolate import LinearNDInterpolator
+    n = height.shape[0]
+    y, x = np.mgrid[0:n, 0:n].astype(float)
+    grid = LinearNDInterpolator(mesh, height.ravel())(x, y)
+    return np.where(np.isnan(grid), height, grid)
+
+
 @njit(cache=True)
-def route(height, cell):
-    """Fills the pits, then returns every vertex after its receiver, the receivers, the step lengths and the drained areas."""
+def route(height, cell, start, near, far):
+    """Fills the pits, then returns every point after its receiver, the receivers, the step lengths and the drained areas."""
     n = height.shape[0]
     count = n * n
     flat = height.copy().reshape(count)
-    dx = np.array((1, -1, 0, 0, 1, -1, 1, -1)); dy = np.array((0, 0, 1, -1, 1, 1, -1, -1))
-    far = np.array((1., 1., 1., 1., 2**.5, 2**.5, 2**.5, 2**.5)) * cell
     seen = np.zeros(count, np.uint8); order = np.empty(count, np.int32); receiver = np.full(count, -1, np.int32)
     length = np.full(count, cell); area = np.full(count, cell * cell)
     heap_key = np.empty(count, np.float64); heap_at = np.empty(count, np.int32); size = 0; made = 0
     for step in range(n):
-        for start in (step, (n - 1) * n + step, step * n, step * n + n - 1):
-            if seen[start]:
+        for edge in (step, (n - 1) * n + step, step * n, step * n + n - 1):
+            if seen[edge]:
                 continue
-            seen[start] = 1
+            seen[edge] = 1
             i = size; size += 1
-            while i > 0 and heap_key[(i - 1) >> 1] > flat[start]:
+            while i > 0 and heap_key[(i - 1) >> 1] > flat[edge]:
                 heap_key[i] = heap_key[(i - 1) >> 1]; heap_at[i] = heap_at[(i - 1) >> 1]; i = (i - 1) >> 1
-            heap_key[i] = flat[start]; heap_at[i] = start
+            heap_key[i] = flat[edge]; heap_at[i] = edge
     while size > 0:
         vertex = heap_at[0]; level = heap_key[0]; size -= 1
         key = heap_key[size]; at = heap_at[size]; i = 0
@@ -136,12 +181,8 @@ def route(height, cell):
             heap_key[i] = heap_key[child]; heap_at[i] = heap_at[child]; i = child
         heap_key[i] = key; heap_at[i] = at
         order[made] = vertex; made += 1
-        x = vertex % n; y = vertex // n
-        for side in range(8):
-            a = x + dx[side]; b = y + dy[side]
-            if a < 0 or b < 0 or a >= n or b >= n:
-                continue
-            other = b * n + a
+        for side in range(start[vertex], start[vertex + 1]):
+            other = near[side]
             if seen[other]:
                 continue
             seen[other] = 1
@@ -157,13 +198,10 @@ def route(height, cell):
             if receiver[vertex] >= 0:
                 continue
             best = 0.0
-            for side in range(8):
-                other = (y + dy[side]) * n + x + dx[side]
-                a, b = min(vertex, other), max(vertex, other)
-                jitter = .6 + .8 * (((a * 73856093) ^ (b * 19349663)) % 1009) / 1009
-                slope = (flat[vertex] - flat[other]) / far[side] * jitter
+            for side in range(start[vertex], start[vertex + 1]):
+                slope = (flat[vertex] - flat[near[side]]) / far[side]
                 if slope > best:
-                    best = slope; receiver[vertex] = other; length[vertex] = far[side]
+                    best = slope; receiver[vertex] = near[side]; length[vertex] = far[side]
     for i in range(count - 1, -1, -1):
         if receiver[order[i]] >= 0:
             area[receiver[order[i]]] += area[order[i]]
@@ -171,10 +209,10 @@ def route(height, cell):
 
 
 @njit(cache=True)
-def carve(height, rise, erode, limit, cell, years, diffusion):
+def carve(height, rise, erode, limit, cell, years, diffusion, start, near, far):
     """One implicit step of uplift against river erosion, with a slope limit and creep."""
     n = height.shape[0]
-    order, receiver, length, area = route(height, cell)
+    order, receiver, length, area = route(height, cell, start, near, far)
     flat = height.reshape(n * n); rise = rise.reshape(n * n); erode = erode.reshape(n * n); limit = limit.reshape(n * n)
     for vertex in order:
         down = receiver[vertex]
@@ -183,42 +221,43 @@ def carve(height, rise, erode, limit, cell, years, diffusion):
         pull = years * erode[vertex] * area[vertex]**.5 / length[vertex]
         value = (flat[vertex] + years * rise[vertex] + pull * flat[down]) / (1 + pull)
         flat[vertex] = min(value, flat[down] + limit[vertex] * length[vertex])
-    height = flat.reshape(n, n)
-    before = height.copy(); rate = min(diffusion * years / (cell * cell), .2)
+    before = flat.copy(); rate = min(4 * diffusion * years / (cell * cell), .8)
     for y in range(1, n - 1):
         for x in range(1, n - 1):
-            height[y, x] += rate * (before[y, x - 1] + before[y, x + 1] + before[y - 1, x] + before[y + 1, x] - 4 * before[y, x])
-    return height
+            vertex = y * n + x; total = 0.0
+            for side in range(start[vertex], start[vertex + 1]):
+                total += before[near[side]]
+            flat[vertex] += rate * (total / (start[vertex + 1] - start[vertex]) - before[vertex])
+    return flat.reshape(n, n)
 
 
 @njit(cache=True)
-def settle(height, cell, steps, breaking, repose):
+def settle(height, steps, breaking, repose, start, near, far):
     """Breaks rock steeper than the angle of repose into soil and slides the soil down. Returns the soil in metres."""
     n = height.shape[0]
-    soil = np.zeros_like(height)
-    dx = np.array((1, -1, 0, 0, 1, -1, 1, -1)); dy = np.array((0, 0, 1, -1, 1, 1, -1, -1))
-    far = np.array((1., 1., 1., 1., 2**.5, 2**.5, 2**.5, 2**.5)) * cell
-    excess = np.zeros(8)
+    rock = height.reshape(n * n); soil = np.zeros(n * n)
+    excess = np.zeros(64)
     for step in range(steps):
-        moved = np.zeros_like(height)
+        moved = np.zeros(n * n)
         for y in range(1, n - 1):
             for x in range(1, n - 1):
-                surface = height[y, x] + soil[y, x]; worst = 0.0; total = 0.0
-                for side in range(8):
-                    drop = surface - height[y + dy[side], x + dx[side]] - soil[y + dy[side], x + dx[side]]
-                    excess[side] = max(drop - repose * far[side], 0.0)
+                vertex = y * n + x; first = start[vertex]; sides = start[vertex + 1] - first
+                surface = rock[vertex] + soil[vertex]; worst = 0.0; total = 0.0
+                for side in range(sides):
+                    other = near[first + side]
+                    excess[side] = max(surface - rock[other] - soil[other] - repose * far[first + side], 0.0)
                     total += excess[side]; worst = max(worst, excess[side])
                 if worst <= 0:
                     continue
                 if step < breaking:
                     broken = min(.055, .016 * worst)
-                    height[y, x] -= broken; soil[y, x] += broken
-                amount = min(soil[y, x], worst * .15)
-                moved[y, x] -= amount
-                for side in range(8):
-                    moved[y + dy[side], x + dx[side]] += amount * excess[side] / total
+                    rock[vertex] -= broken; soil[vertex] += broken
+                amount = min(soil[vertex], worst * .15)
+                moved[vertex] -= amount
+                for side in range(sides):
+                    moved[near[first + side]] += amount * excess[side] / total
         soil = np.maximum(soil + moved, 0)
-    return soil
+    return soil.reshape(n, n)
 
 
 def refine(height, cell, seed):
@@ -253,8 +292,11 @@ def build(levels):
         erode = 16e-6 / (1 + .7 * fractal(x / 420, y / 420, 4, SEED + 80))
         near = 1 - smoothstep(400, 2200, np.subtract(*river(x, y)))
         limit = np.clip(.50 - .14 * near + (.75 - .35 * near) * fractal(x / 260 + 3, y / 260, 5, SEED + 90) + .3 * ridged(x / 90, y / 90, 3, SEED + 95), .26, 1.3)
+        mesh, *edges = web(size, cell, SEED + 150 + level)
+        height = to_points(height, mesh)
         for _ in range(steps):
-            height = carve(height, rise, erode, limit, cell, years, 5e-3)
+            height = carve(height, rise, erode, limit, cell, years, 5e-3, *edges)
+        height = to_grid(height, mesh)
         print(f"level {level}: {size} x {size}, highest {height.max():.0f} m, {time.time() - started:.0f} s", flush=True)
     return height, cell
 
@@ -269,6 +311,7 @@ def dig(height, x, y):
     height = np.minimum(height, np.where(into > 0, bed, np.maximum(bank, bed)))
     dry = WATER + 1.5 + .02 * np.maximum(-into, 0)                             # hollows beside the river stay above the water
     height = np.where((into < 0) & (height < dry), np.maximum(height, np.minimum(dry, bank)), height)
+    height = np.where(into > 0, np.maximum(height, bed - .10 * np.maximum(into, 0)), height)  # no step down right behind the shore
     u, v = x / EXTENT, y / EXTENT
     edge = np.minimum(np.minimum(u, 1 - u), np.minimum(v, 1 - v)) + .02 * fractal(u * 7, v * 7, 3, SEED + 44)
     return height + (np.minimum(height, WATER - 14) - height) * (1 - smoothstep(.004, .03, edge))
@@ -283,10 +326,12 @@ def finish(height, cell):
     slope = np.hypot(*np.gradient(height, cell))
     crags = 15 * (ridged(x / 110 + .4 * fractal(x / 60, y / 60, 2, SEED + 106), y / 110, 4, SEED + 107) - .45) + 3 * fractal(x / 14, y / 14, 2, SEED + 111)
     height = height + smoothstep(.45, 1.1, slope) * crags
-    soil = settle(height, cell, 200, 120, .66)
-    height = height + soil
+    mesh, *edges = web(height.shape[0], cell, SEED + 160)
+    rock = to_points(height, mesh)
+    soil = settle(rock, 200, 120, .66, *edges)
+    height, soil = to_grid(rock + soil, mesh), to_grid(soil, mesh)
     height = dig(height, x, y)
-    _, _, _, area = route(height, cell)
+    _, _, _, area = route(to_points(height, mesh), cell, *edges)
     slope = np.hypot(*np.gradient(height, cell))
     patch, grain = fractal(x / 70, y / 70, 4, SEED + 120), fractal(x / 18, y / 18, 3, SEED + 124)
     broad = fractal(x / 380, y / 380, 3, SEED + 128)
