@@ -1,10 +1,11 @@
+#include "PluginShaderTestSupport.h"
+#include "ShaderEngineFolderTestSupport.h"
 #include "ShaderManagerTestSupport.h"
 
 #include <AssetCooker/CookConfig.h>
 #include <AssetNugget/NuggetFileSystemBackend.h>
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
-#include <Core/FileRead.h>
 #include <Task/WorkerScheduler.h>
 #include <Core/Text/StringBuilder.h>
 #include <ShaderCompiler/ShaderLibraryCookStage.h>
@@ -39,11 +40,6 @@ constexpr ShaderTypeDesc StageBroken = MakeShaderTypeDesc(
     StageBrokenName, StageEntry, "NoSuchEntry", ShaderStagePixel, ShaderTypeOwner::EnginePlugin);
 constexpr ShaderTypeDesc StageProject = MakeShaderTypeDesc(
     StageProjectName, "/Project/Stage.rsf", "PSMain", ShaderStagePixel, ShaderTypeOwner::Project);
-// 시험이 복사하는 형식 정의다(저장소 Engine/Config/ShaderFormats).
-constexpr const char* CopiedFormats[] = {"D3D12_SM6", "D3D11_SM5", "VULKAN_SM5",
-                                         "METAL_SM5", "GLES31_PC", "VULKAN_ANDROID"};
-// 형식 정의 파일 읽기 상한이다.
-constexpr uint64 FormatFileMaxBytes = 1u << 20;
 
 // 고정 등록부 원천이다(Acquire·Release 수를 센다, fail이면 Acquire가 실패한다).
 class FixedRegistrySource final : public ShaderCookRegistrySource {
@@ -190,64 +186,6 @@ private:
     uint32 next_ = 0;
 };
 
-// 디렉터리 하나의 자식 이름 목록이다(EnumerateDirectory 방문자 문맥).
-struct ChildNames {
-    explicit ChildNames(Allocator& allocator) noexcept : files(allocator), directories(allocator) {
-    }
-
-    Array<String> files;
-    Array<String> directories;
-};
-
-bool CollectChild(const platform::DirectoryEntry& entry, void* context) noexcept {
-    auto& names = *static_cast<ChildNames*>(context);
-    String name(TestAllocator());
-    if (!name.TryAssign(StringView(entry.name, entry.nameBytes))) {
-        return false;
-    }
-
-    Array<String>& target =
-        entry.info.type == platform::FileType::Directory ? names.directories : names.files;
-    return static_cast<bool>(target.TryPushBack(Move(name)));
-}
-
-// source 디렉터리 트리를 fixture의 target(상대)으로 복사한다(시험 엔진 폴더의 Shaders — 전처리가
-// /Engine/Public/Platform.rsh를 먼저 넣는다).
-bool CopyTree(const Fixture& fixture, const char* source, const char* target) noexcept {
-    ChildNames names(TestAllocator());
-    if (!platform::PhysicalFileSystem().EnumerateDirectory(source, strlen(source), &CollectChild,
-                                                           &names) ||
-        !fixture.MakeDirectory(target)) {
-        return false;
-    }
-
-    for (const String& file : names.files) {
-        char from[ManagerPathBytes];
-        char to[ManagerPathBytes];
-        snprintf(from, sizeof(from), "%s/%s", source, file.CStr());
-        snprintf(to, sizeof(to), "%s/%s", target, file.CStr());
-        Array<uint8> bytes(TestAllocator());
-        bool existed = false;
-        if (!ReadWholeFile(platform::PhysicalFileSystem(), StringView(from), FormatFileMaxBytes,
-                           bytes, existed) ||
-            !existed || !fixture.WriteBytes(to, bytes.Data(), bytes.Size())) {
-            return false;
-        }
-    }
-
-    for (const String& directory : names.directories) {
-        char from[ManagerPathBytes];
-        char to[ManagerPathBytes];
-        snprintf(from, sizeof(from), "%s/%s", source, directory.CStr());
-        snprintf(to, sizeof(to), "%s/%s", target, directory.CStr());
-        if (!CopyTree(fixture, from, to)) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
 // 프로필에 backend 하나와 형식 목록을 더한다.
 bool AddBackend(TargetProfile& profile, StringView backend,
                 std::initializer_list<StringView> formats) noexcept {
@@ -303,28 +241,7 @@ struct StageCase {
             return false;
         }
 
-        for (const char* id : CopiedFormats) {
-            SHADER_MANAGER_TEST_REQUIRE(CopyFormat(id));
-        }
-
-        char shaders[ManagerPathBytes];
-        SHADER_MANAGER_TEST_REQUIRE(RepositoryShaderDirectory(shaders, sizeof(shaders)));
-        SHADER_MANAGER_TEST_REQUIRE(CopyTree(fixture, shaders, "Engine/Shaders"));
-        // 엔진 소속 외부 셰이더 루트(/ThirdParty — FSR pass가 FidelityFX를 include한다)도
-        // 쿠킹이 mount하므로 같은 상대 경로로 복사한다.
-        for (const shader::EngineThirdPartyShaderDirectory& entry :
-             shader::EngineThirdPartyShaderDirectories) {
-            char source[ManagerPathBytes];
-            char target[ManagerPathBytes];
-            const int sourceBytes =
-                snprintf(source, sizeof(source), "%s/../%s", shaders, entry.directory);
-            const int targetBytes = snprintf(target, sizeof(target), "Engine/%s", entry.directory);
-            SHADER_MANAGER_TEST_REQUIRE(
-                sourceBytes > 0 && static_cast<usize>(sourceBytes) < sizeof(source) &&
-                targetBytes > 0 && static_cast<usize>(targetBytes) < sizeof(target));
-            SHADER_MANAGER_TEST_REQUIRE(CopyTree(fixture, source, target));
-        }
-
+        SHADER_MANAGER_TEST_REQUIRE(CopyEngineShaders(fixture));
         SHADER_MANAGER_TEST_REQUIRE(fixture.MakeDirectory("Staging"));
         SHADER_MANAGER_TEST_REQUIRE(fixture.MakeDirectory("Project"));
         SHADER_MANAGER_TEST_REQUIRE(fixture.Write("Plugin/Stage.rsf", StageSource));
@@ -341,21 +258,7 @@ struct StageCase {
     }
 
     bool CopyFormat(const char* id, StringView suffix = StringView()) noexcept {
-        char source[ManagerPathBytes];
-        char target[ManagerPathBytes];
-        snprintf(source, sizeof(source), "%s/%s.json5", ShaderFormatDirectory, id);
-        snprintf(target, sizeof(target), "Engine/Config/ShaderFormats/%s.json5", id);
-        Array<uint8> bytes(TestAllocator());
-        bool existed = false;
-        if (!ReadWholeFile(platform::PhysicalFileSystem(), StringView(source), FormatFileMaxBytes,
-                           bytes, existed) ||
-            !existed ||
-            !bytes.TryAppend(Span<const uint8>(reinterpret_cast<const uint8*>(suffix.Data()),
-                                               suffix.ByteCount()))) {
-            return false;
-        }
-
-        return fixture.WriteBytes(target, bytes.Data(), bytes.Size());
+        return CopyShaderFormat(fixture, id, suffix);
     }
 
     ShaderLibraryCookStageConfig Config(ShaderCookRegistrySource& source) noexcept {
@@ -430,7 +333,84 @@ bool SameBytes(const Array<uint8>& left, const Array<uint8>& right) noexcept {
     return left.Size() == right.Size() && memcmp(left.Data(), right.Data(), left.Size()) == 0;
 }
 
+ROCKS_SHADER_TYPE_NAME(StagePaintName, "CookStagePaint");
+
+constexpr ShaderTypeDesc StagePaint =
+    MakeShaderTypeDesc(StagePaintName, "/Plugin/Paint/Paint.rsf", "PSMain", ShaderStagePixel,
+                       ShaderTypeOwner::EnginePlugin);
+
 } // namespace
+
+// 켜진 엔진 플러그인의 셰이더 폴더를 등록 없이 쿠킹한다(16.7절): include한 파일이 바뀌면 다시
+// 만들고, 플러그인 폴더의 자리는 키에 들지 않는다. 표에 없거나 기술자를 읽지 못하면 진단이다.
+TEST(ShaderLibraryCookStage_CooksEnginePluginShaders) {
+    using namespace rocks::plugin_shader_test;
+    StageCase test;
+    const char* skip = nullptr;
+    if (!test.Make("cookstageplugin", skip)) {
+        if (skip != nullptr) {
+            printf("[SKIP] ShaderLibraryCookStage_CooksEnginePluginShaders: %s\n", skip);
+        }
+
+        return;
+    }
+
+    REQUIRE(WritePaint(test.fixture, "Editor", PaintRed));
+    ShaderTypeRegistry registry(TestAllocator());
+    const ShaderTypeDesc* const types[] = {&StagePixel, &StagePaint};
+    REQUIRE(registry.Register(types));
+    REQUIRE(registry.Freeze());
+    FixedRegistrySource source(registry);
+    ShaderLibraryCookStageConfig config = test.Config(source);
+    config.modules = PaintModuleTable;
+    ShaderLibraryCookStage stage(config);
+    TargetProfile profile(TestAllocator());
+    REQUIRE(AddBackend(profile, "D3D12", {"D3D12_SM6"}));
+    CookSettings settings(TestAllocator());
+
+    RecordingSink red(test.staging);
+    REQUIRE(stage.Run(test.Request(profile, settings), red));
+    CHECK(red.diagnostics.IsEmpty());
+    REQUIRE(red.produced.Size() == 1);
+    ShaderLibraryView view;
+    REQUIRE(view.Open(red.produced[0].bytes.View()));
+    CHECK(view.EntryCount() == 2);
+
+    // 플러그인의 .rsh가 바뀌면 라이브러리를 다시 만든다. 컴파일은 그것을 읽는 하나만 한다.
+    Array<CookedManifestArtifact> candidates(TestAllocator());
+    REQUIRE(ToCandidates(red, candidates));
+    REQUIRE(WriteShader(test.fixture, "Editor", "Paint", "Paint.rsh", PaintGreen));
+    RecordingSink green(test.staging);
+    REQUIRE(stage.Run(test.Request(profile, settings, candidates.View()), green));
+    REQUIRE(green.produced.Size() == 1 && green.diagnostics.IsEmpty());
+    CHECK(!(green.produced[0].cookKey == red.produced[0].cookKey));
+    CHECK(!SameBytes(green.produced[0].bytes, red.produced[0].bytes));
+    CHECK(green.Stat("cacheHits") == 1);
+
+    // 플러그인 폴더를 다른 자리로 옮겨도 키가 같다.
+    REQUIRE(RemoveGroup(test.fixture, "Editor"));
+    REQUIRE(WritePaint(test.fixture, "Runtime/Tools", PaintGreen));
+    candidates.Clear();
+    REQUIRE(ToCandidates(green, candidates));
+    RecordingSink moved(test.staging);
+    REQUIRE(stage.Run(test.Request(profile, settings, candidates.View()), moved));
+    CHECK(moved.diagnostics.IsEmpty() && moved.produced.IsEmpty());
+    CHECK(moved.Reused("D3D12_SM6") && moved.Stat("cacheHits") == 2);
+
+    // 표에 모듈이 없으면 폴더를 연결하지 않으므로 그 타입의 컴파일이 실패한다.
+    ShaderLibraryCookStage without(test.Config(source));
+    RecordingSink off(test.staging);
+    REQUIRE(without.Run(test.Request(profile, settings), off));
+    CHECK(off.produced.IsEmpty() && off.diagnostics.Size() == 1 &&
+          HasDiagnostic(off, AssetDiagnosticCode::None, ErrorCode::DependencyFailed, 1));
+
+    // 기술자를 읽지 못하면 플러그인 없이 이어 가지 않는다.
+    REQUIRE(test.fixture.Write("Engine/Plugins/Runtime/Broken/Broken.rocksplugin", "{ broken"));
+    RecordingSink broken(test.staging);
+    REQUIRE(stage.Run(test.Request(profile, settings), broken));
+    CHECK(broken.produced.IsEmpty() && broken.diagnostics.Size() == 1 &&
+          HasDiagnostic(broken, AssetDiagnosticCode::None, ErrorCode::DependencyFailed, 0));
+}
 
 TEST(ShaderLibraryCookStage_ProducesReusesAndRekeys) {
     StageCase test;

@@ -110,6 +110,7 @@ internal static class PolicyCommand
             () => new(PolicyChecks.RawLimitLiterals(root)),
             () => new(PolicyChecks.InitializerListDeductions(root)),
             () => new(PolicyChecks.CVarRegistrations(root)),
+            () => new(PolicyChecks.ShaderTypeRegistrations(root)),
             () => new(PolicyChecks.CompileTimeMessages(root)),
             () => new(PolicyChecks.EnglishSourceLiterals(root)),
             () => new(PolicyChecks.EnglishBuildFiles(root)),

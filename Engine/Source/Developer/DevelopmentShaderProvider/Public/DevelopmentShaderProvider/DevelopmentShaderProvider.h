@@ -3,6 +3,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Module/ModuleEntry.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <RenderBase/EngineShaderHost.h>
@@ -50,7 +51,8 @@
 // 빠진 묶음이 있어도 그 진행은 성공이다(오류는 로그와 묶음 결과에 남는다). 묶음 상태는
 // MaterialBundleState로 읽는다.
 //
-// 첫 요청에서 준비한다: 원문 /Engine = <engine>/Shaders와 호스트 원문 디렉터리 mount, 형식 정의
+// 첫 요청에서 준비한다: 원문 /Engine = <engine>/Shaders, 켜진 엔진 플러그인의 셰이더 폴더
+// (/Plugin/<이름> — Docs/Design/ShaderSystem 16.7절), 호스트 원문 디렉터리의 mount, 형식 정의
 // <engine>/Config/ShaderFormats, ShaderCompileWorker(실행 파일 옆, 없으면 같은 출력 뿌리의
 // <도구>-<플랫폼>-shadercompileworker-<구성>/bin), 너겟 캐시, 컴파일 관리자. 준비가 실패하면 그
 // 뒤 요청은 모두 같은 설명으로 실패한다.
@@ -84,6 +86,12 @@ struct DevelopmentShaderProviderOptions {
     // 머티리얼 묶음 표다(null이면 프로세스 표 DevelopmentMaterialBundles() — 시험은 자기 표를
     // 넘긴다). 공급자보다 오래 산다.
     DevelopmentMaterialBundleTable* materialBundles = nullptr;
+    // 이 실행 파일의 모듈 표다(ModuleLoader::Table). 표에 모듈이 든 엔진 플러그인의 셰이더 폴더를
+    // 연결한다. 비면 플러그인을 연결하지 않는다. 행과 이름은 공급자보다 오래 산다.
+    ModuleTable modules{};
+    // 엔진 폴더의 절대 경로(UTF-8, 끝 구분자 없이)다. 비면 FindEngineDirectory다(시험은 복사한 엔진
+    // 폴더를 준다). 공급자보다 오래 산다.
+    StringView engineDirectory{};
     // 셰이더 명령 수를 묻는 표다(null이면 프로세스 표 DevelopmentShaderStatistics()). 공급자보다
     // 오래 산다.
     DevelopmentShaderStatisticsTable* shaderStatistics = nullptr;
