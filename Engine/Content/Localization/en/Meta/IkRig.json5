@@ -80,17 +80,9 @@
       "source": "Position Alpha",
       "context": "rocks::BodyMoverIkSettings::positionAlpha DisplayName"
     },
-    "10eebc50-f9db-7c0b-c35b-a26dbbc76ec7": {
-      "source": "Solver",
-      "context": "Category Solver"
-    },
     "12120699-f49f-1c93-4eb5-3c0a7faa4adc": {
       "source": "Pull Distribution",
       "context": "rocks::LimbIkOptions::pullDistribution DisplayName"
-    },
-    "131983ba-7929-71e7-610a-d7ed2ab8bee0": {
-      "source": "Full Body",
-      "context": "Category Full Body"
     },
     "133ce0c0-d605-0ac3-d69c-0614d53ffc6d": {
       "source": "Bone",
@@ -320,10 +312,6 @@
       "source": "Root Bone",
       "context": "rocks::FullBodyIkSettings::rootBone DisplayName"
     },
-    "6d83f7fc-2d5e-5f1e-3c6b-4e071f2f1332": {
-      "source": "Chain",
-      "context": "Category Chain"
-    },
     "6de165fa-230f-d819-9bbc-3e9986990189": {
       "source": "Pin to Input",
       "context": "rocks::FullBodyIkRootBehavior::PinToInput DisplayName"
@@ -395,10 +383,6 @@
     "92d56458-95aa-dc0a-1e2a-227f31c1c64e": {
       "source": "Maximum",
       "context": "rocks::FullBodyIkLimit::maximum DisplayName"
-    },
-    "938f2004-bf43-e1c0-21bf-8530688bc03d": {
-      "source": "Limit",
-      "context": "Category Limit"
     },
     "94b7394a-5f6f-b6ba-db15-d80f7fbc14e3": {
       "source": "Body Mover Ik Settings",
@@ -479,10 +463,6 @@
     "bd1055dd-3860-a6ad-33b9-4f14c15533bd": {
       "source": "Name",
       "context": "rocks::IkRigGoal::name DisplayName"
-    },
-    "c1106c28-6659-e522-fb19-9d9f0fcb9417": {
-      "source": "Pole",
-      "context": "Category Pole"
     },
     "c3de68b2-718b-ab24-6904-74d18b9f2961": {
       "source": "Reach Precision",
