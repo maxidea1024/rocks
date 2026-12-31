@@ -12,8 +12,6 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
-#include <Foliage/FoliageTypeActor.generated.h>
-#include <Foliage/FoliageTypeActor.h>
 
 namespace rocks {
 
@@ -42,6 +40,15 @@ Result<void> FoliagePieceChecks::Follow(const SharedPtr<FoliagePieceRow>& row) n
             if (auto added = checks_.TryPushBack(Check{.type = type}); !added) {
                 return added;
             }
+        }
+    }
+
+    // Run이 돌지 않는 동안에도 늘지 않게 사라진 줄의 자리를 쓴다. RefreshRows가 도는 중일 수 있어
+    // 자리를 빼지는 않는다.
+    for (WeakPtr<FoliagePieceRow>& each : rows_) {
+        if (!each.Lock()) {
+            each = WeakPtr<FoliagePieceRow>(row);
+            return Result<void>::Success();
         }
     }
 
@@ -116,18 +123,9 @@ void FoliagePieceChecks::CheckOne(const Editors& editors, usize index) noexcept 
                      check.type, ErrorCodeName(isStale.Error()));
     }
 
-    usize pieceCount = 0;
-    (void)WithOpenFoliageType<FoliageTypeActor>(source.Value(),
-                                                [&pieceCount](const FoliageTypeActor& type) {
-                                                    pieceCount = type.pieces.Size();
-                                                    return Result<void>::Success();
-                                                });
     const bool now = isStale && isStale.Value();
-    const bool isChanged =
-        now != check.isStale || (check.pieceCount && *check.pieceCount != pieceCount);
-    check.isStale = now;
-    check.pieceCount = pieceCount;
-    if (isChanged) {
+    if (now != check.isStale) {
+        check.isStale = now;
         RefreshRows(check.type);
     }
 }

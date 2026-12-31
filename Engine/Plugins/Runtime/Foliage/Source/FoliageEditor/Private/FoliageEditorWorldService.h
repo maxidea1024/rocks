@@ -65,7 +65,7 @@ public:
     // 달고, 끝날 때 빈 것을 준다.
     void SetPackagesListener(Delegate<void(Span<const AssetId>)>&& listener) noexcept;
 
-    // 열린 편집 World가 있어 액터 타입의 메시를 다시 뽑을 수 있는지다.
+    // 열린 편집 World가 있어 액터 타입의 메시를 다시 뽑을 수 있는지다. Tryout 동안은 거짓이다.
     bool CanUpdatePieces() const noexcept;
     // types 가운데 클래스의 지금 메시와 다른 것을 되돌리기 하나로 고친다(UpdateFoliagePieces).
     // 고친 수를 준다. 오류: CanUpdatePieces가 거짓이면 NotReady, 타입을 열지 못함,
@@ -91,6 +91,7 @@ private:
     static void Ended(void* context, World& world) noexcept;
     static void PackagesChanged(void* context, World& world, Span<const AssetId> packages) noexcept;
     static void Tick(void* context, World& world) noexcept;
+    static void Suspended(void* context, World& world) noexcept;
 
     FoliageEditorWorld* FindMutable(const World& world) noexcept;
     // 에셋 편집의 기록부다. 없으면 null이다.
@@ -105,6 +106,8 @@ private:
     Array<FoliageEditorWorld> worlds_{FoliageAllocator()};
     // 첫 World에서 본다.
     FoliagePieceChecks pieces_;
+    // Tryout 중이라 Tick이 오지 않는다.
+    bool isSuspended_ = false;
 };
 
 } // namespace rocks

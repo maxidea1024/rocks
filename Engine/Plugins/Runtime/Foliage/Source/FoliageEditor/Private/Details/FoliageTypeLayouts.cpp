@@ -52,10 +52,16 @@ constexpr TextLiteral PieceCountText = Loc(
 constexpr TextLiteral UpdatePiecesText = Loc("Foliage.Details.UpdatePieces", "Update");
 constexpr TextLiteral UpdatePiecesToolTip =
     Loc("Foliage.Details.UpdatePiecesToolTip",
-        "Takes the static meshes from the actor class again. This needs an open level.");
+        "Takes the static meshes from the actor class again. This needs an open level and does not "
+        "work during Tryout.");
 constexpr TextLiteral StalePiecesText =
     Loc("Foliage.Details.StalePieces",
         "The actor class has different static meshes now. Update to draw them.");
+
+// 액터 타입인지다.
+bool IsActorType(ObjectRegistry& registry, const ObjectHandle& object) noexcept {
+    return registry.Resolve<FoliageTypeActor>(registry.OwnerAccess(), object).IsOk();
+}
 
 // object가 메시만 그리는 액터 타입이면 적힌 메시의 수다.
 Optional<usize> CountPieces(ObjectRegistry& registry, const ObjectHandle& object) noexcept {
@@ -65,15 +71,22 @@ Optional<usize> CountPieces(ObjectRegistry& registry, const ObjectHandle& object
                                                   : Optional<usize>();
 }
 
-// 줄의 대상 가운데 메시만 그리는 것이 있는지다.
-bool HasPieceTypes(const FoliagePieceRow& row) noexcept {
-    for (const ObjectHandle& object : row.objects) {
-        if (CountPieces(*row.registry, object)) {
-            return true;
-        }
+// 줄의 대상 가운데 메시만 그리는 것이 있는지다. 보기가 값을 읽을 때마다 부르므로, 메시의 수가 줄을
+// 지은 때와 다르면 다시 짓게 한다. 레벨이 없거나 Tryout 중이어도 맞는다.
+bool ShowsPieces(const FoliagePieceRow& row) noexcept {
+    bool isShown = false;
+    bool isChanged = false;
+    for (usize index = 0; index < row.objects.Size(); ++index) {
+        const Optional<usize> pieces = CountPieces(*row.registry, row.objects[index]);
+        isShown = isShown || pieces.HasValue();
+        isChanged = isChanged || !(pieces == row.pieces[index]);
     }
 
-    return false;
+    if (isChanged) {
+        row.refresh.Request();
+    }
+
+    return isShown;
 }
 
 void UpdatePieces(const FoliagePieceRow& row) noexcept {
@@ -95,10 +108,15 @@ Result<SharedPtr<ui::Element>> MakePiecesCell(Allocator& allocator,
                                               const SharedPtr<FoliagePieceRow>& row) noexcept {
     const editor::InspectorRowUi& ui = row->ui;
     using Out = Result<SharedPtr<ui::Element>>;
+    usize pieceCount = 0;
+    for (const Optional<usize>& pieces : row->pieces) {
+        pieceCount += pieces.ValueOr(0);
+    }
+
     auto stack = SharedPtr<ui::HorizontalStack>::TryMake(allocator, allocator);
     auto count = ui::MakePlainLabel(
-        allocator, ui.shaper,
-        PieceCountText.Format({{"Count", static_cast<int64>(row->pieceCount)}}), ui.fontSize);
+        allocator, ui.shaper, PieceCountText.Format({{"Count", static_cast<int64>(pieceCount)}}),
+        ui.fontSize);
     auto button = SharedPtr<ui::ActionButton>::TryMake(allocator, allocator, ui.shaper);
     if (!stack || !count || !button) {
         return Out::Failure(!stack ? stack.Error() : !count ? count.Error() : button.Error());
@@ -201,12 +219,11 @@ Result<void> FoliageTypeLayouts::LayoutActorType(editor::InspectorLayoutBuilder&
     state.refresh = layout.RefreshRequest();
     auto kept = state.objects.TryAppend(layout.Targets());
     for (const ObjectHandle& target : layout.Targets()) {
-        const Optional<usize> pieces = CountPieces(layout.Registry(), target);
+        kept = kept ? state.pieces.TryPushBack(CountPieces(layout.Registry(), target)) : Move(kept);
         const auto package = layout.Registry().GetOutermost(layout.Access(), target);
         const EditorPackageInfo* const info =
             package ? packages.FindByPackage(package.Value()) : nullptr;
-        if (kept && pieces && info != nullptr) {
-            state.pieceCount += *pieces;
+        if (kept && info != nullptr && IsActorType(layout.Registry(), target)) {
             kept = state.types.TryPushBack(info->id);
         }
     }
@@ -238,7 +255,7 @@ Result<void> FoliageTypeLayouts::LayoutActorType(editor::InspectorLayoutBuilder&
         [row = row.Value()](Allocator& cells) noexcept { return MakePiecesCell(cells, row); });
     // 값이 바뀔 때마다 보기가 다시 묻는다.
     pieces.visible = Delegate<bool()>::CreateLambda(
-        [row = row.Value()]() noexcept { return HasPieceTypes(*row); });
+        [row = row.Value()]() noexcept { return ShowsPieces(*row); });
     return layout.AddCustomRow(PiecesCategory, Move(pieces));
 }
 

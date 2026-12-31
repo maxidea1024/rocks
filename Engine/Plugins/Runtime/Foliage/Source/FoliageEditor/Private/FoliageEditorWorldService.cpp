@@ -35,6 +35,7 @@ FoliageEditorWorldService::Register(editor::EditorWorldServices& services,
                          .ended = &FoliageEditorWorldService::Ended,
                          .packagesChanged = &FoliageEditorWorldService::PackagesChanged,
                          .tick = &FoliageEditorWorldService::Tick,
+                         .suspended = &FoliageEditorWorldService::Suspended,
                          .context = this,
                          .lease = Move(lease)});
 }
@@ -63,6 +64,7 @@ Result<void> FoliageEditorWorldService::Open(World& world,
 
     auto opened =
         worlds_.TryPushBack(FoliageEditorWorld{&world, &history, Move(selection.Value())});
+    isSuspended_ = false;
     pieces_.Reset();
     return opened;
 }
@@ -99,7 +101,8 @@ editor::TransactionHistory* FoliageEditorWorldService::AssetHistory() const noex
 }
 
 bool FoliageEditorWorldService::CanUpdatePieces() const noexcept {
-    return !worlds_.IsEmpty() && services_->AssetPackages() != nullptr && AssetHistory() != nullptr;
+    return !worlds_.IsEmpty() && !isSuspended_ && services_->AssetPackages() != nullptr &&
+           AssetHistory() != nullptr;
 }
 
 Result<usize> FoliageEditorWorldService::UpdatePieces(Span<const AssetId> types) noexcept {
@@ -176,6 +179,12 @@ void FoliageEditorWorldService::Tick(void* context, World& world) noexcept {
         return;
     }
 
+    if (service.isSuspended_) {
+        // 단추를 다시 켠다.
+        service.isSuspended_ = false;
+        service.pieces_.Reset();
+    }
+
     editor::TransactionHistory* const assetHistory = service.AssetHistory();
     state->updates.Run({.world = world,
                         .levelHistory = *state->history,
@@ -189,6 +198,14 @@ void FoliageEditorWorldService::Tick(void* context, World& world) noexcept {
                              .assetHistory = assetHistory,
                              .scripts = FoliageScriptProgram::Of(world)});
     }
+}
+
+void FoliageEditorWorldService::Suspended(void* context, World& world) noexcept {
+    (void)world;
+    // Tryout 동안에는 견주지 못한다. 낡은 경고를 남기지 않고 단추를 끈다.
+    auto& service = *static_cast<FoliageEditorWorldService*>(context);
+    service.isSuspended_ = true;
+    service.pieces_.Reset();
 }
 
 } // namespace rocks

@@ -79,11 +79,11 @@ struct AssetWindowScene : DetailsScene {
         return isShown;
     }
 
-    // 짝이 맞지 않는 메시 하나를 Bush에 적는다. 상자에는 메시가 없다.
-    bool AddWrongPiece() noexcept {
+    // 짝이 맞지 않는 메시 하나를 type에 적는다. 상자에는 메시가 없다.
+    bool AddWrongPiece(const AssetId& type = FixedId(BushAsset)) noexcept {
         ObjectRegistry& assets = level.base.session.Packages().Registry();
-        return EditBush([&](FoliageTypeActor& type) noexcept {
-            CHECK(assets.AddElement(assets.OwnerAccess(), Bush(), type.pieces));
+        return EditActorType(type, [&](FoliageTypeActor& value) noexcept {
+            CHECK(assets.AddElement(assets.OwnerAccess(), OpenedAsset(type), value.pieces));
         });
     }
 
@@ -255,7 +255,36 @@ TEST(FoliageEditor_PiecesRowUpdatesSeveralTypes) {
     CHECK(!PiecesRow(*scene.Details().Inspector()).IsShown());
 }
 
-// 열린 레벨이 없으면 다른지 알 수 없어 경고가 없고 단추가 꺼진다. 다시 열면 본다.
+// 줄이 이미 보일 때 새로 켠 타입도 줄에 들고, 끈 타입은 빠진다.
+TEST(FoliageEditor_PiecesRowFollowsEveryChosenType) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    AssetWindowScene scene(env);
+    REQUIRE(scene.Start());
+    const AssetId oak = scene.AddType(OakPath);
+    REQUIRE(scene.DrawMeshesOnly() && scene.OpenWindow(Span<const AssetId>({Bush, oak})));
+    PiecesRow one(*scene.window);
+    CHECK(one.IsShown() && !one.HasWarning() && one.Says("0 static meshes"));
+
+    const auto setMeshOnly = [&scene, &oak](bool isOn) noexcept {
+        return scene.EditActorType(
+            oak, [isOn](FoliageTypeActor& type) noexcept { type.staticMeshOnly = isOn; });
+    };
+    REQUIRE(setMeshOnly(true) && scene.UpdateWindow());
+    REQUIRE(scene.AddWrongPiece(oak) && scene.UpdateWindow());
+    PiecesRow both(*scene.window);
+    CHECK(both.HasWarning() && both.Says("1 static mesh"));
+    REQUIRE(both.PressUpdate() && scene.UpdateWindow());
+    CHECK(PiecesRow(*scene.window).Says("0 static meshes"));
+
+    REQUIRE(scene.AddWrongPiece(oak) && scene.UpdateWindow());
+    REQUIRE(setMeshOnly(false) && scene.UpdateWindow());
+    PiecesRow left(*scene.window);
+    CHECK(left.IsShown() && !left.HasWarning() && left.Says("0 static meshes"));
+}
+
+// 열린 레벨이 없거나 Tryout 중이면 다른지 알 수 없어 경고가 없고 단추가 꺼진다. 메시의 수는
+// 그동안에도 맞는다. 다시 열거나 Tryout이 끝나면 본다.
 TEST(FoliageEditor_PiecesRowNeedsALevel) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -268,11 +297,28 @@ TEST(FoliageEditor_PiecesRowNeedsALevel) {
     PiecesRow closed(*scene.window);
     CHECK(closed.IsShown() && !closed.HasWarning() && !closed.item.enabled);
     CHECK(scene.service.UpdatePieces(Span<const AssetId>(&Bush, 1)).Error() == ErrorCode::NotReady);
+    const auto says = [&scene](StringView text) noexcept {
+        // 첫 번째가 달라진 수를 읽고 두 번째가 줄을 다시 짓는다.
+        scene.window->FlushPending();
+        scene.window->FlushPending();
+        return PiecesRow(*scene.window).Says(text);
+    };
+    CHECK(says("1 static mesh") && scene.assetEditing->History().Undo());
+    CHECK(says("0 static meshes") && scene.assetEditing->History().Redo());
 
     REQUIRE(scene.level.levels->Open(FixedId(editor_level_session_test::MainLevelId)));
     REQUIRE(scene.UpdateWindow());
     PiecesRow opened(*scene.window);
     CHECK(opened.HasWarning() && opened.item.enabled);
+
+    scene.worldServices.Suspend();
+    scene.window->FlushPending();
+    PiecesRow trying(*scene.window);
+    CHECK(trying.IsShown() && !trying.HasWarning() && !trying.item.enabled);
+    CHECK(scene.service.UpdatePieces(Span<const AssetId>(&Bush, 1)).Error() == ErrorCode::NotReady);
+    REQUIRE(scene.UpdateWindow());
+    PiecesRow resumed(*scene.window);
+    CHECK(resumed.HasWarning() && resumed.item.enabled);
 }
 
 // 등록을 놓은 뒤에 남은 줄은 아무 일도 하지 않는다.

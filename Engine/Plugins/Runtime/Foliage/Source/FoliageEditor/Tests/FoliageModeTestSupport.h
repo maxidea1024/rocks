@@ -150,8 +150,14 @@ struct ModeScene {
     // 상자 타입을 사용자처럼 되돌리기 하나로 고친다.
     template <class Edit>
     bool EditBush(Edit&& edit) noexcept {
+        return EditActorType(FixedId(BushAsset), Forward<Edit>(edit));
+    }
+
+    // 액터 타입 하나를 그렇게 고친다. 열려 있어야 한다.
+    template <class Edit>
+    bool EditActorType(const AssetId& type, Edit&& edit) noexcept {
         EditorPackageSet& packages = level.base.session.Packages();
-        const ObjectHandle asset = Bush();
+        const ObjectHandle asset = OpenedAsset(type);
         const auto write = [&]() noexcept -> Result<void> {
             auto writable =
                 packages.Registry().ResolveForWrite<FoliageTypeActor>(packages.Access(), asset);
@@ -159,14 +165,14 @@ struct ModeScene {
                 return Result<void>::Failure(writable.Error());
             }
 
-            auto type = writable.Value().Get();
-            if (type) {
-                edit(*type.Value());
+            auto value = writable.Value().Get();
+            if (value) {
+                edit(*value.Value());
             }
 
-            return type ? Result<void>::Success() : Result<void>::Failure(type.Error());
+            return value ? Result<void>::Success() : Result<void>::Failure(value.Error());
         };
-        return editor::EditRecorded(assetEditing->History(), packages, "Edit Bush",
+        return editor::EditRecorded(assetEditing->History(), packages, "Edit Foliage Type",
                                     Span<const ObjectHandle>(&asset, 1),
                                     editor::RecordedWrite::CreateLambda(write))
             .IsOk();
@@ -174,8 +180,13 @@ struct ModeScene {
 
     // 상자 타입의 편집하는 판이다.
     ObjectHandle Bush() noexcept {
+        return OpenedAsset(FixedId(BushAsset));
+    }
+
+    // 열린 에셋의 편집하는 판이다.
+    ObjectHandle OpenedAsset(const AssetId& id) noexcept {
         EditorPackageSet& packages = level.base.session.Packages();
-        const EditorPackageInfo* const info = packages.Find(FixedId(BushAsset));
+        const EditorPackageInfo* const info = packages.Find(id);
         auto asset = info != nullptr ? packages.Registry().FindChild(packages.Access(),
                                                                      info->package, StringView())
                                      : Result<ObjectHandle>::Failure(ErrorCode::NotFound);
