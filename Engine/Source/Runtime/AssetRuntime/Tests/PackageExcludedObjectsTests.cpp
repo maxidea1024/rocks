@@ -261,11 +261,29 @@ TEST(AssetPackage_ExcludedObjectsValidation) {
     const ObjectHandle mixed[] = {scene.gone, scene.keptTargetAsset};
     CHECK(WriteWith(env, package, CookedExcluding(mixed)).error == ErrorCode::InvalidArgument);
 
-    auto loose = registry.NewObject<ComboPart>(
-        registry.OwnerAccess(), GeneratedType<ComboPart>::Id(), ObjectHandle{}, "Loose");
-    REQUIRE(loose);
-    const ObjectHandle unpackaged[] = {loose.Value().Handle()};
-    CHECK(WriteWith(env, package, CookedExcluding(unpackaged)).error == ErrorCode::InvalidArgument);
+    {
+        // 패키지 밖 객체: 패키지 정책 Registry에서는 Outer 없는 객체를 패키지 타입으로만 만들 수
+        // 있으므로 정책 없는 Registry에서 만든다(PackageWriterTests의 UnpackagedReference와 같다).
+        RegistryOptions options;
+        options.names = &env.names;
+        auto plain = UniquePtr<ObjectRegistry>::TryMake(env.allocator, env.allocator, env.types,
+                                                        ContextId{0x4153534554ull, 10}, options);
+        REQUIRE(plain);
+        ObjectRegistry& free = *plain.Value();
+        auto freePackage =
+            NewPackage(free, free.OwnerAccess(), FixedId(0xE13), PackageKind::Cooked);
+        REQUIRE(freePackage);
+        const ObjectHandle freeAsset =
+            Make<TestAsset>(free, TestAssetType(), freePackage.Value().Handle(), "");
+        auto loose =
+            free.NewObject<TestAsset>(free.OwnerAccess(), TestAssetType(), ObjectHandle{}, "Loose");
+        REQUIRE(!freeAsset.IsNull() && loose);
+        const ObjectHandle unpackaged[] = {loose.Value().Handle()};
+        MemoryPackageSink sink(env.allocator);
+        CHECK(WritePackage(env.allocator, free, free.OwnerAccess(), freePackage.Value().Handle(),
+                           CookedExcluding(unpackaged), sink)
+                  .Error() == ErrorCode::InvalidArgument);
+    }
 
     Array<AssetId> ids(env.allocator);
     CHECK(CollectPackageHardDependencies(env.allocator, registry, registry.OwnerAccess(), package,
