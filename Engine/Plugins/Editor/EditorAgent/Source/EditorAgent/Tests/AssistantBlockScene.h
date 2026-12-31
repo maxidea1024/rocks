@@ -58,6 +58,26 @@ private:
     Allocator& allocator_;
 };
 
+// 접히지 않은 요소 가운데 이 글이 있는지다.
+inline bool ShowsText(const ui::Element& root, StringView text) noexcept {
+    if (root.GetVisibility() == ui::Visibility::Collapsed) {
+        return false;
+    }
+
+    if (const auto* const label = ui::ElementCast<ui::TextLabel>(&root);
+        label != nullptr && label->GetText() == text) {
+        return true;
+    }
+
+    for (usize index = 0; index < root.ChildCount(); ++index) {
+        if (ShowsText(*root.ChildAt(index), text)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 // 창 대신 요소의 단추를 받는다. 시험이 쓰는 것만 한다.
 class FakeActions : public editor::AssistantActions {
 public:

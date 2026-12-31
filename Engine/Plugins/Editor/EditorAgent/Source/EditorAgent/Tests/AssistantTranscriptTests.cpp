@@ -127,6 +127,7 @@ struct TranscriptScene {
 } // namespace assistant_transcript_tests_file
 
 using namespace assistant_transcript_tests_file;
+using assistant_test::ShowsText;
 
 // 대화가 길어도 화면에 보이는 것만 만들고, 훑어본 뒤에도 정한 수만 남긴다.
 TEST(AssistantTranscript_BuildsOnlyWhatIsShown) {
@@ -394,6 +395,22 @@ TEST(AssistantTranscript_GivesFocusBackWhenABlockLeaves) {
     // 다른 곳으로 가면 다시 초점을 받지 않는다. 빈 곳을 누르면 입력 칸이 받아야 하기 때문이다.
     REQUIRE(scene.app.SetFocus(0, SharedPtr<ui::Element>()));
     CHECK(!focus->SupportsKeyboardFocus());
+}
+
+// 에디터와의 연결은 대화의 내용이 아니다. 대화가 그대로여도 연결이 달라지면 알림 카드가 바뀐다.
+TEST(AssistantTranscript_FollowsTheEditorLink) {
+    TranscriptScene scene;
+    REQUIRE(TranscriptScene::Talk(scene.chat, 1));
+    scene.chat.chat.Report(AgentChatFault::NoEditor, {});
+    scene.Draw();
+    CHECK(ShowsText(*scene.transcript, "Reconnect"));
+    scene.blocks.actions.link = AgentChatEditorLink::Connecting;
+    scene.Draw();
+    CHECK(ShowsText(*scene.transcript, "Connecting…"));
+    CHECK(!ShowsText(*scene.transcript, "Reconnect"));
+    scene.blocks.actions.link = AgentChatEditorLink::Connected;
+    scene.Draw();
+    CHECK(ShowsText(*scene.transcript, "Connected"));
 }
 
 } // namespace rocks::editor

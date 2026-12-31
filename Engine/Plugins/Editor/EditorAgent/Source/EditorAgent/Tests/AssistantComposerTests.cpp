@@ -3,6 +3,7 @@
 #include "../Private/AssistantComposerBar.h"
 #include "../Private/AssistantInput.h"
 #include "../Private/AssistantStyle.h"
+#include "../Private/AssistantWaitingList.h"
 #include "AgentChatScene.h"
 #include "AssistantBlockScene.h"
 
@@ -108,6 +109,7 @@ struct ComposerScene {
 } // namespace assistant_composer_tests_file
 
 using namespace assistant_composer_tests_file;
+using assistant_test::ShowsText;
 
 // 이름을 뺀 줄에서 아이콘의 가운데는 상자의 왼쪽 끝에서 27, 62, 116, 170이다(UE 26, 62, 115.5,
 // 169).
@@ -169,6 +171,30 @@ TEST(AssistantComposer_AlignsTheTextWithTheFirstIcon) {
     CHECK(ComposerScene::Left(*input) == 20 && input->GetGeometry().size.x == 360);
     CHECK(ComposerScene::Left(*bar) == 20 - AssistantComposerBar::TextInset);
     CHECK(ComposerScene::Left(*bar) + bar->GetGeometry().size.x == 388);
+}
+
+// 기다리는 말의 목록은 언제 가는지를 말한다: 이 차례가 끝나면, 다른 대화가 끝나면(이 대화는 쉬는데
+// 자리가 없음), 멈췄으므로 사용자가 보낼 때. 단추는 마지막 것에만 있다.
+TEST(AssistantWaitingList_TellsWhenItIsSent) {
+    ComposerScene scene;
+    REQUIRE(scene.Build());
+    auto list = scene.scene.parts.Make<AssistantWaitingList>(scene.scene.parts, scene.actions);
+    REQUIRE(list && list->Build() && list->Refresh(&scene.chat.chat, false));
+    CHECK(list->GetVisibility() == ui::Visibility::Collapsed);
+
+    REQUIRE(scene.chat.chat.Enqueue("later", Array<AgentChatAttachment>(scene.scene.allocator)));
+    REQUIRE(list->Refresh(&scene.chat.chat, false));
+    CHECK(list->GetVisibility() == ui::Visibility::Visible);
+    CHECK(ShowsText(*list, "later") && ShowsText(*list, "Sent when the agent is done"));
+    CHECK(!ShowsText(*list, "Send now"));
+
+    REQUIRE(scene.chat.FinishTurn() && !scene.chat.chat.IsWorking());
+    REQUIRE(list->Refresh(&scene.chat.chat, false));
+    CHECK(ShowsText(*list, "Sent when another chat is done") && !ShowsText(*list, "Send now"));
+
+    REQUIRE(list->Refresh(&scene.chat.chat, true));
+    CHECK(ShowsText(*list, "Not sent because the agent stopped"));
+    CHECK(ShowsText(*list, "Send now"));
 }
 
 } // namespace rocks::editor
