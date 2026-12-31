@@ -15,7 +15,7 @@ Usage: Setup.bat [-Check] [-Yes] [-WithIde] [-Android] [-ToolchainRoot <director
   -WithIde        Also check and install the Visual Studio IDE with the components in .vsconfig.
   -Android        Also check and install the pinned Android NDK.
   -ToolchainRoot  Where LLVM, clang-format and ISPC are unpacked (default %LOCALAPPDATA%\Rocks\toolchains).
-  -Skip           Leave out the named steps (for example 'FXC SDK' on machines that never run shader tests; CI uses it).
+  -Skip           Leave out the named steps (for example 'clang-format' on machines that only build).
   -SelfTest       Run the unit checks of this script and exit.
 #>
 [CmdletBinding()]
@@ -36,13 +36,11 @@ $BuildCommand = 'dotnet msbuild Rocks.proj -t:Test -p:Configuration=Debug -p:Roc
 # Registry location of the user environment (HKCU). Self tests pass a scratch subkey instead.
 $UserEnvironmentKey = 'Environment'
 
-# Components the build needs, installed as Build Tools for Visual Studio when no Visual Studio exists. SDK 10.0.22621 carries the pinned
-# FXC (d3dcompiler_47.dll, Engine/Source/ThirdParty/D3DCompiler/ThirdParty.json) that shader tests bootstrap. The IDE components (Clang
+# Components the build needs, installed as Build Tools for Visual Studio when no Visual Studio exists. The IDE components (Clang
 # IntelliSense) are in .vsconfig, which -WithIde installs and Visual Studio reads when it opens the repository.
 $VsToolsComponent = 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64'
 $WindowsSdkComponent = 'Microsoft.VisualStudio.Component.Windows11SDK.26100'
-$FxcSdkComponent = 'Microsoft.VisualStudio.Component.Windows11SDK.22621'
-$VcComponents = @($VsToolsComponent, $WindowsSdkComponent, $FxcSdkComponent)
+$VcComponents = @($VsToolsComponent, $WindowsSdkComponent)
 $BuildToolsComponents = @('Microsoft.VisualStudio.Workload.VCTools') + $VcComponents
 
 # Shown when an automatic install cannot run or fails without a more specific next step.
@@ -440,28 +438,6 @@ function Get-RocksBuildToolsStatus {
     return New-RocksStatus $true "$name, MSVC $(Split-Path -Leaf $tools), Windows SDK $($sdk[0].Name)"
 }
 
-# The pinned FXC source file (Engine/Source/ThirdParty/D3DCompiler/ThirdParty.json), as a full path in the Windows SDK.
-function Get-RocksFxcSource {
-    $manifest = Get-Content -LiteralPath (Join-Path $RocksRoot 'Engine/Source/ThirdParty/D3DCompiler/ThirdParty.json') -Raw | ConvertFrom-Json
-    $file = @($manifest.hosts.'windows-x64'.files)[0]
-    $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10'
-    return [pscustomobject]@{ Path = (Join-Path $kits ($file.sdkPath -replace '/', '\')); Sdk = $manifest.sdk.version }
-}
-
-# Windows SDK 10.0.22621 for the pinned FXC. Only shader tests need it (bootstrap copies the file); the build itself does not.
-function Get-RocksFxcSdkStatus {
-    $install = {
-        param($d)
-        $target = Get-RocksVsInstance
-        if (-not $target) { $target = Get-RocksVsAnyInstance }
-        if ($target) { Install-RocksVsModify $target.installationPath (ConvertTo-RocksVsAdd @($FxcSdkComponent)); return }
-        Install-RocksBuildTools
-    }
-    $fxc = Get-RocksFxcSource
-    if (-not (Test-Path -LiteralPath $fxc.Path -PathType Leaf)) { return New-RocksStatus $false "Windows SDK $($fxc.Sdk) not found ($($fxc.Path))" $install }
-    return New-RocksStatus $true "Windows SDK $($fxc.Sdk) ($(Split-Path -Leaf $fxc.Path))"
-}
-
 # Visual Studio IDE for editing (-WithIde): Community or a higher edition with the components in .vsconfig (Clang IntelliSense and the C++
 # tools). The step runs before the build tools step so a new IDE also provides the build tools.
 function Get-RocksVsIdeStatus {
@@ -778,8 +754,6 @@ function Invoke-RocksSelfTest {
     Assert-Rocks (@($VcComponents | Where-Object { $ide -notcontains $_ }).Count -eq 0) 'vs: .vsconfig has every build component (an IDE install also builds)'
     Assert-Rocks ($ide -contains 'Microsoft.VisualStudio.Component.VC.Llvm.Clang' -and $ide -contains 'Microsoft.VisualStudio.Component.VC.Llvm.ClangToolset') 'vs: .vsconfig has the Clang IDE components'
     Assert-Rocks ((Get-RocksVsRange) -match '^\[\d+\.\d+,\)$') 'vs: version range from Build/Toolchain.json'
-    $fxc = Get-RocksFxcSource
-    Assert-Rocks ($fxc.Path -like "*\bin\$($fxc.Sdk)\x64\d3dcompiler_47.dll" -and $FxcSdkComponent -like "*SDK.$((($fxc.Sdk) -split '\.')[2])") 'fxc: pinned file is the versioned copy of the SDK the wizard installs'
     Assert-Rocks ((Get-RocksToolsetVersion 'C:\x\14.52.37025') -eq [version] '14.52.37025' -and $null -eq (Get-RocksToolsetVersion 'C:\x\latest')) 'vs: toolset directory version'
 
     Assert-Rocks ((Join-RocksPathFront 'C:\a;C:\b' 'C:\llvm\bin') -eq 'C:\llvm\bin;C:\a;C:\b') 'path: prepend'
@@ -894,7 +868,6 @@ $steps = @(
 if ($WithIde) { $steps += @{ Name = 'VS IDE'; Check = { Get-RocksVsIdeStatus } } }
 $steps += @(
     @{ Name = 'C++ build tools'; Check = { Get-RocksBuildToolsStatus } },
-    @{ Name = 'FXC SDK'; Check = { Get-RocksFxcSdkStatus } },
     @{ Name = 'LLVM'; Check = { Get-RocksLlvmStatus } },
     @{ Name = 'clang-format'; Check = { Get-RocksClangFormatStatus } },
     @{ Name = 'ISPC'; Check = { Get-RocksIspcStatus } })

@@ -14,6 +14,7 @@ namespace rocks::ui {
 // - searchPadding: 검색 줄 네 변과 검색 상자·보기 설정 단추 사이.
 // - indexGap·elementMenuGap: 원소 이름 "Index"와 "[n]" 사이, 원소 메뉴 단추 앞.
 // - valuePadding·rightPadding: 값 칸, 오른쪽(되돌리기) 열 단추 칸 여백.
+// - warningIconGap·warningPadding: 경고 아이콘과 글 사이, 행 전체 폭 경고 줄의 여백(35.21절).
 // - tablePadding·emptyMessagePadding: 트리 칸, 빈 결과 문구 칸 여백.
 struct PropertyGridSpacing {
     float expanderPadding = 0;
@@ -24,8 +25,10 @@ struct PropertyGridSpacing {
     float searchPadding = 0;
     float indexGap = 0;
     float elementMenuGap = 0;
+    float warningIconGap = 0;
     Vec4 valuePadding{};
     Vec4 rightPadding{};
+    Vec4 warningPadding{};
     Vec4 tablePadding{};
     Vec4 emptyMessagePadding{};
     bool operator==(const PropertyGridSpacing&) const noexcept = default;
@@ -40,15 +43,16 @@ inline bool IsValidPropertyGridSpacing(const PropertyGridSpacing& spacing) noexc
                              spacing.categoryBottomPadding,
                              spacing.searchPadding,
                              spacing.indexGap,
-                             spacing.elementMenuGap};
+                             spacing.elementMenuGap,
+                             spacing.warningIconGap};
     for (const float length : lengths) {
         if (!(length >= 0) || !math::IsFinite(length)) {
             return false;
         }
     }
 
-    const Vec4 paddings[] = {spacing.valuePadding, spacing.rightPadding, spacing.tablePadding,
-                             spacing.emptyMessagePadding};
+    const Vec4 paddings[] = {spacing.valuePadding, spacing.rightPadding, spacing.warningPadding,
+                             spacing.tablePadding, spacing.emptyMessagePadding};
     for (const Vec4& padding : paddings) {
         if (!padding.IsFinite() || padding.x < 0 || padding.y < 0 || padding.z < 0 ||
             padding.w < 0) {
@@ -72,8 +76,10 @@ PropertyGridSpacing ResolvePropertyGridSpacing(const Resolve& metric) noexcept {
     spacing.searchPadding = metric(PropertyGridSearchPaddingMetric);
     spacing.indexGap = metric(PropertyGridIndexGapMetric);
     spacing.elementMenuGap = metric(PropertyGridElementMenuGapMetric);
+    spacing.warningIconGap = metric(PropertyGridWarningIconGapMetric);
     spacing.valuePadding = metric(PropertyGridValuePaddingMetric);
     spacing.rightPadding = metric(PropertyGridRightPaddingMetric);
+    spacing.warningPadding = metric(PropertyGridWarningPaddingMetric);
     spacing.tablePadding = metric(PropertyGridTablePaddingMetric);
     spacing.emptyMessagePadding = metric(PropertyGridEmptyMessagePaddingMetric);
     return spacing;

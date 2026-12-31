@@ -221,6 +221,10 @@ struct AssetImportStatus {
     String importerName;
     uint32 importerVersion = 0;
     AssetDiagnosticCode importer{};
+    // 기록된 옵션 struct의 타입 번호다(옵션이 없는 임포터면 null). 임포터가 등록돼 있지 않아도
+    // 안다. 어느 플러그인의 임포터였는지 PluginTypeOwners로 찾을 때 쓴다(Docs/Design/BuildTargets
+    // 3.15절 BD69).
+    TypeId optionsType{};
     // 기록 원본마다다(기록 순서). 도구가 만든 에셋이면 비고 importer는 None이다.
     Array<AssetImportSourceStatus> sources;
 

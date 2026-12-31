@@ -84,7 +84,7 @@ bool CollectDirectory(const platform::DirectoryEntry& entry, void* context) noex
 
 EditorAssetSession::EditorAssetSession(Allocator& allocator) noexcept
     : allocator_(&allocator), layout_(allocator), watches_(allocator), projectTrash_(allocator),
-      engineTrash_(allocator), history_(allocator), pending_(allocator) {
+      engineTrash_(allocator), pluginTypes_(allocator), history_(allocator), pending_(allocator) {
 }
 
 EditorAssetSession::~EditorAssetSession() noexcept {

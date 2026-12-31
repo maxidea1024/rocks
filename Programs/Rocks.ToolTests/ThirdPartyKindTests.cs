@@ -407,7 +407,13 @@ internal static class ThirdPartyKindTests
                          "{\"url\": \"https://example.invalid/a.tar.gz\", \"sha256\": \"" + HashA + "\", \"size\": 1}")),
                      ("sdk binary with committed files", manifest => manifest["licenses"] = new JsonArray()),
                      ("unsupported sdk", manifest => manifest["sdk"]!["name"] = "Other SDK"),
-                     ("unknown sdk field", manifest => manifest["sdk"]!["path"] = "Redist")
+                     ("unknown sdk field", manifest => manifest["sdk"]!["path"] = "Redist"),
+                     ("sdk package without a digest", manifest => manifest["sdk"]!["package"] = JsonNode.Parse(
+                         "{\"url\": \"https://example.invalid/a.nupkg\", \"size\": 1, \"root\": \"c\"}")),
+                     ("sdk package over http", manifest => manifest["sdk"]!["package"] = JsonNode.Parse(
+                         "{\"url\": \"http://example.invalid/a.nupkg\", \"sha256\": \"" + HashA + "\", \"size\": 1, \"root\": \"c\"}")),
+                     ("sdk package root outside the package", manifest => manifest["sdk"]!["package"] = JsonNode.Parse(
+                         "{\"url\": \"https://example.invalid/a.nupkg\", \"sha256\": \"" + HashA + "\", \"size\": 1, \"root\": \"../c\"}"))
                  })
         {
             ExpectManifestFailure(label, SdkLibrary, SdkManifest(), change);

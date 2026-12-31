@@ -334,6 +334,7 @@ void TerrainWorldMergeHeights(TerrainWorldMergeState& state) noexcept {
             continue;
         }
 
+        TerrainWorldMergeNoteHeights(state, index, data.merged.heights.View(), merged.View());
         data.merged.heights = Move(merged);
         entry.heightsMerged = true;
         ++state.outcome.heightComponents;
@@ -632,6 +633,7 @@ TerrainWorldMerge::Process(World& world, const Guid& terrainGuid,
         .deferFieldWrites = options.deferFieldWrites,
         .groupTerrains = options.groupTerrains,
         .missingPatchLevels = options.missingPatchLevels,
+        .heightChanges = options.heightChanges,
     };
     TerrainWorldMergeEntry initial;
     initial.requested = batch.full;
