@@ -34,14 +34,9 @@ struct VirtualShadowMaskPixel {
     float opacity;
 };
 
-// 막은 물체까지의 거리를 두께로 읽는 모델인가다(6.4절).
-bool VirtualShadowMeasuresThickness(uint shadingModel) {
-    return shadingModel == ShadingModelSubsurface || shadingModel == ShadingModelTwoSidedFoliage;
-}
-
 // 빛이 안으로 들어가는 모델인가다. 화면의 깊이를 따라가지 않고 시작점을 곧바로 민다.
 bool VirtualShadowSkipsScreenRay(uint shadingModel) {
-    return VirtualShadowMeasuresThickness(shadingModel) || shadingModel == ShadingModelSubsurfaceProfile ||
+    return ShadingModelMeasuresShadowThickness(shadingModel) || shadingModel == ShadingModelSubsurfaceProfile ||
            shadingModel == ShadingModelHair || shadingModel == ShadingModelEye;
 }
 
@@ -68,7 +63,10 @@ VirtualShadowMaskPixel LoadVirtualShadowMaskPixel(uint2 viewPixel) {
     result.receiver.position = homogeneous.xyz / homogeneous.w;
     result.receiver.normal = normalize(gbufferA.Load(int3(pixel, 0)).xyz * 2.0 - 1.0);
     result.viewDepth = mul(float4(result.receiver.position, 1.0), translatedWorldToView).z;
-    result.opacity = VirtualShadowMeasuresThickness(result.shadingModel) ? LoadVirtualShadowOpacity(pixel) : -1.0;
+    // 여러 겹 화소는 불투명도가 겹마다 달라 조명이 투과를 구한다.
+    const bool measures = ShadingModelMeasuresShadowThickness(result.shadingModel) &&
+                          !IsGBufferLayeredPixel(result.receiver.packedModel);
+    result.opacity = measures ? LoadVirtualShadowOpacity(pixel) : -1.0;
     return result;
 }
 

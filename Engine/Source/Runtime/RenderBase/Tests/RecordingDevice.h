@@ -869,6 +869,12 @@ public:
         return drawInputs_.View();
     }
 
+    // KeepDrawInputs(true)를 부른 뒤의 dispatch(간접이 아닌 것)들이다(순서대로). 상수 칸만 뜻이
+    // 있다.
+    Span<const DrawInput> DispatchInputs() const noexcept {
+        return dispatchInputs_.View();
+    }
+
     void KeepDrawInputs(bool keep) noexcept {
         keepsDrawInputs_ = keep;
     }
@@ -1205,6 +1211,7 @@ private:
     // 그리기마다의 깊이·stencil 상태와 pass 시작마다의 깊이 attachment다.
     Array<DrawDepthState> drawDepthStates_;
     Array<DrawInput> drawInputs_;
+    Array<DrawInput> dispatchInputs_;
     // 다음 그리기가 받을 것이다.
     DrawInput drawInput_;
     bool keepsDrawInputs_ = false;

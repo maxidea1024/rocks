@@ -193,7 +193,7 @@ VirtualShadowSample SampleVirtualShadow(uint firstMap, uint lightKind, VirtualSh
 |---|---|---|
 | 표면(x) | `P + N × 법선 치우침` | 막히지 않았으면 1, 막혔으면 0. sharpen과 제곱은 0과 1을 바꾸지 않으므로 생략한다. `lerp(1, 값, fade)` |
 | 투과가 없는 화소의 y | | spot과 방향광은 1, point와 rect는 x와 같다(지금 atlas의 값) |
-| 밀도로 재는 투과의 y(spot, 방향광) | `P` | `lerp(1, exp(−밀도 × 거리)², fade)`. 막히지 않았으면 1이다. 제곱은 atlas와 같다. UE의 가상 그림자도 제곱한다(`VirtualShadowMapTransmissionCommon.ush:108`). 개정 27 전의 글과 코드는 제곱을 빠뜨렸고 VS7c에서 고친다 |
+| 밀도로 재는 투과의 y(spot, 방향광) | `P` | `lerp(1, exp(−밀도 × 거리)², fade)`. 막히지 않았으면 1이다. 제곱은 atlas와 같다. UE의 가상 그림자도 제곱한다(`VirtualShadowMapTransmissionCommon.ush:108`). Toon은 제곱하지 않는다(6.4절) |
 | 밀도로 재는 투과의 y(point, rect) | | x와 같다(지금 atlas의 값) |
 | 광학 깊이의 y(spot, 방향광) | `shrunkPosition` | `od = 거리 × extinctionScale`에 지금의 `SubsurfaceOpticalDepth`(법선 배율, 0.15–5로 자름, 0.25 더하기)를 걸고 `1 − od / 5`로 부호화한다. `measuresThickness`가 아니면 제곱하고, fade로 섞는다. 제곱은 부호를 푸는 쪽과 짝이라 남긴다 |
 | 광학 깊이의 y(point, rect) | `P − N × normalScale` | 소광은 `extinctionScale × (measuresThickness ? 1 : SubsurfacePointExtinctionScale)`이고 제곱과 fade가 없다 |
@@ -262,6 +262,7 @@ VirtualShadowSample SampleVirtualShadow(uint firstMap, uint lightKind, VirtualSh
 | 하늘 LUT | 큰 판 | 대기 안 카메라가 읽는 화면별 LUT. 지난 표 | 해 | 3 |
 | 구름 capture | 큰 판 | 하늘빛 capture의 구름. 지난 표 | 해 | 4 |
 
+- 화면 마스크(VS7)의 부분 셋은 화면과 배치, 판정이 달라 10.9절에 따로 적는다.
 - 물체 여덟은 두 줄로 놓인다. 광원은 카메라 맞은편 위에 있어 그림자가 카메라 쪽으로 지고, 네 광원 모두에서 여덟 그림자의 가운데가 화면 안에서 가리지 않고 보인다.
 - 물체 여덟: 정적 메시, `Masked`, 월드로 미는 WPO, 뷰 공간으로 미는 WPO(새 재질 `M_ViewOffset`), 스킨 메시, 스플라인 메시, Polyte, 카메라를 향하는 입자. 바닥 위에 떠 있어 그림자가 물체에 가리지 않는다.
 - 표면이 아닌 부분의 물체와 바닥은 `Unlit`이다. 광원이 더하는 빛이 모두 그 부분의 읽는 곳에서 온다. 장면 색(half)의 반올림이 몫을 흔들지 않게 광원은 표면 부분의 스무 배로 밝다.

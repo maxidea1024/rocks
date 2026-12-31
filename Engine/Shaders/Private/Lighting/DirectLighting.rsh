@@ -117,6 +117,12 @@
 #define DIRECT_LIGHTING_VIRTUAL_SHADOWS 0
 #endif
 
+// 가상 그림자의 화면 마스크(Docs/Design/VirtualShadows 6.1절)다. GBuffer가 있는 Deferred 직접광만 켜고, 텍스처
+// virtualShadowDirectionalMask와 virtualShadowLocalMask를 선언한다.
+#ifndef DIRECT_LIGHTING_VIRTUAL_SHADOW_MASKS
+#define DIRECT_LIGHTING_VIRTUAL_SHADOW_MASKS 0
+#endif
+
 #ifndef DIRECT_LIGHTING_SHADOW_VOLUME
 #define DIRECT_LIGHTING_SHADOW_VOLUME 0
 #endif
@@ -194,6 +200,9 @@ static const float EyeSubsurfaceShadowDensity = 1.0;
 #define VIRTUAL_SHADOW_MAPS DIRECT_LIGHTING_VIRTUAL_SHADOW_PAGES
 #define VIRTUAL_SHADOW_POOL DIRECT_LIGHTING_VIRTUAL_SHADOW_POOL
 #include "/Engine/Private/VirtualShadow/VirtualShadowSampling.rsh"
+#if DIRECT_LIGHTING_VIRTUAL_SHADOW_MASKS
+#include "/Engine/Private/VirtualShadow/VirtualShadowMask.rsh"
+#endif
 #endif
 
 // 그림자 view 데이터의 view당 float4 수다(Renderer/ShadowSetup.h ShadowViewFloat4Count — 26.7절).
@@ -270,6 +279,12 @@ struct ForwardLight {
 #if DIRECT_LIGHTING_READS_VIRTUAL_SHADOWS
     // 가상 그림자의 첫 맵 번호 + 1이다. 0이면 그림자 atlas를 읽는다.
     uint virtualShadow;
+    // 화면 마스크의 자리를 쓰는 광원인가다.
+    bool takesVirtualShadowMask;
+    // 화면 마스크에서 읽은 그림자다. 음수면 읽지 않았으므로 페이지를 읽는다.
+    float virtualShadowMask;
+    // 막은 물체까지의 거리를 두께로 보고 밀도를 곱하는 표면인가다. 광원을 읽을 때는 거짓이고 표면을 아는 쪽이 정한다.
+    bool virtualShadowMeasuresThickness;
 #endif
 #if DIRECT_LIGHTING_VOLUMETRIC
     // 볼륨 안개 산란 배율(칸 10.x)과 볼륨 안개 그림자(표지 bit 2 — Renderer 40.5b절 VF2)다.
@@ -350,6 +365,13 @@ ForwardLight LoadForwardLight(uint index) {
 #endif
 #if DIRECT_LIGHTING_READS_VIRTUAL_SHADOWS
     light.virtualShadow = ForwardLightVirtualShadow(d6.y);
+#if DIRECT_LIGHTING_VIRTUAL_SHADOW_MASKS
+    light.takesVirtualShadowMask = TakesVirtualShadowMask(d6.y, DIRECT_LIGHTING_LIGHT_DATA[base + 9u].w);
+#else
+    light.takesVirtualShadowMask = false;
+#endif
+    light.virtualShadowMask = -1.0;
+    light.virtualShadowMeasuresThickness = false;
 #endif
 #if DIRECT_LIGHTING_VOLUMETRIC
     light.volumetricScatteringIntensity = DIRECT_LIGHTING_LIGHT_DATA[base + 10u].x;
@@ -1511,15 +1533,19 @@ ForwardStaticShadow EvaluateForwardStaticShadow(ForwardLight light, ShadingParam
 
 #if DIRECT_LIGHTING_READS_VIRTUAL_SHADOWS
 // 가상 그림자의 가시도다(Docs/Design/VirtualShadows 8.7절). x는 표면, y는 투과다. 투과는 atlas의 값과 뜻이 같다: opticalDepth면
-// 부호화한 광학 깊이, 밀도가 있으면 막은 물체까지의 투과율, 없으면 spot과 directional은 1이고 point와 rect는 x다.
+// 부호화한 광학 깊이, 두께를 재는 표면(virtualShadowMeasuresThickness)이면 막은 물체까지의 투과율이다. 그 밖에는
+// 밀도가 있는 표면과 point, rect, 화면 마스크를 읽은 화소가 x이고, 나머지는 1이다. overBlurCorrection이면 투과율을
+// 제곱한다(atlas와 같다).
 float2 ForwardVirtualShadowTerms(ForwardLight light, float3 P, float3 N, float viewDepth, float subsurfaceDensity,
-                                 ForwardProfileTransmission transmission, bool opticalDepth) {
+                                 ForwardProfileTransmission transmission, bool opticalDepth, bool overBlurCorrection) {
     const bool isPoint = light.kind == ForwardLightKindPoint || light.kind == ForwardLightKindRect;
+    const bool hasDensity = subsurfaceDensity >= 0.0;
     // 두께는 표면과 다른 점에서 재므로 필요한 화소만 한 번 더 읽는다.
-    const bool measures = opticalDepth || (subsurfaceDensity >= 0.0 && !isPoint);
-    float2 visibility = float2(1.0, 1.0);
+    const bool measures = opticalDepth || (light.virtualShadowMeasuresThickness && hasDensity && !isPoint);
+    const bool isMasked = light.virtualShadowMask >= 0.0;
+    float2 visibility = isMasked ? light.virtualShadowMask.xx : float2(1.0, 1.0);
     // 읽는 자리는 하나다. 함수를 부르는 자리마다 코드가 펼쳐진다.
-    [loop] for (uint index = 0u; index < (measures ? 2u : 1u); ++index) {
+    [loop] for (uint index = isMasked ? 1u : 0u; index < (measures ? 2u : 1u); ++index) {
         const bool isSurface = index == 0u;
         VirtualShadowQuery query = MakeVirtualShadowQuery(P, float3(0.0, 0.0, 0.0), viewDepth);
 #if DIRECT_LIGHTING_SHADOW_VOLUME
@@ -1538,9 +1564,10 @@ float2 ForwardVirtualShadowTerms(ForwardLight light, float3 P, float3 N, float v
         const VirtualShadowSample found = SampleVirtualShadow(light.virtualShadow - 1u, light.kind, query);
         if (isSurface) {
             visibility.x = found.occluded ? 1.0 - light.shadowFade : 1.0;
-            visibility.y = isPoint ? visibility.x : 1.0;
+            visibility.y = isPoint || hasDensity ? visibility.x : 1.0;
         } else if (!opticalDepth) {
-            visibility.y = lerp(1.0, exp(-found.distance * subsurfaceDensity), light.shadowFade);
+            const float transmitted = exp(-found.distance * subsurfaceDensity);
+            visibility.y = lerp(1.0, overBlurCorrection ? transmitted * transmitted : transmitted, light.shadowFade);
         } else if (found.found) {
             const bool scales = isPoint && !transmission.measuresThickness;
             const float extinction =
@@ -1588,7 +1615,8 @@ float3 ForwardLightShadowTerms(ForwardLight light, float3 P, float3 N, float vie
     // 구운 mask를 쓰는 광원은 가상 그림자를 쓰지 않으므로 정적 항이 없다(VirtualShadows VSD4).
     const bool isVirtual = light.virtualShadow != 0u;
     if (isVirtual) {
-        shadow = ForwardVirtualShadowTerms(light, P, N, viewDepth, subsurfaceDensity, transmission, opticalDepth);
+        shadow = ForwardVirtualShadowTerms(light, P, N, viewDepth, subsurfaceDensity, transmission, opticalDepth,
+                                           overBlurCorrection);
     }
 
     if (isVirtual && objects == 0u) {
@@ -1856,6 +1884,18 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
         readsShadowMaps = !rayShadowed;
 #endif
 #endif
+#if DIRECT_LIGHTING_READS_VIRTUAL_SHADOWS
+        // 마스크의 값에는 두께로 구한 투과가 이미 섞여 있다. Toon은 밀도가 profile에 있고, 여러 겹 화소는 겹마다
+        // 밀도가 달라 마스크에 담지 못한다.
+#if LAYERED_SLAB_SHADING
+        const bool maskHasTransmission = false;
+#else
+        const bool maskHasTransmission = light.virtualShadowMask >= 0.0;
+#endif
+        light.virtualShadowMeasuresThickness =
+            shading.shadingModel == ShadingModelToon ||
+            (ShadingModelMeasuresShadowThickness(shading.shadingModel) && !maskHasTransmission);
+#endif
         [branch] if (readsShadowMaps) {
             shadow = ForwardLightShadowTerms(light, P, N, viewDepth, saturate(dot(N, normalize(toLight))),
                                              subsurfaceDensity, profileTransmission, transmissionActive,
@@ -2017,6 +2057,64 @@ void ShadowLightingSplit(inout LightingSplit light, float shadow) {
 #endif
 }
 
+#if DIRECT_LIGHTING_READS_VIRTUAL_SHADOWS && DIRECT_LIGHTING_VIRTUAL_SHADOW_MASKS
+// 화소 하나가 읽는 가상 그림자의 화면 마스크다. 광원을 도는 차례로 자리를 센다(VirtualShadowMask.rsh).
+struct VirtualShadowMaskReader {
+    // 화면 사각형의 왼쪽 위가 0인 화소다.
+    int2 pixel;
+    uint4 localShadows;
+    // 마스크에 있는 자리의 수다. 이 프레임에 마스크가 없으면 0이다.
+    uint directionalSlots;
+    uint localSlots;
+    // 다음 광원의 자리다.
+    uint nextDirectional;
+    uint nextLocal;
+};
+
+VirtualShadowMaskReader OpenVirtualShadowMasks(float4 svPosition) {
+    VirtualShadowMaskReader reader;
+    reader.pixel = int2(svPosition.xy - viewRectMin);
+    reader.localShadows = uint4(0u, 0u, 0u, 0u);
+    reader.nextDirectional = 0u;
+    reader.nextLocal = 0u;
+    uint width = 0u;
+    uint height = 0u;
+    uint layers = 0u;
+    // 마스크가 없는 프레임은 폭이 1이다.
+    virtualShadowDirectionalMask.GetDimensions(width, height, layers);
+    reader.directionalSlots = width > 1u ? layers : 0u;
+    virtualShadowLocalMask.GetDimensions(width, height);
+    reader.localSlots = width > 1u ? VirtualShadowMaskSlots : 0u;
+    if (reader.localSlots > 0u) {
+        reader.localShadows = virtualShadowLocalMask.Load(int3(reader.pixel, 0));
+    }
+
+    return reader;
+}
+
+// 광원의 그림자를 읽고 자리를 하나 넘긴다. 이 화소가 비추지 않는 광원도 부른다. 마스크에 없으면 음수다.
+float NextVirtualShadowMask(inout VirtualShadowMaskReader reader, ForwardLight light) {
+    float shadow = -1.0;
+    if (light.takesVirtualShadowMask) {
+        if (light.kind == ForwardLightKindDirectional) {
+            if (reader.nextDirectional < reader.directionalSlots) {
+                shadow = virtualShadowDirectionalMask.Load(int4(reader.pixel, int(reader.nextDirectional), 0));
+            }
+
+            ++reader.nextDirectional;
+        } else {
+            if (reader.nextLocal < reader.localSlots) {
+                shadow = UnpackVirtualShadow(reader.localShadows, reader.nextLocal);
+            }
+
+            ++reader.nextLocal;
+        }
+    }
+
+    return shadow;
+}
+#endif
+
 // 표면의 직접광 확산·반사 몫이다(32.3절 — DefaultLit과 GBuffer D 모델 다섯(SubsurfaceProfile — 32.6.13절). Unlit과
 // 렌더러가 평가하지 않는 모델은 0 — emissive는 호출자가 더한다).
 LightingSplit EvaluateDirectLighting(DirectLightingSurface surface) {
@@ -2043,6 +2141,9 @@ LightingSplit EvaluateDirectLighting(DirectLightingSurface surface) {
     }
 
     const uint lightIterations = directionalCount + cell.count;
+#if DIRECT_LIGHTING_READS_VIRTUAL_SHADOWS && DIRECT_LIGHTING_VIRTUAL_SHADOW_MASKS
+    VirtualShadowMaskReader virtualShadowMasks = OpenVirtualShadowMasks(surface.svPosition);
+#endif
     [loop] for (uint item = 0u; item < lightIterations; ++item) {
         uint lightIndex = item;
         if (item >= directionalCount) {
@@ -2050,6 +2151,9 @@ LightingSplit EvaluateDirectLighting(DirectLightingSurface surface) {
         }
 
         ForwardLight light = LoadForwardLight(lightIndex);
+#if DIRECT_LIGHTING_READS_VIRTUAL_SHADOWS && DIRECT_LIGHTING_VIRTUAL_SHADOW_MASKS
+        light.virtualShadowMask = NextVirtualShadowMask(virtualShadowMasks, light);
+#endif
 #if DIRECT_LIGHTING_ATMOSPHERE_TRANSMITTANCE
         if (item < directionalCount) {
             light.color = AtmosphereTransmittanceLightColor(lightIndex * ForwardLightFloat4Count, light.color, P,

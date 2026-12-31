@@ -223,7 +223,6 @@ bool VirtualShadowMaskBench::AddMasks(render::RenderGraph& graph, const Frame& f
     inputs.directionalLights = frame.directionalLights;
     inputs.directional = frame.counts;
     inputs.local = frame.counts;
-    inputs.sourceAngleScale = static_cast<float>(frame.sourceAngleScale);
     inputs.screenRayLength = static_cast<float>(frame.screenRayLength);
     inputs.noiseFrame = frame.noiseFrame;
     auto added = render::AddVirtualShadowMaskPasses(graph, cache_, shaders_, mask_, inputs);

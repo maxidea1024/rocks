@@ -607,24 +607,39 @@ TEST(VirtualShadowSettings_Clamp) {
     low.directionalBias = {-9.0f, 9.0f};
     low.localBias = {platform::PlatformMath::QuietNaN<float>(), 1.0f};
     low.normalBias = -1.0f;
+    // 광선 0은 한 번 읽으라는 뜻이라 남고, 표본은 하나는 있어야 한다.
+    low.directionalRays = {0, 0};
+    low.localRays = {3, 0};
+    low.screenRayLength = -1.0f;
     low = ClampVirtualShadowSettings(low);
     CHECK(low.maxPages == VirtualShadowMinPages && low.maxPageAge == 1);
     CHECK(low.firstClipmapLevel == 0 && low.lastClipmapLevel == 0);
     CHECK((low.directionalBias == VirtualShadowResolutionBias{-4.0f, 4.0f}));
     CHECK((low.localBias == VirtualShadowResolutionBias{0.0f, 1.0f}));
     CHECK(low.normalBias == 0.0f);
+    CHECK((low.directionalRays == VirtualShadowRayCounts{0, 1}));
+    CHECK((low.localRays == VirtualShadowRayCounts{3, 1}));
+    CHECK(low.screenRayLength == 0.0f);
+    low.screenRayLength = platform::PlatformMath::QuietNaN<float>();
+    CHECK(ClampVirtualShadowSettings(low).screenRayLength == 0.0f);
     VirtualShadowSettings high;
     high.maxPages = 1u << 20;
     high.maxPageAge = 1u << 30;
     high.firstClipmapLevel = 40;
     high.lastClipmapLevel = 50;
     high.normalBias = 1.0e6f;
+    high.directionalRays = {1000, 1000};
+    high.localRays = {1u << 31, 1u << 31};
+    high.screenRayLength = 2.0f;
     high = ClampVirtualShadowSettings(high);
     CHECK(high.maxPages == VirtualShadowMaxPages);
     CHECK(high.maxPageAge == VirtualShadowMaxPageAge);
     CHECK(high.firstClipmapLevel == VirtualShadowMaxClipmapLevel);
     CHECK(high.lastClipmapLevel == VirtualShadowMaxClipmapLevel);
     CHECK(high.normalBias == VirtualShadowMaxNormalBias);
+    const VirtualShadowRayCounts most{VirtualShadowMaxRays, VirtualShadowMaxRaySamples};
+    CHECK(high.directionalRays == most && high.localRays == most);
+    CHECK(high.screenRayLength == VirtualShadowMaxScreenRayLength);
 }
 
 // 설정은 CVar에서 온다. 품질 묶음 없이도 기본값은 설정 struct와 같다.
@@ -652,7 +667,12 @@ TEST(VirtualShadowSettings_FromCVars) {
         {"render.virtual_shadows.resolution_bias.directional_moving", "0.5"},
         {"render.virtual_shadows.resolution_bias.local", "1"},
         {"render.virtual_shadows.resolution_bias.local_moving", "2"},
-        {"render.virtual_shadows.normal_bias", "0.25"}};
+        {"render.virtual_shadows.normal_bias", "0.25"},
+        {"render.virtual_shadows.rays.directional", "0"},
+        {"render.virtual_shadows.rays.local", "5"},
+        {"render.virtual_shadows.samples.directional", "4"},
+        {"render.virtual_shadows.samples.local", "16"},
+        {"render.virtual_shadows.screen_ray_length", "0.03"}};
     for (const auto& assignment : assignments) {
         REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                       assignment[1]));
@@ -668,6 +688,9 @@ TEST(VirtualShadowSettings_FromCVars) {
     expected.firstClipmapLevel = 7;
     expected.lastClipmapLevel = 18;
     expected.directionalBias = {-1.5f, 0.5f};
+    expected.directionalRays = {0, 4};
+    expected.localRays = {5, 16};
+    expected.screenRayLength = 0.03f;
     expected.localBias = {1.0f, 2.0f};
     expected.normalBias = 0.25f;
     CHECK((RendererSystemSettingsFromCVars().virtualShadows == expected));

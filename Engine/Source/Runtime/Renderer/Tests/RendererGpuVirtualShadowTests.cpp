@@ -11,6 +11,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <Core/Text/StringView.h>
+#include <Platform/Memory.h>
 #include <RenderBase/EngineShaderTypes.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/ShaderParameters.h>
@@ -20,6 +21,7 @@
 #include <RenderData/ViewDesc.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/LightGridGpu.h>
+#include <Renderer/RenderScene.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/RendererSharedSlots.h>
@@ -30,6 +32,7 @@
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
+#include <RendererShaders/VirtualShadowShaderParameters.h>
 #include <ShaderCore/ShaderFormatTypes.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
@@ -769,6 +772,197 @@ TEST(RendererVirtualShadowsGpu_WaterRequestsPagesOnceMore) {
     check(1001, Screen::Land);
     check(1002, Screen::LandAndWater);
     check(1003, Screen::Land);
+    viewConstants.Release(bench.graphs.device);
+    shadows.Release(bench.graphs.device, retired);
+}
+
+// 화면 마스크는 그 종류의 광원이 있고 광선 수가 0이 아닐 때만 만든다(10.6절).
+TEST(RendererVirtualShadowsGpu_MasksFollowTheLightsAndTheRayCounts) {
+    HeapBench heap;
+    REQUIRE(heap.bench.Get() != nullptr);
+    Bench& bench = *heap.bench;
+    REQUIRE(bench.opened);
+    bench.views[0].post.antiAliasing = AntiAliasingMethod::None;
+    REQUIRE(bench.Start());
+    REQUIRE(bench.Frame());
+    Allocator& allocator = bench.graphs.allocator;
+    RendererVirtualShadowsGpu shadows(allocator);
+    Array<RenderHandle> retired(allocator);
+    ConstantBlock viewConstants(allocator, shader::ShaderParameterLayoutOf<ViewConstants>(),
+                                ConstantBlockLifetime::PerFrame);
+    REQUIRE(viewConstants.Initialize());
+    bench.graphs.device.KeepDrawInputs(true);
+    TraceScopeName readName("ReadVirtualShadowMasks");
+    float sunScale = 1.0f;
+    bool temporal = false;
+    // 마스크를 만들어 보고 pass의 수와 결과, 셰이더가 받는 상수를 견준다. broken이면 깊이를 주지
+    // 않는다.
+    const auto check = [&](const VirtualShadowSettings& settings, uint32 directionalPasses,
+                           uint32 localPasses, bool broken = false) noexcept {
+        const RenderScene* const scene = bench.renderer.FindScene(Scene);
+        REQUIRE(scene != nullptr);
+        const RenderViewResult& view = bench.renderer.Views()[0];
+        REQUIRE(viewConstants.SetStruct(view.constants));
+        REQUIRE(viewConstants.Commit(bench.graphs.device));
+        SharedConstantBindings bindings(bench.slots);
+        REQUIRE(bindings.Bind("View", &viewConstants));
+        RenderGraph graph(bench.graphs.Next());
+        SceneGpuFrame frame{bench.graphs.device,
+                            bench.graphs.handles,
+                            graph,
+                            bench.cache,
+                            bench.shaders.set,
+                            retired,
+                            1000};
+        const uint8 zeros[64] = {};
+        const auto texture = [&](graphics::PixelFormat format, const char* name) noexcept {
+            graphics::TextureDesc desc;
+            desc.width = 4;
+            desc.height = 4;
+            desc.format = format;
+            desc.usage = graphics::TextureUsage::Sampled;
+            auto made = graph.CreateTexture(desc, name);
+            return made && graph.UploadTexture(made.Value(), 0, zeros) ? made.Value()
+                                                                       : GraphTexture{};
+        };
+        const auto buffer = [&](graphics::BufferViewDesc viewDesc, graphics::BufferUsage usage,
+                                const char* name) noexcept {
+            graphics::BufferDesc desc;
+            desc.size = sizeof(zeros);
+            desc.usage = usage;
+            auto made = graph.CreateBuffer(desc, name);
+            if (!made || !graph.UploadBuffer(made.Value(), zeros)) {
+                return GraphBufferView{};
+            }
+
+            auto readable = graph.CreateBufferView(made.Value(), viewDesc);
+            return readable ? readable.Value() : GraphBufferView{};
+        };
+        graphics::BufferViewDesc raw;
+        raw.kind = graphics::BufferViewKind::Raw;
+        graphics::BufferViewDesc float4;
+        float4.format = graphics::PixelFormat::RGBA32Float;
+        graphics::BufferViewDesc uint1;
+        uint1.format = graphics::PixelFormat::R32Uint;
+        VirtualShadowMaskInputs inputs;
+        inputs.bindings = &bindings;
+        inputs.reads.pages =
+            buffer(raw, graphics::BufferUsage::ShaderRead | graphics::BufferUsage::Raw, "Pages");
+        inputs.reads.pool = texture(graphics::PixelFormat::R32Uint, "Pool");
+        inputs.lightData = buffer(float4, graphics::BufferUsage::ShaderRead, "Lights");
+        inputs.lightGrid = buffer(uint1, graphics::BufferUsage::ShaderRead, "Grid");
+        if (!broken) {
+            inputs.depth = texture(graphics::PixelFormat::R32Float, "Depth");
+        }
+
+        inputs.gbufferA = texture(RendererGBufferAFormat, "GBufferA");
+        inputs.gbufferB = texture(RendererGBufferBFormat, "GBufferB");
+        inputs.blueNoise = texture(graphics::PixelFormat::RGBA8Unorm, "BlueNoise");
+        const uint32 before = graph.PassCount();
+        const auto masks = shadows.AddMasks(frame, view, scene->Lights(), settings, inputs);
+        if (broken) {
+            CHECK(!masks && masks.Error() == ErrorCode::InvalidArgument);
+            return;
+        }
+
+        REQUIRE(masks);
+        CHECK(masks.Value().directional.IsNull() == (directionalPasses == 0));
+        CHECK(masks.Value().local.IsNull() == (localPasses == 0));
+        uint32 directional = 0;
+        uint32 local = 0;
+        for (uint32 index = before; index < graph.PassCount(); ++index) {
+            const StringView name(graph.PassName(GraphPass{index}));
+            directional += name == StringView("Renderer.VirtualShadowDirectionalMask") ? 1u : 0u;
+            local += name == StringView("Renderer.VirtualShadowLocalMask") ? 1u : 0u;
+        }
+
+        CHECK(directional == directionalPasses && local == localPasses);
+        if (directionalPasses + localPasses == 0) {
+            // 만들 것이 없으면 그래프에 아무것도 더하지 않는다.
+            CHECK(graph.PassCount() == before);
+        }
+
+        // 조명 대신 마스크를 읽는 pass다. 읽는 곳이 없으면 그래프가 마스크를 만들지 않는다.
+        GraphPassAccesses reads(graph);
+        const GraphTexture made[] = {masks.Value().directional, masks.Value().local};
+        for (const GraphTexture mask : made) {
+            if (!mask.IsNull()) {
+                reads.Texture(mask, graphics::ResourceAccess::SrvCompute);
+            }
+        }
+
+        REQUIRE(graph.AddPass(readName, GraphPassKind::Compute, GraphPassFlags::HasSideEffects,
+                              reads, [](GraphPassContext&) noexcept {}));
+        const usize first = bench.graphs.device.DispatchInputs().Size();
+        CHECK(graph.Execute());
+        const auto dispatches = bench.graphs.device.DispatchInputs();
+        REQUIRE(dispatches.Size() == first + directionalPasses + localPasses);
+        // 시간 누적이 없는 화면은 잡음이 멈춰 있다.
+        const uint32 noiseFrame = temporal ? view.constants.stateFrameIndex : 0u;
+        CHECK(view.constants.stateFrameIndex != 0);
+        for (uint32 index = 0; index < directionalPasses + localPasses; ++index) {
+            const auto& input = dispatches[first + index];
+            VirtualShadowMaskConstants constants;
+            REQUIRE(input.constantBytes == sizeof(constants));
+            platform::MemoryCopy(&constants, input.constants, sizeof(constants));
+            const bool isSun = index < directionalPasses;
+            const VirtualShadowRayCounts& rays =
+                isSun ? settings.directionalRays : settings.localRays;
+            CHECK(constants.virtualShadowMaskRun.z == noiseFrame);
+            CHECK(constants.virtualShadowMaskRays.x == rays.rays &&
+                  constants.virtualShadowMaskRays.y == rays.samples);
+            CHECK(constants.virtualShadowMaskScale.y == settings.screenRayLength);
+            CHECK(!isSun || constants.virtualShadowMaskScale.x == sunScale);
+        }
+    };
+
+    VirtualShadowSettings settings = bench.settings.virtualShadows;
+    settings.directionalRays = {5, 6};
+    settings.localRays = {3, 9};
+    settings.screenRayLength = 0.03f;
+    // 열지 않았다.
+    check(settings, 0, 0, true);
+    REQUIRE(shadows.Open(bench.shaders.set, bench.slots));
+    // 해 하나뿐이다. 지역 광원의 pass는 없다.
+    check(settings, 1, 0);
+    check(settings, 0, 0, true);
+
+    RenderLightDesc sun;
+    sun.kind = RenderLightKind::Directional;
+    sun.direction = Vec3d(0.6, 0.0, 0.8);
+    sun.tangent = Vec3d(0.0, 1.0, 0.0);
+    sun.castShadows = true;
+    RenderLightDesc lamp;
+    lamp.kind = RenderLightKind::Point;
+    lamp.position = Vec3d(900.0, 0.0, 300.0);
+    lamp.attenuationRadius = 2000.0;
+    lamp.castShadows = true;
+    sunScale = 1.75f;
+    sun.shadowSourceAngleFactor = sunScale;
+    const RenderLightAdd adds[] = {{RenderLightId{SlotHandle{1, 1}}, sun},
+                                   {RenderLightId{SlotHandle{2, 1}}, lamp}};
+    const RenderLightId first{SlotHandle{0, 1}};
+    SceneChangeList changes;
+    changes.lightRemoves = Span<const RenderLightId>(&first, 1);
+    changes.lightAdds = adds;
+    temporal = true;
+    bench.views[0].realtimeUpdate = true;
+    bench.views[0].post.antiAliasing = AntiAliasingMethod::TemporalAA;
+    REQUIRE(bench.Frame(changes));
+    // 그림자가 있는 방향광은 화면마다 하나다. 층이 여럿인 것은 VirtualShadowMaskLightsTests가 본다.
+    check(settings, 1, 1);
+    settings.directionalRays.rays = 0;
+    check(settings, 0, 1);
+    settings.localRays.rays = 0;
+    check(settings, 0, 0);
+    settings.directionalRays.rays = 64;
+    check(settings, 1, 0);
+    // 그림자 atlas로 돌아간 프레임에는 마스크를 쓰는 광원이 없다.
+    bench.settings.virtualShadows.enabled = false;
+    bench.renderer.SetSystemSettings(bench.settings);
+    REQUIRE(bench.Frame());
+    settings.localRays.rays = 7;
+    check(settings, 0, 0);
     viewConstants.Release(bench.graphs.device);
     shadows.Release(bench.graphs.device, retired);
 }

@@ -96,6 +96,10 @@ struct DeferredLightingInputs {
     // 광선 추적 그림자 마스크(Docs/Design/RayScene 7.2절 — 직접광 pass만 읽는다, 없는 프레임은
     // CreateRayShadowMaskEmpty의 1×1×1). 직접광 pass는 null을 거부한다.
     GraphTexture rayShadowMask;
+    // 가상 그림자의 화면 마스크다(Docs/Design/VirtualShadows 6.1절 — 직접광 pass만 읽는다).
+    // null이면 그 종류의 광원은 그림자 맵을 한 번 읽는다.
+    GraphTexture virtualShadowDirectionalMask;
+    GraphTexture virtualShadowLocalMask;
     // 다층 표면 화소 데이터의 단어 배열(LayeredSurface 8.7절)이다. closure 조명 PS를 연 pass만
     // 읽는다. GBuffer 조명 pass에서는 비운다.
     GraphTexture layeredSurface;

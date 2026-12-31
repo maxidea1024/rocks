@@ -14,6 +14,7 @@
 #include <RendererShaders/VirtualShadowShaderParameters.h>
 
 #include "RadiaLightingPasses.h"
+#include "VirtualShadowMaskLights.h"
 
 namespace rocks::render {
 
@@ -25,7 +26,7 @@ RendererVirtualShadowsGpu::ViewBlocks::ViewBlocks(Allocator& allocator) noexcept
 }
 
 RendererVirtualShadowsGpu::RendererVirtualShadowsGpu(Allocator& allocator) noexcept
-    : allocator_(&allocator), polyte_(allocator), scenes_(allocator) {
+    : allocator_(&allocator), polyte_(allocator), maskLights_(allocator), scenes_(allocator) {
 }
 
 Result<void> RendererVirtualShadowsGpu::Open(ShaderSet& shaders,
@@ -34,11 +35,16 @@ Result<void> RendererVirtualShadowsGpu::Open(ShaderSet& shaders,
     scene_ = nullptr;
     slots_ = &slots;
     request_ = VirtualShadowRequestShaders{};
+    mask_ = VirtualShadowMaskShaders{};
     if (auto opened = polyte_.Open(shaders, slots); !opened) {
         return opened;
     }
 
     if (auto opened = OpenVirtualShadowRequest(*allocator_, shaders, slots, request_); !opened) {
+        return opened;
+    }
+
+    if (auto opened = OpenVirtualShadowMask(*allocator_, shaders, slots, mask_); !opened) {
         return opened;
     }
 
@@ -350,6 +356,38 @@ Result<void> RendererVirtualShadowsGpu::EndView(const SceneGpuFrame& frame) noex
     }
 
     return scene_->meshes.EndFrame(frame);
+}
+
+Result<VirtualShadowMaskTargets> RendererVirtualShadowsGpu::AddMasks(
+    const SceneGpuFrame& frame, const RenderViewResult& view, const RenderLightTable& lights,
+    const VirtualShadowSettings& settings, VirtualShadowMaskInputs inputs) noexcept {
+    using Out = Result<VirtualShadowMaskTargets>;
+    auto hasLocal = SelectVirtualShadowMaskLights(view.lights, lights, view.lightGrid, maskLights_);
+    if (!hasLocal) {
+        return Out::Failure(hasLocal.Error());
+    }
+
+    if (settings.directionalRays.rays > 0) {
+        inputs.directionalLights = maskLights_.View();
+        inputs.directional = settings.directionalRays;
+    }
+
+    if (settings.localRays.rays > 0 && hasLocal.Value()) {
+        inputs.local = settings.localRays;
+    } else {
+        inputs.lightGrid = GraphBufferView{};
+    }
+
+    if (inputs.directionalLights.IsEmpty() && inputs.lightGrid.IsNull()) {
+        return Out::Success(VirtualShadowMaskTargets{});
+    }
+
+    inputs.renderSize = view.view.renderSize;
+    inputs.screenRayLength = settings.screenRayLength;
+    // 시간 누적이 있는 화면만 잡음을 옮긴다(10.3절).
+    inputs.noiseFrame =
+        view.constants.temporalAaParams.y > 1.0f ? view.constants.stateFrameIndex : 0u;
+    return AddVirtualShadowMaskPasses(frame.graph, frame.cache, frame.shaders, mask_, inputs);
 }
 
 VirtualShadowPageStats RendererVirtualShadowsGpu::StatsOf(RenderSceneId scene) const noexcept {

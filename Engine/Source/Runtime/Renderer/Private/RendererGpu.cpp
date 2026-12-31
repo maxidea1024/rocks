@@ -9541,6 +9541,45 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         viewVirtualShadows.pages = target.Value().pool->virtualShadowTable.view;
         viewVirtualShadows.pool = target.Value().pages.depths;
     };
+    // 화면의 직접광이 읽을 가상 그림자의 화면 마스크다(Docs/Design/VirtualShadows 10.6절). 만들지
+    // 못하면 이번 프레임은 그림자 맵을 한 번 읽고, 다음 프레임부터 그림자 atlas를 쓴다.
+    const auto addVirtualShadowMasks = [&](const RenderViewResult& view,
+                                           const SharedConstantBindings& bindings,
+                                           DeferredLightingInputs& lighting) noexcept {
+        if (viewVirtualShadows.pool.IsNull()) {
+            return;
+        }
+
+        VirtualShadowMaskInputs inputs;
+        inputs.reads = viewVirtualShadows;
+        inputs.bindings = &bindings;
+        inputs.lightData = lighting.lightData;
+        inputs.lightGrid = lighting.lightGrid;
+        inputs.depth = lighting.depth;
+        inputs.gbufferA = lighting.gbufferA;
+        inputs.gbufferB = lighting.gbufferB;
+        inputs.gbufferD = lighting.gbufferD;
+        // 파란 잡음 시스템 텍스처(RenderBase 11.6절)다. 머티리얼 문맥이 있으면 늘 있다.
+        auto blueNoise = systemTextures_.blueNoise.IsNull()
+                             ? Result<GraphTexture>::Failure(ErrorCode::NotReady)
+                             : ImportTextureOnce(device, handles, graph, importedTextures,
+                                                 systemTextures_.blueNoise);
+        auto masks = Result<VirtualShadowMaskTargets>::Failure(ErrorCode::NotReady);
+        if (blueNoise) {
+            inputs.blueNoise = blueNoise.Value();
+            masks = virtualShadows_.AddMasks(sceneFrame, view, renderScene->Lights(),
+                                             renderer_->VirtualShadows().Settings(), inputs);
+        }
+
+        if (!masks) {
+            renderer_->VirtualShadows().MarkUnavailable(
+                "screen masks", ErrorCodeName(blueNoise ? masks.Error() : blueNoise.Error()));
+            return;
+        }
+
+        lighting.virtualShadowDirectionalMask = masks.Value().directional;
+        lighting.virtualShadowLocalMask = masks.Value().local;
+    };
     const auto addShadowGroup = [&](uint32 groupIndex) noexcept -> Result<void> {
         shadowAtlas = GraphTexture{};
         const ShadowViewGroup group = groupIndex < shadowFrame.groups.Size()
@@ -15267,6 +15306,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
 
                 lighting.rayShadowMask = rayShadowMask.Value();
+                addVirtualShadowMasks(view, bindings, lighting);
                 if (auto added =
                         AddDeferredLightingPass(graph, cache, *shaders_, directLighting, lighting);
                     !added) {

@@ -7,7 +7,8 @@ namespace rocks::render::virtual_shadow_mask {
 
 // 가상 그림자의 화면 마스크에서 광원의 자리를 세는 규칙과, 지역 광원의 값을 묶고 푸는 식이다
 // (Docs/Design/VirtualShadows 6.1절). 셰이더 쪽은 VirtualShadow/VirtualShadowMask.rsh이고, 여기는
-// 그것을 그대로 옮긴 것이다. 단위 시험과 GPU 시험이 부르고 엔진은 부르지 않는다.
+// 그것을 그대로 옮긴 것이다. 엔진은 TakesSlot으로 마스크를 만들 광원을 고르고, 나머지는 단위 시험과
+// GPU 시험이 부른다.
 //
 // 사용 예(light grid 칸의 목록 차례로):
 //   uint32 slot = 0;

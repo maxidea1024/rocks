@@ -1248,6 +1248,11 @@ struct alignas(16) DeferredLightingParameters {
     // 광선 추적 그림자 마스크(RG16Float 배열 — Docs/Design/RayScene 7.2절)다. 하드웨어 광선 추적이
     // 있는 형식의 직접광 PS만 Load로 읽는다. 마스크가 없는 프레임은 1×1×1이다.
     GraphTextureParameter<shader::ShaderTexture2DArray<shader::ShaderFloat2>> rayShadowMask;
+    // 가상 그림자의 화면 마스크다(Docs/Design/VirtualShadows 6.1절): 방향광마다 층 하나(R16Float)와
+    // 지역 광원 열여섯의 4 bit 값(RGBA16Uint). 풀을 읽는 형식의 직접광 PS만 Load로 읽는다. 없는
+    // 프레임은 비우고, 장치가 대신 묶는 1×1이면 셰이더가 읽지 않는다.
+    GraphTextureParameter<shader::ShaderTexture2DArray<float>> virtualShadowDirectionalMask;
+    GraphTextureParameter<shader::ShaderTexture2D<shader::ShaderUint4>> virtualShadowLocalMask;
     // 다층 표면 화소 데이터의 단어 배열(LayeredSurface 8.7절)이다. closure 조명 PS
     // (LayeredClosureLightingPixel·LayeredClosureReflectionPixel)만 읽고, 다른 진입점에서는 비운다.
     GraphTextureParameter<shader::ShaderTexture2DArray<uint32>> layeredSurface;

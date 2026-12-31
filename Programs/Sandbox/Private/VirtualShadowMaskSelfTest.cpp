@@ -59,7 +59,9 @@ public:
     void Close() noexcept;
 
 private:
-    void Compare(const VirtualShadowMaskExpectation::Settings& settings) noexcept;
+    // lights는 층의 차례다.
+    void Compare(VirtualShadowMaskExpectation::Settings settings,
+                 Span<const render::VirtualShadowMaskLight> lights) noexcept;
 
     VirtualShadowMaskBench& bench_;
     VirtualShadowMaskScene scene_;
@@ -79,7 +81,10 @@ void DirectionalTest::RunRound(uint32 round) noexcept {
 
     VirtualShadowMaskExpectation::Settings settings;
     settings.counts = CountsOf(round);
-    settings.sourceAngleScale = round % 4 == 2 ? 1.5 : 1.0;
+    // 배율은 광원마다 다르다.
+    const render::VirtualShadowMaskLight lights[LightCount] = {
+        {LayerLights[0], round % 4 == 2 ? 1.5f : 1.0f},
+        {LayerLights[1], round % 4 == 1 ? 1.5f : 1.0f}};
     settings.screenRayLength = ScreenRayLengthOf(round);
     settings.noiseFrame = round * 3;
     VirtualShadowMaskBench::Frame frame;
@@ -87,20 +92,21 @@ void DirectionalTest::RunRound(uint32 round) noexcept {
     frame.pages = &scene_.Pages();
     frame.lightData = scene_.LightData();
     frame.directionalCount = LightCount;
-    frame.directionalLights = Span<const uint32>(LayerLights, LightCount);
+    frame.directionalLights = lights;
     frame.counts = settings.counts;
-    frame.sourceAngleScale = settings.sourceAngleScale;
     frame.screenRayLength = settings.screenRayLength;
     frame.noiseFrame = settings.noiseFrame;
     if (bench_.Run(frame) && bench_.ReadDirectional(LightCount, values_)) {
-        Compare(settings);
+        Compare(settings, lights);
     }
 }
 
-void DirectionalTest::Compare(const VirtualShadowMaskExpectation::Settings& settings) noexcept {
+void DirectionalTest::Compare(VirtualShadowMaskExpectation::Settings settings,
+                              Span<const render::VirtualShadowMaskLight> lights) noexcept {
     constexpr usize ViewPixels = VirtualShadowMaskWorld::ViewPixels;
     for (uint32 layer = 0; layer < LightCount; ++layer) {
-        if (!bench_.Check(expected_.Compute(LayerLights[layer], layer, settings),
+        settings.sourceAngleScale = lights[layer].sourceAngleScale;
+        if (!bench_.Check(expected_.Compute(lights[layer].light, layer, settings),
                           "the expected mask allocates")) {
             return;
         }

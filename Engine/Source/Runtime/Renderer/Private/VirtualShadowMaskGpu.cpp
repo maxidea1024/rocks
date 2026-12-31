@@ -51,13 +51,14 @@ bool HasInputs(const VirtualShadowMaskInputs& inputs) noexcept {
 }
 
 VirtualShadowMaskConstants MakeConstants(const VirtualShadowMaskInputs& inputs,
-                                         const VirtualShadowRayCounts& counts, uint32 light,
+                                         const VirtualShadowRayCounts& counts,
+                                         const VirtualShadowMaskLight& light,
                                          uint32 layer) noexcept {
     VirtualShadowMaskConstants constants{};
-    constants.virtualShadowMaskRun = shader::ShaderUint4{light, layer, inputs.noiseFrame, 0};
+    constants.virtualShadowMaskRun = shader::ShaderUint4{light.light, layer, inputs.noiseFrame, 0};
     constants.virtualShadowMaskRays = shader::ShaderUint4{counts.rays, counts.samples, 0, 0};
     constants.virtualShadowMaskScale =
-        shader::ShaderFloat4{inputs.sourceAngleScale, inputs.screenRayLength, 0.0f, 0.0f};
+        shader::ShaderFloat4{light.sourceAngleScale, inputs.screenRayLength, 0.0f, 0.0f};
     return constants;
 }
 
@@ -142,7 +143,7 @@ Result<GraphTexture> AddLocal(RenderGraph& graph, PipelineCache& cache, ShaderSe
     parameters->virtualShadowLightGrid.view = inputs.lightGrid;
     parameters->virtualShadowLocalMask.view = mask.Value().write;
     // 광원 번호와 층은 읽지 않는다.
-    const VirtualShadowMaskConstants constants = MakeConstants(inputs, inputs.local, 0, 0);
+    const VirtualShadowMaskConstants constants = MakeConstants(inputs, inputs.local, {}, 0);
     if (auto added = engine_compute::AddSharedDispatch(
             graph, cache, shaders, opened.local.entry, *opened.local.map, LocalNames(), parameters,
             constants, *inputs.bindings, opened.localSlots, post_pass::GroupsOf(inputs.renderSize),

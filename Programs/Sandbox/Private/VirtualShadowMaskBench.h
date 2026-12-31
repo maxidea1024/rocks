@@ -42,13 +42,12 @@ public:
         rocks::Span<const rocks::shader::ShaderFloat4> lightData;
         rocks::uint32 directionalCount = 0;
         // 방향광의 마스크를 만들 광원 번호다. 비어 있으면 만들지 않는다.
-        rocks::Span<const rocks::uint32> directionalLights;
+        rocks::Span<const rocks::render::VirtualShadowMaskLight> directionalLights;
         rocks::uint32 localCount = 0;
         // light grid다. layout이 null이면 지역 광원의 마스크를 만들지 않는다.
         const rocks::render::LightGridLayout* layout = nullptr;
         rocks::Span<const rocks::uint32> grid;
         rocks::render::VirtualShadowRayCounts counts;
-        double sourceAngleScale = 1.0;
         double screenRayLength = 0.0;
         rocks::uint32 noiseFrame = 0;
     };

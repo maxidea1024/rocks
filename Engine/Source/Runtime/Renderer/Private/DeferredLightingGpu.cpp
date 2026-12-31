@@ -269,6 +269,8 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         parameters->translucentShadow.atlas.sampler =
             SamplerOverride::Of(TranslucentShadowAtlasSampler());
         parameters->rayShadowMask.texture = inputs.rayShadowMask;
+        parameters->virtualShadowDirectionalMask.texture = inputs.virtualShadowDirectionalMask;
+        parameters->virtualShadowLocalMask.texture = inputs.virtualShadowLocalMask;
         parameters->forwardLight.virtualShadowPages.view = inputs.virtualShadows.pages;
         parameters->forwardLight.virtualShadowPool.texture = inputs.virtualShadows.pool;
     }
@@ -320,6 +322,13 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
             .Texture(inputs.rayShadowMask, graphics::ResourceAccess::SrvGraphics);
         DeclareVirtualShadowReads(inputs.virtualShadows, graphics::ResourceAccess::SrvGraphics,
                                   accesses);
+        const GraphTexture masks[] = {inputs.virtualShadowDirectionalMask,
+                                      inputs.virtualShadowLocalMask};
+        for (const GraphTexture mask : masks) {
+            if (!mask.IsNull()) {
+                accesses.Texture(mask, graphics::ResourceAccess::SrvGraphics);
+            }
+        }
     }
 
     if (layered) {

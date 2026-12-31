@@ -81,14 +81,52 @@ constinit CVar<float> NormalBiasVar =
               "small ones let surfaces shadow themselves (UE r.Shadow.Virtual.NormalBias).")
         .Range(0.0f, VirtualShadowMaxNormalBias);
 
+constinit CVar<int32> DirectionalRaysVar =
+    cvar::Var("render.virtual_shadows.rays.directional",
+              static_cast<int32>(Defaults.directionalRays.rays))
+        .Help("Shadow rays per pixel for each directional light. They blur the shadow by the size "
+              "of the light. 0 reads the shadow map once, with a hard edge (UE "
+              "r.Shadow.Virtual.SMRT.RayCountDirectional).")
+        .Range(0, static_cast<int32>(VirtualShadowMaxRays));
+
+constinit CVar<int32> LocalRaysVar =
+    cvar::Var("render.virtual_shadows.rays.local", static_cast<int32>(Defaults.localRays.rays))
+        .Help("The same for each point, spot and rect light (UE "
+              "r.Shadow.Virtual.SMRT.RayCountLocal).")
+        .Range(0, static_cast<int32>(VirtualShadowMaxRays));
+
+constinit CVar<int32> DirectionalSamplesVar =
+    cvar::Var("render.virtual_shadows.samples.directional",
+              static_cast<int32>(Defaults.directionalRays.samples))
+        .Help("Shadow map samples along a ray of a directional light. More samples widen the blur "
+              "correctly far from the occluder (UE "
+              "r.Shadow.Virtual.SMRT.SamplesPerRayDirectional).")
+        .Range(1, static_cast<int32>(VirtualShadowMaxRaySamples));
+
+constinit CVar<int32> LocalSamplesVar =
+    cvar::Var("render.virtual_shadows.samples.local",
+              static_cast<int32>(Defaults.localRays.samples))
+        .Help("The same for point, spot and rect lights (UE "
+              "r.Shadow.Virtual.SMRT.SamplesPerRayLocal).")
+        .Range(1, static_cast<int32>(VirtualShadowMaxRaySamples));
+
+constinit CVar<float> ScreenRayLengthVar =
+    cvar::Var("render.virtual_shadows.screen_ray_length", Defaults.screenRayLength)
+        .Help("How far a shadow ray first follows the depth buffer, as a part of half the screen "
+              "height. It skips the gap between the visible surface and the coarser one in the "
+              "shadow map. 0 turns it off (UE r.Shadow.Virtual.ScreenRayLength).")
+        .Range(0.0f, VirtualShadowMaxScreenRayLength);
+
 } // namespace virtual_shadow_cvars_detail
 
 Result<void> RegisterVirtualShadowCVars(config::ConfigContext& context) noexcept {
     namespace cvars = virtual_shadow_cvars_detail;
-    return context.Register(cvars::EnabledVar, cvars::CacheVar, cvars::MaxPagesVar,
-                            cvars::MaxPageAgeVar, cvars::FirstLevelVar, cvars::LastLevelVar,
-                            cvars::DirectionalBiasVar, cvars::DirectionalMovingBiasVar,
-                            cvars::LocalBiasVar, cvars::LocalMovingBiasVar, cvars::NormalBiasVar);
+    return context.Register(
+        cvars::EnabledVar, cvars::CacheVar, cvars::MaxPagesVar, cvars::MaxPageAgeVar,
+        cvars::FirstLevelVar, cvars::LastLevelVar, cvars::DirectionalBiasVar,
+        cvars::DirectionalMovingBiasVar, cvars::LocalBiasVar, cvars::LocalMovingBiasVar,
+        cvars::NormalBiasVar, cvars::DirectionalRaysVar, cvars::LocalRaysVar,
+        cvars::DirectionalSamplesVar, cvars::LocalSamplesVar, cvars::ScreenRayLengthVar);
 }
 
 VirtualShadowSettings VirtualShadowSettingsFromCVars() noexcept {
@@ -104,6 +142,11 @@ VirtualShadowSettings VirtualShadowSettingsFromCVars() noexcept {
                                 cvars::DirectionalMovingBiasVar.Get()};
     settings.localBias = {cvars::LocalBiasVar.Get(), cvars::LocalMovingBiasVar.Get()};
     settings.normalBias = cvars::NormalBiasVar.Get();
+    settings.directionalRays = {static_cast<uint32>(cvars::DirectionalRaysVar.Get()),
+                                static_cast<uint32>(cvars::DirectionalSamplesVar.Get())};
+    settings.localRays = {static_cast<uint32>(cvars::LocalRaysVar.Get()),
+                          static_cast<uint32>(cvars::LocalSamplesVar.Get())};
+    settings.screenRayLength = cvars::ScreenRayLengthVar.Get();
     return settings;
 }
 

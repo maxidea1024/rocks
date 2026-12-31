@@ -14,6 +14,7 @@
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/PostShaderPass.h>
 #include <Renderer/VirtualShadowReads.h>
+#include <Renderer/VirtualShadowSettings.h>
 
 // 그림자 맵 안의 광선으로 가상 그림자의 화면 마스크를 만드는 pass다(Docs/Design/VirtualShadows
 // 10장). 렌더 lane에서만 부른다.
@@ -21,7 +22,7 @@
 // 사용 예(가상 그림자를 그린 뒤, Deferred 직접광 앞, 화면마다):
 //   VirtualShadowMaskInputs inputs;
 //   inputs.reads = virtualShadows;
-//   inputs.directionalLights = Span<const uint32>(lights, count);
+//   inputs.directionalLights = lights; // SelectVirtualShadowMaskLights의 결과
 //   ... // View 상수, GBuffer, 광원 데이터, 파란 잡음, 그리는 크기
 //   auto targets = AddVirtualShadowMaskPasses(graph, cache, shaders, opened, inputs);
 //   lighting.virtualShadowDirectionalMask = targets.Value().directional;
@@ -36,10 +37,6 @@ inline constexpr graphics::PixelFormat VirtualShadowDirectionalMaskFormat =
 inline constexpr graphics::PixelFormat VirtualShadowLocalMaskFormat =
     graphics::PixelFormat::RGBA16Uint;
 
-// 광선과 표본의 수의 한도다. 이보다 크면 InvalidArgument다.
-inline constexpr uint32 VirtualShadowMaxRays = 64;
-inline constexpr uint32 VirtualShadowMaxRaySamples = 64;
-
 // 열린 CS와 그 공유 상수의 자리다. 이 장치에 없으면 IsOpen이 거짓이다.
 struct VirtualShadowMaskShaders {
     PostShaderPass directional;
@@ -52,12 +49,14 @@ struct VirtualShadowMaskShaders {
     }
 };
 
-// 광원 종류 하나의 광선이다.
-struct VirtualShadowRayCounts {
-    // 화소마다의 광선 수다. 1 이상이다. 많을수록 반그림자의 알갱이가 준다.
-    uint32 rays = 7;
-    // 광선마다의 표본 수다. 1 이상이다. 많을수록 먼 물체의 그림자가 정확히 번진다.
-    uint32 samples = 8;
+// 마스크의 층 하나를 쓰는 방향광이다.
+struct VirtualShadowMaskLight {
+    // 이 화면의 광원 데이터에서 센 번호다.
+    uint32 light = 0;
+    // 광원 데이터의 각반지름(sin)에 곱하는 배율이다(RenderLightDesc::shadowSourceAngleFactor).
+    float sourceAngleScale = 1.0f;
+
+    bool operator==(const VirtualShadowMaskLight&) const noexcept = default;
 };
 
 // 화면 하나의 입력이다(같은 그래프의 자원). 방향광과 지역 광원 가운데 하나는 있어야 한다.
@@ -76,15 +75,14 @@ struct VirtualShadowMaskInputs {
     // 시스템 텍스처 BlueNoise2D다.
     GraphTexture blueNoise;
     IntVec2 renderSize{0, 0};
-    // 마스크를 만들 방향광의 광원 번호다. 배열의 자리가 층 번호다. 비어 있으면 방향광의 마스크를
-    // 만들지 않는다.
-    Span<const uint32> directionalLights;
+    // 마스크를 만들 방향광이다. 배열의 자리가 층 번호다. 비어 있으면 방향광의 마스크를 만들지
+    // 않는다.
+    Span<const VirtualShadowMaskLight> directionalLights;
+    // 광선과 표본의 수는 1 이상이고 VirtualShadowSettings.h의 한도 안이다.
     VirtualShadowRayCounts directional;
     // 이 화면의 light grid다. null이면 지역 광원의 마스크를 만들지 않는다.
     GraphBufferView lightGrid;
     VirtualShadowRayCounts local;
-    // 방향광의 각반지름(sin)에 곱하는 배율이다.
-    float sourceAngleScale = 1.0f;
     // 화면의 깊이를 따라가 건너뛰는 거리를 화면의 세로 반폭으로 나눈 것이다. 0이면 건너뛰지 않는다.
     float screenRayLength = 0.015f;
     // 잡음을 시간으로 옮기는 수다. 시간 누적이 없는 화면은 0으로 두어 무늬가 떨리지 않게 한다.
