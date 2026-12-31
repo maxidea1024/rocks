@@ -65,9 +65,10 @@ const char* IssueText(TerrainSplineMeshIssueKind kind) noexcept {
     return "unknown";
 }
 
-// 에디터와 같은 호스트 프로파일이다. 메시의 상자를 쿠킹과 같은 방법으로 재는 데 쓴다.
-Result<void> ReadProfile(World& world, EditorPackageSet& packages, TargetProfile& out) noexcept {
-    SystemAllocator allocator;
+// 에디터와 같은 호스트 프로파일이다. 메시의 상자를 쿠킹과 같은 방법으로 재는 데 쓴다. out이
+// allocator의 메모리를 가져가므로 allocator는 out보다 오래 살아야 한다.
+Result<void> ReadProfile(Allocator& allocator, World& world, EditorPackageSet& packages,
+                         TargetProfile& out) noexcept {
     StringBuilder<512> config(allocator);
     if (auto made = config.TryAppendFormat("{}/Config", packages.Layout().EngineDirectory());
         !made) {
@@ -156,7 +157,7 @@ Result<void> PlaceValleyRoadStrips(World& world, const Guid& terrainGuid,
                                    Array<ValleyRoadStrip>& out) noexcept {
     SystemAllocator allocator;
     TargetProfile profile(allocator);
-    if (auto read = ReadProfile(world, packages, profile); !read) {
+    if (auto read = ReadProfile(allocator, world, packages, profile); !read) {
         return read;
     }
 
