@@ -140,6 +140,8 @@ TEST(AgentChatCommand_StartsClaudeSafely) {
                                           scene.places, command));
     CHECK(!command.acp && scene.Is(command.program, program));
     CHECK(command.found.View() == command.program.View());
+    // 허락을 물을 때 에디터가 붙이는 인자는 보이지 않는다.
+    CHECK(command.shown.View() == command.found.View());
     CHECK(command.directory.View() == "/project");
     // 프로젝트의 설정을 읽지 않고, 묻는 것은 모두 에디터로 온다.
     CHECK(After(command, "--setting-sources") == "user");
@@ -184,6 +186,8 @@ TEST(AgentChatCommand_SplitsCommandLine) {
     CHECK(command.arguments[count - 3].View() == "--acp");
     CHECK(command.arguments[count - 2].IsEmpty());
     CHECK(command.arguments[count - 1].View() == "a;b");
+    CHECK(command.shown.View().StartsWith(command.found.View()));
+    CHECK(command.shown.View().EndsWith(" --acp \"\" a;b"));
     CHECK(command.introduction.View() == "Be brief.");
     CHECK(Find(command, "--mcp-config") == IndexNone);
 
@@ -199,6 +203,7 @@ TEST(AgentChatCommand_SplitsCommandLine) {
     CHECK(command.program.View().EndsWith("\\System32\\cmd.exe"));
     CHECK(scene.Is(command.found, "my tools/batch.cmd"));
     CHECK(Find(command, "call") != IndexNone);
+    CHECK(command.shown.View().EndsWith("batch.cmd --acp"));
     for (const StringView bad : {StringView("batch a&b"), StringView("batch %PATH%"),
                                  StringView("batch a|b"), StringView("batch a^b")}) {
         const auto refused = editor::BuildAgentChatCommand(

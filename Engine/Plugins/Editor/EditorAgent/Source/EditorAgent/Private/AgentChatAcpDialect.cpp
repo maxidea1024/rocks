@@ -36,8 +36,8 @@ AgentChatOption* FindOption(Array<AgentChatOption>& options, StringView id) noex
 Result<void> CloneInto(const Array<AgentChatOption>& from, Array<AgentChatOption>& to) noexcept {
     for (const AgentChatOption& option : from) {
         auto copy = option.TryClone(to.GetAllocator());
-        const auto kept = copy ? to.TryPushBack(Move(copy.Value()))
-                               : Result<void>::Failure(copy.Error());
+        const auto kept =
+            copy ? to.TryPushBack(Move(copy.Value())) : Result<void>::Failure(copy.Error());
         if (!kept) {
             return Result<void>::Failure(kept.Error());
         }
@@ -297,8 +297,7 @@ bool AgentChatAcpDialect::Cancel(StringBuilderBase& out) noexcept {
 }
 
 Result<void> AgentChatAcpDialect::RefuseMethod(JsonValue id, StringBuilderBase& out) noexcept {
-    JsonWriter json(out,
-                    JsonWriterOptions{.mode = JsonNumberMode::Preserve, .compact = true});
+    JsonWriter json(out, JsonWriterOptions{.mode = JsonNumberMode::Preserve, .compact = true});
     static_cast<void>(json.BeginObject());
     AgentChatPut(json, "jsonrpc", "2.0");
     static_cast<void>(json.Key("id"));
@@ -527,10 +526,9 @@ Result<void> AgentChatAcpDialect::ReadUpdate(JsonValue update,
 
     if (kind == "current_mode_update") {
         AgentChatOption* mode = FindOption(options_, "mode");
-        auto read =
-            mode != nullptr
-                ? mode->current.TryAssign(AgentChatTextOf(update.Find("currentModeId")))
-                : Result<void>::Success();
+        auto read = mode != nullptr
+                        ? mode->current.TryAssign(AgentChatTextOf(update.Find("currentModeId")))
+                        : Result<void>::Success();
         return read ? PutOptions(signals) : Move(read);
     }
 
@@ -612,8 +610,7 @@ Result<void> AgentChatAcpDialect::ReadPermission(JsonValue root, AgentChatSignal
 
     read = request.tool.TryAssign(tool.id.View());
     if (read) {
-        read = request.title.TryAssign(tool.title.IsEmpty() ? tool.name.View()
-                                                            : tool.title.View());
+        read = request.title.TryAssign(tool.title.IsEmpty() ? tool.name.View() : tool.title.View());
     }
 
     if (tool.kind == AgentChatToolKind::Command) {
@@ -622,6 +619,10 @@ Result<void> AgentChatAcpDialect::ReadPermission(JsonValue root, AgentChatSignal
         if (read) {
             read = request.detail.TryAssign(tool.subject.IsEmpty() ? tool.title.View()
                                                                    : tool.subject.View());
+        }
+
+        if (read) {
+            read = request.folder.TryAssign(AgentChatTextOf(call.Find("rawInput").Find("cwd")));
         }
     } else if (AgentChatTextOf(call.Find("kind")) == "switch_mode") {
         request.kind = AgentChatRequestKind::Plan;

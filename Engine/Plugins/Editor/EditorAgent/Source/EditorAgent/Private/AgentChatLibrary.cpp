@@ -339,7 +339,14 @@ void AgentChatLibrary::Continue(AgentChatSession& chat) noexcept {
 }
 
 void AgentChatLibrary::WarmUp() noexcept {
-    if (current_ == nullptr || current_->Chat() == nullptr || current_->IsSaved() ||
+    // 다른 에이전트는 프로젝트의 설정을 읽으므로 사용자가 말할 때 띄운다.
+    if (current_ != nullptr && current_->Record().command.IsEmpty()) {
+        StartProgram();
+    }
+}
+
+void AgentChatLibrary::StartProgram() noexcept {
+    if (current_ == nullptr || current_->Chat() == nullptr ||
         current_->Access() != AgentChatAccess::Open) {
         return;
     }
@@ -485,7 +492,19 @@ void AgentChatLibrary::Remember(const AgentChatSession& chat) noexcept {
     Array<AgentChatOption> options(allocator_);
     for (const AgentChatOption& option : chat.Chat()->Options()) {
         auto copy = option.TryClone(allocator_);
-        if (!copy || !options.TryPushBack(Move(copy.Value()))) {
+        if (!copy) {
+            return;
+        }
+
+        // 묻지 않는 모드는 그 대화에서만 산다. 다음에 여는 대화에 보이지 않게 한다.
+        for (usize index = 0; copy.Value().current.View() == AgentChatMode::Bypass &&
+                              index < copy.Value().choices.Size();
+             ++index) {
+            static_cast<void>(
+                copy.Value().current.TryAssign(copy.Value().choices[index].value.View()));
+        }
+
+        if (!options.TryPushBack(Move(copy.Value()))) {
             return;
         }
     }
@@ -509,6 +528,10 @@ void AgentChatLibrary::ShowKnownOptions(AgentChatSession& chat, bool usePicks) n
     const bool claude = chat.Record().command.IsEmpty();
     const StringView mode = mode_.IsEmpty() ? AgentChatMode::Level : mode_.View();
     const AgentChatKnownOptions* known = KnownOptions(chat.Record().agent.View(), false);
+    // 저장한 모드가 없는 대화(묻지 않는 모드로 끝난 것 등)도 설정의 기본값에서 시작한다. 기억해 둔
+    // 목록의 지금 값은 다른 대화의 것이다.
+    const StringView own = claude ? AgentChatMode::Option : AgentChatLevelEdits::Option;
+    const bool usesDefault = usePicks || talk->WantedValue(own).IsEmpty();
     if (talk->OptionsRevision() == 0) {
         Array<AgentChatOption> options(allocator_);
         for (usize index = 0; known != nullptr && index < known->options.Size(); ++index) {
@@ -523,29 +546,34 @@ void AgentChatLibrary::ShowKnownOptions(AgentChatSession& chat, bool usePicks) n
             static_cast<void>(AddAgentChatLevelEdits(AgentChatLevelEdits::Allow, options));
         }
 
+        for (AgentChatOption& option : options) {
+            if (claude && option.id.View() == own) {
+                static_cast<void>(option.current.TryAssign(mode));
+            }
+        }
+
         talk->SetOptions(Move(options));
     }
 
-    if (!usePicks) {
+    if (!usesDefault) {
         return;
     }
 
-    for (usize index = 0; known != nullptr && index < known->picks.Size(); ++index) {
+    for (usize index = 0; usePicks && known != nullptr && index < known->picks.Size(); ++index) {
         const AgentChatPick& pick = known->picks[index];
-        if (pick.option.View() != (claude ? AgentChatMode::Option : AgentChatLevelEdits::Option)) {
+        if (pick.option.View() != own) {
             static_cast<void>(talk->Choose(pick.option.View(), pick.value.View()));
         }
     }
 
     // 모드는 앞 대화에서 이어받지 않는다. 설정의 기본값에서 시작한다.
     if (claude) {
-        static_cast<void>(talk->Choose(AgentChatMode::Option, mode));
+        static_cast<void>(talk->Choose(own, mode));
     } else {
         // 에이전트의 모드로 옮길 수 없으므로 레벨을 묻지 않고 고쳐도 되는지만 따른다.
         const bool asks = mode == AgentChatMode::Manual || mode == AgentChatMode::Plan;
         static_cast<void>(
-            talk->Choose(AgentChatLevelEdits::Option,
-                         asks ? AgentChatLevelEdits::Ask : AgentChatLevelEdits::Allow));
+            talk->Choose(own, asks ? AgentChatLevelEdits::Ask : AgentChatLevelEdits::Allow));
     }
 }
 

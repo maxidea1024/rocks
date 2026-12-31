@@ -111,6 +111,20 @@ Result<void> AssistantRequestCard::Refresh(const AgentChat& chat) noexcept {
         ui::Fill(1));
     parts.Add(column, head);
     AddDetail(*request, column);
+    if (request->kind == AgentChatRequestKind::Command) {
+        // 상대 경로가 무엇을 가리키는지는 폴더를 알아야 안다.
+        const bool told = !request->folder.IsEmpty();
+        const Text folder = Text::FromValue(told ? request->folder.View() : chat.ProgramFolder());
+        parts.Add(
+            column,
+            parts.Paragraph(
+                told ? Text::Format(Loc("EditorAgent.Request.Folder", "Runs in {Folder}"),
+                                    {{"Folder", folder}})
+                     : Text::Format(Loc("EditorAgent.Setup.Folder", "Project folder: {Folder}"),
+                                    {{"Folder", folder}}),
+                AssistantStyle::Small(), AssistantStyle::Dim()));
+    }
+
     AddQuestions(*request, column);
     AddAnswers(*request, column);
     if (parts.IsGood()) {

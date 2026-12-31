@@ -160,7 +160,7 @@ asset /Game/Props/Crate StaticMesh
 
 | 종류 | 보이는 것 | 단추 |
 |---|---|---|
-| 명령 | 명령줄 전체, 작업 폴더 | Allow once · Allow this command in this chat · Deny |
+| 명령 | 명령줄 전체, 작업 폴더(에이전트가 알리지 않으면 프로젝트 폴더) | Allow once · Allow this command in this chat · Deny |
 | 파일 | 지운 줄과 넣은 줄 | Allow once · Allow file edits in this chat · Deny |
 | 레벨 고치기(Manual) | 바꿀 것의 목록 | Allow once · Allow level edits in this chat · Deny |
 | 계획 | 마크다운 | Approve · Keep planning |

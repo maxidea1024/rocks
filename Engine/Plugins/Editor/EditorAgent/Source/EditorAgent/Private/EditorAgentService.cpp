@@ -317,8 +317,10 @@ void EditorAgentService::AllowProgram() noexcept {
     const AgentChatSession* chat = library_.Current();
     AgentChatCommand command(allocator_);
     // 토큰은 띄울 때 새로 만든다. 여기서는 어떤 프로그램인지만 본다.
-    if (chat != nullptr && command.token.TryAssign("0") &&
-        BuildCommand(chat->Record(), command) == AgentChatProblem::None) {
+    // 카드를 보인 뒤에 프로그램의 자리가 바뀌었으면 허락하지 않는다. 다음에 띄울 때 다시 묻는다.
+    if (chat != nullptr && chat->Chat() != nullptr && command.token.TryAssign("0") &&
+        BuildCommand(chat->Record(), command) == AgentChatProblem::None &&
+        command.shown.View() == chat->Chat()->ProgramShown()) {
         preferences_.Allow(command, chat->Record().command.View());
     }
 }

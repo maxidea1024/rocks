@@ -175,7 +175,9 @@ Result<void> AssistantPanel::Initialize() noexcept {
             .check = Delegate<void()>::CreateLambda([this]() noexcept {
                 if (AgentChat* const chat = Chat(); chat != nullptr) {
                     chat->ClearProblem();
-                    WarmUp();
+                    // 사용자가 시켰으므로 어느 에이전트든 띄워 본다.
+                    args_.library.StartProgram();
+                    dirty_ = true;
                 }
             }),
             .adopt = Delegate<void()>::CreateLambda([this]() noexcept {
@@ -438,15 +440,17 @@ void AssistantPanel::Refresh() noexcept {
     }
 
     const AgentChatProblem problem = chat != nullptr ? chat->Problem() : AgentChatProblem::None;
-    parts_.Check(
-        setup_->Refresh({.problem = problem,
-                         .access = access,
-                         .agent = agent_.View(),
-                         .chosen = args_.library.Agent(),
-                         .detail = problem == AgentChatProblem::NotInstalled
-                                       ? AgentChatSelection::InstallHelp(agent_.View())
-                                   : problem == AgentChatProblem::NotAllowed ? chat->ProgramShown()
-                                                                             : StringView()}));
+    parts_.Check(setup_->Refresh(
+        {.problem = problem,
+         .access = access,
+         .agent = agent_.View(),
+         .chosen = args_.library.Agent(),
+         .detail = problem == AgentChatProblem::NotInstalled
+                       ? AgentChatSelection::InstallHelp(agent_.View())
+                   : problem == AgentChatProblem::NotAllowed ? chat->ProgramShown()
+                                                             : StringView(),
+         .folder = chat != nullptr ? chat->ProgramFolder() : StringView(),
+         .readsProject = session != nullptr && !session->Record().command.IsEmpty()}));
     ShowRequests(chat);
     parts_.Check(
         waiting_->Refresh(chat, chat != nullptr && !chat->IsWorking() && !session->mayContinue));

@@ -434,7 +434,8 @@ void AssistantPanel::Reconnect() noexcept {
     if (AgentChat* const chat = Chat(); chat != nullptr) {
         chat->EndNow();
         chat->ClearProblem();
-        chat->WarmUp();
+        args_.library.StartProgram();
+        dirty_ = true;
     }
 }
 

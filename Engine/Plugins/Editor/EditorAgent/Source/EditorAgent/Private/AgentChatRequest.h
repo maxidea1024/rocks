@@ -61,8 +61,8 @@ struct AgentChatQuestion {
 // 사용자의 답을 기다리는 물음 하나다.
 struct AgentChatRequest {
     explicit AgentChatRequest(Allocator& allocator) noexcept
-        : key(allocator), tool(allocator), title(allocator), detail(allocator), files(allocator),
-          answers(allocator), questions(allocator) {
+        : key(allocator), tool(allocator), title(allocator), detail(allocator), folder(allocator),
+          files(allocator), answers(allocator), questions(allocator) {
     }
 
     // 대화 안에서 커지기만 하는 번호다. 화면은 이것으로 답한다.
@@ -73,6 +73,8 @@ struct AgentChatRequest {
     String tool;
     String title;
     String detail;
+    // 명령을 돌릴 폴더다. 에이전트가 알리지 않으면 비었다.
+    String folder;
     Array<AgentChatFileChange> files;
     Array<AgentChatAnswer> answers;
     Array<AgentChatQuestion> questions;

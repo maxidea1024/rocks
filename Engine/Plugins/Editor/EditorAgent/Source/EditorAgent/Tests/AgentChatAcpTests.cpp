@@ -112,13 +112,14 @@ TEST(AgentChatAcp_AsksForPermission) {
     // ID는 글이어도 숫자여도 받은 그대로 답한다.
     scene.link.sent.Clear();
     REQUIRE(scene.Hear(
-        R"({"jsonrpc":"2.0","id":"q-1","method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"t","title":"rm file","kind":"execute"},"options":[{"optionId":"y","name":"Allow","kind":"allow_once"},{"optionId":"n","name":"Reject","kind":"reject_once"}]}})"));
+        R"({"jsonrpc":"2.0","id":"q-1","method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"t","title":"rm file","kind":"execute","rawInput":{"cwd":"/project/tools"}},"options":[{"optionId":"y","name":"Allow","kind":"allow_once"},{"optionId":"n","name":"Reject","kind":"reject_once"}]}})"));
     REQUIRE(scene.Hear(
         R"({"jsonrpc":"2.0","id":7,"method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"u","title":"u"},"options":[{"optionId":"z","name":"Ok","kind":"allow_once"}]}})"));
     CHECK(scene.link.sent.IsEmpty());
     REQUIRE(scene.chat.Requests().Size() == 2);
     const editor::AgentChatRequest& first = scene.chat.Requests()[0];
     CHECK(first.kind == AgentChatRequestKind::Command && first.detail.View() == "rm file");
+    CHECK(first.folder.View() == "/project/tools");
     CHECK(first.answers[1].role == AgentChatAnswerRole::Reject);
     scene.chat.Answer(first.number, 1, {});
     CHECK(scene.link.TookSent(

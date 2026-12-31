@@ -118,6 +118,8 @@ public:
     bool IsChoosing(StringView option) const noexcept;
     // 앞서 받은 목록이다. 프로그램이 새 목록을 줄 때까지 보인다.
     void SetOptions(Array<AgentChatOption>&& options) noexcept;
+    // option에서 사용자가 고른 값이다. 고르지 않았으면 비었다.
+    StringView WantedValue(StringView option) const noexcept;
     // 사용자가 고른 것을 모두 out 뒤에 붙인다. Bypass는 넣지 않는다. 실패는 할당 오류다.
     Result<void> CopyPicks(Array<AgentChatPick>& out) const noexcept;
     // 에이전트가 목록을 줄 때마다 커진다. 0이면 아직 받지 못했다.
@@ -187,9 +189,13 @@ public:
         return problem_;
     }
 
-    // 띄우려던 프로그램이다. Problem이 NotAllowed일 때 사용자에게 보인다.
+    // 띄우려던 프로그램과 그 폴더다. Problem이 NotAllowed일 때 사용자에게 보인다.
     StringView ProgramShown() const noexcept {
         return programShown_.View();
+    }
+
+    StringView ProgramFolder() const noexcept {
+        return directory_.View();
     }
 
     void ClearProblem() noexcept;
@@ -304,8 +310,6 @@ private:
     // 다 쓴 항목을 기록한다.
     void Record() noexcept;
     void RecordInfo() noexcept;
-    // option에서 사용자가 고른 값이다. 고르지 않았으면 비었다.
-    StringView WantedValue(StringView option) const noexcept;
     // 에이전트가 준 목록 뒤에 에디터의 선택을 붙인다.
     void AddOwnOptions() noexcept;
     bool IsClaude() const noexcept {

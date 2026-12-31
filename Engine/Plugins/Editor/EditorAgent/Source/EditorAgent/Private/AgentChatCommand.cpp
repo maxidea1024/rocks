@@ -148,8 +148,8 @@ Result<void> UseBatchFile(const AgentChatProgramPlaces& places, Span<const Strin
 
     // 배치 파일이 다시 부르는 프로그램도 지금 폴더에서 찾지 않게 한다. call이 있어야 따옴표로
     // 시작하는 경로를 cmd가 벗겨 내지 않는다.
-    const StringView head[] = {"/d", "/c", "set", "NoDefaultCurrentDirectoryInExePath=1&&", "call",
-                               command.found.View()};
+    const StringView head[] = {
+        "/d", "/c", "set", "NoDefaultCurrentDirectoryInExePath=1&&", "call", command.found.View()};
     return built ? Add(command, head) : Move(built);
 }
 
@@ -171,6 +171,18 @@ Result<void> UseLoginShell(AgentChatCommand& command) noexcept {
     return named ? Add(command, head) : Result<void>::Failure(named.Error());
 }
 
+Result<void> WriteShown(Span<const String> rest, AgentChatCommand& command) noexcept {
+    StringBuilder<256> shown(command.program.GetAllocator());
+    shown.Append(command.found.View());
+    for (const String& argument : rest) {
+        // 어디까지가 인자 하나인지 보여야 한다.
+        const bool quoted = argument.IsEmpty() || argument.View().Contains(" ");
+        shown.Append(quoted ? " \"" : " ").Append(argument.View()).Append(quoted ? "\"" : "");
+    }
+
+    return shown.Status() ? command.shown.TryAssign(shown.View()) : shown.Status();
+}
+
 Result<void> BuildAcp(const AgentChatCommandArgs& args, const AgentChatProgramPlaces& places,
                       AgentChatCommand& command) noexcept {
     Array<String> tokens(command.program.GetAllocator());
@@ -181,8 +193,7 @@ Result<void> BuildAcp(const AgentChatCommandArgs& args, const AgentChatProgramPl
 
     const Span<const String> rest = tokens.View().RightChop(1);
     if (IsWindows()) {
-        built =
-            FindAgentChatProgram(tokens[0].View(), args.directory, places, command.found);
+        built = FindAgentChatProgram(tokens[0].View(), args.directory, places, command.found);
         if (built && IsAgentBatchFile(command.found.View())) {
             built = UseBatchFile(places, rest, command);
         } else if (built) {
@@ -201,6 +212,10 @@ Result<void> BuildAcp(const AgentChatCommandArgs& args, const AgentChatProgramPl
         }
     }
 
+    if (built) {
+        built = WriteShown(rest, command);
+    }
+
     return built ? command.introduction.TryAssign(args.instructions) : Move(built);
 }
 
@@ -215,6 +230,10 @@ Result<void> BuildClaude(const AgentChatCommandArgs& args, const AgentChatProgra
         if (built) {
             built = UseLoginShell(command);
         }
+    }
+
+    if (built) {
+        built = WriteShown({}, command);
     }
 
     StringBuilder<1024> servers(command.program.GetAllocator());

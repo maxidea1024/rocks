@@ -288,7 +288,8 @@ bool AgentChat::StartProgram() noexcept {
     command.bypass = WantsBypass();
     problem_ = command.session.TryAssign(session_.View()) ? prepare_.Execute(command)
                                                           : AgentChatProblem::Failed;
-    static_cast<void>(programShown_.TryAssign(command.found.View()));
+    static_cast<void>(programShown_.TryAssign(command.shown.View()));
+    const auto placed = directory_.TryAssign(command.directory.View());
     if (problem_ != AgentChatProblem::None) {
         return false;
     }
@@ -306,7 +307,6 @@ bool AgentChat::StartProgram() noexcept {
     }
 
     introduction_ = Move(command.introduction);
-    const auto placed = directory_.TryAssign(command.directory.View());
     if (auto started = placed ? link_.Start(command) : Result<void>::Failure(placed.Error());
         !started) {
         Log::Error(LogEditorAgent, "The agent program could not be started ({Error})",
@@ -788,7 +788,10 @@ bool AgentChat::Choose(StringView option, StringView value) noexcept {
 
     if (mode && value == AgentChatMode::Plan && known != nullptr &&
         known->current.View() != value) {
-        static_cast<void>(planFrom_.TryAssign(known->current.View()));
+        // 묻지 않는 모드로는 프로그램을 다시 띄워야 돌아갈 수 있다. 계획을 허락한 차례에는 못 한다.
+        static_cast<void>(planFrom_.TryAssign(known->current.View() == AgentChatMode::Bypass
+                                                  ? AgentChatMode::Level
+                                                  : known->current.View()));
     }
 
     Want(option, value);
@@ -858,6 +861,12 @@ void AgentChat::SetOptions(Array<AgentChatOption>&& options) noexcept {
     for (const Wanted& wanted : wanted_) {
         for (AgentChatOption& option : options_) {
             if (option.id.View() == wanted.option.View() && Offers(option, wanted.value.View())) {
+                if (option.id.View() == AgentChatMode::Option && planFrom_.IsEmpty() &&
+                    wanted.value.View() == AgentChatMode::Plan) {
+                    // 되살린 대화다. 계획을 허락하면 갈 모드는 목록의 것(설정의 기본값)이다.
+                    static_cast<void>(planFrom_.TryAssign(option.current.View()));
+                }
+
                 static_cast<void>(Kept(option.current.TryAssign(wanted.value.View()), "A choice"));
             }
         }

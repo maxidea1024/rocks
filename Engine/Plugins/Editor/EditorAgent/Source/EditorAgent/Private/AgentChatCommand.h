@@ -15,7 +15,8 @@ namespace rocks::editor {
 struct AgentChatCommand {
     explicit AgentChatCommand(Allocator& allocator) noexcept
         : program(allocator), directory(allocator), arguments(allocator), found(allocator),
-          bridge(allocator), session(allocator), token(allocator), introduction(allocator) {
+          shown(allocator), bridge(allocator), session(allocator), token(allocator),
+          introduction(allocator) {
     }
 
     // 참이면 Agent Client Protocol, 거짓이면 Claude Code의 stream-json으로 말한다.
@@ -29,8 +30,11 @@ struct AgentChatCommand {
     // 프로그램의 현재 디렉터리다(절대 경로).
     String directory;
     Array<String> arguments;
-    // 실제로 도는 에이전트 프로그램이다. 사용자에게 보이고 허락의 열쇠가 된다.
+    // 실제로 도는 에이전트 프로그램이다. 허락의 열쇠가 된다.
     String found;
+    // 허락을 물을 때 보이는 글이다. 사용자가 적은 인자까지 있다. Claude Code의 인자는 에디터가
+    // 정하므로 없다.
+    String shown;
     // 에디터와 잇는 프로그램(RocksAgent)이다.
     String bridge;
     // 이어 갈 대화다. 비면 새 대화다.

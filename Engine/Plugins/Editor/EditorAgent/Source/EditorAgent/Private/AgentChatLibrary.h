@@ -81,8 +81,11 @@ public:
     bool Send(StringView text, Array<AgentChatAttachment>&& attachments) noexcept;
     // 멈춘 뒤 남은 말을 다시 보낸다.
     void Continue(AgentChatSession& chat) noexcept;
-    // 말하기 전에 프로그램을 띄워 고를 것의 목록을 받는다. 자리가 없으면 하지 않는다.
+    // 말하기 전에 프로그램을 띄워 고를 것의 목록을 받는다. Claude Code만 한다. 자리가 없으면 하지
+    // 않는다.
     void WarmUp() noexcept;
+    // 사용자가 다시 해 보라고 했을 때 어느 에이전트든 띄운다. 못 띄운 까닭은 그 대화의 Problem이다.
+    void StartProgram() noexcept;
     // 모든 프로그램을 끝낸다. 대화는 남는다.
     void EndAll() noexcept;
     // 일하는 모든 대화를 멈춘다. 그 순간부터 레벨을 고치지 못한다. 기다리는 말은 남는다.

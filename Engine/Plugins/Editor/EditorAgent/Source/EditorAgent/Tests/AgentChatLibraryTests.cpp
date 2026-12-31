@@ -106,6 +106,28 @@ struct Editor {
         library.Update();
     }
 
+    // 마지막으로 보낸 Claude Code의 요청에 답한다.
+    void ReplyToClaude(FakeLink& link, StringView body) noexcept {
+        StringBuilder<512> line(allocator);
+        line.Append(R"({"type":"control_response","response":{"subtype":"success","request_id":")")
+            .Append(link.LastText("\"control_request\",\"request_id\":\"", "\""))
+            .Append(R"(","response":)")
+            .Append(body)
+            .Append("}}");
+        CHECK(link.Say(line.View()));
+        library.Update();
+    }
+
+    // link의 Claude Code가 준비되고 이번 차례를 끝낸다.
+    void AnswerAsClaude(FakeLink& link) noexcept {
+        ReplyToClaude(link, agent_chat_test::ChatScene::Models);
+        ReplyToClaude(link, R"({"applied":{"model":"big-1","effort":"high"}})");
+        ReplyToClaude(link, "{}");
+        CHECK(link.Say(R"({"type":"system","subtype":"init","session_id":"c1"})"));
+        CHECK(link.Say(R"({"type":"result","subtype":"success","is_error":false})"));
+        library.Update();
+    }
+
     AgentChatSession* Titled(StringView title) noexcept {
         for (const UniquePtr<AgentChatSession>& chat : library.Chats()) {
             if (chat->Record().title.View() == title) {
@@ -252,6 +274,63 @@ TEST(AgentChatLibrary_KeepsChatsOnDisk) {
     second.disk.Flush();
     Editor third(folder, "agent --acp");
     CHECK(third.Titled("Tower") == nullptr);
+}
+
+TEST(AgentChatLibrary_ReopensBypassInTheDefaultMode) {
+    TestFolder folder("library-bypass");
+    REQUIRE(folder.made);
+    {
+        Editor first(folder, "");
+        AgentChat* const chat = first.library.Current()->Chat();
+        REQUIRE(chat != nullptr && chat->Choose(AgentChatMode::Option, AgentChatMode::Bypass));
+        FakeLink* const link = first.last;
+        REQUIRE(first.Send("break things"));
+        first.AnswerAsClaude(*link);
+        REQUIRE(!chat->IsWorking());
+        REQUIRE(chat->Option(AgentChatMode::Option) != nullptr);
+        CHECK(chat->Option(AgentChatMode::Option)->current.View() == AgentChatMode::Bypass);
+    }
+
+    Editor second(folder, "");
+    second.library.SetDefaultMode(AgentChatMode::Manual);
+    const auto shows = [](AgentChatSession* session, StringView mode) noexcept {
+        const editor::AgentChatOption* const option =
+            session != nullptr && session->Chat() != nullptr
+                ? session->Chat()->Option(AgentChatMode::Option)
+                : nullptr;
+        return option != nullptr && option->current.View() == mode;
+    };
+    AgentChatSession* const old = second.Titled("break things");
+    REQUIRE(old != nullptr);
+    second.library.Select(*old);
+    // 보이는 모드와 문이 같다.
+    CHECK(shows(old, AgentChatMode::Manual));
+    CHECK(old->Chat()->Gate() == editor::AgentChatGate::Ask);
+    // 고른 모드가 있으면 그것이 먼저다. 다른 대화의 것은 따라오지 않는다.
+    REQUIRE(old->Chat()->Choose(AgentChatMode::Option, AgentChatMode::Plan));
+    second.library.New();
+    CHECK(shows(second.library.Current(), AgentChatMode::Manual));
+    second.disk.Flush();
+
+    Editor third(folder, "");
+    AgentChatSession* const again = third.Titled("break things");
+    REQUIRE(again != nullptr);
+    third.library.Select(*again);
+    CHECK(shows(again, AgentChatMode::Plan));
+}
+
+TEST(AgentChatLibrary_StartsOnlyClaudeEarly) {
+    TestFolder folder("library-early");
+    REQUIRE(folder.made);
+    Editor other(folder, "agent --acp");
+    other.library.WarmUp();
+    CHECK(other.last->starts == 0);
+    // 사용자가 다시 해 보라고 하면 띄운다.
+    other.library.StartProgram();
+    CHECK(other.last->starts == 1);
+    Editor claude(folder, "");
+    claude.library.WarmUp();
+    CHECK(claude.last->starts == 1);
 }
 
 TEST(AgentChatLibrary_TwoEditorsShareChats) {

@@ -40,7 +40,7 @@ struct ChatScene {
             resumed.TryAssign(command.session.View()) &&
             command.bridge.TryAssign("/engine/RocksAgent") &&
             command.directory.TryAssign("/project") && command.token.TryAssign("tok") &&
-            command.introduction.TryAssign(introduction) && command.found.TryAssign("/bin/agent");
+            command.introduction.TryAssign(introduction) && command.shown.TryAssign("/bin/agent");
         return made ? problem : editor::AgentChatProblem::Failed;
     }
 

@@ -59,10 +59,9 @@ AssistantSetupCard::~AssistantSetupCard() noexcept = default;
 Result<void> AssistantSetupCard::Build() noexcept {
     content_ = parts_.Column(CardGap);
     if (parts_.IsGood()) {
-        parts_.Check(SetStyleBrush(ui::StyleBrush::RoundedBox(ui::ThemeSlot::Panel,
-                                                              AssistantStyle::CardRadius,
-                                                              ui::ThemeSlot::Warning,
-                                                              AssistantStyle::Outline)));
+        parts_.Check(SetStyleBrush(
+            ui::StyleBrush::RoundedBox(ui::ThemeSlot::Panel, AssistantStyle::CardRadius,
+                                       ui::ThemeSlot::Warning, AssistantStyle::Outline)));
         parts_.Check(SetPadding(CardPadding));
         parts_.Check(TryAddChild(content_));
         SetVisibility(ui::Visibility::Collapsed);
@@ -112,8 +111,7 @@ void AssistantSetupCard::Fill(const Shown& shown) noexcept {
     const Text why = shown.problem != AgentChatProblem::None
                          ? AssistantText::Problem(shown.problem)
                          : AssistantText::Access(shown.access, shown.agent);
-    parts_.Add(content_,
-               parts_.Paragraph(why, AssistantStyle::Body(), AssistantStyle::Dim()));
+    parts_.Add(content_, parts_.Paragraph(why, AssistantStyle::Body(), AssistantStyle::Dim()));
     if (allows) {
         parts_.Add(content_,
                    parts_.Paragraph(
@@ -121,6 +119,14 @@ void AssistantSetupCard::Fill(const Shown& shown) noexcept {
                            "It runs with your permissions and can use the network. What it may "
                            "change without asking is up to the mode below."),
                        AssistantStyle::Body(), AssistantStyle::Dim()));
+        if (shown.readsProject) {
+            parts_.Add(content_,
+                       parts_.Paragraph(
+                           Loc("EditorAgent.Setup.ReadsProject",
+                               "This agent reads the settings in the project folder and can run "
+                               "the commands written there. Allow it only for projects you trust."),
+                           AssistantStyle::Body(), AssistantStyle::Slot(ui::ThemeSlot::Warning)));
+        }
     }
 
     if ((allows || installs) && !shown.detail.IsEmpty()) {
@@ -129,6 +135,14 @@ void AssistantSetupCard::Fill(const Shown& shown) noexcept {
                               DetailPadding,
                               parts_.Selectable(shown.detail, AssistantStyle::Mono(),
                                                 ui::ColorRef{ui::ColorSource::Foreground})));
+    }
+
+    if (allows && !shown.folder.IsEmpty()) {
+        parts_.Add(content_,
+                   parts_.Paragraph(
+                       Text::Format(Loc("EditorAgent.Setup.Folder", "Project folder: {Folder}"),
+                                    {{"Folder", Text::FromValue(shown.folder)}}),
+                       AssistantStyle::Small(), AssistantStyle::Dim()));
     }
 
     auto buttons = parts_.Make<ui::WrapStack>();

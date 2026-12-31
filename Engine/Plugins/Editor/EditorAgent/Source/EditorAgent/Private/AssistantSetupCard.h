@@ -37,8 +37,12 @@ public:
         // 대화의 에이전트와, 지금 고른 에이전트다.
         StringView agent;
         StringView chosen;
-        // 실행하려는 프로그램이나 설치하는 명령이다.
+        // 실행하려는 프로그램(인자까지)이나 설치하는 명령이다.
         StringView detail;
+        // 프로그램을 띄울 폴더다.
+        StringView folder;
+        // 프로젝트 폴더의 설정을 읽는 에이전트다.
+        bool readsProject = false;
     };
 
     // 같은 것이면 아무 일도 없다.
