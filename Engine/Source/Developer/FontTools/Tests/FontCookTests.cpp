@@ -138,11 +138,13 @@ TEST(FontCook_WarnsAboutEditedPages) {
     page.source.sizeX = 8;
     page.source.sizeY = 4;
     FontCookLogs logs;
-    CHECK(rig.CookFont().error == ErrorCode::None && logs.Count() == 1);
+    CHECK(rig.CookFont().error == ErrorCode::None);
+    CHECK(logs.Warnings() == 1 && logs.Count() == 0);
 
     page.source.sizeX = 4;
     const CookOutput cooked = rig.CookFont();
-    CHECK(cooked.error == ErrorCode::InvalidArgument && logs.Count() == 2);
+    CHECK(cooked.error == ErrorCode::InvalidArgument);
+    CHECK(logs.Warnings() == 1 && logs.Count() == 1);
     CHECK(cooked.failure.code == AssetDiagnosticCode::InvalidFontAsset);
     CHECK(cooked.failure.detail == static_cast<uint64>(Kind::PageSizeChanged));
 }
