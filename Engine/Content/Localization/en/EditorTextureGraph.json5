@@ -8,8 +8,32 @@
     "AssetKind.TextureGraph": {
       "source": "Texture Graph"
     },
+    "TextureGraphEditor.Commands.AlphaChannel": {
+      "source": "Alpha"
+    },
+    "TextureGraphEditor.Commands.AlphaChannelToolTip": {
+      "source": "Shows only the alpha channel of the preview."
+    },
+    "TextureGraphEditor.Commands.AutoUpdate": {
+      "source": "Auto Update"
+    },
+    "TextureGraphEditor.Commands.AutoUpdateToolTip": {
+      "source": "Computes the previews again after every change of the graph."
+    },
+    "TextureGraphEditor.Commands.BlueChannel": {
+      "source": "Blue"
+    },
+    "TextureGraphEditor.Commands.BlueChannelToolTip": {
+      "source": "Shows only the blue channel of the preview."
+    },
     "TextureGraphEditor.Commands.Category": {
       "source": "Texture Graph Editor"
+    },
+    "TextureGraphEditor.Commands.ColorChannel": {
+      "source": "Color"
+    },
+    "TextureGraphEditor.Commands.ColorChannelToolTip": {
+      "source": "Shows the color of the preview."
     },
     "TextureGraphEditor.Commands.CurveWires": {
       "source": "Curve"
@@ -21,7 +45,13 @@
       "source": "Export Textures"
     },
     "TextureGraphEditor.Commands.ExportToolTip": {
-      "source": "Creates or updates a texture asset for every Output node."
+      "source": "Chooses the outputs to create or update as texture assets."
+    },
+    "TextureGraphEditor.Commands.GreenChannel": {
+      "source": "Green"
+    },
+    "TextureGraphEditor.Commands.GreenChannelToolTip": {
+      "source": "Shows only the green channel of the preview."
     },
     "TextureGraphEditor.Commands.Home": {
       "source": "Home"
@@ -35,23 +65,71 @@
     "TextureGraphEditor.Commands.LineWiresToolTip": {
       "source": "Draws wires as straight lines with rounded corners."
     },
+    "TextureGraphEditor.Commands.RedChannel": {
+      "source": "Red"
+    },
+    "TextureGraphEditor.Commands.RedChannelToolTip": {
+      "source": "Shows only the red channel of the preview."
+    },
     "TextureGraphEditor.Commands.TilePreview": {
       "source": "Tile Preview"
     },
     "TextureGraphEditor.Commands.TilePreviewToolTip": {
       "source": "Repeats the preview two times in each direction to show its seams."
     },
+    "TextureGraphEditor.Commands.Update": {
+      "source": "Update"
+    },
+    "TextureGraphEditor.Commands.UpdateToolTip": {
+      "source": "Computes the previews again now."
+    },
     "TextureGraphEditor.CreateFailed": {
       "source": "{Name} could not be created"
     },
+    "TextureGraphEditor.ExportDialog.Export": {
+      "source": "Export"
+    },
+    "TextureGraphEditor.ExportDialog.Row": {
+      "source": "{Name} ({Width} x {Height}, {Kind})"
+    },
+    "TextureGraphEditor.ExportDialog.Text": {
+      "source": "Choose the outputs to export. The textures are placed next to the graph."
+    },
+    "TextureGraphEditor.ExportDialog.Title": {
+      "source": "Export Textures"
+    },
     "TextureGraphEditor.ExportFailed": {
       "source": "Textures could not be exported"
+    },
+    "TextureGraphEditor.ExportWaits": {
+      "source": "Preparing the materials of the graph"
+    },
+    "TextureGraphEditor.ExportWaitsDetail": {
+      "source": "The textures are exported when they are ready."
     },
     "TextureGraphEditor.Exported": {
       "source": "Textures were exported"
     },
     "TextureGraphEditor.ExportedCounts": {
       "source": "{Created} created, {Updated} updated"
+    },
+    "TextureGraphEditor.HistogramRange": {
+      "source": "Min {Min}   Max {Max}   Average {Average}"
+    },
+    "TextureGraphEditor.Kind.Color": {
+      "source": "Color"
+    },
+    "TextureGraphEditor.Kind.Grayscale": {
+      "source": "Grayscale"
+    },
+    "TextureGraphEditor.Kind.Hdr": {
+      "source": "HDR"
+    },
+    "TextureGraphEditor.Kind.Mask": {
+      "source": "Mask"
+    },
+    "TextureGraphEditor.Kind.NormalMap": {
+      "source": "Normal Map"
     },
     "TextureGraphEditor.Name": {
       "source": "Texture Graph Editor"
@@ -62,14 +140,41 @@
     "TextureGraphEditor.NoOutput": {
       "source": "The graph has no Output node."
     },
+    "TextureGraphEditor.RefreshCalls": {
+      "source": "Refresh Texture Graph Nodes"
+    },
+    "TextureGraphEditor.Surface.Cube": {
+      "source": "Cube"
+    },
+    "TextureGraphEditor.Surface.Cylinder": {
+      "source": "Cylinder"
+    },
+    "TextureGraphEditor.Surface.Plane": {
+      "source": "Plane"
+    },
+    "TextureGraphEditor.Surface.Sphere": {
+      "source": "Sphere"
+    },
     "TextureGraphEditor.Tab.Graph": {
       "source": "Graph"
+    },
+    "TextureGraphEditor.Tab.Histogram": {
+      "source": "Histogram"
     },
     "TextureGraphEditor.Tab.Palette": {
       "source": "Palette"
     },
     "TextureGraphEditor.Tab.Preview": {
       "source": "Preview"
+    },
+    "TextureGraphEditor.Tab.Surface": {
+      "source": "3D Preview"
+    },
+    "TextureGraphEditor.ToolBar.Channels": {
+      "source": "Channels"
+    },
+    "TextureGraphEditor.ToolBar.ChannelsToolTip": {
+      "source": "Choose the channel that the preview shows"
     },
     "TextureGraphEditor.ToolBar.Wires": {
       "source": "Wires"

@@ -1,4 +1,5 @@
 #include "TextureNodeKernels.h"
+#include "TextureNodeSettings.h"
 #include "TexturePixels.h"
 
 #include <TextureGraphTools/TextureNodeOptions.h>
@@ -11,14 +12,12 @@ namespace {
 
 using platform::PlatformMath;
 
-// Gaussian을 흉내 내는 상자 흐림의 횟수다. 세 번이면 눈으로 구별되지 않는다.
-constexpr uint32 BoxPasses = 3;
 // 세로 흐림이 한 번에 처리하는 열 수다. 캐시 줄을 이어 읽게 묶는다.
 constexpr usize BoxColumns = 32;
-// Strength 1일 때 높이 1의 크기다(그림 폭에 대한 비율).
-constexpr float NormalHeightScale = 0.05f;
-// 축소 그림의 화소 하나를 한 축에서 읽는 가장 많은 횟수다.
-constexpr uint32 MaxTransformSamples = 4;
+
+// 선을 따라 번지는 흐림이 읽는 횟수와 그 사이의 거리([-1, 1]에서)다.
+constexpr uint32 LineBlurSamples = 64;
+constexpr float LineBlurStep = 2.0f / static_cast<float>(LineBlurSamples);
 
 // 흐림의 합이다. float로는 더하고 빼는 오차가 긴 줄에서 쌓인다.
 struct ColorSum {
@@ -47,41 +46,15 @@ struct ColorSum {
     }
 };
 
-// 길이 count인 반복 줄에서 너비 2 * radius + 1인 상자다. 정수가 아닌 반지름은 양 끝 화소를 그만큼만
-// 더한다.
-struct BoxKernel {
-    usize count;
-    usize whole;
-    float fraction;
-    double scale;
-
-    BoxKernel(usize length, float radius) noexcept : count(length) {
-        const float longest = static_cast<float>(length - 1) * 0.5f;
-        const float used = math::Min(radius, longest);
-        whole = static_cast<usize>(used);
-        fraction = used - static_cast<float>(whole);
-        scale = 1.0 / (2.0 * static_cast<double>(used) + 1.0);
-    }
-
-    usize Ahead(usize at, usize distance) const noexcept {
-        const usize index = at + distance;
-        return index >= count ? index - count : index;
-    }
-
-    usize Behind(usize at, usize distance) const noexcept {
-        return at >= distance ? at - distance : at + count - distance;
-    }
-};
-
 // 색 하나를 상자 끝 화소의 몫과 더해 낸다.
-LinearColor BoxValue(const BoxKernel& kernel, const ColorSum& sum, const LinearColor& before,
+LinearColor BoxValue(const BoxBlurKernel& kernel, const ColorSum& sum, const LinearColor& before,
                      const LinearColor& after) noexcept {
     ColorSum total = sum;
     total.Add((before + after) * kernel.fraction);
     return total.Scaled(kernel.scale);
 }
 
-Result<void> BlurRows(const TextureNodeCall& call, const BoxKernel& kernel,
+Result<void> BlurRows(const TextureNodeCall& call, const BoxBlurKernel& kernel,
                       const TextureImage& source, TextureImage& out) noexcept {
     return call.rows->Run(call.height, [&](usize begin, usize end) noexcept {
         for (usize y = begin; y < end; ++y) {
@@ -104,7 +77,7 @@ Result<void> BlurRows(const TextureNodeCall& call, const BoxKernel& kernel,
     });
 }
 
-Result<void> BlurColumns(const TextureNodeCall& call, const BoxKernel& kernel,
+Result<void> BlurColumns(const TextureNodeCall& call, const BoxBlurKernel& kernel,
                          const TextureImage& source, TextureImage& out) noexcept {
     const usize blocks = (call.width + BoxColumns - 1) / BoxColumns;
     return call.rows->Run(blocks, [&](usize begin, usize end) noexcept {
@@ -151,12 +124,39 @@ float RedAt(const TextureNodeCall& call, const Reader& image, uint32 x, uint32 y
     return image.At(column, row).r;
 }
 
+// 선을 따라 고르게 읽어 평균한다. Radius는 선의 반 길이이고, Radial은 그림 폭의 반만큼 떨어진 곳의
+// 길이다.
+Result<void> RunLineBlur(const TextureNodeCall& call, TextureImage& out) noexcept {
+    const TextureImage& image = *call.images[0];
+    const bool radial = call.Choice<TextureBlurKind>(2) == TextureBlurKind::Radial;
+    const float radius = math::Max(call.Float(1), 0.0f);
+    const float angle = math::DegreesToRadians(call.Float(3));
+    const float aspect = static_cast<float>(call.width) / static_cast<float>(call.height);
+    const Vec2 along(PlatformMath::Cos(angle) * radius, PlatformMath::Sin(angle) * radius * aspect);
+    const Vec2 center = call.Vector(4);
+    return ShadeTextureUv(call, out, [&](float u, float v) noexcept {
+        const Vec2 reach =
+            radial ? Vec2((u - center.x) * radius * 2.0f, (v - center.y) * radius * 2.0f) : along;
+        LinearColor sum(0.0f, 0.0f, 0.0f, 0.0f);
+        for (uint32 at = 0; at < LineBlurSamples; ++at) {
+            const float offset = (static_cast<float>(at) + 0.5f) * LineBlurStep - 1.0f;
+            sum += SampleTextureWrapped(image, u + reach.x * offset, v + reach.y * offset);
+        }
+
+        return sum / static_cast<float>(LineBlurSamples);
+    });
+}
+
 } // namespace
 
 Result<void> RunTextureBlurNode(const TextureNodeCall& call, TextureImage& out) noexcept {
     const TextureImage& image = *call.images[0];
     if (image.IsConstant()) {
         return out.TrySetConstant(image.At(0, 0));
+    }
+
+    if (call.Choice<TextureBlurKind>(2) != TextureBlurKind::Gaussian) {
+        return RunLineBlur(call, out);
     }
 
     TextureImage other(*call.allocator);
@@ -168,19 +168,17 @@ Result<void> RunTextureBlurNode(const TextureNodeCall& call, TextureImage& out) 
         return sized;
     }
 
-    // Radius는 표준편차의 두 배다. 상자를 세 번 거치면 분산이 (너비² - 1) / 4가 된다.
-    const float deviation = math::Max(call.Float(1), 0.0f) * static_cast<float>(call.width) * 0.5f;
-    const float radius = (PlatformMath::Sqrt(4.0f * deviation * deviation + 1.0f) - 1.0f) * 0.5f;
-    const BoxKernel across(call.width, radius);
-    const BoxKernel down(call.height, radius);
+    const float radius = BoxBlurRadiusOf(call);
+    const BoxBlurKernel across(call.width, radius);
+    const BoxBlurKernel down(call.height, radius);
     // 여섯 번을 번갈아 쓰면 마지막 결과가 out에 남는다.
-    static_assert(BoxPasses * 2 % 2 == 0);
+    static_assert(BoxBlurPasses * 2 % 2 == 0);
     const TextureImage* source = &image;
     TextureImage* targets[] = {&other, &out};
-    for (uint32 pass = 0; pass < BoxPasses * 2; ++pass) {
+    for (uint32 pass = 0; pass < BoxBlurPasses * 2; ++pass) {
         TextureImage& target = *targets[pass % 2];
-        auto blurred = pass < BoxPasses ? BlurRows(call, across, *source, target)
-                                        : BlurColumns(call, down, *source, target);
+        auto blurred = pass < BoxBlurPasses ? BlurRows(call, across, *source, target)
+                                            : BlurColumns(call, down, *source, target);
         if (!blurred) {
             return blurred;
         }
@@ -271,11 +269,7 @@ Result<void> RunTextureTransformNode(const TextureNodeCall& call, TextureImage& 
     const float cosine = PlatformMath::Cos(angle);
     const float sine = PlatformMath::Sin(angle);
     const Vec2 tiling = call.Vector(3);
-    const float densest = math::Max(math::Abs(tiling.x), math::Abs(tiling.y));
-    // 여러 번 반복하면 화소 하나가 여러 원본 화소를 덮으므로 나눠 읽어 평균한다.
-    const uint32 samples = densest > 1.0f ? static_cast<uint32>(PlatformMath::Ceil(math::Min(
-                                                densest, static_cast<float>(MaxTransformSamples))))
-                                          : 1;
+    const uint32 samples = TransformSamplesOf(tiling);
     const float sampleStep = 1.0f / static_cast<float>(samples);
     const float stepU = 1.0f / static_cast<float>(call.width);
     const float stepV = 1.0f / static_cast<float>(call.height);

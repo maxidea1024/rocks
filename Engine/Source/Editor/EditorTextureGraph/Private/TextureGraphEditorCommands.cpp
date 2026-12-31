@@ -15,6 +15,76 @@
 
 namespace rocks::editor {
 
+namespace {
+
+struct ChannelCommand {
+    Guid id;
+    TexturePreviewChannel channel;
+};
+
+constexpr ChannelCommand ChannelCommands[] = {
+    {TextureGraphEditorColorChannelCommand, TexturePreviewChannel::Color},
+    {TextureGraphEditorRedChannelCommand, TexturePreviewChannel::Red},
+    {TextureGraphEditorGreenChannelCommand, TexturePreviewChannel::Green},
+    {TextureGraphEditorBlueChannelCommand, TexturePreviewChannel::Blue},
+    {TextureGraphEditorAlphaChannelCommand, TexturePreviewChannel::Alpha}};
+
+using KeptArgs = SharedPtr<TextureGraphEditorCommandArgs>;
+
+Delegate<bool()> WhenOpen(const KeptArgs& kept) noexcept {
+    return Delegate<bool()>::CreateLambda(
+        [kept]() noexcept { return static_cast<bool>(LockOpenGraphCanvas(kept->canvas)); });
+}
+
+Result<void> MapChannels(ui::CommandList& list, const KeptArgs& kept) noexcept {
+    for (const ChannelCommand& row : ChannelCommands) {
+        const TexturePreviewChannel channel = row.channel;
+        auto mapped = list.Map(
+            row.id, {.execute = Delegate<void()>::CreateLambda([kept, channel]() noexcept {
+                         if (const auto previews = kept->previews.Lock()) {
+                             previews->SetChannel(channel);
+                         }
+                     }),
+                     .canExecute = WhenOpen(kept),
+                     .isChecked = Delegate<bool()>::CreateLambda([kept, channel]() noexcept {
+                         const auto previews = kept->previews.Lock();
+                         return previews && previews->Channel() == channel;
+                     })});
+        if (!mapped) {
+            return mapped;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> MapUpdates(ui::CommandList& list, const KeptArgs& kept) noexcept {
+    if (auto mapped = list.Map(TextureGraphEditorAutoUpdateCommand,
+                               {.execute = Delegate<void()>::CreateLambda([kept]() noexcept {
+                                    if (const auto previews = kept->previews.Lock()) {
+                                        previews->SetAutoUpdate(!previews->IsAutoUpdate());
+                                    }
+                                }),
+                                .canExecute = WhenOpen(kept),
+                                .isChecked = Delegate<bool()>::CreateLambda([kept]() noexcept {
+                                    const auto previews = kept->previews.Lock();
+                                    return previews && previews->IsAutoUpdate();
+                                })});
+        !mapped) {
+        return mapped;
+    }
+
+    return list.Map(TextureGraphEditorUpdateCommand,
+                    {.execute = Delegate<void()>::CreateLambda([kept]() noexcept {
+                         if (const auto previews = kept->previews.Lock()) {
+                             previews->RequestUpdate();
+                         }
+                     }),
+                     .canExecute = WhenOpen(kept)});
+}
+
+} // namespace
+
 Result<SharedPtr<ui::CommandList>>
 MakeTextureGraphEditorCommandList(Allocator& allocator,
                                   TextureGraphEditorCommandArgs&& args) noexcept {
@@ -78,6 +148,14 @@ MakeTextureGraphEditorCommandList(Allocator& allocator,
                  const SharedPtr<TextureGraphPreviews> previews = kept->previews.Lock();
                  return previews && previews->IsTiled();
              })});
+    }
+
+    if (mapped) {
+        mapped = MapChannels(*list.Value(), kept);
+    }
+
+    if (mapped) {
+        mapped = MapUpdates(*list.Value(), kept);
     }
 
     return mapped ? Made::Success(Move(list.Value())) : Made::Failure(mapped.Error());

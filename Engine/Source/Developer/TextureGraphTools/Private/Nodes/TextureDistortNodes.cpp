@@ -1,4 +1,5 @@
 #include "TextureNodeKernels.h"
+#include "TextureNodeSettings.h"
 #include "TexturePixels.h"
 
 #include <TextureGraphTools/TextureNodeOptions.h>
@@ -11,15 +12,12 @@ namespace {
 using platform::PlatformMath;
 
 Result<void> RunSlopeBlur(const TextureNodeCall& call, TextureImage& out) noexcept {
-    // Intensity 1이 기울기 1에서 그림 폭만큼 가게 하는, 기울기를 재는 거리다.
-    constexpr float MinReach = 0.004f;
-    constexpr uint32 MaxSamples = 32;
     const TextureImage& image = *call.images[0];
     const TextureImage& slope = *call.images[1];
     const float aspect = static_cast<float>(call.width) / static_cast<float>(call.height);
-    const float reachU = math::Max(MinReach, 1.0f / static_cast<float>(call.width));
+    const float reachU = math::Max(SlopeBlurReach, 1.0f / static_cast<float>(call.width));
     const float reachV = reachU * aspect;
-    const uint32 samples = math::Min(call.Count(3), MaxSamples);
+    const uint32 samples = math::Min(call.Count(3), MaxSlopeBlurSamples);
     const float step = call.Float(2) / static_cast<float>(samples);
     return ShadeTextureUv(call, out, [&](float u, float v) noexcept {
         LinearColor sum(0.0f, 0.0f, 0.0f, 0.0f);

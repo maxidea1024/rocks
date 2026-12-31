@@ -25,6 +25,7 @@ class NamePool;
 namespace rocks::editor {
 
 class AssetKindRegistry;
+class EditorMaterialModuleApi;
 class EditorNotifications;
 class GraphVisualRegistry;
 class MenuRegistry;
@@ -56,6 +57,8 @@ public:
         EditorCommands& commands;
         MenuRegistry& menus;
         EditorNotifications& notifications;
+        // 머티리얼을 굽는 것을 만든다. null이면 머티리얼 노드를 계산하지 못한다.
+        EditorMaterialModuleApi* materials = nullptr;
     };
 
     explicit TextureGraphEditorRegistration(Allocator& allocator) noexcept;
@@ -101,6 +104,7 @@ private:
     AssetKindRegistry* kinds_ = nullptr;
     EditorCommands* commands_ = nullptr;
     EditorNotifications* notifications_ = nullptr;
+    EditorMaterialModuleApi* materials_ = nullptr;
     // 첫 Register가 만들고 다시 올릴 때도 같은 것을 쓴다. 열린 창의 명령 목록이 함께 쥔다.
     SharedPtr<ui::CommandSet> commandSet_;
     UniquePtr<texturegraph::TextureGraphNodeRegistry, TextureGraphNodesDeleter> nodes_;

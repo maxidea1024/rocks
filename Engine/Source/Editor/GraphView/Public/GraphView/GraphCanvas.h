@@ -1007,6 +1007,16 @@ public:
     //   canvas->SetAssetFieldFactory(GraphAssetFieldFactory::CreateLambda(
     //       [this](GraphAssetFieldArgs&& args) noexcept { return MakeAssetField(Move(args)); }));
     void SetAssetFieldFactory(GraphAssetFieldFactory&& factory) noexcept;
+    // 핀 값을 쓰거나 되돌릴 때 함께 실행할 명령을 더한다(GraphPinValueFollowUp). 캔버스가 쥔다.
+    //
+    // 사용 예(부를 그래프를 고르면 노드의 핀도 바꾼다):
+    //   canvas->SetPinValueFollowUp(GraphPinValueFollowUp::CreateLambda(
+    //       [this](const GraphPinValuePlace& place, const nodegraph::GraphNode& node,
+    //              const nodegraph::GraphPinValue* value,
+    //              nodegraph::GraphCommandList& out) noexcept {
+    //           return FollowPinValue(place, node, value, out);
+    //       }));
+    void SetPinValueFollowUp(GraphPinValueFollowUp&& followUp) noexcept;
     // 노드 메뉴에서 뺄 종류를 고른다(거짓이면 뺀다). 이 그래프에 두면 반드시 오류인 종류를 숨길 때
     // 쓴다. 도메인 항목(그래프 동작)은 거르지 않는다. 다음에 여는 메뉴부터 쓴다.
     //

@@ -8,6 +8,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <EditorMaterial/EditorMaterialModuleApi.h>
 #include <EditorShellApi/EditorShell.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
@@ -32,11 +33,15 @@ public:
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
+        // 없으면 머티리얼 노드만 계산하지 못한다.
+        auto* materials =
+            context.Loader().Find<EditorMaterialModuleApi>(EditorMaterialModuleApi::ModuleName);
         return registration_.Register({.extensions = shell->Extensions(),
                                        .kinds = shell->AssetKinds(),
                                        .commands = shell->Commands(),
                                        .menus = shell->Menus(),
-                                       .notifications = shell->Notifications()},
+                                       .notifications = shell->Notifications(),
+                                       .materials = materials},
                                       context.Lease());
     }
 

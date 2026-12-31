@@ -821,6 +821,7 @@
     {symbol: "TerrainBrushLayer", name: "layerName", reason: "paint layer name a script brush looks up (identifier, UE FName), not shown as text"},
     {symbol: "TerrainSettings", name: "defaultLayerInfoObject", reason: "path or URL, not translated"},
     {symbol: "TerrainSettings", name: "defaultTerrainMaterial", reason: "path or URL, not translated"},
+    {symbol: "TextureGraphCallPin", name: "name", reason: "pin name copied from the called texture graph (user data)"},
     {symbol: "TexturePinValue", name: "textValue", reason: "constant of a texture graph node pin (choice name or number text), graph data, not shown as text"},
     {symbol: "TouchControl", name: "altKey", reason: "identifier (saved name of an input key), not shown as text"},
     {symbol: "TouchControl", name: "mainKey", reason: "identifier (saved name of an input key), not shown as text"},
