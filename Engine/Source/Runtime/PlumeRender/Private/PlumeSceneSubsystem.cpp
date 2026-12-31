@@ -355,6 +355,7 @@ Result<void> PlumeSceneSubsystem::BuildParticles(FrameArena& arena, Span<const r
 
     sprites_->Clear();
     ++buildSerial_;
+    lastBuiltBatches_ = 0;
     for (EffectSceneProxy& proxy : proxies_) {
         // 1. 행이 아직 실리지 않음(null 행 포함).
         const render::RenderInstanceId object = scene_->ParticleInstanceOf(proxy.primitive);
@@ -390,7 +391,12 @@ Result<void> PlumeSceneSubsystem::BuildParticles(FrameArena& arena, Span<const r
         }
     }
 
-    return sprites_->Write(arena, out, overflowReported_);
+    auto written = sprites_->Write(arena, out, overflowReported_);
+    if (written) {
+        lastBuiltBatches_ = static_cast<uint32>(out.batches.Size());
+    }
+
+    return written;
 }
 
 const EffectSceneProxy* PlumeSceneSubsystem::FindEffect(ObjectHandle component) const noexcept {

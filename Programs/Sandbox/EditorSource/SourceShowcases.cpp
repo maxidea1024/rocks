@@ -5,7 +5,6 @@
 #include "TerrainHolesShowcase.h"
 #include "TerrainMountainShowcase.h"
 
-#include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Move.h>
 
@@ -14,8 +13,6 @@ namespace sandbox {
 using namespace rocks;
 
 namespace {
-
-inline constexpr LogCategory LogSourceShowcases{"Sandbox.SourceShowcase"};
 
 template <class T>
 Result<UniquePtr<SourceShowcase>> AsSourceShowcase(Result<UniquePtr<T>>&& made) noexcept {
@@ -44,16 +41,8 @@ Result<UniquePtr<SourceShowcase>> CreateSourceShowcase(Allocator& allocator,
         return AsSourceShowcase(UniquePtr<TerrainDisplayShowcase>::TryMake(allocator, allocator,
                                                                            packages, capturePath));
     case SandboxShowcase::PlumeSprites:
-        // 단계 구동·캡처·판정은 레벨 검사(PU6e3 — 10.20.4절)가 맡는다. 그 전에는 캡처 실행을 받지
-        // 않는다.
-        if (capturePath != nullptr) {
-            Log::Error(LogSourceShowcases,
-                       "--showcase plume-sprites does not capture before its level check");
-            return Result<UniquePtr<SourceShowcase>>::Failure(ErrorCode::Unsupported);
-        }
-
         return AsSourceShowcase(
-            UniquePtr<PlumeSpritesShowcase>::TryMake(allocator, allocator, packages));
+            UniquePtr<PlumeSpritesShowcase>::TryMake(allocator, allocator, packages, capturePath));
     case SandboxShowcase::None:
     case SandboxShowcase::Materials:
     case SandboxShowcase::SkyCarrier:

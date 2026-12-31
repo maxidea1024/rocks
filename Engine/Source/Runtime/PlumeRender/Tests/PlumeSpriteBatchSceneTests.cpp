@@ -57,6 +57,7 @@ const render::RenderParticleFrame& ParticlesOf(const RenderSceneFrame& frame) no
 
 // 끝-끝: 묶음 하나가 행 물체를 가리키고, 입자 수·position·Age 값이 이미터 현재 버퍼와 같으며,
 // deltaSeconds는 이번 tick 간격이다. 그리기를 끄면 묶음이 없고 다시 켜면 돌아온다.
+// LastBuiltBatchCount는 마지막 build의 묶음 수를 따라간다(0 → 1 → 0 → 1 — 레벨 검사 준비 gate).
 TEST(PlumeRender_SpriteBatchScene) {
     PlumeSceneRig rig;
     UseSpriteSystem(rig);
@@ -70,6 +71,7 @@ TEST(PlumeRender_SpriteBatchScene) {
     render::RenderParticleFrame early;
     REQUIRE(rig.plumeScene->BuildParticles(rig.arena, {}, early));
     CHECK(early.batches.IsEmpty());
+    CHECK(rig.plumeScene->LastBuiltBatchCount() == 0);
 
     RenderSceneFrame frame;
     REQUIRE(rig.Frame(frame));
@@ -79,6 +81,7 @@ TEST(PlumeRender_SpriteBatchScene) {
     REQUIRE(rig.Frame(frame));
     const render::RenderParticleFrame& particles = ParticlesOf(frame);
     REQUIRE(particles.batches.Size() == 1);
+    CHECK(rig.plumeScene->LastBuiltBatchCount() == 1);
     const render::RenderParticleBatch& batch = particles.batches[0];
     CHECK(batch.object == row);
     const PlumeSystemInstance* instance = rig.InstanceOf(component);
@@ -117,6 +120,7 @@ TEST(PlumeRender_SpriteBatchScene) {
     }));
     REQUIRE(rig.Frame(frame));
     CHECK(ParticlesOf(frame).batches.IsEmpty());
+    CHECK(rig.plumeScene->LastBuiltBatchCount() == 0);
     CHECK(!rig.PrimitiveOf(component).IsNull());
     REQUIRE(rig.Accept());
     REQUIRE(rig.On(component, [](EffectComponent& effect) noexcept {
@@ -124,6 +128,7 @@ TEST(PlumeRender_SpriteBatchScene) {
     }));
     REQUIRE(rig.Frame(frame));
     CHECK(ParticlesOf(frame).batches.Size() == 1);
+    CHECK(rig.plumeScene->LastBuiltBatchCount() == 1);
     REQUIRE(rig.Accept());
 }
 

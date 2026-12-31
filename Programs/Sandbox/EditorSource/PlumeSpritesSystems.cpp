@@ -42,8 +42,6 @@ namespace {
 
 inline constexpr LogCategory LogPlumeSprites{"Sandbox.PlumeSprites"};
 
-// 시스템 id 위 값이다("PLUMESPR").
-constexpr uint64 SpritesIdHigh = 0x504c554d45535052ull;
 // 버전·슬롯·그래프 id 위 값이다("PLSPVERS"·"PLSPSLOT"·"PLSPGRPH"). 아래 값은 시스템 번호 × 16 +
 // 이미터 번호다(시스템 그래프는 이미터 번호 15).
 constexpr uint64 SpritesVersionHigh = 0x504c535056455253ull;
@@ -59,13 +57,6 @@ constexpr StringView SpritesVersionName = "V1";
 constexpr StringView SpritesRendererName = "Sprite";
 // 결정적 이미터의 시드다(08.21절 — 결정적 이미터는 인스턴스 시드를 0으로 쓴다).
 constexpr int32 SpritesSeed = 20261231;
-
-constexpr PlumeSpritesSystem SpritesSystems[] = {
-    {AssetId{Guid{SpritesIdHigh, 1}}, "/Game/Plume/PS_SpriteBasic", true},
-    {AssetId{Guid{SpritesIdHigh, 2}}, "/Game/Plume/PS_SpriteDepthSort", true},
-    {AssetId{Guid{SpritesIdHigh, 3}}, "/Game/Plume/PS_SpriteOrderHint", true},
-    {AssetId{Guid{SpritesIdHigh, 4}}, "/Game/Plume/PS_SpriteMany", false},
-};
 
 // 모듈 호출 이름(UE 스택 이름 — 입력 덮기 `<이름>.<입력>`의 앞)이다.
 constexpr StringView CallEmitterState = "EmitterState";
@@ -170,8 +161,17 @@ constexpr Span<const SpritesEmitter> SpritesEmitterSets[] = {
     Span<const SpritesEmitter>(BasicEmitters), Span<const SpritesEmitter>(DepthEmitters),
     Span<const SpritesEmitter>(OrderEmitters), Span<const SpritesEmitter>(ManyEmitters)};
 
-static_assert(sizeof(SpritesSystems) / sizeof(SpritesSystems[0]) ==
+static_assert(PlumeSpritesSystemCount ==
               sizeof(SpritesEmitterSets) / sizeof(SpritesEmitterSets[0]));
+// 이미터마다 Sprite 렌더러 하나다(준비 gate의 묶음 수 — PlumeSpritesScene.h).
+static_assert(PlumeSpritesSystems[PlumeSpritesBasic].spriteRenderers ==
+              sizeof(BasicEmitters) / sizeof(BasicEmitters[0]));
+static_assert(PlumeSpritesSystems[PlumeSpritesDepthSort].spriteRenderers ==
+              sizeof(DepthEmitters) / sizeof(DepthEmitters[0]));
+static_assert(PlumeSpritesSystems[PlumeSpritesOrderHint].spriteRenderers ==
+              sizeof(OrderEmitters) / sizeof(OrderEmitters[0]));
+static_assert(PlumeSpritesSystems[PlumeSpritesMany].spriteRenderers ==
+              sizeof(ManyEmitters) / sizeof(ManyEmitters[0]));
 
 // 실패를 Error로 남기고 그 오류를 돌려준다.
 Result<void> SpritesFail(StringView what, StringView subject, ErrorCode error) noexcept {
@@ -729,7 +729,7 @@ Result<ObjectHandle> SpritesOpenSystem(SpritesContext& context,
 // 시스템 하나를 조립하고 저장한다.
 Result<void> SpritesSaveSystem(SpritesContext& context, const AssetDatabaseLock& lock,
                                usize systemIndex) noexcept {
-    const PlumeSpritesSystem& spec = SpritesSystems[systemIndex];
+    const PlumeSpritesSystem& spec = PlumeSpritesSystems[systemIndex];
     const Span<const SpritesEmitter> emitters = SpritesEmitterSets[systemIndex];
     auto package = SpritesOpenSystem(context, spec);
     if (!package) {
@@ -825,10 +825,6 @@ Result<void> SpritesSaveSystem(SpritesContext& context, const AssetDatabaseLock&
 
 } // namespace
 
-Span<const PlumeSpritesSystem> PlumeSpritesSystems() noexcept {
-    return Span<const PlumeSpritesSystem>(SpritesSystems);
-}
-
 Result<void> SavePlumeSpritesSystems(Allocator& allocator, EditorPackageSet& packages,
                                      const AssetDatabaseLock& lock) noexcept {
     SpritesContext context{allocator, packages, packages.Registry(), packages.Access(),
@@ -856,7 +852,7 @@ Result<void> SavePlumeSpritesSystems(Allocator& allocator, EditorPackageSet& pac
     }
 
     context.material = material.Value();
-    for (usize index = 0; index < sizeof(SpritesSystems) / sizeof(SpritesSystems[0]); ++index) {
+    for (usize index = 0; index < PlumeSpritesSystemCount; ++index) {
         if (auto saved = SpritesSaveSystem(context, lock, index); !saved) {
             return saved;
         }

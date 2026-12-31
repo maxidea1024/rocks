@@ -106,6 +106,14 @@ public:
     // component의 장면 표현이다(없으면 null). 다음 추가·제거까지 유효하다.
     const EffectSceneProxy* FindEffect(ObjectHandle component) const noexcept;
 
+    // 마지막 BuildParticles가 낸 입자 묶음 수다(Sprite 렌더러마다 하나 — 건너뛴 효과, 준비 중인
+    // 머티리얼 칸, 입자가 없는 렌더러의 묶음은 세지 않는다). 만든 적이 없거나 마지막 build가
+    // 실패했으면 0이다. 엔진 호스트의 레벨 검사가 준비 gate로 읽는다(Docs/Design/Plume/
+    // 10-Renderers/10.20-Pu6eSandboxScene.ko.md 10.20.4절).
+    uint32 LastBuiltBatchCount() const noexcept {
+        return lastBuiltBatches_;
+    }
+
     // 렌더러 pixelCoverageMode Automatic의 프로젝트 기본값이다(참이면 Enabled — UE
     // DefaultPixelCoverageMode, NiagaraSettings 기본 Enabled). PU12에서 프로젝트 설정·CVar로
     // 옮긴다. 바꾼 값은 다음 렌더러 상태 만들기(효과의 실행 설정이 바뀔 때)부터 듣고, 이미 만든
@@ -157,6 +165,8 @@ private:
     // BuildParticles마다 하나 오르는 장면 build 번호다(tick 뒤 첫 build에서만 묶음 deltaSeconds를
     // 싣는다 — World pause 중에도 오른다, PUD435).
     uint64 buildSerial_ = 0;
+    // 마지막 BuildParticles가 낸 묶음 수다(LastBuiltBatchCount).
+    uint32 lastBuiltBatches_ = 0;
     // 프레임 값 uint32 상한 초과를 한 번 알렸다.
     bool overflowReported_ = false;
 };
