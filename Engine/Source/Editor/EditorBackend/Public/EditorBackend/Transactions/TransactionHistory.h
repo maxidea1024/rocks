@@ -11,6 +11,7 @@
 #include <EditorBackend/Transactions/StructuralStep.h>
 #include <EditorBackend/Transactions/Transaction.h>
 #include <EditorBackend/Transactions/TransactionClosingListener.h>
+#include <EditorBackend/Transactions/TransactionClosingOrder.h>
 #include <EditorBackend/Transactions/TransactionListener.h>
 #include <EditorBackend/Transactions/TransactionRecorder.h>
 #include <EditorBackend/Transactions/TransactionToken.h>
@@ -559,6 +560,16 @@ public:
     // 있으면 여러 번). 열린 Transaction이 없으면 더하지 않는다. 오류: 할당 실패.
     Result<void> CollectOpenFields(Array<RecordedFieldId>& out) const noexcept;
 
+    // 열린 Transaction이 건드린 객체를 out에 더한다: 확정된 값 기록의 객체와, 내용을 바꾸는 구조
+    // 단계의 Objects와 패키지 기준(VisitPackageAnchors)이다. 같은 객체가 여러 번 들 수 있고, 지운
+    // 객체의 handle과 Level도 든다. 지운 Component는 소유 Actor가 기준으로 온다. 고르기만 바꾼
+    // 단계는 넣지 않는다. 열린 Transaction이 없으면 더하지 않는다. 오류: 할당 실패.
+    //
+    // 사용 예(닫기 직전 구독자가 이 Transaction이 바꾼 Actor를 찾는다):
+    //   Array<ObjectHandle> touched(allocator);
+    //   if (auto listed = history.CollectOpenObjects(touched); !listed) { return; }
+    Result<void> CollectOpenObjects(Array<ObjectHandle>& out) const noexcept;
+
     // 열린 Transaction id를 붙잡는다. 놓을 때까지 그것을 끝내는 End(깊이 1)와 Cancel이 Busy다.
     // 겹쳐 연 범위의 End는 된다. 남의 코드(버튼 함수)를 Transaction 안에서 부르는 명령이, 그
     // 코드가 Transaction을 끝내 앞뒤 기록이 갈라지지 않게 쓴다. 겹쳐 붙잡지 않는다.
@@ -692,9 +703,11 @@ public:
     void RemoveListener(TransactionListener& listener) noexcept;
 
     // 닫기 직전 구독자다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.16절 1 —
-    // TransactionClosingListener). 통지 중 추가는 다음 닫기부터, 제거는 즉시다. 오류: 이미 있으면
-    // InvalidArgument, 할당 실패 OutOfMemory.
-    Result<void> AddClosingListener(TransactionClosingListener& listener) noexcept;
+    // TransactionClosingListener). order가 앞인 것이 모두 끝난 뒤 뒤의 것이 불린다. 통지 중 추가는
+    // 다음 닫기부터, 제거는 즉시다. 오류: 이미 있으면 InvalidArgument, 할당 실패 OutOfMemory.
+    Result<void>
+    AddClosingListener(TransactionClosingListener& listener,
+                       TransactionClosingOrder order = TransactionClosingOrder::Write) noexcept;
     void RemoveClosingListener(TransactionClosingListener& listener) noexcept;
 
     // 열린 Transaction이 object의 필드를 실제로 바꿨는지다. 쓰지 않은 편집, 아직 확정하지 않은
@@ -716,6 +729,12 @@ public:
 private:
     friend class TransactionRecorder;
     friend class UnrecordedEditScope;
+
+    // 닫기 직전 구독자 하나다. 통지 중에 뺀 것은 listener가 null이다.
+    struct ClosingEntry {
+        TransactionClosingListener* listener = nullptr;
+        TransactionClosingOrder order = TransactionClosingOrder::Write;
+    };
 
     // 기록기 콜백이다(15.4절).
     void RecordBefore(const EditBatch& batch) noexcept;
@@ -883,7 +902,7 @@ private:
     bool listenerRemoved_ = false;
     // 닫기 직전 구독자와 통지 중인지·통지 중 제거가 있었는지다(40.16절 1 — 통지 동안 같은
     // Transaction의 End(깊이 1)·Cancel은 Busy).
-    Array<TransactionClosingListener*> closingListeners_;
+    Array<ClosingEntry> closingListeners_;
     bool closing_ = false;
     bool closingRemoved_ = false;
     // 기록 없는 편집 구간이 열렸는지와 그 안에서 바뀐 것(Transaction 밖 편집·NoteUnrecorded)이

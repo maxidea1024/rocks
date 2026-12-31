@@ -177,6 +177,8 @@ public:
         }
 
         openInside = history.IsOpen() && history.OpenId() == id;
+        touched.Clear();
+        listed = history.CollectOpenObjects(touched).IsOk();
         probeEdited = history.HasOpenEdit(fixture.probe);
         targetEdited = history.HasOpenEdit(fixture.target);
         if (edit) {
@@ -220,7 +222,20 @@ public:
         }
     }
 
+    bool Touched(ObjectHandle object) const noexcept {
+        for (const ObjectHandle each : touched) {
+            if (each == object) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     ClosingFixture& fixture;
+    // 통지 때 CollectOpenObjects가 말한 것이다.
+    Array<ObjectHandle> touched{fixture.allocator};
+    bool listed = false;
     uint32 calls = 0;
     uint64 lastId = 0;
     bool openInside = false;
@@ -287,6 +302,79 @@ TEST(TransactionClosing_TellsEditedObjects) {
     }
     CHECK(probe.calls == 3 && !probe.probeEdited && !probe.targetEdited);
     history.RemoveClosingListener(probe);
+}
+
+// CollectOpenObjects는 값을 바꾼 객체와 구조 단계의 객체를 준다. 지운 Component는 소유 Actor로
+// 안다.
+TEST(TransactionClosing_ListsTouchedObjects) {
+    ClosingFixture fixture;
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    ClosingProbe probe(fixture);
+    REQUIRE(history.AddClosingListener(probe));
+    {
+        TransactionScope scope(history, "Empty");
+    }
+    CHECK(probe.listed && probe.touched.IsEmpty());
+    {
+        TransactionScope scope(history, "Edit");
+        REQUIRE(fixture.EditPoint(fixture.target));
+    }
+    CHECK(probe.listed && probe.Touched(fixture.probe) && !probe.Touched(fixture.target));
+
+    ObjectHandle spawned;
+    {
+        TransactionScope scope(history, "Spawn");
+        auto made = SpawnActorRecorded<Actor>(history, *fixture.world);
+        REQUIRE(made);
+        spawned = made.Value();
+    }
+    CHECK(probe.listed && probe.Touched(spawned) && !probe.Touched(fixture.owner));
+    {
+        TransactionScope scope(history, "Delete Component");
+        REQUIRE(editor::DestroyComponentsRecorded(history, *fixture.world,
+                                                  Span<const ObjectHandle>(&fixture.probe, 1)));
+    }
+    CHECK(probe.listed && probe.Touched(fixture.owner) && !probe.Touched(fixture.target));
+
+    // 닫힌 뒤에는 아무것도 없다.
+    Array<ObjectHandle> after(fixture.allocator);
+    REQUIRE(history.CollectOpenObjects(after));
+    CHECK(after.IsEmpty());
+    history.RemoveClosingListener(probe);
+}
+
+// Follow 구독자는 먼저 등록해도 Write 구독자가 모두 끝난 뒤에 불리고, 그들이 쓴 것을 본다.
+TEST(TransactionClosing_FollowRunsAfterWrite) {
+    ClosingFixture fixture;
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    uint32 sequence = 0;
+    ClosingProbe follow(fixture);
+    ClosingProbe first(fixture);
+    ClosingProbe second(fixture);
+    follow.sequence = &sequence;
+    first.sequence = &sequence;
+    second.sequence = &sequence;
+    second.edit = true;
+    REQUIRE(history.AddClosingListener(follow, editor::TransactionClosingOrder::Follow));
+    REQUIRE(history.AddClosingListener(first));
+    REQUIRE(history.AddClosingListener(second));
+    CHECK(!history.AddClosingListener(follow));
+    {
+        TransactionScope scope(history, "Ordered");
+    }
+    CHECK(first.order == 1 && second.order == 2 && follow.order == 3);
+    CHECK(!first.probeEdited && follow.probeEdited && follow.Touched(fixture.probe));
+
+    // Write 구독자가 통지 중에 뺀 Follow 구독자는 이번에도 불리지 않는다.
+    first.removeOther = &follow;
+    {
+        TransactionScope scope(history, "Removed");
+    }
+    CHECK(follow.calls == 1 && first.calls == 2 && second.calls == 2);
+    history.RemoveClosingListener(first);
+    history.RemoveClosingListener(second);
 }
 
 // 통지 안의 값 편집과 구조 기록이 닫히는 Transaction에 들고, undo가 함께 되돌리고 redo가 다시 한다.
