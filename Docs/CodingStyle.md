@@ -84,7 +84,7 @@
 - `build-file-english`(`PolicyChecks.EnglishBuildFiles`): 다음 파일은 주석을 포함해 파일 전체에서 한글을 거부한다.
   - 저장소 루트의 `Rocks.proj`·`.editorconfig`·`.gitattributes`·`.gitignore`·`.clang-format`·`global.json`·`Directory.Build.rsp`·`.vsconfig`, Visual Studio 프로젝트 파일 생성 진입점 `GenerateProjectFiles.bat`·`GenerateProjectFiles.ps1`([설계](Design/ProjectFiles.ko.md) 12절)와 설치 마법사 진입 스크립트 `Setup.bat`·`Setup.sh`
   - `.github/workflows/` 아래 파일
-  - 모든 `*.Build.cs`·`*.Target.cs`·`*.csproj`·`*.props`·`*.targets`·`*.slnx`·`*.proj`(시험 실행 파일·시험 fixture 모듈의 규칙 포함)
+  - 모든 `*.Build.cs`·`*.Target.cs`·`*.csproj`·`*.props`·`*.targets`·`*.slnx`·`*.proj`(시험 실행 파일·시험 전용 모듈의 규칙 포함)
   - `Build/` 아래 모든 파일: 스크립트·설정(`*.ps1`·`*.sh`·`*.cmake`·`Build.version` 등)과 모듈·타깃 규칙 기반 클래스(`Build/Rules/*.cs`). 빌드 출력 디렉터리는 제외한다.
   - ThirdParty 라이브러리 폴더(`Core/Source/ThirdParty/<Lib>/`·`Engine/Source/ThirdParty/<Lib>/`)에서 Rocks가 쓴 파일: `ThirdParty.json`(notes·verification·modifications reason 등), `*.Build.cs`, 도구 빌드 스크립트·cmake(`Build/`), patch, unity 파일(예: `Lz4Unity.c`)
   - `Templates/`(새 게임 프로젝트로 복사되는 결과물), `Programs/Scaffold/Templates/`(scaffold 생성 원본), `Engine/Config/`·`Core/Config/`
@@ -94,7 +94,7 @@
 
 - 문서(`Docs/`·`*.md`·`*.svg`·`*.pdf`): 설계·사용 문서는 한국어로 쓴다.
 - 외부 원본(ThirdParty.json의 `upstreamDirectory`): 업스트림 byte를 그대로 보존한다(예: `UnicodeData/ucd-*/NormalizationTest.txt`).
-- 시험 소스(모듈 `Tests/`·`Programs/FoundationTests/`·C# 시험 프로젝트 `Programs/Rocks.*Tests/`)와 시험 fixture 모듈(`*TestFixtures`): 유니코드 처리를 시험하려고 한글 경로·문자열·DisplayName을 일부러 쓴다. 문자열 규칙(`source-literal-english`)만 면제하며, 이들의 빌드 규칙과 생성 파일은 `build-file-english` 대상이다. 모듈 `Private/Tests/`는 모듈에 컴파일되어 출하되므로 시험 소스가 아니다.
+- 시험 소스(모듈 `Tests/`·`Programs/FoundationTests/`·C# 시험 프로젝트 `Programs/Rocks.*Tests/`)와 시험 전용 모듈(규칙의 `TestOnly` 선언): 유니코드 처리를 시험하려고 한글 경로·문자열·DisplayName을 일부러 쓴다. 문자열 규칙(`source-literal-english`)만 면제하며, 이들의 빌드 규칙과 생성 파일은 `build-file-english` 대상이다. 모듈 `Private/Tests/`는 모듈에 컴파일되어 출하되므로 시험 소스가 아니다.
 - 빌드 출력 디렉터리(`Build/Artifacts/`·`Build/Cache/`, .gitignore 대상)
 
 ## 중괄호 목록 추론
