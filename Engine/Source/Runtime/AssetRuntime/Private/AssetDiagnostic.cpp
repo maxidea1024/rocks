@@ -295,6 +295,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "PlumeCookOutTagStale";
     case AssetDiagnosticCode::PlumeRendererExcludedReferences:
         return "PlumeRendererExcludedReferences";
+    case AssetDiagnosticCode::TypeNotInGame:
+        return "TypeNotInGame";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:

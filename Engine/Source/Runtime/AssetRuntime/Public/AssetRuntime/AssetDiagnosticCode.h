@@ -551,7 +551,10 @@ enum class AssetDiagnosticCode : uint16 {
     PlumeRendererStaticValueStale,
     PlumeRendererStaticValueOutdated,
     PlumeCookOutTagStale,
-    PlumeRendererExcludedReferences
+    PlumeRendererExcludedReferences,
+    // 쿠킹한 결과에 대상의 게임이 모르는 플러그인 타입이 들었다(오류 — Docs/Design/BuildTargets
+    // 3.15절 BD66, related = AssetId{TypeId}). 에셋과 플러그인의 이름은 영어 로그로 남는다.
+    TypeNotInGame
 };
 
 // 공개 헤더의 {}가 "진단 없음"이라는 약속이다.

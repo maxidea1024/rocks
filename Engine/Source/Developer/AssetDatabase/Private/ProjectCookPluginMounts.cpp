@@ -1,8 +1,11 @@
 #include <AssetDatabase/ProjectCookPluginMounts.h>
 
 #include "PluginContent.h"
+#include "PluginTypeFile.h"
 
 #include <AssetDatabase/ProjectLayout.h>
+#include <Core/Algorithms.h>
+#include <Core/Guid.h>
 #include <Core/Text/StringBuilder.h>
 
 namespace rocks {
@@ -46,7 +49,7 @@ const ProfilePlatform* FindProfilePlatform(StringView profile) noexcept {
 } // namespace
 
 ProjectCookPluginMounts::ProjectCookPluginMounts(Allocator& allocator) noexcept
-    : allocator_(&allocator), disabled_(allocator), error_(allocator) {
+    : allocator_(&allocator), disabled_(allocator), unavailable_(allocator), error_(allocator) {
 }
 
 Result<void> ProjectCookPluginMounts::CollectDisabled(const ProjectLayout& layout,
@@ -78,6 +81,21 @@ Result<void> ProjectCookPluginMounts::CollectDisabled(const ProjectLayout& layou
         entry = false;
     }
 
+    // 플러그인마다 모듈 순서로, 대상의 게임에 드는지다(firstModule이 그 플러그인의 첫 자리다).
+    Array<usize> firstModule(*allocator_);
+    Array<bool> includedInGame(*allocator_);
+    for (usize index = 0; index < catalog.Count(); ++index) {
+        if (auto pushed = firstModule.TryPushBack(includedInGame.Size()); !pushed) {
+            return pushed;
+        }
+
+        for (usize module = 0; module < catalog.At(index).ModuleCount(); ++module) {
+            if (auto pushed = includedInGame.TryPushBack(false); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
     for (const DescriptorConfiguration configuration : CookConfigurations) {
         // 호스트 도구 규칙으로 본다: 프로젝트가 대상으로 하지 않는 플랫폼도 시험 삼아 쿠킹할 수
         // 있고, 대상 플랫폼을 지원하지 않는 플러그인은 빌드가 알린다.
@@ -90,9 +108,36 @@ Result<void> ProjectCookPluginMounts::CollectDisabled(const ProjectLayout& layou
         }
 
         for (usize index = 0; index < plugins.Count(); ++index) {
-            enabledInGame[plugins.Enabled().CatalogIndex(index)] = true;
+            const usize plugin = plugins.Enabled().CatalogIndex(index);
+            enabledInGame[plugin] = true;
+            const PluginDescriptor& descriptor = catalog.At(plugin);
+            for (usize module = 0; module < descriptor.ModuleCount(); ++module) {
+                bool& included = includedInGame[firstModule[plugin] + module];
+                included = included ||
+                           EnabledPluginSet::IncludesModule(descriptor.Module(module), context);
+            }
         }
     }
+
+    for (usize index = 0; index < catalog.Count(); ++index) {
+        const PluginDescriptor& plugin = catalog.At(index);
+        for (usize module = 0; module < plugin.ModuleCount(); ++module) {
+            if (includedInGame[firstModule[index] + module]) {
+                continue;
+            }
+
+            if (auto collected =
+                    CollectModuleTypes(plugin, plugin.Module(module).name, enabledInGame[index]);
+                !collected) {
+                return collected;
+            }
+        }
+    }
+
+    algo::Sort(unavailable_.View(),
+               [](const CookUnavailableType& left, const CookUnavailableType& right) noexcept {
+                   return GuidLess(left.type, right.type);
+               });
 
     // 배치에 걸린 마운트는 카탈로그의 플러그인 이름과 짝이 맞는다(ProjectPluginMounts가 걸었다).
     for (usize index = 0; index < catalog.Count(); ++index) {
@@ -162,9 +207,49 @@ Result<void> ProjectCookPluginMounts::CollectDisabled(const ProjectLayout& layou
     return Result<void>::Success();
 }
 
+Result<void> ProjectCookPluginMounts::CollectModuleTypes(const PluginDescriptor& plugin,
+                                                         StringView module,
+                                                         bool isPluginEnabled) noexcept {
+    String path(*allocator_);
+    Array<asset_database_detail::PluginTypeRow> rows(*allocator_);
+    if (auto made = asset_database_detail::MakePluginTypeFilePath(plugin.Directory(), module, path);
+        !made) {
+        return made;
+    }
+
+    // 넘어가면 이 모듈의 타입을 아무도 검사하지 않는다.
+    if (auto read = asset_database_detail::ReadPluginTypeFile(*allocator_, path.View(), rows);
+        !read) {
+        return FailWithPath(error_, read.Error(), path.View(),
+                            "cannot read the types of a plugin module that is not part of the "
+                            "game, so the cook cannot check for them");
+    }
+
+    const StringView title =
+        plugin.FriendlyName().IsEmpty() ? plugin.Name() : plugin.FriendlyName();
+    for (asset_database_detail::PluginTypeRow& row : rows) {
+        if (row.retired) {
+            continue;
+        }
+
+        CookUnavailableType entry{.type = row.id,
+                                  .typeName = Move(row.name),
+                                  .plugin = String(*allocator_),
+                                  .module = String(*allocator_),
+                                  .isPluginEnabled = isPluginEnabled};
+        if (!entry.plugin.TryAssign(title) || !entry.module.TryAssign(module) ||
+            !unavailable_.TryPushBack(Move(entry))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> ProjectCookPluginMounts::Collect(const ProjectLayout& layout,
                                               StringView profileId) noexcept {
     disabled_.Clear();
+    unavailable_.Clear();
     error_.Clear();
     if (!layout.HasMount(AssetMount::Game)) {
         return Result<void>::Success();
@@ -173,9 +258,19 @@ Result<void> ProjectCookPluginMounts::Collect(const ProjectLayout& layout,
     Result<void> collected = CollectDisabled(layout, profileId);
     if (!collected) {
         disabled_.Clear();
+        unavailable_.Clear();
     }
 
     return collected;
+}
+
+const CookUnavailableType* FindCookUnavailableType(Span<const CookUnavailableType> types,
+                                                   TypeId type) noexcept {
+    const usize at =
+        algo::LowerBound(types, type, [](const CookUnavailableType& row, TypeId key) noexcept {
+            return GuidLess(row.type, key);
+        });
+    return at < types.Size() && types[at].type == type ? &types[at] : nullptr;
 }
 
 } // namespace rocks

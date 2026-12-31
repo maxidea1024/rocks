@@ -86,6 +86,26 @@ Result<void> LevelCookReferenceReader::AddLevel(const AssetIndexEntry& entry) no
     return Result<void>::Success();
 }
 
+Result<void> AppendCookedBodyTypes(CookContext& context, Span<const TypeId> placementTypes,
+                                   const LevelBodyEncodeResult& body) noexcept {
+    if (context.bodyTypes == nullptr) {
+        return Result<void>::Success();
+    }
+
+    Array<TypeId>& out = *context.bodyTypes;
+    for (const WorldBodyType& row : body.description.types) {
+        if (auto pushed = out.TryPushBack(row.type); !pushed) {
+            return LevelCookFail(context, AssetDiagnosticCode::None, pushed.Error());
+        }
+    }
+
+    if (!out.TryAppend(body.classUses.View()) || !out.TryAppend(placementTypes)) {
+        return LevelCookFail(context, AssetDiagnosticCode::None, ErrorCode::OutOfMemory);
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> LevelCookReferenceReader::AddScriptAssets(const ScriptClassCookSource* scripts,
                                                        Span<const TypeId> placementTypes,
                                                        LevelBodyEncodeResult& body) noexcept {

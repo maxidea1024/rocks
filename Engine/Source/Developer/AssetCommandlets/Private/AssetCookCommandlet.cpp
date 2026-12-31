@@ -629,9 +629,20 @@ Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
         }
     }
 
+    // 대상에서 꺼지는 플러그인의 콘텐츠는 쿠킹하지 않는다(4.8절 8). 게임이 모르는 플러그인 타입이
+    // 든 결과는 오류다(Docs/Design/BuildTargets 3.15절 BD66 — 처리기가 등록 때 이 목록을 읽는다).
+    ProjectCookPluginMounts pluginMounts(allocator);
+    if (auto collected = pluginMounts.Collect(session.layout, profile.id.View()); !collected) {
+        return collected.Error() == ErrorCode::OutOfMemory
+                   ? Result<int32>::Failure(collected.Error())
+                   : Fail(output, allocator, CookName, 1, "{}: {}",
+                          ErrorCodeName(collected.Error()), pluginMounts.ErrorText());
+    }
+
     DefaultCookProcessor processor;
     CookProcessorTable processors(allocator, session.types.Types(), processor);
     processors.SetSettings(&settings);
+    processors.SetUnavailableTypes(pluginMounts.UnavailableTypes());
     const AssetCookProcessorSetup& setup = command.cookProcessors;
     if (setup.prepare != nullptr) {
         if (auto prepared = setup.prepare(setup.state, session); !prepared) {
@@ -705,15 +716,6 @@ Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
         }
 
         scriptsBegun = true;
-    }
-
-    // 대상에서 꺼지는 플러그인의 콘텐츠는 쿠킹하지 않는다(4.8절 8).
-    ProjectCookPluginMounts pluginMounts(allocator);
-    if (auto collected = pluginMounts.Collect(session.layout, profile.id.View()); !collected) {
-        return collected.Error() == ErrorCode::OutOfMemory
-                   ? Result<int32>::Failure(collected.Error())
-                   : Fail(output, allocator, CookName, 1, "{}: {}",
-                          ErrorCodeName(collected.Error()), pluginMounts.ErrorText());
     }
 
     CookProjectRequest request;
