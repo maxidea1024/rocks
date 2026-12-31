@@ -387,9 +387,9 @@ ROCKS_RENDERER_API void PackGpuSceneLightmapRow(const RenderStaticLightingDesc& 
 ROCKS_RENDERER_API void PackGpuSceneUnbuiltLightmapRow(const RenderUnbuiltLightmapDesc& lightmap,
                                                        shader::ShaderFloat4* out) noexcept;
 
-// 볼륨 라이트맵 행 하나(30.6.10절 RS7e4)를 채운다. bounds는 켜진 바탕의 범위, layout은 비어 있지
+// 볼륨 라이트맵 행 하나(30.6.10절 RS7e4)를 채운다. grid는 켜진 바탕의 격자, layout은 비어 있지
 // 않은 배치이고 out은 GpuSceneInstanceFloat4Count개다.
-ROCKS_RENDERER_API void PackGpuSceneVolumeLightmapRow(const Box<double>& bounds,
+ROCKS_RENDERER_API void PackGpuSceneVolumeLightmapRow(const VolumeLightmapGrid& grid,
                                                       const VolumeLightmapLayout& layout,
                                                       shader::ShaderFloat4* out) noexcept;
 
