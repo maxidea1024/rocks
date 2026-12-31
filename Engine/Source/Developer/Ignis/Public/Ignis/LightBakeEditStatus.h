@@ -16,6 +16,8 @@ struct LightBakeEditStatus {
     ErrorCode error = ErrorCode::None;
     // 고친 장면으로 worker를 다시 띄운 수다. 바뀌면 LightBakeSession::PreviewObjects도 바뀌었다.
     uint32 restarts = 0;
+    // 고친 장면을 구울 수 없었던 수다. 바뀌면 LightBakeSession::EditDiagnostics도 새로 적었다.
+    uint32 blocks = 0;
 };
 
 } // namespace rocks

@@ -360,11 +360,13 @@ TEST(LightBakeSessionFollow_BlockedEditWaits) {
     // 시작 검사가 막는다.
     REQUIRE(scene.SetBackend(LightBakeBackend::Gpu));
     REQUIRE(session.FlushEdits(scene.GetWorld()));
-    CHECK(session.EditStatus() == LightBakeEditStatus{LightBakeEditState::Blocked});
+    CHECK((session.EditStatus() ==
+           LightBakeEditStatus{.state = LightBakeEditState::Blocked, .blocks = 1}));
     CHECK(session.EditDiagnostics().Size() == 1);
     REQUIRE(scene.SetBackend(LightBakeBackend::Cpu));
     REQUIRE(session.FlushEdits(scene.GetWorld()));
-    CHECK(session.EditStatus() == LightBakeEditStatus{LightBakeEditState::Current});
+    CHECK((session.EditStatus() ==
+           LightBakeEditStatus{.state = LightBakeEditState::Current, .blocks = 1}));
     CHECK(session.EditDiagnostics().IsEmpty());
 
     // 추출이 막는다: 없는 머티리얼이다.
@@ -566,7 +568,8 @@ TEST(LightBakeSessionFollow_RemovedLevelBlocks) {
     REQUIRE(scene.StartBaking(session, request));
     REQUIRE(scene.GetWorld().DestroyLevel(scene.subLevel));
     REQUIRE(session.FlushEdits(scene.GetWorld()));
-    CHECK(session.EditStatus() == LightBakeEditStatus{LightBakeEditState::Blocked});
+    CHECK((session.EditStatus() ==
+           LightBakeEditStatus{.state = LightBakeEditState::Blocked, .blocks = 1}));
     REQUIRE(session.EditDiagnostics().Size() == 1);
     CHECK(session.EditDiagnostics()[0].code == IgnisDiagnosticCode::BakeRefused);
     CHECK(session.EditDiagnostics()[0].detail ==
@@ -613,7 +616,8 @@ TEST(LightBakeSessionFollow_BusyLevelIsRetried) {
         REQUIRE(other.Lock(request.intermediateDirectory, Span<const AssetId>(&sub, 1), sub, busy));
         REQUIRE((other.IsLocked() && busy.IsNull()));
         REQUIRE(session.FlushEdits(scene.GetWorld()));
-        CHECK(session.EditStatus() == LightBakeEditStatus{LightBakeEditState::Blocked});
+        CHECK((session.EditStatus() ==
+               LightBakeEditStatus{.state = LightBakeEditState::Blocked, .blocks = 1}));
         REQUIRE(session.EditDiagnostics().Size() == 1);
         CHECK(session.EditDiagnostics()[0].detail ==
               static_cast<uint64>(bake_session::BakeRefusal::AlreadyBaking));
@@ -675,7 +679,8 @@ TEST(LightBakeSessionFollow_BusyAssetIsRetried) {
     faults.readSuffix = "M_Held.rasset";
     REQUIRE(scene.SetFirstMaterial(held));
     REQUIRE(session.FlushEdits(scene.GetWorld()));
-    CHECK(session.EditStatus() == LightBakeEditStatus{LightBakeEditState::Blocked});
+    CHECK((session.EditStatus() ==
+           LightBakeEditStatus{.state = LightBakeEditState::Blocked, .blocks = 1}));
     CHECK(!session.EditDiagnostics().IsEmpty());
     faults.openRead = platform::FileStatus{};
     faults.readSuffix = nullptr;

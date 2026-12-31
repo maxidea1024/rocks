@@ -425,6 +425,7 @@ void LightBakeSession::Run::Block(Array<BakeDiagnostic>&& diagnostics, ErrorCode
     isBlocked = true;
     editDiagnostics = Move(diagnostics);
     editStatus.error = error;
+    ++editStatus.blocks;
 }
 
 void LightBakeSession::Run::Unblock() noexcept {
