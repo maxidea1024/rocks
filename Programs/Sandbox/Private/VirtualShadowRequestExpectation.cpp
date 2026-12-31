@@ -316,9 +316,9 @@ void VirtualShadowRequestExpectation::MarkMask(const Place& place, bool transmis
 void VirtualShadowRequestExpectation::Add(const VirtualShadowRequestPixel& pixel,
                                           const VirtualShadowRequestLight& light) noexcept {
     using namespace virtual_shadow_request_expectation;
-    // 여러 겹 화소는 광선 추적 광원의 페이지도 요청한다.
+    // 여러 겹 화소와 물은 광선 추적 광원의 페이지도 요청한다.
     const bool skipsLight = light.shadowed && maps_->Maps()[light.firstMap].coarseOnly &&
-                            !includeCoarseOnly_ && !pixel.layered;
+                            !includeCoarseOnly_ && !pixel.layered && !pixel.water;
     if (!light.shadowed || skipsLight || IsModel(pixel.shadingModel, ShadingModel::Unlit)) {
         return;
     }

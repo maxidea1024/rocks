@@ -46,9 +46,12 @@ struct VirtualShadowRequestInputs {
     GraphTexture depth;
     GraphTexture gbufferA;
     GraphTexture gbufferB;
+    // 물만 그린 깊이다(depth와 크기가 같고, 물이 없는 화소는 0이다). 있으면 장면에 가려지지 않은
+    // 물 화소의 페이지도 요청한다. 물이 없는 화면은 null이다.
+    GraphTexture waterDepth;
     IntVec2 renderSize{0, 0};
     // 광선 추적 광원(VirtualShadowMapList::SetCoarseOnly)의 페이지도 화소로 요청한다. 광선 장면이
-    // 준비되지 않아 화면이 그림자 맵을 읽는 프레임이다(8.5절).
+    // 준비되지 않아 화면이 그림자 맵을 읽는 프레임이다(8.5절). 물 화소는 이 값과 상관없이 요청한다.
     bool includeCoarseOnly = false;
 };
 
@@ -58,8 +61,9 @@ ROCKS_RENDERER_API Result<void> OpenVirtualShadowRequest(Allocator& allocator, S
                                                          const SharedConstantSlotTable& slots,
                                                          VirtualShadowRequestShaders& out) noexcept;
 
-// 요청 pass를 넣는다. BeginView와 FinishView 사이에 부른다. 오류: 빈 입력이거나 열지 않은 셰이더면
-// InvalidArgument, 그 밖에는 할당·파이프라인·그래프 오류다.
+// 요청 pass를 넣는다. 물의 깊이가 있으면 그 화소로 요청하는 pass를 하나 더 넣는다. BeginView와
+// FinishView 사이에 부른다. 오류: 빈 입력이거나 열지 않은 셰이더면 InvalidArgument, 그 밖에는
+// 할당·파이프라인·그래프 오류다.
 ROCKS_RENDERER_API Result<void>
 AddVirtualShadowRequestPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                             const VirtualShadowRequestShaders& opened,

@@ -54,7 +54,8 @@ struct VirtualShadowViewInputs {
     GraphTexture depth;
     GraphTexture gbufferA;
     GraphTexture gbufferB;
-    // VirtualShadowRequestInputs의 같은 이름과 같다.
+    // 아래 둘은 VirtualShadowRequestInputs의 같은 이름과 같다.
+    GraphTexture waterDepth;
     bool includeCoarseOnly = false;
 };
 

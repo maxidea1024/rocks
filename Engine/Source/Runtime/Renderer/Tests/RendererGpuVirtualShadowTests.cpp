@@ -516,4 +516,120 @@ TEST(RendererVirtualShadowsGpu_PreviousReadsNeedTheFrameBefore) {
     shadows.Release(bench.graphs.device, retired);
 }
 
+// 화소의 요청은 장면의 깊이로 한 번, 물이 있으면 물의 깊이로 한 번 더 돈다(8.5절).
+TEST(RendererVirtualShadowsGpu_WaterRequestsPagesOnceMore) {
+    HeapBench heap;
+    REQUIRE(heap.bench.Get() != nullptr);
+    Bench& bench = *heap.bench;
+    REQUIRE(bench.opened);
+    REQUIRE(bench.Start());
+    LightGridPipelines scans;
+    REQUIRE(PrepareLightGridPipelines(bench.shaders.set, bench.cache, scans));
+    Allocator& allocator = bench.graphs.allocator;
+    RendererVirtualShadowsGpu shadows(allocator);
+    REQUIRE(shadows.Open(bench.shaders.set, bench.slots));
+    Array<RenderHandle> retired(allocator);
+    ConstantBlock sceneConstants(allocator, shader::ShaderParameterLayoutOf<SceneConstants>(),
+                                 ConstantBlockLifetime::PerFrame);
+    ConstantBlock viewConstants(allocator, shader::ShaderParameterLayoutOf<ViewConstants>(),
+                                ConstantBlockLifetime::PerFrame);
+    REQUIRE(viewConstants.Initialize());
+    REQUIRE(viewConstants.SetStruct(bench.renderer.Views()[0].constants));
+    enum class Screen : uint8 {
+        // GBuffer를 만들지 못한 화면이다.
+        Nothing,
+        Land,
+        LandAndWater,
+    };
+    const auto check = [&](uint64 number, Screen screen) noexcept {
+        REQUIRE(viewConstants.Commit(bench.graphs.device));
+        SharedConstantBindings bindings(bench.slots);
+        REQUIRE(bindings.Bind("View", &viewConstants));
+        RenderGraph graph(bench.graphs.Next());
+        SceneGpuFrame frame{bench.graphs.device,
+                            bench.graphs.handles,
+                            graph,
+                            bench.cache,
+                            bench.shaders.set,
+                            retired,
+                            number};
+        VirtualShadowFrameInputs inputs;
+        inputs.scene = Scene;
+        inputs.scans = &scans;
+        inputs.shadows = &bench.renderer.VirtualShadows();
+        REQUIRE(shadows.BeginFrame(frame, inputs));
+
+        const uint8 zeros[64] = {};
+        const auto texture = [&](graphics::PixelFormat format, const char* name) noexcept {
+            graphics::TextureDesc desc;
+            desc.width = 4;
+            desc.height = 4;
+            desc.format = format;
+            desc.usage = graphics::TextureUsage::Sampled;
+            auto made = graph.CreateTexture(desc, name);
+            return made && graph.UploadTexture(made.Value(), 0, zeros) ? made.Value()
+                                                                       : GraphTexture{};
+        };
+        const auto buffer = [&](graphics::PixelFormat format, const char* name) noexcept {
+            graphics::BufferDesc desc;
+            desc.size = sizeof(zeros);
+            desc.usage = graphics::BufferUsage::ShaderRead;
+            auto made = graph.CreateBuffer(desc, name);
+            if (!made || !graph.UploadBuffer(made.Value(), zeros)) {
+                return GraphBufferView{};
+            }
+
+            graphics::BufferViewDesc viewDesc;
+            viewDesc.format = format;
+            auto readable = graph.CreateBufferView(made.Value(), viewDesc);
+            return readable ? readable.Value() : GraphBufferView{};
+        };
+        VirtualShadowViewInputs view;
+        view.view = &bench.renderer.Views()[0];
+        view.bindings = &bindings;
+        view.sceneConstants = &sceneConstants;
+        view.lightData = buffer(graphics::PixelFormat::RGBA32Float, "Lights");
+        view.lightGrid = buffer(graphics::PixelFormat::R32Uint, "Grid");
+        if (screen != Screen::Nothing) {
+            view.depth = texture(graphics::PixelFormat::R32Float, "Depth");
+            view.gbufferA = texture(RendererGBufferAFormat, "GBufferA");
+            view.gbufferB = texture(RendererGBufferBFormat, "GBufferB");
+        }
+
+        if (screen == Screen::LandAndWater) {
+            view.waterDepth = texture(graphics::PixelFormat::R32Float, "Water");
+        }
+
+        REQUIRE(shadows.BeginView(frame, view));
+        REQUIRE(shadows.EndView(frame));
+        // 두 요청은 페이지를 모으기 전이고 물이 뒤다.
+        const uint32 missing = graph.PassCount();
+        const auto placeOf = [&](StringView name) noexcept {
+            uint32 place = missing;
+            for (uint32 index = 0; index < graph.PassCount(); ++index) {
+                if (StringView(graph.PassName(GraphPass{index})) == name) {
+                    CHECK(place == missing);
+                    place = index;
+                }
+            }
+
+            return place;
+        };
+        const uint32 land = placeOf("Renderer.VirtualShadowRequest");
+        const uint32 water = placeOf("Renderer.VirtualShadowWaterRequest");
+        const uint32 update = placeOf("Renderer.VirtualShadowUpdatePages");
+        CHECK(update < missing);
+        CHECK((land < update) == (screen != Screen::Nothing));
+        CHECK((water < update) == (screen == Screen::LandAndWater));
+        CHECK(land == missing || water == missing || land < water);
+        CHECK(graph.Execute());
+    };
+    check(1000, Screen::Nothing);
+    check(1001, Screen::Land);
+    check(1002, Screen::LandAndWater);
+    check(1003, Screen::Land);
+    viewConstants.Release(bench.graphs.device);
+    shadows.Release(bench.graphs.device, retired);
+}
+
 } // namespace rocks::render::renderer_gpu_virtual_shadow_tests

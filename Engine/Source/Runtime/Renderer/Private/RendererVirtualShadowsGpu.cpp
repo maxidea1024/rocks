@@ -241,6 +241,7 @@ RendererVirtualShadowsGpu::BeginView(const SceneGpuFrame& frame,
         request.depth = inputs.depth;
         request.gbufferA = inputs.gbufferA;
         request.gbufferB = inputs.gbufferB;
+        request.waterDepth = inputs.waterDepth;
         request.renderSize = inputs.view->view.renderSize;
         request.includeCoarseOnly = inputs.includeCoarseOnly;
         if (auto added = AddVirtualShadowRequestPass(frame.graph, frame.cache, frame.shaders,

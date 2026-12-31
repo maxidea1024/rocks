@@ -63,11 +63,14 @@ struct alignas(16) VirtualShadowRequestParameters {
     GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferA;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
+    // 물만 그린 깊이다. 물을 보지 않는 실행은 읽지 않는다(sceneDepth를 묶는다).
+    GraphTextureParameter<shader::ShaderTexture2D<float>> waterDepth;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> virtualShadowRequests;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> virtualShadowFlags;
 };
 
 // 그 상수다(16 byte). x가 0이 아니면 거친 페이지만 두는 맵의 페이지도 요청한다.
+// y가 0이 아니면 장면의 화소 대신 물의 화소로 요청한다.
 ROCKS_SHADER_PARAMETERS(Name = "VirtualShadowRequestRoot", RootConstants)
 struct alignas(16) VirtualShadowRequestConstants {
     shader::ShaderUint4 virtualShadowRequest;

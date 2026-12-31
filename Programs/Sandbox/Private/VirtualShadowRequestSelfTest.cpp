@@ -74,6 +74,7 @@ constexpr uint32 LocalCount = LightCount - DirectionalCount;
 
 struct SceneTexels {
     float depth[ScenePixels] = {};
+    float water[ScenePixels] = {};
     uint32 gbufferA[ScenePixels] = {};
     uint8 gbufferB[ScenePixels * 4] = {};
 };
@@ -116,8 +117,17 @@ private:
         return round_ % 4 == 1;
     }
 
+    // 물이 있는 판이다. 있으면 물 표면을 반쯤 깔고, 그 절반쯤은 장면에 가려진다.
+    bool HasWater() const noexcept {
+        return round_ % 2 == 1;
+    }
+
+    float NextDepth() noexcept;
     void BuildScene() noexcept;
+    VirtualShadowRequestPixel PixelAt(IntVec2 pixel, float depth) const noexcept;
+    void Expect(const VirtualShadowRequestPixel& wanted) noexcept;
     void ExpectPixel(IntVec2 pixel, const render::GBufferTexels& texels, float depth) noexcept;
+    void ExpectWater(IntVec2 pixel, float depth) noexcept;
     bool CommitView() noexcept;
     bool AddRequest(render::RenderGraph& graph,
                     const render::VirtualShadowPageBuffers& pages) noexcept;
@@ -159,6 +169,8 @@ private:
     uint32 pageTotal_ = 0;
     uint32 maskTotal_ = 0;
     uint32 orthographicRounds_ = 0;
+    uint32 waterPixels_ = 0;
+    uint32 hiddenWaterPixels_ = 0;
 };
 
 bool RequestTest::Check(bool condition, const char* what) noexcept {
@@ -320,30 +332,57 @@ bool RequestTest::BuildMaps() noexcept {
     return Check(ok, "the map list is built");
 }
 
-void RequestTest::ExpectPixel(IntVec2 pixel, const render::GBufferTexels& texels,
-                              float depth) noexcept {
+// 화면의 자리와 깊이에서 정해지는 값이다. 법선과 모델은 부르는 쪽이 채운다.
+VirtualShadowRequestPixel RequestTest::PixelAt(IntVec2 pixel, float depth) const noexcept {
     // GPU가 읽는 값에서 double로 되돌린다.
     const double x = (pixel.x + 0.5) / ViewSize.x * 2.0 - 1.0;
     const double y = 1.0 - (pixel.y + 0.5) / ViewSize.y * 2.0;
     const Vec4d point =
         view_.clipToTranslatedWorld.TransformVector4(Vec4d(x, y, static_cast<double>(depth), 1.0));
-    const auto channel = [&texels](uint32 shift) noexcept {
-        return ((texels.a >> shift) & 1023u) / 1023.0 * 2.0 - 1.0;
-    };
-    const Vec3d normal(channel(0), channel(10), channel(20));
     VirtualShadowRequestPixel wanted;
     wanted.position = Vec3d(point.x, point.y, point.z) * (1.0 / point.w);
-    wanted.normal = normal * (1.0 / normal.Length());
-    wanted.shadingModel = texels.b[3] & render::GBufferShadingModelMask;
-    wanted.layered = (texels.b[3] & LayeredPixelBit) != 0;
     wanted.pixelSize =
         render::VirtualShadowPixelSize(view_, Dot(wanted.position, render::ViewForwardOf(view_)));
     const IntVec2 thread(pixel.x / static_cast<int32>(RequestStride),
                          pixel.y / static_cast<int32>(RequestStride));
     wanted.side = Vec2d((thread.x & 1) * 2.0 - 1.0, (thread.y & 1) * 2.0 - 1.0);
+    return wanted;
+}
+
+void RequestTest::Expect(const VirtualShadowRequestPixel& wanted) noexcept {
     for (const VirtualShadowRequestLight& light : lights_) {
         expected_.Add(wanted, light);
     }
+}
+
+void RequestTest::ExpectPixel(IntVec2 pixel, const render::GBufferTexels& texels,
+                              float depth) noexcept {
+    const auto channel = [&texels](uint32 shift) noexcept {
+        return ((texels.a >> shift) & 1023u) / 1023.0 * 2.0 - 1.0;
+    };
+    const Vec3d normal(channel(0), channel(10), channel(20));
+    VirtualShadowRequestPixel wanted = PixelAt(pixel, depth);
+    wanted.normal = normal * (1.0 / normal.Length());
+    wanted.shadingModel = texels.b[3] & render::GBufferShadingModelMask;
+    wanted.layered = (texels.b[3] & LayeredPixelBit) != 0;
+    Expect(wanted);
+}
+
+void RequestTest::ExpectWater(IntVec2 pixel, float depth) noexcept {
+    VirtualShadowRequestPixel wanted = PixelAt(pixel, depth);
+    wanted.normal = Vec3d(0.0, 0.0, 1.0);
+    wanted.shadingModel = static_cast<uint32>(ShadingModel::SingleLayerWater);
+    wanted.water = true;
+    Expect(wanted);
+}
+
+// 멀수록 드물지 않게 거리를 로그로 고른 깊이다.
+float RequestTest::NextDepth() noexcept {
+    const double distance =
+        platform::PlatformMath::Pow(2.0, static_cast<double>(Next(3.4f, 14.2f)));
+    return static_cast<float>(view_.projection == render::ViewProjection::Orthographic
+                                  ? 1.0 - distance / OrthoFar
+                                  : view_.nearPlane / distance);
 }
 
 void RequestTest::BuildScene() noexcept {
@@ -351,19 +390,15 @@ void RequestTest::BuildScene() noexcept {
         ShadingModel::DefaultLit, ShadingModel::DefaultLit,        ShadingModel::DefaultLit,
         ShadingModel::Cloth,      ShadingModel::SubsurfaceProfile, ShadingModel::Subsurface,
         ShadingModel::ClearCoat,  ShadingModel::TwoSidedFoliage,   ShadingModel::Unlit};
-    const bool orthographic = view_.projection == render::ViewProjection::Orthographic;
     scene_ = SceneTexels{};
     for (int32 y = 0; y < SceneExtent.y; ++y) {
         for (int32 x = 0; x < SceneExtent.x; ++x) {
             const IntVec2 pixel(x - ViewMin.x, y - ViewMin.y);
             const usize index = static_cast<usize>(y * SceneExtent.x + x);
             const bool sky = random_.NextUInt32Below(12) == 0;
-            // 멀수록 드물지 않게 로그로 고른다.
-            const double distance =
-                platform::PlatformMath::Pow(2.0, static_cast<double>(Next(3.4f, 14.2f)));
-            const float depth = sky ? 0.0f
-                                    : static_cast<float>(orthographic ? 1.0 - distance / OrthoFar
-                                                                      : view_.nearPlane / distance);
+            const float depth = sky ? 0.0f : NextDepth();
+            // 물이 없는 판에도 물의 깊이를 채운다. 그 텍스처는 묶지 않는다.
+            const float water = random_.NextUInt32Below(2) == 0 ? 0.0f : NextDepth();
             const Vec3d normal = NextDirection();
             render::GBufferSurface surface;
             surface.normal = Vec3(static_cast<float>(normal.x), static_cast<float>(normal.y),
@@ -375,6 +410,7 @@ void RequestTest::BuildScene() noexcept {
             }
 
             scene_.depth[index] = depth;
+            scene_.water[index] = water;
             scene_.gbufferA[index] = texels.a;
             for (uint32 channel = 0; channel < 4; ++channel) {
                 scene_.gbufferB[index * 4 + channel] = texels.b[channel];
@@ -383,9 +419,20 @@ void RequestTest::BuildScene() noexcept {
             // 사각형 밖과 건너뛰는 화소도 채워, 셰이더가 다른 화소를 읽으면 드러나게 한다.
             const bool inside =
                 pixel.x >= 0 && pixel.y >= 0 && pixel.x < ViewSize.x && pixel.y < ViewSize.y;
-            if (inside && !sky && pixel.x % static_cast<int32>(RequestStride) == 0 &&
-                pixel.y % static_cast<int32>(RequestStride) == 0) {
+            const bool visited = inside && pixel.x % static_cast<int32>(RequestStride) == 0 &&
+                                 pixel.y % static_cast<int32>(RequestStride) == 0;
+            if (visited && !sky) {
                 ExpectPixel(pixel, texels, depth);
+            }
+
+            // 하늘과 빛을 받지 않는 화소 위의 물도 요청한다.
+            if (visited && HasWater() && water > 0.0f) {
+                const bool hidden = water < depth;
+                waterPixels_ += hidden ? 0u : 1u;
+                hiddenWaterPixels_ += hidden ? 1u : 0u;
+                if (!hidden) {
+                    ExpectWater(pixel, water);
+                }
             }
         }
     }
@@ -482,7 +529,9 @@ bool RequestTest::AddRequest(render::RenderGraph& graph,
         UploadScene(graph, render::RendererGBufferAFormat, scene_.gbufferA, "RequestTestGBufferA");
     auto gbufferB =
         UploadScene(graph, render::RendererGBufferBFormat, scene_.gbufferB, "RequestTestGBufferB");
-    if (!lights || !lightGrid || !depth || !gbufferA || !gbufferB) {
+    auto water =
+        UploadScene(graph, graphics::PixelFormat::R32Float, scene_.water, "RequestTestWater");
+    if (!lights || !lightGrid || !depth || !gbufferA || !gbufferB || !water) {
         return false;
     }
 
@@ -494,6 +543,7 @@ bool RequestTest::AddRequest(render::RenderGraph& graph,
     inputs.depth = depth.Value();
     inputs.gbufferA = gbufferA.Value();
     inputs.gbufferB = gbufferB.Value();
+    inputs.waterDepth = HasWater() ? water.Value() : render::GraphTexture{};
     inputs.renderSize = ViewSize;
     inputs.includeCoarseOnly = IncludesCoarseOnly();
     return render::AddVirtualShadowRequestPass(graph, cache_, shaders_, request_, inputs).IsOk();
@@ -658,6 +708,8 @@ void RequestTest::RetireAll() noexcept {
 void RequestTest::Close() noexcept {
     (void)Check(pageTotal_ > Rounds * 100 && maskTotal_ > Rounds * 1000 && orthographicRounds_ > 0,
                 "the scenes request enough pages");
+    (void)Check(waterPixels_ > Rounds * 20 && hiddenWaterPixels_ > Rounds * 10,
+                "the scenes have visible and hidden water");
     (void)Check(device_.WaitIdle().IsOk(), "the device finishes the frames");
     pages_.Release(device_, retired_);
     RetireAll();

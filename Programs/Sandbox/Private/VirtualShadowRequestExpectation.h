@@ -17,6 +17,8 @@ struct VirtualShadowRequestPixel {
     rocks::Vec3d normal;
     rocks::uint32 shadingModel = 0;
     bool layered = false;
+    // 장면 위의 물 표면이다. 광선 추적 광원의 페이지도 요청한다.
+    bool water = false;
     // 화면 화소 하나가 그 깊이에서 덮는 폭(cm)이다.
     double pixelSize = 0.0;
     // 이 화소가 맡는 이웃 페이지의 방향(−1 또는 1)이다.

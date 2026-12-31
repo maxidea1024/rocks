@@ -51,6 +51,7 @@
 #include <Renderer/RuntimeVirtualTexturePageTargets.h>
 #include <Renderer/TerrainVirtualTexture.h>
 #include <Renderer/ShadowViewConstants.h>
+#include <Renderer/SingleLayerWaterDepth.h>
 #include <Renderer/SkinRecords.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/Renderer.h>
@@ -154,6 +155,7 @@ TraceScopeName LightmapDensityPassName("Renderer.LightmapDensity");
 TraceScopeName HitProxyPassName("Renderer.HitProxy");
 TraceScopeName EditorSelectionPassName("Renderer.EditorSelectionDepth");
 TraceScopeName CustomDepthPassName("Renderer.CustomDepth");
+TraceScopeName VirtualShadowWaterDepthPassName("Renderer.VirtualShadowWaterDepth");
 TraceScopeName TranslucentPassName("Renderer.Translucent");
 TraceScopeName SingleLayerWaterPassName("Renderer.SingleLayerWater");
 TraceScopeName SingleLayerWaterCopyPassName("Renderer.SingleLayerWaterCopy");
@@ -13575,6 +13577,86 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         };
 
+        // custom depth 묶음을 장면과 따로 된 1표본 깊이에 그리고 그 깊이를 준다. 그릴 것이 없으면
+        // clearsWhenEmpty일 때만 빈 깊이를 만들고, 아니면 null이다.
+        const auto addSeparateDepthPass =
+            [&](TraceScopeName& name, const char* textureName, const char* label,
+                const Array<InstanceBatch>& engineBatches,
+                const Array<InstanceBatch>& materialBatches,
+                const SharedConstantBindings& passBindings,
+                bool clearsWhenEmpty) noexcept -> Result<GraphTexture> {
+            GraphPassAccesses accesses(graph);
+            // 이 pass의 View 블록과 대상은 1표본이다(머티리얼 pass 표본 수 검사 — 31.10절 RS8c1).
+            const uint32 sceneConstantSamples = viewConstantSamples;
+            viewConstantSamples = 1;
+            auto engineDraws = recordDraws(MeshPass::CustomDepth, engineBatches.View(), accesses);
+            auto materialDraws = Result<Span<const DrawBatch>>::Success({});
+            if (engineDraws && materials && !materialBatches.IsEmpty()) {
+                materialDraws =
+                    recordMaterialDraws(MeshPass::CustomDepth, materialBatches.View(), accesses);
+            }
+
+            viewConstantSamples = sceneConstantSamples;
+            if (!engineDraws || !materialDraws) {
+                return Result<GraphTexture>::Failure(!engineDraws ? engineDraws.Error()
+                                                                  : materialDraws.Error());
+            }
+
+            const usize engineCount = engineDraws.Value().Size();
+            const usize drawCount = engineCount + materialDraws.Value().Size();
+            if (drawCount == 0 && !clearsWhenEmpty) {
+                return Result<GraphTexture>::Success(GraphTexture{});
+            }
+
+            auto draws = graph.Arena().TryNewArray<DrawBatch>(drawCount + 1);
+            auto failures = graph.Arena().TryNew<PassFailures>();
+            if (!draws || !failures) {
+                return Result<GraphTexture>::Failure(!draws ? draws.Error()
+                                                            : ErrorCode::OutOfMemory);
+            }
+
+            for (usize index = 0; index < engineCount; ++index) {
+                draws.Value()[index] = engineDraws.Value()[index];
+            }
+
+            for (usize index = engineCount; index < drawCount; ++index) {
+                draws.Value()[index] = materialDraws.Value()[index - engineCount];
+            }
+
+            auto separateDepth = graph.CreateTexture(depthDesc, textureName);
+            if (!separateDepth) {
+                return separateDepth;
+            }
+
+            GraphDepthTarget depthTarget;
+            depthTarget.texture = separateDepth.Value();
+            depthTarget.clearDepth = 0.0f;
+            accesses.DepthTarget(depthTarget)
+                .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(parameters->sceneResources.instanceIndices.view,
+                            graphics::ResourceAccess::SrvGraphics);
+            MeshPassRecord depthRecord = record;
+            depthRecord.bindings = passBindings;
+            depthRecord.draws = Span<const DrawBatch>(draws.Value().Data(), drawCount);
+            depthRecord.failures = failures.Value();
+            depthRecord.passLabel = label;
+            if (auto added =
+                    graph.AddPass(name, GraphPassKind::Raster, GraphPassFlags::None, accesses,
+                                  [depthRecord](GraphPassContext& pass) noexcept {
+                                      ExecuteMeshPass(pass, depthRecord);
+                                  });
+                !added) {
+                return Result<GraphTexture>::Failure(added.Error());
+            }
+
+            return separateDepth;
+        };
+
         // custom depth(51.9.5절 PP6b — UE FCustomDepthPassMeshProcessor): 켠 물체를 장면과 따로 된
         // 1표본 깊이·스텐실에 그린다. 장면 깊이와 비교하지 않고 간추리지 않으므로 가려진 물체도
         // 남는다. 켠 물체가 이 view에 없으면 pass가 없다(읽는 쪽은 빈 1×1).
@@ -13606,7 +13688,6 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 
-            GraphPassAccesses customAccesses(graph);
             Array<InstanceBatch> engineBatches(*allocator_);
             Array<InstanceBatch> materialBatches(*allocator_);
             for (const InstanceBatch& batch : view.customDepthBatches.View()) {
@@ -13619,74 +13700,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
-            // 이 pass의 View 블록과 대상은 1표본이다(머티리얼 pass 표본 수 검사 — 31.10절 RS8c1).
-            const uint32 sceneConstantSamples = viewConstantSamples;
-            viewConstantSamples = 1;
             customDepthWritesStencil = CustomDepthWritesStencil(view.view.customDepthSettings);
-            auto engineDraws =
-                recordDraws(MeshPass::CustomDepth, engineBatches.View(), customAccesses);
-            Span<const DrawBatch> materialDraws;
-            if (engineDraws && materials && !materialBatches.IsEmpty()) {
-                auto recorded = recordMaterialDraws(MeshPass::CustomDepth, materialBatches.View(),
-                                                    customAccesses);
-                if (!recorded) {
-                    return Result<void>::Failure(recorded.Error());
-                }
-
-                materialDraws = recorded.Value();
-            }
-
+            auto customDepth = addSeparateDepthPass(
+                CustomDepthPassName, "CustomDepth", PositionPassLabel(MeshPass::CustomDepth),
+                engineBatches, materialBatches, customBindings, true);
             customDepthWritesStencil = false;
-            viewConstantSamples = sceneConstantSamples;
-            if (!engineDraws) {
-                return Result<void>::Failure(engineDraws.Error());
-            }
-
-            const usize engineCount = engineDraws.Value().Size();
-            const usize drawCount = engineCount + materialDraws.Size();
-            auto draws = graph.Arena().TryNewArray<DrawBatch>(drawCount + 1);
-            auto customFailures = graph.Arena().TryNew<PassFailures>();
-            if (!draws || !customFailures) {
-                return Result<void>::Failure(!draws ? draws.Error() : ErrorCode::OutOfMemory);
-            }
-
-            for (usize index = 0; index < engineCount; ++index) {
-                draws.Value()[index] = engineDraws.Value()[index];
-            }
-
-            for (usize index = 0; index < materialDraws.Size(); ++index) {
-                draws.Value()[engineCount + index] = materialDraws[index];
-            }
-
-            auto customDepth = graph.CreateTexture(depthDesc, "CustomDepth");
             if (!customDepth) {
                 return Result<void>::Failure(customDepth.Error());
-            }
-
-            GraphDepthTarget depthTarget;
-            depthTarget.texture = customDepth.Value();
-            depthTarget.clearDepth = 0.0f;
-            customAccesses.DepthTarget(depthTarget)
-                .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
-                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
-                .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
-                .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
-                .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
-                .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
-                .BufferView(parameters->sceneResources.instanceIndices.view,
-                            graphics::ResourceAccess::SrvGraphics);
-            MeshPassRecord customRecord = record;
-            customRecord.bindings = customBindings;
-            customRecord.draws = Span<const DrawBatch>(draws.Value().Data(), drawCount);
-            customRecord.failures = customFailures.Value();
-            customRecord.passLabel = PositionPassLabel(MeshPass::CustomDepth);
-            if (auto added = graph.AddPass(CustomDepthPassName, GraphPassKind::Raster,
-                                           GraphPassFlags::None, customAccesses,
-                                           [customRecord](GraphPassContext& pass) noexcept {
-                                               ExecuteMeshPass(pass, customRecord);
-                                           });
-                !added) {
-                return Result<void>::Failure(added.Error());
             }
 
             PolyteViewListInputs polyteCustomDepth;
@@ -14706,6 +14726,27 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 shadowInputs.depth = depth.Value();
                 shadowInputs.gbufferA = output.gbufferA;
                 shadowInputs.gbufferB = output.gbufferB;
+                // 물 pass는 MSAA 화면을 그리지 않는다.
+                if (!view.waterBatches.IsEmpty() && viewSamples == 1) {
+                    Array<InstanceBatch> engineBatches(*allocator_);
+                    Array<InstanceBatch> materialBatches(*allocator_);
+                    if (auto made = AppendWaterDepthBatches(renderer_->Materials(),
+                                                            view.waterBatches.View(), engineBatches,
+                                                            materialBatches);
+                        !made) {
+                        return made;
+                    }
+
+                    auto waterDepth = addSeparateDepthPass(
+                        VirtualShadowWaterDepthPassName, "VirtualShadowWaterDepth",
+                        "virtual shadow water depth pass", engineBatches, materialBatches, bindings,
+                        false);
+                    if (!waterDepth) {
+                        return Result<void>::Failure(waterDepth.Error());
+                    }
+
+                    shadowInputs.waterDepth = waterDepth.Value();
+                }
             }
 
             shadowInputs.includeCoarseOnly = RayShadowSceneOf(scene, view) == nullptr;
