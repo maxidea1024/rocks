@@ -116,6 +116,51 @@ struct SplineSamples {
         return 1.0;
     }
 
+    // 표본에 들어오는 방향과 나가는 방향의 가운데다.
+    Vec3d DirectionOf(uint32 index) const noexcept {
+        Vec3d way;
+        if (index > 0) {
+            way +=
+                (values[index].translation - values[index - 1].translation).NormalizedOr(Vec3d());
+        }
+
+        if (index + 1 < Count) {
+            way +=
+                (values[index + 1].translation - values[index].translation).NormalizedOr(Vec3d());
+        }
+
+        return way.NormalizedOr(Vec3d());
+    }
+
+    Vec3d DirectionAt(double ratio) const noexcept {
+        const double place = ratio * (Count - 1);
+        const uint32 segment = math::Min(static_cast<uint32>(place), Count - 2);
+        return Mixed(DirectionOf(segment), DirectionOf(segment + 1), place - segment)
+            .NormalizedOr(Vec3d());
+    }
+
+    // place에서 가장 가까운 자리의 비율과 거기까지의 거리다.
+    struct Nearest {
+        double ratio = 0.0;
+        double gap = Huge;
+    };
+
+    Nearest NearestTo(const Vec3d& place) const noexcept {
+        Nearest nearest;
+        for (uint32 segment = 0; segment + 1 < Count; ++segment) {
+            const Vec3d& start = values[segment].translation;
+            const Vec3d along = values[segment + 1].translation - start;
+            const double part =
+                math::Clamp(Dot(place - start, along) / along.LengthSquared(), 0.0, 1.0);
+            const double gap = Distance(start + along * part, place);
+            if (gap < nearest.gap) {
+                nearest = Nearest{(segment + part) / (Count - 1), gap};
+            }
+        }
+
+        return nearest;
+    }
+
     // 거꾸로 가는 같은 스플라인이다. 틀은 Z축 둘레로 반 바퀴 돈다.
     SplineSamples Reversed() const noexcept {
         SplineSamples result = *this;
@@ -232,24 +277,10 @@ TEST(RigFitOnSpline_FrontKeepsTheLengths) {
             const Vec3d place = scene.Place(link);
             CHECK(math::Abs(Distance(scene.Place(link - 1), place) - scene.FirstGap(link)) <
                   1.0e-8);
-            // 스플라인에서 가장 가까운 자리다.
-            double best = Huge;
-            double ratio = 0.0;
-            for (uint32 segment = 0; segment + 1 < SplineSamples::Count; ++segment) {
-                const Vec3d& start = spline.values[segment].translation;
-                const Vec3d along = spline.values[segment + 1].translation - start;
-                const double part =
-                    math::Clamp(Dot(place - start, along) / along.LengthSquared(), 0.0, 1.0);
-                const double gap = Distance(start + along * part, place);
-                if (gap < best) {
-                    best = gap;
-                    ratio = (segment + part) / (SplineSamples::Count - 1);
-                }
-            }
-
-            if (best < 1.0e-6) {
-                CHECK(ratio > before);
-                before = ratio;
+            const SplineSamples::Nearest nearest = spline.NearestTo(place);
+            if (nearest.gap < 1.0e-6) {
+                CHECK(nearest.ratio > before);
+                before = nearest.ratio;
                 continue;
             }
 
@@ -260,6 +291,46 @@ TEST(RigFitOnSpline_FrontKeepsTheLengths) {
     }
 
     CHECK(past > 30);
+}
+
+// 구간이 Maximum에서 끝나면 그 자리의 접선으로 이어 간다. 스플라인의 남은 부분은 쓰지 않는다.
+TEST(RigFitOnSpline_FrontStopsAtMaximum) {
+    uint32 inside = 0;
+    uint32 past = 0;
+    for (uint32 seed = 1; seed <= 40; ++seed) {
+        SpatialRandom random(seed);
+        const SplineSamples spline(random);
+        FitScene scene(RandomTail(random).locals, spline, RigChainAlignment::Front);
+        const double from = random.Between(0.0, 0.2);
+        const double to = random.Between(0.4, 0.8);
+        scene.Range(from, to);
+        scene.MustRun();
+        double before = spline.RatioAt(from * spline.Length());
+        CHECK(GapOf(scene.Place(0), spline.At(before)) < 1.0e-8);
+        const double last = spline.RatioAt(to * spline.Length());
+        const Vec3d end = spline.At(last);
+        const Vec3d way = spline.DirectionAt(last);
+        double walked = 0.0;
+        for (uint32 link = 1; link < scene.count; ++link) {
+            const Vec3d place = scene.Place(link);
+            CHECK(math::Abs(Distance(scene.Place(link - 1), place) - scene.FirstGap(link)) <
+                  1.0e-8);
+            const SplineSamples::Nearest nearest = spline.NearestTo(place);
+            if (walked == 0.0 && nearest.gap < 1.0e-6 && nearest.ratio <= last + 1.0e-9) {
+                CHECK(nearest.ratio > before);
+                before = nearest.ratio;
+                ++inside;
+                continue;
+            }
+
+            const double along = Dot(place - end, way);
+            CHECK(along > walked && Cross(place - end, way).Length() < 1.0e-8);
+            walked = along;
+            ++past;
+        }
+    }
+
+    CHECK(inside > 20 && past > 20);
 }
 
 // 극은 Fit Chain On Curve와 같은 뜻이다.
@@ -383,6 +454,39 @@ TEST(RigSplineConstraint_FrontStopsAtMaximum) {
     const Vec3d beyond = scene.Place(2) - Vec3d(15.0, 0.0, 0.0);
     CHECK(math::Abs(beyond.Length() - 5.0) < 1.0e-9);
     CHECK(beyond.y > 0.0 && beyond.y < beyond.x);
+}
+
+// 구간의 끝은 Ratio By가 정하고, 끝을 넘은 요소는 끝의 틀로 돈다.
+TEST(RigSplineConstraint_FrontReadsMaximumByTheRatio) {
+    uint32 inside = 0;
+    uint32 past = 0;
+    for (uint32 seed = 1; seed <= 40; ++seed) {
+        SpatialRandom random(seed);
+        const SplineSamples spline(random);
+        const RandomTail tail(random);
+        const double from = random.Between(0.0, 0.2);
+        const double to = random.Between(0.4, 0.8);
+        for (const RigSplineRatio ratioBy : {RigSplineRatio::Parameter, RigSplineRatio::Length}) {
+            AttachScene scene(tail.locals, spline, RigChainAlignment::Front, ratioBy);
+            scene.Range(from, to);
+            scene.MustRun();
+            const bool isByLength = ratioBy == RigSplineRatio::Length;
+            const double start = isByLength ? from * spline.Length() : spline.DistanceAt(from);
+            const double stop = isByLength ? to * spline.Length() : spline.DistanceAt(to);
+            const double last = isByLength ? spline.RatioAt(stop) : to;
+            for (uint32 link = 0; link < scene.count; ++link) {
+                const double distance = start + scene.FirstLengthTo(link);
+                const double over = distance - stop;
+                const double ratio = over > 0.0 ? last : spline.RatioAt(distance);
+                const Vec3d straight = spline.DirectionAt(last) * math::Max(over, 0.0);
+                CHECK(GapOf(scene.Place(link), spline.At(ratio) + straight) < 1.0e-8);
+                CHECK(GapOf(scene.Link(link).rotation, spline.TurnAt(ratio)) < 1.0e-6);
+                ++(over > 0.0 ? past : inside);
+            }
+        }
+    }
+
+    CHECK(inside > 80 && past > 40);
 }
 
 // 거꾸로 적은 구간은 뒤집은 스플라인과 같다.
