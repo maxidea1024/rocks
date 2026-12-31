@@ -4,6 +4,7 @@
 #include <Meta/Annotations.h>
 #include <Object/ClassRef.h>
 #include <World/Actor.h>
+#include <World/Navigation/WorldNavigationSettings.h>
 #include <World/Streaming/WorldStreamingSettings.h>
 #include <World/WorldSettingsValues.h>
 #include <Object/SoftObjectRef.h>
@@ -42,8 +43,8 @@ class ROCKS_WORLD_API WorldSettings : public Actor {
 
 public:
     explicit WorldSettings(Allocator& allocator) noexcept
-        : Actor(allocator), defaultReverb(allocator), defaultBaseSoundMix(allocator),
-          streaming(allocator) {
+        : Actor(allocator), navigation(allocator), defaultReverb(allocator),
+          defaultBaseSoundMix(allocator), streaming(allocator) {
         SetDefaultSpatiallyLoaded(false);
     }
 
@@ -128,6 +129,14 @@ public:
                    Help = "Lets behavior trees, blackboards, perception and environment queries "
                           "run in this map.")
     bool enableAiSystem = true;
+
+    // --- 내비게이션(Docs/Design/Navigation 12장 — 읽는 쪽은 Navigation 모듈이다) ---
+
+    // 이 맵이 쓰는 agent와 갱신 방식이다(UE NavigationSystemConfig). 플레이를 시작한 뒤 바꾼 값은
+    // 그 World에 들어가지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "Navigation",
+                   Help = "Navigation agents and navmesh generation of this map.")
+    WorldNavigationSettings navigation;
 
     // --- 미리 계산한 조명(Docs/Design/WorldSettings 3.2절 IG3 행, Ignis 4.2·14.8.1절) ---
 

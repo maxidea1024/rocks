@@ -154,3 +154,4 @@
 - 개정 14(2026-12-18): WTR6 끝 — Sparks `Time.SetDilation(value: float): float`·읽기 전용 속성 `Time.Dilation: float`(요청한 `Time.Dilation()` 함수 대신 다른 `Time` 읽기와 같은 속성 꼴), NaN 인자는 fault `NonFinite`(시계 그대로), 권한 검사 없음(UE와 같다 — WTR4), ScriptRuntime 26.6절(개정 400) 참조로 3.4.5절·6.5절 표 정정.
 - 개정 15(2026-12-31): WT6 — AI 스위치 `enableAiSystem`(3.5절, WTD13). `aiSystemClass`는 넣지 않는 필드로 옮김(3.3절).
 - 개정 16(2026-12-31): WT7 설계 — `navigationSystemConfig`를 값 구조체 `navigation`으로 정하고, 덮어쓰기는 필드로 두지 않음(Navigation 12장).
+- 개정 17(2026-12-31): WT7 구현 — 필드 `navigation`(Navigation 12장 NV12a, 미빌드).

@@ -31,6 +31,13 @@ namespace rocks {
 
 namespace {
 
+// 이동이 쓸 navigation system이다. navigation을 갖지 않는 World는 null이다(Docs/Design/Navigation
+// 12.4절).
+NavigationSystem* NavigationOf(World& world) noexcept {
+    NavigationSystem* const navigation = world.GetNavigationSystem();
+    return navigation != nullptr && navigation->HasNavigation() ? navigation : nullptr;
+}
+
 bool FiniteAiVector(const Vec3d& value) noexcept {
     return math::IsFinite(value.x) && math::IsFinite(value.y) && math::IsFinite(value.z);
 }
@@ -828,7 +835,7 @@ PathFollowingRequestResult AiController::MoveTo(const AiMoveRequest& request,
         }
 
         // navigation이 없으면 투영하지 않는다(UE와 같다 — 질의 만들기가 실패한다).
-        NavigationSystem* const navigation = world.GetNavigationSystem();
+        NavigationSystem* const navigation = NavigationOf(world);
         if (canRequest && move.projectGoalLocation && navigation != nullptr) {
             auto projected =
                 navigation->ProjectPoint(move.goalLocation.Value(), {}, MoveAgentProperties());
@@ -925,7 +932,7 @@ bool AiController::BuildPathfindingQuery(const AiMoveRequest& request, const Vec
     }
 
     World& world = GetWorld();
-    NavigationSystem* const navigation = world.GetNavigationSystem();
+    NavigationSystem* const navigation = NavigationOf(world);
     if (navigation == nullptr) {
         Log::Warning(LogGameplay, "AI move request needs a navigation system to build its query");
         return false;
@@ -999,7 +1006,7 @@ bool AiController::FindPathForMoveRequest(const AiMoveRequest& request, const Na
         return true;
     }
 
-    NavigationSystem* const navigation = HasWorld() ? GetWorld().GetNavigationSystem() : nullptr;
+    NavigationSystem* const navigation = HasWorld() ? NavigationOf(GetWorld()) : nullptr;
     if (navigation == nullptr) {
         return false;
     }

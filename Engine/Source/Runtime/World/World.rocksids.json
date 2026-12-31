@@ -7892,6 +7892,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::WorldNavigationSettings::createOnClient",
+      "id": "dbdc931e9e394b33ad5c6a49b3a882e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldNavigationSettings::defaultAgent",
+      "id": "e4e163cf7cfd474f891b507a5274d7a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldNavigationSettings::enabled",
+      "id": "6446c653468d41ab9e951774008749ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldNavigationSettings::strictlyStatic",
+      "id": "e85ea8124a6449aa8a68bc9580a21790",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldNavigationSettings::supportedAgents",
+      "id": "d52eed32deb94a718653088cbcf8bdb7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::WorldSettings::defaultAmbientZone",
       "id": "e47829e7ce2c465eb9b4c5850dc26f80",
       "aliases": [],
@@ -7992,6 +8027,13 @@
       "kind": "field",
       "name": "rocks::WorldSettings::minUndilatedFrameTime",
       "id": "08be73c554c146d3bd7cd878aa7e664c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldSettings::navigation",
+      "id": "fe6456c462de4608a4c2e1dbe9f892f8",
       "aliases": [],
       "retired": false
     },
@@ -9595,6 +9637,13 @@
       "kind": "type",
       "name": "rocks::WorldLayerState",
       "id": "9335387f3c8b45fda9fb7848c426ccad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::WorldNavigationSettings",
+      "id": "6e361ed048f1467aa155fb472eb5d4ef",
       "aliases": [],
       "retired": false
     },
