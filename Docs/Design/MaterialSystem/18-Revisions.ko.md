@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 221 | 2026-12-31 | 21장 RT3b: 렌더러가 요청한 섹션을 1 × 1 픽셀 view로 그린다([Renderer 17장](../Renderer/17-Stages.ko.md) TNR10 다음 행). 21.6절에서 고친 것: 요청이 장면의 시간을 가져온다. view의 위치는 깊이 범위의 가까운 끝이다. 깊이 범위는 두 구간을 1 cm씩 늘린 뒤 겹친다. 변위 한도가 없는 WPO는 거리 전체를 쓴다. 숨긴 섹션과 메시가 끈 섹션은 건너뛴다 |
 | 220 | 2026-12-30 | 21장 RT5의 모듈: 플러그인 `RenderTrace`의 Runtime 모듈, `RenderTraceSubsystem`, CVar `render_trace.enabled`. 21.8절에 오류의 구분, 내려간 물리 재질의 답, 요청 줄을 꺼내는 쪽이 하나라는 규칙을 적었다. Sandbox 장면은 RT3b 뒤다 |
 | 219 | 2026-12-30 | 21장 RT4: `RenderSceneSubsystem::RequestSurfaceMaterialTrace`. 지형 grass map의 요청 줄을 template `ReadbackRequestQueue`로 뽑아 함께 쓴다. 올라오는 mip을 기다리지 않는 `MissingMips::Ignore`. 21.7절에 앞 인스턴스, 런타임 메시가 숨긴 섹션, 준비하지 못한 메시, 잃은 장치의 규칙을 적었다. 렌더러의 그리기(RT3b)가 없으면 답이 오지 않으므로 따로 올리지 않는다 |
 | 218 | 2026-12-30 | 21장 RT3을 둘로 나누고 앞쪽(RT3a)을 구현했다: 셰이더 특성 `usesSurfaceMaterialTrace`(버전 27), `SurfaceMaterialTracePass.rsf`, RenderData `RenderSurfaceMaterialTrace`. 엔진 기본 머티리얼은 이 pass를 컴파일하지 않는다 |

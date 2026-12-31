@@ -1,5 +1,7 @@
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
+#include "SceneFrameTime.h"
+
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Platform/Atomics.h>
@@ -210,6 +212,7 @@ RenderSceneSubsystem::BuildSurfaceMaterialTraces(FrameArena& arena,
         return Result<void>::Failure(requests.Error());
     }
 
+    const SceneFrameTime time = MakeSceneFrameTime(*world_);
     usize count = 0;
     for (SurfaceMaterialTraceEntry& entry : surfaceMaterialTraces_.Entries()) {
         if (entry.state != ReadbackRequestState::Waiting) {
@@ -222,8 +225,15 @@ RenderSceneSubsystem::BuildSurfaceMaterialTraces(FrameArena& arena,
             continue;
         }
 
-        requests.Value()[count++] = render::RenderSurfaceMaterialTraceRequest{
-            entry.result.request, entry.start, entry.direction, entry.maxDistance, draws.Value()};
+        requests.Value()[count++] =
+            render::RenderSurfaceMaterialTraceRequest{.request = entry.result.request,
+                                                      .start = entry.start,
+                                                      .direction = entry.direction,
+                                                      .maxDistance = entry.maxDistance,
+                                                      .draws = draws.Value(),
+                                                      .time = time.time,
+                                                      .realTime = time.realTime,
+                                                      .deltaTime = time.deltaTime};
         SurfaceMaterialTraceQueue::Load(entry);
     }
 

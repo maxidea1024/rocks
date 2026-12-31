@@ -1253,6 +1253,11 @@ public:
         return terrainGrassMaps_.View();
     }
 
+    // 마지막 ApplyFrame packet의 표면 물리 재질 요청이다(Docs/Design/MaterialSystem 21.6절).
+    Span<const RenderSurfaceMaterialTraceRequest> SurfaceMaterialTraces() const noexcept {
+        return surfaceMaterialTraces_.View();
+    }
+
     // 마지막 ApplyFrame packet의 render target 그리기 요청이다(Docs/Design/RenderTargetTexture
     // 7.4절).
     RenderTargetDrawList TargetDraws() const noexcept {
@@ -1429,6 +1434,9 @@ private:
     Result<void> BuildRadiaLighting(const RenderScene& scene) noexcept;
     // 광선이 맞은 자리를 비추는 view마다 장면의 광원을 모은다(Docs/Design/RayScene 8.4.3절).
     Result<void> BuildRayHitLighting(const RenderScene& scene) noexcept;
+    // packet의 표면 물리 재질 요청을 그 draws까지 복사한다(packet보다 오래 쓴다).
+    Result<void>
+    CopySurfaceMaterialTraces(Span<const RenderSurfaceMaterialTraceRequest> requests) noexcept;
     // view의 후처리 머티리얼을 모아 정렬한다(51.9.6절 PP6c). 그릴 수 없는 것은 한 번 알리고 뺀다.
     Result<void> GatherPostMaterials(const ViewDesc& desc, RenderViewResult& result) noexcept;
     // 머티리얼 id를 한 번만 알린다(이미 알렸으면 false).
@@ -1485,6 +1493,9 @@ private:
     // 편집 picking(49.4절): 판정, GPU Scene 행 → 인스턴스 id, 선택 행 모음(임시)이다.
     Array<EditorPickPlan> editorPicks_;
     Array<RenderTerrainGrassMapRequest> terrainGrassMaps_;
+    // 요청의 draws는 surfaceTraceDraws_를 가리킨다.
+    Array<RenderSurfaceMaterialTraceRequest> surfaceMaterialTraces_;
+    Array<RenderSurfaceTraceDraw> surfaceTraceDraws_;
     Array<RenderTargetDrawRequest> targetDrawRequests_;
     uint64 targetDrawsOldestLive_ = 0;
     Array<uint32> editorPickInstanceIds_;

@@ -608,18 +608,18 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
       pathTracingGlassEnergy_(allocator), sparseVolumeTextureGpu_(allocator),
       sparseVolumeTextureUpdates_(allocator), outputTargetsWritten_(allocator),
       temporalUpscalerRetired_(allocator), editorPickResults_(allocator),
-      terrainGrassResults_(allocator), targetDrawResults_(allocator), targetDrawOrder_(allocator),
-      editorPickAnswered_(allocator), preintegratedGf_(allocator), ltcTable_(allocator),
-      subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
-      meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator),
-      simpleSpriteFailedReports_(allocator), terrainGeometry_(allocator),
-      terrainRayGrids_(allocator), lastFrameTerrainDraws_(allocator), distanceFields_(allocator),
-      globalDistanceFields_(allocator), polyte_(allocator), layeredRadiaSurface_(allocator),
-      layeredVisualize_(allocator), polyteViews_(allocator), virtualTextures_(allocator),
-      virtualTextureBindings_(allocator), polyteShadowLists_(allocator),
-      polyteViewLists_(allocator), polyteCardLists_(allocator), rayScenes_(allocator),
-      radiaScenes_(allocator), radiaSurfaces_(allocator), radiaLighting_(allocator),
-      radiaWorldProbes_(allocator), radiaTranslucencyProbes_(allocator),
+      terrainGrassResults_(allocator), surfaceTraceResults_(allocator),
+      targetDrawResults_(allocator), targetDrawOrder_(allocator), editorPickAnswered_(allocator),
+      preintegratedGf_(allocator), ltcTable_(allocator), subsurfaceAtlas_(allocator),
+      scenes_(allocator), pipelines_(allocator), meshStates_(allocator), materials_(allocator),
+      retiringMaterials_(allocator), simpleSpriteFailedReports_(allocator),
+      terrainGeometry_(allocator), terrainRayGrids_(allocator), lastFrameTerrainDraws_(allocator),
+      distanceFields_(allocator), globalDistanceFields_(allocator), polyte_(allocator),
+      layeredRadiaSurface_(allocator), layeredVisualize_(allocator), polyteViews_(allocator),
+      virtualTextures_(allocator), virtualTextureBindings_(allocator),
+      polyteShadowLists_(allocator), polyteViewLists_(allocator), polyteCardLists_(allocator),
+      rayScenes_(allocator), radiaScenes_(allocator), radiaSurfaces_(allocator),
+      radiaLighting_(allocator), radiaWorldProbes_(allocator), radiaTranslucencyProbes_(allocator),
       radiaPlacementCards_(allocator) {
     // VoxelSun 그림자 view는 CPU 그림자 frame이 만든다(36.6e절 BW5e).
     renderer.SetVoxelConeTracingSettings(desc.voxelConeTracing);
@@ -2334,6 +2334,10 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
         block->Release(device);
     }
 
+    for (UniquePtr<ConstantBlock>& block : scene.surfaceTraceViewConstants) {
+        block->Release(device);
+    }
+
     for (UniquePtr<ConstantBlock>& block : scene.targetDrawViewConstants) {
         block->Release(device);
     }
@@ -3343,6 +3347,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
 
     editorPickResults_.Clear();
     DropTerrainGrassResults(retired);
+    DropSurfaceTraceResults(retired);
     distanceFields_.Release(retired);
     globalDistanceFields_.Release(retired);
     polyte_.Release(device, retired);
@@ -5822,6 +5827,23 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             }
         }
 
+        // 광선이 맞은 표면의 물리 재질(Docs/Design/MaterialSystem 21.6절)이다. 메시 입력에만 있다.
+        if (!meshless && meshInput != TerrainVertexInputName.hash &&
+            SurfaceMaterialTraceNeeded(traits)) {
+            auto traceVertex = project_->FindMaterialEntry(
+                found->bundleId, SurfaceMaterialTraceVertexType.hash, meshInput);
+            auto tracePixel = project_->FindMaterialEntry(
+                found->bundleId, SurfaceMaterialTracePixelType.hash, meshInput);
+            if (traceVertex && tracePixel) {
+                if (!OpenMaterialPass(*project_, traceVertex.Value(), *project_, tracePixel.Value(),
+                                      textureCount, target->surfaceTrace)) {
+                    return "surface material trace binding maps could not be built";
+                }
+
+                target->hasSurfaceTrace = true;
+            }
+        }
+
         // 런타임 가상 텍스처의 페이지(Docs/Design/VirtualTexture 6.3절)다. 장치가 픽셀 단계에서
         // 피드백을 적지 못하면 가상 텍스처를 쓰지 않으므로 열지 않는다(VTD14).
         if (!meshless && device.Caps().features.pixelStores &&
@@ -6834,6 +6856,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         terrainGrassResultsFrame_ = renderer_->FrameNumber();
     }
 
+    if (surfaceTraceResultsFrame_ != renderer_->FrameNumber()) {
+        DropSurfaceTraceResults(retired);
+        surfaceTraceResultsFrame_ = renderer_->FrameNumber();
+    }
+
     if (targetDrawResultsFrame_ != renderer_->FrameNumber()) {
         if (!targetDrawResults_.IsEmpty()) {
             Log::Error(LogRenderer,
@@ -7839,6 +7866,28 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             skinDataView.Value(),     terrainDataView.Value(), particleDataView.Value(),
             morphDeltasView,          clothVerticesView,       instanceIndicesView.Value()};
         if (auto added = AddTerrainGrassPasses(terrainDraw, *parameters, grassReads); !added) {
+            return added;
+        }
+    }
+
+    // 광선이 맞은 표면의 물리 재질(Docs/Design/MaterialSystem 21.6절)이다. view가 없어도 그린다.
+    if (!renderer_->SurfaceMaterialTraces().IsEmpty()) {
+        const GraphBufferView traceReads[] = {
+            instanceDataView.Value(), groupViews.groups,       groupViews.custom,
+            skinDataView.Value(),     terrainDataView.Value(), particleDataView.Value(),
+            morphDeltasView,          clothVerticesView,       instanceIndicesView.Value()};
+        SurfaceTraceFrame trace;
+        trace.device = &device;
+        trace.handles = &handles;
+        trace.graph = &graph;
+        trace.cache = &cache;
+        trace.buffers = &buffers;
+        trace.scene = renderScene;
+        trace.gpuScene = gpuScene;
+        trace.imported = &imported;
+        trace.importedTextures = &importedTextures;
+        trace.retired = &retired;
+        if (auto added = AddSurfaceTracePasses(trace, *parameters, traceReads); !added) {
             return added;
         }
     }

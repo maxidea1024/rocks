@@ -188,6 +188,22 @@ TEST(WorldIntegration_SurfaceTraceGoesWithItsMesh) {
     CHECK(trace.result.physicalMaterial == Moss);
 }
 
+// 요청은 실릴 때의 장면 시간을 가져간다(view와 같은 값이다).
+TEST(WorldIntegration_SurfaceTraceCarriesTheSceneTime) {
+    TraceRig trace;
+    REQUIRE(trace.Begin());
+    constexpr double FrameSeconds = 1.0 / 64.0;
+    REQUIRE(trace.rig.world->Tick(FrameSeconds));
+    REQUIRE(trace.rig.world->Tick(FrameSeconds));
+    REQUIRE(trace.Request() != 0);
+    REQUIRE(trace.Send() == 1);
+    const GameClock& clock = trace.rig.world->Clock();
+    CHECK(trace.sent.time > 0.0f);
+    CHECK(trace.sent.time == static_cast<float>(clock.GameTimeSeconds()));
+    CHECK(trace.sent.realTime == static_cast<float>(clock.UnscaledTimeSeconds()));
+    CHECK(trace.sent.deltaTime == static_cast<float>(FrameSeconds));
+}
+
 // 맞지 않은 답, 모든 출력이 0 이하인 답, 이 요청에 없는 번호다.
 TEST(WorldIntegration_SurfaceTraceReadsAnswers) {
     TraceRig trace;

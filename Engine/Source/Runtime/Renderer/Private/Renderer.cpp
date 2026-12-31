@@ -65,7 +65,8 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       distanceFields_(allocator), polyte_(allocator), radia_(allocator), rayScenes_(allocator),
       radiaLighting_(allocator), scenes_(allocator), gpuScenes_(allocator),
       instanceIndices_(allocator), instanceCandidates_(allocator), editorPicks_(allocator),
-      terrainGrassMaps_(allocator), targetDrawRequests_(allocator),
+      terrainGrassMaps_(allocator), surfaceMaterialTraces_(allocator),
+      surfaceTraceDraws_(allocator), targetDrawRequests_(allocator),
       editorPickInstanceIds_(allocator), editorSelectedRows_(allocator), editorPickRows_(allocator),
       listMeshRows_(allocator), loweredViews_(allocator), gpuSceneCapacity_(desc.gpuSceneCapacity),
       gpuSceneGrowthRows_(desc.gpuSceneGrowthRows), maxInstanceIndices_(desc.maxInstanceIndices),
@@ -239,6 +240,34 @@ void RejectUnappliedVolumeLightmaps(const RendererFramePacket& packet) noexcept 
     }
 }
 
+Result<void> Renderer::CopySurfaceMaterialTraces(
+    Span<const RenderSurfaceMaterialTraceRequest> requests) noexcept {
+    usize drawCount = 0;
+    for (const RenderSurfaceMaterialTraceRequest& request : requests) {
+        drawCount += request.draws.Size();
+    }
+
+    // 요청이 이 배열을 가리키므로 먼저 모두 확보한다(자리가 옮겨지지 않는다).
+    if (auto reserved = surfaceTraceDraws_.TryReserve(drawCount); !reserved) {
+        return reserved;
+    }
+
+    if (auto copied = surfaceMaterialTraces_.TryAppend(requests); !copied) {
+        return copied;
+    }
+
+    for (RenderSurfaceMaterialTraceRequest& request : surfaceMaterialTraces_) {
+        const usize first = surfaceTraceDraws_.Size();
+        if (auto copied = surfaceTraceDraws_.TryAppend(request.draws); !copied) {
+            return copied;
+        }
+
+        request.draws = surfaceTraceDraws_.View().Slice(first, request.draws.Size());
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 frameNumber) noexcept {
     // 넘겨받은 스트리밍 소스(SVT·메시 거리장)는 추가를 거쳐 관리자가 갖거나 그 자리에서 놓는다.
     // 추가 전에 실패해 돌아가면 남은 추가의 소스를 놓는다(48.9절 1 수명 — 어느 길에서도 정확히 한
@@ -267,6 +296,8 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     instanceCandidates_.Clear();
     editorPicks_.Clear();
     terrainGrassMaps_.Clear();
+    surfaceMaterialTraces_.Clear();
+    surfaceTraceDraws_.Clear();
     targetDrawRequests_.Clear();
     targetDrawsOldestLive_ = 0;
     editorPickInstanceIds_.Clear();
@@ -317,6 +348,10 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     scene.ApplyVirtualTextureRequests(packet.changes);
 
     if (auto copied = terrainGrassMaps_.TryAppend(packet.terrainGrassMaps); !copied) {
+        return copied;
+    }
+
+    if (auto copied = CopySurfaceMaterialTraces(packet.surfaceMaterialTraces); !copied) {
         return copied;
     }
 

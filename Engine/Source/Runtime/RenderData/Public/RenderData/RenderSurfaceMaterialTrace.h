@@ -15,7 +15,8 @@
 //
 // 사용 예(게임 lane):
 //   const RenderSurfaceTraceDraw draws[] = {{instance, 0}, {instance, 1}};
-//   const RenderSurfaceMaterialTraceRequest wanted{++nextRequest, start, direction, 500.0, draws};
+//   RenderSurfaceMaterialTraceRequest wanted{++nextRequest, start, direction, 500.0, draws};
+//   wanted.time = view.time;
 //   packet.surfaceMaterialTraces = Span<const RenderSurfaceMaterialTraceRequest>(&wanted, 1);
 //   ...
 //   SurfaceMaterialTraceTag tag;
@@ -50,6 +51,11 @@ struct RenderSurfaceMaterialTraceRequest {
     double maxDistance = 0.0;
     // 1–SurfaceMaterialTraceMaxDraws개다. 하나라도 그릴 수 없으면 요청 전체가 실패한다.
     Span<const RenderSurfaceTraceDraw> draws;
+    // 머티리얼이 읽는 장면의 시간이다(초 — ViewDesc와 같다). view가 없는 장면도 그리므로 요청이
+    // 가져온다.
+    float time = 0.0f;
+    float realTime = 0.0f;
+    float deltaTime = 0.0f;
 };
 
 // 통지 tag의 내용이다.
