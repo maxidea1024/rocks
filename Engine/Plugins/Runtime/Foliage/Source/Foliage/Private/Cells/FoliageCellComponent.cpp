@@ -12,6 +12,7 @@
 #include <Foliage/Cells/FoliageVariation.h>
 #include <Foliage/Display/FoliageWorldSubsystem.h>
 #include <Foliage/FoliageAllocator.h>
+#include <Object/CookedLevelData.h>
 #include <World/World.h>
 #if ROCKS_WITH_EDITOR_DATA
 #include <Object/NativeEditData.h>
@@ -24,7 +25,7 @@ FoliageCellComponent::FoliageCellComponent(Allocator& allocator) noexcept
 #if ROCKS_WITH_EDITOR_DATA
       bases_(allocator),
 #endif
-      blocks_(FoliageAllocator()), removed_(FoliageAllocator()) {
+      blocks_(FoliageAllocator()), cookedBlocks_(FoliageAllocator()), removed_(FoliageAllocator()) {
     SetMobility(ComponentMobility::Static);
 }
 
@@ -70,10 +71,34 @@ uint64 FoliageCellComponent::BlockRevision([[maybe_unused]] uint32 block) const 
 #endif
 }
 
+Result<void> FoliageCellComponent::ReadCookedLevelData(CookedLevelDataReader& in) noexcept {
+    cookedBlocks_.Clear();
+    auto read = FoliageCookedCellData::TryRead(in.Bytes(), types_.Size());
+    if (!read) {
+        return Result<void>::Failure(read.Error());
+    }
+
+    cookedBlocks_ = Move(read.Value());
+    return Result<void>::Success();
+}
+
 Result<void>
-FoliageCellComponent::CollectInstances([[maybe_unused]] uint32 block, [[maybe_unused]] IntVec2 cell,
+FoliageCellComponent::CollectInstances(uint32 block, [[maybe_unused]] IntVec2 cell,
                                        Array<FoliagePlacedInstance>& out) const noexcept {
     out.Clear();
+    if (block < cookedBlocks_.Size()) {
+        const Array<FoliageCookedInstance>& cooked = cookedBlocks_[block].instances;
+        if (auto reserved = out.TryReserve(cooked.Size()); !reserved) {
+            return reserved;
+        }
+
+        for (const FoliageCookedInstance& instance : cooked) {
+            (void)out.TryPushBack(instance.ToPlaced());
+        }
+
+        return Result<void>::Success();
+    }
+
 #if ROCKS_WITH_EDITOR_DATA
     if (block >= blocks_.Size() || block >= types_.Size()) {
         return Result<void>::Success();

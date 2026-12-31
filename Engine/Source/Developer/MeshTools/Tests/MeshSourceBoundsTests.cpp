@@ -11,6 +11,7 @@
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <MeshTools/MeshTypeHooks.h>
 #include <MeshTools/StaticMeshBuilder.h>
+#include <MeshTools/StaticMeshSourceBounds.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/ObjectRegistryOptions.h>
@@ -176,6 +177,33 @@ TEST(MeshSourceBounds_StaticMesh) {
     read = scene.Read<StaticMesh>(scene.allocator, mesh, box);
     REQUIRE(read && read.Value());
     CHECK(SameBox(box, Vec3d(-4.0, -QuadSize - 5.0, -6.0), Vec3d(2.0 * QuadSize + 1.0, 2.0, 3.0)));
+}
+
+// 다른 에셋의 확장이 부르는 함수는 정적 메시의 확장과 같은 상자를 주고, 정적 메시가 아니면
+// 실패한다.
+TEST(MeshSourceBounds_ReadForOtherAssets) {
+    SourceBoundsScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle mesh = scene.Make<StaticMesh>("Static");
+    const ObjectHandle skinned = scene.Make<SkeletalMesh>("Skinned");
+    REQUIRE(!mesh.IsNull() && !skinned.IsNull());
+    const auto read = [&scene](ObjectHandle object, Box<double>& box) noexcept {
+        return ReadStaticMeshSourceBounds(scene.allocator, *scene.registry, scene.Access(), object,
+                                          box);
+    };
+    Box<double> box;
+    auto empty = read(mesh, box);
+    CHECK(empty && !empty.Value());
+    REQUIRE(scene.Edit<StaticMesh>(mesh, [&](StaticMesh& value) noexcept {
+        StaticMeshSourceLod lod(scene.allocator);
+        lod.hasSource = true;
+        value.positiveBoundsExtension = Vec3d(1.0, 2.0, 3.0);
+        return scene.StoreQuad(1.0f, lod.source) && value.sourceLods.TryPushBack(Move(lod)).IsOk();
+    }));
+    auto found = read(mesh, box);
+    REQUIRE(found && found.Value());
+    CHECK(SameBox(box, Vec3d(0.0, 0.0, 0.0), Vec3d(QuadSize + 1.0, QuadSize + 2.0, 3.0)));
+    CHECK(!read(skinned, box) && !read(ObjectHandle{}, box));
 }
 
 // 교환으로 구운 LOD는 구운 원본을 쓰고 빌드 크기를 다시 곱하지 않는다(쿠킹과 같다).

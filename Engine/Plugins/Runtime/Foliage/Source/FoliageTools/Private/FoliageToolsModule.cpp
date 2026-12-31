@@ -1,13 +1,19 @@
 // FoliageTools 모듈의 진입점과 쿠킹 처리기 등록(Docs/Design/Foliage 8.2절).
+#include "Cook/FoliageTypeHooks.h"
+
 #include <AssetCooker/CookProcessor.h>
+#include <AssetDatabase/AssetTypeHookSetRegistry.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Module/ModuleEntry.h>
+#include <Foliage/Cells/FoliageCellComponent.generated.h>
 #include <Foliage/FoliageType.generated.h>
 #include <Foliage/FoliageType.h>
+#include <FoliageTools/Cook/FoliageCellDataCooker.h>
 #include <FoliageTools/Cook/FoliageTypeCook.h>
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleStartContext.h>
 #include <ProductCookProcessors/PluginCookProcessors.h>
+#include <ProductCookProcessors/ProductCookProcessors.h>
 
 namespace rocks {
 
@@ -18,12 +24,20 @@ constexpr StringView FoliageToolsSetName = "FoliageTools";
 // 쿠킹 하나가 갖는 식생의 처리기다.
 class FoliageCookProcessors final : public PluginCookProcessorSet {
 public:
-    Result<void> Register(ProductCookProcessors&, CookProcessorTable& table) noexcept override {
+    Result<void> Register(ProductCookProcessors& product,
+                          CookProcessorTable& table) noexcept override {
+        if (auto added = product.level.AddComponentDataCooker(
+                GeneratedType<FoliageCellComponent>::Id(), cells_);
+            !added) {
+            return added;
+        }
+
         return table.Register(GeneratedType<FoliageType>::Id(), types_);
     }
 
 private:
     FoliageTypeCookProcessor types_;
+    FoliageCellDataCooker cells_;
 };
 
 Result<UniquePtr<PluginCookProcessorSet>> MakeFoliageCookProcessors(void*,
@@ -40,21 +54,35 @@ Result<UniquePtr<PluginCookProcessorSet>> MakeFoliageCookProcessors(void*,
 class FoliageToolsModule final : public ModuleImplementation {
 public:
     Result<void> Startup(ModuleStartContext& context) noexcept override {
-        // ProductCookProcessors 모듈이 먼저 시작해 목록을 올렸다.
+        // AssetDatabase와 ProductCookProcessors 모듈이 먼저 시작해 목록을 올렸다.
+        hooks_ = context.Services().Find<AssetTypeHookSetRegistry>();
         processors_ = context.Services().Find<PluginCookProcessorRegistry>();
-        if (processors_ == nullptr) {
+        if (hooks_ == nullptr || processors_ == nullptr) {
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
-        return processors_->Add(FoliageToolsSetName, &MakeFoliageCookProcessors, nullptr);
+        if (auto added = hooks_->Add(FoliageToolsSetName, &RegisterFoliageTypeHooks, nullptr);
+            !added) {
+            return added;
+        }
+
+        auto added = processors_->Add(FoliageToolsSetName, &MakeFoliageCookProcessors, nullptr);
+        if (!added) {
+            (void)hooks_->Remove(FoliageToolsSetName);
+        }
+
+        return added;
     }
 
     void Shutdown() noexcept override {
         (void)processors_->Remove(FoliageToolsSetName);
         processors_ = nullptr;
+        (void)hooks_->Remove(FoliageToolsSetName);
+        hooks_ = nullptr;
     }
 
 private:
+    AssetTypeHookSetRegistry* hooks_ = nullptr;
     PluginCookProcessorRegistry* processors_ = nullptr;
 };
 

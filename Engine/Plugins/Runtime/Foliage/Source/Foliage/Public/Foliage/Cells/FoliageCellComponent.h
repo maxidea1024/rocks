@@ -6,6 +6,7 @@
 #include <Core/Math/IntVector.h>
 #include <Core/Result.h>
 #include <Foliage/Cells/FoliageBaseRef.h>
+#include <Foliage/Cells/FoliageCookedCellData.h>
 #include <Foliage/Cells/FoliageEditBlock.h>
 #include <Foliage/Cells/FoliagePlacedInstance.h>
 #include <Foliage/Cells/FoliageRemovedInstances.h>
@@ -16,6 +17,7 @@
 
 namespace rocks {
 
+class CookedLevelDataReader;
 class NativeEditDataReader;
 class NativeEditDataWriter;
 
@@ -48,6 +50,11 @@ public:
         return types_.View();
     }
 
+    // 쿠킹한 레벨이 인스턴스를 넣는 hook이다(<Object/CookedLevelData.h>. 레벨 로드가 등록 전에
+    // 부른다). 쿠커(FoliageCellDataCooker)가 쓴 FoliageCookedCellData byte를 읽는다. 직접 부르지
+    // 않는다. 인스턴스가 없는 칸에는 불리지 않는다. 오류(묶음을 비운다): TryRead의 오류.
+    Result<void> ReadCookedLevelData(CookedLevelDataReader& in) noexcept;
+
     // 묶음이 바뀔 때마다 커지는 수다. 보이는 쪽이 견주어 바뀐 묶음만 다시 만든다. 표 밖이면 0이다.
     uint64 BlockRevision(uint32 block) const noexcept;
 
@@ -60,6 +67,12 @@ public:
     // 게임이 없앤 식생의 묶음 안 번호다(FoliageWorldSubsystem::RemoveInstance). 작은 것부터다.
     // 편집 데이터를 바꾸면 그 묶음의 것은 잊는다.
     Span<const uint32> RemovedInstances(uint32 block) const noexcept;
+
+    // 크기는 놓은 식생을 모두 담은 상자다. 메시의 크기는 source가 식생 타입의 에셋으로 답할 때만
+    // 든다. 이 컴포넌트는 메시를 읽지 않으므로 그 밖에는 식생의 자리만 담는다.
+    ComponentBounds CalcBounds(const Transform& world) const noexcept override;
+    bool TryBoundsFromAssets(const Transform& world, ComponentAssetBoundsSource& source,
+                             ComponentBounds& bounds) const noexcept override;
 
 #if ROCKS_WITH_EDITOR_DATA
     // 이 칸의 식생이 놓인 바닥이다. FoliageInstance::base가 이 번호다.
@@ -127,9 +140,17 @@ protected:
     // FoliageWorldSubsystem에 알린다. 묶음이 타입보다 많으면 InvalidArgument와 Error 로그다.
     Result<void> OnRegister() noexcept override;
     void OnUnregister() noexcept override;
+    bool TryLocalBounds(ComponentBounds& local) const noexcept override;
+    bool TryLocalBoundsFromAssets(ComponentAssetBoundsSource& source,
+                                  ComponentBounds& local) const noexcept override;
 
 private:
     friend class FoliageWorldSubsystem;
+
+    // 묶음의 식생마다 mesh(없으면 점)를 옮긴 상자를 local에 합친다. hasBounds는 local에 이미 값이
+    // 있는지이고 더하면 참이 된다.
+    void AddBlockBounds(uint32 block, const ComponentBounds* mesh, ComponentBounds& local,
+                        bool& hasBounds) const noexcept;
 
     // 없앤 식생 하나를 더 적을 자리를 잡는다. 다음 AddRemovedInstance는 실패하지 않는다. 오류: 할당
     // 실패.
@@ -154,6 +175,8 @@ private:
 #endif
 
     ROCKS_NATIVE() Array<FoliageEditBlock> blocks_;
+    // 쿠킹한 레벨에서 읽은 묶음이다. 쿠킹하지 않은 칸은 비어 있다.
+    ROCKS_NATIVE() Array<FoliageCookedBlock> cookedBlocks_;
     ROCKS_NATIVE() uint64 revision_ = 0;
     ROCKS_NATIVE() Array<FoliageRemovedInstances> removed_;
 };

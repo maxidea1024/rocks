@@ -29,7 +29,6 @@ namespace rocks {
 namespace {
 
 constexpr LogCategory LogSplineMeshCook{"SplineMeshCook"};
-constexpr StringView SplineNoCollisionProfile = "NoCollision";
 
 // 진단이 가리키는 쿠킹하는 레벨이다.
 AssetId CookedSplineLevel(const CookContext& context) noexcept {
@@ -87,18 +86,11 @@ Result<SplineMeshCurve> ReadSplineCurve(const LevelComponentCookInput& input,
                  : Result<SplineMeshCurve>::Failure(found.Error());
 }
 
-// 쿠킹이 확실히 아는 꺼진 충돌이다. 프로젝트가 정한 다른 profile은 켜진 것으로 본다.
-bool IsSplineCollisionOff(StringView profile, CollisionEnabled enabled) noexcept {
-    return EqualsIgnoringAsciiCase(profile, SplineNoCollisionProfile) ||
-           (EqualsIgnoringAsciiCase(profile, CustomCollisionProfileName) &&
-            enabled == CollisionEnabled::NoCollision);
-}
-
 // 메시를 읽지 않고도 행이 없음을 아는지다.
 bool SkipsSplineCollision(const SplineComponentValues& values) noexcept {
     return values.mesh.IsNull() || values.hasObjectPath || values.neverNeedsCookedData ||
            (!values.alwaysCreatesPhysics && !values.usesMeshCollision &&
-            IsSplineCollisionOff(values.profile.View(), values.enabled));
+            IsCollisionSurelyOff(values.profile.View(), values.enabled));
 }
 
 // 에셋 하나의 지문을 쓴다. 색인에 없으면 그 사실을 쓴다(나중에 생기면 키가 바뀐다).
@@ -380,7 +372,7 @@ Result<void> SplineMeshCollisionCooker::CookComponent(CookContext& context,
     const SplineMeshCollisionSource& source = *found.Value();
     const BodyCollisionDefaults& meshCollision = source.build.defaultCollision;
     if (values.usesMeshCollision && !values.alwaysCreatesPhysics &&
-        IsSplineCollisionOff(EffectiveProfileName(meshCollision), meshCollision.collisionEnabled)) {
+        IsCollisionSurelyOff(EffectiveProfileName(meshCollision), meshCollision.collisionEnabled)) {
         return Result<void>::Success();
     }
 
