@@ -185,6 +185,7 @@
 | 액터나 하위 객체의 삭제를 실행 취소해도 가끔 되살아나지 않거나, 지운 객체가 파일에 남는다 | 8.24 |
 | 에셋을 임포트하거나 복제하거나 새로 만들면 열려 있던 모든 창의 실행 취소 기록이 사라진다 | 8.25 |
 | 재임포트를 실행 취소한 뒤 레벨을 저장했더니 레벨이 없는 에셋을 가리킨다 | 8.26 |
+| 이모지가 어느 크기부터 더 커지지 않는다. 글자 사이만 벌어진다 | 8.27 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
 
@@ -1346,6 +1347,14 @@
 - **확인한 방법:** 리뷰가 찾았고 코드를 읽어 확인했다. 시험 `EditorAssetReimportOpen_KeepsUsedNewOutputs`와 `_KeepsOutputsUsedByFiles`, `_OutputsUsingEachOther`, `_EditedNewOutput`, `_UsedOutputImportedAgain`을 더했다. 이 시험들은 아직 실행하지 않았다.
 - **고침:** 되돌린 새 출력을 `EditorPackageInfo::withdrawn`으로 기억한다. 저장할 것인지는 `SyncReferences`가 지금 참조로 다시 정한다. 저장된 파일이 가리키면 계속 저장할 것이다. 저장할 것을 모으는 새 코드는 `dirty`를 읽기 전에 `SyncReferences`를 부른다.
 - **스펙:** [AssetSystem 7.1절 32의 3.2](../Design/AssetSystem/07.32-FirstImport.ko.md)
+
+### 8.27 이모지가 어느 크기부터 더 커지지 않는다
+
+- **증상:** 글꼴 크기를 키우면 이모지의 간격은 벌어지는데 그림은 약 109화소에서 멈춘다. 정해진 크기의 비트맵(strike)만 가진 글꼴이 모두 그렇다.
+- **원인:** strike보다 큰 글자는 atlas에 원래 크기로 넣고 `bitmapRenderScale`만큼 키워 그리기로 되어 있다. `FontText`가 글자를 놓을 때 그 값을 쓰지 않았다. 간격은 셰이핑이 맞게 키우므로 그림만 작았다.
+- **확인한 방법:** 코드를 읽어 찾았다. 시험 `UiWindowHost_FontTextEnlargesBitmapStrikes`를 더했다. 이 시험은 아직 실행하지 않았다.
+- **고침:** `PlaceFontBitmap`이 그릴 크기와 bearing에 그 배율을 곱한다. 셰이핑과 배율을 바꿔 다시 놓는 길이 모두 이것을 쓴다.
+- **스펙:** [Font 6장](../Design/Font/06-TextLayoutCore.ko.md)
 
 ## 3. 항목을 더하는 방법
 
