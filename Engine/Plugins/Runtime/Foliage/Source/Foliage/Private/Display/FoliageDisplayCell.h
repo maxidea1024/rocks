@@ -69,10 +69,16 @@ struct FoliageDisplayBlock {
     uint64 revision = 0;
     Array<FoliageDisplayPart> parts{FoliageAllocator()};
 
-    // foliage.density_scale을 따르는지다. 충돌이 있으면 서버와 클라이언트가 달라지므로 따르지
-    // 않는다.
+    // 충돌이나 길찾기로 게임의 결과를 바꾸는지다.
+    bool AffectsPlay() const noexcept {
+        return hasCollision || (values && values->IsAlwaysNavigable());
+    }
+
+    // foliage.density_scale을 따르는지다. 게임의 결과를 바꾸는 식생은 서버와 클라이언트가
+    // 달라지므로 따르지 않는다.
     bool ScalesDensity() const noexcept {
-        return state == FoliageDisplayState::Ready && values->enableDensityScaling && !hasCollision;
+        return state == FoliageDisplayState::Ready && values->enableDensityScaling &&
+               !AffectsPlay();
     }
 };
 

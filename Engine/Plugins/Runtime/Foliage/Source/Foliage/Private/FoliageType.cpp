@@ -19,6 +19,8 @@ bool AreFoliageEnumsKnown(const FoliageType& type) noexcept {
     return static_cast<uint8>(type.mobility) <= static_cast<uint8>(ComponentMobility::Movable) &&
            static_cast<uint8>(type.customDepthStencilWriteMask) <=
                static_cast<uint8>(RendererStencilMask::Mask128) &&
+           static_cast<uint8>(type.navigationGeometryExport) <=
+               static_cast<uint8>(NavigationGeometryExport::Never) &&
            static_cast<uint8>(type.virtualTextureMainPass) <=
                static_cast<uint8>(VirtualTextureMainPass::Always);
 }

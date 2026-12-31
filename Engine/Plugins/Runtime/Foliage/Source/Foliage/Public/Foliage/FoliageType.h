@@ -16,6 +16,7 @@
 #include <Object/SoftObjectRef.h>
 #include <Terrain/Layers/TerrainLayerInfo.h>
 #include <World/Lights/LightingChannels.h>
+#include <World/Primitives/NavigationGeometryExport.h>
 #include <World/Primitives/PrimitiveTypes.h>
 #include <World/SceneComponent.h>
 
@@ -144,7 +145,7 @@ public:
                           "main pass.")
     VirtualTextureMainPass virtualTextureMainPass = VirtualTextureMainPass::FromVirtualTexture;
 
-    // 충돌이 켜진 종류는 밀도 배율을 따르지 않는다(8.7절).
+    // 충돌이 켜졌거나 navigationGeometryExport가 Always인 종류는 밀도 배율을 따르지 않는다(8.7절).
     ROCKS_PROPERTY(Edit, Category = "Instance Settings|Collision",
                    DisplayName = "Collision Presets",
                    Help = "Collision profile of the instances. Foliage has no collision unless a "
@@ -152,11 +153,18 @@ public:
     String collisionProfileName;
     ROCKS_PROPERTY(Edit, Category = "Instance Settings|Collision", FlattenStruct)
     BodySettings bodySettings;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Instance Settings|Collision",
+                   DisplayName = "Navigable Geometry",
+                   Help = "When the instances are part of the navigation mesh. Always also adds "
+                          "foliage without collision, so that paths go around it.")
+    rocks::NavigationGeometryExport navigationGeometryExport =
+        rocks::NavigationGeometryExport::WhenCollidable;
 
     ROCKS_PROPERTY(Edit, Category = "Scalability",
-                   Help = "Whether foliage.density_scale removes some of the instances. Use it for "
-                          "small foliage that does not matter to the game. Foliage with collision "
-                          "is never removed.")
+                   Help =
+                       "Whether foliage.density_scale removes some of the instances. Use it for "
+                       "small foliage that does not matter to the game. Foliage with collision or "
+                       "with Navigable Geometry set to Always is never removed.")
     bool enableDensityScaling = false;
     ROCKS_PROPERTY(Edit, Category = "Scalability",
                    Help = "Whether foliage.cull_distance_scale changes the cull distances.")

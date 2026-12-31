@@ -283,6 +283,36 @@ TEST(Foliage_DisplayForgetsCellRemovedBeforeItsTypeIsReady) {
     CHECK(garden.logs.Warnings() == 0 && garden.logs.Errors() == 0);
 }
 
+// 기본은 충돌이 있는 식생만 길찾기에 든다. Always는 충돌 없이도 들고 Never는 충돌이 있어도 빠진다.
+TEST(Foliage_DisplayNavigableGeometry) {
+    constexpr uint64 GhostType = 0x7f2b;
+    PlantAssets plants(0x464f4c37ull);
+    REQUIRE(plants.AddType(GrassType, FillGrass) && plants.AddType(TreeType, FillTree));
+    REQUIRE(plants.AddType(BushType, [](FoliageTypeStaticMesh& type) noexcept {
+        type.navigationGeometryExport = NavigationGeometryExport::Always;
+    }) && plants.AddType(GhostType, [](FoliageTypeStaticMesh& type) noexcept {
+        FillTree(type);
+        type.navigationGeometryExport = NavigationGeometryExport::Never;
+    }) && plants.cooked.Publish());
+    FoliageWorldRig rig(plants, WorldKind::Game);
+    REQUIRE(rig.isReady);
+    const ObjectHandle cell = rig.AddCell(IntVec2(0, 0));
+    struct Expected {
+        uint64 type;
+        bool isRelevant;
+    };
+
+    for (const Expected& entry : {Expected{GrassType, false}, Expected{TreeType, true},
+                                  Expected{BushType, true}, Expected{GhostType, false}}) {
+        const uint32 block = rig.AddPlants(cell, entry.type, 2);
+        REQUIRE(rig.Settle());
+        rig.Look(rig.Part(cell, block),
+                 [&](const FoliageInstancedStaticMeshComponent& value) noexcept {
+                     CHECK(value.IsNavigationRelevant() == entry.isRelevant);
+                 });
+    }
+}
+
 TEST(Foliage_DisplayFollowsResavedType) {
     PlantAssets resaved(0x464f4c32ull);
     REQUIRE(resaved.AddType(GrassType, [](FoliageTypeStaticMesh& type) noexcept {

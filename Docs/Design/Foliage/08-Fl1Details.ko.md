@@ -14,7 +14,7 @@
 | FL1b | `FoliageCellActor`, `FoliageCellComponent`, 편집 자료와 그 저장 형식. 엔진: native 편집 데이터가 있는 액터를 prefab에 넣지 못하게 함 |
 | FL1c | `FoliageWorldSubsystem`이 자료를 인스턴스 컴포넌트로 보임, 배율. 엔진: 인스턴스마다의 난수를 넘기는 길 |
 | FL1d | 쿠킹, 게임에서 읽기, 스트리밍 셀의 크기. 엔진: `AssetBoundsHook`의 위임 |
-| FL1e | 충돌이 있는 식생의 내비게이션. 엔진 몫(인스턴스 메시를 navmesh에 넣기)은 Navigation 세션의 NV13이다 |
+| FL1e | 식생의 내비게이션(8.6절). 엔진 몫(인스턴스 메시를 navmesh에 넣기)은 Navigation 세션의 NV13이다 |
 
 - `FoliageEditor` 모듈과 나머지 두 플러그인은 그 단계(FL3, FL7, FL13)에서 만든다. 빈 모듈을 먼저 두지 않는다.
 - 새 에셋 메뉴와 썸네일은 FL3이다. 메뉴를 더하는 자리는 `AssetKindRegistry::RegisterCreation`이다.
@@ -48,6 +48,7 @@
 | `lightingChannels`, `renderCustomDepth`, `customDepthStencilWriteMask`, `customDepthStencilValue`, `translucencySortPriority` | 컴포넌트의 기본값 | 컴포넌트 |
 | `virtualTextures`, `virtualTextureCullMips`, `virtualTextureMainPass` | 없음, 0, FromVirtualTexture(UE Exclusive) | 컴포넌트 |
 | `collisionProfileName`, `bodySettings`(`BodySettings`) | "NoCollision", 기본값 | 컴포넌트. UE `BodyInstance`처럼 통째로 옮긴다 |
+| `navigationGeometryExport`(`NavigationGeometryExport`) | WhenCollidable | 컴포넌트. UE `CustomNavigableGeometry`. 8.6절 |
 | `enableDensityScaling`, `enableCullDistanceScaling`, `enableDiscardOnLoad` | 끔 | 8.7절 |
 | `mesh`(`ObjectRef<StaticMesh>`), `overrideMaterials`(`Array<ObjectRef<MaterialBase>>`) | 없음 | 컴포넌트(`FoliageTypeStaticMesh`) |
 
@@ -65,7 +66,6 @@ UE에 있으나 지금 넣지 않는 것:
 | `castStaticShadow`, `affectIndirectLightingWhileHidden`, 라이트맵 해상도와 종류 | 굽기가 식생을 읽을 때 더한다(8.9절). 라이트맵 해상도와 종류는 Ignis의 IG10 뒤다 |
 | `useAsOccluder`, `polytePixelProgrammableDistance`, 광선 추적의 WPO | 컴포넌트에 값은 있지만 렌더러가 읽지 않는다 |
 | `ShadowCacheInvalidationBehavior` | 대응하는 컴포넌트 값이 없다. 가상 그림자 맵(FLD18과 같은 때)에서 정한다 |
-| `CustomNavigableGeometry` | FL1e에서 `navigationGeometryExport`로 더한다 |
 | `ComponentClass`, 클래스로 만든 타입, 인스턴스가 피해를 받는 이벤트 | 스크립트로 식생을 다루는 단계가 없다. 필요할 때 단계로 더한다 |
 | `NaniteOverrideMaterials` | UE에서도 읽는 코드가 없다 |
 
@@ -155,12 +155,12 @@ UE에 있으나 지금 넣지 않는 것:
 
 ## 8.6 내비게이션
 
-지금 navmesh는 인스턴스 메시를 컴포넌트마다 한 번만 읽는다(`NavGeometryExport.cpp`). 충돌이 있는 나무가 모두 빠지고 컴포넌트 원점에 메시 하나가 들어간다. 식생만의 문제가 아니므로 엔진을 고친다. Navigation 세션이 NV13으로 맡고, 식생은 그 뒤에 켠다(FL1e).
+인스턴스 메시를 navmesh에 넣는 일은 식생만의 문제가 아니므로 엔진이 한다([내비게이션 13장](../Navigation/13-InstancedMeshes.ko.md), NV13). 식생은 타입의 값을 컴포넌트에 옮기기만 한다(FL1e).
 
-- NV13의 스펙은 확정됐다(2026-12-31, 내비게이션 문서의 13장 `13-InstancedMeshes`). 타일을 만들 때 타일과 겹치는 인스턴스의 변환만 물어, 메시 형상 하나를 되풀이한다.
 - 등록된 컴포넌트에 `SetInstances`로 새 묶음을 넣으면 같은 번호끼리 견줘 변환이 달라진 자리의 타일만 다시 만든다. 그래서 편집 자료가 바뀐 묶음을 다시 만들 때 인스턴스의 순서를 지킨다(식생 번호 순, 8.4절). 하나를 지우면 뒤가 모두 당겨지므로, 지우기에는 인스턴스 하나를 지우는 함수를 쓴다.
-- 들어가는 조건은 UE와 같다. 질의 충돌이 켜졌고 Pawn이나 Vehicle을 막아야 한다. 타입의 `navigationGeometryExport`(`WhenCollidable` 기본, `Always`, `Never`. UE `CustomNavigableGeometry`)로 바꾼다. 이 값은 NV13이 더하는 `PrimitiveComponent::SetNavigationGeometryExport`에 그대로 옮긴다.
-- FL1e가 끝나기 전에는 식생 컴포넌트에 `SetCanEverAffectNavigation(false)`를 건다. 원점의 엉뚱한 메시가 길을 막지 않게 하기 위해서다.
+- 들어가는 조건은 UE와 같다. 질의 충돌이 켜졌고 Pawn이나 Vehicle을 막아야 한다. 타입의 `navigationGeometryExport`(`WhenCollidable` 기본, `Always`, `Never`. UE `CustomNavigableGeometry`)로 바꾼다. 이 값을 `PrimitiveComponent::SetNavigationGeometryExport`에 그대로 옮긴다.
+- `Always`인 식생은 충돌이 없어도 게임의 결과(길)를 바꾼다. 그래서 충돌이 있는 식생과 같이 다룬다: 밀도 배율을 따르지 않고, 게임에서 한도 없이 바로 만들고, 전용 서버의 쿠킹에 남긴다. UE는 이런 식생도 줄이고, 편집기에서 지은 navmesh에는 그대로 둔다.
+- 알려진 한계: 갱신 방식이 `DynamicModifiersOnly`인 게임에서, navmesh가 형상을 고정한 뒤에 스트리밍으로 온 칸의 식생은 다시 짓는 tile에서 빠진다. 식생의 컴포넌트는 레벨을 편입한 다음 Tick에 생기는데, 고정에 더하는 것은 편입하는 동안 등록된 형상뿐이기 때문이다(내비게이션 5.5절). 저장한 tile에는 식생이 들어 있으므로 modifier가 바뀌지 않는 곳은 맞다. Navigation 세션에 알렸다.
 
 ## 8.7 배율
 
@@ -182,7 +182,7 @@ UE와 다른 점:
 
 | UE | Rocks | 까닭 |
 |---|---|---|
-| 충돌이 있는 타입도 줄인다. 줄인 나무의 충돌은 보이지 않게 남고, 배율이 0이면 충돌도 없어진다 | 충돌이 있는 타입은 줄이지 않는다. 쿠킹이 Warning을 남긴다 | 서버와 클라이언트의 충돌이 품질 설정에 따라 달라지면 안 된다 |
+| 충돌이 있거나 길찾기에 늘 드는 타입도 줄인다. 줄인 나무의 충돌은 보이지 않게 남고, 배율이 0이면 충돌도 없어진다 | 그런 타입은 줄이지 않는다 | 서버와 클라이언트의 충돌이 품질 설정에 따라 달라지면 안 된다 |
 | 남길 인스턴스를 배열 순서대로 뽑은 난수로 고른다 | 인스턴스마다의 순위로 고른다 | 하나를 지워도 다른 나무가 나타나거나 사라지지 않는다 |
 | 편집 World는 값을 바꿀 때만 줄이고, 레벨을 열 때는 줄이지 않는다 | 열 때도 같다 | 같은 설정이 같은 화면을 준다 |
 | 거리 배율이 0이면 끝 거리도 0이 되어 "자르지 않음"이 된다 | 0이 아니던 거리는 1보다 작아지지 않는다 | 분명한 결함이다 |
@@ -193,7 +193,7 @@ UE와 다른 점:
 `FoliageCellDataCooker`가 `FoliageCellComponent`의 행을 쿠킹한다.
 
 1. 편집 자료를 푼다.
-2. 묶음마다 정한다. 타입이 프로젝트의 색인에 없거나 식생 타입이 아니면 비운다. 그래픽이 없는 프로필(전용 서버)에서 충돌이 없는 타입은 비운다. 비운 묶음도 자리는 남긴다. `types_`와 번호를 맞추기 위해서다.
+2. 묶음마다 정한다. 타입이 프로젝트의 색인에 없거나 식생 타입이 아니면 비운다. 그래픽이 없는 프로필(전용 서버)에서 충돌이 없는 타입은 비운다. `navigationGeometryExport`가 `Always`면 남긴다. 비운 묶음도 자리는 남긴다. `types_`와 번호를 맞추기 위해서다.
    - 타입 에셋은 서버 프로필에서만 연다. 그래픽이 있는 프로필은 타입의 값을 보지 않는다. 서버 프로필에서 색인에 있는 타입을 열지 못하면 쿠킹 오류다.
    - "충돌이 없다"는 프로젝트의 충돌 profile 표 없이 알 수 있는 것만이다(`IsCollisionSurelyOff`): 이름이 `NoCollision`이거나, `Custom`인데 값이 꺼져 있다. 다른 이름은 표가 정하므로 남긴다.
    - 빠진 타입은 `ReportCooked`가 타입마다 Warning과 쿠킹 진단(`MissingDependency`)으로 알린다. 행 너겟이 적중해 쿠킹하지 않을 때도 알린다. 심은 것이 없는 타입은 알리지 않는다.

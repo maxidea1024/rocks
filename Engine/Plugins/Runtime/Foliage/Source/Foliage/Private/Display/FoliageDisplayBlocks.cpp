@@ -81,8 +81,8 @@ void FoliageWorldSubsystem::State::Tick() noexcept {
                 continue;
             }
 
-            // 캐릭터가 아직 없는 나무를 지나가지 않게 충돌은 기다리지 않는다.
-            const bool isImmediate = IsGameWorld() && block.hasCollision;
+            // 캐릭터가 아직 없는 나무를 지나가지 않게 게임의 결과를 바꾸는 식생은 기다리지 않는다.
+            const bool isImmediate = IsGameWorld() && block.AffectsPlay();
             if (!isImmediate && placed >= budget) {
                 hasPending = true;
                 continue;

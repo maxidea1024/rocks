@@ -126,10 +126,11 @@ Result<bool> PlacesFoliageActors(CookContext& context, const LevelComponentCookI
         context, type, [](const FoliageTypeActor& value) noexcept { return value.PlacesActors(); });
 }
 
-// 타입의 충돌이 확실히 꺼져 있는지다.
-Result<bool> IsFoliageCollisionOff(CookContext& context, const AssetId& type) noexcept {
+// 전용 서버에 필요 없는 타입인지다. 충돌이 확실히 꺼져 있고 길찾기에도 늘 들지는 않는다.
+Result<bool> IsUnusedByServer(CookContext& context, const AssetId& type) noexcept {
     return AskFoliageType<FoliageType>(context, type, [](const FoliageType& value) noexcept {
-        return IsCollisionSurelyOff(value.collisionProfileName.View(),
+        return value.navigationGeometryExport != NavigationGeometryExport::Always &&
+               IsCollisionSurelyOff(value.collisionProfileName.View(),
                                     value.bodySettings.collisionEnabled);
     });
 }
@@ -257,12 +258,12 @@ Result<void> CookFoliageCell(CookContext& context, const LevelComponentCookInput
         }
 
         if (isServer) {
-            auto off = IsFoliageCollisionOff(context, type);
-            if (!off) {
-                return Result<void>::Failure(off.Error());
+            auto unused = IsUnusedByServer(context, type);
+            if (!unused) {
+                return Result<void>::Failure(unused.Error());
             }
 
-            if (off.Value()) {
+            if (unused.Value()) {
                 continue;
             }
         }

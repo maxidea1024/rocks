@@ -11,6 +11,7 @@
 #include <Foliage/FoliageAllocator.h>
 #include <Object/SoftObjectRef.h>
 #include <World/Lights/LightingChannels.h>
+#include <World/Primitives/NavigationGeometryExport.h>
 #include <World/Primitives/PrimitiveTypes.h>
 #include <World/SceneComponent.h>
 
@@ -67,6 +68,12 @@ struct FoliageTypeValues final : ComponentAssetShared {
     // 값을 본다(컴포넌트의 규칙과 같다).
     bool HasCollision(const World& world) const noexcept;
 
+    // 충돌이 없어도 길찾기가 돌아가는지다. 충돌처럼 게임의 결과를 바꾸므로 기다리거나 줄이지
+    // 않는다.
+    bool IsAlwaysNavigable() const noexcept {
+        return navigationGeometryExport == NavigationGeometryExport::Always;
+    }
+
     // foliage.cull_distance_scale을 곱한 거리다(cm). 0(자르지 않음)이 아니던 거리는 0이 되지
     // 않는다.
     int32 ScaledStartCullDistance(float scale) const noexcept;
@@ -110,6 +117,7 @@ struct FoliageTypeValues final : ComponentAssetShared {
     VirtualTextureMainPass virtualTextureMainPass = VirtualTextureMainPass::FromVirtualTexture;
     String collisionProfileName{FoliageAllocator()};
     BodySettings bodySettings{FoliageAllocator()};
+    NavigationGeometryExport navigationGeometryExport = NavigationGeometryExport::WhenCollidable;
     bool enableDensityScaling = false;
     bool enableCullDistanceScaling = false;
     bool enableDiscardOnLoad = false;

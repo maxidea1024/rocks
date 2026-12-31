@@ -106,6 +106,7 @@ bool FillValues(Allocator& allocator, FoliageTypeStaticMesh& type) noexcept {
     type.virtualTextureCullMips = 2;
     type.virtualTextureMainPass = VirtualTextureMainPass::Always;
     type.bodySettings.notifyRigidBodyCollision = true;
+    type.navigationGeometryExport = NavigationGeometryExport::Always;
     type.enableDensityScaling = true;
     type.enableCullDistanceScaling = true;
     type.enableDiscardOnLoad = true;
@@ -152,6 +153,7 @@ void CheckRoundTrip(PackageKind kind) noexcept {
     CHECK(loaded->virtualTextures[0].asset == asset_test::FixedId(FoliageVirtualTextureId));
     CHECK(loaded->collisionProfileName.View() == "BlockAll");
     CHECK(loaded->bodySettings.notifyRigidBodyCollision);
+    CHECK(loaded->navigationGeometryExport == NavigationGeometryExport::Always);
     CHECK(loaded->bodySettings.physMaterialOverride.asset ==
           asset_test::FixedId(FoliagePhysicalMaterialId));
     CHECK(loaded->enableDensityScaling && loaded->enableCullDistanceScaling);
@@ -192,6 +194,7 @@ TEST(Foliage_TypeDefaultsMatchUe) {
     CHECK(type.virtualTextures.IsEmpty() && type.virtualTextureCullMips == 0);
     CHECK(type.virtualTextureMainPass == VirtualTextureMainPass::FromVirtualTexture);
     CHECK(type.collisionProfileName.View() == "NoCollision");
+    CHECK(type.navigationGeometryExport == NavigationGeometryExport::WhenCollidable);
     CHECK(!type.enableDensityScaling && !type.enableCullDistanceScaling);
     CHECK(!type.enableDiscardOnLoad);
     CHECK(type.mesh.Handle().IsNull() && type.overrideMaterials.IsEmpty());
@@ -243,6 +246,9 @@ TEST(Foliage_TypeValidateBounds) {
     type.virtualTextureMainPass = static_cast<VirtualTextureMainPass>(3);
     CHECK(Rejected(type));
     type.virtualTextureMainPass = VirtualTextureMainPass::Never;
+    type.navigationGeometryExport = static_cast<NavigationGeometryExport>(3);
+    CHECK(Rejected(type));
+    type.navigationGeometryExport = NavigationGeometryExport::Never;
     CHECK(type.ValidateValues());
 
     type.collisionProfileName.Clear();

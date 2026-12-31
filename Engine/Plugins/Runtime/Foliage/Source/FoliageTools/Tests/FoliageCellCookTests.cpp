@@ -77,6 +77,12 @@ TEST(FoliageTools_ServerCookDropsFoliageWithoutCollision) {
         type.bodySettings.collisionEnabled = CollisionEnabled::NoCollision;
     }));
     CHECK(scene.Cook(2).IsEmpty());
+
+    // 충돌이 없어도 서버의 길찾기가 읽는다.
+    REQUIRE(scene.EditType(TreeId, [](FoliageTypeStaticMesh& type) noexcept {
+        type.navigationGeometryExport = NavigationGeometryExport::Always;
+    }));
+    CHECK(scene.Cook(2).Size() == 2);
     REQUIRE(scene.UseGraphics());
     CHECK(scene.Cook(2).Size() == 2);
 }

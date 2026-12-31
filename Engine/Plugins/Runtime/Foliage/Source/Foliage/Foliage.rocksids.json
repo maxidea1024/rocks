@@ -332,6 +332,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::FoliageType::navigationGeometryExport",
+      "id": "8635539d146c4fc38cb740f4a0d07c5b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::FoliageType::overrideSingleInstanceRadius",
       "id": "92ee9a3b6cde45b7a04d5ff283d9d25a",
       "aliases": [],

@@ -33,6 +33,7 @@
 #include <Foliage/Cells/FoliageCellComponent.h>
 #include <Foliage/Display/FoliageWorldSubsystem.h>
 #include <Foliage/FoliageAllocator.h>
+#include <Localization/Loc.h>
 #include <Platform/Clock.h>
 #include <UiCore/DragEvent.h>
 #include <UiCore/Element.h>
@@ -135,7 +136,7 @@ bool FoliageModeSelfCheck::CheckNewType() noexcept {
     event.operation = drag.Value();
     const usize undos = UndoCount();
     if (!Expect(drag.Value()->Initialize(Span<const editor::AssetDragItem>(&item, 1),
-                                         Text::FromValue(SelfCheckMeshPath)) &&
+                                         Text(Invariant("Cone"))) &&
                     palette.OnDragOver(event) == ui::DragOverReply::Accept && palette.OnDrop(event),
                 "the palette takes a static mesh")) {
         return false;

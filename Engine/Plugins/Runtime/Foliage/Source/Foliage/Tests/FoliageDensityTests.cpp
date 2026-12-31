@@ -109,6 +109,21 @@ TEST(Foliage_DensityScaleKeepsTheSamePlants) {
     CHECK(rig.Parts(cell, grass).IsEmpty() && rig.Parts(cell, tree).Size() == 1);
 }
 
+// 충돌이 없어도 길찾기에 늘 드는 식생은 줄이지 않는다.
+TEST(Foliage_DensityScaleKeepsNavigablePlants) {
+    PlantAssets plants(0x464f4c38ull);
+    REQUIRE(plants.AddType(GrassType, [](FoliageTypeStaticMesh& type) noexcept {
+        FillScaledGrass(type);
+        type.navigationGeometryExport = NavigationGeometryExport::Always;
+    }) && plants.cooked.Publish());
+    FoliageWorldRig rig(plants, WorldKind::Game);
+    REQUIRE(rig.isReady);
+    const ObjectHandle cell = rig.AddCell(IntVec2(0, 0));
+    const uint32 block = rig.AddPlants(cell, GrassType, PlantCount);
+    REQUIRE(rig.config.Execute("foliage.density_scale 0.4") && rig.Settle());
+    CHECK(rig.Count(rig.Part(cell, block)) == static_cast<int32>(PlantCount));
+}
+
 TEST(Foliage_RemovedPlantStaysAwayAndLeavesTheRest) {
     Meadow meadow;
     FoliageWorldRig& rig = meadow.rig;

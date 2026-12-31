@@ -237,6 +237,7 @@ Result<void> FoliageTypeValues::CopyFrom(const FoliageType& type) noexcept {
     translucencySortPriority = type.translucencySortPriority;
     virtualTextureCullMips = type.virtualTextureCullMips;
     virtualTextureMainPass = type.virtualTextureMainPass;
+    navigationGeometryExport = type.navigationGeometryExport;
     enableDensityScaling = type.enableDensityScaling;
     enableCullDistanceScaling = type.enableCullDistanceScaling;
     enableDiscardOnLoad = type.enableDiscardOnLoad;
@@ -330,6 +331,7 @@ bool FoliageTypeValues::IsSame(const FoliageTypeValues& other) const noexcept {
            virtualTextureMainPass == other.virtualTextureMainPass &&
            collisionProfileName.View() == other.collisionProfileName.View() &&
            detail::SameValue(bodySettings, other.bodySettings) &&
+           navigationGeometryExport == other.navigationGeometryExport &&
            enableDensityScaling == other.enableDensityScaling &&
            enableCullDistanceScaling == other.enableCullDistanceScaling &&
            enableDiscardOnLoad == other.enableDiscardOnLoad && HasSamePieces(other);
@@ -382,12 +384,14 @@ Result<void> FoliageTypeValues::Apply(FoliageInstancedStaticMeshComponent& compo
                                       bool hasCollision, float cullDistanceScale) const noexcept {
     const FoliageMeshPiece& piece = pieces[index];
     component.SetMobility(mobility);
-    // 식생 모드가 필요한 동안만 집히게 한다(FoliageWorldSubsystem::SetPickable). 내비게이션은
-    // 인스턴스마다의 갱신이 들어온 뒤에 켠다.
+    // 식생 모드가 필요한 동안만 집히게 한다(FoliageWorldSubsystem::SetPickable).
     component.SetSelectable(false);
-    component.SetCanEverAffectNavigation(false);
     component.SetGenerateOverlapEvents(false);
     component.SetSupportRemoveAtSwap(true);
+    if (auto set = component.SetNavigationGeometryExport(navigationGeometryExport); !set) {
+        return set;
+    }
+
     if (auto set = ApplyCollision(component, hasCollision); !set) {
         return set;
     }
