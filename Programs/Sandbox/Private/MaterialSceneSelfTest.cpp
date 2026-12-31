@@ -76,6 +76,7 @@
 #include "MaterialSceneSkyTimeSlice.h"
 #include "MaterialSceneBakedTranslucency.h"
 #include "MaterialSceneVirtualTexture.h"
+#include "MaterialSceneVirtualShadow.h"
 #include "MaterialSceneVolumeLightmap.h"
 #include "MaterialSceneVoxelRelight.h"
 #include "MaterialSceneViewModes.h"
@@ -463,6 +464,8 @@ enum class TestMaterial : uint8 {
     // 장면 PY의 변위 그림(Docs/Design/Polyte 9.9절)이 쓴다.
     PolyteDisplaced,
     PolyteDisplacedTexture,
+    // 장면 VS(가상 그림자 — Docs/Design/VirtualShadows 8.9절)의 뷰 공간으로 미는 물체다.
+    ViewOffset,
     Count
 };
 
@@ -639,7 +642,8 @@ constexpr const char* MaterialPaths[] = {
     "/Game/Materials/M_PathWhite",
     "/Game/Materials/M_PathRoughGlass",
     "/Game/Materials/M_PolyteDisplaced",
-    "/Game/Materials/M_PolyteDisplacedTexture"};
+    "/Game/Materials/M_PolyteDisplacedTexture",
+    "/Game/Materials/M_ViewOffset"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -683,7 +687,8 @@ constexpr float ConstantEmissive[][3] = {
     {0.5f, 0.25f, 1.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.3f, 0.6f, 0.2f},   {0.1f, 0.5f, 0.2f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
+    {0.3f, 0.6f, 0.2f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1879,10 +1884,11 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator), toonProfileAdds(allocator),
           specularProfileAdds(allocator) {
-        static_assert(TestMaterialCount == 156, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 157, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -15349,15 +15355,10 @@ struct SplineSceneMesh {
     render::RenderMeshDesc desc;
 };
 
-// 메시 index를 만들어 올린다. desc는 out의 배열을 가리키므로 out을 옮기지 않는다. 실패해도 만든
+// 메시를 만들어 올린다. desc는 out의 배열을 가리키므로 out을 옮기지 않는다. 실패해도 만든
 // handle은 out에 남는다(부르는 쪽이 돌려준다).
 bool UploadSplineSceneMesh(graphics::Device& device, render::RenderHandleTable& handles,
-                           Allocator& allocator, uint32 index, SplineSceneMesh& out) noexcept {
-    SplineMeshSceneGeometry geometry(allocator);
-    if (!MakeSplineMeshSceneMesh(index, FrontSign(), geometry)) {
-        return false;
-    }
-
+                           const SplineMeshSceneGeometry& geometry, SplineSceneMesh& out) noexcept {
     auto vertices =
         MakeBuffer(device, handles, graphics::BufferUsage::Vertex | render::MeshBufferReadUsage,
                    Span<const uint8>(reinterpret_cast<const uint8*>(geometry.vertices.Data()),
@@ -15390,6 +15391,13 @@ bool UploadSplineSceneMesh(graphics::Device& device, render::RenderHandleTable& 
     out.desc.texCoordCount = 1;
     out.desc.vertexCount = static_cast<uint32>(geometry.vertices.Size());
     return true;
+}
+
+bool UploadSplineSceneMesh(graphics::Device& device, render::RenderHandleTable& handles,
+                           Allocator& allocator, uint32 index, SplineSceneMesh& out) noexcept {
+    SplineMeshSceneGeometry geometry(allocator);
+    return MakeSplineMeshSceneMesh(index, FrontSign(), geometry) &&
+           UploadSplineSceneMesh(device, handles, geometry, out);
 }
 
 #if SANDBOX_POLYTE_BUILD
@@ -17936,6 +17944,554 @@ void RunMeshUpdateScene(graphics::Device& device, Allocator& allocator,
 
     for (const render::RenderHandle buffer : buffers) {
         RetireHandle(device, handles, buffer, removals);
+    }
+}
+
+// 장면 VS의 메시와 텍스처다. 모든 부분이 나눠 쓴다.
+struct VirtualShadowSceneAssets {
+    explicit VirtualShadowSceneAssets(Allocator& allocator) noexcept
+        : column(allocator)
+#if SANDBOX_POLYTE_BUILD
+          ,
+          polyte(allocator)
+#endif
+    {
+    }
+
+    VirtualShadowSceneAssets(const VirtualShadowSceneAssets&) = delete;
+    VirtualShadowSceneAssets& operator=(const VirtualShadowSceneAssets&) = delete;
+
+    MeshUpdateSceneColumn column;
+    render::RenderHandle columnBuffers[2];
+    render::RenderMeshDesc columnDesc;
+    SplineSceneMesh tube;
+    SplineSceneMesh plate;
+#if SANDBOX_POLYTE_BUILD
+    PolyteSceneMesh polyte;
+    render::RenderMeshPolyteDesc polyteDesc;
+#endif
+    // 평평한 것과 산마루다.
+    render::RenderHandle heightmaps[2];
+};
+
+bool MakeVirtualShadowSceneAssets(graphics::Device& device, render::RenderHandleTable& handles,
+                                  Allocator& allocator, VirtualShadowSceneAssets& out) noexcept {
+    if (!out.column.Build(false, FrontSign())) {
+        return false;
+    }
+
+    auto vertices =
+        MakeBuffer(device, handles, graphics::BufferUsage::Vertex | render::MeshBufferReadUsage,
+                   out.column.vertices.View());
+    auto indices =
+        MakeBuffer(device, handles, graphics::BufferUsage::Index | render::MeshBufferReadUsage,
+                   Span<const uint8>(reinterpret_cast<const uint8*>(out.column.indices.Data()),
+                                     out.column.indices.Size() * sizeof(uint16)));
+    out.columnBuffers[0] = vertices ? vertices.Value() : render::RenderHandle{};
+    out.columnBuffers[1] = indices ? indices.Value() : render::RenderHandle{};
+    if (!vertices || !indices) {
+        return false;
+    }
+
+    out.columnDesc = out.column.Describe(render::RenderBufferRef{out.columnBuffers[0].slot},
+                                         render::RenderBufferRef{out.columnBuffers[1].slot});
+    SplineMeshSceneGeometry plate(allocator);
+    if (!UploadSplineSceneMesh(device, handles, allocator, 0, out.tube) ||
+        !MakeVirtualShadowScenePlate(FrontSign(), plate) ||
+        !UploadSplineSceneMesh(device, handles, plate, out.plate)) {
+        return false;
+    }
+
+#if SANDBOX_POLYTE_BUILD
+    if (!MakePolyteSceneMesh(device, handles, allocator, true, PolyteSceneMeshKind::Static,
+                             PolyteScenePushed::Formula, out.polyte)) {
+        return false;
+    }
+
+    out.polyteDesc = out.polyte.polyte.Desc();
+#endif
+
+    Array<uint8> pixels(allocator);
+    for (uint32 index = 0; index < 2; ++index) {
+        const bool isFilled = index == 0 ? FillTerrainSceneFlatHeightmap(pixels)
+                                         : FillTerrainSceneRidgeHeightmap(pixels);
+        auto handle = isFilled ? handles.Reserve(render::RenderResourceKind::Texture)
+                               : Result<render::RenderHandle>::Failure(ErrorCode::OutOfMemory);
+        if (!handle) {
+            return false;
+        }
+
+        auto texture = device.CreateTexture(TerrainSceneHeightmapDesc(), pixels.View());
+        if (!texture || !handles.BindTexture(handle.Value(), texture.Value())) {
+            if (texture) {
+                device.Retire(texture.Value());
+            }
+
+            AbandonHandle(handles, handle.Value());
+            return false;
+        }
+
+        out.heightmaps[index] = handle.Value();
+    }
+
+    return true;
+}
+
+void RetireVirtualShadowSceneAssets(graphics::Device& device, render::RenderHandleTable& handles,
+                                    const VirtualShadowSceneAssets& assets,
+                                    Array<render::RenderHandle>& removals) noexcept {
+    const render::RenderHandle all[] = {assets.columnBuffers[0], assets.columnBuffers[1],
+                                        assets.tube.vertices,    assets.tube.indices,
+                                        assets.plate.vertices,   assets.plate.indices,
+#if SANDBOX_POLYTE_BUILD
+                                        assets.polyte.vertices,  assets.polyte.indices,
+#endif
+                                        assets.heightmaps[0],    assets.heightmaps[1]};
+    for (const render::RenderHandle handle : all) {
+        RetireHandle(device, handles, handle, removals);
+    }
+}
+
+// 부분 하나의 첫 packet이다. packet이 가리키는 배열을 모두 가지므로 렌더러가 적용할 때까지 산다.
+class VirtualShadowSceneContent {
+public:
+    VirtualShadowSceneContent(Allocator& allocator, const LoadedContent& content,
+                              const MaterialMesh& cube, const VirtualShadowSceneAssets& assets,
+                              VirtualShadowScenePart part) noexcept
+        : content_(&content), particles_(allocator), part_(part) {
+        materialCount_ = FillMaterialAdds(content, materials_);
+        const render::RenderMeshDesc descs[MeshCount] = {
+            MeshDescOf(cube, false),
+            MeshDescOf(cube, false),
+            assets.columnDesc,
+            assets.tube.desc,
+#if SANDBOX_POLYTE_BUILD
+            PolyteSceneMeshDescOf(assets.polyte, assets.polyteDesc, true),
+#else
+            MeshDescOf(cube, false),
+#endif
+            assets.plate.desc};
+        for (uint32 index = 0; index < MeshCount; ++index) {
+            meshes_[index] = render::RenderMeshAdd{MeshId(index), descs[index]};
+        }
+
+        // 머티리얼이 정점을 미는 거리(40 cm)만큼 넓은 상자다.
+        constexpr double Reach = 100.0;
+        meshes_[OffsetCube].desc.bounds.extent = Vec3d::Splat(Reach);
+        meshes_[OffsetCube].desc.bounds.sphereRadius = Reach * 2.0;
+        AddFloor(assets);
+        for (uint32 index = 0; index < VirtualShadowSceneObjects; ++index) {
+            if (part == VirtualShadowScenePart::Objects) {
+                AddObject(static_cast<VirtualShadowSceneObject>(index));
+            } else if (part != VirtualShadowScenePart::Terrain ||
+                       !IsVirtualShadowSceneRidge(index)) {
+                AddBox(CubeMesh, VirtualShadowSceneBox(part, index),
+                       MaterialIdOf(TestMaterial::UnlitConstant), true);
+            }
+        }
+
+        AddReceiver();
+    }
+
+    VirtualShadowSceneContent(const VirtualShadowSceneContent&) = delete;
+    VirtualShadowSceneContent& operator=(const VirtualShadowSceneContent&) = delete;
+
+    // 자리를 얻지 못해 입자를 넣지 못했으면 거짓이다.
+    bool IsReady() const noexcept {
+        return isReady_;
+    }
+
+    void FillChanges(render::SceneChangeList& changes) const noexcept {
+        changes.materialAdds = Span<const render::RenderMaterialAdd>(materials_, materialCount_);
+        changes.engineDefaultMaterial = EngineDefaultMaterialId;
+        changes.subsurfaceProfileAdds = content_->profileAdds.View();
+        changes.meshAdds = meshes_;
+        changes.adds = Span<const render::RenderInstanceAdd>(instances_, instanceCount_);
+        changes.skinPoses = Span<const render::RenderSkinPose>(&pose_, hasPose_ ? 1u : 0u);
+        changes.terrainAdds = Span<const render::RenderTerrainAdd>(terrains_, terrainCount_);
+        changes.heterogeneousVolumeAdds = Span<const render::RenderHeterogeneousVolumeAdd>(
+            &volume_, part_ == VirtualShadowScenePart::Volume ? 1u : 0u);
+        if (part_ == VirtualShadowScenePart::Fog) {
+            changes.fogChanged = true;
+            changes.fog = VirtualShadowSceneFog();
+        }
+    }
+
+    // 입자는 프레임마다 준다.
+    render::RenderParticleFrame Particles() const noexcept {
+        return particles_.Packet();
+    }
+
+private:
+    static constexpr uint32 CubeMesh = 0;
+    // 같은 cube이고 bounds만 넓다.
+    static constexpr uint32 OffsetCube = 1;
+    static constexpr uint32 ColumnMesh = 2;
+    static constexpr uint32 TubeMesh = 3;
+    static constexpr uint32 PolyteMesh = 4;
+    static constexpr uint32 PlateMesh = 5;
+    static constexpr uint32 MeshCount = 6;
+    static constexpr uint32 MaxInstances = VirtualShadowSceneObjects + 1 + VirtualShadowScenePlates;
+    static constexpr uint32 MaxSections = 4;
+
+    static render::RenderMeshId MeshId(uint32 mesh) noexcept {
+        return render::RenderMeshId{SlotHandle{mesh, 1}};
+    }
+
+    // 물체를 넣는다. mesh와 섹션 수만큼의 머티리얼을 채운다.
+    render::RenderInstanceId Add(const render::RenderInstanceDesc& desc, uint32 mesh,
+                                 render::RenderMaterialId material, bool castsShadow,
+                                 uint32 sections = 1) noexcept {
+        const uint32 index = instanceCount_++;
+        for (render::RenderMaterialId& section : sections_[index]) {
+            section = material;
+        }
+
+        render::RenderInstanceAdd& add = instances_[index];
+        add.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        add.desc = desc;
+        add.desc.flags =
+            render::RenderInstanceVisible | (castsShadow ? render::RenderInstanceCastShadow : 0u);
+        if (desc.kind != render::RenderInstanceKind::Particles) {
+            add.desc.mesh = MeshId(mesh);
+            add.desc.sectionMaterials =
+                Span<const render::RenderMaterialId>(sections_[index], sections);
+        }
+
+        return add.id;
+    }
+
+    void AddBox(uint32 mesh, const Mat4d& localToWorld, render::RenderMaterialId material,
+                bool castsShadow) noexcept {
+        render::RenderInstanceDesc desc;
+        desc.localToWorld = localToWorld;
+        desc.actorWorldPosition = localToWorld.GetTranslation();
+        Add(desc, mesh, material, castsShadow);
+    }
+
+    void AddFloor(const VirtualShadowSceneAssets& assets) noexcept {
+        if (part_ != VirtualShadowScenePart::Terrain) {
+            AddBox(CubeMesh, VirtualShadowSceneFloor(part_),
+                   MaterialIdOf(part_ == VirtualShadowScenePart::Objects
+                                    ? TestMaterial::LitConstant
+                                    : TestMaterial::UnlitConstant),
+                   false);
+            return;
+        }
+
+        terrainMaterial_ = MaterialIdOf(TestMaterial::LitConstant);
+        for (uint32 index = 0; index < 2; ++index) {
+            render::RenderTerrainAdd& terrain = terrains_[index];
+            terrain.id = render::RenderTerrainId{SlotHandle{index, 1}};
+            terrain.desc = TerrainSceneFlatDesc(
+                assets.heightmaps[index],
+                Span<const render::RenderMaterialId>(&terrainMaterial_, 1), FlatTerrainLods);
+        }
+
+        PlaceVirtualShadowSceneGround(terrains_[0].desc);
+        PlaceVirtualShadowSceneRidge(terrains_[1].desc);
+        terrainCount_ = 2;
+    }
+
+    void AddObject(VirtualShadowSceneObject object) noexcept {
+        const uint32 index = static_cast<uint32>(object);
+        const Vec3d center = VirtualShadowSceneCenter(part_, index);
+        const Mat4d box = VirtualShadowSceneBox(part_, index);
+        render::RenderInstanceDesc desc;
+        desc.localToWorld = Mat4d::Translation(center);
+        desc.actorWorldPosition = center;
+        // 스킨 메시와 Polyte는 엔진 기본 머티리얼로 그린다(시험 머티리얼에는 그 정점 입력이 없다).
+        const render::RenderMaterialId engineDefault{};
+        switch (object) {
+        case VirtualShadowSceneObject::Masked:
+            AddBox(CubeMesh, box, MaterialIdOf(TestMaterial::Masked), true);
+            break;
+        case VirtualShadowSceneObject::WorldOffset:
+            AddBox(OffsetCube, box, MaterialIdOf(TestMaterial::Wpo), true);
+            break;
+        case VirtualShadowSceneObject::ViewOffset:
+            AddBox(OffsetCube, box, MaterialIdOf(TestMaterial::ViewOffset), true);
+            break;
+        case VirtualShadowSceneObject::Skinned:
+            desc.kind = render::RenderInstanceKind::SkinnedMesh;
+            desc.localToWorld =
+                Mat4d::Translation(center - Vec3d(0.0, 0.0, SkinnedSceneHeight * 0.5));
+            SkinnedScenePose(1.0, bones_);
+            pose_.id = Add(desc, ColumnMesh, engineDefault, true);
+            pose_.bones = bones_;
+            pose_.teleport = true;
+            hasPose_ = true;
+            break;
+        case VirtualShadowSceneObject::Spline:
+            Add(SplineMeshSceneTube(center), TubeMesh, MaterialIdOf(TestMaterial::LitConstant),
+                true);
+            break;
+        case VirtualShadowSceneObject::Polyte: {
+#if SANDBOX_POLYTE_BUILD
+            // 반지름 100 cm 구다.
+            constexpr double SphereScale = 0.5;
+            static_assert(PolyteTestShape::SectionCount <= MaxSections);
+            desc.localToWorld = Mat4d::Scale(Vec3d::Splat(SphereScale)) * desc.localToWorld;
+            Add(desc, PolyteMesh, engineDefault, true, PolyteTestShape::SectionCount);
+#else
+            AddBox(PolyteMesh, box, engineDefault, true);
+#endif
+            break;
+        }
+
+        case VirtualShadowSceneObject::Particles: {
+            constexpr float SpriteSize = 130.0f;
+            desc = particle_scene::ParticleObject(center, SpriteSize);
+            const render::RenderInstanceId id = Add(desc, 0, engineDefault, true);
+            isReady_ = AppendMaskedSceneSprite(id, MaterialIdOf(TestMaterial::ParticleMasked),
+                                               center, SpriteSize, particles_);
+            break;
+        }
+
+        default:
+            AddBox(CubeMesh, box, MaterialIdOf(TestMaterial::LitConstant), true);
+            break;
+        }
+    }
+
+    // 빛을 받는 것이다.
+    void AddReceiver() noexcept {
+        if (part_ == VirtualShadowScenePart::Water) {
+            AddBox(CubeMesh, VirtualShadowSceneWater(), MaterialIdOf(TestMaterial::Water), false);
+        } else if (part_ == VirtualShadowScenePart::Translucent) {
+            constexpr TestMaterial Materials[VirtualShadowScenePlates] = {
+                TestMaterial::ThinTranslucent, TestMaterial::TranslucentVolumePerVertexDirectional,
+                TestMaterial::TranslucentVolumeNonDirectional};
+            for (uint32 plate = 0; plate < VirtualShadowScenePlates; ++plate) {
+                AddBox(PlateMesh, VirtualShadowScenePlateTransform(plate),
+                       MaterialIdOf(Materials[plate]), false);
+            }
+        } else if (part_ == VirtualShadowScenePart::Volume) {
+            volume_.id = render::RenderHeterogeneousVolumeId{SlotHandle{0, 1}};
+            volume_.desc = VirtualShadowSceneVolume(MaterialIdOf(TestMaterial::VolumeConstant));
+        }
+    }
+
+    const LoadedContent* content_;
+    ParticleSceneFrame particles_;
+    VirtualShadowScenePart part_;
+    render::RenderMaterialAdd materials_[TestMaterialCount + 1];
+    uint32 materialCount_ = 0;
+    render::RenderMeshAdd meshes_[MeshCount];
+    render::RenderInstanceAdd instances_[MaxInstances];
+    render::RenderMaterialId sections_[MaxInstances][MaxSections];
+    uint32 instanceCount_ = 0;
+    render::RenderSkinBone bones_[SkinnedSceneBones];
+    render::RenderSkinPose pose_;
+    bool hasPose_ = false;
+    render::RenderMaterialId terrainMaterial_;
+    render::RenderTerrainAdd terrains_[2];
+    uint32 terrainCount_ = 0;
+    render::RenderHeterogeneousVolumeAdd volume_;
+    bool isReady_ = true;
+};
+
+// 장면 VS의 부분 하나를 그려 대조한다. 가상 그림자를 쓰지 못하는 장치면 skipped를 참으로 한다.
+void RunVirtualShadowScenePart(graphics::Device& device, Allocator& allocator,
+                               render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                               render::ShaderSet& projectShaders,
+                               const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                               const MaterialMesh& cube, const VirtualShadowSceneAssets& assets,
+                               VirtualShadowScenePart part, Array<render::RenderHandle>& removals,
+                               bool& skipped) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.maxLightGridEntries = device.Caps().limits.texelBufferElements;
+    render::Renderer renderer(allocator, desc);
+    renderer.SetMaxTerrainDataElements(device.Caps().limits.texelBufferElements);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    bool ok = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+              gpu.InstallMaterialContext(handles).IsOk();
+    Check(ok, "the scene VS renderer opens with its material context");
+    render::VirtualShadowCaps caps = render::VirtualShadowCapsOf(device);
+    caps.supported = caps.supported && gpu.HasVirtualShadowShaders();
+    skipped = !caps.supported;
+    renderer.SetVirtualShadowCaps(caps);
+    render::PolyteCaps polyteCaps = render::PolyteCapsOf(device);
+    polyteCaps.deferredShaders = gpu.HasDeferredShaders();
+    renderer.SetPolyteCaps(polyteCaps);
+    UniquePtr<VirtualShadowSceneContent> scene;
+    if (ok && !skipped) {
+        auto made = UniquePtr<VirtualShadowSceneContent>::TryMake(allocator, allocator, content,
+                                                                  cube, assets, part);
+        if (made) {
+            scene = Move(made.Value());
+        }
+
+        ok = static_cast<bool>(scene) && scene->IsReady();
+        Check(ok, "scene VS builds its content");
+    }
+
+    VirtualShadowSceneImages images(allocator);
+    uint64 frame = FirstFrame;
+    uint32 imageCount = 0;
+    const usize bytes = static_cast<usize>(VirtualShadowSceneSize.x) *
+                        static_cast<usize>(VirtualShadowSceneSize.y) * 4 * sizeof(uint16);
+    // 그림 하나를 frames번 그려 마지막을 out에 읽는다. replaced와 added는 첫 프레임의 광원
+    // 변경이다.
+    const auto draw = [&](VirtualShadowSceneShadow shadow, uint32 frames,
+                          Span<const render::RenderLightId> replaced,
+                          Span<const render::RenderLightAdd> added, Array<uint8>& out) noexcept {
+        const render::RendererSystemSettings settings = VirtualShadowSceneSettings(shadow);
+        renderer.SetSystemSettings(settings);
+        gpu.SetSystemSettings(settings);
+        const render::ViewDesc view = MakeVirtualShadowSceneView(imageCount++);
+        bool isDrawn = true;
+        for (uint32 step = 0; isDrawn && step < frames; ++step) {
+            ++frame;
+            gpu.CollectSceneReadbacks(device, VirtualShadowSceneId);
+            render::RendererFramePacket packet;
+            packet.scene = VirtualShadowSceneId;
+            packet.views = Span<const render::ViewDesc>(&view, 1);
+            packet.particles = scene->Particles();
+            if (frame == FirstFrame + 1) {
+                scene->FillChanges(packet.changes);
+            }
+
+            if (step == 0) {
+                packet.changes.lightRemoves = replaced;
+                packet.changes.lightAdds = added;
+            }
+
+            render::RenderGraphDesc graphDesc;
+            graphDesc.device = &device;
+            graphDesc.handles = &handles;
+            graphDesc.pool = &pool;
+            graphDesc.arena = &arena;
+            graphDesc.frame = frame;
+            Array<render::RenderHandle> frameRetired(allocator);
+            render::RenderHandle exported;
+            const bool isLast = step + 1 == frames;
+            {
+                render::RenderGraph graph(graphDesc);
+                Array<render::RendererSceneOutput> outputs(allocator);
+                isDrawn = renderer.ApplyFrame(packet, frame).IsOk() &&
+                          gpu.UploadScene(device, handles, VirtualShadowSceneId).IsOk() &&
+                          gpu.AddScenePasses(device, handles, graph, cache, VirtualShadowSceneId,
+                                             outputs, frameRetired)
+                              .IsOk() &&
+                          outputs.Size() == 1;
+                if (isDrawn && isLast) {
+                    auto handle = graph.ExportTexture(outputs[0].sceneColor);
+                    isDrawn = handle.IsOk();
+                    exported = handle ? handle.Value() : render::RenderHandle{};
+                }
+
+                isDrawn = isDrawn && graph.Execute().IsOk();
+                if (!isDrawn) {
+                    printf("    graph error: %.*s\n",
+                           static_cast<int>(graph.LastError().ByteCount()),
+                           graph.LastError().Data());
+                }
+            }
+
+            isDrawn = device.WaitIdle().IsOk() && isDrawn;
+            if (isDrawn && isLast) {
+                isDrawn = ReadExported(device, handles, exported, bytes, out);
+            }
+
+            RetireHandle(device, handles, exported, removals);
+            for (const render::RenderHandle handle : frameRetired) {
+                RetireHandle(device, handles, handle, removals);
+            }
+        }
+
+        Check(isDrawn, "scene VS draws and reads back its image");
+        if (isDrawn && !added.IsEmpty()) {
+            // 장면의 광원은 하나이고, 넣고 빼는 동안 앞쪽 행만 쓴다.
+            constexpr uint32 LightRows = 2;
+            const render::RendererVirtualShadows& shadows = renderer.VirtualShadows();
+            bool isRead = false;
+            for (uint32 row = 0; row < LightRows; ++row) {
+                isRead = isRead || shadows.IsRead(row);
+            }
+
+            const bool isVirtual = shadow == VirtualShadowSceneShadow::Virtual;
+            Check(isRead == isVirtual && renderer.Shadows().views.IsEmpty() !=
+                                             (shadow == VirtualShadowSceneShadow::Atlas),
+                  "scene VS shadows its light the requested way");
+            Check(!isVirtual || shadows.IsUsable(), "scene VS virtual shadows stay available");
+        }
+
+        return isDrawn;
+    };
+
+    // Polyte의 page가 올라올 시간을 준다. 다 올라오지 않아도 모양은 같고 거칠 뿐이다.
+    constexpr uint32 UnlitFrames = 6;
+    ok = ok && (skipped || draw(VirtualShadowSceneShadow::None, UnlitFrames, {}, {}, images.unlit));
+    render::RenderLightId present;
+    for (uint32 light = 0; ok && !skipped && light < VirtualShadowSceneLights; ++light) {
+        for (uint32 index = 0; ok && index < VirtualShadowSceneShadows; ++index) {
+            const VirtualShadowSceneShadow shadow = static_cast<VirtualShadowSceneShadow>(index);
+            const render::RenderLightId previous = present;
+            // 그림마다 새 광원이라 앞 그림의 그림자 이력을 받지 않는다.
+            present =
+                render::RenderLightId{SlotHandle{0, light * VirtualShadowSceneShadows + index + 1}};
+            const render::RenderLightAdd add{present, VirtualShadowSceneLight(part, light, shadow)};
+            ok =
+                draw(shadow, 1,
+                     Span<const render::RenderLightId>(&previous, previous.slot.IsNull() ? 0u : 1u),
+                     Span<const render::RenderLightAdd>(&add, 1), images.Of(shadow));
+        }
+
+        if (ok) {
+            CheckVirtualShadowScene(part, light, images, allocator, &Check);
+        }
+    }
+
+    Array<render::RenderHandle> closed(allocator);
+    gpu.Close(device, closed);
+    for (const render::RenderHandle handle : closed) {
+        RetireHandle(device, handles, handle, removals);
+    }
+}
+
+// 장면 VS(가상 그림자 — Docs/Design/VirtualShadows 8.9절, MaterialSceneVirtualShadow.h)다.
+void RunVirtualShadowScene(graphics::Device& device, Allocator& allocator,
+                           render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                           render::ShaderSet& projectShaders,
+                           const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                           const MaterialMesh& cube,
+                           Array<render::RenderHandle>& removals) noexcept {
+    if (content.materials[static_cast<uint32>(TestMaterial::ViewOffset)] == nullptr) {
+        // 다른 시험 콘텐츠에는 이 장면의 머티리얼이 없다.
+        return;
+    }
+
+    auto made = UniquePtr<VirtualShadowSceneAssets>::TryMake(allocator, allocator);
+    bool isReady = made.IsOk();
+    isReady = isReady && MakeVirtualShadowSceneAssets(device, handles, allocator, *made.Value());
+    Check(isReady, "scene VS creates its meshes and heightmaps");
+    bool skipped = false;
+    for (uint32 part = 0; isReady && !skipped && part < VirtualShadowSceneParts; ++part) {
+        RunVirtualShadowScenePart(device, allocator, handles, engineShaders, projectShaders, slots,
+                                  content, cube, *made.Value(),
+                                  static_cast<VirtualShadowScenePart>(part), removals, skipped);
+    }
+
+    if (skipped) {
+        printf("    scene VS: skipped, this device has no virtual shadows\n");
+    }
+
+    if (made) {
+        RetireVirtualShadowSceneAssets(device, handles, *made.Value(), removals);
     }
 }
 
@@ -35956,6 +36512,14 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     RunRayShadowScene(device, allocator, handles, *resources.Shaders(),
                                       *resources.ProjectShaders(),
                                       cooked.Host().SharedConstantSlots(), content, cube, removals);
+                }
+
+                // 장면 VS(가상 그림자 — Docs/Design/VirtualShadows 8.9절).
+                if (MaterialSceneSelected("VS")) {
+                    RunVirtualShadowScene(device, allocator, handles, *resources.Shaders(),
+                                          *resources.ProjectShaders(),
+                                          cooked.Host().SharedConstantSlots(), content, cube,
+                                          removals);
                 }
 
                 // 장면 MU(인스턴스를 유지한 메시 교체 — 53.14절 FU14).
