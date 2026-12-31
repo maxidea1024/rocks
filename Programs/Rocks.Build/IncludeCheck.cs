@@ -1,0 +1,401 @@
+using System.Collections.Concurrent;
+
+namespace Rocks.Build;
+
+/// <summary>
+/// 정밀 include 검증이다(Docs/Design/BuildReuse 10장). 컴파일할 때의 include 상태를 남기고(<see cref="Capture"/>), 다음 빌드에서 그 번역 단위의
+/// include 결과를 바꿀 수 있는 파일이 새로 생겼는지 본다(<see cref="Difference"/>). 연 파일의 내용은 의존 기록이 따로 확인한다. 빌드 하나
+/// 동안만 쓰고, 여러 스레드가 함께 불러도 된다. 사용 예:
+/// <code>
+/// IncludeState state = check.Capture(action, dependencies);                 // 컴파일한 뒤
+/// string? changed = check.Difference(action, dependencies, state);          // 다음 빌드. null이면 그대로다
+/// </code>
+/// </summary>
+internal sealed class IncludeCheck
+{
+    public const string LogFileName = "include-check.log";
+
+    private const int MaxAnnounced = 5;
+
+    private const int MaxLogged = 50;
+
+    // 찾는 자리 하나다. First와 Last는 명령줄 include 디렉터리에서의 가장 앞과 가장 뒤의 순서다(상위 폴더로 넓힌 자리도 원래 순서를 갖는다. 없으면
+    // -1). Early는 새 파일이 여기 생기면 순서와 무관하게 먼저 찾아질 수 있는가다: 연 파일의 디렉터리(따옴표 include의 스택)이거나 상위 폴더로
+    // 넓힌 자리다. Listed는 명령줄에 그대로 적힌 자리인가다.
+    private readonly record struct Place(int First, int Last, bool Early, bool Listed);
+
+    // 순서가 있는 /I·-I가 아닌 include 탐색 인자다. 찾는 순서를 알 수 없으므로 이름 목록 방식으로 본다.
+    private static readonly string[] OtherSearchArguments =
+        ["-isystem", "-iquote", "-idirafter", "-iprefix", "-iwithprefix", "-iframework", "-ivfsoverlay", "-F", "/imsvc", "-imsvc", "/external:", "-external:", "/clang:-i"];
+
+    private readonly Lazy<IncludeInventory> inventory;
+
+    private readonly Lazy<ToolchainHeaders> toolchainHeaders;
+
+    private readonly Func<string, string> readText;
+
+    private readonly ConcurrentDictionary<string, Lazy<IncludeFeatures>> features = new(IncludeInventory.Names);
+
+    private readonly ConcurrentDictionary<string, string[]> hiding = new(IncludeInventory.Names);
+
+    private readonly ConcurrentDictionary<string, string> folders = new(StringComparer.Ordinal);
+
+    public IncludeCheck(NativeIncludeCheck mode, NativePlan plan, NativeToolchain toolchain, string output, Func<string, string>? readText = null)
+    {
+        Mode = mode;
+        this.readText = readText ?? File.ReadAllText;
+        inventory = new(() =>
+        {
+            string[] generated = [.. plan.Actions.Where(action => action.Kind == "Ispc").SelectMany(action => action.Outputs)];
+            IEnumerable<string> beside = plan.GeneratedFiles.Select(file => file.Path).Concat(plan.UnityBatches.Select(batch => batch.File)).Concat(generated)
+                .Concat(plan.Actions.Select(action => action.Source).OfType<string>()).Select(path => Path.GetDirectoryName(path)!);
+            return new(plan.Actions.SelectMany(action => action.HeaderDirectories).Concat(beside.Where(Directory.Exists)).Distinct(IncludeInventory.Names), generated, output);
+        });
+        toolchainHeaders = new(() => ToolchainHeaders.Of(toolchain));
+    }
+
+    public NativeIncludeCheck Mode { get; }
+
+    /// <summary>이 빌드에서 견준 결과다.</summary>
+    public IncludeCheckReport Report { get; } = new();
+
+    /// <summary>이름 목록을 지금 읽는다. 컴파일이 시작되기 전에 부른다.</summary>
+    public void Prepare()
+    {
+        _ = inventory.Value;
+        _ = toolchainHeaders.Value;
+    }
+
+    /// <summary>
+    /// 견준 결과를 알린다: 한 줄 요약, 새 판정이 틀린 액션(표준 오류), 그리고 빌드마다 쌓이는 <c>&lt;출력&gt;/include-check.log</c>. 견준 것이 없으면
+    /// 아무것도 하지 않는다. <paramref name="stable"/>이 거짓이면 도는 중에 입력이 바뀐 빌드라 차이가 판정 때문인지 알 수 없다.
+    /// </summary>
+    public void Announce(string output, bool stable)
+    {
+        if (Report.Avoidable == 0 && Report.Differences.Count == 0 && Report.Stricter.Count == 0)
+        {
+            return;
+        }
+
+        string summary = Report.Summary(Mode) + (stable ? "" : "; not counted because the inputs changed during the build");
+        Console.WriteLine(summary);
+        string[] wrong = [.. Report.Differences.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => $"wrong: {pair.Key}: {pair.Value}")];
+        if (stable)
+        {
+            foreach (string line in wrong.Take(MaxAnnounced))
+            {
+                Console.Error.WriteLine("Include check: the new check would have reused a stale result (Docs/Design/BuildReuse section 10.6); " + line);
+            }
+        }
+
+        try
+        {
+            File.AppendAllLines(Path.Combine(output, LogFileName), [$"{DateTime.UtcNow:yyyy-MM-ddTHH:mm:ssZ} {summary}", .. wrong.Select(line => "  " + line),
+                .. Report.Stricter.OrderBy(pair => pair.Key, StringComparer.Ordinal).Take(MaxLogged).Select(pair => $"  stricter: {pair.Key}: {pair.Value}")]);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"Include check: cannot write {LogFileName}: {error.Message}");
+        }
+    }
+
+    /// <summary>이 액션의 include 결과를 확인할 수 있는가다(컴파일러가 연 파일의 기록이 있는 액션).</summary>
+    public static bool Applies(NativeAction action) => action.DependencyRecord is not null && action.HeaderDirectories.Count != 0;
+
+    /// <summary>
+    /// 지금의 include 상태다. <paramref name="started"/>는 컴파일을 시작한 때다(UTC). 그 뒤에 처음 보았거나, 쓰였거나, 사라진 파일은 "그때 있던 것"으로
+    /// 적지 않는다. 옛 기록을 옮길 때는 null이고, 지금 디스크에 있는 것만 적는다.
+    /// </summary>
+    public IncludeState Capture(NativeAction action, IReadOnlyList<DependencyEntry> dependencies, DateTime? started = null)
+    {
+        int steps = 0;
+        string? reason = null;
+        var asked = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (DependencyEntry dependency in dependencies)
+        {
+            IncludeFeatures found;
+            try
+            {
+                found = Features(dependency.Path);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                return new(0, [], IncludeState.NothingAsked, IncludeState.Unknown, $"{dependency.Path} could not be read after the action ran");
+            }
+
+            steps = Math.Max(steps, found.ParentSteps);
+            asked.UnionWith(found.Asked);
+            reason ??= found.Unpredictable is null ? null : $"{Path.GetFileName(dependency.Path)}: {found.Unpredictable}";
+        }
+
+        reason ??= action.Arguments.FirstOrDefault(argument => OtherSearchArguments.Any(prefix => argument.StartsWith(prefix, StringComparison.Ordinal)));
+        if (reason is not null)
+        {
+            return new(steps, [], IncludeState.NothingAsked, NamesOf(action, dependencies), reason);
+        }
+
+        string[] opened = Opened(action, dependencies);
+        Dictionary<string, Place> places = Places(action, opened, steps);
+        var answers = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        foreach (string name in asked)
+        {
+            string[] found = Find(name, places);
+            if (Array.Find(found, path => !inventory.Value.StoodSince(path, started)) is string moving)
+            {
+                return new(steps, [], IncludeState.NothingAsked, IncludeState.Unknown, $"{moving} appeared or vanished while the action was running");
+            }
+
+            answers.Add(name, found);
+        }
+
+        return new(steps, [.. Rivals(action, opened, places).Where(path => inventory.Value.StoodSince(path, started)).Order(StringComparer.Ordinal)], answers);
+    }
+
+    /// <summary>
+    /// 기록할 때와 달라져 다시 컴파일해야 하는 첫 이유다. 없으면 null이다. <paramref name="dependencies"/>의 내용은 이미 확인된 것이어야 한다(내용이
+    /// 같으므로 철자는 다시 읽지 않는다).
+    /// </summary>
+    public string? Difference(NativeAction action, IReadOnlyList<DependencyEntry> dependencies, IncludeState recorded)
+    {
+        if (recorded.Names is not null)
+        {
+            return recorded.Names == IncludeState.Unknown ? recorded.Reason ?? "the include state was not recorded"
+                : NamesOf(action, dependencies) == recorded.Names ? null : $"a file name changed in the include directories ({recorded.Reason})";
+        }
+
+        string[] opened = Opened(action, dependencies);
+        Dictionary<string, Place> places = Places(action, opened, recorded.ParentSteps);
+        foreach (string rival in Rivals(action, opened, places))
+        {
+            if (!recorded.Rivals.Contains(rival, IncludeInventory.Names))
+            {
+                return "a new file can be included instead: " + rival;
+            }
+        }
+
+        foreach ((string name, IReadOnlyList<string> found) in recorded.Asked)
+        {
+            if (!SameFiles(Find(name, places), found))
+            {
+                return $"the files that __has_include of {name} can find changed";
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// 다시 쓸 수 있다고 본 액션을 실제로 다시 돌린 결과와 견준다(Docs/Design/BuildReuse 10.6절). 인자와 소스가 같으므로 연 파일의 목록과 내용,
+    /// <c>__has_include</c>가 찾는 파일이 같으면 컴파일러가 본 것이 같다.
+    /// </summary>
+    public void Compare(NativeAction action, AvoidableRun before, IncludeState after, long milliseconds)
+    {
+        IReadOnlyList<DependencyEntry> opened = DependencyRecord.Read(action.DependencyRecord!) ?? [];
+        string? difference = before.Dependencies.Except(opened).Select(entry => "no longer opens " + entry.Path)
+            .Concat(opened.Except(before.Dependencies).Select(entry => "now opens " + entry.Path))
+            .Concat(before.Includes.Asked.Where(pair => after.Asked.TryGetValue(pair.Key, out IReadOnlyList<string>? now) && !SameFiles(now, pair.Value))
+                .Select(pair => "__has_include of " + pair.Key))
+            .FirstOrDefault();
+        if (difference is null)
+        {
+            Report.Confirm(action.Id, milliseconds);
+        }
+        else
+        {
+            Report.Differ(action.Id, difference);
+        }
+    }
+
+    private IncludeFeatures Features(string path) => features.GetOrAdd(path, key => new(() => IncludeFeatures.Read(readText(key)))).Value;
+
+    private string Folder(string path) => folders.GetOrAdd(path, key => IncludeInventory.Trim(Path.GetDirectoryName(key)!));
+
+    private static bool SameFiles(IReadOnlyList<string> left, IReadOnlyList<string> right) => left.Count == right.Count && left.All(path => right.Contains(path, IncludeInventory.Names));
+
+    // 컴파일러가 연 파일이다. 이 빌드가 만드는 헤더(ISPC)는 의존 기록에 없고 선언 입력으로 있다.
+    private string[] Opened(NativeAction action, IReadOnlyList<DependencyEntry> dependencies) =>
+        [.. dependencies.Select(dependency => dependency.Path), .. action.DeclaredInputs.Where(inventory.Value.IsProduced)];
+
+    private Dictionary<string, Place> Places(NativeAction action, string[] opened, int parentSteps)
+    {
+        var places = new Dictionary<string, Place>(IncludeInventory.Names);
+        void Add(string directory, int order, bool stack)
+        {
+            string? place = directory;
+            for (int step = 0; step <= parentSteps && place is not null; ++step, place = Path.GetDirectoryName(place))
+            {
+                bool early = stack || step != 0;
+                bool listed = order >= 0 && step == 0;
+                places[place] = !places.TryGetValue(place, out Place known) ? new(order, order, early, listed)
+                    : new(known.First < 0 ? order : order < 0 ? known.First : Math.Min(known.First, order), Math.Max(known.Last, order), known.Early || early, known.Listed || listed);
+            }
+        }
+
+        int order = 0;
+        for (int index = 0; index < action.Arguments.Count; ++index)
+        {
+            string argument = action.Arguments[index];
+            if (argument is "-I" or "/I")
+            {
+                if (++index < action.Arguments.Count)
+                {
+                    Add(IncludeInventory.Trim(action.Arguments[index]), order++, false);
+                }
+            }
+            else if (argument.StartsWith("-I", StringComparison.Ordinal) || argument.StartsWith("/I", StringComparison.Ordinal))
+            {
+                Add(IncludeInventory.Trim(argument[2..]), order++, false);
+            }
+        }
+
+        foreach (string path in opened)
+        {
+            Add(Folder(path), -1, true);
+        }
+
+        return places;
+    }
+
+    // 자리 candidate의 파일이 자리 current에서 찾은 파일보다 먼저 찾아질 수 있는가다. listed는 그 파일이 명령줄에 적힌 자리 아래에 있는가다. 아니면
+    // 툴체인 소유로 알려지지 않은 컴파일러 기본 폴더에서 찾았을 수 있고, 그 폴더는 명령줄의 모든 자리보다 뒤다.
+    private static bool Precedes(Place candidate, Place current, bool listed) =>
+        candidate.Early || !listed || (candidate.First >= 0 && candidate.First < current.Last);
+
+    // 이 파일이 명령줄에 적힌 include 디렉터리 아래에 있는가다.
+    private static bool Listed(string path, Dictionary<string, Place>.AlternateLookup<ReadOnlySpan<char>> places)
+    {
+        for (int end = path.LastIndexOf(Path.DirectorySeparatorChar); end > 0; end = path.LastIndexOf(Path.DirectorySeparatorChar, end - 1))
+        {
+            if (places.TryGetValue(path.AsSpan(0, end), out Place place) && place.Listed)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private HashSet<string> Rivals(NativeAction action, string[] opened, Dictionary<string, Place> places)
+    {
+        IncludeInventory files = inventory.Value;
+        var rivals = new HashSet<string>(IncludeInventory.Names);
+        var lookup = places.GetAlternateLookup<ReadOnlySpan<char>>();
+        string[] uncovered = [.. places.Keys.Where(place => !files.Covers(place))];
+        foreach (string path in opened)
+        {
+            // 소스 자신은 include로 찾은 파일이 아니다.
+            if (action.Source is string source && IncludeInventory.Names.Equals(path, source))
+            {
+                continue;
+            }
+
+            IReadOnlyList<string> named = files.Named(path.AsSpan(path.LastIndexOf(Path.DirectorySeparatorChar) + 1));
+            if (uncovered.Length == 0 && (named.Count == 0 || (named.Count == 1 && IncludeInventory.Names.Equals(named[0], path))))
+            {
+                continue;
+            }
+
+            bool listed = Listed(path, lookup);
+            foreach (string other in named)
+            {
+                if (!IncludeInventory.Names.Equals(other, path) && Rival(path, other, listed, lookup) && files.HasFile(other))
+                {
+                    rivals.Add(other);
+                }
+            }
+
+            if (uncovered.Length != 0)
+            {
+                ProbeUncovered(path, uncovered, listed, places, rivals);
+            }
+        }
+
+        foreach (string place in places.Keys)
+        {
+            rivals.UnionWith(Hiding(place));
+        }
+
+        rivals.ExceptWith(opened);
+        return rivals;
+    }
+
+    // 두 경로가 같은 철자로 적힐 수 있고(끝에서부터 같은 부분을 뗀 나머지가 둘 다 찾는 자리) other가 먼저인 자리에 있는가다.
+    private static bool Rival(string path, string other, bool listed, Dictionary<string, Place>.AlternateLookup<ReadOnlySpan<char>> places)
+    {
+        int left = path.Length;
+        int right = other.Length;
+        while (true)
+        {
+            int leftStart = path.LastIndexOf(Path.DirectorySeparatorChar, left - 1);
+            int rightStart = other.LastIndexOf(Path.DirectorySeparatorChar, right - 1);
+            if (leftStart <= 0 || rightStart <= 0 || !IncludeInventory.Names.Equals(path[leftStart..left], other[rightStart..right]))
+            {
+                return false;
+            }
+
+            if (places.TryGetValue(other.AsSpan(0, rightStart), out Place candidate) && places.TryGetValue(path.AsSpan(0, leftStart), out Place current) &&
+                Precedes(candidate, current, listed))
+            {
+                return true;
+            }
+
+            left = leftStart;
+            right = rightStart;
+        }
+    }
+
+    // 목록에 없는 자리는 이름으로 찾을 수 없으므로, 이 파일의 철자가 될 수 있는 끝부분마다 그 자리에 물어본다.
+    private void ProbeUncovered(string path, string[] uncovered, bool listed, Dictionary<string, Place> places, HashSet<string> rivals)
+    {
+        for (string? place = Folder(path); place is not null; place = Path.GetDirectoryName(place))
+        {
+            if (!places.TryGetValue(place, out Place current))
+            {
+                continue;
+            }
+
+            string spelling = path[place.Length..];
+            foreach (string candidate in uncovered)
+            {
+                if (Precedes(places[candidate], current, listed) && !IncludeInventory.Names.Equals(candidate, place) && inventory.Value.HasFile(candidate + spelling))
+                {
+                    rivals.Add(candidate + spelling);
+                }
+            }
+        }
+    }
+
+    // 이 자리에 있으면서 툴체인 헤더와 철자가 같은 파일이다. 툴체인은 늘 마지막이라 모두 툴체인 헤더를 가린다.
+    private string[] Hiding(string place) => hiding.GetOrAdd(place, directory =>
+    {
+        IncludeInventory files = inventory.Value;
+        if (files.Directory(directory) is not SourceDirectory listing)
+        {
+            return [];
+        }
+
+        ToolchainHeaders headers = toolchainHeaders.Value;
+        string prefix = directory + Path.DirectorySeparatorChar;
+        return [.. listing.Files.Where(headers.HasFile).Concat(listing.Directories.SelectMany(child => headers.Under(child.Name)))
+            .Select(spelling => prefix + spelling).Where(files.HasFile)];
+    });
+
+    // __has_include가 물은 이름으로 찾는 자리에 있는 모든 파일이다. 하나라도 있는가만 보면, 연 파일의 폴더에만 있어 꺾쇠로는 없던 이름이 include
+    // 디렉터리에 생긴 것을 놓친다. 툴체인에 있는지는 보지 않는다(툴체인이 바뀌면 key가 바뀐다).
+    private string[] Find(string name, Dictionary<string, Place> places)
+    {
+        string spelling = Path.DirectorySeparatorChar + name.Replace('/', Path.DirectorySeparatorChar);
+        return [.. places.Keys.Select(place => IncludeInventory.Trim(place + spelling)).Where(inventory.Value.HasFile).Distinct(IncludeInventory.Names).Order(StringComparer.Ordinal)];
+    }
+
+    private string NamesOf(NativeAction action, IReadOnlyList<DependencyEntry> dependencies)
+    {
+        IncludeInventory files = inventory.Value;
+        IEnumerable<string> directories = action.HeaderDirectories.Select(IncludeInventory.Trim);
+        // 연 파일의 폴더는 바로 아래만 본다. 출력 폴더의 것은 빌드가 끝나며 낡은 파일을 지우므로 뺀다(생성 헤더 폴더는 위에 있다).
+        IEnumerable<string> beside = dependencies.Select(dependency => Folder(dependency.Path)).Distinct(IncludeInventory.Names)
+            .Where(directory => !files.IsOutput(directory)).Order(StringComparer.Ordinal);
+        return Fingerprints.Strings([.. directories.SelectMany(directory => new[] { directory, files.NamesDigest(directory) }), "beside",
+            .. beside.SelectMany(directory => new[] { directory, files.NamesDigest(directory, false) })]);
+    }
+}

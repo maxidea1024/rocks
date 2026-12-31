@@ -44,8 +44,14 @@ internal sealed class BuildInputs
 
     private readonly string[] coveredDirectories;
 
+    // 엔진의 InputSnapshot이 내용을 보는 파일이다(액션의 입력과 선언 입력).
+    private readonly HashSet<string> coveredFiles;
+
     // 빌드 호출의 입력 메모다(메타 단계와 함께 쓴다 — Docs/Design/BuildReuse 2.6절). null이면 쓰지 않는다.
     private readonly InputMemo? memo;
+
+    /// <summary>include 결과의 새 판정이다(Docs/Design/BuildReuse 10장). null이면 헤더 이름 목록으로만 판정한다.</summary>
+    public IncludeCheck? Includes { get; init; }
 
     /// <param name="plan">이 빌드의 계획이다. null이면(action 하나만 실행하는 시험) 산출물·header 디렉터리 정보 없이 동작한다.</param>
     /// <param name="seed">BuildInfo Prepare와 첫 InputSnapshot이 읽은 digest다. 같은 파일을 다시 읽지 않는다.</param>
@@ -60,6 +66,8 @@ internal sealed class BuildInputs
             : plan.Actions.SelectMany(action => action.Outputs).ToHashSet(NativeToolchains.PathComparer);
         coveredDirectories = plan is null ? []
             : plan.Actions.SelectMany(action => action.HeaderDirectories).Distinct(NativeToolchains.PathComparer).ToArray();
+        coveredFiles = plan is null ? new(NativeToolchains.PathComparer)
+            : plan.Actions.SelectMany(action => action.Inputs.Concat(action.DeclaredInputs)).ToHashSet(NativeToolchains.PathComparer);
         if (seed is not null)
         {
             foreach ((string path, string hash) in seed.RawEntries())
@@ -157,16 +165,20 @@ internal sealed class BuildInputs
     }
 
     /// <summary>
-    /// 의존 기록에 적은 파일을 알린다. 엔진의 InputSnapshot이 덮지 않는 파일(header 디렉터리 밖 — 상대 경로로 벗어난 include 등)은
-    /// 빌드 끝에 <see cref="ChangedDependencies"/>가 다시 읽어 대조한다.
+    /// 의존 기록에 적은 파일을 알린다. 엔진의 InputSnapshot이 덮지 않는 파일(header 디렉터리 밖 — 상대 경로로 벗어난 include 등 — 과 헤더 확장자가 아닌
+    /// 파일)은 빌드 끝에 <see cref="ChangedDependencies"/>가 다시 읽어 대조한다. 돌려주는 값은 InputSnapshot이 덮는가다.
     /// </summary>
-    public void NoteDependency(string path, string hash)
+    public bool NoteDependency(string path, string hash)
     {
         string full = DirectoryPath.Full(path);
-        if (!coveredDirectories.Any(directory => Fingerprints.IsUnder(full, directory)))
+        if (coveredFiles.Contains(full) || (Fingerprints.HeaderExtensions.Contains(Path.GetExtension(full)) &&
+                coveredDirectories.Any(directory => Fingerprints.IsUnder(full, directory))))
         {
-            uncoveredDependencies.TryAdd(full, hash);
+            return true;
         }
+
+        uncoveredDependencies.TryAdd(full, hash);
+        return false;
     }
 
     /// <summary>InputSnapshot 밖의 의존 파일 가운데 기록한 해시와 지금 내용이 다른(또는 없어진) 파일이다.</summary>

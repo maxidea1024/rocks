@@ -143,7 +143,12 @@ public sealed class NativeBuildEngine
         FileHashCache.BuildInputs.Share();
         Phase("input-snapshot");
         // 입력 메모는 첫 InputSnapshot이 읽은 값에서 시작한다(같은 파일을 action마다 다시 읽지 않는다 — BuildInputs).
-        var inputs = new BuildInputs(request.RootDirectory, request.OutputDirectory, request.Toolchain, plan, prepared.Digests, request.InputMemo);
+        IncludeCheck? includes = request.IncludeCheck == NativeIncludeCheck.Off ? null
+            : new IncludeCheck(request.IncludeCheck, plan, request.Toolchain, request.OutputDirectory);
+        var inputs = new BuildInputs(request.RootDirectory, request.OutputDirectory, request.Toolchain, plan, prepared.Digests, request.InputMemo) { Includes = includes };
+        // 이름 목록은 컴파일을 시작하기 전의 것이어야 한다(Docs/Design/BuildReuse 10.4절).
+        includes?.Prepare();
+        Phase("include-inventory");
         // 다시 컴파일할 소스의 include 소유 위반을 컴파일 전에 찾는다(Docs/Design/BuildTargets 3.5절 BS1c). 있으면 컴파일을 시작하지 않는다.
         CompileFreshness freshness = CompileFreshness.Of(plan.Actions, toolchainKey, store, inputs, request.MaxParallelism, cancellationToken);
         Phase("compile-freshness");
@@ -211,13 +216,17 @@ public sealed class NativeBuildEngine
                 {
                     store.Forget(task.Result.Id);
                 }
+
+                store.ForgetMigrated();
             }
 
             Phase("stability-check");
+            store.DropOrphans(plan.Actions.Select(action => action.Id).ToHashSet(StringComparer.Ordinal));
             store.Save();
             Phase("save-records");
         }
 
+        includes?.Announce(request.OutputDirectory, stable);
         bool succeeded = stable && results.All(value => value.Succeeded);
         string? moduleManifest = null;
         IReadOnlyList<string> notices = plan.Notices;
@@ -287,6 +296,7 @@ public sealed class NativeBuildEngine
             ToolchainFingerprint = prepared.ToolchainFingerprint,
             ToolBuildIds = toolBuildIds,
             ModuleManifestPath = moduleManifest,
+            IncludeCheck = includes?.Report,
             Phases = phases
         };
 

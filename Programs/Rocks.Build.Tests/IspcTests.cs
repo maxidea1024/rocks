@@ -339,6 +339,19 @@ internal static class IspcTests
         NativeBuildResult exported = await Build(kernel);
         Check(Ran(exported, "Ispc", "Kernel") && Ran(exported, "Compile", "Kernel"), "a changed generated header recompiles the C++ consumer");
 
+        // 생성 헤더는 의존 기록에 없다. 정밀 include 검증(Docs/Design/BuildReuse 10장)은 선언 입력으로 받은 생성 헤더를 연 파일로 보고, 소스 옆에 같은
+        // 이름이 생기면 다시 컴파일한다.
+        NativeBuildRequest precise = kernel with { IncludeCheck = NativeIncludeCheck.On };
+        await Build(precise);
+        Write(fixture, "kernel/unrelated.h", "#pragma once\n");
+        Check((await Build(precise)).ExecutedActions == 0, "an unrelated header beside the source ran actions");
+        Write(fixture, "kernel/k_ispc.h", headerText);
+        Check(Ran(await Build(precise), "Compile", "Kernel"), "a header that hides the generated one recompiles the C++ consumer");
+        File.Delete(Path.Combine(fixture, "kernel", "k_ispc.h"));
+        File.Delete(Path.Combine(fixture, "kernel", "unrelated.h"));
+        Check(Ran(await Build(precise), "Compile", "Kernel"), "deleting it recompiles the consumer again");
+        await Build(kernel);
+
         // 낡은 생성 헤더는 성공한 빌드가 지운다(이름을 바꾼 원본의 옛 헤더가 증분 빌드에서만 include되지 않게).
         string stale = Path.Combine(IspcTools.HeaderDirectory(kernel.OutputDirectory, "Kernel"), "old_ispc.h");
         File.WriteAllText(stale, "// stale\n");

@@ -2,7 +2,13 @@ using Rocks.Tooling.Common;
 
 namespace Rocks.Build;
 
-// Inputs는 내용이 key에 들어가는 파일(번역 단위의 소스, archive·link의 object·라이브러리)이고, HeaderDirectories는 헤더 이름 목록이 key에
+/// <summary>
+/// 액션 하나의 선언 입력 key 둘이다. Listing은 include 디렉터리의 헤더 이름 목록을 담고, Precise는 담지 않는다(include 결과는
+/// <see cref="IncludeCheck"/>가 따로 확인한다 — Docs/Design/BuildReuse 10장). Precise는 새 판정을 쓰지 않는 액션에서 null이다.
+/// </summary>
+internal readonly record struct ActionKeys(string Listing, string? Precise = null);
+
+// Inputs는 내용이 key에 들어가는 파일(번역 단위의 소스, archive·link의 object·라이브러리)이고, HeaderDirectories는 헤더 이름 목록이 Listing key에
 // 들어가는 디렉터리(include 디렉터리와 소스 디렉터리)다. DependencyRecord는 이 action의 의존 기록 파일이다(compile action — Outputs의
 // 하나이고, 컴파일러가 연 헤더의 내용은 key가 아니라 이 기록으로 검증한다). Arguments의 {DEPFILE}은 실행 때 임시 depfile 경로가 된다.
 internal sealed record NativeAction(string Id, string Module, string Kind, string Tool,
@@ -30,7 +36,13 @@ internal sealed record NativeAction(string Id, string Module, string Kind, strin
     /// 컴파일러가 실제로 연 헤더는 의존 기록(<see cref="DependencyRecord"/>)이 검증한다(IncrementalStore.IsCurrent). FailureNote는 표시
     /// 전용이라 넣지 않는다.
     /// </summary>
-    public string Key(string toolchain, BuildInputs inputs)
+    public string Key(string toolchain, BuildInputs inputs) => Key(toolchain, inputs, true);
+
+    /// <summary>두 key다. 새 include 판정을 쓰는 빌드의 컴파일 액션만 Precise가 있다.</summary>
+    public ActionKeys Keys(string toolchain, BuildInputs inputs) =>
+        new(Key(toolchain, inputs, true), inputs.Includes is not null && IncludeCheck.Applies(this) ? Key(toolchain, inputs, false) : null);
+
+    private string Key(string toolchain, BuildInputs inputs, bool listing)
     {
         var tokens = new List<string> { toolchain, Id, Tool };
         foreach (string input in Inputs)
@@ -44,8 +56,8 @@ internal sealed record NativeAction(string Id, string Module, string Kind, strin
             tokens.Add(inputs.Content(input));
         }
 
-        tokens.Add("header-directories");
-        foreach (string directory in HeaderDirectories.Distinct(NativeToolchains.PathComparer))
+        tokens.Add(listing ? "header-directories" : "include-check 1");
+        foreach (string directory in listing ? HeaderDirectories.Distinct(NativeToolchains.PathComparer) : [])
         {
             tokens.Add(directory);
             tokens.Add(inputs.Listing(directory));
