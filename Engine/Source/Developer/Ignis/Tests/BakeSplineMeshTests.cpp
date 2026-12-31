@@ -360,7 +360,7 @@ TEST(SplineMeshBake_SceneFileAndScheduler) {
     BakeExtractOptions options = fixture.Options();
     options.scheduler = &scheduler;
     BakeExtractResult shared;
-    REQUIRE(ExtractBothWays(fixture.GetWorld(), options, shared).IsOk());
+    REQUIRE(ExtractBothWays(fixture.GetWorld(), options, shared, fixture.cache).IsOk());
     REQUIRE(scheduler.Shutdown());
     CHECK(RevisionOf(shared) == RevisionOf(result));
 }

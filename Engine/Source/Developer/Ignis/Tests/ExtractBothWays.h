@@ -7,6 +7,7 @@
 
 namespace rocks {
 
+class BakeExtractCache;
 class World;
 
 } // namespace rocks
@@ -14,6 +15,7 @@ class World;
 namespace rocks::bake_extract {
 
 class ExtractGameLane;
+struct ExtractMadeCounts;
 
 } // namespace rocks::bake_extract
 
@@ -32,9 +34,23 @@ Result<void> ExtractInBackground(World& world, const BakeExtractOptions& options
 // 두 결과의 장면 byte·진단·지문·번호가 모두 같은지다. 다르면 다른 칸을 stderr에 적는다.
 bool SameExtraction(const BakeExtractResult& left, const BakeExtractResult& right) noexcept;
 
-// ExtractBakeScene과 같다. 이어서 ExtractInBackground도 해 결과가 같은지 CHECK한다. out은 앞의
-// 결과다.
+// 추출이 새로 만든 것이 expected뿐인지다. 다르면 두 쪽의 수를 stderr에 적는다.
+bool MadeOnly(const bake_extract::ExtractMadeCounts& made,
+              const bake_extract::ExtractMadeCounts& expected) noexcept;
+
+// 처음부터 한 추출과 cache를 쓴 추출이 모두 되고 결과가 같은지다. out은 cache를 쓴 결과다.
+bool MatchesFresh(World& world, const BakeExtractOptions& options, BakeExtractCache& cache,
+                  BakeExtractResult& out) noexcept;
+
+// MatchesFresh이고, 그때 cache에 없어 새로 만든 것이 expected뿐인지다.
+bool RemakesOnly(World& world, const BakeExtractOptions& options, BakeExtractCache& cache,
+                 const bake_extract::ExtractMadeCounts& expected) noexcept;
+
+// ExtractBakeScene과 같다. 이어서 다르게 두 번 더 해 결과가 같은지 CHECK한다. out은 앞의 결과다.
+// - 뒤 스레드에서 한다(ExtractInBackground).
+// - cache를 써서 한다. 시험이 장면을 고치며 여러 번 부르면 앞의 추출이 간직한 것이 섞인다. 바로
+//   한 번 더 하면 새로 만드는 것이 없어야 한다.
 Result<void> ExtractBothWays(World& world, const BakeExtractOptions& options,
-                             BakeExtractResult& out) noexcept;
+                             BakeExtractResult& out, BakeExtractCache& cache) noexcept;
 
 } // namespace rocks::ignis_extract_test

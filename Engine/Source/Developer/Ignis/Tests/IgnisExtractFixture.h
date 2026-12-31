@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Private/Extract/Cache/BakeExtractCache.h"
 #include "ExtractBothWays.h"
 #include "../../AssetDatabase/Tests/EditorPackageSetTestSupport.h"
 #include "IgnisTestMaterials.h"
@@ -251,7 +252,7 @@ struct Fixture {
         return ExtractIn(scene, out, levels);
     }
 
-    // 이 환경의 추출 인자다(차례로 하고 기본 상한 — 시험이 필요한 것만 바꾼다).
+    // 이 환경의 추출 인자다(차례로 하고 기본 상한 — 시험이 필요한 것만 바꾼다). 보관은 넣지 않는다.
     BakeExtractOptions Options() noexcept {
         BakeExtractOptions options;
         options.packages = &set;
@@ -264,7 +265,7 @@ struct Fixture {
                            Span<const ObjectHandle> levels = {}) noexcept {
         BakeExtractOptions options = Options();
         options.buildLevels = levels;
-        return ExtractBothWays(*target.world, options, out);
+        return ExtractBothWays(*target.world, options, out, cache);
     }
 
     LightBakeKey KeyOf(ObjectHandle object) noexcept {
@@ -429,12 +430,14 @@ struct Fixture {
     // 텍스처 빌드·머티리얼 번역 프로필이다(호스트 에디터 — 결정 IGD41·IGD42).
     TargetProfile profile;
     shader::ShaderFormatFacts facts;
+    // 이 환경의 추출들이 나눠 쓰는 보관이다(ExtractBothWays).
+    BakeExtractCache cache;
     AssetId mesh;
     CornellBoxScene box;
     bool ready = false;
 };
 
-// id 패키지의 대표 객체를 고친다.
+// id 패키지의 대표 객체를 고치고, 에디터처럼 저장하지 않은 편집으로 표시한다.
 template <typename T, typename Edit>
 bool EditAsset(Fixture& fixture, AssetId id, Edit&& edit) noexcept {
     ObjectRegistry& registry = fixture.set.Registry();
@@ -460,7 +463,7 @@ bool EditAsset(Fixture& fixture, AssetId id, Edit&& edit) noexcept {
     }
 
     edit(*value.Value());
-    return true;
+    return fixture.set.MarkDirty(id).IsOk();
 }
 
 inline usize CountCode(const BakeExtractResult& result, IgnisDiagnosticCode code) noexcept {

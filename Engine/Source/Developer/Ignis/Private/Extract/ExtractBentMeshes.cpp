@@ -1,10 +1,12 @@
 #include "ExtractBentMeshes.h"
 
 #include "../Fingerprint/BakeFingerprints.h"
+#include "Cache/BakeExtractCache.h"
+#include "Cache/ExtractKeys.h"
+#include "Cache/NoteRead.h"
 #include "ExtractGameLane.h"
 #include "ExtractParallel.h"
 
-#include <AssetNugget/NuggetKey.h>
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Hash/TypeHash.h>
 #include <Core/Math/MathUtility.h>
@@ -147,9 +149,33 @@ Result<void> BendLod(const SplineMeshCurve& curve, const StaticMeshBuildResult& 
     return Result<void>::Success();
 }
 
-// 곧은 메시에서 휜 모양의 원소를 만들고 번호를 돌려준다. 정점은 비어 있다(BendLod가 채운다).
+// 곡선이 정하는 값이다. 정점은 비어 있다(BendLod가 채운다).
+Result<BentMeshBuild> StartBentMesh(ExtractState& state, uint32 straight,
+                                    const SplineMeshCurve& curve) noexcept {
+    using Out = Result<BentMeshBuild>;
+    BentMeshBuild bent(state.allocator);
+    ContentHasher hasher;
+    curve.HashDeform(hasher);
+    bent.curveHash = hasher.Finish();
+    const ComponentBounds box = curve.DeformBounds();
+    bent.materialBounds.boxMin = box.origin - box.boxExtent;
+    bent.materialBounds.boxMax = box.origin + box.boxExtent;
+    bent.materialBounds.sphereRadius = box.sphereRadius;
+    const usize lodCount = state.meshes[straight].lods.Size();
+    if (!bent.lods.TryReserve(lodCount)) {
+        return Out::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize lod = 0; lod < lodCount; ++lod) {
+        (void)bent.lods.TryEmplaceBack(state.allocator);
+    }
+
+    return Out::Success(Move(bent));
+}
+
+// 곧은 메시에서 휜 모양의 원소를 만들고 번호를 돌려준다.
 Result<uint32> AddBentMesh(ExtractState& state, uint32 straight, const ContentHash& shapeKey,
-                           const SplineMeshCurve& curve) noexcept {
+                           BentMeshBuild&& built) noexcept {
     using Out = Result<uint32>;
     MeshAsset bent(state.allocator);
     const MeshAsset& source = state.meshes[straight];
@@ -157,9 +183,9 @@ Result<uint32> AddBentMesh(ExtractState& state, uint32 straight, const ContentHa
     bent.skyOnly = source.skyOnly;
     bent.shapeKey = shapeKey;
     bent.straightMesh = straight;
-    ContentHasher hasher;
-    curve.HashDeform(hasher);
-    bent.curveHash = hasher.Finish();
+    bent.curveHash = built.curveHash;
+    bent.lods = Move(built.lods);
+    bent.materialBounds = built.materialBounds;
     bent.usable = true;
     bent.resolution = source.resolution;
     bent.lightmapChannel = source.lightmapChannel;
@@ -175,18 +201,9 @@ Result<uint32> AddBentMesh(ExtractState& state, uint32 straight, const ContentHa
         !bent.checks.TryAppend(source.checks.View()) ||
         !bent.checkNeeded.TryAppend(source.checkNeeded.View()) ||
         !bent.lodMismatch.TryAppend(source.lodMismatch.View()) ||
-        !bent.lods.TryReserve(source.lods.Size())) {
+        !bent.dependencies.TryAppend(source.dependencies.View())) {
         return Out::Failure(ErrorCode::OutOfMemory);
     }
-
-    for (usize lod = 0; lod < source.lods.Size(); ++lod) {
-        (void)bent.lods.TryEmplaceBack(state.allocator);
-    }
-
-    const ComponentBounds box = curve.DeformBounds();
-    bent.materialBounds.boxMin = box.origin - box.boxExtent;
-    bent.materialBounds.boxMax = box.origin + box.boxExtent;
-    bent.materialBounds.sphereRadius = box.sphereRadius;
 
     const auto number = static_cast<uint32>(state.meshes.Size());
     if (auto pushed = state.meshes.TryPushBack(Move(bent)); !pushed) {
@@ -196,24 +213,17 @@ Result<uint32> AddBentMesh(ExtractState& state, uint32 straight, const ContentHa
     return Out::Success(number);
 }
 
-// 메시와 모양이 같은 컴포넌트를 묶는 열쇠다. 다른 에셋이 같은 소스를 쓸 수 있어 번호도 넣는다.
-Result<ContentHash> SharingKey(uint32 straight, const ContentHash& shapeKey) noexcept {
-    NuggetKeyWriter writer;
-    writer.WriteU32(straight);
-    writer.WriteDigest(shapeKey);
-    return writer.Finish();
-}
-
 // component를 휜 메시로 바꾼다. 처음 보는 모양이면 bent에 넣는다.
 Result<void> UseBentMesh(ExtractState& state, MeshComponent& component,
                          HashMap<ContentHash, uint32, SeededHash<ContentHash>>& known,
                          Array<BentMesh>& bent) noexcept {
-    auto shapeKey = BentMeshShapeKey(state.meshes[component.mesh].shapeKey, component.bend);
+    const MeshAsset& straight = state.meshes[component.mesh];
+    auto shapeKey = BentMeshShapeKey(straight.shapeKey, component.bend);
     if (!shapeKey) {
         return Result<void>::Failure(shapeKey.Error());
     }
 
-    auto key = SharingKey(component.mesh, shapeKey.Value());
+    auto key = BentMeshKey(straight.asset, shapeKey.Value());
     if (!key) {
         return Result<void>::Failure(key.Error());
     }
@@ -223,19 +233,41 @@ Result<void> UseBentMesh(ExtractState& state, MeshComponent& component,
         return Result<void>::Success();
     }
 
-    auto curve = CurveOf(state, component);
-    if (!curve) {
-        return Result<void>::Failure(curve.Error());
+    // 간직한 것이 있으면 곡선도 읽지 않는다. 기댄 에셋은 곧은 메시가 이미 적었다.
+    Optional<BentMeshBuild> built;
+    if (state.cache != nullptr) {
+        built = state.cache->bentMeshes.Take(key.Value());
     }
 
-    auto added = AddBentMesh(state, component.mesh, shapeKey.Value(), curve.Value());
+    Optional<SplineMeshCurve> curve;
+    if (!built.HasValue()) {
+        auto read = CurveOf(state, component);
+        if (!read) {
+            return Result<void>::Failure(read.Error());
+        }
+
+        curve = read.Value();
+        auto started = StartBentMesh(state, component.mesh, curve.Value());
+        if (!started) {
+            return Result<void>::Failure(started.Error());
+        }
+
+        built.Emplace(Move(started.Value()));
+    }
+
+    auto added = AddBentMesh(state, component.mesh, shapeKey.Value(), Move(built.Value()));
     if (!added) {
         return Result<void>::Failure(added.Error());
     }
 
     component.mesh = added.Value();
-    if (auto kept = known.Insert(key.Value(), added.Value()); !kept) {
-        return Result<void>::Failure(kept.Error());
+    if (auto inserted = known.Insert(key.Value(), added.Value()); !inserted) {
+        return Result<void>::Failure(inserted.Error());
+    }
+
+    if (!curve.HasValue()) {
+        state.meshes[added.Value()].isComplete = true;
+        return Result<void>::Success();
     }
 
     return bent.TryPushBack(BentMesh{added.Value(), curve.Value()});
@@ -259,6 +291,11 @@ Result<void> BendMeshes(ExtractState& state) noexcept {
         }
     }
 
+    if (state.cache != nullptr) {
+        // 꺼내지 않은 것은 이 장면에 없는 모양이다. 스플라인을 끄는 동안 쌓이지 않게 버린다.
+        state.cache->bentMeshes.Clear();
+    }
+
     Array<BendTask> tasks(state.allocator);
     for (uint32 number = 0; number < bent.Size(); ++number) {
         for (uint32 lod = 0; lod < state.meshes[bent[number].mesh].lods.Size(); ++lod) {
@@ -268,7 +305,7 @@ Result<void> BendMeshes(ExtractState& state) noexcept {
         }
     }
 
-    return RunExtractTasks(state, tasks.Size(), [&](usize index) noexcept {
+    auto ran = RunExtractTasks(state, tasks.Size(), [&](usize index) noexcept {
         const BendTask& task = tasks[index];
         const BentMesh& item = bent[task.bent];
         MeshAsset& mesh = state.meshes[item.mesh];
@@ -276,6 +313,19 @@ Result<void> BendMeshes(ExtractState& state) noexcept {
                             mesh.lods[task.lod]);
         return made ? ErrorCode::None : made.Error();
     });
+    if (!ran) {
+        return ran;
+    }
+
+    for (const BentMesh& item : bent) {
+        state.meshes[item.mesh].isComplete = true;
+    }
+
+    if (state.cache != nullptr) {
+        state.cache->made.bentMeshes = static_cast<uint32>(bent.Size());
+    }
+
+    return ran;
 }
 
 } // namespace rocks::bake_extract

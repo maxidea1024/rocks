@@ -2,6 +2,9 @@
 
 #include "../Bulk/BakeBulk.h"
 #include "../Bulk/BakeBulkSource.h"
+#include "../Validity/PassingFailure.h"
+#include "Cache/BakeExtractCache.h"
+#include "Cache/NoteRead.h"
 #include "CopyUnsavedBulks.h"
 #include "ExtractGameLane.h"
 #include "ExtractParallel.h"
@@ -33,6 +36,8 @@ struct MeshRead {
     MeshRead(MeshRead&&) noexcept = default;
     MeshRead& operator=(MeshRead&&) noexcept = default;
 
+    // ExtractState::meshes 번호다.
+    uint32 mesh = 0;
     // 읽었다. 거짓이면 빌드하지 않는다.
     bool isRead = false;
     StaticMeshBakeInput input;
@@ -51,6 +56,12 @@ struct MeshRead {
 // 진단이 아니라 실패로 돌려줄 오류다. 나머지 열기·빌드 오류는 IGN032로 바꾼다.
 bool IsHardFailure(ErrorCode error) noexcept {
     return error == ErrorCode::OutOfMemory || error == ErrorCode::Cancelled;
+}
+
+// 읽거나 빌드하지 못한 메시로 둔다. detail은 IGN032 detail이다.
+void SetFailure(MeshAsset& asset, uint64 detail, ErrorCode error) noexcept {
+    asset.failure = detail;
+    asset.isPassing = bake_validity::IsPassingFailure(error);
 }
 
 // 에디터 객체가 담긴 패키지의 에셋 id다(없거나 찾을 수 없으면 빈 값).
@@ -117,7 +128,7 @@ Result<void> ReadMesh(EditorPackageSet& packages, const TargetProfile& profile,
             return read;
         }
 
-        asset.failure = MeshBuildFailed;
+        SetFailure(asset, MeshBuildFailed, read.Error());
         return Result<void>::Success();
     }
 
@@ -158,7 +169,7 @@ Result<void> OpenMesh(ExtractGame& game, const TargetProfile& profile, MeshAsset
             return Result<void>::Failure(opened.Error());
         }
 
-        asset.failure = MeshOpenFailed;
+        SetFailure(asset, MeshOpenFailed, opened.Error());
         return Result<void>::Success();
     }
 
@@ -168,17 +179,37 @@ Result<void> OpenMesh(ExtractGame& game, const TargetProfile& profile, MeshAsset
     auto mesh = representative ? registry.Resolve<StaticMesh>(access, representative.Value())
                                : Result<Borrow<StaticMesh>>::Failure(representative.Error());
     if (!mesh) {
-        asset.failure = MeshOpenFailed;
+        SetFailure(asset, MeshOpenFailed, mesh.Error());
         return Result<void>::Success();
     }
 
     auto value = mesh.Value().Get();
     if (!value) {
-        asset.failure = MeshOpenFailed;
+        SetFailure(asset, MeshOpenFailed, value.Error());
         return Result<void>::Success();
     }
 
     return ReadMesh(game.packages, profile, *value.Value(), asset, out);
+}
+
+// 메시를 읽고, 읽은 판과 기댄 에셋을 적는다(창구의 일).
+Result<void> ReadMeshAsset(ExtractState& state, ExtractGame& game, MeshAsset& asset,
+                           MeshRead& out) noexcept {
+    if (auto opened = OpenMesh(game, state.profile, asset, out); !opened) {
+        return opened;
+    }
+
+    if (auto noted = NoteRead(state, game, asset.asset, asset.dependencies); !noted) {
+        return noted;
+    }
+
+    if (auto noted = NoteReferences(state, game, out.slotMaterials.View()); !noted) {
+        return noted;
+    }
+
+    // 읽지 못했거나 빈 메시는 빌드하지 않으므로 여기서 끝난다.
+    asset.isComplete = !out.isRead;
+    return Result<void>::Success();
 }
 
 // 제약을 적용한 라이트맵 설정이다. render 경로(빌드한 LOD의 정점·채널 수 — 14.7.3절)로 적용한다.
@@ -215,7 +246,8 @@ Result<void> BuildMesh(ExtractState& state, MeshRead& read, MeshAsset& asset) no
             return built;
         }
 
-        asset.failure = MeshBuildFailed;
+        SetFailure(asset, MeshBuildFailed, built.Error());
+        asset.isComplete = true;
         return Result<void>::Success();
     }
 
@@ -232,13 +264,31 @@ Result<void> BuildMesh(ExtractState& state, MeshRead& read, MeshAsset& asset) no
     asset.materialBounds = asset.lods[0].bounds;
     asset.shareLods = read.shareLods;
     const usize lodCount = asset.lods.Size();
-    if (!asset.checks.TryResize(lodCount) || !asset.checkNeeded.TryResize(lodCount) ||
-        !asset.lodMismatch.TryResize(lodCount)) {
+    if (!asset.checks.TryResize(lodCount) || !asset.isChecked.TryResize(lodCount) ||
+        !asset.lodMismatch.TryResize(lodCount) || !asset.isCompared.TryResize(lodCount)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     asset.usable = true;
+    asset.isComplete = true;
     return Result<void>::Success();
+}
+
+// 간직한 메시면 그것을 쓰고 참을 돌려준다. 오류: 할당 실패.
+Result<bool> TakeKept(ExtractState& state, MeshAsset& asset) noexcept {
+    using Out = Result<bool>;
+    if (state.cache == nullptr) {
+        return Out::Success(false);
+    }
+
+    Optional<MeshBuild> kept = state.cache->meshes.Take(asset.asset);
+    if (!kept.HasValue()) {
+        return Out::Success(false);
+    }
+
+    static_cast<MeshBuild&>(asset) = Move(kept.Value());
+    auto noted = NoteKept(state, asset.dependencies.View());
+    return noted ? Out::Success(true) : Out::Failure(noted.Error());
 }
 
 Result<void> CopyBulks(ExtractState& state, Array<MeshRead>& reads) noexcept {
@@ -261,15 +311,32 @@ Result<void> CopyBulks(ExtractState& state, Array<MeshRead>& reads) noexcept {
 Result<void> LoadMeshes(ExtractState& state) noexcept {
     using namespace LoadMeshes_cpp;
     Array<MeshRead> reads(state.allocator);
-    for (usize index = 0; index < state.meshes.Size(); ++index) {
-        if (auto added = reads.TryEmplaceBack(state.allocator); !added) {
+    for (uint32 number = 0; number < state.meshes.Size(); ++number) {
+        auto kept = TakeKept(state, state.meshes[number]);
+        if (!kept) {
+            return Result<void>::Failure(kept.Error());
+        }
+
+        if (kept.Value()) {
+            continue;
+        }
+
+        auto added = reads.TryEmplaceBack(state.allocator);
+        if (!added) {
             return Result<void>::Failure(added.Error());
         }
+
+        added.Value()->mesh = number;
+    }
+
+    if (state.cache != nullptr) {
+        state.cache->made.meshes = static_cast<uint32>(reads.Size());
     }
 
     auto opened = state.lane.RunEach(
         ExtractJobKind::ReadMesh, reads.Size(), [&](ExtractGame& game, usize index) noexcept {
-            return OpenMesh(game, state.profile, state.meshes[index], reads[index]);
+            MeshRead& read = reads[index];
+            return ReadMeshAsset(state, game, state.meshes[read.mesh], read);
         });
     if (!opened) {
         return opened;
@@ -285,7 +352,7 @@ Result<void> LoadMeshes(ExtractState& state) noexcept {
             return ErrorCode::None;
         }
 
-        auto built = BuildMesh(state, read, state.meshes[index]);
+        auto built = BuildMesh(state, read, state.meshes[read.mesh]);
         // 원본의 사본은 빌드가 끝나면 쓰지 않는다.
         read.bulks.Reset();
         return built ? ErrorCode::None : built.Error();

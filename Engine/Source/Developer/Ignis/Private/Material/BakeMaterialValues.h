@@ -49,8 +49,9 @@ struct BakeMaterialValues {
     // 번역 컬렉션(IrModule::Collections 순)과 그 기본값(base 상속을 펼친 layout 순 float4)이다.
     Array<BakeMaterialCollection> collections;
     Array<Vec4> collectionVectors;
-    // 인스턴스 사슬에 subsurface profile override가 있다(profile 근사 판정 — 결정 IGD53).
-    bool overridesProfile = false;
+    // 인스턴스 사슬이 덮어쓴 subsurface profile이다(없으면 빈 값). 굽기는 있는지만 본다(profile
+    // 근사 판정 — 결정 IGD53).
+    AssetId overriddenProfile;
 };
 
 } // namespace rocks::bake_material

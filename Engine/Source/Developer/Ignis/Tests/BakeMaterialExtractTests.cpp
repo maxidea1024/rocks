@@ -135,7 +135,7 @@ TEST(BakeMaterialExtract_FormatFactsMissing) {
     options.packages = &fixture.set;
     options.profile = &fixture.profile;
     BakeExtractResult result;
-    REQUIRE(ExtractBothWays(fixture.GetWorld(), options, result).IsOk());
+    REQUIRE(ExtractBothWays(fixture.GetWorld(), options, result, fixture.cache).IsOk());
     CHECK(result.status == BakeExtractStatus::Blocked);
     REQUIRE(CountCode(result, IgnisDiagnosticCode::MaterialTranslationFailed) == 1);
     const BakeDiagnostic* failed = FindCode(result, IgnisDiagnosticCode::MaterialTranslationFailed);

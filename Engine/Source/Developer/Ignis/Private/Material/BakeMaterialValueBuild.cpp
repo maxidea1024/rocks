@@ -125,7 +125,7 @@ Result<BakeMaterialValueStatus> BuildBakeMaterialValues(Allocator& allocator,
     out.slotExtents.Clear();
     out.collections.Clear();
     out.collectionVectors.Clear();
-    out.overridesProfile = false;
+    out.overriddenProfile = AssetId{};
 
     ObjectRegistry& registry = *inputs.registry;
     const MaterialReferenceTables& references = inputs.prepared->References();
@@ -187,7 +187,15 @@ Result<BakeMaterialValueStatus> BuildBakeMaterialValues(Allocator& allocator,
         return FailWith(profile.Error());
     }
 
-    out.overridesProfile = !profile.Value().IsNull();
+    if (!profile.Value().IsNull()) {
+        auto asset = OutermostPackageId(registry, inputs.access, profile.Value());
+        if (!asset) {
+            return FailWith(asset.Error());
+        }
+
+        out.overriddenProfile = asset.Value();
+    }
+
     return StatusResult::Success(BakeMaterialValueStatus::Ready);
 }
 

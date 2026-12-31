@@ -4,6 +4,7 @@
 #include "../IgnisAllocator.h"
 #include "../OpenPackages.h"
 #include "AssetStamp.h"
+#include "PassingFailure.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
@@ -63,18 +64,7 @@ IgnisValidityProvider::IgnisValidityProvider(EditorPackageSet& packages,
 IgnisValidityProvider::~IgnisValidityProvider() = default;
 
 bool IgnisValidityProvider::IsPassingFailure(ErrorCode error) noexcept {
-    // 다른 프로그램이 파일을 쥐고 있으면 Busy나 DependencyFailed(FileErrorCode)로 온다.
-    // StaleHandle은 색인이 아직 새 파일을 모른다는 뜻이다.
-    switch (error) {
-    case ErrorCode::OutOfMemory:
-    case ErrorCode::Busy:
-    case ErrorCode::DependencyFailed:
-    case ErrorCode::IoError:
-    case ErrorCode::StaleHandle:
-        return true;
-    default:
-        return false;
-    }
+    return bake_validity::IsPassingFailure(error);
 }
 
 void IgnisValidityProvider::Update(uint32 reads, uint32 checks) noexcept {

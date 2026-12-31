@@ -37,7 +37,7 @@ constexpr Vec3d MovedIsm(2500.0, 100.0, 0.0);
 bool ExtractCached(Fixture& fixture, NuggetScene& nuggets, BakeExtractResult& out) noexcept {
     BakeExtractOptions options = fixture.Options();
     options.nuggets = nuggets.cache.Get();
-    const bool extracted = ExtractBothWays(fixture.GetWorld(), options, out).IsOk();
+    const bool extracted = ExtractBothWays(fixture.GetWorld(), options, out, fixture.cache).IsOk();
     PrintDiagnostics(out);
     return extracted && out.status == BakeExtractStatus::Ok;
 }

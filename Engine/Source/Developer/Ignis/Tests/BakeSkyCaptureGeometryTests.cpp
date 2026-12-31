@@ -51,7 +51,7 @@ bool ExtractsTo(SkyFixture& fixture, const Vec3d& expected) noexcept {
 bool ExtractLevels(SkyFixture& fixture, bool evaluateSurfaces, BakeExtractResult& out) noexcept {
     BakeExtractOptions options = fixture.Options();
     options.evaluateSurfaces = evaluateSurfaces;
-    return ExtractBothWays(fixture.GetWorld(), options, out).IsOk() &&
+    return ExtractBothWays(fixture.GetWorld(), options, out, fixture.cache).IsOk() &&
            out.status == BakeExtractStatus::Ok && out.levelFingerprints.Size() == 1;
 }
 
@@ -691,7 +691,7 @@ TEST(BakeSkyGeometry_Cancel) {
     BakeExtractOptions options = fixture.Options();
     options.cancel = source.Value().Token();
     BakeExtractResult result;
-    REQUIRE(ExtractBothWays(fixture.GetWorld(), options, result).IsOk());
+    REQUIRE(ExtractBothWays(fixture.GetWorld(), options, result, fixture.cache).IsOk());
     REQUIRE(CapturedSky(result) != nullptr);
     const BakeSky first = Move(result.scene.sky.Value());
 
@@ -733,7 +733,7 @@ TEST(BakeSkyGeometry_Scheduler) {
     BakeExtractOptions options = fixture.Options();
     options.scheduler = &workers;
     BakeExtractResult split;
-    REQUIRE(ExtractBothWays(fixture.GetWorld(), options, split).IsOk());
+    REQUIRE(ExtractBothWays(fixture.GetWorld(), options, split, fixture.cache).IsOk());
     REQUIRE(workers.Shutdown());
     REQUIRE((CapturedSky(serial) != nullptr && CapturedSky(split) != nullptr));
     CHECK(SameFaces(*CapturedSky(serial), *CapturedSky(split)));

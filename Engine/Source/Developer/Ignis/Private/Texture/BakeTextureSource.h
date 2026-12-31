@@ -59,7 +59,8 @@ struct ROCKS_IGNIS_API BakeTextureSource {
     // 원본이 있는 텍스처의 유효 빌드 설정과 원본 bulk다.
     TextureBuildSettings settings;
     BulkDataRef sourceBulk{};
-    // 합성 참조가 있으면(composite) 그 패키지와 원본 bulk다.
+    // 합성하면(composite) 참조의 원본 bulk다. compositePackage는 참조의 패키지다. 참조에 원본이
+    // 없어 합성하지 않을 때도 있다.
     bool composite = false;
     AssetId compositePackage;
     BulkDataRef compositeBulk{};

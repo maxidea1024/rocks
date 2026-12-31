@@ -2205,7 +2205,7 @@ TEST(BakeSceneExtract_LowQualityFollowsOption) {
     for (const bool isSupported : {true, false}) {
         options.supportLowQualityLightmaps = isSupported;
         BakeExtractResult result;
-        REQUIRE(ExtractBothWays(fixture.GetWorld(), options, result));
+        REQUIRE(ExtractBothWays(fixture.GetWorld(), options, result, fixture.cache));
         CHECK(result.scene.settings.supportLowQualityLightmaps == isSupported);
     }
 }
@@ -2424,7 +2424,7 @@ TEST(BakeSceneExtract_TextureScheduler) {
     BakeExtractOptions parallel = fixture.Options();
     parallel.scheduler = &workers;
     BakeExtractResult split;
-    REQUIRE(ExtractBothWays(fixture.GetWorld(), parallel, split).IsOk());
+    REQUIRE(ExtractBothWays(fixture.GetWorld(), parallel, split, fixture.cache).IsOk());
     REQUIRE(workers.Shutdown());
     REQUIRE(serial.scene.sky.HasValue() && split.scene.sky.HasValue());
     const Array<LinearColor>& a = serial.scene.sky.Value().faces;

@@ -354,7 +354,7 @@ TEST(BakeSkyCloudExtract_Fingerprint) {
     const auto extract = [&fixture](bool evaluateSurfaces, BakeExtractResult& out) noexcept {
         BakeExtractOptions options = fixture.Options();
         options.evaluateSurfaces = evaluateSurfaces;
-        return ExtractBothWays(fixture.GetWorld(), options, out).IsOk() &&
+        return ExtractBothWays(fixture.GetWorld(), options, out, fixture.cache).IsOk() &&
                out.status == BakeExtractStatus::Ok && out.levelFingerprints.Size() == 1;
     };
     BakeExtractResult last;
@@ -501,7 +501,8 @@ TEST(BakeSkyCloudExtract_CancelAndScheduler) {
     BakeExtractOptions options = fixture.Options();
     options.scheduler = &workers;
     BakeExtractResult split;
-    const bool extracted = ExtractBothWays(fixture.GetWorld(), options, split).IsOk();
+    const bool extracted =
+        ExtractBothWays(fixture.GetWorld(), options, split, fixture.cache).IsOk();
     REQUIRE(workers.Shutdown());
     REQUIRE((extracted && CapturedSky(serial) != nullptr && CapturedSky(split) != nullptr));
     CHECK(SameFaces(*CapturedSky(serial), *CapturedSky(split)));

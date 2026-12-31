@@ -1,6 +1,8 @@
 #include "../IgnisAllocator.h"
 #include "../OpenPackages.h"
 #include "BakeLevels.h"
+#include "Cache/BakeExtractCache.h"
+#include "Cache/KeepExtracted.h"
 #include "ExtractGameLane.h"
 #include "ExtractScene.h"
 #include "ExtractState.h"
@@ -86,7 +88,7 @@ constexpr Stage Stages[] = {
      },
      SurfaceWeight},
     {[](ExtractState& state, BakeExtractResult& out) noexcept {
-         return bake_extract::CaptureSky(state, out.scene);
+         return bake_extract::CaptureSky(state, out);
      },
      SkyWeight},
     {[](ExtractState& state, BakeExtractResult& out) noexcept {
@@ -131,6 +133,21 @@ Result<void> RunStages(ExtractState& state, Span<const ObjectHandle> buildLevels
 
     out.surfaceStats = state.surfaceStats;
     return Result<void>::Success();
+}
+
+// 보관을 쓰면, 이번에 읽은 에셋이 끝까지 그대로였는지 본다. 바뀌었으면 NotReady다. 앞뒤가 다른
+// 판에서 나온 오류를 보이지 않도록 진단이 있는 결과도 버린다.
+Result<void> CheckCurrent(ExtractState& state) noexcept {
+    if (state.cache == nullptr) {
+        return Result<void>::Success();
+    }
+
+    using bake_extract::ExtractGame;
+    return state.lane.Run(bake_extract::ExtractJobKind::Setup, [&](ExtractGame& game) noexcept {
+        return state.cache->stamps.IsCurrent(game.packages, state.usedAssets.View())
+                   ? Result<void>::Success()
+                   : Result<void>::Failure(ErrorCode::NotReady);
+    });
 }
 
 // 굽지 않아도 빈 자료를 게시하는 데 필요한 Level 목록이다(지문 단계가 채우는 것과 같다).
@@ -248,9 +265,16 @@ Result<void> bake_extract::ExtractScene(ExtractGameLane& lane, const BakeExtract
     using namespace bake_scene_extract;
     out = BakeExtractResult();
     SceneSetup setup;
-    if (auto read = lane.Run(
-            ExtractJobKind::Setup,
-            [&](ExtractGame& game) noexcept { return ReadSetup(game.world, options, setup, out); });
+    if (auto read = lane.Run(ExtractJobKind::Setup,
+                             [&](ExtractGame& game) noexcept {
+                                 if (options.cache != nullptr) {
+                                     if (auto begun = options.cache->Begin(game.packages); !begun) {
+                                         return begun;
+                                     }
+                                 }
+
+                                 return ReadSetup(game.world, options, setup, out);
+                             });
         !read) {
         out = BakeExtractResult();
         return read;
@@ -276,6 +300,14 @@ Result<void> bake_extract::ExtractScene(ExtractGameLane& lane, const BakeExtract
         ran = RunStages(state, options.buildLevels, out);
     }
 
+    // 취소했으면 결과가 없어 견줄 것이 없다. 다른 실패는 에셋이 바뀐 탓일 수 있어 견준다.
+    if (ran || ran.Error() != ErrorCode::Cancelled) {
+        if (auto current = CheckCurrent(state); !current) {
+            ran = Move(current);
+        }
+    }
+
+    bake_extract::KeepExtracted(state);
     if (!ran) {
         out = BakeExtractResult();
     }

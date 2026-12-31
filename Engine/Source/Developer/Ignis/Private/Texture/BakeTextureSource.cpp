@@ -35,22 +35,21 @@ IrTextureKind KindOf(TextureDimension dimension) noexcept {
     return IrTextureKind::Texture2D;
 }
 
-// object의 바깥 끝 패키지를 열고(이미 열려 있으면 그대로다) id를 돌려준다.
-Result<AssetId> OpenPackageOf(EditorPackageSet& packages, ObjectHandle object) noexcept {
+// object의 바깥 끝 패키지의 id를 package에 적고 연다(이미 열려 있으면 그대로다).
+Result<void> OpenPackageOf(EditorPackageSet& packages, ObjectHandle object,
+                           AssetId& package) noexcept {
     auto id = OutermostPackageId(packages.Registry(), packages.Access(), object);
     if (!id) {
-        return id;
+        return Result<void>::Failure(id.Error());
     }
 
-    if (id.Value().IsNull()) {
-        return Result<AssetId>::Failure(ErrorCode::NotFound);
+    package = id.Value();
+    if (package.IsNull()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    if (auto opened = packages.Open(id.Value()); !opened) {
-        return Result<AssetId>::Failure(opened.Error());
-    }
-
-    return id;
+    auto opened = packages.Open(package);
+    return opened ? Result<void>::Success() : Result<void>::Failure(opened.Error());
 }
 
 bool HasSource(const TextureSource& source) noexcept {
@@ -96,11 +95,11 @@ Result<void> DescribeCooked(const TexturePlatformData& data, BakeTextureSource& 
     return out.platform.mips.TryAppend(data.mips.View());
 }
 
-// 합성 참조 원본을 기술하고 그 패키지를 남긴다(참조 원본이 없으면 TextureTools가 합성을 끈다).
+// 합성 참조 원본을 기술한다. 참조 원본이 없으면 TextureTools가 합성을 끈다. 어느 쪽이든 읽은
+// 패키지를 남긴다(원본이 생기면 결과가 달라진다).
 Result<void> DescribeComposite(EditorPackageSet& packages, TextureBuildPreparation& prepared,
                                BakeTextureSource& out) noexcept {
-    auto opened = OpenPackageOf(packages, prepared.composite);
-    if (!opened) {
+    if (auto opened = OpenPackageOf(packages, prepared.composite, out.compositePackage); !opened) {
         return out.failure.Report(opened.Error(), AssetDiagnosticCode::MissingDependency);
     }
 
@@ -111,7 +110,6 @@ Result<void> DescribeComposite(EditorPackageSet& packages, TextureBuildPreparati
 
     if (prepared.settings.compositeMode != TextureCompositeMode::Disabled) {
         out.composite = true;
-        out.compositePackage = opened.Value();
         out.compositeBulk = prepared.compositeBulk;
     }
 
@@ -185,12 +183,10 @@ Result<void> DescribeBakeTexture(Allocator& allocator, EditorPackageSet& package
                                  BakeTextureSource& out) noexcept {
     using namespace bake_texture_source_file;
     out = BakeTextureSource(allocator);
-    auto package = OpenPackageOf(packages, texture);
-    if (!package) {
-        return out.failure.Report(package.Error());
+    if (auto opened = OpenPackageOf(packages, texture, out.package); !opened) {
+        return out.failure.Report(opened.Error());
     }
 
-    out.package = package.Value();
     {
         // 빌린 값은 이 구간에서만 쓴다(아래 단계가 다른 패키지를 열 수 있다).
         auto borrowed = packages.Registry().Resolve<Texture>(packages.Access(), texture);

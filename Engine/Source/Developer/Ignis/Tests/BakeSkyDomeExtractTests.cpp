@@ -195,7 +195,7 @@ TEST(BakeSkyDomeExtract_Fingerprint) {
         const auto extract = [&fixture](bool evaluateSurfaces, BakeExtractResult& out) noexcept {
             BakeExtractOptions options = fixture.Options();
             options.evaluateSurfaces = evaluateSurfaces;
-            return ExtractBothWays(fixture.GetWorld(), options, out).IsOk() &&
+            return ExtractBothWays(fixture.GetWorld(), options, out, fixture.cache).IsOk() &&
                    out.status == BakeExtractStatus::Ok && out.levelFingerprints.Size() == 1;
         };
         BakeExtractResult first;
@@ -278,7 +278,7 @@ TEST(BakeSkyDomeExtract_SchedulerAndCancel) {
     REQUIRE(workers.Start(config));
     BakeExtractOptions parallel = fixture.Options();
     parallel.scheduler = &workers;
-    REQUIRE(ExtractBothWays(fixture.GetWorld(), parallel, result).IsOk());
+    REQUIRE(ExtractBothWays(fixture.GetWorld(), parallel, result, fixture.cache).IsOk());
     REQUIRE(workers.Shutdown());
     REQUIRE(CapturedSky(result) != nullptr);
     CHECK(SameFaces(*CapturedSky(result), *CapturedSky(serial)));

@@ -7,6 +7,7 @@
 #include "BakeMaterialEvalFixture.h"
 #include "BakeMaterialSupplyFixture.h"
 #include "IgnisExtractFixture.h"
+#include "SavedAssetFixture.h"
 
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <Material/MaterialFunction.generated.h>
@@ -331,6 +332,104 @@ void SetKey(material::ParameterKey& key, Guid id) noexcept {
     key.parameterId = id;
 }
 
+// Gloss 하나를 내는 함수를 부르는 노드들이다.
+constexpr Guid CallNodes[] = {TestMaterialNode(1), TestMaterialNode(2)};
+
+// 함수를 두 번 불러 더하는 루트와, 둘째 호출의 Gloss만 바꾸는 인스턴스(LeafId)를 만든다.
+bool MakeFunctionCalls(ValueScene& scene) noexcept {
+    ObjectRegistry& registry = scene.Registry();
+    if (!scene.MakeAsset<MaterialFunction>(
+            FunctionId, "/Game/Ignis/MF_Gloss", [&](MaterialFunction& value) noexcept {
+                value.graph.domain = scene.Intern("MaterialFunction");
+                value.graph.mainGraph = FunctionGraphId;
+                nodegraph::Graph main(registry.ObjectAllocator());
+                main.id = FunctionGraphId;
+                if (!value.graph.graphs.TryPushBack(Move(main))) {
+                    return false;
+                }
+
+                material::ScalarParameterProperties gloss;
+                gloss.parameterName = scene.Intern("Gloss");
+                gloss.parameterId = GlossId;
+                gloss.defaultValue = RootGloss;
+                material::FunctionOutputProperties output(registry.ObjectAllocator());
+                output.outputName = scene.Intern("Result");
+                output.id = FunctionOutputId;
+                TestMaterialGraph graph{registry, scene.fixture.set.Access(), value.graph};
+                return graph.Add(TestMaterialNode(1), "Material.ScalarParameter", gloss).IsOk() &&
+                       graph.Add(TestMaterialNode(2), "Material.FunctionOutput", output).IsOk() &&
+                       graph.Connect(TestMaterialNode(1), "Result", TestMaterialNode(2), "A")
+                           .IsOk();
+            })) {
+        return false;
+    }
+
+    const auto pin = material::MaterialGuidPinKey(*registry.Names(), "P_", FunctionOutputId);
+    if (!pin.IsOk()) {
+        return false;
+    }
+
+    if (!MakeTestMaterial(
+            scene.fixture.set, RootId, "/Game/Ignis/M_Calls",
+            [&](TestMaterialGraph& graph, Material&) noexcept {
+                const Guid sum = TestMaterialNode(3);
+                if (auto added = graph.Add(sum, "Material.Add"); !added) {
+                    return added;
+                }
+
+                const StringView inputs[] = {"A", "B"};
+                for (usize index = 0; index < 2; ++index) {
+                    material::FunctionCallProperties call(registry.ObjectAllocator());
+                    call.materialFunction.assetId = FunctionId;
+                    material::FunctionCallOutput output;
+                    output.id = FunctionOutputId;
+                    output.outputName = scene.Intern("Result");
+                    if (auto pushed = call.outputs.TryPushBack(output); !pushed) {
+                        return pushed;
+                    }
+
+                    if (auto added = graph.Add(CallNodes[index], "Material.FunctionCall", call);
+                        !added) {
+                        return added;
+                    }
+
+                    nodegraph::GraphEdge edge;
+                    edge.fromNode = CallNodes[index];
+                    edge.fromPin = pin.Value();
+                    edge.toNode = sum;
+                    edge.toPin = scene.Intern(inputs[index]);
+                    if (auto pushed = graph.document.graphs[0].edges.TryPushBack(edge); !pushed) {
+                        return pushed;
+                    }
+                }
+
+                return graph.ToSurface(sum, "BaseColor");
+            })) {
+        return false;
+    }
+
+    if (!scene.Sync(RootId)) {
+        return false;
+    }
+
+    return MakeTestInstance(
+               scene.fixture.set, LeafId, "/Game/Ignis/MI_Calls", RootId,
+               [&](ObjectRegistry&, const ObjectAccessContext&, ObjectHandle,
+                   MaterialInstance& value) noexcept {
+                   material::ScalarParameterOverride gloss(registry.ObjectAllocator());
+                   gloss.key.ownerAssetId = FunctionId;
+                   gloss.key.parameterId = GlossId;
+                   gloss.key.scope.kind = material::ParameterScopeKind::FunctionCall;
+                   gloss.value = LeafGloss;
+                   if (auto pushed = gloss.key.scope.callPath.TryPushBack(CallNodes[1]); !pushed) {
+                       return pushed;
+                   }
+
+                   return value.scalarOverrides.TryPushBack(Move(gloss));
+               })
+        .IsOk();
+}
+
 } // namespace
 
 // 루트 ← middle(Gloss·텍스처) ← leaf(Gloss·Tint·Offset): 세 조합은 같은 번역 키이고 값은 다르다.
@@ -404,7 +503,7 @@ TEST(BakeMaterialValues_InstanceChainOverrides) {
     CHECK(leaf.status == BakeMaterialValueStatus::Ready);
     CHECK(middle.variantHash == root.variantHash);
     CHECK(leaf.variantHash == root.variantHash);
-    CHECK(!leaf.values.overridesProfile);
+    CHECK(leaf.values.overriddenProfile.IsNull());
 
     const material::IrModule& module = root.translation.module;
     const auto* rootGloss = ParameterNamed(root.values, module, GlossId);
@@ -480,84 +579,7 @@ TEST(BakeMaterialValues_SharedModule) {
 TEST(BakeMaterialValues_FunctionCallScopes) {
     ValueScene scene;
     REQUIRE(scene.ready);
-    ObjectRegistry& registry = scene.Registry();
-    REQUIRE(scene.MakeAsset<MaterialFunction>(
-        FunctionId, "/Game/Ignis/MF_Gloss", [&](MaterialFunction& value) noexcept {
-            value.graph.domain = scene.Intern("MaterialFunction");
-            value.graph.mainGraph = FunctionGraphId;
-            nodegraph::Graph main(registry.ObjectAllocator());
-            main.id = FunctionGraphId;
-            if (!value.graph.graphs.TryPushBack(Move(main))) {
-                return false;
-            }
-
-            material::ScalarParameterProperties gloss;
-            gloss.parameterName = scene.Intern("Gloss");
-            gloss.parameterId = GlossId;
-            gloss.defaultValue = RootGloss;
-            material::FunctionOutputProperties output(registry.ObjectAllocator());
-            output.outputName = scene.Intern("Result");
-            output.id = FunctionOutputId;
-            TestMaterialGraph graph{registry, scene.fixture.set.Access(), value.graph};
-            return graph.Add(TestMaterialNode(1), "Material.ScalarParameter", gloss).IsOk() &&
-                   graph.Add(TestMaterialNode(2), "Material.FunctionOutput", output).IsOk() &&
-                   graph.Connect(TestMaterialNode(1), "Result", TestMaterialNode(2), "A").IsOk();
-        }));
-    const Guid calls[] = {TestMaterialNode(1), TestMaterialNode(2)};
-    const auto pin = material::MaterialGuidPinKey(*registry.Names(), "P_", FunctionOutputId);
-    REQUIRE(pin.IsOk());
-    REQUIRE(MakeTestMaterial(
-        scene.fixture.set, RootId, "/Game/Ignis/M_Calls",
-        [&](TestMaterialGraph& graph, Material&) noexcept {
-            const Guid sum = TestMaterialNode(3);
-            if (auto added = graph.Add(sum, "Material.Add"); !added) {
-                return added;
-            }
-
-            const StringView inputs[] = {"A", "B"};
-            for (usize index = 0; index < 2; ++index) {
-                material::FunctionCallProperties call(registry.ObjectAllocator());
-                call.materialFunction.assetId = FunctionId;
-                material::FunctionCallOutput output;
-                output.id = FunctionOutputId;
-                output.outputName = scene.Intern("Result");
-                if (auto pushed = call.outputs.TryPushBack(output); !pushed) {
-                    return pushed;
-                }
-
-                if (auto added = graph.Add(calls[index], "Material.FunctionCall", call); !added) {
-                    return added;
-                }
-
-                nodegraph::GraphEdge edge;
-                edge.fromNode = calls[index];
-                edge.fromPin = pin.Value();
-                edge.toNode = sum;
-                edge.toPin = scene.Intern(inputs[index]);
-                if (auto pushed = graph.document.graphs[0].edges.TryPushBack(edge); !pushed) {
-                    return pushed;
-                }
-            }
-
-            return graph.ToSurface(sum, "BaseColor");
-        }));
-    REQUIRE(scene.Sync(RootId));
-    REQUIRE(MakeTestInstance(
-        scene.fixture.set, LeafId, "/Game/Ignis/MI_Calls", RootId,
-        [&](ObjectRegistry&, const ObjectAccessContext&, ObjectHandle,
-            MaterialInstance& value) noexcept {
-            material::ScalarParameterOverride gloss(registry.ObjectAllocator());
-            gloss.key.ownerAssetId = FunctionId;
-            gloss.key.parameterId = GlossId;
-            gloss.key.scope.kind = material::ParameterScopeKind::FunctionCall;
-            gloss.value = LeafGloss;
-            if (auto pushed = gloss.key.scope.callPath.TryPushBack(calls[1]); !pushed) {
-                return pushed;
-            }
-
-            return value.scalarOverrides.TryPushBack(Move(gloss));
-        }));
-
+    REQUIRE(MakeFunctionCalls(scene));
     BuiltValues leaf(scene.fixture.env.allocator);
     REQUIRE(scene.Build(LeafId, leaf));
     REQUIRE(leaf.status == BakeMaterialValueStatus::Ready);
@@ -568,11 +590,87 @@ TEST(BakeMaterialValues_FunctionCallScopes) {
         REQUIRE(origin.callPath.Size() == 1);
         const auto* info = ParameterOf(leaf.values, module, origin.identity);
         REQUIRE(info != nullptr);
-        CHECK(info->defaults[0] == (origin.callPath[0] == calls[1] ? LeafGloss : RootGloss));
+        CHECK(info->defaults[0] == (origin.callPath[0] == CallNodes[1] ? LeafGloss : RootGloss));
         ++matched;
     }
 
     CHECK(matched == 2);
+}
+
+// 보관(14.20.9절): 함수를 고치면 그것을 부르는 조합만 다시 준비한다. 번역은 함수의 그래프가 바뀔
+// 때만 다시 한다.
+TEST(BakeMaterialValues_FunctionEditsRemakeCallers) {
+    using ignis_extract_test::MatchesFresh;
+    ValueScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(MakeFunctionCalls(scene));
+    Fixture& fixture = scene.fixture;
+    REQUIRE(fixture.Build());
+    SoftObjectRef<MaterialBase> leaf(fixture.env.allocator);
+    REQUIRE(leaf.TryAssign(LeafId, "").IsOk());
+    REQUIRE(fixture.EditPart(CornellPart::Floor, [&](StaticMeshComponent& component) noexcept {
+        return component.SetMaterial(0, leaf);
+    }));
+    const auto remakes = [&](const bake_extract::ExtractMadeCounts& expected) noexcept {
+        return ignis_extract_test::RemakesOnly(fixture.GetWorld(), fixture.Options(), fixture.cache,
+                                               expected);
+    };
+    BakeExtractResult first;
+    REQUIRE(MatchesFresh(fixture.GetWorld(), fixture.Options(), fixture.cache, first));
+    REQUIRE(first.status == BakeExtractStatus::Ok);
+    CHECK(remakes({}));
+    REQUIRE(fixture.set.MarkDirty(FunctionId).IsOk());
+    CHECK(remakes({.materials = 1}));
+    REQUIRE(EditAsset<MaterialFunction>(fixture, FunctionId, [](MaterialFunction& value) noexcept {
+        // 출력에 이은 선을 끊는다.
+        value.graph.graphs[0].edges.Clear();
+    }));
+    BakeExtractResult cut;
+    CHECK(MatchesFresh(fixture.GetWorld(), fixture.Options(), fixture.cache, cut));
+    CHECK(fixture.cache.made.materials == 1 && fixture.cache.made.translations == 1);
+}
+
+// 보관(14.20.9절): 덮어쓴 profile이 사라지면 인스턴스를 다시 준비한다. 고치기만 하면 그대로 쓴다.
+TEST(BakeMaterialValues_LostProfileRemakesInstance) {
+    ignis_extract_test::SavedAssetFixture saved("ignis-profile");
+    REQUIRE(saved.ready);
+    Fixture& fixture = saved.fixture;
+    REQUIRE(fixture.Build());
+    auto path = ParseLogicalPath(fixture.env.allocator, "/Game/Ignis/SP_Lost");
+    REQUIRE((path &&
+             fixture.set.Create(path.Value(), GeneratedType<SubsurfaceProfile>::Id(), ProfileId)));
+    auto package = fixture.set.Open(ProfileId);
+    REQUIRE(static_cast<bool>(package));
+    auto profile = fixture.set.Registry().FindChild(fixture.set.Access(), package.Value(), "");
+    REQUIRE(static_cast<bool>(profile));
+    REQUIRE(MakeConstantLitMaterial(fixture.set, RootId, "/Game/Ignis/M_Profile", CornellWhite));
+    REQUIRE(MakeTestInstance(fixture.set, LeafId, "/Game/Ignis/MI_Profile", RootId,
+                             [&](ObjectRegistry& registry, const ObjectAccessContext& access,
+                                 ObjectHandle self, MaterialInstance& value) noexcept {
+                                 value.overrideSubsurfaceProfile = true;
+                                 return registry.SetReference(access, self,
+                                                              value.subsurfaceProfileOverride,
+                                                              profile.Value());
+                             }));
+    const AssetId assets[] = {LeafId, RootId, ProfileId};
+    REQUIRE(saved.Store(assets));
+    SoftObjectRef<MaterialBase> instance(fixture.env.allocator);
+    REQUIRE(instance.TryAssign(LeafId, "").IsOk());
+    REQUIRE(fixture.EditPart(CornellPart::Floor, [&](StaticMeshComponent& component) noexcept {
+        return component.SetMaterial(0, instance);
+    }));
+    const auto remakes = [&](const bake_extract::ExtractMadeCounts& expected) noexcept {
+        return ignis_extract_test::RemakesOnly(fixture.GetWorld(), fixture.Options(), fixture.cache,
+                                               expected);
+    };
+    BakeExtractResult first;
+    REQUIRE(ignis_extract_test::MatchesFresh(fixture.GetWorld(), fixture.Options(), fixture.cache,
+                                             first));
+    REQUIRE(first.status == BakeExtractStatus::Ok);
+    REQUIRE((fixture.set.Open(ProfileId) && fixture.set.MarkDirty(ProfileId)));
+    CHECK(remakes({}));
+    REQUIRE((fixture.set.Close(ProfileId) && saved.RemoveFile("SP_Lost")));
+    CHECK(remakes({.materials = 1}));
 }
 
 // 컬렉션: base 상속을 펼친 기본값에 가까운 base override가 이기고, 공급이 벡터 번호로 읽는다.
@@ -851,8 +949,9 @@ TEST(BakeMaterialValues_ProfileOverride) {
     BuiltValues root(scene.fixture.env.allocator);
     BuiltValues leaf(scene.fixture.env.allocator);
     REQUIRE(scene.Build(RootId, root) && scene.Build(LeafId, leaf));
-    CHECK(root.status == BakeMaterialValueStatus::Ready && !root.values.overridesProfile);
-    CHECK(leaf.status == BakeMaterialValueStatus::Ready && leaf.values.overridesProfile);
+    CHECK(root.status == BakeMaterialValueStatus::Ready && root.values.overriddenProfile.IsNull());
+    CHECK(leaf.status == BakeMaterialValueStatus::Ready &&
+          leaf.values.overriddenProfile == ProfileId);
     CHECK(leaf.variantHash == root.variantHash);
 }
 

@@ -1,3 +1,4 @@
+#include "Cache/BakeExtractCache.h"
 #include "ExtractBentMeshes.h"
 #include "ExtractParallel.h"
 #include "ExtractState.h"
@@ -65,11 +66,13 @@ ErrorCode RunTask(ExtractState& state, const MeshTask& task) noexcept {
                                                     mesh.lightmapChannel, mesh.resolution);
         if (!mismatch) {
             // 채널이 없는 LOD는 대조하지 않는다(검사가 Missing으로 알린다).
-            return mismatch.Error() == ErrorCode::InvalidArgument ? ErrorCode::None
-                                                                  : mismatch.Error();
+            if (mismatch.Error() != ErrorCode::InvalidArgument) {
+                return mismatch.Error();
+            }
         }
 
-        mesh.lodMismatch[task.lod] = mismatch.Value() ? 1 : 0;
+        mesh.lodMismatch[task.lod] = mismatch && mismatch.Value() ? 1 : 0;
+        mesh.isCompared[task.lod] = 1;
         return ErrorCode::None;
     }
 
@@ -79,10 +82,12 @@ ErrorCode RunTask(ExtractState& state, const MeshTask& task) noexcept {
     }
 
     mesh.checks[task.lod] = checked.Value();
+    mesh.isChecked[task.lod] = 1;
     return ErrorCode::None;
 }
 
-// 필요한 검사·대조를 모아 돌린다(scheduler가 있으면 나눠서 — 일마다 쓰는 칸이 다르다).
+// 필요한데 아직 하지 않은 검사·대조를 모아 돌린다(scheduler가 있으면 나눠서 — 일마다 쓰는 칸이
+// 다르다).
 Result<void> RunMeshTasks(ExtractState& state) noexcept {
     Array<MeshTask> tasks(state.allocator);
     for (uint32 meshNumber = 0; meshNumber < state.meshes.Size(); ++meshNumber) {
@@ -92,19 +97,23 @@ Result<void> RunMeshTasks(ExtractState& state) noexcept {
         }
 
         for (uint32 lod = 0; lod < mesh.lods.Size(); ++lod) {
-            if (mesh.checkNeeded[lod] != 0) {
+            if (mesh.checkNeeded[lod] != 0 && mesh.isChecked[lod] == 0) {
                 if (auto pushed = tasks.TryPushBack(MeshTask{meshNumber, lod, false}); !pushed) {
                     return pushed;
                 }
             }
 
             // 공유 LOD는 LOD 0 원본에서 만든 축소 LOD다(14.8.4절 5항).
-            if (mesh.shareLods && lod > 0) {
+            if (mesh.shareLods && lod > 0 && mesh.isCompared[lod] == 0) {
                 if (auto pushed = tasks.TryPushBack(MeshTask{meshNumber, lod, true}); !pushed) {
                     return pushed;
                 }
             }
         }
+    }
+
+    if (state.cache != nullptr) {
+        state.cache->made.meshChecks = static_cast<uint32>(tasks.Size());
     }
 
     return RunExtractTasks(state, tasks.Size(),
@@ -372,6 +381,12 @@ Result<void> ResolveMeshes(ExtractState& state) noexcept {
     // 1) 메시 에셋마다 읽고 빌드한다.
     if (auto loaded = LoadMeshes(state); !loaded) {
         return loaded;
+    }
+
+    for (MeshAsset& mesh : state.meshes) {
+        if (auto resized = mesh.checkNeeded.TryResize(mesh.lods.Size()); !resized) {
+            return resized;
+        }
     }
 
     // 2) 라이트맵을 받을 수 있는 컴포넌트가 쓰는 (메시, LOD)만 검사한다.

@@ -1,3 +1,6 @@
+#include "../Validity/PassingFailure.h"
+#include "Cache/BakeExtractCache.h"
+#include "Cache/NoteRead.h"
 #include "ExtractGameLane.h"
 #include "ExtractState.h"
 #include "TextureInputDigest.h"
@@ -29,29 +32,10 @@ struct SlotCheck {
     }
 };
 
-// 텍스처 에셋 하나의 검사다. slot과 견주는 일은 뒤에서 한다(CheckSlot).
-struct TextureCheck {
-    TextureCheck(AssetId asset, Allocator& allocator) noexcept : texture(asset), source(allocator) {
-    }
-
-    AssetId texture;
-    // 에셋을 열지 못했다.
-    bool unavailable = false;
-    bool renderTarget = false;
-    // 클래스가 정하는 종류다. 텍스처 클래스가 아니면 None이다.
-    material::IrTextureKind kind = material::IrTextureKind::None;
-    // 렌더 타깃이 아닌 텍스처의 검사 결과와 해시다. AddSource가 ExtractState로 옮긴다.
-    bake_texture::BakeTextureSource source;
-    ContentHash digest{};
-    // ExtractState::materialTextures 번호다. 처음 쓰는 slot이 매긴다.
-    uint32 number = bake_material::NoBakeTextureSource;
-};
-
 // 검사 단계의 공유 값이다.
 struct TexturePass {
     ExtractState& state;
-    Array<TextureCheck> checks;
-    // 텍스처 → checks 번호다.
+    // 텍스처 → ExtractState::materialTextureChecks 번호다.
     HashMap<AssetId, uint32, SeededHash<AssetId>> index;
 };
 
@@ -62,6 +46,7 @@ Result<void> ListTextures(TexturePass& pass, const MaterialRecord& record) noexc
     }
 
     Allocator& allocator = pass.state.allocator;
+    Array<MaterialTextureCheck>& checks = pass.state.materialTextureChecks;
     const MaterialTranslationRecord& translation = *pass.state.translations[record.translation];
     for (const bake_material::BakeScanTexture& scanned : translation.scan.textures) {
         const AssetId texture = record.values->slotTextures[scanned.slot];
@@ -69,8 +54,8 @@ Result<void> ListTextures(TexturePass& pass, const MaterialRecord& record) noexc
             continue;
         }
 
-        const uint32 number = static_cast<uint32>(pass.checks.Size());
-        if (auto pushed = pass.checks.TryPushBack(TextureCheck(texture, allocator)); !pushed) {
+        const uint32 number = static_cast<uint32>(checks.Size());
+        if (auto pushed = checks.TryPushBack(MaterialTextureCheck(texture, allocator)); !pushed) {
             return pushed;
         }
 
@@ -84,9 +69,11 @@ Result<void> ListTextures(TexturePass& pass, const MaterialRecord& record) noexc
 
 // 텍스처를 열어 검사한다(창구의 일). 못 쓰는 텍스처는 check에 남긴다. 오류: 할당 실패, 해시를
 // 만들지 못함.
-Result<void> CheckTexture(ExtractState& state, ExtractGame& game, TextureCheck& check) noexcept {
+Result<void> CheckTexture(ExtractState& state, ExtractGame& game,
+                          MaterialTextureCheck& check) noexcept {
     const auto unavailable = [&](ErrorCode error) noexcept {
         check.unavailable = true;
+        check.isPassing = bake_validity::IsPassingFailure(error);
         return error == ErrorCode::OutOfMemory ? Result<void>::Failure(error)
                                                : Result<void>::Success();
     };
@@ -123,6 +110,7 @@ Result<void> CheckTexture(ExtractState& state, ExtractGame& game, TextureCheck& 
     if (auto described = bake_texture::DescribeBakeTexture(
             state.allocator, game.packages, state.profile, texture.Value(), check.source);
         !described || check.source.failure.failed) {
+        check.isPassing = check.source.failure.isPassing;
         return described;
     }
 
@@ -135,10 +123,30 @@ Result<void> CheckTexture(ExtractState& state, ExtractGame& game, TextureCheck& 
     return Result<void>::Success();
 }
 
+// 텍스처를 검사하고, 읽은 판과 기댄 에셋을 적는다.
+Result<void> ReadTexture(ExtractState& state, ExtractGame& game,
+                         MaterialTextureCheck& check) noexcept {
+    if (auto checked = CheckTexture(state, game, check); !checked) {
+        return checked;
+    }
+
+    if (auto noted = NoteRead(state, game, check.texture, check.dependencies); !noted) {
+        return noted;
+    }
+
+    if (auto noted = NoteRead(state, game, check.source.compositePackage, check.dependencies);
+        !noted) {
+        return noted;
+    }
+
+    check.isComplete = true;
+    return Result<void>::Success();
+}
+
 // 검사 결과를 처음 쓰는 slot이 번호를 매겨 추출 상태로 옮긴다. 원본 없는 텍스처는 그 조합에
 // IGN023을 낸다.
-Result<void> AddSource(ExtractState& state, const MaterialRecord& record, TextureCheck& check,
-                       Guid node) noexcept {
+Result<void> AddSource(ExtractState& state, const MaterialRecord& record,
+                       MaterialTextureCheck& check, Guid node) noexcept {
     if (check.source.cooked && !check.source.failure.failed) {
         if (auto added = AddMaterialDiagnostic(
                 state, record, IgnisDiagnosticCode::TextureSourceMissing,
@@ -148,11 +156,12 @@ Result<void> AddSource(ExtractState& state, const MaterialRecord& record, Textur
         }
     }
 
-    check.number = static_cast<uint32>(state.materialTextures.Size());
+    const auto number = static_cast<uint32>(state.materialTextures.Size());
     if (auto pushed = state.materialTextures.TryPushBack(Move(check.source)); !pushed) {
         return pushed;
     }
 
+    check.number = number;
     return state.materialTextureDigests.TryPushBack(check.digest);
 }
 
@@ -171,7 +180,7 @@ Result<SlotCheck> CheckSlot(TexturePass& pass, const MaterialRecord& record,
         return Result<SlotCheck>::Success(result);
     }
 
-    TextureCheck& check = pass.checks[*pass.index.Find(texture)];
+    MaterialTextureCheck& check = state.materialTextureChecks[*pass.index.Find(texture)];
     if (check.unavailable) {
         result.reason = MaterialTextureCannotBuild;
         return Result<SlotCheck>::Success(result);
@@ -300,7 +309,37 @@ Result<void> ResolveRecord(TexturePass& pass, MaterialRecord& record,
     return Result<void>::Success();
 }
 
-// 굽기가 닿는 텍스처를 모두 모아 하나씩 연다.
+// 간직한 검사를 넣고, 없는 것의 번호를 missing에 더한다.
+Result<void> TakeKept(ExtractState& state, Array<uint32>& missing) noexcept {
+    for (uint32 number = 0; number < state.materialTextureChecks.Size(); ++number) {
+        MaterialTextureCheck& check = state.materialTextureChecks[number];
+        Optional<MaterialTextureCheck> kept;
+        if (state.cache != nullptr) {
+            kept = state.cache->materialTextures.Take(check.texture);
+        }
+
+        if (!kept.HasValue()) {
+            if (auto pushed = missing.TryPushBack(number); !pushed) {
+                return pushed;
+            }
+
+            continue;
+        }
+
+        check = Move(kept.Value());
+        if (auto noted = NoteKept(state, check.dependencies.View()); !noted) {
+            return noted;
+        }
+    }
+
+    if (state.cache != nullptr) {
+        state.cache->made.materialTextures = static_cast<uint32>(missing.Size());
+    }
+
+    return Result<void>::Success();
+}
+
+// 굽기가 닿는 텍스처를 모두 모아 간직하지 않은 것을 하나씩 연다.
 Result<void> CheckTextures(TexturePass& pass) noexcept {
     ExtractState& state = pass.state;
     for (const MaterialRecord& record : state.materials) {
@@ -319,9 +358,15 @@ Result<void> CheckTextures(TexturePass& pass) noexcept {
         return listed;
     }
 
-    return state.lane.RunEach(ExtractJobKind::CheckMaterialTexture, pass.checks.Size(),
+    Array<uint32> missing(state.allocator);
+    if (auto taken = TakeKept(state, missing); !taken) {
+        return taken;
+    }
+
+    return state.lane.RunEach(ExtractJobKind::CheckMaterialTexture, missing.Size(),
                               [&](ExtractGame& game, usize index) noexcept {
-                                  return CheckTexture(state, game, pass.checks[index]);
+                                  return ReadTexture(state, game,
+                                                     state.materialTextureChecks[missing[index]]);
                               });
 }
 
@@ -331,8 +376,7 @@ Result<void> CheckTextures(TexturePass& pass) noexcept {
 
 Result<void> ResolveMaterialTextures(ExtractState& state) noexcept {
     extract_material_textures::TexturePass pass{
-        state, Array<extract_material_textures::TextureCheck>(state.allocator),
-        HashMap<AssetId, uint32, SeededHash<AssetId>>(state.allocator)};
+        state, HashMap<AssetId, uint32, SeededHash<AssetId>>(state.allocator)};
     if (auto checked = extract_material_textures::CheckTextures(pass); !checked) {
         return checked;
     }

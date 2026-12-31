@@ -19,7 +19,8 @@ class ExtractGameLane;
 // 몫이다. 바로 하는 창구는 닫지 않으므로 부른 쪽이 닫는다.
 //
 // options.packages는 읽지 않는다(창구의 것을 쓴다). 오류: ExtractBakeScene과 같고, 창구가 닫혔거나
-// options.cancel이 취소됐으면 Cancelled다. 실패하면 out은 빈 결과다.
+// options.cancel이 취소됐으면 Cancelled다. options.cache가 있고 추출하는 사이에 읽은 에셋이
+// 바뀌었으면 NotReady다. 실패하면 out은 빈 결과다.
 ROCKS_IGNIS_API Result<void> ExtractScene(ExtractGameLane& lane, const BakeExtractOptions& options,
                                           BakeExtractResult& out) noexcept;
 

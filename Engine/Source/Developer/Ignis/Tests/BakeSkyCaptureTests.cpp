@@ -266,7 +266,7 @@ TEST(BakeSkyCapture_Resolution) {
         BakeExtractOptions options = fixture.Options();
         options.evaluateSurfaces = false;
         BakeExtractResult result;
-        REQUIRE(ExtractBothWays(fixture.GetWorld(), options, result).IsOk());
+        REQUIRE(ExtractBothWays(fixture.GetWorld(), options, result, fixture.cache).IsOk());
         REQUIRE(result.scene.sky.HasValue());
         CHECK(result.scene.sky.Value().resolution == test.expected);
         CHECK(result.scene.sky.Value().faces.IsEmpty());

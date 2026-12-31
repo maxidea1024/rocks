@@ -250,7 +250,7 @@ TEST(BakeSurfaceExtract_SameBytesHoweverSplit) {
         }
 
         BakeExtractResult result;
-        CHECK(ExtractBothWays(fixture.GetWorld(), options, result).IsOk());
+        CHECK(ExtractBothWays(fixture.GetWorld(), options, result, fixture.cache).IsOk());
         CHECK(result.status == BakeExtractStatus::Ok);
         CHECK(RevisionOf(result) == revision);
     }

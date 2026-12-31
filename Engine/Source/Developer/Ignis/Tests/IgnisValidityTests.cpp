@@ -94,7 +94,7 @@ LightmapInstanceEntry EntryOf(Fixture& fixture, const BakeExtractResult& result,
 bool ExtractPrints(Fixture& fixture, BakeExtractResult& out) noexcept {
     BakeExtractOptions options = fixture.Options();
     options.evaluateSurfaces = false;
-    return ExtractBothWays(fixture.GetWorld(), options, out).IsOk() &&
+    return ExtractBothWays(fixture.GetWorld(), options, out, fixture.cache).IsOk() &&
            out.status == BakeExtractStatus::Ok;
 }
 
@@ -107,11 +107,9 @@ bool SetPartMesh(Fixture& fixture, CornellPart part, AssetId mesh) noexcept {
 }
 
 bool EditMeshResolution(Fixture& fixture, AssetId mesh, int32 resolution) noexcept {
-    return EditAsset<StaticMesh>(fixture, mesh,
-                                 [resolution](StaticMesh& value) noexcept {
-                                     value.lightMapResolution = resolution;
-                                 }) &&
-           fixture.set.MarkDirty(mesh).IsOk();
+    return EditAsset<StaticMesh>(fixture, mesh, [resolution](StaticMesh& value) noexcept {
+        value.lightMapResolution = resolution;
+    });
 }
 
 // 조명 자료의 판정 재료를 print로 쓴다.
@@ -134,7 +132,7 @@ bool WriteLighting(Fixture& fixture, uint64 print) noexcept {
             instance.Value()->inputFingerprint = print;
             written = instance.Value()->relevantStaticLights.TryPushBack(BakedLight).IsOk();
         });
-    return edited && written && fixture.set.MarkDirty(LightingDataId).IsOk();
+    return edited && written;
 }
 
 } // namespace
@@ -368,7 +366,6 @@ TEST(IgnisValidity_LodGroup) {
 
     REQUIRE(EditAsset<StaticMesh>(
         fixture, fixture.mesh, [&](StaticMesh& mesh) noexcept { mesh.lodGroup = name.Value(); }));
-    REQUIRE(fixture.set.MarkDirty(fixture.mesh).IsOk());
     BakeExtractResult grouped;
     REQUIRE(ExtractPrints(fixture, grouped));
     const LightmapInstanceEntry after = EntryOf(fixture, grouped, CornellPart::Floor);
