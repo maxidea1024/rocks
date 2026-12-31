@@ -35,7 +35,6 @@ unknown nonzero wire tag는 그대로 열거하고 skip할 수 있다. 알려진
 
 `RecordListWriter`는 바깥 `ArchiveWriter` 위에 목록을 제자리로 쓴다(리플렉션 struct 원소 배열). `Begin(out, count, limits)`가 최종 항목 수를 쓰고(count > maxItems이거나 4 + count × 52 > maxPayloadBytes면 쓰기 전에 CapacityExceeded), 항목마다 `BeginItem`이 u64 길이 자리만 쓰며 항목 Record는 호출자가 `RecordWriter`로 out에 바로 쓴 뒤 `EndItem`이 길이를 채운다(out이 길이 자리보다 짧거나 Record envelope가 아니면 InvalidArgument, maxItemBytes 초과나 지금까지의 payload > maxPayloadBytes는 CapacityExceeded). `End`는 항목 수가 count와 같고 전체가 maxPayloadBytes 안인지 확인한다. 같은 항목을 같은 순서로 쓰면 `RecordListBuilder::Finish`의 payload와 같은 byte다.
 
-
 ## PackedRecords (wire tag 20)
 
 `WireType::PackedRecords`는 숫자로만 된 struct의 배열을 한 덩어리로 담는다(설계: `Docs/Design/PackedStructArray.ko.md`). payload는 u8 형식 번호 1, u32 원소 수(1 이상), u32 노드 수, 원소 struct(ID·버전·자식 수), 앞순서로 적은 구성 노드, 원소마다 이어 붙인 숫자 값이다. 필드 구성을 배열마다 한 번만 적으므로 원소마다 Record envelope를 쓰는 RecordList보다 작다. 필드 값 자리에만 오고 컨테이너 안 자리에는 오지 않는다.
