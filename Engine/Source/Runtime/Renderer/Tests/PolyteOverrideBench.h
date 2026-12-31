@@ -42,7 +42,8 @@ struct PolyteOverrideBench : PolyteSceneBench {
                 AddOwned(TexturedId, textured) && AddOwned(WaterId, water) &&
                 AddOwned(VolumeId, volume) && AddOwned(DecalId, decal);
         if (ready) {
-            meshes.SetPolyteRow(renderer_test::BoxMeshId(TwoSectionMesh), PolyteRow());
+            meshes.SetPolyteRow(renderer_test::BoxMeshId(TwoSectionMesh), PolyteRow(),
+                                polyte.AttachmentsOf(0));
         }
 
         scene.SetPolyteOverrideRules(render::PolyteOverrideRules{true, true, true});
