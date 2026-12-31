@@ -256,7 +256,8 @@ public abstract class TestsModule : ModuleRules
         // The Advanced Copy plan tests (Docs/Design/RocksStrata section 36.3 item 23) create a level with the level asset hooks to see it filtered.
         // The create menu test (Docs/Design/RocksStrata section 33.12 item 9) shapes menu labels with the GraphView test shaper.
         ["AssetBrowser"] = ["AssetTestFixtures", "Curves", "GraphView", "LevelAssetsEditor"],
-        ["AssetCommandlets"] = ["AssetTestFixtures", "CoreTypeBindings", "Curves"],
+        // The plugin processor cook test (Docs/Design/BuildTargets section 3.13) registers its set through ProductCookProcessors.
+        ["AssetCommandlets"] = ["AssetTestFixtures", "CoreTypeBindings", "Curves", "ProductCookProcessors"],
         ["AssetCooker"] = ["AssetTestFixtures", "CoreTypeBindings", "Curves"],
         // The two-AssetManager tests (Docs/Design/AssetSystem section 22.4.1 AS5e3) build each AssetManager with CreateEngineAssetManager, the
         // rule the editor shell viewport shares with EngineAssets.
