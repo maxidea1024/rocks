@@ -291,3 +291,4 @@
 - [24.179 PU6c4 Sprite 머티리얼 구현](24-Revisions/24.179-Pu6c4SpriteMaterials.ko.md)
 - [24.180 PU8h2 예제 플러그인 MousePositionPort 구현](24-Revisions/24.180-Pu8h2MousePositionSample.ko.md)
 - [24.181 PU6d 머티리얼 계약 설계](24-Revisions/24.181-Pu6dDesign.ko.md)
+- [24.182 PU6d1 리뷰 반영과 PU6d2 렌더러 쿠킹 제외 구현](24-Revisions/24.182-Pu6d2RendererCookOut.ko.md)
