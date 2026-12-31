@@ -73,6 +73,13 @@ UE와 다르게 정한 것(개선이거나 Rocks 규칙):
 - 인라인 객체: ascent = 높이 − 오프셋, descent = 오프셋(오프셋 = 기준선에서 객체 아래까지, UE `FSlateImageRun` `Baseline` 기본 0 — 객체 아래가 글자 기준선). 아이콘 기본은 글자 상자 가운데: 문단 A·D, 높이 h면 ascent = (A − D)/2 + h/2, descent = h/2 − (A − D)/2.
 - 밑줄·취소선은 클러스터 글꼴 기준이다(UE `FSlateTextUnderlineLineHighlighter` — run 스타일 글꼴): `LabelDecoration`에 underlineOffset(기준선 아래)·thickness를 싣고(셰이퍼가 `FontMetrics::underlinePosition`·`underlineThickness`로 채운다, 0이면 지금 규칙 — 줄 바닥·`lineHeight/16`), 취소선은 기준선 − ascent × 0.3(UE strike 기본 위치 — 시험 값). 히트 테스트·caret·선택 상자 높이는 줄 높이다.
 
+#### 27.5a 줄 높이 배율의 남는 공간(2026-12-31)
+
+- 줄 높이 배율로 늘어난 공간은 모두 기준선 아래에 붙는다(UE와 같다). 여러 줄 본문에서는 문제가 없지만, 말풍선·표 칸·코드 상자·체크 상자 옆 글처럼 **둘레 상자 안에서 가운데로 보여야 하는 글**은 위로 치우친다.
+- `ParagraphMetrics::centersLines`(기본 거짓)를 더한다. 참이면 남는 공간을 줄의 위아래에 반씩 둔다(CSS half-leading). 줄의 `baseline`만 `(줄 높이 − 자연 높이) / 2`만큼 내려가고 줄 높이와 문단 크기는 같다. 배율이 1보다 작으면 위아래에서 똑같이 줄어든다.
+- 글리프, 밑줄, 인라인 객체는 모두 `baseline`에서 자리를 얻으므로 따로 고칠 것이 없다. caret과 선택 상자는 지금처럼 줄 높이다.
+- 마크다운(28장)은 켠다. 다른 곳의 모양은 바뀌지 않는다.
+
 ### 27.6 여러 글꼴 셰이핑
 
 - 공용 함수(TextLayout — 셰이퍼마다 따로 짜지 않는다): `text::ShapeParagraphRuns(backend, font, plain, runs, options, out)`.
@@ -114,6 +121,19 @@ UE와 다르게 정한 것(개선이거나 Rocks 규칙):
 ### 27.8a 찾은 글 강조
 
 `SetHighlightRanges(ranges, color)`가 원문 byte 구간들의 바탕을 칠하고, `RangeBounds(begin, end)`가 구간의 첫 보이는 줄 조각 상자를 준다. 앱이 `GetPlainText`에서 찾아 칠하고 그 자리로 스크롤한다(AI Assistant의 대화 안 찾기). 레이블의 같은 이름 함수(35.4절)를 앱이 직접 부르지 않는다. `RichText`는 링크의 hover·초점이 바뀔 때마다 레이블의 장식을 다시 입히므로 강조가 지워지고, 레이블 함수는 스타일이 준 바탕(코드 글자)을 지운다. 여기서는 스타일 바탕 위에 구간만 덮는다. 마크업을 바꾸면 강조도 지운다.
+
+### 27.8b 글자색 구간(2026-12-31)
+
+- `SetColorRanges(Span<const RichTextColorRange>)`가 원문 byte 구간마다 글자색(`ColorRef`)을 덮는다. 다시 셰이핑하지 않고 장식만 바꾸므로 코드에 구문 색을 입혀도 배치 비용이 없다.
+- 구간은 앞에서부터 겹치지 않게 준다. 순서가 어긋나거나 글의 끝을 넘으면 `InvalidArgument`이고 앞의 색이 남는다. 링크의 색은 덮지 않는다.
+- 마크업을 바꾸면 지워진다. 강조(27.8a)와 함께 쓸 수 있다: 강조는 바탕, 이것은 글자다.
+
+### 27.8c 글자 둘레만 칠하는 바탕(2026-12-31)
+
+- 지금의 `highlight`는 줄 높이를 꽉 채운다. 문장 안의 코드 글자에 쓰면 줄 간격까지 칠해져 아래로 늘어지고, 두 줄로 나뉘면 위아래가 붙는다.
+- `LabelDecoration`과 `RichTextRunStyle`에 `highlightRadius`를 더한다. 0(기본)이면 지금과 같다. 0보다 크면 그 글자의 자연 높이(ascent + descent)만 칠하고, 양 끝을 2씩 내밀고, 그 반경으로 둥글린다. 이어진 같은 바탕은 줄마다 상자 하나다.
+- 내민 2는 글자를 밀지 않는다. 옆 글자와의 사이는 글자 사이 공백이 만든다.
+- 찾은 글 강조와 고른 글은 지금처럼 줄 높이를 채운다.
 
 ### 27.9 레이블 쪽 바탕(UW4r1 — `TextLabel`)
 

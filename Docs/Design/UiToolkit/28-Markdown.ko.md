@@ -60,6 +60,14 @@
 - 시험 접근: `TableFooterElement(i)`, `BlockCount()`, `BlockKind(i)`, `BlockElement(i)`(그 블록의 RichText — 없으면 빈 포인터), `BlockBounds(i)`, `MarkerBounds(i)`, `HeadingSlug(i)`, `Document()`(Initialize 전 null). `ScrollToHeading(slug)`는 `#조각` 링크와 같다.
 - 뷰는 자기 경계로 잘라 그린다(넘친 표 — `SetClipToBounds`). 블록 마크업 Text 상한은 16 MiB다(이스케이프로 원문보다 커진다 — Text 기본 1 MiB). 원문을 바꿀 때 새 블록을 모두 붙인 뒤 앞 블록을 뗀다(붙이다 실패하면 새로 붙인 것만 뗀다).
 
+### 28.4a 구문 색, 문장 안 코드, 표(2026-12-31)
+
+- `SetCodeColorizer(MarkdownCodeColorizer)`: 코드 블록을 만들 때 `(언어, 코드, 색 구간 out)`으로 부른다. 돌려준 구간을 `RichText::SetColorRanges`로 입힌다. UiFramework는 언어를 모른다. 토큰기는 ToolElements에 있고(53.13.3a절) 쓰는 쪽이 잇는다. 정하지 않았거나 구간이 비면 지금처럼 한 색이다. 마크다운이 흘러오는 동안 바뀐 블록만 다시 부른다.
+- 문장 안 코드(`` ` ``)는 27.8c절의 둥근 바탕이다. 색은 `MarkdownStyle::inlineCode`다.
+- 표의 머리 칸은 굵지 않은 `MarkdownStyle::tableHeader` 색이다(UE Assistant).
+- 글은 모두 `centersLines`(27.5a절)다. 글머리표와 체크 상자는 첫 줄의 글자 가운데에 맞춘다.
+- 표 아래 요소(`SetTableFooter`)와 다음 블록 사이에도 블록 간격을 둔다.
+
 ### 28.5 링크
 
 - 블록 RichText의 링크 클릭은 `MarkdownView`의 콜백이 먼저 받는다(참이면 끝).

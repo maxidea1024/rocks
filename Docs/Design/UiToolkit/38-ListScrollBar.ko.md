@@ -71,3 +71,15 @@ ScrollView(23.6)와 같은 이름·뜻이다. 쓰는 쪽이 두 부품에서 같
 10. **기본 여백 2**: UE 목록 막대 칸(두께 + 4, 막대 위아래 2)을 따른다(38.1).
 11. **UiWidget 목록 위젯**: `ListViewBaseWidget`에 `showScrollbar`·`scrollbarVisibility`(Auto·Always)·`scrollbarPlacement`·`scrollbarPadding` 속성과 접근자(UE `UListViewBase::SetScrollbarVisibility`·`UListView` `ScrollBarPadding`). 저장값이 범위 밖이면 Warning 뒤 기본이다.
 12. **시험 보강**: 손잡이 끌기(Move), 바깥 막대 끌기·끊은 뒤 끌기 무시·목록 소멸 뒤 끌기, 안쪽 → 바깥 전환, 막대 전 끄기·다시 켜기, 열 머리 칸, Overlay 막대 위 누름, 막대 켠 TileView 열·요청 항목(`UiFramework_ListScrollBarToggleHeaderAndOverlayPress`·`UiFramework_TileScrollBarColumnsAndRequestedItem`), 위젯 속성(`UiWidget_ListScrollBarProperties`).
+
+### 38.7 맨 아래 따라가기와 보던 자리(2026-12-31)
+
+채팅과 로그처럼 뒤에 붙는 목록에 쓴다. 지금은 쓰는 쪽마다 스크롤을 다시 맞추는 코드를 가졌고, 행 높이가 다르면 한 프레임 늦거나 끝까지 닿지 않았다. 목록이 배치하는 자리에서 맞춘다.
+
+- `SetFollowsEnd(bool)`(기본 거짓). 켜면 맨 아래를 보는 동안 항목이 늘거나 행이 커져도 맨 아래에 머문다. 사용자가 위로 올리면 멈추고, 맨 아래(4 이내)로 돌아오면 다시 따라간다. `ScrollToEnd()`는 곧바로 따라가게 한다. `SetScrollOffset`과 `ScrollIndexIntoView`는 놓인 자리로 다시 정한다.
+- `IsFollowingEnd()`가 지금 상태이고 `SetOnFollowingEndChanged(Delegate<void(bool)>)`가 배치 끝에서 바뀐 것을 알린다("맨 아래로" 단추를 보이고 숨길 때 쓴다).
+- `GetPlace()`는 보이는 첫 항목의 키와 그 항목의 위 끝에서 보이는 위 끝까지의 거리다(`ListPlace`). `SetPlace(place)`는 다음 배치에서 그 자리를 보인다. 항목이 없으면 지금 자리다. 아직 재지 않은 행이 앞에 있어도 항목 기준이라 맞다. Measured에서만 쓴다.
+- `HoldPlace()`는 다음 배치 한 번 동안 따라가지 않고 보던 첫 항목을 지킨다. 사용자가 행을 펼치거나 접을 때 부른다. 누른 자리가 움직이지 않는다. 그 배치 뒤에도 맨 아래면 다시 따라간다.
+- `SetEstimatedRowHeight(Optional<float>)`: 잰 행이 하나도 없을 때 쓰는 추정 높이다. 비면 지금처럼 `rowHeight`다. 최소 높이와 추정 높이가 같으면 첫 배치에서 행을 너무 많이 만든다.
+- 배치마다 끝을 다시 구하고(잰 높이가 바뀌면 최대 세 번) 마지막에 한 번 더 맞춘다. 세 번 안에 끝나지 않으면 다음 배치를 요청한다.
+- 시험: 붙이기·행이 커지기·행이 줄기에서 끝에 머묾, 위로 올리면 멈춤, 돌아오면 이어짐, `HoldPlace`로 끝의 행을 펼치면 그 행의 위 끝이 그대로, 자리 저장과 되찾기(앞이 재지 않은 채, 항목이 없어진 채), 행 5,000개에서 만든 행 수가 보이는 수에 비례.
