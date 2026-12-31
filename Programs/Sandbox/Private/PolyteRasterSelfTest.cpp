@@ -419,7 +419,9 @@ void PolyteRasterRun::CheckAttachments(const RasterCase& drawn, const RasterImag
         }
 
         const uint32* const item = &image.visible[usize{number - 1} * layout::PolyteItemWords];
-        if (item[2] >> layout::PolyteItemAttachmentShift == 0) {
+        // 맨 위 bit는 하드웨어가 그렸다는 표시라 붙임 번호가 아니다.
+        if ((item[2] >> layout::PolyteItemAttachmentShift & layout::PolyteItemAttachmentMask) ==
+            0) {
             continue;
         }
 

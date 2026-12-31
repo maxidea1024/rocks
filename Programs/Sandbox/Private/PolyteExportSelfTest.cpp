@@ -637,11 +637,10 @@ void PolyteExportRun::Compare(const ExportCase& drawn, const ExportImage& image)
 
             ++written;
             voxels += IsVoxel(image, code) ? 1u : 0u;
-            attached += image.visible[usize{cluster} * layout::PolyteItemWords + 2] >>
-                                    layout::PolyteItemAttachmentShift !=
-                                0
-                            ? 1u
-                            : 0u;
+            const uint32 attachment = image.visible[usize{cluster} * layout::PolyteItemWords + 2] >>
+                                          layout::PolyteItemAttachmentShift &
+                                      layout::PolyteItemAttachmentMask;
+            attached += attachment != 0 ? 1u : 0u;
             if (row >= instances_.Size()) {
                 ++wrongVelocity;
                 continue;
