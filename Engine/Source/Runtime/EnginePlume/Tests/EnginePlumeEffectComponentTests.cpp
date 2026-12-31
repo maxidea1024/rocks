@@ -97,9 +97,11 @@ const WorldSubsystemType PlumeWorldTypes[] = {
 };
 
 // EnginePlumeWorldSubsystemTests.cpp의 Fixture와 같은 수명 순서다. withPlume이 거짓이면
-// PlumeWorldSubsystem 없는 World를 연다.
+// PlumeWorldSubsystem 없는 World를 연다. dedicatedServer가 참이면 전용 서버 World다(PUD454 —
+// PlumeWorldSubsystem::Type()을 넣어도 생성 판정이 거른다).
 struct Fixture {
-    explicit Fixture(bool withPlume = true) noexcept : types(allocator), modules(types, allocator) {
+    explicit Fixture(bool withPlume = true, bool dedicatedServer = false) noexcept
+        : types(allocator), modules(types, allocator) {
         registered = RegisterWorldTypes(modules).IsOk() && RegisterEnginePlumeTypes(modules).IsOk();
         auto actor = RegisterNativeClass<EffectTestActor>(types);
         auto tickParent = RegisterNativeClass<TickParentComponent>(types);
@@ -115,6 +117,7 @@ struct Fixture {
         desc.name = "PlumeEffectTest";
         desc.context = {0x504c554d45ull, 6};
         desc.timeStep = {FrameSeconds, 0.25, 8};
+        desc.isDedicatedServer = dedicatedServer;
         if (withPlume) {
             desc.subsystems = Span<const WorldSubsystemType>(PlumeWorldTypes);
         }
@@ -488,6 +491,39 @@ TEST(EnginePlume_EffectNoSubsystem) {
         value.Activate(false);
     }));
     CHECK(fixture.world->IsPendingDestroy(component));
+}
+
+// 전용 서버 World에는 PlumeWorldSubsystem이 생기지 않고(PUD454), 효과 컴포넌트를 든 Actor를 그대로
+// 둘 수 있으며 자동 활성(로드 적용)·명시 활성 모두 경고 없이 아무것도 하지 않는다(UE NC 1324–1333).
+// 클라이언트 World는 같은 생성 정보로 subsystem을 갖는다.
+TEST(EnginePlume_EffectDedicatedServerWorld) {
+    {
+        Fixture client(true, false);
+        REQUIRE(client.started);
+        CHECK(client.plume != nullptr);
+    }
+
+    BatchLogs logs;
+    LogInstallScope installed(logs.logs);
+    Fixture server(true, true);
+    REQUIRE(server.started);
+    REQUIRE(server.world->IsDedicatedServer());
+    CHECK(server.plume == nullptr);
+    CHECK(server.world->GetSubsystem<PlumeWorldSubsystem>() == nullptr);
+    const ObjectHandle component = server.Spawn();
+    REQUIRE(
+        server.On(component, [](EffectComponent& value) noexcept { CHECK(value.autoActivate); }));
+    REQUIRE(server.Load(component, SystemAsset, server.data));
+    CHECK(!server.IsActive(component));
+    REQUIRE(server.On(component, [](EffectComponent& value) noexcept {
+        value.Activate(true);
+        CHECK(!value.IsActive());
+        CHECK(value.Effect().IsNull());
+    }));
+    CHECK(server.Tick());
+    CHECK(!server.IsActive(component));
+    CHECK(!server.world->IsPendingDestroy(component));
+    CHECK(logs.WarningCount() == 0);
 }
 
 // 아직 쓰지 않는 필드를 바꾸면 필드마다 한 번 경고하고, 실행 중 setter는 Unsupported다. 그리기

@@ -721,6 +721,18 @@ public:
         return matches;
     }
 
+    // level 이상(Warning이면 Warning·Error·Fatal)의 기록 수다.
+    uint32 CountAtLeast(LogLevel level) const noexcept {
+        uint32 matches = 0;
+        for (uint32 index = 0; index < count; ++index) {
+            if (levels[index] >= level) {
+                ++matches;
+            }
+        }
+
+        return matches;
+    }
+
     LogLevel levels[MaxRecords]{};
     char templates[MaxRecords][TextBytes]{};
     uint32 count = 0;
@@ -750,6 +762,12 @@ struct BatchLogs {
     uint32 Count(const char* text) noexcept {
         (void)logs.Pump();
         return capture.Count(LogLevel::Warning, text);
+    }
+
+    // 경고 이상 기록 수다(어떤 경고도 없어야 하는 시험).
+    uint32 WarningCount() noexcept {
+        (void)logs.Pump();
+        return capture.CountAtLeast(LogLevel::Warning);
     }
 
     SystemAllocator allocator;
