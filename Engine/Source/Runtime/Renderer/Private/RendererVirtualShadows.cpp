@@ -579,6 +579,9 @@ Result<void> RendererVirtualShadows::CollectDraws(const VirtualShadowBuildInputs
         const uint32 contextView = light.view != NoVirtualShadow ? readers_[light.view] : 0u;
         const Span<const RenderViewResult> cameras =
             ShadowInstanceDistanceViews(rules.distanceViews);
+        const InstanceLodSelection* const lods = light.view != NoVirtualShadow
+                                                     ? &inputs.views[contextView].instanceLods
+                                                     : inputs.localLods;
         // 지역 광원의 페이지는 화면마다 새로 받으므로 읽는 화면마다 그린다. 앞 화면이 그린 페이지는
         // GPU가 바로 거른다.
         for (usize number = 0; number < readers_.Size(); ++number) {
@@ -586,8 +589,8 @@ Result<void> RendererVirtualShadows::CollectDraws(const VirtualShadowBuildInputs
                 continue;
             }
 
-            if (auto added =
-                    views_[number]->draws.AddLight(maps, index, contextView, cameras, casters);
+            if (auto added = views_[number]->draws.AddLight(maps, index, contextView, cameras,
+                                                            casters, lods);
                 !added) {
                 return added;
             }

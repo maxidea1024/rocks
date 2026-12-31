@@ -1,3 +1,5 @@
+#include "InstanceGroupBench.h"
+#include "RendererTestInstances.h"
 #include "TerrainDrawBench.h"
 #include "VirtualShadowRendererBench.h"
 
@@ -6,6 +8,7 @@
 #include <Core/Math/Matrix4.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <RenderBase/RenderLane.h>
+#include <RenderData/RenderInstanceLods.h>
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/RendererFramePacket.h>
 #include <RenderData/ViewDesc.h>
@@ -415,6 +418,83 @@ TEST(RendererVirtualShadows_TerrainLodsFollowTheView) {
         CHECK((clipmaps != 0) == (measured != 0) && (locals != 0) == (measured != 0));
         REQUIRE(bench.Frame());
         CHECK(bench.Virtual().Invalidations().IsEmpty());
+    }
+}
+
+// 가상 그림자의 화면 view가 종류(방향광인가)마다 그리는 묶음의 LOD(bit)다. LOD의 메시는 1과 2다.
+uint32 DrawnLods(const Bench& bench, usize view, bool clipmap) noexcept {
+    const render::VirtualShadowMeshDraws& draws = bench.Virtual().View(view).draws;
+    uint32 lods = 0;
+    for (const render::VirtualShadowMeshCandidate& candidate : draws.Candidates()) {
+        const uint32 map = draws.Lights()[candidate.light].firstMap;
+        if (bench.Virtual().Maps()->Maps()[map].clipmap != clipmap) {
+            continue;
+        }
+
+        for (const uint32 draw :
+             draws.DrawLists().Slice(candidate.firstDraw, candidate.drawCount)) {
+            const uint32 mesh = draws.Draws()[draw].mesh.slot.index;
+            lods |= mesh == 0 ? 0u : 1u << (mesh - 1);
+        }
+    }
+
+    return lods;
+}
+
+// 해는 화면마다 그 화면이 고른 LOD로, 지역 광원은 화면들이 함께 고른 가장 자세한 LOD로 그린다.
+// 모든 광원이 가상 그림자라 atlas가 비어도 함께 쓰는 LOD를 고른다. LOD가 바뀐 것으로는 페이지를
+// 버리지 않는다.
+TEST(RendererVirtualShadows_MeshesUseTheChosenLods) {
+    constexpr uint32 First = 1u;
+    constexpr uint32 Second = 2u;
+    constexpr double Near = 700.0;
+    constexpr double Far = -2500.0;
+    struct Case {
+        usize viewCount;
+        double cameras[2];
+        uint32 sun[2];
+        uint32 local;
+    };
+    const Case cases[] = {{1, {Near, Near}, {First, First}, First},
+                          {1, {Far, Near}, {Second, First}, Second},
+                          {2, {Near, Far}, {First, Second}, First},
+                          {2, {Far, Near}, {Second, First}, First},
+                          {2, {Far, Far}, {Second, Second}, Second}};
+    SystemAllocator allocator;
+    Bench bench(allocator);
+    REQUIRE(bench.surface.ready && bench.Start());
+    const render::RenderMeshId meshes[] = {renderer_test::BoxMeshId(1),
+                                           renderer_test::BoxMeshId(2)};
+    const render::RenderMeshAdd meshAdds[] = {{meshes[0], bench.mesh}, {meshes[1], bench.mesh}};
+    render::RenderInstanceGroupValues values = renderer_test::GroupValues(1);
+    values.lodSelection = render::RenderInstanceLodSelection::Instance;
+    render::RenderInstanceAdd add = renderer_test::GroupAddOf(
+        InstanceCount, renderer_test::TranslationOf(1000.0), renderer_test::PlainInstanceFlags);
+    add.desc.mesh = meshes[0];
+    add.desc.sectionMaterials = Span<const render::RenderMaterialId>(&Surface, 1);
+    renderer_test::GroupUpdate update(allocator, add.id, values);
+    update.Spawn(0, renderer_test::GroupLocalAt(0.0, 0.0, 0.0));
+    const render::RenderInstanceLod lods[] = {
+        {0, meshes[0], Span<const render::RenderMaterialId>(&Surface, 1), 1.0f},
+        {1, meshes[1], Span<const render::RenderMaterialId>(&Surface, 1), 0.1f}};
+    const render::RenderInstanceLods list{add.id, lods};
+    render::SceneChangeList changes = renderer_test::GroupChanges(update.View(), &add);
+    changes.meshAdds = meshAdds;
+    changes.instanceLods = Span<const render::RenderInstanceLods>(&list, 1);
+    REQUIRE(bench.Frame(changes) && bench.Frame() && bench.Frame());
+    for (const Case& test : cases) {
+        bench.viewCount = test.viewCount;
+        for (uint32 view = 0; view < 2; ++view) {
+            bench.views[view].cameraLocation = Vec3d(test.cameras[view], 0.0, 0.0);
+        }
+
+        REQUIRE(bench.Frame() && bench.Virtual().ViewCount() == test.viewCount);
+        REQUIRE(bench.renderer.Shadows().views.IsEmpty());
+        CHECK(bench.Virtual().Invalidations().IsEmpty());
+        for (uint32 view = 0; view < test.viewCount; ++view) {
+            CHECK(DrawnLods(bench, view, true) == test.sun[view]);
+            CHECK(DrawnLods(bench, view, false) == test.local);
+        }
     }
 }
 

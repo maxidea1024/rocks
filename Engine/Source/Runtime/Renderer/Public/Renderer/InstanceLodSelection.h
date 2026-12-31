@@ -75,6 +75,9 @@ public:
         return mixed_[value - FirstMixed].slots[order];
     }
 
+    // 인스턴스가 있는 자리 slot을 그리는 LOD의 순번이다.
+    uint32 OrderOf(const InstanceGroupLods& group, uint32 slot) const noexcept;
+
     // 판정한 묶음이다(행 오름차순).
     Span<const InstanceGroupLods> Groups() const noexcept {
         return groups_.View();

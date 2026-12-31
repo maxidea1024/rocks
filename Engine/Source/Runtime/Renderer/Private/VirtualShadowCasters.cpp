@@ -158,6 +158,7 @@ Result<void> VirtualShadowCasters::Append(const Row& entry) noexcept {
     VirtualShadowMeshRow mesh;
     mesh.row = row;
     mesh.first = static_cast<uint32>(out.Size());
+    mesh.firstGpuRow = drawn.FirstRow();
     mesh.upright = append(InstanceFacing::Upright);
     mesh.mirrored = append(InstanceFacing::Mirrored);
     return mesh.upright + mesh.mirrored == 0 ? Result<void>::Success()

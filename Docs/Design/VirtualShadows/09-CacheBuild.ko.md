@@ -142,7 +142,11 @@ f = clamp(1 − s / limit, 0, 1)²        limit은 화면 크기 0.2가 놓이�
 - 높이 차의 표는 LOD의 짝마다 하나다(LOD가 `R`개면 `R(R − 1) / 2`개). 비어 있으면 LOD로는 무효화하지 않는다. 수가 맞지 않는 지형은 렌더러가 받지 않는다(`RenderTerrainTable::ValidateDesc`).
 - 식과 기억은 `VirtualShadowTerrainLod.h`, 쓰는 곳은 `VirtualShadowSceneState::UpdateTerrainLods`다.
 
-**보통 메시의 LOD.** 인스턴스 LOD(Renderer 55.6절)는 병합했지만, 가상 그림자는 아직 첫 LOD(가장 자세한 것)로 그린다. 모양은 맞고 삼각형만 많다. VS6e에서 고른 LOD를 쓴다. 방향광은 그 화면이 고른 LOD(`InstanceLodSelection`)를, 지역 광원은 화면들이 함께 쓰므로 atlas의 그림자와 같은 규칙(`GroupShadowLods`)으로 정한 LOD를 쓴다. 고른 LOD가 바뀐 것으로는 무효화하지 않는다. UE도 하지 않는다. 다음에 다른 까닭으로 다시 그릴 때 지금 LOD가 된다. 이때 4장의 규칙("지금 다시 그려도 같다")에서 LOD의 차이는 뺀다.
+**보통 메시의 LOD.** 인스턴스 묶음은 고른 LOD(Renderer 55.6절)로 그린다. 방향광은 그 화면이 고른 LOD(`InstanceLodSelection`)를, 지역 광원은 화면들이 함께 쓰므로 atlas의 그림자와 같은 규칙(`GroupShadowLods`)으로 정한 LOD를 쓴다. 그래서 한 화면의 목록에 같은 묶음이 두 가지 LOD로 들 수 있다. 화면이 여럿일 때 함께 쓰는 LOD는, 그림자 광원이 모두 가상 그림자라 atlas가 비었을 때도 고른다. 고른 LOD가 바뀐 것으로는 무효화하지 않는다. UE도 하지 않는다. 다음에 다른 까닭으로 다시 그릴 때 지금 LOD가 된다. 이때 4장의 규칙("지금 다시 그려도 같다")에서 LOD의 차이는 뺀다.
+
+- 그리기는 (장면 행, LOD의 순번)만으로 정해진다. 화면마다 나누지 않는다. `BuildShadowRowDraws`가 받는 항목에 순번이 있고, 같은 메시와 머티리얼을 쓰는 것은 LOD가 달라도 한 그리기로 묶인다.
+- 후보(인스턴스 하나와 광원 하나)는 늘 LOD 하나에 든다. `VirtualShadowMeshDraws::AddLight`가 인스턴스의 자리로 순번을 묻고(`InstanceLodSelection::OrderOf`), `Finish`가 그 순번의 그리기 목록을 후보에 적는다. GPU가 읽는 형식과 셰이더는 그대로다.
+- 그림자를 드리우는 섹션이 없는 LOD를 고른 인스턴스는 후보에서 빠진다.
 
 **opacity mask가 시간이나 카메라를 읽는 Masked**(4.1절). 머티리얼이 그것을 읽는지 지금은 알 수 없다. 머티리얼의 traits에 `animatesOpacityMask`를 더한다. 번역기가 opacity mask(와 dither)의 식에서 시간, 카메라, 화면 위치를 읽는 노드에 닿는지 본다. traits의 형식이 바뀌어 머티리얼을 모두 다시 쿠킹하므로, 다른 쿠킹 변경과 같은 묶음에 넣는다.
 

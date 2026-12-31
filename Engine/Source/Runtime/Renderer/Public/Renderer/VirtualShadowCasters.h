@@ -51,6 +51,8 @@ struct VirtualShadowMeshRow {
     uint32 first = 0;
     uint32 upright = 0;
     uint32 mirrored = 0;
+    // 행의 첫 GPU Scene 행이다. 묶음의 자리는 이만큼 뺀 값이다.
+    uint32 firstGpuRow = 0;
 };
 
 // 그림자를 드리우는 지형 component 하나다. 늘 인스턴스 하나다.

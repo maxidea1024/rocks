@@ -620,7 +620,8 @@ Result<void> BuildShadowRowDraws(const RenderScene& scene, Span<ShadowRowDraws> 
                 continue;
             }
 
-            const Span<const DrawItemKey> items = scene.DrawItems(row);
+            const uint32 lod = rows[index].lod;
+            const Span<const DrawItemKey> items = scene.LodDrawItems(row, lod);
             for (usize item = 0; item < items.Size(); ++item) {
                 const DrawItemKey& key = items[item];
                 if (key.pass != pass) {
@@ -639,7 +640,7 @@ Result<void> BuildShadowRowDraws(const RenderScene& scene, Span<ShadowRowDraws> 
 
                 for (const FacingPart& part : parts.View()) {
                     if (auto pushed = entries.TryPushBack(MakeBatchEntry(
-                            scene, row, key, 0, item, 0, part, static_cast<uint32>(index)));
+                            scene, row, key, lod, item, 0, part, static_cast<uint32>(index)));
                         !pushed) {
                         return pushed;
                     }
@@ -653,7 +654,7 @@ Result<void> BuildShadowRowDraws(const RenderScene& scene, Span<ShadowRowDraws> 
         for (usize index = 0; index < entries.Size(); ++index) {
             const BatchEntry& entry = entries[index];
             if (index == 0 || !SameKey(entries[index - 1], entry)) {
-                const DrawItemKey& key = scene.DrawItems(entry.sceneRow)[entry.item];
+                const DrawItemKey& key = scene.LodDrawItems(entry.sceneRow, entry.lod)[entry.item];
                 if (auto pushed = draws.TryPushBack(MakeInstanceBatch(pass, entry, key, 0, 0));
                     !pushed) {
                     return pushed;

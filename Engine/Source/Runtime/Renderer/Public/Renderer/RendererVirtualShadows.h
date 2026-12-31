@@ -26,6 +26,7 @@ class WorkerScheduler;
 
 namespace rocks::render {
 
+class InstanceLodSelection;
 class ParticleDrawTable;
 class PolyteRowSource;
 class RenderLightTable;
@@ -71,6 +72,9 @@ struct VirtualShadowBuildInputs {
     const ShadowSettings* shadows = nullptr;
     bool terrain = false;
     const TerrainPolyteChoice* terrainPolyte = nullptr;
+    // 지역 광원의 그림자가 쓰는 인스턴스 LOD다(화면들이 함께 쓴다 — Docs/Design/Renderer 55.6절).
+    // null이면 첫 LOD다. 방향광은 views의 것을 쓴다.
+    const InstanceLodSelection* localLods = nullptr;
     const RenderMaterialTable* materials = nullptr;
     ParticleDrawTable* particles = nullptr;
     WorkerScheduler* scheduler = nullptr;
