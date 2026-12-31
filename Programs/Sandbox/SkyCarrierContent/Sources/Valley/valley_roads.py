@@ -28,6 +28,7 @@ STEPS = np.array([(3, 0), (3, 1), (2, 2), (1, 3), (0, 3), (-1, 3), (-2, 2), (-3,
 SHELF, SIDE, TRACK, VERGE = 9.0, 9.0, 2.6, 4.5     # metres: half the level shelf, the slope beside it, half the gravel, its soft edge
 APART, STRIP, LOOSE, BEND = 30.0, 7.0, 20.0, 14.0  # metres: roads closer than this share a height, strips closer than this overlap, an open end sinks back over this, the tightest bend
 SHAPE, ROAD, FENCE = 0, 1, 2                       # what a segment makes: ground only, ground and the strip, a fence only
+NEAR_EYE = 350.0                                   # metres: the strip is drawn no farther than this (M_ValleyTrack)
 MAGIC, VERSION = b"RKVR", 1
 
 
@@ -196,6 +197,15 @@ def build():
     return r, roads
 
 
+def seen(roads):
+    """The strip lies only where a camera of the glide comes near enough to see it; elsewhere the paint on the ground is all there is."""
+    import valley_glide                                     # it reads the flight, which was laid over these roads
+    flight = valley_glide.Flight(); eyes = cKDTree(np.array([m.eye for cut in flight.cuts for m in flight.moments(cut)])); kept = 0
+    for road in roads.values():
+        n = len(road.kinds); far = eyes.query(road.curve)[0].reshape(n, -1).min(1); road.kinds[(road.kinds == ROAD) & (far > NEAR_EYE)] = SHAPE; kept += (road.kinds == ROAD).sum()
+    print(f"strip on {kept} segments near the flight")
+
+
 def write(path, roads):
     """valley.roads, little-endian: header, points (x y z in metres, yaw and pitch in degrees), segments (start, end, kind, road)."""
     first = {}; points = []; segments = []
@@ -231,7 +241,7 @@ def sheet(path, r, roads):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); parser.add_argument("--sheet"); args = parser.parse_args()
-    r, roads = build(); valley_ground.write_land(OUT / "valley.land", r.height, r.weights, r.cell); points, segments = write(OUT / "valley.roads", roads); np.savez(OUT / "roads.npz", **{k: v.line for k, v in roads.items()})
+    r, roads = build(); seen(roads); valley_ground.write_land(OUT / "valley.land", r.height, r.weights, r.cell); points, segments = write(OUT / "valley.roads", roads); np.savez(OUT / "roads.npz", **{k: v.line for k, v in roads.items()})
     print(f"{points} points, {segments} segments, {sum(v.along[-1] for v in roads.values()) / 1000:.1f} km -> {OUT / 'valley.roads'}")
     if args.sheet:
         sheet(args.sheet, r, roads)

@@ -14,6 +14,7 @@ for folder in ("Programs/Sandbox/TestContent/Sources/Showcase", "Programs/Sandbo
 import make_terrain  # noqa: E402
 from make_showcase import Graph, asset_id, param_id  # noqa: E402
 
+GROUND_CORNER = 4032.0                                  # metres from the corner of the ground to the middle of the world
 WATER = 1400.0                                          # cm, height of the water (valley_land.py WATER)
 # The painted layers in the order of the weights in valley.ground (valley.land has the first three; the splines of the roads paint Track). The tints lean to the olive, brown and grey of the look we want.
 GROUND = [
@@ -163,6 +164,30 @@ def m_ground():
     return g.document("Valley ground (Docs/Design/SkyCarrierGlide.ko.md): the mountain layers with the look of the valley, wet along the water. "
                       "A level that uses it needs grass maps (RocksStrata --run=terrain-grass).",
                       {"usage.vertexInputs": "Terrain", "traits.useMaterialAttributes": True, "traits.tangentSpaceNormal": False})
+
+
+class RoadGraph(make_terrain.TerrainGraph):
+    """The layers of the ground on a mesh that lies on it: the same places of the world give the same pictures, so the edge does not show."""
+
+    def layer_coords(self, mapping):
+        corner = self.add_(self.mul(self.mask(place_in_floats(self), {"XY": "rg", "XZ": "rb", "YZ": "gb"}[mapping]), .01), GROUND_CORNER if mapping == "XY" else 0.0)
+        return self.div(corner, self.scalar("QuadSize", "Mapping", 4.0))
+
+
+def m_track():
+    """The strip of a gravel road: the gravel of the ground, packed and smooth where wheels run, grass on the crown, a broken edge."""
+    g = RoadGraph("M_ValleyTrack"); surface = make_terrain.Surface(g); colour = g.add("Material.VertexColor"); parts, heights = {}, {}
+    for layer in (GROUND[0], GROUND[3]):
+        attributes, heights[layer.name] = make_terrain.layer_attributes(g, surface, layer); parts[layer.name] = g.add("Material.BreakAttributes"); g.link(attributes, parts[layer.name], "MaterialAttributes")
+    grass, gravel = parts["Grass"], parts["Track"]; patches = g.mask(g.terrain_texture("T_TerrainScree_BH", g.div(surface.meters["XY"], 7.0), "Color"), "a")
+    green = g.smoothstep(.55, .85, g.add_(g.mul(colour["A"], g.add_(.35, patches)), g.mul(g.sub(heights["Grass"], heights["Track"]), .35))); worn = g.mul(colour["B"], .75)
+    base = g.lerp(g.mul(gravel["BaseColor"], g.lerp(1.0, .80, worn)), grass["BaseColor"], green); distant = g.smoothstep(4000.0, 60000.0, g.op("Material.PixelDepth"))
+    g.surface("DefaultLit", BaseColor=base, Metallic=0.0, Roughness=g.lerp(g.lerp(gravel["Roughness"], .62, worn), grass["Roughness"], green), Specular=g.mul(gravel["Specular"], g.lerp(1.0, .3, distant)),
+              Normal=g.normalize(g.lerp(g.lerp(gravel["Normal"], surface.normal, g.mul(worn, .7)), grass["Normal"], green)))
+    # Stones reach farther out than the sand between them; far away the strip gives way to the paint on the ground below it.
+    solid_ = g.saturate(g.mul(g.sub(g.add_(g.mul(colour["G"], 1.6), g.mul(heights["Track"], .6)), .55), 1.6)); near = g.one_minus(g.smoothstep(25000.0, 34000.0, g.op("Material.PixelDepth"))); at = g.add("Material.ScreenPosition")["PixelPosition"]
+    g.out(AmbientOcclusion=g.mul(gravel["AmbientOcclusion"], colour["R"]), OpacityMask=g.custom("dither of the edge", "return frac(52.9829189 * frac(dot(floor(at), float2(0.06711056, 0.00583715)))) < share ? 1.0 : 0.0;", "Float1", at=at, share=g.mul(solid_, near)))
+    return g.document("Valley of the sky carrier demo: the strip of a gravel road, laid along the splines of the terrain", {"traits.blendMode": "Masked", "traits.tangentSpaceNormal": False, "usage.vertexInputs": "StaticMesh,SplineMesh"})
 
 
 # Terrain grass: (name, painted layer).
@@ -342,4 +367,5 @@ def write(folder):
         comment, properties = build(g)
         (folder / f"{name}.rmaterial").write_text(g.document("Valley of the sky carrier demo: " + comment, properties), encoding="utf-8", newline="\n")
     (folder / "M_ValleyGround.rmaterial").write_text(m_ground(), encoding="utf-8", newline="\n")
-    return [*MATERIALS, "M_ValleyGround"]
+    (folder / "M_ValleyTrack.rmaterial").write_text(m_track(), encoding="utf-8", newline="\n")
+    return [*MATERIALS, "M_ValleyGround", "M_ValleyTrack"]

@@ -9,6 +9,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
+#include <WorldIntegration/Components/SplineMeshParams.h>
 
 namespace sandbox {
 
@@ -70,6 +71,12 @@ struct ValleyRoads {
     rocks::Array<ValleyRoadSegment> segments;
 };
 
+// 길을 따라 놓인 메시 하나다. 곡선은 place의 local cm이다.
+struct ValleyRoadStrip {
+    rocks::Transform place = rocks::Transform::Identity();
+    rocks::SplineMeshParams curve;
+};
+
 // 한 종류를 심은 자리다. 자리는 월드 cm이고 땅의 가운데가 원점이다.
 struct ValleyPlants {
     static constexpr rocks::usize NameBytes = 16;
@@ -103,6 +110,18 @@ rocks::Result<void> ReadValleyRoads(rocks::Allocator& allocator, rocks::StringVi
 rocks::Result<void> WriteValleyGround(rocks::Allocator& allocator, rocks::StringView directory,
                                       rocks::StringView fileName, const ValleyLand& land,
                                       rocks::ContentHash& hash) noexcept;
+
+// 길에 놓인 메시를 directory의 fileName에 쓴다. 스플라인이 없는 게임 World가 읽는다. ground는
+// WriteValleyGround가 준 해시다. 오류: 파일 쓰기와 할당의 오류. 까닭은 Error로 남긴다.
+rocks::Result<void> WriteValleyStrips(rocks::Allocator& allocator, rocks::StringView directory,
+                                      rocks::StringView fileName, const rocks::ContentHash& ground,
+                                      const rocks::Array<ValleyRoadStrip>& strips) noexcept;
+
+// WriteValleyStrips가 쓴 path를 out에 읽는다. 오류는 ReadValleyPlants와 같다: 다른 땅의 파일이면
+// 레벨을 다시 저장해야 한다.
+rocks::Result<void> ReadValleyStrips(rocks::Allocator& allocator, rocks::StringView path,
+                                     const rocks::ContentHash& ground,
+                                     rocks::Array<ValleyRoadStrip>& out) noexcept;
 
 // path의 심은 것을 종류마다 out에 읽는다. extent는 땅 한 변의 길이(m)이고, ground는
 // WriteValleyGround가 준 해시다. 오류는 ReadValleyLand와 같고, 다른 땅에 맞춰 심은 파일이면

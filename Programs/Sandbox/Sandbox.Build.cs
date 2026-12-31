@@ -121,7 +121,7 @@ public sealed class SandboxProgram : ModuleRules
                 .. (traceAnalysis ? ["TraceAnalysis"] : Array.Empty<string>()),
                 .. (sparksDictionaryExport ? ["SparksDictionaryExport"] : Array.Empty<string>()),
                 .. (polyteBuild ? ["PolyteBuild"] : Array.Empty<string>()),
-                .. (editorSource ? ["AssetDatabase", "ContentHashing", "DynamicMesh", "DynamicMeshFramework", "EditorAssetSourceHost", "LevelAssetsEditor", "Material", "ProceduralMesh", "TerrainTools", "World"] : Array.Empty<string>())]
+                .. (editorSource ? ["AssetDatabase", "ContentHashing", "DynamicMesh", "DynamicMeshFramework", "EditorAssetSourceHost", "LevelAssetsEditor", "Material", "ProceduralMesh", "ReflectionText", "TargetProfiles", "TerrainTools", "World"] : Array.Empty<string>())]
         };
     }
 }

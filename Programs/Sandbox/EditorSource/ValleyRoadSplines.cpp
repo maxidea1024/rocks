@@ -1,6 +1,7 @@
 #include "ValleyRoadSplines.h"
 
 #include "ValleyFiles.h"
+#include "ValleyRoadStrips.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
@@ -77,8 +78,13 @@ Result<void> Fail(const char* what, ErrorCode error) noexcept {
 }
 
 // 조절점과 구간을 edit에 더한다.
-Result<void> AddRoads(TerrainSplineEdit& edit, const ValleyRoads& roads,
-                      const Name& track) noexcept {
+Result<void> AddRoads(TerrainSplineEdit& edit, const ValleyRoads& roads, const Name& track,
+                      AssetId strip) noexcept {
+    auto strips = ValleyRoadMeshes(strip);
+    if (!strips) {
+        return Fail("describe their strips", strips.Error());
+    }
+
     const auto toLocal = edit.ComponentToWorld().TryInverse();
     if (!toLocal) {
         return Fail("use the transform of the terrain", ErrorCode::InvalidArgument);
@@ -112,6 +118,9 @@ Result<void> AddRoads(TerrainSplineEdit& edit, const ValleyRoads& roads,
         options.layerName = shapes ? track : Name{};
         options.raisesTerrain = shapes;
         options.lowersTerrain = shapes;
+        options.meshes = segment.kind == ValleyRoadKind::Road
+                             ? strips.Value()
+                             : TerrainSplineShared<TerrainSplineSegmentMeshes>();
         if (auto set = edit.SetSegment(joined.Value(), options); !set) {
             return Fail("set a segment", set.Error());
         }
@@ -138,7 +147,7 @@ double Between(const ValleyLand& land, double x, double y, const TValue& valueAt
 } // namespace
 
 Result<void> SpawnValleyRoads(World& world, ObjectHandle terrain, const Guid& terrainGuid,
-                              const ValleyRoads& roads, const Name& track) noexcept {
+                              const ValleyRoads& roads, const Name& track, AssetId strip) noexcept {
     TerrainDiscardChangeSink sink;
     const TerrainSettings settings(TerrainAllocator());
     // 이름은 종류의 기본 이름이다.
@@ -153,7 +162,7 @@ Result<void> SpawnValleyRoads(World& world, ObjectHandle terrain, const Guid& te
         return Fail("open the splines of the terrain", opened.Error());
     }
 
-    if (auto added = AddRoads(opened.Value(), roads, track); !added) {
+    if (auto added = AddRoads(opened.Value(), roads, track, strip); !added) {
         return added;
     }
 

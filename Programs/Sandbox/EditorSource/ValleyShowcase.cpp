@@ -11,6 +11,7 @@
 #include "TerrainShowcaseSupport.h"
 #include "ValleyFiles.h"
 #include "ValleyRoadSplines.h"
+#include "ValleyRoadStrips.h"
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/EditorPackageSet.h>
@@ -69,6 +70,10 @@ constexpr double WaterHeight = 14.0;
 constexpr StringView FilesFolder = "/Sources/Export/Valley";
 constexpr const char* LayerNames[ValleyLayerCount] = {"Grass", "Scree", "Rock", "Track"};
 
+// 길의 메시와, 놓인 자리를 적어 두는 파일이다.
+constexpr StringView StripMesh = "SM_ValleyTrack";
+constexpr StringView StripsFile = "valley.strips";
+
 constexpr StringView LensBokehPath = "/Game/SkyCarrier/Textures/T_LensBokeh";
 
 // 심은 종류 하나를 그리는 규칙이다. 거리마다의 모양은 메시의 LOD이고, 렌더러가 인스턴스마다 화면
@@ -84,7 +89,7 @@ struct PlantRule {
 constexpr PlantRule PlantRules[] = {{"Fir", 1800000, 1800000}, {"Broad", 1800000, 1800000},
                                     {"Small", 700000, 800000}, {"Sapling", 700000, 800000},
                                     {"Bush", 35000, 42000},    {"Stone", 90000, 110000},
-                                    {"Log", 90000, 110000},    {"Reed", 45000, 52000},
+                                    {"Log", 90000, 110000},    {"Reed", 9000, 12000},
                                     {"Bloom", 22000, 28000},   {"Fern", 22000, 28000}};
 
 // 땅의 한 변을 나누는 구역 수다. 구역마다 컴포넌트 하나라 보이지 않는 구역을 통째로 건너뛴다.
@@ -101,7 +106,7 @@ constexpr const char* PlantMaterials[] = {
     "MI_Sapling_Bark_1", "MI_Sapling_Far",    "MI_Bush_Leaf_0",
     "MI_Bush_Leaf_1",    "MI_Plants_0",       "MI_Plants_1",
     "MI_Stone1",         "MI_Stone2",         "MI_Log",
-    "M_ValleyWater",     "M_ValleyFar"};
+    "M_ValleyWater",     "M_ValleyFar",       "M_ValleyTrack"};
 
 // 인스턴스 컴포넌트 하나가 담는 가장 많은 수다(렌더러의 한도는 65,536개).
 constexpr usize MaxInstances = 60000;
@@ -285,7 +290,8 @@ Result<void> ValleyShowcase::Populate(World& world) noexcept {
             return named;
         }
 
-        if (auto made = MakeRoads(world, path.View(), extent, land); !made) {
+        Array<ValleyRoadStrip> strips(allocator_);
+        if (auto made = MakeRoads(world, path.View(), extent, land, strips); !made) {
             return made;
         }
 
@@ -299,9 +305,33 @@ Result<void> ValleyShowcase::Populate(World& world) noexcept {
             !written) {
             return written;
         }
-    } else if (auto processed = ProcessShowcaseTerrain(world, terrainGuid_, packages_);
-               !processed) {
-        return processed;
+
+        if (auto written = WriteValleyStrips(allocator_, path.View(), StripsFile, ground, strips);
+            !written) {
+            return written;
+        }
+    } else {
+        if (auto processed = ProcessShowcaseTerrain(world, terrainGuid_, packages_); !processed) {
+            return processed;
+        }
+
+        if (auto named = use("/valley.strips"); !named) {
+            return named;
+        }
+
+        Array<ValleyRoadStrip> strips(allocator_);
+        if (auto read = ReadValleyStrips(allocator_, path.View(), ground, strips); !read) {
+            return read;
+        }
+
+        auto strip = FindAsset("Meshes", StripMesh);
+        if (!strip) {
+            return Result<void>::Failure(strip.Error());
+        }
+
+        if (auto spawned = SpawnValleyRoadStrips(world, strip.Value(), strips.View()); !spawned) {
+            return spawned;
+        }
     }
 
     if (auto named = use("/valley.plants"); !named) {
@@ -448,7 +478,7 @@ Result<void> ValleyShowcase::SpawnLand(World& world, const ValleyLand& land) noe
 }
 
 Result<void> ValleyShowcase::MakeRoads(World& world, StringView path, double extent,
-                                       ValleyLand& land) noexcept {
+                                       ValleyLand& land, Array<ValleyRoadStrip>& strips) noexcept {
     ValleyRoads roads(allocator_);
     if (auto read = ReadValleyRoads(allocator_, path, extent, roads); !read) {
         return read;
@@ -459,7 +489,14 @@ Result<void> ValleyShowcase::MakeRoads(World& world, StringView path, double ext
         return Result<void>::Failure(track.Error());
     }
 
-    if (auto made = SpawnValleyRoads(world, terrain_, terrainGuid_, roads, track.Value()); !made) {
+    auto strip = FindAsset("Meshes", StripMesh);
+    if (!strip) {
+        return Result<void>::Failure(strip.Error());
+    }
+
+    if (auto made =
+            SpawnValleyRoads(world, terrain_, terrainGuid_, roads, track.Value(), strip.Value());
+        !made) {
         return made;
     }
 
@@ -471,7 +508,16 @@ Result<void> ValleyShowcase::MakeRoads(World& world, StringView path, double ext
         return read;
     }
 
-    return CheckValleyRoads(land, roads);
+    if (auto checked = CheckValleyRoads(land, roads); !checked) {
+        return checked;
+    }
+
+    uint32 least = 0;
+    for (const ValleyRoadSegment& segment : roads.segments) {
+        least += segment.kind == ValleyRoadKind::Road ? 1 : 0;
+    }
+
+    return PlaceValleyRoadStrips(world, terrainGuid_, packages_, least, strips);
 }
 
 Result<void> ValleyShowcase::ReadGround(World& world, ValleyLand& land) noexcept {

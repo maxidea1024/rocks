@@ -6,6 +6,7 @@
 #include <Core/Error.h>
 #include <Core/FileRead.h>
 #include <Core/Math/Quaternion.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Move.h>
 #include <Platform/File.h>
@@ -26,6 +27,7 @@ constexpr char LandMagic[4] = {'R', 'K', 'V', 'L'};
 constexpr char GroundMagic[4] = {'R', 'K', 'V', 'G'};
 constexpr char RoadsMagic[4] = {'R', 'K', 'V', 'R'};
 constexpr char PlantsMagic[4] = {'R', 'K', 'V', 'P'};
+constexpr char StripsMagic[4] = {'R', 'K', 'V', 'S'};
 // 지형이 받는 가장 큰 정점 수와 한 파일의 가장 많은 종류다.
 constexpr uint32 MaxLandSize = 8193;
 constexpr uint32 MaxKinds = 256;
@@ -69,6 +71,34 @@ struct RoadSegmentRecord {
 };
 
 static_assert(sizeof(RoadSegmentRecord) == 16);
+
+// 길에 놓인 메시 하나의 기록이다: 자리(cm), 회전(xyzw), 배율, 곡선의 두 끝.
+struct StripEndRecord {
+    double position[3];
+    double tangent[3];
+    double scale[2];
+    double offset[2];
+    double roll;
+};
+
+struct StripRecord {
+    double translation[3];
+    double rotation[4];
+    double scale[3];
+    StripEndRecord start;
+    StripEndRecord end;
+};
+
+static_assert(sizeof(StripRecord) == 32 * sizeof(double));
+
+StripEndRecord StripEnd(const Vec3d& position, const Vec3d& tangent, const Vec2d& scale,
+                        const Vec2d& offset, double roll) noexcept {
+    return StripEndRecord{{position.x, position.y, position.z},
+                          {tangent.x, tangent.y, tangent.z},
+                          {scale.x, scale.y},
+                          {offset.x, offset.y},
+                          roll};
+}
 
 Result<void> Fail(StringView path, const char* what, ErrorCode error) noexcept {
     Log::Error(LogValleyFiles, "{Path} cannot be used: {What} ({Error})", path, StringView(what),
@@ -294,6 +324,100 @@ Result<void> WriteValleyGround(Allocator& allocator, StringView directory, Strin
 
     hash = ContentHasher::Hash(bytes.View());
     return Result<void>::Success();
+}
+
+Result<void> WriteValleyStrips(Allocator& allocator, StringView directory, StringView fileName,
+                               const ContentHash& ground,
+                               const Array<ValleyRoadStrip>& strips) noexcept {
+    const uint32 count = static_cast<uint32>(strips.Size());
+    Array<uint8> bytes(allocator);
+    bool isComplete =
+        Append(bytes, StripsMagic, 4).IsOk() && Append(bytes, &FileVersion, 1).IsOk() &&
+        Append(bytes, ground.bytes, sizeof(ground.bytes)).IsOk() && Append(bytes, &count, 1).IsOk();
+    for (const ValleyRoadStrip& strip : strips) {
+        const Transform& place = strip.place;
+        const SplineMeshParams& curve = strip.curve;
+        const StripRecord record{
+            {place.translation.x, place.translation.y, place.translation.z},
+            {place.rotation.x, place.rotation.y, place.rotation.z, place.rotation.w},
+            {place.scale.x, place.scale.y, place.scale.z},
+            StripEnd(curve.startPos, curve.startTangent, curve.startScale, curve.startOffset,
+                     curve.startRoll),
+            StripEnd(curve.endPos, curve.endTangent, curve.endScale, curve.endOffset,
+                     curve.endRoll)};
+        isComplete = isComplete && Append(bytes, &record, 1).IsOk();
+    }
+
+    if (!isComplete) {
+        return Fail(fileName, "there is no memory to write it", ErrorCode::OutOfMemory);
+    }
+
+    auto saved = WriteFileAtomically(platform::PhysicalFileSystem(), allocator, directory, fileName,
+                                     bytes.View());
+    return saved ? Result<void>::Success()
+                 : Fail(fileName, "it could not be written", saved.Error());
+}
+
+Result<void> ReadValleyStrips(Allocator& allocator, StringView path, const ContentHash& ground,
+                              Array<ValleyRoadStrip>& out) noexcept {
+    Array<uint8> bytes(allocator);
+    if (auto read = ReadFile(path, RunSave, bytes); !read) {
+        return read;
+    }
+
+    ByteReader reader(bytes.View());
+    ContentHash laidOn;
+    uint32 count = 0;
+    if (!HasHeader(reader, StripsMagic) || !reader.Read(laidOn.bytes) || !reader.Read(count) ||
+        count > MaxRoadParts) {
+        return Fail(path, "it is not a file of the strips of the roads", ErrorCode::CorruptData);
+    }
+
+    if (!(laidOn == ground)) {
+        return Fail(path, "the ground has changed since; save the level again",
+                    ErrorCode::NotReady);
+    }
+
+    if (auto reserved = out.TryReserve(count); !reserved) {
+        return reserved;
+    }
+
+    for (uint32 index = 0; index < count; ++index) {
+        StripRecord record;
+        if (!reader.Read(record)) {
+            return Fail(path, "it ends in the middle of the strips", ErrorCode::CorruptData);
+        }
+
+        const auto point = [](const double (&at)[3]) noexcept {
+            return Vec3d(at[0], at[1], at[2]);
+        };
+        const auto section = [](const double (&at)[2]) noexcept { return Vec2d(at[0], at[1]); };
+        const double (&turn)[4] = record.rotation;
+        const auto rotation = Quatd(turn[0], turn[1], turn[2], turn[3]).TryNormalize();
+        if (!rotation) {
+            return Fail(path, "a strip has a broken transform", ErrorCode::CorruptData);
+        }
+
+        ValleyRoadStrip strip;
+        strip.place = Transform(rotation.Value(), point(record.translation), point(record.scale));
+        strip.curve.startPos = point(record.start.position);
+        strip.curve.startTangent = point(record.start.tangent);
+        strip.curve.startScale = section(record.start.scale);
+        strip.curve.startOffset = section(record.start.offset);
+        strip.curve.startRoll = record.start.roll;
+        strip.curve.endPos = point(record.end.position);
+        strip.curve.endTangent = point(record.end.tangent);
+        strip.curve.endScale = section(record.end.scale);
+        strip.curve.endOffset = section(record.end.offset);
+        strip.curve.endRoll = record.end.roll;
+        if (auto added = out.TryPushBack(strip); !added) {
+            return added;
+        }
+    }
+
+    return reader.IsAtEnd()
+               ? Result<void>::Success()
+               : Fail(path, "it is longer than its header says", ErrorCode::CorruptData);
 }
 
 Result<void> ReadValleyPlants(Allocator& allocator, StringView path, double extent,

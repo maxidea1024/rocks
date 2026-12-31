@@ -1,0 +1,245 @@
+#include "ValleyRoadStrips.h"
+
+#include "ValleyFiles.h"
+
+#include <AssetDatabase/EditorPackageSet.h>
+#include <AssetDatabase/ProjectLayout.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
+#include <Core/Math/Transform.h>
+#include <Core/Math/Vector2.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
+#include <Object/ObjectRegistry.h>
+#include <Object/SoftObjectRef.h>
+#include <Platform/File.h>
+#include <ReflectionText/TextDiagnostics.h>
+#include <TargetProfiles/TargetProfile.h>
+#include <Terrain/Splines/TerrainSplineMeshesActor.generated.h>
+#include <Terrain/Splines/TerrainSplineMeshesActor.h>
+#include <Terrain/Splines/TerrainSplineSegmentMesh.h>
+#include <Terrain/TerrainAllocator.h>
+#include <Terrain/World/TerrainWorldSubsystem.h>
+#include <TerrainTools/Edit/TerrainDiscardChangeSink.h>
+#include <TerrainTools/Spline/TerrainPackageSplineMeshBoxes.h>
+#include <TerrainTools/Spline/TerrainSplineMeshOutcome.h>
+#include <TerrainTools/Spline/TerrainSplineMeshUpdate.h>
+#include <World/Actor.generated.h>
+#include <World/Actor.h>
+#include <World/World.h>
+#include <WorldIntegration/Components/SplineMeshComponent.generated.h>
+#include <WorldIntegration/Components/SplineMeshComponent.h>
+
+namespace sandbox {
+
+using namespace rocks;
+
+namespace {
+
+constexpr LogCategory LogValleyStrips{"Sandbox.Valley"};
+
+// 땅에서 띄우는 높이(cm)다. 높이의 한 단계(3 cm)와 굽은 길에서 땅의 직선이 어긋나는 만큼(2–4 cm)을
+// 덮는다.
+constexpr double StripLift = 6.0;
+// 여기부터는 그리지 않는다(cm). 재질이 그 전에 다 옅어진다(valley_materials.py m_track).
+constexpr float StripDrawDistance = 35000.0f;
+constexpr StringView NoCollisionName = "NoCollision";
+
+Result<void> Fail(const char* what, ErrorCode error) noexcept {
+    Log::Error(LogValleyStrips, "The strips of the roads could not {What} ({Error})",
+               StringView(what), ErrorCodeName(error));
+    return Result<void>::Failure(error);
+}
+
+const char* IssueText(TerrainSplineMeshIssueKind kind) noexcept {
+    switch (kind) {
+    case TerrainSplineMeshIssueKind::UnreadableMesh:
+        return "the mesh could not be read";
+    case TerrainSplineMeshIssueKind::FlatMesh:
+        return "the mesh has no length or no width";
+    case TerrainSplineMeshIssueKind::BadPlacement:
+        return "a segment has no usable place for it";
+    }
+
+    return "unknown";
+}
+
+// 에디터와 같은 호스트 프로파일이다. 메시의 상자를 쿠킹과 같은 방법으로 재는 데 쓴다.
+Result<void> ReadProfile(World& world, EditorPackageSet& packages, TargetProfile& out) noexcept {
+    SystemAllocator allocator;
+    StringBuilder<512> config(allocator);
+    if (auto made = config.TryAppendFormat("{}/Config", packages.Layout().EngineDirectory());
+        !made) {
+        return made;
+    }
+
+    TargetProfileContext context;
+    context.allocator = &allocator;
+    context.files = &platform::PhysicalFileSystem();
+    context.registry = &packages.Registry();
+    context.access = packages.Access();
+    context.types = &world.Objects().Types();
+    context.engineConfigDirectory = config.View();
+    context.projectConfigDirectory = packages.Layout().ConfigDirectory();
+    reflection_text::TextDiagnostics diagnostics(allocator);
+    auto read = ReadHostTargetProfile(context, {}, out, diagnostics, nullptr);
+    return read ? Result<void>::Success() : Fail("read the host target profile", read.Error());
+}
+
+// World에 놓인 띠를 out에 더한다.
+Result<void> CollectStrips(World& world, Array<ValleyRoadStrip>& out) noexcept {
+    const auto* terrains = world.GetSubsystem<TerrainWorldSubsystem>();
+    if (terrains == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    for (const ObjectHandle handle : terrains->SplineMeshActors()) {
+        auto listed = world.With<Actor>(handle, [&](Actor& actor) noexcept -> Result<void> {
+            for (const ObjectHandle part : actor.Components()) {
+                auto strip = world.With<SplineMeshComponent>(
+                    part, [](SplineMeshComponent& mesh) noexcept -> Result<ValleyRoadStrip> {
+                        auto place = mesh.TryWorldTransform();
+                        return place ? Result<ValleyRoadStrip>::Success(
+                                           ValleyRoadStrip{place.Value(), mesh.GetSpline()})
+                                     : Result<ValleyRoadStrip>::Failure(place.Error());
+                    });
+                // root는 휜 메시가 아니다.
+                if (!strip && strip.Error() == ErrorCode::TypeMismatch) {
+                    continue;
+                }
+
+                if (!strip) {
+                    return Result<void>::Failure(strip.Error());
+                }
+
+                if (auto added = out.TryPushBack(strip.Value()); !added) {
+                    return added;
+                }
+            }
+
+            return Result<void>::Success();
+        });
+        if (!listed) {
+            return listed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
+Result<TerrainSplineShared<TerrainSplineSegmentMeshes>> ValleyRoadMeshes(AssetId mesh) noexcept {
+    using Shared = TerrainSplineShared<TerrainSplineSegmentMeshes>;
+    TerrainSplineSegmentMesh strip(TerrainAllocator());
+    strip.mesh.asset = mesh;
+    strip.scalesToWidth = false;
+    strip.centerAdjust = Vec2d(0.0, StripLift);
+
+    TerrainSplineSegmentMeshes values;
+    values.rendering.castShadow = false;
+    values.rendering.maxDrawDistance = StripDrawDistance;
+    if (auto named = values.rendering.collision.profileName.TryAssign(NoCollisionName); !named) {
+        return Result<Shared>::Failure(named.Error());
+    }
+
+    if (auto added = values.meshes.TryPushBack(Move(strip)); !added) {
+        return Result<Shared>::Failure(added.Error());
+    }
+
+    return Shared::Make(Move(values));
+}
+
+Result<void> PlaceValleyRoadStrips(World& world, const Guid& terrainGuid,
+                                   EditorPackageSet& packages, uint32 least,
+                                   Array<ValleyRoadStrip>& out) noexcept {
+    SystemAllocator allocator;
+    TargetProfile profile(allocator);
+    if (auto read = ReadProfile(world, packages, profile); !read) {
+        return read;
+    }
+
+    TerrainPackageSplineMeshBoxes boxes(packages, profile);
+    TerrainDiscardChangeSink sink;
+    TerrainSplineMeshOutcome outcome;
+    if (auto placed = TerrainSplineMeshUpdate::Process(world, terrainGuid, boxes, sink, outcome);
+        !placed) {
+        return Fail("be placed", placed.Error());
+    }
+
+    // 메시의 문제는 성공으로 끝나고 여기에만 적힌다.
+    for (const TerrainSplineMeshIssue& issue : outcome.issues) {
+        Log::Error(LogValleyStrips, "A strip of the roads was left out: {Reason} ({Error})",
+                   StringView(IssueText(issue.kind)), ErrorCodeName(issue.error));
+    }
+
+    if (!outcome.issues.IsEmpty() || outcome.isWaiting || outcome.added < least) {
+        return Fail("be placed on every segment", ErrorCode::InvalidArgument);
+    }
+
+    out.Clear();
+    if (auto collected = CollectStrips(world, out); !collected) {
+        return Fail("be read back", collected.Error());
+    }
+
+    if (out.Size() != outcome.added) {
+        return Fail("be found again in the world", ErrorCode::InvalidArgument);
+    }
+
+    Log::Info(LogValleyStrips, "{Strips} strips lie on {Segments} segments of the roads",
+              out.Size(), least);
+    return Result<void>::Success();
+}
+
+Result<void> SpawnValleyRoadStrips(World& world, AssetId mesh,
+                                   Span<const ValleyRoadStrip> strips) noexcept {
+    SystemAllocator allocator;
+    SoftObjectRef<StaticMesh> reference(allocator);
+    reference.asset = mesh;
+    for (const ValleyRoadStrip& strip : strips) {
+        auto actor = world.SpawnActorDeferred<Actor>(SpawnParams::At(Transform::Identity()));
+        if (!actor) {
+            return Result<void>::Failure(actor.Error());
+        }
+
+        auto component = world.AddComponent<SplineMeshComponent>(actor.Value());
+        if (!component) {
+            return Result<void>::Failure(component.Error());
+        }
+
+        auto set = world.With<SplineMeshComponent>(
+            component.Value(), [&](SplineMeshComponent& value) noexcept -> Result<void> {
+                value.SetMobility(ComponentMobility::Static);
+                value.SetCastShadow(false);
+                if (auto off = value.SetCollisionEnabled(CollisionEnabled::NoCollision); !off) {
+                    return off;
+                }
+
+                if (auto far = value.SetDesiredMaxDrawDistance(StripDrawDistance); !far) {
+                    return far;
+                }
+
+                if (auto placed = value.SetRelativeTransform(strip.place); !placed) {
+                    return placed;
+                }
+
+                if (auto bent = value.SetSpline(strip.curve); !bent) {
+                    return bent;
+                }
+
+                return value.SetStaticMesh(reference);
+            });
+        if (!set) {
+            return set;
+        }
+
+        if (auto finished = world.FinishSpawning(actor.Value()); !finished) {
+            return finished;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace sandbox

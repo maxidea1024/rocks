@@ -23,6 +23,7 @@ namespace sandbox {
 
 struct ValleyLand;
 struct ValleyPlants;
+struct ValleyRoadStrip;
 struct ValleyRoads;
 
 // 공중 항모 데모가 활공하는 골짜기다(`--showcase sky-carrier-valley` —
@@ -53,10 +54,10 @@ private:
     rocks::Result<rocks::AssetId> FindAsset(const char* folder, rocks::StringView name) noexcept;
     // land로 지형을 만든다. 병합은 하지 않는다.
     rocks::Result<void> SpawnLand(rocks::World& world, const ValleyLand& land) noexcept;
-    // path의 길을 스플라인으로 내고 병합한다. land는 길까지 만든 땅으로 바뀐다. 편집 World에서만
-    // 된다.
+    // path의 길을 스플라인으로 내고 병합한다. land는 길까지 만든 땅으로 바뀌고, strips는 길에 놓인
+    // 메시다. 편집 World에서만 된다.
     rocks::Result<void> MakeRoads(rocks::World& world, rocks::StringView path, double extent,
-                                  ValleyLand& land) noexcept;
+                                  ValleyLand& land, rocks::Array<ValleyRoadStrip>& strips) noexcept;
     // 병합한 높이와 칠을 land에 읽는다.
     rocks::Result<void> ReadGround(rocks::World& world, ValleyLand& land) noexcept;
     // 한 종류를 구역과 거리 단계마다 인스턴스 컴포넌트 하나로 심는다.

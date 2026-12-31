@@ -171,6 +171,18 @@ def water_plane():
     save("SM_ValleyWater", points, np.tile((0., 0, 1), (len(points), 1)), points[:, :2] / 100, upward(points, grid_triangles(81, 81, False)))
 
 
+def track_strip(length=18.0, half=3.2):
+    """SM_ValleyTrack: one piece of the road for the splines, along X from 0. Two wheel ruts, a crown between them where some grass grows, and
+    edges that go into the ground. Vertex colours: R open to the sky, G how solid (0 at the edge), B worn by wheels, A grass."""
+    rows = np.arange(0, length + .01, .5); across = np.unique(np.round(np.concatenate((np.linspace(-half, half, 17), np.linspace(-1.35, -.35, 9), np.linspace(.35, 1.35, 9))), 3)); x, y = np.meshgrid(rows, across, indexing="ij")
+    away = np.abs(y); rut = np.exp(-((away - .85) / .24)**2); crown = np.exp(-(away / .42)**2); edge = smoothstep(2.0, half, away)
+    # The two ends are the same, so pieces meet without a step.
+    wave = np.sin(2 * np.pi * x / length + np.sign(y) * .9) * .5 + .25 * np.sin(4 * np.pi * x / length + y); z = .045 * (1 - smoothstep(0, 2.4, away)) - .055 * rut * (1 + .25 * wave) + .02 * crown - .22 * smoothstep(2.7, half, away)
+    points = np.stack((x, y, z), -1).reshape(-1, 3); gy = np.gradient(z, across, axis=1); gx = np.gradient(z, rows, axis=0); normals = np.stack((-gx, -gy, np.ones_like(z)), -1).reshape(-1, 3); normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+    colours = np.stack((1 - .30 * rut, 1 - edge, rut, crown), -1).reshape(-1, 4); triangles = upward(points, grid_triangles(len(rows), len(across), False))
+    save("SM_ValleyTrack", points, normals, points[:, :2] / 3.0, triangles, colours)
+
+
 GRASS = {  # blades, radius of the roots, heights, width (metres), how far they lean; tufts per 100 m2, fade (cm), scale
     "SM_ValleyGrassShort": ((26, .19, (.13, .30), .016, .55), 900., (5500., 8000.), (.7, 1.35)),
     "SM_ValleyGrassTall": ((20, .11, (.32, .68), .015, .42), 420., (5500., 8000.), (.6, 1.3)),
@@ -333,6 +345,8 @@ def imports(only):
     for name in GRASS:
         mesh(name, ["M_ValleyBlade"])
     mesh("SM_ValleyFar", ["M_ValleyFar"]); mesh("SM_ValleyWater", ["M_ValleyWater"])
+    step(f"{ROOT}/Materials/M_ValleyTrack", ["asset-import", f"{ROOT}/Materials/M_ValleyTrack", relative(SOURCES / "Materials/M_ValleyTrack.rmaterial"), f"--asset-id={asset_id('M_ValleyTrack')}"])
+    mesh("SM_ValleyTrack", ["M_ValleyTrack"])
     for grass, parts in (("Meadow", [(m, density, fade, scale) for m, (_, density, fade, scale) in GRASS.items()]),
                          ("Pebbles", [(m, density, (7000., 10000.), scale) for m, (density, scale) in PEBBLES.items()])):
         values = []
@@ -348,7 +362,7 @@ def main():
     if unknown := [a for a in sys.argv[1:] if a != "--skip-import" and not a.startswith("--only=")]:
         sys.exit(f"make_valley_content.py: unknown option {unknown[0]}\n{__doc__}")
     only = next((a.removeprefix("--only=") for a in sys.argv[1:] if a.startswith("--only=")), "")
-    water_sheets(); water_plane(); triangles, top = far_mountains(); print(f"mountains on the horizon: {triangles} triangles, up to {top:.0f} m")
+    water_sheets(); water_plane(); track_strip(); triangles, top = far_mountains(); print(f"mountains on the horizon: {triangles} triangles, up to {top:.0f} m")
     for name, (shape, *_) in GRASS.items():
         write_glb(str(OUT / f"{name}.glb"), name, *grass_meshes.grass_tuft(name, *shape), "Rocks make_valley_content.py")
     valley_materials.write(SOURCES / "Materials")
