@@ -1,5 +1,6 @@
 #include "LevelStreamingTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/AssetDuplicateGroup.h>
 #include <Base/InitializerList.h>
 #include <ContentHashing/DeriveGuid.h>

@@ -1,6 +1,7 @@
 #include "PrefabLayeredTestScene.h"
 #include "PrefabPlacementPairSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/AssetDuplicateGroup.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <PrefabEditor/PrefabNestedEdit.h>

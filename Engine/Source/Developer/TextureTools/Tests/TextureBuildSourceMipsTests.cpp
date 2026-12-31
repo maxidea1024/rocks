@@ -1,6 +1,7 @@
 #include "ProcessingGoldenImages.h"
 #include "../Private/TextureBuildSteps.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>

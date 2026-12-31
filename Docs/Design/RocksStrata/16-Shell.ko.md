@@ -77,7 +77,7 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 ### 16.7 콘텐츠·쿠킹·CI(ST3e)
 
 - 쿠킹 제외 규칙(`/Engine/Editor` — SP-AS4, 8e29b767c)은 있고 `Engine/Content/Editor/` 폴더는 아직 없다. 셸이 쓰는 에셋이 생기면 그 폴더를 만든다(지금은 없다 — 창 그림은 `Engine/Content/Ui/Icons`).
-- CI: Windows Editor Development 빌드와 `RocksStrata --self-test`를 workflow에 더한다(6.1절 — Development 한 구성부터). CI에 프로그램 self-test가 아직 없으므로 이것이 첫 항목이다(`foundation.yml:77`). Debug는 로컬 확인이다.
+- CI: Windows Editor Development 빌드와 `RocksStrata --self-test`를 workflow에 더한다(6.1절 — Development 한 구성부터). CI에 프로그램 self-test가 아직 없으므로 이것이 첫 항목이다(`foundation.yml:77`). Debug는 로컬 확인이다. 이 둘은 따로 된 job(`native (windows, editor)`)에서 돈다. 빌드가 50분쯤 걸리고, self-test는 WARP로 그려 20스레드 컴퓨터에서 1시간, 코어 3–4개인 러너에서는 몇 시간이 걸릴 것이라 main job에 두면 6시간 제한을 넘는다. 셰이더를 그 자리에서 짓기 때문에 DirectXShaderCompiler, SpirvCross, SpirvTools를 먼저 받는다(워커는 셋을 한꺼번에 연다). self-test 단계의 제한은 280분이다. 러너에서 이 시간을 넘으면 self-test를 둘로 나눈다.
 
 ### 16.8 단계
 
@@ -183,4 +183,5 @@ self-test는 창이 늘면서 한 번에 60분이 넘게 걸린다. 끝의 창 �
 | 8 | self-test 프레임 돌리기(16.14절): `DrawShellFrames`는 Step 오류만 실패로 본다 — 다시 그린 창이 없음은 실패가 아니고, 그려졌는지는 캡처(NotReady 재시도)가 본다. 시간에 따라 갈리던 "The shell drew no frame" 실패 여섯 건 해소 |
 | 9 | 셸의 시작 단계 넘기기(16.14절 — 사용자 보고 "스플래시가 5–7%에서 한참 멈춘다"): `EditorShellArgs::enterStartupStage`로 장치 생성 직전 Shaders, lane 시작 뒤 FirstFrame. 셰이더 컴파일이 FirstFrame 첫머리에 문구 없이 묻혀 있었다 |
 | 10 | 16.5절 1·16.6절 STD300(사용자 보고 "자동 시험 끝에 빨강·초록 화면이 잠깐 보인다", 종료 때 사용 중 GPU 자원 해제): self-test가 창을 하나도 띄우지 않음, 그래픽 검증을 늘 켜고 오류가 있으면 실패, `--graphics-validation`·`--gpu-validation` |
+| 11 | 16.7절 CI: Editor 빌드와 self-test를 따로 된 job으로 나누고 셰이더 도구 셋을 받게 함(도구가 없어 self-test가 시작하지 못했다) |
 | 12 | self-test를 고르고 나누기(16.15절, 리뷰 반영: 둘에 기대는 검사, 폴더 잠금, 빈 값 오류): 검사마다 이름, `--self-test-only`·`--self-test-skip`·`--self-test-part`·`--self-test-list`·`--self-test-folder`, 기대는 검사, 빠진 검사 알림, 에셋 새로 고침 검사의 되풀이 없애기 |

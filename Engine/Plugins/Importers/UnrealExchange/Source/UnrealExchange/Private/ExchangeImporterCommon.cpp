@@ -1,6 +1,7 @@
 #include "ExchangeImporterCommon.h"
 #include "ExchangeJsonRead.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/OutermostPackage.h>
 #include <Core/Text/StringBuilder.h>
 #include <NodeGraph/GraphDiagnostic.h>

@@ -2,6 +2,7 @@
 
 #include <AssetCooker/CookProcessor.h>
 #include <AssetDatabase/AssetReimportObserver.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Base/InitializerList.h>
 #include <ContentHashing/ContentHasher.h>

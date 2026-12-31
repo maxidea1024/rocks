@@ -18,6 +18,32 @@ struct BakeOpenPoints {
     uint32 count = 0;
 };
 
+// open을 점 번호마다 bit 하나로 담는다. 고른 점은 늘 하나 이상이라 0은 "아직 고르지 않음"으로 쓸
+// 수 있다.
+constexpr uint8 PackBakeOpenPoints(const BakeOpenPoints& open) noexcept {
+    static_assert(BakeMaxTexelPoints <= 8);
+    uint32 bits = 0;
+    for (uint32 index = 0; index < open.count; ++index) {
+        bits |= 1u << open.indices[index];
+    }
+
+    return static_cast<uint8>(bits);
+}
+
+// PackBakeOpenPoints의 값을 푼다. FindOpenTexelPoints는 번호가 커지는 순서로 담으므로 같은 값이
+// 된다.
+constexpr BakeOpenPoints UnpackBakeOpenPoints(uint8 bits) noexcept {
+    BakeOpenPoints out;
+    for (uint32 index = 0; index < BakeMaxTexelPoints; ++index) {
+        if ((bits & (1u << index)) != 0) {
+            out.indices[out.count] = index;
+            ++out.count;
+        }
+    }
+
+    return out;
+}
+
 // 점 하나가 다른 물체 안에 묻혔는지다. 반구로 광선 몇 개를 쏘아 절반 넘게 한면 표면의 뒷면에 닿으면
 // 묻힌 점이다. seed는 BakeOpenPointSeed 값이다.
 //

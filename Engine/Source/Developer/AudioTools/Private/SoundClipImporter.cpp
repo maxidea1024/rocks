@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Audio/AudioFormat.h>
 #include <Audio/AudioMixerTypes.h>
 #include <Audio/Decibels.h>

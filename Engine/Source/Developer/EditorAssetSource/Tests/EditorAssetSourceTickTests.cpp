@@ -1,6 +1,7 @@
 #include "EditorAssetSourceTestSupport.h"
 
 #include <AssetCooker/CookProcessor.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetTestFixtures/BundleAssets.generated.h>
 #include <AssetTestFixtures/BundleAssets.h>
 #include <Base/InitializerList.h>

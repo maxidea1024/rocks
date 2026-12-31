@@ -456,10 +456,6 @@
       "source": "Query Owner",
       "context": "rocks::StateTreeRunEnvQueryTaskInstanceData::queryOwner DisplayName"
     },
-    "d5f676a5-8388-2e5e-17ba-1bd3bcc2742d": {
-      "source": "Event",
-      "context": "Category Event"
-    },
     "d6691105-dac1-39b3-b218-fcce1c01fb2b": {
       "source": "Reference",
       "context": "Category Reference"

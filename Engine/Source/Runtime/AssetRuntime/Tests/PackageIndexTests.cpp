@@ -1,6 +1,7 @@
 #include "AssetFixtureValues.h"
 #include "PackageEditing.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageRangeReader.h>
 #include <AssetRuntime/PackageTags.h>
 #include <Core/FileError.h>

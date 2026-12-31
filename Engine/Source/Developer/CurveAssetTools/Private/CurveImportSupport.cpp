@@ -1,5 +1,6 @@
 #include "CurveImportSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Text/NumberText.h>
 #include <Core/Text/Utf16.h>
 #include <Platform/PlatformMath.h>

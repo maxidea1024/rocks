@@ -4,6 +4,7 @@
 #include "EditorPackageSetTestSupport.h"
 
 #include <AssetDatabase/AssetImporter.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetTestFixtures/TestAssets.generated.h>
 #include <Core/Text/NumberText.h>
 

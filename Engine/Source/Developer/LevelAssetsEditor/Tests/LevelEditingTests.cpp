@@ -4,6 +4,7 @@
 
 #include <Base/Compiler.h>
 #include <AssetDatabase/AssetDatabaseLock.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/AssetDuplicateGroup.h>
 #include <AssetRuntime/DuplicatedTextId.h>
 #include <ContentHashing/DeriveGuid.h>

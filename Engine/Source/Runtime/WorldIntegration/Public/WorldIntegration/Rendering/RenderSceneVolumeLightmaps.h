@@ -5,6 +5,7 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/FrameArena.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Object/AssetId.h>
@@ -20,6 +21,7 @@ struct SceneChangeList;
 class LevelLightingRegistry;
 class RenderSceneConnection;
 class World;
+struct LightmapPreviewVolume;
 struct RenderVolumeLightmapHold;
 struct VolumeLightmapFound;
 
@@ -32,6 +34,9 @@ struct VolumeLightmapFound;
 // 스트리밍 셀의 볼륨도 조각이다(Docs/Design/Ignis 14.17.7절). 수백 개일 수 있어 한 번에
 // MaximumCellLoads개까지만 읽고 올린다. 셀이 들고 나는 것은 capture를 다시 찍게 하지 않고, 셀의
 // 라이트맵과 상관없이 바탕이 켜져 있으면 켠다.
+//
+// 굽는 중의 볼륨(미리보기 — Docs/Design/Ignis 14.20.6절)은 등록부의 볼륨과 따로 올려 둔다. 켜진
+// 동안 렌더러는 그것 하나로 그리고, 등록부의 볼륨은 뒤에서 준비되고 켜지기만 한다.
 //
 // RenderSceneStaticLighting이 갖는다. 켜기는 주 Level의 광원과 인스턴스 변경과 한 packet이어야
 // 하므로 그쪽이 UpdateUsed를 부른다.
@@ -66,6 +71,10 @@ public:
     // 볼륨이 없는 자료는 늘 참이다.
     bool IsBaseSettled(uint64 serial) const noexcept;
 
+    // serial 자료의 볼륨이 모두 정해졌는가다(준비됐거나, 쓰지 않기로 했거나, 올 수 없다). 바탕이
+    // 오지 않아 기다리는 조각, 떠나는 Level의 조각과 셀의 조각은 정해진 것으로 본다.
+    bool AreVolumesSettled(uint64 serial) const noexcept;
+
     // 켤 볼륨을 다시 고른다. isDataUsed(uint64 serial) -> bool은 그 등록 번호의 자료를 지금
     // 쓰는가다. 볼륨은 자기 자료를 쓰는 동안만 켠다. 조각은 바탕도 켜져 있어야 하고, 셀의 조각은
     // 그것으로 충분하다. 마지막 호출 뒤 켜진 볼륨이 달라졌으면 참이다(켜진 볼륨을 뺀 것도 센다.
@@ -87,6 +96,22 @@ public:
         return isChanged;
     }
 
+    // --- 굽는 중의 볼륨 ---
+    // 보일 볼륨을 volume으로 맞추고 올리기를 본다. Prepare처럼 프레임마다 부른다. 바뀐 volume은
+    // 준비되고 켜질 때까지 앞의 것과 함께 있고, 거부되면 Warning을 한 번 내고 앞의 것이 남는다.
+    // null이면 모두 뺀다. 벽돌이 없는 volume은 null과 같다.
+    void PreparePreview(const SharedPtr<const LightmapPreviewVolume>& volume,
+                        RenderSceneConnection& connection) noexcept;
+
+    // 보일 수 있는 미리보기 볼륨이 있거나 기다릴 것이 없는가다.
+    bool IsPreviewSettled() const noexcept;
+
+    // 준비된 미리보기 볼륨 가운데 가장 새것을 켜거나, 모두 끈다.
+    void UsePreview(bool isUsed) noexcept;
+
+    // 미리보기 볼륨이 켜져 있는가다.
+    bool UsesPreview() const noexcept;
+
     // 이번 packet에 싣을 볼륨 제거, 추가, 켜기를 채운다. 오류: arena 할당 실패.
     Result<void> BuildChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
     void Commit(bool accepted, RenderSceneConnection& connection) noexcept;
@@ -100,7 +125,7 @@ public:
     // 읽거나 올리는 중이거나 그 차례를 기다리는 셀 조각 수다. 떠나는 Level의 것은 세지 않는다.
     uint32 PendingCellVolumes() const noexcept;
 
-    // 켜져 있는 볼륨 수다.
+    // 켜져 있는 등록부의 볼륨 수다.
     uint32 UsedVolumes() const noexcept;
 
 private:
@@ -141,6 +166,21 @@ private:
         UniquePtr<RenderVolumeLightmapHold> hold;
     };
 
+    // 굽는 중의 볼륨 하나다. 상태는 Loaded부터다.
+    struct PreviewVolume {
+        VolumeState state = VolumeState::Loaded;
+        bool isUsed = false;
+        bool usedSent = false;
+        bool useInFlight = false;
+        bool addInFlight = false;
+        bool addSent = false;
+        render::RenderVolumeLightmapId id;
+        UniquePtr<RenderVolumeLightmapHold> hold;
+    };
+
+    // 함께 올려 두는 미리보기 볼륨 수다. 쓰는 것과, 그 자리를 이을 것이다.
+    static constexpr usize MaximumPreviews = 2;
+
     // 렌더러에서 뺄 볼륨이다.
     struct Removal {
         render::RenderVolumeLightmapId id;
@@ -167,12 +207,26 @@ private:
     // 읽은 것과 렌더러의 볼륨을 놓는다. 렌더러가 받은 볼륨은 다음 packet이 뺀다.
     void Drop(Volume& volume, RenderSceneConnection& connection) noexcept;
     const Volume* FindReadyBase() const noexcept;
+    // 앞으로 놓을 볼륨이 removals_에 모두 들어가게 자리를 잡는다. more는 곧 더할 볼륨 수다.
+    Result<void> ReserveRemovals(usize more) noexcept;
+    // 렌더러가 받은 볼륨이면 다음 packet이 빼고, 아니면 바로 놓는다.
+    void ReleaseHold(render::RenderVolumeLightmapId id, UniquePtr<RenderVolumeLightmapHold> hold,
+                     bool wasSent, RenderSceneConnection& connection) noexcept;
+    Result<void> AddPreview(const SharedPtr<const LightmapPreviewVolume>& volume,
+                            RenderSceneConnection& connection) noexcept;
+    void RemovePreview(usize index, RenderSceneConnection& connection) noexcept;
+    // 렌더러의 답을 보고, 거부된 것과 새것에 자리를 내준 것을 뺀다.
+    void PollPreviews(RenderSceneConnection& connection) noexcept;
 
     Allocator& allocator_;
     // 등록부에 나타난 차례다.
     Array<Volume> volumes_;
     HashMap<VolumeLightmapKey, uint32> numbers_;
-    // 용량은 늘 volumes_의 수를 더 담는다(Drop이 실패하지 않는다).
+    // 올린 차례다. 마지막 것이 가장 새것이다.
+    Array<PreviewVolume> previews_;
+    // 마지막으로 받은 미리보기다. 거부된 것을 다시 올리지 않게 쥔다.
+    SharedPtr<const LightmapPreviewVolume> previewSource_;
+    // 용량은 늘 volumes_와 previews_의 수를 더 담는다(놓기가 실패하지 않는다).
     Array<Removal> removals_;
     usize removalsInFlight_ = 0;
     uint64 revision_ = 0;

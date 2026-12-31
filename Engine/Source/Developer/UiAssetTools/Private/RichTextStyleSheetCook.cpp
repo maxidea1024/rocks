@@ -1,4 +1,5 @@
 #include <UiAssetTools/RichTextStyleSheetCook.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <Object/ObjectRegistry.h>
 #include <UiWidget/Core/WidgetCompileDiagnostic.h>

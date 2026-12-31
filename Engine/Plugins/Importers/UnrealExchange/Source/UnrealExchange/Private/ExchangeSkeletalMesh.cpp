@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/TypeTraits.h>
 #include <Mesh/Common/VirtualGeometrySettings.generated.h>
 #include <Mesh/MeshBuildSettings.generated.h>

@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/Package.generated.h>
 #include <ContentHashing/ContentHasher.h>
 #include <CurveAssets/ColorCurveAsset.generated.h>

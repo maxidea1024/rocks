@@ -32,6 +32,7 @@ struct ProgressJsonlWriterDesc {
 //   {"v":1,"e":"end","id":7,"outcome":"succeeded","detail":"","detailId":"","detailRev":0}
 //   {"v":1,"e":"lost","count":12}
 //   {"v":1,"e":"alive","work":48213}
+//   {"v":1,"e":"ext","name":"ignis.preview","data":"17 tiles"}
 // begin·end·lost는 Pump 때 바로, progress는 간격마다 바뀐 작업만 쓴다. 스냅샷에 처음 보이는 작업은
 // begin 사건을 놓쳤어도 begin 줄을 먼저 쓰고, 부모 begin은 언제나 자식보다 먼저다(받는 쪽이 모르는
 // id를 받지 않게). 사건이 유실됐으면(lost) 이미 begin을 쓴 작업 가운데 스냅샷에서 사라진 것에
@@ -58,6 +59,11 @@ public:
 
     // Pump와 같되 간격과 상관없이 바뀐 작업의 progress 줄을 쓴다(명령이 끝나기 직전·시험).
     Result<void> Flush(uint64 nowNanoseconds) noexcept;
+
+    // 확장 사건 줄을 바로 쓴다(10.4절). data는 받는 쪽만 뜻을 아는 글자다.
+    // 오류: 이름이 확장 이름의 규칙에 맞지 않거나 data가 UTF-8이 아니면 InvalidArgument, data가
+    // MaxProgressExtensionDataBytes를 넘으면 CapacityExceeded, 할당 실패면 OutOfMemory.
+    Result<void> WriteExtension(StringView name, StringView data) noexcept;
 
 private:
     // 이미 begin 줄을 쓴 작업과 마지막으로 쓴 progress 값이다.

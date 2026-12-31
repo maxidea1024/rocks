@@ -3,6 +3,7 @@
 #include "LevelStreamingTestSupport.h"
 #include "TryoutCellsTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Memory/UniquePtr.h>
 #include <LevelAssets/LevelAdopt.h>
 #include <LevelAssets/WorldLayerAsset.generated.h>

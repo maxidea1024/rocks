@@ -11,9 +11,11 @@
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
+#include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
 #include <Localization/Loc.h>
 #include <Platform/Clock.h>
+#include <RenderData/ViewDesc.h>
 #include <StaticLightingTypes/StaticLightingSettings.generated.h>
 #include <StaticLightingTypes/StaticLightingSettings.h>
 #include <UiFramework/Notifications/NotificationInfo.h>
@@ -57,7 +59,7 @@ Text FormatTime(uint64 nanoseconds) noexcept {
 } // namespace ShellLightBake_cpp
 
 ShellLightBake::ShellLightBake(Allocator& allocator, const ShellLightBakeDesc& desc) noexcept
-    : allocator_(allocator), desc_(desc) {
+    : allocator_(allocator), desc_(desc), priority_(allocator) {
 }
 
 ShellLightBake::~ShellLightBake() = default;
@@ -124,6 +126,9 @@ Result<void> ShellLightBake::StartSession() noexcept {
     request.intermediateDirectory = assets.Layout().IntermediateDirectory();
     request.supportLowQualityLightmaps = SupportsLowQualityLightmaps(desc_.settings);
     request.overrides.quality = desc_.preferences->Quality();
+    request.preview = desc_.preferences->ShowsPreview();
+    request.showsPreviewBars = desc_.preferences->ShowsProgressBars();
+    priority_.Reset();
     request.extraWorkerArguments = desc_.extraWorkerArguments;
     return session_.Start(*desc_.levels->GetWorld(), request);
 }
@@ -166,6 +171,26 @@ void ShellLightBake::Tick() noexcept {
     (void)session_.Update(desc_.levels->GetWorld());
     if (!session_.IsRunning()) {
         Finish(session_.Outcome());
+        return;
+    }
+
+    UpdatePreview();
+}
+
+void ShellLightBake::UpdatePreview() noexcept {
+    session_.SetPreviewHidden(!desc_.preferences->ShowsPreview());
+    session_.SetPreviewBars(desc_.preferences->ShowsProgressBars());
+    // Tryout 중에는 앞에 보낸 목록을 둔다. 편집 viewport를 보고 있지 않을 수 있다.
+    render::ViewDesc camera;
+    if (session_.State() != LightBakeState::Baking || desc_.tryout->IsTryoutInProgress() ||
+        desc_.extensions == nullptr || !desc_.extensions->ReadActiveViewportCamera(camera)) {
+        return;
+    }
+
+    if (priority_.Update(session_.PreviewObjects(), camera) &&
+        !session_.SetPreviewPriority(priority_.Keys())) {
+        // 메모리가 모자랐다. 순서일 뿐이므로 다음 프레임에 다시 한다.
+        priority_.Reset();
     }
 }
 

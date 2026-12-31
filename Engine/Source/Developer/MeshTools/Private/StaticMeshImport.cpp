@@ -1,5 +1,6 @@
 #include <MeshTools/StaticMeshImport.h>
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/NamePool.h>

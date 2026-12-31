@@ -1,5 +1,6 @@
 #include "MeshSourceTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Endian.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/NFailAllocator.h>

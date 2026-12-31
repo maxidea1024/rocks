@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageWriter.h>
 #include <Base/Endian.h>
 #include <Core/Math/MathUtility.h>

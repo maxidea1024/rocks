@@ -12,6 +12,7 @@
 #include <Localization/TextContext.h>
 #include <Platform/Fatal.h>
 #include <Tags/TagDictionary.h>
+#include <RenderData/ViewDesc.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiCore/ManualClock.h>
@@ -1745,11 +1746,12 @@ TEST(ShellExtensions_ActiveViewport) {
             .owner = "Probe",
             .renderTarget =
                 Delegate<ui::UiTextureId()>::CreateLambda([&target]() noexcept { return target; }),
-            .camera = Delegate<Optional<editor::SceneViewCamera>()>::CreateLambda([]() noexcept {
-                editor::SceneViewCamera camera;
-                camera.fovDegrees = 60.0;
-                return Optional<editor::SceneViewCamera>(camera);
-            })};
+            .shownCamera =
+                Delegate<Optional<editor::SceneViewCamera>()>::CreateLambda([]() noexcept {
+                    editor::SceneViewCamera camera;
+                    camera.fovDegrees = 60.0;
+                    return Optional<editor::SceneViewCamera>(camera);
+                })};
     };
     CHECK(extensions.ActiveViewportTarget() == ui::NoUiTexture);
     auto unbound = extensions.RegisterActiveViewport({.owner = "Probe"});
@@ -1764,11 +1766,30 @@ TEST(ShellExtensions_ActiveViewport) {
     auto second = extensions.RegisterActiveViewport(makeExtension());
     CHECK(!second && second.Error() == ErrorCode::AlreadyExists);
     CHECK(extensions.ActiveViewportTarget() == target);
-    const Optional<editor::SceneViewCamera> camera = extensions.ActiveViewportCamera();
+    const Optional<editor::SceneViewCamera> camera = extensions.ActiveViewportShownCamera();
     CHECK(camera.HasValue() && camera.Value().fovDegrees == 60.0);
+    // 카메라는 없어도 된다.
+    render::ViewDesc view;
+    CHECK(!extensions.ReadActiveViewportCamera(view));
     token.Value().Reset();
     CHECK(extensions.ActiveViewportTarget() == ui::NoUiTexture);
-    CHECK(!extensions.ActiveViewportCamera().HasValue());
+    CHECK(!extensions.ActiveViewportShownCamera().HasValue());
+
+    bool isOpen = false;
+    auto withCamera = makeExtension();
+    withCamera.camera =
+        Delegate<bool(render::ViewDesc&)>::CreateLambda([&isOpen](render::ViewDesc& out) noexcept {
+            out.nearPlane = isOpen ? 3.0 : out.nearPlane;
+            return isOpen;
+        });
+    token = extensions.RegisterActiveViewport(Move(withCamera));
+    REQUIRE(token);
+    const double nearPlane = view.nearPlane;
+    CHECK((!extensions.ReadActiveViewportCamera(view) && view.nearPlane == nearPlane));
+    isOpen = true;
+    CHECK((extensions.ReadActiveViewportCamera(view) && view.nearPlane == 3.0));
+    token.Value().Reset();
+    CHECK(!extensions.ReadActiveViewportCamera(view));
 }
 
 } // namespace shell_extensions_tests_file

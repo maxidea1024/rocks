@@ -49,6 +49,12 @@ public enum ExternalScriptAccess { None, Signed, Unsigned }
 /// <param name="ExternalModules">외부 모듈 정책이다.</param>
 public sealed record ScriptPolicies(ScriptEvalPolicy Eval = ScriptEvalPolicy.DevOnly, ExternalModulesPolicy ExternalModules = ExternalModulesPolicy.DevOnly)
 {
+    /// <summary>
+    /// 실행 파일 없이 엔진 라이브러리만 짓는 타깃(<c>TargetRules.BuildAllRuntimeModules</c>)인가다. 정책은 실행 파일에 무엇이 들어가는지를 정하므로
+    /// 이런 타깃은 <see cref="ValidateReach"/>를 받지 않는다. 그 라이브러리로 짓는 게임이 받는다(Docs/Design/BuildTargets 3.14절 BD54).
+    /// </summary>
+    public bool LibrariesOnly { get; init; }
+
     /// <summary>두 정책의 기본(<c>DevOnly</c>)이다. 타깃 규칙 없이 만드는 빌드 요청의 값이다.</summary>
     public static ScriptPolicies Default { get; } = new();
 
@@ -139,7 +145,7 @@ public sealed record ScriptPolicies(ScriptEvalPolicy Eval = ScriptEvalPolicy.Dev
         // 값 검사는 종류와 무관하게 한다.
         bool eval = AllowsEval(configuration);
         bool external = Access(configuration) != ExternalScriptAccess.None;
-        if (target.Type is not (TargetType.Game or TargetType.Client or TargetType.Server))
+        if (LibrariesOnly || target.Type is not (TargetType.Game or TargetType.Client or TargetType.Server))
         {
             return;
         }

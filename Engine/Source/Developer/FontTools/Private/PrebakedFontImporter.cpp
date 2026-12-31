@@ -6,6 +6,7 @@
 #include "Prebaked/PrebakedPagePixels.h"
 
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
 #include <Font/Font.generated.h>

@@ -27,7 +27,7 @@ struct ExchangeMeshFailure {
     // CorruptBundle(기록 형식·blob 참조·Name 값 배치), InvalidSource(호출 계약 위반 — blobs 수가
     // asset.blobs와 다름), MeshSource::Load의 진단 코드(CorruptPackage는 교환 쪽이라
     // CorruptBundle로 바꾼다). 할당·이름 pool 오류는 None이다.
-    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    AssetDiagnosticCode code{};
     // 진단 detail이다(LoadExchangeMeshSource는 0, 정적 메시 변환은 실패 위치 —
     // ExchangeStaticMesh.h).
     uint64 detail = 0;

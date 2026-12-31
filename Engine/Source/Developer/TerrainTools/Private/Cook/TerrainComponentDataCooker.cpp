@@ -1,4 +1,5 @@
 // TerrainComponent 행 쿠커(Docs/Design/Terrain 9.7.3절).
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 
 #include <TerrainTools/Cook/TerrainComponentDataCooker.h>

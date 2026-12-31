@@ -1,3 +1,5 @@
+#include "../Private/LightmapUvScan.h"
+
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -165,6 +167,23 @@ TEST(LightmapUvCheck_OutOfBounds) {
     CHECK(checked.status == LightmapUvCheckStatus::Ok && checked.outOfBoundsCount == 0);
 }
 
+// 빈 채널: 모든 삼각형의 넓이가 0이면 NoArea다. 하나라도 넓이가 있으면 아니고, 범위 밖이면 Bad가
+// 먼저다.
+TEST(LightmapUvCheck_NoArea) {
+    const UvTriangle point{Vec2(0, 0), Vec2(0, 0), Vec2(0, 0)};
+    const UvTriangle line{Vec2(0.1f, 0.5f), Vec2(0.2f, 0.5f), Vec2(0.9f, 0.5f)};
+    const UvTriangle empty[] = {point, line, point};
+    LightmapUvCheck checked = Check(empty);
+    CHECK(checked.status == LightmapUvCheckStatus::NoArea);
+    CHECK(checked.overlapCount == 0 && checked.outOfBoundsCount == 0 && checked.triangleCount == 3);
+
+    const UvTriangle oneFace[] = {point, SquareLower};
+    CHECK(Check(oneFace).status == LightmapUvCheckStatus::Ok);
+
+    const UvTriangle outside[] = {{Vec2(3, 3), Vec2(3, 3), Vec2(3, 3)}};
+    CHECK(Check(outside).status == LightmapUvCheckStatus::Bad);
+}
+
 // 채널 없음은 Missing, 삼각형 0은 NoTriangles(삼각형 0을 먼저 본다 — UE 순서).
 TEST(LightmapUvCheck_MissingAndNoTriangles) {
     const UvTriangle square[] = {SquareLower, SquareUpper};
@@ -250,6 +269,134 @@ TEST(StaticMeshLightmapRules_LodsShareStaticLighting) {
     mesh.sourceLods[1].hasBakedSource = false;
     REQUIRE(add(true, false));
     CHECK(!StaticMeshLodsShareStaticLighting(mesh));
+}
+
+// 거르기 없는 옛 식이다: 모든 짝을 견주고, 삼각형마다 둘레 상자의 texel을 모두 본다.
+uint32 PlainOverlapCount(Span<const UvTriangle> triangles) noexcept {
+    using lightmap_uv::EdgeCross;
+    using lightmap_uv::UvPoint;
+    constexpr uint32 Side = 512;
+    SystemAllocator allocator;
+    Array<uint8> marked(allocator);
+    Array<uint32> owners(allocator);
+    if (!marked.TryResize(triangles.Size()) || !owners.TryResize(usize{Side} * Side)) {
+        return NumericLimits<uint32>::Max();
+    }
+
+    const auto uvsOf = [&triangles](usize index) noexcept {
+        const UvTriangle& tri = triangles[index];
+        return lightmap_uv::UvTriangle{
+            {{tri.a.x, tri.a.y}, {tri.b.x, tri.b.y}, {tri.c.x, tri.c.y}}};
+    };
+    const auto holds = [](const lightmap_uv::UvTriangle& tri, const UvPoint& p) noexcept {
+        for (uint32 k = 0; k < 3; ++k) {
+            const UvPoint& a = tri.uv[k];
+            const UvPoint& b = tri.uv[(k + 1) % 3];
+            if (!(EdgeCross(a, b, p) * EdgeCross(a, b, tri.uv[(k + 2) % 3]) >=
+                  static_cast<double>(0.001f))) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    uint32 count = 0;
+    for (usize current = 0; current < triangles.Size(); ++current) {
+        if (marked[current] != 0) {
+            continue;
+        }
+
+        for (usize other = current + 1; other < triangles.Size(); ++other) {
+            if (marked[other] == 0 && (holds(uvsOf(other), Centroid(uvsOf(current))) ||
+                                       holds(uvsOf(current), Centroid(uvsOf(other))))) {
+                count += 2;
+                marked[current] = 1;
+                marked[other] = 1;
+            }
+        }
+    }
+
+    uint64 covered = 0;
+    uint64 overlapped = 0;
+    for (usize index = 0; index < triangles.Size(); ++index) {
+        const lightmap_uv::UvTriangle tri = uvsOf(index);
+        const double sign = TwiceArea(tri) < 0.0 ? -1.0 : 1.0;
+        for (uint32 cell = 0; cell < Side * Side; ++cell) {
+            const UvPoint center{(cell % Side + 0.5) / Side, (cell / Side + 0.5) / Side};
+            if (EdgeCross(tri.uv[0], tri.uv[1], center) * sign <= 0.0 ||
+                EdgeCross(tri.uv[1], tri.uv[2], center) * sign <= 0.0 ||
+                EdgeCross(tri.uv[2], tri.uv[0], center) * sign <= 0.0) {
+                continue;
+            }
+
+            ++covered;
+            if (owners[cell] == 0) {
+                owners[cell] = static_cast<uint32>(index) + 1;
+            } else {
+                ++overlapped;
+                marked[index] |= 2;
+                marked[owners[cell] - 1] |= 2;
+            }
+        }
+    }
+
+    if (static_cast<double>(overlapped) > static_cast<double>(covered) * 0.01) {
+        for (const uint8 mark : marked) {
+            count += mark == 2 ? 1 : 0;
+        }
+    }
+
+    return count;
+}
+
+// 거르기와 줄 구간: 크기와 모양이 섞인 무작위 삼각형들에서 겹침 수가 거르지 않은 식과 같다.
+TEST(LightmapUvCheck_FiltersKeepTheCount) {
+    constexpr uint32 Sets = 6;
+    constexpr uint32 PerSet = 12;
+    uint32 state = 12345;
+    const auto next = [&state]() noexcept {
+        state = state * 1664525u + 1013904223u;
+        return static_cast<float>(state >> 8) / 16777216.0f;
+    };
+    uint32 clean = 0;
+    uint32 dirty = 0;
+    for (uint32 set = 0; set < Sets; ++set) {
+        // 뒤의 묶음일수록 작아 짝 판정이 놓치고 texel 판정만 잡는 것이 늘어난다.
+        const float size = 0.9f / static_cast<float>(1 + 2 * set);
+        UvTriangle triangles[PerSet];
+        for (UvTriangle& tri : triangles) {
+            const Vec2 origin(next() * (1.0f - size), next() * (1.0f - size));
+            const auto corner = [&]() noexcept {
+                return Vec2(origin.x + next() * size, origin.y + next() * size);
+            };
+            tri = UvTriangle{corner(), corner(), corner()};
+        }
+
+        const LightmapUvCheck checked = Check(triangles);
+        CHECK(checked.overlapCount == PlainOverlapCount(triangles));
+        ++(checked.overlapCount == 0 ? clean : dirty);
+    }
+
+    CHECK(dirty > 0 && clean + dirty == Sets);
+}
+
+// 줄 구간: 비스듬하고 가는 삼각형은 둘레 상자(약 26만 칸)가 아니라 줄 수에 비례해 본다.
+TEST(LightmapUvScan_ThinTrianglesVisitFewTexels) {
+    constexpr uint32 Side = 512;
+    const lightmap_uv::UvTriangle needle{{{1.0, 1.0}, {511.0, 509.0}, {511.0, 511.0}}};
+    uint64 visited = 0;
+    uint64 covered = 0;
+    lightmap_uv::VisitCoveredTexels<lightmap_uv::EdgeCenters::Outside>(
+        needle, Side, visited, [&covered](uint32, uint32) noexcept { ++covered; });
+    CHECK(covered > 0 && visited >= covered);
+    CHECK(visited < uint64{8} * Side);
+
+    visited = 0;
+    uint64 read = 0;
+    lightmap_uv::VisitReadTexels(needle, Side, 1.0, visited,
+                                 [&read](uint32, uint32) noexcept { ++read; });
+    CHECK(read > covered && visited >= read);
+    CHECK(visited < uint64{12} * Side);
 }
 
 } // namespace lightmap_uv_check_tests_file

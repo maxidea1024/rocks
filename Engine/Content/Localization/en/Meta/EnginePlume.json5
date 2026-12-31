@@ -389,7 +389,7 @@
       "context": "rocks::StaticMeshPort::lodIndex DisplayName"
     },
     "8fc0ef9d-896b-8e8f-550e-d8b57e12c8b4": {
-      "source": "Most time before the transform of a still component is refreshed.",
+      "source": "Most time before the render bounds follow the system bounds.",
       "context": "rocks::EffectComponent::maxTimeBeforeForceUpdateTransform Help"
     },
     "91f2c03d-44f8-e5fe-9757-188e8e96fab7": {

@@ -1,5 +1,6 @@
 #include "MeshSourceInternal.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Assert.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Math/MathUtility.h>

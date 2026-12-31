@@ -236,6 +236,10 @@
       "source": "Optional Lod Bias",
       "context": "rocks::TextureLodGroup::optionalLodBias DisplayName"
     },
+    "86423537-6994-9f5a-47f2-e9ef6da34c76": {
+      "source": "Plume Cook Out Static Disabled Renderers",
+      "context": "rocks::TargetProfile::plumeCookOutStaticDisabledRenderers DisplayName"
+    },
     "86b62a52-13ca-e454-4089-1afcf86597f6": {
       "source": "Mesh Distance Fields",
       "context": "rocks::TargetProfile::meshDistanceFields DisplayName"
@@ -283,6 +287,10 @@
     "9709518b-5164-a8f0-c9c4-358eff5b8ee9": {
       "source": "Base Percent Vertices Scale",
       "context": "rocks::MeshLodGroup::basePercentVerticesScale DisplayName"
+    },
+    "974b5dfd-5945-2474-0c61-2dd3d5e1f709": {
+      "source": "Control Rig Debug Nodes",
+      "context": "rocks::TargetProfile::controlRigDebugNodes DisplayName"
     },
     "9cd12687-28e4-aea0-9bdd-37f3076a044d": {
       "source": "Optional Max Lod Size",

@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <LevelAssets/LevelDiagnostics.h>

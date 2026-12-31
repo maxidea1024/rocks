@@ -1,6 +1,7 @@
 #include "AssetImportCompanionPath.h"
 
 #include <AssetDatabase/DuplicateNameSequence.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Text/NameComponent.h>
 #include <Core/Text/String.h>
 

@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <UnrealExchange/ExchangeAnimSequenceSettings.h>
 #include <UnrealExchange/ExchangeAnimationClip.h>
 #include <string.h>

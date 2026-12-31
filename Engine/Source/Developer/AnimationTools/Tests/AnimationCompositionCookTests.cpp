@@ -6,6 +6,7 @@
 #include <AnimationTools/AnimationNameEditing.h>
 #include <AnimationTools/AnimationSlotTag.h>
 #include <AnimationTools/AnimationTypeHooks.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <AssetRuntime/PackageWriter.h>
 #include <Base/Compiler.h>

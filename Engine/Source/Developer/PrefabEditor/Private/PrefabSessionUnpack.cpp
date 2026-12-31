@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <PrefabEditor/PrefabUnpack.h>
 
 #include "PrefabApplyPlanInternal.h"

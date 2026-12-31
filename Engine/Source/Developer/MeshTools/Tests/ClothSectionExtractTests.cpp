@@ -1,5 +1,6 @@
 #include "SkinnedMeshTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Math/RandomStream.h>
 #include <MeshTools/Clothing/ClothSectionExtract.h>
 #include <Platform/Memory.h>

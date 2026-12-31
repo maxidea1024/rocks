@@ -1,5 +1,6 @@
 #include <Core/Text/StringView.h>
 #include <EnginePlume/EnginePlumePorts.h>
+#include <ModuleLoader/ModuleLoader.h>
 #include <Plume/CurvePort.generated.h>
 #include <Plume/CurvePort.h>
 #include <Plume/PlumeEngineScriptIds.h>
@@ -22,8 +23,9 @@ struct PgRow {
     const char* test;
 };
 
-// 포트 타입 이름 → golden 시험 이름이다(Plume 엔진 포트 23 + EnginePlume 포트 5 — 포트마다 줄이
-// 하나 이상). 예제 포트(MousePositionPort — PU8h2)는 플러그인 모듈이 들어올 때 줄을 더한다.
+// 포트 타입 이름 → golden 시험 이름이다(Plume 엔진 포트 23 + EnginePlume 포트 5 + 예제 플러그인
+// 포트 1 — 포트마다 줄이 하나 이상). MousePositionPort(PU8h2)는 PlumeMousePositionSample 플러그인
+// 모듈이 시작할 때 게시된다.
 constexpr PgRow PlumePortGoldenTable[] = {
     {"CurvePort", "PlumeCurveLut_UeGolden"},
     {"CurvePort", "PlumeCurvePort_UeStoredLuts"},
@@ -94,7 +96,12 @@ constexpr PgRow PlumePortGoldenTable[] = {
     {"CollisionQueryPort", "EnginePlumeCollisionQueryPort_SyncHit"},
     {"CollisionQueryPort", "EnginePlumeCollisionQueryPort_SyncParams"},
     {"CollisionQueryPort", "EnginePlumeCollisionQueryPort_SyncMiss"},
+    {"MousePositionPort", "PlumeMousePositionSample_Golden"},
+    {"MousePositionPort", "PlumeMousePositionSample_WorldFlow"},
 };
+
+// 예제 포트를 게시하는 플러그인 모듈이다(9.23.4절 PU8h2 — EngineTests가 플러그인을 켠다).
+constexpr StringView PgMouseSampleModule = "PlumeMousePositionSample";
 
 // 시험 전용 포트 이름 접두다(PlumeTestFixtures·시험 파일 — PUD419).
 constexpr StringView PgFixturePrefix = "PlumeFixture";
@@ -126,10 +133,16 @@ usize PgRows(StringView port) noexcept {
 }
 
 // 엔진 포트를 모두 게시한다: Plume 엔진 포트는 첫 FindByObjectType이(PUD271), EnginePlume 포트는
-// RegisterEnginePlumePorts가 등록한다.
+// RegisterEnginePlumePorts가, 예제 포트는 플러그인 모듈 시작이 등록한다.
 bool PgPublishEnginePorts() noexcept {
-    return static_cast<bool>(PlumePortRegistry::FindByObjectType(TypeIdOf<CurvePort>())) &&
-           static_cast<bool>(RegisterEnginePlumePorts());
+    if (!PlumePortRegistry::FindByObjectType(TypeIdOf<CurvePort>()) ||
+        !RegisterEnginePlumePorts()) {
+        return false;
+    }
+
+    const ModuleLoadReport report = test::ProcessModules().Load(PgMouseSampleModule);
+    return report.code == ModuleLoadCode::Success &&
+           test::ProcessModules().IsStarted(PgMouseSampleModule);
 }
 
 } // namespace

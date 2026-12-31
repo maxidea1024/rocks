@@ -2,6 +2,8 @@
 
 #include <Animation/Skeleton.h>
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
+
 // 스켈레톤 검증과 진단 이름이다(Docs/Design/MeshAnimationAssets 6.2·6.4절).
 namespace rocks {
 

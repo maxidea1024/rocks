@@ -77,7 +77,7 @@ Result<void> WriteWithBulk(const CookContext& context, ObjectHandle asset, BulkD
     }
 
     if (auto set = SetBulkField(context, asset, field, placed.Value()); !set) {
-        return Fail(context, AssetDiagnosticCode::None, set.Error());
+        return Fail(context, AssetDiagnosticCode{}, set.Error());
     }
 
     CookContext write = context;
@@ -85,7 +85,7 @@ Result<void> WriteWithBulk(const CookContext& context, ObjectHandle asset, BulkD
     const Result<void> cooked = DefaultCookProcessor().Cook(write);
     // 되돌리지 못하면 에디터 객체가 쿠킹의 ref를 쥔 채 남으므로 쓰기 오류보다 먼저 알린다.
     if (auto restored = SetBulkField(context, asset, field, source); !restored) {
-        return Fail(context, AssetDiagnosticCode::None, restored.Error());
+        return Fail(context, AssetDiagnosticCode{}, restored.Error());
     }
 
     return cooked ? Result<void>::Success() : Result<void>::Failure(cooked.Error());

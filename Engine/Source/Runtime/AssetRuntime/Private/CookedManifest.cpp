@@ -1,6 +1,7 @@
 #include "PackageInternal.h"
 
 #include <AssetRuntime/CookedManifest.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/LocalizedAssetCulture.h>
 
 #include <Base/Endian.h>

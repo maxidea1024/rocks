@@ -1,6 +1,7 @@
 #include "../../../Runtime/TextLayoutBackend/Tests/TextLibrariesTestSupport.h"
 #include "FontCookRig.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Base/InitializerList.h>
 #include <Font/FontAssetProvider.h>

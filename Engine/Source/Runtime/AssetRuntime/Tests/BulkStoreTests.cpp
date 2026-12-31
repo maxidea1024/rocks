@@ -1,5 +1,6 @@
 #include "StoreTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageBulkFile.h>
 #include <AssetRuntime/PackageLoad.h>
 #include <Core/FileError.h>

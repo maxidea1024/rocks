@@ -19,7 +19,7 @@ dotnet msbuild Rocks.proj /t:Test /p:Configuration=Development /p:RocksTarget=Fo
 dotnet msbuild Rocks.proj /t:Test /p:Configuration=Asan /p:RocksTarget=Foundation
 dotnet msbuild Rocks.proj /t:Test /p:Configuration=Debug /p:RocksTarget=FoundationModular   # Modular(모듈마다 공유 라이브러리) 시험, native 시험과 크래시·Launch 하니스
 dotnet msbuild Rocks.proj /t:Test /p:Configuration=Debug /p:RocksTarget=EngineModular       # Engine 층 Modular 시험(엔진 플러그인 시험 제외)
-dotnet msbuild Rocks.proj /t:Build /p:Configuration=Release /p:RocksTarget=Engine
+dotnet msbuild Rocks.proj /t:Build /p:Configuration=Release /p:RocksTarget=Engine       # 설치 SDK에 담는 라이브러리: 엔진 런타임 모듈 전부
 ```
 
 iOS(macOS 호스트):
@@ -155,7 +155,7 @@ dotnet msbuild Rocks.proj /t:Game /p:SdkDirectory=C:/work/rocks-sdk/0.1.0 /p:Gam
 
 SDK 대상 디렉터리는 새 경로여야 한다. SDK의 파일 목록과 내용, 플랫폼·아키텍처·컴파일러 및 SDK ABI·구성이 일치하지 않거나, 게임 `.rocksproject`의 `engineVersion`이 SDK 엔진 버전의 주·부와 다르면 게임 빌드를 중단한다. 게임 소스와 출력은 SDK 밖에 둔다. `Templates/Game/Foundation`은 C# 모듈·타깃 규칙과 생성된 CLASS/PROPERTY를 사용하는 예제다. 현재 SDK 내보내기는 외부 라이브러리와 임의 컴파일·링크 옵션이 있는 모듈을 지원하지 않으며 해당 선언을 오류로 거부한다.
 
-SDK는 타깃에서 도달하는 모듈만 내보낸다. 고정 버전 외부 라이브러리(`Core/Source/ThirdParty`) 모듈은 정적 라이브러리로 들어가며 manifest `licenses`의 모든 라이선스 원문을 `Licenses/<모듈>/<원본 디렉터리 기준 경로>`에 함께 복사한다(예: `Licenses/Zstd/LICENSE`와 사전 생성기의 MIT 고지 `Licenses/Zstd/lib/dictBuilder/divsufsort.h`). 원본 안 경로를 유지하므로 이름이 같은 원문도 겹치지 않는다. BSD 계열(LZ4·zstd)과 MIT(zstd divsufsort)는 바이너리 배포 시 고지 의무가 있으므로 게임 배포 패키지에도 이 고지를 포함한다.
+SDK는 타깃에서 도달하는 모듈과 엔진 플러그인을 내보낸다. 플러그인은 게임의 `.rocksproject`나 타깃 규칙이 켠 것만 링크되고, Game과 Server 변형에는 플러그인의 `Developer` 모듈이 없다([빌드 타깃](../Docs/Design/BuildTargets/03-Design/03.14-SdkEnginePlugins.ko.md) 3.14절). 고정 버전 외부 라이브러리(`Core/Source/ThirdParty`) 모듈은 정적 라이브러리로 들어가며 manifest `licenses`의 모든 라이선스 원문을 `Licenses/<모듈>/<원본 디렉터리 기준 경로>`에 함께 복사한다(예: `Licenses/Zstd/LICENSE`와 사전 생성기의 MIT 고지 `Licenses/Zstd/lib/dictBuilder/divsufsort.h`). 원본 안 경로를 유지하므로 이름이 같은 원문도 겹치지 않는다. BSD 계열(LZ4·zstd)과 MIT(zstd divsufsort)는 바이너리 배포 시 고지 의무가 있으므로 게임 배포 패키지에도 이 고지를 포함한다.
 
 ## 외부 라이브러리(C 원본)
 
@@ -212,11 +212,14 @@ Transient 필드는 GC 참조 추적에는 참여하지만 저장 그래프에 �
 ```text
 dotnet run --project Programs/Rocks.Build.Tests
 dotnet run --project Programs/Rocks.Build.IntegrationTests -- --root .
+dotnet run --project Programs/Rocks.Build.IntegrationTests -- --root . --installed-sdk Game      # 엔진 런타임을 모두 담은 SDK(Game 또는 Server)
 dotnet out/dotnet/bin/Rocks.ToolTests/Debug/net10.0/Rocks.ToolTests.dll format --root .
 ```
 
-`Rocks.Build.IntegrationTests`는 엔진 SDK(Debug·Release)를 내보내 견본 게임을 빌드하므로 엔진 전체 빌드가 여러 번 들어 있다. 동시 작업 수는 `--jobs <개수>`로 정한다(없으면 빌드 도구의 기본값). 다른 작업과 함께 도는 컴퓨터에서는 `Engine` 타깃을 같은 작업 수로 먼저 빌드해 두면 시험이 그 출력을 이어 쓴다.
+시험 DLL을 `dotnet <경로>.dll`로 직접 돌릴 때는 그 시험 프로젝트를 먼저 빌드한다. `Programs/Rocks.Tools.csproj`는 `Rocks.ToolTests`만 함께 빌드한다. 지금 소스로 만든 DLL이 아니면 시험이 시작하지 않는다.
 
-`format`은 C++ 소스를 clang-format 21.1.6으로, C# 소스를 `dotnet format Build/Format/Rocks.Format.slnx --verify-no-changes --severity warn`(규칙은 `.editorconfig`)으로 검사하고, 저장소의 `.cs`가 모두 그 솔루션의 프로젝트에 속하는지 확인한다. 게임 템플릿 규칙(`Templates/**/*.Build.cs`·`*.Target.cs`)은 게임 빌드가 SDK를 참조해 따로 컴파일하므로 `Build/Format/Rocks.Template.Rules.csproj`가 서식 검사에 넣는다. 새 C# 프로젝트는 그 솔루션에 더한다. `--write`를 붙이면 고친다.
+`Rocks.Build.IntegrationTests`는 작은 엔진 타깃 `SdkProbe`의 SDK(Debug·Release)를 내보내 견본 게임을 빌드하므로 빌드가 여러 번 들어 있다. 동시 작업 수는 `--jobs <개수>`로 정한다(없으면 빌드 도구의 기본값). 다른 작업과 함께 도는 컴퓨터에서는 `SdkProbe` 타깃을 같은 작업 수로 먼저 빌드해 두면 시험이 그 출력을 이어 쓴다. `--installed-sdk`는 전체 실행에 들어 있지 않다. 엔진 런타임 모듈을 모두 Development로 짓고 내보낸 SDK로 시험 게임(`Programs/SdkGame`)을 짓고 실행한다. 공개 헤더 검사는 `--header-checks off`로 끌 수 있다(타깃마다 8,500개쯤). CI의 `sdk` 작업이 돌린다([빌드 타깃](../Docs/Design/BuildTargets/03-Design/03.14-SdkEnginePlugins.ko.md) 3.14절).
+
+`format`은 C++ 소스를 clang-format 21.1.6으로, C# 소스를 `dotnet format Build/Format/Rocks.Format.slnx --verify-no-changes --severity warn`(규칙은 `.editorconfig`)으로 검사하고, 저장소의 `.cs`가 모두 그 솔루션의 프로젝트에 속하는지 확인한다. 게임 템플릿 규칙(`Templates/**/*.Build.cs`·`*.Target.cs`)과 시험 게임 규칙(`Programs/SdkGame`)은 게임 빌드가 SDK를 참조해 따로 컴파일하므로 `Build/Format/Rocks.Template.Rules.csproj`가 서식 검사에 넣는다. 새 C# 프로젝트는 그 솔루션에 더한다. `--write`를 붙이면 고친다.
 
 이전 CMake/Python 경로는 2026-11-12 저장소 구성 개편 때 제거했다(git 이력에 남아 있다). 빌드와 검증은 C#/.NET 경로만 쓴다. 구현된 기능과 후속 과제는 실제 검증 범위와 구분하여 관리한다.

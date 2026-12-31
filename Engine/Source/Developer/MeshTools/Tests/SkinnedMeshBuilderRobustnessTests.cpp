@@ -1,5 +1,6 @@
 #include "SkinnedMeshTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Mesh/MeshBuildSettings.generated.h>
 #include <MeshSource/Tests/MeshSourceTestSupport.h>
 #include <Platform/FloatingPointEnvironment.h>

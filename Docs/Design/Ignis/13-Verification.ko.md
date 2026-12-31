@@ -193,5 +193,5 @@ UE 교환 묶음(UnrealExchange)으로 같은 장면을 UE 5.8에서 GPU Lightma
 - tile 스냅샷: tile마다 스냅샷 표본 수가 늘고, 마지막 스냅샷이 완료 값과 같다(denoise `None`일 때). 진행 막대는 미리보기 텍스처에만 있고 최종 텍스처에는 없다.
 - `DuringInteractivePreview`: 최종 값이 tile별 denoise 값과 같고, 에디터·headless checksum이 같다.
 - 취소하면 미리보기 층이 내려가고 이전 게시 결과(또는 미구움)로 돌아온다. 스냅샷 파일이 남지 않는다.
-- headless는 `ignis.previewTile` 사건이 없다.
+- headless는 `ignis.preview` 사건이 없다.
 - Strata 화면: 진행 중 viewport를 스냅샷으로 직접 확인한다(IG-V 끝).

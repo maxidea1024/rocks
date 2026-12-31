@@ -1,5 +1,6 @@
 #include "AnimationTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <TestSupport/NFailAllocator.h>
 
 // 본 계층 병합 시험이다(Docs/Design/MeshAnimationAssets 6.2·6.4절, 12절 "병합 성공·부모 사슬

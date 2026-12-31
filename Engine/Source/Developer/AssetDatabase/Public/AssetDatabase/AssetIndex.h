@@ -151,7 +151,7 @@ struct AssetIndexDiagnostic {
     AssetIndexDiagnostic(AssetIndexDiagnostic&&) noexcept = default;
     AssetIndexDiagnostic& operator=(AssetIndexDiagnostic&&) noexcept = default;
 
-    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    AssetDiagnosticCode code{};
     // 원본 오류(패키지 판정·IO의 ErrorCode)다.
     ErrorCode error = ErrorCode::None;
     // Content 상대 OS 이름의 표시 이름이다(related도 같다): 한 줄·유효한 UTF-8이고 서로 다른 OS
@@ -747,8 +747,7 @@ AppendAssetIndexDiagnosticLine(StringBuilderBase& line, const ProjectLayout& lay
                                const AssetIndexDiagnostic& diagnostic) noexcept;
 
 // 경고 진단인지다(OrphanedOutput — 명령의 종료 코드는 경고 아닌 진단만 본다, 13절).
-inline bool AssetIndexDiagnosticIsWarning(const AssetIndexDiagnostic& diagnostic) noexcept {
-    return diagnostic.code == AssetDiagnosticCode::OrphanedOutput;
-}
+ROCKS_ASSETDATABASE_API bool
+AssetIndexDiagnosticIsWarning(const AssetIndexDiagnostic& diagnostic) noexcept;
 
 } // namespace rocks

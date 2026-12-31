@@ -1,6 +1,7 @@
 #include "../../MaterialCompiler/Tests/MaterialLayerWeightTestNodes.h"
 #include "MaterialLayerWeightSceneTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Text/NamePool.h>

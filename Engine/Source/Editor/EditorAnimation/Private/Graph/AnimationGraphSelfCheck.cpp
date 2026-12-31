@@ -6,8 +6,10 @@
 
 #include "../AssetObject.h"
 #include "../EditorAnimationLog.h"
+#include "../Preview/AnimationPreview.h"
 #include "../Preview/AnimationPreviewPanel.h"
 #include "../SelfCheckAssets.h"
+#include "../SelfCheckPose.h"
 #include "../SkeletonAssetCreate.h"
 #include "AnimationGraphApplying.h"
 #include "AnimationGraphChecker.h"
@@ -29,6 +31,7 @@
 #include <AnimationGraphTools/AnimationDocumentNodeRegistry.h>
 #include <Base/Guid.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/Quaternion.h>
 #include <Core/Math/Rect.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Memory/SharedPtr.h>
@@ -41,6 +44,8 @@
 #include <EditorFramework/Shell/AssetEditorSampleArgs.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
+#include <EditorViewport/EditorPreviewViewport.h>
+#include <EditorViewport/EditorViewportView.h>
 #include <GraphView/GraphActionMenu.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphNavigator.h>
@@ -216,13 +221,15 @@ private:
                                            skeleton = graph.skeleton.Handle();
                                            return Result<void>::Success();
                                        });
-        return read && MakeClip(IdleClipPath, skeleton, idleClip_) &&
-               MakeClip(WalkClipPath, skeleton, walkClip_);
+        return read && MakeClip(IdleClipPath, skeleton, {}, idleClip_) &&
+               MakeClip(WalkClipPath, skeleton,
+                        {.from = SelfCheckBendDegrees, .to = SelfCheckBendDegrees}, walkClip_);
     }
 
-    bool MakeClip(StringView path, ObjectHandle skeleton, AssetId& out) noexcept {
+    bool MakeClip(StringView path, ObjectHandle skeleton, const SelfCheckTurn& turn,
+                  AssetId& out) noexcept {
         const auto clip =
-            MakeSelfCheckClip(args_.assets, path, skeleton, ClipFrames, args_.allocator);
+            MakeSelfCheckTurnClip(args_.assets, path, skeleton, ClipFrames, turn, args_.allocator);
         const auto asset = clip ? AssetOfObject(args_.assets.Packages(), clip.Value())
                                 : Result<AssetId>::Failure(clip.Error());
         if (!asset) {
@@ -347,8 +354,20 @@ private:
             return;
         }
 
+        // 원격 접속이면 미리보기가 Realtime을 끄고 시작해 시간이 흐르지 않는다.
+        preview.Panel()->Preview()->Viewport()->View().SetRealtime(true);
         preview.SetPlaying(true);
         Expect(DrawUntilOnlyRuns(idle_, walk_), "the preview plays the Idle state");
+        const AnimationPreview& character = *preview.Panel()->Preview();
+        Optional<Quat> rest;
+        if (!Expect(DrawUntil([&]() noexcept {
+                        rest = ReadSelfCheckLastBone(character);
+                        return rest.HasValue();
+                    }),
+                    "the character has a pose")) {
+            return;
+        }
+
         Expect(context_.capture.Execute(IdleCapture), "the running Idle state is captured");
 
         NamePool* const names = args_.assets.Packages().Registry().Names();
@@ -363,6 +382,10 @@ private:
         preview.GiveValue(AnimationGraphPreviewValues::MainScope, name.Value(),
                           AnimationValueType::Bool, moving);
         Expect(DrawUntilOnlyRuns(walk_, idle_), "the parameter moves the preview to Walk");
+        Expect(DrawUntil([&]() noexcept {
+                   return SelfCheckTurnDegrees(character, *rest) >= SelfCheckBentDegrees;
+               }),
+               "the Walk state bends the character");
         Expect(context_.capture.Execute(WalkCapture), "the running Walk state is captured");
 
         Expect(window_.Applying()->HasUnapplied(), "the new graph waits to be applied");
@@ -371,9 +394,17 @@ private:
                "Compile applies the graph");
     }
 
-    // running만 돌 때까지 그린다. 섞는 동안에는 앞 상태도 돈다. 기다림의 끝은 화면의 상태가 정하고,
-    // 시간은 상한일 뿐이다.
+    // running만 돌 때까지 그린다. 섞는 동안에는 앞 상태도 돈다.
     bool DrawUntilOnlyRuns(Guid running, Guid still) noexcept {
+        return DrawUntil([this, running, still]() noexcept {
+            return Canvas().NodeActivity(running).kind == GraphNodeActivityKind::Running &&
+                   Canvas().NodeActivity(still).kind != GraphNodeActivityKind::Running;
+        });
+    }
+
+    // isDone이 참일 때까지 그린다. 기다림의 끝은 화면의 상태가 정하고, 시간은 상한일 뿐이다.
+    template <class Condition>
+    bool DrawUntil(const Condition& isDone) noexcept {
         const uint64 start = platform::MonotonicTicks();
         const uint64 limit = PlayTimeoutSeconds * platform::MonotonicTickFrequency();
         do {
@@ -381,8 +412,7 @@ private:
                 return false;
             }
 
-            if (Canvas().NodeActivity(running).kind == GraphNodeActivityKind::Running &&
-                Canvas().NodeActivity(still).kind != GraphNodeActivityKind::Running) {
+            if (isDone()) {
                 return true;
             }
         } while (platform::MonotonicTicks() - start < limit);

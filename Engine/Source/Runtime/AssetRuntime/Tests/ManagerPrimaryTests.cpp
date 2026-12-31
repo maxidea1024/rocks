@@ -1,5 +1,6 @@
 #include "ManagerTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetTestFixtures/TestAssets.generated.h>
 #include <Localization/CultureTag.h>

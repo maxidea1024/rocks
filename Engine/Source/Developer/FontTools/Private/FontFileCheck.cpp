@@ -1,6 +1,8 @@
 #include "FontFileCheck.h"
 #include "FontToolsLog.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
+
 namespace rocks::font_import {
 
 Result<void> ReadFontFaces(const AssetImportSource& source, text::FontFileInspector inspector,

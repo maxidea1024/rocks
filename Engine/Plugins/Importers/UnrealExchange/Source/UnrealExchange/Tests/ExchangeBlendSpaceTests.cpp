@@ -1,6 +1,7 @@
 #include "ExchangeImportTestSupport.h"
 #include "ExchangeMeshTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <UnrealExchange/ExchangeAnimationBlend.h>
 #include <UnrealExchange/ExchangeBlendSpaceSettings.h>

@@ -1,5 +1,6 @@
 #include "ExchangeRigModules.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <ControlRig/ControlRigModuleOrder.h>
 #include <ControlRig/RigHierarchy.h>
 #include <ControlRig/RigNodeContext.h>

@@ -3,6 +3,7 @@
 
 #include <AssetDatabase/AssetIndexCache.h>
 #include <AssetDatabase/ImportRecord.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageFormat.h>
 #include <AssetRuntime/PackageTags.h>
 #include <Core/Algorithms.h>

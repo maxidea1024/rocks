@@ -1,5 +1,6 @@
 #include "ManifestTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetTestFixtures/TestAssets.generated.h>
 #include <Core/Text/NameComponent.h>
 #include <TestSupport/NFailAllocator.h>

@@ -56,6 +56,7 @@
 #include <UiCore/ManualClock.h>
 #include <UiCore/StyleRegistry.h>
 #include <UiCore/Styles/CoreIcons.h>
+#include <UiCore/Styles/ToolBarStyle.h>
 #include <UiCore/Rendering/NullUiRenderer.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
@@ -2526,7 +2527,7 @@ TEST(AssetEditorHost_ReadOnlyGameAsset) {
 }
 
 // 내용의 toolBarEnd는 툴바 줄의 오른쪽 끝, Read Only 표시의 왼쪽이다(MeshEditor 20.5절). 툴바를
-// 다시 지어도 남고, 내용을 놓으면 줄에서 빠지고, 창이 없어지면 함께 없어진다.
+// 다시 지어도 남고, 내용을 놓으면 칸에서 빠지고, 창이 없어지면 함께 없어진다.
 TEST(AssetEditorHost_ToolBarEnd) {
     HostBench bench;
     REQUIRE(bench.Start());
@@ -2552,12 +2553,23 @@ TEST(AssetEditorHost_ToolBarEnd) {
         CHECK(bar.Value().max.x + 4.0f <= shown.Value().min.x);
         CHECK(shown.Value().max.x <= readOnly.Value().min.x);
         CHECK(!toolBar->Current()->IsOverflowing());
+        // 칸은 툴바와 같은 바탕이고, 툴바에서 Read Only 표시까지 빈틈없이 줄 높이를 채운다.
+        const auto* cell = static_cast<const ui::Frame*>(end->Parent());
+        REQUIRE(cell != nullptr);
+        CHECK(cell->GetStyleBrush().HasValue() &&
+              cell->GetStyleBrush().Value() == ui::DefaultSlimToolBarStyle().background);
+        const auto filled = cell->GetGeometry().WindowBounds();
+        REQUIRE(filled);
+        CHECK(filled.Value().min.x == bar.Value().max.x &&
+              filled.Value().max.x == readOnly.Value().min.x);
+        CHECK(filled.Value().min.y == readOnly.Value().min.y &&
+              filled.Value().max.y == readOnly.Value().max.y);
 
         toolBar->RequestRebuild();
         REQUIRE(bench.windows.Step());
         CHECK(!toolBar->IsRebuildPending() && end->Parent() != nullptr);
 
-        // 등록이 빠지면 창이 닫히기 전에 줄에서 빠진다.
+        // 등록이 빠지면 창이 닫히기 전에 칸에서 빠진다.
         bench.editorToken.Reset();
         CHECK(bench.editorLog.releases == 1 && end->Parent() == nullptr);
         CHECK(badge->Parent() != nullptr);

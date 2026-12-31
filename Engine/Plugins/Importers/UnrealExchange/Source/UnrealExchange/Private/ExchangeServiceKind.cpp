@@ -1,5 +1,6 @@
 #include "ExchangeInternal.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Text/StringBuilder.h>
 #include <ReflectionText/TextAssignments.h>
 #include <ReflectionText/TextDiagnostics.h>

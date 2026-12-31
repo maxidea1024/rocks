@@ -1,5 +1,6 @@
 #include "PrefabExpandTestScene.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Prefab/PrefabAlias.h>
 #include <Prefab/PrefabInstance.h>
 #include <World/LevelExpandedReference.generated.h>

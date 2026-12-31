@@ -1,5 +1,6 @@
 #include "SourceAudioImport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Audio/AudioFormat.h>
 #include <Core/Assert.h>
 #include <Platform/Memory.h>

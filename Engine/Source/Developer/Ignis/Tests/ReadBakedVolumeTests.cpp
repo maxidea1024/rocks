@@ -1,9 +1,9 @@
 // 볼륨 파일을 읽어 저장할 Level마다 나누는 시험이다(Docs/Design/Ignis 14.18.8·14.18.10절). 나눈
 // 몫을 렌더러와 같은 규칙으로 다시 합쳐 나누기 전과 견준다.
 #include "../../IgnisRunner/Tests/BakeRunFolder.h"
+#include "BakedVolumeTestData.h"
 
 #include <Base/InitializerList.h>
-#include <Core/Math/RandomStream.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Ignis/BakeExtractResult.h>
 #include <Ignis/ReadBakedVolume.h>
@@ -59,29 +59,9 @@ struct VolumeResult {
         baked.invalidSamples = 13;
         baked.buriedBricks = 17;
         baked.trimmedBricks = 19;
-        AddBricks();
-        FillTexels();
+        baked_volume_test::AddTestBricks(baked, 8, &LevelAt);
+        baked_volume_test::FillTestTexels(baked, 7);
         CHECK(Write());
-    }
-
-    void AddBricks() noexcept {
-        for (uint32 step = ignis::BakeVolumeStepCount; step-- > 0;) {
-            const int32 stride = ignis::BakeVolumeBrickCells(step);
-            for (int32 z = 0; z < baked.indexCells.z; z += stride) {
-                for (int32 y = 0; y < baked.indexCells.y; y += stride) {
-                    for (int32 x = 0; x < baked.indexCells.x; x += stride) {
-                        ignis::BakeVolumeBrick brick;
-                        brick.cell = IntVec3(x, y, z);
-                        brick.step = step;
-                        // 단계 0은 아래 여덟 칸에만 있다.
-                        if (step > 0 || z < 8) {
-                            brick.level = step > 0 ? 0 : LevelAt(brick.cell);
-                            CHECK(baked.bricks.TryPushBack(brick));
-                        }
-                    }
-                }
-            }
-        }
     }
 
     static uint32 LevelAt(const IntVec3& cell) noexcept {
@@ -90,33 +70,6 @@ struct VolumeResult {
         }
 
         return cell.y < 8 ? SubNumber : cell.y < 12 ? FirstPlacementNumber : SecondPlacementNumber;
-    }
-
-    void FillTexels() noexcept {
-        RandomStream random(7);
-        const auto next = [&]() noexcept {
-            return static_cast<uint8>(random.NextUInt32Below(256));
-        };
-        const auto color = [&]() noexcept {
-            const uint8 r = next();
-            const uint8 g = next();
-            const uint8 b = next();
-            const uint8 a = next();
-            return Color(r, g, b, a);
-        };
-        CHECK(baked.texels.TryResize(baked.bricks.Size() * ignis::BakedVolumeBrickTexels));
-        for (VolumeLightmapTexel& texel : baked.texels) {
-            const float r = random.NextFloat01();
-            const float g = random.NextFloat01();
-            const float b = random.NextFloat01();
-            texel.ambient = Float3Packed::FromVector(Vec3(r, g, b));
-            for (Color& coefficient : texel.shCoefficients) {
-                coefficient = color();
-            }
-
-            texel.skyBentNormal = baked.hasSkyLayer ? color() : Color(0, 0, 0, 0);
-            texel.directionalLightShadowing = next();
-        }
     }
 
     // 파일을 쓰고 그 해시를 결과에 적는다.

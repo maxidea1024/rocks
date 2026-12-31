@@ -35,8 +35,8 @@ public static partial class PolicyChecks
     // - 외부 원본(ThirdParty.json의 upstreamDirectory): 업스트림 byte를 그대로 보존한다(예: UnicodeData/ucd-*/NormalizationTest.txt의 한글).
     // - 시험 소스(모듈 Tests/·Programs/FoundationTests/·C# 시험 프로젝트 Programs/Rocks.*Tests/): 유니코드 처리를 확인하려고
     //   한글 경로·문자열을 일부러 쓴다. 문자열 규칙에만 해당하고, 시험 실행 파일의 Build.cs·Target.cs와 시험용 생성 파일은 영어다.
-    // - 시험 fixture 모듈(*TestFixtures): DisplayName 같은 메타데이터에 한글을 넣어 리플렉션의 UTF-8 처리를 시험한다. 문자열
-    //   규칙에만 해당하고, fixture 모듈의 Build.cs는 영어다.
+    // - 시험 전용 모듈(규칙의 TestOnly 선언 — BuildTargets 3.3절 BD62): DisplayName 같은 메타데이터에 한글을 넣어 리플렉션의 UTF-8 처리를
+    //   시험한다. 문자열 규칙에만 해당하고, 그 모듈의 Build.cs는 영어다.
     private static readonly string[] EnglishDocumentExtensions = [".md", ".svg", ".pdf"];
 
     // 빌드 출력·로컬 상태 디렉터리다(.gitignore). Build/ 아래를 훑을 때 건너뛴다.
@@ -54,32 +54,6 @@ public static partial class PolicyChecks
                parts[1].EndsWith("Tests", StringComparison.Ordinal);
     }
 
-    // 시험 fixture 모듈(<루트>/Source/Developer/<이름>TestFixtures/, 엔진 플러그인의 Engine/Plugins/…/Source/<이름>TestFixtures/ —
-    // BuildTargets 3.9절 BD42) 안의 파일인가.
-    private static bool IsTestFixtureSource(string relative)
-    {
-        string[] parts = relative.Split('/');
-        if (parts.Length > 4 && parts[1] == "Source" && parts[2] == "Developer" && parts[3].EndsWith("TestFixtures", StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        if (parts.Length < 6 || parts[0] != "Engine" || parts[1] != "Plugins")
-        {
-            return false;
-        }
-
-        for (int index = 3; index + 2 < parts.Length; ++index)
-        {
-            if (parts[index] == "Source" && parts[index + 1].EndsWith("TestFixtures", StringComparison.Ordinal))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     // 생성 파일(*.generated.h 등)인가. 생성기가 내는 주석까지 영어여야 한다.
     private static bool IsGeneratedFile(string relative) =>
         Path.GetFileName(relative).Contains(".generated.", StringComparison.Ordinal);
@@ -87,7 +61,7 @@ public static partial class PolicyChecks
     /// <summary>
     /// 시험이 아닌 런타임·개발 도구·프로그램 소스의 주석 밖 한글을 금지한다(rule id source-literal-english,
     /// Docs/CodingStyle.md). 로그·추적·진단·오류·도움말처럼 실행 중에 보이는 문자열은 영어로 쓴다. 대상은 C++(.h·.c·.cpp·.mm)과
-    /// C#(.cs) 소스이고 주석(//·/* */·///)은 보지 않으므로 손으로 쓴 주석은 한국어로 둔다. 시험 소스·시험 fixture 모듈·외부 원본은
+    /// C#(.cs) 소스이고 주석(//·/* */·///)은 보지 않으므로 손으로 쓴 주석은 한국어로 둔다. 시험 소스·시험 전용 모듈·외부 원본은
     /// 제외하고, 파일 전체를 보는 <see cref="EnglishBuildFiles"/> 대상(빌드 규칙·생성 파일)은 그쪽에서 보고한다.
     /// </summary>
     /// <param name="root">저장소 루트.</param>
@@ -96,6 +70,7 @@ public static partial class PolicyChecks
     {
         List<CheckFailure> failures = [];
         IReadOnlyList<string> upstream = UpstreamDirectories(root);
+        TestOnlyModules testOnly = new(root);
         foreach (string path in Files(root, EnglishMessageRoots))
         {
             string relative = Relative(root, path);
@@ -103,7 +78,7 @@ public static partial class PolicyChecks
             bool native = extension is ".h" or ".c" or ".cpp" or ".mm";
             bool typeScript = extension == ".ts";
             if ((!native && !typeScript && extension != ".cs") || IsTestSource(relative) || IsCSharpTestProject(relative) ||
-                IsTestFixtureSource(relative) || IsEnglishBuildFile(relative) || IsEnglishIgnored(relative) ||
+                testOnly.Contains(relative) || IsEnglishBuildFile(relative) || IsEnglishIgnored(relative) ||
                 upstream.Any(directory => relative.StartsWith(directory, StringComparison.Ordinal)))
             {
                 continue;

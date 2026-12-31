@@ -1,4 +1,5 @@
 #include <AssetCooker/CookTargets.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Platform/FloatingPointEnvironment.h>
 #include <CurveAssetTools/CurveTableCook.h>
 #include <CurveAssets/CurveTableAsset.generated.h>

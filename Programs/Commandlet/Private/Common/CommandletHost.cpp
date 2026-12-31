@@ -36,6 +36,7 @@
 #include <NetCommandlets/NetReportCommandlet.h>
 #include <NodeGraphTools/GraphCommandlets.h>
 #include <Platform/File.h>
+#include <PlumeCommandlets/PlumeRefreshStaticValuesCommandlet.h>
 #include <PoseRetargetCommandlets/ClipRetargetCommandlet.h>
 #include <ShaderCompiler/ModuleShaderCookRegistrySource.h>
 #include <ShaderCompiler/ShaderCompileCommandlet.h>
@@ -618,6 +619,14 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
 
     registered = registry.Register({ClipRetargetName, "Make animation clips for another mesh.",
                                     &RunClipRetargetCommand, &assetContext});
+    if (!registered) {
+        return 1;
+    }
+
+    registered = registry.Register(
+        {PlumeRefreshStaticValuesName,
+         "Refresh the saved static renderer values of particle systems from their compile.",
+         &RunPlumeRefreshStaticValuesCommand, &assetContext});
     if (!registered) {
         return 1;
     }

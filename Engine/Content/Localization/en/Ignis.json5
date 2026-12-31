@@ -77,6 +77,9 @@
     "Ignis.Diagnostic.LightmapUvMissing": {
       "source": "The mesh has no lightmap coordinates in the selected UV channel, so the component gets no lightmap."
     },
+    "Ignis.Diagnostic.LightmapUvNoArea": {
+      "source": "The lightmap coordinates of the mesh cover no area, so its lightmap stays empty."
+    },
     "Ignis.Diagnostic.LightmapUvOverlap": {
       "source": "The lightmap coordinates of the mesh overlap or leave the 0-1 range (overlapping: {Overlap}, out of range: {Outside})."
     },
@@ -139,6 +142,12 @@
     },
     "Ignis.Diagnostic.OldTexturesLeft": {
       "source": "The lighting was saved, but old lightmap textures could not be deleted (count: {Count})."
+    },
+    "Ignis.Diagnostic.PreviewStopped": {
+      "source": "The lighting preview stopped ({Error}). The build continues without it."
+    },
+    "Ignis.Diagnostic.PreviewVolumeStopped": {
+      "source": "The volume lightmap could not be previewed ({Error}). The build continues."
     },
     "Ignis.Diagnostic.PublishFailed": {
       "source": "The lighting of the level could not be saved ({Error}). The previous lighting is unchanged."
@@ -283,6 +292,9 @@
     },
     "Ignis.Progress.Extract": {
       "source": "Reading the scene to build lighting"
+    },
+    "Ignis.Progress.PreparePreview": {
+      "source": "Preparing preview"
     },
     "Ignis.Progress.Publish": {
       "source": "Updating levels"

@@ -2,6 +2,7 @@
 
 #include "EditorAssetSourceTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <EditorAssetSource/EditorAssetSourceClient.h>
 #include <TestSupport/Test.h>

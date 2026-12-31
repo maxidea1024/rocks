@@ -37,7 +37,7 @@ void AgentScenePainter::SetShell(ShellSceneRendering* scenes, ui::UiRenderer* re
 }
 
 Optional<SceneViewCamera> AgentScenePainter::UserCamera() const noexcept {
-    return extensions_.ActiveViewportCamera();
+    return extensions_.ActiveViewportShownCamera();
 }
 
 Result<SceneViewCamera> AgentScenePainter::ReadShown(raster::RasterImage& out) noexcept {
@@ -59,7 +59,7 @@ Result<SceneViewCamera> AgentScenePainter::ReadShown(raster::RasterImage& out) n
 
     // 조종을 놓은 게임도 레벨 viewport에 보인다.
     const ui::UiTextureId target = extensions_.ActiveViewportTarget();
-    const Optional<SceneViewCamera> camera = extensions_.ActiveViewportCamera();
+    const Optional<SceneViewCamera> camera = extensions_.ActiveViewportShownCamera();
     if (target == ui::NoUiTexture || !camera.HasValue()) {
         return Shown::Failure(ErrorCode::NotReady);
     }

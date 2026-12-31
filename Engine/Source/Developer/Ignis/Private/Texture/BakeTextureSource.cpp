@@ -1,6 +1,7 @@
 #include "BakeTextureSource.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/OutermostPackage.h>
 #include <Object/ObjectRegistry.h>
 #include <TargetProfiles/TargetProfile.h>

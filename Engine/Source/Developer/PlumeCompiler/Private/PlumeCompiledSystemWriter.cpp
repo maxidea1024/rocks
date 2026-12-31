@@ -433,6 +433,8 @@ Result<void> CompiledWriteStaticVariables(const PlumeCompiledSystem& compiled,
         }
 
         writer.WriteU32LE(static_cast<uint32>(variable.value));
+        // 표지(bit 0 — 스크립트끼리 값이 다름, 형식 판 11).
+        writer.WriteU32LE(variable.scriptsDiffer ? PlumeStaticVariableScriptsDifferFlag : 0u);
     }
 
     return writer.Status();

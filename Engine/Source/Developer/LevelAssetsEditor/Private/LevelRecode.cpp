@@ -1,5 +1,6 @@
 #include "LevelRecode.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <LevelAssets/LevelDiagnostics.h>

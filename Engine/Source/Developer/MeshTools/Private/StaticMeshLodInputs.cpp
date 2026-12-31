@@ -1,5 +1,6 @@
 #include "StaticMeshLodInputs.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Mesh/StaticMesh/StaticMeshSourceLod.h>

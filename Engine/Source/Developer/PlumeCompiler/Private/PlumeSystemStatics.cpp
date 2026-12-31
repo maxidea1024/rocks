@@ -44,6 +44,7 @@ Result<void> StaticsMerge(NamePool& names, PlumeCompiledSystem& result,
 
             merged.type = write.type;
             merged.value = write.value;
+            merged.scriptsDiffer = true;
         }
 
         return Result<void>::Success();

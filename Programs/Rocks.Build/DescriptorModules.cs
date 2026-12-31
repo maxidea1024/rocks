@@ -5,10 +5,11 @@ namespace Rocks.Build.Descriptors;
 /// <summary>
 /// 기술자(.rocksproject·.rocksplugin)에 적힌 모듈 하나와, 이번 빌드에서 뺀 이유다.
 /// ExcludedReason이 null이면 이번 빌드에 들어간다. FromPlugin은 플러그인 기술자가 선언한 모듈인지, Prebuilt는 미리 빌드한 플러그인(설치 SDK
-/// 엔진 플러그인 — <see cref="DescriptorOwner.PrebuiltPlugins"/>)의 모듈인지다.
+/// 엔진 플러그인 — <see cref="DescriptorOwner.PrebuiltPlugins"/>)의 모듈인지다. SdkExcluded는 이 빌드에 맞는 종류지만
+/// <see cref="NativeModuleInput.SdkExclusionReason"/> 때문에 빠졌는지다(ExcludedReason이 그 까닭이다).
 /// </summary>
 public sealed record DescribedModule(ModuleDescriptor Descriptor, string OwnerName, string OwnerFile, bool FromPlugin,
-    string? ExcludedReason, bool Prebuilt = false)
+    string? ExcludedReason, bool Prebuilt = false, bool SdkExcluded = false)
 {
     public string Name => Descriptor.Name;
 
@@ -30,6 +31,18 @@ public sealed record DescriptorOwner(ProjectDescriptor? Project, IReadOnlyList<P
     /// 개정 42). 프로젝트 소유자는 쓰지 않는다(게임 빌드의 엔진 플러그인은 설치 SDK 것이고 기본 활성을 그대로 따른다).
     /// </summary>
     public bool AllowEnginePluginsEnabledByDefault { get; init; } = true;
+
+    /// <summary>
+    /// 켜지 않은 플러그인의 모듈도 이번 빌드에 넣는가다(타깃 규칙 CarryAllEnginePlugins — Docs/Design/BuildTargets 3.14절 BD56). 설치 SDK로 내보내는
+    /// 타깃이 켠다. 플러그인을 켜는 것은 아니라서 <see cref="DescriptorModuleSet.EnabledPlugins"/>에는 없다.
+    /// </summary>
+    public bool CarryAllPlugins { get; init; }
+
+    /// <summary>
+    /// 설치 SDK에 싣지 않는 모듈과 그 까닭이다(<see cref="NativeModuleInput.SdkExclusionReason"/>). <see cref="CarryAllPlugins"/>로만 들어갈 모듈을 뺀다.
+    /// 타깃이 켠 플러그인의 모듈은 빼지 않는다.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> SdkExclusions { get; init; } = new Dictionary<string, string>(StringComparer.Ordinal);
 
     /// <summary>
     /// 미리 빌드한 플러그인 이름이다(게임 Editor 빌드가 함께 찾은 설치 SDK 엔진 플러그인 — Docs/Design/RocksStrata 30.4절 4). 그 모듈은 규칙이
@@ -93,6 +106,9 @@ public sealed record DescriptorOwner(ProjectDescriptor? Project, IReadOnlyList<P
 /// </summary>
 public sealed class DescriptorModuleSet
 {
+    /// <summary>설치 SDK의 Game과 Server 변형에 Developer 모듈이 없는 까닭이다(Docs/Design/BuildTargets 3.14절 BD56).</summary>
+    public const string NoDeveloperModulesReason = "the Game and Server variants of the installed SDK carry no Developer modules";
+
     private readonly Dictionary<string, DescribedModule> modules;
 
     private readonly Dictionary<string, PluginDescriptor> plugins;
@@ -117,14 +133,15 @@ public sealed class DescriptorModuleSet
 
     /// <summary>
     /// 켠 플러그인의 모듈 중 이번 빌드에 들어가는 모듈 이름이다(이름 순). 타깃이 직접 참조하지 않아도 빌드
-    /// 대상에 더한다(UE가 켠 플러그인 모듈을 타깃에 넣는 것과 같다).
+    /// 대상에 더한다(UE가 켠 플러그인 모듈을 타깃에 넣는 것과 같다). <see cref="DescriptorOwner.CarryAllPlugins"/>인 타깃은 켜지 않은 플러그인의
+    /// 모듈도 여기에 있다.
     /// </summary>
     public IReadOnlyList<string> IncludedPluginModules =>
         Modules.Where(module => module.FromPlugin && module.Included && !module.Prebuilt).Select(module => module.Name).ToList();
 
     /// <summary>
-    /// 켠 미리 빌드한 플러그인(<see cref="DescriptorOwner.PrebuiltPlugins"/>)의 모듈 중 이번 문맥에 들어가는 모듈이다(이름 순). 게임 Editor
-    /// 빌드가 SDK Editor 변형이 그 모듈을 싣는지 대조한다(Docs/Design/RocksStrata 30.4절 4).
+    /// 켠 미리 빌드한 플러그인(<see cref="DescriptorOwner.PrebuiltPlugins"/>)의 모듈 중 이번 문맥에 들어가는 모듈이다(이름 순). 게임 빌드가 SDK 변형이
+    /// 그 모듈을 싣는지 대조한다(Docs/Design/RocksStrata 30.4절 4, Docs/Design/BuildTargets 3.14절 BD58).
     /// </summary>
     public IReadOnlyList<DescribedModule> IncludedPrebuiltModules =>
         Modules.Where(module => module.Prebuilt && module.Included).ToList();
@@ -154,11 +171,16 @@ public sealed class DescriptorModuleSet
         var enabledNames = enabled.Select(plugin => plugin.Name).ToHashSet(StringComparer.Ordinal);
         var result = new Dictionary<string, DescribedModule>(StringComparer.OrdinalIgnoreCase);
 
-        void Add(ModuleDescriptor module, string ownerName, string file, bool fromPlugin, string? pluginNotEnabled)
+        void Add(ModuleDescriptor module, string ownerName, string file, bool fromPlugin, string? pluginLeftOut, bool carried = false)
         {
-            string? reason = pluginNotEnabled ?? ExclusionReason(module, platform, configuration, target);
             bool prebuilt = fromPlugin && owner.PrebuiltPlugins.Contains(ownerName);
-            if (!result.TryAdd(module.Name, new(module, ownerName, file, fromPlugin, reason, prebuilt)))
+            // 설치 SDK에 싣거나 거기서 받는 플러그인은 Editor 변형에만 Developer 모듈이 있다(BD56). 구성이 허용해도 뺀다.
+            string? developer = (prebuilt || carried) && module.Type == ModuleType.Developer && target.Type != TargetType.Editor
+                ? NoDeveloperModulesReason
+                : null;
+            string? reason = pluginLeftOut ?? developer ?? ExclusionReason(module, platform, configuration, target);
+            bool sdkExcluded = reason is null && carried && owner.SdkExclusions.TryGetValue(module.Name, out reason);
+            if (!result.TryAdd(module.Name, new(module, ownerName, file, fromPlugin, reason, prebuilt, sdkExcluded)))
             {
                 throw new DescriptorException(file,
                     $"module '{module.Name}' is also declared by {result[module.Name].OwnerFile}.");
@@ -175,10 +197,14 @@ public sealed class DescriptorModuleSet
 
         foreach (PluginDescriptor plugin in available.OrderBy(plugin => plugin.Name, StringComparer.Ordinal))
         {
-            string? notEnabled = enabledNames.Contains(plugin.Name) ? null : $"plugin '{plugin.Name}' is not enabled";
+            bool on = enabledNames.Contains(plugin.Name);
+            string? leftOut = on ? null
+                : !owner.CarryAllPlugins ? $"plugin '{plugin.Name}' is not enabled"
+                : plugin.Platforms is null || plugin.Platforms.Contains(platform) ? null
+                : $"plugin '{plugin.Name}' does not support {platform}";
             foreach (ModuleDescriptor module in plugin.Modules)
             {
-                Add(module, plugin.Name, plugin.FilePath, true, notEnabled);
+                Add(module, plugin.Name, plugin.FilePath, true, leftOut, carried: !on && owner.CarryAllPlugins);
             }
         }
 
@@ -336,10 +362,15 @@ public sealed class DescriptorModuleSet
     /// Docs/Design/BuildTargets 3.9절 BD36, UE가 켠 플러그인 모듈을 LaunchModuleName의 주 binary에 넣는 것과 같다). 실행 파일이 직접 의존하지
     /// 않아도 링크되고 모듈 표에 기술자 단계의 보통 행으로 실린다. 부 실행 파일에는 넣지 않는다. 주 모듈이 실행 파일이 아닌 타깃(엔진
     /// 라이브러리 묶음 Engine)은 그대로 둔다(빌드 대상에만 더한다). modules는 <see cref="Apply"/>의 결과(게임 빌드는 SDK 모듈을 더한 것)다.
+    /// linkPrebuilt면 미리 빌드한 플러그인의 모듈(<see cref="IncludedPrebuiltModules"/>)도 링크한다. 설치 SDK의 정적 라이브러리로 짓는 게임이 켠다. Editor
+    /// 타깃은 그 모듈이 이미 공유 라이브러리라서 켜지 않는다(Docs/Design/BuildTargets 3.14절 BD58).
     /// </summary>
-    public IReadOnlyList<NativeModuleInput> LinkIntoPrimary(IReadOnlyList<NativeModuleInput> modules, IReadOnlyList<string> targetModules)
+    public IReadOnlyList<NativeModuleInput> LinkIntoPrimary(IReadOnlyList<NativeModuleInput> modules, IReadOnlyList<string> targetModules,
+        bool linkPrebuilt = false)
     {
-        IReadOnlyList<string> plugins = IncludedPluginModules;
+        IReadOnlyList<string> plugins = linkPrebuilt
+            ? [.. IncludedPrebuiltModules.Select(module => module.Name).Concat(IncludedPluginModules).Order(StringComparer.Ordinal)]
+            : IncludedPluginModules;
         if (plugins.Count == 0 || targetModules.Count == 0)
         {
             return modules;

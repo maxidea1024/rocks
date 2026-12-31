@@ -340,10 +340,13 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/IgnisCpu/Private/CpuRayScene.h",
         "Engine/Source/Developer/IgnisRunner/Private/BakeDenoiser.h",
         "Engine/Source/Developer/IgnisRunner/Private/BakeFinisher.h",
+        "Engine/Source/Developer/IgnisRunner/Private/BakeLightmapQueue.h",
         "Engine/Source/Developer/IgnisRunner/Private/BakeVolumeFinisher.h",
+        "Engine/Source/Developer/IgnisRunner/Private/WorkerPreviewLink.h",
         // 시험이 머티리얼 계산·표면·텍스처·지문·굽기 세션의 조각을 직접 돌린다(EngineModular 링크).
         "Engine/Source/Developer/Ignis/Private/Extract/ExtractSurfaceNuggets.h",
         "Engine/Source/Developer/Ignis/Private/Fingerprint/BakeFingerprints.h",
+        "Engine/Source/Developer/Ignis/Private/Lightmap/SplitBakedVolume.h",
         "Engine/Source/Developer/Ignis/Private/Material/BakeCloudMedium.h",
         "Engine/Source/Developer/Ignis/Private/Material/BakeCloudProgram.h",
         "Engine/Source/Developer/Ignis/Private/Material/BakeCloudSupply.h",
@@ -362,6 +365,9 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/Ignis/Private/Material/BakeSkyEmission.h",
         "Engine/Source/Developer/Ignis/Private/Material/BakeSkyProgram.h",
         "Engine/Source/Developer/Ignis/Private/Material/BakeSkySupply.h",
+        "Engine/Source/Developer/Ignis/Private/Preview/BakePreviewFeed.h",
+        "Engine/Source/Developer/Ignis/Private/Preview/MakePreviewVolume.h",
+        "Engine/Source/Developer/Ignis/Private/Preview/PreviewTileWriter.h",
         "Engine/Source/Developer/Ignis/Private/Session/ApplyLightingData.h",
         "Engine/Source/Developer/Ignis/Private/Session/BakeSessionProgress.h",
         "Engine/Source/Developer/Ignis/Private/Surface/BakeGridGeometry.h",
@@ -386,6 +392,7 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/MeshTools/Private/MeshPolyteBuild.h",
         // 시험이 라이트맵 UV 배치를 빌더 없이 직접 돌린다(Ignis IG2a — 14.7.5절).
         "Engine/Source/Developer/MeshTools/Private/LightmapUvLayout.h",
+        "Engine/Source/Developer/MeshTools/Private/LightmapUvScan.h",
         // 시험이 cluster 삼각형의 줄세우기를 부호화 없이 직접 본다(Docs/Design/Polyte 4장).
         "Engine/Source/Developer/PolyteBuild/Private/PolyteWindowOrder.h",
         // 시험이 본 집합과 영향의 양자화를 page 없이 직접 본다(Docs/Design/Polyte 8.3절).
@@ -419,6 +426,9 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/EnginePlume/Private/SkeletalMeshPortRuntime.h",
         // 시험이 CollisionQuery 실행 객체를 실패하는 할당자로 직접 만들고 앞 tick·뒤 tick·프레임 끝을 부른다(Plume PU8g5b — 9.22.8절, 위와 같은 까닭).
         "Engine/Source/Runtime/EnginePlume/Private/CollisionQueryPortRuntime.h",
+        // 시험이 MousePosition 실행 객체와 서술을 직접 쓴다(Plume PU8h2 — 9.23.7절, 위와 같은 까닭).
+        "Engine/Plugins/Samples/PlumeMousePositionSample/Source/PlumeMousePositionSample/Private/MousePositionPortDesc.h",
+        "Engine/Plugins/Samples/PlumeMousePositionSample/Source/PlumeMousePositionSample/Private/MousePositionPortRuntime.h",
         "Engine/Source/Developer/TextureTools/Private/TextureBuildSteps.h",
         "Engine/Source/Developer/TextureTools/Private/TextureImportInternal.h",
         "Engine/Source/Developer/ToolElements/Private/Charts/ChartLegendItem.h",

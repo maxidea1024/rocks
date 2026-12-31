@@ -8,7 +8,7 @@
 namespace rocks {
 
 struct MeshCookWarning {
-    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    AssetDiagnosticCode code{};
     // 쿠킹 LOD 번호다.
     uint32 lod = 0;
 };

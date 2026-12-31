@@ -8,6 +8,7 @@
 #include <AssetNugget/NuggetCacheSettings.h>
 #include <AssetNugget/NuggetKey.h>
 #include <AssetNugget/NuggetRecord.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/Package.generated.h>
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Diagnostics/LogSystem.h>

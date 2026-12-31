@@ -61,20 +61,14 @@ inline constexpr uint32 PrefabIssueNoPath = NumericLimits<uint32>::Max();
 //   for (const PrefabOverrideIssue& issue : archetype->ResolveIssues()) {
 //       if (IsPrefabCookedRejectedIssue(issue.code)) { ... 쿠킹 오류 ... }
 //   }
-constexpr bool IsPrefabCookedRejectedIssue(AssetDiagnosticCode code) noexcept {
-    return code == AssetDiagnosticCode::PrefabOverrideOrphaned ||
-           code == AssetDiagnosticCode::PrefabOverrideTypeMismatch ||
-           code == AssetDiagnosticCode::PrefabOverrideNeedsReview ||
-           code == AssetDiagnosticCode::PrefabAddedNodeParentMissing ||
-           code == AssetDiagnosticCode::PrefabAliasCollision;
-}
+ROCKS_PREFAB_API bool IsPrefabCookedRejectedIssue(AssetDiagnosticCode code) noexcept;
 
 // override 적용 진단 하나다(spawn은 계속한다 — 실패 원인은 failure). code는 PrefabOverrideOrphaned·
 // PrefabOverrideNeedsReview·PrefabOverrideTypeMismatch·PrefabReferenceToRemovedNode 등,
 // kind·entry는 그 진단을 낸 항목(참조 진단은 참조를 담은 항목 — 원형 본문 값이면 Removed와
 // PrefabOverrideBodyEntry), node는 항목 대상 노드(참조 진단은 참조를 담은 노드)의 NodeGuid다.
 struct PrefabOverrideIssue {
-    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    AssetDiagnosticCode code{};
     PrefabOverrideEntryKind kind = PrefabOverrideEntryKind::Value;
     uint32 entry = 0;
     Guid node;

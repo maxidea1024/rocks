@@ -29,6 +29,13 @@ struct SelfCheckBench : MachineWindowBench {
             ObjectTypeIdOf<AnimationGraph>(), {.path = SamplePath, .skeletalMesh = FixedId(mesh)});
     }
 
+    // 검사가 만드는 클립은 마지막 본을 숙이므로 스켈레톤에 본이 있어야 한다.
+    bool AddBones() noexcept {
+        return assets.Change<Skeleton>(assets.Asset(SkeletonId), [this](Skeleton& value) noexcept {
+            return mesh_support::AddPreviewBones(assets, value.bones);
+        }) && assets.Save(SkeletonId);
+    }
+
     bool SelfCheck(bool isNew) noexcept {
         return extensions.RunAssetEditorSelfCheck(
             ObjectTypeIdOf<AnimationGraph>(), *content.element,
@@ -69,7 +76,7 @@ TEST(EditorAnimation_GraphSampleUsesTheMesh) {
 // 장면이 없는 셸에서도 그래프는 끝까지 채운다. 재생을 볼 수 없으므로 검사는 실패로 끝난다.
 TEST(EditorAnimation_GraphSelfCheckFillsTheGraph) {
     SelfCheckBench bench;
-    REQUIRE(bench.ready && bench.OpenMembers());
+    REQUIRE(bench.ready && bench.AddBones() && bench.OpenMembers());
     // 빈 그래프는 저장해 둔 그래프가 아니다.
     CHECK(!bench.SelfCheck(/*isNew*/ false));
     CHECK(!bench.SelfCheck(/*isNew*/ true));

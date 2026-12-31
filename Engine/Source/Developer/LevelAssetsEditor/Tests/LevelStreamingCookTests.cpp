@@ -7,6 +7,7 @@
 #include <AssetCooker/CookTargets.h>
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetNugget/NuggetKey.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>

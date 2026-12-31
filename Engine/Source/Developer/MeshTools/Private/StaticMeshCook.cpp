@@ -2,6 +2,7 @@
 
 #include <AssetCooker/CookBulkSource.h>
 #include <AssetNugget/NuggetScc.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/NumericLimits.h>
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>

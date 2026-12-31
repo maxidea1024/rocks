@@ -192,7 +192,7 @@ struct AssetImportSourceStatus {
     String path;
     // None(current — 크기·SHA-256이 기록과 같다), SourceChanged, MissingSource(파일 없음·모르는
     // 루트), InvalidSource(위치 규칙 위반·읽기 IO 오류 — error에 그 오류)다.
-    AssetDiagnosticCode state = AssetDiagnosticCode::None;
+    AssetDiagnosticCode state{};
     ErrorCode error = ErrorCode::None;
 };
 
@@ -220,7 +220,7 @@ struct AssetImportStatus {
     Guid importerId{};
     String importerName;
     uint32 importerVersion = 0;
-    AssetDiagnosticCode importer = AssetDiagnosticCode::None;
+    AssetDiagnosticCode importer{};
     // 기록 원본마다다(기록 순서). 도구가 만든 에셋이면 비고 importer는 None이다.
     Array<AssetImportSourceStatus> sources;
 

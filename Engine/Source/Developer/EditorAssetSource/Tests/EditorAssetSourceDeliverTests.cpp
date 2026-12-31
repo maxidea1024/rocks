@@ -1,5 +1,6 @@
 #include "EditorAssetSourceDeliverSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <EditorAssetSource/EditorAssetSourceClient.h>
 #include <Platform/Thread.h>

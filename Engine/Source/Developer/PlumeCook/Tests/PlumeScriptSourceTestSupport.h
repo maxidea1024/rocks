@@ -208,7 +208,7 @@ public:
     }
 
     ObjectHandle output{};
-    AssetDiagnosticCode failCode = AssetDiagnosticCode::None;
+    AssetDiagnosticCode failCode{};
     ErrorCode failError = ErrorCode::None;
     uint64 failDetail = 0;
 

@@ -440,7 +440,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 가리키는 나가기 물음·패널·메뉴·창 집합보다 먼저 만든다. 굽는 중에 셸이 끝나면 소멸이 굽기를
     // 멈춘다. 사람 없는 실행은 사용자 설정 파일을 쓰지 않는다(STD36).
     ShellLightingPreferences lightingPreferences(
-        allocator, args.settings, headless ? nullptr : &platform::PhysicalFileSystem());
+        args.settings, headless ? nullptr : &platform::PhysicalFileSystem());
     ShellLightingResults lightingResults(allocator, levels.Session(), assets.Session(), kinds);
     ShellLightBake lightBake(allocator, {.hostProfile = &hostProfile,
                                          .assets = &assets.Session(),
@@ -449,6 +449,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                          .preferences = &lightingPreferences,
                                          .results = &lightingResults,
                                          .notifications = &notifications,
+                                         .extensions = &extensions,
                                          .settings = args.settings});
     ShellUnbuiltLighting unbuiltLighting(allocator, levels.Session(), tryout, lightBake,
                                          lightingPreferences);
@@ -1971,6 +1972,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
             assetSource, *args.modules, scenes,
             {.menus = &menus,
              .bake = &lightBake,
+             .preferences = &lightingPreferences,
              .results = &lightingResults,
              .unbuilt = &unbuiltLighting},
             {.majorTabs = majorTabs, .levelBar = menuBar, .homeBar = homeMenuBar}, assetBrowsing,

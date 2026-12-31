@@ -2,6 +2,7 @@
 #include "ClipRetargetBatchScene.h"
 #include "ClipRetargetProject.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <PoseRetargetTestFixtures/TestLiftStepDefinition.generated.h>
 
 #include <Animation/AnimationClip.generated.h>

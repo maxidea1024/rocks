@@ -55,6 +55,8 @@ constexpr uint32 PartBricks = 1500;
 // 색인의 반보다 작아 바뀐 칸만 올리는 조각이다. 큰 조각과 바탕에 걸친다.
 constexpr uint32 SmallPartFirstCell = 250;
 constexpr uint32 SmallPartBricks = 150;
+// 바탕과 칸의 모양도 수도 다른 미리보기의 격자다. 올리면 텍스처가 한 번 더 늘어난다.
+constexpr IntVec3 PreviewCells(32, 16, 8);
 constexpr uint32 UnlimitedKib = render::DefaultVolumeLightmapMaxUploadKib;
 constexpr usize StackTexelBytes = 4;
 constexpr usize HalfTexelBytes = 8;
@@ -186,7 +188,7 @@ void CompareTextures(Frames& frames, const VolumeLightmapGpu& gpu,
     uint32 wrongColors = 0;
     const int32 padded = static_cast<int32>(layout.PaddedBrickSize());
     const int32 firstZ = static_cast<int32>(layout.IndirectionFirstZ());
-    const IntVec3 cells = layout.indirectionDimensions;
+    const IntVec3 cells = order[0]->Cells();
     for (int32 index = 0; index < cells.x * cells.y * cells.z; ++index) {
         const IntVec3 cell(index % cells.x, index / cells.x % cells.y, index / (cells.x * cells.y));
         const VolumeLightmapTestVolume* owner = nullptr;
@@ -255,6 +257,17 @@ struct FormatRun {
              bool isCell = false) noexcept {
         render::RenderVolumeLightmapAdd add{id, volume.Desc()};
         add.desc.isCell = isCell;
+        Add(add);
+    }
+
+    // 굽는 중의 미리보기 바탕으로 더한다.
+    void AddPreview(RenderVolumeLightmapId id, VolumeLightmapTestVolume& volume) noexcept {
+        render::RenderVolumeLightmapAdd add{id, volume.Desc()};
+        add.desc.isPreview = true;
+        Add(add);
+    }
+
+    void Add(const render::RenderVolumeLightmapAdd& add) noexcept {
         SceneChangeList changes;
         changes.volumeLightmapAdds = Span<const render::RenderVolumeLightmapAdd>(&add, 1);
         Apply(changes);
@@ -303,10 +316,12 @@ void RunFormat(FormatRun& run, VolumeLightmapAmbientFormat expected) noexcept {
     VolumeLightmapTestVolume part(allocator);
     VolumeLightmapTestVolume small(allocator);
     VolumeLightmapTestVolume coarse(allocator);
+    VolumeLightmapTestVolume preview(allocator);
     if (!base.BuildBase(1, GridCells, SmallBrickSize) ||
         !part.BuildPart(2, GridCells, SmallBrickSize, PartFirstCell, PartBricks) ||
         !small.BuildPart(5, GridCells, SmallBrickSize, SmallPartFirstCell, SmallPartBricks) ||
-        !coarse.BuildBase(3, IntVec3(6, 4, 4), 4)) {
+        !coarse.BuildBase(3, IntVec3(6, 4, 4), 4) ||
+        !preview.BuildBase(6, PreviewCells, SmallBrickSize)) {
         Check(false, "the test volumes fit in memory");
         return;
     }
@@ -371,8 +386,27 @@ void RunFormat(FormatRun& run, VolumeLightmapAmbientFormat expected) noexcept {
               stats.pendingBricks == 0 && stats.usedParts == 2 && stats.usedCellParts == 1,
           "the statistics count the bricks and the used parts");
 
+    // 미리보기는 게시된 볼륨과 함께 올라가고, 켠 동안 그것만 보인다. 끄는 프레임을 잃으면 다음
+    // 프레임에 돌아온다.
+    const VolumeLightmapTestVolume* const previewOrder[] = {&preview};
+    const VolumeLightmapLayout published = run.gpu.Layout();
+    run.AddPreview(Id(4), preview);
+    run.Frame();
+    Check(preview.Status().State() == RenderVolumeLightmapState::Ready &&
+              run.gpu.Layout() != published,
+          "the preview volume is ready in grown textures");
+    CompareTextures(run.frames, run.gpu, cellOrder);
+    run.Use(Id(4));
+    run.Frame();
+    CompareTextures(run.frames, run.gpu, previewOrder);
+    run.Use(Id(4), false);
+    run.Frame(UnlimitedKib, true);
+    CompareTextures(run.frames, run.gpu, previewOrder);
+    run.Frame();
+    CompareTextures(run.frames, run.gpu, cellOrder);
+
     // 모두 빼면 텍스처를 놓고, 벽돌 크기가 다른 바탕을 새로 받는다.
-    const RenderVolumeLightmapId removes[] = {Id(0), Id(1), Id(3)};
+    const RenderVolumeLightmapId removes[] = {Id(0), Id(1), Id(3), Id(4)};
     SceneChangeList removal;
     removal.volumeLightmapRemoves = removes;
     run.Apply(removal);

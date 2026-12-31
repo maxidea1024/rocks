@@ -31,7 +31,7 @@ struct AutosaveRestoreFailure {
     String path;
     // 열기 오류와 진단 코드다(AutosaveRestoreOutcome).
     ErrorCode error = ErrorCode::None;
-    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    AssetDiagnosticCode code{};
 };
 
 // ShellAutosave::ApplyRestore 결과다.

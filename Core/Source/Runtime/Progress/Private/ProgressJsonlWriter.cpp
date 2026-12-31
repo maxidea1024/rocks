@@ -293,6 +293,29 @@ void ProgressJsonlWriter::WriteAlive(uint64 nowNanoseconds) noexcept {
     Emit(line.Finish());
 }
 
+Result<void> ProgressJsonlWriter::WriteExtension(StringView name, StringView data) noexcept {
+    if (!detail::IsProgressExtensionName(name) || !data.ValidateUtf8()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (data.ByteCount() > MaxProgressExtensionDataBytes) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    JsonlLine line(allocator_);
+    line.Head("ext");
+    line.Word("name", name);
+    line.Word("data", data);
+    const StringView text = line.Finish();
+    // 글자는 위에서 살폈으므로 남은 실패는 할당뿐이다.
+    if (text.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    Emit(text);
+    return Result<void>::Success();
+}
+
 Result<void> ProgressJsonlWriter::Run(uint64 nowNanoseconds, bool force) noexcept {
     WriteAlive(nowNanoseconds);
     if (auto taken = ProgressHub::Get().Snapshot(snapshot_, cursor_); !taken) {

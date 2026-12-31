@@ -33,6 +33,7 @@
 #include <MeshTools/SkeletalMeshCook.h>
 #include <MeshTools/StaticMeshCook.h>
 #include <PlumeCook/PlumeEmitterCook.h>
+#include <PlumeCook/PlumeStaticSwitchMaterial.h>
 #include <PlumeCook/PlumeSystemCook.h>
 #include <PrefabEditor/PrefabCook.h>
 #include <ProductCookProcessors/PluginCookProcessors.h>
@@ -175,6 +176,9 @@ struct ProductCookProcessors {
     TerrainMaterialCombination terrainCombination;
     // 칠 layer 썸네일의 머티리얼을 만드는 파생 에셋 생성기다(Docs/Design/Terrain 14.5.2절).
     TerrainLayerPreview terrainLayerPreview;
+    // Plume 렌더러의 static bool 머티리얼을 만드는 파생 에셋 생성기다(Docs/Design/Plume/
+    // 10-Renderers/10.19-Pu6dMaterialContract.ko.md 10.19.5절).
+    PlumeStaticSwitchMaterial plumeStaticSwitch;
     // 지형의 Polyte 메시를 만드는 파생 에셋 생성기다(Docs/Design/Terrain 16.2절). Polyte를 켠
     // 대상에서만 쿠킹한다.
     TerrainPolyteGenerator terrainPolyte;

@@ -9,9 +9,10 @@ namespace rocks::bake_extract {
 // 위 32 bit에 원인이나 두 번째 수를 두는 detail의 위치다.
 inline constexpr uint32 DiagnosticCauseShift = 32;
 
-// IGN002: 해상도 0, 좌표 번호의 채널 없음.
+// IGN002: 해상도 0, 좌표 번호의 채널 없음, 모든 삼각형의 UV 넓이가 0.
 inline constexpr uint64 MissingResolution = 1;
 inline constexpr uint64 MissingChannel = 2;
+inline constexpr uint64 MissingArea = 3;
 
 // IGN010: 인스턴스 메시, Terrain. 3은 쓰지 않는다(휘는 메시를 굽지 않던 때의 값).
 inline constexpr uint64 InstancedTarget = 1;

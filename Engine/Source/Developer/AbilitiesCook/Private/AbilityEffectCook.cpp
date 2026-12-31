@@ -5,6 +5,7 @@
 #include <Abilities/AbilityTemplateSet.h>
 #include <AbilitiesCook/AbilityEffectCook.h>
 #include <AssetNugget/NuggetKey.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <Object/ObjectRegistry.h>

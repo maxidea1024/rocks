@@ -9,6 +9,9 @@
 #include <World/Lights/LightingChannels.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/ComponentValueChecks.h>
+#include <World/Editor/EditorSpriteIds.h>
+#include <World/Primitives/RenderVisualizerScene.h>
+#include <World/World.h>
 #include "../SchemaFieldId.h"
 #include "LightUnitMath.h"
 
@@ -345,7 +348,25 @@ Result<void> LightComponent::SettleEditedField(Guid field) noexcept {
 }
 
 Color LightComponent::EditorSpriteTint() const noexcept {
-    return LightColor().ReinterpretAsLinear().ToSRGB();
+    return editorShadowChannelMissing_ ? Color::White()
+                                       : LightColor().ReinterpretAsLinear().ToSRGB();
+}
+
+AssetId LightComponent::EditorSpriteOverride() const noexcept {
+    return editorShadowChannelMissing_ ? editor_sprites::LightNoShadowChannel : AssetId{};
+}
+
+void LightComponent::SetEditorShadowChannelMissing(bool missing) noexcept {
+    if (editorShadowChannelMissing_ == missing) {
+        return;
+    }
+
+    editorShadowChannelMissing_ = missing;
+    RenderVisualizerScene* const scene =
+        HasWorld() ? GetWorld().GetRenderVisualizerScene() : nullptr;
+    if (scene != nullptr) {
+        scene->NotifyVisualizersChanged();
+    }
 }
 #endif
 

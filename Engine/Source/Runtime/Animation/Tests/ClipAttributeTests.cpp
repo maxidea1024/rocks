@@ -2,6 +2,7 @@
 
 #include <Animation/ClipAttributes.h>
 #include <Animation/ClipPlaybackAttribute.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <TestSupport/NFailAllocator.h>
 
 #include <Base/InitializerList.h>

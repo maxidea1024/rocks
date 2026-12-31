@@ -2,6 +2,7 @@
 
 #include <AssetDatabase/AssetReimportObserver.h>
 #include <AssetDatabase/ImportRecord.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 
 // 임포트 기록 없는 에셋의 첫 임포트 시험이다(Docs/Design/AssetSystem 7.1절 32 A2q): id와 설정이
 // 남고 기록이 생김, 다음 재임포트, 거부, 열린 패키지의 되돌리기, 할당 실패.

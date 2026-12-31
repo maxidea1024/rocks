@@ -50,6 +50,23 @@ void ProgressPersistentId(const Text& text, StringBuilderBase& id, uint64& revis
     }
 }
 
+bool IsProgressExtensionName(StringView name) noexcept {
+    if (name.IsEmpty() || name.ByteCount() > MaxProgressExtensionNameBytes) {
+        return false;
+    }
+
+    for (usize index = 0; index < name.ByteCount(); ++index) {
+        const char c = name.Data()[index];
+        const bool isLetter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+        const bool isDigit = c >= '0' && c <= '9';
+        if (!isLetter && !isDigit && c != '.' && c != '_' && c != '-') {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 void ProgressAppendGrouped(StringBuilderBase& out, uint64 value) noexcept {
     char digits[ProgressMaxDecimalDigits];
     uint32 count = 0;

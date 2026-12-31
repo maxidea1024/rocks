@@ -188,6 +188,9 @@ void LevelLightingRegistry::FailNext(LevelData& data, ErrorCode error) noexcept 
     const bool isKnown = data.lastError == error;
     data.nextFailed = true;
     data.lastError = error;
+#if ROCKS_WITH_EDITOR_DATA
+    ++data.readFailures;
+#endif
     if (isKnown) {
         return;
     }
@@ -370,6 +373,7 @@ void LevelLightingRegistry::Drop(LevelData& data, ErrorCode error) noexcept {
     data.state = DataState::Failed;
     data.lastError = error;
 #if ROCKS_WITH_EDITOR_DATA
+    ++data.readFailures;
     // 이 자료를 기다리느라 유효로 본 관련 광원이 있을 수 있다.
     levelsChanged_ = true;
 #endif

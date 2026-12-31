@@ -6,6 +6,7 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <Localization/Text.h>
+#include <Progress/ChildProgressReader.h>
 #include <Progress/ConsoleProgressReporter.h>
 #include <Progress/ParentControlListener.h>
 #include <Progress/ProgressCounter.h>
@@ -445,6 +446,77 @@ TEST(Progress_ParentControlListenerHandlesLines) {
     CHECK(task.Finish(ProgressOutcome::Cancelled));
 }
 
+// 시험 37: "ext" 줄은 처리기로 간다. 이름이 규칙에 맞지 않거나, 글자 앞의 빈칸이 없거나, UTF-8이
+// 아니거나, 너무 긴 줄은 모르는 줄이다. 처리기가 없으면 모두 모르는 줄이다.
+TEST(Progress_ParentControlListenerExtensionLines) {
+    Hub hub;
+    REQUIRE(hub.ready);
+    constexpr StringView Head = "ext view 1  2\r\next mode \next noblank\next  x\next b\x01 x\n"
+                                "EXT view 3\next view \xFF\n";
+    constexpr StringView LongName = "ext long ";
+    // 앞의 것은 줄바꿈까지 상한이고, 뒤의 것은 한 byte가 넘는다.
+    const usize lengths[] = {MaxChildControlLineBytes - 1, MaxChildControlLineBytes};
+    // StringBuilder는 UTF-8이 아닌 글자를 받지 않는다.
+    char text[MaxChildControlLineBytes * 3];
+    usize bytes = 0;
+    const auto append = [&](StringView piece) noexcept {
+        for (usize index = 0; index < piece.ByteCount(); ++index) {
+            text[bytes++] = piece.Data()[index];
+        }
+    };
+    append(Head);
+    for (const usize length : lengths) {
+        append(LongName);
+        for (usize index = LongName.ByteCount(); index < length; ++index) {
+            append("7");
+        }
+
+        append("\n");
+    }
+
+    text[bytes] = '\0';
+
+    struct Got {
+        explicit Got(Allocator& allocator) noexcept : text(allocator) {
+        }
+
+        StringBuilder<256> text;
+        usize longest = 0;
+    };
+
+    const bool handlers[] = {true, false};
+    for (const bool hasHandler : handlers) {
+        Got got(hub.allocator);
+        ScriptedInput input;
+        input.text = text;
+        ParentControlListenerDesc desc;
+        desc.read = &ReadScripted;
+        desc.context = &input;
+        desc.extensionContext = &got;
+        if (hasHandler) {
+            desc.extension = [](void* context, StringView name, StringView data) noexcept {
+                Got& found = *static_cast<Got*>(context);
+                found.longest = data.ByteCount() > found.longest ? data.ByteCount() : found.longest;
+                if (name != StringView("long")) {
+                    (void)found.text.TryAppend(name);
+                    (void)found.text.TryAppend("=");
+                    (void)found.text.TryAppend(data);
+                    (void)found.text.TryAppend(";");
+                }
+            };
+        }
+
+        ParentControlListener listener;
+        REQUIRE(listener.Start(hub.allocator, desc));
+        input.drained.Wait();
+        listener.Stop();
+        CHECK(listener.UnknownLines() == (hasHandler ? 6u : 9u));
+        CHECK(got.text.View() == (hasHandler ? StringView("view=1  2;mode=;") : StringView()));
+        CHECK(got.longest ==
+              (hasHandler ? MaxChildControlLineBytes - 1 - LongName.ByteCount() : usize{0}));
+    }
+}
+
 // 7.4절: 전체 취소를 받은 뒤 시작하는 취소 가능한 최상위 작업도 취소된 채 시작한다(취소가 명령의
 // 첫 Begin보다 먼저 와도 사라지지 않음). 취소 불가·하위 작업은 그대로이고 다시 켜면 지워진다.
 TEST(Progress_CancelAllReachesLaterTopLevelTasks) {
@@ -508,6 +580,60 @@ TEST(Progress_JsonlWriterAliveLines) {
     REQUIRE(jsonl.Pump(Start + Interval * 2));
     CHECK(alive.count == 3);
     CHECK(alive.isLast);
+}
+
+// 시험 36: 확장 사건 줄의 golden과 오류다. 읽는 쪽이 같은 글자를 받는다.
+TEST(Progress_JsonlWriterExtensionLines) {
+    SystemAllocator allocator;
+    struct Written {
+        explicit Written(Allocator& allocator) noexcept : line(allocator) {
+        }
+
+        String line;
+        uint32 count = 0;
+    } written(allocator);
+    ProgressJsonlWriterDesc desc;
+    desc.write = [](void* context, StringView line) noexcept {
+        Written& out = *static_cast<Written*>(context);
+        ++out.count;
+        (void)out.line.TryAssign(line);
+    };
+    desc.context = &written;
+    ProgressJsonlWriter jsonl(allocator, desc);
+    REQUIRE(jsonl.WriteExtension("ignis.preview", "17 tiles"));
+    CHECK(written.line.View() == R"({"v":1,"e":"ext","name":"ignis.preview","data":"17 tiles"})");
+
+    // 가장 긴 글자가 모두 이스케이프되어도 줄 상한 안이다.
+    char worst[MaxProgressExtensionDataBytes + 1];
+    for (char& c : worst) {
+        c = '\x01';
+    }
+
+    const StringView data(worst, MaxProgressExtensionDataBytes);
+    REQUIRE(jsonl.WriteExtension("a", data));
+    CHECK(written.line.View().ByteCount() <= MaxProgressJsonlLineBytes);
+    struct Same {
+        StringView expected;
+        bool isSame = false;
+    } same{data};
+    ChildProgressReaderDesc reading;
+    reading.extension = [](void* context, StringView, StringView got) noexcept {
+        Same& compared = *static_cast<Same*>(context);
+        compared.isSame = got == compared.expected;
+    };
+    reading.extensionContext = &same;
+    ChildProgressReader reader(allocator, reading);
+    CHECK(reader.FeedLine(written.line.View()));
+    CHECK(same.isSame);
+
+    CHECK(jsonl.WriteExtension("a", StringView(worst, sizeof(worst))).Error() ==
+          ErrorCode::CapacityExceeded);
+    CHECK(jsonl.WriteExtension("", "x").Error() == ErrorCode::InvalidArgument);
+    const StringView longName(worst, MaxProgressExtensionNameBytes + 1);
+    CHECK(jsonl.WriteExtension(longName, "x").Error() == ErrorCode::InvalidArgument);
+    CHECK(jsonl.WriteExtension("two words", "x").Error() == ErrorCode::InvalidArgument);
+    CHECK(jsonl.WriteExtension("a", "\xFF").Error() == ErrorCode::InvalidArgument);
+    CHECK(written.count == 2);
 }
 
 // 9.3절: 사건이 유실되면(lost) begin을 쓴 작업 가운데 스냅샷에서 사라진 것에 abandoned end를

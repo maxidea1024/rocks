@@ -93,6 +93,10 @@ void CheckWindow(Bench& bench, const Window& window, const AssetEditorContent& c
     const SharedPtr<RelatedAssetBar> bar = window.RelatedAssets();
     REQUIRE(bar);
     CHECK(content.toolBarEnd.Get() == static_cast<ui::Element*>(bar.Get()));
+    // 단추의 눌린 상태는 묶은 값이라 프레임을 그려야 읽힌다. 셸의 툴바 대신 화면에 잠깐 둔다.
+    REQUIRE(bench.root->TryAddChild(bar));
+    const bool isDrawn = bench.screen.Paint();
+    REQUIRE(bench.root->RemoveChild(*bar) && isDrawn);
     CHECK(bench.SaysName(*bar, edited.kind, edited.name) &&
           bar->OpenButton(edited.kind)->GetState() == ui::CheckState::Checked);
     CHECK(bench.SaysName(*bar, Kind::Skeleton, "Skeleton: Hero") &&
