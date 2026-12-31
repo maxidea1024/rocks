@@ -345,6 +345,13 @@ struct EditorPackageInfo {
     // fence다(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.3절 — 기록 뒤 저장했으면 undo한
     // 상태는 디스크와 다르다. UE FTransactionPackageDirtyFenceCounter).
     uint64 saves = 0;
+
+    // 내용이 파일과 다른지다: 새로 만들었거나, 파일이 사라졌거나, 연 뒤에 고쳤다. dirty만 보면 여는
+    // 동안 원본을 다시 지은 패키지도 고친 것으로 보인다. 그 패키지는 다시 열어도 같은 값이다.
+    bool HasUnsavedContent() const noexcept {
+        return unsaved || missing || (dirty && generation != openGeneration);
+    }
+
     // 이 패키지의 파일 bulk 저장소다(Package가 소유 — 저장의 bulk source·Rebind).
     FilePackageBulkStore* store = nullptr;
     // 이 패키지 객체들의 override 집합이다(Docs/Design/RuntimeClassMetadata.ko.md 'A5b' — 차이
