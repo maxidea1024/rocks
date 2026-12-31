@@ -9,6 +9,7 @@
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
 #include <Plume/PlumeBindingNames.h>
+#include <Plume/PlumeParameterBinding.h>
 #include <Plume/PlumeParameterBindings.h>
 #include <Plume/PlumeResolvedBinding.h>
 #include <Plume/PlumeResolvedParameterBinding.h>
@@ -28,6 +29,7 @@ constexpr StringView SimLoopAmbiguous = "ambiguous";
 constexpr StringView SimLoopEndBeforeStart = "end before start";
 constexpr StringView SimLoopOverlap = "overlap";
 constexpr StringView SimLoopCount = "loop count";
+constexpr StringView SimLoopBinding = "binding";
 
 // 단계 검사 메시지다(role SystemSpawn, emitter는 단계를 가진 이미터 — 처리기 검사와 같은 꼴).
 Result<void> SimCheckAddMessage(PlumeCompiledSystem& result, PlumeCompileMessageCode code,
@@ -249,10 +251,11 @@ int32 SimLoopFindStage(Span<const Name> stageNames, Name name) noexcept {
 } // namespace
 
 Result<void> PlumeBuildSimStageLoops(const PlumeSystemCompileRequest& request, usize emitterIndex,
-                                     Array<PlumeSimStageLoopRange>& out,
-                                     PlumeCompiledSystem& result, bool& valid) noexcept {
+                                     Array<PlumeCompiledSimStageLoop>& out,
+                                     PlumeSimStageLoopFailure& failure) noexcept {
     const PlumeSystemCompileEmitter& emitter = request.emitters[emitterIndex];
     out.Clear();
+    failure = PlumeSimStageLoopFailure{};
     Array<Name> stageNames(PlumeCompilerAllocator());
     for (const PlumeSystemCompileSimStage& entry : emitter.simStages) {
         if (entry.stage != nullptr && entry.stage->enabled &&
@@ -272,8 +275,14 @@ Result<void> PlumeBuildSimStageLoops(const PlumeSystemCompileRequest& request, u
         loop = -1;
     }
 
+    // 묶음마다 풀린 수 binding 이름이다(쓰지 않는 묶음은 빈 글).
+    Array<String> bindings(PlumeCompilerAllocator());
     const Span<const PlumeSimStageLoop> loops = emitter.simStageLoops;
     for (usize loopIndex = 0; loopIndex < loops.Size(); ++loopIndex) {
+        if (!bindings.TryPushBack(String(PlumeCompilerAllocator()))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
         const PlumeSimStageLoop& loop = loops[loopIndex];
         if (!loop.enabled || loop.stageNameStart.IsNone() || loop.stageNameEnd.IsNone()) {
             continue;
@@ -300,22 +309,40 @@ Result<void> PlumeBuildSimStageLoops(const PlumeSystemCompileRequest& request, u
             }
         }
 
-        // UE처럼 첫 잘못에서 멈춘다(UE는 그 뒤 모든 묶음을 버리고 차례로 돎 — Plume은 오류,
-        // PUD502).
-        if (!reason.IsEmpty()) {
-            valid = false;
-            out.Clear();
-            auto lease = SimCheckNameText(request, loop.stageNameStart);
+        // 수 binding은 int 매개변수 이름이다(8.32.5절 — "Emitter."는 이미터 고유 이름으로 풀고
+        // "Particles."는 받지 않는다).
+        if (reason.IsEmpty() && !loop.numLoopsBinding.IsNone()) {
+            auto lease = SimCheckNameText(request, loop.numLoopsBinding);
             if (!lease) {
                 return Result<void>::Failure(lease.Error());
             }
 
-            return SimCheckAddMessage(result, PlumeCompileMessageCode::InvalidSimStageLoop,
-                                      lease.Value().View(), reason, emitter.id);
+            const PlumeParameterBinding binding(PlumeCompilerAllocator(), lease.Value().View(),
+                                                SimCheckTypeInt);
+            PlumeResolvedParameterBinding resolved(PlumeCompilerAllocator());
+            auto made = PlumeResolveParameterBinding(binding, emitter.name, resolved);
+            if (!made) {
+                if (made.Error() == ErrorCode::OutOfMemory) {
+                    return Result<void>::Failure(made.Error());
+                }
+
+                reason = SimLoopBinding;
+            } else if (resolved.bound) {
+                bindings[loopIndex] = Move(resolved.name);
+            }
+        }
+
+        // UE처럼 첫 잘못에서 멈춘다(UE는 그 뒤 모든 묶음을 버리고 차례로 돎 — Plume은 오류,
+        // PUD502).
+        if (!reason.IsEmpty()) {
+            out.Clear();
+            failure.reason = reason;
+            failure.subject = loop.stageNameStart;
+            return Result<void>::Success();
         }
     }
 
-    PlumeSimStageLoopRange current;
+    PlumeCompiledSimStageLoop current(PlumeCompilerAllocator());
     int32 currentLoop = -1;
     for (usize stage = 1; stage < stageCount; ++stage) {
         const int32 loopIndex = perStage[stage];
@@ -324,22 +351,25 @@ Result<void> PlumeBuildSimStageLoops(const PlumeSystemCompileRequest& request, u
         }
 
         current.end = static_cast<uint32>(stage - 1);
-        if (!out.TryPushBack(current)) {
+        if (!out.TryPushBack(Move(current))) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
-        current = PlumeSimStageLoopRange{};
+        current = PlumeCompiledSimStageLoop(PlumeCompilerAllocator());
         current.start = static_cast<uint32>(stage);
         if (loopIndex >= 0) {
             current.numLoops = loops[static_cast<usize>(loopIndex)].numLoops;
-            current.numLoopsBinding = loops[static_cast<usize>(loopIndex)].numLoopsBinding;
+            if (!current.numLoopsBinding.TryAssign(
+                    bindings[static_cast<usize>(loopIndex)].View())) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
         }
 
         currentLoop = loopIndex;
     }
 
     current.end = static_cast<uint32>(stageCount - 1);
-    if (!out.TryPushBack(current)) {
+    if (!out.TryPushBack(Move(current))) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -469,8 +499,24 @@ Result<void> PlumeCheckSimStages(const PlumeSystemCompileRequest& request, usize
         }
     }
 
-    Array<PlumeSimStageLoopRange> loops(PlumeCompilerAllocator());
-    return PlumeBuildSimStageLoops(request, emitterIndex, loops, result, valid);
+    Array<PlumeCompiledSimStageLoop> loops(PlumeCompilerAllocator());
+    PlumeSimStageLoopFailure failure;
+    if (auto built = PlumeBuildSimStageLoops(request, emitterIndex, loops, failure); !built) {
+        return built;
+    }
+
+    if (failure.reason.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    valid = false;
+    auto lease = SimCheckNameText(request, failure.subject);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    return SimCheckAddMessage(result, PlumeCompileMessageCode::InvalidSimStageLoop,
+                              lease.Value().View(), failure.reason, emitter.id);
 }
 
 } // namespace rocks::detail

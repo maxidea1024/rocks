@@ -4,6 +4,8 @@
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
+#include <Core/Text/StringView.h>
+#include <PlumeCompiler/PlumeCompiledSimStageLoop.h>
 #include <PlumeCompiler/PlumeCompiledSystem.h>
 #include <PlumeCompiler/PlumeSystemCompileRequest.h>
 
@@ -22,13 +24,12 @@ inline constexpr int32 PlumeSimStageMaxCount = 32767;
 // 켜진 단계 수 상한이다(UE SimulationStageBodyMax).
 inline constexpr usize PlumeSimStageMaxStages = 100;
 
-// 묶음 반복 실행 구간 하나다(UE FNiagaraSimStageExecutionLoopData — 8.32.5절). start·end는 단계
-// 번호(0 = 생성·갱신, 켜진 사용자 단계가 1부터)이고 닫힌 범위다.
-struct PlumeSimStageLoopRange {
-    int32 numLoops = 1;
-    Name numLoopsBinding;
-    uint32 start = 0;
-    uint32 end = 0;
+// 묶음 반복 구간 만들기의 실패 이유다(8.32.5절). reason이 비면 성공이다. reason은 영어 detail 글
+// ("not found"·"ambiguous"·"end before start"·"overlap"·"loop count"·"binding" — 정적 글),
+// subject는 잘못된 묶음의 시작 단계 이름이다.
+struct PlumeSimStageLoopFailure {
+    StringView reason;
+    Name subject;
 };
 
 // request.emitters[emitterIndex](활성)의 시뮬레이션 단계를 본다(8.32.4절):
@@ -41,21 +42,22 @@ struct PlumeSimStageLoopRange {
 //   타입·값·범위 → InvalidNodeProperties, 상태 반복 + Particles 아닌 원천·Particles 아닌 binding →
 //   InvalidNodeProperties.
 // - 켜진 단계가 100을 넘으면 TooManySimulationStages(subject 이미터 이름).
-// - Gpu 이미터: 묶음 반복(PlumeBuildSimStageLoops). 검사를 지난 단계의 UnsupportedFeature는 단계
-//   결과 정보(PlumeComposeSimStages)가 낸다(PU10a2c까지).
+// - Gpu 이미터: 묶음 반복(PlumeBuildSimStageLoops — 잘못이면 InvalidSimStageLoop, subject 시작
+//   이름, detail 이유).
 // subject의 단계 이름은 비면 id 글이다. 메시지는 role SystemSpawn, emitter는 그 이미터 id다.
 // Error가 있으면 valid가 거짓이 된다. 오류: OutOfMemory, InvalidArgument(이름이 요청 pool 밖).
 Result<void> PlumeCheckSimStages(const PlumeSystemCompileRequest& request, usize emitterIndex,
                                  PlumeCompiledSystem& result, bool& valid) noexcept;
 
 // request.emitters[emitterIndex]의 묶음 반복을 실행 구간으로 바꾼다(8.32.5절 — UE
-// FNiagaraSimStageExecutionData::Build). 꺼졌거나 이름이 빈 묶음은 건너뛰고, 이름은 켜진 사용자
-// 단계에서 찾는다. 못 찾음·끝 < 시작·겹침·모호한 이름·수 범위 밖이면 InvalidSimStageLoop(subject
-// 시작 이름, detail 이유)를 더하고 valid를 거짓으로 둔다(out은 비운다). 성공하면 out은 단계 0부터
-// 끝 단계까지 빈틈없이 이은 구간이다(1개 이상). 오류: OutOfMemory, InvalidArgument(이름이 요청
-// pool 밖).
+// FNiagaraSimStageExecutionData::Build). 메시지는 내지 않는다(요청 검사와 단계 합성 (가)가 함께
+// 쓴다). 꺼졌거나 이름이 빈 묶음은 건너뛰고, 이름은 켜진 사용자 단계에서 찾는다. 수 binding은 int
+// 매개변수로 풀어("Emitter." → 이미터 고유 이름) 싣는다. 못 찾음·모호한 이름·끝 < 시작·수 범위
+// 밖·겹침·"Particles." binding이면 첫 잘못을 failure에 두고 out을 비운 채 성공한다. 잘못이 없으면
+// out은 단계 0부터 끝 단계까지 빈틈없이 이은 구간이다(1개 이상, 첫 구간은 수 1·빈 binding).
+// 오류: OutOfMemory, InvalidArgument(이름이 요청 pool 밖).
 Result<void> PlumeBuildSimStageLoops(const PlumeSystemCompileRequest& request, usize emitterIndex,
-                                     Array<PlumeSimStageLoopRange>& out,
-                                     PlumeCompiledSystem& result, bool& valid) noexcept;
+                                     Array<PlumeCompiledSimStageLoop>& out,
+                                     PlumeSimStageLoopFailure& failure) noexcept;
 
 } // namespace rocks::detail

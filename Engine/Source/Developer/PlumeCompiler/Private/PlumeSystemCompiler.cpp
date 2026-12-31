@@ -1329,9 +1329,7 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
 
     // 시뮬레이션 단계 결과 정보 (가)(08.32.7절 PUD514): kernel이 단계 쓰기·상태 반복을 쓰므로 결합
     // 앞이다. thread 수 binding은 static 합치기 뒤 (나)가 정한다.
-    Array<uint8> simStagesReady(allocator);
-    if (auto simStages = detail::PlumeComposeSimStages(request, readsOwnParticles.View(), result,
-                                                       simStagesReady);
+    if (auto simStages = detail::PlumeComposeSimStages(request, readsOwnParticles.View(), result);
         !simStages) {
         return Out::Failure(simStages.Error());
     }
@@ -1433,8 +1431,7 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
     }
 
     // 시뮬레이션 단계 thread 수 (나)(08.32.4절 7항 — static thread 수 binding이 위 기록을 읽는다).
-    if (auto threads = detail::PlumeResolveSimStageThreads(request, simStagesReady.View(), result);
-        !threads) {
+    if (auto threads = detail::PlumeResolveSimStageThreads(request, result); !threads) {
         return Out::Failure(threads.Error());
     }
 

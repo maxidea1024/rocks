@@ -26,24 +26,24 @@ namespace rocks::detail {
 // - 상태 반복: 속성을 PlumeResolveBinding(Particles)으로 풀어 layout의 int 하나 변수를 찾는다(없거나
 //   맞지 않으면 ParticleStateAttributeMissing, subject 속성 이름). writesParticles이고 부분 쓰기가
 //   아니면 ParticleStateIterationInvalid(subject 단계 이름).
-// ready에는 단계 결과 정보마다(이미터 slot 차례, 그 안은 켜진 단계 차례) 위 검사를 모두 지났으면
-// 1, 아니면 0을 더한다. readsOwnParticles는 이미터 slot마다 그 이미터 입자를 포트가 읽는지(요청
+// - 실행 조건·반복 수·원소 수 binding(8.32.9.2절): 풀린 이름과 기본값, 원소 수는 DirectSet 차원이
+//   쓰는 칸만.
+// 또 켜진 GPU 이미터의 단계 스크립트가 모두 성공했으면(단계 0개 포함) slot.simStageLoops에 묶음
+// 구간을 채운다(PlumeBuildSimStageLoops — 잘못이 나오면 컴파일러 결함이라 InternalError, subject
+// 이미터 이름). readsOwnParticles는 이미터 slot마다 그 이미터 입자를 포트가 읽는지(요청
 // attributesReadByPorts 또는 자기 속성 포트 읽기)다. 오류: OutOfMemory, InvalidArgument(이름이 요청
 // pool 밖).
 Result<void> PlumeComposeSimStages(const PlumeSystemCompileRequest& request,
-                                   Span<const uint8> readsOwnParticles, PlumeCompiledSystem& result,
-                                   Array<uint8>& ready) noexcept;
+                                   Span<const uint8> readsOwnParticles,
+                                   PlumeCompiledSystem& result) noexcept;
 
 // (나) DirectSet + override 단계의 thread 수를 정한다: binding 이름이 비면 기본값, 아니면 이미터
 // 고유 이름으로 푼 이름을 result.staticVariables에서 대소문자 무시로 찾는다(없으면
 // StageStaticBindingNotFound — subject 푼 이름, int가 아니면 InvalidNodeProperties). thread 수는
 // 모두 1 이상, X·Y ≤ 1024, Z ≤ 64, 곱 ≤ 1024, OneD는 Y·Z 1, TwoD는 Z 1이어야 하고 아니면
-// InvalidNodeProperties(subject 단계 이름). ready가 1이고 thread 수를 받은 단계마다
-// UnsupportedFeature(subject 단계 이름)를 낸다(kernel·형식에 단계가 실리는 PU10a2c까지 — 단계가
-// 말없이 빠지지 않게). ready는 (가)가 채운 그대로다. 오류: OutOfMemory, InvalidArgument(이름이 요청
-// pool 밖).
+// InvalidNodeProperties(subject 단계 이름). 오류: OutOfMemory, InvalidArgument(이름이 요청 pool
+// 밖).
 Result<void> PlumeResolveSimStageThreads(const PlumeSystemCompileRequest& request,
-                                         Span<const uint8> ready,
                                          PlumeCompiledSystem& result) noexcept;
 
 } // namespace rocks::detail

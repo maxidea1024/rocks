@@ -35,6 +35,8 @@
 #include <Plume/PlumeScript.h>
 #include <Plume/PlumeScriptVersion.generated.h>
 #include <Plume/PlumeScriptVersion.h>
+#include <Plume/PlumeSimTarget.h>
+#include <Plume/PlumeSimulationStage.h>
 #include <Plume/PlumeSystem.generated.h>
 #include <Plume/PlumeSystem.h>
 #include <Plume/PlumeTypeRegistry.h>
@@ -154,6 +156,10 @@ struct SystemCookShape {
     // 이미터 의존 쿠킹 시험 — 9.10.8절). 이미터 생성·갱신·입자 생성은 통과이고, 입자 갱신은 포트
     // Input EmitterFx(secondPortNode)를 Scale해 Particles.PortA에 쓴다(PortCookScene에서만).
     bool secondEmitter = false;
+    // slot A를 GPU 이미터로 두고 시뮬레이션 단계 하나(SystemCookStageName)가 포트 Input
+    // EmitterFx(stagePortNode)를 Scale해 Particles.PortA에 쓰는가다(단계 스크립트 포트 의존 —
+    // 08.32.9.1절, PortCookScene에서만, emitterPort와 함께 고르지 않는다).
+    bool stagePort = false;
     // 0보다 크면 slot A 이미터 갱신이 Emitter.Info 생성 정보(프레임마다 이 수)를 쓴다(PU8d2b 쿠킹
     // 실행 시험 — 09.10-Pu8dPortRuntime.ko.md 9.10.9절). 0이면 생성하지 않는다.
     int32 spawnCount = 0;
@@ -219,6 +225,10 @@ inline constexpr StringView SystemCookShowName = "Emitter.Show";
 // PU8c2 포트 모양의 이름이다.
 inline constexpr StringView SystemCookSystemPortName = "SystemFx";
 inline constexpr StringView SystemCookEmitterPortName = "EmitterFx";
+// stagePort 모양의 단계 이름·id다.
+inline constexpr StringView SystemCookStageName = "Sample";
+inline constexpr uint64 SystemCookStageHigh = 0x57A6;
+inline constexpr uint64 SystemCookStageLow = 0xC00C;
 inline constexpr StringView SystemCookEmitterBareName = "EmitterGx";
 inline constexpr StringView SystemCookEmitterUnusedName = "EmitterUnused";
 inline constexpr StringView SystemCookModulePortName = "ModuleFx";
@@ -714,6 +724,25 @@ struct SystemCookScene {
             emitterDoc.doc.Connect(front, frontPin, emitterDoc.particleUpdate, "Source");
         } else {
             emitterDoc.Pass(emitterDoc.particleUpdate);
+        }
+
+        if (shape.stagePort) {
+            Need(!shape.emitterPort, "the stage port shape replaces the emitter port shape");
+            PlumeSimulationStage stage(env.allocator);
+            stage.id = Guid{SystemCookStageHigh, SystemCookStageLow};
+            stage.name = env.Intern(SystemCookStageName);
+            const Guid output =
+                emitterDoc.doc.Output(PlumeScriptRole::ParticleSimulationStage, stage.id);
+            Guid front;
+            StringView frontPin;
+            emitterDoc.Front(output, front, frontPin);
+            stagePortNode = PortInput(emitterDoc.doc, SystemCookEmitterPortName);
+            SystemCookScaleInto(emitterDoc.doc, front, frontPin, stagePortNode, "Output",
+                                "Particles.PortA");
+            emitterDoc.doc.Connect(front, frontPin, output, "Source");
+            PlumeEmitterVersion& version = At<PlumeEmitterVersion>(emitterVersion);
+            version.simTarget = PlumeSimTarget::Gpu;
+            Need(version.simStages.TryPushBack(Move(stage)).IsOk(), "stage was not added");
         }
 
         emitterDoc.doc.Canonicalize();
@@ -1268,6 +1297,8 @@ struct SystemCookScene {
     ObjectHandle secondEmitter{};
     ObjectHandle secondEmitterVersion{};
     Guid secondPortNode{};
+    // stagePort 모양의 포트 Input 노드 id다(고르지 않으면 빈 id).
+    Guid stagePortNode{};
     // PU8f5 ParticleRead 모양의 포트 Input 노드 id다(고르지 않은 자리는 빈 id).
     Guid emitterReadNode{};
     Guid secondReadNode{};

@@ -59,7 +59,8 @@ PlumeFindCompiledStaticVariable(const PlumeCompiledSystemData& data, StringView 
 
 // 형식 스크립트 번호 script의 스크립트다(Docs/Design/Plume/09-DataPorts/09.9-Pu8cPortCook.ko.md
 // 9.9.4절 — ParameterLayouts·PortBindings 차례: 시스템 생성 0·갱신 1, 활성 이미터 slot 차례로 입자
-// 생성·입자 갱신·이벤트 처리기 스크립트들). 포트 근원의 script 칸을 푼다. 범위 밖이면 null이다.
+// 생성·입자 갱신·이벤트 처리기 스크립트들·시뮬레이션 단계 스크립트들 — 08.32.9절). 포트 근원의
+// script 칸을 푼다. 범위 밖이면 null이다.
 // 사용 예:
 //   const PlumeCompiledScriptData* origin = PlumeCompiledScriptAt(data, source.script);
 //   const PlumeCompiledPortData& port = origin->ports[source.element];

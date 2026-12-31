@@ -402,6 +402,14 @@ Result<void> PlumeCollectPortEmitterDependencies(ObjectRegistry& registry,
             return fail(Move(marked));
         }
 
+        // GPU 이미터의 단계 스크립트도 본다(UE는 GPU 이미터의 합본 계산 스크립트 — 단계 포함 —
+        // 에서 찾음, NiagaraSystem.cpp:2329).
+        for (const PlumeCompiledScriptData& stage : emitter.simStageScripts) {
+            if (auto marked = MarkSources(stage, used); !marked) {
+                return fail(Move(marked));
+            }
+        }
+
         for (usize source = 0; source < sourceCount; ++source) {
             if (!used[source]) {
                 continue;
@@ -449,6 +457,14 @@ Result<void> PlumeCollectPortEmitterDependencies(ObjectRegistry& registry,
 
         for (const PlumeCompiledScriptData& handler : emitter.eventHandlerScripts) {
             if (auto marked = MarkAttributeReads(registry, access, compiled, owners, handler, user,
+                                                 answers, out.attributeReads);
+                !marked) {
+                return fail(Move(marked));
+            }
+        }
+
+        for (const PlumeCompiledScriptData& stage : emitter.simStageScripts) {
+            if (auto marked = MarkAttributeReads(registry, access, compiled, owners, stage, user,
                                                  answers, out.attributeReads);
                 !marked) {
                 return fail(Move(marked));

@@ -3,6 +3,8 @@
 #include <PlumeTestFixtures/PlumeCompilerTestLogs.h>
 
 #include <Base/InitializerList.h>
+#include <Plume/PlumeSimTarget.h>
+#include <Plume/PlumeSimulationStage.h>
 #include <PlumeCompiler/PlumeMemoryCompileCache.h>
 #include <PlumeCompiler/PlumeScriptCompiler.h>
 #include <TestSupport/Test.h>
@@ -10,7 +12,8 @@
 // PU4e5 메시지 위치 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md
 // PU4e5 구현 결정, 시험 목록 06.12.12절): 시스템 틀·이미터 틀·두 단계 호출·입자 단계의
 // emitter·role· callPath, 같은 모듈을 두 곳·두 이미터가 부른 같은 결함은 메시지가 따로, 호출 노드
-// 자신의 결함(조상 틀)·반복 밖 메시지, 결합·값 입히기·합성 메시지 자리, 캐시 적중이 위치를 지킴.
+// 자신의 결함(조상 틀)·반복 밖 메시지, 결합·값 입히기·합성 메시지 자리(처리기·단계 스크립트만
+// 읽는 즉시 상수 포함 — 08.21.4절·08.32.9.1절), 캐시 적중이 위치를 지킴.
 namespace rocks::plume_compiler_test {
 
 namespace {
@@ -39,6 +42,9 @@ constexpr StringView PlaceKickCall = "Kick";
 constexpr StringView PlaceKickConstant = "Constants.A.Kick.Accel";
 constexpr float PlaceEventMass = 1.0f;
 constexpr float PlaceEventPayload = 2.0f;
+// 단계 스크립트만 읽는 즉시 상수 시험의 단계 id다.
+constexpr uint64 PlaceStageHigh = 0x57A6;
+constexpr uint64 PlaceStageLow = 1;
 // 틀을 찾지 못한 컴파일러 결함 로그다.
 constexpr StringView PlaceFrameMissing =
     "Plume compile message node is not in the frames searched; the message is placed in the "
@@ -528,6 +534,59 @@ TEST(PlumeCompiler_MessagePlaceLiveValuesHandler) {
     CHECK(hit.hit);
     for (const PlumeCachedCompile* run : {&first, &hit}) {
         CHECK(PlaceCount(run->messages, mismatch, PlumeScriptRole::ParticleEvent, idA, {}) == 1);
+        CHECK(CacheSameMessages(run->messages, fresh.messages));
+    }
+}
+
+TEST(PlumeCompiler_MessagePlaceLiveValuesStage) {
+    // 단계 스크립트만 읽는 즉시 상수의 값 메시지는 단계 자리(role ParticleSimulationStage, 이미터
+    // A)다(ParameterLayouts 순서의 단계 스크립트 — 08.32.9.1절). GPU 이미터 A의 단계가 Kick 호출
+    // (즉시 상수 Constants.A.Kick.Accel)을 부른다. 새 컴파일(결합)·캐시 새 컴파일·적중(입히기) 모두
+    // 같다.
+    ScriptEnv env;
+    ScriptDoc accel(env);
+    ScriptLibrary scripts;
+    SystemAccelModule(accel, "float", "Particles.Age");
+    scripts.Add(CallScriptId(1), accel);
+    SystemEmitterDoc emitterA(env);
+    emitterA.Pass(emitterA.emitterSpawn);
+    emitterA.Pass(emitterA.emitterUpdate);
+    emitterA.Pass(emitterA.particleSpawn);
+    emitterA.Pass(emitterA.particleUpdate);
+    PlumeSimulationStage stage(env.allocator);
+    stage.id = Guid{PlaceStageHigh, PlaceStageLow};
+    stage.name = env.Intern("Push");
+    const Guid output = emitterA.doc.Output(PlumeScriptRole::ParticleSimulationStage, stage.id);
+    const Guid kick = ModuleCall(emitterA.doc, PlaceKickCall, CallScriptId(1));
+    emitterA.doc.Connect(emitterA.map, "Output", kick, "Source");
+    emitterA.doc.Connect(kick, "Dest", output, "Source");
+    PlumeSystemCompileSimStage entry;
+    entry.stage = &stage;
+    entry.output = output;
+    PlumeSystemCompileEmitter emitters[] = {emitterA.Entry(0, SystemEmitterA)};
+    emitters[0].simTarget = PlumeSimTarget::Gpu;
+    emitters[0].simStages = Span<const PlumeSystemCompileSimStage>(&entry, 1);
+
+    SystemDoc system(env);
+    system.scripts = &scripts;
+    const Array<uint8> intValue = IntBytes({1});
+    const PlumeCompileConstant values[] = {{PlaceKickConstant, PlumeTypes::Int, intValue.View()}};
+    system.rapidIterationValues = values;
+    const Guid idA = StageEmitterId(0);
+    const PlumeCompileMessageCode mismatch = PlumeCompileMessageCode::LiveConstantTypeMismatch;
+    const PlumeScriptRole role = PlumeScriptRole::ParticleSimulationStage;
+    const PlumeCompiledSystem fresh = system.Compile(env, emitters);
+    REQUIRE(fresh.succeeded);
+    REQUIRE(fresh.emitters[0].simStageScripts.Size() == 1);
+    CHECK(PlaceCodeCount(fresh.messages, mismatch) == 1);
+    CHECK(PlaceCount(fresh.messages, mismatch, role, idA, {}) == 1);
+    const PlumeSystemCompileRequest request = system.Request(env, emitters);
+    PlumeMemoryCompileCache cache(CacheBudget);
+    const PlumeCachedCompile first = CacheRun(request, cache);
+    const PlumeCachedCompile hit = CacheRun(request, cache);
+    CHECK(hit.hit);
+    for (const PlumeCachedCompile* run : {&first, &hit}) {
+        CHECK(PlaceCount(run->messages, mismatch, role, idA, {}) == 1);
         CHECK(CacheSameMessages(run->messages, fresh.messages));
     }
 }

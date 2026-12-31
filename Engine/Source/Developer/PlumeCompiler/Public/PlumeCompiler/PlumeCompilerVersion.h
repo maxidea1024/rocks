@@ -74,6 +74,8 @@ namespace rocks {
 // 검사 메시지 code 다섯 더함).
 // 32: 시뮬레이션 단계 스크립트 번역·단계 결과 정보(08.32절 PU10a2a — 엔진 상수 넷, 단계 반복 정보
 //     함수, 메시지 code 셋).
-inline constexpr uint32 PlumeCompilerVersion = 32;
+// 33: 시뮬레이션 단계 kernel·형식(08.32절 PU10a2b·PU10a2c — 단계 함수·퍼뮤테이션 블록 원문, 형식 판
+//     14 단계 스크립트·단계·묶음 구역, 단계 UnsupportedFeature 없앰, 묶음 binding 검사).
+inline constexpr uint32 PlumeCompilerVersion = 33;
 
 } // namespace rocks

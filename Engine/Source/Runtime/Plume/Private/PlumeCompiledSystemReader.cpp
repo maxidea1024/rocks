@@ -3,16 +3,20 @@
 #include "PlumeAllocator.h"
 #include "PlumeLog.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Move.h>
 #include <Core/Text/Name.h>
 #include <Plume/PlumeCompileTagLookup.h>
 #include <Plume/PlumeCompiledPortSourceData.h>
+#include <Plume/PlumeCompiledSimStageData.h>
+#include <Plume/PlumeCompiledSimStageLoopData.h>
 #include <Plume/PlumeCompiledTagData.h>
 #include <Plume/PlumeControlColumns.h>
 #include <Plume/PlumeEmitterNameRules.h>
 #include <Plume/PlumeEngineConstants.h>
 #include <Plume/PlumeEngineTypes.h>
+#include <Plume/PlumeEngineValue.h>
 #include <Plume/PlumeGpuKernelPort.h>
 #include <Plume/PlumeGpuThreadSelect.h>
 #include <Plume/PlumeGpuThreadValue.h>
@@ -24,6 +28,7 @@
 #include <Plume/PlumePreviousUniform.h>
 #include <Plume/PlumeTypeLayout.h>
 #include <Plume/PlumeTypeRegistry.h>
+#include <Plume/PlumeUniformSourceKind.h>
 #include <Plume/PlumeUserNamespace.h>
 #include <PlumeVm/PlumeVmProgram.h>
 
@@ -60,6 +65,26 @@ constexpr StringView CompiledReadEmitterPrefix = "Emitter.";
 constexpr StringView CompiledReadEmitterEnginePrefix = "Engine.Emitter.";
 // 번호 붙은 Parameter 원소 이름 꼬리의 최소 byte다('#'과 수 하나 — 9.8.3절 이름).
 constexpr usize CompiledReadPortSuffixMinimum = 2;
+// 시뮬레이션 단계 한도다(Docs/Design/Plume/08-Simulation/08.32-Pu10aSimulationStages.ko.md
+// 8.32.9.4절 — 단계 수 UE SimulationStageBodyMax, 반복·묶음 수 16 bit, thread 수 D3D11 상한).
+constexpr uint32 CompiledReadMaxStages = 100;
+constexpr int32 CompiledReadMaxStageCount = 32767;
+constexpr uint32 CompiledReadMaxThreadsXY = 1024;
+constexpr uint32 CompiledReadMaxThreadsZ = 64;
+constexpr uint64 CompiledReadMaxThreadsTotal = 1024;
+constexpr uint32 CompiledReadParticleThreads = 64;
+// 단계 0(생성·갱신) 이름이다(사용자 단계가 쓰지 못함 — PUD511).
+constexpr StringView CompiledReadSpawnUpdateName = "ParticleSpawnUpdate";
+// 풀린 binding 이름에 없는 첫 마디다.
+constexpr StringView CompiledReadParticlesPrefix = "Particles.";
+// 단계 표지 bit다(08.32.9.3절).
+constexpr uint8 CompiledReadStageWritesParticles = 1u << 0;
+constexpr uint8 CompiledReadStagePartial = 1u << 1;
+constexpr uint8 CompiledReadStageWritesAlive = 1u << 2;
+constexpr uint8 CompiledReadStageState = 1u << 3;
+constexpr uint8 CompiledReadStageFlags = CompiledReadStageWritesParticles |
+                                         CompiledReadStagePartial | CompiledReadStageWritesAlive |
+                                         CompiledReadStageState;
 
 // 구역 이름이다(로그 원인 칸).
 constexpr const char* CompiledReadSectionNames[PlumeCompiledSectionCount] = {
@@ -410,6 +435,33 @@ Result<bool> CompiledReadEmitter(CompiledReadCursor& cursor, PlumeCompiledSystem
         }
     }
 
+    // 단계 스크립트는 처리기 뒤에 따로 센다(08.32.9.1절 — 수는 GPU kernel 단계 구역이 맞춘다).
+    uint32 stageScripts = 0;
+    if (!cursor.U32(stageScripts)) {
+        return Result<bool>::Success(false);
+    }
+
+    if (!emitter.enabled && stageScripts != 0) {
+        return Result<bool>::Success(
+            cursor.Fail("a disabled emitter has simulation stage scripts"));
+    }
+
+    if (stageScripts > CompiledReadMaxStages) {
+        return Result<bool>::Success(cursor.Fail("an emitter has too many simulation stages"));
+    }
+
+    for (uint32 index = 0; index < stageScripts; ++index) {
+        PlumeCompiledScriptData stage;
+        auto read = CompiledReadScript(cursor, PlumeScriptRole::ParticleSimulationStage, stage);
+        if (!read || !read.Value()) {
+            return read;
+        }
+
+        if (!emitter.simStageScripts.TryPushBack(Move(stage))) {
+            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
     uint32 spawnInfos = 0;
     if (!cursor.I32(emitter.executionState) || !cursor.U32(spawnInfos)) {
         return Result<bool>::Success(false);
@@ -607,6 +659,13 @@ Result<void> CompiledReadScriptOrder(PlumeCompiledSystemData& data,
 
         for (PlumeCompiledScriptData& handler : emitter.eventHandlerScripts) {
             if (!scripts.TryPushBack(&handler)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
+        // 단계 스크립트는 처리기 뒤다(08.32.9.1절).
+        for (PlumeCompiledScriptData& stage : emitter.simStageScripts) {
+            if (!scripts.TryPushBack(&stage)) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
         }
@@ -1384,8 +1443,67 @@ Result<bool> CompiledReadStats(CompiledReadCursor& cursor,
     return Result<bool>::Success(true);
 }
 
+// 단계 반복 정보 엔진 상수(Engine.SimulationStage.* — 08.32.6절 PUD513)의 근원인가.
+bool CompiledReadIsStageConstant(const PlumeUniformSource& source) noexcept {
+    const Span<const PlumeEngineConstant> constants = PlumeEngineConstants();
+    if (source.kind != PlumeUniformSourceKind::Engine || source.index < 0 ||
+        static_cast<usize>(source.index) >= constants.Size()) {
+        return false;
+    }
+
+    auto engine = PlumeFindEngineValue(constants[static_cast<usize>(source.index)].name);
+    return engine && (engine.Value() == PlumeEngineValue::SimStageIterationIndex ||
+                      engine.Value() == PlumeEngineValue::SimStageNumIterations ||
+                      engine.Value() == PlumeEngineValue::SimStageLoopIndex ||
+                      engine.Value() == PlumeEngineValue::SimStageNumLoops);
+}
+
+// 단계 반복 정보 상수는 단계 스크립트만 읽고, 단계 thread 값으로 골라져야 한다(CPU 엔진 값 채우기는
+// 이 넷을 다루지 않아 0이 된다 — 조용한 대체 금지, 08.32.9.4절). 아니면 false다.
+bool CompiledReadStageConstantsPlaced(const PlumeCompiledSystemData& data) noexcept {
+    const auto none = [](const PlumeCompiledScriptData& script) noexcept {
+        for (const PlumeCompiledUniformData& uniform : script.uniforms) {
+            if (CompiledReadIsStageConstant(uniform.source)) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+
+    if (!none(data.systemSpawn) || !none(data.systemUpdate)) {
+        return false;
+    }
+
+    for (usize index = 0; index < data.emitters.Size(); ++index) {
+        const PlumeCompiledEmitterData& emitter = data.emitters[index];
+        if (!none(emitter.particleSpawn) || !none(emitter.particleUpdate)) {
+            return false;
+        }
+
+        for (const PlumeCompiledScriptData& handler : emitter.eventHandlerScripts) {
+            if (!none(handler)) {
+                return false;
+            }
+        }
+
+        for (const PlumeCompiledScriptData& stage : emitter.simStageScripts) {
+            for (const PlumeCompiledUniformData& uniform : stage.uniforms) {
+                PlumeGpuThreadValue value = PlumeGpuThreadValue::ExecutionCount;
+                if (CompiledReadIsStageConstant(uniform.source) &&
+                    !PlumeSelectGpuStageThreadValue(uniform.source, uniform.slotCount,
+                                                    static_cast<int32>(index), value)) {
+                    return false;
+                }
+            }
+        }
+    }
+
+    return true;
+}
+
 // 포트 결합 구역 스크립트마다의 이미터 slot이다(CompiledReadScriptOrder와 같은 차례 — 시스템
-// 스크립트는 -1).
+// 스크립트는 -1, 이미터는 입자 생성·갱신·처리기·단계).
 Result<void> CompiledReadScriptSlots(const PlumeCompiledSystemData& data,
                                      Array<int32>& slots) noexcept {
     if (!slots.TryPushBack(CompiledReadNone) || !slots.TryPushBack(CompiledReadNone)) {
@@ -1399,7 +1517,9 @@ Result<void> CompiledReadScriptSlots(const PlumeCompiledSystemData& data,
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
-        for (usize handler = 0; handler < emitter.eventHandlerScripts.Size(); ++handler) {
+        const usize particleScripts =
+            emitter.eventHandlerScripts.Size() + emitter.simStageScripts.Size();
+        for (usize script = 0; script < particleScripts; ++script) {
             if (!slots.TryPushBack(slot)) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
@@ -2126,9 +2246,28 @@ constexpr uint16 CompiledReadGpuFlags =
 // thread uniform 표 하나다(8.27.4절). 읽은 표는 그 스크립트 uniform 표에서 같은 규칙
 // (PlumeSelectGpuThreadValue)으로 고른 slot 오름차순 표와 같아야 한다 — PU9c가 일반 uniform과
 // thread 값을 나누는 근거라 손상된 byte를 믿지 않는다.
+// thread 표의 쪽이다(고르는 규칙 — 생성·갱신은 값 0–4, 단계는 ExecutionCount와 단계 값 5–8).
+enum class CompiledReadThreadSide : uint8 {
+    Spawn,
+    Update,
+    Stage
+};
+
+// 쪽 규칙으로 uniform 하나를 고른다.
+bool CompiledReadSelectThread(const PlumeCompiledUniformData& uniform, int32 emitter,
+                              CompiledReadThreadSide side, PlumeGpuThreadValue& out) noexcept {
+    if (side == CompiledReadThreadSide::Stage) {
+        return PlumeSelectGpuStageThreadValue(uniform.source, uniform.slotCount, emitter, out);
+    }
+
+    return PlumeSelectGpuThreadValue(uniform.source, uniform.slotCount, emitter,
+                                     side == CompiledReadThreadSide::Spawn, out);
+}
+
 Result<bool> CompiledReadGpuThreads(CompiledReadCursor& cursor,
                                     const PlumeCompiledScriptData& script, int32 emitter,
-                                    bool spawn, Array<PlumeGpuThreadUniform>& out) noexcept {
+                                    CompiledReadThreadSide side,
+                                    Array<PlumeGpuThreadUniform>& out) noexcept {
     uint32 count = 0;
     if (!cursor.U32(count)) {
         return Result<bool>::Success(false);
@@ -2171,7 +2310,7 @@ Result<bool> CompiledReadGpuThreads(CompiledReadCursor& cursor,
     usize matched = 0;
     for (const PlumeCompiledUniformData& uniform : script.uniforms) {
         PlumeGpuThreadValue value = PlumeGpuThreadValue::ExecutionCount;
-        if (!PlumeSelectGpuThreadValue(uniform.source, uniform.slotCount, emitter, spawn, value)) {
+        if (!CompiledReadSelectThread(uniform, emitter, side, value)) {
             continue;
         }
 
@@ -2223,9 +2362,25 @@ Result<bool> CompiledReadGpuPorts(CompiledReadCursor& cursor,
         return Result<bool>::Success(cursor.Fail("GPU kernel port words exceed the limit"));
     }
 
-    const PlumeCompiledScriptData* const scripts[2] = {&emitter.particleSpawn,
-                                                       &emitter.particleUpdate};
-    if (count > scripts[0]->ports.Size() + scripts[1]->ports.Size()) {
+    // 쪽 0 생성, 1 갱신, n ≥ 2는 단계 스크립트 n − 2다(08.32.9.4절).
+    Array<const PlumeCompiledScriptData*> scripts(detail::PlumeAllocator());
+    if (!scripts.TryPushBack(&emitter.particleSpawn) ||
+        !scripts.TryPushBack(&emitter.particleUpdate)) {
+        return Result<bool>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const PlumeCompiledScriptData& stage : emitter.simStageScripts) {
+        if (!scripts.TryPushBack(&stage)) {
+            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    usize portCount = 0;
+    for (const PlumeCompiledScriptData* script : scripts) {
+        portCount += script->ports.Size();
+    }
+
+    if (count > portCount) {
         return Result<bool>::Success(cursor.Fail("a GPU kernel port table is too long"));
     }
 
@@ -2243,7 +2398,7 @@ Result<bool> CompiledReadGpuPorts(CompiledReadCursor& cursor,
             return Result<bool>::Success(cursor.Fail("a reserved field is not zero"));
         }
 
-        if (port.side > 1 || port.slot >= scripts[port.side]->ports.Size()) {
+        if (port.side >= scripts.Size() || port.slot >= scripts[port.side]->ports.Size()) {
             return Result<bool>::Success(cursor.Fail("a GPU kernel port slot is out of range"));
         }
 
@@ -2276,7 +2431,7 @@ Result<bool> CompiledReadGpuPorts(CompiledReadCursor& cursor,
     }
 
     // 외부 함수가 부르는 slot은 모두 그 쪽 칸에 있다.
-    for (uint8 side = 0; side < 2; ++side) {
+    for (usize side = 0; side < scripts.Size(); ++side) {
         for (const PlumeCompiledExternalData& external : scripts[side]->externals) {
             bool found = false;
             for (const PlumeGpuKernelPort& port : kernel.ports) {
@@ -2292,6 +2447,337 @@ Result<bool> CompiledReadGpuPorts(CompiledReadCursor& cursor,
 
     kernel.portWords = portWords;
     return Result<bool>::Success(true);
+}
+
+// 풀린 binding 이름 글을 out에 읽는다(빈 글 = 묶이지 않음). "Particles."·"Emitter."로 시작하면
+// 손상이다(풀린 이름에는 없다 — 08.32.9.4절).
+Result<bool> CompiledReadBindingText(CompiledReadCursor& cursor, String& out) noexcept {
+    StringView text;
+    if (!cursor.Text(text)) {
+        return Result<bool>::Success(false);
+    }
+
+    if (text.StartsWith(CompiledReadParticlesPrefix, StringComparison::IgnoreAsciiCase) ||
+        text.StartsWith(CompiledReadEmitterPrefix, StringComparison::IgnoreAsciiCase)) {
+        return Result<bool>::Success(cursor.Fail("a binding name is not resolved"));
+    }
+
+    if (!out.TryAssign(text)) {
+        return Result<bool>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<bool>::Success(true);
+}
+
+// 반복·원소 수 하나(int32)와 binding 이름이다. 값은 0–maximum이다.
+Result<bool> CompiledReadStageCount(CompiledReadCursor& cursor, int32 maximum, int32& value,
+                                    String& binding) noexcept {
+    if (!cursor.I32(value)) {
+        return Result<bool>::Success(false);
+    }
+
+    if (value < 0 || value > maximum) {
+        return Result<bool>::Success(cursor.Fail("a simulation stage count is out of range"));
+    }
+
+    return CompiledReadBindingText(cursor, binding);
+}
+
+// 단계 dispatch 값이 원천 규칙에 맞는가(8.32.8절 — Particles는 OneD·NumThreads·64·1·1, DirectSet은
+// Custom이 아니고 D3D11 thread 상한과 차원 규칙 안).
+bool CompiledReadStageDispatch(const PlumeCompiledSimStageData& stage) noexcept {
+    if (stage.source == PlumeIterationSource::Particles) {
+        return stage.dispatchType == PlumeGpuDispatchType::OneD &&
+               stage.elementType == PlumeDirectDispatchElementType::NumThreads &&
+               stage.threadX == CompiledReadParticleThreads && stage.threadY == 1 &&
+               stage.threadZ == 1;
+    }
+
+    if (stage.dispatchType == PlumeGpuDispatchType::Custom || stage.threadX == 0 ||
+        stage.threadY == 0 || stage.threadZ == 0 || stage.threadX > CompiledReadMaxThreadsXY ||
+        stage.threadY > CompiledReadMaxThreadsXY || stage.threadZ > CompiledReadMaxThreadsZ) {
+        return false;
+    }
+
+    const uint64 total = static_cast<uint64>(stage.threadX) * stage.threadY * stage.threadZ;
+    const bool oneD = stage.dispatchType != PlumeGpuDispatchType::OneD ||
+                      (stage.threadY == 1 && stage.threadZ == 1);
+    const bool twoD = stage.dispatchType != PlumeGpuDispatchType::TwoD || stage.threadZ == 1;
+    return total <= CompiledReadMaxThreadsTotal && oneD && twoD;
+}
+
+// 원소 수 정규 꼴이다(8.32.9.2절 — DirectSet 차원이 쓰지 않는 칸과 Particles 단계는 1·빈 글, UE
+// 실행기 기본 (1, 1, 1)과 같다).
+bool CompiledReadStageElements(const PlumeCompiledSimStageData& stage) noexcept {
+    const bool direct = stage.source == PlumeIterationSource::DirectSet;
+    const bool usesY = direct && stage.dispatchType != PlumeGpuDispatchType::OneD;
+    const bool usesZ = direct && stage.dispatchType == PlumeGpuDispatchType::ThreeD;
+    const auto unused = [](int32 value, const String& binding) noexcept {
+        return value == 1 && binding.IsEmpty();
+    };
+
+    return (direct || unused(stage.elementCountX, stage.elementCountBindingX)) &&
+           (usesY || unused(stage.elementCountY, stage.elementCountBindingY)) &&
+           (usesZ || unused(stage.elementCountZ, stage.elementCountBindingZ));
+}
+
+// 단계 하나의 값이다(08.32.9.3·8.32.9.4절). script는 짝인 단계 스크립트다.
+Result<bool> CompiledReadGpuStage(CompiledReadCursor& cursor,
+                                  const PlumeCompiledEmitterData& emitter,
+                                  const PlumeCompiledScriptData& script, int32 own,
+                                  PlumeCompiledSimStageData& stage) noexcept {
+    using Out = Result<bool>;
+    StringView name;
+    uint8 source = 0;
+    uint8 behavior = 0;
+    uint8 dispatch = 0;
+    uint8 element = 0;
+    uint8 flags = 0;
+    uint8 reserved8 = 0;
+    if (!cursor.GuidValue(stage.id) || !cursor.Text(name) || !cursor.U8(source) ||
+        !cursor.U8(behavior) || !cursor.U8(dispatch) || !cursor.U8(element) ||
+        !cursor.U8(flags) || !cursor.U8(reserved8) || !cursor.Zero16()) {
+        return Out::Success(false);
+    }
+
+    if (reserved8 != 0) {
+        return Out::Success(cursor.Fail("a reserved field is not zero"));
+    }
+
+    if (stage.id == Guid()) {
+        return Out::Success(cursor.Fail("a simulation stage id is empty"));
+    }
+
+    if (EqualsIgnoringAsciiCase(name, CompiledReadSpawnUpdateName)) {
+        return Out::Success(cursor.Fail("a simulation stage uses the spawn and update stage name"));
+    }
+
+    // 판 14는 DataPort 원천을 싣지 않는다(반복 포트는 PU10c가 판을 올려 받는다).
+    if (source > static_cast<uint8>(PlumeIterationSource::DirectSet) ||
+        source == static_cast<uint8>(PlumeIterationSource::DataPort) ||
+        behavior > static_cast<uint8>(PlumeSimStageExecuteBehavior::NotOnSimulationReset) ||
+        dispatch > static_cast<uint8>(PlumeGpuDispatchType::Custom) ||
+        element > static_cast<uint8>(PlumeDirectDispatchElementType::NumGroups)) {
+        return Out::Success(cursor.Fail("a simulation stage value is unknown"));
+    }
+
+    if ((flags & ~CompiledReadStageFlags) != 0) {
+        return Out::Success(cursor.Fail("simulation stage flags have unknown bits"));
+    }
+
+    if (!stage.name.TryAssign(name)) {
+        return Out::Failure(ErrorCode::OutOfMemory);
+    }
+
+    stage.source = static_cast<PlumeIterationSource>(source);
+    stage.executeBehavior = static_cast<PlumeSimStageExecuteBehavior>(behavior);
+    stage.dispatchType = static_cast<PlumeGpuDispatchType>(dispatch);
+    stage.elementType = static_cast<PlumeDirectDispatchElementType>(element);
+    stage.writesParticles = (flags & CompiledReadStageWritesParticles) != 0;
+    stage.partialParticleUpdate = (flags & CompiledReadStagePartial) != 0;
+    stage.writesAlive = (flags & CompiledReadStageWritesAlive) != 0;
+    stage.stateIteration = (flags & CompiledReadStageState) != 0;
+    // 부분 쓰기는 입자를 쓰고 죽이지 않는다. 죽임은 입자 쓰기다(8.32.6절). DirectSet은 입자를
+    // 쓰지 않고 상태 반복이 없다(PUD507). 상태 반복 단계는 쓰면 부분 쓰기다(8.32.7절 백엔드 검사와
+    // 같다).
+    const bool direct = stage.source == PlumeIterationSource::DirectSet;
+    if ((stage.partialParticleUpdate && (!stage.writesParticles || stage.writesAlive)) ||
+        (stage.writesAlive && !stage.writesParticles) ||
+        (direct && (stage.writesParticles || stage.stateIteration)) ||
+        (stage.stateIteration && stage.writesParticles && !stage.partialParticleUpdate)) {
+        return Out::Success(cursor.Fail("simulation stage write flags contradict each other"));
+    }
+
+    if (!cursor.U32(stage.threadX) || !cursor.U32(stage.threadY) || !cursor.U32(stage.threadZ)) {
+        return Out::Success(false);
+    }
+
+    if (!CompiledReadStageDispatch(stage)) {
+        return Out::Success(cursor.Fail("a simulation stage dispatch is not valid"));
+    }
+
+    auto enabled = CompiledReadBindingText(cursor, stage.enabledBinding);
+    if (!enabled || !enabled.Value()) {
+        return enabled;
+    }
+
+    auto iterations = CompiledReadStageCount(cursor, CompiledReadMaxStageCount,
+                                             stage.numIterations, stage.numIterationsBinding);
+    if (!iterations || !iterations.Value()) {
+        return iterations;
+    }
+
+    constexpr int32 elementMaximum = NumericLimits<int32>::Max();
+    int32* const counts[3] = {&stage.elementCountX, &stage.elementCountY, &stage.elementCountZ};
+    String* const bindings[3] = {&stage.elementCountBindingX, &stage.elementCountBindingY,
+                                 &stage.elementCountBindingZ};
+    for (usize axis = 0; axis < 3; ++axis) {
+        auto read = CompiledReadStageCount(cursor, elementMaximum, *counts[axis], *bindings[axis]);
+        if (!read || !read.Value()) {
+            return read;
+        }
+    }
+
+    if (!CompiledReadStageElements(stage)) {
+        return Out::Success(cursor.Fail("an unused simulation stage element count is set"));
+    }
+
+    StringView port;
+    if (!cursor.Text(port)) {
+        return Out::Success(false);
+    }
+
+    if (!port.IsEmpty()) {
+        return Out::Success(cursor.Fail("a simulation stage names an iteration port"));
+    }
+
+    if (!cursor.I32(stage.stateComponent) || !cursor.I32(stage.stateMin) ||
+        !cursor.I32(stage.stateMax) || !cursor.U32(stage.uniformSlots)) {
+        return Out::Success(false);
+    }
+
+    // 상태 반복은 Particles 원천의 int 하나짜리 변수의 성분이다(빈 범위 stateMin > stateMax는
+    // 받는다 — UE와 같음).
+    bool stateValid = !stage.stateIteration && stage.stateComponent == CompiledReadNone &&
+                      stage.stateMin == 0 && stage.stateMax == 0;
+    const PlumeDataSetLayout& layout = emitter.particleLayout;
+    for (int32 variable = 0; stage.stateIteration && variable < layout.VariableCount();
+         ++variable) {
+        const auto& column = layout.Variable(variable);
+        stateValid = stateValid || (column.type == PlumeTypes::Int && column.int32Count == 1 &&
+                                    static_cast<int32>(column.int32Start) == stage.stateComponent);
+    }
+    if (!stateValid) {
+        return Out::Success(cursor.Fail("a simulation stage state iteration is not valid"));
+    }
+
+    if (stage.uniformSlots != script.stats.uniformCount) {
+        return Out::Success(
+            cursor.Fail("simulation stage uniform slots do not match the stage script"));
+    }
+
+    auto threads = CompiledReadGpuThreads(cursor, script, own, CompiledReadThreadSide::Stage,
+                                          stage.threadUniforms);
+    if (!threads || !threads.Value()) {
+        return threads;
+    }
+
+    uint32 attributes = 0;
+    if (!cursor.U32(attributes)) {
+        return Out::Success(false);
+    }
+
+    const uint32 variables = static_cast<uint32>(emitter.particleLayout.VariableCount());
+    if (stage.partialParticleUpdate ? attributes == 0 || attributes > variables
+                                    : attributes != 0) {
+        return Out::Success(
+            cursor.Fail("simulation stage partial write variables do not match its flags"));
+    }
+
+    for (uint32 index = 0; index < attributes; ++index) {
+        uint16 variable = 0;
+        if (!cursor.U16(variable)) {
+            return Out::Success(false);
+        }
+
+        if (variable >= variables || (index > 0 && stage.setAttributes[index - 1] >= variable)) {
+            return Out::Success(cursor.Fail(
+                "simulation stage partial write variables are out of range or out of order"));
+        }
+
+        if (!stage.setAttributes.TryPushBack(variable)) {
+            return Out::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    if (attributes % 2 != 0 && !cursor.Zero16()) {
+        return Out::Success(false);
+    }
+
+    return Out::Success(true);
+}
+
+// kernel의 단계 구역과 묶음 구역이다(08.32.9.3·8.32.9.4절 — 포트 구역 뒤).
+Result<bool> CompiledReadGpuStages(CompiledReadCursor& cursor,
+                                   const PlumeCompiledEmitterData& emitter, int32 own,
+                                   PlumeCompiledGpuKernelData& kernel) noexcept {
+    using Out = Result<bool>;
+    uint32 count = 0;
+    if (!cursor.U32(count)) {
+        return Out::Success(false);
+    }
+
+    if (count != emitter.simStageScripts.Size()) {
+        return Out::Success(
+            cursor.Fail("GPU kernel stages do not match the simulation stage scripts"));
+    }
+
+    for (uint32 index = 0; index < count; ++index) {
+        PlumeCompiledSimStageData stage;
+        auto read = CompiledReadGpuStage(cursor, emitter, emitter.simStageScripts[index], own,
+                                         stage);
+        if (!read || !read.Value()) {
+            return read;
+        }
+
+        for (const PlumeCompiledSimStageData& earlier : kernel.stages) {
+            if (earlier.id == stage.id) {
+                return Out::Success(cursor.Fail("a simulation stage id appears twice"));
+            }
+        }
+
+        if (!kernel.stages.TryPushBack(Move(stage))) {
+            return Out::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    // 구간은 단계 0부터 마지막 단계까지 빈틈·겹침 없이 잇고, 단계 0을 담은 첫 구간은 수 1·빈
+    // binding이다(PUD511).
+    uint32 loops = 0;
+    if (!cursor.U32(loops)) {
+        return Out::Success(false);
+    }
+
+    if (loops == 0 || loops > count + 1) {
+        return Out::Success(cursor.Fail("a GPU kernel loop range count is not valid"));
+    }
+
+    uint32 next = 0;
+    for (uint32 index = 0; index < loops; ++index) {
+        PlumeCompiledSimStageLoopData loop;
+        if (!cursor.I32(loop.numLoops)) {
+            return Out::Success(false);
+        }
+
+        auto binding = CompiledReadBindingText(cursor, loop.numLoopsBinding);
+        if (!binding || !binding.Value()) {
+            return binding;
+        }
+
+        if (!cursor.U32(loop.start) || !cursor.U32(loop.end)) {
+            return Out::Success(false);
+        }
+
+        if (loop.start != next || loop.end < loop.start || loop.end > count ||
+            loop.numLoops < 0 || loop.numLoops > CompiledReadMaxStageCount) {
+            return Out::Success(cursor.Fail("a simulation stage loop range is not valid"));
+        }
+
+        if (index == 0 && (loop.numLoops != 1 || !loop.numLoopsBinding.IsEmpty())) {
+            return Out::Success(cursor.Fail("the spawn and update stage is in a loop"));
+        }
+
+        next = loop.end + 1;
+        if (!kernel.loops.TryPushBack(Move(loop))) {
+            return Out::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    if (next != count + 1) {
+        return Out::Success(cursor.Fail("simulation stage loop ranges do not reach the last stage"));
+    }
+
+    return Out::Success(true);
 }
 
 // GPU kernel 구역이다(Docs/Design/Plume/08-Simulation/08.27-Pu9b1GpuCompileFormat.ko.md 8.27.3·
@@ -2365,13 +2851,15 @@ Result<bool> CompiledReadGpuKernels(CompiledReadCursor& cursor,
         kernel.usesNoise = (flags & CompiledReadGpuNoise) != 0;
         kernel.usesRandom = (flags & CompiledReadGpuRandom) != 0;
         const int32 own = static_cast<int32>(emitterIndex);
-        auto spawn = CompiledReadGpuThreads(cursor, emitter.particleSpawn, own, true,
+        auto spawn = CompiledReadGpuThreads(cursor, emitter.particleSpawn, own,
+                                            CompiledReadThreadSide::Spawn,
                                             kernel.spawnThreadUniforms);
         if (!spawn || !spawn.Value()) {
             return spawn;
         }
 
-        auto update = CompiledReadGpuThreads(cursor, emitter.particleUpdate, own, false,
+        auto update = CompiledReadGpuThreads(cursor, emitter.particleUpdate, own,
+                                             CompiledReadThreadSide::Update,
                                              kernel.updateThreadUniforms);
         if (!update || !update.Value()) {
             return update;
@@ -2380,6 +2868,11 @@ Result<bool> CompiledReadGpuKernels(CompiledReadCursor& cursor,
         auto ports = CompiledReadGpuPorts(cursor, emitter, kernel);
         if (!ports || !ports.Value()) {
             return ports;
+        }
+
+        auto stages = CompiledReadGpuStages(cursor, emitter, own, kernel);
+        if (!stages || !stages.Value()) {
+            return stages;
         }
 
         StringView source;
@@ -2405,12 +2898,24 @@ Result<bool> CompiledReadGpuKernels(CompiledReadCursor& cursor,
 Result<void> CompiledReadGpuSection(const PlumeCompiledSections& sections,
                                     PlumeCompiledSystemData& data) noexcept {
     const Span<const uint8> gpuBytes = sections.Get(PlumeCompiledSection::GpuKernels);
-    if (gpuBytes.IsEmpty()) {
-        return Result<void>::Success();
+    if (!gpuBytes.IsEmpty()) {
+        CompiledReadCursor gpu(PlumeCompiledSection::GpuKernels, gpuBytes);
+        if (auto read = CompiledReadFinish(CompiledReadGpuKernels(gpu, data), gpu); !read) {
+            return read;
+        }
     }
 
-    CompiledReadCursor gpu(PlumeCompiledSection::GpuKernels, gpuBytes);
-    return CompiledReadFinish(CompiledReadGpuKernels(gpu, data), gpu);
+    // 단계 스크립트는 GPU kernel 단계와 짝이다(kernel이 있으면 단계 구역이 수를 맞췄다 — CPU
+    // 이미터는 단계를 돌리지 않는다, 08.32.9.4절).
+    for (const PlumeCompiledEmitterData& emitter : data.emitters) {
+        if (!emitter.hasGpuKernel && !emitter.simStageScripts.IsEmpty()) {
+            return CompiledReadCorrupt(PlumeCompiledSection::EmitterScripts,
+                                       "simulation stage scripts belong to an emitter without a "
+                                       "GPU kernel");
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> CompiledReadAll(const PlumeCompiledSections& sections,
@@ -2501,6 +3006,12 @@ Result<void> CompiledReadAll(const PlumeCompiledSections& sections,
                                        parameters);
         !read) {
         return read;
+    }
+
+    if (!CompiledReadStageConstantsPlaced(data)) {
+        return CompiledReadCorrupt(PlumeCompiledSection::ParameterLayouts,
+                                   "a simulation stage constant is read outside a stage thread "
+                                   "value");
     }
 
     CompiledReadCursor stats(PlumeCompiledSection::Stats,

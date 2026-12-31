@@ -28,6 +28,8 @@
 // 이벤트 쓰기는 UnsupportedTarget, CPU만인 시스템은 구역 없음, 형식 왕복, 손상 byte 거절.
 // PU9g1 포트 GPU 함수(08.28-Pu9g1PortGpuFunctions.ko.md 8.28.7절): 커브·curl noise 호출 kernel의
 // include·호출·포트 칸 배치, 보간 생성의 쪽 0 칸, 포트 구역 왕복과 손상 byte 거절.
+// PU10a2c(08.32-Pu10aSimulationStages.ko.md 8.32.9절): 단계 포트 칸(쪽 2)의 왕복과 쪽 3 거절, 단계
+// 없는 kernel의 단계·묶음 구역.
 namespace rocks::plume_compiler_test {
 
 namespace {
@@ -44,6 +46,9 @@ constexpr usize GpuCompileSpawnFirstOffset = 28;
 constexpr usize GpuCompileEntrySize = 4;
 constexpr usize GpuCompileValueOffset = 2;
 constexpr usize GpuCompileReservedOffset = 3;
+// 단계 없는 kernel의 단계·묶음 구역 byte다(단계 수·구간 수·{수, 빈 글 길이, 처음, 끝} —
+// 08.32.9.3절).
+constexpr usize GpuCompileNoStagesSize = 24;
 constexpr uint8 GpuCompileUnknownFlag = 1u << 4;
 constexpr uint8 GpuCompileIdsFlag = 1u << 0;
 
@@ -553,7 +558,8 @@ TEST(PlumeCompiler_SystemGpuKernelArrayPorts) {
 TEST(PlumeCompiler_SystemGpuKernelStagePorts) {
     // 시뮬레이션 단계가 부르는 포트 GPU 함수(08.32.7절): 단계 n의 칸은 쪽 1 + n이고 단계 함수가 그
     // base로 부른다. 단계 thread 표는 단계 차례로 하나(thread 값 없음 — 빈 표)이고 단계 uniform
-    // slot 수가 kernel에 있다. PU10a2c 전이라 단계는 UnsupportedFeature지만 kernel은 있다.
+    // slot 수가 kernel에 있다. 컴파일은 성공하고(PU10a2c), 형식 왕복은 쪽 2 칸을 싣고 쪽 3은
+    // 거절된다(단계 하나 — 08.32.9.4절).
     PortScriptEnv env;
     SystemEmitterDoc emitterDoc(env);
     SystemDoc system(env, true, StringView(), {}, false, 1);
@@ -587,10 +593,10 @@ TEST(PlumeCompiler_SystemGpuKernelStagePorts) {
     emitters[0].simTarget = PlumeSimTarget::Gpu;
     emitters[0].simStages = Span<const PlumeSystemCompileSimStage>(&entry, 1);
     const PlumeCompiledSystem compiled = system.Compile(env, emitters);
-    CHECK(!compiled.succeeded);
-    REQUIRE(compiled.messages.Size() == 2);
+    CHECK(compiled.succeeded);
+    REQUIRE(compiled.messages.Size() == 1);
     CHECK(SystemCount(compiled, PlumeCompileMessageCode::GpuSimulationNotAvailable) == 1);
-    CHECK(SystemCount(compiled, PlumeCompileMessageCode::UnsupportedFeature) == 1);
+    CHECK(SystemCount(compiled, PlumeCompileMessageCode::UnsupportedFeature) == 0);
     const PlumeCompiledEmitter& emitter = compiled.emitters[0];
     REQUIRE(emitter.hasGpuKernel);
     REQUIRE(emitter.gpuPorts.Size() == 1);
@@ -619,6 +625,28 @@ TEST(PlumeCompiler_SystemGpuKernelStagePorts) {
     CHECK(source.Contains("    PlumeArrayPort_LastIndex(0u, "));
     CHECK(source.Contains("    PlumeArrayPort_Get1(0u, "));
     CHECK(source.Contains(store.View()));
+    // 형식 왕복: 쪽 2는 단계 스크립트 0의 칸이다.
+    const Array<uint8> valid = GpuCompileWrite(compiled);
+    PlumeCompiledSystemData data;
+    REQUIRE(static_cast<bool>(ReadPlumeCompiledSystemData(valid.View(), data)));
+    const PlumeCompiledGpuKernelData& kernel = data.emitters[0].gpuKernel;
+    REQUIRE(kernel.ports.Size() == 1);
+    CHECK(kernel.ports[0].side == 2);
+    CHECK(kernel.ports[0].slot == emitter.gpuPorts[0].slot);
+    REQUIRE(kernel.stages.Size() == 1);
+    CHECK(kernel.stages[0].name.View() == "Sample");
+    CHECK(kernel.stages[0].uniformSlots == emitter.gpuKernel.stageUniformSlots[0]);
+    // 쪽 3은 단계 스크립트 밖이다.
+    const Array<uint8> base = GpuCompileSection(valid);
+    const uint32 spawnCount = GpuCompileGetU32(base, GpuCompileSpawnCountOffset);
+    const usize updateCountOffset = GpuCompileSpawnFirstOffset + spawnCount * GpuCompileEntrySize;
+    const uint32 updateCount = GpuCompileGetU32(base, updateCountOffset);
+    const usize portsOffset = updateCountOffset + 4 + updateCount * GpuCompileEntrySize;
+    REQUIRE(GpuCompileGetU32(base, portsOffset + 4) == 1);
+    Array<uint8> section = GpuCompileCopy(base);
+    REQUIRE(section[portsOffset + 8] == 2);
+    section[portsOffset + 8] = 3;
+    CHECK(GpuCompileRejects(valid, section, "a GPU kernel port slot is out of range"));
 }
 
 TEST(PlumeCompiler_SystemGpuKernelEmitterPropertiesPort) {
@@ -918,7 +946,16 @@ TEST(PlumeCompiler_SystemGpuKernelFormatRejects) {
     REQUIRE(portsOffset + 8 <= base.Size());
     REQUIRE(GpuCompileGetU32(base, portsOffset) == 0);
     REQUIRE(GpuCompileGetU32(base, portsOffset + 4) == 0);
-    const usize textOffset = portsOffset + 8;
+    // 단계 구역(판 14 — 08.32.9.3절): 단계가 없으면 단계 수 0, 묶음 구간 하나 {1, 빈 글, 0, 0}.
+    const usize stagesOffset = portsOffset + 8;
+    REQUIRE(stagesOffset + GpuCompileNoStagesSize <= base.Size());
+    REQUIRE(GpuCompileGetU32(base, stagesOffset) == 0);
+    REQUIRE(GpuCompileGetU32(base, stagesOffset + 4) == 1);
+    REQUIRE(GpuCompileGetU32(base, stagesOffset + 8) == 1);
+    REQUIRE(GpuCompileGetU32(base, stagesOffset + 12) == 0);
+    REQUIRE(GpuCompileGetU32(base, stagesOffset + 16) == 0);
+    REQUIRE(GpuCompileGetU32(base, stagesOffset + 20) == 0);
+    const usize textOffset = stagesOffset + GpuCompileNoStagesSize;
     REQUIRE(textOffset + 4 <= base.Size());
 
     {

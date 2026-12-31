@@ -3,6 +3,8 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Text/String.h>
+#include <Plume/PlumeCompiledSimStageData.h>
+#include <Plume/PlumeCompiledSimStageLoopData.h>
 #include <Plume/PlumeGpuKernelPort.h>
 #include <Plume/PlumeGpuThreadUniform.h>
 
@@ -16,7 +18,9 @@
 // - usesIds·usesCompaction·usesNoise·usesRandom: 기능 표지다(PU9c가 ID 버퍼·압축 경로를 고른다).
 // - spawnThreadUniforms·updateThreadUniforms: thread가 고르는 uniform slot 표(slot 차례).
 // - portWords·ports: 포트 구역 word 수와 칸(08.28-Pu9g1PortGpuFunctions.ko.md 8.28.2절 — 칸 words의
-//   합이 portWords, 포트가 없으면 0과 빈 표).
+//   합이 portWords, 포트가 없으면 0과 빈 표). 쪽 번호는 생성 0, 갱신 1, 단계 n(1부터)은 1 + n이다.
+// - stages·loops: 켜진 시뮬레이션 단계와 묶음 반복 구간이다(08.32-Pu10aSimulationStages.ko.md
+//   8.32.9절 — 단계가 없으면 stages는 비고 loops는 {1, "", 0, 0} 하나다).
 //
 // 사용 예:
 //   if (emitter.hasGpuKernel) {
@@ -47,6 +51,8 @@ struct ROCKS_PLUME_API PlumeCompiledGpuKernelData {
     Array<PlumeGpuThreadUniform> updateThreadUniforms;
     uint32 portWords = 0;
     Array<PlumeGpuKernelPort> ports;
+    Array<PlumeCompiledSimStageData> stages;
+    Array<PlumeCompiledSimStageLoopData> loops;
 };
 
 } // namespace rocks

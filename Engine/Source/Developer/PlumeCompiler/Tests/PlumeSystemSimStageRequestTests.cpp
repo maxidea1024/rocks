@@ -16,9 +16,8 @@
 // 이름·binding·수 범위·상태 반복 + DirectSet은 오류, DataPort는 IterationPortMissing·
 // IterationPortUnsupported, 101개는 TooManySimulationStages, 맞는 묶음 반복은 지나고
 // 잘못된 묶음 InvalidSimStageLoop, 키는 켜진 단계 값만 본다. 검사 오류는 컴파일 전에 멈춰 그
-// 메시지만 남고, 검사를 지난 GPU 단계는 스크립트를 컴파일한 뒤 단계 결과 정보에서
-// UnsupportedFeature (PU10a2c 전 — role ParticleSimulationStage)를 GpuSimulationNotAvailable 경고와
-// 함께 낸다.
+// 메시지만 남고, 검사를 지난 GPU 단계는 스크립트를 컴파일해 단계 결과 정보까지 가며
+// GpuSimulationNotAvailable 경고만 남기고 성공한다(PU10a2c — 8.32.9절).
 namespace rocks::plume_compiler_test::sim_stage_request_test {
 
 namespace {
@@ -107,11 +106,43 @@ bool SimRequestComposed(const PlumeCompiledSystem& compiled, Guid emitter, usize
            compiled.succeeded == (count == 0);
 }
 
-// 검사를 지나 켜진 단계 count개가 단계 결과 정보까지 간 결과인가(UnsupportedFeature — PU10a2c 전).
-bool SimRequestPassed(const PlumeCompiledSystem& compiled, Guid emitter, usize count,
-                      StringView subject = StringView()) noexcept {
-    return SimRequestComposed(compiled, emitter, count, PlumeCompileMessageCode::UnsupportedFeature,
-                              subject);
+// 검사를 지나 켜진 단계 count개가 단계 결과 정보까지 간 성공 결과인가(경고 하나뿐 — PU10a2c부터
+// 단계 메시지가 없다). 이미터 emitter의 결과 정보 수가 count다.
+bool SimRequestPassed(const PlumeCompiledSystem& compiled, Guid emitter, usize count) noexcept {
+    if (!SimRequestComposed(compiled, emitter, 0, PlumeCompileMessageCode::UnsupportedFeature)) {
+        return false;
+    }
+
+    for (const PlumeCompiledEmitter& slot : compiled.emitters) {
+        if (slot.id == emitter) {
+            return slot.simStageInfos.Size() == count && slot.simStageScripts.Size() == count;
+        }
+    }
+
+    return false;
+}
+
+// 묶음 구간 기대값이다(8.32.9.2절).
+struct SimRequestRange {
+    int32 numLoops;
+    StringView binding;
+    uint32 start;
+    uint32 end;
+};
+
+// 이미터 slot 0의 묶음 구간이 expected와 같은가.
+bool SimRequestRanges(const PlumeCompiledSystem& compiled,
+                      Span<const SimRequestRange> expected) noexcept {
+    const Array<PlumeCompiledSimStageLoop>& loops = compiled.emitters[0].simStageLoops;
+    bool same = loops.Size() == expected.Size();
+    for (usize index = 0; same && index < loops.Size(); ++index) {
+        same = loops[index].numLoops == expected[index].numLoops &&
+               loops[index].numLoopsBinding.View() == expected[index].binding &&
+               loops[index].start == expected[index].start &&
+               loops[index].end == expected[index].end;
+    }
+
+    return same;
 }
 
 void SimRequestSetText(String& text, StringView value) noexcept {
@@ -177,8 +208,8 @@ struct SimRequestScene {
         return key.Value();
     }
 
-    // 묶음 반복 검사를 지나는가(켜진 단계가 모두 단계 결과 정보까지 간다 — 구간 값은 형식에
-    // 실리는 PU10a2c 시스템 시험이 본다).
+    // 묶음 반복 검사를 지나는가(켜진 단계가 모두 단계 결과 정보까지 간다 — 구간 값은
+    // SimRequestRanges가 본다).
     bool LoopsPass(usize count) noexcept {
         const PlumeCompiledSystem compiled = Compile(count);
         usize enabled = 0;
@@ -248,17 +279,20 @@ TEST(PlumeCompiler_SimStageCpuAndValid) {
     SimRequestScene scene(env);
     const Guid emitterId = scene.base.id;
 
-    // GPU 이미터의 맞는 단계는 PU10a2c 전이라 UnsupportedFeature다(subject 단계 이름).
+    // GPU 이미터의 맞는 단계는 성공한다(PU10a2c — 결과 정보 이름은 단계 이름 글).
     {
         const PlumeCompiledSystem compiled = scene.Compile(1);
-        CHECK(SimRequestPassed(compiled, emitterId, 1, "Pressure"));
+        CHECK(SimRequestPassed(compiled, emitterId, 1));
+        CHECK(compiled.emitters[0].simStageInfos[0].name.View() == "Pressure");
+        CHECK(compiled.emitters[0].simStageInfos[0].id == scene.ids[0]);
     }
 
-    // 이름이 빈 단계의 subject는 id 글이다.
+    // 이름이 빈 단계의 결과 정보 이름은 빈 글이다(형식도 빈 글 — id로 가린다).
     {
         scene.stages[0].name = Name();
         const PlumeCompiledSystem compiled = scene.Compile(1);
-        CHECK(SimRequestPassed(compiled, emitterId, 1, SimRequestIdText(scene.ids[0]).View()));
+        CHECK(SimRequestPassed(compiled, emitterId, 1));
+        CHECK(compiled.emitters[0].simStageInfos[0].name.IsEmpty());
         scene.Reset();
     }
 
@@ -446,7 +480,11 @@ TEST(PlumeCompiler_SimStageValues) {
         return matched;
     };
     const auto passes = [&](auto mutate) noexcept {
-        return composed(mutate, PlumeCompileMessageCode::UnsupportedFeature, "Pressure", true);
+        mutate(scene.stages[0]);
+        const PlumeCompiledSystem compiled = scene.Compile(1);
+        const bool matched = SimRequestPassed(compiled, emitterId, 1);
+        scene.Reset();
+        return matched;
     };
 
     // 정의 밖 enum 넷.
@@ -569,14 +607,40 @@ TEST(PlumeCompiler_SimStageLoops) {
     SimRequestScene scene(env);
 
     // 묶음 없음·단계 1–2 묶음(3은 밖, 묶음 수 binding 있음)·꺼진 단계 뒤 단계의 묶음(꺼진 단계는
-    // 번호를 세지 않는다)·묶음 수 0은 지난다.
+    // 번호를 세지 않는다)·묶음 수 0은 지난다. 결과 구간은 단계 0부터 빈틈없이 잇는다(PU10a2c).
     CHECK(scene.LoopsPass(SimRequestStageCount));
+    {
+        const SimRequestRange expected[] = {{1, StringView(), 0, 3}};
+        CHECK(SimRequestRanges(scene.Compile(SimRequestStageCount), expected));
+    }
+
     {
         PlumeSimStageLoop loops[] = {
             SimRequestLoop(env, "Pressure", "Divergence", SimRequestLoops)};
         loops[0].numLoopsBinding = env.Intern("User.Loops");
         scene.loops = loops;
         CHECK(scene.LoopsPass(SimRequestStageCount));
+        const SimRequestRange expected[] = {
+            {1, StringView(), 0, 0}, {SimRequestLoops, "User.Loops", 1, 2}, {1, StringView(), 3, 3}};
+        CHECK(SimRequestRanges(scene.Compile(SimRequestStageCount), expected));
+    }
+
+    // 묶음 수 binding의 Emitter.는 이미터 고유 이름으로 푼다.
+    {
+        PlumeSimStageLoop loops[] = {SimRequestLoop(env, "Divergence", "Advect", 2)};
+        loops[0].numLoopsBinding = env.Intern("Emitter.Loops");
+        scene.loops = loops;
+        const SimRequestRange expected[] = {{1, StringView(), 0, 1}, {2, "A.Loops", 2, 3}};
+        CHECK(SimRequestRanges(scene.Compile(SimRequestStageCount), expected));
+    }
+
+    // 값이 같은 이웃 구간(수 1·binding 없는 묶음 + 묶음 밖)도 합치지 않는다.
+    {
+        const PlumeSimStageLoop loops[] = {SimRequestLoop(env, "Pressure", "Pressure", 1)};
+        scene.loops = loops;
+        const SimRequestRange expected[] = {
+            {1, StringView(), 0, 0}, {1, StringView(), 1, 1}, {1, StringView(), 2, 3}};
+        CHECK(SimRequestRanges(scene.Compile(SimRequestStageCount), expected));
     }
 
     {
@@ -584,7 +648,16 @@ TEST(PlumeCompiler_SimStageLoops) {
         scene.loops = loops;
         scene.stages[1].enabled = false;
         CHECK(scene.LoopsPass(SimRequestStageCount));
+        const SimRequestRange expected[] = {{1, StringView(), 0, 1}, {0, StringView(), 2, 2}};
+        CHECK(SimRequestRanges(scene.Compile(SimRequestStageCount), expected));
         scene.Reset();
+    }
+
+    // 단계가 없는 GPU 이미터도 구간 하나를 가진다.
+    {
+        scene.loops = Span<const PlumeSimStageLoop>();
+        const SimRequestRange expected[] = {{1, StringView(), 0, 0}};
+        CHECK(SimRequestRanges(scene.Compile(0), expected));
     }
 
     // 꺼진 묶음·이름이 빈 묶음은 건너뛴다(잘못된 이름이어도).
@@ -613,6 +686,12 @@ TEST(PlumeCompiler_SimStageLoops) {
     CHECK(loopError(SimRequestLoop(env, "Pressure", "Advect", -1), "Pressure", "loop count"));
     CHECK(loopError(SimRequestLoop(env, "Pressure", "Advect", SimRequestMaxCount + 1), "Pressure",
                     "loop count"));
+    // 묶음 수 binding은 입자 속성이 아니다(PU10a2c — 8.32.9.2절).
+    {
+        PlumeSimStageLoop bad = SimRequestLoop(env, "Divergence", "Advect", 1);
+        bad.numLoopsBinding = env.Intern("Particles.Loops");
+        CHECK(loopError(bad, "Divergence", "binding"));
+    }
     // 묶음 수 32767은 받는다.
     {
         const PlumeSimStageLoop loops[] = {

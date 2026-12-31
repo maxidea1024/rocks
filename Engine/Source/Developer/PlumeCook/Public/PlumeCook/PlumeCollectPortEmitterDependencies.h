@@ -13,8 +13,9 @@ class ObjectRegistry;
 // compiled(형식 읽기 결과)의 이미터마다 포트 이미터 의존을 모은다(Docs/Design/Plume/09-DataPorts/
 // 09.10-Pu8dPortRuntime.ko.md 9.10.8절, UE ComputeEmittersExecutionOrder의 GetEmitterDependencies).
 // 쿠킹 처리기와 에디터 실행(PU8d·PU16)이 함께 쓰고, 결과를 이미터 판 의존에 더해 다시 컴파일한다.
-// - 범위: 활성 이미터 slot의 입자 생성·입자 갱신 스크립트 원소가 쓰는 근원이다(이미터 생성·갱신은
-//   시스템 스크립트이고 이벤트 처리기와 함께 보지 않는다 — UE 그대로).
+// - 범위: 활성 이미터 slot의 입자 생성·입자 갱신·시뮬레이션 단계 스크립트 원소가 쓰는 근원이다
+//   (이미터 생성·갱신은 시스템 스크립트이고 이벤트 처리기와 함께 보지 않는다 — UE 그대로, 단계는
+//   UE가 GPU 합본 계산 스크립트에서 찾는 것과 같다).
 // - Object 근원: origin 원소의 그래프 주인(owners — 사본이 아니라 원본)의 portDefaults에서 그
 // 노드의
 //   첫 원소 객체에 PlumeDataPort::EmitterDependencies를 묻는다(원소·객체가 없으면 의존 없음).
@@ -25,7 +26,7 @@ class ObjectRegistry;
 // - 이름은 compiled.emitters의 slot 이름(ASCII 대소문자 무시)으로 id가 된다. 자기 이름은 빼고, 없는
 //   이름은 out.missing에 남긴다(부르는 쪽이 알린다).
 // - 속성 읽기(out.attributeReads — 09.16-Pu8f5ParticleRead.ko.md 9.16.6절): 모든 스크립트(시스템
-//   생성·갱신, 활성 이미터의 입자 생성·갱신·이벤트 처리기)의 포트 원소 근원에 같은 길로
+//   생성·갱신, 활성 이미터의 입자 생성·갱신·이벤트 처리기·단계)의 포트 원소 근원에 같은 길로
 //   PlumeDataPort::ReadsEmitterAttributes를 묻는다. owner는 원소를 쓰는 이미터(이미터 스크립트면 그
 //   이미터, 시스템 스크립트면 원소 sourceEmitter — 비면 없음)를, 이름은 slot 이름으로 찾은 이미터를
 //   표시한다. 찾지 못한 이름은 건너뛴다(실행이 경고한다).

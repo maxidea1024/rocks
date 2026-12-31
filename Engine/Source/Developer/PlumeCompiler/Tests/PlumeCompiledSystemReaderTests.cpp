@@ -102,6 +102,7 @@ enum class ReaderFault : uint32 {
     StatsBytecodeSize,
     MissingSystemScripts,
     MissingEmitterScripts,
+    DisabledStageScripts,
     MissingParticleLayouts,
     MissingSystemLayout,
     MissingParameterLayouts,
@@ -312,6 +313,9 @@ Array<uint8> ReaderBuild(ReaderFault fault) noexcept {
     emitters.Role(is(F::EmitterRoleOrder) ? PlumeScriptRole::ParticleSpawn
                                           : PlumeScriptRole::ParticleUpdate);
     emitters.Code(ReaderCodeBytes);
+    // 단계 스크립트 수(형식 14 — 08.32.9.1절, 단계는 GPU 시스템 시험이 본다).
+    emitters.U32(0);
+
     emitters.I32(is(F::EmitterStateRange)   ? 5
                  : is(F::EmitterStateType)  ? 1
                  : is(F::EmitterStateBound) ? 0
@@ -333,6 +337,7 @@ Array<uint8> ReaderBuild(ReaderFault fault) noexcept {
     emitters.Text(is(F::EmitterNameTwice) ? "a" : "B");
     emitters.U32(is(F::DisabledPersistentIds) ? ReaderPersistentIdsFlag : 0);
     emitters.U32(0);
+    emitters.U32(is(F::DisabledStageScripts) ? 1 : 0);
     emitters.I32(is(F::DisabledExecutionState) ? 0 : ReaderNone);
     emitters.U32(is(F::DisabledSpawnInfo) ? 1 : 0);
     if (is(F::DisabledSpawnInfo)) {
@@ -845,6 +850,9 @@ TEST(PlumeCompiler_CompiledReaderMoreChecks) {
     // 가리킴, 즉시 상수의 모르는 타입, 첫 마디 대소문자 다름(user.).
     using F = ReaderFault;
     CHECK(ReaderRejects(F::EmitterUnknownRole, "EmitterScripts", "a script role is unknown"));
+    // 단계 스크립트(형식 14): 비활성 이미터는 0개다.
+    CHECK(ReaderRejects(F::DisabledStageScripts, "EmitterScripts",
+                        "a disabled emitter has simulation stage scripts"));
     CHECK(ReaderRejects(F::NameIndexNegative, "ParameterLayouts",
                         "a source index is out of range (name table)"));
     CHECK(ReaderRejects(F::UserToEngine, "ParameterLayouts",

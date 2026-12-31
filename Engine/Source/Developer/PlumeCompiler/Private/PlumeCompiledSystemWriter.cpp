@@ -303,6 +303,21 @@ Result<void> CompiledWriteEmitters(const PlumeCompiledSystem& compiled,
             }
         }
 
+        // 단계 스크립트는 처리기 뒤에 따로 센다(08.32.9.1절 — 비활성 이미터는 0). 단계는 GPU
+        // kernel의 단계 구역과 짝이라 kernel 없는 단계 스크립트는 쓰지 않는다.
+        if (!emitter.simStageScripts.IsEmpty() && (!emitter.enabled || !emitter.hasGpuKernel)) {
+            return CompiledWriteInvalid("simulation stage scripts belong to an emitter without a "
+                                        "GPU kernel");
+        }
+
+        scripts.WriteU32LE(emitter.enabled ? static_cast<uint32>(emitter.simStageScripts.Size())
+                                           : 0u);
+        if (emitter.enabled) {
+            for (const PlumeCompiledScript& stage : emitter.simStageScripts) {
+                CompiledWriteScript(scripts, PlumeScriptRole::ParticleSimulationStage, stage);
+            }
+        }
+
         scripts.WriteU32LE(static_cast<uint32>(emitter.executionState));
         scripts.WriteU32LE(static_cast<uint32>(emitter.spawnInfos.Size()));
         for (const int32 variable : emitter.spawnInfos) {
@@ -323,7 +338,8 @@ Result<void> CompiledWriteEmitters(const PlumeCompiledSystem& compiled,
     return layouts.Status();
 }
 
-// 형식 스크립트 차례다(시스템 생성·갱신, 활성 이미터 slot 차례로 입자 생성·갱신·처리기).
+// 형식 스크립트 차례다(시스템 생성·갱신, 활성 이미터 slot 차례로 입자 생성·갱신·처리기·단계 —
+// 08.32.9.1절).
 Result<void> CompiledWriteScriptList(const PlumeCompiledSystem& compiled,
                                      Array<const PlumeCompiledScript*>& scripts) noexcept {
     if (!scripts.TryPushBack(&compiled.systemSpawn) ||
@@ -344,6 +360,12 @@ Result<void> CompiledWriteScriptList(const PlumeCompiledSystem& compiled,
         // 처리기 스크립트는 이미터 입자 생성·갱신 뒤다(08.21.4절).
         for (const PlumeCompiledScript& handler : emitter.eventHandlerScripts) {
             if (!scripts.TryPushBack(&handler)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
+        for (const PlumeCompiledScript& stage : emitter.simStageScripts) {
+            if (!scripts.TryPushBack(&stage)) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
         }
@@ -442,12 +464,13 @@ Result<void> CompiledWriteStaticVariables(const PlumeCompiledSystem& compiled,
 }
 
 // 형식 스크립트 수다(ParameterLayouts 차례 — 시스템 생성·갱신, 활성 이미터의 입자 생성·갱신·
-// 처리기).
+// 처리기·단계).
 usize CompiledWriteScriptCount(const PlumeCompiledSystem& compiled) noexcept {
     usize count = CompiledWriteSystemScripts;
     for (const PlumeCompiledEmitter& emitter : compiled.emitters) {
         if (emitter.enabled) {
-            count += CompiledWriteEmitterScripts + emitter.eventHandlerScripts.Size();
+            count += CompiledWriteEmitterScripts + emitter.eventHandlerScripts.Size() +
+                     emitter.simStageScripts.Size();
         }
     }
 
@@ -585,6 +608,96 @@ void CompiledWriteGpuThreads(ByteWriter& writer,
     }
 }
 
+// 켜진 단계 수 상한이다(UE SimulationStageBodyMax — 08.32.9.4절).
+constexpr usize CompiledWriteMaxStages = 100;
+// 단계 표지 bit다(08.32.9.3절).
+constexpr uint8 CompiledWriteStageWritesParticles = 1u << 0;
+constexpr uint8 CompiledWriteStagePartial = 1u << 1;
+constexpr uint8 CompiledWriteStageWritesAlive = 1u << 2;
+constexpr uint8 CompiledWriteStageState = 1u << 3;
+
+// kernel의 단계 구역과 묶음 구역이다(08.32.9.3절 — 포트 구역 뒤, 원문 앞).
+Result<void> CompiledWriteGpuStages(ByteWriter& writer,
+                                    const PlumeCompiledEmitter& emitter) noexcept {
+    const usize count = emitter.simStageScripts.Size();
+    if (emitter.simStageInfos.Size() != count || emitter.gpuStageThreads.Size() != count ||
+        emitter.gpuKernel.stageUniformSlots.Size() != count) {
+        return CompiledWriteInvalid("simulation stage results do not match the stage scripts");
+    }
+
+    if (emitter.simStageLoops.IsEmpty()) {
+        return CompiledWriteInvalid("a GPU kernel has no simulation stage loop ranges");
+    }
+
+    // 읽기가 거절할 꼴(단계 수 상한·uniform slot 수 — 08.32.9.4절)은 쓰지 않는다.
+    if (count > CompiledWriteMaxStages) {
+        return CompiledWriteInvalid("a GPU kernel has too many simulation stages");
+    }
+
+    for (usize index = 0; index < count; ++index) {
+        if (emitter.gpuKernel.stageUniformSlots[index] !=
+            emitter.simStageScripts[index].vm.uniformCount) {
+            return CompiledWriteInvalid(
+                "simulation stage uniform slots do not match the stage script");
+        }
+    }
+
+    writer.WriteU32LE(static_cast<uint32>(count));
+    for (usize index = 0; index < count; ++index) {
+        const PlumeCompiledSimStageInfo& info = emitter.simStageInfos[index];
+        const uint8 flags = (info.writesParticles ? CompiledWriteStageWritesParticles : 0) |
+                            (info.partialParticleUpdate ? CompiledWriteStagePartial : 0) |
+                            (info.writesAlive ? CompiledWriteStageWritesAlive : 0) |
+                            (info.stateIteration ? CompiledWriteStageState : 0);
+        writer.WriteU64LE(info.id.high);
+        writer.WriteU64LE(info.id.low);
+        CompiledWriteText(writer, info.name.View());
+        writer.WriteU8(static_cast<uint8>(info.source));
+        writer.WriteU8(static_cast<uint8>(info.executeBehavior));
+        writer.WriteU8(static_cast<uint8>(info.dispatchType));
+        writer.WriteU8(static_cast<uint8>(info.elementType));
+        writer.WriteU8(flags);
+        writer.WriteU8(0);
+        writer.WriteU16LE(0);
+        writer.WriteU32LE(info.threadX);
+        writer.WriteU32LE(info.threadY);
+        writer.WriteU32LE(info.threadZ);
+        CompiledWriteText(writer, info.enabledBinding.View());
+        writer.WriteU32LE(static_cast<uint32>(info.numIterations));
+        CompiledWriteText(writer, info.numIterationsBinding.View());
+        writer.WriteU32LE(static_cast<uint32>(info.elementCountX));
+        CompiledWriteText(writer, info.elementCountBindingX.View());
+        writer.WriteU32LE(static_cast<uint32>(info.elementCountY));
+        CompiledWriteText(writer, info.elementCountBindingY.View());
+        writer.WriteU32LE(static_cast<uint32>(info.elementCountZ));
+        CompiledWriteText(writer, info.elementCountBindingZ.View());
+        CompiledWriteText(writer, info.iterationPort.View());
+        writer.WriteU32LE(static_cast<uint32>(info.stateComponent));
+        writer.WriteU32LE(static_cast<uint32>(info.stateMin));
+        writer.WriteU32LE(static_cast<uint32>(info.stateMax));
+        writer.WriteU32LE(emitter.gpuKernel.stageUniformSlots[index]);
+        CompiledWriteGpuThreads(writer, emitter.gpuStageThreads[index].View());
+        writer.WriteU32LE(static_cast<uint32>(info.setAttributes.Size()));
+        for (const uint16 variable : info.setAttributes) {
+            writer.WriteU16LE(variable);
+        }
+
+        if (info.setAttributes.Size() % 2 != 0) {
+            writer.WriteU16LE(0);
+        }
+    }
+
+    writer.WriteU32LE(static_cast<uint32>(emitter.simStageLoops.Size()));
+    for (const PlumeCompiledSimStageLoop& loop : emitter.simStageLoops) {
+        writer.WriteU32LE(static_cast<uint32>(loop.numLoops));
+        CompiledWriteText(writer, loop.numLoopsBinding.View());
+        writer.WriteU32LE(loop.start);
+        writer.WriteU32LE(loop.end);
+    }
+
+    return Result<void>::Success();
+}
+
 // GPU kernel 구역이다(Docs/Design/Plume/08-Simulation/08.27-Pu9b1GpuCompileFormat.ko.md 8.27.3절 —
 // 이미터 차례, kernel이 하나도 없으면 쓰지 않는다).
 Result<void> CompiledWriteGpuKernels(const PlumeCompiledSystem& compiled,
@@ -630,6 +743,10 @@ Result<void> CompiledWriteGpuKernels(const PlumeCompiledSystem& compiled,
             writer.WriteU16LE(port.base);
             writer.WriteU16LE(port.words);
             writer.WriteU16LE(0);
+        }
+
+        if (auto stages = CompiledWriteGpuStages(writer, emitter); !stages) {
+            return stages;
         }
 
         CompiledWriteText(writer, emitter.gpuKernel.source.View());
