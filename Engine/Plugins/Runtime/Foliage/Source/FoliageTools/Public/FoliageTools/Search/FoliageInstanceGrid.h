@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
@@ -77,7 +78,7 @@ public:
     }
 
 private:
-    static constexpr uint32 NoEntry = 0xffffffffu;
+    static constexpr uint32 NoEntry = NumericLimits<uint32>::Max();
 
     struct Entry {
         Vector3<float> position{};
