@@ -2206,7 +2206,7 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
         Log::Warning(LogEditorFramework,
                      "--warp was given but the {Backend} device does not support it; the graphics "
                      "card is used",
-                     graphics::BackendName(args.graphicsBackend));
+                     StringView(graphics::BackendName(args.graphicsBackend)));
     }
 
     if (args.gpuValidation && !deviceInfo.gpuValidationEnabled) {
