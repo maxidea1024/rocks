@@ -74,13 +74,43 @@ constexpr StringView StrataRuntimeModules[] = {
 constexpr usize StrataNamedModuleCount = 1 + Span<const StringView>(StrataRuntimeModules).Size() +
                                          Span<const StringView>(StrataFeatureModules).Size();
 
-// 켠 플러그인과 연 프로젝트의 PostEngineInit 모듈이다(Docs/Design/BuildTargets 3.13절). 이름으로
-// 싣는 엔진 모듈은 요청 시 적재 행이라 여기에 들지 않는다. 할당에 실패하면 거짓이다.
+// 에디터가 이름으로 싣는 모듈인가.
+bool IsNamedModule(StringView module) noexcept {
+    if (module == EditorShell::ModuleName) {
+        return true;
+    }
+
+    for (const StringView runtime : StrataRuntimeModules) {
+        if (module == runtime) {
+            return true;
+        }
+    }
+
+    for (const StringView feature : StrataFeatureModules) {
+        if (module == feature) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 켠 플러그인과 연 프로젝트의 PostEngineInit 모듈을 plugins에 모은다(Docs/Design/BuildTargets
+// 3.13절). 이름으로 싣는 엔진 모듈도 같은 단계의 행일 수 있으므로(셸, 플러그인이 기대는 기능 모듈)
+// 뺀다. 시작 화면이 같은 모듈을 두 번 세지 않는다. 할당에 실패하면 거짓이다.
 bool FindPluginModules(const ModuleLoader& modules, Array<StringView>& plugins) noexcept {
-    if (auto found = modules.AppendPhaseModules(LoadingPhase::PostEngineInit, plugins); !found) {
+    auto listed = modules.AppendPhaseModules(LoadingPhase::PostEngineInit, plugins);
+    if (!listed) {
         Log::Error(LogRocksStrata, "The plugin modules could not be listed ({Error})",
-                   StringView(ErrorCodeName(found.Error())));
+                   StringView(ErrorCodeName(listed.Error())));
         return false;
+    }
+
+    for (usize index = plugins.Size(); index > 0; --index) {
+        if (IsNamedModule(plugins[index - 1])) {
+            // index는 늘 범위 안이라 실패하지 않는다.
+            (void)plugins.TryRemoveAt(index - 1);
+        }
     }
 
     return true;
