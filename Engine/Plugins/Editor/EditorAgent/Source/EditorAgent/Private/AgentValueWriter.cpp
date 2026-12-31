@@ -21,14 +21,14 @@ namespace {
 constexpr usize RotationAngles = 3;
 constexpr usize RotationMembers = 4;
 
-// 단일 값이 아니라 필드를 통째로 바꿔야 하는 종류인지다.
+// 단일 값이 아니라 필드를 통째로 바꿔야 하는 종류인지다. Optional은 아니다 — 담긴 값의 종류대로
+// 쓰고, 적지 않은 멤버는 그대로 둔다.
 bool IsWholeValue(ValueKind kind) noexcept {
     switch (kind) {
     case ValueKind::Array:
     case ValueKind::StaticArray:
     case ValueKind::Map:
     case ValueKind::Set:
-    case ValueKind::Optional:
         return true;
     default:
         return false;
@@ -99,11 +99,24 @@ bool AgentValueWriter::WriteAt(const Target& target, JsonValue value,
         return false;
     }
 
-    // 필드 전체면 필드의 종류를 본다. SlotValueType은 목록 필드에서도 원소의 형식을 준다.
+    // SlotValueType은 목록 필드에서도 원소의 형식을 주므로, 목록 전체인지는 필드의 종류로 본다.
     const reflection_text::TextSlot& slot = path.slot;
-    const ValueKind kind = slot.field && slot.part == reflection_text::TextSlotPart::Field
-                               ? slot.field->value.kind
-                               : reflection_text::SlotValueType(slot).type.kind;
+    const ValueKind fieldKind = slot.field && slot.part == reflection_text::TextSlotPart::Field
+                                    ? slot.field->value.kind
+                                    : ValueKind::Opaque;
+    const ValueKind kind =
+        IsWholeValue(fieldKind) ? fieldKind : reflection_text::SlotValueType(slot).type.kind;
+    if (fieldKind == ValueKind::Optional) {
+        if (value.IsNull()) {
+            return SetOptional(target, path, false, why);
+        }
+
+        // 꺼진 struct는 켠 뒤에 멤버를 쓴다. 켜진 것을 다시 켜면 기본값으로 덮는다.
+        if (kind == ValueKind::Struct && !TurnOnOptional(target, path, why)) {
+            return false;
+        }
+    }
+
     if (kind == ValueKind::Struct) {
         if (value.IsObject()) {
             StringBuilder<256> member(allocator_);
@@ -143,6 +156,26 @@ bool AgentValueWriter::WriteAt(const Target& target, JsonValue value,
                             : value.IsNull() ? StringView("None")
                                              : value.RawNumber();
     return WriteScalar(target, path, text, why);
+}
+
+bool AgentValueWriter::SetOptional(const Target& target, const TextPath& path, bool set,
+                                   StringBuilderBase& why) noexcept {
+    return Check(target,
+                 commands_.SetOptional(header_, Span<const ObjectHandle>(&target.object, 1),
+                                       path.path.View(), set),
+                 why);
+}
+
+bool AgentValueWriter::TurnOnOptional(const Target& target, const TextPath& path,
+                                      StringBuilderBase& why) noexcept {
+    const auto set =
+        PathIsOptionalSet(world_.Objects(), world_.Access(), target.object, path.path.View());
+    if (!set) {
+        static_cast<void>(why.TryAppendFormat("{}: {}", target.path, ErrorCodeName(set.Error())));
+        return false;
+    }
+
+    return set.Value() || SetOptional(target, path, true, why);
 }
 
 bool AgentValueWriter::WriteMembers(const Target& target, StructView view, JsonValue list,
