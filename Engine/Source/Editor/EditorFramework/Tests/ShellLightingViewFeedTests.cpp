@@ -401,6 +401,25 @@ TEST(ShellLightingViewFeed_ReassignsAfterUndoAndReopen) {
     CHECK(test.MissingCount() == 0);
 }
 
+// 닫은 레벨의 계산은 다시 연 레벨에 남지 않는다. 똑같이 놓으면 문서의 판, 광원의 판, Level 수가
+// 앞과 모두 같으므로, 앞의 입력을 잊지 않으면 다시 계산하지 않는다.
+TEST(ShellLightingViewFeed_ForgetsTheClosedLevel) {
+    FeedScene test("shell-view-feed-forget", "shell-view-feed-forget-engine");
+    REQUIRE(test.ready);
+    REQUIRE(test.AddFive());
+    REQUIRE(test.OnlyMissing() != FeedLightCount);
+    const uint64 document = test.scene.levels->Document()->Revision();
+    const uint64 lights = test.scene.levels->GetWorld()->LightRevision();
+
+    REQUIRE(test.scene.levels->Close(true));
+    REQUIRE(test.Settle());
+    REQUIRE(test.scene.levels->Open(FixedId(LightingLevelId)));
+    REQUIRE(test.AddFive());
+    REQUIRE(test.scene.levels->Document()->Revision() == document);
+    REQUIRE(test.scene.levels->GetWorld()->LightRevision() == lights);
+    CHECK(test.OnlyMissing() != FeedLightCount);
+}
+
 // texel 상태는 모드를 쓰는 동안만 넘긴다. 파일이 없으면 다음 프레임 갱신에서 알린다.
 TEST(ShellLightingViewFeed_SendsTexelMarks) {
     FeedScene test("shell-view-feed-texels", "shell-view-feed-texels-engine");

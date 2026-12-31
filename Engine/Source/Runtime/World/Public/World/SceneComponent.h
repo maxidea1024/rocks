@@ -602,7 +602,7 @@ public:
 
     // 지금 상태 때문에 EditorSprite 대신 보일 아이콘이다. null이면 바꾸지 않는다(기본). 값은 언제든
     // 바뀔 수 있고, 바뀌면 RenderVisualizerScene::NotifyVisualizersChanged를 부른다. 아이콘이 없는
-    // 컴포넌트에 아이콘을 만들지는 못한다(EditorSprite가 null이면 답하지 않는다).
+    // 컴포넌트에 아이콘을 만들지는 못한다(EditorSprite가 null이면 묻지 않는다).
     virtual AssetId EditorSpriteOverride() const noexcept {
         return AssetId{};
     }

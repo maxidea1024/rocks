@@ -26,6 +26,7 @@
 #include <StaticLightingWorld/LevelLightingRegistry.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
 #include <World/Actor.generated.h>
+#include <World/Editor/EditorSpriteIds.h>
 #include <World/LightBake/LightBakeImportanceVolume.generated.h>
 #include <World/LightBake/LightBakeImportanceVolume.h>
 #include <World/Lights/LightComponent.generated.h>
@@ -40,6 +41,7 @@
 #include <WorldIntegration/Actors/StaticMeshActor.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
+#include <WorldIntegration/Rendering/RenderSceneConnection.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 namespace rocks::editor {
@@ -69,8 +71,10 @@ constexpr StringView UnbuiltCaptureFileName = "LightingUnbuilt.ppm";
 // 띠지 않는지 보도록 파란색으로 놓는다(RocksStrata 45.9절).
 constexpr usize OverlappingLights = 5;
 constexpr usize LightsWithoutChannel = 1;
-constexpr double OverlappingLightSpacing = 100.0;
-constexpr double OverlappingLightHeight = 300.0;
+// 아이콘을 알아볼 만큼 처음 카메라 가까이에 놓는다.
+constexpr double OverlappingLightSpacing = 60.0;
+constexpr double OverlappingLightDepth = 600.0;
+constexpr double OverlappingLightHeight = 400.0;
 constexpr Color OverlappingLightColor{0, 0, 255, 255};
 constexpr StringView NoShadowChannelCaptureFileName = "LightNoShadowChannel.ppm";
 // 끝나지 않을 때의 실패 판정만이다. 판정은 상태로 한다.
@@ -146,7 +150,8 @@ bool PlaceOverlappingLights(World& world) noexcept {
     for (usize index = 0; index < OverlappingLights; ++index) {
         const double column =
             static_cast<double>(index) - static_cast<double>(OverlappingLights - 1) * 0.5;
-        const Vec3d location{column * OverlappingLightSpacing, 0.0, OverlappingLightHeight};
+        const Vec3d location{column * OverlappingLightSpacing, OverlappingLightDepth,
+                             OverlappingLightHeight};
         auto light = world.SpawnActor<PointLight>(
             SpawnParams::At(Transform(Quatd(), location, Vec3d::One()), level));
         if (!light) {
@@ -165,7 +170,7 @@ bool PlaceOverlappingLights(World& world) noexcept {
         }
     }
 
-    return world.Settle();
+    return world.Settle().IsOk();
 }
 
 // 그림자 채널이 없다고 표시한 광원의 수다.
@@ -370,6 +375,12 @@ bool RunLightingSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ShellAs
                                                         !scene->IsWaitingForVisualizerTextures();
                                              }),
                "one overlapping light is marked as having no shadow channel");
+        TextureRenderInfo picture;
+        expect(
+            scene != nullptr && scene->Connection() != nullptr &&
+                scene->Connection()->FindTexture(editor_sprites::LightNoShadowChannel, picture) &&
+                picture.state == TextureRenderState::Ready,
+            "the icon of a light without a shadow channel is loaded");
         ui::UiWindow* primary = windows.Primary();
         ShellImage image(allocator);
         expect(primary != nullptr && CaptureShellWindow(windows, *primary, image) &&

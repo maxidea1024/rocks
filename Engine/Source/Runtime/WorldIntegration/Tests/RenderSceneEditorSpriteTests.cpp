@@ -378,6 +378,26 @@ TEST(EditorSprite_RenderSceneReplacesPicture) {
     REQUIRE(sprites.scene->AttachConnection(nullptr));
 }
 
+// 처음 읽는 그림이 실패해도 기다림이 끝나고 한 번 알린다. 그릴 것은 없다.
+TEST(EditorSprite_RenderSceneFirstPictureFails) {
+    EditorSpriteRig sprites;
+    REQUIRE(sprites.Begin() && sprites.Attach());
+    REQUIRE(sprites.rig.secondWorld->SpawnActor<PointLight>());
+    uint32 count = 0;
+    render::RenderSimpleSprite sprite;
+    REQUIRE(sprites.Frame(count, sprite));
+    (void)sprites.scene->TakeVisualizersChanged();
+    CHECK(count == 0 && sprites.scene->IsWaitingForVisualizerTextures());
+
+    sprites.icon->textureState = TextureRenderState::Failed;
+    CHECK(sprites.scene->TakeVisualizersChanged());
+    CHECK(!sprites.scene->TakeVisualizersChanged());
+    CHECK(!sprites.scene->IsWaitingForVisualizerTextures());
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(count == 0 && !sprites.scene->TakeVisualizersChanged());
+    REQUIRE(sprites.scene->AttachConnection(nullptr));
+}
+
 // 연결보다 먼저 놓인 라이트도 연결한 뒤 첫 Tick에 아이콘이 생긴다.
 TEST(EditorSprite_RenderSceneLateConnection) {
     EditorSpriteRig sprites;
