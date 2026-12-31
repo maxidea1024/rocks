@@ -186,16 +186,19 @@ Result<void> EditorPackageSet::PendingSaves(AssetId id, Array<AssetId>& out,
     return step;
 }
 
-Result<void> EditorPackageSet::CheckWritable(AssetId id, AssetDiagnostic* failure) const noexcept {
-    return CheckPackageFile(id, true, failure);
+Result<void>
+EditorPackageSet::CheckWritable(AssetId id, AssetDiagnostic* failure,
+                                Span<const EditorApprovedDrop> approved) const noexcept {
+    return CheckPackageFile(id, true, approved, failure);
 }
 
 Result<void> EditorPackageSet::CheckReplaceable(AssetId id,
                                                 AssetDiagnostic* failure) const noexcept {
-    return CheckPackageFile(id, false, failure);
+    return CheckPackageFile(id, false, {}, failure);
 }
 
 Result<void> EditorPackageSet::CheckPackageFile(AssetId id, bool writesReferences,
+                                                Span<const EditorApprovedDrop> approved,
                                                 AssetDiagnostic* failure) const noexcept {
     const auto fail = [failure, id](AssetDiagnosticCode code, ErrorCode error,
                                     AssetId related = {}) noexcept {
@@ -217,7 +220,8 @@ Result<void> EditorPackageSet::CheckPackageFile(AssetId id, bool writesReference
         return fail(AssetDiagnosticCode::None, ErrorCode::PermissionDenied);
     }
 
-    const PackageUnresolvedImport* lost = writesReferences ? FirstUnresolved(*info) : nullptr;
+    const PackageUnresolvedImport* lost =
+        writesReferences ? FirstUnresolved(*info, approved) : nullptr;
     if (lost != nullptr) {
         return fail(AssetDiagnosticCode::MissingDependency, ErrorCode::InvalidArgument,
                     lost->target);

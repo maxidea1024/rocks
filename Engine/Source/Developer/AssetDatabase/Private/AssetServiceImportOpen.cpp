@@ -204,7 +204,7 @@ Result<void> AssetService::AddOpenOutput(ImportRun& run, StringView key, AssetId
     }
 
     // 이미 있는 출력은 임포터를 부르기 전에 모두 본다(하나라도 저장할 수 없으면 쓰지 않는다).
-    if (auto writable = set_.CheckWritable(id, failure); !writable) {
+    if (auto writable = set_.CheckWritable(id, failure, run.lostOutputs.View()); !writable) {
         return writable;
     }
 

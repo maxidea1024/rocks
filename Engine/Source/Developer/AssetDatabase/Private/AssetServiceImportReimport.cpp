@@ -135,6 +135,47 @@ Result<void> AssetService::MakeFirstRecord(ImportRun& run, TypeId type,
                 : FailImport<void>(failure, AssetDiagnosticCode::None, step.Error(), run.mainId);
 }
 
+Result<void> AssetService::CheckRecordedReferences(ImportRun& run,
+                                                   AssetDiagnostic* failure) noexcept {
+    const Span<const ImportOutput> outputs = run.recorded.outputs.View();
+    for (const ImportOutput& target : outputs) {
+        if (set_.Find(target.asset) != nullptr) {
+            continue;
+        }
+
+        if (auto found = index_.FindById(target.asset);
+            found || found.Error() != ErrorCode::NotFound) {
+            continue;
+        }
+
+        for (const ImportOutput& holder : outputs) {
+            if (auto added = run.lostOutputs.TryPushBack({holder.asset, target.asset}); !added) {
+                return FailImport<void>(failure, AssetDiagnosticCode::None, added.Error(),
+                                        run.mainId);
+            }
+        }
+    }
+
+    if (run.gate != nullptr) {
+        run.gate->ApproveDrops(run.lostOutputs.View());
+    }
+
+    // 그 밖의 미해결 import가 있으면 저장할 수 없다(asset-set과 같다 — 복제·ID 수정과 같은 규칙).
+    const PackageUnresolvedImport* lost =
+        set_.FirstUnresolved(*set_.Find(run.mainId), run.lostOutputs.View());
+    if (lost == nullptr) {
+        return Result<void>::Success();
+    }
+
+    auto refused = FailImport<void>(failure, AssetDiagnosticCode::MissingDependency,
+                                    ErrorCode::InvalidArgument, run.mainId);
+    if (failure != nullptr) {
+        failure->related = lost->target;
+    }
+
+    return refused;
+}
+
 Result<void> AssetService::PrepareReimport(ImportRun& run, Span<const AssetId> before, bool open,
                                            Array<EditorWarning>* warnings,
                                            AssetDiagnostic* failure) noexcept {
@@ -209,19 +250,6 @@ Result<void> AssetService::PrepareReimport(ImportRun& run, Span<const AssetId> b
     }
 
     const EditorPackageInfo* mainInfo = set_.Find(mainId);
-    // 미해결 import가 있으면 저장할 수 없다(asset-set과 같다 — 복제·ID 수정과 같은 규칙).
-    if (const PackageUnresolvedImport* lost = set_.FirstUnresolved(*mainInfo); lost != nullptr) {
-        if (failure != nullptr) {
-            *failure = AssetDiagnostic{};
-            failure->code = AssetDiagnosticCode::MissingDependency;
-            failure->error = ErrorCode::InvalidArgument;
-            failure->asset = mainId;
-            failure->related = lost->target;
-        }
-
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
     // 기록 없는 에셋의 첫 임포트다(7.1절 32). 닫힌 채면 색인이 임포터를 골랐다.
     const bool unrecorded = mainInfo->importRecord.IsEmpty();
     if (open && unrecorded) {
@@ -289,6 +317,10 @@ Result<void> AssetService::PrepareReimport(ImportRun& run, Span<const AssetId> b
             return FailImport<void>(failure, AssetDiagnosticCode::ExternalModification,
                                     ErrorCode::StaleHandle, mainId);
         }
+    }
+
+    if (auto resolved = CheckRecordedReferences(run, failure); !resolved) {
+        return resolved;
     }
 
     // 원본(7.1절 18·19 A2f3b): 기록 역할은 임포터 역할 규칙에 맞아야 한다(임포터 버전이 역할을

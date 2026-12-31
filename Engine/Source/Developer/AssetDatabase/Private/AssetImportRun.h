@@ -38,8 +38,9 @@ struct AssetService::ImportRun {
         : roots(allocator, layout), ordered(allocator), numbers(allocator), resolved(allocator),
           inspection(allocator), recorded(allocator), existing(allocator), read(allocator),
           contextSources(allocator), options(allocator), optionsRecord(allocator),
-          pending(allocator), keptSources(allocator), recordSources(allocator),
-          recordOutputs(allocator), recordTags(allocator), ownedRecord(allocator) {
+          pending(allocator), lostOutputs(allocator), keptSources(allocator),
+          recordSources(allocator), recordOutputs(allocator), recordTags(allocator),
+          ownedRecord(allocator) {
     }
 
     ImportRun(const ImportRun&) = delete;
@@ -75,6 +76,10 @@ struct AssetService::ImportRun {
     Array<uint8> optionsRecord;
     // 이번 구성원의 경고(절대 경로·임포터 경고·고아 출력 — 성공할 때만 넘긴다).
     Array<EditorWarning> pending;
+    // 재임포트의 기록 출력 가운데 파일을 잃은 것과, 그것을 가리킬 수 있는 출력의 짝이다. 이 참조가
+    // 끊긴 것은 막지 않는다. 임포트가 출력을 다시 만들고 참조를 다시 쓰기 때문이다(Docs/Design/Font
+    // 16.8절). 다시 쓰지 않은 것은 저장이 막는다.
+    Array<EditorApprovedDrop> lostOutputs;
     UniquePtr<asset_database_detail::ImportContext> context;
     // 열린 채 재임포트의 쓰기 문이다(RunImportGroup이 소유한다 — 없으면 보통 임포트).
     asset_database_detail::OpenWriteGate* gate = nullptr;
