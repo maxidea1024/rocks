@@ -181,6 +181,11 @@ public:
         return Result<Span<const uint8>>::Success(stored.bytes.View());
     }
 
+    // 2단계는 이관하지 않는다. 원소 메모리 한도는 1단계와 같은 값으로 판정한다.
+    Result<PackedDecodeSpace> OpenPackedSpace() noexcept override {
+        return Result<PackedDecodeSpace>::Success(MakePackedDecodeSpace(allocator_, limits_, 0));
+    }
+
     Result<void> AddFields(usize) noexcept override {
         return Result<void>::Success();
     }

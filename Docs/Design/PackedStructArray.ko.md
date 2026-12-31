@@ -1,6 +1,6 @@
 # 숫자 struct 배열 묶음 저장 설계
 
-개정 4(UE처럼 필드를 지정하는 방식), 2026-12-31. 구현하지 않았다.
+개정 5(UE처럼 필드를 지정하는 방식), 2026-12-31. PA2(읽기)까지 구현했고 쓰기는 아직 켜지 않았다.
 
 struct 배열은 원소마다 태그형 Record로 저장하는 것이 기본이다. 소유 타입이 `Packed`로 지정한 숫자 struct 배열만 원소의 필드 구성을 한 번 적은 뒤 값을 이어 붙여 저장한다. UE의 `BulkSerialize`에 대응한다. 바탕 문서는 [리플렉션·빌드 보강](ReflectionFoundations.ko.md)(아래 RF) 4.4·5.4–5.6절이다.
 
@@ -184,27 +184,30 @@ RF 결정 10은 "struct 값은 용량보다 유연성을 택해 모두 태그형
    - 구성에 없는 멤버는 원소 기본 생성 값으로 남는다. 0으로 채우지 않는다(`Transform`의 scale 기본값은 1이다).
    - 건너뛰는 열 아래의 struct 노드는 버전을 보지 않는다. 이관도 `Unsupported`도 일으키지 않는다.
 3. 원소 메모리를 예약하고 기본 생성한 뒤 값을 옮긴다. 기본은 잎마다 멤버 함수(`decode`)에 그 잎의 byte를 필드 값으로 넘기는 것이다. byte가 필드 payload 안에 있으므로 지금의 reader 규칙 안이다. 4.1절의 구간은 복사한다. 검증 단계는 할당하지 않고, 구간 복사할 열은 값 검사가 없어 읽지 않는다.
+   배열 자신이 건너뛰는 필드면 다른 버전의 구성을 이관하지 않고 형식만 본다. 쓰지 않을 값이다.
 4. 적용 단계는 원소마다 struct 검증 hook(`validate`)을 부른다. 구성에 있고 실제로 적용한 struct 노드만, 안쪽 먼저 부른다(지금과 같다). hook이 없으면 부르지 않는다.
 
 구성에 대한 진단은 배열마다 한 번이고 경로는 배열 필드다(지금은 원소마다 `[f[i]]`로 나온다). 값 위반의 진단은 원소 번호를 그대로 가진다.
 
-읽기는 필드의 `Packed`를 보지 않는다. 지정자를 뗐거나 S에 문자열 멤버가 늘어 더는 지정할 수 없는 배열도 저장된 묶음을 위 규칙으로 읽는다. 정적 배열 필드가 묶음을 만나면 "형이 바뀐 필드"로 다룬다. 스크립트 타입의 `Array<S>`는 스키마가 네이티브와 같아 wire만으로 가릴 수 없다. 스크립트 배열은 묶음을 쓰지 않으므로 손상된 파일에서만 만나며, decode가 정책과 무관하게 `TypeMismatch`로 끝낸다. 지정한 배열을 정적 배열로 바꾸려면 UE처럼 소유 타입이 옛 값을 옮겨야 한다.
+present 알림(`MarkPresent`)은 배열 필드 자신에만 보낸다. 원소 안의 멤버에는 보내지 않는다. 관찰 hook이 원소 struct를 관찰하면 `Unsupported`로 거부한다. 관찰은 원소마다 Record를 넘기는 약속이라 값을 조용히 빠뜨리지 않게 한다. 멤버 주소 함수(`address`)가 없는 중첩 struct 멤버도 `Unsupported`다. 생성 코드는 늘 채운다.
+
+읽기는 필드의 `Packed`를 보지 않는다. 참조를 가진 struct의 배열(`StructRefArray`)도 저장된 묶음을 읽는다. 지정자를 뗐거나 S에 문자열 멤버가 늘어 더는 지정할 수 없는 배열도 저장된 묶음을 위 규칙으로 읽는다. 정적 배열 필드가 묶음을 만나면 "형이 바뀐 필드"로 다룬다. 스크립트 타입의 `Array<S>`는 스키마가 네이티브와 같아 wire만으로 가릴 수 없다. 스크립트 배열은 묶음을 쓰지 않으므로 손상된 파일에서만 만나며, decode가 정책과 무관하게 `TypeMismatch`로 끝낸다. 지정한 배열을 정적 배열로 바꾸려면 UE처럼 소유 타입이 옛 값을 옮겨야 한다.
 
 ### 4.3 이관
 
 구성 안의 struct 버전이 지금보다 낮으면 이관한다. 이관 함수(로드 옵션의 `migrateStruct`, 다음으로 타입의 `migrate`)는 지금처럼 온전한 Record 하나를 받는다.
 
 1. 검증 단계에서 원소를 하나씩 Record로 펼쳐 이관한다. 바깥 struct 먼저, 그 결과의 안쪽 struct 나중이다.
-2. 결과를 **지금 버전의 필드 값 하나**로 다시 모은다. 이관 함수는 모든 필드를 쓸 의무가 없어 결과의 필드 구성이 원소마다 다를 수 있다. 모든 결과의 구성이 같고 잎이 숫자뿐이면 묶음, 아니면 `RecordList`로 모은다. 타입이 아니라 결과 byte로 판단한다. 펼친 Record와 이관 결과는 원소마다 버린다.
+2. 결과를 **지금 버전의 필드 값 하나**로 다시 모은다. 이관 함수는 모든 필드를 쓸 의무가 없어 결과의 필드 구성이 원소마다 다를 수 있다. 모든 결과의 구성이 같고 잎이 숫자뿐이면 묶음, 아니면 `RecordList`로 모은다. 타입이 아니라 결과 byte로 판단한다. 첫 원소의 결과로 구성을 정하고, 다른 구성이 나오면 처음부터 다시 이관해 `RecordList`로 모은다(이관은 순수 함수다). 펼친 Record와 이관 결과는 원소마다 버린다.
 3. 모은 값은 필드 하나짜리 Record로 감싸 보관한다. 두 단계 모두 그 Record를 연 뒤 안의 필드를 보통 필드처럼 읽는다. 적용 단계는 원소의 이관을 다시 부르지 않고 검증 단계의 기록만 같은 순서로 꺼낸다. 어느 길을 탈지는 저장된 버전만으로 정하므로 두 단계가 어긋나지 않는다.
 
 감싸는 까닭은 reader가 부모 입력 밖의 byte를 거부하기 때문이다(`RecordReader::OpenValue`). 펼친 Record와 감싼 Record는 모두 지금의 `OpenRecordBytes`로 열 수 없다.
 
 문맥에 셋을 더하고 `GraphLoad`·`GraphApply`, `StructRecord`, `PartialRecord`의 문맥이 구현한다.
 
-- `OpenDetachedRecord(bytes, struct ID, 최소 버전, 최대 버전)`: 입력 밖 Record를 연다. 수명은 호출이 끝날 때까지다.
-- `MigrateDetached(...)`: 결과를 보관하지 않는 이관이다. 지금의 `MigrateStruct`는 결과를 모두 보관한다.
-- `KeepMigratedField(...)`와 적용 단계의 꺼내기: 모은 값 하나를 지금의 이관 기록과 같은 순서 줄에 넣고 꺼낸다. 적용하지 않고 건너뛴 배열은 지금의 건너뛴 이관과 같이 센다.
+- `OpenPackedSpace()`: 입력 밖 Record를 여는 데 쓸 allocator와 한도(`PackedDecodeSpace`)를 준다. 펼친 Record는 이것으로 `RecordReader::Open`을 부른다. 수명은 호출이 끝날 때까지다.
+- `MigrateDetached(...)`: 결과를 보관하지 않는 이관이다. `MigrateStruct`는 이것을 부른 뒤 결과를 보관한다.
+- `KeepMigratedField(...)`: 모은 값 하나를 지금의 이관 기록과 같은 순서 줄에 넣는다. 적용 단계는 `MigrateStruct`로 꺼낸다.
 
 이관 보관 한도(`maxMigrationBytes`)에는 모은 값의 크기만 센다. 원소마다 Record를 보관하면 인스턴스 약 9.7만 개에서 64 MiB를 넘어, struct 버전을 한 번 올리는 것만으로 큰 레벨이 열리지 않는다. 펼친 Record의 필드는 누계에 세지 않는다. 작업량은 원소마다 `노드 수 + 행 크기`를 센다. 펼친 byte를 그대로 세면 레벨에 담을 수 있는 가장 큰 배열에서 작업량 한도를 넘는다.
 
@@ -298,8 +301,8 @@ prefab 본문은 그래프라 묶인다. 원형 노드의 레코드는 본문 by
 
 | 파일 | 자리 |
 |---|---|
-| `PrefabOverrideCollect.cpp` | 1849–1865, 1987행 |
-| `PrefabInPlaceUpdate.cpp` | 370–375, 439행 |
+| `PrefabOverrideCollect.cpp` | `CompareUnit`, `CompareKeys`의 Map 값 |
+| `PrefabInPlaceUpdate.cpp` | `CompareUnit`, `CompareKeys`의 Map 값 |
 
 하나라도 빠지면 바꾸지 않은 배열이 override로 굳어 이후 원형의 변경을 받지 못한다. `PrefabOverrideMigrate.cpp` 532·610행은 양쪽이 모두 override 값이라 섞이지 않고, `PrefabRevertPlanner.cpp`와 `PrefabInheritedText.cpp`는 struct 배열의 byte를 보지 않는다.
 
@@ -313,9 +316,9 @@ prefab 본문은 그래프라 묶인다. 원형 노드의 레코드는 본문 by
 |---|---|---|
 | `ScanWire*`, `RewriteWire*` | `opaque`로 센다. 부르는 쪽 대부분은 이를 실패나 "읽지 못함"으로 다룬다 | 찾을 값(참조 번호, Guid, Soft, 문구)이 없다. 머리를 검사하고 지나간다. `opaque`로 세지 않는다 |
 | Guid 바꾸기 | 조용히 지나친다 | 같다. 대상에서 Guid를 뺐으므로 맞다 |
-| 참조 바꾸기·찾기(스키마를 따라 걷는다) | `TypeMismatch` | 배열을 걷기 전에 묶음이면 돌아간다. 원소를 `RecordList`로 읽으면 안 된다 |
-| `ScanWireRecords` | `opaque` | 부르는 쪽이 "이 타입을 보는가"를 답하는 함수 `wants(user, type)`을 인자로 더한다. 구성에 참인 타입이 있을 때만 원소를 하나씩 펼쳐 넘긴다. 유일한 호출자 `LevelRecordTags.cpp`는 hook 표로 답한다 |
-| `RewriteWireRecords` | `opaque` | prefab override 값에만 쓰이고 그 값은 묶지 않는다. 그래도 만나면 `opaque`이고, 지금 `opaque`를 보지 않는 `PrefabPlatformValues.cpp` 279행을 실패로 고친다 |
+| 참조 바꾸기·찾기(스키마를 따라 걷는다) | `TypeMismatch` | 배열을 걷기 전에 묶음이면 머리만 검사하고 돌아간다. 원소를 `RecordList`로 읽으면 안 된다 |
+| `ScanWireRecords` | `opaque` | 부르는 쪽이 "이 타입을 보는가"를 답하는 함수 `wants(user, type)`을 인자로 더한다. 답이 참인 struct의 Record만 넘기고(태그형도 같다), 없으면 모두 넘긴다. 구성에 참인 타입이 있을 때만 원소를 하나씩 펼쳐 넘긴다. 유일한 호출자 `LevelRecordTags.cpp`는 hook 표로 답한다 |
+| `RewriteWireRecords` | `opaque` | prefab override 값에만 쓰이고 그 값은 묶지 않는다. 그래도 만나면 `opaque`이고, `opaque`를 보지 않던 `PrefabPlatformValues.cpp`를 실패로 고쳤다. struct가 들 수 없는 `Bytes`는 `ScanWireRecords`처럼 세지 않는다 |
 
 머리 검사가 실패하면 지금의 다른 wire처럼 `CorruptData`다.
 
@@ -397,6 +400,7 @@ prefab 본문은 그래프라 묶인다. 원형 노드의 레코드는 본문 by
 
 ## 12. 변경 이력
 
+- 개정 5(2026-12-31): PA2를 구현하며 달라진 점을 적었다. 이관용 문맥 함수의 이름과 나누는 방식(4.3절), 관찰 struct와 present 알림의 규칙(4.2절), `wants`가 태그형에도 적용됨, `RewriteWireRecords`가 `Bytes`를 `opaque`로 세지 않음(6.3절).
 - 개정 4(2026-12-31): 사용자 결정 "언리얼 방식을 따라"를 반영했다. 숫자 struct 배열을 모두 자동으로 묶던 것을 소유 타입이 `Packed`로 지정한 필드만 묶게 바꿨다(PA-D1·D2). 그 결과 저장·관찰 hook의 `WantsStruct`, 스크립트 타입의 중첩 값 주소 함수, 스크립트·정적 배열의 묶음 읽기, 구성마다 달라지는 대상 판정이 필요 없어져 뺐다. 바뀐 부분을 다시 확인해 쿠킹 키, 플래그 비트, 스크립트 배열의 읽기, 걷기 함수의 인자, UE 식생 설명을 바로잡았다.
 - 개정 3(2026-12-31): 개정 2의 바뀐 부분을 다시 확인한 결과를 반영했다.
   - 모은 이관 값을 Record로 감싸 연다. 구성이 원소마다 다르면 `RecordList`로 모은다. 문맥 함수 셋을 정했다.

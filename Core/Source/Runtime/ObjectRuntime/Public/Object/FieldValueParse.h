@@ -888,9 +888,9 @@ inline Result<bool> SkipRetypedField(FieldDecodeContext& context, const FieldSch
         return Result<bool>::Success(false);
     }
 
-    const uint32 retyped = wire.Value() != stored.wireType
-                               ? stored.wireType
-                               : RetypedInnerWire(field, stored, context.ReferenceWireType());
+    const uint32 retyped = FieldAcceptsWire(field, stored.wireType, context.ReferenceWireType())
+                               ? RetypedInnerWire(field, stored, context.ReferenceWireType())
+                               : stored.wireType;
     if (retyped == NoRetypedWire) {
         return Result<bool>::Success(false);
     }

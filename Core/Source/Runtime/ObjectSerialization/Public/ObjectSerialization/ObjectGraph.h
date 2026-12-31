@@ -12,12 +12,15 @@
 // NodeTable이 있는 그래프를 한 트랜잭션으로 공개)다.
 namespace rocks {
 
-// graph 형식 버전이다(Docs/Design/ObjectFoundations.ko.md 5.1절 graph v2). 클래스 기본값 지문의
-// "codec wire 버전"이 이것이다(Docs/Design/RuntimeClassMetadata.ko.md 'A5a 레코드' — 바꾸면 모든
-// 지문이 바뀐다).
+// graph 형식 버전이다(Docs/Design/ObjectFoundations.ko.md 5.1절 graph v2). 클래스 기본값 지문은
+// 따로 센다(ClassDefaultsFormatVersion).
 // 3(2026-11-28 — Docs/Design/Prefab 10.4절): NodeTable 항목 앞에 노드 종류 byte(0 객체, 1 선언
 // subobject)를 둔다.
 inline constexpr uint32 ObjectGraphFormatVersion = 3;
+// 4(2026-12-31 — Docs/Design/PackedStructArray.ko.md 3.3절): 숫자 struct 배열을 묶음
+// (WireType::PackedRecords)으로 담은 그래프다. 묶음을 모르는 옛 빌드가 값을 조용히 버리지 않고
+// 거부하게 한다. 묶음이 없는 그래프는 3으로 적는다. 읽기는 둘 다 받는다.
+inline constexpr uint32 PackedObjectGraphFormatVersion = 4;
 
 // byte 한도는 파일/필드와 migration 결과 누계다. peak RAM은 소유 index·필드 색인·참조 token·output
 // 복사도 포함한다. work는 codec의 반복/복사 비용이며 신뢰된 ctor/accessor/migration/hook의 임의
@@ -768,7 +771,7 @@ public:
     // 순서와 오류: 호출 검사(생성자가 기억한 오류 → 진행 중 Busy → 순서 InvalidArgument — 상태
     // 불변) → 옵션(hook 없는 ReportAndDefault·LoadNewerSkippingUnknown, maxObjects·
     // maxExternalReferences 2^31 − 1 초과 InvalidArgument) → envelope(magic InvalidArgument,
-    // formatVersion이 ObjectGraphFormatVersion(3)이 아니면 Unsupported, 정의되지 않은
+    // 받지 않는 formatVersion(3·4가 아님)이면 Unsupported, 정의되지 않은
     // flags·NodeTable 없는 BaseOuter· nodeCount 0·길이 부족 InvalidArgument,
     // nodeCount·externalCount 상한 CapacityExceeded, NodeTable 노드 타입 0·남는 byte
     // InvalidArgument) → 노드 출처(NodeTable과 input.nodes가 둘 다 있거나 둘 다 없음, NodeTable의
@@ -987,7 +990,7 @@ private:
 // 생존 객체가 아님 StaleHandle(파괴 요청·cutoff 포함 — 단계형 2b와 같은 코드), 타입 표 할당
 // OutOfMemory) → 소유 스레드·접근 문맥(WrongThread·
 // WrongContext — Stage 생성자) → envelope(magic InvalidArgument, formatVersion이
-// ObjectGraphFormatVersion(3)이 아니면 Unsupported, 정의되지 않은 flags·NodeTable 없는
+// 3·4가 아니면 Unsupported, 정의되지 않은 flags·NodeTable 없는
 // BaseOuter·nodeCount 0·길이 부족 InvalidArgument, nodeCount·externalCount 상한 CapacityExceeded,
 // NodeTable 노드 타입 0·남는 byte InvalidArgument) → 노드 출처(NodeTable 없음·BaseOuter 비트와
 // baseOuter 불일치·imports 수가 externalCount와 다름 InvalidArgument) →

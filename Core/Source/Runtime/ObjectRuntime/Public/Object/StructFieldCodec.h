@@ -124,6 +124,21 @@ inline Result<uint32> EncodeStructRecord(StructView view, const void* value, Arc
     return Result<uint32>::Success(static_cast<uint32>(WireType::Record));
 }
 
+// 지금보다 높은 struct 버전(stored)의 판정이다: newerVersion 정책이 LoadNewerSkippingUnknown이
+// 아니면 Unsupported, 맞으면 지금 위치의 NewerVersion 진단을 낸다.
+inline Result<void> AcceptNewerStruct(FieldDecodeContext& context, uint32 stored) noexcept {
+    if (context.Policy().newerVersion != NewerVersionPolicy::LoadNewerSkippingUnknown) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 진단 없이 모르는 멤버를 건너뛰지 않는다(직렬화기가 hook 없이 이 정책을 주면 거부).
+    if (!context.CanReport()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return context.Report(FieldDiagnosticKind::NewerVersion, stored);
+}
+
 // 맨 위 Record(context.CurrentRecord())를 struct 값 하나로 해석한다. 저장 필드마다 스키마 위치를
 // 찾아(정렬 색인) 멤버 thunk를 부르고, 모르는 필드·저장된 Transient(transientField
 // 정책)·excludedFlags 멤버(InvalidArgument)는 객체 Record와 같은 규칙이다. Record에 없는 멤버는 그
@@ -367,18 +382,8 @@ inline Result<void> DecodeStructValue(StructView view, ConstructionContext* cons
         decoded = DecodeStructRecord(view, construction, owner, value, context);
     } else {
         if (stored > schema.version) {
-            if (context.Policy().newerVersion != NewerVersionPolicy::LoadNewerSkippingUnknown) {
-                return Result<void>::Failure(ErrorCode::Unsupported);
-            }
-
-            // 진단 없이 모르는 멤버를 건너뛰지 않는다(직렬화기가 hook 없이 이 정책을 주면 거부).
-            if (!context.CanReport()) {
-                return Result<void>::Failure(ErrorCode::InvalidArgument);
-            }
-
-            if (auto reported = context.Report(FieldDiagnosticKind::NewerVersion, stored);
-                !reported) {
-                return reported;
+            if (auto accepted = AcceptNewerStruct(context, stored); !accepted) {
+                return accepted;
             }
         }
 
