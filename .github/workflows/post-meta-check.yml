@@ -1,0 +1,393 @@
+name: Post-meta check (temporary)
+'on':
+  push:
+    branches:
+    - claude/project-thread-5egtib
+    paths:
+    - .github/workflows/post-meta-check.yml
+jobs:
+  windows-model:
+    runs-on: windows-latest
+    env:
+      RequireVerifiedToolchain: 'on'
+      ROCKS_META_FRONTEND: shadow
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+    - uses: actions/setup-dotnet@v6
+      with:
+        global-json-file: global.json
+    - name: Install verified native formatter
+      run: ./Build/InstallFormatter.ps1
+    - name: Install pinned ISPC
+      run: ./Build/InstallIspc.ps1
+    - name: Select pinned Android NDK
+      run: ./Build/SelectAndroidNdk.ps1
+    - name: Install pinned LLVM (Windows)
+      if: runner.os == 'Windows'
+      run: ./Build/InstallLlvm.ps1
+    - name: Build the tools
+      run: ./Build/Tools.ps1
+    - name: Build Foundation
+      run: dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=Debug /p:RocksTarget=Foundation /v:minimal
+    - name: Download CEF
+      if: always()
+      run: dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library Cef
+    - name: Download the upscaler SDKs (Windows)
+      if: always() && runner.os == 'Windows'
+      run: "foreach ($library in 'IntelXeSS', 'NvidiaDlss') {\n  dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library $library\n  if ($LASTEXITCODE -ne 0)\
+        \ { exit $LASTEXITCODE }\n}\n"
+    - name: Check the Visual Studio project files model
+      if: always()
+      run: dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll projectfiles --root . --model-only on --compare-compile-db out/dotnet-windows-foundation-debug/compile_commands.json --target
+        Foundation --configuration Debug
+    - name: Write the Visual Studio project files
+      if: always()
+      run: dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll projectfiles --root .
+    - name: Build Foundation without unity batches and PCH
+      if: always()
+      run: dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Unity=off /p:Pch=off /p:Configuration=Debug /p:RocksTarget=Foundation /v:minimal
+    - name: Verify stable identity merge history
+      if: always()
+      run: ./Build/CheckIdentityMerges.ps1 -MetaCompiler out/dotnet/bin/Rocks.MetaCompiler/Debug/net10.0/Rocks.MetaCompiler.dll
+  windows-engine:
+    runs-on: windows-latest
+    env:
+      RequireVerifiedToolchain: 'on'
+      ROCKS_META_FRONTEND: shadow
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+    - uses: actions/setup-dotnet@v6
+      with:
+        global-json-file: global.json
+    - name: Install verified native formatter
+      run: ./Build/InstallFormatter.ps1
+    - name: Install pinned ISPC
+      run: ./Build/InstallIspc.ps1
+    - name: Select pinned Android NDK
+      run: ./Build/SelectAndroidNdk.ps1
+    - name: Install pinned LLVM (Windows)
+      if: runner.os == 'Windows'
+      run: ./Build/InstallLlvm.ps1
+    - name: Build the tools
+      run: ./Build/Tools.ps1
+    - name: Download CEF
+      if: always()
+      run: dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library Cef
+    - name: Download the upscaler SDKs (Windows)
+      if: always() && runner.os == 'Windows'
+      run: "foreach ($library in 'IntelXeSS', 'NvidiaDlss') {\n  dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library $library\n  if ($LASTEXITCODE -ne 0)\
+        \ { exit $LASTEXITCODE }\n}\n"
+    - name: Build EngineTests (Windows)
+      if: always()
+      run: dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=Debug /p:RocksTarget=EngineTests /p:NativeOutput=out/ci-engine /v:minimal
+  windows-editor:
+    runs-on: windows-latest
+    env:
+      RequireVerifiedToolchain: 'on'
+      ROCKS_META_FRONTEND: shadow
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+    - uses: actions/setup-dotnet@v6
+      with:
+        global-json-file: global.json
+    - name: Install verified native formatter
+      run: ./Build/InstallFormatter.ps1
+    - name: Install pinned ISPC
+      run: ./Build/InstallIspc.ps1
+    - name: Select pinned Android NDK
+      run: ./Build/SelectAndroidNdk.ps1
+    - name: Install pinned LLVM (Windows)
+      if: runner.os == 'Windows'
+      run: ./Build/InstallLlvm.ps1
+    - name: Build the tools
+      run: ./Build/Tools.ps1
+    - name: Download CEF
+      if: always()
+      run: dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library Cef
+    - name: Download the upscaler SDKs (Windows)
+      if: always() && runner.os == 'Windows'
+      run: "foreach ($library in 'IntelXeSS', 'NvidiaDlss') {\n  dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library $library\n  if ($LASTEXITCODE -ne 0)\
+        \ { exit $LASTEXITCODE }\n}\n"
+    - name: Build and self-test Rocks Strata (Windows)
+      if: always()
+      run: 'dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=Development /p:RocksTarget=RocksStrata /p:NativeOutput=out/ci-strata /v:minimal
+
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+        ./out/ci-strata/bin/RocksStrata.exe --self-test
+
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+        '
+    - name: Test Editor modules (Windows)
+      if: always()
+      run: dotnet msbuild Rocks.proj /t:Test /p:Adaptive=off /p:Configuration=Debug /p:RocksTarget=EditorTests /p:NativeOutput=out/ci-editor /v:minimal
+  windows-modular:
+    runs-on: windows-latest
+    env:
+      RequireVerifiedToolchain: 'on'
+      ROCKS_META_FRONTEND: shadow
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+    - uses: actions/setup-dotnet@v6
+      with:
+        global-json-file: global.json
+    - name: Install verified native formatter
+      run: ./Build/InstallFormatter.ps1
+    - name: Install pinned ISPC
+      run: ./Build/InstallIspc.ps1
+    - name: Select pinned Android NDK
+      run: ./Build/SelectAndroidNdk.ps1
+    - name: Install pinned LLVM (Windows)
+      if: runner.os == 'Windows'
+      run: ./Build/InstallLlvm.ps1
+    - name: Build the tools
+      run: ./Build/Tools.ps1
+    - name: Download CEF
+      if: always()
+      run: dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library Cef
+    - name: Download the upscaler SDKs (Windows)
+      if: always() && runner.os == 'Windows'
+      run: "foreach ($library in 'IntelXeSS', 'NvidiaDlss') {\n  dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library $library\n  if ($LASTEXITCODE -ne 0)\
+        \ { exit $LASTEXITCODE }\n}\n"
+    - name: Test FoundationTests as Modular
+      if: always()
+      run: dotnet msbuild Rocks.proj /t:Test /p:Adaptive=off /p:Configuration=Debug /p:RocksTarget=FoundationModular /p:NativeOutput=out/ci-modular /v:minimal
+    - name: Test EngineTests as Modular
+      if: always()
+      run: dotnet msbuild Rocks.proj /t:Test /p:Adaptive=off /p:Configuration=Debug /p:RocksTarget=EngineModular /p:NativeOutput=out/ci-engine-modular /v:minimal
+  windows-tools:
+    runs-on: windows-latest
+    env:
+      RequireVerifiedToolchain: 'on'
+      ROCKS_META_FRONTEND: shadow
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+    - uses: actions/setup-dotnet@v6
+      with:
+        global-json-file: global.json
+    - name: Install verified native formatter
+      run: ./Build/InstallFormatter.ps1
+    - name: Install pinned ISPC
+      run: ./Build/InstallIspc.ps1
+    - name: Select pinned Android NDK
+      run: ./Build/SelectAndroidNdk.ps1
+    - name: Install pinned LLVM (Windows)
+      if: runner.os == 'Windows'
+      run: ./Build/InstallLlvm.ps1
+    - name: Build the tools
+      run: ./Build/Tools.ps1
+    - name: Download CEF
+      if: always()
+      run: dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library Cef
+    - name: Download the upscaler SDKs (Windows)
+      if: always() && runner.os == 'Windows'
+      run: "foreach ($library in 'IntelXeSS', 'NvidiaDlss') {\n  dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library $library\n  if ($LASTEXITCODE -ne 0)\
+        \ { exit $LASTEXITCODE }\n}\n"
+    - name: Build and test headless commandlet
+      if: always()
+      run: 'dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=Debug /p:RocksTarget=Commandlet /p:NativeOutput=out/ci-commandlet /v:minimal
+
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+        $executable = if ($IsWindows) { ''out/ci-commandlet/bin/RocksCommandlet.exe'' } else { ''out/ci-commandlet/bin/RocksCommandlet'' }
+
+        dotnet run --project Programs/Rocks.Commandlet.Tests -- --executable $executable
+
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+        '
+    - name: Verify C++ and C# formatting
+      if: always()
+      run: dotnet out/dotnet/bin/Rocks.ToolTests/Debug/net10.0/Rocks.ToolTests.dll format --root .
+    - name: Verify native action graph and incremental failures
+      if: always()
+      run: dotnet run --project Programs/Rocks.Build.Tests -- --root .
+  windows-sdk:
+    runs-on: windows-latest
+    env:
+      RequireVerifiedToolchain: 'on'
+      ROCKS_META_FRONTEND: shadow
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+    - uses: actions/setup-dotnet@v6
+      with:
+        global-json-file: global.json
+    - name: Install verified native formatter
+      run: ./Build/InstallFormatter.ps1
+    - name: Install pinned ISPC
+      run: ./Build/InstallIspc.ps1
+    - name: Select pinned Android NDK
+      run: ./Build/SelectAndroidNdk.ps1
+    - name: Install pinned LLVM (Windows)
+      if: runner.os == 'Windows'
+      run: ./Build/InstallLlvm.ps1
+    - name: Build the tools
+      run: ./Build/Tools.ps1
+    - name: Download CEF
+      if: always()
+      run: dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library Cef
+    - name: Download the upscaler SDKs (Windows)
+      if: always() && runner.os == 'Windows'
+      run: "foreach ($library in 'IntelXeSS', 'NvidiaDlss') {\n  dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library $library\n  if ($LASTEXITCODE -ne 0)\
+        \ { exit $LASTEXITCODE }\n}\n"
+    - name: Verify installed SDK and external game
+      if: always()
+      run: dotnet run --project Programs/Rocks.Build.IntegrationTests -- --root .
+  macos-modular:
+    runs-on: macos-15
+    env:
+      RequireVerifiedToolchain: 'on'
+      ROCKS_META_FRONTEND: shadow
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+    - uses: actions/setup-dotnet@v6
+      with:
+        global-json-file: global.json
+    - name: Install verified native formatter
+      run: ./Build/InstallFormatter.ps1
+    - name: Install pinned ISPC
+      run: ./Build/InstallIspc.ps1
+    - name: Select pinned Android NDK
+      run: ./Build/SelectAndroidNdk.ps1
+    - name: Install pinned LLVM (Windows)
+      if: runner.os == 'Windows'
+      run: ./Build/InstallLlvm.ps1
+    - name: Build the tools
+      run: ./Build/Tools.ps1
+    - name: Download CEF
+      if: always()
+      run: dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library Cef
+    - name: Download the upscaler SDKs (Windows)
+      if: always() && runner.os == 'Windows'
+      run: "foreach ($library in 'IntelXeSS', 'NvidiaDlss') {\n  dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library $library\n  if ($LASTEXITCODE -ne 0)\
+        \ { exit $LASTEXITCODE }\n}\n"
+    - name: Test FoundationTests as Modular
+      if: always()
+      run: dotnet msbuild Rocks.proj /t:Test /p:Adaptive=off /p:Configuration=Debug /p:RocksTarget=FoundationModular /p:NativeOutput=out/ci-modular /v:minimal
+    - name: Test EngineTests as Modular
+      if: always()
+      run: dotnet msbuild Rocks.proj /t:Test /p:Adaptive=off /p:Configuration=Debug /p:RocksTarget=EngineModular /p:NativeOutput=out/ci-engine-modular /v:minimal
+  macos-tools:
+    runs-on: macos-15
+    env:
+      RequireVerifiedToolchain: 'on'
+      ROCKS_META_FRONTEND: shadow
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+    - uses: actions/setup-dotnet@v6
+      with:
+        global-json-file: global.json
+    - name: Install verified native formatter
+      run: ./Build/InstallFormatter.ps1
+    - name: Install pinned ISPC
+      run: ./Build/InstallIspc.ps1
+    - name: Select pinned Android NDK
+      run: ./Build/SelectAndroidNdk.ps1
+    - name: Install pinned LLVM (Windows)
+      if: runner.os == 'Windows'
+      run: ./Build/InstallLlvm.ps1
+    - name: Build the tools
+      run: ./Build/Tools.ps1
+    - name: Download CEF
+      if: always()
+      run: dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library Cef
+    - name: Download the upscaler SDKs (Windows)
+      if: always() && runner.os == 'Windows'
+      run: "foreach ($library in 'IntelXeSS', 'NvidiaDlss') {\n  dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library $library\n  if ($LASTEXITCODE -ne 0)\
+        \ { exit $LASTEXITCODE }\n}\n"
+    - name: Build and test headless commandlet
+      if: always()
+      run: 'dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=Debug /p:RocksTarget=Commandlet /p:NativeOutput=out/ci-commandlet /v:minimal
+
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+        $executable = if ($IsWindows) { ''out/ci-commandlet/bin/RocksCommandlet.exe'' } else { ''out/ci-commandlet/bin/RocksCommandlet'' }
+
+        dotnet run --project Programs/Rocks.Commandlet.Tests -- --executable $executable
+
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+        '
+    - name: Verify C++ and C# formatting
+      if: always()
+      run: dotnet out/dotnet/bin/Rocks.ToolTests/Debug/net10.0/Rocks.ToolTests.dll format --root .
+    - name: Verify native action graph and incremental failures
+      if: always()
+      run: dotnet run --project Programs/Rocks.Build.Tests -- --root .
+  macos-sdk:
+    runs-on: macos-15
+    env:
+      RequireVerifiedToolchain: 'on'
+      ROCKS_META_FRONTEND: shadow
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+    - uses: actions/setup-dotnet@v6
+      with:
+        global-json-file: global.json
+    - name: Install verified native formatter
+      run: ./Build/InstallFormatter.ps1
+    - name: Install pinned ISPC
+      run: ./Build/InstallIspc.ps1
+    - name: Select pinned Android NDK
+      run: ./Build/SelectAndroidNdk.ps1
+    - name: Install pinned LLVM (Windows)
+      if: runner.os == 'Windows'
+      run: ./Build/InstallLlvm.ps1
+    - name: Build the tools
+      run: ./Build/Tools.ps1
+    - name: Download CEF
+      if: always()
+      run: dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library Cef
+    - name: Download the upscaler SDKs (Windows)
+      if: always() && runner.os == 'Windows'
+      run: "foreach ($library in 'IntelXeSS', 'NvidiaDlss') {\n  dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library $library\n  if ($LASTEXITCODE -ne 0)\
+        \ { exit $LASTEXITCODE }\n}\n"
+    - name: Verify installed SDK and external game
+      if: always()
+      run: dotnet run --project Programs/Rocks.Build.IntegrationTests -- --root .
