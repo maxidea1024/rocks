@@ -44,6 +44,7 @@
 #include <Plume/PlumeTypeRegistry.h>
 
 #include "EnginePlumeLog.h"
+#include "PlumeSpriteMaterialCopy.h"
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::PlumeSystemRuntimeData)
 
@@ -322,12 +323,12 @@ Result<void> RuntimeSpriteDraw(const PlumeSpriteRendererProperties& sprite, Stri
     return Result<void>::Success();
 }
 
-// Sprite 렌더러 하나를 푼다: layout(RuntimeLayout과 같음) 다음 그리기 설정 사본이다(10.18.5절).
-// 오류: layout 오류, RuntimeSpriteDraw 오류.
+// Sprite 렌더러 하나를 푼다: layout(RuntimeLayout과 같음) 다음 그리기 설정·머티리얼 사본이다
+// (10.18.5·10.18.6절). 오류: layout 오류, RuntimeSpriteDraw 오류, PlumeCopySpriteMaterial 오류.
 Result<void> RuntimeSprite(const PlumeSpriteRendererProperties& sprite, usize slot, usize index,
                            const PlumeCompiledEmitterData& compiled,
                            const PlumeRendererBindingContext& context, StringView label,
-                           Array<PlumeRuntimeSpriteRenderer>& list) noexcept {
+                           NamePool& names, Array<PlumeRuntimeSpriteRenderer>& list) noexcept {
     PlumeRuntimeSpriteRenderer runtime(list.GetAllocator());
     runtime.emitter = static_cast<uint32>(slot);
     runtime.renderer = static_cast<uint32>(index);
@@ -338,6 +339,12 @@ Result<void> RuntimeSprite(const PlumeSpriteRendererProperties& sprite, usize sl
     }
 
     if (auto copied = RuntimeSpriteDraw(sprite, label, runtime.settings); !copied) {
+        return copied;
+    }
+
+    if (auto copied = PlumeCopySpriteMaterial(sprite, context.sourceEmitterName, label, names,
+                                              runtime.material);
+        !copied) {
         return copied;
     }
 
@@ -624,11 +631,11 @@ Result<void> RuntimeLightReaders(const PlumeDataSetLayout& instanceLayout,
     return Result<void>::Success();
 }
 
-// Sprite 렌더러마다 매개변수·enabled·보이기 tag binding 리더를 만든다(10.18.5절 — Light와 같은
-// 규칙, 보이기 tag는 속성 정책).
+// Sprite 렌더러마다 매개변수·enabled·보이기 tag·머티리얼 binding 리더를 만든다(10.18.5·10.18.6절 —
+// Light와 같은 규칙, 보이기 tag는 속성 정책). label은 머티리얼 User 경고에 쓰는 시스템 이름이다.
 // 오류: OutOfMemory, 엔진 타입 등록 오류.
 Result<void> RuntimeSpriteReaders(const PlumeDataSetLayout& instanceLayout,
-                                  Span<const PlumeSimUserParameter> users,
+                                  Span<const PlumeSimUserParameter> users, StringView label,
                                   Array<PlumeRuntimeSpriteRenderer>& sprites) noexcept {
     for (PlumeRuntimeSpriteRenderer& sprite : sprites) {
         if (auto built = sprite.parameters.Build(sprite.layout.ParameterBindings(),
@@ -652,6 +659,12 @@ Result<void> RuntimeSpriteReaders(const PlumeDataSetLayout& instanceLayout,
         if (auto built = sprite.visibilityTag.Build(
                 Span<const PlumeRendererParameterBinding>(&tag, tagCount),
                 PlumeRendererParameterPolicy::Attribute, instanceLayout, users);
+            !built) {
+            return built;
+        }
+
+        if (auto built =
+                PlumeBuildSpriteMaterialReaders(instanceLayout, users, label, sprite.material);
             !built) {
             return built;
         }
@@ -782,7 +795,7 @@ RuntimeRenderers(const PlumeSystemRuntimeInput& input, usize slot,
         Result<void> built = Result<void>::Success();
         if (const PlumeSpriteRendererProperties* sprite = renderer.AsSprite()) {
             built = RuntimeSprite(*sprite, slot, index, compiled, context, label.View(),
-                                  data.spriteRenderers);
+                                  *input.names, data.spriteRenderers);
         } else if (const PlumeRibbonRendererProperties* ribbon = renderer.AsRibbon()) {
             built = RuntimeRibbon(*ribbon, slot, index, compiled, context, label.View(),
                                   data.ribbonRenderers);
@@ -928,7 +941,7 @@ MakeResult MakePlumeSystemRuntimeData(PlumeCompiledSystemData&& compiled,
     }
 
     if (auto readers = RuntimeSpriteReaders(consumed.instanceLayout, data.userParameters.View(),
-                                            data.spriteRenderers);
+                                            input.name, data.spriteRenderers);
         !readers) {
         return MakeResult::Failure(readers.Error());
     }

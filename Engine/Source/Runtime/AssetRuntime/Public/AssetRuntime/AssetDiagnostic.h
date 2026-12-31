@@ -536,7 +536,19 @@ enum class AssetDiagnosticCode : uint16 {
     FontExtensionMismatch,
     FontFaceCountReduced,
     FontFaceNotScalable,
-    FontCharactersMissing
+    FontCharactersMissing,
+    // Plume 렌더러 쿠킹 제외(Docs/Design/Plume/10-Renderers/10.19-Pu6dMaterialContract.ko.md
+    // 10.19.4절): 저장 칸 resolvedStaticEnabled가 거짓인데 컴파일 값이 참이거나 풀리지 않는다
+    // (PlumeRendererStaticValueStale — 오류, detail = slot 번호 << 32 | 렌더러 번호), 저장 칸이
+    // 참이거나 비었는데 컴파일 값이 거짓이다(PlumeRendererStaticValueOutdated — 경고, 렌더러는
+    // 남는다, setting = slot 번호 << 16 | 렌더러 번호), 저장 태그가 쿠킹에서 뺀다고 한 의존이 남는
+    // 객체에서 참조된다(PlumeCookOutTagStale — 오류, related = 그 의존 id, 다시 저장하면 고쳐진다),
+    // 뺀 렌더러를 가리킨 참조를 null로 썼다(PlumeRendererExcludedReferences — 경고, setting = 그
+    // 수). 문구는 영어 로그로 남는다.
+    PlumeRendererStaticValueStale,
+    PlumeRendererStaticValueOutdated,
+    PlumeCookOutTagStale,
+    PlumeRendererExcludedReferences
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

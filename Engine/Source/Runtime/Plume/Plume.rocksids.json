@@ -1095,6 +1095,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeMaterialStaticBoolParameter::resolvedStaticValue",
+      "id": "cedfaf5a0a034f79bd90f3722672992c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeMaterialStaticBoolParameter::staticValue",
       "id": "0d30a0a2a218432c8f71439b11d999d9",
       "aliases": [],
@@ -1902,6 +1909,13 @@
       "kind": "field",
       "name": "rocks::PlumeRendererProperties::motionVectorSetting",
       "id": "68eb2195a89a4cdf8daf42984e430324",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRendererProperties::resolvedStaticEnabled",
+      "id": "83035460a81048c3a5c999ac05c550a0",
       "aliases": [],
       "retired": false
     },
