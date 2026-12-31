@@ -139,6 +139,26 @@ public:
     }
 };
 
+// 늘 실패하는 처리기다. reported면 원인을 이미 로그로 남겼다고 적는다(22.11절).
+class FailingTickProcessor final : public CookProcessor {
+public:
+    explicit FailingTickProcessor(bool reported) noexcept : reported_(reported) {
+    }
+
+    NuggetProcessorId Identity() const noexcept override {
+        return NuggetProcessorId{Guid{0x71C5, 1}, Guid{0x71C5, 2}};
+    }
+
+    Result<void> Cook(CookContext& context) const noexcept override {
+        context.failure->code = AssetDiagnosticCode::InvalidSetting;
+        context.failure->reported = reported_;
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+private:
+    bool reported_;
+};
+
 // relative 파일 내용을 bytes로 바꾼다(색인은 그대로 — Reindex는 부른 쪽이 한다).
 bool ReplaceFile(SourceScene& scene, StringView relative, Span<const uint8> bytes) noexcept {
     Array<uint8> copy(scene.env.allocator);
@@ -380,6 +400,7 @@ TEST(EditorAssetSource_TickPriorityOrder) {
 TEST(EditorAssetSource_TickHandleFailures) {
     AssetEnv env;
     REQUIRE(env.Ready());
+    SourceLogs logs;
     SourceScene scene(env, "source-tick-handles");
     REQUIRE(scene.ready);
     REQUIRE(scene.AddAsset<TestAsset>("Content/Shape.rasset", ShapeId, {}));
@@ -389,10 +410,11 @@ TEST(EditorAssetSource_TickHandleFailures) {
     EditorAssetSource& source = *rig.source;
     EditorAssetSourceClient& client = *rig.client;
     auto villain = client.Begin(FixedId(VillainId), LoadPriority::Normal);
+    auto villainAgain = client.Begin(FixedId(VillainId), LoadPriority::Normal);
     auto hero = client.Begin(FixedId(HeroId), LoadPriority::Normal);
     auto base = client.Begin(FixedId(BaseId), LoadPriority::Normal);
     auto shape = client.Begin(FixedId(ShapeId), LoadPriority::Low);
-    REQUIRE(villain && hero && base && shape);
+    REQUIRE(villain && villainAgain && hero && base && shape);
     CHECK(Records(source, 2, 0, 0));
 
     // Villain을 지우고 Hero 파일을 하나 더 둔다. Shape는 EditorOnly 클래스로 바꾼다.
@@ -403,9 +425,19 @@ TEST(EditorAssetSource_TickHandleFailures) {
     REQUIRE(scene.AddAsset<asset_fixture::EditorToolAsset>("Content/Shape.rasset", ShapeId, {}));
     REQUIRE(scene.Reindex());
 
+    logs.Clear();
     REQUIRE(source.Tick());
     CHECK(FailedWith(client, villain.Value(), ErrorCode::NotFound, AssetDiagnosticCode::MissingFile,
                      VillainId));
+    CHECK(FailedWith(client, villainAgain.Value(), ErrorCode::NotFound,
+                     AssetDiagnosticCode::MissingFile, VillainId));
+    // 에셋마다 Error 하나이고(기다린 handle이 둘이어도) 받은 쪽은 다시 남기지 않는다(22.11절).
+    CHECK(logs.Count(LogLevel::Error, "Editor source preparation of", "MissingFile") == 1);
+    CHECK(logs.Count(LogLevel::Error, "Editor source preparation of", "DuplicateAssetId") == 1);
+    CHECK(logs.Count(LogLevel::Error, "") == 2);
+    CHECK(client.Status(villain.Value()).diagnostic.reported &&
+          client.Status(villainAgain.Value()).diagnostic.reported &&
+          client.Status(hero.Value()).diagnostic.reported);
     CHECK(FailedWith(client, hero.Value(), ErrorCode::AlreadyExists,
                      AssetDiagnosticCode::DuplicateAssetId, HeroId));
     CHECK(Waiting(client, base.Value()));
@@ -413,18 +445,51 @@ TEST(EditorAssetSource_TickHandleFailures) {
     CHECK(RecordIds(source.Record(), {BaseId}));
     CHECK(Records(source, 1, 1, 0));
 
+    logs.Clear();
     REQUIRE(source.Tick());
     CHECK(FailedWith(client, shape.Value(), ErrorCode::InvalidArgument,
                      AssetDiagnosticCode::NeverCookReferenced, ShapeId));
+    CHECK(logs.Count(LogLevel::Error, "NeverCookReferenced") == 1);
+    CHECK(logs.Count(LogLevel::Error, "") == 1);
+    CHECK(client.Status(shape.Value()).diagnostic.reported);
     CHECK(Records(source, 0, 1, 1));
     const EditorAssetSourceStats stats = TickStats(source);
     CHECK(stats.preparations == 2 && stats.lastRoot == FixedId(ShapeId) && stats.lastTargets == 0);
     for (const AssetPrepareHandle handle :
-         {villain.Value(), hero.Value(), base.Value(), shape.Value()}) {
+         {villain.Value(), villainAgain.Value(), hero.Value(), base.Value(), shape.Value()}) {
         client.Release(handle);
     }
 
     CHECK(Records(source, 0, 0, 0));
+}
+
+// 처리기가 원인을 이미 남긴 실패는 이 층이 Error로 되풀이하지 않는다. 남기지 않은 실패는 이 층이
+// Error 하나로 남긴다. handle이 받는 진단은 둘 다 남겼다고 적혀 있고 상태는 같다(22.11절 EPS23–25).
+TEST(EditorAssetSource_TickReportedFailures) {
+    for (const bool reported : {false, true}) {
+        AssetEnv env;
+        REQUIRE(env.Ready());
+        SourceLogs logs;
+        SourceScene scene(env, "source-tick-reported");
+        REQUIRE(scene.ready);
+        const FailingTickProcessor processor(reported);
+        const CookProcessorTable processors(env.allocator, env.types, processor);
+        EditorAssetSourceConfig config = scene.Config();
+        config.processors = &processors;
+        TickRig rig(scene);
+        REQUIRE(rig.Open(config));
+        auto leaf = rig.client->Begin(FixedId(LeafId), LoadPriority::Normal);
+        REQUIRE(leaf);
+        logs.Clear();
+        REQUIRE(rig.source->Tick());
+        CHECK(FailedWith(*rig.client, leaf.Value(), ErrorCode::InvalidArgument,
+                         AssetDiagnosticCode::InvalidSetting, LeafId));
+        CHECK(rig.client->Status(leaf.Value()).diagnostic.reported);
+        CHECK(logs.Count(LogLevel::Error, "") == (reported ? 0u : 1u));
+        CHECK(logs.Count(reported ? LogLevel::Info : LogLevel::Error,
+                         "Editor source preparation of", "InvalidSetting") == 1);
+        rig.client->Release(leaf.Value());
+    }
 }
 
 // 기록 실패: 대상 계산의 오류 진단(지운 Hard 의존 — MissingDependency)은 기록 전체의 Failed이고
@@ -488,12 +553,17 @@ TEST(EditorAssetSource_TickRecordFailures) {
     CHECK(source.Record().entries.IsEmpty());
     CHECK(!scene.project.files.Has(SourceRecord));
     CHECK(logs.Count(LogLevel::Error, "Editor source preparation of", "MissingDependency") == 1);
+    CHECK(logs.Count(LogLevel::Error, "Editor source preparation of", "MissingFile") == 1);
+    CHECK(logs.Count(LogLevel::Error, "") == 2);
+    CHECK(heroStatus.diagnostic.reported && client.Status(villain.Value()).diagnostic.reported);
 
     logs.Clear();
     REQUIRE(source.Tick());
     CHECK(FailedWith(client, staleHandle.Value(), ErrorCode::NotFound,
                      AssetDiagnosticCode::MissingDependency, StaleId, StaleTargetId));
     CHECK(logs.Count(LogLevel::Error, "outside the closure", "the asset index is stale") == 1);
+    CHECK(logs.Count(LogLevel::Error, "") == 1);
+    CHECK(client.Status(staleHandle.Value()).diagnostic.reported);
     CHECK(Records(source, 1, 0, 2));
     CHECK(source.Record().entries.IsEmpty());
     // Hub는 지운 Hard 의존이 둘이다(Base·Villain) — 가장 앞 진단(related Base)이 답한다.
@@ -906,6 +976,8 @@ TEST(EditorAssetSource_TickBrokenSource) {
                          AssetDiagnosticCode::None, VillainId));
         CHECK(FailedWith(*rig.client, leaf.Value(), ErrorCode::OutOfMemory,
                          AssetDiagnosticCode::None, LeafId));
+        CHECK(rig.client->Status(villain.Value()).diagnostic.reported &&
+              rig.client->Status(leaf.Value()).diagnostic.reported);
         CHECK(Records(*rig.source, 0, 0, 2));
         CHECK(rig.source->Tick().Error() == ErrorCode::OutOfMemory);
         CHECK(rig.client->Begin(FixedId(HeroId), LoadPriority::Normal).Error() ==
