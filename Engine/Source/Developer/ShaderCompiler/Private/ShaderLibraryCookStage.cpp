@@ -10,6 +10,7 @@
 #include <HostConfig/HostSettings.h>
 #include <Platform/Clock.h>
 #include <ShaderCompiler/CurrentShaderHost.h>
+#include <ShaderCompiler/PluginShaderSources.h>
 #include <ShaderCompiler/ShaderNugget.h>
 #include <ShaderCompiler/ShaderWorkerLocation.h>
 #include <ShaderCore/ShaderVirtualPath.h>
@@ -403,6 +404,13 @@ private:
         if (const ShaderSourceStatus mounted = MountEngineShaderSources(tree_, StringView(engine_));
             !mounted) {
             return ReportEnvironment(ErrorCode::NotFound, mounted.message);
+        }
+
+        String problem(tree_.GetAllocator());
+        if (auto plugins =
+                MountBuiltPluginShaderSources(tree_, StringView(engine_), config_.modules, problem);
+            !plugins) {
+            return ReportEnvironment(plugins.Error(), problem.CStr());
         }
 
         for (const ShaderCookSourceDirectory& extra : config_.sourceDirectories) {

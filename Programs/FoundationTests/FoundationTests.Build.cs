@@ -773,7 +773,7 @@ public abstract class TestsModule : ModuleRules
         // The Plume tools tests make mesh renderers and static meshes in an editor package with the asset test rig and count the flipbook
         // warnings with the Plume log capture (PlumeTestFixtures — Docs/Design/Plume/10-Renderers/10.17-Pu7dMeshPrep.ko.md section 10.17.8).
         ["PlumeTools"] = ["AssetTestFixtures", "ContentHashing", "PlumeTestFixtures"],
-        ["ShaderCompiler"] = ["DeterministicMath", "RenderBase", "ShaderParameterTestFixtures"],
+        ["ShaderCompiler"] = ["DeterministicMath", "DevelopmentShaderProvider", "RenderBase", "ShaderParameterTestFixtures"],
         ["SparksCompiler"] = ["Config", "HostConfig", "MetaSchema", "ModuleLoader", "ObjectRuntime", "ReflectionText"],
         // The literal dictionary export tests build a settings context with the config test support and read the written file back with the
         // compiler reader (Docs/Design/ScriptRuntime/24-EI5h.ko.md section 28.6 h2-D3).
