@@ -328,6 +328,37 @@ TEST(NetSimulation_WaitFollowsTheNextHeldPacket) {
     CHECK(waited && waited.Value() == NetWaitOutcome::TimedOut);
 }
 
+// 모두 버리는 동안 쏟아져도 받기는 돌아온다. 소켓에 남은 것은 다음 대기가 알린다.
+TEST(NetSimulation_SwallowedFloodsReturn) {
+    constexpr uint32 Count = 100;
+    NetTestBed bed;
+    REQUIRE(bed.TryInitialize({}));
+    NetTestEndpoint& server = bed.Server();
+    server.socket.Simulator()->SetConditions(
+        {.lossPercent = 100.0F, .direction = NetSimulationDirection::Incoming});
+    for (uint32 number = 0; number < Count; ++number) {
+        CHECK(SendNumber(bed.Client(0), server.socket.LocalAddress(), number));
+    }
+
+    uint8 buffer[32];
+    NetReceiveSlot slot;
+    uint32 calls = 0;
+    for (;; ++calls) {
+        auto waited = server.socket.TryWaitReadable(0);
+        REQUIRE(waited);
+        if (waited.Value() != NetWaitOutcome::Readable) {
+            break;
+        }
+
+        slot.buffer = Span<uint8>(buffer);
+        auto received = server.socket.TryReceive(Span<NetReceiveSlot>(&slot, 1), server.stats);
+        CHECK((received && received.Value() == 0));
+    }
+
+    CHECK((calls > 1 && server.stats.Total(StatSocketRecvDatagrams) == Count));
+    CHECK(server.stats.Total(StatSocketSimDropped) == Count);
+}
+
 TEST(NetSimulation_BadValuesAreClamped) {
     NetTestBed bed;
     REQUIRE(bed.TryInitialize({}));

@@ -27,6 +27,7 @@ struct FateRecorder final : public NetPacketFateSink {
         }
 
         ++count;
+        ownPathCount += fate.isOwnPath ? 1 : 0;
     }
 
     usize CountOf(bool delivered) const noexcept {
@@ -40,6 +41,7 @@ struct FateRecorder final : public NetPacketFateSink {
 
     Row rows[4096];
     usize count = 0;
+    usize ownPathCount = 0;
     bool areItemsRight = true;
 };
 
@@ -218,11 +220,22 @@ TEST(NetSendLedger_LateAcksBelongToTheirPath) {
 
     ledger.ExpireBefore(100, fates);
     REQUIRE(fates.CountOf(false) == 6);
+    CHECK(fates.ownPathCount == 3);
     // 옛 경로의 0–2와 새 경로의 3–5가 함께 확인된다.
     const NetAckResult late = ledger.ProcessAck(AckOf(5, 0b11111), 6, fates);
     CHECK((late.unknownCount == 6 && late.lateCount == 3 && late.hasConfirmation &&
            late.earliestSentNs == 13));
-    CHECK((late.hasRttSample && !late.isForgotten && fates.count == 6));
+    CHECK((late.hasRttSample && late.isSampleOwnPath && !late.isForgotten && fates.count == 6));
+
+    // 옮긴 때와 보낸 때가 같은 시각이어도 번호로 가른다.
+    NetSendLedger same;
+    REQUIRE(same.TryInitialize({.packetCapacity = 64, .itemCapacity = 64}));
+    Send(same, 0, 10);
+    same.StartPath();
+    Send(same, 1, 10);
+    CHECK(!same.ProcessAck(AckOf(0), 2, fates).isSampleOwnPath);
+    CHECK(same.ProcessAck(AckOf(1), 2, fates).isSampleOwnPath);
+    CHECK(fates.ownPathCount == 4);
 }
 
 TEST(NetSendLedger_ReportsAcksOlderThanItsPlaces) {

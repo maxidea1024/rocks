@@ -150,6 +150,16 @@ constinit CVar<int32> PrefixBurstVar = cvar::Var("net.handshake.prefix_burst", 4
                                            .Range(1, 100'000)
                                            .Clamp();
 
+constinit CVar<bool> ReceiveInlineVar =
+    cvar::Var("net.recv.inline", false)
+        .Help("A server reads its socket in the receive pass instead of on a thread of its own. "
+              "Applies to endpoints created afterwards.");
+constinit CVar<int32> ReceiveLaneQueueVar =
+    cvar::Var("net.recv.queue", 4096)
+        .Help("Datagrams the receive thread of a server may queue between two receive passes. "
+              "Rounded up to a power of two.")
+        .Range(256, 65'536)
+        .Clamp();
 constinit CVar<int32> SocketReceiveBufferVar =
     cvar::Var("net.socket.recv_buffer", 0)
         .Help("Socket receive buffer in KiB. 0 uses 4096 for servers and 512 for clients.")
@@ -260,12 +270,12 @@ Result<void> RegisterNetTransportSettings(config::ConfigContext& context) noexce
         return registered;
     }
 
-    return context.Register(SocketReceiveBufferVar, SocketSendBufferVar, CaptureRingBytesVar,
-                            StatsDetailVar, StatsIntervalVar, MaskAddressVar, SimulationPresetVar,
-                            SimulationDirectionVar, SimulationLossVar, SimulationLossBurstVar,
-                            SimulationDelayVar, SimulationJitterVar, SimulationReorderVar,
-                            SimulationDuplicateVar, SimulationCorruptVar, SimulationRateLimitVar,
-                            SimulationSeedVar);
+    return context.Register(
+        ReceiveInlineVar, ReceiveLaneQueueVar, SocketReceiveBufferVar, SocketSendBufferVar,
+        CaptureRingBytesVar, StatsDetailVar, StatsIntervalVar, MaskAddressVar, SimulationPresetVar,
+        SimulationDirectionVar, SimulationLossVar, SimulationLossBurstVar, SimulationDelayVar,
+        SimulationJitterVar, SimulationReorderVar, SimulationDuplicateVar, SimulationCorruptVar,
+        SimulationRateLimitVar, SimulationSeedVar);
 }
 
 void ApplyNetTransportSettings(NetEndpointDesc& desc) noexcept {
@@ -306,6 +316,9 @@ void ApplyNetTransportSettings(NetEndpointDesc& desc) noexcept {
     handshake.prefixBurst = static_cast<uint32>(PrefixBurstVar.Get());
     handshake.halfOpenMs = connection.handshakeTimeoutMs;
 
+    desc.receiveMode =
+        isServer && !ReceiveInlineVar.Get() ? NetReceiveMode::Lane : NetReceiveMode::Inline;
+    desc.receiveQueueCapacity = static_cast<uint32>(ReceiveLaneQueueVar.Get());
     const uint32 defaultBuffer = isServer ? NetServerSocketBufferBytes : NetClientSocketBufferBytes;
     const int32 receiveKibibytes = SocketReceiveBufferVar.Get();
     const int32 sendKibibytes = SocketSendBufferVar.Get();

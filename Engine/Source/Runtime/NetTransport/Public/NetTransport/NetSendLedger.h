@@ -29,6 +29,8 @@ struct NetPacketFate {
     bool delivered = false;
     // ACK를 부르는 패킷이었는지다. 아닌 패킷의 손실은 알 수 없으므로 세지 않는다.
     bool eliciting = false;
+    // 지금 경로로 보냈는지다(StartPath).
+    bool isOwnPath = true;
     Span<const NetPacketItem> items;
 };
 
@@ -64,6 +66,8 @@ struct NetAckResult {
     // 빼면 지연이 손실 시한보다 길어졌을 때 시한이 영영 늘지 않는다.
     bool hasRttSample = false;
     uint64 largestSentNs = 0;
+    // 그 표본을 지금 경로로 보냈는지다(StartPath).
+    bool isSampleOwnPath = false;
     // 손실로 세었는데 도착이 확인된 수다. ACK를 부르지 않는 패킷은 손실로 세지 않으므로 빠진다.
     uint32 unknownCount = 0;
     // 그 가운데 지금 경로로 보낸 수다(StartPath).

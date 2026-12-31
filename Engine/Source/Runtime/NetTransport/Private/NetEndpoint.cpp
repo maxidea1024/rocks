@@ -2,6 +2,7 @@
 
 #include <Core/Algorithms.h>
 #include <Core/Assert.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Crypto/Random.h>
 #include <NetBase/NetMemory.h>
@@ -10,6 +11,7 @@
 
 #include "NetHandshakeClient.h"
 #include "NetHandshakeServer.h"
+#include "NetReceiveLane.h"
 #include "NetReceivedPacket.h"
 #include "NetTransportLog.h"
 #include "NetWire.h"
@@ -17,8 +19,8 @@
 namespace rocks::net {
 namespace {
 
-// 한 번의 Receive가 읽는 묶음 수의 상한이다. 홍수가 와도 tick이 끝난다.
-constexpr uint32 EndpointMaxReceiveBatches = 64;
+// 한 번의 Receive가 처리하는 datagram 수의 상한이다. 홍수가 와도 tick이 끝난다.
+constexpr uint32 EndpointMaxReceiveCount = 4096;
 // 송신 버퍼가 찼을 때 다음 Send까지 들고 있는 datagram 수다.
 constexpr uint32 EndpointBacklogCount = 64;
 // 한 번의 Receive가 읽어 보는 Welcome 수다. 서버 주소로 위조한 것이 와도 키 합의에 시간을 다 쓰지
@@ -51,6 +53,13 @@ NetEndpoint::NetEndpoint() noexcept
 }
 
 NetEndpoint::~NetEndpoint() noexcept {
+    if (receiveLane_) {
+        // 스레드가 끝난 뒤에 통계를 뗀다. 소켓은 그 뒤에 닫힌다.
+        receiveLane_->Stop();
+        publisher_.Detach(receiveLane_->Stats());
+        receiveLane_.Reset();
+    }
+
     for (UniquePtr<NetConnection>& connection : connections_) {
         publisher_.Detach(connection->stats_);
     }
@@ -103,6 +112,26 @@ Result<void> NetEndpoint::TryInitialize(NetEndpointDesc desc,
         return ready;
     }
 
+    if (desc.receiveMode != NetReceiveMode::Inline) {
+        auto lane = UniquePtr<NetReceiveLane>::TryMake(NetAllocator(), NetAllocator());
+        if (!lane) {
+            return Result<void>::Failure(lane.Error());
+        }
+
+        NetReceiveLaneDesc laneDesc;
+        laneDesc.slotCount = desc.receiveQueueCapacity;
+        laneDesc.isThreaded = desc.receiveMode == NetReceiveMode::Lane;
+        if (auto ready = lane.Value()->TryInitialize(laneDesc); !ready) {
+            return ready;
+        }
+
+        // 통계를 붙이면 떼는 것은 소멸자다. 먼저 제자리에 둔다.
+        receiveLane_ = Move(lane.Value());
+        if (auto ready = publisher_.TryAttach(receiveLane_->Stats()); !ready) {
+            return ready;
+        }
+    }
+
     auto opened = NetSocket::TryOpen(desc.socket);
     if (!opened) {
         return Result<void>::Failure(opened.Error());
@@ -138,6 +167,13 @@ Result<void> NetEndpoint::TryInitialize(NetEndpointDesc desc,
     maxConnections_ = desc.maxConnections;
     maskAddresses_ = desc.maskAddresses;
     socket_ = Move(socket.Value());
+    if (receiveLane_) {
+        if (auto started = receiveLane_->TryStart(*socket_); !started) {
+            socket_.Reset();
+            return started;
+        }
+    }
+
     return Result<void>::Success();
 }
 
@@ -305,10 +341,28 @@ Result<uint32> NetEndpoint::Receive(NetTick tick) noexcept {
     }
 
     welcomeCount_ = 0;
-    uint32 total = 0;
     (void)stages_.Enter(NetStage::ReceiveSocket);
-    for (uint32 batch = 0; batch < EndpointMaxReceiveBatches; ++batch) {
-        auto received = socket_->TryReceive(Span<NetReceiveSlot>(buffers_->slots), lane_);
+    const uint32 total = receiveLane_ ? ReceiveQueued() : ReceiveInline();
+    (void)stages_.Enter(NetStage::ReceiveProcess);
+    const uint64 nowNs = socket_->NowNs();
+    for (usize index = 0; index < connections_.Size(); ++index) {
+        ProcessQueue(*connections_[index], nowNs, tick);
+    }
+
+    Flush();
+    RemoveClosed(socket_->NowNs());
+    if (socketError_ != ErrorCode::None) {
+        return Result<uint32>::Failure(socketError_);
+    }
+
+    return Result<uint32>::Success(total);
+}
+
+uint32 NetEndpoint::ReceiveInline() noexcept {
+    uint32 total = 0;
+    while (total < EndpointMaxReceiveCount) {
+        const uint32 room = math::Min(BatchCount, EndpointMaxReceiveCount - total);
+        auto received = socket_->TryReceive(Span<NetReceiveSlot>(buffers_->slots, room), lane_);
         if (!received) {
             socketError_ = received.Error();
             break;
@@ -324,18 +378,29 @@ Result<uint32> NetEndpoint::Receive(NetTick tick) noexcept {
         }
     }
 
-    (void)stages_.Enter(NetStage::ReceiveProcess);
-    for (usize index = 0; index < connections_.Size(); ++index) {
-        ProcessQueue(*connections_[index], tick);
+    return total;
+}
+
+uint32 NetEndpoint::ReceiveQueued() noexcept {
+    uint32 total = 0;
+    while (total < EndpointMaxReceiveCount) {
+        receiveLane_->Step();
+        // 꺼내기 앞에 읽는다. 뒤에 읽으면 빈 줄을 본 뒤에 들어온 마지막 묶음을 두고 오류를 낸다.
+        const ErrorCode error = receiveLane_->Error();
+        const uint32 count = receiveLane_->Drain(
+            EndpointMaxReceiveCount - total,
+            [this](const NetReceiveSlot& slot) noexcept { HandleDatagram(slot); });
+        total += count;
+        if (count == 0) {
+            if (error != ErrorCode::None) {
+                socketError_ = error;
+            }
+
+            break;
+        }
     }
 
-    Flush();
-    RemoveClosed(socket_->NowNs());
-    if (socketError_ != ErrorCode::None) {
-        return Result<uint32>::Failure(socketError_);
-    }
-
-    return Result<uint32>::Success(total);
+    return total;
 }
 
 void NetEndpoint::HandleDatagram(const NetReceiveSlot& slot) noexcept {
@@ -388,7 +453,7 @@ void NetEndpoint::HandleHello(const NetReceiveSlot& slot, Span<const uint8> data
 
     const Span<uint8> reply = NextSendBuffer();
     const usize byteCount =
-        server_->HandleHello(datagram, slot.address, slot.receiveTimeNs, publisher_.Host(), reply,
+        server_->HandleHello(datagram, slot.address, socket_->NowNs(), publisher_.Host(), reply,
                              [this]() noexcept { return MakeIndex(); });
     if (byteCount != 0) {
         CommitSend(slot.address, byteCount);
@@ -397,6 +462,7 @@ void NetEndpoint::HandleHello(const NetReceiveSlot& slot, Span<const uint8> data
 
 void NetEndpoint::HandleHandshakeReply(const NetReceiveSlot& slot,
                                        Span<const uint8> datagram) noexcept {
+    const uint64 nowNs = socket_->NowNs();
     for (UniquePtr<NetConnection>& connection : connections_) {
         if (connection->state_ != NetConnectionState::Connecting ||
             !(connection->remote_ == slot.address)) {
@@ -406,8 +472,8 @@ void NetEndpoint::HandleHandshakeReply(const NetReceiveSlot& slot,
         NetHandshakeClient& handshake = *connection->handshake_;
         switch (static_cast<NetDatagramKind>(datagram[0])) {
         case NetDatagramKind::CookieReply:
-            if (handshake.AcceptCookie(datagram, slot.receiveTimeNs)) {
-                connection->nowNs_ = slot.receiveTimeNs;
+            if (handshake.AcceptCookie(datagram, nowNs)) {
+                connection->nowNs_ = nowNs;
                 connection->AddEvent(NetConnectionEventKind::CookieReceived);
                 return;
             }
@@ -416,7 +482,7 @@ void NetEndpoint::HandleHandshakeReply(const NetReceiveSlot& slot,
         case NetDatagramKind::Reject:
             if (handshake.AcceptReject(datagram)) {
                 connection->rejectReason_ = handshake.RejectReason();
-                connection->nowNs_ = slot.receiveTimeNs;
+                connection->nowNs_ = nowNs;
                 connection->AddEvent(NetConnectionEventKind::Rejected,
                                      static_cast<uint32>(handshake.RejectReason()),
                                      handshake.RejectVersion());
@@ -439,10 +505,10 @@ void NetEndpoint::HandleHandshakeReply(const NetReceiveSlot& slot,
 
             publisher_.Host().Add(StatHandshakeCompleted);
             publisher_.Host().Record(StatHandshakeTimeMs,
-                                     static_cast<double>(slot.receiveTimeNs - handshake.StartNs()) /
+                                     static_cast<double>(nowNs - handshake.StartNs()) /
                                          EndpointNanosecondsPerMillisecond);
-            connection->AttachSession(Move(session.Value()), remoteIndex, slot.receiveTimeNs);
-            connection->nowNs_ = slot.receiveTimeNs;
+            connection->AttachSession(Move(session.Value()), remoteIndex, slot.receiveTimeNs,
+                                      nowNs);
             connection->handshake_.Reset();
             LogState(*connection, "open");
             connection->SetState(NetConnectionState::Open);
@@ -478,9 +544,9 @@ void NetEndpoint::HandleTransport(const NetReceiveSlot& slot, Span<const uint8> 
     }
 
     usize bodyBytes = 0;
-    if (connection.OpenDatagram(datagram, slot.receiveTimeNs, lane_, Span<uint8>(packet->body),
-                                bodyBytes) != NetConnection::OpenResult::Accepted ||
-        !connection.AdmitReceive(datagram.Size(), slot.receiveTimeNs)) {
+    if (connection.OpenDatagram(datagram, lane_, Span<uint8>(packet->body), bodyBytes) !=
+            NetConnection::OpenResult::Accepted ||
+        !connection.AdmitReceive(datagram.Size(), slot.receiveTimeNs, socket_->NowNs())) {
         ReturnPacket(packet);
         return;
     }
@@ -547,14 +613,13 @@ void NetEndpoint::PromoteHalfOpen(uint32 index, const NetReceiveSlot& slot,
         return;
     }
 
+    const uint64 nowNs = socket_->NowNs();
     NetConnection& connection = *added.Value();
     connection.accepted_ = true;
-    connection.nowNs_ = slot.receiveTimeNs;
-    connection.AttachSession(Move(entry->session), remoteIndex, slot.receiveTimeNs);
+    connection.AttachSession(Move(entry->session), remoteIndex, slot.receiveTimeNs, nowNs);
     publisher_.Host().Add(StatHandshakeCompleted);
-    publisher_.Host().Record(StatHandshakeTimeMs,
-                             static_cast<double>(slot.receiveTimeNs - entry->startNs) /
-                                 EndpointNanosecondsPerMillisecond);
+    publisher_.Host().Record(StatHandshakeTimeMs, static_cast<double>(nowNs - entry->startNs) /
+                                                      EndpointNanosecondsPerMillisecond);
     server_->MarkCompleted(*entry);
     LogState(connection, "open");
     connection.SetState(NetConnectionState::Open);
@@ -590,7 +655,7 @@ void NetEndpoint::RefuseSession(crypto::ChannelSession& session, NetCloseReason 
     }
 }
 
-void NetEndpoint::ProcessQueue(NetConnection& connection, NetTick tick) noexcept {
+void NetEndpoint::ProcessQueue(NetConnection& connection, uint64 nowNs, NetTick tick) noexcept {
     if (connection.queue_.IsEmpty()) {
         return;
     }
@@ -602,7 +667,7 @@ void NetEndpoint::ProcessQueue(NetConnection& connection, NetTick tick) noexcept
                });
     for (NetReceivedPacket* packet : connection.queue_) {
         if (connection.state_ == NetConnectionState::Open) {
-            connection.ProcessPacket(*packet, tick);
+            connection.ProcessPacket(*packet, nowNs, tick);
         }
 
         ReturnPacket(packet);
@@ -803,13 +868,37 @@ Result<void> NetEndpoint::TryRebind() noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    const bool wasReceiving = receiveLane_ && receiveLane_->IsRunning();
+    PauseReceiving();
     auto rebound = socket_->TryRebind();
     if (rebound) {
         // 앞의 오류는 옛 소켓의 것이다.
         socketError_ = ErrorCode::None;
+        if (receiveLane_) {
+            receiveLane_->ForgetError();
+        }
+    }
+
+    if (wasReceiving) {
+        // 다시 읽지 못하는 것은 다음 Receive가 알린다. 소켓은 새것이다.
+        (void)TryResumeReceiving();
     }
 
     return rebound;
+}
+
+void NetEndpoint::PauseReceiving() noexcept {
+    if (receiveLane_) {
+        receiveLane_->Pause();
+    }
+}
+
+Result<void> NetEndpoint::TryResumeReceiving() noexcept {
+    return receiveLane_ ? receiveLane_->Resume() : Result<void>::Success();
+}
+
+uint64 NetEndpoint::LaneTotal(const NetStat& stat) const noexcept {
+    return lane_.Total(stat) + (receiveLane_ ? receiveLane_->Stats().Total(stat) : 0);
 }
 
 void NetEndpoint::CloseAll(NetCloseReason reason, StringView text) noexcept {

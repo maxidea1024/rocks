@@ -275,6 +275,11 @@ Result<void> NetServerHost::TryListen(World& world, const MapDesc& map) noexcept
 
     desc.endpoint.stats.role = NetStatRole::Server;
     desc.endpoint.socket.memoryNetwork = host.memoryNetwork;
+    if (host.memoryNetwork != nullptr) {
+        // 가상 시각으로 도는 망이다. 읽는 스레드가 따로 돌면 결과가 달라진다.
+        desc.endpoint.receiveMode = NetReceiveMode::Inline;
+    }
+
     desc.endpoint.socket.port = host.port >= 0                ? static_cast<uint16>(host.port)
                                 : shared_.settings != nullptr ? NetServerPortSetting()
                                                               : NetDefaultGamePort;
