@@ -207,6 +207,10 @@ public:
     // path를 file(절대 OS 경로 — 새 원본 전체)로 다시 임포트한다("Reimport with New File").
     // 나머지는 Reimport와 같다.
     Result<void> ReimportWithFile(StringView path, StringView file, DoneCallback&& onDone) noexcept;
+    // path를 새 파일로 다시 임포트할 수 있는지다. 화면이 파일을 묻기 전에 부른다. 임포터가 없거나
+    // 고른 파일 하나를 받지 못하면 실패 줄로 알리고 거짓이다(파일을 골라도 소용없다). 기록을 읽지
+    // 못하면 참이다 — 재임포트가 까닭을 알린다. 오류는 Rename과 같다.
+    Result<bool> CheckNewSource(StringView path) noexcept;
     // 임포트 기록이 없는 path에 file(절대 OS 경로)을 처음 넣는다("Import..." — 23.5절 7,
     // EditorAssetSession::CanImportInto가 참인 에셋). id와 사용자가 고친 설정은 남는다. 물음·실패
     // 목록·결과는 ReimportWithFile과 같고 문구만 임포트다. 되돌리기 기록은 없다.

@@ -1,3 +1,5 @@
+#include "OutputDeviceText.h"
+
 #include <Audio/AudioLog.h>
 #include <Audio/AudioOutputDevice.h>
 #include <Audio/ChannelMap.h>
@@ -237,7 +239,7 @@ void AudioOutputDevice::StopSwapThread() noexcept {
 
 void AudioOutputDevice::RunSwap() noexcept {
     // 옛 backend를 멈추고 닫는다(콜백 종료 장벽 — 이 뒤로 옛 콜백은 링을 읽지 않는다).
-    const char* previousName = swapInfo_.backendName;
+    const AudioOutputDeviceInfo previous = swapInfo_;
     if (active_ != nullptr) {
         (void)active_->Stop();
         active_->Close();
@@ -258,6 +260,7 @@ void AudioOutputDevice::RunSwap() noexcept {
         retryFailures_ = 0;
         swapInfo_.usingNull = false;
         swapInfo_.backendName = backend_->Name();
+        (void)backend_->DeviceName(Span<char>(swapInfo_.deviceName));
         swapInfo_.backendError = ErrorCode::None;
         swapInfo_.backendNativeError = 0;
     } else {
@@ -275,6 +278,7 @@ void AudioOutputDevice::RunSwap() noexcept {
 
         swapInfo_.usingNull = true;
         swapInfo_.backendName = null_.Name();
+        (void)null_.DeviceName(Span<char>(swapInfo_.deviceName));
         ++swapInfo_.swapFailures;
         fellBack = true;
         // Null에서 다시 열어 보는 재시도(Retry)가 실패한 것은 이미 Null이라 Info로 남긴다(같은
@@ -308,10 +312,13 @@ void AudioOutputDevice::RunSwap() noexcept {
     ++swapInfo_.swaps;
     Log::Info(
         LogAudio,
-        "Audio output swapped ({Reason}): {Previous} -> {Backend}, {Channels} device channels, "
-        "{Ms} ms",
-        AudioDeviceSwapReasonName(swapReason_), previousName != nullptr ? previousName : "none",
-        swapInfo_.backendName, negotiated.deviceChannels, elapsed / SwapNanosecondsPerMillisecond);
+        "Audio output swapped ({Reason}): {PreviousBackend}, device {PreviousDevice} -> {Backend}, "
+        "device {Device} ({Choice}), {Channels} device channels, {Ms} ms",
+        AudioDeviceSwapReasonName(swapReason_),
+        previous.backendName != nullptr ? previous.backendName : "none",
+        OutputDeviceLabel(previous), swapInfo_.backendName, OutputDeviceLabel(swapInfo_),
+        OutputDeviceChoice(swapInfo_), negotiated.deviceChannels,
+        elapsed / SwapNanosecondsPerMillisecond);
     swapState_.Store<MemoryOrder::Release>(fellBack ? SwapFellBack : SwapSucceeded);
 }
 

@@ -1,16 +1,112 @@
 diff --git a/nanosvg.h b/nanosvg.h
-index 291ecbf..4f42bdc 100644
+index 291ecbf..d6406d7 100644
 --- a/nanosvg.h
 +++ b/nanosvg.h
-@@ -213,6 +213,7 @@ void nsvgDelete(NSVGimage* image);
+@@ -198,6 +198,9 @@ void nsvgDelete(NSVGimage* image);
+ #include <stdlib.h>
+ #include <stdio.h>
+ #include <math.h>
++#ifdef _MSC_VER
++#include <share.h> /* Rocks modification: see ThirdParty.json modifications. */
++#endif
+ 
+ #define NSVG_PI (3.14159265358979323846264338327f)
+ #define NSVG_KAPPA90 (0.5522847493f)	// Length proportional to radius of a cubic bezier handle for 90deg arcs.
+@@ -212,7 +215,18 @@ void nsvgDelete(NSVGimage* image);
+ #define NSVG_NOTUSED(v) do { (void)(1 ? (void)0 : ( (void)(v) ) ); } while(0)
  #define NSVG_RGB(r, g, b) (((unsigned int)r) | ((unsigned int)g << 8) | ((unsigned int)b << 16))
  
++/* Rocks modification: see ThirdParty.json modifications. The Microsoft CRT deprecates sscanf and fopen. The formats have
++   integer conversions only, so sscanf_s takes the same arguments. _fsopen with _SH_DENYNO shares the file like fopen. */
  #ifdef _MSC_VER
++	#define NSVG_SSCANF sscanf_s
++	#define NSVG_FOPEN(name, mode) _fsopen(name, mode, _SH_DENYNO)
++#else
++	#define NSVG_SSCANF sscanf
++	#define NSVG_FOPEN(name, mode) fopen(name, mode)
++#endif
++
++#ifdef _MSC_VER
 +	#pragma warning (push) /* Rocks modification: see ThirdParty.json modifications. */
  	#pragma warning (disable: 4996) // Switch off security warnings
  	#pragma warning (disable: 4100) // Switch off unreferenced formal parameter warnings
  	#ifdef __cplusplus
-@@ -3208,7 +3209,7 @@ NSVGimage* nsvgParseFromFile(const char* filename, const char* units, float dpi)
+@@ -225,6 +239,18 @@ void nsvgDelete(NSVGimage* image);
+ #endif
+ 
+ 
++/* Rocks modification: see ThirdParty.json modifications. Copies at most size - 1 characters and fills the rest of size with
++   '\0': the same bytes as strncpy(dst, src, size - 1) and a terminator (the Microsoft CRT deprecates strncpy). */
++static void nsvg__copyText(char* dst, const char* src, size_t size)
++{
++	size_t length = 0;
++	while (length + 1 < size && src[length] != '\0') {
++		dst[length] = src[length];
++		length++;
++	}
++	memset(dst + length, 0, size - length);
++}
++
+ static int nsvg__isspace(char c)
+ {
+ 	return strchr(" \t\n\v\f\r", c) != 0;
+@@ -1257,9 +1283,9 @@ static const char* nsvg__getNextPathItem(const char* s, char* it)
+ static unsigned int nsvg__parseColorHex(const char* str)
+ {
+ 	unsigned int r=0, g=0, b=0;
+-	if (sscanf(str, "#%2x%2x%2x", &r, &g, &b) == 3 )		// 2 digit hex
++	if (NSVG_SSCANF(str, "#%2x%2x%2x", &r, &g, &b) == 3 )		// 2 digit hex
+ 		return NSVG_RGB(r, g, b);
+-	if (sscanf(str, "#%1x%1x%1x", &r, &g, &b) == 3 )		// 1 digit hex, e.g. #abc -> 0xccbbaa
++	if (NSVG_SSCANF(str, "#%1x%1x%1x", &r, &g, &b) == 3 )		// 1 digit hex, e.g. #abc -> 0xccbbaa
+ 		return NSVG_RGB(r*17, g*17, b*17);			// same effect as (r<<4|r), (g<<4|g), ..
+ 	return NSVG_RGB(128, 128, 128);
+ }
+@@ -1274,7 +1300,7 @@ static unsigned int nsvg__parseColorRGB(const char* str)
+ 	unsigned int rgbi[3];
+ 	float rgbf[3];
+ 	// try decimal integers first
+-	if (sscanf(str, "rgb(%u, %u, %u)", &rgbi[0], &rgbi[1], &rgbi[2]) != 3) {
++	if (NSVG_SSCANF(str, "rgb(%u, %u, %u)", &rgbi[0], &rgbi[1], &rgbi[2]) != 3) {
+ 		// integers failed, try percent values (float, locale independent)
+ 		const char delimiter[3] = {',', ',', ')'};
+ 		str += 4; // skip "rgb("
+@@ -1923,8 +1949,7 @@ static int nsvg__parseAttr(NSVGparser* p, const char* name, const char* value)
+ 	} else if (strcmp(name, "paint-order") == 0) {
+ 		attr->paintOrder = nsvg__parsePaintOrder(value);
+ 	} else if (strcmp(name, "id") == 0) {
+-		strncpy(attr->id, value, 63);
+-		attr->id[63] = '\0';
++		nsvg__copyText(attr->id, value, 64); /* Rocks modification: see ThirdParty.json modifications. */
+ 	} else if (strcmp(name, "class") == 0) {
+ 		nsvg__applyClassStyles(p, value);
+ 	}
+@@ -2744,8 +2769,7 @@ static void nsvg__parseGradient(NSVGparser* p, const char** attr, signed char ty
+ 
+ 	for (i = 0; attr[i]; i += 2) {
+ 		if (strcmp(attr[i], "id") == 0) {
+-			strncpy(grad->id, attr[i+1], 63);
+-			grad->id[63] = '\0';
++			nsvg__copyText(grad->id, attr[i+1], 64); /* Rocks modification: see ThirdParty.json modifications. */
+ 		} else if (!nsvg__parseAttr(p, attr[i], attr[i + 1])) {
+ 			if (strcmp(attr[i], "gradientUnits") == 0) {
+ 				if (strcmp(attr[i+1], "objectBoundingBox") == 0)
+@@ -2781,8 +2805,7 @@ static void nsvg__parseGradient(NSVGparser* p, const char** attr, signed char ty
+ 					grad->spread = NSVG_SPREAD_REPEAT;
+ 			} else if (strcmp(attr[i], "xlink:href") == 0) {
+ 				const char *href = attr[i+1];
+-				strncpy(grad->ref, href+1, 62);
+-				grad->ref[62] = '\0';
++				nsvg__copyText(grad->ref, href+1, 63); /* Rocks modification: see ThirdParty.json modifications. */
+ 			}
+ 		}
+ 	}
+@@ -3204,11 +3227,11 @@ NSVGimage* nsvgParseFromFile(const char* filename, const char* units, float dpi)
+ 	char* data = NULL;
+ 	NSVGimage* image = NULL;
+ 
+-	fp = fopen(filename, "rb");
++	fp = NSVG_FOPEN(filename, "rb"); /* Rocks modification: see ThirdParty.json modifications. */
  	if (!fp) goto error;
  	if (fseek(fp, 0, SEEK_END)) goto error;
  	size = ftell(fp);
@@ -19,7 +115,7 @@ index 291ecbf..4f42bdc 100644
  	if (fseek(fp, 0, SEEK_SET)) goto error;
  	data = (char*)malloc(size+1);
  	if (data == NULL) goto error;
-@@ -3273,6 +3274,10 @@ void nsvgDelete(NSVGimage* image)
+@@ -3273,6 +3296,10 @@ void nsvgDelete(NSVGimage* image)
  	free(image);
  }
  

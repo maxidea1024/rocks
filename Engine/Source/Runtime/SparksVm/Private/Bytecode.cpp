@@ -1,5 +1,7 @@
 #include <SparksVm/Bytecode.h>
 
+#include <Core/Math/MathUtility.h>
+
 // 참조 표 종류의 이름이다(덤프).
 
 namespace rocks::sparks {
@@ -34,6 +36,52 @@ const char* BytecodeEditNumberKindName(BytecodeEditNumberKind kind) noexcept {
     }
 
     return "?";
+}
+
+const char* BytecodeNetConditionName(BytecodeNetCondition condition) noexcept {
+    switch (condition) {
+    case BytecodeNetCondition::None:
+        return "everyone";
+    case BytecodeNetCondition::OwnerOnly:
+        return "owner-only";
+    case BytecodeNetCondition::SkipOwner:
+        return "skip-owner";
+    case BytecodeNetCondition::InitialOnly:
+        return "initial-only";
+    case BytecodeNetCondition::Count:
+        break;
+    }
+
+    return "?";
+}
+
+namespace {
+
+double NetRangeStepCount(double minimum, double maximum, double precision) noexcept {
+    constexpr double DoubleEpsilon = 0x1p-52;
+    constexpr double MaxTolerance = 0.25;
+    const double ratio = (maximum - minimum) / precision;
+    const double nearest = math::Floor(ratio + 0.5);
+    const double tolerance =
+        4.0 * DoubleEpsilon * ((math::Abs(minimum) + math::Abs(maximum)) / precision);
+    const bool whole = nearest >= 1.0 && math::Abs(ratio - nearest) <=
+                                             (tolerance < MaxTolerance ? tolerance : MaxTolerance);
+    return whole ? nearest : math::Ceil(ratio);
+}
+
+} // namespace
+
+uint64 BytecodeNetRangeSteps(double minimum, double maximum, double precision) noexcept {
+    ROCKS_ASSERT(BytecodeNetRangeFits(minimum, maximum, precision));
+    return static_cast<uint64>(NetRangeStepCount(minimum, maximum, precision));
+}
+
+bool BytecodeNetRangeFits(double minimum, double maximum, double precision) noexcept {
+    constexpr double MaxSteps = 0xFFFF'FFFF;
+    const double span = maximum - minimum;
+    return math::IsFinite(minimum) && math::IsFinite(maximum) && math::IsFinite(precision) &&
+           math::IsFinite(span) && span > 0.0 && precision > 0.0 &&
+           NetRangeStepCount(minimum, maximum, precision) <= MaxSteps;
 }
 
 const char* BytecodeTickPhaseName(BytecodeTickPhase phase) noexcept {

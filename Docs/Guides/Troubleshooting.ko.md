@@ -151,6 +151,7 @@
 | 시험 에셋을 더하고 쿠킹했는데 장면이 그 에셋을 찾지 못한다 | 7.59 |
 | 머티리얼 하나 때문에 쿠킹이 `InvalidArgument`로 끝난다 | 7.60 |
 | 빌드가 컴파일을 다 끝낸 뒤 자식 프로세스 없이 십몇 분 멈춘 듯하다 | 7.61 |
+| 긴 빌드의 로그에 `Build records: saved` 줄이 한참 나오지 않거나, 강제로 꺼진 빌드가 끝낸 컴파일을 많이 다시 한다 | 7.61 |
 | WARP에서 프레임 생성을 켜면 프로그램이 죽는다 | 7.62 |
 | `Engine_EditDefaultsAreWithinEditRanges`가 값이 멀쩡한 새 struct를 위반으로 낸다 | 7.63 |
 | `asset-cook`에 경로를 하나만 주었는데 프로젝트의 셰이더를 모두 만든다 | 7.64 |
@@ -159,6 +160,15 @@
 | 임포트로 만든 텍스처 파일을 지운 뒤 주 에셋을 재임포트하면 `MissingDependency`로 거부된다 | 7.67 |
 | 병합한 뒤 엔진 셰이더가 "no matching function for call to"로 실패한다 | 7.68 |
 | 도구 시험이 `were not built from the current sources`로 시작하지 않는다 | 7.69 |
+| 정책 검사가 맥에서만 `matches no declaration; remove it`으로 실패한다 | 7.70 |
+| 되던 Sparks 스크립트의 `@net` 필드가 S0623, S1002, S1012로 컴파일되지 않는다 | 7.79 |
+| 게임이나 쿠킹이 `the Sparks module ... was built by another engine version`으로 멈춘다 | 7.80 |
+| Sparks에서 `Items[0] = Take()`나 `Items.Add(Take())` 뒤에 `Take`가 더한 원소가 사라진다 | 7.81 |
+| 다른 스크립트의 `on Enable`에서 고친 필드의 `Changed`가 오지 않는다 | 7.82 |
+| 게임의 소리가 나지 않는다(로그에는 오류가 없다) | 7.83 |
+| 같은 그래프의 오류가 실행할 때마다 다른 노드에 표시된다 | 7.84 |
+| 접힌 노드의 출력을 자기 입력에 이었는데 순환 오류 없이 연결만 사라진다 | 7.85 |
+| `Native.ThirdPartyDirectivesHideNoWarnings`가 `upstream diagnostic directives hide warnings`로 실패한다 | 7.86 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -1097,8 +1107,9 @@
 ### 7.61 빌드가 컴파일을 다 끝낸 뒤 자식 프로세스 없이 십몇 분 멈춘 듯하다
 
 - **원인:** 빌드가 끝나는 순간 도는 중의 기록 저장(`RecordCheckpoints`)이 입력을 확인하고 있었다. 그 확인은 우선순위를 낮춘 스레드에서 도는데, 빌드의 마지막 일이 같은 스레드에서 이어졌다. CPU가 꽉 찬 PC에서는 그 스레드가 차례를 거의 받지 못한다. `Sandbox`에서 945초 걸린 적이 있다.
-- **고침:** 이어지는 일을 보통 우선순위의 스레드 풀에서 돌리고, 빌드가 끝나면 도는 확인의 우선순위도 되돌린다. 시험은 `Rocks.Build.Tests --group record-checkpoints`에 있다.
-- **옛 도구로 도는 빌드:** 취소하지 않고 기다리면 끝난다.
+- **같은 원인의 다른 증상:** 도는 중의 저장이 멈춘다. 그동안 컴퓨터가 꺼지거나 빌드가 강제로 끝나면 끝낸 컴파일을 다시 한다. 2026-12-31에 `RocksStrata` 빌드가 36분 동안 한 번도 저장하지 못했다. 확인 스레드는 25분 동안 CPU를 2초 받았다.
+- **고침:** 확인 스레드의 우선순위를 낮추지 않는다. 확인이 10분보다 오래 걸리면 `the input check has been running for ...` 줄로 알린다. 시험은 `Rocks.Build.Tests --group record-checkpoints`에 있다.
+- **옛 도구로 도는 빌드:** 끝에서 멈춘 듯하면 취소하지 않고 기다리면 끝난다. 도는 중이면 정상 취소(Ctrl+C)가 끝낸 액션의 기록을 모두 저장한다.
 
 ### 7.62 WARP에서 프레임 생성을 켜면 프로그램이 죽는다
 
@@ -1158,6 +1169,86 @@
 - **원인:** `Programs/Rocks.Tools.csproj`는 `Rocks.Build.Tests`, `Rocks.Build.IntegrationTests`, `Rocks.Commandlet.Tests`를 빌드하지 않는다. 이것만 빌드하고 시험 DLL을 직접 돌리면 옛 DLL이 돈다.
 - **고침:** 네 시험 프로그램이 시작할 때 PDB에 적힌 소스 해시를 지금 파일과 견준다(`SourceFreshness`). 바뀌거나 없어지거나 새로 생긴 소스가 있으면 이름을 말하고 종료 코드 2로 끝난다. 오류에 적힌 `dotnet build <프로젝트> -c Debug`를 돌리고 다시 시험한다.
 - **아니었던 것:** 도구 빌드에 시험 프로젝트를 더하는 방법은 쓰지 않았다. 시험을 돌리지 않는 빌드까지 모두 느려진다.
+
+### 7.70 정책 검사가 맥에서만 "matches no declaration; remove it"으로 실패한다
+
+- **증상:** `Policy.RepositoryLocalization`이 Windows에서는 통과하고 맥 CI에서는 `LocalizationAllowList.json5`의 `properties` 항목 7개를 쓰이지 않는다고 한다. 지우면 Windows에서 경고가 나와 다시 넣게 된다.
+- **원인:** 틀린 쪽은 Windows였다. UI 헤더의 public 필드는 `ui` 항목 하나로 덮는 것이 규칙인데, 검사가 헤더의 전체 경로를 글자로 견준다. `PolicyChecks.Files`가 찾는 폴더의 `/`를 그대로 두어 Windows에서는 같은 파일의 경로가 폴더마다 달랐고, 비교가 늘 어긋났다.
+- **확인한 방법:** 고친 뒤 항목을 지우기 전의 저장소를 Windows에서 검사하면 맥 CI와 같은 7개가 나온다. 시험 `Policy.LocalizationPropertyInUiHeader`는 고치기 전 Windows에서 실패한다.
+- **고침:** `PolicyChecks.Files`가 폴더 경로를 `Path.GetFullPath`로 맞추고, 중복 항목 7개를 지웠다.
+- **아니었던 것:** 맥에서 선언을 못 읽는 문제(대소문자, 줄바꿈, 파일 순서, `#if`)가 아니었다.
+- **스펙:** [Localization 3.5절](../Design/Localization/03-Principles.ko.md)
+
+### 7.79 되던 Sparks 스크립트의 `@net` 필드가 S0623, S1002, S1012로 컴파일되지 않는다
+
+- **증상:** 엔진을 올린 뒤 `@net` 필드에 오류가 난다. 스크립트는 고치지 않았다.
+- **조건:** bytecode 형식 27(2027-01-01)부터다. `@net var X: int`처럼 인자 없는 숫자, bool, enum, 객체 참조(`Actor?`) 필드는 그대로 컴파일된다.
+- **원인:** 전에는 컴파일러가 `@net`의 값을 검사하지 않았다. 여기서 거부하는 값은 모두 엔진이 복제를 시작할 때 거부하는 값이다.
+- **고침:** 오류가 가리키는 자리를 아래처럼 바꾼다.
+
+| 전에 되던 것 | 바꿀 것 |
+|---|---|
+| `@net var Names: Array<string> = [];` (S1012 — 가장 클 때 16,384 bit를 넘는다) | `@net(MaxCount: 16, MaxElementBytes: 32) var Names: Array<string> = [];` |
+| `@net var Bags: Array<Bag> = [];`이고 `Bag`에 문자열이 있다 (S1012) | struct 안에 상한을 적는다: `struct Bag { @net(MaxCount: 32) var Name = ""; }`. 목록에도 `MaxCount:`를 적는다 |
+| `@net var A: Array<int>? = null;` (S1002) | `?`를 뺀다. 빈 목록이 값 없음을 뜻한다 |
+| `@net var B: Array<Array<int>> = [];`, `Array<int?>` (S1002) | 안쪽을 struct에 담고 그 struct의 목록으로 바꾼다 |
+| `@net var C: Set<Tag>;`, `Map<vec3, int>` (S1002) | 키를 정수, enum, `string` 등으로 바꾸거나 struct의 `Array`로 바꾼다 |
+| `@net(Min: 0, Max: 1) var D = 0.5;` (S0623) | 실수 범위에는 정밀도를 적는다: `@net(Min: 0, Max: 1, Precision: 0.01)` |
+| `@net(Min: 5, Max: 5)`, `MaxCount: 100000`, `Group: "팀 A"`, `vec2`의 `Precision:` (S0623) | 두 끝을 다르게, 상한은 65,535까지, 그룹 이름은 ASCII 식별자로, `Precision:`은 실수와 `vec3`에만 |
+
+- **스펙:** [Sparks 언어 14.2절](../Design/SparksLanguage/14-Network.ko.md), [ScriptRuntime 56장](../Design/ScriptRuntime/56-EI7b.ko.md)
+
+### 7.80 게임이나 쿠킹이 `the Sparks module ... was built by another engine version`으로 멈춘다
+
+- **증상:** 엔진을 올리거나 다른 브랜치로 바꾼 뒤 Sparks 프로그램이 열리지 않는다. 전에는 같은 경우에 `could not be read: UnsupportedVersion`이 나와 파일이 깨진 것처럼 보였다.
+- **원인:** `.sparkc`의 bytecode 형식 버전이 실행 파일과 다르다. 파일은 멀쩡하다.
+- **고침:** 게임 타깃을 다시 빌드한다. `.sparkc`는 그때 만들어진다. 쿠킹한 콘텐츠에서 `cook the content again`이 나오면 빌드한 뒤 다시 쿠킹한다. Sparks 클래스를 쓰는 레벨과 prefab도 키에 형식 버전이 있어 함께 다시 구워진다.
+- **스펙:** [ScriptRuntime 56장](../Design/ScriptRuntime/56-EI7b.ko.md) 7b-D11
+
+### 7.81 Sparks에서 `Items[0] = Take()`나 `Items.Add(Take())` 뒤에 `Take`가 더한 원소가 사라진다
+
+- **증상:** 오른쪽이나 인자로 부른 함수가 같은 컨테이너나 struct 필드를 고치면 그 변경이 오류 없이 없어진다.
+- **원인:** 컴파일러가 컨테이너를 먼저 읽어 두고, 함수를 부른 뒤 그 앞 값에 고친 것을 통째로 다시 썼다.
+- **고침:** 바깥 값을 쓰기 바로 앞에서 읽게 했다. 이 수정이 없는 엔진에서 빌드한 `.sparkc`는 다시 빌드해야 한다.
+- **스펙:** [SparksLanguage 3.3절](../Design/SparksLanguage/03-Grammar/03.03-StatementsAndExpressions.ko.md)
+
+### 7.82 다른 스크립트의 `on Enable`에서 고친 필드의 `Changed`가 오지 않는다
+
+- **증상:** 병사가 `on Enable`에서 이미 활성인 분대의 `Count`를 올리면 값은 바뀌는데 `on Count.Changed`가 실행되지 않는다. `Awake`에서도 같다.
+- **원인:** `Awake`·`Enable`이 도는 동안에는 어느 instance의 필드든 `Changed`를 내지 않았다. 막아야 하는 것은 아직 활성이 아닌 그 instance의 필드뿐이다.
+- **고침:** 필드를 가진 instance가 활성인지로 판정한다. `on Disable`·`on Destroy` 안의 쓰기는 규칙대로 내지 않는다.
+- **스펙:** [SparksLanguage 5.3절](../Design/SparksLanguage/05-LifecycleAndEvents.ko.md)
+
+### 7.83 게임의 소리가 나지 않는다(로그에는 오류가 없다)
+
+- **로그로 가리기:** `Audio output opened` 줄의 `device` 뒤가 소리를 낸 장치다. 듣고 있는 장치와 다르면 시스템 기본 장치가 다른 것이다. `(no output)`이면 장치를 열지 못했다. `Audio output volume is multiplied by 0`이 있으면 창이 비활성이라 조용한 것이다(`audio.unfocused.volume`).
+- **둘 다 맞으면:** 게임이 소리를 만들고 있는지 출력 캡처(WAV)로 가린다. 캡처에 소리가 있으면 엔진 밖이므로 다른 프로그램에서도 같은지 본다.
+- **겪은 일:** 블루투스 스피커에서 브라우저가 소리를 내는 동안만 게임 소리가 들렸다(2026-12-31). 다른 게임도 같았으므로 데모의 문제가 아니다. 스피커나 드라이버가 까닭으로 보이지만 확인하지 않았다.
+- **고침:** 그때의 로그에는 장치 이름이 없어 가리는 데 오래 걸렸다. 장치 이름과 비활성 창의 음량을 로그에 남기게 했다.
+- **스펙:** [오디오 3.68.2절](../Design/AudioSystem/03-Design/03.68-GraphErrorsAndOutputLog.ko.md)
+
+### 7.84 같은 그래프의 오류가 실행할 때마다 다른 노드에 표시된다
+
+- **증상:** 사운드 그래프에 출력 노드를 둘 두면 "more than one output node"가 실행마다 다른 노드에 표시됐다.
+- **원인:** 노드를 id 순으로 보고 둘째부터 오류를 냈다. 노드 id는 만들 때마다 임의다.
+- **고침:** 관련된 노드 모두에 표시한다. 겹친 이름, 어긋난 변수, 순환도 같다. 다른 그래프 컴파일러에서도 "둘째부터"로 진단하는 코드는 같은 문제를 만든다.
+- **스펙:** [오디오 3.68.1절](../Design/AudioSystem/03-Design/03.68-GraphErrorsAndOutputLog.ko.md)
+
+### 7.85 접힌 노드의 출력을 자기 입력에 이었는데 순환 오류 없이 연결만 사라진다
+
+- **증상:** 컴파일은 성공하는데 안쪽 노드의 입력이 연결 없는 것으로 다뤄진다. 편집기는 이런 연결을 막으므로 손으로 고친 문서나 도구로 만든 문서에서 생긴다.
+- **원인:** 공용 펼치기(`FlattenCollapsedGraphs`)가 이미 뺀 접힌 노드를 간선의 소스로 남겼다. 머티리얼, 사운드, 애니메이션, Control Rig, 텍스처 그래프가 모두 이 함수를 쓴다.
+- **고침:** 출력의 실제 소스를 따라가 안쪽 고리로 남긴다. 계산하는 노드가 없는 고리는 문제 `Loop`로 알리고 다섯 컴파일러가 순환 오류로 보인다. 머티리얼과 Control Rig의 함수 안에 있으면 함수를 부르는 노드에도 난다.
+- **스펙:** [NodeGraph 10.1절](../Design/NodeGraph/10-NodeRegistration.ko.md)
+
+### 7.86 외부 라이브러리의 진단 지시문 검사가 실패한다
+
+- **증상:** 제품 빌드는 경고 없이 끝나는데 시험 타깃의 마지막 단계 `Rocks.ToolTests native`에서 `<라이브러리>: upstream diagnostic directives hide warnings`가 나온다.
+- **원인:** 원본에 있는 `#pragma warning(disable: …)`이 실제 경고를 가리고 있다. clang-cl은 MSVC 번호 일부를 따른다(4996은 `-Wdeprecated-declarations`, 4100은 `-Wunused-parameter`). 검사는 지시문을 지운 사본을 같은 인자로 컴파일해 이것을 찾는다.
+- **조건:** 그 라이브러리를 컴파일하는 타깃의 시험에서만 나온다. EditorTests의 도구 시험이 처음 돌기 전까지 NanoSvg의 `sscanf`·`strncpy`·`fopen`은 드러나지 않았다. 이 검사는 전에 첫 실패 라이브러리에서 멈춰 뒤의 라이브러리도 가렸다.
+- **확인한 방법:** NanoSvg는 고치기 전 오류 7개, 고친 뒤 0개다. 저장소의 SVG 435개와 만든 입력 144개를 읽은 결과가 고치기 전과 같다.
+- **고침:** 원본의 그 호출만 고치고 `Rocks.patch`와 `ThirdParty.json`의 `modifications`에 적는다. 해시와 지시문 줄은 `Rocks.ToolTests third-party --write`로 다시 계산한다. 억제 매크로나 시험의 예외 목록은 쓰지 않는다. 검사는 이제 모든 라이브러리를 보고 한꺼번에 알린다.
+- **스펙:** [CompilerDiagnostics](../Design/CompilerDiagnostics.ko.md) "외부 원본 내부 진단 지시문"
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
@@ -1306,7 +1397,7 @@
 - **증상:** 글자를 확정할 때 도는 처리기(값이 바뀌었다는 알림 등)가 다른 입력란으로 초점을 옮기면 게임 스레드가 멈춘다. 이어서 키를 누르면 메인 스레드도 멈춘다.
 - **조건:** macOS만이다. Windows 창은 이 잠금이 없다.
 - **원인:** `MacWindow`가 재진입할 수 없는 잠금을 쥔 채 입력란의 함수를 불렀다. 처리기 안에서 창의 텍스트 함수가 다시 불리면 같은 잠금을 또 기다린다.
-- **확인한 방법:** 코드를 읽고 찾았다. 멈춤을 재현하지는 않았고, 고친 뒤의 macOS 빌드와 실행도 아직 확인하지 않았다. Windows에서는 공용 `TextInputSession`의 시험 셋(`PlatformWindow_TextInputSession…`)이 처리기 안의 호출과 다른 스레드의 기록을 본다. 실제 창은 Sandbox `--self-test`의 "window text input"이 macOS에서 본다.
+- **확인한 방법:** 코드를 읽고 찾았다. 멈춤을 재현하지는 않았고, 고친 뒤의 macOS 빌드와 실행도 아직 확인하지 않았다. Windows에서는 공용 `TextInputSession`의 시험 셋(`PlatformWindow_TextInputSession…`)이 처리기 안의 호출과 다른 스레드의 기록을 본다. 실제 창은 SandboxSource `--self-test`의 "window text input"이 macOS에서 본다(시험 전용 모듈을 쓰므로 게임 타깃인 Sandbox에는 이 시험이 없다).
 - **고침:** 잠금을 `TextInputSession` 안으로 옮겼다. 기록 하나를 글자까지 복사해 꺼낸 뒤, 잠금을 풀고 입력란의 함수를 부른다. 메인 스레드는 입력란을 부르지 않는다.
 - **스펙:** [UiToolkit 19.2절](../Design/UiToolkit/19-WindowInputContract.ko.md)
 

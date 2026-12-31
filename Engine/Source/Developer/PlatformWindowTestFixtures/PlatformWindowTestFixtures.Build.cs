@@ -7,7 +7,7 @@ using Rocks.Build.Rules;
 // the UI Automation client that reads and presses a window like a screen reader (section 53.14), and on macOS the text that an input method
 // sends to a window (section 19.2).
 // Native code lives in Private/<Platform>/ (platform boundary policy); other platforms return Unsupported. Only the EngineTests executable,
-// UiDemo --accessibility-check and Sandbox --self-test depend on it.
+// UiDemo --accessibility-check and SandboxSource --self-test depend on it.
 public sealed class PlatformWindowTestFixtures : EngineModuleRules
 {
     protected override string Group => "Developer";

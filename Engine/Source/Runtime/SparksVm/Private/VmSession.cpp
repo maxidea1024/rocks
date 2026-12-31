@@ -489,6 +489,7 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
         bool disable;
         bool keepLogs;
         bool suppress;
+        bool suppressWrites;
         bool start;
         ~KeepLogs() noexcept {
             // 비활성화: Disable hook이 끝난 뒤(fault·ENDEXEC·예산·할당 실패여도) 유지 자원 필드를
@@ -499,6 +500,7 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
 
             session.execution_.keepLogs_ = keepLogs;
             session.suppressChanged_ = suppress;
+            session.suppressWrites_ = suppressWrites;
             session.currentStart_ = start;
         }
     } keepLogs{*this,
@@ -506,10 +508,13 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
                kind == BytecodeHookKind::Disable,
                inner && execution_.keepLogs_,
                inner && suppressChanged_,
+               inner && suppressWrites_,
                inner && currentStart_};
     execution_.keepLogs_ = true;
     suppressChanged_ = kind == BytecodeHookKind::Awake || kind == BytecodeHookKind::Enable ||
                        kind == BytecodeHookKind::Disable || kind == BytecodeHookKind::Destroy;
+    suppressWrites_ = (inner && suppressWrites_) || kind == BytecodeHookKind::Disable ||
+                      kind == BytecodeHookKind::Destroy;
     // 중첩 진입이 큐에 넣는 발행의 시작 자리다(생성 실패면 그 뒤만 버린다).
     const usize queueMark = queue_.Size();
     if (kind == BytecodeHookKind::Disable) {
@@ -660,17 +665,20 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
                             result.fault.module != nullptr ? result.fault.module->generation_ : 0;
                     } else if (spawning) {
                         // spawn 실패(host가 Detach): 이 진입이 낸 발행을 전달하지 않는다(SL 8.3절).
-                        // 중첩 진입은 그 진입이 넣은 발행만 버린다(부른 조각의 발행은 남는다).
+                        // 중첩 진입은 그 진입이 넣은 발행만 버린다(부른 조각의 발행은 남는다). 다른
+                        // instance의 필드에 쓴 값은 남으므로 그 Changed 자리는 버리지 않는다.
                         RecordFault(result.fault, instance);
                         if (inner) {
                             for (usize at = queueMark; at < queue_.Size(); ++at) {
-                                DiscardQueued(queue_[at]);
+                                if (!IsChangedSlot(at)) {
+                                    DiscardQueued(queue_[at]);
+                                }
                             }
                         }
 
                         for (usize at = queueHead_;
                              !inner && currentRoot_ != 0 && at < queue_.Size(); ++at) {
-                            if (queue_[at].root == currentRoot_) {
+                            if (queue_[at].root == currentRoot_ && !IsChangedSlot(at)) {
                                 DiscardQueued(queue_[at]);
                             }
                         }
@@ -694,6 +702,7 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
                 }
 
                 suppressChanged_ = false;
+                suppressWrites_ = false;
                 if (auto drained = Drain(); !drained) {
                     return Result<VmCallResult>::Failure(drained.Error());
                 }
@@ -715,9 +724,11 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
         }
 
         suppressChanged_ = false;
+        suppressWrites_ = false;
     }
 
     if (kind == BytecodeHookKind::Enable && !chainStopped) {
+        DropUnpublishedWrites(instance);
         instances_[instance].enabled = true;
         instances_[instance].enabledOnce = true;
         for (Connection& connection : connections_) {

@@ -3,6 +3,7 @@ using System.Runtime.ExceptionServices;
 using Rocks.Tooling.Common;
 
 [assembly: InternalsVisibleTo("Rocks.Build.IntegrationTests")]
+[assembly: InternalsVisibleTo("Rocks.Build.Tests")]
 
 namespace Rocks.Build.Cli;
 
