@@ -86,6 +86,11 @@ jobs:
       - name: Build and test Foundation through MSBuild
         if: matrix.suite == 'main'
         run: dotnet msbuild Rocks.proj /t:Test /p:Adaptive=off /p:Configuration=Debug /p:RocksTarget=Foundation /v:minimal
+      # Chromium files of the web page engine (Docs/Design/UiToolkit/54-WebBrowser.ko.md): EngineTests opens a real page. The other prebuilt
+      # binaries stay out of CI.
+      - name: Download CEF
+        if: matrix.suite == 'main'
+        run: dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library Cef
       # IDE project files model (Docs/Design/ProjectFiles.ko.md section 16 V1): every engine target and configuration is planned in IDE mode,
       # every folded IntelliSense value round-trips to its command, and the Foundation Debug commands equal the compile database the step
       # above wrote. Runs before the verification variant below, which rewrites that compile database without PCH.

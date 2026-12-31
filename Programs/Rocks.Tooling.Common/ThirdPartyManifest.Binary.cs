@@ -167,10 +167,17 @@ public sealed partial record ThirdPartyManifest
     public const string BuildDirectory = "Build";
 
     /// <summary>
-    /// build.scripts가 받는 확장자다. Windows 스크립트(.ps1·.cmd), macOS 스크립트(.sh), 스크립트가 작업 디렉터리에 복사해 쓰는 CMake
-    /// 래퍼(.cmake, 업스트림 원본을 고치지 않고 빌드 대상을 더할 때)다.
+    /// build 출처 archive에서 재배포 파일을 두는 맨 위 폴더 이름이다. 그 아래 상대 경로가 실행 파일 폴더에서도 그대로다(예:
+    /// <c>redist/Cef/libcef.dll</c>은 <c>&lt;out&gt;/bin/Cef/libcef.dll</c>).
     /// </summary>
-    public static readonly IReadOnlyList<string> BuildScriptExtensions = [".ps1", ".cmd", ".sh", ".cmake"];
+    public const string RedistDirectory = "redist";
+
+    /// <summary>
+    /// build.scripts가 받는 확장자다. Windows 스크립트(.ps1·.cmd), macOS 스크립트(.sh), 스크립트가 작업 디렉터리에 복사해 쓰는 CMake
+    /// 래퍼(.cmake, 업스트림 원본을 고치지 않고 빌드 대상을 더할 때), 스크립트가 함께 빌드해 묶음에 넣는 Rocks 프로그램(.cpp, 예: CEF의 자식
+    /// 프로세스 프로그램)이다.
+    /// </summary>
+    public static readonly IReadOnlyList<string> BuildScriptExtensions = [".ps1", ".cmd", ".sh", ".cmake", ".cpp"];
 
     private static ThirdPartyManifest ParseBinary(JsonElement root)
     {
@@ -469,6 +476,12 @@ public sealed partial record ThirdPartyManifest
             if (role is ThirdPartyFileRole.Header or ThirdPartyFileRole.Link && origin != ThirdPartyBinaryOrigin.Download)
             {
                 throw new FormatException($"{item}.role: only a download binary has header and link files ('{path}')");
+            }
+
+            if (origin == ThirdPartyBinaryOrigin.Build && role == ThirdPartyFileRole.Redist !=
+                path.StartsWith(RedistDirectory + "/", StringComparison.Ordinal))
+            {
+                throw new FormatException($"{item}: a built binary keeps its redist files, and only them, under {RedistDirectory}/ ('{path}')");
             }
 
             if (origin == ThirdPartyBinaryOrigin.System)

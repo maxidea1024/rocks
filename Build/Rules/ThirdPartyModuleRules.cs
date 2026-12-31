@@ -32,6 +32,9 @@ using Rocks.Tooling.Common;
 /// includes, <c>link</c> files are prebuilt libraries and <c>redist</c> files are copied next to linked executables. Only the build host's
 /// files are used. If the store directory or a file is missing, the module is unavailable: a build that reaches it fails with the bootstrap
 /// hint, and other builds are unaffected. A host the manifest does not list gets an empty module (consumers are platform-specific).</item>
+/// <item>A binary with a <c>build</c> origin can also have <c>redist</c> files (e.g. Cef). Its headers are committed; the files under
+/// <c>redist/</c> of the archive are copied next to linked executables and keep their relative path (<c>redist/Cef/x</c> becomes
+/// <c>&lt;out&gt;/bin/Cef/x</c>). Missing store files make the module unavailable in the same way.</item>
 /// </list>
 /// Usage example (Core/Source/ThirdParty/Zstd/Zstd.Build.cs):
 /// <code>
@@ -70,7 +73,7 @@ public abstract class ThirdPartyModuleRules : ModuleRules
         bool code = manifest.Kind == ThirdPartyKind.Code;
         // Vector width and addressing the ISPC sources need (Docs/Design/BuildTargets section 3.12, BD47a).
         IspcOptions ispc = new(manifest.IspcWidth, manifest.IspcAddressing);
-        return new()
+        NativeModuleInput input = new()
         {
             Name = ModuleName,
             ModuleDirectory = library,
@@ -105,30 +108,70 @@ public abstract class ThirdPartyModuleRules : ModuleRules
             // Third-party code has no module lifetime object, so it stays out of the module table (Docs/Design/ModuleLoader section 3.1).
             ThirdParty = true
         };
+        return manifest.Binary is { Origin: ThirdPartyBinaryOrigin.Build } binary && binary.Hosts.Values.Any(HasRedist)
+            ? WithRedist(context, manifest, input)
+            : input;
+    }
+
+    private static bool HasRedist(ThirdPartyHost host) => host.Files.Any(file => file.Role == ThirdPartyFileRole.Redist);
+
+    // Files of the build host are used only for a target of the same platform (an SDK for the desktop it runs on).
+    private static bool IsHostPlatform(BuildContext context, string hostKey) => context.Platform switch
+    {
+        NativePlatform.Windows => hostKey.StartsWith("windows-", StringComparison.Ordinal),
+        NativePlatform.MacOS => hostKey.StartsWith("macos-", StringComparison.Ordinal),
+        _ => false
+    };
+
+    // Absolute path of the first listed file that the store lacks. Existence only: hashing runs in bootstrap (and costs every build here). A changed
+    // file fails the bootstrap check, not this one.
+    private static string? MissingReason(ThirdPartyManifest manifest, ThirdPartyHost host, string directory)
+    {
+        string? missing = host.Files.Select(file => Path.Combine(directory, file.Path)).FirstOrDefault(path => !File.Exists(path));
+        return missing is null ? null : $"{manifest.Name}: {missing} is missing from the third-party store " +
+            "(run the bootstrap command: Rocks.Build.Cli bootstrap --root <repository>)";
+    }
+
+    // A built binary with redist files (e.g. CEF): the headers are committed, and the files under redist/ of the published archive are copied next to
+    // linked executables with their relative path.
+    private static NativeModuleInput WithRedist(BuildContext context, ThirdPartyManifest manifest, NativeModuleInput input)
+    {
+        if (context.Platform is not (NativePlatform.Windows or NativePlatform.MacOS))
+        {
+            return input;
+        }
+
+        string hostKey = ThirdPartyManifest.CurrentHostKey();
+        if (!IsHostPlatform(context, hostKey) || !manifest.Binary!.Hosts.TryGetValue(hostKey, out ThirdPartyHost? host))
+        {
+            return input with { UnavailableReason = $"{manifest.Name}: there are no {context.Platform} files for the build host {hostKey}" };
+        }
+
+        string directory = ThirdPartyStore.DirectoryOf(ThirdPartyStore.DefaultRoot(), host);
+        return MissingReason(manifest, host, directory) is { } missing
+            ? input with { UnavailableReason = missing }
+            : input with
+            {
+                RedistributableFiles = host.Files.Where(file => file.Role == ThirdPartyFileRole.Redist)
+                    .Select(file => Path.Combine(directory, file.Path)).ToArray(),
+                RedistributableRoot = Path.Combine(directory, ThirdPartyManifest.RedistDirectory)
+            };
     }
 
     private NativeModuleInput ConfigureDownload(BuildContext context, string library, ThirdPartyManifest manifest, ThirdPartyDownload download)
     {
         NativeModuleInput empty = new() { Name = ModuleName, ModuleDirectory = library, ThirdParty = true };
-        // The files are the build host's (an SDK for the desktop it runs on); a target of another platform gets nothing.
+        // A target of another platform gets nothing.
         string hostKey = ThirdPartyManifest.CurrentHostKey();
-        bool sameFamily = context.Platform == NativePlatform.Windows ? hostKey.StartsWith("windows-", StringComparison.Ordinal)
-            : context.Platform == NativePlatform.MacOS && hostKey.StartsWith("macos-", StringComparison.Ordinal);
-        if (!sameFamily || !manifest.Binary!.Hosts.TryGetValue(hostKey, out ThirdPartyHost? host))
+        if (!IsHostPlatform(context, hostKey) || !manifest.Binary!.Hosts.TryGetValue(hostKey, out ThirdPartyHost? host))
         {
             return empty;
         }
 
         string directory = ThirdPartyStore.DirectoryOf(ThirdPartyStore.DefaultRoot(), host);
-        // Existence only: hashing runs in bootstrap (and costs every build here). A changed file fails the bootstrap check, not this one.
-        string? missing = host.Files.Select(file => Path.Combine(directory, file.Path)).FirstOrDefault(path => !File.Exists(path));
-        if (missing is not null)
+        if (MissingReason(manifest, host, directory) is { } missing)
         {
-            return empty with
-            {
-                UnavailableReason = $"{manifest.Name}: {missing} is missing from the third-party store " +
-                    "(run the bootstrap command: Rocks.Build.Cli bootstrap --root <repository>)"
-            };
+            return empty with { UnavailableReason = missing };
         }
 
         return empty with
