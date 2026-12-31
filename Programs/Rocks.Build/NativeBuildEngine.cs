@@ -139,6 +139,8 @@ public sealed class NativeBuildEngine
         string toolchainKey = Fingerprints.Toolchain(request.Toolchain);
         Phase("toolchain-key");
         string initialInputs = InputSnapshot(request, plan, prepared.Digests);
+        // 나란히 도는 다른 빌드가 방금 읽은 입력을 다시 읽지 않게 바로 저장한다(Docs/Design/UnityBuildPch.ko.md 4.8절).
+        FileHashCache.BuildInputs.Share();
         Phase("input-snapshot");
         // 입력 메모는 첫 InputSnapshot이 읽은 값에서 시작한다(같은 파일을 action마다 다시 읽지 않는다 — BuildInputs).
         var inputs = new BuildInputs(request.RootDirectory, request.OutputDirectory, request.Toolchain, plan, prepared.Digests, request.InputMemo);
@@ -211,8 +213,9 @@ public sealed class NativeBuildEngine
                 }
             }
 
-            store.Save();
             Phase("stability-check");
+            store.Save();
+            Phase("save-records");
         }
 
         bool succeeded = stable && results.All(value => value.Succeeded);
