@@ -108,6 +108,13 @@ public:
         return isShown_;
     }
 
+    // 지난번에 부른 뒤로 켜져 있는 그림의 일부를 새로 올렸는가다. 부르면 지운다.
+    bool TakeNewTexels() noexcept {
+        const bool hasNewTexels = hasNewTexels_;
+        hasNewTexels_ = false;
+        return hasNewTexels;
+    }
+
     // source의 그림을 보이고 있는가다.
     bool IsShowing(const LightmapPreview* source) const noexcept {
         return isShown_ && source != nullptr && source->Serial() == serial_;
@@ -172,6 +179,7 @@ private:
     bool isInitialSeen_ = false;
     // 초벌이 모두 텍스처에 있다.
     bool isUploaded_ = false;
+    bool hasNewTexels_ = false;
     bool isShown_ = false;
 };
 

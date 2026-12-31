@@ -1,6 +1,7 @@
 #include "../IgnisAllocator.h"
 #include "LightBakeRun.h"
 
+#include <Ignis/LightBakePreviewObject.h>
 #include <Ignis/LightBakeSession.h>
 
 namespace rocks {
@@ -85,6 +86,10 @@ void LightBakeSession::SetPreviewBars(bool areShown) noexcept {
     if (run_.Get() != nullptr) {
         run_->preview.SetBars(areShown);
     }
+}
+
+Span<const LightBakePreviewObject> LightBakeSession::PreviewObjects() const noexcept {
+    return run_.Get() != nullptr ? run_->preview.Objects() : Span<const LightBakePreviewObject>();
 }
 
 Result<void> LightBakeSession::SetPreviewPriority(Span<const LightBakeKey> objects) noexcept {

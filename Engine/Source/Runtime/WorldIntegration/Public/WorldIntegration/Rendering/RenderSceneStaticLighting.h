@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
@@ -114,6 +115,15 @@ public:
     // lighting이 굽는 중의 미리보기에서 나왔는가다. 그 atlas는 미리보기를 끄면 바로 사라지므로,
     // 파괴 대기 Level의 물체도 다시 물어야 한다.
     static bool IsPreviewed(const RenderSceneInstanceLighting& lighting) noexcept;
+
+    // 지난번에 부른 뒤로 화면에 있는 미리보기의 텍스처를 고쳤는가다. 부르면 지운다.
+    bool TakePreviewUploaded() noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+        return preview_.TakeNewTexels();
+#else
+        return false;
+#endif
+    }
 
     // 준비를 기다리는 atlas 수다.
     uint32 PendingAtlases() const noexcept;

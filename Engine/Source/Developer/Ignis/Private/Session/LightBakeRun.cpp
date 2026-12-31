@@ -491,6 +491,7 @@ Result<void> LightBakeSession::Run::StartBaking(World& world,
     outcome.bakedObjects = static_cast<uint32>(extracted.bakedObjects.Size());
     outcome.extractNanoseconds = TakeStageTime();
     state = LightBakeState::Baking;
+    UpdateProgressMessage();
     return Result<void>::Success();
 }
 
@@ -503,7 +504,13 @@ Result<void> LightBakeSession::Run::Update(World* world) noexcept {
         preview.End(world);
     }
 
+    UpdateProgressMessage();
     return updated;
+}
+
+void LightBakeSession::Run::UpdateProgressMessage() noexcept {
+    progress.ShowPreparing(state == LightBakeState::Baking &&
+                           preview.Status().state == LightBakePreviewState::Preparing);
 }
 
 Result<void> LightBakeSession::Run::UpdateState(World* world) noexcept {

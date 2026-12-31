@@ -7,6 +7,7 @@
 #include "ShellLightingTestSupport.h"
 
 #include <Config/ConfigContext.h>
+#include <Config/UserConfig.h>
 #include <Config/ConfigLoader.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/EditorBackend.module.generated.h>
@@ -266,8 +267,7 @@ TEST(ShellLightingPreferences_SavesQuality) {
     REQUIRE(project.made && engine.made);
     {
         LightingConfig first(allocator, project.Root(), engine.Root());
-        ShellLightingPreferences preferences(allocator, first.config.Get(),
-                                             &platform::PhysicalFileSystem());
+        ShellLightingPreferences preferences(first.config.Get(), &platform::PhysicalFileSystem());
         CHECK(preferences.Quality() == LightBakeQuality::Preview);
         CHECK(preferences.ShowsUnbuiltMessage());
         preferences.SetQuality(LightBakeQuality::High);
@@ -277,20 +277,52 @@ TEST(ShellLightingPreferences_SavesQuality) {
     {
         LightingConfig second(allocator, project.Root(), engine.Root());
         // 파일을 쓰지 않는 실행의 값은 그 실행에만 남는다.
-        ShellLightingPreferences preferences(allocator, second.config.Get(), nullptr);
+        ShellLightingPreferences preferences(second.config.Get(), nullptr);
         CHECK(preferences.Quality() == LightBakeQuality::High);
         preferences.SetQuality(LightBakeQuality::Medium);
         CHECK(preferences.Quality() == LightBakeQuality::Medium);
     }
 
     LightingConfig third(allocator, project.Root(), engine.Root());
-    const ShellLightingPreferences preferences(allocator, third.config.Get(), nullptr);
+    const ShellLightingPreferences preferences(third.config.Get(), nullptr);
     CHECK(preferences.Quality() == LightBakeQuality::High);
 
     // 설정 문맥이 없어도 고른 값을 기억한다.
-    ShellLightingPreferences own(allocator, nullptr, nullptr);
+    ShellLightingPreferences own(nullptr, nullptr);
     own.SetQuality(LightBakeQuality::Production);
+    own.SetShowsPreview(false);
+    own.SetShowsProgressBars(false);
     CHECK(own.Quality() == LightBakeQuality::Production);
+    CHECK((!own.ShowsPreview() && !own.ShowsProgressBars()));
+}
+
+// 칸 하나를 바꿔도 다른 칸의 사용자 값이 남는다. 메뉴에 없는 칸도 그렇다.
+TEST(ShellLightingPreferences_KeepsOtherValues) {
+    SystemAllocator allocator;
+    TempProject project("shell-lighting-values");
+    TempProject engine("shell-lighting-values-engine");
+    REQUIRE(project.made && engine.made);
+    {
+        LightingConfig first(allocator, project.Root(), engine.Root());
+        REQUIRE(config::SetUserValue(*first.config, "Editor.LightingBuild.showUnbuiltMessage",
+                                     "false"));
+        REQUIRE(first.config->Sync());
+        ShellLightingPreferences preferences(first.config.Get(), &platform::PhysicalFileSystem());
+        CHECK((preferences.ShowsPreview() && preferences.ShowsProgressBars()));
+        preferences.SetShowsPreview(false);
+        preferences.SetQuality(LightBakeQuality::High);
+        preferences.SetShowsProgressBars(false);
+        CHECK((!preferences.ShowsPreview() && !preferences.ShowsProgressBars()));
+        CHECK(!preferences.ShowsUnbuiltMessage());
+    }
+
+    LightingConfig second(allocator, project.Root(), engine.Root());
+    ShellLightingPreferences preferences(second.config.Get(), &platform::PhysicalFileSystem());
+    CHECK(preferences.Quality() == LightBakeQuality::High);
+    CHECK((!preferences.ShowsPreview() && !preferences.ShowsProgressBars()));
+    CHECK(!preferences.ShowsUnbuiltMessage());
+    preferences.SetShowsPreview(true);
+    CHECK((preferences.ShowsPreview() && !preferences.ShowsProgressBars()));
 }
 
 TEST(ShellLightingSettingsNotice_TellsWhenTurnedOn) {

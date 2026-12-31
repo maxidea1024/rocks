@@ -7,12 +7,14 @@
 #include "BakedVolumeTestData.h"
 #include "LightBakePreviewFixture.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Config/ConfigContext.h>
 #include <Config/Tests/ConfigTestSupport.h>
 #include <Ignis/BakeWorkerRunDesc.h>
 #include <IgnisCore/Backend/BakeWorkUnit.h>
 #include <IgnisCore/Estimate/BakeSampleCounts.h>
+#include <IgnisCore/Lightmap/ListRelevantStaticLights.h>
 #include <IgnisCore/Preview/BakePreviewEvent.h>
 #include <IgnisCore/Preview/BakePreviewFile.h>
 #include <IgnisCore/Preview/BakePriority.h>
@@ -378,6 +380,40 @@ TEST(BakePreviewFeed_WaitsForEveryUnit) {
     CHECK(rig.LooksLike(0));
     rig.feed.End(&world);
     CHECK((rig.scene.Preview() == nullptr && rig.State() == LightBakePreviewState::Stopped));
+}
+
+// 굽는 물체를 키 순서로 준다. LOD는 한 물체이고 상자는 world 좌표다. 멈추면 비어 있다.
+TEST(BakePreviewFeed_ListsObjects) {
+    FeedRig rig("BakePreviewFeedObjects");
+    REQUIRE(rig.Prepare());
+    CHECK(rig.feed.Objects().IsEmpty());
+    BakeScene& scene = rig.extracted.scene;
+    // 둘째 물체를 첫째의 LOD 1로 만들고, 장면의 원점을 옮긴다.
+    BakeInstance& first = scene.instances[scene.allocations[0].instance];
+    BakeInstance& second = scene.instances[scene.allocations[1].instance];
+    REQUIRE((!(first.key == second.key) && first.lod == 0));
+    second.key = first.key;
+    second.lod = 1;
+    const Vec3d shift(1000.0, -2000.0, 3000.0);
+    scene.origin = scene.origin + shift;
+    ignis::RelevantStaticLights lights(rig.scene.env.allocator);
+    REQUIRE(ignis::ListAllRelevantStaticLights(scene, lights));
+    rig.Begin();
+    const Span<const LightBakePreviewObject> objects = rig.feed.Objects();
+    REQUIRE(objects.Size() == CornellInstances - 1);
+    const Box<double> whole = lights.bounds[0].Union(lights.bounds[1]);
+    CHECK((objects[0].key == first.key && objects[0].bounds.min == whole.min + scene.origin &&
+           objects[0].bounds.max == whole.max + scene.origin));
+    for (usize index = 1; index < objects.Size(); ++index) {
+        const BakeInstance& instance = scene.instances[scene.allocations[index + 1].instance];
+        const Box<double>& local = lights.bounds[index + 1];
+        CHECK((objects[index].key == instance.key && !objects[index].bounds.IsEmpty() &&
+               objects[index].bounds.min == local.min + scene.origin));
+        CHECK(LightBakeKeyLess(objects[index - 1].key, objects[index].key));
+    }
+
+    rig.feed.End(&rig.scene.GetWorld());
+    CHECK(rig.feed.Objects().IsEmpty());
 }
 
 // 가져가기 전에 온 같은 단위는 나중 것만 남는다. 막대는 끄면 사라지고, 다 쌓이면 없다.

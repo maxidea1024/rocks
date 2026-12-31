@@ -1,6 +1,7 @@
 #include "../../RenderBase/Tests/LogErrorCapture.h"
 #include "RenderScenePreviewTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <WorldIntegration/Rendering/RenderSceneStaticLighting.h>
@@ -256,6 +257,35 @@ TEST(WorldIntegration_HiddenPreviewKeepsUploading) {
     rig.Preview()->SetHidden(false);
     REQUIRE(rig.Advance());
     CHECK((rig.LooksPreviewed() && rig.atlas == rig.previewAtlas));
+    REQUIRE(rig.Detach());
+}
+
+// 화면에 있는 미리보기를 고친 프레임만 다시 그리게 알린다. packet에는 바뀜이 없기 때문이다.
+TEST(WorldIntegration_PreviewUploadsAskForRedraw) {
+    AssetEnv env;
+    REQUIRE(RegisterPreviewTypes(env));
+    PreviewRig rig(env);
+    REQUIRE((rig.Begin(true) && rig.Show()));
+    RenderSceneSubsystem& scene = *rig.lit.subsystem;
+    // 켜지기 전에 올린 것은 packet의 바뀜으로 보인다.
+    CHECK(!scene.TakeLightmapPreviewUploaded());
+    REQUIRE(rig.Advance());
+    CHECK(!scene.TakeLightmapPreviewUploaded());
+    REQUIRE((WriteWholePreview(*rig.Preview(), 1) && rig.Advance()));
+    CHECK((scene.TakeLightmapPreviewUploaded() && !scene.TakeLightmapPreviewUploaded()));
+
+    rig.Preview()->SetHidden(true);
+    REQUIRE(rig.Advance());
+    REQUIRE((WriteWholePreview(*rig.Preview(), 2) && rig.Advance() && rig.Advance()));
+    CHECK(!scene.TakeLightmapPreviewUploaded());
+
+    // 놓은 미리보기의 알림은 남지 않는다.
+    rig.Preview()->SetHidden(false);
+    REQUIRE(rig.Advance());
+    REQUIRE((WriteWholePreview(*rig.Preview(), 3) && rig.Advance()));
+    rig.lit.scene.registry->EndPreview();
+    REQUIRE(rig.Advance(true));
+    CHECK(!scene.TakeLightmapPreviewUploaded());
     REQUIRE(rig.Detach());
 }
 

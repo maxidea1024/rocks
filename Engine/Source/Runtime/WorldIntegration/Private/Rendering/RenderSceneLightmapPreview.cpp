@@ -1,5 +1,7 @@
 #include <WorldIntegration/Rendering/RenderSceneLightmapPreview.h>
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Core/Algorithms.h>
@@ -219,6 +221,8 @@ void RenderSceneLightmapPreview::Upload(LightmapPreview& source,
             uploadStart_ = source.PassedBlocks();
             return;
         }
+
+        hasNewTexels_ = hasNewTexels_ || isShown_;
     }
 }
 
@@ -279,6 +283,7 @@ void RenderSceneLightmapPreview::ReleaseAtlases(RenderSceneConnection& connectio
     blockedEntries_ = 0;
     isInitialSeen_ = false;
     isUploaded_ = false;
+    hasNewTexels_ = false;
     isShown_ = false;
 }
 

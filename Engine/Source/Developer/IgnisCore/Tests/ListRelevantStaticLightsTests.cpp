@@ -68,8 +68,9 @@ TEST(ListRelevantStaticLights_AllMatchesOneByOne) {
     RelevantStaticLights all(allocator);
     // 앞의 내용은 버린다.
     REQUIRE((all.lights.TryPushBack(9u) && all.ends.TryPushBack(9u)));
+    REQUIRE(all.bounds.TryPushBack(Box<double>()));
     REQUIRE(ListAllRelevantStaticLights(scene, all));
-    REQUIRE(all.ends.Size() == PlateCount);
+    REQUIRE((all.ends.Size() == PlateCount && all.bounds.Size() == PlateCount));
     const uint32 first[] = {0, 4};
     const uint32 second[] = {4};
     const uint32 third[] = {2};
@@ -82,6 +83,11 @@ TEST(ListRelevantStaticLights_AllMatchesOneByOne) {
         CHECK(IsSame(all.Of(allocation), expected[allocation]));
         REQUIRE(ListRelevantStaticLights(scene, allocation, one));
         CHECK(IsSame(all.Of(allocation), one.View()));
+        // 메시를 함께 쓰는 판도 저마다 자기 자리의 상자다.
+        const Box<double>& box = all.bounds[allocation];
+        const double x = Spacing * static_cast<double>(allocation);
+        CHECK((!box.IsEmpty() && (box.min - Vec3d(x - 5.0, -5.0, 0.0)).Length() < 0.01 &&
+               (box.max - Vec3d(x + 5.0, 5.0, 0.0)).Length() < 0.01));
     }
 }
 

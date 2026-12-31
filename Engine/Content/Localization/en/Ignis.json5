@@ -293,6 +293,9 @@
     "Ignis.Progress.Extract": {
       "source": "Reading the scene to build lighting"
     },
+    "Ignis.Progress.PreparePreview": {
+      "source": "Preparing preview"
+    },
     "Ignis.Progress.Publish": {
       "source": "Updating levels"
     }

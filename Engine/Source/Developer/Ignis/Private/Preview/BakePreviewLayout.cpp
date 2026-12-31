@@ -90,9 +90,27 @@ Result<void> ListEntryLights(const BakeScene& scene, Span<const uint32> lights,
     return Result<void>::Success();
 }
 
+// 같은 물체의 할당은 이어진다.
+Result<void> AddObject(const BakeScene& scene, const LightBakeKey& key, const Box<double>& bounds,
+                       BakePreviewLayout& layout) noexcept {
+    if (bounds.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    const Box<double> placed(bounds.min + scene.origin, bounds.max + scene.origin);
+    const usize count = layout.objects.Size();
+    if (count > 0 && layout.objects[count - 1].key == key) {
+        Box<double>& whole = layout.objects[count - 1].bounds;
+        whole = whole.Union(placed);
+        return Result<void>::Success();
+    }
+
+    return layout.objects.TryPushBack(LightBakePreviewObject{key, placed});
+}
+
 // 할당은 인스턴스의 번호 순서이고 인스턴스는 (key, subIndex, lod) 순서다. 라이트맵을 받는 것은
 // subIndex가 0뿐이라 항목도 (key, lod) 순서가 된다.
-Result<void> ListEntries(const BakeScene& scene, const BakePreviewLayout& layout,
+Result<void> ListEntries(const BakeScene& scene, BakePreviewLayout& layout,
                          LightmapPreviewDesc& desc) noexcept {
     ignis::RelevantStaticLights lights(detail::IgnisAllocator());
     if (auto listed = ignis::ListAllRelevantStaticLights(scene, lights); !listed) {
@@ -121,6 +139,10 @@ Result<void> ListEntries(const BakeScene& scene, const BakePreviewLayout& layout
         if (auto pushed = desc.entries.TryPushBack(Move(entry)); !pushed) {
             return pushed;
         }
+
+        if (auto added = AddObject(scene, instance.key, lights.bounds[index], layout); !added) {
+            return added;
+        }
     }
 
     return Result<void>::Success();
@@ -132,7 +154,7 @@ Result<void> ListEntries(const BakeScene& scene, const BakePreviewLayout& layout
 
 BakePreviewLayout::BakePreviewLayout() noexcept
     : placements(detail::IgnisAllocator()), units(detail::IgnisAllocator()),
-      firstUnits(detail::IgnisAllocator()) {
+      firstUnits(detail::IgnisAllocator()), objects(detail::IgnisAllocator()) {
 }
 
 uint32 BakePreviewLayout::FindUnit(const ignis::BakePreviewTile& tile) const noexcept {

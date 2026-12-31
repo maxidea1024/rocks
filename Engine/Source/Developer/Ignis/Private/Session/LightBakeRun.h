@@ -57,6 +57,7 @@ private:
     Result<void> StartDisabled() noexcept;
     Result<void> StartBaking(World& world, const LightBakeRequest& request) noexcept;
 
+    void UpdateProgressMessage() noexcept;
     Result<void> UpdateState(World* world) noexcept;
     Result<void> UpdateBaking() noexcept;
     Result<void> UpdateAssembling() noexcept;

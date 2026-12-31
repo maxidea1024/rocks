@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Shapes.h>
 #include <Core/Result.h>
 #include <IgnisCore/Scene/BakeScene.h>
 
@@ -17,7 +18,7 @@ ROCKS_IGNISCORE_API Result<void> ListRelevantStaticLights(const BakeScene& scene
 // 모든 할당의 목록이다.
 struct RelevantStaticLights {
     explicit RelevantStaticLights(Allocator& allocator) noexcept
-        : lights(allocator), ends(allocator) {
+        : lights(allocator), ends(allocator), bounds(allocator) {
     }
 
     // ListRelevantStaticLights(scene, allocation, …)의 결과와 같다.
@@ -30,6 +31,9 @@ struct RelevantStaticLights {
     Array<uint32> lights;
     // 할당마다 lights에서 끝나는 자리다.
     Array<uint32> ends;
+    // 할당마다 광원을 고를 때 쓴 상자다. 인스턴스를 감싸고 장면 원점이 기준이다. 정점이 없는 메시면
+    // 비어 있다(Box::IsEmpty).
+    Array<Box<double>> bounds;
 };
 
 // 모든 할당의 목록을 한꺼번에 만든다. 메시를 여러 인스턴스가 써도 그 정점은 한 번만 훑으므로

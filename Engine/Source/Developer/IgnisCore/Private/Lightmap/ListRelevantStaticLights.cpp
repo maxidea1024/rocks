@@ -18,13 +18,14 @@ ErrorCode ListAll(const BakeScene& scene, Array<BakeBox>& boxes,
             local = BakeMeshBox(scene.meshes[instance.mesh]);
         }
 
+        const BakeBox box = TransformBakeBox(instance.localToWorld, local);
+        out.bounds[index] = box.isEmpty ? Box<double>::Empty() : Box<double>(box.low, box.high);
         bool isListed = true;
-        ForEachBakeLightReaching(
-            scene, TransformBakeBox(instance.localToWorld, local), [&](uint32 light) noexcept {
-                if (scene.lights[light].mobility == BakeLightMobility::Static) {
-                    isListed = isListed && static_cast<bool>(out.lights.TryPushBack(light));
-                }
-            });
+        ForEachBakeLightReaching(scene, box, [&](uint32 light) noexcept {
+            if (scene.lights[light].mobility == BakeLightMobility::Static) {
+                isListed = isListed && static_cast<bool>(out.lights.TryPushBack(light));
+            }
+        });
         if (!isListed) {
             return ErrorCode::OutOfMemory;
         }
@@ -59,8 +60,10 @@ Result<void> ListAllRelevantStaticLights(const BakeScene& scene,
                                          RelevantStaticLights& out) noexcept {
     out.lights.Clear();
     out.ends.Clear();
+    out.bounds.Clear();
     Array<BakeBox> boxes(out.ends.GetAllocator());
-    if (!boxes.TryResize(scene.meshes.Size()) || !out.ends.TryResize(scene.allocations.Size())) {
+    if (!boxes.TryResize(scene.meshes.Size()) || !out.ends.TryResize(scene.allocations.Size()) ||
+        !out.bounds.TryResize(scene.allocations.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 

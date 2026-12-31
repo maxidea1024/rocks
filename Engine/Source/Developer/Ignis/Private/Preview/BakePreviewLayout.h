@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
+#include <Ignis/LightBakePreviewObject.h>
 #include <IgnisCore/Atlas/LightmapAtlasPlacement.h>
 #include <IgnisCore/Backend/BakeWorkUnit.h>
 #include <StaticLightingWorld/Preview/LightmapPreviewDesc.h>
@@ -34,6 +35,8 @@ struct BakePreviewLayout {
     Array<ignis::BakeWorkUnit> units;
     // 할당마다 units에서 첫 단위의 번호다.
     Array<uint32> firstUnits;
+    // 굽는 물체다. 키 순서이고 LOD는 하나로 합쳤다.
+    Array<LightBakePreviewObject> objects;
 };
 
 // extracted의 할당을 최종과 같은 규칙으로 atlas에 놓고, 등록부에 줄 desc와 자리를 만든다.

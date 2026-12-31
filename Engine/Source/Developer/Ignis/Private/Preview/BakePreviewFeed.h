@@ -33,7 +33,7 @@ namespace rocks::bake_preview {
 //   feed.Connect(workerDesc);              // worker를 띄우기 전에
 //   ... 프레임마다: feed.Update(world);
 //   ... 게시한 뒤: feed.Finish(world, publisher.Levels());   // 아니면 End
-class BakePreviewFeed {
+class ROCKS_IGNIS_API BakePreviewFeed {
 public:
     BakePreviewFeed() noexcept;
     BakePreviewFeed(const BakePreviewFeed&) = delete;
@@ -72,6 +72,11 @@ public:
     //
     // 실패: OutOfMemory.
     Result<void> SetPriority(Span<const LightBakeKey> objects) noexcept;
+
+    // 굽는 물체다(LightBakeSession::PreviewObjects). 미리보기가 없으면 비어 있다.
+    Span<const LightBakePreviewObject> Objects() const noexcept {
+        return IsActive() ? layout_.objects.View() : Span<const LightBakePreviewObject>();
+    }
 
     const LightBakePreviewStatus& Status() const noexcept {
         return status_;

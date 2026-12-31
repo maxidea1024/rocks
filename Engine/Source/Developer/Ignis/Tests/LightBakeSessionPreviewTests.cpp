@@ -1,8 +1,13 @@
 // 진짜 worker로 구우면서 받는 미리보기의 시험이다(Docs/Design/Ignis 14.20.7·14.20.10절): 초벌에서
 // 게시한 판까지, 먼저 구울 물체, 취소, worker의 실패, 미리보기만 멈춘 굽기.
+#include "../Private/Session/BakeSessionProgress.h"
 #include "LightBakePreviewFixture.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
+#include <Ignis/LightBakePreviewObject.h>
+#include <Progress/ProgressHub.h>
+#include <Progress/ProgressSnapshot.h>
 #include <StaticLighting/LevelLightingData.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -37,6 +42,22 @@ const LightmapInstanceEntry* FindInstance(const LevelLightingData& data,
     }
 
     return nullptr;
+}
+
+// 진행 표시에 보이는 굽기의 문구가 message인지다.
+bool ShowsMessage(ProgressSnapshot& snapshot, StringView message) noexcept {
+    uint64 cursor = 0;
+    if (!ProgressHub::Get().Snapshot(snapshot, cursor)) {
+        return false;
+    }
+
+    for (const ProgressTaskView& task : snapshot.tasks) {
+        if (task.parent == NoProgressTask) {
+            return task.DisplayMessage().SourcePattern() == message;
+        }
+    }
+
+    return false;
 }
 
 } // namespace
@@ -125,8 +146,10 @@ TEST(LightBakeSessionPreview_CancelReturnsAtOnce) {
     const LightmapPreviewDesc& desc = scene.Preview()->Desc();
     CHECK((desc.levels.Size() == 1 && desc.entries.Size() == CornellInstances));
     CHECK(desc.staticLights.Size() == 1);
+    CHECK(session.PreviewObjects().Size() == CornellInstances);
     session.Cancel();
     REQUIRE(session.Update(&scene.GetWorld()));
+    CHECK(session.PreviewObjects().IsEmpty());
     CHECK(scene.Preview() == nullptr);
     CHECK(session.PreviewStatus().state == LightBakePreviewState::Stopped);
     CHECK(session.PreviewStatus().error == ErrorCode::None);
@@ -136,7 +159,7 @@ TEST(LightBakeSessionPreview_CancelReturnsAtOnce) {
     REQUIRE(session.Start(scene.GetWorld(), request));
     CHECK((scene.Preview() == nullptr &&
            session.PreviewStatus().state == LightBakePreviewState::Off));
-    CHECK(session.SetPreviewPriority({}));
+    CHECK((session.SetPreviewPriority({}) && session.PreviewObjects().IsEmpty()));
     session.Cancel();
     CHECK(scene.Finish(session) == LightBakeResult::Cancelled);
 }
@@ -163,6 +186,56 @@ TEST(LightBakeSessionPreview_DroppedSessionLeavesNoFiles) {
     CHECK((scene.IntermediateCount() == 1 && scene.PreviewFolderCount() == 0));
     REQUIRE(scene.Registry()->UpdateValidity());
     CHECK(scene.Preview() == nullptr);
+}
+
+// 켜질 준비가 될 때까지 진행 문구가 미리보기를 준비한다고 말하고, 그 뒤에는 제목으로 돌아온다.
+// 짧은 굽기는 초벌의 끝과 worker의 끝이 한 Update에 올 수 있어, 문구만 따로도 본다.
+TEST(LightBakeSessionPreview_ProgressSaysPreparing) {
+    constexpr StringView Preparing = "Preparing preview";
+    constexpr StringView Building = "Building lighting";
+    PreviewScene scene("LightBakePreviewText");
+    REQUIRE(scene.ready);
+    REQUIRE(ProgressHub::Get().Initialize(scene.env.allocator, {}));
+    {
+        ProgressSnapshot snapshot(scene.env.allocator);
+        LightBakeRequest request = scene.Request();
+        LightBakeSession session;
+        REQUIRE(session.Start(scene.GetWorld(), request));
+        CHECK(ShowsMessage(snapshot, Building));
+        session.Cancel();
+        CHECK(scene.Finish(session) == LightBakeResult::Cancelled);
+
+        request.preview = true;
+        request.overrides.seed = 78;
+        REQUIRE(session.Start(scene.GetWorld(), request));
+        CHECK(ShowsMessage(snapshot, Preparing));
+        while (session.IsRunning()) {
+            REQUIRE(session.Update(&scene.GetWorld()));
+            const LightBakePreviewState state = session.PreviewStatus().state;
+            if (session.State() == LightBakeState::Baking) {
+                const bool isPreparing = state == LightBakePreviewState::Preparing;
+                CHECK(ShowsMessage(snapshot, isPreparing ? Preparing : Building));
+            } else if (session.IsRunning()) {
+                CHECK(!ShowsMessage(snapshot, Preparing));
+            }
+
+            platform::SleepFor(1);
+        }
+
+        CHECK(session.Outcome().result == LightBakeResult::Succeeded);
+
+        bake_session::BakeSessionProgress progress;
+        (void)progress.BeginExtract(CancelToken());
+        (void)progress.BeginBake(CancelToken());
+        CHECK(ShowsMessage(snapshot, Building));
+        progress.ShowPreparing(true);
+        CHECK(ShowsMessage(snapshot, Preparing));
+        progress.ShowPreparing(false);
+        CHECK(ShowsMessage(snapshot, Building));
+        (void)progress.Finish(ProgressOutcome::Cancelled);
+    }
+
+    ProgressHub::Get().Shutdown();
 }
 
 // worker가 죽으면 앞의 모습으로 돌아간다. 미리보기만 실패하면 굽기는 끝까지 간다.
