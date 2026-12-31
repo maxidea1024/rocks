@@ -32,7 +32,8 @@ QuotedEnd FindQuotedEnd(StringView line, usize at) noexcept;
 // 작은따옴표).
 QuotedEnd FindQuotedEndFrom(StringView line, usize at, char quote, bool escapes = true) noexcept;
 // at에서 시작하는 숫자의 끝이다(부호는 넘긴 뒤에 부른다). 1e-3의 부호와 16진수를 안다.
-usize FindNumberEnd(StringView line, usize at) noexcept;
+// separators면 자릿수를 나누는 작은따옴표(C++의 1'000)도 숫자다.
+usize FindNumberEnd(StringView line, usize at, bool separators = false) noexcept;
 // 조각을 더한다. 이 줄의 앞 조각(first부터)과 종류가 같으면 그것을 늘린다.
 Result<void> AddCodeToken(Array<CodeToken>& out, usize first, usize end,
                           CodeTokenKind kind) noexcept;

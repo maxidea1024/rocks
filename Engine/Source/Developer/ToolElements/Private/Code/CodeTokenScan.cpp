@@ -52,14 +52,16 @@ QuotedEnd FindQuotedEndFrom(StringView line, usize at, char quote, bool escapes)
     return {.end = line.ByteCount(), .continues = at > line.ByteCount()};
 }
 
-usize FindNumberEnd(StringView line, usize at) noexcept {
+usize FindNumberEnd(StringView line, usize at, bool separators) noexcept {
     const char* data = line.Data();
     const bool hex = IsCodePair(line, at, '0', 'x') || IsCodePair(line, at, '0', 'X');
     for (++at; at < line.ByteCount(); ++at) {
         // 1e-3처럼 지수의 부호까지 숫자다. 16진수의 e는 자릿수다.
         const bool exponent =
             !hex && (data[at] == '+' || data[at] == '-') && (data[at - 1] | 0x20) == 'e';
-        if (!IsWordByte(data[at]) && data[at] != '.' && !exponent) {
+        const bool separator = separators && data[at] == '\'' && IsWordByte(data[at - 1]) &&
+                               at + 1 < line.ByteCount() && IsWordByte(data[at + 1]);
+        if (!IsWordByte(data[at]) && data[at] != '.' && !exponent && !separator) {
             break;
         }
     }

@@ -104,7 +104,7 @@ Result<uint32> CFamilyTokenizer::TokenizeLine(StringView line, uint32 state,
             kind = CodeTokenKind::String;
         } else if (IsCodeDigit(data[at]) ||
                    (data[at] == '.' && at + 1 < line.ByteCount() && IsCodeDigit(data[at + 1]))) {
-            end = FindNumberEnd(line, at);
+            end = FindNumberEnd(line, at, /*separators*/ true);
             kind = CodeTokenKind::Number;
         } else if (IsWordByte(data[at])) {
             end = FindWordEnd(line, at);
