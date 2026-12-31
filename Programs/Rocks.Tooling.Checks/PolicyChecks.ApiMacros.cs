@@ -199,6 +199,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/DynamicMeshFramework/Private/DynamicMeshDrawLayout.h",
         "Engine/Source/Runtime/DynamicMeshFramework/Private/DynamicMeshDrawVertices.h",
         "Engine/Source/Runtime/DynamicMeshFramework/Private/DynamicMeshDrawing.h",
+        // 시험이 놓은 글의 메시와 상자를 컴포넌트 없이 만든다(Font 18.5절 — EngineModular 링크).
+        "Engine/Source/Runtime/WorldText/Private/TextRenderGeometry.h",
         // 시험이 IK 목표 기록을 그래프 없이 돌린다(IkRig 5장 — EngineModular 링크).
         "Engine/Source/Runtime/IkRigAnimation/Private/IkGoalRecorder.h",
         // 시험이 솔버를 IK Rig 에셋 없이 하나씩 돌린다(IkRig 3·4장 — EngineModular 링크).

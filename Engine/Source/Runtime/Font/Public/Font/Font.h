@@ -22,7 +22,7 @@ namespace rocks {
 //   (void)registry.SetElementReference(access, handle, entries, index, entries[index].face, face);
 //
 // 스레드: 에셋 객체 Registry의 소유 스레드(게임 스레드) 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(ScriptType)
 class ROCKS_FONT_API Font final : public Asset {
     ROCKS_GENERATED_BODY()
 
