@@ -182,6 +182,8 @@
 | 빌드가 시작한 뒤 몇 분 동안 아무 출력이 없거나 `Process/pipe deadline expired: cmd.exe`로 실패한다 | 7.87 |
 | 배치가 틀린 화면이 1초쯤 남았다가 저절로 맞거나, 마우스를 움직이면 맞는다 | 7.88 |
 | 글꼴 기준선 표시가 글자 아래에 떨어져 있거나 `Baseline()`이 줄 높이와 같다 | 7.89 |
+| EngineTests는 되는데 EngineModular만 `undefined symbol`로 링크되지 않는다 | 7.90 |
+| 레벨을 고치지 않았는데 쿠킹이 모든 레벨 패키지를 다시 만든다 | 7.91 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -1373,6 +1375,28 @@
 - **원인:** `FontText`의 한 양식 경로가 `SetShapedText`에 기준선을 넘기지 않아 기본값(줄 높이)이 쓰였다. 빈칸은 잉크가 없지만 atlas 여백 때문에 2×2 칸을 얻어 투명한 사각형으로 그려졌다.
 - **고침:** 두 경로가 같은 식(`ascender`, 줄 높이 안)으로 기준선을 넘긴다. 글리프 캐시는 잉크가 없는 글리프에 칸을 주지 않는다.
 - **스펙:** [UiToolkit 27.5절](../Design/UiToolkit/27-RichText.ko.md)
+
+### 7.90 EngineTests는 되는데 EngineModular만 `undefined symbol`로 링크되지 않는다
+
+- **증상:** 컴파일은 모두 통과하고 `EngineModularTests.dll`을 링크할 때 `lld-link : error : undefined symbol`이 나온다. 찾지 못한 이름은 시험이 부르는 비공개 헤더(`Private/`)의 함수나 클래스다.
+- **원인:** EngineModular는 모듈마다 DLL을 만들고 시험은 다른 DLL에 둔다. 선언에 모듈 API 매크로(`ROCKS_<모듈>_API`)가 없으면 DLL 밖에서 부를 수 없다. 단일 실행 파일에서는 매크로가 빈 값이라 드러나지 않는다.
+- **확인한 방법:** 시험이 부르는 선언 68개에 매크로가 없었다. 붙인 뒤 EngineModular 전체가 링크되고, 걸린 모듈 열 개에서 고른 시험 6,491개가 통과했다.
+- **고침:** 함수는 선언 앞에, 클래스는 이름 앞에 매크로를 붙인다. 비공개 헤더는 `PolicyChecks.ApiMacros.cs`의 `ExportedPrivateHeaders`에도 넣는다. 넣지 않으면 policy가 `module-api-macro`를 낸다.
+- **빨리 찾는 법:** 링커는 오류 20개에서 멈춘다. 로그에 나온 링크 명령에 `/errorlimit:0`을 더해 따로 돌리면 빠진 이름이 한 번에 모두 나온다. 비공개 선언을 부르는 시험을 더했으면 EngineModular도 한 번 빌드한다.
+- **스펙:** [BuildTargets 3.8절](../Design/BuildTargets/03-Design/03.08-LinkType.ko.md)
+
+### 7.91 레벨을 고치지 않았는데 쿠킹이 모든 레벨 패키지를 다시 만든다
+
+- **증상:** 코드를 새로 받은 뒤의 첫 쿠킹에서 레벨 패키지가 하나도 재사용되지 않는다. 스플라인 메시가 없는 레벨도 그렇다.
+- **원인:** 레벨의 쿠킹 키에는 등록된 컴포넌트 쿠커 모두의 `WriteLevelKey`가 들어간다. `SplineMeshCollisionCooker`는 여기에 메시 충돌 빌드의 버전을 적는다. 그 버전이 바뀌면 그 컴포넌트가 없는 레벨의 키도 바뀐다.
+- **고침:** 결함이 아니다. 한 번 쿠킹하면 그다음부터 다시 재사용한다. 2027-01-01의 셋째 묶음(메시 줄이기와 Polyte 빌드의 버전이 바뀜)을 처음 받은 worktree는 **레벨 패키지 전체를 한 번** 다시 쿠킹한다.
+- **쓸 때 주의:** 쿠커의 `WriteLevelKey`에는 모든 레벨에 영향을 주는 값만 적는다. 컴포넌트마다 다른 값은 `WriteComponentKey`에 적는다.
+
+### 7.93 새 컴퓨터의 Setup이 `Could not copy the file "...NOTICE"`나 `check failed: 드라이브를 찾을 수 없습니다`로 멈춘다
+
+- **증상:** 도구 빌드가 `D:\nugetmicrosoft.visualstudio.solutionpersistence\...\NOTICE`처럼 폴더 이름이 붙은 경로를 찾다가 `MSB3030`으로 실패한다. 또는 LLVM 항목이 `check failed`로 끝나고 설치를 시작하지 않는다.
+- **원인:** 앞의 것은 환경 변수 `NUGET_PACKAGES`를 끝의 `\` 없이 정했을 때 생긴다. `NuGetPackageRoot`는 적은 값을 그대로 쓰는데 `Rocks.Build.Cli.csproj`가 구분자 없이 이어 붙였다. 뒤의 것은 PATH에 지금 없는 드라이브의 폴더가 남아 있을 때 생긴다. PowerShell의 `Join-Path`는 없는 드라이브에서 오류를 낸다.
+- **고침:** 프로젝트 파일이 `EnsureTrailingSlash`로 구분자를 맞추고, `Build/Setup.ps1`은 PATH를 훑을 때 `Join-Path`를 쓰지 않는다. 최신 코드를 받아 Setup을 다시 실행하면 된다. 시험은 `Setup.ps1 -SelfTest`의 `path search` 항목에 있다.
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
