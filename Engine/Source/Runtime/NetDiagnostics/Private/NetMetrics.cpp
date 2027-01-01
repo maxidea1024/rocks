@@ -20,6 +20,7 @@
 #include <Platform/Clock.h>
 #include <Platform/Memory.h>
 #include <Platform/Path.h>
+#include <Platform/ProcessMemory.h>
 #include <math.h>
 
 namespace rocks::net {
