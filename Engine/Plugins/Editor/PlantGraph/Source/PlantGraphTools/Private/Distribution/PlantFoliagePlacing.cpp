@@ -1,6 +1,6 @@
 // 찾은 자리에 잎 놓기(Docs/Design/Foliage 17.11절, 17.14절 — UE FPVFoliage::DistributeFoliage).
 #include "../Body/PlantBodyWork.h"
-#include "PlantBranchSpots.h"
+#include "PlantBranchReader.h"
 #include "PlantSitePicker.h"
 
 #include <Core/Containers/HashMap.h>

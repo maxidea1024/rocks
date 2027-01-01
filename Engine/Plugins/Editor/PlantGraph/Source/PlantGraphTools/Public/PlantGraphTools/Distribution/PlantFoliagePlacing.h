@@ -16,7 +16,8 @@ namespace rocks::plant {
 //
 // scheduler: 일을 나눌 곳이다. nullptr이면 부른 스레드에서 모두 한다.
 //
-// 오류: FindPlantSites의 오류. 잎이 모두 PlantFoliage::MaxLeaves를 넘으면 CapacityExceeded.
+// 오류: FindPlantSites의 오류. 잎이 모두, 또는 비우기 전의 자리가
+// PlantFoliage::MaxLeaves를 넘으면 CapacityExceeded.
 // settings가 Validate를 통과하지 못하면 InvalidArgument. 할당 실패. 실패하면 foliage는 그대로다.
 //
 // 사용 예:

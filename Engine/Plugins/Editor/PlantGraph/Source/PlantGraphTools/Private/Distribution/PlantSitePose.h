@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../Growth/PlantRandom.h"
-#include "PlantBranchSpots.h"
+#include "PlantBranchReader.h"
 
 #include <PlantGraph/Distribution/PlantOrientationSettings.h>
 

@@ -31,7 +31,9 @@ struct ROCKS_PLANTGRAPH_API PlantParametricSettings {
     static Result<void> Validate(const PlantParametricSettings& settings) noexcept;
 
     ROCKS_PROPERTY(Edit, Category = "Spacing", Min = 0, Max = 10000, SliderMax = 100,
-                   Help = "Number of places on the longest branch. Shorter branches have fewer.")
+                   Help = "Number of places on the longest branch when Spacing Basis is Branch. "
+                          "With Plant, one number that follows the average length is spread "
+                          "from the base of the plant to every tip.")
     int32 density = 45;
     ROCKS_PROPERTY(Edit, Category = "Spacing",
                    Help = "Plant places more on branches that start near the base. Branch places "
@@ -43,7 +45,7 @@ struct ROCKS_PLANTGRAPH_API PlantParametricSettings {
             "Moves the places along the plant or the branch. Steep parts of the curve have fewer.")
     TangentCurve spacingCurve;
     ROCKS_PROPERTY(
-        Edit, Category = "Spacing",
+        Edit, Category = "Spacing", Min = 0, Max = 1,
         Help = "Part of the plant or the branch, from base (0) to tip (1), that has places.")
     Interval<float> range = Interval<float>(0.0f, 1.0f);
     ROCKS_PROPERTY(Edit, Category = "Spacing", Min = 1, Max = 100, SliderMax = 10,

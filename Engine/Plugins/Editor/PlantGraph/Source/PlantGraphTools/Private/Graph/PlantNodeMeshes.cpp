@@ -45,7 +45,7 @@ Result<void> PlantNodeMeshes::Take(const SoftObjectRef<StaticMesh>& mesh,
 
     out = Move(found.Value());
     triangles_ += out->TriangleCount();
-    if (triangles_ > PlantNodeTriangleLimit) {
+    if (triangles_ > triangleLimit_) {
         return Fail(ErrorCode::CapacityExceeded);
     }
 

@@ -169,6 +169,27 @@ TEST(PlantOrientation_NormalizedGradients) {
     CHECK(IsNearTo(sites[1].aim, Vec3(1.0f, 0.0f, 1.0f).NormalizedOr(AxisX)));
 }
 
+// Parametric에서는 range의 안이 0–1이다.
+TEST(PlantOrientation_NormalizedGradientsFollowTheRange) {
+    SitePlant plant;
+    BuildGrownPole(plant);
+    for (const auto basis : {PlantOrientationBasis::PlantGradientNormalized,
+                             PlantOrientationBasis::BranchGradientNormalized}) {
+        auto settings = ParametricSites(3, PlantDistributionBasis::Branch);
+        settings.parametric.range = Interval<float>(0.25f, 0.75f);
+        settings.parametric.arrangement.additionalAngle = 180.0f;
+        PlantOrientationEntry entry(TestAllocator());
+        entry.target.kind = PlantOrientationKind::Axis;
+        entry.target.axis = AxisZ;
+        entry.blendBasis = basis;
+        REQUIRE(settings.orientation.aims.TryPushBack(Move(entry)));
+        const auto sites = plant.Find(settings);
+        REQUIRE(sites.Size() == 3);
+        CHECK(IsNearTo(sites[0].aim, AxisX) && IsNearTo(sites[2].aim, AxisZ));
+        CHECK(IsNearTo(sites[1].aim, Vec3(1.0f, 0.0f, 1.0f).NormalizedOr(AxisX)));
+    }
+}
+
 // 조건에 가까운 항목을 고른다.
 TEST(PlantFoliagePlacing_PicksByConditions) {
     SitePlant plant;
@@ -219,6 +240,74 @@ TEST(PlantFoliagePlacing_PicksByConditions) {
     // 무게가 0이면 모두 같아 섞인다.
     conditions.height.weight = 0.0f;
     CHECK(place().meshes.Size() == 2);
+}
+
+// 굵기, 위로 선 정도, 세대의 조건과 cutoff다.
+TEST(PlantFoliagePlacing_PicksByTheOtherConditions) {
+    SitePlant plant;
+    BuildGrownPole(plant, 41);
+    for (usize at = 0; at < plant.skeleton.points.Size(); ++at) {
+        const float along = plant.skeleton.points[at].position.z / 400.0f;
+        PlantBudGrowth& growth = plant.skeleton.growth[at];
+        plant.skeleton.points[at].radius = 1.0f + along;
+        growth.development.generation = along > 0.5f ? 3 : 1;
+        growth.directions.apical = along > 0.5f ? AxisZ : AxisZ * -1.0f;
+    }
+
+    plant.Finish();
+
+    Palette palette;
+    palette.Add(1);
+    PlantConditionValues& high = palette.Add(2);
+    high.radius = high.upwardness = high.generation = 1.0f;
+    auto settings = Distributor(ParametricSites(100, PlantDistributionBasis::Branch));
+    PlantConditionSettings& conditions = settings.distribution.conditions;
+    const auto countWrong = [&]() noexcept {
+        PlantFoliage foliage(TestAllocator());
+        CHECK(PlacePlantFoliage(settings, palette.palette, plant.Source(), nullptr, foliage));
+        CHECK(foliage.meshes.Size() == 2);
+        usize wrong = 0;
+        for (const PlantLeaf& leaf : foliage.leaves) {
+            const bool isHigh = foliage.meshes[leaf.mesh].asset == SquareOf(2);
+            wrong +=
+                math::Abs(leaf.position.z - 200.0f) > 15.0f && isHigh != (leaf.position.z > 200.0f)
+                    ? 1
+                    : 0;
+        }
+
+        return wrong;
+    };
+    PlantConditionInfluence* const active[] = {&conditions.radius, &conditions.upwardness,
+                                               &conditions.generation};
+    for (PlantConditionInfluence* const influence : active) {
+        influence->isActive = true;
+        CHECK(countWrong() == 0);
+        influence->isActive = false;
+    }
+
+    // 가장 먼 것의 값이 1이라 cutoff가 1이어도 빠지고, minCandidates가 되살린다.
+    conditions.radius.isActive = true;
+    conditions.cutoff = 1.0f;
+    CHECK(countWrong() == 0);
+    conditions.minCandidates = 2;
+    CHECK(countWrong() > 10);
+}
+
+// 앞의 잎까지 더해 한도를 센다.
+TEST(PlantFoliagePlacing_LimitsAllLeaves) {
+    SitePlant plant;
+    BuildGrownPole(plant);
+    Palette palette;
+    palette.Add(1);
+    const auto settings = Distributor(ParametricSites(5, PlantDistributionBasis::Branch));
+    PlantFoliage foliage(TestAllocator());
+    REQUIRE(PlacePlantFoliage(settings, palette.palette, plant.Source(), nullptr, foliage) &&
+            foliage.leaves.Size() == 4);
+    REQUIRE(foliage.leaves.TryResize(PlantFoliage::MaxLeaves - 4));
+    CHECK(PlacePlantFoliage(settings, palette.palette, plant.Source(), nullptr, foliage));
+    auto over = PlacePlantFoliage(settings, palette.palette, plant.Source(), nullptr, foliage);
+    CHECK(!over && over.Error() == ErrorCode::CapacityExceeded &&
+          foliage.leaves.Size() == PlantFoliage::MaxLeaves);
 }
 
 // 가리개가 뽑힌 자리는 빈다.

@@ -119,7 +119,7 @@ private:
                 continue;
             }
 
-            const bool isTip = distance > length_ - TipReach;
+            const bool isTip = length_ - distance < TipReach;
             if (isTip && hasTip) {
                 continue;
             }
@@ -265,7 +265,7 @@ private:
         site.lengthFromRoot = spot.lengthFromRoot;
         site.index = index;
         site.conditions = context_.ranges.Conditions(spot, isTip);
-        if (!site.position.IsFinite()) {
+        if (!site.position.IsFinite() || !math::IsFinite(site.scale)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 

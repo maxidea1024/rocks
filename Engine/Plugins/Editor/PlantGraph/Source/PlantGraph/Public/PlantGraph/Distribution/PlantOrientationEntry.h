@@ -18,10 +18,6 @@ struct ROCKS_PLANTGRAPH_API PlantOrientationEntry {
     // 곡선은 (0, 0)에서 (1, 1)까지의 직선이다. 메모리가 모자라면 키가 빠진다.
     explicit PlantOrientationEntry(Allocator& allocator) noexcept;
 
-    bool HasDefaultCurves() const noexcept {
-        return blendCurve.KeyCount() > 1;
-    }
-
     // other의 값을 모두 복사한다. 오류: 할당 실패.
     Result<void> TryCopyFrom(const PlantOrientationEntry& other) noexcept;
 

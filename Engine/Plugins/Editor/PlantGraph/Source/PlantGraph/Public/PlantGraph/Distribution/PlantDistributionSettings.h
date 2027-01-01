@@ -37,7 +37,8 @@ struct ROCKS_PLANTGRAPH_API PlantDistributionSettings {
         Help = "Hormone follows how the plant grew. Parametric follows the curves alone.")
     PlantDistributionMode mode = PlantDistributionMode::Hormone;
     ROCKS_PROPERTY(Edit, Category = "Distribution",
-                   Help = "Another number gives other random values.")
+                   Help = "Another number gives other random values. Random turns have their own "
+                          "seeds.")
     int32 randomSeed = 123456;
     ROCKS_PROPERTY(Edit, Category = "Hormone", EnableIf = "mode == PlantDistributionMode::Hormone",
                    Help = "Places that follow how the plant grew.")

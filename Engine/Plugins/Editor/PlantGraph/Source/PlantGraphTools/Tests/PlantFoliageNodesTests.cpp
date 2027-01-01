@@ -266,6 +266,11 @@ TEST(PlantFoliageNodes_ReportPaletteProblems) {
     CHECK(document.FailsWith(bench.distributor, PlantGraphProblemKind::BadMesh, bench.palette));
     bench.meshes.squares = 1;
 
+    // 삼각형을 계산에 쓰지 않으므로 합의 한도가 없다.
+    bench.meshes.squares = PlantNodeTriangleLimit / 2;
+    CHECK(bench.Run(bench.distributor) && bench.output.problems.IsEmpty());
+    bench.meshes.squares = 1;
+
     // 팔레트만으로는 보일 것이 없고, 팔레트는 꼭 이어야 한다.
     CHECK(document.FailsWith(bench.palette, PlantGraphProblemKind::NoOutput, bench.palette));
     const Guid alone = document.AddAfter(bench.builder, "Plant.FoliageDistributor", "Mesh");

@@ -139,7 +139,9 @@ TEST(PlantSites_ParametricAngleAndScale) {
     shorter.parametric.scaleBasis = PlantDistributionBasis::Branch;
     shorter.parametric.branchScaleImpact = 1.0f;
     MakeFlat(shorter.parametric.scaleCurve, 1.0f);
-    for (const PlantSite& site : small.Find(shorter)) {
+    const auto shortened = small.Find(shorter);
+    REQUIRE(!shortened.IsEmpty());
+    for (const PlantSite& site : shortened) {
         const float length = site.branch == 0 ? 300.0f : site.branch == 1 ? 100.0f : 50.0f;
         CHECK(IsNearTo(site.scale, length / 300.0f, 1.0e-5f));
     }
@@ -351,7 +353,9 @@ TEST(PlantSites_TrunkOffsetMovesToTheBark) {
     CHECK(IsNearTo(sites[1].position, Vec3(-2.0f, 0.0f, 350.0f)));
     CHECK(IsNearTo(sites[2].position, Vec3(2.0f, 0.0f, 300.0f)));
     settings.hormone.axilAngle = 0.0f;
-    for (const PlantSite& site : plant.Find(settings, 1.0f)) {
+    const auto along = plant.Find(settings, 1.0f);
+    REQUIRE(along.Size() == 8);
+    for (const PlantSite& site : along) {
         CHECK(IsNearTo(Vec3(site.position.x, site.position.y, 0.0f), Vec3()));
     }
 }
@@ -393,6 +397,18 @@ TEST(PlantSites_KeepTheOthersWhenABranchGoes) {
     CHECK(other[0].scale != left[0].scale);
 }
 
+// 아주 긴 가지에서도 끝을 알아본다.
+TEST(PlantSites_FindTheTipOfAHugeBranch) {
+    SitePlant plant;
+    BuildLine(plant, Span<const Vec3>({Vec3(), Vec3(0.0f, 0.0f, 3.0e6f)}));
+    auto settings = ParametricSites(4, PlantDistributionBasis::Branch);
+    settings.parametric.arrangement.type = PlantPhyllotaxyType::Whorled;
+    const auto sites = plant.Find(settings);
+    REQUIRE(sites.Size() > 1);
+    CHECK(IsNearTo(sites.Last().aim, Vec3(0.0f, 0.0f, 1.0f)));
+    CHECK(sites[sites.Size() - 2].position.z < 2.9e6f);
+}
+
 TEST(PlantSites_ReportErrors) {
     SitePlant bare;
     BuildSmallPlant(bare.skeleton);
@@ -408,6 +424,11 @@ TEST(PlantSites_ReportErrors) {
     auto settings = ParametricSites(10, PlantDistributionBasis::Branch);
     CHECK(errorOf(bare, settings, 13) == ErrorCode::None && sites.Size() == 13);
     CHECK(errorOf(bare, settings, 12) == ErrorCode::CapacityExceeded);
+    // 곱하면 무한대다.
+    settings.parametric.scale = 10.0f;
+    MakeFlat(settings.parametric.scaleCurve, 3.0e38f);
+    CHECK(errorOf(bare, settings, 100) == ErrorCode::InvalidArgument);
+    MakeFlat(settings.parametric.scaleCurve, 1.0f);
     settings.conditions.height.isActive = true;
     CHECK(errorOf(bare, settings, 100) == ErrorCode::None);
     settings.conditions.light.isActive = true;

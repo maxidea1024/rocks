@@ -14,11 +14,15 @@ namespace rocks::plant {
 //   return meshes.Finish(outsideHash_);
 class PlantNodeMeshes {
 public:
-    explicit PlantNodeMeshes(const PlantSettingsSource& source) noexcept : source_(source) {
+    // triangleLimit은 얻은 메시들의 삼각형을 모두 더한 한도다. 삼각형을 계산에 쓰지 않는 노드는
+    // 크게 둔다.
+    explicit PlantNodeMeshes(const PlantSettingsSource& source,
+                             usize triangleLimit = PlantNodeTriangleLimit) noexcept
+        : source_(source), triangleLimit_(triangleLimit) {
     }
 
     // mesh를 얻는다. 불러오는 중이면 성공이고 out은 비어 있으며 Finish가 실패한다. 오류: 메시를
-    // 얻는 오류, 노드의 삼각형이 PlantNodeTriangleLimit을 넘으면 CapacityExceeded. 둘 다
+    // 얻는 오류, 노드의 삼각형이 한도를 넘으면 CapacityExceeded. 둘 다
     // source.problem에 까닭을 적는다.
     Result<void> Take(const SoftObjectRef<StaticMesh>& mesh,
                       SharedPtr<const PlantSourceMesh>& out) noexcept;
@@ -32,6 +36,7 @@ public:
 private:
     const PlantSettingsSource& source_;
     ContentHasher hasher_;
+    const usize triangleLimit_;
     usize triangles_ = 0;
     bool isLoading_ = false;
 };

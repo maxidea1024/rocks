@@ -27,7 +27,7 @@ Result<void> PlantPaletteWork::Load(const PlantSettingsSource& source) noexcept 
         return loaded;
     }
 
-    PlantNodeMeshes meshes(source);
+    PlantNodeMeshes meshes(source, NumericLimits<usize>::Max());
     for (const PlantPaletteEntry& entry : settings.entries) {
         // 메시를 아직 고르지 않은 줄은 없는 것으로 본다.
         if (!entry.isMask && entry.mesh.IsNull()) {
