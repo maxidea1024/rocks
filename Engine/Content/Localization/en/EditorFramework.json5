@@ -203,6 +203,9 @@
     "EditorFramework.ClassPicker.Select": {
       "source": "Select"
     },
+    "EditorFramework.EditRefused.PlacedPrefab": {
+      "source": "This actor belongs to a prefab instance. It cannot be edited in the level yet."
+    },
     "EditorFramework.Menu.RedoTitle": {
       "source": "Redo {Title}"
     },
