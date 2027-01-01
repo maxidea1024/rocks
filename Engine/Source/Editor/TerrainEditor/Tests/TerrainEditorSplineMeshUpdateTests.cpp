@@ -27,6 +27,7 @@
 
 #include "../../../Developer/TerrainTools/Tests/TerrainSplineUpdateTestSupport.h"
 #include "../../../Developer/TerrainTools/Tests/TerrainTestSplineMeshBoxes.h"
+#include "../../EditorBackend/Tests/PlacedPrefabTestSupport.h"
 #include "TerrainEditorServiceTestSupport.h"
 
 namespace rocks::test::terrain_editor::spline_mesh_update_tests_file {
@@ -437,6 +438,29 @@ TEST(TerrainEditor_SplineMeshesWatchTerrain) {
 
     scene.Tick();
     CHECK(math::Abs(height() - before - Raise) < 1.0e-6 && scene.Count() == MeshCount);
+    CHECK(scene.editor.EditorWarnings() == 0 && scene.editor.EditorErrors() == 0);
+}
+
+// 레벨에 놓은 prefab의 지형은 맞추지 않고, 저장도 낡은 메시라고 알리지 않는다. prefab에서 벗어나면
+// 다음 Tick이 맞춘다.
+TEST(TerrainEditor_SplineMeshesSkipPlacedPrefab) {
+    MeshEditScene scene;
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    placed_prefab_test::PlacedPrefabMark mark(world);
+    REQUIRE(mark.Place(scene.editor.scene.owner));
+    REQUIRE(scene.MoveEndUnrecorded(30.0));
+    CHECK(scene.IsRequested());
+    scene.Tick();
+    CHECK(scene.Count() == MeshCount && !scene.IsRequested());
+    scene.editor.scene.Subsystem().RequestAllSplineMeshUpdates();
+    scene.meshes.ProcessBeforeSave(true);
+    CHECK(scene.Count() == MeshCount && !scene.IsRequested());
+    CHECK(scene.editor.EditorWarnings() == 0 && scene.editor.EditorErrors() == 0);
+
+    REQUIRE(mark.Release(scene.editor.scene.owner));
+    scene.Tick();
+    CHECK(scene.Count() < MeshCount && !scene.IsRequested());
     CHECK(scene.editor.EditorWarnings() == 0 && scene.editor.EditorErrors() == 0);
 }
 

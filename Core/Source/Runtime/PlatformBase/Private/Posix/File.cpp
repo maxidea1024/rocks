@@ -187,6 +187,9 @@ public:
         case FileOpenMode::CreateAlways:
             flags |= O_RDWR | O_CREAT | O_TRUNC;
             break;
+        case FileOpenMode::Append:
+            flags |= O_WRONLY | O_CREAT | O_APPEND;
+            break;
         default:
             return {FileCode::InvalidArgument, 0};
         }

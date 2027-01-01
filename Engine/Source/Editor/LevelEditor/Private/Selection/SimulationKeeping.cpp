@@ -31,11 +31,16 @@ constexpr TextLiteral SimulationKeptManyText =
         "Saved state for {Actors} actors ({Count, plural, one {# property} other {# properties}})");
 constexpr TextLiteral SimulationKeptNoneText =
     Loc("LevelEditor.KeepSimulationChanges.NothingUpdated", "No properties were copied");
+constexpr TextLiteral SimulationPlacedText =
+    Loc("LevelEditor.KeepSimulationChanges.PlacedPrefabs",
+        "{Count, plural, one {# actor belongs} other {# actors belong}} to a prefab instance and "
+        "cannot be edited in the level yet");
 
 // 알림 시간이다(초 — UE OnKeepSimulationChanges).
 constexpr float SimulationKeptFadeIn = 0.25f;
 constexpr float SimulationKeptFadeOut = 1.0f;
 constexpr float SimulationKeptExpire = 1.0f;
+constexpr float SimulationPlacedExpire = 8.0f;
 
 // Outliner가 보이는 이름과 같다(label이 비면 형 이름 — OutlinerModel).
 Text SimulationActorName(World& world, ObjectHandle actor) noexcept {
@@ -69,9 +74,16 @@ void NotifySimulationChanges(EditorNotifications* notifications, Allocator& allo
 
     ui::NotificationInfo info(allocator);
     info.text = SimulationChangesText(changes, SimulationActorName(edited, changes.firstActor));
+    if (changes.placedPrefabs != 0) {
+        info.subText = Text::Format(SimulationPlacedText,
+                                    {{"Count", static_cast<int64>(changes.placedPrefabs)}});
+    }
+
     info.fadeInDuration = SimulationKeptFadeIn;
     info.fadeOutDuration = SimulationKeptFadeOut;
-    info.expireDuration = SimulationKeptExpire;
+    // 까닭이 있으면 읽을 시간을 더 준다.
+    info.expireDuration =
+        changes.placedPrefabs != 0 ? SimulationPlacedExpire : SimulationKeptExpire;
     // 알림을 띄우지 못하면 알림 서비스가 Warning을 남긴다.
     if (auto added = notifications->Add(Move(info))) {
         added.Value()->SetCompletionState(changes.properties != 0

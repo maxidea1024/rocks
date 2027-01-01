@@ -490,8 +490,8 @@ private:
         const ObjectHandle inner = root.Value().Handle();
         // 행의 노드는 Strip 전에 찾는다(LevelRecodeComponentData와 같다).
         if (state_.cookComponents) {
-            if (auto located =
-                    LocateLevelComponentRows(registry_, access_, inner, &source->components);
+            if (auto located = LocateLevelComponentRows(registry_, access_, inner, *stage.Value(),
+                                                        &source->components);
                 !located) {
                 return located;
             }

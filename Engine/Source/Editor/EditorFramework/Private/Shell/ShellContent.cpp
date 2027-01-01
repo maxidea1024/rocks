@@ -1,6 +1,5 @@
 #include "ShellContent.h"
 
-#include "../Console/ShellConsole.h"
 #include "ShellStatusBar.h"
 #include "ToolPartsGallery.h"
 
@@ -11,11 +10,12 @@
 #include <EditorFramework/Shell/ShellMenuNames.h>
 #include <EditorFramework/Style/StrataStyle.h>
 
+#include <ConsoleUi/ConsoleSession.h>
+#include <ConsoleUi/OutputLog.h>
 #include <Core/Diagnostics/Log.h>
 #include <Localization/Loc.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Drawers/DrawerStyle.h>
-#include <ToolElements/Logs/OutputLog.h>
 #include <UiCore/Brush.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -100,53 +100,55 @@ PanelContentFactory HintPanel(const PanelLabelFactory& makeLabel, TextLiteral hi
 // 부품은 log.view가 약하게 기억한다.
 PanelContentFactory OutputLogPanel(ShellOutputLog& log) noexcept {
     ShellOutputLog* source = &log;
-    return PanelContentFactory::CreateLambda([source](const PanelContext& context) noexcept
-                                                 -> Result<SharedPtr<ui::Element>> {
-        Allocator& allocator = context.allocator;
-        const ui::Platform clipboard{.readClipboardText = &platform::ReadClipboardText,
-                                     .writeClipboardText = &platform::WriteClipboardText};
-        auto view =
-            SharedPtr<ui::OutputLog>::TryMake(allocator, allocator, source->shaper, clipboard);
-        if (!view) {
-            return Result<SharedPtr<ui::Element>>::Failure(view.Error());
-        }
+    return PanelContentFactory::CreateLambda(
+        [source](const PanelContext& context) noexcept -> Result<SharedPtr<ui::Element>> {
+            Allocator& allocator = context.allocator;
+            const ui::Platform clipboard{.readClipboardText = &platform::ReadClipboardText,
+                                         .writeClipboardText = &platform::WriteClipboardText};
+            auto view =
+                SharedPtr<ui::OutputLog>::TryMake(allocator, allocator, source->shaper, clipboard);
+            if (!view) {
+                return Result<SharedPtr<ui::Element>>::Failure(view.Error());
+            }
 
-        ui::OutputLog::Args args{.sink = source->sink, .barEnd = context.barEnd};
-        ShellConsole* console = source->console;
-        if (context.panel == ShellOutputLogPanelId && console != nullptr &&
-            console->IsAvailable()) {
-            args.onCommand = Delegate<void(StringView)>::CreateRaw(console, &ShellConsole::Execute);
-            args.onSuggestions = ui::SuggestionTextBox::SuggestionFactory::CreateRaw(
-                console, &ShellConsole::Suggest);
-            args.onHistory = ui::SuggestionTextBox::HistoryFactory::CreateRaw(
-                console, &ShellConsole::ListHistory);
-        }
+            ui::OutputLog::Args args{.sink = source->sink, .barEnd = context.barEnd};
+            ui::ConsoleSession* console = source->console;
+            if (context.panel == ShellOutputLogPanelId && console != nullptr &&
+                console->IsAvailable()) {
+                args.onCommand =
+                    Delegate<void(StringView)>::CreateRaw(console, &ui::ConsoleSession::Execute);
+                args.onSuggestions = ui::SuggestionTextBox::SuggestionFactory::CreateRaw(
+                    console, &ui::ConsoleSession::Suggest);
+                args.onHistory = ui::SuggestionTextBox::HistoryFactory::CreateRaw(
+                    console, &ui::ConsoleSession::ListHistory);
+            }
 
-        if (source->menus != nullptr) {
-            args.fillRowMenu =
-                Delegate<Result<void>(ui::MenuBuilder&, ui::OutputLog&)>::CreateLambda(
-                    [menus = source->menus](ui::MenuBuilder& menu, ui::OutputLog& shown) noexcept {
-                        MenuFillContext fill;
-                        Result<void> filled = fill.Add(shown);
-                        return filled ? menus->Fill(ShellOutputLogContextMenuName, menu, fill)
-                                      : Move(filled);
-                    });
-        }
+            if (source->menus != nullptr) {
+                args.fillRowMenu =
+                    Delegate<Result<void>(ui::MenuBuilder&, ui::OutputLog&)>::CreateLambda(
+                        [menus = source->menus](ui::MenuBuilder& menu,
+                                                ui::OutputLog& shown) noexcept {
+                            MenuFillContext fill;
+                            Result<void> filled = fill.Add(shown);
+                            return filled ? menus->Fill(ShellOutputLogContextMenuName, menu, fill)
+                                          : Move(filled);
+                        });
+            }
 
-        if (auto ready = view.Value()->Initialize(Move(args)); !ready) {
-            Log::Error(LogEditorFramework, "The Output Log panel could not be built ({Error})",
-                       ErrorCodeName(ready.Error()));
-            return Result<SharedPtr<ui::Element>>::Failure(ready.Error());
-        }
+            if (auto ready = view.Value()->Initialize(Move(args)); !ready) {
+                Log::Error(LogEditorFramework, "The Output Log panel could not be built ({Error})",
+                           ErrorCodeName(ready.Error()));
+                return Result<SharedPtr<ui::Element>>::Failure(ready.Error());
+            }
 
-        // 독 탭 것만 기억한다(서랍 인스턴스는 기억하지 않는다 — 20.10절 STD161, self-test는
-        // 탭을 본다).
-        if (context.panel == ShellOutputLogPanelId) {
-            source->view = WeakPtr<ui::OutputLog>(view.Value());
-        }
+            // 독 탭 것만 기억한다(서랍 인스턴스는 기억하지 않는다 — 20.10절 STD161, self-test는
+            // 탭을 본다).
+            if (context.panel == ShellOutputLogPanelId) {
+                source->view = WeakPtr<ui::OutputLog>(view.Value());
+            }
 
-        return Result<SharedPtr<ui::Element>>::Success(view.Value());
-    });
+            return Result<SharedPtr<ui::Element>>::Success(view.Value());
+        });
 }
 
 // Tool Parts 패널 내용을 만드는 함수다(29장 ST6e1): 기능 모듈 갤러리 쪽을 고르는 ToolPartsGallery.

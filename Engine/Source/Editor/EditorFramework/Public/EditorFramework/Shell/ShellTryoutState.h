@@ -27,6 +27,13 @@ public:
         return {};
     }
 
+    // Tryout 세션이 있으면 참이다. 시작 요청만 걸려 기다리는 동안에는 거짓이다. 편집 World의 일을
+    // 멈출지 정하는 쪽이 본다. 시작할 때 편집 World의 것을 받아 가므로 그 앞에 멈추면 안 된다. 기본
+    // 구현은 IsTryoutInProgress와 같다.
+    virtual bool IsTryoutRunning() const noexcept {
+        return IsTryoutInProgress();
+    }
+
     // IsTryoutInProgress가 바뀐 뒤 불리는 알림이다. 셸은 프레임 갱신 끝에 부른다. null이면 알리지
     // 않는 상태다(값을 시험이 직접 바꾸는 가짜 상태의 기본). 더한 쪽이 이 상태보다 먼저 뗀다.
     virtual MulticastDelegate<void()>* OnChanged() const noexcept {

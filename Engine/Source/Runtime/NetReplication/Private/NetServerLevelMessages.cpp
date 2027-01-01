@@ -153,38 +153,6 @@ NetFrameOutcome NetServerLevels::ReadReport(uint32 connection, Span<const uint8>
     return NetFrameOutcome::Accepted;
 }
 
-bool NetServerLevels::WriteReport(const NetLevelReportItem& item,
-                                  NetBitWriter& writer) const noexcept {
-    WriteLevelHeader(writer, NetLevelReportMessageKind, owner_->worldEpoch_);
-    writer.WriteBool(false); // 봇은 접속할 때 이미 다 올렸다고 했다
-    writer.WriteBits(1, NetLevelItemCountBits);
-    WriteLevelReportItem(writer, item);
-    writer.AlignToByte();
-    return !writer.HasOverflowed();
-}
-
-bool NetServerLevels::WriteMatchingReport(const Guid& key, uint32 serial,
-                                          NetBitWriter& writer) const noexcept {
-    const uint32 number = PublishedNumber(key);
-    if (number == 0) {
-        return false;
-    }
-
-    const Level& level = *levels_[number - 1];
-    return WriteReport({.serial = serial,
-                        .loaded = true,
-                        .key = key,
-                        .memberCount = static_cast<uint32>(level.members.Size()),
-                        .rosterHash = level.rosterHash,
-                        .placed = level.placed,
-                        .place = level.place},
-                       writer);
-}
-
-bool NetServerLevels::WriteUnloadReport(uint32 serial, NetBitWriter& writer) const noexcept {
-    return WriteReport({.serial = serial}, writer);
-}
-
 NetFrameOutcome NetServerLevels::ApplyItem(uint32 connection, Peer& peer,
                                            const NetLevelReportItem& item,
                                            NetStatBlock* stats) noexcept {

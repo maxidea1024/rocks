@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Object/ObjectRegistry.h>
 #include <UiCore/DrawBatch.h>
@@ -34,7 +35,7 @@ class GameViewportUiSubsystem;
 //
 // 구조: 자기 Application(창 하나)의 root Overlay에 아래에서부터 플레이어 layer 묶음과 전체 화면
 // canvas를 쌓는다(UE 전체 화면 canvas는 ZOrder + 10). 분할 화면이 없는 지금 플레이어 영역은 모두
-// 창 전체다.
+// 창 전체다. 맨 위에는 게임 UI를 숨겨도 보이는 덮는 canvas가 있다(OverlayLayer — 콘솔 같은 도구).
 //
 // 그리기: 게임 lane에서 Record가 창 대상 그리기 목록을 draw buffer에 더하고 호스트가
 // RecordWindows로 넘긴다(Sandbox ScreenOverlay와 같은 경로). 창 안 영역에 놓인 viewport(Strata
@@ -45,7 +46,8 @@ class GameViewportUiSubsystem;
 // 입력: RouteInput이 플레이어의 입력 사건 하나를 UI와 게임 중 어디로 보낼지 정한다. 판정 순서는
 // 입력 무시 → capture 중 마우스 → UI 먼저다(손가락은 capture 중에도 UI를 먼저 거친다). capture는 UE
 // FSceneViewport처럼 누름·놓음·창 focus 상실·되찾음의 상태 기계이고, 창 기능(커서·가둠·상대 이동)은
-// GameViewportHost로 부른다.
+// GameViewportHost로 부른다. 덮는 입력 층(BeginOverlayInput)이 열려 있으면 이 모든 판정보다 먼저
+// 그 층이 사건을 받는다.
 //
 // 사용 예(호스트, 게임 lane):
 //   GameViewportUi viewport(allocator, windowHost);
@@ -65,6 +67,8 @@ class ROCKS_UIWORLD_API GameViewportUi final {
 public:
     // 전체 화면 canvas의 Overlay z 순서다(UE GameViewportSubsystem.cpp 192행 ZOrder + 10).
     static constexpr int32 FullScreenZOrder = 10;
+    // 덮는 canvas의 Overlay z 순서다. 전체 화면 canvas보다 위다.
+    static constexpr int32 OverlayLayerZOrder = 20;
 
     GameViewportUi(Allocator& allocator, GameViewportHost& host,
                    const ViewportInputState& initial = {}) noexcept;
@@ -142,6 +146,45 @@ public:
     Result<uint32> PlayerUser(ObjectHandle player) const noexcept;
     // 모든 플레이어 layer 위의 전체 화면 canvas다(만들기 전 null).
     const SharedPtr<ui::AnchorCanvas>& FullScreenLayer() const noexcept;
+    // 게임 UI 모두보다 위의 canvas다(만들기 전 null). SetPlayerUiHidden이 숨기지 않는다. 게임 UI가
+    // 아니라 게임을 덮는 도구(콘솔)를 붙인다.
+    const SharedPtr<ui::AnchorCanvas>& OverlayLayer() const noexcept;
+
+    // layer가 이 viewport의 입력을 모두 받게 한다(Docs/Design/GameConsole.ko.md 4.2절). 게임, 화면
+    // 라우터, 월드 위젯, 플레이어의 UI는 EndOverlayInput까지 입력을 받지 않는다. 게임은 멈추지
+    // 않는다.
+    // - layer는 OverlayLayer() 아래에 있고 viewport 전체를 덮으며 포인터를 받는 요소여야 한다(덮지
+    //   않은 자리의 누름은 아래 UI로 간다). focus는 layer 자신이나 그 자손이고 키보드 focus를
+    //   받는다.
+    // - 층은 플레이어와 다른 UI 사용자로 입력을 받는다. 열린 동안 게임이 SetInputState나 플레이어의
+    //   focus를 바꾸면 값만 남고 닫은 뒤에 적용된다.
+    // - 포커스가 layer와 layer가 연 팝업을 벗어나면 focus로 되돌린다.
+    // - 게임이 누르고 있던 키와 단추의 놓음은 GameInputFilter가 게임에 보낸다.
+    // 두 요소는 약한 참조로 쥔다. 열린 채 사라지거나 viewport에서 떨어지면 다음 사건이나 프레임에
+    // Warning을 남기고 스스로 닫는다.
+    // 오류: 만들기 전 NotReady, 빈 값이거나 layer가 이 viewport 밖이거나 focus가 layer 밖이면
+    // InvalidArgument, 이미 열려 있거나 UI focus 알림 안이면 Busy, focus를 주지 못하면 그 오류.
+    // 오류면 닫힌 상태로 돌아간다. focus를 주지 못한 오류면 이미 닫은 팝업, 취소한 누름, 풀린
+    // capture는 돌아오지 않는다.
+    //
+    // 사용 예(콘솔):
+    //   (void)viewport.OverlayLayer()->TryAddSlot(console, fullArea);
+    //   REQUIRE(viewport.BeginOverlayInput(console, inputBox));
+    //   ... 입력은 모두 console로 간다 ...
+    //   viewport.EndOverlayInput();
+    Result<void> BeginOverlayInput(const SharedPtr<ui::Element>& layer,
+                                   const SharedPtr<ui::Element>& focus) noexcept;
+    // 덮는 입력을 끝낸다. 커서, 가둠, capture는 그때의 InputState대로 돌아간다(영구 capture는 창
+    // focus를 되찾을 때처럼 가운데에서 건다). 층에서 누른 채인 키와 단추는 한 번 놓아야 게임에
+    // 간다. 열자마자 닫아도 게임이 누르던 것은 놓인다(다음 사건이나 프레임에 GameInputFilter가
+    // 보낸다). 열려 있지 않으면 아무것도 하지 않는다. UI focus 알림 안에서 부르면 다음 BeginFrame에
+    // 끝낸다.
+    void EndOverlayInput() noexcept;
+    bool HasOverlayInput() const noexcept;
+    // BeginOverlayInput이 성공한 뒤 처음 부르면 참이다. 게임에 놓음을 보낼 때를 GameInputFilter가
+    // 안다. 미룬 끝내기와 사라진 층을 먼저 처리하므로, 바로 뒤의 HasOverlayInput은 다음 사건이 갈
+    // 곳과 같다. 다른 호스트는 부르지 않는다.
+    bool TakeOverlayInputBegan() noexcept;
     ui::Application& App() noexcept;
     // 마지막 프레임의 UI 통계다(Docs/Design/UiToolkit 53.10.4절).
     const ui::UiFrameStatistics& Statistics() const noexcept {
@@ -199,6 +242,8 @@ public:
     // 6항). 참이면(화면이 처리했거나 Menu·modal 차단) 게임에 주지 않는다(ToUi). capture 중 포인터도
     // 라우터가 차단을 정한다.
     // IME 기록 마커는 플레이어를 보지 않고 ProcessTextInput으로 처리한다(ToUi).
+    // 덮는 입력 층이 열려 있으면 플레이어가 없어도(null 포함) 층이 받고 결과는 ToUi다. 창 사건만
+    // ToGame이다.
     Result<InputRoute> RouteInput(ObjectHandle player, const input::InputEvent& event) noexcept;
     // IME 기록 마커(InputEventType::TextInputMethod)를 처리한다. 창이 모아 둔 조합·확정 기록 가운데
     // record번까지를 지금 글자를 받는 편집 칸에 적용한다. 기록은 이미 그 칸의 것이므로 플레이어,
@@ -306,6 +351,18 @@ private:
 
     // 숨긴 플레이어가 있는지를 전체 화면 canvas에 맞춘다.
     void SyncFullScreenVisibility() noexcept;
+    // 덮는 입력 층이 열린 동안의 RouteEvent다.
+    Result<InputRoute> RouteOverlay(ObjectHandle player, const input::InputEvent& event) noexcept;
+    // 층의 사용자 focus가 층과 층이 연 팝업 밖이면 정한 요소로 되돌린다.
+    void RestoreOverlayFocus() noexcept;
+    // element가 층이나 층이 연 팝업 안인지다.
+    bool IsOverlayElement(const SharedPtr<ui::Element>& element) const noexcept;
+    // 층의 요소가 사라졌거나 끝내기를 미뤘으면 끝낸다.
+    void CheckOverlay() noexcept;
+    // 영구 capture 모드이고 걸 수 있으면 viewport 가운데에서 건다. 걸었으면 참이다.
+    bool ResumePermanentCapture() noexcept;
+    // 사건이 알려 준 커서 자리와 마지막 포인터 자리를 적는다.
+    void TrackPointer(const input::InputEvent& event) noexcept;
     const PlayerEntry* FindPlayer(ObjectHandle player) const noexcept;
     PlayerEntry* FindPlayerForWrite(ObjectHandle player) noexcept;
     uint32 FreeUser() const noexcept;
@@ -380,6 +437,17 @@ private:
     SharedPtr<ui::Overlay> root_;
     SharedPtr<ui::Overlay> players_;
     SharedPtr<ui::AnchorCanvas> fullScreen_;
+    SharedPtr<ui::AnchorCanvas> overlay_;
+    // 덮는 입력 층과 그 focus 요소다(overlayActive_일 때만 뜻이 있다).
+    WeakPtr<ui::Element> overlayInput_;
+    WeakPtr<ui::Element> overlayFocus_;
+    bool overlayActive_ = false;
+    // BeginOverlayInput이 끝나기 전이다(그동안의 EndOverlayInput은 미룬다).
+    bool overlayBeginning_ = false;
+    bool overlayEndPending_ = false;
+    bool overlayBegan_ = false;
+    // 층에 focus를 되돌리지 못했다고 이미 알렸다.
+    bool overlayFocusWarned_ = false;
     Array<PlayerEntry> entries_;
     ViewportInputState state_;
     // Attach한 Subsystem이다(붙은 채 지워질 때 스스로 Detach — Subsystem이 놓는다).

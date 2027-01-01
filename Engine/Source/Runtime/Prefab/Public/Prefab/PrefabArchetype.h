@@ -89,13 +89,39 @@ struct PrefabLayeredNested {
 
 // 해석 입력이다(패키지에서 복사한 값 — 패키지 수명과 무관하다). variant·중첩 칸(base·overrides·
 // nested·crossReferences)은 펼치기(Docs/Design/Prefab 15.6절)가 쓴다.
+
+// 사라진 root 선언의 주소와 그 자리를 이어받은 새 root의 주소다(Docs/Design/Prefab/
+// 39-VanishedSubobjects.ko.md 16.46.6절). 배치와 변형이 옛 root의 자리를 고쳐 두었으면 그 항목을 새
+// root로 옮길 때 쓴다.
+struct PrefabReplacedRoot {
+    explicit PrefabReplacedRoot(Allocator& allocator) noexcept : from(allocator), to(allocator) {
+    }
+
+    PrefabNodeAddress from;
+    PrefabNodeAddress to;
+};
+
+// 사라진 선언 부분을 본문에서 정리하며 남긴 내용이다(RefreshVanishedPrefabInput이 채운다 — 정리하지
+// 않은 입력은 모두 기본값이다).
+struct PrefabRefreshNotes {
+    explicit PrefabRefreshNotes(Allocator& allocator) noexcept : replacedRoots(allocator) {
+    }
+
+    Array<PrefabReplacedRoot> replacedRoots;
+    // 사라진 부분을 가리키다 빈 필수 필드가 있는지다(PrefabArchetype::EmptiedRequired).
+    bool emptiedRequired = false;
+    // 저장한 본문의 기본값 지문이 지금과 달랐는지다. 정리한 본문은 지금 기본값으로 다시 써서 그
+    // 차이를 잃는다(PrefabArchetype::ChangedDefaults).
+    bool changedDefaults = false;
+};
+
 struct PrefabArchetypeInput {
     explicit PrefabArchetypeInput(Allocator& allocator) noexcept
         : body(allocator), nodeInfo(allocator), bodyTypes(allocator), bodySubobjects(allocator),
           overrides(allocator), nested(allocator), crossReferences(allocator), aliases(allocator),
           pathAliases(allocator), layered(allocator), leases(allocator), cookedPaths(allocator),
           cookedNodePaths(allocator), cookedAliases(allocator), cookedPathAliases(allocator),
-          cookedGraphs(allocator) {
+          cookedGraphs(allocator), refresh(allocator) {
     }
 
     AssetId asset{};
@@ -138,6 +164,7 @@ struct PrefabArchetypeInput {
     // 쿠킹 본문의 부분 그래프 목록이다(PrefabAsset::cookedGraphs — body는 그래프 byte를 이은 것,
     // Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E6).
     Array<PrefabCookedGraph> cookedGraphs;
+    PrefabRefreshNotes refresh;
 };
 
 // input이 쿠킹 입력(cookedRevision이 0이 아님)인지다.
@@ -400,6 +427,18 @@ public:
     // PrefabArchetypeGraph::judged다(readOnly는 늘 거짓 — 새 스키마는 해석이 거부한다).
     bool ChangedDefaults() const noexcept;
 
+    // 클래스에서 사라진 선언 부분을 가리키다 빈 필수 필드가 본문에 있는지다(Editor만 — Docs/Design/
+    // Prefab/39-VanishedSubobjects.ko.md 16.46.2절 V9). 참이면 편집 World의 spawn은 빈 필수 필드를
+    // Warning으로 알리고 계속한다. 저장과 쿠킹은 그대로 거부한다.
+    bool EmptiedRequired() const noexcept {
+        return emptiedRequired_;
+    }
+
+    // 사라진 root와 그 자리를 이어받은 root의 주소 표다(중첩 층의 것도 이 원형의 주소로 올린다).
+    Span<const PrefabReplacedRoot> ReplacedRoots() const noexcept {
+        return replacedRoots_.View();
+    }
+
     // 본문 타입 중 SoftEntityId 값을 가질 수 있는 타입이 있는지다(World MayHoldSoftEntityIds — 해석
     // 때 한 번). 거짓이면 spawn이 원형 안 SoftEntityId 다시 매기기를 건너뛴다(12.4절).
     bool HoldsSoftEntityIds() const noexcept {
@@ -422,6 +461,11 @@ public:
     // 29-Pf8Cook.ko.md 16.37.3절 B9 3, 시험·진단용). 원형이 사라지면 lease를 반납한다.
     usize HeldLeaseCount() const noexcept {
         return leases_.Size();
+    }
+
+    // 사라진 선언 부분을 뺀 원형이 앞 원형을 붙잡아 그 lease를 잇는지다.
+    bool HoldsLeaseSource() const noexcept {
+        return leaseSource_.Get() != nullptr;
     }
 
     // 펼친 주소 별칭이다(from 순서는 정하지 않는다 — 평범한 원형은 asset 별칭 순). 대상이 지워진
@@ -539,11 +583,15 @@ private:
     SharedPtr<const PrefabArchetype> layeredBase_;
     // 층 원형이 쥔 상주 lease다(기준·층 prefab — AssetManager가 이 원형보다 오래 산다).
     Array<AssetLease> leases_;
+    // 사라진 선언 부분을 뺀 원형이면 그 앞 원형이다. 앞 원형이 쥔 lease를 잇는다(없으면 null).
+    SharedPtr<const PrefabArchetype> leaseSource_;
     // 본문 타입 lease다(모든 그래프 표 — 원형이 사는 동안 타입 등록이 풀리지 않게, 에셋 lease는
     // 쥐지 않는다).
     Array<TypeLease> types_;
     uint32 maxNestingHeight_ = 0;
+    Array<PrefabReplacedRoot> replacedRoots_;
     bool layerChangedDefaults_ = false;
+    bool emptiedRequired_ = false;
     bool holdsSoftEntityIds_ = false;
 };
 

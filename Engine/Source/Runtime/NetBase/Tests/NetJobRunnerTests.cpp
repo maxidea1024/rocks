@@ -132,6 +132,8 @@ TEST(NetJobRunner_EveryModeRunsEachJobOnce) {
             CHECK((recorded.count == count && recorded.isWrapped));
             CHECK(recorded.largestWorker < runner.WorkerCount());
             CHECK(runner.LastTimes().workers == (count != 0 ? 1 : 0));
+            // 혼자 돌면 일한 시간이 곧 지난 시간이다.
+            CHECK(runner.LastTimes().elapsedNs == runner.LastTimes().workNs);
             for (usize index = 0; index < count; ++index) {
                 CHECK(recorded.calls[index] == 1);
                 CHECK((mode == 1 || recorded.order[index] == index));
@@ -219,13 +221,31 @@ TEST(NetJobRunner_ParallelBodiesRunTogether) {
     uint64 threads[Together] = {};
     uint32 numbers[Together] = {};
     uint32 missed = 0;
+    uint64 begins[Together] = {};
+    uint64 ends[Together] = {};
+    const uint64 beforeNs = platform::MonotonicNanoseconds();
     runner.Run(Together, [&](usize index, uint32 worker) noexcept {
+        begins[index] = platform::MonotonicNanoseconds();
         threads[index] = platform::CurrentThreadId();
         numbers[index] = worker;
         platform::AtomicFetchAdd(&missed, meeting.Join() ? 0u : 1u);
+        do {
+            ends[index] = platform::MonotonicNanoseconds();
+        } while (ends[index] == begins[index]);
     });
+    const uint64 wholeNs = platform::MonotonicNanoseconds() - beforeNs;
     CHECK(missed == 0);
     CHECK((runner.LastTimes().workers == Together && runner.LastTimes().workNs != 0));
+    // 지난 시간은 첫 본문의 시작부터 마지막 본문의 끝까지를 덮는다.
+    uint64 firstNs = begins[0];
+    uint64 lastNs = ends[0];
+    for (uint32 at = 1; at < Together; ++at) {
+        firstNs = begins[at] < firstNs ? begins[at] : firstNs;
+        lastNs = ends[at] > lastNs ? ends[at] : lastNs;
+    }
+
+    CHECK((runner.LastTimes().elapsedNs >= lastNs - firstNs &&
+           runner.LastTimes().elapsedNs <= wholeNs));
     for (uint32 at = 0; at < Together; ++at) {
         for (uint32 before = 0; before < at; ++before) {
             CHECK((threads[at] != threads[before] && numbers[at] != numbers[before]));

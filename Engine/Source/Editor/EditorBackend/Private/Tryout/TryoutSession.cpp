@@ -7,7 +7,10 @@
 #include <EngineAssets/EngineAssetsSubsystem.h>
 #include <Gameplay/GameInstanceClient.h>
 #include <Platform/Fatal.h>
+#include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/TryoutLevelCells.h>
+#include <Prefab/PrefabSubsystem.h>
+#include <PrefabEditor/PrefabCookedSupply.h>
 #include <ScriptGame/ScriptGameSubsystem.h>
 #include <StaticLightingWorld/LevelLightingRegistry.h>
 #include <WorldStreaming/WorldStreamingSubsystem.h>
@@ -101,6 +104,7 @@ Result<void> TryoutSession::Start(TryoutStartArgs&& args, TryoutLevelBody&& body
     };
 
     body_ = Move(body);
+    packages_ = args.packages;
     const StringView requested = !args.game.defaultMap.name.IsEmpty() ? args.game.defaultMap.name
                                  : !args.mapName.IsEmpty()            ? args.mapName
                                                                       : TryoutDefaultMapName;
@@ -186,14 +190,55 @@ Result<void> TryoutSession::Start(TryoutStartArgs&& args, TryoutLevelBody&& body
     return Result<void>::Success();
 }
 
-void TryoutSession::HoldLevelAssets() noexcept {
+Result<void> TryoutSession::SupplyLevel(World& world) noexcept {
+    auto* prefabs = world.GetSubsystem<PrefabSubsystem>();
+    if (packages_ == nullptr || prefabs == nullptr) {
+        HoldClassAssets(body_.classTypes.View());
+        return Result<void>::Success();
+    }
+
+    auto made = UniquePtr<PrefabCookedSupply>::TryMake(allocator_, allocator_, *packages_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    // subsystem이 소유한다.
+    PrefabCookedSupply& supply = *made.Value();
+    if (auto used = prefabs->UseSupply(Move(made.Value())); !used) {
+        Log::Error(LogEditorBackend,
+                   "Tryout session {Id} could not supply the edited prefabs of its level: {Error}",
+                   sessionId_, ErrorCodeName(used.Error()));
+        return used;
+    }
+
+    Array<TypeId> classes(allocator_);
+    if (auto copied = classes.TryAppend(body_.classTypes.View()); !copied) {
+        return copied;
+    }
+
+    for (const AssetId& source : body_.placedSources) {
+        // 펼치지 못하는 prefab은 배치를 펼칠 때 다시 알린다. 레벨은 연다.
+        if (auto listed = supply.AppendClassTypes(source, classes); !listed) {
+            Log::Warning(LogEditorBackend,
+                         "Tryout session {Id} could not read the classes of placed asset {Asset} "
+                         "({Error})",
+                         sessionId_, source.value, ErrorCodeName(listed.Error()));
+        }
+    }
+
+    SortLevelTypes(classes);
+    HoldClassAssets(classes.View());
+    return Result<void>::Success();
+}
+
+void TryoutSession::HoldClassAssets(Span<const TypeId> classes) noexcept {
     ScriptGameSubsystem* scripts = engine_->GetSubsystem<ScriptGameSubsystem>();
     if (scripts == nullptr || engine_->GetSubsystem<EngineAssetsSubsystem>() == nullptr) {
         return;
     }
 
     // 올리지 못한 에셋은 하나씩 로그에 남았고, 그것을 쓰는 스크립트가 다시 알린다. 레벨은 연다.
-    if (auto held = scripts->HoldClassAssets(body_.classTypes.View()); !held) {
+    if (auto held = scripts->HoldClassAssets(classes); !held) {
         Log::Warning(LogEditorBackend,
                      "Tryout session {Id} opened its level without some assets its Sparks classes "
                      "use ({Error})",
@@ -203,7 +248,10 @@ void TryoutSession::HoldLevelAssets() noexcept {
 
 Result<PreparedLevel> TryoutSession::PrepareTryoutWorld(World& world, void* context) noexcept {
     auto* session = static_cast<TryoutSession*>(context);
-    session->HoldLevelAssets();
+    if (auto supplied = session->SupplyLevel(world); !supplied) {
+        return Result<PreparedLevel>::Failure(supplied.Error());
+    }
+
     // 다시 쓰기의 임시 Registry는 Tryout Engine의 ScriptGameSubsystem이 TypeRegistry에 건 binder가
     // 묶는다(Docs/Design/ScriptRuntime/54-EI11.ko.md 54.3절). 이 World는 이미 그 session에
     // 묶였다(World::Initialize). Sparks가 없으면 Sparks 클래스 노드는 WrongContext로 실패한다.
@@ -261,7 +309,10 @@ Result<void> TryoutSession::PopulateTryoutWorld(World& world, PreparedLevel* pre
         return AdoptPreparedTryoutLevel(world, Move(*prepared), session->adoption_);
     }
 
-    session->HoldLevelAssets();
+    if (auto supplied = session->SupplyLevel(world); !supplied) {
+        return supplied;
+    }
+
     auto adopted =
         AdoptTryoutLevel(session->allocator_, world, session->body_, &session->diagnostic_);
     if (!adopted) {

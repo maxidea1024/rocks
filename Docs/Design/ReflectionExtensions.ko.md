@@ -1951,6 +1951,7 @@ InstancedStruct 내용으로 내려가는 곳은 PropertyBag 값도 같은 방�
     - **통지**: 상자를 게시할 때마다 최상위 필드를 한 번 알린다(struct 멤버 수와 무관). 묶이지 않는 연산은 전처럼 연산마다 알린다.
     - **실패**: 게시 전에 실패하면(할당 실패, hook 거부, 값 규칙) 그 struct는 그대로다. 같은 계획에서 앞서 게시한 연산과 다른 struct는 게시된 채로 남는다(계획 전체는 원자적이지 않다 — setter 필드만 전체가 원자적이다). `ApplyRevertCounted`의 적용 수에는 실패한 struct의 연산이 들어가지 않는다.
     - **그대로인 것**: 멤버 하나만 되돌려 최종 값이 hook을 어기면 InvalidArgument다. 기준 값 자체가 hook을 어겨도 InvalidArgument이고 값은 그대로다. prefab 제자리 갱신은 이때 전처럼 되돌린 뒤 다시 spawn한다.
+  - **B9n7(값 통째 되돌리기 — 2027-01-01)**: 컨테이너·InstancedStruct·PropertyBag은 기준 payload를 상자에 통째로 decode한다([값 통째 되돌리기](WholeValueRevert.ko.md)). 위 B9n5의 재생 연산(`ClearPropertyBag`·`SetPropertyBagDescs`)과 "재생하지 못하는 멤버" 규칙을 대신한다: struct 원소 배열, weak 참조 원소, 비지 않은 InstancedStruct를 담은 묶음도 되돌린다. 상자 자리와 통지는 B9n6 그대로다. 담긴 형식이 등록되지 않은 값은 계속 Unsupported이고, 강한 참조를 담은 컨테이너는 B9n8이다.
   - **B9n4c(후속 — SR0b4a 다음)**: 배치 TypeId는 서술만으로 정해져 revision을 모른다. Sparks enum·struct·클래스가 `RegisterRevision`된 뒤 같은 서술로 Acquire하면 lease 0으로 남은 옛 배치(멤버 lease가 retired 레코드)를 다시 쓴다. 고칠 점: Acquire가 재사용할 배치의 멤버 lease 중 retired가 있으면 그 배치를 쓰지 않고 배치 struct를 `RegisterRevision`으로 새 revision으로 올린다 — 새 묶음은 새 멤버 모양을 쓰고, 옛 묶음이 살아 있으면 옛 배치로 남으며, lease 0이면 옛 레코드가 바로 회수된다. 시험: Sparks struct revision 뒤 같은 서술 묶음이 새 revision 배치를 쓰고, 옛 묶음은 옛 배치로 남는다.
     - 구현에서 정한 점(SR0b4c):
       - 판정: 배치가 쥔 멤버 값 형식·Map 키 형식 lease(`typeLeases_`·`keyLeases_`) 중 하나라도 `IsCurrent()`가 거짓이면 낡은 배치다. 멤버 struct 안쪽 형식의 revision은 host가 그 struct도 다시 등록하므로(TR-D7) 바로 멤버만 본다.
@@ -1985,7 +1986,7 @@ InstancedStruct 내용으로 내려가는 곳은 PropertyBag 값도 같은 방�
 | B9n4b | 에디터 소비자 — Inspector 요약·컨테이너 명령(28.6절) | SR0b4b |
 | B9n5 | 비지 않은 묶음 기준으로 되돌리기(28.6절 B9n5) | — |
 | B9n6 | 검증 hook이 있는 struct를 상자 하나로 되돌리기(28.6절 B9n6) | B9n5 |
-| B9n7 | struct 배열 등 상자에 담을 수 있는 모든 값을 통째로 되돌리기([값 통째 되돌리기](WholeValueRevert.ko.md) — 구현 전) | B9n6 |
+| B9n7 | struct 배열 등 상자에 담을 수 있는 모든 값을 통째로 되돌리기([값 통째 되돌리기](WholeValueRevert.ko.md)) | B9n6 |
 | B9n8 | 강한 참조를 담은 컨테이너·정적 배열 되돌리기(같은 문서 5절 — 구현 전) | B9n7 |
 
 MetaCompiler(C#)를 바꾸는 B9n1은 착수 때 MetaCompiler 세션에 알린다.

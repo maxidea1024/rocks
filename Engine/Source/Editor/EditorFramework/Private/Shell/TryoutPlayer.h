@@ -21,6 +21,7 @@
 
 namespace rocks {
 
+class EditorPackageSet;
 class ModuleLoader;
 class NamePool;
 class ProjectLayout;
@@ -93,6 +94,9 @@ struct TryoutPlayerStart {
     // 맵 이름이다(비면 TryoutDefaultMapName).
     StringView mapName{};
     TryoutPlaySettings play{};
+    // 레벨의 prefab 배치를 펼칠 편집기 패키지다(TryoutStartArgs::packages). 게임이 끝날 때까지
+    // 산다. null이면 배치를 펼치지 못한다.
+    EditorPackageSet* packages = nullptr;
     // 플레이어가 폰 없이 구경만 하며 시작한다(54.6절).
     bool simulate = false;
     // 0보다 크면 이 값을 프레임 delta로 쓴다(self-test).

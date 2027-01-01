@@ -25,6 +25,20 @@
 // SpawnActorForRegeneration·RestoreActorRegeneration이 쓴다.
 namespace rocks {
 
+// 부착 부모가 새 revision에 없을 때 붙어 있던 component를 둘 자리다(Docs/Design/Prefab/
+// 39-VanishedSubobjects.ko.md 16.46.5절 — 닫고 다시 연 레벨과 같은 규칙). 부모를 가졌던 Actor의 새
+// root에 월드 자리를 지키며 붙이고, 그럴 수 없으면 떼어 world에 둔다.
+struct LostParentPlacement {
+    // 부모를 가졌던 Actor와 그 root다. 부모가 없었으면 null이다.
+    ObjectHandle actor;
+    ObjectHandle root;
+    // root 기준의 상대 값과 월드 값이다. 절대 성분은 둘 다 저장된 값 그대로다.
+    Transform relative;
+    Transform world;
+    // 부모가 root 자신이었는지다(socket도 잇는다).
+    bool keepSocket = false;
+};
+
 // 재생성하는 Actor의 component에 붙은 다른 Actor의 component 하나다(자식 Actor root 등).
 struct ActorChildAttachment {
     explicit ActorChildAttachment(Allocator& allocator) noexcept : socket(allocator) {
@@ -37,6 +51,7 @@ struct ActorChildAttachment {
     String socket;
     Transform relative;
     usize index = 0;
+    LostParentPlacement lost;
 };
 
 // 재생성 쓰기의 엔진 필드 결과다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.52절 c5b-D6·32.56절
@@ -120,6 +135,7 @@ struct ActorRegenerationRecord {
         parent = {};
         parentSocket.Clear();
         parentIndex = 0;
+        lostParent = {};
         children.Clear();
         rootAnchored = false;
         rootAnchor = Transform();
@@ -148,6 +164,8 @@ struct ActorRegenerationRecord {
     ObjectHandle parent;
     String parentSocket;
     usize parentIndex = 0;
+    // 그 부모가 새 revision에 없을 때의 자리다.
+    LostParentPlacement lostParent;
     // 이 Actor의 component에 붙은 다른 Actor의 component다(부모 component 순서, 자식 목록 순서).
     Array<ActorChildAttachment> children;
     // 옛 root의 앵커와 앵커 frame이다(추적 prefab 인스턴스 원점 —
@@ -209,6 +227,7 @@ struct ComponentRegenerationRecord {
         parentSocket.Clear();
         relative = Transform();
         parentIndex = 0;
+        lostParent = {};
         children.Clear();
 #if ROCKS_WITH_EDITOR_DATA
         fields.Clear();
@@ -244,6 +263,8 @@ struct ComponentRegenerationRecord {
     String parentSocket;
     Transform relative;
     usize parentIndex = 0;
+    // 그 부모가 새 revision에 없을 때의 자리다.
+    LostParentPlacement lostParent;
     // 이 component에 붙은 component 전부다(같은 Actor 것 포함 — 자식 목록 순서).
     Array<ActorChildAttachment> children;
 #if ROCKS_WITH_EDITOR_DATA

@@ -1,3 +1,4 @@
+#include "../../../Runtime/UiFramework/Tests/TextInputTestSupport.h"
 #include "CodeViewTestBench.h"
 #include "ScriptedTextInput.h"
 
@@ -143,6 +144,54 @@ TEST(ToolElements_CodeViewPressCommitsComposition) {
     next.Compose("나");
     REQUIRE(bench.app.SetFocus(0, SharedPtr<Element>{}));
     CHECK(bench.Is("a나bcd가") && bench.changes == 2 && bench.commits == 1);
+}
+
+// 다른 사용자가 텍스트 입력을 가져가면 만들던 글자를 확정하고, 돌려받으면 다시 켠다. 초점은
+// 그대로다.
+TEST(ToolElements_CodeViewYieldsTextInputToOwner) {
+    constexpr uint32 OtherUser = 5;
+    CodeViewBench bench;
+    auto service = SharedPtr<CompletingTextInput>::TryMake(bench.allocator);
+    REQUIRE(service);
+    REQUIRE(bench.app.SetTextInputService(service.Value()));
+    REQUIRE(bench.Make("ab"));
+    REQUIRE(bench.Focus());
+    REQUIRE(service.Value()->active == bench.view.Get());
+    bench.SetCaret(0, 2);
+    ScriptedTextInput ime(*bench.view);
+    ime.Compose("가");
+    REQUIRE(bench.app.SetTextInputOwner(OtherUser));
+    CHECK(bench.Is("ab가") && !bench.view->IsComposing());
+    CHECK(service.Value()->active == nullptr && service.Value()->cancels == 0);
+    CHECK(bench.view->IsFocused());
+    REQUIRE(bench.app.SetTextInputOwner({}));
+    CHECK(service.Value()->active == bench.view.Get());
+}
+
+// 문맥 메뉴가 포커스를 쥔 동안 주인이 바뀌면 칸은 알림을 받지 못한다. 메뉴가 닫히며 포커스가
+// 돌아올 때 놓는다.
+TEST(ToolElements_CodeViewYieldsTextInputWhenItsMenuCloses) {
+    constexpr uint32 OtherUser = 5;
+    CodeViewBench bench;
+    auto service = SharedPtr<CompletingTextInput>::TryMake(bench.allocator);
+    REQUIRE(service);
+    REQUIRE(bench.app.SetTextInputService(service.Value()));
+    REQUIRE(bench.Make("one two"));
+    REQUIRE(bench.Focus());
+    PointerEvent press{PointerEventType::Down, bench.At(0, 1)};
+    press.button = input::MouseButton::Right;
+    PointerEvent release = press;
+    release.type = PointerEventType::Up;
+    REQUIRE(bench.Send(press) && bench.Send(release));
+    REQUIRE(bench.view->IsContextMenuOpen());
+    REQUIRE(service.Value()->active == bench.view.Get());
+
+    REQUIRE(bench.app.SetTextInputOwner(OtherUser));
+    bench.app.DismissPopups();
+    CHECK(!bench.view->IsContextMenuOpen() && bench.view->IsFocused());
+    CHECK(service.Value()->active == nullptr);
+    REQUIRE(bench.app.SetTextInputOwner({}));
+    CHECK(service.Value()->active == bench.view.Get());
 }
 
 TEST(ToolElements_CodeViewReadOnlyRefusesComposition) {

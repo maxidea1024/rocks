@@ -29,19 +29,22 @@ enum class ActorAttachCheck : uint8 {
     // actor with Static mobility" — 런타임 SceneComponent::AttachTo도 거부한다).
     MobilityMismatch,
     // 떼기: child가 붙어 있지 않다.
-    NotAttached
+    NotAttached,
+    // child나 parent가 레벨에 놓은 prefab 인스턴스의 Actor다(IsPlacedPrefabObject).
+    PlacedPrefab
 };
 
 // actor의 부모 Actor다(루트 SceneComponent 부착 부모의 소유 Actor — 없으면 null handle). actor가
 // Actor가 아니거나 루트가 없으면 null이다.
 ROCKS_EDITORBACKEND_API ObjectHandle AttachParentActor(World& world, ObjectHandle actor) noexcept;
 
-// child의 루트를 parent의 루트에 붙여도 되는지다(규칙 순서: NotActor, Self, NoRootComponent,
-// Descendant, AlreadyAttached).
+// child의 루트를 parent의 루트에 붙여도 되는지다(규칙 순서: NotActor, Self, PlacedPrefab,
+// NoRootComponent, Descendant, AlreadyAttached).
 ROCKS_EDITORBACKEND_API ActorAttachCheck CheckAttachActor(World& world, ObjectHandle child,
                                                           ObjectHandle parent) noexcept;
 
-// child를 부모에서 떼어도 되는지다(규칙 순서: NotActor, NoRootComponent, NotAttached).
+// child를 부모에서 떼어도 되는지다(규칙 순서: NotActor, PlacedPrefab, NoRootComponent,
+// NotAttached).
 ROCKS_EDITORBACKEND_API ActorAttachCheck CheckDetachActor(World& world,
                                                           ObjectHandle child) noexcept;
 

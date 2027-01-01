@@ -655,6 +655,10 @@ TEST(AsyncFile_WriteOpenModesAndExtension) {
         // 읽기 전용 모드는 쓰기 파일에 쓸 수 없다. 없는 파일을 기존 모드로 열면 NotFound다.
         CHECK(file.Open(context, target.path, target.length, FileOpenMode::ReadExisting).code ==
               FileCode::InvalidArgument);
+        // 자리를 지정해 쓰므로 끝에 붙이는 모드는 없다. 다른 모드로 열리지 않고 거절된다.
+        CHECK(file.Open(context, target.path, target.length, FileOpenMode::Append).code ==
+              FileCode::InvalidArgument);
+        CHECK(!file.IsOpen());
         CHECK(
             file.Open(context, target.path, target.length, FileOpenMode::ReadWriteExisting).code ==
             FileCode::NotFound);

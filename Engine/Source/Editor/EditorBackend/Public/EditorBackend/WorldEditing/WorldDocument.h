@@ -34,6 +34,7 @@ class CurrentFolderStep;
 //   auto saved = document.SaveLevel(levelId, lock, &failure);
 //   (void)autosave.AddParticipant(document.Autosave());
 class ROCKS_EDITORBACKEND_API WorldDocument final : public EditDocument,
+                                                    private EditGuard,
                                                     private PackageDirtyTracker,
                                                     private AutosaveParticipant {
 public:
@@ -113,6 +114,19 @@ public:
     Result<void> CheckEdit(Span<const ObjectHandle> targets, PropertyPath path,
                            const FieldValue& value) const noexcept override;
 
+    // 놓은 prefab 인스턴스의 객체를 고치지 못하게 잠근다(Docs/Design/Prefab/38-Pf10Stages.ko.md
+    // 16.45.16절). 잠그면 명령은 CommandIssue::PlacedPrefab으로 거부하고, 명령을 지나지 않는
+    // EditObjects·InteractiveEdit도 Unsupported다. 되돌리기와 전파는 막지 않는다. 기본은 잠그지
+    // 않는다. EditorLevelSession이 연 레벨에서만 켠다.
+    void SetPlacedPrefabsLocked(bool locked) noexcept;
+
+    bool ArePlacedPrefabsLocked() const noexcept {
+        return placedPrefabsLocked_;
+    }
+
+    // 잠근 인스턴스의 객체면 PlacedPrefab이다.
+    CommandIssue TargetIssue(ObjectHandle object) const noexcept override;
+
     WorldDocument* AsWorldDocument() noexcept override {
         return this;
     }
@@ -151,6 +165,9 @@ private:
         NotifyVisibilityChanged();
     }
 
+    // EditGuard: 잠근 인스턴스의 객체면 거짓이다.
+    bool AllowsEdit(ObjectHandle object, const EditQuery& query) const noexcept override;
+
     // PackageDirtyTracker(19.5절): object부터 Outer(Actor는 소속 Level)를 따라 처음 만나는 이 World
     // Level의 레벨 패키지다. 빈 AssetId(패키지 없는 Level)·Level 밖 객체는 거짓.
     bool PackageOf(ObjectHandle object, AssetId& package) const noexcept override;
@@ -178,6 +195,7 @@ private:
     WorldInheritedTextHook inheritedTextHook_{};
     // 저장 전 hook을 부르는 중인지다(같은 문서 저장 재진입 Busy).
     bool saving_ = false;
+    bool placedPrefabsLocked_ = false;
     uint64 visibilityRevision_ = 0;
     // 마지막에 본 World::OutlinerListRevision이다.
     uint64 seenListRevision_ = 0;

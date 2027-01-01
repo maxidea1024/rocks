@@ -1,6 +1,6 @@
 # 설정 계층과 콘솔 설정 설계
 
-기준일: 2026-12-19, 개정 21(층 아래 값 `ExportBelowLayer` — 5절 경로 지우기 옆, RocksStrata 31장 개정 23). 개정 20(호스트 Session 대입 — 5.4절). 개정 19(둘째 문맥 묶음 — 5.4절). 개정 18(둘째 호스트 문맥 — `HostSettingsOptions::processDefault`, 5.4절). 개정 17(사람이 고치는 설정 파일을 JSON5·`.json5`로 — 4.1절, D1). 엔진·프로젝트·플랫폼·기기·사용자·세션·콘솔에서 오는 설정 값을 하나의 우선순위로 합치는 **설정 계층**과, 실행 중 이름으로 읽고 바꾸는 **콘솔 설정**(변수·명령)을 정한다.
+기준일: 2027-01-01, 개정 22(출시 빌드에서 타깃이 켜는 콘솔 입력 — 5.2절). 개정 21(층 아래 값 `ExportBelowLayer` — 5절 경로 지우기 옆, RocksStrata 31장 개정 23). 개정 20(호스트 Session 대입 — 5.4절). 개정 19(둘째 문맥 묶음 — 5.4절). 개정 18(둘째 호스트 문맥 — `HostSettingsOptions::processDefault`, 5.4절). 개정 17(사람이 고치는 설정 파일을 JSON5·`.json5`로 — 4.1절, D1). 엔진·프로젝트·플랫폼·기기·사용자·세션·콘솔에서 오는 설정 값을 하나의 우선순위로 합치는 **설정 계층**과, 실행 중 이름으로 읽고 바꾸는 **콘솔 설정**(변수·명령)을 정한다.
 
 [렌더 기반](RenderBase/README.ko.md)의 선행 작업 CP8(Config 계층)·CP4(콘솔 설정)이며, [엔진 구현 계획](EngineImplementationPlan.ko.md)의 다음 요구를 구현 스펙으로 옮긴다.
 - 24.1절 표의 "Device Profile / Scalability / CVar" 행
@@ -59,7 +59,7 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 | 10 | 세션 | 명령줄 `--set=<경로>=<값>`, 시험 픽스처 | 출시 빌드는 서버 대상만 허용한다(UE와 같다, `Core/Public/Misc/ConfigCacheIni.h:57`) |
 | 11 | 코드 | 코드의 `Set()` | UE `ECVF_SetByCode`. 출처는 호출 위치다 |
 | 12 | 범위 임시 | `cvar::ScopedOverride`·시험 | UE `ECVF_SetByTemp`처럼 콘솔보다 약하다 |
-| 13 | 콘솔 | 실행 중 콘솔 입력 | 개발 빌드. 출시 빌드는 콘솔 입력 자체가 없다 |
+| 13 | 콘솔 | 실행 중 콘솔 입력 | 개발 빌드. 출시 빌드는 타깃이 켠 때만(5.2절) |
 | 14 | 서버 | 서버가 복제한 값(`Replicated()` 변수) | 가장 강하다. 클라이언트의 콘솔·코드·임시 변경이 복제 값을 이기지 못한다(CVar 13.2절) |
 
 - 9·11·12·14층은 개정 4에서 CVar 문서(6.1절)를 따라 더했다. World·플레이어별 값은 층이 아니라 범위(CVar 8절)이고, 범위 값은 Global 유효값보다 강하다.
@@ -166,7 +166,8 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 - 콘솔 입력 문법은 CVar 15절 표다: `<이름>`(값·출처), `<이름> ?`(Explain), `<이름> <값>`(콘솔 층 쓰기), `<이름> reset`(콘솔 층 값 지우기), `cvar.find`·`cvar.explain`·`cvar.dump`, `<명령> <인자…>`. 자동완성은 이름 접두로 찾는다.
 - 명령 인자는 명령 함수 매개변수를 ReflectionText 표기로 읽는다(CVar 14.1절 — `cvar::Command<&Function>(name)`, 대상 객체는 `ConfigContext::BindCommand`). CF2의 `ConsoleCommandDefinition`·인자 struct `<경로>=<값>` 방식은 CVR6에서 없앴다(개정 13). 큐에 든 명령은 Sync의 값 적용·snapshot 게시 뒤, `OnSynced` 전에 실행하고 출력은 입력 때 받은 sink로 쓴다.
 - 다른 스레드의 콘솔 입력은 `ConsoleInputPort`로 넣는다(쓰기 통로를 쥔 입구 — 문맥이 없어진 뒤는 `ShuttingDown`, 마지막 입구는 문맥의 allocator보다 먼저 없어진다). 출력 sink는 참조 계수 `ConsoleSink`이고 큐에 든 일의 출력은 게임 lane이 쓴다(입력한 스레드와 동시에 쓰면 sink가 스레드 안전해야 한다). 명령 대상(`BindCommand`)은 타입을 확인하고, 문맥은 묶인 대상보다 오래 살아야 한다(CVar 20절 CVR6 리뷰 반영, 개정 14).
-- 출시 빌드에는 콘솔 입력이 없다(UE `ALLOW_CONSOLE_IN_SHIPPING` 기본 0, `Core/Public/Misc/Build.h:214–215`).
+- 출시 빌드는 기본으로 콘솔 입력을 받지 않는다(UE `ALLOW_CONSOLE_IN_SHIPPING` 기본 0, `Core/Public/Misc/Build.h:214–215`). 타깃이 `ConfigContextOptions::allowConsoleInRelease`(호스트는 `HostSettingsOptions`의 같은 칸)를 켜면 받는다(개정 22). 코드에서만 켤 수 있고 명령줄과 파일로는 켤 수 없다. 켜도 `UsesReleaseRules()`는 참이므로 치트, `DevelopmentOnly` 값, hot reload, 서버의 원격 콘솔 줄은 열리지 않는다. 받는지는 `AcceptsConsoleInput()`으로 본다. 켜기 전에 확인할 것은 [게임 안 콘솔](GameConsole.ko.md) 3장에 있다.
+- 콘솔 설정의 출처 스택은 `GetConsoleSettingSources(id, out)`로 읽는다(약한 것부터, 층·태그·출처 이름 — `cvar.explain`이 보이는 것과 같은 자료, 개정 22). `GetSources`는 설정 struct의 필드 경로만 답한다.
 
 ### 5.3 sync 지점과 설정 snapshot
 
@@ -270,7 +271,7 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 **시험**
 - 설정 문맥 객체를 명시적으로 만든다. 층 목록은 메모리 문자열로 넘길 수 있다.
 - 헤드리스·시험 기본은 봉인 모드다. 사용자 층·환경 변수·자동 기기 선택을 쓰지 않고, 기기 프로필 id와 장치 정보는 인자로 받는다.
-- 출시 규칙(`ConfigContextOptions::releaseRules`)의 기본은 빌드 구성을 따른다(Release 구성이면 출시 규칙 — 콘솔 입력·hot reload `Unsupported`, `DevelopmentOnly` 층 쓰기 거부). 그래서 개발 규칙 동작을 보는 시험은 fixture를 `releaseRules = false`로 명시해 만들고(시험 도우미 `DevelopmentRules`), 출시 규칙 시험은 `releaseRules = true`를 명시한다. 같은 시험이 Debug·Release 모두에서 돈다(CVar 19절, 개정 16).
+- 출시 규칙(`ConfigContextOptions::releaseRules`)의 기본은 빌드 구성을 따른다(Release 구성이면 출시 규칙 — 콘솔 입력은 타깃이 켜지 않으면 `Unsupported`, hot reload `Unsupported`, `DevelopmentOnly` 층 쓰기 거부). 그래서 개발 규칙 동작을 보는 시험은 fixture를 `releaseRules = false`로 명시해 만들고(시험 도우미 `DevelopmentRules`), 출시 규칙 시험은 `releaseRules = true`를 명시한다. 같은 시험이 Debug·Release 모두에서 돈다(CVar 19절, 개정 16).
 - 값은 sync 지점에서만 바뀌므로 시간·경쟁에 기대지 않고 단언할 수 있다.
 - `config-dump` Commandlet은 값과 출처를 결정적 JSON으로 낸다. golden 파일과 비교하는 시험에 쓴다.
 
@@ -322,6 +323,7 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 
 ## 12. 개정 이력
 
+- 개정 22(2027-01-01): 5.2절 `allowConsoleInRelease`·`AcceptsConsoleInput`·`GetConsoleSettingSources`(게임 안 콘솔 GC2). 출시 규칙에서 핸들 치트 명령도 등록하지 않는다(CVar 개정 31).
 - 개정 20(2026-12-16): 5.4절 4단계에 호스트 코드 Session 대입(`HostSettings::AddSessionAssignment` — 명령줄 `--set` 앞, 봉인 전 — ScriptRuntime 35장 EI6f1 리뷰 S2).
 - 개정 19(2026-12-15): 5.4절 "문맥 하나"를 "호스트 문맥"으로(둘째 문맥과 모순 없앰), 둘째 문맥의 boot·엔진 실행 묶음(`SnapshotBinding`·`ContextLaneBinding` — Strata ES4b 리뷰).
 - 개정 18(2026-12-15): 5.4절 `HostSettingsOptions::processDefault`(둘째 호스트 문맥은 프로세스 기본이 되지 않는다 — Strata STD218).

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Color.h>
@@ -25,6 +26,7 @@
 #include <World/Navigation/NavPolyRef.h>
 #include <World/Navigation/NavPathingDistanceResult.h>
 #include <World/Navigation/NavProjectionWork.h>
+#include <World/Navigation/NavigationBuildStatus.h>
 
 namespace rocks {
 
@@ -361,8 +363,8 @@ public:
     // 그 Actor가 닿는 tile만 빼고 다시 지어 쓰고, 이 navigation system의 navmesh는 바꾸지 않는다.
     // 순서는 결과에 영향이 없고, 없는 handle은 넘어간다. 경계 volume은 넣어도 빼지 않는다.
     //
-    // 맵이 navigation을 껐으면(HasNavigation 거짓) out은 비고 값은 0이다. 저장 쪽은 옛 데이터를
-    // 지운다.
+    // 맵이 navigation을 껐거나(HasNavigation 거짓) 편집 World에 경계 volume이 하나도 없으면 out은
+    // 비고 값은 0이다. 저장 쪽은 옛 데이터를 지운다.
     //
     // 사용 예:
     //   Result<uint32> pending = navigation->ExportLevelData(level, excluded.View(), bytes);
@@ -378,6 +380,73 @@ public:
         (void)out;
         return Result<uint32>::Failure(ErrorCode::Unsupported);
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 아래는 편집 World의 navmesh를 짓는 접점이다(Docs/Design/Navigation 15.3절). 편집기 코드는
+    // Navigation 모듈에 의존하지 않고 이것만 부른다. 편집 World가 아니면 아무것도 하지 않는다.
+
+    // 지금 상태다. 기본 구현은 할 일도 낡은 것도 없는 값이다.
+    virtual NavigationBuildStatus BuildStatus() const noexcept {
+        return {};
+    }
+
+    // World의 지금 형상으로 켜진 agent의 모든 navmesh를 다시 짓게 한다(메뉴 Build Paths). 막지
+    // 않는다. 편집 프레임마다 나눠 짓고, 끝나면 BuildStatus().building이 거짓이 된다. 그동안 질의,
+    // 화면, 저장은 앞의 navmesh를 쓴다(원점이 그대로면 tile이 하나씩 바뀐다). 자동 갱신이 꺼졌어도
+    // 짓는다. 형상을 기다리는 컴포넌트가 있으면 다 온 뒤 시작한다. 도는 중에 다시 부르면 처음부터
+    // 다시 짓는다.
+    //
+    // 사용 예:
+    //   if (auto requested = navigation->RequestBuild(); !requested) { ReportError(...); }
+    //
+    // 오류: Unsupported(기본 구현, 편집 World가 아님, navigation을 끈 맵).
+    virtual Result<void> RequestBuild() noexcept {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // RequestBuild로 요청한 짓기를 그만둔다. 앞의 navmesh가 남고 BuildStatus().cancelled가 전체
+    // 짓기를 끝낼 때까지 참이다. 요청한 것이 없거나 아직 시작하지 않았으면 요청만 지운다. 편집을
+    // 따라 짓던 것은 남는다.
+    virtual void CancelBuild() noexcept {
+    }
+
+    // 편집을 따라 tile을 짓는지 정한다(기본 켬). 끄면 바뀐 자리를 적어만 두고, 다시 켜면 그 자리만
+    // 짓는다. 요청한 짓기는 꺼져 있어도 돈다.
+    virtual void SetAutoUpdate(bool enabled) noexcept {
+        (void)enabled;
+    }
+
+    // 참이면 tile을 새로 내지 않는다(Tryout이 도는 동안). 바뀐 자리는 계속 적고, 도는 작업의 결과는
+    // 넣는다. 거짓이면 이어 짓는다.
+    virtual void SetBuildPaused(bool paused) noexcept {
+        (void)paused;
+    }
+
+    // 남은 일을 지금 한다(저장 앞). 다 했으면 참이다. milliseconds가 지나면 그만두고 거짓이다 —
+    // 이미 낸 작업은 기다리므로 조금 넘을 수 있다. 0이면 모인 바뀜만 자리로 바꾸고 기다리지 않는다.
+    // NumericLimits<uint32>::Max()는 한도가 없다. 레벨을 여는 중이거나 자동 갱신이 꺼졌거나
+    // 멈췄으면 할 수 있는 만큼만 하고 거짓이다. 할 일이 없으면 참이다.
+    //
+    // 사용 예:
+    //   const bool finished = navigation->FinishBuild(1000);
+    //   Result<uint32> pending = navigation->ExportLevelData(level, excluded.View(), bytes);
+    virtual bool FinishBuild(uint32 milliseconds) noexcept {
+        (void)milliseconds;
+        return true;
+    }
+
+    // 레벨을 연 쪽이 저장한 데이터에 들지 않은 Actor를 알린다(8.8절 — ExportLevelData의
+    // excludedActors와 같은 목록). 편입을 마친 뒤 한 번 부른다. 그 Actor가 닿는 자리를 형상이 다
+    // 온 뒤 다시 지어, 편집 World의 navmesh가 언제나 World의 모든 형상을 담게 한다. 이 일은
+    // 상태에 남은 일로 나타나지 않는다. actors는 호출 안에서만 읽는다.
+    //
+    // 사용 예:
+    //   navigation->RefreshStoredActors(opened.level, excluded.View());
+    virtual void RefreshStoredActors(ObjectHandle level, Span<const ObjectHandle> actors) noexcept {
+        (void)level;
+        (void)actors;
+    }
+#endif
 };
 
 } // namespace rocks

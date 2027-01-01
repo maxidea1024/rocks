@@ -53,6 +53,9 @@ constexpr TextLiteral DropIntoItselfText =
 constexpr TextLiteral DropFolderOnActorText =
     Loc("Outliner.Drop.FolderOnActor", "Cannot attach folders to actors");
 
+constexpr TextLiteral DropPlacedPrefabText =
+    Loc("Outliner.Drop.PlacedPrefab",
+        "Actors of a prefab instance cannot be moved or attached in the level yet");
 constexpr TextLiteral DropOnLevelScriptText =
     Loc("Outliner.Drop.OnLevelScript", "Cannot attach to the level script");
 
@@ -69,6 +72,8 @@ Optional<Text> OutlinerAttachReason(ActorAttachCheck check) noexcept {
         return Text(DropAttachedText);
     case ActorAttachCheck::MobilityMismatch:
         return Text(DropMobilityText);
+    case ActorAttachCheck::PlacedPrefab:
+        return Text(DropPlacedPrefabText);
     default:
         return {};
     }
@@ -358,6 +363,9 @@ ui::DragOverReply OutlinerView::MoveVerdict(OutlinerDragOperation& operation,
             break;
         case ActorFolderMoveIssue::IntoItself:
             reason = Text::Format(DropIntoItselfText, {{"Name", Move(name)}});
+            break;
+        case ActorFolderMoveIssue::PlacedPrefab:
+            reason = Text(DropPlacedPrefabText);
             break;
         default:
             // 끄는 사이 지워진 것이다 — 글이 없다.

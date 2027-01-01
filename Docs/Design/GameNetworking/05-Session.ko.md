@@ -186,7 +186,7 @@ public:
 | `NetHostHandler` | 게임이 구현하는 알림(선택): `OnHostStateChanged`, `DescribeServer`(5.9절의 이름과 속성) |
 
 - `NetHost`는 `GameInstance&`를 남기지 않는다. hook이 준 참조를 쓰고, World 엔진 단계 안에서는 handle로 엔진 Registry에서 빌린다.
-- `NetHostDesc`(설정)는 `GameInstance::OnPostInit`에서 `TryConfigure`로 준다. 비워 둔 칸은 기본값으로 돈다: 서버 키는 시작할 때마다 새로 만들고, port는 `net.server.port`, 승인은 `NetAuthNone`, 해시는 0이다(해시는 NW6에서 `NetGame`이 스스로 채운다). 세션이 있는 동안에는 `Busy`다.
+- `NetHostDesc`(설정)는 `GameInstance::OnPostInit`에서 `TryConfigure`로 준다. 비워 둔 칸은 기본값으로 돈다: 서버 키는 시작할 때마다 새로 만들고, port는 `net.server.port`, 듣는 주소(`bindAddress`)는 이 기계의 모두, 승인은 `NetAuthNone`, 해시는 0이다(해시는 NW6에서 `NetGame`이 스스로 채운다). 세션이 있는 동안에는 `Busy`다.
 - `NetAuthNone`으로 여는 서버는 `net.server.allow_unverified_players`가 참이어야 한다(개발 빌드 기본 1, 배포 빌드 기본 0). 아니면 Error를 남기고 `PermissionDenied`로 시작하지 않는다.
 
 ### 5.11.2 서버

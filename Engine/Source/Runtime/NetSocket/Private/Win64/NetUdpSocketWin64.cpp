@@ -242,12 +242,15 @@ public:
 
         if (count != 0) {
             const uint64 nowNs = NowNs();
+            uint64 headerBytes = 0;
             for (NetReceiveSlot& slot : slots.Left(count)) {
                 slot.receiveTimeNs = nowNs;
+                headerBytes += NetWireHeaderBytes(slot.address.Kind());
             }
 
             stats.Add(StatSocketRecvDatagrams, count);
             stats.Add(StatSocketRecvBytes, bytes);
+            stats.Add(StatSocketRecvWireBytes, bytes + headerBytes);
             stats.Record(StatSocketBatchSize, count);
         }
 
@@ -259,6 +262,7 @@ public:
         uint32 processed = 0;
         uint64 sent = 0;
         uint64 bytes = 0;
+        uint64 headerBytes = 0;
         for (const NetSendDatagram& datagram : datagrams) {
             NetSockaddr target;
             if (!ToSockaddr(datagram.address, handle_.Family(), target)) {
@@ -275,6 +279,7 @@ public:
                           nullptr, nullptr) == 0) {
                 ++sent;
                 bytes += datagram.bytes.Size();
+                headerBytes += NetWireHeaderBytes(datagram.address.Kind());
                 ++processed;
                 continue;
             }
@@ -297,6 +302,7 @@ public:
         if (sent != 0) {
             stats.Add(StatSocketSentDatagrams, sent);
             stats.Add(StatSocketSentBytes, bytes);
+            stats.Add(StatSocketSentWireBytes, bytes + headerBytes);
             stats.Record(StatSocketBatchSize, static_cast<double>(sent));
         }
 

@@ -1,4 +1,5 @@
 #include "EditorLevelSessionTestSupport.h"
+#include "PlacedPrefabTestSupport.h"
 
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
@@ -357,6 +358,30 @@ TEST(EditorLevelSession_OpensAndCloses) {
     CHECK(listener.calls == 4 && levels.Generation() == 5);
 }
 
+// 연 레벨에서는 레벨에 놓은 prefab 인스턴스를 고칠 수 없다(Docs/Design/Prefab 16.45.16절). 보통
+// Actor는 그대로 고친다.
+TEST(EditorLevelSession_LocksPlacedPrefabs) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    LevelScene scene(env);
+    REQUIRE(scene.Start(env));
+    EditorLevelSession& levels = *scene.levels;
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    CHECK(levels.Document()->ArePlacedPrefabsLocked());
+    const ObjectHandle plain = scene.Spawn();
+    const ObjectHandle placed = scene.Spawn();
+    REQUIRE(!plain.IsNull() && !placed.IsNull());
+    placed_prefab_test::PlacedPrefabMark mark(*levels.GetWorld());
+    REQUIRE(mark.Place(placed));
+    const ObjectHandle doomed[] = {placed};
+    const editor::CommandResult refused =
+        levels.StructureCommands().DestroyObjects(scene.Header(), doomed);
+    CHECK(refused.status == editor::CommandStatus::Rejected &&
+          refused.issue == editor::CommandIssue::PlacedPrefab);
+    const ObjectHandle removed[] = {plain};
+    CHECK(levels.StructureCommands().DestroyObjects(scene.Header(), removed).IsSuccess());
+}
+
 // 54장 STD370: 패널은 어느 World인지 모른 채 EditorWorldSource로 듣는다. 놓기 알림에서는 앞 문서와
 // World가 살아 있고, 바뀜 알림은 그 뒤다. 맞추기 요청은 열린 것이 있을 때만 간다.
 TEST(EditorLevelSession_TellsWorldSourceListeners) {
@@ -404,7 +429,8 @@ TEST(EditorLevelSession_TellsWorldSourceListeners) {
 }
 
 // 편집이 레벨 패키지를 dirty로 둔다. dirty면 다른 레벨 열기·닫기가 Busy이고 열린 레벨은 그대로다.
-// 저장하면 깨끗하고(저장 수가 오른다) 버리고 닫으면 편집이 사라진다(다시 열면 저장한 상태).
+// 저장하면 깨끗하고(저장 수가 오른다), 깨끗한 레벨도 다시 저장하면 파일을 새로 쓴다. 버리고
+// 닫으면 편집이 사라진다(다시 열면 저장한 상태).
 TEST(EditorLevelSession_DirtyCloseAndSave) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -422,6 +448,8 @@ TEST(EditorLevelSession_DirtyCloseAndSave) {
     const uint64 savesBefore = scene.Info(MainLevelId)->saves;
     REQUIRE(scene.SaveSettled());
     CHECK(!levels.IsDirty() && scene.Info(MainLevelId)->saves == savesBefore + 1);
+    REQUIRE(scene.SaveSettled());
+    CHECK(!levels.IsDirty() && scene.Info(MainLevelId)->saves == savesBefore + 2);
 
     // 저장하지 않은 둘째 Actor는 버리고 닫으면 사라진다.
     REQUIRE(!scene.Spawn().IsNull());
@@ -676,7 +704,8 @@ TEST(EditorLevelSession_AutosaveParticipant) {
 }
 
 // 참조하던 에셋이 사라진 레벨도 자동 저장과 저장이 되고 본문의 id를 지킨다(Docs/Design/AssetSystem
-// 7.1절 33). 색인에는 Soft 의존이 남고, 대상이 돌아온 뒤 저장하면 Hard로 돌아온다.
+// 7.1절 33). 색인에는 Soft 의존이 남고, 대상이 돌아온 뒤 저장하면 Hard로 돌아온다. 그때
+// 레벨은 깨끗하다(저장 안내대로 바꾼 것 없이 저장만 한다).
 TEST(EditorLevelSession_SavesWithMissingAsset) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -756,7 +785,7 @@ TEST(EditorLevelSession_SavesWithMissingAsset) {
     REQUIRE(levels.Open(FixedId(MainLevelId)));
     CHECK(keepsId() && scene.Info(MainLevelId)->openUnresolved.IsEmpty());
     REQUIRE(session.Undo(deleted));
-    REQUIRE(!scene.Spawn().IsNull());
+    REQUIRE(!levels.IsDirty());
     auto restored = levels.Save();
     REQUIRE(restored);
     CHECK(restored.Value().missingReferences == 0);
