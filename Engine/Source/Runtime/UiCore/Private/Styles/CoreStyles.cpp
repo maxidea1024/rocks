@@ -921,6 +921,8 @@ MenuStyle MakeMenuStyle(const StyleMetrics& metrics) noexcept {
     menu.separatorPadding = {space.large, MenuSeparatorPadding.y, space.large,
                              MenuSeparatorPadding.w};
     menu.label = NormalTextStyle();
+    menu.description = {{Typeface::Regular, SmallFontSize}, {ColorSource::SubduedForeground}};
+    menu.descriptionPadding = MenuDescriptionPadding;
     menu.keybinding = {{Typeface::Regular, SmallFontSize}, {ColorSource::Foreground}};
     menu.heading = {{Typeface::Bold, MenuHeadingFontSize, MenuHeadingLetterSpacing},
                     ColorRef::FromTheme(ThemeSlot::White25)};

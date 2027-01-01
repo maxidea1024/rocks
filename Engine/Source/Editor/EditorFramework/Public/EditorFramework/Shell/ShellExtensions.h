@@ -8,6 +8,7 @@
 #include <EditorFramework/Shell/AssetPickerExtension.h>
 #include <EditorFramework/Shell/AssetPreSaveExtension.h>
 #include <EditorFramework/Shell/CommandletExtension.h>
+#include <EditorFramework/Shell/ElementHelpExtension.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorFramework/Shell/PathPickerExtension.h>
 #include <EditorFramework/Shell/ReferenceViewerExtension.h>
@@ -145,6 +146,13 @@ public:
     // 열린 패널을 닫는다(OpenPanel의 짝 — self-test가 연 패널을 되돌린다, Docs/Design/RocksStrata
     // 41장 41.4절 7). 오류: 셸에 붙기 전 NotReady, 그 밖은 패널 등록부 Close의 오류.
     Result<void> ClosePanel(StringView id) noexcept;
+
+    // 패널을 닫거나 연다(상태 표시줄 단추 — RocksStrata 20.13절 10). 지금 보고 있는 자리에 열려
+    // 있으면 닫고, 닫혔거나 다른 탭 뒤거나 다른 창에 있으면 앞으로 낸다. 오류는
+    // OpenPanel·ClosePanel과 같다.
+    Result<void> TogglePanel(StringView id) noexcept;
+    // 패널의 내용이 어느 창에 보이는지다. 닫혔거나 다른 탭 뒤에 있거나 셸에 붙기 전이면 거짓이다.
+    bool IsPanelShown(StringView id) const noexcept;
 
     // 열린 탭의 이름을 바꾼다(51장 51.7절 — 편집 모드 이름). Window 메뉴의 이름은 그대로다. 닫혔다
     // 다시 열려도 남는다. 빈 title이면 등록한 이름으로 돌아간다. 오류: 셸에 붙기 전 NotReady, 그
@@ -491,6 +499,18 @@ public:
     // 붙어 있고 프레임이 필요한 확장이 있는지다(셸 백그라운드 갱신이 묻는다).
     bool FrameExtensionsNeedFrames() const noexcept;
 
+    // 화면 요소를 설명할 쪽을 등록한다(설명은 ElementHelpExtension). 오류: 빈 owner·함수 없음
+    // InvalidArgument, 할당 실패.
+    Result<ShellExtensionToken> RegisterElementHelp(ElementHelpExtension&& extension) noexcept;
+
+    // 화면 요소를 설명할 쪽이 있는지다.
+    bool HasElementHelp() const noexcept {
+        return !elementHelp_.IsEmpty();
+    }
+
+    // 처음 등록한 쪽에 묻는다(셸 — 없으면 아무것도 하지 않는다).
+    void ExplainElement(const ElementHelpSubject& subject) noexcept;
+
     // 저장하지 않은 일을 등록한다(설명은 UnsavedWorkExtension — 에디터가 끝나기 전에 셸이 묻는다).
     // 오류: 빈 owner나 함수 없음 InvalidArgument, 할당 실패.
     Result<ShellExtensionToken> RegisterUnsavedWork(UnsavedWorkExtension&& extension) noexcept;
@@ -519,6 +539,9 @@ public:
     RegisterActiveViewport(ActiveViewportExtension&& extension) noexcept;
     // 지금 레벨 viewport의 렌더 타깃이다(등록이나 열린 viewport가 없으면 NoUiTexture).
     ui::UiTextureId ActiveViewportTarget() const noexcept;
+    // 지금 레벨 viewport가 보이는 그림의 시점이다(등록이나 열린 viewport가 없으면 빈 값).
+    // viewport가 다른 탭에 가려져 있어도 안다.
+    Optional<SceneViewCamera> ActiveViewportShownCamera() const noexcept;
 
     // 지금 레벨 viewport의 카메라를 view에 채운다(ActiveViewportExtension::camera). 등록이나 열린
     // viewport가 없으면 거짓이다.
@@ -620,6 +643,12 @@ private:
         UnsavedWorkExtension extension;
     };
 
+    // 화면 요소를 설명할 쪽의 등록 하나다.
+    struct ElementHelpEntry {
+        uint64 handle = 0;
+        ElementHelpExtension extension;
+    };
+
     struct TryoutEntry {
         uint64 handle = 0;
         // 알림을 부르는 동안 등록이 바뀌어도 남도록 나눠 쥔다.
@@ -712,6 +741,7 @@ private:
     Array<FrameEntry> frames_;
     // 저장하지 않은 일이다(등록 순서 — 번호가 커지는 순서와 같다).
     Array<UnsavedEntry> unsaved_;
+    Array<ElementHelpEntry> elementHelp_;
     Array<CommandletEntry> commandlets_;
     // Tryout 확장이다(등록 순서).
     Array<TryoutEntry> tryouts_;

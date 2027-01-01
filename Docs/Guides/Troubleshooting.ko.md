@@ -180,6 +180,7 @@
 | 접힌 노드의 출력을 자기 입력에 이었는데 순환 오류 없이 연결만 사라진다 | 7.85 |
 | `Native.ThirdPartyDirectivesHideNoWarnings`가 `upstream diagnostic directives hide warnings`로 실패한다 | 7.86 |
 | 빌드가 시작한 뒤 몇 분 동안 아무 출력이 없거나 `Process/pipe deadline expired: cmd.exe`로 실패한다 | 7.87 |
+| 배치가 틀린 화면이 1초쯤 남았다가 저절로 맞거나, 마우스를 움직이면 맞는다 | 7.88 |
 | 글꼴 기준선 표시가 글자 아래에 떨어져 있거나 `Baseline()`이 줄 높이와 같다 | 7.89 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
@@ -1357,6 +1358,14 @@
 - **고침:** `WindowsBuildEnvironment`가 설치 폴더와 레지스트리를 읽어 같은 값을 직접 만든다. 프로세스는 `vswhere` 하나만 남는다. 시간은 `prepare.toolchain.visual-studio`, `.compiler`, `.digests`로 나눠 남기고, 제한을 넘긴 오류에는 하던 일도 나온다.
 - **함께 달라진 것:** Visual Studio에 딸린 LLVM을 더는 찾지 않는다. `C++ compiler clang-cl not found`가 나오면 `Setup.bat`을 실행하고 새 터미널을 연다.
 - **스펙:** [Windows 빌드 환경](../Design/WindowsBuildEnvironment.ko.md)
+
+### 7.88 배치가 틀린 화면이 1초쯤 남았다가 저절로 맞는다
+
+- **증상:** 스크롤 막대 칸이 바뀌거나 숨어 있던 단추가 나타난 뒤, 요소의 크기나 자리가 틀린 채로 잠깐 남는다. 입력이 오면 바로 맞고, 입력이 없으면 최대 1초 뒤에 맞는다.
+- **원인:** `Arrange` 안에서 생긴 측정 요청은 다음 프레임이 처리한다. 그런데 창의 유휴 대기는 남은 요청을 보지 않고 쉬었다.
+- **고침:** 그리는 창에 요청이 남아 있으면(`Application::HasPendingLayout`) 한 프레임만 기다린다.
+- **주의:** 같은 프레임에 맞아야 하는 자식은 `Arrange` 안에서 `Collapsed`를 `Visible`로 바꾸지 말고 `Hidden`을 쓴다. 접힌 자식은 재 두지 않아 그 프레임에는 크기가 0이다.
+- **스펙:** [UiToolkit 33.29절](../Design/UiToolkit/33-WindowHost.ko.md)
 
 ### 7.89 글자의 기준선을 읽으면 줄 바닥이 나온다
 

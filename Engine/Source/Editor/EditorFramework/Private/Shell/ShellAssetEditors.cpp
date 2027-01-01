@@ -6,6 +6,7 @@
 #include "ShellMissingReferences.h"
 #include "ShellProgress.h"
 #include "ShellReadOnlyBadge.h"
+#include "ShellSideDrawer.h"
 
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
@@ -36,6 +37,7 @@
 #include <ToolElements/Docking/DockWindowController.h>
 #include <ToolElements/Drawers/DrawerBar.h>
 #include <ToolElements/Drawers/DrawerStyle.h>
+#include <ToolElements/Drawers/SideDrawerArea.h>
 #include <UiCore/Styles/ToolBarStyle.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
@@ -682,16 +684,21 @@ Result<SharedPtr<ui::Element>> ShellAssetEditors::MakeWindowFrame(Entry& entry) 
     auto line = SharedPtr<ui::Overlay>::TryMake(allocator_, allocator_);
     auto stack = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
     auto cell = SharedPtr<ui::Overlay>::TryMake(allocator_, allocator_);
-    if (!line || !stack || !cell) {
+    auto side = SharedPtr<ui::SideDrawerArea>::TryMake(allocator_, allocator_);
+    if (!line || !stack || !cell || !side) {
         return Result<SharedPtr<ui::Element>>::Failure(!line    ? line.Error()
                                                        : !stack ? stack.Error()
-                                                                : cell.Error());
+                                                       : !cell  ? cell.Error()
+                                                                : side.Error());
     }
 
     // 내용 칸은 내용 위에 서랍 층을 겹친다(서랍 아래 끝 = 상태 표시줄 위 끝 — 주 창 독 영역 칸과
     // 같다).
-    Result<void> added =
-        cell.Value()->TryAddSlot(entry.content.element, ShellDrawerCellContentLayer);
+    Result<void> added = side.Value()->SetContent(entry.content.element);
+    if (added) {
+        added = cell.Value()->TryAddSlot(side.Value(), ShellDrawerCellContentLayer);
+    }
+
     if (added && drawerBar) {
         added = drawerBar->Attach(cell.Value(), ShellDrawerCellDrawerLayer);
     }
@@ -718,10 +725,10 @@ Result<SharedPtr<ui::Element>> ShellAssetEditors::MakeWindowFrame(Entry& entry) 
         return Result<SharedPtr<ui::Element>>::Failure(added.Error());
     }
 
-    entry.contentCell = Move(cell.Value());
     entry.status = Move(status.Value());
     entry.drawerBar = Move(drawerBar);
     entry.drawers = Move(drawers);
+    entry.side = Move(side.Value());
     return Result<SharedPtr<ui::Element>>::Success(Move(stack.Value()));
 }
 
@@ -927,6 +934,17 @@ Result<void> ShellAssetEditors::BuildWindowBars(Entry& entry) noexcept {
         entry.drawerHostAttached = true;
     }
 
+    if (services_.side != nullptr) {
+        Entry* titled = &entry;
+        return services_.side->AddWindow(
+            {.app = &app,
+             .area = entry.side,
+             .scope = {},
+             .reveal = {},
+             .title = Delegate<Text()>::CreateLambda(
+                 [titled]() noexcept { return Text::FromValue(titled->title.View()); })});
+    }
+
     return Result<void>::Success();
 }
 
@@ -936,6 +954,11 @@ void ShellAssetEditors::DetachWindowServices(Entry& entry) noexcept {
     }
 
     entry.progressAdded = false;
+    // 옆 칸에 열린 패널은 주 창으로 간다.
+    if (services_.side != nullptr && entry.side) {
+        services_.side->RemoveWindow(*entry.side);
+    }
+
     // 확장 서랍(모듈 코드 내용)을 이 창 자리에서 뗀다 — 서랍·창 명령은 entry와 함께 놓인다.
     if (entry.drawerHostAttached) {
         extensions_.DetachDrawerHost(*entry.drawers);

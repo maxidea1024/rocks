@@ -4,6 +4,7 @@
 #include <Core/Delegate.h>
 #include <Core/Text/String.h>
 #include <UiFramework/Text/Markdown/MarkdownBlock.h>
+#include <UiFramework/Text/Markdown/MarkdownLink.h>
 
 namespace rocks::ui {
 
@@ -58,6 +59,9 @@ public:
     StringView Plain(const MarkdownBlock& block) const noexcept;
     StringView Slug(const MarkdownBlock& block) const noexcept;
     StringView Language(const MarkdownBlock& block) const noexcept;
+    // 문서의 링크들이다(적힌 순서 — 다음 Parse까지 유효). 주소는 마크업의 href와 같다.
+    Span<const MarkdownLink> Links() const noexcept;
+    StringView Href(const MarkdownLink& link) const noexcept;
     // 상한으로 블록·셀을 버렸는지다(끝에 "…" 문단이 있다).
     bool IsTruncated() const noexcept;
     // 글자 블록의 Plain을 줄바꿈으로 이은 것이다(접근 글자).
@@ -70,6 +74,7 @@ private:
 
     Allocator& allocator_;
     Array<MarkdownBlock> blocks_;
+    Array<MarkdownLink> links_;
     String storage_;
     String accessible_;
     ImageResolver imageResolver_;

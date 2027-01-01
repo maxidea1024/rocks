@@ -107,6 +107,14 @@ TEST(ToolElements_CFamilyTokenizerSplitsALine) {
                             {"1", CodeTokenKind::Number}};
     CHECK(matches("0xE-1", hex));
 
+    // 자릿수를 나누는 따옴표는 숫자고, 숫자 뒤에 홀로 선 것은 문자다.
+    const Expected separated[] = {{"1'000'000u", CodeTokenKind::Number},
+                                  {"+", CodeTokenKind::Operator},
+                                  {"0xFF'FF", CodeTokenKind::Number}};
+    CHECK(matches("1'000'000u+0xFF'FF", separated));
+    const Expected alone[] = {{"1", CodeTokenKind::Number}, {"' '", CodeTokenKind::String}};
+    CHECK(matches("1' '", alone));
+
     const Expected text[] = {{"int", CodeTokenKind::Type},
                              {" ", CodeTokenKind::Text},
                              {"\"a\\\"//b\"", CodeTokenKind::String},

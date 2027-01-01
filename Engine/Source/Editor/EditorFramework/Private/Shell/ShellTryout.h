@@ -264,6 +264,11 @@ public:
         return NeedsFrames();
     }
 
+    Optional<TryoutShownView> ShownView() const noexcept override {
+        const TryoutGameScreen* const screen = Screen();
+        return screen != nullptr ? screen->ShownView() : Optional<TryoutShownView>();
+    }
+
     MulticastDelegate<void()>* OnChanged() const noexcept override {
         return &changed_;
     }

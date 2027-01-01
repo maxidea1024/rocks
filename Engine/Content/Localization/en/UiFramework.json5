@@ -88,6 +88,9 @@
       "source": "Select: None",
       "note": "Column menu entry that hides every hideable column of a table."
     },
+    "UiFramework.Markdown.CopyCode": {
+      "source": "Copy code"
+    },
     "UiFramework.Notification.CopyToClipboard": {
       "source": "Copy to Clipboard"
     },

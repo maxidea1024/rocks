@@ -132,6 +132,22 @@ Result<void> OverlayEditedCopies(EditorAssetSource::Impl& impl) noexcept {
     return Result<void>::Success();
 }
 
+// 거둔 미리보기 사본 asset의 끝나지 않은 준비를 Cancelled로 끝낸다. 파일이 없는 것이 아니라 더 볼
+// 사람이 없는 것이므로 다음 쿠킹이 MissingFile로 답하면 안 된다(EPS22). 이미 끝난 것은 그대로다.
+void CancelPreviewPrepares(EditorAssetSource::Impl& impl, AssetId asset) noexcept {
+    for (EditorPrepareHandleSlot& slot : impl.handles) {
+        if (!slot.live || slot.asset != asset || slot.ready || slot.error != ErrorCode::None ||
+            impl.records[slot.record].state == EditorPrepareRecordState::Failed) {
+            continue;
+        }
+
+        slot.error = ErrorCode::Cancelled;
+        slot.diagnostic = AssetDiagnostic{};
+        slot.diagnostic.error = ErrorCode::Cancelled;
+        slot.diagnostic.asset = asset;
+    }
+}
+
 } // namespace
 
 Result<void> detail::RefreshEditorSnapshot(EditorAssetSource::Impl& impl) noexcept {
@@ -294,9 +310,14 @@ Result<void> EditorAssetSource::ClearEditedCopy(AssetId asset) noexcept {
 
     for (usize at = 0; at < impl_->editedCopies.Size(); ++at) {
         if (impl_->editedCopies[at].asset == asset) {
+            const bool preview = !impl_->editedCopies[at].original.IsNull();
             // 줄이기라 할당하지 않는다.
             (void)impl_->editedCopies.TryRemoveAt(at);
             impl_->editedCopiesChanged = true;
+            if (preview) {
+                CancelPreviewPrepares(*impl_, asset);
+            }
+
             break;
         }
     }

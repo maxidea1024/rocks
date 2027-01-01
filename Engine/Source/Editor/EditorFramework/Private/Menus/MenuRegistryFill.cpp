@@ -292,6 +292,11 @@ Result<void> MenuRegistry::FillToolBar(StringView menu, ui::ToolBarBuilder& buil
             const auto applyBlockLook = [&builder, &entry]() noexcept {
                 builder.SetNextBlockStyle(entry->styleName.View());
                 builder.SetNextBlockOverlay(entry->action.overlayIcon, entry->action.overlayColor);
+                if (entry->liveOverlay.IsBound()) {
+                    builder.SetNextBlockLiveOverlay(Delegate<ui::ToolBarOverlay()>::CreateWeak(
+                        entry, &detail::MenuEntryRecord::Overlay));
+                }
+
                 builder.SetNextBlockLabelVisibility(entry->showLabel);
                 builder.SetNextBlockDownArrow(entry->downArrow);
             };

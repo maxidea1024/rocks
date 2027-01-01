@@ -135,6 +135,10 @@ struct EditorShellArgs {
     // self-test 프로젝트와 캡처를 둘 폴더다(현재 폴더 기준). 비면 Saved/RocksStrata다. 여러
     // self-test를 함께 돌릴 때 저마다 다른 폴더를 준다. 앞 실행의 프로젝트를 지우고 새로 만든다.
     StringView selfTestFolder{};
+    // 켜 둔 에디터의 창을 밖의 스크립트가 찍게 할 폴더다(`--capture-requests=<폴더>` — Docs/Design/
+    // RocksStrata 16.16절). 비면 하지 않는다. self-test·snapshot과는 쓰지 않는다. RunShell이 끝날
+    // 때까지 산다.
+    StringView captureRequests{};
     // 시작 때 열 레벨의 논리 경로다(`--level=/Game/Maps/Arena` — Docs/Design/RocksStrata 38장
     // STD204, UE 명령줄 맵 토큰). Load Level at Startup 설정보다 먼저 본다. 비면 설정을 따른다.
     // 사람 없는 실행·엔진 전용·게임 모듈을 붙이지 못한 실행은 Warning과 함께 무시한다. RunShell이
@@ -149,6 +153,9 @@ struct EditorShellArgs {
     // GPU 기반 검증이다(`--gpu-validation` — UE -gpuvalidation). 검증 계층도 켜진다. D3D12만 쓰고
     // 아주 느리다. self-test와 함께 줄 수 있다.
     bool gpuValidation = false;
+    // 그래픽 카드 대신 CPU로 그린다(`--warp` — UE -warp). D3D11과 D3D12만 쓴다. 카드를 다른 일이
+    // 쓰고 있거나 드라이버의 문제인지 가릴 때 쓴다. 느리다. self-test와 snapshot은 늘 이렇다.
+    bool softwareDevice = false;
     // 셸이 장치를 만들 그래픽 backend다. 호스트가 그 backend 모듈을 적재해 등록부
     // (graphics::GraphicsBackendRegistry — 모듈 로더 서비스)에 장치 생성 함수가 있다(16.12절).
     graphics::Backend graphicsBackend = graphics::Backend::D3D11;

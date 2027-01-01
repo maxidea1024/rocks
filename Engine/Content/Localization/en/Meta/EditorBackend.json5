@@ -20,6 +20,10 @@
       "source": "The languages the editor uses for its interface and for game previews.",
       "context": "rocks::editor::RegionAndLanguageSettings Help"
     },
+    "0712f0d0-4f43-ee4c-8b51-23933dee22aa": {
+      "source": "Tab Panels",
+      "context": "rocks::editor::SideDrawerSettings::tabPanels DisplayName"
+    },
     "0befc83b-21b8-b9c0-f4db-82c08e29159c": {
       "source": "Accessor",
       "context": "Category Accessor"
@@ -220,6 +224,10 @@
       "source": "Preview Culture Options",
       "context": "rocks::editor::PreviewCultureOptions DisplayName"
     },
+    "89b585d8-fed5-f6ee-d6e5-76897a5f1a05": {
+      "source": "Width",
+      "context": "rocks::editor::SideDrawerSettings::width DisplayName"
+    },
     "89f1ea6e-58e1-5298-35c4-fbc10faedfbc": {
       "source": "Width of the game view in a new window, in pixels. 0 uses three quarters of the work area.",
       "context": "rocks::editor::TryoutPlaySettings::newWindowWidth Help"
@@ -247,6 +255,10 @@
     "96818f44-21ec-5092-6c62-c89f293bcbb1": {
       "source": "Width of the game view of the additional players, in pixels. 0 uses three quarters of the work area.",
       "context": "rocks::editor::TryoutPlaySettings::playerWindowWidth Help"
+    },
+    "981a611e-717d-4191-b4c3-0c58b297fc1c": {
+      "source": "Side Panel",
+      "context": "rocks::editor::SideDrawerSettings DisplayName"
     },
     "9de9aa13-36aa-a473-f863-bbf42a4914e9": {
       "source": "Keep the new window above the editor window.",
@@ -372,6 +384,10 @@
       "source": "Stream Cells",
       "context": "rocks::editor::TryoutPlaySettings::worldStreaming DisplayName"
     },
+    "c7d97e17-8d58-2d03-066a-f1ccddec5c8f": {
+      "source": "What the side panel of the window shows.",
+      "context": "rocks::editor::SideDrawerSettings Help"
+    },
     "cc35eb2d-3c04-8d01-dd26-1e721b827024": {
       "source": "Node Type",
       "context": "rocks::editor::GraphNodeObject::nodeType DisplayName"
@@ -427,6 +443,10 @@
     "ef595a04-b6fb-625d-eecf-0ec7609699c9": {
       "source": "Top Right",
       "context": "rocks::editor::TryoutMouseHintPosition::TopRight DisplayName"
+    },
+    "efc845bd-471f-1815-374f-a67ef10d664c": {
+      "source": "Open Panel",
+      "context": "rocks::editor::SideDrawerSettings::openPanel DisplayName"
     },
     "f21cdeb0-4bc2-fd43-b099-a2976d2bf16d": {
       "source": "Top Left",

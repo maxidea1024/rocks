@@ -307,12 +307,13 @@ private:
     Result<LoadTicket> RequestTicket(Key key, uint64 serial, AssetId asset,
                                      TypeId expectedType) noexcept;
     void RequestNext(const Key& key, Entry& entry) noexcept;
-    void FailNext(Entry& entry, ErrorCode error, const char* reason) noexcept;
-    void ReportFailedVersion(const Entry& entry, ErrorCode error,
-                             const char* reason) const noexcept;
+    // reported: 실패의 원인을 이미 Error로 남겼다(AssetDiagnostic::reported).
+    void FailNext(Entry& entry, ErrorCode error, const char* reason, bool reported) noexcept;
+    void ReportFailedVersion(const Entry& entry, ErrorCode error, const char* reason,
+                             bool reported) const noexcept;
 
     // 준비 callback이다(inbox가 열려 있을 때 owner가 부른다).
-    void OnReady(Key key, uint64 serial, Result<AssetLease> lease) noexcept;
+    void OnReady(Key key, uint64 serial, Result<AssetLease> lease, bool reported) noexcept;
     // 항목 하나를 놓는다(관측 값 갱신, Held면 공유 값 holder 해제).
     void Drop(const Entry& entry) noexcept;
 

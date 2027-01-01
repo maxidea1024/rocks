@@ -6,7 +6,8 @@
 namespace rocks::ui {
 
 MarkdownDocument::MarkdownDocument(Allocator& allocator) noexcept
-    : allocator_(allocator), blocks_(allocator), storage_(allocator), accessible_(allocator) {
+    : allocator_(allocator), blocks_(allocator), links_(allocator), storage_(allocator),
+      accessible_(allocator) {
 }
 
 void MarkdownDocument::SetImageResolver(ImageResolver&& resolver) noexcept {
@@ -31,6 +32,14 @@ StringView MarkdownDocument::Slug(const MarkdownBlock& block) const noexcept {
 
 StringView MarkdownDocument::Language(const MarkdownBlock& block) const noexcept {
     return storage_.View().SliceBytes(block.languageOffset, block.languageLength);
+}
+
+Span<const MarkdownLink> MarkdownDocument::Links() const noexcept {
+    return links_.View();
+}
+
+StringView MarkdownDocument::Href(const MarkdownLink& link) const noexcept {
+    return storage_.View().SliceBytes(link.hrefOffset, link.hrefLength);
 }
 
 bool MarkdownDocument::IsTruncated() const noexcept {

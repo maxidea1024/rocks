@@ -132,6 +132,15 @@ public:
     // 돌려주면 편집기는 그 키를 무시한다(제안 상자가 ↑·↓·Tab·Enter·Escape를 먼저 받는다). 초점을
     // 가진 사용자의 키만 온다.
     void SetOnKeyPreview(Delegate<KeyReply(const KeyEvent&)>&& preview) noexcept;
+    // 글이 아닌 것도 받는 칸이 쓴다(UE에는 없다 — 22.7a절). 붙여 넣을 때 클립보드에 글이 없으면
+    // 글 대신 paste를 부른다. 키와 문맥 메뉴가 같은 길이다. canPaste는 문맥 메뉴를 열 때 Paste를
+    // 켤지 묻는다. 읽기 전용이면 부르지 않는다. 빈 delegate로 끊는다.
+    //
+    // 사용 예(그림을 붙이는 대화 칸):
+    //   editor.SetPasteFallback(
+    //       Delegate<bool()>::CreateLambda([]() noexcept { return HasClipboardImage(); }),
+    //       Delegate<void()>::CreateRaw(this, &ChatBox::PasteImage));
+    void SetPasteFallback(Delegate<bool()>&& canPaste, Delegate<void()>&& paste) noexcept;
 
     // 글자 레이블이다(배치 설정 — 줄바꿈·정렬 — 을 바꿀 때 쓴다). Initialize 뒤에만 부른다(전에는
     // assert). Initialize 전의 측정·배치·그리기는 빈 편집기로 다룬다.
@@ -276,6 +285,8 @@ private:
     void SnapSelectionToClusters() noexcept;
     // caret 폭(px)이다(UE CalculateCaretWidth — 줄 높이 기준).
     float CaretWidth() const noexcept;
+    // 글의 위 끝이다. 한 줄이면 남는 높이의 가운데에 놓는다(UE SEditableTextBox — VAlign_Center).
+    float TextTop() const noexcept;
     // 다음 배치에서 caret을 보이게 스크롤한다(22.7절).
     void RequestCaretInView() noexcept;
     // 스크롤을 [0, 내용 - 보이는 크기]로 자른다.
@@ -311,6 +322,8 @@ private:
     Delegate<void(StringView, TextCommitReason)> committed_;
     Delegate<void()> stateChanged_;
     Delegate<KeyReply(const KeyEvent&)> keyPreview_;
+    Delegate<bool()> canPasteOther_;
+    Delegate<void()> pasteOther_;
     EditableTextStyle style_ = DefaultEditableTextStyle();
     bool styleExplicit_ = false;
     bool canRevert_ = false;

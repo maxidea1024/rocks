@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/String.h>
+#include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
 
 namespace rocks::config {
@@ -49,6 +50,14 @@ public:
     Span<const AgentChatAgent> Agents() const noexcept {
         return agents_.View();
     }
+
+    // name의 에이전트를 설치하는 명령이나 안내 주소다. 모르면 빈 글이다.
+    static StringView InstallHelp(StringView name) noexcept;
+
+    // 터미널에 붙여 넣어 로그인하는 명령을 쓴다. command는 그 대화의 명령줄이고 program은 띄운
+    // 프로그램의 표기(AgentChat::ProgramShown)다. 모르면 아무것도 쓰지 않는다.
+    static void WriteSignIn(StringView name, StringView command, StringView program,
+                            StringBuilderBase& out) noexcept;
 
     usize ChosenIndex() const noexcept;
     const AgentChatAgent& Chosen() const noexcept {

@@ -1,7 +1,6 @@
 #include "ShellAssetEditors.h"
 
 #include "ShellAssetEditing.h"
-#include "ShellStatusBar.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
 
@@ -13,6 +12,7 @@
 #include <Object/ObjectRegistry.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/Docking/DockWindowController.h>
+#include <ToolElements/Drawers/SideDrawerArea.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/Overlay.h>
@@ -101,7 +101,7 @@ Result<void> ShellAssetEditors::TakeOutContent(Entry& entry) noexcept {
     }
 
     entry.tabs.Clear();
-    (void)entry.contentCell->RemoveChild(*entry.content.element);
+    (void)entry.side->SetContent({});
     (void)entry.toolBarCell->RemoveChild(*entry.toolBarLine);
     entry.toolBarLine.Reset();
     entry.toolBarHost.Reset();
@@ -122,7 +122,7 @@ Result<void> ShellAssetEditors::PutNewContent(Entry& entry) noexcept {
 
     Result<void> ready = MakeContent(entry, object.Value());
     if (ready) {
-        ready = entry.contentCell->TryAddSlot(entry.content.element, ShellDrawerCellContentLayer);
+        ready = entry.side->SetContent(entry.content.element);
     }
 
     if (ready) {
