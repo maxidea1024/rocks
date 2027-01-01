@@ -11,11 +11,9 @@ namespace rocks {
 
 namespace {
 
-// UE ClampMin·ClampMax(LandscapeLayerInfoObject.h:72·77·93·97·101)의 범위다.
+// UE ClampMin·ClampMax(LandscapeLayerInfoObject.h:72·77)의 범위다.
 constexpr float TerrainLayerUnitMinimum = 0.0f;
 constexpr float TerrainLayerUnitMaximum = 1.0f;
-constexpr float TerrainSplineModulationMinimumTiling = 0.01f;
-constexpr float TerrainSplineModulationMinimum = 0.0f;
 
 // 사용 표시 색 한 채널의 byte 최대값이다(UE Hash[i] / 255).
 constexpr float TerrainDebugColorByteMaximum = 255.0f;
@@ -29,6 +27,10 @@ bool TerrainLayerUnitRange(float value) noexcept {
 }
 
 #if ROCKS_WITH_EDITOR_DATA
+// UE ClampMin(LandscapeLayerInfoObject.h:93·97·101)이다. spline 변조는 에디터 데이터에만 있다.
+constexpr float TerrainSplineModulationMinimumTiling = 0.01f;
+constexpr float TerrainSplineModulationMinimum = 0.0f;
+
 bool TerrainLayerAtLeast(float value, float minimum) noexcept {
     return math::IsFinite(value) && value >= minimum;
 }
