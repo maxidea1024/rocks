@@ -35,8 +35,10 @@ struct ROCKS_PLANTGRAPH_API PlantFoliageSettings {
     ROCKS_PROPERTY(Edit, Category = "Foliage", Min = 0, Max = 1,
                    Help = "Share of the leaves that is missing.")
     float abscisicAcid = 0.0f;
-    ROCKS_PROPERTY(Edit, Category = "Foliage", Min = 0, Max = 1,
-                   Help = "Leaves near the tips stay on longer.")
+    ROCKS_PROPERTY(
+        Edit, Category = "Foliage", Min = 0, Max = 1,
+        Help = "Leaves stay on longer where tip auxin is strong. With an auxin falloff this "
+               "is near the tips, without one it is everywhere.")
     float auxinRetention = 0.0f;
 };
 

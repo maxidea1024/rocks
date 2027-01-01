@@ -9,6 +9,9 @@ namespace rocks::plant {
 
 namespace {
 
+// 휘지 않은 마디의 방향도 반올림 때문에 이만큼까지 벌어진다.
+constexpr float StraightError = 1.0e-5f;
+
 class PlantBreaker {
 public:
     explicit PlantBreaker(const PlantGrowthStep& step) noexcept
@@ -46,7 +49,12 @@ private:
         const PlantBudGrowth& parent = GrowthOf(state_.buds[bud].previous);
         const float straightness = Dot(own.directions.apical, parent.directions.apical);
         return own.meristem.parentDot - straightness + own.meristem.degradation >
-               settings_.gravity.breakThreshold;
+               settings_.gravity.breakThreshold + StraightError;
+    }
+
+    // 부러진 끝을 이은 옆 가지의 첫 눈인지다. 붙어 있던 각만큼 처음부터 벌어져 있다.
+    static bool IsJoint(const PlantBudGrowth& own, const PlantBudGrowth& before) noexcept {
+        return own.development.generation != before.development.generation;
     }
 
     bool IsSnapped(uint32 bud) const noexcept {
@@ -56,14 +64,14 @@ private:
             return false;
         }
 
-        if (before.status.isCodominant) {
+        if (before.status.isCodominant || IsJoint(own, before)) {
             return IsTornAtFork(bud);
         }
 
         const bool isDegraded = settings_.ageSenescence.mode == PlantAgingMode::Degrade;
         const float degradation = isDegraded ? before.meristem.degradation : 0.0f;
         return Dot(own.directions.apical, before.directions.apical) - degradation <
-               1.0f - settings_.gravity.breakThreshold;
+               1.0f - settings_.gravity.breakThreshold - StraightError;
     }
 
     void Break() noexcept {

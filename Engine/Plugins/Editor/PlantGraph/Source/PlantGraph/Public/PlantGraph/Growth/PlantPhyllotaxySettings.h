@@ -47,8 +47,9 @@ struct ROCKS_PLANTGRAPH_API PlantPhyllotaxySettings {
                    Help = "The stem bends away from each new branch. Leaves ignore it.")
     float stagger = 0.0f;
     ROCKS_PROPERTY(Edit, Category = "Phyllotaxy",
-                   Help = "Each new branch or leafy shoot starts the pattern again from its own up "
-                          "direction. The trunk ignores it.")
+                   Help =
+                       "Each branch from the trunk, or each leafy shoot, starts the pattern again "
+                       "from its own up direction. Smaller branches and the trunk ignore it.")
     bool isReset = false;
 };
 

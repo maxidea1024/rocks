@@ -204,6 +204,92 @@ TEST(PlantGrowth_LastBranchTakesOverABrokenTip) {
     PlantSkeleton saved(TestAllocator());
     REQUIRE(state.Save(saved));
     CHECK(KeepsRules(saved));
+
+    // 이은 가지는 줄기와 직각이지만 그 뒤로 휘지 않았으면 이듬해에도 부러지지 않는다.
+    PlantGrowthState next(TestAllocator());
+    REQUIRE(next.Load(saved));
+    REQUIRE(BreakPlantBranches(StepOf(settings, next)));
+    CHECK(next.branches.Size() == 4);
+    CHECK(next.buds[next.branches[0].last].point.budNumber == heirBud);
+    // 난 때보다 벌어지면 부러진다.
+    GrowingBud& joined = next.buds[next.branches[0].last];
+    TurnBud(joined, Vec3(0.0f, 0.0f, -1.0f));
+    REQUIRE(BreakPlantBranches(StepOf(settings, next)));
+    CHECK(next.buds[next.branches[0].last].point.budNumber != heirBud);
+}
+
+// 곁가지는 섞은 빛의 방향을 길이 1로 맞춰 따르고, 끝은 섞은 그대로 따른다.
+TEST(PlantGrowth_SidesFollowTheWholeLight) {
+    PlantGrowerSettings settings = CrossSettings(1);
+    settings.trunkPhototropism.apical = 0.5f;
+    settings.trunkPhototropism.axillary = 0.5f;
+    settings.trunkPhototropism.apicalBias = 0.5f;
+    settings.trunkPhototropism.axillaryBias = 0.5f;
+    PlantGrowthState state(TestAllocator());
+    GrowState(settings, state);
+    REQUIRE(state.buds.Size() == 2);
+    state.buds[0].growth.status.isDormant = true;
+    for (GrowingBud& bud : state.buds) {
+        bud.growth.directions.apical = Vec3(0.0f, 0.0f, 1.0f);
+        bud.growth.directions.axillary = Vec3(1.0f, 0.0f, 0.0f);
+        bud.growth.directions.up = Vec3(0.0f, 1.0f, 0.0f);
+        bud.growth.directions.lightOptimal = Vec3(0.0f, 0.0f, 1.0f);
+        bud.growth.directions.lightSuboptimal = Vec3(0.0f, 1.0f, 0.0f);
+    }
+
+    REQUIRE(SproutPlantBuds(StepOf(settings, state)));
+    const Vec3 light = Vec3(0.0f, 0.5f, 0.5f);
+    const Vec3 tip = (Vec3(0.0f, 0.0f, 1.0f) + light).NormalizedOr(Vec3());
+    CHECK(NearlyEqual(state.buds[state.branches[0].last].growth.directions.apical, tip, 1.0e-5f));
+    REQUIRE(state.branches.Size() == 3);
+    const Vec3 side = (Vec3(1.0f, 0.0f, 0.0f) + light.NormalizedOr(Vec3())).NormalizedOr(Vec3());
+    CHECK(NearlyEqual(state.buds[state.branches[1].first].growth.directions.apical, side, 1.0e-5f));
+}
+
+// 기본값인 0은 곧은 아래를 보는 곁눈도 막지 않는다. 반올림으로 -1보다 조금 작아도 그렇다.
+TEST(PlantGrowth_StraightDownBudsGrow) {
+    const auto expectBranches = [](float minUpwardness, usize expected) noexcept {
+        PlantGrowerSettings settings = CrossSettings(1);
+        settings.gravity.minUpwardness = minUpwardness;
+        PlantGrowthState state(TestAllocator());
+        GrowState(settings, state);
+        REQUIRE(state.buds.Size() == 2);
+        state.buds[0].growth.status.isDormant = true;
+        PlantBudDirections& ways = state.buds[0].growth.directions;
+        ways.apical = Vec3(1.0f, 0.0f, 0.0f);
+        ways.axillary = Vec3(0.0f, 0.0f, -1.0000002f);
+        ways.up = Vec3(0.0f, 1.0f, 0.0f);
+        REQUIRE(SproutPlantBuds(StepOf(settings, state)));
+        CHECK(state.branches.Size() == expected);
+    };
+    expectBranches(0.0f, 3);
+    expectBranches(0.1f, 1);
+}
+
+// 잎의 수에도 상한이 있고, 놓는 가운데 취소할 수 있다.
+TEST(PlantGrowth_TooManyLeavesAreRefused) {
+    PlantGrowerSettings settings = CrossSettings(4);
+    PlantGrowthState state(TestAllocator());
+    GrowState(settings, state);
+    settings.foliage.density = 3;
+    const Vec3 corners[] = {Vec3(), Vec3(1.0f, 0.0f, 0.0f), Vec3(0.0f, 1.0f, 0.0f)};
+    const uint32 triangle[] = {0, 1, 2};
+    PlantMesh mesh(TestAllocator());
+    REQUIRE(mesh.Build(corners, triangle));
+    Array<PlantShadowMesh> leaves(TestAllocator());
+    REQUIRE(PlacePlantLeaves(StepOf(settings, state), mesh, leaves));
+    const usize count = leaves.Size();
+    REQUIRE(count > 3);
+    leaves.Clear();
+    CHECK(PlacePlantLeaves(StepOf(settings, state), mesh, leaves, {}, count));
+    leaves.Clear();
+    CHECK(PlacePlantLeaves(StepOf(settings, state), mesh, leaves, {}, count - 1).Error() ==
+          ErrorCode::CapacityExceeded);
+    auto cancel = CancelSource::Create(TestAllocator());
+    REQUIRE(cancel);
+    cancel.Value().Cancel();
+    CHECK(PlacePlantLeaves(StepOf(settings, state), mesh, leaves, cancel.Value().Token()).Error() ==
+          ErrorCode::Cancelled);
 }
 
 // 이을 가지가 없으면 살아 있는 가지가 붙은 눈까지 죽는다.

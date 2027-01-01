@@ -57,11 +57,11 @@ Quat LeafRotation(const Vec3& forward, const Vec3& up) noexcept {
 
 class BranchLeaves {
 public:
-    BranchLeaves(const PlantGrowthStep& step, const PlantMesh& mesh,
-                 Array<PlantShadowMesh>& leaves) noexcept
+    BranchLeaves(const PlantGrowthStep& step, const PlantMesh& mesh, Array<PlantShadowMesh>& leaves,
+                 usize maxLeaves) noexcept
         : foliage_(step.settings.foliage), place_(step.settings.PhyllotaxyOfLeaves()),
           random_(step.random), state_(step.state), mesh_(mesh), leaves_(leaves),
-          spots_(step.state.buds.GetAllocator()) {
+          maxLeaves_(maxLeaves), spots_(step.state.buds.GetAllocator()) {
     }
 
     Result<void> Place(const GrowingBranch& branch) noexcept {
@@ -183,6 +183,10 @@ private:
     }
 
     Result<void> PlaceLeaf(const LeafSpot& spot, const Vec3& side) noexcept {
+        if (leaves_.Size() >= maxLeaves_) {
+            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        }
+
         const Vec3& apical = spot.frame.apical;
         const Vec3 hinge = Cross(side, apical);
         const Vec3 forward =
@@ -206,6 +210,7 @@ private:
     const PlantGrowthState& state_;
     const PlantMesh& mesh_;
     Array<PlantShadowMesh>& leaves_;
+    const usize maxLeaves_;
     Array<LeafSpot> spots_;
     Vec3 firstApical_;
     Vec3 firstAxillary_;
@@ -219,9 +224,14 @@ private:
 } // namespace
 
 Result<void> PlacePlantLeaves(const PlantGrowthStep& step, const PlantMesh& mesh,
-                              Array<PlantShadowMesh>& leaves) noexcept {
-    BranchLeaves placing(step, mesh, leaves);
+                              Array<PlantShadowMesh>& leaves, const CancelToken& cancel,
+                              usize maxLeaves) noexcept {
+    BranchLeaves placing(step, mesh, leaves, maxLeaves);
     for (const GrowingBranch& branch : step.state.branches) {
+        if (auto checked = cancel.CheckCancelled(); !checked) {
+            return checked;
+        }
+
         if (auto placed = placing.Place(branch); !placed) {
             return placed;
         }

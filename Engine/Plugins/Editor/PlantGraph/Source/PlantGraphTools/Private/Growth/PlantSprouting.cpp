@@ -121,6 +121,12 @@ private:
                random_.Value(key_, PlantRandomUse::SplitChoice) > Opposite(split.splitChance);
     }
 
+    // 0이면 모두 난다. 곧은 아래의 높이는 반올림 때문에 -1보다 조금 작을 수 있어 견주지 않는다.
+    bool IsTooLow(const Vec3& direction) const noexcept {
+        const float least = settings_.gravity.minUpwardness;
+        return least > 0.0f && direction.z < (least - 0.5f) * 2.0f;
+    }
+
     bool IsSideGrowing() const noexcept {
         const PlantGrowthSettings& growth = settings_.growth;
         const PlantBudHormones& hormones = bud_.growth.hormones;
@@ -128,7 +134,7 @@ private:
             hormones.apical > Opposite(settings_.AuxinOf(generation_).apicalDominance) ||
             hormones.radical > MostRadicalAuxin ||
             bud_.growth.light.available < settings_.PhototropismOf(generation_).lightRequirement ||
-            frame_.axillary.z < (settings_.gravity.minUpwardness - 0.5f) * 2.0f) {
+            IsTooLow(frame_.axillary)) {
             return false;
         }
 
@@ -164,9 +170,13 @@ private:
                                random_.Value(key_, use, 0, index * 2 + 1));
     }
 
-    Vec3 TowardLight(const Vec3& direction, float amount, float bias) const noexcept {
+    // 밝은 두 방향을 bias로 섞은 것이다. 둘이 벌어질수록 짧다.
+    Vec3 LightDirection(float bias) const noexcept {
         const PlantBudDirections& ways = bud_.growth.directions;
-        const Vec3 light = Lerp(ways.lightOptimal, ways.lightSuboptimal, bias);
+        return Lerp(ways.lightOptimal, ways.lightSuboptimal, bias);
+    }
+
+    static Vec3 Toward(const Vec3& direction, const Vec3& light, float amount) noexcept {
         return Lerp(direction, light, amount).NormalizedOr(direction);
     }
 
@@ -174,10 +184,10 @@ private:
     Vec3 TipDirection(const Vec3& direction) const noexcept {
         const PlantPhototropismSettings& light = settings_.PhototropismOf(generation_);
         const float amount = bud_.growth.status.isSeed ? 0.0f : light.apical;
-        return TowardLight(RandomDirection(direction,
-                                           settings_.DirectionalOf(generation_).apicalRandomAngle,
-                                           PlantRandomUse::TipAngle, 0),
-                           amount, light.apicalBias);
+        const Vec3 turned =
+            RandomDirection(direction, settings_.DirectionalOf(generation_).apicalRandomAngle,
+                            PlantRandomUse::TipAngle, 0);
+        return Toward(turned, LightDirection(light.apicalBias), amount);
     }
 
     // 어긋내기로 도는 만큼이다. share는 그 가운데 이 싹의 몫이다.
@@ -304,7 +314,9 @@ private:
             const Vec3 turned = RandomDirection(
                 straight.apical, settings_.DirectionalOf(generation_).axillaryRandomAngle,
                 PlantRandomUse::SideAngle, at);
-            const Vec3 apical = TowardLight(turned, light.axillary, light.axillaryBias);
+            // 끝과 달리 곁가지는 섞은 방향의 길이를 1로 맞춘다(UE와 같다).
+            const Vec3 apical = Toward(
+                turned, LightDirection(light.axillaryBias).NormalizedOr(Vec3()), light.axillary);
             const PlantBudFrame frame = straight.Turned(TurnBetween(straight.apical, apical));
             GrowingBud made = MakeBud(frame, LengthOf(false, at), PlantRandomUse::SideKey, at);
             made.growth.hormones.axillaryInhibition = bud_.growth.hormones.ethylene;

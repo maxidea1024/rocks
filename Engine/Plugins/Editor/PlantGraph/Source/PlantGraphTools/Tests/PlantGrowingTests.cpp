@@ -64,6 +64,8 @@ using ChangeSettings = void (*)(PlantGrowerSettings&) noexcept;
 struct SettingChange {
     const char* name;
     ChangeSettings change;
+    // change가 드러나게 바탕도 함께 바꾸는 것이다.
+    ChangeSettings base = nullptr;
 };
 
 } // namespace
@@ -178,22 +180,16 @@ TEST(PlantGrowing_EverySettingMatters) {
         {"maxGeneration", [](PlantGrowerSettings& s) noexcept { s.growth.maxGeneration = 2; }},
         {"yearlyRadius", [](PlantGrowerSettings& s) noexcept { s.growth.yearlyRadius = 0.4f; }},
         {"plantLength", [](PlantGrowerSettings& s) noexcept { s.growth.plantLength = 500.0f; }},
-        {"branchLength",
-         [](PlantGrowerSettings& s) noexcept {
-             s.growth.apicalBasis = PlantRampBasis::Branch;
-             s.growth.branchLength = 100.0f;
-         }},
+        {"branchLength", [](PlantGrowerSettings& s) noexcept { s.growth.branchLength = 100.0f; },
+         [](PlantGrowerSettings& s) noexcept { s.growth.apicalBasis = PlantRampBasis::Branch; }},
         {"segmentLength", [](PlantGrowerSettings& s) noexcept { s.growth.segmentLength = 20.0f; }},
         {"branchScale", [](PlantGrowerSettings& s) noexcept { s.growth.branchScale = 0.8f; }},
         {"lengthLightImpact",
          [](PlantGrowerSettings& s) noexcept { s.growth.lengthLightImpact = 0.5f; }},
         {"lengthRandomness",
          [](PlantGrowerSettings& s) noexcept { s.growth.lengthRandomness = 0.5f; }},
-        {"lengthBias",
-         [](PlantGrowerSettings& s) noexcept {
-             s.growth.branchScale = 0.8f;
-             s.growth.lengthBias = 0.5f;
-         }},
+        {"lengthBias", [](PlantGrowerSettings& s) noexcept { s.growth.lengthBias = 0.5f; },
+         [](PlantGrowerSettings& s) noexcept { s.growth.branchScale = 0.8f; }},
         {"whorlRadiusImpact",
          [](PlantGrowerSettings& s) noexcept { s.growth.whorlRadiusImpact = 1.0f; }},
         {"corymb", [](PlantGrowerSettings& s) noexcept { s.growth.corymb = 1.0f; }},
@@ -212,9 +208,9 @@ TEST(PlantGrowing_EverySettingMatters) {
          }},
         {"apicalBranchBasis",
          [](PlantGrowerSettings& s) noexcept {
-             s.growth.useApicalBranchGradient = true;
              s.growth.apicalBranchBasis = PlantRampBasis::Branch;
-         }},
+         },
+         [](PlantGrowerSettings& s) noexcept { s.growth.useApicalBranchGradient = true; }},
         {"isAxillaryRetried",
          [](PlantGrowerSettings& s) noexcept { s.growth.isAxillaryRetried = false; }},
         {"axillaryTrunkGrowth",
@@ -224,10 +220,8 @@ TEST(PlantGrowing_EverySettingMatters) {
         {"axillaryGradient",
          [](PlantGrowerSettings& s) noexcept { SetFlat(s.growth.axillaryGradient, 0.5f); }},
         {"axillaryBasis",
-         [](PlantGrowerSettings& s) noexcept {
-             s.growth.axillaryBasis = PlantRampBasis::Branch;
-             s.growth.branchLength = 40.0f;
-         }},
+         [](PlantGrowerSettings& s) noexcept { s.growth.axillaryBasis = PlantRampBasis::Branch; },
+         [](PlantGrowerSettings& s) noexcept { s.growth.branchLength = 40.0f; }},
         {"axillaryBranchGradient",
          [](PlantGrowerSettings& s) noexcept {
              s.growth.useAxillaryBranchGradient = true;
@@ -235,8 +229,10 @@ TEST(PlantGrowing_EverySettingMatters) {
          }},
         {"axillaryBranchBasis",
          [](PlantGrowerSettings& s) noexcept {
-             s.growth.useAxillaryBranchGradient = true;
              s.growth.axillaryBranchBasis = PlantRampBasis::Branch;
+         },
+         [](PlantGrowerSettings& s) noexcept {
+             s.growth.useAxillaryBranchGradient = true;
              s.growth.branchLength = 40.0f;
          }},
         {"trunk axilAngle",
@@ -258,6 +254,18 @@ TEST(PlantGrowing_EverySettingMatters) {
          [](PlantGrowerSettings& s) noexcept { s.trunkPhyllotaxy.stagger = 0.3f; }},
         {"branch phyllotaxy same",
          [](PlantGrowerSettings& s) noexcept { s.isBranchPhyllotaxySame = true; }},
+        {"branch axilAngle",
+         [](PlantGrowerSettings& s) noexcept { s.branchPhyllotaxy.axilAngle = 50.0f; }},
+        {"branch type",
+         [](PlantGrowerSettings& s) noexcept {
+             s.branchPhyllotaxy.type = PlantPhyllotaxyType::Opposite;
+         }},
+        {"branch additionalAngle",
+         [](PlantGrowerSettings& s) noexcept { s.branchPhyllotaxy.additionalAngle = 15.0f; }},
+        {"branch flatten",
+         [](PlantGrowerSettings& s) noexcept { s.branchPhyllotaxy.flatten = 0.5f; }},
+        {"branch stagger",
+         [](PlantGrowerSettings& s) noexcept { s.branchPhyllotaxy.stagger = 0.3f; }},
         {"branch buds", [](PlantGrowerSettings& s) noexcept { s.branchPhyllotaxy.minBuds = 2; }},
         {"branch maxBuds", [](PlantGrowerSettings& s) noexcept { s.branchPhyllotaxy.maxBuds = 4; }},
         {"branch offset",
@@ -310,6 +318,10 @@ TEST(PlantGrowing_EverySettingMatters) {
          [](PlantGrowerSettings& s) noexcept { s.branchPhototropism.apical = 0.5f; }},
         {"branch apicalBias",
          [](PlantGrowerSettings& s) noexcept { s.branchPhototropism.apicalBias = 0.9f; }},
+        {"branch axillary light",
+         [](PlantGrowerSettings& s) noexcept { s.branchPhototropism.axillary = 0.5f; }},
+        {"branch axillaryBias",
+         [](PlantGrowerSettings& s) noexcept { s.branchPhototropism.axillaryBias = 0.1f; }},
         {"trunk apicalRandomAngle",
          [](PlantGrowerSettings& s) noexcept { s.trunkDirectional.apicalRandomAngle = 9.0f; }},
         {"trunk axillaryRandomAngle",
@@ -318,16 +330,23 @@ TEST(PlantGrowing_EverySettingMatters) {
          [](PlantGrowerSettings& s) noexcept { s.trunkDirectional.splitRandomAngle = 9.0f; }},
         {"branch apicalRandomAngle",
          [](PlantGrowerSettings& s) noexcept { s.branchDirectional.apicalRandomAngle = 9.0f; }},
+        {"branch axillaryRandomAngle",
+         [](PlantGrowerSettings& s) noexcept { s.branchDirectional.axillaryRandomAngle = 9.0f; }},
+        {"branch splitRandomAngle",
+         [](PlantGrowerSettings& s) noexcept { s.branchDirectional.splitRandomAngle = 9.0f; },
+         [](PlantGrowerSettings& s) noexcept {
+             s.branchBifurcation.splitChance = 1.0f;
+             s.branchBifurcation.cytokininBuildup = 1.0f;
+             s.gravity.breakThreshold = 1.0f;
+         }},
         {"force", [](PlantGrowerSettings& s) noexcept { s.gravity.force = 5.0f; }},
         {"cellWeight", [](PlantGrowerSettings& s) noexcept { s.gravity.cellWeight = 5.0f; }},
         {"foliageWeight", [](PlantGrowerSettings& s) noexcept { s.gravity.foliageWeight = 0.1f; }},
         {"breakThreshold",
          [](PlantGrowerSettings& s) noexcept { s.gravity.breakThreshold = 0.02f; }},
         {"groundContact",
-         [](PlantGrowerSettings& s) noexcept {
-             s.gravity.foliageWeight = 0.5f;
-             s.gravity.groundContact = PlantGroundContact::Lie;
-         }},
+         [](PlantGrowerSettings& s) noexcept { s.gravity.groundContact = PlantGroundContact::Lie; },
+         [](PlantGrowerSettings& s) noexcept { s.gravity.foliageWeight = 0.5f; }},
         {"minUpwardness", [](PlantGrowerSettings& s) noexcept { s.gravity.minUpwardness = 0.6f; }},
         {"trunkReinforcement",
          [](PlantGrowerSettings& s) noexcept { s.gravity.trunkReinforcement = 0.0f; }},
@@ -357,6 +376,10 @@ TEST(PlantGrowing_EverySettingMatters) {
          [](PlantGrowerSettings& s) noexcept { s.ageSenescence.mode = PlantAgingMode::Fall; }},
         {"age retention",
          [](PlantGrowerSettings& s) noexcept { s.ageSenescence.retention = 1.0f; }},
+        {"age minYears", [](PlantGrowerSettings& s) noexcept { s.ageSenescence.minYears = 3; },
+         [](PlantGrowerSettings& s) noexcept { s.ageSenescence.mode = PlantAgingMode::Fall; }},
+        {"age maxYears", [](PlantGrowerSettings& s) noexcept { s.ageSenescence.maxYears = 1; },
+         [](PlantGrowerSettings& s) noexcept { s.ageSenescence.mode = PlantAgingMode::Fall; }},
         {"light threshold",
          [](PlantGrowerSettings& s) noexcept { s.lightSenescence.threshold = 0.3f; }},
         {"light minYears", [](PlantGrowerSettings& s) noexcept { s.lightSenescence.minYears = 3; }},
@@ -387,11 +410,18 @@ TEST(PlantGrowing_EverySettingMatters) {
         for (usize at = 0; at < 2 && !isUsed; ++at) {
             PlantGrowerSettings settings(TestAllocator());
             REQUIRE(settings.TryCopyFrom(*bases[at]));
+            PlantSkeleton plain(TestAllocator());
+            if (change.base != nullptr) {
+                change.base(settings);
+                PlantSeed(plain);
+                Grow(settings, plain);
+            }
+
             change.change(settings);
             PlantSkeleton skeleton(TestAllocator());
             PlantSeed(skeleton);
             Grow(settings, skeleton);
-            isUsed = !IsSamePlant(skeleton, *expected[at]);
+            isUsed = !IsSamePlant(skeleton, change.base != nullptr ? plain : *expected[at]);
         }
 
         if (!isUsed) {
@@ -399,6 +429,60 @@ TEST(PlantGrowing_EverySettingMatters) {
             CHECK(false);
         }
     }
+}
+
+// 씨앗 하나로는 드러나지 않는 둘이다: 씨앗들의 굵기의 비와, 앞 성장에서 온 눈의 보강이다.
+TEST(PlantGrowing_SeedRadiusAndResumedBudsMatter) {
+    PlantSeeds seeds(TestAllocator());
+    for (const float radius : {1.0f, 2.0f}) {
+        PlantSeedPoint seed;
+        seed.position = Vec3(radius * 1.0e5f, 0.0f, 0.0f);
+        seed.radius = radius;
+        REQUIRE(seeds.points.TryPushBack(seed));
+    }
+
+    PlantGrowerSettings settings = PlainSettings();
+    settings.growth.seedRadiusEffect = 1.0f;
+    PlantSkeleton pair(TestAllocator());
+    REQUIRE(PlantSeedStems({}, seeds, pair));
+    Grow(settings, pair);
+    REQUIRE(pair.branches.Size() == 2);
+    const float thin = pair.points[pair.PointsOf(pair.branches[0])[1]].lengthFromRoot;
+    const float thick = pair.points[pair.PointsOf(pair.branches[1])[1]].lengthFromRoot;
+    CHECK(NearlyEqual(thick, thin * 2.0f, 1.0e-4f));
+
+    PlantSkeleton young(TestAllocator());
+    PlantSeed(young);
+    PlantGrowerSettings heavy(TestAllocator());
+    UseEverything(heavy);
+    heavy.growthCycles = 8;
+    Grow(heavy, young);
+    PlantSkeleton strong(TestAllocator());
+    REQUIRE(strong.CopyFrom(young));
+    heavy.growthCycles = 3;
+    heavy.gravity.inputReinforcement = 0.0f;
+    Grow(heavy, young);
+    heavy.gravity.inputReinforcement = 1.0f;
+    Grow(heavy, strong);
+    CHECK(!IsSamePlant(young, strong));
+}
+
+// 무게가 없으면 문턱이 0이어도 부러지지 않는다.
+TEST(PlantGrowing_StraightBranchesNeverBreak) {
+    PlantGrowerSettings settings = PlainSettings();
+    GrowAllSides(settings);
+    settings.growth.maxGeneration = 3;
+    settings.growthCycles = 10;
+    settings.gravity.breakThreshold = 1.0f;
+    PlantSkeleton strong(TestAllocator());
+    PlantSeed(strong);
+    Grow(settings, strong);
+    settings.gravity.breakThreshold = 0.0f;
+    PlantSkeleton brittle(TestAllocator());
+    PlantSeed(brittle);
+    Grow(settings, brittle);
+    CHECK(strong.points.Size() > 100);
+    CHECK(IsSamePlant(strong, brittle));
 }
 
 // 5년과 5년을 이은 것은 10년과 비트까지 같다.
@@ -504,6 +588,8 @@ TEST(PlantGrowing_DefaultTreeLivesForDecades) {
     PlantGrowerSettings settings(TestAllocator());
     settings.growthCycles = 2;
     settings.ageSenescence.resetOnResume = false;
+    // 이어 키운 눈을 튼튼하게 하지 않아야 한 번에 키운 것과 같다.
+    settings.gravity.inputReinforcement = 0.0f;
     usize most = 0;
     for (int32 year = 2; year <= 22; year += 2) {
         Grow(settings, skeleton);

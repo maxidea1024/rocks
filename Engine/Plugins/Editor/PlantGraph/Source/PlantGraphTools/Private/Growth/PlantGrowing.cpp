@@ -81,7 +81,7 @@ private:
 
         shadows_.Clear();
         const PlantMesh& leaf = inputs_.leafMesh != nullptr ? *inputs_.leafMesh : plainLeaf_;
-        if (auto placed = PlacePlantLeaves(step_, leaf, shadows_); !placed) {
+        if (auto placed = PlacePlantLeaves(step_, leaf, shadows_, cancel_); !placed) {
             return placed;
         }
 
