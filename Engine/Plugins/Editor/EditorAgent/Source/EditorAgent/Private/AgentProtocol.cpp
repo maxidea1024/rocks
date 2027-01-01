@@ -272,8 +272,7 @@ bool AgentProtocol::Finish(const AgentFinishedCall& call, uint64& connection,
     StringBuilder<1024> line(allocator_);
     Reply reply(line);
     reply.Open(id.Root());
-    WriteCallResult(reply, call.failed, call.text.View(),
-                    StringView(image.Data(), image.Size()));
+    WriteCallResult(reply, call.failed, call.text.View(), StringView(image.Data(), image.Size()));
     return Close(connection, reply, line, answer);
 }
 

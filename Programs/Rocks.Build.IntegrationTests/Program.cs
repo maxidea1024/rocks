@@ -170,11 +170,6 @@ if (args.Length == 5 && args[0] == "--registry-writer")
 // 게임 모드 프로젝트 파일 시험만 돈다(10.4절): --game-project-files <설치 SDK> <빌드할 수 있는 게임 디렉터리>. 현재 디렉터리가 저장소 루트여야 한다.
 if (args.Length == 3 && args[0] == "--game-project-files")
 {
-    if (!Microsoft.Build.Locator.MSBuildLocator.IsRegistered)
-    {
-        Microsoft.Build.Locator.MSBuildLocator.RegisterDefaults();
-    }
-
     var gameToolchain = await NativeToolchains.DiscoverAsync();
     // 사용자 등록부를 읽지 않게 빈 시험 등록부를 준다(본 흐름과 같다).
     string isolated = Directory.CreateTempSubdirectory("rocks-game-project-files-registry-").FullName;
@@ -253,14 +248,22 @@ if (args.Length == 1 && args[0] == "--public-header-checks")
 // 전체 실행: --root <저장소> [--compiler <clang-cl>] [--jobs <개수>]. --jobs는 이 시험이 부르는 엔진·SDK·게임 빌드의 동시 작업 수다(없으면
 // 빌드 도구의 기본값). 엔진 전체 빌드가 여러 번 들어 있어 다른 작업과 함께 도는 컴퓨터에서 줄여 쓴다. --installed-sdk Game|Server를 더하면
 // 전체 실행 대신 엔진 런타임을 모두 담은 SDK의 시험만 돈다(InstalledSdkTests). 그 시험은 --header-checks off도 받는다.
+// --from sdk를 더하면 앞의 묶음들을 건너뛰고 SDK 내보내기부터 끝까지 돈다(SDK·게임 흐름을 고친 뒤의 확인용 — 전체 실행을 대신하지 않는다).
+const string FromOption = "--from";
+const string FromSdk = "sdk";
 var options = new Dictionary<string, string>(StringComparer.Ordinal);
 
 for (var index = 0; index < args.Length; index += 2)
 {
-    if (index + 1 >= args.Length || args[index] is not ("--root" or "--compiler" or "--jobs" or InstalledSdkTests.Option or InstalledSdkTests.HeaderChecksOption) || !options.TryAdd(args[index], args[index + 1]))
+    if (index + 1 >= args.Length || args[index] is not ("--root" or "--compiler" or "--jobs" or FromOption or InstalledSdkTests.Option or InstalledSdkTests.HeaderChecksOption) || !options.TryAdd(args[index], args[index + 1]))
     {
-        throw new ArgumentException("Expected unique --root/--compiler/--jobs/--installed-sdk/--header-checks options with values.");
+        throw new ArgumentException("Expected unique --root/--compiler/--jobs/--from/--installed-sdk/--header-checks options with values.");
     }
+}
+
+if (options.TryGetValue(FromOption, out string? from) && (from != FromSdk || options.ContainsKey(InstalledSdkTests.Option)))
+{
+    throw new ArgumentException($"{FromOption} supports the value {FromSdk} only, without {InstalledSdkTests.Option}.");
 }
 
 var jobs = options.GetValueOrDefault("--jobs");
@@ -310,31 +313,40 @@ bool success = false;
 try
 {
     var timer = Stopwatch.StartNew();
-    await OutputInvocationLockTests.RunAsync();
-    MetadataOutputTransactionTests.Run();
-    MetadataLayoutTests.Run();
-    PackageMicrophoneTests.Run();
-    await PackageTextTests.RunAsync(root);
-    await AndroidJavaPackageTests.RunAsync(root);
-    SdkInventoryTests.Run();
-    PublishNoticesTests.Run();
-    await SparksCompileRunnerTests.RunAsync(null);
-    TargetDefinitionsTests.Run();
-    TestProgramsTests.Run();
-    TargetKindRulesTests.Run();
-    await ProjectFilesWriterTests.RunAsync(root, toolchain);
-    IdeErrorLineTests.Run();
-    await IdeScriptsTests.RunAsync(root);
-    await GameProjectTests.RunAsync();
-    MetadataTemporaryCleanupTests.Run();
-    MetadataFrontEndTests.Run();
-    await PlatformPrivateHeaderTests.RunAsync(toolchain, Path.Combine(fixture, "platform-header"));
-    await ShaderParameterRunnerTests.RunAsync(toolchain, Directory.CreateDirectory(Path.Combine(fixture, "shader-parameter-command")).FullName);
-    await PublicHeaderCheckTests.RunAsync(toolchain, Path.Combine(fixture, "public-header-checks"));
-    await UnityProfileCommandTests.RunAsync(root, Directory.CreateDirectory(Path.Combine(fixture, "unity-profile-command")).FullName,
-        options.GetValueOrDefault("--compiler"));
-    Pass("output-invocation-lock-and-platform-header-incremental", timer.Elapsed);
-    timer.Restart();
+    if (from is null)
+    {
+        await OutputInvocationLockTests.RunAsync();
+        MetadataOutputTransactionTests.Run();
+        MetadataLayoutTests.Run();
+        PackageMicrophoneTests.Run();
+        await PackageTextTests.RunAsync(root);
+        await AndroidJavaPackageTests.RunAsync(root);
+        SdkInventoryTests.Run();
+        PublishNoticesTests.Run();
+        await SparksCompileRunnerTests.RunAsync(null);
+        TargetDefinitionsTests.Run();
+        TestProgramsTests.Run();
+        TargetKindRulesTests.Run();
+        await ProjectFilesWriterTests.RunAsync(root, toolchain);
+        IdeErrorLineTests.Run();
+        await IdeScriptsTests.RunAsync(root);
+        await GameProjectTests.RunAsync();
+        MetadataTemporaryCleanupTests.Run();
+        MetadataFrontEndTests.Run();
+        await PlatformPrivateHeaderTests.RunAsync(toolchain, Path.Combine(fixture, "platform-header"));
+        await ShaderParameterRunnerTests.RunAsync(toolchain, Directory.CreateDirectory(Path.Combine(fixture, "shader-parameter-command")).FullName);
+        await PublicHeaderCheckTests.RunAsync(toolchain, Path.Combine(fixture, "public-header-checks"));
+        await UnityProfileCommandTests.RunAsync(root, Directory.CreateDirectory(Path.Combine(fixture, "unity-profile-command")).FullName,
+            options.GetValueOrDefault("--compiler"));
+        Pass("output-invocation-lock-and-platform-header-incremental", timer.Elapsed);
+        timer.Restart();
+    }
+    else
+    {
+        Console.WriteLine("SKIP the suites before the SDK export (--from sdk)");
+        cases.Add(new { name = "suites-before-sdk-export", status = "SKIP", durationMs = 0.0 });
+    }
+
     // Server 변형(Docs/Design/BuildTargets 3.7절 BS7b)은 Server 타깃을 빌드하는 호스트에서만 싣는다.
     bool serverVariant = RuleLoader.SupportsPlatform(TargetType.Server, toolchain.Platform);
     // SDK 동작 시험은 작은 엔진 타깃으로 한다(SdkProbe — Docs/Design/BuildTargets 3.14절). 엔진 런타임을 모두 담은 SDK는 --installed-sdk 시험이 본다.
@@ -524,9 +536,10 @@ try
     // 실행 모듈 SampleGameLaunch의 실행 파일 이름은 ExecutableName(프로젝트 이름)이다.
     Require(Path.GetFileNameWithoutExtension(initial.ModuleOutputs["SampleGameLaunch"]) == "SampleGame",
         "The game executable must keep the project name: " + initial.ModuleOutputs["SampleGameLaunch"]);
-    // 링크한 서드파티의 고지 파일이 실행 파일 옆에 있다(Docs/Design/Font/15-Ft7Design.ko.md 15.8절).
+    // 링크한 서드파티의 고지 파일이 실행 파일 옆에 있다(Docs/Design/Font/15-Ft7Design.ko.md 15.8절). 제목은 폴더·모듈 이름(Zstd)이 아니라
+    // manifest의 이름이다.
     string notices = File.ReadAllText(Path.Combine(Path.GetDirectoryName(initial.ModuleOutputs["SampleGameLaunch"])!, ThirdPartyNotices.FileName));
-    Require(notices.Contains("\nZstd ", StringComparison.Ordinal) && notices.Contains("\nUnicodeData ", StringComparison.Ordinal),
+    Require(notices.Contains("\nZstandard ", StringComparison.Ordinal) && notices.Contains("\nUnicodeData ", StringComparison.Ordinal),
         "The game notices lack a linked library: " + notices[..Math.Min(notices.Length, 400)]);
     Require(initial.Actions.Count(action => action.Kind == "Pch") == 1 && initial.Actions.Single(action => action.Kind == "Pch").Module == "ObjectRuntime" &&
         initial.Actions.Single(action => action.Kind == "Pch").OutputPath.StartsWith(Path.Combine(game, "out"), StringComparison.OrdinalIgnoreCase),
@@ -547,7 +560,7 @@ try
             "The server build compiled an engine module or the Game executable module");
         Require(File.ReadAllText(Path.Combine(serverOutput, "BuildInfo/SampleGameServerLaunch.BuildInfo.cpp")).Contains("return TargetType::Server;", StringComparison.Ordinal),
             "The server BuildInfo does not carry the Server target type");
-        Require(File.ReadAllText(Path.Combine(Path.GetDirectoryName(serverExecutable)!, ThirdPartyNotices.FileName)).Contains("\nZstd ", StringComparison.Ordinal),
+        Require(File.ReadAllText(Path.Combine(Path.GetDirectoryName(serverExecutable)!, ThirdPartyNotices.FileName)).Contains("\nZstandard ", StringComparison.Ordinal),
             "The server notices lack a linked library");
         var serverRun = await ProcessRunner.RunAsync(new(serverExecutable, [], game, toolchain.Environment));
         Require(serverRun.ExitCode == 0, $"The dedicated server failed at runtime with {serverRun.ExitCode}");

@@ -21,8 +21,8 @@ struct AgentChatMode {
     static constexpr StringView Bypass = "bypass"; // 아무것도 묻지 않는다
 };
 
-// 에디터의 모드를 고르는 선택을 options 뒤에 붙인다. takesAuto가 거짓이면 Auto는 넣지 않는다. 실패는
-// 할당 오류다.
+// 에디터의 모드를 고르는 선택을 options 뒤에 붙인다. takesAuto가 거짓이면 Auto는 넣지 않는다.
+// 실패는 할당 오류다.
 Result<void> AddAgentChatModes(StringView current, bool takesAuto,
                                Array<AgentChatOption>& options) noexcept;
 

@@ -21,12 +21,12 @@ namespace rocks::mesh_cook {
 // 오류(진단은 context.failure): CheckPolyteSettings와 높이 그림의 오류, 부품을 빌드하는
 // 오류(BuildReferencedLod), 한 cluster에 섹션이 지나치게 많이 모임 PolyteTooManyMaterials(부품 없는
 // 그림을 남기지 않는다), 할당 실패.
-Result<void> BuildStaticMeshAssembly(CookContext& context, NamePool& names,
-                                     const StaticMeshBuildResult& mesh,
-                                     const VirtualGeometrySettings& settings,
-                                     Span<const MeshDisplacementSource> displacement,
-                                     const MeshAssemblyInput& assembly, MeshPolyteBuild& out,
-                                     StaticMeshBuildResult& expanded) noexcept;
+ROCKS_MESHTOOLS_API Result<void>
+BuildStaticMeshAssembly(CookContext& context, NamePool& names, const StaticMeshBuildResult& mesh,
+                        const VirtualGeometrySettings& settings,
+                        Span<const MeshDisplacementSource> displacement,
+                        const MeshAssemblyInput& assembly, MeshPolyteBuild& out,
+                        StaticMeshBuildResult& expanded) noexcept;
 
 // 펼친 메시만 만든다. BuildStaticMeshAssembly의 expanded와 bit까지 같다. 계층을 인코딩하지 않고
 // voxel 계층도 만들지 않으므로, voxel을 켠 계층에서만 머티리얼이 넘치는 메시는 성공한다. Registry를

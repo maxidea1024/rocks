@@ -29,9 +29,10 @@ struct SkinnedAssembly {
 // 바탕과 붙임을 맞춘다. attachments의 bones는 메시 본 번호이고 weights는 큰 것부터이며 합이
 // BoneWeightTotal이다. 계약: out은 새로 만든 것이다. 오류: 영향 배열이 맞지 않는 바탕이나 영향이
 // 없거나 지나치게 많은 붙임은 InvalidArgument, 할당 실패.
-Result<void> BindSkinnedAssembly(const SkinnedMeshBuildResult& mesh,
-                                 Span<const PolyteAttachment> attachments, Allocator& scratch,
-                                 SkinnedAssembly& out) noexcept;
+ROCKS_MESHTOOLS_API Result<void> BindSkinnedAssembly(const SkinnedMeshBuildResult& mesh,
+                                                     Span<const PolyteAttachment> attachments,
+                                                     Allocator& scratch,
+                                                     SkinnedAssembly& out) noexcept;
 
 // 부품을 붙인 LOD 0이다.
 struct SkinnedAssemblyLods {
@@ -55,21 +56,20 @@ struct SkinnedAssemblyLods {
 // 부품만의 계층(voxel 없음)에서 부품을 얻어 바탕의 사본 뒤에 붙인다. 부품의 섹션은 부품이 쓰는
 // 슬롯마다 하나다. 삼각형이 없는 부품은 섹션도 없다. 같은 입력이면 결과가 bit까지 같다. 계약: out은
 // 새로 만든 것이다. 오류: 범위 밖 부품 번호나 틀린 변환은 InvalidArgument, 할당 실패.
-Result<void> BuildSkinnedAssemblyLods(const SkinnedAssembly& assembly,
-                                      Span<const MeshAssemblyPartShape> parts,
-                                      const VirtualGeometrySettings& settings, uint32 maxTriangles,
-                                      WorkerScheduler* scheduler, Allocator& scratch,
-                                      SkinnedAssemblyLods& out) noexcept;
+ROCKS_MESHTOOLS_API Result<void>
+BuildSkinnedAssemblyLods(const SkinnedAssembly& assembly, Span<const MeshAssemblyPartShape> parts,
+                         const VirtualGeometrySettings& settings, uint32 maxTriangles,
+                         WorkerScheduler* scheduler, Allocator& scratch,
+                         SkinnedAssemblyLods& out) noexcept;
 
 // 바탕과 부품을 합친 계층을 만들어 out에 적는다. 섹션과 본의 번호는 BuildSkinnedAssemblyLods의
 // 결과와 같다. expanded는 그 expanded이고 UV 밀도를 여기서 잰다. 대체 메시는 없다. morph는 보지
 // 않으므로 있는 메시는 부르는 쪽이 거른다. 계약: out은 새로 만든 것이다. 오류:
 // BuildSkinnedMeshPolyte와 BuildSkinnedAssemblyLods의 것.
-Result<void> BuildSkinnedAssemblyPolyte(const SkinnedAssembly& assembly,
-                                        Span<const MeshAssemblyPartShape> parts,
-                                        const StaticMeshBuildResult& expanded,
-                                        const VirtualGeometrySettings& settings,
-                                        WorkerScheduler* scheduler, Allocator& scratch,
-                                        MeshPolyteBuild& out) noexcept;
+ROCKS_MESHTOOLS_API Result<void>
+BuildSkinnedAssemblyPolyte(const SkinnedAssembly& assembly, Span<const MeshAssemblyPartShape> parts,
+                           const StaticMeshBuildResult& expanded,
+                           const VirtualGeometrySettings& settings, WorkerScheduler* scheduler,
+                           Allocator& scratch, MeshPolyteBuild& out) noexcept;
 
 } // namespace rocks::mesh_cook

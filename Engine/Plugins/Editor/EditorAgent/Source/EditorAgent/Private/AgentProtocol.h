@@ -18,8 +18,8 @@ inline constexpr StringView AgentLegacyVersions[] = {"2025-11-25", "2025-06-18",
                                                      "2024-11-05"};
 
 // MCP(Model Context Protocol) 서버의 말하기 쪽이다. 메시지 한 줄을 읽어 답 한 줄을 쓴다. 연결마다
-// 기억하는 것은 미룬 부름뿐이므로 두 세대(요청마다 판을 싣는 쪽, initialize로 시작하는 쪽)를 한 객체가
-// 받는다.
+// 기억하는 것은 미룬 부름뿐이므로 두 세대(요청마다 판을 싣는 쪽, initialize로 시작하는 쪽)를 한
+// 객체가 받는다.
 //
 // 사용 예:
 //   AgentProtocol protocol(allocator, tools);
@@ -34,9 +34,9 @@ public:
     AgentProtocol& operator=(const AgentProtocol&) = delete;
 
     enum class Outcome : uint8 {
-        Answered,  // answer를 보낸다
-        Silent,    // 보낼 것이 없다(알림, 미룬 답, 할당 실패)
-        Refused    // 이 연결을 끊는다
+        Answered, // answer를 보낸다
+        Silent,   // 보낼 것이 없다(알림, 미룬 답, 할당 실패)
+        Refused   // 이 연결을 끊는다
     };
 
     // message에 답한다. answer는 줄바꿈이 없는 한 줄이다. 할당 실패는 로그를 남기고 Silent다.

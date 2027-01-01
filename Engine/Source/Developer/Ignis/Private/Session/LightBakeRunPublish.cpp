@@ -33,7 +33,7 @@ Result<void> LightBakeSession::Run::StartDisabled() noexcept {
         bake_publish::PublishTarget target(detail::IgnisAllocator());
         auto resolved =
             bake_publish::ResolvePublishTarget(request.assets->Packages(), level, target);
-        if (resolved && !target.isLinked) {
+        if (resolved && !target.isLinked && !target.isShared) {
             continue;
         }
 

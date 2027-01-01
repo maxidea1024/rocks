@@ -1526,13 +1526,6 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                      platform::Window& owner) noexcept -> Result<SharedPtr<ui::Element>> {
             MenuParts& parts = menuParts;
             parts.menus.AttachWindow(owner);
-            auto built = parts.majorTabs.BuildMenuBars(app, parts.bar, parts.homeBar);
-            if (!built) {
-                Log::Error(LogEditorFramework, "The main menu could not be built ({Error})",
-                           ErrorCodeName(built.Error()));
-                return built;
-            }
-
             // 레벨 명령(Ctrl+S·Ctrl+Z·Ctrl+Y)은 주 창의 창 단위 명령이다.
             if (auto attached = parts.levels.AttachCommands(app, parts.level); !attached) {
                 Log::Error(LogEditorFramework, "The level commands could not be attached ({Error})",
@@ -1563,6 +1556,14 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                            "The Element Tree command could not be attached ({Error})",
                            ErrorCodeName(attached.Error()));
                 return Result<SharedPtr<ui::Element>>::Failure(attached.Error());
+            }
+
+            // 막대는 마지막에 짓는다. 창 명령은 붙인 차례로 키를 받으므로, 막대가 앞서면 그
+            // 가속키(Alt+글자)가 같은 키의 명령을 가린다(Select 메뉴의 Alt+S와 Simulate).
+            auto built = parts.majorTabs.BuildMenuBars(app, parts.bar, parts.homeBar);
+            if (!built) {
+                Log::Error(LogEditorFramework, "The main menu could not be built ({Error})",
+                           ErrorCodeName(built.Error()));
             }
 
             return built;

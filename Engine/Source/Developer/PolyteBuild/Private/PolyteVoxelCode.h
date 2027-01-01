@@ -9,7 +9,7 @@ namespace rocks::polyte_build {
 
 // voxel cluster 하나가 가질 수 있는 voxel 수다. 속성이 많은 메시(UV 채널 넷 이상)는 상한을 다 쓰면
 // 루트 page보다 커지므로 적다. 64보다 작지 않다.
-uint32 ClusterVoxelLimit(const PolyteVertexFormat& format) noexcept;
+ROCKS_POLYTEBUILD_API uint32 ClusterVoxelLimit(const PolyteVertexFormat& format) noexcept;
 
 // brick 자리의 최솟값, 자료 크기, 상자, 본을 잰다.
 void MeasureBricks(const PolyteClusterSet& set, const PolyteCluster& cluster, bool skinned,
