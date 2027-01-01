@@ -210,9 +210,10 @@ public:
 
     // Detach 끝 지점이다: value(ops 형식의 지금 값)를 출력 상자에 깊게 복사하고 상자를
     // 채운다(enter는 상자에서 경로를 시작하는 생성 함수). 게시된 객체면 고정 아래 복사하고 owner를
-    // 다시 확인한다. copy·swap이 없으면 Unsupported(NotCopyable)다.
+    // 다시 확인한다. copy·swap이 없으면 Unsupported(NotCopyable)다. decode는 상자를 통째로 채우는
+    // 함수다(컨테이너가 아니면 비운다 — DetachedDecode).
     Result<void> DetachValue(const RuntimeValueOps& ops, const void* value,
-                             DetachedPathFunction enter) noexcept;
+                             DetachedPathFunction enter, DetachedDecode decode = {}) noexcept;
 
     // Attach 끝 지점이다: 상자 값의 형식이 ops와 같은지 대조하고(TypeMismatch(StaticTypeMismatch))
     // value 자리를 출력 PreparedAttach에 둔다(값은 바꾸지 않는다).

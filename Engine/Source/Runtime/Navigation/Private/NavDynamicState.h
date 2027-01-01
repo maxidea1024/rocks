@@ -56,6 +56,18 @@ struct NavPendingTile {
     uint64 sequence = 0;
 };
 
+// tile 좌표의 대기 집합 열쇠다.
+inline uint64 PendingTileKey(NavTileCoord coord) noexcept {
+    return (static_cast<uint64>(static_cast<uint32>(coord.x)) << 32) |
+           static_cast<uint64>(static_cast<uint32>(coord.y));
+}
+
+// tile 좌표 열쇠를 좌표로 되돌린다.
+inline NavTileCoord PendingTileCoord(uint64 key) noexcept {
+    return NavTileCoord{static_cast<int32>(static_cast<uint32>(key >> 32)),
+                        static_cast<int32>(static_cast<uint32>(key))};
+}
+
 // agent 하나의 대기 tile이다(좌표 하나에 한 항목 — queued가 좌표 열쇠). building은 짓는 중 job의
 // 좌표 열쇠다(4.10절 NV4b — 그 좌표는 끝날 때까지 다시 내지 않는다). context는 문맥 사본
 // 캐시다(전체 빌드·경계 바꾸기 때 버린다).
@@ -71,6 +83,38 @@ struct NavPendingTiles {
         queue.Clear();
         queued.Clear();
         needsSort = false;
+    }
+
+    // 좌표를 대기에 넣는다(이미 있으면 그대로 — 새로 넣으면 다음 정렬 대상). 할당 실패면 거짓.
+    bool Enqueue(NavTileCoord coord) noexcept {
+        const uint64 key = PendingTileKey(coord);
+        if (queued.Contains(key)) {
+            return true;
+        }
+
+        if (!queued.Add(key)) {
+            return false;
+        }
+
+        if (!queue.TryPushBack(NavPendingTile{coord, nextSequence++})) {
+            (void)queued.Erase(key);
+            return false;
+        }
+
+        needsSort = true;
+        return true;
+    }
+
+    // queued에서 빠진 좌표를 queue에서 지운다(차례는 지킨다).
+    void DropUnqueued() noexcept {
+        usize kept = 0;
+        for (usize i = 0; i < queue.Size(); ++i) {
+            if (queued.Contains(PendingTileKey(queue[i].coord))) {
+                queue[kept++] = queue[i];
+            }
+        }
+
+        (void)queue.TryResize(kept);
     }
 
     Array<NavPendingTile> queue;
@@ -89,18 +133,6 @@ struct NavPendingTiles {
     bool needsSort = false;
     NavTileBuildContext context;
 };
-
-// tile 좌표의 대기 집합 열쇠다.
-inline uint64 PendingTileKey(NavTileCoord coord) noexcept {
-    return (static_cast<uint64>(static_cast<uint32>(coord.x)) << 32) |
-           static_cast<uint64>(static_cast<uint32>(coord.y));
-}
-
-// tile 좌표 열쇠를 좌표로 되돌린다.
-inline NavTileCoord PendingTileCoord(uint64 key) noexcept {
-    return NavTileCoord{static_cast<int32>(static_cast<uint32>(key >> 32)),
-                        static_cast<int32>(static_cast<uint32>(key))};
-}
 
 // invoker 하나의 마지막 갱신 값이다(4.10절 NV4c — 위치·입력 값).
 struct NavInvokerSample {

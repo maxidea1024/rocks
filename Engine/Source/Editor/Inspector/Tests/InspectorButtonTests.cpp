@@ -1,3 +1,4 @@
+#include "InspectorNoticeWindow.h"
 #include "InspectorTestFixture.h"
 
 #include "../Private/InspectorActorLayout.h"
@@ -10,7 +11,6 @@
 #include <EditorBackend/Commands/ButtonPressResult.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/RegistryEditing.h>
-#include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/AssetDetailsLayout.h>
 #include <Inspector/InspectorClassLayout.h>
 #include <Inspector/InspectorValueEditors.h>
@@ -24,8 +24,6 @@
 #include <UiFramework/Controls/NumericEntryBox.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Layout/WrapStack.h>
-#include <UiFramework/Notifications/NotificationItem.h>
-#include <UiFramework/Notifications/NotificationList.h>
 #include <WorldTestFixtures/InspectorButtonFixture.generated.h>
 
 // 세부 패널 버튼 줄 시험이다(Docs/Design/ScriptRuntime/55-EI13.ko.md "EI13b3 상세" — 창 없이): 줄의
@@ -51,6 +49,7 @@ using editor::InspectorView;
 using inspector_test_fixture::Describe;
 using inspector_test_fixture::Fixture;
 using inspector_test_fixture::InspectorTestShaper;
+using inspector_test_fixture::NoticeWindow;
 using reflection_fixture::EditorButtonTarget;
 using world_fixture::InspectorButtonActor;
 using world_fixture::InspectorButtonChildComponent;
@@ -242,48 +241,6 @@ struct ViewBench {
     ButtonBench bench;
     ui::Application app;
     SharedPtr<InspectorView> view;
-    bool ready = false;
-};
-
-// 알림 목록을 단 창이다.
-struct NoticeWindow {
-    NoticeWindow(Allocator& allocator, const SharedPtr<ui::TextShaper>& shaper) noexcept
-        : app(allocator) {
-        auto overlay = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
-        auto made =
-            SharedPtr<ui::NotificationList>::TryMake(allocator, allocator, shaper, ui::Platform{});
-        if (!overlay || !made || !overlay.Value()->TryAddChild(made.Value())) {
-            return;
-        }
-
-        list = made.Value();
-        app.SetRoot(overlay.Value());
-        app.SetNotificationList(list);
-        app.BeginFrame();
-        notifications.Attach(list, {});
-        ready = true;
-    }
-
-    ~NoticeWindow() {
-        notifications.Detach();
-        app.Shutdown();
-    }
-
-    // 마지막 알림의 두 줄이 이 글이고 실패 표시인지다. 알림 수도 함께 본다.
-    bool LastIs(usize count, StringView text, StringView subText) const noexcept {
-        if (list->Count() != count || count == 0) {
-            return false;
-        }
-
-        const ui::NotificationItem* item = list->Item(count - 1);
-        return item->TextElement()->GetText() == text &&
-               item->SubTextLabel()->GetText() == subText &&
-               item->GetCompletionState() == ui::NotificationCompletionState::Fail;
-    }
-
-    ui::Application app;
-    editor::EditorNotifications notifications;
-    SharedPtr<ui::NotificationList> list;
     bool ready = false;
 };
 

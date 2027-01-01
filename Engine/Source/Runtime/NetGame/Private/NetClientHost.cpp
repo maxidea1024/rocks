@@ -212,7 +212,7 @@ void NetClientHost::StartAttempt() noexcept {
         return;
     }
 
-    // 세션이 키를 가져가므로 시도할 때마다 만든다.
+    // 시도할 때마다 만든다. 다음 주소로 넘어가는 일은 드물다.
     auto job = NetClientJob::TryDerive(password_.View(), serverKey_.id);
     if (!job) {
         Fail(job.Error(), "The password could not be prepared");
@@ -230,15 +230,17 @@ void NetClientHost::UpdateDerivingSecret() noexcept {
 
     auto secret = job_->TakeSecret();
     job_.Reset();
-    if (!secret) {
-        Fail(secret.Error(), "The password could not be prepared");
+    auto shared = secret ? SharedPtr<NetSharedSecret>::TryMake(NetAllocator(), Move(secret.Value()))
+                         : Result<SharedPtr<NetSharedSecret>>::Failure(secret.Error());
+    if (!shared) {
+        Fail(shared.Error(), "The password could not be prepared");
         return;
     }
 
-    StartSession(Move(secret.Value()));
+    StartSession(Move(shared.Value()));
 }
 
-void NetClientHost::StartSession(NetSharedSecret secret) noexcept {
+void NetClientHost::StartSession(SharedPtr<const NetSharedSecret> secret) noexcept {
     phase_ = Phase::InSession;
     auto started = TryStartSession(Move(secret));
     if (started) {
@@ -259,7 +261,7 @@ void NetClientHost::StartSession(NetSharedSecret secret) noexcept {
     Fail(started.Error(), "The connection could not be started");
 }
 
-Result<void> NetClientHost::TryStartSession(NetSharedSecret secret) noexcept {
+Result<void> NetClientHost::TryStartSession(SharedPtr<const NetSharedSecret> secret) noexcept {
     NetSessionClientDesc desc;
     if (shared_.settings != nullptr) {
         ApplyNetTransportSettings(desc.endpoint);

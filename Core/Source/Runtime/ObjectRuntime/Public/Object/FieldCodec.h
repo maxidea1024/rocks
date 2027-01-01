@@ -41,6 +41,19 @@ public:
         note->found = true;
     }
 
+    // 바이트 배열(Array<uint8>)을 읽기 전에 그 필드 위치에서 byte 수로 부른다(바이트 배열은 원소
+    // 누계 AddElements에 세지 않는다). 실패를 돌려주면 읽기가 그 오류로 멈춘다. 기본은 성공이다.
+    virtual Result<void> CheckByteArray(usize) noexcept {
+        return Result<void>::Success();
+    }
+
+    // 적용(2단계)이 다 채운 struct 값마다 검증 hook(Validate)을 부르는지다. 거짓이면 부른 쪽이 값
+    // 전체를 다 채운 뒤 직접 검증한다(분리된 값에 쓰는 DecodeDetached —
+    // DetachedValue::ValidateTree가 거부를 byte 손상과 가른다). 기본은 참이다.
+    bool ValidatesStructs() const noexcept {
+        return validatesStructs_;
+    }
+
     // 이 유효 플래그의 필드·멤버가 이 데이터에 없어야 하는지다(policy.excludedFlags — 쿠킹 로드의
     // EditorOnly). 있으면 직렬화기·struct codec이 InvalidArgument로 거부한다.
     bool IsExcluded(uint32 effectiveFlags) const noexcept {
@@ -400,6 +413,11 @@ protected:
     // 직렬화기가 연 reader를 Record 스택에 넣는다(B5 RecordList 항목 reader도 같은 경로).
     Result<RecordScope> PushRecord(RecordReader&& reader) noexcept;
 
+    // ValidatesStructs를 정한다(해석 전에 부른다).
+    void SetValidatesStructs(bool validates) noexcept {
+        validatesStructs_ = validates;
+    }
+
     // 관찰할 struct ID다(ID 순으로 정렬된 span — 로드 동안 유효해야 한다).
     void SetObservedStructs(Span<const TypeId> sorted) noexcept {
         observed_ = sorted;
@@ -440,6 +458,7 @@ private:
     // placement new가 돌려준 포인터다(저장소 주소를 다시 해석하지 않는다).
     RecordReader* slots_[MaxRecordDepth] = {};
     uint32 depth_ = 0;
+    bool validatesStructs_ = true;
 };
 
 // FieldDecodeContext의 Record 스택 한 칸을 쥔다(RAII). 이동할 수 있고(이동된 원본은 아무것도 하지

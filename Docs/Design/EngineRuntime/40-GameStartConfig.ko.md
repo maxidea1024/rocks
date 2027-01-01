@@ -196,7 +196,7 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
 | `BehaviorTreeDebugSubsystem`("BehaviorTreeDebug") | Ai | Game·Tryout·Preview | 없음 | — | 넣음. Release에는 생기지 않는다(AiRuntime 17.2절) |
 | `EnvQueryManager` | Ai | Game·Editor·Tryout·Preview | 없음 | 설정이 없으면 기본값 | 넣음(개정 3 — 그 전에는 빠져서 엔진으로 시작한 게임의 EQS 질의가 모두 시작하지 못했다) |
 | `LevelLoader` | LevelAssets | 기본 판정 | 없음 | `EngineAssetsSubsystem`이 없으면 에셋 연결 없이 돈다 | 넣음 |
-| `PrefabSubsystem`("Prefab") | Prefab | Game | 없음 | `EngineAssetsSubsystem`이 없으면 에셋 연결 없이 돈다 | 넣음 |
+| `PrefabSubsystem`("Prefab") | Prefab | Game·Tryout·Editor | 없음 | `EngineAssetsSubsystem`이 없으면 에셋 연결 없이 돈다 | 넣음 |
 | `StateTreeDebugSubsystem`("StateTreeDebug") | GameplayStateTree | Game·Tryout·Preview(Release 구성에서는 만들지 않음) | 없음 | — | 넣음(StateTree 14.7절) |
 | `ScriptWorldSubsystem`("Script") | ScriptWorld | Game·Tryout | 없음 | 바깥 조회 창이 `ScriptSession`을 주지 않으면 만들지 않는다(`shouldCreate` — GameOnly이고 바깥 `ScriptSession`이 있을 때만) | **넣음**(개정 2 — ScriptRuntime 32.93절 f-D1). 이전에는 뺐고 호스트가 `worldSubsystems`로 직접 넣었다. 지금은 `ScriptGameSubsystem`을 Engine Subsystem으로 둔 호스트(게임·Tryout)의 World에만 생긴다 |
 
@@ -249,7 +249,7 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
   - 모듈이 올리지 않은 Subsystem은 목록에 없다.
   - 호스트 연결이 꼭 있어야 하는 `ScriptWorldSubsystem`은 catalog에 있지만, 바깥 `ScriptSession`이 없는 World에는 만들지 않는다(40.3절 표, 개정 2).
   - World·GameInstance·LocalPlayer Subsystem 집합이 묶음 초기화 때 정해지는 것은 UE와 같다(40.1절). 수집 시점이 `OnEngineStart`라서, 그 뒤 모듈이 바뀌어도 이미 시작한 Engine에는 반영되지 않는다.
-- **Tryout World에는 아직 PrefabSubsystem이 없다.** `PrefabSubsystem`의 `shouldCreate`가 Game World만 받기 때문이다(Tryout은 PF5g 대기). 그때까지 Tryout과 게임의 World Subsystem 집합은 이만큼 다르다.
+- **Tryout World에도 PrefabSubsystem이 있다.** 편집 중인 레벨의 배치는 Tryout 세션이 준 원형 공급으로 펼친다(Prefab [38장](../Prefab/38-Pf10Stages.ko.md) 16.45.16절).
 - **Sandbox는 손으로 만든 설명을 쓴다.** 도구라 설정의 맵 대신 자기 Director와 장면을 쓴다(21.5절). World Subsystem은 다른 게임처럼 모듈 catalog에서 모은다(`moduleSubsystems = true`, 개정 3). `--level=<경로>`는 `LevelPackageMap`으로 레벨을 연다.
 
 ### 40.5 단계

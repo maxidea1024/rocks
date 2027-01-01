@@ -284,6 +284,41 @@ TEST(FileSystem_FileAndDirectoryExists) {
     REQUIRE(system.DeleteDirectory(root.path, root.length));
 }
 
+// 붙이는 파일은 없으면 만들고, 다른 핸들이 그사이 쓴 것과 자리를 옮긴 것에도 언제나 끝에 쓴다.
+TEST(FileSystem_AppendAlwaysWritesAtTheEnd) {
+    Scratch scratch;
+    REQUIRE(scratch.Make("append"));
+    REQUIRE(PhysicalFileSystem().MakeDirectory(scratch.path, scratch.length));
+    char path[260];
+    (void)scratch.Child("붙임.txt", path, sizeof(path));
+    File first;
+    File second;
+    REQUIRE(first.Open(path, FileOpenMode::Append));
+    REQUIRE(second.Open(path, FileOpenMode::Append));
+    CHECK(first.WriteAll("one ", 4).status);
+    CHECK(second.WriteAll("two ", 4).status);
+    uint64 position = 9;
+    CHECK(first.Seek(0, FileSeekOrigin::Begin, position));
+    CHECK(first.WriteAll("three ", 6).status);
+    CHECK((first.Flush() && first.Close()));
+
+    // 다시 열어도 앞의 것을 자르지 않는다.
+    REQUIRE(first.Open(path, FileOpenMode::Append));
+    CHECK(first.WriteAll("four", 4).status);
+    char byte = 0;
+    CHECK(!first.Read(&byte, 1).status);
+    CHECK((first.Close() && second.Close()));
+
+    char text[64] = {};
+    usize bytes = 0;
+    REQUIRE(ReadFile(path, text, sizeof(text) - 1, bytes));
+    CHECK((bytes == 18 && strcmp(text, "one two three four") == 0));
+
+    // 폴더가 없으면 만들지 않는다.
+    (void)scratch.Child("missing/file.txt", path, sizeof(path));
+    CHECK(!first.Open(path, FileOpenMode::Append));
+}
+
 TEST(FileSystem_CopyAndMoveReplaceRules) {
     FileSystem& system = PhysicalFileSystem();
     Scratch root;

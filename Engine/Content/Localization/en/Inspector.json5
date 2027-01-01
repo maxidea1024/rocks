@@ -122,6 +122,9 @@
     "Inspector.ComponentTree.Drop.NotScene": {
       "source": "The selected component is not a scene component and cannot be attached to other components."
     },
+    "Inspector.ComponentTree.Drop.PlacedPrefab": {
+      "source": "This actor belongs to a prefab instance. It cannot be edited in the level yet."
+    },
     "Inspector.ComponentTree.Drop.Self": {
       "source": "Cannot attach {Name} to itself."
     },
@@ -248,6 +251,9 @@
     "Inspector.Panel.WorldSettingsToolTip": {
       "source": "Open the World Settings tab, in which global properties of the level can be viewed and edited."
     },
+    "Inspector.PlacedPrefab.Note": {
+      "source": "This actor belongs to a prefab instance. It cannot be edited in the level yet."
+    },
     "Inspector.Platform.AddEntryToolTip": {
       "source": "Add Override specifically for {Platform}"
     },
@@ -280,6 +286,15 @@
     },
     "Inspector.Reference.UseSelectedAsset": {
       "source": "Use Selected Asset from the Asset Browser"
+    },
+    "Inspector.Reset.Failed": {
+      "source": "Could not reset {Name} to its default"
+    },
+    "Inspector.Reset.Partly": {
+      "source": "Reset {Name} on {Done} of {Total} objects"
+    },
+    "Inspector.Reset.Unsupported": {
+      "source": "This property does not support resetting its value."
     },
     "Inspector.Rows.MoreElements": {
       "source": "{Count, plural, one {# more element} other {# more elements}}",

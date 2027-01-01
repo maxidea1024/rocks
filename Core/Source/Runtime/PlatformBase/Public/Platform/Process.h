@@ -61,6 +61,15 @@ struct ProcessStartInfo {
     // NotOpen이다). 도구의 진단 출력을 순서대로 한 버퍼에 모을 때 쓴다.
     bool mergeErrorIntoOutput = false;
     ProcessPriority priority = ProcessPriority::Normal;
+    // 자식과 자손이 쓸 논리 프로세서다. bit n이 n번이고 0이면 부모의 것을 물려준다. 자식은 첫
+    // 명령을 돌기 전부터 이 안에서만 돌고, 자식의 LogicalProcessorCount도 이 수다. 이 기계에 없는
+    // 프로세서가 있으면 InvalidArgument다. 지금은 프로세서 그룹이 하나인(논리 프로세서 64개까지)
+    // Windows에서만 되고 그 밖은 Unsupported다. LaunchDetachedProcess는 0만 받는다.
+    //
+    // 사용 예(서버와 부하 도구가 서로의 시간을 뺏지 않게 나눈다):
+    //   server.processors = 0x0FFF;    // 0–11
+    //   bots.processors = 0xF'F000;    // 12–19
+    uint64 processors = 0;
 };
 
 // 관측한 종료의 종류다.

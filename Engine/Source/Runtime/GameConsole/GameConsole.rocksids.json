@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::GameConsoleSettings::heightRatio",
+      "id": "5a9bf67a96da4f4397699921cc1d35fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameConsoleSettings::keys",
+      "id": "ae4c668d27c24593a200ec3efe19a9f2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::GameConsoleSettings",
+      "id": "62fd497d5cb34f4296d23abae9332361",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

@@ -546,7 +546,8 @@ Result<void> ReadLevelComponentCookRows(LevelComponentCookState& state,
 }
 
 Result<void> LocateLevelComponentRows(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                      ObjectHandle level, void* user) noexcept {
+                                      ObjectHandle level, const WorldBodyStage& stage,
+                                      void* user) noexcept {
     LevelComponentCookState& state = *static_cast<LevelComponentCookState*>(user);
     CookContext& context = *state.context;
     state.nodes.Clear();
@@ -567,10 +568,30 @@ Result<void> LocateLevelComponentRows(ObjectRegistry& registry, const ObjectAcce
                                 LevelComponentDataNoRow);
     }
 
+    LevelVanishedRows vanished(*context.allocator);
+    if (auto collected = vanished.Collect(stage, registry, access); !collected) {
+        return FailComponentRow(context, AssetDiagnosticCode::None, collected.Error(),
+                                LevelComponentDataNoRow);
+    }
+
+    uint32 dropped = 0;
     for (usize position = 0; position < state.rows.Size();) {
         const usize index = state.owners[position].rowIndex;
         const LevelComponentPending& pending = state.pending[index];
         const ObjectHandle node = FindLevelEntityNode(registry, access, table.View(), pending.key);
+        bool resolved = !node.IsNull();
+        if (resolved) {
+            auto type = registry.AcquireType(access, node);
+            resolved = !type || type.Value().Id() == pending.type;
+        }
+
+        if (!resolved && vanished.Take(pending.key.entity, pending.type)) {
+            (void)state.rows.TryRemoveAt(position);
+            (void)state.owners.TryRemoveAt(position);
+            ++dropped;
+            continue;
+        }
+
         // 고아 행이다(entity가 레벨에 없음·경로가 풀리지 않음 — 에디터 열기는 읽기 전용으로
         // 막는다).
         if (node.IsNull()) {
@@ -592,6 +613,13 @@ Result<void> LocateLevelComponentRows(ObjectRegistry& registry, const ObjectAcce
 
         (void)state.nodes.TryPushBack(node);
         ++position;
+    }
+
+    if (dropped != 0) {
+        Log::Warning(LogLevelComponentCook,
+                     "Level {Level} is cooked without {Count} component data row(s) of components "
+                     "that their classes no longer declare; save the level to remove them",
+                     CookedLevelId(context).value, dropped);
     }
 
     return Result<void>::Success();

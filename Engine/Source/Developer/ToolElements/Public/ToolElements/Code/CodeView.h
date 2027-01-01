@@ -189,6 +189,7 @@ public:
     void OnFocusReceived(uint32 user) noexcept override;
     void OnFocusLost(uint32 user) noexcept override;
     void OnFocusHolderEnabledChanged(uint32 user, bool enabled) noexcept override;
+    void OnTextInputOwnerChanged(uint32 user, bool allowed) noexcept override;
     KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;
     PointerReply OnPointerEvent(const PointerEvent& event) noexcept override;
     void OnMouseLeave(uint32 user) noexcept override;

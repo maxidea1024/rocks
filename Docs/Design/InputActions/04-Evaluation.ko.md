@@ -113,6 +113,7 @@ UE `EnhancedPlayerInput.cpp:488-717` 순서와 같다.
 
 `Flush()`(UE `FlushPressedKeys` :1021-1066):
 - 마지막 평가에서 키가 눌려 있던 디지털 바인딩(키보드·마우스 버튼·패드 버튼·터치 — 축은 아니다, UE `IsDigital = !IsAnalog`)을 놓을 때까지 무시하고 그 바인딩의 트리거·모디파이어 상태를 처음으로 둔다. Rocks `InputState`는 평가기 밖이므로 키 상태 자체는 지우지 않는다. UE는 키 상태를 0으로 둬서 놓을 때 Released·Tap이 늦게 나지 않는데, Rocks는 상태 초기화로 같은 결과를 낸다.
+- 액션에 단 트리거와 모디파이어의 상태도 처음으로 둔다. 남기면 놓을 때 액션의 Released가 발동한다. 다만 그 액션의 무시하지 않는 바인딩이 눌려 있거나 주입 중이면 값이 이어지므로 그대로 둔다. UE는 이 상태를 남겨 다음 누름의 Pressed를 한 번 놓친다. 분명한 결함이라 따르지 않는다.
 - 진행 중이던 액션은 다음 평가에 Completed·Canceled를 낸다. UE 기본 `bSendTriggeredEventsWhenInputIsFlushed`가 참이다.
 
 ### 4.4 chord 전달 억제

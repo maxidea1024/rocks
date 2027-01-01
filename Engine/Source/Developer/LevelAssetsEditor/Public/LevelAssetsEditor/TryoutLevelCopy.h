@@ -42,7 +42,8 @@ class AssetTypeHookTable;
 struct TryoutLevelBody {
     explicit TryoutLevelBody(Allocator& allocator) noexcept
         : bytes(allocator), types(allocator), subobjects(allocator), classTypes(allocator),
-          nativeData(allocator), nativeNodes(allocator), streaming(allocator) {
+          placedSources(allocator), nativeData(allocator), nativeNodes(allocator),
+          streaming(allocator) {
     }
 
     // 레벨 패키지 id다(패키지 없는 Level이면 null — 로그와 Tryout Level의 GetLevelAsset).
@@ -65,6 +66,10 @@ struct TryoutLevelBody {
     // 없으므로 Tryout이 이 가운데 Sparks 클래스의 에셋을 상주시킨다(Docs/Design/
     // SparksRelease.ko.md 4.1.1절).
     Array<TypeId> classTypes;
+    // 배치가 펼치는 에셋(prefab)이다(id 순·중복 없음). 그 에셋이 만드는 클래스는 classTypes에 없다.
+    // Tryout이 에셋을 쿠킹 모양으로 해석해 그 Sparks 클래스의 에셋도 상주시킨다
+    // (Docs/Design/Prefab/38-Pf10Stages.ko.md 16.45.16절).
+    Array<AssetId> placedSources;
     // 본문 Level의 Actor 수다(EditorOnly 포함).
     uint32 actorCount = 0;
     // 편집 World의 주 Level이었는지다(World::MainLevel — Tryout에서도 주 Level로 편입한다,
@@ -100,8 +105,8 @@ struct TryoutLevelAdoption {
 // nativeData에 싣는다(40.8절 4).
 //
 // 본문은 native 노드 후보가 있을 때만 임시 Registry에 다시 쓴다(그 노드가 Tryout에 실리는지
-// 확인한다). hooks(편집기 hook 표)는 배치 기록의 타입을 classTypes에 담는 데 쓴다(없으면 배치의
-// 것은 담지 않는다).
+// 확인한다). hooks(편집기 hook 표)는 배치 기록의 타입을 classTypes에, 배치가 펼치는 에셋을
+// placedSources에 담는 데 쓴다(없으면 배치의 것은 담지 않는다).
 //
 // 오류: 편집 World가 아님 InvalidArgument(Error 로그), 미룬 일이 남음 Busy(Warning 로그 —
 // SyncLevelsForTryout이 정리한다), 레벨 저장 검증 위반 InvalidArgument(위반마다 Error 로그),

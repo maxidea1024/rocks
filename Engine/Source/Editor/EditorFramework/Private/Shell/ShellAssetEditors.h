@@ -36,15 +36,16 @@ namespace rocks::ui {
 class BindingManager;
 class CommandList;
 class CommandSet;
+class ConsoleSession;
 class DockWindowController;
 class DrawerBar;
-class SideDrawerArea;
 class Element;
 class Frame;
 class HorizontalStack;
 class MenuBuilder;
 class MessageDialog;
 class Overlay;
+class SideDrawerArea;
 class TextShaper;
 class UiWindow;
 class UiWindowSet;
@@ -69,7 +70,6 @@ class ShellAssetEvents;
 class ShellAppliedEdits;
 class ShellHostProfile;
 class ShellMissingReferences;
-class ShellConsole;
 class ShellExtensions;
 class ShellProgress;
 
@@ -195,7 +195,7 @@ public:
         PanelRegistry* panels = nullptr;
         const ui::CommandSet* mainFrame = nullptr;
         // 상태 표시줄 콘솔이다(null이면 창에 콘솔 입력이 없다 — RocksStrata 44.4.3 2).
-        ShellConsole* console = nullptr;
+        ui::ConsoleSession* console = nullptr;
         // 편집기 탭을 창 밖에 띄우는 독 창 제어다(null이면 탭이 창 안에만 있다 —
         // MeshEditor 12.3절).
         ui::DockWindowController* docks = nullptr;
