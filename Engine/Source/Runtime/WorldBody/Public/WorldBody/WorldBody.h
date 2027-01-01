@@ -444,6 +444,16 @@ public:
         return skippedTypes_.View();
     }
 
+    // 해석이 쓰는 allocator다.
+    Allocator& GetAllocator() const noexcept {
+        return allocator_;
+    }
+
+    // 해석하는 본문 byte다(BeginWorldBody가 받은 것 — 호출자 소유).
+    Span<const uint8> Bytes() const noexcept {
+        return bytes_;
+    }
+
     // 본문 노드 수다(Validate 전 0).
     usize NodeCount() const noexcept {
         return graph_.NodeCount();

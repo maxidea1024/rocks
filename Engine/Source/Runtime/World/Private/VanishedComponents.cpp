@@ -27,12 +27,12 @@ public:
                                 Span<const ObjectHandle> nodes,
                                 Span<const ObjectHandle> imports) noexcept
         : allocator_(allocator), transaction_(transaction), nodes_(nodes), imports_(imports),
-          table_(allocator), gone_(allocator), parents_(allocator), newRoots_(allocator) {
+          table_(allocator), gone_(allocator), parents_(allocator), moves_(allocator) {
     }
 
     Result<void> Run(Span<const uint8> graph) noexcept {
         ObjectGraphLimits limits;
-        limits.maxObjects = Max(nodes_.Size(), usize{1});
+        limits.maxObjects = math::Max(nodes_.Size(), usize{1});
         limits.maxExternalReferences = imports_.Size();
         if (auto read = ReadGraphNodeTable(allocator_, graph, limits, table_); !read) {
             return read;
@@ -55,11 +55,22 @@ public:
             return read;
         }
 
-        if (auto moved = MoveRoots(); !moved) {
-            return moved;
+        // 쓰기 전에 모두 계산한다. 먼저 옮긴 Component가 다른 것의 저장 때 사슬에 있을 수 있다.
+        if (auto planned = PlanRoots(); !planned) {
+            return planned;
         }
 
-        return MoveChildren();
+        if (auto planned = PlanChildren(); !planned) {
+            return planned;
+        }
+
+        for (const Relocation& move : moves_) {
+            if (auto applied = Apply(move); !applied) {
+                return applied;
+            }
+        }
+
+        return Result<void>::Success();
     }
 
 private:
@@ -75,6 +86,25 @@ private:
         bool absoluteLocation = false;
         bool absoluteRotation = false;
         bool absoluteScale = false;
+    };
+
+    // Component 하나의 새 배치다. 앞의 후보부터 붙일 수 있는 부모를 고르고, 없으면 떼어 world에
+    // 둔다.
+    struct Relocation {
+        explicit Relocation(Allocator& allocator) noexcept : stored(allocator) {
+        }
+
+        ObjectHandle subject;
+        Placement stored;
+        // 규칙 2의 부모다(상대 값을 지키고 socket은 비운다). 없으면 null이다.
+        ObjectHandle declared;
+        // 사라지지 않은 부모다(root가 옛 root에게서 이어받은 것 — 상대 값과 socket을 지킨다).
+        ObjectHandle kept;
+        // root에 붙일 Actor다(규칙 3). local은 그 root 기준이다. 없으면 null이다.
+        ObjectHandle actor;
+        bool keepSocket = false;
+        Transform local;
+        Transform world;
     };
 
     // 사라진 노드와 그 Outer 자손을 표시한다. 하나라도 있으면 참이다. 모르는 타입이나 삭제 표지로
@@ -143,8 +173,9 @@ private:
         return Result<void>::Success();
     }
 
-    // 규칙 1이다: root를 잃은 Actor마다 새 클래스의 root가 그 배치를 이어받는다.
-    Result<void> MoveRoots() noexcept {
+    // 규칙 1이다: root를 잃은 Actor마다 새 클래스의 root가 그 배치를 이어받는다. root 필드는 여기서
+    // 채운다(저장된 값을 읽는 쪽은 Record를 보므로 뒤의 계산을 바꾸지 않는다).
+    Result<void> PlanRoots() noexcept {
         for (usize node = 0; node < table_.Size(); ++node) {
             auto actor = IsNative(nodes_[node], NativeTypeKey<Actor>());
             if (!actor) {
@@ -169,14 +200,8 @@ private:
                 return Result<void>::Failure(type.Error());
             }
 
-            const auto& declared = type.Value().Schema().subobjects;
-            usize index = 0;
-            while (index < declared.Size() &&
-                   (declared[index].flags & static_cast<uint32>(SubobjectFlags::Root)) == 0) {
-                ++index;
-            }
-
-            if (index == declared.Size()) {
+            const usize index = RootDeclaration(type.Value());
+            if (index == NoDeclaration) {
                 continue;
             }
 
@@ -196,17 +221,8 @@ private:
                 return set;
             }
 
-            if (auto noted = newRoots_.TryPushBack(root.Value()); !noted) {
-                return noted;
-            }
-
-            Placement placement(allocator_);
-            if (auto read = ReadPlacement(oldRoot.Value() - 1, placement); !read) {
-                return read;
-            }
-
-            if (auto placed = Place(root.Value(), placement); !placed) {
-                return placed;
+            if (auto planned = Plan(root.Value(), oldRoot.Value() - 1, ObjectHandle{}); !planned) {
+                return planned;
             }
         }
 
@@ -214,16 +230,20 @@ private:
     }
 
     // 규칙 2와 3이다: 부착 부모를 잃은 살아 있는 Component를 다시 붙인다.
-    Result<void> MoveChildren() noexcept {
+    Result<void> PlanChildren() noexcept {
         for (usize node = 0; node < table_.Size(); ++node) {
             const uint32 parent = parents_[node];
-            if (gone_[node] || !IsGone(parent) || newRoots_.Contains(nodes_[node])) {
+            if (gone_[node] || !IsGone(parent)) {
                 continue;
             }
 
-            Placement placement(allocator_);
-            if (auto read = ReadPlacement(node, placement); !read) {
-                return read;
+            auto inherits = InheritsRoot(node);
+            if (!inherits) {
+                return Result<void>::Failure(inherits.Error());
+            }
+
+            if (inherits.Value()) {
+                continue;
             }
 
             auto declared = DeclaredParent(node, parent);
@@ -231,46 +251,37 @@ private:
                 return Result<void>::Failure(declared.Error());
             }
 
-            if (!declared.Value().IsNull()) {
-                auto allowed = CanAttach(nodes_[node], declared.Value());
-                if (!allowed) {
-                    return Result<void>::Failure(allowed.Error());
-                }
-
-                if (allowed.Value()) {
-                    if (auto written = Write(nodes_[node], declared.Value(), StringView(),
-                                             placement, placement.relative);
-                        !written) {
-                        return written;
-                    }
-
-                    continue;
-                }
-            }
-
-            if (auto placed = Place(nodes_[node], placement); !placed) {
-                return placed;
+            if (auto planned = Plan(nodes_[node], node, declared.Value()); !planned) {
+                return planned;
             }
         }
 
         return Result<void>::Success();
     }
 
-    // subject를 저장된 배치 stored대로 둔다. 부착 부모가 사라졌으면 그것을 가졌던 Actor의 root에
-    // 월드 위치를 지키며 붙이고, 그럴 수 없으면 뗀다(규칙 3과 4).
-    Result<void> Place(ObjectHandle subject, const Placement& stored) noexcept {
-        if (stored.parent == 0) {
-            return Write(subject, ObjectHandle{}, StringView(), stored, stored.relative);
+    // subject를 노드 source의 저장된 배치에 두는 옮기기를 더한다.
+    Result<void> Plan(ObjectHandle subject, usize source, ObjectHandle declared) noexcept {
+        auto added = moves_.TryEmplaceBack(allocator_);
+        if (!added) {
+            return Result<void>::Failure(added.Error());
         }
 
-        ObjectHandle target;
-        StringView socket;
-        Transform relative = stored.relative;
-        if (!IsGone(stored.parent)) {
-            target = HandleOf(stored.parent);
-            socket = stored.socket.View();
-        } else {
-            uint32 actor = stored.parent;
+        Relocation& move = *added.Value();
+        move.subject = subject;
+        move.declared = declared;
+        if (auto read = ReadPlacement(source, move.stored); !read) {
+            return read;
+        }
+
+        const uint32 parent = move.stored.parent;
+        if (parent != 0 && !IsGone(parent)) {
+            move.kept = HandleOf(parent);
+        }
+
+        uint32 oldRoot = 0;
+        if (IsGone(parent)) {
+            // 사라진 부모를 가졌던 Actor다.
+            uint32 actor = table_[parent - 1].outer;
             while (actor != 0) {
                 auto found = IsNative(nodes_[actor - 1], NativeTypeKey<Actor>());
                 if (!found) {
@@ -284,59 +295,79 @@ private:
                 actor = table_[actor - 1].outer;
             }
 
-            uint32 oldRoot = 0;
             if (actor != 0) {
-                auto read = StoredRoot(actor - 1);
-                if (!read) {
-                    return Result<void>::Failure(read.Error());
+                auto root = StoredRoot(actor - 1);
+                if (!root) {
+                    return Result<void>::Failure(root.Error());
                 }
 
-                oldRoot = read.Value();
-                auto owner = transaction_.Get<Actor>(nodes_[actor - 1]);
-                if (!owner) {
-                    return Result<void>::Failure(owner.Error());
-                }
-
-                target = owner.Value()->rootComponent_.Handle();
-            }
-
-            if (stored.parent == oldRoot) {
-                // 새 root가 옛 root의 자리를 이어받았으므로 상대 값과 socket이 그대로 맞다.
-                socket = stored.socket.View();
-            } else {
-                auto reached = StoredWorld(stored, oldRoot, relative);
-                if (!reached) {
-                    return Result<void>::Failure(reached.Error());
-                }
-
-                target = reached.Value() ? target : ObjectHandle{};
+                oldRoot = root.Value();
+                move.actor = nodes_[actor - 1];
             }
         }
 
-        if (!target.IsNull()) {
-            auto allowed = CanAttach(subject, target);
+        auto reached = StoredWorld(move.stored, oldRoot, move.local, move.world);
+        if (!reached) {
+            return Result<void>::Failure(reached.Error());
+        }
+
+        if (!reached.Value()) {
+            move.actor = ObjectHandle{};
+        } else if (parent == oldRoot) {
+            // 새 root가 옛 root의 자리를 이어받으므로 상대 값과 socket이 그대로 맞다.
+            move.local = move.stored.relative;
+            move.keepSocket = true;
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> Apply(const Relocation& move) noexcept {
+        if (!move.declared.IsNull()) {
+            auto allowed = CanAttach(move.subject, move.declared);
             if (!allowed) {
                 return Result<void>::Failure(allowed.Error());
             }
 
             if (allowed.Value()) {
-                return Write(subject, target, socket, stored, relative);
+                return Write(move, move.declared, StringView(), move.stored.relative);
+            }
+        }
+
+        ObjectHandle target = move.kept;
+        StringView socket = move.stored.socket.View();
+        Transform relative = move.stored.relative;
+        if (target.IsNull() && !move.actor.IsNull()) {
+            auto owner = transaction_.Get<Actor>(move.actor);
+            if (!owner) {
+                return Result<void>::Failure(owner.Error());
+            }
+
+            target = owner.Value()->rootComponent_.Handle();
+            socket = move.keepSocket ? socket : StringView();
+            relative = move.local;
+        }
+
+        if (!target.IsNull()) {
+            auto allowed = CanAttach(move.subject, target);
+            if (!allowed) {
+                return Result<void>::Failure(allowed.Error());
+            }
+
+            if (allowed.Value()) {
+                return Write(move, target, socket, relative);
             }
         }
 
         // 떼면 상대 값이 곧 월드 값이다.
-        auto detached = StoredWorld(stored, 0, relative);
-        if (!detached) {
-            return Result<void>::Failure(detached.Error());
-        }
-
-        return Write(subject, ObjectHandle{}, StringView(), stored, relative);
+        return Write(move, ObjectHandle{}, StringView(), move.world);
     }
 
-    // stored의 저장 때 자리를 노드 origin 기준의 상대 값으로 out에 둔다. origin이 0이면 부착 사슬의
-    // 끝 기준이다. 사슬이 origin에 닿지 않으면 거짓이고 out은 사슬의 끝 기준이다. socket은 그 값을
-    // 준 메시를 알 수 없어 세지 않는다.
-    Result<bool> StoredWorld(const Placement& stored, uint32 origin, Transform& out) noexcept {
+    // stored의 저장 때 자리를 부착 사슬의 끝 기준으로 world에, 노드 origin 기준으로 local에 둔다.
+    // 사슬이 origin에 닿지 않으면 거짓이고 local은 바꾸지 않는다. socket은 그 값을 준 메시를 알 수
+    // 없어 세지 않는다. graph 밖의 부모도 읽지 않는다(그 아래가 사슬의 끝이다).
+    Result<bool> StoredWorld(const Placement& stored, uint32 origin, Transform& local,
+                             Transform& world) noexcept {
         Array<Placement> chain(allocator_);
         usize originAt = NoDeclaration;
         uint32 parent = stored.parent;
@@ -356,37 +387,35 @@ private:
                 return Result<bool>::Failure(read.Error());
             }
 
-            if (parent == origin) {
+            if (parent == origin && originAt == NoDeclaration) {
                 originAt = chain.Size() - 1;
             }
 
             parent = parents_[parent - 1];
         }
 
-        Transform world;
+        Transform parentWorld;
         Transform originWorld;
         for (usize index = chain.Size(); index > 0; --index) {
-            world = Compose(chain[index - 1], world);
+            parentWorld = Compose(chain[index - 1], parentWorld);
             if (index - 1 == originAt) {
-                originWorld = world;
+                originWorld = parentWorld;
             }
         }
 
-        world = Compose(stored, world);
-        const bool reached = originAt != NoDeclaration;
-        if (reached) {
-            const Transform3d local =
-                world.ToTransform3d().RelativeToDiscardShear(originWorld.ToTransform3d());
-            out = Transform(local.rotation, local.translation, local.scale);
-        } else {
-            out = world;
+        world = Compose(stored, parentWorld);
+        if (originAt == NoDeclaration) {
+            return Result<bool>::Success(false);
         }
 
+        const Transform3d relative =
+            world.ToTransform3d().RelativeToDiscardShear(originWorld.ToTransform3d());
         // 절대 성분은 부모를 보지 않으므로 저장된 값이 곧 월드 값이다.
-        out.translation = stored.absoluteLocation ? stored.relative.translation : out.translation;
-        out.rotation = stored.absoluteRotation ? stored.relative.rotation : out.rotation;
-        out.scale = stored.absoluteScale ? stored.relative.scale : out.scale;
-        return Result<bool>::Success(reached);
+        local =
+            Transform(stored.absoluteRotation ? stored.relative.rotation : relative.rotation,
+                      stored.absoluteLocation ? stored.relative.translation : relative.translation,
+                      stored.absoluteScale ? stored.relative.scale : relative.scale);
+        return Result<bool>::Success(true);
     }
 
     static Transform Compose(const Placement& placement, const Transform& parent) noexcept {
@@ -432,9 +461,9 @@ private:
         return Result<bool>::Success(true);
     }
 
-    Result<void> Write(ObjectHandle subject, ObjectHandle parent, StringView socket,
-                       const Placement& stored, const Transform& relative) noexcept {
-        auto scene = transaction_.GetForWrite<SceneComponent>(subject);
+    Result<void> Write(const Relocation& move, ObjectHandle parent, StringView socket,
+                       const Transform& relative) noexcept {
+        auto scene = transaction_.GetForWrite<SceneComponent>(move.subject);
         if (!scene) {
             return Result<void>::Failure(scene.Error());
         }
@@ -442,9 +471,9 @@ private:
         SceneComponent& component = *scene.Value();
         component.attachParent_ = WeakObjectRef<SceneComponent>(parent);
         component.relative_ = relative;
-        component.absoluteLocation_ = stored.absoluteLocation;
-        component.absoluteRotation_ = stored.absoluteRotation;
-        component.absoluteScale_ = stored.absoluteScale;
+        component.absoluteLocation_ = move.stored.absoluteLocation;
+        component.absoluteRotation_ = move.stored.absoluteRotation;
+        component.absoluteScale_ = move.stored.absoluteScale;
         return component.attachSocket_.TryAssign(socket);
     }
 
@@ -751,6 +780,47 @@ private:
         return NoDeclaration;
     }
 
+    // 클래스가 root로 표시한 선언의 번호다. 없으면 NoDeclaration이다.
+    static usize RootDeclaration(const TypeLease& actor) noexcept {
+        const auto& declared = actor.Schema().subobjects;
+        for (usize index = 0; index < declared.Size(); ++index) {
+            if ((declared[index].flags & static_cast<uint32>(SubobjectFlags::Root)) != 0) {
+                return index;
+            }
+        }
+
+        return NoDeclaration;
+    }
+
+    // node가 규칙 1로 사라진 root의 자리를 이어받는 root 선언인지다.
+    Result<bool> InheritsRoot(usize node) noexcept {
+        const GraphNodeTableEntry& entry = table_[node];
+        if (entry.kind != GraphNodeKindDeclaredSubobject || entry.outer == 0) {
+            return Result<bool>::Success(false);
+        }
+
+        const usize owner = entry.outer - 1;
+        auto actor = IsNative(nodes_[owner], NativeTypeKey<Actor>());
+        if (!actor || !actor.Value()) {
+            return actor;
+        }
+
+        auto type = transaction_.AcquireType(nodes_[owner]);
+        if (!type) {
+            return Result<bool>::Failure(type.Error());
+        }
+
+        const usize index = RootDeclaration(type.Value());
+        if (index == NoDeclaration ||
+            type.Value().Schema().subobjects[index].id != entry.subobject) {
+            return Result<bool>::Success(false);
+        }
+
+        auto root = StoredRoot(owner);
+        return root ? Result<bool>::Success(IsGone(root.Value()))
+                    : Result<bool>::Failure(root.Error());
+    }
+
     Allocator& allocator_;
     ConstructionContext& transaction_;
     Span<const ObjectHandle> nodes_;
@@ -758,8 +828,7 @@ private:
     Array<GraphNodeTableEntry> table_;
     Array<bool> gone_;
     Array<uint32> parents_;
-    // 규칙 1이 자리를 정한 root들이다(규칙 2와 3이 다시 옮기지 않는다).
-    Array<ObjectHandle> newRoots_;
+    Array<Relocation> moves_;
 };
 
 } // namespace detail
