@@ -43,10 +43,11 @@ int PosixTimedWait(pthread_cond_t* condition, pthread_mutex_t* mutex, uint32 tim
 // Thread::Start가 검사한 비어 있지 않은 UTF-8이다. 실패는 무시한다(이름은 힌트).
 void PosixSetCurrentThreadName(const char* name) noexcept;
 
-// 현재 스레드의 우선순위를 바꾼다(Apple SCHED_OTHER 우선순위, Android nice). 실패는 무시한다.
-void PosixSetCurrentThreadPriority(ThreadPriority priority) noexcept;
+// 살아 있는 스레드의 우선순위를 바꾼다(Apple SCHED_OTHER 우선순위, Android nice). Apple은 thread로,
+// Android는 threadId(PosixThreadId)로 가리킨다. OS가 거부하면 거짓이다.
+bool PosixSetThreadPriority(pthread_t thread, uint64 threadId, ThreadPriority priority) noexcept;
 
-// 현재 스레드의 실제 우선순위를 PosixSetCurrentThreadPriority와 같은 눈금의 가장 가까운 단계로
+// 현재 스레드의 실제 우선순위를 PosixSetThreadPriority와 같은 눈금의 가장 가까운 단계로
 // 읽는다. 조회 실패는 false다.
 bool PosixGetCurrentThreadPriority(ThreadPriority& priority) noexcept;
 

@@ -1,6 +1,7 @@
 #include <TestSupport/Test.h>
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
+#include <Platform/Sync.h>
 #include <Platform/Thread.h>
 
 using namespace rocks;
@@ -43,6 +44,36 @@ void TouchLargeStack(void* raw) noexcept {
 
     *static_cast<usize*>(raw) = sum;
 }
+
+// 스스로 내렸다가 올리며 그때마다 OS가 돌려준 값을 적는다.
+struct OwnPriority {
+    bool lowered = false;
+    bool raised = false;
+    ThreadPriority whileLow = ThreadPriority::Highest;
+    ThreadPriority after = ThreadPriority::Highest;
+
+    static void Run(void* raw) noexcept {
+        auto& self = *static_cast<OwnPriority*>(raw);
+        self.lowered = TrySetCurrentThreadPriority(ThreadPriority::BelowNormal) &&
+                       TryGetCurrentThreadPriority(self.whileLow);
+        self.raised = TrySetCurrentThreadPriority(ThreadPriority::Normal) &&
+                      TryGetCurrentThreadPriority(self.after);
+    }
+};
+
+// 바깥에서 우선순위를 바꾸는 동안 멈춰 있다가, 풀리면 지금 값을 적는다.
+struct WaitingThread {
+    ManualResetEvent started;
+    ManualResetEvent changed;
+    ThreadPriority seen = ThreadPriority::Highest;
+
+    static void Run(void* raw) noexcept {
+        auto& self = *static_cast<WaitingThread*>(raw);
+        self.started.Signal();
+        (void)self.changed.Wait();
+        (void)TryGetCurrentThreadPriority(self.seen);
+    }
+};
 
 void MarkRan(void* raw) noexcept {
     *static_cast<bool*>(raw) = true;
@@ -146,5 +177,45 @@ TEST(Thread_OptionsStackAndPriorityApply) {
         JoinOrFatal(thread);
         CHECK(ran);
     }
+}
+
+// 내리기는 어느 OS에서나 된다. 다시 올리기는 권한이 없으면 거절될 수 있으므로(Linux의 nice),
+// 거절했다고 알린 경우만 빼고 값까지 본다.
+TEST(Thread_ChangesItsOwnPriority) {
+    Thread thread;
+    OwnPriority own;
+    REQUIRE(thread.Start(&OwnPriority::Run, &own) == ThreadStatus::Success);
+    JoinOrFatal(thread);
+    CHECK(own.lowered && own.whileLow == ThreadPriority::BelowNormal);
+#if ROCKS_PLATFORM_WINDOWS
+    CHECK(own.raised);
+#endif
+    CHECK(!own.raised || own.after == ThreadPriority::Normal);
+    CHECK(!TrySetCurrentThreadPriority(static_cast<ThreadPriority>(9)));
+}
+
+// 멈춰 있는 다른 스레드의 우선순위도 바꾼다. 시작하지 않았거나 끝난 스레드는 거절한다.
+TEST(Thread_ChangesThePriorityOfARunningThread) {
+    Thread thread;
+    CHECK(!thread.TrySetPriority(ThreadPriority::BelowNormal));
+    WaitingThread waiting;
+    REQUIRE(thread.Start(&WaitingThread::Run, &waiting) == ThreadStatus::Success);
+    (void)waiting.started.Wait();
+    CHECK(!thread.TrySetPriority(static_cast<ThreadPriority>(9)));
+    CHECK(thread.TrySetPriority(ThreadPriority::Lowest));
+    CHECK(thread.TrySetPriority(ThreadPriority::Lowest));
+    waiting.changed.Signal();
+    CHECK(thread.WaitForCompletion(10000) == WaitResult::Signaled);
+    CHECK(waiting.seen == ThreadPriority::Lowest);
+    CHECK(!thread.TrySetPriority(ThreadPriority::Normal));
+    CHECK(thread.Join() == ThreadStatus::Success);
+    CHECK(!thread.TrySetPriority(ThreadPriority::Normal));
+
+    // 다시 시작하면 옵션의 우선순위로 시작한다.
+    WaitingThread again;
+    again.changed.Signal();
+    REQUIRE(thread.Start(&WaitingThread::Run, &again) == ThreadStatus::Success);
+    JoinOrFatal(thread);
+    CHECK(again.seen == ThreadPriority::Normal);
 }
 } // namespace thread_options_tests_file
