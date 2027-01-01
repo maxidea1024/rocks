@@ -2034,8 +2034,16 @@ Result<void> PrefabWorld::CollectInstances(ObjectHandle level,
 }
 
 Result<uint32> PrefabWorld::InsertInstance(UniquePtr<PrefabInstanceRecord> record) noexcept {
-    const Guid guid = record->key;
-    if (instanceIndex_.Find(guid) != nullptr) {
+    auto slot = TakeInstanceSlot(record->key);
+    if (slot) {
+        instances_[slot.Value()].record = Move(record);
+    }
+
+    return slot;
+}
+
+Result<uint32> PrefabWorld::TakeInstanceSlot(const Guid& key) noexcept {
+    if (instanceIndex_.Find(key) != nullptr) {
         return Result<uint32>::Failure(ErrorCode::AlreadyExists);
     }
 
@@ -2055,7 +2063,7 @@ Result<uint32> PrefabWorld::InsertInstance(UniquePtr<PrefabInstanceRecord> recor
         }
     }
 
-    if (auto inserted = instanceIndex_.Insert(guid, slot); !inserted) {
+    if (auto inserted = instanceIndex_.Insert(key, slot); !inserted) {
         if (!reuse) {
             (void)instances_.TryRemoveAt(slot);
         }
@@ -2067,7 +2075,6 @@ Result<uint32> PrefabWorld::InsertInstance(UniquePtr<PrefabInstanceRecord> recor
         (void)freeInstances_.TryRemoveAt(freeInstances_.Size() - 1);
     }
 
-    instances_[slot].record = Move(record);
     return Result<uint32>::Success(slot);
 }
 

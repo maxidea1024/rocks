@@ -433,6 +433,53 @@ Result<void> PrefabLevelPlacements::KeepPlacement(ObjectHandle level,
     return InsertFailed(Move(entry));
 }
 
+Result<void> PrefabLevelPlacements::TakeKept(ObjectHandle level, const Guid& instanceGuid,
+                                             InstancedStruct<>& out) noexcept {
+    BeginKeep();
+    if (!LevelAlive(level)) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    for (usize at = 0; at < failed_.Size(); ++at) {
+        if (failed_[at].level == level && failed_[at].instanceGuid == instanceGuid) {
+            out = Move(failed_[at].element);
+            return failed_.TryRemoveAt(at);
+        }
+    }
+
+    return Result<void>::Failure(ErrorCode::NotFound);
+}
+
+Result<void> PrefabLevelPlacements::ReturnKept(ObjectHandle level,
+                                               InstancedStruct<>& element) noexcept {
+    BeginKeep();
+    if (!LevelAlive(level)) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    const PrefabPlacement* placement = element.Get<PrefabPlacement>();
+    if (placement == nullptr) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    // 옮기기 전에 자리를 마련한다(실패하면 element가 그대로 남는다).
+    if (auto reserved = failed_.TryReserve(failed_.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    FailedPlacement entry;
+    entry.level = level;
+    entry.instanceGuid = placement->instanceGuid;
+    usize at = 0;
+    while (at < failed_.Size() && GuidLess(failed_[at].instanceGuid, entry.instanceGuid)) {
+        ++at;
+    }
+
+    entry.element = Move(element);
+    element = InstancedStruct<>();
+    return failed_.TryInsert(Move(entry), at);
+}
+
 Result<void> PrefabLevelPlacements::KeepFailed(World& world, ObjectHandle level,
                                                uint32 index) noexcept {
     BeginKeep();

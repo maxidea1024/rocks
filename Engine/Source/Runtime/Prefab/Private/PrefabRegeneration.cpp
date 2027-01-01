@@ -148,17 +148,24 @@ uint32 PrefabWorld::RemapInstance(PrefabInstanceRecord& record, ActorRegeneratio
                      record.asset.value, record.instanceGuid);
     }
 
-    if (lostArchetype.IsEmpty() && lostAdded.IsEmpty() && !failed) {
-        return changed;
+    KeepLostNodes(record, lostArchetype.View(), lostAdded.View(), failed);
+    return changed;
+}
+
+void PrefabWorld::KeepLostNodes(PrefabInstanceRecord& record, Span<const uint32> archetypeNodes,
+                                Span<const uint32> addedNodes, bool incomplete) noexcept {
+    if (archetypeNodes.IsEmpty() && addedNodes.IsEmpty() && !incomplete) {
+        return;
     }
 
     // 잃은 노드를 가리키는 override를 고아로 남긴다(32.79절 c6b-D3 — 수집이 옛 주소째 옮긴다).
+    bool failed = incomplete;
     uint32 orphaned = 0;
-    for (const uint32 node : lostArchetype) {
+    for (const uint32 node : archetypeNodes) {
         failed = failed || !SortedInsertIndex(record.lostNodes, node);
     }
 
-    for (const uint32 node : lostAdded) {
+    for (const uint32 node : addedNodes) {
         failed = failed ||
                  !SortedInsertEntry(record.unapplied,
                                     PrefabOverrideEntryRef{PrefabOverrideEntryKind::Added, node},
@@ -172,13 +179,13 @@ uint32 PrefabWorld::RemapInstance(PrefabInstanceRecord& record, ActorRegeneratio
         }
 
         if (address > set.archetypeNodes) {
-            return SortedContains(lostAdded.View(), address - set.archetypeNodes - 1);
+            return SortedContains(addedNodes, address - set.archetypeNodes - 1);
         }
 
         // 원형에 없는 주소는 spawn이 이미 고아로 남겼다.
         const PrefabNodeAddress& target = set.addresses[address - 1];
         auto node = record.archetype->FindNode(target.instancePath.View(), target.node);
-        return node && SortedContains(lostArchetype.View(), node.Value());
+        return node && SortedContains(archetypeNodes, node.Value());
     };
 
     for (usize index = 0; index < set.values.Size(); ++index) {
@@ -209,15 +216,14 @@ uint32 PrefabWorld::RemapInstance(PrefabInstanceRecord& record, ActorRegeneratio
                    "lost in a script regeneration (out of memory); collecting its overrides is "
                    "refused until it is spawned again",
                    record.asset.value, record.instanceGuid);
-        return changed;
+        return;
     }
 
     Log::Warning(LogPrefabRegeneration,
                  "Prefab {Prefab} instance {Instance} lost {Nodes} nodes in a script regeneration; "
                  "{Entries} overrides on them are kept unapplied (PrefabOverrideOrphaned)",
                  record.asset.value, record.instanceGuid,
-                 static_cast<uint32>(lostArchetype.Size() + lostAdded.Size()), orphaned);
-    return changed;
+                 static_cast<uint32>(archetypeNodes.Size() + addedNodes.Size()), orphaned);
 }
 
 } // namespace rocks
