@@ -122,6 +122,17 @@
 
 **통계.** `RendererVirtualShadows::LightStats()`가 이 프레임의 광원 수, 표의 상한으로 성기게 한 수, 작은 광원 수, 밀린 변화가 있는 수를 준다. 풀의 치우침과 페이지 수는 `RendererGpu::VirtualShadowStatsOf`에 이미 있다.
 
+**Trace의 수(개정 51).** 채널 `counter`에 프레임마다 낸다. 느린 프레임에 페이지를 얼마나 다시 그렸는지를 화면을 보지 않고 찾는다.
+
+| 이름 | 값 |
+|---|---|
+| `virtual_shadow.frame` | 이 프레임의 번호 |
+| `virtual_shadow.invalidations` | CPU가 낸 무효화 상자의 수. 페이지의 수가 아니다 |
+| `virtual_shadow.stats.frame` | 아래의 수를 센 프레임의 번호. 몇 프레임 늦게 온다 |
+| `virtual_shadow.stats.used_pages`, `.new_pages`, `.initialized_pages`, `.failed_requests` | `VirtualShadowPageStats`. 무효가 되어 다시 그린 페이지는 `initialized_pages`에 든다 |
+
+장면이 여럿이면 차례로 섞여 나온다.
+
 편집기의 시각화 메뉴에 `Virtual Shadow Visualization`을 더한다.
 
 ## 13.7 시험
