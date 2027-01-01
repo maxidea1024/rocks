@@ -39,7 +39,8 @@ enum class RayOpacityPlan : uint8 {
 // 스레드: 렌더 lane 전용이다.
 class RayOpacityEvaluator {
 public:
-    // 머티리얼이 읽는 텍스처들의 지문(TextureContents)이다. 머티리얼이 준비되지 않았으면 0이다.
+    // 머티리얼이 읽는 텍스처들의 지문(TextureContents)에 지금 장면의 파라미터 컬렉션 값의 번호를
+    // 섞은 것이다. 머티리얼이 준비되지 않았으면 0이다.
     virtual uint64 OpacityTextures(const SceneGpuFrame& frame,
                                    RenderMaterialId material) noexcept = 0;
 

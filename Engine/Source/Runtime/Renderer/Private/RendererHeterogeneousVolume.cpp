@@ -22,6 +22,7 @@
 #include <Renderer/RenderView.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/RowCustomPrimitiveData.h>
 #include <Renderer/SkyAtmosphereGpu.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
@@ -726,6 +727,23 @@ uint32 HeterogeneousVolumeGroups(int32 size) noexcept {
            HeterogeneousVolumeGroupSize;
 }
 
+// 컴포넌트의 값을 dispatch 상수에 넣는다(58.5절). 메시 행과 같은 규칙으로 비유한 값을 0으로 바꾼다.
+void FillHeterogeneousVolumeCustomData(const RenderHeterogeneousVolumeDesc& desc,
+                                       HeterogeneousVolumeConstants& constants) noexcept {
+    static_assert(sizeof(constants.hvCustomPrimitiveData) == sizeof(desc.customPrimitiveData),
+                  "The dispatch constants must hold every custom primitive data value");
+    RowCustomPrimitiveData data;
+    data.Reset(Span<const float>(desc.customPrimitiveData, RenderMaxCustomPrimitiveData), 0);
+    const Span<const float> values = data.Current();
+    const auto valueAt = [&values](usize index) noexcept {
+        return index < values.Size() ? values[index] : 0.0f;
+    };
+    for (usize first = 0; first < RenderMaxCustomPrimitiveData; first += 4) {
+        constants.hvCustomPrimitiveData[first / 4] = {valueAt(first), valueAt(first + 1),
+                                                      valueAt(first + 2), valueAt(first + 3)};
+    }
+}
+
 HeterogeneousVolumeConstants MakeHeterogeneousVolumeConstants(
     const HeterogeneousVolumeViewItem& item, const HeterogeneousVolumeSettings& settings,
     const RenderView& view, HeterogeneousVolumeLightingCache mode,
@@ -784,6 +802,7 @@ HeterogeneousVolumeConstants MakeHeterogeneousVolumeConstants(
     constants.hvFeatures = {flags.velocity ? 1u : 0u,
                             static_cast<uint32>(math::Clamp(settings.stochasticFiltering, 0, 3)),
                             0u, 0u};
+    FillHeterogeneousVolumeCustomData(desc, constants);
     return constants;
 }
 
@@ -1612,16 +1631,7 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
             }
 
             MaterialDraw& bound = *drawMaterial.Value();
-            bound.compute = shaders.compute;
-            bound.slotMap = shaders.slotMap;
-            bound.resourceMap = shaders.resourceMap.Get();
-            bound.textureSamplerSlots = shaders.textureSamplerSlots.View();
-            bound.constants = material->constants;
-            for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
-                bound.constantSlots[stage] = shaders.constantSlots[stage];
-                bound.sharedWrapSlots[stage] = shaders.sharedWrapSlots[stage];
-                bound.sharedClampSlots[stage] = shaders.sharedClampSlots[stage];
-            }
+            BindMaterialShaders(shaders, *material, bound);
 
             // SVT는 desc 프레임이다(47.5g절 1 — 음수는 uint32로 범위 밖이라 없음 binding).
             uint32 pagedTextureCount = 0;
@@ -2642,16 +2652,7 @@ Result<HeterogeneousVolumeShadowResources> RendererGpu::AddHeterogeneousVolumeSh
         }
 
         MaterialDraw& bound = *drawMaterial.Value();
-        bound.compute = shadowShaders->compute;
-        bound.slotMap = shadowShaders->slotMap;
-        bound.resourceMap = shadowShaders->resourceMap.Get();
-        bound.textureSamplerSlots = shadowShaders->textureSamplerSlots.View();
-        bound.constants = material->constants;
-        for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
-            bound.constantSlots[stage] = shadowShaders->constantSlots[stage];
-            bound.sharedWrapSlots[stage] = shadowShaders->sharedWrapSlots[stage];
-            bound.sharedClampSlots[stage] = shadowShaders->sharedClampSlots[stage];
-        }
+        BindMaterialShaders(*shadowShaders, *material, bound);
 
         bound.textures = textureBindings.Value().Data();
         bound.textureCount = textureCount;

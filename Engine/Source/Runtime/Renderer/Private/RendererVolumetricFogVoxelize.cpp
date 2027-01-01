@@ -372,6 +372,7 @@ Result<VolumetricFogVoxelTargets> RendererGpu::AddVolumetricFogVoxelizePasses(
         const GraphBufferView sceneBuffers[] = {
             sceneParameters->sceneResources.instanceData.view,
             sceneParameters->sceneResources.instanceIndices.view,
+            sceneParameters->sceneResources.instanceCustomData.view,
             sceneParameters->sceneResources.skinData.view,
             sceneParameters->sceneResources.morphDeltas.view,
             sceneParameters->sceneResources.clothVertices.view,
@@ -384,16 +385,9 @@ Result<VolumetricFogVoxelTargets> RendererGpu::AddVolumetricFogVoxelizePasses(
         }
 
         MaterialDraw& bound = *drawMaterial.Value();
-        bound.slotMap = shaders.slotMap;
-        bound.resourceMap = shaders.resourceMap.Get();
-        bound.textureSamplerSlots = shaders.textureSamplerSlots.View();
-        bound.constants = particleSet != nullptr
-                              ? buffers.particleMaterialConstants[particle->materialSet]
-                              : material->constants;
-        for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
-            bound.constantSlots[stage] = shaders.constantSlots[stage];
-            bound.sharedWrapSlots[stage] = shaders.sharedWrapSlots[stage];
-            bound.sharedClampSlots[stage] = shaders.sharedClampSlots[stage];
+        BindMaterialShaders(shaders, *material, bound);
+        if (particleSet != nullptr) {
+            bound.constants = buffers.particleMaterialConstants[particle->materialSet];
         }
 
         bound.textures = textureBindings.Value().Data();

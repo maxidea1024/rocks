@@ -23,11 +23,14 @@
 #include <MaterialCook/MaterialCookCatalog.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
 #include <MaterialCook/MaterialCookReference.h>
+#include <MaterialCook/MaterialCookSources.h>
 #include <MaterialCook/MaterialNodePreview.h>
 #include <MaterialCook/MaterialOutputNode.h>
 #include <MaterialCook/MaterialReferenceSync.h>
 #include <MaterialCook/MaterialTranslationPrepared.h>
 #include <MaterialRuntime/MaterialRuntime.h>
+#include <MaterialSchema/MaterialCollectionSignature.h>
+#include <MaterialSchema/MaterialCollectionValues.h>
 #include <MaterialSchema/MaterialTextureKind.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Clock.h>
@@ -76,13 +79,16 @@ bool HasGraphNode(const nodegraph::GraphDocument& document, Guid id) noexcept {
 
 struct MaterialNodePreviews::Drawing {
     Drawing(Allocator& allocator, MaterialNodePreview&& built) noexcept
-        : preview(Move(built)), textures(allocator) {
+        : preview(Move(built)), textures(allocator), collections(allocator),
+          collectionValues(allocator) {
     }
 
     MaterialNodePreview preview;
     // 참조 표의 텍스처 순서다. 이 그림이 읽지 않는 칸은 null이다.
     Array<AssetId> textures;
-    uint32 collectionCount = 0;
+    // 참조 표의 컬렉션 순서다. values는 collectionValues를 가리킨다. 읽지 못한 칸은 비었다.
+    Array<material::MaterialCollectionValues> collections;
+    Array<Vec4> collectionValues;
     uint32 sparseVolumeTextureCount = 0;
     uint32 virtualTextureCount = 0;
     SharedPtr<ui::MaterialBrush> brush;
@@ -707,11 +713,14 @@ MaterialNodePreviews::MakeDrawing(MaterialNodePreview&& preview,
 
     const MaterialReferenceTables& references = prepared.References();
     Drawing& drawing = *made.Value();
-    drawing.collectionCount = static_cast<uint32>(references.collections.Size());
     drawing.sparseVolumeTextureCount = static_cast<uint32>(references.sparseVolumeTextures.Size());
     drawing.virtualTextureCount = static_cast<uint32>(references.virtualTextures.Size());
     if (auto sized = drawing.textures.TryResize(references.textures.Size()); !sized) {
         return DrawingResult::Failure(sized.Error());
+    }
+
+    if (auto filled = FillCollections(prepared, drawing); !filled) {
+        return DrawingResult::Failure(filled.Error());
     }
 
     const auto fail = [&](ErrorCode error) noexcept {
@@ -753,6 +762,46 @@ MaterialNodePreviews::MakeDrawing(MaterialNodePreview&& preview,
     return made;
 }
 
+Result<void> MaterialNodePreviews::FillCollections(const MaterialTranslationPrepared& prepared,
+                                                   Drawing& drawing) noexcept {
+    const MaterialCookSources& sources = prepared.Sources();
+    for (const ObjectHandle object : prepared.References().collections) {
+        material::MaterialCollectionValues collection;
+        for (const MaterialCookReference& reference : sources.References()) {
+            const material::MaterialCollectionLayout* const layout =
+                reference.object == object ? sources.FindCollection(reference.asset.value)
+                                           : nullptr;
+            if (layout == nullptr) {
+                continue;
+            }
+
+            collection.collection = reference.asset;
+            collection.layout =
+                material::MaterialCollectionSignature(layout->entries, layout->vectors);
+            // 모두 쌓은 뒤에 자리를 잡는다. 지금은 수만 뜻이 있다.
+            collection.values = sources.CollectionValues(reference.asset.value);
+            if (auto copied = drawing.collectionValues.TryAppend(collection.values); !copied) {
+                return copied;
+            }
+
+            break;
+        }
+
+        if (auto added = drawing.collections.TryPushBack(collection); !added) {
+            return added;
+        }
+    }
+
+    usize first = 0;
+    for (material::MaterialCollectionValues& collection : drawing.collections) {
+        const usize count = collection.values.Size();
+        collection.values = drawing.collectionValues.View().Slice(first, count);
+        first += count;
+    }
+
+    return Result<void>::Success();
+}
+
 Result<SharedPtr<ui::MaterialBrush>>
 MaterialNodePreviews::MakeBrush(const Drawing& drawing) const noexcept {
     Array<ui::UiTextureId> textures(allocator_);
@@ -768,7 +817,8 @@ MaterialNodePreviews::MakeBrush(const Drawing& drawing) const noexcept {
     desc.artifacts = drawing.preview.artifacts.View();
     desc.formatArtifacts = drawing.preview.formatArtifacts.View();
     desc.referencedTextureCount = static_cast<uint32>(textures.Size());
-    desc.parameterCollectionCount = drawing.collectionCount;
+    desc.parameterCollectionCount = static_cast<uint32>(drawing.collections.Size());
+    desc.parameterCollections = drawing.collections.View();
     desc.referencedSparseVolumeTextureCount = drawing.sparseVolumeTextureCount;
     desc.virtualTextureCount = drawing.virtualTextureCount;
     desc.textures = textures.View();

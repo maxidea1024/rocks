@@ -47,6 +47,35 @@ struct SendPair {
 
 } // namespace
 
+// custom primitive data는 값 전체를 다시 보내지 않고 간다(Renderer 58.7절). 보내기 전의 값과 다시
+// 보내는 값은 desc에 실린다.
+TEST(Terrain_RenderSendCustomPrimitiveDataAlone) {
+    SendPair pair;
+    SendRig& rig = pair.rig;
+    rig.scene.callCount = 0;
+    REQUIRE(rig.On(pair.components[1], [](TerrainComponent& value) noexcept {
+        return value.SetCustomPrimitiveDataFloat(1, 4.0f);
+    }));
+    REQUIRE(rig.Tick());
+    CHECK(rig.scene.Count(SendCall::SetCustomPrimitiveData) == 1 && rig.scene.callCount == 1);
+    const SendFakeScene::Item* first = rig.scene.Find(SendPairBases[0]);
+    const SendFakeScene::Item* second = rig.scene.Find(SendPairBases[1]);
+    REQUIRE(first != nullptr && second != nullptr);
+    CHECK(first->customDataCount == 0 && second->customDataCount == 2);
+    CHECK(second->customData[0] == 0.0f && second->customData[1] == 4.0f);
+
+    // 연결이 바뀌면 추가에 실린다.
+    rig.scene.Connect();
+    REQUIRE(rig.Tick());
+    REQUIRE(rig.scene.Find(SendPairBases[1]) != nullptr);
+    CHECK(rig.scene.Find(SendPairBases[1])->customData[1] == 4.0f);
+
+    REQUIRE(rig.On(pair.components[1],
+                   [](TerrainComponent& value) noexcept { value.ResetCustomPrimitiveData(); }));
+    CHECK(rig.scene.Find(SendPairBases[1])->customDataCount == 0);
+    CHECK(rig.scene.unknownHandles == 0);
+}
+
 // 자료가 없으면 보내지 않고, 넣으면 다음 갱신 지점에 보낸다. 텍스처는 마지막 component가 놓는다.
 TEST(Terrain_RenderSendSharesOneHeightmap) {
     SendRig rig;

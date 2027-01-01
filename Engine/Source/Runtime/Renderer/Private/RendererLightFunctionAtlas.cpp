@@ -231,15 +231,7 @@ Result<void> RendererGpu::AddLightFunctionAtlasPasses(
         }
 
         MaterialDraw& bound = *drawMaterial.Value();
-        bound.slotMap = shaders.slotMap;
-        bound.resourceMap = shaders.resourceMap.Get();
-        bound.textureSamplerSlots = shaders.textureSamplerSlots.View();
-        bound.constants = material->constants;
-        for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
-            bound.constantSlots[stage] = shaders.constantSlots[stage];
-            bound.sharedWrapSlots[stage] = shaders.sharedWrapSlots[stage];
-            bound.sharedClampSlots[stage] = shaders.sharedClampSlots[stage];
-        }
+        BindMaterialShaders(shaders, *material, bound);
 
         bound.textures = textureBindings.Value().Data();
         bound.textureCount = textureCount;

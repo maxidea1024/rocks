@@ -9,6 +9,7 @@
 #include <MaterialCompiler/MaterialTranslationRuleVersion.h>
 #include <MaterialSchema/MaterialSchemaModule.h>
 #include <MaterialSchema/MaterialNodeLibrary.h>
+#include <MaterialCook/MaterialArtifactBuild.h>
 #include <MaterialCook/MaterialTranslationKey.h>
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
@@ -1493,6 +1494,7 @@ TEST(MaterialCook_ProcessorSettingsKeyFollowsNodes) {
     expected.WriteU32(MaterialTranslationValueVersion);
     expected.WriteU32(MaterialShaderSetFormatVersion);
     expected.WriteU32(MaterialShaderBundleRecordVersion);
+    expected.WriteU32(MaterialArtifactFormatVersion);
     uint64 count = 0;
     for (const Span<const material::MaterialNodeDefinition> list :
          material::BuiltinMaterialNodeGroups()) {

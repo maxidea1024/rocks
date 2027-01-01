@@ -232,6 +232,7 @@ Result<void> BuildTerrainComponentRenderValues(const TerrainComponent& component
     desc.visibleInMainPass = component.IsVisible();
     desc.visibleInRayTracing = component.IsVisibleInRayTracing();
     desc.maxDrawDistance = static_cast<double>(component.EffectiveMaxDrawDistance());
+    desc.customPrimitiveData = component.CustomPrimitiveData();
 
     // UE GetSectionCenterAndVectors: component 중심(높이 0)과 한 변의 world 벡터다.
     const double size = static_cast<double>(component.componentSizeQuads);
@@ -805,6 +806,27 @@ Result<void> TerrainComponent::SetPolyteMesh(ObjectHandle mesh) noexcept {
 
     polyteMesh_ = mesh;
     return Result<void>::Success();
+}
+
+void TerrainComponent::OnCustomPrimitiveDataChanged() noexcept {
+    // 아직 보내지 않았으면 보낼 때 지금 값을 싣는다.
+    const SlotHandle sent = RenderSceneComponent();
+    if (!sent.IsNull()) {
+        auto set =
+            GetWorld().GetRenderTerrainScene()->SetCustomPrimitiveData(sent, CustomPrimitiveData());
+        if (!set) {
+            Log::Error(terrain::LogTerrain,
+                       "Terrain component at section ({X}, {Y}) kept its earlier custom primitive "
+                       "data: {Error}",
+                       sectionBase.x, sectionBase.y, ErrorCodeName(set.Error()));
+        }
+    }
+
+    if (!polyteMesh_.IsNull() && HasWorld()) {
+        if (auto* subsystem = GetWorld().GetSubsystem<TerrainWorldSubsystem>()) {
+            subsystem->ComponentCustomPrimitiveDataChanged(*this);
+        }
+    }
 }
 
 void TerrainComponent::ResendPolyteMesh(RenderTerrainScene& scene) noexcept {

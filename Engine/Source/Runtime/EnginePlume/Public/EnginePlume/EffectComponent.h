@@ -651,6 +651,8 @@ protected:
     void DestroySystemState(SystemStateKind kind) noexcept override;
     // PrimitiveComponent 동작 뒤 Render 상태가 있으면 장면 표현에 변환 변경을 알린다.
     void OnTransformUpdated() noexcept override;
+    // Render 상태가 있으면 장면 표현이 값만 다시 보내게 한다.
+    void OnCustomPrimitiveDataChanged() noexcept override;
     // 시작 전에 활성한 solo 효과의 보조 tick을 건다.
     void OnRegisterTickFunctions() noexcept override;
     // 부착 뒤 phase를 다시 계산한다(떼기는 다음 프레임 처음 — PUD185).

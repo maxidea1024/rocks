@@ -5,12 +5,33 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <MaterialCook/UiMaterialLimit.h>
+#include <MaterialSchema/MaterialCollectionValues.h>
 #include <RenderData/RenderMaterialDesc.h>
 #include <UiCore/Rendering/UiMaterial.h>
 #include <UiCore/Rendering/UiRenderer.h>
 #include <UiFramework/Materials/MaterialBrush.h>
 
 namespace rocks::editor {
+
+namespace {
+
+// artifact가 읽는 컬렉션이 모두 있고 쿠킹 때의 배치 그대로인가다.
+bool HasFlatCollections(const render::RenderMaterialDesc& desc,
+                        const material::MaterialArtifact& artifact) noexcept {
+    for (usize slot = 0; slot < artifact.collections.Size(); ++slot) {
+        const uint32 index = artifact.collections[slot];
+        if (index >= desc.parameterCollections.Size() ||
+            slot >= artifact.collectionLayouts.Size() ||
+            desc.parameterCollections[index].collection.IsNull() ||
+            !(desc.parameterCollections[index].layout == artifact.collectionLayouts[slot])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+} // namespace
 
 MaterialFlatImage::MaterialFlatImage(Allocator& allocator, SharedPtr<MaterialFlatAccess> materials,
                                      SharedPtr<MaterialNodeTextureAccess> textures,
@@ -88,9 +109,11 @@ bool MaterialFlatImage::Refuse(MaterialFlatProblem problem) noexcept {
 MaterialFlatProblem
 MaterialFlatImage::ProblemOf(const MaterialFlatReading& reading) const noexcept {
     for (const material::MaterialArtifact& artifact : reading.desc->artifacts) {
-        switch (FindUiMaterialLimit(artifact)) {
-        case UiMaterialLimit::ParameterCollection:
+        if (!HasFlatCollections(*reading.desc, artifact)) {
             return MaterialFlatProblem::ParameterCollection;
+        }
+
+        switch (FindUiMaterialLimit(artifact)) {
         case UiMaterialLimit::TextureKind:
             return MaterialFlatProblem::TextureKind;
         case UiMaterialLimit::None:
@@ -170,6 +193,7 @@ Result<void> MaterialFlatImage::MakeBrush(const MaterialFlatReading& reading) no
     desc.formatArtifacts = source.formatArtifacts;
     desc.referencedTextureCount = source.referencedTextureCount;
     desc.parameterCollectionCount = source.parameterCollectionCount;
+    desc.parameterCollections = source.parameterCollections;
     desc.referencedSparseVolumeTextureCount = source.referencedSparseVolumeTextureCount;
     desc.virtualTextureCount = static_cast<uint32>(source.virtualTextures.Size());
     desc.textures = textures.View();
