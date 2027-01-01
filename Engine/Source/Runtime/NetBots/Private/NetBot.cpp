@@ -30,6 +30,7 @@ Result<void> NetBot::TryJoin(NetSessionClientDesc session, const NetBotDesc& des
     session.endpoint.stats.historyCount = 0;
     session.endpoint.stats.usesTrace = false;
     levels_ = desc.levels;
+    feed_ = desc.feed;
     probeNs_ = NetMsToNs(desc.probeMs);
     if (auto started = session_.TryConnect(Move(session), *this); !started) {
         return started;
@@ -233,6 +234,10 @@ void NetBot::NoteState() noexcept {
 }
 
 bool NetBot::WriteFrames(NetConnection&, NetPacketWriter& packet, uint32) noexcept {
+    if (feed_ != nullptr && feed_->WriteFrames(packet)) {
+        return true;
+    }
+
     if (probeNs_ == 0 || stepNs_ < nextProbeNs_) {
         return false;
     }
@@ -249,6 +254,10 @@ bool NetBot::WriteFrames(NetConnection&, NetPacketWriter& packet, uint32) noexce
 }
 
 void NetBot::OnPacketFate(NetConnection&, const NetPacketFate& fate) noexcept {
+    if (feed_ != nullptr) {
+        feed_->OnPacketFate(fate);
+    }
+
     for (const NetPacketItem& item : fate.items) {
         if (item.kind == ProbeItem && fate.isMeasured) {
             ++received_.probes;

@@ -215,6 +215,7 @@ Result<void> NetLoadServer::TryStart(ModuleLoader& modules, const NetLoadDesc& d
     }
 
     field_ = &field;
+    usesCallers_ = desc.scene == NetLoadScene::Upstream;
     activeLoadServer = this;
     if (auto ready = TryPrepareSettings(desc); !ready) {
         return ready;
@@ -277,8 +278,9 @@ NetHost& NetLoadServer::Host() noexcept {
 
 Result<ObjectHandle> NetLoadServer::TrySpawnPawn(World& world) noexcept {
     const Vec3d place = field_->PlayerPlace(static_cast<uint32>(pawns_.Size()));
-    auto made = world.SpawnActor<NetLoadPawn>(
-        SpawnParams::At(Transform(Quatd::Identity(), place, Vec3d::One())));
+    const SpawnParams at = SpawnParams::At(Transform(Quatd::Identity(), place, Vec3d::One()));
+    auto made =
+        usesCallers_ ? world.SpawnActor<NetLoadCaller>(at) : world.SpawnActor<NetLoadPawn>(at);
     if (made) {
         // 자리는 미리 잡았다.
         (void)pawns_.TryPushBack(made.Value());
