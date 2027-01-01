@@ -1,11 +1,11 @@
 #include "PlumeRegistryAssetLookup.h"
 
 #include <AssetRuntime/AssetManager.h>
-#include <AssetRuntime/Package.generated.h>
-#include <AssetRuntime/Package.h>
+#include <AssetRuntime/OutermostPackage.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <Material/MaterialBase.generated.h>
 #include <Material/MaterialBase.h>
+#include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRegistry.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
@@ -15,43 +15,43 @@ namespace rocks {
 
 namespace {
 
-// object가 T 객체면 그 outermost Package id다(아니면 null id).
+// object가 T 객체면 그 outermost Package id다(아니면 null id). 에셋 객체는 에셋
+// 매니저 Registry의 것이라 그 Registry의 실행 문맥을 연다: World
+// 프레임(BuildParticles 등) 안에서는 World 문맥이 열려 있어 다른 Registry의
+// Borrow를 Get이 WrongContext로 거부한다(ObjectRefs.h Borrow::Get).
 template <class T>
-AssetId RegistryAssetOf(World& world, ObjectHandle object) noexcept {
-    const auto* loader = world.GetSubsystem<ComponentAssetLoader>();
-    AssetManager* manager = loader != nullptr ? loader->Manager() : nullptr;
-    if (manager == nullptr || object.IsNull()) {
-        return AssetId();
-    }
+AssetId RegistryAssetOf(World &world, ObjectHandle object) noexcept {
+  const auto *loader = world.GetSubsystem<ComponentAssetLoader>();
+  AssetManager *manager = loader != nullptr ? loader->Manager() : nullptr;
+  if (manager == nullptr || object.IsNull()) {
+    return AssetId();
+  }
 
-    ObjectRegistry& registry = manager->Registry();
-    const ObjectAccessContext access = registry.OwnerAccess();
-    if (object.registry != registry.HandleDomain() || !registry.Resolve<T>(access, object)) {
-        return AssetId();
-    }
+  ObjectRegistry &registry = manager->Registry();
+  const ObjectAccessContext access = registry.OwnerAccess();
+  if (object.registry != registry.HandleDomain()) {
+    return AssetId();
+  }
 
-    auto outermost = registry.GetOutermost(access, object);
-    if (!outermost) {
-        return AssetId();
-    }
+  const ObjectAccessScope scope(access);
+  if (!registry.Resolve<T>(access, object)) {
+    return AssetId();
+  }
 
-    auto package = registry.Resolve<Package>(access, outermost.Value());
-    if (!package) {
-        return AssetId();
-    }
-
-    auto value = package.Value().Get();
-    return value ? value.Value()->Id() : AssetId();
+  auto id = OutermostPackageId(registry, access, object);
+  return id ? id.Value() : AssetId();
 }
 
 } // namespace
 
-AssetId PlumeRegistryAssetLookup::MaterialAsset(ObjectHandle object) const noexcept {
-    return RegistryAssetOf<MaterialBase>(world_, object);
+AssetId
+PlumeRegistryAssetLookup::MaterialAsset(ObjectHandle object) const noexcept {
+  return RegistryAssetOf<MaterialBase>(world_, object);
 }
 
-AssetId PlumeRegistryAssetLookup::TextureAsset(ObjectHandle object) const noexcept {
-    return RegistryAssetOf<Texture>(world_, object);
+AssetId
+PlumeRegistryAssetLookup::TextureAsset(ObjectHandle object) const noexcept {
+  return RegistryAssetOf<Texture>(world_, object);
 }
 
 } // namespace rocks
