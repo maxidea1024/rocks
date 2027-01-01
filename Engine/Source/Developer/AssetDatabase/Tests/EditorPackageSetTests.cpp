@@ -1256,14 +1256,14 @@ TEST(EditorPackageSet_ClearReadOnly) {
     REQUIRE(scene.ready);
     EditorPackageSet set(env.allocator, Config(env, scene.project));
     REQUIRE(set.Initialize());
-    CHECK(set.ClearReadOnly(FixedId(LeafId)).Error() == ErrorCode::NotFound);
+    CHECK(set.ClearReadOnly(FixedId(HeroId)).Error() == ErrorCode::NotFound);
 
-    REQUIRE(set.Open(FixedId(LeafId)));
-    CHECK(set.ClearReadOnly(FixedId(LeafId)));
-    REQUIRE(set.MarkReadOnly(FixedId(LeafId)));
-    CHECK(set.Find(FixedId(LeafId))->readOnly && !set.Find(FixedId(LeafId))->openedReadOnly);
-    REQUIRE(set.ClearReadOnly(FixedId(LeafId)));
-    CHECK(!set.Find(FixedId(LeafId))->readOnly && !set.Find(FixedId(LeafId))->dirty);
+    REQUIRE(set.Open(FixedId(HeroId)));
+    CHECK(set.ClearReadOnly(FixedId(HeroId)));
+    REQUIRE(set.MarkReadOnly(FixedId(HeroId)));
+    CHECK(set.Find(FixedId(HeroId))->readOnly && !set.Find(FixedId(HeroId))->openedReadOnly);
+    REQUIRE(set.ClearReadOnly(FixedId(HeroId)));
+    CHECK(!set.Find(FixedId(HeroId))->readOnly && !set.Find(FixedId(HeroId))->dirty);
 
     REQUIRE(set.Open(FixedId(BaseId)));
     CHECK(set.Find(FixedId(BaseId))->readOnly && set.Find(FixedId(BaseId))->openedReadOnly);
