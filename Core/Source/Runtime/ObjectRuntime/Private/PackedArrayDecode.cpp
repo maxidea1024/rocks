@@ -289,7 +289,8 @@ private:
     }
 
     Result<void> NoteValidation(StructView view, usize offset, bool placed) noexcept {
-        if (!placed || construction_ == nullptr || view.StructOps().validate == nullptr) {
+        if (!placed || construction_ == nullptr || view.StructOps().validate == nullptr ||
+            !context_.ValidatesStructs()) {
             return Result<void>::Success();
         }
 

@@ -136,17 +136,6 @@ Result<void> AddChanged(const PathStep* steps, usize count,
     return out.TryPushBack(path);
 }
 
-RecordLimits ChangedReadLimits() noexcept {
-    const ObjectGraphLimits graph{};
-    RecordLimits limits;
-    limits.archive.maxTotalBytes = graph.maxBytes;
-    limits.archive.maxValueBytes = graph.maxValueBytes;
-    limits.archive.maxWork = graph.maxWork;
-    limits.archive.maxOperations = graph.maxWork;
-    limits.maxFields = graph.maxTotalFields;
-    return limits;
-}
-
 // 두 Record(같은 스키마)의 필드를 스키마 순서로 비교해 다른 위치를 더한다. 비Atomic 단일 struct는
 // 멤버로 내려가고(A5b override 단위와 같은 펼침), 그 밖(단일 값·Atomic struct·배열·Map·Set·
 // Optional·InstancedStruct)은 그 필드 경로다. 한쪽에만 있는 필드(제외 판정이 다른 구성 — 생기지
@@ -156,9 +145,9 @@ Result<void> CompareChangedRecords(Allocator& allocator, const TypeSchema& schem
                                    Span<const uint8> baseline, PathStep* steps, usize depth,
                                    Array<PropertyPathBuffer>& out) noexcept {
     auto now = RecordReader::Open(allocator, current, schema.id, schema.version, schema.version,
-                                  ChangedReadLimits());
+                                  UnlimitedRecordLimits());
     auto base = RecordReader::Open(allocator, baseline, schema.id, schema.version, schema.version,
-                                   ChangedReadLimits());
+                                   UnlimitedRecordLimits());
     if (!now || !base) {
         return Result<void>::Failure(now ? base.Error() : now.Error());
     }
@@ -222,7 +211,8 @@ Result<void> FindChangedAgainst(ObjectRegistry& registry, const ObjectAccessCont
                                 ObjectHandle object, const TypeLease& lease,
                                 Span<const uint8> baseline, Allocator& scratch,
                                 Array<PropertyPathBuffer>& out) noexcept {
-    auto budget = Budget::Create(scratch, ObjectGraphLimits{});
+    // 저장된 값은 모두 비교할 수 있어야 한다(되돌리기가 이 판정을 먼저 지난다).
+    auto budget = Budget::Create(scratch, UnlimitedGraphLimits());
     if (!budget) {
         return Result<void>::Failure(budget.Error());
     }
