@@ -1,4 +1,4 @@
-#include "../../EnginePlume/Tests/EnginePlumeStaticMeshWorld.h"
+#include "../../EnginePlume/Tests/EnginePlumeStaticMeshWorldRig.h"
 
 #include <Object/ObjectAccessContext.h>
 #include <TestSupport/Test.h>
