@@ -788,6 +788,10 @@ TEST(NetBotReport_WritesWhatHappened) {
     CHECK(document.Root().Find("levels_file").GetString() == StringView("unused"));
     CHECK(!document.Root().Find("failure").IsValid());
 
+    // 아래에서 견주는 것이 생길 때까지 둔다. probe는 100 ms마다 나가고 서버가 확인해야 센다.
+    REQUIRE(arena.RunUntil(
+        run, [&]() noexcept { return run.Status().steps != 0 && run.Status().probes != 0; }));
+
     // 하나를 내쫓는다. 잦은 바뀜은 LeastNs마다 한 줄이다.
     bool isFirst = true;
     arena.bed.Server().ForEachPlayer([&](NetSessionPlayer& player) noexcept {
