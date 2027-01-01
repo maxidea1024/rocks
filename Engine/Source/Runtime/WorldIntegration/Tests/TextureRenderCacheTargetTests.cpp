@@ -689,6 +689,60 @@ TEST(WorldIntegration_RenderTargetCacheWarnsPointSamplingOnce) {
     REQUIRE(rig.cache->Release(FixedId(TargetA)));
 }
 
+// 텍스처 캐시의 로그 수다.
+struct TextureLogCapture : LogErrorCapture {
+    TextureLogCapture() noexcept : LogErrorCapture("WorldIntegration.Textures") {
+    }
+};
+
+// 준비가 실패하면 원인을 아는 층이 이미 Error를 남겼으므로 캐시는 Error도 Warning도 남기지 않는다.
+// 읽기가 실패하면 캐시가 알린다: 첫 판은 Warning, 새 판은 Error다(AssetSystem 22.11절).
+TEST(WorldIntegration_TextureCacheDoesNotRepeatReportedFailures) {
+    for (const bool isPrepareFailure : {false, true}) {
+        TextureLogCapture logs;
+        REQUIRE(logs.started);
+        TextureRenderCacheRig version;
+        RenderTargetNode saved{TargetA};
+        saved.sizeX = 16;
+        REQUIRE(version.ready && version.AddRenderTarget(saved));
+        TextureRenderCacheRig rig;
+        REQUIRE(StartTarget(rig, {TargetA}));
+        REQUIRE(rig.Save(version, {TargetA}));
+        if (isPrepareFailure) {
+            rig.preparer.broken = FixedId(TargetA);
+        } else {
+            TestPackageIo::File* file = rig.io.FindFile(version.paths[0].View());
+            REQUIRE(file != nullptr);
+            file->completeError = ErrorCode::IoError;
+        }
+
+        (void)rig.cache->Update();
+        REQUIRE(rig.RunFrame());
+        (void)rig.cache->Update();
+        CHECK(rig.InfoOf(TargetA).refreshFailed);
+        CHECK(rig.InfoOf(TargetA).state == TextureRenderState::Ready);
+        CHECK(logs.Errors() == (isPrepareFailure ? 0u : 1u) && logs.Warnings() == 0);
+        REQUIRE(rig.cache->Release(FixedId(TargetA)));
+
+        TextureRenderCacheRig first;
+        REQUIRE(first.ready && first.AddRenderTarget({TargetA}) && first.Start(true));
+        if (isPrepareFailure) {
+            first.preparer.broken = FixedId(TargetA);
+        } else {
+            TestPackageIo::File* file = first.io.FindFile(first.paths[0].View());
+            REQUIRE(file != nullptr);
+            file->completeError = ErrorCode::IoError;
+        }
+
+        REQUIRE(first.cache->Acquire(FixedId(TargetA)));
+        REQUIRE(first.RunFrame());
+        CHECK(first.InfoOf(TargetA).state == TextureRenderState::Failed);
+        CHECK(logs.Errors() == (isPrepareFailure ? 0u : 1u));
+        CHECK(logs.Warnings() == (isPrepareFailure ? 0u : 1u));
+        REQUIRE(first.cache->Release(FixedId(TargetA)));
+    }
+}
+
 // 첫 판을 만들지 못하면 Failed이고 쓰는 쪽이 그 오류를 받는다. 모양을 바꾸면 살아난다.
 TEST(WorldIntegration_RenderTargetCacheFirstVersionFails) {
     for (const bool isDeviceFailure : {false, true}) {

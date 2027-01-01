@@ -46,8 +46,7 @@ public static class TargetReach
         {
             foreach (NativeConfiguration configuration in Configurations)
             {
-                var context = new BuildContext(root, Path.Combine(root, "out", "policy-reach"), platform, architecture, configuration);
-                failures.AddRange(Failures(RuleLoader.LoadAll(rulesAssembly, context), root, platform, configuration));
+                failures.AddRange(Failures(PolicySources.Rules(root, rulesAssembly, platform, architecture, configuration), root, platform, configuration));
             }
         }
 

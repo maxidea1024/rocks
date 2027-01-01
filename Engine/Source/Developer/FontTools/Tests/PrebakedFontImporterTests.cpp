@@ -701,10 +701,6 @@ TEST(PrebakedFontImporter_ReimportKeepsUserSettings) {
     const AssetId font = at.result.id;
     REQUIRE(at.result.outputs.Size() == 1);
     const AssetId page = at.result.outputs[0].id;
-    Assignments onDemand(env.allocator);
-    onDemand.Add("cacheType=OnDemand");
-    REQUIRE(
-        at.service.Set(at.scene.lock, "/Game/Title", onDemand.list.View(), false, at.diagnostics));
     Assignments world(env.allocator);
     world.Add("lodGroup=World");
     REQUIRE(at.service.Set(at.scene.lock, "/Game/Title_Page0", world.list.View(), false,
@@ -714,7 +710,7 @@ TEST(PrebakedFontImporter_ReimportKeepsUserSettings) {
 
     const auto isFont = [&](bool distanceField) noexcept {
         return at.With<Font>("/Game/Title", [&](const Font& value, Package&) noexcept {
-            return value.cacheType == FontCacheType::OnDemand &&
+            return value.cacheType == FontCacheType::Prebaked &&
                    (value.prebaked.distanceFieldRadius > 0.0f) == distanceField &&
                    value.prebaked.emScale == 1024.0f / 20.0f;
         });
@@ -732,6 +728,37 @@ TEST(PrebakedFontImporter_ReimportKeepsUserSettings) {
     CHECK(at.IsPage("/Game/Title_Page0", TextureCompressionSettings::Default, true,
                     TextureGroup::World));
     CHECK(Matches(env, at.scene, at.service.Index()));
+}
+
+// 종류를 On Demand로 되돌린 글꼴은 굽지 않는다. 다시 Prebaked로 바꾸면 앞의 페이지를 쓴다.
+TEST(PrebakedFontImporter_RejectsOnDemandFonts) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    PrebakedScene at(env, sources, "prebaked-on-demand");
+    REQUIRE(at.ready && at.Put(RobotoPath, "Title.ttf"));
+    REQUIRE(at.Import("/Game/Title", {"height=20", "characters=ABC"}) == ErrorCode::None);
+    REQUIRE(at.result.outputs.Size() == 1);
+    const AssetId page = at.result.outputs[0].id;
+    const auto setType = [&](const char* assignment) noexcept {
+        Assignments type(env.allocator);
+        type.Add(assignment);
+        return at.service.Set(at.scene.lock, "/Game/Title", type.list.View(), false,
+                              at.diagnostics) &&
+               at.service.Packages().CloseOpened({});
+    };
+    REQUIRE(setType("cacheType=OnDemand"));
+    const Array<uint8> font = at.File("Content/Title.rasset");
+    const Array<uint8> pixels = at.File("Content/Title_Page0.rasset");
+    CHECK(at.Reimport("/Game/Title", {"height=30"}) == ErrorCode::Unsupported &&
+          at.failure.code == AssetDiagnosticCode::FontNotPrebaked);
+    CHECK(SameBytes(at.scene.files.Bytes("Content/Title.rasset"), font.View()) &&
+          SameBytes(at.scene.files.Bytes("Content/Title_Page0.rasset"), pixels.View()));
+
+    REQUIRE(setType("cacheType=Prebaked"));
+    REQUIRE(at.Reimport("/Game/Title", {"height=30"}) == ErrorCode::None);
+    CHECK(at.result.outputs.Size() == 1 && at.result.outputs[0].id == page);
 }
 
 TEST(PrebakedFontImporter_ReimportsCharacterFiles) {

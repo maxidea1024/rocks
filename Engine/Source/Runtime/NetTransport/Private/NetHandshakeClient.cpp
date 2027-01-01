@@ -1,5 +1,6 @@
 #include "NetHandshakeClient.h"
 
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 
 #include "NetWire.h"
@@ -32,6 +33,7 @@ Result<void> NetHandshakeClient::TryStart(const crypto::ChannelPublicKey& server
         return Result<void>::Failure(written.Error());
     }
 
+    serverKey_ = serverKey;
     startNs_ = nowNs;
     nextSendNs_ = nowNs;
     intervalNs_ = HelloFirstIntervalNs;
@@ -40,6 +42,7 @@ Result<void> NetHandshakeClient::TryStart(const crypto::ChannelPublicKey& server
 
 Span<const uint8> NetHandshakeClient::TakeHello(uint64 nowNs) noexcept {
     ++sentCount_;
+    firstSendNs_ = math::Min(firstSendNs_, nowNs);
     nextSendNs_ = nowNs + intervalNs_;
     intervalNs_ *= 2;
     return Span<const uint8>(hello_);
@@ -74,6 +77,18 @@ bool NetHandshakeClient::AcceptReject(Span<const uint8> datagram) noexcept {
 
     rejectReason_ = static_cast<NetRejectReason>(reason);
     rejectVersion_ = LoadLittleEndian<uint32>(datagram.Data() + NetRejectVersionOffset);
+    return true;
+}
+
+bool NetHandshakeClient::TryRestart(uint64 nowNs) noexcept {
+    NetHandshakeClient next;
+    if (hasRestarted_ || !next.TryStart(serverKey_, nowNs)) {
+        return false;
+    }
+
+    next.sentCount_ = sentCount_;
+    next.hasRestarted_ = true;
+    *this = Move(next);
     return true;
 }
 

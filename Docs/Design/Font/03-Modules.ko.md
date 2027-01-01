@@ -22,7 +22,8 @@ TextLayoutBackend(ClientOnly) → TextLayout + Private { FreeType, HarfBuzz, Icu
 GameFonts(ClientOnly) → { AssetRuntime, UiFramework } + Private { Font, Localization, TextLayout, TextLayoutBackend, UiWindowHost, UiWorld }
 FreeType → { Zlib, Brotli, LibPng }     HarfBuzz → { FreeType, Icu }     LibPng → { Zlib }
 UiCore → TextLayout(글꼴 계약)           UiRender → { UiCore, Graphics, NanoSvg }
-Engine(Canvas·TextRenderComponent, 후속) → { Font, TextLayout }
+Engine(Canvas, 후속) → { Font, TextLayout }
+WorldText(TextRenderComponent, 18장) → { WorldIntegration, Font, Localization }
 ```
 
 - `TextLayout`이 Object를 모르는 것은 UiToolkit 2절 규칙(UiCore와 같은 층)이다. 그래서 에셋 참조가 든 저장 기술은 `Font`에, 해석이 끝난 실행용 조합 글꼴(`ResolvedCompositeFont`)은 `TextLayout`에 둔다(FD2). UE는 두 역할을 `FCompositeFont` 하나가 맡는다.

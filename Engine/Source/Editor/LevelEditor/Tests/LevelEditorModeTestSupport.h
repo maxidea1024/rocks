@@ -30,7 +30,7 @@ inline constexpr uint64 ScriptModeCommandDomain = 0x4C45564D4F444553ull;
 
 // 시험 모드의 답과 기록이다(모드보다 오래 산다). 사건은 한 글자씩 쌓는다: 켬 E, 끝 X, 키 누름 K,
 // 화면 만들기 U, 키 뗌 k, 누름 P, 끌기 D, 뗌 R, 누름 잃음 L, hover H, hover 끝 h, 클릭 C, 맞은 것
-// O, 사각형 M, 편집 명령 Z, Tick T.
+// O, 사각형 M, 휠 W, 편집 명령 Z, Tick T.
 struct ModeScript {
     explicit ModeScript(Allocator& allocator) noexcept : events(allocator) {
     }
@@ -51,6 +51,9 @@ struct ModeScript {
     bool takesPress = false;
     bool takesClick = false;
     bool takesPicked = false;
+    bool takesWheel = false;
+    // 마지막으로 온 휠의 칸 수다.
+    float notches = 0.0f;
     // 마지막으로 온 맞은 컴포넌트다.
     ObjectHandle picked;
     bool needsTick = false;
@@ -117,6 +120,13 @@ public:
         script_.Add('L');
     }
 
+    bool OnWheel(EditorViewportView&, const EditorViewportPointer&,
+                 float notches) noexcept override {
+        script_.Add('W');
+        script_.notches = notches;
+        return script_.takesWheel;
+    }
+
     void OnHover(EditorViewportView&,
                  const Optional<EditorViewportPointer>& pointer) noexcept override {
         script_.Add(pointer ? 'H' : 'h');
@@ -129,9 +139,9 @@ public:
     }
 
     bool OnPicked(EditorViewportView&, const EditorViewportClick&,
-                  ObjectHandle component) noexcept override {
+                  const EditorPickedItem& item) noexcept override {
         script_.Add('O');
-        script_.picked = component;
+        script_.picked = item.component;
         return script_.takesPicked;
     }
 

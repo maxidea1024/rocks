@@ -82,6 +82,8 @@ void ToolBarBuilder::Push(SharedPtr<ToolBarBlock> block, bool noIndent) noexcept
             block->overlayColor = nextOverlayColor_;
         }
 
+        block->liveOverlay = Move(nextLiveOverlay_);
+        nextLiveOverlay_ = {};
         block->downArrow = nextDownArrow_;
         nextOverlay_ = VectorImageKey{};
         nextOverlayColor_ = ColorRef{ColorSource::Foreground};
@@ -350,6 +352,10 @@ void ToolBarBuilder::SetNextBlockOverlay(VectorImageKey icon, ColorRef color) no
     nextOverlayColor_ = color;
 }
 
+void ToolBarBuilder::SetNextBlockLiveOverlay(Delegate<ToolBarOverlay()>&& overlay) noexcept {
+    nextLiveOverlay_ = Move(overlay);
+}
+
 void ToolBarBuilder::SetNextBlockLabelVisibility(Optional<bool> visible) noexcept {
     nextLabelVisibility_ = visible;
 }
@@ -362,6 +368,7 @@ void ToolBarBuilder::DropNextBlockLook() noexcept {
     nextStyle_ = String(allocator_);
     nextOverlay_ = VectorImageKey{};
     nextOverlayColor_ = ColorRef{ColorSource::Foreground};
+    nextLiveOverlay_ = {};
     nextLabelVisibility_ = {};
     nextDownArrow_ = true;
 }

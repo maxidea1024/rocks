@@ -11,6 +11,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <EditorFramework/Rendering/SceneViewProvider.h>
 #include <EditorFramework/Rendering/SceneViewRegistration.h>
+#include <EditorFramework/Shell/TryoutShownView.h>
 #include <EditorFramework/Shell/TryoutViewports.h>
 #include <Engine/Engine.h>
 #include <Gameplay/Camera/PlayerCamera.h>
@@ -134,6 +135,9 @@ public:
     const SharedPtr<TryoutGameView>& View() const noexcept {
         return view_;
     }
+
+    // 지금 보이는 그림이다(ShellTryoutState::ShownView).
+    Optional<TryoutShownView> ShownView() const noexcept;
 
     // 마우스 안내 글이다(두지 않았으면 null — self-test·시험).
     const TryoutMouseHint* MouseHint() const noexcept {

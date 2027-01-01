@@ -14,7 +14,9 @@ constexpr uint64 RateLowerNumerator = 85;
 constexpr uint64 RateLowerDenominator = 100;
 constexpr uint32 RateRaiseDivisor = 20;
 
-bool IsCongested(const NetRateSample& sample) noexcept {
+} // namespace
+
+bool NetRateController::IsCongested(const NetRateSample& sample) noexcept {
     if (sample.lossSampleCount >= RateMinimumLossSamples &&
         sample.lossPercent > RateLossThresholdPercent) {
         return true;
@@ -24,8 +26,6 @@ bool IsCongested(const NetRateSample& sample) noexcept {
     const uint64 rise = half > RateMinimumDelayRiseNs ? half : RateMinimumDelayRiseNs;
     return sample.smoothedRttNs > sample.minimumRttNs + rise;
 }
-
-} // namespace
 
 void NetRateController::Reset(const NetRateLimits& limits, uint64 nowNs) noexcept {
     limits_ = limits;
@@ -54,6 +54,16 @@ NetRateChange NetRateController::Evaluate(const NetRateSample& sample, uint64 no
     const uint32 step = limits_.maximum / RateRaiseDivisor;
     rate_ += step < room ? step : room;
     return rate_ != before ? NetRateChange::Raised : NetRateChange::None;
+}
+
+NetRateChange NetRateController::Restore(uint32 bytesPerSecond) noexcept {
+    const uint32 target = bytesPerSecond < limits_.maximum ? bytesPerSecond : limits_.maximum;
+    if (target <= rate_) {
+        return NetRateChange::None;
+    }
+
+    rate_ = target;
+    return NetRateChange::Raised;
 }
 
 } // namespace rocks::net

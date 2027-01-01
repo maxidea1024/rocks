@@ -100,6 +100,7 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/NetReplication/Private/NetTrafficMeter.h",
         "Engine/Source/Runtime/NetTransport/Private/NetHandshakeClient.h",
         "Engine/Source/Runtime/NetTransport/Private/NetHandshakeServer.h",
+        "Engine/Source/Runtime/NetTransport/Private/NetReceiveLane.h",
         "Engine/Source/Runtime/NetGame/Private/NetPlacedParts.h",
         "Engine/Source/Runtime/NetGame/Private/NetPlacementWriter.h",
         "Engine/Source/Runtime/NetGame/Private/NetPrefabStore.h",
@@ -554,7 +555,7 @@ public static partial class PolicyChecks
                 continue;
             }
 
-            string code = WithoutCommentsAndLiterals(File.ReadAllText(path, StrictUtf8));
+            string code = WithoutCommentsAndLiterals(PolicySources.ReadText(path));
             string macro = "ROCKS_" + owner.ToUpperInvariant() + "_API";
             if (!Regex.IsMatch(code, @"\bclass\s+" + macro + @"\s+" + Regex.Escape(className) + @"\b", RegexOptions.CultureInvariant,
                 RegexLimits.MatchTimeout))
@@ -572,7 +573,7 @@ public static partial class PolicyChecks
                 continue;
             }
 
-            string code = WithoutCommentsAndLiterals(File.ReadAllText(path, StrictUtf8));
+            string code = WithoutCommentsAndLiterals(PolicySources.ReadText(path));
             bool header = relative.EndsWith(".h", StringComparison.Ordinal);
             foreach (Match match in ModuleApiMacroToken.Matches(code))
             {

@@ -5,7 +5,6 @@
 
 #include "RenderTargets/TerrainPatchTargets.h"
 #include "TerrainEditorTextureOpen.h"
-#include "Tools/TerrainTextureStrips.h"
 
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Error.h>
@@ -14,6 +13,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <TerrainEditor/TerrainEditorPatchImages.h>
+#include <TerrainTools/Textures/TerrainTextureStrips.h>
 #include <Texture/RenderTargetTexture.generated.h>
 #include <Texture/RenderTargetTexture.h>
 #include <TextureTools/TextureLinearDecode.h>

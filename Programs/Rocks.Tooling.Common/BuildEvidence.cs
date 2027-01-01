@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO.Enumeration;
 using System.Security.Cryptography;
@@ -24,6 +25,9 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
         "Programs/UiDemo/GalleryContent/Intermediate"
     ];
 
+    // 내용을 모두 세는 최상위 폴더다.
+    private static readonly string[] SourceDirectories = ["Core", "Engine", "Programs", "Build", "Templates", ".github"];
+
     /// <summary>
     /// 스캔하던 폴더가 사라져서 난 오류인지다. Windows는 지우는 중인 폴더를 열면 접근 거부를 준다. 폴더가 남아 있으면 진짜 오류이므로 false다.
     /// </summary>
@@ -40,46 +44,72 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
 
         // 디렉터리 열거가 주는 속성·크기·수정 시각을 그대로 쓴다 — 항목마다 GetAttributes·FileInfo를 부르면 저장소 전체(파일 약 1.6만 개)를
         // 빌드 시작·끝마다 두 번씩 stat했다(Docs/Design/BuildReuse 9.4절). stamp는 FileInfo의 크기·UTC 수정 시각과 같은 값이다.
-        List<(string Path, FileStamp? Stamp)> files = [];
-        foreach (string directory in new[] { "Core", "Engine", "Programs", "Build", "Templates", ".github" })
-        {
-            if (Directory.Exists(Path.Combine(root, directory)))
-            {
-                Visit(Path.Combine(root, directory));
-            }
-        }
-
+        ConcurrentQueue<(string Path, FileStamp? Stamp)> sources = [];
+        ParallelReads.Walk(SourceDirectories.Select(directory => Path.Combine(root, directory)).Where(Directory.Exists), Visit);
+        List<(string Path, FileStamp? Stamp)> named = [];
         foreach (string name in new[] { ".clang-format", ".editorconfig",
             "global.json", "NuGet.Config", "NuGet.config", "Rocks.slnx", "Rocks.proj", "Directory.Build.props", "Directory.Build.targets", "Directory.Build.rsp" })
         {
             if (File.Exists(Path.Combine(root, name)))
             {
-                files.Add((Path.Combine(root, name), SnapshotStamp(Path.Combine(root, name))));
+                named.Add((Path.Combine(root, name), SnapshotStamp(Path.Combine(root, name))));
             }
         }
+
         // 일반 소스 목록 밖의 프로젝트 하위 디렉터리에 둔 identity 명세도 감시한다.
-        VisitIdentities(root);
-        files = files.DistinctBy(file => file.Path, OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
-            .OrderBy(file => Relative(file.Path), StringComparer.Ordinal).ToList();
+        ConcurrentQueue<(string Path, FileStamp? Stamp)> identities = [];
+        ParallelReads.Walk([root], VisitIdentities);
+        (string Path, FileStamp? Stamp)[] files = sources.Concat(named).Concat(identities)
+            .DistinctBy(file => file.Path, OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
+            .OrderBy(file => Relative(file.Path), StringComparer.Ordinal).ToArray();
         // 파일 내용 해시는 정체(크기·수정 시각)가 같으면 기억한 값이다(FileHashCache.SourceSnapshots — 빌드마다 저장소 전체를 다시 읽던 비용).
         FileHashCache.SourceSnapshots.Attach(Path.Combine(root, "out", ".rocks-source-hashes.json"));
-        using IncrementalHash digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        foreach ((string path, FileStamp? listed) in files)
+        string[] hashes = new string[files.Length];
+        ParallelReads.For(files.Length, index =>
         {
-            digest.AppendData(Encoding.UTF8.GetBytes(Relative(path) + "\0"));
-            string hash = listed is FileStamp stamp
+            (string path, FileStamp? listed) = files[index];
+            hashes[index] = listed is FileStamp stamp
                 ? FileHashCache.SourceSnapshots.Get(path, stamp, Sha256Hex, SnapshotStamp) : Sha256Hex(path);
-            digest.AppendData(Convert.FromHexString(hash));
+        });
+        // digest는 읽은 순서가 아니라 정렬한 경로 순서로 만든다.
+        using IncrementalHash digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        for (int index = 0; index < files.Length; index++)
+        {
+            digest.AppendData(Encoding.UTF8.GetBytes(Relative(files[index].Path) + "\0"));
+            digest.AppendData(Convert.FromHexString(hashes[index]));
         }
 
-        return new("sha256(path-NUL-sha256(file))", Convert.ToHexStringLower(digest.GetHashAndReset()), files.Count);
+        return new("sha256(path-NUL-sha256(file))", Convert.ToHexStringLower(digest.GetHashAndReset()), files.Length);
 
-        void VisitIdentities(string directory)
+        List<string> VisitIdentities(string directory)
         {
+            // 시험이 루트 아래 만든 임시 폴더(rocks-asset-database-* 등)는 목록을 읽은 뒤 지워질 수 있다. 없는 폴더에는
+            // 명세도 없으므로 빼고 이어 간다. 폴더가 남아 있는데 난 오류는 그대로 던진다.
+            bool isRoot = directory == root;
+            try
+            {
+                return ListIdentities(directory, isRoot);
+            }
+            catch (Exception error) when (!isRoot && VanishedDuringScan(error, directory))
+            {
+                return [];
+            }
+        }
+
+        List<string> ListIdentities(string directory, bool isRoot)
+        {
+            List<string> directories = [];
+            List<(string, FileStamp?)> manifests = [];
             foreach ((string entry, FileAttributes attributes, FileStamp stamp) in Entries(directory))
             {
                 bool isDirectory = (attributes & FileAttributes.Directory) != 0;
                 string name = Path.GetFileName(entry);
+                // 루트 아래에 둔 다른 작업 사본(.claude/worktrees의 worktree 등)은 이 저장소의 입력이 아니다.
+                if (name == ".git" && !isRoot)
+                {
+                    return [];
+                }
+
                 if ((attributes & FileAttributes.ReparsePoint) != 0)
                 {
                     if (!isDirectory && name.EndsWith(".rocksids.json", StringComparison.Ordinal))
@@ -97,26 +127,26 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
                         continue;
                     }
 
-                    if (Relative(entry) is "Build/Artifacts" or "Build/Cache" || IsRunOutput(Relative(entry)))
+                    // 앞에서 모두 센 폴더는 다시 훑지 않는다.
+                    if ((isRoot && SourceDirectories.Contains(name)) || IsRunOutput(Relative(entry)))
                     {
                         continue;
                     }
 
-                    // 시험이 루트 아래 만든 임시 폴더(rocks-asset-database-* 등)는 목록을 읽은 뒤 지워질 수 있다. 없는 폴더에는
-                    // 명세도 없으므로 빼고 이어 간다. 폴더가 남아 있는데 난 오류는 그대로 던진다.
-                    try
-                    {
-                        VisitIdentities(entry);
-                    }
-                    catch (Exception error) when (VanishedDuringScan(error, entry))
-                    {
-                    }
+                    directories.Add(entry);
                 }
                 else if (name.EndsWith(".rocksids.json", StringComparison.Ordinal))
                 {
-                    files.Add((entry, stamp));
+                    manifests.Add((entry, stamp));
                 }
             }
+
+            foreach ((string, FileStamp?) manifest in manifests)
+            {
+                identities.Enqueue(manifest);
+            }
+
+            return directories;
         }
 
         string Relative(string path) => Path.GetRelativePath(root, path).Replace('\\', '/');
@@ -145,8 +175,10 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
         // 소스 폴더(예: Public/Engine/Saved)는 그대로 센다.
         static bool IsRunOutput(string relative) =>
             RunOutputDirectories.Any(directory => relative == directory || relative.StartsWith(directory + "/", StringComparison.Ordinal));
-        void Visit(string directory)
+
+        List<string> Visit(string directory)
         {
+            List<string> directories = [];
             foreach ((string entry, FileAttributes attributes, FileStamp stamp) in Entries(directory))
             {
                 string relative = Relative(entry);
@@ -164,13 +196,15 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
 
                 if ((attributes & FileAttributes.Directory) != 0)
                 {
-                    Visit(entry);
+                    directories.Add(entry);
                 }
                 else
                 {
-                    files.Add((entry, stamp));
+                    sources.Enqueue((entry, stamp));
                 }
             }
+
+            return directories;
         }
     }
 }

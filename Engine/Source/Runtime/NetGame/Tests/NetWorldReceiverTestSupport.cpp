@@ -91,6 +91,15 @@ void ClientWorld::Frame() noexcept {
     nowNs += static_cast<uint64>(ReceiverStep * 1e9);
 }
 
+void ClientWorld::Elapse(uint64 ns) noexcept {
+    constexpr uint64 MostStepNs = 200'000'000;
+    for (uint64 step = 0; ns != 0; ns -= step) {
+        step = ns < MostStepNs ? ns : MostStepNs;
+        nowNs += step;
+        receiver->Settle(nullptr, nowNs);
+    }
+}
+
 bool ClientWorld::HasAuthority(ObjectHandle actor) noexcept {
     auto authority =
         world->With<Actor>(actor, [](Actor& value) noexcept { return value.HasAuthority(); });

@@ -902,21 +902,21 @@
       "name": "rocks::material::FontParameterOverride::font",
       "id": "09da908001af4eada880eae8ce06b8d9",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::material::FontParameterOverride::key",
       "id": "eb8367c49d1a4b90b40f90a92e65a44b",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::material::FontParameterOverride::page",
       "id": "d684ad9c11dd4e1a93a17c212093ba61",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
@@ -1645,6 +1645,13 @@
       "id": "9a6fbfd4411844c2b8f46caa67fed5c7",
       "aliases": [],
       "retired": true
+    },
+    {
+      "kind": "field",
+      "name": "rocks::material::MaterialParameterInfo::isFont",
+      "id": "da26880b928d406b8b3400adaad768de",
+      "aliases": [],
+      "retired": false
     },
     {
       "kind": "field",
@@ -5732,7 +5739,7 @@
       "name": "rocks::material::FontParameterOverride",
       "id": "09aec539b0dc4a5a92360e9edf80bb1a",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "type",

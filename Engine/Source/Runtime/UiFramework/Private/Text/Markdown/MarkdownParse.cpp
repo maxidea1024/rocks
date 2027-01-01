@@ -5,6 +5,7 @@
 #include "MarkdownInline.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <UiFramework/Text/RichText/RichTextEscape.h>
 #include <md4c.h>
 
 namespace rocks::ui {
@@ -38,10 +39,10 @@ constexpr usize MarkdownMaxImageWarnings = 16;
 class MarkdownBuilder {
 public:
     MarkdownBuilder(Allocator& allocator, MarkdownDocument::ImageResolver& resolver) noexcept
-        : blocks_(allocator), storage_(allocator), accessible_(allocator), open_(allocator),
-          spans_(allocator), slugs_(allocator), slugBases_(allocator), warnedImages_(allocator),
-          markup_(allocator), plain_(allocator), alt_(allocator), imageSource_(allocator),
-          scratch_(allocator), resolver_(resolver), allocator_(allocator) {
+        : blocks_(allocator), links_(allocator), storage_(allocator), accessible_(allocator),
+          open_(allocator), spans_(allocator), slugs_(allocator), slugBases_(allocator),
+          warnedImages_(allocator), markup_(allocator), plain_(allocator), alt_(allocator),
+          imageSource_(allocator), scratch_(allocator), resolver_(resolver), allocator_(allocator) {
     }
 
     Result<void> Run(StringView markdown) noexcept {
@@ -74,6 +75,7 @@ public:
 
     void MoveInto(MarkdownDocument& document) noexcept {
         document.blocks_ = Move(blocks_);
+        document.links_ = Move(links_);
         document.storage_ = Move(storage_);
         document.accessible_ = Move(accessible_);
         document.truncated_ = truncated_;
@@ -602,11 +604,21 @@ private:
         }
 
         if (made) {
-            made = markdown::AppendEscaped(markup_, encoded.View());
+            made = AppendRichTextEscaped(markup_, encoded.View());
         }
 
         if (made) {
             made = markup_.TryAppend("\">");
+        }
+
+        if (made) {
+            made = links_.TryPushBack({.block = open_[open_.Size() - 1].block,
+                                       .hrefOffset = storage_.View().ByteCount(),
+                                       .hrefLength = encoded.View().ByteCount()});
+        }
+
+        if (made) {
+            made = storage_.TryAppend(encoded.View());
         }
 
         if (made) {
@@ -647,7 +659,7 @@ private:
                 }
 
                 if (appended) {
-                    appended = markdown::AppendEscaped(markup_, path);
+                    appended = AppendRichTextEscaped(markup_, path);
                 }
 
                 if (appended) {
@@ -655,7 +667,7 @@ private:
                 }
 
                 if (appended) {
-                    appended = markdown::AppendEscaped(markup_, alt);
+                    appended = AppendRichTextEscaped(markup_, alt);
                 }
 
                 if (appended) {
@@ -687,7 +699,7 @@ private:
         }
 
         if (appended) {
-            appended = markdown::AppendEscaped(markup_, alt);
+            appended = AppendRichTextEscaped(markup_, alt);
         }
 
         if (appended) {
@@ -774,7 +786,7 @@ private:
 
         auto appended = Move(decoded);
         if (appended) {
-            appended = markdown::AppendEscaped(markup_, scratch_.View());
+            appended = AppendRichTextEscaped(markup_, scratch_.View());
         }
 
         if (appended) {
@@ -824,7 +836,7 @@ private:
         }
 
         if (appended) {
-            appended = markdown::AppendEscaped(markup_, scratch_.View());
+            appended = AppendRichTextEscaped(markup_, scratch_.View());
         }
 
         if (appended) {
@@ -896,6 +908,7 @@ private:
     }
 
     Array<MarkdownBlock> blocks_;
+    Array<MarkdownLink> links_;
     String storage_;
     String accessible_;
     Array<OpenBlock> open_;

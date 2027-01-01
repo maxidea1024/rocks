@@ -216,8 +216,7 @@ TEST(NetRpcHold_ArgumentsThatNeverRegisterAreNull) {
     // 등록될 것이라는데 5 s가 지났다.
     const auto late = MakePending(bed);
     Show(bed, object, late.root.Handle());
-    bed.now += 4'999 * MsNs;
-    bed.Pass();
+    bed.Elapse(4'999 * MsNs);
     CHECK(bed.Rpcs().HeldCalls() == 1);
     bed.now += MsNs;
     (void)bed.Sync();
@@ -314,14 +313,44 @@ TEST(NetRpcHold_PartsBeingAddedHoldTheRest) {
     constexpr uint64 WaitNs = NetRpcOutbox::MaxArgumentWaitMs * MsNs;
     bed.server.Get(next).SendTell(1);
     bed.Server(object).SendTell(59 + Half);
-    bed.now += WaitNs - 1;
-    bed.Pass();
+    bed.Elapse(WaitNs - 1);
     CHECK(bed.Rpcs().HeldCalls() == 2);
-    ++bed.now;
-    bed.Pass();
+    bed.Elapse(1);
     CHECK((bed.Rpcs().HeldCalls() == 0 && bed.CallDrops(NetRpcDrop::TooEarly) == 2));
     bed.Drain();
     CHECK((bed.Heard(object, 0, 60 + Half) && bed.IsBalanced()));
+}
+
+// 이쪽이 멈춘 동안에는 등록도 판정도 나아가지 않았다. 신뢰 RPC는 그 뒤로 이어서 기다리고, 비신뢰
+// RPC는 보통 시각으로 낡는다.
+TEST(NetRpcHold_StallsDoNotEndTheWait) {
+    ReplicationTypes types;
+    for (const bool comes : {true, false}) {
+        RpcEventBed bed(types);
+        const auto object = bed.Add();
+        auto other = MakePending(bed);
+        Show(bed, object, other.root.Handle());
+        bed.Server(object).SendPoint(WeakObjectRef<Object>(other.root.Handle()));
+        bed.Elapse(50 * MsNs);
+        CHECK(bed.Rpcs().HeldCalls() == 2);
+        bed.now += 60'000 * MsNs;
+        (void)bed.Sync();
+        CHECK((Ran(bed, object, {-1}) && bed.Rpcs().HeldCalls() == 1));
+        bed.Elapse((NetRpcOutbox::MaxArgumentWaitMs - 400) * MsNs);
+        CHECK(bed.Rpcs().HeldCalls() == 1);
+        if (comes) {
+            Register(bed, other);
+        } else {
+            bed.Elapse(400 * MsNs);
+            CHECK(bed.Rpcs().HeldCalls() == 0);
+        }
+
+        (void)bed.Sync();
+        bed.Drain();
+        CHECK(Ran(bed, object, {-1, 0}));
+        CHECK(bed.On(object)->target.IsNull() == !comes);
+        CHECK(bed.IsBalanced());
+    }
 }
 
 // 비신뢰 RPC는 신뢰 RPC의 자리를 차지하지 않는다.

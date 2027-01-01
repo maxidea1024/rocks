@@ -75,6 +75,9 @@ bool CooksMeshPolyte(const TargetProfile& profile,
 // 두 종류의 메시가 함께 쓰는 설정과 버전을 키에 적는다. voxel 값은 Voxelize일 때만 적는다.
 void WritePolyteKey(NuggetKeyWriter& writer, const VirtualGeometrySettings& settings) noexcept;
 
+// 빌드가 쓰는 voxel 설정을 키에 적는다. 꺼져 있으면 아무것도 적지 않는다.
+void WriteVoxelKey(NuggetKeyWriter& writer, const VirtualGeometrySettings& settings) noexcept;
+
 // 빌드할 수 없는 설정을 거른다. 어느 값이 틀렸는지 로그에 남긴다. 오류(진단은 context.failure):
 // 음수인 voxelLevel이나 numRays, 음수이거나 유한하지 않은 rayBackUp은 InvalidSetting.
 Result<void> CheckPolyteSettings(const CookContext& context,

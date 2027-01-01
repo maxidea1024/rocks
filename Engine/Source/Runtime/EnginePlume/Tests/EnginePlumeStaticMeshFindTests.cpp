@@ -7,6 +7,7 @@
 #include <EnginePlume/PlumeStaticMeshSourceMode.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
+#include <Object/ObjectAccessContext.h>
 #include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeLimits.h>
 #include <Plume/PlumeObjectSpace.h>
@@ -201,6 +202,32 @@ TEST(EnginePlumeStaticMeshFind_UserValue) {
         MeshPortInstance port(rig.allocator, Move(settings), instance);
         CHECK(Found(port, item.component, item.mesh));
     }
+}
+
+// User 값이 메시 에셋 객체(Asset 공간)면 그 에셋이다. World tick처럼 World 문맥이 열린 동안에도
+// 찾는다(에셋 Registry의 Package 읽기가 WrongContext이던 결함 — 2027-01-01).
+TEST(EnginePlumeStaticMeshFind_UserMeshAssetInWorldScope) {
+    StaticMeshWorldRig rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle actor = rig.SpawnActor();
+    REQUIRE(!rig.AddMeshComponent(actor, MeshOneQuad).IsNull());
+    REQUIRE(rig.SettleAndTick());
+    auto lease = rig.manager->AcquireResidentLease(MeshId(MeshOneQuad));
+    REQUIRE(lease);
+    ObjectHandle mesh;
+    REQUIRE(rig.manager->With(
+        lease.Value(), [&](ObjectHandle representative) noexcept { mesh = representative; }));
+    REQUIRE(!mesh.IsNull());
+    PlumeSystemInstance* instance = rig.AddEffect(ObjectHandle{});
+    REQUIRE(instance != nullptr);
+    REQUIRE(instance->Users().AddParameter(UserSourceName, PlumeTypes::Object));
+    REQUIRE(instance->Users().SetObject(UserSourceName, mesh, PlumeObjectSpace::Asset));
+
+    const ObjectAccessScope scope(rig.world->Access());
+    StaticMeshPortSettings settings = MeshSettings(rig, Mode::MeshParameterBinding);
+    REQUIRE(settings.meshParameter.TryAssign(UserSourceName));
+    MeshPortInstance port(rig.allocator, Move(settings), instance);
+    CHECK(Found(port, ObjectHandle{}, MeshOneQuad));
 }
 
 // 붙은 부모(차례 3b): 자기 포함 사슬에서 첫 정적 메시 컴포넌트(메시가 비어도 — 중간 비메시

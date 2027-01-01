@@ -37,6 +37,8 @@ ROCKS_MESHTOOLS_API int32 StaticMeshLodLightmapResolution(int32 resolution, uint
 // - 축소 설정이 켜진 LOD라도 원본이 있으면 따로 굽는다(UE와 같고, 생성 LOD 판정과 다르다).
 // - baked LOD가 있으면 따로 굽는다. baked LOD의 라이트맵 UV는 UE가 만든 것이라 Rocks가 만든 LOD 0
 //   UV와 맞지 않는다(Docs/Design/Ignis 15.2절). SpeedTree 예외는 Rocks에 없다.
+// - 조립 메시(StaticMesh::assembly)는 늘 참이다. 라이트맵이 없고, 구운 그림자의 항목은 LOD 0에만
+//   있다(Docs/Design/Ignis 14.8.9절).
 ROCKS_MESHTOOLS_API bool StaticMeshLodsShareStaticLighting(const StaticMesh& mesh) noexcept;
 
 } // namespace rocks

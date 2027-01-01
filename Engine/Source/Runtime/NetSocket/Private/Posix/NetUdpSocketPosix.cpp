@@ -102,18 +102,24 @@ public:
         return OpenSocket(desc_.bindAddress.IsValid() ? desc_.bindAddress.Port() : desc_.port);
     }
 
-    Result<uint32> Receive(Span<NetReceiveSlot> slots, NetStatBlock& stats) noexcept override {
-        // 잘려서 버린 자리는 뒤의 것을 당겨 채우므로, 한 묶음을 모두 버리면 다시 받는다.
-        while (!slots.IsEmpty()) {
+    Result<NetReceived> Receive(Span<NetReceiveSlot> slots, NetStatBlock& stats) noexcept override {
+        // 잘려서 버린 자리는 뒤의 것을 당겨 채우므로, 한 묶음을 모두 버리면 다시 받는다. 긴 것만
+        // 쏟아져도 돌아오도록 횟수를 막는다.
+        for (uint32 attempt = 0; attempt < MaxSkippedErrors && !slots.IsEmpty(); ++attempt) {
             const usize count = slots.Size() < MessageBatchCount ? slots.Size() : MessageBatchCount;
             auto received = ReceiveBatch(slots.Left(count), stats);
-            if (!received || received.Value().kept != 0 || !received.Value().any) {
-                return received ? Result<uint32>::Success(received.Value().kept)
-                                : Result<uint32>::Failure(received.Error());
+            if (!received) {
+                return Result<NetReceived>::Failure(received.Error());
+            }
+
+            const ReceivedBatch batch = received.Value();
+            if (batch.kept != 0 || !batch.any) {
+                return Result<NetReceived>::Success(
+                    {.count = batch.kept, .isDrained = batch.isDrained});
             }
         }
 
-        return Result<uint32>::Success(0);
+        return Result<NetReceived>::Success({});
     }
 
     Result<uint32> Send(Span<const NetSendDatagram> datagrams,
@@ -202,6 +208,8 @@ private:
         uint32 kept = 0;
         // 하나라도 읽었는지(모두 버렸을 수 있다).
         bool any = false;
+        // 소켓이 빈 것을 보았는지다. 덜 채운 묶음은 오류로 멈춘 것일 수 있어 다시 읽어 본다.
+        bool isDrained = false;
     };
 
     // signal(EINTR)과 이전 송신의 ICMP 오류(ECONNREFUSED 등)는 읽으면 지워지므로 건너뛴다. 오류가
@@ -242,7 +250,8 @@ private:
                 return Result<ReceivedBatch>::Failure(ErrorCode::IoError);
             }
 
-            return Result<ReceivedBatch>::Success(ReceivedBatch{});
+            return Result<ReceivedBatch>::Success(
+                {.isDrained = received < 0 && IsWouldBlock(errno)});
         }
 
         const uint64 nowNs = NowNs();

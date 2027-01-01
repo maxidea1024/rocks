@@ -166,6 +166,17 @@ bool StartWith(RenderFixture& fixture, InstancedStaticMeshComponent& ism, SceneC
            update.allFlags == render::RenderInstanceSlotReset && SameAsComponent(scene, ism);
 }
 
+// 번호로 구한 것과 겹치지 않는 random이다: 1/count 간격이다.
+Array<float> MakeRandoms(Allocator& allocator, usize count) noexcept {
+    Array<float> made(allocator);
+    CHECK(made.TryResize(count));
+    for (usize index = 0; index < made.Size(); ++index) {
+        made[index] = static_cast<float>(index) / static_cast<float>(count);
+    }
+
+    return made;
+}
+
 struct PrepareJob {
     InstancedStaticMeshInstances* instances = nullptr;
     int32 seed = 0;
@@ -512,8 +523,10 @@ bool EditAtRandom(RenderFixture& fixture, InstancedStaticMeshComponent& ism,
         constexpr usize NextCount = 30;
         InstancedStaticMeshInstances next(fixture.allocator);
         Array<float> custom(fixture.allocator);
+        const bool ownRandoms = random.NextUInt32Below(2) == 0;
         return custom.TryResize(NextCount * 2).IsOk() &&
                next.Assign(MakeInstances(fixture.allocator, NextCount), Move(custom), 2).IsOk() &&
+               (!ownRandoms || next.SetRandoms(MakeRandoms(fixture.allocator, NextCount)).IsOk()) &&
                next.Prepare(ism.EffectiveRandomSeed()).IsOk() &&
                ism.SetInstances(Move(next)).IsOk();
     }
@@ -830,6 +843,133 @@ TEST(InstancedStaticMesh_SetInstancesDropsStalePayload) {
             CHECK(ism.GetInstanceCount() == 7 && SameAsComponent(scene, ism));
         }));
     REQUIRE(fixture.world->Shutdown());
+}
+
+// 인스턴스마다 준 random은 그 인스턴스를 따라간다: 지워도 옮겨도 seed를 바꿔도 다시 보내지 않는다.
+TEST(InstancedStaticMesh_OwnRandomsFollowInstances) {
+    RenderFixture fixture;
+    const ObjectHandle handle = fixture.Start();
+    REQUIRE(!handle.IsNull());
+    CHECK(fixture.world->With<InstancedStaticMeshComponent>(
+        handle, [&](InstancedStaticMeshComponent& ism) noexcept {
+            SceneCopy scene(fixture.allocator);
+            InstancedStaticMeshInstances plants(fixture.allocator);
+            REQUIRE(plants.Assign(MakeInstances(fixture.allocator, 8),
+                                  Array<float>(fixture.allocator), 0));
+            REQUIRE(plants.SetRandoms(MakeRandoms(fixture.allocator, 8)));
+            // seed가 달라도 준 random이 있으면 준비한 배열을 쓴다.
+            REQUIRE(plants.Prepare(ism.EffectiveRandomSeed() + 1));
+            const render::RenderInstancePayload* made = plants.Payload().Get();
+            CHECK(made->randoms.Size() == 8 && made->randoms[3] == 0.375f);
+            REQUIRE(ism.SetInstances(Move(plants)));
+            CHECK(plants.Randoms().IsEmpty() && ism.PerInstanceRandoms().Size() == 8);
+            ism.StartRenderChanges();
+            render::RenderInstanceGroupUpdate update;
+            REQUIRE(Send(fixture, ism, scene, update));
+            CHECK(update.all.Get() == made && SameAsComponent(scene, ism));
+
+            // 가운데를 지우면 비운 자리 하나만 간다.
+            REQUIRE(ism.RemoveInstance(2));
+            REQUIRE(Send(fixture, ism, scene, update));
+            CHECK(update.emptied.Size() == 1 && update.randomSlots.IsEmpty());
+            CHECK(ism.PerInstanceRandoms()[2] == 0.375f && scene.slots[3].random == 0.375f);
+            CHECK(SameAsComponent(scene, ism));
+
+            // 끝을 옮기는 지우기도 같다.
+            ism.SetSupportRemoveAtSwap(true);
+            REQUIRE(ism.RemoveInstance(0));
+            REQUIRE(Send(fixture, ism, scene, update));
+            CHECK(update.emptied.Size() == 1 && update.randomSlots.IsEmpty());
+            CHECK(ism.PerInstanceRandoms()[0] == 0.875f && SameAsComponent(scene, ism));
+            ism.SetSupportRemoveAtSwap(false);
+
+            // 더한 것은 그때의 번호로 구한 값을 받고, 보내기 전에 앞이 지워져도 그 값이 간다.
+            const float added = RandomByStepping(ism.EffectiveRandomSeed(), ism.GetInstanceCount());
+            REQUIRE(ism.AddInstance(RenderAt(5.0)));
+            REQUIRE(ism.RemoveInstance(1));
+            REQUIRE(Send(fixture, ism, scene, update));
+            CHECK(update.randomSlots.Size() == 1 && update.randoms[0] == added);
+            CHECK(SameAsComponent(scene, ism));
+
+            // seed를 바꿔도 값은 그대로다.
+            ism.SetInstancingRandomSeed(77);
+            (void)Send(fixture, ism, scene, update);
+            CHECK(ism.PerInstanceRandoms()[0] == 0.875f && SameAsComponent(scene, ism));
+
+            // 모든 자리를 다시 싣는 길이다.
+            REQUIRE(ism.SetNumCustomDataFloats(1));
+            REQUIRE(Send(fixture, ism, scene, update));
+            CHECK(update.all && SameAsComponent(scene, ism));
+
+            // 비우면 seed로 돌아간다.
+            REQUIRE(ism.ClearInstances());
+            REQUIRE(ism.AddInstance(RenderAt(1.0)));
+            CHECK(ism.PerInstanceRandoms().IsEmpty());
+            REQUIRE(Send(fixture, ism, scene, update));
+            CHECK(SameAsComponent(scene, ism) && scene.slots[0].random == RandomByStepping(77, 0));
+        }));
+    REQUIRE(fixture.world->Shutdown());
+}
+
+// 필드로 고치면(편집기, 저장 데이터) 어느 인스턴스의 것인지 모르므로 준 random을 버린다.
+TEST(InstancedStaticMesh_FieldEditDropsOwnRandoms) {
+    RenderFixture fixture;
+    const ObjectHandle handle = fixture.Start();
+    REQUIRE(!handle.IsNull());
+    SceneCopy scene(fixture.allocator);
+    CHECK(fixture.world->With<InstancedStaticMeshComponent>(
+        handle, [&](InstancedStaticMeshComponent& ism) noexcept {
+            InstancedStaticMeshInstances plants(fixture.allocator);
+            REQUIRE(plants.Assign(MakeInstances(fixture.allocator, 5),
+                                  Array<float>(fixture.allocator), 0));
+            REQUIRE(plants.SetRandoms(MakeRandoms(fixture.allocator, 5)));
+            REQUIRE(ism.SetInstances(Move(plants)));
+            ism.StartRenderChanges();
+            render::RenderInstanceGroupUpdate update;
+            REQUIRE(Send(fixture, ism, scene, update));
+        }));
+    FieldValue number(fixture.allocator);
+    number.kind = ValueKind::Float64;
+    number.float64 = 12.0;
+    REQUIRE(fixture.WritePath(handle, "perInstanceSmData[0].transform.translation.x", number));
+    CHECK(fixture.world->With<InstancedStaticMeshComponent>(
+        handle, [&](InstancedStaticMeshComponent& ism) noexcept {
+            CHECK(ism.PerInstanceRandoms().IsEmpty());
+            render::RenderInstanceGroupUpdate update;
+            REQUIRE(Send(fixture, ism, scene, update));
+            CHECK(SameAsComponent(scene, ism));
+        }));
+    REQUIRE(fixture.world->Shutdown());
+}
+
+TEST(InstancedStaticMesh_OwnRandomsRefuseBadValues) {
+    SystemAllocator system;
+    test::NFailAllocator gate(system);
+    InstancedStaticMeshInstances plants(gate);
+    REQUIRE(plants.Assign(MakeInstances(gate, 3), Array<float>(gate), 0));
+    REQUIRE(plants.Prepare(1));
+    const float bads[] = {1.0f, -0.25f, platform::PlatformMath::QuietNaN<float>()};
+    for (const float bad : bads) {
+        Array<float> randoms = MakeRandoms(gate, 3);
+        randoms[2] = bad;
+        CHECK(plants.SetRandoms(Move(randoms)).Error() == ErrorCode::InvalidArgument);
+    }
+
+    CHECK(plants.SetRandoms(MakeRandoms(gate, 2)).Error() == ErrorCode::InvalidArgument);
+    {
+        SystemAllocator temporary;
+        gate.FailOnAttempt(1);
+        CHECK(plants.SetRandoms(MakeRandoms(temporary, 3)).Error() == ErrorCode::OutOfMemory);
+        gate.DisableFailure();
+        // 거부는 아무것도 바꾸지 않는다.
+        CHECK(plants.Randoms().IsEmpty() && plants.Payload());
+        REQUIRE(plants.SetRandoms(MakeRandoms(temporary, 3)));
+    }
+
+    CHECK(plants.Randoms().Size() == 3 && !plants.Payload());
+    // 새로 담으면 준 random을 버린다.
+    REQUIRE(plants.Assign(MakeInstances(gate, 3), Array<float>(gate), 0));
+    CHECK(plants.Randoms().IsEmpty());
 }
 
 TEST(InstancedStaticMesh_InstancesRefuseBadValues) {

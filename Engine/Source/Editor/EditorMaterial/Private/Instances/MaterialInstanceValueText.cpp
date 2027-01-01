@@ -23,6 +23,8 @@ constexpr StringView FalseText = "False";
 constexpr StringView NoAssetText = "None";
 constexpr StringView ColorNames[] = {"R", "G", "B", "A"};
 constexpr StringView VectorNames[] = {"X", "Y", "Z", "W"};
+constexpr StringView FontValueMark = "(FontValue=";
+constexpr StringView FontPageMark = ",FontPage=";
 constexpr usize ValueTextBytes = 256;
 
 struct Escape {
@@ -254,6 +256,29 @@ bool ReadAsset(StringView text, MaterialInstanceCell cell, const MaterialInstanc
     return asset.IsOk();
 }
 
+// 글꼴 칸의 값이다. 에셋의 글에 쉼표와 괄호가 있을 수 있어 페이지는 뒤에서 찾는다.
+bool ReadFont(StringView text, const MaterialInstanceAssetText& assets,
+              MaterialParameterValue& out) noexcept {
+    const usize mark =
+        text.Find(FontPageMark, StringComparison::IgnoreAsciiCase, StringSearchDirection::FromEnd);
+    if (!text.StartsWith(FontValueMark) || !text.EndsWith(")") || mark == StringView::NotFound ||
+        mark < FontValueMark.ByteCount()) {
+        return false;
+    }
+
+    const Result<int32> page = TryParseInt32(
+        Part(text, mark + FontPageMark.ByteCount(), text.ByteCount() - 1).TrimAscii());
+    AssetId font;
+    if (!page || !ReadAsset(Part(text, FontValueMark.ByteCount(), mark).TrimAscii(),
+                            MaterialInstanceCell::Font, assets, font)) {
+        return false;
+    }
+
+    out.asset = font.value;
+    out.fontPage = page.Value();
+    return true;
+}
+
 // 커브 칸의 값이다. 커브의 참조 글이나 행 번호다(UE는 행 번호를 적는다).
 bool ReadCurve(const MaterialInstanceRow& row, StringView text,
                const MaterialInstanceAssetText& assets, double& out) noexcept {
@@ -340,6 +365,8 @@ bool ReadValue(const MaterialInstanceRow& row, StringView text,
         out.asset = asset.value;
         return true;
     }
+    case MaterialInstanceCell::Font:
+        return ReadFont(text, assets, out);
     case MaterialInstanceCell::None:
     case MaterialInstanceCell::SceneTexture:
         break;
@@ -403,6 +430,13 @@ Result<void> AppendValue(const MaterialInstanceRow& row, const MaterialInstanceA
     case MaterialInstanceCell::SparseVolumeTexture:
     case MaterialInstanceCell::VirtualTexture:
         return AppendAsset(AssetId{row.own.value.asset}, assets, out);
+    case MaterialInstanceCell::Font: {
+        Result<void> written = out.TryAppend(FontValueMark);
+        written = written ? AppendAsset(AssetId{row.own.value.asset}, assets, out) : Move(written);
+        built = written ? text.TryAppendFormat("{}{})", FontPageMark, row.own.value.fontPage)
+                        : Move(written);
+        break;
+    }
     case MaterialInstanceCell::None:
     case MaterialInstanceCell::SceneTexture:
         break;

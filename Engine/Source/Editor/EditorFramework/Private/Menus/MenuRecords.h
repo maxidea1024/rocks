@@ -45,6 +45,11 @@ struct MenuEntryRecord {
         return action.describe.IsBound() ? action.describe.Execute() : Text();
     }
 
+    // 툴바 단추의 지금 배지다. liveOverlay가 있을 때만 부른다.
+    ui::ToolBarOverlay Overlay() noexcept {
+        return liveOverlay.Execute();
+    }
+
     bool IsShown(const MenuFillContext& context) noexcept {
         return !isShown.IsBound() || isShown.Execute(context);
     }
@@ -61,6 +66,8 @@ struct MenuEntryRecord {
     String styleName;
     // 툴바에서 이 칸만의 글자 보이기다(MenuEntryDesc::showLabel).
     Optional<bool> showLabel{};
+    // MenuEntryDesc::liveOverlay다.
+    Delegate<ui::ToolBarOverlay()> liveOverlay{};
     bool downArrow = true;
     // 툴바에서 앞 단추의 선택지 콤보다(MenuEntryDesc::settingsCombo).
     bool settingsCombo = false;

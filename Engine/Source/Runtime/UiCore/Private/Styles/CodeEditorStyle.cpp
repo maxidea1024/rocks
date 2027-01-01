@@ -19,27 +19,17 @@ ColorRef SyntaxColor(uint8 red, uint8 green, uint8 blue) noexcept {
 
 bool IsValidCodeEditorStyle(const CodeEditorStyle& style) noexcept {
     const CodeSyntaxColors& syntax = style.syntax;
-    for (const ColorRef* color : {&style.background,
-                                  &style.currentLine,
-                                  &style.selection,
-                                  &style.inactiveSelection,
-                                  &style.searchMatch,
-                                  &style.findBar,
-                                  &style.caret,
-                                  &style.composition,
-                                  &style.lineNumber,
-                                  &style.currentLineNumber,
-                                  &syntax.text,
-                                  &syntax.operators,
-                                  &syntax.keyword,
-                                  &syntax.type,
-                                  &syntax.string,
-                                  &syntax.number,
-                                  &syntax.comment,
-                                  &syntax.preprocessor,
-                                  &syntax.error,
-                                  &style.diagnosticError,
-                                  &style.diagnosticWarning,
+    for (const ColorRef* color : {&style.background,      &style.currentLine,
+                                  &style.selection,       &style.inactiveSelection,
+                                  &style.searchMatch,     &style.findBar,
+                                  &style.caret,           &style.composition,
+                                  &style.lineNumber,      &style.currentLineNumber,
+                                  &syntax.text,           &syntax.operators,
+                                  &syntax.keyword,        &syntax.type,
+                                  &syntax.property,       &syntax.string,
+                                  &syntax.number,         &syntax.comment,
+                                  &syntax.preprocessor,   &syntax.error,
+                                  &style.diagnosticError, &style.diagnosticWarning,
                                   &style.diagnosticInfo}) {
         if (!color->IsValid()) {
             return false;
@@ -64,6 +54,7 @@ const CodeSyntaxColors& LightCodeSyntaxColors() noexcept {
                                          .operators = SyntaxColor(0, 0, 0),
                                          .keyword = SyntaxColor(0, 0, 255),
                                          .type = SyntaxColor(31, 100, 125),
+                                         .property = SyntaxColor(4, 81, 165),
                                          .string = SyntaxColor(163, 21, 21),
                                          .number = SyntaxColor(6, 105, 70),
                                          .comment = SyntaxColor(0, 110, 0),
@@ -96,11 +87,13 @@ CodeEditorStyle MakeCodeEditorStyle(const StyleMetrics& metrics) noexcept {
     code.textGap = metrics.spacing.small;
     code.findBar = ColorRef::FromTheme(ThemeSlot::Panel);
     code.findBarGap = metrics.spacing.small;
-    // UE StarshipStyle.cpp 8853–8861행이다. 타입 이름은 UE에 없어 Visual Studio의 색을 쓴다.
+    // UE StarshipStyle.cpp 8853–8861행이다. 타입 이름과 키 이름은 UE에 없어 Visual Studio와
+    // VS Code의 색을 쓴다.
     code.syntax.text = SyntaxColor(189, 183, 107);
     code.syntax.operators = SyntaxColor(220, 220, 220);
     code.syntax.keyword = SyntaxColor(86, 156, 214);
     code.syntax.type = SyntaxColor(78, 201, 176);
+    code.syntax.property = SyntaxColor(156, 220, 254);
     code.syntax.string = SyntaxColor(214, 157, 133);
     code.syntax.number = SyntaxColor(181, 206, 168);
     code.syntax.comment = SyntaxColor(87, 166, 74);

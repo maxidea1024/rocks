@@ -163,6 +163,22 @@ Result<void> ShellCommandSets::Register(EditorCommands& commands) noexcept {
         }
 
         if (added) {
+            added = mainFrame_.Add(
+                MainFrameSidePanelCommand, Loc("Shell.Commands.SidePanel", "Toggle Side Panel"),
+                Loc("Shell.Commands.SidePanelToolTip",
+                    "Opens or closes the panel at the right side of this window"),
+                {.primary = SidePanelChord, .secondary = {}}, MainFrameCommandCategory);
+        }
+
+        if (added) {
+            added = mainFrame_.Add(
+                MainFrameExplainCommand, Loc("Shell.Commands.Explain", "Explain This"),
+                Loc("Shell.Commands.ExplainToolTip",
+                    "Asks the Assistant about the item under the mouse cursor"),
+                {.primary = ExplainChord, .secondary = {}}, MainFrameCommandCategory);
+        }
+
+        if (added) {
             added = assetEditor_.Add(AssetEditorSaveCommand, ui::CommonText::Save,
                                      Loc("Shell.Commands.SaveAssetToolTip", "Saves this asset"),
                                      {.primary = SaveAssetChord, .secondary = {}},

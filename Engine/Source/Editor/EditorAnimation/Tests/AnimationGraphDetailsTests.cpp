@@ -282,6 +282,8 @@ TEST(EditorAnimation_GraphDetailsWarnsAboutSlots) {
     REQUIRE(bench.OpenMembers() && bench.AddShown("Slot", NodeSpot) != Guid{});
     REQUIRE(bench.Enter("Slot", "slot", "Arms"));
     CHECK(bench.Warns("Slot", "slot", "The skeleton has no slot named Arms."));
+    // 이름의 툴팁은 필드의 설명 그대로다.
+    CHECK(!bench.HasToolTip("Slot", "slot", "The skeleton has no slot named Arms."));
     REQUIRE(bench.Enter("Slot", "slot", "DefaultSlot"));
     CHECK(bench.Warns("Slot", "slot", {}));
 }

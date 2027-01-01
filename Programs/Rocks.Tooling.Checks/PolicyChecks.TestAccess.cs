@@ -84,7 +84,7 @@ public static partial class PolicyChecks
             string relative = Relative(root, path);
             bool testSource = IsTestSource(relative);
             bool accessHeader = relative.EndsWith("TestAccess.h", StringComparison.Ordinal);
-            string text = File.ReadAllText(path, StrictUtf8);
+            string text = PolicySources.ReadText(path);
             string code = WithoutCommentsAndLiterals(text);
             if (accessHeader && !IsUnderPrivateDirectory(relative))
             {

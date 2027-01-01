@@ -1,5 +1,6 @@
 #include "CoreStyleBuilders.h"
 
+#include <Base/InitializerList.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/Styles/ToolBarStyle.h>
@@ -186,6 +187,15 @@ ToolBarStyle MakeStatusBarToolBarStyle(const StyleMetrics& metrics) noexcept {
     bar.backgroundPadding = {padding, padding, padding, padding};
     bar.labelPadding = StatusBarToolBarLabelPadding;
     bar.iconSize = StatusBarToolBarIconSize;
+    // 막대의 높이는 정해져 있다. 단추의 위아래 여백을 줄여야 글자 한 줄이 안에 들어간다.
+    const float vertical = metrics.spacing.xxSmall;
+    for (Vec4* side : {&bar.button.normalPadding, &bar.toggleButton.padding}) {
+        side->y = vertical;
+        side->w = vertical;
+    }
+
+    bar.button.pressedPadding = Pressed(bar.button.normalPadding);
+    bar.comboButton.button = bar.button;
     return bar;
 }
 

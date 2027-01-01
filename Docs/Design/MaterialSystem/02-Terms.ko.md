@@ -14,7 +14,7 @@
 | 머티리얼 함수 인스턴스 `MaterialFunctionInstance` | `UMaterialFunctionInstance` | 함수의 파라미터 기본값 override(주로 레이어) |
 | 레이어 스택 `LayerStack` | `FMaterialLayersFunctions`·Material Attribute Layers 노드 | 레이어·혼합 함수 목록 파라미터 |
 | 파라미터 컬렉션 `ParameterCollection` | `UMaterialParameterCollection` | 여러 머티리얼이 공유하는 scalar·vector 묶음 에셋 |
-| 컬렉션 상태 `ParameterCollectionState` | `UMaterialParameterCollectionInstance` | World마다 가진 컬렉션 값 |
+| 컬렉션의 World 값 `ParameterCollectionSubsystem` | `UMaterialParameterCollectionInstance` | World마다 가진 컬렉션 값(9.8절). 컬렉션마다 객체를 두지 않고 `AssetId`로 가리킨다 |
 | 머티리얼 그래프 `MaterialGraph` | `UMaterial::ExpressionCollection` | 노드·간선 데이터(EditorOnly) |
 | 노드 `MaterialNode`, 노드 타입 `NodeTypeId` | `UMaterialExpression`(클래스) | 그래프 노드 |
 | 출력 노드 `MaterialOutput` | 머티리얼 루트 노드(`UMaterial`의 입력 핀들) | 영역별 typed 출력 |

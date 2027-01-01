@@ -142,6 +142,52 @@ bool ShellFolderSaving::SaveUnder(Span<const StringView> folders) noexcept {
     return false;
 }
 
+bool ShellFolderSaving::SaveAssets(Span<const AssetId> assets) noexcept {
+    if (content_ == nullptr) {
+        return true;
+    }
+
+    Array<SaveContentRow> rows(allocator_);
+    Array<AssetId> dirty(allocator_);
+    Result<void> listed = content_->CollectRows(rows);
+    for (usize index = 0; listed && index < rows.Size(); ++index) {
+        bool isChosen = false;
+        for (const AssetId& asset : assets) {
+            isChosen |= asset == rows[index].id;
+        }
+
+        if (isChosen) {
+            listed = dirty.TryPushBack(rows[index].id);
+        }
+    }
+
+    if (!listed) {
+        Log::Error(LogEditorFramework,
+                   "The changed assets could not be listed ({Error}); nothing was saved",
+                   ErrorCodeName(listed.Error()));
+        return false;
+    }
+
+    if (dirty.IsEmpty()) {
+        return true;
+    }
+
+    SaveContentFailure failure;
+    Array<AssetId> refused(allocator_);
+    if (auto saved = content_->SaveSelected(dirty.View(), &failure, &refused); !saved) {
+        content_->ShowFailure(failure);
+        return false;
+    }
+
+    if (!refused.IsEmpty()) {
+        // 이어질 일이 없어 답을 기다리지 않는다.
+        content_->AskMissing(refused.View(), failure, {});
+        return false;
+    }
+
+    return true;
+}
+
 bool ShellFolderSaving::SaveLevel() noexcept {
     if (!saveLevel_.IsBound()) {
         Log::Error(LogEditorFramework, "The dirty level under the folders has no save path; it was "

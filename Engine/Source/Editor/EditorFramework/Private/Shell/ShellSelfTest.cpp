@@ -44,6 +44,7 @@
 #include "ShellSelfTestLighting.h"
 #include "ShellSelfTestUnsavedEdits.h"
 #include "ShellSelfTestScenes.h"
+#include "ShellSelfTestSidePanel.h"
 #include "ShellSelfTestSidebar.h"
 #include "ShellSparksMessageLog.h"
 #include "ShellSparksRetire.h"
@@ -573,8 +574,8 @@ bool CheckStructure(const ShellContent& content, const ui::MenuBar* menu,
     return areaSized && statusSized && menu != nullptr && headers;
 }
 
-// 픽셀 표본 검사다(16.14절): 메뉴 막대·독 영역·상태 표시줄을 그렸고(가운데가 창 바탕이 아님), 메뉴
-// 이름·상태 표시줄 글자·두 탭 머리 글자를 그렸다(그 영역의 바탕과 다른 화소가 있음).
+// 픽셀 표본 검사다(16.14절): 독 영역과 상태 표시줄의 서랍 단추를 그렸고(가운데가 창 바탕이 아님),
+// 메뉴 이름·상태 표시줄 글자·두 탭 머리 글자를 그렸다(그 영역의 바탕과 다른 화소가 있음).
 void CheckPixels(const ShellImageView& image, Color background, const ShellContent& content,
                  const ui::MenuBar& menu, const auto& expect) noexcept {
     const auto rectOf = [&image](const ui::Element& element) noexcept {
@@ -587,10 +588,13 @@ void CheckPixels(const ShellImageView& image, Color background, const ShellConte
     // 메뉴 막대는 제목 줄 위에 제 바탕 없이 놓인다(20장 — 가운데 화소가 창 바탕일 수 있다). 막대는
     // 아래 메뉴 이름 글자 검사로 본다.
     expect(IsPaintedOver(image, areaRect, background), "the dock area is painted");
-    expect(IsPaintedOver(image, statusRect, background), "the status bar is painted");
     expect(HasMarksOnOwnBackground(image, menuRect), "the menu names are drawn");
     expect(HasMarksOnOwnBackground(image, statusRect), "the status bar text is drawn");
+    // 상태 표시줄의 바탕은 창 바탕과 같은 색이고 다른 색은 구획이다. 막대 한가운데는 창 폭에 따라
+    // 창 바탕과 거의 같은 색인 콘솔 입력 칸일 수 있어, 폭과 상관없이 제자리인 서랍 단추에서 본다.
     const ui::Button* logButton = content.drawers->FindButton(OutputLogDrawerId);
+    expect(logButton != nullptr && IsPaintedOver(image, rectOf(*logButton), background),
+           "the status bar is painted");
     expect(logButton != nullptr && HasMarksOnOwnBackground(image, rectOf(*logButton)),
            "the Output Log drawer button is drawn");
     expect(HasMarksOnOwnBackground(image, rectOf(*content.area->TabHeader(ShellViewportPanelId))),
@@ -2838,6 +2842,18 @@ bool CaptureModalWindow(Allocator& allocator, ui::UiWindowSet& windows,
            WriteShellCapture(allocator, image, fileName);
 }
 
+// 검사가 연 대화상자(활성 모달 창)에 key를 보낸다. 없거나 창이 받지 않으면 거짓이다.
+bool SendModalKey(ui::UiWindowSet& windows, const input::InputEvent& key) noexcept {
+    ui::UiWindow* const modal = DrawShellFrames(windows) ? windows.ActiveModalWindow() : nullptr;
+    if (modal == nullptr) {
+        Log::Error(LogEditorFramework, "A key was sent to a modal window but none is open");
+        return false;
+    }
+
+    const auto handled = modal->App().RouteKey(0, key);
+    return handled && handled.Value() && DrawShellFrames(windows);
+}
+
 // 적용하지 않은 값의 닫기 물음 검사다(33.15절, MeshEditor 9.7절). 끝내기 사슬은 메시 창의 물음에서
 // Cancel하면 멈추고, No면 Save Content로 이어진다(Don't Save로 다음 할 일까지 간다 — 창은 열린 채
 // 값을 쥔다). 이어서 창 닫기 요청에 Yes로 답하면 적용하고 닫힌다. 물음은 활성 모달이고 캡처를
@@ -3771,7 +3787,7 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
                          ShellAssets& assets, ShellLevels& levels, PanelRegistry& panels,
                          ShellExtensions& extensions, ShellTryout& tryout,
                          ShellSceneRendering& scenes, AssetThumbnailService* thumbnails,
-                         const config::ConfigContext* settings, const NamePool& names,
+                         config::ConfigContext* settings, const NamePool& names,
                          RecentProjects& recent, ShellMajorTabs& majorTabs, ShellSelfTestPlan& plan,
                          const auto& expect) noexcept {
     const bool opened =
@@ -3802,9 +3818,17 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
             return DrawShellFrames(windows) && CaptureShellWindow(windows, primary, image) &&
                    WriteShellCapture(allocator, image, fileName);
         };
+        const auto captureModal = [&allocator, &windows](StringView fileName) noexcept {
+            return CaptureModalWindow(allocator, windows, fileName);
+        };
         const PanelSelfCheckContext checkContext{
             .scratchProject = true,
             .capture = PanelSelfCheckCapture::CreateLambda(capture),
+            .captureModal = PanelSelfCheckCapture::CreateLambda(captureModal),
+            .sendModalKey = PanelSelfCheckModalKey::CreateLambda(
+                [&windows](const input::InputEvent& key) noexcept {
+                    return SendModalKey(windows, key);
+                }),
             .panels = &panels,
             .drawFrames = PanelSelfCheckDrawFrames::CreateLambda(
                 [&windows]() noexcept { return DrawShellFrames(windows); })};
@@ -3819,8 +3843,8 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
                                  ? assets.Session().Service().Index().FindByPath(boxPath.Value())
                                  : Result<const AssetIndexEntry*>::Failure(boxPath.Error());
             expect(scenes.SceneConnection() != nullptr &&
-                       RunTryoutViewSelfTest(allocator, windows, primary, tryout, scenes, *world,
-                                             box ? box.Value()->id : AssetId{},
+                       RunTryoutViewSelfTest(allocator, windows, primary, tryout, scenes, settings,
+                                             *world, box ? box.Value()->id : AssetId{},
                                              ViewportPanelCheck::CreateLambda(checkViewport)),
                    "the Tryout game view checks pass");
         }
@@ -4824,6 +4848,11 @@ int32 RunShellSelfTest(
                "the sidebar checks pass");
     }
 
+    if (plan.Begin("Shell.SidePanel")) {
+        expect(RunSidePanelSelfTest(allocator, windows, primary, content, panels),
+               "the side panel checks pass");
+    }
+
     if (plan.Begin("Shell.HomeTab")) {
         expect(RunHomeTabSelfTest(allocator, windows, primary, content, panels, levels, home),
                "the Home tab checks pass");
@@ -5056,6 +5085,11 @@ int32 RunShellSelfTest(
                                    test, expect);
             }
         }
+
+        // 섬네일이 실패해도 종류 아이콘이 보이므로 화면만으로는 알아채기 어렵다.
+        expect(assetEditors == nullptr || assetEditors->Thumbnails() == nullptr ||
+                   assetEditors->Thumbnails()->FailureCount() == 0,
+               "every thumbnail that was asked for is made");
     } else {
         Log::Info(LogEditorFramework,
                   "The checks that change content are skipped on a user project");

@@ -23,6 +23,7 @@
 #include "Shell/ShellAutosave.h"
 #include "Shell/ShellBoot.h"
 #include "Shell/ShellCommandletRun.h"
+#include "Shell/ShellPluginIcons.h"
 #include "Shell/ShellPlugins.h"
 #include "Shell/ShellContent.h"
 #include "Shell/ShellExit.h"
@@ -35,6 +36,7 @@
 #include "Shell/ShellKeyboardShortcuts.h"
 #include "Shell/ShellLayout.h"
 #include "Shell/ShellLevels.h"
+#include "Shell/ShellMissingObjects.h"
 #include "Shell/ShellMissingPlugins.h"
 #include "Shell/ShellLightBake.h"
 #include "Shell/ShellLightingMenu.h"
@@ -47,9 +49,11 @@
 #include "Shell/ShellMenuBar.h"
 #include "Shell/ShellMenus.h"
 #include "Shell/ShellOuterSubsystems.h"
+#include "Shell/ShellCaptureRequests.h"
 #include "Shell/ShellOutputFolder.h"
 #include "Shell/ShellSparksEditScripts.h"
 #include "Shell/ShellPanelWindows.h"
+#include "Shell/ShellSideDrawer.h"
 #include "Shell/ShellPreviewText.h"
 #include "Shell/ShellProgress.h"
 #include "Shell/ShellProjectScreenshot.h"
@@ -107,11 +111,13 @@
 #include <Config/ConfigContext.h>
 #include <Core/Time/DateTime.h>
 #include <EditorBackend/Documents/EditorStartupSettings.generated.h>
+#include <EditorBackend/Documents/SideDrawerSettings.generated.h>
 #include <EditorBackend/Lighting/LightingBuildUserSettings.generated.h>
 #include <EditorBackend/Lighting/LightingBuildUserSettings.h>
 #include <EditorBackend/ProjectBuild/PlatformProjectBuildProcess.h>
 #include <EditorBackend/ProjectBuild/SdkBuildTool.h>
 #include <EditorBackend/Documents/EditorStartupSettings.h>
+#include <EditorBackend/Documents/SideDrawerSettings.h>
 #include <EditorBackend/Documents/LoadingSavingSettings.generated.h>
 #include <EditorBackend/Documents/LoadingSavingSettings.h>
 #include <EditorBackend/Tryout/TryoutPlaySettings.generated.h>
@@ -286,6 +292,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     const ProjectPluginSet& plugins = shellPlugins.Set();
     assets.Session().SetPlugins(plugins, *args.modules);
+    (void)RegisterPluginIcons(icons, platform::PhysicalFileSystem(), plugins);
 
     // 에디터 에셋 소스다(39.3절 4 ES4a): 에셋 재료 바로 뒤, 레벨 재료(편집 World)·Tryout보다 먼저
     // 만들어 그 둘보다 나중에 부순다. 시작은 셸 알림 서비스가 붙은 뒤다(실패 알림이 보이게).
@@ -493,6 +500,15 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ROCKS_ON_SCOPE_EXIT {
         levels.SetMissingPlugins(nullptr);
     };
+    // 뺀 객체를 버리고 저장할 길을 알린다(BD65). 듣지 못해도 레벨은 읽기 전용으로 열린다.
+    ShellMissingObjects missingObjects(allocator, levels.Session(), missingPlugins, notifications,
+                                       shaper.Value());
+    if (auto started = missingObjects.Start(); !started) {
+        Log::Error(LogEditorFramework,
+                   "Levels with missing objects cannot be made editable in this session ({Error})",
+                   ErrorCodeName(started.Error()));
+    }
+
     if (auto started = assetEditing.Start(); !started) {
         Log::Error(LogEditorFramework,
                    "Asset editing could not start ({Error}); asset windows cannot open",
@@ -615,7 +631,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                              .shaper = args.logSink ? SharedPtr<ui::TextShaper>(shaper.Value())
                                                     : SharedPtr<ui::TextShaper>(),
                              .view = {},
-                             .console = &console};
+                             .console = &console,
+                             .menus = &menus};
     // 저장하지 않은 에셋 변경을 viewport와 Tryout에 보인다(50장). 소스와 장면 연결이 선 뒤 켠다.
     ShellUnsavedEditsView unsavedEditsView(assetEditing.Editing(), assetSource, sceneConnection);
     ShellUnsavedEdits unsavedEdits(allocator, assets.Session().Packages(),
@@ -1227,9 +1244,12 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         ShellPackageReclaim* packageReclaim;
         ShellExtensions* extensions;
         ShellMajorTabs* majorTabs;
+        // 화면 찍기를 켜지 않은 실행에서는 null이다(16.16절).
+        ShellCaptureRequests* captures;
         // 셸 프레임 번호다(로그 프레임 칸 — STD180 3, 1부터).
         uint64 shellFrame = 0;
     };
+    ShellCaptureRequests captureRequests(allocator);
     FrameTargets frameTargets{.appliedEdits = &appliedEdits,
                               .unsavedEdits = &unsavedEdits,
                               .assetSource = &assetSource,
@@ -1258,7 +1278,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                               .thumbnails = &thumbnails,
                               .packageReclaim = &packageReclaim,
                               .extensions = &extensions,
-                              .majorTabs = &majorTabs};
+                              .majorTabs = &majorTabs,
+                              .captures =
+                                  args.captureRequests.IsEmpty() ? nullptr : &captureRequests};
     FrameTargets* frame = &frameTargets;
     ShellAutosave* shellAutosave = autosave.Get();
     windows.SetFrameUpdate(Delegate<void()>::CreateLambda([frame]() noexcept {
@@ -1341,6 +1363,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
         // 이 프레임의 다른 일이 에셋을 모두 놓은 뒤에 거둔다(AssetSystem 7.1절 30).
         frame->packageReclaim->Tick(seconds);
+        if (frame->captures != nullptr) {
+            frame->captures->Tick(*frame->windows);
+        }
     }));
     // 막는 작업의 모달 프레임(진행 보고 UI 펌프)은 진행 창 여닫기만 한다 — 위 프레임 일(창 Tick·
     // 소스 감시·자동 저장)이 막는 작업 안에서 재진입하지 않게(28장 28.5절 6).
@@ -1600,6 +1625,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ROCKS_ON_SCOPE_EXIT {
         sparksRetire.DetachWindow();
     };
+    missingObjects.AttachWindow(content.Value().root);
+    ROCKS_ON_SCOPE_EXIT {
+        missingObjects.DetachWindow();
+    };
     lightingSettingsNotice.AttachWindow(content.Value().root);
     ROCKS_ON_SCOPE_EXIT {
         lightingSettingsNotice.DetachWindow();
@@ -1651,6 +1680,34 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
+    // 창 오른쪽의 옆 칸이다(20.13절). 에셋 창이 자기 옆 칸을 더하고 빼므로 에셋 창보다 먼저 만들어
+    // 나중에 부순다. 처음 더한 주 창이 되살린 패널과 닫힌 창의 패널을 받는다.
+    ShellSideDrawer sideDrawer(allocator, panels, extensions, shellCommands.MainFrame(),
+                               commands.Bindings(), shaper.Value());
+    const ui::UiWindow* mainWindow = primary.Value();
+    if (auto added =
+            sideDrawer.AddWindow({.app = &primary.Value()->App(),
+                                  .area = content.Value().side,
+                                  .scope = content.Value().level,
+                                  .reveal = showLevel(),
+                                  .title = Delegate<Text()>::CreateLambda([mainWindow]() noexcept {
+                                      return mainWindow->Title().Clone();
+                                  })});
+        !added) {
+        Log::Error(LogEditorFramework, "The side panel could not be set up ({Error})",
+                   ErrorCodeName(added.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
+    if (!headless && args.settings != nullptr) {
+        sideDrawer.AttachSettings(*args.settings);
+    }
+
+    panels.SetSideHost(&sideDrawer);
+    ROCKS_ON_SCOPE_EXIT {
+        panels.SetSideHost(nullptr);
+    };
+
     // 에셋 편집 세션이 시작되지 않았으면 일반 에셋 창은 없다(대체 여는 쪽 없음 — 원인은 앞 Error).
     if (assetEditing.IsStarted()) {
         if (auto attached =
@@ -1660,7 +1717,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                      .panels = &panels,
                                      .mainFrame = &shellCommands.MainFrame(),
                                      .console = &console,
-                                     .docks = &docks});
+                                     .docks = &docks,
+                                     .side = &sideDrawer});
             !attached) {
             Log::Error(LogEditorFramework,
                        "The asset windows could not be attached ({Error}); assets without an "
@@ -1912,7 +1970,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ShellProjectSwitch* switcher = &projectSwitch;
     extensions.AttachRestart(ShellExtensions::RestartAction::CreateLambda(
         [switcher]() noexcept { return switcher->Restart(); }));
+    ShellSideDrawer* side = &sideDrawer;
     ROCKS_ON_SCOPE_EXIT {
+        // 끝나며 닫히는 패널을 사용자가 닫은 것으로 남기지 않는다.
+        side->StopSaving();
         extensions.Detach();
     };
 
@@ -1933,6 +1994,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // Save Layout이 열린 채 저장한 transient 패널(편집 모드)은 처음 상태로 닫는다(51장 51.7절).
     extensions.CloseTransientPanels();
     panels.SetWindowHost(&panelWindows);
+    // 옆 칸은 독 배치에 들지 않는다. 배치가 선 뒤에 지난 실행의 패널을 연다(20.13절 7).
+    sideDrawer.Restore();
 
     if (headless && !args.startupLevel.IsEmpty()) {
         Log::Warning(LogEditorFramework, "The startup level option is ignored ({Reason})",
@@ -2089,8 +2152,18 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
         return ExitCode(ShellExit::InvalidArguments);
     }
 
-    if (auto folder = SetShellOutputFolder(args.selfTestFolder); !folder) {
-        Log::Error(LogEditorFramework, "The --self-test-folder path is too long ({Error})",
+    const bool takesCaptures = !args.captureRequests.IsEmpty();
+    if (takesCaptures && (args.selfTest || args.snapshot)) {
+        Log::Error(LogEditorFramework,
+                   "--capture-requests cannot be combined with --self-test or --snapshot");
+        return ExitCode(ShellExit::InvalidArguments);
+    }
+
+    if (auto folder =
+            SetShellOutputFolder(takesCaptures ? args.captureRequests : args.selfTestFolder);
+        !folder) {
+        Log::Error(LogEditorFramework,
+                   "The --self-test-folder or --capture-requests path is too long ({Error})",
                    ErrorCodeName(folder.Error()));
         return ExitCode(ShellExit::InvalidArguments);
     }
@@ -2165,7 +2238,7 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
     auto created = CreateShellDevice(allocator, *args.modules, args.graphicsBackend,
                                      {.enableValidation = args.selfTest || args.graphicsValidation,
                                       .enableGpuValidation = args.gpuValidation,
-                                      .preferSoftware = headless});
+                                      .preferSoftware = headless || args.softwareDevice});
     if (!created) {
         return ExitCode(ShellExit::DeviceFailed);
     }
@@ -2177,6 +2250,13 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
         Log::Warning(LogEditorFramework,
                      "Graphics validation was requested but the {Backend} validation layer is not "
                      "available; graphics errors are not checked in this run",
+                     StringView(graphics::BackendName(args.graphicsBackend)));
+    }
+
+    if (args.softwareDevice && !deviceInfo.software) {
+        Log::Warning(LogEditorFramework,
+                     "--warp was given but the {Backend} device does not support it; the graphics "
+                     "card is used",
                      StringView(graphics::BackendName(args.graphicsBackend)));
     }
 
@@ -2303,6 +2383,11 @@ Result<void> EditorFrameworkModule::RegisterSettings(config::ConfigContext& cont
     }
 
     if (auto registered = context.RegisterSettings<EditorStartupSettings>(); !registered) {
+        return registered;
+    }
+
+    // 창 오른쪽 옆 칸의 상태(RocksStrata 20.13절 7)다.
+    if (auto registered = context.RegisterSettings<SideDrawerSettings>(); !registered) {
         return registered;
     }
 

@@ -90,9 +90,10 @@ TEST(MaterialSchema_ParameterValues) {
 // 한다 — 필드 목록이 바뀌면 이 시험이 알린다.
 TEST(MaterialSchema_ParameterValueFieldsFollowInfo) {
     const TypeSchema& schema = GeneratedType<MaterialParameterInfo>::Schema();
-    // defaultOwner(기본값을 담은 에셋)는 실행 중 바뀌지 않아 따라가지 않는다.
-    const StringView expected[] = {"key",      "name",    "type",        "primitiveDataIndex",
-                                   "defaults", "texture", "defaultOwner"};
+    // defaultOwner(기본값을 담은 에셋)와 isFont(글꼴 파라미터인가)는 실행 중 바뀌지 않아 따라가지
+    // 않는다.
+    const StringView expected[] = {"key",      "name",    "type",         "primitiveDataIndex",
+                                   "defaults", "texture", "defaultOwner", "isFont"};
     // 스키마 필드 순서는 선언 순서가 아니다(안정 id 순) — 이름 집합으로 본다.
     REQUIRE(schema.fields.Size() == sizeof(expected) / sizeof(expected[0]));
     for (const StringView name : expected) {

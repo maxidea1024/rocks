@@ -18,6 +18,9 @@ namespace rocks::text {
 // 객체 — Docs/Design/UiToolkit 27.5절, UE run GetMaxHeight·GetBaseLine). 줄 높이는 그 줄의 최대
 // ascent + 최대 descent다. 거짓이면 문단 값(Layout의 baseline·lineHeight)을 쓴다. descent는
 // 음수일 수 있다(기준선 위에 뜬 객체). ascent + descent는 0 이상이어야 한다.
+//
+// spaceLeft·spaceRight는 advance 가운데 글자의 왼쪽·오른쪽에 비운 폭(px)이다(ParagraphRun의
+// spaceBefore·spaceAfter). 배치는 advance만 보고, 글자 바탕은 이만큼을 빼고 칠한다.
 struct TextCluster {
     usize byteEnd = 0;
     float advance = 0;
@@ -28,6 +31,8 @@ struct TextCluster {
     bool hasMetrics = false;
     float ascent = 0;
     float descent = 0;
+    float spaceLeft = 0;
+    float spaceRight = 0;
 };
 
 enum class TextAlignment : uint8 {
@@ -48,12 +53,18 @@ struct ROCKS_TEXTLAYOUT_API ParagraphMetrics {
     Vec4 margin{};
     float lineHeightScale = 1;
     bool scaleLastLine = true;
+    // 참이면 줄 높이 배율로 늘어난 공간을 줄의 위아래에 반씩 둔다(CSS half-leading — Docs/Design/
+    // UiToolkit 27.5a절). 글이 상자 안에서 가운데로 보인다. 거짓이면 모두 기준선 아래다(UE).
+    // 이때 배율은 문단 글꼴의 줄 높이에만 걸린다(CSS strut). 다른 글꼴과 글 안의 객체는 제 높이
+    // 그대로라, 칩이 있는 줄도 옆줄과 높이가 같다.
+    bool centersLines = false;
 
     bool IsValid() const noexcept;
     bool operator==(const ParagraphMetrics&) const noexcept = default;
 };
 
-// baseline은 줄 위에서 기준선까지다(줄 높이 배율의 남는 공간은 기준선 아래에 붙는다).
+// baseline은 줄 위에서 기준선까지다(줄 높이 배율의 남는 공간은 기준선 아래에 붙고, centersLines면
+// 위아래에 반씩 붙는다).
 //
 // width는 줄 끝 공백까지 모두 든 그리기 폭이다(UE FLineView::Size.X). justifyWidth는 정렬·넘침
 // 판정이 쓰는 폭이다: 줄바꿈 폭에서 나뉜 줄(soft line)은 줄 끝 공백을 뺀 폭, 강제 줄바꿈 앞 줄과

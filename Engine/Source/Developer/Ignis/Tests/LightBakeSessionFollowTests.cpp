@@ -116,9 +116,14 @@ struct FollowScene : PreviewScene {
 
     // 처음 구울 때까지 부른다. 그 바로 뒤에 고치면 worker가 이미 끝났어도 저장하기 전이다.
     bool StartBaking(LightBakeSession& session, const LightBakeRequest& request) noexcept {
-        return session.Start(GetWorld(), request).IsOk() &&
-               session.State() == LightBakeState::Extracting &&
-               PumpUntil(session, LightBakeState::Baking);
+        const bool isBaking = session.Start(GetWorld(), request).IsOk() &&
+                              session.State() == LightBakeState::Extracting &&
+                              PumpUntil(session, LightBakeState::Baking);
+        if (!isBaking) {
+            PrintProblems(session.Outcome());
+        }
+
+        return isBaking;
     }
 
     // 굽기를 시작해 stage에 이른다. 앞의 시험이 장면을 고쳤어도 된다.
@@ -429,7 +434,10 @@ TEST(LightBakeSessionFollow_WaitsForQuiet) {
     REQUIRE(session.Update(&scene.GetWorld()));
     CHECK(session.EditStatus() == LightBakeEditStatus{LightBakeEditState::Waiting});
     REQUIRE(session.FlushEdits(scene.GetWorld()));
-    CHECK(session.EditStatus() == LightBakeEditStatus{LightBakeEditState::Updating});
+    // 다 구운 worker는 물러나라는 즉시 끝날 수 있다. 그러면 고친 장면의 worker가 이미 떴다.
+    const LightBakeEditStatus flushed = session.EditStatus();
+    CHECK((flushed == LightBakeEditStatus{LightBakeEditState::Updating} ||
+           flushed == LightBakeEditStatus{.state = LightBakeEditState::Current, .restarts = 1}));
     CHECK(scene.Finish(session) == LightBakeResult::Succeeded);
     CHECK(session.Outcome().restarts == 1);
     CHECK(session.FlushEdits(scene.GetWorld()).Error() == ErrorCode::InvalidArgument);
@@ -502,7 +510,8 @@ TEST(LightBakeSessionFollow_EditOutlivesWorkerFailure) {
     CHECK(session.Outcome().restarts == 1);
 }
 
-// 초벌까지 끝난 장면을 고쳤다가 되돌리면 그 폴더의 끝난 단위를 이어 쓴다.
+// 초벌까지 끝난 장면을 고쳤다가 되돌리면 그 폴더의 끝난 단위를 이어 쓴다. 앞의 worker가
+// 아직 물러나는 중이든, 물러나 고친 장면의 worker가 이미 떴든 같다.
 TEST(LightBakeSessionFollow_UndoResumesOldFolder) {
     FollowScene scene("LightBakeFollowUndo");
     REQUIRE(scene.ready);
@@ -516,18 +525,24 @@ TEST(LightBakeSessionFollow_UndoResumesOldFolder) {
     const usize done = scene.FilesIn(units.View()).Size();
     CHECK(done > 0);
     REQUIRE(scene.Move(session, SecondX));
-    CHECK((scene.Revisions().Size() == 2 && session.EditStatus().restarts == 0));
+    CHECK(scene.Revisions().Size() == 2);
+    const uint32 restarts = session.EditStatus().restarts;
+    CHECK(restarts <= 1);
     REQUIRE(scene.Move(session, FirstX));
-    const Array<String> last = scene.Revisions();
-    CHECK((last.Size() == 1 && last[0].View() == first[0].View()));
-    while (session.IsRunning() && session.EditStatus().restarts == 0) {
+    if (restarts == 0) {
+        // 뜬 적이 없는 장면의 폴더는 지운다.
+        const Array<String> last = scene.Revisions();
+        CHECK((last.Size() == 1 && last[0].View() == first[0].View()));
+    }
+
+    while (session.IsRunning() && session.EditStatus().restarts == restarts) {
         REQUIRE(session.Update(&scene.GetWorld()));
         platform::SleepFor(1);
     }
 
     CHECK(scene.FilesIn(units.View()).Size() >= done);
     CHECK(scene.Finish(session) == LightBakeResult::Succeeded);
-    CHECK(session.Outcome().restarts == 1);
+    CHECK(session.Outcome().restarts == restarts + 1);
 }
 
 // 미리보기가 켜졌던 장면의 폴더는, 그 뒤의 장면이 미리보기까지 가지 못하고 물러나도 남는다.

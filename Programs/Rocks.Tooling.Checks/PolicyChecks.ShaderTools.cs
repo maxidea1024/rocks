@@ -37,14 +37,15 @@ public static partial class PolicyChecks
     // 로더의 Modular manifest 적재(Docs/Design/ModuleLoader 3.13절 — 엔진 모듈 공유 라이브러리를 manifest 폴더의 절대 경로로 연다).
     // 텍스처 압축 품질 대조 도구(Docs/Design/AssetSystem 12.17.6 10 — UE 클론의 ispc_texcomp.dll을 절대 경로로 여는 개발 프로그램)도
     // 파일 하나만 허용한다. Intel XeSS 플러그인은 실행 파일 폴더에 재배포한 libxess.dll을 절대 경로로 연다(Docs/Design/Renderer 50.8절 —
-    // OpenSystem은 시스템 폴더만 찾는다, UE도 플러그인 Binaries 폴더의 절대 경로로 연다). 그 밖(Runtime 모듈)은 OS 공급 라이브러리를
-    // 이름으로 여는 OpenSystem만 쓴다(Vulkan 로더·XInput).
+    // OpenSystem은 시스템 폴더만 찾는다, UE도 플러그인 Binaries 폴더의 절대 경로로 연다). PinnedWarp는 시험용 소프트웨어 장치를 사용자 저장소의
+    // 절대 경로로 연다(Docs/Design/PinnedWarp.ko.md 3절). 그 밖(Runtime 모듈)은 OS 공급 라이브러리를 이름으로 여는 OpenSystem만
+    // 쓴다(Vulkan 로더·XInput).
     private static readonly string[] DynamicLibraryOpenUsers =
     [
         .. ShaderToolLoadUsers, "Core/Source/Runtime/PlatformBase/", "Core/Source/Developer/TestSupport/",
         "Core/Source/Runtime/ModuleLoader/Private/ModuleManifest.cpp", "Programs/TextureCodecCompare/Private/Main.cpp",
         "Engine/Plugins/Runtime/IntelXeSS/Source/IntelXeSSUpscaler/Private/Win64/IntelXeSSLibrary.",
-        "Engine/Source/Runtime/WebBrowserChromium/Private/ChromiumLibrary."
+        "Engine/Source/Runtime/WebBrowserChromium/Private/ChromiumLibrary.", PinnedWarpModule
     ];
 
     private const string ShaderFormatPrefix = "Engine/Source/Developer/ShaderFormat";
@@ -136,7 +137,7 @@ public static partial class PolicyChecks
         foreach (string path in Files(root, OwnedSourceRoots).Where(path => path.EndsWith(".Build.cs", StringComparison.Ordinal)))
         {
             string relative = Relative(root, path);
-            string text = WithoutComments(File.ReadAllText(path, StrictUtf8));
+            string text = WithoutComments(PolicySources.ReadText(path));
             if (!MayUseShaderToolTable(relative) && text.Contains("\"ShaderToolTable\"", StringComparison.Ordinal))
             {
                 failures.Add(new(relative, LineOf(text, "\"ShaderToolTable\""), "shader-tool-table",
@@ -181,7 +182,7 @@ public static partial class PolicyChecks
         foreach (string path in NativeSources(root, OwnedSourceRoots))
         {
             string relative = Relative(root, path);
-            string text = WithoutComments(File.ReadAllText(path, StrictUtf8));
+            string text = WithoutComments(PolicySources.ReadText(path));
             if (!MayUseShaderToolTable(relative))
             {
                 AddMatches(relative, text, ShaderToolTableInclude, "shader-tool-table",

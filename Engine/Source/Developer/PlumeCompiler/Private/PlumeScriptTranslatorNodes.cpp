@@ -279,9 +279,12 @@ bool PlumeScriptTranslator::LowerInput(uint32 node) noexcept {
         reader ? reader.Value().ReadText("name") : Result<StringView>::Failure(reader.Error());
     auto defaultBytes = reader ? reader.Value().ReadBytes("defaultValue")
                                : Result<Span<const uint8>>::Failure(reader.Error());
-    auto name = nameText ? request_.registry.Names().TryFind(nameText.Value())
+    // 입력 이름은 이 노드가 정한다. 그래서 pool에 아직 없으면 만든다(TryFind는 다른 곳이 먼저
+    // 만든 이름만 찾아, 처음 보는 이름이 속성 오류가 됐다).
+    auto name = nameText ? request_.registry.Names().TryIntern(nameText.Value())
                          : Result<Name>::Failure(nameText.Error());
     if (!usage || !exposed || !required || !defaultBytes || !name) {
+        outOfMemory_ = outOfMemory_ || (!name && name.Error() == ErrorCode::OutOfMemory);
         Report(PlumeCompileMessageCode::InvalidNodeProperties, graphNode.id, output->key,
                nameText ? nameText.Value() : StringView());
         AddOutput(node, output->key, ErrorValue());
