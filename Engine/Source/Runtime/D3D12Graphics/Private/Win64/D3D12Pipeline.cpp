@@ -638,9 +638,21 @@ const TextureRecord* D3D12Device::SamplerTexture(uint32 stage, uint32 pair) cons
 }
 
 // root 인자를 건다(그리기·dispatch 직전). SRV·UAV table은 CPU 전용 heap의 원본을 shader-visible
-// ring으로 복사하고(바로 앞 같은 목록이면 다시 쓴다), 넘친 CBV table은 ring에 CBV를 만든다. ring이
-// 다 찼거나, 묶지 않은 텍스처를 대신할 것이 없으면 거짓이다(그리기를 무시한다).
+// ring으로 복사하고(바로 앞 같은 목록이면 다시 쓴다), 넘친 CBV table은 ring에 CBV를 만든다. 새
+// descriptor heap을 만들지 못했거나, 묶지 않은 텍스처를 대신할 것이 없으면 거짓이다(그리기를
+// 무시한다).
 bool D3D12Device::ApplyRootBindings(const PipelineRecord& pipeline) noexcept {
+    const uint64 switches = onlineSwitches_;
+    if (!ApplyRootTables(pipeline)) {
+        return false;
+    }
+
+    // 거는 중에 heap을 갈아탔으면 앞 table은 옛 heap을 가리킨다. 그리기 하나의 table은 새 heap에
+    // 모두 들어가므로 한 번만 다시 건다.
+    return onlineSwitches_ == switches || ApplyRootTables(pipeline);
+}
+
+bool D3D12Device::ApplyRootTables(const PipelineRecord& pipeline) noexcept {
     const bool compute = pipeline.compute;
     ID3D12RootSignature* signature = pipeline.rootSignature.Get();
     if (compute) {

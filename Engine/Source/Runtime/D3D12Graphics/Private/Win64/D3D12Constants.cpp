@@ -278,25 +278,86 @@ Result<uint64> D3D12Device::AllocateTransient(UploadRingAllocator& ring, uint64 
 
 bool D3D12Device::AllocateOnline(uint32 count, D3D12_CPU_DESCRIPTOR_HANDLE& cpu,
                                  D3D12_GPU_DESCRIPTOR_HANDLE& gpu) noexcept {
-    TransientRings& rings = ActiveRings();
-    auto offset = AllocateTransient(rings.descriptors, count, 1);
-    if (!offset) {
+    ID3D12DescriptorHeap* heap = nullptr;
+    uint64 index = 0;
+    if (extraHeap_ == nullptr) {
+        TransientRings& rings = ActiveRings();
+        rings.descriptors.Reclaim(computeRecording_ ? ComputeCompletedValue()
+                                                    : fence_->GetCompletedValue());
+        auto offset = rings.descriptors.Allocate(count, 1);
+        if (offset) {
+            heap = online_.Get();
+            index = rings.descriptorBase + offset.Value();
+        } else if (offset.Error() != ErrorCode::CapacityExceeded) {
+            return false;
+        }
+    }
+
+    if (heap == nullptr) {
+        // ring이 찼거나(앞 프레임이 아직 쓰는 칸을 기다리지 않는다) 이미 갈아탔다.
+        if ((extraHeap_ == nullptr || OnlineDescriptorsPerQueue - extraUsed_ < count) &&
+            !RollOverOnline()) {
+            return false;
+        }
+
+        heap = extraHeap_;
+        index = extraUsed_;
+        extraUsed_ += count;
+    }
+
+    cpu = heap->GetCPUDescriptorHandleForHeapStart();
+    cpu.ptr += static_cast<SIZE_T>(index) * onlineIncrement_;
+    gpu = heap->GetGPUDescriptorHandleForHeapStart();
+    gpu.ptr += index * onlineIncrement_;
+    return true;
+}
+
+bool D3D12Device::RollOverOnline() noexcept {
+    HRESULT failure = S_OK;
+    ID3D12DescriptorHeap* const heap = onlineHeaps_.Take(
+        device_.Get(), computeRecording_,
+        computeRecording_ ? ComputeCompletedValue() : fence_->GetCompletedValue(), failure);
+    if (heap == nullptr) {
         if (!onlineExhaustedLogged_) {
             onlineExhaustedLogged_ = true;
-            Log::Warning(LogGraphicsD3D12,
-                         "D3D12 shader-visible descriptor ring of a recording is exhausted; "
-                         "further draws in the recording are ignored");
+            Log::Error(LogGraphicsD3D12,
+                       "D3D12 could not create another shader-visible descriptor heap ({Result}); "
+                       "further draws in the recording are ignored",
+                       static_cast<uint32>(failure));
         }
 
         return false;
     }
 
-    const uint64 index = rings.descriptorBase + offset.Value();
-    cpu = online_->GetCPUDescriptorHandleForHeapStart();
-    cpu.ptr += static_cast<SIZE_T>(index) * onlineIncrement_;
-    gpu = online_->GetGPUDescriptorHandleForHeapStart();
-    gpu.ptr += index * onlineIncrement_;
+    if (onlineSwitches_++ == 0) {
+        Log::Info(LogGraphicsD3D12,
+                  "A D3D12 recording needs more than the shared ring of {Descriptors} descriptors; "
+                  "it moves on to extra heaps",
+                  OnlineDescriptorsPerQueue);
+    }
+
+    extraHeap_ = heap;
+    extraUsed_ = 0;
+    ForgetViewTables();
+    BindOnlineHeaps();
     return true;
+}
+
+void D3D12Device::BindOnlineHeaps() noexcept {
+    ID3D12DescriptorHeap* heaps[] = {extraHeap_ != nullptr ? extraHeap_ : online_.Get(),
+                                     onlineSamplers_.Get()};
+    list_->SetDescriptorHeaps(2, heaps);
+}
+
+void D3D12Device::ForgetViewTables() noexcept {
+    for (auto& stage : tableCache_) {
+        stage[SrvTableKind].valid = false;
+        stage[UavTableKind].valid = false;
+    }
+
+    for (CbvTableCache& cache : cbvTableCache_) {
+        cache.valid = false;
+    }
 }
 
 bool D3D12Device::AllocateOnlineSamplers(uint32 count, D3D12_CPU_DESCRIPTOR_HANDLE& cpu,
@@ -327,6 +388,9 @@ void D3D12Device::CloseTransientRings(bool compute, uint64 fence) noexcept {
     rings.constants.CloseBatch(fence);
     rings.descriptors.CloseBatch(fence);
     rings.samplers.CloseBatch(fence);
+    onlineHeaps_.Close(fence, fence_->GetCompletedValue(), ComputeCompletedValue());
+    extraHeap_ = nullptr;
+    extraUsed_ = 0;
 }
 
 D3D12_GPU_VIRTUAL_ADDRESS D3D12Device::BoundConstantAddress(uint32 stage, uint32 slot,

@@ -326,17 +326,15 @@ void D3D12Device::ResetBindings() noexcept {
         }
     }
 
+    ForgetViewTables();
     for (auto& stage : tableCache_) {
-        for (TableCache& cache : stage) {
-            cache.valid = false;
-        }
-    }
-
-    for (CbvTableCache& cache : cbvTableCache_) {
-        cache.valid = false;
+        stage[SamplerTableKind].valid = false;
     }
 
     samplerTables_.Clear();
+    // 새 기록은 queue의 ring부터 쓴다.
+    extraHeap_ = nullptr;
+    extraUsed_ = 0;
 
     onlineExhaustedLogged_ = false;
     bufferStates_.Clear();
@@ -443,8 +441,7 @@ void D3D12Device::StartPass(const PassDesc& pass) noexcept {
     // root signature·table은 그리기·dispatch 직전에 묶인 파이프라인 것으로 건다(ApplyRootBindings).
     appliedGraphicsRoot_ = nullptr;
     appliedComputeRoot_ = nullptr;
-    ID3D12DescriptorHeap* heaps[] = {online_.Get(), onlineSamplers_.Get()};
-    list_->SetDescriptorHeaps(2, heaps);
+    BindOnlineHeaps();
     list_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     list_->OMSetStencilRef(0);
 }
