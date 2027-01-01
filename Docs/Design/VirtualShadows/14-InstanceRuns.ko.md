@@ -16,24 +16,27 @@ UE는 이어진 인스턴스의 구간을 올리고, 인스턴스 하나하나�
 | 항목의 크기 | 8 byte | 20 byte | 12 byte |
 | 묶음(thread group 하나의 일) | 4 byte | 없음 | 4 byte |
 | 여럿이 함께 쓰는 값 | 그리기 명령의 자료에 한 번 | 인스턴스마다 되풀이 | 갈래(14.3절)에 한 번, 16 byte |
-| 꽉 찬 chunk 하나 | 12 byte | 1280 byte | 16 byte |
+| 꽉 찬 chunk 하나, 묶음의 경계에 맞을 때 | 12 byte | 1280 byte | 16 byte |
+| 꽉 찬 chunk 하나, 어긋나 둘로 잘릴 때 | 20 byte | 1280 byte | 28 byte |
 
 UE의 근거: `InstanceCullingLoadBalancer.h`(`FPackedItem`, `FPackedBatch`, `Add`), `InstanceCullingLoadBalancer.ush`(`InstanceCullingLoadBalancer_Setup`). 가상 그림자도 같은 것을 쓴다(`VSS/VirtualShadowMapBuildPerPageDrawCommands.usf` 189행).
 
 **바뀌지 않는 것.** 그림, 그리기의 묶음, GPU가 인스턴스마다 하는 시험, 그 뒤의 CS 셋, 머티리얼 셰이더. 편 결과의 집합은 지금의 후보 목록과 같다. 그래서 줄어드는 것은 CPU 시간과 올리는 양이고, 그림자를 그리는 GPU 시간은 그대로다.
 
-## 14.2 UE와 다른 점
+## 14.2 UE와 견준 것
+
+**같은 것.** UE도 CPU가 먼저 거른다. 5.8의 ISM은 공간 해시의 칸마다 절두체, 거리, LOD의 화면 크기 범위를 보고 보이는 칸의 구간만 넣는다(`InstanceCullingContext.cpp` 1640행부터, `r.SceneCulling.HierarchicalCPUCulling` 기본 켬). HISM은 스스로 거른 `InstanceRuns`를 준다. 가상 그림자에서는 인스턴스가 하나인 것도 따로 모으지 않고 같은 목록에 넣는다(`ShadowSetup.cpp` 2690행).
 
 | 다른 점 | 까닭 |
 |---|---|
-| 항목에 맵의 mask(word 하나)가 더 있다 | UE의 메시 경로는 인스턴스를 화면의 맵 모두와 견준다. 우리는 CPU가 chunk마다 닿는 맵을 이미 안다(8.2절). 버리면 인스턴스마다 닿지 않는 clipmap 단계까지 투영한다 |
-| CPU가 chunk를 먼저 거른다 | 지금 하는 일을 그대로 둔다. UE도 HISM은 CPU가 거른 구간(`InstanceRuns`)을 준다 |
-| LOD는 CPU가 고른 것을 쓴다 | UE의 ISM은 LOD마다 그리기를 두고 GPU가 화면 크기로 거른다. 우리 LOD는 화면의 그리기와 그림자가 함께 쓰는 답(Renderer 55.6절)이라 갈라지면 안 된다 |
-| 하나짜리를 위한 목록을 따로 두지 않는다 | UE는 인스턴스가 하나인 것을 다른 목록으로 모아 셰이더 조합을 나눈다. 우리는 같은 셰이더가 "항목이 64개면 thread마다 하나"로 처리한다 |
+| 항목에 맵의 mask(word 하나)가 더 있다 | UE의 메시 경로는 인스턴스를 그 광원의 맵 모두(clipmap의 단계 전부, 점 광원의 여섯 면)와 견준다. 우리는 CPU가 chunk마다 닿는 맵을 이미 안다(8.2절). 버리면 인스턴스마다 닿지 않는 단계까지 투영한다 |
+| 인스턴스의 LOD를 CPU가 끝까지 고른다 | UE는 칸 안에서 갈리는 LOD를 GPU가 화면 크기로 거른다. 우리 LOD는 화면의 그리기와 그림자가 함께 쓰는 답(Renderer 55.6절)이라 갈라지면 안 된다 |
 
 ## 14.3 자료
 
-CPU가 올리는 입력의 앞부분이 후보에서 셋으로 바뀐다. 뒤(그리기 목록, 광원, 카메라, 틀)는 그대로다.
+CPU가 올리는 입력의 앞부분이 후보에서 묶음, 항목, 갈래의 셋으로 바뀐다. 뒤(그리기 목록, 광원, 카메라, 틀)는 그대로다.
+
+**자리.** 묶음은 word 0에서 시작한다. 항목과 갈래가 시작하는 자리는 상수에 칸 하나(`virtualShadowMeshRuns`)를 더해 준다. 상수는 64 byte에서 80 byte가 된다(한도 128). `virtualShadowMeshSizes.x`는 후보의 수에서 묶음의 수가 된다. 나머지 칸의 뜻은 바꾸지 않으므로, 같은 상수를 읽는 Args와 Sort의 코드는 그대로다.
 
 **갈래(`VirtualShadowMeshGroup`, word 넷).** (광원, 장면 행, LOD의 순번, 컬 방향)마다 하나다. 지형 section과 입자 물체는 저마다 하나다.
 
@@ -53,9 +56,11 @@ CPU가 올리는 입력의 앞부분이 후보에서 셋으로 바뀐다. 뒤(�
 
 **묶음(word 하나).** 첫 항목의 번호(25 bit)와 항목 수(7 bit, 1–64)다. 인스턴스 64개가 차면 닫고, 넘는 항목은 잘라 다음 묶음에 잇는다. 마지막 묶음만 덜 찰 수 있다.
 
-GPU 행은 24 bit라 첫 칸에 든다. 갈래나 항목이 칸을 넘으면 `CapacityExceeded`로 실패하고 8.6절을 따른다. 잘라서 틀린 그림을 내지 않는다.
+GPU 행은 24 bit라 첫 칸에 든다.
 
-**구멍.** chunk의 그릴 자리는 64 bit mask다. 켜진 bit가 이어진 곳마다 항목 하나를 낸다. 가장 나쁜 꼴(하나 건너 하나)에서도 인스턴스마다 12 byte라 지금의 20 byte보다 작다. 갈래가 인스턴스 하나뿐이면 12 + 16 byte에 묶음의 몫이 붙어 지금보다 조금 크다(낱개 메시). 낱개 메시는 수가 적고, 그 양은 묶음 메시가 줄인 것에 견줘 작다.
+**칸을 넘을 때.** 갈래나 항목이 칸을 넘으면 `Finish`는 성공하되 목록을 비우고 넘쳤다고 남긴다. `VirtualShadowMeshGpu`가 그것을 보고 `CapacityExceeded`로 실패하므로 8.6절대로 atlas로 돌아간다. `Finish`가 바로 실패하면 안 된다. `BuildShadows`의 오류는 프레임 준비 전체를 실패시켜 화면이 나오지 않는다. 빈 목록이면 부르지 않는 곳(`RendererGpu`의 `addVirtualShadowMeshes`)도 넘침을 먼저 본다. 잘라서 틀린 그림을 내지 않는다.
+
+**구멍.** chunk의 그릴 자리는 64 bit mask다. 켜진 bit가 이어진 곳마다 항목 하나를 낸다. 가장 나쁜 꼴(하나 건너 하나)에서도 인스턴스마다 12 byte라 지금의 20 byte보다 작다. 갈래에 인스턴스가 하나뿐이면(낱개 메시) 12 + 16 byte에 묶음의 몫이 붙어 지금보다 40% 남짓 크다. 낱개 메시가 많은 장면에서 손해인지는 14.8절에서 잰다.
 
 ## 14.4 CPU
 
@@ -67,19 +72,24 @@ GPU 행은 24 bit라 첫 칸에 든다. 갈래나 항목이 칸을 넘으면 `Ca
 | `EncodeVirtualShadowMeshInputs` | 칸마다 옮김 | 이미 셰이더의 배치이므로 통째로 복사한다 |
 
 - 자리의 mask는 `RowInstances`에 chunk마다 부르는 함수를 더해 얻는다. 점유, 보이는 chunk, GPU 행을 아직 받지 못한 자리를 보는 규칙이 한 곳에 남는다.
-- 인스턴스마다 도는 반복이 CPU에 하나도 남지 않는다. 비용은 chunk의 수와 구멍의 수를 따른다.
+- 보통 메시의 목록을 만드는 데에 인스턴스마다 도는 반복이 남지 않는다. 비용은 chunk의 수와 구멍의 수를 따른다. Polyte의 후보(VS10b)와, LOD가 섞인 chunk에서 LOD를 고르는 일(`InstanceLodSelection`)은 여전히 인스턴스마다 돈다.
+- 그릴 자리가 하나도 없는 chunk는 넣지 않는다. `HasDeforming`은 지금처럼 실제로 넣은 것이 있을 때만 켠다. 그러지 않으면 GPU 행을 기다리는 물체만 있는 광원이 작은 광원의 미루기(13.4절)에 걸린다.
 - `Rows()`와 `ViewRows()`(그리지 못한 그리기의 무효화, 5.8절)의 뜻은 그대로다. 행마다의 인스턴스 수는 자리 mask의 bit를 세어 얻는다.
 
 **공용으로 두는 것.** 항목과 묶음을 채우는 일은 그림자와 상관이 없다. `InstanceRunBatcher`(`Add(firstRow, count, group, mask)`, `Finish()`)로 떼고, 비트 배치는 `Shared/InstanceRunLayout.h`에 둔다. 나중에 다른 목록(14.7절)이 같은 것을 쓴다.
 
 ## 14.5 GPU
 
-`VirtualShadowMeshCullCompute`만 바뀐다. 묶음마다 thread group 하나를 낸다(dispatch의 수 = 묶음의 수).
+셰이더는 `VirtualShadowMeshCullCompute`만 바뀐다. 묶음마다 thread group 하나를 낸다(dispatch의 수 = 묶음의 수).
 
-1. thread는 자기 묶음의 항목 수를 읽는다. 64개면 thread마다 항목 하나다.
-2. 아니면 항목마다 thread 하나가 `groupshared` 배열의 "앞 항목들의 인스턴스 수" 자리에 자기 번호를 적는다. 앞에서부터의 최댓값을 구하면(여섯 번) 모든 thread가 자기 항목을 안다. UE와 같은 방법이다.
-3. `첫 GPU 행 + (thread 번호 − 앞의 수)`가 자기 인스턴스다. 항목의 수를 넘으면 그만둔다.
-4. 갈래를 읽어 지금의 `MeshCandidate`를 채운다. 그 뒤의 코드(거리, 맵, 가림, 창)는 그대로다.
+1. group의 번호가 묶음의 수보다 크거나 같으면 그만둔다. dispatch를 두 축으로 감싸면 남는 group이 생기고, 그것이 묶음 뒤의 항목을 묶음으로 읽는다.
+2. 묶음의 항목이 64개면 thread마다 항목 하나다.
+3. 아니면 `groupshared` 배열을 0으로 지우고 기다린다. 첫 값은 정해져 있지 않다. 항목마다 thread 하나가 "앞 항목들의 인스턴스 수" 자리에 자기 번호를 적고, 항목도 `groupshared`에 둔 뒤 기다린다.
+4. 항목이 넷보다 적으면 뒤에서부터 차례로 견줘 자기 항목을 찾는다. 꽉 찬 chunk는 거의 모두 여기에 든다. 넷부터는 앞에서부터의 최댓값을 구한다(여섯 번).
+5. `첫 GPU 행 + (thread 번호 − 앞의 수)`가 자기 인스턴스다. 항목의 수를 넘으면 그만둔다.
+6. 갈래를 읽어 지금의 `MeshCandidate`를 채운다. 그 뒤의 코드(거리, 맵, 가림, 창)는 그대로다.
+
+1–5는 UE의 `InstanceCullingLoadBalancer_Setup`과 같은 차례다.
 
 푸는 코드는 `Private/Scene/InstanceRuns.rsh`에 둔다. 갈래의 번호와 mask까지만 알고, 갈래의 뜻은 부르는 쪽이 안다.
 
@@ -92,19 +102,20 @@ GPU 행은 24 bit라 첫 칸에 든다. 갈래나 항목이 칸을 넘으면 `Ca
 |---|---|
 | 편 결과가 같음 | 임의의 장면(낱개, 묶음, 구멍, 뒤집힌 것, LOD가 섞인 chunk, GPU 행을 기다리는 자리, 지형, 입자, 광원 여럿)에서 목록을 펴 (GPU 행, 플래그, 광원, 맵, 그리기)의 집합을 얻고, 장면을 인스턴스마다 직접 돌며 구한 것과 견준다. 빠진 것도 두 번 든 것도 없어야 한다 |
 | 묶음 채우기 | 임의의 구간을 넣어 본다: 마지막 말고는 모두 64개, 앞의 수가 맞음, 잘린 구간을 이으면 처음과 같음, 1개·63개·64개·65개의 경계, 칸을 넘으면 실패 |
-| 크기 | 꽉 찬 chunk 100개의 입력이 chunk마다 16 byte와 갈래의 몫을 넘지 않는다. 후보 방식으로 돌아가면 실패한다 |
-| GPU | 지금의 자기 시험(`VirtualShadowMeshSelfTest`, `VirtualShadowTerrainSelfTest`)이 CPU 기준 구현과 같은 집합을 낸다. 항목이 1개, 2개, 64개인 묶음을 모두 지나게 한다 |
+| 크기 | 낱개, 구멍, 꽉 찬 chunk를 섞어도 `항목 수 ≤ 넣은 구간의 수 + 묶음의 수 − 1`이고 `묶음의 수 = ⌈인스턴스 ÷ 64⌉`다. 인스턴스마다 올리는 방식으로 돌아가면 실패한다 |
+| 넘침 | 칸의 한도를 작게 준 `InstanceRunBatcher`로, 프레임은 이어지고 가상 그림자만 atlas로 돌아가는지 본다 |
+| GPU | 지금의 자기 시험(`VirtualShadowMeshSelfTest`, `VirtualShadowTerrainSelfTest`)이 CPU 기준 구현과 같은 집합을 낸다. 항목이 1개, 3개, 4개, 63개, 64개인 묶음을 모두 지나게 한다. 지금 자기 시험은 행마다 값이 달라 인스턴스 하나짜리 항목만 나오므로, 이어진 구간이 있는 묶음을 장면에 더한다 |
 | 그림 | 장면 VS와 VC가 그대로 통과한다 |
 | 변이 | 앞의 수를 하나 어긋나게, 뒤집힌 자리를 빼지 않게, 맵 mask를 행의 것으로 바꿈. 셋 다 시험이 잡는다 |
 
-CPU 기준 구현(`VirtualShadowMeshReference`)은 목록을 펴는 함수 하나를 거쳐 지금의 코드를 그대로 쓴다.
+CPU 기준 구현(`VirtualShadowMeshReference`)은 목록을 펴는 함수 하나를 거쳐 지금의 코드를 그대로 쓴다. 후보를 직접 보는 시험(`VirtualShadowMeshDrawsTests`, `VirtualShadowMeshReferenceTests`, `VirtualShadowViewDrawsTests`, `RendererVirtualShadowsTests`)도 그 함수로 편 것을 본다. `RendererGpuVirtualShadowTests`는 후보의 수(3)로 dispatch를 알아보므로 묶음의 수로 고친다.
 
 ## 14.7 단계
 
 | 단계 | 내용 | 시작하는 조건 |
 |---|---|---|
 | VS10a | 보통 메시의 가상 그림자(이 장) | 14.8절의 측정 |
-| VS10b | Polyte의 후보(`PolyteMapCandidate`, 인스턴스마다 12 byte)도 같은 구간으로 | VS10a 뒤. UE의 Nanite는 장면의 칸을 GPU가 거르는 다른 방법(`SceneCulling`)이므로 먼저 UE와 견준다 |
+| VS10b | Polyte의 후보(`PolyteMapCandidate`, 인스턴스마다 12 byte)도 같은 구간으로 | VS10a 뒤. UE의 Nanite는 장면의 칸을 거르는 다른 방법(`SceneCulling`. 큰 범위는 GPU, 작은 범위는 CPU)이므로 먼저 UE와 견준다 |
 | VS10c | 화면과 CSM의 인스턴스 목록(그리기마다 인스턴스 번호 4 byte, GPU가 거르면 4 byte 더) | 올리는 양을 잰 뒤. Renderer 55장을 고치는 일이라 설계를 거기에 쓴다 |
 
 ## 14.8 측정
@@ -115,6 +126,7 @@ CPU 기준 구현(`VirtualShadowMeshReference`)은 목록을 펴는 함수 하�
 |---|---|
 | 프레임마다 올리는 양, 버퍼의 이름마다 | 가상 그림자의 몫과, 나머지에서 큰 것 |
 | 렌더 lane에서 `VirtualShadowCasters::Collect`, `VirtualShadowMeshDraws`, 입력 쓰기의 시간 | 인스턴스마다의 반복이 쓰던 시간 |
+| 후보의 수: 보통 메시의 낱개, 보통 메시의 묶음, Polyte | 이 장이 줄이는 것은 가운데뿐이다. Polyte가 많으면 VS10b를 함께 한다 |
 | 업로드 ring을 기다린 횟수 | ring을 키운 것(RenderBase 개정 130)만으로 풀린 몫 |
 | `VirtualShadowMeshCull`의 GPU 시간 | 늘지 않아야 한다 |
 
