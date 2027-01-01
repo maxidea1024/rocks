@@ -5,7 +5,7 @@ namespace Rocks.Tooling.Common;
 
 /// <summary>
 /// 빌드 앞부분의 구간별 시간과 끝의 요약 줄이다(Docs/Design/UnityBuildPch.ko.md 13.2절). 증거(<see cref="BuildEvidence"/>)를 시작하기 전의 구간도 모아 두었다가
-/// 넘긴다. 사용 예: <c>var phases = new BuildPhases(); … phases.Mark("prepare.toolchain"); … phases.RecordTo(evidence);</c>
+/// 넘긴다. 사용 예: <c>var phases = new BuildPhases(); … phases.Mark("prepare.rules"); … phases.RecordTo(evidence);</c>
 /// </summary>
 public sealed class BuildPhases
 {

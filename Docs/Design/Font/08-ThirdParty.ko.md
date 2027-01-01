@@ -16,7 +16,7 @@
 | `NanoSvg` | nanosvg `239e102`(2026-07-09, 릴리스 없음) | UE 트리 판 | GitHub 커밋 해시 | `src/nanosvg.h`·`nanosvgrast.h` | Zlib |
 | 기존 `Zlib`·`Brotli`(Core) | — | — | — | FreeType·libpng의 zlib, FreeType의 Brotli 의존을 이것으로 채운다(새로 들이지 않음) | — |
 
-nanosvg는 글꼴이 아니라 UiToolkit SVG brush(4.1절)용이며 소비 모듈은 UiRender다(3장). FT1d에서 확인해 보니 원본 `#pragma warning(disable: 4996)`이 가리던 경고(`sscanf` 세 곳·`strncpy` 세 곳·`nsvgParseFromFile`의 `fopen`, 부호 비교 한 곳 — 지시문을 지운 사본도 경고 0이어야 한다)를 고치는 수정이 필요해, 도입은 SVG brush를 쓰는 UiToolkit UT2로 미룬다(2026-11-24). 그때 구현부는 glue C 번역 단위 하나(`NANOSVG_IMPLEMENTATION`·`NANOSVGRAST_IMPLEMENTATION`)로 빌드하는 code 라이브러리로 둔다.
+nanosvg는 글꼴이 아니라 UiToolkit SVG brush(4.1절)용이며 소비 모듈은 UiRender다(3장). FT1d에서 확인해 보니 원본 `#pragma warning(disable: 4996)`이 가리던 경고(`sscanf` 세 곳·`strncpy` 세 곳·`nsvgParseFromFile`의 `fopen`, 부호 비교 한 곳 — 지시문을 지운 사본도 경고 0이어야 한다)를 고치는 수정이 필요해, 도입은 SVG brush를 쓰는 UiToolkit UT2로 미룬다(2026-11-24). 도입 때는 부호 비교만 고쳤고, 나머지 일곱 호출은 2027-01-01에 고쳤다(UiToolkit 17.2절). 그때 구현부는 glue C 번역 단위 하나(`NANOSVG_IMPLEMENTATION`·`NANOSVGRAST_IMPLEMENTATION`)로 빌드하는 code 라이브러리로 둔다.
 
 ### 8.2 빌드 구성
 

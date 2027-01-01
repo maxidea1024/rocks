@@ -111,7 +111,9 @@ TEST(AnimationMachineDiagnostics_Names) {
         // 이름은 대소문자를 가리지 않고, 상태와 분기점이 함께 쓴다.
         TwoStateDocument scene(env);
         const auto junction = scene.AddJunction(scene.machine.graph, "idle");
-        CHECK(scene.FailsOnlyWith(Code::DuplicateName, junction.node, scene.machine.graph));
+        const Guid graph = scene.machine.graph;
+        CHECK(scene.FailsOnlyAt(Code::DuplicateName,
+                                {{scene.idle.node, graph}, {junction.node, graph}}));
     }
 
     // 상태 기계의 이름은 문서 전체에서 하나다.
@@ -120,7 +122,8 @@ TEST(AnimationMachineDiagnostics_Names) {
     const auto inner = scene.AddMachine("main", outer.graph);
     scene.Enter(inner, scene.AddState(inner.graph, "Idle").node);
     scene.ConnectIn(outer.graph, inner.node, "Pose", outer.result, "Result");
-    CHECK(scene.FailsOnlyWith(Code::DuplicateName, inner.node, outer.graph));
+    CHECK(
+        scene.FailsOnlyAt(Code::DuplicateName, {{scene.machine.node}, {inner.node, outer.graph}}));
 }
 
 TEST(AnimationMachineDiagnostics_StatesAndEntry) {
@@ -439,12 +442,13 @@ TEST(AnimationMachineDiagnostics_ResultsOfSubgraphs) {
     };
     for (const AnimationGraphRole role : roles) {
         TwoStateDocument scene(env);
-        const Guid graph = role == AnimationGraphRole::StateMachine ? scene.machine.graph
-                           : role == AnimationGraphRole::State      ? scene.run.graph
-                                                                    : scene.go.graph;
+        const auto& owner = role == AnimationGraphRole::StateMachine ? scene.machine
+                            : role == AnimationGraphRole::State      ? scene.run
+                                                                     : scene.go;
         const Guid second =
-            scene.AddTo(graph, MachineDocument::ResultKeyOf(role), scene.NoProperties());
-        CHECK(scene.FailsOnlyWith(Code::DuplicateOutput, second, graph));
+            scene.AddTo(owner.graph, MachineDocument::ResultKeyOf(role), scene.NoProperties());
+        CHECK(scene.FailsOnlyAt(Code::DuplicateOutput,
+                                {{owner.result, owner.graph}, {second, owner.graph}}));
     }
 
     // 자세가 없는 상태는 그 그래프의 Output이 알린다.
@@ -496,7 +500,8 @@ TEST(AnimationMachineDiagnostics_TransitionGraphs) {
         TwoStateDocument scene(env, BlendsWithGraph());
         const auto graph = scene.AddCrossfade(scene.go.node);
         const Guid second = scene.AddTo(graph.graph, AnimationOutputNodeKey, scene.NoProperties());
-        CHECK(scene.FailsOnlyWith(Code::DuplicateOutput, second, graph.graph));
+        CHECK(scene.FailsOnlyAt(Code::DuplicateOutput,
+                                {{graph.result, graph.graph}, {second, graph.graph}}));
     }
 
     {
@@ -533,7 +538,8 @@ TEST(AnimationMachineDiagnostics_TransitionGraphs) {
         TwoStateDocument scene(env);
         const auto graph = scene.AddEmptyTransitionGraph(scene.go.node);
         const Guid second = scene.AddTo(graph.graph, AnimationOutputNodeKey, scene.NoProperties());
-        CHECK(scene.FailsOnlyWith(Code::DuplicateOutput, second, graph.graph));
+        CHECK(scene.FailsOnlyAt(Code::DuplicateOutput,
+                                {{graph.result, graph.graph}, {second, graph.graph}}));
     }
 
     {
@@ -650,7 +656,34 @@ TEST(AnimationMachineDiagnostics_CycleInACondition) {
     scene.ConnectIn(graph, second, "Result", first, "A");
     scene.ConnectIn(graph, second, "Result", less, "A");
     scene.ConnectIn(graph, less, "Result", scene.go.result, "Result");
-    CHECK(scene.FailsOnlyWith(Code::Cycle, second, graph));
+    CHECK(scene.FailsOnlyAt(Code::Cycle, {{first, graph}, {second, graph}}));
+}
+
+// 주 그래프의 접힌 노드를 펼치지 못해도 조건 그래프의 문제를 함께 알린다.
+TEST(AnimationMachineDiagnostics_CollapsedLoopsInEveryGraph) {
+    constexpr Guid SecondInnerGraphId{0x414e494d47524150ull, 78};
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    TwoStateDocument scene(env);
+    const Guid parents[] = {MainGraphId, scene.go.graph};
+    const Guid inside[] = {InnerGraphId, SecondInnerGraphId};
+    Guid owners[2];
+    for (usize index = 0; index < 2; ++index) {
+        owners[index] =
+            scene.AddTo(parents[index], nodegraph::CollapsedNodeTypeName, scene.NoProperties());
+        const auto inner = scene.AddCollapsed(owners[index], inside[index], "In", "Out");
+        scene.ConnectIn(inside[index], inner.entry, "In", inner.exit, "Out");
+        scene.ConnectIn(parents[index], owners[index], "Out", owners[index], "In");
+    }
+
+    const auto compiled = scene.Compile();
+    CHECK(!compiled && compiled.Error() == ErrorCode::InvalidArgument);
+    REQUIRE(scene.diagnostics.items.Size() == 2);
+    for (usize index = 0; index < 2; ++index) {
+        const nodegraph::GraphDiagnostic& item = scene.diagnostics.items[index];
+        CHECK(item.code == static_cast<uint32>(Code::Cycle));
+        CHECK(item.node == owners[index] && item.graph == parents[index]);
+    }
 }
 
 } // namespace animation_machine_diagnostic_tests

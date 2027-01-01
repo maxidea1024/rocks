@@ -1,5 +1,5 @@
 #include "SoundGraphCompilation.h"
-#include "SoundGraphSharedInputs.h"
+#include "SoundGraphPatchInterface.h"
 
 #include <SoundGraphTools/SoundGraphProbeTable.h>
 
@@ -19,6 +19,23 @@ Result<void> SoundGraphCompilation::ReportAt(SoundGraphDiagnosticCode code,
                             message);
 }
 
+Result<void>
+SoundGraphCompilation::ReportFlattenProblems(Span<const nodegraph::FlattenProblem> problems,
+                                             Guid asset) noexcept {
+    for (const nodegraph::FlattenProblem& problem : problems) {
+        ++errors_;
+        if (auto added = diagnostics_.Add(
+                nodegraph::GraphDiagnosticSeverity::Error,
+                static_cast<uint32>(patch_interface::CodeOf(problem.kind)), asset, problem.graph,
+                problem.node, Name(), nodegraph::FlattenProblemMessage(problem.kind));
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> SoundGraphCompilation::Report(SoundGraphDiagnosticCode code, uint32 node, Name pin,
                                            StringView message) noexcept {
     if (node >= nodes_.Size()) {
@@ -26,8 +43,25 @@ Result<void> SoundGraphCompilation::Report(SoundGraphDiagnosticCode code, uint32
     }
 
     const CompileNode& entry = nodes_[node];
-    return ReportIn(code, nodegraph::GraphDiagnosticSeverity::Error, entry.scope, entry.node->id,
-                    entry.node->type, pin, message);
+    if (auto reported = ReportIn(code, nodegraph::GraphDiagnosticSeverity::Error, entry.scope,
+                                 entry.node->id, entry.node->type, pin, message);
+        !reported) {
+        return reported;
+    }
+
+    for (usize at = 0; entry.scope == NoCompileNode && at < sharedInputs_.Size(); ++at) {
+        if (!(sharedInputs_[at].kept == entry.node->id)) {
+            continue;
+        }
+
+        if (auto reported = ReportAt(code, nodegraph::GraphDiagnosticSeverity::Error,
+                                     sharedInputs_[at].removed, pin, message);
+            !reported) {
+            return reported;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<Name> SoundGraphCompilation::PinKey(StringView name) const noexcept {
@@ -78,28 +112,22 @@ Result<bool> SoundGraphCompilation::Prepare() noexcept {
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
     }
 
-    nodegraph::FlattenProblem problem;
+    Array<nodegraph::FlattenProblem> problems(allocator_);
     auto flattened =
-        nodegraph::FlattenCollapsedGraphs(document, *main_, input_.names, flat_, owners_, problem);
+        nodegraph::FlattenCollapsedGraphs(document, *main_, input_.names, flat_, owners_, problems);
     if (!flattened) {
         return Result<bool>::Failure(flattened.Error());
     }
 
-    if (problem.kind != nodegraph::FlattenProblemKind::None) {
-        const SoundGraphDiagnosticCode code =
-            problem.kind == nodegraph::FlattenProblemKind::Disabled
-                ? SoundGraphDiagnosticCode::CollapsedDisabled
-            : problem.kind == nodegraph::FlattenProblemKind::MultipleEdges
-                ? SoundGraphDiagnosticCode::CollapsedMultipleEdges
-                : SoundGraphDiagnosticCode::CollapsedTooDeep;
-        auto reported = ReportAt(code, nodegraph::GraphDiagnosticSeverity::Error, problem.node,
-                                 Name(), "The collapsed node cannot be flattened");
+    if (!problems.IsEmpty()) {
+        auto reported = ReportFlattenProblems(problems.View(), input_.asset);
         return reported ? Result<bool>::Success(false) : Result<bool>::Failure(reported.Error());
     }
 
     // 같은 입력을 여러 곳에 둔 노드는 한 입력이다(3.60a.7절).
     const nodegraph::Graph& seen = flattened.Value() ? flat_ : *main_;
-    auto merged = MergeSharedInputs(seen, flattened.Value(), input_.catalog, allocator_, flat_);
+    auto merged = MergeSharedInputs(seen, flattened.Value(), input_.catalog, allocator_, flat_,
+                                    &sharedInputs_);
     if (!merged) {
         return Result<bool>::Failure(merged.Error());
     }
@@ -197,7 +225,7 @@ Result<void> SoundGraphCompilation::ReadMaxDelayProperties(uint32 index) noexcep
 }
 
 Result<void> SoundGraphCompilation::ClassifyNodes() noexcept {
-    uint32 outputs = 0;
+    Array<uint32> outputs(allocator_);
     for (uint32 position = 0; position < order_.Size(); ++position) {
         const uint32 index = order_[position];
         CompileNode& node = nodes_[index];
@@ -289,12 +317,8 @@ Result<void> SoundGraphCompilation::ClassifyNodes() noexcept {
         }
 
         if (role == SoundDocumentRole::Output) {
-            if (++outputs > 1) {
-                if (auto reported = Report(SoundGraphDiagnosticCode::DuplicateOutput, index, Name(),
-                                           "The sound graph has more than one output node");
-                    !reported) {
-                    return reported;
-                }
+            if (!outputs.TryPushBack(index)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
 
             outputNode_ = outputNode_ == NoCompileNode ? index : outputNode_;
@@ -384,12 +408,23 @@ Result<void> SoundGraphCompilation::ClassifyNodes() noexcept {
 
     // Patch는 출력 노드가 선택이다(3.57.46절).
     if (outputNode_ == NoCompileNode && !patchMode_) {
-        return ReportAt(SoundGraphDiagnosticCode::MissingOutput,
-                        nodegraph::GraphDiagnosticSeverity::Error, Guid{}, Name(),
-                        "The sound graph has no output node");
+        if (auto reported = ReportAt(SoundGraphDiagnosticCode::MissingOutput,
+                                     nodegraph::GraphDiagnosticSeverity::Error, Guid{}, Name(),
+                                     "The sound graph has no output node");
+            !reported) {
+            return reported;
+        }
     }
 
-    return Result<void>::Success();
+    if (auto reported = ReportDuplicateOutputs(outputs.View()); !reported) {
+        return reported;
+    }
+
+    if (auto reported = ReportVariableConflicts(); !reported) {
+        return reported;
+    }
+
+    return ReportNameConflicts();
 }
 
 const nodegraph::GraphEdge* SoundGraphCompilation::FindIncoming(uint32 node,
@@ -568,7 +603,23 @@ Result<void> SoundGraphCompilation::MarkKept(bool strip) noexcept {
 }
 
 Result<void> SoundGraphCompilation::ReportBuilderError(uint32 fallbackNode) noexcept {
-    const SoundGraphBuildError& error = builder_.FirstError();
+    const SoundGraphBuildError& error = builder_.LastError();
+    if (IsLimitCode(error.code)) {
+        const SoundGraphDiagnosticCode code = BuildDiagnosticCode(error.code);
+        for (const SoundGraphDiagnosticCode reported : reportedLimits_) {
+            if (reported == code) {
+                return Result<void>::Success();
+            }
+        }
+
+        if (!reportedLimits_.TryPushBack(code)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return ReportAt(code, nodegraph::GraphDiagnosticSeverity::Error, Guid{}, Name(),
+                        BuildDiagnosticMessage(error.code));
+    }
+
     const uint32 origin =
         error.node < builderOrigins_.Size() ? builderOrigins_[error.node] : fallbackNode;
     return Report(BuildDiagnosticCode(error.code), origin, Name(),
@@ -680,6 +731,14 @@ SoundGraphCompilation::Run(SoundGraphProbeTable* probes) noexcept {
 
     if (auto pruned = Prune(); !pruned) {
         return Compiled::Failure(pruned.Error());
+    }
+
+    if (auto cycles = ReportCycles(); !cycles) {
+        return Compiled::Failure(cycles.Error());
+    }
+
+    if (errors_ != 0) {
+        return Compiled::Failure(ErrorCode::InvalidArgument);
     }
 
     // 노드 id 순으로 빌더에 넣는다(그래프 입력 번호·빌더 노드 번호가 결정적이다).

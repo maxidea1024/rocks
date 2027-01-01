@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
@@ -32,7 +33,10 @@ public sealed record ProcessSpec(
     // 들여쓰기라, 문자열로 모으면 실행 하나가 메모리를 몇 GB 쓴다. OnOutputLine과 함께 쓰지 않는다.
     bool CompactUtf8Output = false,
     // 일하는 중이면 기준 시간을 넘겨도 끊지 않는 제한이다. 있으면 Timeout을 쓰지 않는다.
-    ProcessTimeLimit? TimeLimit = null);
+    ProcessTimeLimit? TimeLimit = null,
+    // 이 실행이 하는 일이다(영어, 예: "finding Visual Studio"). 제한 시간을 넘긴 오류에 프로그램 이름과 함께 적는다. 같은 프로그램을 여러 일에 쓰는
+    // 호출자가 어느 일이었는지 알리려고 준다.
+    string? Purpose = null);
 
 /// <summary>
 /// 프로세스 하나가 쓴 자원이다. <c>CpuTime</c>은 사용자·커널 CPU 시간의 합이다. <c>PeakWorkingSetBytes</c>는 실행 중 가장 컸던
@@ -198,7 +202,9 @@ public static class ProcessRunner
             linked.Cancel();
             // 정리가 process를 버리기 전에 감시를 끝낸다.
             stopWatching.Cancel();
-            string deadline = $"Process/pipe deadline expired: {Path.GetFileName(spec.FileName)}" + (await watching is { } reason ? $" ({reason})" : "");
+            string purpose = spec.Purpose is null ? "" : $" while {spec.Purpose}";
+            string allowed = spec.TimeLimit is null ? string.Create(CultureInfo.InvariantCulture, $" ({limit.TotalSeconds:0.###} s)") : "";
+            string deadline = $"Process/pipe deadline expired: {Path.GetFileName(spec.FileName)}{purpose}{allowed}" + (await watching is { } reason ? $" ({reason})" : "");
             if (cleanupTask is not null)
             {
                 throw; // 성공 경로의 cleanup이 실패·시간 초과한 경우 이미 정리 작업을 소유한다.

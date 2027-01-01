@@ -1,6 +1,8 @@
 # '@net' arguments (S0623, 3.13 and 14.2): one condition, then 'Predicted', then named arguments once each. 'Predicted' takes
-# no condition or 'OwnerOnly' and no 'Group'; 'Min' and 'Max' come together and follow the '@edit' number rules; 'Precision' is
-# for float and vector fields, 'MaxCount' for strings and containers; 'T?' counts as 'T'. One diagnostic per attribute.
+# no condition or 'OwnerOnly' and no 'Group'; 'Min' and 'Max' come together, differ, and follow the '@edit' number rules, and a
+# float range needs 'Precision'; 'Precision' is for float and 'vec3' fields, 'MaxCount' (up to 65535) for strings and
+# containers, 'MaxElementBytes' for containers of strings; a group is an ASCII identifier; 'T?' counts as 'T'. A struct field
+# takes only the arguments that make its value smaller, at least one. One diagnostic per attribute.
 error S0623 33:10
 error S0623 34:10
 error S0623 35:21
@@ -38,3 +40,25 @@ error S0623 69:20
 error S0623 70:20
 error S0623 71:20
 error S0623 72:20
+error S0623 83:5
+error S0623 84:5
+error S0623 85:10
+error S0623 86:10
+error S0623 87:10
+error S0623 88:23
+error S0623 89:20
+error S0623 99:19
+error S0623 100:20
+error S0623 101:18
+error S0623 102:41
+error S0623 103:10
+error S0623 104:10
+error S0623 105:20
+error S0623 106:17
+error S0623 107:17
+error S0623 108:17
+error S0623 109:10
+error S0623 110:10
+error S0623 111:27
+error S0623 112:27
+error S0623 113:30

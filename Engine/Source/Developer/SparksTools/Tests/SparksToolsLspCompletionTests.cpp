@@ -233,6 +233,7 @@ constexpr LspCompletionProbe LspCompletionProbes[] = {
      "}"},
     {"context name RpcTime", "@@body", "_ = RpcT|;"},
     {"core: net arguments", "@@member", "@net(|) var Extra = 0;", true},
+    {"net arguments of a struct field", "@@top", "struct Pack { @net(|) var Extra = 0; }"},
 };
 
 // 사례 원문과 커서 위치다.
@@ -936,31 +937,35 @@ Group: 10 1Group: | Replicates only to connections that are in this group of the
 InitialOnly 20 1InitialOnly | Sent once when the object is created; later changes are not sent.
 Max: 10 1Max: | The largest value sent. Written together with 'Min:'.
 MaxCount: 10 1MaxCount: | The most string bytes or container elements sent. A longer value is not sent.
+MaxElementBytes: 10 1MaxElementBytes: | The most bytes of each string in the container. 1024 when omitted.
 Min: 10 1Min: | The smallest value sent. Written together with 'Max:'.
 OwnerOnly 20 1OwnerOnly | Replicates only to the connection that owns the object.
-Precision: 10 1Precision: | The step to which float and vector values are rounded when sent.
+Precision: 10 1Precision: | The step to which float and 'vec3' values are rounded when sent.
 Predicted 20 1Predicted | The controlling client writes it ahead of the server in 'NetStep' and is corrected later.
 SkipOwner 20 1SkipOwner | Replicates to every connection except the owner.
 == net arguments after a condition
 Group: 10 1Group: | Replicates only to connections that are in this group of the object.
 Max: 10 1Max: | The largest value sent. Written together with 'Min:'.
 MaxCount: 10 1MaxCount: | The most string bytes or container elements sent. A longer value is not sent.
+MaxElementBytes: 10 1MaxElementBytes: | The most bytes of each string in the container. 1024 when omitted.
 Min: 10 1Min: | The smallest value sent. Written together with 'Max:'.
-Precision: 10 1Precision: | The step to which float and vector values are rounded when sent.
+Precision: 10 1Precision: | The step to which float and 'vec3' values are rounded when sent.
 Predicted 20 1Predicted | The controlling client writes it ahead of the server in 'NetStep' and is corrected later.
 == net arguments after SkipOwner
 Group: 10 1Group: | Replicates only to connections that are in this group of the object.
 Max: 10 1Max: | The largest value sent. Written together with 'Min:'.
 MaxCount: 10 1MaxCount: | The most string bytes or container elements sent. A longer value is not sent.
+MaxElementBytes: 10 1MaxElementBytes: | The most bytes of each string in the container. 1024 when omitted.
 Min: 10 1Min: | The smallest value sent. Written together with 'Max:'.
-Precision: 10 1Precision: | The step to which float and vector values are rounded when sent.
+Precision: 10 1Precision: | The step to which float and 'vec3' values are rounded when sent.
 == net arguments after a name
 Group: 10 1Group: | Replicates only to connections that are in this group of the object.
 Max: 10 1Max: | The largest value sent. Written together with 'Min:'.
 MaxCount: 10 1MaxCount: | The most string bytes or container elements sent. A longer value is not sent.
-Precision: 10 1Precision: | The step to which float and vector values are rounded when sent.
+MaxElementBytes: 10 1MaxElementBytes: | The most bytes of each string in the container. 1024 when omitted.
+Precision: 10 1Precision: | The step to which float and 'vec3' values are rounded when sent.
 == net argument prefix
-Precision: 10 1Precision: | The step to which float and vector values are rounded when sent.
+Precision: 10 1Precision: | The step to which float and 'vec3' values are rounded when sent.
 Predicted 20 1Predicted | The controlling client writes it ahead of the server in 'NetStep' and is corrected later.
 == net arguments, unclosed
 OwnerOnly 20 1OwnerOnly | Replicates only to the connection that owns the object.
@@ -992,14 +997,16 @@ Can 2 1Can | fn Door.Can(): bool
 == net arguments after Predicted
 Max: 10 1Max: | The largest value sent. Written together with 'Min:'.
 MaxCount: 10 1MaxCount: | The most string bytes or container elements sent. A longer value is not sent.
+MaxElementBytes: 10 1MaxElementBytes: | The most bytes of each string in the container. 1024 when omitted.
 Min: 10 1Min: | The smallest value sent. Written together with 'Max:'.
-Precision: 10 1Precision: | The step to which float and vector values are rounded when sent.
+Precision: 10 1Precision: | The step to which float and 'vec3' values are rounded when sent.
 == net argument between others
 Group: 10 1Group: | Replicates only to connections that are in this group of the object.
 InitialOnly 20 1InitialOnly | Sent once when the object is created; later changes are not sent.
 MaxCount: 10 1MaxCount: | The most string bytes or container elements sent. A longer value is not sent.
+MaxElementBytes: 10 1MaxElementBytes: | The most bytes of each string in the container. 1024 when omitted.
 OwnerOnly 20 1OwnerOnly | Replicates only to the connection that owns the object.
-Precision: 10 1Precision: | The step to which float and vector values are rounded when sent.
+Precision: 10 1Precision: | The step to which float and 'vec3' values are rounded when sent.
 Predicted 20 1Predicted | The controlling client writes it ahead of the server in 'NetStep' and is corrected later.
 SkipOwner 20 1SkipOwner | Replicates to every connection except the owner.
 == edit arguments
@@ -1015,8 +1022,9 @@ Limit 21 2Limit | const Limit: int
 Group: 10 1Group: | Replicates only to connections that are in this group of the object.
 Max: 10 1Max: | The largest value sent. Written together with 'Min:'.
 MaxCount: 10 1MaxCount: | The most string bytes or container elements sent. A longer value is not sent.
+MaxElementBytes: 10 1MaxElementBytes: | The most bytes of each string in the container. 1024 when omitted.
 Min: 10 1Min: | The smallest value sent. Written together with 'Max:'.
-Precision: 10 1Precision: | The step to which float and vector values are rounded when sent.
+Precision: 10 1Precision: | The step to which float and 'vec3' values are rounded when sent.
 Predicted 20 1Predicted | The controlling client writes it ahead of the server in 'NetStep' and is corrected later.
 == rpc validate function, no member after
 Can 2 1Can | fn Tail.Can(): bool
@@ -1027,10 +1035,17 @@ Group: 10 1Group: | Replicates only to connections that are in this group of the
 InitialOnly 20 1InitialOnly | Sent once when the object is created; later changes are not sent.
 Max: 10 1Max: | The largest value sent. Written together with 'Min:'.
 MaxCount: 10 1MaxCount: | The most string bytes or container elements sent. A longer value is not sent.
+MaxElementBytes: 10 1MaxElementBytes: | The most bytes of each string in the container. 1024 when omitted.
 Min: 10 1Min: | The smallest value sent. Written together with 'Max:'.
 OwnerOnly 20 1OwnerOnly | Replicates only to the connection that owns the object.
-Precision: 10 1Precision: | The step to which float and vector values are rounded when sent.
+Precision: 10 1Precision: | The step to which float and 'vec3' values are rounded when sent.
 SkipOwner 20 1SkipOwner | Replicates to every connection except the owner.
+== net arguments of a struct field
+Max: 10 1Max: | The largest value sent. Written together with 'Min:'.
+MaxCount: 10 1MaxCount: | The most string bytes or container elements sent. A longer value is not sent.
+MaxElementBytes: 10 1MaxElementBytes: | The most bytes of each string in the container. 1024 when omitted.
+Min: 10 1Min: | The smallest value sent. Written together with 'Max:'.
+Precision: 10 1Precision: | The step to which float and 'vec3' values are rounded when sent.
 )";
 
 } // namespace

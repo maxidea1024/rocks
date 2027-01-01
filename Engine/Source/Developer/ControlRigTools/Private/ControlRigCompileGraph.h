@@ -29,10 +29,10 @@ public:
     ControlRigCompileGraph(const ControlRigCompileGraph&) = delete;
     ControlRigCompileGraph& operator=(const ControlRigCompileGraph&) = delete;
 
-    // 펼 수 없으면 problem에 까닭이 있고, 그때 이 객체는 쓸 수 없다. 오류: 문서에 그래프가 없음
+    // 펼 수 없으면 problems에 까닭이 있고, 그때 이 객체는 쓸 수 없다. 오류: 문서에 그래프가 없음
     // NotFound, 이름과 할당의 오류.
     Result<void> Prepare(const nodegraph::NodeTypeRegistry& registry,
-                         nodegraph::FlattenProblem& problem) noexcept;
+                         Array<nodegraph::FlattenProblem>& problems) noexcept;
 
     const ControlRigCompileDocument& Document() const noexcept {
         return document_;

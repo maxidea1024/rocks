@@ -101,28 +101,7 @@ bool ScriptEditorNumber(sparks::BytecodeEditNumberKind rangeKind, uint64 raw, Va
 const sparks::BytecodeEditRange* FindScriptEditRange(const sparks::BytecodeModule& module,
                                                      sparks::BytecodeEditOwner owner,
                                                      uint32 field) noexcept {
-    // 표는 owner 다음 field 번호 오름차순이다(verifier — 32.107절 f3b-D1).
-    const auto before = [&](const sparks::BytecodeEditRange& range) noexcept {
-        return static_cast<uint8>(range.owner) < static_cast<uint8>(owner) ||
-               (range.owner == owner && range.field < field);
-    };
-    usize low = 0;
-    usize high = module.editRanges.Size();
-    while (low < high) {
-        const usize middle = low + (high - low) / 2;
-        if (before(module.editRanges[middle])) {
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-
-    if (low < module.editRanges.Size() && module.editRanges[low].owner == owner &&
-        module.editRanges[low].field == field) {
-        return &module.editRanges[low];
-    }
-
-    return nullptr;
+    return FindScriptFieldEntry(module.editRanges, owner, field);
 }
 
 #if ROCKS_WITH_EDITOR_DATA

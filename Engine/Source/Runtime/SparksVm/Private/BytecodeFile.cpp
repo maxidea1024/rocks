@@ -47,6 +47,8 @@ constexpr usize ClassNativeBytes = 1 + 3 + 16 + 16 + 4 + 4 + 4;
 constexpr usize ClassInterfaceBytes = 16;
 // 형식 26: 클래스, 함수, FunctionId.
 constexpr usize EditorButtonBytes = 4 + 4 + 16;
+// 형식 27: owner·조건·표지·범위 종류, 필드, 그룹, Min·Max, 정밀도, 상한 둘.
+constexpr usize NetFieldBytes = 4 + 4 + 4 + 8 + 8 + 8 + 4 + 4;
 constexpr usize ClassNativePadding = 3;
 constexpr usize FunctionBytes =
     4 * 3 + 2 * 3 * BytecodeBankCount + 2 + BytecodeHashBytes + 4 * 4 + 2 * 2 + 4 * 2;
@@ -165,6 +167,20 @@ bool EditRangeValueFits(BytecodeEditNumberKind kind, uint32 bits, uint64 raw) no
                (bits >= 64 || (value < Float32RoundingLimit && value > -Float32RoundingLimit));
     }
     }
+}
+
+// ASCII 식별자인지다(`@net` 그룹 이름 — 엔진 등록의 규칙).
+bool IsAsciiIdentifier(StringView text) noexcept {
+    for (usize at = 0; at < text.ByteCount(); ++at) {
+        const char byte = text.Data()[at];
+        const bool letter =
+            (byte >= 'A' && byte <= 'Z') || (byte >= 'a' && byte <= 'z') || byte == '_';
+        if (!letter && (at == 0 || byte < '0' || byte > '9')) {
+            return false;
+        }
+    }
+
+    return !text.IsEmpty();
 }
 
 } // namespace
@@ -418,6 +434,21 @@ Result<void> WriteBytecodeFile(const BytecodeModule& module, Array<uint8>& out) 
             writer.WriteU32LE(button.function);
             writer.WriteU64LE(button.id.high);
             writer.WriteU64LE(button.id.low);
+        }
+
+        writer.WriteU32LE(static_cast<uint32>(module.netFields.Size()));
+        for (const BytecodeNetField& net : module.netFields) {
+            writer.WriteU8(static_cast<uint8>(net.owner));
+            writer.WriteU8(static_cast<uint8>(net.condition));
+            writer.WriteU8(net.flags);
+            writer.WriteU8(static_cast<uint8>(net.rangeKind));
+            writer.WriteU32LE(net.field);
+            writer.WriteU32LE(net.group);
+            writer.WriteU64LE(net.min);
+            writer.WriteU64LE(net.max);
+            writer.WriteF64LE(net.precision);
+            writer.WriteU32LE(net.maxCount);
+            writer.WriteU32LE(net.maxElementBytes);
         }
     });
     WriteSection(writer, FunctionsTag, [&]() noexcept {
@@ -962,6 +993,33 @@ private:
             button.function = reader.ReadU32LE();
             button.id.high = reader.ReadU64LE();
             button.id.low = reader.ReadU64LE();
+        }
+
+        if (!Count(reader, NetFieldBytes, count) || !Resize(out_.netFields, count)) {
+            return Failure();
+        }
+
+        for (BytecodeNetField& net : out_.netFields) {
+            const uint8 owner = reader.ReadU8();
+            const uint8 condition = reader.ReadU8();
+            net.flags = reader.ReadU8();
+            const uint8 kind = reader.ReadU8();
+            if (owner >= static_cast<uint8>(BytecodeEditOwner::Count) ||
+                condition >= static_cast<uint8>(BytecodeNetCondition::Count) ||
+                kind >= static_cast<uint8>(BytecodeEditNumberKind::Count)) {
+                return Reject(BytecodeLoadError::BadTable);
+            }
+
+            net.owner = static_cast<BytecodeEditOwner>(owner);
+            net.condition = static_cast<BytecodeNetCondition>(condition);
+            net.rangeKind = static_cast<BytecodeEditNumberKind>(kind);
+            net.field = reader.ReadU32LE();
+            net.group = reader.ReadU32LE();
+            net.min = reader.ReadU64LE();
+            net.max = reader.ReadU64LE();
+            net.precision = reader.ReadF64LE();
+            net.maxCount = reader.ReadU32LE();
+            net.maxElementBytes = reader.ReadU32LE();
         }
 
         return Result<void>::Success();
@@ -1713,6 +1771,10 @@ public:
             }
         }
 
+        if (!ValidNetFields()) {
+            return Reject(BytecodeLoadError::BadTable);
+        }
+
         return BytecodeRejection{};
     }
 
@@ -1785,6 +1847,128 @@ private:
         }
 
         return true;
+    }
+
+    // 복제 필드 표(형식 27 — ScriptRuntime 56장 7b-D5)다: owner 다음 필드 번호 오름차순(중복
+    // 없음)이고, `@net` bit가 있는 클래스 필드·선언 struct 멤버와 하나씩 짝이 맞는다. 항목마다 그
+    // bit를 보므로 수까지 같으면 짝이 맞는 것이다.
+    bool ValidNetFields() const noexcept {
+        for (usize at = 0; at < module_.netFields.Size(); ++at) {
+            const BytecodeNetField& net = module_.netFields[at];
+            const BytecodeNetField* last = at > 0 ? &module_.netFields[at - 1] : nullptr;
+            if (last != nullptr &&
+                (static_cast<uint8>(last->owner) > static_cast<uint8>(net.owner) ||
+                 (last->owner == net.owner && last->field >= net.field))) {
+                return false;
+            }
+
+            if (!ValidNetField(net)) {
+                return false;
+            }
+        }
+
+        usize marked = 0;
+        for (const BytecodeTypeField& field : module_.classFields) {
+            marked += (field.attributes & BytecodeFieldNet) != 0 ? 1 : 0;
+        }
+
+        for (const BytecodeType& type : module_.types) {
+            if (type.kind != BytecodeTypeKind::Struct || (type.flags & BytecodeTypeDeclared) == 0) {
+                continue;
+            }
+
+            for (uint32 at = type.firstField; at < type.firstField + type.fieldCount; ++at) {
+                marked += (module_.typeFields[at].attributes & BytecodeFieldNet) != 0 ? 1 : 0;
+            }
+        }
+
+        return marked == module_.netFields.Size();
+    }
+
+    // 복제 필드 항목 하나의 규칙이다. 컴파일러의 `@net` 인자 검사와 같다(7b-D1·D2·D10).
+    bool ValidNetField(const BytecodeNetField& net) const noexcept {
+        const bool member = net.owner == BytecodeEditOwner::StructMember;
+        if (net.owner >= BytecodeEditOwner::Count || net.condition >= BytecodeNetCondition::Count ||
+            net.rangeKind >= BytecodeEditNumberKind::Count ||
+            (net.flags & ~BytecodeNetFlagMask) != 0 ||
+            (member ? !DeclaredStructMember(net.field) : net.field >= module_.classFields.Size())) {
+            return false;
+        }
+
+        const BytecodeTypeField& field =
+            member ? module_.typeFields[net.field] : module_.classFields[net.field];
+        if ((field.attributes & BytecodeFieldNet) == 0 ||
+            field.type >= module_.stringOffsets.Size()) {
+            return false;
+        }
+
+        const bool predicted = (net.flags & BytecodeNetPredicted) != 0;
+        const bool ranged = (net.flags & BytecodeNetRange) != 0;
+        const bool grouped = net.group != NoBytecodeIndex;
+        if (grouped && (net.group >= module_.stringOffsets.Size() ||
+                        !IsAsciiIdentifier(module_.String(net.group)))) {
+            return false;
+        }
+
+        if (predicted && (grouped || (net.condition != BytecodeNetCondition::None &&
+                                      net.condition != BytecodeNetCondition::OwnerOnly))) {
+            return false;
+        }
+
+        if (member &&
+            (predicted || grouped || net.condition != BytecodeNetCondition::None ||
+             (!ranged && net.precision == 0.0 && net.maxCount == 0 && net.maxElementBytes == 0))) {
+            return false;
+        }
+
+        // `T?`는 `T`의 규칙이다.
+        StringView type = module_.String(field.type);
+        if (type.EndsWith("?")) {
+            type = StringView(type.Data(), type.ByteCount() - 1);
+        }
+
+        return ValidNetNumber(net, type, ranged) && ValidNetLimits(net, type);
+    }
+
+    static bool ValidNetNumber(const BytecodeNetField& net, StringView type, bool ranged) noexcept {
+        BytecodeEditNumberKind kind = BytecodeEditNumberKind::Count;
+        uint32 bits = 0;
+        const bool number = EditRangeFieldShape(type, kind, bits);
+        const bool real = number && kind == BytecodeEditNumberKind::Float;
+        if (!math::IsFinite(net.precision) || net.precision < 0.0 ||
+            (net.precision != 0.0 && !real && type != "vec3")) {
+            return false;
+        }
+
+        if (!ranged) {
+            return net.rangeKind == BytecodeEditNumberKind::Int && net.min == 0 && net.max == 0;
+        }
+
+        if (!number || kind != net.rangeKind || !EditRangeValueFits(kind, bits, net.min) ||
+            !EditRangeValueFits(kind, bits, net.max)) {
+            return false;
+        }
+
+        switch (kind) {
+        case BytecodeEditNumberKind::Int:
+            return static_cast<int64>(net.min) < static_cast<int64>(net.max);
+        case BytecodeEditNumberKind::UInt:
+            return net.min < net.max;
+        default:
+            return BytecodeNetRangeFits(platform::BitCast<double>(net.min),
+                                        platform::BitCast<double>(net.max), net.precision);
+        }
+    }
+
+    static bool ValidNetLimits(const BytecodeNetField& net, StringView type) noexcept {
+        const bool map = type.StartsWith("Map<");
+        const bool container = map || type.StartsWith("Array<") || type.StartsWith("Set<");
+        const bool holdsText =
+            type == "Array<string>" || type == "Set<string>" ||
+            (map && (type.StartsWith("Map<string, ") || type.EndsWith(", string>")));
+        return net.maxCount <= BytecodeNetMaxCount && net.maxElementBytes <= BytecodeNetMaxCount &&
+               (net.maxCount == 0 || container || type == "string") &&
+               (net.maxElementBytes == 0 || holdsText);
     }
 
     // `@editorButton` 항목 하나의 규칙이다(순서와 ID 중복은 부르는 쪽이 본다). 돌려주는 값의 모양은

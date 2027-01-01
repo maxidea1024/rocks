@@ -1,10 +1,12 @@
-# Authority, RPC and storage gaps (3.15): recursive structs through containers, Class<T>, mat4, Clock, maps,
-# sets, engine structs and enums are saveable; interfaces replicate but are not saved; held type arguments are
-# reported once (S0904); authority zones include nested ifs, else-if, the else of a negated test and the code after
-# 'if (!HasAuthority) { return; }', but not '||' or '!' bodies; Changed handlers, '@cheat' functions and engine
-# overrides are entry bodies, '@editorButton' is not; calls on other objects count; server-published engine events
-# and '@authorityOnly' self events are authority zones; overrides keep the base RPC target; '(Server).F()' works; a
-# field after a prefix, prefixes outside classes and RPCs from '@pure' are errors; one diagnostic per position.
+# Authority, RPC and storage gaps (3.15): recursive structs through containers, Class<T>, mat4, Clock, maps, sets,
+# engine structs and enums are saveable; a struct that contains itself is saved but not replicated; interfaces
+# replicate but are not saved; held type arguments are reported once (S0904); authority zones include nested ifs,
+# else-if, the else of a negated test and the code after 'if (!HasAuthority) { return; }', but not '||' or '!' bodies;
+# Changed handlers, '@cheat' functions and engine overrides are entry bodies, '@editorButton' is not; calls on other
+# objects count; server-published engine events and '@authorityOnly' self events are authority zones; overrides keep
+# the base RPC target; '(Server).F()' works; a field after a prefix, prefixes outside classes and RPCs from '@pure'
+# are errors; one diagnostic per position.
+error S1002 15:14
 error S1001 22:15
 error S1001 24:23
 error S1001 27:23

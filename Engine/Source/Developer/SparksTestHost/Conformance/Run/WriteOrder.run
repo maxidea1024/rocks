@@ -1,0 +1,25 @@
+# Path writes (SL 3.3): objects and keys on the left are evaluated first, the container or struct being
+# written is read right before the write, so changes made by the right side to the same field are kept.
+# Compound assignment uses the value read before the right side ran.
+new #1 Box -> ok (17 steps)
+hook #1 Enable -> ok (0 steps)
+Box.SetElement(#1) -> void (32 steps)
+fields #1 -> Box(Items: [3, 2, 9], Names: {"take": 1}, Info: Stats(Count: 0, Last: 7), Total: 15)
+Box.AddElement(#1) -> void (36 steps)
+fields #1 -> Box(Items: [3, 2, 9, 9, 3], Names: {"take": 1}, Info: Stats(Count: 0, Last: 7), Total: 20)
+Box.SetKey(#1) -> void (32 steps)
+fields #1 -> Box(Items: [3, 2, 9, 9, 3, 9], Names: {"take": 1, "set": 3}, Info: Stats(Count: 0, Last: 7), Total: 25)
+new #2 Box -> ok (17 steps)
+hook #2 Enable -> ok (0 steps)
+Box.SetMember(#2) -> void (31 steps)
+fields #2 -> Box(Items: [1, 2, 9], Names: {"take": 1}, Info: Stats(Count: 3, Last: 7), Total: 15)
+Box.AddToMember(#2) -> void (34 steps)
+fields #2 -> Box(Items: [1, 2, 9, 9], Names: {"take": 1}, Info: Stats(Count: 6, Last: 7), Total: 20)
+Box.AddToField(#2) -> void (31 steps)
+fields #2 -> Box(Items: [1, 2, 9, 9, 9], Names: {"take": 1}, Info: Stats(Count: 6, Last: 7), Total: 23)
+Box.SetLater(#2) -> suspended (5 steps)
+advance 0.1 -> ok (0 suspended)
+  resume #2 Box.SetLater -> ok (34 steps)
+fields #2 -> Box(Items: [3, 2, 9, 9, 9, 9], Names: {"take": 1}, Info: Stats(Count: 6, Last: 7), Total: 28)
+detach #2 -> ok
+detach #1 -> ok
