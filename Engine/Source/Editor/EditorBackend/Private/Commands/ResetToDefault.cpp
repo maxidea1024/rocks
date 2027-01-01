@@ -4,7 +4,6 @@
 
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <Object/ObjectRegistry.h>
-#include <ObjectSerialization/ClassDefaults.h>
 
 // 기본값 되돌리기 명령이다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.6절 명령 표, 29장
 // STD114·ST6c2 세부 3 — UE FPropertyHandleBase::ResetToDefault).
@@ -14,6 +13,8 @@ namespace {
 
 // 명령이 여는 범위 이름이다(UE PropertyHandleImpl.cpp "Reset to Default"와 같다).
 constexpr StringView ResetToDefaultTitle = "Reset to Default";
+
+constexpr EditChangeKind ResetKind = EditChangeKind::Committed | EditChangeKind::ResetToDefault;
 
 } // namespace
 
@@ -29,7 +30,8 @@ CommandResult EditCommands::ResetToDefault(const CommandHeader& header,
     TransactionHistory& history = document->History();
     ObjectRegistry& registry = history.Registry();
     const ObjectAccessContext& access = history.Access();
-    if (!CheckTargets(*document, registry, access, targets, result)) {
+    if (!CheckValueTargets(*document, registry, access, targets, path, ToEditOrigin(header.origin),
+                           result, ResetKind)) {
         return result;
     }
 
@@ -39,7 +41,7 @@ CommandResult EditCommands::ResetToDefault(const CommandHeader& header,
     }
 
     if (!CheckField(*document, registry, access, allocator_, targets, path,
-                    ToEditOrigin(header.origin), result)) {
+                    ToEditOrigin(header.origin), result, {}, ResetKind)) {
         return result;
     }
 
@@ -62,8 +64,7 @@ CommandResult EditCommands::ResetToDefault(const CommandHeader& header,
         return result;
     }
 
-    auto edited = EditRevertToNodeBaseline(registry, access, targets, path, allocator_,
-                                           ToEditOrigin(header.origin));
+    auto edited = document->RevertToDefault(targets, path, allocator_, ToEditOrigin(header.origin));
     if (!edited) {
         Fail(result, edited.Error());
     } else {

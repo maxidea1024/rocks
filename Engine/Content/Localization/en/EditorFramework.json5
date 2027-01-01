@@ -218,6 +218,18 @@
     "EditorFramework.EditRefused.PlacedPrefab": {
       "source": "This actor belongs to a prefab instance. It cannot be edited in the level yet."
     },
+    "EditorFramework.EditRefused.PlacedPrefabEvent": {
+      "source": "The level cannot save event bindings of a prefab instance yet."
+    },
+    "EditorFramework.EditRefused.PlacedPrefabIdentity": {
+      "source": "The prefab instance has its own name and folder. They cannot be changed on an actor inside it."
+    },
+    "EditorFramework.EditRefused.PlacedPrefabReference": {
+      "source": "A prefab instance cannot refer to an object outside itself yet. The value was not changed."
+    },
+    "EditorFramework.EditRefused.PlacedPrefabTransform": {
+      "source": "The placement of the prefab instance sets this transform. Move the instance instead."
+    },
     "EditorFramework.Menu.RedoTitle": {
       "source": "Redo {Title}"
     },

@@ -218,6 +218,33 @@ Result<Array<uint8>> PrefabMarkRecorder::Encode(Edited& edited) const noexcept {
                               references, options);
 }
 
+Result<void> PrefabMarkRecorder::Forget(ObjectHandle object, PropertyPath path) noexcept {
+    World& world = prefabs_.GetWorld();
+    Edited edited(allocator_);
+    auto located = Locate(object, edited);
+    if (!located || !located.Value()) {
+        return Result<void>::Failure(located ? ErrorCode::NotFound : located.Error());
+    }
+
+    auto lease = world.Objects().AcquireType(world.Access(), object);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    const PrefabInstanceRecord& instance =
+        *prefabs_.FindInstance(prefabs_.FindInstanceByGuid(edited.instance));
+    auto marks = store_.Acquire(instance);
+    if (!marks) {
+        return Result<void>::Failure(marks.Error());
+    }
+
+    if (auto touched = Touch(edited, instance.level, *marks.Value()); !touched) {
+        return touched;
+    }
+
+    return marks.Value()->Unmark(edited.address, lease.Value(), path.steps);
+}
+
 Result<void> PrefabMarkRecorder::Capture(const EditBatch& batch, uint32 objectIndex, Edited& out,
                                          bool& tracked) noexcept {
     auto located = Locate(batch.objects[objectIndex], out);
@@ -255,7 +282,8 @@ Result<void> PrefabMarkRecorder::Capture(const EditBatch& batch, uint32 objectIn
 }
 
 void PrefabMarkRecorder::OnBeforeEdit(const EditBatch& batch) noexcept {
-    if (batch.origin != EditOrigin::User && batch.origin != EditOrigin::Tool) {
+    if ((batch.origin != EditOrigin::User && batch.origin != EditOrigin::Tool) ||
+        HasEditKind(batch.kind, EditChangeKind::ResetToDefault)) {
         return;
     }
 

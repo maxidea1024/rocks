@@ -182,6 +182,42 @@ public:
         return CommandIssue::None;
     }
 
+    // 대상 object에서 query 자리의 값 편집을 막는 까닭이다(값 명령의 대상 검사). None이면 막지
+    // 않는다. 기본은 TargetIssue와 같다.
+    virtual CommandIssue FieldIssue(ObjectHandle object, const EditQuery& query) const noexcept {
+        (void)query;
+        return TargetIssue(object);
+    }
+
+    // object에 value를 넣지 못하는 까닭이다. 넣을 값을 미리 아는 명령과 고르는 목록이 쓰기 전에
+    // 묻는다. 기본은 None이다.
+    virtual CommandIssue ValueIssue(ObjectHandle object, const FieldValue& value) const noexcept {
+        (void)object;
+        (void)value;
+        return CommandIssue::None;
+    }
+
+    // object의 기본값을 이 문서가 정하면, paths마다 지금 값이 기본값과 다른지를 differs에 쓰고
+    // 참이다. 거짓이면 노드 기준(AcquireObjectBaseline)과 견준다. 기본은 거짓이다. World 문서는
+    // 놓은 prefab 인스턴스의 기본값을 원형의 값으로 답한다. 경로는 선택자 없는 필드 단계이고
+    // differs는 paths와 길이가 같다. 오류: 구현의 오류(값을 읽지 못함, 할당 실패).
+    //
+    // 사용 예(Inspector의 되돌리기 화살표):
+    //   auto answered = document.FindDefaultDifferences(target, paths.View(), differs);
+    //   if (answered && !answered.Value()) { /* FindChangedFields로 견준다 */ }
+    virtual Result<bool> FindDefaultDifferences(ObjectHandle object, Span<const PropertyPath> paths,
+                                                Span<bool> differs) noexcept {
+        (void)object;
+        (void)paths;
+        (void)differs;
+        return Result<bool>::Success(false);
+    }
+
+    // targets의 path를 기본값으로 되돌린다(명령 ResetToDefault의 쓰기). 기본은
+    // EditRevertToNodeBaseline이고 오류도 같다.
+    virtual Result<EditOutcome> RevertToDefault(Span<const ObjectHandle> targets, PropertyPath path,
+                                                Allocator& scratch, EditOrigin origin) noexcept;
+
     // 명령이 issue로 거부했다고 구독자에게 알린다(DocumentListener::OnEditRefused). 명령을 부르지
     // 않고 미리 거부하는 쪽(끌어 놓기, 폴더 옮기기)도 부른다. 그래야 까닭을 보이는 곳이 하나다.
     void NotifyEditRefused(CommandIssue issue) noexcept;
@@ -227,6 +263,13 @@ protected:
     void NotifyCurrentFolderChanged() noexcept;
     // 구독자에게 목록에 드는 Actor가 바뀌었다고 알린다(DocumentListener::OnActorListChanged).
     void NotifyActorListChanged() noexcept;
+
+    // 방금 끝난 편집에서 쓴 값을 문서가 되돌린 까닭이다(EditGuard::AcceptsResult). 묻고 나면
+    // None이다. 끄는 동안의 것은 알리지 않고, 확정한 편집의 것은 OnEditRefused로 알린다. 기본은
+    // None이다.
+    virtual CommandIssue TakeResultIssue() noexcept {
+        return CommandIssue::None;
+    }
 
 private:
     friend class EditDocuments;

@@ -382,6 +382,55 @@ void PrefabExplicitOverrides::RemoveUnder(PrefabNodeRef address, Span<const Guid
     Trim(node);
 }
 
+Result<bool> PrefabExplicitOverrides::IsMarked(PrefabNodeRef address, const TypeLease& lease,
+                                               Span<const PathStep> path) const noexcept {
+    OverrideSet normalized(*allocator_);
+    if (auto added = AddOverrideUnits(lease, path, normalized); !added) {
+        return Result<bool>::Failure(added.Error());
+    }
+
+    const OverrideSet* units = Units(address);
+    for (usize index = 0; units != nullptr && index < normalized.Count(); ++index) {
+        if (units->Contains(normalized.At(index))) {
+            return Result<bool>::Success(true);
+        }
+    }
+
+    if (path.Size() == 1) {
+        for (const PrefabExplicitKey& key : Keys(address)) {
+            if (key.field == path[0].fieldId) {
+                return Result<bool>::Success(true);
+            }
+        }
+    }
+
+    return Result<bool>::Success(false);
+}
+
+Result<void> PrefabExplicitOverrides::Unmark(PrefabNodeRef address, const TypeLease& lease,
+                                             Span<const PathStep> path) noexcept {
+    Guid node;
+    PrefabExplicitNode* entry = KeyOf(address, node) ? nodes_.Find(node) : nullptr;
+    if (entry == nullptr) {
+        return Result<void>::Success();
+    }
+
+    if (auto removed = RemoveOverrideUnits(lease, path, entry->units); !removed) {
+        return removed;
+    }
+
+    if (path.Size() == 1) {
+        for (usize index = entry->keys.Size(); index-- > 0;) {
+            if (entry->keys[index].field == path[0].fieldId) {
+                (void)entry->keys.TryRemoveAt(index);
+            }
+        }
+    }
+
+    Trim(node);
+    return Result<void>::Success();
+}
+
 Result<void> PrefabExplicitOverrides::AddKey(PrefabNodeRef node, const TypeLease& lease,
                                              const Guid& field, const PathKey& key) noexcept {
     return AddKeys(node, lease, field, Span<const PathKey>(&key, 1));

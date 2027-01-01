@@ -251,8 +251,17 @@
     "Inspector.Panel.WorldSettingsToolTip": {
       "source": "Open the World Settings tab, in which global properties of the level can be viewed and edited."
     },
+    "Inspector.PlacedPrefab.EventNote": {
+      "source": "The level cannot save event bindings of a prefab instance yet."
+    },
+    "Inspector.PlacedPrefab.IdentityNote": {
+      "source": "The prefab instance has its own name and folder. They cannot be changed on an actor inside it."
+    },
     "Inspector.PlacedPrefab.Note": {
       "source": "This actor belongs to a prefab instance. It cannot be edited in the level yet."
+    },
+    "Inspector.PlacedPrefab.TransformNote": {
+      "source": "The placement of the prefab instance sets this transform. Move the instance instead."
     },
     "Inspector.Platform.AddEntryToolTip": {
       "source": "Add Override specifically for {Platform}"

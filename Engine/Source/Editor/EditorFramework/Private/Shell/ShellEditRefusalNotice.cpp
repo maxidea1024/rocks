@@ -23,6 +23,42 @@ constexpr TextLiteral PlacedPrefabRefusalText =
     Loc("EditorFramework.EditRefused.PlacedPrefab",
         "This actor belongs to a prefab instance. It cannot be edited in the level yet.");
 
+constexpr TextLiteral PlacedTransformRefusalText =
+    Loc("EditorFramework.EditRefused.PlacedPrefabTransform",
+        "The placement of the prefab instance sets this transform. Move the instance instead.");
+
+constexpr TextLiteral PlacedIdentityRefusalText =
+    Loc("EditorFramework.EditRefused.PlacedPrefabIdentity",
+        "The prefab instance has its own name and folder. They cannot be changed on an actor "
+        "inside it.");
+
+constexpr TextLiteral PlacedReferenceRefusalText =
+    Loc("EditorFramework.EditRefused.PlacedPrefabReference",
+        "A prefab instance cannot refer to an object outside itself yet. The value was not "
+        "changed.");
+
+constexpr TextLiteral PlacedEventRefusalText =
+    Loc("EditorFramework.EditRefused.PlacedPrefabEvent",
+        "The level cannot save event bindings of a prefab instance yet.");
+
+// 사용자에게 알릴 까닭의 글이다. 알리지 않는 까닭이면 빈 Text다.
+Text RefusalTextOf(CommandIssue issue) noexcept {
+    switch (issue) {
+    case CommandIssue::PlacedPrefab:
+        return Text(PlacedPrefabRefusalText);
+    case CommandIssue::PlacedPrefabTransform:
+        return Text(PlacedTransformRefusalText);
+    case CommandIssue::PlacedPrefabIdentity:
+        return Text(PlacedIdentityRefusalText);
+    case CommandIssue::PlacedPrefabReference:
+        return Text(PlacedReferenceRefusalText);
+    case CommandIssue::PlacedPrefabEvent:
+        return Text(PlacedEventRefusalText);
+    default:
+        return Text{};
+    }
+}
+
 } // namespace
 
 ShellEditRefusalNotice::ShellEditRefusalNotice(Allocator& allocator, EditorLevelSession& levels,
@@ -62,7 +98,8 @@ void ShellEditRefusalNotice::OnRevisionChanged(const EditDocument&, uint64) noex
 }
 
 void ShellEditRefusalNotice::OnEditRefused(const EditDocument&, CommandIssue issue) noexcept {
-    if (issue != CommandIssue::PlacedPrefab) {
+    Text text = RefusalTextOf(issue);
+    if (text.IsEmpty()) {
         return;
     }
 
@@ -73,7 +110,7 @@ void ShellEditRefusalNotice::OnEditRefused(const EditDocument&, CommandIssue iss
     }
 
     ui::NotificationInfo info(allocator_);
-    info.text = Text(PlacedPrefabRefusalText);
+    info.text = Move(text);
     info.defaultState = ui::NotificationCompletionState::Fail;
     info.expireDuration = EditRefusalSeconds;
     // 띄우지 못하면 알림 서비스가 Warning을 남긴다.

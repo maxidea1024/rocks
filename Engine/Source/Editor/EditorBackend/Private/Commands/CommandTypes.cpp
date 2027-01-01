@@ -65,6 +65,14 @@ StringView CommandIssueName(CommandIssue issue) noexcept {
         return "DocumentRule";
     case CommandIssue::PlacedPrefab:
         return "PlacedPrefab";
+    case CommandIssue::PlacedPrefabTransform:
+        return "PlacedPrefabTransform";
+    case CommandIssue::PlacedPrefabIdentity:
+        return "PlacedPrefabIdentity";
+    case CommandIssue::PlacedPrefabReference:
+        return "PlacedPrefabReference";
+    case CommandIssue::PlacedPrefabEvent:
+        return "PlacedPrefabEvent";
     }
 
     return "Unknown";

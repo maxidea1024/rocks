@@ -77,6 +77,14 @@ enum class CommandIssue : uint8 {
     // 대상이 레벨에 놓은 prefab 인스턴스의 객체다(IsPlacedPrefabObject). 아직 레벨에서 고칠 수
     // 없다.
     PlacedPrefab,
+    // 놓은 인스턴스에서 고칠 수 없는 값이다(레벨이 저장하지 못한다 — Docs/Design/Prefab/
+    // 38-Pf10Stages.ko.md 16.45.17절 "막기(E8)"). 차례로 최상위 루트의 자리(인스턴스를 통째로
+    // 옮긴다), Actor의 이름과 폴더(인스턴스가 갖는다), 인스턴스 밖의 객체를 가리키는 참조, 이벤트
+    // 바인딩이다.
+    PlacedPrefabTransform,
+    PlacedPrefabIdentity,
+    PlacedPrefabReference,
+    PlacedPrefabEvent,
 };
 
 // 명령 머리다(18.5절). transactionId가 0이면 명령이 자기 범위를 연다(열린 Transaction이 있으면 그

@@ -2,6 +2,8 @@
 
 #include "PrefabMarkRecorder.h"
 #include "PrefabMarkStore.h"
+#include "PlacedPrefabRules.h"
+#include "PlacedPrefabValues.h"
 
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
@@ -26,7 +28,7 @@ class WorldDocument;
 // 단계가 가리키므로 문서보다 나중에, World보다 먼저 없앤다.
 //
 // 편집 World의 소유 스레드 전용이다.
-class PrefabEditService {
+class PrefabEditService final : public detail::PlacedPrefabValues {
 public:
     // document에 물려받은 문구의 질의와 표지 기록을 걸고 subsystem의 배치에 동기화를 건다.
     // subsystem은 공급이 붙어 있어야 한다. 오류: 공급이 없음 NotReady, 동기화가 이미 걸려 있음
@@ -49,10 +51,27 @@ public:
         return *sync_;
     }
 
+    CommandIssue FieldIssue(ObjectHandle object, const EditQuery& query) const noexcept override;
+    CommandIssue ValueIssue(ObjectHandle object, const FieldValue& value) const noexcept override;
+    bool ChecksResult(ObjectHandle object, Span<const EditItem> items) const noexcept override;
+    bool AcceptsResult(ObjectHandle object, Span<const EditItem> items) const noexcept override;
+    Result<bool> FindDifferences(ObjectHandle object, Span<const PropertyPath> paths,
+                                 Span<bool> differs) noexcept override;
+    bool HasPrefabDefaults(ObjectHandle object) const noexcept override;
+    Result<EditOutcome> Revert(Span<const ObjectHandle> objects, PropertyPath path,
+                               EditOrigin origin) noexcept override;
+
 private:
     static Result<void> FillInput(PrefabInstanceId instance, const PrefabInstanceRecord& record,
                                   PrefabPlacementCaptureInput& input, void* user) noexcept;
 
+    // object가 원형 노드인 인스턴스다. 아니면 null이다.
+    const PrefabInstanceRecord* FindNodeInstance(ObjectHandle object) const noexcept;
+
+    Allocator& allocator_;
+    PrefabWorld& prefabs_;
+    TransactionHistory& history_;
+    detail::PlacedPrefabRules rules_;
     detail::PrefabMarkStore marks_;
     detail::PrefabMarkRecorder recorder_;
     // 표지를 읽으므로 먼저 부순다.

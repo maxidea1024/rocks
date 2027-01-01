@@ -15,6 +15,7 @@ namespace rocks::editor {
 namespace detail {
 class ActorVisibilityStep;
 class CurrentFolderStep;
+class PlacedPrefabValues;
 } // namespace detail
 
 // 편집 World 하나의 문서다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.3절). World는
@@ -91,6 +92,13 @@ public:
         inheritedTextHook_ = hook;
     }
 
+    // 놓은 prefab 인스턴스의 값 편집을 물어볼 곳을 건다(null이면 뗀다). 걸면 잠근 문서도 레벨이
+    // 저장할 수 있는 값 편집은 받고, 인스턴스의 기본값은 원형의 값이 된다. 구조 편집은 여전히
+    // 거부한다. 걸린 동안 산다(문서가 먼저 사라지면 뗄 필요가 없다).
+    void SetPlacedPrefabValues(detail::PlacedPrefabValues* values) noexcept {
+        placedValues_ = values;
+    }
+
     // 등록 hook의 답이다(hook이 없으면 null Guid — 물려받는 값을 모른다).
     Result<Guid> InheritedTextId(ObjectHandle target, PropertyPath path) const noexcept override;
 
@@ -116,7 +124,8 @@ public:
 
     // 놓은 prefab 인스턴스의 객체를 고치지 못하게 잠근다(Docs/Design/Prefab/38-Pf10Stages.ko.md
     // 16.45.16절). 잠그면 명령은 CommandIssue::PlacedPrefab으로 거부하고, 명령을 지나지 않는
-    // EditObjects·InteractiveEdit도 Unsupported다. 되돌리기와 전파는 막지 않는다. 기본은 잠그지
+    // EditObjects·InteractiveEdit도 Unsupported다. SetPlacedPrefabValues가 걸려 있으면 값 편집은
+    // 저장하지 못하는 것만 거부한다. 되돌리기와 전파는 막지 않는다. 기본은 잠그지
     // 않는다. EditorLevelSession이 연 레벨에서만 켠다.
     void SetPlacedPrefabsLocked(bool locked) noexcept;
 
@@ -126,6 +135,14 @@ public:
 
     // 잠근 인스턴스의 객체면 PlacedPrefab이다.
     CommandIssue TargetIssue(ObjectHandle object) const noexcept override;
+    CommandIssue FieldIssue(ObjectHandle object, const EditQuery& query) const noexcept override;
+    CommandIssue ValueIssue(ObjectHandle object, const FieldValue& value) const noexcept override;
+    Result<bool> FindDefaultDifferences(ObjectHandle object, Span<const PropertyPath> paths,
+                                        Span<bool> differs) noexcept override;
+    // 놓은 인스턴스의 노드는 원형 값으로, 나머지는 노드 기준으로 되돌린다. 두 종류를 함께 주면
+    // 편집도 둘이다(앞의 것이 실패하면 뒤의 것은 하지 않는다).
+    Result<EditOutcome> RevertToDefault(Span<const ObjectHandle> targets, PropertyPath path,
+                                        Allocator& scratch, EditOrigin origin) noexcept override;
 
     WorldDocument* AsWorldDocument() noexcept override {
         return this;
@@ -165,8 +182,14 @@ private:
         NotifyVisibilityChanged();
     }
 
-    // EditGuard: 잠근 인스턴스의 객체면 거짓이다.
+    // EditGuard(FieldIssue로 답한다): 잠근 인스턴스의 객체만 거부한다.
     bool AllowsEdit(ObjectHandle object, const EditQuery& query) const noexcept override;
+    bool ChecksResult(ObjectHandle object, Span<const EditItem> items) const noexcept override;
+    bool AcceptsResult(ObjectHandle object, Span<const EditItem> items) const noexcept override;
+    CommandIssue TakeResultIssue() noexcept override;
+
+    // 잠근 인스턴스의 객체이고 물어볼 곳이 있는지다.
+    bool AsksPlacedValues(ObjectHandle object) const noexcept;
 
     // PackageDirtyTracker(19.5절): object부터 Outer(Actor는 소속 Level)를 따라 처음 만나는 이 World
     // Level의 레벨 패키지다. 빈 AssetId(패키지 없는 Level)·Level 밖 객체는 거짓.
@@ -196,6 +219,9 @@ private:
     // 저장 전 hook을 부르는 중인지다(같은 문서 저장 재진입 Busy).
     bool saving_ = false;
     bool placedPrefabsLocked_ = false;
+    detail::PlacedPrefabValues* placedValues_ = nullptr;
+    // AcceptsResult가 거부한 까닭이다. 편집이 끝나면 알린다.
+    mutable CommandIssue resultIssue_ = CommandIssue::None;
     uint64 visibilityRevision_ = 0;
     // 마지막에 본 World::OutlinerListRevision이다.
     uint64 seenListRevision_ = 0;

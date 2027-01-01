@@ -352,8 +352,10 @@ Result<void> World::DestroyActors(Span<const ObjectHandle> actors, ObjectSlotHol
 
 **기본값으로 되돌리기.** 인스턴스 노드의 기본값은 원형의 값이다(UE도 archetype과 견준다). 지금 명령과 Inspector는 클래스와 노드 기준만 안다.
 - 다름은 "값이 원형과 다르거나, 그 단위나 그 아래에 표지가 있다"다. 값만 보면 원형과 같은 값으로 고정한 override를 풀 길이 없다.
-- 문서가 답한다(`EditDocument`에 대상과 경로의 기본값 비교를 묻는 함수). "내 것이 아님"이면 지금 비교를 쓴다. 보통 Actor와 더한 노드가 그렇다. 걸면 모든 대상을 대신하는 `InspectorDefaultsProvider`는 쓰지 않는다. Inspector와 명령이 같은 답을 쓴다.
-- 명령은 `EditObjects` 안에서 `RevertPrefabOverride`를 부른다. 표지 인자는 null로 주고, 표지는 서비스가 뺀다. 값이 같아 쓰기가 없어도 표지는 뺀다.
+- 단일 값은 되돌리기 계획이 쓸 값과 견준다. 지운 노드를 가리키던 참조는 null이 기본값이다. 컨테이너는 저장 형식으로 견준다(`PrefabNodeDefaults`).
+- 문서가 답한다(`EditDocument::FindDefaultDifferences`, `RevertToDefault`). "내 것이 아님"이면 지금 비교를 쓴다. 보통 Actor와 더한 노드가 그렇다. 걸면 모든 대상을 대신하는 `InspectorDefaultsProvider`는 쓰지 않는다. Inspector와 명령이 같은 답을 쓴다.
+- 되돌리기의 쓰기는 `EditObjects` 안에서 하고, 계획은 쓰기 전에 모두 세운다. 표지는 서비스가 뺀다(`PrefabMarkRecorder::Forget`). 값이 같아 쓰기가 없어도 표지는 빼며, 쓰다가 실패한 객체의 표지는 둔다. 보통 객체와 함께 고르면 편집은 둘이고 Transaction은 하나다.
+- 되돌릴 수 없는 자리(spawn이 정하는 필드, 이벤트)는 화살표가 없다.
 
 **막기(E8).** 문지기(`EditGuard`)를 좁힌다. 한 질문에 답 하나가 아니라 둘로 나눈다.
 
@@ -379,8 +381,10 @@ public:
 - 밖의 참조를 `EditDocument::CheckEdit`로만 막을 수 없다. 이것을 부르는 명령은 셋뿐이고, 배열·struct·참조 지정 명령과 에이전트의 쓰기(`EditFields`)는 지나지 않는다. 도구가 부르는 `EditObjects`도 지나지 않는다. 모든 값 쓰기가 지나는 `EditObjects`에서 막으면 빠지는 곳이 없다.
 - 되쓰기는 끌기 취소와 같은 길이다. 여러 객체를 함께 쓰면 거부한 객체만 돌아가고, 끄는 동안의 거부는 바로 앞 갱신의 값으로 돌아간다. 참조를 담을 수 없는 필드는 `ChecksResult`가 거짓이라 비용이 없다.
 - 넣을 값을 미리 아는 명령(참조 지정)은 쓰기 전에 같은 판정으로 거부한다. 끌어 놓기와 고르는 목록은 이것으로 미리 알린다.
-- 코드가 `EditObjects` 밖에서 만든 밖의 참조는 지금처럼 저장이 거부한다. 어느 인스턴스의 어느 노드인지 `LastPlacedPrefabIssues`로 알린다.
-- 까닭은 대상과 경로로 묻는다(`EditDocument`의 `TargetIssue`에 경로를 더한다). `CommandIssue`에 옮기기, 부착, 밖의 참조, 이벤트를 더한다. Inspector의 읽기 전용(`PlacedPrefabGate`)도 경로를 본다.
+- 코드가 `EditObjects` 밖에서 만든 밖의 참조는 지금처럼 저장이 거부한다. 어느 인스턴스의 어느 노드인지 `LastPlacedPrefabIssues`로 알린다(PF10b8).
+- 까닭은 대상과 경로로 묻는다(`EditDocument::FieldIssue`, 넣을 값은 `ValueIssue`). 구조 명령이 묻는 `TargetIssue`는 b8까지 인스턴스를 통째로 막는다. `CommandIssue`에 자리, 이름과 폴더, 밖의 참조, 이벤트를 더한다(부착은 b8). 쓴 뒤에 거부한 값은 확정한 편집마다 한 번 `OnEditRefused`로 알린다. Inspector의 읽기 전용(`PlacedPrefabGate`)도 경로를 보고, 되돌리기만 되는 자리에는 화살표를 남긴다.
+- 레벨을 고치는 단추(`PressButton`)는 무엇을 바꿀지 미리 알 수 없어 b8까지 막는다.
+- 물어볼 서비스가 없는 문서는 값 편집도 모두 막는다.
 
 **옮기기(E4).** 단계 `PlacedPrefabMoveRecord`는 열쇠와 앞뒤 World Transform을 쥔다. 여러 개를 옮겨도 하나다. 처음 편집에서 하나가 실패하면 앞서 옮긴 것을 되돌린다.
 - `PlacedPrefabMove`는 끄는 동안 `SetPrefabInstanceTransform`만 부르고 `Commit`에서 단계를 하나 더한다. 처음과 끝이 같으면 더하지 않는다.
@@ -389,7 +393,7 @@ public:
 
 **이름과 폴더(E10).** `PrefabPlacement`에 EditorOnly `label`과 `folderId`를 더한다. `SpawnPrefabParams`, `PrefabInstanceRecord`, 수집, 보관 원소의 사본(`CopyPlacementValue`, `KeepPlacement`)도 나른다. 쿠킹에서는 빠진다. `SetPlacedPrefabLabelRecorded`와 `SetPlacedPrefabFolderRecorded`가 바꾸고 단계는 앞뒤 값을 쥔다. 폴더를 지우면 안의 인스턴스는 보통 Actor처럼 남은 가장 가까운 조상으로 옮긴다. 인스턴스 복제는 두 값을 그대로 옮기고(이름 규칙은 PF10d), 한 층 풀기로 남은 안쪽 인스턴스는 바깥 인스턴스의 폴더에 남는다.
 
-**구현 순서.** 커밋마다 시험을 함께 넣고 트렁크에는 한 번에 들어간다. 문지기는 b6까지 모두 막는다.
+**구현 순서.** 커밋마다 시험을 함께 넣고 트렁크에는 한 번에 들어간다. 문지기는 b6의 셋째 몫에서 값 편집을, b8에서 구조 편집을 연다.
 
 | 커밋 | 내용 |
 |---|---|

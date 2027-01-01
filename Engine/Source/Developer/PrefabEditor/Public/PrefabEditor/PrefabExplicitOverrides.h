@@ -154,6 +154,14 @@ public:
     // 명시 key 하나를 지운다(없으면 무동작). key.wire는 AddKey가 받은 정규형 byte와 같아야 찾는다
     // (정규형이 아닌 byte는 찾지 못하고 아무것도 하지 않는다).
     void RemoveKey(PrefabNodeRef node, const Guid& field, const PathKey& key) noexcept;
+    // path나 그 아래에 node의 명시 항목이 있는지다. key 단위 필드면 그 필드의 명시 key도 본다.
+    // 오류: AddOverrideUnits와 같다.
+    Result<bool> IsMarked(PrefabNodeRef node, const TypeLease& lease,
+                          Span<const PathStep> path) const noexcept;
+    // path와 그 아래의 명시 항목을 모두 지운다. key 단위 필드면 그 필드의 명시 key도 지운다(없으면
+    // 무동작). 오류: RemoveOverrideUnits와 같다(할당 없음).
+    Result<void> Unmark(PrefabNodeRef node, const TypeLease& lease,
+                        Span<const PathStep> path) noexcept;
     // node의 명시 항목을 모두 지운다(노드를 지우거나 되돌릴 때).
     void Forget(PrefabNodeRef node) noexcept;
     // node의 명시 항목을 out에 복사한다(없으면 out을 비운다). 편집 전후를 견줄 때 쓴다. 오류: 할당

@@ -28,8 +28,9 @@ class PrefabMarkStore;
 // Transaction에 기록한다(Docs/Design/Prefab/38-Pf10Stages.ko.md 16.45.17절 "명시 표지(E9)"). 편집
 // 앞뒤의 값을 저장 형식으로 견줘 실제로 바뀐 단위와 key만 더한다.
 //
-// 끌기는 시작할 때의 값과 확정한 값을 견주므로, 끄는 도중이나 취소한 끌기는 표지를 남기지 않는다.
-// 원형 노드만 본다. 인스턴스에 더한 노드는 저장이 통째로 적는다.
+// 되돌리기(ResetToDefault)는 더하지 않는다. 되돌린 쪽이 Forget으로 뺀다. 끌기는 시작할 때의 값과
+// 확정한 값을 견주므로, 끄는 도중이나 취소한 끌기는 표지를 남기지 않는다. 원형 노드만 본다.
+// 인스턴스에 더한 노드는 저장이 통째로 적는다.
 //
 // 수명: 걸어 둔 관찰자 목록과 기록부보다 나중에 부순다. 떼지 않는다. 소유 스레드 전용이다.
 class PrefabMarkRecorder final : public EditObserver,
@@ -43,6 +44,11 @@ public:
 
     // observers와 기록부에 건다. 오류: 할당 실패(아무것도 걸려 있지 않다).
     Result<void> Start(EditObservers& observers) noexcept;
+
+    // 원형 값으로 되돌린 object의 path와 그 아래 표지를 빼고 열린 Transaction에 함께 기록한다. 값
+    // 쓰기가 없었어도 부른다. object는 원형 노드여야 한다. 오류: 원형 노드가 아님 NotFound, 표지를
+    // 채우거나 사본을 두는 오류, 할당 실패(표지는 그대로다).
+    Result<void> Forget(ObjectHandle object, PropertyPath path) noexcept;
 
     void OnBeforeEdit(const EditBatch& batch) noexcept override;
     void OnAfterEdit(const EditBatch& batch) noexcept override;

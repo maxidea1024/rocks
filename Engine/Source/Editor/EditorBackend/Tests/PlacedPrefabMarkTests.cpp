@@ -30,14 +30,14 @@ constexpr int32 PrefabSetting = SubobjectActor::DefaultPartSetting;
 struct MarkScene : EditScene {
     using EditScene::EditScene;
 
-    // 지금은 편집 명령이 인스턴스를 거부하므로 문지기를 푼다.
+    // expanded.Start는 한 번만 부른다.
     bool Open() noexcept {
-        if (!Start()) {
-            return false;
+        if (!started_) {
+            started_ = expanded.Start(env);
         }
 
-        expanded.levels->Document()->SetPlacedPrefabsLocked(false);
-        return true;
+        return started_ && expanded.levels->Open(FixedId(GroupLevelId)).IsOk() &&
+               !expanded.Expanded().IsNull();
     }
 
     ObjectHandle Part() noexcept {
@@ -98,16 +98,6 @@ struct MarkScene : EditScene {
             prefabs.FindInstance(prefabs.InstanceOf(expanded.Expanded()));
         CHECK(record != nullptr);
         return record != nullptr ? record->overrides.values.Size() : 0;
-    }
-
-    // expanded.Start는 한 번만 부른다.
-    bool Start() noexcept {
-        if (!started_) {
-            started_ = expanded.Start(env);
-        }
-
-        return started_ && expanded.levels->Open(FixedId(GroupLevelId)).IsOk() &&
-               !expanded.Expanded().IsNull();
     }
 
 private:
