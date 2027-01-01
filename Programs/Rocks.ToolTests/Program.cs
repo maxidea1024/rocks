@@ -71,7 +71,8 @@ internal static class Program
                 case "modular-exports":
                     // 이미 지은 Monolithic 타깃의 object에서, Modular로 지으면 링크되지 않을 export 누락을 찾는다(Docs/Design/BuildTargets
                     // 3.8절 BS8d9). 같은 기계에서 도는 빌드에 CPU를 남기려고 기본은 넷씩 읽는다.
-                    return ModularExportCheck.Run(root, options.Required("compile-commands"), options.Jobs(Math.Min(4, Environment.ProcessorCount)),
+                    return ModularExportCheck.Run(root, options.Required("output"),
+                        options.Optional("rules") ?? ReleaseExclusion.DefaultRulesAssembly(root), options.Jobs(Math.Min(4, Environment.ProcessorCount)),
                         Console.Out, Console.Error);
                 case "unity-audit":
                     // 유니티 묶음 충돌을 모듈의 Unity 설정과 무관하게 모든 엔진 모듈(외부 라이브러리 제외)에 대해 센다

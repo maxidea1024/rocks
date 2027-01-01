@@ -157,6 +157,12 @@ dotnet out/dotnet/bin/Rocks.ToolTests/Debug/net10.0/Rocks.ToolTests.dll format -
 dotnet out/dotnet/bin/Rocks.ToolTests/Debug/net10.0/Rocks.ToolTests.dll policy --root .
 ```
 
+push 전에 EngineTests를 지었으면 그 출력에서 모듈 export 누락도 찾는다(30초 안팎, 읽기만 함). 누락은 CI의 맨 뒤 단계인 Modular 링크에서야 드러난다. 종료 코드가 1이면 적힌 헤더의 선언에 적힌 매크로를 붙인다.
+
+```
+dotnet out/dotnet/bin/Rocks.ToolTests/Debug/net10.0/Rocks.ToolTests.dll modular-exports --root . --output out/dotnet-windows-enginetests-debug
+```
+
 **다른 구성과 검증 빌드.**
 
 | 목적 | 명령 |
@@ -165,7 +171,6 @@ dotnet out/dotnet/bin/Rocks.ToolTests/Debug/net10.0/Rocks.ToolTests.dll policy -
 | Release(ThinLTO) | `dotnet msbuild Rocks.proj -t:Test -p:Configuration=Release -p:RocksTarget=Foundation` |
 | AddressSanitizer | `dotnet msbuild Rocks.proj -t:Test -p:Configuration=Asan -p:RocksTarget=Foundation` |
 | Modular(모듈마다 공유 라이브러리 — export 누락 확인, native 시험과 크래시·Launch 하니스, [빌드 타깃](../Design/BuildTargets/03-Design/03.08-LinkType.ko.md) 3.8절 BS8d5·BS8d6) | `dotnet msbuild Rocks.proj -t:Test -p:Configuration=Debug -p:RocksTarget=FoundationModular` |
-| 지은 EngineTests에서 모듈 export 누락 찾기(Modular 빌드 없이, 3.8절 BS8d9) | `dotnet out/dotnet/bin/Rocks.ToolTests/Debug/net10.0/Rocks.ToolTests.dll modular-exports --root . --compile-commands out/dotnet-windows-enginetests-debug/compile_commands.json` |
 | Engine 층 Modular(엔진 플러그인 시험 제외, 3.8절 BS8e) | `dotnet msbuild Rocks.proj -t:Test -p:Configuration=Debug -p:RocksTarget=EngineModular` |
 | CI처럼 검증 도구 모음만 받기 | 명령 뒤에 `-p:RequireVerifiedToolchain=on` |
 
@@ -289,5 +294,6 @@ CI 기준, 로컬 미검증. 저장소 루트에서 진행한다.
 | 3 | 2026-12-31 | FXC SDK 항목을 뺐다. FXC는 `ThirdPartyBootstrap`이 공식 패키지에서 받는다. 셰이더 도구가 필요한 프로그램을 바로잡았다 |
 | 4 | 2026-12-31 | 마법사가 서드파티 파일을 받고, `-WithIde`이면 `Rocks.slnx`도 만든다 |
 | 5 | 2027-01-01 | 빌드가 `VsDevCmd.bat` 없이 Visual Studio 환경을 만들면서 달라진 오류 문구를 고쳤다. Visual Studio에 딸린 LLVM은 쓰지 않는다 |
+| 6 | 2027-01-02 | 7절: push 전에 지은 EngineTests에서 모듈 export 누락을 찾는 `modular-exports` |
 
 TODO: 3절에 IDE에서 빌드하고 디버그하는 순서를 더한다([VS 프로젝트 파일 생성](../Design/ProjectFiles.ko.md)).

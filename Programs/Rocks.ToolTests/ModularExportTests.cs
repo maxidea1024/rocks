@@ -80,6 +80,7 @@ internal static class ModularExportTests
                     ROCKS_LIBRARY_API Partial& operator=(Partial&& other) noexcept;
                     ROCKS_PROPERTY(Min = 1) int count = 1;
                     decltype(1) Typed() const;
+                    Partial(const Partial&) = delete; Partial(int) = default;
                     friend ROCKS_LIBRARY_API void Near(Partial& value);
                 private:
                     int a_{0};
@@ -90,7 +91,7 @@ internal static class ModularExportTests
             string Lines(bool exported) => string.Join('\n', found.Where(item => item.Exported == exported)
                 .Select(item => $"{item.Line} {(item.IsType ? "type " : "")}{item.Name}"));
             Verify.Equal(string.Join('\n', "8 Plain", "11 rocks::library::Free", "14 rocks::library::global", "18 type rocks::library::Whole",
-                "30 rocks::library::Partial::~Partial", "31 rocks::library::Partial::operator", "34 rocks::library::Near"), Lines(true), "exported declarations");
+                "30 rocks::library::Partial::~Partial", "31 rocks::library::Partial::operator", "35 rocks::library::Near"), Lines(true), "exported declarations");
             string hidden = Lines(false);
             foreach (string name in new[] { "7 type rocks::Forward", "13 rocks::library::Hidden", "22 rocks::library::Whole::Whole", "23 type rocks::library::Whole::Inner",
                 "23 rocks::library::Whole::Inner::Call", "25 rocks::library::Box::Put", "26 rocks::library::Box<>::Put", "32 rocks::library::Partial::count",
@@ -98,6 +99,15 @@ internal static class ModularExportTests
             {
                 Verify.That(hidden.Split('\n').Contains(name), $"missing '{name}' in:\n{hidden}");
             }
+        });
+        suite.Add("ModularExports.MonolithicCode", () =>
+        {
+            const string text = "a\n#if ROCKS_MONOLITHIC && X\n#include <b.h>\nb\n#if Y\nc\n#endif\n#else\nd\n#endif\n#if !ROCKS_MONOLITHIC\ne\n#else\nf\n#endif\n#if Z\ng\n#else\nh\n#endif\n" +
+                "#if ROCKS_MONOLITHIC || Z\ni\n#endif\n";
+            string kept = ModularExportCheck.WithoutMonolithicCode(text);
+            Verify.Equal("adeghi", string.Concat(kept.Split('\n').Where(line => !line.StartsWith('#'))), "kept code");
+            Verify.Equal(text.Count(letter => letter == '\n'), kept.Count(letter => letter == '\n'), "line numbers");
+            Verify.That(!kept.Contains("b.h"), "includes of the removed branch");
         });
         foreach (bool big in new[] { false, true })
         {
@@ -107,13 +117,13 @@ internal static class ModularExportTests
         suite.Add("ModularExports.RejectsAnUnfinishedBuild", () =>
         {
             using TemporaryDirectory temp = new();
-            string database = Build(temp, false, ("Library", Library + "Private/A.cpp", []));
+            string output = Build(temp, false, ("Library", Library + "Private/A.cpp", []));
             File.Delete(temp.FilePath("out/target/obj/Library/u1/0.obj"));
-            Verify.Throws<InvalidDataException>(() => ModularExportCheck.Verify(temp.Root, database, 2));
+            Verify.Throws<InvalidDataException>(() => ModularExportCheck.Verify(temp.Root, output, new HashSet<string>(), 2));
             File.WriteAllBytes(temp.FilePath("out/target/obj/Library/u1/0.obj"), [.. "BC"u8, 0xC0, 0xDE, .. new byte[64]]);
-            Verify.Throws<InvalidDataException>(() => ModularExportCheck.Verify(temp.Root, database, 2));
-            temp.Write("out/target/compile_commands.json", "[]");
-            Verify.Throws<InvalidDataException>(() => ModularExportCheck.Verify(temp.Root, database, 2));
+            Verify.Throws<InvalidDataException>(() => ModularExportCheck.Verify(temp.Root, output, new HashSet<string>(), 2));
+            temp.Write("out/target/native-cache.json", "{\"Format\":2,\"Actions\":{}}");
+            Verify.Throws<InvalidDataException>(() => ModularExportCheck.Verify(temp.Root, output, new HashSet<string>(), 2));
         });
     }
 
@@ -147,17 +157,17 @@ internal static class ModularExportTests
             """);
         temp.Write("out/target/Generated/Library/Library.generated.h", "namespace rocks { ROCKS_LIBRARY_API void RegisterLibraryTypes(); }\n");
         string[] all = [hidden, free, whole, inner, mixed, undeclared, generated, shared];
-        string database = Build(temp, big,
+        string output = Build(temp, big,
             ("Library", Library + "Private/A.cpp", [.. all.Select(name => new Symbol(name, 1)), new(inside, 0)]),
             // 같은 모듈의 다른 object가 정의한다.
             ("Library", Library + "Private/B.cpp", [new(inside, 1)]),
             // 부가 레코드, 정적 심볼, 공용 심볼, 이 타깃에 정의가 없는 심볼은 세지 않는다.
             ("Tests", TestSource, [new(".text", 1, Class: 3, Auxiliary: 1), .. all.Select(name => new Symbol(name, 0)), new(shared, 2), new("memcpy", 0),
                 new("?Missing@library@rocks@@YAXXZ", 0), new(inside, 0, Class: 3), new("?common@library@rocks@@3HA", 0, Value: 4)]));
-        // 지난 빌드의 object는 compile DB에 없으므로 읽지 않는다.
+        // 지난 빌드의 object는 native-cache.json에 없으므로 읽지 않는다.
         File.WriteAllBytes(temp.FilePath("out/target/obj/Tests/u1/stale.obj"), Object(big, [new(inside, 0)]));
 
-        ModularExportCheck.Result result = ModularExportCheck.Verify(temp.Root, database, 2);
+        ModularExportCheck.Result result = ModularExportCheck.Verify(temp.Root, output, new HashSet<string>(), 2);
         Verify.Equal(3, result.Objects, "objects");
         Verify.Equal(7, result.Crossing, "crossing symbols");
         string failures = string.Join('\n', result.Failures);
@@ -166,39 +176,70 @@ internal static class ModularExportTests
             "), but its declaration has no ROCKS_LIBRARY_API", failures, "a function without the macro");
         Verify.Contains("Library.h:11: modular-export: rocks::library::Whole::Inner::Call", failures, "the macro of the outer class does not reach a nested class");
         string notes = string.Join('\n', result.Notes);
-        Verify.Contains("only some declarations of rocks::library::Mixed are exported", notes, "overloads");
-        Verify.Contains("no header declares 1 symbol(s) that cross modules: rocks::library::Undeclared", notes, "a symbol without a declaration");
+        Verify.Contains("only some overloads are exported: rocks::library::Mixed", notes, "overloads");
+        Verify.Contains("1 symbol(s) not judged, no header declares it: rocks::library::Undeclared", notes, "a symbol without a declaration");
 
-        StringWriter output = new();
-        StringWriter error = new();
-        Verify.Equal(1, ModularExportCheck.Run(temp.Root, database, 1, output, error), "exit code with failures");
-        Verify.Contains("rocks::library::Hidden", error.ToString(), "failures are written");
-        Verify.Contains("modular-exports: 2 missing export(s)", output.ToString(), "the summary is written");
+        // 시험 도우미 헤더의 inline 코드가 써도 찾는다. 선언한 헤더만으로는 쓰는 것이 아니다.
+        string support = Library + "Tests/LibraryTestSupport.h";
+        temp.Write(TestSource, "");
+        temp.Write(support, "// Call\n#define CALL Inner().Call()\ninline void Support() { Hidden(); }");
+        File.AppendAllLines(Path.Combine(output, "obj/Tests/u1/2.obj.deps"), ["00 " + temp.FilePath(Library + "Private/Library.h"), "00 " + temp.FilePath(support)]);
+        Verify.Contains("(" + support + ")", ModularExportCheck.Verify(temp.Root, output, new HashSet<string>(), 2).Failures.Single().ToString(), "a test support header");
+        // 묶음에 Modular에서 빼는 시험이 섞이면, 이름이 같은 것만으로는 쓰는 소스로 보지 않는다. 헤더를 직접 include해야 한다.
+        var first = new HashSet<string> { Path.GetFullPath(temp.FilePath(Library + "Private/First.cpp")) };
+        temp.Write(TestSource, "Hidden();");
+        ModularExportCheck.Result mixedBatch = ModularExportCheck.Verify(temp.Root, output, first, 2);
+        Verify.Equal(0, mixedBatch.Failures.Count, "a common name in a mixed batch");
+        Verify.Contains("only objects with Monolithic-only code use it: rocks::library::Hidden", string.Join('\n', mixedBatch.Notes), "the reason is told");
+        temp.Write(TestSource, "#include <Library/Private/Library.h>\nHidden();");
+        Verify.Equal(1, ModularExportCheck.Verify(temp.Root, output, first, 2).Failures.Count, "a direct include in a mixed batch");
+        temp.Write(support, "");
+        // Modular에서 컴파일하지 않는 시험만 쓰면 위반이 아니다.
+        ModularExportCheck.Result skipped = ModularExportCheck.Verify(temp.Root, output, new HashSet<string> { Path.GetFullPath(temp.FilePath(TestSource)) }, 2);
+        Verify.Equal(0, skipped.Failures.Count, string.Join('\n', skipped.Failures));
+        temp.Write(TestSource, "#if ROCKS_MONOLITHIC\nHidden(); Inner().Call();\n#endif\n");
+        ModularExportCheck.Result guarded = ModularExportCheck.Verify(temp.Root, output, new HashSet<string>(), 2);
+        Verify.Equal(0, guarded.Failures.Count, string.Join('\n', guarded.Failures));
+        // 안쪽 클래스의 멤버는 클래스 이름이 없으면 같은 이름의 다른 함수일 수 있다.
+        temp.Write(TestSource, "Call();");
+        Verify.Equal(0, ModularExportCheck.Verify(temp.Root, output, new HashSet<string>(), 2).Failures.Count, "a name shared with a nested class member");
+        temp.Write(TestSource, "Hidden(); Inner().Call();");
         temp.Write(Library + "Private/Library.h", """
             namespace rocks::library {
             ROCKS_LIBRARY_API void Hidden();
             class Whole { struct ROCKS_LIBRARY_API Inner { void Call(); }; };
             }
             """);
-        Verify.Equal(0, ModularExportCheck.Run(temp.Root, database, 1, output, error), "exit code after the fix");
+        Verify.Equal(0, ModularExportCheck.Verify(temp.Root, output, new HashSet<string>(), 1).Failures.Count, "no failures after the fix");
     }
 
-    // 모듈마다 object를 쓰고 compile DB의 경로를 돌려준다.
+    // 모듈마다 object를 쓰고 빌드 출력 폴더를 돌려준다.
     private static string Build(TemporaryDirectory temp, bool big, params (string Module, string Source, Symbol[] Symbols)[] objects)
     {
-        var entries = new List<object>();
+        string output = temp.FilePath("out/target");
+        // object를 만들지 않는 action도 있다.
+        var actions = new Dictionary<string, object> { ["Library:archive"] = Outputs(Path.Combine(output, "lib", "Library.lib")) };
         for (int index = 0; index < objects.Length; ++index)
         {
             (string module, string source, Symbol[] symbols) = objects[index];
-            string path = temp.FilePath($"out/target/obj/{module}/u1/{index}.obj");
+            string path = Path.Combine(output, "obj", module, "u1", index + ".obj");
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllBytes(path, Object(big, symbols));
-            entries.Add(new { directory = temp.Root, file = source, output = path, arguments = new[] { "clang-cl", "/c" } });
+            // 유니티 묶음처럼 생성한 소스, 심볼을 쓰지 않는 소스, 쓰는 소스의 차례다.
+            string unity = Path.Combine(output, "Unity", module, index + ".cpp");
+            string first = temp.FilePath(Library + "Private/First.cpp");
+            temp.Write("out/target/Unity/" + module + "/" + index + ".cpp", "");
+            temp.Write(Library + "Private/First.cpp", "");
+            temp.Write(source, "Hidden(); Inner().Call(); Mixed(1);");
+            File.WriteAllLines(path + ".deps", ["rocks-dependency-record 1", "00 " + unity, "00 " + first, "00 " + temp.FilePath(source)]);
+            actions.Add($"{module}:compile:u1:{index}", Outputs(path, path + ".deps"));
         }
 
-        temp.Write("out/target/compile_commands.json", JsonSerializer.Serialize(entries));
-        return temp.FilePath("out/target/compile_commands.json");
+        temp.Write("out/target/native-cache.json", JsonSerializer.Serialize(new { Format = 2, Actions = actions }));
+        return output;
     }
+
+    private static object Outputs(params string[] paths) => new { Key = "", Outputs = paths.ToDictionary(path => path, _ => new { Size = 1 }) };
 
     // 섹션 없이 심볼 테이블과 문자열 테이블만 있는 COFF object다.
     private static byte[] Object(bool big, Symbol[] symbols)

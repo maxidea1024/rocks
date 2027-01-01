@@ -9,7 +9,8 @@ public sealed record HeaderDeclaration(string Name, int Line, bool Exported, boo
 
 /// <summary>
 /// C++ 헤더에서 선언의 이름과 모듈 API 매크로를 읽는다(어휘 검사). 전처리하지 않으므로 <c>#if</c>의 모든 갈래를 읽고, 매크로가 펼친 선언은 보지
-/// 못한다. 템플릿 특수화의 멤버는 이름에 <c>&lt;&gt;</c>가 붙는다.
+/// 못한다. 템플릿 특수화의 멤버는 이름에 <c>&lt;&gt;</c>가 붙는다. 본문이 있거나 <c>= delete</c>, <c>= default</c>인
+/// 선언은 내지 않는다.
 /// </summary>
 public static class HeaderDeclarations
 {
@@ -81,6 +82,10 @@ public static class HeaderDeclarations
 
         return found;
     }
+
+    /// <summary>주석, 문자열, 전처리 지시문 밖에 있는 이름을 모두 읽는다.</summary>
+    /// <param name="text">C++ 파일의 내용.</param>
+    public static HashSet<string> Names(string text) => [.. Tokenize(text).Where(token => token.IsName).Select(token => token.Text)];
 
     // 중괄호 앞의 글이 여는 범위다.
     private static Scope Open(List<Token> statement, List<Scope> scopes, List<HeaderDeclaration> found)
@@ -235,6 +240,12 @@ public static class HeaderDeclarations
         }
 
         name = name.Text is null ? last : name;
+        // = delete와 = default는 다른 모듈이 정의하는 심볼이 아니다.
+        if (statement.Count > 2 && statement[^2].Text == "=" && statement[^1].Text is "delete" or "default")
+        {
+            return;
+        }
+
         if (name.Text is null || !(name.IsName || name.Text.StartsWith('~')))
         {
             return;
