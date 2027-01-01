@@ -485,6 +485,15 @@ static const float CapsuleDistanceBiasSqr = 1.0;
 // 거친 확산이 Lambert로 돌아가는 광원 크기(cm)다(UE SizeFadesOutDiffuseMicroRefl).
 static const float RoughDiffuseFadeSize = 20.0;
 
+// 같은 함수의 호출 자리를 하나로 합칠지다(ShaderSystem 16.7절 SSD113·SSD121). FXC는 호출 자리마다 함수를 펼쳐
+// 컴파일이 몇 배로 느려지므로 합친다. DXC는 합쳐도 빨라지지 않고 GPU 시간만 늘어 합치지 않는다. DXC에서는 합치기
+// 전과 같은 DXIL이 나오도록, 합칠 때만 쓰는 필드와 인자도 이 값으로 가른다.
+#if defined(ROCKS_COMPILER_FXC)
+#define MERGE_LIGHTING_CALL_SITES 1
+#else
+#define MERGE_LIGHTING_CALL_SITES 0
+#endif
+
 // UE FAreaLight의 구·선 광원 몫(CapsuleLightIntegrate.ush CreateAreaLight — Docs/Design/Renderer 32.14절 RS9e1)이다.
 // diffuseL은 확산 쪽 대표 방향(선 광원이면 두 끝 방향의 평균), specularL은 반사 쪽 방향(선 광원이면 반사 광선에 가장
 // 가까운 선 위 점), lineCosSubtended는 선이 이루는 각의 cos(선 광원이 아니면 1)이다.
@@ -505,20 +514,13 @@ struct ForwardAreaLight {
     // 확산·투과 몫에 곱하는 광원 색(UE FalloffColor — rect source texture, 아니면 1)이다. LTC 반사는 자기
     // 방향으로 따로 읽는다.
     float3 falloffColor;
-    // rect 반사(LTC)의 값이다. MERGE_LIGHTING_CALL_SITES일 때만 쓴다: EvaluateRectSpecular가 채우고
-    // RectSpecularLobe가 읽는다. 0은 모델의 (바닥) lobe, 1은
+#if MERGE_LIGHTING_CALL_SITES
+    // rect 반사(LTC)의 값이다. EvaluateRectSpecular가 채우고 RectSpecularLobe가 읽는다. 0은 모델의 (바닥) lobe, 1은
     // SubsurfaceProfile의 둘째 lobe나 ClearCoat의 위층이다.
     float3 rectSpecular0;
     float3 rectSpecular1;
-};
-
-// 같은 함수의 호출 자리를 하나로 합칠지다(ShaderSystem 16.7절 SSD113·SSD121). FXC는 호출 자리마다 함수를 펼쳐
-// 컴파일이 몇 배로 느려지므로 합친다. DXC는 합쳐도 빨라지지 않고 GPU 시간만 늘어 합치지 않는다.
-#if defined(ROCKS_COMPILER_FXC)
-#define MERGE_LIGHTING_CALL_SITES 1
-#else
-#define MERGE_LIGHTING_CALL_SITES 0
 #endif
+};
 
 // rect가 아닌 면 광원의 빈 사각형이다(FXC는 모든 칸이 초기화된 struct를 요구한다).
 RectLightRect EmptyRectLightRect() {
@@ -558,8 +560,10 @@ ForwardAreaLight MakeForwardAreaLight(float3 toLight, ForwardLight light, float3
     area.rect = EmptyRectLightRect();
     area.roughDiffuseWeight = saturate(1.0 - max(length, light.sourceRadius) / RoughDiffuseFadeSize);
     area.falloffColor = float3(1.0, 1.0, 1.0);
+#if MERGE_LIGHTING_CALL_SITES
     area.rectSpecular0 = float3(0.0, 0.0, 0.0);
     area.rectSpecular1 = float3(0.0, 0.0, 0.0);
+#endif
     if (length > 0.0) {
         // UE LineIrradiance(CapsuleLight.ush:60–72)다.
         const float invLength0 = rsqrt(dot(line0, line0));
@@ -609,8 +613,10 @@ ForwardAreaLight MakeForwardRectAreaLight(float3 toLight, ForwardLight light, fl
                                   light.rectAtlasMaxMip);
     area.roughDiffuseWeight = 0.0;
     area.falloffColor = float3(1.0, 1.0, 1.0);
+#if MERGE_LIGHTING_CALL_SITES
     area.rectSpecular0 = float3(0.0, 0.0, 0.0);
     area.rectSpecular1 = float3(0.0, 0.0, 0.0);
+#endif
     area.lineCosSubtended = 1.0;
     area.sphereSinAlpha = 0.0;
     area.sphereSinAlphaSoft = 0.0;
@@ -739,13 +745,14 @@ float3 ForwardDiffuse(float3 diffuseColor, float roughness, ForwardBxDFContext c
 // rect 광원의 반사(LTC) lobe 하나다. 컴파일러마다 갈리는 곳은 여기와 ForwardLightContribution의 모델 갈래뿐이다.
 // lobe는 상수이고 0이 모델의 (바닥) lobe, 1이 SubsurfaceProfile의 둘째 lobe나 ClearCoat의 위층이다. 나머지 인자는
 // EvaluateRectSpecular가 그 lobe에 쓰는 값과 같아야 한다(두 갈래의 화소 값이 같아야 한다).
-float3 RectSpecularLobe(ForwardAreaLight area, uint lobe, float roughness, float3 f0, float3 N, float3 V) {
 #if MERGE_LIGHTING_CALL_SITES
+float3 RectSpecularLobe(ForwardAreaLight area, uint lobe, float roughness, float3 f0, float3 N, float3 V) {
     return lobe == 0u ? area.rectSpecular0 : area.rectSpecular1;
-#else
-    return RectGgxApproxLtc(roughness, f0, N, V, area.rect);
-#endif
 }
+#else
+// 함수로 감싸면 DXC가 내는 명령의 차례가 달라지므로 매크로로 바로 부른다.
+#define RectSpecularLobe(area, lobe, roughness, f0, N, V) RectGgxApproxLtc(roughness, f0, N, V, (area).rect)
+#endif
 
 // UE DefaultLitBxDF(등방)의 확산·반사다. closure 조명 pass에서는 slab의 바닥 lobe다.
 void ForwardDefaultLitBxDF(ShadingParameters shading, float3 N, float3 V, ForwardAreaLight area,
@@ -900,10 +907,15 @@ ForwardDirectLightingTerms ForwardClearCoatBxDF(ShadingParameters shading, float
 // 투과를 더한다. 투과 색은 subsurfaceColor를 기준 거리(View subsurfaceTransmittanceDistance — UE
 // r.SSS.SubSurfaceColorAsTansmittanceAtDistance)의 투과율로 보고 1 m의 Beer-Lambert 색에 원래 명도를 입힌 값과
 // SSS 그림자 값(transmittance — UE TransmittanceOrOpticalThickness)으로 섞는다. gbufferAo는 GBuffer AO다. terms는
-// 같은 입력의 ForwardDefaultLitTerms 결과다(호출자가 한 자리에서 구한다 — ShaderSystem 16.7절 SSD113).
-ForwardDirectLightingTerms ForwardSubsurfaceBxDF(ForwardDirectLightingTerms terms, ShadingParameters shading, float3 N,
-                                                 float3 V, ForwardAreaLight area, float transmittance,
-                                                 float gbufferAo) {
+// 같은 입력의 ForwardDefaultLitTerms 결과다. MERGE_LIGHTING_CALL_SITES면 호출자가 한 자리에서 구해 넘긴다.
+ForwardDirectLightingTerms ForwardSubsurfaceBxDF(
+#if MERGE_LIGHTING_CALL_SITES
+    ForwardDirectLightingTerms terms,
+#endif
+    ShadingParameters shading, float3 N, float3 V, ForwardAreaLight area, float transmittance, float gbufferAo) {
+#if !MERGE_LIGHTING_CALL_SITES
+    ForwardDirectLightingTerms terms = ForwardDefaultLitTerms(shading, N, V, area);
+#endif
     // UE AreaLight.DiffuseL이다.
     const float3 L = area.diffuseL;
     const float opacity = shading.opacity;
@@ -1064,9 +1076,15 @@ ForwardDirectLightingTerms ForwardSubsurfaceProfileBxDF(ShadingParameters shadin
 }
 
 // UE TwoSidedBxDF(ShadingModels.ush:845–957의 활성 갈래)다: DefaultLit에 뒷면 wrap NoL과 GGX(0.6²) 산란
-// 분포의 투과를 더한다. terms는 같은 입력의 ForwardDefaultLitTerms 결과다(ForwardSubsurfaceBxDF와 같다).
-ForwardDirectLightingTerms ForwardTwoSidedBxDF(ForwardDirectLightingTerms terms, ShadingParameters shading, float3 N,
-                                               float3 V, ForwardAreaLight area) {
+// 분포의 투과를 더한다. terms는 ForwardSubsurfaceBxDF와 같다.
+ForwardDirectLightingTerms ForwardTwoSidedBxDF(
+#if MERGE_LIGHTING_CALL_SITES
+    ForwardDirectLightingTerms terms,
+#endif
+    ShadingParameters shading, float3 N, float3 V, ForwardAreaLight area) {
+#if !MERGE_LIGHTING_CALL_SITES
+    ForwardDirectLightingTerms terms = ForwardDefaultLitTerms(shading, N, V, area);
+#endif
     const float3 L = area.diffuseL;
     const float wrapNoL = saturate((-dot(N, L) + TwoSidedWrap) / Pow2(1.0 + TwoSidedWrap));
     const float VoL = dot(V, L);
@@ -2028,15 +2046,15 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
         terms = ForwardClearCoatBxDF(bxdfShading, bxdfNormal, N, V, area);
 #if !MERGE_LIGHTING_CALL_SITES
     } else if (shading.shadingModel == ShadingModelSubsurface) {
-        terms = ForwardDefaultLitTerms(bxdfShading, N, V, area);
-        terms = ForwardSubsurfaceBxDF(terms, bxdfShading, N, V, area, shadow.y, gbufferAo);
-    } else if (shading.shadingModel == ShadingModelTwoSidedFoliage) {
-        terms = ForwardDefaultLitTerms(bxdfShading, N, V, area);
-        terms = ForwardTwoSidedBxDF(terms, bxdfShading, N, V, area);
+        terms = ForwardSubsurfaceBxDF(bxdfShading, N, V, area, shadow.y, gbufferAo);
 #endif
     } else if (shading.shadingModel == ShadingModelSubsurfaceProfile) {
         terms = ForwardSubsurfaceProfileBxDF(bxdfShading, N, V, area, profileLobes, profileTransmission, transmissionActive,
                                              shadow.y);
+#if !MERGE_LIGHTING_CALL_SITES
+    } else if (shading.shadingModel == ShadingModelTwoSidedFoliage) {
+        terms = ForwardTwoSidedBxDF(bxdfShading, N, V, area);
+#endif
 #if !LAYERED_SLAB_SHADING
     // slab closure에는 이 모델들이 없다(천은 fuzz로 얹고 Hair·Eye는 GBuffer로 푼다).
     } else if (shading.shadingModel == ShadingModelCloth) {
