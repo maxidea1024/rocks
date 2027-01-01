@@ -13,6 +13,6 @@ public sealed class HlodBuild : PluginModuleRules
     // of the draw settings that decides which meshes share a batch.
     protected override string[] PublicDependencies => ["Core", "HlodBuildInterface", "LevelAssetsEditor", "LevelMeshBatching", "ObjectRuntime", "World"];
 
-    // AssetDatabase, Material, Mesh: the material slots of a mesh asset. ContentHashing, LevelAssets: level instances embedded in the cells. Hlod: the layer settings of the instances builder. ModuleLoader: the module object. WorldIntegration: the mesh components.
-    protected override string[] PrivateDependencies => ["AssetDatabase", "ContentHashing", "Hlod", "LevelAssets", "Material", "Mesh", "ModuleLoader", "WorldIntegration"];
+    // AssetDatabase, Material, Mesh: the material slots of a mesh asset. ContentHashing, LevelAssets: level instances embedded in the cells. Hlod: the layer settings of the instances builder. ModuleLoader: the module object. AssetNugget, ObjectSerialization, Serialization, TargetProfiles: the key that decides whether to bake again. WorldIntegration: the mesh components.
+    protected override string[] PrivateDependencies => ["AssetDatabase", "AssetNugget", "ContentHashing", "Hlod", "LevelAssets", "Material", "Mesh", "ModuleLoader", "ObjectSerialization", "Serialization", "TargetProfiles", "WorldIntegration"];
 }
