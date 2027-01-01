@@ -289,6 +289,28 @@ TEST(NetCapture_RingHidesWhatItCannotReadBeforeTheJoin) {
     }
 }
 
+TEST(NetCapture_RingKeepsAHeadWithWrongPadding) {
+    // 나뉘지 않은 비밀 메시지인데 맞춤 bit가 0이 아니다. 머리 두 byte만 남는다.
+    uint8 body[3 + 2 + ContentBytes] = {static_cast<uint8>(NetFrameKind::Message),
+                                        2 + ContentBytes};
+    body[3] = 7;
+    body[4] = 0xF4;
+    for (usize index = 5; index < sizeof(body); ++index) {
+        body[index] = 0xA5;
+    }
+
+    NetCaptureRing ring;
+    ring.SetCapacity(256);
+    NetCapturedPacket packet;
+    packet.body = Span<const uint8>(body);
+    ring.Add(packet);
+    REQUIRE(ring.Count() == 1);
+    const Span<const uint8> held = ring.At(0).body;
+    for (usize index = 0; index < held.Size(); ++index) {
+        CHECK(held[index] == (index < 5 ? body[index] : 0));
+    }
+}
+
 TEST(NetCapture_RingHidesAfterItWraps) {
     const Mixed mixed(true);
     NetCaptureRing ring;
