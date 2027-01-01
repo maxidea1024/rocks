@@ -1436,7 +1436,7 @@
 - **원인:** EngineModular는 모듈마다 DLL을 만들고 시험은 다른 DLL에 둔다. 선언에 모듈 API 매크로(`ROCKS_<모듈>_API`)가 없으면 DLL 밖에서 부를 수 없다. 단일 실행 파일에서는 매크로가 빈 값이라 드러나지 않는다.
 - **확인한 방법:** 시험이 부르는 선언 68개에 매크로가 없었다. 붙인 뒤 EngineModular 전체가 링크되고, 걸린 모듈 열 개에서 고른 시험 6,491개가 통과했다.
 - **고침:** 함수는 선언 앞에, 클래스는 이름 앞에 매크로를 붙인다. 비공개 헤더는 `PolicyChecks.ApiMacros.cs`의 `ExportedPrivateHeaders`에도 넣는다. 넣지 않으면 policy가 `module-api-macro`를 낸다.
-- **빨리 찾는 법:** 링커는 오류 20개에서 멈춘다. 로그에 나온 링크 명령에 `/errorlimit:0`을 더해 따로 돌리면 빠진 이름이 한 번에 모두 나온다. 비공개 선언을 부르는 시험을 더했으면 EngineModular도 한 번 빌드한다.
+- **빨리 찾는 법:** 링커는 오류 20개에서 멈춘다. 로그에 나온 링크 명령에 `/errorlimit:0`을 더해 따로 돌리면 빠진 이름이 한 번에 모두 나온다. EngineTests를 지었으면 EngineModular를 짓지 않고도 `Rocks.ToolTests modular-exports`가 빠진 선언을 찾는다(BuildTargets 3.8절 BS8d9).
 - **스펙:** [BuildTargets 3.8절](../Design/BuildTargets/03-Design/03.08-LinkType.ko.md)
 
 ### 7.91 레벨을 고치지 않았는데 쿠킹이 모든 레벨 패키지를 다시 만든다
