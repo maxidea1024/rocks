@@ -76,8 +76,8 @@ struct PoseRig {
     uint64 Quantize() noexcept {
         uint64 units = 0;
         const auto changed = Schema().Quantize(field, &pose, Server(), context, &units);
-        REQUIRE(changed);
-        return changed.Value() ? units : 0;
+        CHECK(changed);
+        return changed && changed.Value() ? units : 0;
     }
 
     // units를 wire에 쓰고 bit 수를 돌려준다.
@@ -147,7 +147,11 @@ TEST(NetDelta_MembersAreGrouped) {
         NetSchemaFailure failure;
         const auto made = NetSchema::TryMake(
             {.name = "Rig", .fields = Span<const NetValueShape>(&shape, 1)}, &failure);
-        REQUIRE(made);
+        CHECK(made);
+        if (!made) {
+            return uint32{0};
+        }
+
         const NetSchema& schema = *made.Value();
         for (usize index = 0; index < members.Size(); ++index) {
             units[index] = schema.Nodes()[schema.FieldNode(0).firstChild + index].unit;
@@ -230,8 +234,8 @@ TEST(NetDelta_SpecifierIsInTheHash) {
     const auto hashOf = [&shape]() noexcept {
         const auto made =
             NetSchema::TryMake({.name = "Rig", .fields = Span<const NetValueShape>(&shape, 1)});
-        REQUIRE(made);
-        return made.Value()->Hash();
+        CHECK(made);
+        return made ? made.Value()->Hash() : ContentHash{};
     };
     const ContentHash plain = hashOf();
     shape.net = &delta;

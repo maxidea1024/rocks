@@ -670,7 +670,7 @@ void NetServerReplication::CommitRecord(NetStateWriter& writer, Connection& conn
         writer.hasTraffic = true;
         ++traffic.records;
         traffic.creates += record.state == NetRecordState::Creating ? 1 : 0;
-        traffic.bits += bits;
+        traffic.bits += written.bits;
         connection.traffic.Commit({.connection = connection.serial,
                                    .object = NetObjectId(index, slot.generation),
                                    .schema = slot.parts[0].schema,
