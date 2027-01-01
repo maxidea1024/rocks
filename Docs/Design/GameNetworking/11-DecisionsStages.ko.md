@@ -198,6 +198,7 @@
 | NWD188 | lane은 끝점이 따로 적는 살릴 목록만 보고, 문은 봉인·송신과 그 목록을 쓸 때만 쥔다. 간격은 `net.conn.keep_alive`와 따로 250 ms다. 멈춘 지 `net.conn.stall_limit`(60초)이 지나면 keep-alive를 멎는다(7.53절) | 연결의 추가·이동·닫기가 문과 무관해지고 콜백이 문 안에서 불릴 일이 없다. 상한이 없으면 교착한 서버가 접속자를 영영 붙잡는다. 연결의 keep-alive 간격은 10 ms–10초라 작으면 tick 사이마다 나서고 크면 클라이언트의 시한보다 늦다 |
 | NWD189 | 멈춘 시간은 시한, 손실, 왕복 시간, 송신 속도에 넣지 않는다. 읽는 쪽이 소켓이 빈 것을 본 때로 손실과 시한을 정하고, 멈춘 횟수를 ACK의 남는 2 bit로 상대에게 알려 양쪽이 재는 구간을 새로 시작한다. 상대가 멈춘 동안 낮춘 속도는 되돌린다(7.54절) | UE는 시한이 60초라 멈춤을 다루지 않지만 우리 시한은 5–10초다. 도착 시각을 어림해 표본을 고르는 방식은 줄이 넘치거나 프로세스가 통째로 멈춘 때에 틀렸다. ACK가 끊긴 것만 보고 속도를 붙잡으면 막힌 회선을 가리므로 상대가 알린 멈춤만 되돌린다 |
 | NWD190–199 | 봇, 운영 지표, 로컬 용량 측정(NW9g). 하나씩은 7.61절에 있다 |
+| NWD200 | 매치메이킹은 유니티(Unity Matchmaker)와 구글(Open Match)의 시스템을 기준으로 만든다. 12장에 없는 풀·단계 완화·팀의 모양·규칙의 종류·매치 함수를 더한다 | **사용자 결정(2027-01-01)**. 차이와 따르지 않는 것은 13.9절 |
 
 ## 11.2 UE와 다른 점
 
@@ -252,8 +253,8 @@
 | NW15 | Sparks 실행부(`ScriptNet`), 빌드별 본문 제거. 객체 밖에 저장하는 필드를 `NetSchema::PlainFields`에서 뺌(7.37절). 자기를 담는 struct의 거절(C++에서는 메타 컴파일러가 막아 `NetShapeTree`의 `Unsupported`에 닿는 것은 Sparks 타입뿐이다)의 시험. 핫 리로드로 복제 필드와 필드 그룹의 번호가 바뀔 때(필드 문·`SetFieldGroup`이 번호로 적혀 있다)와, 빈 pool을 놓는 때(`NetStateStore::ReleaseEmptyPools`). 재생성한 `LevelInstanceActor`가 받은 `source`를 잃어 클라이언트에서 레벨이 내려가는 것 | Sparks 쪽 진단 문구 |
 | NW16 | 재접속, 월드 전환, 기록 연결과 재생 | `session.reconnect.*`, 캡처를 재생 source로 |
 | NW17 | 한 엔진의 GameInstance 여럿(엔진 런타임 44.4절)과 개발용 프로세스 안 서버(2.7절), Strata 패널과 Tryout 다중 클라이언트, `NetBot`(full), 장시간 시험(24시간, 한 기계), 전체 봇으로 용량 로컬 측정 다시 하기(11.7절) | 패널 전체 |
-| NW18 | 매치메이킹 핵심(12·13장): `NetMatchClient`·`NetMatchService`·`NetMatch`, 신원(`Dev`·`SignedToken`), 파티, 대기열 정의, matcher(평점 폭·팀 균형·ping·규칙·역할), host 인증서·등록·배정(`Registered`·`LocalProcess`)과 배정 증서, 승인 토큰(`NetAuthMatch`) 발급, 재개 토큰, `MatchClient`·`MatchHostAgent`, 서비스 loop와 matcher 조각 실행, 가벼운 연결 설정. 평점 값은 저장소에서 읽기만 한다. 용량 로컬 측정(11.7절) | `net.match.*` 통계(연결·대기열·matcher·배정·토큰·방어), `net.match.status`·`queues`·`why`·`player`·`hosts`·`matches`, 이벤트 이력, `match-sim`·`match-cert`, `NetBot` 매치 방식, 프로세스 안 서버 |
-| NW19 | 매치메이킹 나머지: 수락 확인, 보충과 재참가, 평점 갱신과 `File` 저장소, 벌점, 세션 목록과 참가 코드(`NetSessionMatch`), 플레이어가 여는 방(12.12절 — 세션의 정원을 실행 중에 바꾸는 것 포함), 재시작 복구(대기 증명·파티 증서·증서로 host 복구·결과 한 번만 반영), 계획된 종료, 키 교체, 운영 명령, Sparks binding | 나머지 통계(수락·보충·평점·세션 목록·저장소), 매치 기록, 운영 지표와 경보 값, Strata 매치 탭 |
+| NW18 | 매치메이킹 핵심(12·13장): 먼저 13.9절의 더할 것(풀, 단계 완화, 팀의 모양, 규칙의 종류, 매치 함수, 손실률)을 12장의 형식과 규칙으로 확정하고 교차 검증을 받는다. 그다음 `NetMatchClient`·`NetMatchService`·`NetMatch`, 신원(`Dev`·`SignedToken`), 파티, 대기열 정의, matcher(평점 폭·팀 균형·ping·규칙·역할), host 인증서·등록·배정(`Registered`·`LocalProcess`)과 배정 증서, 승인 토큰(`NetAuthMatch`) 발급, 재개 토큰, `MatchClient`·`MatchHostAgent`, 서비스 loop와 matcher 조각 실행, 가벼운 연결 설정. 평점 값은 저장소에서 읽기만 한다. 용량 로컬 측정(11.7절) | `net.match.*` 통계(연결·대기열·matcher·배정·토큰·방어), `net.match.status`·`queues`·`why`·`player`·`hosts`·`matches`, 이벤트 이력, `match-sim`·`match-cert`, `NetBot` 매치 방식, 프로세스 안 서버 |
+| NW19 | 매치메이킹 나머지: 풀을 나눠 시험하기(13.9절), 수락 확인, 보충과 재참가, 평점 갱신과 `File` 저장소, 벌점, 세션 목록과 참가 코드(`NetSessionMatch`), 플레이어가 여는 방(12.12절 — 세션의 정원을 실행 중에 바꾸는 것 포함), 재시작 복구(대기 증명·파티 증서·증서로 host 복구·결과 한 번만 반영), 계획된 종료, 키 교체, 운영 명령, Sparks binding | 나머지 통계(수락·보충·평점·세션 목록·저장소), 매치 기록, 운영 지표와 경보 값, Strata 매치 탭 |
 | NW20 | `AnimationComposition`(UE montage) 동기화(9.15절): 슬롯·섹션, 예측 재생, root motion 이동, ragdoll 시작 상태. `AnimationComposition` 재생이 먼저 있어야 한다. 그것이 들어오면 순서와 무관하게 NW13 뒤 언제든 한다 | `net.anim.*`, `net.anim` |
 | NW21 | 두 대 측정(11.7절): 봇을 다른 기계에 두고 게임 서버·`NetMatch`의 용량 산정표를 완성한다. 권장 구성을 24시간 돌려 확인하고 인프라 산출서를 만든다. 맨 마지막에 한다. 장비 두 대는 이때만 필요하다 | 산정표와 산출서 |
 

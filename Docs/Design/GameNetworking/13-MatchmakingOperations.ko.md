@@ -2,7 +2,7 @@
 
 [표지](README.ko.md)
 
-[12장](12-Matchmaking.ko.md) 매치메이킹 서버 `NetMatch`의 운영 쪽이다: 지역, 방어, 장애 복구, 실행 구조와 규모, 진단, 게임 쪽 API, UE 대조, 시험.
+[12장](12-Matchmaking.ko.md) 매치메이킹 서버 `NetMatch`의 운영 쪽이다: 지역, 방어, 장애 복구, 실행 구조와 규모, 진단, 게임 쪽 API, UE·유니티·구글 대조, 시험.
 
 ## 13.1 지역과 ping
 
@@ -203,3 +203,36 @@ Rocks는 서버를 직접 갖고, 플랫폼 서비스는 5.9절의 `NetSessionPr
 | 평점 | 갱신식의 기준 값(손으로 계산한 2팀·3팀 경우), 대칭성(`mu`·`sigma`가 같은 두 팀이면 이긴 쪽이 얻는 만큼 진 쪽이 잃는다), 평점이 같은 두 팀이 비기면 `mu`가 그대로다, 중도 이탈 규칙, Windows와 Linux의 결과가 bit까지 같다 |
 | 모의 실행 golden | 고정 인구 모형의 `match-sim` 보고가 golden과 같다(정의나 matcher를 바꿀 때 차이를 본다). 두 플랫폼에서 같다 |
 | 규모 | 요청 10,000의 주기 작업량과 시간, 연결 20,000의 메모리(가상 소켓)와 유휴 datagram 수, 재시작 뒤 20,000 연결의 재접속 폭주에서 검증 중인 연결이 쫓겨나지 않는다, 주기 안 heap 할당 0 |
+
+## 13.9 유니티·구글 대조(NWD200)
+
+**사용자 결정(2027-01-01): 매치메이킹은 유니티(Unity Matchmaker)와 구글(Open Match)의 시스템을 기준으로 만든다.** 12장은 Open Match의 구조만 참고했고 유니티와는 견주지 않았다. 아래는 공개 문서로 확인한 것과 12장의 차이다. 더할 것의 형식과 규칙은 NW18의 첫 일로 확정하고 교차 검증을 받은 뒤에 구현한다. 그때까지 12장의 본문은 그대로 둔다.
+
+더할 것:
+
+| 더할 것 | 본뜬 것 | 12장의 지금 |
+| --- | --- | --- |
+| **풀**: 대기열 하나를 조건으로 나눈다. 앞의 풀에 맞지 않은 요청은 다음 풀로, 어디에도 맞지 않으면 기본 풀로 간다. 풀마다 팀·규칙·호스팅이 다를 수 있다 | 유니티의 queue와 pool | 대기열마다 정의가 하나다(12.3절) |
+| **단계 완화**: 규칙마다 "몇 초 뒤에 기준값을 바꾸거나 켜거나 끈다"를 여러 단계로 적는다. 기다린 시간은 가장 오래된 것·평균·가장 새 것 가운데 고른다 | 유니티의 relaxation(`AtSeconds`, `AgeType`) | 평점·팀 차·ping은 초당 일정하게 넓어지고, 규칙은 한 번에 풀리기만 한다(12.5절) |
+| **팀의 모양**: 팀마다 정의를 따로 두고(5 대 1 같은 비대칭), 팀 수와 인원에 최소·최대를 둔다. 최소를 시간에 따라 낮춘다 | 유니티의 team 정의 | 모든 팀이 `count × size`로 같고 `partial`이 한 번만 낮춘다 |
+| **규칙의 종류**: 크기 비교, 목록에 든 값인지, 부정, 구성원 값의 합·평균·최소·최대·중앙값·수, 팀 안에서만 보는 규칙 | 유니티의 rule과 data operation | `equal`·`difference`·`overlap`·`distinct`, 매치 전체에만 |
+| **매치 함수**: 대기열의 매치 구성을 통째로 게임의 C++ 함수로 바꾼다. 풀의 요청을 받아 매치의 목록을 돌려준다. 한 요청이 두 매치에 들었는지는 `NetMatch`가 검사한다 | Open Match의 match making function | `MatchRule`로 조건만 더할 수 있고 구성 방법은 바꿀 수 없다 |
+| **손실률**: 지역을 고를 때 ping과 함께 본다 | 유니티의 QoS | ping만 본다(13.1절) |
+| **나눠 시험하기**: 풀의 변형을 둘 이상 두고 비율대로 요청을 보내, 대기 시간과 품질을 변형마다 잰다 | 유니티의 A/B 시험 | 없다. 급하지 않아 NW19에서 한다 |
+
+이미 같은 것: 요청과 속성, 지역 측정, 대기열끼리 섞지 않기, 서버 배정을 바깥 접점으로 두기(유니티의 allocate·poll 함수, 12장의 `MatchHostAllocator`), 도는 매치의 보충과 기한.
+
+따르지 않는 것:
+
+| 그쪽 방식 | 까닭 |
+| --- | --- |
+| 클라이언트가 1초마다 상태를 묻고, 게임 서버가 1초마다 보충 요청을 승인한다 | `NetMatch`는 양쪽과 이어져 있어 바뀔 때 바로 알리고, 끊기면 안다(NWD46) |
+| 겹친 매치를 평가 단계에서 가린다(Open Match 1) | 모아서 기다리는 시간이 지연이 된다. Open Match 2도 같은 까닭으로 없앴다. `NetMatch`는 분할을 차례로 처리해 겹치지 않고, 매치 함수의 결과만 검사한다 |
+| 상태를 Redis로 복제하고 서버를 여러 대로 늘린다(Open Match 2) | 첫 구현은 한 프로세스다(12.1절). 11.6절 Q4의 규모를 넘을 때 다시 본다 |
+| 파티, 수락 확인, 평점, 재참가, 승인 토큰이 없거나 다른 서비스의 몫이다 | 12장에 이미 있고 그대로 둔다 |
+
+근거(2027-01-01에 읽음):
+
+- 유니티: [queue와 pool](https://docs.unity.com/en-us/matchmaker/advanced-topics-queues-pools), [rule](https://docs.unity.com/en-us/mps-sdk/matchmaking/mm-rules), [relaxation](https://docs.unity.com/en-us/mps-sdk/matchmaking/rule-relaxations), [QoS](https://docs.unity.com/en-us/mps-sdk/matchmaking/mm-qos), [보충](https://docs.unity.com/en-us/mps-sdk/matchmaking/mm-backfill), [요청의 흐름](https://docs.unity.com/en-us/mps-sdk/matchmaking/mm-ticket-flow), [호스팅](https://docs.unity.com/en-us/mps-sdk/matchmaking/mm-hosting-providers), [A/B 시험](https://docs.unity.com/en-us/mps-sdk/matchmaking/ab-testing), [상한](https://docs.unity.com/en-us/matchmaker/matchmaker-rate-limits)
+- 구글: [Open Match 2](https://github.com/googleforgames/open-match2)와 그 `docs/ADVANCED.md`·`docs/MIGRATION.md`, [evaluator](https://open-match.dev/site/docs/guides/evaluator/), [매치 함수](https://open-match.dev/site/docs/guides/matchmaker/matchfunction/), [보충](https://open-match.dev/site/docs/guides/backfill/)
+- 아직 확인하지 못한 것: Open Match 2의 풀 조건의 종류와 보충, 유니티의 요청 상태 이름과 시한. NW18에서 소스와 문서로 확인한다.
