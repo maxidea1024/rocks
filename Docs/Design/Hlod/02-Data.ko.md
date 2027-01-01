@@ -78,12 +78,12 @@ struct HlodGridSettings {
 
 | 자리 | 칸 | 기본 | 뜻 |
 |---|---|---|---|
-| `Actor` | `includeInHlod` | 참 | 거짓이면 이 Actor는 HLOD의 소스가 아니다. UE는 `AInfo` 파생만 거짓이지만 그런 Actor에는 소스가 되는 Component가 없으므로 예외를 두지 않는다 |
+| `Actor` | `includeInHlod` | 참 | 거짓이면 이 Actor는 HLOD의 소스가 아니다. UE는 `AInfo` 파생과 시험용 Actor(`AFunctionalTest`)에서 거짓이지만, 그런 Actor에는 소스가 되는 Component가 없거나 드물어 예외를 두지 않는다 |
 | `Actor` | `hlodLayer` | 비어 있음 | 비면 2.3.1절의 차례로 정한다 |
 | `PrimitiveComponent` | `includeInHlod` | 참 | 거짓이면 이 Component만 뺀다 |
 | `PrimitiveComponent` | `hlodBatching` | `None` | `None`, `Instances`, `MeshSections`. 층이 무엇이든 이 Component를 인스턴스로 두거나, 합치되 머티리얼을 굽지 않는다 |
 
-`hlodBatching`은 UE `HLODBatchingPolicy`다. UE 5.8은 `MeshSection`을 아직 만들지 않고 인스턴스로 대신하지만 Rocks는 이름대로 만든다. 감싸는 층에서도 등대나 탑처럼 모양이 중요한 것을 따로 둘 때 쓴다. 값은 모든 단계에서 듣는다. 빌더가 결과 Component에 이어 적기 때문이다(4.1절). UE는 원본 Component의 값만 보므로 다음 단계에서는 층의 빌더로 간다.
+`hlodBatching`은 UE `HLODBatchingPolicy`다. UE 5.8은 `MeshSection`을 아직 만들지 않고 인스턴스로 대신하지만 Rocks는 이름대로 만든다. 감싸는 층에서도 등대나 탑처럼 모양이 중요한 것을 따로 둘 때 쓴다. 값은 모든 단계에서 듣는다. 빌더가 결과 Component에 이어 적기 때문이다(4.1절). UE도 인스턴스로 묶은 Component에 이 값을 옮긴다(`ENG/Private/ISMPartition/ISMComponentDescriptor.cpp:156, 452`).
 
 ### 2.3.1 층 정하기
 

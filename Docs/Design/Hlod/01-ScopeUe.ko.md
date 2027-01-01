@@ -98,7 +98,7 @@
 | `LevelAssetsEditor`(기존) | `Engine/Source/Developer` | HLOD 셀 나누기(5장), Tryout |
 | `WorldStreaming`(기존) | `Engine/Source/Runtime/WorldStreaming` | 셀 내리기 미루기(6.4절), HLOD 격자 |
 | `HlodBuild` | `Engine/Plugins/Editor/HlodBuilder/Source/HlodBuild` | 소스 모으기, 빌더, key, 게시, `bake-hlod` 명령 |
-| `HlodEditor` | `Engine/Plugins/Editor/HlodBuilder/Source/HlodEditor` | Build 메뉴, 보기, 층 에셋 화면 |
+| `HlodEditor` | `Engine/Plugins/Editor/HlodBuilder/Source/HlodEditor` | `bake-hlod` 명령의 등록과 띄우기, Build 메뉴, 보기, 층 에셋 화면 |
 | `MaterialEvaluation` | `Engine/Source/Developer` | Ignis에서 떼어 낸 CPU 머티리얼 평가기(8.4절 요청 R1) |
 | `MeshTools`(기존) | `Engine/Source/Developer` | UV 펴기, 껍데기 감싸기 |
 
