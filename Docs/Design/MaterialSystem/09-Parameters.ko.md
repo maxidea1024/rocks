@@ -215,6 +215,26 @@ Plume의 쓰임(PU11a3)은 이렇다: 연결된 컬렉션마다 `AddObserver` �
 
 **렌더 상수(PCV2).** 9.9절이다.
 
+**Sparks(PCV3).** UE는 Blueprint에 `UKismetMaterialLibrary`의 `Set`·`GetScalarParameterValue`, `Set`·`GetVectorParameterValue`를 준다(`Engine/Classes/Kismet/KismetMaterialLibrary.h:30–42`). Rocks는 모듈 `ScriptRendering`이 `World.Rendering`에 host 정의 함수로 준다([RenderTargetTexture 13장](../RenderTargetTexture/07-Sparks.ko.md)과 같은 bridge).
+
+| 함수 | C++ |
+|---|---|
+| `SetCollectionScalar(collection: ParameterCollection, name: string, value: float)` | `SetScalar` |
+| `SetCollectionVector(collection: ParameterCollection, name: string, value: Color)` | `SetVector` |
+| `GetCollectionScalar(collection: ParameterCollection, name: string): float?` | `Use`, `GetScalar` |
+| `GetCollectionVector(collection: ParameterCollection, name: string): Color?` | `Use`, `GetVector` |
+| `ResetCollection(collection: ParameterCollection)` | `ResetValues` |
+| `IsCollectionReady(collection: ParameterCollection): bool` | `Use`, `State` |
+
+- **대상은 스크립트의 World다.** 다른 World의 값은 바꾸지 않는다. 렌더 연결이 없는 전용 서버에서도 값을 읽고 바꾼다.
+- **읽는 중.** `Set`은 적어 두고 성공이다. `Get`은 null이고 `IsCollectionReady`는 거짓이며 Warning이 없다. 정상인 상태이기 때문이다. 셋 다 쓰지 않은 컬렉션이면 읽기를 시작한다. 스크립트는 `?? 기본값`으로 쓰거나 `IsCollectionReady`를 기다린다. UE는 에셋이 늘 메모리에 있어 이 상태가 없다.
+- **실패.** 하지 못한 부름은 원인 Warning 한 줄이고 `Get`은 null이다(RTD14와 같다). 없는 이름, 다른 종류, 빈 이름, 읽지 못한 컬렉션이 여기에 든다. UE의 `Get`은 없는 이름에 0을 준다. 0은 쓸 수 있는 값이라 null로 가른다.
+- **`IsCollectionReady`와 실패.** 읽기를 시작하지 못한 그 부름만 Warning이다. 이미 실패한 컬렉션은 거짓만 준다. 프레임마다 묻는 함수라서 되풀이해 알리거나 다시 읽지 않는다. 읽지 못한 원인은 subsystem이 Error로 한 번 남긴다.
+- **`ParameterCollection`에 `ScriptType`을 붙인다.** 스크립트 필드와 `Asset(...)`에 쓸 수 있는 타입이 된다.
+- **알림은 주지 않는다.** UE도 값이 바뀐 알림(`OnScalarParameterUpdated`)은 C++에만 있다. host 정의 이벤트의 인자는 객체와 엔진 struct뿐이라 컬렉션과 이름을 넘길 수도 없다. 스크립트는 필요한 때 `Get`으로 읽는다.
+
+시험: 읽기 전의 `Set`과 `Get`(Warning 없음, 읽은 뒤 적용), 지금 값과 되돌리기, 렌더 연결이 있을 때와 없을 때, 없는 이름·다른 종류·빈 이름의 `Set`과 `Get`, 읽을 수 없는 World, `EveryHostMember.spark`의 모든 함수 링크.
+
 **시험(PCV1).** 기본값(base 둘, 가까운 override), `Get`이 덮은 기본값을 돌려줌, 이름이 겹치는 base와 자식(값과 판 번호), 한 컬렉션 안의 겹친 이름, 오류(인자, 없는 이름, 다른 종류, 다른 pool, manager 없음, World가 끝난 뒤), 같은 값·NaN·기본값과 같은 첫 값의 알림 없음, 읽기 전에 적은 값(순서, 없는 이름, 다른 종류, 지우기), 상주한 에셋의 첫 `Use`와 첫 `Set`(알림 하나), 읽기 실패와 다시 읽기(적어 둔 값이 남음, `Failed` 한 번), World 둘의 값이 따로임, 알림 안의 Set·Add·자기 Remove·다른 컬렉션 Use, 다시 저장(값 유지, 없어진 이름, 기본값만 바뀜, base만 바뀜, 그대로면 알림 없음, 새 판 실패), World가 먼저 끝난 뒤 온 통지, 미리보기 World에 있음.
 
 ### 9.9 컬렉션의 렌더 상수(PCV2)

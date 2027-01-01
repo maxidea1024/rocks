@@ -18,6 +18,7 @@
 #include <Texture/RenderTargetTexture.h>
 #include <World/Materials/RenderMaterialScene.h>
 #include <World/World.h>
+#include <WorldIntegration/Materials/ParameterCollectionSubsystem.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 #include <WorldIntegration/Rendering/RenderTargetScene.h>
 #include "ScriptRenderingAllocator.h"
@@ -33,6 +34,8 @@ constexpr usize ReceiverRef = 0;
 constexpr usize ArgumentRef = 1;
 constexpr usize FormatScalar = 2;
 constexpr usize ColorScalars = 4;
+// null일 수 있는 수와 색의 결과는 있음 표시 하나와 값이다.
+constexpr usize OptionalTagScalars = 1;
 // 번호 = 세대 << 칸 bit | 칸이다. 세대 32 bit와 함께 host 값의 번호 48 bit를 채운다.
 constexpr uint32 HoldSlotBits = 16;
 constexpr uint64 HoldSlotMask = (uint64(1) << HoldSlotBits) - 1;
@@ -60,6 +63,47 @@ LinearColor ColorAt(Span<const uint64> scalars) noexcept {
     return LinearColor(
         static_cast<float>(NumberAt(scalars, 0)), static_cast<float>(NumberAt(scalars, 1)),
         static_cast<float>(NumberAt(scalars, 2)), static_cast<float>(NumberAt(scalars, 3)));
+}
+
+// 컬렉션 부름이 실패한 까닭이다.
+void DescribeCollectionError(ErrorCode error, StringView parameter,
+                             StringBuilderBase& why) noexcept {
+    if (error == ErrorCode::NotFound) {
+        why.AppendFormat("the collection has no parameter '{}'", parameter);
+    } else if (error == ErrorCode::TypeMismatch) {
+        why.AppendFormat("the collection parameter '{}' has another type", parameter);
+    } else {
+        why.AppendFormat("the collection parameter '{}' could not be used ({})", parameter,
+                         ErrorCodeName(error));
+    }
+}
+
+// 컬렉션의 지금 값을 `float?`나 `Color?` 결과 칸에 쓴다. 읽지 못하면 칸은 그대로다.
+ErrorCode ReadCollectionValue(const ParameterCollectionSubsystem& values, AssetId collection,
+                              Name parameter, bool vector, Span<uint64> out) noexcept {
+    if (vector) {
+        auto read = values.GetVector(collection, parameter);
+        if (!read) {
+            return read.Error();
+        }
+
+        const LinearColor& color = read.Value();
+        const float channels[ColorScalars] = {color.r, color.g, color.b, color.a};
+        for (usize at = 0; at < ColorScalars; ++at) {
+            out[OptionalTagScalars + at] =
+                platform::BitCast<uint64>(static_cast<double>(channels[at]));
+        }
+    } else {
+        auto read = values.GetScalar(collection, parameter);
+        if (!read) {
+            return read.Error();
+        }
+
+        out[OptionalTagScalars] = platform::BitCast<uint64>(static_cast<double>(read.Value()));
+    }
+
+    out[0] = 1;
+    return ErrorCode::None;
 }
 
 // 크기 인자를 엔진 크기로 바꾼다. 범위 밖이면 원인을 남기고 거짓이다(64비트 값을 잘라 다른 크기로
@@ -114,7 +158,8 @@ uint64 KeepHold(SlotArray<Hold>& holds, const Hold& hold, ScriptHostValueKind ki
 const ScriptRenderingBridge::FunctionInfo&
 ScriptRenderingBridge::InfoOf(Function function) noexcept {
     // Function 순서다. 서술자는 수신자 `x` Ref, 유지 자원 인자 `?<x>` Ref, 정수 `i64`와 enum `e`
-    // Scalar, 실수 `f64` Scalar, 색 `c` Scalar 4, 문자열 `s` Buf다.
+    // Scalar, 실수 `f64` Scalar, 색 `c` Scalar 4, 문자열 `s` Buf다. 결과 `?<f64>`와 `?<c>`는 있음
+    // 표시가 앞에 붙은 Scalar다.
     static constexpr FunctionInfo Functions[] = {
         {Owner::System,
          {0x53524e44ull, 0x4352455401ull},
@@ -134,6 +179,42 @@ ScriptRenderingBridge::InfoOf(Function function) noexcept {
          "CreateMaterial",
          "x,x>?<x>",
          "(parent: MaterialBase): DynamicMaterial?"},
+        {Owner::Collections,
+         {0x53524e44ull, 0x5343534c01ull},
+         "World.Rendering.SetCollectionScalar",
+         "SetCollectionScalar",
+         "x,x,s,f64>void",
+         "(collection: ParameterCollection, name: string, value: float)"},
+        {Owner::Collections,
+         {0x53524e44ull, 0x5343564301ull},
+         "World.Rendering.SetCollectionVector",
+         "SetCollectionVector",
+         "x,x,s,c>void",
+         "(collection: ParameterCollection, name: string, value: Color)"},
+        {Owner::Collections,
+         {0x53524e44ull, 0x4743534c01ull},
+         "World.Rendering.GetCollectionScalar",
+         "GetCollectionScalar",
+         "x,x,s>?<f64>",
+         "(collection: ParameterCollection, name: string): float?"},
+        {Owner::Collections,
+         {0x53524e44ull, 0x4743564301ull},
+         "World.Rendering.GetCollectionVector",
+         "GetCollectionVector",
+         "x,x,s>?<c>",
+         "(collection: ParameterCollection, name: string): Color?"},
+        {Owner::Collections,
+         {0x53524e44ull, 0x52434f4c01ull},
+         "World.Rendering.ResetCollection",
+         "ResetCollection",
+         "x,x>void",
+         "(collection: ParameterCollection)"},
+        {Owner::Collections,
+         {0x53524e44ull, 0x4943525901ull},
+         "World.Rendering.IsCollectionReady",
+         "IsCollectionReady",
+         "x,x>b",
+         "(collection: ParameterCollection): bool"},
         {Owner::RenderTarget,
          {0x53524e44ull, 0x5744544801ull},
          "RenderTarget.Width",
@@ -227,9 +308,9 @@ Result<void> ScriptRenderingBridge::Install(void* context, ScriptSession& sessio
     for (uint8 at = 0; at < static_cast<uint8>(Function::Count); ++at) {
         const FunctionInfo& info = InfoOf(static_cast<Function>(at));
         ScriptHostFunctionDesc desc;
-        desc.owner = info.owner == Owner::System         ? TypeIdOf<ScriptRenderingSystem>()
-                     : info.owner == Owner::RenderTarget ? TypeId(ScriptRenderTargetTypeId)
-                                                         : TypeId(ScriptDynamicMaterialTypeId);
+        desc.owner = info.owner == Owner::RenderTarget ? TypeId(ScriptRenderTargetTypeId)
+                     : info.owner == Owner::Material   ? TypeId(ScriptDynamicMaterialTypeId)
+                                                       : TypeIdOf<ScriptRenderingSystem>();
         desc.id = info.id;
         desc.name = info.name;
         desc.context = &bridge;
@@ -313,6 +394,8 @@ sparks::VmFaultKind ScriptRenderingBridge::Call(void* context, uint64 function,
     switch (InfoOf(kind).owner) {
     case Owner::System:
         return bridge.CallCreate(kind, call);
+    case Owner::Collections:
+        return bridge.CallCollection(kind, call);
     case Owner::RenderTarget:
         return bridge.CallTarget(kind, call);
     case Owner::Material:
@@ -482,6 +565,92 @@ uint64 ScriptRenderingBridge::CreateMaterial(AssetId parent, StringBuilderBase& 
     }
 
     return value;
+}
+
+sparks::VmFaultKind ScriptRenderingBridge::CallCollection(Function function,
+                                                          sparks::VmHostCall& call) noexcept {
+    const bool sets =
+        function == Function::SetCollectionScalar || function == Function::SetCollectionVector;
+    const bool gets =
+        function == Function::GetCollectionScalar || function == Function::GetCollectionVector;
+    const bool vector =
+        function == Function::SetCollectionVector || function == Function::GetCollectionVector;
+    const usize valueScalars = vector ? ColorScalars : 1;
+    const usize scalars = gets   ? OptionalTagScalars + valueScalars
+                          : sets ? valueScalars
+                          : function == Function::IsCollectionReady ? 1
+                                                                    : 0;
+    if (call.Refs().Size() <= ArgumentRef || call.Scalars().Size() < scalars ||
+        ((sets || gets) && call.Buffers().IsEmpty())) {
+        return sparks::VmFaultKind::ContractViolation; // 묶을 때 맞췄다
+    }
+
+    AssetId collection;
+    if (!AssetArgument(function, call.Refs()[ArgumentRef], collection)) {
+        return sparks::VmFaultKind::ContractViolation;
+    }
+
+    // 결과는 null이나 거짓으로 시작한다. `Set`의 Scalar는 인자라 건드리지 않는다.
+    if (!sets) {
+        for (usize at = 0; at < scalars; ++at) {
+            call.Scalars()[at] = 0;
+        }
+    }
+
+    World* const world = session_->BoundWorld();
+    if (world == nullptr) {
+        return sparks::VmFaultKind::None; // World가 끝났다
+    }
+
+    StringBuilder<FailureReasonBytes> why(detail::ScriptRenderingAllocator());
+    auto* const values = world->GetSubsystem<ParameterCollectionSubsystem>();
+    if (values == nullptr) {
+        Fail(function, "the World holds no parameter collection values");
+        return sparks::VmFaultKind::None;
+    }
+
+    if (function == Function::ResetCollection) {
+        if (auto reset = values->ResetValues(collection); !reset) {
+            why.AppendFormat("the collection could not be reset ({})",
+                             ErrorCodeName(reset.Error()));
+        }
+    } else if (!sets && values->State(collection) == ParameterCollectionState::Unused) {
+        // 처음 읽는 컬렉션이다. 실패한 것은 프레임마다 다시 읽지 않는다.
+        if (auto used = values->Use(collection); !used) {
+            why.AppendFormat("the collection could not be read ({})", ErrorCodeName(used.Error()));
+        }
+    }
+
+    if (function == Function::IsCollectionReady) {
+        call.Scalars()[0] = values->State(collection) == ParameterCollectionState::Ready ? 1 : 0;
+    } else if ((sets || gets) && why.IsEmpty()) {
+        // 읽기 전에는 파라미터 이름이 풀에 없을 수 있으므로 이름을 만든다.
+        const StringView parameter = sparks::VmStringOf(call.Buffers()[0]);
+        NamePool* const names = world->Objects().Names();
+        auto name = names != nullptr ? names->TryIntern(parameter)
+                                     : Result<Name>::Failure(ErrorCode::NotReady);
+        ErrorCode error = name ? ErrorCode::None : name.Error();
+        if (name && gets) {
+            error = ReadCollectionValue(*values, collection, name.Value(), vector, call.Scalars());
+        } else if (name) {
+            auto set = vector ? values->SetVector(collection, name.Value(), ColorAt(call.Scalars()))
+                              : values->SetScalar(collection, name.Value(),
+                                                  static_cast<float>(NumberAt(call.Scalars(), 0)));
+            error = set ? ErrorCode::None : set.Error();
+        }
+
+        // 읽는 중에 물으면 null이 맞는 답이다.
+        const bool waits = gets && values->State(collection) == ParameterCollectionState::Loading;
+        if (error != ErrorCode::None && !waits) {
+            DescribeCollectionError(error, parameter, why);
+        }
+    }
+
+    if (!why.IsEmpty()) {
+        Fail(function, why.View());
+    }
+
+    return sparks::VmFaultKind::None;
 }
 
 sparks::VmFaultKind ScriptRenderingBridge::CallTarget(Function function,
