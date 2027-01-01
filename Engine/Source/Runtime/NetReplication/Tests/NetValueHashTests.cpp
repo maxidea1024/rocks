@@ -6,6 +6,7 @@
 #include <NetReplication/NetSchemaTable.h>
 #include <NetReplication/NetValueHash.h>
 #include <Object/ClassDefaultInstance.h>
+#include <Platform/FloatingPointEnvironment.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
@@ -79,6 +80,35 @@ TEST(NetValueHash_CoversEveryReplicatedField) {
     same.Get().local = 7;
     same.Get().velocity = Vec3d(0.0001, 0.0, 0.0);
     CHECK(same.Hash() == base);
+}
+
+// 다른 라이브러리가 반올림을 바꿔 놓은 클라이언트도 서버와 같은 schema와 기본값의 해시를 만든다.
+// 다르면 참가가 거절된다.
+TEST(NetValueHash_IgnoresTheFloatingPointSettings) {
+    const auto hash = []() noexcept {
+        ReplicationTypes types;
+        Loose<ReplicatedModel> loose(types);
+        ReplicatedModel& model = loose.Get();
+        model.velocity = Vec3d(0.123456789, -98.7654321, 1.0 / 3.0);
+        model.look = Rotator<double>(12.3456789, 45.678, -170.0001);
+        model.aim = Vec3(0.3f, -0.7f, 0.11f);
+        model.facing = Quat(0.1f, 0.2f, 0.3f, 0.9f);
+        model.lastHit.point = Vec3(0.123456f, -77.7777f, 1.0f / 3.0f);
+        struct Hashes {
+            ContentHash type;
+            ContentHash value;
+        };
+        return Hashes{loose.type->Hash(), loose.Hash()};
+    };
+    const auto expected = hash();
+    const uint64 usual = platform::detail::ReadFloatingPointControl();
+    for (const uint64 change :
+         {platform::detail::RoundTowardZeroBits(), platform::detail::FlushToZeroBit()}) {
+        platform::detail::WriteFloatingPointControl(usual | change);
+        const auto changed = hash();
+        platform::detail::WriteFloatingPointControl(usual);
+        CHECK((changed.type == expected.type && changed.value == expected.value));
+    }
 }
 
 // 두 프로세스의 이름 번호는 다르다. 글자로 더해야 같다.

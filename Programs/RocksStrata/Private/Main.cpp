@@ -59,6 +59,12 @@ constexpr rocks::StringView SelfTestTypeArgument = "--self-test-type=";
 // self-test가 함께 실을 컴파일된 Sparks 프로젝트의 기술자다(Docs/Design/LevelScript 11.10절 —
 // `--self-test-scripts=<.rocksproject 경로>`).
 constexpr rocks::StringView SelfTestScriptsArgument = "--self-test-scripts=";
+// self-test 가운데 돌 검사를 고르고 나누는 인자다(Docs/Design/RocksStrata 16.15절).
+constexpr rocks::StringView SelfTestOnlyArgument = "--self-test-only=";
+constexpr rocks::StringView SelfTestSkipArgument = "--self-test-skip=";
+constexpr rocks::StringView SelfTestPartArgument = "--self-test-part=";
+constexpr rocks::StringView SelfTestListArgument = "--self-test-list";
+constexpr rocks::StringView SelfTestFolderArgument = "--self-test-folder=";
 // 시작 화면 제목·버전 칸이다(Docs/Design/SplashScreen 6.1절 — 프로젝트가 생기면 " — <프로젝트>").
 constexpr rocks::TextLiteral SplashTitle = rocks::Invariant("Rocks Strata");
 constexpr rocks::StringView SplashVersionPrefix = "Rocks Engine ";
@@ -135,6 +141,26 @@ rocks::StringView ArgumentValue(rocks::Span<const rocks::StringView> arguments,
     }
 
     return {};
+}
+
+// 값을 빠뜨린 self-test 인자가 없는지다(RocksStrata 16.15절). `--self-test-only=`나
+// `--self-test-only Tryout`을 못 본 척하면 고른 것 대신 전부를 돈다.
+bool HasSelfTestValues(rocks::Span<const rocks::StringView> arguments) noexcept {
+    constexpr rocks::StringView Prefixes[] = {SelfTestTypeArgument, SelfTestScriptsArgument,
+                                              SelfTestOnlyArgument, SelfTestSkipArgument,
+                                              SelfTestPartArgument, SelfTestFolderArgument};
+    for (const rocks::StringView argument : arguments) {
+        for (const rocks::StringView prefix : Prefixes) {
+            if (argument == prefix || argument == prefix.SliceBytes(0, prefix.ByteCount() - 1)) {
+                rocks::Log::Error(rocks::editor::LogRocksStrata,
+                                  "{Argument} has no value; write it as {Prefix}<value>", argument,
+                                  prefix);
+                return false;
+            }
+        }
+    }
+
+    return true;
 }
 
 // 호스트 범위 진행 중계다(Docs/Design/RocksStrata 28장 STD98, ProgressReporting 7.1절). 켜지
@@ -545,8 +571,17 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     args.frameStats = HasArgument(arguments, FrameStatsArgument);
     args.graphicsValidation = HasArgument(arguments, GraphicsValidationArgument);
     args.gpuValidation = HasArgument(arguments, GpuValidationArgument);
+    if (!HasSelfTestValues(arguments)) {
+        return rocks::editor::ShellInvalidArgumentsExitCode;
+    }
+
     args.selfTestType = ArgumentValue(arguments, SelfTestTypeArgument);
     args.selfTestScripts = ArgumentValue(arguments, SelfTestScriptsArgument);
+    args.selfTestOnly = ArgumentValue(arguments, SelfTestOnlyArgument);
+    args.selfTestSkip = ArgumentValue(arguments, SelfTestSkipArgument);
+    args.selfTestPart = ArgumentValue(arguments, SelfTestPartArgument);
+    args.selfTestList = HasArgument(arguments, SelfTestListArgument);
+    args.selfTestFolder = ArgumentValue(arguments, SelfTestFolderArgument);
     // 시작 레벨이다(38장 STD204 — UE 명령줄 맵 토큰).
     args.startupLevel = ArgumentValue(arguments, rocks::editor::StartupLevelArgument);
     // 프로젝트는 Launch가 풀었다(30.4절 6 — 위치 인자·기술자·게임 모듈 붙이기). 풀지 못한 인자는

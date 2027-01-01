@@ -8,6 +8,9 @@
 #include "../Publish/VisitLightingData.h"
 
 #include <Ignis/BakeExtractResult.h>
+#include <World/World.h>
+#include <World/WorldSettings.generated.h>
+#include <World/WorldSettings.h>
 
 namespace rocks::bake_session {
 
@@ -181,6 +184,20 @@ Result<bool> IsBakeCurrent(EditorPackageSet& packages, const BakeExtractResult& 
     }
 
     return current;
+}
+
+Result<bool> IsSceneCurrent(World& world, EditorPackageSet& packages,
+                            const BakeExtractResult& extracted, StringView workerVersion) noexcept {
+    bool isStreaming = false;
+    if (auto read =
+            world.WithWorldSettings<WorldSettings>([&](const WorldSettings& settings) noexcept {
+                isStreaming = settings.streaming.enabled;
+            });
+        !read) {
+        return Result<bool>::Failure(read.Error());
+    }
+
+    return IsBakeCurrent(packages, extracted, workerVersion, isStreaming);
 }
 
 Result<void> ListStaleLevels(EditorPackageSet& packages, const BakeExtractResult& extracted,

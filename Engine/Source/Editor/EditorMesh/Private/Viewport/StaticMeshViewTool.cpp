@@ -24,6 +24,7 @@
 #include <EditorViewport/EditorViewportProjection.h>
 #include <EditorViewport/EditorViewportView.h>
 #include <EditorViewport/PickedElement.h>
+#include <MeshTools/LightmapUvTexels.h>
 #include <Object/ObjectRegistry.h>
 #include <RenderData/RenderSimpleElements.h>
 #include <UiCore/KeyEvent.h>
@@ -330,6 +331,7 @@ void StaticMeshViewTool::FollowMesh(const Optional<MeshDrawInfo>& info) noexcept
     complexTooMany_ = false;
     edges_.Clear();
     uvDirty_ = true;
+    ClearUvMarks();
 }
 
 bool StaticMeshViewTool::ReadyGeometry() noexcept {
@@ -447,6 +449,7 @@ Result<void> StaticMeshViewTool::DrawElements(const render::ViewDesc& view,
         budget.skipped |= 1u << static_cast<uint32>(StaticMeshLayer::UvEdges);
     }
 
+    UpdateUvMarks(info.Value());
     UpdateOverlay(info.Value(), projection.Value(), budget.skipped);
     return drawn;
 }
@@ -652,6 +655,9 @@ void StaticMeshViewTool::UpdateOverlay(const MeshDrawInfo& info,
             args_.preview->IsolatedSection().HasValue() || args_.preview->IsolatedSlot().HasValue(),
         .skippedLayers = skipped,
         .uvChannel = views_.UvChannel(),
+        .lightmapResolution = uvMarksShown_ ? uvMarked_.Value().resolution : 0,
+        .overlappingTexels = uvMarksShown_ ? overlappingTexels_ : 0,
+        .crowdedTexels = uvMarksShown_ ? crowdedTexels_ : 0,
         .polyte = info.polyte});
     UpdateSocketNames(projection);
 }
@@ -693,7 +699,8 @@ bool StaticMeshViewTool::UpdateUvEdges(const MeshDrawInfo& info) noexcept {
     const bool shown = channel.HasValue() && channel.Value() < info.uvChannels && ReadyGeometry();
     if (!shown) {
         uvTooMany_ = false;
-        overlay_->SetUvEdges(Move(all), Move(selected), false);
+        uvShown_ = false;
+        (void)overlay_->SetUvEdges(Move(all), Move(selected), false);
         return true;
     }
 
@@ -734,12 +741,56 @@ bool StaticMeshViewTool::UpdateUvEdges(const MeshDrawInfo& info) noexcept {
     }
 
     if (changed || !built) {
-        overlay_->SetUvEdges(Move(all), Move(selected), built && !uvTooMany_);
+        uvShown_ = overlay_->SetUvEdges(Move(all), Move(selected), built && !uvTooMany_);
     } else {
         overlay_->SetSelectedUvEdges(Move(selected));
     }
 
     return !uvTooMany_;
+}
+
+void StaticMeshViewTool::UpdateUvMarks(const MeshDrawInfo& info) noexcept {
+    uvMarksShown_ =
+        uvShown_ && info.lightmap.HasValue() && uvChannel_ == info.lightmap.Value().channel;
+    overlay_->ShowUvMarks(uvMarksShown_);
+    if (!uvMarksShown_ || info.lightmap == uvMarked_) {
+        return;
+    }
+
+    ClearUvMarks();
+    uvMarked_ = info.lightmap;
+    if (auto found = FindUvMarks(info.lightmap.Value()); !found) {
+        Log::Warning(LogEditorMesh, "The lightmap texels could not be checked ({Error})",
+                     ErrorCodeName(found.Error()));
+    }
+}
+
+Result<void> StaticMeshViewTool::FindUvMarks(const MeshDrawLightmap& lightmap) noexcept {
+    LightmapUvTexels texels(allocator_);
+    Array<LightmapUvMark> marks(allocator_);
+    Result<void> found = FindLightmapUvTexels({.positions = geometry_.positions.View(),
+                                               .uvs = geometry_.Uvs(lightmap.channel),
+                                               .indices = geometry_.triangles.View()},
+                                              lightmap.resolution, texels);
+    if (found) {
+        found = CollectLightmapUvMarks(texels, marks);
+    }
+
+    if (found && overlay_->SetUvMarks(Move(marks))) {
+        overlappingTexels_ = texels.overlappingCount;
+        crowdedTexels_ = texels.crowdedCount;
+    }
+
+    return found;
+}
+
+void StaticMeshViewTool::ClearUvMarks() noexcept {
+    uvMarked_ = {};
+    overlappingTexels_ = 0;
+    crowdedTexels_ = 0;
+    if (overlay_) {
+        (void)overlay_->SetUvMarks(Array<LightmapUvMark>(allocator_));
+    }
 }
 
 // ---- 고르기 ----

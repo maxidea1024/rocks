@@ -34,6 +34,7 @@ class GpuScene;
 class RenderMaterialTable;
 class RenderMeshTable;
 class RenderScene;
+struct RenderView;
 
 // 색인 목록이 없다는 시작 값이다(입자 번호 = 인스턴스 번호).
 inline constexpr uint32 ParticleIdentityIndices = 0xFFFF'FFFFu;
@@ -76,6 +77,11 @@ struct ParticleSortView {
     // 화면 크기를 재는 투영이다(mesh LOD).
     Mat4d viewToClip = Mat4d::Identity();
 };
+
+// 그림자를 보는 화면 view에서 입자의 목록을 정하는 값이다. 깊이만 쓰므로 정렬하지 않고, 거리
+// 컬링과 나눔 수는 화면의 카메라로 정한다(53.13절 — UE의 그림자 view도 카메라 view의 원점을
+// 지킨다).
+ROCKS_RENDERER_API ParticleSortView ShadowParticleSortView(const RenderView& view) noexcept;
 
 // 그리기 하나가 읽는 목록이다. sprite·mesh면 입자 색인, ribbon이면 나눔 수와 구간 목록(53.13b절
 // 3)이다.

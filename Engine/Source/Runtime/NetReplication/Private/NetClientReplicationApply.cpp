@@ -1028,13 +1028,14 @@ usize NetClientReplication::ApplyPending(const NetValueContext& given, uint64 no
     orphans_ = Orphans::All;
     ApplyGroup(Reach::All, context);
     orphans_ = Orphans::None;
+    waitClock_.Update(nowNs);
     NoteWaits(nowNs);
     levels_.NoteWaits(nowNs);
     if (rpcs_) {
         rpcs_->NoteStalls(nowNs);
     }
 
-    ReleaseOverdue(nowNs, context);
+    ReleaseOverdue(context);
     return queue_.Size();
 }
 

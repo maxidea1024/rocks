@@ -28,13 +28,13 @@ class RenderLightTable;
 struct ViewLights;
 
 // GPU 광원 데이터의 광원당 float4 수다(24.4절 표, 26.7절 — 6: 그림자 칸 (첫 그림자 view 데이터의
-// float4 위치 — 광원들 뒤에 붙는다, 그림자 view 수(0이면 그림자 없음), 해상도 fade alpha, sharpen
-// 배율), 32.14절 RS9e — 7: (rect barn door cos, 길이, IES slice(없으면 −1), 광원 함수 번호(없으면
-// 0)), 8: rect source texture atlas (UV offset, UV scale) — directional은 (물체별 그림자
-// 수(53.3절), 화소별 대기 투과율 기록의 float4 위치(53.6절 — 없으면 0), 0, 0)), 34.2절 RS10e1 — 9:
-// contact shadow (길이 — WS면 음수, 시전 세기, 비시전 세기, 평가 대상 1·0 + 2 × (광선 추적 그림자
-// 마스크의 층 + 1) — RayShadowLights.h PackRayShadowCell)), 40.5a절 VF1 — 10: 볼륨
-// 안개 (산란 배율, HV 그림자 기록의 float4 위치(47.5e절 HV6a — 없으면 −1), 0, 0).
+// float4 위치 — 광원들 뒤에 붙는다, 그림자 view 수(0이면 그림자 없음, 음수면 가상 그림자), 해상도
+// fade alpha, sharpen 배율), 32.14절 RS9e — 7: (rect barn door cos, 길이, IES slice(없으면 −1),
+// 광원 함수 번호(없으면 0)), 8: rect source texture atlas (UV offset, UV scale) — directional은
+// (물체별 그림자 수(53.3절), 화소별 대기 투과율 기록의 float4 위치(53.6절 — 없으면 0), 0,
+// 0)), 34.2절 RS10e1 — 9: contact shadow (길이 — WS면 음수, 시전 세기, 비시전 세기, 평가 대상 1·0 +
+// 2 × (광선 추적 그림자 마스크의 층 + 1) — RayShadowLights.h PackRayShadowCell)), 40.5a절 VF1 — 10:
+// 볼륨 안개 (산란 배율, HV 그림자 기록의 float4 위치(47.5e절 HV6a — 없으면 −1), 0, 0).
 inline constexpr uint32 ForwardLightFloat4Count = 11;
 // 광원 데이터 칸 10.y의 HV 그림자 없음 표지다(47.5e절 HV6a).
 inline constexpr float ForwardLightNoHeterogeneousVolumeShadow = -1.0f;
@@ -69,6 +69,18 @@ inline constexpr uint32 ForwardLightFlagStaticCasters = 1u << 7;
 inline constexpr uint32 ForwardLightFlagMaskOnly = 1u << 8;
 // 광원 데이터에서 위 표지들이 있는 칸이다(z 성분).
 inline constexpr uint32 ForwardLightFlagsRow = 5;
+// 광원 데이터에서 그림자 자료가 있는 칸이다. y가 0 이상이면 그림자 view의 수이고, 음수면 −(가상
+// 그림자의 첫 맵 번호 + 1)이다(Docs/Design/VirtualShadows 2.4절). 한 광원이 둘을 함께 쓰지 않는다.
+inline constexpr uint32 ForwardLightShadowRow = 6;
+
+// 가상 그림자를 쓰는 광원의 ForwardLightShadowRow의 y다. float가 정확히 담는 2^24보다 작은 번호여야
+// 한다.
+//
+// 사용 예:
+//   cells[ForwardLightShadowRow].y = ForwardLightVirtualShadowValue(maps.FirstReadMap(light));
+constexpr float ForwardLightVirtualShadowValue(uint32 firstMap) noexcept {
+    return -static_cast<float>(firstMap + 1);
+}
 // CPU 참조 판정의 상대 여유다(GPU float 경계 차이 — 24.4절).
 inline constexpr double LightGridReferenceMargin = 1.0 / 65536.0;
 // 역반경의 반경 하한이다(UE 1/max(1e-5, R)).

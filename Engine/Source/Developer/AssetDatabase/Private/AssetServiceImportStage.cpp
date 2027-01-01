@@ -2,9 +2,11 @@
 #include "AssetImportFailure.h"
 #include "AssetImportLog.h"
 #include "AssetImportRun.h"
+#include "ImportRecordOptionsInternal.h"
 
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/ImportRecord.h>
+#include <AssetDatabase/ImportRecordOptions.h>
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/UniquePtr.h>
@@ -25,6 +27,7 @@ using asset_database_detail::EditedAsset;
 using asset_database_detail::FailImport;
 using asset_database_detail::ImportContext;
 using asset_database_detail::ImportGroupMember;
+using asset_database_detail::ImportOptionsTextField;
 using asset_database_detail::ImportProgressReport;
 using asset_database_detail::LoadedSource;
 using asset_database_detail::MadeCompanion;
@@ -35,9 +38,6 @@ using reflection_text::TextAssignment;
 using reflection_text::TextCodecOptions;
 using reflection_text::TextDiagnostics;
 
-// 옵션 Record(schema = 옵션 struct id, version = 그 버전)의 필드다: 옵션 값의 정규 JSON 텍스트
-// (리플렉션 JSON 표기 — 재임포트는 기본값 struct에 다시 대입한다, 7.1절 18).
-constexpr Guid ImportOptionsTextField{0, 1};
 // 옵션 JSON 텍스트의 처음 용량이다(StringBuilder가 늘린다).
 constexpr usize OptionsJsonBytes = 512;
 
@@ -51,47 +51,6 @@ StringView FirstName(StringView path) noexcept {
     }
 
     return path;
-}
-
-// 기록 옵션 Record(schema = 옵션 struct, 버전 ≤ 지금 버전, 필드 1 = JSON)를 target에 대입한다.
-// 오류: schema·버전·형식 위반(Record 판정의 오류 — 호출자는 InvalidImportOption), JSON 문법
-// InvalidArgument, 대입 진단 InvalidArgument(diagnostics), 할당 실패.
-Result<void> ApplyRecordedOptions(Allocator& allocator, const AssignmentTarget& target,
-                                  const TypeLease& lease, Span<const uint8> record,
-                                  const TextCodecOptions& codec,
-                                  TextDiagnostics& diagnostics) noexcept {
-    auto reader = RecordReader::Open(allocator, record, lease.Id(), 1, lease.Schema().version);
-    if (!reader) {
-        return Result<void>::Failure(reader.Error());
-    }
-
-    // 필드 1이 없거나(NotFound) wire가 String이 아니면 형식 위반이다(InvalidArgument).
-    auto field = reader.Value().Find(ImportOptionsTextField);
-    if (!field && field.Error() != ErrorCode::NotFound) {
-        return Result<void>::Failure(field.Error());
-    }
-
-    if (!field || field.Value().wireType != static_cast<uint32>(WireType::String)) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    JsonDocument document(allocator);
-    const Span<const uint8> payload = field.Value().payload;
-    const JsonError parsed =
-        document.Parse(StringView(reinterpret_cast<const char*>(payload.Data()), payload.Size()));
-    if (!parsed.Succeeded()) {
-        return Result<void>::Failure(parsed.code == JsonErrorCode::OutOfMemory
-                                         ? ErrorCode::OutOfMemory
-                                         : ErrorCode::InvalidArgument);
-    }
-
-    auto prepared = reflection_text::ImportJson(document.Root(), target, codec, diagnostics);
-    if (!prepared) {
-        return Result<void>::Failure(prepared.Error());
-    }
-
-    auto published = prepared.Value().Publish();
-    return published ? Result<void>::Success() : Result<void>::Failure(published.Error());
 }
 
 } // namespace
@@ -233,8 +192,8 @@ Result<void> AssetService::StageImport(ImportRun& run, Span<const ImportGroupMem
             set_.Registry(), set_.Access(), options.Lease(), options.Get(), allocator);
         // 재임포트: 기록 옵션(JSON)을 먼저 대입한다(명시 대입만 바꾼다 — 16.1절).
         if (!run.recordedOptions.IsEmpty()) {
-            if (auto applied = ApplyRecordedOptions(allocator, target, options.Lease(),
-                                                    run.recordedOptions, codec, diagnostics);
+            if (auto applied = ReadImportRecordOptions(allocator, run.recordedOptions, target,
+                                                       codec, diagnostics);
                 !applied) {
                 return FailImport<void>(failure, AssetDiagnosticCode::InvalidImportOption,
                                         applied.Error());

@@ -30,6 +30,13 @@ Start와 Shutdown은 scheduler 생성 스레드 전용이다. 다른 스레드�
 - 취소, 회수, 의존, 종료의 규칙은 다른 작업과 같다. Drain은 모두 돌리고 Cancel은 모두 취소한다.
 - 수에는 한도가 없다. 한꺼번에 낼 수는 내는 쪽이 정한다. 지금 넘은 수는 `WorkerSchedulerStats::beyondLimit`이다.
 
+작업마다 record 하나를 할당한다. `WorkerSchedulerConfig::keptRecords`를 정하면 그 수만큼의 자리를 Start가 미리 잡고, 끝난 작업의 자리를 다시 쓴다. 프레임마다 같은 수의 helper를 내는 scheduler가 쓴다(엔진의 GC scheduler는 worker 수의 네 배다. 프레임마다 도는 네트워크 송신이 할당하지 않아야 한다).
+- 0이 기본값이고, 그때는 언제나 할당한다. 할당하는 수가 그때그때 달라지지 않는다.
+- 살아 있는 record가 이 수를 넘지 않는 동안 Submit과 `TryCreateEvent`는 할당하지 않는다. 넘은 것은 할당하고, 끝나면 돌려준다.
+- 살아 있는 record는 끝나지 않은 작업과, 끝났어도 handle이 남은 작업이다. worker는 terminal을 게시한 뒤에 자기 보존분을 놓으므로, 기다린 쪽이 바로 다시 내면 worker마다 하나가 더 살아 있을 수 있다.
+- 자리는 제출을 받는 동안에만 쥔다. Shutdown이 모두 돌려주고, 그 뒤에 놓은 handle의 record는 바로 해제한다.
+- 자리를 다 잡지 못하면 Start가 실패하고 아무것도 남지 않는다.
+
 worker는 실행할 수 있는 작업 가운데 먼저 받은 것을 고른다. 받은 작업은 순서대로 이은 목록 하나에 있다. 빈 칸을 찾아 넣는 배열을 쓰면 앞 칸이 계속 다시 차는 동안 뒤 칸의 작업이 밀린다.
 
 Submit은 caller Function을 이동하기 전에 입력 검증, 용량 예약, dependency 보존, record 할당을 완료한다. OOM·용량 초과·종료·잘못된 dependency로 거부하면 caller Function 소유권을 그대로 유지한다. 제출 예약 도중 Shutdown이 시작된 경우 신규 승인을 거부하고 준비한 storage와 보존분을 정리한다. worker는 모든 제출 예약 정리가 끝나야 종료할 수 있다.
@@ -69,6 +76,8 @@ Drain은 신규 제출을 닫고 수락한 작업을 완료한다. Cancel은 pen
 외부 이벤트 시험 6개: 다른 스레드의 Trigger가 의존 작업을 풀고 재완료는 false, Fail·취소 요청·Trigger 없는 소멸·회수가 의존 작업을 DependencyFailed로 만듦, Drain이 아무도 완료하지 않는 이벤트를 취소·이벤트의 maxInFlight 사용·시작 전·종료 뒤 생성 거부·이전 세대 dependency 거부, AsyncIo 완료 규칙·즉시 제출 실패·문맥 할당 실패, Drain이 실행 중인 작업의 Trigger를 기다림·Cancel은 바로 취소, Pending 이벤트 위 이동 대입·이벤트 생성 OOM. 압축 쪽 통합 시험(`Compression_AsyncDecompressAfterAsyncFileRead`)은 실제 파일을 AsyncReadFile로 읽고 그 완료에 의존한 해제가 원본을 돌려주는지(40회 반복하며 객체를 바로 소멸), 짧은 읽기에서 해제가 실행되지 않는지 확인한다.
 
 `Core/Source/Runtime/Task/Tests/WorkerSchedulerReentryReviewTests.cpp`의 추가 2개 사례는 서로 다른 scheduler의 중첩 Submit에서 바깥·안쪽 Shutdown 거부, 무관한 scheduler 종료 허용, 내부 record OOM 시 caller Function 보존과 실행 생략, 예약 계수·TLS 프레임 복원 및 최종 allocator ledger 0을 검사한다. 이 사례의 실제 실행 결과도 해당 통합 빌드 증거를 따른다.
+
+`Core/Source/Runtime/Task/Tests/WorkerSchedulerKeptRecordTests.cpp`의 사례 5개는 `keptRecords`를 본다: 잡아 둔 수 안에서 500번 되풀이한 제출이 할당하지 않음, 넘은 것만 할당하고 돌려줌·메모리가 없는 때의 오류, Start의 할당 지점마다의 실패와 스레드 생성 실패 뒤에 남는 것이 없음, 세대마다 다른 수와 scheduler보다 오래 남은 handle, 여러 스레드가 모자란 자리를 나눠 쓰기.
 
 ## 작업 lane 표지(TaskLane)
 

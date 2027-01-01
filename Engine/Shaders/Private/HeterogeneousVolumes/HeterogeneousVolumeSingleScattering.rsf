@@ -81,6 +81,10 @@
 #define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS_SAMPLER forwardLight_lightProfileAtlasSampler
 #define DIRECT_LIGHTING_RECT_ATLAS forwardLight_rectLightAtlas
 #define DIRECT_LIGHTING_RECT_ATLAS_SAMPLER forwardLight_rectLightAtlasSampler
+#define DIRECT_LIGHTING_VIRTUAL_SHADOW_PAGES forwardLight_virtualShadowPages
+#define DIRECT_LIGHTING_VIRTUAL_SHADOW_POOL forwardLight_virtualShadowPool
+#define DIRECT_LIGHTING_VIRTUAL_SHADOWS 1
+#define DIRECT_LIGHTING_SHADOW_VOLUME 1
 #define DIRECT_LIGHTING_VOLUMETRIC 1
 #include "/Engine/Private/Lighting/DirectLighting.rsh"
 #if !ROCKS_BACKEND_GLES

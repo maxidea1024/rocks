@@ -92,7 +92,8 @@ ShellAssetEditors::ShellAssetEditors(Allocator& allocator, ShellAssetEditing& ed
     : allocator_(allocator), editing_(editing), extensions_(extensions), menus_(menus),
       makeLabel_(makeLabel), generic_(generic), assetEditor_(assetEditor), bindings_(bindings),
       shaper_(Move(shaper)), browsing_(browsing), preview_(preview), layoutDirectory_(allocator),
-      editorMenus_(allocator), entries_(allocator), retired_(allocator), hidden_(hidden) {
+      editorMenus_(allocator), entries_(allocator), retired_(allocator), replaced_(allocator),
+      hidden_(hidden) {
 }
 
 ShellAssetEditors::~ShellAssetEditors() noexcept {
@@ -184,6 +185,7 @@ void ShellAssetEditors::Detach() noexcept {
         windows_->RemoveListener(*this);
         // 셸 끝이다(창은 이미 부서졌고 기능 모듈은 그 뒤에 내려간다) — lease를 바로 놓는다.
         retired_.Clear();
+        replaced_.Clear();
         if (message_ && message_->IsOpen()) {
             (void)message_->Close();
         }
@@ -541,6 +543,8 @@ Result<void> ShellAssetEditors::MakeContent(Entry& entry, ObjectHandle object) n
 
     entry.content = Move(made.Value());
     entry.reimport->SetElement(entry.content.element);
+    // 공장 안에서 청한 다시 만들기는 버린다(지금 값으로 막 만들었다).
+    entry.rebuildRequested = false;
     return Result<void>::Success();
 }
 
@@ -675,11 +679,11 @@ Result<SharedPtr<ui::Element>> ShellAssetEditors::MakeWindowFrame(Entry& entry) 
         return Result<SharedPtr<ui::Element>>::Failure(status.Error());
     }
 
-    auto host = SharedPtr<ui::Overlay>::TryMake(allocator_, allocator_);
+    auto line = SharedPtr<ui::Overlay>::TryMake(allocator_, allocator_);
     auto stack = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
     auto cell = SharedPtr<ui::Overlay>::TryMake(allocator_, allocator_);
-    if (!host || !stack || !cell) {
-        return Result<SharedPtr<ui::Element>>::Failure(!host    ? host.Error()
+    if (!line || !stack || !cell) {
+        return Result<SharedPtr<ui::Element>>::Failure(!line    ? line.Error()
                                                        : !stack ? stack.Error()
                                                                 : cell.Error());
     }
@@ -692,21 +696,14 @@ Result<SharedPtr<ui::Element>> ShellAssetEditors::MakeWindowFrame(Entry& entry) 
         added = drawerBar->Attach(cell.Value(), ShellDrawerCellDrawerLayer);
     }
 
-    // 내용의 toolBarEnd와, 읽기 전용 문서의 Read Only 표시는 툴바 줄 끝에 둔다(MeshEditor 20.5절,
-    // ME1b4 세부 3 — 툴바 줄 묶음 수는 그대로다).
-    ToolBarLine line;
-    const bool isReadOnly = entry.document != nullptr && entry.document->IsReadOnly();
-    if (added && (isReadOnly || entry.content.toolBarEnd)) {
-        auto made = MakeToolBarLine(entry, isReadOnly, host.Value());
-        if (made) {
-            line = Move(made.Value());
-            added = stack.Value()->TryAddSlot(line.row, ui::Auto);
-        } else {
-            added = Result<void>::Failure(made.Error());
-        }
-    } else if (added) {
-        // 위에서 아래로 툴바 줄·내용·상태 표시줄이다(세부 6 — UE 에셋 편집기 창).
-        added = stack.Value()->TryAddSlot(host.Value(), ui::Auto);
+    // 위에서 아래로 툴바 줄·내용·상태 표시줄이다(세부 6 — UE 에셋 편집기 창).
+    if (added) {
+        entry.toolBarCell = line.Value();
+        added = PlaceToolBarLine(entry);
+    }
+
+    if (added) {
+        added = stack.Value()->TryAddSlot(line.Value(), ui::Auto);
     }
 
     if (added) {
@@ -721,13 +718,43 @@ Result<SharedPtr<ui::Element>> ShellAssetEditors::MakeWindowFrame(Entry& entry) 
         return Result<SharedPtr<ui::Element>>::Failure(added.Error());
     }
 
-    entry.toolBarHost = Move(host.Value());
-    entry.toolBarEndCell = Move(line.endCell);
-    entry.readOnlyBadge = Move(line.badge);
+    entry.contentCell = Move(cell.Value());
     entry.status = Move(status.Value());
     entry.drawerBar = Move(drawerBar);
     entry.drawers = Move(drawers);
     return Result<SharedPtr<ui::Element>>::Success(Move(stack.Value()));
+}
+
+Result<void> ShellAssetEditors::PlaceToolBarLine(Entry& entry) noexcept {
+    auto host = SharedPtr<ui::Overlay>::TryMake(allocator_, allocator_);
+    if (!host) {
+        return Result<void>::Failure(host.Error());
+    }
+
+    // 내용의 toolBarEnd와, 읽기 전용 문서의 Read Only 표시는 툴바 줄 끝에 둔다(MeshEditor 20.5절,
+    // ME1b4 세부 3 — 툴바 줄 묶음 수는 그대로다).
+    ToolBarLine line;
+    SharedPtr<ui::Element> placed(host.Value());
+    const bool isReadOnly = entry.document != nullptr && entry.document->IsReadOnly();
+    if (isReadOnly || entry.content.toolBarEnd) {
+        auto made = MakeToolBarLine(entry, isReadOnly, host.Value());
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        line = Move(made.Value());
+        placed = SharedPtr<ui::Element>(line.row);
+    }
+
+    if (auto added = entry.toolBarCell->TryAddChild(placed); !added) {
+        return added;
+    }
+
+    entry.toolBarLine = Move(placed);
+    entry.toolBarHost = Move(host.Value());
+    entry.toolBarEndCell = Move(line.endCell);
+    entry.readOnlyBadge = Move(line.badge);
+    return Result<void>::Success();
 }
 
 Result<ShellAssetEditors::ToolBarLine>
@@ -817,14 +844,11 @@ ReadOnlyBadgeReason ShellAssetEditors::ReadOnlyReasonOf(AssetId id) const noexce
                : ReadOnlyBadgeReason::Package;
 }
 
-Result<void> ShellAssetEditors::BuildWindowBars(Entry& entry) noexcept {
-    // 툴바 줄은 글도 보이고(UE 에셋 편집기 툴바), 상태 표시줄 도구 막대는 아이콘만이다(주 창과
-    // 같다).
+Result<void> ShellAssetEditors::BuildToolBar(Entry& entry) noexcept {
+    // 툴바 줄은 글도 보인다(UE 에셋 편집기 툴바).
     auto row = UniquePtr<ShellMenuToolBar>::TryMake(allocator_, allocator_, menus_, shaper_, true);
-    auto status =
-        UniquePtr<ShellMenuToolBar>::TryMake(allocator_, allocator_, menus_, shaper_, false);
-    if (!row || !status) {
-        return Result<void>::Failure(!row ? row.Error() : status.Error());
+    if (!row) {
+        return Result<void>::Failure(row.Error());
     }
 
     // 툴바 채우기 문맥은 메뉴 막대와 같다(창 명령 목록과 창 메뉴 문맥 — 세부 3).
@@ -846,11 +870,27 @@ Result<void> ShellAssetEditors::BuildWindowBars(Entry& entry) noexcept {
         ready = toolBar.AddMenuContext(entry.menuContext);
     }
 
-    ui::Application& app = entry.window->App();
     if (ready) {
-        ready = toolBar.Build(app, entry.toolBar.View(), entry.toolBarHost);
+        ready = toolBar.Build(entry.window->App(), entry.toolBar.View(), entry.toolBarHost);
     }
 
+    if (ready) {
+        entry.toolBarRow = Move(row.Value());
+    }
+
+    return ready;
+}
+
+Result<void> ShellAssetEditors::BuildWindowBars(Entry& entry) noexcept {
+    // 상태 표시줄 도구 막대는 아이콘만이다(주 창과 같다).
+    auto status =
+        UniquePtr<ShellMenuToolBar>::TryMake(allocator_, allocator_, menus_, shaper_, false);
+    if (!status) {
+        return Result<void>::Failure(status.Error());
+    }
+
+    ui::Application& app = entry.window->App();
+    Result<void> ready = BuildToolBar(entry);
     if (ready) {
         ready = status.Value()->SetStyleName(ui::StatusBarToolBarStyleName);
     }
@@ -863,7 +903,6 @@ Result<void> ShellAssetEditors::BuildWindowBars(Entry& entry) noexcept {
         return ready;
     }
 
-    entry.toolBarRow = Move(row.Value());
     entry.statusToolBar = Move(status.Value());
     // 진행 요약은 모든 창 영역에 옮긴다(ME1b2b 세부 5).
     if (services_.progress != nullptr) {
@@ -918,9 +957,18 @@ Result<void> ShellAssetEditors::Close(AssetId id) noexcept {
 void ShellAssetEditors::Tick() noexcept {
     // 지난 프레임까지 빠진 창은 집합이 부쉈다 — 내용 코드 lease를 놓는다.
     retired_.Clear();
-    for (UniquePtr<Entry>& entry : entries_) {
-        if (entry->document != nullptr && !entry->closing) {
-            SyncTitle(*entry);
+    replaced_.Clear();
+    // 제목의 dirty를 읽기 전에 되돌린 재임포트의 출력이 쓰이는지를 맞춘다. 실패하면 모두 dirty다.
+    (void)editing_.Assets().Packages().SyncReferences();
+    // 다시 만드는 동안 치던 값이 확정되며 다른 창이 열릴 수 있어 자리 index로 걷는다.
+    for (usize at = 0; at < entries_.Size(); ++at) {
+        Entry& entry = *entries_[at];
+        if (entry.rebuildRequested && entry.document != nullptr && !entry.closing) {
+            RebuildContent(entry);
+        }
+
+        if (entry.document != nullptr && !entry.closing) {
+            SyncTitle(entry);
         }
     }
 
@@ -1019,23 +1067,28 @@ Result<void> ShellAssetEditors::OnWindowClosing(ui::UiWindow& window,
     return Result<void>::Success();
 }
 
+void ShellAssetEditors::CommitFocus(Entry& entry) noexcept {
+    // 치던 칸은 창 밖에 띄운 탭에 있을 수도 있다.
+    ui::UiWindow* window = entry.window;
+    for (usize index = 0; window != nullptr; ++index) {
+        if (auto cleared = window->App().SetFocus(0, SharedPtr<ui::Element>{}); !cleared) {
+            Log::Warning(LogEditorFramework,
+                         "The focused field could not be committed before its content goes away "
+                         "({Error})",
+                         ErrorCodeName(cleared.Error()));
+        }
+
+        window = FloatingWindow(entry, index);
+    }
+}
+
 bool ShellAssetEditors::CommitAndCheckUnapplied(Entry& entry) noexcept {
     if (entry.closing || entry.document == nullptr || entry.window == nullptr ||
         !entry.content.hasUnapplied.IsBound()) {
         return false;
     }
 
-    // 치던 칸은 창 밖에 띄운 탭에 있을 수도 있다.
-    ui::UiWindow* window = entry.window;
-    for (usize index = 0; window != nullptr; ++index) {
-        if (auto cleared = window->App().SetFocus(0, SharedPtr<ui::Element>{}); !cleared) {
-            Log::Warning(LogEditorFramework,
-                         "The focused field could not be committed before closing ({Error})",
-                         ErrorCodeName(cleared.Error()));
-        }
-
-        window = FloatingWindow(entry, index);
-    }
+    CommitFocus(entry);
 
     // 확정이 이 창의 문서를 닫게 했을 수 있다.
     return entry.content.hasUnapplied.IsBound() && entry.content.hasUnapplied.Execute();
@@ -1217,6 +1270,7 @@ void ShellAssetEditors::ReleaseContent(Entry& entry) noexcept {
     entry.content.hasUnapplied = {};
     entry.content.confirmClose = {};
     entry.content.confirmSave = {};
+    entry.content.companions = {};
     if (askingSave_ == &entry) {
         askingSave_ = nullptr;
     }
@@ -1382,9 +1436,17 @@ Result<void> ShellAssetEditors::BuildTitle(const Entry& entry, String& out) cons
         return Result<void>::Failure(path.Error());
     }
 
+    // 딸린 패키지만 고쳤어도 이 창의 Save가 저장할 것이 있다.
+    Array<AssetId> companions(allocator_);
+    if (!info->dirty) {
+        if (auto listed = PendingCompanions(entry, companions); !listed) {
+            return listed;
+        }
+    }
+
     out.Clear();
     auto added = out.TryAppend(path.Value().Name());
-    if (added && info->dirty) {
+    if (added && (info->dirty || !companions.IsEmpty())) {
         added = out.TryAppend(AssetEditorDirtyMark);
     }
 
@@ -1483,21 +1545,63 @@ void ShellAssetEditors::AnswerSave(uint64 ticket, bool save) noexcept {
     }
 }
 
-bool ShellAssetEditors::AskMissing(const SharedPtr<ui::Element>& from, AssetId id,
+Result<void> ShellAssetEditors::PendingCompanions(const Entry& entry,
+                                                  Array<AssetId>& out) const noexcept {
+    out.Clear();
+    if (!entry.content.companions.IsBound()) {
+        return Result<void>::Success();
+    }
+
+    Array<AssetId> all(allocator_);
+    if (auto listed = entry.content.companions.Execute(all); !listed) {
+        return listed;
+    }
+
+    const EditorPackageSet& set = editing_.Assets().Packages();
+    for (const AssetId id : all) {
+        const EditorPackageInfo* info = id == entry.id ? nullptr : set.Find(id);
+        if (info == nullptr || !info->dirty || info->readOnly || info->writeProtected) {
+            continue;
+        }
+
+        bool known = false;
+        for (const AssetId each : out) {
+            known = known || each == id;
+        }
+
+        if (known) {
+            continue;
+        }
+
+        if (auto pushed = out.TryPushBack(id); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool ShellAssetEditors::AskMissing(const SharedPtr<ui::Element>& from, AssetId id, AssetId next,
                                    const AssetDiagnostic& failure) noexcept {
     if (!from || missing_ == nullptr || !missing_->IsRefusal(failure)) {
         return false;
     }
 
     ShellAssetEditors* self = this;
+    // 이어서 저장할 것이 없으면 빈 값이다.
+    const AssetId rest = next == id ? AssetId{} : next;
     auto asked = missing_->Ask(*from, Span<const AssetId>(&id, 1),
                                ShellMissingReferences::SaveCallback::CreateLambda(
-                                   [self, asker = WeakPtr<ui::Element>(from)](
+                                   [self, rest, asker = WeakPtr<ui::Element>(from)](
                                        const MissingReferencesAnswer& answer) noexcept {
                                        // 묻는 동안 물은 창이 닫혔으면 그 에셋의 창을 쓴다.
                                        const SharedPtr<ui::Element> window = asker.Lock();
                                        for (const AssetId asset : answer.assets) {
                                            self->SaveNow(asset, answer.drops, window);
+                                       }
+
+                                       if (!rest.IsNull() && answer.isComplete) {
+                                           self->SaveNow(rest, answer.drops, window);
                                        }
                                    }),
                                {});
@@ -1528,19 +1632,59 @@ void ShellAssetEditors::SaveNow(AssetId id, Span<const EditorApprovedDrop> appro
 ShellAssetEditors::SaveResult
 ShellAssetEditors::TrySave(AssetId id, Span<const EditorApprovedDrop> approvedDrops,
                            const SharedPtr<ui::Element>& from, Text& problem) noexcept {
+    // 딸린 것의 dirty를 읽기 전이다. 실패하면 모두 dirty라 저장에서 빠지지 않는다.
+    (void)editing_.Assets().Packages().SyncReferences();
+    // 창이 닫히는 중이면 companions는 이미 비었다.
+    Array<AssetId> targets(allocator_);
+    Result<void> saved = Result<void>::Success();
+    if (const Entry* entry = FindEntry(id); entry != nullptr) {
+        saved = PendingCompanions(*entry, targets);
+    }
+
+    if (saved) {
+        saved = targets.TryPushBack(id);
+    }
+
+    // 딸린 것이 먼저다. 앞의 것을 저장하다 함께 저장된 것도 다시 저장하지 않는다.
     AssetDiagnostic failure;
-    Array<AssetId> also(allocator_);
-    auto saved = editing_.Save(id, &failure, &also, approvedDrops);
-    editing_.ReportAlsoSaved(id, also.View(), static_cast<bool>(saved));
+    AssetId failed = id;
+    Array<AssetId> done(allocator_);
+    for (usize at = 0; saved && at < targets.Size(); ++at) {
+        const AssetId target = targets[at];
+        const EditorPackageInfo* info = editing_.Assets().Packages().Find(target);
+        if (!(target == id) && (info == nullptr || !info->dirty)) {
+            continue;
+        }
+
+        Array<AssetId> also(allocator_);
+        saved = editing_.Save(target, &failure, &also, approvedDrops);
+        failed = target;
+        if (saved && !(target == id) && !also.TryPushBack(target)) {
+            Log::Info(LogEditorFramework, "Asset {Id} was also saved", target);
+        }
+
+        for (const AssetId each : also) {
+            if (!(each == id) && !done.TryPushBack(each)) {
+                Log::Info(LogEditorFramework, "Asset {Id} was also saved", each);
+            }
+        }
+    }
+
+    editing_.ReportAlsoSaved(id, done.View(), static_cast<bool>(saved));
     if (saved) {
         return SaveResult::Saved;
     }
 
-    if (AskMissing(from, id, failure)) {
+    if (AskMissing(from, failed, id, failure)) {
         return SaveResult::Asked;
     }
 
-    if (const StringView other = editing_.FailedFirstPath(id, failure); !other.IsEmpty()) {
+    StringView other = editing_.FailedFirstPath(id, failure);
+    if (other.IsEmpty() && !(failed == id)) {
+        other = editing_.PathOf(failed);
+    }
+
+    if (!other.IsEmpty()) {
         Log::Error(
             LogEditorFramework,
             "The asset {Id} could not be saved because '{Other}', which must be saved first, "

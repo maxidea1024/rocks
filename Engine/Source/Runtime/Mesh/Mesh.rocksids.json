@@ -808,6 +808,83 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MeshAssembly::attachments",
+      "id": "4b6c6a6722894a6c8a295f0f97361a89",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshAssembly::parts",
+      "id": "ef47f9536ae24bcb8a6d06833b3da4dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshAssemblyAttachment::bones",
+      "id": "2cfc8377549642109a4cede96f65bb20",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshAssemblyAttachment::part",
+      "id": "f986297dd9c945809bad1e3b885e2ea7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshAssemblyAttachment::space",
+      "id": "915295d59a2e45af8c15a97999c37329",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshAssemblyAttachment::transform",
+      "id": "92093f15681a44208ce7debc91ca3bb0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshAssemblyBone::name",
+      "id": "ce2cb0dd59c54624a9b68d2b2e0c4a41",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshAssemblyBone::weight",
+      "id": "10a2f185e5da445bacd8cb89d912587c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshAssemblyPart::materialSlots",
+      "id": "1de6c6d6be6d42a0acaddea27011fa81",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshAssemblyPart::skeletalMesh",
+      "id": "be9c8f2037fd4ab3bf3f6735aff61161",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshAssemblyPart::staticMesh",
+      "id": "d46f1e26c65f404bb8acbffcd446cf69",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MeshBuildSettings::buildReversedIndexBuffer",
       "id": "4f8d9921782945279e7e2c3ee19afe41",
       "aliases": [],
@@ -999,6 +1076,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MeshPolyte::attachmentCount",
+      "id": "0b95b268ed9e42558c601330aaee2633",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MeshPolyte::boneCount",
       "id": "dc29fefdd2b44e699f4ea05409129d46",
       "aliases": [],
@@ -1061,6 +1145,13 @@
       "aliases": [
         "rocks::StaticMeshPolyte::hierarchyDepth"
       ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshPolyte::influenceRowCount",
+      "id": "25535c0cb9614e58bc9a5e00fa2e24b0",
+      "aliases": [],
       "retired": false
     },
     {
@@ -1140,6 +1231,13 @@
       "aliases": [
         "rocks::StaticMeshPolyte::sectionCount"
       ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshPolyte::subtreeCount",
+      "id": "b34a834267664fcf8deef78ce30d63ed",
+      "aliases": [],
       "retired": false
     },
     {
@@ -1602,6 +1700,13 @@
       "kind": "field",
       "name": "rocks::MeshUvDensity::overrideDensities",
       "id": "0956c655add04f639638158f2ae015b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMesh::assembly",
+      "id": "127cbc93d601438a969d486d66361fbf",
       "aliases": [],
       "retired": false
     },
@@ -2643,6 +2748,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StaticMesh::assembly",
+      "id": "7fb3e6834c1e4effba923ee78da04869",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StaticMesh::autoComputeLodScreenSize",
       "id": "32998f672b4949f1bde86835cfe52f57",
       "aliases": [],
@@ -3471,6 +3583,41 @@
       "kind": "type",
       "name": "rocks::MeshAliasTableData",
       "id": "3f3fb003fd3248d191794f60c84237f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MeshAssembly",
+      "id": "0617dc92ed40408a95e6f892c13d3f81",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MeshAssemblyAttachment",
+      "id": "b39787d780024162b31bb4c1482806f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MeshAssemblyBone",
+      "id": "e6408b7dda4e4c4895b99e80c49ffd09",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MeshAssemblyPart",
+      "id": "0862768cc04244d3a75e05d515f97c82",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MeshAssemblySpace",
+      "id": "be1c78f6caaa419ab79ac6bae411259f",
       "aliases": [],
       "retired": false
     },

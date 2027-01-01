@@ -13,10 +13,11 @@ namespace rocks {
 // - 상수 모드: staticValue가 있으면 그 값이다(staticVariableName도 있으면 staticValue가 이기고 쿠킹
 //   Warning).
 // - 변수 모드: staticVariableName만 있으면 그 Plume static 변수의 값이다. 저장 때 쓰는 사본은
-//   EditorOnly resolvedStaticValue이고 plume-refresh-static-values(PlumeRefreshRendererStaticValues)가
-//   컴파일 값으로 채운다. 쿠킹은 사본과 컴파일 값이 다르거나 빠지면 Error다.
-// 쿠킹이 정한 값으로 static 변형 머티리얼(파생 에셋 PlumeStaticSwitchMaterial)을 고른다. 실행 중에는
-// 바꾸지 않는다.
+//   EditorOnly resolvedStaticValue이고
+//   plume-refresh-static-values(PlumeRefreshRendererStaticValues)가 컴파일 값으로 채운다. 쿠킹은
+//   사본과 컴파일 값이 다르거나 빠지면 Error다.
+// 쿠킹이 정한 값으로 static 변형 머티리얼(파생 에셋 PlumeStaticSwitchMaterial)을 고른다. 실행
+// 중에는 바꾸지 않는다.
 ROCKS_STRUCT()
 struct PlumeMaterialStaticBoolParameter {
     ROCKS_GENERATED_BODY()

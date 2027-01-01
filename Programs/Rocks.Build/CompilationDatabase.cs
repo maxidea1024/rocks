@@ -17,7 +17,8 @@ internal static class CompilationDatabase
             output = compile.Object,
             arguments = new[] { compile.Tool }.Concat(NativeAction.Resolve(compile.Arguments, [compile.Object])).ToArray()
         });
-        AtomicFiles.Write(path, JsonSerializer.Serialize(records, new JsonSerializerOptions { WriteIndented = true }));
+        // IDE·문법 검사가 읽는 중이면 잠깐 기다렸다가 바꾼다.
+        AtomicFiles.WriteShared(path, JsonSerializer.Serialize(records, new JsonSerializerOptions { WriteIndented = true }));
         return path;
     }
 }

@@ -7,16 +7,8 @@
 #include "TerrainEditorAssetOpen.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
-#include <AssetRuntime/Package.generated.h>
-#include <AssetRuntime/Package.h>
-#include <Base/Types.h>
-#include <Core/Containers/Span.h>
-#include <Core/Error.h>
 #include <Object/AssetId.h>
-#include <Object/ObjectAccessContext.h>
-#include <Object/ObjectRegistry.h>
-#include <Texture/Texture.generated.h>
-#include <Texture/Texture.h>
+#include <TerrainTools/Textures/TerrainTextureReading.h>
 
 namespace rocks {
 
@@ -34,36 +26,14 @@ Made VisitTerrainEditorTexture(editor::EditorWorldServices& services, const Asse
         return Made::Failure(opened.Error());
     }
 
-    EditorPackageSet& set = *opened.Value().set;
-    // 패치는 지형 World의 객체를 읽는 중에 텍스처를 묻는다(TerrainPatchSet).
-    ObjectAccessScope scope(set.Access());
-    auto asset = set.Registry().Resolve<Texture2D>(set.Access(), opened.Value().representative);
-    if (!asset) {
-        return Made::Failure(TerrainEditorAssetClassError(asset.Error()));
-    }
-
-    auto package = set.Registry().Resolve<Package>(set.Access(), opened.Value().package);
-    if (!package) {
-        return Made::Failure(package.Error());
-    }
-
-    auto value = asset.Value().Get();
-    auto owner = package.Value().Get();
-    if (!value || !owner) {
-        return Made::Failure(!value ? value.Error() : owner.Error());
-    }
-
-    const Texture2D& source = *value.Value();
-    if (source.source.format == TextureSourceFormat::Invalid) {
-        return Made::Failure(ErrorCode::NotFound);
-    }
-
-    return use(source, *owner.Value());
+    const TerrainOpenedAsset& asset = opened.Value();
+    return VisitTerrainTexture<Made>(asset.set->Registry(), asset.set->Access(), asset.package,
+                                     asset.representative, use);
 }
 
 // texture(Texture2D 패키지)를 열고 원본의 bulk byte와 함께 use에 넘긴다. use는
 // use(const Texture2D&, Span<const uint8>)이고 Made(Result)를 돌려준다. 넘긴 것은 부르는 동안만
-// 유효하다. 붓 그림, spline 변조, 패치 텍스처가 함께 쓴다.
+// 유효하다. 붓 그림과 패치 텍스처가 함께 쓴다(spline 변조는 ReadTerrainTexture를 바로 쓴다).
 //
 // 사용 예:
 //   const auto decode = [&](const Texture2D& value, Span<const uint8> bulk) noexcept {
@@ -76,11 +46,14 @@ Made VisitTerrainEditorTexture(editor::EditorWorldServices& services, const Asse
 template <class Made, class Use>
 Made ReadTerrainEditorTexture(editor::EditorWorldServices& services, const AssetId& texture,
                               const Use& use) noexcept {
-    return VisitTerrainEditorTexture<Made>(
-        services, texture, [&use](const Texture2D& value, const Package& package) noexcept -> Made {
-            auto bulk = package.BulkBytes(value.source.bulk);
-            return bulk ? use(value, bulk.Value()) : Made::Failure(bulk.Error());
-        });
+    auto opened = TerrainEditorOpenAsset(services, texture);
+    if (!opened) {
+        return Made::Failure(opened.Error());
+    }
+
+    const TerrainOpenedAsset& asset = opened.Value();
+    return ReadTerrainTexture<Made>(asset.set->Registry(), asset.set->Access(), asset.package,
+                                    asset.representative, use);
 }
 
 } // namespace rocks

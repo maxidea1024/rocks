@@ -36,6 +36,13 @@ if (args.Length == 1 && args[0] == "--package-microphone")
     return 0;
 }
 
+// 시험 타깃이 만드는 프로그램의 목록 시험만 본다(빠른 확인 — 전체 실행에도 들어 있다).
+if (args.Length == 1 && args[0] == "--test-programs")
+{
+    TestProgramsTests.Run();
+    return 0;
+}
+
 // 묶음 문구(앱 이름·권한 창 이유의 번역)만 본다(빠른 확인 — 전체 실행에도 들어 있다).
 // 현재 디렉터리가 저장소 루트여야 한다.
 if (args.Length == 1 && args[0] == "--package-text")
@@ -375,7 +382,7 @@ try
             sdkEngine.GetProperty("Patch").GetInt32() == engineVersion.Patch && sdkEngine.EnumerateObject().Count() == 3,
             "Engine SDK manifest does not carry the current version and the Build/Build.version engine version: " + sdkEngine.GetRawText());
         // 모듈 type(Docs/Design/BuildTargets 3.3절 BS2b)을 싣는다. 게임 빌드가 SDK 모듈도 타깃·구성의 type 검사를 받는다.
-        Require(sdkModules.All(module => module.GetProperty("Type").GetString() is "Runtime" or "Developer" or "Editor" or "ServerOnly" or "ClientOnly") &&
+        Require(sdkModules.All(module => module.GetProperty("Type").GetString() is "Runtime" or "Developer" or "Editor" or "ServerOnly" or "ClientOnly" or "UncookedOnly") &&
             sdkModules.Single(module => module.GetProperty("Name").GetString() == "Core").GetProperty("Type").GetString() == "Runtime",
             "Engine SDK manifest does not carry module types");
     }

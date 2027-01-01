@@ -29,7 +29,7 @@ struct PreviewCase {
     }
 
     ErrorCode Make() noexcept {
-        auto made = LightmapPreview::Create(allocator, Move(desc), 7);
+        auto made = LightmapPreview::Create(allocator, Move(desc));
         if (!made) {
             return made.Error();
         }
@@ -95,7 +95,10 @@ TEST(StaticLightingWorld_PreviewFindsEntries) {
              preview.desc.staticLights.TryPushBack(PreviewKey(8))));
     REQUIRE(preview.Make() == ErrorCode::None);
     const LightmapPreview& made = *preview.preview;
-    CHECK(made.Serial() == 7u);
+    CHECK(made.Serial() != 0u);
+    PreviewCase other;
+    REQUIRE((other.AddAtlas(4, 4) && other.Make() == ErrorCode::None));
+    CHECK(other.preview->Serial() > made.Serial());
     CHECK((made.FindEntry(PreviewKey(1), 0) == 0u && made.FindEntry(PreviewKey(1), 2) == 1u));
     CHECK(made.FindEntry(PreviewKey(5), 1) == 2u);
     CHECK((made.FindEntry(PreviewKey(1), 1) == 3u && made.FindEntry(PreviewKey(5), 2) == 3u));
@@ -287,6 +290,62 @@ TEST(StaticLightingWorld_PreviewDrawsBars) {
     CHECK(made.SetBar(LightmapPreviewRegion{0, 61, 6, 70, 2}, 1).Error() ==
           ErrorCode::InvalidArgument);
     CHECK(made.ChangedBlocks() == 0u);
+}
+
+TEST(StaticLightingWorld_PreviewKeepsChangedMeshes) {
+    PreviewCase preview;
+    FailingAllocator allocator(preview.allocator);
+    REQUIRE(preview.AddAtlas(4, 4));
+    auto created = LightmapPreview::Create(allocator, Move(preview.desc));
+    REQUIRE(created);
+    LightmapPreview& made = *created.Value();
+    const AssetId meshes[] = {AssetId{Guid{1, 2}}, AssetId{Guid{1, 3}}, AssetId{Guid{2, 1}}};
+    const Span<const AssetId> all(meshes);
+    CHECK((made.ChangedMeshesRevision() == 0u && !made.IsChangedMesh(meshes[0])));
+
+    REQUIRE(made.SetChangedMeshes(all.Slice(0, 2)));
+    CHECK((made.IsChangedMesh(meshes[0]) && made.IsChangedMesh(meshes[1])));
+    CHECK((!made.IsChangedMesh(meshes[2]) && !made.IsChangedMesh(AssetId{})));
+    CHECK(made.ChangedMeshesRevision() == 1u);
+    // 같은 목록은 다시 묻게 하지 않는다.
+    REQUIRE(made.SetChangedMeshes(all.Slice(0, 2)));
+    CHECK(made.ChangedMeshesRevision() == 1u);
+
+    // 틀린 순서, 겹침, 할당 실패는 앞의 목록을 남긴다.
+    const AssetId unordered[] = {meshes[2], meshes[0]};
+    const AssetId repeated[] = {meshes[2], meshes[2]};
+    CHECK(made.SetChangedMeshes(Span<const AssetId>(unordered)).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(made.SetChangedMeshes(Span<const AssetId>(repeated)).Error() ==
+          ErrorCode::InvalidArgument);
+    allocator.failAt = allocator.allocations + 1;
+    CHECK(made.SetChangedMeshes(all).Error() == ErrorCode::OutOfMemory);
+    CHECK((made.IsChangedMesh(meshes[0]) && !made.IsChangedMesh(meshes[2])));
+    CHECK(made.ChangedMeshesRevision() == 1u);
+
+    // 메시를 되돌렸다.
+    REQUIRE(made.SetChangedMeshes(all.Slice(1, 1)));
+    CHECK((!made.IsChangedMesh(meshes[0]) && made.IsChangedMesh(meshes[1])));
+    REQUIRE(made.SetChangedMeshes({}));
+    CHECK((!made.IsChangedMesh(meshes[1]) && made.ChangedMeshesRevision() == 3u));
+}
+
+TEST(StaticLightingWorld_PreviewKeepsItsLevels) {
+    PreviewCase preview;
+    FailingAllocator allocator(preview.allocator);
+    REQUIRE(preview.AddAtlas(4, 4));
+    auto created = LightmapPreview::Create(allocator, Move(preview.desc));
+    REQUIRE(created);
+    LightmapPreview& made = *created.Value();
+    CHECK(made.Levels().IsEmpty());
+    const ObjectHandle levels[2] = {};
+    REQUIRE(made.SetLevels(Span<const ObjectHandle>(levels)));
+    CHECK(made.Levels().Size() == 2u);
+    allocator.failAt = allocator.allocations + 1;
+    CHECK(made.SetLevels(Span<const ObjectHandle>(levels, 1)).Error() == ErrorCode::OutOfMemory);
+    CHECK(made.Levels().Size() == 2u);
+    REQUIRE(made.SetLevels({}));
+    CHECK(made.Levels().IsEmpty());
 }
 
 } // namespace lightmap_preview_tests

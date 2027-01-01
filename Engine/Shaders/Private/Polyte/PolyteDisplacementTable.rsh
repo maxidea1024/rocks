@@ -25,3 +25,13 @@ PolyteDisplacementUse LoadPolyteDisplacement(uint row) {
     result.isShadow = use.z != 0.0;
     return result;
 }
+
+// 줄 하나를 여러 view가 함께 쓰면 표에는 거리 1 cm에 있는 1 cm가 픽셀 하나인 view의 값이 있다. 그것을 view의 값으로 바꾼다.
+// pixelsPerCentimeter는 거리 1 cm에 있는 1 cm의 픽셀 수, nearDepth는 가까운 평면(cm, 직교면 1)이다.
+PolyteDisplacementUse PolyteDisplacementInView(PolyteDisplacementUse use, float pixelsPerCentimeter, float nearDepth) {
+    use.displacement.fadeStart *= pixelsPerCentimeter;
+    use.displacement.fadeEnd *= pixelsPerCentimeter;
+    use.scale *= pixelsPerCentimeter;
+    use.nearDepth = nearDepth;
+    return use;
+}

@@ -18,6 +18,15 @@ struct RenderView;
 struct RenderViewResult;
 struct ShadowViewSetup;
 
+// 화면의 View 상수 scene에서 가상 그림자의 풀에 그리는 pass의 상수를 만든다
+// (Docs/Design/VirtualShadows 5.6절). MakeShadowViewConstants에서 그림자 view마다 다른 값(view
+// 공간의 축, 화면 사각형)만 뺀 것이다. 그 값은 셰이더가 맵 자료에서 읽는다.
+//
+// 사용 예: MakeVirtualShadowViewConstants(view.view, view.constants, constants);
+ROCKS_RENDERER_API void MakeVirtualShadowViewConstants(const RenderView& context,
+                                                       const ViewConstants& scene,
+                                                       ViewConstants& out) noexcept;
+
 // context view(ShadowViewSetup::contextView)의 View 상수 scene에서 그림자 view의 상수를 만든다.
 // 카메라 위치·카메라 view 행렬·시간은 그대로다. view 회전은 광원 기저, 화면 사각형은 atlas 타일,
 // 투영은 jitter 없는 context 투영이고, 텍스처 LOD bias는 0, 표본 수는 1이다.

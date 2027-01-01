@@ -434,7 +434,7 @@ TEST(NetTransform_RandomChangesSettle) {
 
         link.Settle(5);
         // 끝내 오지 않을 부모를 기다리던 것도 놓인다.
-        link.client.nowNs += 6'000'000'000;
+        link.client.Elapse(6'000'000'000);
         link.Settle(5);
         for (const Model& model : scene.models) {
             passed = link.Matches(model.actor) && passed;

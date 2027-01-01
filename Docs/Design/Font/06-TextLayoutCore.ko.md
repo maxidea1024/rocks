@@ -131,7 +131,7 @@ UiToolkit 3.4절 lane 모델을 따른다: 측정·shaping·cache 조회는 UI l
   - 기울임 ≠ 0이면 `FT_Set_Transform`(xy = skew), 아니면 변환을 지운다. load 플래그는 6.2절 표(안티앨리어싱 끔이면 MONO)다.
   - 외곽선 크기 × 배율(반올림) > 0이거나 span 래스터 강제(UE `Slate.OutlineFontRenderMethod` = 1)이고 글리프가 윤곽이면, 채움 span과 `FT_Glyph_StrokeBorder` span(mitered면 square cap·miter join·miter 한계 2, 아니면 round)을 `FT_Outline_Render` 직접 모드로 모은다. 두 경계 상자의 합에 그리고, 채움 칸은 `separateFillAlpha`면 |외곽선 − 채움|(채움 0이면 0), 아니면 채움 255인 칸만 255로 둔다. bearing에는 외곽선 offset을 더한다.
   - 그 밖은 `FT_Render_Glyph`(NORMAL 또는 MONO)다. BGRA면 Color, GRAY가 아니면 `FT_Bitmap_Convert`로 8 bit, `num_grays` ≠ 256이면 255/(num_grays − 1)을 곱한다.
-  - 비트맵 strike가 목표보다 크면(x_scale < 1) atlas에 넣기 전에 UE `ResizeFontBitmap` 평균 축소로 줄이고, 작으면 `bitmapRenderScale` = x_scale(GPU가 키운다)이다. 외곽선은 scalable face에서만 지원한다.
+  - 비트맵 strike가 목표보다 크면(x_scale < 1) atlas에 넣기 전에 UE `ResizeFontBitmap` 평균 축소로 줄이고, 작으면 `bitmapRenderScale` = x_scale(GPU가 키운다)이다. 글자를 놓는 쪽(`FontText`)이 자리의 크기와 bearing에 이 배율을 곱한다. UE는 크기만 키워서 글자가 펜에서 어긋나므로 bearing도 함께 키운다. 외곽선은 scalable face에서만 지원한다.
 - `TextLayout/GlyphCache.h`:
   - `GlyphCacheSettings`: atlas 크기 셋(기본 Alpha 1024·Color 512·거리장 512, 편집기 기본 2048·512·1024 — 이름 있는 상수, 128–2048로 자른다), flush 네 값(모두 1), 안티앨리어싱, span 래스터 강제.
   - `GlyphKey`: face·글리프 번호·크기·배율·기울임·외곽선. 거리장 키(ppem·spread)는 FT2e에서 더한다.

@@ -9,6 +9,7 @@
 
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
@@ -187,6 +188,7 @@ Result<void> MaterialPinPresenter::Initialize(NamePool& names) noexcept {
         }
     }
 
+    names_ = &names;
     return Result<void>::Success();
 }
 
@@ -478,6 +480,27 @@ void PresentMaterialPinName(const nodegraph::PinDescriptor& pin,
     }
 }
 
+void MaterialPinPresenter::PresentAssetName(const GraphPinPresentationQuery& query,
+                                            GraphPinPresentation& out) const noexcept {
+    if (!titles_ || names_ == nullptr) {
+        return;
+    }
+
+    String name(allocator_);
+    const Result<bool> read = titles_->ReadPinName(query.node, query.pin.key, *names_, name);
+    if (!read) {
+        Log::Warning(LogEditorMaterial,
+                     "The asset name of a material pin could not be read ({Error})",
+                     ErrorCodeName(read.Error()));
+        return;
+    }
+
+    if (read.Value()) {
+        out.unnamed = false;
+        out.name = Text::FromValue(name.View());
+    }
+}
+
 void MaterialPinPresenter::Present(const GraphPinPresentationQuery& query,
                                    GraphPinPresentation& out) const noexcept {
     const bool isInput = query.pin.direction == nodegraph::PinDirection::Input;
@@ -493,6 +516,9 @@ void MaterialPinPresenter::Present(const GraphPinPresentationQuery& query,
         PresentFunctionInputName(query.pin, allocator_, out);
     } else if (!isOutputNode && !isUnknownAttribute) {
         PresentMaterialPinName(query.pin, out);
+        if (isInput) {
+            PresentAssetName(query, out);
+        }
     }
 
     if (!isOutputNode && !isMake && !isBreak) {

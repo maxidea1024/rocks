@@ -31,6 +31,9 @@ struct PolyteMaterialClusterInputs {
     GraphBufferView binRemap;
     // columns와 함께 쓴다. 고정 기능 섹션도 binRemap의 칸에 넣는다(5.8.4절).
     bool everyBin = false;
+    // columns와 함께 쓴다. 모든 view가 줄을 함께 쓴다: 줄 번호가 칸 번호이고 viewCount는 보지
+    // 않는다 (Docs/Design/VirtualShadows 5.4절).
+    bool sharedRows = false;
     // columns와 함께 쓴다. voxel을 가진 메시가 있다(10.6.5절). view의 마지막 칸이 voxel이고
     // columns는 그 칸을 넣은 수다(2 이상). everyBin이면 voxel도 자기 bin의 칸에 든다.
     bool voxels = false;

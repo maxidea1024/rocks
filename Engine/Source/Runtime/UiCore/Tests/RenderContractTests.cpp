@@ -1,3 +1,4 @@
+#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
@@ -355,6 +356,51 @@ TEST(UiCore_SurfaceRecorderReleasesTargetsOfDetachedSurfaces) {
     // 소멸하면 남은 타깃을 모두 돌려준다.
     CHECK(renderer.LiveTextures() == 0);
     CHECK(tree.retained->managed.IsNull());
+}
+
+// 영역 갱신의 규칙이다(Docs/Design/UiToolkit 49.7절). 거부한 갱신은 내용 revision을 올리지 않는다.
+TEST(UiCore_TextureRegionUpdatesCheckTheirBounds) {
+    SystemAllocator allocator;
+    NullUiRenderer renderer(allocator);
+    constexpr usize RowBytes = 4 * 4;
+    const uint8 pixels[4 * RowBytes]{};
+    const UiTextureDesc desc{.width = 4, .height = 4, .usage = UiTextureUsage::Dynamic};
+    auto image = renderer.CreateTexture(desc, pixels);
+    auto fixed = renderer.CreateTexture({.width = 4, .height = 4}, pixels);
+    REQUIRE(image && fixed);
+    const auto update = [&](UiTextureId id, const UiTextureRegion& region, usize rowPitch,
+                            usize bytes) noexcept {
+        auto done =
+            renderer.UpdateTextureRegion(id, region, rowPitch, Span<const uint8>(pixels, bytes));
+        return done ? ErrorCode::None : done.Error();
+    };
+
+    // 마지막 행은 행 간격이 아니라 행 byte만 있으면 된다.
+    CHECK(update(image.Value(), {1, 1, 2, 3}, RowBytes, 2 * RowBytes + 8) == ErrorCode::None);
+    CHECK((renderer.LastTextureRegion() == UiTextureRegion{1, 1, 2, 3}));
+    CHECK(update(image.Value(), {0, 0, 4, 4}, RowBytes, 4 * RowBytes) == ErrorCode::None);
+    CHECK(update(image.Value(), {3, 3, 1, 1}, 4, 4) == ErrorCode::None);
+    CHECK(renderer.Statistics().textureRegionUpdates == 3);
+    CHECK(renderer.Statistics().textureUpdateBytes == (2 * 3 + 4 * 4 + 1) * 4);
+    const uint64 revision = renderer.TextureContentRevision(image.Value());
+
+    const ErrorCode invalid = ErrorCode::InvalidArgument;
+    CHECK(update(image.Value(), {1, 1, 2, 3}, RowBytes, 2 * RowBytes + 7) == invalid);
+    CHECK(update(image.Value(), {0, 0, 2, 2}, 7, sizeof(pixels)) == invalid);
+    CHECK(update(image.Value(), {0, 0, 0, 1}, RowBytes, sizeof(pixels)) == invalid);
+    CHECK(update(image.Value(), {0, 0, 1, 0}, RowBytes, sizeof(pixels)) == invalid);
+    CHECK(update(image.Value(), {3, 0, 2, 1}, RowBytes, sizeof(pixels)) == invalid);
+    CHECK(update(image.Value(), {0, 3, 1, 2}, RowBytes, sizeof(pixels)) == invalid);
+    CHECK(update(image.Value(), {5, 0, 1, 1}, RowBytes, sizeof(pixels)) == invalid);
+    // 32 bit 덧셈과 곱이 넘치는 값도 거부한다.
+    CHECK(update(image.Value(), {1, 0, NumericLimits<uint32>::Max(), 1}, RowBytes,
+                 sizeof(pixels)) == invalid);
+    CHECK(update(image.Value(), {0, 0, 1, 3}, MaxSize, sizeof(pixels)) == invalid);
+    // 정적 텍스처와 모르는 id다.
+    CHECK(update(fixed.Value(), {0, 0, 1, 1}, RowBytes, sizeof(pixels)) == invalid);
+    CHECK(update(UiTextureId{}, {0, 0, 1, 1}, RowBytes, sizeof(pixels)) == ErrorCode::NotFound);
+    CHECK(renderer.TextureContentRevision(image.Value()) == revision);
+    CHECK(renderer.Statistics().textureRegionUpdates == 3);
 }
 
 TEST(UiCore_DrawBufferKeepsScenePacketsContiguousPerPass) {

@@ -16,6 +16,7 @@
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/AmbientCubemapGpu.h>
 #include <Renderer/TranslucencyLightingVolume.h>
+#include <Renderer/VirtualShadowReads.h>
 #include <RendererShaders/RendererShaderParameters.h>
 
 // 반투명 조명 볼륨 GPU 자원·pass다(Docs/Design/Renderer 52.5절 TLV1 — UE TranslucentLighting.cpp
@@ -167,6 +168,8 @@ struct TranslucencyLightingVolumeInjectInputs {
     // 그림자 atlas(광원 데이터의 그림자 view가 가리킨다 — 52.7절 TLV3a, Load만)다. 그림자가 없으면
     // 1×1 clear-1 atlas다(Deferred 조명과 같은 텍스처).
     GraphTexture shadowAtlas;
+    // 가상 그림자의 표와 풀이다(Docs/Design/VirtualShadows 8.8절). 없는 화면도 빈 것을 준다.
+    VirtualShadowReads virtualShadows;
     // 광원 함수·구름·HV 그림자 자원이다(52.8절 TLV3b — 모두 필수, Deferred 조명 입력과 같은 값):
     // 광원 profile atlas(광원 함수 slice), 대기 광원 0·1 구름 그림자 맵(없으면 1×1 검정),
     // HV Beer 맵 배열(없으면 CreateHeterogeneousVolumeShadowMapEmpty), AVSM 버퍼(없으면

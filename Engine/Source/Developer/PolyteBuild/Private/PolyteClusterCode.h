@@ -33,7 +33,7 @@ struct CodeFormat {
     PositionGrid grid;
     uint32 normalBits = 0;
     uint32 tangentBits = 0;
-    // 본이 움직이지 않는 메시는 0이다.
+    // 본이 움직이지 않는 메시와 조립 메시의 부품은 0이다. 부품은 정점이 아니라 붙임이 본을 따른다.
     uint32 boneWeightBits = 0;
 };
 

@@ -27,7 +27,7 @@
 namespace rocks::material {
 
 // 정규 바이트 형식 버전이다(배치가 바뀌면 올린다 — 셰이더 집합 id가 바뀐다).
-inline constexpr uint32 MaterialShaderTraitsVersion = 26;
+inline constexpr uint32 MaterialShaderTraitsVersion = 27;
 
 struct MaterialShaderTraits {
     explicit MaterialShaderTraits(Allocator& allocator) noexcept : customOutputs(allocator) {
@@ -151,6 +151,10 @@ struct MaterialShaderTraits {
     // 런타임 가상 텍스처를 읽는다(Docs/Design/VirtualTexture 7.6절 — 생성 정의
     // MATERIAL_USES_VIRTUAL_TEXTURE, 버전 26). 읽을 수 없는 형식의 번역에서는 false다.
     bool usesVirtualTexture = false;
+    // 광선이 맞은 표면의 물리 재질을 내는 Surface 머티리얼이다(RenderTracePhysicalMaterial 결과가
+    // 있다 — Docs/Design/MaterialSystem 21.6절, 버전 27). 렌더러가 광선 요청으로 그리는 셰이더를
+    // 컴파일한다.
+    bool usesSurfaceMaterialTrace = false;
 };
 
 // traits의 정규 바이트를 out 끝에 덧붙인다(8.3절 배치 — little-endian). 오류: 이름이 u32 길이를

@@ -97,16 +97,17 @@ TEST(NetRpcStalls_ServerTellsWhatDoesNotMove) {
     CHECK(ServerText(bed, object.id)
               .Has("RPCs to it: next 2, 0 RpcEvents::Tell (sent, not "
                    "confirmed), 1 RpcEvents::Tell (sent, not confirmed)"));
-    bed.now += 4'999 * MsNs;
+    // 이쪽이 멈춘 시간은 막힌 것이 아니다.
+    bed.now += 60'000 * MsNs;
     bed.Pass();
+    bed.Elapse(4'749 * MsNs);
     CHECK(heard.Take(Stuck) == 0);
-    bed.now += MsNs;
-    bed.Pass();
+    bed.Elapse(MsNs);
     CHECK(heard.text.View().Contains("2 reliable RPCs of object"));
     CHECK(heard.text.View().Contains(
-        "have not moved for 5.0 s. The first is RpcEvents::Tell: sent, not confirmed"));
+        "have not moved for 64.8 s. The first is RpcEvents::Tell: sent, not confirmed"));
     CHECK(heard.Take(Stuck) == 1);
-    CHECK(ServerText(bed, object.id).Has("; the first for 5.0 s"));
+    CHECK(ServerText(bed, object.id).Has("; the first for 64.8 s"));
     bed.now += 60'000 * MsNs;
     bed.Pass();
     CHECK(heard.Take(Stuck) == 0);
@@ -120,8 +121,7 @@ TEST(NetRpcStalls_ServerTellsWhatDoesNotMove) {
     TestPacket second;
     bed.Pass();
     bed.Write(second);
-    bed.now += 5'000 * MsNs;
-    bed.Pass();
+    bed.Elapse(5'000 * MsNs);
     CHECK(heard.Take("1 reliable RPCs of object") == 1);
     bed.Resolve(second, false);
     bed.Drain();
@@ -143,8 +143,7 @@ TEST(NetRpcStalls_ManyObjectsTellOnce) {
     TestPacket packet;
     bed.Pass();
     bed.Write(packet);
-    bed.now += 5'000 * MsNs;
-    bed.Pass();
+    bed.Elapse(5'000 * MsNs);
     CHECK(heard.Take(Stuck) == 1);
     bed.now += 9'999 * MsNs;
     bed.Pass();
@@ -171,15 +170,12 @@ TEST(NetRpcStalls_SilentConnectionsAreNotTold) {
     bed.Pass();
     bed.Write(packet);
     bed.Rpcs().SetSilent(bed.Connection(), true);
-    bed.now += 20'000 * MsNs;
-    bed.Pass();
+    bed.Elapse(20'000 * MsNs);
     bed.Rpcs().SetSilent(bed.Connection(), false);
     bed.Pass();
-    bed.now += 4'999 * MsNs;
-    bed.Pass();
+    bed.Elapse(4'999 * MsNs);
     CHECK(heard.Take(Stuck) == 0);
-    bed.now += MsNs;
-    bed.Pass();
+    bed.Elapse(MsNs);
     CHECK(heard.Take(Stuck) == 1);
     bed.Rpcs().SetSilent(77, true); // 없는 연결이다
     bed.Resolve(packet, true);
@@ -247,6 +243,12 @@ TEST(NetRpcStalls_ClientTellsWhatDoesNotMove) {
     mine.SendStep(1);
     // 로딩 중에는 언제나 막혀 있다. 알리지 않지만 물으면 까닭은 답한다.
     const auto pass = [&](uint64 ms) noexcept {
+        constexpr uint64 StepMs = 200;
+        for (; ms > StepMs; ms -= StepMs) {
+            bed.now += StepMs * MsNs;
+            bed.sender.BeginPass(bed.now, &bed.client.stats);
+        }
+
         bed.now += ms * MsNs;
         bed.sender.BeginPass(bed.now, &bed.client.stats);
     };
@@ -337,6 +339,12 @@ TEST(NetRpcStalls_ServerTellsWhatDoesNotRun) {
     (void)bed.Carry();
     bed.receiver.SetSettings(NeverRuns());
     const auto run = [&](uint64 ms) noexcept {
+        constexpr uint64 StepMs = 200;
+        for (; ms > StepMs; ms -= StepMs) {
+            bed.now += StepMs * MsNs;
+            bed.Run();
+        }
+
         bed.now += ms * MsNs;
         bed.Run();
     };
@@ -366,6 +374,12 @@ TEST(NetRpcStalls_ClientTellsWhatDoesNotStart) {
     bed.Server(object).SendTell(2);
     (void)bed.Sync();
     const auto pass = [&](uint64 ms) noexcept {
+        constexpr uint64 StepMs = 200;
+        for (; ms > StepMs; ms -= StepMs) {
+            bed.now += StepMs * MsNs;
+            (void)bed.Client().replication.ApplyPending(bed.Client().context, bed.now);
+        }
+
         bed.now += ms * MsNs;
         (void)bed.Client().replication.ApplyPending(bed.Client().context, bed.now);
     };

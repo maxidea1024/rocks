@@ -1,5 +1,7 @@
 #pragma once
 
+#include "LightmapUvMarks.h"
+
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -36,6 +38,16 @@ public:
     // 고른 변만 바꾼다.
     void SetSelected(Array<StaticMeshUvEdge>&& selected) noexcept;
 
+    // 변 아래에 빨갛게 칠할 자리다(잘못된 라이트맵 texel). 변을 바꿔도 남는다.
+    void SetMarks(Array<LightmapUvMark>&& marks) noexcept;
+    // 칠한 자리를 보이거나 감춘다. 감춰도 남는다.
+    void ShowMarks(bool shown) noexcept;
+
+    // 보이는 자리다. 감췄으면 비어 있다.
+    Span<const LightmapUvMark> Marks() const noexcept {
+        return marksShown_ ? marks_.View() : Span<const LightmapUvMark>();
+    }
+
     Span<const StaticMeshUvEdge> Edges() const noexcept {
         return edges_.View();
     }
@@ -48,10 +60,13 @@ public:
     Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
 
 private:
+    Result<void> PaintMarks(ui::PaintList& list, int32 layer) const noexcept;
     Result<void> PaintEdges(ui::PaintList& list, int32 layer, Span<const StaticMeshUvEdge> edges,
                             bool selected) const noexcept;
 
     Allocator& allocator_;
+    Array<LightmapUvMark> marks_;
+    bool marksShown_ = true;
     Array<StaticMeshUvEdge> edges_;
     Array<StaticMeshUvEdge> selected_;
 };

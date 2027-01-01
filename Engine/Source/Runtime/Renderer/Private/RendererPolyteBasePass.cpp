@@ -207,7 +207,6 @@ bool RendererGpu::RecordPolyteBinDraw(const SceneGpuFrame& frame, const PolyteSh
     out.constants.vertexInputRecord = bin.number;
     out.pipeline = pipeline.Value();
     out.material = bound.Value();
-    out.polyteMap = shaders.polyteMap.Get();
     polyte_bins::UseListRow(out, bin.number);
     return true;
 }

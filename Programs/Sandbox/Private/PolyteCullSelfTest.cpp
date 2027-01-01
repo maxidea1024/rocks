@@ -3,6 +3,7 @@
 #include <stdio.h>
 
 #if SANDBOX_POLYTE_BUILD
+#include "PolyteTestAssembly.h"
 #include "PolyteTestMesh.h"
 #include "PolyteTestRenderer.h"
 #include "PolyteTestSkin.h"
@@ -82,6 +83,26 @@ struct PolyteCullCase {
 // 정렬할 수 있는 이름이다: view, 행, cluster 자리.
 uint64 PolyteKey(uint32 view, uint32 row, uint32 cluster) noexcept {
     return uint64{view} << 56 | uint64{row & layout::PolyteRowMask} << 32 | cluster;
+}
+
+// GPU가 고른 것 하나다. 같은 cluster를 붙임마다 고를 수 있다.
+struct PolyteCullPick {
+    uint64 cluster = 0;
+    // 붙임 번호 + 1이다.
+    uint32 attachment = 0;
+    bool hardware = false;
+
+    bool IsBefore(const PolyteCullPick& other) const noexcept {
+        return cluster != other.cluster ? cluster < other.cluster : attachment < other.attachment;
+    }
+
+    bool IsSame(const PolyteCullPick& other) const noexcept {
+        return cluster == other.cluster && attachment == other.attachment;
+    }
+};
+
+PolyteCullPick PickOf(const PolyteCullChoice& choice) noexcept {
+    return PolyteCullPick{PolyteKey(choice.view, choice.row, choice.cluster), choice.attachment};
 }
 
 // 렌더러의 Polyte 자원과 culling을 한 프레임씩 돌린다.
@@ -271,6 +292,7 @@ bool PolyteCullRun::AddInstances() noexcept {
         ++row;
     }
 
+    renderer_.LinkAttachments(scene_);
     return true;
 }
 
@@ -427,6 +449,7 @@ render::PolyteCullReferenceInputs PolyteCullRun::ReferenceInputs() const noexcep
     inputs.tables.hierarchy = streaming.Hierarchy();
     inputs.tables.meshes = streaming.MeshRows();
     inputs.tables.leaves = streaming.Leaves();
+    inputs.tables.attachments = streaming.Attachments();
     inputs.scene = scene_.View();
     inputs.skin = skin_.Values();
     inputs.instanceGroups = groups_.View();
@@ -478,15 +501,18 @@ usize PolyteCullRun::Compare(const PolyteCullCase& drawn, const PolyteCullResult
     render::PolyteCullReferenceInputs inputs = ReferenceInputs();
     inputs.occluderDepth = occluder;
     Array<PolyteCullChoice> expected(allocator_);
-    Array<uint64> chosen(allocator_);
+    Array<PolyteCullPick> chosen(allocator_);
     bool ok = render::SelectPolyteClusters(inputs, expected).IsOk();
     const usize count = result.words.Size() / layout::PolyteItemWords;
     for (usize index = 0; ok && index < count; ++index) {
         const uint32* item = &result.words[index * layout::PolyteItemWords];
         const uint32 view = (item[2] & layout::PolyteItemViewMask) + drawn.firstView;
         const bool hardware = (item[2] & layout::PolyteItemHardware) != 0;
-        // 아래 비교가 하드웨어 bit을 따로 보도록 맨 아래에 둔다.
-        ok = chosen.TryPushBack(PolyteKey(view, item[0], item[1]) << 1 | (hardware ? 1u : 0u))
+        const uint32 attachment =
+            item[2] >> layout::PolyteItemAttachmentShift & layout::PolyteItemAttachmentMask;
+        ok = chosen
+                 .TryPushBack(
+                     PolyteCullPick{PolyteKey(view, item[0], item[1]), attachment, hardware})
                  .IsOk();
     }
 
@@ -494,9 +520,11 @@ usize PolyteCullRun::Compare(const PolyteCullCase& drawn, const PolyteCullResult
         return 0;
     }
 
-    algo::Sort(chosen.View());
+    algo::Sort(chosen.View(), [](const PolyteCullPick& a, const PolyteCullPick& b) noexcept {
+        return a.IsBefore(b);
+    });
     algo::Sort(expected.View(), [](const PolyteCullChoice& a, const PolyteCullChoice& b) noexcept {
-        return PolyteKey(a.view, a.row, a.cluster) < PolyteKey(b.view, b.row, b.cluster);
+        return PickOf(a).IsBefore(PickOf(b));
     });
     uint32 missing = 0;
     uint32 unexpected = 0;
@@ -512,22 +540,22 @@ usize PolyteCullRun::Compare(const PolyteCullCase& drawn, const PolyteCullResult
 
         ++wanted;
         uncertain += choice.chosen == PolyteCullAnswer::Maybe ? 1u : 0u;
-        const uint64 key = PolyteKey(choice.view, choice.row, choice.cluster);
-        for (; at < chosen.Size() && chosen[at] >> 1 < key; ++at) {
+        const PolyteCullPick wantedPick = PickOf(choice);
+        for (; at < chosen.Size() && chosen[at].IsBefore(wantedPick); ++at) {
             ++unexpected;
         }
 
-        if (at == chosen.Size() || chosen[at] >> 1 != key) {
+        if (at == chosen.Size() || !chosen[at].IsSame(wantedPick)) {
             missing += choice.chosen == PolyteCullAnswer::Yes ? 1u : 0u;
             continue;
         }
 
-        const bool hardware = (chosen[at] & 1u) != 0;
+        const bool hardware = chosen[at].hardware;
         wrongRaster += (choice.hardware == PolyteCullAnswer::Yes && !hardware) ||
                                (choice.hardware == PolyteCullAnswer::No && hardware)
                            ? 1u
                            : 0u;
-        for (++at; at < chosen.Size() && chosen[at] >> 1 == key; ++at) {
+        for (++at; at < chosen.Size() && chosen[at].IsSame(wantedPick); ++at) {
             ++repeated;
         }
     }
@@ -689,6 +717,69 @@ void RunPolyteRequestCases(PolyteTestLog& test, PolyteCullRun& run, uint32 strea
     (void)test.Check(streaming.Quality() < 1.0f, "a small pool lowers the detail");
 }
 
+// 붙임에서 고른 cluster 수다.
+uint32 AttachedCount(const PolyteCullResult& result) noexcept {
+    uint32 count = 0;
+    for (usize item = 0; item < result.words.Size(); item += layout::PolyteItemWords) {
+        const uint32 attachment = result.words[item + 2] >> layout::PolyteItemAttachmentShift &
+                                  layout::PolyteItemAttachmentMask;
+        count += attachment != 0 ? 1u : 0u;
+    }
+
+    return count;
+}
+
+// 구와 잎 다발을 붙인 조립 메시다. 본이 없는 것과 움직이는 것, page를 요청하는 대로 올리는 것을
+// 본다.
+void RunPolyteAssemblyCull(PolyteTestLog& test, graphics::Device& device, Allocator& allocator,
+                           render::ShaderSet& set, PolyteTestMesh& small) noexcept {
+    constexpr uint32 Attachments = 24;
+    PolyteTestShape base(allocator);
+    PolyteTestShape sphere(allocator);
+    PolyteTestShape leaves(allocator);
+    PolyteTestMesh plain(allocator);
+    PolyteTestMesh skinned(allocator);
+    PolyteVoxelSettings voxels;
+    voxels.enabled = true;
+    voxels.level = 1;
+    const PolyteTestShape* const parts[] = {&sphere, &leaves};
+    PolyteTestAssembly assembly(allocator, base, parts);
+    const bool built = base.MakeSphere(128, 256) && sphere.MakeSphere(48, 96) &&
+                       leaves.MakeLeaves(1000, 12.0f) && assembly.Place(Attachments) &&
+                       plain.BuildAssembly(assembly, false, PolyteVoxelSettings{}) &&
+                       base.AddBones() && assembly.Place(Attachments) &&
+                       skinned.BuildAssembly(assembly, false, voxels);
+    if (!test.Check(built, "the assemblies are built")) {
+        return;
+    }
+
+    for (const bool moving : {false, true}) {
+        PolyteCullRun run(test, device, allocator, set);
+        PolyteTestMesh& mesh = moving ? skinned : plain;
+        if (run.Open(set, mesh, small, moving)) {
+            RunPolyteCullCases(test, run, allocator);
+            PolyteCullResult result(allocator);
+            const bool drawn = run.Step(PolyteCullCase{}, result);
+            const uint32 attached = drawn ? AttachedCount(result) : 0;
+            (void)test.Check(attached != 0 &&
+                                 attached < result.words.Size() / layout::PolyteItemWords,
+                             "clusters of the parts and of the assembly itself are chosen");
+        }
+
+        run.Close();
+    }
+
+    PolyteCullRun run(test, device, allocator, set);
+    if (run.Open(set, plain, small)) {
+        RunPolyteRequestCases(test, run, plain.StreamedPageCount() + small.StreamedPageCount(),
+                              allocator);
+    }
+
+    run.Close();
+    (void)test.Check(plain.IsReleased() && skinned.IsReleased(),
+                     "the renderer released the assemblies");
+}
+
 } // namespace
 
 uint32 RunPolyteCullChecks(const char* name, graphics::Device& device,
@@ -758,6 +849,7 @@ uint32 RunPolyteCullChecks(const char* name, graphics::Device& device,
         run.Close();
     }
 
+    RunPolyteAssemblyCull(test, device, allocator, *set, small);
     (void)test.Check(large.IsReleased() && small.IsReleased() && bundle.IsReleased(),
                      "the renderer released every source");
     (void)test.Check(device.ValidationErrorCount() == validationBefore, "no validation errors");

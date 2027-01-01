@@ -7,6 +7,7 @@
 #include <MaterialCook/MaterialTranslationNugget.h>
 #include <ContentHashing/ContentHasher.h>
 #include <MaterialCompiler/MaterialTextureSampleAnalysis.h>
+#include <MaterialSchema/MaterialCustomOutputKind.h>
 #include <MaterialSchema/MaterialTextureSampleScale.h>
 #include <MaterialSchema/StaticLayerWeightParameters.h>
 #include <Platform/Memory.h>
@@ -353,6 +354,16 @@ Result<void> WriteParts(const MaterialTranslationValue& value, uint32 index,
         for (const material::IrCollection& collection : value.collections) {
             WriteGuid(writer, collection.asset);
             writer.WriteLittleEndian<uint32>(collection.vectors);
+        }
+
+        break;
+    case 15:
+        if (auto counted = WriteCount(writer, value.physicalMaterialOutputs.Size()); !counted) {
+            return counted;
+        }
+
+        for (const Guid asset : value.physicalMaterialOutputs) {
+            WriteGuid(writer, asset);
         }
 
         break;
@@ -728,6 +739,27 @@ bool ReadPart(Span<const uint8> bytes, uint32 index, uint32 diagnostics,
         break;
     }
 
+    case 15: {
+        uint32 count = 0;
+        if (!ReadCount(reader, GuidBytes, count)) {
+            return false;
+        }
+
+        for (uint32 at = 0; at < count; ++at) {
+            const Guid asset = ReadGuid(reader);
+            if (reader.Failed()) {
+                return false;
+            }
+
+            if (!out.physicalMaterialOutputs.TryPushBack(asset)) {
+                outOfMemory = true;
+                return false;
+            }
+        }
+
+        break;
+    }
+
     default:
         return false;
     }
@@ -914,6 +946,17 @@ bool Consistent(const MaterialTranslationValue& value) noexcept {
         }
     }
 
+    // 물리 재질은 출력 번호 순서라 같은 재질이 되풀이될 수 있다. 빈 재질은 번역 오류다.
+    if (value.physicalMaterialOutputs.Size() > material::MaxPhysicalMaterialOutputs) {
+        return false;
+    }
+
+    for (const Guid asset : value.physicalMaterialOutputs) {
+        if (asset == Guid{}) {
+            return false;
+        }
+    }
+
     return true;
 }
 
@@ -963,6 +1006,7 @@ Result<void> MakeMaterialTranslationValue(NamePool& names,
     out.userSceneTextures.Clear();
     out.origins.Clear();
     out.collections.Clear();
+    out.physicalMaterialOutputs.Clear();
     if (auto copied = out.members.TryAppend(constants.members.View()); !copied) {
         return copied;
     }
@@ -1053,6 +1097,12 @@ Result<void> MakeMaterialTranslationValue(NamePool& names,
         }
     }
 
+    if (auto copied =
+            out.physicalMaterialOutputs.TryAppend(translation.physicalMaterialOutputs.View());
+        !copied) {
+        return copied;
+    }
+
     out.consultedTarget = translation.consultedTarget;
     for (const material::IrParameterOrigin& origin : module.ParameterOrigins()) {
         material::IrParameterOrigin copy(out.origins.GetAllocator());
@@ -1118,6 +1168,7 @@ Result<void> ReadMaterialTranslationNugget(Span<const NuggetValue> parts,
     out.userSceneTextures.Clear();
     out.origins.Clear();
     out.collections.Clear();
+    out.physicalMaterialOutputs.Clear();
     out.textureSamples.Clear();
     out.textureSampleFactors.Clear();
     for (uint32 index = 1; index < MaterialTranslationValueParts; ++index) {

@@ -20,7 +20,7 @@ namespace shell_lighting_menu_tests_file {
 using namespace rocks;
 using namespace rocks::shell_lighting_test;
 
-constexpr usize NameCount = 6;
+constexpr usize NameCount = 7;
 
 // 연 Build 메뉴다. 만들지 못했거나 줄 수가 다르면 줄이 null이다.
 struct OpenedMenu {
@@ -53,12 +53,14 @@ struct OpenedMenu {
 
         if (count == RowCount) {
             preview = rows[2];
-            bars = rows[3];
+            follow = rows[3];
+            bars = rows[4];
         }
     }
 
     SharedPtr<ui::MenuPanel> panel;
     ui::MenuRow* preview = nullptr;
+    ui::MenuRow* follow = nullptr;
     ui::MenuRow* bars = nullptr;
 };
 
@@ -76,7 +78,8 @@ TEST(ShellLightingMenu_ChecksFollowSettings) {
     REQUIRE(registry.Outline(ShellBuildMenuName, items));
     const StringView names[NameCount] = {ShellBuildLightingSection, ShellBuildLightingEntry,
                                          ShellLightingQualityEntry, ShellPreviewLightingEntry,
-                                         ShellLightingBarsEntry,    ShellCancelLightingEntry};
+                                         ShellFollowEditsEntry,     ShellLightingBarsEntry,
+                                         ShellCancelLightingEntry};
     REQUIRE(items.Size() == NameCount);
     for (usize index = 0; index < NameCount; ++index) {
         CHECK(items[index].name == names[index]);
@@ -97,6 +100,15 @@ TEST(ShellLightingMenu_ChecksFollowSettings) {
         CHECK(opened.bars->IsEnabled());
         opened.bars->Invoke();
         CHECK((!scene.preferences.ShowsProgressBars() && scene.preferences.ShowsPreview()));
+        CHECK(!scene.preferences.FollowsEdits());
+    }
+
+    {
+        OpenedMenu opened(registry, context.Value(), *anchor.Value());
+        REQUIRE(opened.follow != nullptr);
+        CHECK((!opened.follow->IsChecked() && opened.follow->IsEnabled()));
+        opened.follow->Invoke();
+        CHECK((scene.preferences.FollowsEdits() && !scene.preferences.ShowsProgressBars()));
     }
 
     {
@@ -108,10 +120,11 @@ TEST(ShellLightingMenu_ChecksFollowSettings) {
     }
 
     {
-        // 미리보기가 꺼져 있으면 막대는 뜻이 없다.
+        // 미리보기가 꺼져 있으면 막대와 따라가기는 뜻이 없다. 고른 값은 남는다.
         OpenedMenu opened(registry, context.Value(), *anchor.Value());
         REQUIRE(opened.preview != nullptr);
         CHECK((!opened.preview->IsChecked() && !opened.bars->IsEnabled()));
+        CHECK((opened.follow->IsChecked() && !opened.follow->IsEnabled()));
         opened.preview->Invoke();
         CHECK(scene.preferences.ShowsPreview());
     }

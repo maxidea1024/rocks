@@ -18,6 +18,17 @@ void StreamedMesh::Build(const polyte_test::TestMesh& mesh, uint32 sectionCount,
     Allocator& allocator = tables.GetAllocator();
     PolyteDag dag(allocator);
     REQUIRE(BuildPolyteDag(skin != nullptr ? skin->InputOf(mesh) : mesh.Input(), dag));
+    Build(dag, sectionCount, rootPageCount);
+}
+
+void StreamedMesh::Build(const polyte_test::TestTree& tree, uint32 sectionCount,
+                         uint32 rootPageCount) {
+    PolyteDag dag(tables.GetAllocator());
+    REQUIRE(BuildPolyteAssembly(tree.Input(), dag));
+    Build(dag, sectionCount, rootPageCount);
+}
+
+void StreamedMesh::Build(const PolyteDag& dag, uint32 sectionCount, uint32 rootPageCount) {
     PolyteEncodeSettings settings;
     settings.minimumResidencyKb = rootPageCount * 32;
     REQUIRE(EncodePolyteDag(dag, settings, encoded));
@@ -33,7 +44,7 @@ void StreamedMesh::Build(const polyte_test::TestMesh& mesh, uint32 sectionCount,
     sections = sectionCount;
     for (uint32 page = 0; page < PageCount(); ++page) {
         auto opened = PolytePageView::Open(encoded.PageWords(encoded.pages[page]), sectionCount,
-                                           skin != nullptr ? skin->boneCount : 0);
+                                           encoded.boneCount, !encoded.attachments.IsEmpty());
         REQUIRE(opened);
         for (uint32 index = 0; index < opened.Value().ClusterCount(); ++index) {
             const PolytePageCluster cluster = opened.Value().Cluster(index);
@@ -112,6 +123,7 @@ void GpuMirror::Upload(render::PolytePageStreaming& streaming, bool all) {
     follow(hierarchy, streaming.Hierarchy(), streaming.DirtyHierarchy(), layout::PolyteNodeWords);
     follow(leaves, streaming.Leaves(), streaming.DirtyLeaves(), 1);
     follow(rows, streaming.MeshRows(), streaming.DirtyMeshRows(), 1);
+    follow(attachments, streaming.Attachments(), streaming.DirtyAttachments(), 1);
     streaming.MarkUploaded();
 }
 
@@ -148,18 +160,24 @@ void AppendClusterCorners(const GpuMirror& gpu, uint32 place, uint32 sectionCoun
     AppendCorners(page, page.Cluster(cluster), corners);
 }
 
-void SelectMirrorCut(const GpuMirror& gpu, uint32 row, float allowedError, uint32 sectionCount,
-                     MirrorCut& out) {
+namespace {
+
+// attachments는 붙임 표다. 조립 메시가 아니면 비어 있다.
+void SelectCut(const GpuMirror& gpu, uint32 row, float allowedError, uint32 sectionCount,
+               Span<const uint32> attachments, MirrorCut& out) {
     Allocator& allocator = out.corners.GetAllocator();
     const shader::ShaderUint4 mesh = gpu.rows[row];
     struct Visit {
         uint32 node = 0;
         uint32 depth = 0;
+        uint32 attachment = PolyteNoAttachment;
+        // 붙임이 길이를 늘리는 배수다.
+        float stretch = 1.0f;
     };
 
     Array<Visit> stack(allocator);
     if (mesh.y != 0) {
-        REQUIRE(stack.TryPushBack(Visit{mesh.x, 1}));
+        REQUIRE(stack.TryPushBack(Visit{mesh.x, 1, PolyteNoAttachment, 1.0f}));
     }
 
     while (!stack.IsEmpty()) {
@@ -168,21 +186,29 @@ void SelectMirrorCut(const GpuMirror& gpu, uint32 row, float allowedError, uint3
         CHECK(visit.depth <= mesh.y);
         const uint32* words = gpu.hierarchy.Data() + usize{visit.node} * layout::PolyteNodeWords;
         for (uint32 slot = 0; slot < layout::PolyteNodeChildren; ++slot) {
-            const uint32 info =
-                words[layout::PolyteNodeChildInfo + slot * layout::PolyteNodeChildInfoWords + 1];
+            const uint32* const childInfo =
+                words + layout::PolyteNodeChildInfo + slot * layout::PolyteNodeChildInfoWords;
+            const uint32 info = childInfo[1];
             const uint32 reference = words[layout::PolyteNodeBoxExtent + slot * 4 + 3];
             const float parentError = platform::PlatformMath::HalfToFloat(
                 static_cast<uint16>(words[layout::PolyteNodeBoxCenter + slot * 4 + 3] >> 16));
-            if (info == 0 || !(parentError > allowedError)) {
+            if (info == 0 || !(parentError * visit.stretch > allowedError) ||
+                reference == layout::PolyteNodeNotLoaded) {
                 continue;
             }
 
             if ((info & layout::PolyteNodeInterior) != 0) {
-                REQUIRE(stack.TryPushBack(Visit{reference, visit.depth + 1}));
-                continue;
-            }
+                Visit next{reference, visit.depth + 1, visit.attachment, visit.stretch};
+                if (childInfo[3] != 0) {
+                    CHECK(visit.attachment == PolyteNoAttachment);
+                    next.attachment = childInfo[3] - 1;
+                    next.stretch = ReadPolyteAttachment(attachments.Slice(usize{next.attachment} *
+                                                                              PolyteAttachmentWords,
+                                                                          PolyteAttachmentWords))
+                                       .stretch;
+                }
 
-            if (reference == layout::PolyteNodeNotLoaded) {
+                REQUIRE(stack.TryPushBack(next));
                 continue;
             }
 
@@ -198,16 +224,29 @@ void SelectMirrorCut(const GpuMirror& gpu, uint32 row, float allowedError, uint3
                 const uint32 word = unit * layout::PolyteLeafWordsPerUnit + number / 32;
                 const bool leaf = (gpu.leaves[word] >> (number % 32) & 1u) != 0;
                 CHECK(leaf || !cluster.finest);
-                if (!leaf && cluster.lodError > allowedError) {
+                if (!leaf && cluster.lodError * visit.stretch > allowedError) {
                     continue;
                 }
 
+                REQUIRE(out.drawn.TryPushBack(MirrorCut::Drawn{unit, number, visit.attachment}));
                 ++out.clusters;
                 out.worstError = math::Max(out.worstError, cluster.lodError);
                 AppendCorners(page, cluster, out.corners);
             }
         }
     }
+}
+
+} // namespace
+
+void SelectMirrorCut(const GpuMirror& gpu, uint32 row, float allowedError, uint32 sectionCount,
+                     MirrorCut& out) {
+    SelectCut(gpu, row, allowedError, sectionCount, {}, out);
+}
+
+void SelectMirrorCut(const GpuMirror& gpu, uint32 row, float allowedError, const StreamedMesh& mesh,
+                     MirrorCut& out) {
+    SelectCut(gpu, row, allowedError, mesh.sections, mesh.encoded.attachmentWords.View(), out);
 }
 
 uint32 CountOpenEdges(const Array<Vec3>& corners) {
@@ -263,6 +302,49 @@ uint32 CheckClosed(const GpuMirror& gpu, uint32 row, const StreamedMesh& mesh) {
         SelectMirrorCut(gpu, row, error, mesh.sections, cut);
         CHECK(!cut.corners.IsEmpty());
         CHECK(CountOpenEdges(cut.corners) == 0);
+        finest = math::Max(finest, static_cast<uint32>(cut.corners.Size() / 3));
+    }
+
+    return finest;
+}
+
+MirrorPages::MirrorPages(const GpuMirror& gpu, const StreamedMesh& mesh)
+    : gpu_(gpu), mesh_(mesh), known_(gpu.pages.GetAllocator()) {
+    CHECK(known_.TryResize(gpu.pages.Size() / layout::PolyteRootPageWords));
+}
+
+uint32 MirrorPages::PageOf(uint32 unit) {
+    uint32& known = known_[unit];
+    const usize start = usize{unit} * layout::PolyteRootPageWords;
+    for (uint32 page = 0; known == 0 && page < mesh_.PageCount(); ++page) {
+        const Span<const uint8> bytes = mesh_.PageBytes(page);
+        const bool fits =
+            start * sizeof(uint32) + bytes.Size() <= gpu_.pages.Size() * sizeof(uint32);
+        const bool same =
+            fits && platform::MemoryEquals(gpu_.pages.Data() + start, bytes.Data(), bytes.Size());
+        known = same ? page + 1 : 0;
+    }
+
+    CHECK(known != 0);
+    return known - 1;
+}
+
+uint32 CheckCovered(const GpuMirror& gpu, uint32 row, const StreamedMesh& mesh) {
+    Allocator& allocator = gpu.pages.GetAllocator();
+    polyte_test::EncodedCover cover(allocator);
+    cover.Build(mesh.encoded, mesh.sections);
+    MirrorPages pages(gpu, mesh);
+    constexpr float Errors[] = {0.0f, 0.05f, 0.5f, 5.0f, 50.0f, 1.0e6f};
+    uint32 finest = 0;
+    for (const float error : Errors) {
+        MirrorCut cut(allocator);
+        SelectMirrorCut(gpu, row, error, mesh, cut);
+        CHECK(!cut.drawn.IsEmpty());
+        for (const MirrorCut::Drawn& drawn : cut.drawn) {
+            cover.Draw(pages.PageOf(drawn.unit), drawn.cluster, drawn.attachment);
+        }
+
+        (void)cover.CheckAndClear();
         finest = math::Max(finest, static_cast<uint32>(cut.corners.Size() / 3));
     }
 

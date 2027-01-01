@@ -25,9 +25,13 @@ enum class NetConnectionEventKind : uint8 {
     PathChanged = 13,   // 확인한 주소로 옮겼다
     PathProbeFailed = 14,
     ScopeChanged = 15, // (1초쯤 동안 범위에 든 객체, 난 객체)
+    KeptAlive = 16,    // 송신이 멈춘 동안 수신 lane이 살렸다 (멈춘 ms, 보낸 Ping 수)
+    // 상대가 멈췄다 풀렸다고 알려, 소식이 없던 동안의 손실을 손실률에서 뺐다 (뺀 패킷 수, 그 뒤의
+    // 속도)
+    LossForgiven = 17,
 };
 
-inline constexpr uint8 NetConnectionEventKindCount = 16;
+inline constexpr uint8 NetConnectionEventKindCount = 18;
 
 ROCKS_NETTRANSPORT_API const char* NetConnectionEventName(NetConnectionEventKind kind) noexcept;
 

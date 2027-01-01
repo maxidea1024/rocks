@@ -228,9 +228,8 @@ public:
     bool UpdateLodStatus() noexcept;
 
     // 렌더가 화면 크기로 고른 LOD다(RS12 — UE MeshObject MinDesiredLODLevel). 음수면 값 없음이다.
-    void SetDesiredLodFromRender(int32 lod) noexcept {
-        desiredLodFromRender_ = lod < 0 ? NoRenderLod : lod;
-    }
+    // 이때의 LOD bias(`render.skeletal_mesh.lod_bias`)를 함께 기억해 다음에 부를 때까지 쓴다.
+    void SetDesiredLodFromRender(int32 lod) noexcept;
 
     int32 DesiredLodFromRender() const noexcept {
         return desiredLodFromRender_;
@@ -253,13 +252,17 @@ public:
 
     // SetDesiredLodFromRender(desired) 뒤의 UpdateLodStatus가 고를 LOD다. 렌더 장면이 그 LOD를 먼저
     // 올린다(30.9.4절). 바꾸지 않는다.
-    int32 LodForDesired(int32 desired) const noexcept {
-        return ChooseLod(desired < 0 ? NoRenderLod : desired, NoLeaderLod);
+    int32 LodForDesired(int32 desired) const noexcept;
+
+    // 렌더 장면이 마지막으로 알린 값으로 UpdateLodStatus가 고를 LOD다. 그 뒤에 바뀐 LOD bias는
+    // 넣지 않는다. 바꾸지 않는다.
+    int32 LodForToldDesired() const noexcept {
+        return ChooseLod(desiredLodFromRender_, lodBiasFromRender_, NoLeaderLod);
     }
 
     // leader가 leaderLod로 바꾸면 이 follower가 고를 LOD다.
     int32 LodForLeader(int32 leaderLod) const noexcept {
-        return ChooseLod(desiredLodFromRender_, leaderLod);
+        return ChooseLod(desiredLodFromRender_, lodBiasFromRender_, leaderLod);
     }
 
     // LOD를 스스로 고르지 않고 leader를 따르는 follower인지다.
@@ -267,7 +270,8 @@ public:
         return !leader_.IsNull() && !ignoreLeaderPoseComponentLod_;
     }
 
-    // LodSync 자리(UE ILODSyncInterface — CM7g): 렌더 값 + bias, 값이 없거나 사본이 없으면 −1.
+    // LodSync 자리(UE ILODSyncInterface — CM7g): 렌더 값 + 그때의 bias, 값이 없거나 사본이 없으면
+    // −1.
     int32 DesiredSyncLod() const noexcept;
 
     int32 NumSyncLods() const noexcept {
@@ -939,7 +943,7 @@ private:
     // 고른 뒤 follower마다 그 값으로 다시 고르게 한다(결과를 OR).
     bool UpdateLodStatusInternal(int32 leaderLod, bool requestedByLeader) noexcept;
     // 우선순위(38.7절)로 고른 LOD다. 바꾸지 않는다.
-    int32 ChooseLod(int32 desiredFromRender, int32 leaderLod) const noexcept;
+    int32 ChooseLod(int32 desiredFromRender, int32 lodBias, int32 leaderLod) const noexcept;
 
     // leader pose 도우미(SkinnedMeshLeaderPose.cpp)다.
     // 가장 위 leader를 찾는다. 오류: 자기 자신·고리·skinned 메시가 아님(InvalidArgument).
@@ -1157,10 +1161,12 @@ private:
     ROCKS_NATIVE() Array<Transform3f> componentSpace_;
     // 메시 본 보이기 상태(사본 메시 본 수)다.
     ROCKS_NATIVE() Array<BoneVisibility> boneVisibility_;
-    // 평가하는 LOD와 그리는 LOD, 렌더 장면이 알린 LOD와 Polyte로 그리는지다(38.7절).
+    // 평가하는 LOD와 그리는 LOD, 렌더 장면이 알린 LOD와 그때의 LOD bias, Polyte로 그리는지다
+    // (38.7절).
     ROCKS_NATIVE() int32 predictedLod_ = 0;
     ROCKS_NATIVE() int32 renderLod_ = 0;
     ROCKS_NATIVE() int32 desiredLodFromRender_ = NoRenderLod;
+    ROCKS_NATIVE() int32 lodBiasFromRender_ = 0;
     ROCKS_NATIVE() bool drawsPolyteFromRender_ = false;
     // SetRenderedScreenSize의 값이다. isSeen_은 앞 Tick 뒤로 어느 시점에라도 들었는지다.
     ROCKS_NATIVE() float renderedScreenSize_ = 0.0f;

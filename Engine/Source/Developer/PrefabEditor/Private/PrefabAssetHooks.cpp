@@ -1249,6 +1249,11 @@ Result<void> PreparePrefabCopy(const AssetTypeHookContext& context, PrefabCopyBu
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
+    auto packed = PrefabBodyPacksArrays(bytes.Value());
+    if (!packed) {
+        return DuplicateFailed(original, "reading the body format", packed.Error());
+    }
+
     PrefabBodyEncodeResult encoded(allocator);
     bool stale = false;
     // 다시 인코딩한 노드·본문 표가 원본과 어긋났다(D6 — 내부 불변식 위반).
@@ -1313,9 +1318,10 @@ Result<void> PreparePrefabCopy(const AssetTypeHookContext& context, PrefabCopyBu
                     const PrefabNestedTargets* nestedTargets =
                         composition.nested.IsEmpty() ? nullptr : &trusted;
                     step = "checking the content revision";
+                    // 묶음 전에 저장한 원본은 묶지 않고 인코딩해야 저장된 revision과 같다.
                     auto normalized = ComputePrefabNormalizedRevision(
                         allocator, temporary, context.types, access, roots.View(), lookup, original,
-                        info.View(), composition, nullptr, nestedTargets);
+                        info.View(), composition, nullptr, nestedTargets, {}, packed.Value());
                     if (!normalized) {
                         error = normalized.Error();
                     } else if (!(normalized.Value().contentRevision == revision)) {

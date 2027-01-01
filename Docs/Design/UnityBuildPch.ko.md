@@ -694,7 +694,10 @@ UB6에서 묶음 TU와 PCH action의 최대 메모리를 실측해, 동시 실�
 
 | 단계 | 하는 일 |
 |---|---|
-| `prepare.toolchain` | 엔진 버전, 도구 모음 찾기 |
+| `prepare.toolchain.visual-studio` | 엔진 버전, Visual Studio와 Windows SDK 환경([Windows 빌드 환경](WindowsBuildEnvironment.ko.md)) |
+| `prepare.toolchain.compiler` | 컴파일러를 찾아 버전, resource 폴더, 대상을 물음 |
+| `prepare.toolchain.digests` | 컴파일러와 링커의 해시 |
+| `prepare.toolchain.other` | 도구 모음 찾기의 나머지. Android 빌드나 이미 찾은 도구 모음을 쓰는 빌드는 이것 하나만 남긴다 |
 | `prepare.rules` | 규칙 읽기와 옵션 확인 |
 | `prepare.output-lock` | 같은 출력을 쓰는 다른 빌드를 기다림 |
 | `prepare.file-hashes` | 파일 해시 기억 읽기 |
@@ -801,3 +804,4 @@ UB6에서 묶음 TU와 PCH action의 최대 메모리를 실측해, 동시 실�
 | 1(파일 확인과 시간 제한) | 2026-12-31 | 4.6~4.8절과 13.2절을 더하고 13.1절을 고쳤다: 파일 정체를 읽기 권한 없이 묻고, 전원이 끊긴 뒤 막 쓴 출력의 내용을 다시 보고, 파일 해시를 도는 중에도 저장하고, 일하는 중인 도구는 기준 시간을 넘겨도 끊지 않고, 빌드의 앞부분도 구간별로 잰다 |
 | 1(정밀 include 검증) | 2026-12-31 | 4.1절: 헤더 이름 목록을 정밀 include 검증으로 바꾸는 단계를 적었다(BuildReuse 10장, `ROCKS_INCLUDE_CHECK`). 처음에는 shadow다 |
 | 1(기록 저장의 우선순위) | 2026-12-31 | 4.5절을 고쳤다: 도는 중의 확인 스레드를 낮은 우선순위로 돌리지 않고, 확인이 간격보다 오래 걸리면 도는 중에 알린다. CPU가 꽉 찬 PC에서 저장이 36분 동안 멈춘 것을 보았다 |
+| 1(도구 모음 구간) | 2027-01-01 | 13.2절의 `prepare.toolchain`을 넷으로 나눴다 |

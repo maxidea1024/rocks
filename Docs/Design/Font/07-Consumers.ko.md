@@ -16,9 +16,11 @@ Canvas(UE `UCanvas`·`FCanvas`·`FCanvasTextItem` — 디버그 표시·stat·�
 
 ### 7.3 `TextRenderComponent`(컴포넌트 목록 CR18)
 
-- UE와 같이 **Prebaked 글꼴만** 그린다(`TRC` 324·432·704행). OnDemand 글꼴이면 UE는 경고 없이 그리지 않는다(729–734행). Rocks는 같은 동작에 저장 검증 Warning을 더한다(Rocks 추가, 11.2절).
+세부 설계는 [18장](18-TextRender.ko.md)이다.
+
+- UE와 같이 **Prebaked 글꼴만** 그린다(`TRC` 324·432·704행). OnDemand 글꼴이면 UE는 경고 없이 그리지 않는다(729–734행). Rocks는 같은 동작에 Warning과 편집기 알림(18.6·18.9절)을 더한다(Rocks 추가, 11.2절).
 - World 객체는 에셋에 `ObjectRef`를 걸 수 없으므로([에셋 시스템](../AssetSystem/06-AssetTypes.ko.md) 6.3절) 글꼴 필드는 `SoftObjectRef<Font>`이고 런타임 보유는 `AssetLease`다. 레벨·prefab 패키지의 Hard 의존이 함께 로드·쿠킹을 보장한다.
-- 필요한 것: `Font::prebaked`의 문자 표·페이지 Texture2D·metric, 그리고 머티리얼의 글꼴 페이지 파라미터(7.4절). 컴포넌트·프록시·정렬(가로·세로)·`worldSize`·`xScale`·`yScale`·간격 조정·페이지별 동적 머티리얼 인스턴스 cache(UE `TRC` 314–376행)는 컴포넌트 목록 CM5 몫이다.
+- 필요한 것: `Font::prebaked`의 문자 표·페이지 Texture2D·metric, 그리고 머티리얼의 글꼴 페이지 파라미터(7.4절). 컴포넌트·프록시·정렬(가로·세로)·`worldSize`·`xScale`·`yScale`·간격 조정·페이지별 동적 머티리얼 인스턴스 cache(UE `TRC` 314–376행)는 18장이 정한다.
 
 ### 7.4 머티리얼 글꼴 표현식
 

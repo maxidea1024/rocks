@@ -3,6 +3,7 @@
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/Hash/TypeHash.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
@@ -22,6 +23,7 @@
 
 #include "AggregateLayout.h"
 #include "CustomOutputState.h"
+#include "DeferredModelCondition.h"
 #include <NodeGraph/GraphFlatten.h>
 #include "FunctionOverrideHit.h"
 #include "FunctionSignature.h"
@@ -255,10 +257,10 @@ public:
     // 표면 값의 기록이다. 표면 값이 아니면 nullptr이다.
     const SurfaceRecord* FindSurface(IrValueId value) const noexcept;
 
-    // value가 결과에 닿을 때만 낼 오류를 둔다(지연 진단 — 6.10절 MS2c4). message는 번역이 끝날
-    // 때까지 살아 있어야 한다(문자열 상수).
+    // value가 결과에 닿고 models가 맞을 때만 낼 오류를 둔다(지연 진단 — 6.10절 MS2c4). message는
+    // 번역이 끝날 때까지 살아 있어야 한다(문자열 상수).
     Result<void> DeferError(IrValueId value, MaterialDiagnosticCode code, Guid node,
-                            StringView message) noexcept;
+                            StringView message, DeferredModelCondition models = {}) noexcept;
 
     // texcoord 조작 노드를 번역했다고 적는다(UE SetPotentiallyManipulateTexCoords — 결과
     // manipulatesTexCoords).
@@ -393,11 +395,20 @@ private:
     // 없으면 주 그래프 그대로).
     Result<void> ExpandFunctions() noexcept;
     // snapshot 문서 주 그래프 main의 평탄한 그래프다(접힌 노드가 없으면 main 그대로 — 6.12절 개정
-    // 56).
+    // 56). 펼치지 못하면 문제를 snapshotProblems_에 적고 main을 돌려준다.
     Result<const nodegraph::Graph*> FlattenedSnapshotGraph(const nodegraph::GraphDocument& document,
                                                            const nodegraph::Graph& main) noexcept;
-    // 평탄화 문제를 접힌 노드 위치의 오류 진단으로 남긴다(조용히 넘기지 않는다).
-    Result<void> ReportFlattenProblem(const nodegraph::FlattenProblem& problem) noexcept;
+    // 펼치지 못한 snapshot 문서의 문제를 호출 노드 call의 오류로 남긴다. 안쪽 위치는 문제의
+    // 노드다. snapshot은 snapshots_의 번호다.
+    Result<void> ReportSnapshotProblems(Guid call, uint32 snapshot) noexcept;
+    // 함수의 입출력을 읽다가 만난 중첩 함수의 문제에 자리로 쓸 호출 노드를 적는다. 그 함수를 끝내
+    // 펼치지 않으면 ReportUnexpandedProblems가 이 자리에 알린다.
+    void NoteProblemCall(Guid call) noexcept;
+    Result<void> ReportUnexpandedProblems() noexcept;
+    // 펼치지 못한 문서에 남은 접힌 노드이고 그 문서의 문제를 이미 알렸는가다. node는 펼친 id다.
+    bool IsReportedCollapsed(Guid node) const noexcept;
+    // 평탄화 문제를 접힌 노드와 재경유 위치의 오류 진단으로 남긴다(조용히 넘기지 않는다).
+    Result<void> ReportFlattenProblems(Span<const nodegraph::FlattenProblem> problems) noexcept;
     // ThinTranslucent 머티리얼 규칙(UE 오류 넷 — 블렌드·조명 방식·단일 모델·pass)을
     // 진단한다(Renderer 32.12절 RS9d2).
     Result<void> CheckThinTranslucentRules() noexcept;
@@ -543,6 +554,10 @@ private:
                                         const CustomOutputState& state) noexcept;
     Result<void> TranslateDynamicOutputs(LoweringContext& context,
                                          CustomOutputState& state) noexcept;
+    // 출력마다의 물리 재질을 결과에 담는다(MaterialCustomOutputKind::assetField). 빈 재질과 상한을
+    // 넘는 입력은 진단한다. TranslateDynamicOutputs 뒤에 부른다.
+    Result<void> GatherPhysicalMaterials(LoweringContext& context,
+                                         const CustomOutputState& state) noexcept;
     // 종류마다의 상태를 만든다(엔진 노드, 그다음 등록한 노드).
     Result<void> PrepareCustomOutputs() noexcept;
     // 지금 문맥의 결과 하나를 넣는다(float4로 맞춘다). node는 맞추는 값의 원인 위치다.
@@ -603,11 +618,11 @@ private:
     Result<void> CollectDependencies(usize node, bool isPlan, Array<Dependency>& out) noexcept;
     // 이름 있는 재경유 usage가 가리키는 선언 노드의 id다(펼치기 전의 id). 읽지 못하면 0이다.
     Guid ReadRerouteDeclaration(const nodegraph::GraphNode& usage) const noexcept;
-    // 노드 미리보기의 그래프를 만들어 graph_로 삼는다(MaterialEditor 12.5b절). problem은 하위
+    // 노드 미리보기의 그래프를 만들어 graph_로 삼는다(MaterialEditor 12.5b절). problems는 하위
     // 그래프를 펼치지 못한 까닭이다. 고른 노드가 펼치지 못한 그래프에 있거나 그 상류가 접힌
     // 노드에 닿을 때, 그리고 출력이 없는 노드를 골랐을 때는 진단하고 false다. 오류: 문서에 없는
     // 노드이거나 머티리얼 출력 노드 InvalidArgument, 할당 실패.
-    Result<bool> SelectPreviewNode(const nodegraph::FlattenProblem& problem) noexcept;
+    Result<bool> SelectPreviewNode(Span<const nodegraph::FlattenProblem> problems) noexcept;
     // 오류 없이 번역했는데 고른 노드의 값이 나오지 않았으면(비활성 노드) 그 노드에 진단한다.
     Result<void> CheckPreviewShown() noexcept;
     // node의 pin이 shading model을 내는가다. 재경유는 거슬러 본다. 함수 안까지는 보지 않는다.
@@ -718,6 +733,20 @@ private:
     // 번).
     Array<UniquePtr<nodegraph::Graph>> flattenedGraphs_;
     Array<const nodegraph::Graph*> flattenedSources_;
+    // 펼치지 못한 snapshot 문서의 문제다.
+    struct SnapshotProblem {
+        const nodegraph::GraphDocument* document = nullptr;
+        nodegraph::FlattenProblem problem;
+        // 함수를 처음 읽게 한 호출 노드다(NoteProblemCall).
+        Guid call{};
+        bool isReported = false;
+    };
+
+    Array<SnapshotProblem> snapshotProblems_;
+    // Loop로 알린 노드다(펼친 id). 이 노드들만 지나는 고리는 PlanOrder가 다시 알리지 않는다.
+    HashSet<Guid> reportedLoops_;
+    // 주 그래프의 문제를 알렸다(노드 미리보기는 고른 노드가 닿을 때만 알린다).
+    bool hasReportedMainProblem_ = false;
     // 하위 그래프에서 옮긴 노드 → 원래 그래프 id다(진단 위치 — 주 그래프 평탄화).
     HashMap<Guid, Guid> collapsedOwners_;
     // 함수·MaterialSample을 펼친 그래프다(펼칠 노드가 있을 때만 — graph_가 가리킨다).
@@ -799,6 +828,7 @@ private:
         MaterialDiagnosticCode code = MaterialDiagnosticCode::UnsupportedCapability;
         Guid node;
         StringView message;
+        DeferredModelCondition models;
     };
 
     Array<DeferredError> deferred_;

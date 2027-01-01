@@ -9,6 +9,7 @@
 #include <NetReplication/NetSchemaTable.h>
 #include <NetReplication/NetServerReplication.h>
 #include <NetReplication/NetStateText.h>
+#include <NetReplication/NetTrafficLog.h>
 
 namespace rocks::net {
 
@@ -17,10 +18,9 @@ namespace rocks::net {
 //
 // 사용 예:
 //   meter.Advance(nowNs, traffic.View()); // 송신 패스마다
-//   const usize fields = meter.PendingFields();
-//   ... 필드를 쓸 때마다 meter.AddField(schema, field, bits) ...
-//   meter.DropFields(fields);             // 되돌린 레코드
-//   meter.Commit(record, first, count);   // 보낸 레코드
+//   log.SetOn(meter.IsDetailed());        // 연결마다
+//   ... 연결마다 보낸 것을 log에 적는다 ...
+//   meter.Take(log);                      // 연결 순으로
 class ROCKS_NETREPLICATION_API NetTrafficMeter {
 public:
     // 이보다 길어진 첫 Advance에서 구간을 닫는다.
@@ -29,16 +29,6 @@ public:
     // 더한다.
     static constexpr usize MaxEntries = 65'536;
     static constexpr usize MaxLines = 20;
-
-    // 보낸 레코드 하나다.
-    struct Record {
-        // 연결을 가리키는 수다. 다시 쓰지 않는다. 같은 번호를 다음 연결이 쓰기 때문이다.
-        uint32 connection = 0;
-        NetObjectId object{};
-        uint32 schema = 0; // 루트의 것
-        usize bits = 0;
-        bool create = false;
-    };
 
     NetTrafficMeter() noexcept;
 
@@ -53,19 +43,14 @@ public:
     // totals는 타입마다의 누적 수다. nowNs는 줄지 않는다.
     void Advance(uint64 nowNs, Span<const NetSchemaTraffic> totals) noexcept;
 
-    // 이 구간에서 객체와 필드를 재는지다. 거짓이면 아래 넷은 아무것도 하지 않는다.
+    // 이 구간에서 객체와 필드를 재는지다.
     bool IsDetailed() const noexcept {
         return current_.detailed;
     }
 
-    usize PendingFields() const noexcept {
-        return pending_.Size();
-    }
-
-    void AddField(uint32 schema, uint32 field, usize bits) noexcept;
-    void DropFields(usize first) noexcept;
-    // 적어 둔 필드의 [first, end)가 이 레코드의 것이다.
-    void Commit(const Record& record, usize first, usize end) noexcept;
+    // 연결 하나에 보낸 것을 더하고 log를 비운다. 자리가 모자라면 먼저 온 것이 따로 적히므로 언제나
+    // 연결 순으로 부른다.
+    void Take(NetTrafficLog& log) noexcept;
 
     // 마지막으로 닫은 구간을 쓴다. connection이 0이면 모두다. 오류: OutOfMemory, out의 것.
     Result<void> Describe(NetTrafficView view, uint32 connection, const NetSchemaTable& table,
@@ -116,12 +101,6 @@ private:
         bool incomplete = false;
     };
 
-    struct PendingField {
-        uint32 schema = 0;
-        uint32 field = 0;
-        uint32 bits = 0;
-    };
-
     // 한 줄이다.
     struct Line {
         Key key{};
@@ -133,6 +112,7 @@ private:
     }
 
     void Add(const Key& key, const Entry& entry) noexcept;
+    void AddRecord(const NetTrafficLog& log, const NetTrafficLog::Sent& sent) noexcept;
     Result<void> DescribeSchemaTotals(const NetSchemaTable& table,
                                       StringBuilderBase& out) const noexcept;
     Result<void> DescribeEntries(NetTrafficView view, uint32 connection,
@@ -144,8 +124,6 @@ private:
     Window closed_;
     // 구간을 시작할 때의 누적 수다.
     Array<NetSchemaTraffic> base_;
-    // 아직 보내지 않은 레코드들의 필드다.
-    Array<PendingField> pending_;
     uint64 startNs_ = 0;
     bool started_ = false;
     bool hasClosed_ = false;

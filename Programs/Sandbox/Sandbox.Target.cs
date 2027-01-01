@@ -13,13 +13,15 @@ public sealed class SandboxTarget : TargetRules
 
     // Engine plugins linked into the sample (Docs/Design/BuildTargets section 3.9): UiInventorySample, the inventory screen types the test
     // content project enables (Docs/Design/UiToolkit/53-Ut6Completion/53.07-Uh3Design.ko.md section 53.7.5 item 6 b), UiConversationSample, the
-    // dialogue, chat and subtitle samples (53.09-Uh4Design.ko.md section 53.9.5), and the NVIDIA DLSS and Intel XeSS temporal upscaler plugins
+    // dialogue, chat and subtitle samples (53.09-Uh4Design.ko.md section 53.9.5), RenderTrace, whose material node the test content uses and whose
+    // runtime module traces surface physical materials (Docs/Design/MaterialSystem section 21.8), and the NVIDIA DLSS and Intel XeSS temporal upscaler plugins
     // (Docs/Design/Renderer sections 50.7 UP3d and 50.8 UP4d — disabled by default, Windows only). The SDKs of the upscalers come from ThirdPartyBootstrap; without them only builds that reach the plugins fail, with the bootstrap hint.
     // AppleMetalFX is the MetalFX temporal upscaler (section 50.8b — disabled by default, macOS only, uses the system framework).
     public override IReadOnlyList<PluginReference> Plugins =>
     [
         new("UiInventorySample", true),
         new("UiConversationSample", true),
+        new("RenderTrace", true),
         new("NvidiaDlss", true) { Platforms = [NativePlatform.Windows] },
         new("IntelXeSS", true) { Platforms = [NativePlatform.Windows] },
         new("AppleMetalFX", true) { Platforms = [NativePlatform.MacOS] }

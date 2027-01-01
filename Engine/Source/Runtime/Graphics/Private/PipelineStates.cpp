@@ -78,7 +78,8 @@ Result<void> ValidatePipelineDesc(const PipelineDesc& desc) noexcept {
     }
 
     const DepthStencilState& state = desc.depthStencil;
-    if ((desc.colorTargetCount == 0 && !hasDepth) ||
+    // 렌더 타깃 없는 패스(PassDesc::emptyExtent)는 표본이 하나다.
+    if ((desc.colorTargetCount == 0 && !hasDepth && desc.sampleCount != 1) ||
         ((state.depthTest || state.depthWrite) && !hasDepth) ||
         (state.stencilTest && GetPixelFormatInfo(desc.depthFormat).stencilBits == 0) ||
         state.depthCompare > CompareFunction::Always || !ValidStencilFace(state.front) ||
@@ -99,7 +100,9 @@ Result<void> ValidateComputePipelineDesc(const ComputePipelineDesc& desc) noexce
 
 Result<void> CheckPipelineFeatures(const DeviceCaps& caps, const PipelineDesc& desc) noexcept {
     const DeviceFeatures& features = caps.features;
+    const bool noTargets = desc.colorTargetCount == 0 && desc.depthFormat == PixelFormat::Unknown;
     if (desc.colorTargetCount > caps.limits.colorAttachments ||
+        (noTargets && caps.limits.emptyPassExtent == 0) ||
         (desc.raster.depthClamp && !features.depthClamp) ||
         (desc.raster.fillMode == FillMode::Wireframe && !features.wireframeFill) ||
         (desc.raster.depthBiasClamp != 0.0f && !features.depthBiasClamp) ||

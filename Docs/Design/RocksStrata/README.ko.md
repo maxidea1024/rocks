@@ -86,3 +86,4 @@ Rocks Strata는 게임과 같은 UI 툴킷으로 지은 프로세스 안 네이�
 - [60. 끊긴 참조가 있는 에셋의 저장(상세 설계)](60-MissingReferenceSave.ko.md)
 - [61. 레벨의 복제 명령(DC 상세 설계)](61-DuplicateCommand.ko.md)
 - [62. 컴포넌트 복제(DC4 상세 설계)](62-ComponentDuplicate.ko.md)
+- [63. 에셋 안 객체의 기록 생성과 삭제(AS1 상세 설계)](63-AssetSubobjects.ko.md)

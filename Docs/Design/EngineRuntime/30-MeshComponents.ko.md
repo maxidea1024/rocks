@@ -206,6 +206,7 @@ UE 근거는 `Engine/Private/SceneManagement.cpp`(`ComputeBoundsScreenRadiusSqua
 
 - 공유 로드 사본(`SkinnedMeshShared`)이 LOD마다의 `screenSize`와 `lodHysteresis`를 `lodThresholds`에 갖는다.
 - 렌더 장면이 프레임마다 원하는 LOD를 고른다. 컴포넌트가 최소 LOD와 bias를 적용해 그릴 LOD가 지금과 다르면, 먼저 그 LOD의 메시와 섹션 머티리얼을 올린다. **모두 준비된 뒤에** `SetDesiredLodFromRender`를 부른다. 컴포넌트는 다음 Tick에 LOD를 바꾸고 자세를 새 LOD로 구한다. 렌더 장면은 같은 프레임에 메시를 바꾼다. 그래서 자동 선택에서는 자세가 멈추지 않는다. UE도 올라와 있지 않은 LOD를 고르지 않는다.
+- **실행 중에 `render.skeletal_mesh.lod_bias`를 바꿀 때**도 같다. 컴포넌트는 알린 LOD와 함께 그때의 bias를 기억하고, `UpdateLodStatus`는 기억한 bias를 쓴다. 렌더 장면은 지금 bias로 원하는 LOD를 구해 올린 뒤에 다시 알린다. 컴포넌트가 지금 bias를 바로 읽으면 올라와 있지 않은 LOD로 바뀌어 몇 프레임 자세가 멈춘다. 장면이 볼 view가 없으면 bias는 view가 생긴 뒤에 적용된다.
 - 기다리는 동안 원하는 LOD가 바뀌면 올리던 것을 놓고 새 LOD를 올린다. 지금 LOD로 돌아오면 놓기만 한다. 섹션 머티리얼이 바뀌면 새 머티리얼을 다시 기다린다. 올리기에 실패했거나 데이터가 없는 LOD는 고르지 않고 지금 LOD에 머물며 Warning을 한 번 낸다. 메모리가 모자라 요청하지 못하면 다음 프레임에 다시 한다.
 - **알린 LOD를 컴포넌트가 아직 쓰지 않은 동안**(World가 멈췄거나 Tick 간격이 긴 때)에는 올린 것을 계속 쥔다. 그동안 다른 LOD는 올리지 않는다. 원하는 LOD가 지금 LOD로 돌아오면 알린 것을 거두고 놓는다. UE도 멈춘 World에서는 스킨 메시의 LOD를 바꾸지 않는다.
 - **자세를 구한 적이 없는 메시**는 Tick을 기다리지 않고 렌더 장면이 바로 LOD를 바꾼다. 멈출 자세가 없기 때문이다. Tick하지 않는 레벨 에디터의 편집 World가 이 경우이고, UE도 레벨 뷰포트에서 스킨 메시의 LOD를 바꾼다(`bTickInEditor`).

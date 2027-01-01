@@ -243,7 +243,7 @@ using FontGlyphBaker = Result<void> (*)(Allocator& allocator, Span<const uint8> 
 **재임포트.**
 
 - 페이지에 매번 쓰는 칸: 원본 화소, `compressionSettings`, `srgb`, `mipGenSettings`. 옵션이 정하므로 옛 값이 남으면 마스크가 틀리게 나온다. 나머지 텍스처 설정은 새로 생긴 페이지에만 쓰고 사용자가 고친 값을 둔다.
-- Font에 매번 쓰는 칸은 `prebaked` 전부다. `cacheType`은 새 Font에만 쓴다. 사용자가 OnDemand로 바꾼 Font는 구운 데이터만 새로워지고 쓰는 방식은 그대로다(UE는 재임포트를 거부한다). `scalingFactor`와 조합 글꼴 칸은 고치지 않는다.
+- Font에 매번 쓰는 칸은 `prebaked` 전부다. `cacheType`은 새 Font에만 쓴다. 사용자가 OnDemand로 바꾼 Font의 재임포트는 거부한다(UE와 같다 — 진단 `FontNotPrebaked`, [17.6절](17-FontEditor.ko.md)). `scalingFactor`와 조합 글꼴 칸은 고치지 않는다.
 - **페이지가 줄면** 남는 패키지는 기존 규칙(에셋 시스템 16.1절)대로 고아 출력 경고를 남기고 지우지 않는다. `asset-orphans-delete`로 지운다. **다시 늘면** 서비스가 같은 이름의 고아를 이 Font의 출력으로 다시 받아 쓴다. AssetId와 사용자의 텍스처 설정이 그대로다.
 - **사라진 페이지는 재임포트가 다시 만든다.** 지금은 페이지 파일을 잃으면 Font의 hard 참조가 풀리지 않아 서비스가 재임포트를 `MissingDependency`로 막는다. 고칠 방법이 재임포트뿐인데 막히는 것이므로 서비스를 고친다. 이 기록의 출력을 가리키는 끊긴 참조는 막지 않는다(`FirstUnresolved`의 승인 목록). 임포트가 참조를 다시 쓴 뒤에도 남았으면 저장의 기존 검사가 막는다. 여러 출력을 만드는 모든 임포터에 해당한다.
 
@@ -255,7 +255,7 @@ using FontGlyphBaker = Result<void> (*)(Allocator& allocator, Span<const uint8> 
 
 **코드 나누기**(FontTools `Private/Prebaked/`): `PrebakedOptions`(범위 확인과 실제로 쓸 값), `PrebakedCharacterSet`(16.4절), `PrebakedGlyphCells`(16.6절 칸과 16.7절 거리장, `FontBakeSink` 구현), `PrebakedPageLayout`(배치 — 화소를 모르는 순수 정수 계산), `PrebakedPagePixels`(합성), `PrebakedFontImporter`(공개 헤더 `FontTools/PrebakedFontImporter.h`).
 
-**진단.** 새 코드는 경고 `FontCharactersMissing` 하나다(경고 목록 `AssetDiagnosticIsWarning`에도 넣는다). 그 밖은 있는 코드를 쓴다: 옵션이 틀리면 `InvalidImportOption`, 글꼴이나 문자 파일이 틀리면 `InvalidSource`, 글꼴이 아니면 `UnsupportedSourceFormat`. 까닭은 로그(영어)에 적는다.
+**진단.** 새 코드는 경고 `FontCharactersMissing`과 오류 `FontNotPrebaked`(위 재임포트 거부) 둘이다(경고 목록 `AssetDiagnosticIsWarning`에도 넣는다). 그 밖은 있는 코드를 쓴다: 옵션이 틀리면 `InvalidImportOption`, 글꼴이나 문자 파일이 틀리면 `InvalidSource`, 글꼴이 아니면 `UnsupportedSourceFormat`. 까닭은 로그(영어)에 적는다.
 
 **호스트.** `ProductImporterSet`에 `PrebakedFontImporter prebakedFont`를 더한다. 에디터 셸과 Commandlet이 `SetBaker(&text::BakeFontGlyphs)`를 부른다. 넘기지 않은 호스트의 임포트는 `Unsupported`이고 로그가 까닭을 적는다.
 

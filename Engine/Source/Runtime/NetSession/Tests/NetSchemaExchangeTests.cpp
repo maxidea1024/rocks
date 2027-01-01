@@ -627,6 +627,24 @@ TEST(NetSchemaExchange_WaitingEnds) {
     CHECK(refusal.clients[0].reason == NetCloseReason::SchemaMismatch);
 }
 
+// 목록이 와 있는데 받기와 보내기 사이에서 멈췄다. 읽기 앞에 닫지 않고, 까닭을 듣는다.
+TEST(NetSchemaExchange_ListsWaitThroughAStall) {
+    const Array<NetSchemaListType> types = MakeTypes(5);
+    Refusal refusal;
+    refusal.Start();
+    refusal.clients[0].types = &types;
+    refusal.Join(0);
+    REQUIRE(refusal.bed.RunUntil([&]() noexcept { return refusal.WaitingCount() == 1; }, 60));
+    NetSessionServer& server = refusal.bed.Server();
+    CHECK(server.Receive(refusal.bed.Tick()));
+    refusal.bed.StallServer(5 * TicksPerSecond);
+    CHECK(server.Send(refusal.bed.Tick()));
+    CHECK(refusal.WaitingCount() == 1);
+    REQUIRE(refusal.RunUntilClosed(0, TicksPerSecond));
+    refusal.CheckReason(0);
+    CHECK((refusal.server.asked == 1 && refusal.clients[0].answers == 1));
+}
+
 // 답을 기다리다 나가도 까닭은 거절이다.
 TEST(NetSchemaExchange_LeavingWhileWaitingKeepsTheReason) {
     const Array<NetSchemaListType> types = MakeTypes(5);

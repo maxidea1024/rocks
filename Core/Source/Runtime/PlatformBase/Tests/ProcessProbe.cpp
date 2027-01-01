@@ -211,6 +211,45 @@ int InheritChild() noexcept {
                                                                        : 82;
 }
 
+// 정해진 양의 계산을 한다. 시간이 아니라 횟수로 정하므로 끝나면 CPU 시간을 반드시 썼다.
+void Burn() noexcept {
+    constexpr uint32 Rounds = 200'000'000;
+    volatile uint32 value = 1;
+    for (uint32 round = 0; round < Rounds; ++round) {
+        value = value * 1664525u + 1013904223u;
+    }
+}
+
+// 같은 실행 파일을 "burn-only"로 띄우고 끝날 때까지 기다린 뒤 "ready"를 쓰고 멈춘다. 계산은 끝난
+// 손자만 한다.
+int BurnInChild() noexcept {
+    char path[4096];
+    usize bytes = 0;
+    if (!GetExecutablePath(path, sizeof(path), bytes)) {
+        return 84;
+    }
+
+    const ProcessArgument arguments[] = {{"--process-probe", 15}, {"burn-only", 9}};
+    ProcessStartInfo info;
+    info.executable = path;
+    info.executableBytes = bytes;
+    info.arguments = arguments;
+    info.argumentCount = 2;
+    info.output = ProcessStreamMode::Null;
+    info.error = ProcessStreamMode::Null;
+    {
+        Process child;
+        if (!child.Start(info) || child.Wait() != WaitResult::Signaled) {
+            return 85;
+        }
+    }
+
+    static_cast<void>(WriteText(1, "ready\n"));
+    for (;;) {
+        SleepFor(1000);
+    }
+}
+
 int Priority() noexcept {
     char text[32];
     snprintf(text, sizeof(text), "%d", static_cast<int>(CurrentPriorityRank()));
@@ -335,6 +374,10 @@ int ChannelEcho(const char* prefix) noexcept {
 //   sleep <ms>                  기다린 뒤 0으로 끝난다.
 //   block                       표준 출력에 "ready\n"을 쓰고 스스로 끝나지 않는다(부모가
 //                               강제 종료해야 끝난다). 시간 초과 시험이 진행과 경쟁하지 않게 한다.
+//   burn-only                   정해진 양의 계산을 하고 0으로 끝난다.
+//   burn-in-child               손자에게 burn-only를 시키고 끝나면 "ready\n"을 쓰고
+//   멈춘다(block처럼
+//                               부모가 끝낸다).
 //   cwd                         현재 디렉터리를 표준 출력에 쓴다.
 //   spawn-descendant wait|exit  같은 job·그룹의 손자를 띄우고 PID를 "<pid>\n"으로 쓴다.
 //                               wait면 기다리고 exit면 바로 끝난다(손자는 출력을 잡고 있다).
@@ -398,6 +441,15 @@ int RunProcessProbe(int argc, const char* const* argv) noexcept {
         for (;;) {
             SleepFor(1000);
         }
+    }
+
+    if (Equal(mode, "burn-only")) {
+        Burn();
+        return 0;
+    }
+
+    if (Equal(mode, "burn-in-child")) {
+        return BurnInChild();
     }
 
     if (Equal(mode, "cwd")) {

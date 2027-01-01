@@ -1,6 +1,6 @@
 #include "ContentNoticeStep.h"
+#include "PackageWritable.h"
 
-#include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
@@ -12,27 +12,6 @@
 namespace rocks::editor {
 
 namespace {
-
-// objects의 패키지를 모두 고칠 수 있는지다.
-Result<void> CheckWritable(EditorPackageSet& packages, Span<const ObjectHandle> objects) noexcept {
-    for (const ObjectHandle object : objects) {
-        auto outermost = packages.Registry().GetOutermost(packages.Access(), object);
-        if (!outermost) {
-            return Result<void>::Failure(outermost.Error());
-        }
-
-        const EditorPackageInfo* info = packages.FindByPackage(outermost.Value());
-        if (info == nullptr) {
-            return Result<void>::Failure(ErrorCode::NotFound);
-        }
-
-        if (info->readOnly || info->writeProtected) {
-            return Result<void>::Failure(ErrorCode::PermissionDenied);
-        }
-    }
-
-    return Result<void>::Success();
-}
 
 // 열린 Transaction 안의 일이다: 모두 기록하고 고친 뒤 알린다. write를 불렀으면 wrote가 참이다.
 Result<void> WriteRecorded(TransactionHistory& history, Span<const ObjectHandle> objects,
@@ -113,7 +92,7 @@ Result<void> EditRecorded(TransactionHistory& history, EditorPackageSet& package
         return entered;
     }
 
-    if (auto writable = CheckWritable(packages, objects); !writable) {
+    if (auto writable = detail::CheckPackagesWritable(packages, objects); !writable) {
         return writable;
     }
 

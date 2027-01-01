@@ -1,0 +1,22 @@
+// 정적 층에 새로 그린 페이지를 읽는 층에 합친다(엔진 셰이더 타입 VirtualShadowMergePagesCompute —
+// Docs/Design/VirtualShadows 3.6절). 모든 그리기 뒤에 초기화와 같은 목록과 인자로 돈다. group의 x가 페이지 안의 타일, y가
+// 목록의 자리다.
+#include "/Engine/Private/VirtualShadow/VirtualShadowPages.rsh"
+
+[numthreads(32, 32, 1)]
+void VirtualShadowMergePagesCompute(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID) {
+    const uint item = virtualShadowInitPages.Load(groupId.y * 4u);
+    const uint page = item & ((1u << VirtualShadowInitModeShift) - 1u);
+    // 정적 층을 그대로 둔 페이지는 초기화가 이미 복사했다.
+    if ((item >> VirtualShadowInitModeShift) != VirtualShadowInitBoth ||
+        (LoadVirtualShadowRecord(page).state & VirtualShadowStaticClean) != 0u) {
+        return;
+    }
+
+    const uint2 texel = VirtualShadowTileTexel(page, groupId.x, threadId.xy);
+    const uint still = virtualShadowDepths[uint3(texel, VirtualShadowPoolStaticLayer)];
+    const uint moving = virtualShadowDepths[uint3(texel, VirtualShadowPoolDynamicLayer)];
+    if (still > moving) {
+        virtualShadowDepths[uint3(texel, VirtualShadowPoolDynamicLayer)] = still;
+    }
+}

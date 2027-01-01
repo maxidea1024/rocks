@@ -14,6 +14,7 @@
 #include "MultiTextureSelfTest.h"
 #include "NativeInteropSelfTest.h"
 #include "OpticalFlowSelfTest.h"
+#include "PinnedWarpDevice.h"
 #include "CullingSelfTest.h"
 #include "EngineShaderSelfTest.h"
 #include "RenderGraphSelfTest.h"
@@ -78,10 +79,15 @@
 #include "PolyteRasterSelfTest.h"
 #include "PolyteShadingSelfTest.h"
 #include "PacedPresentSelfTest.h"
+#include "PolyteVirtualShadowSelfTest.h"
 #include "SwapChainColorSpaceSelfTest.h"
 #include "SwapChainShareSelfTest.h"
 #include "WindowTextInputSelfTest.h"
 #include "ViewDimensionSelfTest.h"
+#include "VirtualShadowMeshSelfTest.h"
+#include "VirtualShadowPagesSelfTest.h"
+#include "VirtualShadowRequestSelfTest.h"
+#include "VirtualShadowTerrainSelfTest.h"
 #include "VolumeLightmapSelfTest.h"
 #include "TextureViewSelfTest.h"
 #include "ToonProfileAtlasSelfTest.h"
@@ -613,6 +619,7 @@ uint32 RunPolyteChecks(const char* name, graphics::Device& device, Allocator& al
     failed += RunPolyteCullChecks(name, device, allocator);
     failed += RunPolyteRasterChecks(name, device, allocator);
     failed += RunPolyteMaterialClusterChecks(name, device, allocator);
+    failed += RunPolyteVirtualShadowChecks(name, device, allocator);
     failed += RunPolyteExportChecks(name, device, allocator);
     failed += RunPolyteShadingChecks(name, device, allocator);
     return failed;
@@ -637,7 +644,7 @@ uint32 RunNamedRendererChecks(const char* backend, graphics::Device& device,
                               Allocator& allocator) noexcept {
     uint32 found = 0;
     for (const NamedRendererCheck& check : NamedRendererChecks) {
-        if (MaterialSceneSelected(StringView(check.name))) {
+        if (BeginMaterialScene(StringView(check.name))) {
             found += check.run(backend, device, allocator);
         }
     }
@@ -730,6 +737,10 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         failures += RunGlobalDistanceFieldChecks(name, device, result.triangle.GetAllocator());
         failures += RunRadiaSceneChecks(name, device, result.triangle.GetAllocator());
         failures += RunRaySceneChecks(name, device, result.triangle.GetAllocator());
+        failures += RunVirtualShadowPagesChecks(name, device, result.triangle.GetAllocator());
+        failures += RunVirtualShadowRequestChecks(name, device, result.triangle.GetAllocator());
+        failures += RunVirtualShadowMeshChecks(name, device, result.triangle.GetAllocator());
+        failures += RunVirtualShadowTerrainChecks(name, device, result.triangle.GetAllocator());
         failures += RunPolyteChecks(name, device, result.triangle.GetAllocator());
         // TLV5b 표지 pass가 기대는 PS storage image 쓰기(52.11절 TLV5b1)다.
         failures += RunPixelStorageChecks(name, device, result.triangle.GetAllocator());
@@ -1318,6 +1329,14 @@ bool SelectGraphicsSelfTestDevice(StringView token) noexcept {
     return false;
 }
 
+bool SelfTestRunsScreenGraphics(StringView graphics) noexcept {
+    // 창의 "opengl"은 OpenGL ES 장치다.
+    return selectedDevice == nullptr ||
+           GraphicsSelfTestDeviceTokenMatches(selectedDevice, graphics == StringView("opengl")
+                                                                  ? StringView("opengl-es")
+                                                                  : graphics);
+}
+
 int RunGraphicsSelfTest(Allocator& allocator, ModuleLoader& modules, bool gpuValidation,
                         GraphicsSelfTestScope scope) noexcept {
     selfTestModules = &modules;
@@ -1332,6 +1351,19 @@ int RunGraphicsSelfTest(Allocator& allocator, ModuleLoader& modules, bool gpuVal
     setvbuf(stdout, nullptr, _IONBF, 0);
     printf("Graphics self-test\n");
     failures = 0;
+    // WARP는 첫 D3D 장치보다 먼저 올려야 고정한 판을 쓴다(PinnedWarp 3절). 올리지 못하면 실패로
+    // 남기고 WARP 장치의 검사는 돌지 않는다.
+    const bool wantsWarp = GraphicsSelfTestDeviceSelected("D3D12 WARP") ||
+                           GraphicsSelfTestDeviceSelected("D3D11 WARP");
+    const bool warpReady = !wantsWarp || PreparePinnedWarp();
+    if (wantsWarp) {
+        Check(warpReady, "WARP", "the pinned WARP is loaded before the first Direct3D device");
+    }
+
+    if (!warpReady) {
+        printf("  [NOT RUN] D3D12 WARP, D3D11 WARP: the pinned WARP is not available\n");
+    }
+
     // 엔진 셰이더 호스트(RenderBase 9.12절): Sandbox 타입·원문 디렉터리를 넣어 서비스로 올리고 엔진
     // 묶음(RenderBase 엔진 타입·Development 공급자 모듈)을 시작한 뒤 Freeze한다. 모든 backend
     // 검사가 끝날 때까지 산다.
@@ -1364,7 +1396,7 @@ int RunGraphicsSelfTest(Allocator& allocator, ModuleLoader& modules, bool gpuVal
 
     graphics::DeviceDesc software = desc;
     software.preferSoftware = true;
-    if (GraphicsSelfTestDeviceSelected("D3D12 WARP")) {
+    if (warpReady && GraphicsSelfTestDeviceSelected("D3D12 WARP")) {
         RunBackend("D3D12 WARP", graphics::CreateD3D12Device(allocator, software, &report), warp,
                    &report);
     }
@@ -1372,9 +1404,16 @@ int RunGraphicsSelfTest(Allocator& allocator, ModuleLoader& modules, bool gpuVal
     // 생성 실패·검증 계층 probe는 장치 하나만 고른 실행에서는 건너뛴다(Renderer 22.11절).
     const bool probes = !engineShadersOnly && !texturesOnly && selectedDevice == nullptr;
     if (probes) {
-        RunD3D12CreateReportProbe(allocator);
+        if (warpReady) {
+            RunD3D12CreateReportProbe(allocator);
+        }
+
         // 표시가 남은 채 장치를 닫는다(Renderer 57.6절 FG3).
         for (const graphics::DeviceDesc* closing : {&desc, &software}) {
+            if (closing->preferSoftware && !warpReady) {
+                continue;
+            }
+
             if (auto device = graphics::CreateD3D12Device(allocator, *closing, &report); device) {
                 failures +=
                     RunPacedPresentShutdownChecks(closing->preferSoftware ? "D3D12 WARP" : "D3D12",
@@ -1387,14 +1426,20 @@ int RunGraphicsSelfTest(Allocator& allocator, ModuleLoader& modules, bool gpuVal
         RunBackend("D3D11", graphics::CreateD3D11Device(allocator, desc, &report), d3d11, &report);
     }
 
-    if (GraphicsSelfTestDeviceSelected("D3D11 WARP")) {
+    if (warpReady && GraphicsSelfTestDeviceSelected("D3D11 WARP")) {
         RunBackend("D3D11 WARP", graphics::CreateD3D11Device(allocator, software, &report),
                    d3d11Warp, &report);
     }
 
     if (probes) {
         RunD3D11ValidationProbe("D3D11", graphics::CreateD3D11Device(allocator, desc));
-        RunD3D11ValidationProbe("D3D11 WARP", graphics::CreateD3D11Device(allocator, software));
+        if (warpReady) {
+            RunD3D11ValidationProbe("D3D11 WARP", graphics::CreateD3D11Device(allocator, software));
+        }
+    }
+
+    if (wantsWarp && warpReady) {
+        Check(PinnedWarpInUse(), "WARP", "the WARP devices used the pinned version only");
     }
 
     // OpenGL ES 3.2 미리보기(GLES31_PC)를 두 context에서 돌린다: 진짜 ES 3.2 context(드라이버가 ES

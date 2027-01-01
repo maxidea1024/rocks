@@ -79,7 +79,7 @@ bool Touches(const Vec3d* corners, const VoxelCell& cell, double size) noexcept 
 struct Scene {
     explicit Scene(Allocator& allocator) noexcept
         : positions(allocator), attributes(allocator), indices(allocator), sections(allocator),
-          work(allocator), source(allocator) {
+          surface(allocator), source(allocator) {
     }
 
     void AddQuad(const Vec3& center, const Vec3& right, const Vec3& up, uint32 section = 0) {
@@ -109,15 +109,16 @@ struct Scene {
         input.attributes = attributes.View();
         input.indices = indices.View();
         input.triangleSections = sections.View();
-        REQUIRE(BuildWorkMesh(input, work));
-        REQUIRE(source.Build(work));
+        REQUIRE(BuildWorkMesh(input, surface.Mesh()));
+        REQUIRE(surface.Build());
+        REQUIRE(source.Build(surface, {}, {}));
     }
 
     Array<Vec3> positions;
     Array<float> attributes;
     Array<uint32> indices;
     Array<uint16> sections;
-    WorkMesh work;
+    VoxelSurface surface;
     VoxelSource source;
 };
 
@@ -638,10 +639,11 @@ TEST(PolyteVoxelMeasure_PickedPointIsInsideTheCell) {
                 }
 
                 ++hits;
-                const uint32* corners = &scene.work.indices[usize{measure.point.triangle} * 3];
-                const Vec3d a(scene.work.positions[corners[0]]);
-                const Vec3d b(scene.work.positions[corners[1]]);
-                const Vec3d c(scene.work.positions[corners[2]]);
+                const uint32* corners =
+                    &scene.surface.Mesh().indices[usize{measure.point.triangle} * 3];
+                const Vec3d a(scene.surface.Mesh().positions[corners[0]]);
+                const Vec3d b(scene.surface.Mesh().positions[corners[1]]);
+                const Vec3d c(scene.surface.Mesh().positions[corners[2]]);
                 const Vec3d place =
                     a + (b - a) * measure.point.second + (c - a) * measure.point.third;
                 CHECK(place.x > x - 1.0e-6 && place.x < x + 1.000001);
@@ -711,14 +713,12 @@ TEST(PolyteVoxelSource_InterpolatesNormals) {
     scene.attributes[0] = 1.0f;
     scene.attributes[2] = 0.0f;
     scene.Build();
-    const TriangleBvhHit hit = scene.source.Trace(Vec3d(-0.9, -0.9, 1.0), Vec3d(0.0, 0.0, -2.0));
-    REQUIRE(hit.triangle != TriangleBvhNoTriangle);
+    const VoxelSourceHit hit = scene.source.Trace(Vec3d(-0.9, -0.9, 1.0), Vec3d(0.0, 0.0, -2.0));
+    REQUIRE(hit.found);
     CHECK(math::Abs(hit.distance - 0.5) < 1.0e-12);
-    const Vec3d near =
-        scene.source.NormalAt(scene.source.PointAt(hit.triangle, Vec3d(-1.0, -1.0, 0.0)));
+    const Vec3d near = scene.source.NormalAt(scene.source.PointAt(hit, Vec3d(-1.0, -1.0, 0.0)));
     CHECK(math::Abs(near.x - 1.0) < 1.0e-9);
-    const Vec3d middle =
-        scene.source.NormalAt(scene.source.PointAt(hit.triangle, Vec3d(-1.0, 0.0, 0.0)));
+    const Vec3d middle = scene.source.NormalAt(scene.source.PointAt(hit, Vec3d(-1.0, 0.0, 0.0)));
     CHECK(math::Abs(middle.x - middle.z) < 1.0e-9);
     CHECK(math::Abs(middle.Length() - 1.0) < 1.0e-12);
 
@@ -727,9 +727,9 @@ TEST(PolyteVoxelSource_InterpolatesNormals) {
     folded.AddQuad(Vec3(0.0f, 0.0f, 0.0f), Vec3(0.0f, 1.0f, 0.0f), Vec3(0.0f, 0.0f, 1.0f));
     folded.attributes[0] = -1.0f;
     folded.Build();
-    const TriangleBvhHit other = folded.source.Trace(Vec3d(1.0, -0.9, -0.9), Vec3d(-2.0, 0.0, 0.0));
+    const VoxelSourceHit other = folded.source.Trace(Vec3d(1.0, -0.9, -0.9), Vec3d(-2.0, 0.0, 0.0));
     const Vec3d fallback =
-        folded.source.NormalAt(folded.source.PointAt(other.triangle, Vec3d(0.0, -1.0, 0.0)));
+        folded.source.NormalAt(folded.source.PointAt(other, Vec3d(0.0, -1.0, 0.0)));
     CHECK(math::Abs(math::Abs(fallback.x) - 1.0) < 1.0e-9);
 }
 

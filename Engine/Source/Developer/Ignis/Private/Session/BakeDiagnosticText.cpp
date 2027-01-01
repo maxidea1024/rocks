@@ -359,6 +359,10 @@ Text RefusedText(const BakeDiagnostic& diagnostic) noexcept {
         return Loc("Ignis.Diagnostic.StaticLightingNotAllowed",
                    "The project does not use static lighting. Turn on "
                    "shaderSettings.allowStaticLighting in its target profile to build lighting.");
+    case bake_session::BakeRefusal::NoLevels:
+        return Loc("Ignis.Diagnostic.NoLevels",
+                   "None of the levels whose lighting is being built are open. Open them again to "
+                   "continue.");
     }
 
     return Loc("Ignis.Diagnostic.BakeRefused", "Lighting cannot be built for the level.");
@@ -652,6 +656,12 @@ Text FormatBakeDiagnostic(const BakeDiagnostic& diagnostic) noexcept {
                                       "The volume lightmap could not be previewed ({Error}). The "
                                       "build continues."),
                             {{"Error", ErrorText(detail)}});
+    case IgnisDiagnosticCode::AssemblyWithoutLightmap:
+        return Loc(
+            "Ignis.Diagnostic.AssemblyWithoutLightmap",
+            "A static mesh assembled from other meshes cannot have a lightmap, because its "
+            "parts share the same lightmap UVs. It uses the volume lightmap instead. Set the "
+            "component's lightmap type to Force Volumetric to hide this message.");
     }
 
     const Text pattern = Loc("Ignis.Diagnostic.Unknown", "Unknown light bake diagnostic {Code}.");

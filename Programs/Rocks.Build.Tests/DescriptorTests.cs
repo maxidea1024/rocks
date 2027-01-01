@@ -60,6 +60,12 @@ internal static class DescriptorTests
               ImporterExclusion(new(TargetType.Game)) == "the module requires editor data" &&
               ImporterExclusion(new(TargetType.Program, WithEditorData: true)) is null &&
               ImporterExclusion(new(TargetType.Editor)) is null, "enabled importer modules follow editor data availability");
+        // UncookedOnly는 requiresEditorData를 적지 않아도 에디터 데이터가 있는 타깃에만 든다.
+        ModuleDescriptor nodes = read.Modules[0] with { Type = ModuleType.UncookedOnly };
+        Check(DescriptorModuleSet.ExclusionReason(nodes, NativePlatform.Windows, NativeConfiguration.Debug, new(TargetType.Game)) ==
+              "UncookedOnly modules are built only in targets with editor data" &&
+              DescriptorModuleSet.ExclusionReason(nodes, NativePlatform.Windows, NativeConfiguration.Debug,
+                  new(TargetType.Program, WithEditorData: true)) is null, "uncooked-only modules follow editor data availability");
         Check(read.Plugins.Count == 2 && !read.Plugins[1].Enabled, "project plugin references");
         Check(read.TargetPlatforms.SequenceEqual([NativePlatform.Windows, NativePlatform.Android]), "target platforms");
         Check(read.RootDirectory == Path.GetDirectoryName(Path.GetFullPath(project)), "project root directory");

@@ -1,0 +1,47 @@
+// 페이지가 없는 칸에 한 단계 성긴 곳의 페이지를 적는다(엔진 셰이더 타입 VirtualShadowLinkPagesCompute —
+// Docs/Design/VirtualShadows 3.5절 6번). 다른 칸에서는 "이 단계에 페이지가 있는 칸"만 믿는다. 이 pass는 그런 칸을 고치지
+// 않으므로 훑는 차례와 상관없이 같은 결과다.
+#include "/Engine/Private/VirtualShadow/VirtualShadowPages.rsh"
+
+uint FindVirtualShadowCoarserPage(VirtualShadowCell cell, VirtualShadowPageMap map) {
+    uint2 page = cell.page;
+    uint mip = cell.mip;
+    uint number = cell.map;
+    const bool clipmap = (map.flags & VirtualShadowMapClipmap) != 0u;
+    const uint steps = clipmap ? map.stepsLeft : VirtualShadowMipCount - 1u - cell.mip;
+    [loop] for (uint step = 1u; step <= steps; ++step) {
+        page >>= 1u;
+        if (clipmap) {
+            page = uint2(int2(page) + map.next);
+            ++number;
+            map = LoadVirtualShadowMap(number);
+        } else {
+            ++mip;
+        }
+
+        const uint entry = virtualShadowTable.Load((map.table + VirtualShadowCellOf(map.firstMip, mip, page)) * 4u);
+        if ((entry & VirtualShadowTableHere) != 0u) {
+            const uint places = (VirtualShadowTablePageMask << VirtualShadowTablePageXShift) |
+                                (VirtualShadowTablePageMask << VirtualShadowTablePageYShift);
+            return VirtualShadowTableAny | (step << VirtualShadowTableStepShift) | (entry & places);
+        }
+    }
+
+    return 0u;
+}
+
+[numthreads(64, 1, 1)]
+void VirtualShadowLinkPagesCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint block = UnwrapLinearGroupId(groupId);
+    if (block >= VirtualShadowPages.virtualShadowPool.z) {
+        return;
+    }
+
+    const uint number = virtualShadowBlocks.Load(block * 4u);
+    const VirtualShadowPageMap map = LoadVirtualShadowMap(number);
+    const uint place = block * VirtualShadowBlockCells + groupIndex;
+    const VirtualShadowCell cell = VirtualShadowCellAt(number, map, place);
+    if (cell.valid && (virtualShadowTable.Load(place * 4u) & VirtualShadowTableHere) == 0u) {
+        virtualShadowTable.Store(place * 4u, FindVirtualShadowCoarserPage(cell, map));
+    }
+}

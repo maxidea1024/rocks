@@ -4,6 +4,7 @@
 #include "ShellAssets.h"
 #include "ShellCapture.h"
 #include "ShellMenuBar.h"
+#include "ShellSelfTestPlan.h"
 
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
@@ -27,6 +28,8 @@ namespace shell_self_test_editor_samples {
 
 // 볼 편집기다. EditorFramework는 편집기 모듈에 의존하지 않으므로 이름으로 찾는다.
 struct EditorSample {
+    // 검사 이름이다(Docs/Design/RocksStrata 16.15절).
+    StringView check;
     StringView toolName;
     StringView editorName;
     StringView path;
@@ -35,10 +38,15 @@ struct EditorSample {
 };
 
 constexpr EditorSample EditorSamples[] = {
-    {"AnimationGraph", "AnimationGraphEditor", "/Game/SelfTest/AG_SelfTest",
-     "AnimationGraphWindow.ppm", "AnimationGraphWindowReopened.ppm"},
-    {"AnimationComposition", "AnimationCompositionEditor", "/Game/SelfTest/AC_SelfTestPlayed",
-     "AnimationCompositionWindowNew.ppm", "AnimationCompositionWindowReopened.ppm"}};
+    {"Sample.AnimationGraph", "AnimationGraph", "AnimationGraphEditor",
+     "/Game/SelfTest/AG_SelfTest", "AnimationGraphWindow.ppm", "AnimationGraphWindowReopened.ppm"},
+    {"Sample.AnimationComposition", "AnimationComposition", "AnimationCompositionEditor",
+     "/Game/SelfTest/AC_SelfTestPlayed", "AnimationCompositionWindowNew.ppm",
+     "AnimationCompositionWindowReopened.ppm"},
+    {"Sample.Font", "Font", "FontEditor", "/Game/SelfTest/F_SelfTest", "FontWindow.ppm",
+     "FontWindowReopened.ppm"},
+    {"Sample.FontFace", "FontFace", "FontFaceEditor", "/Game/SelfTest/FF_SelfTest",
+     "FontFaceWindow.ppm", "FontFaceWindowReopened.ppm"}};
 
 class EditorSampleCheck {
 public:
@@ -59,13 +67,13 @@ public:
         type_ = type.Value().Schema().id;
         const auto made = extensions_.MakeAssetEditorSample(
             type_, AssetEditorSampleArgs{.path = sample_.path, .skeletalMesh = mesh});
-        if (!Expect(made.IsOk(), "an asset is made for the skinned mesh")) {
+        if (!Expect(made.IsOk(), "the sample asset is made")) {
             return false;
         }
 
         asset_ = made.Value();
         if (Open(sample_.openedCapture)) {
-            Expect(CheckContent(/*isNew*/ true), "the editor fills and plays the asset");
+            Expect(CheckContent(/*isNew*/ true), "the editor edits and shows the asset");
             Save();
         }
 
@@ -152,10 +160,15 @@ private:
 
 bool RunEditorSampleSelfTests(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
                               AssetKindRegistry& kinds, ShellAssetEditors& assetEditors,
-                              const ShellExtensions& extensions, AssetId mesh) noexcept {
+                              const ShellExtensions& extensions, AssetId mesh,
+                              ShellSelfTestPlan& plan) noexcept {
     using namespace shell_self_test_editor_samples;
     bool passed = true;
     for (const EditorSample& sample : EditorSamples) {
+        if (!plan.Begin(sample.check)) {
+            continue;
+        }
+
         passed =
             EditorSampleCheck(allocator, windows, assets, kinds, assetEditors, extensions, sample)
                 .Run(mesh) &&

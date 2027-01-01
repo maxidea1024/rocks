@@ -97,6 +97,10 @@ struct ChoiceBench {
         const bool drawn = choice.DrawsInstance(0);
         broken = broken || choice.ReplacesTerrain(0) != drawn ||
                  choice.ReplacesTerrain(1) != drawn || choice.ReplacesTerrain(2);
+        // 그림자도 같은 답을 쓴다.
+        const RenderTerrainTable& table = scene.scene.Terrains();
+        broken = broken || TerrainRowCastsShadow(table, 0, &choice) !=
+                               (!drawn && TerrainRowCastsShadow(table, 0, nullptr));
         return drawn;
     }
 

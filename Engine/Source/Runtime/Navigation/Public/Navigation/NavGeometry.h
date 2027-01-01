@@ -9,6 +9,7 @@
 #include <Core/Result.h>
 #include <Navigation/NavAreaModifier.h>
 #include <Navigation/NavHeightfield.h>
+#include <Navigation/NavInstancedSurface.h>
 #include <Navigation/NavOffMeshLink.h>
 
 namespace rocks {
@@ -17,7 +18,8 @@ namespace rocks {
 // 세 개씩 삼각형이고 감김은 대수적 cross(v1 − v0, v2 − v0)가 걸을 면의 바깥(바닥이면 +Z)을 향한다
 // (1.3절 — 반대 감김은 아래를 향한 면이라 걸을 수 없다). modifiers는 area modifier(2.6절 NV3a)이고
 // Convex 꼭짓점은 modifierPoints에 있다. 배열은 Navigation 모듈 할당기를 쓴다. heightfield는
-// 삼각형으로 펴지 않고 heightfields에 둔다(10장).
+// 삼각형으로 펴지 않고 heightfields에 둔다(11장). 여러 자리에 놓은 형상은 instancedSurfaces에
+// 둔다(13장).
 //
 // 사용 예(바닥 사각형 — 위에서 보아 반시계):
 //   NavGeometry floor;
@@ -36,6 +38,8 @@ struct ROCKS_NAVIGATION_API NavGeometry {
     // 채우지 않는다.
     Array<uint8> fillUnderneath;
     Array<NavHeightfield> heightfields;
+    // 비어 있지 않은 표면만 든다. AddInstancedSurface로 더한다.
+    Array<SharedPtr<const NavInstancedSurface>> instancedSurfaces;
     // 채우기를 막는 자리다(모양과 점만 쓴다 — area는 쓰지 않는다). AddFillMask로 더한다.
     Array<NavAreaModifier> fillMasks;
 
@@ -53,6 +57,10 @@ struct ROCKS_NAVIGATION_API NavGeometry {
                                 const Transform& elementToComponent, const Transform& toWorld,
                                 bool fills = false) noexcept;
 
+    // 인스턴스 표면 하나를 더한다(13.2절). 값은 공유한다. 오류(배열 그대로): InvalidArgument(null),
+    // OutOfMemory.
+    Result<void> AddInstancedSurface(const SharedPtr<const NavInstancedSurface>& surface) noexcept;
+
     // 로컬 상자의 2D 자리에서 표면 아래 채우기를 막는다(11.3절 — UE
     // bMaskFillCollisionUnderneathForNavmesh). 모양은 AddBoxModifier와 같다. 오류도 같다.
     Result<void> AddFillMask(const Box<double>& localBox, const Transform& toWorld) noexcept;
@@ -62,9 +70,9 @@ struct ROCKS_NAVIGATION_API NavGeometry {
         return triangle < fillUnderneath.Size() && fillUnderneath[triangle] != 0;
     }
 
-    // 지을 표면(삼각형이나 heightfield)이 있는지다.
+    // 지을 표면(삼각형, heightfield, 인스턴스 표면)이 있는지다.
     bool HasSurface() const noexcept {
-        return !indices.IsEmpty() || !heightfields.IsEmpty();
+        return !indices.IsEmpty() || !heightfields.IsEmpty() || !instancedSurfaces.IsEmpty();
     }
 
     usize TriangleCount() const noexcept {

@@ -39,7 +39,8 @@ constexpr StringView ReservedProperties[] = {"graph",
                                              "parameterCollections",
                                              "subsurfaceProfiles",
                                              "toonProfiles",
-                                             "specularProfiles"};
+                                             "specularProfiles",
+                                             "referencedPhysicalMaterials"};
 
 // 경로의 첫 조각(`.`·`[` 앞)이 예약 칸인가.
 bool IsReserved(StringView path) noexcept {

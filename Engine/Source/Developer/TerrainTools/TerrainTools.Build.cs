@@ -41,10 +41,13 @@ public sealed class TerrainTools : EngineModuleRules
     // product cook registers (TerrainComponentDataCooker — section 9.7.3) and the level node tag hook. Physics: the settings the
     // cooked collision shapes are built with (TerrainCollisionDataCooker — section 9.7.4). Mesh: the static mesh references whose
     // sockets the spline edits ask for (TerrainSplineMeshSource — section 8.13.3). MeshSource: the triangles of the Polyte meshes
-    // (TerrainPolyteMesh — section 16.4).
-    protected override string[] PublicDependencies => ["Core", "Localization", "MetaSchema", "ObjectRuntime", "AssetRuntime", "LevelAssetsEditor", "Mesh", "MeshSource", "Physics", "Terrain", "World"];
+    // (TerrainPolyteMesh — section 16.4). Texture and TextureTools: the source pixels of the terrain textures
+    // (TerrainTextureReading, TerrainTextureStrips — section 8.12.3).
+    protected override string[] PublicDependencies => ["Core", "Localization", "MetaSchema", "ObjectRuntime", "AssetRuntime", "LevelAssetsEditor", "Mesh", "MeshSource", "Physics", "Terrain", "Texture", "TextureTools", "World"];
 
-    // AssetDatabase: TerrainPackageLayers opens the paint layer assets as editor packages (section 14.7.5). AssetNugget: the
+    // AssetDatabase: TerrainPackageLayers opens the paint layer assets as editor packages (section 14.7.5), and
+    // TerrainPackageSplineMeshBoxes the spline meshes (section 8.13.6). TerrainAssetSplineModulation reads the layer infos and
+    // textures of the spline falloff modulation from the same packages (section 8.12.3). AssetNugget: the
     // keys of the cooked component rows. RenderData: the height block layout of the terrain render values
     // (Docs/Design/Renderer section 45.2.12). RasterCodec: the PNG height files. ReflectionText: the mesh settings in the
     // spline text (TerrainSplineText). Compression: the clipboard
@@ -52,7 +55,9 @@ public sealed class TerrainTools : EngineModuleRules
     // the grass outputs of the terrain material to check the saved grass maps (section 6.8.2). ContentHashing: the key of the
     // values of a spline mesh and the identity of its actor. EngineAssets: the asset manager of the World, which loads the
     // spline meshes to measure them (TerrainSplineWorldMeshBoxes — section 8.13.6). MeshTools: keeps the source mesh of a Polyte
-    // mesh in its package (StageMeshSource — section 16.4). TargetProfiles: the targets that cook the Polyte meshes (section 16.8).
+    // mesh in its package (StageMeshSource — section 16.4) and measures the spline meshes of editor packages (BuildStaticMeshBounds —
+    // section 8.13.6). TargetProfiles: the targets that cook the Polyte meshes (section 16.8) and the profile those meshes are
+    // measured for.
     // ObjectSerialization: the saved values of a script brush, whose hash tells whether its result is stale (section 18.7).
     protected override string[] PrivateDependencies => ["AssetDatabase", "AssetNugget", "Compression", "ContentHashing", "EngineAssets", "Material", "MaterialCook", "MaterialSchema", "MeshTools", "ObjectSerialization", "RasterCodec", "ReflectionText", "RenderData", "TargetProfiles", "TerrainMaterial"];
 }

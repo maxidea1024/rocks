@@ -14,6 +14,7 @@ namespace {
 
 constexpr StringView QualityTarget = "Editor.LightingBuild.quality";
 constexpr StringView ShowPreviewTarget = "Editor.LightingBuild.showPreview";
+constexpr StringView FollowEditsTarget = "Editor.LightingBuild.followEdits";
 constexpr StringView ShowProgressBarsTarget = "Editor.LightingBuild.showProgressBars";
 
 // 설정 파일에 쓰는 이름이다(LightBakeQuality의 열거자 이름).
@@ -76,6 +77,19 @@ void ShellLightingPreferences::SetShowsPreview(bool shows) noexcept {
         Store(ShowPreviewTarget, BoolToken(shows));
     } else {
         own_.showPreview = shows;
+    }
+}
+
+void ShellLightingPreferences::SetFollowsEdits(bool follows) noexcept {
+    using namespace ShellLightingPreferences_cpp;
+    if (follows == FollowsEdits()) {
+        return;
+    }
+
+    if (UsesContext()) {
+        Store(FollowEditsTarget, BoolToken(follows));
+    } else {
+        own_.followEdits = follows;
     }
 }
 

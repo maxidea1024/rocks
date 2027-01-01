@@ -2,6 +2,7 @@
 
 #include "SubtreeRecord.h"
 
+#include "../Transactions/RegistryCollect.h"
 #include "ImportExternals.h"
 #include "StructuralGraphLimits.h"
 
@@ -70,30 +71,14 @@ bool SubtreeHoldHas(const ObjectSlotHold& hold, ObjectHandle handle) noexcept {
 } // namespace
 
 void CollectNow(World& world, const char* what) noexcept {
-    ObjectRegistry& objects = world.Objects();
-    const GcPhase phase = objects.CollectionPhase();
-    Result<void> closed = Result<void>::Success();
-    if (phase == GcPhase::Marking) {
-        closed = objects.CancelCollection(world.Access());
-    } else if (phase != GcPhase::Idle) {
-        closed = objects.FinishCollectionDeferringReclaim(world.Access());
-    }
-
-    if (!closed) {
-        Log::Warning(LogEditorBackend,
-                     "{What} could not close the running incremental collection ({Error})", what,
-                     ErrorCodeName(closed.Error()));
-        return;
-    }
-
-    if (auto collected = objects.Collect(world.Access()); !collected) {
-        Log::Warning(LogEditorBackend, "{What} could not collect the deleted objects ({Error})",
-                     what, ErrorCodeName(collected.Error()));
-    }
+    CollectNow(world.Objects(), world.Access(), what);
 }
 
 Result<bool> IsWorldLedgerType(World& world, TypeId type) noexcept {
-    TypeRegistry& types = world.Objects().Types();
+    return IsWorldLedgerType(world.Objects().Types(), type);
+}
+
+Result<bool> IsWorldLedgerType(TypeRegistry& types, TypeId type) noexcept {
     const TypeId ledger[] = {ObjectTypeIdOf<Actor>(), ObjectTypeIdOf<Component>(),
                              ObjectTypeIdOf<Level>()};
     for (const TypeId base : ledger) {
@@ -212,8 +197,9 @@ Result<void> SubtreeRecord::DescribeEntries(DescribeMode mode) noexcept {
         return Result<void>::Success();
     }
 
+    // 잃은 항목도 다시 본다. 앞의 적용에서 다른 기록이 되살리지 못했던 루트가 돌아왔을 수 있다.
     for (UniquePtr<SubtreeEntry>& entry : entries_) {
-        if (!entry->present || entry->lost) {
+        if (!entry->present) {
             continue;
         }
 
@@ -254,7 +240,7 @@ Result<void> SubtreeRecord::Describe(SubtreeEntry& entry, DescribeMode mode) noe
     if (!state || state.Value() != ObjectLifecycle::Alive || pending) {
         // 준비 때는 같은 Transaction의 앞 단계가 아직 되살리지 않았을 수 있다(만들고 지운 한
         // Transaction의 undo — 삭제 기록이 먼저 되살린다). 쓰기 직전에 다시 본다.
-        if (mode == DescribeMode::Final) {
+        if (mode == DescribeMode::Final && !entry.lost) {
             Log::Warning(LogEditorBackend,
                          "{Kind} #{Slot} was destroyed outside the transaction history; its "
                          "recorded change is skipped",
@@ -269,6 +255,7 @@ Result<void> SubtreeRecord::Describe(SubtreeEntry& entry, DescribeMode mode) noe
         return collected;
     }
 
+    entry.lost = false;
     const ObjectHandle root = entry.root;
     if (roots_ == Roots::Subobject) {
         auto outer = world_.Objects().GetOuter(world_.Access(), root);
@@ -727,7 +714,7 @@ void SubtreeRecord::Finish() noexcept {
 
 Result<void> SubtreeRecord::RestoreAll() noexcept {
     lastNative_ = {};
-    bool pending = false;
+    bool pending = AnyAbsent() && HasRunningReclaim(world_.Objects());
     for (const UniquePtr<SubtreeEntry>& entry : entries_) {
         if (entry->present) {
             continue;
@@ -874,7 +861,7 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
 
 bool SubtreeRecord::AnyPresent() const noexcept {
     for (const UniquePtr<SubtreeEntry>& entry : entries_) {
-        if (entry->present && !entry->lost) {
+        if (entry->present) {
             return true;
         }
     }

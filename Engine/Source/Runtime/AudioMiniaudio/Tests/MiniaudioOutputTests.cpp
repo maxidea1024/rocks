@@ -275,6 +275,15 @@ TEST(Audio_Miniaudio_DefaultDeviceWhenPresent) {
     auto listed = backend.EnumerateDevices(Span<AudioDeviceInfo>(devices));
     CHECK(listed && listed.Value() >= 1);
     CHECK(devices[0].id.text[0] != '\0');
+    // 기본 장치로 열면 이름은 열거한 기본 장치의 것이다.
+    char opened[MaxAudioDeviceNameBytes + 1];
+    CHECK(backend.DeviceName(Span<char>(opened)) == strlen(opened) && opened[0] != '\0');
+    bool named = false;
+    for (uint32 index = 0; listed && index < listed.Value() && index < 8; ++index) {
+        named = named || (devices[index].isDefault && strcmp(devices[index].name, opened) == 0);
+    }
+
+    CHECK(named || (listed && listed.Value() > 8));
 
     CHECK(backend.Start());
     CHECK(WaitForProgress([&callback]() noexcept { return callback.Calls() >= 2; }));

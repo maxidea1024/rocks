@@ -20,6 +20,7 @@ bool StartsWithProject(const ModuleDescriptor& module, PluginModuleScope scope) 
     const bool wanted = module.type == DescriptorModuleType::Runtime ||
                         module.type == DescriptorModuleType::ClientOnly ||
                         module.type == DescriptorModuleType::ServerOnly ||
+                        module.type == DescriptorModuleType::UncookedOnly ||
                         (module.type == DescriptorModuleType::Developer &&
                          scope == PluginModuleScope::RuntimeAndDeveloper);
     return wanted && module.loadingPhase != DescriptorLoadingPhase::None &&

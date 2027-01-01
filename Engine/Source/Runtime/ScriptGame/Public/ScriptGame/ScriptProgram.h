@@ -47,9 +47,10 @@ public:
     //   - 목록 16 MiB 초과·JSON 아님·형식 위반(항목 키·`fileHash` 소문자 hex 64자·`file` 상대
     //     경로·같은 `path` 둘·떨어진 `cycle`·모르는 `strip`) CorruptData, `format`이 1이 아니면
     //     Unsupported.
-    //   - 모듈 파일 없음(섞인 읽기이거나 덜 복사된 출력)·`fileHash`와 다른 byte(섞인 읽기) Busy, 64
-    //   MiB 초과·`.sparkc` 거부·
-    //     목록 `path`와 다른 모듈 경로 CorruptData, 읽기 실패는 그 원인.
+    //   - 모듈 파일 없음(섞인 읽기이거나 덜 복사된 출력)·`fileHash`와 다른 byte(섞인 읽기) Busy.
+    //   - bytecode 버전이 이 실행 파일과 다른 모듈 파일은 Unsupported(스크립트를 다시 빌드한다).
+    //   - 64 MiB 초과·그 밖의 `.sparkc` 거부·목록 `path`와 다른 모듈 경로 CorruptData, 읽기 실패는
+    //     그 원인.
     //   - 할당 실패 OutOfMemory.
     static Result<UniquePtr<ScriptProgram>>
     Load(platform::FileSystem& files, StringView programFile, StringBuilderBase& reason) noexcept;

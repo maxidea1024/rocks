@@ -27,6 +27,8 @@ struct PolyteCullTables {
     Span<const uint32> hierarchy;
     Span<const shader::ShaderUint4> meshes;
     Span<const uint32> leaves;
+    // 조립 메시의 붙임 표다. 조립 메시가 없으면 비워도 된다.
+    Span<const shader::ShaderFloat4> attachments;
 };
 
 struct PolyteCullReferenceInputs {
@@ -56,6 +58,8 @@ struct PolyteCullChoice {
     uint32 row = 0;
     uint32 view = 0;
     uint32 cluster = 0;
+    // 붙임 번호 + 1이다. 조립 메시의 부품에 속하지 않으면 0이다. 같은 cluster를 붙임마다 고른다.
+    uint32 attachment = 0;
     // Maybe면 셰이더가 골라도, 고르지 않아도 맞다.
     PolyteCullAnswer chosen = PolyteCullAnswer::No;
     // 하드웨어 래스터로 그리는가다.

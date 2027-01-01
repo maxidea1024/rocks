@@ -1442,7 +1442,7 @@ void D3D12Device::Retire(TextureHandle handle) noexcept {
 
 void D3D12Device::RetireTextureLocked(TextureHandle handle) noexcept {
     TextureRecord* record = textures_.Find(handle.slot);
-    if (record == nullptr || handle == white_ || record->retirePending) {
+    if (record == nullptr || substitutes_.Contains(handle) || record->retirePending) {
         return;
     }
     if (record->viewCount != 0) {

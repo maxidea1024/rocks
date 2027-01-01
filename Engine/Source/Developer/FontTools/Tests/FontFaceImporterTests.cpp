@@ -357,6 +357,41 @@ TEST(FontFaceImporter_Reimport) {
           !at.scene.files.Has("Content/Many_Font.rasset"));
 }
 
+// 임포트 기록 없는 face에 글꼴 파일을 넣는다(17.11절): 설정은 남고 Font는 만들지 않는다. 글꼴
+// 파일은 face만 채우므로 Font에는 듣지 않는다.
+TEST(FontFaceImporter_FillsAnEmptyFace) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    FontImportScene at(env, sources, "font-fill");
+    REQUIRE(at.ready && at.Put(CollectionPath, "Many.ttc"));
+    Assignments settings(env.allocator);
+    settings.Add("hinting=AutoLight");
+    auto face = at.service.New(at.scene.lock, "FontFace", "/Game/Empty", settings.list.View(),
+                               at.diagnostics);
+    REQUIRE(face && at.service.Packages().Close(face.Value()));
+    auto font = at.service.New(at.scene.lock, "Font", "/Game/Plain", {}, at.diagnostics);
+    REQUIRE(font && at.service.Packages().Close(font.Value()));
+
+    const usize files = PackageFiles(at.scene);
+    const String file = at.scene.Absolute(env.allocator, at.source.View());
+    const AssetImportSourceInput inputs[] = {{StringView(), file.View()}};
+    REQUIRE(at.service.Reimport(at.scene.lock, "/Game/Empty", inputs, {}, at.diagnostics, at.result,
+                                &at.warnings, &at.failure));
+    CHECK(at.result.id == face.Value() && at.result.companions.IsEmpty() && at.warnings.IsEmpty() &&
+          PackageFiles(at.scene) == files && at.IsFace("/Game/Empty", 2));
+    CHECK(at.With<FontFace>("/Game/Empty", [](const FontFace& value, Package&) noexcept {
+        return value.hinting == FontHinting::AutoLight;
+    }));
+    // 다음부터는 기록된 원본이다.
+    REQUIRE(at.Put(RobotoPath, "Many.ttc") && at.Reimport("/Game/Empty") == ErrorCode::None);
+    CHECK(at.IsFace("/Game/Empty", 1));
+
+    CHECK(!at.service.Reimport(at.scene.lock, "/Game/Plain", inputs, {}, at.diagnostics, at.result,
+                               &at.warnings, &at.failure));
+}
+
 // 임포트 창의 내용이다(14.6절 1): 하위 face가 하나면 칸도 하나다. 처음 값은 옵션 없이 가져올 때와
 // 같고, 창의 값을 그대로 옵션으로 써도 결과가 같다.
 TEST(FontFaceImporter_PreviewsOptions) {

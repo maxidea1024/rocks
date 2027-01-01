@@ -429,6 +429,24 @@ TEST(NetPlace_OverdueChildrenWaitForTheirParent) {
     CHECK((rig.Count("final:2") == 1 && rig.Count("final:3") == 0));
 }
 
+// 멈춰 있던 동안에는 부모가 만들어질 틈이 없었다. 그 시간으로 떼어 내지 않는다.
+TEST(NetPlace_StallsDoNotReleaseWaitingObjects) {
+    ReplicationTypes types;
+    PlaceRig rig(types);
+    const uint32 holder = rig.Add(0, 9);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    TestPacket lost;
+    const uint32 parent = AddLostParent(rig, lost);
+    rig.Move(holder, parent, 5);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    rig.Stop(holder);
+    DestroyLostParent(rig, parent, lost);
+    CHECK(rig.Apply() == 1);
+    CHECK((rig.ApplyAfterStall(60'000) == 1 && !rig.IsReleased(holder)));
+    CHECK((rig.Apply(PlaceRig::LimitMs - 251) == 1 && !rig.IsReleased(holder)));
+    CHECK((rig.Apply(1) == 0 && rig.IsReleased(holder)));
+}
+
 // 함께 놓는 것 가운데 둘 곳을 몰라 없앤 것이 있으면, 그것을 가리키던 필드는 null이 된 뒤에 놓인다.
 TEST(NetPlace_ReleasedObjectsForgetRemovedOnes) {
     ReplicationTypes types;

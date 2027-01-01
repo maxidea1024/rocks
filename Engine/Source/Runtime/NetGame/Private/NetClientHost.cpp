@@ -343,7 +343,9 @@ void NetClientHost::UpdateStart(GameInstance& game) noexcept {
 
     const uint32 timeoutMs = shared_.StartTimeoutMs();
     // hook이 접속을 끝내거나 World를 없앨 수 있다. 그 뒤로는 멤버를 다시 본다.
-    switch (start_.Update(game, *world_, *receiver_, session_->Endpoint().NowNs(), timeoutMs)) {
+    const NetEndpoint& endpoint = session_->Endpoint();
+    switch (
+        start_.Update(game, *world_, *receiver_, endpoint.NowNs(), endpoint.Watched(), timeoutMs)) {
     case NetStartResult::Waiting:
     case NetStartResult::Started:
     case NetStartResult::Running:
@@ -480,13 +482,13 @@ void NetClientHost::OnJoinAccepted(const NetJoinAccepted&) noexcept {
 
 void NetClientHost::OnPlayerStart(const NetPlayerStart& start) noexcept {
     // World는 받은 GameState가 시작한다. 여기서는 플레이어를 시작해도 된다는 것만 적는다.
-    start_.Allow(start, session_->Endpoint().NowNs());
+    start_.Allow(start, session_->Endpoint().NowNs(), session_->Endpoint().Watched());
     if (calls_) {
         calls_->SetStarted();
     }
 }
 
-bool NetClientHost::WriteFrames(NetConnection&, NetPacketWriter& packet) noexcept {
+bool NetClientHost::WriteFrames(NetConnection&, NetPacketWriter& packet, uint32) noexcept {
     return calls_ && calls_->WriteFrames(packet);
 }
 

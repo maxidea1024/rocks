@@ -6,7 +6,7 @@
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
-#include <UiCore/SystemModalService.h>
+#include <EditorFramework/Import/ExportFileDialog.h>
 #include <WorldIntegration/Textures/RenderTargetReads.h>
 
 namespace rocks::ui {
@@ -43,7 +43,7 @@ public:
                       Done&& done) noexcept;
 
     bool IsPending() const noexcept {
-        return isPending_;
+        return dialog_ && dialog_->IsPending();
     }
 
     // 지금 갖고 있는 이미지를 path에 쓰고 done을 부른다. 창에서 고른 뒤의 길이다(시험이 창 없이
@@ -54,23 +54,14 @@ public:
     void Hold(RenderTargetRead&& image, Done&& done) noexcept;
 
 private:
-    void Run(const ui::SystemModalOwner& owner) noexcept;
-    void Deliver() noexcept;
+    void Finish(const Result<bool>& chosen, StringView file) noexcept;
     Result<void> Write(StringView path) noexcept;
 
     Allocator& allocator_;
-    bool isPending_ = false;
+    // 파일을 묻는 대화상자다. 지난번에 저장한 폴더를 기억한다. 첫 Open이 만든다.
+    SharedPtr<ExportFileDialog> dialog_;
     RenderTargetRead image_;
     Done done_;
-    // 창의 글이다. Open이 창의 언어로 푼다.
-    String title_;
-    String filterName_;
-    String fileName_;
-    // 지난번에 저장한 폴더다.
-    String folder_;
-    // Run이 고른 파일이다. 비었으면 취소다.
-    String chosen_;
-    ErrorCode error_ = ErrorCode::None;
 };
 
 } // namespace rocks::editor

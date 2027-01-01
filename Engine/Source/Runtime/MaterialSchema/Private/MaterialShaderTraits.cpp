@@ -76,6 +76,7 @@ Result<void> WriteMaterialShaderTraits(const MaterialShaderTraits& traits,
     writer.WriteU8(traits.castsRayTracedShadow ? 1 : 0);
     writer.WriteU8(traits.virtualTextureOutputs);
     writer.WriteU8(traits.usesVirtualTexture ? 1 : 0);
+    writer.WriteU8(traits.usesSurfaceMaterialTrace ? 1 : 0);
     if (traits.customOutputs.Size() > NumericLimits<uint32>::Max()) {
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
@@ -152,6 +153,7 @@ bool ReadFixedHead(ByteReader& reader, MaterialShaderTraitsFixed& out) noexcept 
     const uint8 castsRayTracedShadow = reader.ReadU8();
     out.virtualTextureOutputs = reader.ReadU8();
     const uint8 usesVirtualTexture = reader.ReadU8();
+    const uint8 usesSurfaceMaterialTrace = reader.ReadU8();
     out.customOutputCount = reader.ReadLittleEndian<uint32>();
     if (reader.Failed() || version != MaterialShaderTraitsVersion || domain > LastDomain ||
         blend > LastBlendMode || pass > LastTranslucencyPass || quality > LastQuality ||
@@ -168,6 +170,7 @@ bool ReadFixedHead(ByteReader& reader, MaterialShaderTraitsFixed& out) noexcept 
         velocityFromDepth > 1 || usesTemporalResponsiveness > 1 || usesMotionVectorOffset > 1 ||
         frontLayerTranslucency > 1 || composesTransmittance > 1 || usesTerrainGrass > 1 ||
         usesDisplacement > 1 || castsRayTracedShadow > 1 || usesVirtualTexture > 1 ||
+        usesSurfaceMaterialTrace > 1 ||
         out.customOutputCount > reader.Remaining() / NameLengthBytes) {
         return false;
     }
@@ -196,6 +199,7 @@ bool ReadFixedHead(ByteReader& reader, MaterialShaderTraitsFixed& out) noexcept 
     out.usesDisplacement = usesDisplacement == 1;
     out.castsRayTracedShadow = castsRayTracedShadow == 1;
     out.usesVirtualTexture = usesVirtualTexture == 1;
+    out.usesSurfaceMaterialTrace = usesSurfaceMaterialTrace == 1;
     out.surface.materialType = static_cast<SurfaceMaterialType>(surfaceType);
     out.surface.complexity = static_cast<SurfaceComplexity>(complexity);
     out.surface.simplified = simplified == 1;
@@ -282,6 +286,7 @@ Result<void> ReadMaterialShaderTraits(Span<const uint8> bytes, MaterialShaderTra
     out.castsRayTracedShadow = fixed.castsRayTracedShadow;
     out.virtualTextureOutputs = fixed.virtualTextureOutputs;
     out.usesVirtualTexture = fixed.usesVirtualTexture;
+    out.usesSurfaceMaterialTrace = fixed.usesSurfaceMaterialTrace;
     out.customOutputs.Clear();
     for (uint32 index = 0; index < fixed.customOutputCount; ++index) {
         const uint32 length = reader.ReadLittleEndian<uint32>();

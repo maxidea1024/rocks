@@ -35,7 +35,7 @@ inline constexpr StringView GrassTypeDump =
     R"( "LightingChannels": {"bChannel0": false, "bChannel1": true, "bChannel2": true},)"
     R"( "bReceivesDecals": false, "bAffectDistanceFieldLighting": true,)"
     R"( "bCastDynamicShadow": false, "bCastContactShadow": false,)"
-    R"( "bKeepInstanceBufferCPUCopy": true, "InstanceWorldPositionOffsetDisableDistance": 0,)"
+    R"( "bKeepInstanceBufferCPUCopy": true, "InstanceWorldPositionOffsetDisableDistance": 2500,)"
     R"( "ShadowCacheInvalidationBehavior": "Auto"},)"
     R"( {"GrassMesh": null, "OverrideMaterials": [],)"
     R"( "GrassDensity": {"Default": 400, "PerPlatform": []},)"

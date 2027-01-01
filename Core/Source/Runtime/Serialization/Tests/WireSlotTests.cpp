@@ -85,7 +85,8 @@ TEST(WireSlot_ShapesFollowSlotTable) {
                             {Wire(WireType::Text), 1, 0, 1, 0, false},
                             {Wire(WireType::PropertyBag), 8, 0, 8, 0, false},
                             {0u, 0, 0, 0, 0, false},
-                            {20u, 0, 0, 0, 0, false},
+                            {Wire(WireType::PackedRecords), 0, 0, 0, 0, false},
+                            {21u, 0, 0, 0, 0, false},
                             {0xF00Du, 0, 0, 0, 0, false}};
     for (const SlotRow& row : rows) {
         const WireSlot slots[] = {WireSlot::ArrayElement, WireSlot::Key, WireSlot::MapValue,

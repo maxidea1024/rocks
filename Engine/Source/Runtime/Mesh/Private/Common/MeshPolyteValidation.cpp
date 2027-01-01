@@ -32,10 +32,21 @@ bool ValidCounts(const MeshPolyte& polyte) noexcept {
     return polyte.pages.Size() <= PolyteMaxPages && counts.rootPages != 0 &&
            counts.rootPages <= counts.pages && counts.nodes != 0 &&
            counts.nodes <= PolyteMaxNodes && polyte.hierarchyDepth != 0 &&
-           polyte.hierarchyDepth <= counts.nodes && polyte.clusterCount >= counts.pages &&
+           polyte.hierarchyDepth <= counts.nodes &&
+           polyte.hierarchyDepth <= PolyteMaxHierarchyDepth &&
+           polyte.clusterCount >= counts.pages &&
            (polyte.boneCount != 0 || polyte.nodeBoneWordCount == 0) &&
            polyte.nodeBoneWordCount <= polyte_layout::PolyteNodeBonePlaceMask &&
            !polyte.tables.IsEmpty() && polyte.tables.rawBytes == counts.Words() * sizeof(uint32);
+}
+
+// 부품마다 붙임이 하나 이상 있고, 본이 움직이는 메시면 붙임이 본을 따른다.
+bool ValidAssembly(const MeshPolyte& polyte) noexcept {
+    const bool influenced = polyte.influenceRowCount != 0;
+    return polyte.attachmentCount <= PolyteMaxAttachments &&
+           polyte.subtreeCount <= polyte.attachmentCount &&
+           (polyte.subtreeCount != 0) == polyte.IsAssembly() &&
+           influenced == (polyte.IsAssembly() && polyte.boneCount != 0);
 }
 
 // brick은 voxel을 하나 이상, voxel cluster는 brick을 하나 이상 가진다.
@@ -71,7 +82,8 @@ Result<void> ValidateMeshPolyte(const MeshPolyte& polyte, usize sectionCount, us
     }
 
     if (!ValidFormat(polyte) || !ValidCounts(polyte) || polyte.sectionCount != sectionCount ||
-        polyte.boneCount != boneCount || !ValidVoxels(polyte) || !ValidUvDensities(polyte)) {
+        polyte.boneCount != boneCount || !ValidVoxels(polyte) || !ValidAssembly(polyte) ||
+        !ValidUvDensities(polyte)) {
         return Corrupt(failure, MeshNoIndex);
     }
 

@@ -1,7 +1,6 @@
 #include <Curves/PackedTangentCurve.h>
 
 #include <Base/Checked.h>
-#include <Meta/TypeSchema.h>
 #include <Platform/Memory.h>
 #include "CurveKeyEdit.h"
 
@@ -18,6 +17,9 @@ constexpr float QuantizationScale = 1.0f / 65535.0f;
 
 // 표본 수 상한이다(Bake와 같다 — 넘으면 Float32로 둔다).
 constexpr usize MaxQuantizationSamples = usize{1} << 24;
+
+// 압축 byte의 상한이다(packed_의 MaxElements와 같다).
+constexpr usize MaxPackedCurveBytes = usize{1024} * 1024;
 
 constexpr usize AlignUp(usize value, usize alignment) noexcept {
     return (value + alignment - 1) / alignment * alignment;
@@ -508,7 +510,7 @@ Result<void> PackedTangentCurve::TryPack(const TangentCurve& source, float error
     const uint32 count = IsKeyedFormat(format) ? static_cast<uint32>(keys.Size()) : 0;
     const PackedLayout layout = ComputeLayout(format, keyTimeFormat.Value(), count);
     const usize total = IsKeyedFormat(format) ? layout.total : 0;
-    if (total == IndexNone || total > MaxArrayElements) {
+    if (total == IndexNone || total > MaxPackedCurveBytes) {
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 

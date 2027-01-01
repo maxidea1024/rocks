@@ -19,6 +19,10 @@ MeshClusterLimits PolyteClusterLimits() noexcept;
 Result<void> AppendPolyteClusters(const WorkMesh& work, const MeshClusterList& list,
                                   PolyteClusterSet& set, PolyteDagIssue& issue) noexcept;
 
+// 삼각형 cluster의 상자, 구, 가장 긴 모서리, 넓이를 정점과 삼각형에서 구한다. lodSphere는 sphere와
+// 같게 둔다.
+void MeasurePolyteCluster(const PolyteClusterSet& set, PolyteCluster& cluster) noexcept;
+
 // from의 cluster와 데이터를 to의 끝에 옮긴다. 형식이 같아야 한다. 오류: 할당 실패.
 Result<void> AppendClusterSet(const PolyteClusterSet& from, PolyteClusterSet& to) noexcept;
 

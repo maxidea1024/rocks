@@ -1,3 +1,4 @@
+#include "NetExactReals.h"
 #include "NetRealCell.h"
 #include "NetScalarCell.h"
 #include "NetStateTextParts.h"
@@ -378,8 +379,10 @@ Result<void> NetSchema::DescribeValue(usize field, Span<const uint8> state, NetA
     const NetValueNode& node = FieldNode(field);
     const uint8* cell = state.Data() + node.stateOffset;
     ValueText text(nodes_.View(), audience, references, options, out);
-    text.Write(node, cell);
-    text.Finish(node, cell);
+    WithExactReals([&]() noexcept {
+        text.Write(node, cell);
+        text.Finish(node, cell);
+    });
     return out.Status();
 }
 

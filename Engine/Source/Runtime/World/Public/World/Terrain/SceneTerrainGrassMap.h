@@ -26,8 +26,9 @@ struct SceneTerrainGrassMap {
     // RequestGrassMap이 준 번호다.
     uint32 request = 0;
     // None이 아니면 그리지 못했고 세 배열은 비어 있다. NotReady는 다시 요청하면 될 수 있다: 값이나
-    // 머티리얼이 아직 렌더러에 없거나, 요청한 뒤에 바뀌었다. Unsupported는 읽기가 끝난 머티리얼에
-    // grass 출력도 물리 머티리얼 출력도 World Position Offset도 없다는 뜻이다.
+    // 머티리얼이 아직 렌더러에 없거나, 요청한 뒤에 바뀌었거나, 렌더 연결이나 장치를 잃었다(잃은
+    // 동안에는 다시 요청해도 같다). Unsupported는 읽기가 끝난 머티리얼에 grass 출력도 물리 머티리얼
+    // 출력도 World Position Offset도 없다는 뜻이다.
     ErrorCode error = ErrorCode::None;
     // WPO까지 더한 정점 높이다(한 변의 정점 수의 제곱 개, 행 우선, heightmap과 같은 단위).
     Array<uint16> heights;
