@@ -516,6 +516,12 @@ ResolvedCollision ResolveCollisionValues(const CollisionProfileTable& table, Str
 
 } // namespace
 
+bool IsCollisionSurelyOff(StringView profileName, CollisionEnabled enabled) noexcept {
+    return SameName(profileName, "NoCollision") ||
+           (SameName(profileName, CustomCollisionProfileName) &&
+            enabled == CollisionEnabled::NoCollision);
+}
+
 ResolvedCollision ResolveCollision(const CollisionProfileTable& table, StringView profileName,
                                    const BodySettings& body) noexcept {
     return ResolveCollisionValues(table, profileName, body.collisionEnabled, body.objectType,

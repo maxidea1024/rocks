@@ -2,6 +2,7 @@
 #include "../Private/Viewport/LevelViewportPicking.h"
 
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/Commands/EditCommands.h>
@@ -40,6 +41,7 @@ namespace level_viewport_picking_tests_file {
 
 using editor::EditCommands;
 using editor::EditDocuments;
+using editor::EditorPickedItem;
 using editor::EditorViewportButton;
 using editor::EditorViewportClick;
 using editor::EditorViewportMarquee;
@@ -176,17 +178,18 @@ struct PickFixture {
         return render::RenderInstanceId{SlotHandle{static_cast<uint32>(slot), 1}};
     }
 
-    // 묶음의 자리는 세대 1만 살아 있다.
-    Optional<ObjectHandle> Resolve(render::RenderInstanceId instance,
-                                   render::EditorPickInstanceSlot picked) noexcept {
+    // 묶음의 자리는 세대 1만 살아 있다. 자리의 번호를 인스턴스 번호로 쓴다.
+    Optional<EditorPickedItem> Resolve(render::RenderInstanceId instance,
+                                       render::EditorPickInstanceSlot picked) noexcept {
         ++resolves;
         const usize slot = instance.slot.index;
         if (instance.slot.generation != 1 || picked.generation > 1 || slot >= PickInstanceSlots ||
             components[slot].IsNull()) {
-            return Optional<ObjectHandle>();
+            return NullOpt;
         }
 
-        return Optional<ObjectHandle>(components[slot]);
+        return EditorPickedItem{components[slot],
+                                picked.IsNull() ? -1 : static_cast<int32>(picked.slot)};
     }
 
     // 편집 요소 id는 칸 + 1이고 PickElementFrame 결과만 안다(NoteEditorPickFrame 고리 대신).
@@ -558,13 +561,15 @@ TEST(LevelViewportPicking_AsksModeFirst) {
     struct Asked {
         usize count = 0;
         ObjectHandle component;
+        int32 instance = -1;
         EditorViewportClick click;
         bool takes = false;
     } asked;
     fixture.picking.SetOnPicked(LevelViewportPickedHandler::CreateLambda(
-        [&asked](const EditorViewportClick& click, ObjectHandle component) noexcept {
+        [&asked](const EditorViewportClick& click, const EditorPickedItem& item) noexcept {
             ++asked.count;
-            asked.component = component;
+            asked.component = item.component;
+            asked.instance = item.instance;
             asked.click = click;
             return asked.takes;
         }));
@@ -612,6 +617,46 @@ TEST(LevelViewportPicking_AsksModeFirst) {
     REQUIRE(fixture.world->DestroyActor(maker));
     fixture.Click(EditorViewportButton::Left, NoKeys, 0);
     CHECK(asked.count == 5 && asked.component.IsNull());
+}
+
+// 인스턴스 묶음의 클릭은 맞은 인스턴스의 번호를 준다(51.5절). 결과가 오기 전에 그 자리가 바뀌었으면
+// 옆 칸의 것을 대신 주지 않는다. 모드가 받지 않은 클릭의 보통 선택은 그대로 옆 칸을 본다.
+TEST(LevelViewportPicking_GivesInstances) {
+    PickFixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle grass = fixture.Spawn(0);
+    const ObjectHandle rock = fixture.Spawn(1);
+    REQUIRE((!grass.IsNull() && !rock.IsNull()));
+    EditorPickedItem asked;
+    fixture.picking.SetOnPicked(LevelViewportPickedHandler::CreateLambda(
+        [&asked](const EditorViewportClick&, const EditorPickedItem& item) noexcept {
+            asked = item;
+            return false;
+        }));
+
+    // 3×1: 바위, 풀의 자리 7(가운데), 바위.
+    const auto apply = [&](uint32 generation) noexcept {
+        render::EditorPickResult result(fixture.allocator);
+        result.request = fixture.SendClick(EditorViewportButton::Left, NoKeys);
+        result.size = IntVec2(3, 1);
+        for (const usize slot : {usize{1}, usize{0}, usize{1}}) {
+            CHECK(result.instances.TryPushBack(PickFixture::Instance(slot)));
+            CHECK(result.instanceSlots.TryPushBack(
+                slot == 0 ? render::EditorPickInstanceSlot{7, generation}
+                          : render::EditorPickInstanceSlot{}));
+        }
+
+        fixture.picking.ApplyResult(result);
+    };
+    apply(1);
+    const ObjectHandle onlyGrass[] = {grass};
+    CHECK(asked.component == fixture.components[0] && asked.instance == 7);
+    CHECK(fixture.SelectionIs(onlyGrass));
+    apply(2);
+    const ObjectHandle onlyRock[] = {rock};
+    CHECK(asked.IsEmpty() && asked.instance == -1 && fixture.SelectionIs(onlyRock));
+    fixture.Click(EditorViewportButton::Left, NoKeys, 1);
+    CHECK(asked.component == fixture.components[1] && asked.instance == -1);
 }
 
 // 지형(Renderer 45.2.13절 TNR1e): 지형 칸은 그 component의 actor다. 지난 generation은 빈 곳이다.

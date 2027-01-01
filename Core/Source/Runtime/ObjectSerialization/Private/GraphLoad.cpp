@@ -702,6 +702,7 @@ BindStoredSubobjectType(TypeRegistry& types, LoadNode& node,
     if (!stored) {
         if (stored.Error() == ErrorCode::NotFound && options.skipUnknownNodeTypes) {
             node.storedType = header.Value().schema;
+            node.version = header.Value().schemaVersion;
             return Out::Success(StoredSubobjectType::Unregistered);
         }
 

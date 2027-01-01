@@ -214,6 +214,8 @@ protected:
     void NotifyVisibilityChanged() noexcept;
     // 구독자에게 현재 폴더가 바뀌었다고 알린다(DocumentListener::OnCurrentFolderChanged).
     void NotifyCurrentFolderChanged() noexcept;
+    // 구독자에게 목록에 드는 Actor가 바뀌었다고 알린다(DocumentListener::OnActorListChanged).
+    void NotifyActorListChanged() noexcept;
 
 private:
     friend class EditDocuments;

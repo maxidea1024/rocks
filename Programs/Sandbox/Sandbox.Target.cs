@@ -22,6 +22,7 @@ public sealed class SandboxTarget : TargetRules
         new("UiInventorySample", true),
         new("UiConversationSample", true),
         new("RenderTrace", true),
+        new("Foliage", true),
         new("NvidiaDlss", true) { Platforms = [NativePlatform.Windows] },
         new("IntelXeSS", true) { Platforms = [NativePlatform.Windows] },
         new("AppleMetalFX", true) { Platforms = [NativePlatform.MacOS] }

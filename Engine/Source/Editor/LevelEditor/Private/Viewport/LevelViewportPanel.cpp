@@ -319,8 +319,8 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
             picker->RequestMarqueePick(marquee);
         }));
     picking_.SetOnPicked(LevelViewportPickedHandler::CreateLambda(
-        [picker](const EditorViewportClick& click, ObjectHandle component) noexcept {
-            return picker->interaction_->OnPicked(click, component);
+        [picker](const EditorViewportClick& click, const EditorPickedItem& item) noexcept {
+            return picker->interaction_->OnPicked(click, item);
         }));
     if (args_.modes != nullptr) {
         interaction_->SetYieldQuery(LevelViewportInteraction::YieldQuery::CreateLambda(

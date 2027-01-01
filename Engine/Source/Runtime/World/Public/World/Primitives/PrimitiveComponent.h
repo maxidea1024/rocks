@@ -767,6 +767,18 @@ public:
         return bodySettings_;
     }
 
+    // body 값을 통째로 넣는다(UE FBodyInstance::CopyBodyInstancePropertiesFrom — PhysicsModule
+    // 7.1.28절). settings는 복사한다. 범위를 벗어난 값은 가장 가까운 값이 되고, 충돌 profile을 쓰는
+    // 컴포넌트는 object 종류·응답·켬을 profile의 값으로 다시 둔다(profile을 바꾸려면
+    // SetCollisionProfileName을 먼저 부른다). 등록된 컴포넌트는 body를 새로 만든다. 지금 값과
+    // 같으면 무동작이다. 오류(값 유지): 유한하지 않은 값은 InvalidArgument, 할당 실패. 통지 실패는
+    // 값을 쓴 뒤의 오류다.
+    //
+    // 사용 예(에셋이 가진 물리 설정을 컴포넌트에 옮긴다):
+    //   auto set = component.SetCollisionProfileName(type.collisionProfileName.View());
+    //   if (set) { set = component.SetBodySettings(type.bodySettings); }
+    Result<void> SetBodySettings(const BodySettings& settings) noexcept;
+
     // 실효 body 물리 재질 값이다(PhysicsModule 7.1.31절 PH7a2 — UE GetSimplePhysicalMaterial
     // 우선순위: 받은 override 값, 없으면 FallbackBodyMaterial — 정적 메시는 메시 재질, 그 밖은 UE
     // 기본 재질). body를 만들 때·weld할 때 쓰고, 바뀌면 body에 반영한다(밀도·질량을 다시 계산하고
