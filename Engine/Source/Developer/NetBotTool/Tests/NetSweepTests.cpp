@@ -532,6 +532,21 @@ TEST(NetSweepWindow_TakesTheSteadyCostOffTheJoins) {
     CHECK(IsNear(value("sent_bytes_per_join"), (15'000.0 - 1'000.0) / 8.0));
 }
 
+TEST(NetSweepWindow_MeasuresTheJoinsOfEveryServer) {
+    // 같은 때에 잰 두 서버다. 잰 길이는 더하지 않고 가장 긴 것이다.
+    NetSweepWindow first[] = {Window(1, 2.0), Window(2, 1.0)};
+    first[0].joins = 2;
+    first[1].joins = 1;
+    NetSweepWindow second = Window(1, 2.5);
+    second.joins = 3;
+    const Span<const NetSweepWindow> during[] = {Span<const NetSweepWindow>(first),
+                                                 Span<const NetSweepWindow>(&second, 1)};
+    NetSweepNumbers numbers(NetAllocator());
+    REQUIRE(MeasureNetSweepJoin(NetSweepSpans(during), {}, 1.5, 0.0, numbers));
+    CHECK(Named(NetSweepJoinMetrics(), numbers, "measured_seconds") == 3.0);
+    CHECK(Named(NetSweepJoinMetrics(), numbers, "joins") == 6.0);
+}
+
 TEST(NetSweepWindow_TellsWhenTheBudgetIsGone) {
     NetSweepWindow window = Window(1);
     window.ticks = 1'000;
