@@ -2,7 +2,7 @@
 
 [문서 목록](README.ko.md) · [10장 클래스 subobject](07-Pf1ClassSubobjects.ko.md) · [AssetSystem 5장](../AssetSystem/05-PackageFormat.ko.md)
 
-상태: 설계(2027-01-01, 교차 검증 전). 그래프의 건너뛰기와 Actor 되살리기(16.46.3절)만 구현했다.
+상태: 설계(2027-01-01, 교차 검증 셋 반영 — 16.46.10절). 그래프의 건너뛰기와 Actor 되살리기(16.46.3절)만 구현했다.
 
 ## 16.46 클래스에서 사라진 선언 부분
 
@@ -16,13 +16,13 @@
 |---|---|
 | 레벨 열기, 쿠킹의 원본 읽기 | 표 판정 `CheckWorldBodyTables`가 `CorruptPackage`로 거부한다. 그 Actor가 하나라도 있는 레벨은 통째로 열리지 않는다 |
 | prefab 원형 해석 | 같은 판정이라 원형이 없고, 놓인 인스턴스는 모두 펼치지 못한 배치가 된다 |
-| 레벨을 연 채 스크립트를 다시 올린 뒤의 저장 | prefab 수집이 옛 원형의 노드 타입을 정하다가 `Fatal`로 에디터를 끝낸다(`PrefabNodeJudge.cpp`, `PrefabOverrideRenumber.cpp`) |
+| 레벨을 연 채 스크립트를 다시 올린 뒤의 저장 | prefab 수집이 옛 원형의 노드 타입을 정하다가 `Fatal`로 에디터를 끝낸다(`PrefabNodeJudge.cpp`). 적용·되돌리기·풀기·쿠킹은 같은 까닭으로 `PrefabOverrideRenumber.cpp`의 `Fatal`에 닿는다 |
 | 지운 Actor·Component의 실행 취소 | 담아 둔 그래프를 거부한다(고침 — 16.46.3절) |
 | 에셋 패키지 열기 | `UnsupportedVersion`으로 거부한다(AssetSystem 5.8절 결정 1) |
 
 스크립트에서 Component 하나를 지우는 것은 흔한 편집이다. 파일은 손상되지 않았고, 에디터에서 열 수 없으므로 안내하는 "다시 저장"도 할 수 없다. 10.4절과 AssetSystem 5.8절의 "복원은 거부한다" 규칙이 잘못이었다.
 
-UE 5.8은 레벨을 그대로 연다. 블루프린트 Component는 `RerunConstructionScripts`가 새 클래스대로 다시 만들면서 사라진다. 네이티브 default subobject는 보통 객체로 읽은 뒤 `AActor::DestroyConstructedComponents`가 고아로 보고 파괴한다. 사라진 것이 root였으면 새 root가 그 월드 transform과 부착 부모를 이어받고, 거기 붙어 있던 다른 Actor는 새 root에 월드 위치를 지키며 다시 붙는다(`ActorConstruction.cpp`).
+UE 5.8은 레벨을 그대로 연다. 블루프린트가 선언한 Component는 `RerunConstructionScripts`가 새 클래스대로 다시 만들면서 사라진다. 이때 새 root가 옛 root의 월드 transform과 부착 부모를 이어받고, 사라진 Component에 붙어 있던 다른 Actor는 월드 위치를 지키며 새 root에 붙는다. C++이 선언한 것은 고아로 읽은 뒤 `AActor::DestroyConstructedComponents`가 파괴하고, 자식은 살아 있는 조상에 월드 위치를 지키며 붙는다(`USceneComponent::OnComponentDestroyed`).
 
 ### 16.46.2 규칙
 
@@ -30,7 +30,7 @@ UE 5.8은 레벨을 그대로 연다. 블루프린트 Component는 `RerunConstru
 
 **V2 — 쿠킹한 것은 지금처럼 거부한다.** 쿠킹 본문의 클래스가 달라졌으면 다시 쿠킹해야 한다. 다만 `CorruptPackage`가 아니라 기본값 지문이 다를 때와 같은 `UnsupportedVersion`과 "recook" 로그로 알린다. 파일이 깨진 것이 아니기 때문이다.
 
-**V3 — 진짜 손상은 지금처럼 거부한다.** 표의 정렬·중복 위반, 소유 노드가 앞에 없거나 객체 노드가 아님, 같은 `(소유 노드, SubobjectGuid)`가 둘, 본문에 노드가 있는데 표에 행이 없음이 그렇다.
+**V3 — 진짜 손상은 지금처럼 거부한다.** 표의 정렬·중복 위반, 소유 노드가 앞에 없거나 객체 노드가 아님, 같은 `(소유 노드, SubobjectGuid)`가 둘, 본문에 노드가 있는데 표에 행이 없음이 그렇다. 사라진 노드는 형제 이름 검사를 지나가므로 둘 겹침은 따로 본다.
 
 **V4 — 열린 레벨은 읽기 전용이 아니고 dirty도 아니다.** 파일은 저장할 때까지 그대로다. 저장하기 전에 선언을 되돌리고 다시 열면 값이 모두 돌아온다. 저장하면 사라진 부분의 값도 파일에서 사라진다. 선언을 지운 사람이 정한 일이고, UE도 같다. 타입이 등록되지 않아 건너뛴 객체(LP9)는 플러그인이 꺼졌을 수도 있으므로 지금처럼 읽기 전용이다.
 
@@ -38,75 +38,118 @@ UE 5.8은 레벨을 그대로 연다. 블루프린트 Component는 `RerunConstru
 
 **V6 — 자리를 지킨다.** 사라진 Component가 Actor의 root였거나 다른 Component의 부착 부모였으면 16.46.5절로 옮긴다.
 
-**V7 — 타입도 함께 지운 경우.** Component 클래스까지 지우면 본문의 타입 행도 등록되어 있지 않다. 그 타입을 쓰는 노드가 사라진 선언 부분뿐이면 V1과 같다. 객체 노드가 하나라도 쓰면 지금 규칙(레벨은 LP9 건너뛰기와 읽기 전용, prefab은 거부)이다.
+**V7 — 타입도 함께 지운 경우.** Component 클래스까지 지우면 본문의 타입 행도 등록되어 있지 않다. 그 타입을 쓰는 노드가 사라진 부분(Outer 자손 포함)뿐이면 V1과 같다. 살아 있는 노드가 하나라도 쓰면 지금 규칙(레벨은 LP9 건너뛰기와 읽기 전용, prefab은 거부)이다.
 
-**V8 — 죽지 않는다.** 원형이나 기록이 가진 노드의 선언이 지금 클래스에 없는 것은 계약 위반이 아니라 정상 상태다. 그것을 `Fatal`이나 `ROCKS_ASSERT`로 막는 자리를 모두 정상 경로로 바꾼다.
+**V8 — 죽지 않는다.** 기록이 가진 옛 원형의 선언이 지금 클래스에 없는 것은 계약 위반이 아니라 생길 수 있는 상태다. 그것을 `Fatal`로 막는 두 자리는 로그와 오류로 바꾼다. 16.46.6절대로면 그 오류도 나지 않아야 하지만, 나더라도 그 저장만 거부된다.
+
+**V9 — 필수 참조.** 필수 필드가 사라진 부분을 가리켰으면 열리고 펼쳐진다. 지금처럼 저장과 쿠킹은 빈 필수 필드를 거부하므로, 채우기 전에는 저장할 수 없다. V5의 Warning에 그 Actor와 필드를 적는다.
 
 ### 16.46.3 그래프(ObjectSerialization)
 
 `ObjectGraphLoadOptions::skipMissingSubobjects`를 켜면 표에 없는 선언 subobject 노드와 Outer 자손을 만들지 않는다. 규칙은 `skipNodes`의 노드와 같다: `GraphNodeSummary`의 `skipped`와 `removed`가 참이고 `Nodes()`의 자리는 null이다. 노드마다 진단 `UnknownNodeSkipped`(이유 `UnknownNodeSkippedSubobject`)를 한 번 낸다. 끄면 지금처럼 `InvalidArgument`다.
 
-- `GraphNodeSummary::vanished`를 더한다. 표에서 사라진 그 노드만 참이다(자손은 `removed`만 참). 부르는 쪽이 사라진 것과 호출자가 지운 것을 가른다.
-- **root와 부착 부모의 선언을 지키기.** 저장은 소유 객체의 `SubobjectRoot` 필드와 선언 subobject의 `SubobjectAttach` 필드를 기준과 같아도 쓴다. 그 값이 사라진 노드를 가리키면 지금은 null이 되어, 새 클래스가 정한 root와 부착 부모까지 지운다. 이 두 필드의 값이 사라진 노드(또는 그 자손)를 가리키면 쓰지 않고 instancing이 둔 값을 남긴다. 저장한 값이 null이면 지금처럼 null이다.
-- 이벤트 연결의 대상이 사라진 노드면 그 연결만 빠진다(`keepUnresolvedEventBindings`와 상관없다).
+- `GraphNodeSummary::vanished`를 더한다. 표에서 사라진 그 노드만 참이다(자손은 `removed`만 참). 부르는 쪽이 사라진 것과 호출자가 지운 것을 가른다. 사라진 것 아래의 선언 subobject 노드는 자손이다.
+- 사라진 노드의 `(소유 노드, SubobjectGuid)`가 겹치면 `CorruptData`다(V3).
+- 이벤트 연결의 대상이 사라진 노드면 그 연결만 빠진다.
+- root와 부착 필드는 그래프가 따로 다루지 않는다. null이 된 것을 16.46.5절이 채운다.
 - `World::RestoreActor`와 `World::RestoreComponent`가 켠다(구현했다). Level 묶음에 넣는 콜백은 null 자리를 지나간다.
 
 ### 16.46.4 본문(WorldBody)
 
-- `WorldBodyTableOptions::vanishedSubobjects`와 `WorldBodyLoadOptions`의 같은 이름 칸을 두지 않는다. Editor 구성이면 늘 V1이다. 부르는 곳마다 고르게 하면 한 곳이 빠진다.
-- `CheckWorldBodyTables`: Editor에서 소유 타입이 선언하지 않는 subobject 행은 `WorldBodyTableCheck::vanishedSubobjects`(소유 타입, SubobjectGuid — 표 순)에 담고 계속한다. 이 목록이 비지 않고 등록되지 않은 타입 행이 있으면 `deferredTypes`에 담고 계속한다(V7). 노드를 볼 수 있는 `ValidateWorldBody`가 마무리한다: 그 타입의 객체 노드가 있으면 그래프 1단계가 지금처럼 `NotFound`를 낸다.
-- Cooked에서 같은 행은 `UnsupportedVersion`이다(V2).
-- `WorldBodyStage::Validate`: 사라진 노드와 자손은 타입 없이 지나가고, `(소유 타입, SubobjectGuid)` 행은 쓰인 것으로 센다. 사라진 노드가 있으면 쓰이지 않은 타입 행을 손상으로 보지 않는다(삭제 표지와 같은 완화).
-- `SkippedNodes()`는 모르는 타입만 센다. 사라진 노드는 `VanishedNodes()`(노드 번호 목록)로 따로 낸다. 그래서 읽기 전용 판정이 바뀌지 않는다.
-- `DescribeWorldBody`도 사라진 선언을 받는다(저장한 byte에서 표를 다시 만드는 자리가 쓴다). 표에는 사라진 행을 넣지 않는다.
-- V5의 로그는 `ReportVanishedSubobjects(stage, label, …)` 한 함수가 낸다. Actor 이름은 부르는 쪽이 노드 번호로 묻는 함수를 준다(WorldBody는 World에 기대지 않는다).
+- 켜고 끄는 옵션을 두지 않는다. Editor 구성이면 늘 V1이다. 부르는 곳마다 고르게 하면 한 곳이 빠진다.
+- `CheckWorldBodyTables`: Editor에서 소유 타입이 선언하지 않는 subobject 행은 `WorldBodyTableCheck::vanished`에 담고 계속한다. 그런 행이 있으면 등록되지 않은 타입 행도 계속한다(V7). 그 타입을 살아 있는 노드가 쓰면 그래프 1단계가 `NotFound`를 내므로, 그 타입 이름의 Error 로그는 `ValidateWorldBody`가 실패할 때 낸다. Cooked에서 같은 행은 `UnsupportedVersion`이다(V2).
+- `WorldBodyStage::Validate`는 사라짐을 표 판정이 아니라 그래프에서 정한다(`options.judged`로 앞선 판정을 쓰는 길이 있다). 사라진 노드와 자손은 타입 없이 지나가고, `(소유 타입, SubobjectGuid)` 행은 쓰인 것으로 센다. 사라진 노드가 있으면 쓰이지 않은 타입 행을 손상으로 보지 않는다(삭제 표지와 같은 완화).
+- `SkippedNodes()`는 모르는 타입만 센다(진단의 이유로 거른다). 사라진 노드는 `VanishedNodes()`(노드 번호)로 따로 낸다. 사라진 노드만 쓰는 타입은 `SkippedTypes()`에서 뺀다. 그래서 읽기 전용과 플러그인 안내가 잘못 나오지 않는다.
+- `DescribeWorldBody`는 방금 인코딩한 byte만 보므로 바꾸지 않는다.
+- 지금 클래스의 지문(`WorldTypeFingerprint`)에 SubobjectGuid를 넣는다. 지금은 값만 있어서, 부분을 지우고 같은 타입의 새 부분을 더하면 쿠킹 키와 원형 키가 그대로다. 그러면 옛 쿠킹본이 거부되는데도 다시 쿠킹되지 않는다.
+- 레벨·prefab의 복제와 문구 재발급은 저장한 표가 지금 클래스와 다르면 거부하고 다시 저장하라고 안내한다. 클래스를 바꾼 모든 경우의 지금 규칙이라 그대로 둔다.
 
 ### 16.46.5 자리 옮기기(World)
 
-`World/VanishedComponents.h`에 함수 하나를 둔다. 입력은 그래프 byte의 NodeTable, 만든 노드, 사라진 노드 번호, `droppedReference`가 모은 (노드, 필드, 대상) 목록이다. 객체를 만든 뒤 편입하기 전에 부른다. 사라진 Component의 부착 부모·socket·상대 transform·절대 플래그는 그 노드의 Record에서 읽는다(`FindRecordUnit`, `LoadStructRecord`). Record에 없는 필드는 그 Component 타입의 클래스 기본값이다. 사라진 선언이 준 기본값은 이제 어디에도 없기 때문이다. 타입도 등록되지 않았으면 읽을 수 있는 것만 쓰고, 나머지는 `SceneComponent` 기본값이다.
+`World/VanishedComponents.h`의 `RelocateVanishedComponents` 하나가 맡는다. 입력은 열린 생성 문맥, 그래프의 노드 표, 만든 노드, 사라진 노드 번호, 외부 참조 표다. 필드를 적용한 뒤, override를 적용하고 편입하기 전에 부른다.
 
-| 경우 | 결과 |
-|---|---|
-| 사라진 것이 Actor의 root | 새 클래스의 root가 사라진 root의 상대 transform, 부착 부모, socket, 절대 플래그를 이어받는다 |
-| 새 클래스에 root가 없다 | 아무것도 잇지 않는다. 자식은 아래 규칙에서 붙을 곳이 없으므로 떼고 월드 위치를 지킨다 |
-| 선언 부분이 사라진 것에 붙어 있었다 | 새 클래스가 정한 부착 부모에 붙고 저장된 상대 값을 지킨다(16.46.3절). 클래스가 부모를 정하지 않으면 다음 줄과 같다 |
-| 실행 중에 더한 Component나 다른 Actor의 Component가 붙어 있었다 | 사라진 것을 가졌던 Actor의 root에 붙인다. 상대 transform을 다시 계산해 월드 위치를 지킨다. socket은 비운다 |
+**값 읽기.** 사라진 Component의 부착 부모, socket, 상대 transform은 그 노드의 Record에서 읽는다. Record에 없는 값은 그 Component 타입의 클래스 기본값이다. Transform은 달라진 멤버만 저장되므로 멤버마다 따로 찾는다. 사라진 선언이 준 기본값은 이제 어디에도 없어서, 그 값을 고치지 않았던 부분은 조금 다른 자리에 놓일 수 있다. 타입이 등록되지 않았으면 `SceneComponent`의 기본값을 쓴다.
 
-- 사라진 것이 이어져 있으면(V에 붙은 W도 사라짐) 살아 있는 조상이나 그래프 끝까지 transform을 곱한다.
-- 부르는 곳: `PrepareLevelBody`(커밋 뒤, 편입 앞), prefab spawn(`PrefabGraphStage`의 모든 그래프와 override를 적용한 뒤, Commit 앞), `World::RestoreActor`.
-- 재생성(ScriptRuntime 30장)의 규칙과 결과가 같다: 레벨을 연 채 스크립트를 다시 올린 것과, 닫고 다시 연 것이 같은 자리에 놓인다.
-- 레벨의 Component 부가 데이터 행(지형·메시의 native 데이터)이 사라진 Component의 것이면 버리고 V5의 알림에 포함한다. 맞추지 못한 행으로 세어 읽기 전용으로 만들지 않는다.
+**규칙.**
+
+1. 사라진 것이 Actor의 root면 새 클래스가 정한 root가 상대 transform과 부착 부모와 socket을 이어받는다. 부모가 없었으면 없는 것도 이어받는다. 새 root의 저장된 부착 부모는 쓰지 않는다(옛 root 아래에 있던 값이라 순환이 될 수 있다).
+2. 선언 부분의 부착 부모가 사라졌으면 새 클래스가 정한 부모에 붙고 저장된 상대 값을 지킨다. 클래스가 부모를 정하지 않으면 3번과 같다.
+3. 더한 Component나 다른 Actor의 Component가 사라진 것에 붙어 있었으면 사라진 것을 가졌던 Actor의 root에 붙고, 월드 위치를 지키게 상대 transform을 다시 계산한다. 계산은 옛 부착 사슬을 옛 root까지 곱한다. 옛 root에 직접 붙어 있었으면 상대 값과 socket이 그대로이고, 아니면 socket을 비운다.
+4. 붙을 root가 없거나, 옛 사슬이 root에 닿지 않거나, 붙이면 순환이거나, Static 자식을 Static이 아닌 부모에 붙여야 하면 떼고 사슬의 끝을 기준으로 한 자리를 지킨다. 편입이 끊게 두면 끊긴 항목으로 세어 읽기 전용이 된다.
+
+UE가 C++ 부분에서 하듯 가장 가까운 살아 있는 조상에 붙이는 방법도 있다. 블루프린트 규칙과 지금의 스크립트 재생성 규칙이 root라서 root로 통일한다. 회전과 비균등 크기가 섞이면 월드 위치를 정확히 지킬 수 없는 것은 엔진의 다른 부착과 같다.
+
+**부르는 곳.** `CommitLevelBody`(레벨을 여는 모든 길과 쿠킹의 원본 읽기가 지난다 — 저장하지 않고 쿠킹해도 편집기와 자리가 같다), prefab 펼치기(16.46.6절), `World::RestoreActor`의 준비 콜백.
+
+**재생성도 같은 규칙으로 고친다.** 스크립트를 다시 올릴 때 잃은 부모의 자식은 새 root에 붙지만 옛 상대 값을 그대로 써서, 잃은 것이 root가 아니면 자리가 튄다(UE는 월드 위치를 지킨다). 3번으로 바꾼다. 그래야 레벨을 연 채 다시 올린 것과 닫고 다시 연 것이 같다.
+
+**부가 데이터 행.** 레벨의 Component 부가 데이터 행(지형·메시의 native 데이터)은 이름 경로와 타입으로 대상을 찾는다. 사라진 부분의 이름은 파일에 없으므로 다음으로 가른다: 그 Actor에 같은 타입의 사라진 노드가 있고, 경로가 풀리지 않거나 다른 타입으로 풀린다. 그런 행은 버리고 V5의 알림에 포함한다. 맞추지 못한 행으로 세지 않는다.
+
+**놓인 prefab 안의 부분에 붙은 자식**은 배치 참조 행이 잇는다. 행의 대상이 사라졌으면 지금처럼 고아 참조로 보관한다(16.45.16절).
 
 ### 16.46.6 prefab
 
-- **원형**: 사라진 노드도 원형에 남는다. 노드 번호·NodeGuid·주소가 그대로라 놓인 배치의 override와 중첩의 번호가 어긋나지 않는다. `PrefabArchetypeNodeType`은 지금처럼 소유 노드와 SubobjectGuid를 가진다. 그래프 import 타입 표에서는 대상이 없는 것과 같은 빈 타입이 된다.
-- **spawn**: 그래프가 사라진 노드를 건너뛴다. 추적 항목의 `nodes`는 null이고, 그 번호를 `lostNodes`에 넣는다. `lostNodes`는 스크립트 재생성이 지운 선언 부분을 적는 자리이며 뜻이 같다: 수집은 이 노드를 사용자가 지운 것으로 적지 않고, 가리키는 override를 옛 주소째 `unapplied`로 옮긴다. 그래서 배치의 override도 선언을 되돌리면 다시 살아난다.
-- **노드 타입 정하기**: `JudgePrefabNodes`와 `PrefabNodeTypeTable::Read`는 사라진 노드의 lease를 비우고 계속한다. 빈 lease는 `IsNativeA`가 거짓이라 대부분의 판정이 저절로 맞다. `Schema()`나 기준 레코드를 묻는 자리는 먼저 `IsValid()`를 본다. Outer가 사라진 노드인 객체 노드도 사라진 것으로 본다.
-- 사라진 노드인데 객체가 살아 있으면 재생성이 아직 끝나지 않은 것이다. 로그를 남기고 `InvalidArgument`로 그 저장만 거부한다.
-- **prefab을 열어 저장**: 저장한 본문에 사라진 노드가 없다. 배치가 가진 그 노드의 override는 그때부터 고아다(지금 규칙 그대로).
-- **쿠킹 펼치기**(`PrefabExpand`, `PrefabCookFlatten`): 원본은 Editor 구성으로 읽으므로 V1이고, 결과 본문에는 사라진 노드가 없다.
-- `PrefabInheritedText.cpp ArchetypeNodeType`은 `CorruptData` 대신 "이어받은 문구 없음"으로 답한다.
+**원형에는 사라진 노드가 남지 않는다.** Editor 구성으로 원형을 해석할 때 본문에 사라진 부분이 있으면, 중첩이 없는 prefab도 펼치기(`PrefabExpander`)로 보낸다. 펼치기는 본문을 임시 Registry에 올리고 자리를 옮긴 뒤 다시 인코딩한다. 그 뒤의 spawn·수집·되돌리기·적용·풀기·쿠킹은 사라진 노드를 만나지 않는다. override는 번호가 아니라 (경로, NodeGuid) 주소로 대상을 찾으므로 번호가 당겨져도 어긋나지 않는다.
+
+노드를 원형에 남기고 spawn마다 건너뛰는 처음 안은 버렸다. 새 root가 이어받은 자리를 수집이 override로 적어서, 열고 저장만 해도 배치가 그 값에 고정된다.
+
+펼치기에서 고칠 것:
+
+- 본문 층의 사라진 노드는 펼친 노드에 넣지 않는다. 본문 번호와 펼친 번호가 달라지므로 대응표를 둔다. 교차 참조 행의 referrer와 행 진단이 이 표를 쓴다. referrer가 사라진 행은 버리고 알린다.
+- 대상이 사라진 별칭은 버린다(지금은 본문 층에서 `CorruptData`다).
+- 자리 옮기기는 층을 올린 바로 뒤, 묶음의 override를 적용하기 전이다. 그래서 override가 이긴다.
+- 빈 필수 필드를 인코딩이 거부하지 않게 하고, 원형에 표지를 남긴다. 편집 World의 spawn은 그 표지가 있으면 빈 필수 필드를 Warning으로 낮춘다. 쿠킹은 거부한다(V9).
+
+**사라진 root의 override.** 배치나 변형이 사라진 root의 상대 transform이나 부착을 override했으면, 그대로 두면 따로 옮겨 둔 Actor가 prefab의 기본 자리로 돌아간다. 원형이 `(사라진 root의 주소 → 새 root)` 표를 가지고, 옛 스키마 항목을 올리는 단계(`MigrateOverrideSet`)가 그 네 필드(`relativeTransform`, `attachParent`, `attachSocket`, 절대 플래그)의 항목만 새 root 주소로 옮긴다. 새 root에 같은 항목이 이미 있으면 그것이 이긴다. 사라진 부분의 다른 항목은 지금처럼 고아로 보관한다(16.6절). 저장하면 옮긴 주소로 적힌다.
+
+**이미 펼친 인스턴스.** 스크립트를 다시 올리면 기록은 옛 원형을 쥐고 있다. 재생성 listener(`PrefabWorld::OnRegenerationRemap`)가 잃은 선언 노드가 있는 기록의 원형을 같은 펼치기로 정리해 바꾸고, `nodes`와 `lostNodes`를 주소로 옮긴다. 같은 원형을 쓰는 인스턴스는 한 번만 정리한다. 추가 중첩을 가진 원형은 층마다 정리해 다시 쌓는다. 정리에 실패하면 옛 원형을 두고 Error를 남기며, V8이 저장을 거부한다.
+
+**해석 키와 타입.** 원형 키 계산과 원형 마무리의 타입 lease는 등록되지 않은 타입에서 실패한다. 사라진 부분이 있는 Editor 본문이면 키에는 미등록 표지를 넣고 lease는 건너뛴다. 객체 노드가 그 타입을 쓰면 원형을 만들 때 `NotFound`로 거부한다(V7).
+
+**prefab을 열어 저장**하면 본문에서 사라진 부분이 없어진다. 배치가 가진 그 부분의 override는 그때도 고아로 남는다.
 
 ### 16.46.7 에셋 패키지
 
-AssetSystem 5.8절 결정 1을 이 절의 규칙으로 바꾼다. 에디터 패키지는 V1·V4·V5로 읽는다: `CheckDeclaredSubobjects`가 거부하는 대신 사라진 export를 모아 알리고, `PackageLoad`가 `skipMissingSubobjects`를 켠다. 다른 패키지의 import가 사라진 export를 가리키면 끊긴 참조다(7.33절). 쿠킹 패키지는 지금처럼 `UnsupportedVersion`이다. 그 코드는 UI의 여섯째 묶음(b2032e3cd0)에 있으므로 구현은 그것이 트렁크에 든 뒤에 한다. 지금 선언 부분을 가진 제품 에셋은 없어서 급하지 않다.
+AssetSystem 5.8절 결정 1을 이 절의 규칙으로 바꾼다(UI와 합의). 에디터 패키지는 V1·V4·V5로 읽는다. 쿠킹 패키지는 지금처럼 `UnsupportedVersion`이다. 그 코드는 UI의 여섯째 묶음(b2032e3cd0)에 있으므로 구현은 그것이 트렁크에 든 뒤에 한다. 지금 선언 부분을 가진 제품 에셋은 없어서 급하지 않다.
+
+건너뛴 export는 사라진 export와 그 Outer 자손이다. `CheckDeclaredSubobjects`가 그 목록을 그래프보다 먼저 만든다. 함께 고칠 자리:
+
+- `CrossCheck`의 저장 버전 대조에서 건너뛴 노드를 뺀다(버전이 0이다).
+- `BulkIndex`, `Dependencies`의 Hard, `ObjectImports`의 쓰임 검사: 건너뛴 export가 있을 때만 남는 것을 받는다. 디코딩한 값의 대상이 목록에 있는지는 계속 본다. 읽기 전용으로 피하지 않는다.
+- `NoteRecordSoftReferences`와 이름 충돌 검사는 건너뛴 export를 보지 않는다.
+- `InstantiatePackages`는 아무도 쓰지 않고 쓰이는 import의 outer도 아닌 import를 풀지 않는다. 대상이 지워졌어도 실패하지 않게 한다.
+- V7: 미등록 타입 때문에 켠 `readOnly`와 거부를, 그 타입을 쓰는 export가 모두 건너뛸 것이면 되돌린다.
+- 같은 이름으로 지웠다 다시 선언하면(Guid만 다름) 다른 패키지의 import는 이름으로 새 객체에 이어진다. 같은 패키지 안의 참조는 null이다.
+- 선언의 **타입이 바뀌어** 값을 버리면 읽기 전용이고 **선언을 지우면** 쓸 수 있는 것은 의도한 차이다. 타입이 바뀐 부분은 아직 있어서 사용자가 값도 남았다고 여기지만, 지운 부분은 값이 사라질 것을 안다.
+
+색인의 의존에는 다시 저장하기 전까지 건너뛴 노드의 것이 남는다. Hard 대상이 지워진 채 쿠킹하는 경우는 구현할 때 시험으로 정한다.
 
 ### 16.46.8 구현 순서
 
-1. VS1: 그래프 — `vanished`, root·부착 선언 지키기, 이벤트.
-2. VS2: 본문 — 표 판정, `Validate`, `VanishedNodes`, 알림.
-3. VS3: 자리 옮기기와 `RestoreActor`, 레벨 열기 결과와 부가 데이터 행.
-4. VS4: prefab — 원형, spawn의 `lostNodes`, 타입 정하기의 두 `Fatal`과 같은 가정을 한 자리.
+1. VS1: 그래프의 `vanished`와 겹침 검사, 본문의 표 판정·`Validate`·알림, 지문의 SubobjectGuid.
+2. VS2: 자리 옮기기, `CommitLevelBody`·`RestoreActor`, 레벨 열기 결과와 부가 데이터 행, 재생성 규칙.
+3. VS3: prefab — 펼치기로 정리, 키와 lease, 필수 필드 표지, 사라진 root의 override.
+4. VS4: 이미 펼친 인스턴스의 원형 바꾸기와 두 `Fatal`.
 5. VS5: 에셋 패키지(여섯째 묶음 뒤).
 
 ### 16.46.9 시험
 
 | 묶음 | 보는 것 |
 |---|---|
-| 그래프 | 건너뛰기, 자손, 참조 null, 필수 참조는 알림만, root·부착 필드는 클래스 값, 저장한 null root는 null, 이벤트 연결, 끄면 거부, 손상은 켜도 거부 |
-| 본문 | Editor는 열고 목록에 담음, Cooked는 `UnsupportedVersion`, 타입도 등록되지 않음(사라진 것만 쓰면 열림, 객체 노드가 쓰면 거부), 표에 없는 행·중복 행은 손상, 알림은 클래스마다 한 번 |
-| 자리 | root가 사라짐(부모에 붙은 Actor, socket, 회전과 크기), 새 root 없음, 사라진 것이 이어짐, 다른 Actor의 자식, 선언 형제 |
-| 레벨 | 저장 → 선언 제거 → 열기(읽기 전용·dirty 아님, 파일 byte 그대로) → 저장 → 다시 열기(알림 없음), 저장 전에 선언을 되돌리면 값이 그대로, 저장 뒤에 되돌리면 기본값, 쿠킹이 되고 게임이 읽음 |
-| prefab | 놓인 인스턴스가 펼쳐짐, 사라진 부분의 override가 저장과 다시 열기를 지나도 남고 선언을 되돌리면 적용됨, 레벨을 연 채 다시 올린 뒤의 저장·적용·되돌리기·풀기, 중첩과 변형, 부분 그래프 |
+| 그래프 | 건너뛰기, 자손, 참조 null, 필수 참조는 알림만, 이벤트 연결, 겹친 노드는 손상, 끄면 거부, 손상은 켜도 거부 |
+| 본문 | Editor는 열고 목록에 담음, Cooked는 `UnsupportedVersion`, 타입도 등록되지 않음(사라진 것만 쓰면 열리고 읽기 전용 아님, 살아 있는 노드가 쓰면 지금 규칙), 표에 없는 행·중복 행은 손상, 알림은 클래스마다 한 번, Guid만 바꾸면 키가 바뀜 |
+| 자리 | root가 사라짐(부모에 붙은 Actor, socket, 회전과 크기), 새 root가 옛 root의 자식이던 것, root에서 P를 지나 S로 이어진 것을 S 아래로 뒤집은 클래스(순환), 새 root 없음, 사라진 것이 이어짐, 다른 Actor의 자식, 선언 형제, Static 자식과 Movable root, Transform 멤버 하나만 저장된 것 |
+| 레벨 | 저장 → 선언 제거 → 열기(읽기 전용·dirty 아님, 파일 byte 그대로) → 저장 → 다시 열기(알림 없음), 저장 전에 선언을 되돌리면 값이 그대로, 저장하지 않고 쿠킹한 자리가 편집기와 같음, 필수 참조가 비면 저장 거부, 부가 데이터 행 |
+| 재생성 | root가 아닌 부분을 지운 뒤 다시 올린 자리와 닫고 다시 연 자리가 같음 |
+| prefab | 놓인 인스턴스가 펼쳐짐, **열고 저장만 하면 override가 0**, 사라진 root의 자리 override, 다른 override는 고아로 남고 선언을 되돌리면 적용됨, 중첩·변형, 교차 참조 행의 번호, 사라진 대상의 별칭, 필수 참조, 타입까지 지움 |
+| 다시 올리기 | 레벨을 연 채 다시 올린 뒤의 저장·적용·되돌리기·풀기가 끝나고 override가 늘지 않음, 추가 중첩을 가진 인스턴스 |
 | 되살리기 | 지운 Actor·Component의 실행 취소(묶인 Level 포함), 필수 참조, root가 사라진 Actor |
 | Sparks | 실제 프로그램 둘(선언 있음·없음)로 레벨 왕복 하나 |
+
+### 16.46.10 교차 검증에서 바뀐 것
+
+- 원형에 사라진 노드를 남기는 안을 버리고 해석할 때 정리한다(가짜 override, 펼치기의 번호 어긋남, 빈 lease에서 죽는 자리들이 한꺼번에 없어진다).
+- 자리 옮기기를 레벨 열기가 아니라 모든 읽기가 지나는 커밋 앞에 둔다.
+- root와 부착 필드를 그래프가 따로 지키는 안을 버렸다(자리 옮기기가 클래스 표로 채운다).
+- 재생성이 자리를 지킨다는 가정이 틀려서, 재생성을 고치기로 했다.
+- 더한 규칙: 순환과 Mobility(4번), 필수 참조(V9), 사라진 root의 override, 지문의 SubobjectGuid, 미등록 타입의 키와 lease, 겹친 노드의 손상 검사.
