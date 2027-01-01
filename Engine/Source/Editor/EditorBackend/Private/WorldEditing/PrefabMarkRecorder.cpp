@@ -42,7 +42,7 @@ Result<void> AddField(Array<Guid>& fields, const Guid& field) noexcept {
 Result<uint32> NumberTarget(ObjectHandle target, bool weak, void* user) noexcept {
     (void)weak;
     auto& targets = *static_cast<HashMap<ObjectHandle, uint32>*>(user);
-    const uint32 next = static_cast<uint32>(targets.Size()) + 1;
+    const uint32 next = static_cast<uint32>(targets.Count()) + 1;
     auto entry = targets.FindOrAdd(ObjectHandle(target), uint32(next));
     return entry ? Result<uint32>::Success(*entry.Value().value)
                  : Result<uint32>::Failure(entry.Error());
