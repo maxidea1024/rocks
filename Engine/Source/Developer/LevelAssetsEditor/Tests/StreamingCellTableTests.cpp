@@ -123,10 +123,11 @@ Result<void> FillCell(Allocator& allocator, MemoryBulkSource& bulk, usize index,
         filled = cell.bodySubobjects.TryPushBack(row);
     }
 
-    filled = filled ? AddReferences(allocator, firstAsset, shape.assets, cell.assets) : filled;
+    filled =
+        filled ? AddReferences(allocator, firstAsset, shape.assets, cell.assets) : Move(filled);
     filled = filled ? AddReferences(allocator, firstAsset + 20, shape.softReferences,
                                     cell.softReferences)
-                    : filled;
+                    : Move(filled);
     for (usize data = 0; filled && data < shape.dataRows; ++data) {
         LevelComponentData row(allocator);
         row.entity = Guid{index + 1, data + 1};
@@ -134,8 +135,9 @@ Result<void> FillCell(Allocator& allocator, MemoryBulkSource& bulk, usize index,
         row.codec = WorldBodyCodec::Zstd;
         row.rawBytes = index + data;
         filled = row.subPath.TryAssign(data % 2 == 0 ? "" : "Mesh");
-        filled = filled ? AddBytes(bulk, value, static_cast<uint8>(data + 10), row.data) : filled;
-        filled = filled ? cell.componentData.TryPushBack(Move(row)) : filled;
+        filled =
+            filled ? AddBytes(bulk, value, static_cast<uint8>(data + 10), row.data) : Move(filled);
+        filled = filled ? cell.componentData.TryPushBack(Move(row)) : Move(filled);
     }
 
     if (filled && shape.spatialData) {
@@ -144,10 +146,10 @@ Result<void> FillCell(Allocator& allocator, MemoryBulkSource& bulk, usize index,
         cell.lightingCodec = WorldBodyCodec::Zstd;
         cell.lightingRawBytes = index + 300;
         filled = AddBytes(bulk, value, 2, cell.navigationData);
-        filled = filled ? AddBytes(bulk, value, 3, cell.lightingPart) : filled;
-        filled = filled ? AddBytes(bulk, value, 4, cell.lightingVolume) : filled;
-        filled =
-            filled ? AddReferences(allocator, firstAsset + 30, 2, cell.lightingTextures) : filled;
+        filled = filled ? AddBytes(bulk, value, 3, cell.lightingPart) : Move(filled);
+        filled = filled ? AddBytes(bulk, value, 4, cell.lightingVolume) : Move(filled);
+        filled = filled ? AddReferences(allocator, firstAsset + 30, 2, cell.lightingTextures)
+                        : Move(filled);
     }
 
     return filled;
