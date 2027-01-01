@@ -340,6 +340,13 @@ ROCKS_RENDERER_API bool ShadowCasterDeforms(const RenderScene& scene, uint32 row
 // 후보 아님). RenderInstanceMovable이거나 ShadowCasterDeforms이면 참이다. row는 살아 있는 행이다.
 ROCKS_RENDERER_API bool ShadowCasterOftenMoving(const RenderScene& scene, uint32 row) noexcept;
 
+// 그림자 하나에서 row에 쓸 크기 문턱이다. cachesStatic(정적 물체의 그림자를 저장해 두는 그림자)이면
+// 자주 움직이는 물체에만 threshold를 쓰고 나머지는 0(크기로 빼지 않음)이다. 정적 물체가 잠깐 움직임
+// 몫에 있는 동안(LOD가 바뀌는 중이거나 GPU 행을 기다리는 중)에도 0이다. 그래야 정적 몫으로 옮길 때
+// 그림자가 생겼다 사라지지 않는다. row는 살아 있는 행이다.
+ROCKS_RENDERER_API double ShadowCasterSizeThreshold(const RenderScene& scene, uint32 row,
+                                                    bool cachesStatic, double threshold) noexcept;
+
 // 자주 움직이는 물체로 보는 까닭이 RenderInstanceMovable 하나뿐인가다. Mobility를 바꾸면 그림자
 // 캐시에 들 수 있다(43.5h절). row는 살아 있는 행이다.
 ROCKS_RENDERER_API bool ShadowCasterMovableOnly(const RenderScene& scene, uint32 row) noexcept;

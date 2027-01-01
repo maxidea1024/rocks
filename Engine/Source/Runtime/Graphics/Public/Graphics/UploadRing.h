@@ -20,10 +20,10 @@ namespace rocks::graphics {
 //   ring.Reclaim(completedFence);       // 완료 뒤
 //
 // 꽉 찼을 때 fence를 기다리면 소유 스레드가 멈춘다. 그래서 상한까지는 더 큰 버퍼로 옮긴다:
-//   if (const uint64 bytes = ring.GrownCapacity(); bytes != 0) {
+//   if (const uint64 bytes = ring.GrownCapacity(size); bytes != 0) {
 //       // bytes 크기의 새 버퍼를 만들고, 옛 버퍼는 NewestFence와 (HasOpenAllocations면) 지금 열린
 //       // 묶음의 fence 뒤에 놓는다.
-//       ring.Grow();
+//       ring.Grow(bytes);
 //   }
 //
 // 계약:
@@ -39,17 +39,19 @@ public:
     // 있는 상한이다. capacity 이하이면 크기를 바꾸지 않는 ring이다.
     Result<void> Reset(uint64 capacity, uint64 maxCapacity = 0) noexcept;
 
-    // 다음에 키울 용량이다(지금의 두 배, 상한까지). 더 키울 수 없으면 0이다.
-    uint64 GrownCapacity() const noexcept;
+    // size byte를 담으려고 키울 용량이다: 지금의 두 배에서 시작해 size가 들어갈 때까지 두 배씩,
+    // 상한까지다. 더 키울 수 없거나 size가 상한보다 크면 0이다.
+    uint64 GrownCapacity(uint64 size) const noexcept;
 
-    // 용량을 GrownCapacity로 바꾸고 빈 ring으로 시작한다. 감은 횟수는 이어 간다. 옛 구간은 이
-    // 할당기가 더 세지 않으므로, 부르기 전에 옛 버퍼의 수명을 호출자가 넘겨받아야 한다. 키울 수
-    // 없으면 아무것도 하지 않는다.
-    void Grow() noexcept;
+    // 용량을 capacity(GrownCapacity가 준 값)로 바꾸고 빈 ring으로 시작한다. 감은 횟수는 이어 간다.
+    // 옛 구간은 이 할당기가 더 세지 않으므로, 부르기 전에 옛 버퍼의 수명을 호출자가 넘겨받아야
+    // 한다. 지금보다 크지 않거나 상한을 넘으면 아무것도 하지 않는다.
+    void Grow(uint64 capacity) noexcept;
 
-    // size byte를 alignment(2의 거듭제곱) 정렬로 잡는다. 실패: 크기 0·용량 초과·잘못된 정렬
-    // InvalidArgument, 지금 빈 공간이 없으면 CapacityExceeded(앞 묶음의 fence를 기다린 뒤
-    // Reclaim하면 생긴다). 묶음 기록 칸을 늘리지 못하면 그 오류다.
+    // size byte를 alignment(2의 거듭제곱) 정렬로 잡는다. 실패: 크기 0·잘못된 정렬·키워도 담을 수
+    // 없는 크기(용량과 상한 가운데 큰 쪽 초과)는 InvalidArgument, 지금 빈 공간이 없으면
+    // CapacityExceeded다. CapacityExceeded는 키우거나, size가 Capacity() 이하이면 앞 묶음의 fence를
+    // 기다린 뒤 Reclaim하면 풀린다. 묶음 기록 칸을 늘리지 못하면 그 오류다.
     Result<uint64> Allocate(uint64 size, uint64 alignment) noexcept;
 
     // 지금까지 할당한 열린 구간을 fence 값의 묶음으로 닫는다. 열린 구간이 없으면 아무것도 하지

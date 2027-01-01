@@ -626,8 +626,8 @@ Result<void> D3D12Device::OpenUploadList() noexcept {
 
 // 업로드 ring의 크기가 모자라면 기다리는 대신 키운다. 기다리면 소유 스레드가 GPU의 앞 프레임이 끝날
 // 때까지 멈춘다. 상한(MaxUploadRingBytes)에 닿은 뒤에만 기다린다.
-bool D3D12Device::GrowUploadRing() noexcept {
-    const uint64 bytes = ring_.GrownCapacity();
+bool D3D12Device::GrowUploadRing(uint64 size) noexcept {
+    const uint64 bytes = ring_.GrownCapacity(size);
     if (bytes == 0 || !retired_.TryEnsureCapacity(retired_.Size() + 1)) {
         return false;
     }
@@ -652,7 +652,7 @@ bool D3D12Device::GrowUploadRing() noexcept {
     (void)pushed;
     ringBuffer_ = Move(grown);
     ringData_ = static_cast<uint8*>(mapped);
-    ring_.Grow();
+    ring_.Grow(bytes);
     return true;
 }
 
@@ -667,10 +667,12 @@ Result<D3D12Device::UploadSpace> D3D12Device::StageUpload(uint64 size, uint64 al
             return Result<UploadSpace>::Success(
                 UploadSpace{ringBuffer_.Get(), offset.Value(), ringData_ + offset.Value()});
         }
-        if (offset.Error() == ErrorCode::CapacityExceeded && GrowUploadRing()) {
+        if (offset.Error() == ErrorCode::CapacityExceeded && GrowUploadRing(size)) {
             continue;
         }
-        if (offset.Error() != ErrorCode::CapacityExceeded || !ownership_.IsOwner()) {
+        // ring보다 크면 비워도 들어가지 않는다.
+        if (offset.Error() != ErrorCode::CapacityExceeded || size > ring_.Capacity() ||
+            !ownership_.IsOwner()) {
             break;
         }
         if (ring_.HasOpenAllocations()) {

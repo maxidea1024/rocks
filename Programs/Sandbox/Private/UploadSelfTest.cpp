@@ -491,6 +491,81 @@ void RunRingGrowth(Bench& bench, bool ring) noexcept {
     }
 }
 
+// 이미 제출해 GPU가 읽고 있을 수 있는 묶음을 둔 채, 지금 ring보다 큰 갱신 하나로 ring을 키운다. 옛
+// 버퍼는 그 묶음의 fence 뒤에 놓여야 한다. GPU가 벌써 끝냈든 아니든 결과가 같다.
+void RunRingGrowthAfterSubmit(Bench& bench, bool ring) noexcept {
+    const UploadStats before = bench.device->UploadStatistics();
+    uint32 size = WrapTextureSize;
+    while (uint64{size} * size * 4 <= before.ringCapacity) {
+        size *= 2;
+    }
+
+    if (!ring || uint64{size} * size * 4 > MaxUploadRingBytes) {
+        return;
+    }
+
+    auto first = bench.Texture(WrapTextureSize, WrapTextureSize, Red);
+    Array<uint8> pixels(bench.pixels.GetAllocator());
+    bool ok = first.IsOk() && Fill(pixels, WrapTextureSize, WrapTextureSize, Green) &&
+              bench.device->UpdateTexture(first.Value(), 0, pixels.View()).IsOk() &&
+              bench.device->SubmitUploads().IsOk();
+    const UploadStats submitted = bench.device->UploadStatistics();
+    auto large = bench.Texture(size, size, Blue);
+    const UploadStats after = bench.device->UploadStatistics();
+    ok = ok && large.IsOk();
+    Check(ok && !submitted.pending && after.ringCapacity > submitted.ringCapacity &&
+              after.dedicatedUploads == submitted.dedicatedUploads,
+          "one upload larger than the ring grows it after a submit");
+    Check(ok && bench.Draw(first.Value()) && CenterIs(bench.pixels, Green),
+          "an update submitted before the ring grew keeps its content");
+    Check(ok && bench.Draw(large.Value()) && CenterIs(bench.pixels, Blue),
+          "the upload that grew the ring keeps its content");
+    if (first) {
+        bench.device->Retire(first.Value());
+    }
+
+    if (large) {
+        bench.device->Retire(large.Value());
+    }
+}
+
+// 상한까지 자란 ring에 제출 없이 더 올린다. 더 자라지 않고, 쌓인 업로드를 제출하고 기다려 자리를
+// 만든다. 앞에 쓴 것과 뒤에 쓴 것의 순서가 바뀌지 않아야 한다.
+void RunRingLimit(Bench& bench, bool ring) noexcept {
+    if (!ring) {
+        return;
+    }
+
+    auto first = bench.Texture(WrapTextureSize, WrapTextureSize, Red);
+    auto last = bench.Texture(WrapTextureSize, WrapTextureSize, Red);
+    Array<uint8> green(bench.pixels.GetAllocator());
+    Array<uint8> blue(bench.pixels.GetAllocator());
+    bool ok = first.IsOk() && last.IsOk() && Fill(green, WrapTextureSize, WrapTextureSize, Green) &&
+              Fill(blue, WrapTextureSize, WrapTextureSize, Blue);
+    // 자라는 동안 옛 버퍼에 쓴 몫까지 더해도 이 횟수 안에 상한에 닿고, 그 뒤로 한 바퀴를 더 돈다.
+    const uint32 updates = static_cast<uint32>(MaxUploadRingBytes / WrapUpdateBytes) * 3;
+    ok = ok && bench.device->UpdateTexture(first.Value(), 0, green.View()).IsOk();
+    for (uint32 index = 0; ok && index < updates; ++index) {
+        const bool isBlue = index + 1 == updates || index % 2 == 1;
+        ok = bench.device->UpdateTexture(last.Value(), 0, (isBlue ? blue : green).View()).IsOk();
+    }
+
+    const UploadStats after = bench.device->UploadStatistics();
+    Check(ok && after.ringCapacity == MaxUploadRingBytes,
+          "the upload ring grows to its limit and stops");
+    Check(ok && bench.Draw(first.Value()) && CenterIs(bench.pixels, Green),
+          "the first update survives a full upload ring at its limit");
+    Check(ok && bench.Draw(last.Value()) && CenterIs(bench.pixels, Blue),
+          "the last update wins with a full upload ring at its limit");
+    if (first) {
+        bench.device->Retire(first.Value());
+    }
+
+    if (last) {
+        bench.device->Retire(last.Value());
+    }
+}
+
 void RunStaging(Bench& bench, bool deferredReclaim) noexcept {
     // 행 간격이 장치 정렬과 같은 64×64는 staging에서 바로 복사한다.
     constexpr uint32 DirectSize = 64;
@@ -661,6 +736,8 @@ uint32 RunUploadChecks(const char* name, Device& device, sample::Renderer& rende
     RunTextureRegionCompressed(bench);
     RunRingWrap(bench, deferredUploads);
     RunRingGrowth(bench, deferredUploads);
+    RunRingGrowthAfterSubmit(bench, deferredUploads);
+    RunRingLimit(bench, deferredUploads);
     RunStaging(bench, deferredUploads);
     RunReadback(bench);
     RunOtherThreadCreation(bench);

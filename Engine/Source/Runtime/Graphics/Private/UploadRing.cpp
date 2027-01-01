@@ -29,22 +29,25 @@ Result<void> UploadRingAllocator::Reset(uint64 capacity, uint64 maxCapacity) noe
     return Result<void>::Success();
 }
 
-uint64 UploadRingAllocator::GrownCapacity() const noexcept {
-    if (capacity_ >= maxCapacity_) {
+uint64 UploadRingAllocator::GrownCapacity(uint64 size) const noexcept {
+    if (capacity_ >= maxCapacity_ || size > maxCapacity_) {
         return 0;
     }
 
-    return capacity_ > maxCapacity_ / 2 ? maxCapacity_ : capacity_ * 2;
+    uint64 grown = capacity_;
+    do {
+        grown = grown > maxCapacity_ / 2 ? maxCapacity_ : grown * 2;
+    } while (grown < size);
+    return grown;
 }
 
-void UploadRingAllocator::Grow() noexcept {
-    const uint64 grown = GrownCapacity();
-    if (grown == 0) {
+void UploadRingAllocator::Grow(uint64 capacity) noexcept {
+    if (capacity <= capacity_ || capacity > maxCapacity_) {
         return;
     }
 
     batches_.Clear();
-    capacity_ = grown;
+    capacity_ = capacity;
     head_ = 0;
     tail_ = 0;
     used_ = 0;
@@ -52,8 +55,13 @@ void UploadRingAllocator::Grow() noexcept {
 }
 
 Result<uint64> UploadRingAllocator::Allocate(uint64 size, uint64 alignment) noexcept {
-    if (size == 0 || size > capacity_ || alignment == 0 || (alignment & (alignment - 1)) != 0) {
+    if (size == 0 || (size > capacity_ && size > maxCapacity_) || alignment == 0 ||
+        (alignment & (alignment - 1)) != 0) {
         return Result<uint64>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (size > capacity_) {
+        return Result<uint64>::Failure(ErrorCode::CapacityExceeded);
     }
 
     // 묶음 기록 칸을 미리 확보한다(CloseBatch가 실패하지 않게).

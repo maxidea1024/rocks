@@ -117,11 +117,11 @@ TEST(UploadRing_GrowsToItsLimit) {
     UploadRingAllocator ring(allocator);
     // 상한이 없거나 이미 닿았으면 자라지 않는다.
     REQUIRE(ring.Reset(1024));
-    CHECK(ring.GrownCapacity() == 0);
-    ring.Grow();
+    CHECK(ring.GrownCapacity(16) == 0);
+    ring.Grow(2048);
     CHECK(ring.Capacity() == 1024);
     REQUIRE(ring.Reset(1024, 1024));
-    CHECK(ring.GrownCapacity() == 0);
+    CHECK(ring.GrownCapacity(16) == 0);
 
     REQUIRE(ring.Reset(1024, 3000));
     CHECK(ring.NewestFence() == 0);
@@ -136,8 +136,8 @@ TEST(UploadRing_GrowsToItsLimit) {
     // 옛 버퍼를 놓는 때는 가장 새 묶음의 fence다.
     CHECK(ring.OldestFence() == 4 && ring.NewestFence() == 7);
     CHECK(ring.Allocate(600, 16).Error() == ErrorCode::CapacityExceeded);
-    CHECK(ring.GrownCapacity() == 2048);
-    ring.Grow();
+    CHECK(ring.GrownCapacity(600) == 2048);
+    ring.Grow(2048);
     CHECK(ring.Capacity() == 2048 && ring.UsedBytes() == 0);
     CHECK(ring.OldestFence() == 0 && ring.NewestFence() == 0);
     CHECK(ring.Wraps() == 1);
@@ -147,10 +147,33 @@ TEST(UploadRing_GrowsToItsLimit) {
     CHECK(ring.HasOpenAllocations());
 
     // 두 배가 상한을 넘으면 상한까지다. 열린 구간도 새 ring에는 남지 않는다.
-    CHECK(ring.GrownCapacity() == 3000);
-    ring.Grow();
+    CHECK(ring.GrownCapacity(16) == 3000);
+    ring.Grow(3000);
     CHECK(ring.Capacity() == 3000 && !ring.HasOpenAllocations());
-    CHECK(ring.GrownCapacity() == 0);
+    CHECK(ring.GrownCapacity(16) == 0);
+}
+
+// ring보다 큰 할당도 상한 안이면 한 번에 들어갈 만큼 키운다.
+TEST(UploadRing_GrowsToFitOneAllocation) {
+    SystemAllocator allocator;
+    UploadRingAllocator ring(allocator);
+    REQUIRE(ring.Reset(1024, 10000));
+    CHECK(ring.Allocate(5000, 16).Error() == ErrorCode::CapacityExceeded);
+    CHECK(!ring.HasOpenAllocations() && ring.UsedBytes() == 0);
+    CHECK(ring.GrownCapacity(1024) == 2048 && ring.GrownCapacity(4096) == 4096);
+    CHECK(ring.GrownCapacity(4097) == 8192 && ring.GrownCapacity(8193) == 10000);
+    CHECK(ring.GrownCapacity(10000) == 10000 && ring.GrownCapacity(10001) == 0);
+    // 상한보다 크면 키워도 담지 못한다.
+    CHECK(ring.Allocate(10001, 16).Error() == ErrorCode::InvalidArgument);
+    // 상한을 넘거나 지금보다 크지 않은 용량은 받지 않는다.
+    ring.Grow(20000);
+    ring.Grow(1024);
+    CHECK(ring.Capacity() == 1024);
+    ring.Grow(ring.GrownCapacity(5000));
+    CHECK(ring.Capacity() == 8192);
+    auto offset = ring.Allocate(5000, 16);
+    REQUIRE(offset);
+    CHECK(offset.Value() == 0);
 }
 
 TEST(UploadRing_KeepsAdvancingAfterItEmpties) {

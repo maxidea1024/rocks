@@ -116,6 +116,11 @@ bool ShadowCasterOftenMoving(const RenderScene& scene, uint32 row) noexcept {
     return (scene.Flags(row) & RenderInstanceMovable) != 0 || ShadowCasterDeforms(scene, row);
 }
 
+double ShadowCasterSizeThreshold(const RenderScene& scene, uint32 row, bool cachesStatic,
+                                 double threshold) noexcept {
+    return !cachesStatic || ShadowCasterOftenMoving(scene, row) ? threshold : 0.0;
+}
+
 bool ShadowCasterMovableOnly(const RenderScene& scene, uint32 row) noexcept {
     return (scene.Flags(row) & RenderInstanceMovable) != 0 && !ShadowCasterDeforms(scene, row);
 }
@@ -676,10 +681,10 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
             }
 
             // 입자의 경계는 물체 하나의 크기가 아니다.
-            if ((!split || ShadowCasterOftenMoving(scene, row)) &&
-                scene.Kind(row) != RenderInstanceKind::Particles &&
-                !ShadowCasterIsLargeEnough(bounds.origin, bounds.sphereRadius, casterThreshold,
-                                           distanceViews)) {
+            if (scene.Kind(row) != RenderInstanceKind::Particles &&
+                !ShadowCasterIsLargeEnough(
+                    bounds.origin, bounds.sphereRadius,
+                    ShadowCasterSizeThreshold(scene, row, split, casterThreshold), distanceViews)) {
                 continue;
             }
 
@@ -700,19 +705,17 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
             static_cast<uint32>(shadows_.idleMovables.Size()) - range.idleMovableOffset;
 
         // 묶음은 이 그림자에 닿는 chunk만 그린다(55.5절).
-        const auto select = [&](Span<const uint32> rows, bool moving,
-                                VisibleInstances& out) noexcept {
-            return SelectShadowInstances(scene, setup, distanceViews,
-                                         split && !moving ? 0.0 : casterThreshold, rows,
+        const auto select = [&](Span<const uint32> rows, VisibleInstances& out) noexcept {
+            return SelectShadowInstances(scene, setup, distanceViews, casterThreshold, split, rows,
                                          *scheduler_, *allocator_, out);
         };
         for (usize part = 0; part < 2; ++part) {
-            if (auto selected = select(casters.Meshes(part != 0), part != 0, casterInstances[part]);
+            if (auto selected = select(casters.Meshes(part != 0), casterInstances[part]);
                 !selected) {
                 return selected;
             }
 
-            if (auto selected = select(casters.Polyte(part != 0), part != 0, polyteInstances[part]);
+            if (auto selected = select(casters.Polyte(part != 0), polyteInstances[part]);
                 !selected) {
                 return selected;
             }

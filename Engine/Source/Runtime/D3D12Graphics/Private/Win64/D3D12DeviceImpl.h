@@ -1308,12 +1308,14 @@ private:
         uint8* data = nullptr;
     };
 
-    // size byte 업로드 공간을 잡는다(잠금 안). ring에 자리가 없으면 소유 스레드는 쌓인 업로드를
-    // 제출하고 가장 오래된 묶음의 fence를 기다려 비운다. 다른 스레드이거나 그래도 없으면 전용
-    // staging을 만들고 그 업로드 묶음의 fence 뒤에 놓는다.
-    // 업로드 ring을 두 배로 키운다(잠금 안). 옛 버퍼는 그것을 읽는 업로드의 fence 뒤에 놓는다.
-    // 상한에 닿았거나 메모리를 얻지 못하면 false이고 ring은 그대로다.
-    bool GrowUploadRing() noexcept;
+    // 업로드 ring을 size byte가 들어갈 때까지 두 배씩 키운다(잠금 안). 옛 버퍼는 그것을 읽는
+    // 업로드의 fence 뒤에 놓는다. 상한에 닿았거나, size가 상한보다 크거나, 메모리를 얻지 못하면
+    // false이고 ring은 그대로다.
+    bool GrowUploadRing(uint64 size) noexcept;
+
+    // size byte 업로드 공간을 잡는다(잠금 안). ring에 자리가 없으면 키운다. 더 키울 수 없으면 소유
+    // 스레드는 쌓인 업로드를 제출하고 가장 오래된 묶음의 fence를 기다려 비운다. 다른 스레드이거나
+    // 그래도 없으면 전용 staging을 만들고 그 업로드 묶음의 fence 뒤에 놓는다.
     Result<UploadSpace> StageUpload(uint64 size, uint64 alignment) noexcept;
 
     // 버퍼 구간 복사를 업로드 기록에 쌓는다(잠금 안).

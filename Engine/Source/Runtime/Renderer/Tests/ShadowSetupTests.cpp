@@ -34,11 +34,12 @@ SystemAllocator& Allocator_() noexcept {
     return allocator;
 }
 
-render::RenderView PerspectiveView(const Vec3d& location, double yaw) noexcept {
+render::RenderView PerspectiveView(const Vec3d& location, double yaw,
+                                   double pitch = -10.0) noexcept {
     render::ViewDesc desc;
     desc.id = render::ViewId{SlotHandle{0, 1}};
     desc.cameraLocation = location;
-    desc.cameraRotation = Rotator<double>(-10.0, yaw, 0.0);
+    desc.cameraRotation = Rotator<double>(pitch, yaw, 0.0);
     desc.renderSize = IntVec2(1280, 720);
     desc.bufferSize = IntVec2(1280, 720);
     desc.nearPlane = 10.0;
@@ -557,6 +558,39 @@ TEST(ShadowSetup_CascadeReceiverPlanes) {
 
             // 타일의 정사각형은 절두체의 그림자보다 늘 넓다.
             CHECK(rejected > 100);
+        }
+    }
+}
+
+// 카메라가 수평이고 해가 거의 수직이면 절두체의 세로 모서리가 빛과 나란하다. 나란한 모서리로 만든
+// 면은 방향이 반올림 오차로 정해진다. 그래도 카메라가 보는 곳은 잘려 나가지 않는다.
+TEST(ShadowSetup_CascadeReceiverPlanesParallelEdges) {
+    const ShadowSettings settings;
+    const RenderLightDesc sun = Sun();
+    uint32 seed = 4321;
+    const auto next = [&seed]() noexcept {
+        seed = seed * 1664525u + 1013904223u;
+        return static_cast<double>(seed >> 8) / static_cast<double>(1u << 24) * 2.0 - 1.0;
+    };
+    CsmCascade cascades[render::MaxShadowCascades];
+    for (uint32 sample = 0; sample < 500; ++sample) {
+        const Vec3d location(next() * 1.0e6, next() * 1.0e6, next() * 1.0e5);
+        const render::RenderView view = PerspectiveView(location, next() * 180.0, 0.0);
+        // 회전에서 얻은 수직 방향은 0이어야 할 성분에 이만한 오차가 남는다.
+        const Vec3d axisZ(next() * 1.0e-16, next() * 1.0e-16, -1.0);
+        REQUIRE(render::ComputeCsmCascades(view, sun, settings, cascades) == 4);
+        for (uint32 index = 0; index < 4; ++index) {
+            ShadowViewSetup setup =
+                render::MakeCascadeShadow(sun, 0, 0, index, cascades[index], settings);
+            setup.axisZ = axisZ;
+            setup.axisX = Vec3d(1.0, 0.0, 0.0);
+            setup.axisY = Cross(axisZ, setup.axisX);
+            setup.origin = setup.cascade.center;
+            render::SetCascadeReceiverPlanes(setup);
+            CHECK(setup.receiverPlaneCount > 0);
+            for (const Vec3d& corner : setup.cascade.corners) {
+                CHECK(render::ShadowCasterOverlaps(setup, corner, 1.0));
+            }
         }
     }
 }

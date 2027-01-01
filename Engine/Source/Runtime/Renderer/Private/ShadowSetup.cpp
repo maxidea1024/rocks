@@ -373,6 +373,10 @@ void SetCascadeReceiverPlanes(ShadowViewSetup& setup) noexcept {
                                                {1, 4}, {3, 1}, {2, 5}, {4, 5}, {1, 5}, {3, 5}};
     constexpr uint8 EdgeCorners[EdgeCount][2] = {{0, 1}, {1, 3}, {3, 2}, {2, 0}, {0, 4}, {1, 5},
                                                  {3, 7}, {2, 6}, {4, 5}, {5, 7}, {7, 6}, {6, 4}};
+    // 모서리와 빛이 이루는 각의 sin이 이보다 작으면 그 모서리로 면을 만들지 않는다. 나란한 둘의
+    // 외적은 반올림 오차뿐이라 면이 아무 방향이나 보고, 카메라가 보는 곳까지 잘라낸다. 면 하나를
+    // 빼면 판정이 느슨해질 뿐이다.
+    constexpr double MinEdgeSine = 1.0e-5;
     const Vec3d(&corners)[8] = setup.cascade.corners;
     Vec3d middle;
     for (const Vec3d& corner : corners) {
@@ -409,7 +413,11 @@ void SetCascadeReceiverPlanes(ShadowViewSetup& setup) noexcept {
     for (uint32 edge = 0; edge < EdgeCount; ++edge) {
         if (facesAway[EdgeFaces[edge][0]] != facesAway[EdgeFaces[edge][1]]) {
             const Vec3d& start = corners[EdgeCorners[edge][0]];
-            add(start, Cross(corners[EdgeCorners[edge][1]] - start, setup.axisZ));
+            const Vec3d along = corners[EdgeCorners[edge][1]] - start;
+            const Vec3d normal = Cross(along, setup.axisZ);
+            if (normal.Length() > along.Length() * MinEdgeSine) {
+                add(start, normal);
+            }
         }
     }
 }

@@ -64,12 +64,13 @@ ShadowInstanceDistanceViews(Span<const RenderViewResult> distanceViews) noexcept
 // 그림자 view setup에 그림자를 드리우는 chunk를 고른다. 거리는 ShadowInstanceDistanceViews
 // (distanceViews) 가운데 하나라도 범위 안이면 남기고, 그것이 비었으면 보지 않는다. 모든 화면에서
 // casterThreshold보다 작게 보이는 인스턴스만 있는 chunk도 뺀다(ShadowCasterIsLargeEnough, 0이면
-// 빼지 않는다). 나머지는 SelectViewInstances와 같다.
+// 빼지 않는다). cachesStatic은 정적 물체의 그림자를 저장해 두는 그림자인가다. 참이면 자주 움직이는
+// 묶음만 크기로 뺀다(ShadowCasterSizeThreshold). 나머지는 SelectViewInstances와 같다.
 ROCKS_RENDERER_API Result<void>
 SelectShadowInstances(const RenderScene& scene, const ShadowViewSetup& setup,
                       Span<const RenderViewResult> distanceViews, double casterThreshold,
-                      Span<const uint32> rows, WorkerScheduler& scheduler, Allocator& scratch,
-                      VisibleInstances& out) noexcept;
+                      bool cachesStatic, Span<const uint32> rows, WorkerScheduler& scheduler,
+                      Allocator& scratch, VisibleInstances& out) noexcept;
 
 // 광원 하나의 가상 그림자 맵(maps, 최대 32개)에 그림자를 드리우는 chunk를 고른다. chunkMaps는
 // out.chunks와 나란한, 그 chunk가 닿는 맵의 bit(순번)다. 크기로는 빼지 않는다. 나머지는

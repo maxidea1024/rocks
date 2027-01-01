@@ -1529,7 +1529,7 @@ struct UploadStats {
     uint64 ringUsed = 0;
     // ring이 0으로 감은 횟수다.
     uint64 ringWraps = 0;
-    // ring에 자리가 없어 전용 staging으로 올린 수다.
+    // ring에 담지 못해(상한보다 크거나, 상한에 닿은 ring이 꽉 차서) 전용 staging으로 올린 수다.
     uint64 dedicatedUploads = 0;
     // 아직 제출하지 않은 업로드 기록이 있는지다.
     bool pending = false;

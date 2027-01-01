@@ -285,18 +285,20 @@ ShadowInstanceDistanceViews(Span<const RenderViewResult> distanceViews) noexcept
 
 Result<void> SelectShadowInstances(const RenderScene& scene, const ShadowViewSetup& setup,
                                    Span<const RenderViewResult> distanceViews,
-                                   double casterThreshold, Span<const uint32> rows,
-                                   WorkerScheduler& scheduler, Allocator& scratch,
-                                   VisibleInstances& out) noexcept {
+                                   double casterThreshold, bool cachesStatic,
+                                   Span<const uint32> rows, WorkerScheduler& scheduler,
+                                   Allocator& scratch, VisibleInstances& out) noexcept {
     const Span<const RenderViewResult> cameras = ShadowInstanceDistanceViews(distanceViews);
-    return SelectChunks(
-        scene, rows, scheduler, scratch, out,
-        [&setup, cameras, casterThreshold](const GroupCells& entry, const ChunkBox& box) noexcept {
-            const ChunkSphere sphere = SphereOf(entry, box);
-            return MayBeInShadowRange(entry, box, cameras) &&
-                   MayBeLargeCaster(entry, box, casterThreshold, cameras) &&
-                   ShadowCasterOverlaps(setup, sphere.center, sphere.radius);
-        });
+    return SelectChunks(scene, rows, scheduler, scratch, out,
+                        [&scene, &setup, cameras, casterThreshold,
+                         cachesStatic](const GroupCells& entry, const ChunkBox& box) noexcept {
+                            const ChunkSphere sphere = SphereOf(entry, box);
+                            const double threshold = ShadowCasterSizeThreshold(
+                                scene, entry.row, cachesStatic, casterThreshold);
+                            return MayBeInShadowRange(entry, box, cameras) &&
+                                   MayBeLargeCaster(entry, box, threshold, cameras) &&
+                                   ShadowCasterOverlaps(setup, sphere.center, sphere.radius);
+                        });
 }
 
 Result<void> SelectVirtualShadowInstances(const RenderScene& scene,

@@ -67,12 +67,13 @@
 - **받는 곳으로 좁히기(개정 938).** directional 단의 타일은 단 구를 덮는 정사각형이라, 카메라가 보지 않는 곳까지 넓게 담는다. 그래서 단이 덮는 카메라 절두체 구간을 광원 쪽으로 늘린 볼록 영역과도 겹쳐야 caster다(UE `ComputeShadowCullingVolume`, `DirectionalLightComponent.cpp:108`, `ShadowBoundsAccurate`). 인스턴스 묶음의 chunk와 지형도 같은 판정을 쓴다.
   - 영역은 빛이 나가는 절두체 면과, 빛 방향으로 늘린 윤곽선 면이다(`SetCascadeReceiverPlanes`). 구름이나 대기가 마지막 단을 읽으면 그 단의 구간은 카메라 near부터다.
   - 필터가 읽는 이웃 texel까지 `ShadowBorder`만큼 넓게 남긴다. UE에는 없는 여유다.
+  - 빛과 거의 나란한 모서리(각의 sin이 1e-5 이하)로는 면을 만들지 않는다(개정 941). 카메라가 수평이고 해가 수직이면 절두체의 세로 모서리가 빛과 나란하고, 그 외적은 반올림 오차뿐이라 면이 아무 방향이나 본다. 그런 입력을 12,000번 계산하면 786번에서 카메라가 보는 곳이 최대 339 m 잘렸다. 면을 빼면 판정이 느슨해질 뿐이다.
   - `render.shadow.csm_caching`을 켠 단은 좁히지 않는다. 저장한 그림자를 카메라가 조금 돈 뒤에도 다시 쓰기 때문이다.
-  - 물체별 그림자, voxel 태양 그림자, 이종 볼륨의 그림자 맵은 그대로다.
+  - 이종 볼륨의 그림자 맵도 단의 view로 볼륨을 고르므로 함께 좁혀진다. 빛을 받는 곳이 카메라 안인 것은 같다. 물체별 그림자와 voxel 태양 그림자는 그대로다.
 - **작은 물체 빼기(개정 940).** 경계 구 반지름이 `render.shadow.caster_radius_threshold` × 카메라까지의 거리 × `lodDistanceFactor` 이하인 물체는 그림자를 드리우지 않는다(UE `r.Shadow.RadiusThreshold`, `ShadowSetup.cpp:2138`·`:2358`). 기본은 0.01이고 0이면 빼지 않는다. 품질 묶음의 값은 등급 0부터 0.06, 0.05, 0.04, 0.01, 0이다(UE와 같다).
   - 단 그림자는 자기 view로, local 그림자는 묶음의 view 가운데 하나라도 크게 보이면 남긴다. 직교 view는 거리로 작아지지 않으므로 빼지 않는다. UE는 직교도 뺀다.
-  - 캐시하는 정적 몫은 빼지 않는다. 카메라가 다가간 뒤에도 저장한 깊이를 다시 쓰기 때문이다(UE `SDCM_StaticPrimitivesOnly`).
-  - 인스턴스 묶음은 chunk마다 본다. 가장 큰 인스턴스가 chunk에서 카메라에 가장 가까운 자리에 있다고 보고, 그래도 작으면 chunk를 뺀다. UE는 GPU에서 인스턴스마다 뺀다(`NANITE_VIEW_MIN_SCREEN_RADIUS_CULL`). 문턱에 걸친 chunk에는 작은 인스턴스가 남는다.
+  - 캐시하는 정적 몫은 빼지 않는다. 카메라가 다가간 뒤에도 저장한 깊이를 다시 쓰기 때문이다(UE `SDCM_StaticPrimitivesOnly`). 정적 물체가 잠깐 움직임 몫에 있는 동안(LOD가 바뀌는 중이거나 GPU 행을 기다리는 중)에도 빼지 않는다(`ShadowCasterSizeThreshold`, 개정 941). 빼면 정적 몫으로 옮길 때 그림자가 생겼다 사라진다.
+  - 인스턴스 묶음은 chunk마다 본다. 가장 큰 인스턴스가 chunk에서 카메라에 가장 가까운 자리에 있다고 보고, 그래도 작으면 chunk를 뺀다. 문턱에 걸친 chunk에는 작은 인스턴스가 남는다. **보통 메시는 UE와 일부러 다르다.** UE의 보통 메시는 ISM 컴포넌트 전체의 경계 하나로 판정하므로(`ShadowSetup.cpp:2138`·`:2358`) 넓은 숲은 거의 빠지지 않는다. Nanite만 GPU에서 인스턴스마다 뺀다(`NANITE_VIEW_MIN_SCREEN_RADIUS_CULL`, `:2631`). Rocks는 둘 다 chunk마다 빼서 먼 나무의 작은 그림자를 줄인다. 데모의 활공 140–190초에서 문턱 0과 0.01의 화면은 차이가 없었다.
   - 물체별 그림자, voxel 태양 그림자, 입자, 지형은 빼지 않는다. 가상 그림자도 빼지 않는다. UE도 캐시를 쓰는 가상 그림자에서는 빼지 않는다.
 - 결과는 그림자 view마다 위치+법선 묶음과 머티리얼 shadow depth 묶음이다. 머티리얼 그림자 셰이더 선택 조건은 UE와 같다(`SDR:2190–2193` — 위치를 바꾸는 머티리얼 `MaterialModifiesMeshPosition` = WPO·PDO(`HLSLMaterialTranslator.cpp:1730`, displacement·first person 출력은 traits에 아직 없다) 또는 모든 화소를 쓰지 않는 머티리얼 = 마스크 — 머티리얼 세션 확인 반영, 개정 66). 그림자 depth 값에 PDO는 적용하지 않는다(UE `ShadowDepthPixelShader.usf`도 적용하지 않는다 — 카메라 기준 PDO는 광원 view에 뜻이 없다).
 - CPU 참조 시험: 무작위 인스턴스·광원에서 판정 결과 ⊇ 볼륨-구 엄격 교차(빠진 caster 0).

@@ -21,7 +21,6 @@ constexpr double MinWeights = 1.0e-10;
 constexpr double RayValueDistanceCm = 1.0;
 // 한 번에 다루는 표본·점의 수다.
 constexpr uint32 BatchCount = static_cast<uint32>(VolumetricCloudMedium::MaxPoints);
-constexpr uint32 NoPoint = NumericLimits<uint32>::Max();
 // 이보다 투과율이 적게 줄면 구간 안의 휘도가 거리에 비례한다고 본다.
 constexpr double MinSegmentLoss = 1.0e-12;
 
