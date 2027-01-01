@@ -17,9 +17,9 @@ PlantPoint PlantPointBetween(const PlantPoint& from, const PlantPoint& to,
     return made;
 }
 
-void CutPlantBranch(const PlantSkeleton& source, const PlantSkeletonTree& tree,
-                    const PlantBranchCut& cut, PlantSkeleton& skeleton,
-                    PlantRemovalMarks& marks) noexcept {
+float CutPlantBranch(const PlantSkeleton& source, const PlantSkeletonTree& tree,
+                     const PlantBranchCut& cut, PlantSkeleton& skeleton,
+                     PlantRemovalMarks& marks) noexcept {
     const PlantBranch& branch = source.branches[cut.branch];
     const Span<const uint32> points = source.PointsOf(branch);
     for (const uint32 child : tree.Children(cut.branch)) {
@@ -47,6 +47,8 @@ void CutPlantBranch(const PlantSkeleton& source, const PlantSkeletonTree& tree,
             FractionWithin(Interval<float>(tip, base), source.points[points[at]].radius);
         skeleton.points[points[at]].radius = math::Lerp(newTip, base * ratio, fraction);
     }
+
+    return ratio;
 }
 
 } // namespace rocks::plant

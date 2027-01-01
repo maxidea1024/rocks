@@ -18,11 +18,13 @@ using plant_growing::NearlyEqual;
 
 // 한 변이 100 cm이고 가운데가 원점인 상자다. 앞면은 바깥이다.
 struct BoxShape {
-    BoxShape() noexcept : mesh(TestAllocator()) {
+    // turn은 메시 안에서 상자를 돌린다. 면이 메시의 축과 나란하지 않게 할 때 쓴다.
+    explicit BoxShape(const Quat& turn = Quat()) noexcept : turn(turn), mesh(TestAllocator()) {
         Vec3 corners[8];
         for (uint32 at = 0; at < 8; ++at) {
             corners[at] = Vec3((at & 1) != 0 ? 50.0f : -50.0f, (at & 2) != 0 ? 50.0f : -50.0f,
                                (at & 4) != 0 ? 50.0f : -50.0f);
+            corners[at] = turn.RotateVector(corners[at]);
         }
 
         constexpr uint32 Sides[6][4] = {{0, 2, 3, 1}, {4, 5, 7, 6}, {0, 1, 5, 4},
@@ -59,6 +61,16 @@ struct BoxShape {
         return collider;
     }
 
+    // 월드의 점이 놓은 상자의 안인지다.
+    bool Holds(const PlantCollider& collider, const Vec3& place) const noexcept {
+        auto local = collider.placement.TryInverseTransformPoint(Vec3d(place));
+        CHECK(local);
+        const Vec3 inside = turn.UnrotateVector(Vec3(local.Value()));
+        return math::Abs(inside.x) < 50.0f && math::Abs(inside.y) < 50.0f &&
+               math::Abs(inside.z) < 50.0f;
+    }
+
+    Quat turn;
     PlantMesh mesh;
 };
 
@@ -259,7 +271,103 @@ TEST(PlantInteraction_AvoidTurnsAsideFromAHeadOnFace) {
     }
 }
 
-// 안에서 시작한 가지는 밖으로 나온다. 고르지 않은 배율에서도 면에 수직으로 민다.
+// 마디의 어디에서 부딪쳐도, 줄기가 아무리 가늘어도 물체 안으로 들어가지 않는다. 물체는 돌아 있거나
+// 고르지 않게 늘어나 있을 수 있다.
+TEST(PlantInteraction_AvoidNeverEndsInside) {
+    const Quat tilt = Quat::TryFromAxisAngle(Vec3(0.0f, 1.0f, 0.0f), 0.5f).Value();
+    const BoxShape plain;
+    const BoxShape tilted(tilt);
+    uint32 bent = 0;
+    for (const float radius : {0.0f, 1.0f, 5.0f}) {
+        for (uint32 kind = 0; kind < 4; ++kind) {
+            for (uint32 step = 0; step < 50; ++step) {
+                const BoxShape& box = kind == 3 ? tilted : plain;
+                PlantCollider collider =
+                    box.At(Vec3d(kind == 1 ? 0.0 : 20.0, 0.0, 240.0 + step * 2.0),
+                           PlantColliderMode::Avoid);
+                collider.placement.scale = Vec3d(3.0, 1.0, kind == 3 ? 0.7 : 2.0);
+                if (kind == 2) {
+                    collider.placement.rotation =
+                        Quatd::TryFromAxisAngle(Vec3d(0.0, 1.0, 0.0), 0.3).Value();
+                }
+
+                PlantSkeleton skeleton(TestAllocator());
+                Vec3 places[12];
+                for (uint32 at = 0; at < 12; ++at) {
+                    places[at] = Vec3(0.0f, 0.0f, 100.0f * static_cast<float>(at));
+                }
+
+                BuildStem(places, skeleton);
+                for (PlantPoint& point : skeleton.points) {
+                    point.radius = radius;
+                }
+
+                REQUIRE(Interact(collider, skeleton));
+                bool isOutside = true;
+                for (usize at = 0; at < 12; ++at) {
+                    isOutside &= !box.Holds(collider, skeleton.points[at].position);
+                    const Vec3 segment =
+                        at == 0 ? Vec3(0.0f, 0.0f, 100.0f)
+                                : skeleton.points[at].position - skeleton.points[at - 1].position;
+                    CHECK(NearlyEqual(segment.Length(), 100.0f, 0.01f));
+                }
+
+                CHECK(isOutside);
+                bent += skeleton.points[11].position == places[11] ? 0 : 1;
+            }
+        }
+    }
+
+    CHECK(bent == 600);
+}
+
+// 앞뒤로 겹친 판은 어느 쪽에서 지나도 들어가고 나간다.
+TEST(PlantInteraction_TwoSidedSheetsCutFromBothSides) {
+    const Vec3 corners[] = {Vec3(-50.0f, -50.0f, 0.0f), Vec3(50.0f, -50.0f, 0.0f),
+                            Vec3(0.0f, 80.0f, 0.0f)};
+    constexpr uint32 Orders[2][6] = {{0, 1, 2, 0, 2, 1}, {0, 2, 1, 0, 1, 2}};
+    for (const auto& order : Orders) {
+        PlantMesh sheet(TestAllocator());
+        REQUIRE(sheet.Build(Span<const Vec3>(corners), Span<const uint32>(order)));
+        for (const float side : {1.0f, -1.0f}) {
+            for (const PlantColliderMode mode :
+                 {PlantColliderMode::TrimInside, PlantColliderMode::TrimOutside}) {
+                PlantCollider collider;
+                collider.mesh = &sheet;
+                collider.mode = mode;
+                PlantSkeleton skeleton(TestAllocator());
+                const Vec3 places[] = {Vec3(0.0f, 0.0f, 100.0f * side),
+                                       Vec3(0.0f, 0.0f, -100.0f * side)};
+                BuildStem(places, skeleton);
+                REQUIRE(Interact(collider, skeleton) && skeleton.points.Size() == 2);
+                CHECK(NearlyEqual(skeleton.points[1].position, Vec3(), 0.001f));
+            }
+        }
+    }
+}
+
+// 잘려 가늘어진 가지에 남은 가지도 같은 비율로 가늘어진다.
+TEST(PlantInteraction_TrimmedParentsThinTheirBranches) {
+    BoxShape box;
+    PlantSkeleton skeleton(TestAllocator());
+    BuildSmallPlant(skeleton);
+    PlantSkeleton old(TestAllocator());
+    REQUIRE(old.CopyFrom(skeleton));
+    // 줄기의 높이 250에서만 자른다.
+    PlantCollider collider = box.At(Vec3d(0.0, 0.0, 300.0), PlantColliderMode::TrimInside);
+    collider.placement.scale = Vec3d(0.2, 0.2, 1.0);
+    REQUIRE(Interact(collider, skeleton));
+    const PlantBranch* const low = FindBranch(skeleton, 2);
+    const PlantBranch* const oldLow = FindBranch(old, 2);
+    REQUIRE(low != nullptr && oldLow != nullptr && low->pointCount == oldLow->pointCount);
+    // 점 넷 가운데 셋 반이 남았다.
+    for (usize at = 1; at < low->pointCount; ++at) {
+        CHECK(NearlyEqual(skeleton.points[skeleton.PointsOf(*low)[at]].radius,
+                          old.points[old.PointsOf(*oldLow)[at]].radius * 3.5f / 4.0f, 0.001f));
+    }
+}
+
+// 안에서 시작한 가지는 밖으로 나온다.
 TEST(PlantInteraction_AvoidPushesOutFromInside) {
     BoxShape box;
     PlantSkeleton skeleton(TestAllocator());

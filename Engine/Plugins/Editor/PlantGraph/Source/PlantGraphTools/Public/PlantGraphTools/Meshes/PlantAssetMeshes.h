@@ -57,6 +57,8 @@ private:
         // 읽었으면 그 결과다. 둘 다 없으면 아직 읽지 않았다.
         SharedPtr<const PlantSourceMesh> mesh;
         ErrorCode failure = ErrorCode::None;
+        // 메모리가 모자랐다고 알렸는지다. 다음에 찾으면 다시 불러온다.
+        bool hasToldMemory = false;
     };
 
     Result<Entry*> Ensure(const SoftObjectRef<StaticMesh>& mesh) noexcept;

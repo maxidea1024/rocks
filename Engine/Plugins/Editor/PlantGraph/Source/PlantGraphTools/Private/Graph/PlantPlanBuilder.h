@@ -77,8 +77,8 @@ private:
     // 간선 하나를 거슬러 간다.
     Result<void> FollowEdge(const nodegraph::GraphEdge& edge, uint32 consumer,
                             bool isOptional) noexcept;
-    // Follow가 끝까지 가지 못한 까닭을 알린다.
-    Result<void> Break(PlantGraphProblemKind kind, uint32 index) noexcept;
+    // 지나온 재경유 index가 재경유만으로 된 고리에 있는지다.
+    bool IsRerouteLoop(uint32 index) const noexcept;
     // found_를 consumer의 pin번째 입력으로 둔다.
     Result<void> TakeInputs(uint32 consumer, uint32 pin) noexcept;
     // 같은 핀에 이은 설정 노드들이 같은 곳에 걸렸는지다.
@@ -102,8 +102,8 @@ private:
     Array<uint32> waitingEdges_;
     Array<uint32> passed_;
     Array<uint32> found_;
-    // 끝까지 가지 못한 간선이 있는지다.
-    bool isBroken_ = false;
+    // 재경유만으로 된 고리를 만났는지다.
+    bool isLooped_ = false;
     Array<uint32> stack_;
 };
 

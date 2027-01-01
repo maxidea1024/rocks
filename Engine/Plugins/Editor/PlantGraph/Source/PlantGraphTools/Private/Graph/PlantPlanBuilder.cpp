@@ -88,12 +88,11 @@ Result<void> PlantPlanBuilder::Follow(uint32 consumer, Name pin, bool isOptional
     waitingEdges_.Clear();
     passed_.Clear();
     found_.Clear();
-    isBroken_ = false;
+    isLooped_ = false;
     if (auto added = AddEdges(consumer, pin); !added) {
         return added;
     }
 
-    const bool isConnected = !waitingEdges_.IsEmpty();
     for (usize next = 0; next < waitingEdges_.Size(); ++next) {
         const nodegraph::GraphEdge& edge = settings_.graph.edges[waitingEdges_[next]];
         if (auto followed = FollowEdge(edge, consumer, isOptional); !followed) {
@@ -101,48 +100,56 @@ Result<void> PlantPlanBuilder::Follow(uint32 consumer, Name pin, bool isOptional
         }
     }
 
-    // 모두 재경유이고 그 입력이 모두 이어져 있으면 재경유만으로 된 고리다.
-    return isConnected && found_.IsEmpty() && !isBroken_
-               ? Report(PlantGraphProblemKind::Cycle, consumer)
-               : Result<void>::Success();
+    return isLooped_ ? Report(PlantGraphProblemKind::Cycle, consumer) : Result<void>::Success();
 }
 
-Result<void> PlantPlanBuilder::Break(PlantGraphProblemKind kind, uint32 index) noexcept {
-    isBroken_ = true;
-    return Report(kind, index);
+bool PlantPlanBuilder::IsRerouteLoop(uint32 index) const noexcept {
+    uint32 at = index;
+    for (usize step = 0; step <= passed_.Size(); ++step) {
+        const uint32 edge = nodes_[at].firstEdge;
+        const uint32* const before =
+            edge == None ? nullptr : byId_.Find(settings_.graph.edges[edge].fromNode);
+        if (before == nullptr || !passed_.Contains(*before)) {
+            return false;
+        }
+
+        at = *before;
+        if (at == index) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 Result<void> PlantPlanBuilder::FollowEdge(const nodegraph::GraphEdge& edge, uint32 consumer,
                                           bool isOptional) noexcept {
     const uint32* const index = byId_.Find(edge.fromNode);
     if (index == nullptr) {
-        return Break(PlantGraphProblemKind::BadConnection, consumer);
+        return Report(PlantGraphProblemKind::BadConnection, consumer);
     }
 
     const NodeState& state = nodes_[*index];
     if (state.type != nullptr) {
         if (edge.fromPin != settings_.nodes.Catalog().OutputKey()) {
-            return Break(PlantGraphProblemKind::BadConnection, consumer);
+            return Report(PlantGraphProblemKind::BadConnection, consumer);
         }
 
         return found_.Contains(*index) ? Result<void>::Success() : found_.TryPushBack(*index);
     }
 
     if (!settings_.nodes.Registry().IsReroute(state.node->type)) {
-        return Break(PlantGraphProblemKind::UnknownNode, *index);
+        return Report(PlantGraphProblemKind::UnknownNode, *index);
     }
 
     if (passed_.Contains(*index)) {
+        isLooped_ |= IsRerouteLoop(*index);
         return Result<void>::Success();
     }
 
     if (state.firstEdge == None) {
-        if (isOptional) {
-            isBroken_ = true;
-            return Result<void>::Success();
-        }
-
-        return Break(PlantGraphProblemKind::MissingInput, consumer);
+        return isOptional ? Result<void>::Success()
+                          : Report(PlantGraphProblemKind::MissingInput, consumer);
     }
 
     if (auto added = passed_.TryPushBack(*index); !added) {

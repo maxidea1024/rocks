@@ -15,6 +15,13 @@ namespace {
 
 // 이보다 작은 벡터는 방향이 없는 것으로 본다.
 constexpr double ShortestInteractionWay = 1.0e-8;
+// 면을 따라가는 몫이 이보다 작으면 곧장 부딪친 것으로 본다. 점의 자리가 float라 그 아래는 반올림의
+// 흔적이다.
+constexpr double HeadOnSlide = 1.0e-3;
+// 옮긴 점이 면에서 떨어지는 가장 작은 거리(cm)와, 자리의 크기에 견준 몫이다. 반올림으로 면 안쪽에
+// 놓이면 다음 마디가 면을 만나지 않는다.
+constexpr double LeastColliderGap = 0.01;
+constexpr double LeastColliderGapShare = 1.0e-6;
 // 마디에서 이보다 앞에서 만나면 앞 점에서 만난 것으로 본다.
 constexpr double TouchingFraction = 1.0e-4;
 // 앞의 점이 덜 휘는 비율의 바탕이다(UE와 같다).
@@ -36,24 +43,23 @@ public:
         : mesh_(*collider.mesh), placement_(collider.placement) {
     }
 
-    // accept(Hit)가 참인 첫 만남이다.
-    template <class Accept>
-    Hit Cast(const Vec3& from, const Vec3& to, Accept&& accept) const noexcept {
+    // 선분이 나가는(isLeaving) 또는 들어가는 첫 만남이다.
+    Hit Cast(const Vec3& from, const Vec3& to, bool isLeaving) const noexcept {
         const Vec3d start = ToMesh(from);
-        const Vec3d along = ToMesh(to) - start;
-        TriangleBvhHit found = mesh_.Tree().ClosestHit(start, along);
-        while (found.triangle != TriangleBvhNoTriangle) {
-            const Hit hit{true, found.distance, found.backFace, found.triangle};
-            if (accept(hit)) {
-                return hit;
-            }
+        const TriangleBvhHit found = mesh_.Tree().ClosestHit(
+            start, ToMesh(to) - start, isLeaving ? TriangleBvhSide::Back : TriangleBvhSide::Front);
+        return found.triangle == TriangleBvhNoTriangle
+                   ? Hit{}
+                   : Hit{true, found.distance, isLeaving, found.triangle};
+    }
 
-            // 같은 거리의 면은 한 모서리를 나눠 가진 것이라 다시 보지 않는다.
-            found = mesh_.Tree().ClosestHitAfter(start, along, math::NextUp(found.distance),
-                                                 found.triangle);
-        }
-
-        return {};
+    // 어느 쪽이든 첫 만남이다. 같은 자리면 들어가는 쪽이다.
+    Hit Cast(const Vec3& from, const Vec3& to) const noexcept {
+        const Hit entering = Cast(from, to, false);
+        const Hit leaving = Cast(from, to, true);
+        return leaving.isHit && (!entering.isHit || leaving.fraction < entering.fraction)
+                   ? leaving
+                   : entering;
     }
 
     // 면의 바깥을 보는 단위 벡터다. 고르지 않은 배율에서도 면에 수직이게 역전치로 옮긴다.
@@ -178,9 +184,7 @@ private:
     Vec3d OffsetOf(uint32 before, uint32 point) noexcept {
         const Vec3d from(Position(before));
         const Vec3d to(Position(point));
-        const ColliderCaster::Hit hit =
-            caster_.Cast(Position(before), Position(point),
-                         [](const ColliderCaster::Hit&) noexcept { return true; });
+        const ColliderCaster::Hit hit = caster_.Cast(Position(before), Position(point));
         if (!hit.isHit) {
             return {};
         }
@@ -193,14 +197,27 @@ private:
         const Vec3d place = from + segment * hit.fraction;
         // 면을 따라가는 방향이다.
         const Vec3d ahead = hit.isLeaving ? ray : caster_.WayAround(place, outward);
-        const Vec3d alongFace =
-            (ray - outward * across).NormalizedOr(ahead, ShortestInteractionWay);
+        const Vec3d alongFace = (ray - outward * across).NormalizedOr(ahead, HeadOnSlide);
+        const double gap = math::Max(static_cast<double>(skeleton_.points[before].radius),
+                                     LeastColliderGap + place.Length() * LeastColliderGapShare);
         const double left = length * (1.0 - hit.fraction);
-        const Vec3d wanted = place + alongFace * (left * (math::Abs(across) + 1.0)) +
-                             outward * static_cast<double>(skeleton_.points[before].radius);
+        const Vec3d wanted = place + alongFace * (left * (math::Abs(across) + 1.0)) + outward * gap;
         const Vec3d way =
             (wanted - from).NormalizedOr(Vec3d(0.0, 0.0, -1.0), ShortestInteractionWay);
-        return from + way * length - to;
+        // 마디의 길이를 지키느라 wanted를 지나치면 면 안쪽에 닿을 수 있다. 그러면 면에서 gap만큼
+        // 뜬 자리까지 옆으로 간다.
+        const double rise = gap - Dot(from - place, outward);
+        if (Dot(way, outward) * length >= rise) {
+            return from + way * length - to;
+        }
+
+        if (rise >= length) {
+            return from + outward * length - to;
+        }
+
+        const Vec3d aside =
+            (ray - outward * across).NormalizedOr(caster_.WayAround(place, outward), HeadOnSlide);
+        return from + outward * rise + aside * math::Sqrt(length * length - rise * rise) - to;
     }
 
     ColliderCaster caster_;
@@ -213,35 +230,87 @@ private:
     double falloff_;
 };
 
-// 가지가 물체를 나가거나(TrimOutside) 들어가는 첫 자리에서 자른다.
-void TrimBranch(const PlantCollider& collider, const PlantSkeleton& source,
-                const PlantSkeletonTree& tree, uint32 branch, PlantSkeleton& skeleton,
-                PlantRemovalMarks& marks) noexcept {
+// 가지가 물체를 나가거나(TrimOutside) 들어가는 첫 자리에서 자른다. 남은 굵기에 곱한 비율이다.
+float TrimBranch(const PlantCollider& collider, const PlantSkeleton& source,
+                 const PlantSkeletonTree& tree, uint32 branch, PlantSkeleton& skeleton,
+                 PlantRemovalMarks& marks) noexcept {
     const ColliderCaster caster(collider);
     const bool cutsLeaving = collider.mode == PlantColliderMode::TrimOutside;
     const Span<const uint32> points = source.PointsOf(source.branches[branch]);
     for (usize at = 1; at < points.Size(); ++at) {
         const ColliderCaster::Hit hit =
             caster.Cast(source.points[points[at - 1]].position, source.points[points[at]].position,
-                        [cutsLeaving](const ColliderCaster::Hit& each) noexcept {
-                            return each.isLeaving == cutsLeaving;
-                        });
+                        cutsLeaving);
         if (!hit.isHit) {
             continue;
         }
 
         if (hit.fraction > TouchingFraction) {
-            CutPlantBranch(source, tree, {branch, at, static_cast<float>(hit.fraction)}, skeleton,
-                           marks);
-        } else if (at > 1) {
-            CutPlantBranch(source, tree, {branch, at - 1, 1.0f}, skeleton, marks);
-        } else {
-            // 첫 점에서 바로 잘리면 남는 것이 없다.
-            marks.branches[branch] = true;
+            return CutPlantBranch(source, tree, {branch, at, static_cast<float>(hit.fraction)},
+                                  skeleton, marks);
         }
 
-        return;
+        if (at > 1) {
+            return CutPlantBranch(source, tree, {branch, at - 1, 1.0f}, skeleton, marks);
+        }
+
+        // 첫 점에서 바로 잘리면 남는 것이 없다.
+        marks.branches[branch] = true;
+        break;
     }
+
+    return 1.0f;
+}
+
+// 물체에 닿는 가지를 모두 자른다. 잘린 가지에 남은 가지들도 같은 비율로 가늘어진다(UE와 같다).
+Result<void> TrimBranches(const PlantCollider& collider, const PlantSkeleton& source,
+                          const PlantSkeletonTree& tree, PlantSkeleton& skeleton,
+                          PlantRemovalMarks& marks, const CancelToken& cancel) noexcept {
+    Array<float> ratios(source.points.GetAllocator());
+    if (auto sized = ratios.TryResize(source.branches.Size()); !sized) {
+        return sized;
+    }
+
+    for (const uint32 index : tree.Order()) {
+        if (auto checked = cancel.CheckCancelled(); !checked) {
+            return checked;
+        }
+
+        const PlantBranch& branch = source.branches[index];
+        const float above = branch.IsTrunk() ? 1.0f : ratios[tree.Parent(index)];
+        ratios[index] = above * TrimBranch(collider, source, tree, index, skeleton, marks);
+        const Span<const uint32> points = source.PointsOf(branch);
+        for (usize at = 1; above != 1.0f && at < points.Size(); ++at) {
+            skeleton.points[points[at]].radius *= above;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 물체에 닿는 가지를 모두 비켜 가게 한다.
+Result<void> AvoidWithBranches(const PlantCollider& collider, const PlantSkeleton& source,
+                               const PlantSkeletonTree& tree, PlantSkeleton& skeleton,
+                               const CancelToken& cancel) noexcept {
+    ColliderAvoider avoider(collider, source, skeleton);
+    if (auto begun = avoider.Begin(); !begun) {
+        return begun;
+    }
+
+    for (const uint32 index : tree.Order()) {
+        if (auto checked = cancel.CheckCancelled(); !checked) {
+            return checked;
+        }
+
+        avoider.AvoidBranch(source.branches[index]);
+    }
+
+    // 앞의 점이 모두 자리를 잡은 뒤에 잰다.
+    for (const uint32 index : tree.Order()) {
+        avoider.MeasureBranch(source.branches[index]);
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> InteractOnce(const PlantCollider& collider, PlantSkeleton& skeleton,
@@ -258,34 +327,25 @@ Result<void> InteractOnce(const PlantCollider& collider, PlantSkeleton& skeleton
         return copied;
     }
 
-    const bool isAvoiding = collider.mode == PlantColliderMode::Avoid;
-    PlantRemovalMarks marks(allocator);
-    ColliderAvoider avoider(collider, skeleton, made);
-    if (auto begun = isAvoiding ? avoider.Begin() : marks.Begin(skeleton); !begun) {
-        return begun;
-    }
-
-    for (const uint32 index : tree.Order()) {
-        if (auto checked = cancel.CheckCancelled(); !checked) {
-            return checked;
+    if (collider.mode == PlantColliderMode::Avoid) {
+        if (auto avoided = AvoidWithBranches(collider, skeleton, tree, made, cancel); !avoided) {
+            return avoided;
+        }
+    } else {
+        PlantRemovalMarks marks(allocator);
+        if (auto begun = marks.Begin(skeleton); !begun) {
+            return begun;
         }
 
-        if (isAvoiding) {
-            avoider.AvoidBranch(skeleton.branches[index]);
-        } else {
-            TrimBranch(collider, skeleton, tree, index, made, marks);
+        if (auto trimmed = TrimBranches(collider, skeleton, tree, made, marks, cancel); !trimmed) {
+            return trimmed;
         }
-    }
 
-    if (isAvoiding) {
-        // 앞의 점이 모두 자리를 잡은 뒤에 잰다.
-        for (const uint32 index : tree.Order()) {
-            avoider.MeasureBranch(skeleton.branches[index]);
+        if (auto removed =
+                RemoveFromPlantSkeleton(made, tree, marks.points.View(), marks.branches.View());
+            !removed) {
+            return removed;
         }
-    } else if (auto removed =
-                   RemoveFromPlantSkeleton(made, tree, marks.points.View(), marks.branches.View());
-               !removed) {
-        return removed;
     }
 
     skeleton = Move(made);

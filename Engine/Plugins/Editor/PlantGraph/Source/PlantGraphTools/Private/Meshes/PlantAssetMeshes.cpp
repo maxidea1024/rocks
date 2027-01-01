@@ -65,11 +65,10 @@ bool PlantAssetMeshes::NeedsLoad(const Entry& entry) const noexcept {
     }
 
     const Load& load = *entry.load;
-    // 메모리가 모자랐던 것은 에셋의 잘못이 아니라 바로 다시 해 본다.
-    return load.failure == ErrorCode::OutOfMemory ||
-           (load.failure != ErrorCode::NotReady &&
-            load.version.NeedsRequest(manager_, entry.reference.asset,
-                                      load.failure != ErrorCode::None));
+    // 메모리가 모자랐던 것은 에셋의 잘못이 아니라, 한 번 알린 뒤에 다시 해 본다.
+    return entry.hasToldMemory || (load.failure != ErrorCode::NotReady &&
+                                   load.version.NeedsRequest(manager_, entry.reference.asset,
+                                                             load.failure != ErrorCode::None));
 }
 
 Result<void> PlantAssetMeshes::Start(Entry& entry) noexcept {
@@ -108,6 +107,7 @@ Result<void> PlantAssetMeshes::Start(Entry& entry) noexcept {
     entry.load = Move(load.Value());
     entry.mesh = {};
     entry.failure = ErrorCode::None;
+    entry.hasToldMemory = false;
     return Result<void>::Success();
 }
 
@@ -161,6 +161,7 @@ PlantAssetMeshes::Find(const SoftObjectRef<StaticMesh>& mesh) noexcept {
     }
 
     if (entry.load->failure != ErrorCode::None) {
+        entry.hasToldMemory = entry.load->failure == ErrorCode::OutOfMemory;
         return Out::Failure(entry.load->failure);
     }
 

@@ -420,6 +420,10 @@ TEST(PlantGrowerNode_LooseReroutesAreNotConnections) {
     document.Connect(second, "Out", first, "In");
     const Guid looped = document.AddAfter(first, "Plant.Grower", "Growth");
     CHECK(document.FailsWith(looped, PlantGraphProblemKind::Cycle, looped));
+    // 빈 재경유와 함께 이어도 고리가 묻히지 않는다.
+    const Guid mixed = document.AddAfter(first, "Plant.Grower", "Phyllotaxy");
+    document.Connect(loose, "Out", mixed, "Phyllotaxy");
+    CHECK(document.FailsWith(mixed, PlantGraphProblemKind::Cycle, mixed));
 
     const Guid owner = document.Add(nodegraph::CollapsedNodeTypeName);
     const PlantTestDocument::Inside inside = document.AddInside(owner, "Growth");

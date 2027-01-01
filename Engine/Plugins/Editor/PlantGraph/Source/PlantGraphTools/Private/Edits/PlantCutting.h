@@ -40,9 +40,10 @@ struct PlantBranchCut {
 };
 
 // source의 가지를 자른다. 옮긴 점과 줄인 굵기는 skeleton에, 뺄 점과 가지는 marks에 적는다. 자른
-// 점부터 붙어 있던 가지는 뺀다. skeleton은 source의 사본이다.
-void CutPlantBranch(const PlantSkeleton& source, const PlantSkeletonTree& tree,
-                    const PlantBranchCut& cut, PlantSkeleton& skeleton,
-                    PlantRemovalMarks& marks) noexcept;
+// 점부터 붙어 있던 가지는 뺀다. skeleton은 source의 사본이다. 남은 점의 굵기에 곱한 비율을
+// 돌려준다.
+float CutPlantBranch(const PlantSkeleton& source, const PlantSkeletonTree& tree,
+                     const PlantBranchCut& cut, PlantSkeleton& skeleton,
+                     PlantRemovalMarks& marks) noexcept;
 
 } // namespace rocks::plant

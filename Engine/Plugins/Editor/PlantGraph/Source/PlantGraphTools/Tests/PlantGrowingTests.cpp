@@ -2,6 +2,8 @@
 // 16.11절).
 #include "PlantGrowingTestSupport.h"
 
+#include <Base/InitializerList.h>
+
 namespace rocks::test::plant_growing {
 
 namespace {
