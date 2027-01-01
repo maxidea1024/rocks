@@ -18,8 +18,6 @@ namespace rocks::editor {
 // 셸 self-test·스냅샷의 창 캡처 도우미다(Docs/Design/RocksStrata 16.14절 — 셸 self-test와 홈 창
 // self-test 43.4.1절 8이 함께 쓴다). UI 스레드에서만 쓴다.
 
-// 스냅샷·캡처 파일 자리다(현재 폴더 기준 — UiDemo Saved/UiDemo와 같은 자리).
-inline constexpr StringView ShellSnapshotDirectory = "Saved/RocksStrata";
 // 셸을 그리는 프레임 수다(배치·표면 기록이 자리 잡을 만큼).
 inline constexpr uint32 ShellCheckFrames = 3;
 // 캡처가 NotReady(아이콘 atlas가 비워졌거나 크기 조절이 아직 반영되지 않음)면 한 프레임 더 그리고
@@ -49,8 +47,8 @@ bool DrawShellFrames(ui::UiWindowSet& windows) noexcept;
 // 실패는 Error 로그와 거짓이다.
 bool CaptureShellWindow(ui::UiWindowSet& windows, ui::UiWindow& window, ShellImage& image) noexcept;
 
-// 캡처를 ShellSnapshotDirectory/fileName에 PPM으로 쓴다(원자 교체 — 실패해도 이전 파일이 반쯤
-// 잘린 채 남지 않는다). 실패는 Error 로그와 거짓이다.
+// 캡처를 ShellOutputFolder()(ShellOutputFolder.h)/fileName에 PPM으로 쓴다(원자 교체 — 실패해도 이전
+// 파일이 반쯤 잘린 채 남지 않는다). 실패는 Error 로그와 거짓이다.
 bool WriteShellCapture(Allocator& allocator, const ShellImage& image, StringView fileName) noexcept;
 
 } // namespace rocks::editor

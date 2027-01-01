@@ -7,7 +7,7 @@ EditorPackageStamp StampEditorPackage(const EditorPackageSet& packages, AssetId 
     EditorPackageStamp stamp{.id = id};
     if (const EditorPackageInfo* info = packages.Find(id)) {
         stamp.generation = info->generation;
-        stamp.edited = info->dirty;
+        stamp.edited = info->HasUnsavedContent();
     }
 
     if (const AssetIndex* index = packages.Index()) {

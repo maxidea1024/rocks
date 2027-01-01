@@ -38,6 +38,10 @@ void NetServerLevels::AppendEntry(StringBuilderBase& out, uint32 shown,
 
 Result<void> NetServerLevels::Describe(const NetObjectTextOptions& options,
                                        StringBuilderBase& out) const noexcept {
+    if (owner_->IsSending()) {
+        return out.TryAppend(NetJudgingText);
+    }
+
     const auto shown = [&](uint32 connection) noexcept {
         return ShownConnection(options, connection);
     };

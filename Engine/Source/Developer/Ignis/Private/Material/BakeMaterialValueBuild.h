@@ -6,6 +6,7 @@
 #include <Core/Result.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectAccessContext.h>
+#include <Object/ObjectHandle.h>
 
 namespace rocks {
 

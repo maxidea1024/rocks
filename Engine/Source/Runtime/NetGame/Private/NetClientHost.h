@@ -130,7 +130,8 @@ private:
     void OnSchemaDiff(const NetSchemaDiff& diff) noexcept override;
     NetFrameOutcome OnFrame(NetConnection& connection, NetFrameKind kind,
                             NetBitReader& reader) noexcept override;
-    bool WriteFrames(NetConnection& connection, NetPacketWriter& packet) noexcept override;
+    bool WriteFrames(NetConnection& connection, NetPacketWriter& packet,
+                     uint32 worker) noexcept override;
     void OnMessageDelivered(NetConnection& connection, uint32 sequence) noexcept override;
     void OnPacketFate(NetConnection& connection, const NetPacketFate& fate) noexcept override;
     NetFrameOutcome OnMessage(NetConnection& connection,

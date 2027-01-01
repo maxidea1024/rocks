@@ -410,6 +410,7 @@ TEST(NetPlacementWriter_RegisteredActorsKnowTheirPlace) {
 // 배치를 쓰다 어느 할당이 실패해도 다음 송신에 맞는다.
 TEST(NetPlacementWriter_FailedAllocationsAreRetried) {
     uint32 failures = 0;
+    uint32 returns = 0;
     bool reached = true;
     for (uint64 attempt = 1; reached; ++attempt) {
         REQUIRE(attempt < 2'000);
@@ -429,6 +430,15 @@ TEST(NetPlacementWriter_FailedAllocationsAreRetried) {
         reached = server.failing.Attempts() >= attempt;
         failures += reached ? 1 : 0;
         server.failing.DisableFailure();
+        // 쓰지 못한 것은 다시 붙은 것이라는 것까지 되돌려 적는다.
+        Array<MovedActor> returned(server.allocator);
+        REQUIRE(world.TakeMovedActors(returned));
+        for (const MovedActor& moved : returned) {
+            CHECK(moved.isRelinked);
+            world.MarkActorMoved(moved);
+        }
+
+        returns += returned.IsEmpty() ? 0 : 1;
         server.Send();
         server.Send();
         CHECK(Is(server, child, NetPlacementMode::Attached, parent, NetPlacementTarget::Declared));
@@ -436,7 +446,67 @@ TEST(NetPlacementWriter_FailedAllocationsAreRetried) {
         CHECK(world.WantsActorReplication(parent));
     }
 
-    CHECK(failures > 5);
+    CHECK((failures > 5 && returns != 0));
+}
+
+// 한 패스에 두 번째로 꺼내다 어디서 메모리가 모자라도, 적힌 것은 모두 적힌 그대로 World에 남는다.
+TEST(NetPlacementWriter_FailedTakesGiveEverythingBack) {
+    constexpr uint32 Count = 40;
+    uint32 failures = 0;
+    uint32 unnoted = 0;
+    // 목록 둘을 패스마다 바꿔 쓴다. 큰 것이 어느 쪽에 있어도 같다.
+    for (const uint32 passes : {1u, 2u}) {
+        bool reached = true;
+        for (uint64 attempt = 1; reached; ++attempt) {
+            ServerWorld server;
+            World& world = *server.world;
+            NetPlacementWriter& placements = server.replication->Placements();
+            ObjectHandle actors[Count];
+            for (ObjectHandle& actor : actors) {
+                actor = SpawnPlaced(server);
+            }
+
+            server.Frame();
+            for (uint32 pass = 0; pass < passes; ++pass) {
+                server.Send();
+            }
+
+            MoveActor(world, actors[0], Vec3d(1.0, 0.0, 0.0));
+            auto first = placements.Take();
+            REQUIRE((first && first.Value().Size() == 1));
+            for (uint32 index = 0; index < Count; ++index) {
+                world.MarkActorMoved(MovedActor{.actor = actors[index],
+                                                .teleported = index % 5 == 0,
+                                                .ownMoved = index % 2 == 0,
+                                                .isRelinked = index % 3 == 0});
+            }
+
+            server.failing.FailOnAttempt(attempt);
+            const bool taken = placements.Take().IsOk();
+            reached = server.failing.Attempts() >= attempt;
+            server.failing.DisableFailure();
+            // 두 번 꺼냈을 수 있는 것을 적을 자리가 없으면 꺼낸 채로 둔다. 그 패스는 한 단계씩
+            // 쓴다.
+            CHECK((taken || reached));
+            unnoted += taken && reached ? 1 : 0;
+            Array<MovedActor> left(server.allocator);
+            REQUIRE(world.TakeMovedActors(left));
+            REQUIRE(left.Size() == (taken ? 0 : Count));
+            for (uint32 index = 0; index < left.Size(); ++index) {
+                CHECK((left[index].actor == actors[index] &&
+                       left[index].teleported == (index % 5 == 0) &&
+                       left[index].ownMoved == (index % 2 == 0) &&
+                       left[index].isRelinked == (index % 3 == 0)));
+                world.MarkActorMoved(left[index]);
+            }
+
+            failures += reached ? 1 : 0;
+            server.Send();
+        }
+    }
+
+    // 꺼낼 자리를 잡다가, 앞의 것에 이을 자리를 잡다가 모자랐다.
+    CHECK((failures >= 4 && unnoted == 2));
 }
 
 // 많은 Actor를 한 번에 등록한 뒤에 그 목록들을 끝까지 쥐지 않는다. PlacedActor에는 따로 보내는

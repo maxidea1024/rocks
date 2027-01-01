@@ -22,6 +22,10 @@ constinit NetStat StatReplDirtyObjects{
 constinit NetStat StatReplQuantized{"net.repl.quantized", NetStatKind::Counter,
                                     NetStatScope::Host,   NetStatAlways,
                                     NetStatUnit::Count,   "Written fields quantized"};
+constinit NetStat StatReplQuantizedShared{
+    "net.repl.quantized_shared", NetStatKind::Counter,
+    NetStatScope::Host,          NetStatAlways,
+    NetStatUnit::Count,          "Written fields quantized by shared jobs"};
 constinit NetStat StatReplUnchanged{"net.repl.unchanged_after_quantize",
                                     NetStatKind::Counter,
                                     NetStatScope::Host,
@@ -167,7 +171,7 @@ constinit NetStat StatReplTokenBytes{
 constinit NetStat StatReplTokensFull{
     "net.repl.tokens_full", NetStatKind::Counter,
     NetStatScope::Host,     NetStatAlways,
-    NetStatUnit::Count,     "Names, assets and classes sent without a number, table full"};
+    NetStatUnit::Count,     "Names, assets and classes captured without a number, table full"};
 
 constinit NetStat StatReplPlacedNames{
     "net.repl.placed_names", NetStatKind::Gauge,
@@ -260,6 +264,7 @@ Result<void> TryRegisterNetReplicationStats() noexcept {
                               &StatReplObjects,
                               &StatReplDirtyObjects,
                               &StatReplQuantized,
+                              &StatReplQuantizedShared,
                               &StatReplUnchanged,
                               &StatReplMissedDirty,
                               &StatReplRecordsSent,

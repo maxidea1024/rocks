@@ -28,8 +28,8 @@ uint4 LoadRayMeshRecord(uint number) {
 #define RAY_MESH_FIRST_STREAM RayOpacityStreamsUint4
 #include "/Engine/Private/RayTracing/RayMeshStreams.rsh"
 
-MaterialInputs RayOpacityInputs(VertexInputVaryings corners[3], float2 barycentrics, float2 place, uint corner) {
-    MaterialInputs inputs = RayMaterialInputs(RayMaterialVaryings(corners, barycentrics, place), corner, true);
+MaterialInputs RayOpacityInputs(VertexInputVaryings varyings, uint corner) {
+    MaterialInputs inputs = RayMaterialInputs(varyings, corner, true);
 #if RAY_MATERIAL_TRANSLUCENT
     inputs.cameraVector = inputs.vertexNormal;
 #endif
@@ -48,9 +48,14 @@ MaterialInputs MicroTriangleInputs(uint4 source, uint number, uint cell, uint le
     const float step = 1.0 / float(1u << level);
     const float2 center = RayOpacityCenterOf(cell, level);
     const float2 place = float2(cell & ((1u << level) - 1u), cell >> level);
-    MaterialNeighborX = RayOpacityInputs(corners, center + float2(step, 0.0), place + float2(1.0, 0.0), 1u);
-    MaterialNeighborY = RayOpacityInputs(corners, center + float2(0.0, step), place + float2(0.0, 1.0), 2u);
-    MaterialInputs inputs = RayOpacityInputs(corners, center, place, 0u);
+    RayMaterialPlaces places;
+    places.here = RayMaterialVaryings(corners, center, place);
+    places.right = RayMaterialVaryings(corners, center + float2(step, 0.0), place + float2(1.0, 0.0));
+    places.below = RayMaterialVaryings(corners, center + float2(0.0, step), place + float2(0.0, 1.0));
+    PrepareRayMaterialPlaces(places);
+    MaterialNeighborX = RayOpacityInputs(places.right, 1u);
+    MaterialNeighborY = RayOpacityInputs(places.below, 2u);
+    MaterialInputs inputs = RayOpacityInputs(places.here, 0u);
     FinishRayMaterialInputs(inputs);
     return inputs;
 }

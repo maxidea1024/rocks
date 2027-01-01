@@ -74,6 +74,34 @@ NetAttachment NetPlacementSource::FindIn(NetObjectId parent,
     return result;
 }
 
+bool NetPlacementSource::IsStillAttached(NetObjectId object, const SceneComponent& scene,
+                                         const NetPlacement& placement) const noexcept {
+    const ObjectHandle parent = scene.Parent();
+    const ObjectHandle owner = world_.GetOwningActor(parent);
+    if (parent.IsNull() || placement.parent.Handle() != owner) {
+        return false;
+    }
+
+    const NetAttachment now =
+        owner == scene.GetOwner() ? FindOwn(object, parent) : Find(object, parent);
+    const bool isPart = now.found && now.target == NetPlacementTarget::Part;
+    if ((!now.found && !now.unnamed) || isPart != (placement.target == NetPlacementTarget::Part) ||
+        (isPart && placement.part.Handle() != parent)) {
+        return false;
+    }
+
+    if (placement.target == NetPlacementTarget::Root) {
+        auto root =
+            world_.With<Actor>(owner, [](Actor& value) noexcept { return value.RootComponent(); });
+        if (!root || root.Value() != parent) {
+            return false;
+        }
+    }
+
+    const auto socket = NameOf(scene.AttachSocketName());
+    return !socket || socket.Value() == placement.socket;
+}
+
 Result<Name> NetPlacementSource::NameOf(StringView socket) const noexcept {
     if (socket.IsEmpty()) {
         return Result<Name>::Success(Name{});

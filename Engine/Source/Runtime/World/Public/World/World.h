@@ -1050,12 +1050,18 @@ public:
     // 꺼냈지만 다루지 못한 것을 그대로 되돌려 적는다. 그 밖의 규칙은 위와 같다.
     void MarkActorMoved(const MovedActor& moved) noexcept;
 
-    // 지난번 뒤로 움직인 Actor를 꺼내고 비운다. 파괴 대기인 것도 준다. 오류: OutOfMemory(적은 것은
-    // 그대로 남는다).
+    // 지난번 뒤로 움직인 Actor를 적힌 순서로 꺼내고 비운다. 파괴 대기인 것도, 이미 없어진 것도 줄
+    // 수 있다. 목록에 넣을 메모리가 없었던 것은 뒤에 온다. 오류: OutOfMemory(적은 것은 그대로
+    // 남는다).
     Result<void> TakeMovedActors(Array<MovedActor>& out) noexcept;
     // 아직 꺼내지 않은 순간이동(teleported, ownTeleported)을 돌려주고 그것만 지운다. actor 하나를
     // 먼저 읽을 때 쓴다(복제를 끝낼 때). 이 World에 없으면 모두 거짓이다.
     MovedActor TakeActorTeleport(ObjectHandle actor) noexcept;
+    // Actor나 component의 이동을 적은 횟수와 파괴를 요청한 횟수의 합이다. 꺼낸 뒤에 읽어 둔 것이
+    // 아직 맞는지를 값 하나로 안다. 이미 적힌 것에 더 적어도 는다.
+    uint64 MoveMarks() const noexcept {
+        return moveMarks_;
+    }
 
     // component 하나의 배치와 상태를 같은 규칙으로 적게 한다(6.35절). Actor의 추적과는 따로다. 한
     // component가 둘 다일 수 있다. 소유 Actor의 루트가 바뀌면 추적하는 component를 모두 적는다(누가
@@ -1071,14 +1077,16 @@ public:
                                          ComponentTransformTracking tracking) noexcept;
     // MarkActorMoved, TakeMovedActors, TakeActorTeleport와 같다.
     void MarkComponentMoved(ObjectHandle component, bool teleported = false) noexcept;
+    // actor는 보지 않는다. 소유 Actor는 World가 안다.
+    void MarkComponentMoved(const MovedComponent& moved) noexcept;
     Result<void> TakeMovedComponents(Array<MovedComponent>& out) noexcept;
     bool TakeComponentTeleport(ObjectHandle component) noexcept;
 
-    // component 아래에 붙은 것 가운데 추적하는 다른 Actor와 추적하는 component(어느 Actor의
-    // 것이든)를 움직인 것으로 적는다. 사이에 다른 component를 두고 붙은 것도 든다. 자리는
-    // 그대로인데 붙은 곳을 가리키는 법이 바뀌었을 때(루트를 바꿈, 부분으로 더하거나 뺌) 부른다.
-    // component의 부모가 바뀌면 World가 부른다. 그 위의 Actor가 무엇인지 달라졌기 때문이다.
-    // component 자신은 적지 않는다. 메모리가 없어도 잃지 않는다.
+    // component 아래에 붙은 것 가운데 추적하는 component(어느 Actor의 것이든)와, 추적하는 다른
+    // Actor와, 자기 component 아래에 루트가 붙은 Actor를 움직인 것으로 적는다. 사이에 다른
+    // component를 두고 붙은 것도 든다. 자리는 그대로인데 붙은 곳을 가리키는 법이 바뀌었을 때(루트를
+    // 바꿈, 부분으로 더하거나 뺌) 부른다. component의 부모가 바뀌면 World가 부른다. 그 위의 Actor가
+    // 무엇인지 달라졌기 때문이다. component 자신은 적지 않는다. 메모리가 없어도 잃지 않는다.
     void MarkAttachedMoved(ObjectHandle component) noexcept;
 
     // 아직 끝내지 않은 actor(SpawnActorDeferred)의 Spawn 위치를 월드 값으로 정한다.
@@ -3694,15 +3702,13 @@ private:
         bool netReceived = false;
         // 받은 뒤 서버가 놓았다(ReleaseReceivedActor).
         bool netReleased = false;
-        // 배치를 적는 범위와, 적혀서 꺼내기를 기다리는지다(TakeMovedActors).
+        // 배치를 적는 범위다.
         ActorTransformTracking transformTracking = ActorTransformTracking::None;
-        bool moved = false;
-        bool teleported = false;
-        // 그 가운데 부모가 아니라 Actor 자신의 것이 있었는지다.
-        bool ownMoved = false;
-        bool ownTeleported = false;
-        // moved일 때만 뜻이 있다(MovedActor::isLoose).
-        bool isLoose = false;
+        // movedActors_에 있으면 그 자리다. 거기에 있는 것이 이 Actor의 것일 때만 맞다.
+        uint32 movedAt = 0;
+        // 넣을 메모리가 없어 여기에 적었다. 꺼낼 때까지 여기에만 더한다.
+        bool isMoveKept = false;
+        MovedActor keptMove;
         // 서버가 위치를 정한다(SetActorMovedByServer).
         bool movedByServer = false;
         // 루트가 바뀌어 꺼내기를 기다린다(TakeRerootedActors).
@@ -3783,10 +3789,12 @@ private:
         uint32 placedLayout = 0;
         // 서버에서 받는다(SetComponentReceived).
         bool netReceived = false;
-        // 적는 범위와, 적혀서 꺼내기를 기다리는지다(TakeMovedComponents).
+        // 적는 범위와, ActorRecord의 것과 같은 셋이다.
         ComponentTransformTracking transformTracking = ComponentTransformTracking::None;
-        bool moved = false;
-        bool teleported = false;
+        uint32 movedAt = 0;
+        bool isMoveKept = false;
+        bool keptTeleported = false;
+        bool keptRelinked = false;
     };
 
     // 레벨에 놓인 Actor의 명단이다(PlacedNetActors).
@@ -4353,6 +4361,9 @@ private:
     void OnActorRootChanged(ObjectHandle actor, ObjectHandle previous, ObjectHandle root) noexcept;
     // HoldComponentStart로 미뤄 둔 component인지다.
     bool IsComponentStartHeld(ObjectHandle component) const noexcept;
+    // 꺼내지 않은 이동이 목록에 있으면 그것이다. 없으면 null이다.
+    MovedActor* FindMove(const ActorRecord& record) noexcept;
+    MovedComponent* FindMove(const ComponentRecord& record) noexcept;
     // 이 World의 component의 레코드다. 없으면 null이다.
     ComponentRecord* FindComponentRecord(ObjectHandle component) noexcept;
     const ComponentRecord* FindComponentRecord(ObjectHandle component) const noexcept;
@@ -4883,11 +4894,13 @@ private:
     Span<const WorldSubsystemType> subsystemTypes_;
     TimeStepPolicy timeStep_;
     SlotArray<ActorRecord> actors_;
-    // 움직인 것과 루트가 바뀐 것이다. 표시는 레코드에 있고, 넣지 못한 것이 있으면 Lost가 참이라
-    // 꺼낼 때 레코드를 훑는다.
-    Array<ObjectHandle> movedActors_;
-    Array<ObjectHandle> movedComponents_;
+    // 움직인 것이다. 추적을 끈 것은 handle이 null이다. 넣지 못한 것은 레코드에 적고, 그런 것이
+    // 있으면 Lost가 참이라 꺼낼 때 레코드를 훑는다.
+    Array<MovedActor> movedActors_;
+    Array<MovedComponent> movedComponents_;
+    // 루트가 바뀐 것이다. 표시는 레코드에 있다.
     Array<ObjectHandle> rerootedActors_;
+    uint64 moveMarks_ = 0;
     bool movedActorsLost_ = false;
     // Actor나 component를 추적한 적이 있다.
     bool tracksPlacements_ = false;

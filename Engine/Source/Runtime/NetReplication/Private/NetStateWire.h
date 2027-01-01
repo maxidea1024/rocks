@@ -83,7 +83,9 @@ ROCKS_NETREPLICATION_API NetObjectReference ReadObjectReference(NetBitReader& re
                                                                 bool* placed = nullptr) noexcept;
 
 // fields에 든 필드를 이 상대에게 보낼 bit로 써서 합을 낸다(net.debug.checksum). 같은 상태면
-// 양쪽이 같다. scratch는 처음 부를 때 잡고 다시 쓴다. 오류: OutOfMemory.
+// 양쪽이 같다. scratch는 처음 부를 때 NetSumScratchBytes로 잡고 다시 쓴다. 미리 그만큼 잡아 두면,
+// 이 크기를 넘는 필드가 아닌 한 메모리를 잡지 않는다. 오류: OutOfMemory.
+inline constexpr usize NetSumScratchBytes = 2048;
 ROCKS_NETREPLICATION_API Result<uint32> SumFields(const NetSchema& schema, Span<const uint8> state,
                                                   const NetFieldMask& fields, NetAudience audience,
                                                   const NetValueContext& context,

@@ -3,6 +3,7 @@
 #include "CookedSelfTestShaders.h"
 #include "CookedTextureLibrary.h"
 #include "EngineHostChild.h"
+#include "FirstScreenGate.h"
 #include "FrameGenerationScreenTest.h"
 #include "GraphicsDeviceTraits.h"
 #include "GraphicsSelfTest.h"
@@ -114,6 +115,7 @@
 #endif
 #if SANDBOX_SPARKS_DICTIONARY_EXPORT
 #include <Core/Text/Path.h>
+#include <RenderBase/RenderLane.h>
 #include <SparksDictionaryExport/SparksDictionaryExport.h>
 #endif
 #include <Terrain/Polyte/TerrainPolyteGroupCounts.h>
@@ -218,10 +220,9 @@ constexpr usize InputQueueCapacity = 256;
 constexpr uint64 NanosecondsPerSecond = 1000000000ull;
 constexpr uint32 WindowFramesPerSecond = 60;
 
-// 스플래시에서 주 창으로 넘기는 프레임이다(Docs/Design/SplashScreen 9.4절): 첫 프레임을 낸 뒤 주
-// 창을 보이고(최소 표시 시간 ui.splash.min_seconds도 지나야 한다 — 9.7절), 보인 뒤 한 프레임을 더
-// 낸 다음 스플래시를 숨긴다.
-constexpr uint64 ShowWindowAfterFrames = 1;
+// 첫 프레임을 낸 뒤 첫 화면의 준비를 기다리는 상한이다(Docs/Design/SplashScreen 9.4절). 지나면
+// 준비되지 않아도 주 창을 보인다.
+constexpr uint64 MaxFirstContentWaitSeconds = 10;
 
 // 창 수명 시험의 창 크기다(client 영역 픽셀).
 constexpr uint32 TestWindowWidth = 1280;
@@ -340,7 +341,7 @@ public:
         platform::GamepadBackend* gamepads = nullptr;
         // 엔진 카메라를 읽을 게임 세션이다(렌더 view). hook보다 오래 산다.
         GameInstanceClient* client = nullptr;
-        // 시작 화면(선택)이다. 주 창은 숨긴 채 만들어져 있고, 첫 프레임이 끝나면 보이고 한 프레임을
+        // 시작 화면(선택)이다. 주 창은 숨긴 채 만들어져 있고, 첫 화면이 준비되면 보이고 한 프레임을
         // 더 그린 뒤 스플래시를 숨긴다(Docs/Design/SplashScreen 9.4절). hook보다 오래 산다.
         splash::SplashScreen* splash = nullptr;
         // 시작 진행(선택)이다. 스플래시를 숨기기 직전에 끝낸다(9.4절 4). hook보다 오래 산다.
@@ -803,7 +804,32 @@ public:
         return graphics != nullptr ? graphics->FrameLimit() : WindowFramesPerSecond;
     }
 
-    // 스플래시에서 주 창으로 넘긴다(Docs/Design/SplashScreen 9.4절): 첫 프레임을 낸 뒤 숨겨 둔 주
+    // 첫 화면을 더 기다리지 않는지다(Docs/Design/SplashScreen 9.4절): 컴포넌트·장면·UI가 읽는 것이
+    // 없는 프레임이 이어졌고 그 첫 프레임을 GPU가 마쳤다(슬롯을 다시 쓰는 프레임은 그 슬롯의 앞
+    // 프레임이 끝난 뒤에 나온다). 상한이 지나면 Warning을 한 번 남기고 참이다. SubmitFrame 뒤에
+    // 프레임마다 한 번 부른다.
+    bool IsFirstScreenReady() noexcept {
+        if (screen_ == nullptr || firstScreenDone_) {
+            return true;
+        }
+
+        const bool assets = options_.client == nullptr || ComponentAssetsReady();
+        const bool scene = screen_->LoadFreeFrames() != 0;
+        const FirstScreenGate::State state = firstScreen_.Update(
+            assets && scene && !brushesLoading_, platform::MonotonicNanoseconds());
+        firstScreenDone_ = state != FirstScreenGate::State::Waiting;
+        if (state == FirstScreenGate::State::TimedOut) {
+            Log::Warning(LogSandboxHost,
+                         "The window is shown before its first screen is ready: waited {Seconds} s "
+                         "(component assets ready {Assets}, scene ready {Scene}, UI assets loading "
+                         "{Loading})",
+                         MaxFirstContentWaitSeconds, assets, scene, brushesLoading_);
+        }
+
+        return firstScreenDone_;
+    }
+
+    // 스플래시에서 주 창으로 넘긴다(Docs/Design/SplashScreen 9.4절): 첫 화면이 준비된 뒤 숨겨 둔 주
     // 창을 보이고 앞으로 가져오고, 보인 뒤 한 프레임을 더 낸 다음 스플래시를 숨긴다(숨긴 창에 낸
     // 프레임이 보이는 순간 화면에 남는다는 보장이 없어서다). 최소 표시 시간(9.7절)이 지날 때까지는
     // 주 창을 숨긴 채 엔진 프레임을 계속 돈다.
@@ -812,8 +838,11 @@ public:
             return;
         }
 
-        ++handOffFrames_;
-        // 첫 프레임을 냈다 — 시작 일은 여기까지다(그 뒤 최소 표시 대기는 단계 시간에 넣지 않는다,
+        if (!IsFirstScreenReady()) {
+            return;
+        }
+
+        // 첫 화면이 준비됐다 — 시작 일은 여기까지다(그 뒤 최소 표시 대기는 단계 시간에 넣지 않는다,
         // Docs/Design/SplashScreen 8.2절).
         if (options_.startup != nullptr) {
             options_.startup->MarkReady();
@@ -827,7 +856,7 @@ public:
 
             options_.splash->Hide();
             options_.splash = nullptr;
-        } else if (handOffFrames_ >= ShowWindowAfterFrames && options_.splash->CanHide()) {
+        } else if (options_.splash->CanHide()) {
             if (options_.window != nullptr) {
                 options_.window->ShowAndActivate();
             }
@@ -1522,9 +1551,11 @@ private:
     AppLifecyclePump lifecycle_;
     // PumpEvents가 도는 동안의 엔진이다(PumpWindow가 이벤트를 전한다).
     Engine* pumping_ = nullptr;
-    // 스플래시 넘기기에서 끝난 프레임 수와 주 창을 보였는지다(보인 다음 프레임에 스플래시를
-    // 숨긴다).
-    uint64 handOffFrames_ = 0;
+    // 스플래시 넘기기다: 첫 화면의 판정과 그것이 끝났는지, 주 창을 보였는지(보인 다음 프레임에
+    // 스플래시를 숨긴다).
+    FirstScreenGate firstScreen_{render::MaxFrameSlots,
+                                 MaxFirstContentWaitSeconds* NanosecondsPerSecond};
+    bool firstScreenDone_ = false;
     bool windowShown_ = false;
     screen::ScreenHost* screen_ = nullptr;
     CookedTextureLibrary* textures_ = nullptr;

@@ -44,6 +44,7 @@ public:
     // 0으로 지운 칸을 형식의 기본값으로 채운다: 0, 항등 회전, +X 방향, 첫 열거자, 빈
     // 문자열·컨테이너. 범위에 0이 없으면 가장 가까운 끝이다. 할당하지 않는다.
     void Initialize(const NetValueNode& node, uint8* cell) noexcept;
+    // 정한 부동소수점 환경에서 한다.
     Result<void> Quantize(const NetValueNode& node, const void* value, uint8* cell) noexcept;
     Result<void> Dequantize(const NetValueNode& node, const uint8* cell, void* value) noexcept;
     void Write(const NetValueNode& node, const uint8* cell, NetBitWriter& writer,
@@ -88,6 +89,18 @@ public:
     bool IsSame(const NetValueNode& node, const uint8* left, const uint8* right) const noexcept;
     void Release(const NetValueNode& node, uint8* cell) noexcept;
 
+    // Quantize가 함께 쓰는 표를 읽기만 하게 한다. known이 모르는 참조·이름·에셋·클래스를 만나면
+    // (null이면 비어 있지 않은 모든 것) 거기서 실패하고 NeedsTables가 참이다. 가리킨 대상은
+    // context의 targets에 이미 있는 자리만큼만 적는다. 그래서 할당하지 않는다.
+    void ReadTablesOnly(const NetReferenceCodec* known) noexcept {
+        readsOnly_ = true;
+        known_ = known;
+    }
+
+    bool NeedsTables() const noexcept {
+        return needsTables_;
+    }
+
     // 이 작업에서 범위 밖 값을 잘랐는지다.
     bool Clamped() const noexcept {
         return clamped_;
@@ -101,10 +114,22 @@ private:
         return nodes_[node.firstChild + index];
     }
 
+    // 표를 읽기만 해서는 담을 수 없는 값이다.
+    Result<void> LeaveForTables() noexcept {
+        needsTables_ = true;
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    Result<void> QuantizeNode(const NetValueNode& node, const void* value, uint8* cell) noexcept;
+    Result<void> QuantizeObject(const NetValueNode& node, ObjectHandle object,
+                                uint8* cell) noexcept;
+
     NetReferenceCodec& References() const noexcept;
     RuntimeReferenceOwner& Owner() noexcept;
     Result<NetStateBlock*> AllocateBlock(uint32 count, usize size) noexcept;
     void FreeBlock(NetStateBlock* block) noexcept;
+    // 담은 에셋을 번호의 표를 가진 쪽에 알린다. 없으면 아무것도 하지 않는다.
+    void NoteAsset(AssetId asset) noexcept;
     Result<void> NoteTarget(const NetReferenceTarget& target) noexcept;
     Result<void> StoreBytes(Span<const uint8> bytes, uint8* cell) noexcept;
 
@@ -146,6 +171,9 @@ private:
     // StructRefArray의 원소를 쓰는 동안 element가 그 원소다.
     RuntimeReferenceOwner owner_;
     bool clamped_ = false;
+    bool readsOnly_ = false;
+    bool needsTables_ = false;
+    const NetReferenceCodec* known_ = nullptr;
     const NetValueNode* orderedNode_ = nullptr;
     Array<uint32>* order_ = nullptr;
 };

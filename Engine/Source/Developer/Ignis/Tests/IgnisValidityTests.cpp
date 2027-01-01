@@ -1,6 +1,7 @@
 // 유효성 provider 시험이다(Docs/Design/Ignis 14.9.10절 "유효성" — IG4b2): 추출한 지문과의 비교,
 // 모르는 에셋의 대기열과 Revision, 저장하지 않은 편집·저장·열고 닫기의 다시 읽기, 읽을 수 없는
 // 에셋의 Warning, 잠깐 읽을 수 없는 에셋, 조명 자료 패키지에서 읽는 판정 테이블.
+#include "ExtractBothWays.h"
 #include "../Private/Fingerprint/BakeFingerprints.h"
 #include "IgnisExtractFixture.h"
 #include "IgnisSplineMeshFixture.h"
@@ -93,7 +94,7 @@ LightmapInstanceEntry EntryOf(Fixture& fixture, const BakeExtractResult& result,
 bool ExtractPrints(Fixture& fixture, BakeExtractResult& out) noexcept {
     BakeExtractOptions options = fixture.Options();
     options.evaluateSurfaces = false;
-    return ExtractBakeScene(fixture.GetWorld(), options, out).IsOk() &&
+    return ExtractBothWays(fixture.GetWorld(), options, out, fixture.cache).IsOk() &&
            out.status == BakeExtractStatus::Ok;
 }
 
@@ -106,11 +107,9 @@ bool SetPartMesh(Fixture& fixture, CornellPart part, AssetId mesh) noexcept {
 }
 
 bool EditMeshResolution(Fixture& fixture, AssetId mesh, int32 resolution) noexcept {
-    return EditAsset<StaticMesh>(fixture, mesh,
-                                 [resolution](StaticMesh& value) noexcept {
-                                     value.lightMapResolution = resolution;
-                                 }) &&
-           fixture.set.MarkDirty(mesh).IsOk();
+    return EditAsset<StaticMesh>(fixture, mesh, [resolution](StaticMesh& value) noexcept {
+        value.lightMapResolution = resolution;
+    });
 }
 
 // 조명 자료의 판정 재료를 print로 쓴다.
@@ -133,7 +132,7 @@ bool WriteLighting(Fixture& fixture, uint64 print) noexcept {
             instance.Value()->inputFingerprint = print;
             written = instance.Value()->relevantStaticLights.TryPushBack(BakedLight).IsOk();
         });
-    return edited && written && fixture.set.MarkDirty(LightingDataId).IsOk();
+    return edited && written;
 }
 
 } // namespace
@@ -367,7 +366,6 @@ TEST(IgnisValidity_LodGroup) {
 
     REQUIRE(EditAsset<StaticMesh>(
         fixture, fixture.mesh, [&](StaticMesh& mesh) noexcept { mesh.lodGroup = name.Value(); }));
-    REQUIRE(fixture.set.MarkDirty(fixture.mesh).IsOk());
     BakeExtractResult grouped;
     REQUIRE(ExtractPrints(fixture, grouped));
     const LightmapInstanceEntry after = EntryOf(fixture, grouped, CornellPart::Floor);

@@ -21,8 +21,6 @@ namespace {
 namespace mesh_assembly_collect {
 
 constexpr LogCategory LogAssemblyCook{"MeshAssemblyCook"};
-// 결과가 바뀌면 올린다(너겟 키). 펼친 메시의 오차와 삼각형 상한도 여기에 든다.
-constexpr uint32 MeshAssemblyVersion = 1;
 // 조립 메시 안의 조립 메시를 이보다 깊이 펴지 않는다.
 constexpr usize MaxAssemblyDepth = 16;
 
@@ -136,7 +134,7 @@ private:
     // mesh의 assembly가 틀렸다. detail은 부품이나 붙임의 번호다.
     Result<void> Invalid(ObjectHandle mesh, StringView reason, uint64 detail = 0) const noexcept {
         Log::Error(LogAssemblyCook, "{Path} has an invalid assembly: {Reason} (index {Index})",
-                   context_.entry->path.View(), reason, detail);
+                   CookEntryPath(context_), reason, detail);
         auto asset = OpenReferencedAsset(context_, mesh);
         return asset ? ReferencedAssetFail(context_, asset.Value().asset,
                                            AssetDiagnosticCode::InvalidSetting,
@@ -630,7 +628,7 @@ void WriteMeshAssemblyKey(NuggetKeyWriter& writer, const MeshAssemblyInput& asse
         return;
     }
 
-    writer.WriteU32(mesh_assembly_collect::MeshAssemblyVersion);
+    writer.WriteU32(MeshAssemblyVersion);
     writer.WriteList(assembly.parts.Size());
     for (const MeshAssemblyPartInput& part : assembly.parts) {
         writer.WriteDigest(part.Key());

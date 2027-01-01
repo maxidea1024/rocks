@@ -1,4 +1,5 @@
 #include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/OpenedPackages.h>
 
 #include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
@@ -94,13 +95,9 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
 
     // 이 호출 전에 열린 패키지다(실패하면 이 호출이 연 것 — 레벨과 의존 — 을 닫는다).
     EditorPackageSet& set = config_.assets->Packages();
-    Array<AssetId> before(allocator_);
-    if (auto reserved = before.TryReserve(set.Count()); !reserved) {
-        return reserved;
-    }
-
-    for (usize at = 0; at < set.Count(); ++at) {
-        (void)before.TryPushBack(set.At(at).id);
+    OpenedPackages opening(allocator_, set);
+    if (auto begun = opening.Begin(); !begun) {
+        return begun;
     }
 
     auto fail = [&](Result<void> error) noexcept {
@@ -115,12 +112,7 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
         document_.Reset();
         ReleaseWorld();
         subsystemTypes_.Clear();
-        if (auto closed = set.CloseOpened(before.View()); !closed) {
-            Log::Warning(LogEditorBackend,
-                         "Packages opened for a failed level open could not be closed ({Error})",
-                         ErrorCodeName(closed.Error()));
-        }
-
+        opening.Close("a level that failed to open");
         return error;
     };
 
@@ -210,6 +202,7 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
         }
     }
 
+    opening.Keep();
     levelId_ = id;
     openResult_ = opened.Value();
     if (openResult_.readOnly) {

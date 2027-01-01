@@ -5,6 +5,7 @@
 #include "NavDebugCollection.h"
 #include "NavElementIndex.h"
 #include "NavNoticeOrigin.h"
+#include "NavPendingInstances.h"
 #include "NavTileJob.h"
 
 #include <Core/Containers/Array.h>
@@ -108,12 +109,14 @@ struct NavInvokerSample {
 };
 
 // 고정 형상 요소 하나의 범위다(frozenGeometry의 indices [firstIndex, indexEnd)와 heightfields
-// [firstHeightfield, heightfieldEnd)).
+// [firstHeightfield, heightfieldEnd), instancedSurfaces [firstInstanced, instancedEnd)).
 struct NavFrozenRange {
     usize firstIndex = 0;
     usize indexEnd = 0;
     usize firstHeightfield = 0;
     usize heightfieldEnd = 0;
+    usize firstInstanced = 0;
+    usize instancedEnd = 0;
 };
 
 // Static이 아닌 World의 갱신 상태다(subsystem이 Initialize에서 만든다).
@@ -122,8 +125,8 @@ struct NavDynamicState {
         : dirtyAreas(NavigationAllocator()), pending(NavigationAllocator()),
           frozenRanges(NavigationAllocator()), frozenByLevel(NavigationAllocator()),
           adoptingLevels(NavigationAllocator()), relevantPending(NavigationAllocator()),
-          jobs(NavigationAllocator()), seeds(NavigationAllocator()),
-          invokerSamples(NavigationAllocator()) {
+          instancePending(NavigationAllocator()), jobs(NavigationAllocator()),
+          seeds(NavigationAllocator()), invokerSamples(NavigationAllocator()) {
     }
 
     // 실행 중 따라가는 요소다(Dynamic은 None이 아닌 모든 종류, DynamicModifiersOnly는 형상 밖).
@@ -138,15 +141,17 @@ struct NavDynamicState {
     HashMap<ObjectHandle, NavFrozenRange> frozenRanges;
     // 고정 요소의 소유 레벨 → 요소 목록이다(5.5절 NV5d — 레벨을 내리면 바로 뺀다).
     HashMap<ObjectHandle, Array<ObjectHandle>> frozenByLevel;
-    // 고정 형상에서 버린 삼각형 index·heightfield 수다(어느 한쪽이 살아 있는 수보다 많아지면 다시
-    // 채운다).
+    // 고정 형상에서 버린 삼각형 index·heightfield·인스턴스 표면 수다(어느 하나라도 살아 있는
+    // 수보다 많아지면 다시 채운다).
     usize frozenGarbage = 0;
     usize frozenHeightfieldGarbage = 0;
+    usize frozenInstancedGarbage = 0;
 
     // range를 버린 것으로 센다.
     void DiscardFrozen(const NavFrozenRange& range) noexcept {
         frozenGarbage += range.indexEnd - range.firstIndex;
         frozenHeightfieldGarbage += range.heightfieldEnd - range.firstHeightfield;
+        frozenInstancedGarbage += range.instancedEnd - range.firstInstanced;
     }
 
     // 레벨 데이터 모드에서 아직 형상을 고정하지 않았다(첫 다시 짓기 앞에 고정한다 — NV5d).
@@ -155,6 +160,8 @@ struct NavDynamicState {
     HashSet<ObjectHandle> adoptingLevels;
     // 다음 Tick 처음에 다시 모을 nav 관여 컴포넌트와 그 통지다(2.7.1절 ND57 — 한 프레임 바뀜 합침).
     HashMap<ObjectHandle, NavNoticeOrigin> relevantPending;
+    // 표면을 다시 만들 인스턴스 메시다. 색인을 읽거나 채우는 쪽이 먼저 처리한다(13.3절).
+    HashMap<ObjectHandle, NavPendingInstances> instancePending;
     // 경계 volume 바뀜이 쌓였다(다음 Tick이 경계를 다시 모아 바꾼다 — 4.10절 NV4a3b).
     bool boundsChanged = false;
     // 고정 범위를 넘은 경계의 지연 전체 다시 짓기를 세는 중이다(남은 초).

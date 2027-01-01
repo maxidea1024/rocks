@@ -278,14 +278,14 @@ namespace Rocks.Build.Cli
 
             var toolchain = knownToolchain ?? (android
                 ? await NativeToolchains.DiscoverAndroidAsync(androidAbi, androidApi, options.GetValueOrDefault("android-ndk"), cancellationToken)
-                : ios ? await NativeToolchains.DiscoverIosAsync(iosSimulator, options.GetValueOrDefault("compiler"), cancellationToken)
-                : await NativeToolchains.DiscoverAsync(options.GetValueOrDefault("compiler"), cancellationToken));
+                : ios ? await NativeToolchains.DiscoverIosAsync(iosSimulator, options.GetValueOrDefault("compiler"), cancellationToken, phases)
+                : await NativeToolchains.DiscoverAsync(options.GetValueOrDefault("compiler"), cancellationToken, phases));
             if (NativeToolchains.EnvironmentNotice(toolchain) is string notice)
             {
                 Console.WriteLine(notice);
             }
 
-            phases.Mark("prepare.toolchain");
+            phases.Mark("prepare.toolchain.other");
             // 옵션 값은 출력을 만들기 전에 확인하고, 미검증 실패는 아래 evidence를 시작한 뒤 FAIL로 남긴다(6.2절).
             bool requireVerified = ToolchainCheck.RequireVerified(options.GetValueOrDefault(ToolchainCheck.RequireVerifiedOption));
             if (!requireVerified && ToolchainCheck.Notice(toolchain) is string unverified)

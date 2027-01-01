@@ -252,6 +252,12 @@ public:
         return contentFrames_;
     }
 
+    // 장면이 읽는 것 없이 이어서 낸 프레임 수다(Docs/Design/SplashScreen 9.4절). 읽는 것이 생기거나
+    // 프레임을 내지 못하면 0이다. 텍스처의 큰 mip은 세지 않는다: 카메라가 움직이면 늘 바뀐다.
+    uint64 LoadFreeFrames() const noexcept {
+        return loadFreeFrames_;
+    }
+
     // 장면 시계를 다시 0부터 센다. 다음에 내용이 다 준비된 프레임이 첫 프레임이고, 그 프레임은
     // 노출과 시간 이력도 새로 시작한다. 준비된 뒤 설정을 바꿨다가 되돌린 화면을 처음부터 그
     // 설정이던 화면과 견줄 때 쓴다. 프레임 번호가 다르면 그림자와 반사의 표본 자리가 다르다.
@@ -646,6 +652,9 @@ private:
     bool contentReadyThisFrame_ = false;
     // ContentFrames와 StartSceneClockWhenReady의 값이다.
     uint64 contentFrames_ = 0;
+    // LoadFreeFrames의 값과, 이번 프레임의 장면이 읽는 것 없이 만들어졌는지다.
+    uint64 loadFreeFrames_ = 0;
+    bool loadFreeThisFrame_ = false;
     bool sceneClockWhenReady_ = false;
     // 이번 프레임 카메라 쪽 후처리 층이다(CameraDirector 값을 가리킨다 — 프레임 안에서만 쓴다).
     Array<PostProcessLayer> scenePostLayers_;

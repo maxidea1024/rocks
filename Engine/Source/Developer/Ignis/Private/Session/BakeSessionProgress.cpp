@@ -13,6 +13,7 @@ constexpr TextLiteral ExtractTitle =
     Loc("Ignis.Progress.Extract", "Reading the scene to build lighting");
 constexpr TextLiteral BuildTitle = Loc("Ignis.Progress.Build", "Building lighting");
 constexpr TextLiteral PreparingText = Loc("Ignis.Progress.PreparePreview", "Preparing preview");
+constexpr TextLiteral UpdatingText = Loc("Ignis.Progress.UpdateScene", "Updating the scene");
 
 // 배경 작업의 하위 작업이다.
 struct ChildDesc {
@@ -28,6 +29,19 @@ constexpr ChildDesc ChildDescs[] = {
     {BakeSessionStage::Publish, Loc("Ignis.Progress.Publish", "Updating levels"), 1.0},
 };
 
+Text TextOf(BakeProgressMessage message) noexcept {
+    switch (message) {
+    case BakeProgressMessage::PreparingPreview:
+        return PreparingText;
+    case BakeProgressMessage::UpdatingScene:
+        return UpdatingText;
+    case BakeProgressMessage::None:
+        break;
+    }
+
+    return Text();
+}
+
 ProgressTaskHandle BeginTask(TextLiteral literal, ProgressTaskDesc desc) noexcept {
     const Text title = literal;
     desc.title = &title;
@@ -39,10 +53,11 @@ ProgressTaskHandle BeginTask(TextLiteral literal, ProgressTaskDesc desc) noexcep
 
 } // namespace BakeSessionProgress_cpp
 
-CancelToken BakeSessionProgress::BeginExtract(const CancelToken& cancel) noexcept {
+CancelToken BakeSessionProgress::BeginExtract(const CancelToken& cancel,
+                                              ProgressPresentation presentation) noexcept {
     using namespace BakeSessionProgress_cpp;
     ProgressTaskDesc desc;
-    desc.presentation = ProgressPresentation::Blocking;
+    desc.presentation = presentation;
     desc.cancel = ProgressCancel::UserCancellable;
     desc.externalCancel = cancel;
     ProgressTaskHandle& task = stages_[static_cast<uint32>(BakeSessionStage::Extract)];
@@ -53,6 +68,8 @@ CancelToken BakeSessionProgress::BeginExtract(const CancelToken& cancel) noexcep
 CancelToken BakeSessionProgress::BeginBake(const CancelToken& cancel) noexcept {
     using namespace BakeSessionProgress_cpp;
     FinishStage(BakeSessionStage::Extract);
+    (void)Finish(ProgressOutcome::Cancelled);
+    message_ = BakeProgressMessage::None;
     ProgressTaskDesc desc;
     desc.presentation = ProgressPresentation::Background;
     desc.cancel = ProgressCancel::UserCancellable;
@@ -76,15 +93,14 @@ CancelToken BakeSessionProgress::BeginBake(const CancelToken& cancel) noexcept {
     return task_.Token();
 }
 
-void BakeSessionProgress::ShowPreparing(bool isPreparing) noexcept {
-    if (isPreparing == isPreparing_) {
+void BakeSessionProgress::ShowMessage(BakeProgressMessage message) noexcept {
+    if (message == message_) {
         return;
     }
 
-    isPreparing_ = isPreparing;
+    message_ = message;
     if (task_.IsValid()) {
-        const Text message = isPreparing ? Text(BakeSessionProgress_cpp::PreparingText) : Text();
-        (void)task_.SetMessage(message);
+        (void)task_.SetMessage(BakeSessionProgress_cpp::TextOf(message));
     }
 }
 

@@ -195,6 +195,11 @@ private:
     void UpdateSocketNames(const EditorViewportProjection& projection) noexcept;
     // UV 상자의 변을 채널과 고른 변에 맞춘다. 너무 많아 그리지 않으면 거짓이다.
     bool UpdateUvEdges(const MeshDrawInfo& info) noexcept;
+    // 펼친 채널이 라이트맵의 것이면 잘못된 texel을 찾아 상자에 칠한다. 아니면 칠을 감춘다. 찾은
+    // 것은 그리는 메시나 해상도가 바뀔 때까지 쓴다.
+    void UpdateUvMarks(const MeshDrawInfo& info) noexcept;
+    Result<void> FindUvMarks(const MeshDrawLightmap& lightmap) noexcept;
+    void ClearUvMarks() noexcept;
 
     void OnPick(const EditorPreviewPick& pick) noexcept;
     void PickElement(uint32 element, bool toggle) noexcept;
@@ -239,6 +244,13 @@ private:
     bool uvDirty_ = false;
     bool uvSelectionDirty_ = false;
     bool uvTooMany_ = false;
+    // 상자가 변을 보이고 있다.
+    bool uvShown_ = false;
+    // 잘못된 texel을 찾은 라이트맵과 그 수다. 그리는 메시가 바뀌면 버린다.
+    Optional<MeshDrawLightmap> uvMarked_{};
+    bool uvMarksShown_ = false;
+    uint32 overlappingTexels_ = 0;
+    uint32 crowdedTexels_ = 0;
     // 소켓 이름의 자리를 구할 때 쓰는 임시 배열이다.
     Array<ViewportNameLabel> labels_;
 };

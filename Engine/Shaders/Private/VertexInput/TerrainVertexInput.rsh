@@ -295,6 +295,12 @@ float3 VertexInputGetVertexLightingPosition(VertexInputVaryings varyings) {
     return varyings.translatedWorldPosition;
 }
 
+#if VERTEX_INPUT_INTERPOLATES
+// 법선을 읽는 heightmap UV의 기울기(xy = 가로 이웃, zw = 세로 이웃)다. CS에는 화면 미분이 없으므로 이웃 자리를 아는
+// 셰이더가 머티리얼 입력을 만들기 전에 채운다. 채우지 않으면 가장 자세한 mip이다.
+static float4 TerrainNormalGradient = float4(0.0, 0.0, 0.0, 0.0);
+#endif
+
 // 픽셀 문맥 구조체를 채우고 공급 상태(인스턴스·UV)를 둔다(21.6.1절). 픽셀 tangent 기저는 heightmap을
 // bilinear로 다시 읽어 만들고 정점 법선·tangent 값도 그 기저다(UE VertexFactoryGetPerPixelTangentBasis —
 // :392–403, VertexNormal = TangentToWorld[2]). 양면 부호·UnMirrored는 1이다(UE :515–524).
@@ -323,9 +329,8 @@ MaterialInputs VertexInputGetMaterialInputs(VertexInputVaryings varyings, bool i
     const float3 translatedNoOffsets = translated;
 #endif
 #if VERTEX_INPUT_INTERPOLATES
-    // CS에는 화면 미분이 없다. 법선은 가장 자세한 mip이다.
-    const float4 sampled =
-        TerrainHeightmap.SampleLevel(TerrainHeightmapSampler, varyings.weightHeightTexCoords.zw, 0.0);
+    const float4 sampled = TerrainHeightmap.SampleGrad(TerrainHeightmapSampler, varyings.weightHeightTexCoords.zw,
+                                                       TerrainNormalGradient.xy, TerrainNormalGradient.zw);
 #else
     const float4 sampled =
         TerrainHeightmap.Sample(TerrainHeightmapSampler, varyings.weightHeightTexCoords.zw);

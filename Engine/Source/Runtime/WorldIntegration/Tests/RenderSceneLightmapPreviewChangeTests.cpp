@@ -205,7 +205,8 @@ TEST(WorldIntegration_PreviewSurvivesConnectionFailures) {
         hasFailed = allocator.allocations >= failAt;
         failures += hasFailed ? 1u : 0u;
         allocator.failAt = 0;
-        const RenderSceneInstanceLighting found = lighting.FindInstance(world, mesh, 0, 0);
+        const RenderSceneInstanceLighting found =
+            lighting.FindInstance(world, mesh, 0, 0, MeshAsset);
         const LightmapPreviewDisplay& display = rig.Preview()->Display();
         CHECK(display.isShown == (display.error == ErrorCode::None));
         CHECK(RenderSceneStaticLighting::IsPreviewed(found) == display.isShown);

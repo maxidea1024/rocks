@@ -34,6 +34,11 @@ public:
     ROCKS_NETREPLICATION_API Result<void> Assign(const NetReferenceUser& user,
                                                  Span<const NetReferenceTarget> targets) noexcept;
 
+    // 이 필드의 기록이 targets와 같아 Assign이 할 일이 없는지다. 고치는 스레드가 없는 동안에는 여러
+    // 스레드가 함께 부를 수 있다.
+    ROCKS_NETREPLICATION_API bool IsSame(const NetReferenceUser& user,
+                                         Span<const NetReferenceTarget> targets) const noexcept;
+
     // 이 상태의 모든 필드를 뺀다.
     ROCKS_NETREPLICATION_API void RemoveState(NetStateRef state) noexcept;
 
@@ -139,8 +144,6 @@ private:
         }
     };
 
-    bool IsSame(const NetReferenceUser& user,
-                Span<const NetReferenceTarget> targets) const noexcept;
     Result<void> TryAdd(const NetReferenceUser& user, const NetReferenceTarget& target) noexcept;
     // 이 필드의 기록을 앞에서 skip개 건너뛰고 count개까지 뺀다.
     void Drop(const NetReferenceUser& user, usize skip, usize count) noexcept;

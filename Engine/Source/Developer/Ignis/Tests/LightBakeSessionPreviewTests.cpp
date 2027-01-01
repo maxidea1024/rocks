@@ -76,7 +76,7 @@ TEST(LightBakeSessionPreview_LastsUntilPublished) {
     LightmapPreview* preview = scene.Preview();
     REQUIRE(preview != nullptr);
     const uint64 serial = preview->Serial();
-    CHECK((preview->Desc().levels.Size() == 2 && preview->Desc().staticLights.Size() == 2));
+    CHECK((preview->Levels().Size() == 2 && preview->Desc().staticLights.Size() == 2));
     REQUIRE(preview->Desc().entries.Size() == CornellInstances * 2);
     Array<LightmapPreviewEntry> entries(scene.env.allocator);
     for (const LightmapPreviewEntry& entry : preview->Desc().entries) {
@@ -144,7 +144,7 @@ TEST(LightBakeSessionPreview_CancelReturnsAtOnce) {
     REQUIRE(scene.Preview() != nullptr);
     // 굽지 않는 Level의 광원은 등록부의 답대로 그린다. 그래서 목록에 없다.
     const LightmapPreviewDesc& desc = scene.Preview()->Desc();
-    CHECK((desc.levels.Size() == 1 && desc.entries.Size() == CornellInstances));
+    CHECK((scene.Preview()->Levels().Size() == 1 && desc.entries.Size() == CornellInstances));
     CHECK(desc.staticLights.Size() == 1);
     CHECK(session.PreviewObjects().Size() == CornellInstances);
     session.Cancel();
@@ -228,9 +228,9 @@ TEST(LightBakeSessionPreview_ProgressSaysPreparing) {
         (void)progress.BeginExtract(CancelToken());
         (void)progress.BeginBake(CancelToken());
         CHECK(ShowsMessage(snapshot, Building));
-        progress.ShowPreparing(true);
+        progress.ShowMessage(bake_session::BakeProgressMessage::PreparingPreview);
         CHECK(ShowsMessage(snapshot, Preparing));
-        progress.ShowPreparing(false);
+        progress.ShowMessage(bake_session::BakeProgressMessage::None);
         CHECK(ShowsMessage(snapshot, Building));
         (void)progress.Finish(ProgressOutcome::Cancelled);
     }

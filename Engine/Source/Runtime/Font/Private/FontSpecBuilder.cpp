@@ -270,24 +270,8 @@ Result<text::FontFaceDesc> FontSpecBuilder::DescribeFace(ObjectHandle face,
         return Out::Failure(data.Error());
     }
 
-    text::FontFaceDesc desc;
-    desc.data = Move(data.Value());
-    desc.subFaceIndex = subFaceIndex;
-    desc.hinting = ToTextFont(source.hinting);
-    desc.layoutMethod = ToTextFont(source.layoutMethod);
-    // 쓰지 않는 값은 비워 둔다. 값이 다르면 다른 face로 치기 때문이다.
-    if (useLineOverrides_ && source.overrideAscent) {
-        desc.overrideAscent = true;
-        desc.ascentOverride = source.ascentOverride;
-    }
-
-    if (useLineOverrides_ && source.overrideDescent) {
-        desc.overrideDescent = true;
-        desc.descentOverride = source.descentOverride;
-    }
-
-    desc.distanceField = ToTextFont(source.distanceField);
-    return Out::Success(Move(desc));
+    return Out::Success(
+        MakeFontFaceDesc(source, Move(data.Value()), subFaceIndex, useLineOverrides_));
 }
 
 Result<StringView> FontSpecBuilder::AddName(Name name) noexcept {

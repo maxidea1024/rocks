@@ -117,6 +117,12 @@ void NetSendLedger::Record(const Packet& packet, Span<const NetPacketItem> items
     inFlightBytes_ += packet.datagramBytes;
 }
 
+void NetSendLedger::SetSentTime(uint64 number, uint64 sentNs) noexcept {
+    if (Slot* slot = Find(number)) {
+        slot->packet.sentNs = sentNs;
+    }
+}
+
 NetSendLedger::Slot* NetSendLedger::Find(uint64 number) noexcept {
     Slot& slot = slots_[number & (slots_.Size() - 1)];
     return slot.state != SlotState::Empty && slot.packet.number == number ? &slot : nullptr;

@@ -32,18 +32,9 @@ struct Session final : public NetConnectionClient {
                                                                : NetFrameOutcome::Rejected;
     }
 
-    bool WriteFrames(NetConnection& connection, NetPacketWriter& packet) noexcept override {
+    bool WriteFrames(NetConnection&, NetPacketWriter& packet, uint32) noexcept override {
         if (sendRemaining == 0) {
             return false;
-        }
-
-        if (rawEndpoint != nullptr) {
-            const uint8 raw[] = {RawTestKind, 1, 2, 3};
-            CHECK(rawEndpoint->TrySendRaw(rawTarget, Span<const uint8>(raw)));
-        }
-
-        if (closeWhileWriting != NetCloseReason::None) {
-            connection.Close(closeWhileWriting);
         }
 
         --sendRemaining;
@@ -58,6 +49,11 @@ struct Session final : public NetConnectionClient {
     }
 
     void OnPacketFate(NetConnection&, const NetPacketFate& fate) noexcept override {
+        if (rawEndpoint != nullptr) {
+            const uint8 raw[] = {RawTestKind, 1, 2, 3};
+            CHECK(rawEndpoint->TrySendRaw(rawTarget, Span<const uint8>(raw)));
+        }
+
         for (const NetPacketItem& item : fate.items) {
             fatesValid = fatesValid && item.kind == ItemNumber && item.id == 1;
         }
@@ -97,7 +93,6 @@ struct Session final : public NetConnectionClient {
     StringView expectedText;
     NetCloseReason reason = NetCloseReason::None;
     NetRejectReason reject = NetRejectReason::None;
-    NetCloseReason closeWhileWriting = NetCloseReason::None;
     bool byPeer = false;
     bool textMatches = false;
     bool ordered = true;
@@ -168,8 +163,8 @@ TEST(NetConnection_OpensAndExchangesFrames) {
     CHECK(server->Stats().Total(StatConnViolations) == 0);
 }
 
-// 패킷을 만드는 도중에 보낸 raw datagram이 그 패킷의 buffer를 건드리지 않는다.
-TEST(NetConnection_RawDatagramsCanBeSentWhileWriting) {
+// 결말을 듣는 도중에 보낸 raw datagram도 나가고, 연결의 패킷과 섞이지 않는다.
+TEST(NetConnection_RawDatagramsCanBeSentFromCallbacks) {
     Pair pair;
     REQUIRE(pair.Open());
     RawCounter raw;
@@ -321,25 +316,6 @@ TEST(NetConnection_ClosingIsNotLoss) {
     // 그래도 실었던 것은 모두 결말을 듣는다.
     CHECK(pair.client.lost != 0);
     CHECK(pair.client.delivered + pair.client.lost == pair.client.written);
-}
-
-TEST(NetConnection_ClosingWhileWritingKeepsEveryFate) {
-    const NetCloseReason reasons[] = {NetCloseReason::Quit, NetCloseReason::Timeout};
-    for (const NetCloseReason reason : reasons) {
-        Pair pair;
-        REQUIRE(pair.Open());
-        pair.client.sendRemaining = 1;
-        pair.bed.Run(3);
-        pair.client.closeWhileWriting = reason;
-        pair.client.sendRemaining = 1;
-        pair.bed.Run(10);
-        CHECK(pair.client.closed == 1 && pair.client.reason == reason);
-        // Timeout이면 두 번째 것은 나가지 않았다. 나간 것은 모두 결말이 있다.
-        const uint32 sent = reason == NetCloseReason::Quit ? 2 : 1;
-        CHECK(pair.client.delivered + pair.client.lost == sent);
-        CHECK(pair.server.frames == sent);
-        CHECK(pair.server.closed == (reason == NetCloseReason::Quit ? 1U : 0U));
-    }
 }
 
 TEST(NetConnection_SlowServerTicksAreNotLoss) {

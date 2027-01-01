@@ -33,6 +33,11 @@ void NavigationWorldSubsystem::SwitchNavigation(uint32 enabledAgents,
                                                 ObjectHandle newMain) noexcept {
     // navmesh를 읽는 비동기 경로 작업을 먼저 멈춘다.
     StopAsyncQueries();
+    // 새로 켠 agent도 색인과 고정 형상을 읽는다(13.3절).
+    if (dynamic_ && dynamic_->index.IsActive()) {
+        (void)ProcessPendingInstances(false);
+    }
+
     const bool newMap = !newMain.IsNull();
     const bool overridden = playing_ && !newMap;
     const bool usedData = UsesLevelData(newMain);
@@ -191,7 +196,8 @@ void NavigationWorldSubsystem::SwitchNavigation(uint32 enabledAgents,
 
 bool NavigationWorldSubsystem::HasUnfinishedUpdates() const noexcept {
     return !links_->pending.IsEmpty() || PendingTileCount() + RunningTileJobCount() != 0 ||
-           (dynamic_ && (!dynamic_->dirtyAreas.IsEmpty() || !dynamic_->relevantPending.IsEmpty()));
+           (dynamic_ && (!dynamic_->dirtyAreas.IsEmpty() || !dynamic_->relevantPending.IsEmpty() ||
+                         !dynamic_->instancePending.IsEmpty()));
 }
 
 bool NavigationWorldSubsystem::FinishUpdates() noexcept {
@@ -202,7 +208,8 @@ bool NavigationWorldSubsystem::FinishUpdates() noexcept {
         TickNavMeshes(TickContext{});
         WaitForTileJobs();
         const usize now = links_->pending.Size() + PendingTileCount() + RunningTileJobCount() +
-                          dynamic_->dirtyAreas.Size() + dynamic_->relevantPending.Count();
+                          dynamic_->dirtyAreas.Size() + dynamic_->relevantPending.Count() +
+                          dynamic_->instancePending.Count();
         stalled = now < left ? 0 : stalled + 1;
         left = now;
     }

@@ -128,7 +128,8 @@ Result<void> TerrainGrassVariety::ValidateValues() const noexcept {
         scales && distances && GrassQualityRange(grassDensity, MaxGrassDensity) &&
         GrassUnitRange(placementJitter) && GrassUnitRange(maxScaleWeightAttenuation) &&
         GrassUnitRange(allowedDensityRange.min) && GrassUnitRange(allowedDensityRange.max) &&
-        allowedDensityRange.IsValid() && minLod >= -1 && minLod <= LastMinLod;
+        allowedDensityRange.IsValid() && minLod >= -1 && minLod <= LastMinLod &&
+        worldPositionOffsetDisableDistance >= 0;
     return valid ? Result<void>::Success() : Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 
@@ -159,6 +160,7 @@ ContentHash TerrainGrassType::StateHash() const noexcept {
         state.Add(variety.startCullDistance);
         state.Add(variety.endCullDistance);
         state.Add(variety.minLod);
+        state.Add(variety.worldPositionOffsetDisableDistance);
         state.Add(variety.allowedDensityRange);
         state.Add(static_cast<uint32>(variety.scaling));
         state.Add(variety.scaleX);

@@ -1,6 +1,10 @@
 #include "../IgnisAllocator.h"
 #include "../OpenPackages.h"
 #include "BakeLevels.h"
+#include "Cache/BakeExtractCache.h"
+#include "Cache/KeepExtracted.h"
+#include "ExtractGameLane.h"
+#include "ExtractScene.h"
 #include "ExtractState.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
@@ -84,7 +88,7 @@ constexpr Stage Stages[] = {
      },
      SurfaceWeight},
     {[](ExtractState& state, BakeExtractResult& out) noexcept {
-         return bake_extract::CaptureSky(state, out.scene);
+         return bake_extract::CaptureSky(state, out);
      },
      SkyWeight},
     {[](ExtractState& state, BakeExtractResult& out) noexcept {
@@ -129,6 +133,22 @@ Result<void> RunStages(ExtractState& state, Span<const ObjectHandle> buildLevels
 
     out.surfaceStats = state.surfaceStats;
     return Result<void>::Success();
+}
+
+// 보관을 쓰면, 이번에 읽은 에셋이 끝까지 그대로였는지 본다. 바뀌었으면 NotReady다. 앞뒤가 다른
+// 판에서 나온 오류를 보이지 않도록 진단이 있는 결과도 버린다.
+Result<void> CheckCurrent(ExtractState& state) noexcept {
+    if (state.cache == nullptr) {
+        return Result<void>::Success();
+    }
+
+    using bake_extract::ExtractGame;
+    return state.lane.Run(bake_extract::ExtractJobKind::Setup, [&](ExtractGame& game) noexcept {
+        bake_extract::BakeAssetStamps& stamps = state.cache->stamps;
+        return stamps.IsCurrent(game.packages, state.usedAssets.View())
+                   ? stamps.Watch(state.usedAssets.View())
+                   : Result<void>::Failure(ErrorCode::NotReady);
+    });
 }
 
 // 굽지 않아도 빈 자료를 게시하는 데 필요한 Level 목록이다(지문 단계가 채우는 것과 같다).
@@ -191,18 +211,20 @@ Result<void> Disable(World& world, Span<const ObjectHandle> buildLevels,
     return out.diagnostics.TryPushBack(Move(diagnostic));
 }
 
-} // namespace
+// 추출을 시작할 때 World에서 읽는 값이다.
+struct SceneSetup {
+    WorldBakeSettings world;
+    BakeSceneSettings settings;
+    // 범위를 벗어난 설정이다(없으면 None). actor와 key는 그 진단의 object다.
+    LightBakeWorldSettingsField outOfRange = LightBakeWorldSettingsField::None;
+    ObjectHandle actor{};
+    LightBakeKey actorKey;
+};
 
-} // namespace bake_scene_extract
-
-Result<void> ExtractBakeScene(World& world, const BakeExtractOptions& options,
-                              BakeExtractResult& out) noexcept {
-    out = BakeExtractResult();
-    if (options.packages == nullptr || options.profile == nullptr) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    bake_scene_extract::WorldBakeSettings values;
+// 설정을 읽는다. 굽지 않는 World면 out에 빈 결과를 채운다.
+Result<void> ReadSetup(World& world, const BakeExtractOptions& options, SceneSetup& setup,
+                       BakeExtractResult& out) noexcept {
+    WorldBakeSettings& values = setup.world;
     auto read = world.WithWorldSettings<WorldSettings>([&](WorldSettings& settings) noexcept {
         values.settings = settings.lightBakeSettings;
         values.forceNoPrecomputedLighting = settings.forceNoPrecomputedLighting;
@@ -213,60 +235,114 @@ Result<void> ExtractBakeScene(World& world, const BakeExtractOptions& options,
     }
 
     options.overrides.ApplyTo(values.settings);
-    const BakeSceneSettings settings = BakeSceneSettingsFrom(
-        values.settings, values.forceVolumeLightmapsOnly, options.supportLowQualityLightmaps);
+    setup.settings = BakeSceneSettingsFrom(values.settings, values.forceVolumeLightmapsOnly,
+                                           options.supportLowQualityLightmaps);
     if (values.forceNoPrecomputedLighting) {
-        out.scene.settings = settings;
-        if (auto disabled = bake_scene_extract::Disable(world, options.buildLevels, out);
-            !disabled) {
-            out = BakeExtractResult();
-            return disabled;
-        }
+        out.scene.settings = setup.settings;
+        return Disable(world, options.buildLevels, out);
+    }
 
+    setup.outOfRange = ValidateLightBakeWorldSettings(values.settings);
+    if (setup.outOfRange == LightBakeWorldSettingsField::None) {
         return Result<void>::Success();
     }
 
-    Allocator& allocator = detail::IgnisAllocator();
-    bake_extract::ExtractState state(world, options, allocator);
-    state.settings = settings;
+    setup.actor = world.WorldSettingsActor();
+    auto key = MakeLightBakeKey(world, detail::IgnisAllocator(), setup.actor);
+    if (!key) {
+        return Result<void>::Failure(key.Error());
+    }
+
+    setup.actorKey = key.Value();
+    return Result<void>::Success();
+}
+
+} // namespace
+
+} // namespace bake_scene_extract
+
+Result<void> bake_extract::ExtractScene(ExtractGameLane& lane, const BakeExtractOptions& options,
+                                        BakeExtractResult& out) noexcept {
+    using namespace bake_scene_extract;
+    out = BakeExtractResult();
+    SceneSetup setup;
+    if (auto read = lane.Run(ExtractJobKind::Setup,
+                             [&](ExtractGame& game) noexcept {
+                                 if (options.cache != nullptr) {
+                                     if (auto begun = options.cache->Begin(game.packages); !begun) {
+                                         return begun;
+                                     }
+                                 }
+
+                                 return ReadSetup(game.world, options, setup, out);
+                             });
+        !read) {
+        out = BakeExtractResult();
+        return read;
+    }
+
+    if (setup.world.forceNoPrecomputedLighting) {
+        return Result<void>::Success();
+    }
+
+    ExtractState state(lane, options, detail::IgnisAllocator());
+    state.settings = setup.settings;
     state.cpuMemoryBudgetMiB =
-        static_cast<uint32>(math::Max(values.settings.cpuMemoryBudgetMiB, 0));
+        static_cast<uint32>(math::Max(setup.world.settings.cpuMemoryBudgetMiB, 0));
+    Result<void> ran = Result<void>::Success();
+    if (setup.outOfRange != LightBakeWorldSettingsField::None) {
+        // detail은 필드 번호다.
+        ran = AddDiagnostic(state, IgnisDiagnosticCode::SettingOutOfRange,
+                            IgnisDiagnosticSeverity::Error, setup.actor, setup.actorKey,
+                            static_cast<uint64>(setup.outOfRange));
+    }
+
+    if (ran) {
+        ran = RunStages(state, options.buildLevels, out);
+    }
+
+    // 취소했으면 결과가 없어 견줄 것이 없다. 다른 실패는 에셋이 바뀐 탓일 수 있어 견준다.
+    if (ran || ran.Error() != ErrorCode::Cancelled) {
+        if (auto current = CheckCurrent(state); !current) {
+            ran = Move(current);
+        }
+    }
+
+    bake_extract::KeepExtracted(state);
+    if (!ran) {
+        out = BakeExtractResult();
+    }
+
+    return ran;
+}
+
+Result<void> ExtractBakeScene(World& world, const BakeExtractOptions& options,
+                              BakeExtractResult& out) noexcept {
+    out = BakeExtractResult();
+    if (options.packages == nullptr || options.profile == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
 
     // 추출 전에 열려 있던 패키지다(id 순 — CloseTemporary 계약).
     EditorPackageSet& packages = *options.packages;
-    Array<AssetId> before(allocator);
+    Array<AssetId> before(detail::IgnisAllocator());
     if (auto listed = detail::ListOpenPackages(packages, before); !listed) {
         return listed;
     }
 
-    // 설정 범위 밖은 Error IGN026이다(detail = 필드 번호, object = WorldSettings Actor).
-    Result<void> ran = Result<void>::Success();
-    const LightBakeWorldSettingsField field = ValidateLightBakeWorldSettings(values.settings);
-    if (field != LightBakeWorldSettingsField::None) {
-        const ObjectHandle actor = world.WorldSettingsActor();
-        auto key = MakeLightBakeKey(world, allocator, actor);
-        ran = key ? bake_extract::AddDiagnostic(state, IgnisDiagnosticCode::SettingOutOfRange,
-                                                IgnisDiagnosticSeverity::Error, actor, key.Value(),
-                                                static_cast<uint64>(field))
-                  : Result<void>::Failure(key.Error());
-    }
-
-    if (ran) {
-        ran = bake_scene_extract::RunStages(state, options.buildLevels, out);
-    }
-
+    bake_extract::ExtractGameLane lane(world, packages);
+    auto ran = bake_extract::ExtractScene(lane, options, out);
     // 추출이 연 메시·텍스처 패키지를 닫는다(원래 열려 있던 것은 그대로).
     auto closed = packages.CloseTemporary(before.View());
-    if (!ran || !closed) {
-        out = BakeExtractResult();
-        if (!ran) {
-            return ran;
-        }
-
-        return closed;
+    if (!ran) {
+        return ran;
     }
 
-    return Result<void>::Success();
+    if (!closed) {
+        out = BakeExtractResult();
+    }
+
+    return closed;
 }
 
 } // namespace rocks

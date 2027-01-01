@@ -489,7 +489,7 @@ TEST(NetReference_TokensAreDefinedUntilTheyArrive) {
     CHECK(lost.itemCount == 3); // 레코드 둘과 토큰 하나
     const uint64 once = rig.NewBytes();
     CHECK((once >= LongNameBytes && once < LongNameBytes * 2));
-    CHECK(rig.server.stats.Value(StatReplTokens) == 0.0); // 패스 때의 값이다
+    CHECK(rig.server.stats.Value(StatReplTokens) == 1.0); // 번호는 보내기 전에 담을 때 받는다
 
     // 도착했는지 모르면 다음 frame도 정의한다. 앞의 것이 사라졌어도 읽힌다.
     Entitle(rig.server, rig.roots[2], title);
@@ -916,6 +916,29 @@ TEST(NetReference_VerifyDirtyKeepsTheRecordedTargets) {
     CHECK((!store.IsDirty(weakRef.Value()) && !store.IsDirty(strongRef.Value())));
     capture.MarkUsers(before);
     CHECK((store.IsDirty(weakRef.Value()) && store.IsDirty(strongRef.Value())));
+}
+
+// 검사는 번호를 주지 않고 표가 찬 것도 세지 않는다. 표시하면 그때 번호를 받는다.
+TEST(NetReference_VerifyDirtyDefinesNothing) {
+    for (const uint32 limit : {0u, 8u}) {
+        TokenRig rig({.maxTokens = limit});
+        const Name title = Intern(rig.types, LongName);
+        rig.server.Get(rig.roots[0]).title = title;
+        rig.server.Get(rig.roots[0]).kind =
+            ClassRef<ReplicatedModel>(TypeIdOf<ReplicatedModelChild>());
+        for (uint32 round = 0; round < 3; ++round) {
+            const auto missed = rig.server.replication.VerifyDirty(1, rig.server.context);
+            CHECK((missed && missed.Value() != 0));
+        }
+
+        rig.Pass();
+        CHECK((rig.server.stats.Value(StatReplTokens) == 0.0 &&
+               rig.server.stats.Total(StatReplTokensFull) == 0));
+        Entitle(rig.server, rig.roots[0], title);
+        rig.Pass();
+        CHECK(rig.server.stats.Value(StatReplTokens) == (limit == 0 ? 0.0 : 1.0));
+        CHECK(rig.server.stats.Total(StatReplTokensFull) == (limit == 0 ? 1u : 0u));
+    }
 }
 
 // 참조와 이름도 표시 없이 바꾸면 찾아낸다. 살펴보는 일이 상태나 사용 기록을 바꾸지 않는다.

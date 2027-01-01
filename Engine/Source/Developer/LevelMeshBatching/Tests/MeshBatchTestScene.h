@@ -8,6 +8,7 @@
 #include <LevelAssets/LevelMeshBatchActor.generated.h>
 #include <LevelAssets/LevelMeshBatchActor.h>
 #include <LevelMeshBatching/LevelMeshBatch.h>
+#include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <PrefabEditor/EditorLevelWorld.h>
 #include <PrefabEditor/PrefabEditSession.h>
 #include <TestSupport/Test.h>
@@ -34,6 +35,7 @@ inline constexpr uint64 ChairMesh = 5811;
 inline constexpr uint64 TableMesh = 5812;
 inline constexpr ContextId BatchingContext{0x4d424154ull, 1};
 inline constexpr ContextId ReadingContext{0x4d424154ull, 2};
+inline constexpr ContextId MeshContext{0x4d424154ull, 3};
 inline constexpr double PlaceTolerance = 1.0e-6;
 
 inline SoftObjectRef<StaticMesh> MeshRef(Allocator& allocator, uint64 mesh) noexcept {
@@ -428,5 +430,41 @@ struct MeshBatchScene {
     AssetDiagnostic failure;
     bool ready = false;
 };
+
+// 상자 충돌이 있는 한 변 half * 2 cm인 정육면체를 컴포넌트에 로드된 메시로 넣는다.
+inline bool ApplyCubeMesh(PlacementScene& scene, World& world, ObjectHandle component,
+                          double half) noexcept {
+    ObjectRegistry registry(scene.env.allocator, scene.env.types, MeshContext);
+    bool applied = false;
+    {
+        auto made = registry.NewObject<StaticMesh>(registry.OwnerAccess(), TypeIdOf<StaticMesh>());
+        if (!made) {
+            return false;
+        }
+
+        auto borrow =
+            registry.ResolveForWrite<StaticMesh>(registry.OwnerAccess(), made.Value().Handle());
+        auto mesh = borrow ? borrow.Value().Get()
+                           : Result<StaticMesh*>::Failure(ErrorCode::InvalidArgument);
+        if (mesh) {
+            StaticMesh& cube = *mesh.Value();
+            cube.renderData.box.min = Vec3d(-half, -half, -half);
+            cube.renderData.box.max = Vec3d(half, half, half);
+            cube.renderData.sphereRadius = half;
+            CollisionBox box;
+            box.size = Vec3d(half, half, half) * 2.0;
+            StaticMeshLoadInfo info(scene.env.allocator);
+            applied = cube.simpleCollision.boxes.TryPushBack(box) &&
+                      ReadStaticMeshLoadInfo(cube, nullptr, info) &&
+                      world.With<StaticMeshComponent>(
+                          component, [&](StaticMeshComponent& value) noexcept {
+                              return value.ApplyLoadedMeshInfo(FixedId(ChairMesh), info);
+                          });
+        }
+    }
+
+    CHECK(registry.Shutdown(registry.OwnerAccess()));
+    return applied;
+}
 
 } // namespace rocks::mesh_batch_test

@@ -1,12 +1,12 @@
 using System.Collections;
-using System.Text;
 
 namespace Rocks.Tooling.Common;
 
 /// <summary>
 /// 빌드 환경을 만든 결과다. Variables는 자식 프로세스에 그대로 넘길 환경(허용 목록의 정규 철자만)이고, Removed는 허용 목록 밖이라
 /// 빠진 변수 중 컴파일러·링커 동작에 영향을 주는 것으로 알려진 이름이다(<see cref="NativeEnvironment.CompilerBehaviorVariables"/>
-/// 철자, ordinal 정렬 — 빌드 출력에 알린다).
+/// 철자, ordinal 정렬 — 빌드 출력에 알린다). Visual Studio 환경을 새로 만들면서 버린 검색 경로(<c>INCLUDE</c>·<c>EXTERNAL_INCLUDE</c>·<c>LIB</c>·
+/// <c>LIBPATH</c>)의 이름도 든다.
 /// </summary>
 public sealed record NativeEnvironmentResult(Dictionary<string, string?> Variables, IReadOnlyList<string> Removed);
 
@@ -36,14 +36,14 @@ public static class NativeEnvironment
     ];
 
     /// <summary>
-    /// 고를 MSVC 도구 모음 버전을 담는 환경 변수 이름이다(예: <c>14.44</c>). Windows에서 Visual Studio 환경을 만들 때 VsDevCmd의
-    /// <c>-vcvars_ver</c>로 넘기고, 만든 환경의 <c>VCToolsVersion</c>이 그 버전인지 확인한다(아니면 예외). 비면 기본(최신) 도구 모음이다.
+    /// 고를 MSVC 도구 모음 버전을 담는 환경 변수 이름이다(예: <c>14.44</c>). Windows에서 Visual Studio 환경을 만들 때 그 버전을
+    /// 고르고(<see cref="WindowsBuildEnvironment.Create"/>), 만든 환경의 <c>VCToolsVersion</c>이 그 버전인지 확인한다(아니면 예외). 비면 기본(최신) 도구 모음이다.
     /// </summary>
     public const string MsvcToolsetVariable = "ROCKS_MSVC_TOOLSET";
 
     /// <summary>
     /// <see cref="MsvcToolsetVariable"/> 값이 MSVC 도구 모음 버전 형식(<c>14.44</c>, <c>14.44.35207</c>)인지 본다. 아니면 InvalidOperationException이다
-    /// (VsDevCmd에 넘기기 전에 거부한다).
+    /// (폴더를 찾기 전에 거부한다).
     /// </summary>
     public static void CheckMsvcToolsetVersion(string toolset)
     {
@@ -82,6 +82,8 @@ public static class NativeEnvironment
                 "(Build/Toolchain.json visualStudio.minimumMsvc); install Visual Studio 2022 17.8 or newer, or run Setup.bat.");
         }
     }
+
+    private const string ResourceProbe = "asking the compiler for its resource directory";
 
     /// <summary>Windows 대상의 Keyed 변수다(Visual Studio·Windows SDK 환경과 SOURCE_DATE_EPOCH).</summary>
     public static readonly IReadOnlyList<string> WindowsKeyedVariables =
@@ -135,10 +137,11 @@ public static class NativeEnvironment
     /// <summary>
     /// <see cref="CreateAsync"/>와 같은 환경을 만들고, 허용 목록 밖이라 빠진 컴파일러 동작 변수 이름을 함께 돌려준다(toolchain
     /// discovery의 <c>NativeToolchain.RemovedEnvironment</c>). compiler를 주면(Windows) 그 컴파일러의 ASan runtime DLL 디렉터리를
-    /// PATH 앞에 더한다. 그 probe가 실패하면 InvalidOperationException이다.
+    /// PATH 앞에 더한다. 그 probe가 실패하면 InvalidOperationException이다. phases를 주면 Visual Studio 환경을 만든 시간을
+    /// <c>prepare.toolchain.visual-studio</c>로 적는다(컴파일러에 묻는 시간은 넣지 않는다).
     /// </summary>
     public static async Task<NativeEnvironmentResult> CreateReportedAsync(string? compiler = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, BuildPhases? phases = null)
     {
         var source = new Dictionary<string, string?>(OperatingSystem.IsWindows()
             ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
@@ -147,63 +150,15 @@ public static class NativeEnvironment
             source[(string)item.Key] = (string?)item.Value;
         }
 
+        string[] replaced = [];
         if (OperatingSystem.IsWindows() && !source.ContainsKey("VCToolsInstallDir"))
         {
-            // VsDevCmd의 확장 스크립트(vcpkg-init.cmd의 `> $null`)가 작업 디렉터리에 파일을 만들었다 지운다. 사용자 디렉터리의 같은 이름
-            // 파일을 지우거나 동시 실행끼리 경합하지 않게 이 프로세스 전용 임시 디렉터리에서 돌린다(Docs/Design/ProjectFiles.ko.md 개정 4).
-            using var probe = new ProbeDirectory();
-            var installer = Path.Combine(System.Environment.GetFolderPath(
-                System.Environment.SpecialFolder.ProgramFilesX86), "Microsoft Visual Studio", "Installer", "vswhere.exe");
-            var result = await ProcessRunner.RunAsync(new(installer,
-                ["-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
-                 "-version", $"[{ToolchainTable.MinimumVisualStudioVersion},)", "-property", "installationPath"],
-                probe.Path, source), cancellationToken);
-            var installation = result.StdOut.Trim();
-            if (result.ExitCode != 0 || installation.Length == 0)
-            {
-                throw new InvalidOperationException($"Visual Studio C++ toolchain {ToolchainTable.MinimumVisualStudioVersion} or newer not found " +
-                    "(Visual Studio or Build Tools with the C++ tools); run Setup.bat.");
-            }
-
-            var script = Path.Combine(installation, "Common7", "Tools", "VsDevCmd.bat");
-            if (script.IndexOfAny(['\"', '\r', '\n', '%']) >= 0)
-            {
-                throw new InvalidOperationException("Unsupported Visual Studio installation path.");
-            }
-            // ROCKS_MSVC_TOOLSET(예: 14.44)은 로컬에서 같은 Visual Studio 안에 나란히 설치된 MSVC 도구 모음 중 하나를 고를 때 쓴다(VsDevCmd
-            // -vcvars_ver, UE의 선호 도구 모음 고정과 같은 목적). 비면 그 설치의 기본(최신) 도구 모음이다. MSVC STL은 받는 Clang 버전의
-            // 하한을 올리므로(14.52는 Clang 22 이상), 오래된 LLVM과 짝이 맞는 도구 모음을 고를 때 쓴다. CI는 쓰지 않는다
-            // (Docs/Design/ClangVersionSupport.ko.md 6.4절).
-            List<string> developerArguments = ["/d", "/u", "/c", "call", script, "-no_logo", "-arch=x64", "-host_arch=x64"];
-            string? toolset = source.TryGetValue(MsvcToolsetVariable, out string? pinned) && !string.IsNullOrEmpty(pinned) ? pinned : null;
-            if (toolset is not null)
-            {
-                CheckMsvcToolsetVersion(toolset);
-                developerArguments.Add("-vcvars_ver=" + toolset);
-            }
-
-            developerArguments.AddRange([">nul", "&&", "set"]);
-            // cmd는 MS 제공 환경 진입점에만 사용한다. 사용자 compiler/source 인자는 shell을 통과하지 않는다.
-            result = await ProcessRunner.RunAsync(new("cmd.exe", developerArguments,
-                probe.Path, source, StandardOutputEncoding: Encoding.Unicode, StandardErrorEncoding: Encoding.Unicode), cancellationToken);
-            if (result.ExitCode != 0)
-            {
-                throw new InvalidOperationException("Visual Studio environment initialization failed: " + result.StdErr);
-            }
-
-            foreach (var line in result.StdOut.Split('\n'))
-            {
-                var separator = line.IndexOf('=');
-                if (separator > 0)
-                {
-                    source[line[..separator]] = line[(separator + 1)..].TrimEnd('\r');
-                }
-            }
+            replaced = await AddVisualStudioAsync(source, cancellationToken);
         }
 
         if (OperatingSystem.IsWindows() && source.TryGetValue(MsvcToolsetVariable, out string? wanted) && !string.IsNullOrEmpty(wanted))
         {
-            // 이미 초기화된 환경(VCToolsInstallDir가 있는 셸)이나 VsDevCmd가 다른 도구 모음을 골랐으면 고정이 지켜지지 않은 것이다.
+            // 이미 초기화된 환경(VCToolsInstallDir가 있는 셸)이 다른 도구 모음을 골랐으면 고정이 지켜지지 않은 것이다.
             CheckActiveMsvcToolset(wanted, source.GetValueOrDefault("VCToolsVersion"));
         }
 
@@ -212,20 +167,24 @@ public static class NativeEnvironment
             CheckMinimumMsvcToolset(source.GetValueOrDefault("VCToolsVersion"));
         }
 
-        // Visual Studio 환경 스크립트의 출력까지 합친 뒤 고른다. 아래 probe도 고른 환경으로 실행한다.
+        // Visual Studio 환경까지 합친 뒤 고른다. 아래 probe도 고른 환경으로 실행한다.
         NativeEnvironmentResult restricted = Restrict(source, HostKeyedVariables);
+        restricted = restricted with { Removed = restricted.Removed.Concat(replaced).Order(StringComparer.Ordinal).ToArray() };
         Dictionary<string, string?> environment = restricted.Variables;
+        phases?.Mark("prepare.toolchain.visual-studio");
         // Windows ASan 런타임 DLL 디렉터리를 PATH에 더하는 probe다. clang-cl 전용 철자(/clang:)를 쓰므로 clang-cl일 때만
         // 한다 — Windows 호스트의 Android NDK clang++는 이 런타임과 무관하고 /clang: 인자를 파일로 읽어 실패한다.
         if (compiler is not null && OperatingSystem.IsWindows() && IsClangCl(compiler))
         {
+            // 없는 컴파일러는 실행하기 전에 무엇을 설치할지와 함께 알린다.
+            compiler = FindCompiler(compiler, environment);
             // 기본 config 파일을 끄는 인자는 받는 컴파일러에만 쓴다(discovery와 같은 조건 — 받지 않으면 인자 없이 다시 묻는다).
             var result = await ProcessRunner.RunAsync(new(compiler, ["--no-default-config", "/clang:-print-resource-dir"],
-                Directory.GetCurrentDirectory(), environment), cancellationToken);
+                Directory.GetCurrentDirectory(), environment, Purpose: ResourceProbe), cancellationToken);
             if (result.ExitCode != 0 || result.StdErr.Contains("--no-default-config", StringComparison.Ordinal))
             {
                 result = await ProcessRunner.RunAsync(new(compiler, ["/clang:-print-resource-dir"],
-                    Directory.GetCurrentDirectory(), environment), cancellationToken);
+                    Directory.GetCurrentDirectory(), environment, Purpose: ResourceProbe), cancellationToken);
             }
 
             if (result.ExitCode != 0 || result.StdOut.Trim().Length == 0)
@@ -240,6 +199,56 @@ public static class NativeEnvironment
         }
 
         return restricted;
+    }
+
+    // 이 PC의 Visual Studio 환경을 source에 더한다(Docs/Design/WindowsBuildEnvironment.ko.md). 물려받은 검색 경로는 새 값으로 바꾸고, 버린 변수의
+    // 이름을 돌려준다(빌드 출력에 알린다).
+    private static async Task<string[]> AddVisualStudioAsync(Dictionary<string, string?> source, CancellationToken cancellationToken)
+    {
+        // ROCKS_MSVC_TOOLSET(예: 14.44)은 로컬에서 같은 Visual Studio 안에 나란히 설치된 MSVC 도구 모음 중 하나를 고를 때 쓴다(UE의 선호 도구 모음
+        // 고정과 같은 목적). 비면 그 설치의 기본(최신) 도구 모음이다. MSVC STL은 받는 Clang 버전의 하한을 올리므로(14.52는 Clang 22 이상),
+        // 오래된 LLVM과 짝이 맞는 도구 모음을 고를 때 쓴다. CI는 쓰지 않는다(Docs/Design/ClangVersionSupport.ko.md 6.4절).
+        string? toolset = source.TryGetValue(MsvcToolsetVariable, out string? pinned) && !string.IsNullOrEmpty(pinned) ? pinned : null;
+        if (toolset is not null)
+        {
+            CheckMsvcToolsetVersion(toolset);
+        }
+
+        string installation = await FindVisualStudioAsync(source, cancellationToken);
+        var studio = WindowsBuildEnvironment.Create(installation, toolset, WindowsBuildEnvironment.ReadRegistry);
+        string[] replaced = new[] { "INCLUDE", "EXTERNAL_INCLUDE", "LIB", "LIBPATH" }
+            .Where(name => !string.IsNullOrEmpty(source.GetValueOrDefault(name))).ToArray();
+        foreach ((string name, string value) in studio.Variables)
+        {
+            source[name] = value;
+        }
+
+        source["PATH"] = string.Join(Path.PathSeparator, studio.ExecutableDirectories.Append(source.GetValueOrDefault("PATH") ?? ""));
+        return replaced;
+    }
+
+    /// <summary>
+    /// 빌드가 쓸 Visual Studio나 Build Tools의 설치 폴더를 찾는다(<see cref="ToolchainTable.MinimumVisualStudioVersion"/> 이상이고 C++ 도구가 있는 가장 새
+    /// 것). 없으면 InvalidOperationException이다. environment는 띄우는 vswhere에 줄 환경이다. Windows에서만 부른다.
+    /// </summary>
+    public static async Task<string> FindVisualStudioAsync(IReadOnlyDictionary<string, string?> environment, CancellationToken cancellationToken)
+    {
+        string locator = Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.ProgramFilesX86),
+            "Microsoft Visual Studio", "Installer", "vswhere.exe");
+        string installation = "";
+        // vswhere는 Visual Studio Installer가 설치한다. 없으면 Visual Studio도 없는 것이다.
+        if (File.Exists(locator))
+        {
+            ProcessResult result = await ProcessRunner.RunAsync(new(locator,
+                ["-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+                 "-version", $"[{ToolchainTable.MinimumVisualStudioVersion},)", "-property", "installationPath"],
+                Directory.GetCurrentDirectory(), environment, Purpose: "finding Visual Studio"), cancellationToken);
+            installation = result.ExitCode == 0 ? result.StdOut.Trim() : "";
+        }
+
+        return installation.Length != 0 ? installation
+            : throw new InvalidOperationException($"Visual Studio C++ toolchain {ToolchainTable.MinimumVisualStudioVersion} or newer not found " +
+                "(Visual Studio or Build Tools with the C++ tools); run Setup.bat.");
     }
 
     /// <summary>
@@ -281,6 +290,29 @@ public static class NativeEnvironment
         return new NativeEnvironmentResult(environment, removed);
     }
 
+    /// <summary>
+    /// compiler(null이면 이 호스트의 기본 — Windows는 clang-cl, macOS는 clang++)의 전체 경로를 찾는다. 없으면 무엇을 설치하고 어느 폴더를
+    /// 찾아봤는지 적은 FileNotFoundException이다.
+    /// </summary>
+    public static string FindCompiler(string? compiler, IReadOnlyDictionary<string, string?> environment)
+    {
+        string name = compiler ?? (OperatingSystem.IsWindows() ? "clang-cl" : "clang++");
+        try
+        {
+            return FindExecutable(name, environment);
+        }
+        catch (FileNotFoundException error)
+        {
+            string install = OperatingSystem.IsWindows()
+                ? $"install LLVM {ToolchainTable.WindowsLlvmVersion} with Setup.bat, then open a new terminal" : "install Xcode or its command line tools";
+            throw new FileNotFoundException($"C++ compiler {name} not found: {install}. {error.Message}", name, error);
+        }
+    }
+
+    /// <summary>
+    /// 실행 파일의 전체 경로를 찾는다. name에 폴더가 있으면 그 파일이고, 이름뿐이면 environment의 <c>PATH</c>에서 찾는다(Windows는 확장자를 빼도
+    /// 된다). 없으면 찾아본 폴더를 적은 FileNotFoundException이다. 예: <c>FindExecutable("clang-cl", environment)</c>.
+    /// </summary>
     public static string FindExecutable(string name, IReadOnlyDictionary<string, string?> environment)
     {
         if (Path.IsPathRooted(name) || name.Contains(Path.DirectorySeparatorChar) || name.Contains(Path.AltDirectorySeparatorChar))
@@ -290,7 +322,7 @@ public static class NativeEnvironment
                 return Path.GetFullPath(name);
             }
 
-            throw new FileNotFoundException("Executable not found.", name);
+            throw new FileNotFoundException("Executable not found: " + name, name);
         }
 
         var path = environment.FirstOrDefault(pair => string.Equals(pair.Key, "PATH",
@@ -309,6 +341,6 @@ public static class NativeEnvironment
             }
         }
 
-        throw new FileNotFoundException("Executable not found on PATH.", name);
+        throw new FileNotFoundException($"Executable {name} not found on PATH (searched {(path.Length == 0 ? "nothing, PATH is empty" : path)}).", name);
     }
 }
