@@ -382,7 +382,7 @@ public:
 - 레벨 좌표로 바꿔 되곱한 값이 원래와 다르면(shear) 옮기기 전에 `Unsupported`다.
 - "Keep simulation changes"는 최상위 루트가 앵커에서 움직인 만큼을 배치의 Transform으로 바꾼다. 루트가 여럿이고 서로 다르게 움직였으면 옮기지 않고 뺀 수를 알린다. 지금은 `TargetIssue`에 기대어 인스턴스를 거르므로, 문지기를 좁히는 커밋에서 `IsPlacedPrefabObject`로 바꾼다.
 
-**이름과 폴더(E10).** `PrefabPlacement`에 EditorOnly `label`과 `folderId`를 더한다. `SpawnPrefabParams`, `PrefabInstanceRecord`, 수집, 보관 원소의 사본(`CopyPlacementValue`, `KeepPlacement`)도 나른다. 쿠킹에서는 빠진다. `SetPlacedPrefabLabelRecorded`와 `SetPlacedPrefabFolderRecorded`가 바꾸고 단계는 앞뒤 값을 쥔다. 폴더를 지우면 안의 인스턴스는 보통 Actor처럼 남은 가장 가까운 조상으로 옮긴다.
+**이름과 폴더(E10).** `PrefabPlacement`에 EditorOnly `label`과 `folderId`를 더한다. `SpawnPrefabParams`, `PrefabInstanceRecord`, 수집, 보관 원소의 사본(`CopyPlacementValue`, `KeepPlacement`)도 나른다. 쿠킹에서는 빠진다. `SetPlacedPrefabLabelRecorded`와 `SetPlacedPrefabFolderRecorded`가 바꾸고 단계는 앞뒤 값을 쥔다. 폴더를 지우면 안의 인스턴스는 보통 Actor처럼 남은 가장 가까운 조상으로 옮긴다. 인스턴스 복제는 두 값을 그대로 옮기고(이름 규칙은 PF10d), 한 층 풀기로 남은 안쪽 인스턴스는 바깥 인스턴스의 폴더에 남는다.
 
 **구현 순서.** 커밋마다 시험을 함께 넣고 트렁크에는 한 번에 들어간다. 문지기는 b6까지 모두 막는다.
 

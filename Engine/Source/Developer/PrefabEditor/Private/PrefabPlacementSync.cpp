@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Guid.h>
 #include <Prefab/PrefabInstance.h>
@@ -84,6 +85,13 @@ Result<void> CapturePrefabPlacement(PrefabWorld& prefabs, PrefabInstanceId insta
     }
 
     out.transform = local.Value();
+#if ROCKS_WITH_EDITOR_DATA
+    out.folderId = record->folderId;
+    if (auto named = out.label.TryAssign(record->label.View()); !named) {
+        return named;
+    }
+#endif
+
     // 층 쿠킹 키는 레벨 쿠커만 채운다(편집기 저장은 비운다 — 29-Pf8Cook.ko.md 16.37.3절 B9 4).
     out.layerRevisions.Clear();
     out.entityFrame.Clear();

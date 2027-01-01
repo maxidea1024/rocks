@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Hash/ContentHash.h>
@@ -7,6 +8,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <Core/Text/String.h>
 #include <Object/ObjectHandle.h>
 #include <Prefab/PrefabOverride.h>
 #include <Prefab/PrefabOverrideIssue.h>
@@ -53,7 +55,12 @@ struct PrefabSpawnedNode {
 struct PrefabInstanceRecord {
     explicit PrefabInstanceRecord(Allocator& allocator) noexcept
         : entityFrame(allocator), overrides(allocator), nodes(allocator), added(allocator),
-          actors(allocator), unapplied(allocator), lostNodes(allocator) {
+          actors(allocator), unapplied(allocator), lostNodes(allocator)
+#if ROCKS_WITH_EDITOR_DATA
+          ,
+          label(allocator)
+#endif
+    {
     }
 
     PrefabInstanceRecord(const PrefabInstanceRecord&) = delete;
@@ -106,6 +113,11 @@ struct PrefabInstanceRecord {
     bool unappliedIncomplete = false;
     // 아직 World 레코드에 있는 Actor 수다(0이 되면 항목이 사라진다).
     uint32 liveActors = 0;
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집기에 보이는 이름과 레벨 폴더다(PrefabPlacement::label·folderId — 수집이 그대로 옮긴다).
+    String label;
+    Guid folderId;
+#endif
 };
 
 // 추적 인스턴스 instance의 노드 node(NodeGuid — 원형 노드, 추가 노드, 또는 집합 항목이 없는 추가

@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/Package.generated.h>
 #include <ContentHashing/DeriveGuid.h>
@@ -1537,6 +1538,13 @@ struct PrefabSpawnAccess {
         record.level = level;
         record.transform = param.transform;
         record.attachParent = param.attachParent;
+#if ROCKS_WITH_EDITOR_DATA
+        record.folderId = param.folderId;
+        if (auto named = record.label.TryAssign(param.label); !named) {
+            return Out::Failure(named.Error());
+        }
+#endif
+
         if (overrides != nullptr) {
             if (auto copied = CopyPrefabOverrideSet(*overrides, record.overrides); !copied) {
                 return Out::Failure(copied.Error());

@@ -1,5 +1,6 @@
 #include "PrefabInstanceRespawn.h"
 
+#include <Base/Compiler.h>
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
@@ -282,6 +283,10 @@ Result<PrefabInstanceId> SpawnState(const PrefabRespawnPrepared& prepared,
                                                    LevelTransformParts::All());
     params.instanceGuid = placement.instanceGuid;
     params.entityFrame = placement.entityFrame.View();
+#if ROCKS_WITH_EDITOR_DATA
+    params.label = placement.label.View();
+    params.folderId = placement.folderId;
+#endif
     params.tracked = true;
     params.fromLevel = prepared.fromLevel;
     params.overrides =
@@ -398,6 +403,13 @@ Result<void> CopyPrefabEditPlacement(const PrefabPlacement& source, PrefabPlacem
     out.instanceGuid = source.instanceGuid;
     out.baseRevision = source.baseRevision;
     out.transform = source.transform;
+#if ROCKS_WITH_EDITOR_DATA
+    out.folderId = source.folderId;
+    if (auto named = out.label.TryAssign(source.label.View()); !named) {
+        return named;
+    }
+#endif
+
     out.layerRevisions.Clear();
     out.entityFrame.Clear();
     if (!out.layerRevisions.TryAppend(source.layerRevisions.View()) ||

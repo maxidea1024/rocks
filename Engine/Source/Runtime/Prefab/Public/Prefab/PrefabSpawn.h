@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
@@ -9,6 +10,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <Core/Text/StringView.h>
 #include <Object/FieldCodecPolicy.h>
 #include <Prefab/PrefabArchetypeCache.h>
 #include <Prefab/PrefabAsset.h>
@@ -539,6 +541,12 @@ struct SpawnPrefabParams {
     // 원형의 일부만 만든다(null이면 전부). tracked, fromLevel, overrides, entityFrame과 함께 줄 수
     // 없다(InvalidArgument). spawn이 끝날 때까지 살아 있어야 한다.
     const PrefabPartialSpawn* partial = nullptr;
+#if ROCKS_WITH_EDITOR_DATA
+    // 추적 항목이 사본을 지닐 편집기 이름과 레벨 폴더다(PrefabPlacement::label·folderId). 추적하지
+    // 않으면 쓰지 않는다. label은 spawn이 끝날 때까지 살아 있어야 한다.
+    StringView label;
+    Guid folderId;
+#endif
     // override 진단을 받는다(들어올 때 비우지 않고 끝에 붙인다 — 실패해도 그때까지 붙인 진단이
     // 남는다). null이면 종류·코드마다 Warning 로그 한 줄이다.
     Array<PrefabOverrideIssue>* issues = nullptr;
