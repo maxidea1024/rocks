@@ -434,6 +434,40 @@ TEST(NetMetrics_TickTimesAreExact) {
     CHECK(lines.Number(0, "tick.duration_ms.max") == 700.0);
 }
 
+// 켜면 파일의 줄에 tick마다의 값이 차례대로 들고, 줄의 나머지는 같다. 묶음은 10초까지다.
+TEST(NetMetrics_SamplesKeepEveryTickInOrder) {
+    for (const bool keepsSamples : {false, true}) {
+        Watch watch;
+        REQUIRE(watch.Open());
+        NetMetricsDesc desc;
+        desc.settings.keepsSamples = keepsSamples;
+        REQUIRE(watch.Start(NetMetricsMaxIntervalMs, desc));
+        for (uint32 index = 0; index < 11 * TicksPerSecond; ++index) {
+            watch.Step((index % 7 + 1) * MsNs);
+        }
+
+        watch.Finish();
+        const Lines lines(watch.path.View());
+        CHECK(lines.broken == 0);
+        REQUIRE(lines.Count() == (keepsSamples ? 2u : 1u));
+        CHECK(lines.Has(0, "samples") == keepsSamples);
+        uint32 tick = 0;
+        for (usize line = 0; keepsSamples && line < lines.Count(); ++line) {
+            const JsonValue durations = lines.Find(line, "samples.tick_ms");
+            const JsonValue network = lines.Find(line, "samples.network_ms");
+            REQUIRE((durations.IsValid() && network.IsValid()));
+            CHECK(static_cast<double>(durations.Size()) == lines.Number(line, "tick.count"));
+            CHECK(network.Size() == durations.Size());
+            for (usize index = 0; index < durations.Size(); ++index, ++tick) {
+                auto value = durations.At(index).TryGetDouble();
+                CHECK((value && value.Value() == tick % 7 + 1));
+            }
+        }
+
+        CHECK(tick == (keepsSamples ? 11 * TicksPerSecond : 0));
+    }
+}
+
 // 실제로 연 포트를 적고, 이름의 앞을 정하지 않으면 기계 이름과 그 포트로 statsd에 보낸다.
 TEST(NetMetrics_NamesTheRealPort) {
     ScratchTree scratch;
@@ -697,36 +731,41 @@ TEST(NetMetrics_DropsWhenTheWriterIsBehind) {
 
 // 정상 상태에서는 묶음을 만드는 tick에도 할당하지 않는다.
 TEST(NetMetrics_SteadyTicksDoNotAllocate) {
-    GateFiles files;
-    Watch watch;
-    REQUIRE(watch.Open(2, 2));
-    REQUIRE(watch.Start(1'000, {.files = &files}));
-    // 쓰는 스레드를 세워 묶음의 자리를 넉넉히 만든다.
-    files.Shut();
-    for (uint32 index = 0; index < 6 * TicksPerSecond; ++index) {
-        watch.Step(MsNs);
-    }
+    for (const bool keepsSamples : {false, true}) {
+        GateFiles files;
+        Watch watch;
+        REQUIRE(watch.Open(2, 2));
+        NetMetricsDesc desc;
+        desc.settings.keepsSamples = keepsSamples;
+        desc.files = &files;
+        REQUIRE(watch.Start(1'000, desc));
+        // 쓰는 스레드를 세워 묶음의 자리를 넉넉히 만든다.
+        files.Shut();
+        for (uint32 index = 0; index < 6 * TicksPerSecond; ++index) {
+            watch.Step(MsNs);
+        }
 
-    files.Release();
-    while (watch.metrics.BatchCount() < 10) {
-        watch.Step(MsNs);
-        // 쓰는 스레드는 언제나 한 묶음 안에서 따라온다.
-        files.WaitForClosed(static_cast<uint32>(watch.metrics.BatchCount()));
-    }
+        files.Release();
+        while (watch.metrics.BatchCount() < 10) {
+            watch.Step(MsNs);
+            // 쓰는 스레드는 언제나 한 묶음 안에서 따라온다.
+            files.WaitForClosed(static_cast<uint32>(watch.metrics.BatchCount()));
+        }
 
-    // 쓰는 스레드가 60초의 요약을 처음 채우고 내보내는 동안에도 그렇다.
-    uint64 made = 0;
-    for (uint32 index = 0; index < 65 * TicksPerSecond; ++index) {
-        watch.bed.Step();
-        const uint64 before = NetAllocationStats().totalAllocations;
-        watch.Note(MsNs);
-        watch.metrics.Update({.world = "Arena", .players = 2});
-        files.WaitForClosed(static_cast<uint32>(watch.metrics.BatchCount()));
-        made += NetAllocationStats().totalAllocations - before;
-    }
+        // 쓰는 스레드가 60초의 요약을 처음 채우고 내보내는 동안에도 그렇다.
+        uint64 made = 0;
+        for (uint32 index = 0; index < 65 * TicksPerSecond; ++index) {
+            watch.bed.Step();
+            const uint64 before = NetAllocationStats().totalAllocations;
+            watch.Note(MsNs);
+            watch.metrics.Update({.world = "Arena", .players = 2});
+            files.WaitForClosed(static_cast<uint32>(watch.metrics.BatchCount()));
+            made += NetAllocationStats().totalAllocations - before;
+        }
 
-    watch.Finish();
-    CHECK(made == 0);
+        watch.Finish();
+        CHECK(made == 0);
+    }
 }
 
 } // namespace net_metrics_tests_file

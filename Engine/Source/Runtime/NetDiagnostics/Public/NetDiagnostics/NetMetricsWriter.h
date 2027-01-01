@@ -18,6 +18,8 @@ struct NetMetricsIdentity;
 struct NetMetricsWriterDesc {
     // 묶음마다 한 줄을 붙이는 파일이다. 없는 폴더는 만든다. 비면 쓰지 않는다.
     StringView filePath{};
+    // filePath의 줄에 tick마다의 값을 그대로 더한다(NetMetricsSettings::keepsSamples).
+    bool keepsSamples = false;
     // PostLevels의 것으로 통째로 바꾸는 파일이다. 읽는 쪽은 반쪽 파일을 보지 않는다. 비면 쓰지
     // 않는다.
     StringView levelsPath{};

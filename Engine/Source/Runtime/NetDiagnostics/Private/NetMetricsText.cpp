@@ -451,6 +451,23 @@ Result<void> WriteNetMetricsLine(const NetMetricsIdentity& identity, NetMetricsB
     return finished;
 }
 
+Result<void> WriteNetMetricsSamples(const NetMetricsBatch& batch,
+                                    StringBuilderBase& text) noexcept {
+    const auto append = [&text](const Array<float>& values) noexcept {
+        StringView separator;
+        for (const float value : values) {
+            text.AppendFormat("{}{:.4f}", separator, value);
+            separator = ",";
+        }
+    };
+    text.AppendFormat(",\"samples\":{{\"tick_ms\":[");
+    append(batch.tickMs);
+    text.AppendFormat("],\"network_ms\":[");
+    append(batch.networkMs);
+    text.AppendFormat("]}}}}\n");
+    return text.Status();
+}
+
 void WriteNetMetricsStatsd(const NetMetricsIdentity& identity, NetMetricsBatch& batch,
                            StringView prefix, NetMetricsStatsdSink& sink) noexcept {
     StatsdFields fields(prefix, sink);
