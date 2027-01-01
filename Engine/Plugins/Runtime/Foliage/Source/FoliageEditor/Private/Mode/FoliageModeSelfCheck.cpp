@@ -13,6 +13,7 @@
 #include "FoliageEditorMode.h"
 
 #include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
@@ -99,7 +100,7 @@ bool FoliageModeSelfCheck::Run() noexcept {
     const FoliagePaletteLook look = mode_.PaletteLook();
     const bool isDone = CheckEmptyPalette() && CheckNewType() && CheckPaint() && CheckSelect() &&
                         CheckMove() && CheckDelete() && CheckLassoAndErase() && CheckScreens() &&
-                        MeasureLargeAmounts();
+                        CheckReadOnlyLevel() && MeasureLargeAmounts();
     mode_.SetTool(tool);
     mode_.SetValues(values);
     mode_.SetPaletteLook(look);
@@ -306,6 +307,33 @@ bool FoliageModeSelfCheck::CheckScreens() noexcept {
     look.showsList = true;
     mode_.SetPaletteLook(look);
     return Draw() && Capture("FoliagePaletteList.ppm") && isCaptured;
+}
+
+bool FoliageModeSelfCheck::CheckReadOnlyLevel() noexcept {
+    // 파일과 다르게 열린 레벨(모르는 타입을 건너뛴 레벨)과 같은 상태로 둔다.
+    EditorPackageSet& packages = services_.assets->Packages();
+    const AssetId level = services_.levels->LevelId();
+    if (!Expect(packages.MarkReadOnly(level).IsOk() && services_.levels->IsReadOnly(),
+                "the level becomes read-only")) {
+        return false;
+    }
+
+    mode_.SetTool(FoliageToolKind::Paint);
+    const usize count = PlantCount();
+    const usize undos = UndoCount();
+    const Vec2d center = Center();
+    const bool isSent = Draw() && Send(ui::PointerEventType::Move, center) &&
+                        Send(ui::PointerEventType::Down, center) && Draw() &&
+                        Send(ui::PointerEventType::Up, center) && Draw();
+    bool isBlocked = Expect(isSent && PlantCount() == count && UndoCount() == undos,
+                            "the brush does not change a read-only level");
+    isBlocked =
+        Expect(!mode_.BlockText().IsEmpty(), "the panel says that the level is read-only") &&
+        isBlocked;
+    isBlocked = Capture("FoliageReadOnlyLevel.ppm") && isBlocked;
+    return Expect(packages.ClearReadOnly(level).IsOk() && Draw() && mode_.BlockText().IsEmpty(),
+                  "the level can be edited again") &&
+           isBlocked;
 }
 
 bool FoliageModeSelfCheck::MeasureLargeAmounts() noexcept {

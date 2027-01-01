@@ -70,6 +70,8 @@ private:
     bool CheckDelete() noexcept;
     bool CheckLassoAndErase() noexcept;
     bool CheckScreens() noexcept;
+    // 읽기 전용인 레벨에서는 칠해지지 않고 패널이 까닭을 말한다.
+    bool CheckReadOnlyLevel() noexcept;
     // 시간을 재서 로그에 남긴다. 시간으로는 판정하지 않는다.
     bool MeasureLargeAmounts() noexcept;
 
