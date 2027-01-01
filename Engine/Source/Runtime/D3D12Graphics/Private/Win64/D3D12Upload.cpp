@@ -92,12 +92,8 @@ Result<void> D3D12Device::ReadBuffer(BufferHandle handle, uint64 offset, Span<ui
     readback.rows = 1;
     readback.total = out.Size();
     readback.footprint.Footprint.RowPitch = static_cast<UINT>(out.Size());
-    const D3D12_HEAP_PROPERTIES heap = HeapProperties(D3D12_HEAP_TYPE_READBACK);
-    const D3D12_RESOURCE_DESC buffer = BufferResource(out.Size());
-    if (FAILED(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer,
-                                                D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
-                                                IID_PPV_ARGS(readback.resource.Out())))) {
-        return Fail("readback buffer creation failed");
+    if (auto acquired = AcquireReadbackBuffer(readback); !acquired) {
+        return acquired;
     }
 
     auto reserved = ReserveRetireCapacity(1);
@@ -415,6 +411,8 @@ UploadStats D3D12Device::UploadStatistics() const noexcept {
     stats.ringUsed = ring_.UsedBytes();
     stats.ringWraps = ring_.Wraps();
     stats.dedicatedUploads = dedicatedUploads_;
+    stats.readbackBuffersCreated = readbackBuffersCreated_;
+    stats.readbackBuffersReused = readbackBuffersReused_;
     stats.pending = uploadOpen_;
     return stats;
 }
@@ -979,15 +977,8 @@ Result<ReadbackRequest> D3D12Device::RequestReadbackLocked(TextureHandle target,
         total = UINT64{readback.footprint.Footprint.RowPitch} * readback.rows;
     }
     readback.total = total;
-    const D3D12_HEAP_PROPERTIES heap = HeapProperties(D3D12_HEAP_TYPE_READBACK);
-    readback.capacity = ReadbackBufferPool::SizeFor(total);
-    readback.resource = readbackPool_.Take(readback.capacity, fence_->GetCompletedValue());
-    const D3D12_RESOURCE_DESC buffer = BufferResource(readback.capacity);
-    if (!readback.resource &&
-        FAILED(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer,
-                                                D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
-                                                IID_PPV_ARGS(readback.resource.Out())))) {
-        return FailWith<ReadbackRequest>("readback buffer creation failed");
+    if (auto acquired = AcquireReadbackBuffer(readback); !acquired) {
+        return Result<ReadbackRequest>::Failure(acquired.Error());
     }
     auto reserved = ReserveRetireCapacity(1);
     if (!reserved) {
@@ -1039,6 +1030,26 @@ Result<ReadbackRequest> D3D12Device::RequestReadbackLocked(TextureHandle target,
     request.completion = timeline_.Point(flushed.Value());
     request.bytes = bytes;
     return Result<ReadbackRequest>::Success(request);
+}
+
+Result<void> D3D12Device::AcquireReadbackBuffer(ReadbackRecord& readback) noexcept {
+    readback.capacity = ReadbackBufferPool::SizeFor(readback.total);
+    readback.resource = readbackPool_.Take(readback.capacity, fence_->GetCompletedValue());
+    if (readback.resource) {
+        ++readbackBuffersReused_;
+        return Result<void>::Success();
+    }
+
+    const D3D12_HEAP_PROPERTIES heap = HeapProperties(D3D12_HEAP_TYPE_READBACK);
+    const D3D12_RESOURCE_DESC buffer = BufferResource(readback.capacity);
+    if (FAILED(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer,
+                                                D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                IID_PPV_ARGS(readback.resource.Out())))) {
+        return Fail("readback buffer creation failed");
+    }
+
+    ++readbackBuffersCreated_;
+    return Result<void>::Success();
 }
 
 Result<bool> D3D12Device::TryReadbackLocked(ReadbackHandle handle, Span<uint8> out) noexcept {

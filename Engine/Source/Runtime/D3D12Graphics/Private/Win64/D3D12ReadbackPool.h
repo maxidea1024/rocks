@@ -32,8 +32,8 @@ public:
     static uint64 SizeFor(uint64 bytes) noexcept;
     // 크기가 같고 마지막 복사가 completed까지 끝난 버퍼다. 없으면 null이다.
     ComRef<ID3D12Resource> Take(uint64 size, uint64 completed) noexcept;
-    // resource를 받는다. fence는 그 버퍼에 쓰는 마지막 복사의 값이다. 받지 않으면 false이고
-    // resource는 그대로다.
+    // resource를 받는다. size는 SizeFor가 준 크기, fence는 그 버퍼에 쓰는 마지막 복사의 값이다.
+    // 모으지 않는 크기거나 다 찼으면 false이고 resource는 그대로다.
     bool Give(ComRef<ID3D12Resource>& resource, uint64 size, uint64 fence) noexcept;
     void Clear() noexcept;
 

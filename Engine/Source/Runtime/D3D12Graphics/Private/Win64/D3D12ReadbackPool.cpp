@@ -35,7 +35,8 @@ ComRef<ID3D12Resource> ReadbackBufferPool::Take(uint64 size, uint64 completed) n
 
 bool ReadbackBufferPool::Give(ComRef<ID3D12Resource>& resource, uint64 size,
                               uint64 fence) noexcept {
-    if (size > MaxBytes) {
+    // SizeFor가 주지 않는 크기는 Take가 찾지 못한다. 받으면 장치가 사라질 때까지 남는다.
+    if (size > MaxBytes || SizeFor(size) != size) {
         return false;
     }
 

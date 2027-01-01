@@ -686,6 +686,27 @@ void RunReadback(Bench& bench) noexcept {
     }
 }
 
+// before 뒤로 읽기 reads번에 새로 만든 버퍼가 created개를 넘지 않았는가다. 버퍼를 다시 쓰는 장치는
+// D3D12뿐이다.
+bool ReusedReadbacks(const Bench& bench, const UploadStats& before, uint64 reads,
+                     uint64 created) noexcept {
+    const UploadStats now = bench.device->UploadStatistics();
+    const uint64 made = now.readbackBuffersCreated - before.readbackBuffersCreated;
+    const uint64 reused = now.readbackBuffersReused - before.readbackBuffersReused;
+    if (bench.device->Info().backend != Backend::D3D12) {
+        return made == 0 && reused == 0;
+    }
+
+    if (made > created || made + reused != reads) {
+        printf("    %llu readback buffers created and %llu reused in %llu reads\n",
+               static_cast<unsigned long long>(made), static_cast<unsigned long long>(reused),
+               static_cast<unsigned long long>(reads));
+        return false;
+    }
+
+    return true;
+}
+
 // 놓은 readback의 버퍼를 장치가 다시 쓸 수 있다. 이어서 읽어도 앞의 내용이 섞이지 않고, 아직 읽지
 // 않은 요청의 내용을 뒤의 요청이 덮지 않는지 본다.
 void RunReadbackReuse(Bench& bench) noexcept {
@@ -704,6 +725,7 @@ void RunReadbackReuse(Bench& bench) noexcept {
         return copied && copied.Value() && read.Size() == expected.Size() &&
                platform::MemoryCompare(read.Data(), expected.Data(), read.Size()) == 0;
     };
+    const UploadStats before = bench.device->UploadStatistics();
     for (const Color& color : colors) {
         auto texture = bench.Texture(2, 2, color);
         const bool drawn = texture && bench.Draw(texture.Value());
@@ -735,6 +757,54 @@ void RunReadbackReuse(Bench& bench) noexcept {
     }
 
     Check(same, "readbacks in a row keep their own pixels");
+    // 색마다 두 번 읽는다(Draw의 ReadPixels와 요청). 함께 살아 있는 것은 첫 요청과 하나뿐이다.
+    Check(ReusedReadbacks(bench, before, 12, 2), "readbacks in a row reuse their buffers");
+
+    // 끝나기를 기다리지 않고 놓은 요청은 바로 뒤의 읽기를 흐리지 않는다. 마지막으로 그린 것은
+    // colors의 끝 색이다.
+    bool kept = true;
+    for (uint32 round = 0; round < 8; ++round) {
+        auto dropped = bench.device->RequestReadback(bench.target);
+        if (dropped) {
+            bench.device->ReleaseReadback(dropped.Value().handle);
+        }
+
+        auto next = bench.device->RequestReadback(bench.target);
+        kept = kept && dropped && next && matches(next.Value(), bench.pixels.View());
+        if (next) {
+            bench.device->ReleaseReadback(next.Value().handle);
+        }
+    }
+
+    Check(kept, "a readback released before it completes does not disturb the next one");
+
+    // 버퍼 읽기도 같은 버퍼를 다시 쓴다.
+    uint8 data[64] = {};
+    BufferDesc desc;
+    desc.size = sizeof(data);
+    desc.usage = BufferUsage::ShaderRead;
+    auto buffer = bench.device->CreateBuffer(desc, Span<const uint8>(data, sizeof(data)));
+    const UploadStats beforeBuffers = bench.device->UploadStatistics();
+    constexpr uint32 BufferReads = 20;
+    bool equal = buffer.IsOk();
+    for (uint32 round = 0; equal && round < BufferReads; ++round) {
+        for (uint8& value : data) {
+            value = static_cast<uint8>(round + 1);
+        }
+
+        uint8 out[sizeof(data)] = {};
+        equal = bench.device->UpdateBuffer(buffer.Value(), 0, Span<const uint8>(data, sizeof(data)))
+                    .IsOk() &&
+                bench.device->ReadBuffer(buffer.Value(), 0, Span<uint8>(out, sizeof(out))).IsOk() &&
+                platform::MemoryCompare(out, data, sizeof(data)) == 0;
+    }
+
+    Check(equal, "buffer reads in a row return the latest content");
+    Check(!equal || ReusedReadbacks(bench, beforeBuffers, BufferReads, 1),
+          "buffer reads in a row reuse their buffer");
+    if (buffer) {
+        bench.device->Retire(buffer.Value());
+    }
 }
 
 // 다른 스레드의 자원 생성 결과다.

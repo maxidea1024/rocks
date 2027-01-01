@@ -1373,6 +1373,9 @@ private:
                                                   uint32 layer, ReadbackSource from,
                                                   uint32 plane = 0) noexcept;
 
+    // readback.total을 담을 버퍼를 다시 쓰거나 만들어 readback에 넣는다(잠금 안).
+    Result<void> AcquireReadbackBuffer(ReadbackRecord& readback) noexcept;
+
     Result<bool> TryReadbackLocked(ReadbackHandle handle, Span<uint8> out) noexcept;
 
     void ReleaseReadbackLocked(ReadbackHandle handle) noexcept;
@@ -1665,6 +1668,9 @@ private:
     PipelineCompileState compiles_;
     SlotArray<ReadbackRecord> readbacks_;
     ReadbackBufferPool readbackPool_;
+    // 읽기에 새로 만든 버퍼와 다시 쓴 버퍼의 수다(UploadStats).
+    uint64 readbackBuffersCreated_ = 0;
+    uint64 readbackBuffersReused_ = 0;
     UploadRingAllocator ring_;
     ComRef<ID3D12Resource> ringBuffer_;
     uint8* ringData_ = nullptr;

@@ -1543,6 +1543,10 @@ struct UploadStats {
     uint64 ringWraps = 0;
     // ring에 담지 못해(상한보다 크거나, 상한에 닿은 ring이 꽉 차서) 전용 staging으로 올린 수다.
     uint64 dedicatedUploads = 0;
+    // 읽기(ReadBuffer, ReadTexture, ReadPixels, RequestReadback)에 새로 만든 버퍼와 다시 쓴 버퍼의
+    // 누적 수다. 버퍼를 다시 쓰는 D3D12만 센다. 다른 장치는 둘 다 0이다.
+    uint64 readbackBuffersCreated = 0;
+    uint64 readbackBuffersReused = 0;
     // 아직 제출하지 않은 업로드 기록이 있는지다.
     bool pending = false;
 };

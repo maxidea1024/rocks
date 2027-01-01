@@ -308,7 +308,7 @@ RenderCore가 쓰는 RHI 기능군과 Rocks Graphics의 차이다. "SH2" 열은 
     - `Device::UploadBufferFromBuffer(대상, 시작, 원본, 시작, 크기)`는 GPU 복사를 업로드 기록에 쌓는다. 앞서 부른 `UpdateBuffer` 뒤, 뒤에 부른 것 앞에 실행된다. 4 byte 단위이고, 상수 버퍼와 가속 구조 저장소는 받지 않는다(`CheckBufferCopy`).
     - D3D12의 버퍼는 한 업로드 기록 안에서 한 상태로 승격되면 다른 상태로 다시 승격되지 않는다. 그래서 버퍼가 그 기록에서의 상태를 기억하고, 복사 대상과 원본이 바뀔 때만 전이한다(`UseBufferInUpload`).
     - Vulkan은 한 업로드 기록에서 복사가 쓴 구간과 읽은 구간을 기억하고, 뒤의 복사가 겹치면 barrier를 둔다. 앞 제출의 복사와 셰이더가 쓴 내용은 기록을 열 때의 barrier가 다룬다.
-  - **D3D12의 readback 버퍼(개정 133).** 다 읽은 버퍼는 놓지 않고 모아 둔다(`ReadbackBufferPool`). 렌더러는 프레임마다 통계와 피드백을 여러 번 읽는데, committed 버퍼를 만들고 놓는 일은 드라이버와 커널을 거친다. 크기는 64 KiB부터 2의 거듭제곱으로 올리고, 1 MiB보다 큰 것은 모으지 않으며, 크기마다 4 MiB까지만 모은다. 완료 지점이 공개 계약이라 요청마다 바로 제출하는 것은 그대로다.
+  - **D3D12의 readback 버퍼(개정 133).** 다 읽은 버퍼는 놓지 않고 모아 둔다(`ReadbackBufferPool`). 렌더러는 프레임마다 통계와 피드백을 여러 번 읽는데, committed 버퍼를 만들고 놓는 일은 드라이버와 커널을 거친다. 크기는 64 KiB부터 2의 거듭제곱으로 올리고, 1 MiB보다 큰 것은 모으지 않으며, 크기마다 4 MiB까지만 모은다. 만든 수와 다시 쓴 수는 `UploadStats`에 있다. 완료 지점이 공개 계약이라 요청마다 바로 제출하는 것은 그대로다.
   - **ring의 크기(개정 130).** 자리가 없을 때 소유 스레드가 GPU를 기다리면 그 프레임이 통째로 멈춘다. 그래서 먼저 ring을 키운다. UE도 upload heap page가 모자라면 기다리지 않고 새로 만든다(`FD3D12FastAllocatorPagePool::RequestFastAllocatorPage`, `D3D12Allocation.cpp:2196`).
     - 처음 크기는 4 MiB(`DefaultUploadRingBytes`)이고, 모자랄 때마다 두 배로, 64 MiB(`MaxUploadRingBytes`)까지 커진다. 줄이지는 않는다.
     - 옛 버퍼는 닫힌 묶음 가운데 가장 새것의 fence 뒤에 놓는다. 열린 묶음이 있으면 그 묶음의 fence도 기다린다. 이미 쌓인 복사 기록은 옛 버퍼를 그대로 읽는다.
