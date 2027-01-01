@@ -46,7 +46,9 @@ enum class PlantGraphProblemKind : uint8 {
     // 노드가 규칙을 어긴 뼈대를 냈다. 노드의 결함이다.
     BrokenResult,
     // 경고: 간격을 지키며 놓을 자리가 없어 씨앗이 모자란다. count가 모자란 수다.
-    FewerSeeds
+    FewerSeeds,
+    // 경고: 팔레트에 놓을 메시가 없어 아무것도 놓지 않았다.
+    EmptyPalette
 };
 
 struct PlantGraphProblem {
@@ -64,7 +66,8 @@ struct PlantGraphProblem {
 
     // 결과는 나오는 문제인지다.
     bool IsWarning() const noexcept {
-        return kind == PlantGraphProblemKind::FewerSeeds;
+        return kind == PlantGraphProblemKind::FewerSeeds ||
+               kind == PlantGraphProblemKind::EmptyPalette;
     }
 };
 

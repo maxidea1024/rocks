@@ -12,7 +12,7 @@ class PlantGrowthLayer {
 public:
     virtual ~PlantGrowthLayer() noexcept = default;
 
-    // 어느 묶음인지다. IsPlantSettingsPin이 참이다.
+    // 어느 묶음인지다. IsPlantGrowthSettingsPin이 참이다.
     virtual PlantPinType Type() const noexcept = 0;
 
     // settings의 묶음을 덮는다. 거는 곳이 있는 묶음은 "줄기와 같게"와 "가지와 같게"도 끈다. 오류:

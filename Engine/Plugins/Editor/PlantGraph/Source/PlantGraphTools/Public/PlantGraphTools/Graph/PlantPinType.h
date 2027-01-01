@@ -27,17 +27,34 @@ enum class PlantPinType : uint8 {
     // 아래는 Mesh Builder에 거는 설정 묶음이다(PlantBodyLayer — 17.3절).
     MeshDetails,
     BranchRadius,
-    SkeletonShaping
+    SkeletonShaping,
+    // 놓을 메시의 목록이다(PlantPalette — 17.11절).
+    FoliagePalette,
+    // 아래는 가지에 놓는 노드에 거는 설정 묶음이다(PlantDistributionLayer — 17.12절).
+    ParametricDistribution,
+    HormoneDistribution,
+    DistributionOrientation,
+    DistributionConditions
 };
 
-inline constexpr uint32 PlantPinTypeCount = 16;
+inline constexpr uint32 PlantPinTypeCount = 21;
+
+// Grower에 거는 설정 묶음인지다.
+constexpr bool IsPlantGrowthSettingsPin(PlantPinType type) noexcept {
+    return type >= PlantPinType::Growth && type <= PlantPinType::LightSenescence;
+}
 
 // Mesh Builder에 거는 설정 묶음인지다.
 constexpr bool IsPlantBodySettingsPin(PlantPinType type) noexcept {
-    return type >= PlantPinType::MeshDetails;
+    return type >= PlantPinType::MeshDetails && type <= PlantPinType::SkeletonShaping;
 }
 
-// 식물이 아니라 설정을 나르는지다. 그런 값은 보일 것이 없다.
+// 가지에 놓는 노드에 거는 설정 묶음인지다.
+constexpr bool IsPlantDistributionPin(PlantPinType type) noexcept {
+    return type >= PlantPinType::ParametricDistribution;
+}
+
+// 식물이 아니라 설정이나 목록을 나르는지다. 그런 값은 보일 것이 없다.
 constexpr bool IsPlantSettingsPin(PlantPinType type) noexcept {
     return type >= PlantPinType::Growth && type != PlantPinType::Mesh;
 }

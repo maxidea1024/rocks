@@ -3,6 +3,7 @@
 #include "PlantNodeWorks.h"
 
 #include <PlantGraphTools/Graph/PlantBodyLayer.h>
+#include <PlantGraphTools/Graph/PlantDistributionLayer.h>
 #include <PlantGraphTools/Graph/PlantGrowthLayer.h>
 
 // 설정 노드의 값과 계산이다(Docs/Design/Foliage 16.7절). 묶음마다 ApplyPlantLayer가 있어야 한다.
@@ -25,11 +26,14 @@ uint32 PlantLayerPlaces(const Settings& settings) noexcept {
 
 // Pin의 묶음을 받는 노드가 읽는 값이다.
 template <PlantPinType Pin>
-using PlantLayerOfPin = ConditionalT<IsPlantBodySettingsPin(Pin), PlantBodyLayer, PlantGrowthLayer>;
+using PlantLayerOfPin =
+    ConditionalT<IsPlantDistributionPin(Pin), PlantDistributionLayer,
+                 ConditionalT<IsPlantBodySettingsPin(Pin), PlantBodyLayer, PlantGrowthLayer>>;
 
 template <PlantPinType Pin>
-using PlantLayerTarget =
-    ConditionalT<IsPlantBodySettingsPin(Pin), PlantMeshBuilderSettings, PlantGrowerSettings>;
+using PlantLayerTarget = ConditionalT<
+    IsPlantDistributionPin(Pin), PlantDistributionSettings,
+    ConditionalT<IsPlantBodySettingsPin(Pin), PlantMeshBuilderSettings, PlantGrowerSettings>>;
 
 template <class Settings, PlantPinType Pin>
 class PlantSettingsLayer final : public PlantLayerOfPin<Pin> {

@@ -4,7 +4,10 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <PlantGraphTools/Body/PlantBody.h>
+#include <PlantGraphTools/Body/PlantFoliage.h>
+#include <PlantGraphTools/Distribution/PlantPalette.h>
 #include <PlantGraphTools/Graph/PlantBodyLayer.h>
+#include <PlantGraphTools/Graph/PlantDistributionLayer.h>
 #include <PlantGraphTools/Graph/PlantGrowthLayer.h>
 #include <PlantGraphTools/Graph/PlantPinType.h>
 #include <PlantGraphTools/Seeds/PlantSeeds.h>
@@ -43,12 +46,21 @@ public:
     static Result<PlantValue> FromBody(Allocator& allocator, PlantBody&& body,
                                        PlantSkeletonFault& fault) noexcept;
 
+    // 오류: 할당 실패.
+    static Result<PlantValue> FromPalette(Allocator& allocator, PlantPalette&& palette) noexcept;
+
+    // 이 값의 나무에 foliage를 단 값이다. 나무는 나눠 쓰고, 앞의 잎은 바꾼다. Is(Mesh)일 때만
+    // 부른다. 오류: 할당 실패.
+    Result<PlantValue> WithFoliage(Allocator& allocator, PlantFoliage&& foliage) const noexcept;
+
     // layer는 비지 않았다.
     static PlantValue FromLayer(SharedPtr<const PlantGrowthLayer> layer) noexcept;
     static PlantValue FromLayer(SharedPtr<const PlantBodyLayer> layer) noexcept;
+    static PlantValue FromLayer(SharedPtr<const PlantDistributionLayer> layer) noexcept;
 
     bool IsEmpty() const noexcept {
-        return !seeds_ && !grown_ && !built_ && !layer_ && !bodyLayer_;
+        return !seeds_ && !grown_ && !built_ && !palette_ && !layer_ && !bodyLayer_ &&
+               !distributionLayer_;
     }
 
     // 값이 그 핀 형식인지다. 빈 값은 어느 형식도 아니다.
@@ -60,8 +72,12 @@ public:
             return static_cast<bool>(grown_);
         case PlantPinType::Mesh:
             return static_cast<bool>(built_);
+        case PlantPinType::FoliagePalette:
+            return static_cast<bool>(palette_);
         default:
-            return (layer_ && layer_->Type() == type) || (bodyLayer_ && bodyLayer_->Type() == type);
+            return (layer_ && layer_->Type() == type) ||
+                   (bodyLayer_ && bodyLayer_->Type() == type) ||
+                   (distributionLayer_ && distributionLayer_->Type() == type);
         }
     }
 
@@ -88,6 +104,16 @@ public:
         return built_->tree;
     }
 
+    // 나무에 놓은 잎이다. 없으면 null이다. 이 값이 사는 동안 유효하다.
+    const PlantFoliage* Foliage() const noexcept {
+        return foliage_ ? &*foliage_ : nullptr;
+    }
+
+    // Is(FoliagePalette)일 때만 부른다.
+    const PlantPalette& Palette() const noexcept {
+        return *palette_;
+    }
+
     // Is(Grower의 설정 묶음)일 때만 부른다.
     const PlantGrowthLayer& Layer() const noexcept {
         return *layer_;
@@ -98,7 +124,12 @@ public:
         return *bodyLayer_;
     }
 
-    // 내용이 차지한 바이트다.
+    // Is(분포 설정 묶음)일 때만 부른다.
+    const PlantDistributionLayer& DistributionLayer() const noexcept {
+        return *distributionLayer_;
+    }
+
+    // 내용이 차지한 바이트다. 다른 값과 나눠 쓰는 것도 센다.
     usize ByteSize() const noexcept;
 
 private:
@@ -123,8 +154,11 @@ private:
     SharedPtr<const PlantSeeds> seeds_;
     SharedPtr<const Grown> grown_;
     SharedPtr<const Built> built_;
+    SharedPtr<const PlantFoliage> foliage_;
+    SharedPtr<const PlantPalette> palette_;
     SharedPtr<const PlantGrowthLayer> layer_;
     SharedPtr<const PlantBodyLayer> bodyLayer_;
+    SharedPtr<const PlantDistributionLayer> distributionLayer_;
 };
 
 } // namespace rocks::plant

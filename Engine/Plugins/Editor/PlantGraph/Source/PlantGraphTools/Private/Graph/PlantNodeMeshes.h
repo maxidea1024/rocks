@@ -23,12 +23,13 @@ public:
     Result<void> Take(const SoftObjectRef<StaticMesh>& mesh,
                       SharedPtr<const PlantSourceMesh>& out) noexcept;
 
+    // 얻은 메시를 쓸 수 없을 때 부른다. source.problem에 까닭을 적고 error를 낸다.
+    Result<void> Fail(ErrorCode error) noexcept;
+
     // 얻은 메시들의 내용의 해시를 낸다. 오류: 불러오는 메시가 있으면 NotReady와 까닭.
     Result<void> Finish(ContentHash& out) noexcept;
 
 private:
-    Result<void> Fail(ErrorCode error) noexcept;
-
     const PlantSettingsSource& source_;
     ContentHasher hasher_;
     usize triangles_ = 0;

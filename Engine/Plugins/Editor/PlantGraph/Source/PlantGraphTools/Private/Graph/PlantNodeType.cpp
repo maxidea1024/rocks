@@ -1,3 +1,4 @@
+#include "PlantFoliageNodes.h"
 #include "PlantGrowthNodes.h"
 #include "PlantInteractionNode.h"
 #include "PlantLayerWork.h"
@@ -7,6 +8,10 @@
 #include <PlantGraph/Body/PlantBranchRadiusSettings.generated.h>
 #include <PlantGraph/Body/PlantMeshDetailSettings.generated.h>
 #include <PlantGraph/Body/PlantShapingSettings.generated.h>
+#include <PlantGraph/Distribution/PlantConditionSettings.generated.h>
+#include <PlantGraph/Distribution/PlantHormoneSettings.generated.h>
+#include <PlantGraph/Distribution/PlantOrientationSettings.generated.h>
+#include <PlantGraph/Distribution/PlantParametricSettings.generated.h>
 #include <PlantGraph/Growth/PlantAgeSenescenceSettings.generated.h>
 #include <PlantGraph/Growth/PlantFoliageSettings.generated.h>
 #include <PlantGraph/Growth/PlantGrowthGravitySettings.generated.h>
@@ -16,6 +21,8 @@
 #include <PlantGraph/Nodes/PlantBifurcationNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantCarveSettings.generated.h>
 #include <PlantGraph/Nodes/PlantDirectionalNodeSettings.generated.h>
+#include <PlantGraph/Nodes/PlantFoliageDistributorSettings.generated.h>
+#include <PlantGraph/Nodes/PlantFoliagePaletteSettings.generated.h>
 #include <PlantGraph/Nodes/PlantGravitySettings.generated.h>
 #include <PlantGraph/Nodes/PlantGrowerNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantInteractionSettings.generated.h>
@@ -93,6 +100,17 @@ constexpr StringView GrowthCategory = "Growth";
 constexpr StringView GrowthSettingsCategory = "Growth Settings";
 constexpr StringView MeshCategory = "Mesh";
 constexpr StringView MeshSettingsCategory = "Mesh Settings";
+constexpr StringView FoliageCategory = "Foliage";
+constexpr StringView DistributionCategory = "Distribution Settings";
+
+// 설정 묶음이 놓이는 범주다.
+constexpr StringView CategoryOfLayer(PlantPinType pin) noexcept {
+    if (IsPlantDistributionPin(pin)) {
+        return DistributionCategory;
+    }
+
+    return IsPlantBodySettingsPin(pin) ? MeshSettingsCategory : GrowthSettingsCategory;
+}
 
 // 설정 묶음의 핀이다. 거는 곳이 있는 묶음은 여럿을 받는다.
 constexpr PlantNodePin LayerPin(StringView key, PlantPinType type,
@@ -127,14 +145,26 @@ constexpr PlantNodePin MeshBuilderInputs[] = {
     LayerPin("SkeletonShaping", PlantPinType::SkeletonShaping),
 };
 
-// Grower나 Mesh Builder에 거는 설정 노드의 행이다.
+constexpr PlantNodePin FoliageDistributorInputs[] = {
+    {"Mesh", PlantPinType::Mesh},
+    {"FoliagePalette", PlantPinType::FoliagePalette},
+    LayerPin("ParametricDistribution", PlantPinType::ParametricDistribution),
+    LayerPin("HormoneDistribution", PlantPinType::HormoneDistribution),
+    LayerPin("DistributionOrientation", PlantPinType::DistributionOrientation),
+    LayerPin("DistributionConditions", PlantPinType::DistributionConditions),
+};
+static_assert(FoliageDistributorInputs[FoliageDistributorMeshPin].type == PlantPinType::Mesh &&
+              FoliageDistributorInputs[FoliageDistributorPalettePin].type ==
+                  PlantPinType::FoliagePalette);
+
+// 다른 노드에 거는 설정 노드의 행이다.
 template <class Settings, PlantPinType Pin>
 constexpr PlantNodeType LayerRow(StringView type, StringView displayName, StringView keywords,
                                  StringView tooltip) noexcept {
     PlantNodeType row;
     row.type = type;
     row.displayName = displayName;
-    row.category = IsPlantBodySettingsPin(Pin) ? MeshSettingsCategory : GrowthSettingsCategory;
+    row.category = CategoryOfLayer(Pin);
     row.keywords = keywords;
     row.tooltip = tooltip;
     row.output = Pin;
@@ -260,6 +290,36 @@ constexpr PlantNodeType PlantNodeRows[] = {
     LayerRow<PlantShapingSettings, PlantPinType::SkeletonShaping>(
         "Plant.SkeletonShaping", "Skeleton Shaping", "noise bend smooth crooked",
         "Bends or smooths branches before a Mesh Builder builds them."),
+    {.type = "Plant.FoliagePalette",
+     .displayName = "Foliage Palette",
+     .category = FoliageCategory,
+     .keywords = "leaf leaves twig needle flower mesh list",
+     .tooltip = "Lists the leaves or twigs that a Foliage Distributor places.",
+     .inputs = {},
+     .output = PlantPinType::FoliagePalette,
+     .settings = &PlantSettingsSchema<PlantFoliagePaletteSettings>,
+     .makeWork = &MakeLoadedPlantWork<PlantPaletteWork>},
+    {.type = "Plant.FoliageDistributor",
+     .displayName = "Foliage Distributor",
+     .category = FoliageCategory,
+     .keywords = "leaf leaves twig place scatter",
+     .tooltip = "Places the foliage of a palette on the branches of a mesh.",
+     .inputs = FoliageDistributorInputs,
+     .output = PlantPinType::Mesh,
+     .settings = &PlantSettingsSchema<PlantFoliageDistributorSettings>,
+     .makeWork = &MakePlantWork<PlantFoliageDistributorSettings, &RunFoliageDistributor>},
+    LayerRow<PlantParametricSettings, PlantPinType::ParametricDistribution>(
+        "Plant.ParametricDistribution", "Parametric Distribution", "spacing density angle scale",
+        "Places that a distributor in Parametric mode uses."),
+    LayerRow<PlantHormoneSettings, PlantPinType::HormoneDistribution>(
+        "Plant.HormoneDistribution", "Hormone Distribution", "ethylene spacing angle scale",
+        "Places that a distributor in Hormone mode uses."),
+    LayerRow<PlantOrientationSettings, PlantPinType::DistributionOrientation>(
+        "Plant.DistributionOrientation", "Distribution Orientation",
+        "aim face roll pitch yaw light", "Directions that a distributor turns instances to."),
+    LayerRow<PlantConditionSettings, PlantPinType::DistributionConditions>(
+        "Plant.DistributionConditions", "Distribution Conditions",
+        "light health height pick choose", "How a distributor picks an entry for each place."),
 };
 
 } // namespace

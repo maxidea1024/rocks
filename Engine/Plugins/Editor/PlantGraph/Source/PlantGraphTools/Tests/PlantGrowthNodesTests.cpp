@@ -268,7 +268,7 @@ TEST(PlantGrowerNode_EveryLayerReachesItsGroup) {
 
     REQUIRE(grower != nullptr);
     for (const PlantNodeType& type : PlantNodeTypes()) {
-        if (!IsPlantSettingsPin(type.output) || IsPlantBodySettingsPin(type.output)) {
+        if (!IsPlantGrowthSettingsPin(type.output)) {
             continue;
         }
 

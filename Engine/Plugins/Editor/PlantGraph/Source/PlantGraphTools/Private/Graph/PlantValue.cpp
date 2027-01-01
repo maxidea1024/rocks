@@ -49,6 +49,29 @@ Result<PlantValue> PlantValue::FromBody(Allocator& allocator, PlantBody&& body,
     return Result<PlantValue>::Success(Move(value));
 }
 
+Result<PlantValue> PlantValue::FromPalette(Allocator& allocator, PlantPalette&& palette) noexcept {
+    auto shared = SharedPtr<PlantPalette>::TryMake(allocator, Move(palette));
+    if (!shared) {
+        return Result<PlantValue>::Failure(shared.Error());
+    }
+
+    PlantValue value;
+    value.palette_ = Move(shared.Value());
+    return Result<PlantValue>::Success(Move(value));
+}
+
+Result<PlantValue> PlantValue::WithFoliage(Allocator& allocator,
+                                           PlantFoliage&& foliage) const noexcept {
+    auto shared = SharedPtr<PlantFoliage>::TryMake(allocator, Move(foliage));
+    if (!shared) {
+        return Result<PlantValue>::Failure(shared.Error());
+    }
+
+    PlantValue value = *this;
+    value.foliage_ = Move(shared.Value());
+    return Result<PlantValue>::Success(Move(value));
+}
+
 PlantValue PlantValue::FromLayer(SharedPtr<const PlantGrowthLayer> layer) noexcept {
     PlantValue value;
     value.layer_ = Move(layer);
@@ -61,10 +84,21 @@ PlantValue PlantValue::FromLayer(SharedPtr<const PlantBodyLayer> layer) noexcept
     return value;
 }
 
+PlantValue PlantValue::FromLayer(SharedPtr<const PlantDistributionLayer> layer) noexcept {
+    PlantValue value;
+    value.distributionLayer_ = Move(layer);
+    return value;
+}
+
 usize PlantValue::ByteSize() const noexcept {
     // 설정 묶음은 그것을 받는 노드의 설정보다 작다.
     usize bytes = layer_ ? sizeof(PlantGrowerSettings) : 0;
     bytes += bodyLayer_ ? sizeof(PlantMeshBuilderSettings) : 0;
+    bytes += distributionLayer_ ? sizeof(PlantDistributionSettings) : 0;
+    bytes += foliage_ ? foliage_->ByteSize() : 0;
+    bytes += palette_
+                 ? sizeof(PlantPalette) + palette_->entries.Capacity() * sizeof(PlantPaletteEntry)
+                 : 0;
     if (seeds_) {
         bytes += seeds_->points.Capacity() * sizeof(PlantSeedPoint);
     }

@@ -45,6 +45,8 @@ StringView PlantGraphProblemMessage(PlantGraphProblemKind kind) noexcept {
         return "The node produced a broken plant";
     case PlantGraphProblemKind::FewerSeeds:
         return "Some seeds did not fit with this spacing";
+    case PlantGraphProblemKind::EmptyPalette:
+        return "The palette has no mesh to place";
     }
 
     return StringView();

@@ -33,7 +33,14 @@ enum class PlantRandomUse : uint32 {
     LeafFall = 43,
     // 줄기 메시의 그림을 가지마다 옮기는 만큼이다.
     MaterialU = 64,
-    MaterialV = 65
+    MaterialV = 65,
+    // 가지에 놓는 자리마다다.
+    SiteCount = 80,
+    SiteScale = 81,
+    SiteAngle = 82,
+    SiteTurn = 83,
+    SitePick = 84,
+    SiteOrder = 85
 };
 
 // 계보의 키가 parent인 눈에서 난 index번째 눈의 키다. 씨앗이면 parent가 식물 번호다. 0은 나오지
