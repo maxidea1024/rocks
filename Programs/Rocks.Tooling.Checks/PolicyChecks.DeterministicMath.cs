@@ -61,7 +61,7 @@ public static partial class PolicyChecks
                 continue;
             }
 
-            var (code, literals) = StripCommentsAndLiterals(File.ReadAllText(path, StrictUtf8));
+            var (code, literals) = StripCommentsAndLiterals(PolicySources.ReadText(path));
             for (int index = 0; index < code.Length; ++index)
             {
                 string line = code[index];
@@ -265,7 +265,7 @@ public static partial class PolicyChecks
             {
                 string relative = Relative(root, path);
                 int line = 0;
-                foreach (string text in File.ReadLines(path, StrictUtf8))
+                foreach (string text in PolicySources.ReadLines(path))
                 {
                     ++line;
                     Match include = DeterministicMathInclude.Match(text);

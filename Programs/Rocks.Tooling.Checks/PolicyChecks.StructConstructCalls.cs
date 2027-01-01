@@ -52,7 +52,7 @@ public static partial class PolicyChecks
                 continue;
             }
 
-            string text = File.ReadAllText(path, StrictUtf8);
+            string text = PolicySources.ReadText(path);
             if (!text.Contains("construct(", StringComparison.Ordinal))
             {
                 continue;

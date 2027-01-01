@@ -84,7 +84,7 @@ public static partial class PolicyChecks
                 continue;
             }
 
-            string text = File.ReadAllText(path, StrictUtf8);
+            string text = PolicySources.ReadText(path);
             string code = native ? WithoutComments(text) : typeScript ? WithoutTypeScriptComments(text) : WithoutCSharpComments(text);
             AddHangulLines(relative, code, "source-literal-english",
                 "text outside comments must be English (runtime, tool and diagnostic strings; comments may stay Korean)", failures);
