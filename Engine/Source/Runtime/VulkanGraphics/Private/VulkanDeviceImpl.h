@@ -81,7 +81,7 @@ inline constexpr uint64 VertexOffsetAlignment = 4;
 inline constexpr uint32 ConstantBytes = MaxDrawConstantBytes;
 // 소멸 때까지 놓지 않을 회수 항목의 fence 값이다.
 inline constexpr uint64 RetainUntilDestructionFence = NumericLimits<uint64>::Max();
-// 한 업로드 묶음 안에서 겹침을 추적하는 버퍼 쓰기 구간 수다(넘치면 barrier를 두고 비운다).
+// 한 업로드 묶음 안에서 겹침을 추적하는 버퍼 구간(쓰기와 읽기) 수다(넘치면 barrier를 두고 비운다).
 inline constexpr uint32 MaxTrackedBufferAccesses = 64;
 // transient heap 메모리 종류를 정할 때 만드는 대표 자원의 크기다(버퍼 byte, 이미지 한 변). 메모리
 // 종류 bit는 크기와 무관하므로 작은 값이면 된다.
@@ -824,7 +824,7 @@ private:
     };
 
     // 한 업로드 묶음 안에서 복사가 쓰거나 읽은 버퍼 구간이다(barrier 판정).
-    struct BufferAccess {
+    struct TrackedBufferAccess {
         VkBuffer buffer = VK_NULL_HANDLE;
         uint64 begin = 0;
         uint64 end = 0;
@@ -1345,7 +1345,7 @@ private:
     uint32 uploadRecord_ = 0;
     bool uploadOpen_ = false;
     uint64 dedicatedUploads_ = 0;
-    BufferAccess bufferAccesses_[MaxTrackedBufferAccesses];
+    TrackedBufferAccess bufferAccesses_[MaxTrackedBufferAccesses];
     uint32 bufferAccessCount_ = 0;
     StagingSourceImpl stagingSource_;
     UniquePtr<StagingPool> staging_;

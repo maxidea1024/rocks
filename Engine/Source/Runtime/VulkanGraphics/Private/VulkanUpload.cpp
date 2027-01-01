@@ -303,7 +303,7 @@ void VulkanDevice::TrackBufferWrite(VkBuffer target, uint64 offset, uint64 size,
     const auto overlapping = [this](VkBuffer buffer, uint64 begin, uint64 end,
                                     bool reads) noexcept {
         for (uint32 index = 0; index < bufferAccessCount_; ++index) {
-            const BufferAccess& access = bufferAccesses_[index];
+            const TrackedBufferAccess& access = bufferAccesses_[index];
             if (access.buffer == buffer && begin < access.end && access.begin < end &&
                 (access.write || reads)) {
                 return true;

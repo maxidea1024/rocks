@@ -1327,10 +1327,10 @@ private:
     // 그래도 없으면 전용 staging을 만들고 그 업로드 묶음의 fence 뒤에 놓는다.
     Result<UploadSpace> StageUpload(uint64 size, uint64 alignment) noexcept;
 
-    // 버퍼 구간 복사를 업로드 기록에 쌓는다(잠금 안).
     // 열린 업로드 기록에서 버퍼를 state(COPY_DEST·COPY_SOURCE)로 쓰기 바로 전에 부른다. 이 기록의
     // 첫 쓰임은 암묵 승격에 맡기고, 쓰임이 바뀔 때만 전이한다.
     void UseBufferInUpload(BufferRecord& record, D3D12_RESOURCE_STATES state) noexcept;
+    // 버퍼 구간 복사를 업로드 기록에 쌓는다(잠금 안).
     Result<void> RecordBufferUpload(BufferRecord& target, uint64 offset,
                                     Span<const uint8> data) noexcept;
 
