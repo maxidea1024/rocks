@@ -19,6 +19,7 @@
 #include <NetGame/NetGameSettings.h>
 #include <NetGame/NetInstanceSubsystem.h>
 #include <NetSession/NetSessionSettings.h>
+#include <Platform/StandardStream.h>
 #include <Projects/EngineDirectory.h>
 #include <Projects/ProjectLocation.h>
 #include <Projects/ProjectPluginSet.h>
@@ -237,7 +238,13 @@ int RunServerEngine(const ServerRun& run) noexcept {
     }
 
     ServerLoop loop;
-    if (auto ready = loop.TryInitialize({.tickRate = net::NetTickRateSetting()}); !ready) {
+    ServerLoopDesc loopDesc;
+    loopDesc.tickRate = net::NetTickRateSetting();
+    if (run.arguments.exitsOnInputEnd) {
+        loopDesc.isExitRequested = &IsExitRequestedOrInputEnded;
+    }
+
+    if (auto ready = loop.TryInitialize(loopDesc); !ready) {
         return FailServerStage("the frame loop", ready.Error());
     }
 
@@ -394,9 +401,18 @@ int RunDedicatedServer(launch::ApplicationContext& context,
         Log::Error(LogDedicatedServer,
                    "Unknown or incomplete argument {Argument}. Usage: {Server} [--frames N] "
                    "[--config <file>] [--net-metrics-file <file>] [--net-levels-file "
-                   "<file>] " ROCKS_NET_BOTS_USAGE "[--set=<target>=<value>]... "
+                   "<file>] " ROCKS_NET_BOTS_USAGE
+                   "[--exit-on-input-end] [--set=<target>=<value>]... "
                    "[--device-profile=<name>] [--trace=<channels>]",
                    rejected, StringView(desc.name));
+        return ServerExitUsage;
+    }
+
+    if (arguments.Value().exitsOnInputEnd && !platform::IsStandardInputPipe()) {
+        // 파일과 null 장치는 바로 끝이라 뜨자마자 끝난다.
+        Log::Error(LogDedicatedServer,
+                   "--exit-on-input-end needs a pipe as the standard input of {Server}",
+                   StringView(desc.name));
         return ServerExitUsage;
     }
 

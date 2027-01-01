@@ -23,8 +23,6 @@ using namespace rocks::net;
 constexpr int ExitFailed = 1;
 constexpr int ExitUsage = 2;
 constexpr uint32 UpdateMs = 10;
-constexpr uint64 InputCheckNs = 250'000'000;
-constexpr usize InputChunkBytes = 64 * 1024;
 // Posix에서 봇의 소켓 하나가 여는 수와, 프로그램이 따로 쓰는 수다.
 constexpr uint32 FilesPerBot = 3;
 constexpr uint32 OtherFiles = 64;
@@ -41,25 +39,6 @@ void Complain(StringView format, const Args&... args) noexcept {
     (void)text.TryAppend("\n");
     Write(platform::StandardStream::Error, text.View());
 }
-
-// 봇을 띄운 쪽이 표준 입력을 닫았는지다. 온 글은 버린다.
-class InputWatch {
-public:
-    bool HasEnded(uint64 nowNs) noexcept {
-        if (nowNs - checkedNs_ < InputCheckNs) {
-            return false;
-        }
-
-        checkedNs_ = nowNs;
-        const platform::FileTransfer read =
-            platform::ReadStandardInput(buffer_, sizeof(buffer_), 0);
-        return read.status.code == platform::FileCode::EndOfFile;
-    }
-
-private:
-    uint64 checkedNs_ = 0;
-    uint8 buffer_[InputChunkBytes];
-};
 
 Result<void> TryDescribe(const NetBotArguments& arguments, NetBotRunDesc& desc) noexcept {
     auto resolved =
@@ -170,7 +149,7 @@ int RunMain(launch::ApplicationContext& context) noexcept {
         return ExitFailed;
     }
 
-    static InputWatch input;
+    static platform::StandardInputEndWatch input;
     NetBotStatusWatch watch;
     while (run.Stage() != NetBotRunStage::Done) {
         const uint64 nowNs = platform::MonotonicNanoseconds();

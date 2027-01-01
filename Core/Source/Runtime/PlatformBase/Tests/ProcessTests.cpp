@@ -1036,6 +1036,45 @@ TEST(Process_PriorityIsApplied) {
     }
 }
 
+// 부모가 입력을 닫으면 자식이 안다. 그 전에 쓴 글이 한 번에 읽는 양보다 많아도 같다.
+TEST(Process_ChildSeesTheEndOfItsInput) {
+    Probe probe;
+    probe.Add("input-end");
+    ProcessStartInfo info = probe.Info();
+    info.input = ProcessStreamMode::Pipe;
+    info.output = ProcessStreamMode::Pipe;
+    Process process;
+    const FileStatus started = process.Start(info);
+    if (SkipUnsupported(started)) {
+        return;
+    }
+
+    REQUIRE(started);
+    char text[16]{};
+    usize used = 0;
+    while (used < 5) {
+        const FileTransfer read =
+            process.Read(ProcessStream::Output, text + used, 5 - used, ProbeWait);
+        REQUIRE(read.status);
+        used += read.bytes;
+    }
+
+    CHECK(strcmp(text, "open\n") == 0);
+    static char sent[StandardInputEndWatch::ChunkBytes * 2 + 1];
+    memset(sent, 'x', sizeof(sent));
+    for (usize written = 0; written < sizeof(sent);) {
+        const FileTransfer wrote =
+            process.WriteInput(sent + written, sizeof(sent) - written, ProbeWait);
+        REQUIRE(wrote.status);
+        written += wrote.bytes;
+    }
+
+    CHECK(process.CloseInput());
+    REQUIRE(process.Wait(ProbeWait) == WaitResult::Signaled);
+    ProcessExit exit;
+    CHECK((process.GetExit(exit) && exit.code == 0));
+}
+
 // 자식은 준 프로세서 안에서만 돌고, 쓴 CPU 시간은 끝난 뒤에도 읽는다.
 TEST(Process_ProcessorsAndCpuTime) {
     Process process;
