@@ -2553,6 +2553,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::SpawnCollisionCrate::postAwakeCalls",
+      "id": "64905f5acf3f48d289ab68ff5605163a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::SpawnCollisionCrate::postAwakeLocation",
+      "id": "8b4670edb39346b4b0a109bb08b9b316",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::SubobjectFancySceneComponent::shine",
       "id": "ce7f69e59cd64e23b20f62a92551dcbf",
       "aliases": [],
@@ -3192,6 +3206,13 @@
       "kind": "subobject",
       "name": "rocks::world_fixture::ReplicatedPartActor::part",
       "id": "908cade5e6b945d8b22fdc41f0137054",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::world_fixture::SpawnCollisionCrate::box",
+      "id": "232b8073a0c34cd1b36a46856bd45de7",
       "aliases": [],
       "retired": false
     },
@@ -4375,6 +4396,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::SignalWorldSettings",
       "id": "5b9be5177eff49abbf36a859d7259d93",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::SpawnCollisionCrate",
+      "id": "c8fe5fe4af64456b8eb3ce0d9775bad7",
       "aliases": [],
       "retired": false
     },

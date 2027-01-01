@@ -235,6 +235,8 @@ Result<void> NetWorldReceiver::Spawn(const NetSpawnRequest& request,
     SpawnParams params;
     // 시작 전에 받아도 레벨의 것이 아니다.
     params.spawnedDuringPlay = true;
+    // 자리는 서버가 정했다.
+    params.spawnCollision = SpawnCollisionMethod::AlwaysSpawn;
     auto actor = request.origin.IsNull() ? world_.SpawnActorDeferred(request.type, params)
                                          : SpawnFromPrefab(request);
     if (!actor) {
