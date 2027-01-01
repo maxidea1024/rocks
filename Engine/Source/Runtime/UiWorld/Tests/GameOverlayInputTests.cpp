@@ -54,8 +54,10 @@ struct OverlayBench : TextInputBench {
         layer = canvas.Value();
         input = made.Value();
         ui::CanvasSlot slot;
+        slot.alignment = {};
         slot.offset = Vec4(0.0f, 0.0f, static_cast<float>(ViewportWidth), InputHeight);
         ui::CanvasSlot full;
+        full.alignment = {};
         full.offset = FullArea();
         return layer->TryAddSlot(input, slot) && viewport.OverlayLayer()->TryAddSlot(layer, full) &&
                Layout();
@@ -493,6 +495,9 @@ TEST(UiWorld_OverlayInputSurvivesWindowFocusLoss) {
 TEST(UiWorld_OverlayInputReturnsTextInputAfterAContextMenu) {
     OverlayBench bench;
     REQUIRE(bench.StartOverlay());
+    // 콘솔처럼 닫힌 층은 접혀 있어 누름이 게임의 칸에 닿는다.
+    bench.layer->SetVisibility(ui::Visibility::Collapsed);
+    REQUIRE(bench.Layout());
     REQUIRE(bench.FocusEditor());
     REQUIRE(bench.Send(
         input::InputEvent::MouseDown(input::MouseButton::Right, InsideInput.x, InsideInput.y)));
@@ -501,6 +506,7 @@ TEST(UiWorld_OverlayInputReturnsTextInputAfterAContextMenu) {
     REQUIRE(bench.editor->IsContextMenuOpen());
     REQUIRE(bench.service->active == bench.editor.Get());
 
+    bench.layer->SetVisibility(ui::Visibility::Visible);
     REQUIRE(bench.Open());
     CHECK(!bench.editor->IsContextMenuOpen());
     CHECK(bench.service->active == bench.input.Get());
@@ -580,8 +586,8 @@ TEST(UiWorld_OverlayInputEndsWhenItsElementIsGone) {
     CHECK(bench.SentToGame(input::InputEvent::KeyDown(input::Key::A)) == 1);
 }
 
-// focus 알림 안의 닫기는 다음 사건 앞으로 미뤄진다. 그때 층의 처리기가 플레이어를 지워도 그 사건은
-// 지워진 플레이어에게 가지 않는다.
+// focus 알림 안의 닫기는 같은 프레임의 다음 사건 앞으로 미뤄진다. 그때 층의 처리기가 플레이어를
+// 지워도 그 사건은 지워진 플레이어에게 가지 않는다.
 TEST(UiWorld_OverlayInputDeferredEndMayRemoveThePlayer) {
     OverlayBench bench;
     REQUIRE(bench.StartOverlay());
@@ -591,6 +597,7 @@ TEST(UiWorld_OverlayInputDeferredEndMayRemoveThePlayer) {
     REQUIRE(made && made.Value()->Initialize("", EditorFontSize));
     const SharedPtr<ui::EditableText> second = made.Value();
     ui::CanvasSlot slot;
+    slot.alignment = {};
     slot.offset = Vec4(0.0f, BlankArea.y - InputHeight, static_cast<float>(ViewportWidth),
                        InputHeight * 2.0f);
     REQUIRE(bench.layer->TryAddSlot(second, slot));
@@ -610,11 +617,12 @@ TEST(UiWorld_OverlayInputDeferredEndMayRemoveThePlayer) {
                           })
                           .IsOk();
         }));
-    REQUIRE(bench.Send(
-        input::InputEvent::MouseDown(input::MouseButton::Left, BlankArea.x, BlankArea.y)));
-    CHECK(bench.viewport.HasOverlayInput() && !removed);
-    CHECK(bench.SentToGame(input::InputEvent::KeyDown(input::Key::A)) == 1);
+    const input::InputEvent events[] = {
+        input::InputEvent::MouseDown(input::MouseButton::Left, BlankArea.x, BlankArea.y),
+        input::InputEvent::KeyDown(input::Key::A)};
+    REQUIRE(bench.Filter(events));
     CHECK(removed && !bench.viewport.HasOverlayInput());
+    CHECK(CountOf(bench.toGame, input::InputEventType::KeyDown) == 1);
     bench.input->SetOnTextCommitted({});
     second->SetOnTextCommitted({});
 }

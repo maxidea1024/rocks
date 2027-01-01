@@ -585,6 +585,7 @@ TEST(UiWorld_TouchControlsReleaseSharedKeysOnceForOverlayInput) {
     REQUIRE(made && made.Value()->Initialize("", 12.0f));
     const SharedPtr<ui::EditableText> layer = made.Value();
     ui::CanvasSlot slot;
+    slot.alignment = {};
     slot.offset = Vec4(0.0f, 0.0f, TouchScreen.x, TouchScreen.y);
     REQUIRE(bench.viewport.OverlayLayer()->TryAddSlot(layer, slot));
     layer->SetVisibility(ui::Visibility::Collapsed);

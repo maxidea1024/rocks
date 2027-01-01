@@ -150,6 +150,7 @@ struct TextInputBench {
         }
 
         ui::CanvasSlot slot;
+        slot.alignment = {};
         slot.offset =
             Vec4(0.0f, 0.0f, static_cast<float>(ViewportWidth), static_cast<float>(ViewportHeight));
         const Vec2 size(static_cast<float>(ViewportWidth), static_cast<float>(ViewportHeight));
