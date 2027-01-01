@@ -44,8 +44,10 @@ public:
 
 소스 메시를 그대로 쓰되 같은 것끼리 묶어 가장 낮은 LOD로 그린다. 텍스처도 머티리얼도 새로 만들지 않아 메모리가 가장 적게 늘고, 가까운 단계에 맞다.
 
-1. `LevelMeshBatching`의 `GroupMeshes`로 묶는다. 그 코드는 지금 그 모듈의 Private에 있으므로 내놓는다(8.4절 요청 R4). 묶는 기준은 그리는 설정 전부와 `hlodBatching`이다. 먼저 HLOD에 뜻이 없는 설정을 기본값으로 바꿔 더 잘 묶이게 한다: Mobility, 충돌, navigation, overlap, 편집 전용 값(UE `FHLODISMComponentDescriptor`와 같다)과 그림자 캐시, 라이트맵 크기, LOD 강제(Rocks가 더한 것이다. 셋 다 HLOD에서는 3번이나 7.6절이 새로 정한다).
-2. 묶음마다 `HlodInstancedStaticMeshComponent` 하나를 만든다. 소스가 `StaticMeshComponent` 하나면 `StaticMeshComponent`다. 소스가 인스턴스 Component면 인스턴스가 하나여도 바꾸지 않는다. 정적 메시에는 인스턴스별 값과 씨앗을 둘 곳이 없다. 인스턴스별 값(custom data)은 옮긴다. 묶음의 소스가 인스턴스 Component 하나면 실제 난수 씨앗(`EffectiveRandomSeed`)을 적고 인스턴스의 차례를 지킨다. 그래야 `PerInstanceRandom`이 원래와 같다. 여럿을 합치거나 `filter`가 인스턴스를 빼면 달라질 수 있다. 인스턴스로 그릴 수 없는 소스(스플라인 메시)는 묶지 않고 휨까지 그대로 가진 같은 종류의 Component 하나로 옮긴다. 아래 3과 4는 똑같이 듣는다.
+1. `LevelMeshBatching`의 `GroupMeshes`로 묶는다. 그 코드는 지금 그 모듈의 Private에 있으므로 내놓는다(8.4절 요청 R4). 묶는 기준은 그리는 설정 전부와 `hlodBatching`이다. 먼저 HLOD에 뜻이 없는 설정을 기본값으로 바꿔 더 잘 묶이게 한다: Mobility, 충돌, navigation, overlap, 편집 전용 값(UE `FHLODISMComponentDescriptor`와 같다)과 그림자 캐시, 라이트맵 크기, LOD 강제(Rocks가 더한 것이다. 셋 다 HLOD에서는 3번이나 7.6절이 새로 정한다). 다음 둘은 옮기면 화면이 틀리므로 역시 기본값으로 바꾼다. UE는 옮긴다.
+   - 숨어도 장면에 남는 설정(`castHiddenShadow`, `affectIndirectLightingWhileHidden`): 숨긴 대신이 그림자와 간접광을 계속 낸다(6.2절의 `Hidden`은 장면에 없어야 한다).
+   - 가상 텍스처 설정 전부: 가상 텍스처에만 그리는 도로는 지형의 먼 모습이 가상 텍스처를 읽지 않아 사라진다. 비우면 메시로 그려진다.
+2. 묶음마다 `HlodInstancedStaticMeshComponent` 하나를 만든다. 소스가 `StaticMeshComponent` 하나면 `StaticMeshComponent`다. 소스가 인스턴스 Component면 인스턴스가 하나여도 바꾸지 않는다. 정적 메시에는 인스턴스별 값과 씨앗을 둘 곳이 없다. 인스턴스별 값(custom data)은 옮긴다. 묶음의 소스가 인스턴스 Component 하나면 실제 난수 씨앗(`EffectiveRandomSeed`)을 적고 인스턴스의 차례를 지킨다. 그래야 `PerInstanceRandom`이 원래와 같다. 여럿을 합치거나 `filter`가 인스턴스를 빼면 달라질 수 있다. 인스턴스로 그릴 수 없는 소스(스플라인 메시)는 묶지 않고 휨까지 그대로 가진 같은 종류의 Component 하나로 옮긴다. 1의 기본값으로 바꾸기와 아래 3, 4는 똑같이 듣는다.
 3. 쓸 LOD를 강제한다. `instances.lod`가 `Lowest`면 마지막 LOD, `ByDistance`면 가시 거리에서 화면 크기로 고른 LOD다. 기본은 `Lowest`(UE와 같다).
 4. Polyte 메시는 LOD 강제 대신 클러스터 고르기에 맡긴다. `instances.allowPolyte`(기본 참)가 거짓이면 대체 메시(fallback)의 마지막 LOD로 그린다.
 
@@ -66,7 +68,7 @@ public:
 
 1. 소스마다 LOD를 고른다: `ByDistance`(기본 — 가시 거리에서 그 LOD의 오차가 `pixelError` 화소를 넘지 않는 가장 낮은 것), `Specific`, `Lowest`.
 2. world 변환을 적용하고 소스 상자의 중심을 메시 원점으로 삼는다. 메시의 위치는 float라 world 원점에서 멀면 떨린다. 음수 배율이면 삼각형 차례를 뒤집는다.
-3. 같은 머티리얼(같은 에셋, 또는 부모와 값이 모두 같은 인스턴스)의 구간을 합친다.
+3. 같은 머티리얼(같은 에셋, 또는 부모와 값이 모두 같은 인스턴스)의 구간을 합친다. 결과는 Component 하나라 소스마다 다른 값을 갖지 못한다. 그리는 설정은 기본값이고(그림자는 층의 `castShadow`) overlay 머티리얼은 없다(줄이기와 감싸기도 같다). 머티리얼을 굽지 않으면 custom primitive data와 인스턴스별 값도 사라진다. 그 값으로 색을 정하는 물체는 인스턴스 층이나 머티리얼을 굽는 층을 쓴다.
 4. `bakeMaterials`면 4.5–4.6절로 머티리얼을 하나로 굽는다. 거짓(기본)이면 소스 머티리얼을 그대로 쓴다.
 5. 삼각형이 메시 에셋의 한도를 넘거나 상자가 너무 넓어 위치 정밀도가 모자라면 메시를 나눈다. 나누는 기준은 소스 상자의 정해진 등분이라 결과가 결정적이다.
 
@@ -133,7 +135,7 @@ public:
 
 **UV 펴기.** 새 도구 `UnwrapMesh`(`MeshTools`)가 xatlas(MIT, 소스 하나)를 감싼다. chart 나누기와 배치가 쉬운 일이 아니고 UE도 이것을 쓴다(HLD6). 작업 스레드 없이 돌려 결과가 결정적이다. chart 사이는 `gutter`(4 texel)만큼 띄우고, 구운 뒤 빈 texel을 모두 가장 가까운 chart의 색으로 메운다. 4 texel이면 mip 2까지 이웃 chart가 섞이지 않는다. 다음 단계가 이어받는 거리는 대개 두 배(mip 1)라 넉넉하다. 가장 먼 단계는 더 작은 mip까지 쓰지만 그때는 chart 하나가 몇 화소다.
 
-합치기에서 머티리얼을 굽는 때는 원래 UV가 겹치지 않는 메시면 그것을 배치만 하고(`LayoutLightmapUvs`), 아니면 펴기를 쓴다. `LayoutLightmapUvs`는 지금 `MeshTools`의 Private에 있다(8.4절 R8). 같은 메시와 같은 머티리얼의 인스턴스들은, 머티리얼이 world 위치·인스턴스별 값·물체 변환을 읽지 않으면 atlas 자리를 함께 쓴다. 읽는지는 Material IR로 안다.
+합치기에서 머티리얼을 굽는 때는 원래 UV가 겹치지 않는 메시면 그것을 배치만 하고(`LayoutLightmapUvs`), 아니면 펴기를 쓴다. `LayoutLightmapUvs`는 지금 `MeshTools`의 Private에 있다(8.4절 R8). 같은 메시와 같은 머티리얼의 인스턴스들은, 머티리얼이 world 위치·인스턴스별 값·custom primitive data·물체 변환을 읽지 않으면 atlas 자리를 함께 쓴다. 읽는지는 Material IR로 안다.
 
 ## 4.6 머티리얼 굽기
 
@@ -148,7 +150,7 @@ UE는 메시를 GPU로 찍거나(Approximate Actors) 머티리얼을 GPU로 그�
 
 ### 4.6.2 채널
 
-`BakeMaterialUse`에 `Hlod`를 더한다. 얻는 값은 base color, normal, metallic, roughness, specular, emissive, opacity mask, ambient occlusion이다. 이 가운데 metallic, roughness, specular, AO는 평가기에 없어 더한다(R1). 라이트맵만을 위한 보정(Ignis의 `diffuseBoost`, `emissiveBoost`)은 적용하지 않는다. 입력은 표면 점의 UV들, 정점 색, 법선·접선, world 위치, 물체 변환, 인스턴스별 값이고, 시간은 0, 카메라는 그 면을 법선 방향에서 가시 거리만큼 떨어져 본다.
+`BakeMaterialUse`에 `Hlod`를 더한다. 얻는 값은 base color, normal, metallic, roughness, specular, emissive, opacity mask, ambient occlusion이다. 이 가운데 metallic, roughness, specular, AO는 평가기에 없어 더한다(R1). 라이트맵만을 위한 보정(Ignis의 `diffuseBoost`, `emissiveBoost`)은 적용하지 않는다. 입력은 표면 점의 UV들, 정점 색, 법선·접선, world 위치, 물체 변환, 인스턴스별 값, custom primitive data이고, 시간은 0, 카메라는 그 면을 법선 방향에서 가시 거리만큼 떨어져 본다.
 
 결과는 텍스처 넷까지다.
 
