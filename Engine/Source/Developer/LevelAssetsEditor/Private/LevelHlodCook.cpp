@@ -261,8 +261,8 @@ public:
         const ObjectHandle level = root.Value().Handle();
         // 행의 노드는 Strip 전에 찾는다(LevelRecodeComponentData와 같다).
         if (state_.levelRows != nullptr) {
-            if (auto located =
-                    LocateLevelComponentRows(registry_, access_, level, state_.levelRows);
+            if (auto located = LocateLevelComponentRows(registry_, access_, level, *stage.Value(),
+                                                        state_.levelRows);
                 !located) {
                 return located;
             }
