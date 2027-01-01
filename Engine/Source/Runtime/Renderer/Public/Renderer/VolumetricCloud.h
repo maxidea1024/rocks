@@ -33,6 +33,7 @@ inline constexpr uint32 VolumetricCloudDefaultSampleMinCount = 2;
 inline constexpr uint32 VolumetricCloudDefaultSampleClampCount =
     static_cast<uint32>(NumericLimits<int32>::Max());
 inline constexpr float VolumetricCloudDefaultViewRaySampleMaxCount = 768.0f;
+inline constexpr float VolumetricCloudDefaultNearSampleSpacing = 8.0f;
 inline constexpr float VolumetricCloudDefaultReflectionRaySampleMaxCount = 80.0f;
 inline constexpr uint32 VolumetricCloudDefaultStepSizeOnZeroConservativeDensity = 1;
 // 그림자 표본 수 최대 기본(UE r.VolumetricCloud.Shadow.ViewRaySampleMaxCount)과 그림자 표본 수
@@ -146,6 +147,10 @@ struct VolumetricCloudSettings {
     // 앞의 구름에 가려진 표본의 그림자 ray march 표본 수를 줄이는 몫이다(44.5g절 14항 — UE에 없음,
     // 쓸 때 0–1). 표본 수 × (1 − 몫 × (1 − 그 표본까지의 투과율))이고, 0이면 늘 같은 수(UE)다.
     float shadowOccludedSampleReduction = 0.0f;
+    // 가까운 구름의 매질을 읽는 간격(m, 44.5g절 VC8c 21 — UE에 없음)이다. 추적 표본의 간격이 이보다
+    // 넓으면 칸마다 여러 자리에서 읽어 평균한다. 0이면 한 자리만 읽는다(UE). 반사와 하늘빛 capture
+    // view는 쓰지 않는다.
+    float nearSampleSpacing = VolumetricCloudDefaultNearSampleSpacing;
     // 먼 sky light·대기 광원을 구름 조명에 쓰는가다(UE EnableDistantSkyLightSampling·
     // EnableAtmosphericLightsSampling — 기본 켬).
     bool distantSkyLightSampling = true;

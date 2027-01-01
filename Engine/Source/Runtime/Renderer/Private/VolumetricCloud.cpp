@@ -562,12 +562,16 @@ VolumetricCloudConstants ComputeVolumetricCloudConstants(
     constants.cloudControl = {static_cast<uint32>(cloud.tracingMaxDistanceMode),
                               settings.sampleMinCount, settings.sampleClampCount,
                               math::Max(settings.stepSizeOnZeroConservativeDensity, 1u)};
-    // 빈 공간 건너뛰기(44.5h절 VC7a)의 slice 깊이·시작 bias·모서리 표본이다. 켬과 무관하게
-    // 싣는다(추적 주 행진의 머티리얼 구 반지름 — UE도 늘 싣는다).
-    constants.cloudEmptySpaceSkipping =
-        CloudFloat4(VolumetricCloudEmptySpaceSkippingSliceDepthCm(settings),
-                    static_cast<double>(settings.emptySpaceSkippingStartTracingSliceBias),
-                    settings.emptySpaceSkippingSampleCorners ? 1.0 : 0.0, 0.0);
+    // 빈 공간 건너뛰기(44.5h절 VC7a)의 slice 깊이·시작 bias·모서리 표본이다. w는 가까운 구름의
+    // 매질을 읽는 간격(cm — 44.5g절 VC8c 21)이다. 켬과 무관하게 싣는다(추적 주 행진의 머티리얼 구
+    // 반지름 — UE도 늘 싣는다).
+    constants.cloudEmptySpaceSkipping = CloudFloat4(
+        VolumetricCloudEmptySpaceSkippingSliceDepthCm(settings),
+        static_cast<double>(settings.emptySpaceSkippingStartTracingSliceBias),
+        settings.emptySpaceSkippingSampleCorners ? 1.0 : 0.0,
+        view.reflection ? 0.0
+                        : math::Max(static_cast<double>(settings.nearSampleSpacing), 0.0) /
+                              VolumetricCloudCentimetersToMeters);
     // 추적 출력 칸은 렌더러가 갈래마다 ApplyVolumetricCloudTraceOutput으로 xyz를 채운다. w는 local
     // 광원 그림자 표본 수다(44.5h절 VC7b — local 광원 퍼뮤테이션만 읽는다).
     constants.cloudTraceOutput = CloudFloat4(
