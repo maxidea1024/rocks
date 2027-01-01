@@ -1242,6 +1242,62 @@ struct WorldBodyAccess {
     }
 
     // 사라진 선언 subobject를 소유 클래스마다 하나의 알림으로 모은다(Finish가 남긴다).
+    static Result<void> CollectVanished(const WorldBodyStage& stage,
+                                        Array<WorldBodyVanishedNode>& out) noexcept {
+        out.Clear();
+        if (stage.vanishedNodes_.IsEmpty()) {
+            return Result<void>::Success();
+        }
+
+        const Span<const ObjectHandle> nodes = stage.Nodes();
+        Array<GraphNodeTableEntry> entries(out.GetAllocator());
+        if (auto read =
+                ReadGraphNodeTable(out.GetAllocator(), stage.bytes_, stage.limits_, entries);
+            !read) {
+            return read;
+        }
+
+        if (nodes.Size() != entries.Size()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // 자기를 건너뛰게 한 사라진 노드의 소유 노드 번호다(0 = 사라진 가지 밖). Outer가 늘 앞에
+        // 있어 한 번에 정한다.
+        Array<uint32> owners(out.GetAllocator());
+        if (auto sized = owners.TryResize(entries.Size()); !sized) {
+            return sized;
+        }
+
+        for (const uint32 node : stage.vanishedNodes_) {
+            owners[node] = entries[node].outer;
+        }
+
+        for (usize index = 0; index < entries.Size(); ++index) {
+            const GraphNodeTableEntry& entry = entries[index];
+            if (entry.outer != 0 && owners[entry.outer - 1] != 0) {
+                owners[index] = owners[entry.outer - 1];
+            }
+
+            if (owners[index] == 0) {
+                continue;
+            }
+
+            WorldBodyVanishedNode found;
+            found.owner = nodes[owners[index] - 1];
+            auto header = ReadRecordHeader(entry.record);
+            if (!header || found.owner.IsNull()) {
+                continue;
+            }
+
+            found.type = header.Value().schema;
+            if (auto pushed = out.TryPushBack(found); !pushed) {
+                return pushed;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
     static Result<void> NoteVanished(WorldBodyStage& stage) noexcept {
         if (stage.vanishedNodes_.IsEmpty()) {
             return Result<void>::Success();
@@ -1518,6 +1574,11 @@ Result<void> CommitWorldBody(WorldBodyStage& stage, ConstructionContext& transac
                              Span<const uint32> rootNodes, Span<RootRef<Object>> out,
                              const WorldBodyPrepare& prepare) noexcept {
     return WorldBodyAccess::Commit(stage, transaction, rootNodes, out, prepare);
+}
+
+Result<void> CollectVanishedWorldBodyNodes(const WorldBodyStage& stage,
+                                           Array<WorldBodyVanishedNode>& out) noexcept {
+    return WorldBodyAccess::CollectVanished(stage, out);
 }
 
 Result<Span<const ObjectHandle>> StageWorldBodyObjects(WorldBodyStage& stage,

@@ -630,6 +630,26 @@ ROCKS_WORLDBODY_API Result<void> CommitWorldBody(WorldBodyStage& stage,
                                                  Span<RootRef<Object>> out,
                                                  const WorldBodyPrepare& prepare) noexcept;
 
+// 사라진 선언 subobject 가지에서 건너뛴 노드 하나다(CollectVanishedWorldBodyNodes).
+struct WorldBodyVanishedNode {
+    // 노드 Record의 타입이다. 지금 등록되어 있지 않을 수 있다.
+    TypeId type{};
+    // 그 가지를 가졌던 살아 있는 객체다(가장 가까운 Outer — Actor나 Component).
+    ObjectHandle owner{};
+};
+
+// 사라진 선언 subobject 노드(WorldBodyStage::VanishedNodes)와 그 Outer 자손을 모두 out에 담는다
+// (out의 이전 내용은 지운다). 본문 밖에 따로 저장한 데이터가 사라진 노드의 것인지 가를 때 쓴다
+// (Docs/Design/Prefab/39-VanishedSubobjects.ko.md 16.46.5절). 노드를 만든 뒤(Commit·Create 뒤)에
+// 부른다. 오류: 노드를 만들기 전 InvalidArgument, 할당 실패.
+//
+// 사용 예:
+//   Array<WorldBodyVanishedNode> nodes(allocator);
+//   if (auto read = CollectVanishedWorldBodyNodes(*stage, nodes); !read) { ... }
+ROCKS_WORLDBODY_API Result<void>
+CollectVanishedWorldBodyNodes(const WorldBodyStage& stage,
+                              Array<WorldBodyVanishedNode>& out) noexcept;
+
 // 3단계 나누기 1(소유 스레드): transaction에 본문 객체를 만들고 필드를 적용하고(afterApply가 있으면
 // 그 뒤에 부른다) Required를 본다 (root 검사·Commit 없이). 반환 view는 노드 handle(Stage의
 // Nodes()와 같다 — 건너뛴 노드 자리는 null)이며 호출자가 prepare와 root 고르기에 쓴다. 한

@@ -344,8 +344,9 @@ Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registr
             // 뒤에는 "Strip이 뺐다"와 "원래 없다"를 가를 수 없다).
             ErrorCode located = ErrorCode::None;
             if (root && componentData != nullptr && componentData->locate != nullptr) {
-                if (auto locatedRows = componentData->locate(
-                        temporary, access, root.Value().Handle(), componentData->user);
+                if (auto locatedRows =
+                        componentData->locate(temporary, access, root.Value().Handle(),
+                                              *stage.Value(), componentData->user);
                     !locatedRows) {
                     located = locatedRows.Error();
                 }

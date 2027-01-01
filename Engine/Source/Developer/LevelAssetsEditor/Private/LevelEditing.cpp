@@ -1058,7 +1058,7 @@ struct LevelOpenComponentRead {
     World& world;
     AssetId asset;
     Span<const level_detail::LevelComponentPending> rows;
-    uint32 skippedNodes = 0;
+    const WorldBodyStage& stage;
     level_detail::LevelComponentMatch match{};
 };
 
@@ -1068,10 +1068,15 @@ struct LevelOpenComponentRead {
 Result<void> ApplyLevelOpenComponentData(void* user, ObjectHandle level) noexcept {
     LevelOpenComponentRead& read = *static_cast<LevelOpenComponentRead*>(user);
     ObjectAccessScope scope(read.world.Access());
-    if (auto matched = level_detail::MatchLevelComponentRows(
+    level_detail::LevelVanishedRows vanished(read.allocator);
+    Result<void> matched = vanished.Collect(read.stage, read.world.Objects(), read.world.Access());
+    if (matched) {
+        matched = level_detail::MatchLevelComponentRows(
             read.allocator, read.world.Objects(), read.world.Access(), level, read.asset, read.rows,
-            read.skippedNodes, read.match, nullptr);
-        !matched) {
+            read.stage.SkippedNodes(), vanished, read.match, nullptr);
+    }
+
+    if (!matched) {
         Log::Warning(LogLevelEditing,
                      "Level {Level} component data could not be matched to its objects ({Error}); "
                      "the level opens read-only",
@@ -1322,7 +1327,7 @@ Result<LevelOpenResult> OpenLevelBody(Allocator& allocator, EditorPackageSet& se
     }
 
     LevelOpenComponentRead componentRead{allocator, world, asset, componentPending.View(),
-                                         stage.Value()->SkippedNodes()};
+                                         *stage.Value()};
     // 편집 World는 편입 전에 WorldSettings를 수리한다(Docs/Design/WorldSettings 4.3절).
     LevelBodyAdoptChecks checks;
     checks.level = asset;
@@ -1343,6 +1348,7 @@ Result<LevelOpenResult> OpenLevelBody(Allocator& allocator, EditorPackageSet& se
     result.level = adopted.Value().level;
     result.actors = adopted.Value().actors;
     result.skippedObjects = stage.Value()->SkippedNodes();
+    result.vanishedSubobjects = static_cast<uint32>(stage.Value()->VanishedNodes().Size());
     result.droppedEntries = adopted.Value().droppedEntries;
     result.failedActors = adopted.Value().failedActors;
     result.failedPlacements = adopted.Value().failedPlacements;
