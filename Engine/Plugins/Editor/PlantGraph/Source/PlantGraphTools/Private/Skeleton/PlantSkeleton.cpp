@@ -30,6 +30,8 @@ Result<void> PlantSkeleton::CopyFrom(const PlantSkeleton& other) noexcept {
         return copied;
     }
 
+    nextBudNumber = other.nextBudNumber;
+    nextBranchNumber = other.nextBranchNumber;
     return CopyPlantRows(branchPoints, other.branchPoints);
 }
 

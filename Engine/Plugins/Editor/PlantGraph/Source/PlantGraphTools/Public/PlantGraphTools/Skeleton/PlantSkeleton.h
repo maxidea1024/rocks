@@ -36,6 +36,10 @@ struct PlantBranch {
     uint32 generation = 1;
     uint32 firstPoint = 0;
     uint32 pointCount = 0;
+    // 줄기면 식물이 자란 해의 수다. 그 밖의 가지는 0이다.
+    uint32 plantAge = 0;
+    // 가지의 결정을 뽑는 계보의 키다. 자라서 생긴 가지가 아니면 0이다.
+    uint64 key = 0;
 
     bool IsTrunk() const noexcept {
         return parentNumber == 0;
@@ -81,6 +85,10 @@ struct PlantSkeleton {
     Array<PlantBranch> branches;
     // 가지들의 점이다. 가지의 차례대로 빈틈없이 이어진다.
     Array<uint32> branchPoints;
+    // 다음에 나는 눈과 가지의 번호다. 지금까지 쓴 모든 번호보다 크다. 빠진 것의 번호를 다시 쓰지
+    // 않아야 번호로 기억한 편집이 다른 눈으로 옮겨 가지 않는다.
+    uint32 nextBudNumber = 1;
+    uint32 nextBranchNumber = 1;
 };
 
 } // namespace rocks::plant

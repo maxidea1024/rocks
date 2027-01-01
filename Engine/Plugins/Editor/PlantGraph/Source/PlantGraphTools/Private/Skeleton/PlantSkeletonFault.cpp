@@ -14,7 +14,7 @@ StringView PlantSkeletonFaultMessage(PlantSkeletonFault fault) noexcept {
     case PlantSkeletonFault::GrowthSize:
         return "The growth data does not match the points.";
     case PlantSkeletonFault::BadNumber:
-        return "A bud or branch number is zero or used twice.";
+        return "A bud or branch number is zero, used twice, or not below the next number.";
     case PlantSkeletonFault::BadRange:
         return "A branch does not list its points correctly.";
     case PlantSkeletonFault::BadParent:

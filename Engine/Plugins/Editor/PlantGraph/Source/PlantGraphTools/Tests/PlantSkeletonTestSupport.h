@@ -2,6 +2,7 @@
 #pragma once
 
 #include <Base/InitializerList.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <PlantGraphTools/Skeleton/PlantSkeleton.h>
 #include <PlantGraphTools/Skeleton/PlantSkeletonTree.h>
@@ -24,6 +25,7 @@ inline uint32 AddPoint(plant::PlantSkeleton& skeleton, Vec3 position, float radi
     point.lengthFromSeed = length;
     point.budNumber = static_cast<uint32>(skeleton.points.Size()) + 1;
     (void)skeleton.points.TryPushBack(point);
+    skeleton.nextBudNumber = math::Max(skeleton.nextBudNumber, point.budNumber + 1);
     return point.budNumber - 1;
 }
 
@@ -37,6 +39,7 @@ inline void AddBranch(plant::PlantSkeleton& skeleton, uint32 number, uint32 pare
     branch.firstPoint = static_cast<uint32>(skeleton.branchPoints.Size());
     branch.pointCount = static_cast<uint32>(points.Size());
     (void)skeleton.branches.TryPushBack(branch);
+    skeleton.nextBranchNumber = math::Max(skeleton.nextBranchNumber, number + 1);
     (void)skeleton.branchPoints.TryAppend(points);
 }
 

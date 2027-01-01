@@ -115,6 +115,11 @@ TEST(PlantSkeleton_NumbersMustBeUnique) {
           PlantSkeletonFault::BadNumber);
     CHECK(FaultAfter([](PlantSkeleton& s) { s.branches[2].number = 0; }) ==
           PlantSkeletonFault::BadNumber);
+    // 다음 번호는 쓴 번호보다 크다.
+    CHECK(FaultAfter([](PlantSkeleton& s) { s.nextBudNumber = 8; }) ==
+          PlantSkeletonFault::BadNumber);
+    CHECK(FaultAfter([](PlantSkeleton& s) { s.nextBranchNumber = 4; }) ==
+          PlantSkeletonFault::BadNumber);
 }
 
 TEST(PlantSkeleton_BranchRangesMustCoverTheList) {
@@ -259,6 +264,11 @@ TEST(PlantSkeleton_BranchWithOnlyItsAttachPointIsRemoved) {
     Remove(skeleton, tip, {});
     REQUIRE(skeleton.branches.Size() == 3);
     CHECK(skeleton.branches[2].number == 4);
+    // 마지막 번호가 빠져도 다음 번호는 그대로다. 그 번호를 다시 쓰지 않는다.
+    const uint32 last[] = {6};
+    Remove(skeleton, last, {});
+    REQUIRE(skeleton.branches.Size() == 2);
+    CHECK(skeleton.nextBudNumber == 9 && skeleton.nextBranchNumber == 5);
 }
 
 TEST(PlantSkeleton_RemovingOnePlantKeepsTheOther) {
@@ -296,6 +306,7 @@ TEST(PlantSkeleton_CopyIsSeparate) {
     copy.points[0].radius = 30.0f;
     CHECK(copy.points.Size() == 8);
     CHECK(copy.branches.Size() == 4);
+    CHECK(copy.nextBudNumber == 9 && copy.nextBranchNumber == 5);
     CHECK(skeleton.points[0].radius == 4.0f);
     CHECK(copy.ByteSize() >= 8 * sizeof(PlantPoint) + 4 * sizeof(PlantBranch));
 }

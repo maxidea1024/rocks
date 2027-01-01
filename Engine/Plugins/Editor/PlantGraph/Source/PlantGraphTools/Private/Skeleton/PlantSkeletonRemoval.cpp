@@ -48,6 +48,8 @@ Result<void> RemoveFromPlantSkeleton(PlantSkeleton& skeleton, const PlantSkeleto
     Array<bool> gone(allocator);
     Array<uint32> places(allocator);
     PlantSkeleton kept(allocator);
+    kept.nextBudNumber = skeleton.nextBudNumber;
+    kept.nextBranchNumber = skeleton.nextBranchNumber;
     if (auto sized = gone.TryResize(branchCount); !sized) {
         return sized;
     }

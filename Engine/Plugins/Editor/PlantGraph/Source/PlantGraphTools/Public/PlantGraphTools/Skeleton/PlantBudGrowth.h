@@ -91,6 +91,8 @@ struct PlantBudGrowth {
     // 씨앗의 굵기(cm)와, 가장 굵은 씨앗에 대한 비율이다.
     float seedRadius = 0.0f;
     float seedRadiusRatio = 0.0f;
+    // 눈의 결정을 뽑는 계보의 키다(PlantRandom). 번호와 달리 다른 눈이 더 나거나 빠져도 같다.
+    uint64 key = 0;
 
     bool operator==(const PlantBudGrowth& other) const noexcept = default;
 };

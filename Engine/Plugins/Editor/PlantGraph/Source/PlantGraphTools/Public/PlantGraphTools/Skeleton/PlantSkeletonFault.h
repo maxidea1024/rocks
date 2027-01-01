@@ -13,7 +13,7 @@ enum class PlantSkeletonFault : uint8 {
     BadValue,
     // growth의 길이가 points와 다르다.
     GrowthSize,
-    // 0이거나 겹치는 눈 번호, 가지 번호다.
+    // 0이거나, 겹치거나, 다음 번호보다 작지 않은 눈 번호와 가지 번호다.
     BadNumber,
     // 가지의 구간이 비었거나 이어지지 않거나 없는 점을 가리킨다.
     BadRange,

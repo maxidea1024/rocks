@@ -1,4 +1,6 @@
 // Seed Generator 노드의 계산이다(Docs/Design/Foliage 15.4절 — UE PVSeedGenerator.cpp).
+#include "../Growth/PlantRandom.h"
+
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/VectorUtility.h>
 #include <PlantGraphTools/Seeds/PlantSeeding.h>
@@ -99,6 +101,8 @@ Result<void> PlantSeedStems(const PlantSeedSettings& settings, const PlantSeeds&
     skeleton.growth.Clear();
     skeleton.branches.Clear();
     skeleton.branchPoints.Clear();
+    skeleton.nextBudNumber = 1;
+    skeleton.nextBranchNumber = 1;
     const usize count = seeds.points.Size();
     if (count == 0) {
         return Result<void>::Success();
@@ -155,14 +159,19 @@ Result<void> PlantSeedStems(const PlantSeedSettings& settings, const PlantSeeds&
         bud.seedRadius = seed.radius;
         bud.seedRadiusRatio = largest > 0.0f ? seed.radius / largest : 0.0f;
 
+        bud.key = PlantLineageKey(number, PlantRandomUse::SeedKey);
+
         PlantBranch& branch = skeleton.branches[index];
         branch.number = number;
         branch.plantNumber = number;
         branch.firstPoint = at;
         branch.pointCount = 1;
+        branch.key = bud.key;
         skeleton.branchPoints[index] = at;
     }
 
+    skeleton.nextBudNumber = static_cast<uint32>(count) + 1;
+    skeleton.nextBranchNumber = static_cast<uint32>(count) + 1;
     return Result<void>::Success();
 }
 

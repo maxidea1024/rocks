@@ -85,14 +85,15 @@ PlantSkeletonFault CheckRows(const PlantSkeleton& skeleton) noexcept {
     return PlantSkeletonFault::None;
 }
 
-// number를 index로 넣는다. 0이거나 이미 있으면 BadNumber다.
-FaultResult AddNumber(NumberTable& table, uint32 number, usize index) noexcept {
+// number를 index로 넣는다. 0이거나 next 이상이거나 이미 있으면 BadNumber다.
+FaultResult AddNumber(NumberTable& table, uint32 number, uint32 next, usize index) noexcept {
     auto added = table.Insert(number, static_cast<uint32>(index));
     if (!added) {
         return FaultResult::Failure(added.Error());
     }
 
-    return FaultResult::Success(number != 0 && added.Value() == InsertOutcome::Inserted
+    return FaultResult::Success(number != 0 && number < next &&
+                                        added.Value() == InsertOutcome::Inserted
                                     ? PlantSkeletonFault::None
                                     : PlantSkeletonFault::BadNumber);
 }
@@ -104,7 +105,8 @@ FaultResult CheckBudNumbers(const PlantSkeleton& skeleton, Allocator& allocator)
     }
 
     for (usize index = 0; index < skeleton.points.Size(); ++index) {
-        auto added = AddNumber(buds, skeleton.points[index].budNumber, index);
+        auto added =
+            AddNumber(buds, skeleton.points[index].budNumber, skeleton.nextBudNumber, index);
         if (!added || added.Value() != PlantSkeletonFault::None) {
             return added;
         }
@@ -180,7 +182,8 @@ FaultResult PlantSkeletonTree::BuildLinks(const PlantSkeleton& skeleton) noexcep
     }
 
     for (usize index = 0; index < count; ++index) {
-        auto added = AddNumber(numbers, skeleton.branches[index].number, index);
+        auto added =
+            AddNumber(numbers, skeleton.branches[index].number, skeleton.nextBranchNumber, index);
         if (!added || added.Value() != PlantSkeletonFault::None) {
             return added;
         }
