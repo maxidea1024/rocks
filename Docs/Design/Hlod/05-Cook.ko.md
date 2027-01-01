@@ -9,9 +9,9 @@
 스트리밍 레벨의 쿠킹(`LevelCookProcessor`)은 지금 레벨 인스턴스를 합치고(`EmbedLevelInstances`) 셀을 나눈다(`SplitLevelForStreaming`). HLOD는 그 뒤에 이어진다.
 
 1. 보통 행으로 셀을 나눈다. 지금과 같다.
-2. 대상이 서버면(프로필의 `graphicsBackends`가 비어 있음) 여기서 끝이다. 레벨에 `hlodData`가 없거나, 그 자료가 확정한 적 없는 것(`publishId`가 비어 있음)이어도 끝이다.
+2. 대상이 서버면(프로필의 `graphicsBackends`가 비어 있음) 여기서 끝이다. 레벨에 `hlodData`가 없거나, 그 자료가 확정한 적 없는 것(`publishId`가 비어 있음)이어도 끝이다. 가리키는 id가 이 레벨의 자료(2.4절)가 아니면 열지 않고 Warning을 남기고 끝낸다(5.4절).
 3. 셀마다 id를 만든다(5.2절).
-4. `LevelHlodData`를 연다. `sourceLevel`이 이 레벨이 아니면 쓰지 않고 Warning을 남긴다(5.4절).
+4. `LevelHlodData`를 연다.
 5. HLOD 레벨의 본문을 임시 Registry에 푼다. 그 레벨에는 `WorldSettings` 하나와 `HlodActor`만 있어야 한다. 다른 것이 있으면 `CorruptData`다. `WorldSettings`는 버리고(안쪽 레벨을 합칠 때와 같다) `HlodActor`와 그 Component 자료를 바깥 레벨로 옮긴다. entity id는 그대로다. `HlodActor`는 다른 Actor를 참조하지 않고 Level Script도 배치도 없어서 id를 다시 유도할 필요가 없다.
 6. 단계 0부터, 소스 셀이 있는 `HlodActor`만 남기고, `HlodActorRecord`의 소스 상자와 월드 층으로 만든 행을 HLOD 격자로 나눈다. 새 셀에도 id를 만든다. 다음 단계가 그 id를 본다.
 7. 새 셀을 셀 표 뒤에 단계 순으로 잇는다. `hlod`는 참이고, 셀에 든 `HlodActor`마다 소스 셀의 번호를 적는다(5.3절).
@@ -60,7 +60,7 @@
 | 구운 뒤 생긴 셀 | Actor 행이 있는 공간 셀인데 `cells`에 없음 | 대신이 없는 채 쿠킹한다. Warning |
 | 셀의 Actor가 오감 | `HlodCellRecord::rows`가 지금 행의 해시와 다름 | 결과를 그대로 쓴다. Warning |
 | 격자 설정이 바뀜 | 5.3절 | 결과를 그대로 쓴다. Warning |
-| 다른 레벨의 자료를 가리킴 | `sourceLevel`이 다름 | 쓰지 않는다. Warning |
+| 다른 레벨의 자료를 가리킴(그 파일이 없을 때도) | 가리키는 id가 2.4절의 것이 아님 | 쓰지 않는다. Warning |
 | 상자가 그대로인 변경 | 알아내지 않음 | `bake-hlod --check`가 찾는다 |
 | 자료나 HLOD 레벨이 손상됨, 가리킨 파일이 없음 | 열기 실패 | 쿠킹 실패. Error |
 
@@ -80,16 +80,16 @@
 |---|---|
 | 스트리밍 레벨 → `hlodData`, 클라이언트 프로필 | `Through` |
 | 스트리밍 레벨 → `hlodData`, 서버 프로필 | `Skip` |
-| 스트리밍을 켜지 않은 레벨 → `hlodData` | `Skip` |
+| 스트리밍을 켜지 않은 레벨 → `hlodData`, 이 레벨의 것이 아닌 `hlodData` | `Skip` |
 | `LevelHlodData` → `hlodLevel` | `Through` |
-| `LevelHlodData` → 층, `sourceLevel`, 월드 층, `assets` | `Skip` |
+| `LevelHlodData` → 층, 월드 층, `assets` | `Skip` |
 | HLOD 레벨 → 메시·머티리얼 | 보통 레벨의 규칙 그대로(Hard라서 대상) |
 
 - **디렉터리 규칙.** 프로젝트가 `alwaysCook`에 `/Game/Maps/`처럼 디렉터리를 적으면 그 안의 모든 에셋이 간선과 무관하게 대상이 된다. HLOD의 결과도 그 안에 있다. 그대로면 자료와 HLOD 레벨이 패키지로 나가고, 서버 쿠킹에도 HLOD 레벨과 그 메시가 실린다. 지금 쿠커는 소유자의 간선이 `Skip`인 에셋을 이 규칙에서 뺀다(`OwnerSkips`). 셋을 더한다(R4).
   - 소유자의 간선이 `Through`인 에셋도 뺀다. HLOD 레벨의 소유자는 자료이므로 빠진다. 메시·텍스처·머티리얼은 자료의 `assets` 간선이 `Skip`이라 이미 빠지고, 클라이언트에서는 HLOD 레벨을 거친 간선으로 든다.
   - 처리기가 "이 에셋은 뿌리가 되지 않는다"고 답할 수 있게 한다. `LevelHlodData` 자신이 쓴다. 자기가 소유자라 `ImportOwner` 간선이 없다.
   - 소유자가 **다른** 에셋이고, 그 소유자가 도구가 만든 것(색인의 `importRecord.generated`)인데, 소유자의 어느 간선도 이 에셋을 가리키지 않으면 뺀다. 자기가 소유자인 에셋(`LevelHlodData`, Ignis의 조명 자료)은 이 규칙을 보지 않는다. 실패하거나 멈춘 굽기가 남긴 에셋, 확정하지 못한 HLOD 레벨, 지우지 못한 옛 에셋이 그렇다. 빼지 않으면 클라이언트와 서버에 모두 실린다. 굽기가 빈 자료를 먼저 저장하므로(3.6절의 1) 굽기가 남긴 에셋에는 늘 소유자가 있다.
-  - 소유자가 없거나 읽지 못했으면 빼지 않는다. 참조 기록에는 소유자의 id만 있어, 소유 메시를 지운 임포트 텍스처와 가릴 수 없다. 그런 텍스처는 게임이 쓸 수 있다. 폴더째 복사한 HLOD 결과도 소유자가 없어 함께 나간다. 굽기가 "지우지 못한 에셋"(3.6절)으로 알리면 사람이 지운다.
+  - 소유자가 없거나 읽지 못했으면 빼지 않는다. 참조 기록에는 소유자의 id만 있어, 소유 메시를 지운 임포트 텍스처와 가릴 수 없다. 그런 텍스처는 게임이 쓸 수 있다. 에디터에서 폴더째 복사한 HLOD 결과도 소유자가 없어 함께 나간다. 아무 레벨도 쓰지 않는 사본이고, 사람이 지운다.
 - 이 판정은 디렉터리만이 아니라 PrimaryAsset 규칙으로 닿은 뿌리에도 걸린다. 지금 `OwnerSkips`가 그렇다. 지금은 에셋마다 소유자의 간선을 처음부터 훑는데, 목표 크기의 자료는 간선이 약 125,000개라 그대로 두면 비교가 간선 수의 제곱이 된다. 소유자마다 간선 표를 한 번만 만든다.
 - 간선의 타입은 색인에서 알 수 없으므로 태그로 가린다. `LevelAsset`은 `Hlod.LevelData`, `LevelHlodData`는 `Hlod.HlodLevel`을 적는다.
 - 대상이 먼저 정해지므로, 5.1절 6에서 뺀 `HlodActor`의 에셋도 다시 구울 때까지 함께 나간다. 쿠킹 보고에 그 수와 byte를 적는다.

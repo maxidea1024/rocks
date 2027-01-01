@@ -121,16 +121,17 @@ Movable이라서 빠진 것과 변환이 없어서 빠진 종류는 굽기 보�
 | `LevelAsset` | `/Game/Maps/Foo_Hlod/Level_<A…Z>` | `HlodActor`만 든 레벨이다(HLOD 레벨) |
 | `StaticMesh`, `Texture2D`, `MaterialInstance` | `/Game/Maps/Foo_Hlod/<종류>_<key 앞 16자리>_<번호>_<A…Z>` | HLOD Actor가 쓰는 에셋 |
 
-`Foo_HlodData`라는 이름을 다른 형의 에셋이나 다른 레벨의 자료가 쓰고 있으면 `Foo_HlodData2`, `3`, … 차례로 찾는다. 폴더도 같은 번호를 붙인다. Ignis와 같은 규칙이다([14.16.1절](../Ignis/14-Stages/14.16-IG7PublishDetails.ko.md)).
+**자료의 에셋 id는 레벨의 에셋 id에서 만든다**(`DeriveGuid(LevelHlodDataDomain, 레벨 id)`, HLD22). 그래서 어느 자료가 이 레벨의 것인지 찾거나 고를 일이 없다. 자료 파일을 잃거나 레벨의 이름을 바꿔도 id는 그대로다. 복사한 레벨은 id가 달라 원본의 자료를 자기 것으로 쓰지 않는다.
 
-주 레벨은 `LevelAsset::hlodData`(`SoftObjectRef<LevelHlodData>`)로 자료를 가리키고, 저장할 때 에셋 색인 태그 `Hlod.LevelData`를 적는다. 이 칸은 편집 전용이 아니라 `ReadOnly`고, 쿠킹이 비운다. 닫힌 레벨은 태그로 찾는다. Ignis의 `lightingData`와 `LightBake.LevelData`가 같은 짝이다. 레벨을 복제하면 `hlodData`는 비운다(`lightingData`와 같다). 그러지 않으면 사본을 쿠킹할 때마다 다른 레벨의 자료라는 경고가 난다(5.4절).
+이름은 처음 만들 때만 정한다. `Foo_HlodData`를 다른 파일이 쓰고 있으면 `Foo_HlodData2`, `3`, … 차례로 찾는다. 폴더도 같은 번호를 붙인다. Ignis와 같은 규칙이다([14.16.1절](../Ignis/14-Stages/14.16-IG7PublishDetails.ko.md)).
+
+주 레벨은 `LevelAsset::hlodData`(`SoftObjectRef<LevelHlodData>`)로 자료를 가리키고, 저장할 때 에셋 색인 태그 `Hlod.LevelData`를 적는다. 이 칸은 편집 전용이 아니라 `ReadOnly`고, 쿠킹이 비운다. 닫힌 레벨의 연결은 태그로 읽는다. Ignis의 `lightingData`와 `LightBake.LevelData`가 같은 짝이다. 레벨을 복제하면 `hlodData`는 비운다(`lightingData`와 같다). 그러지 않으면 사본을 쿠킹할 때마다 다른 레벨의 자료라는 경고가 난다(5.4절).
 
 ```cpp
 ROCKS_CLASS()
 class LevelHlodData final : public Asset {
     Guid publishId;                           // 비면 빈 자료다. 굽지 않은 것과 같다(3.6절)
     uint32 formatVersion;
-    SoftObjectRef<LevelAsset> sourceLevel;
     SoftObjectRef<LevelAsset> hlodLevel;      // 비면 HLOD Actor가 하나도 없다
     Array<HlodGridRecord> grids;              // 쓴 HLOD 격자(단계 순, 같은 단계에서는 이름 순)
     Array<HlodCellRecord> cells;              // 본 소스 셀. HLOD가 없는 셀도 적는다
