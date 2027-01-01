@@ -18,6 +18,8 @@ enum class SandboxShowcase : rocks::uint8 {
     // 5.9.2절)과, 스트리밍하지 않는 짝 텍스처로 그리는 같은 장면(`…-whole`)이다.
     TextureStreaming,
     TextureStreamingWhole,
+    // 월드 글자 장면(`--showcase world-text` — Docs/Design/Font 18.11절)이다.
+    WorldText,
     // 지형 구멍 장면(`--showcase terrain-holes` — Docs/Design/Terrain 14.7.4절)이다.
     TerrainHoles,
     // 산맥 장면(`--showcase terrain-mountain` — Docs/Design/Terrain 14.7.5절)이다.

@@ -44,7 +44,7 @@ WorldText → { WorldIntegration, Font, Localization } → { World, Material, Te
 | `horizontalSpacing`·`verticalSpacing` | `float`(글꼴 화소, Advanced) | 0 | `HorizSpacingAdjust`·`VertSpacingAdjust` |
 | `alwaysRenderAsText` | `bool`(Advanced, Rendering) | 거짓 | `bAlwaysRenderAsText` |
 
-`alwaysRenderAsText`는 선행 3(18.12절) 뒤에 더한다. 그 전에 넣으면 켜도 아무 일이 없는 필드가 된다. `font`의 기본값은 `EngineTextFontId`(`Font/EngineFontAssets.h`)다. 슬롯 0의 기본값은 글자 머티리얼이 생길 때 넣는다. 그때까지 비어 있다.
+`alwaysRenderAsText`는 선행 3(18.12절) 뒤에 더한다. 그 전에 넣으면 켜도 아무 일이 없는 필드가 된다. `font`의 기본값은 `EngineTextFontId`(`Font/EngineFontAssets.h`)다. 슬롯 0의 기본값은 `EngineTextMaterialId`다(18.8절).
 
 - **머티리얼은 `MeshComponent`의 슬롯 0 하나에만 저장한다.** `textMaterial` 필드는 두지 않는다. `SetTextMaterial(m)`은 `SetMaterial(0, m)`이고, 읽는 쪽은 다른 메시처럼 `OverrideMaterial(0)`을 쓴다. 비었으면 `MeshSlotMaterial(0)`이 엔진의 불투명 글자 머티리얼을 준다. `NumMaterials()`는 1로 재정의한다. 기반은 메시의 구간 수를 주므로 페이지가 둘이면 슬롯도 둘로 보인다.
   - UE도 저장하는 곳은 하나다(`SetMaterial(0)`이 `TextMaterial`을 바꾼다. `TRC` 1322). 필드를 따로 두면 `SetRuntimeMaterial`이나 `SetScalarOnMaterials`가 override를 저장한 뒤로 `textMaterial`을 바꿔도 화면이 그대로다.
@@ -204,7 +204,24 @@ UE는 세로 정렬을 render matrix로 한다. 결과는 같고, 정점에 넣�
 | TX3 | 페이지 머티리얼(TX3a: 저장소의 페이지 값과 나눠 쓰기, TX3b: 렌더 쪽 해석 — 선행 1 뒤)과 언어(TX2에서 구현) | `SetFontPage`(부모를 읽는 중에 넣기, 부모의 새 판에서 파라미터가 늘고 줄기, 이름 값과 겹치기, 텍스처 사용 수가 0으로 돌아오기), 나눠 쓰기와 놓기(숨김·등록 해제), 글꼴 파라미터 둘과 없음, 런타임 머티리얼의 값 따라가기(일시정지·편집 월드·원본이 먼저 지워짐·Warning 한 번), `SetRuntimeMaterial` 뒤 `SetTextMaterial`, Preview World, 언어 전환, 편집기 언어가 원문이 아닐 때의 편집 월드, 같은 글이면 다시 만들지 않음 |
 | TX4 | 엔진 콘텐츠와 편집기, Sandbox 장면 | 놓기·편집·알림, 화면 확인, 장면(색 페이지·거리장·한글 글꼴·겹치는 반투명 글자·`alwaysRenderAsText`), 쿠킹한 게임에서 코드로 만든 글자, 서버 프로파일로 쿠킹한 글꼴의 크기 |
 
-TX1은 구현했다(2027-01-01). 시험 13개를 따로 링크한 실행 파일로 돌려 통과했고, EngineTests로는 아직 돌리지 않았다. TX2는 컴포넌트와 Actor, subsystem, 글꼴 읽기까지 썼다. 글꼴을 읽기 전의 경계(TX2b, 선행 4)도 넣었다. TX3a는 저장소의 페이지 값과 나눠 쓰기까지 썼다. TX3b는 렌더 쪽 사본이 그 값을 글꼴 파라미터에 넣는 부분을 썼다. TX4는 편집기 몫(18.9절)과 기본 글꼴을 썼다. 단계 리뷰 뒤에 Details 시험이 진짜 세부 보기의 행과 다시 저장한 글꼴도 보게 했다. 글자 머티리얼 둘(소스와 임포트한 에셋)과 슬롯 0의 기본값(`EngineTextMaterialId`)을 넣었고, 셰이더 컴파일과 화면 확인, Sandbox 장면, 서버 프로파일 확인이 남았다.
+TX1은 구현했다(2027-01-01). 시험 13개를 따로 링크한 실행 파일로 돌려 통과했고, EngineTests로는 아직 돌리지 않았다. TX2는 컴포넌트와 Actor, subsystem, 글꼴 읽기까지 썼다. 글꼴을 읽기 전의 경계(TX2b, 선행 4)도 넣었다. TX3a는 저장소의 페이지 값과 나눠 쓰기까지 썼다. TX3b는 렌더 쪽 사본이 그 값을 글꼴 파라미터에 넣는 부분을 썼다. TX4는 편집기 몫(18.9절)과 기본 글꼴을 썼다. 단계 리뷰 뒤에 Details 시험이 진짜 세부 보기의 행과 다시 저장한 글꼴도 보게 했다. 글자 머티리얼 둘(소스와 임포트한 에셋)과 슬롯 0의 기본값(`EngineTextMaterialId`)을 넣었고, 셰이더 컴파일과 화면 확인, 서버 프로파일 확인이 남았다. Sandbox 장면은 코드와 에셋 소스까지 썼다(2027-01-02, 컴파일과 임포트 전).
+
+**Sandbox 장면 `--showcase world-text`**(`WorldTextShowcase.cpp`). 글자는 모두 코드로 만들고 에셋은 쿠킹한 것을 쓴다. 노출을 고정하고 하늘이 없다.
+
+| 글자 | 보는 것 |
+|---|---|
+| "World Text 123", 작은 영문 한 줄 | 기본 글꼴(거리장)과 기본 머티리얼(Masked)의 큰 글자와 작은 글자 |
+| "Color Page" | 색과 그림자가 든 페이지(`F_ColorPage`). 머티리얼 `M_TextColorPage`가 페이지의 RGB와 A를 쓴다 |
+| 한글 두 줄, 오른쪽 정렬 | 작은 페이지 여럿으로 나뉜 한글(`F_Korean`). 한 줄의 글자가 여러 페이지에서 온다 |
+| "Slanted edge" | 비스듬히 볼 때 `M_TextTranslucent`의 경계. 그 머티리얼의 인스턴스로 그린다. 필수 목록에 없어 참조하는 에셋이 있어야 쿠킹된다 |
+| "BLENDED" 둘과 뒤의 "OPAQUE OPAQUE" | 겹치는 반투명 글자의 순서와 섞임 |
+| "Count 90"부터 | 실행 중에 바뀌는 글. 99에서 100이 될 때 메시를 새로 만든다 |
+
+`alwaysRenderAsText`는 선행 3 뒤에 이 장면에 더한다. 에셋은 `TestContent/Sources/WorldText`의 `make_world_text.py`(소스)와 `import_world_text.sh`(임포트)가 만든다. 임포트와 쿠킹 뒤에 이렇게 본다.
+
+```text
+Sandbox --engine --window --showcase world-text --frames 600 --capture world-text.png --capture-after-scene-ready 30
+```
 
 ### 18.12 선행
 
