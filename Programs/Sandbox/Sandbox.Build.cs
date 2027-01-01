@@ -47,6 +47,8 @@ using static Rocks.Build.PackageText;
 // TerrainTools: the renderer self-test scene TW and the terrain showcases create terrains in a World (Docs/Design/Terrain sections 3.10.4 and
 // 14.7); creating and merging a terrain needs editor data, so only SandboxSource has it. AssetDatabase and LevelAssetsEditor save such a scene as a
 // level package (--save-level=<path>).
+// PinnedWarp: the self-test and --graphics=d3d12-warp use the pinned software Direct3D device instead of the one of Windows (Docs/Design/
+// PinnedWarp.ko.md).
 // ProceduralMesh, DynamicMesh and DynamicMeshFramework: scene PM draws ProceduralMeshComponent and DynamicMeshComponent through the same frame
 // (Docs/Design/DynamicMesh sections 4.4 and 6.6).
 public sealed class SandboxProgram : ModuleRules
@@ -75,6 +77,8 @@ public sealed class SandboxProgram : ModuleRules
         // The Polyte culling self-test builds its own meshes with PolyteBuild (Developer), so it runs outside Release only
         // (Docs/Design/Polyte section 7.2).
         bool polyteBuild = !release;
+        // WARP devices use the pinned version of PinnedWarp (Developer, Windows) outside Release only (Docs/Design/PinnedWarp.ko.md section 4).
+        bool pinnedWarp = !release && context.Platform == NativePlatform.Windows;
         // The window text input self-test sends input method text to a hidden window with PlatformWindowTestFixtures. That module is test-only,
         // so a Game target cannot reach it (Docs/Design/BuildTargets section 3.3 BD62): only the SandboxSource module has the self-test, on the
         // desktop platforms outside Release (Docs/Design/UiToolkit section 19.2).
@@ -120,6 +124,7 @@ public sealed class SandboxProgram : ModuleRules
                 $"SANDBOX_TRACE_ANALYSIS={(traceAnalysis ? 1 : 0)}",
                 $"SANDBOX_SPARKS_DICTIONARY_EXPORT={(sparksDictionaryExport ? 1 : 0)}",
                 $"SANDBOX_POLYTE_BUILD={(polyteBuild ? 1 : 0)}",
+                $"SANDBOX_PINNED_WARP={(pinnedWarp ? 1 : 0)}",
                 $"SANDBOX_WINDOW_TEST_FIXTURES={(windowTestFixtures ? 1 : 0)}",
                 $"SANDBOX_EDITOR_SOURCE={(editorSource ? 1 : 0)}"],
             PublicDependencies = ["Launch", "Localization", "TextCatalog", "Engine", "EngineAssets", "Texture", "TextureStreaming", "WorldIntegration", "AnimationDebug", "WorldSave", "WorldStreaming", "Collision", "Physics", "Cloth", "Navigation", "Gameplay", "HostConfig", "PlatformWindow", "SplashScreen", "RenderBase", "RenderGraph", "ShaderCore", "UiCore", "UiFramework", "UiRender", "UiWidget", "UiScreens", "UiWorld", "SubtitleUi", "UiWindowHost", "WebBrowser", "UiWebBrowser", "WebBrowserChromium", "GameFonts", "UiInventorySample", "UiConversationSample", "InputActions", "LevelAssets", "Terrain", "RendererShaders", "Renderer", "StaticLighting", "D3D12Graphics",
@@ -129,6 +134,7 @@ public sealed class SandboxProgram : ModuleRules
                 .. (traceAnalysis ? ["TraceAnalysis"] : Array.Empty<string>()),
                 .. (sparksDictionaryExport ? ["SparksDictionaryExport"] : Array.Empty<string>()),
                 .. (polyteBuild ? ["PolyteBuild"] : Array.Empty<string>()),
+                .. (pinnedWarp ? ["PinnedWarp"] : Array.Empty<string>()),
                 .. (windowTestFixtures ? ["PlatformWindowTestFixtures"] : Array.Empty<string>()),
                 .. (editorSource ? ["AssetDatabase", "ContentHashing", "DynamicMesh", "DynamicMeshFramework", "EditorAssetSourceHost", "LevelAssetsEditor", "Material", "ProceduralMesh", "TerrainTools", "World"] : Array.Empty<string>())]
         };

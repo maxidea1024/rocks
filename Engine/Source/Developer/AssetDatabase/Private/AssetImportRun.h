@@ -33,6 +33,8 @@ struct AssetService::ImportRun {
         TypeId type{};
         ObjectHandle asset{};
         bool created = false;
+        // 저장할 것에서 빠져 있던 새 패키지다(EditorPackageSet::WithdrawUnsaved).
+        bool withdrawn = false;
     };
 
     ImportRun(Allocator& allocator, const ProjectLayout& layout) noexcept

@@ -170,6 +170,72 @@ TEST(TextLayout_UnwrappedLineKeepsTrailingWhitespaceWidth) {
     CHECK(layout.DesiredSize().x == 4 * Advance && layout.DrawWidth() == 4 * Advance);
 }
 
+// 줄 높이 배율의 남는 공간: 기본은 기준선 아래, centersLines면 위아래에 반씩이다. 줄 높이와 문단
+// 크기는 같고 caret도 줄 위에서 잰다.
+TEST(TextLayout_CentersLinesSplitsTheExtraLineSpace) {
+    SystemAllocator allocator;
+    const TextCluster clusters[] = {{.byteEnd = 1, .advance = 10},
+                                    {.byteEnd = 2, .hardBreak = true},
+                                    {.byteEnd = 3, .advance = 10}};
+    TextLayoutModel plain(allocator);
+    TextLayoutModel centered(allocator);
+    REQUIRE(plain.Layout(clusters, 0, 10, TextAlignment::Left, false, 0,
+                         TextWrapPolicy::WordOrCluster, {.lineHeightScale = 1.5f}, 8));
+    REQUIRE(centered.Layout(clusters, 0, 10, TextAlignment::Left, false, 0,
+                            TextWrapPolicy::WordOrCluster,
+                            {.lineHeightScale = 1.5f, .centersLines = true}, 8));
+    REQUIRE(plain.Lines().Size() == 2 && centered.Lines().Size() == 2);
+    CHECK(plain.Lines()[1].baseline == 8.0f);
+    for (const TextLine& line : centered.Lines()) {
+        CHECK(line.height == 15.0f);
+        CHECK(line.baseline == 10.5f);
+    }
+
+    CHECK(centered.Lines()[1].y == 15.0f);
+    CHECK(centered.DesiredSize() == plain.DesiredSize());
+    // 배율이 1보다 작으면 위아래에서 똑같이 줄고, 마지막 줄을 늘리지 않으면 그 줄은 그대로다.
+    REQUIRE(centered.Layout(
+        clusters, 0, 10, TextAlignment::Left, false, 0, TextWrapPolicy::WordOrCluster,
+        {.lineHeightScale = 0.5f, .scaleLastLine = false, .centersLines = true}, 8));
+    CHECK(centered.Lines()[0].baseline == 5.5f);
+    CHECK(centered.Lines()[1].baseline == 8.0f);
+}
+
+// 인라인 객체(칩·아이콘)는 늘어난 줄 안에 제 높이로 놓인다. 객체가 있는 줄도 객체만 있는 줄도 글만
+// 있는 줄과 높이와 기준선이 같고, 줄보다 높은 객체만 줄을 넓힌다.
+TEST(TextLayout_CentersLinesKeepsLinesWithObjectsEven) {
+    SystemAllocator allocator;
+    const auto place = [&](float half, TextLayoutModel& layout) noexcept {
+        // 글자 가운데(기준선 위 3)에 맞춘 높이 half * 2의 객체다.
+        const TextCluster object{.byteEnd = 0,
+                                 .advance = 10,
+                                 .hasMetrics = true,
+                                 .ascent = 3 + half,
+                                 .descent = half - 3};
+        TextCluster clusters[] = {
+            {.byteEnd = 1, .advance = 10},     {.byteEnd = 2, .hardBreak = true},
+            {.byteEnd = 3, .advance = 10},     object,
+            {.byteEnd = 5, .hardBreak = true}, object};
+        clusters[3].byteEnd = 4;
+        clusters[5].byteEnd = 6;
+        return layout
+            .Layout(clusters, 0, 10, TextAlignment::Left, false, 0, TextWrapPolicy::WordOrCluster,
+                    {.lineHeightScale = 1.5f, .centersLines = true}, 8)
+            .IsOk();
+    };
+    TextLayoutModel layout(allocator);
+    REQUIRE(place(6, layout) && layout.Lines().Size() == 3);
+    for (const TextLine& line : layout.Lines()) {
+        CHECK(line.height == 15.0f);
+        CHECK(line.baseline == 10.5f);
+    }
+
+    REQUIRE(place(20, layout) && layout.Lines().Size() == 3);
+    CHECK(layout.Lines()[0].height == 15.0f);
+    CHECK(layout.Lines()[1].height == 40.0f && layout.Lines()[2].height == 40.0f);
+    CHECK(layout.Lines()[1].baseline == 23.0f);
+}
+
 // 줄 끝 공백은 문단 수준으로 돌아간다(UAX #9 L1): LTR 문단의 RTL 글자 둘과 RTL 수준 공백이면 글자만
 // 뒤집히고 공백은 오른쪽 끝 LTR이다.
 TEST(TextLayout_TrailingWhitespaceResetsToTheParagraphLevel) {

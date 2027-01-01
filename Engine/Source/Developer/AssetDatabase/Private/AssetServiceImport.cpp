@@ -75,12 +75,14 @@ Result<void> AssetService::ReimportOpen(
     const AssetDatabaseLock& lock, StringView path, Span<const AssetImportSourceInput> overrides,
     Span<const TextAssignment> assignments, AssetReimportObserver& observer,
     TextDiagnostics& diagnostics, AssetReimportOpenResult& result, Array<EditorWarning>* warnings,
-    AssetDiagnostic* failure, bool replaceSources) noexcept {
+    AssetDiagnostic* failure, bool replaceSources, StringView importer) noexcept {
     result.propagated.Clear();
     result.states.Clear();
+    result.newOutputs.Clear();
     AssetImportGroupMember member;
     member.path = path;
     member.sources = overrides;
+    member.importer = importer;
     member.assignments = assignments;
     member.reimport = true;
     member.replaceSources = replaceSources;

@@ -558,7 +558,10 @@ enum class AssetDiagnosticCode : uint16 {
     // 설정대로 만들지 못했다(PolyteFallbackLimited, setting = 남긴 삼각형의 비율, %. 조립 메시가
     // 너무 커서 상한까지 줄였을 때다. 0이면 모두 없어져 원본을 그대로 쓴다).
     PolyteAssemblyPart,
-    PolyteFallbackLimited
+    PolyteFallbackLimited,
+    // 미리 구운 글꼴의 임포트가 On Demand인 Font를 거부했다(Docs/Design/Font 17.6절 — 오류). 구운
+    // 자료를 쓰지 않는 글꼴이라 종류를 Prebaked로 바꾼 뒤에 굽는다.
+    FontNotPrebaked
 };
 
 // 공개 헤더의 {}가 "진단 없음"이라는 약속이다.

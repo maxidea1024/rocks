@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
@@ -679,6 +680,46 @@ TEST(MeshPolyteBuild_DisplacesTheSections) {
     settings.trimRelativeError = 0.0f;
     CHECK(!BuildStaticMeshPolyte(mesh, settings, nullptr, nullptr, unused,
                                  Span<const PolyteHeightMap* const>(left, 4)));
+}
+
+// 펼친 메시는 voxel을 켜도 상한에서 멈춘다. 상한 안이면 자른 계층의 잎 그대로다.
+TEST(MeshPolyteBuild_FinestStaysUnderTheLimit) {
+    SystemAllocator allocator;
+    StaticMeshBuildResult mesh(allocator);
+    REQUIRE(MakeHill(mesh));
+    PolyteHeightMapSettings mapSettings;
+    mapSettings.width = 1;
+    mapSettings.height = 1;
+    mapSettings.magnitude = 10.0f;
+    Array<float> texels(allocator);
+    REQUIRE(texels.TryPushBack(1.0f));
+    PolyteHeightMap flat(allocator);
+    REQUIRE(flat.Build(mapSettings, Move(texels)));
+    const PolyteHeightMap* const maps[] = {nullptr, nullptr, nullptr, &flat, &flat};
+    constexpr usize Limit = 1000;
+    for (const auto preservation :
+         {VirtualGeometryShapePreservation::None, VirtualGeometryShapePreservation::Voxelize}) {
+        VirtualGeometrySettings settings = Settings();
+        settings.trimRelativeError = 0.02f;
+        settings.shapePreservation = preservation;
+        settings.voxelLevel = 1;
+        settings.numRays = 16;
+        MeshPolyteBuild whole(allocator);
+        StaticMeshBuildResult leaves(allocator);
+        REQUIRE(BuildStaticMeshPolyte(mesh, settings, nullptr, nullptr, whole, maps, &leaves));
+        REQUIRE(whole.displaced);
+        CHECK(leaves.indices.Size() / 3 == whole.leafTriangles);
+        MeshPolyteBuild limited(allocator);
+        StaticMeshBuildResult cut(allocator);
+        REQUIRE(BuildStaticMeshPolyte(mesh, settings, nullptr, nullptr, limited, maps, &cut,
+                                      static_cast<uint32>(Limit)));
+        // 묶음 단위로 펼치므로 조금 넘는다.
+        CHECK(cut.indices.Size() / 3 >= Limit && cut.indices.Size() / 3 < Limit * 2);
+        CHECK(cut.sections.Size() == mesh.sections.Size());
+        // 상한은 펼친 메시만 바꾼다.
+        CHECK(SameValues(limited.encoded.pageWords, whole.encoded.pageWords));
+        CHECK(limited.leafTriangles == whole.leafTriangles);
+    }
 }
 
 } // namespace mesh_polyte_build_tests_file

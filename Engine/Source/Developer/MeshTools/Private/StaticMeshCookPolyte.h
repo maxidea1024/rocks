@@ -55,11 +55,13 @@ Result<void> LoadBaseDisplacement(CookContext& context, const StaticMeshBuildRes
                                   MeshDisplacementMaps& out) noexcept;
 
 // LOD 0의 빌드 결과를 밀고 계층과 대체 메시를 만든다. 정점 순서는 바꾸지 않은 것이라 다른 LOD가
-// 줄일 바탕으로 쓸 수 있다. 오류(진단은 context.failure): LoadBaseDisplacement의 오류, 할당 실패.
+// 줄일 바탕으로 쓸 수 있다. finest는 BuildStaticMeshPolyte의 것이다. 오류(진단은 context.failure):
+// LoadBaseDisplacement의 오류, 할당 실패.
 Result<void> BuildStaticMeshShape(CookContext& context, const StaticMeshBuildResult& mesh,
                                   const VirtualGeometrySettings& settings,
                                   Span<const MeshDisplacementSource> displacement,
-                                  MeshPolyteBuild& out) noexcept;
+                                  MeshPolyteBuild& out,
+                                  StaticMeshBuildResult* finest = nullptr) noexcept;
 
 // 이 메시의 Polyte를 너겟에서 찾거나 만든다. 켜지 않았거나 만들 수 없는 메시면 out이 비고 성공이다
 // (만들 수 없으면 경고). 조립 메시는 프로파일이 Polyte를 쓰지 않아도 대체 메시를 만든다. 원래 LOD

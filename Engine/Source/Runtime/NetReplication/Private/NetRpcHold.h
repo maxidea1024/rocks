@@ -7,6 +7,7 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
+#include <NetBase/NetWatchedTime.h>
 #include <NetReplication/NetTypeSchema.h>
 #include <Object/ObjectHandle.h>
 
@@ -23,7 +24,9 @@ struct NetHeldRpc {
     ObjectHandle object;
     SharedPtr<const NetTypeSchema> type;
     uint32 number = 0;
+    // NetRpcOutbox::CallTime의 둘이다.
     uint64 calledNs = 0;
+    NetWatchedTime calledAt;
     usize bytes = 0;
     bool large = false;  // 메시지로 갈 크기다
     bool waited = false; // 송신 패스 하나를 지났다

@@ -85,7 +85,7 @@ public static class ShaderToolTableSource
                         $"{manifest.Name}: hosts.{hostKey}.files '{file.Path}' has no blake3 (run Rocks.Build.Cli record-blake3 after bootstrap)");
                 }
 
-                text.Append("    {").Append(Literal(file.Path)).Append(", ").Append(Digest(file.Blake3)).Append(", ")
+                text.Append("    {").Append(NativeSourceText.Literal(file.Path)).Append(", ").Append(NativeSourceText.Digest(file.Blake3)).Append(", ")
                     .Append((file.Size ?? 0).ToString(CultureInfo.InvariantCulture)).Append("u, ShaderToolFileRole::").Append(file.Role)
                     .Append(", ").Append(file.Sha256 is null ? "false" : "true").Append("},\n");
             }
@@ -105,58 +105,19 @@ public static class ShaderToolTableSource
             ThirdPartyBinary binary = manifest.Binary!;
             string? array = fileArrays[index];
             string? storeKey = array is null ? null : binary.Hosts[hostKey!].StoreKey;
-            text.Append("    {").Append(Literal(manifest.Name)).Append(", ").Append(Literal(manifest.Version))
+            text.Append("    {").Append(NativeSourceText.Literal(manifest.Name)).Append(", ").Append(NativeSourceText.Literal(manifest.Version))
                 .Append(", ShaderToolOrigin::").Append(binary.Origin).Append(", ")
-                .Append(storeKey is null ? "nullptr" : Literal(storeKey)).Append(", ")
+                .Append(storeKey is null ? "nullptr" : NativeSourceText.Literal(storeKey)).Append(", ")
                 .Append(array ?? "nullptr").Append(", ")
                 .Append(array is null ? "0u" : $"sizeof({array}) / sizeof({array}[0])").Append("},\n");
         }
 
         text.Append("};\n\n");
         text.Append("} // namespace\n\n");
-        text.Append("const char* ShaderToolHostKey() noexcept {\n    return ").Append(Literal(hostKey ?? "")).Append(";\n}\n\n");
+        text.Append("const char* ShaderToolHostKey() noexcept {\n    return ").Append(NativeSourceText.Literal(hostKey ?? "")).Append(";\n}\n\n");
         text.Append("Span<const ShaderTool> ShaderTools() noexcept {\n    return Span<const ShaderTool>(Tools, ")
             .Append(manifests.Count.ToString(CultureInfo.InvariantCulture)).Append("u);\n}\n\n");
         text.Append("} // namespace rocks::shader\n");
         return text.ToString();
-    }
-
-    // 64자 소문자 hex를 ContentHash 초기화식으로 바꾼다. 없으면(system) 0이다.
-    private static string Digest(string? hex)
-    {
-        if (hex is null)
-        {
-            return "ContentHash{}";
-        }
-
-        var text = new StringBuilder("ContentHash{{");
-        for (int index = 0; index < hex.Length; index += 2)
-        {
-            text.Append(index == 0 ? "0x" : ", 0x").Append(hex, index, 2);
-        }
-
-        return text.Append("}}").ToString();
-    }
-
-    // 출력 가능한 ASCII만 받는다(manifest 이름·버전·경로 규칙 안의 값). 따옴표·역슬래시·물음표(trigraph 경고 방지)는 escape한다.
-    private static string Literal(string value)
-    {
-        var text = new StringBuilder("\"");
-        foreach (char character in value)
-        {
-            if (character < 0x20 || character > 0x7E)
-            {
-                throw new FormatException($"'{value}' cannot be written to the shader tool table (printable ASCII only)");
-            }
-
-            if (character is '"' or '\\' or '?')
-            {
-                text.Append('\\');
-            }
-
-            text.Append(character);
-        }
-
-        return text.Append('"').ToString();
     }
 }

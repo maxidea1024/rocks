@@ -40,7 +40,7 @@ struct NetRpcOutbox::Call {
     uint32 part = 0; // NetObjectReference::part
     uint8 number = 0;
     bool reliable = false;
-    uint64 calledNs = 0;
+    CallTime called;
 };
 
 struct NetRpcOutbox::Entry {

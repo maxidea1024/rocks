@@ -8,17 +8,9 @@
 #include <PhysicsAssets/PhysicalMaterial.generated.h>
 #include <Terrain/Layers/TerrainLayerInfo.generated.h>
 #include <TerrainTools/World/TerrainLayerReading.h>
+#include <TerrainTools/World/TerrainOpenedAsset.h>
 
 namespace rocks {
-
-namespace {
-
-// 다른 클래스(TypeMismatch)는 "그 에셋이 아니다"라 InvalidArgument이고 나머지는 그대로다.
-ErrorCode TerrainLayerClassError(ErrorCode error) noexcept {
-    return error == ErrorCode::TypeMismatch ? ErrorCode::InvalidArgument : error;
-}
-
-} // namespace
 
 Result<void> TerrainLayerReading::ReadBlend(ObjectRegistry& registry,
                                             const ObjectAccessContext& access,
@@ -26,7 +18,7 @@ Result<void> TerrainLayerReading::ReadBlend(ObjectRegistry& registry,
                                             TerrainPaintLayerBlend& out) noexcept {
     auto info = registry.Resolve<TerrainLayerInfo>(access, layerInfo);
     if (!info) {
-        return Result<void>::Failure(TerrainLayerClassError(info.Error()));
+        return Result<void>::Failure(TerrainAssetClassError(info.Error()));
     }
 
     auto pointer = info.Value().Get();
@@ -43,7 +35,7 @@ Result<void> TerrainLayerReading::ReadCollision(ObjectRegistry& registry,
                                                 TerrainCollisionLayer& out) noexcept {
     auto info = registry.Resolve<TerrainLayerInfo>(access, layerInfo);
     if (!info) {
-        return Result<void>::Failure(TerrainLayerClassError(info.Error()));
+        return Result<void>::Failure(TerrainAssetClassError(info.Error()));
     }
 
     auto pointer = info.Value().Get();
@@ -61,7 +53,7 @@ Result<void> TerrainLayerReading::ReadCollision(ObjectRegistry& registry,
     if (!physical.IsNull()) {
         auto material = registry.Resolve<PhysicalMaterial>(access, physical);
         if (!material) {
-            return Result<void>::Failure(TerrainLayerClassError(material.Error()));
+            return Result<void>::Failure(TerrainAssetClassError(material.Error()));
         }
 
         auto materialPointer = material.Value().Get();
@@ -85,7 +77,7 @@ Result<LinearColor> TerrainLayerReading::ReadUsageColor(ObjectRegistry& registry
                                                         ObjectHandle layerInfo) noexcept {
     auto info = registry.Resolve<TerrainLayerInfo>(access, layerInfo);
     if (!info) {
-        return Result<LinearColor>::Failure(TerrainLayerClassError(info.Error()));
+        return Result<LinearColor>::Failure(TerrainAssetClassError(info.Error()));
     }
 
     auto pointer = info.Value().Get();
@@ -101,7 +93,7 @@ Result<float> TerrainLayerReading::ReadHardness(ObjectRegistry& registry,
                                                 ObjectHandle layerInfo) noexcept {
     auto info = registry.Resolve<TerrainLayerInfo>(access, layerInfo);
     if (!info) {
-        return Result<float>::Failure(TerrainLayerClassError(info.Error()));
+        return Result<float>::Failure(TerrainAssetClassError(info.Error()));
     }
 
     auto pointer = info.Value().Get();
@@ -124,7 +116,7 @@ Result<void> TerrainLayerReading::ReadBodyMaterial(ObjectRegistry& registry,
         // 물리 재질이지만 값이 물리의 범위 밖이면 InvalidArgument다. 다른 클래스와 가른다.
         return Result<void>::Failure(read.Error() == ErrorCode::InvalidArgument
                                          ? ErrorCode::CorruptData
-                                         : TerrainLayerClassError(read.Error()));
+                                         : TerrainAssetClassError(read.Error()));
     }
 
     return Result<void>::Success();

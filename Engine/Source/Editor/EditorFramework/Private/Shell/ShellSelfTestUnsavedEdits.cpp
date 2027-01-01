@@ -48,8 +48,9 @@ constexpr StringView UnsavedEditAppliedFileName = "MaterialApplyAfter.ppm";
 constexpr StringView UnsavedEditApplyButton = "Apply";
 // 화면이 바뀌기를 기다리는 상한(초)이다. 셰이더를 처음 컴파일하는 시간을 넉넉히 덮는다.
 constexpr double UnsavedEditWaitSeconds = 300.0;
-// 구가 그 색으로 보인다고 볼 최소 픽셀 수다(구의 넓이보다 훨씬 작고 노드 제목·핀 색보다 크다).
-constexpr uint32 UnsavedEditColorPixels = 4000;
+// 구가 그 색으로 보인다고 볼 최소 픽셀 수는 창 넓이를 이것으로 나눈 값이다. 미리보기의 구는 창
+// 크기와 상관없이 창 넓이의 약 0.75%이고, 노드 제목·핀·축의 색은 작은 창에서도 그보다 훨씬 적다.
+constexpr uint32 UnsavedEditColorDivisor = 200;
 // 한 채널이 이보다 밝고 다른 두 채널의 두 배보다 크면 그 색이다.
 constexpr uint32 UnsavedEditColorFloor = 100;
 
@@ -57,6 +58,8 @@ constexpr uint32 UnsavedEditColorFloor = 100;
 struct ColorCount {
     uint32 red = 0;
     uint32 blue = 0;
+    // 물체가 그 색이라고 볼 최소 픽셀 수다(창 크기를 따른다).
+    uint32 enough = 0;
 };
 
 bool IsMostly(uint32 value, uint32 first, uint32 second) noexcept {
@@ -65,6 +68,7 @@ bool IsMostly(uint32 value, uint32 first, uint32 second) noexcept {
 
 ColorCount CountColors(const ShellImageView& image) noexcept {
     ColorCount count;
+    count.enough = image.width * image.height / UnsavedEditColorDivisor;
     for (uint32 y = 0; y < image.height; ++y) {
         for (uint32 x = 0; x < image.width; ++x) {
             const Color color = image.At(x, y);
@@ -95,8 +99,9 @@ bool WaitForColors(ui::UiWindowSet& windows, ui::UiWindow& window,
         }
     }
 
-    Log::Error(LogEditorFramework, "The window stayed at {Red} red and {Blue} blue pixels",
-               count.red, count.blue);
+    Log::Error(LogEditorFramework,
+               "The window stayed at {Red} red and {Blue} blue pixels ({Enough} are enough)",
+               count.red, count.blue, count.enough);
     return false;
 }
 
@@ -242,23 +247,20 @@ private:
     bool ShowsRed(AssetId asset, const ColorCount& red) noexcept {
         ColorCount count;
         return Shows(asset, count, [&red](const ColorCount& now) noexcept {
-            return now.red + UnsavedEditColorPixels > red.red &&
-                   now.blue < red.blue + UnsavedEditColorPixels;
+            return now.red + now.enough > red.red && now.blue < red.blue + now.enough;
         });
     }
 
     bool ShowsBlue(AssetId asset, const ColorCount& red) noexcept {
         ColorCount count;
         return Shows(asset, count, [&red](const ColorCount& now) noexcept {
-            return now.blue > red.blue + UnsavedEditColorPixels &&
-                   now.red + UnsavedEditColorPixels < red.red;
+            return now.blue > red.blue + now.enough && now.red + now.enough < red.red;
         });
     }
 
     bool ShowsFirstRed(AssetId asset, ColorCount& red) noexcept {
-        return Shows(asset, red, [](const ColorCount& now) noexcept {
-            return now.red > UnsavedEditColorPixels;
-        });
+        return Shows(asset, red,
+                     [](const ColorCount& now) noexcept { return now.red > now.enough; });
     }
 
     bool Capture(StringView name) noexcept {

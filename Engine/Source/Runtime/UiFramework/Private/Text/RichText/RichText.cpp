@@ -7,6 +7,7 @@
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Text/PlainLabel.h>
 
+#include "../RoundHighlight.h"
 #include "RichTextLinkTarget.h"
 #include "RichTextObjectText.h"
 
@@ -32,7 +33,8 @@ RichText::RichText(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), styles_(allocator),
       decorators_(allocator), shownSource_(allocator), plain_(allocator), accessible_(allocator),
       altText_(allocator), resolved_(allocator), segments_(allocator), objects_(allocator),
-      links_(allocator), clusterLinks_(allocator), baseDecorations_(allocator), warned_(allocator) {
+      links_(allocator), clusterLinks_(allocator), baseDecorations_(allocator),
+      highlights_(allocator), colors_(allocator), warned_(allocator) {
 }
 
 RichText::~RichText() noexcept {
@@ -328,6 +330,7 @@ RichText::ResolvedStyle RichText::Resolve(const RichTextRunStyle& style) const n
 
     resolved.color = style.color;
     resolved.highlight = style.highlight;
+    resolved.highlightRadius = style.highlightRadius ? *style.highlightRadius : 0.0f;
     resolved.underline = style.underline && *style.underline;
     resolved.strikeThrough = style.strikeThrough && *style.strikeThrough;
     return resolved;
@@ -457,7 +460,23 @@ Result<void> RichText::BuildRuns(Span<const Segment> segments, Span<const Resolv
                                  Array<TextShapeRun>& runs) noexcept {
     // 셰이핑 run: 글꼴이 같은 이웃 글자 구간을 묶고, 객체는 따로다(중앙 정렬 객체는 우선 높이만큼
     // 기준선 위 — 셰이핑 뒤 문단 값으로 고친다).
-    for (const Segment& segment : segments) {
+    // 둥근 바탕의 양 끝에는 옆 글자와의 사이를 둔다(27.8c절). 이어진 같은 바탕은 한 덩어리다.
+    const auto isRound = [&](usize index) noexcept {
+        return !segments[index].object && resolved[segments[index].index].highlight &&
+               resolved[segments[index].index].highlightRadius > 0.0f;
+    };
+    const auto continues = [&](usize index) noexcept {
+        if (index == 0 || index >= segments.Size() || !isRound(index - 1) || !isRound(index)) {
+            return false;
+        }
+
+        const ResolvedStyle& before = resolved[segments[index - 1].index];
+        const ResolvedStyle& after = resolved[segments[index].index];
+        return before.highlight == after.highlight &&
+               before.highlightRadius == after.highlightRadius;
+    };
+    for (usize index = 0; index < segments.Size(); ++index) {
+        const Segment& segment = segments[index];
         TextShapeRun run;
         run.byteEnd = segment.end;
         if (segment.object) {
@@ -469,9 +488,13 @@ Result<void> RichText::BuildRuns(Span<const Segment> segments, Span<const Resolv
             run.objectDescent = object.baselineOffset ? *object.baselineOffset : 0.0f;
         } else {
             run.font = resolved[segment.index].font;
-            if (!runs.IsEmpty() && !runs[runs.Size() - 1].object &&
-                runs[runs.Size() - 1].font == run.font) {
-                runs[runs.Size() - 1].byteEnd = run.byteEnd;
+            run.spaceBefore = isRound(index) && !continues(index) ? RoundHighlightSpace : 0.0f;
+            run.spaceAfter = isRound(index) && !continues(index + 1) ? RoundHighlightSpace : 0.0f;
+            TextShapeRun* const last = runs.IsEmpty() ? nullptr : &runs[runs.Size() - 1];
+            if (last != nullptr && !last->object && last->font == run.font &&
+                last->spaceAfter == 0.0f && run.spaceBefore == 0.0f) {
+                last->byteEnd = run.byteEnd;
+                last->spaceAfter = run.spaceAfter;
                 continue;
             }
         }
@@ -572,7 +595,7 @@ Result<void> RichText::RestoreLabel() noexcept {
 
     if (restored) {
         // hover·초점 링크의 실선과 선택 바탕을 다시 입힌다(레이블이 셰이핑 때 지웠다).
-        UpdateLinkDecorations();
+        UpdateDecorations();
         UpdateSelectionPaint();
         InvalidateLayout();
     }
@@ -940,7 +963,7 @@ Result<void> RichText::BuildFrom(StringView source, bool& labelTouched) noexcept
         }
     }
 
-    // 링크 글자는 점선 밑줄이다(hover·초점이면 UpdateLinkDecorations가 실선으로 바꾼다). 링크 안
+    // 링크 글자는 점선 밑줄이다(hover·초점이면 UpdateDecorations가 실선으로 바꾼다). 링크 안
     // 객체에는 긋지 않는다.
     Array<usize> clusterLinks(allocator_);
     if (auto sized = clusterLinks.TryResize(clusters.Size()); !sized) {
@@ -960,6 +983,7 @@ Result<void> RichText::BuildFrom(StringView source, bool& labelTouched) noexcept
             LabelDecoration& decor = decorations[c];
             decor.color = style.color;
             decor.highlight = style.highlight;
+            decor.highlightRadius = style.highlightRadius;
             decor.underline = style.underline ? LabelUnderline::Solid : LabelUnderline::None;
             if (clusterLinks[c] != MaxSize) {
                 decor.underline = LabelUnderline::Dotted;
@@ -1022,6 +1046,8 @@ Result<void> RichText::BuildFrom(StringView source, bool& labelTouched) noexcept
         }
     }
 
+    // 글자가 그대로면(글꼴의 언어나 스타일만 바뀌었다) 구간의 자리도 그대로 맞는다.
+    const bool keepsRanges = plain_.View() == plain.View();
     plain_ = Move(plain);
     accessible_ = Move(accessible);
     altText_ = Move(altText);
@@ -1036,6 +1062,13 @@ Result<void> RichText::BuildFrom(StringView source, bool& labelTouched) noexcept
     // 마크업을 바꾸면 hover·누름을 지운다(툴팁도 다시 단다 — 앞 링크의 툴팁이 남지 않게).
     hoveredLink_ = MaxSize;
     pressedLink_ = MaxSize;
+    if (!keepsRanges) {
+        highlights_.Clear();
+        colors_.Clear();
+    } else if (!highlights_.IsEmpty() || !colors_.IsEmpty()) {
+        UpdateDecorations();
+    }
+
     // 선택도 지운다(레이블은 SetShapedText가 이미 지웠다 — 27.8절).
     selecting_ = false;
     selectionAnchor_ = 0;

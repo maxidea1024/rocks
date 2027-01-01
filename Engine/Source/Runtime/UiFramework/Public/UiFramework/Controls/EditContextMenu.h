@@ -33,6 +33,8 @@ public:
         bool canUndo = false;
         bool canCopy = false;
         bool hasSelection = false;
+        // 클립보드에 글이 없어도 붙여 넣을 것이 있다(EditableText::SetPasteFallback).
+        bool canPasteOther = false;
     };
 
     struct Handlers {

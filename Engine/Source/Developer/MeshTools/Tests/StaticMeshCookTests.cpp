@@ -1282,8 +1282,8 @@ TEST(StaticMeshCook_ComplexCollisionMesh) {
     CookOut complex(scene.allocator);
     REQUIRE(scene.Cook(processor, complex, nullptr, false, &dependencies));
     CHECK(dependencies.opens == 1);
-    // complex 충돌 빌드는 라이트맵 UV를 만들지 않는다: UV 없는 대상 메시의 배치 실패 경고가 이
-    // 메시 쿠킹에 섞이지 않는다(Docs/Design/Ignis 14.7.2절).
+    // complex 충돌 빌드도 라이트맵 UV를 만들지만 대상의 경고는 대상을 쿠킹할 때만 나온다: UV 없는
+    // 대상 메시의 배치 실패 경고가 이 메시 쿠킹에 섞이지 않는다(Docs/Design/Ignis 14.7.2절).
     CHECK(CountWarnings(complex, AssetDiagnosticCode::LightmapUvPackFailed) ==
           CountWarnings(own, AssetDiagnosticCode::LightmapUvPackFailed));
     const Array<uint8> complexTriangles = CookedTriangleBytes(scene, complex.sink.Bytes());

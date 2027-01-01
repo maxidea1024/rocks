@@ -330,6 +330,10 @@ Result<void> CookEditorRecord(EditorAssetSource::Impl& impl, uint32 record) noex
 // 놓는다).
 void AbandonEditorRecord(EditorAssetSource::Impl& impl, EditorPrepareRecord& record) noexcept;
 
+// 기록에서 handle만 실패한 것(없는 에셋, 경로를 비우지 못함 등)을 에셋마다 Error 한 줄로 남기고
+// 진단에 남겼다고 적는다(22.11절). 이미 남긴 것과 Cancelled는 건너뛴다.
+void LogEditorHandleFailures(EditorAssetSource::Impl& impl, uint32 record) noexcept;
+
 // client가 넘기기를 기다리는 handle인지다(살아 있음·그 client·그 기록·Ready 아님·실패 없음).
 inline bool EditorHandleWaiting(const EditorPrepareHandleSlot& slot,
                                 const EditorAssetSourceClient& client, uint32 record) noexcept {

@@ -31,6 +31,10 @@ bool ThumbnailSceneView::IsDrawn() const noexcept {
     return gate_.IsDrawn();
 }
 
+bool ThumbnailSceneView::HasFrame() const noexcept {
+    return gate_.HasFrame();
+}
+
 void ThumbnailSceneView::Stop() noexcept {
     registration_.Reset();
     target_ = ui::NoUiTexture;

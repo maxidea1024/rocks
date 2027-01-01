@@ -67,6 +67,16 @@ struct UiTextureDesc {
     bool trackInitialUpload = false;
 };
 
+// 텍스처 안의 사각형이다(texel, 왼쪽 위 원점 — UiRenderer::UpdateTextureRegion).
+struct UiTextureRegion {
+    uint32 x = 0;
+    uint32 y = 0;
+    uint32 width = 0;
+    uint32 height = 0;
+
+    bool operator==(const UiTextureRegion&) const noexcept = default;
+};
+
 // 그 혼합 공간의 렌더 타깃 형식이다.
 inline constexpr UiTextureFormat UiRenderTargetFormat(UiTargetBlendSpace space) noexcept {
     return space == UiTargetBlendSpace::Gamma ? UiTextureFormat::Rgba8 : UiTextureFormat::Rgba8Srgb;

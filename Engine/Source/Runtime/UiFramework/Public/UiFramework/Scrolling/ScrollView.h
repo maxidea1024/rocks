@@ -39,6 +39,8 @@ public:
 
     Result<void> TryAddChild(const SharedPtr<Element>& child) noexcept override;
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
+    // 세로면 내용을 그 폭(막대 칸을 뺀)에서 잰다. 줄바꿈 글이 든 내용의 높이를 배치 전에 안다.
+    Vec2 MeasureForWidth(float width) noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     PointerReply OnTouchPan(const PointerEvent& move, Vec2 origin) noexcept override;
     PointerReply OnPreviewPointerDown(const PointerEvent& event) noexcept override;

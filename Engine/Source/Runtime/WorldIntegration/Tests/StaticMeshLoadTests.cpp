@@ -1,6 +1,7 @@
 #include "RenderSceneTestSupport.h"
 #include <AssetRuntime/Tests/LoaderTestSupport.h>
 #include <AssetRuntime/Tests/SavedEntriesPreparer.h>
+#include <RenderBase/Tests/LogErrorCapture.h>
 
 #include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/MemoryBulkSource.h>
@@ -2854,6 +2855,35 @@ TEST(MeshRefresh_FailureKeepsCopyAndRetries) {
     REQUIRE(fresh.Settle());
     CHECK(fresh.View(mesh).loaded && fresh.View(mesh).slots == SlotsC);
     CHECK(fresh.Loader()->Stats().held == 1);
+}
+
+// 새 판의 준비가 실패하면 원인은 이미 남아 있으므로 로더는 Error를 되풀이하지 않는다. 읽기가
+// 실패하면 로더가 알린다. 옛 사본은 둘 다 남는다(AssetSystem 22.11절).
+TEST(MeshRefresh_DoesNotRepeatReportedFailures) {
+    for (const bool isPrepareFailure : {false, true}) {
+        texture_cache_test::LogErrorCapture logs("EngineAssets.ComponentAssetLoader");
+        REQUIRE(logs.started);
+        LoadRig version;
+        REQUIRE(CookMeshA(version, SlotsB, HalfB));
+        LoadRig rig;
+        REQUIRE(rig.StartAssets(true) && rig.StartWorld());
+        ObjectHandle actor;
+        ObjectHandle mesh;
+        REQUIRE(rig.Spawn(MeshA, actor, mesh));
+        REQUIRE(rig.Settle());
+        REQUIRE(rig.Save(version, {MeshA}));
+        if (isPrepareFailure) {
+            rig.preparer.broken = FixedId(MeshA);
+        } else {
+            REQUIRE(FailFile(rig, version));
+        }
+
+        rig.Loader()->RequestChangedAssets();
+        REQUIRE(rig.Settle());
+        CHECK(rig.Loader()->Stats().refreshing == 0 && rig.Loader()->Stats().held == 1);
+        CHECK(rig.View(mesh).loaded && rig.View(mesh).slots == SlotsA);
+        CHECK(logs.Errors() == (isPrepareFailure ? 0u : 1u) && logs.Warnings() == 0);
+    }
 }
 
 // 기다리는 동안의 경계: 또 저장하면 마지막 판만 통지하고, 첫 통지 전에 저장해도 끝에는 새 사본이며,

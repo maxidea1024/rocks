@@ -35,6 +35,7 @@ TEST(NetAck_FrameRoundTripsEveryField) {
         written.late = 9;
         written.maskWords = words;
         written.delayUs = 123'456;
+        written.stallCount = words % NetAckStallCounts;
         for (uint32 word = 0; word < words; ++word) {
             written.mask[word] = 0x8000'0000'0000'0001ULL + word;
         }
@@ -48,6 +49,7 @@ TEST(NetAck_FrameRoundTripsEveryField) {
         CHECK(!reader.HasFailed() && reader.RemainingBits() == 0);
         CHECK(read.largest == written.largest && read.late == written.late);
         CHECK(read.maskWords == words && read.delayUs == written.delayUs);
+        CHECK(read.stallCount == written.stallCount);
         for (uint32 word = 0; word < words; ++word) {
             CHECK(read.mask[word] == written.mask[word]);
         }
@@ -142,6 +144,33 @@ TEST(NetAck_MaskSurvivesJumpsLargerThanItself) {
             CHECK(!MaskHas(frame, distance));
         }
     }
+}
+
+// 보내지 않는 사이에 여러 번 멈춰도 한 번만 오른다. 네 번이 제자리로 돌아와 숨지 않는다.
+TEST(NetAck_StallsAreToldOneByOne) {
+    NetReceiveHistory history;
+    CHECK(Receive(history, 0));
+    const auto tell = [&history]() noexcept {
+        const uint8 told = history.MakeAck(Millisecond).stallCount;
+        history.MarkAcked();
+        return told;
+    };
+    CHECK(tell() == 0);
+    for (uint32 round = 1; round <= 9; ++round) {
+        for (uint32 stall = 0; stall < NetAckStallCounts; ++stall) {
+            history.NoteStall();
+        }
+
+        CHECK(tell() == round % NetAckStallCounts);
+        CHECK(tell() == round % NetAckStallCounts);
+    }
+
+    // ACK를 낸 적이 없어도 0은 상대가 처음부터 안다.
+    NetReceiveHistory fresh;
+    fresh.NoteStall();
+    fresh.NoteStall();
+    CHECK(Receive(fresh, 0));
+    CHECK(fresh.MakeAck(Millisecond).stallCount == 1);
 }
 
 TEST(NetAck_IsDueAfterTwoPacketsOrTheDelay) {
