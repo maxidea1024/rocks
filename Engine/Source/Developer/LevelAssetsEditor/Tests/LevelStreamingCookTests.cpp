@@ -744,7 +744,7 @@ TEST(LevelStreamingCook_LevelsWithoutCells) {
 }
 
 // HLOD 자료를 가리키는 칸은 쿠킹 패키지에 의존과 함께 없고 에디터 객체에는 남는다(Docs/Design/Hlod
-// 2.4절).
+// 2.4절). 그리는 대상의 쿠킹은 LevelHlodCookTests가 본다.
 TEST(LevelStreamingCook_HlodDataIsEditorOnly) {
     DescriptorScene scene("level-streaming-cook-hlod");
     REQUIRE(scene.ready);

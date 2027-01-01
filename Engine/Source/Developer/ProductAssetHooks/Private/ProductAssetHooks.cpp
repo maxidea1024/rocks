@@ -9,6 +9,7 @@
 #include <CurveAtlasTools/CurveAtlasTypeHooks.h>
 #include <Font/FontAssetHooks.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
+#include <LevelAssetsEditor/LevelHlodDataCook.h>
 #include <Material/MaterialAssetHooks.h>
 #include <MeshComponentCook/SkeletalMeshSlotTags.h>
 #include <MeshComponentCook/SplineMeshAssetTags.h>
@@ -98,6 +99,16 @@ Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
     }
 
     if (auto pushed = tokens.TryPushBack(Move(level.Value())); !pushed) {
+        return pushed;
+    }
+
+    // HLOD 자료가 가리키는 HLOD 레벨의 태그(Docs/Design/Hlod 5.5절).
+    auto levelHlod = RegisterLevelHlodDataHooks(table);
+    if (!levelHlod) {
+        return Result<void>::Failure(levelHlod.Error());
+    }
+
+    if (auto pushed = tokens.TryPushBack(Move(levelHlod.Value())); !pushed) {
         return pushed;
     }
 

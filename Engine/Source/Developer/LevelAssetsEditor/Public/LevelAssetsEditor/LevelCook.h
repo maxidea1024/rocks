@@ -104,6 +104,8 @@ public:
     // 규칙 6). 그다음 스트리밍 레벨이면 셀에 굽는 레벨(태그 Level.EmbeddedLevel의 닫힘)마다의
     // id·패키지 지문·쿠커 입력·층 입력이다(3.8절 7 — 그 레벨들의 본문 타입은 맨 앞 목록에 합친다).
     // 그다음 스트리밍 레벨이면 조명 자료의 id와 패키지 지문이다(Docs/Design/Ignis 14.17.4절).
+    // 구운 HLOD가 있으면 HLOD 레벨을 굽는 레벨 목록에 더하고 HLOD 자료의 id와 지문도 쓴다
+    // (Docs/Design/Hlod 5.5절).
     // 언제나 참이다. 오류: 등록 전 InvalidArgument, 굽는 레벨이 색인에 없음 NotFound, 쿠커의 오류,
     // 할당 실패.
     Result<bool> WriteDerivedKey(NuggetKeyWriter& writer, const AssetIndexEntry& entry,
@@ -127,8 +129,8 @@ public:
     // ULevel::MapBuildData). 스트리밍 레벨은 자료를 자기 패키지에 나눠
     // 싣으므로 Through다(자료의 텍스처만 대상 — 14.17.4절). 쿠킹 패키지의 참조는 Soft
     // 그대로다(자료 실패가 레벨 실패가 되지 않는다 — IGD25). HLOD 자료 간선(태그
-    // LevelHlodDataTagKey)은 Skip이다. 그 밖은 Default다. 할당하지 않고
-    // 상태를 보지 않는다.
+    // LevelHlodDataTagKey)은 그리는 프로파일의 스트리밍 레벨이 자기 자료를 가리킬 때 Through이고
+    // 아니면 Skip이다(Docs/Design/Hlod 5.5절). 그 밖은 Default다. 할당하지 않고 상태를 보지 않는다.
     CookDependencyRule
     ClassifyCookDependency(const AssetIndexEntry& entry, const TargetProfile& profile,
                            const PackageDependencyEntry& dependency) const noexcept override;
