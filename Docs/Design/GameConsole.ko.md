@@ -1,6 +1,6 @@
 # 게임 안 콘솔
 
-기준일: 2027-01-01, 개정 6(GC3의 상세 설계). 구현은 Showcase 세션이 맡는다.
+기준일: 2027-01-01, 개정 7(GC4의 창과 설정). 구현은 Showcase 세션이 맡는다.
 
 실행 중인 게임에서 키 하나(기본 F9)로 여닫는 창이다. 위에는 로그가 흐르고, 맨 아래 줄에 콘솔 명령과 CVar를 입력한다. 출시(Release) 구성으로 만드는 데모에서도 쓴다.
 
@@ -24,7 +24,7 @@
 | 모듈 | 내용 | 의존 |
 |---|---|---|
 | `ConsoleUi`(Runtime, ClientOnly) | 옮긴 `ui::OutputLog`와 줄 목록, `ConsoleHistory`, `ConsoleLogSink`, 실행기 `ConsoleSession`(`ShellConsole`의 새 이름) | UiFramework, Config, Localization |
-| `GameConsole`(Runtime, ClientOnly) | 게임 화면에 붙는 창, 여닫기, 키, 설정 | ConsoleUi, UiWorld, Input |
+| `GameConsole`(Runtime, ClientOnly) | 게임 화면에 붙는 창, 여닫기, 키, 설정 | 공개: UiFramework, Config, Input. 비공개: ConsoleUi, InputActions, PlatformBase, UiWorld |
 
 - Engine 모듈에는 넣지 않는다. `GameplayDebugger`처럼 쓰는 타깃만 의존한다. 서버 타깃에는 들어가지 않는다.
 - UiFramework에 두지 않는 까닭: 실행기가 Config를 쓰는데 UiFramework는 Config를 모른다.
@@ -65,8 +65,8 @@ struct ConfigContextOptions {
 
 ### 4.1 모양과 조작
 
-- 화면 위쪽에 붙고 너비는 화면 전체, 높이는 처음에 화면의 45%다. 아래 테두리를 끌어 20%에서 100%까지 바꾼다. 높이는 사용자 설정에 남는다.
-- viewport의 맨 위 canvas(`GameViewportUi::OverlayLayer()`)에 붙는다. HUD, 메뉴, 옵션창보다 위이고, `SetPlayerUiHidden`으로 게임 UI를 모두 숨겨도 콘솔은 보인다. 전체 화면 canvas는 그때 함께 숨으므로 쓰지 않는다. 바탕은 거의 불투명한 단색이다.
+- 화면 위쪽에 붙고 너비는 화면 전체, 높이는 처음에 화면의 45%다. 아래 테두리를 끌어 20%에서 100%까지 바꾼다. 놓으면 높이를 사용자 설정(`heightRatio`)에 적는다.
+- viewport의 맨 위 canvas(`GameViewportUi::OverlayLayer()`)에 붙는다. HUD, 메뉴, 옵션창보다 위이고, `SetPlayerUiHidden`으로 게임 UI를 모두 숨겨도 콘솔은 보인다. 전체 화면 canvas는 그때 함께 숨으므로 쓰지 않는다. 바탕은 거의 불투명한 단색(96%)이다.
 - 위 줄은 찾기와 Filters, 가운데는 로그, 맨 아래는 입력 줄이다. 제안 목록은 입력 줄 위로 열린다(`SuggestionTextBox`의 `MenuPlacement::Above`).
 
 | 조작 | 동작 |
@@ -81,7 +81,18 @@ struct ConfigContextOptions {
 - Enter를 콘솔이 따로 가로채지 않는다. 조합 중의 키는 편집 칸이 다룬다. 한국어 IME가 "확정, 이어서 Enter"로 보내면 마지막 음절까지 든 줄이 한 번 실행된다.
 - Esc의 세 단계는 편집 칸이 처리하지 않고 올려 보낸 누름에서만 센다. `revertTextOnEscape`는 끈 채로 둔다.
 - 닫을 때는 포커스를 먼저 비우고 숨긴다. 조합하던 글자는 확정되어 입력 줄에 남고 실행되지 않는다.
-- 여는 키는 `game_console.keys`다(UE `ConsoleKeys`처럼 여럿, 기본 `["F9"]`). 모르는 이름은 Warning 한 번을 남기고 뺀다. 남은 것이 없으면 키로는 열리지 않는다. 글자를 내는 키(예: `` ` ``)로 열거나 닫으면, 그 키의 놓음이나 다음 누름이 오기 전의 글자만 버린다. 글자가 오지 않는 자판에서 다음 글자를 잃지 않게 한다.
+- 여는 키는 설정 `keys`다(UE `ConsoleKeys`처럼 여럿, 비었으면 F9). 이름은 입력 액션과 같다. 모르는 이름은 Warning 한 번을 남기고 뺀다. 남은 것이 없으면 키로는 열리지 않는다. 바꾼 설정은 다음 프레임부터 통한다. 글자를 내는 키(예: `` ` ``)로 열거나 닫으면, 그 키의 놓음이나 다음 누름이 오기 전의 글자만 버린다. 글자가 오지 않는 자판에서 다음 글자를 잃지 않게 한다.
+
+- 로그를 눌렀다가 입력 줄로 돌아와도 적던 줄을 모두 고르지 않는다. 고르면 다음 글자가 줄을 지운다.
+
+설정은 struct `GameConsoleSettings`이고 branch는 `Game`, 섹션은 `GameConsole`이다.
+
+```json5
+// <Project>/Config/Game.json5
+{ "GameConsole": { "keys": ["F9", "Tilde"], "heightRatio": 0.45 } }
+```
+
+`Engine` branch에 두지 않는다. 그 파일은 전용 서버도 읽는데, 서버는 이 모듈을 링크하지 않아 모르는 섹션이 설정 오류가 된다([전용 서버](BuildTargets/03-Design/03.07-DedicatedServer.ko.md)). 다른 UI 모듈의 설정도 `Game`에 있다.
 
 ### 4.2 입력과 포커스
 
@@ -151,16 +162,20 @@ bool TakeOverlayInputBegan() noexcept;
 // 게임 창 하나의 콘솔이다. 호스트가 만들고 GameViewportUi보다 먼저 지운다. 스레드: 게임 lane.
 class GameConsole {
 public:
-    // 글꼴 셰이퍼가 있어야 한다(글자 없는 콘솔은 띄우지 않는다 — 없으면 NotReady).
+    explicit GameConsole(Allocator& allocator) noexcept;
     Result<void> Attach(GameViewportUi& viewport, const GameConsoleDesc& desc) noexcept;
-    // 여는 키를 본다. 그 사건은 events에서 빼고 넘겨야 하므로 거르기 전에 부른다.
+    // 여는 키를 본다. 참인 사건은 빼고 넘겨야 하므로 거르기 전에 부른다.
     bool HandleKey(const input::InputEvent& event) noexcept;
+    // 글자 크기와 높이를 지금 화면과 설정에 맞추고, 바꾼 높이를 저장한다. 프레임마다 부른다.
+    void Update() noexcept;
     Result<void> Open() noexcept;
     void Close() noexcept;
     bool IsOpen() const noexcept;
 };
 ```
 
+- `Attach`의 오류: 설정 문맥이나 로그가 없으면 `InvalidArgument`, 콘솔 입력을 받지 않는 문맥이면 `Unsupported`(출시 빌드의 기본), viewport를 만들기 전이거나 셰이퍼가 없으면 `NotReady`(글자 없는 콘솔은 띄우지 않는다), 이미 붙었으면 `AlreadyExists`.
+- `Update`가 있는 까닭: 사용자 설정은 쓴 값이 다음 `Sync`에 들어가므로, 파일은 그 뒤의 프레임에 써야 한다. viewport 배율이 바뀌거나 층이 스스로 닫힌 것도 여기서 맞춘다.
 - `GameConsoleDesc`는 설정 문맥, `RingLogSink`, 셰이퍼, 클립보드 함수(`ui::Platform`), 기록을 둘 폴더다. 폴더가 비면 기록은 이번 실행에만 남는다.
 - 실행은 `ConsoleSession`이 한다. 입력한 줄은 `Cmd: <줄>`로 로그에 남고, 거부한 까닭은 Warning으로 남는다.
 - 호스트는 viewport의 Application에 텍스트 입력 서비스를 붙여 둔다(`ui::WindowTextInput`). 없으면 Warning을 남기고, 콘솔은 조합 없이 글자를 받는다.
@@ -219,7 +234,7 @@ public:
 | GC1 | 부품을 `ConsoleUi`로 옮김(동작 변경 없음, 검사 목록과 문구 테이블 포함), 에디터가 새 자리를 씀. 다음 커밋에서 이름(`ConsoleSession`)과 문구 키를 바꿈. **코드 끝(2027-01-01, `feature/console-ui`), 빌드와 시험은 아직 돌리지 않음** |
 | GC2 | `allowConsoleInRelease`, 출시 규칙의 치트 명령 등록 고침, `GetConsoleSettingSources`, 3장의 문서 개정. **코드 끝(2027-01-01, `feature/console-ui`), 빌드와 시험은 아직 돌리지 않음** |
 | GC3 | `GameViewportUi`와 `GameInputFilter`의 덮는 입력 층, UiCore의 텍스트 입력 주인(UI가 코드 리뷰). **코드와 시험 작성 끝(2027-01-01, `feature/console-ui`), 빌드와 시험은 아직 돌리지 않음** |
-| GC4 | `GameConsole` 창, 키, 설정, 기록 |
+| GC4 | `GameConsole` 창, 키, 설정, 기록. **코드와 시험 작성 끝(2027-01-01, `feature/console-ui`), 빌드와 시험은 아직 돌리지 않음** |
 | GC5 | 데모 연결(텍스트 입력 서비스 포함)과 명령, 옵션창의 `Custom`, 화면 확인, 비용 재기 |
 
 GC1에서 정한 것:
@@ -243,6 +258,7 @@ GC2에서 정한 것:
 
 ## 10. 개정
 
+- 개정 7(2027-01-01): GC4의 구현에서 정한 것. 설정을 CVar 대신 `Game` branch의 struct로 두었다. 키의 목록은 CVar로 적을 수 없고, `Engine` branch에 두면 전용 서버가 읽지 못한다. 프레임마다 부르는 `Update`를 더했다.
 - 개정 6(2027-01-01): GC3의 상세 설계. 개정 5대로면 게임 UI를 숨길 때 콘솔도 숨고, IME를 게임의 편집 칸에 빼앗기거나 닫은 뒤 꺼진 채 남았다. 맨 위 canvas와 텍스트 입력의 주인을 더했다. 수정 키, 창 사건, 패드의 처리를 정했다.
 - 개정 5(2027-01-01): 개정 4의 틀린 사실을 바로잡았다. `GetSources`로는 CVar의 출처를 알 수 없어 새 API를 GC2에 더했다.
 - 개정 4(2027-01-01): 옵션창과 콘솔의 우선순위를 줄이 아니라 변수마다 정했다(Game Play 리뷰). 줄째로 건너뛰면 품질 묶음의 나머지 값이 되돌아가고, 창을 열 때만 다시 읽으면 콘솔 값이 덮이는 경우가 남았다.

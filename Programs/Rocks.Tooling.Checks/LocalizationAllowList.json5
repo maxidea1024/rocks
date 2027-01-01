@@ -262,6 +262,7 @@
     {symbol: "FormatTransformRow", name: "out", reason: "output buffer for resolved or copied text"},
     {symbol: "GalleryPageExtension", name: "id", reason: "identifier (id or lookup key), not shown as text"},
     {symbol: "GalleryPageExtension", name: "owner", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
+    {symbol: "GameConsoleDesc", name: "historyDirectory", reason: "path or URL, not translated"},
     {symbol: "GlassSurfaceWidget::GetShapeImage", name: "return", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "GlassSurfaceWidget::SetShapeImage", name: "path", reason: "path or URL, not translated"},
     {symbol: "GraphActionMenu::KeyLabel", name: "return", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},

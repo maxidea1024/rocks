@@ -367,7 +367,8 @@ Result<void> OutputLog::BuildInput(VerticalStack& stack, Args& args) noexcept {
 
     OutputLog* self = this;
     auto built = input.Value()->Initialize(
-        {.onShowingSuggestions = Move(args.onSuggestions),
+        {.listPlacement = args.suggestionPlacement,
+         .onShowingSuggestions = Move(args.onSuggestions),
          .onShowingHistory = Move(args.onHistory),
          .onTextCommitted = SuggestionTextBox::CommitHandler::CreateLambda(
              [self](StringView text, TextCommitReason reason) noexcept {

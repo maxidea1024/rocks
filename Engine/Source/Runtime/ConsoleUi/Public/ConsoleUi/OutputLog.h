@@ -81,6 +81,9 @@ public:
         SuggestionTextBox::HistoryFactory onHistory{};
         // 입력 줄 힌트다(빈 Text면 힌트 없음).
         Text commandHint = OutputLogCommandHint;
+        // 입력 줄의 제안 목록을 둘 자리다. 입력 줄이 화면 아래 끝에 있지 않아도 로그 위로 열려면
+        // Above를 준다.
+        MenuPlacement suggestionPlacement = MenuPlacement::Below;
         // 위 줄(검색·Filters) 오른쪽 끝에 둘 요소다(없으면 두지 않는다 — 서랍의 Dock in Layout
         // 단추, Docs/Design/RocksStrata 44.4.5절).
         SharedPtr<Element> barEnd{};
