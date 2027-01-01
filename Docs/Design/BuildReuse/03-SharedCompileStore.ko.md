@@ -78,25 +78,29 @@ CompileStore/v1/
 
 #### 3.4.1 인자 변경
 
-Windows clang-cl compile에 다음을 더한다(탐침 7.3절: 두 루트·두 stage 디렉터리에서 object byte가 같아졌다).
+Windows clang-cl compile에 다음을 더한다(`ActionGraph.TargetCompileArguments`·`PhysicalUnit`, SCS2에서 구현했다). Debug·Development·Release·Asan에서 두 루트의 object byte가 같다(단독·PCH 소비·묶음 번역 단위 — `WorkspaceIndependenceTests`).
 
 | 인자 | 없애는 것 | UE 근거 |
 |---|---|---|
+| 소스를 루트 기준 상대 경로로 넘김 | 익명 namespace 이름의 해시(`?A0x…`), ThinLTO 모듈 이름, ASan 모듈 이름 | (UE는 VFS로 경로를 맞춘다) |
+| `/clang:-fdiagnostics-absolute-paths` | (없앰이 아니라 유지) 상대 경로로 넘겨도 진단은 지금처럼 절대 경로다 | (없음) |
 | `/Brepro` | COFF timestamp | `VCToolChain.cs:797–800`(clang은 늘 `/Brepro`) |
 | `-Xclang -gno-codeview-command-line` | `LF_BUILDINFO`의 컴파일러 경로·명령줄 | `VCToolChain.cs:564`(VFS 모드) |
-| `/clang:-fdebug-prefix-map=<루트>=.` | 줄 표·타입의 소스 절대 경로 | VFS 모드의 경로 일관화 |
+| `/clang:-fdebug-prefix-map=<루트>\=.\` | 줄 표·타입의 소스 절대 경로 | VFS 모드의 경로 일관화 |
 | `/clang:-fdebug-compilation-dir=.` | 작업 디렉터리 기록 | `VCToolChain.cs:560` |
-| `-object-file-name=<object 파일 이름>` | `S_OBJNAME`의 stage 경로 | (UE는 stage 경로가 없다) |
-| `/clang:-fmacro-prefix-map=<out>\=<고정 철자>\` | 생성 파일 `__FILE__`의 프리셋 이름 | (없음) |
+| `-Xclang -object-file-name=<object 파일 이름>` | `S_OBJNAME`의 stage 경로 | (UE는 stage 경로가 없다) |
+| `/clang:-fmacro-prefix-map=<out>\=out\` | 생성 파일 `__FILE__`의 프리셋 이름 | (없음) |
 
 - `-fmacro-prefix-map=<루트>\=`는 그대로 둔다(로그·assert 위치가 지금과 같다). `-ffile-prefix-map`으로 합치지 않는다 — 그러면 `__FILE__`이 `.\Core\…`로 바뀐다.
-- 출력 폴더용 매크로 매핑은 루트 매핑보다 먼저 맞아야 한다. clang이 여러 매핑 중 무엇을 고르는지(먼저 준 것·가장 긴 것·마지막 것)는 SCS2에서 시험으로 정하고(T2-3) 그 결과에 맞춰 순서를 둔다. 고정 철자는 `out\`로 하고 생성 헤더의 `__FILE__`은 `out\Generated\…`가 된다.
-- object 파일 이름: 지금은 절대 소스 경로의 해시라서(`ObjectOf` — `Fingerprints.Strings([file])[..20]`) 작업 사본마다 다르다. **루트 기준 상대 경로(출력 폴더 아래 파일은 `<O>` 기준)의 해시로 바꾼다.** 그러면 action Id도 작업 사본 사이에 같아진다. 이 이름 변경과 위 인자 추가는 모두 모든 action을 한 번 다시 컴파일하게 하므로 **한 변경(한 병합)으로 묶어** 전체 재컴파일을 한 번만 일으킨다(하위 호환은 두지 않는다).
-- link: `/pdbsourcepath:<루트>`를 더한다. lld-link가 PDB의 상대 소스 경로를 링크한 작업 사본의 절대 경로로 바꾼다(탐침: 다른 루트의 object를 링크한 PDB에 링크한 쪽 경로가 들어갔다). link는 저장하지 않으므로 작업 사본마다 다르다.
-- 도구 빌드 ID(UnityBuildPch 8.7절)는 물리 인자를 정규화해 만들므로 새 인자를 정규화 규칙에 더한다. compile DB·IntelliSense 인자 변환(`IntelliSenseArguments`)은 새 인자를 뺀다.
-- macOS·Android(clang++): `-fdebug-prefix-map=<루트>=.`, `-fdebug-compilation-dir=.`, 출력 폴더 매크로 매핑. Mach-O·ELF에는 timestamp가 없다. 결정성 시험(T2) 통과 전에는 경로 결속이다.
-- Coverage: `-fcoverage-compilation-dir=.`(UE VFS 모드와 같다 — `UBT/Platform/Windows/VCToolChain.cs:559`)와 `-fcoverage-prefix-map=<루트>=.`를 검토한다. llvm-cov가 작업 사본 루트에서 상대 경로를 풀 수 있는지 T2에서 확인하고, 확인 전에는 경로 결속이다.
-- 여러 `-f*-prefix-map`이 함께 맞을 때 clang이 무엇을 고르는지(먼저 준 것·가장 긴 것·마지막 것)는 T2-3에서 정하고, 그 결과로 인자 순서를 정한다(출력 폴더 매핑이 루트 매핑보다 먼저 맞아야 한다).
+- 매핑이 여럿 맞으면 clang 22는 **마지막에 준 것**을 고른다(실측). 그래서 출력 폴더의 매크로 매핑을 루트 매핑 뒤에 둔다. 생성 헤더의 `__FILE__`은 `out\Generated\…`다. 디버그 정보에는 출력 폴더 매핑을 두지 않는다 — 두면 디버거가 없는 폴더를 찾는다.
+- 소스를 절대 경로로 넘기면 접두 매핑을 모두 주어도 익명 namespace가 있는 번역 단위의 object가 다르다(실측 — 7.3절의 첫 탐침에는 익명 namespace가 없어 드러나지 않았다). 논리 명령(compile DB·BuildInfo)은 절대 경로 그대로다.
+- 묶음 번역 단위의 소스 경로는 `out\<프리셋>\Unity\…`다. 프리셋이 같으면 byte가 같고, 다르면 익명 namespace 이름의 해시만 다르다. 내부 연결 이름이라 다른 프리셋의 object를 받아 링크해도 뜻은 같다.
+- object 파일 이름은 `WorkspacePaths.Key`(루트 `<R>`, 출력 폴더 `<O>`)의 해시다. 전에는 절대 소스 경로의 해시였다. action Id도 작업 사본 사이에 같다. **PCH 변형 이름**도 접두 매핑 인자에 든 루트를 같은 규칙으로 바꾼 뒤 해시한다(전에는 작업 사본마다 달랐다).
+- 이름 변경과 위 인자는 모든 action을 한 번 다시 컴파일하게 하므로 한 병합으로 묶는다(하위 호환은 두지 않는다).
+- link: `/pdbsourcepath:<루트>`를 더한다. lld-link가 PDB의 상대 소스 경로를 링크한 작업 사본의 절대 경로로 바꾼다. link는 저장하지 않으므로 작업 사본마다 다르다.
+- 도구 빌드 ID(UnityBuildPch 8.7절)는 새 매핑 인자와 `/pdbsourcepath`의 경로를 경로 키로 바꾼다. IntelliSense 인자 변환(`IntelliSenseArguments`)은 새 인자를 버린다.
+- macOS·Android(clang++)는 아직 바꾸지 않았다. SCS6에서 같은 인자를 넣고 그 기계에서 T2를 통과하면 경로 독립 목록(`ActionGraph.MakesWorkspaceIndependentObjects`)에 더한다.
+- Coverage: 커버리지 기록이 소스의 절대 경로를 담아 object가 다르다(실측). `-fcoverage-compilation-dir=.`와 `-fcoverage-prefix-map`을 더하면 같아지지만, llvm-cov가 작업 사본 루트에서 상대 경로를 푸는지 확인하기 전에는 경로 결속이다(SCS6).
 
 #### 3.4.2 디버깅 영향과 한계
 

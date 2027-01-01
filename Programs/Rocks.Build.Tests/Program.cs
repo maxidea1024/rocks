@@ -141,6 +141,9 @@ try
             case "unity":
                 await UnityTests.RunAsync(request, root, Pass);
                 break;
+            case "workspace":
+                await WorkspaceIndependenceTests.RunAsync(request, root, Pass);
+                break;
             case "pch":
                 await PchTests.RunAsync(request, root, Pass);
                 break;
@@ -226,7 +229,7 @@ try
                 break;
             default:
                 throw new ArgumentException(
-                    $"Unknown test group '{group}'. Groups: core, dependency, step-records, file-identity, action-limits, unity, pch, dynamic, module-table, modular, buildinfo, plan-reuse, ispc, plugins, ownership, action-order, record-checkpoints, include-check, publish, c-language, target-kinds, descriptors, unity-profile, windows-headers, ide-plan, project-files, windows-environment, android-package, ios-package.");
+                    $"Unknown test group '{group}'. Groups: core, dependency, step-records, file-identity, action-limits, unity, pch, workspace, dynamic, module-table, modular, buildinfo, plan-reuse, ispc, plugins, ownership, action-order, record-checkpoints, include-check, publish, c-language, target-kinds, descriptors, unity-profile, windows-headers, ide-plan, project-files, windows-environment, android-package, ios-package.");
         }
 
         if (!coreOnly)
@@ -478,6 +481,9 @@ try
 
         // 정의 헤더·모듈 PCH·작업 파일 분리(UB4). 하위 묶음마다 PASS를 센다.
         await PchTests.RunAsync(request, root, Pass);
+
+        // 작업 사본의 자리에 기대지 않는 object(Docs/Design/BuildReuse 3.4.1절). 하위 묶음마다 PASS를 센다.
+        await WorkspaceIndependenceTests.RunAsync(request, root, Pass);
 
         // IDE 계획 모드와 IntelliSense 모델(Docs/Design/ProjectFiles.ko.md PJ0). 하위 묶음마다 PASS를 센다.
         await IdePlanTests.RunAsync(request, root, Pass);

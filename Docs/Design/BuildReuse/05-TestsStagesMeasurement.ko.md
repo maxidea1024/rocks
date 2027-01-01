@@ -27,7 +27,7 @@
 | SCS1 | 정밀 include 검증([10장](10-IncludeCheck.ko.md)): native key에서 헤더 이름 목록을 빼고 새로 생긴 경쟁 파일과 `__has_include` 답을 본다. shadow로 먼저 넣고, 불일치 0을 확인한 뒤 켰다(2027-01-01). 옛 기록은 다시 컴파일하지 않고 이전한다. 출력 없는 기록 정리. 메타 쪽은 native를 켠 뒤에 한다 | `ActionGraph.cs`(Key), `IncludeInventory.cs`, `IncludeCheck.cs`, `IncrementalStore.cs`, `Executor.cs`, UnityBuildPch 4.1절 개정 |
 | MI3 | 의존 DAG 병렬(2.9절) | `MetadataRunner.cs` |
 | MI4 | MI0 결과에 따라 MetaCompiler 고정 비용 | `Rocks.MetaCompiler/CompilerDriver.cs` |
-| SCS2 | 경로 독립 object(3.4.1절)와 object 이름 변경 — 한 병합으로 묶는다 | `ActionGraph.cs`(`TargetCompileArguments`·`ObjectOf`·link), `Pch.cs`, `BuildInfo.cs`, `ProjectFiles/IntelliSenseArguments.cs`, `CompilationDatabase.cs` |
+| SCS2(구현) | 경로 독립 object(3.4.1절)와 object·PCH 이름 변경 — 한 병합으로 묶는다 | `ActionGraph.cs`(`TargetCompileArguments`·`ObjectOf`·link), `Pch.cs`, `BuildInfo.cs`, `ProjectFiles/IntelliSenseArguments.cs`, `CompilationDatabase.cs` |
 | SCS3 | 저장소 본체: 배치·1차 key 정규화·항목 형식·blob·게시·조회·증분 정리·hook | `Programs/Rocks.Build/CompileStore/`(`StoreLayout`·`StoreKey`·`StoreEntry`·`StoreBlobs`·`StoreCollect` — 클래스당 파일) |
 | SCS4 | native 연결: 판정 순서, 복원, 빌드 끝 게시 대기 목록, 보고·요약 줄, 설정, CI 작업 흐름의 `ROCKS_COMPILE_STORE=off` | `NativeBuildEngine.cs`, `Executor.cs`, `NativeBuildModels.cs`(보고), `Rocks.Build.Cli/Program.cs`, `.github/workflows/foundation.yml` |
 | SCS5 | 메타 결과 공유(3.7절), 도구 경로 독립 빌드(`PathMap`·`ContinuousIntegrationBuild`) | `MetadataRunner.cs`, `ShaderParameterRunner.cs`, `Programs/Directory.Build.props` |
