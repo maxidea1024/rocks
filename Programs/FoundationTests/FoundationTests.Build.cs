@@ -598,6 +598,8 @@ public abstract class TestsModule : ModuleRules
         ["NetDiagnostics"] = ["Config", "ConfigTestFixtures", "NetTestFixtures"],
         // The bot tests join a server session on the in-process network and replicate placed levels of the reflection fixture classes.
         ["NetBots"] = ["NetTestFixtures", "ReflectionTestFixtures"],
+        // The bot tool tests serve their bots from a session on the in-process network (Docs/Design/GameNetworking section 7.58).
+        ["NetBotTool"] = ["NetTestFixtures"],
         // The world navigation system tests (Docs/Design/Navigation 4.6 NV2e) read supported agents from a sealed settings context.
         // The gameplay debugger category tests (Docs/Design/GameplayDebugger section 4.5) look at characters of two agent sizes.
         ["Navigation"] = ["ConfigTestFixtures", "Gameplay", "ObjectSerialization"],
