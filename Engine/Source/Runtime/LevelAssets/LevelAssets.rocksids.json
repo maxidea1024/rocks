@@ -479,246 +479,645 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StreamingCellDataRow::codec",
+      "id": "83fbb656c0db4c06983af2b83212355a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellDataRow::data",
+      "id": "13ac54a13d154e9f87a7f705e2c43743",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellDataRow::rawBytes",
+      "id": "d5b61ce205384eaf90870c1802ee79b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellDataRow::type",
+      "id": "8184b2c74a824a8cbb2362948b1a1b04",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRange::count",
+      "id": "80bd29b0001143b48314868d0ae00cb6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRange::first",
+      "id": "5474546110ac473a9ce6e2ad1aeb1fa7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StreamingCellRecord::actorCount",
       "id": "076120ad1e0c4fcdbf282e0eec840462",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::assets",
       "id": "e3a79b36388e4a2a993c7656fa641d09",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::baseNavigation",
       "id": "faccef9b1fa349eda50dc3f91b7e3082",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::blockOnSlowStreaming",
       "id": "2790bcc33d1a4b169c062ace416252d5",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::body",
       "id": "f3ed519490ed4453be772829e5e788b9",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::bodyCodec",
       "id": "1f1665d8456c476d9a3148f0f8b651be",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::bodyRawBytes",
       "id": "01f2db423cc64ed5873940a94477e8c0",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::bodySubobjects",
       "id": "60dd56c60c674afe9d8c80c443c9a3c5",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::bodyTypes",
       "id": "5f4d9e7176454c85b021296a92fc977b",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::cellMax",
       "id": "26384c3cecce4959b5060a494eefee3c",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::cellMin",
       "id": "60a66d569d33426a8f3d668365034c9f",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::clientOnlyVisible",
       "id": "d285399d7eb741538ea7500f3726d146",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::componentData",
       "id": "9d4a5c35fe30458bb279323dd99e2659",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::contentMax",
       "id": "6b7fa9a3b83448c599e316905a88fe32",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::contentMin",
       "id": "c6c17a9e72f942b39e85b430216aa9f2",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::grid",
       "id": "f6a861137579435fb21696df420f0e22",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::hierarchyLevel",
       "id": "4698374804744c3a9ff4e4668aa13250",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::hlod",
       "id": "b6d6d7f72e3d485ab4edd29c1c505624",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::layers",
       "id": "722a03c8af20408e8121e8c67ad75c89",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::lightingCodec",
       "id": "70c83fe057f54fd0b255d450af68f2f6",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::lightingPart",
       "id": "3f8e10fc492548b1bc3f923bd05b81ff",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::lightingRawBytes",
       "id": "67daac1556034be5ade123cec3c8357d",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::lightingTextures",
       "id": "9a6165ddc7d147789fb3c83c5eabcb05",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::lightingVolume",
       "id": "a39a14d42d94410bb8706c4a2639671b",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::name",
       "id": "6a854b8a95904759a8bc5f61562d8608",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::navigationCodec",
       "id": "f333712660194982b11b0ec860f0b606",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::navigationData",
       "id": "4fe9a3ea159042f0b72c0d9a7f2e21f1",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::navigationRawBytes",
       "id": "c9acad0cfe024a22b023cbe2add43a18",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::objectCount",
       "id": "08085ec22df14345bbea7feb679b38f6",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::priority",
       "id": "3a754a6989474ddb92fef30c8582fb78",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::softReferences",
       "id": "7f40614d26304b57a45b19bc72e779c5",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::spatial",
       "id": "b65ea55109a04a7696f6720fff80444b",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::x",
       "id": "81337a10f77948d0b8d6a4c2a64995fe",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::y",
       "id": "41c5ad2a67f34adea6e78c189caeaf38",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::StreamingCellRecord::z",
       "id": "557ae8c8d32a4fa086e48d780b7b1081",
+      "aliases": [],
+      "retired": true
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::actorCount",
+      "id": "e5c5bc61cbb748daac83acaddaa42428",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::assets",
+      "id": "1ae2f008336847a2917c8f040dc7fc6c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::baseNavigation",
+      "id": "4091bf57b72f4719af05a4dc72514177",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::blockOnSlowStreaming",
+      "id": "6a36c8da919e49a7a39ad5dee6efd7ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::body",
+      "id": "954272626e9e400784d2648265491788",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::bodyCodec",
+      "id": "b156f81e976f474e9d070e581e602445",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::bodyRawBytes",
+      "id": "644aaf7b92ec47468471e78fed259b85",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::cellMax",
+      "id": "2b5b60b67490469293cc53bbe71c1cef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::cellMin",
+      "id": "e4a284b574234d35aeba53f91ad57d31",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::clientOnlyVisible",
+      "id": "ebec676009964f7fb277426776920de9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::contentMax",
+      "id": "d9d46941f46a4fa8b9a685b17c81ec06",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::contentMin",
+      "id": "46f2ac67c165461b81d5734afa8b4f6a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::dataRows",
+      "id": "28b49aad7329482caaa43f9af26b7b57",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::grid",
+      "id": "f4398db6f74d4c85990b1f1eca900898",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::hierarchyLevel",
+      "id": "0173ba15e899452bb949b00bf0b3efee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::hlod",
+      "id": "eb8af9c2640b4023b587b2b7245e4a7f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::layers",
+      "id": "8aa7cc1f29e14d738f6848d8c869de2e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::lightingCodec",
+      "id": "8ebd49274feb495594ea31557c479fba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::lightingPart",
+      "id": "aa19298849364a6b81d9c3c11ead2afc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::lightingRawBytes",
+      "id": "7ecf21fd384d4344a518707aac705509",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::lightingVolume",
+      "id": "0c82becd40ba4b168818d916caeecd8e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::navigationCodec",
+      "id": "7b3744e73aae4d238e3a92047e8c8798",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::navigationData",
+      "id": "51fbe0e260da4cf08478012f0e758988",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::navigationRawBytes",
+      "id": "91d85b6b75594cf398c69544fb120e4a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::objectCount",
+      "id": "50956425906f4442a661c4f471864297",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::priority",
+      "id": "7265003409174164bccfce2740e76a45",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::softReferences",
+      "id": "026b8ca7044347c3ad8799b18e50055c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::spatial",
+      "id": "7d5658b7120b4e8f87b33b49ce5f5717",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::subobjects",
+      "id": "868390f7ed04409394870ccbf54743c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::textures",
+      "id": "9b0afb1b116749fe9522922367d2ba6f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::types",
+      "id": "8acf56a5fc234fa5a4e50688b0e1de5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::x",
+      "id": "00d4af17e91e4ec0a7005812f2c1733d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::y",
+      "id": "390c6f0261bf49c99b14d11e173f5fd6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRow::z",
+      "id": "a25e55a3851c4f71863bef2575cf5bd0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellTable::assetIndices",
+      "id": "aa864f3879034be08e40d415bad7c343",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellTable::assets",
+      "id": "3638c6fdecda492c8d7966b6293feb50",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellTable::bulks",
+      "id": "7b50f4f76a6e4796aaa44a3b6f4a9367",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellTable::cells",
+      "id": "da7191007ff2476c90136eeaaf5943dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellTable::dataEntities",
+      "id": "bb68c2615465456390a317ffdb3626f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellTable::dataHashes",
+      "id": "80e0d9b0b04c423eac343ba901bb27d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellTable::dataRows",
+      "id": "924c03c2274448e4852908910a1c08c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellTable::dataSubPaths",
+      "id": "5d6e45b5c07e41a3967cb9be4ec875fa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellTable::dataTypes",
+      "id": "146721a8b67a4167bc5baea31de822d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellTable::layers",
+      "id": "8d6904aaa710472383d6ed82806e87e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellTable::names",
+      "id": "bea557f786a74fe4acd2d7b80b515094",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellTable::softIndices",
+      "id": "113533dcd6d64373b1368f81cd099081",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellTable::subobjectIndices",
+      "id": "ad3b23cd23824665a71e0a7d45f64482",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellTable::subobjects",
+      "id": "af1a9491484c454583f1184b37552ab0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellTable::textureIndices",
+      "id": "f733a6af38dd4a30bbabae98180509dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellTable::typeIndices",
+      "id": "4526d31bd9694bffae9ca76d8fabab65",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellTable::types",
+      "id": "0ad9286e58564f599a1e3a9759bcac69",
       "aliases": [],
       "retired": false
     },
@@ -829,8 +1228,36 @@
     },
     {
       "kind": "type",
+      "name": "rocks::StreamingCellDataRow",
+      "id": "3c5c4d5145884f7f8c5c33d551717bc0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StreamingCellRange",
+      "id": "98e3bf07cf3640408c820ca93372a488",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::StreamingCellRecord",
       "id": "75be958577b14de3a5d7370b89a18123",
+      "aliases": [],
+      "retired": true
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StreamingCellRow",
+      "id": "9699798b4f50476ab2221e562469bdc2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StreamingCellTable",
+      "id": "e1aebf47be5f4d34bb88d6e32b28ae53",
       "aliases": [],
       "retired": false
     },

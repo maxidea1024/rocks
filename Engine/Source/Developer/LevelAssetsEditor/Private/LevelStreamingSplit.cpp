@@ -7,7 +7,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <LevelAssets/StreamingActorDescriptor.generated.h>
 #include <LevelAssets/StreamingCellLimits.h>
-#include <LevelAssets/StreamingCellRecord.generated.h>
+#include <LevelAssets/StreamingCellRecord.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>

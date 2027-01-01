@@ -54,7 +54,7 @@ UE `GenerateObjectsClusters`(1.2.6절)와 같다. 묶음과 셀 배치(3.3절)�
 
 | 필드 | 형 | 뜻 |
 | --- | --- | --- |
-| `streamingCells` | `Array<StreamingCellRecord>` | 셀 표(열쇠 순 — 3.3절 열쇠 비교, 결정적) |
+| `streamingCells` | `StreamingCellTable` | 셀 표(열쇠 순 — 3.3절 열쇠 비교, 결정적). 저장하는 모양은 3.12절이고, 셀 하나는 `ReadStreamingCell`이 `StreamingCellRecord`로 꺼낸다 |
 | `streamingLayerTypes` | `Array<WorldLayerType>` | `WorldStreamingSettings::layers`와 같은 순서의 층 종류. 런타임은 층 에셋을 읽지 않으므로 쿠킹이 옮겨 적는다. 색인에 없는 층은 `Editor`다 |
 
 기존 본문 필드(`body`·`bodyTypes`·`bodySubobjects`·`objectCount`·`actorCount`·`assetReferences`·`softReferences`·`entityLevels`·`componentData`·`navigationData`·`lightingData`)는 **주 본문**의 것이다.
@@ -92,7 +92,7 @@ UE `GenerateObjectsClusters`(1.2.6절)와 같다. 묶음과 셀 배치(3.3절)�
 4. `entityLevels`(SoftEntityId가 가리키는 레벨 — Prefab 14.8절)는 주 Level 것 그대로다(셀은 같은 레벨 에셋의 일부다 — 4.8절).
 5. navigation 자료는 셀에 나눠 싣는다(3.11절). 구운 조명도 셀에 나눠 싣고 `lightingData`는 비운다. 조명 자료 패키지는 함께 쿠킹하지 않고 그 텍스처만 대상이다(Ignis 14.17.4절 IG13b). 유도 키에 조명 자료의 id와 콘텐츠 해시를 넣는다.
 6. 쿠킹 키: 본문·기술자 표·WorldSettings 값은 이미 패키지 콘텐츠 해시에 든다. 처리기 버전 Guid를 올린다(출력 모양이 바뀜). 층 에셋은 Soft 의존이라 콘텐츠 해시에 들지 않는데 셀 나누기는 층의 종류(`layerType`)를 읽는다. 그래서 레벨 처리기의 유도 키에 저장한 의존 가운데 지금 색인에 있는 `WorldLayerAsset`의 수와 층마다 (id, 색인의 패키지 지문)을 쓴다. 층을 고치면 지문이, 지우면 수가 바뀌어 레벨을 다시 쿠킹한다. 저장할 때 없던 층은 의존 표에 없으므로, 나중에 만들면 레벨을 다시 저장해야 한다.
-7. 상한: `streamingDescriptors`·`streamingCells`·`componentData`(레벨과 셀)는 원소 1,048,576개까지다(`Level::actors`·`MaxLevelObjects`와 같다). 배열 필드의 기본 상한 65,536이면 그보다 Actor가 많은 레벨을 저장하지 못한다.
+7. 상한: `streamingDescriptors`·`streamingCells`·`componentData`(레벨과 셀)는 원소 1,048,576개까지다(셀 표는 셀과 데이터 행 배열의 상한이다 — `Level::actors`·`MaxLevelObjects`와 같다). 배열 필드의 기본 상한 65,536이면 그보다 Actor가 많은 레벨을 저장하지 못한다.
 
 셀 본문의 로드 검증: 지금 쿠킹 로드 검증(`CheckLevelActors`)은 모든 `Level`에 WorldSettings 하나를 요구한다. 셀 본문용 검증 지점 `LevelCheckPoint::CookedCell`을 더해 WorldSettings 0개·레벨 스크립트 0개를 요구한다(하나라도 있으면 진단 `DuplicateWorldSettings`·`DuplicateLevelScript` — 주 본문에 이미 있다 — 이고 로드는 `CorruptData`). 쿠킹도 셀 본문을 쓰기 전에 같은 검증을 돌린다. 편입 쪽은 주가 아닌 `Level`의 WorldSettings 0개를 이미 받는다.
 
@@ -204,7 +204,7 @@ Actor는 아니지만 자리가 있어 셀에 나눠 실을 자료다. 첫 사�
 6. 자료의 byte는 공간 자료를 넣은 기능이 셀마다 만들어 `StreamingCellRecord`의 자기 칸에 둔다. 셀 나누기는 내용을 모른다.
 7. 넣는 기능은 둘이다: navigation 묶음(NV9)과 볼륨 라이트맵 벽돌(Ignis IG13e). 레벨 쿠킹이 이 순서로 한 입력에 잇고, 번호의 구간은 `LevelStreamingSplitState`(`NavigationRegions`·`VolumeRegions`)가 가른다. 기능은 `StreamingCellPlan::regions`를 바로 읽지 않는다.
 
-## 3.12 셀 표의 저장 모양(WS9, 설계 — 교차 검증 반영, 구현 전)
+## 3.12 셀 표의 저장 모양(WS9, 코드 작성 — 빌드와 재현 확인 전)
 
 쿠킹한 레벨의 셀 표는 에셋 패키지의 그래프에 든다. 그 그래프의 한도는 레벨 본문의 한도보다 작아서, 셀이 많은 맵은 쿠킹에 실패한다. 셀의 뜻(3.6절)은 그대로 두고 저장하는 모양만 바꾼다.
 

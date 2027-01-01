@@ -86,7 +86,7 @@ struct BoundsCook {
             return false;
         }
 
-        for (const StreamingCellRecord& cell : level.asset->streamingCells) {
+        for (const StreamingCellRecord& cell : level.cells) {
             if (Near(cell.contentMin, low) && Near(cell.contentMax, high)) {
                 return true;
             }

@@ -2,7 +2,7 @@
 
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
-#include <LevelAssets/StreamingCellRecord.generated.h>
+#include <LevelAssets/StreamingCellRecord.h>
 #include <LevelAssets/WorldLayerAsset.generated.h>
 #include <LevelAssets/WorldLayerAsset.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>

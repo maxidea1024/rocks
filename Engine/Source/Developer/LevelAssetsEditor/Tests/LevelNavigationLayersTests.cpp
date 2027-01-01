@@ -8,7 +8,7 @@
 
 #include <Base/InitializerList.h>
 #include <LevelAssets/LevelAsset.generated.h>
-#include <LevelAssets/StreamingCellRecord.generated.h>
+#include <LevelAssets/StreamingCellRecord.h>
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
@@ -261,7 +261,7 @@ TEST(LevelNavigationLayers_EmbeddedInstancesDoNotMixLayers) {
         CookedStreamingLevel level(scene, cooked, 1);
         REQUIRE(level.asset != nullptr);
         bool leftOut = false;
-        for (const StreamingCellRecord& cell : level.asset->streamingCells) {
+        for (const StreamingCellRecord& cell : level.cells) {
             const bool nightOnly = cell.layers.Size() == 1 && cell.layers[0] == NightIndex;
             CHECK(cell.baseNavigation == !nightOnly);
             leftOut = leftOut || nightOnly;
@@ -352,7 +352,7 @@ TEST(LevelNavigationLayers_CellsAndTryoutFollowTheList) {
     CookedStreamingLevel level(scene, cooked, 1);
     REQUIRE(level.asset != nullptr);
     REQUIRE(tryout.Prepare(nullptr));
-    const Array<StreamingCellRecord>& cells = level.asset->streamingCells;
+    const Array<StreamingCellRecord>& cells = level.cells;
     REQUIRE(tryout.cells.records.Size() == cells.Size());
     usize leftOut = 0;
     usize listed = 0;
