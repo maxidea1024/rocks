@@ -18,6 +18,6 @@ public sealed class FoliageTools : PluginModuleRules
     // for a surface. DeterministicMath: the logarithm of the procedural random numbers. EngineAssets, Mesh and MeshRepresentation: the vertex colors at the point a trace hits. Material: the blend mode of a
     // surface. MeshTools: the size of the mesh of a foliage type. ModuleLoader: the module object. ProceduralMesh and
     // WorldIntegration: the components foliage grows on. ProductCookProcessors: the registry of the cook processors of plugins.
-    // TargetProfiles: the profile argument of the dependency rule.
-    protected override string[] PrivateDependencies => ["AssetDatabase", "AssetNugget", "AssetRuntime", "Collision", "DeterministicMath", "EngineAssets", "Material", "Mesh", "MeshRepresentation", "MeshTools", "ModuleLoader", "ProceduralMesh", "ProductCookProcessors", "TargetProfiles", "WorldIntegration"];
+    // TargetProfiles: the profile argument of the dependency rule. Task: the workers that grow a procedural forest.
+    protected override string[] PrivateDependencies => ["AssetDatabase", "AssetNugget", "AssetRuntime", "Collision", "DeterministicMath", "EngineAssets", "Material", "Mesh", "MeshRepresentation", "MeshTools", "ModuleLoader", "ProceduralMesh", "ProductCookProcessors", "TargetProfiles", "Task", "WorldIntegration"];
 }

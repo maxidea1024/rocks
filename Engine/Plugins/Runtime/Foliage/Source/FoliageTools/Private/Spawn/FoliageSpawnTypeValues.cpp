@@ -33,6 +33,12 @@ Result<FoliageSpawnTypeValues> FoliageSpawnTypeValues::Capture(ObjectRegistry& r
         return Out::Failure(copied.Error());
     }
 
+    if (auto copied = type.falloffCurve.TryFlattenInto(registry, access, values.falloffCurve);
+        !copied) {
+        return Out::Failure(copied.Error());
+    }
+
+    values.useFalloffCurve = type.useFalloffCurve;
     values.asset = asset;
     values.collisionRadius = type.collisionRadius;
     values.shadeRadius = type.shadeRadius;
@@ -59,6 +65,17 @@ float FoliageSpawnTypeValues::ScaleAt(float age) const noexcept {
     // 곱과 합을 나눠, 플랫폼마다 한 번에 계산하는지에 따라 끝자리가 달라지지 않게 한다.
     const float grown = (proceduralScale.max - proceduralScale.min) * along;
     return proceduralScale.min + grown;
+}
+
+float FoliageSpawnTypeValues::KeepChanceAt(float distance) const noexcept {
+    if (!useFalloffCurve) {
+        return 1.0f;
+    }
+
+    const float chance = falloffCurve.KeyCount() == 0
+                             ? 1.0f - distance
+                             : falloffCurve.EvaluateDeterministic(distance);
+    return math::Clamp(chance, 0.0f, 1.0f);
 }
 
 float FoliageSpawnTypeValues::AgeAfter(float age, int32 steps) const noexcept {

@@ -37,6 +37,10 @@ struct ROCKS_FOLIAGETOOLS_API FoliageSpawnTypeValues {
     // age일 때의 배율이다. 커브의 값은 0–1로 자른다. maxAge가 0이면 다 자란 배율이다.
     float ScaleAt(float age) const noexcept;
 
+    // 볼륨의 가운데에서 distance(0–1)만큼 떨어진 식물을 남길 확률(0–1)이다. 감쇠를 쓰지 않으면
+    // 1이다. 커브에 키가 없으면 1에서 0으로 가는 직선이다.
+    float KeepChanceAt(float distance) const noexcept;
+
     // steps번 자란 뒤의 나이다. maxAge를 넘는 걸음은 세지 않는다. steps가 0 이하면 그대로다.
     float AgeAfter(float age, int32 steps) const noexcept;
 
@@ -72,6 +76,8 @@ struct ROCKS_FOLIAGETOOLS_API FoliageSpawnTypeValues {
     Interval<float> proceduralScale{1.0f, 1.0f};
     // 키가 없으면 나이에 비례한다.
     TangentCurve scaleCurve{FoliageAllocator()};
+    bool useFalloffCurve = false;
+    TangentCurve falloffCurve{FoliageAllocator()};
 };
 
 } // namespace rocks

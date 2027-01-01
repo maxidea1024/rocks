@@ -8,6 +8,7 @@
 
 #include "FoliageNormalSpread.h"
 #include "FoliagePlantMatch.h"
+#include "FoliageVolumePlants.h"
 
 #include <AssetRuntime/AssetManager.h>
 #include <Collision/CollisionProfileTable.h>
@@ -198,6 +199,10 @@ FoliageSurfaceTracer::Trace(const FoliageSurfaceQuery& query,
                                                    query.ignoredPlants->Contains(*plant)))) {
                 continue;
             }
+        }
+
+        if (IsPlantOfFoliageVolumes(*world_, foliage, hit.surface, query.ignoredVolumes)) {
+            continue;
         }
 
         auto surface = SurfaceOf(found.component, found.actor);

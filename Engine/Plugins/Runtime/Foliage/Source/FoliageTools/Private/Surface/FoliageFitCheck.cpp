@@ -8,6 +8,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "FoliagePlantMatch.h"
+#include "FoliageVolumePlants.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
@@ -59,6 +60,7 @@ Result<bool> IsFoliageSupported(FoliageSurfaceTracer& tracer, const FoliageSurfa
         query.segment.start = pose.ground + corner * scale;
         query.segment.end = query.segment.start - up * depth;
         query.self = pose.self;
+        query.ignoredVolumes = pose.ignoredVolumes;
         query.ignoredActors =
             Span<const ObjectHandle>(&pose.selfActor, pose.selfActor.IsNull() ? 0 : 1);
         auto found = tracer.Trace(query);
@@ -126,7 +128,8 @@ Result<bool> IsFoliageClear(FoliageSurfaceTracer& tracer, const FoliageSurfaceHi
         const FoliageSurfaceItem item{overlap.component, overlap.item};
         const auto plant = FoliagePlantAt(foliage, item);
         const bool isIgnored = (plant && (*plant == pose.self || plant == touched)) ||
-                               (isOnFoliage && item == surface.surface);
+                               (isOnFoliage && item == surface.surface) ||
+                               IsPlantOfFoliageVolumes(world, foliage, item, pose.ignoredVolumes);
         if (overlap.blockingHit && !isIgnored &&
             !world.IsActorTemporarilyHiddenInEditor(overlap.actor)) {
             return Result<bool>::Success(false);
