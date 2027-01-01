@@ -443,6 +443,8 @@ bool EvaluateCondition(Context& context, Span<const Token> tokens, uint32 line,
         return context.Fail(ShaderSourceError::InvalidExpression, line, "#if with no expression");
     }
 
+    context.BeginLine();
+
     // defined를 펼치기 전에 1·0으로 바꾼다(피연산자는 펼치지 않는다).
     Array<Token> work(context.allocator);
     for (usize index = 0; index < tokens.Size(); ++index) {

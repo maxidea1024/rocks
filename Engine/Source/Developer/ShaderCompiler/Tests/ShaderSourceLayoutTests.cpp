@@ -143,6 +143,9 @@ TEST(ShaderSourceLayout_CompactKeepsTokensApart) {
                         "int a = 1 P+2;\nint b = -N;\nint c = X+1;\nint d = X-1;\nx G> y;\nS* z;\n",
                         "int a = 1 + +2;\nint b = - -1;\nint c = 0x3e +1;\nint d = 0x3e -1;\n"
                         "x > > y;\n/ * z;\n"));
+    // 숫자 뒤의 점도 그 숫자에 이어지므로 뗀다.
+    CHECK(ExpectCompact("suffix", "#define W 0x00ffu\nuint2 a = W.xx;\nfloat b = 1.0f .x;\n",
+                        "uint2 a = 0x00ffu .xx;\nfloat b = 1.0f .x;\n"));
     // 두 꼴 모두 전처리 숫자 뒤의 부호를 뗀다.
     CHECK(Expect("signs",
                  "#define X 0x3e\n#define E 1e\nint a = X+1;\nint b = E-1;\nint c = 2+1;\n",
@@ -312,6 +315,20 @@ TEST(ShaderSourceLocations_RestoresEveryDiagnosticShape) {
     CHECK(lines.View() == StringView("/Plugin/Test/Main.rsf(9): error: a\n"
                                      "/Plugin/Test/Main.rsf:9: error: b\n"
                                      "/Plugin/Test/Main.rsf(10,1): error: eof"));
+}
+
+TEST(ShaderSourceLocations_RestoresIndentedPragmas) {
+    LocationCase locations;
+    REQUIRE(locations.Make("pragmas"));
+    REQUIRE(locations.test.File("Main.rsf", "int a;\n\n   #pragma   bogusName\nint b;\n"));
+    PreprocessedShader compact(TestAllocator());
+    REQUIRE(locations.Run(ShaderSourceLayout::Compact, compact));
+    String diagnostics(TestAllocator());
+    REQUIRE(diagnostics.TryAssign("/Engine/Generated/CompactSource.rsh(2,1): warning: whole\n"
+                                  "/Engine/Generated/CompactSource.rsh(2,11): warning: name\n"));
+    REQUIRE(RestoreShaderLocations(locations.Source(compact), diagnostics));
+    CHECK(diagnostics.View() == StringView("/Plugin/Test/Main.rsf(3,4): warning: whole\n"
+                                           "/Plugin/Test/Main.rsf(3,14): warning: name\n"));
 }
 
 TEST(ShaderSourceLocations_KeepsWhatItCannotRestore) {
@@ -494,10 +511,36 @@ TEST(ShaderSourceCache_WorksPastItsMemoryLimit) {
         PreprocessedShader compact(TestAllocator());
         REQUIRE(locations.Run(ShaderSourceLayout::Compact, compact));
         String diagnostics(TestAllocator());
-        REQUIRE(diagnostics.TryAssign("/Engine/Generated/CompactSource.rsh(1,5): error: x\n"));
+        // 둘째 줄부터는 앞줄과 같은 파일이다. 캐시에 넣지 않은 원문은 위치를 쓸 때 이미 없다.
+        REQUIRE(diagnostics.TryAssign("/Engine/Generated/CompactSource.rsh(1,5): error: x\n"
+                                      "/Engine/Generated/CompactSource.rsh(2,5): error: y\n"
+                                      "/Engine/Generated/CompactSource.rsh(3,5): error: z\n"));
         REQUIRE(RestoreShaderLocations(locations.Source(compact), diagnostics));
-        CHECK(diagnostics.View() == StringView("/Plugin/Test/Lib/Part.rsh(14,9): error: x\n"));
+        CHECK(diagnostics.View() == StringView("/Plugin/Test/Lib/Part.rsh(14,9): error: x\n"
+                                               "/Plugin/Test/Main.rsf(5,7): error: y\n"
+                                               "/Plugin/Test/Main.rsf(6,5): error: z\n"));
     }
+}
+
+TEST(ShaderPreprocess_ExpansionLimitCountsOneConditionAtATime) {
+    // 조건 하나의 전개는 한도보다 훨씬 작고, 모두 더하면 한도를 넘는다.
+    constexpr uint32 Conditions = 400;
+    String source(TestAllocator());
+    REQUIRE(source.TryAssign("#define LONG (1 + 1 + 1 + 1 + 1 + 1)\n"));
+    for (uint32 index = 0; index < Conditions; ++index) {
+        REQUIRE(source.TryAppend("#if LONG\n#endif\n"));
+    }
+
+    REQUIRE(source.TryAppend("int a;\n"));
+    Case test;
+    REQUIRE(test.Make("conditions"));
+    REQUIRE(test.File("Main.rsf", source.View()));
+    ShaderPreprocessLimits limits;
+    limits.outputBytes = 2048;
+    const ShaderSourceStatus status =
+        PreprocessShader(test.tree, Entry, Span<const ShaderDefine>(), test.shader, limits);
+    PrintStatus("conditions", status);
+    CHECK(status);
 }
 
 } // namespace shader_source_layout_tests_file

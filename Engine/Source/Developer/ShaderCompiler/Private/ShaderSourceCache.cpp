@@ -163,6 +163,13 @@ const CachedSource* ShaderSourceCache::GetFile(StringView virtualPath, bool& tra
         }
     }
 
+    // 메모리 부족은 원문의 성질이 아니므로 캐시에 남기지 않는다.
+    if (made->loadStatus.code == ShaderSourceError::OutOfMemory ||
+        made->normalizeStatus.code == ShaderSourceError::OutOfMemory) {
+        state_->Destroy(made);
+        return nullptr;
+    }
+
     return Add(made, transient);
 }
 
@@ -198,6 +205,12 @@ const CachedSource* ShaderSourceCache::GetGenerated(StringView virtualPath, Stri
     made->normalizeStatus = preprocess_detail::NormalizeSource(bytes, made->path, arena, text);
     if (made->normalizeStatus &&
         !preprocess_detail::LexSource(allocator_, state_->symbols, made->path, text, made->lexed)) {
+        state_->Destroy(made);
+        return nullptr;
+    }
+
+    // 메모리 부족은 원문의 성질이 아니므로 캐시에 남기지 않는다.
+    if (made->normalizeStatus.code == ShaderSourceError::OutOfMemory) {
         state_->Destroy(made);
         return nullptr;
     }

@@ -267,6 +267,13 @@ struct Context {
         return false;
     }
 
+    // 줄 하나의 전개를 시작한다. 남은 토큰이 없어야 한다(한 줄 동안의 텍스트·숨김 집합을 비운다).
+    void BeginLine() noexcept {
+        scratch.Reset();
+        hideSets.Reset();
+        expandedBytes = 0;
+    }
+
     bool OutOfMemory(uint32 line) noexcept {
         return Fail(ShaderSourceError::OutOfMemory, line, "out of memory");
     }

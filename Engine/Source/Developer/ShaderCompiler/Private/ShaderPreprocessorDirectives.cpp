@@ -255,10 +255,7 @@ private:
                 }
             }
 
-            // 남은 토큰이 없으므로 한 줄 동안의 텍스트·숨김 집합을 비운다.
-            context_.scratch.Reset();
-            context_.hideSets.Reset();
-            context_.expandedBytes = 0;
+            context_.BeginLine();
             tokens_.Clear();
             if (!source.AppendTokens(line, serial, tokens_)) {
                 return context_.OutOfMemory(line.firstLine);

@@ -173,8 +173,6 @@ struct Batch {
     ShaderWorkerBatchResult result;
     BatchTicket ticket;
     Array<usize> jobs;
-    // Session::batches_ 안의 자리다.
-    usize position = 0;
 };
 
 // job 하나의 전처리 입력이다(정의와 생성 include). 키를 만들 때, 버린 글을 다시 만들 때, 진단의
@@ -574,9 +572,7 @@ public:
 
     ~Session() noexcept {
         for (Batch* batch : batches_) {
-            if (batch != nullptr) {
-                Destroy(batch);
-            }
+            Destroy(batch);
         }
     }
 
@@ -914,6 +910,11 @@ private:
         }
 
         if (const ShaderSourceStatus again = Preprocess(job, source, out); !again) {
+            if (again.code == ShaderSourceError::OutOfMemory) {
+                Fail(index, ShaderCompileStatus::ToolError, "out of memory");
+                return false;
+            }
+
             Fail(index, ShaderCompileStatus::PreprocessError, ChangedSourceMessage,
                  StringView(again.message));
             return false;
@@ -1193,7 +1194,6 @@ private:
             }
 
             Batch* batch = ::new (memory.Value()) Batch(allocator);
-            batch->position = batches_.Size();
             if (!batches_.TryPushBack(batch)) {
                 Destroy(batch);
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -1308,9 +1308,10 @@ private:
             Collect(batch);
             --posted;
             postedBytes -= batch.request.Size();
-            // 요청과 워커의 답은 더 쓰지 않는다(값은 job 결과로 옮겼다).
-            batches_[batch.position] = nullptr;
-            Destroy(&batch);
+            // 요청과 워커의 답은 더 쓰지 않는다(값은 job 결과로 옮겼다). 채널 스레드가 ticket의
+            // 완료 event에서 아직 나오는 중일 수 있어 묶음 자체는 Session이 끝날 때 없앤다.
+            batch.request = Array<uint8>(state_.allocator);
+            batch.result = ShaderWorkerBatchResult(state_.allocator);
             ticket = next;
         }
 

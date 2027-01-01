@@ -294,6 +294,11 @@ bool NeedsSeparator(StringView left, TokenKind leftKind, StringView right,
         return true;
     }
 
+    // 숫자 뒤의 점은 그 숫자에 이어진다(0x00ffu 뒤의 .x → 0x00ffu.x 하나).
+    if (leftKind == TokenKind::Number && first == '.') {
+        return true;
+    }
+
     // 지수 글자로 끝나는 숫자 뒤의 부호는 그 숫자에 이어진다(0x3e 뒤의 +1 → 0x3e+1 하나).
     if (leftKind == TokenKind::Number &&
         (last == 'e' || last == 'E' || last == 'p' || last == 'P') &&

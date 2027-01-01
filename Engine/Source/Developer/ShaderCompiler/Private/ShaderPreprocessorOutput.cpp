@@ -62,13 +62,12 @@ bool OutputWriter::MoveTo(StringView path, uint32 line) noexcept {
         return false;
     }
 
-    if (positions_ != nullptr && !sameFile) {
-        // 위치의 경로는 캐시에 넣지 않은 원문이 사라진 뒤에도 쓴다.
-        if (!context_.persistent.Copy(path, path_)) {
-            return context_.OutOfMemory(line);
-        }
-    } else {
+    if (positions_ == nullptr) {
         path_ = path;
+    } else if (!sameFile && !context_.persistent.Copy(path, path_)) {
+        // 위치의 경로는 캐시에 넣지 않은 원문이 사라진 뒤에도 쓰므로 사본이다. 같은 파일이면 이미
+        // 만든 사본을 그대로 쓴다.
+        return context_.OutOfMemory(line);
     }
 
     line_ = line;
@@ -199,16 +198,31 @@ bool OutputWriter::PutPragma(uint32 line, StringView text, uint32 serial) noexce
         --end;
     }
 
-    if (layout_ == ShaderSourceLayout::Compact) {
-        while (begin < end && IsBlank(text.Data()[begin])) {
-            ++begin;
-        }
+    while (begin < end && IsBlank(text.Data()[begin])) {
+        ++begin;
+    }
 
+    if (layout_ == ShaderSourceLayout::Compact) {
         if (!StartLine(line, serial)) {
             return false;
         }
-    } else if (!MoveTo(context_.path, line) || (!atLineStart_ && !Write(StringView("\n")))) {
-        return false;
+    } else {
+        if (!MoveTo(context_.path, line)) {
+            return false;
+        }
+
+        if (!atLineStart_) {
+            if (!Write(StringView("\n"))) {
+                return false;
+            }
+
+            lineStart_ = out_.ByteCount();
+        }
+
+        // 위치는 들여쓰기 뒤의 '#'다(두 꼴이 같은 글자를 가리킨다).
+        if (!Write(StringView(text.Data(), begin))) {
+            return false;
+        }
     }
 
     const StringView trimmed(text.Data() + begin, end - begin);
