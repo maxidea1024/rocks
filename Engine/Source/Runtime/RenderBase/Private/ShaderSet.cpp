@@ -462,7 +462,8 @@ bool ShaderSet::RuntimeFeaturesSupported(uint32 features) const noexcept {
     return (features & shader::ShaderFeatureDebugPixelUav) == 0 || device.pixelDebugBuffer;
 }
 
-Result<graphics::ShaderHandle> ShaderSet::DeviceShader(uint32 entry) noexcept {
+Result<graphics::ShaderHandle>
+ShaderSet::DeviceShader(uint32 entry, graphics::PipelineCompileContext* compile) noexcept {
     const EntryState* state = nullptr;
     {
         platform::LockGuard lock(gate_);
@@ -502,6 +503,7 @@ Result<graphics::ShaderHandle> ShaderSet::DeviceShader(uint32 entry) noexcept {
             view_.Value(state->record, shader::ShaderLibraryValueGlesCopyTable);
     }
 
+    code.compile = compile;
     auto created = desc_.device->CreateShader(code);
     if (!created) {
         return created;
@@ -562,15 +564,17 @@ void ShaderSet::Retire() noexcept {
     }
 
     retired_ = true;
+    // 장치 셰이더를 놓기 전에 적는다. 나중에 적으면, 놓은 셰이더를 장치가 거절한 것을 본 작업
+    // 스레드가 집합은 아직 Ready라고 읽어 셰이더의 잘못으로 기억한다.
+    if (State() == ShaderSetState::Ready) {
+        SetState(ShaderSetState::Retired);
+    }
+
     for (EntryState& state : entries_) {
         const uint64 bits = platform::AtomicExchange(&state.published, uint64{0});
         if (bits != 0) {
             desc_.device->Retire(UnpackHandle(bits));
         }
-    }
-
-    if (State() == ShaderSetState::Ready) {
-        SetState(ShaderSetState::Retired);
     }
 }
 

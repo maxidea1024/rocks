@@ -26,6 +26,9 @@ public:
     // epoch의 집합을 쓰는가다.
     bool Uses(uint64 epoch) const noexcept;
 
+    // 회수된 집합을 쓰는가다. 그러면 만들 수 없고, 새 집합으로 바뀌기를 기다린다.
+    bool UsesRetired() const noexcept;
+
     // previous를 next의 같은 셰이더로 바꾸고 lease를 옮긴다. 같은 셰이더가 없거나 코드가
     // 다르면(code는 VS나 CS의 것, pixelCode는 PS의 것) 거짓이고, 이 요청은 버려야 한다.
     bool ReplaceSet(const ShaderSet& previous, ShaderSet& next, const ContentHash& code,

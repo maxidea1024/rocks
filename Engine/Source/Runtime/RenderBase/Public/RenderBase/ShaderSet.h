@@ -289,7 +289,11 @@ public:
     // 지킨다, RenderBase 5.4절 GX11). 실패: Ready 아님 NotReady, Retire됨 Destroyed, 번호 밖
     // InvalidArgument, 항목의 런타임 확인 기능이 장치에 없음 Unsupported(만들지 않는다 — 9.2절),
     // 장치 생성 실패는 그 오류.
-    Result<graphics::ShaderHandle> DeviceShader(uint32 entry) noexcept;
+    //
+    // compile을 걸면 장치가 거절한 까닭을 Device::LastError 대신 거기에 적는다. 장치를 소유하지
+    // 않은 스레드는 걸어야 한다.
+    Result<graphics::ShaderHandle>
+    DeviceShader(uint32 entry, graphics::PipelineCompileContext* compile = nullptr) noexcept;
 
     // 게시한 장치 셰이더 수(시험·통계)다.
     uint32 PublishedShaders() const noexcept;

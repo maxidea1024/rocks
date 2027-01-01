@@ -607,6 +607,7 @@ VkResult VulkanDevice::CreateShaderModule(const DeviceShaderCode& shader,
 
 Result<ShaderHandle> VulkanDevice::CreateShader(const ShaderCodeDesc& desc) noexcept {
     platform::LockGuard lock(gate_);
+    PipelineCompileCall call(compiles_, desc.compile, allocator_);
     const char* reason = "";
     auto created = shaders_.Create(desc, ShaderCodeKind::Spirv, &reason);
     if (!created && created.Error() == ErrorCode::InvalidArgument) {

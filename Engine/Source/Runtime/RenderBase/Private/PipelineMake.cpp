@@ -10,14 +10,14 @@ namespace rocks::render {
 namespace pipeline_make_detail {
 
 constexpr LogCategory LogPipelineMake{"Pipeline"};
-constexpr StringView ShaderRefused = "the device refused a shader of the pipeline";
+constexpr StringView ShaderFailed = "a shader of the pipeline could not be created";
 
 Result<graphics::PipelineHandle> Create(graphics::Device& device, const PipelineWork& work,
                                         graphics::PipelineCompileContext& context,
                                         bool& shaderFailed) noexcept {
     using Outcome = Result<graphics::PipelineHandle>;
     shaderFailed = true;
-    auto first = work.Set().DeviceShader(work.Entry());
+    auto first = work.Set().DeviceShader(work.Entry(), &context);
     if (!first) {
         return Outcome::Failure(first.Error());
     }
@@ -30,7 +30,7 @@ Result<graphics::PipelineHandle> Create(graphics::Device& device, const Pipeline
         return device.CreateComputePipeline(desc);
     }
 
-    auto pixel = work.PixelSet().DeviceShader(work.PixelEntry());
+    auto pixel = work.PixelSet().DeviceShader(work.PixelEntry(), &context);
     if (!pixel) {
         return Outcome::Failure(pixel.Error());
     }
@@ -82,8 +82,7 @@ Result<void> CheckPipelineSets(const ShaderSet& set, const ShaderSet& pixelSet) 
 }
 
 void MakePipeline(graphics::Device& device, const PipelineWork& work,
-                  graphics::PipelineCompileContext& context, bool ownerThread,
-                  PipelineMakeResult& made) noexcept {
+                  graphics::PipelineCompileContext& context, PipelineMakeResult& made) noexcept {
     namespace detail = pipeline_make_detail;
     ShaderSet& set = work.Set();
     ShaderSet& pixelSet = work.PixelSet();
@@ -108,12 +107,11 @@ void MakePipeline(graphics::Device& device, const PipelineWork& work,
     }
 
     const StringView reason(context.error);
-    if (!shaderFailed && !reason.IsEmpty()) {
+    if (!reason.IsEmpty()) {
         made.text.Assign(reason);
-    } else if (ownerThread) {
-        made.text.Assign(device.LastError());
-    } else if (shaderFailed) {
-        made.text.Assign(detail::ShaderRefused);
+    } else {
+        made.text.Assign(shaderFailed ? detail::ShaderFailed
+                                      : StringView(ErrorCodeName(made.pipeline.Error())));
     }
 }
 

@@ -11,6 +11,7 @@
 #include <Graphics/SubresourceStates.h>
 #include <Graphics/StagingPool.h>
 #include <Graphics/TimestampRing.h>
+#include <Platform/Thread.h>
 
 namespace rocks::render::testing {
 
@@ -727,6 +728,34 @@ public:
         pipelineOpen_ = &open;
     }
 
+    // HoldNextPipeline으로 멈춘 호출의 스레드 우선순위다. 멈출 때, 다시 갈 때, 드라이버에서
+    // 돌아온 뒤(end 다음)의 차례다. 그 호출이 끝난 뒤에 읽는다.
+    struct HeldPriorities {
+        platform::ThreadPriority entered = platform::ThreadPriority::Highest;
+        platform::ThreadPriority released = platform::ThreadPriority::Highest;
+        platform::ThreadPriority returned = platform::ThreadPriority::Highest;
+    };
+
+    HeldPriorities LastHeldPriorities() const noexcept {
+        platform::LockGuard lock(pipelineGate_);
+        return heldPriorities_;
+    }
+
+    // CreateShader가 실제 backend처럼 InvalidArgument로 거절하게 한다. 문맥이 걸려 있으면
+    // RefusedShaderText를 적는다.
+    void SetShaderFailure(bool fails) noexcept {
+        platform::LockGuard lock(shaderGate_);
+        failsShaders_ = fails;
+    }
+
+    static constexpr StringView RefusedShaderText = "the recording device refused the shader";
+
+    // 장치 셰이더를 놓을 때마다 잠금 밖에서 부른다(null이면 끈다). 집합을 회수하는 도중을 본다.
+    void SetShaderRetireHook(void (*hook)(void* context) noexcept, void* context) noexcept {
+        shaderRetireHook_ = hook;
+        shaderRetireContext_ = context;
+    }
+
     // CreateShader를 arrivals번째 호출이 들어올 때까지 붙잡는다(명시 gate — 경쟁하는 생성이 모두
     // 장치 생성까지 간 뒤에 게시하게 한다). 0이면 끈다.
     void HoldShaderCreation(uint32 arrivals) noexcept;
@@ -1187,6 +1216,7 @@ private:
     graphics::PipelineCompileMode pipelineCompileMode_ = graphics::PipelineCompileMode::Concurrent;
     platform::ManualResetEvent* pipelineEntered_ = nullptr;
     platform::ManualResetEvent* pipelineOpen_ = nullptr;
+    HeldPriorities heldPriorities_;
     // BeginFrame 실패 주입이다(SetBeginFrameFailure).
     uint32 beginFrameSuccesses_ = 0;
     ErrorCode beginFrameError_ = ErrorCode::None;
@@ -1295,6 +1325,9 @@ private:
     SlotArray<uint8> shaders_;
     platform::ManualResetEvent shaderRelease_{true};
     uint32 shaderHold_ = 0;
+    bool failsShaders_ = false;
+    void (*shaderRetireHook_)(void* context) noexcept = nullptr;
+    void* shaderRetireContext_ = nullptr;
     uint32 shaderArrivals_ = 0;
     uint64 createdShaders_ = 0;
     uint64 retiredShaders_ = 0;

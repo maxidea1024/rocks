@@ -802,6 +802,7 @@ Result<TextureHandle> D3D11Device::CreateWritableTextureView(TextureHandle textu
 // 다른 스레드에서도 부를 수 있다(concurrentResourceCreation, 내부 잠금으로 직렬화한다).
 Result<ShaderHandle> D3D11Device::CreateShader(const ShaderCodeDesc& desc) noexcept {
     platform::LockGuard lock(gate_);
+    PipelineCompileCall call(compiles_, desc.compile, allocator_);
     const char* reason = "";
     auto created = shaders_.Create(desc, ShaderCodeKind::Dxbc, &reason);
     if (!created && created.Error() == ErrorCode::InvalidArgument) {

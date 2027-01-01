@@ -5,7 +5,8 @@
 namespace rocks::graphics {
 
 // 파이프라인을 만드는 호출 하나에 딸린 것이다(Docs/Design/PipelinePrewarm 5.1·5.3절). 부르는 쪽이
-// PipelineDesc::compile, ComputePipelineDesc::compile에 걸어 두 가지를 얻는다.
+// PipelineDesc::compile, ComputePipelineDesc::compile에 걸어 두 가지를 얻는다. 셰이더를 만드는
+// ShaderCodeDesc::compile에도 걸 수 있고, 그때는 실패 문구만 얻는다.
 // - 드라이버가 컴파일하는 동안만 할 일: 장치가 잠금을 놓은 직후 begin을, 다시 쥐기 직전에 end를
 //   부른다. 미리 만드는 작업 스레드는 이 사이에만 우선순위를 내린다. 잠금을 쥔 채 낮은 우선순위로
 //   밀려나면 렌더 lane이 함께 멈추기 때문이다. 한 번 만드는 동안 여러 번 부를 수도 있고(root

@@ -109,6 +109,11 @@ bool QueuedPipeline::Uses(uint64 epoch) const noexcept {
            (pixelSet_ != nullptr && pixelSet_->Epoch() == epoch);
 }
 
+bool QueuedPipeline::UsesRetired() const noexcept {
+    return (set_ != nullptr && set_->State() == ShaderSetState::Retired) ||
+           (pixelSet_ != nullptr && pixelSet_->State() == ShaderSetState::Retired);
+}
+
 bool QueuedPipeline::ReplaceSet(const ShaderSet& previous, ShaderSet& next, const ContentHash& code,
                                 const ContentHash& pixelCode) noexcept {
     namespace detail = queued_pipeline_detail;

@@ -270,6 +270,197 @@ TEST(PipelineCompiler_ReplaceMovesQueuedRequests) {
     CHECK(bench.device.PipelineCreateCalls() == calls);
 }
 
+// 장면은 옛 집합이 회수된 뒤에야 새 집합으로 바꾼다. 그사이에 놀고 있는 작업 스레드가 기다리던
+// 요청을 꺼내 잃어버리지 않고, 바꾼 뒤에는 깨어나 만든다.
+TEST(PipelineCompiler_KeepsRequestsOfARetiredSet) {
+    CacheBench bench;
+    REQUIRE(bench.ready);
+    ShaderSet set(bench.Desc());
+    ShaderSet next(bench.Desc());
+    ShaderSet other(bench.Desc());
+    REQUIRE(bench.Open(set) && bench.Open(next) && bench.Open(other));
+    PipelineCompiler compiler(Heap(), bench.device);
+    compiler.ApplySettings(OneThread());
+    PipelineCache cache(Heap(), bench.device, &compiler);
+    PipelineCache others(Heap(), bench.device, &compiler);
+    Hold hold(bench.device);
+    REQUIRE(others.Request(CacheBench::Request(other), PipelinePriority::Normal));
+    (void)hold.entered.Wait();
+    const auto first = cache.Request(CacheBench::Request(set), PipelinePriority::Required);
+    const auto second =
+        cache.Request(CacheBench::Request(set, TonemapPixelType.hash), PipelinePriority::Normal);
+    const auto last = others.Request(
+        CacheBench::Request(other, CopyTexturePixelType.hash, SecondFormat), PipelinePriority::Low);
+    REQUIRE(first && second && last);
+    set.Retire();
+    hold.open.Signal();
+    // 가장 급하지 않은 것이 끝났다면 앞의 둘은 건너뛴 것이다.
+    CHECK(Settled(others, last.Value()) == PipelineReadiness::Ready);
+    CHECK(cache.Readiness(first.Value()) == PipelineReadiness::Pending);
+    CHECK(cache.Readiness(second.Value()) == PipelineReadiness::Pending);
+    CHECK(compiler.PendingRequired() == 1 && compiler.QueuedCount() == 2);
+    cache.ReplaceSet(set, next);
+    CHECK(Settled(cache, first.Value()) == PipelineReadiness::Ready);
+    CHECK(Settled(cache, second.Value()) == PipelineReadiness::Ready);
+    CHECK(compiler.PendingRequired() == 0 && compiler.QueuedCount() == 0);
+    CHECK(set.LeaseCount() == 0 && next.LeaseCount() == 0);
+}
+
+// 따라가지 않은 요청이 남아 있어도 닫으면 모두 지우고 lease를 놓는다.
+TEST(PipelineCompiler_CloseDropsRequestsOfARetiredSet) {
+    CacheBench bench;
+    REQUIRE(bench.ready);
+    ShaderSet set(bench.Desc());
+    REQUIRE(bench.Open(set));
+    PipelineCompiler compiler(Heap(), bench.device);
+    compiler.ApplySettings(OneThread());
+    PipelineCache cache(Heap(), bench.device, &compiler);
+    Hold hold(bench.device);
+    REQUIRE(cache.Request(CacheBench::Request(set), PipelinePriority::Normal));
+    (void)hold.entered.Wait();
+    const auto queued =
+        cache.Request(CacheBench::Request(set, TonemapPixelType.hash), PipelinePriority::Required);
+    REQUIRE(queued);
+    set.Retire();
+    hold.open.Signal();
+    compiler.Close();
+    CHECK(cache.Readiness(queued.Value()) == PipelineReadiness::Missing);
+    CHECK(compiler.PendingRequired() == 0 && compiler.QueuedCount() == 0);
+    CHECK(set.LeaseCount() == 0);
+}
+
+// 장치 셰이더를 놓는 동안 집합은 이미 Retired다. 아직 Ready라면, 놓은 셰이더를 장치가 거절한 것을
+// 작업 스레드가 셰이더의 잘못으로 기억한다.
+TEST(PipelineCompiler_RetireMarksTheSetFirst) {
+    struct Probe {
+        static void Look(void* context) noexcept {
+            Probe& self = *static_cast<Probe*>(context);
+            ++self.calls;
+            self.retired = self.retired && self.set->State() == ShaderSetState::Retired;
+        }
+
+        const ShaderSet* set = nullptr;
+        uint32 calls = 0;
+        bool retired = true;
+    };
+    CacheBench bench;
+    REQUIRE(bench.ready);
+    ShaderSet set(bench.Desc());
+    REQUIRE(bench.Open(set));
+    PipelineCache cache(Heap(), bench.device);
+    REQUIRE(cache.FindOrCreate(CacheBench::Request(set)));
+    Probe probe;
+    probe.set = &set;
+    bench.device.SetShaderRetireHook(&Probe::Look, &probe);
+    set.Retire();
+    bench.device.SetShaderRetireHook(nullptr, nullptr);
+    CHECK(probe.calls == 2 && probe.retired);
+}
+
+// 작업 스레드는 드라이버가 만드는 동안만 우선순위를 내린다. 렌더 lane이 기다리면 바로 올린다.
+TEST(PipelineCompiler_LowersPriorityInTheDriver) {
+    struct Probe {
+        static void Run(void* context) noexcept {
+            platform::ThreadPriority& seen = *static_cast<platform::ThreadPriority*>(context);
+            (void)platform::TrySetCurrentThreadPriority(platform::ThreadPriority::BelowNormal);
+            if (platform::TrySetCurrentThreadPriority(platform::ThreadPriority::Normal)) {
+                (void)platform::TrySetCurrentThreadPriority(platform::ThreadPriority::BelowNormal);
+            }
+
+            (void)platform::TryGetCurrentThreadPriority(seen);
+        }
+    };
+    // 다시 올릴 수 없는 OS에서는 내리지 않는다.
+    platform::ThreadPriority lowered = platform::ThreadPriority::Normal;
+    platform::Thread probe;
+    REQUIRE(probe.Start(&Probe::Run, &lowered) == platform::ThreadStatus::Success);
+    REQUIRE(probe.Join() == platform::ThreadStatus::Success);
+
+    CacheBench bench;
+    REQUIRE(bench.ready);
+    ShaderSet set(bench.Desc());
+    REQUIRE(bench.Open(set));
+    const bool laneWaits[] = {false, true};
+    for (const bool waits : laneWaits) {
+        PipelineCompiler compiler(Heap(), bench.device);
+        compiler.ApplySettings(OneThread());
+        PipelineCache cache(Heap(), bench.device, &compiler);
+        const GraphicsPipelineRequest request = CacheBench::Request(set);
+        Maker maker;
+        maker.cache = &cache;
+        maker.request = request;
+        platform::Thread lane;
+        {
+            Hold hold(bench.device);
+            REQUIRE(cache.Request(request, PipelinePriority::Normal));
+            (void)hold.entered.Wait();
+            if (waits) {
+                REQUIRE(lane.Start(&Maker::Run, &maker) == platform::ThreadStatus::Success);
+                WaitForWaiter(cache, 1, maker.done);
+            }
+
+            hold.open.Signal();
+            if (waits) {
+                CHECK(lane.Join() == platform::ThreadStatus::Success);
+            }
+
+            compiler.Close();
+        }
+
+        const RecordingDevice::HeldPriorities seen = bench.device.LastHeldPriorities();
+        CHECK(seen.entered == lowered);
+        CHECK(seen.released == (waits ? platform::ThreadPriority::Normal : lowered));
+        CHECK(seen.returned == platform::ThreadPriority::Normal);
+    }
+}
+
+// 장치가 셰이더를 거절한 까닭은 어느 스레드가 만들었든 그 호출의 문구다.
+TEST(PipelineCompiler_ReportsARefusedShader) {
+    CacheBench bench;
+    REQUIRE(bench.ready);
+    ShaderSet set(bench.Desc());
+    REQUIRE(bench.Open(set));
+    PipelineCompiler compiler(Heap(), bench.device);
+    compiler.ApplySettings(OneThread());
+    PipelineCache cache(Heap(), bench.device, &compiler);
+    const GraphicsPipelineRequest request = CacheBench::Request(set);
+    bench.device.SetShaderFailure(true);
+    const auto ticket = cache.Request(request, PipelinePriority::Required);
+    REQUIRE(ticket);
+    CHECK(Settled(cache, ticket.Value()) == PipelineReadiness::Failed);
+    CHECK(cache.FindOrCreate(request).Error() == ErrorCode::InvalidArgument);
+    CHECK(cache.LastFailure().View() == RecordingDevice::RefusedShaderText);
+    cache.ForgetFailures();
+    CHECK(cache.FindOrCreate(request).Error() == ErrorCode::InvalidArgument);
+    CHECK(cache.LastFailure().View() == RecordingDevice::RefusedShaderText);
+    CHECK(bench.device.PipelineCreateCalls() == 0);
+}
+
+// 버린 것을 만드는 도중에 다시 청하면 변화 번호가 커진다. Readiness의 답이 바뀌기 때문이다.
+TEST(PipelineCompiler_ReusingAnAbandonedRequestIsAChange) {
+    CacheBench bench;
+    REQUIRE(bench.ready);
+    ShaderSet set(bench.Desc());
+    ShaderSet other(bench.Desc());
+    REQUIRE(bench.Open(set) && bench.Open(other));
+    PipelineCompiler compiler(Heap(), bench.device);
+    compiler.ApplySettings(OneThread());
+    PipelineCache cache(Heap(), bench.device, &compiler);
+    Hold hold(bench.device);
+    const auto ticket = cache.Request(CacheBench::Request(set), PipelinePriority::Normal);
+    REQUIRE(ticket);
+    (void)hold.entered.Wait();
+    cache.RetireSet(set);
+    CHECK(cache.Readiness(ticket.Value()) == PipelineReadiness::Missing);
+    const uint64 before = cache.Collect();
+    const auto again = cache.Request(CacheBench::Request(other), PipelinePriority::Normal);
+    REQUIRE(again);
+    CHECK(again.Value() == ticket.Value() && cache.Collect() > before);
+    CHECK(cache.Readiness(ticket.Value()) == PipelineReadiness::Pending);
+    hold.open.Signal();
+    CHECK(Settled(cache, ticket.Value()) == PipelineReadiness::Ready);
+}
+
 // 집합을 없애면 기다리던 요청은 지우고, 만드는 중이던 것은 끝난 뒤 Collect가 회수한다.
 TEST(PipelineCompiler_RetireDropsRequests) {
     CacheBench bench;
@@ -593,6 +784,7 @@ TEST(PipelineCompiler_AllocationFailures) {
             CHECK(set.LeaseCount() == 0 && bench.device.LivePipelines() == 0);
         }
 
+        memory.DisableFailure();
         const auto ticket = cache.Request(request, PipelinePriority::Required);
         REQUIRE(ticket);
         CHECK(Settled(cache, ticket.Value()) == PipelineReadiness::Ready);

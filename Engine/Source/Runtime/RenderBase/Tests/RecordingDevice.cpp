@@ -1144,6 +1144,20 @@ Result<TextureHandle> RecordingDevice::CreateTextureView(TextureHandle texture,
     return Result<TextureHandle>::Success(TextureHandle{added.Value()});
 }
 
+// 실제 backend의 PipelineCompileCall처럼, 문맥이 걸린 호출이 끝나면 문구를 적는다(성공하면 비운다).
+static void WriteCompileError(graphics::PipelineCompileContext* compile, StringView text) noexcept {
+    static_assert(RecordingDevice::RefusedPipelineText.ByteCount() <
+                  graphics::PipelineCompileContext::ErrorBytes);
+    static_assert(RecordingDevice::RefusedShaderText.ByteCount() <
+                  graphics::PipelineCompileContext::ErrorBytes);
+    if (compile == nullptr) {
+        return;
+    }
+
+    platform::MemoryCopy(compile->error, text.Data(), text.ByteCount());
+    compile->error[text.ByteCount()] = '\0';
+}
+
 Result<ShaderHandle> RecordingDevice::CreateShader(const ShaderCodeDesc& desc) noexcept {
     if (desc.kind != graphics::ShaderCodeKindOf(Info().backend) || desc.code.IsEmpty()) {
         return Result<ShaderHandle>::Failure(ErrorCode::InvalidArgument);
@@ -1152,6 +1166,11 @@ Result<ShaderHandle> RecordingDevice::CreateShader(const ShaderCodeDesc& desc) n
     bool hold = false;
     {
         platform::LockGuard lock(shaderGate_);
+        WriteCompileError(desc.compile, failsShaders_ ? RefusedShaderText : StringView());
+        if (failsShaders_) {
+            return Result<ShaderHandle>::Failure(ErrorCode::InvalidArgument);
+        }
+
         if (shaderHold_ != 0) {
             ++shaderArrivals_;
             hold = shaderArrivals_ < shaderHold_;
@@ -1176,6 +1195,10 @@ Result<ShaderHandle> RecordingDevice::CreateShader(const ShaderCodeDesc& desc) n
 }
 
 void RecordingDevice::Retire(ShaderHandle shader) noexcept {
+    if (shaderRetireHook_ != nullptr) {
+        shaderRetireHook_(shaderRetireContext_);
+    }
+
     platform::LockGuard lock(shaderGate_);
     if (shaders_.TryRemove(shader.slot)) {
         ++retiredShaders_;
@@ -1234,21 +1257,25 @@ RecordingDevice::EnterPipelineCreation(graphics::PipelineCompileContext* compile
     }
 
     if (entered != nullptr) {
+        HeldPriorities held;
+        (void)platform::TryGetCurrentThreadPriority(held.entered);
         entered->Signal();
         (void)open->Wait();
+        (void)platform::TryGetCurrentThreadPriority(held.released);
+        platform::LockGuard lock(pipelineGate_);
+        heldPriorities_ = held;
     }
 
     if (compile != nullptr && compile->end != nullptr) {
         compile->end(compile->user);
     }
 
-    if (compile != nullptr) {
-        static_assert(RefusedPipelineText.ByteCount() <
-                      graphics::PipelineCompileContext::ErrorBytes);
-        const usize bytes = error != ErrorCode::None ? RefusedPipelineText.ByteCount() : 0;
-        platform::MemoryCopy(compile->error, RefusedPipelineText.Data(), bytes);
-        compile->error[bytes] = '\0';
+    if (entered != nullptr) {
+        platform::LockGuard lock(pipelineGate_);
+        (void)platform::TryGetCurrentThreadPriority(heldPriorities_.returned);
     }
+
+    WriteCompileError(compile, error != ErrorCode::None ? RefusedPipelineText : StringView());
 
     return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
 }

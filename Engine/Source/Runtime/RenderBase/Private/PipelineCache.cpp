@@ -138,6 +138,18 @@ PipelineCacheEntry* PipelineCache::FindLocked(const PipelineCacheKey& key) const
     return found != nullptr ? *found : nullptr;
 }
 
+Result<void> PipelineCache::AddUserLocked(PipelineCacheEntry& entry,
+                                          const PipelineCacheUser& user) noexcept {
+    const bool abandoned = entry.users.IsEmpty();
+    auto added = AddUser(entry, user);
+    if (added && abandoned) {
+        // 버렸던 것을 다시 쓴다. Readiness의 답이 Missing에서 바뀐다.
+        ++changes_;
+    }
+
+    return added;
+}
+
 Result<PipelineCacheEntry*> PipelineCache::AddLocked(PipelineCacheKey&& key,
                                                      const PipelineCacheUser& user) noexcept {
     using Outcome = Result<PipelineCacheEntry*>;
@@ -277,7 +289,7 @@ Result<graphics::PipelineHandle> PipelineCache::FindOrMake(const PipelineWork& w
                 if (found->state == PipelineCacheState::Queued || !IsUser(*found, user)) {
                     return Outcome::Failure(RefuseLocked(ready.Error(), StringView()));
                 }
-            } else if (auto added = AddUser(*found, user); !added) {
+            } else if (auto added = AddUserLocked(*found, user); !added) {
                 return Outcome::Failure(RefuseLocked(added.Error(), StringView()));
             }
 
@@ -330,7 +342,7 @@ Result<graphics::PipelineHandle> PipelineCache::FindOrMake(const PipelineWork& w
             if (work.Set().TryAcquireLease()) {
                 if (work.PixelSet().TryAcquireLease()) {
                     graphics::PipelineCompileContext context;
-                    MakePipeline(device_, work, context, true, made);
+                    MakePipeline(device_, work, context, made);
                     work.PixelSet().ReleaseLease();
                 }
 
@@ -372,7 +384,7 @@ Result<PipelineTicket> PipelineCache::Enqueue(const PipelineWork& work, Pipeline
             if (!IsUser(*found, user)) {
                 return Outcome::Failure(RefuseLocked(ready.Error(), StringView()));
             }
-        } else if (auto added = AddUser(*found, user); !added) {
+        } else if (auto added = AddUserLocked(*found, user); !added) {
             return Outcome::Failure(RefuseLocked(added.Error(), StringView()));
         }
 
@@ -439,7 +451,7 @@ void PipelineCache::CompileQueued(
         context.begin = &DriverPriority::Lower;
         context.end = &DriverPriority::Restore;
         context.user = &priority;
-        MakePipeline(device_, queued->Work(), context, false, made);
+        MakePipeline(device_, queued->Work(), context, made);
         // 상태를 바꾸기 전에 놓는다. 나중에 놓으면 기다리던 Clear가 먼저 돌아가 집합을 없애려다
         // lease에 막힌다.
         queued->ReleaseSets();
@@ -633,6 +645,7 @@ void PipelineCache::DropUsers(const ShaderSet& previous, ShaderSet* next) noexce
     RemovedPipelines removed(device_);
     platform::LockGuard lock(gate_);
     const uint64 epoch = previous.Epoch();
+    bool moved = false;
     for (usize index = entries_.Size(); index > 0; --index) {
         PipelineCacheEntry& entry = *entries_[index - 1];
         // 기다리는 요청은 셰이더를 집합에서 얻으므로 새 집합의 것으로 바꿔 쥔다. 바꾸지 못하면 다른
@@ -644,6 +657,8 @@ void PipelineCache::DropUsers(const ShaderSet& previous, ShaderSet* next) noexce
             continue;
         }
 
+        moved = moved || (entry.state == PipelineCacheState::Queued && next != nullptr &&
+                          entry.queued->Uses(next->Epoch()));
         const bool hadUsers = !entry.users.IsEmpty();
         for (usize at = entry.users.Size(); at > 0; --at) {
             PipelineCacheUser user = entry.users[at - 1];
@@ -678,6 +693,11 @@ void PipelineCache::DropUsers(const ShaderSet& previous, ShaderSet* next) noexce
                 compiler_->MarkRequiredLocked(entry, false);
             }
         }
+    }
+
+    if (moved) {
+        // 작업 스레드는 회수된 집합의 요청을 건너뛰고 잠들었을 수 있다.
+        compiler_->available_.NotifyAll();
     }
 }
 

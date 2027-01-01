@@ -876,6 +876,7 @@ Result<TextureHandle> MetalDevice::CreateWritableTextureView(TextureHandle textu
 
 Result<ShaderHandle> MetalDevice::CreateShader(const ShaderCodeDesc& desc) noexcept {
     platform::LockGuard lock(gate_);
+    PipelineCompileCall call(compiles_, desc.compile, allocator_);
     const char* reason = "";
     auto created = shaders_.Create(desc, ShaderCodeKind::Metallib, &reason);
     if (!created && created.Error() == ErrorCode::InvalidArgument) {

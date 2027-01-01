@@ -30,13 +30,12 @@ struct PipelineMakeResult {
 };
 
 // 장치 셰이더를 얻어 파이프라인을 만든다. 잠금 밖에서 부르고, 두 집합은 그동안 살아 있어야 한다.
-// context의 begin·end·user는 부르는 쪽이 채운다. ownerThread면 backend가 문맥에 적지 않은
-// 실패(장치 셰이더)의 까닭을 Device::LastError에서 가져온다. 다른 스레드는 그 글을 읽을 수 없다.
+// context의 begin·end·user는 부르는 쪽이 채운다. 실패한 까닭은 장치가 context에 적은
+// 것만 쓴다. Device::LastError는 장치에 하나라 다른 호출의 것일 수 있다.
 //
 // 만드는 동안 집합이 회수되면 장치가 사라진 셰이더를 거절할 수 있다. 셰이더의 잘못이 아니므로
 // Destroyed로 바꾸고 기록하지 않는다.
 void MakePipeline(graphics::Device& device, const PipelineWork& work,
-                  graphics::PipelineCompileContext& context, bool ownerThread,
-                  PipelineMakeResult& made) noexcept;
+                  graphics::PipelineCompileContext& context, PipelineMakeResult& made) noexcept;
 
 } // namespace rocks::render

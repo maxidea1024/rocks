@@ -144,18 +144,21 @@ void PipelineCompiler::Run(Worker& worker) noexcept {
     while (true) {
         // 로그는 잠금을 놓은 뒤에 적는다.
         PipelineMakeResult made;
-        RemovedPipelines removed(device_);
         platform::LockGuard lock(gate_);
-        while (!closed_ && queued_ == 0) {
+        // 여기서 지우는 항목에는 파이프라인이 없으므로 잠금 안에서 해제한다. 잠금을 놓은 뒤에는
+        // 캐시도, 캐시가 쓰던 allocator도 사라졌을 수 있다.
+        RemovedPipelines removed(device_);
+        PipelineCacheEntry* entry = NextReadyLocked();
+        while (!closed_ && entry == nullptr) {
             (void)available_.Wait(gate_);
+            entry = NextReadyLocked();
         }
 
         if (closed_) {
             return;
         }
 
-        PipelineCacheEntry& entry = *NextLocked();
-        entry.cache->CompileQueued(entry, worker.thread, lowersPriority_, made, removed);
+        entry->cache->CompileQueued(*entry, worker.thread, lowersPriority_, made, removed);
         // 장치를 잃으면 나머지도 모두 실패한다. 기다리는 쪽이 멈추지 않게 지운다.
         if (!closed_ && device_.IsLost()) {
             StopLocked(removed);
@@ -266,6 +269,18 @@ PipelineCacheEntry* PipelineCompiler::NextLocked() const noexcept {
     for (const Queue& queue : queues_) {
         if (queue.first != nullptr) {
             return queue.first;
+        }
+    }
+
+    return nullptr;
+}
+
+PipelineCacheEntry* PipelineCompiler::NextReadyLocked() const noexcept {
+    for (const Queue& queue : queues_) {
+        for (PipelineCacheEntry* entry = queue.first; entry != nullptr; entry = entry->next) {
+            if (!entry->queued->UsesRetired()) {
+                return entry;
+            }
         }
     }
 

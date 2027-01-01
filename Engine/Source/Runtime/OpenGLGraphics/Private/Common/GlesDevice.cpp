@@ -1699,6 +1699,7 @@ Result<void> GlesDevice::UploadImages(const TextureRecord& record, GLenum target
 }
 
 Result<ShaderHandle> GlesDevice::CreateShader(const ShaderCodeDesc& desc) noexcept {
+    PipelineCompileCall call(compiles_, desc.compile, allocator_);
     const char* reason = "";
     auto created = shaders_.Create(desc, ShaderCodeKind::Essl, &reason);
     if (!created && created.Error() == ErrorCode::InvalidArgument) {

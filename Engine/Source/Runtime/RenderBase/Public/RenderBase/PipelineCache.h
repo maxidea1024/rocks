@@ -215,6 +215,8 @@ private:
     // 만드는 중인 새 항목을 표에 넣는다.
     Result<PipelineCacheEntry*> AddLocked(PipelineCacheKey&& key,
                                           const PipelineCacheUser& user) noexcept;
+    // 이미 있는 항목의 쓰는 쪽에 user를 더한다.
+    Result<void> AddUserLocked(PipelineCacheEntry& entry, const PipelineCacheUser& user) noexcept;
     // 항목을 표와 목록과 큐에서 빼 removed에 넘긴다.
     void RemoveLocked(PipelineCacheEntry& entry, RemovedPipelines& removed) noexcept;
     // 만드는 중인 항목이 끝나기를 기다린다. 작업 스레드가 만들고 있으면 우선순위를 올린다. 돌아오면

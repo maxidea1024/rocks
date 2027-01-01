@@ -94,6 +94,9 @@ private:
     void MarkRequiredLocked(PipelineCacheEntry& entry, bool required) noexcept;
     // 가장 먼저 만들 항목이다(없으면 null). 큐에서 빼지 않는다.
     PipelineCacheEntry* NextLocked() const noexcept;
+    // 가장 먼저 만들 수 있는 항목이다(없으면 null). 회수된 집합의 요청은 건너뛴다. 캐시가 새
+    // 집합으로 바꿔 쥐거나 지울 때까지 제 차례에 그대로 둔다.
+    PipelineCacheEntry* NextReadyLocked() const noexcept;
     // 닫고 큐를 비운다. 스레드는 거두지 않는다.
     void StopLocked(RemovedPipelines& removed) noexcept;
 
