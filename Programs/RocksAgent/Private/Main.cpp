@@ -112,8 +112,7 @@ bool TellChat(Allocator& allocator, platform::LocalConnection& connection,
     StringBuilder<256> line(allocator);
     line.Append(R"({"jsonrpc":"2.0","method":"rocks/chat","params":{"token":")");
     line.Append(token).Append("\"}}\n");
-    return line.Status() &&
-           connection.Write(line.View().Data(), line.View().ByteCount()).status;
+    return line.Status() && connection.Write(line.View().Data(), line.View().ByteCount()).status;
 }
 
 int RunMain(launch::ApplicationContext& context) noexcept {

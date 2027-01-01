@@ -17,10 +17,10 @@ struct KindName {
 };
 
 constexpr KindName KindNames[] = {
-    {"read", AgentChatToolKind::Read},       {"edit", AgentChatToolKind::Edit},
-    {"delete", AgentChatToolKind::Delete},   {"move", AgentChatToolKind::Move},
-    {"search", AgentChatToolKind::Search},   {"execute", AgentChatToolKind::Command},
-    {"think", AgentChatToolKind::Think},     {"fetch", AgentChatToolKind::Fetch},
+    {"read", AgentChatToolKind::Read},     {"edit", AgentChatToolKind::Edit},
+    {"delete", AgentChatToolKind::Delete}, {"move", AgentChatToolKind::Move},
+    {"search", AgentChatToolKind::Search}, {"execute", AgentChatToolKind::Command},
+    {"think", AgentChatToolKind::Think},   {"fetch", AgentChatToolKind::Fetch},
 };
 
 AgentChatToolState StateOf(StringView status) noexcept {
@@ -236,10 +236,10 @@ Result<void> AgentChatReadAcpAnswers(JsonValue options, Array<AgentChatAnswer>& 
         const JsonValue option = options.At(index);
         const StringView kind = AgentChatTextOf(option.Find("kind"));
         AgentChatAnswer answer(answers.GetAllocator());
-        answer.role = kind == "allow_once"          ? AgentChatAnswerRole::AllowOnce
-                      : kind == "allow_always"      ? AgentChatAnswerRole::AllowInChat
+        answer.role = kind == "allow_once"         ? AgentChatAnswerRole::AllowOnce
+                      : kind == "allow_always"     ? AgentChatAnswerRole::AllowInChat
                       : kind.StartsWith("reject_") ? AgentChatAnswerRole::Reject
-                                                    : AgentChatAnswerRole::Other;
+                                                   : AgentChatAnswerRole::Other;
         read = answer.id.TryAssign(AgentChatTextOf(option.Find("optionId")));
         if (read) {
             read = answer.name.TryAssign(AgentChatTextOf(option.Find("name")));

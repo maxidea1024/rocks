@@ -47,9 +47,7 @@ Result<void> AddRun(AssistantDiffKind kind, Span<const StringView> lines,
     const char* const begin = lines[0].Data();
     const StringView last = lines[lines.Size() - 1];
     const usize size = static_cast<usize>(last.Data() + last.ByteCount() - begin);
-    return out.TryPushBack({.kind = kind,
-                            .text = StringView(begin, size),
-                            .lines = lines.Size()});
+    return out.TryPushBack({.kind = kind, .text = StringView(begin, size), .lines = lines.Size()});
 }
 
 Result<void> AddSkipped(usize lines, Array<AssistantDiffRun>& out) noexcept {
@@ -97,8 +95,8 @@ Result<void> MakeAssistantDiff(StringView before, StringView after,
     }
 
     usize tail = 0;
-    while (tail < shorter - head && IsSameLine(oldLines[oldLines.Size() - 1 - tail],
-                                               newLines[newLines.Size() - 1 - tail])) {
+    while (tail < shorter - head &&
+           IsSameLine(oldLines[oldLines.Size() - 1 - tail], newLines[newLines.Size() - 1 - tail])) {
         ++tail;
     }
 
@@ -150,9 +148,8 @@ Result<void> MakeAssistantDiff(StringView before, StringView after,
             while ((i < removed.Size() || j < added.Size()) &&
                    !(i < removed.Size() && j < added.Size() && IsSameLine(removed[i], added[j]))) {
                 const bool drops =
-                    j == added.Size() ||
-                    (i < removed.Size() &&
-                     common[(i + 1) * width + j] >= common[i * width + j + 1]);
+                    j == added.Size() || (i < removed.Size() &&
+                                          common[(i + 1) * width + j] >= common[i * width + j + 1]);
                 if (drops) {
                     ++i;
                 } else {
