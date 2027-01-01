@@ -1,4 +1,5 @@
 #include <AssetRuntime/AssetDiagnosticCode.h>
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -31,6 +32,10 @@ public:
         notices += event.level == LogLevel::Warning && Contains(event.message, "no longer declares")
                        ? 1
                        : 0;
+        emptied += event.level == LogLevel::Warning &&
+                           Contains(event.message, "leaves required field root")
+                       ? 1
+                       : 0;
         unregistered += Contains(event.message, "is not registered") ? 1 : 0;
         return Result<void>::Success();
     }
@@ -47,11 +52,12 @@ public:
     }
 
     uint32 notices = 0;
+    uint32 emptied = 0;
     uint32 unregistered = 0;
 };
 
 struct VanishedLogCapture {
-    VanishedLogCapture() noexcept : logs(allocator, Config()) {
+    VanishedLogCapture() noexcept : logs(allocator, Config()), installed(logs) {
         started = logs.Start().IsOk() && logs.AddSink(counter).IsOk();
     }
 
@@ -65,6 +71,7 @@ struct VanishedLogCapture {
     VanishedLogCounter counter;
     SystemAllocator allocator;
     LogSystem logs;
+    LogInstallScope installed;
     bool started = false;
 };
 
@@ -200,9 +207,11 @@ WorldBodyLoadOptions EditorOptions(AssetDiagnosticCode& code) noexcept {
 
 // SubobjectOwner에서 장면 부분 둘(body·arm)을 지워 대상 쪽에 등록한다. withSceneType이 거짓이면 그
 // Component 타입도 등록하지 않는다(타입까지 지운 경우).
-bool RegisterWithoutSceneParts(Scene& scene, bool withSceneType) noexcept {
+bool RegisterWithoutSceneParts(Scene& scene, bool withSceneType,
+                               bool requireRoot = false) noexcept {
     ClassWithoutSubobject changed(scene.allocator);
-    if (!changed.Begin<SubobjectOwner>() || !changed.Remove("arm") || !changed.Remove("body")) {
+    if (!changed.Begin<SubobjectOwner>() || !changed.Remove("arm") || !changed.Remove("body") ||
+        (requireRoot && !changed.Require("root"))) {
         return false;
     }
 
@@ -243,6 +252,32 @@ TEST(WorldBodyVanished_EditorOpensWithoutThem) {
         CHECK(scene.CommitAll(*stage.Value()) == 1);
         capture.logs.Pump();
         CHECK(capture.counter.notices == 1);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 사라진 부분을 가리키던 필수 필드는 비지만 본문은 열리고, 객체마다 그 필드를 알린다.
+TEST(WorldBodyVanished_EmptiedRequiredFieldIsNoted) {
+    SystemAllocator allocator;
+    for (const bool required : {false, true}) {
+        Scene scene(allocator);
+        REQUIRE(scene.Save(GraphBaseline::Editor, 2));
+        REQUIRE(RegisterWithoutSceneParts(scene, true, required));
+        VanishedLogCapture capture;
+        REQUIRE(capture.started);
+        AssetDiagnosticCode code = AssetDiagnosticCode::None;
+        WorldBodyLoadOptions options = EditorOptions(code);
+        // 레벨 편집 열기와 같다(진단을 받을 hook이 있어야 필수 필드를 본다).
+        options.skipUnknownTypes = true;
+        auto stage = scene.Begin(options);
+        REQUIRE(stage);
+        REQUIRE(ValidateWorldBody(*stage.Value()));
+        CHECK(scene.CommitAll(*stage.Value()) == 1);
+        CHECK(!stage.Value()->ReadOnly());
+        capture.logs.Pump();
+        // 소유 객체마다 한 번이다.
+        CHECK(capture.counter.emptied == (required ? 2u : 0u));
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

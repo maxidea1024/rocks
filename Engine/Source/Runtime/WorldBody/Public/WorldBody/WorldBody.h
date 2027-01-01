@@ -500,6 +500,13 @@ private:
         Guid subobject{};
     };
 
+    // 사라진 부분을 가리키다 비게 된 필수 필드 하나다.
+    struct EmptiedField {
+        uint32 node = 0;
+        TypeId type{};
+        Guid field{};
+    };
+
     // 건너뛰기 때 graph에 주는 hook이다: 타입이 없어 건너뛴 UnknownNodeSkipped를 세고 모든 호출을
     // 호출자 hook(없으면 기본 동작)으로 넘긴다. Validate 스레드 하나가 쓴다.
     class SkipHooks final : public FieldCodecHooks {
@@ -508,6 +515,20 @@ private:
             if (diagnostic.kind == FieldDiagnosticKind::UnknownNodeSkipped &&
                 diagnostic.value != UnknownNodeSkippedSubobject) {
                 ++skipped;
+            }
+
+            // 사라진 노드를 가리키던 필수 필드다(Docs/Design/Prefab/39-VanishedSubobjects.ko.md
+            // 16.46.2절 V9). 원래 비어 있던 필드는 알리지 않는다.
+            if (diagnostic.kind == FieldDiagnosticKind::RequiredMissing && stage != nullptr &&
+                !stage->vanishedNodes_.IsEmpty() && !diagnostic.path.IsEmpty()) {
+                auto summary = stage->NodeSummary(diagnostic.objectIndex);
+                if (summary && summary.Value().removedReferences != 0) {
+                    const EmptiedField field{diagnostic.objectIndex, diagnostic.objectType,
+                                             diagnostic.path[0].fieldId};
+                    if (auto noted = stage->emptiedFields_.TryPushBack(field); !noted) {
+                        return noted;
+                    }
+                }
             }
 
             return user != nullptr ? user->Report(diagnostic) : Result<void>::Success();
@@ -558,6 +579,7 @@ private:
         }
 
         FieldCodecHooks* user = nullptr;
+        WorldBodyStage* stage = nullptr;
         uint32 skipped = 0;
     };
 
@@ -579,6 +601,7 @@ private:
     Array<TypeId> unregisteredTypes_;
     Array<uint32> vanishedNodes_;
     Array<VanishedNotice> vanishedNotices_;
+    Array<EmptiedField> emptiedFields_;
     AssetDiagnosticCode* diagnostic_ = nullptr;
     // 필드 적용 뒤·Required 검사 전 콜백이다(WorldBodyLoadOptions::afterApply).
     Result<void> (*afterApply_)(ConstructionContext&, Span<const ObjectHandle>,

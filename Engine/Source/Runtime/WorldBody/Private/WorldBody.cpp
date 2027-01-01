@@ -905,8 +905,9 @@ WorldBodyStage::WorldBodyStage(Allocator& allocator, ObjectRegistry& registry, T
              WithSkipHooks(options, skipHooks_, skipUnknownTypes, retypedNote_)),
       types_(allocator), subobjects_(allocator), changedDefaults_(allocator),
       skippedTypes_(allocator), unregisteredTypes_(allocator), vanishedNodes_(allocator),
-      vanishedNotices_(allocator) {
+      vanishedNotices_(allocator), emptiedFields_(allocator) {
     skipHooks_.user = options.hooks;
+    skipHooks_.stage = this;
 }
 
 // WorldBodyStage 내부 칸에 닿는 단계 함수들의 문이다.
@@ -1369,6 +1370,45 @@ struct WorldBodyAccess {
         }
     }
 
+    // 사라진 부분을 가리키던 필수 필드를 알린다(V9 — 채우기 전에는 저장과 쿠킹이 거부한다).
+    static void LogEmptiedFields(const WorldBodyStage& stage) noexcept {
+        if (stage.emptiedFields_.IsEmpty()) {
+            return;
+        }
+
+        // 이름을 읽지 못해도 번호로 알린다.
+        Array<GraphNodeTableEntry> entries(stage.allocator_);
+        (void)ReadGraphNodeTable(stage.allocator_, stage.bytes_, stage.limits_, entries);
+        for (const WorldBodyStage::EmptiedField& emptied : stage.emptiedFields_) {
+            StringView object;
+            for (uint32 node = emptied.node + 1; node != 0 && node <= entries.Size();
+                 node = entries[node - 1].outer) {
+                if (!entries[node - 1].name.IsEmpty()) {
+                    object = entries[node - 1].name;
+                    break;
+                }
+            }
+
+            auto type = stage.typeRegistry_.Acquire(emptied.type);
+            StringView field;
+            if (type) {
+                for (const FieldSchema& schema : type.Value().Schema().fields) {
+                    if (schema.id == emptied.field) {
+                        field = StringView(schema.name.Data(), schema.name.Size());
+                        break;
+                    }
+                }
+            }
+
+            Log::Warning(LogWorldBody,
+                         "{Label} leaves required field {Field} of object {Object} (node {Node}, "
+                         "{Class}) empty because it referred to a subobject that is no longer "
+                         "declared; set it before saving",
+                         stage.label_, field, object, emptied.node,
+                         type ? RegisteredTypeName(type.Value()) : StringView());
+        }
+    }
+
     // root 번호 목록을 객체를 만들기 전에 본다(범위·중복·Outer·건너뛴 노드).
     static Result<void> CheckRoots(WorldBodyStage& stage, Span<const uint32> rootNodes) noexcept {
         const usize count = stage.graph_.NodeCount();
@@ -1555,6 +1595,7 @@ struct WorldBodyAccess {
         }
 
         LogVanished(stage);
+        LogEmptiedFields(stage);
         return Result<void>::Success();
     }
 };

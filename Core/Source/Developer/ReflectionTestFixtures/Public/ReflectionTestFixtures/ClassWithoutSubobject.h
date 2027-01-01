@@ -88,6 +88,18 @@ public:
         return true;
     }
 
+    // 필드 name을 필수 필드로 만든다. 그런 필드가 없으면 거짓이다.
+    bool Require(StringView name) noexcept {
+        for (FieldSchema& field : fields_) {
+            if (StringView(field.name.Data(), field.name.Size()) == name) {
+                field.flags |= static_cast<uint32>(FieldFlags::Required);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     // name 선언의 SubobjectGuid를 id로 바꾼다(같은 모양으로 지우고 새로 더한 것과 같다).
     bool ReplaceId(StringView name, const Guid& id) noexcept {
         const usize index = IndexOf(name);
