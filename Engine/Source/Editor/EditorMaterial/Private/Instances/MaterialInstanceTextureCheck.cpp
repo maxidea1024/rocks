@@ -256,17 +256,15 @@ Result<MaterialTextureFinding> CheckFont(EditorPackageSet& packages, const Mater
 }
 
 Text DescribeFontPage(const MaterialTextureFinding& finding) noexcept {
-    const auto page = [&finding](const TextLiteral& text) noexcept {
-        return Text::Format(Text(text), {{"Page", static_cast<int64>(finding.fontPage)},
-                                         {"Count", static_cast<int64>(finding.fontPageCount)}});
-    };
+    const int64 page = finding.fontPage;
     switch (finding.fontIssue) {
     case FontPageIssue::NotPrebaked:
         return Text(NotPrebakedFontText);
     case FontPageIssue::PageOutOfRange:
-        return page(FontPageRangeText);
+        return Text::Format(Text(FontPageRangeText),
+                            {{"Page", page}, {"Count", static_cast<int64>(finding.fontPageCount)}});
     case FontPageIssue::MissingPage:
-        return page(MissingFontPageText);
+        return Text::Format(Text(MissingFontPageText), {{"Page", page}});
     case FontPageIssue::MissingFont:
     case FontPageIssue::None:
         break;
