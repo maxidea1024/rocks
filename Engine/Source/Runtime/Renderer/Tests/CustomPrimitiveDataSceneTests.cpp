@@ -190,15 +190,18 @@ TEST(CustomPrimitiveData_ReshapesOnlyMaterialShadows) {
     const float first[] = {1.0f};
     const float second[] = {2.0f};
     RenderInstanceAdd adds[] = {bench.WithValues(0, first), bench.WithValues(1, first),
-                                bench.WithValues(2, first)};
+                                bench.WithValues(2, first), bench.WithValues(3, first)};
     adds[1].desc.sectionMaterials = renderer_test::CustomDataMaskedSections;
     adds[2].desc.sectionMaterials = renderer_test::CustomDataMaskedSections;
     adds[2].desc.shadowCacheBehavior = render::RenderShadowCacheBehavior::Rigid;
+    adds[3].desc.sectionMaterials = renderer_test::CustomDataDisplacedSections;
     REQUIRE(bench.AddAll(adds));
     REQUIRE(bench.Idle());
     const uint64 added = bench.frame - 1;
-    const RenderCustomPrimitiveDataUpdate updates[] = {
-        {InstanceId(0), second}, {InstanceId(1), second}, {InstanceId(2), second}};
+    const RenderCustomPrimitiveDataUpdate updates[] = {{InstanceId(0), second},
+                                                       {InstanceId(1), second},
+                                                       {InstanceId(2), second},
+                                                       {InstanceId(3), second}};
     SceneChangeList changes;
     changes.customPrimitiveDataUpdates = updates;
     REQUIRE(bench.Apply(changes));
@@ -207,11 +210,14 @@ TEST(CustomPrimitiveData_ReshapesOnlyMaterialShadows) {
           bench.scene.ShadowShapeFrame(1) == bench.frame);
     // 스킨 정점과 같이 Rigid의 그림자는 그대로다.
     CHECK(bench.scene.ShapeFrame(2) == bench.frame && bench.scene.ShadowShapeFrame(2) == added);
+    // 불투명해도 Polyte가 미는 표면은 값으로 모양이 바뀐다.
+    CHECK(bench.scene.ShapeFrame(3) == bench.frame &&
+          bench.scene.ShadowShapeFrame(3) == bench.frame);
 
     // 이전 값만 따라오는 프레임은 모양이 그대로다.
     const uint64 changed = bench.frame;
     REQUIRE(bench.Idle());
-    CHECK(bench.scene.DirtyRows().Size() == 3 && bench.scene.ShapeFrame(1) == changed);
+    CHECK(bench.scene.DirtyRows().Size() == 4 && bench.scene.ShapeFrame(1) == changed);
 }
 
 // 가상 텍스처의 그림은 값이 바뀐 물체의 자리만 다시 그린다.

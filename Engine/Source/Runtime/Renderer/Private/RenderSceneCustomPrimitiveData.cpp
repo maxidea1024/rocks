@@ -36,7 +36,23 @@ Result<void> RenderScene::ReserveCustomPrimitiveData(const SceneChangeList& chan
     return Result<void>::Success();
 }
 
+bool RenderScene::HasDisplacedMaterial(uint32 row,
+                                       const RenderMaterialTable& materials) const noexcept {
+    const auto displaces = [&materials](Span<const RenderMaterialId> sections) noexcept {
+        for (const RenderMaterialId id : sections) {
+            const RenderMaterial* const material = materials.Find(id);
+            if (material != nullptr && material->traits.usesDisplacement) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    return displaces(SectionMaterials(row)) || displaces(PolyteSectionMaterials(row));
+}
+
 void RenderScene::ApplyCustomPrimitiveDataUpdates(const SceneChangeList& changes,
+                                                  const RenderMaterialTable& materials,
                                                   uint64 frame) noexcept {
     for (const RenderCustomPrimitiveDataUpdate& update : changes.customPrimitiveDataUpdates) {
         if (!CheckLive(update.id, "custom primitive data update")) {
@@ -64,7 +80,7 @@ void RenderScene::ApplyCustomPrimitiveDataUpdates(const SceneChangeList& changes
         // 때만 바뀐다.
         ListDirty(row, frame);
         virtualTextureRows_.Touch(row);
-        if (DepthUsesMaterial(row)) {
+        if (DepthUsesMaterial(row) || HasDisplacedMaterial(row, materials)) {
             MarkRowShape(row, frame, ShapeCause::Vertices);
         }
     }

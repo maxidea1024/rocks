@@ -801,7 +801,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
 
     ApplyInstanceGroupUpdates(changes, frame);
     ApplySplineMeshUpdates(changes, materials, frame);
-    ApplyCustomPrimitiveDataUpdates(changes, frame);
+    ApplyCustomPrimitiveDataUpdates(changes, materials, frame);
 
     // Particles 행(53.13절)과 정점이 바뀌는 메시 행의 bounds(추가·변환 뒤)다.
     for (const RenderInstanceBoundsUpdate& update : changes.boundsUpdates) {

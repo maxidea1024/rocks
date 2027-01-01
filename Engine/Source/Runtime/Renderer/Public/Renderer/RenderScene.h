@@ -1283,12 +1283,17 @@ private:
     void SettleSplineMeshes(uint64 frame) noexcept;
     // 값을 받은 적 없는 행이 이번에 값을 받으면 자료를 만든다.
     Result<void> ReserveCustomPrimitiveData(const SceneChangeList& changes) noexcept;
-    void ApplyCustomPrimitiveDataUpdates(const SceneChangeList& changes, uint64 frame) noexcept;
+    void ApplyCustomPrimitiveDataUpdates(const SceneChangeList& changes,
+                                         const RenderMaterialTable& materials,
+                                         uint64 frame) noexcept;
     // 직전 프레임에 바뀌었고 이번에 그대로인 행은 이전 값을 지금 값에 맞춘다.
     void SettleCustomPrimitiveData(uint64 frame) noexcept;
     // 그림자나 깊이 그리기가 행의 머티리얼을 쓰는가다(random과 custom data가 그림자 모양을 바꿀 수
     // 있다).
     bool DepthUsesMaterial(uint32 row) const noexcept;
+    // 표면을 미는 머티리얼이 있는가다. Polyte는 그런 섹션을 깊이 방식과 상관없이 머티리얼로
+    // 래스터한다.
+    bool HasDisplacedMaterial(uint32 row, const RenderMaterialTable& materials) const noexcept;
     // GPU 행 목록에 행을 넣는다(MarkDirty와 달리 묶음의 모든 자리를 표시하지 않는다).
     void ListDirty(uint32 row, uint64 frame) noexcept;
 

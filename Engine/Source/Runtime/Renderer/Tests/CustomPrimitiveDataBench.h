@@ -19,7 +19,8 @@ namespace rocks::renderer_test {
 // 장면보다 오래 산다.
 struct CustomDataMaterials {
     CustomDataMaterials() noexcept
-        : masked(materialAllocator, MaskedOptions()), painted(materialAllocator, PaintedOptions()) {
+        : masked(materialAllocator, MaskedOptions()), painted(materialAllocator, PaintedOptions()),
+          displaced(materialAllocator, DisplacedOptions()) {
     }
 
     static TestMaterialOptions MaskedOptions() noexcept {
@@ -38,15 +39,26 @@ struct CustomDataMaterials {
         return options;
     }
 
+    // 불투명하지만 Polyte가 표면을 밀어 그린다.
+    static TestMaterialOptions DisplacedOptions() noexcept {
+        TestMaterialOptions options;
+        options.usesDisplacement = true;
+        options.shaderSet = 0x5D;
+        return options;
+    }
+
     SystemAllocator materialAllocator;
     TestMaterial masked;
     TestMaterial painted;
+    TestMaterial displaced;
 };
 
 inline constexpr render::RenderMaterialId CustomDataMasked{SlotHandle{1, 1}};
 inline constexpr render::RenderMaterialId CustomDataPainted{SlotHandle{2, 1}};
+inline constexpr render::RenderMaterialId CustomDataDisplaced{SlotHandle{3, 1}};
 inline constexpr render::RenderMaterialId CustomDataMaskedSections[1] = {CustomDataMasked};
 inline constexpr render::RenderMaterialId CustomDataPaintedSections[1] = {CustomDataPainted};
+inline constexpr render::RenderMaterialId CustomDataDisplacedSections[1] = {CustomDataDisplaced};
 inline constexpr render::RenderVirtualTextureId CustomDataTexture{AssetId{Guid{0x4350, 1}}};
 
 // 장면, GPU Scene과 장치 버퍼 사본에 값을 가진 물체를 넣고 값을 바꾼다.
@@ -58,9 +70,10 @@ inline constexpr render::RenderVirtualTextureId CustomDataTexture{AssetId{Guid{0
 struct CustomDataBench : CustomDataMaterials, GroupBench {
     explicit CustomDataBench(uint32 maxRows = 4096, uint32 growthRows = 4096) noexcept
         : GroupBench(maxRows, growthRows) {
-        ready = ready && masked.ready && painted.ready &&
+        ready = ready && masked.ready && painted.ready && displaced.ready &&
                 materials.table.Add(CustomDataMasked, masked.Desc()).IsOk() &&
-                materials.table.Add(CustomDataPainted, painted.Desc()).IsOk();
+                materials.table.Add(CustomDataPainted, painted.Desc()).IsOk() &&
+                materials.table.Add(CustomDataDisplaced, displaced.Desc()).IsOk();
     }
 
     render::RenderInstanceAdd WithValues(uint32 index, Span<const float> floats,
