@@ -423,6 +423,8 @@ private:
     Array<NetSchemaField> fields_;
     Array<NetValueNode> nodes_;
     Array<String> groups_;
+    // 열거형 노드마다의 값 표다. nodes_의 choices가 가리킨다.
+    Array<Array<int64>> choices_;
     // InitializeState가 복사하는 상태다.
     Array<uint64> initialState_;
     // 필드마다 CounterCount개다. 원자적으로 더한다.

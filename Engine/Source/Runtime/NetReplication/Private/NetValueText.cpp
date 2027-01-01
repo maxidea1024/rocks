@@ -1,3 +1,4 @@
+#include "NetEnumCell.h"
 #include "NetExactReals.h"
 #include "NetRealCell.h"
 #include "NetScalarCell.h"
@@ -103,15 +104,20 @@ void ValueText::WriteSigned(ValueKind kind, uint64 value) noexcept {
 }
 
 void ValueText::WriteEnumeration(const NetValueNode& node, const uint8* cell) noexcept {
-    const uint64 value = node.minimum + scalar_cell::LoadUnsigned(node.stateSize, cell);
+    const int64 value = enum_cell::Load(node, cell);
+    if (node.enumeration == nullptr) {
+        WriteSigned(node.kind, static_cast<uint64>(value)); // 캡처의 이름 표에는 이름이 없다
+        return;
+    }
+
     for (const EnumeratorSchema& known : node.enumeration->values) {
-        if (known.value == static_cast<int64>(value)) {
+        if (known.value == value) {
             Put(NetEnumeratorName(known));
             return;
         }
     }
 
-    WriteSigned(node.enumeration->underlying, value); // flag를 섞은 값이다
+    WriteSigned(node.enumeration->underlying, static_cast<uint64>(value)); // flag를 섞은 값이다
 }
 
 void ValueText::WriteReal(const NetValueNode& node, const uint8* cell) noexcept {

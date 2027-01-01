@@ -219,6 +219,56 @@ TEST(NetSchemaNames_UnusableNodesAreNotRead) {
     CHECK((!array.IsReadable() && !array.isSound));
 }
 
+// 열거형은 순번이 가리키는 값을 숫자로 보인다.
+TEST(NetSchemaNames_EnumerationsShowTheirValues) {
+    const auto made = [](Span<const int64> values, NetSchemaNames& names, Table& table) noexcept {
+        table.writer.WriteU32LE(static_cast<uint32>(values.Size()));
+        for (const int64 value : values) {
+            table.writer.WriteU64LE(static_cast<uint64>(value));
+        }
+
+        if (values.IsEmpty()) {
+            table.writer.WriteU64LE(0);
+            table.writer.WriteU64LE(5);
+        }
+
+        table.writer.WriteU32LE(0); // RPC
+        return names.TryRead(table.bytes.View()).IsOk();
+    };
+    const auto shown = [](const NetSchemaNames& names, uint32 bits, uint8 body) noexcept {
+        SystemAllocator system;
+        StringBuilder<64> out(system);
+        CHECK(DescribeNetNoteValue(names.TypeAt(0)->fields[0], {.start = 0, .bits = bits},
+                                   Span<const uint8>(&body, 1), out));
+        String copy(NetAllocator());
+        CHECK(copy.TryAssign(out.View()));
+        return copy;
+    };
+    constexpr auto Enumeration = NetValueForm::Enumeration;
+    const int64 stances[] = {-2, 0, 500};
+    Table table(Enumeration, NetMathType::None, ValueKind::Int16);
+    NetSchemaNames names;
+    REQUIRE(made(stances, names, table));
+    CHECK(shown(names, 2, 0).View() == StringView("-2"));
+    CHECK(shown(names, 2, 2).View() == StringView("500"));
+    CHECK(shown(names, 2, 3).View() == StringView("0x3")); // 없는 순번이다
+
+    Table flags(Enumeration, NetMathType::None, ValueKind::UInt8);
+    REQUIRE(made({}, names, flags));
+    CHECK(shown(names, 3, 5).View() == StringView("5"));
+
+    // 차례가 틀리거나 겹친 표, 수보다 짧은 표는 거절한다.
+    const int64 unsorted[] = {1, 0};
+    const int64 repeated[] = {1, 1};
+    Table first(Enumeration, NetMathType::None, ValueKind::Int16);
+    CHECK(!made(unsorted, names, first));
+    Table second(Enumeration, NetMathType::None, ValueKind::Int16);
+    CHECK(!made(repeated, names, second));
+    Table cut(Enumeration, NetMathType::None, ValueKind::Int16);
+    cut.writer.WriteU32LE(NumericLimits<uint32>::Max());
+    CHECK((!cut.IsReadable() && !cut.isSound));
+}
+
 // 모르는 것이 든 표는 다른 판의 것이다. 아는 데까지만 읽으면 틀린 이름을 보인다.
 TEST(NetSchemaNames_UnknownContentIsRefused) {
     for (const bool isLonger : {false, true}) {

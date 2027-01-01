@@ -14,7 +14,7 @@ namespace rocks::net {
 namespace {
 
 constexpr uint8 CaptureMagic[] = {'R', 'N', 'E', 'T', 'C', 'A', 'P', 0};
-constexpr uint32 CaptureFormatVersion = 5;
+constexpr uint32 CaptureFormatVersion = 6;
 // 항목 하나에 본문과 주석의 자리를 이만큼씩 준다. 이보다 작은 패킷만 오면 개수가 먼저 찬다.
 constexpr usize CaptureBytesPerEntry = 192;
 

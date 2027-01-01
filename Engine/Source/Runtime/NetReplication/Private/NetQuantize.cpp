@@ -18,6 +18,8 @@ constexpr double SettledMargin = 1.0e-6;
 // 정규형을 찾는 되풀이의 상한이다. 순환은 동률인 성분 사이를 오가므로 이보다 짧다.
 constexpr uint32 MaxSettleRounds = 8;
 constexpr uint32 RotationIndexBits = 2;
+// 짧은 형식에서 뺄 수 있는 첫 성분(z)이다.
+constexpr uint32 UprightFirstLargest = 2;
 
 // 0을 정확히 담는 대칭 격자의 반쪽 칸 수다. 격자 번호는 [0, 2 × half]이고 half가 0이다. 가장 큰 bit
 // 패턴 하나는 쓰지 않는다.
@@ -129,6 +131,14 @@ uint64 PackRotation(const Quaternion<double>& rotation, uint32 bitCount) noexcep
     }
 
     return packed | (uint64{largest} << shift);
+}
+
+// 수직축으로만 도는 회전인지다. x와 y가 0의 칸이고 뺀 성분이 z나 w다. 그때 x와 y는 앞의 두 칸에
+// 있다.
+bool IsUprightRotation(uint64 packed, uint32 bitCount) noexcept {
+    const uint64 zero = HalfSteps(bitCount);
+    return (packed & NetLowBitMask(2 * bitCount)) == (zero | (zero << bitCount)) &&
+           (packed >> (3 * bitCount)) >= UprightFirstLargest;
 }
 
 // 뺀 성분이 나머지보다 뚜렷하게 큰지다.
@@ -369,18 +379,38 @@ Quaternion<double> DequantizeRotation(uint64 packed, uint32 bitCount) noexcept {
 }
 
 void WriteRotation(NetBitWriter& writer, uint64 packed, uint32 bitCount) noexcept {
+    const uint64 largest = packed >> (3 * bitCount);
+    const bool isUpright = IsUprightRotation(packed, bitCount);
+    writer.WriteBool(isUpright);
+    if (isUpright) {
+        writer.WriteBool(largest != UprightFirstLargest);
+        WriteComponents(writer, packed >> (2 * bitCount), bitCount, 1);
+        return;
+    }
+
     WriteComponents(writer, packed, bitCount, 3);
-    writer.WriteBits(packed >> (3 * bitCount), RotationIndexBits);
+    writer.WriteBits(largest, RotationIndexBits);
 }
 
 uint64 ReadRotation(NetBitReader& reader, uint32 bitCount, bool single) noexcept {
-    const uint64 components = ReadComponents(reader, bitCount, 3);
-    const uint64 largest = reader.ReadBits(RotationIndexBits);
+    uint64 packed = 0;
+    if (reader.ReadBool()) {
+        const uint64 zero = HalfSteps(bitCount);
+        const uint64 largest = UprightFirstLargest + (reader.ReadBool() ? 1 : 0);
+        packed = zero | (zero << bitCount) |
+                 (ReadComponents(reader, bitCount, 1) << (2 * bitCount)) |
+                 (largest << (3 * bitCount));
+    } else {
+        packed = ReadComponents(reader, bitCount, 3);
+        packed |= reader.ReadBits(RotationIndexBits) << (3 * bitCount);
+        if (IsUprightRotation(packed, bitCount)) {
+            reader.MarkFailed(); // 짧은 형식으로 싣는다
+        }
+    }
+
     // 정규형이 아닌 표기는 위반으로 보지 않고 맞춘다. 동률 판정은 실수 계산이라 다른 CPU의 상대와
     // 한 칸 다를 수 있다.
-    return reader.HasFailed()
-               ? 0
-               : SettleRotation(components | (largest << (3 * bitCount)), bitCount, single);
+    return reader.HasFailed() ? 0 : SettleRotation(packed, bitCount, single);
 }
 
 } // namespace rocks::net

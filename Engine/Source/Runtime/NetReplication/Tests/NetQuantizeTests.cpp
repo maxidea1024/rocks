@@ -343,9 +343,9 @@ TEST(NetQuantize_RotationAndDirectionBitsAreExact) {
     const uint64 rotation = QuantizeRotation(Quatd(0.5, -0.5, 0.5, 0.5), 10, false, clamped);
     const uint64 direction = QuantizeDirection(Vec3d(1.0, 2.0, -3.0), 12, clamped);
     WriteRotation(writer, rotation, 10);
-    CHECK(writer.BitPosition() == 32);
+    CHECK(writer.BitPosition() == 33);
     WriteDirection(writer, direction, 12);
-    CHECK(writer.BitPosition() == 56);
+    CHECK(writer.BitPosition() == 57);
 
     NetBitReader reader(writer.View());
     CHECK(ReadRotation(reader, 10, false) == rotation);
@@ -358,11 +358,64 @@ TEST(NetQuantize_RotationAndDirectionBitsAreExact) {
     CHECK(cut.HasFailed());
 }
 
+// 수직축으로만 도는 회전은 짧은 형식으로 간다. 상태는 같다.
+TEST(NetQuantize_UprightRotationIsShort) {
+    for (const uint32 bits : {NetMinComponentBits, 10U, NetMaxComponentBits}) {
+        for (int32 step = -36; step <= 36; ++step) {
+            const double radians = static_cast<double>(step) * 0.0873;
+            bool clamped = false;
+            const uint64 packed = QuantizeRotation(
+                Quatd::FromUnitAxisAngle(Vec3d::UnitZ(), radians), bits, false, clamped);
+            uint8 bytes[16];
+            NetBitWriter writer{Span<uint8>(bytes)};
+            WriteRotation(writer, packed, bits);
+            CHECK(writer.BitPosition() == bits + 2);
+            NetBitReader reader(writer.View());
+            CHECK(ReadRotation(reader, bits, false) == packed && !reader.HasFailed());
+        }
+    }
+
+    // 다른 축으로 반 바퀴 돌면 남은 두 칸이 0이어도 뺀 성분이 x나 y다.
+    for (const Vec3d axis : {Vec3d::UnitX(), Vec3d::UnitY()}) {
+        bool clamped = false;
+        const uint64 packed = QuantizeRotation(Quatd(axis.x, axis.y, 0.0, 0.0), 10, false, clamped);
+        uint8 bytes[16];
+        NetBitWriter writer{Span<uint8>(bytes)};
+        WriteRotation(writer, packed, 10);
+        CHECK(writer.BitPosition() == 33);
+        NetBitReader reader(writer.View());
+        CHECK(ReadRotation(reader, 10, false) == packed && !reader.HasFailed());
+    }
+}
+
+// 같은 값을 싣는 길은 하나다.
+TEST(NetQuantize_UprightRotationInTheLongFormIsRejected) {
+    bool clamped = false;
+    for (const Quatd value : {Quatd::Identity(), Quatd(0.0, 0.0, 1.0, 0.0)}) {
+        const uint64 packed = QuantizeRotation(value, 10, false, clamped);
+        uint8 bytes[16];
+        NetBitWriter writer{Span<uint8>(bytes)};
+        writer.WriteBool(false);
+        for (uint32 index = 0; index < 3; ++index) {
+            writer.WriteBounded((packed >> (index * 10)) & 1023, 1022);
+        }
+
+        writer.WriteBits(packed >> 30, 2);
+        NetBitReader reader(writer.View());
+        CHECK(ReadRotation(reader, 10, false) == 0 && reader.HasFailed());
+    }
+}
+
 TEST(NetQuantize_UnusedComponentPatternIsRejected) {
     uint8 ones[8];
     platform::MemorySet(ones, 0xFF, sizeof(ones));
     NetBitReader rotation{Span<const uint8>(ones)};
     CHECK(ReadRotation(rotation, 10, false) == 0 && rotation.HasFailed());
+    uint8 longForm[8];
+    platform::MemorySet(longForm, 0xFF, sizeof(longForm));
+    longForm[0] = 0xFE;
+    NetBitReader full{Span<const uint8>(longForm)};
+    CHECK(ReadRotation(full, 10, false) == 0 && full.HasFailed());
     NetBitReader direction{Span<const uint8>(ones)};
     CHECK(ReadDirection(direction, 12) == 0 && direction.HasFailed());
 }

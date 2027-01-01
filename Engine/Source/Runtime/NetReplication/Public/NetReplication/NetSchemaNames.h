@@ -40,12 +40,14 @@ struct NetNamedField {
 };
 
 struct NetNamedType {
-    explicit NetNamedType(Allocator& allocator) noexcept : fields(allocator), rpcs(allocator) {
+    explicit NetNamedType(Allocator& allocator) noexcept
+        : fields(allocator), rpcs(allocator), choices(allocator) {
     }
 
     StringView name{};
     Array<NetNamedField> fields; // NetSchema의 필드 번호 차례
     Array<StringView> rpcs;      // RPC 번호 차례. "Door::Open"
+    Array<Array<int64>> choices; // 열거형 필드의 값 표. 필드의 마디가 가리킨다
 };
 
 class ROCKS_NETREPLICATION_API NetSchemaNames {

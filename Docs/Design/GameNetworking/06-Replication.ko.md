@@ -95,12 +95,12 @@ schema 내용:
 | --- | --- | --- |
 | `bool` | 1 bit | |
 | 정수 | 타입 폭의 가변 길이(8 bit 타입은 8 bit 그대로) | `NetRange`가 있으면 `ceil(log2(max − min + 1))` bit |
-| enum | 최대 값의 bit 수(음수 열거자가 있으면 가장 작은 값부터의 폭). 선언하지 않은 값은 받지 않는다 | |
+| enum | 선언한 값을 작은 것부터 센 순번(값의 수에 드는 bit, 7.71절). flag 묶음은 선언한 bit의 합까지의 범위. 선언하지 않은 값은 받지 않는다 | |
 | `float`·`double` | 그대로(32·64 bit) | `NetRange` + `NetPrecision`이면 고정 소수, `NetPrecision`만 있으면 그 단위 정수의 가변 길이 |
 | `Vec3`·`Vec3d` | 그대로(성분마다 32·64 bit) | `NetPrecision = 1`(위치·속도의 권장값 — 1 cm, 1 cm/s)이면 성분마다 그 단위 정수의 가변 길이. `NetQuantize = Direction`이면 octahedral 2 × 12 bit(`NetBits`로 바꾼다). `NetQuantize = Scale`이면 모두 1일 때 1 bit(6.28절) |
-| `Quat`·`Quatd` | smallest-three, 성분 10 bit(32 bit) | `NetBits`(4–20), `NetQuantize = Full` |
+| `Quat`·`Quatd` | smallest-three, 성분 10 bit(33 bit). 수직축으로만 도는 회전은 12 bit(7.76절) | `NetBits`(4–20), `NetQuantize = Full` |
 | `Rotator` | 축마다 16 bit(0인 축은 1 bit) | `NetQuantize = Full` |
-| `Transform` | 멤버마다 위 규칙(회전 32 bit, 위치·크기 그대로). 필드의 `NetPrecision`은 위치에, `NetBits`는 회전에 적용한다 | |
+| `Transform` | 멤버마다 위 규칙(회전 12·33 bit, 위치·크기 그대로). 필드의 `NetPrecision`은 위치에, `NetBits`는 회전에 적용한다 | |
 | 그 밖의 struct | 멤버를 선언 순서로 펼친다 | 멤버의 지정자 |
 | 객체 참조 | `NetObjectId`와 부분 번호(6.9절) | |
 | `Name`·태그 | 토큰 | |

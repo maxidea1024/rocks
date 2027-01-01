@@ -206,7 +206,9 @@ Result<void> NetValueOps::Read(const NetValueNode& node, NetBitReader& reader, u
         break;
     case NetValueForm::Enumeration: {
         const uint64 offset = reader.ReadBounded(node.span);
-        if (!IsDeclaredEnumValue(*node.enumeration, static_cast<int64>(node.minimum + offset))) {
+        // 순번은 폭 안이면 언제나 선언한 값이다. flag 묶음은 선언하지 않은 bit가 섞일 수 있다.
+        if (node.choices.IsEmpty() &&
+            !IsDeclaredEnumValue(*node.enumeration, static_cast<int64>(node.minimum + offset))) {
             reader.MarkFailed();
         }
 

@@ -94,7 +94,7 @@ struct NetValueNode {
     // 상태에 담는 방식과 조종하지 않는 연결에 보내는 방식이다. Predicted 필드만 둘이 다르다.
     NetEncoding stored{};
     NetEncoding observed{};
-    // RangedInteger·Enumeration: 가장 작은 값의 bit와 폭이다.
+    // RangedInteger·Enumeration: 가장 작은 값의 bit와 폭이다. choices가 있으면 0과 마지막 순번이다.
     uint64 minimum = 0;
     uint64 span = 0;
     // 컨테이너·문자열의 상한이다. FixedArray는 원소 수다.
@@ -108,6 +108,9 @@ struct NetValueNode {
     StringView name{};
     TypeId type{};
     const EnumSchema* enumeration = nullptr;
+    // flag 묶음이 아닌 Enumeration의 선언한 값이다. 작은 것부터이고 겹치지 않는다. 상태와 wire에는
+    // 이 표의 순번이 든다. 비었으면 minimum에서 떨어진 거리다(flag 묶음).
+    Span<const int64> choices{};
     const RuntimeContainerOps* container = nullptr;
     void* (*address)(void* structValue) noexcept = nullptr;
     // 있으면 받은 참조를 이것으로 쓴다(ObjectRef). 없으면 handle을 그대로 둔다: 약한 참조와,

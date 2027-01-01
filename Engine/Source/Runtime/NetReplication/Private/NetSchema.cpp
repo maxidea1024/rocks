@@ -43,7 +43,8 @@ private:
 
 NetSchema::NetSchema(Allocator& allocator) noexcept
     : allocator_(&allocator), name_(allocator), fieldNames_(allocator), fields_(allocator),
-      nodes_(allocator), groups_(allocator), initialState_(allocator), counters_(allocator) {
+      nodes_(allocator), groups_(allocator), choices_(allocator), initialState_(allocator),
+      counters_(allocator) {
 }
 
 Result<UniquePtr<NetSchema>> NetSchema::TryMake(const NetSchemaSource& source,

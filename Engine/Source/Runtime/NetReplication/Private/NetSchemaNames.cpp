@@ -16,7 +16,10 @@
 //   names := u32(타입 수) type*
 //   type  := text u32(필드 수) field* u32(RPC 수) text*
 //   field := text u8(NetValueForm) u8(값 푸는 법이 있음) [value]
-//   value := u8(NetMathType) u8(ValueKind) (u64(최솟값) u64(폭) | encoding(조종하는 연결) encoding)
+//   value := u8(NetMathType) u8(ValueKind)
+//            [range | choices | encoding(조종하는 연결) encoding(나머지)]
+//   range := u64(최솟값) u64(폭)
+//   choices := u32(값의 수) i64(값)*. 작은 것부터다. 수가 0이면 flag 묶음이고 range가 뒤따른다.
 //   text  := u32(byte 수) byte*
 namespace rocks::net {
 namespace {
@@ -160,7 +163,14 @@ void WriteField(ByteWriter& writer, const NetSchema& schema, usize field) noexce
     // 열거형은 숫자로 보인다. 숫자의 부호는 바탕 타입이 정한다.
     const bool isEnumeration = node.form == NetValueForm::Enumeration;
     writer.WriteU8(static_cast<uint8>(isEnumeration ? node.enumeration->underlying : node.kind));
-    if (IsRanged(node.form)) {
+    if (isEnumeration) {
+        writer.WriteU32LE(static_cast<uint32>(node.choices.Size()));
+        for (const int64 value : node.choices) {
+            writer.WriteU64LE(static_cast<uint64>(value));
+        }
+    }
+
+    if (IsRanged(node.form) && node.choices.IsEmpty()) {
         writer.WriteU64LE(node.minimum);
         writer.WriteU64LE(node.span);
     } else if (IsReal(node.form)) {
@@ -181,7 +191,29 @@ bool IsKnownKind(ValueKind kind) noexcept {
     return IntegerBytes(kind) != 0;
 }
 
-void ReadValue(ByteReader& reader, NetNamedField& field) noexcept {
+// 열거형의 값 표다. 작은 것부터이고 겹치지 않아야 한다. 수를 믿고 자리를 잡지 않는다.
+Result<void> ReadChoices(ByteReader& reader, uint32 count, NetValueNode& node,
+                         NetNamedType& type) noexcept {
+    Array<int64> values(NetAllocator());
+    for (uint32 index = 0; index < count && !reader.Failed(); ++index) {
+        const auto value = static_cast<int64>(reader.ReadU64LE());
+        if (!values.IsEmpty() && value <= values.Last()) {
+            reader.MarkFailed();
+        }
+
+        if (auto added = values.TryPushBack(value); !added) {
+            return added;
+        }
+    }
+
+    // 옮겨도 값이 있는 블록은 그대로다.
+    node.choices = values.View();
+    node.span = count - 1;
+    node.stateSize = scalar_cell::BytesForRange(node.span);
+    return type.choices.TryPushBack(Move(values));
+}
+
+Result<void> ReadValue(ByteReader& reader, NetNamedField& field, NetNamedType& type) noexcept {
     NetValueNode node;
     node.form = field.form;
     const uint8 math = reader.ReadU8();
@@ -189,7 +221,14 @@ void ReadValue(ByteReader& reader, NetNamedField& field) noexcept {
     // 모르는 값이면 아래에서 풀 수 없는 것이 된다.
     node.math = static_cast<NetMathType>(math);
     node.kind = static_cast<ValueKind>(kind);
-    if (IsRanged(field.form)) {
+    const uint32 choiceCount = field.form == NetValueForm::Enumeration ? reader.ReadU32LE() : 0;
+    if (choiceCount != 0) {
+        if (auto read = ReadChoices(reader, choiceCount, node, type); !read) {
+            return read;
+        }
+
+        field.isReadable = IsKnownKind(node.kind);
+    } else if (IsRanged(field.form)) {
         node.form = NetValueForm::RangedInteger;
         node.minimum = reader.ReadU64LE();
         node.span = reader.ReadU64LE();
@@ -205,7 +244,7 @@ void ReadValue(ByteReader& reader, NetNamedField& field) noexcept {
             field.observer = NodeWith(node, observed);
         }
 
-        return;
+        return Result<void>::Success();
     } else if (field.form == NetValueForm::Integer) {
         node.stateSize = IntegerBytes(node.kind);
         field.isReadable = IsKnownKind(node.kind);
@@ -215,26 +254,29 @@ void ReadValue(ByteReader& reader, NetNamedField& field) noexcept {
 
     field.controller = node;
     field.observer = node;
+    return Result<void>::Success();
 }
 
-NetNamedField ReadField(ByteReader& reader) noexcept {
+Result<void> ReadField(ByteReader& reader, NetNamedType& type) noexcept {
     NetNamedField field;
     field.name = ReadText(reader);
     const uint8 form = reader.ReadU8();
     const uint8 hasValue = reader.ReadU8();
     if (form > static_cast<uint8>(NetValueForm::KeyedSet) || hasValue > 1) {
         reader.MarkFailed();
-        return field;
+        return Result<void>::Success();
     }
 
     field.form = static_cast<NetValueForm>(form);
     if (hasValue == 1 && !IsReadableForm(field.form)) {
         reader.MarkFailed();
     } else if (hasValue == 1) {
-        ReadValue(reader, field);
+        if (auto read = ReadValue(reader, field, type); !read) {
+            return read;
+        }
     }
 
-    return field;
+    return type.fields.TryPushBack(field);
 }
 
 Result<void> ReadTypes(ByteReader& reader, Array<NetNamedType>& types) noexcept {
@@ -253,7 +295,7 @@ Result<void> ReadTypes(ByteReader& reader, Array<NetNamedType>& types) noexcept 
         }
 
         for (uint32 field = 0; field < fieldCount && !reader.Failed(); ++field) {
-            if (auto added = named.fields.TryPushBack(ReadField(reader)); !added) {
+            if (auto added = ReadField(reader, named); !added) {
                 return added;
             }
         }

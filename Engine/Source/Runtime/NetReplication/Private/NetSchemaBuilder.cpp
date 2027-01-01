@@ -545,6 +545,33 @@ Result<void> NetSchemaBuilder::BuildInteger(NetValueNode& node, const FieldNetMe
     return Result<void>::Success();
 }
 
+Result<Span<const int64>> NetSchemaBuilder::ListChoices(const EnumSchema& schema) noexcept {
+    using Listed = Result<Span<const int64>>;
+    Array<int64> values(*schema_.allocator_);
+    for (const EnumeratorSchema& value : schema.values) {
+        if (auto added = values.TryPushBack(value.value); !added) {
+            return Listed::Failure(added.Error());
+        }
+    }
+
+    values.Sort();
+    usize count = 0;
+    for (const int64 value : values) {
+        if (count == 0 || values[count - 1] != value) {
+            values[count++] = value;
+        }
+    }
+
+    (void)values.TryResize(count); // 줄이기만 한다
+    // 옮겨도 값이 있는 블록은 그대로다.
+    const Span<const int64> listed = values.View();
+    if (auto added = schema_.choices_.TryPushBack(Move(values)); !added) {
+        return Listed::Failure(added.Error());
+    }
+
+    return Listed::Success(listed);
+}
+
 Result<void> NetSchemaBuilder::BuildEnumeration(NetValueNode& node) noexcept {
     const EnumSchema* schema = node.enumeration;
     if (schema == nullptr || schema->values.IsEmpty() ||
@@ -552,27 +579,28 @@ Result<void> NetSchemaBuilder::BuildEnumeration(NetValueNode& node) noexcept {
         return Fail(ErrorCode::InvalidArgument, "the enum schema is missing or empty");
     }
 
-    // 0은 언제나 담는다. 음수 열거자가 있으면 가장 작은 값부터 센다. flag 묶음은 선언한 bit의
-    // 합까지다.
-    int64 lowest = 0;
-    int64 highest = 0;
     if (HasFlag(schema->flags, EnumFlags::Flags)) {
+        // 선언한 bit의 합까지다.
+        int64 highest = 0;
         for (const EnumeratorSchema& value : schema->values) {
             highest |= value.value;
         }
-    } else {
-        for (const EnumeratorSchema& value : schema->values) {
-            lowest = value.value < lowest ? value.value : lowest;
-            highest = value.value > highest ? value.value : highest;
+
+        if (highest < 0) {
+            return Fail(ErrorCode::InvalidArgument, "a flags enum has a negative value");
         }
+
+        node.span = static_cast<uint64>(highest);
+    } else {
+        auto listed = ListChoices(*schema);
+        if (!listed) {
+            return Result<void>::Failure(listed.Error());
+        }
+
+        node.choices = listed.Value();
+        node.span = node.choices.Size() - 1;
     }
 
-    if (highest < 0) {
-        return Fail(ErrorCode::InvalidArgument, "a flags enum has a negative value");
-    }
-
-    node.minimum = static_cast<uint64>(lowest);
-    node.span = static_cast<uint64>(highest) - node.minimum;
     const uint32 cell = scalar_cell::BytesForRange(node.span);
     SetCell(node, cell, cell, NetBitsForRange(node.span));
     return Result<void>::Success();

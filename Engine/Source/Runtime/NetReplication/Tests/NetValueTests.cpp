@@ -126,7 +126,7 @@ TEST(NetValue_EnumAcceptsOnlyDeclaredValues) {
     CHECK(rig.schema);
     for (const int8 value : {int8{-2}, int8{0}, int8{5}}) {
         CHECK(RoundTrips(rig, value));
-        CHECK(rig.bits == 3);
+        CHECK(rig.bits == 2); // 값 셋의 순번이다
     }
 
     // 선언하지 않은 값은 0으로 바꿔 보낸다.
@@ -135,9 +135,42 @@ TEST(NetValue_EnumAcceptsOnlyDeclaredValues) {
     CHECK(rig.Send(&unknown, &received) && received == 0);
     CHECK(rig.schema->ClampedCount(0) == 1);
 
-    const uint8 undeclared[] = {1}; // -2 + 1
+    const uint8 undeclared[] = {3}; // 마지막 순번은 2다
     NetBitReader reader(undeclared);
     CHECK(!rig.schema->Read(0, reader, rig.Client(), NetAudience::Observer, rig.context));
+}
+
+// 폭은 값의 크기가 아니라 수에 달린다. 선언 순서와 겹친 값은 뜻이 없다.
+TEST(NetValue_EnumBitsDependOnTheCount) {
+    constexpr int64 Lowest = NumericLimits<int64>::Min();
+    constexpr int64 Highest = NumericLimits<int64>::Max();
+    constexpr EnumeratorSchema far[] = {Enumerator(Highest), Enumerator(Lowest),
+                                        Enumerator(Highest)};
+    const EnumSchema two{
+        .id = {40, 3}, .name = "Far", .underlying = ValueKind::Int64, .values = far};
+    FieldRig rig({.id = {1, 0}, .name = "far", .kind = ValueKind::Enum, .enumeration = &two});
+    CHECK(rig.schema);
+    // 처음 값은 순번 0이 아니라 선언 순서의 첫 값이다.
+    int64 initial = 0;
+    CHECK(rig.schema->Dequantize(0, rig.Server(), &initial, rig.context) && initial == Highest);
+    for (const int64 value : {Lowest, Highest}) {
+        CHECK(RoundTrips(rig, value));
+        CHECK(rig.bits == 1);
+    }
+
+    CHECK(rig.schema->ClampedCount(0) == 0);
+    int64 unknown = 5;
+    int64 received = 0;
+    CHECK(rig.Send(&unknown, &received) && received == Highest);
+    CHECK(rig.schema->ClampedCount(0) == 1);
+
+    constexpr EnumeratorSchema single[] = {Enumerator(7)};
+    const EnumSchema one{
+        .id = {40, 4}, .name = "Single", .underlying = ValueKind::UInt8, .values = single};
+    FieldRig alone({.id = {1, 0}, .name = "one", .kind = ValueKind::Enum, .enumeration = &one});
+    CHECK(alone.schema);
+    CHECK(RoundTrips(alone, uint8{7}));
+    CHECK(alone.bits == 0);
 }
 
 TEST(NetValue_FlagsEnumAcceptsEveryCombination) {
@@ -752,7 +785,7 @@ TEST(NetValue_DirectionRotationAndAngles) {
         const auto rotation =
             Quaternion<float>(next(), next(), next(), next() + 1.5F).TryNormalize().Value();
         Quaternion<float> receivedRotation;
-        CHECK(rotations.Send(&rotation, &receivedRotation) && rotations.bits == 32);
+        CHECK(rotations.Send(&rotation, &receivedRotation) && rotations.bits == 33);
         CHECK(math::Abs(Dot(rotation, receivedRotation)) > 0.99999F);
 
         const Rotator<double> facing(next() * 90.0, next() * 1000.0, 0.0);

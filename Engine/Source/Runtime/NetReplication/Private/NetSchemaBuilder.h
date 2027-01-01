@@ -34,6 +34,8 @@ private:
                            bool predicted, uint32 depth) noexcept;
     Result<void> BuildInteger(NetValueNode& node, const FieldNetMeta& meta) noexcept;
     Result<void> BuildEnumeration(NetValueNode& node) noexcept;
+    // 선언한 값을 작은 것부터, 겹치지 않게 늘어놓은 표다. schema가 갖는다.
+    Result<Span<const int64>> ListChoices(const EnumSchema& schema) noexcept;
     Result<void> BuildReal(NetValueNode& node, const FieldNetMeta& meta, bool predicted) noexcept;
     Result<void> BuildStruct(uint32 index, const NetValueShape& shape, const FieldNetMeta& meta,
                              bool predicted, uint32 depth) noexcept;

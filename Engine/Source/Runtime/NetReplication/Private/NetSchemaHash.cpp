@@ -7,7 +7,7 @@ namespace rocks::net {
 namespace {
 
 // 표현을 바꾸면 올린다. 다른 판의 빌드끼리는 해시가 달라져 서로 붙지 않는다.
-constexpr uint32 SchemaHashVersion = 4;
+constexpr uint32 SchemaHashVersion = 5;
 
 // 값을 little-endian byte로 이어 넣는다.
 class SchemaHashWriter {
