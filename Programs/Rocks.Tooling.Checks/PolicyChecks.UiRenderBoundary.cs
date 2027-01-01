@@ -10,6 +10,8 @@ public static partial class PolicyChecks
     [
         "Engine/Source/Runtime/UiCore/Public",
         "Engine/Source/Runtime/UiFramework/Public",
+        "Engine/Source/Runtime/ConsoleUi/Public",
+        "Engine/Source/Runtime/GameConsole/Public",
         "Engine/Source/Developer/ToolElements/Public",
         "Engine/Source/Runtime/UiWidget/Public",
         "Engine/Source/Runtime/UiScreens/Public",
@@ -28,6 +30,8 @@ public static partial class PolicyChecks
     [
         "Engine/Source/Runtime/UiCore/UiCore.Build.cs",
         "Engine/Source/Runtime/UiFramework/UiFramework.Build.cs",
+        "Engine/Source/Runtime/ConsoleUi/ConsoleUi.Build.cs",
+        "Engine/Source/Runtime/GameConsole/GameConsole.Build.cs",
         "Engine/Source/Developer/ToolElements/ToolElements.Build.cs",
         "Engine/Source/Runtime/UiWidget/UiWidget.Build.cs",
         "Engine/Source/Runtime/UiScreens/UiScreens.Build.cs",
@@ -51,7 +55,7 @@ public static partial class PolicyChecks
                 continue;
             }
 
-            string code = WithoutCommentsAndLiterals(File.ReadAllText(path, StrictUtf8));
+            string code = WithoutCommentsAndLiterals(PolicySources.ReadText(path));
             int line = 0;
             foreach (string text in code.Split('\n'))
             {
@@ -75,7 +79,7 @@ public static partial class PolicyChecks
             }
 
             int line = 0;
-            foreach (string text in File.ReadAllText(path, StrictUtf8).Split('\n'))
+            foreach (string text in PolicySources.ReadText(path).Split('\n'))
             {
                 ++line;
                 string code = text.Contains("//", StringComparison.Ordinal) ? text[..text.IndexOf("//", StringComparison.Ordinal)] : text;

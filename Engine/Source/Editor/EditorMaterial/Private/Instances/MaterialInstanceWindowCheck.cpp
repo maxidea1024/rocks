@@ -103,6 +103,7 @@ constexpr StringView InstanceCheckVector = "Tint";
 constexpr StringView InstanceCheckSwitch = "Use Tint";
 // 스위치가 켜진 동안 결과에 닿지 않는 파라미터다.
 constexpr StringView InstanceCheckTexture = "Pattern";
+constexpr StringView InstanceCheckFont = "Caption";
 constexpr float InstanceCheckRoughness = 0.35f;
 constexpr LinearColor InstanceCheckColor{0.08f, 0.32f, 0.55f, 1.0f};
 
@@ -111,6 +112,7 @@ constexpr Guid VectorNodeId{0x4d494348, 2};
 constexpr Guid SwitchNodeId{0x4d494348, 3};
 constexpr Guid TextureNodeId{0x4d494348, 4};
 constexpr Guid MultiplyNodeId{0x4d494348, 5};
+constexpr Guid FontNodeId{0x4d494348, 6};
 
 // 검사가 쓰는 부모의 그래프를 짓는다: 스위치가 색과 텍스처 가운데 하나를 고른다. 머티리얼이면 그
 // 색이 Base Color이고 스칼라가 Roughness다. 함수면 색에 스칼라를 곱한 것이 출력이다.
@@ -164,6 +166,12 @@ public:
                                             [](nodegraph::NodePropertyWriter& out) noexcept {
                                                 return out.WriteBool("defaultValue", true);
                                             }));
+        }
+
+        if (built) {
+            // 이어지지 않은 글꼴 파라미터다. 글꼴과 페이지의 두 줄이 보인다.
+            built = graph_.AddParameter("Material.FontSampleParameter", InstanceCheckFont,
+                                        FontNodeId, {-760, 360}, {});
         }
 
         if (built) {

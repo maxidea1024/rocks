@@ -1627,12 +1627,12 @@ index c5a6aa0..c7a1372 100644
      {
        struct
        {
-diff --git a/weights/rtlightmap_dir.cpp b/weights/rtlightmap_dir.cpp
+diff --git a/weights/rtlightmap_dir.c b/weights/rtlightmap_dir.c
 new file mode 100644
-index 0000000..593382c
+index 0000000..9e741d6
 --- /dev/null
-+++ b/weights/rtlightmap_dir.cpp
-@@ -0,0 +1,18 @@
++++ b/weights/rtlightmap_dir.c
+@@ -0,0 +1,11 @@
 +// Copyright 2018 Intel Corporation
 +// SPDX-License-Identifier: Apache-2.0
 +
@@ -1640,23 +1640,16 @@ index 0000000..593382c
 +
 +#include "rtlightmap_dir.h"
 +
-+namespace oidn::blobs::weights {
-+
-+  // #embed is in C++26. clang supports it in C++23 as an extension.
-+  #pragma clang diagnostic push
-+  #pragma clang diagnostic ignored "-Wc23-extensions"
-+  alignas(64) extern const unsigned char rtlightmap_dir[1830792] = {
-+    #embed "rtlightmap_dir.tza"
-+  };
-+  #pragma clang diagnostic pop
-+
-+} // namespace oidn::blobs::weights
++// #embed is a C23 feature, so this file is C (cStandard in ThirdParty.json).
++alignas(64) const unsigned char rtlightmap_dir[1830792] = {
++  #embed "rtlightmap_dir.tza"
++};
 diff --git a/weights/rtlightmap_dir.h b/weights/rtlightmap_dir.h
 new file mode 100644
-index 0000000..dff4e89
+index 0000000..f8dfddf
 --- /dev/null
 +++ b/weights/rtlightmap_dir.h
-@@ -0,0 +1,12 @@
+@@ -0,0 +1,20 @@
 +// Copyright 2018 Intel Corporation
 +// SPDX-License-Identifier: Apache-2.0
 +
@@ -1664,17 +1657,25 @@ index 0000000..dff4e89
 +
 +#pragma once
 +
++#ifdef __cplusplus
++
 +namespace oidn::blobs::weights {
 +
-+  extern const unsigned char rtlightmap_dir[1830792];
++  extern "C" const unsigned char rtlightmap_dir[1830792];
 +
 +} // namespace oidn::blobs::weights
-diff --git a/weights/rtlightmap_hdr.cpp b/weights/rtlightmap_hdr.cpp
++
++#else
++
++extern const unsigned char rtlightmap_dir[1830792];
++
++#endif
+diff --git a/weights/rtlightmap_hdr.c b/weights/rtlightmap_hdr.c
 new file mode 100644
-index 0000000..cdb205d
+index 0000000..57aa7ac
 --- /dev/null
-+++ b/weights/rtlightmap_hdr.cpp
-@@ -0,0 +1,18 @@
++++ b/weights/rtlightmap_hdr.c
+@@ -0,0 +1,11 @@
 +// Copyright 2018 Intel Corporation
 +// SPDX-License-Identifier: Apache-2.0
 +
@@ -1682,23 +1683,16 @@ index 0000000..cdb205d
 +
 +#include "rtlightmap_hdr.h"
 +
-+namespace oidn::blobs::weights {
-+
-+  // #embed is in C++26. clang supports it in C++23 as an extension.
-+  #pragma clang diagnostic push
-+  #pragma clang diagnostic ignored "-Wc23-extensions"
-+  alignas(64) extern const unsigned char rtlightmap_hdr[1830792] = {
-+    #embed "rtlightmap_hdr.tza"
-+  };
-+  #pragma clang diagnostic pop
-+
-+} // namespace oidn::blobs::weights
++// #embed is a C23 feature, so this file is C (cStandard in ThirdParty.json).
++alignas(64) const unsigned char rtlightmap_hdr[1830792] = {
++  #embed "rtlightmap_hdr.tza"
++};
 diff --git a/weights/rtlightmap_hdr.h b/weights/rtlightmap_hdr.h
 new file mode 100644
-index 0000000..2a5bfab
+index 0000000..3860e5a
 --- /dev/null
 +++ b/weights/rtlightmap_hdr.h
-@@ -0,0 +1,12 @@
+@@ -0,0 +1,20 @@
 +// Copyright 2018 Intel Corporation
 +// SPDX-License-Identifier: Apache-2.0
 +
@@ -1706,8 +1700,16 @@ index 0000000..2a5bfab
 +
 +#pragma once
 +
++#ifdef __cplusplus
++
 +namespace oidn::blobs::weights {
 +
-+  extern const unsigned char rtlightmap_hdr[1830792];
++  extern "C" const unsigned char rtlightmap_hdr[1830792];
 +
 +} // namespace oidn::blobs::weights
++
++#else
++
++extern const unsigned char rtlightmap_hdr[1830792];
++
++#endif

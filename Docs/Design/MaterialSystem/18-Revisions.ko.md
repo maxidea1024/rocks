@@ -4,6 +4,11 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 229 | 2027-01-01 | 9.8절: 컬렉션의 World 값 설계(Plume PUR31). World Subsystem `ParameterCollectionSubsystem`이 `AssetId`마다 값을 갖고, 이름으로 읽고 바꾸며, 바뀐 이름을 알린다. 단계 PCV1–PCV4. 결정 MD17. 코드는 없다(224–228은 다른 작업이 쓴다) |
+| 228 | 2027-01-01 | 6.15절 FS4: 두 노드의 상태를 구현으로 바꾸고 선행 `MPQ-Font`를 표에서 뺐다(19.4.1절). 장치 시험 장면 FT와 시험 콘텐츠 `/Game/FontSample`을 정했다. Unreal 교환 시험 묶음의 "번역하지 않는 노드"는 `MaterialExpressionTextureCollection`이다 |
+| 227 | 2027-01-01 | 6.15절: 1항의 비용 설명 정정(구운 페이지는 스트리밍하지 않아 override가 있으면 모든 페이지가 전체 크기로 남음, UI 지적), 9항의 Build 의존은 Font가 자기 페이지를 선언하는 것으로 바꿈 |
+| 226 | 2027-01-01 | 6.15절 리뷰 반영(독립 검토, UI): 페이지 텍스처의 사실을 노드 자리에서 키에 씀, 쿠킹한 표의 `isFont` 표시와 글꼴 파라미터 목록 `ListMaterialFontParameters`, 페이지를 고르는 규칙을 함수 하나로, 종류가 어긋난 override는 버림, 함께 고칠 곳(지형 풀 해시, Build 의존), UE 근거 둘 정정 |
+| 225 | 2027-01-01 | 6.15절: 미리 구운 글꼴의 페이지를 읽는 `FontSample`·`FontSampleParameter`와 파라미터 종류 "font"의 설계. 쿠킹한 표에는 텍스처 파라미터로 적고, 함수 인스턴스의 글꼴 override는 UE와 달리 효과가 있다. 코드는 없다(224는 Rendering의 가상 그림자가 쓴다) |
 | 223 | 2026-12-31 | 6.10절·결정 MD15: SceneDepthWithoutWater를 Single Layer Water 재질에서 연다. 셰이딩 모델 조건을 번역 끝에 보고, 공급하지 않는 pass는 0 대신 노드의 fallback을 준다. 번역 규칙 버전 17(216–222는 다른 작업이 쓴다) |
 | 222 | 2026-12-31 | 21장 RT5의 Sandbox 장면 SP: 물리 재질을 묻는 광선을 실제 장치에서 CPU로 아는 답과 견준다(21.11절 8번). 시험 머티리얼 `/Game/SurfaceTrace` 넷, `Sandbox` 타깃과 시험 콘텐츠의 `RenderTrace` 플러그인 |
 | 221 | 2026-12-31 | 21장 RT3b: 렌더러가 요청한 섹션을 1 × 1 픽셀 view로 그린다([Renderer 17장](../Renderer/17-Stages.ko.md) TNR10 다음 행). 21.6절에서 고친 것: 요청이 장면의 시간을 가져온다. view의 위치는 깊이 범위의 가까운 끝이다. 깊이 범위는 두 구간을 1 cm씩 늘린 뒤 겹친다. 변위 한도가 없는 WPO는 거리 전체를 쓴다. 숨긴 섹션과 메시가 끈 섹션은 건너뛴다 |

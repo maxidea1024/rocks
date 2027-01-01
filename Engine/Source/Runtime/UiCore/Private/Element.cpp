@@ -522,6 +522,9 @@ void Element::OnFocusWithinChanged(uint32, bool) noexcept {
 void Element::OnFocusHolderEnabledChanged(uint32, bool) noexcept {
 }
 
+void Element::OnTextInputOwnerChanged(uint32, bool) noexcept {
+}
+
 bool Element::OnTextInputRecord(uint32, uint32) noexcept {
     return false;
 }

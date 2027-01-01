@@ -80,8 +80,7 @@ public static class ReleaseExclusion
         var failures = new List<CheckFailure>();
         foreach ((NativePlatform platform, NativeArchitecture architecture) in Platforms)
         {
-            var context = new BuildContext(root, Path.Combine(root, "out", "policy-release"), platform, architecture, NativeConfiguration.Release);
-            LoadedRuleSet rules = RuleLoader.LoadAll(rulesAssembly, context);
+            LoadedRuleSet rules = PolicySources.Rules(root, rulesAssembly, platform, architecture, NativeConfiguration.Release);
             if (platform == Platforms[0].Platform)
             {
                 failures.AddRange(GroupMismatches(rules.Modules, directories));

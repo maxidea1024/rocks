@@ -538,8 +538,6 @@ Result<void> AnimationGraphNodeLayout::EditNames(InspectorLayoutBuilder& layout)
         }
 
         edit.nameWarning = issue.text.Clone();
-        // 표시는 한 줄이라 넘치면 줄어든다.
-        edit.toolTip = issue.text.Clone();
         if (auto edited = layout.EditField(issue.path.View(), Move(edit)); !edited) {
             return edited;
         }

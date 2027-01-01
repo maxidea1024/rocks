@@ -84,6 +84,10 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/Prefab/Private/PrefabBodyNodes.h",
         "Engine/Source/Runtime/Prefab/Private/PrefabOverrideApply.h",
         "Engine/Source/Runtime/EngineAudio/Private/AudioChunkCache.h",
+        // 시험이 창의 요소와 높이 조절을 직접 본다(Docs/Design/GameConsole.ko.md 7장).
+        "Engine/Source/Runtime/GameConsole/Private/GameConsoleHandle.h",
+        "Engine/Source/Runtime/GameConsole/Private/GameConsoleRoot.h",
+        "Engine/Source/Runtime/GameConsole/Private/GameConsoleWindow.h",
         // 시험이 handshake·상태 wire·World 복제를 세션 없이 직접 돌린다(GameNetworking — EngineModular 링크).
         "Engine/Source/Runtime/NetDiagnostics/Private/NetMetricsText.h",
         "Engine/Source/Runtime/NetReplication/Private/NetClientReferences.h",
@@ -557,7 +561,7 @@ public static partial class PolicyChecks
                 continue;
             }
 
-            string code = WithoutCommentsAndLiterals(File.ReadAllText(path, StrictUtf8));
+            string code = WithoutCommentsAndLiterals(PolicySources.ReadText(path));
             string macro = "ROCKS_" + owner.ToUpperInvariant() + "_API";
             if (!Regex.IsMatch(code, @"\bclass\s+" + macro + @"\s+" + Regex.Escape(className) + @"\b", RegexOptions.CultureInvariant,
                 RegexLimits.MatchTimeout))
@@ -575,7 +579,7 @@ public static partial class PolicyChecks
                 continue;
             }
 
-            string code = WithoutCommentsAndLiterals(File.ReadAllText(path, StrictUtf8));
+            string code = WithoutCommentsAndLiterals(PolicySources.ReadText(path));
             bool header = relative.EndsWith(".h", StringComparison.Ordinal);
             foreach (Match match in ModuleApiMacroToken.Matches(code))
             {

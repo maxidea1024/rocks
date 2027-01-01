@@ -73,6 +73,7 @@ internal static class ProcessHardTimeoutReviewTests
             {
                 await RunWorkerWithWatchdog(options, "--review-detached-pipe", marker, descendant);
                 Verify.Equal("rejected", File.ReadAllText(marker), "open inherited pipe was reported as success");
+                Verify.That(File.Exists(descendant), "pipe fixture did not start");
             }
             finally
             {
@@ -113,7 +114,8 @@ internal static class ProcessHardTimeoutReviewTests
         using Process process = Process.Start(start) ?? throw new InvalidOperationException("Cannot start cleanup review worker");
         try
         {
-            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(12));
+            // 교착만 잡는 한도다. worker와 그 자식이 켜지는 시간(SelfProcess.ReadyLimit까지)이 들어간다.
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(90));
         }
         catch (TimeoutException)
         {
@@ -238,6 +240,7 @@ internal static class ProcessHardTimeoutReviewTests
         if (arguments.Length == 2 && arguments[0] == "--review-ignore-input")
         {
             await File.WriteAllTextAsync(arguments[1], Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            SelfProcess.ReportReady();
             await Task.Delay(TimeSpan.FromSeconds(30));
             return 0;
         }
@@ -247,9 +250,9 @@ internal static class ProcessHardTimeoutReviewTests
             bool rejected = false;
             try
             {
-                await ProcessRunner.RunAsync(SelfProcess.Command(
+                await SelfProcess.RunWithDeadlineAfterReadyAsync(
                     ["child", "--review-ignore-input", arguments[2]], Directory.GetCurrentDirectory(),
-                    TimeSpan.FromSeconds(1), new string('x', 4 * 1024 * 1024)));
+                    TimeSpan.FromSeconds(1), new string('x', 4 * 1024 * 1024));
             }
             catch (TimeoutException)
             {
@@ -274,8 +277,8 @@ internal static class ProcessHardTimeoutReviewTests
             bool rejected = false;
             try
             {
-                await ProcessRunner.RunAsync(SelfProcess.Command(
-                    ["child", "--review-fork-pipe", arguments[2]], Directory.GetCurrentDirectory(), TimeSpan.FromSeconds(1)));
+                await SelfProcess.RunWithDeadlineAfterReadyAsync(
+                    ["child", "--review-fork-pipe", arguments[2]], Directory.GetCurrentDirectory(), TimeSpan.FromSeconds(1));
             }
             catch (TimeoutException)
             {
