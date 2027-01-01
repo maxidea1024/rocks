@@ -66,7 +66,7 @@ public:
 
 1. 소스마다 LOD를 고른다: `ByDistance`(기본 — 가시 거리에서 그 LOD의 오차가 `pixelError` 화소를 넘지 않는 가장 낮은 것), `Specific`, `Lowest`.
 2. world 변환을 적용하고 소스 상자의 중심을 메시 원점으로 삼는다. 메시의 위치는 float라 world 원점에서 멀면 떨린다. 음수 배율이면 삼각형 차례를 뒤집는다.
-3. 같은 머티리얼(같은 에셋, 또는 부모와 값이 모두 같은 인스턴스)의 구간을 합친다. 결과는 Component 하나라 소스마다 다른 값을 갖지 못한다. 그리는 설정은 기본값이고(그림자는 층의 `castShadow`) overlay 머티리얼은 없다(줄이기와 감싸기도 같다). 머티리얼을 굽지 않으면 custom primitive data와 인스턴스별 값도 사라지고, 물체의 위치와 방향은 합친 메시의 것이 된다. 그 값으로 모습을 정하는 물체는 인스턴스 층이나 머티리얼을 굽는 층을 쓴다.
+3. 같은 머티리얼(같은 에셋, 또는 부모와 값이 모두 같은 인스턴스)의 구간을 합친다. 결과는 Component 하나라 소스마다 다른 값을 갖지 못한다. 그리는 설정은 기본값이고(그림자는 층의 `castShadow`) overlay 머티리얼은 없다(줄이기와 감싸기도 같다). 머티리얼을 굽지 않으면 custom primitive data와 인스턴스별 값도 사라지고, 물체의 위치와 방향은 합친 메시의 것이 된다. 그 값으로 모습을 정하는 물체는 인스턴스 층이나 머티리얼을 굽는 층을 쓴다. WPO로 모양을 정하는 물체는 굽는 층에서도 틀리므로 `hlodBatching`을 `Instances`로 둔다(4.7절).
 4. `bakeMaterials`면 4.5–4.6절로 머티리얼을 하나로 굽는다(masked가 섞이면 둘, 4.6.2절). 거짓(기본)이면 소스 머티리얼을 그대로 쓴다.
 5. 삼각형이 메시 에셋의 한도를 넘거나 상자가 너무 넓어 위치 정밀도가 모자라면 메시를 나눈다. 나누는 기준은 소스 상자의 정해진 등분이라 결과가 결정적이다.
 
@@ -77,7 +77,7 @@ public:
 | `bakeMaterials` | 거짓 |
 | `mergeEquivalentMaterials` | 참 |
 | `cullUnderTerrain`(HL7) | 거짓 — 지형 아래에 완전히 묻힌 삼각형을 뺀다 |
-| `polyte` | `Auto` — 소스 가운데 Polyte 메시가 있으면 켠다. `On`, `Off`. 켠 결과는 소스에 모양 보존(`shapePreservation`)을 켠 것이 있으면 `PreserveArea`다. 없으면 잎이 멀수록 성겨진다 |
+| `polyte` | `Auto` — 소스 가운데 Polyte 메시가 있으면 켠다. `On`, `Off`. 켠 결과는 소스에 모양 보존(`shapePreservation`)을 켠 것이 있으면 `PreserveArea`다. 없으면 잎이 멀수록 성겨진다. 대체 메시의 목표는 4.5절의 목표 오차로 한다(`fallbackTarget`은 `RelativeError`, 값은 목표 오차를 Polyte의 기준 길이로 나눈 것). 기본값은 메시 크기에 비례해, 셀만 한 메시에서는 몇 화소씩 틀린다. 반투명 구간이 섞인 메시, Forward+, 광선은 대체 메시로 그린다 |
 
 ## 4.4 줄이기(`Simplify`)와 감싸기(`Wrap`)
 
@@ -161,7 +161,7 @@ UE는 메시를 GPU로 찍거나(Approximate Actors) 머티리얼을 GPU로 그�
 
 한 채널이 모두 같은 값이면 텍스처 대신 머티리얼 인스턴스의 상수로 넣는다. 텍스처의 그룹은 `HierarchicalLOD`, 가상 텍스처로 바꾸지 않고, mip을 만든다. opacity mask가 있으면 mip마다 덮는 비율을 지킨다(`doScaleMipsForAlphaCoverage`). 그러지 않으면 잎이 멀수록 사라진다.
 
-머티리얼은 엔진의 `/Engine/Hlod/M_HlodSurface`(Opaque)의 인스턴스다. 합치기와 줄이기에서 masked 소스의 삼각형은 따로 한 구간이 되어 `M_HlodSurfaceMasked`의 인스턴스를 쓴다. 텍스처는 함께 쓴다. 한 구간으로 모으면 다음 단계의 줄이기가 벽까지 masked로 본다. 층의 `material.overrideMaterial`로 바꿀 수 있고, 그때 같은 이름의 파라미터가 있어야 한다. 셰이딩 모델은 `DefaultLit`이다. 다른 셰이딩 모델(나뭇잎, 피부 등)은 그 색과 거칠기만 남는다.
+머티리얼은 엔진의 `/Engine/Hlod/M_HlodSurface`(Opaque)의 인스턴스다. 합치기와 줄이기에서 masked 소스의 삼각형은 따로 한 구간이 되어 `M_HlodSurfaceMasked`의 인스턴스를 쓴다. 텍스처는 함께 쓴다. 한 구간으로 모으면 다음 단계의 줄이기가 벽까지 masked로 본다. 층의 `material.overrideMaterial`은 두 인스턴스의 부모를 바꾼다. 같은 이름의 파라미터가 있어야 한다. 블렌드 모드(Masked 또는 Opaque), 잘림 기준, two-sided는 부모가 무엇이든 인스턴스가 덮어쓴다. 셰이딩 모델은 `DefaultLit`이다. 다른 셰이딩 모델(나뭇잎, 피부 등)은 그 색과 거칠기만 남는다.
 
 two-sided는 소스에 하나라도 있으면 켠다. 감싸기의 결과는 닫혀 있으므로 켜지 않는다.
 
