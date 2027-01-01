@@ -36,8 +36,8 @@ namespace rocks::render::engine_compute {
 struct NoConstants {};
 
 // raw 읽기 버퍼를 만들어 올린다(빈 데이터는 0 word 하나 — 버퍼 크기는 0일 수 없다).
-Result<GraphBufferView> UploadRawBuffer(RenderGraph& graph, Span<const uint8> bytes,
-                                        const char* name) noexcept;
+ROCKS_RENDERER_API Result<GraphBufferView>
+UploadRawBuffer(RenderGraph& graph, Span<const uint8> bytes, const char* name) noexcept;
 
 // float4 표를 만들어 올리고 셰이더가 Buffer<float4>로 읽는 view를 낸다. values는 비어 있지 않다.
 Result<GraphBufferView> UploadFloat4Table(RenderGraph& graph,

@@ -47,10 +47,10 @@ struct ReferencedMeshBuild;
 
 // 대상 메시의 쿠킹 입력이다. mesh가 null이면 쓸 대상이 없다(이 메시를 쓴다).
 struct ReferencedMeshInput {
-    ReferencedMeshInput() noexcept;
-    ~ReferencedMeshInput();
-    ReferencedMeshInput(ReferencedMeshInput&& other) noexcept;
-    ReferencedMeshInput& operator=(ReferencedMeshInput&& other) noexcept;
+    ROCKS_MESHTOOLS_API ReferencedMeshInput() noexcept;
+    ROCKS_MESHTOOLS_API ~ReferencedMeshInput();
+    ROCKS_MESHTOOLS_API ReferencedMeshInput(ReferencedMeshInput&& other) noexcept;
+    ROCKS_MESHTOOLS_API ReferencedMeshInput& operator=(ReferencedMeshInput&& other) noexcept;
     ReferencedMeshInput(const ReferencedMeshInput&) = delete;
     ReferencedMeshInput& operator=(const ReferencedMeshInput&) = delete;
 
@@ -103,9 +103,10 @@ Result<ReferencedAsset> OpenReferencedAsset(CookContext& context, ObjectHandle o
 // Registry·할당 오류. 대상이 조립 메시면 CollectMeshAssembly의 오류, 미는 메시면
 // CollectMeshDisplacement의 오류도 난다. 대상의 높이 그림 경고는 대상을 쿠킹할 때 나오므로 여기서는
 // 알리지 않는다.
-Result<void> ResolveReferencedMesh(CookContext& context, NamePool& names, Name profileName,
-                                   ObjectHandle self, ObjectHandle target, ReferencedMeshLod lod,
-                                   ReferencedMeshInput& out) noexcept;
+ROCKS_MESHTOOLS_API Result<void> ResolveReferencedMesh(CookContext& context, NamePool& names,
+                                                       Name profileName, ObjectHandle self,
+                                                       ObjectHandle target, ReferencedMeshLod lod,
+                                                       ReferencedMeshInput& out) noexcept;
 
 // 푼 대상과 그 부품, 높이 그림의 bulk 원본을 비운다. 그 뒤의 빌드는 모두
 // CookContext::bulkSource에서 읽는다. 패키지를 닫은 뒤에 빌드할 때 부른다.
@@ -115,9 +116,10 @@ void DetachBulk(ReferencedMeshInput& target) noexcept;
 // pack은 그 LOD의 섹션 정보다. 밀었으면 라이트맵 UV도 있다. Registry를 보지 않는다. 대상과 부품에
 // 스킨 메시가 없으면 context의 allocator와 failure만 있으면 되고, scheduler와 scratch가 있으면 나눠
 // 만든다. 오류는 BuildReferencedMesh와 같다.
-Result<void> BuildReferencedLod(CookContext& context, NamePool& names,
-                                const ReferencedMeshInput& target, StaticMeshBuildResult& out,
-                                Array<MeshSectionInfo>& pack) noexcept;
+ROCKS_MESHTOOLS_API Result<void> BuildReferencedLod(CookContext& context, NamePool& names,
+                                                    const ReferencedMeshInput& target,
+                                                    StaticMeshBuildResult& out,
+                                                    Array<MeshSectionInfo>& pack) noexcept;
 
 // 푼 대상(mesh가 null이 아님)의 LOD를 그 패키지 bulk로 빌드하고 패킹한다(대상의 섹션 정보·빌드
 // 설정, 색 형식은 color). bounds는 빌드한 메시의 bounds다. 오류: 원본 로드 실패 InvalidSource(그
