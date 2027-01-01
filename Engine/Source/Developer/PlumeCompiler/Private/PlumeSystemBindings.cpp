@@ -3,7 +3,6 @@
 #include "PlumeCompilerAllocator.h"
 #include "PlumeSystemCollections.h"
 
-#include <Core/Algorithms.h>
 #include <Core/Move.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/NamePool.h>
@@ -533,10 +532,13 @@ void MovePlumeLiveValueMessagesLast(const PlumeSystemCompileRequest& request,
                 continue;
             }
 
-            // [index - 1, 끝)을 한 칸씩 당기며 이 메시지를 맨 끝으로 보낸다(나머지 차례 유지).
+            // 뒤 메시지를 한 칸씩 당기고 이 메시지를 맨 끝에 둔다(나머지 차례 유지).
+            PlumeCompileMessage moved = Move(message);
             for (usize at = index - 1; at + 1 < result.messages.Size(); ++at) {
-                Swap(result.messages[at], result.messages[at + 1]);
+                result.messages[at] = Move(result.messages[at + 1]);
             }
+
+            result.messages[result.messages.Size() - 1] = Move(moved);
 
             --kept;
             break;
