@@ -82,7 +82,9 @@ private:
 
 // 매질이 있는 주 행진 표본 하나다.
 struct Sample {
+    // 매질이 있는 자리의 평균 거리와, 칸의 표본 거리(칸을 나누지 않으면 같다)다.
     double distanceCm = 0.0;
+    double cellDistanceCm = 0.0;
     Vec3d pointKm;
     double radiusKm = 0.0;
     double normAltitude = 0.0;
@@ -102,6 +104,15 @@ struct Sample {
     Vec3d groundDepth;
     bool hasGround = false;
     bool scatters = false;
+};
+
+// 주 행진의 표본 칸 하나다. 매질을 parts 자리에서 읽고, 그 가운데 층 안(또는 밀도를 알아야
+// 하는) 자리만 points_의 [firstSlot, firstSlot + slotCount)에 있다.
+struct Cell {
+    double distanceCm = 0.0;
+    uint32 parts = 1;
+    uint32 firstSlot = 0;
+    uint32 slotCount = 0;
 };
 
 // 그림자·지면 점 하나가 어디에 쌓이는가다.
@@ -236,29 +247,39 @@ private:
     }
 
     // sample번 표본부터 한 묶음의 매질을 읽고 매질이 있는 표본만 samples_에 담는다. sample과
-    // distanceCm를 다음 묶음의 처음으로 옮긴다.
+    // distanceCm를 다음 묶음의 처음으로 옮긴다. 가까운 표본은 칸을 나눠 여러 자리에서 읽는다.
     Result<void> WalkBatch(uint32& sample, double& distanceCm) noexcept {
-        const uint32 count = math::Min(BatchCount, tracedCount_ - sample);
+        const uint32 remaining = tracedCount_ - sample;
         // 층 밖의 점은 비어 있다. 다만 밀도 0에서 여러 표본을 건너뛰면 층 밖의 밀도도 자리를
         // 바꾼다.
         const bool readsOutside = input_.hasConservativeDensity && skipCount_ > 1;
-        double distances[BatchCount];
-        Vec3d pointsKm[BatchCount];
-        uint32 slots[BatchCount];
+        Cell cells[BatchCount];
+        uint32 count = 0;
         uint32 pointCount = 0;
-        for (uint32 index = 0; index < count; ++index) {
-            distances[index] = distanceCm;
-            pointsKm[index] =
-                input_.cameraKm + input_.direction * (distanceCm * CentimetersToKilometers);
-            const VolumetricCloudMediumPoint point =
-                MakePoint(pointsKm[index], 0.0, skippingRadiusCm_);
-            slots[index] = NoPoint;
-            if (IsInLayer(point) || readsOutside) {
-                slots[index] = pointCount;
-                points_[pointCount] = point;
-                ++pointCount;
+        while (count < BatchCount && count < remaining) {
+            Cell cell;
+            cell.distanceCm = distanceCm;
+            cell.parts = VolumetricCloudNearPartCount(distanceCm, column_.stepCm,
+                                                      input_.nearSampleSpacingCm);
+            if (pointCount + cell.parts > BatchCount) {
+                break;
             }
 
+            cell.firstSlot = pointCount;
+            for (uint32 part = 0; part < cell.parts; ++part) {
+                const double partCm = PartDistance(cell, part);
+                const VolumetricCloudMediumPoint point =
+                    MakePoint(PointKm(partCm), 0.0, skippingRadiusCm_);
+                if (IsInLayer(point) || readsOutside) {
+                    points_[pointCount] = point;
+                    partDistances_[pointCount] = partCm;
+                    ++pointCount;
+                }
+            }
+
+            cell.slotCount = pointCount - cell.firstSlot;
+            cells[count] = cell;
+            ++count;
             distanceCm += column_.stepCm;
         }
 
@@ -272,12 +293,12 @@ private:
         uint32 index = 0;
         while (index < count && !isStopped_) {
             uint32 advance = 1;
-            const uint32 slot = slots[index];
-            if (slot != NoPoint) {
-                if (!(values_[slot].conservativeDensity > 0.0)) {
+            const Cell& cell = cells[index];
+            if (cell.slotCount > 0) {
+                if (IsEmpty(cell)) {
                     advance = math::Min(skipCount_, tracedCount_ - sample - index);
-                } else if (IsInLayer(points_[slot])) {
-                    Keep(points_[slot], values_[slot], distances[index], pointsKm[index]);
+                } else {
+                    Keep(cell);
                 }
             }
 
@@ -293,23 +314,79 @@ private:
         return Result<void>::Success();
     }
 
-    void Keep(const VolumetricCloudMediumPoint& point, const VolumetricCloudMediumValue& value,
-              double distanceCm, const Vec3d& pointKm) noexcept {
-        Sample& sample = samples_[sampleCount_];
-        ++sampleCount_;
-        sample = Sample();
-        sample.distanceCm = distanceCm;
-        sample.pointKm = pointKm;
-        sample.radiusKm = (pointKm - input_.layer.centerKm).Length();
-        sample.normAltitude = point.normAltitude;
-        sample.altitudeInLayerCm = point.altitudeInLayerCm;
-        sample.extinction = ClampPositive(value.extinction, VolumetricCloudMaxCoefficient);
-        sample.albedo = ClampPositive(value.albedo, 1.0);
-        sample.emissive = ClampPositive(value.emissive, VolumetricCloudMaxCoefficient);
-        sample.ambientOcclusion = value.ambientOcclusion;
-        for (uint32 light = 0; light < RenderAtmosphereLightCount; ++light) {
-            sample.phases[light] =
-                input_.perSamplePhase ? PhaseOf(value, light) : rayPhases_[light];
+    Vec3d PointKm(double distanceCm) const noexcept {
+        return input_.cameraKm + input_.direction * (distanceCm * CentimetersToKilometers);
+    }
+
+    // 칸의 part번째 자리다. 자리마다 칸 안의 표본과 같은 jitter만큼 들어간다.
+    double PartDistance(const Cell& cell, uint32 part) const noexcept {
+        if (cell.parts == 1) {
+            return cell.distanceCm;
+        }
+
+        const double start = cell.distanceCm - input_.jitter * column_.stepCm;
+        return start + (static_cast<double>(part) + input_.jitter) * column_.stepCm /
+                           static_cast<double>(cell.parts);
+    }
+
+    // 읽은 자리의 보수 밀도가 모두 0인가다. 층 밖이라 읽지 않은 자리가 있으면 거짓이다.
+    bool IsEmpty(const Cell& cell) const noexcept {
+        bool isEmpty = cell.slotCount == cell.parts;
+        for (uint32 slot = cell.firstSlot; slot < cell.firstSlot + cell.slotCount; ++slot) {
+            isEmpty = isEmpty && !(values_[slot].conservativeDensity > 0.0);
+        }
+
+        return isEmpty;
+    }
+
+    // 칸에서 읽은 자리를 표본 하나로 모은다. 소멸과 발광은 칸 전체의 평균이고, 나머지는 소멸로
+    // 가중한 평균이다. 자리가 하나면 그 값 그대로다. 층 안에 매질이 없으면 담지 않는다.
+    void Keep(const Cell& cell) noexcept {
+        Sample sample;
+        sample.cellDistanceCm = cell.distanceCm;
+        sample.distanceCm = cell.distanceCm;
+        sample.ambientOcclusion = 0.0;
+        double total = 0.0;
+        bool hasMedium = false;
+        for (uint32 slot = cell.firstSlot; slot < cell.firstSlot + cell.slotCount; ++slot) {
+            const VolumetricCloudMediumPoint& point = points_[slot];
+            const VolumetricCloudMediumValue& value = values_[slot];
+            if (!(value.conservativeDensity > 0.0) || !IsInLayer(point)) {
+                continue;
+            }
+
+            const Vec3d extinction = ClampPositive(value.extinction, VolumetricCloudMaxCoefficient);
+            const double weight = math::Max(extinction.x, math::Max(extinction.y, extinction.z));
+            total += weight;
+            const double first = hasMedium ? 0.0 : 1.0;
+            const double share = total > 0.0 ? weight / total : first;
+            hasMedium = true;
+            sample.extinction += extinction;
+            sample.emissive += ClampPositive(value.emissive, VolumetricCloudMaxCoefficient);
+            sample.albedo += (ClampPositive(value.albedo, 1.0) - sample.albedo) * share;
+            sample.ambientOcclusion += (value.ambientOcclusion - sample.ambientOcclusion) * share;
+            sample.normAltitude += (point.normAltitude - sample.normAltitude) * share;
+            sample.altitudeInLayerCm +=
+                (point.altitudeInLayerCm - sample.altitudeInLayerCm) * share;
+            sample.distanceCm += (partDistances_[slot] - sample.distanceCm) * share;
+            for (uint32 light = 0; light < RenderAtmosphereLightCount; ++light) {
+                sample.phases[light] += (PhaseOf(value, light) - sample.phases[light]) * share;
+            }
+        }
+
+        if (!hasMedium) {
+            return;
+        }
+
+        const double parts = static_cast<double>(cell.parts);
+        sample.extinction = sample.extinction * (1.0 / parts);
+        sample.emissive = sample.emissive * (1.0 / parts);
+        sample.pointKm = PointKm(sample.distanceCm);
+        sample.radiusKm = (sample.pointKm - input_.layer.centerKm).Length();
+        if (!input_.perSamplePhase) {
+            for (uint32 light = 0; light < RenderAtmosphereLightCount; ++light) {
+                sample.phases[light] = rayPhases_[light];
+            }
         }
 
         sample.transmittance = transmittance_;
@@ -323,6 +400,8 @@ private:
         const double threshold = input_.stopTracingTransmittanceThreshold;
         isStopped_ = transmittance_.x < threshold && transmittance_.y < threshold &&
                      transmittance_.z < threshold;
+        samples_[sampleCount_] = sample;
+        ++sampleCount_;
     }
 
     static Vec3d SafeExtinction(const Vec3d& extinction) noexcept {
@@ -598,7 +677,7 @@ private:
 
     Result<void> AppendSegment(const Sample& sample) noexcept {
         VolumetricCloudColumnSegment segment;
-        segment.distanceCm = static_cast<float>(sample.distanceCm);
+        segment.distanceCm = static_cast<float>(sample.cellDistanceCm);
         segment.luminance = Vec3(column_.luminance);
         segment.transmittance = Vec3(sample.transmittanceAfter);
         segment.weightedDistance = static_cast<float>(column_.weightedDistance);
@@ -628,6 +707,7 @@ private:
     Sample samples_[BatchCount];
     VolumetricCloudMediumPoint points_[BatchCount];
     VolumetricCloudMediumValue values_[BatchCount];
+    double partDistances_[BatchCount] = {};
     SecondaryTarget targets_[BatchCount];
 };
 

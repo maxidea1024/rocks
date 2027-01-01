@@ -548,6 +548,7 @@ TEST(Renderer_VolumetricCloudSettingsFromCVars) {
         // 반사 view 그림자 표본 수 최대(44.5f절 VC6c2 — UE 24)다.
         CHECK(cloud.shadowReflectionRaySampleMaxCount == 24.0f);
         CHECK(cloud.shadowOccludedSampleReduction == 0.0f);
+        CHECK(cloud.nearSampleSpacing == 8.0f);
         CHECK(cloud.stepSizeOnZeroConservativeDensity == 1);
         // 반투명·물 정점 구름 그림자(44.5d절 VC4b3b — UE 기본 0)다.
         CHECK(!cloud.cloudShadowOnForwardLitTranslucent && !cloud.cloudShadowOnSingleLayerWater);
@@ -568,11 +569,14 @@ TEST(Renderer_VolumetricCloudSettingsFromCVars) {
     REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
                                   "render.volumetric_cloud.shadow.occluded_sample_reduction",
                                   "0.75"));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.volumetric_cloud.near_sample_spacing", "0"));
     REQUIRE(context.Sync());
     REQUIRE(context.CompleteStartup());
     const render::VolumetricCloudSettings cloud = render::VolumetricCloudSettingsFromCVars();
     CHECK(!cloud.enabled && cloud.viewRaySampleMaxCount == 256.0f);
     CHECK(cloud.shadowOccludedSampleReduction == 0.75f);
+    CHECK(cloud.nearSampleSpacing == 0.0f);
     CHECK(cloud.shadowViewRaySampleMaxCount == 80.0f && cloud.distantSkyLightSampling &&
           cloud.atmosphericLightsSampling && cloud.aerialPerspectiveSampling);
     CHECK(cloud.renderTargetMode == 0 && cloud.minDistanceKmToEnableReprojection == 0.0f &&
@@ -981,7 +985,13 @@ TEST(Renderer_VolumetricCloudConstants) {
     CHECK(CloudNear(constants.cloudEmptySpaceSkipping.x, 62500.0, 1.0e-2) &&
           constants.cloudEmptySpaceSkipping.y == 0.0f &&
           constants.cloudEmptySpaceSkipping.z == 1.0f &&
-          constants.cloudEmptySpaceSkipping.w == 0.0f);
+          constants.cloudEmptySpaceSkipping.w == 800.0f);
+    // 가까운 매질의 간격(44.5g절 VC8c 21 — 기본 8 m)은 반사와 하늘빛 capture view에서 0이다.
+    render::VolumetricCloudViewInputs reflectionView = view;
+    reflectionView.reflection = true;
+    CHECK(render::ComputeVolumetricCloudConstants(cloud, render::RenderSkyAtmosphereDesc{},
+                                                  settings, reflectionView)
+              .cloudEmptySpaceSkipping.w == 0.0f);
     // 가려진 표본의 그림자 표본을 줄이는 몫(44.5g절 14항)은 기본 0이고 0–1로 자른다.
     CHECK(constants.cloudGroundAlbedo.w == 0.0f);
     render::VolumetricCloudSettings reduced = settings;

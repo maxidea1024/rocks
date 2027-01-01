@@ -122,6 +122,26 @@ public:
     }
 };
 
+// 카메라 위 높이 [bottomCm, topCm] 사이에만 있는 얇은 구름이다.
+class ThinCloud final : public render::VolumetricCloudMedium {
+public:
+    double bottomCm = 0.0;
+    double topCm = 0.0;
+    double extinction = 0.0;
+
+    Result<void> Sample(render::VolumetricCloudMediumUse,
+                        Span<const render::VolumetricCloudMediumPoint> points,
+                        Span<render::VolumetricCloudMediumValue> values) noexcept override {
+        for (usize index = 0; index < points.Size(); ++index) {
+            const double height = points[index].worldCm.z;
+            const double inside = height > bottomCm && height < topCm ? extinction : 0.0;
+            values[index].extinction = Vec3d(inside, inside, inside);
+        }
+
+        return Result<void>::Success();
+    }
+};
+
 double TraceShadowDepth(uint32 light, const Vec3d& translatedCm, const void*) noexcept {
     return light == 0 ? 0.4 + 0.3 * PatchyCloud::Wave(translatedCm.x, 50000.0) : 0.1;
 }
@@ -187,15 +207,15 @@ public:
         ray_ = cloud_.At(PointAt(input_.cameraKm * TraceKm + input_.direction, 0.0, skipping));
         double t = range.tMinCm + input_.jitter * step;
         for (uint32 index = 0; index < counts.traced; ++index) {
-            const Vec3d worldCm = input_.cameraKm * TraceKm + input_.direction * t;
-            const render::VolumetricCloudMediumPoint point = PointAt(worldCm, 0.0, skipping);
-            const render::VolumetricCloudMediumValue value = cloud_.At(point);
+            const uint32 parts =
+                render::VolumetricCloudNearPartCount(t, step, input_.nearSampleSpacingCm);
+            const Cell cell = ReadCell(t, step, parts, skipping);
             double advance = step;
-            if (!(value.conservativeDensity > 0.0)) {
+            if (cell.isEmpty) {
                 index += skip - 1;
                 advance = step * skip;
-            } else if (point.normAltitude > 0.0 && point.normAltitude < 1.0) {
-                Shade(worldCm, t, step * 0.01, point, value);
+            } else if (cell.hasMedium) {
+                Shade(cell, step * 0.01);
                 const double threshold = input_.stopTracingTransmittanceThreshold;
                 if (transmittance.x < threshold && transmittance.y < threshold &&
                     transmittance.z < threshold) {
@@ -208,6 +228,67 @@ public:
     }
 
 private:
+    // 표본 칸 하나에서 읽은 매질을 모은 값이다.
+    struct Cell {
+        bool isEmpty = true;
+        bool hasMedium = false;
+        double t = 0.0;
+        double normAltitude = 0.0;
+        double altitudeInLayerCm = 0.0;
+        double phases[2] = {};
+        render::VolumetricCloudMediumValue value;
+    };
+
+    // 칸을 parts로 나눠 자리마다 읽는다. 소멸과 발광은 parts로 나눈 평균, 나머지는 소멸로 가중한
+    // 평균이다(가중한 합을 마지막에 나눈다).
+    Cell ReadCell(double t, double step, uint32 parts, double skippingRadiusCm) const noexcept {
+        Cell cell;
+        cell.value.ambientOcclusion = 0.0;
+        double total = 0.0;
+        for (uint32 part = 0; part < parts; ++part) {
+            const double partT = t + step * ((part + input_.jitter) / parts - input_.jitter);
+            const render::VolumetricCloudMediumPoint point = PointAt(
+                input_.cameraKm * TraceKm + input_.direction * partT, 0.0, skippingRadiusCm);
+            const render::VolumetricCloudMediumValue value = cloud_.At(point);
+            if (!(value.conservativeDensity > 0.0)) {
+                continue;
+            }
+
+            cell.isEmpty = false;
+            if (point.normAltitude <= 0.0 || point.normAltitude >= 1.0) {
+                continue;
+            }
+
+            // 소멸이 모두 0이어도 나눌 수 있게 아주 작은 값을 더한다.
+            const double weight =
+                math::Max(value.extinction.x, math::Max(value.extinction.y, value.extinction.z)) +
+                1.0e-30;
+            cell.hasMedium = true;
+            total += weight;
+            cell.t += partT * weight;
+            cell.normAltitude += point.normAltitude * weight;
+            cell.altitudeInLayerCm += point.altitudeInLayerCm * weight;
+            cell.phases[0] += PhaseOf(value, 0) * weight;
+            cell.phases[1] += PhaseOf(value, 1) * weight;
+            cell.value.ambientOcclusion += value.ambientOcclusion * weight;
+            cell.value.albedo += value.albedo * weight;
+            cell.value.extinction += value.extinction * (1.0 / parts);
+            cell.value.emissive += value.emissive * (1.0 / parts);
+        }
+
+        if (cell.hasMedium) {
+            cell.t /= total;
+            cell.normAltitude /= total;
+            cell.altitudeInLayerCm /= total;
+            cell.phases[0] /= total;
+            cell.phases[1] /= total;
+            cell.value.ambientOcclusion /= total;
+            cell.value.albedo = cell.value.albedo * (1.0 / total);
+        }
+
+        return cell;
+    }
+
     render::VolumetricCloudMediumPoint PointAt(const Vec3d& worldCm, double shadowDistanceCm,
                                                double skippingRadiusCm) const noexcept {
         const double radiusKm = (worldCm / TraceKm - input_.layer.centerKm).Length();
@@ -284,12 +365,13 @@ private:
                TraceExp(depth * -1.0);
     }
 
-    void Shade(const Vec3d& worldCm, double t, double stepMeters,
-               const render::VolumetricCloudMediumPoint& point,
-               const render::VolumetricCloudMediumValue& value) noexcept {
+    void Shade(const Cell& cell, double stepMeters) noexcept {
+        const render::VolumetricCloudMediumValue& value = cell.value;
+        const double t = cell.t;
+        const Vec3d worldCm = input_.cameraKm * TraceKm + input_.direction * t;
         const uint32 octaves = 1 + (input_.advanced ? input_.octaveCount : 0u);
         const double visibility =
-            math::Clamp(input_.skyLightBottomVisibility + point.normAltitude, 0.0, 1.0);
+            math::Clamp(input_.skyLightBottomVisibility + cell.normAltitude, 0.0, 1.0);
         Vec3d sky = input_.distantSkyLuminance *
                     (input_.overridesAmbientOcclusion ? value.ambientOcclusion : visibility);
         Vec3d atmosphere[2] = {Vec3d(1.0, 1.0, 1.0), Vec3d(1.0, 1.0, 1.0)};
@@ -301,7 +383,7 @@ private:
         const double brightest =
             math::Max(transmittance.x, math::Max(transmittance.y, transmittance.z));
         if (input_.groundContribution && brightest > 0.01) {
-            sky += GroundLuminance(worldCm, point.altitudeInLayerCm, atmosphere);
+            sky += GroundLuminance(worldCm, cell.altitudeInLayerCm, atmosphere);
         }
 
         const double scatteringFactor = input_.clampsMultiScattering
@@ -332,7 +414,7 @@ private:
                 }
 
                 const double phase =
-                    isotropic + (PhaseOf(value, light) - isotropic) * phaseFactors[octave];
+                    isotropic + (cell.phases[light] - isotropic) * phaseFactors[octave];
                 incoming += shadow * atmosphere[light] * input_.lights[light].illuminance * phase;
             }
 
@@ -454,6 +536,92 @@ TEST(Renderer_VolumetricCloudTraceMatchesSequential) {
         PatchyCloud cloud;
         CheckAgainstSequential("no shadow", input, cloud);
     }
+}
+
+// 가까운 칸을 나눠 읽어도(44.5g절 VC8c 21) 칸을 하나씩 모은 값과 같다. 표본 20개는 칸이 길어
+// 자리가 상한까지 늘고, 80개는 거리에 따라 넷에서 둘로 준다.
+TEST(Renderer_VolumetricCloudTraceNearPartsMatchSequential) {
+    render::VolumetricCloudTraceInput input = TraceInput();
+    input.nearSampleSpacingCm = 800.0;
+    input.jitter = 0.3;
+    input.advanced = true;
+    input.octaveCount = 2;
+    input.perSamplePhase = true;
+    input.groundContribution = true;
+    input.atmosphereTransmittance = &TraceAtmosphere;
+    const uint32 sampleCounts[] = {20, 80};
+    const uint32 skips[] = {1, 3, 15};
+    for (const uint32 sampleCount : sampleCounts) {
+        input.sampleCountMax = sampleCount;
+        input.settings.sampleMinCount = sampleCount;
+        for (const uint32 skip : skips) {
+            for (uint32 option = 0; option < 2; ++option) {
+                PatchyCloud cloud;
+                cloud.hasHoles = option == 1;
+                input.hasConservativeDensity = option == 1;
+                input.overridesAmbientOcclusion = option == 1;
+                input.settings.stepSizeOnZeroConservativeDensity = skip;
+                CheckAgainstSequential("near parts", input, cloud);
+            }
+        }
+    }
+}
+
+// 칸에서 읽는 자리의 수다. 간격이 0이면 하나, 가까우면 간격만큼, 멀면 거리에 비례해 준다.
+TEST(Renderer_VolumetricCloudNearPartCount) {
+    CHECK(render::VolumetricCloudNearPartCount(50000.0, 7500.0, 0.0) == 1);
+    CHECK(render::VolumetricCloudNearPartCount(50000.0, 7500.0, 800.0) == 8);
+    CHECK(render::VolumetricCloudNearPartCount(50000.0, 3100.0, 800.0) == 4);
+    CHECK(render::VolumetricCloudNearPartCount(50000.0, 700.0, 800.0) == 1);
+    // 3 km에서는 간격이 24 m, 10 km에서는 80 m다.
+    CHECK(render::VolumetricCloudNearPartCount(300000.0, 7500.0, 800.0) == 4);
+    CHECK(render::VolumetricCloudNearPartCount(1000000.0, 7500.0, 800.0) == 1);
+    render::VolumetricCloudSettings settings;
+    CHECK(render::VolumetricCloudNearSampleSpacingCm(settings, false) == 800.0);
+    CHECK(render::VolumetricCloudNearSampleSpacingCm(settings, true) == 0.0);
+}
+
+// 간격 75 m의 표본 사이에 두께 60 m의 구름이 있다. 한 자리만 읽으면 픽셀마다 다른 jitter가 구름을
+// 맞히거나 놓쳐 투과율이 크게 갈린다(화면의 점). 나눠 읽으면 어느 jitter나 비슷하다.
+TEST(Renderer_VolumetricCloudTraceNearPartsRemoveDots) {
+    render::VolumetricCloudTraceInput input = TraceInput();
+    input.cameraKm = Vec3d(0.0, 0.0, 1.5);
+    input.direction = Vec3d(0.0, 0.0, 1.0);
+    input.sampleCountMax = 20.0;
+    input.settings.sampleMinCount = 20;
+    ThinCloud cloud;
+    cloud.bottomCm = 1.5 * TraceKm + 50000.0;
+    cloud.topCm = cloud.bottomCm + 6000.0;
+    cloud.extinction = 0.03;
+    const double spacings[] = {0.0, 800.0};
+    double deviations[2] = {};
+    double means[2] = {};
+    constexpr uint32 JitterCount = 64;
+    for (uint32 option = 0; option < 2; ++option) {
+        input.nearSampleSpacingCm = spacings[option];
+        double sum = 0.0;
+        double squares = 0.0;
+        for (uint32 index = 0; index < JitterCount; ++index) {
+            input.jitter = (index + 0.5) / JitterCount;
+            Array<render::VolumetricCloudColumnSegment> segments(TestAllocator());
+            const auto traced = render::TraceVolumetricCloudColumn(input, cloud, segments);
+            REQUIRE(traced.IsOk());
+            CHECK(TraceNear(traced.Value().stepCm, 7500.0, 1.0e-3));
+            const double transmittance = traced.Value().transmittance.x;
+            sum += transmittance;
+            squares += transmittance * transmittance;
+        }
+
+        means[option] = sum / JitterCount;
+        deviations[option] = platform::PlatformMath::Sqrt(
+            math::Max(squares / JitterCount - means[option] * means[option], 0.0));
+    }
+
+    printf("  thin cloud: one point %.4f +- %.4f, parts %.4f +- %.4f\n", means[0], deviations[0],
+           means[1], deviations[1]);
+    CHECK(deviations[0] > 0.3);
+    CHECK(deviations[1] < 0.03);
+    CHECK(TraceNear(means[1], platform::PlatformMath::Exp(-0.03 * 60.0), 0.05));
 }
 
 // 상수 매질의 참조와 같은 값이고, 기둥의 끝에 공중 원근을 덮으면 참조의 색이다.

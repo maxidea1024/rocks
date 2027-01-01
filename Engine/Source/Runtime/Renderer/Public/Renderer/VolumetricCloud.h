@@ -290,6 +290,18 @@ ROCKS_RENDERER_API double VolumetricCloudSampleCountMax(const VolumetricCloudSet
                                                         const RenderVolumetricCloudDesc& cloud,
                                                         bool reflection) noexcept;
 
+// 가까운 구름의 매질을 읽는 간격(cm — nearSampleSpacing)이다. reflection(반사와 하늘빛 capture
+// view)이면 0이고, 0은 표본 칸마다 한 자리만 읽는다는 뜻이다(44.5g절 VC8c 21).
+ROCKS_RENDERER_API double
+VolumetricCloudNearSampleSpacingCm(const VolumetricCloudSettings& settings,
+                                   bool reflection) noexcept;
+
+// 카메라에서 distanceCm 떨어진 표본 칸(길이 stepCm)에서 매질을 읽을 자리의 수(1 이상)다. 자리
+// 사이는 spacingCm보다 촘촘하지 않고 멀수록 넓어진다. 추적 셰이더와 같은 식이다.
+// 예: VolumetricCloudNearPartCount(50000.0, 7500.0, 800.0) == 8, 간격이 0이면 늘 1이다.
+ROCKS_RENDERER_API uint32 VolumetricCloudNearPartCount(double distanceCm, double stepCm,
+                                                       double spacingCm) noexcept;
+
 // 구간 하나의 표본 수다: evaluated는 step(= 구간 ÷ evaluated)을 정하고, traced는 루프가 멈추는
 // 수(clamp 뒤 — 걸리면 구간 앞부분만 추적한다)다(UE VolumetricCloud.usf:709–716).
 struct VolumetricCloudSampleCounts {
@@ -731,6 +743,9 @@ struct VolumetricCloudTraceInput {
     double orthoFarPlaneCm = 0.0;
     VolumetricCloudSettings settings;
     double sampleCountMax = 0.0;
+    // 가까운 구름의 매질을 읽는 간격(cm — VolumetricCloudNearSampleSpacingCm)이다. 0이면 표본마다
+    // 한 자리만 읽는다.
+    double nearSampleSpacingCm = 0.0;
     double shadowSampleCount = 0.0;
     double shadowTracingDistanceCm = 0.0;
     double stopTracingTransmittanceThreshold = 0.0;
