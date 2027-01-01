@@ -5,6 +5,7 @@
 #include "../Body/PlantPointMixing.h"
 #include "../Growth/PlantRandom.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <PlantGraphTools/Skeleton/PlantSkeletonTree.h>
@@ -25,7 +26,8 @@ public:
     }
 
     Result<void> Run() noexcept {
-        if (host_.points.Size() + grafts_.Size() > PlantSkeletonTree::MaxPoints) {
+        if (host_.points.Size() + grafts_.Size() > PlantSkeletonTree::MaxPoints ||
+            grafts_.Size() > NumericLimits<uint32>::Max() - host_.nextBudNumber) {
             return Result<void>::Failure(ErrorCode::CapacityExceeded);
         }
 

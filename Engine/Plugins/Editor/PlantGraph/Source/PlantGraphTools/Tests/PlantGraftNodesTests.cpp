@@ -195,6 +195,32 @@ TEST(PlantGraftNodes_ReportProblems) {
     CHECK(bench.document.FailsWith(alone, PlantGraphProblemKind::MissingInput, alone));
 }
 
+// 결과가 뼈대의 한도를 넘으면 그 노드의 문제다.
+TEST(PlantGraftNodes_TellWhenTheResultIsTooLarge) {
+    PlantToolsEnv env;
+    REQUIRE(env.isReady);
+    GraftBench bench(env);
+    SetPlantSettings<PlantGraftDistributorSettings>(
+        bench.document, bench.distributor, [](PlantGraftDistributorSettings& settings) noexcept {
+            settings.distribution.parametric.density = 10000;
+        });
+    for (usize round = 0; round < 3; ++round) {
+        const Guid next = bench.document.AddAfter(bench.twig, "Plant.GraftDistributor");
+        bench.document.Connect(bench.palette, "Out", next, "GraftPalette");
+        bench.twig = next;
+    }
+
+    const Guid palette = bench.document.AddAfter(bench.twig, "Plant.GraftPalette", "Graft1");
+    const Guid last = bench.document.AddAfter(bench.distributor, "Plant.GraftDistributor");
+    bench.document.Connect(palette, "Out", last, "GraftPalette");
+    SetPlantSettings<PlantGraftDistributorSettings>(
+        bench.document, last, [](PlantGraftDistributorSettings& settings) noexcept {
+            settings.distribution.parametric.density = 10000;
+        });
+    CHECK(!bench.Run(last) && bench.output.problems.Size() == 1 &&
+          bench.output.problems[0].kind == PlantGraphProblemKind::TooLarge);
+}
+
 // 붙인 나무에 줄기 메시와 잎까지 만든다.
 TEST(PlantGraftNodes_FeedTheMeshAndTheFoliage) {
     PlantToolsEnv env;

@@ -254,7 +254,10 @@ TEST(PlantGraftPlacing_GrownPlantsGoOnGrowing) {
     const PlantGraftSource source = twig.Source();
     const Span<const PlantGraftSource> sources(&source, 1);
     for (usize round = 0; round < 2; ++round) {
+        const uint32 age = host.skeleton.branches[0].plantAge;
         Grafted alone(settings, host, sources);
+        // 네 해 자란 작은 나무다.
+        CHECK(alone.skeleton.branches[0].plantAge == age + 4);
         const Grafted shared(settings, host, sources, &scheduler);
         CHECK(IsSameSkeleton(alone.skeleton, shared.skeleton));
         CHECK(alone.skeleton.points.Size() > host.skeleton.points.Size() &&

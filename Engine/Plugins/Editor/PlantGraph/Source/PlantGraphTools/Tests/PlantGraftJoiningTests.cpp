@@ -250,6 +250,11 @@ TEST(PlantGraftJoining_MovesTheGrowth) {
     wise.seedRadiusRatio = 0.5f;
     wise.development.relativeBudAge = 6;
     wise.status.isApicalMeristem = true;
+    // 나이는 가장 오래된 눈인 첫 점에서 온다.
+    for (usize at = 1; at < bed.twig.skeleton.growth.Size(); ++at) {
+        bed.twig.skeleton.growth[at].development.budAge = 2;
+    }
+
     const PlantGraft grafts[] = {GraftAt(Trunk, 1, 0.0f, 1.0f, TurnToX)};
     REQUIRE(bed.Joins(grafts));
     const PlantBudGrowth& bud = bed.BudOf(FirstNew, 1);
@@ -260,7 +265,7 @@ TEST(PlantGraftJoining_MovesTheGrowth) {
     CHECK(bud.directions.lightOptimal == Vec3(0.0f, 0.0f, 1.0f) &&
           bud.directions.lightSuboptimal == Vec3(1.0f, 0.0f, 0.0f));
     CHECK(bud.hormones.ethylene == 0.5f && bud.meristem.degradation == 0.125f);
-    CHECK(bud.development.generation == 2 && bud.development.budAge == 3 &&
+    CHECK(bud.development.generation == 2 && bud.development.budAge == 2 &&
           bud.development.branchAge == 9 && bud.development.relativeBudAge == 6);
     CHECK(bud.development.ageSenescence == 0 && bud.development.lightSenescence == 0);
     CHECK(IsNearTo(bud.seedRadius, 6.0f, 1.0e-4f) && bud.seedRadiusRatio == 0.5f);
@@ -277,6 +282,8 @@ TEST(PlantGraftJoining_MovesTheGrowth) {
     }
 
     CHECK(bed.result.branches[Trunk].plantAge == 7);
+    // 붙는 점은 다시 싹트지 않는다.
+    CHECK(bed.BudOf(Trunk, 1).status.isTriggered && !bed.BudOf(Trunk, 1).status.isDormant);
     // 작은 나무의 첫 점에서 줄기와 곁가지가 갈라진다.
     CHECK(bed.BudOf(Trunk, 0).meristem.daVinci == 3.0f &&
           bed.BudOf(Trunk, 1).meristem.daVinci == 3.0f &&
@@ -334,6 +341,62 @@ TEST(PlantGraftJoining_KeysStayDistinctWhenChained) {
                                 GraftAt(Trunk, 1, 0.5f)};
     REQUIRE(bed.Joins(again));
     CHECK(HasDistinctKeys(bed.result));
+}
+
+// 앞 노드에서 붙인 나무와 일부만 같은 나무를 같은 점에 붙인다: 줄기의 첫 마디에 점을 더 넣은 것.
+TEST(PlantGraftJoining_KeysOfRelatedPlantsStayDistinct) {
+    GraftBed bed;
+    const PlantGraft grafts[] = {GraftAt(Trunk, 1, 0.0f)};
+    REQUIRE(bed.Joins(grafts));
+    PlantSkeleton first(TestAllocator());
+    REQUIRE(first.CopyFrom(bed.result));
+    bed.host.skeleton = Move(first);
+    PlantSkeleton& twig = bed.twig.skeleton;
+    const uint32 more = AddPoint(twig, Vec3(10.0f, 0.0f, 55.0f), 1.5f, 57.0f);
+    PlantBudGrowth bud = twig.growth[0];
+    bud.key = 9999;
+    REQUIRE(twig.growth.TryPushBack(bud));
+    Array<uint32> points(TestAllocator());
+    REQUIRE(points.TryPushBack(uint32{twig.branchPoints[0]}) && points.TryPushBack(more));
+    for (usize at = 1; at < twig.branchPoints.Size(); ++at) {
+        REQUIRE(points.TryPushBack(uint32{twig.branchPoints[at]}));
+    }
+
+    twig.branchPoints = Move(points);
+    ++twig.branches[0].pointCount;
+    ++twig.branches[1].firstPoint;
+    ++twig.branches[2].firstPoint;
+    bed.Finish();
+    REQUIRE(bed.Joins(grafts));
+    CHECK(HasDistinctKeys(bed.result));
+}
+
+// 길이가 0인 마디와 아주 짧은 마디의 자리에도 붙는다. 굵기가 0인 점에는 제 굵기로 붙는다.
+TEST(PlantGraftJoining_JoinsAtOddSegments) {
+    GraftBed bed;
+    bed.host.skeleton.points[2].position = bed.host.skeleton.points[1].position;
+    bed.host.skeleton.points[2].radius = 0.0f;
+    bed.host.skeleton.points[1].radius = 0.0f;
+    bed.host.skeleton.points[3].position =
+        bed.host.skeleton.points[2].position + Vec3(0.0f, 0.0f, 0.001f);
+    const PlantGraft grafts[] = {GraftAt(Trunk, 1, 0.5f, 0.5f), GraftAt(Trunk, 2, 0.5f)};
+    REQUIRE(bed.Joins(grafts));
+    REQUIRE(bed.result.branches[Trunk].pointCount == 6);
+    CHECK(bed.PointOf(Trunk, 2).position == bed.PointOf(Trunk, 1).position);
+    CHECK(bed.PointOf(FirstNew, 1).radius == 0.5f);
+}
+
+// 번호가 끝에 이르면 돌아가지 않고 한도라고 알린다.
+TEST(PlantGraftJoining_StopsWhenTheNumbersRunOut) {
+    for (const bool isBud : {true, false}) {
+        GraftBed bed;
+        uint32& next = isBud ? bed.host.skeleton.nextBudNumber : bed.host.skeleton.nextBranchNumber;
+        next = 0xfffffffe;
+        bed.Finish();
+        Array<PlantGraft> grafts(TestAllocator());
+        REQUIRE(grafts.TryPushBack(GraftAt(Trunk, 1, 0.0f)));
+        CHECK(bed.Join(grafts).Error() == ErrorCode::CapacityExceeded);
+    }
 }
 
 // 다른 점에 붙은 것은 하나를 빼도 그대로다.

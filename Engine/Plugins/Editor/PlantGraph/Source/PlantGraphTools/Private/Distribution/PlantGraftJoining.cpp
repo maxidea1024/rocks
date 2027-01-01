@@ -4,6 +4,7 @@
 #include "../Body/PlantBodyWork.h"
 #include "../Growth/PlantRandom.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -101,7 +102,10 @@ private:
             }
 
             if (points > PlantSkeletonTree::MaxPoints ||
-                branches > PlantSkeletonTree::MaxBranches) {
+                branches > PlantSkeletonTree::MaxBranches ||
+                points - host_.points.Size() > NumericLimits<uint32>::Max() - host_.nextBudNumber ||
+                branches - host_.branches.Size() >
+                    NumericLimits<uint32>::Max() - host_.nextBranchNumber) {
                 return Result<void>::Failure(ErrorCode::CapacityExceeded);
             }
         }
@@ -127,6 +131,12 @@ private:
 
         for (const PlantBudGrowth& bud : host_.growth) {
             if (auto added = usedKeys_.Add(uint64{bud.key}); !added) {
+                return Result<void>::Failure(added.Error());
+            }
+        }
+
+        for (const PlantBranch& branch : host_.branches) {
+            if (auto added = usedKeys_.Add(uint64{branch.key}); !added) {
                 return Result<void>::Failure(added.Error());
             }
         }
@@ -196,16 +206,33 @@ private:
     uint64 MakeKey(const PlantGraft& graft, uint32& count) const noexcept {
         const uint64 grown = hasGrowth_ ? host_.growth[graft.point].key : 0;
         const uint64 attach = grown != 0 ? grown : host_.points[graft.point].budNumber;
-        const PlantGraftStock::Plant& plant = PlantOf(graft);
-        const PlantSkeleton& source = stock_.SkeletonOf(plant);
-        const uint64 first =
-            hasGrowth_ ? source.growth[source.PointsOf(source.branches[plant.trunk])[1]].key : 0;
         uint64 key = PlantLineageKey(attach, PlantRandomUse::GraftKey, count++);
-        while (first != 0 && usedKeys_.Contains(KeyIn(key, first))) {
+        while (hasGrowth_ && IsUsed(PlantOf(graft), key)) {
             key = PlantLineageKey(attach, PlantRandomUse::GraftKey, count++);
         }
 
         return key;
+    }
+
+    // 앞 노드에서 붙은 것과 일부만 같은 나무일 수 있어 키를 모두 본다.
+    bool IsUsed(const PlantGraftStock::Plant& plant, uint64 graft) const noexcept {
+        const PlantSkeleton& source = stock_.SkeletonOf(plant);
+        const auto isUsed = [&](uint64 own) noexcept {
+            return own != 0 && usedKeys_.Contains(KeyIn(graft, own));
+        };
+        for (const uint32 point : stock_.PointsOf(plant)) {
+            if (isUsed(source.growth[point].key)) {
+                return true;
+            }
+        }
+
+        for (const uint32 branch : stock_.BranchesOf(plant)) {
+            if (isUsed(source.branches[branch].key)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     static uint64 KeyIn(uint64 graft, uint64 own) noexcept {

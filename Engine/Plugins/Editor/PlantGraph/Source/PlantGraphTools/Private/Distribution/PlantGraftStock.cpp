@@ -65,6 +65,8 @@ Result<void> PlantGraftStock::AddPlants(uint32 source) noexcept {
                                          skeleton.points[trunk[at]].position);
             }
 
+            // 씨앗인 첫 점이 가장 오래된 눈이다.
+            plant.years = skeleton.HasGrowth() ? skeleton.growth[plant.root].development.budAge : 0;
             pointRanks_[firstRanks_[source].points + plant.root] = AtRoot;
             for (usize at = begin; at < end; ++at) {
                 if (auto added = AddBranch(order[at], plant); !added) {
