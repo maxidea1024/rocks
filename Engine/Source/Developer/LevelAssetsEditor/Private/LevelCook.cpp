@@ -511,7 +511,7 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         componentData.user = &components;
         level_detail::LevelRecodeCells cells;
         cells.split = &level_detail::SplitLevelWithHlod;
-        cells.user = &hlod;
+        cells.user = static_cast<level_detail::LevelHlodSplitState*>(&hlod);
         cells.embed = &level_detail::EmbedLevelInstances;
         cells.embedUser = &embedding;
         cells.parts = &parts;

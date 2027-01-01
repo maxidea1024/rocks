@@ -29,10 +29,10 @@ bool SameGrid(const HlodGridRecord& left, const HlodGridRecord& right) noexcept 
 // 레벨 하나의 비교다.
 class HlodStaleCheck {
 public:
-    HlodStaleCheck(LevelHlodCookState& state, NamePool& names,
+    HlodStaleCheck(LevelHlodSplitState& state, NamePool& names,
                    const WorldStreamingSettings& settings) noexcept
-        : state_(state), names_(names), settings_(settings),
-          allocator_(*state.embedding->context->allocator), cellNames_(allocator_) {
+        : state_(state), names_(names), settings_(settings), allocator_(*state.context->allocator),
+          cellNames_(allocator_) {
     }
 
     Result<void> Run(Span<const Guid> sourceCells, Span<const uint32> dropped) noexcept {
@@ -50,7 +50,7 @@ public:
             return compared;
         }
 
-        CookContext& outer = *state_.embedding->context;
+        CookContext& outer = *state_.context;
         if (newCells_ == 0 && changedCells_ == 0 && dropped.IsEmpty() && !gridsChanged_) {
             return Result<void>::Success();
         }
@@ -95,7 +95,7 @@ private:
             }
         }
 
-        const LevelStreamingSplitState& streaming = *state_.embedding->streaming;
+        const LevelStreamingSplitState& streaming = *state_.streaming;
         for (usize index = 0; index < sourceCells.Size(); ++index) {
             const StreamingCellPlan& cell = streaming.partition.cells[index];
             if (!IsHlodSourceCell(cell)) {
@@ -209,7 +209,7 @@ private:
                              : Result<Name>::Success(name);
     }
 
-    LevelHlodCookState& state_;
+    LevelHlodSplitState& state_;
     NamePool& names_;
     const WorldStreamingSettings& settings_;
     Allocator& allocator_;
@@ -238,7 +238,7 @@ Result<void> ReportStaleHlod(CookContext& context, bool fail, AssetId data) noex
                   : LevelCookFail(context, AssetDiagnosticCode::None, warned.Error());
 }
 
-Result<void> CheckStaleHlod(LevelHlodCookState& state, NamePool& names,
+Result<void> CheckStaleHlod(LevelHlodSplitState& state, NamePool& names,
                             const WorldStreamingSettings& settings, Span<const Guid> sourceCells,
                             Span<const uint32> dropped) noexcept {
     level_hlod_stale::HlodStaleCheck check(state, names, settings);

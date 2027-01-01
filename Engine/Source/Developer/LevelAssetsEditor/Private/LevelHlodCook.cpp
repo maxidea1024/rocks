@@ -35,50 +35,11 @@ bool AssetLess(const AssetId& left, const AssetId& right) noexcept {
     return GuidLess(left.value, right.value);
 }
 
-// 나누기가 보는 칸만 옮긴다.
-Result<void> CopyActorRecord(const HlodActorRecord& from, Array<HlodActorRecord>& out) noexcept {
-    HlodActorRecord copy(out.GetAllocator());
-    copy.entity = from.entity;
-    if (auto assigned = copy.layer.TryAssign(from.layer.asset, {}); !assigned) {
-        return assigned;
-    }
-
-    copy.sourceCell = from.sourceCell;
-    copy.stage = from.stage;
-    copy.grid = from.grid;
-    copy.boundsMin = from.boundsMin;
-    copy.boundsMax = from.boundsMax;
-    for (const SoftObjectRef<Object>& layer : from.worldLayers) {
-        SoftObjectRef<Object> ref(out.GetAllocator());
-        if (auto assigned = ref.TryAssign(layer); !assigned) {
-            return assigned;
-        }
-
-        if (auto pushed = copy.worldLayers.TryPushBack(Move(ref)); !pushed) {
-            return pushed;
-        }
-    }
-
-    return out.TryPushBack(Move(copy));
-}
-
-Result<void> CopyCellRecord(const HlodCellRecord& from, Array<HlodCellRecord>& out) noexcept {
-    HlodCellRecord copy(out.GetAllocator());
-    copy.cell = from.cell;
-    copy.stage = from.stage;
-    copy.rows = from.rows;
-    if (auto named = copy.name.TryAssign(from.name.View()); !named) {
-        return named;
-    }
-
-    return out.TryPushBack(Move(copy));
-}
-
 // 굽기 결과와 HLOD 레벨을 읽는다.
 class HlodReader {
 public:
     explicit HlodReader(LevelHlodCookState& state) noexcept
-        : state_(state), outer_(*state.embedding->context) {
+        : state_(state), outer_(*state.context) {
     }
 
     Result<void> Run(AssetId data) noexcept {
@@ -92,8 +53,9 @@ public:
             Log::Warning(
                 LogLevelHlodCook,
                 "Level {Level} points at HLOD data {Data}, which belongs to another level; "
-                "the level is cooked without HLOD (bake the HLOD again)",
+                "the level has no HLOD (bake the HLOD again)",
                 level.value, data.value);
+            state_.looked = false;
             return ReportStaleHlod(outer_, state_.failOnStale, data);
         }
 
@@ -188,22 +150,25 @@ private:
         }
 
         state_.baked = true;
-        if (auto copied = state_.grids.TryAppend(baked.grids.View()); !copied) {
+        if (auto copied = state_.gridRows.TryAppend(baked.grids.View()); !copied) {
             return copied;
         }
 
         for (const HlodCellRecord& cell : baked.cells) {
-            if (auto copied = CopyCellRecord(cell, state_.cells); !copied) {
+            if (auto copied = CopyHlodCellRecord(cell, state_.cellRows); !copied) {
                 return copied;
             }
         }
 
         for (const HlodActorRecord& actor : baked.actors) {
-            if (auto copied = CopyActorRecord(actor, state_.actors); !copied) {
+            if (auto copied = CopyHlodActorRecord(actor, state_.actorRows); !copied) {
                 return copied;
             }
         }
 
+        state_.grids = state_.gridRows.View();
+        state_.cells = state_.cellRows.View();
+        state_.actors = state_.actorRows.View();
         hlodLevel = baked.hlodLevel.asset;
         return Result<void>::Success();
     }
@@ -238,6 +203,14 @@ private:
         }
 
         state_.source = &source;
+        state_.levelContext = &source.context;
+        state_.body = source.body.View();
+        state_.tables = WorldBodyTables{source.types.View(), source.subobjects.View()};
+        if (embedding.cookComponents) {
+            state_.levelRows = &source.components;
+            state_.outerRows = embedding.components;
+        }
+
         return Result<void>::Success();
     }
 
@@ -249,10 +222,10 @@ private:
 class HlodSplitter {
 public:
     HlodSplitter(ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle outer,
-                 LevelHlodCookState& state) noexcept
-        : allocator_(*state.embedding->context->allocator), registry_(registry), access_(access),
-          outer_(outer), state_(state), streaming_(*state.embedding->streaming),
-          context_(state.source != nullptr ? state.source->context : *state.embedding->context),
+                 LevelHlodSplitState& state) noexcept
+        : allocator_(*state.context->allocator), registry_(registry), access_(access),
+          outer_(outer), state_(state), streaming_(*state.streaming),
+          context_(state.levelContext != nullptr ? *state.levelContext : *state.context),
           plan_(allocator_), actorCells_(allocator_) {
     }
 
@@ -261,18 +234,16 @@ public:
             return planned;
         }
 
-        if (state_.source == nullptr) {
+        if (state_.levelContext == nullptr) {
             return Result<void>::Success();
         }
 
-        const LevelEmbedSource& source = *state_.source;
         AssetDiagnosticCode code = AssetDiagnosticCode::None;
         WorldBodyLoadOptions load;
         load.configuration = ClassDefaultsConfiguration::Editor;
         load.diagnostic = &code;
-        auto stage =
-            BeginLevelBody(allocator_, registry_, registry_.Types(), access_, source.body.View(),
-                           WorldBodyTables{source.types.View(), source.subobjects.View()}, load);
+        auto stage = BeginLevelBody(allocator_, registry_, registry_.Types(), access_, state_.body,
+                                    state_.tables, load);
         if (!stage) {
             return FailBody(code, stage.Error());
         }
@@ -289,9 +260,9 @@ public:
 
         const ObjectHandle level = root.Value().Handle();
         // 행의 노드는 Strip 전에 찾는다(LevelRecodeComponentData와 같다).
-        if (state_.embedding->cookComponents) {
+        if (state_.levelRows != nullptr) {
             if (auto located =
-                    LocateLevelComponentRows(registry_, access_, level, &state_.source->components);
+                    LocateLevelComponentRows(registry_, access_, level, state_.levelRows);
                 !located) {
                 return located;
             }
@@ -392,17 +363,16 @@ private:
             }
         }
 
-        const HlodCellPlanInput input{streaming,
-                                      *names,
-                                      streaming_.layerTypes.View(),
-                                      sourceCells.View(),
-                                      state_.grids.View(),
-                                      state_.actors.View()};
+        const HlodCellPlanInput input{
+            streaming,          *names,       streaming_.layerTypes.View(),
+            sourceCells.View(), state_.grids, state_.actors};
         if (auto planned = PlanHlodCells(input, plan_); !planned) {
             return FailPlan(planned.Error());
         }
 
-        return CheckStaleHlod(state_, *names, streaming, sourceCells.View(), plan_.dropped.View());
+        return !state_.reports ? Result<void>::Success()
+                               : CheckStaleHlod(state_, *names, streaming, sourceCells.View(),
+                                                plan_.dropped.View());
     }
 
     Result<void> FailPlan(ErrorCode error) noexcept {
@@ -421,10 +391,10 @@ private:
     }
 
     void NoteNeverBaked(const WorldStreamingSettings& settings) noexcept {
-        if (!settings.defaultHlodLayer.IsNull()) {
+        if (state_.reports && !settings.defaultHlodLayer.IsNull()) {
             Log::Info(LogLevelHlodCook,
-                      "Level {Level} has a default HLOD layer but its HLOD was never baked; it is "
-                      "cooked without HLOD",
+                      "Level {Level} has a default HLOD layer but its HLOD was never baked; it has "
+                      "no HLOD",
                       streaming_.level.value);
         }
     }
@@ -599,7 +569,7 @@ private:
                   "grids",
                   streaming_.level.value, plan_.cells.Size(),
                   state_.actors.Size() - plan_.dropped.Size(), streaming_.hlodGrids.Size());
-        return state_.embedding->cookComponents ? AddComponentRows() : Result<void>::Success();
+        return state_.levelRows != nullptr ? AddComponentRows() : Result<void>::Success();
     }
 
     // 셀이 있는 격자만 적고, 굽기 결과의 격자 번호를 레벨의 격자 번호로 바꿀 표를 만든다.
@@ -642,8 +612,8 @@ private:
 
     // 셀에 든 Actor의 행만 바깥 레벨의 표에 더한다.
     Result<void> AddComponentRows() noexcept {
-        LevelComponentCookState& to = *state_.embedding->components;
-        const LevelComponentCookState& from = state_.source->components;
+        LevelComponentCookState& to = *state_.outerRows;
+        const LevelComponentCookState& from = *state_.levelRows;
         for (usize index = 0; index < from.rows.Size(); ++index) {
             if (streaming_.actorCells.Find(from.rows[index].entity) == nullptr) {
                 continue;
@@ -664,8 +634,8 @@ private:
     const ObjectAccessContext& access_;
     // 바깥 Level이다. 읽기만 한다.
     ObjectHandle outer_;
-    LevelHlodCookState& state_;
-    LevelStreamingCookState& streaming_;
+    LevelHlodSplitState& state_;
+    LevelStreamingSplitState& streaming_;
     // HLOD 레벨의 문맥이다. 읽은 HLOD 레벨이 없으면 바깥 레벨의 것이다.
     CookContext& context_;
     HlodCellPlanSet plan_;
@@ -675,6 +645,45 @@ private:
 };
 
 } // namespace level_hlod_cook
+
+Result<void> CopyHlodActorRecord(const HlodActorRecord& from,
+                                 Array<HlodActorRecord>& out) noexcept {
+    HlodActorRecord copy(out.GetAllocator());
+    copy.entity = from.entity;
+    if (auto assigned = copy.layer.TryAssign(from.layer.asset, {}); !assigned) {
+        return assigned;
+    }
+
+    copy.sourceCell = from.sourceCell;
+    copy.stage = from.stage;
+    copy.grid = from.grid;
+    copy.boundsMin = from.boundsMin;
+    copy.boundsMax = from.boundsMax;
+    for (const SoftObjectRef<Object>& layer : from.worldLayers) {
+        SoftObjectRef<Object> ref(out.GetAllocator());
+        if (auto assigned = ref.TryAssign(layer); !assigned) {
+            return assigned;
+        }
+
+        if (auto pushed = copy.worldLayers.TryPushBack(Move(ref)); !pushed) {
+            return pushed;
+        }
+    }
+
+    return out.TryPushBack(Move(copy));
+}
+
+Result<void> CopyHlodCellRecord(const HlodCellRecord& from, Array<HlodCellRecord>& out) noexcept {
+    HlodCellRecord copy(out.GetAllocator());
+    copy.cell = from.cell;
+    copy.stage = from.stage;
+    copy.rows = from.rows;
+    if (auto named = copy.name.TryAssign(from.name.View()); !named) {
+        return named;
+    }
+
+    return out.TryPushBack(Move(copy));
+}
 
 bool ProfileCooksHlod(const TargetProfile* profile) noexcept {
     return profile == nullptr || !profile->graphicsBackends.IsEmpty();
@@ -687,8 +696,9 @@ Result<void> ReadLevelHlod(LevelHlodCookState& state, AssetId data) noexcept {
 Result<void> SplitLevelWithHlod(ObjectRegistry& registry, const ObjectAccessContext& access,
                                 ObjectHandle level, Array<RootRef<Level>>& cells,
                                 void* user) noexcept {
-    LevelHlodCookState& state = *static_cast<LevelHlodCookState*>(user);
-    LevelStreamingSplitState& streaming = *state.embedding->streaming;
+    LevelHlodSplitState& state = *static_cast<LevelHlodSplitState*>(user);
+    state.reached = false;
+    LevelStreamingSplitState& streaming = *state.streaming;
     if (auto split = SplitLevelForStreaming(registry, access, level, cells, &streaming); !split) {
         return split;
     }
@@ -697,23 +707,24 @@ Result<void> SplitLevelWithHlod(ObjectRegistry& registry, const ObjectAccessCont
         return Result<void>::Success();
     }
 
+    state.reached = true;
     level_hlod_cook::HlodSplitter splitter(registry, access, level, state);
     return splitter.Run(cells);
 }
 
-Result<void> CheckHlodParts(const LevelHlodCookState& state,
+Result<void> CheckHlodParts(const LevelHlodSplitState& state,
                             Span<const LevelRecodePart> parts) noexcept {
-    if (state.source == nullptr) {
+    if (state.levelContext == nullptr) {
         return Result<void>::Success();
     }
 
-    for (usize index = state.embedding->streaming->FirstHlodCell(); index < parts.Size(); ++index) {
+    for (usize index = state.streaming->FirstHlodCell(); index < parts.Size(); ++index) {
         const Array<Guid>& entities = parts[index].body.crossLevelEntities;
         if (entities.IsEmpty()) {
             continue;
         }
 
-        CookContext& context = state.source->context;
+        CookContext& context = *state.levelContext;
         Log::Error(level_hlod_cook::LogLevelHlodCook,
                    "HLOD level {Hlod} refers to entity {Entity} of another level; HLOD actors must "
                    "not refer to other actors, so bake the HLOD again",

@@ -22,7 +22,7 @@ Result<void> ReportStaleHlod(CookContext& context, bool fail, AssetId data) noex
 //
 // 오류(진단은 바깥 레벨의 문맥): 낡았고 state.failOnStale이면 InvalidArgument, 이름 pool 오류, 할당
 // 실패.
-Result<void> CheckStaleHlod(LevelHlodCookState& state, NamePool& names,
+Result<void> CheckStaleHlod(LevelHlodSplitState& state, NamePool& names,
                             const WorldStreamingSettings& settings, Span<const Guid> sourceCells,
                             Span<const uint32> dropped) noexcept;
 

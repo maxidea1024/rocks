@@ -56,9 +56,9 @@ T* EditAssetOf(DescriptorScene& scene, AssetId id) noexcept {
     return value ? value.Value() : nullptr;
 }
 
-// 스트리밍을 켠 Main과 그 굽기 결과다. Main의 Actor는 시험이 둔다.
-struct HlodCookScene {
-    explicit HlodCookScene(const char* name) noexcept : scene(name) {
+// scene의 Main에 스트리밍을 켜고 굽기 결과를 붙인다. Main의 Actor는 시험이 둔다.
+struct HlodBakeScene {
+    explicit HlodBakeScene(DescriptorScene& target) noexcept : scene(target) {
         auto hooked = RegisterLevelHlodDataHooks(scene.hooks);
         auto path = ParseLogicalPath(scene.env.allocator, "/Game/Maps/Main_HlodData");
         ready = scene.ready && hooked && path && EnableStreaming(scene) &&
@@ -200,7 +200,7 @@ struct HlodCookScene {
         return AddRecord(x) ? AddActor(Entity(SourceCell(x))) : ObjectHandle{};
     }
 
-    DescriptorScene scene;
+    DescriptorScene& scene;
     AssetTypeHookRegistration registration;
     InnerLevel hlod;
     bool ready = false;
@@ -242,6 +242,19 @@ private:
         }
 
         return data.cells.TryInsert(Move(record), at).IsOk();
+    }
+};
+
+struct HlodSceneOwner {
+    explicit HlodSceneOwner(const char* name) noexcept : owned(name) {
+    }
+
+    DescriptorScene owned;
+};
+
+// 자기 장면을 가진 굽기 결과다.
+struct HlodCookScene : HlodSceneOwner, HlodBakeScene {
+    explicit HlodCookScene(const char* name) noexcept : HlodSceneOwner(name), HlodBakeScene(owned) {
     }
 };
 
