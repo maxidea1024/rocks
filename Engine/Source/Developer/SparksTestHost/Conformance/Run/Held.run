@@ -55,7 +55,7 @@ new #2 Speaker -> ok (0 steps)
 hook #2 Enable -> ok (17 steps)
   host AudioSystem.StartLoop(#3, none) -> #15
   host AudioSystem.StartLoop(#3, none) -> #16
-Speaker.Armed(#2) -> suspended (32 steps)
+Speaker.Armed(#2) -> suspended (33 steps)
   host AudioSystem.StartLoop(#3, none) -> #17
   host release #17
 advance 0.1 -> ok (0 suspended)

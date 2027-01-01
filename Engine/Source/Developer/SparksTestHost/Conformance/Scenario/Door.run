@@ -14,12 +14,12 @@ hook #3 Enable -> ok (29 steps)
   log info "pose Closed 0.0"
 Switch.Press(#1, #20) -> void (4 steps)
   log info "ignored"
-  deliver #3 DoorLogic.on Trigger.Pressed -> ok (29 steps)
+  deliver #3 DoorLogic.on Trigger.Pressed -> ok (30 steps)
 Bag.AddIron(#2) -> void (11 steps)
 Switch.Press(#1, #20) -> void (4 steps)
   log info "open sound"
   log info "pose Opening 0.0"
-  deliver #3 DoorLogic.on Trigger.Pressed -> suspended (36 steps)
+  deliver #3 DoorLogic.on Trigger.Pressed -> suspended (37 steps)
   deliver #3 DoorLogic.on State.Changed -> ok (34 steps)
 Switch.Press(#1, #20) -> void (4 steps)
 hook #3 Tick(0.3) -> ok (23 steps)
@@ -46,7 +46,7 @@ Switch.Press(#1, #20) -> void (4 steps)
   log info "open sound"
   log info "pose Opening 0.0"
   deliver #3 DoorLogic.on Trigger.Pressed -> ok (8 steps)
-  deliver #5 DoorLogic.on Trigger.Pressed -> suspended (36 steps)
+  deliver #5 DoorLogic.on Trigger.Pressed -> suspended (37 steps)
   deliver #5 DoorLogic.on State.Changed -> ok (34 steps)
 hook #5 Disable -> ok (7 steps)
 fields #5 -> DoorLogic(OpenAngle: 90, RequiredKey: ?, SwingSeconds: 0.6, Trigger: #1, Pocket: #2, State: Closed, ShownState: Opening, Swing: 0)

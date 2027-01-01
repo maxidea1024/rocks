@@ -2012,6 +2012,13 @@ public:
     // World의 handle StaleHandle. 파괴 대기·회수된 객체는 할 일이 없다(성공).
     Result<void> CompleteExternalStart(ObjectHandle object) noexcept;
 
+    // 외부 instance 수명 통로가 object(Actor·Component)의 시작 함수를 이제 부른다. 통로가 Start를
+    // 받고도 pause 때문에 나중에 부를 수 있으므로, 실제로 부르기 바로 앞에 알린다.
+    // WaitsForStartHook이 이때부터 거짓이다. 다시 알려도 되고, 이 World의 Actor나 Component가 아닌
+    // handle은 무시한다.
+    //   world.BeginExternalStart(component); // 바로 뒤에 스크립트의 Start를 부른다
+    void BeginExternalStart(ObjectHandle object) noexcept;
+
     // 외부 통로의 Tick 계열(Tick·FixedTick·LateTick 전체)을 이 object(Actor·Component)에서 멈춘다
     // (ScriptRuntime 12장 15절 EI3b2 D5 — 스크립트 Tick fault·격리, SL 8.3절). 런타임 마커(저장하지
     // 않는다)를 세우고 Tick을 다시 등록한다: C++ Tick 계열을 원하지 않는 hook은 등록이 빠지고,
@@ -2116,6 +2123,15 @@ public:
     //   // 시작한 뒤에 할 일을 미룬다
     //   if (world.WaitsToStart(actor)) { return; }
     bool WaitsToStart(ObjectHandle object) noexcept;
+
+    // 곧 시작할 것이고 시작 함수가 아직 돌기 시작하지 않았는지다. WaitsToStart와 같되, 시작 함수를
+    // 부르기 시작했으면 거짓이다. 그래서 시작 함수가 멈춰서 기다리는 요청을 막지 않는다. pause에
+    // 붙잡혀 아직 부르지 않은 것은 참이다. Component의 답은 그 Component 자신의 것이다.
+    //
+    // 사용 예:
+    //   // 시작 함수가 돌기 전에 온 요청을 미룬다
+    //   if (world.WaitsForStartHook(component)) { return; }
+    bool WaitsForStartHook(ObjectHandle object) noexcept;
 
     // actor의 변화를 관찰자에게 알리는 중인지다. Starting을 보낸 Actor와, 아직 시작하지 않았지만
     // Placed를 보냈거나 명단이 있는 Level에서 복제를 켠 Actor다. 정리가 시작되면(Ending) 거짓이다.
@@ -3624,6 +3640,8 @@ private:
         bool transitioning = false;
         // 꺼진 채 시작 큐에서 빠졌다(활성화가 다시 넣는다).
         bool startDeferred = false;
+        // 시작 함수를 부르기 시작했다(WaitsForStartHook).
+        bool startHookBegun = false;
         // Actor 관찰자에 Starting을 알렸다(관찰자가 없어도 세운다 — 정리가 Ending을 알리며 내린다).
         bool startAnnounced = false;
         // 정리 끝에 부분 트리의 이름을 Discard로 놓는다(DestroyActor(actor, hold)).
@@ -3744,6 +3762,8 @@ private:
         bool failed = false;
         // 소유 Actor와 함께 끝내지 않는다(HoldComponentStart).
         bool startHeld = false;
+        // 시작 함수를 부르기 시작했다(WaitsForStartHook).
+        bool startHookBegun = false;
         // 저장된 component 가운데 몇 번째인지다(GetPlacedIndex). 0이면 없다.
         uint16 placedIndex = 0;
         // GetPlacedLayout이다.

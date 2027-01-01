@@ -1,5 +1,5 @@
 module "Main"
-compiler "sparks 0.5.0"
+compiler "sparks 0.8.0"
 profile full
 content b3d16923500c2ceeacf1e67d61229fab08df49fce5b5027240a244a4913ff255
 interface d78a583c2dae426c5bb5048a7da1eaa59a504c0615aeb3cd94fa222c2d44b907
@@ -22,7 +22,7 @@ t15 = "name"
 t16 = "string"
 t17 = "who"
 t18 = "hp"
-t19 = "sparks 0.5.0"
+t19 = "sparks 0.8.0"
 t20 = "Main"
 ref0 = literal Text "Hud.Title\nTitle"
 ref1 = literal Text "Hud.Hp\nHP {Current}/{Max} {Ratio} {Name} {Who}" args "Current=si64;Max=su8;Ratio=sf64;Name=bs;Who=bt"

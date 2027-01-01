@@ -1,0 +1,140 @@
+function Bag.Use()
+  r0 this: Bag
+  s1: int [I64]
+  b2: Item
+  b3: NetArray<Item>
+  s4: int [I64]
+  b5: NetArray<Item>
+  b6: Item?
+  s7: bool [Bool]
+  b8: Item
+  s9: int [I64]
+  s10: int [I64]
+  s11: int [I64]
+  s12: int [I64]
+  b13: NetArray<Item>
+  s14: int [I64]
+  s15: int [I64]
+  b16: NetList<int>
+  b17: string
+  s18: int [I64]
+  b19: NetMap<string, int>
+  s20: int [I64]
+  b21: NetSet<int>
+  s22: bool [Bool]
+  b23: NetList<int>
+  b24: NetList<int>
+  s25: int [I64]
+  s26: int [I64]
+  s27: bool [Bool]
+  s28 item: int [I64]
+  s29: int [I64]
+L0:
+    s1 = LOADINT 0    ; 12:19
+    b2 = NEW Item(Count: s1)    ; 12:19
+    b3 = GETF r0.Bag.Items    ; 12:9
+    CALL.MUT NetArray.Add(b3, b2)    ; 12:9
+    SETF r0.Bag.Items, b3    ; 12:9
+    s4 = LOADINT 0    ; 13:15
+    b5 = GETF r0.Bag.Items    ; 13:9
+    b6 = GETE b5[s4]    ; 13:9
+    s7 = ISSOME b6    ; 13:9
+    BRANCH s7, L1, L2    ; 13:9
+L1:
+    b8 = MOVE b6    ; 13:9
+    s9 = GETF b8.Item.Count    ; 13:9
+    s10 = LOADINT 1    ; 13:27
+    s11 = ADD.I64 s9, s10    ; 13:9
+    SETF b8.Item.Count, s11    ; 13:9
+    SETE b5[s4], b8    ; 13:9
+    SETF r0.Bag.Items, b5    ; 13:9
+    s12 = LOADINT 0    ; 14:24
+    b13 = GETF r0.Bag.Items    ; 14:9
+    CALL.MUT NetArray.RemoveAt(b13, s12)    ; 14:9
+    SETF r0.Bag.Items, b13    ; 14:9
+    s14 = LOADINT 0    ; 15:22
+    s15 = LOADINT 1    ; 15:25
+    b16 = GETF r0.Bag.Order    ; 15:9
+    CALL.MUT NetList.Insert(b16, s14, s15)    ; 15:9
+    SETF r0.Bag.Order, b16    ; 15:9
+    b17 = LOADSTR.PIECE "a"    ; 16:15
+    s18 = LOADINT 1    ; 16:22
+    b19 = GETF r0.Bag.Score    ; 16:9
+    SETE b19[b17], s18    ; 16:9
+    SETF r0.Bag.Score, b19    ; 16:9
+    s20 = LOADINT 2    ; 17:23
+    b21 = GETF r0.Bag.Marks    ; 17:13
+    s22 = CALL.MUT NetSet.Add(b21, s20)    ; 17:13
+    SETF r0.Bag.Marks, b21    ; 17:13
+    b24 = GETF r0.Bag.Order    ; 18:22
+    b23 = MOVE b24    ; 18:9
+    s25 = LOADINT 0    ; 18:9
+    s26 = LEN b23    ; 18:9
+    JUMP L3    ; 18:9
+L2:
+    FAULT 3    ; 13:9
+L3:
+    s27 = LT s25, s26    ; 18:9
+    BRANCH s27, L4, L6    ; 18:9
+L4:
+    s28 = GETVALUE b23[s25]    ; 18:14
+    JUMP L5    ; 18:9
+L5:
+    s29 = LOADINT 1    ; 18:9
+    s25 = ADD.I64 s25, s29    ; 18:9
+    JUMP L3    ; 18:9
+L6:
+    RETURN    ; 21:5
+
+handler Bag.on Items.ItemAdded(b1)
+  r0 this: Bag
+  b1 item: Item
+L0:
+    RETURN    ; 25:5
+
+handler Bag.on Order.ItemRemoved()
+  r0 this: Bag
+L0:
+    RETURN    ; 28:5
+
+handler Bag.on Score.ItemChanged(b1, s2)
+  r0 this: Bag
+  b1 key: string
+  s2 value: int [I64]
+L0:
+    RETURN    ; 33:5
+
+handler Bag.on Marks.Reset()
+  r0 this: Bag
+L0:
+    RETURN    ; 36:5
+
+handler Bag.on Marks.Changed()
+  r0 this: Bag
+L0:
+    RETURN    ; 39:5
+
+function Bag.$init()
+  r0 this: Bag
+  b1: NetArray<Item>
+  b2: NetList<int>
+  b3: NetMap<string, int>
+  b4: NetSet<int>
+L0:
+    b1 = NEW.COLLECTION NetArray()    ; 6:5
+    SETF r0.Bag.Items, b1    ; 6:5
+    b2 = NEW.COLLECTION NetList()    ; 7:5
+    SETF r0.Bag.Order, b2    ; 7:5
+    b3 = NEW.COLLECTION NetMap()    ; 8:5
+    SETF r0.Bag.Score, b3    ; 8:5
+    b4 = NEW.COLLECTION NetSet()    ; 9:5
+    SETF r0.Bag.Marks, b4    ; 9:5
+    RETURN    ; 40:1
+
+function Item.$default()
+  s0: int [I64]
+  b1: Item
+L0:
+    s0 = LOADINT 0    ; 1:1
+    b1 = NEW Item(Count: s0)    ; 1:1
+    RETURN b1    ; 1:1

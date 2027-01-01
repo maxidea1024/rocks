@@ -474,9 +474,16 @@ ExpressionValue TypeChecker::CheckPostfix(const CheckContext& context, uint32 no
             // 기대 타입은 사슬 맨 바깥의 호출만 받는다(안쪽 호출은 다음 단계의 받는 값이다).
             value = CallValue(context, current, index == 1 ? expected : NoType, value);
             break;
-        case SyntaxKind::Index:
+        case SyntaxKind::Index: {
+            const bool writes = value.kind == ExpressionValue::Kind::Typed &&
+                                WritesInsideElement(context, spine.View(), index, value.type);
             value = IndexValue(context, current, value);
+            if (writes && value.kind == ExpressionValue::Kind::Typed) {
+                value.type = NonOptional(value.type); // 노드에 기록한 타입은 `T?`다(IR이 검사한다)
+            }
+
             break;
+        }
         default:
             value = CastOf(context, current, value);
             break;
@@ -484,6 +491,49 @@ ExpressionValue TypeChecker::CheckPostfix(const CheckContext& context, uint32 no
     }
 
     return value;
+}
+
+bool TypeChecker::WritesInsideElement(const CheckContext& context, Span<const uint32> spine,
+                                      usize at, uint32 container) noexcept {
+    const SyntaxTree& tree = compilation_.trees_[context.module];
+    if (at < 2) {
+        return false; // 원소 자체가 사슬의 끝이다
+    }
+
+    uint32 type = container;
+    for (usize index = at; index > 0; --index) {
+        if (type == NoType || IsOptional(type) || IsReference(type)) {
+            return false; // 객체에서는 경로가 새로 시작한다: 원소는 읽기다
+        }
+
+        const uint32 node = spine[index - 1];
+        if (tree.Node(node).kind == SyntaxKind::Index) {
+            const CollectionKind kind = CollectionOf(type).kind;
+            type = kind == CollectionKind::List  ? Argument(type, 0)
+                   : kind == CollectionKind::Map ? Argument(type, 1)
+                                                 : NoType;
+            continue;
+        }
+
+        if (tree.Node(node).kind != SyntaxKind::Member ||
+            (tree.Node(node).flags & SyntaxFlags::NullConditional) != 0) {
+            return false;
+        }
+
+        const uint32 member = FindMember(type, TokenText(context.module, node));
+        if (member == NoSymbol) {
+            break; // 없는 멤버는 다음 단계가 알린다
+        }
+
+        if (index >= 2 && tree.Node(spine[index - 2]).kind == SyntaxKind::Call) {
+            return IsMutatingMember(member);
+        }
+
+        const ExpressionValue value = ValueOfSymbol(context, member, type, true);
+        type = value.kind == ExpressionValue::Kind::Typed ? value.type : NoType;
+    }
+
+    return spine[0] == writeTarget_;
 }
 
 ExpressionValue TypeChecker::CheckParenthesized(const CheckContext& context, uint32 node,
@@ -611,6 +661,8 @@ ExpressionValue TypeChecker::CheckIdentifier(const CheckContext& context, uint32
 
     if (value.kind != ExpressionValue::Kind::Function &&
         value.kind != ExpressionValue::Kind::Error &&
+        !(value.kind == ExpressionValue::Kind::TypeName &&
+          CollectionOfName(compilation_.symbols_[symbol].name).net) &&
         RejectTypeArguments(context, compilation_.trees_[context.module].Child(node, 0),
                             compilation_.symbols_[symbol].name)) {
         return ExpressionValue{};
@@ -1379,10 +1431,11 @@ ExpressionValue TypeChecker::JudgeIndex(const CheckContext& context, uint32 node
 
     uint32 key = NoType;
     uint32 element = NoType;
-    if (IsLanguage(type, "Array")) {
+    const CollectionKind collection = CollectionOf(type).kind;
+    if (collection == CollectionKind::List) {
         key = intType_;
         element = Argument(type, 0);
-    } else if (IsLanguage(type, "Map")) {
+    } else if (collection == CollectionKind::Map) {
         key = Argument(type, 0);
         element = Argument(type, 1);
     } else {
@@ -1658,6 +1711,12 @@ ExpressionValue TypeChecker::CheckCollectionValue(const CheckContext& context, u
     const bool isArray = IsLanguage(target, "Array");
     const bool isSet = IsLanguage(target, "Set");
     const bool isMap = IsLanguage(target, "Map");
+    if (IsNetCollection(target)) {
+        ReportNetStart(context, node, target);
+        checkElements();
+        return result;
+    }
+
     if (expected != NoType && !isArray && !isSet && !isMap) {
         StringBuilder<CompilationMessageInlineBytes> message(allocator_);
         message.Append("A collection literal cannot be used as '");

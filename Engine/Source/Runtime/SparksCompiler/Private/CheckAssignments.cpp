@@ -34,7 +34,10 @@ bool TypeChecker::IsMutatingMember(uint32 symbol) const noexcept {
         return false;
     }
 
-    const StringView owner = compilation_.symbols_[entry.owner].name;
+    // 표준 복제 컨테이너의 변경 메서드는 같은 모양의 보통 컨테이너와 같다.
+    const StringView name = compilation_.symbols_[entry.owner].name;
+    const CollectionInfo collection = CollectionOfName(name);
+    const StringView owner = collection.net ? collection.plain : name;
     for (const MutatingMember& member : MutatingMembers) {
         if (member.owner == owner && member.name == entry.name) {
             return true;
@@ -148,7 +151,11 @@ void TypeChecker::CheckWritablePath(const CheckContext& context, uint32 path,
         if (context.owner != NoSymbol && c.symbols_[context.owner].kind == SymbolKind::Struct) {
             reason = DiagnosticCode::StructSelfWrite;
         } else if ((entry.flags & SymbolFlags::Let) != 0) {
-            reason = DiagnosticCode::LetWrite;
+            // 표준 복제 컨테이너의 `let`은 다시 대입하는 것만 막는다(ScriptRuntime 56장 7b-D17).
+            // 변경 메서드는 수신자 경로를 넘기므로 필드 이름뿐이어도 대입이 아니다.
+            const bool assigned = steps.IsEmpty() && path == reportNode;
+            reason =
+                assigned || !IsNetCollection(entry.type) ? DiagnosticCode::LetWrite : WritablePath;
         } else if (entry.node != NoNode && HasAttribute(entry.module, entry.node, "cvar")) {
             // CVar의 World 범위 값 거울이다(ScriptRuntime 21장 25.9절 d4-D1).
             reason = DiagnosticCode::ReadOnlyProperty;

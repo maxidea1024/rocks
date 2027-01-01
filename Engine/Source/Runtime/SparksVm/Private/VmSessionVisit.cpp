@@ -58,6 +58,7 @@ void VisitBufferRefs(const VmBuffer* buffer, VmSession::RefVisitor visit, void* 
     case VmBufferKind::Array:
     case VmBufferKind::Map:
     case VmBufferKind::Set:
+    case VmBufferKind::NetArray:
         for (uint32 index = 0; index < buffer->count; ++index) {
             const uint64* element = VmContainerElement(buffer, index);
             VisitSlots(element, buffer->keySlots, buffer->keyBank, visit, context);
@@ -121,6 +122,16 @@ Result<void> VmSession::VisitRefValues(RefVisitor visit, void* context) const no
         VisitBufferSpan(
             Span<VmBuffer* const>(itemBuffers_.Data() + item.firstBuffer, item.bufferCount), visit,
             context);
+    }
+
+    for (const Item& item : waitingRpcs_) {
+        if (item.publisher != 0) {
+            VisitRefSpan(Span<const uint64>(waitingValues_.Data() + item.firstRef, item.refCount),
+                         visit, context);
+            VisitBufferSpan(
+                Span<VmBuffer* const>(waitingBuffers_.Data() + item.firstBuffer, item.bufferCount),
+                visit, context);
+        }
     }
 
     for (const Launch& launch : launches_) {
