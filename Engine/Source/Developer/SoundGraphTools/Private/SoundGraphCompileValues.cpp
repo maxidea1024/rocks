@@ -281,7 +281,8 @@ Result<ValueRead> SoundGraphCompilation::ReadArrayValue(nodegraph::NodePropertyR
     return Result<ValueRead>::Success(ValueRead::Read);
 }
 
-// 변수 노드 속성을 읽어 이름으로 묶는다. 같은 이름은 타입·처음 값이 같아야 하고 Set은 하나다(UE).
+// 변수 노드 속성을 읽어 이름으로 묶는다. 같은 이름은 타입·처음 값이 같아야 하고 Set은
+// 하나다(UE). 어긋난 것은 모든 노드를 묶은 뒤 ReportVariableConflicts가 낸다.
 Result<void> SoundGraphCompilation::ReadVariable(uint32 index) noexcept {
     CompileNode& node = nodes_[index];
     const SoundPinType type = node.document->valueType;
@@ -343,17 +344,12 @@ Result<void> SoundGraphCompilation::ReadVariable(uint32 index) noexcept {
         found = static_cast<uint32>(variables_.Size() - 1);
     } else if (variables_[found].type != type ||
                !SameVariableValue(variables_[found].initial, initial)) {
-        return Report(SoundGraphDiagnosticCode::VariableMismatch, index, Name(),
-                      "Another node of this variable has a different type or initial value");
+        variables_[found].mismatch = true;
     }
 
     node.variable = found;
     if (node.document->role == SoundDocumentRole::VariableSet) {
-        if (variables_[found].setNode != NoCompileNode) {
-            return Report(SoundGraphDiagnosticCode::VariableMultipleSet, index, Name(),
-                          "The variable already has a set node");
-        }
-
+        ++variables_[found].setCount;
         variables_[found].setNode = index;
     }
 

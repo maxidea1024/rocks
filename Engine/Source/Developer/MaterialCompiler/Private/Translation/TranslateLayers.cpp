@@ -416,10 +416,16 @@ Result<void> Translator::ExpandLayers(usize index, bool stack) noexcept {
             return Result<void>::Success();
         }
 
+        if (auto reported = ReportSnapshotProblems(owner, snapshotIndex); !reported) {
+            return reported;
+        }
+
         found = true;
         name = snapshot.Value()->name;
         usage = snapshot.Value()->usage;
-        return ReadSignature(snapshot.Value()->document, *graph, signature, 0, true);
+        auto read = ReadSignature(snapshot.Value()->document, *graph, signature, 0, true);
+        NoteProblemCall(owner);
+        return read;
     };
 
     usize activeLayers = 0;

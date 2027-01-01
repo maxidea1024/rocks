@@ -253,4 +253,56 @@ TEST(ControlRigCollapsed_ValuesOfAnyBoundaries) {
     }
 }
 
+// 접은 노드의 출력을 자기 입력에 이으면 순환이다. 안에 계산하는 노드가 있으면 그 노드에, 값이
+// 지나가기만 하면 접은 노드에 난다.
+TEST(ControlRigCollapsed_NodeThatFeedsItselfIsACycle) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    for (const bool computes : {true, false}) {
+        CompileScene scene(env);
+        Inner inner(scene, 1);
+        inner.Input("Amount", "Float");
+        inner.Output("Sum", "Float");
+        Guid add{};
+        if (computes) {
+            add = inner.Add("Test.Add");
+            inner.Connect(inner.entry, "Amount", add, "A");
+            inner.Connect(add, "Result", inner.exit, "Sum");
+        } else {
+            inner.Connect(inner.entry, "Amount", inner.exit, "Sum");
+        }
+
+        const Guid innerGraph = inner.graph.id;
+        const Guid owner = inner.Close(scene.Main());
+        Store(scene, inner);
+        scene.Connect(owner, "Sum", owner, "Amount");
+        scene.Log(owner, "Sum");
+        CHECK(scene.FailsWith(Code::Cycle, computes ? add : owner));
+        REQUIRE(scene.diagnostics.items.Size() == 1);
+        CHECK((scene.diagnostics.items[0].graph == innerGraph) == computes);
+    }
+}
+
+// 함수 안의 고리는 함수의 접은 노드에 한 번, 부르는 노드마다 한 번 난다.
+TEST(ControlRigCollapsed_LoopInsideAFunctionIsACycle) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    CompileScene scene(env);
+    FunctionGraph function(scene, 1);
+    Inner inner(scene, 1);
+    inner.Input("Amount", "Float");
+    inner.Output("Sum", "Float");
+    inner.Connect(inner.entry, "Amount", inner.exit, "Sum");
+    const Guid owner = inner.Close(function.graph);
+    scene.ConnectIn(function.graph, owner, "Sum", owner, "Amount");
+    function.Store();
+    Store(scene, inner);
+    const Guid first = scene.Call(1);
+    const Guid second = scene.Call(1);
+    CHECK(scene.Compile() == ErrorCode::InvalidArgument);
+    CHECK(scene.Has(Code::Cycle, first) && scene.Has(Code::Cycle, second));
+    CHECK(scene.Has(Code::Cycle, owner));
+    CHECK(scene.diagnostics.items.Size() == 3);
+}
+
 } // namespace rocks::rig_tools_test

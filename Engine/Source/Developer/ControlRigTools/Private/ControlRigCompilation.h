@@ -431,6 +431,13 @@ private:
     // 검사하는 중이면 언제나 경고다.
     Result<void> AddDiagnostic(Code code, nodegraph::GraphDiagnosticSeverity severity, Guid graph,
                                Guid node, Name pin, StringView message) noexcept;
+    // 부르는 함수의 접힌 그래프를 펼치지 못했다. 부르는 노드에 적고, 이 문서의 함수면 문제의
+    // 노드에도 적는다.
+    Result<void> ReportFunctionProblems(uint32 node, const ControlRigCompileDocument& document,
+                                        Span<const nodegraph::FlattenProblem> problems) noexcept;
+    // 펼치지 못한 접힌 그래프의 문제를 노드마다 한 번 적는다.
+    Result<void> ReportFlattenProblems(Span<const nodegraph::FlattenProblem> problems,
+                                       nodegraph::GraphDiagnosticSeverity severity) noexcept;
     // 진단을 적고 컴파일을 끝낸다.
     Result<void> Stop(Code code, uint32 node, StringView message) noexcept;
 

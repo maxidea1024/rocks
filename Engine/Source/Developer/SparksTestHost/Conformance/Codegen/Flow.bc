@@ -1,5 +1,5 @@
 module "Main"
-compiler "sparks 0.4.0"
+compiler "sparks 0.5.0"
 profile full
 content 8946c05ff871a8ed44c6d2e036acc0b2a4ba4884ac9c268b9585277dbddedf00
 interface 5d65f0424610050f4fb8ad96774cc2a301e1ff979010b9f3dee5923df07979d4
@@ -54,7 +54,7 @@ t40 = "x,f64>void"
 t41 = "Actor.Damaged"
 t42 = "Owner"
 t43 = "Damaged"
-t44 = "sparks 0.4.0"
+t44 = "sparks 0.5.0"
 t45 = "Main"
 ref0 = field Mover.Speed args ">f64"
 ref1 = language NextTick args ">w"
@@ -75,6 +75,7 @@ class0 = Mover : ScriptableComponent s1 r1 b0 init Mover.$init base 5a7e00000000
   field Cue r0 x1 SoundAsset edit target 5a7e000000000000000000000000000e
   field Speed s0 x1 float net
   handler Owner.Damaged Mover.on Owner.Damaged await skipWhileBusy ref11 -> ref14
+net0 = Mover.Speed everyone
 
 function Wrap  scalar=8/8 ref=0/0 buf=0/0 params=1/0/0 returns sx4
   body c0e1db82d155596e2c3b6bf34caeb38de354ea2a9da5604e7a2607fd60064ba4

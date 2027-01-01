@@ -387,6 +387,12 @@ public:
         return firstError_;
     }
 
+    // 바로 앞에 실패한 호출의 오류다(없으면 None). 실패한 뒤에도 이어서 부르며 오류를 모두 모으는
+    // 쪽(문서 컴파일러)이 호출마다 읽는다.
+    const SoundGraphBuildError& LastError() const noexcept {
+        return lastError_;
+    }
+
 private:
     struct PendingNode {
         const SoundNodeType* type = nullptr;
@@ -462,6 +468,7 @@ private:
     uint32 finishedNode_ = NoSoundSlot;
     uint32 finishedPin_ = NoSoundSlot;
     SoundGraphBuildError firstError_;
+    SoundGraphBuildError lastError_;
 };
 
 } // namespace rocks::soundgraph

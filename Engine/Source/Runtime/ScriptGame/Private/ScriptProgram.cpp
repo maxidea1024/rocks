@@ -10,6 +10,7 @@
 #include <Core/Text/Path.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <SparksVm/BytecodeFile.h>
+#include <SparksVm/Opcode.h>
 #include "ScriptGameAllocator.h"
 
 // 프로그램 목록 읽기다(Docs/Design/ScriptRuntime/34-EI6e.ko.md 32.92절 e-D4·e2-D3).
@@ -545,6 +546,15 @@ Result<UniquePtr<ScriptProgram>> ScriptProgram::Load(platform::FileSystem& files
             !decoded) {
             if (decoded.Error() == ErrorCode::OutOfMemory) {
                 return ProgramFailure(ErrorCode::OutOfMemory);
+            }
+
+            // 다른 버전의 파일은 손상이 아니라 다시 빌드할 파일이다.
+            if (rejection.error == sparks::BytecodeLoadError::UnsupportedVersion) {
+                reason.AppendFormat("the Sparks module '{}' was built by another engine version "
+                                    "(this executable reads bytecode {}); build the scripts again "
+                                    "({})",
+                                    entry.path, sparks::BytecodeFormatVersion, path);
+                return ProgramFailure(ErrorCode::Unsupported);
             }
 
             reason.AppendFormat("the Sparks module '{}' could not be read: {} ({})", entry.path,

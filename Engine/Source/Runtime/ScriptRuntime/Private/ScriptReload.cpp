@@ -71,6 +71,23 @@ Result<void> ReloadAppendEditRange(Array<uint8>& out, const sparks::BytecodeModu
     return ReloadAppendBytes(out, &range->max, sizeof(range->max));
 }
 
+// struct 멤버 field(typeFields 번호)의 복제 지정자(없으면 표지 0)를 out 끝에 더한다(56장
+// 7b-D8). 멤버에는 조건과 그룹이 없다(7b-D10).
+Result<void> ReloadAppendNetField(Array<uint8>& out, const sparks::BytecodeModule& module,
+                                  uint32 field) noexcept {
+    const sparks::BytecodeNetField* const net = detail::FindScriptFieldEntry(
+        module.netFields, sparks::BytecodeEditOwner::StructMember, field);
+    const uint8 shape[] = {uint8{net != nullptr}, net != nullptr ? net->flags : uint8{0},
+                           net != nullptr ? static_cast<uint8>(net->rangeKind) : uint8{0}};
+    if (auto added = ReloadAppendBytes(out, shape, sizeof(shape)); !added || net == nullptr) {
+        return added;
+    }
+
+    const uint64 values[] = {net->min, net->max, platform::BitCast<uint64>(net->precision),
+                             net->maxCount, net->maxElementBytes};
+    return ReloadAppendBytes(out, values, sizeof(values));
+}
+
 // 선언 Sparks struct·enum 하나의 서명을 더한다(TypeId·종류·기본값 본문 hash·멤버 — 이름·
 // bank·slot·위치·타입 표기·ID·대상·attribute bit·`@edit` 범위 항목). 바뀌면 enum·struct revision이
 // 필요하다(29장 32.13절 b4·35장 32.109절 f3b2-D4).
@@ -133,6 +150,10 @@ Result<void> ReloadAppendTypeSignature(Array<uint8>& out, const sparks::Bytecode
 
         if (auto ranged = ReloadAppendEditRange(out, module, at); !ranged) {
             return ranged;
+        }
+
+        if (auto replicated = ReloadAppendNetField(out, module, at); !replicated) {
+            return replicated;
         }
     }
 
@@ -252,7 +273,9 @@ bool ReloadImportsPath(const sparks::BytecodeModule& module, StringView path) no
 
 // 새 revision이 지금 모듈과 다른 bytecode인지다(a-D1 — 원문 content hash 또는 함수 본문 hash가
 // 다르다: 원문이 같아도 다른 모듈의 상수를 접은 본문은 바뀐다, SparksBytecode 6.2절 재컴파일 범위).
-// 같은 객체는 바뀌지 않았다.
+// attribute 인자에 접은 상수는 본문에 없다. interface hash(접은 값이 든다)와 interface가 아닌
+// hook의
+// `@tick` 값을 함께 견준다(56장 7b-D9). 같은 객체는 바뀌지 않았다.
 bool ScriptModuleRevisionChanged(const sparks::BytecodeModule& now,
                                  const sparks::BytecodeModule& next) noexcept {
     if (&now == &next) {
@@ -260,8 +283,20 @@ bool ScriptModuleRevisionChanged(const sparks::BytecodeModule& now,
     }
 
     if (!platform::MemoryEquals(now.contentHash, next.contentHash, sparks::BytecodeHashBytes) ||
-        now.functions.Size() != next.functions.Size()) {
+        !platform::MemoryEquals(now.interfaceHash, next.interfaceHash, sparks::BytecodeHashBytes) ||
+        now.functions.Size() != next.functions.Size() || now.hooks.Size() != next.hooks.Size()) {
         return true;
+    }
+
+    for (usize at = 0; at < now.hooks.Size(); ++at) {
+        const sparks::BytecodeHook& left = now.hooks[at];
+        const sparks::BytecodeHook& right = next.hooks[at];
+        if (left.tickFlags != right.tickFlags || left.tickPhase != right.tickPhase ||
+            !platform::MemoryEquals(&left.tickInterval, &right.tickInterval,
+                                    sizeof(left.tickInterval)) ||
+            left.tickPriority != right.tickPriority) {
+            return true;
+        }
     }
 
     for (usize at = 0; at < now.functions.Size(); ++at) {
