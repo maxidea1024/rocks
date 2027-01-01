@@ -20,38 +20,36 @@ namespace {
 // 프레임(BuildParticles 등) 안에서는 World 문맥이 열려 있어 다른 Registry의
 // Borrow를 Get이 WrongContext로 거부한다(ObjectRefs.h Borrow::Get).
 template <class T>
-AssetId RegistryAssetOf(World &world, ObjectHandle object) noexcept {
-  const auto *loader = world.GetSubsystem<ComponentAssetLoader>();
-  AssetManager *manager = loader != nullptr ? loader->Manager() : nullptr;
-  if (manager == nullptr || object.IsNull()) {
-    return AssetId();
-  }
+AssetId RegistryAssetOf(World& world, ObjectHandle object) noexcept {
+    const auto* loader = world.GetSubsystem<ComponentAssetLoader>();
+    AssetManager* manager = loader != nullptr ? loader->Manager() : nullptr;
+    if (manager == nullptr || object.IsNull()) {
+        return AssetId();
+    }
 
-  ObjectRegistry &registry = manager->Registry();
-  const ObjectAccessContext access = registry.OwnerAccess();
-  if (object.registry != registry.HandleDomain()) {
-    return AssetId();
-  }
+    ObjectRegistry& registry = manager->Registry();
+    const ObjectAccessContext access = registry.OwnerAccess();
+    if (object.registry != registry.HandleDomain()) {
+        return AssetId();
+    }
 
-  const ObjectAccessScope scope(access);
-  if (!registry.Resolve<T>(access, object)) {
-    return AssetId();
-  }
+    const ObjectAccessScope scope(access);
+    if (!registry.Resolve<T>(access, object)) {
+        return AssetId();
+    }
 
-  auto id = OutermostPackageId(registry, access, object);
-  return id ? id.Value() : AssetId();
+    auto id = OutermostPackageId(registry, access, object);
+    return id ? id.Value() : AssetId();
 }
 
 } // namespace
 
-AssetId
-PlumeRegistryAssetLookup::MaterialAsset(ObjectHandle object) const noexcept {
-  return RegistryAssetOf<MaterialBase>(world_, object);
+AssetId PlumeRegistryAssetLookup::MaterialAsset(ObjectHandle object) const noexcept {
+    return RegistryAssetOf<MaterialBase>(world_, object);
 }
 
-AssetId
-PlumeRegistryAssetLookup::TextureAsset(ObjectHandle object) const noexcept {
-  return RegistryAssetOf<Texture>(world_, object);
+AssetId PlumeRegistryAssetLookup::TextureAsset(ObjectHandle object) const noexcept {
+    return RegistryAssetOf<Texture>(world_, object);
 }
 
 } // namespace rocks
