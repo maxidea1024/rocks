@@ -23,6 +23,7 @@ class HlodLayerAsset final : public Asset {
 - 설정 struct는 모두 둔다. 화면에 먼저 보이는 것은 `kind`에 맞는 것이다. `hlodBatching`을 쓰는 Component가 있으면 층의 종류와 달라도 인스턴스 빌더는 `instances`를, 합치기 빌더는 `merge`를 쓰므로(4.1절) 그 둘은 접힌 묶음으로 늘 보인다. key에는 실제로 불린 빌더의 것만 넣는다. 종류를 바꿨다 되돌려도 값이 남는다.
 - 부모를 따라가다 같은 층이 다시 나오면 저장이 실패한다(`InvalidHlodLayer`, Error). 두 사람이 따로 저장한 층을 소스 관리에서 합치면 저장 검사를 지나지 않은 순환이 생길 수 있어 굽기도 시작할 때 다시 본다. 단계는 8개까지다.
 - 머티리얼을 새로 굽는 층(`Simplify`, `Wrap`, 머티리얼을 굽는 `Merge`)의 부모가 소스 머티리얼을 그대로 쓰는 층(`Instances`, 굽지 않는 `Merge`)이면 저장이 실패한다(`InvalidHlodLayer`). 셀마다 다른 메시와 머티리얼은 더 묶이지 않아 단계를 더해도 얻는 것이 없다. UE도 막는다.
+- 두 검사의 규칙은 `Hlod` 모듈의 `CheckHlodLayer`와 `CheckHlodLayerChain`이다. 저장 전에 부르는 것은 `HlodEditor`가 셸에 건 저장 전 hook(`RegisterAssetPreSave`)이므로 HL4에서 붙는다. 굽기도 같은 함수로 본다.
 - 사용자가 층을 만들지 않아도 쓸 수 있게 엔진이 기본 둘을 준다: `/Engine/Hlod/DefaultInstances`(부모 `DefaultWrap`)와 `/Engine/Hlod/DefaultWrap`. 가까운 단계는 인스턴스, 먼 단계는 감싼 메시다.
 
 설정 struct의 칸은 4장의 각 빌더 절에 있다.
@@ -142,14 +143,14 @@ struct HlodGridRecord  { StreamingGrid grid; Name sourceGrid; int32 sourceLoadin
                          uint8 stage; bool spatiallyLoaded; };   // 범위는 굽던 때의 값이다
 struct HlodCellRecord  { Guid cell; String name; uint8 stage; ContentHash rows; };
 struct HlodActorRecord { Guid entity; Guid sourceCell; SoftObjectRef<Object> layer;
-                         uint8 stage; uint16 grid; Box<double> bounds;
+                         uint8 stage; uint16 grid; Vec3d boundsMin; Vec3d boundsMax;
                          Array<SoftObjectRef<Object>> worldLayers;
                          ContentHash key;       // 굽기의 입력(3.5절)
                          ContentHash content;   // 나온 결과의 내용. 다음 단계의 key가 쓴다(3.5절)
                          Array<SoftObjectRef<Object>> assets; };   // 새로 만든 에셋
 ```
 
-- `HlodActorRecord::bounds`는 결과 메시의 상자가 아니라 소스 상자다(UE `HLODBounds`). 셀은 이것으로 나눈다. 그래서 굽지 않고도 모든 단계의 셀을 안다. 쓸 에셋이 모두 달라져도 셀은 그대로다.
+- `HlodActorRecord`의 상자(`boundsMin`, `boundsMax`)는 결과 메시의 상자가 아니라 소스 상자다(UE `HLODBounds`). 셀은 이것으로 나눈다. 그래서 굽지 않고도 모든 단계의 셀을 안다. 쓸 에셋이 모두 달라져도 셀은 그대로다.
 - `HlodCellRecord::rows`는 그 셀에 든 스트리밍 행(entity, bounds)의 해시다. 쿠킹이 "구운 뒤에 Actor가 오갔다"를 메시를 읽지 않고 안다(5.4절). 단계 0의 소스 셀에만 뜻이 있다. 굽기는 Actor 행이 하나라도 있는 공간 셀을 모두 `cells`에 적는다. 소스가 없어 HLOD가 안 나온 셀도 적어야 "구운 뒤에 생긴 셀"과 구별된다.
 - 에셋은 파일 하나에 하나다. 레벨 패키지 안에 메시를 넣지 않는다. 셀이 에셋을 Soft로 따로 상주시키고 쿠킹 너겟도 에셋마다 쓰므로, 보통 메시와 같은 길을 그대로 탄다. 지형 묶음 메시(TND43)는 파일 없이 쿠킹 때 만드는 쪽이지만 HLOD는 만드는 데 오래 걸려 저장한다(HLD1).
 - `LevelHlodData`와 HLOD 레벨은 쿠킹 대상이 아니고, HLOD Actor의 에셋만 셀의 의존으로 쿠킹된다. 그렇다고 칸이나 형을 `EditorOnly`로 표시하면 안 된다. 쿠커는 편집 전용 칸의 간선을 처리기에 묻지 않고 지나치고, 편집 전용 형은 거쳐 가기 전에 빼므로 그 너머의 메시가 쿠킹되지 않는다. `hlodLevel`도 보통 Soft 칸이다. 대상에서 빼는 일은 5.5절이 한다.

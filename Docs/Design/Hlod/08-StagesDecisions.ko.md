@@ -6,10 +6,10 @@
 
 | 단계 | 내용 | 선행 |
 |---|---|---|
-| HL1 | 데이터: `HlodLayerAsset`과 설정 struct, `WorldStreamingSettings`·`Actor`·`PrimitiveComponent`의 칸, `LevelHlodData`, `HlodActor`, `LevelAsset::hlodData`와 복제 때 비우기, 저장 검사, 자료 id와 셀 id 함수 | 설계 리뷰(9.1절) |
+| HL1 | 데이터: `HlodLayerAsset`과 설정 struct, `WorldStreamingSettings`·`Actor`·`PrimitiveComponent`의 칸, `LevelHlodData`, `HlodActor`, `LevelAsset::hlodData`와 복제 때 비우기, 격자의 저장 검사와 층 검사 규칙, 자료 id와 셀 id 함수 | 설계 리뷰(9.1절) |
 | HL2 | 쿠킹: HLOD 레벨 합치기, 단계별 셀 나누기, 소스 표(`StreamingCellRecord::hlodSources`. 저장은 WorldStreaming 3.12.3절의 평평한 배열로 한다), `hlodStreamingGrids`, 간선 규칙, 콘텐츠 해시, 낡음 경고, 쿠킹 키, Tryout | HL1, R11 |
 | HL3 | 런타임: 렌더 대기 상태, `ComponentReadiness`, `IStreamingCellHold`, `HlodSubsystem`, 완료 질의, net key, CVar, 통계, 디버그 | HL2, R2, R9 |
-| HL4 | 굽기 바탕: 소스 모으기, key, 게시, `HlodBuildInterface`, `bake-hlod`와 명령 등록, 인스턴스 빌더(스플라인 메시 포함), `CreateRuntimeMaterial`의 대입 차례, `--run=` 명령의 Ctrl-C. **여기서 처음으로 레벨 하나가 처음부터 끝까지 돈다** | HL2, R4, R6의 선행 조건, R8 |
+| HL4 | 굽기 바탕: 소스 모으기, key, 게시, `HlodBuildInterface`, `bake-hlod`와 명령 등록, 층 에셋의 저장 전 hook, 인스턴스 빌더(스플라인 메시 포함), `CreateRuntimeMaterial`의 대입 차례, `--run=` 명령의 Ctrl-C. **여기서 처음으로 레벨 하나가 처음부터 끝까지 돈다** | HL2, R4, R6의 선행 조건, R8 |
 | HL5 | 합치기와 줄이기, `MaterialEvaluation`과 새 채널, `UnwrapMesh`, 엔진 머티리얼 | HL4, R1 |
 | HL6 | 감싸기 | HL5 |
 | HL7 | 지형 빌더, `TerrainMeshProxyComponent`, 땅 높이 조회와 그것을 쓰는 옵션 둘(TN14) | HL5, 지형 조합의 머티리얼 평가(IG3e2) |
