@@ -576,12 +576,14 @@ TEST(WorldScriptStage_NetworkStagesFrameTheTick) {
 }
 
 // 시작을 기다리는 것은 곧 시작할 것뿐이다. 꺼진 채 시작 처리를 지난 것을 기다리면 끝없이 기다린다.
+// 시작 함수가 멈추지 않는 객체에서는 WaitsForStartHook도 답이 같다.
 TEST(WorldScriptStage_OnlyStartingObjectsWaitToStart) {
     Fixture fixture;
     REQUIRE(fixture.registered);
     World& world = *fixture.world;
     REQUIRE(world.Initialize());
     CHECK(!world.WaitsToStart({}));
+    CHECK(!world.WaitsForStartHook({}));
     const auto setActor = [&](ObjectHandle actor, bool enabled) noexcept {
         CHECK(world.With<StageActor>(
             actor, [&](StageActor& value) noexcept { CHECK(value.SetEnabled(enabled)); }));
@@ -603,12 +605,14 @@ TEST(WorldScriptStage_OnlyStartingObjectsWaitToStart) {
     REQUIRE(world.Tick(Frame));
     for (const ObjectHandle object : {on, off, onPart.Value(), offPart.Value(), closed.Value()}) {
         CHECK(world.WaitsToStart(object));
+        CHECK(world.WaitsForStartHook(object));
     }
 
     REQUIRE(world.BeginPlay());
     REQUIRE(world.Tick(Frame));
     for (const ObjectHandle object : {on, off, onPart.Value(), offPart.Value(), closed.Value()}) {
         CHECK(!world.WaitsToStart(object));
+        CHECK(!world.WaitsForStartHook(object));
     }
 
     // 켜면 다음 시작 처리에 시작한다.
@@ -616,20 +620,93 @@ TEST(WorldScriptStage_OnlyStartingObjectsWaitToStart) {
     setComponent(closed.Value(), true);
     for (const ObjectHandle object : {off, offPart.Value()}) {
         CHECK(world.WaitsToStart(object));
+        CHECK(world.WaitsForStartHook(object));
     }
 
     REQUIRE(world.Tick(Frame));
     for (const ObjectHandle object : {off, offPart.Value(), closed.Value()}) {
         CHECK(!world.WaitsToStart(object));
+        CHECK(!world.WaitsForStartHook(object));
     }
 
     // 시작한 Actor에 새로 붙인 것과 끝나는 것이다.
     const ObjectHandle fresh = fixture.Spawn('C');
     CHECK(world.WaitsToStart(fresh));
+    CHECK(world.WaitsForStartHook(fresh));
     REQUIRE(world.DestroyActor(fresh));
     CHECK(!world.WaitsToStart(fresh));
+    CHECK(!world.WaitsForStartHook(fresh));
     REQUIRE(world.Tick(Frame));
     CHECK(!world.WaitsToStart(fresh));
+    CHECK(!world.WaitsForStartHook(fresh));
+    REQUIRE(world.Shutdown());
+}
+
+// ScriptStarted(S)는 시작 처리 바로 뒤, NetStarted(G) 앞이다(44.2절). 고정 스텝 수와 무관하게
+// 프레임에 한 번이고 pause 중과 BeginPlay 전에도 돈다. 실패해도 뒤 자리는 돌고 프레임 결과는 먼저
+// 난 실패다. 여기서 Spawn한 Actor는 다음 프레임에 시작한다.
+TEST(WorldScriptStage_ScriptStartedFollowsTheStarts) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    control = {};
+    control.fixture = &fixture;
+    REQUIRE(world.Initialize());
+    struct Seen {
+        char mark;
+        TickPhase phase = TickPhase::Physics;
+        ErrorCode failure = ErrorCode::None;
+        char spawn = '\0';
+    } script{'S'}, net{'G'};
+    const auto record = [](World&, const TickContext& context, void* user) noexcept {
+        auto& seen = *static_cast<Seen*>(user);
+        seen.phase = context.phase;
+        const bool fails = seen.failure != ErrorCode::None;
+        Record(seen.mark, fails ? 'x' : Mark(context));
+        if (seen.spawn != '\0') {
+            CHECK(!control.fixture->Spawn(seen.spawn).IsNull());
+            seen.spawn = '\0';
+        }
+
+        return fails ? Result<void>::Failure(seen.failure) : Result<void>::Success();
+    };
+    REQUIRE(world.SetEngineStage(EngineStage::ScriptStarted, record, &script));
+    REQUIRE(world.SetEngineStage(EngineStage::NetStarted, record, &net));
+
+    ResetLog();
+    REQUIRE(world.Tick(Frame));
+    CHECK(LogIs("S!G!"));
+    CHECK(script.phase == TickPhase::PrePhysics);
+
+    REQUIRE(world.BeginPlay());
+    CHECK(!fixture.Spawn('A').IsNull());
+    ResetLog();
+    REQUIRE(world.Tick(3.0 * Frame));
+    CHECK(LogIs("AsS!G!AuAl"));
+
+    script.spawn = 'B';
+    ResetLog();
+    REQUIRE(world.Tick(Frame));
+    CHECK(LogIs("S!G!AuAl"));
+    ResetLog();
+    REQUIRE(world.Tick(Frame));
+    CHECK(LogIs("BsS!G!AuBuAlBl"));
+
+    world.SetPaused(true);
+    ResetLog();
+    REQUIRE(world.Tick(Frame));
+    CHECK(LogIs("SpGp"));
+    world.SetPaused(false);
+
+    script.failure = ErrorCode::Cancelled;
+    net.failure = ErrorCode::Busy;
+    ResetLog();
+    CHECK(world.Tick(Frame).Error() == ErrorCode::Cancelled);
+    CHECK(LogIs("SxGxAuBuAlBl"));
+
+    String text(fixture.allocator);
+    REQUIRE(world.DumpTickGraph(text));
+    CHECK(Has(text, "[engine stage ScriptStarted right after starts registered]"));
     REQUIRE(world.Shutdown());
 }
 

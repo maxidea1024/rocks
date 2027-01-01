@@ -1583,9 +1583,15 @@ internal static partial class SchemaValidator
             }
         }
 
-        // name이 ancestor 자신이거나 base 사슬에 ancestor가 있는지다(이 모듈과 import 클래스 — Within 상속 판정, 리플렉션 B9h2).
+        // name이 ancestor 자신이거나 base 사슬에 ancestor가 있는지다(이 모듈과 import 클래스 — Within 상속 판정, 리플렉션 B9h2). rocks::Object는
+        // 클래스 표에 없지만 모든 리플렉션 클래스의 base다.
         bool DerivesFrom(string name, string ancestor)
         {
+            if (ancestor == "rocks::Object")
+            {
+                return true;
+            }
+
             for (string? current = name; current is not null && current != "rocks::Object";)
             {
                 if (current == ancestor)

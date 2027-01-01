@@ -20,6 +20,7 @@
 #include <World/ActorReplication.h>
 #include <World/Component.h>
 #include <World/Physics/HitResult.h>
+#include <World/Physics/SpawnCollisionMethod.h>
 #include <World/Pointer/PointerHit.h>
 #include <World/WorldTypes.h>
 
@@ -195,6 +196,23 @@ public:
 
     void SetSavesWithWorld(bool saves) noexcept {
         savesWithWorld_ = saves;
+    }
+
+    // 게임 중에 만드는 자리가 막혔을 때 할 일이다(Docs/Design/PhysicsModule 5.7절 — UE
+    // SpawnCollisionHandlingMethod). 기본은 AlwaysSpawn이고 Pawn은 AdjustOrFail이다.
+    // SpawnParams::spawnCollision이 Default가 아니면 그것이 이긴다. Spawn이 끝난 뒤에는 읽지
+    // 않는다. 레벨에 놓인 Actor, 복제로 받은 Actor, 저장에서 되살린 Actor에는 쓰지 않는다.
+    //
+    // 사용 예(클래스 기본값은 생성자에서, 하나만 바꿀 때는 FinishSpawning 앞에서):
+    //   Crate::Crate(Allocator& allocator) noexcept : Actor(allocator) {
+    //       SetSpawnCollision(SpawnCollisionMethod::AdjustOrSpawn);
+    //   }
+    SpawnCollisionMethod SpawnCollision() const noexcept {
+        return spawnCollision_;
+    }
+
+    void SetSpawnCollision(SpawnCollisionMethod method) noexcept {
+        spawnCollision_ = method;
     }
 
     // World에 기록된 현재 수명 단계다. World 연결 전이면 Constructed다.
@@ -1141,6 +1159,13 @@ private:
                    Help = "Saves the actor with the world state when it was spawned during play. "
                           "Actors placed in a level are saved by their save fields instead.")
     bool savesWithWorld_ = false;
+    // 만드는 자리가 막혔을 때 할 일이다(Docs/Design/PhysicsModule 5.7절). Spawn이 한 번만 읽으므로
+    // 바꾸어도 할 일이 없다.
+    ROCKS_PROPERTY(Name = "spawnCollision", ScriptWritable, Edit, Advanced, Category = "Actor",
+                   DisplayName = "Spawn Collision Handling",
+                   Help = "What to do when the actor is spawned during play where something blocks "
+                          "it. Actors placed in a level always keep their place.")
+    SpawnCollisionMethod spawnCollision_ = SpawnCollisionMethod::AlwaysSpawn;
     // 태그다(31.4절 — 바꾸기는 AddTag·RemoveTag·SetTags, 편집·경로 쓰기는 setter).
     ROCKS_PROPERTY(ReadOnly, Notify, Name = "tags", Edit, Advanced, Category = "Actor",
                    Help = "Tags for grouping and finding actors.")

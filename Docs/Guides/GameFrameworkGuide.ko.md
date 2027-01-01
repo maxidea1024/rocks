@@ -125,7 +125,7 @@ public:
 
 - 다음 상황에서만 생긴다: World 종류가 Game·Tryout이고, NetMode가 Client가 아닐 때. 타입 우선순위는 맵 → `defaultDirectorType` → GameDirector 순이고, 마지막에 GameInstance의 `OverrideDirectorType`을 거친다. GameDirector 파생이 아니면 OpenWorld가 실패한다(진단 `InvalidDirectorType`).
 - 재정의할 수 있는 단계: `InitGame` · `Login` · `InitNewPlayer` · `PostLogin` · `HandleStartingNewPlayer` · `RestartPlayer` · `SpawnDefaultPawnFor` · `FinishRestartPlayer` · `Logout` · `StartPlay` · `FindPlayerStart`. 재정의한 함수는 기본 흐름을 `GameDirector::이름(...)`으로 부른다. 특히 `StartPlay`를 재정의하고 기본을 부르지 않으면 BeginPlay가 실패한다(`NotReady`).
-- 시작 위치 선택(`FindPlayerStart`): 먼저 이름표(`PlayerStart::SetPlayerStartTag`)가 맞는 것, 없으면 아무 PlayerStart 중 먼저 Spawn한 것이다. 이름이 비면 options `?start=`를 쓴다. 무작위가 필요하면 재정의한다(UE와 다른 점 — 재현성).
+- 시작 위치 선택(`FindPlayerStart`): 이름표(`PlayerStart::SetPlayerStartTag`)가 맞는 것이 있으면 그것들, 없으면 모두가 후보다. 그 가운데 Pawn이 막히지 않는 첫 자리를 먼저 Spawn한 차례로 고른다. 모두 막혔으면 가까이 옮겨 놓을 수 있는 자리, 그것도 없으면 먼저 Spawn한 것이다. 마지막 경우에는 Pawn을 만들지 못하므로 자리가 난 뒤 `RestartPlayer`를 다시 부른다. 이름이 비면 options `?start=`를 쓴다. 무작위가 필요하면 재정의한다(UE와 다른 점 — 재현성).
 
 ### 4.2 GameState·PlayerState
 

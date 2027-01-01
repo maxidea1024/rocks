@@ -1,5 +1,5 @@
 module "Main"
-compiler "sparks 0.5.0"
+compiler "sparks 0.8.0"
 profile full
 content 932ac2eccce8c76ca214c93714cc307106e0301e4e50f5a5e0ac7192bfeea32d
 interface 290974050db7bd87e99d91d4d07042066852713c75ea6fed844dbdd826f506cf
@@ -17,7 +17,7 @@ t8 = "Slower.$init"
 t9 = "Actor"
 t10 = "Applied"
 t11 = "float"
-t12 = "sparks 0.5.0"
+t12 = "sparks 0.8.0"
 t13 = "Main"
 ref0 = language Time.Dilation args ">f64"
 ref1 = language Time.SetDilation args "f64>f64"

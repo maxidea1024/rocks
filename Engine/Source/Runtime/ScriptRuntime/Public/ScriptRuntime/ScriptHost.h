@@ -10,6 +10,7 @@
 #include <Meta/TypeSchema.h>
 #include <Object/DetachedPath.h>
 #include <Object/ObjectHandle.h>
+#include <Object/RpcSend.h>
 #include <Object/TypeLease.h>
 #include <ScriptRuntime/ScriptAccess.h>
 #include <SparksVm/VmHost.h>
@@ -536,6 +537,25 @@ public:
         bundleContext_ = context;
     }
 
+    // 객체의 시작 hook이 곧 돌 것인지 묻는 함수다(58장 rp-D4). 참이면 그 객체의 RPC가 시작 뒤까지
+    // 기다린다. root에는 RPC의 순서를 함께 지키는 묶음(World는 소유 Actor)을 둔다. 할당하지 않고
+    // 사용자 코드를 부르지 않는 조회여야 한다. null(기본)이면 기다리지 않는다.
+    //
+    // 사용 예:
+    //   host.SetStartWaitQuery(
+    //       [](void* context, ObjectHandle object, ObjectHandle& root) noexcept {
+    //           World& world = *static_cast<World*>(context);
+    //           root = world.GetOwningActor(object);
+    //           return world.WaitsForStartHook(object);
+    //       },
+    //       &world);
+    using StartWaitQuery = bool (*)(void* context, ObjectHandle object,
+                                    ObjectHandle& root) noexcept;
+    void SetStartWaitQuery(StartWaitQuery query, void* context) noexcept {
+        startWaitQuery_ = query;
+        startWaitContext_ = context;
+    }
+
     // 객체의 Random stream seed를 묻는 함수다(SL 6.3절 — null handle은 instance 없는 실행의
     // stream). 객체마다 처음 Random을 쓸 때 한 번 불린다. 사용자 코드를 부르지 않아야 한다.
     // null(기본)이면 handle 값에서 만든다(World가 없는 host).
@@ -952,8 +972,15 @@ public:
     void OnEventDisconnected(uint64 publisher, uint64 subscriber, uint64 binding) noexcept override;
     sparks::VmFaultKind OnScriptEventEmitted(sparks::VmHostCall& call, uint64 publisher,
                                              const sparks::VmEventKey& key) noexcept override;
-    // 엔진이 거부한 요청(CallNative의 RefusedRequestCapture)을 위치마다 한 번 Warning으로 알린다
-    // (42장 34.3절 ls3-D3).
+    // 자기 기기에서 도는 RPC다(58장): 갈래는 Registry의 World 역할로 정하고, 본문이 도는 동안
+    // 엔진의 RPC 문맥(RpcContext::Current)을 연다.
+    bool RunsRpcHere(uint64 receiver, sparks::BytecodeRpcTarget target) noexcept override;
+    bool RpcWaits(uint64 receiver, uint64& root) noexcept override;
+    void BeginRpc(uint64 receiver, sparks::BytecodeRpcTarget target) noexcept override;
+    void EndRpc() noexcept override;
+    bool IsRpcFromNetwork() noexcept override;
+    // 엔진이 거부한 요청(CallNative의 RefusedRequestCapture)과 돌지 않은 RPC를 위치마다 한 번
+    // Warning으로 알린다(42장 34.3절 ls3-D3, 58장 rp-D1).
     void OnIgnored(const sparks::VmIgnoredSite& site) noexcept override;
     // 새 fault 위치를 범주 `Sparks`에 Error로 알린다(48장 35.4절 lg-D6 — 위치·종류마다 한 번).
     void OnFault(const sparks::VmFault& fault, uint64 instance) noexcept override;
@@ -1656,6 +1683,12 @@ private:
     void* pendingContext_ = nullptr;
     LifetimeBundleQuery bundleQuery_ = nullptr;
     void* bundleContext_ = nullptr;
+    StartWaitQuery startWaitQuery_ = nullptr;
+    void* startWaitContext_ = nullptr;
+    // 도는 RPC의 엔진 문맥이다(BeginRpc–EndRpc). 문맥은 만든 자리의 주소를 스레드가 가리켜 옮길 수
+    // 없으므로 자리에 바로 만든다.
+    alignas(detail::RpcScope) unsigned char rpcScope_[sizeof(detail::RpcScope)];
+    detail::RpcScope* openRpc_ = nullptr;
     RandomSeedQuery seedQuery_ = nullptr;
     void* seedContext_ = nullptr;
     uint64 observeViewer_ = 0;

@@ -299,9 +299,9 @@ advance 0.1 -> ok (0 suspended)
   resume #12 Timer.RaceBad -> fault AssertFailed at 137:9 (5 steps)
   log error "child fault"
 stats -> waits 0, suspended 0, skipped 4
-Timer.TryGroup(#12) -> suspended (27 steps)
+Timer.TryGroup(#12) -> suspended (28 steps)
 advance 0.1 -> ok (0 suspended)
-  resume #12 Timer.TryLater -> ended error(1) (13 steps)
+  resume #12 Timer.TryLater -> ended error(1) (14 steps)
   resume #12 Timer.TryGroup -> ok (4 steps)
   log info "try group"
 Timer.Maybe(#12) -> suspended (11 steps)

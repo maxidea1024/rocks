@@ -510,15 +510,16 @@ public:
         return false;
     }
 
-    // 월드 Transform에서 경계를 계산한다(UE CalcBounds). 기본은 위치의 점(extent·반지름 0).
+    // 월드 Transform에서 경계를 계산한다(UE CalcBounds). 기본은 지역 bounds(TryLocalBounds)를
+    // world로 옮긴 값이고, 없으면 위치의 점(extent·반지름 0)이다.
     virtual ComponentBounds CalcBounds(const Transform& world) const noexcept;
 
     // 에셋이 아직 오지 않아 CalcBounds가 크기를 모르는 Component면, 에셋의 지역 bounds를 source에
     // 물어 월드 경계를 bounds에 쓰고 참이다. 그 값은 같은 지역 bounds의 에셋을 읽은 뒤의
     // CalcBounds(world)와 같다. 거짓이면 bounds는 그대로이고 CalcBounds를 쓴다: 에셋을 기다리지
     // 않는다. source가 모르는 에셋은 크기가 없는 것으로 치므로 거짓이거나 CalcBounds와 같은
-    // 값이다. 레벨 저장이 스트리밍 행을 적을 때 쓴다(Docs/Design/WorldStreaming
-    // 2.5.1절).
+    // 값이다. 기본은 TryLocalBoundsFromAssets의 값을 world로 옮긴다. 레벨 저장이 스트리밍 행을 적을
+    // 때 쓴다(Docs/Design/WorldStreaming 2.5.1절).
     virtual bool TryBoundsFromAssets(const Transform& world, ComponentAssetBoundsSource& source,
                                      ComponentBounds& bounds) const noexcept;
 

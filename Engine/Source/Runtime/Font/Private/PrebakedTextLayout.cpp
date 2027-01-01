@@ -52,6 +52,10 @@ public:
     }
 
     Result<void> Run(StringView text) noexcept {
+        if (!math::IsFinite(out_.lineHeight)) {
+            return Result<void>::Failure(ErrorCode::Overflow);
+        }
+
         if (options_.lineBreaks == PrebakedLineBreaks::None) {
             return AddLine(text);
         }
@@ -181,7 +185,8 @@ Result<void> LayPrebakedText(const PrebakedFontMetrics& font, StringView text,
     }
 
     auto laid = Layouter(font, options, out).Run(text);
-    if (!laid) {
+    // 높이가 없는 글꼴에는 그릴 글자가 없다.
+    if (!laid || !(font.Height() > 0.0f)) {
         Reset(out);
     }
 

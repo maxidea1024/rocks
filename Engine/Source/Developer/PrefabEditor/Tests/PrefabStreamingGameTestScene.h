@@ -7,6 +7,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <LevelAssets/LevelInstanceSubsystem.h>
 #include <LevelAssets/LevelLoader.h>
+#include <Physics/PhysicsWorldSubsystem.h>
 #include <Prefab/PrefabInstance.h>
 #include <Prefab/PrefabSubsystem.h>
 #include <World/Actor.generated.h>
@@ -44,12 +45,13 @@ public:
 };
 
 // 쿠킹한 레벨과 prefab을 올린 게임 World다. extraLevels는 함께 쿠킹해 배포할 다른 레벨이다. plays가
-// 참이면 맵을 연 뒤 Play를 시작한다.
+// 참이면 맵을 연 뒤 Play를 시작한다. physics가 참이면 World에 물리를 더한다.
 struct StreamedPrefabGame {
-    StreamedPrefabGame(PlacementScene& owner, Span<const uint64> extraLevels,
-                       bool plays = false) noexcept
+    StreamedPrefabGame(PlacementScene& owner, Span<const uint64> extraLevels, bool plays = false,
+                       bool physics = false) noexcept
         : scene(owner), level(owner.env.allocator), prefab(owner.env.allocator),
-          extras(owner.env.allocator), rig(owner.env), io(owner.env.allocator), beginsPlay(plays) {
+          extras(owner.env.allocator), rig(owner.env), io(owner.env.allocator), beginsPlay(plays),
+          usesPhysics(physics) {
         ready = Start(extraLevels);
     }
 
@@ -110,13 +112,14 @@ struct StreamedPrefabGame {
         subsystems[2] = WorldStreamingSubsystem::Type();
         subsystems[3] = LevelInstanceSubsystem::Type();
         subsystems[4] = WorldSaveSubsystem::Type();
+        subsystems[5] = PhysicsWorldSubsystem::Type();
         WorldDesc desc;
         desc.name = "PrefabStreamingGame";
         desc.kind = WorldKind::Game;
         desc.context = {0x50535447ull, 1};
         desc.objects.names = &scene.names;
         desc.timeStep = {FrameSeconds, 0.25, 8};
-        desc.subsystems = Span<const WorldSubsystemType>(subsystems, 5);
+        desc.subsystems = Span<const WorldSubsystemType>(subsystems, usesPhysics ? 6 : 5);
         desc.outerSubsystems = outer;
         auto made = UniquePtr<World>::TryMake(scene.env.allocator, scene.env.allocator,
                                               scene.env.types, desc);
@@ -216,7 +219,7 @@ struct StreamedPrefabGame {
     asset_test::ManagerRig rig;
     asset_test::GateStreamedIo io;
     PointSource source;
-    WorldSubsystemType subsystems[5];
+    WorldSubsystemType subsystems[6];
     OuterSubsystemLookup outer;
     UniquePtr<World> world;
     LevelLoader* loader = nullptr;
@@ -225,6 +228,7 @@ struct StreamedPrefabGame {
     LevelInstanceSubsystem* instances = nullptr;
     WorldSaveSubsystem* save = nullptr;
     bool beginsPlay = false;
+    bool usesPhysics = false;
     bool ready = false;
 };
 

@@ -710,6 +710,8 @@ void PlayerController::OnFrameworkEndPlay(EndPlayReason reason) noexcept {
 
 Pawn::Pawn(Allocator& allocator) noexcept : Actor(allocator) {
     PrimaryReplication().enabled = true;
+    // UE APawn::APawn(Pawn.cpp:93).
+    SetSpawnCollision(SpawnCollisionMethod::AdjustOrFail);
 }
 
 Pawn::~Pawn() noexcept = default;
@@ -900,7 +902,9 @@ Result<void> Pawn::OnFrameworkPostAwake() noexcept {
         type = ObjectTypeIdOf<AiController>();
     }
 
-    auto spawned = world.SpawnActorDeferred(type);
+    SpawnParams params;
+    params.spawnCollision = SpawnCollisionMethod::AlwaysSpawn;
+    auto spawned = world.SpawnActorDeferred(type, params);
     if (!spawned || !world.With<Controller>(spawned.Value(), [](Controller&) noexcept {})) {
         if (spawned) {
             auto destroyed = world.DestroyActor(spawned.Value());

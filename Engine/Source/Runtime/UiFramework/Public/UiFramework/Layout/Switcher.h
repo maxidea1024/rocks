@@ -17,6 +17,8 @@ public:
     bool RemoveChild(Element& child) noexcept override;
     Span<const SharedPtr<Element>> ActiveChildren() const noexcept override;
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
+    // 선택한 페이지만 잰다.
+    Vec2 MeasureForWidth(float width) noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
 
 private:

@@ -512,6 +512,17 @@ struct PrefabSpawnAccess {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
+        const bool settles = params.spawnCollision != SpawnCollisionMethod::Default &&
+                             params.spawnCollision != SpawnCollisionMethod::AlwaysSpawn;
+        if (settles &&
+            (params.fromLevel || params.partial != nullptr || !params.attachParent.IsNull())) {
+            Log::Error(LogPrefabSpawn,
+                       "Prefab instance {Instance} cannot handle spawn collision because its place "
+                       "is fixed by a level, a parent, or a partial spawn",
+                       params.instanceGuid);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
         if (params.partial != nullptr) {
             const Transform identity = Transform::Identity();
             const bool placed = !(params.transform.rotation == identity.rotation) ||
@@ -1396,6 +1407,10 @@ struct PrefabSpawnAccess {
             group.instigator = param.instigator;
             group.ledgerEntry = slot.Value() + 1;
             group.ledgerInstance = instanceIds[instance].slot;
+            // 이미 정해진 자리를 되살리는 것은 막혀도 옮기지 않는다(PhysicsModule 5.7절).
+            group.spawnCollision = placed || param.fromLevel || partial != nullptr
+                                       ? SpawnCollisionMethod::AlwaysSpawn
+                                       : param.spawnCollision;
             ActorAdoptFailure cause = ActorAdoptFailure::None;
             ActorAdoptOptions options;
             options.failureCause = &cause;
@@ -1471,7 +1486,11 @@ struct PrefabSpawnAccess {
                 // 구간 실패: 그 Actor는 파괴됐다(레코드 제거 통지가 계수를 내리고 추적 항목을
                 // 지운다).
                 if (failGroupIsError) {
-                    return SpawnFail<void>(failure, ErrorCode::InvalidArgument, asset);
+                    return SpawnFail<void>(failure,
+                                           cause == ActorAdoptFailure::SpawnBlocked
+                                               ? ErrorCode::NotFound
+                                               : ErrorCode::InvalidArgument,
+                                           asset);
                 }
             } else {
                 // 용량은 편입 전에 확보했다.

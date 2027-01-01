@@ -6,9 +6,12 @@
 #include <RasterCodec/RasterDecode.h>
 #include <TestSupport/Test.h>
 #include <TextLayout/FontFaceData.h>
+#include <TextLayoutBackend/TextLayoutBackend.h>
+
+#include <string.h>
 
 // 글꼴 썸네일의 그림이다(Docs/Design/Font 17.8절): face마다 한 줄, 크기를 따라 바뀌는 글자,
-// 오른쪽부터 읽는 이름, 읽지 못하는 face, 마스크와 거리장 페이지, 큰 페이지의 축소.
+// 오른쪽부터 읽는 이름, 읽지 못하는 face와 글리프, 마스크와 거리장 페이지, 큰 페이지의 축소.
 #if ROCKS_WITH_EDITOR_DATA
 
 namespace font_thumbnail_paint_tests_file {
@@ -53,6 +56,60 @@ Ink FindInk(const raster::RasterImage& image) noexcept {
     }
 
     return ink;
+}
+
+uint32 BigEndian(Span<const uint8> bytes, usize at, usize count) noexcept {
+    uint32 value = 0;
+    for (usize i = 0; i < count && at + i < bytes.Size(); ++i) {
+        value = value << 8 | bytes[at + i];
+    }
+
+    return value;
+}
+
+// TrueType 파일에서 tag 테이블의 자리다. 없으면 0이다.
+usize TableOffset(Span<const uint8> bytes, const char* tag) noexcept {
+    const uint32 tables = BigEndian(bytes, 4, 2);
+    for (usize i = 0; i < tables; ++i) {
+        const usize entry = 12 + i * 16;
+        if (entry + 16 <= bytes.Size() && memcmp(bytes.Data() + entry, tag, 4) == 0) {
+            return BigEndian(bytes, entry + 8, 4);
+        }
+    }
+
+    return 0;
+}
+
+// codePoint의 글리프 윤곽만 읽을 수 없게 한다(테이블보다 많은 윤곽 수). 폭과 문자표는 그대로다.
+bool BreakGlyph(Allocator& allocator, uint32 codePoint, Array<uint8>& bytes) noexcept {
+    auto backend = text::CreateTextBackend({.allocator = &allocator});
+    auto data = text::FontFaceData::TryCreate(allocator, bytes.View());
+    if (!backend || !data) {
+        return false;
+    }
+
+    auto face = backend.Value()->OpenFace({.data = Move(data.Value())});
+    const auto glyph =
+        face ? face.Value()->GlyphIndex(codePoint) : Result<uint32>::Failure(face.Error());
+    const usize head = TableOffset(bytes.View(), "head");
+    const usize loca = TableOffset(bytes.View(), "loca");
+    const usize glyf = TableOffset(bytes.View(), "glyf");
+    if (!glyph || glyph.Value() == 0 || head == 0 || loca == 0 || glyf == 0) {
+        return false;
+    }
+
+    // indexToLocFormat이 0이면 짧은 표(반으로 나눈 값)다.
+    const bool wide = BigEndian(bytes.View(), head + 50, 2) != 0;
+    const usize start =
+        wide ? BigEndian(bytes.View(), loca + usize{glyph.Value()} * 4, 4)
+             : usize{BigEndian(bytes.View(), loca + usize{glyph.Value()} * 2, 2)} * 2;
+    if (glyf + start + 2 > bytes.Size()) {
+        return false;
+    }
+
+    bytes[glyf + start] = 0x7F;
+    bytes[glyf + start + 1] = 0xFF;
+    return true;
 }
 
 struct PaintRig {
@@ -132,6 +189,29 @@ TEST(FontThumbnailPaint_SkipsBrokenFaces) {
           ErrorCode::InvalidArgument);
     CHECK(PaintFontNames(rig.allocator, "Title", faces, 0, nullptr, image).Error() ==
           ErrorCode::InvalidArgument);
+}
+
+// 손상된 글리프는 폭이 0이라 빠지고 줄의 나머지는 그린다. 한 글자도 그리지 못한 줄은 실패다.
+TEST(FontThumbnailPaint_LeavesOutBrokenGlyphs) {
+    PaintRig rig;
+    REQUIRE(rig.ready);
+    Array<uint8> broken(rig.allocator);
+    REQUIRE(broken.TryAppend(rig.bytes.View()) && BreakGlyph(rig.allocator, 'o', broken));
+    const text::FontFaceDesc whole[] = {rig.Face(rig.bytes.View())};
+    const text::FontFaceDesc damaged[] = {rig.Face(broken.View())};
+    raster::RasterImage expected(rig.allocator);
+    raster::RasterImage image(rig.allocator);
+    REQUIRE(PaintFontNames(rig.allocator, "HH", whole, ImageSize, nullptr, expected));
+    REQUIRE(PaintFontNames(rig.allocator, "HoH", damaged, ImageSize, nullptr, image));
+    CHECK(!FindInk(expected).IsEmpty());
+    CHECK(asset_test::SameBytes(image.pixels.View(), expected.pixels.View()));
+
+    // 글자가 하나도 없는 줄은 자리도 차지하지 않고, 그런 줄뿐이면 그림이 없다.
+    const text::FontFaceDesc both[] = {damaged[0], whole[0]};
+    REQUIRE(PaintFontNames(rig.allocator, "oo", whole, ImageSize, nullptr, expected));
+    REQUIRE(PaintFontNames(rig.allocator, "oo", both, ImageSize, nullptr, image));
+    CHECK(asset_test::SameBytes(image.pixels.View(), expected.pixels.View()));
+    CHECK(!PaintFontNames(rig.allocator, "oo", damaged, ImageSize, nullptr, image));
 }
 
 TEST(FontThumbnailPaint_DrawsPages) {

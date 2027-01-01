@@ -171,11 +171,11 @@ internal sealed class IncrementalStore
         // 읽지 못해 알 수 없으면 옮기지 않는다. 다음 빌드가 다시 해 본다.
         IncludeState? taken = check is not null && cached.Includes is null ? check.Capture(action, dependencies!) : null;
         bool migrated = taken is not null && taken.Names != IncludeState.Unknown;
-        if (refreshed || migrated || !listed)
+        if (refreshed || migrated)
         {
+            // Key는 컴파일한 때의 값으로 둔다. 지금 값으로 고치면 새 판정이 틀렸을 때 shadow나 off로 되돌려도 낡은 출력이 남는다(10.5절).
             actions[action.Id] = cached with
             {
-                Key = keys.Listing,
                 Outputs = verified,
                 PreciseKey = migrated ? keys.Precise : cached.PreciseKey,
                 Includes = migrated ? taken : cached.Includes

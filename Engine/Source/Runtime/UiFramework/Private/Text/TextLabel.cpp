@@ -11,6 +11,7 @@
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Text/DottedLine.h>
 #include <UiFramework/Text/TextShaper.h>
+#include <UiCore/WholePixels.h>
 
 namespace rocks::ui {
 
@@ -23,14 +24,6 @@ constexpr float DecorationThicknessDivisor = 16.0f;
 // 글꼴 값이 있는 클러스터의 취소선 가운데는 기준선에서 ascent의 이 비율만큼 위다(Docs/Design/
 // UiToolkit 27.5절).
 constexpr float StrikeAscentFraction = 0.3f;
-
-// 밑줄과 취소선의 두께를 화면 픽셀의 정수로 맞춘다. 적어도 1이다(UE ISlateTextLineHighlighter).
-// 1보다 얇은 선은 놓인 자리에 따라 위아래가 같은 픽셀에 맞춰져 사라지고, 정수가 아닌 선은
-// 스크롤할 때마다 두께가 바뀐다.
-float WholePixels(float thickness, const AffineTransform2D& render) noexcept {
-    const float scale = math::Sqrt(render.m01 * render.m01 + render.m11 * render.m11);
-    return scale > 0 ? math::Max(1.0f, math::Floor(thickness * scale + 0.5f)) / scale : thickness;
-}
 
 float WrapLimit(float requested, bool automatic, float allotted) noexcept {
     if (!automatic || allotted == 0) {
@@ -806,16 +799,12 @@ Result<void> TextLabel::TryAddChild(const SharedPtr<Element>&) noexcept {
 }
 
 Vec2 TextLabel::MeasureForWidth(float width) noexcept {
-    // 그 폭으로 줄을 다시 나눈 결과의 크기다. 실패하면(폭이 유한하지 않음 등) 지금 크기다.
-    const float before = allottedWidth_;
-    (void)ArrangeForWidth(math::Max(0.0f, width));
-    // 크기가 그대로여도 줄의 자리는 이 폭으로 옮겨졌다. 재기만 한 부모가 뒤이어 놓을 때 기하가
-    // 같다고 건너뛰지 않게 한다.
-    if (allottedWidth_ != before && (autoWrap_ || alignment_ != text::TextAlignment::Left)) {
-        InvalidateArrangement();
-    }
-
-    return ComputeDesiredSize(1);
+    // 줄을 나누는 폭이 지금과 같으면 크기도 같다.
+    const float allotted = math::Max(0.0f, width);
+    return WrapLimit(wrapWidth_, autoWrap_, allotted) ==
+                   WrapLimit(wrapWidth_, autoWrap_, allottedWidth_)
+               ? ComputeDesiredSize(1)
+               : MeasureText(allotted);
 }
 
 Vec2 TextLabel::MeasureText(float width, Optional<text::TextWrapPolicy> policy) const noexcept {
@@ -1204,7 +1193,7 @@ Result<void> TextLabel::PaintDecorations(PaintList& list, const Geometry& area, 
         color.a *= opacity;
         const bool fontMetrics = decor.lineThickness > 0;
         const float thickness =
-            WholePixels(fontMetrics ? decor.lineThickness : paragraphThickness, area.render);
+            WholePixels(area, fontMetrics ? decor.lineThickness : paragraphThickness);
         const auto solid = [&](float y) noexcept {
             const auto box =
                 area.MakeChild({length, thickness}, {1, 0, 0, 1, first.x, line.y + y}, {}, {});
