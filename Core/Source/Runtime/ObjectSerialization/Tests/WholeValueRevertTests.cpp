@@ -335,11 +335,17 @@ TEST(ClassDefaultsRevert_WholeValueClassDefault) {
         for (const StringView text : WholePaths) {
             const PropertyPathBuffer path = world.types.Path(type, text);
             RevertPlan plan(allocator);
+            if (text == StringView("pack.points")) {
+                // Atomic struct의 기본값은 통째 단위라 멤버 경로를 받지 않는다.
+                auto inside = PlanRevert(world.objects, access, handle, path, allocator, plan);
+                CHECK(!inside && inside.Error() == ErrorCode::InvalidArgument);
+                continue;
+            }
+
             REQUIRE(PlanRevert(world.objects, access, handle, path, allocator, plan));
 #if ROCKS_WITH_EDITOR_DATA
-            // pack과 checked를 먼저 되돌렸으므로 그 안의 배열은 이미 기본값이다.
-            const bool nested =
-                text == StringView("pack.points") || text == StringView("checked.points");
+            // checked를 먼저 되돌렸으므로 그 안의 배열은 이미 기본값이다.
+            const bool nested = text == StringView("checked.points");
             CHECK(detail::RevertWouldChange(world.objects, access, handle, plan) != nested);
 #endif
             CHECK(ApplyRevert(world.objects, access, plan));

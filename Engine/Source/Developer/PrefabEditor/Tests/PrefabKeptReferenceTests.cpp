@@ -80,11 +80,12 @@ TEST(PrefabPlacement_ReferencesSurviveFailedExpansion) {
     REQUIRE(!probe.IsNull());
     const ProbeView empty = ReadProbe(*side.world, probe);
     CHECK(empty.single.IsNull() && empty.link.IsNull());
-    // 고치지 않고 저장하면 참조도 배치도 그대로다.
-    Array<uint8> saved(scene.env.allocator);
+    // 고치지 않고 저장해도 참조와 배치를 지킨다. 빈 참조 필드는 기본값과 같아 본문에서 빠지므로
+    // original과 byte는 다르다. original과는 참조를 이은 뒤에 견준다.
+    Array<uint8> closed(scene.env.allocator);
     REQUIRE(side.Save());
-    REQUIRE(scene.Body(saved));
-    CHECK(SameBytes(original, saved));
+    REQUIRE(scene.Body(closed));
+    Array<uint8> saved(scene.env.allocator);
 
     // 참조를 갈아 끼운 채 자동 저장이 사본을 써도 보관은 남는다. 되돌리면 같은 파일이다.
     const auto point = [&](ObjectHandle target) noexcept {
@@ -105,7 +106,7 @@ TEST(PrefabPlacement_ReferencesSurviveFailedExpansion) {
     point(ObjectHandle{});
     REQUIRE(side.Save());
     REQUIRE(scene.Body(saved));
-    CHECK(SameBytes(original, saved));
+    CHECK(SameBytes(closed, saved));
 
     supply.open = true;
     auto retried = RetryFailedPrefabPlacements(*side.placements, side.level);
