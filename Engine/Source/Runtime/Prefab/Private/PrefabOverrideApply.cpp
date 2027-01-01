@@ -1770,6 +1770,16 @@ Result<void> SpawnRequiredHooks::Report(const FieldDiagnostic& diagnostic) noexc
             return Result<void>::Success();
         }
 
+        if (emptiedRequired) {
+            Log::Warning(
+                LogPrefabOverride,
+                "Prefab spawn left a required reference empty in node {Node}; its class no "
+                "longer declares the part it pointed to, and the prefab cannot be saved "
+                "or cooked until it is set",
+                diagnostic.objectIndex);
+            return Result<void>::Success();
+        }
+
         Log::Error(LogPrefabOverride, "Prefab spawn left a required reference empty in node {Node}",
                    diagnostic.objectIndex);
         return Result<void>::Failure(ErrorCode::InvalidArgument);

@@ -10,6 +10,7 @@
 #include <EditorBackend/WorldEditing/ActorFolders.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/EditorWorldServices.h>
+#include <Prefab/PrefabSpawn.h>
 #include <Prefab/PrefabSubsystem.h>
 #include <PrefabEditor/PrefabEditorSupply.h>
 
@@ -226,6 +227,13 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
     ++generation_;
     Notify();
     return Result<void>::Success();
+}
+
+void EditorLevelSession::FinishScriptReload() noexcept {
+    auto* prefabs = world_ ? world_->GetSubsystem<PrefabSubsystem>() : nullptr;
+    if (prefabs != nullptr && prefabs->Prefabs() != nullptr) {
+        (void)prefabs->Prefabs()->RefreshVanishedInstances();
+    }
 }
 
 Result<void> EditorLevelSession::SupplyPrefabs(EditorPackageSet& packages) noexcept {

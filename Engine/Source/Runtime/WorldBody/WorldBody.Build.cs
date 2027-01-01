@@ -18,6 +18,6 @@ public sealed class WorldBody : EngineModuleRules
     // AssetRuntime for the asset diagnostic codes and the soft reference values.
     protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "ObjectSerialization", "AssetRuntime"];
 
-    // Compression for the Zstd body codec.
-    protected override string[] PrivateDependencies => ["Compression"];
+    // Compression for the Zstd body codec, ContentHashing for the class fingerprints that carry the subobject identity.
+    protected override string[] PrivateDependencies => ["Compression", "ContentHashing"];
 }

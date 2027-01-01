@@ -346,6 +346,9 @@ struct LoadNode {
     // 건너뛰기 표지(skipNodes)로 건너뛴 노드인지다(표지 노드와 그 Outer 자손 — Required 참조로
     // 번지지 않는다, Docs/Design/Prefab 13.5절).
     bool removed = false;
+    // 소유 클래스가 더는 선언하지 않아 건너뛴 선언 subobject 노드인지다(skipMissingSubobjects —
+    // removed도 참이다. 그 Outer 자손은 removed만 참이다).
+    bool vanished = false;
     Span<const uint8> source;
     TypeLease lease;
     // 선언 subobject 노드의 Record header 형이 표 형(type)과 다를 때 그 저장 형이다(Docs/Design/
