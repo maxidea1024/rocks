@@ -315,6 +315,8 @@ void RunRecordingsAfterRollOver(Bench& bench, PipelineHandle writer, BufferViewH
     }
 
     Check(recorded, "buffers for the recordings after a full descriptor ring");
+    D3D12QueueGate gate;
+    recorded = recorded && gate.Close(device);
     if (recorded) {
         auto full = device.BeginOffscreen(bench.target, {});
         recorded = full.IsOk();
@@ -340,6 +342,7 @@ void RunRecordingsAfterRollOver(Bench& bench, PipelineHandle writer, BufferViewH
         }
     }
 
+    gate.Open();
     Check(recorded, "recordings right after a full descriptor ring submit");
     Array<uint8> bytes(bench.allocator);
     bool matches = recorded && bytes.TryResize(64).IsOk();
@@ -379,22 +382,23 @@ void RunDoubleRollOver(Bench& bench, BufferViewHandle itemsRead, BufferViewHandl
     PipelineDesc desc;
     desc.bindings.bufferViews[0] = "ReadItems";
     desc.bindings.bufferViews[1] = "ReadCodes";
-    desc.bindings.writableBuffers[0] = "TableMarks0";
-    desc.bindings.writableBuffers[1] = "TableMarks1";
-    desc.bindings.writableBuffers[2] = "TableMarks2";
+    desc.bindings.writableTextures[0] = "TableMarks0";
+    desc.bindings.writableTextures[1] = "TableMarks1";
+    desc.bindings.writableTextures[2] = "TableMarks2";
     auto pipeline = bench.Pipeline(desc, shaders::CommandReaderVS, shaders::CommandThreeTablePS);
-    BufferHandle buffers[Recordings][Marks] = {};
-    BufferViewHandle views[Recordings][Marks] = {};
+    TextureHandle marks[Recordings][Marks] = {};
+    TextureHandle views[Recordings][Marks] = {};
     bool ready = pipeline.IsOk();
     for (uint32 index = 0; index < Recordings * Marks && ready; ++index) {
-        auto buffer = bench.Buffer(
-            16, BufferUsage::ShaderRead | BufferUsage::ShaderWrite | BufferUsage::Raw, 0, 0);
-        ready = buffer.IsOk();
-        if (buffer) {
-            buffers[index / Marks][index % Marks] = buffer.Value();
-            auto view = bench.View(buffer.Value(), BufferViewKind::Raw, ViewAccess::ReadWrite);
+        auto texture = bench.Texture(PixelFormat::R32Uint, TextureUsage::Storage);
+        ready = texture.IsOk();
+        if (texture) {
+            marks[index / Marks][index % Marks] = texture.Value();
+            TextureViewDesc writeDesc;
+            writeDesc.access = ViewAccess::ReadWrite;
+            auto view = device.CreateTextureView(texture.Value(), writeDesc);
             ready = view.IsOk();
-            views[index / Marks][index % Marks] = view ? view.Value() : BufferViewHandle{};
+            views[index / Marks][index % Marks] = view ? view.Value() : TextureHandle{};
         }
     }
 
@@ -425,7 +429,7 @@ void RunDoubleRollOver(Bench& bench, BufferViewHandle itemsRead, BufferViewHandl
             commands.SetBufferView(0, itemsRead);
             commands.SetBufferView(1, codesRead);
             for (uint32 mark = 0; mark < Marks; ++mark) {
-                commands.SetWritableBufferView(mark, views[recording][mark]);
+                commands.SetWritableTexture(mark, views[recording][mark]);
             }
 
             commands.Draw(3);
@@ -441,24 +445,25 @@ void RunDoubleRollOver(Bench& bench, BufferViewHandle itemsRead, BufferViewHandl
     Check(recorded, "the recordings of a double descriptor roll-over submit");
     Check(recorded && bench.Read(bench.target) && bench.PixelIs(4, 4, expected),
           "a draw that changes descriptor heaps twice reads its own buffers");
-    bool marked = recorded;
+    Array<uint8> bytes(bench.allocator);
+    bool marked = recorded && bytes.TryResize(sizeof(uint32) * TargetSize * TargetSize).IsOk();
     for (uint32 index = 0; index < Recordings * Marks && marked; ++index) {
-        uint32 words[4] = {};
-        marked =
-            ReadWords(device, bench.allocator, buffers[index / Marks][index % Marks], words, 4) &&
-            words[0] == 0x7AB1E000u + index % Marks;
+        uint32 value = 0;
+        marked = device.ReadTexture(marks[index / Marks][index % Marks], 0, 0, bytes.View()).IsOk();
+        platform::MemoryCopy(&value, bytes.Data(), sizeof(value));
+        marked = marked && value == 0x7AB1E000u + index % Marks;
     }
 
-    Check(marked, "a draw that changes descriptor heaps twice writes its own buffers");
+    Check(marked, "a draw that changes descriptor heaps twice writes its own textures");
     for (uint32 index = 0; index < Recordings * Marks; ++index) {
-        const BufferViewHandle view = views[index / Marks][index % Marks];
-        const BufferHandle buffer = buffers[index / Marks][index % Marks];
+        const TextureHandle view = views[index / Marks][index % Marks];
+        const TextureHandle texture = marks[index / Marks][index % Marks];
         if (!view.IsNull()) {
             device.Retire(view);
         }
 
-        if (!buffer.IsNull()) {
-            device.Retire(buffer);
+        if (!texture.IsNull()) {
+            device.Retire(texture);
         }
     }
 
@@ -546,11 +551,9 @@ void RunDescriptorRollOver(Bench& bench) noexcept {
 
     if (ready) {
         // 위 마지막 dispatch가 쓴 값을 그대로 읽는다.
-        if constexpr (IsWindows) {
-            RunDoubleRollOver(bench, itemsRead.Value(), codesRead.Value(), scratchWrite.Value(),
-                              {static_cast<uint8>(0.1f * static_cast<float>(MostLeft + 1) * 255.0f),
-                               191, 96, 255});
-        }
+        RunDoubleRollOver(
+            bench, itemsRead.Value(), codesRead.Value(), scratchWrite.Value(),
+            {static_cast<uint8>(0.1f * static_cast<float>(MostLeft + 1) * 255.0f), 191, 96, 255});
 
         RunRecordingsAfterRollOver(bench, writer.Value(), scratchWrite.Value(), codesWrite.Value());
     }
@@ -1498,7 +1501,11 @@ uint32 RunCommandChecks(const char* name, Device& device, Allocator& allocator) 
 
     bench.target = target.Value();
     RunComputeWrites(bench);
-    RunDescriptorRollOver(bench);
+    if constexpr (IsWindows) {
+        // D3D12QueueGate가 Windows에만 있다.
+        RunDescriptorRollOver(bench);
+    }
+
     RunIndirect(bench);
     RunMultipleTargets(bench);
     RunDualSourceBlend(bench);

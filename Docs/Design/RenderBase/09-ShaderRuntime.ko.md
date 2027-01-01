@@ -217,7 +217,7 @@
   - 다음 기록은 ring부터 쓴다. ring이 아직 차 있으면 queue가 채우는 중인 heap의 남은 칸을 이어 쓰고, 그 heap도 찼을 때만 다음 heap으로 간다(UE `FD3D12LocalOnlineHeap`도 명령 목록이 바뀌어도 남은 칸을 이어 쓴다). 프레임 하나가 기록 수십 개일 수 있어, 기록마다 새 heap을 주면 GPU가 따라올 때까지 그 수만큼 는다.
   - 쓴 heap은 마지막으로 쓴 제출의 fence가 끝나면 처음부터 다시 채우고, 기록 4,096번 동안 쓰지 않으면 놓는다.
   - heap을 만들지 못하면 앞 제출이 ring을 비울 때까지 기다린다. 그래도 모자라면 그 뒤의 그리기를 무시하고 Error를 남긴다. 장치를 닫을 때 기록 하나가 쓴 가장 많은 칸 수, 한때 가장 많았던 heap 수, 만든 heap 수를 로그에 적는다.
-  - 시험: Sandbox `--self-test`의 `RunDescriptorRollOver`. ring 끝의 0–7칸 앞까지 채운 뒤 dispatch와 그리기를 해, table 사이의 어느 자리에서 갈아타도 픽셀과 버퍼가 맞는지 본다. 이어서 ring이 찬 채로 작은 기록 여럿을 기다리지 않고 내, 기록마다 제 버퍼에 쓰는지 본다. `RunDoubleRollOver`는 queue를 세워 둔 채로 table 셋짜리 그리기 하나가 heap을 두 번 갈아타게 한다. 다중 텍스처 자기 시험은 텍스처를 번갈아 33,000번 그려, 갈아탄 뒤에 옛 heap의 VS table을 다시 쓰지 않는지와 Sampler table이 그대로 맞는지 본다.
+  - 시험: Sandbox `--self-test`의 `RunDescriptorRollOver`. ring 끝의 0–7칸 앞까지 채운 뒤 dispatch와 그리기를 해, table 사이의 어느 자리에서 갈아타도 픽셀과 버퍼가 맞는지 본다. 이어서 queue를 세워 ring이 찬 채로 작은 기록 여럿을 기다리지 않고 내, 기록마다 제 버퍼에 쓰는지 본다. `RunDoubleRollOver`는 같은 상태에서 table 셋짜리 그리기 하나가 heap을 두 번 갈아타게 한다. 다중 텍스처 자기 시험은 텍스처를 번갈아 33,000번 그려, 갈아탄 뒤에 옛 heap의 VS table을 다시 쓰지 않는지와 Sampler table이 그대로 맞는지 본다.
 - 스펙과 다르게 정한 것:
   1. D3D11 handle은 `DYNAMIC`이 아니라 SingleFrame `IMMUTABLE`·MultiFrame `DEFAULT`다. 기록은 deferred context이고 deferred context의 `DYNAMIC` 내용은 그 기록에서 `WRITE_DISCARD`로 쓰기 전까지 정해지지 않기 때문이다. 기록 중 소유 스레드의 갱신은 기록 context의 `UpdateSubresource`, 다른 스레드의 기록 중 갱신은 새 `DEFAULT` 버퍼로 옮기고(옛것은 그 기록 fence 뒤 회수), 기록 밖 갱신은 업로드 기록이다 — 어느 경우도 기록 순서를 지킨다. 기록 명령은 결정대로 (단계, slot)별 `DYNAMIC` 버퍼다.
   2. D3D12 Sampler table은 복사하지 않고 영구 descriptor를 가리킨다(개발 경로는 단계당 짝 샘플러 하나).
