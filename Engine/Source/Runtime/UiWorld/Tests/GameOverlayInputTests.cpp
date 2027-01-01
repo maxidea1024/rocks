@@ -294,6 +294,39 @@ TEST(UiWorld_OverlayInputDoesNotFireReleaseActions) {
     CHECK(bench.fired == 2);
 }
 
+// 누른 프레임에 열고 그 프레임이나 다음 프레임에 닫아도 발동하지 않는다.
+TEST(UiWorld_OverlayInputDoesNotFireKeysWhenItClosesSoon) {
+    for (const bool sameFrame : {true, false}) {
+        OverlayBench bench;
+        REQUIRE(bench.StartOverlay());
+        REQUIRE(bench.FocusEditor());
+        REQUIRE(bench.AddReleaseActions("F5"));
+        REQUIRE(bench.Frame());
+        bool opened = false;
+        bench.editor->SetOnTextChanged(
+            Delegate<void(StringView)>::CreateLambda([&](StringView) noexcept {
+                opened = opened || bench.Open().IsOk();
+                if (sameFrame) {
+                    bench.viewport.EndOverlayInput();
+                }
+            }));
+        REQUIRE(bench.Frame(
+            {input::InputEvent::KeyDown(input::Key::F5), input::InputEvent::Text(TypedCharacter)}));
+        bench.editor->SetOnTextChanged({});
+        REQUIRE(opened);
+        CHECK(bench.state.WasPressed(input::Key::F5) && !bench.state.IsDown(input::Key::F5));
+        bench.viewport.EndOverlayInput();
+        REQUIRE(bench.Frame());
+        REQUIRE(bench.Frame({input::InputEvent::KeyUp(input::Key::F5)}));
+        REQUIRE(bench.Frame());
+        CHECK(bench.fired == 0);
+        // 그 뒤의 누름은 평소대로다.
+        REQUIRE(bench.Frame({input::InputEvent::KeyDown(input::Key::F5)}));
+        REQUIRE(bench.Frame({input::InputEvent::KeyUp(input::Key::F5)}));
+        CHECK(bench.fired == 2);
+    }
+}
+
 // 여는 프레임에 누른 키는 아직 평가되지 않았다. 그 키의 놓음도 발동하지 않는다. 열자마자 닫아도
 // 게임이 누르던 것은 놓이고 발동하지 않는다.
 TEST(UiWorld_OverlayInputDoesNotFireKeysOfTheOpeningFrame) {
@@ -545,6 +578,45 @@ TEST(UiWorld_OverlayInputEndsWhenItsElementIsGone) {
     bench.viewport.BeginFrame();
     CHECK(!bench.viewport.HasOverlayInput() && bench.viewport.IsCaptured());
     CHECK(bench.SentToGame(input::InputEvent::KeyDown(input::Key::A)) == 1);
+}
+
+// focus 알림 안의 닫기는 다음 사건 앞으로 미뤄진다. 그때 층의 처리기가 플레이어를 지워도 그 사건은
+// 지워진 플레이어에게 가지 않는다.
+TEST(UiWorld_OverlayInputDeferredEndMayRemoveThePlayer) {
+    OverlayBench bench;
+    REQUIRE(bench.StartOverlay());
+    bench.RemoveEditor();
+    auto made = SharedPtr<ui::EditableText>::TryMake(bench.allocator, bench.allocator, bench.shaper,
+                                                     ui::Platform{}, false);
+    REQUIRE(made && made.Value()->Initialize("", EditorFontSize));
+    const SharedPtr<ui::EditableText> second = made.Value();
+    ui::CanvasSlot slot;
+    slot.offset = Vec4(0.0f, BlankArea.y - InputHeight, static_cast<float>(ViewportWidth),
+                       InputHeight * 2.0f);
+    REQUIRE(bench.layer->TryAddSlot(second, slot));
+    REQUIRE(bench.Layout());
+    REQUIRE(bench.Open());
+
+    using Committed = Delegate<void(StringView, ui::TextCommitReason)>;
+    bench.input->SetOnTextCommitted(Committed::CreateLambda(
+        [&bench](StringView, ui::TextCommitReason) noexcept { bench.viewport.EndOverlayInput(); }));
+    bool removed = false;
+    second->SetOnTextCommitted(
+        Committed::CreateLambda([&bench, &removed](StringView, ui::TextCommitReason) noexcept {
+            const ObjectHandle player = bench.player;
+            removed = bench.client
+                          ->WithInstance([player](GameInstance& instance) noexcept {
+                              return instance.RemoveLocalPlayer(player);
+                          })
+                          .IsOk();
+        }));
+    REQUIRE(bench.Send(
+        input::InputEvent::MouseDown(input::MouseButton::Left, BlankArea.x, BlankArea.y)));
+    CHECK(bench.viewport.HasOverlayInput() && !removed);
+    CHECK(bench.SentToGame(input::InputEvent::KeyDown(input::Key::A)) == 1);
+    CHECK(removed && !bench.viewport.HasOverlayInput());
+    bench.input->SetOnTextCommitted({});
+    second->SetOnTextCommitted({});
 }
 
 // 층의 처리기가 키를 받는 중에 닫아도 된다. 그 키의 놓음은 게임에 가지 않는다.

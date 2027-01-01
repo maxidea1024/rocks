@@ -92,8 +92,8 @@ Result<void> GameInputFilter::SyncPlayers(GameInstanceClient& client, GameViewpo
     if (synced) {
         ReleaseForOverlay(viewport, toGame);
         // 평가보다 먼저 비워야 만든 놓음이 Released·Tap을 발동하지 않는다. Flush는 마지막 평가에서
-        // 눌려 있던 것만 다루므로, 여는 프레임에 누른 키는 다음 프레임에 비운다.
-        if (flushActions_ || viewport.HasOverlayInput()) {
+        // 눌려 있던 것만 다루므로, 여는 프레임에 누른 키는 그사이 닫았어도 다음 프레임에 비운다.
+        if (actionFlushes_ != 0 || viewport.HasOverlayInput()) {
             synced = FlushActionInput(client);
         }
     }
@@ -146,7 +146,17 @@ Result<void> GameInputFilter::RouteEvents(GameInstanceClient& client, GameViewpo
     for (usize eventIndex = 0; eventIndex < events.Size(); ++eventIndex) {
         const input::InputEvent& event = events[eventIndex];
         // 앞 사건의 처리기가 덮는 층을 열었으면 이 사건보다 먼저 놓는다.
+        const bool wasCovered = viewport.HasOverlayInput();
         ReleaseForOverlay(viewport, toGame);
+        // 미룬 닫기가 여기서 일어나면 그 처리기가 플레이어를 지우거나 World를 바꿀 수 있다.
+        if (wasCovered && !viewport.HasOverlayInput()) {
+            if (auto gathered = Gather(client, players); !gathered) {
+                GameInputNoteLostEvents(viewport,
+                                        events.Slice(eventIndex, events.Size() - eventIndex));
+                return gathered;
+            }
+        }
+
         // IME 기록은 플레이어와 상관없이 지금 글자를 받는 편집 칸의 것이다. 게임에는 주지 않는다
         // (53.18절).
         if (event.type == input::InputEventType::TextInputMethod) {
@@ -283,7 +293,7 @@ Result<void> GameInputFilter::FlushActionInput(GameInstanceClient& client) noexc
         return gathered;
     }
 
-    flushActions_ = false;
+    actionFlushes_ -= actionFlushes_ != 0 ? 1 : 0;
     for (uint32 index = 0; index < players.count; ++index) {
         const ObjectHandle controller = players.items[index].controller;
         if (players.world != nullptr && !controller.IsNull()) {
@@ -533,7 +543,7 @@ void GameInputFilter::ReleaseForOverlay(GameViewportUi& viewport,
         return;
     }
 
-    flushActions_ = true;
+    actionFlushes_ = OverlayActionFlushes;
     // 자리는 부른 쪽이 잡았다. 주인을 UI로 두면 반복과 진짜 놓음이 게임에 가지 않고, 놓은 뒤의 다음
     // 누름은 새 누름이다.
     for (usize key = 0; key < input::KeyCount; ++key) {

@@ -78,6 +78,17 @@ usize PlayerActionInput::FindAction(const Guid& actionId) const noexcept {
     return actions_.Size();
 }
 
+bool PlayerActionInput::IsInjecting(const Guid& actionId) const noexcept {
+    for (const InjectionEntry& injection : injections_) {
+        if (injection.action == actionId &&
+            (injection.continuous || !injection.pending.IsEmpty())) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 void PlayerActionInput::ProcessMapping(ActionEntry& action, usize actionIndex,
                                        const InputValue& raw, Span<const InputTrigger> triggers,
                                        Span<InputTriggerState> triggerStates,
@@ -364,19 +375,9 @@ void PlayerActionInput::FinishDispatch() noexcept {
 
     // 사라진 액션과 끝난 주입 전용 액션을 지운다(뒤쪽 칸이라 바인딩 색인은 그대로다 — 4.2절 8).
     // 주입이 걸린 사라진 액션은 주입 전용으로 바꾼다(주입이 이어진다).
-    auto injecting = [this](const Guid& id) noexcept {
-        for (const InjectionEntry& injection : injections_) {
-            if (injection.action == id && (injection.continuous || !injection.pending.IsEmpty())) {
-                return true;
-            }
-        }
-
-        return false;
-    };
-
     for (usize index = actions_.Size(); index > mappedActions_; --index) {
         ActionEntry& action = actions_[index - 1];
-        const bool injected = action.injectedLast || injecting(action.id);
+        const bool injected = action.injectedLast || IsInjecting(action.id);
         if (action.unmapped && injected) {
             action.unmapped = false;
             action.unmappedFinished = false;
@@ -455,7 +456,7 @@ void PlayerActionInput::Flush() noexcept {
     for (usize index = 0; index < actions_.Size(); ++index) {
         ActionEntry& action = actions_[index];
         bool flushed = false;
-        bool held = action.injectedLast;
+        bool held = action.injectedLast || IsInjecting(action.id);
         for (const BindingEntry& binding : bindings_) {
             if (binding.action == index && LastDown(binding.key)) {
                 flushed = flushed || binding.ignored;

@@ -169,6 +169,10 @@ private:
     bool DecideForGame(const input::InputEvent& event, bool toUi,
                        input::InputEvent& forwarded) noexcept;
 
+    // 덮는 층을 열 때 입력 액션을 비우는 프레임의 수다. 그 프레임에 누른 키는 평가를 거친 다음
+    // 프레임에야 비울 수 있다.
+    static constexpr uint32 OverlayActionFlushes = 2;
+
     PressOwner keys_[input::KeyCount]{};
     PressOwner mouseButtons_[static_cast<usize>(input::MouseButton::Count)]{};
     PressOwner touches_[input::MaxTouches]{};
@@ -186,8 +190,8 @@ private:
     bool eventsLost_ = false;
     // 앞 프레임을 통째로 잃었다. 다음 Route가 라우팅 앞에서 터치 조작을 놓는다.
     bool releaseHeld_ = false;
-    // 덮는 층 때문에 놓음을 보냈고 아직 입력 액션을 비우지 않았다.
-    bool flushActions_ = false;
+    // 덮는 층 때문에 놓음을 보낸 뒤 입력 액션을 더 비울 프레임의 수다.
+    uint32 actionFlushes_ = 0;
     bool warnedPlayers_ = false;
     bool warnedController_ = false;
 };

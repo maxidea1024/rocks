@@ -931,6 +931,16 @@ TEST(PlayerActionEvaluate_FlushResetsActionTriggers) {
     CHECK(player.Is(Save, Started) && player.Is(Fire, StartedTriggered) && player.Is(Walk, None));
     REQUIRE(player.Frame({InputEvent::KeyUp(Key::R)}));
     CHECK(player.Is(Save, Triggered));
+
+    // 비우는 프레임에 시작한 주입도 액션을 잇는다. Pressed가 다시 나지 않는다.
+    REQUIRE(player.Frame({InputEvent::KeyDown(Key::R)}));
+    CHECK(player.Is(Fire, StartedTriggered));
+    InputActionData fire(allocator);
+    fire.id = Id(Fire);
+    REQUIRE(player.input.StartContinuousInjection(fire, InputValue::FromBool(true)));
+    player.input.Flush();
+    REQUIRE(player.Frame({InputEvent::KeyUp(Key::R)}));
+    CHECK(player.Is(Fire, Completed));
 }
 
 // 4.3절 3: 주입 할당 실패는 어느 할당에서 실패해도 상태가 그대로다(시도마다 전부 훑는다).
