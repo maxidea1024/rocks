@@ -235,8 +235,8 @@ struct alignas(16) PolyteVirtualShadowParameters {
         virtualShadowDepths;
 };
 
-// 작은 삼각형을 그 풀에 직접 채우는 CS의 자원이다(VirtualShadows 12장). 목록 대신 보이는 cluster의 앞쪽을
-// 차례로 읽는다.
+// 작은 삼각형을 그 풀에 직접 채우는 CS의 자원이다(VirtualShadows 12장). 목록 대신 보이는 cluster의
+// 앞쪽을 차례로 읽는다.
 ROCKS_SHADER_PARAMETERS(Name = "PolyteVirtualShadowRasterResources")
 struct alignas(16) PolyteVirtualShadowRasterParameters {
     // PolyteVirtualShadowParameters와 같은 것이다.
