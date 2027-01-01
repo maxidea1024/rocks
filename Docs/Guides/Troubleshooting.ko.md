@@ -1373,6 +1373,12 @@
 - **고침:** 결함이 아니다. 한 번 쿠킹하면 그다음부터 다시 재사용한다. 2027-01-01의 셋째 묶음(메시 줄이기와 Polyte 빌드의 버전이 바뀜)을 처음 받은 worktree는 **레벨 패키지 전체를 한 번** 다시 쿠킹한다.
 - **쓸 때 주의:** 쿠커의 `WriteLevelKey`에는 모든 레벨에 영향을 주는 값만 적는다. 컴포넌트마다 다른 값은 `WriteComponentKey`에 적는다.
 
+### 7.93 새 컴퓨터의 Setup이 `Could not copy the file "...NOTICE"`나 `check failed: 드라이브를 찾을 수 없습니다`로 멈춘다
+
+- **증상:** 도구 빌드가 `D:\nugetmicrosoft.visualstudio.solutionpersistence\...\NOTICE`처럼 폴더 이름이 붙은 경로를 찾다가 `MSB3030`으로 실패한다. 또는 LLVM 항목이 `check failed`로 끝나고 설치를 시작하지 않는다.
+- **원인:** 앞의 것은 환경 변수 `NUGET_PACKAGES`를 끝의 `\` 없이 정했을 때 생긴다. `NuGetPackageRoot`는 적은 값을 그대로 쓰는데 `Rocks.Build.Cli.csproj`가 구분자 없이 이어 붙였다. 뒤의 것은 PATH에 지금 없는 드라이브의 폴더가 남아 있을 때 생긴다. PowerShell의 `Join-Path`는 없는 드라이브에서 오류를 낸다.
+- **고침:** 프로젝트 파일이 `EnsureTrailingSlash`로 구분자를 맞추고, `Build/Setup.ps1`은 PATH를 훑을 때 `Join-Path`를 쓰지 않는다. 최신 코드를 받아 Setup을 다시 실행하면 된다. 시험은 `Setup.ps1 -SelfTest`의 `path search` 항목에 있다.
+
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
 - **원인:** 여백과 정렬은 자식 Element가 든다. 내용을 바꿀 때 새 자식에 슬롯의 배치를 넣지 않았다.
