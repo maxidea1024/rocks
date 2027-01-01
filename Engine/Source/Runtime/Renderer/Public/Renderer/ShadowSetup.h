@@ -101,6 +101,9 @@ struct ShadowSettings {
     uint32 fadeResolution = 64;
     // UE r.Shadow.FadeExponent.
     float fadeExponent = 0.25f;
+    // 이보다 작게 보이는 물체는 그림자를 드리우지 않는다(UE r.Shadow.RadiusThreshold). 경계 구
+    // 반지름 ÷ 카메라까지의 거리다. 0이면 크기로 빼지 않는다.
+    float casterRadiusThreshold = 0.01f;
     // UE r.Shadow.DistanceScale·r.Shadow.CSM.TransitionScale(둘 다 [0, 2]로 자른다).
     float distanceScale = 1.0f;
     float csmTransitionScale = 1.0f;

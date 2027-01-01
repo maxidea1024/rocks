@@ -117,6 +117,20 @@ bool ShadowCasterMovableOnly(const RenderScene& scene, uint32 row) noexcept {
     return (scene.Flags(row) & RenderInstanceMovable) != 0 && !ShadowCasterDeforms(scene, row);
 }
 
+bool ShadowCasterIsLargeEnough(const Vec3d& origin, double radius, double threshold,
+                               Span<const RenderViewResult> views) noexcept {
+    bool isLarge = views.IsEmpty() || threshold <= 0.0;
+    for (usize index = 0; index < views.Size() && !isLarge; ++index) {
+        const RenderView& view = views[index].view;
+        const Vec3d offset = origin - view.cameraLocation;
+        const double scale = threshold * view.lodDistanceFactor;
+        isLarge = view.projection != ViewProjection::Perspective ||
+                  radius * radius > scale * scale * Dot(offset, offset);
+    }
+
+    return isLarge;
+}
+
 bool ShadowCasterInDrawDistance(const Vec3d& origin, const DrawDistanceRange& range,
                                 Span<const RenderViewResult> views) noexcept {
     if (range.IsUnlimited() || views.IsEmpty()) {
@@ -610,6 +624,11 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
         const bool usePolyte = index - distanceGroup.firstShadow < MaxPolyteShadowViews &&
                                AnyViewDrawsPolyte(shadowViews);
         const InstanceLodSelection* const lods = ShadowLodsOf(setup);
+        // 작게 보이는 물체는 뺀다. 물체별 그림자는 그 물체가 이미 골라졌다. 캐시할 수 있는 정적
+        // 몫은 카메라가 움직여도 다시 쓰므로 빼지 않는다(UE SDCM_StaticPrimitivesOnly).
+        const double casterThreshold = setup.kind == ShadowViewKind::Object
+                                           ? 0.0
+                                           : math::Max(shadowSettings_.casterRadiusThreshold, 0.0f);
         if (auto begun = casters.Begin(split, usePolyte, lods); !begun) {
             return begun;
         }
@@ -653,6 +672,14 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
                 continue;
             }
 
+            // 입자의 경계는 물체 하나의 크기가 아니다.
+            if ((!split || ShadowCasterOftenMoving(scene, row)) &&
+                scene.Kind(row) != RenderInstanceKind::Particles &&
+                !ShadowCasterIsLargeEnough(bounds.origin, bounds.sphereRadius, casterThreshold,
+                                           distanceViews)) {
+                continue;
+            }
+
             if (auto added = casters.Add(row, shadows_.staticCasters); !added) {
                 return added;
             }
@@ -670,17 +697,19 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
             static_cast<uint32>(shadows_.idleMovables.Size()) - range.idleMovableOffset;
 
         // 묶음은 이 그림자에 닿는 chunk만 그린다(55.5절).
-        const auto select = [&](Span<const uint32> rows, VisibleInstances& out) noexcept {
-            return SelectShadowInstances(scene, setup, distanceViews, rows, *scheduler_,
-                                         *allocator_, out);
+        const auto select = [&](Span<const uint32> rows, bool moving,
+                                VisibleInstances& out) noexcept {
+            return SelectShadowInstances(scene, setup, distanceViews,
+                                         split && !moving ? 0.0 : casterThreshold, rows,
+                                         *scheduler_, *allocator_, out);
         };
         for (usize part = 0; part < 2; ++part) {
-            if (auto selected = select(casters.Meshes(part != 0), casterInstances[part]);
+            if (auto selected = select(casters.Meshes(part != 0), part != 0, casterInstances[part]);
                 !selected) {
                 return selected;
             }
 
-            if (auto selected = select(casters.Polyte(part != 0), polyteInstances[part]);
+            if (auto selected = select(casters.Polyte(part != 0), part != 0, polyteInstances[part]);
                 !selected) {
                 return selected;
             }

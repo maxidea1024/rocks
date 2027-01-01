@@ -445,6 +445,12 @@ constinit CVar<float> FadeExponentVar =
               "r.Shadow.FadeExponent).")
         .Range(0.0f, 16.0f);
 
+constinit CVar<float> CasterRadiusThresholdVar =
+    cvar::Var("render.shadow.caster_radius_threshold", 0.01f)
+        .Help("Objects that look smaller than this cast no shadow: bounding sphere radius divided "
+              "by the distance to the camera. 0 keeps every object (UE r.Shadow.RadiusThreshold).")
+        .Range(0.0f, 1.0f);
+
 constinit CVar<float> DistanceScaleVar =
     cvar::Var("render.shadow.distance_scale", 1.0f)
         .Help("Scale of the directional light shadow distance (UE r.Shadow.DistanceScale).")
@@ -711,6 +717,7 @@ ShadowSettings ShadowSettingsFromCVars() noexcept {
     settings.minResolution = static_cast<uint32>(cvars::MinResolutionVar.Get());
     settings.fadeResolution = static_cast<uint32>(cvars::FadeResolutionVar.Get());
     settings.fadeExponent = cvars::FadeExponentVar.Get();
+    settings.casterRadiusThreshold = cvars::CasterRadiusThresholdVar.Get();
     settings.distanceScale = cvars::DistanceScaleVar.Get();
     settings.csmTransitionScale = cvars::CsmTransitionScaleVar.Get();
     settings.texelsPerPixel = cvars::TexelsPerPixelVar.Get();
@@ -811,17 +818,18 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         cvars::DistanceScaleVar, cvars::CsmTransitionScaleVar, cvars::TexelsPerPixelVar,
         cvars::TexelsPerPixelPointVar, cvars::TexelsPerPixelSpotVar, cvars::CsmDepthBiasVar,
         cvars::CsmSlopeScaleDepthBiasVar, cvars::CsmReceiverBiasVar, cvars::ShadowPolyteLodBiasVar,
-        cvars::SpotDepthBiasVar, cvars::SpotSlopeScaleDepthBiasVar, cvars::SpotReceiverBiasVar,
-        cvars::SpotTransitionScaleVar, cvars::PointDepthBiasVar, cvars::PointSlopeScaleDepthBiasVar,
-        cvars::MaxSlopeScaleDepthBiasVar, cvars::MaxLocalLightsVar, cvars::AtlasMaxSizeVar,
-        cvars::ReflectionCaptureMaxCountVar, cvars::ReflectionCaptureResolutionVar,
-        cvars::ReflectionCapturesPerFrameVar, cvars::ReflectionCaptureRuntimeModeVar,
-        cvars::ReflectionCaptureFadeInTimeVar, cvars::ReflectionCaptureSmoothBlendTimeVar,
-        cvars::RefractionBlurVar, cvars::RefractionBlurMaxScreenPercentVar,
-        cvars::RefractionBlurTemporalVar, cvars::RefractionBlurMaxLuminanceVar,
-        cvars::RefractionBlurDitheringVar, cvars::LayeredRoughRefractionVar,
-        cvars::LayeredRoughRefractionBlurScaleVar, cvars::RoughDiffuseVar, cvars::SsrQualityVar,
-        cvars::SsrTemporalVar, cvars::SsrForwardIntensityVar, cvars::RectLightAtlasMaxResolutionVar,
+        cvars::CasterRadiusThresholdVar, cvars::SpotDepthBiasVar, cvars::SpotSlopeScaleDepthBiasVar,
+        cvars::SpotReceiverBiasVar, cvars::SpotTransitionScaleVar, cvars::PointDepthBiasVar,
+        cvars::PointSlopeScaleDepthBiasVar, cvars::MaxSlopeScaleDepthBiasVar,
+        cvars::MaxLocalLightsVar, cvars::AtlasMaxSizeVar, cvars::ReflectionCaptureMaxCountVar,
+        cvars::ReflectionCaptureResolutionVar, cvars::ReflectionCapturesPerFrameVar,
+        cvars::ReflectionCaptureRuntimeModeVar, cvars::ReflectionCaptureFadeInTimeVar,
+        cvars::ReflectionCaptureSmoothBlendTimeVar, cvars::RefractionBlurVar,
+        cvars::RefractionBlurMaxScreenPercentVar, cvars::RefractionBlurTemporalVar,
+        cvars::RefractionBlurMaxLuminanceVar, cvars::RefractionBlurDitheringVar,
+        cvars::LayeredRoughRefractionVar, cvars::LayeredRoughRefractionBlurScaleVar,
+        cvars::RoughDiffuseVar, cvars::SsrQualityVar, cvars::SsrTemporalVar,
+        cvars::SsrForwardIntensityVar, cvars::RectLightAtlasMaxResolutionVar,
         cvars::IesAtlasResolutionVar, cvars::IesAtlasMaxProfileCountVar,
         cvars::LightFunctionAtlasVar, cvars::LightFunctionMaxLightCountVar,
         cvars::LightMinScreenRadiusVar, cvars::LightMaxDrawDistanceScaleVar,

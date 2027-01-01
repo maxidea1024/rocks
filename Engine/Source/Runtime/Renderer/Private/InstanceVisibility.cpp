@@ -31,11 +31,14 @@ struct GroupCells {
 struct ChunkBox {
     Vec3d minimum;
     Vec3d maximum;
+    // 가장 큰 인스턴스의 경계 구 반지름(cm)이다.
+    double largestRadius = 0.0;
 };
 
 ChunkBox BoxOf(const InstanceChunk& chunk) noexcept {
     return ChunkBox{Vec3d(chunk.relativeMin.x, chunk.relativeMin.y, chunk.relativeMin.z),
-                    Vec3d(chunk.relativeMax.x, chunk.relativeMax.y, chunk.relativeMax.z)};
+                    Vec3d(chunk.relativeMax.x, chunk.relativeMax.y, chunk.relativeMax.z),
+                    static_cast<double>(chunk.largestRadius)};
 }
 
 // 카메라에서 상자(카메라 상대)까지 축 하나의 가장 가까운 거리와 가장 먼 거리다.
@@ -89,6 +92,23 @@ bool MayBeInShadowRange(const GroupCells& entry, const ChunkBox& box,
     }
 
     return inRange;
+}
+
+// 상자 안의 인스턴스 가운데 그림자를 드리울 만큼 크게 보이는 것이 있을 수 있는가다. 가장 큰
+// 인스턴스가 카메라에 가장 가까운 자리에 있다고 본다.
+bool MayBeLargeCaster(const GroupCells& entry, const ChunkBox& box, double threshold,
+                      Span<const RenderViewResult> cameras) noexcept {
+    bool isLarge = cameras.IsEmpty() || threshold <= 0.0;
+    for (usize index = 0; index < cameras.Size() && !isLarge; ++index) {
+        const Vec3d camera = cameras[index].view.cameraLocation - entry.origin;
+        const Vec3d nearest(math::Clamp(camera.x, box.minimum.x, box.maximum.x),
+                            math::Clamp(camera.y, box.minimum.y, box.maximum.y),
+                            math::Clamp(camera.z, box.minimum.z, box.maximum.z));
+        isLarge = ShadowCasterIsLargeEnough(entry.origin + nearest, box.largestRadius + entry.pad,
+                                            threshold, cameras.Slice(index, 1));
+    }
+
+    return isLarge;
 }
 
 // chunk를 감싸는 world 구다. WPO 변위 한도를 더한다.
@@ -265,15 +285,18 @@ ShadowInstanceDistanceViews(Span<const RenderViewResult> distanceViews) noexcept
 
 Result<void> SelectShadowInstances(const RenderScene& scene, const ShadowViewSetup& setup,
                                    Span<const RenderViewResult> distanceViews,
-                                   Span<const uint32> rows, WorkerScheduler& scheduler,
-                                   Allocator& scratch, VisibleInstances& out) noexcept {
+                                   double casterThreshold, Span<const uint32> rows,
+                                   WorkerScheduler& scheduler, Allocator& scratch,
+                                   VisibleInstances& out) noexcept {
     const Span<const RenderViewResult> cameras = ShadowInstanceDistanceViews(distanceViews);
-    return SelectChunks(scene, rows, scheduler, scratch, out,
-                        [&setup, cameras](const GroupCells& entry, const ChunkBox& box) noexcept {
-                            const ChunkSphere sphere = SphereOf(entry, box);
-                            return MayBeInShadowRange(entry, box, cameras) &&
-                                   ShadowCasterOverlaps(setup, sphere.center, sphere.radius);
-                        });
+    return SelectChunks(
+        scene, rows, scheduler, scratch, out,
+        [&setup, cameras, casterThreshold](const GroupCells& entry, const ChunkBox& box) noexcept {
+            const ChunkSphere sphere = SphereOf(entry, box);
+            return MayBeInShadowRange(entry, box, cameras) &&
+                   MayBeLargeCaster(entry, box, casterThreshold, cameras) &&
+                   ShadowCasterOverlaps(setup, sphere.center, sphere.radius);
+        });
 }
 
 Result<void> SelectVirtualShadowInstances(const RenderScene& scene,

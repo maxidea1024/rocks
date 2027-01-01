@@ -38,6 +38,7 @@ bool SameShadows(const render::ShadowSettings& left, const render::ShadowSetting
            left.csmResolution == right.csmResolution && left.maxResolution == right.maxResolution &&
            left.minResolution == right.minResolution &&
            left.fadeResolution == right.fadeResolution && left.fadeExponent == right.fadeExponent &&
+           left.casterRadiusThreshold == right.casterRadiusThreshold &&
            left.distanceScale == right.distanceScale &&
            left.csmTransitionScale == right.csmTransitionScale &&
            left.texelsPerPixelPoint == right.texelsPerPixelPoint &&
@@ -170,6 +171,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.occlusion", "0"));
     REQUIRE(Assign(context, "render.shadow.csm.max_cascades", "2"));
     REQUIRE(Assign(context, "render.shadow.csm.max_resolution", "256"));
+    REQUIRE(Assign(context, "render.shadow.caster_radius_threshold", "0.25"));
     REQUIRE(Assign(context, "render.shadow.spot.depth_bias", "7"));
     REQUIRE(Assign(context, "render.shadow.max_local_lights", "3"));
     if constexpr (render::IdleMovableShadowsEnabled) {
@@ -456,6 +458,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     const render::RendererSystemSettings system = render::RendererSystemSettingsFromCVars();
     CHECK(!system.occlusion && !system.contactShadows);
     CHECK(system.shadows.csmMaxCascades == 2 && system.shadows.csmResolution == 256);
+    CHECK(system.shadows.casterRadiusThreshold == 0.25f);
     CHECK(system.shadows.spotDepthBias == 7.0f && system.shadows.maxLocalLights == 3);
     // Release는 늘 끈다(43.5h절).
     CHECK(system.shadows.idleMovables.seconds ==

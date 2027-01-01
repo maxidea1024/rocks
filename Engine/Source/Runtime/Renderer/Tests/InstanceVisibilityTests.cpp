@@ -380,16 +380,30 @@ TEST(InstanceVisibility_ShadowsUseTheirViews) {
     WorkerScheduler scheduler(bench.allocator);
     VisibleInstances visible(bench.allocator);
     const uint32 rows[] = {0};
+    double threshold = 0.0;
     const auto count = [&](usize first, usize viewCount) noexcept {
         return render::SelectShadowInstances(bench.scene, setup,
-                                             views.View().Slice(first, viewCount), rows, scheduler,
-                                             bench.allocator, visible)
+                                             views.View().Slice(first, viewCount), threshold, rows,
+                                             scheduler, bench.allocator, visible)
                    ? visible.Find(0)->instanceCount
                    : 0u;
     };
     // 광원은 X 10000의 무리에만 닿는다. 첫 view에서는 멀고 둘째 view에서는 가깝다.
     CHECK(count(0, 1) == 0 && count(1, 1) == 64 && count(0, 2) == 64);
     CHECK(visible.chunks[0].chunk == 1);
+    // 가장 큰 인스턴스가 작게 보이면 chunk를 뺀다. 한 화면에서라도 크면 남고, 화면이 없으면 크기로
+    // 빼지 않는다.
+    const render::InstanceChunk& far = bench.scene.InstanceGroup(0)->Chunk(1);
+    const double nearest = 1000.0;
+    views[1].view.cameraLocation = Vec3d(far.relativeMin.x - nearest, 0.0, 0.0);
+    threshold = far.largestRadius / nearest * 0.99;
+    CHECK(count(1, 1) == 64);
+    threshold = 1.0;
+    views[1].view.cameraLocation.x = far.relativeMin.x - far.largestRadius * 2.0;
+    CHECK(count(1, 1) == 0 && count(0, 0) == 64);
+    views[1].view.cameraLocation.x = far.relativeMin.x - far.largestRadius * 0.5;
+    CHECK(count(1, 1) == 64 && count(0, 2) == 64);
+    threshold = 0.0;
     // 거리를 보는 view가 없으면 거리로 빼지 않는다. 직교 view의 거리도 본다.
     CHECK(count(0, 0) == 64);
     views[0].view.projection = render::ViewProjection::Orthographic;

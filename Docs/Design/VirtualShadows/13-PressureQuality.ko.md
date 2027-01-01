@@ -91,6 +91,7 @@
 | `render.shadow.csm.max_cascades` | 1 | 1 | 4 | 상한(`MaxShadowCascades`) | 상한 |
 | `render.shadow.max_resolution` | 512 | 1024 | 1024 | 2048 | 4096 |
 | `render.shadow.csm.max_resolution` | 512 | 1024 | 2048 | 2048 | 4096 |
+| `render.shadow.caster_radius_threshold` | 0.06 | 0.05 | 0.04 | 0.01 | 0 |
 | `render.shadow.distance_scale` | 0.6 | 0.7 | 0.85 | 1 | 1 |
 | `render.shadow.csm.transition_scale` | 0 | 0.25 | 0.8 | 1 | 1 |
 | `render.shadow.object.preshadow_resolution_factor` | 0.5 | 0.5 | 0.5 | 1 | 1 |
@@ -100,7 +101,7 @@
 | `render.volumetric_fog.history_miss_supersample_count` | | | 4 | 4 | 16 |
 | `render.virtual_shadows.*` | | | | | |
 
-가상 그림자의 값은 7.3절의 표다. 빈칸은 안개가 꺼져 쓰이지 않는 값이고 묶음에 넣지 않는다. UE의 묶음에 있지만 넣지 않는 것: 캡슐 그림자와 MegaLights(Rocks에 없다), `MarkCoarsePagesLocal`(거친 페이지는 안개와 반투명이 읽을 자리에만 두므로 고를 것이 없다. 3장), `r.Shadow.RadiusThreshold`, `r.DistanceFieldShadowing`, `r.LightFunctionQuality`, `r.LightMaxDrawDistanceScale`(전역 변수가 없다. 필요해지면 변수를 만들며 넣는다).
+가상 그림자의 값은 7.3절의 표다. 빈칸은 안개가 꺼져 쓰이지 않는 값이고 묶음에 넣지 않는다. UE의 묶음에 있지만 넣지 않는 것: 캡슐 그림자와 MegaLights(Rocks에 없다), `MarkCoarsePagesLocal`(거친 페이지는 안개와 반투명이 읽을 자리에만 두므로 고를 것이 없다. 3장), `r.DistanceFieldShadowing`, `r.LightFunctionQuality`, `r.LightMaxDrawDistanceScale`(전역 변수가 없다. 필요해지면 변수를 만들며 넣는다).
 
 ## 13.6 시각화와 통계(VS8e)
 

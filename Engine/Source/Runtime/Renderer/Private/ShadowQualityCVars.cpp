@@ -15,6 +15,7 @@ extern cvar::CVar<int32> ShadowQualityVar;
 extern cvar::CVar<int32> CsmMaxCascadesVar;
 extern cvar::CVar<int32> MaxResolutionVar;
 extern cvar::CVar<int32> CsmMaxResolutionVar;
+extern cvar::CVar<float> CasterRadiusThresholdVar;
 extern cvar::CVar<float> DistanceScaleVar;
 extern cvar::CVar<float> CsmTransitionScaleVar;
 extern cvar::CVar<float> ObjectPreshadowResolutionFactorVar;
@@ -55,6 +56,7 @@ constinit cvar::CVarGroup ShadowGroup =
                    {shadow::CsmMaxCascadesVar, 1},
                    {shadow::MaxResolutionVar, 512},
                    {shadow::CsmMaxResolutionVar, 512},
+                   {shadow::CasterRadiusThresholdVar, 0.06f},
                    {shadow::DistanceScaleVar, 0.6f},
                    {shadow::CsmTransitionScaleVar, 0.0f},
                    {shadow::ObjectPreshadowResolutionFactorVar, 0.5f},
@@ -72,6 +74,7 @@ constinit cvar::CVarGroup ShadowGroup =
                    {shadow::CsmMaxCascadesVar, 1},
                    {shadow::MaxResolutionVar, 1024},
                    {shadow::CsmMaxResolutionVar, 1024},
+                   {shadow::CasterRadiusThresholdVar, 0.05f},
                    {shadow::DistanceScaleVar, 0.7f},
                    {shadow::CsmTransitionScaleVar, 0.25f},
                    {shadow::ObjectPreshadowResolutionFactorVar, 0.5f},
@@ -89,6 +92,7 @@ constinit cvar::CVarGroup ShadowGroup =
                    {shadow::CsmMaxCascadesVar, 4},
                    {shadow::MaxResolutionVar, 1024},
                    {shadow::CsmMaxResolutionVar, 2048},
+                   {shadow::CasterRadiusThresholdVar, 0.04f},
                    {shadow::DistanceScaleVar, 0.85f},
                    {shadow::CsmTransitionScaleVar, 0.8f},
                    {shadow::ObjectPreshadowResolutionFactorVar, 0.5f},
@@ -109,6 +113,7 @@ constinit cvar::CVarGroup ShadowGroup =
                    {shadow::CsmMaxCascadesVar, Cascades},
                    {shadow::MaxResolutionVar, 2048},
                    {shadow::CsmMaxResolutionVar, 2048},
+                   {shadow::CasterRadiusThresholdVar, 0.01f},
                    {shadow::DistanceScaleVar, 1.0f},
                    {shadow::CsmTransitionScaleVar, 1.0f},
                    {shadow::ObjectPreshadowResolutionFactorVar, 1.0f},
@@ -129,6 +134,7 @@ constinit cvar::CVarGroup ShadowGroup =
                    {shadow::CsmMaxCascadesVar, Cascades},
                    {shadow::MaxResolutionVar, 4096},
                    {shadow::CsmMaxResolutionVar, 4096},
+                   {shadow::CasterRadiusThresholdVar, 0.0f},
                    {shadow::DistanceScaleVar, 1.0f},
                    {shadow::CsmTransitionScaleVar, 1.0f},
                    {shadow::ObjectPreshadowResolutionFactorVar, 1.0f},

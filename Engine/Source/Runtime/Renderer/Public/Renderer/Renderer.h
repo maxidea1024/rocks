@@ -693,6 +693,13 @@ ROCKS_RENDERER_API bool ShadowCasterInDrawDistance(const Vec3d& origin,
                                                    const DrawDistanceRange& range,
                                                    Span<const RenderViewResult> views) noexcept;
 
+// 경계 구(origin, radius)가 그림자를 드리울 만큼 크게 보이는가다(Renderer 26.5절 — UE
+// r.Shadow.RadiusThreshold). views 가운데 하나라도 radius > threshold × 거리 × lodDistanceFactor면
+// 참이다. 직교 view는 거리로 작아지지 않아 늘 참이고, views가 비었거나 threshold가 0이어도 참이다.
+ROCKS_RENDERER_API bool ShadowCasterIsLargeEnough(const Vec3d& origin, double radius,
+                                                  double threshold,
+                                                  Span<const RenderViewResult> views) noexcept;
+
 // views 가운데 Polyte를 그리는 view가 있는가다(Docs/Design/Polyte PYD37). 여러 view가 함께 쓰는
 // 것(그림자, Radia 카드)의 모양을 화면의 표면과 맞추는 데 쓴다.
 ROCKS_RENDERER_API bool AnyViewDrawsPolyte(Span<const RenderViewResult> views) noexcept;
