@@ -21,7 +21,8 @@
 namespace rocks::navigation {
 
 // 좌표 쌓기의 한 항목이다. owner가 null이면 형상 빌드 tile이다. 맨 위 항목의 tile은 navmesh에 있어
-// 비어 있고, 아래 항목은 떼어 둔 tile byte다(5.2절 ND21).
+// 비어 있고, 아래 항목은 떼어 둔 tile byte다(5.2절 ND21). 떼어 둘 때 다각형이 없던 좌표는 좌표와
+// 빌드 번호만 든 빈 tile이라 되돌리면 tile이 없는 좌표가 된다.
 struct NavTileLayer {
     ObjectHandle owner;
     NavTileData tile;
