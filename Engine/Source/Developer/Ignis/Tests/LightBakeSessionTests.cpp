@@ -659,6 +659,25 @@ TEST(LightBakeSession_ClearsDisabledLevels) {
     CHECK(session.Outcome().result == LightBakeResult::UpToDate);
 }
 
+// 다른 레벨의 자료를 가리켜도 그 조명이 이 레벨의 것과 같으면 다시 굽지 않는다.
+TEST(LightBakeSession_SharedDataCanBeCurrent) {
+    SessionScene scene("LightBakeSessionSharedCurrent");
+    REQUIRE(scene.ready);
+    LightBakeSession session;
+    REQUIRE(session.Start(scene.GetWorld(), scene.Request()));
+    REQUIRE(scene.Finish(session) == LightBakeResult::Succeeded);
+    const AssetId data = scene.LightingOf(scene.mainLevel);
+    LevelAsset* sub = OpenValue<LevelAsset>(scene.service, FixedId(SubLevelId));
+    REQUIRE(sub != nullptr && sub->lightingData.TryAssign(data, ""));
+    REQUIRE(scene.service.Packages().MarkDirty(FixedId(SubLevelId)));
+
+    LightBakeRequest request = scene.Request();
+    request.skipIfCurrent = true;
+    REQUIRE(session.Start(scene.GetWorld(), request));
+    CHECK(session.Outcome().result == LightBakeResult::UpToDate);
+    CHECK(scene.LightingOf(scene.mainLevel) == data);
+}
+
 // 구운 조명을 끈 레벨이 다른 레벨의 자료를 가리키면, 그 자료는 두고 빈 자료로 연결을 바꾼다.
 TEST(LightBakeSession_DisabledLevelLeavesSharedData) {
     SessionScene scene("LightBakeSessionDisabledShared");

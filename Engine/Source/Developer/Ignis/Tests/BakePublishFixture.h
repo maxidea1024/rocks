@@ -79,17 +79,24 @@ public:
         return true;
     }
 
-    // 찍어 둔 파일이 except만 빼고 모두 그대로인지다. 새 파일은 보지 않는다.
-    bool IsKeptIn(const MemoryFileSystem& files, StringView except) const noexcept {
+    // 찍어 둔 파일이 except만 빼고 모두 그대로인지다. prefix를 주면 그것으로 시작하는 파일만 보고,
+    // 그런 파일이 하나도 없으면 거짓이다. 새 파일은 보지 않는다.
+    bool IsKeptIn(const MemoryFileSystem& files, StringView except,
+                  StringView prefix = {}) const noexcept {
+        bool isAnySeen = false;
         for (usize index = 0; index < names_.Size(); ++index) {
             const StringView name = names_[index].View();
-            if (name != except &&
-                (!files.Has(name) || !SameBytes(files.Bytes(name), contents_[index].View()))) {
+            if (!name.StartsWith(prefix) || name == except) {
+                continue;
+            }
+
+            isAnySeen = true;
+            if (!files.Has(name) || !SameBytes(files.Bytes(name), contents_[index].View())) {
                 return false;
             }
         }
 
-        return true;
+        return isAnySeen;
     }
 
 private:

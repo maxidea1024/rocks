@@ -1,8 +1,9 @@
 #include "BakePublishFixture.h"
 
+#include <AssetRuntime/PackageFormat.h>
 #include <Base/InitializerList.h>
 
-// 여러 Level이 같은 조명 자료를 가리킬 때의 게시다(Docs/Design/Ignis 14.16.2절 "함께 가리키는
+// 여러 Level이 같은 조명 자료를 가리킬 때의 게시다(Docs/Design/Ignis 14.16.1절 "함께 가리키는
 // 자료").
 namespace rocks::bake_publish_test {
 
@@ -11,6 +12,9 @@ namespace {
 constexpr StringView CopyFile = "Content/Maps/Copy.rasset";
 constexpr StringView CopyPath = "/Game/Maps/Copy";
 constexpr StringView CopyDataPath = "/Game/Maps/Copy_LightingData";
+constexpr StringView SecondDataPath = "/Game/Maps/Main_LightingData2";
+constexpr StringView MainTexturePrefix = "Content/Maps/Main_LightingData_";
+constexpr uint64 UntaggedLevelId = 0x5003;
 
 // Level 하나만 고른 굽기로 바꾸고, 그 Level을 level로 바꾼다.
 void BakeOnly(PublishBake& bake, AssetId level) noexcept {
@@ -80,6 +84,21 @@ bool PublishThenCopyFile(AssetEnv& env, PublishScene& scene, AssetId& data) noex
            scene.files.AddFile(CopyFile, level.View());
 }
 
+// Copy 파일을 읽을 수 없게 한다. keepsId면 헤더는 그대로라 에셋 id까지는 읽힌다.
+bool BreakCopy(AssetEnv& env, PublishScene& scene, bool keepsId) noexcept {
+    Array<uint8> bytes(env.allocator);
+    if (!bytes.TryAppend(scene.files.Bytes(CopyFile)) || bytes.Size() <= PackageHeaderBytes) {
+        return false;
+    }
+
+    for (usize at = keepsId ? PackageHeaderBytes : 0; at < bytes.Size(); ++at) {
+        bytes[at] = static_cast<uint8>(~bytes[at]);
+    }
+
+    scene.files.Remove(CopyFile);
+    return scene.files.AddFile(CopyFile, bytes.View());
+}
+
 // 탐색기로 복사한 Level의 id를 고친다.
 AssetId FixCopy(AssetEnv& env, PublishScene& scene, AssetService& service) noexcept {
     AssetFixIdResult fixed(env.allocator);
@@ -127,7 +146,7 @@ TEST(BakePublisher_RebakeKeepsDataOfCopiedLevel) {
     const AssetId mainData = PublishOnly(env, scene, service, FixedId(MainLevelId), 2);
     REQUIRE(!mainData.IsNull());
     CHECK(!(mainData == data));
-    CHECK(mainData == IdAt(env, service, "/Game/Maps/Main_LightingData2"));
+    CHECK(mainData == IdAt(env, service, SecondDataPath));
     CHECK(before.IsKeptIn(scene.files, MainFile));
     CHECK(PublishOnly(env, scene, service, copy, 3) == data);
     CHECK(PublishOnly(env, scene, service, FixedId(MainLevelId), 4) == mainData);
@@ -157,14 +176,111 @@ TEST(BakePublisher_MissingDataOfTwoLevelsKeepsTextures) {
     }
 }
 
-// 에디터의 복제는 연결을 비우므로 처음 굽는 Level이다.
+// 새로 만든 자료를 없는 자료의 이름으로 옮겨도, 그 이름으로 남은 텍스처는 다른 Level의 것이다.
+TEST(BakePublisher_MovedDataKeepsTexturesOfMissingData) {
+    AssetEnv env;
+    PublishScene scene(env, "publish-moved-data");
+    REQUIRE(scene.ready);
+    AssetId data;
+    REQUIRE(PublishThenCopyFile(env, scene, data));
+    scene.files.Remove(MainDataFile);
+    AssetService service(env.allocator, scene.layout, scene.Config(env));
+    REQUIRE(service.Initialize());
+    REQUIRE(!FixCopy(env, scene, service).IsNull());
+    const ContentSnapshot before(env.allocator, scene.files);
+    const AssetId made = PublishOnly(env, scene, service, FixedId(MainLevelId), 2);
+    REQUIRE(!made.IsNull());
+    CHECK(made == IdAt(env, service, SecondDataPath));
+    AssetMoveResult moved(env.allocator);
+    REQUIRE(service.Move(scene.lock, SecondDataPath, MainDataPath, moved));
+    CHECK(PublishOnly(env, scene, service, FixedId(MainLevelId), 3) == made);
+    CHECK(before.IsKeptIn(scene.files, {}, MainTexturePrefix));
+}
+
+// 자료 파일이 없고 읽지 못한 Level이 있으면, 남은 텍스처는 그 Level의 것일 수 있다.
+TEST(BakePublisher_MissingDataOfUnreadableLevelKeepsTextures) {
+    for (const bool keepsId : {false, true}) {
+        AssetEnv env;
+        PublishScene scene(env, "publish-unreadable-missing");
+        REQUIRE(scene.ready);
+        AssetId data;
+        REQUIRE(PublishThenCopyFile(env, scene, data));
+        {
+            AssetService service(env.allocator, scene.layout, scene.Config(env));
+            REQUIRE(service.Initialize());
+            REQUIRE(!FixCopy(env, scene, service).IsNull());
+        }
+
+        REQUIRE(BreakCopy(env, scene, keepsId));
+        scene.files.Remove(MainDataFile);
+        AssetService service(env.allocator, scene.layout, scene.Config(env));
+        REQUIRE(service.Initialize());
+        const ContentSnapshot before(env.allocator, scene.files);
+        const AssetId made = PublishOnly(env, scene, service, FixedId(MainLevelId), 2);
+        REQUIRE(!made.IsNull());
+        CHECK(!(made == data));
+        CHECK(made == IdAt(env, service, SecondDataPath));
+        CHECK(before.IsKeptIn(scene.files, MainFile));
+        CHECK(PublishOnly(env, scene, service, FixedId(MainLevelId), 3) == made);
+        CHECK(before.IsKeptIn(scene.files, MainFile));
+    }
+}
+
+// 읽지 못한 자료 파일의 이름에는 새 자료를 만들지 않는다.
+TEST(BakePublisher_UnreadableDataKeepsItsName) {
+    AssetEnv env;
+    PublishScene scene(env, "publish-unreadable-data");
+    REQUIRE(scene.ready);
+    const uint8 broken[] = {1, 2, 3, 4};
+    REQUIRE(scene.files.AddFile(MainDataFile, broken));
+    AssetService service(env.allocator, scene.layout, scene.Config(env));
+    REQUIRE(service.Initialize());
+    const AssetId made = PublishOnly(env, scene, service, FixedId(MainLevelId), 1);
+    REQUIRE(!made.IsNull());
+    CHECK(made == IdAt(env, service, SecondDataPath));
+    CHECK(SameBytes(scene.files.Bytes(MainDataFile), broken));
+}
+
+// 연결 태그 없이 저장된 Level은 무엇을 가리키는지 모르므로 의존만으로 쓰는 것으로 본다.
+TEST(BakePublisher_LevelWithoutLinkTagCounts) {
+    AssetEnv env;
+    PublishScene scene(env, "publish-no-tag");
+    REQUIRE(scene.ready);
+    AssetId data;
+    REQUIRE(PublishThenCopyFile(env, scene, data));
+    {
+        RootRef<Package> package;
+        auto* level = Pointer<LevelAsset>(
+            *env.source, MakeAsset<LevelAsset>(*env.source, UntaggedLevelId, package));
+        REQUIRE(level != nullptr && level->lightingData.TryAssign(data, ""));
+        const Array<uint8> bytes =
+            Write(env.allocator, *env.source, package.Handle(), EditorOptions());
+        scene.files.Remove(CopyFile);
+        REQUIRE(!bytes.IsEmpty() && scene.files.AddFile(CopyFile, bytes.View()));
+    }
+
+    AssetService service(env.allocator, scene.layout, scene.Config(env));
+    REQUIRE(service.Initialize());
+    const ContentSnapshot before(env.allocator, scene.files);
+    const AssetId made = PublishOnly(env, scene, service, FixedId(MainLevelId), 2);
+    REQUIRE(!made.IsNull());
+    CHECK(!(made == data));
+    CHECK(before.IsKeptIn(scene.files, MainFile));
+}
+
+// 에디터의 복제는 연결을 비우므로 처음 굽는 Level이다. 복제하려면 Level에 본문이 있어야 한다.
 TEST(BakePublisher_DuplicatedLevelMakesItsOwnData) {
     AssetEnv env;
     PublishScene scene(env, "publish-duplicated");
     REQUIRE(scene.ready);
     AssetService service(env.allocator, scene.layout, scene.Config(env));
     REQUIRE(service.Initialize());
-    const AssetId data = PublishOnly(env, scene, service, FixedId(MainLevelId), 1);
+    const AssetId main = FixedId(MainLevelId);
+    REQUIRE(service.Packages().Open(main));
+    REQUIRE(FillNewLevelAsset(env.allocator, service.Packages(), env.types, main));
+    REQUIRE(service.Packages().Save(main, scene.lock, EditorSaveOptions{}));
+    REQUIRE(service.Packages().CloseTemporary({}));
+    const AssetId data = PublishOnly(env, scene, service, main, 1);
     REQUIRE(!data.IsNull());
     AssetDuplicateResult duplicated(env.allocator);
     REQUIRE(service.Duplicate(scene.lock, "/Game/Maps/Main", CopyPath, duplicated));

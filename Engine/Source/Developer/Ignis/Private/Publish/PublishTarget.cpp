@@ -4,6 +4,7 @@
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetDatabase/ProjectLayout.h>
 #include <Core/Guid.h>
 #include <Core/Text/StringBuilder.h>
 #include <LevelAssets/LevelAsset.generated.h>
@@ -180,16 +181,28 @@ Result<void> ForEachTextureName(const AssetIndex& index, const PublishTarget& ta
     return Result<void>::Success();
 }
 
+// 진단이 색인에 든 파일의 것인지다. id나 경로가 겹친 파일도 저마다 항목이 있다. 읽지 못한 파일의
+// id를 다른 파일이 쓰고 있을 수 있으므로 파일 이름까지 본다.
+bool IsOfReadFile(const AssetIndex& index, const AssetIndexDiagnostic& diagnostic) noexcept {
+    if (diagnostic.code == AssetDiagnosticCode::DuplicateAssetId ||
+        diagnostic.code == AssetDiagnosticCode::DuplicatePath) {
+        return true;
+    }
+
+    if (diagnostic.asset.IsNull()) {
+        return false;
+    }
+
+    auto entry = index.FindById(diagnostic.asset);
+    return entry && entry.Value()->mount == diagnostic.mount &&
+           entry.Value()->fileName.View() == diagnostic.fileName.View();
+}
+
 // 색인이 Content의 파일을 모두 읽었는지다. 읽지 못한 파일은 어떤 자료를 가리키는 Level인지 알 수
-// 없다. 항목이 있는 에셋의 진단(겹친 id, 빠진 의존)은 읽은 파일의 것이다.
+// 없다.
 bool IsEveryFileRead(const AssetIndex& index) noexcept {
     for (const AssetIndexDiagnostic& diagnostic : index.Diagnostics()) {
-        if (diagnostic.asset.IsNull()) {
-            return false;
-        }
-
-        auto entry = index.FindById(diagnostic.asset);
-        if (!entry && entry.Error() == ErrorCode::NotFound) {
+        if (!IsOfReadFile(index, diagnostic)) {
             return false;
         }
     }
@@ -215,21 +228,31 @@ bool IsOwnDataName(StringView levelPath, StringView dataPath) noexcept {
     return true;
 }
 
-// 자료 파일이 없어 소유자를 잃은 텍스처가, 다른 Level이 가리키는 그 자료의 것인지다. 파일을 아직
-// 받지 못했을 뿐이므로 지우면 안 된다.
+// 텍스처를 만든 자료가 지금 없을 뿐이고 다른 Level의 것일 수 있는지다. 파일을 아직 받지 못했거나
+// 읽지 못했을 뿐이므로 지우면 안 된다. isComplete는 IsEveryFileRead의 값이다.
 Result<bool> IsOfMissingSharedData(EditorPackageSet& packages, const AssetIndexEntry& texture,
-                                   AssetId level) noexcept {
-    return packages.Index()->OrphanReason(texture) == AssetOrphanReason::OwnerMissing
-               ? IsUsedByAnotherLevel(packages, texture.importRecord.owner, level)
-               : Result<bool>::Success(false);
+                                   const PublishTarget& target, bool isComplete) noexcept {
+    const AssetId owner = texture.importRecord.owner;
+    if (!texture.importRecord.present || owner == target.data) {
+        return Result<bool>::Success(false);
+    }
+
+    auto entry = packages.Index()->FindById(owner);
+    if (entry || entry.Error() != ErrorCode::NotFound) {
+        return Result<bool>::Success(false);
+    }
+
+    return isComplete ? IsUsedByAnotherLevel(packages, owner, target.level)
+                      : Result<bool>::Success(true);
 }
 
 // out.dataPath가 지금 없을 뿐인 다른 Level의 자료 이름인지다. 남아 있는 텍스처로 안다.
-Result<bool> IsNameOfMissingData(EditorPackageSet& packages, const PublishTarget& out) noexcept {
+Result<bool> IsNameOfMissingData(EditorPackageSet& packages, const PublishTarget& out,
+                                 bool isComplete) noexcept {
     bool isTaken = false;
     auto visited = ForEachTextureName(
         *packages.Index(), out, [&](const AssetIndexEntry& entry, char) noexcept -> Result<void> {
-            auto shared = IsOfMissingSharedData(packages, entry, out.level);
+            auto shared = IsOfMissingSharedData(packages, entry, out, isComplete);
             if (!shared) {
                 return Result<void>::Failure(shared.Error());
             }
@@ -238,6 +261,33 @@ Result<bool> IsNameOfMissingData(EditorPackageSet& packages, const PublishTarget
             return Result<void>::Success();
         });
     return visited ? Result<bool>::Success(isTaken) : Result<bool>::Failure(visited.Error());
+}
+
+// 색인에 없는 path를 읽지 못한 파일이나 저장하지 않은 에셋이 차지했는지다.
+Result<bool> IsPathOccupied(const EditorPackageSet& packages, const LogicalPath& path) noexcept {
+    Allocator& allocator = detail::IgnisAllocator();
+    String file(allocator);
+    if (auto made = packages.Index()->Layout().TryMakeFilePath(path, file); !made) {
+        return Result<bool>::Failure(made.Error());
+    }
+
+    platform::FileInfo info;
+    if (packages.Files().Stat(file.View().Data(), file.View().ByteCount(), info)) {
+        return Result<bool>::Success(true);
+    }
+
+    for (usize index = 0; index < packages.Count(); ++index) {
+        auto open = ParseLogicalPath(allocator, packages.At(index).logicalPath.View());
+        if (!open && open.Error() == ErrorCode::OutOfMemory) {
+            return Result<bool>::Failure(open.Error());
+        }
+
+        if (open && open.Value().Key() == path.Key()) {
+            return Result<bool>::Success(true);
+        }
+    }
+
+    return Result<bool>::Success(false);
 }
 
 // level이 linked를 자기 자료로 이어 써도 되는지다(Docs/Design/Ignis 14.16.1절 "함께 가리키는
@@ -255,7 +305,14 @@ Result<bool> IsOwnData(EditorPackageSet& packages, AssetId linked, AssetId level
     }
 
     auto entry = index.FindById(linked);
-    return Result<bool>::Success(entry && IsOwnDataName(levelPath, entry.Value()->path.View()));
+    if (entry) {
+        return Result<bool>::Success(IsOwnDataName(levelPath, entry.Value()->path.View()));
+    }
+
+    // 열어 둔 자료의 파일이 사라졌으면 열린 것의 이름을 본다.
+    const EditorPackageInfo* open = packages.Find(linked);
+    return Result<bool>::Success(open != nullptr &&
+                                 IsOwnDataName(levelPath, open->logicalPath.View()));
 }
 
 // 새 이름을 정하거나, 그 이름의 자료를 이어 쓴다.
@@ -285,7 +342,11 @@ Result<void> PickDataPath(EditorPackageSet& packages, PublishTarget& out) noexce
                 return Result<void>::Failure(found.Error());
             }
 
-            auto taken = IsNameOfMissingData(packages, out);
+            auto taken = IsPathOccupied(packages, path.Value());
+            if (taken && !taken.Value()) {
+                taken = IsNameOfMissingData(packages, out, isComplete);
+            }
+
             if (!taken) {
                 return Result<void>::Failure(taken.Error());
             }
@@ -437,6 +498,7 @@ Result<void> ListStaleTextures(EditorPackageSet& packages, const PublishTarget& 
     using namespace PublishTarget_cpp;
     Allocator& allocator = detail::IgnisAllocator();
     const AssetIndex& index = *packages.Index();
+    const bool isComplete = IsEveryFileRead(index);
     Array<const AssetIndexEntry*> entries(allocator);
     if (auto listed = index.FindByOwner(target.data, entries); !listed) {
         return listed;
@@ -458,7 +520,7 @@ Result<void> ListStaleTextures(EditorPackageSet& packages, const PublishTarget& 
                 return Result<void>::Success();
             }
 
-            auto shared = IsOfMissingSharedData(packages, entry, target.level);
+            auto shared = IsOfMissingSharedData(packages, entry, target, isComplete);
             if (!shared) {
                 return Result<void>::Failure(shared.Error());
             }
