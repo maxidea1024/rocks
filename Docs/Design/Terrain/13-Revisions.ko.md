@@ -486,3 +486,4 @@
 - 개정 316(2026-12-31): 풀 미리 심기를 셋째 묶음과 MaterialHold에 맞췄다(6.8.8절, 빌드 전). Polyte 메시가 대신 쓸 머티리얼을 기다리는 동안 `PrimitiveReadiness`가 끝났다고 답하던 것을 `overridesPending`으로 고쳤다. 두 핸들의 "준비됨"을 견준 표와 컷 시험, 놓은 뒤 몫과 메모리 시험을 더했다.
 - 개정 317(2026-12-31): 에디터 패키지로 답하는 spline 메시의 상자 `TerrainPackageSplineMeshBoxes`를 더했다(8.13.6절, 빌드 전). 편집 World 없이 레벨을 저장하는 도구에는 에셋을 읽는 곳이 없어 메시의 상자를 얻을 길이 없었다. 상자는 MeshTools의 새 함수 `BuildStaticMeshBounds`가 쿠킹과 같은 방법으로 잰다.
 - 개정 318(2026-12-31): 에디터 패키지로 답하는 spline 감쇠 변조 `TerrainPackageSplineModulation`을 더했다(8.12.3절, 빌드 전). 읽는 코드를 TerrainEditor에서 TerrainTools의 `TerrainAssetSplineModulation`으로 옮겨 편집 World의 소스와 함께 쓴다. 텍스처 원본을 읽고 푸는 도우미(`TerrainTextureReading.h`, `TerrainTextureStrips.h`)와 `TerrainOpenedAsset`도 TerrainTools로 옮겼다.
+- 개정 320(2027-01-02): `CreateRuntimeMaterial`이 장면을 보기 전에 source를 대입한다(14.4.2절, 빌드 전). 장면이 없으면 source를 버려, 적어 둔 규칙과 UE의 차례에 어긋났다. HLOD 굽기가 이 override를 읽는다.

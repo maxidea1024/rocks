@@ -111,7 +111,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 
 - `SetMaterial`은 그 slot의 런타임 머티리얼을 놓는다(같은 에셋이어도).
 - 런타임 머티리얼을 둘 수 있는 slot은 `ComponentMaterialSlotCount`(64)까지다(`SetMaterial`과 같다). 밖이면 만들지 않고 `CapacityExceeded`다.
-- `CreateRuntimeMaterial`의 source로 바꾼 override는 그 뒤에 실패해도 남는다(UE와 같다).
+- `CreateRuntimeMaterial`의 source로 바꾼 override는 그 뒤에 실패해도 남는다(UE와 같다). 장면이 없어 `NotReady`일 때도 그렇다. 그래서 창 없는 도구가 연 World에서도 construction이 고른 머티리얼을 볼 수 있다.
 - `…OnMaterials`는 메시 slot을 모르면 override가 있어도 `NotReady`다. slot overlay 머티리얼에는 넣지 않는다(UE는 넣는다). overlay가 런타임 머티리얼을 받는 단계에서 더한다.
 - 등록된 동안만 받는다(`NotReady`). 사용자는 등록 해제 때 놓는다. 등록 해제는 component의 끝이라 새지 않는다.
 - 런타임 머티리얼은 저장하지 않는다. 저장, 레벨 복제, 스크립트 재생성 뒤에는 부모 override만 남는다.
