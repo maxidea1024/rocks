@@ -19,11 +19,12 @@ namespace net_delta_tests_file {
 using namespace reflection_fixture;
 using rocks::test::NFailAllocator;
 
-// ReplicatedPose의 단위다. 작은 것은 mode와 crouched다.
-constexpr uint64 Small = 1;
-constexpr uint64 Location = 2;
-constexpr uint64 Facing = 4;
-constexpr uint64 Label = 8;
+// ReplicatedPose의 단위다. 멤버는 선언한 차례가 아니라 안정 ID의 차례로 놓인다. 작은 것은 mode와
+// crouched다.
+constexpr uint64 Label = 1;
+constexpr uint64 Facing = 2;
+constexpr uint64 Small = 4;
+constexpr uint64 Location = 8;
 constexpr uint64 Whole = 15;
 
 usize FieldNamed(const NetSchema& schema, StringView name) noexcept {
@@ -334,8 +335,8 @@ TEST(NetDelta_StoreKeepsUnitRevisions) {
     const NetStateRef ref = added.Value();
     const auto holds = [&](uint32 small, uint32 location, uint32 facing, uint32 label) noexcept {
         const Span<const uint32> units = store.UnitRevisions(ref, pose);
-        return units.Size() == 4 && units[0] == small && units[1] == location &&
-               units[2] == facing && units[3] == label;
+        return units.Size() == 4 && units[2] == small && units[3] == location &&
+               units[1] == facing && units[0] == label;
     };
     CHECK((holds(0, 0, 0, 0) && store.UnitRevisions(ref, turns).IsEmpty()));
     // 쿠킹된 값 그대로였으면 상대가 아는 것이 없다.
@@ -713,6 +714,7 @@ TEST(NetDelta_ReceivedValuesWereAlwaysReal) {
     constexpr uint32 Steps = 600;
     constexpr uint32 Waiting = 6;
     uint32 absent = 0;
+    uint32 blank = 0;
     for (uint32 seed = 1; seed <= 8; ++seed) {
         const bool leavesOut = seed % 4 != 0;
         MoverRig rig;
@@ -740,6 +742,7 @@ TEST(NetDelta_ReceivedValuesWereAlwaysReal) {
         bool isControlled = false;
         bool isOwnerOnly = false;
         bool isOpen = true;
+        bool wasClosed = false;
         const auto apply = [&]() noexcept {
             REQUIRE(server.SetOwner(rig.id, isOwned ? rig.connection : 0));
             REQUIRE(server.SetController(rig.id, isControlled ? rig.connection : 0));
@@ -759,6 +762,7 @@ TEST(NetDelta_ReceivedValuesWereAlwaysReal) {
             isControlled = isControlled != (rule == 1);
             isOwnerOnly = isOwnerOnly != (rule == 2);
             isOpen = isOpen != (rule == 3);
+            wasClosed = wasClosed || !isOpen;
             if (rule < 4) {
                 apply();
             }
@@ -795,9 +799,13 @@ TEST(NetDelta_ReceivedValuesWereAlwaysReal) {
                     const bool isHere = rig.client.Get<ReplicatedMover>(rig.id) != nullptr;
                     absent += isHere ? 0 : 1;
                     const Value value = isHere ? got() : now;
-                    bool isReal = false;
+                    // 필드가 닫힌 동안 만든 객체의 값은 처음 값 그대로다. 서버의 y는 0이 아니다.
+                    const bool isBlank =
+                        isHere && rig.client.Get<ReplicatedMover>(rig.id)->pose.location.y == 0.0;
+                    blank += isBlank ? 1 : 0;
+                    bool isReal = isBlank && wasClosed && value == Value{};
                     for (const Value& past : history) {
-                        isReal = isReal || past == value;
+                        isReal = isReal || (!isBlank && past == value);
                     }
 
                     REQUIRE(isReal);
@@ -826,7 +834,7 @@ TEST(NetDelta_ReceivedValuesWereAlwaysReal) {
         CHECK((rig.Skipped() != 0) == leavesOut);
     }
 
-    CHECK(absent != 0);
+    CHECK((absent != 0 && blank != 0));
 }
 
 } // namespace net_delta_tests_file

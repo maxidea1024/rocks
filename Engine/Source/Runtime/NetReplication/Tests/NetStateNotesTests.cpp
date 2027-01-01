@@ -435,8 +435,7 @@ TEST(NetStateNotes_PartialUpdatesShowTheirMembers) {
     REQUIRE(ReadPacket(client, packet.Body()) == ErrorCode::None);
     // 만들기에는 mask가 없고 모두 있다.
     REQUIRE(DescribeField(server, packet, "step", text));
-    CHECK(text.View().StartsWith("{place: "));
-    CHECK(text.View().EndsWith(", count: 0}"));
+    CHECK(text.View().StartsWith("{count: 0, place: "));
     Resolve(server, connection.Value(), packet, true);
 
     const auto sent = [&](StringView field) noexcept {
@@ -450,11 +449,14 @@ TEST(NetStateNotes_PartialUpdatesShowTheirMembers) {
     server.Get(root).step.count = 7;
     sent("step");
     CHECK(text.View() == StringView("{count: 7}"));
-    // 작은 단위는 선언한 차례로 모두 나오고, 문자열부터는 풀지 않는다.
+    // 단위 하나에 든 멤버는 모두 나온다. 차례는 안정 ID의 것이다.
     server.Get(root).pose.mode = 3;
+    sent("pose");
+    CHECK(text.View() == StringView("{crouched: false, mode: 3}"));
+    // 문자열부터는 풀지 않는다.
     REQUIRE(server.Get(root).pose.label.TryAssign("a"));
     sent("pose");
-    CHECK(text.View().StartsWith("{mode: 3, crouched: false, label: 0x"));
+    CHECK(text.View().StartsWith("{label: 0x"));
 }
 
 // 같은 타입의 부분 둘과 더한 부분을 번호로 가른다.
