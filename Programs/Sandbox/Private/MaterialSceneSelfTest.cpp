@@ -197,6 +197,7 @@
 #include <Renderer/TerrainFrame.h>
 #include <Renderer/TerrainSharedGeometry.h>
 #include <RendererShaders/RendererShaderTypes.h>
+#include <Shared/VolumetricCloudNoiseDefinitions.h>
 #include <Task/WorkerScheduler.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
@@ -19131,9 +19132,15 @@ void RunVirtualShadowScenePart(graphics::Device& device, Allocator& allocator,
         renderer.SetSystemSettings(settings);
         gpu.SetSystemSettings(settings);
         const uint32 image = imageCount++;
-        // 구름을 추적하는 첫 자리는 프레임 번호를 8로 나눈 나머지로 고른 잡음이 정한다. 그림마다
-        // 같은 나머지로 시작해야 그림 사이의 차이가 그림자뿐이다.
-        constexpr uint64 NoiseFrames = 8;
+        // 구름을 추적하는 첫 자리는 프레임 번호로 고른 잡음이 정한다. 그림마다 같은 잡음으로
+        // 시작해야 그림 사이의 차이가 그림자뿐이다. 잡음은 되풀이되지 않고 프레임마다 정해진
+        // 폭만큼 옮겨 간다(개정 928). 이만큼 건너뛰면 0.0002 안으로 돌아온다. 첫 자리가 한 걸음의
+        // 끝에서 처음으로 넘어가는 화소는 값이 튀므로, 그런 화소가 거의 없을 만큼 가까워야 한다.
+        // 8로 나눈 나머지를 쓰는 다른 잡음도 그대로다.
+        constexpr uint64 NoiseFrames = 10336;
+        constexpr uint32 NoiseShift =
+            static_cast<uint32>(NoiseFrames * VOLUMETRIC_CLOUD_TRACE_NOISE_STEP);
+        static_assert(math::Min(NoiseShift, 0u - NoiseShift) < (1u << 20) && NoiseFrames % 8 == 0);
         if (image != 0) {
             frame = (frame + NoiseFrames - 1) / NoiseFrames * NoiseFrames;
         }
@@ -19942,7 +19949,7 @@ void RunVirtualShadowRayPart(graphics::Device& device, Allocator& allocator,
         packet.changes.lightRemoves = Span<const render::RenderLightId>(removed, removedCount);
         packet.changes.lightAdds = Span<const render::RenderLightAdd>(lights, presentCount);
         VirtualShadowCacheRenderer& renderer = *made.Value();
-        renderer.SetSettings(VirtualShadowRaySettings(image.method));
+        renderer.SetSettings(VirtualShadowRaySettings(part, image.method));
         ok = renderer.Draw(packet, FirstFrame + 1 + index, removals, pixels, drawn) &&
              images.Add(drawn);
         // 넣고 빼는 동안 앞쪽 행만 쓴다.

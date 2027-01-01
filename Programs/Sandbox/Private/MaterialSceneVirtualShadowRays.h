@@ -98,7 +98,7 @@ rocks::render::RenderLightDesc VirtualShadowRayLight(VirtualShadowRayPart part, 
 // image는 그림의 번호다. 그림마다 다른 화면이라 앞 그림의 이력을 받지 않는다.
 rocks::render::ViewDesc MakeVirtualShadowRayView(rocks::uint32 image) noexcept;
 rocks::render::RendererSystemSettings
-VirtualShadowRaySettings(VirtualShadowRayMethod method) noexcept;
+VirtualShadowRaySettings(VirtualShadowRayPart part, VirtualShadowRayMethod method) noexcept;
 
 // 부분 하나의 그림들이다. 화소마다 밝기(RGB의 합) 하나만 둔다.
 class VirtualShadowRayImages {
