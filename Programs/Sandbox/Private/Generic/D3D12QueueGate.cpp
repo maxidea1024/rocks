@@ -10,6 +10,7 @@ bool D3D12QueueGate::Close(rocks::graphics::Device&) noexcept {
 }
 
 void D3D12QueueGate::Open() noexcept {
+    fence_ = nullptr;
 }
 
 } // namespace sandbox
