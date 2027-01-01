@@ -11,6 +11,7 @@
 #include <UiFramework/Text/DottedLine.h>
 #include <UiFramework/Text/TypedText.h>
 #include <UiFramework/Text/WordAt.h>
+#include <UiCore/WholePixels.h>
 
 namespace rocks::ui {
 
@@ -1766,7 +1767,8 @@ Result<void> EditableText::OnPaint(PaintList& list, int32 layer) const noexcept 
 
             // 조합 점선이다(공용 1 px 점선 — 27.7절과 같은 무늬). 무늬 위상은 줄 왼쪽 끝 기준이라
             // 클러스터 경계에서 끊기지 않는다.
-            const float thickness = CompositionUnderlineThickness;
+            const float thickness =
+                WholePixels(label_->GetGeometry(), CompositionUnderlineThickness);
             const float y = line.y + label_->LineHeight() - thickness;
             auto added = PaintDottedLine(list, label_->GetGeometry(), visual.x,
                                          visual.x + visual.advance, y, thickness, 0, color, layer);

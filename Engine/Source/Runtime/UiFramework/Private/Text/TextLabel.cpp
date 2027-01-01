@@ -11,6 +11,7 @@
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Text/DottedLine.h>
 #include <UiFramework/Text/TextShaper.h>
+#include <UiCore/WholePixels.h>
 
 namespace rocks::ui {
 
@@ -23,14 +24,6 @@ constexpr float DecorationThicknessDivisor = 16.0f;
 // 글꼴 값이 있는 클러스터의 취소선 가운데는 기준선에서 ascent의 이 비율만큼 위다(Docs/Design/
 // UiToolkit 27.5절).
 constexpr float StrikeAscentFraction = 0.3f;
-
-// 밑줄과 취소선의 두께를 화면 픽셀의 정수로 맞춘다. 적어도 1이다(UE ISlateTextLineHighlighter).
-// 1보다 얇은 선은 놓인 자리에 따라 위아래가 같은 픽셀에 맞춰져 사라지고, 정수가 아닌 선은
-// 스크롤할 때마다 두께가 바뀐다.
-float WholePixels(float thickness, const AffineTransform2D& render) noexcept {
-    const float scale = math::Sqrt(render.m01 * render.m01 + render.m11 * render.m11);
-    return scale > 0 ? math::Max(1.0f, math::Floor(thickness * scale + 0.5f)) / scale : thickness;
-}
 
 float WrapLimit(float requested, bool automatic, float allotted) noexcept {
     if (!automatic || allotted == 0) {
@@ -1200,7 +1193,7 @@ Result<void> TextLabel::PaintDecorations(PaintList& list, const Geometry& area, 
         color.a *= opacity;
         const bool fontMetrics = decor.lineThickness > 0;
         const float thickness =
-            WholePixels(fontMetrics ? decor.lineThickness : paragraphThickness, area.render);
+            WholePixels(area, fontMetrics ? decor.lineThickness : paragraphThickness);
         const auto solid = [&](float y) noexcept {
             const auto box =
                 area.MakeChild({length, thickness}, {1, 0, 0, 1, first.x, line.y + y}, {}, {});
