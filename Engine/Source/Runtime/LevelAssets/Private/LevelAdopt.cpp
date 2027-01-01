@@ -133,6 +133,7 @@ Result<PreparedLevel> PrepareLevelBody(Allocator& allocator, World& world, World
     prepared.world_ = &world;
     prepared.root_ = Move(root);
     prepared.options_ = Move(options);
+    prepared.options_.skippedObjects = stage.SkippedNodes();
     prepared.options_.clustered = clustered;
     prepared.checks_ = checks;
     prepared.repair_ = repair;

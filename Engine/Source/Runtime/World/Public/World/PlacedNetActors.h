@@ -56,7 +56,7 @@ struct LevelRosterState {
     bool kept = false;
     // 명단에 들지 못한 배치의 수다.
     uint32 failedPlacements = 0;
-    // 모르는 타입이라 건너뛴 Actor와 component의 수다. 상대도 같은 것을 건너뛰었으면 명단이
+    // 레벨 본문에서 모르는 타입이라 건너뛴 객체의 수다. 상대도 같은 것을 건너뛰었으면 명단이
     // 같으므로 온전함을 바꾸지 않는다. 명단이 상대와 다를 때 까닭을 찾는 데 쓴다.
     uint32 skippedObjects = 0;
     // 온전하지 않은 첫 까닭이다. 온전하면 None이다.

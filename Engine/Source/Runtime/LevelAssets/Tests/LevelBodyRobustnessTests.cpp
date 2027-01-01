@@ -368,6 +368,7 @@ TEST(LevelBody_SkipsUnknownTypes) {
             CHECK(stage.Error() == ErrorCode::NotFound);
         }
 
+        target.SetKeepsPlacedNetActors(true);
         options.skipUnknownTypes = true;
         auto stage = BeginLevelBody(fixture.allocator, target.Objects(), worldOnly, target.Access(),
                                     mixed.bytes.View(), Tables(mixed), options);
@@ -375,10 +376,16 @@ TEST(LevelBody_SkipsUnknownTypes) {
         REQUIRE(ValidateWorldBody(*stage.Value()));
         // SaveActor 셋과 그 Component(선언 subobject·추가 Component 포함)를 건너뛴다.
         CHECK(stage.Value()->SkippedNodes() >= 6);
-        auto adopted = AdoptLevelBody(fixture.allocator, target, *stage.Value());
+        LevelAdoptOptions adopt;
+        adopt.levelAsset = AssetId{Guid{0x4c4253ull, 2}};
+        auto adopted = AdoptLevelBody(fixture.allocator, target, *stage.Value(), Move(adopt));
         REQUIRE(adopted);
         CHECK(adopted.Value().actors == 2 && adopted.Value().failedActors == 0 &&
               adopted.Value().droppedEntries >= 3);
+        // 건너뛴 Actor의 Component는 목록에 빈 원소를 남기지 않지만 명단의 상태에는 든다.
+        const LevelRosterState roster = target.GetLevelRosterState(adopted.Value().level);
+        CHECK(roster.kept && roster.skippedObjects == stage.Value()->SkippedNodes());
+        CHECK(roster.skippedObjects > adopted.Value().droppedEntries);
         // 클러스터 가입(06-World 6.9절)은 건너뛴 노드(null) 자리를 빼고 한다: 남은 Actor가
         // 소속이다. persistent Level의 WorldSettings는 그 Level 클러스터 소속이라 빼고 센다.
         usize members = 0;
