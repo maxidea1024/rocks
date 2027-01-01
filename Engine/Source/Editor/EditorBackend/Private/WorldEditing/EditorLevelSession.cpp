@@ -1,3 +1,5 @@
+#include "PrefabEditService.h"
+
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/OpenedPackages.h>
 
@@ -111,6 +113,7 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
         }
 
         document_.Reset();
+        prefabEdits_.Reset();
         ReleaseWorld();
         subsystemTypes_.Clear();
         opening.Close("a level that failed to open");
@@ -181,8 +184,12 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
         return fail(Move(started));
     }
 
-    // 펼친 인스턴스를 저장에 옮기는 일이 아직 없다. 막지 않으면 고친 값이 저장할 때 조용히
-    // 사라진다.
+    if (auto started = StartPrefabEditing(); !started) {
+        return fail(Move(started));
+    }
+
+    // 명시 표지를 편집에서 더하는 일이 아직 없다. 막지 않으면 원형과 같은 값으로 고친 것이 저장할
+    // 때 조용히 사라진다.
     document_->SetPlacedPrefabsLocked(true);
     if (auto registered = documents_.Register(*document_); !registered) {
         return fail(Result<void>::Failure(registered.Error()));
@@ -248,6 +255,21 @@ Result<void> EditorLevelSession::SupplyPrefabs(EditorPackageSet& packages) noexc
     }
 
     return prefabs->UseSupply(Move(supply.Value()));
+}
+
+Result<void> EditorLevelSession::StartPrefabEditing() noexcept {
+    auto* prefabs = world_->GetSubsystem<PrefabSubsystem>();
+    if (prefabs == nullptr) {
+        return Result<void>::Success();
+    }
+
+    auto made = PrefabEditService::Create(allocator_, *prefabs, *document_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    prefabEdits_ = Move(made.Value());
+    return Result<void>::Success();
 }
 
 Result<void> EditorLevelSession::Close(bool discard) noexcept {
@@ -447,6 +469,7 @@ Result<void> EditorLevelSession::Teardown() noexcept {
 
     documents_.Unregister(*document_);
     document_.Reset();
+    prefabEdits_.Reset();
     ReleaseWorld();
     subsystemTypes_.Clear();
     const AssetId id = levelId_;

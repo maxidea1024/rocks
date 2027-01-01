@@ -44,6 +44,7 @@ namespace rocks::editor {
 class AutosaveService;
 class EditorAssetSession;
 class EditorWorldServices;
+class PrefabEditService;
 
 // 편집 World의 문맥 id("EDLEVEL" 마커)와 진단 이름이다.
 inline constexpr ContextId EditorLevelWorldContext{0x45444C4556454C00ull, 1};
@@ -277,6 +278,9 @@ private:
     // 편집 World가 레벨의 prefab 배치를 packages의 prefab으로 펼치게 한다(Docs/Design/Prefab
     // 16.45.16절). 레벨을 넣기 전에 부른다.
     Result<void> SupplyPrefabs(EditorPackageSet& packages) noexcept;
+    // 펼친 인스턴스를 저장과 잇는다. 문서가 시작한 뒤에 부른다. PrefabSubsystem이 없는 세션이면
+    // 아무것도 하지 않는다.
+    Result<void> StartPrefabEditing() noexcept;
     // 열린 레벨을 정리한다(World 서비스 끝·문서 끌기 취소·문서 테이블 해제·문서·World, 그다음
     // 집합에서 레벨 패키지 닫기). 반환은 패키지 닫기 결과다(실패해도 나머지는 정리됐다 — 패키지만
     // 열린 채 남는다).
@@ -303,6 +307,8 @@ private:
     // 동안만 읽는다. 멤버로 두는 것은 Open마다 할당을 재사용하려는 것이다).
     Array<WorldSubsystemType> subsystemTypes_;
     UniquePtr<World> world_;
+    // 기록부의 단계가 가리키므로 문서보다 나중에, World보다 먼저 부순다.
+    UniquePtr<PrefabEditService> prefabEdits_;
     UniquePtr<WorldDocument> document_;
     AssetId levelId_{};
     LevelOpenResult openResult_{};

@@ -340,7 +340,7 @@ Result<void> World::DestroyActors(Span<const ObjectHandle> actors, ObjectSlotHol
 - 표지와 표지 단계는 "레벨 배치"를 모르고 열쇠와 노드 주소만 안다. prefab 편집 창의 문서가 같은 부품을 쓴다(16.45.15절).
 
 **명시 표지(E9).** 열쇠마다 `PrefabExplicitOverrides` 하나다.
-- 채우기: 처음 편집하거나 저장할 때 추적 항목의 `overrides`로 채운다. 이 집합은 편집해도 저장해도 바뀌지 않아 늦게 채워도 같다. `unapplied`의 항목은 수집이 따로 옮기므로 뺀다.
+- 채우기: 처음 편집하거나 저장할 때 추적 항목의 `overrides`로 채운다. 이 집합은 편집해도 저장해도 바뀌지 않아 늦게 채워도 같다. `SeedPrefabExplicitOverrides`가 하고, 주소는 지금 원형의 정규 주소로 적는다. `unapplied`의 항목은 수집이 따로 옮기므로 뺀다. 더한 노드의 값(수집이 통째로 적는다)과 key 단위 필드를 통째로 바꾼 값(표지는 key마다 둔다)도 뺀다.
 - 더하기: `EditObserver`가 사용자와 도구의 편집을 본다. 값이 바뀐 것만 더한다. 이미 원형 값인 칸에 같은 값을 넣으면 쓰기가 없고 표지도 없다. 결과의 `changed`는 객체 단위다. 항목이 여럿인 편집과 함께 바뀐 값(companion)은 편집 전의 값을 떠 두고 견준다. key 단위 필드는 `RecordPrefabKeyChanges`로 바뀐 key만 더한다. 표지가 거부하는 필드(Transient, 소유 목록 등)는 먼저 거른다.
 - 끌기: 갱신마다 오는 알림은 잠정으로 모은다. `Commit`에서 더하고 취소하면 버린다.
 - 기록: 열린 Transaction에서 처음 바뀌는 노드마다 표지 전체의 사본을 둔다. Transaction이 닫힐 때 앞뒤가 다르면 표지 단계 하나를 더한다. 같으면 더하지 않는다. 빈 단계를 더하면 비었어야 할 Transaction이 남고 redo를 잃는다. 닫히는 동안 다른 쪽이 더 고치면 그 단계의 뒤 값을 고친다.
@@ -397,7 +397,7 @@ public:
 | PF10b3 | `label`, `folderId` |
 | PF10b4 | `PlacedPrefabRecord`, 놓기와 지우기, `PlacedPrefabs.h`의 조회 |
 | PF10b5 | `EditObjects`의 결과 검사, `EditQuery`의 kind |
-| PF10b6 | `PrefabEditService`: 동기화, 표지, 물려받은 글, 문지기 좁히기, 원형으로 되돌리기 |
+| PF10b6 | `PrefabEditService`. 셋으로 나눈다: 서비스의 수명과 저장(동기화, 읽은 override로 표지 채우기, 물려받은 글) → 편집의 표지와 그 기록 → 원형으로 되돌리기와 문지기 좁히기 |
 | PF10b7 | 옮기기, `PlacedPrefabMove`, Keep simulation changes |
 | PF10b8 | 구조 편집의 거부 풀기, 문서 |
 
