@@ -138,8 +138,11 @@ public:
 
         if (options_.format == NetReportFormat::Json) {
             (void)json_.EndArray();
-            const auto written = json_.Finish();
-            return written ? report_.Finish() : written;
+            if (auto written = json_.Finish(); !written) {
+                return written;
+            }
+
+            return report_.Finish();
         }
 
         return report_.Finish();

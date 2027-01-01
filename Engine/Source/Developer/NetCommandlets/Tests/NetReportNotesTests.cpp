@@ -438,9 +438,9 @@ TEST(NetReportNotes_AnObjectShowsItsEmptySequences) {
             items.AddRpc({.start = 4,
                           .bits = 12,
                           .object = NetObjectId(7, 3),
-                          .isLoose = true,
                           .isReliable = true,
-                          .isEmpty = true});
+                          .isEmpty = true,
+                          .isLoose = true});
         },
         NetFrameKind::Rpc);
     const Span<const uint8> file = recorder.Finish();
@@ -743,9 +743,9 @@ TEST(NetReportNotes_DifferencesAreExplained) {
     const String text = Report(now, {.showDiff = true, .before = before});
     CHECK(Holds(text.View(), "warning: a capture is shorter than one connection second"));
     CHECK(Holds(text.View(), "warning: the shares of create records are far apart"));
-    CHECK(Holds(text.View(), "  Lamp 0.0 1500.0 new\n"));
-    CHECK(Holds(text.View(), "  Door 100.0 0.0 gone\n"));
-    CHECK(Holds(text.View(), "  Door Door::Slam 30.0 0.0 gone\n"));
+    CHECK(Holds(text.View(), "  Lamp - 1500.0 new\n"));
+    CHECK(Holds(text.View(), "  Door 100.0 - gone\n"));
+    CHECK(Holds(text.View(), "  Door Door::Slam 30.0 - gone\n"));
     const String csv =
         Report(now, {.format = NetReportFormat::Csv, .showDiff = true, .before = before});
     CHECK(Holds(csv.View(), "type,\"Lamp\",\"\",,,,1500.000\n"));

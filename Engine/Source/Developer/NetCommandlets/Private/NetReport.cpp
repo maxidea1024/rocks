@@ -363,8 +363,11 @@ Result<void> WritePacket(const NetReportModel& model, const NetReportOptions& op
 
     if (asJson) {
         (void)json.EndArray();
-        const auto written = json.Finish();
-        return written ? report.Finish() : written;
+        if (auto written = json.Finish(); !written) {
+            return written;
+        }
+
+        return report.Finish();
     }
 
     return report.Finish();
