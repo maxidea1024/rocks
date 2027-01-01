@@ -18,7 +18,8 @@ constexpr uint64 AckNumberSpan = uint64{1} << 16;
 
 NetReportModel::NetReportModel(uint32 connectionFilter) noexcept
     : connections(NetAllocator()), packets(NetAllocator()), events(NetAllocator()),
-      seconds(NetAllocator()), sent_(NetAllocator()), filter_(connectionFilter) {
+      seconds(NetAllocator()), sent_(NetAllocator()), names_(NetAllocator()),
+      filter_(connectionFilter) {
 }
 
 Result<void> NetReportModel::TryRead(Span<const uint8> file) noexcept {
@@ -93,6 +94,14 @@ void NetReportModel::OnConnection(const NetCaptureConnection& connection) noexce
     NetReportConnection added;
     added.info = connection;
     Check(static_cast<bool>(connections.TryPushBack(added)));
+}
+
+void NetReportModel::OnNames(uint32, Span<const uint8> content) noexcept {
+    // 틀린 표면 빈 채로 둔다. 그 표의 번호는 모르는 이름이 되고 나머지 보고는 이어진다.
+    NetSchemaNames names;
+    const auto read = names.TryRead(content);
+    Check(read || read.Error() != ErrorCode::OutOfMemory);
+    Check(static_cast<bool>(names_.TryPushBack(Move(names))));
 }
 
 void NetReportModel::OnPacket(const NetCapturedPacket& packet) noexcept {
@@ -198,6 +207,7 @@ void NetReportModel::ApplyAck(uint32 connection, const NetAckFrame& ack, uint64 
             break;
         }
 
+        packet.isCovered = true;
         const uint64 bit = distance - 1;
         const bool received =
             distance == 0 ||
@@ -226,7 +236,8 @@ void NetReportModel::ApplyAck(uint32 connection, const NetAckFrame& ack, uint64 
 }
 
 void NetReportModel::FinishLosses() noexcept {
-    // 연결마다 마지막으로 확인된 번호보다 앞의 것만 손실로 센다. 그 뒤는 결말을 모른다.
+    // 연결마다 마지막으로 확인된 번호보다 앞의 것 가운데 ACK가 말한 것만 센다. 그 뒤의 것과, 그것을
+    // 덮은 ACK가 캡처에서 빠진 것은 결말을 모른다.
     for (NetReportConnection& connection : connections) {
         uint64 largest = 0;
         bool found = false;
@@ -241,7 +252,7 @@ void NetReportModel::FinishLosses() noexcept {
                 largest = packet.number;
             }
 
-            if (!found || packet.number > largest || !packet.eliciting) {
+            if (!found || packet.number > largest || !packet.eliciting || !packet.isCovered) {
                 continue;
             }
 
