@@ -6,6 +6,7 @@
 
 #include "../FoliageEditorLog.h"
 #include "../Palette/FoliagePalette.h"
+#include "../Types/FoliageActorTraitsReader.h"
 #include "FoliageTypeOpener.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -278,16 +279,14 @@ usize FoliageToolTypes::CountStale(const FoliageToolType& entry) noexcept {
         return 0;
     }
 
-    ObjectAccessScope scope(source.Value().registry->OwnerAccess());
-    usize stale = 0;
-    const auto count = [&](const FoliageTypeActor& type) noexcept -> Result<void> {
-        // 클래스를 비운 타입은 맞출 것이 없다. 칠할 수 없는 까닭은 problem이 말한다.
-        auto counted = CountStaleFoliageActors(world_, entry.type, type);
-        stale = counted ? counted.Value() : 0;
-        return Result<void>::Success();
-    };
-    (void)WithOpenFoliageType<FoliageTypeActor>(source.Value(), count);
-    return stale;
+    const auto traits = ReadFoliageActorTraits(source.Value());
+    if (!traits) {
+        return 0;
+    }
+
+    // 클래스를 비운 타입은 맞출 것이 없다. 칠할 수 없는 까닭은 problem이 말한다.
+    const auto stale = CountStaleFoliageActors(world_, entry.type, traits.Value());
+    return stale ? stale.Value() : 0;
 }
 
 Result<void> FoliageToolTypes::Read(FoliageToolType& entry) noexcept {

@@ -19,8 +19,8 @@ namespace rocks {
 namespace {
 
 // 다시 적용하는 것이 없는 묶음이다.
-constexpr StringView FoliageStaticCategories[] = {"Mesh", "Actor", "Instance Settings",
-                                                  "Scalability", "Virtual Texture"};
+constexpr StringView FoliageStaticCategories[] = {
+    "Mesh", "Actor", "Instance Settings", "Scalability", "Virtual Texture", "Collision", "Physics"};
 constexpr TextLiteral ReapplyCheckToolTip =
     Loc("Foliage.Details.ReapplyToolTip", "Whether the Reapply tool applies this setting again");
 

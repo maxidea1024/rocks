@@ -7,6 +7,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 #include <FoliageTools/Actors/FoliageActorEdits.h>
+#include <FoliageTools/Actors/FoliageActorTraits.h>
 #include <FoliageTools/Actors/FoliageActorPieces.h>
 #include <FoliageTools/Actors/FoliageActorProbe.h>
 #include <Material/MaterialInstance.generated.h>
@@ -359,7 +360,8 @@ TEST(FoliageTools_RespawnFollowsStaticMeshOnly) {
     const Array<FoliageInstance> before = rig.bench.CopyAll();
     rig.source.staticMeshOnly = true;
     const auto respawn = [&rig]() noexcept {
-        return RespawnFoliageActors(rig.Current(), rig.bench.type, rig.source, rig.bench.sink);
+        return RespawnFoliageActors(rig.Current(), rig.bench.type,
+                                    FoliageActorTraits::Of(rig.source), rig.bench.sink);
     };
     rig.bench.sink.canDestroyActors = false;
     CHECK(respawn().Error() == ErrorCode::OutOfMemory);
@@ -399,7 +401,8 @@ TEST(FoliageTools_StaticMeshOnlyPaintsNoActors) {
     CHECK(painted && painted.Value().added == BrushCount && rig.CountActors(true) == 0);
     CHECK(stroke.Finish() && rig.bench.CountAll() == BrushCount);
     CHECK(rig.CountActors() == 0 && rig.bench.sink.actorSpawns == 0);
-    CHECK(IncludeFoliageActors(rig.Current(), {}, rig.bench.type, rig.source, rig.bench.sink)
+    CHECK(IncludeFoliageActors(rig.Current(), {}, rig.bench.type,
+                               FoliageActorTraits::Of(rig.source), rig.bench.sink)
               .Error() == ErrorCode::InvalidArgument);
 }
 

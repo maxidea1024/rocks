@@ -6,6 +6,10 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 #include "../Private/Mode/FoliageBrushDrawing.h"
+#include "../Private/Transactions/FoliageEditorSink.h"
+#include "../Private/Transactions/FoliageUnrecordedSink.h"
+
+#include <FoliageTools/Cells/FoliageCellLookup.h>
 
 namespace rocks::test::foliage_editor_mode_tests_file {
 
@@ -151,6 +155,26 @@ TEST(FoliageEditor_ModePaintsFromTheViewport) {
     REQUIRE(scene.modes.Activate(editor::SelectionModeId));
     scene.Frame();
     CHECK(scene.CountBushes() == BushCount && !scene.Document().History().IsOpen());
+}
+
+// 편집기가 연 레벨은 주 Level이다. 레벨을 정하지 않은 칸도 그곳에 생기고, 저장되지 않는 영구
+// Level에는 놓지 못한다.
+TEST(FoliageEditor_PlantsGoToTheOpenLevel) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ModeScene scene(env);
+    REQUIRE(scene.Enter());
+    World& world = *scene.level.levels->GetWorld();
+    const ObjectHandle open = scene.level.levels->Level();
+    REQUIRE(open != world.PersistentLevel() && FoliageDefaultLevel(world) == open);
+    FoliageEditorSink sink(scene.Document().History(), world);
+    sink.SetLevelEditable(true);
+    CHECK(sink.CanEdit(world, open) && !sink.CanEdit(world, world.PersistentLevel()));
+    FoliageUnrecordedSink unrecorded(scene.Document().History());
+    CHECK(unrecorded.CanEdit(world, open));
+    CHECK(!unrecorded.CanEdit(world, world.PersistentLevel()));
+    auto cell = FindOrCreateFoliageCell(world, {});
+    CHECK(cell && world.GetActorLevel(cell.Value()).Value() == open);
 }
 
 // 칠한 레벨을 저장하고 다시 열면 놓인 것과 팔레트가 그대로고, 이어서 칠하고 되돌릴 수 있다.

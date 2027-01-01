@@ -8,12 +8,13 @@
 
 #include <Core/Move.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
+#include <FoliageTools/Cells/FoliageCellLookup.h>
 #include <World/World.h>
 
 namespace rocks {
 
 bool FoliageUnrecordedSink::CanEdit(World& world, ObjectHandle level) noexcept {
-    return level == world.PersistentLevel();
+    return level == FoliageDefaultLevel(world);
 }
 
 Result<void> FoliageUnrecordedSink::Prepare(World& world, Array<FoliageBlockChange>&& changes,

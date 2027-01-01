@@ -21,7 +21,7 @@
 #include <Foliage/Cells/FoliageCellComponent.generated.h>
 #include <Foliage/Cells/FoliageCellComponent.h>
 #include <Foliage/Cells/FoliageCellGrid.h>
-#include <Foliage/FoliageTypeActor.h>
+#include <FoliageTools/Actors/FoliageActorTraits.h>
 #include <FoliageTools/Cells/FoliageCellLookup.h>
 #include <FoliageTools/Stroke/FoliageChangeSink.h>
 #include <FoliageTools/Surface/FoliageSurfaceQuery.h>
@@ -168,22 +168,22 @@ bool IsFoliageActorOfClass(World& world, ObjectHandle actor, TypeId actorClass) 
     return type && type.Value().Id() == actorClass;
 }
 
-// 칸의 표가 entity로 적은 Actor를 source에 맞춰 다시 만들거나 지워야 하는지다. entity가 0이면
+// 칸의 표가 entity로 적은 Actor를 traits에 맞춰 다시 만들거나 지워야 하는지다. entity가 0이면
 // Actor가 없는 식생이다.
 bool NeedsNewFoliageActor(World& world, ObjectHandle cell, const Guid& entity,
-                          const FoliageTypeActor& source) noexcept {
-    if (!source.PlacesActors()) {
+                          const FoliageActorTraits& traits) noexcept {
+    if (!traits.PlacesActors()) {
         return !(entity == Guid{});
     }
 
     const ObjectHandle actor = ResolveFoliageActor(world, cell, entity);
-    return actor.IsNull() || !IsFoliageActorOfClass(world, actor, source.actorClass.Id());
+    return actor.IsNull() || !IsFoliageActorOfClass(world, actor, traits.actorClass);
 }
 
 // type의 묶음을 에셋의 값에 맞추는 변화를 만든다. 묶음이 없으면 빈 변화다.
 Result<FoliageBlockChange> PlanFoliageRespawn(World& world, ObjectHandle cell,
                                               const SoftObjectRef<FoliageType>& type,
-                                              const FoliageTypeActor& source) noexcept {
+                                              const FoliageActorTraits& traits) noexcept {
     using Out = Result<FoliageBlockChange>;
     FoliageBlockChange change;
     change.cell = cell;
@@ -207,7 +207,7 @@ Result<FoliageBlockChange> PlanFoliageRespawn(World& world, ObjectHandle cell,
                     return pushed;
                 }
 
-                if (source.attachToBase || instance.base == FoliageInstance::NoBase) {
+                if (traits.attachToBase || instance.base == FoliageInstance::NoBase) {
                     continue;
                 }
 
@@ -230,7 +230,7 @@ Result<FoliageBlockChange> PlanFoliageRespawn(World& world, ObjectHandle cell,
     }
 
     for (const FoliageInstanceActor& row : rows) {
-        if (!NeedsNewFoliageActor(world, cell, row.actor, source)) {
+        if (!NeedsNewFoliageActor(world, cell, row.actor, traits)) {
             continue;
         }
 
@@ -240,7 +240,7 @@ Result<FoliageBlockChange> PlanFoliageRespawn(World& world, ObjectHandle cell,
             }
         }
 
-        if (!source.PlacesActors()) {
+        if (!traits.PlacesActors()) {
             continue;
         }
 
@@ -283,7 +283,7 @@ usize CountRenewedFoliage(const FoliageBlockChange& change) noexcept {
 // 되풀이해 쓴다. 오류: 할당 실패.
 Result<usize> CountStaleInCell(World& world, ObjectHandle cell,
                                const SoftObjectRef<FoliageType>& type,
-                               const FoliageTypeActor& source, Array<Guid>& actors) noexcept {
+                               const FoliageActorTraits& traits, Array<Guid>& actors) noexcept {
     using Out = Result<usize>;
     actors.Clear();
     usize stale = 0;
@@ -300,7 +300,7 @@ Result<usize> CountStaleInCell(World& world, ObjectHandle cell,
             }
 
             for (const FoliageInstance& instance : component.Blocks()[block].instances) {
-                if (!source.attachToBase && instance.base != FoliageInstance::NoBase) {
+                if (!traits.attachToBase && instance.base != FoliageInstance::NoBase) {
                     ++stale;
                     continue;
                 }
@@ -319,7 +319,7 @@ Result<usize> CountStaleInCell(World& world, ObjectHandle cell,
     }
 
     for (const Guid& actor : actors) {
-        stale += NeedsNewFoliageActor(world, cell, actor, source) ? 1 : 0;
+        stale += NeedsNewFoliageActor(world, cell, actor, traits) ? 1 : 0;
     }
 
     return Out::Success(stale);
@@ -541,10 +541,10 @@ Result<void> IncludeFoliageGroup(World& world, const SoftObjectRef<FoliageType>&
 } // namespace
 
 Result<usize> RespawnFoliageActors(World& world, const SoftObjectRef<FoliageType>& type,
-                                   const FoliageTypeActor& source,
+                                   const FoliageActorTraits& traits,
                                    FoliageChangeSink& sink) noexcept {
     using Out = Result<usize>;
-    if (source.actorClass.IsNull()) {
+    if (!traits.HasClass()) {
         return Out::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -564,7 +564,7 @@ Result<usize> RespawnFoliageActors(World& world, const SoftObjectRef<FoliageType
             continue;
         }
 
-        auto change = PlanFoliageRespawn(world, cell, type, source);
+        auto change = PlanFoliageRespawn(world, cell, type, traits);
         if (!change) {
             return Out::Failure(change.Error());
         }
@@ -574,7 +574,7 @@ Result<usize> RespawnFoliageActors(World& world, const SoftObjectRef<FoliageType
             continue;
         }
 
-        if (auto applied = edit.Apply(Move(change.Value()), source.actorClass.Id()); !applied) {
+        if (auto applied = edit.Apply(Move(change.Value()), traits.actorClass); !applied) {
             return Out::Failure(applied.Error());
         }
 
@@ -586,9 +586,9 @@ Result<usize> RespawnFoliageActors(World& world, const SoftObjectRef<FoliageType
 }
 
 Result<usize> CountStaleFoliageActors(World& world, const SoftObjectRef<FoliageType>& type,
-                                      const FoliageTypeActor& source) noexcept {
+                                      const FoliageActorTraits& traits) noexcept {
     using Out = Result<usize>;
-    if (source.actorClass.IsNull()) {
+    if (!traits.HasClass()) {
         return Out::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -600,7 +600,7 @@ Result<usize> CountStaleFoliageActors(World& world, const SoftObjectRef<FoliageT
     Array<Guid> actors(FoliageAllocator());
     usize count = 0;
     for (const ObjectHandle cell : cells) {
-        auto stale = CountStaleInCell(world, cell, type, source, actors);
+        auto stale = CountStaleInCell(world, cell, type, traits, actors);
         if (!stale) {
             return stale;
         }
@@ -690,10 +690,10 @@ Result<usize> ExcludeFoliageActors(World& world, Span<const FoliageInstanceKey> 
 
 Result<usize> IncludeFoliageActors(World& world, Span<const ObjectHandle> actors,
                                    const SoftObjectRef<FoliageType>& type,
-                                   const FoliageTypeActor& source, FoliageChangeSink& sink,
+                                   const FoliageActorTraits& traits, FoliageChangeSink& sink,
                                    int32 gridSize) noexcept {
     using Out = Result<usize>;
-    if (type.IsNull() || source.actorClass.IsNull() || !source.PlacesActors() ||
+    if (type.IsNull() || !traits.HasClass() || !traits.PlacesActors() ||
         gridSize < FoliageSettings::MinGridSize || gridSize > FoliageSettings::MaxGridSize) {
         return Out::Failure(ErrorCode::InvalidArgument);
     }
@@ -713,7 +713,7 @@ Result<usize> IncludeFoliageActors(World& world, Span<const ObjectHandle> actors
     usize count = 0;
     for (const ObjectHandle actor : actors) {
         if (known.Contains(actor) || !IsSavedFoliageActor(world, actor) ||
-            !IsFoliageActorOfClass(world, actor, source.actorClass.Id())) {
+            !IsFoliageActorOfClass(world, actor, traits.actorClass)) {
             continue;
         }
 
@@ -739,7 +739,7 @@ Result<usize> IncludeFoliageActors(World& world, Span<const ObjectHandle> actors
             return Out::Failure(added.Error());
         }
 
-        if (auto grouped = GroupIncludedFoliageActor(world, included, source.attachToBase, gridSize,
+        if (auto grouped = GroupIncludedFoliageActor(world, included, traits.attachToBase, gridSize,
                                                      tracer, edit, groups);
             !grouped) {
             return Out::Failure(grouped.Error());

@@ -45,7 +45,7 @@ FL3b(CC0 묶음과 숲 레벨)는 이 뒤에 한다([10.5절](10-Presets.ko.md))
 - 그래서 단계의 차례는 새 칸, 새 액터, 지운 액터, 인스턴스의 변경, 고르기다. 되돌리기는 거꾸로 하므로 인스턴스를 먼저 빼고, 지운 액터를 살리고, 만든 액터와 칸을 없앤다. 칸과 액터는 같은 핸들로 되살아난다.
 - **그만두기.** 실패, Esc, 바뀐 것이 없는 획은 `Discard`가 잡은 자리를 놓고 표시를 남긴다. 획이 끝난 뒤 모드가 `End(false)`를 부르면 sink가 `ReleaseHold`를 하고 Transaction을 취소한다. 잡아 둔 채로는 취소가 거절된다. 기록된 칸과 액터는 이 취소가 없앤다. `Discard`가 직접 지우면 두 번 지우게 된다. 그래서 칸만 만들고 아무것도 놓지 못한 획도 빈 칸과 빈 되돌리기를 남기지 않는다.
 - 다른 Transaction 안에서는 획을 시작하지 않는다. `HoldOpen`은 가장 바깥에서만 되고, 취소는 바깥 것까지 되돌리기 때문이다.
-- 레벨을 고칠 수 있는지는 모드가 `SetLevelEditable`로 알린다. Transaction을 열기 전에 묻는 정리의 계획(11.6절)도 같은 답을 듣는다. 편집기가 여는 레벨은 영구 Level 하나이므로 다른 Level은 늘 읽기 전용이다.
+- 레벨을 고칠 수 있는지는 모드가 `SetLevelEditable`로 알린다. Transaction을 열기 전에 묻는 정리의 계획(11.6절)도 같은 답을 듣는다. 편집기가 여는 레벨은 World의 주 Level 하나이므로 다른 Level은 늘 읽기 전용이다. 그때 영구 Level은 저장되지 않는 빈 레벨이라 역시 거절한다.
 
 `FoliageChangeStep`(`StructuralStep`)은 `FoliageBlockChange`의 배열을 갖는다. 지형의 `TerrainRectChangeStep`과 같은 틀이다.
 
@@ -255,7 +255,7 @@ FL3b(CC0 묶음과 숲 레벨)는 이 뒤에 한다([10.5절](10-Presets.ko.md))
 
 - **여러 타입을 한 문서로.** Inspector는 문서 하나의 객체만 보인다. 에셋 문서는 에셋마다 하나이므로, 고른 타입의 패키지를 모두 담는 문서를 플러그인에 둔다(`FoliageTypeDocument`). 편집 기록은 에셋 편집의 것을 그대로 쓴다. 그래서 여러 타입을 함께 고친 것이 되돌리기 하나이고, 저장 표시와 다른 에셋 창의 되돌리기도 그대로 맞는다. 레벨의 기록과는 따로다(11.10절).
 - **되돌리기의 키.** 초점이 세부 정보에 있으면 Undo와 Redo는 에셋의 기록에 듣는다. 다른 곳에서는 레벨의 기록이다. UE는 기록이 하나라 이 구별이 없다. 에셋의 기록에 되돌릴 것이 없으면 키를 넘긴다.
-- **묶음.** UE처럼 Mesh나 Actor, Painting, Placement, Instance Settings, Scalability, Virtual Texture의 차례다. 지금의 `Rendering`은 `Instance Settings`, `Collision`은 `Instance Settings|Collision`이 된다. `densityAdjustmentFactor`는 UE처럼 Painting의 `density` 다음에 둔다. Reapply 묶음은 늘 숨긴다.
+- **묶음.** UE처럼 Mesh나 Actor, Painting, Placement, Instance Settings, Scalability, Virtual Texture, Collision, Physics의 차례다. 뒤의 둘은 펼친 `bodySettings`의 범주다. 인스턴스는 움직이지 않으므로 채널과 반응, 물리 재질, `walkableSlope`만 보이고 질량, 감쇠, 자유도 같은 값은 숨긴다(UE도 그렇다). 지금의 `Rendering`은 `Instance Settings`, `Collision`은 `Instance Settings|Collision`이 된다. `densityAdjustmentFactor`는 UE처럼 Painting의 `density` 다음에 둔다. Reapply 묶음은 늘 숨긴다.
 - **다시 적용의 상자.** Inspector의 필드 상자(`InspectorFieldToggle`)를 쓴다. 상자는 타입의 `reapply…` 값이고, 고른 타입끼리 다르면 섞인 모양이다.
 
 | 상자의 값 | 항목 | 함께 켜지고 꺼지는 항목 |

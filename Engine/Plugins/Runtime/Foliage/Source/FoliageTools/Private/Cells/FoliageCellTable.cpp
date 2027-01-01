@@ -17,7 +17,7 @@ FoliageCellTable::FoliageCellTable(World& world) noexcept : world_(&world) {
 
 Result<ObjectHandle> FoliageCellTable::Find(const FoliageCellKey& key) noexcept {
     using Out = Result<ObjectHandle>;
-    const ObjectHandle level = key.level.IsNull() ? world_->PersistentLevel() : key.level;
+    const ObjectHandle level = key.level.IsNull() ? FoliageDefaultLevel(*world_) : key.level;
     if (auto read = ReadLevel(level); !read) {
         return Out::Failure(read.Error());
     }
@@ -28,7 +28,7 @@ Result<ObjectHandle> FoliageCellTable::Find(const FoliageCellKey& key) noexcept 
 }
 
 Result<void> FoliageCellTable::Add(const FoliageCellKey& key, ObjectHandle actor) noexcept {
-    const ObjectHandle level = key.level.IsNull() ? world_->PersistentLevel() : key.level;
+    const ObjectHandle level = key.level.IsNull() ? FoliageDefaultLevel(*world_) : key.level;
     // 아직 읽지 않은 Level이면 읽을 때 함께 든다.
     for (const ObjectHandle known : levels_) {
         if (known == level) {

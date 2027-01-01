@@ -6,6 +6,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 #include <FoliageTools/Actors/FoliageActorEdits.h>
+#include <FoliageTools/Actors/FoliageActorTraits.h>
 #include <FoliageTools/Actors/FoliageActorProbe.h>
 #include <World/Primitives/TriggerSphere.generated.h>
 #include <World/Primitives/TriggerSphere.h>
@@ -25,18 +26,21 @@ struct EditBench : ActorBench {
     }
 
     Result<usize> Respawn() noexcept {
-        return RespawnFoliageActors(Current(), bench.type, source, bench.sink);
+        return RespawnFoliageActors(Current(), bench.type, FoliageActorTraits::Of(source),
+                                    bench.sink);
     }
 
     // 다시 만들어야 하는 수다.
     usize Stale() noexcept {
-        const auto stale = CountStaleFoliageActors(Current(), bench.type, source);
+        const auto stale =
+            CountStaleFoliageActors(Current(), bench.type, FoliageActorTraits::Of(source));
         CHECK(stale);
         return stale ? stale.Value() : NumericLimits<usize>::Max();
     }
 
     Result<usize> Include(Span<const ObjectHandle> actors) noexcept {
-        return IncludeFoliageActors(Current(), actors, bench.type, source, bench.sink);
+        return IncludeFoliageActors(Current(), actors, bench.type, FoliageActorTraits::Of(source),
+                                    bench.sink);
     }
 
     // 식생이 아닌 Actor를 놓는다.
@@ -128,8 +132,8 @@ TEST(FoliageTools_StaleActorsAreCounted) {
     rig.source.staticMeshOnly = true;
     CHECK(rig.Stale() == BrushCount);
     rig.source.actorClass = {};
-    CHECK(CountStaleFoliageActors(rig.Current(), rig.bench.type, rig.source).Error() ==
-          ErrorCode::InvalidArgument);
+    CHECK(CountStaleFoliageActors(rig.Current(), rig.bench.type, FoliageActorTraits::Of(rig.source))
+              .Error() == ErrorCode::InvalidArgument);
 }
 
 // 뺀 Actor는 보통 Actor로 남고, 다시 넣으면 같은 Actor가 같은 자리의 식생이 된다.
@@ -186,7 +190,8 @@ TEST(FoliageTools_IncludePicksExactClassAndMakesCells) {
     auto none = rig.Include(Span<const ObjectHandle>(&gone, 1));
     CHECK(none && none.Value() == 0 && rig.Recorded() == 1);
 
-    CHECK(IncludeFoliageActors(rig.Current(), {}, rig.bench.type, rig.source, rig.bench.sink, 0)
+    CHECK(IncludeFoliageActors(rig.Current(), {}, rig.bench.type,
+                               FoliageActorTraits::Of(rig.source), rig.bench.sink, 0)
               .Error() == ErrorCode::InvalidArgument);
 }
 

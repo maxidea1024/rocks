@@ -241,6 +241,22 @@ Ignis와 정한 모양:
 
 플러그인을 끈 프로젝트의 레벨은 BS15의 시험이 다른 타입으로 이미 본다. 식생의 레벨로 한 번 더 본다.
 
+첫 전체 시험에서 나온 결함과 그것을 잡는 시험이다. "처음부터"는 고치기 전의 첫 실행에서 실패했다는 뜻이고, "새로"는 첫 실행이 놓쳐 더한 것이다. 처음 여섯은 고친 것을 하나씩 되돌려 그 시험이 실패하는 것을 확인했다.
+
+| 결함 | 잡는 시험 | 언제 |
+|---|---|---|
+| 지우기로 한 칸이 정리 전까지 목록에 남음 | `FoliageTools_DestroyedCellsAreGoneAtOnce` | 새로 |
+| 지우기로 한 칸을 새 식생의 칸으로 고름 | `FoliageTools_CellChoiceSkipsMovedAndPicksSmallestEntity` | 처음부터 |
+| 지우기로 한 Actor를 식생으로 넣음 | `FoliageTools_IncludePicksExactClassAndMakesCells`에 더한 검사 | 새로 |
+| Tryout으로 옮긴 칸에 없는 바닥 표의 번호가 남음 | `FoliageTools_CellIsCopiedToTryout` | 처음부터 |
+| 구워 넣는 레벨의 키가 식생 타입을 따르지 않음 | `FoliageTools_CookKeyFollowsTypes` | 처음부터 |
+| 타입을 읽는 동안 표시가 한 Tick 먼저 그만둠 | `Foliage_DisplayReadsNoTypeOfEmptyBlock` 등 아홉 | 처음부터 |
+| 편집기가 연 레벨(주 Level)에 칠할 수 없음 | `FoliageEditor_PlantsGoToTheOpenLevel`(새로), `FoliageEditor_ModePaintsFromTheViewport` 등 | 처음부터 |
+| 팔레트가 저장되지 않는 영구 Level에 생김 | `FoliageEditor_OpeningAStaleLevelChangesNothing` | 처음부터 |
+| 타입의 클래스를 바꿔도 놓인 Actor를 다시 만들지 못함(에셋의 접근 범위 안에서 World를 고침) | `FoliageEditor_EditingTheClassRenewsActors` 등 여섯 | 처음부터 |
+| 지운 뒤에도 Remove 단추가 켜져 있음 | `FoliageEditor_PanelCommandsFollowTheSelection` | 처음부터 |
+| 쓰지 않는 물리 값이 세부 정보에 보임 | `FoliageEditor_AssetWindowSortsTheDetails`, `FoliageEditor_DetailsShowReapplyChecks` | 처음부터 |
+
 ## 8.11 정하지 못한 것
 
 - 레벨을 저장할 때 식생 메시의 원본을 읽는 시간. FL1의 빌드가 끝나면 잰다. 크면 이미 읽은 메시의 상자를 쓴다. 그러면 LOD 0을 줄이는 메시만 저장한 때에 따라 행이 조금 달라진다(월드 스트리밍 2.5.1절).

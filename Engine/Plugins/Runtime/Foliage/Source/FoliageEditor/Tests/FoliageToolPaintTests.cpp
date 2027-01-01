@@ -72,7 +72,7 @@ TEST(FoliageEditor_HeldBrushStampsWhenTheTypeIsReady) {
     REQUIRE(rig.session->Press(RayAt(0.0, 0.0), {}));
     CHECK(rig.session->Types().IsWaiting() && rig.Count() == 0);
     rig.Load();
-    CHECK(rig.session->IsPressed() && rig.Count() == BrushCount);
+    CHECK(rig.session->IsPressed() && CountType(bench, TreeType) == BrushCount);
     rig.session->EndPress();
     CHECK(rig.notices.IsEmpty());
 }

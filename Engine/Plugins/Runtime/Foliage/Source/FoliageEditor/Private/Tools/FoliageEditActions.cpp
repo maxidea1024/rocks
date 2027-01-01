@@ -84,12 +84,7 @@ Result<Array<FoliageInstanceKey>> FoliageEditActions::PresentKeys() const noexce
 }
 
 bool FoliageEditActions::HasPresentSelection() const noexcept {
-    if (context_.selection->current.IsEmpty()) {
-        return false;
-    }
-
-    const auto keys = PresentKeys();
-    return keys && !keys.Value().IsEmpty();
+    return context_.selection->current.HasPresent(context_.world);
 }
 
 // --- 고른 것 고치기

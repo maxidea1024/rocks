@@ -42,11 +42,16 @@ bool FoliageGuidLess(const Guid& left, const Guid& right) noexcept {
     return left.high != right.high ? left.high < right.high : left.low < right.low;
 }
 
-ObjectHandle FoliageLevel(World& world, const FoliageCellKey& key) noexcept {
-    return key.level.IsNull() ? world.PersistentLevel() : key.level;
+ObjectHandle FoliageLevel(const World& world, const FoliageCellKey& key) noexcept {
+    return key.level.IsNull() ? FoliageDefaultLevel(world) : key.level;
 }
 
 } // namespace
+
+ObjectHandle FoliageDefaultLevel(const World& world) noexcept {
+    const ObjectHandle main = world.MainLevel();
+    return main.IsNull() ? world.PersistentLevel() : main;
+}
 
 ObjectHandle PickFoliageCell(World& world, const FoliageCellKey& key,
                              Span<const ObjectHandle> actors) noexcept {

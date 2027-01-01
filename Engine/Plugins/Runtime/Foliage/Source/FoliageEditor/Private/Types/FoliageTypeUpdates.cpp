@@ -7,6 +7,7 @@
 #include "../FoliageEditorLog.h"
 #include "../Tools/FoliagePackageTypeOpener.h"
 #include "../Transactions/FoliageEditorSink.h"
+#include "FoliageActorTraitsReader.h"
 #include "FoliageActorUpdate.h"
 #include "FoliagePieceUpdate.h"
 
@@ -18,9 +19,6 @@
 #include <Foliage/Cells/FoliageCellComponent.generated.h>
 #include <Foliage/Cells/FoliageCellComponent.h>
 #include <Foliage/Display/FoliageWorldSubsystem.h>
-#include <Foliage/FoliageTypeActor.generated.h>
-#include <Foliage/FoliageTypeActor.h>
-#include <Object/ObjectAccessContext.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -79,15 +77,9 @@ Optional<FoliageActorTraits> FoliageTypeUpdates::Read(EditorPackageSet& packages
         return {};
     }
 
-    Optional<FoliageActorTraits> traits;
-    ObjectAccessScope scope(source.Value().registry->OwnerAccess());
     // 다른 에셋이면 실패하고 빈 채로 남는다.
-    (void)WithOpenFoliageType<FoliageTypeActor>(source.Value(),
-                                                [&traits](const FoliageTypeActor& value) noexcept {
-                                                    traits.Emplace(FoliageActorTraits::Of(value));
-                                                    return Result<void>::Success();
-                                                });
-    return traits;
+    const auto traits = ReadFoliageActorTraits(source.Value());
+    return traits ? Optional<FoliageActorTraits>(traits.Value()) : Optional<FoliageActorTraits>();
 }
 
 void FoliageTypeUpdates::Note(Span<const AssetId> packages, const Change& change) noexcept {
@@ -203,7 +195,7 @@ void FoliageTypeUpdates::Run(const Editors& editors) noexcept {
         if (const Optional<FoliageActorTraits> now = Read(*editors.packages, edit.type); now) {
             SetBaseline(edit.type, *now);
             // 클래스를 아직 고르지 않았으면 맞출 것이 없다.
-            if (!(now->actorClass == TypeId{})) {
+            if (now->HasClass()) {
                 Update(editors, edit);
             }
         }

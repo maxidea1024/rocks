@@ -295,7 +295,8 @@ bool FoliageEditorMode::CanRun(FoliageToolCommand command) const noexcept {
     case FoliageToolCommand::Deselect:
         return modes_.CanEdit() && !session_->Selection().IsEmpty();
     case FoliageToolCommand::RemoveSelected:
-        return service_.CanEditLevel() && !session_->Selection().IsEmpty();
+        // 지운 것은 되돌릴 때를 위해 고른 채로 남는다. 지울 것이 있는지는 놓인 것을 보아야 안다.
+        return service_.CanEditLevel() && session_->Actions().HasPresentSelection();
     }
 
     return false;

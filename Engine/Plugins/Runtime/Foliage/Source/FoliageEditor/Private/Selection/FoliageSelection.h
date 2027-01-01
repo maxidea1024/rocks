@@ -29,7 +29,8 @@ class World;
 //   Array<FoliageInstanceKey> present(FoliageAllocator());
 //   auto listed = picked.Value().AppendPresent(world, present); // 실제로 고칠 것
 //
-// 스레드: 만든 뒤에는 읽기만 하므로 어디서든 읽을 수 있다. AppendPresent만 게임 스레드 전용이다.
+// 스레드: 만든 뒤에는 읽기만 하므로 어디서든 읽을 수 있다. AppendPresent와 HasPresent는 게임 스레드
+// 전용이다.
 class FoliageSelection {
 public:
     // 빈 집합이다.
@@ -63,6 +64,8 @@ public:
 
     // 고른 것 가운데 지금 world에 있는 식생을 out 뒤에 붙인다. 오류: 할당 실패.
     Result<void> AppendPresent(World& world, Array<FoliageInstanceKey>& out) const noexcept;
+    // 그런 식생이 하나라도 있는지다. 단추가 프레임마다 묻는다. 첫 것을 찾으면 멈춘다.
+    bool HasPresent(World& world) const noexcept;
 
     bool operator==(const FoliageSelection& other) const noexcept;
 

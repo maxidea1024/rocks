@@ -32,7 +32,7 @@ public:
         : history_(history) {
     }
 
-    // 편집기가 여는 레벨은 영구 Level 하나다.
+    // 편집기가 연 레벨 하나만 고친다(FoliageDefaultLevel).
     bool CanEdit(World& world, ObjectHandle level) noexcept override;
     Result<void> Prepare(World& world, Array<FoliageBlockChange>&& changes,
                          FoliageRowChanges&& rows) noexcept override;

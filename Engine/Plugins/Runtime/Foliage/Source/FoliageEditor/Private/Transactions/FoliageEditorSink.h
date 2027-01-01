@@ -43,8 +43,8 @@ public:
     FoliageEditorSink(const FoliageEditorSink&) = delete;
     FoliageEditorSink& operator=(const FoliageEditorSink&) = delete;
 
-    // 영구 Level을 고칠 수 있는지 알린다. 획이나 명령 앞에서 부른다. Transaction을 열지 않고 묻는
-    // 것(PlanFoliageCleanup)도 이 답을 듣는다. 처음은 거짓이다.
+    // 편집기가 연 레벨을 고칠 수 있는지 알린다. 획이나 명령 앞에서 부른다. Transaction을 열지 않고
+    // 묻는 것(PlanFoliageCleanup)도 이 답을 듣는다. 처음은 거짓이다.
     void SetLevelEditable(bool isLevelEditable) noexcept {
         isLevelEditable_ = isLevelEditable;
     }
@@ -69,7 +69,7 @@ public:
     void End(bool isKept) noexcept;
 
     Result<void> CheckRecording() noexcept override;
-    // 편집기가 여는 레벨은 영구 Level 하나다.
+    // 편집기가 여는 레벨은 하나다(FoliageDefaultLevel). 다른 Level은 늘 거절한다.
     bool CanEdit(World& world, ObjectHandle level) noexcept override;
     Result<ObjectHandle> SpawnCell(World& world, const FoliageCellKey& key) noexcept override;
     // actors를 지우지 않는다. 만들 때 기록했으므로 End의 취소가 지운다. Join했으면 취소가 없으므로

@@ -34,7 +34,7 @@ ObjectHandle FoliageStroke::State::LevelFor(const FoliageSurfaceHit& hit) const 
         }
     }
 
-    return world.PersistentLevel();
+    return FoliageDefaultLevel(world);
 }
 
 bool FoliageStroke::State::CanEditCell(ObjectHandle cell) noexcept {

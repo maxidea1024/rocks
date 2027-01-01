@@ -13,6 +13,7 @@
 #include <Foliage/FoliageAllocator.h>
 #include <Foliage/FoliagePaletteActor.generated.h>
 #include <Foliage/FoliagePaletteActor.h>
+#include <FoliageTools/Cells/FoliageCellLookup.h>
 #include <Object/EditObjects.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PropertyPath.h>
@@ -184,8 +185,10 @@ Result<bool> EditFoliagePalette(World& world, editor::TransactionHistory& histor
     const bool isEmpty = types.IsEmpty();
     PaletteWrite write{world, types};
     if (!isEmpty && palettes.IsEmpty()) {
+        // 편집기가 연 레벨에 둔다. 정하지 않으면 저장되지 않는 영구 Level에 생긴다.
         auto spawned = editor::SpawnActorRecorded<FoliagePaletteActor>(
-            history, world, {}, editor::SpawnPrepare{&PaletteWrite::Prepare, &write});
+            history, world, SpawnParams::At(Transform{}, FoliageDefaultLevel(world)),
+            editor::SpawnPrepare{&PaletteWrite::Prepare, &write});
         return spawned ? Result<bool>::Success(true) : Result<bool>::Failure(spawned.Error());
     }
 

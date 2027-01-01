@@ -5,6 +5,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 #include "../../../../../../Source/Developer/AssetDatabase/Tests/AssetDatabaseTestSupport.h"
 #include "../../../../../../Source/Developer/AssetDatabase/Tests/EditorPackageSetTestSupport.h"
+#include "../Private/Cells/FoliageCellTable.h"
 
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <Base/InitializerList.h>
@@ -351,6 +352,28 @@ TEST(FoliageTools_CellIsMadeOnceAndFoundByKey) {
     invalid.gridSize = FoliageSettings::MinGridSize - 1;
     CHECK(FindOrCreateFoliageCell(*world, invalid).Error() == ErrorCode::InvalidArgument);
     REQUIRE(world->Shutdown());
+}
+
+// 레벨을 정하지 않은 키는 주 Level을 뜻한다. 명령이 쓰는 표도 FindFoliageCell과 같은 답을 준다.
+TEST(FoliageTools_UnnamedLevelIsTheMainLevel) {
+    FoliageLevelScene scene("cell-main-level");
+    REQUIRE(scene.ready);
+    EditorPackageSet set(scene.env.allocator, scene.config);
+    REQUIRE(set.Initialize());
+    UniquePtr<World> world = scene.MakeEditWorld(1);
+    REQUIRE(world.Get() != nullptr);
+    const ObjectHandle level = scene.NewLevel(set, *world, LevelId, "/Game/Levels/Main");
+    REQUIRE(!level.IsNull() && level != world->PersistentLevel());
+    auto made = FindOrCreateFoliageCell(*world, KeyAt({}));
+    REQUIRE(made && world->GetActorLevel(made.Value()).Value() == level);
+
+    FoliageCellTable table(*world);
+    CHECK(table.Find(KeyAt({})).Value() == made.Value());
+    CHECK(table.Find(KeyAt(level)).Value() == made.Value());
+    CHECK(table.Find(KeyAt(world->PersistentLevel())).Value().IsNull());
+    auto next = FindOrCreateFoliageCell(*world, KeyAt({}, {7, 7}));
+    REQUIRE(next && table.Add(KeyAt({}, {7, 7}), next.Value()));
+    CHECK(table.Find(KeyAt(level, {7, 7})).Value() == next.Value());
 }
 
 TEST(FoliageTools_CellChoiceSkipsMovedAndPicksSmallestEntity) {

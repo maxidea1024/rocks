@@ -118,7 +118,7 @@ Result<void> FoliageEditorSink::CheckRecording() noexcept {
 }
 
 bool FoliageEditorSink::CanEdit(World& world, ObjectHandle level) noexcept {
-    return isLevelEditable_ && &world == &world_ && level == world.PersistentLevel();
+    return isLevelEditable_ && &world == &world_ && level == FoliageDefaultLevel(world);
 }
 
 Result<ObjectHandle> FoliageEditorSink::SpawnCell(World& world,
