@@ -65,10 +65,16 @@ enum class PlumeEngineValue : uint8 {
     EmitterSpawnGroup,
     EmitterSpawnInterval,
     EmitterInterpSpawnStartDt,
+    // 시뮬레이션 단계 반복 정보(Rocks 이름 — 단계 스크립트만 읽고 GPU thread 값이 고른다,
+    // 08.32.6절 PUD513). CPU는 단계를 돌리지 않으므로 공급하지 않는다(0).
+    SimStageIterationIndex,
+    SimStageNumIterations,
+    SimStageLoopIndex,
+    SimStageNumLoops,
 };
 
 // 공급 종류 수다(= PlumeEngineConstantCount — 시험이 확인한다).
-inline constexpr usize PlumeEngineValueCount = 53;
+inline constexpr usize PlumeEngineValueCount = 57;
 
 // 엔진 상수 이름의 공급 종류다(이름은 정확히 같아야 한다 — 엔진 상수 테이블 찾기와 같다).
 // 오류: NotFound(테이블 밖 이름).

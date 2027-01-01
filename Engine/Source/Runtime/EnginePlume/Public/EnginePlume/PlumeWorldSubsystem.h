@@ -74,7 +74,8 @@ constexpr uint32 PlumeNextPhaseAfter(TickPhase prerequisite) noexcept {
 // 돈 뒤(TickGroup) 마지막 항목에서 닫는다(EndFrame). 묶음 표의 키는 (공유 실행 데이터, phase)다.
 //
 // EnginePlume 모듈이 시작 때 WorldSubsystemCatalog에 올린다(모듈을 적재한 대상의 World에 생긴다).
-// 전용 서버 대상은 모듈을 링크하지 않아 subsystem이 없고, 그러면 효과는 활성되지 않는다(PUD159).
+// 전용 서버 World에는 만들지 않는다(PUD454 — 서버에도 모듈은 실릴 수 있다). subsystem이 없으면
+// 효과는 활성되지 않는다.
 // 모듈을 적재하지 않는 시험·도구는 World 설명에 직접 넣는다:
 //   desc.subsystems = Span<const WorldSubsystemType>(types);   // PlumeWorldSubsystem::Type() 포함
 //
@@ -112,7 +113,7 @@ public:
     PlumeWorldSubsystem& operator=(const PlumeWorldSubsystem&) = delete;
 
     // World subsystem 목록에 넣을 생성 정보다(이름 "Plume", Game·Editor·Tryout·Preview World —
-    // PUD166).
+    // PUD166, 전용 서버 World 제외 — PUD454).
     static WorldSubsystemType Type() noexcept;
 
     // 호스트를 만든다(호스트 난수 seed 0 — PUD167). 오류: 할당 실패.

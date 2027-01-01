@@ -1,4 +1,4 @@
-# 7g. 수신 lane, 봇과 운영 지표
+# 7g. 수신 lane
 
 [표지](README.ko.md) · [7d. 병렬 실행과 규모](07d-ParallelDesign.ko.md) · [7e. 단계와 잰 것](07e-ParallelStages.ko.md)
 
@@ -34,12 +34,7 @@
 
 ## 7.41 봇과 운영 지표(NW9g)
 
-- `NetBot` 프로그램의 `store` 방식과 서버의 `--net-bots`(10.15절), `--sweep`, 서버의 `net.metrics`(10.14절), 필드별 bit의 주석 sink(10장).
-- 봇(`NetLoadBot`)은 이때 `NetLoad`에서 떼어 따로 모듈로 둔다. `NetLoad`는 시험과 벤치만 쓰는 모듈이라 제품 서버 타깃이 의존할 수 없다. 시험용 Actor와 부하 장면은 `NetLoad`에 남는다.
-- 진단의 비용: 단계 0이 0.5% 이하, 단계 1이 3% 이하(10.1절)인지 `NetBench`로 잰다.
-- 실제 소켓의 `send.flush`와 `receive.socket`. Registered I/O, `UDP_SEGMENT`, `SO_REUSEPORT`를 넣을지를 이 숫자로 정해 3.1절에 적는다.
-- 11.7절의 로컬 측정: 게임 서버의 축, 접속 폭주, 한 기계에 서버 여럿, 봇을 다른 프로세스에 둔 것. 다른 빌드가 없는 시간에 잰다.
-- `--plan`(산출서)은 결과 형식만 정하고 계산은 NW21에서 만든다.
+규칙은 [7h장](07h-BotsMetrics.ko.md)의 7.55–7.62절에 있다: 운영 지표(7.56·7.57절), 봇(7.58절), 용량을 재는 도구(7.59절), 측정과 시험(7.60절).
 
 ## 7.52 수신 lane의 구현(NW9f2, NWD187)
 

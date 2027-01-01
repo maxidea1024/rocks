@@ -76,7 +76,29 @@ constexpr CodeFunctionEntry CodeFunctionTable[] = {
     {"rand_int", FrontCodeFunction::SeededRandomInt, 4, 4, "Numeric::SeededRand Integer"},
     {"hash", FrontCodeFunction::Hash, 2, FrontCodeMaxArguments, "Numeric::Hash Integer"},
     {"hash_float", FrontCodeFunction::HashFloat, 2, FrontCodeMaxArguments, "Numeric::Hash Float"},
+    // 시뮬레이션 단계 반복 정보다(op 칸은 연산 표 줄이 아니라 고르는 값 — CodeCallSimStage).
+    {"SimulationStage_GetNumIterations", FrontCodeFunction::SimulationStage, 0, 0, "NumIterations"},
+    {"SimulationStage_GetIterationIndex", FrontCodeFunction::SimulationStage, 0, 0,
+     "IterationIndex"},
+    {"SimulationStage_GetNumLoops", FrontCodeFunction::SimulationStage, 0, 0, "NumLoops"},
+    {"SimulationStage_GetLoopIndex", FrontCodeFunction::SimulationStage, 0, 0, "LoopIndex"},
+    {"SimulationStage_GetNormalizedIterationIndex", FrontCodeFunction::SimulationStage, 0, 0,
+     "NormalizedIteration"},
+    {"SimulationStage_GetNormalizedLoopIndex", FrontCodeFunction::SimulationStage, 0, 0,
+     "NormalizedLoop"},
+    {"SimulationStage_GetInstanceCount", FrontCodeFunction::SimulationStage, 0, 0, "InstanceCount"},
 };
+
+// 단계 반복 정보 함수가 읽는 엔진 상수 이름이다(08.32.6절 PUD513).
+constexpr StringView CodeSimStageIterationIndex = "Engine.SimulationStage.IterationIndex";
+constexpr StringView CodeSimStageNumIterations = "Engine.SimulationStage.NumIterations";
+constexpr StringView CodeSimStageLoopIndex = "Engine.SimulationStage.LoopIndex";
+constexpr StringView CodeSimStageNumLoops = "Engine.SimulationStage.NumLoops";
+constexpr StringView CodeSimStageInstanceCount = "Engine.ExecutionCount";
+constexpr StringView CodeSimStageNormalizedIteration = "NormalizedIteration";
+constexpr StringView CodeSimStageNormalizedLoop = "NormalizedLoop";
+// 정규화는 n ≥ 2일 때만 i / (n − 1)이다(PUD505).
+constexpr int32 CodeSimStageNormalizeMin = 2;
 
 // float 지수 bit mask·가수 bit mask다(isnan·isinf·isfinite).
 constexpr int32 CodeFloatExponentMask = 0x7F800000;
@@ -207,6 +229,11 @@ FrontCodeValue PlumeScriptTranslator::CodeCall(FrontCodeContext& context, const 
     }
 
     const FrontCodeFunction kind = function->kind;
+    // 인자 없는 단계 반복 정보는 모양 검사 앞에서 낮춘다.
+    if (kind == FrontCodeFunction::SimulationStage) {
+        return CodeCallSimStage(context, at, function->op);
+    }
+
     const bool matrixFunction =
         kind == FrontCodeFunction::Mul || kind == FrontCodeFunction::Transpose;
     const FrontCodeType shape = CodeCallShape(arguments);
@@ -330,10 +357,73 @@ FrontCodeValue PlumeScriptTranslator::CodeCall(FrontCodeContext& context, const 
     case FrontCodeFunction::Hash:
     case FrontCodeFunction::HashFloat:
         return CodeCallHash(context, at, kind, function->op, arguments);
+    case FrontCodeFunction::SimulationStage:
+        break;
     }
 
     CodeReport(context, PlumeCompileMessageCode::InternalError, at);
     return FrontCodeValue{};
+}
+
+FrontCodeValue PlumeScriptTranslator::CodeCallSimStage(FrontCodeContext& context,
+                                                       const PlumeCodeNode& at,
+                                                       StringView which) noexcept {
+    // 단계 스크립트 밖에는 정의가 없다(UE도 GPU 계산 스크립트에만 — 08.32.6절).
+    if (!stage_) {
+        CodeReportSubject(context, PlumeCompileMessageCode::UnsupportedFeature, at, at.text);
+        return FrontCodeValue{};
+    }
+
+    const auto read = [&](StringView name) noexcept {
+        FrontCodeValue value;
+        if (!CodeMapReadPath(context, at, name, value)) {
+            // 엔진 상수 표의 이름이라 타입을 모를 수 없다(읽기 실패는 읽기 규칙이 알렸다).
+            CodeReportSubject(context, PlumeCompileMessageCode::InternalError, at, name);
+            return FrontCodeValue{};
+        }
+
+        return value;
+    };
+    const bool normalizeIteration = which == CodeSimStageNormalizedIteration;
+    if (!normalizeIteration && which != CodeSimStageNormalizedLoop) {
+        StringView name = CodeSimStageInstanceCount;
+        if (which == "NumIterations") {
+            name = CodeSimStageNumIterations;
+        } else if (which == "IterationIndex") {
+            name = CodeSimStageIterationIndex;
+        } else if (which == "NumLoops") {
+            name = CodeSimStageNumLoops;
+        } else if (which == "LoopIndex") {
+            name = CodeSimStageLoopIndex;
+        }
+
+        return read(name);
+    }
+
+    // n ≥ 2면 float(i) / float(n − 1), 아니면 0이다(UE 식은 n = 1에서 0/0 — PUD505). 나눗수는
+    // n ≥ 2가 아니면 1로 두어 버리는 쪽에서도 NaN을 만들지 않는다.
+    const FrontCodeValue index =
+        read(normalizeIteration ? CodeSimStageIterationIndex : CodeSimStageLoopIndex);
+    const FrontCodeValue count =
+        read(normalizeIteration ? CodeSimStageNumIterations : CodeSimStageNumLoops);
+    if (index.IsError() || count.IsError()) {
+        return FrontCodeValue{};
+    }
+
+    const PlumeIrValue n = CodeComponent(count, 0);
+    const PlumeIrValue one = builder_.ConstantInt(1);
+    const PlumeIrValue usable = CodeOperate(PlumeCodeOperator::GreaterEqual, PlumeIrType::Int, n,
+                                            builder_.ConstantInt(CodeSimStageNormalizeMin));
+    const PlumeIrValue last = CodeOperate(PlumeCodeOperator::Subtract, PlumeIrType::Int, n, one);
+    const PlumeIrValue pickDivisor[] = {usable, last, one};
+    const PlumeIrValue divisor = builder_.Compute(PlumeVmOp::Select, pickDivisor);
+    const PlumeIrValue quotient =
+        CodeOperate(PlumeCodeOperator::Divide, PlumeIrType::Float,
+                    CodeConvertBase(CodeComponent(index, 0), PlumeIrType::Float),
+                    CodeConvertBase(divisor, PlumeIrType::Float));
+    const PlumeIrValue pickResult[] = {usable, quotient, builder_.ConstantFloat(0.0f)};
+    const PlumeIrValue result[] = {builder_.Compute(PlumeVmOp::Select, pickResult)};
+    return CodeMake(FrontCodeType{PlumeIrType::Float, 1, 1}, result);
 }
 
 FrontCodeValue PlumeScriptTranslator::CodeCallRandom(FrontCodeContext& context,

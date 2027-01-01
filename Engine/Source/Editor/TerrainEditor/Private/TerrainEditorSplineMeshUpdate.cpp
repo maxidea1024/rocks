@@ -13,6 +13,7 @@
 #include <Core/ScopeExit.h>
 #include <Core/Text/StringView.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
+#include <EditorBackend/WorldEditing/PlacedPrefab.h>
 #include <Object/ObjectRegistry.h>
 #include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
@@ -191,14 +192,22 @@ TerrainEditorSplineMeshUpdate::FindOrAddState(const Guid& terrainGuid) noexcept 
 }
 
 void TerrainEditorSplineMeshUpdate::WatchOwners(TerrainWorldSubsystem& subsystem) noexcept {
+    // 레벨에 놓은 prefab의 지형은 맞추지 않는다(Docs/Design/Prefab/38-Pf10Stages.ko.md 16.45.16절).
+    // 맞추면 레벨을 여는 것만으로 메시 Actor가 생긴다. prefab에서 벗어나면 처음 보는 지형이 된다.
     for (usize index = states_.Size(); index > 0; --index) {
-        if (subsystem.FindInfo(states_[index - 1].terrainGuid) == nullptr) {
+        const TerrainInfo* const info = subsystem.FindInfo(states_[index - 1].terrainGuid);
+        if (info == nullptr || editor::IsPlacedPrefabObject(world_, info->Owner())) {
             (void)states_.TryRemoveAtSwap(index - 1);
         }
     }
 
     for (usize index = 0; index < subsystem.InfoCount(); ++index) {
         const Guid guid = subsystem.InfoAt(index).TerrainGuid();
+        if (editor::IsPlacedPrefabObject(world_, subsystem.InfoAt(index).Owner())) {
+            subsystem.FinishSplineMeshUpdate(guid);
+            continue;
+        }
+
         const auto key = TerrainSplineMeshUpdate::OwnerKey(world_, guid);
         // 지금 빌릴 수 없는 지형은 다음에 본다.
         if (!key) {

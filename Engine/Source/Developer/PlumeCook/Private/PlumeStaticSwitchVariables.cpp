@@ -7,11 +7,11 @@
 #include <Plume/PlumeAttributeBinding.h>
 #include <Plume/PlumeBindingNames.h>
 #include <Plume/PlumeMaterialStaticBoolParameter.h>
+#include <Plume/PlumeRendererMaterialAccess.h>
 #include <Plume/PlumeRendererMaterialParameters.h>
 #include <Plume/PlumeRendererProperties.generated.h>
 #include <Plume/PlumeRendererProperties.h>
 #include <Plume/PlumeResolveStaticBool.h>
-#include <Plume/PlumeSpriteRendererProperties.h>
 
 // static bool 머티리얼 binding의 변수 모드 값이다(Docs/Design/Plume/10-Renderers/
 // 10.19-Pu6dMaterialContract.ko.md 10.19.5절).
@@ -21,7 +21,8 @@ namespace {
 
 #if ROCKS_WITH_EDITOR_DATA
 
-// 렌더러 하나를 slot 이미터 이름 emitterName으로 푼다(Sprite가 아니면 out을 비운다).
+// 렌더러 하나를 slot 이미터 이름 emitterName으로 푼다(머티리얼 매개변수가 없는 종류면 out을
+// 비운다 — Sprite·Ribbon·Mesh가 가진다).
 Result<void> ResolveStaticSwitchOne(ObjectRegistry& registry, const ObjectAccessContext& access,
                                     const PlumeCompiledSystemData& compiled, ObjectHandle renderer,
                                     StringView emitterName, Array<Optional<bool>>& out) noexcept {
@@ -34,13 +35,14 @@ Result<void> ResolveStaticSwitchOne(ObjectRegistry& registry, const ObjectAccess
         return Result<void>::Failure(value.Error());
     }
 
-    const PlumeSpriteRendererProperties* sprite = value.Value()->AsSprite();
-    if (sprite == nullptr) {
+    const PlumeRendererMaterialParameters* parameters =
+        PlumeRendererMaterialParametersOf(*value.Value());
+    if (parameters == nullptr) {
         return Result<void>::Success();
     }
 
     const PlumeRendererSourceMode sourceMode = value.Value()->SourceMode();
-    const auto& bindings = sprite->materialParameters.staticBoolParameters;
+    const auto& bindings = parameters->staticBoolParameters;
     if (auto reserved = out.TryReserve(bindings.Size()); !reserved) {
         return reserved;
     }

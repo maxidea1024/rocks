@@ -84,7 +84,13 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/Prefab/Private/PrefabBodyNodes.h",
         "Engine/Source/Runtime/Prefab/Private/PrefabOverrideApply.h",
         "Engine/Source/Runtime/EngineAudio/Private/AudioChunkCache.h",
+        // 시험이 창의 요소와 높이 조절을 직접 본다(Docs/Design/GameConsole.ko.md 7장).
+        "Engine/Source/Runtime/GameConsole/Private/GameConsoleHandle.h",
+        "Engine/Source/Runtime/GameConsole/Private/GameConsoleRoot.h",
+        "Engine/Source/Runtime/GameConsole/Private/GameConsoleWindow.h",
         // 시험이 handshake·상태 wire·World 복제를 세션 없이 직접 돌린다(GameNetworking — EngineModular 링크).
+        "Engine/Source/Runtime/NetBots/Private/NetBotGroup.h",
+        "Engine/Source/Runtime/NetDiagnostics/Private/NetMetricsText.h",
         "Engine/Source/Runtime/NetReplication/Private/NetClientReferences.h",
         "Engine/Source/Runtime/NetReplication/Private/NetCompareReferences.h",
         "Engine/Source/Runtime/NetReplication/Private/NetLevelWire.h",
@@ -107,6 +113,7 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/NetGame/Private/NetRosterText.h",
         "Engine/Source/Runtime/NetGame/Private/NetSchemaCompare.h",
         "Engine/Source/Runtime/NetGame/Private/NetSchemaDigest.h",
+        "Engine/Source/Runtime/NetGame/Private/NetServerBots.h",
         "Engine/Source/Runtime/NetGame/Private/NetWorldReceiver.h",
         "Engine/Source/Runtime/NetGame/Private/NetWorldReplication.h",
         // 시험이 OS 파일 끌기 단계 규칙(Enter·Over·Leave·Drop)을 OLE 없이 직접 돌린다(UiToolkit 36장).
@@ -200,6 +207,8 @@ public static partial class PolicyChecks
         // 시험이 접속할 때 견주는 콘텐츠 해시를 칸마다 바꿔 본다(GameNetworking 6.69절 — EngineModular 링크).
         "Engine/Source/Developer/LevelAssetsEditor/Private/LevelContentHash.h",
         "Engine/Source/Developer/PrefabEditor/Private/PrefabContentHash.h",
+        // 시험이 셀 표를 쿠킹 없이 만들어 칸마다 어긋내 본다(WorldStreaming 3.12절 — EngineModular 링크).
+        "Engine/Source/Developer/LevelAssetsEditor/Private/StreamingCellTableBuilder.h",
         // 시험이 레벨 메시 묶기의 기록과 묶는 규칙, 명령 인수를 직접 돌린다(Prefab 35장 — EngineModular 링크).
         "Engine/Source/Developer/LevelMeshBatching/Private/MeshBatchGroups.h",
         "Engine/Source/Developer/LevelMeshBatching/Private/MeshBatchRecord.h",
@@ -447,6 +456,9 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/PlumeCompiler/Private/PlumeSystemCompileKeyBytes.h",
         // 시험이 너겟 위 컴파일 캐시를 쿠킹 처리기 없이 직접 만든다(Plume PU5h3b2 — 8.22.12절).
         "Engine/Source/Developer/PlumeCook/Private/PlumeNuggetCompileCache.h",
+        // 시험이 컬렉션 읽기 모으기와 미리 연 해석기를 직접 부른다(Plume PU11a1 — 12.11절, EngineModular 링크).
+        "Engine/Source/Developer/PlumeCook/Private/PlumeCookCollectionReads.h",
+        "Engine/Source/Developer/PlumeCook/Private/PlumeCookCollectionResolver.h",
         // 시험이 ParticleRead 실행 객체를 실패하는 할당자로 직접 만든다(Plume PU8f5 — 9.16.11절, EngineModular 링크).
         "Engine/Source/Runtime/Plume/Private/PlumeParticleReadPortRuntime.h",
         // 시험이 Camera 실행 객체를 실패하는 할당자로 직접 만든다(Plume PU8g1 — 9.18.10절, 위 ParticleRead와 같은 까닭).
@@ -533,8 +545,10 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/PolyteBuild/Private/PolyteWorkMesh.h",
         "Engine/Source/Runtime/NetGame/Private/NetComponentWriter.h",
         "Engine/Source/Runtime/PlumeRender/Private/PlumeRendererStates.h",
-        "Engine/Source/Runtime/PlumeRender/Private/PlumeSpriteFrameBuilder.h",
-        "Engine/Source/Runtime/PlumeRender/Private/PlumeSpriteMaterials.h",
+        "Engine/Source/Runtime/PlumeRender/Private/PlumeParticleFrameBuilder.h",
+        // 시험이 World 등록부 에셋 찾기와 Ribbon 정점 다시 만들기를 직접 부른다(Plume PU6 — 10.21절, EngineModular 링크).
+        "Engine/Source/Runtime/PlumeRender/Private/PlumeRegistryAssetLookup.h",
+        "Engine/Source/Runtime/PlumeRender/Private/PlumeRibbonVertexUpdate.h",
         "Engine/Source/Runtime/Renderer/Private/RendererVirtualShadowDraws.h",
         "Engine/Source/Runtime/TextLayoutBackend/Private/TextLibraries.h",
         "Engine/Source/Runtime/WebBrowserChromium/Private/ChromiumFactory.h",

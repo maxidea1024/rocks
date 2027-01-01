@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Plume/PlumeCompiledCollectionData.h>
+#include <Plume/PlumeCompiledCollectionParameterData.h>
 #include <Plume/PlumeCompiledPortSourceData.h>
 #include <Plume/PlumeCompiledScriptPorts.h>
 #include <Plume/PlumeCompiledStaticVariable.h>
@@ -36,6 +38,10 @@
 // - portSources: 포트 근원 테이블이다(처음 쓰인 차례 — Docs/Design/Plume/09-DataPorts/
 //   09.9-Pu8cPortCook.ko.md 9.9.2절, 형식 구역 PortSources). 원소의 source가 이 번호다.
 //   portBindings와 함께 채우고 함께 비운다.
+// - collections·collectionParameters: 읽은 매개변수 컬렉션과 그 매개변수다(Docs/Design/Plume/
+//   12-GameplayIntegration/12.11-Pu11a1CollectionCompile.ko.md 12.11.5절·12.11.7절 — 근원
+//   Collection의 index·포트 근원 Collection의 이름이 가리킨다). 결합이 처음 만난 차례로 더하고,
+//   형식 쓰기가 형식 순회 차례로 번호를 다시 매긴다. 이름은 컬렉션 철자다.
 //
 // 사용 예:
 //   auto compiled = CompilePlumeSystem(request);
@@ -65,6 +71,8 @@ struct ROCKS_PLUMECOMPILER_API PlumeCompiledSystem {
     Array<PlumeCompiledStaticVariable> staticVariables;
     Array<PlumeCompiledScriptPorts> portBindings;
     Array<PlumeCompiledPortSourceData> portSources;
+    Array<PlumeCompiledCollectionData> collections;
+    Array<PlumeCompiledCollectionParameterData> collectionParameters;
 };
 
 } // namespace rocks

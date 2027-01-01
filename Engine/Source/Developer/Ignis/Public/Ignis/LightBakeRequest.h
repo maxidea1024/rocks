@@ -81,9 +81,16 @@ struct LightBakeRequest {
     CancelToken cancel;
     // 비어 있으면 이 실행 파일 옆에서 IgnisWorker를 찾는다.
     StringView workerPath;
+    // worker의 일이 이 시간 동안 나아가지 않거나, 판을 묻는 worker가 이 시간 안에 답하지 않으면
+    // 멈춘 것으로 보고 끝낸다. 0이면 끝없이 기다린다.
     uint32 stallLimitMilliseconds = DefaultBakeWorkerStallMilliseconds;
     // worker의 명령줄 끝에 더 붙일 인자다(시험용).
     Span<const StringView> extraWorkerArguments;
+    // 굽기 스레드가 끝났다고 알리기 바로 앞에 그 스레드에서 부른다(시험용 — 14.20.10절). 다시
+    // 띄운 굽기마다 한 번이다. 돌아올 때까지 그 굽기는 끝나지 않은 것이고, 세션을 부수면
+    // 돌아오기를 기다린다. bakeThreadEndingContext는 세션보다 오래 산다.
+    void (*bakeThreadEnding)(void* context) noexcept = nullptr;
+    void* bakeThreadEndingContext = nullptr;
 };
 
 } // namespace rocks

@@ -26,6 +26,7 @@ void DetachedValue::Reset() noexcept {
     ++generation_;
     ops_ = nullptr;
     enter_ = nullptr;
+    decode_ = {};
     field_ = nullptr;
     effectiveFlags_ = 0;
     acceptsReadOnly_ = false;
@@ -83,6 +84,25 @@ Result<void> DetachedValue::ResetToDefault() noexcept {
     ops_->destroy(memory.Value());
     static_cast<void>(allocator_->Deallocate(memory.Value()));
     return Result<void>::Success();
+}
+
+Result<void> DecodeDetached(ConstructionContext& construction, DetachedValue& box,
+                            const FieldView& field, FieldDecodeContext& context) noexcept {
+    if (box.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 상자는 강한 참조를 담지 않으므로 소유 객체가 없다.
+    if (const RuntimeExternalFieldOps* external = box.decode_.external) {
+        return external->decodeValue(*external, &construction, ObjectHandle{}, box.storage_, field,
+                                     context);
+    }
+
+    if (box.decode_.function == nullptr) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    return box.decode_.function(construction, box.storage_, field, context);
 }
 
 PreparedAttach::~PreparedAttach() {
@@ -189,7 +209,7 @@ Result<void> PathCursor::LocateStruct(void* value) noexcept {
 }
 
 Result<void> PathCursor::DetachValue(const RuntimeValueOps& ops, const void* value,
-                                     DetachedPathFunction enter) noexcept {
+                                     DetachedPathFunction enter, DetachedDecode decode) noexcept {
     // 자리 찾기는 강한 참조를 담은 struct에만 쓴다(복사할 수 있는 값은 상자로 기록한다).
     if (!ops.copy || !ops.swap || place_ != nullptr) {
         return Fail(ErrorCode::Unsupported, PropertyPathError::NotCopyable);
@@ -260,6 +280,7 @@ Result<void> PathCursor::DetachValue(const RuntimeValueOps& ops, const void* val
     ++box.generation_;
     box.ops_ = &ops;
     box.enter_ = enter;
+    box.decode_ = decode;
     box.lease_ = Move(lease.Value());
     box.field_ = frame.field;
     box.effectiveFlags_ = frame.effectiveFlags;
@@ -319,7 +340,8 @@ Result<void> PathCursor::AttachValue(const RuntimeValueOps& ops, void* value) no
 
 Result<void> PathCursor::DetachExternal() noexcept {
     const RuntimeExternalFieldOps& external = *topOps_->external;
-    return DetachValue(*external.slot->value, nullptr, external.enter);
+    return DetachValue(*external.slot->value, nullptr, external.enter,
+                       DetachedDecode{nullptr, &external});
 }
 
 Result<void> PathCursor::AttachExternal() noexcept {

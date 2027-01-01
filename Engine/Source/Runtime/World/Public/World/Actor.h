@@ -34,6 +34,7 @@ namespace detail {
 struct LevelGraphTestAccess;
 struct LevelStripAccess;
 struct EntityRemapAccess;
+class VanishedComponentRelocation;
 } // namespace detail
 
 class ActorDuplicateContext;
@@ -1028,6 +1029,8 @@ private:
     friend struct detail::LevelStripAccess;
     // 복제 사본의 Entity ID를 다시 매긴다(WorldEntityRemap.cpp — LevelPackage 6.10절).
     friend struct detail::EntityRemapAccess;
+    // 선언이 사라진 root의 자리를 새 root에 준다(World/VanishedComponents.h).
+    friend class detail::VanishedComponentRelocation;
 
 protected:
     // --- 프레임워크 내부 hook(Docs/Design/EngineRuntime 17.8절 ERD19) ---

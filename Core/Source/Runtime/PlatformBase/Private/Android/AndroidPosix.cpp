@@ -54,6 +54,44 @@ int PosixFullSync(int descriptor) noexcept {
     return fsync(descriptor);
 }
 
+// "전체 resident 공유 …"를 쪽 수로 적은 한 줄이다.
+bool PosixTryProcessResidentMemory(uint64& bytes) noexcept {
+    int descriptor = -1;
+    do {
+        descriptor = open("/proc/self/statm", O_RDONLY | O_CLOEXEC);
+    } while (descriptor < 0 && errno == EINTR);
+    if (descriptor < 0) {
+        return false;
+    }
+
+    char text[128];
+    ssize_t count = 0;
+    do {
+        count = read(descriptor, text, sizeof(text));
+    } while (count < 0 && errno == EINTR);
+    (void)close(descriptor);
+
+    ssize_t at = 0;
+    while (at < count && text[at] != ' ') {
+        ++at;
+    }
+
+    ++at;
+    const ssize_t begin = at;
+    uint64 pages = 0;
+    for (; at < count && text[at] >= '0' && text[at] <= '9'; ++at) {
+        pages = pages * 10 + static_cast<uint64>(text[at] - '0');
+    }
+
+    const long pageBytes = sysconf(_SC_PAGESIZE);
+    if (at <= begin || pageBytes <= 0) {
+        return false;
+    }
+
+    bytes = pages * static_cast<uint64>(pageBytes);
+    return true;
+}
+
 uint64 PosixThreadId() noexcept {
     return static_cast<uint64>(gettid());
 }

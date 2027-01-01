@@ -1722,6 +1722,14 @@ void PrimitiveComponent::NotifyNavigationDataChanged() noexcept {
     SendNavigationElementChange(NavElementChange::DataChanged);
 }
 
+void PrimitiveComponent::NotifyNavigationGeometryReplaced() noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    if (HasWorld() && GetWorld().Kind() == WorldKind::Editor && IsNavigationGeometryPending()) {
+        NotifyNavigationDataChanged();
+    }
+#endif
+}
+
 void PrimitiveComponent::NotifyNavigationInstancesChanged(
     Span<const Transform> transforms) noexcept {
     if (!HasWorld() || !IsRegistered()) {

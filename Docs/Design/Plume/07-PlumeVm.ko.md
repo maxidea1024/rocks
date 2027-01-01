@@ -247,7 +247,7 @@ register는 형이 없는 32 bit slot이다(UE와 같다). float를 int 연산�
 
   `asin`은 `sqrt((1 − a)(1 + a))`와 나눗셈의 반올림이 `atan2` 앞에 쌓여 상한이 3이다. `pow`는 7.12절 식(`exp2(b × log2 a)`)을 float로 계산하므로 지수 `t = b × log2 a`의 상대 오차가 결과에 `|t|`배로 커진다. 상한을 `|t|`에 비례하게 둔 것은 UE VectorVM(같은 식, 근사 명령)보다 나쁘지 않은 범위에서 double-float 계산 비용을 피한 결정이다. |a| > 8192의 삼각 함수는 결정적이지만 정확도를 보장하지 않는다.
 - **`DeterministicMath`와 관계.** Core `DeterministicMath`는 쿠킹용 스칼라 double 함수다(호스트 무관 bit). VM은 행 단위 SIMD float가 필요해 핵을 따로 둔다(메모리 "No duplicate shared utilities"의 예외 사유 — 정밀도·형·폭이 다름). 시험은 `DeterministicMath`를 정확도 기준값으로 쓴다.
-- **해시·난수.** `H(x)`: `x ^= x >> 16; x *= 0x7FEB352D; x ^= x >> 15; x *= 0x846CA68B; x ^= x >> 16`(32 bit 정수). `Rand01(seed, r, site) = (H(H(H(seed) ^ r) ^ site) >> 8) × 2⁻²⁴`이고 [0, 1)이다. `seed`는 실행 인자, `r`은 행 번호, `site`는 그 명령의 code word offset이다. GPU 경로(PU9)도 같은 식이다(CPU·GPU 같은 난수 — 개선).
+- **해시·난수.** `H(x)`: `x ^= x >> 16; x *= 0x7FEB352D; x ^= x >> 15; x *= 0x846CA68B; x ^= x >> 16`(32 bit 정수). `Rand01(seed, r, site) = (H(H(H(seed) ^ r) ^ site) >> 8) × 2⁻²⁴`이고 [0, 1)이다. `seed`는 실행 인자, `r`은 행 번호, `site`는 그 명령의 code word offset이다. GPU 경로(PU9)는 같은 해시 꼴이되 `site`가 IR 명령 번호이고 행 순서가 원자 압축으로 달라져 CPU와 bit가 같지 않다(8.25.4절, PUD475).
 - **simplex noise.** Gustavson 식(1D·2D·3D)에 격자 기울기를 표 대신 `H`로 고른다: 격자 정수 좌표 (i, j, k)의 해시 `H(H(H(i) ^ j) ^ k)`(낮은 차원은 앞 항만). 1D 기울기는 `1 + (h & 7)`에 bit 3 부호, 2D는 8방향, 3D는 12 모서리 방향. 배율은 1D 0.395, 2D 70, 3D 32이고 결과를 [−1, 1]로 자른다. 기준 값 golden은 이 식의 C++ 스칼라 기준 구현으로 만든다.
 
 ## 7.14 실행

@@ -200,6 +200,12 @@
     "LevelEditor.KeepSimulationChanges.NothingUpdated": {
       "source": "No properties were copied"
     },
+    "LevelEditor.KeepSimulationChanges.PlacedPrefabs": {
+      "source": "{Count, plural, one {# actor belongs} other {# actors belong}} to a prefab instance and cannot be edited in the level yet",
+      "args": {
+        "Count": "number"
+      }
+    },
     "LevelEditor.LevelScript.AddEvent.NoEvents": {
       "source": "The actor has no events."
     },
@@ -593,6 +599,9 @@
         "N": "number"
       }
     },
+    "LevelEditor.Viewport.RebuildNavigation": {
+      "source": "NAVMESH NEEDS TO BE REBUILT"
+    },
     "LevelEditor.Viewport.ResidencyOne": {
       "source": "1 mip level missing"
     },
@@ -737,6 +746,9 @@
     },
     "Outliner.Drop.Onto": {
       "source": "{Target}. {Reason}"
+    },
+    "Outliner.Drop.PlacedPrefab": {
+      "source": "Actors of a prefab instance cannot be moved or attached in the level yet"
     },
     "Outliner.Drop.Root": {
       "source": "Move to root"

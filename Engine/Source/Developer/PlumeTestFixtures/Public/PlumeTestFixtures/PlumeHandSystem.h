@@ -18,6 +18,7 @@
 #include <Plume/PlumeTypeRegistry.h>
 #include <PlumeVm/PlumeVmProgramBuilder.h>
 
+#include <stdio.h>
 #include <string.h>
 
 // 손으로 조립한 시스템이다(PlumeVmProgramBuilder — Docs/Design/Plume/08-Simulation/
@@ -109,6 +110,10 @@ inline constexpr uint64 HostSeed = 7;
 inline constexpr const char* DisabledTemplate = "System batch disabled: {Reason} ({Error})";
 inline constexpr const char* GpuTemplate =
     "Emitter {Name} uses GPU simulation, which is not supported yet; the emitter is disabled";
+// 설정 simTarget과 컴파일 GPU kernel 유무가 어긋남(08.27.4절).
+inline constexpr const char* GpuMismatchTemplate =
+    "Emitter {Name} simulation target does not match its compiled GPU kernel; the emitter is "
+    "disabled";
 inline constexpr const char* InterpolatedTemplate =
     "Emitter {Name} interpolated spawn setting does not match its compiled spawn script; it is "
     "disabled";
@@ -721,6 +726,30 @@ public:
         return matches;
     }
 
+    // level 이상(Warning이면 Warning·Error·Fatal)의 기록 수다.
+    uint32 CountAtLeast(LogLevel level) const noexcept {
+        uint32 matches = 0;
+        for (uint32 index = 0; index < count; ++index) {
+            if (levels[index] >= level) {
+                ++matches;
+            }
+        }
+
+        return matches;
+    }
+
+    // level 이상 기록 가운데 앞의 skip개를 건너뛴 나머지 글(template)을 stderr에 찍는다(시험이
+    // 기대와 다를 때 원인 진단용).
+    void PrintAtLeast(LogLevel level, uint32 skip) const noexcept {
+        uint32 seen = 0;
+        for (uint32 index = 0; index < count; ++index) {
+            if (levels[index] >= level && seen++ >= skip) {
+                fprintf(stderr, "  log %u \"%s\"\n", static_cast<uint32>(levels[index]),
+                        templates[index]);
+            }
+        }
+    }
+
     LogLevel levels[MaxRecords]{};
     char templates[MaxRecords][TextBytes]{};
     uint32 count = 0;
@@ -750,6 +779,18 @@ struct BatchLogs {
     uint32 Count(const char* text) noexcept {
         (void)logs.Pump();
         return capture.Count(LogLevel::Warning, text);
+    }
+
+    // 경고 이상 기록 수다(어떤 경고도 없어야 하는 시험).
+    uint32 WarningCount() noexcept {
+        (void)logs.Pump();
+        return capture.CountAtLeast(LogLevel::Warning);
+    }
+
+    // 앞의 skip개를 건너뛴 경고 이상 기록을 찍는다(WarningCount가 기대와 다를 때).
+    void PrintWarnings(uint32 skip) noexcept {
+        (void)logs.Pump();
+        capture.PrintAtLeast(LogLevel::Warning, skip);
     }
 
     SystemAllocator allocator;

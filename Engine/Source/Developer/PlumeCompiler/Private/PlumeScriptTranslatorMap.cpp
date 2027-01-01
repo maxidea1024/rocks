@@ -6,6 +6,7 @@
 #include <Platform/Memory.h>
 #include <Plume/PlumeAttributeDefaults.h>
 #include <Plume/PlumeEngineConstants.h>
+#include <Plume/PlumeEngineValue.h>
 #include <Plume/PlumeTypeLayout.h>
 #include <Plume/PlumeTypeRegistry.h>
 #include <PlumeSchema/PlumePinType.h>
@@ -40,6 +41,15 @@ bool MapStartsWithAny(StringView text, Span<const StringView> prefixes) noexcept
     }
 
     return false;
+}
+
+// 시뮬레이션 단계 반복 정보 엔진 상수인가(08.32.6절 PUD513).
+bool MapIsSimStageConstant(StringView text) noexcept {
+    auto value = PlumeFindEngineValue(text);
+    return value && (value.Value() == PlumeEngineValue::SimStageIterationIndex ||
+                     value.Value() == PlumeEngineValue::SimStageNumIterations ||
+                     value.Value() == PlumeEngineValue::SimStageLoopIndex ||
+                     value.Value() == PlumeEngineValue::SimStageNumLoops);
 }
 
 bool MapIsAttribute(StringView text) noexcept {
@@ -117,6 +127,12 @@ uint32 PlumeScriptTranslator::ReadParameter(Name name, PlumeTypeId type, uint32 
     // 시스템·이미터 단계는 입자 이름공간을 읽지 못한다(UE IsValidNamespaceForReading — PU4e1).
     if (instance_ && MapIsAttribute(text)) {
         Report(PlumeCompileMessageCode::InvalidReadNamespace, node, pin, text);
+        return ErrorValue();
+    }
+
+    // DirectSet 단계의 thread 번호는 입자 행이 아니다(범위 밖·살아 있지 않은 행 — PUD507).
+    if (stageBlocksParticles_ && MapIsAttribute(text)) {
+        Report(PlumeCompileMessageCode::UnsupportedFeature, node, pin, text);
         return ErrorValue();
     }
 
@@ -313,6 +329,12 @@ uint32 PlumeScriptTranslator::ReadExternal(StringView text, PlumeTypeId type, Gu
     // uniform 테이블을 지나지 않는다).
     if (PortParameterNamed(text)) {
         Report(PlumeCompileMessageCode::TypeMismatch, node, pin, text);
+        return ErrorValue();
+    }
+
+    // 단계 반복 정보는 시뮬레이션 단계 스크립트만 읽는다(08.32.6절 PUD513).
+    if (!stage_ && MapIsSimStageConstant(text)) {
+        Report(PlumeCompileMessageCode::UnsupportedFeature, node, pin, text);
         return ErrorValue();
     }
 
@@ -536,6 +558,13 @@ uint32 PlumeScriptTranslator::UniformValue(StringView text, PlumeTypeId type, bo
 
 uint32 PlumeScriptTranslator::ReadAttribute(Name name, StringView text, PlumeTypeId type,
                                             uint32 defaultValue, Guid node, Name pin) noexcept {
+    // DirectSet 단계는 Input 노드 Attribute 용도·수식 이름으로도 입자를 읽지 못한다(PUD507 —
+    // ReadParameter와 같은 검사, 이 길은 그것을 거치지 않는다).
+    if (stageBlocksParticles_ && MapIsAttribute(text)) {
+        Report(PlumeCompileMessageCode::UnsupportedFeature, node, pin, text);
+        return ErrorValue();
+    }
+
     // Input 노드 Attribute 용도도 수식 이름을 가른다(맵 사슬이 없으므로 head는 없다 — PU4d2).
     Name source;
     const FrontModifier modifier = ModifierOf(text, source, node, pin);
@@ -705,7 +734,8 @@ uint32 PlumeScriptTranslator::AttributeInput(const FrontAttribute& attribute) no
 bool PlumeScriptTranslator::DefersMissing(StringView text) const noexcept {
     return request_.deferMissingAttributes &&
            (request_.role == PlumeScriptRole::ParticleUpdate ||
-            request_.role == PlumeScriptRole::ParticleEvent) &&
+            request_.role == PlumeScriptRole::ParticleEvent ||
+            request_.role == PlumeScriptRole::ParticleSimulationStage) &&
            MapIsAttribute(text);
 }
 
@@ -1117,12 +1147,24 @@ uint32 PlumeScriptTranslator::WriteParameter(uint32 at, uint32 head, Name name, 
         return head;
     }
 
+    // DirectSet 단계는 입자 속성을 쓰지 못한다(PUD507).
+    if (stageBlocksParticles_ && MapIsAttribute(text)) {
+        Report(PlumeCompileMessageCode::UnsupportedFeature, node, pin, text);
+        return head;
+    }
+
     Name source;
     const bool modified =
         MapIsAttribute(text) && ModifierOf(text, source, node, pin) != FrontModifier::None;
     // 수식 속성은 엔진이 채운다(PUD72).
     if (text == TranslatorParticleIdName || text == TranslatorParticleUniqueIdName || modified) {
         Report(PlumeCompileMessageCode::EngineManagedWrite, node, pin, text);
+        return head;
+    }
+
+    // DirectSet 단계는 입자를 남기거나 죽이지 못한다(입자 데이터셋을 출력하지 않음 — PUD507).
+    if (stageBlocksParticles_ && name == dataInstanceAlive_) {
+        Report(PlumeCompileMessageCode::UnsupportedFeature, node, pin, text);
         return head;
     }
 
@@ -1250,6 +1292,7 @@ bool PlumeScriptTranslator::Commit(uint32 head, Guid node) noexcept {
     if (LatestWrite(head, dataInstanceAlive_, alive) && !values_[alive].IsError()) {
         // 쓰기가 bool만 받는다(WriteParameter) — 성분은 bool 하나다.
         mask = Components(alive)[0];
+        writesAlive_ = true;
     } else if (request_.spawnLink == PlumeSpawnLink::Update) {
         // 쓰지 않았으면 처음 값 = 생성 쪽 마스크 자리다(UE MapUpdate.DataInstance 옮기기).
         const uint32 initial = LinkSlotValue(PlumeLinkSlot::SpawnAlive);
@@ -1260,6 +1303,11 @@ bool PlumeScriptTranslator::Commit(uint32 head, Guid node) noexcept {
 
     // 이벤트 쓰기는 입자 데이터셋 출력 앞이다(UE 스크립트 끝 WriteDataSet — 08.21.3절).
     CommitEvents();
+    // DirectSet 단계는 입자 데이터셋을 출력하지 않는다(입자 쓰기는 위에서 막았다 — PUD507).
+    if (stageBlocksParticles_) {
+        return true;
+    }
+
     builder_.AcquireIndex(0, mask);
     if (collect_) {
         return true;

@@ -208,8 +208,8 @@ private:
 //   cache.Flush(); cache.Close();
 // 계약:
 // - Open의 mode는 FileOpenMode의 ReadWriteExisting(기존 파일, 없으면 NotFound), CreateNew(이미
-//   있으면 AlreadyExists), CreateAlways(있으면 비우고 만든다)만 받는다. ReadExisting은
-//   InvalidArgument다.
+//   있으면 AlreadyExists), CreateAlways(있으면 비우고 만든다)만 받는다. ReadExisting과
+//   Append는 InvalidArgument다(자리를 지정해 쓰므로 끝에 붙인다는 뜻이 없다).
 //   경로 규약은 FileSystem::Open과 같다. 새 파일의 권한은 동기 File과 같다.
 // - 파일 끝을 넘는 offset에 쓰면 파일이 늘어나며 그 사이는 0으로 채워진다(OS 의미).
 // - Flush는 이미 완료된 쓰기를 저장 장치까지 내리는 동기 호출이다(Windows FlushFileBuffers, macOS

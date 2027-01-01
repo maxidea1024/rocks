@@ -7,7 +7,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <LevelAssets/StreamingActorDescriptor.generated.h>
 #include <LevelAssets/StreamingCellLimits.h>
-#include <LevelAssets/StreamingCellRecord.generated.h>
+#include <LevelAssets/StreamingCellRecord.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
@@ -470,10 +470,21 @@ private:
         return MatchExpandedReferences();
     }
 
-    // 펼친 노드를 가리키는 Actor의 행은 배치를 하나라도 가리켜야 한다. 어느 배치인지는 펼치지 않은
-    // 쿠킹에서 알 수 없다.
+    // 펼친 노드를 가리키는 Actor의 행은 배치를 하나라도 가리킨다. 아니면 저장할 때 그 노드를 찾지
+    // 못해 지켜 둔 참조다(Docs/Design/Prefab/38-Pf10Stages.ko.md 16.45.16절). 다시 저장해도
+    // 같으므로 경고 하나를 내고 그 Actor만의 셀로 나눈다. 게임에서는 노드가 같은 셀에 있을 때만
+    // 이어진다.
     Result<void> MatchExpandedReferences() noexcept {
+        uint32 missing = 0;
+        Guid first;
+        ObjectHandle previous;
         for (const ObjectHandle referrer : referrers_) {
+            // 객체의 행은 이어져 있다.
+            if (referrer == previous) {
+                continue;
+            }
+
+            previous = referrer;
             uint32 own = 0;
             auto located = FindRow(referrer, own);
             if (!located) {
@@ -491,11 +502,21 @@ private:
             }
 
             if (!placed) {
-                return Stale(row.entity, "a reference to a placed prefab is missing");
+                first = missing == 0 ? row.entity : first;
+                ++missing;
             }
         }
 
-        return Result<void>::Success();
+        if (missing == 0) {
+            return Result<void>::Success();
+        }
+
+        Log::Warning(LogLevelStreamingSplit,
+                     "Level {Level} has {Count} objects (first in entity {Entity}) that reference "
+                     "prefab nodes missing when the level was saved; the references are null in "
+                     "the game unless the nodes load in the same cell",
+                     state_.level.value, missing, first);
+        return Warn(AssetDiagnosticCode::UnresolvedEntityReference, AssetId{});
     }
 
     // object가 든 Actor의 행 번호다. 이 Level의 저장 Actor 아래가 아니거나 쿠킹이 빼는 객체면

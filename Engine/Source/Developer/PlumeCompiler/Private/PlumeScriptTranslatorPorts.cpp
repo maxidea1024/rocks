@@ -35,7 +35,6 @@ constexpr StringView PortSeparator = ".";
 // 포트 원소를 만들지 않는 외부 이름공간이다(9.8.4절 읽기 2).
 constexpr StringView PortEnginePrefix = "Engine.";
 constexpr StringView PortArrayPrefix = "Array.";
-constexpr StringView PortCollectionPrefix = "NPC.";
 
 PlumePortTargets PortTargetOf(PlumeSimTarget target) noexcept {
     return target == PlumeSimTarget::Gpu ? PlumePortTargets::Gpu : PlumePortTargets::Cpu;
@@ -346,13 +345,14 @@ bool PlumeScriptTranslator::PortExternalRead(uint32 node, Name name, PlumeTypeId
         // 엔진이 주는 포트 값은 없다.
         ReportType(PlumeCompileMessageCode::UnsupportedType, id, pin, type);
         out = ErrorValue();
-    } else if (text.StartsWith(PortArrayPrefix, StringComparison::CaseSensitive) ||
-               text.StartsWith(PortCollectionPrefix, StringComparison::CaseSensitive)) {
-        // 배열 포트(PU8f)·매개변수 모음(PU11)이 근원을 더한다. 포트는 0으로 채울 수 없다.
+    } else if (text.StartsWith(PortArrayPrefix, StringComparison::CaseSensitive)) {
+        // 배열 포트(PU8f)가 근원을 더한다. 포트는 0으로 채울 수 없다.
         Report(PlumeCompileMessageCode::UnsupportedFeature, id, pin, text);
         out = ErrorValue();
     } else {
-        // User.과 입자 스크립트의 System.·이미터 이름은 실행이 이름으로 묶는 원소다.
+        // User.·NPC.(매개변수 컬렉션 — Docs/Design/Plume/12-GameplayIntegration/
+        // 12.11-Pu11a1CollectionCompile.ko.md 12.11.6절)과 입자 스크립트의 System.·이미터 이름은
+        // 합성이 이름으로 근원을 묶는 원소다.
         out = ParameterPortValue(node, name, type, id, pin);
     }
 

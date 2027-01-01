@@ -272,8 +272,11 @@ TEST(Plume_SystemBatchDisabledEmitters) {
         HandSettings hand(data);
         hand.emitters[0].interpolatedSpawn = PlumeInterpolatedSpawnMode::Interpolation;
         hand.emitters[1].simTarget = PlumeSimTarget::Gpu;
+        // GPU 이미터의 컴파일 결과는 kernel을 가진다(08.27.4절 — 없으면 어긋남 경고).
+        data.emitters[1].hasGpuKernel = true;
         UniquePtr<PlumeSystemBatch> batch = MakeBatch(hand.settings);
         CHECK(logs.Count(GpuTemplate) == 1);
+        CHECK(logs.Count(GpuMismatchTemplate) == 0);
         CHECK(logs.Count(InterpolatedTemplate) == 1);
         RandomStream stream(HostSeed, PlumeHostRandomStream);
         PlumeSystemInstance* instance = Add(*batch, stream, 0);
@@ -294,6 +297,7 @@ TEST(Plume_SystemBatchDisabledEmitters) {
         MakeSystem(data, options);
         HandSettings hand(data);
         hand.emitters[0].simTarget = PlumeSimTarget::Gpu;
+        data.emitters[0].hasGpuKernel = true;
         UniquePtr<PlumeSystemBatch> batch = MakeBatch(hand.settings);
         CHECK(logs.Count(GpuTemplate) == 2);
         RandomStream stream(HostSeed, PlumeHostRandomStream);

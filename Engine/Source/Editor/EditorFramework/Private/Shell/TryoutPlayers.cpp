@@ -56,6 +56,7 @@ TryoutPlayerStart TryoutPlayers::StartOf(const TryoutPlayersStart& start, int32 
     one.sessionId = nextSessionId_++;
     one.mapName = first.mapName;
     one.play = first.play;
+    one.packages = first.packages;
     // 여럿이면 마지막 플레이어가 창이 모두 열린 뒤에 받는다(ActivateLast).
     one.play.gameGetsMouseControl = first.play.gameGetsMouseControl && start.count < 2;
     one.fixedFrameDeltaSeconds = first.fixedFrameDeltaSeconds;

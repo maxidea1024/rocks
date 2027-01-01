@@ -1,3 +1,4 @@
+#include <PlumeTestFixtures/PlumeCollectionTestTable.h>
 #include <PlumeTestFixtures/PlumeScriptCallTestEnv.h>
 #include <PlumeTestFixtures/PlumeScriptPortTestEnv.h>
 #include <PlumeTestFixtures/PlumeScriptStageTestEnv.h>
@@ -197,6 +198,7 @@ struct SourceScene {
         request.emitters = emitters;
         request.userParameters = users;
         request.scripts = &scripts;
+        request.collections = collections;
         auto compiled = CompilePlumeSystem(request);
         Need(static_cast<bool>(compiled), "port source compile failed");
         return Move(compiled.Value());
@@ -207,6 +209,8 @@ struct SourceScene {
     ScriptDoc doc;
     ScriptDoc callee;
     ScriptLibrary scripts;
+    // 요청 collections다(PU11a1 컬렉션 포트 근원 — 12.11.6절).
+    const PlumeCollectionResolver* collections = nullptr;
     bool calleeReady = false;
     Guid spawnMap;
     Guid spawn;
@@ -299,8 +303,11 @@ constexpr StringView SourceSpriteInfoType = "SpriteRendererInfoPort";
 constexpr StringView SourceMeshInfoType = "MeshRendererInfoPort";
 // ParticleRead 포트도 NoUserParameter다(9.16.1절 PU8f5 — PlumeParticleRead_UserRejected).
 constexpr StringView SourceParticleReadType = "ParticleReadPort";
+constexpr StringView SourceParticleReadMemberPin = "Particle Reader";
 constexpr StringView SourceSpriteMemberPin = "SpriteRendererInfo";
 constexpr StringView SourceMeshMemberPin = "MeshRendererInfo";
+constexpr StringView SourceEmitterPropertiesType = "EmitterPropertiesPort";
+constexpr StringView SourceEmitterPropertiesMemberPin = "Emitter";
 
 PlumeTypeId SourceTypeOf(StringView name) noexcept {
     auto type = PlumeTypeRegistry::Find(name);
@@ -451,6 +458,74 @@ TEST(PlumeCompiler_PortSourcesUser) {
     PlumeCompiledSystemData data;
     REQUIRE(static_cast<bool>(ReadPlumeCompiledSystemData(bytes.View(), data)));
     CHECK(SourceSameTable(data, compiled));
+}
+
+TEST(PlumeCompiler_PortSourcesCollection) {
+    // 컬렉션 근원(12.11.6절): 시스템 갱신과 입자 갱신의 NPC.Wind.Fx·NPC.wind.FX 읽기는 한 근원
+    // (kind Collection, 컬렉션 철자 이름, script·element -1)이고, 시스템 갱신이 그것을 System.Fx에
+    // 쓰면 입자의 System.Fx 읽기도 그 근원이다(묶음 System.Fx → NPC.Wind.Fx). 컬렉션 매개변수
+    // 표에 든다. 형식 왕복도 같다.
+    PortScriptEnv env;
+    const PlumeUserParameterDecl wind[] = {{env.Intern("NPC.Wind.Fx"), env.ports.port}};
+    CollectionTestTable table;
+    table.Add("wind", CollectionTestAsset(1), env.Intern("Wind"), wind);
+    SourceScene scene(env);
+    scene.collections = &table;
+    scene.ReadPort(false, "NPC.Wind.Fx");
+    scene.Forward(false, "NPC.Wind.Fx", "System.Fx");
+    scene.ReadParticlePort("NPC.wind.FX");
+    scene.ReadParticlePort("System.Fx");
+    const PlumeCompiledSystem compiled = scene.Compile();
+    REQUIRE(compiled.succeeded);
+    CHECK(compiled.messages.IsEmpty());
+    const uint32 source = SourceOf(compiled, SourceSystemUpdate, "NPC.Wind.Fx");
+    REQUIRE(source < compiled.portSources.Size());
+    CHECK(compiled.portSources[source].kind == PlumePortSourceKind::Collection);
+    CHECK(compiled.portSources[source].name.View() == "NPC.Wind.Fx");
+    CHECK(compiled.portSources[source].script == -1 && compiled.portSources[source].element == -1);
+    CHECK(SourceOf(compiled, SourceParticleUpdate, "NPC.wind.FX") == source);
+    CHECK(SourceOf(compiled, SourceParticleUpdate, "System.Fx") == source);
+    CHECK(compiled.portSources.Size() == 1);
+    REQUIRE(compiled.collectionParameters.Size() == 1);
+    CHECK(compiled.collectionParameters[0].name.View() == "NPC.Wind.Fx");
+    CHECK(compiled.collectionParameters[0].type == env.ports.port);
+
+    const Array<uint8> bytes = SourceWrite(compiled);
+    PlumeCompiledSystemData data;
+    REQUIRE(static_cast<bool>(ReadPlumeCompiledSystemData(bytes.View(), data)));
+    CHECK(SourceSameTable(data, compiled));
+    REQUIRE(data.collectionParameters.Size() == 1);
+    CHECK(data.collectionParameters[0].name.View() == "NPC.Wind.Fx");
+}
+
+TEST(PlumeCompiler_PortSourcesCollectionErrors) {
+    // 포트 타입이 다르면 ParameterCollectionParameterMissing, 컬렉션이 없으면
+    // ParameterCollectionNotFound다(규칙 3a와 같은 메시지 — 12.11.6절). 근원은 생기지 않는다.
+    PortScriptEnv env;
+    const PlumeUserParameterDecl wind[] = {{env.Intern("NPC.Wind.Fx"), env.ports.other}};
+    CollectionTestTable table;
+    table.Add("wind", CollectionTestAsset(1), env.Intern("Wind"), wind);
+    {
+        SourceScene scene(env);
+        scene.collections = &table;
+        scene.ReadPort(false, "NPC.Wind.Fx");
+        const PlumeCompiledSystem compiled = scene.Compile();
+        CHECK(!compiled.succeeded);
+        CHECK(SystemOnly(compiled, PlumeCompileMessageCode::ParameterCollectionParameterMissing,
+                         "NPC.Wind.Fx"));
+        CHECK(compiled.portSources.IsEmpty());
+    }
+
+    {
+        SourceScene scene(env);
+        scene.collections = &table;
+        scene.ReadPort(false, "NPC.Rain.Fx");
+        const PlumeCompiledSystem compiled = scene.Compile();
+        CHECK(!compiled.succeeded);
+        CHECK(SystemOnly(compiled, PlumeCompileMessageCode::ParameterCollectionNotFound,
+                         "NPC.Rain.Fx"));
+        CHECK(compiled.portSources.IsEmpty());
+    }
 }
 
 TEST(PlumeCompiler_PortSourcesNonUserDecl) {
@@ -828,27 +903,64 @@ TEST(PlumeCompiler_PortNamespaceFlags) {
     }
 }
 
-TEST(PlumeCompiler_RendererInfoGpuTarget) {
-    // 렌더러 정보 함수는 CPU만이다(9.14.2절): GPU 이미터의 호출은 대상 오류다. GPU 스크립트
-    // 컴파일은 PU9 전이라 지금은 요청 단계의 UnsupportedTarget 하나가 먼저 나와 포트 검사에 닿지
-    // 않는다(포트 대상 오류 PortFunctionTargetUnsupported는 PU9 시험 — 9.14.11절, 함수 대상 규칙은
-    // PlumeScriptPortCallTests의 GpuOnly, CPU만 등록은 PlumeRendererInfoPort 단위 시험).
+TEST(PlumeCompiler_CpuOnlyPortGpuTarget) {
+    // 엔진 포트의 CPU만 class(ParticleReadPort — GPU 함수는 PU9g5 이후)의 함수를 GPU 이미터가
+    // 부르면 포트 대상 오류 PortFunctionTargetUnsupported(subject 함수 이름)다. GPU 입자 단계
+    // 번역은 PU9b1부터 열려 포트 검사에 닿는다(08.27.1절). 렌더러 정보(PU9g2)·이미터 속성(PU9g4)이
+    // GPU 함수를 얻어 이 시험이 ParticleReadPort로 옮겨 왔다(08.31-Pu9g4EmitterPropertiesGpu.ko.md
+    // 8.31.6절 — 함수 대상 규칙은 PlumeScriptPortCallTests의 GpuOnly).
     PortScriptEnv env;
     ScriptDoc doc(env);
     const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
-    const Guid port = PortInput(doc, "Port", SourceMeshInfoType);
-    const Guid call = PortCall(doc, SourceTypeOf(SourceMeshInfoType), "GetNumMeshes");
-    const Guid set = doc.MapSet({{"Particles.Count", "int"}});
+    const Guid port = PortInput(doc, "Port", SourceParticleReadType);
+    const Guid call = PortCall(doc, SourceTypeOf(SourceParticleReadType), "GetLocalSpace");
+    const Guid set = doc.MapSet({{"Particles.Local", "bool"}});
     const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
     doc.Connect(map, "Output", set, "Source");
-    doc.Connect(port, "Output", call, SourceMeshMemberPin);
-    doc.Connect(call, "OutNumMeshes", set, "Particles.Count");
+    doc.Connect(port, "Output", call, SourceParticleReadMemberPin);
+    doc.Connect(call, "IsLocalSpace", set, "Particles.Local");
     doc.Connect(set, "Dest", output, "Source");
-    const PlumeScriptAttribute attributes[] = {{env.Intern("Particles.Count"), PlumeTypes::Int}};
+    const PlumeScriptAttribute attributes[] = {{env.Intern("Particles.Local"), PlumeTypes::Bool}};
     CHECK(OnlyMessage(
         doc.Compile(output, PlumeScriptRole::ParticleUpdate, attributes, {}, PlumeSimTarget::Gpu),
-        PlumeCompileMessageCode::UnsupportedTarget, ""));
+        PlumeCompileMessageCode::PortFunctionTargetUnsupported, "GetLocalSpace"));
     CHECK(doc.Compile(output, PlumeScriptRole::ParticleUpdate, attributes).succeeded);
+}
+
+TEST(PlumeCompiler_EmitterPropertiesSetGpuTarget) {
+    // Cpu|Gpu class 안의 Cpu만 함수(EmitterPropertiesPort SetFixedBounds — UE에서도 CPU만)를 GPU
+    // 입자 갱신이 부르면 PortFunctionTargetUnsupported(subject SetFixedBounds)다. 번역기는 대상
+    // 검사가 역할 검사보다 먼저다(08.31.7절 — PlumeScriptTranslatorPorts.cpp).
+    PortScriptEnv env;
+    ScriptDoc doc(env);
+    const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
+    const Guid port = PortInput(doc, "Port", SourceEmitterPropertiesType);
+    const Guid call = PortCall(doc, SourceTypeOf(SourceEmitterPropertiesType), "SetFixedBounds");
+    const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
+    doc.Connect(map, "Output", call, "Source");
+    doc.Connect(port, "Output", call, SourceEmitterPropertiesMemberPin);
+    doc.Connect(call, "Dest", output, "Source");
+    CHECK(OnlyMessage(
+        doc.Compile(output, PlumeScriptRole::ParticleUpdate, {}, {}, PlumeSimTarget::Gpu),
+        PlumeCompileMessageCode::PortFunctionTargetUnsupported, "SetFixedBounds"));
+}
+
+TEST(PlumeCompiler_ArrayWriteGpuTarget) {
+    // 배열 쓰기 함수는 PU9g3b 전까지 CPU만이라(08.30-Pu9g3ArrayPortsGpuRead.ko.md 8.30.1절) GPU
+    // 입자 갱신의 Add는 PortFunctionTargetUnsupported(subject Add)다. 같은 그래프는 CPU면 된다.
+    PortScriptEnv env;
+    ScriptDoc doc(env);
+    const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
+    const Guid port = PortInput(doc, "Values", "FloatArrayPort");
+    const Guid add = PortCall(doc, SourceTypeOf("FloatArrayPort"), "Add");
+    const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
+    doc.Connect(map, "Output", add, "Source");
+    doc.Connect(port, "Output", add, "Array interface");
+    doc.Connect(add, "Dest", output, "Source");
+    CHECK(OnlyMessage(
+        doc.Compile(output, PlumeScriptRole::ParticleUpdate, {}, {}, PlumeSimTarget::Gpu),
+        PlumeCompileMessageCode::PortFunctionTargetUnsupported, "Add"));
+    CHECK(doc.Compile(output, PlumeScriptRole::ParticleUpdate, {}).succeeded);
 }
 
 } // namespace rocks::plume_port_source_test

@@ -56,6 +56,10 @@ constexpr TextLiteral ComponentDropStationaryText =
     Loc("Inspector.ComponentTree.Drop.Stationary",
         "Cannot attach Stationary components to movable ones.");
 
+constexpr TextLiteral ComponentDropPlacedPrefabText =
+    Loc("Inspector.ComponentTree.Drop.PlacedPrefab",
+        "This actor belongs to a prefab instance. It cannot be edited in the level yet.");
+
 // 판정 글과 그 글이 쓰는 이름이다. 글이 쓰지 않는 이름을 Text::Format에 주면 오류다.
 struct ComponentDropText {
     TextLiteral text;
@@ -90,6 +94,8 @@ Optional<ComponentDropText> ComponentDropTextOf(ComponentAttachAction action) no
         return ComponentDropText{ComponentDropStaticText};
     case ComponentAttachAction::StationaryOnMovable:
         return ComponentDropText{ComponentDropStationaryText};
+    case ComponentAttachAction::PlacedPrefab:
+        return ComponentDropText{ComponentDropPlacedPrefabText};
     case ComponentAttachAction::Invalid:
         break;
     }

@@ -7,6 +7,7 @@
 #include "../Tools/TerrainToolTarget.h"
 #include "TerrainEditRunner.h"
 #include "TerrainEditText.h"
+#include "TerrainLayerBlock.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -30,9 +31,9 @@ bool TerrainEditRunner::Begin() noexcept {
         return End(Refuse(messages_.busy()));
     }
 
-    if (!target_.HasOwner()) {
-        return End(Refuse(TerrainEditBlockText(
-            target_.Info() != nullptr ? TerrainEditBlock::NoOwner : TerrainEditBlock::NoTerrain)));
+    if (const TerrainEditBlock owner = TerrainOwnerBlock(target_);
+        owner != TerrainEditBlock::None) {
+        return End(Refuse(TerrainEditBlockText(owner)));
     }
 
     return true;

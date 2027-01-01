@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Object/GeneratedFieldCodec.h>
 #include <Object/GeneratedPathAccess.h>
 
 // 경로 연산 Detach·Attach(리플렉션 B9i3c0 — Docs/Design/ReflectionExtensions.ko.md 10.2절,
@@ -17,6 +18,29 @@ Result<void> PathEnterDetached(PathCursor& cursor, void* value) noexcept {
     return PathMember<Target>(cursor, *static_cast<Member*>(value));
 }
 
+// 상자 안 값(Member 형식)을 필드 payload로 통째로 채운다(DecodeDetached — 읽기 2단계).
+template <class Member>
+Result<void> DecodeDetachedValue(ConstructionContext& construction, void* value,
+                                 const FieldView& field, FieldDecodeContext& context) noexcept {
+    if (!MatchesSchema<Member>(context.Field())) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    return DecodeContainerValue<Member>(&construction, ObjectHandle{}, static_cast<Member*>(value),
+                                        field, context);
+}
+
+// 상자와 함께 둘 decode 함수다. 컨테이너 형식만 있다(나머지는 통째로 채우지 않으므로 함수를 만들지
+// 않는다).
+template <class Member>
+constexpr DetachedDecode DetachedDecodeOf() noexcept {
+    if constexpr (IsContainerValueV<Member>) {
+        return DetachedDecode{&DecodeDetachedValue<Member>, nullptr};
+    } else {
+        return {};
+    }
+}
+
 // 끝 단계의 Detach·Attach다. 깊은 복사와 무할당 교환이 모두 되는 형식만 상자에 담는다 — 강한
 // 참조·Registry 컨테이너(복사할 수 없다)와 복사 의미가 없는 NATIVE 멤버를 담은 형식은 값 연산 표를
 // 만들지 않고 Unsupported(NotCopyable)다. struct는 undo 기록이 자리만 찾을 수 있다(LocateStruct).
@@ -25,7 +49,8 @@ Result<void> PathDetachedMember(PathCursor& cursor, Member& member) noexcept {
     if constexpr (ValueCopy<Member>::Supported && ValueSwap<Member>::Supported) {
         const RuntimeValueOps& ops = ValueOpsOf<Member>();
         if (cursor.Operation() == PathOperation::Detach) {
-            return cursor.DetachValue(ops, &member, &PathEnterDetached<Target, Member>);
+            return cursor.DetachValue(ops, &member, &PathEnterDetached<Target, Member>,
+                                      DetachedDecodeOf<Member>());
         }
 
         return cursor.AttachValue(ops, &member);

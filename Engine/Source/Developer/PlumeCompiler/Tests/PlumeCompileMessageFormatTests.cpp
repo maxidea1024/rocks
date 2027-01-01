@@ -171,10 +171,105 @@ TEST(PlumeCompiler_CompileMessageFormatPortSourceText) {
         CHECK(PlumeCompileMessageSeverity(entry.code) == PlumeCompileSeverity::Error);
     }
 
-    // 포트 code 뒤에는 폐기 호출 경고(ScriptDeprecated — 09.21.14절 PUD393) 하나만 있다.
-    CHECK(PlumeCompileMessageCodeCount == static_cast<uint32>(Code::ScriptDeprecated) + 1);
+    // 포트 code 뒤에는 폐기 호출 경고(ScriptDeprecated — 09.21.14절 PUD393), GPU 실행 전 경고
+    // (GpuSimulationNotAvailable — 08.27.1절), 시뮬레이션 단계 요청 code 다섯(08.32.4절)과 단계
+    // 결과 정보 code 셋(08.32.6절), 매개변수 컬렉션 code 둘(12.11.5절)만 있다.
+    CHECK(PlumeCompileMessageCodeCount == 118);
+    CHECK(PlumeCompileMessageCodeCount ==
+          static_cast<uint32>(Code::ParameterCollectionParameterMissing) + 1);
+    CHECK(static_cast<uint32>(Code::ParameterCollectionParameterMissing) ==
+          static_cast<uint32>(Code::ParameterCollectionNotFound) + 1);
+    CHECK(static_cast<uint32>(Code::ParameterCollectionNotFound) ==
+          static_cast<uint32>(Code::ParticleStateAttributeMissing) + 1);
+    CHECK(static_cast<uint32>(Code::ParticleStateAttributeMissing) ==
+          static_cast<uint32>(Code::ParticleStateIterationInvalid) + 1);
+    CHECK(static_cast<uint32>(Code::ParticleStateIterationInvalid) ==
+          static_cast<uint32>(Code::StageStaticBindingNotFound) + 1);
+    CHECK(static_cast<uint32>(Code::StageStaticBindingNotFound) ==
+          static_cast<uint32>(Code::InvalidSimStageLoop) + 1);
+    CHECK(static_cast<uint32>(Code::InvalidSimStageLoop) ==
+          static_cast<uint32>(Code::IterationPortUnsupported) + 1);
+    CHECK(static_cast<uint32>(Code::IterationPortUnsupported) ==
+          static_cast<uint32>(Code::IterationPortMissing) + 1);
+    CHECK(static_cast<uint32>(Code::IterationPortMissing) ==
+          static_cast<uint32>(Code::TooManySimulationStages) + 1);
+    CHECK(static_cast<uint32>(Code::TooManySimulationStages) ==
+          static_cast<uint32>(Code::SimulationStagesNotSupportedOnCpu) + 1);
+    CHECK(static_cast<uint32>(Code::SimulationStagesNotSupportedOnCpu) ==
+          static_cast<uint32>(Code::GpuSimulationNotAvailable) + 1);
+    CHECK(static_cast<uint32>(Code::GpuSimulationNotAvailable) ==
+          static_cast<uint32>(Code::ScriptDeprecated) + 1);
     CHECK(static_cast<uint32>(Code::ScriptDeprecated) ==
           static_cast<uint32>(Code::PortCompileTagPrefixMissing) + 1);
+}
+
+TEST(PlumeCompiler_CompileMessageFormatGpuSimulationNotAvailable) {
+    // GPU 실행 전 경고 문구 golden이다(08.27.1절 8항 — Warning, subject 이미터 이름).
+    using Code = PlumeCompileMessageCode;
+    CHECK(PlumeCompileMessageSeverity(Code::GpuSimulationNotAvailable) ==
+          PlumeCompileSeverity::Warning);
+    CHECK(FormatResolved(Code::GpuSimulationNotAvailable, "Sparks").View() ==
+          "Emitter Sparks uses GPU simulation, which does not run yet; the emitter is disabled at "
+          "run time");
+}
+
+TEST(PlumeCompiler_CompileMessageFormatSimStages) {
+    // 시뮬레이션 단계 code 여덟의 문구 golden이다(08.32.4절·8.32.6절 — 모두 Error). 묶음 오류는
+    // {Detail}에 이유가 들어간다.
+    using Code = PlumeCompileMessageCode;
+    struct StageText {
+        Code code;
+        StringView subject;
+        StringView text;
+    };
+
+    constexpr StageText expected[] = {
+        {Code::SimulationStagesNotSupportedOnCpu, "Pressure",
+         "Simulation stages are not supported on CPU; disable simulation stage Pressure or use "
+         "GPU simulation"},
+        {Code::TooManySimulationStages, "Fluid",
+         "Emitter Fluid has more than 100 enabled simulation stages"},
+        {Code::IterationPortMissing, "Pressure",
+         "Simulation stage Pressure iterates over a data port, but no data port is bound"},
+        {Code::IterationPortUnsupported, "Grid",
+         "Data port Grid can't be iterated by a simulation stage"},
+        {Code::StageStaticBindingNotFound, "Fluid.GridThreads",
+         "Simulation stage thread count is bound to static variable Fluid.GridThreads, which no "
+         "system or emitter script writes"},
+        {Code::ParticleStateIterationInvalid, "Pressure",
+         "Simulation stage Pressure can't use particle state iteration because it doesn't update "
+         "its particles in place"},
+        {Code::ParticleStateAttributeMissing, "Particles.StateIndex",
+         "Particle state attribute Particles.StateIndex is not an int attribute of this emitter"},
+    };
+
+    for (const StageText& entry : expected) {
+        CHECK(FormatResolved(entry.code, entry.subject).View() == entry.text);
+        CHECK(PlumeCompileMessageSeverity(entry.code) == PlumeCompileSeverity::Error);
+    }
+
+    CHECK(PlumeCompileMessageSeverity(Code::InvalidSimStageLoop) == PlumeCompileSeverity::Error);
+    CHECK(FormatResolved(Code::InvalidSimStageLoop, "Pressure", "end before start").View() ==
+          "Simulation stage loop starting at Pressure is invalid: end before start");
+}
+
+TEST(PlumeCompiler_CompileMessageFormatParameterCollection) {
+    // 매개변수 컬렉션 code 둘의 문구와 수준이다(12.11.5절 PUD525 — 둘 다 Error). 못 찾음은 detail이
+    // 이유 글, 매개변수 없음은 detail이 컬렉션 namespace이고 suggestion이 읽은 타입이다(UE
+    // "Parameter named {0} of type {1} was not found in Parameter Collection {2}").
+    using Code = PlumeCompileMessageCode;
+    CHECK(PlumeCompileMessageSeverity(Code::ParameterCollectionNotFound) ==
+          PlumeCompileSeverity::Error);
+    CHECK(PlumeCompileMessageSeverity(Code::ParameterCollectionParameterMissing) ==
+          PlumeCompileSeverity::Error);
+    CHECK(FormatResolved(Code::ParameterCollectionNotFound, "NPC.Wind.Speed",
+                         "no parameter collection has this namespace")
+              .View() == "Parameter NPC.Wind.Speed can't be read from a parameter collection: no "
+                         "parameter collection has this namespace");
+    CHECK(
+        FormatResolved(Code::ParameterCollectionParameterMissing, "NPC.Wind.Speed", "Wind", "float")
+            .View() == "Parameter named NPC.Wind.Speed of type float was not found in "
+                       "parameter collection Wind");
 }
 
 } // namespace rocks::plume_compiler_test

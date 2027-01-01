@@ -210,6 +210,15 @@ bool LiveValuesPlace(const PlumeCompiledSystemData& data, uint32 element,
                 return true;
             }
         }
+
+        // 단계 스크립트도 즉시 상수를 읽는다(형식 14 — 08.32.9.1절).
+        for (const PlumeCompiledScriptData& script : emitter.simStageScripts) {
+            if (LiveValuesReads(script, element)) {
+                message.role = script.role;
+                message.emitter = emitter.id;
+                return true;
+            }
+        }
     }
 
     return false;

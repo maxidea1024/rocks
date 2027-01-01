@@ -10,7 +10,7 @@
 #include <LevelAssets/LevelHlodData.h>
 #include <LevelAssets/LevelNodeTag.h>
 #include <LevelAssets/StreamingActorDescriptor.h>
-#include <LevelAssets/StreamingCellRecord.h>
+#include <LevelAssets/StreamingCellTable.h>
 #include <LevelAssets/WorldLayerType.h>
 #include <Object/ObjectRefArray.h>
 #include <Object/SoftObjectRef.h>
@@ -102,6 +102,9 @@ public:
     // 레벨의 크기로 바꾼다.
     ROCKS_PROPERTY(ReadOnly, EditorOnly, MaxElements = 1048576)
     Array<LevelInstanceRow> standaloneLevels;
+    // navigationData가 이 레벨보다 낡았는지다(Docs/Design/Navigation 15.6절). 덜 지었거나 지을 수
+    // 없던 때의 저장이 적는다. 편집기가 열 때 다시 짓기를 권하고, 쿠킹은 Warning을 낸다.
+    ROCKS_PROPERTY(ReadOnly, EditorOnly) bool navigationOutdated = false;
 #endif
     // 스트리밍 레벨인지다(본문 WorldSettings::streaming.enabled를 저장이 옮겨 적는다 —
     // Docs/Design/WorldStreaming 2.1절 규칙 1). 로더가 본문을 해석하기 전에 본다: 스트리밍 레벨은
@@ -133,8 +136,8 @@ public:
     ROCKS_PROPERTY(ReadOnly) SoftObjectRef<LevelLightingData> lightingData;
     // 스트리밍 레벨의 셀 표다(Docs/Design/WorldStreaming 3.6절 — (격자, 공간 셀 먼저, 단계, 칸, 층)
     // 순). 쿠킹 패키지에만 있다. 셀이 있으면 위 본문 필드와 componentData는 늘 읽는 Actor의 것이다.
-    // 공간 자료(navigation 묶음, 볼륨 벽돌)만 든 셀도 있다. 상한은 Level::actors와 같다.
-    ROCKS_PROPERTY(ReadOnly, MaxElements = 1048576) Array<StreamingCellRecord> streamingCells;
+    // 공간 자료(navigation 묶음, 볼륨 벽돌)만 든 셀도 있다. 셀 하나는 ReadStreamingCell로 꺼낸다.
+    ROCKS_PROPERTY(ReadOnly) StreamingCellTable streamingCells;
     // WorldStreamingSettings::layers와 같은 순서의 층 종류다. 스트리밍 레벨의 쿠킹 패키지에만 있다.
     // 런타임은 층 에셋을 읽지 않으므로 쿠킹이 옮겨 적는다.
     ROCKS_PROPERTY(ReadOnly) Array<WorldLayerType> streamingLayerTypes;

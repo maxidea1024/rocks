@@ -48,4 +48,37 @@ ROCKS_PLATFORMBASE_API FileTransfer ReadStandardInput(void* buffer, usize capaci
 ROCKS_PLATFORMBASE_API FileTransfer ReadStandardInput(void* buffer, usize capacity,
                                                       uint32 timeoutMilliseconds) noexcept;
 
+// 표준 입력이 pipe인지다(Posix에서는 소켓도 참이다). 콘솔, 파일, null 장치, 없는 입력은 거짓이다.
+// 부모가 죽은 것을 입력의 끝으로 아는 프로그램이 시작할 때 본다. 파일과 null 장치는 바로 끝이라,
+// 확인하지 않으면 뜨자마자 끝난다.
+//
+// 사용 예:
+//   if (exitsOnInputEnd && !IsStandardInputPipe()) { /* 인자 오류로 끝낸다 */ }
+ROCKS_PLATFORMBASE_API bool IsStandardInputPipe() noexcept;
+
+// 이 프로그램을 띄운 쪽이 표준 입력을 닫았는지 가끔 본다. 띄운 쪽은 입력을 닫아 정상 종료를 청하고,
+// 띄운 쪽이 죽어도 입력이 닫히므로 프로그램이 혼자 남지 않는다. 온 글은 버린다. 입력을 읽는 다른
+// 코드와 함께 쓰지 않는다.
+//
+// 사용 예(IsStandardInputPipe를 먼저 확인한다):
+//   static StandardInputEndWatch input;   // 읽는 자리가 커서 스택에 두지 않는다
+//   while (!input.HasEnded(MonotonicNanoseconds())) { /* ... */ }
+//
+// 한 스레드에서 쓴다.
+class StandardInputEndWatch {
+public:
+    // 이보다 자주 불러도 이 간격으로만 읽는다.
+    static constexpr uint64 CheckIntervalNs = 250'000'000;
+    // 한 번에 읽는 양이다. 끝은 온 글을 다 읽은 뒤에야 보인다.
+    static constexpr usize ChunkBytes = 64 * 1024;
+
+    // 기다리지 않는다. 끝난 뒤에는 늘 참이다. 읽지 못하는 입력도 끝난 것으로 본다.
+    ROCKS_PLATFORMBASE_API bool HasEnded(uint64 nowNs) noexcept;
+
+private:
+    uint64 checkedNs_ = 0;
+    bool hasEnded_ = false;
+    uint8 buffer_[ChunkBytes];
+};
+
 } // namespace rocks::platform

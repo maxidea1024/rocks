@@ -30,7 +30,7 @@ struct NetLevelFacts {
 };
 
 // AdoptionFinished 뒤에 부른다.
-NetLevelFacts ReadNetLevel(const World& world, ObjectHandle level) noexcept;
+ROCKS_NETGAME_API NetLevelFacts ReadNetLevel(const World& world, ObjectHandle level) noexcept;
 
 // 명단의 차례와 구성의 해시다. AdoptionFinished 뒤에 부른다. 두 쪽의 레벨 내용이 같으면 같다.
 ROCKS_NETGAME_API uint64 HashNetRoster(const World& world, ObjectHandle level) noexcept;

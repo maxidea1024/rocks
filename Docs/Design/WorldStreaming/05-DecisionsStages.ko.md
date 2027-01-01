@@ -55,6 +55,7 @@
 | WS6 | 층 상태 API·완료 질의·막고 기다리기·느린 스트리밍 판정·서버 방식·진단·Tryout | WS5 |
 | WS7 | 레벨 인스턴스 굽기(Prefab PF9d). WS7a: `runtimeBehavior`, 배치의 `levelInstanceGuid`와 spawn 유도(3.8절 1·9). WS7b: 색인 태그·쿠킹 대상·쿠킹 키(7). WS7c: 안쪽 레벨 합치기(2–6·8·10). WS7d: Tryout 셀(11). WS7e: `Standalone` 인스턴스의 레벨도 쿠킹 대상에 넣기(지금은 Soft 참조라 기본 설정에서 빠지고 실행 때 `NotFound`다 — PF9b부터 있던 결함)와, 그 인스턴스 행의 상자를 안쪽 레벨 행의 합으로 바꾸기(2.5절) | WS3, WS6d(나누기 코드를 함께 쓴다) |
 | WS8 | 소비자 맞춤: 셀별 navigation·조명 자료, 지형 region, `StreamingSourceComponent`, Sparks EI4e. 각 문서의 세션이 구현하고 이 문서는 셀 쪽 자리를 준다 | WS5·WS6 |
+| WS9 | 셀 표의 저장 모양: 셀 수만큼 늘던 저장 필드를 평평한 배열로 바꿔 16 km 맵(약 20,800셀)이 패키지 한도 안에 든다(3.12절) | WS3, 숫자 struct 배열 |
 
 ## 5.4 다른 문서 개정과 요청
 
@@ -168,4 +169,6 @@ Actor마다 `SceneComponent`가 둘이다. 메시·물리처럼 편입할 때 �
 - 개정 25(2026-12-28): 에셋의 크기를 읽는 `AssetBoundsReader`를 공개함(2.5.1절 — 가상 텍스처 VT7a).
 - 개정 26(2026-12-30): 전용 서버만 남기는 결정에 맞춰 `WorldStreamingMode::AllCells`를 지움(4.9절, 게임 네트워킹 NWD3·NWD146). 자리에서 셀을 찾는 질의 `IStreamingCellLocator`를 더함(4장, 게임 네트워킹 NW8e3). Pawn이 없는 플레이어는 `StreamingOrigin`의 둘레를 읽음(2.6.3절).
 - 개정 27(2026-12-30): 고른 `StreamingSourceComponent`의 범위를 편집기 화면에 그린다(2.6.4절). 고른 컴포넌트의 선을 그리는 가상 함수를 `SceneComponent`에서 `Component`로 올렸다.
-- 개정 28(2027-01-01): 저장이 아직 읽지 않은 글꼴의 크기도 셈함(2.5.1절 `AssetBoundsData`·`FindData`). 옮겨 놓은 레벨을 저장할 때 지역 bounds만 답하는 Component가 점으로 셈해져 행의 상자에서 빠지던 결함을 고침(규칙 4, `SceneComponent::CalcBounds`의 기본 구현).
+- 개정 28(2027-01-01): 저장할 때 찾지 못한 prefab 노드를 가리키는 참조가 있는 레벨도 쿠킹한다. `StreamingDescriptorsStale` 오류였던 것이 `UnresolvedEntityReference` Warning이다(3.1절 2).
+- 개정 29(2027-01-01): 저장이 아직 읽지 않은 글꼴의 크기도 셈함(2.5.1절 `AssetBoundsData`·`FindData`). 옮겨 놓은 레벨을 저장할 때 지역 bounds만 답하는 Component가 점으로 셈해져 행의 상자에서 빠지던 결함을 고침(규칙 4, `SceneComponent::CalcBounds`의 기본 구현).
+- 개정 30(2027-01-01): 셀 표를 평평한 배열과 구간(`StreamingCellTable`)으로 저장함(3.12절, WS9 — HLOD의 요청 R11). `StreamingCellRecord`는 저장하지 않는 쿠킹 값이 된다.

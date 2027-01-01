@@ -34,16 +34,10 @@ Result<void> DecodeExternalValue(const RuntimeExternalFieldOps& self,
     }
 
     T* target = static_cast<T*>(box);
-    if constexpr (StaticArrayField<T>::Supported) {
-        return DecodeStaticArrayField<T>(construction, owner, target, field, context);
-    } else if constexpr (ArrayField<T>::Supported) {
-        return DecodeArrayField(construction, owner, target, field, context);
+    if constexpr (IsContainerValueV<T>) {
+        return DecodeContainerValue<T>(construction, owner, target, field, context);
     } else if constexpr (OptionalField<T>::Supported) {
         return DecodeOptionalField(construction, owner, target, field, context);
-    } else if constexpr (MapField<T>::Supported) {
-        return DecodeMapField(construction, owner, target, field, context);
-    } else if constexpr (InstancedStructField<T>::Supported) {
-        return DecodeInstancedStructField(construction, owner, target, field, context);
     } else if constexpr (ReflectedStructField<T>::Supported) {
         if (!MatchesStructView<T>(context)) {
             return Result<void>::Failure(ErrorCode::TypeMismatch);

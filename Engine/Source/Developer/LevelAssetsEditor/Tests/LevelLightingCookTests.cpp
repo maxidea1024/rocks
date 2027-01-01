@@ -168,7 +168,7 @@ bool MergeParts(CookedStreamingLevel& level, Array<MergedEntry>& out) noexcept {
         return false;
     }
 
-    for (const StreamingCellRecord& cell : level.asset->streamingCells) {
+    for (const StreamingCellRecord& cell : level.cells) {
         if (cell.lightingPart.IsEmpty()) {
             continue;
         }
@@ -349,7 +349,7 @@ TEST(LevelLightingCook_WarnsOnMissingData) {
     CookedStreamingLevel level(scene, cooked, 40);
     REQUIRE(level.asset != nullptr);
     CHECK((level.asset->lightingData.asset.IsNull() && level.asset->lightingPart.IsEmpty()));
-    for (const StreamingCellRecord& cell : level.asset->streamingCells) {
+    for (const StreamingCellRecord& cell : level.cells) {
         CHECK((cell.lightingPart.IsEmpty() && cell.lightingTextures.IsEmpty()));
     }
 }
@@ -370,7 +370,7 @@ TEST(LevelLightingCook_SkipsExcludedData) {
     REQUIRE(level.asset != nullptr);
     CHECK((level.asset->lightingData.asset.IsNull() && level.asset->lightingPart.IsEmpty() &&
            level.asset->lightingTextures.IsEmpty()));
-    for (const StreamingCellRecord& cell : level.asset->streamingCells) {
+    for (const StreamingCellRecord& cell : level.cells) {
         CHECK((cell.lightingPart.IsEmpty() && cell.lightingTextures.IsEmpty()));
     }
 }

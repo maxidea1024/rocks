@@ -5,6 +5,7 @@
 #include <Core/Move.h>
 #include <NetBase/NetTime.h>
 #include <NetTransport/NetTransportStats.h>
+#include <Platform/Clock.h>
 #include <Platform/Fatal.h>
 
 namespace rocks::net {
@@ -240,11 +241,10 @@ void NetReceiveLane::ReadUntilAsked() noexcept {
         // 읽기 앞에 본다. 그래야 요청 앞에 와 있던 것을 읽은 뒤에 끝난다.
         const bool isAsked = isAsked_.Load<platform::MemoryOrder::Acquire>();
         uint32 timeoutMs = platform::InfiniteTimeout;
-        if (work_ != nullptr && !RunWork(timeoutMs)) {
-            return;
-        }
-
-        const ReadOutcome outcome = ReadBatch();
+        const uint64 beginNs = platform::MonotonicNanoseconds();
+        const bool isWorkDone = work_ == nullptr || RunWork(timeoutMs);
+        const ReadOutcome outcome = isWorkDone ? ReadBatch() : ReadOutcome::Failed;
+        stats_.Add(StatSocketLaneBusy, platform::MonotonicNanoseconds() - beginNs);
         if (outcome == ReadOutcome::Some) {
             continue;
         }

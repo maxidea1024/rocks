@@ -1,5 +1,6 @@
 #include <EditorBackend/WorldEditing/ComponentAttachCheck.h>
 #include <Core/Optional.h>
+#include <EditorBackend/WorldEditing/PlacedPrefab.h>
 #include <Object/ObjectOrigin.h>
 #include <Object/TypeLease.h>
 #include <World/Actor.generated.h>
@@ -117,6 +118,12 @@ ComponentAttachVerdict CheckAttachComponents(World& world, Span<const ObjectHand
     verdict.component = dragged[0];
     const ObjectHandle actor = world.GetOwningActor(target);
     if (actor.IsNull()) {
+        return verdict;
+    }
+
+    // 끄는 것은 모두 같은 Actor의 것이어야 하므로 놓는 곳만 본다.
+    if (IsPlacedPrefabObject(world, actor)) {
+        verdict.action = ComponentAttachAction::PlacedPrefab;
         return verdict;
     }
 

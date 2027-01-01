@@ -33,6 +33,7 @@ using detail::EnterStructural;
 using detail::OutsideRoots;
 using detail::RecordAddedComponents;
 using detail::RecordSpawnedActors;
+using detail::RefusePlacedPrefab;
 using detail::ReservedRecord;
 using detail::RootNode;
 using detail::RootOf;
@@ -564,6 +565,11 @@ Result<void> ChangeAttachment(TransactionHistory& history, World& world, ObjectH
         return live;
     }
 
+    const ObjectHandle moved[] = {child};
+    if (auto refused = RefusePlacedPrefab(world, moved, "attached or detached"); !refused) {
+        return refused;
+    }
+
     Allocator& allocator = history.GetAllocator();
     if (!entered.Value()) {
         UnrecordedChange note(history);
@@ -983,6 +989,10 @@ Result<void> DestroyActorsRecorded(TransactionHistory& history, World& world,
         }
     }
 
+    if (auto refused = RefusePlacedPrefab(world, actors, "deleted"); !refused) {
+        return refused;
+    }
+
     if (!entered.Value()) {
         // 기록 없는 편집 구간 안이면 알리지 않는다(40장 40.17절 2).
         if (!history.IsUnrecordedOpen()) {
@@ -1112,6 +1122,11 @@ Result<ObjectHandle> AddComponentRecorded(TransactionHistory& history, World& wo
         return Result<ObjectHandle>::Failure(entered.Error());
     }
 
+    const ObjectHandle owner[] = {actor};
+    if (auto refused = RefusePlacedPrefab(world, owner, "given components"); !refused) {
+        return Result<ObjectHandle>::Failure(refused.Error());
+    }
+
     const bool rootless = HasNoRoot(world, actor);
     ReservedRecord reservation(history);
     ReservedRecord rootReservation(history);
@@ -1142,6 +1157,11 @@ Result<ObjectHandle> AddComponentRecorded(TransactionHistory& history, World& wo
     auto entered = EnterStructural(history, world);
     if (!entered) {
         return Result<ObjectHandle>::Failure(entered.Error());
+    }
+
+    const ObjectHandle owner[] = {actor};
+    if (auto refused = RefusePlacedPrefab(world, owner, "given components"); !refused) {
+        return Result<ObjectHandle>::Failure(refused.Error());
     }
 
     const bool rootless = HasNoRoot(world, actor);
@@ -1194,6 +1214,11 @@ Result<void> AddComponentsRecorded(TransactionHistory& history, World& world,
     }
 
     for (const ComponentAdd& add : adds) {
+        const ObjectHandle owner[] = {add.actor};
+        if (auto refused = RefusePlacedPrefab(world, owner, "given components"); !refused) {
+            return refused;
+        }
+
         if (HasNoRoot(world, add.actor)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
@@ -1265,6 +1290,10 @@ Result<void> DestroyComponentsRecorded(TransactionHistory& history, World& world
     Array<ObjectHandle> sorted(allocator);
     if (auto copied = sorted.TryAppend(components); !copied) {
         return copied;
+    }
+
+    if (auto refused = RefusePlacedPrefab(world, components, "deleted"); !refused) {
+        return refused;
     }
 
     algo::Sort(sorted.View(), &ObjectHandleLess);
@@ -1375,6 +1404,11 @@ Result<ObjectHandle> NewSubobjectRecorded(TransactionHistory& history, World& wo
 
     if (auto placed = detail::CheckSubobjectPlace(world, outer); !placed) {
         return Result<ObjectHandle>::Failure(placed.Error());
+    }
+
+    const ObjectHandle outers[] = {outer};
+    if (auto refused = RefusePlacedPrefab(world, outers, "given subobjects"); !refused) {
+        return Result<ObjectHandle>::Failure(refused.Error());
     }
 
     ReservedRecord reservation(history);
@@ -1495,6 +1529,10 @@ Result<void> DestroySubobjectsRecorded(TransactionHistory& history, World& world
         }
     }
 
+    if (auto refused = RefusePlacedPrefab(world, objects, "deleted"); !refused) {
+        return refused;
+    }
+
     // 한 루트가 다른 루트 안이면 그 루트의 스냅샷이 이미 담는다 — 호출자 목록 오류다.
     for (const ObjectHandle object : sorted) {
         if (IsNestedIn(world, object, sorted.View())) {
@@ -1548,6 +1586,11 @@ Result<void> AttachRecorded(TransactionHistory& history, World& world, ObjectHan
                             StringView socket) noexcept {
     if (auto live = CheckLiveScene(world, parent); !live) {
         return live;
+    }
+
+    const ObjectHandle parents[] = {parent};
+    if (auto refused = RefusePlacedPrefab(world, parents, "attached to"); !refused) {
+        return refused;
     }
 
     return ChangeAttachment(history, world, child, [&](detail::AttachRecord& record) noexcept {

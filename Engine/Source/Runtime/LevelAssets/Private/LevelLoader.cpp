@@ -1415,6 +1415,11 @@ ErrorCode LevelLoader::CopyMainBody(Request& request, const LevelAsset& level,
         return ErrorCode::Unsupported;
     }
 
+    // 셀을 꺼내기 전에 셀 표의 짝과 번호를 한 번 본다(Docs/Design/WorldStreaming 3.12.3절).
+    if (auto checked = CheckStreamingCellTable(level.streamingCells, request.asset); !checked) {
+        return checked.Error();
+    }
+
     request.body = level.body;
     request.codec = level.bodyCodec;
     request.rawBytes = level.bodyRawBytes;
@@ -1425,7 +1430,7 @@ ErrorCode LevelLoader::CopyMainBody(Request& request, const LevelAsset& level,
     // Docs/Design/Ignis 14.6.7절). 스트리밍 레벨은 자료 대신 몫을 싣는다(14.17.6절).
     if (loadLighting_ && request.options.levelInstanceGuid == Guid{}) {
         request.lighting = level.lightingData.asset;
-        if (auto opened = request.lightingPart.Open(request.asset, level, NoStreamingCell);
+        if (auto opened = request.lightingPart.Open(request.asset, level, NoStreamingCell, nullptr);
             !opened) {
             return opened.Error();
         }
@@ -1472,17 +1477,24 @@ ErrorCode LevelLoader::CopyCellBody(Request& request, const LevelAsset& level) c
         return ErrorCode::InvalidArgument;
     }
 
+    StreamingCellRecord cell(allocator_);
+    if (auto read = ReadStreamingCell(level.streamingCells, index, cell); !read) {
+        Log::Error(LogLevelLoader,
+                   "Level {Level} streaming cell {Cell} could not be read ({Error})",
+                   request.asset.value, index, ErrorCodeName(read.Error()));
+        return read.Error();
+    }
+
     // 셀의 구운 결과와 고운 벽돌은 셀 몫에, 광원과 거친 볼륨은 주 몫에 있다
     // (Docs/Design/WorldStreaming 3.6절 규칙 5).
     if (loadLighting_) {
-        if (auto opened =
-                request.lightingPart.Open(request.asset, level, request.options.streamingCell);
+        if (auto opened = request.lightingPart.Open(request.asset, level,
+                                                    request.options.streamingCell, &cell);
             !opened) {
             return opened.Error();
         }
     }
 
-    const StreamingCellRecord& cell = level.streamingCells[index];
     request.body = cell.body;
     request.codec = cell.bodyCodec;
     request.rawBytes = cell.bodyRawBytes;

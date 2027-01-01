@@ -1,8 +1,11 @@
 #include "NetReplicationLog.h"
 
+#include <Core/Algorithms.h>
 #include <Core/Assert.h>
+#include <Core/Move.h>
 #include <NetBase/NetMemory.h>
 #include <NetBase/NetTime.h>
+#include <NetReplication/NetLevelRoster.h>
 #include <NetReplication/NetReplicationStats.h>
 #include <NetReplication/NetServerLevels.h>
 
@@ -611,6 +614,38 @@ bool NetServerLevels::Holds(Peer& peer, const Guid& key) noexcept {
 uint32 NetServerLevels::PublishedNumber(const Guid& key) const noexcept {
     const uint32* number = byKey_.Find(key);
     return number != nullptr && levels_[*number - 1]->published ? *number : 0;
+}
+
+Result<void> NetServerLevels::TryListPublished(Array<NetLevelRosterItem>& out) const noexcept {
+    out.Clear();
+    if (auto reserved = out.TryReserve(publishedCount_); !reserved) {
+        return reserved;
+    }
+
+    for (const UniquePtr<Level>& level : levels_) {
+        if (!level || !level->published || level->removed) {
+            continue;
+        }
+
+        NetLevelRosterItem item;
+        if (auto named = item.name.TryAssign(level->name.View()); !named) {
+            return named;
+        }
+
+        item.key = level->key;
+        item.memberCount = static_cast<uint32>(level->members.Size());
+        item.rosterHash = level->rosterHash;
+        item.isPersistent = level->persistent;
+        item.isPlaced = level->placed;
+        item.place = level->place;
+        (void)out.TryPushBack(Move(item)); // 자리를 앞에서 잡았다
+    }
+
+    algo::Sort(out.View(),
+               [](const NetLevelRosterItem& left, const NetLevelRosterItem& right) noexcept {
+                   return GuidLess(left.key, right.key);
+               });
+    return Result<void>::Success();
 }
 
 bool NetServerLevels::IsMissing(Peer& peer, NetServerLevelId id, bool isKept) const noexcept {

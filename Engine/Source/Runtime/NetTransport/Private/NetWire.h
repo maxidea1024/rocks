@@ -19,7 +19,6 @@ inline constexpr uint32 NetReceiverIndexBits = 32;
 inline constexpr uint32 NetProtocolVersionBits = 32;
 inline constexpr uint32 NetCloseReasonBits = 8;
 inline constexpr uint32 NetCloseTextLengthBits = 8;
-inline constexpr uint32 NetPingNonceBits = 64;
 
 // 연결이 직접 처리하지 않는 frame은 길이를 싣는다. 받는 쪽이 내용을 몰라도 건너뛸 수 있다.
 constexpr bool HasFrameLength(NetFrameKind kind) noexcept {

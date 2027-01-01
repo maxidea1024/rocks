@@ -104,7 +104,7 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 
 ### 54.6 Simulate
 
-1. 명령은 `Simulate`(Alt+S, `Strata.PlayWorld`)다. 플레이어는 폰 없이 구경하고, 처음부터 조종을 놓은 화면이다. 카메라는 편집 카메라 자리 그대로다. 시작 테두리는 놓을 때와 같은 노란색이다.
+1. 명령은 `Simulate`(Alt+S, `Strata.PlayWorld`)다. 플레이어는 폰 없이 구경하고, 처음부터 조종을 놓은 화면이다. 카메라는 편집 카메라 자리 그대로다. 시작 테두리는 놓을 때와 같은 노란색이다. Alt+S는 주 메뉴 Select의 가속키와 같은 키지만 언제나 이 명령이 받는다(UiToolkit 33.21절 3).
 2. 늘 레벨 viewport에서 돈다. Play 방식은 `Selected Viewport`로 바뀐다. 그래서 다음 Play는 viewport에서 여느 게임으로 시작한다(UE도 마지막 방식이 Simulate면 Play가 viewport에서 돈다). 레벨 viewport가 없으면 Warning을 남기고 플레이어를 바로 들인다.
 3. 툴바에서는 Stop 뒤의 한 칸이다. 세션이 없으면 `Simulate`, 있으면 그 자리가 `Eject`나 `Possess`다. Play Options 메뉴에서는 방식들 아래 구분선 다음이고 체크가 없다. 놓은 채 멈추면 Resume의 그림이 Simulate의 것이다(모두 UE와 같다).
 4. 도는 도중의 Alt+S는 조종 놓기와 같다. 이미 놓았거나 새 창에서 돌거나 스크립트가 멈춰 있으면 꺼진다.
@@ -171,3 +171,4 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 | 13 | 2026-12-28 | 놓은 화면 둘레의 셀을 읽음(STD397, 54.5절 8, 54.6절 7). Networking 세션이 Simulate에서 공간 셀이 들어오지 않는 것을 찾음 |
 | 14 | 2026-12-28 | ST10d6 리뷰 반영: 놓은 화면의 탭이 닫혀도 마지막에 보던 자리가 소스로 남음(54.5절 8). 한계 두 가지를 적음(54.9절) |
 | 15 | 2026-12-28 | 놓은 화면은 편집 모드를 건너뜀(STD396, 54.5절 11, ST10d7). 편집 모드(51장)와 놓은 화면이 만나는 자리다 |
+| 16 | 2027-01-01 | Alt+S가 Select 메뉴에 가려지던 것을 고침(54.6절 1). self-test는 키 처리, 시작 요청, 세션 시작을 나누어 본다 |

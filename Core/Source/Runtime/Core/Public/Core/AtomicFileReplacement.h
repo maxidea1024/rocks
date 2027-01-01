@@ -39,6 +39,10 @@ public:
     // Close의 IO 오류(FileErrorCode — 임시 파일은 지운다), 임시 이름 발급 실패, 할당 실패.
     Result<void> Write(StringView directory, StringView fileName, Span<const uint8> bytes) noexcept;
 
+    // 위와 같되 대상을 경로 하나로 받는다. 경로를 나눴다가 다시 붙이지 않는다(WriteFileAtomically).
+    // path가 비었거나 구분자로 끝나도 InvalidArgument다.
+    Result<void> Write(StringView path, Span<const uint8> bytes) noexcept;
+
     // 임시 파일로 fileName을 바꾼다. 오류: 쓴 것이 없으면 InvalidArgument, 바꾸기의 IO
     // 오류(FileErrorCode — 임시 파일은 지운다, 대상은 그대로).
     Result<AtomicWriteOutcome> Commit() noexcept;
@@ -47,6 +51,14 @@ private:
     // 경로 글자 예상 크기다(보통 경로는 할당 없이 만든다).
     static constexpr usize PathTextBytes = 256;
 
+    bool IsUsed() const noexcept {
+        return isWritten_ || !target_.View().IsEmpty();
+    }
+
+    // target_ 곁의 임시 파일에 쓴다.
+    Result<void> WriteTemporary(Span<const uint8> bytes) noexcept;
+    // 임시 파일을 만든다. 폴더가 없으면 만들고 다시 한다.
+    platform::FileStatus CreateTemporary(platform::File& file) noexcept;
     void Discard() noexcept;
 
     platform::FileSystem& files_;

@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/EditorBackendLog.h>
 #include <EditorBackend/WorldEditing/ActorListing.h>
+#include <EditorBackend/WorldEditing/PlacedPrefab.h>
 #include <Meta/TypeSchema.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -248,6 +249,21 @@ bool WorldDocument::IsSelectable(ObjectHandle object) const noexcept {
     }
 
     return listed.Value();
+}
+
+void WorldDocument::SetPlacedPrefabsLocked(bool locked) noexcept {
+    placedPrefabsLocked_ = locked;
+    editing_.Observers().SetGuard(locked ? this : nullptr);
+}
+
+CommandIssue WorldDocument::TargetIssue(ObjectHandle object) const noexcept {
+    return placedPrefabsLocked_ && IsPlacedPrefabObject(world_, object) ? CommandIssue::PlacedPrefab
+                                                                        : CommandIssue::None;
+}
+
+bool WorldDocument::AllowsEdit(ObjectHandle object, const EditQuery& query) const noexcept {
+    (void)query;
+    return TargetIssue(object) == CommandIssue::None;
 }
 
 Result<void> WorldDocument::CheckSelectionEntry() const noexcept {

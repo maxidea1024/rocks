@@ -46,6 +46,9 @@ struct LevelRecodePlacements {
     // 채운다(TypeId 순·중복 없음 — 본문마다 스크립트 에셋을 상주시킬 클래스, Docs/Design/
     // SparksRelease.ko.md 4.1.1절).
     Array<TypeId>* classTypes = nullptr;
+    // 주면 배치 원소가 펼치는 에셋을 hooks 표의 배치 타입 hook으로 합친다(id 순·중복 없음 — 모든
+    // 본문의 것을 함께 모은다).
+    Array<AssetId>* sources = nullptr;
 };
 
 // 다시 쓴 본문에 노드가 실리는지 본다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.8절 4 —
@@ -62,12 +65,13 @@ struct LevelRecodeNodeCheck {
 // 쿠킹의 componentData 행 쿠킹이다(Docs/Design/LevelPackage/07-ComponentData.ko.md 7.4절). Tryout
 // 복제는 주지 않는다. 둘 다 임시 Registry 접근 범위 안에서 한 번씩 불린다(null이면 건너뛴다).
 // locate는 Commit 뒤·Strip 전에(level = 해석한 Level — Strip이 빼기 전이라 행의 노드를 모두 찾을
-// 수 있다), cook은 Strip·배치·Cooked 인코딩이 모두 성공한 뒤·임시 Registry를 닫기 전에(level =
-// 다시 쓴 Level, nodes = Cooked 본문에 실린 노드 out.nodes) 불린다. 실패하면 다시 쓰기가 그 오류로
-// 실패한다(진단은 콜백이 둔다).
+// 수 있다, stage = 그 본문 — 사라진 선언 Component의 행을 가른다), cook은 Strip·배치·Cooked
+// 인코딩이 모두 성공한 뒤·임시 Registry를 닫기 전에(level = 다시 쓴 Level, nodes = Cooked 본문에
+// 실린 노드 out.nodes) 불린다. 실패하면 다시 쓰기가 그 오류로 실패한다(진단은 콜백이 둔다).
 struct LevelRecodeComponentData {
     Result<void> (*locate)(ObjectRegistry& registry, const ObjectAccessContext& access,
-                           ObjectHandle level, void* user) noexcept = nullptr;
+                           ObjectHandle level, const WorldBodyStage& stage,
+                           void* user) noexcept = nullptr;
     Result<void> (*cook)(ObjectRegistry& registry, const ObjectAccessContext& access,
                          ObjectHandle level, Span<const ObjectHandle> nodes,
                          void* user) noexcept = nullptr;

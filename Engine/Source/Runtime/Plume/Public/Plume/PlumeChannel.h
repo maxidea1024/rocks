@@ -9,7 +9,8 @@
 namespace rocks {
 
 // 효과 채널 자산이다(Docs/Design/Plume/12-GameplayIntegration.ko.md 12.4절, UE
-// UNiagaraDataChannel). 처리기 종류·설정(Global·Islands·Map·GameplayBurst)은 PU11에서 더한다.
+// UNiagaraDataChannel). 처리기 종류·설정(구체 처리기 Global·Islands·GameplayBurst — MapBase는
+// 추상 기반)은 PU11에서 더한다.
 //
 // 스레드: 자산 객체 Registry의 소유 스레드 전용이다.
 ROCKS_CLASS()
