@@ -17,6 +17,8 @@ PlantGraphProblemKind CollapsedProblem(nodegraph::FlattenProblemKind kind) noexc
         return PlantGraphProblemKind::CollapsedManyEdges;
     case nodegraph::FlattenProblemKind::TooDeep:
         return PlantGraphProblemKind::CollapsedTooDeep;
+    case nodegraph::FlattenProblemKind::Loop:
+        return PlantGraphProblemKind::Cycle;
     }
 
     return PlantGraphProblemKind::None;
@@ -68,7 +70,7 @@ Result<void> PlantGraphOpener::Run(Span<const Guid> targets,
     }
 
     if (opened) {
-        opened = Flatten();
+        opened = Flatten(problems);
     }
 
     if (!opened && problem_.kind != PlantGraphProblemKind::None) {
@@ -287,23 +289,29 @@ Result<void> PlantGraphOpener::KeepNeeded(nodegraph::Graph& kept) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> PlantGraphOpener::Flatten() noexcept {
+Result<void> PlantGraphOpener::Flatten(Array<PlantGraphProblem>& problems) noexcept {
     nodegraph::Graph kept(allocator_);
     if (auto copied = KeepNeeded(kept); !copied) {
         return copied;
     }
 
-    nodegraph::FlattenProblem problem;
+    Array<nodegraph::FlattenProblem> found(allocator_);
     auto flattened =
-        nodegraph::FlattenCollapsedGraphs(document_, kept, nodes_.Names(), flat_, owners_, problem);
+        nodegraph::FlattenCollapsedGraphs(document_, kept, nodes_.Names(), flat_, owners_, found);
     if (!flattened) {
         return Result<void>::Failure(flattened.Error());
     }
 
-    if (const PlantGraphProblemKind kind = CollapsedProblem(problem.kind);
-        kind != PlantGraphProblemKind::None) {
-        const Place* const place = places_.Find(problem.node);
-        Fail(kind, problem.node, place != nullptr ? place->graph : 0);
+    for (const nodegraph::FlattenProblem& problem : found) {
+        if (auto added = problems.TryPushBack({.kind = CollapsedProblem(problem.kind),
+                                               .node = problem.node,
+                                               .graph = problem.graph});
+            !added) {
+            return added;
+        }
+    }
+
+    if (!found.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

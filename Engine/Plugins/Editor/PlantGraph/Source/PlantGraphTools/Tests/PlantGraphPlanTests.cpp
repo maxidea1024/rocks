@@ -366,6 +366,11 @@ TEST(PlantGraphPlan_NamesTheCollapsedNodeOfAProblem) {
         document.Connect(inside.entry, "Places", inside.exit, "Plants", inside.graph);
         document.Connect(collapsed, "Plants", collapsed, "Places");
         CHECK(document.FailsWith(collapsed, PlantGraphProblemKind::Cycle, collapsed));
+        // 그 뒤의 노드를 골라도 빠진 입력이 아니라 순환이다.
+        const Guid after = document.Add("Plant.Scale");
+        document.Connect(collapsed, "Plants", after, "Skeleton");
+        CHECK(document.FailsWith(after, PlantGraphProblemKind::Cycle, collapsed));
+        CHECK(document.problems[0].graph == PlantMainGraphId);
     }
     {
         // 접힌 노드 안의 접힌 노드가 꺼져 있다. 그것이 든 그래프로 알린다.
@@ -377,6 +382,12 @@ TEST(PlantGraphPlan_NamesTheCollapsedNodeOfAProblem) {
         document.AddInside(inner);
         CHECK(document.FailsWith(chain.scale, PlantGraphProblemKind::CollapsedDisabled, inner));
         CHECK(document.problems[0].graph == chain.inside.id);
+
+        // 펼 수 없는 것을 한 번에 모두 알린다.
+        document.Connect(chain.scatter, "Out", chain.collapsed, "Places");
+        CHECK(!document.Build(chain.scale));
+        REQUIRE(document.problems.Size() == 2);
+        CHECK(document.problems[0].node != document.problems[1].node);
     }
 }
 

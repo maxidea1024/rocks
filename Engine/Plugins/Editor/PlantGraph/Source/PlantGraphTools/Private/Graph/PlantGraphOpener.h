@@ -68,7 +68,8 @@ private:
     uint32 FindOutermost(Guid id) const noexcept;
     // targets_와 그 앞의 노드만 담은 주 그래프의 사본을 만든다.
     Result<void> KeepNeeded(nodegraph::Graph& kept) noexcept;
-    Result<void> Flatten() noexcept;
+    // 펼 수 없는 접힌 노드를 모두 problems에 더한다.
+    Result<void> Flatten(Array<PlantGraphProblem>& problems) noexcept;
 
     Allocator& allocator_;
     const PlantGraphNodeRegistry& nodes_;

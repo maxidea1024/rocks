@@ -410,8 +410,8 @@ TEST(PlantBoxTree_MissesNoBoxOnTheWay) {
     for (uint32 index = 0; index < BoxCount; ++index) {
         // 열에 하나는 같은 자리에 겹친다.
         const Vec3d center = index % 10 == 0 ? Vec3d(5.0, 5.0, 5.0) : place(100.0f);
-        const Vec3d half(random.NextDouble01() * 8.0, random.NextDouble01() * 8.0,
-                         random.NextDouble01() * 8.0);
+        const Vec3d half(random.NextDouble01() * 20.0, random.NextDouble01() * 20.0,
+                         random.NextDouble01() * 20.0);
         REQUIRE(boxes.TryPushBack({center - half, center + half}));
     }
 
@@ -423,8 +423,9 @@ TEST(PlantBoxTree_MissesNoBoxOnTheWay) {
     REQUIRE(seen.TryResize(BoxCount));
     for (uint32 round = 0; round < 300; ++round) {
         const Vec3d origin = place(150.0f);
-        // 셋에 하나는 축과 나란하다.
-        const Vec3d direction = round % 3 == 0 ? Vec3d(0.0, 0.0, 300.0) : place(300.0f);
+        // 상자들이 있는 곳의 한 점을 지난다. 셋에 하나는 축과 나란하다.
+        const Vec3d direction =
+            round % 3 == 0 ? Vec3d(0.0, 0.0, 300.0) : (place(100.0f) - origin) * 1.5;
         for (uint8& flag : seen) {
             flag = 0;
         }
@@ -462,7 +463,7 @@ TEST(PlantBoxTree_MissesNoBoxOnTheWay) {
     }
 
     // 지나는 것이 있었고, 대부분의 상자는 보지 않았다.
-    CHECK(crossed > 300 && skipped > BoxCount * 300 / 2);
+    CHECK(crossed > 1000 && skipped > BoxCount * 300 / 2);
 }
 
 TEST(PlantMesh_RefusesBrokenTriangles) {
