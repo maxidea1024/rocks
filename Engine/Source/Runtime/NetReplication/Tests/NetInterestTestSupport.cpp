@@ -1,5 +1,6 @@
 #include "NetInterestTestSupport.h"
 
+#include <NetBase/NetTime.h>
 #include <TestSupport/Test.h>
 #include <Base/InitializerList.h>
 
@@ -162,7 +163,8 @@ void InterestRig::Pass(uint32 count) noexcept {
             }
         }
 
-        const NetInterestPass pass{.nowMs = nowMs, .tickMs = tickMs};
+        const NetInterestPass pass{
+            .nowMs = nowMs, .tickMs = tickMs, .watched = NetWatchedTime(NetMsToNs(nowMs))};
         if (judges == nullptr) {
             interest.Judge(pass, *this);
         } else {

@@ -368,6 +368,12 @@ TEST(NetDiagnostics_FreezeStopsTraffic) {
     scene.diagnostics.FreezeSimulation(1500);
     scene.Run(TicksPerSecond + TicksPerSecond / 4);
     CHECK(connection->IsUnstable());
+    StringBuilder<> text(NetAllocator());
+    StringBuilder<> silent(NetAllocator());
+    REQUIRE(scene.diagnostics.DescribeConnection(text, "server:1"));
+    REQUIRE(silent.TryAppendFormat("silent {:.0f} ms",
+                                   static_cast<double>(connection->SilenceNs()) / 1'000'000.0));
+    CHECK(Contains(text.View(), silent.View()));
     scene.Run(TicksPerSecond);
     CHECK(!connection->IsUnstable() && connection->State() == NetConnectionState::Open);
 }

@@ -176,7 +176,7 @@ TEST(NetPrefab_RandomChangesSettle) {
         }
 
         link.Settle(5);
-        link.client.nowNs += 6'000'000'000;
+        link.client.Elapse(6'000'000'000);
         link.Settle(5);
         for (const ObjectHandle actor : scene.actors) {
             passed = link.Matches(actor) && link.HasSameParts(actor) && passed;

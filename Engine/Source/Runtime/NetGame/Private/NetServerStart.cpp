@@ -13,9 +13,10 @@
 
 namespace rocks::net {
 
-void NetServerStart::Begin(uint64 nowNs, uint64 sentBytes) noexcept {
+void NetServerStart::Begin(uint64 nowNs, NetWatchedTime watched, uint64 sentBytes) noexcept {
     state_ = State::WaitingLevels;
     begunNs_ = KeepNonZero(nowNs);
+    begunAt_ = watched;
     syncingNs_ = 0;
     sentBytes_ = sentBytes;
 }
@@ -45,8 +46,8 @@ bool NetServerStart::IsSynced(const NetWorldReplication& replication, uint32 lin
     return state_ == State::Syncing && replication.Replication().InitialSyncOf(link).remaining == 0;
 }
 
-bool NetServerStart::IsLate(uint64 nowNs, uint32 timeoutMs) const noexcept {
-    return IsWaiting() && timeoutMs != 0 && nowNs >= begunNs_ + NetMsToNs(timeoutMs);
+bool NetServerStart::IsLate(NetWatchedTime watched, uint32 timeoutMs) const noexcept {
+    return IsWaiting() && timeoutMs != 0 && watched.NsSince(begunAt_) >= NetMsToNs(timeoutMs);
 }
 
 void NetServerStart::Finish(const NetWorldReplication& replication, uint32 link, uint32 playerId,

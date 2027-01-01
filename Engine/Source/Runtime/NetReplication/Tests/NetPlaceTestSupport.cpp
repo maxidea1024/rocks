@@ -167,6 +167,15 @@ void PlaceRig::Settle() noexcept {
 }
 
 usize PlaceRig::Apply(uint64 ms) noexcept {
+    constexpr uint64 StepMs = 200;
+    for (; ms > StepMs; ms -= StepMs) {
+        (void)ApplyAfterStall(StepMs);
+    }
+
+    return ApplyAfterStall(ms);
+}
+
+usize PlaceRig::ApplyAfterStall(uint64 ms) noexcept {
     nowNs += ms * 1'000'000;
     return client.replication.ApplyPending(client.context, nowNs);
 }

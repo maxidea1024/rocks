@@ -214,6 +214,18 @@ struct Offender final : public NetConnectionClient {
         } else if (scenario == "raw") {
             const uint8 raw[] = {200, 1};
             (void)endpoint->TrySendRaw(endpoint->LocalAddress(), Span<const uint8>(raw));
+        } else if (scenario == "receive") {
+            (void)endpoint->Receive(NetTick{1});
+        } else if (scenario == "send") {
+            (void)endpoint->Send(NetTick{1});
+        } else if (scenario == "connect") {
+            (void)endpoint->TryConnect(endpoint->LocalAddress(), endpoint->PublicKey());
+        } else if (scenario == "rebind") {
+            (void)endpoint->TryRebind();
+        } else if (scenario == "pause") {
+            endpoint->PauseReceiving();
+        } else if (scenario == "resume") {
+            (void)endpoint->TryResumeReceiving();
         } else if (scenario == "nested") {
             endpoint->Jobs().Run(1, [](usize, uint32) noexcept {});
         }
@@ -368,6 +380,13 @@ TEST(NetConnectionJobs_SilentConnectionsStopWritingBeforeTheyFinish) {
     REQUIRE(bed.RunUntil([&]() noexcept { return IsEveryoneOpen(bed); }, 6 * TicksPerSecond));
     server.isWriting = true;
     bed.Run(TicksPerSecond);
+    // 받지 않고 보내기만 한다. 침묵은 받은 뒤의 첫 갱신부터 재고, 그다음 갱신에서 더한다.
+    for (uint32 turn = 0; turn < 2; ++turn) {
+        bed.Network().Advance(2 * Millisecond);
+        CHECK(bed.Server().Send(bed.Tick()));
+    }
+
+    REQUIRE(server.closed[3] == 0);
     bed.Server().FindConnection(3)->SetTimeout(1);
     const uint32 written = server.written[3];
     bed.Network().Advance(2 * Millisecond);
@@ -484,6 +503,12 @@ TEST(NetConnectionJobs_ForbiddenCallsAreFatal) {
     CheckFatal("later", "NetConnection::CloseAfterMessages was called while packets are written");
     CheckFatal("rate", "NetConnection::SetMaxSendRate was called while packets are written");
     CheckFatal("raw", "NetEndpoint was asked to send while packets are written");
+    CheckFatal("receive", "NetEndpoint was asked to receive while packets are written");
+    CheckFatal("send", "NetEndpoint::Send was called while packets are written");
+    CheckFatal("connect", "NetEndpoint was asked to connect while packets are written");
+    CheckFatal("rebind", "NetEndpoint was asked to rebind while packets are written");
+    CheckFatal("pause", "NetEndpoint was asked to pause while packets are written");
+    CheckFatal("resume", "NetEndpoint was asked to resume while packets are written");
     CheckFatal("worker", "another worker");
     CheckFatal("nested", "NetJobRunner::Run was called from the body of another run");
 }

@@ -3,6 +3,7 @@
 #include <TestSupport/Test.h>
 #include <NetBase/NetMemory.h>
 #include <NetSocket/NetConditionSimulator.h>
+#include <NetSocket/NetSocketStats.h>
 #include <NetTestFixtures/NetConnectionBed.h>
 #include <NetTransport/NetFrameReader.h>
 #include <NetTransport/NetReliableChannel.h>
@@ -475,6 +476,58 @@ TEST(NetConnection_FollowsTheClientToANewAddress) {
     CHECK(pair.client.intact && pair.client.closed == 0 && pair.server.closed == 0);
     // 클라이언트에게 서버의 주소는 그대로다.
     CHECK(pair.bed.ClientConnection(0)->Stats().Total(StatPathMigrated) == 0);
+}
+
+// 연결을 여는 첫 패킷이 다른 주소에서 온다. 출발 주소는 꾸밀 수 있으므로, 확인하기 전에는 Welcome을
+// 보낸 주소로만 보낸다.
+TEST(NetConnection_OpensAtTheAddressThatWasAnswered) {
+    for (const bool isFull : {false, true}) {
+        Pair pair;
+        NetConnectionBedDesc desc;
+        desc.clientCount = 2;
+        desc.maxConnections = isFull ? 1 : 2;
+        REQUIRE(pair.bed.TryInitialize(desc, pair.server, pair.client));
+        NetEndpoint& server = pair.bed.Server();
+        const auto connect = [&](uint32 index) noexcept {
+            REQUIRE(pair.bed.Client(index).TryConnect(server.LocalAddress(), server.PublicKey()));
+        };
+        connect(1);
+        REQUIRE(pair.bed.RunUntil([&]() noexcept { return server.ConnectionCount() == 1; },
+                                  TicksPerSecond));
+        pair.bed.Run(TicksPerSecond);
+        REQUIRE(server.HalfOpenCount() == 0);
+        NetEndpoint& client = pair.bed.Client(0);
+        connect(0);
+        // Welcome까지만 주고받는다. 클라이언트의 첫 패킷은 아직 나가지 않았다.
+        REQUIRE(client.Send(pair.bed.Tick()));
+        REQUIRE(server.Receive(pair.bed.Tick()));
+        REQUIRE(server.HalfOpenCount() == 1);
+        REQUIRE(client.Receive(pair.bed.Tick()));
+        REQUIRE(pair.bed.ClientConnection(0)->State() == NetConnectionState::Open);
+        REQUIRE(pair.bed.ClientConnection(0)->Stats().Total(StatPacketSent) == 0);
+        const NetAddress answered = client.LocalAddress();
+        REQUIRE(client.TryRebind());
+        const uint64 before = client.LaneTotal(StatSocketRecvDatagrams);
+        if (isFull) {
+            // 정원이 찼다는 답도 새 주소로는 가지 않는다.
+            pair.bed.Run(TicksPerSecond);
+            CHECK(server.Stats().Host().Total(StatHandshakeDroppedFull) != 0);
+            CHECK(client.LaneTotal(StatSocketRecvDatagrams) == before);
+            continue;
+        }
+
+        const NetConnection* opened = nullptr;
+        REQUIRE(pair.bed.RunUntil(
+            [&]() noexcept {
+                opened = server.FindConnection(2);
+                return opened != nullptr;
+            },
+            TicksPerSecond));
+        CHECK(opened->RemoteAddress() == answered);
+        pair.bed.Run(TicksPerSecond);
+        CHECK(opened->RemoteAddress() == client.LocalAddress());
+        CHECK(opened->Stats().Total(StatPathMigrated) == 1);
+    }
 }
 
 // 서버가 매 tick 신뢰 메시지와 번호가 늘어나는 frame을 함께 보낸다. 받는 쪽은 그 순서를 적는다.

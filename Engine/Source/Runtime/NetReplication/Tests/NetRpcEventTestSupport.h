@@ -73,6 +73,15 @@ public:
 
     // 새 송신 단계다.
     void Pass() noexcept;
+
+    // 멈추지 않고 이만큼 돈다. 걸음마다 Pass를 한다. now를 한 번에 옮기면 멈춘 것이다.
+    void Elapse(uint64 ns) noexcept {
+        for (uint64 step = 0; ns != 0; ns -= step) {
+            step = ns < 200 * MsNs ? ns : 200 * MsNs;
+            now += step;
+            Pass();
+        }
+    }
     void Write(TestPacket& packet, uint32 at = 0, usize capacity = TestPacketBytes) noexcept;
     ErrorCode Read(const TestPacket& packet, uint32 at = 0) noexcept;
     void Resolve(const TestPacket& packet, bool delivered, uint32 at = 0) noexcept;
