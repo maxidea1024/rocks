@@ -60,14 +60,14 @@ bool SameBody(CookedStreamingLevel& left, const StreamingCellRecord* leftCell,
 // 두 레벨의 주 본문과 앞 count개 셀이 같은지다.
 bool SameOrdinaryCells(CookedStreamingLevel& left, CookedStreamingLevel& right,
                        usize count) noexcept {
-    if (left.asset->streamingCells.Size() < count || right.asset->streamingCells.Size() < count ||
+    if (left.cells.Size() < count || right.cells.Size() < count ||
         !SameBody(left, nullptr, right, nullptr)) {
         return false;
     }
 
     for (usize index = 0; index < count; ++index) {
-        const StreamingCellRecord& a = left.asset->streamingCells[index];
-        const StreamingCellRecord& b = right.asset->streamingCells[index];
+        const StreamingCellRecord& a = left.cells[index];
+        const StreamingCellRecord& b = right.cells[index];
         if (a.hlod || b.hlod || a.grid != b.grid || a.x != b.x || a.y != b.y ||
             !SameBody(left, &a, right, &b)) {
             return false;
@@ -77,9 +77,9 @@ bool SameOrdinaryCells(CookedStreamingLevel& left, CookedStreamingLevel& right,
     return true;
 }
 
-usize HlodCellCount(const LevelAsset& asset) noexcept {
+usize HlodCellCount(const CookedStreamingLevel& level) noexcept {
     usize count = 0;
-    for (const StreamingCellRecord& cell : asset.streamingCells) {
+    for (const StreamingCellRecord& cell : level.cells) {
         count += cell.hlod ? 1 : 0;
     }
 
@@ -115,9 +115,9 @@ TEST(LevelHlodCook_AddsCellsAfterOrdinaryCells) {
     REQUIRE(level.asset != nullptr);
     const LevelAsset& asset = *level.asset;
     CHECK(asset.hlodData.IsNull());
-    REQUIRE(asset.streamingCells.Size() == 4);
+    REQUIRE(level.cells.Size() == 4);
     for (usize index = 0; index < 4; ++index) {
-        CHECK(asset.streamingCells[index].hlod == (index >= 2));
+        CHECK(level.cells[index].hlod == (index >= 2));
     }
 
     REQUIRE(asset.hlodStreamingGrids.Size() == 1);
@@ -171,11 +171,9 @@ TEST(LevelHlodCook_KeepsOrdinaryCellsAndContentHash) {
     CookedStreamingLevel plainLevel(scene, plain, 63);
     REQUIRE(clientLevel.asset != nullptr && serverLevel.asset != nullptr &&
             plainLevel.asset != nullptr);
-    CHECK(HlodCellCount(*clientLevel.asset) == 2);
-    CHECK(serverLevel.asset->streamingCells.Size() == 2 &&
-          serverLevel.asset->hlodStreamingGrids.IsEmpty());
-    CHECK(plainLevel.asset->streamingCells.Size() == 2 &&
-          plainLevel.asset->hlodStreamingGrids.IsEmpty());
+    CHECK(HlodCellCount(clientLevel) == 2);
+    CHECK(serverLevel.cells.Size() == 2 && serverLevel.asset->hlodStreamingGrids.IsEmpty());
+    CHECK(plainLevel.cells.Size() == 2 && plainLevel.asset->hlodStreamingGrids.IsEmpty());
     CHECK(SameOrdinaryCells(clientLevel, serverLevel, 2));
     CHECK(SameOrdinaryCells(clientLevel, plainLevel, 2));
 }
@@ -193,7 +191,7 @@ TEST(LevelHlodCook_LeavesOutActorsWithoutTheirCell) {
     CHECK(one.warnings.Size() == 1 && one.Warnings(AssetDiagnosticCode::HlodOutOfDate) == 1);
     CookedStreamingLevel level(scene, one, 64);
     REQUIRE(level.asset != nullptr);
-    CHECK(level.asset->streamingCells.Size() == 2 && HlodCellCount(*level.asset) == 1);
+    CHECK(level.cells.Size() == 2 && HlodCellCount(level) == 1);
     CHECK(level.BodiesWith(HlodCookScene::Entity(baked.SourceCell(0))) == 1);
     CHECK(level.BodiesWith(HlodCookScene::Entity(baked.SourceCell(5))) == 0);
 
@@ -203,7 +201,7 @@ TEST(LevelHlodCook_LeavesOutActorsWithoutTheirCell) {
     CHECK(none.warnings.Size() == 1 && none.Warnings(AssetDiagnosticCode::HlodOutOfDate) == 1);
     CookedStreamingLevel empty(scene, none, 65);
     REQUIRE(empty.asset != nullptr);
-    CHECK(empty.asset->streamingCells.IsEmpty() && empty.asset->hlodStreamingGrids.IsEmpty());
+    CHECK(empty.cells.IsEmpty() && empty.asset->hlodStreamingGrids.IsEmpty());
 }
 
 // 구운 뒤에 바뀐 레벨은 결과를 그대로 쓰고 레벨마다 경고 하나를 낸다. failOnStaleHlod면 실패한다.
@@ -308,8 +306,7 @@ TEST(LevelHlodCook_UnusableData) {
 
         CookedStreamingLevel level(scene, cooked, serial);
         return cooked.warnings.Size() == 1 && cooked.Warnings(code) == 1 &&
-               level.asset != nullptr && level.asset->streamingCells.Size() == 2 &&
-               HlodCellCount(*level.asset) == 0;
+               level.asset != nullptr && level.cells.Size() == 2 && HlodCellCount(level) == 0;
     };
 
     for (const AssetId asset : {HlodCookScene::DataId(), FixedId(HlodLevelId)}) {
@@ -448,7 +445,7 @@ TEST(LevelHlodCook_MovesComponentRows) {
     CHECK(level.asset->componentData.IsEmpty());
     usize ordinaryRows = 0;
     usize hlodRows = 0;
-    for (const StreamingCellRecord& cell : level.asset->streamingCells) {
+    for (const StreamingCellRecord& cell : level.cells) {
         for (const LevelComponentData& row : cell.componentData) {
             CHECK(level.RowBytesAre(row, CellPayload));
             CHECK(row.entity == scene.world->GetEntityId(cell.hlod ? kept : actors.near));

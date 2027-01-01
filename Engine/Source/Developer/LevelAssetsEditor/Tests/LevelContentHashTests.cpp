@@ -3,7 +3,7 @@
 
 #include <Core/Memory/SystemAllocator.h>
 #include <LevelAssets/LevelAsset.generated.h>
-#include <LevelAssets/StreamingCellRecord.generated.h>
+#include <LevelAssets/StreamingCellRecord.h>
 #include <World/Actor.generated.h>
 #include <World/WorldSettings.generated.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>

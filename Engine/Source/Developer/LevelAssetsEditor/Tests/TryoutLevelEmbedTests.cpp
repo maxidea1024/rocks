@@ -139,10 +139,10 @@ TEST(TryoutLevelEmbed_MatchesTheCook) {
     const CookedStreamingLevel level(scene, cooked, 1);
     REQUIRE(level.asset != nullptr);
     // own, 인스턴스마다 안쪽 셀과 중첩 셀이다.
-    REQUIRE(level.asset->streamingCells.Size() == 5);
+    REQUIRE(level.cells.Size() == 5);
     REQUIRE(tryout.cells.records.Size() == 5);
     for (usize index = 0; index < 5; ++index) {
-        CHECK(SameCell(tryout.cells.records[index], level.asset->streamingCells[index]));
+        CHECK(SameCell(tryout.cells.records[index], level.cells[index]));
     }
 
     World& world = *tryout.host.world;

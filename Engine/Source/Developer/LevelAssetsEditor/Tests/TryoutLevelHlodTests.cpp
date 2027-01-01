@@ -66,7 +66,7 @@ TEST(TryoutLevelHlod_MatchesTheCook) {
     REQUIRE(scene.baked.PointMainAt(AssetId{}));
 
     REQUIRE(tryout.OpenMap());
-    const Array<StreamingCellRecord>& expected = level.asset->streamingCells;
+    const Array<StreamingCellRecord>& expected = level.cells;
     REQUIRE(expected.Size() == 4 && tryout.cells.records.Size() == 4);
     for (usize index = 0; index < 4; ++index) {
         CHECK(SameCell(tryout.cells.records[index], expected[index]));

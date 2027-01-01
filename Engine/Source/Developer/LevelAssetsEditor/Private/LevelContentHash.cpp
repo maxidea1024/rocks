@@ -1,7 +1,7 @@
 #include "LevelContentHash.h"
 
 #include <LevelAssets/LevelAsset.generated.h>
-#include <LevelAssets/StreamingCellRecord.generated.h>
+#include <LevelAssets/StreamingCellRecord.h>
 #include <WorldBodyEditor/WorldBodyContentHash.h>
 
 namespace rocks::level_detail {

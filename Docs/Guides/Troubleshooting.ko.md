@@ -954,7 +954,7 @@
 
 - **증상:** 컴파일 오류는 없는데 네이티브 빌드가 실패한다. 확실한 위반이면 아무것도 컴파일하지 않고 처음에 실패하고(`Not run: the include ownership check failed first.`), 전처리 조건 안의 include처럼 미리 알 수 없는 위반이면 컴파일이 끝난 뒤 실패한다. 메시지에 소스, 그 소스가 include한 헤더, 헤더의 소유 모듈이 나온다. 시험 파일에서 자주 생긴다.
 - **원인:** 소스가 자기 모듈의 의존에 없는 모듈의 헤더를 include했다. 시험 타깃은 여러 모듈의 include 경로를 함께 쓰므로 컴파일은 된다. 검사는 컴파일 전에 소스의 `#include`를 따라가며 한 번, 컴파일 뒤에 실제 include 기록으로 한 번 한다([BuildTargets](../Design/BuildTargets/README.ko.md) 3.5절 BS1b·BS1c).
-- **확인한 방법:** `build ... --plan-only on`이 위반을 `note: Include ownership: ...`으로 알린다(컴파일하지 않고 미리 볼 수 있다). 조건 안의 include는 네이티브 빌드에서만 나온다. 문법 검사와 policy는 이 위반을 보지 않는다.
+- **확인한 방법:** `build ... --plan-only on`이 같은 위반에서 `Plan only: FAIL`과 종료 코드 1로 끝난다(컴파일하지 않고 미리 볼 수 있다). 2027-01-01 전의 도구는 `note:`로만 알리고 0으로 끝났다. 조건 안의 include는 네이티브 빌드에서만 나온다. 문법 검사와 policy는 이 위반을 보지 않는다.
 - **고침:** 시험이면 `Programs/FoundationTests/FoundationTests.Build.cs`의 `TestGroupModules`에서 그 시험이 속한 모듈의 목록에 헤더의 소유 모듈을 더한다. 시험이 아닌 소스면 그 모듈의 `Build.cs`에 의존을 더한다. 고친 뒤에는 `Rocks.Engine.Rules.csproj`를 먼저 다시 빌드한다. 시험에 새 include를 더할 때는 그 헤더의 모듈이 목록에 있는지 미리 본다.
 
 ### 7.34 접근성 시험이 드물게 `SystemAllocator destroyed with live allocations`로 끝난다

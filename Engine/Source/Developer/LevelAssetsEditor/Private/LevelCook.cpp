@@ -31,6 +31,7 @@
 #include "LevelPlacementCook.h"
 #include "LevelRecode.h"
 #include "LevelStreamingCook.h"
+#include "StreamingCellTableBuilder.h"
 
 // LevelAsset 쿠킹 처리기다(Docs/Design/LevelPackage 4.1절 LP4).
 namespace rocks {
@@ -50,8 +51,9 @@ constexpr ContextId LevelCookRegistryContext{0x4c45564c434f4f4bull, 1};
 struct LevelCookValues {
     explicit LevelCookValues(Allocator& allocator) noexcept
         : types(allocator), subobjects(allocator), soft(allocator), entities(allocator),
-          references(allocator), componentData(allocator), cells(allocator), layerTypes(allocator),
-          hlodGrids(allocator), lightingData(allocator), lighting(allocator), hlodData(allocator) {
+          references(allocator), componentData(allocator), cells(allocator), cellTable(allocator),
+          layerTypes(allocator), hlodGrids(allocator), lightingData(allocator), lighting(allocator),
+          hlodData(allocator) {
     }
 
     BulkDataRef body{};
@@ -72,8 +74,11 @@ struct LevelCookValues {
     // 쿠킹 componentData 행이다(Docs/Design/LevelPackage/07-ComponentData.ko.md 7.4절 — 쿠커가 없는
     // 타입의 에디터 행은 싣지 않는다).
     Array<LevelComponentData> componentData;
-    // 스트리밍 셀 표다(Docs/Design/WorldStreaming 3.6절).
+    // 스트리밍 셀이다(Docs/Design/WorldStreaming 3.6절). 쿠킹 단계들이 채우고 마지막에 cellTable로
+    // 바꾼다. 그 뒤에는 쓰지 않는다.
     Array<StreamingCellRecord> cells;
+    // 쿠킹 패키지에 싣는 셀 표다(3.12절).
+    StreamingCellTable cellTable;
     // 맵 층마다의 종류다.
     Array<WorldLayerType> layerTypes;
     // HLOD 셀의 격자다(Docs/Design/Hlod 5.3절).
@@ -145,7 +150,7 @@ Result<void> ExchangeLevelValues(ObjectRegistry& registry, const ObjectAccessCon
     SwapValue(level.navigationCodec, values.navigationCodec);
     SwapValue(level.navigationRawBytes, values.navigationRawBytes);
     SwapValue(level.componentData, values.componentData);
-    SwapValue(level.streamingCells, values.cells);
+    SwapValue(level.streamingCells, values.cellTable);
     SwapValue(level.streamingLayerTypes, values.layerTypes);
     SwapValue(level.hlodStreamingGrids, values.hlodGrids);
     SwapValue(level.lightingData, values.lightingData);
@@ -679,6 +684,11 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
             level_detail::MoveComponentRowsToCells(streaming, values.componentData, values.cells);
         !moved) {
         return moved;
+    }
+
+    if (auto built = level_detail::BuildStreamingCellTable(values.cells, values.cellTable);
+        !built) {
+        return LevelCookFail(context, AssetDiagnosticCode::None, built.Error());
     }
 
     values.types.Clear();

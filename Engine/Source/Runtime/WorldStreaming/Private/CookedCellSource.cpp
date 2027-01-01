@@ -2,7 +2,7 @@
 
 #include <Engine/EngineBlockingSection.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
-#include <LevelAssets/StreamingCellRecord.h>
+#include <LevelAssets/StreamingCellTable.h>
 
 namespace rocks {
 
@@ -53,10 +53,10 @@ Result<Array<StreamingCellInfo>> CookedCellSource::MakeCells(Allocator& allocato
     using Out = Result<Array<StreamingCellInfo>>;
     Array<StreamingCellInfo> cells(allocator);
     auto read = ReadLevel([&](const LevelAsset& level) noexcept {
-        const Array<StreamingCellRecord>& records = level.streamingCells;
-        auto made = cells.TryReserve(records.Size());
-        for (usize index = 0; made && index < records.Size(); ++index) {
-            auto cell = MakeStreamingCellInfo(allocator, records[index]);
+        const StreamingCellTable& table = level.streamingCells;
+        auto made = cells.TryReserve(table.Size());
+        for (usize index = 0; made && index < table.Size(); ++index) {
+            auto cell = MakeStreamingCellInfo(allocator, table, index);
             made =
                 cell ? cells.TryPushBack(Move(cell.Value())) : Result<void>::Failure(cell.Error());
         }

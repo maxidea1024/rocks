@@ -8,6 +8,7 @@
 #include <Core/Text/String.h>
 #include <LevelAssets/HlodCellSource.h>
 #include <LevelAssets/StreamingCellRecord.h>
+#include <LevelAssets/StreamingCellTable.h>
 
 namespace rocks {
 
@@ -38,11 +39,16 @@ struct StreamingCellInfo {
 // record의 셀 값이다. 오류는 할당 실패뿐이다(값 검사는 StreamingCellIndex::Build가 한다).
 //
 // 사용 예:
-//   for (const StreamingCellRecord& record : level.streamingCells) {
+//   for (const StreamingCellRecord& record : cells.records) {
 //       auto cell = MakeStreamingCellInfo(allocator, record);
 //       if (!cell || !cells.TryPushBack(Move(cell.Value()))) { ... }
 //   }
 ROCKS_WORLDSTREAMING_API Result<StreamingCellInfo>
 MakeStreamingCellInfo(Allocator& allocator, const StreamingCellRecord& record) noexcept;
+
+// 셀 표의 index 셀 값이다. 본문과 에셋 목록은 꺼내지 않는다. 오류: index나 그 셀의 이름·층 구간이
+// 배열을 넘으면 CorruptData, 할당 실패.
+ROCKS_WORLDSTREAMING_API Result<StreamingCellInfo>
+MakeStreamingCellInfo(Allocator& allocator, const StreamingCellTable& table, usize index) noexcept;
 
 } // namespace rocks

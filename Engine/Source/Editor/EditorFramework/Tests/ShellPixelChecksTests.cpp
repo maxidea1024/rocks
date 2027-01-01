@@ -147,9 +147,17 @@ TEST(ShellPixelChecksCountChangedPixels) {
 TEST(ShellPixelChecksClampBoundsToImage) {
     const PixelRect inside = ToPixelRect({{-3.0f, 2.5f}, {40.0f, 9.0f}}, ImageWidth, ImageHeight);
     CHECK(inside.left == 0);
-    CHECK(inside.top == 2);
+    CHECK(inside.top == 3);
     CHECK(inside.right == ImageWidth);
     CHECK(inside.bottom == 9);
+}
+
+// 소수 자리의 경계는 그리기와 같은 쪽으로 맞춘다. 버리면 한 화소 어긋난 자리를 본다.
+TEST(ShellPixelChecksSnapBoundsLikePainting) {
+    const PixelRect down = ToPixelRect({{4.25f, 2.49f}, {20.25f, 10.49f}}, ImageWidth, ImageHeight);
+    CHECK(down.left == 4 && down.top == 2 && down.right == 20 && down.bottom == 10);
+    const PixelRect up = ToPixelRect({{4.5f, 2.75f}, {20.5f, 10.75f}}, ImageWidth, ImageHeight);
+    CHECK(up.left == 5 && up.top == 3 && up.right == 21 && up.bottom == 11);
 }
 
 } // namespace shell_pixel_checks_tests_file
