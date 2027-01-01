@@ -145,7 +145,7 @@ f = clamp(1 − s / limit, 0, 1)²        limit은 화면 크기 0.2가 놓이�
 **보통 메시의 LOD.** 인스턴스 묶음은 고른 LOD(Renderer 55.6절)로 그린다. 방향광은 그 화면이 고른 LOD(`InstanceLodSelection`)를, 지역 광원은 화면들이 함께 쓰므로 atlas의 그림자와 같은 규칙(`GroupShadowLods`)으로 정한 LOD를 쓴다. 그래서 한 화면의 목록에 같은 묶음이 두 가지 LOD로 들 수 있다. 화면이 여럿일 때 함께 쓰는 LOD는, 그림자 광원이 모두 가상 그림자라 atlas가 비었을 때도 고른다. 고른 LOD가 바뀐 것으로는 무효화하지 않는다. UE도 하지 않는다. 다음에 다른 까닭으로 다시 그릴 때 지금 LOD가 된다. 이때 4장의 규칙("지금 다시 그려도 같다")에서 LOD의 차이는 뺀다.
 
 - 그리기는 (장면 행, LOD의 순번)만으로 정해진다. 화면마다 나누지 않는다. `BuildShadowRowDraws`가 받는 항목에 순번이 있고, 같은 메시와 머티리얼을 쓰는 것은 LOD가 달라도 한 그리기로 묶인다.
-- 후보(인스턴스 하나와 광원 하나)는 늘 LOD 하나에 든다. `VirtualShadowMeshDraws::AddLight`가 인스턴스의 자리로 순번을 묻고(`InstanceLodSelection::OrderOf`), `Finish`가 그 순번의 그리기 목록을 후보에 적는다. GPU가 읽는 형식과 셰이더는 그대로다.
+- 후보(인스턴스 하나와 광원 하나)는 늘 LOD 하나에 든다. `VirtualShadowMeshDraws::AddLight`가 chunk마다 그 순번의 자리(`InstanceLodSelection::SlotsOf`)로 갈래를 나누고, `Finish`가 그 순번의 그리기 목록을 갈래에 적는다(14.4절). GPU는 LOD를 모른다.
 - 그림자를 드리우는 섹션이 없는 LOD를 고른 인스턴스는 후보에서 빠진다.
 
 **화소의 모양이 시간이나 카메라에 달라지는 머티리얼**(4.1절). 그림자의 깊이를 정하는 화소 값은 둘이다: Masked의 opacity mask와, 블렌드와 상관없는 pixel depth offset. 둘 가운데 하나라도 시간이나 카메라를 읽으면 물체가 가만히 있어도 그림자가 달라진다. 머티리얼 특성 `animatesPixelShape`(MaterialSystem 8.3절, 버전 28)가 이것을 알린다. 특성의 형식이 바뀌어 머티리얼을 모두 다시 쿠킹하므로, 다른 쿠킹 변경과 같은 묶음에 넣는다.

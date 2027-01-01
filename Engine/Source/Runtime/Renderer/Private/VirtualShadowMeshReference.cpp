@@ -550,10 +550,57 @@ Result<void> Builder::AddMip(const VirtualShadowMeshCandidate& candidate, uint32
 
 } // namespace virtual_shadow_mesh_reference
 
+Result<void> ExpandVirtualShadowMeshRuns(const VirtualShadowMeshDrawView& draws,
+                                         Array<VirtualShadowMeshCandidate>& out) noexcept {
+    const auto corrupt = []() noexcept { return Result<void>::Failure(ErrorCode::CorruptData); };
+    usize nextRun = 0;
+    for (usize number = 0; number < draws.batches.Size(); ++number) {
+        const uint32 batch = draws.batches[number];
+        const uint32 count = batch & InstanceRun::CountMask;
+        if (count == 0 || batch >> InstanceRun::CountBits != nextRun ||
+            count > draws.runs.Size() - nextRun) {
+            return corrupt();
+        }
+
+        uint32 filled = 0;
+        for (const InstanceRun& run : draws.runs.Slice(nextRun, count)) {
+            if (run.Count() == 0 || run.Prefix() != filled ||
+                run.Count() > InstanceRun::BatchSize - filled ||
+                run.Payload() >= draws.groups.Size()) {
+                return corrupt();
+            }
+
+            const VirtualShadowMeshGroup& group = draws.groups[run.Payload()];
+            for (uint32 index = 0; index < run.Count(); ++index) {
+                if (auto pushed = out.TryPushBack(VirtualShadowMeshCandidate{
+                        (run.FirstRow() + index) | group.flags, group.light, run.mask,
+                        group.firstDraw, group.drawCount});
+                    !pushed) {
+                    return pushed;
+                }
+            }
+
+            filled += run.Count();
+        }
+
+        nextRun += count;
+        if (filled != InstanceRun::BatchSize && number + 1 != draws.batches.Size()) {
+            return corrupt();
+        }
+    }
+
+    return nextRun == draws.runs.Size() ? Result<void>::Success() : corrupt();
+}
+
 Result<void> BuildVirtualShadowMeshReference(const VirtualShadowMeshReferenceInputs& inputs,
                                              Array<VirtualShadowMeshReferenceItem>& out) noexcept {
+    Array<VirtualShadowMeshCandidate> candidates(out.GetAllocator());
+    if (auto expanded = ExpandVirtualShadowMeshRuns(inputs.draws, candidates); !expanded) {
+        return expanded;
+    }
+
     virtual_shadow_mesh_reference::Builder builder(inputs, out);
-    for (const VirtualShadowMeshCandidate& candidate : inputs.draws.candidates) {
+    for (const VirtualShadowMeshCandidate& candidate : candidates) {
         if (auto added = builder.Add(candidate); !added) {
             return added;
         }

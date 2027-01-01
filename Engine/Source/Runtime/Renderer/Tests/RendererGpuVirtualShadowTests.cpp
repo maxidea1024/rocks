@@ -156,7 +156,8 @@ bool RunMeshCulls(Bench& bench, MeshCulls& out) noexcept {
 
         platform::MemoryCopy(&constants, dispatches[index].constants, sizeof(constants));
         const shader::ShaderUint4& sizes = constants.virtualShadowMeshSizes;
-        if (sizes.x == 3 && sizes.z == VirtualShadowMeshInitialItems &&
+        // 인스턴스 셋이 묶음 하나에 든다.
+        if (sizes.x == 1 && sizes.z == VirtualShadowMeshInitialItems &&
             sizes.w == VirtualShadowPoolRowPages(bench.settings.virtualShadows.maxPages)) {
             ++out.count;
             out.occluded += constants.virtualShadowMeshCameraLow.w == 1.0f ? 1u : 0u;

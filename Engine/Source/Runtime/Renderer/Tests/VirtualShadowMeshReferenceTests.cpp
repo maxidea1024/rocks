@@ -1,3 +1,4 @@
+#include "VirtualShadowCandidates.h"
 #include "VirtualShadowCasterBench.h"
 
 #include <Core/Containers/Array.h>
@@ -41,6 +42,7 @@ namespace virtual_shadow_mesh_reference_tests_file {
 using renderer_test::DrawMaterialId;
 using renderer_test::PlainInstanceFlags;
 using test::NFailAllocator;
+using virtual_shadow_test::CandidatesOf;
 using virtual_shadow_test::CasterBench;
 
 constexpr uint32 PoolPages = 8192;
@@ -235,7 +237,9 @@ TEST(VirtualShadowMeshReference_CoversEveryTouchedPage) {
 
     RandomStream random(411);
     uint32 touched = 0;
-    for (const VirtualShadowMeshCandidate& candidate : bench.draws.Candidates()) {
+    const auto candidates = CandidatesOf(bench.draws, bench.scene.allocator);
+    REQUIRE(!candidates.IsEmpty());
+    for (const VirtualShadowMeshCandidate& candidate : candidates) {
         const uint32 gpuRow = candidate.row & polyte_layout::PolyteRowMask;
         const VirtualShadowMeshLight& light = bench.draws.Lights()[candidate.light];
         const shader::ShaderFloat4* const entry =
@@ -534,22 +538,21 @@ TEST(VirtualShadowMeshReference_WorldOffsetsStopPerMap) {
         bench.EntryOf(row)[GpuSceneWorldOffsetFloat4].y = DisableDistance * DisableDistance;
     }
 
-    Array<VirtualShadowMeshCandidate> candidates(bench.scene.allocator);
+    Array<VirtualShadowMeshGroup> groups(bench.scene.allocator);
     // 단계마다, 상자로 고른 항목과 늘 보이는 물체의 항목 수다. 지역 광원은 마지막 칸이다.
     uint32 counts[2][4] = {};
     for (uint32 always = 0; always < 2; ++always) {
-        candidates.Clear();
-        for (const VirtualShadowMeshCandidate& candidate : bench.draws.Candidates()) {
-            VirtualShadowMeshCandidate waving = candidate;
-            waving.row = (candidate.row & polyte_layout::PolyteRowMask) |
-                         polyte_layout::PolyteDrawsStatic | polyte_layout::PolyteDeforms |
-                         polyte_layout::PolyteOffsetByDistance |
-                         (always != 0 ? polyte_layout::PolyteAlwaysVisible : 0u);
-            REQUIRE(candidates.TryPushBack(waving));
+        groups.Clear();
+        for (const VirtualShadowMeshGroup& group : bench.draws.View().groups) {
+            VirtualShadowMeshGroup waving = group;
+            waving.flags = polyte_layout::PolyteDrawsStatic | polyte_layout::PolyteDeforms |
+                           polyte_layout::PolyteOffsetByDistance |
+                           (always != 0 ? polyte_layout::PolyteAlwaysVisible : 0u);
+            REQUIRE(groups.TryPushBack(waving));
         }
 
         VirtualShadowMeshReferenceInputs inputs = bench.Inputs();
-        inputs.draws.candidates = candidates.View();
+        inputs.draws.groups = groups.View();
         bench.items.Clear();
         REQUIRE(BuildVirtualShadowMeshReference(inputs, bench.items));
         for (const VirtualShadowMeshReferenceItem& item : bench.items) {
@@ -606,9 +609,12 @@ TEST(VirtualShadowMeshInputs_LayOutTheUpload) {
     }
 
     const VirtualShadowMeshPlaces places = PlaceVirtualShadowMeshInputs(bench.draws.View());
-    const Span<const VirtualShadowMeshCandidate> candidates = bench.draws.Candidates();
-    REQUIRE(!candidates.IsEmpty());
-    REQUIRE(places.drawLists == candidates.Size() * VirtualShadowMeshCandidateWords);
+    const VirtualShadowMeshDrawView view = bench.draws.View();
+    REQUIRE(!view.batches.IsEmpty() && !view.runs.IsEmpty() && !view.groups.IsEmpty());
+    REQUIRE(places.runs == view.batches.Size());
+    REQUIRE(places.groups ==
+            places.runs + view.runs.Size() * (sizeof(InstanceRun) / sizeof(uint32)));
+    REQUIRE(places.drawLists == places.groups + view.groups.Size() * VirtualShadowMeshGroupWords);
     REQUIRE(places.lights == places.drawLists + bench.draws.DrawLists().Size());
     REQUIRE(places.cameras == places.lights + VirtualShadowMeshLightWords);
     REQUIRE(places.templates == places.cameras + VirtualShadowMeshCameraWords);
@@ -617,13 +623,27 @@ TEST(VirtualShadowMeshInputs_LayOutTheUpload) {
     REQUIRE(words.TryResize(places.words));
     EncodeVirtualShadowMeshInputs(bench.draws.View(), templates.View(), places,
                                   Span<uint32>(words.Data(), words.Size()));
-    for (usize index = 0; index < candidates.Size(); ++index) {
-        const uint32* const word = &words[index * VirtualShadowMeshCandidateWords];
-        CHECK(word[VirtualShadowMeshCandidateRow] == candidates[index].row);
-        CHECK(word[VirtualShadowMeshCandidateLight] == candidates[index].light);
-        CHECK(word[VirtualShadowMeshCandidateMaps] == candidates[index].maps);
-        CHECK(word[VirtualShadowMeshCandidateFirstDraw] == candidates[index].firstDraw);
-        CHECK(word[VirtualShadowMeshCandidateDrawCount] == candidates[index].drawCount);
+    for (usize index = 0; index < view.batches.Size(); ++index) {
+        CHECK(words[index] == view.batches[index]);
+    }
+
+    for (usize index = 0; index < view.runs.Size(); ++index) {
+        const uint32* const word =
+            &words[places.runs + index * (sizeof(InstanceRun) / sizeof(uint32))];
+        const InstanceRun& run = view.runs[index];
+        CHECK(word[0] >> InstanceRun::CountBits == run.FirstRow());
+        CHECK((word[0] & InstanceRun::CountMask) == run.Count());
+        CHECK(word[1] >> InstanceRun::PrefixBits == run.Payload());
+        CHECK((word[1] & InstanceRun::PrefixMask) == run.Prefix() && word[2] == run.mask);
+    }
+
+    for (usize index = 0; index < view.groups.Size(); ++index) {
+        const uint32* const word = &words[places.groups + index * VirtualShadowMeshGroupWords];
+        const VirtualShadowMeshGroup& group = view.groups[index];
+        CHECK(word[VirtualShadowMeshGroupFlags] == group.flags);
+        CHECK(word[VirtualShadowMeshGroupLight] == group.light);
+        CHECK(word[VirtualShadowMeshGroupFirstDraw] == group.firstDraw);
+        CHECK(word[VirtualShadowMeshGroupDrawCount] == group.drawCount);
     }
 
     for (usize index = 0; index < bench.draws.DrawLists().Size(); ++index) {

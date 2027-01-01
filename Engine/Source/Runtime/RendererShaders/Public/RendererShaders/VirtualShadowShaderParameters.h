@@ -195,8 +195,8 @@ struct alignas(16) VirtualShadowVisualizeParameters {
         virtualShadowVisualized;
 };
 
-// 위 CS의 상수다(16 byte): virtualShadowVisualize = (종류(Shared/VirtualShadowVisualizeLayout.h), 0,
-// 결과의 폭, 높이).
+// 위 CS의 상수다(16 byte): virtualShadowVisualize = (종류(Shared/VirtualShadowVisualizeLayout.h),
+// 0, 결과의 폭, 높이).
 ROCKS_SHADER_PARAMETERS(Name = "VirtualShadowVisualizeRoot", RootConstants)
 struct alignas(16) VirtualShadowVisualizeConstants {
     shader::ShaderUint4 virtualShadowVisualize;
@@ -231,11 +231,12 @@ struct alignas(16) VirtualShadowMeshParameters {
         virtualShadowMeshStats;
 };
 
-// 그 상수다(64 byte — 뜻은 VirtualShadow/VirtualShadowMeshes.rsh).
+// 그 상수다(80 byte — 뜻은 VirtualShadow/VirtualShadowMeshes.rsh).
 ROCKS_SHADER_PARAMETERS(Name = "VirtualShadowMeshes", RootConstants)
 struct alignas(16) VirtualShadowMeshConstants {
     shader::ShaderUint4 virtualShadowMeshSizes;
     shader::ShaderUint4 virtualShadowMeshPlaces;
+    shader::ShaderUint4 virtualShadowMeshRuns;
     shader::ShaderFloat4 virtualShadowMeshCameraHigh;
     shader::ShaderFloat4 virtualShadowMeshCameraLow;
 };

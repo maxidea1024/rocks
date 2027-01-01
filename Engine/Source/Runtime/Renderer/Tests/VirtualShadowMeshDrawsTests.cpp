@@ -1,15 +1,18 @@
 #include "InstanceLodBench.h"
 #include "PolyteSceneBench.h"
+#include "VirtualShadowCandidates.h"
 #include "VirtualShadowCasterBench.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <RenderData/RenderInstanceLods.h>
 #include <RenderData/SceneChangeList.h>
+#include <Renderer/GpuScene.h>
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/InstanceLodSelection.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/VirtualShadowMeshDraws.h>
+#include <Renderer/VirtualShadowMeshReference.h>
 #include <Shared/PolyteCullLayout.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
@@ -29,6 +32,7 @@ using renderer_test::InstanceId;
 using renderer_test::PlainInstanceFlags;
 using renderer_test::TranslationOf;
 using test::NFailAllocator;
+using virtual_shadow_test::CandidatesOf;
 using virtual_shadow_test::CasterBench;
 
 constexpr MeshPass ShadowPasses[] = {MeshPass::ShadowDepth, MeshPass::ShadowMaterial};
@@ -47,8 +51,8 @@ bool SameDraw(const InstanceBatch& left, const InstanceBatch& right) noexcept {
 
 struct MeshDrawsBench : CasterBench {
     MeshDrawsBench()
-        : split(50.0), skinned(50.0, 2), draws(scene.allocator), screens(scene.allocator),
-          nearLods(scene.allocator), farLods(scene.allocator) {
+        : split(50.0), skinned(50.0, 2), draws(scene.allocator), candidates(scene.allocator),
+          screens(scene.allocator), nearLods(scene.allocator), farLods(scene.allocator) {
         sections[0] = RenderMeshSection{0, 12};
         sections[1] = RenderMeshSection{12, 24};
         split.desc.sections = Span<const RenderMeshSection>(sections, 2);
@@ -155,13 +159,33 @@ struct MeshDrawsBench : CasterBench {
             }
         }
 
-        return draws.Finish(scene.scene).IsOk();
+        if (!draws.Finish(scene.scene)) {
+            return false;
+        }
+
+        candidates = CandidatesOf(draws, scene.allocator);
+        return true;
+    }
+
+    // 자리가 모두 찬 묶음이다. x를 따라 6 cm마다 하나다.
+    bool AddFullGroup(uint32 index, uint32 slotCount) {
+        GroupUpdate update(scene.allocator, InstanceId(index),
+                           renderer_test::GroupValues(slotCount));
+        for (uint32 slot = 0; slot < slotCount; ++slot) {
+            update.Spawn(slot, renderer_test::GroupLocalAt(6.0 * slot, 0.0, 0.0));
+        }
+
+        RenderInstanceAdd add = renderer_test::GroupAddOf(index, TranslationOf(0.0, 0.0, 0.0));
+        add.desc.mesh = renderer_test::BoxMeshId(1);
+        const RenderMaterialId material = DrawMaterialId;
+        add.desc.sectionMaterials = Span<const RenderMaterialId>(&material, 1);
+        return scene.Apply(renderer_test::GroupChanges(update.View(), &add));
     }
 
     // light(Lights의 번호)의 인스턴스 gpuRow가 draw에 몇 번 드는가다.
     uint32 CountOf(uint32 light, uint32 draw, uint32 gpuRow) const {
         uint32 found = 0;
-        for (const VirtualShadowMeshCandidate& candidate : draws.Candidates()) {
+        for (const VirtualShadowMeshCandidate& candidate : candidates) {
             if (candidate.light != light ||
                 (candidate.row & polyte_layout::PolyteRowMask) != gpuRow) {
                 continue;
@@ -208,7 +232,7 @@ struct MeshDrawsBench : CasterBench {
 
         // 기준에 없는 것이 더 들지 않았다.
         usize listed = 0;
-        for (const VirtualShadowMeshCandidate& candidate : draws.Candidates()) {
+        for (const VirtualShadowMeshCandidate& candidate : candidates) {
             listed += candidate.light == light ? candidate.drawCount : 0u;
         }
 
@@ -219,6 +243,8 @@ struct MeshDrawsBench : CasterBench {
     renderer_test::SkinnedBoxMesh skinned;
     RenderMeshSection sections[2];
     VirtualShadowMeshDraws draws;
+    // Build가 draws를 편 것이다.
+    Array<VirtualShadowMeshCandidate> candidates;
     Array<RenderViewResult> screens;
     InstanceLodSelection nearLods;
     InstanceLodSelection farLods;
@@ -337,7 +363,7 @@ TEST(VirtualShadowMeshDraws_LeavesOutWhatDrawsNothing) {
     const uint32 rows[] = {0, 1, 2, 3};
     REQUIRE(bench.Build(rows));
     uint32 seen[2][4] = {};
-    for (const VirtualShadowMeshCandidate& candidate : bench.draws.Candidates()) {
+    for (const VirtualShadowMeshCandidate& candidate : bench.candidates) {
         REQUIRE(candidate.light < 2 && candidate.maps != 0 && candidate.drawCount == 1);
         for (const uint32 row : rows) {
             const uint32 gpuRow = candidate.row & polyte_layout::PolyteRowMask;
@@ -354,7 +380,7 @@ TEST(VirtualShadowMeshDraws_LeavesOutWhatDrawsNothing) {
     // 보통 메시가 없으면 모두 빈다.
     const uint32 polyteOnly[] = {3};
     REQUIRE(bench.Build(polyteOnly));
-    CHECK(bench.draws.Candidates().IsEmpty() && bench.draws.Draws().IsEmpty());
+    CHECK(!bench.draws.HasWork() && bench.draws.Draws().IsEmpty());
     CHECK(bench.draws.Lights().IsEmpty() && bench.draws.Rows().IsEmpty());
 }
 
@@ -390,6 +416,69 @@ TEST(VirtualShadowMeshDraws_CamerasAreRelative) {
     }
 }
 
+// 꽉 찬 chunk는 인스턴스마다가 아니라 구간 하나로 올리고, 맵은 chunk마다 자기 것이다.
+TEST(VirtualShadowMeshDraws_FullChunksTakeOneRun) {
+    MeshDrawsBench bench;
+    REQUIRE(bench.ready);
+    const RenderMaterialId plain[] = {DrawMaterialId};
+    REQUIRE(bench.AddMesh(0, 1, plain) && bench.AddFullGroup(1, 130));
+    REQUIRE(bench.scene.Apply() && bench.scene.Apply());
+    const uint32 rows[] = {0, 1};
+    REQUIRE(bench.Build(rows));
+    CHECK(bench.MatchesReference(0, rows) && bench.MatchesReference(1, rows));
+    const VirtualShadowMeshDrawView view = bench.draws.View();
+    REQUIRE(!view.overflowed && bench.candidates.Size() == 2 * 131);
+    // 광원마다 낱개 하나와 chunk 셋이다.
+    CHECK(view.groups.Size() == 4);
+    CHECK(view.batches.Size() == (bench.candidates.Size() + 63) / 64);
+    CHECK(view.runs.Size() <= 2 * 4 + view.batches.Size() - 1);
+
+    // 둘째 chunk(x 384 cm부터)는 방향광의 가장 촘촘한 단계(한쪽 256 cm)에 닿지 않는다. casters에는
+    // 마지막으로 모은 방향광의 chunk가 있다.
+    const uint32 firstRow = bench.scene.gpu.GroupRowsOf(1).first;
+    const Span<const VirtualShadowMeshChunk> chunks = bench.casters->MeshChunks();
+    REQUIRE(chunks.Size() == 4);
+    CHECK((chunks[1].maps & 1u) != 0 && (chunks[2].maps & 1u) == 0 && chunks[2].maps != 0);
+    CHECK((bench.BoundsMaps(bench.lights.sun, 1) & 1u) != 0);
+    uint32 seen = 0;
+    for (const VirtualShadowMeshCandidate& candidate : bench.candidates) {
+        const uint32 slot = (candidate.row & polyte_layout::PolyteRowMask) - firstRow;
+        if (candidate.light == 1 && slot < 130) {
+            CHECK(candidate.maps == chunks[1 + slot / 64].maps);
+            ++seen;
+        }
+    }
+
+    CHECK(seen == 130);
+}
+
+// 구간이 한도를 넘으면 만들기는 성공하되 목록이 비고, 그 사실이 남는다. GPU가 그것을 보고 atlas로
+// 돌아간다.
+TEST(VirtualShadowMeshDraws_OverflowIsReported) {
+    MeshDrawsBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.AddFullGroup(0, 130) && bench.scene.Apply() && bench.scene.Apply());
+    const uint32 rows[] = {0};
+    REQUIRE(bench.Collect(bench.lights.lamp, rows));
+    const auto build = [&bench](VirtualShadowMeshDraws& draws) noexcept {
+        draws.Begin(Vec3d());
+        return draws.AddLight(bench.lights.maps, bench.lights.lamp, 0, bench.screens.View(),
+                              *bench.casters) &&
+               draws.Finish(bench.scene.scene);
+    };
+    VirtualShadowMeshDraws small(bench.scene.allocator, 2);
+    REQUIRE(build(small));
+    CHECK(small.HasWork() && small.View().overflowed);
+    CHECK(small.View().batches.IsEmpty() && small.View().runs.IsEmpty() &&
+          small.View().groups.IsEmpty());
+    small.Begin(Vec3d());
+    CHECK(!small.HasWork() && !small.View().overflowed);
+
+    VirtualShadowMeshDraws enough(bench.scene.allocator, 3);
+    REQUIRE(build(enough));
+    CHECK(enough.HasWork() && !enough.View().overflowed && enough.View().runs.Size() == 3);
+}
+
 // 할당이 실패하면 결과가 비고, 다시 만들면 온전하다.
 TEST(VirtualShadowMeshDraws_SurviveFailedAllocations) {
     MeshDrawsBench bench;
@@ -400,7 +489,7 @@ TEST(VirtualShadowMeshDraws_SurviveFailedAllocations) {
     REQUIRE(bench.scene.Apply() && bench.scene.Apply() && bench.SelectLods());
     const uint32 rows[] = {0, 1, 2};
     REQUIRE(bench.Build(rows, &bench.nearLods, &bench.nearLods));
-    const usize expected = bench.draws.Candidates().Size();
+    const usize expected = bench.candidates.Size();
     REQUIRE(expected == 20);
     REQUIRE(bench.screens.TryEmplaceBack(bench.scene.allocator));
     REQUIRE(bench.Collect(bench.lights.lamp, rows));
@@ -426,7 +515,8 @@ TEST(VirtualShadowMeshDraws_SurviveFailedAllocations) {
         failures += finished ? 0 : 1;
         CHECK(finished || status.Error() == ErrorCode::OutOfMemory);
         REQUIRE(run());
-        CHECK(draws.Candidates().Size() == expected / 2 && draws.Rows().Size() == 5);
+        CHECK(CandidatesOf(draws, bench.scene.allocator).Size() == expected / 2);
+        CHECK(draws.Rows().Size() == 5);
     }
 
     CHECK(finished && failures >= 8);

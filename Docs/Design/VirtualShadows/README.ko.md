@@ -1,6 +1,6 @@
 # 가상 그림자(Virtual Shadows) 설계
 
-기준일: 2027-01-02, 개정 47. 상태: **구현 중**(VS1–VS8 끝. 장면 VS는 D3D12에서 확인). 단계는 [7장](07-StagesTests.ko.md)이다.
+기준일: 2027-01-02, 개정 48. 상태: **구현 중**(VS1–VS8 끝. 장면 VS는 D3D12에서 확인). 단계는 [7장](07-StagesTests.ko.md)이다.
 
 광원마다 16384 × 16384짜리 그림자 맵이 있는 것처럼 다루고, 화면이 실제로 읽는 128 × 128 조각(페이지)에만 메모리를 주고 그린다. 가까운 곳은 화소만큼 또렷하고 먼 곳은 성기며, 움직이지 않은 곳은 지난 프레임에 그린 것을 다시 쓴다. UE의 Virtual Shadow Maps에 해당한다.
 
@@ -19,7 +19,7 @@
 | [11. 막는 물체 가림](11-Occlusion.ko.md) | 페이지마다의 HZB, 두 단계 고르기, 상태와 여유(VS7e) |
 | [12. Polyte의 소프트웨어 래스터](12-SoftwareRaster.ko.md) | 고르기, 목록, 셰이더, pass(VS7f) |
 | [13. 풀의 압박, 캐시 방식, 품질](13-PressureQuality.ko.md) | 전역 bias, `shadowCacheBehavior`, 작은 광원, 품질 묶음, 시각화(VS8) |
-| [14. 인스턴스를 구간으로 올리기](14-InstanceRuns.ko.md) | 이어진 인스턴스 64개까지를 항목 하나로 올리고 GPU가 편다(VS10, 설계) |
+| [14. 인스턴스를 구간으로 올리기](14-InstanceRuns.ko.md) | 이어진 인스턴스 64개까지를 항목 하나로 올리고 GPU가 편다(VS10) |
 
 근거의 줄임말: `VSM/` = `Engine/Source/Runtime/Renderer/Private/VirtualShadowMaps/`, `VSS/` = `Engine/Shaders/Private/VirtualShadowMaps/`, `NS/` = `Engine/Shaders/Private/Nanite/`(UE 5.8).
 
@@ -74,3 +74,4 @@
 | 45 | 2027-01-02 | 마스크가 없는 프레임은 폭이 1인 빈 마스크를 묶고 직접광 pass는 null을 거절(10.6절). 장면 VS의 투과, 광원 열여덟, 구름의 배치와 정답을 고침(10.9절). D3D12(RTX 3070 Ti)에서 장면 VS 전체가 통과. 43과 44는 VS8d와 VS8e의 번호다 |
 | 46 | 2027-01-02 | 품질 묶음에 작게 보이는 물체를 그림자에서 빼는 문턱 `render.shadow.caster_radius_threshold`를 넣음(13.5절, Renderer 26.5절) |
 | 47 | 2027-01-02 | VS10의 설계(14장, VSD29): 인스턴스마다 올리던 후보를 UE처럼 이어진 인스턴스의 구간으로 바꿈, 단계 a–c, 먼저 잴 것 |
+| 48 | 2027-01-02 | VS10a의 코드: `InstanceRunBatcher`, `MeshChunks`, `Scene/InstanceRuns.rsh`. 5.5절의 후보와 9.7절의 LOD를 14장에 맞춤 |

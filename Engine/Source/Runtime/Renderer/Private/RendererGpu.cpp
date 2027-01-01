@@ -9437,7 +9437,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                             const VirtualShadowPoolTarget& target,
                                             bool drawMaterials) noexcept -> Result<void> {
         const Span<const InstanceBatch> batches = view.draws.Draws();
-        if (view.draws.Candidates().IsEmpty()) {
+        if (!view.draws.HasWork()) {
             return Result<void>::Success();
         }
 
