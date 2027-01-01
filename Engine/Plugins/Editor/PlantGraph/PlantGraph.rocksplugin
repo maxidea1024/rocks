@@ -1,0 +1,13 @@
+{
+  "fileVersion": 1,
+  "version": 1,
+  "versionName": "0.1",
+  "friendlyName": "Plant Graph",
+  "description": "Grows trees and bushes from a node graph and edits their skeletons.",
+  "category": "Editor",
+  "enabledByDefault": false,
+  "modules": [
+    { "name": "PlantGraph", "type": "Runtime", "requiresEditorData": true },
+    { "name": "PlantGraphTools", "type": "Developer", "requiresEditorData": true }
+  ]
+}

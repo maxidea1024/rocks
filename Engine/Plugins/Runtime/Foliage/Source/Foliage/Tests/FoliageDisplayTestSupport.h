@@ -271,7 +271,8 @@ struct FoliageWorldRig {
     static constexpr uint32 MaxAssetRounds = 8;
 
     explicit FoliageWorldRig(PlantAssets& plants, WorldKind kind = WorldKind::Game,
-                             Span<const WorldSubsystemType> extra = {}) noexcept
+                             Span<const WorldSubsystemType> extra = {},
+                             bool isDedicatedServer = false) noexcept
         : assets(plants) {
         Array<WorldSubsystemType> subsystems(allocator);
         CHECK(subsystems.TryAppend(extra) && subsystems.TryPushBack(ComponentAssetLoader::Type()) &&
@@ -281,6 +282,7 @@ struct FoliageWorldRig {
         desc.context = {0x464f4c57ull, 1};
         desc.timeStep = {ai_cooked::FrameSeconds, 0.25, 8};
         desc.kind = kind;
+        desc.isDedicatedServer = isDedicatedServer;
         desc.objects.names = assets.env.source->Names();
         desc.subsystems = subsystems.View();
         desc.settings = &config.fixture.Context();

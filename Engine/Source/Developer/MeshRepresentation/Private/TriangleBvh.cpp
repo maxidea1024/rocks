@@ -399,7 +399,8 @@ double TriangleBvh::ClosestDistanceSquared(const Vec3d& point, double limitSquar
 }
 
 TriangleBvhHit TriangleBvh::ClosestHitAfter(const Vec3d& origin, const Vec3d& direction,
-                                            double minimum, uint32 skip) const noexcept {
+                                            double minimum, uint32 skip,
+                                            TriangleBvhSide side) const noexcept {
     TriangleBvhHit best;
     best.distance = 1.0;
     if (nodes_.IsEmpty() || BvhBoxEntry(nodes_[0].min, nodes_[0].max, origin, direction, minimum,
@@ -430,7 +431,9 @@ TriangleBvhHit TriangleBvh::ClosestHitAfter(const Vec3d& origin, const Vec3d& di
                 if (triangle.index == skip ||
                     !BvhTriangleHit(origin, direction, triangle.a, triangle.b, triangle.c, distance,
                                     backFace) ||
-                    distance < minimum) {
+                    distance < minimum ||
+                    (side != TriangleBvhSide::Both &&
+                     backFace != (side == TriangleBvhSide::Back))) {
                     continue;
                 }
 

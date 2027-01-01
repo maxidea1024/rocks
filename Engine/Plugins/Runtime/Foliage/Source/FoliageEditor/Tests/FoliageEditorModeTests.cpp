@@ -7,6 +7,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 #include "../Private/Mode/FoliageBrushDrawing.h"
 #include "../Private/Transactions/FoliageEditorSink.h"
+#include "../Private/Transactions/FoliageUnrecordedSink.h"
 
 #include <FoliageTools/Cells/FoliageCellLookup.h>
 
@@ -169,6 +170,9 @@ TEST(FoliageEditor_PlantsGoToTheOpenLevel) {
     FoliageEditorSink sink(scene.Document().History(), world);
     sink.SetLevelEditable(true);
     CHECK(sink.CanEdit(world, open) && !sink.CanEdit(world, world.PersistentLevel()));
+    FoliageUnrecordedSink unrecorded(scene.Document().History());
+    CHECK(unrecorded.CanEdit(world, open));
+    CHECK(!unrecorded.CanEdit(world, world.PersistentLevel()));
     auto cell = FindOrCreateFoliageCell(world, {});
     CHECK(cell && world.GetActorLevel(cell.Value()).Value() == open);
 }

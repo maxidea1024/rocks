@@ -289,6 +289,20 @@ TEST(FoliageTools_EditDuplicates) {
     CHECK(IsSame(rig.bench.CopyAll(), rig.before));
 }
 
+// 손으로 복제한 것은 볼륨의 것이 아니다. 원본은 그대로다.
+TEST(FoliageTools_DuplicatesAreNotOwnedByAVolume) {
+    EditBench rig;
+    const Guid volume{7, 7};
+    REQUIRE(OwnAll(rig.Current(), rig.keys, volume));
+    FoliageInstanceEdit edit = rig.Begin();
+    CHECK(edit.Duplicate() && edit.Move(Shift(400.0, 0.0, 0.0)) && edit.Finish(rig.changes));
+    REQUIRE(rig.changes.Size() == rig.keys.Size());
+    for (const FoliageInstanceKey& key : rig.keys) {
+        CHECK(VolumeOf(rig.Current(), key) == volume);
+        CHECK(ValueOf(rig.Current(), Follow(rig.changes, key)).volume == FoliageInstance::NoVolume);
+    }
+}
+
 TEST(FoliageTools_EditRemoves) {
     EditBench rig;
     FoliageInstanceEdit edit = BeginEdit(rig.bench, rig.keys.View().Slice(0, 3));

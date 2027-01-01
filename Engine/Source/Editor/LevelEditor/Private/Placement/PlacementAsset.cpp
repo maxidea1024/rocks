@@ -51,6 +51,7 @@ Result<void> FindPlacementAsset(const LevelEditorMenuContext& context, AssetId i
 
     out.actor = placement->actor;
     out.rootField = placement->rootField;
+    out.isActorField = placement->isActorField;
     const AssetKindDesc* kind = context.kinds->Find(type);
     out.icon = kind != nullptr ? kind->icon : ui::VectorImageKey{};
     return Result<void>::Success();

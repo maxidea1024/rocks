@@ -15,6 +15,31 @@
 
 namespace rocks {
 
+namespace {
+
+// 볼륨이 없어졌는데 남은 식생을 손으로 놓은 것으로 바꾼다. level은 칸의 Level이다.
+Result<void> ForgetLostFoliageVolumes(World& world, ObjectHandle level,
+                                      FoliageCellEditData& data) noexcept {
+    Array<bool> isGone(FoliageAllocator());
+    if (auto resized = isGone.TryResize(data.volumes.Size()); !resized) {
+        return resized;
+    }
+
+    for (usize index = 0; index < data.volumes.Size(); ++index) {
+        auto ref = data.volumes[index].ToRef(FoliageAllocator());
+        if (!ref) {
+            return Result<void>::Failure(ref.Error());
+        }
+
+        isGone[index] = data.volumes[index].IsNull() || world.Resolve(ref.Value(), level).IsNull();
+    }
+
+    data.ForgetVolumes(isGone.View());
+    return Result<void>::Success();
+}
+
+} // namespace
+
 usize FoliageCleanup::ByteSize() const noexcept {
     usize size = 0;
     for (const FoliageCellSwap& swap : swaps) {
@@ -33,7 +58,8 @@ Result<FoliageCleanup> PlanFoliageCleanup(World& world, FoliageChangeSink& sink)
 
     FoliageCleanup cleanup;
     for (const ObjectHandle cell : cells) {
-        if (EditableFoliageLevel(world, sink, cell).IsNull()) {
+        const ObjectHandle level = EditableFoliageLevel(world, sink, cell);
+        if (level.IsNull()) {
             continue;
         }
 
@@ -58,6 +84,10 @@ Result<FoliageCleanup> PlanFoliageCleanup(World& world, FoliageChangeSink& sink)
             }
 
             continue;
+        }
+
+        if (auto forgot = ForgetLostFoliageVolumes(world, level, swap.data); !forgot) {
+            return Out::Failure(forgot.Error());
         }
 
         auto removed = swap.data.RemoveUnused();
