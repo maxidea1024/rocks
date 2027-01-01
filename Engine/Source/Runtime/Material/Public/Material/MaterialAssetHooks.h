@@ -8,7 +8,8 @@
 // DependencyDeclarer). 에디터 저장과 쿠커가 부르는 Build 의존 hook을 등록한다.
 //
 // - MaterialInstance: 부모(Hard 참조이자 번역 입력), 레이어 스택의 레이어·혼합 함수(EditorOnly).
-// - MaterialFunctionInstance: 부모 함수(EditorOnly), 덮어쓴 텍스처·sparse volume texture.
+// - MaterialFunctionInstance: 부모 함수(EditorOnly), 덮어쓴 텍스처·sparse volume texture·가상
+//   텍스처·글꼴.
 // - MaterialFunction: 그래프가 부르는 함수와 읽는 텍스처·sparse volume texture·파라미터
 // 묶음·프로파일
 //   (함수에는 참조 표가 없으므로 Build 의존이 부르는 머티리얼의 쿠킹에 그 에셋을 알린다).

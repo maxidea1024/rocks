@@ -147,6 +147,7 @@ material::MaterialTranslationInput MaterialTranslationPrepared::InputWithTraits(
     input.nodes = &catalog.Nodes();
     input.sparseVolumeTextures = sources_.SparseVolumeTextures();
     input.virtualTextures = sources_.VirtualTextures();
+    input.fonts = sources_.Fonts();
     return input;
 }
 

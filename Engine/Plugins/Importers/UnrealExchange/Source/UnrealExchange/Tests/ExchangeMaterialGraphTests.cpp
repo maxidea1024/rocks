@@ -15,6 +15,10 @@
 #include <NodeGraph/NodeTypeRegistry.h>
 #include <MaterialSchema/MaterialPinValue.generated.h>
 #include <MaterialSchema/MaterialPinValue.h>
+#include <MaterialSchema/Nodes/Font/FontSampleParameterProperties.generated.h>
+#include <MaterialSchema/Nodes/Font/FontSampleParameterProperties.h>
+#include <MaterialSchema/Nodes/Font/FontSampleProperties.generated.h>
+#include <MaterialSchema/Nodes/Font/FontSampleProperties.h>
 #include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.h>
 #include <MaterialSchema/Nodes/Surface/SurfaceFromShadingModelProperties.generated.h>
@@ -1462,7 +1466,7 @@ TEST(UnrealExchange_MaterialGraphReach) {
         const ExchangeAsset& golden = bundle.Assets()[FindAsset(bundle, GoldenMaterialPath)];
 
         for (StringView reachedClass : {StringView(R"("MaterialExpressionCollectionParameter")"),
-                                        StringView(R"("MaterialExpressionFontSample")")}) {
+                                        StringView(R"("MaterialExpressionTextureCollection")")}) {
             const JsonEdit edit[] = {{"data.nodes.0.class", reachedClass}};
             Attempt attempt(allocator);
             Run(env, allocator, golden, edit, attempt);
@@ -1895,14 +1899,15 @@ TEST(UnrealExchange_MaterialGraphFunction) {
         }
 
         // 닿는 번역 못 한 노드는 구조 도달로 실패, 닿지 않으면 빠진다.
-        const JsonEdit reached[] = {{"data.nodes.2.class", R"("MaterialExpressionFontSample")"}};
+        const JsonEdit reached[] = {
+            {"data.nodes.2.class", R"("MaterialExpressionTextureCollection")"}};
         Attempt failed(allocator);
         RunWith(env, allocator, function, reached, failed, nullptr, true, true);
         CHECK(Rejected(failed, AssetDiagnosticCode::UntranslatedMaterialNode,
                        ErrorCode::Unsupported, 1));
         const JsonEdit unreached[] = {
             {"data.nodes.+",
-             R"({"name": "V0", "class": "MaterialExpressionFontSample",)"
+             R"({"name": "V0", "class": "MaterialExpressionTextureCollection",)"
              R"( "position": [0, 0], "inputs": [], "outputs": [{"name": "", "mask": null}],)"
              R"( "properties": {}})"}};
         Attempt dropped(allocator);
@@ -1953,7 +1958,8 @@ TEST(UnrealExchange_MaterialGraphFunctionCalls) {
 
         // 호출 입력에서 거꾸로 닿는 번역 못 한 노드는 닿음이다(판정 번역이 호출 입력을 보지
         // 않는다).
-        const JsonEdit callInput[] = {{"data.nodes.0.class", R"("MaterialExpressionFontSample")"}};
+        const JsonEdit callInput[] = {
+            {"data.nodes.0.class", R"("MaterialExpressionTextureCollection")"}};
         Attempt upstream(allocator);
         RunWith(env, allocator, user, callInput, upstream, &references, false, false);
         CHECK(Rejected(upstream, AssetDiagnosticCode::UntranslatedMaterialNode,
@@ -2184,6 +2190,83 @@ TEST(UnrealExchange_MaterialGraphFunctionValues) {
                 textures.View());
         REQUIRE(unresolved.error == ErrorCode::None);
         CHECK(CountWarnings(unresolved, AssetDiagnosticCode::MissingUnrealDependency) == 1);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+namespace {
+
+// 글꼴을 읽는 두 노드다. 이름 없는 출력 다섯은 RGB, R, G, B, A다.
+constexpr StringView FontNodes =
+    R"([{"name": "F0", "class": "MaterialExpressionFontSample", "position": [0, 0],)"
+    R"( "inputs": [], "outputs": [{"name": "", "mask": [1, 1, 1, 0]}, {"name": "", "mask":)"
+    R"( [1, 0, 0, 0]}, {"name": "", "mask": [0, 1, 0, 0]}, {"name": "", "mask": [0, 0, 1, 0]},)"
+    R"( {"name": "", "mask": [0, 0, 0, 1]}], "properties": {"Font": {"objectPath":)"
+    R"( "/Game/RxFonts/F_Title.F_Title"}, "FontTexturePage": 2}},)"
+    R"( {"name": "F1", "class": "MaterialExpressionFontSampleParameter", "position": [0, 100],)"
+    R"( "inputs": [], "outputs": [{"name": "", "mask": [1, 1, 1, 0]}, {"name": "", "mask":)"
+    R"( [1, 0, 0, 0]}, {"name": "", "mask": [0, 1, 0, 0]}, {"name": "", "mask": [0, 0, 1, 0]},)"
+    R"( {"name": "", "mask": [0, 0, 0, 1]}], "properties": {"Font": {"objectPath":)"
+    R"( "/Game/RxFonts/F_Title.F_Title"}, "FontTexturePage": 1, "ParameterName": "Caption",)"
+    R"( "ExpressionGUID": {"A": 1, "B": 2, "C": 3, "D": 4}}}])";
+constexpr StringView FontOutputs =
+    R"([{"name": "BaseColor", "from": {"node": "F0", "output": 0}, "mask": null, "constant": null},)"
+    R"( {"name": "Roughness", "from": {"node": "F1", "output": 4}, "mask": null, "constant": null}])";
+constexpr StringView FontPath = "/Game/RxFonts/F_Title.F_Title";
+constexpr AssetId FontAsset{Guid{0xF0ull, 9}};
+
+template <typename T>
+bool LoadFontNode(GraphEnv& env, Allocator& allocator, const nodegraph::GraphNode* node,
+                  T& out) noexcept {
+    auto lease = env.types.AcquireValueType(GeneratedType<T>::Id(), TypeKind::Struct);
+    return node != nullptr && lease &&
+           LoadStructRecord(allocator, env.objects, env.access, node->properties.bytes.View(),
+                            lease.Value(), &out);
+}
+
+} // namespace
+
+// 글꼴 샘플 노드 둘(MaterialSystem 6.15절 8항): 글꼴과 페이지, 출력 다섯의 자리, 이번 묶음에 없는
+// 글꼴은 페이지만 남기고 노드마다 MissingUnrealDependency다.
+TEST(UnrealExchange_MaterialGraphFonts) {
+    SystemAllocator allocator;
+    {
+        GraphEnv env(allocator);
+        REQUIRE(env.ready);
+        ExchangeBundle bundle(allocator);
+        REQUIRE(OpenFixture(allocator, "Golden.rxbundle", bundle));
+        const ExchangeAsset& golden = bundle.Assets()[FindAsset(bundle, GoldenMaterialPath)];
+        const JsonEdit edit[] = {{"data.nodes", FontNodes}, {"data.outputs", FontOutputs}};
+        OrderedMap<String, AssetId> references(allocator);
+        String path(allocator);
+        REQUIRE(path.TryAssign(FontPath) && references.Insert(Move(path), FontAsset));
+
+        for (bool isKnown : {true, false}) {
+            Attempt attempt(allocator);
+            RunWith(env, allocator, golden, edit, attempt, isKnown ? &references : nullptr, false,
+                    false);
+            REQUIRE(attempt.error == ErrorCode::None);
+            CHECK(CountWarnings(attempt, AssetDiagnosticCode::UntranslatedMaterialNode) == 0);
+            CHECK(CountWarnings(attempt, AssetDiagnosticCode::MissingUnrealDependency) ==
+                  (isKnown ? 0u : 2u));
+            const nodegraph::GraphNode* const sample =
+                FindType(env, attempt, "Material.FontSample");
+            const nodegraph::GraphNode* const parameter =
+                FindType(env, attempt, "Material.FontSampleParameter");
+            const nodegraph::GraphNode* const output = FindType(env, attempt, "Material.Output");
+            material::FontSampleProperties sampled;
+            material::FontSampleParameterProperties named;
+            REQUIRE(LoadFontNode(env, allocator, sample, sampled) &&
+                    LoadFontNode(env, allocator, parameter, named));
+            const AssetId wanted = isKnown ? FontAsset : AssetId{};
+            CHECK(sampled.font.assetId == wanted && sampled.fontTexturePage == 2);
+            CHECK(named.font.assetId == wanted && named.fontTexturePage == 1);
+            CHECK(named.parameterId != Guid{});
+            CHECK(HasEdge(env, attempt, sample, "Result", output, "BaseColor"));
+            CHECK(HasEdge(env, attempt, parameter, "A", output, "Roughness"));
+            CHECK(SchemaClean(env, allocator, attempt));
+        }
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

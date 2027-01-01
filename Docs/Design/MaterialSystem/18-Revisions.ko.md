@@ -4,6 +4,11 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 229 | 2027-01-01 | 9.8절: 컬렉션의 World 값 설계(Plume PUR31). World Subsystem `ParameterCollectionSubsystem`이 `AssetId`마다 값을 갖고, 이름으로 읽고 바꾸며, 바뀐 이름을 알린다. 단계 PCV1–PCV4. 결정 MD17. 코드는 없다(224–228은 다른 작업이 쓴다) |
+| 228 | 2027-01-01 | 6.15절 FS4: 두 노드의 상태를 구현으로 바꾸고 선행 `MPQ-Font`를 표에서 뺐다(19.4.1절). 장치 시험 장면 FT와 시험 콘텐츠 `/Game/FontSample`을 정했다. Unreal 교환 시험 묶음의 "번역하지 않는 노드"는 `MaterialExpressionTextureCollection`이다 |
+| 227 | 2027-01-01 | 6.15절: 1항의 비용 설명 정정(구운 페이지는 스트리밍하지 않아 override가 있으면 모든 페이지가 전체 크기로 남음, UI 지적), 9항의 Build 의존은 Font가 자기 페이지를 선언하는 것으로 바꿈 |
+| 226 | 2027-01-01 | 6.15절 리뷰 반영(독립 검토, UI): 페이지 텍스처의 사실을 노드 자리에서 키에 씀, 쿠킹한 표의 `isFont` 표시와 글꼴 파라미터 목록 `ListMaterialFontParameters`, 페이지를 고르는 규칙을 함수 하나로, 종류가 어긋난 override는 버림, 함께 고칠 곳(지형 풀 해시, Build 의존), UE 근거 둘 정정 |
+| 225 | 2027-01-01 | 6.15절: 미리 구운 글꼴의 페이지를 읽는 `FontSample`·`FontSampleParameter`와 파라미터 종류 "font"의 설계. 쿠킹한 표에는 텍스처 파라미터로 적고, 함수 인스턴스의 글꼴 override는 UE와 달리 효과가 있다. 코드는 없다(224는 Rendering의 가상 그림자가 쓴다) |
 | 224 | 2026-12-31 | 8.3절: 머티리얼 셰이더 특성 `animatesPixelShape`(버전 28). opacity mask나 pixel depth offset이 시간이나 카메라를 읽는지 IR에서 찾아, 그림자 캐시가 늘 다시 그릴 물체를 가려낸다([VirtualShadows](../VirtualShadows/09-CacheBuild.ko.md) 9.7절). 정규 바이트가 1 byte 늘어 모든 머티리얼을 다시 쿠킹한다 |
 | 223 | 2026-12-31 | 6.10절·결정 MD15: SceneDepthWithoutWater를 Single Layer Water 재질에서 연다. 셰이딩 모델 조건을 번역 끝에 보고, 공급하지 않는 pass는 0 대신 노드의 fallback을 준다. 번역 규칙 버전 17(216–222는 다른 작업이 쓴다) |
 | 222 | 2026-12-31 | 21장 RT5의 Sandbox 장면 SP: 물리 재질을 묻는 광선을 실제 장치에서 CPU로 아는 답과 견준다(21.11절 8번). 시험 머티리얼 `/Game/SurfaceTrace` 넷, `Sandbox` 타깃과 시험 콘텐츠의 `RenderTrace` 플러그인 |
