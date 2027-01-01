@@ -1,6 +1,6 @@
 # 가상 그림자(Virtual Shadows) 설계
 
-기준일: 2027-01-01, 개정 42. 상태: **구현 중**(VS1–VS7과 VS8a–VS8c 끝. GPU 실행은 VS6d의 첫 부분까지 확인). 단계는 [7장](07-StagesTests.ko.md)이다.
+기준일: 2027-01-02, 개정 45. 상태: **구현 중**(VS1–VS7과 VS8a–VS8c 끝. 장면 VS는 D3D12에서 확인). 단계는 [7장](07-StagesTests.ko.md)이다.
 
 광원마다 16384 × 16384짜리 그림자 맵이 있는 것처럼 다루고, 화면이 실제로 읽는 128 × 128 조각(페이지)에만 메모리를 주고 그린다. 가까운 곳은 화소만큼 또렷하고 먼 곳은 성기며, 움직이지 않은 곳은 지난 프레임에 그린 것을 다시 쓴다. UE의 Virtual Shadow Maps에 해당한다.
 
@@ -68,3 +68,4 @@
 | 40 | 2027-01-01 | VS8a의 구현: `VirtualShadowPoolPressure`(한 번에 적어도 0.05 올리고, 목표가 0이면 여유 없이 내림), 경고는 bias가 상한인데도 넘칠 때만(3.7절). 13.3절을 구현에 맞게 고침(까닭 셋, 값을 바꾸는 길) |
 | 41 | 2027-01-01 | VS8b의 구현: `shadowCacheBehavior`(컴포넌트와 지형), 까닭을 가르는 `RenderScene::ShadowShapeFrame`, 넓혀서 기억하는 상자. 묶음의 LOD 목록을 바꿔도 캐시된 그림자가 남던 결함을 고침. 13.3절에 거리로 자르는 묶음과 절반 넘게 바꾼 묶음을 더함 |
 | 42 | 2027-01-01 | VS8c의 구현: 맵 플래그 `VirtualShadowMapFrozen`, `VirtualShadowMapList`의 `IsFrozen`·`Redraws`·`Defer`, 빠진 물체를 채우는 상자의 표시 `VirtualShadowChange::fillsHole`, 설정 `max_small_light_updates`. 13.4절에 작은 광원이 되는 화면 크기와 무효화 목록이 넘쳤을 때의 규칙을 더하고, 장면 VC에 작은 광원을 넣음 |
+| 45 | 2027-01-02 | 마스크가 없는 프레임은 폭이 1인 빈 마스크를 묶고 직접광 pass는 null을 거절(10.6절). 장면 VS의 투과, 광원 열여덟, 구름의 배치와 정답을 고침(10.9절). D3D12(RTX 3070 Ti)에서 장면 VS 전체가 통과. 43과 44는 VS8d와 VS8e의 번호다 |

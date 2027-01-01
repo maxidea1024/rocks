@@ -9600,9 +9600,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 못하면 이번 프레임은 그림자 맵을 한 번 읽고, 다음 프레임부터 그림자 atlas를 쓴다.
     const auto addVirtualShadowMasks = [&](const RenderViewResult& view,
                                            const SharedConstantBindings& bindings,
-                                           DeferredLightingInputs& lighting) noexcept {
+                                           const DeferredLightingInputs& lighting) noexcept {
+        VirtualShadowMaskTargets none;
         if (viewVirtualShadowRecords.IsNull()) {
-            return;
+            return none;
         }
 
         VirtualShadowMaskInputs inputs;
@@ -9629,11 +9630,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         if (!masks) {
             renderer_->VirtualShadows().MarkUnavailable(
                 "screen masks", ErrorCodeName(blueNoise ? masks.Error() : blueNoise.Error()));
-            return;
+            return none;
         }
 
-        lighting.virtualShadowDirectionalMask = masks.Value().directional;
-        lighting.virtualShadowLocalMask = masks.Value().local;
+        return masks.Value();
     };
     const auto addShadowGroup = [&](uint32 groupIndex) noexcept -> Result<void> {
         shadowAtlas = GraphTexture{};
@@ -15361,7 +15361,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
 
                 lighting.rayShadowMask = rayShadowMask.Value();
-                addVirtualShadowMasks(view, bindings, lighting);
+                VirtualShadowMaskTargets shadowMasks =
+                    addVirtualShadowMasks(view, bindings, lighting);
+                if (auto filled = FillEmptyVirtualShadowMasks(graph, shadowMasks); !filled) {
+                    return filled;
+                }
+
+                lighting.virtualShadowDirectionalMask = shadowMasks.directional;
+                lighting.virtualShadowLocalMask = shadowMasks.local;
                 if (auto added =
                         AddDeferredLightingPass(graph, cache, *shaders_, directLighting, lighting);
                     !added) {
