@@ -5,6 +5,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <MaterialCook/UiMaterialLimit.h>
+#include <MaterialSchema/MaterialCollectionValues.h>
 #include <RenderData/RenderMaterialDesc.h>
 #include <UiCore/Rendering/UiMaterial.h>
 #include <UiCore/Rendering/UiRenderer.h>

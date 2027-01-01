@@ -1,6 +1,5 @@
 #pragma once
 
-#include <MaterialSchema/MaterialCollectionValues.h>
 #include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/AssetVersionWatch.h>
 #include <Core/Containers/Array.h>
@@ -13,6 +12,7 @@
 #include <Core/Result.h>
 #include <GraphicsTypes/TextureDimension.h>
 #include <Material/MaterialDraftDefault.h>
+#include <MaterialSchema/MaterialCollectionValues.h>
 #include <MaterialSchema/MaterialParameterInfo.h>
 #include <MaterialSchema/MaterialPostProcessTraits.h>
 #include <Object/AssetId.h>

@@ -4,11 +4,11 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <MaterialSchema/MaterialArtifactValidation.h>
+#include <MaterialSchema/MaterialCollectionValues.h>
 #include <MaterialSchema/MaterialConstantProgram.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
-#include <MaterialSchema/MaterialCollectionValues.h>
 #include <ShaderCore/ShaderFormatFacts.h>
 #include <TestSupport/Test.h>
 #include <UiRender/UiMaterialTable.h>

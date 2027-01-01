@@ -6,6 +6,7 @@
 #include <MaterialRuntime/MaterialRuntime.h>
 #include <MaterialSchema/MaterialArtifact.generated.h>
 #include <MaterialSchema/MaterialArtifactValidation.h>
+#include <MaterialSchema/MaterialCollectionValues.h>
 #include <MaterialSchema/MaterialConstantInstruction.generated.h>
 #include <MaterialSchema/MaterialConstantSlot.generated.h>
 #include <MaterialSchema/MaterialFormatArtifact.generated.h>
@@ -17,7 +18,6 @@
 #include <MaterialSchema/ParameterKey.generated.h>
 #include <Object/ValueCopy.h>
 #include <Platform/Memory.h>
-#include <MaterialSchema/MaterialCollectionValues.h>
 #include <ShaderCore/ShaderLibrary.h>
 #include <ShaderCore/ShaderType.h>
 #include <UiRender/UiShaderTypes.h>

@@ -30,10 +30,10 @@
 #include <MaterialCook/MaterialTranslationPrepared.h>
 #include <MaterialRuntime/MaterialRuntime.h>
 #include <MaterialSchema/MaterialCollectionSignature.h>
+#include <MaterialSchema/MaterialCollectionValues.h>
 #include <MaterialSchema/MaterialTextureKind.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Clock.h>
-#include <MaterialSchema/MaterialCollectionValues.h>
 #include <UiCore/Rendering/UiMaterial.h>
 #include <UiFramework/Materials/MaterialBrush.h>
 

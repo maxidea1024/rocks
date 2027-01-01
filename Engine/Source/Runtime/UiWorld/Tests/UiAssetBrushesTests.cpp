@@ -1,4 +1,3 @@
-#include <MaterialSchema/MaterialCollectionValues.h>
 #include <AssetRuntime/Tests/CookedSidecarTestSupport.h>
 #include <AssetRuntime/Tests/LoaderTestSupport.h>
 #include <AssetRuntime/Tests/SavedEntriesPreparer.h>
@@ -18,6 +17,7 @@
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialModule.h>
+#include <MaterialSchema/MaterialCollectionValues.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>

@@ -1,7 +1,6 @@
 #include "../../RenderBase/Tests/LogErrorCapture.h"
 #include "TextureRenderCacheTestSupport.h"
 
-#include <MaterialSchema/MaterialCollectionValues.h>
 #include <AssetRuntime/Tests/CookedSidecarTestSupport.h>
 #include <AssetRuntime/Tests/SavedEntriesPreparer.h>
 
@@ -25,6 +24,7 @@
 #include <Material/ToonProfile.generated.h>
 #include <Material/ToonProfile.h>
 #include <MaterialSchema/MaterialCollectionSignature.h>
+#include <MaterialSchema/MaterialCollectionValues.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ModuleRegistration.h>

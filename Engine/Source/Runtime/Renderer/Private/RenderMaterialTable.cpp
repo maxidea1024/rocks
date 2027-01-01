@@ -1,4 +1,3 @@
-#include <MaterialSchema/MaterialCollectionValues.h>
 #include <Renderer/RenderMaterialTable.h>
 
 #include <Core/Diagnostics/Log.h>
@@ -9,6 +8,7 @@
 #include <MaterialRuntime/MaterialRuntime.h>
 #include <MaterialSchema/MaterialArtifact.h>
 #include <MaterialSchema/MaterialArtifactValidation.h>
+#include <MaterialSchema/MaterialCollectionValues.h>
 #include <MaterialSchema/MaterialFormatArtifact.h>
 #include <MaterialSchema/MaterialParameterCopy.h>
 #include <MaterialSchema/MaterialParameterInfo.h>

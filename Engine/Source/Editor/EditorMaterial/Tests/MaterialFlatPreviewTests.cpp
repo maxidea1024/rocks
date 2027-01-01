@@ -7,10 +7,10 @@
 #include "../Private/Preview/MaterialFlatView.h"
 #include "MaterialFlatTestSupport.h"
 
-#include <MaterialSchema/MaterialCollectionValues.h>
 #include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
 #include <Localization/TextContext.h>
+#include <MaterialSchema/MaterialCollectionValues.h>
 #include <Object/AssetId.h>
 #include <TestSupport/Test.h>
 #include <Core/Memory/SystemAllocator.h>

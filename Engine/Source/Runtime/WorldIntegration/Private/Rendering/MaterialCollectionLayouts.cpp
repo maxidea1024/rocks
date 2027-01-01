@@ -1,6 +1,7 @@
 #include "MaterialCollectionLayouts.h"
 
 #include <MaterialSchema/MaterialArtifact.h>
+#include <MaterialSchema/MaterialCollectionValues.h>
 
 // 머티리얼과 파라미터 컬렉션의 배치를 견준다(Docs/Design/MaterialSystem 9.9절).
 namespace rocks {

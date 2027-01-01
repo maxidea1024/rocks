@@ -1,4 +1,3 @@
-#include <MaterialSchema/MaterialCollectionValues.h>
 #include <WorldIntegration/Materials/MaterialRenderCache.h>
 
 #include "FindMaterialTexture.h"
@@ -26,6 +25,7 @@
 #include <Material/MaterialInstanceParameters.h>
 #include <Material/MaterialPostProcessResolution.h>
 #include <Material/MaterialWorldOffsetResolution.h>
+#include <MaterialSchema/MaterialCollectionValues.h>
 #include <MaterialSchema/MaterialDisplacementTraits.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
 #include <MaterialSchema/MaterialShaderTraitsFixed.h>
