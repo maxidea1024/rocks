@@ -1,5 +1,6 @@
 #include "VirtualShadowLocalMaskExpectation.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector4.h>
 #include <Renderer/LightGrid.h>
@@ -19,7 +20,7 @@ constexpr uint32 NoiseSlot = 16;
 constexpr uint32 PackNoise = 5;
 constexpr uint32 ContactRow = 9;
 // 칸의 경계에 있어 견주지 않는 화소의 수다.
-constexpr uint32 Skipped = 0xFFFFFFFFu;
+constexpr uint32 Skipped = NumericLimits<uint32>::Max();
 // 식의 float 오차와, 두께로 읽는 표면에서 막은 거리에 실리는 오차다. 양자화의 경계를 넘을 수 있다.
 constexpr double ValueTolerance = 0.002;
 constexpr double ThicknessTolerance = 0.01;
