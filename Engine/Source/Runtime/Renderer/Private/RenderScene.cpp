@@ -259,15 +259,17 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
       freeSkinSlots_(allocator), cloths_(allocator), groups_(allocator),
       groupsMovedThis_(allocator), groupsMovedLast_(allocator), indirectRows_(allocator),
       polyteOverrides_(allocator), reportedPolyteOverrides_(allocator), splines_(allocator),
-      splinesMovedThis_(allocator), splinesMovedLast_(allocator), keptMaterials_(allocator),
-      keptStates_(allocator), clothScratchEntries_(allocator), clothScratchValues_(allocator),
-      dirtyRows_(allocator), removedRows_(allocator), changedSectionRows_(allocator),
-      movedThisFrame_(allocator), movedLastFrame_(allocator), particleDrawRows_(allocator),
-      lights_(allocator), captures_(allocator), decals_(allocator), localFogVolumes_(allocator),
-      heterogeneousVolumes_(allocator), virtualTextureVolumes_(allocator),
-      virtualTextureRows_(allocator), virtualTexturePreloads_(allocator), meshPrepares_(allocator),
-      terrains_(allocator), terrainVirtualTextures_(allocator), volumeLightmaps_(allocator),
-      lightmapTexels_(allocator), idleMovables_(allocator) {
+      splinesMovedThis_(allocator), splinesMovedLast_(allocator), customPrimitiveData_(allocator),
+      customDataChangedThis_(allocator), customDataChangedLast_(allocator),
+      keptMaterials_(allocator), keptStates_(allocator), clothScratchEntries_(allocator),
+      clothScratchValues_(allocator), dirtyRows_(allocator), removedRows_(allocator),
+      changedSectionRows_(allocator), movedThisFrame_(allocator), movedLastFrame_(allocator),
+      particleDrawRows_(allocator), lights_(allocator), captures_(allocator), decals_(allocator),
+      localFogVolumes_(allocator), heterogeneousVolumes_(allocator),
+      virtualTextureVolumes_(allocator), virtualTextureRows_(allocator),
+      virtualTexturePreloads_(allocator), meshPrepares_(allocator), terrains_(allocator),
+      terrainVirtualTextures_(allocator), volumeLightmaps_(allocator), lightmapTexels_(allocator),
+      idleMovables_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -376,6 +378,9 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ensure(splines_, rows);
     ensure(splinesMovedThis_, rows);
     ensure(splinesMovedLast_, rows);
+    ensure(customPrimitiveData_, rows);
+    ensure(customDataChangedThis_, rows);
+    ensure(customDataChangedLast_, rows);
     ensure(dirtyRows_, rows);
     ensure(removedRows_, rows);
     ensure(changedSectionRows_, rows);
@@ -425,6 +430,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ResizeReserved(indirectRows_, rows);
     ResizeReserved(polyteOverrides_, rows);
     ResizeReserved(splines_, rows);
+    ResizeReserved(customPrimitiveData_, rows);
     while (skinSlot_.Size() < rows) {
         (void)skinSlot_.TryPushBack(NoSkinSlot);
     }
@@ -470,6 +476,10 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     }
 
     if (auto grown = ReserveSplineMeshes(changes); !grown) {
+        return grown;
+    }
+
+    if (auto grown = ReserveCustomPrimitiveData(changes); !grown) {
         return grown;
     }
 
@@ -722,6 +732,11 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
             *splines_[row] = RowSplineMesh{desc.splineMesh, desc.splineMesh, frame, frame};
         }
 
+        // 자료가 있으면 앞 인스턴스의 값을 지운다(값이 있는 추가의 자료는 Reserve가 만들었다).
+        if (RowCustomPrimitiveData* data = customPrimitiveData_[row].Get(); data != nullptr) {
+            data->Reset(desc.customPrimitiveData, frame);
+        }
+
         SetSections(row, mesh, desc.sectionMaterials, desc.sectionStates, materials);
         SetPolyteOverride(row, desc.polyteSectionMaterials, materials);
         if (!particles) {
@@ -768,6 +783,10 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
                 splines_[row]->previous = splines_[row]->current;
                 splines_[row]->resetFrame = frame;
             }
+
+            if (RowCustomPrimitiveData* data = customPrimitiveData_[row].Get(); data != nullptr) {
+                data->DropMotion(frame);
+            }
         }
 
         const bool wasNegative = negativeDeterminant_[row];
@@ -782,6 +801,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
 
     ApplyInstanceGroupUpdates(changes, frame);
     ApplySplineMeshUpdates(changes, materials, frame);
+    ApplyCustomPrimitiveDataUpdates(changes, frame);
 
     // Particles 행(53.13절)과 정점이 바뀌는 메시 행의 bounds(추가·변환 뒤)다.
     for (const RenderInstanceBoundsUpdate& update : changes.boundsUpdates) {
@@ -1032,6 +1052,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
 
     SettleInstanceGroups(frame);
     SettleSplineMeshes(frame);
+    SettleCustomPrimitiveData(frame);
 
     // 적용 밖에서 바뀐 행과, 배율이 바뀌었으면 WPO 끄기 거리가 있는 행(53.5절)과 거리로 자르는
     // 묶음(55.4절)이다. 그런 묶음은 배율을 곱한 묶음 값만 바뀐다. 인스턴스 항목은 그대로다.
@@ -1224,6 +1245,12 @@ void RenderScene::Clear(RenderMeshTable& meshes, RenderMaterialTable& materials)
 
     splinesMovedThis_.Clear();
     splinesMovedLast_.Clear();
+    for (UniquePtr<RowCustomPrimitiveData>& data : customPrimitiveData_) {
+        data.Reset();
+    }
+
+    customDataChangedThis_.Clear();
+    customDataChangedLast_.Clear();
     virtualTextureRows_.Clear();
     virtualTexturePreloads_.Clear();
     dirtyRows_.Clear();

@@ -7,6 +7,7 @@
 #include <Core/Math/Vector3.h>
 #include <RenderData/RenderClothUpdate.h>
 #include <RenderData/RenderCustomDepth.h>
+#include <RenderData/RenderCustomPrimitiveDataUpdate.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/RenderLightmapTexelMarks.h>
@@ -40,9 +41,10 @@
 // 장면 변경 목록이다(Docs/Design/Renderer 22.2·22.3절, 23.4절, 4.2절). 게임 lane이 프레임마다
 // 프레임 arena에 만들어 프레임 packet으로 넘긴다. 렌더러의 적용 순서는 멤버 순서와 같다: subsurface
 // profile 추가 → profile 갱신 → 머티리얼 추가 → 머티리얼 갱신 → 메시 추가 → 인스턴스 제거 →
-// 인스턴스 추가 → 변환 갱신 → 묶음 갱신 → 스플라인 메시 갱신 → 플래그 갱신 → 머티리얼 배정 → 메시
-// 제거 → 머티리얼 제거 → profile 제거(23.4절 테이블·32.6.5절 — 같은 packet에서 인스턴스를 지우거나
-// 다른 머티리얼로 다시 묶은 뒤 옛 머티리얼을 지우고, 그 머티리얼이 놓은 profile을 지울 수 있다).
+// 인스턴스 추가 → 변환 갱신 → 묶음 갱신 → 스플라인 메시 갱신 → custom primitive data 갱신 → 플래그
+// 갱신 → 머티리얼 배정 → 메시 제거 → 머티리얼 제거 → profile 제거(23.4절 테이블·32.6.5절 — 같은
+// packet에서 인스턴스를 지우거나 다른 머티리얼로 다시 묶은 뒤 옛 머티리얼을 지우고, 그 머티리얼이
+// 놓은 profile을 지울 수 있다).
 // 같은 목록 안 같은 id 명령은 목록 순서다. 머티리얼·메시는 장면이 아니라 렌더러 전역
 // 테이블이다(장면 여럿이 같이 쓴다).
 //
@@ -260,6 +262,10 @@ struct RenderInstanceDesc {
     //   const RenderMaterialId polyteMaterials[] = {maskedLeaf, {}};
     //   desc.polyteSectionMaterials = polyteMaterials;
     Span<const RenderMaterialId> polyteSectionMaterials;
+    // 머티리얼이 번호로 읽는 물체의 값(custom primitive data — 58.2절)이다. 비유한 값은 0이 되고
+    // RenderMaxCustomPrimitiveData개 뒤는 버린다. 바꾸려면
+    // SceneChangeList::customPrimitiveDataUpdates를 쓴다. 장면이 복사한다(packet arena 수명).
+    Span<const float> customPrimitiveData;
 };
 
 struct RenderMeshAdd {
@@ -418,6 +424,8 @@ struct SceneChangeList {
     Span<const RenderInstanceGroupUpdate> instanceGroupUpdates;
     // 스플라인 메시의 곡선과 휜 상자다(56.2절 — 추가와 변환 뒤에 적용한다).
     Span<const RenderSplineMeshUpdate> splineMeshUpdates;
+    // 물체의 custom primitive data다(58.2절 — 추가와 변환 뒤에 적용한다).
+    Span<const RenderCustomPrimitiveDataUpdate> customPrimitiveDataUpdates;
     // 변환과 같은 단계에 적용한다(추가 뒤).
     Span<const RenderInstanceBoundsUpdate> boundsUpdates;
     Span<const RenderInstanceFlagsUpdate> flagUpdates;
@@ -564,15 +572,15 @@ inline bool HasDrawnSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.materialUpdates.IsEmpty() || !changes.meshAdds.IsEmpty() ||
         !changes.removes.IsEmpty() || !changes.adds.IsEmpty() || !changes.meshUpdates.IsEmpty() ||
         !changes.transforms.IsEmpty() || !changes.instanceGroupUpdates.IsEmpty() ||
-        !changes.splineMeshUpdates.IsEmpty() || !changes.boundsUpdates.IsEmpty() ||
-        !changes.flagUpdates.IsEmpty() || !changes.sectionStateUpdates.IsEmpty() ||
-        !changes.instanceLods.IsEmpty() || !changes.skinPoses.IsEmpty() ||
-        !changes.materialAssignments.IsEmpty() || !changes.meshRemoves.IsEmpty() ||
-        !changes.materialRemoves.IsEmpty() || !changes.subsurfaceProfileRemoves.IsEmpty() ||
-        !changes.lightRemoves.IsEmpty() || !changes.lightAdds.IsEmpty() ||
-        !changes.lightUpdates.IsEmpty() || !changes.lightTransforms.IsEmpty() ||
-        !changes.reflectionCaptureRemoves.IsEmpty() || !changes.reflectionCaptureAdds.IsEmpty() ||
-        !changes.reflectionCaptureUpdates.IsEmpty() ||
+        !changes.splineMeshUpdates.IsEmpty() || !changes.customPrimitiveDataUpdates.IsEmpty() ||
+        !changes.boundsUpdates.IsEmpty() || !changes.flagUpdates.IsEmpty() ||
+        !changes.sectionStateUpdates.IsEmpty() || !changes.instanceLods.IsEmpty() ||
+        !changes.skinPoses.IsEmpty() || !changes.materialAssignments.IsEmpty() ||
+        !changes.meshRemoves.IsEmpty() || !changes.materialRemoves.IsEmpty() ||
+        !changes.subsurfaceProfileRemoves.IsEmpty() || !changes.lightRemoves.IsEmpty() ||
+        !changes.lightAdds.IsEmpty() || !changes.lightUpdates.IsEmpty() ||
+        !changes.lightTransforms.IsEmpty() || !changes.reflectionCaptureRemoves.IsEmpty() ||
+        !changes.reflectionCaptureAdds.IsEmpty() || !changes.reflectionCaptureUpdates.IsEmpty() ||
         !changes.reflectionCaptureRefreshes.IsEmpty() || !changes.decalRemoves.IsEmpty() ||
         !changes.decalAdds.IsEmpty() || !changes.decalUpdates.IsEmpty() ||
         !changes.localFogVolumeRemoves.IsEmpty() || !changes.localFogVolumeAdds.IsEmpty() ||

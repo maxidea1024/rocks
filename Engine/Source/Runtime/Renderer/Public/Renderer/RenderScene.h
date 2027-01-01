@@ -31,6 +31,7 @@
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/VirtualTexturePreloadRequest.h>
 #include <Renderer/RenderMeshPrepareRequest.h>
+#include <Renderer/RowCustomPrimitiveData.h>
 #include <Renderer/SceneInstanceLods.h>
 #include <Renderer/VirtualTexturePrimitives.h>
 
@@ -247,6 +248,19 @@ public:
     // 이번 프레임에 곡선이 바뀐 스플라인 메시인가다.
     bool IsSplineMeshMoving(uint32 row) const noexcept {
         return IsSplineMesh(row) && !(splines_[row]->previous == splines_[row]->current);
+    }
+
+    // 살아 있는 행의 custom primitive data다(58장). 지금 값과 이전 값이 모두 없으면 nullptr이다.
+    const RowCustomPrimitiveData* CustomPrimitiveData(uint32 row) const noexcept {
+        const RowCustomPrimitiveData* data =
+            alive_[row] ? customPrimitiveData_[row].Get() : nullptr;
+        return data != nullptr && !data->IsEmpty() ? data : nullptr;
+    }
+
+    // 그 값의 해시다. 값이 없으면 0이다.
+    uint64 CustomPrimitiveDataHash(uint32 row) const noexcept {
+        const RowCustomPrimitiveData* data = CustomPrimitiveData(row);
+        return data != nullptr ? data->Hash() : 0;
     }
 
     // 그릴 인스턴스가 있는 살아 있는 행인가다. 인스턴스가 없는 묶음만 거짓이다(상자도 없다).
@@ -1267,6 +1281,11 @@ private:
                                 const RenderMaterialTable& materials, uint64 frame) noexcept;
     // 직전 프레임에 휘었고 이번에 갱신이 없는 행은 이전 = 현재로 바꾼다.
     void SettleSplineMeshes(uint64 frame) noexcept;
+    // 값을 받은 적 없는 행이 이번에 값을 받으면 자료를 만든다.
+    Result<void> ReserveCustomPrimitiveData(const SceneChangeList& changes) noexcept;
+    void ApplyCustomPrimitiveDataUpdates(const SceneChangeList& changes, uint64 frame) noexcept;
+    // 직전 프레임에 바뀌었고 이번에 그대로인 행은 이전 값을 지금 값에 맞춘다.
+    void SettleCustomPrimitiveData(uint64 frame) noexcept;
     // 그림자나 깊이 그리기가 행의 머티리얼을 쓰는가다(random과 custom data가 그림자 모양을 바꿀 수
     // 있다).
     bool DepthUsesMaterial(uint32 row) const noexcept;
@@ -1343,6 +1362,11 @@ private:
     // 이번 프레임과 직전 프레임에 휜 행이다.
     Array<uint32> splinesMovedThis_;
     Array<uint32> splinesMovedLast_;
+    // 행의 custom primitive data다. 한 번도 값을 받지 않은 행은 null이다.
+    Array<UniquePtr<RowCustomPrimitiveData>> customPrimitiveData_;
+    // 이번 프레임과 직전 프레임에 값이 바뀐 행이다.
+    Array<uint32> customDataChangedThis_;
+    Array<uint32> customDataChangedLast_;
     WorkerScheduler* scheduler_ = nullptr;
     // SetSections가 앞의 머티리얼과 판정을 옮겨 두는 자리다(행 사이 공용).
     Array<RenderMaterialId> keptMaterials_;

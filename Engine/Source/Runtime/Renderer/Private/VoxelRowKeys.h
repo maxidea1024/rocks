@@ -29,7 +29,7 @@ inline bool HasVoxelizedItems(const RenderScene& scene, uint32 row) noexcept {
 struct VoxelRowKeys {
     // voxel화 section 번호이고, materials가 있으면 그리는 머티리얼 배정을 더한 해시(FNV-1a)다.
     uint64 sectionKey = 0;
-    // 그 머티리얼들의 revision 해시다.
+    // 그 머티리얼들의 revision과 행의 custom primitive data의 해시다.
     uint64 materialKey = 0;
 };
 
@@ -49,6 +49,10 @@ inline VoxelRowKeys MakeVoxelRowKeys(const RenderScene& scene, uint32 row,
             const RenderMaterial* material = materials->Find(item.material);
             add(keys.materialKey, material != nullptr ? material->revision : 0u);
         }
+    }
+
+    if (materials != nullptr) {
+        add(keys.materialKey, scene.CustomPrimitiveDataHash(row));
     }
 
     return keys;
