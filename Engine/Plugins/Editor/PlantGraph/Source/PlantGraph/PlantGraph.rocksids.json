@@ -1,0 +1,411 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::PlantGraph::document",
+      "id": "e553d4b9891c437d9b13fba86ce7ac9d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlantGraph::layout",
+      "id": "895170a3363f4cb2b293944e64247005",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantCarveSettings::basis",
+      "id": "f339d38145f7442aaa98ee92a431f97d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantCarveSettings::carve",
+      "id": "7fccabd37f7a47d99741f7d4e01036b3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantGravitySettings::angleCorrection",
+      "id": "7842f2471a814c5a8bac36c857623379",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantGravitySettings::direction",
+      "id": "82439bde8e8e40368a1d3f3027b76f3f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantGravitySettings::gravity",
+      "id": "9d32711eded64269898364d3aa0e2806",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantGravitySettings::mode",
+      "id": "d9b5fed02b294b99b3a84e176c826bc5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantPointScatterSettings::count",
+      "id": "b83f501af2b34a78ad91c6d65652acdb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantPointScatterSettings::minSpacing",
+      "id": "ae3e6a69bdcb443788cdb9a57d0cbdb0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantPointScatterSettings::radius",
+      "id": "66f66db749f94af1bd6a613d2cf9b5af",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantPointScatterSettings::randomSeed",
+      "id": "7c40b4ab6f4d4cef9db1f3a4e34c332c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantPointScatterSettings::seedRadius",
+      "id": "becba1361224481284d89821d05443c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantPointScatterSettings::shape",
+      "id": "85f6cd6d4c764a06a976daf17cd70907",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantRadiusSettings::mode",
+      "id": "10c0fc32f7d94b09b9d42f31f4cff467",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantRadiusSettings::radiusScale",
+      "id": "eb464877491b4f1198ebf64fdf802941",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantRadiusSettings::taperProfile",
+      "id": "318876803c7f423cbc98a27f4d6941f5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantRadiusSettings::taperTolerance",
+      "id": "cb251019cdaa44fda90c470f757d5430",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantRadiusSettings::trunkRadius",
+      "id": "edabc45e5e3f425eab6348797de6a108",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantRemoveBranchesSettings::basis",
+      "id": "5438a808e31d4c76ae39255e653c1459",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantRemoveBranchesSettings::threshold",
+      "id": "49f31384ce854c09a129dc1e7bc0d2ab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantRotateBranchesSettings::alternate",
+      "id": "7de6bb6c7b634c1a95e692badf97b24b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantRotateBranchesSettings::branchGradient",
+      "id": "6c4439001bee45d996bd47fcd44439d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantRotateBranchesSettings::branchGradientBias",
+      "id": "b5b04ebb79ce47c9b2f265f795366b03",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantRotateBranchesSettings::generationCount",
+      "id": "7f539984a71a4f4faeb3594cf9c4f144",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantRotateBranchesSettings::gradientBlend",
+      "id": "ef90e06ed34d47428263385f354ea386",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantRotateBranchesSettings::plantGradient",
+      "id": "371ccd3727b04e459a133a4f88c05bc1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantRotateBranchesSettings::randomSeed",
+      "id": "73aa1a3017a247d4b58b98ee2cf27dfb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantRotateBranchesSettings::randomness",
+      "id": "bf66e0b3c15749fd9527a6ab53f39896",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantRotateBranchesSettings::rotation",
+      "id": "f94270dba4864597807f76f12031ba84",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantRotateBranchesSettings::startGeneration",
+      "id": "1e0d2103a8d54edebf9f57871c91e569",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantScaleSettings::scale",
+      "id": "6866cdaf6e6e453dadb89650553b561b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantSeedSettings::avoidance",
+      "id": "eb3dc776c8da4cf895462917647a1ba4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantSeedSettings::avoidanceBias",
+      "id": "b6355dcab156455cbddb4b926feec36b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantSeedSettings::avoidanceCenterReduction",
+      "id": "11d89aac4fc8449c8e7f6ef6bcd0f81a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantSimplifySettings::amount",
+      "id": "40fbc0b3d90d431085f529dfe4386c97",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantSlopeSettings::bendStrength",
+      "id": "59aa7ef897f04f4fbca6bb894e5245a1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantSlopeSettings::pivot",
+      "id": "1d487ac6fcc9424a913ea0c91277cbc9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantSlopeSettings::slopeAngle",
+      "id": "0c53d0e45ac942538b2371e20a58d0ae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantSlopeSettings::slopeDirection",
+      "id": "a1c3600da4564b57b8541f7d6361dd99",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlantGraph",
+      "id": "ae6ecf2d85284a5da328ef1f044d24ee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantBendMode",
+      "id": "45355af9618c490a8d2fc8728b10298b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantCarveBasis",
+      "id": "60f0843cc9c34fbca4e28699992b2291",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantCarveSettings",
+      "id": "c5c7d2c6260a461080d3b3af5f5ae053",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantGradientBlend",
+      "id": "40ab1ac82fa5481eac053df85cbec111",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantGravitySettings",
+      "id": "4b264b2c87d74b64bd2fbea57af2334b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantPointScatterSettings",
+      "id": "0cd7093bde084bcf8ab6e62978dd4b6f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantRadiusMode",
+      "id": "f12e209f3fdf4319971dd1ee0b0e54df",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantRadiusSettings",
+      "id": "2d3224b93a5046879a4e143d57f9993e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantRemoveBasis",
+      "id": "aa0e2cda7b0b4305ac6fa67c46035bfa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantRemoveBranchesSettings",
+      "id": "cf43b76fe79c4667ac5f18b131682d3f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantRotateBranchesSettings",
+      "id": "57da68bce4704885ab1e84420964913e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantScaleSettings",
+      "id": "453f36f79f5149d28ea84c00d505af50",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantScatterShape",
+      "id": "cfb3c750f0a84c0fb08a5a1689a29381",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantSeedSettings",
+      "id": "31000cb808f94e0eb747d3c83e492ecd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantSimplifySettings",
+      "id": "a138a74032534cf8a82a57f624ea8256",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantSlopePivot",
+      "id": "a239c4c0d8574923a3e71d2451e6409e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantSlopeSettings",
+      "id": "4944ffac8b514b4ab4c96d720ab916ae",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

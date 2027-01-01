@@ -1,5 +1,7 @@
 // 닿으면 휘는 식생 액터의 시험이다(Docs/Design/Foliage 14.8절): 메시에 맞추는 캡슐, 지나가는 몸과
 // 피해에 휘고 돌아오기, 느끼지 않는 것들, 머티리얼에 넘기는 값, 전용 서버.
+#include <Base/Compiler.h>
+
 #include "FoliageDisplayTestSupport.h"
 
 #if ROCKS_WITH_EDITOR_DATA
