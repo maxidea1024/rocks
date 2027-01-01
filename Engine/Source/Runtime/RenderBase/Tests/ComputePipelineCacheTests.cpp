@@ -1,8 +1,10 @@
 #include "RecordingDevice.h"
 
 #include <Core/Memory/SystemAllocator.h>
+#include <Platform/Thread.h>
 #include <RenderBase/ComputeDispatch.h>
 #include <RenderBase/PipelineCache.h>
+#include <RenderBase/PipelineCompiler.h>
 #include <RenderBase/PipelineCreationLog.h>
 #include <RenderBase/ShaderSet.h>
 #include <ShaderCore/ShaderBindingLayout.h>
@@ -133,6 +135,40 @@ usize CountOps(const RecordingDevice& device, RecordingDevice::Op op) noexcept {
 }
 
 } // namespace
+
+// compute 파이프라인도 작업 스레드가 미리 만든다. 요청한 뒤에 셰이더 집합의 항목과 이름을 그대로
+// 쓰므로, 만들어진 것은 그릴 때 그대로 적중한다.
+TEST(PipelineCompiler_MakesCompute) {
+    ComputeRegistry types;
+    REQUIRE(types.registered);
+    RecordingDevice device(TestAllocator());
+    ShaderSet set(ComputeSetDesc(device, types));
+    REQUIRE(OpenComputeSet(set, types));
+    auto compute = TypedShader<ComputeTestCompute>::Find(set);
+    auto vertex = TypedShader<ComputeTestVertex>::Find(set);
+    REQUIRE(compute && vertex);
+    PipelineCompiler compiler(TestAllocator(), device);
+    PipelineCache cache(TestAllocator(), device, &compiler);
+    ComputePipelineRequest request;
+    request.set = &set;
+    request.computeEntry = compute.Value().Entry();
+    request.state.drawConstantBytes = ComputeRootBytes;
+    request.state.bindings.writableBuffers[0] = "Output";
+    const auto ticket = cache.Request(request, PipelinePriority::Normal);
+    REQUIRE(ticket);
+    while (cache.Readiness(ticket.Value()) == PipelineReadiness::Pending) {
+        platform::YieldThread();
+    }
+
+    CHECK(cache.Readiness(ticket.Value()) == PipelineReadiness::Ready);
+    CHECK(CountOps(device, RecordingDevice::Op::CreateComputePipeline) == 1);
+    CHECK(device.LastPipelineComputeShader() == compute.Value().DeviceShader().Value());
+    CHECK(cache.FindOrCreate(request).IsOk() && cache.Hits() == 1 && cache.Misses() == 0);
+    // CS가 아닌 항목은 만들기 전에 거절한다.
+    request.computeEntry = vertex.Value().Entry();
+    CHECK(cache.Request(request, PipelinePriority::Normal).Error() == ErrorCode::InvalidArgument);
+    CHECK(set.LeaseCount() == 0);
+}
 
 // compute 요청은 같은 캐시의 다른 키 종류다: 적중·미적중, 상수 크기·이름 표가 키를 가르고, 단계가
 // 맞지 않으면 거부하며, RetireSet이 compute 항목도 Retire한다.

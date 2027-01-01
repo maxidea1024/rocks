@@ -133,6 +133,40 @@ TEST(PipelineCreationLog_SplitsFrames) {
           PipelineCreationStats{}.QuietFrameAverage() == 0);
 }
 
+// 미리 만든 것을 처음 쓴 프레임은 조용한 프레임과 나눈다. 미리 만든 것 자체는 어느 프레임의 것도
+// 아니다.
+TEST(PipelineCreationLog_SplitsFirstUses) {
+    PipelineCreationLog log;
+    log.BeginFrame(1);
+    log.Add(Record(7 * Ms, 0, PipelineCreationCause::Prewarm));
+    log.EndFrame(2 * Ms);
+    log.BeginFrame(2);
+    log.NoteFirstUse();
+    log.NoteFirstUse();
+    log.EndFrame(9 * Ms);
+    // 만들기도 하고 처음 쓰기도 했으면 만든 프레임이다.
+    log.BeginFrame(3);
+    log.NoteFirstUse();
+    log.Add(Record(3 * Ms, 3 * Ms));
+    log.EndFrame(20 * Ms);
+    // 프레임 밖에서 쓴 것은 다음 프레임에 넣지 않는다.
+    log.NoteFirstUse();
+    log.BeginFrame(4);
+    log.EndFrame(4 * Ms);
+    log.BeginFrame(5);
+    log.EndFrame(0);
+
+    const PipelineCreationStats stats = log.Stats();
+    CHECK(stats.firstUses == 4 && stats.firstUseFrames == 1);
+    CHECK(stats.firstUseFrameNanoseconds == 9 * Ms && stats.FirstUseFrameAverage() == 9 * Ms);
+    CHECK(stats.creatingFrames == 1 && stats.creatingFrameNanoseconds == 20 * Ms);
+    CHECK(stats.quietFrames == 2 && stats.quietFrameNanoseconds == 6 * Ms);
+    CHECK(PipelineCreationStats{}.FirstUseFrameAverage() == 0);
+    PipelineCreationRecord slowest[2];
+    REQUIRE(log.Slowest(slowest) == 2);
+    CHECK(slowest[0].frame == 0 && slowest[1].frame == 3);
+}
+
 TEST(PipelineCreationLog_FrameScope) {
     PipelineCreationLog log;
     {

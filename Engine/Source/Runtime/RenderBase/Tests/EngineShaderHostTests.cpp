@@ -13,10 +13,12 @@
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <Platform/Memory.h>
+#include <Platform/Sync.h>
 #include <RenderBase/EngineShaderHost.h>
 #include <RenderBase/EngineShaderTypes.h>
 #include <RenderBase/FullscreenPass.h>
 #include <RenderBase/PipelineCache.h>
+#include <RenderBase/PipelineCompiler.h>
 #include <RenderBase/RenderLane.h>
 #include <RenderBase/RenderTargetResource.h>
 #include <RenderBase/TerrainTargetDrawing.h>
@@ -1108,6 +1110,57 @@ TEST(RenderBase_EngineRenderResourcesSwapProviderRevisions) {
     }
 
     host.DetachCookedLibraries(cooked);
+    host.DetachProvider(provider);
+    CHECK(device.WaitIdle());
+    CHECK(device.PendingRetireCount() == 0);
+}
+
+// 컴파일러는 자원이 열려 있는 동안 하나이고 도우미 캐시도 그것을 쓴다. 닫으면 아직 시작하지 않은
+// 요청은 만들지 않고, 만든 것의 합계를 적은 뒤 사라진다.
+TEST(RenderBase_EngineRenderResourcesOwnTheCompiler) {
+    RecordingDevice device(Allocator_());
+    EngineShaderHost host(Allocator_());
+    REQUIRE(RegisterEngine(host.Registry()));
+    REQUIRE(host.Freeze());
+    ReloadingProvider provider;
+    REQUIRE(host.AttachProvider(provider));
+    EngineRenderResources resources(Allocator_());
+    CHECK(resources.Compiler().Error() == ErrorCode::NotReady);
+    REQUIRE(resources.Open(device, host));
+    auto compiler = resources.Compiler();
+    auto utilities = resources.UtilityPipelines();
+    REQUIRE(compiler && utilities);
+    CHECK(resources.Compiler().Value() == compiler.Value());
+    PipelinePrewarmSettings settings;
+    settings.threads = 1;
+    compiler.Value()->ApplySettings(settings);
+
+    ShaderSet& set = *resources.Shaders();
+    auto copy = set.FindEntry(CopyTexturePixelType.hash);
+    REQUIRE(copy);
+    auto first = FullscreenPipelineRequest(set, copy.Value(), graphics::PixelFormat::RGBA8Unorm);
+    auto second = FullscreenPipelineRequest(set, copy.Value(), graphics::PixelFormat::RGBA16Float);
+    REQUIRE(first && second);
+    platform::ManualResetEvent entered;
+    platform::ManualResetEvent open;
+    device.HoldNextPipeline(entered, open);
+    const auto making = utilities.Value()->Request(first.Value(), PipelinePriority::Normal);
+    REQUIRE(making);
+    (void)entered.Wait();
+    const auto waiting = utilities.Value()->Request(second.Value(), PipelinePriority::Required);
+    CHECK(waiting && compiler.Value()->QueuedCount() == 1);
+    open.Signal();
+    const uint64 before = device.PipelineCreateCalls();
+    resources.Retire(device);
+    // 닫기 전에 작업 스레드가 둘째를 시작했을 수도 있다. 어느 쪽이든 남는 것은 없다.
+    CHECK(device.PipelineCreateCalls() <= before + 1 && device.LivePipelines() == 0);
+    CHECK(resources.Compiler().Error() == ErrorCode::NotReady);
+
+    // 다시 열면 새 컴파일러다.
+    REQUIRE(resources.Open(device, host));
+    REQUIRE(resources.Compiler());
+    CHECK(resources.Compiler().Value()->ThreadCount() == 0);
+    resources.Retire(device);
     host.DetachProvider(provider);
     CHECK(device.WaitIdle());
     CHECK(device.PendingRetireCount() == 0);
