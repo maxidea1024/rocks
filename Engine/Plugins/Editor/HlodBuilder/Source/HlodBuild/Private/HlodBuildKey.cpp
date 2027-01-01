@@ -58,13 +58,14 @@ public:
 
 private:
     void Write(const HlodSource& source) noexcept {
-        const auto& [actor, component, type, batching, mesh, materials, settings, instances,
-                     customData, customFloats, randomSeed, bounds, instanced, canInstance,
-                     standsAlone, drawnInMainPass, layerOverride, custom] = source;
+        const auto& [actor, component, type, batching, builder, mesh, materials, settings,
+                     instances, customData, customFloats, randomSeed, bounds, instanced,
+                     canInstance, standsAlone, drawnInMainPass, layerOverride, custom] = source;
         writer_.WriteGuid(actor);
         writer_.WriteString(component.View());
         writer_.WriteGuid(type);
         writer_.WriteU32(static_cast<uint32>(batching));
+        writer_.WriteString(builder.View());
         writer_.WriteGuid(mesh.value);
         writer_.WriteList(materials.Size());
         for (const AssetId& material : materials) {

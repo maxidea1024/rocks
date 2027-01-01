@@ -334,6 +334,10 @@ private:
             source.component = Move(candidate.name);
             source.type = candidate.type;
             source.batching = candidate.batching;
+            if (auto named = source.builder.TryAssign(candidate.converter->Builder()); !named) {
+                return named;
+            }
+
             auto converted = candidate.converter->Convert(context_, candidate.component, source);
             if (!converted) {
                 if (auto added = AddMissing(candidate.cell, source, converted.Error()); !added) {

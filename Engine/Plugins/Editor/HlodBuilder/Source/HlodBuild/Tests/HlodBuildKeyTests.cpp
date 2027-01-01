@@ -23,7 +23,7 @@ namespace {
 class OtherVersionBuilder final : public HlodBuilder {
 public:
     StringView Name() const noexcept override {
-        return HlodInstancesBuilder::BuilderName;
+        return HlodInstancesBuilderName;
     }
 
     uint32 Version() const noexcept override {
@@ -114,6 +114,7 @@ TEST(HlodBuildKey_EveryInputChangesIt) {
     CHECK(scene.Differs([&] { CHECK(source.component.TryAssign("Mesh")); }));
     CHECK(scene.Differs([&] { source.type.low = 1; }));
     CHECK(scene.Differs([&] { source.batching = HlodBatching::Instances; }));
+    CHECK(scene.Differs([&] { CHECK(source.builder.TryAssign("Terrain")); }));
     CHECK(scene.Differs([&] { source.mesh.value.low = 1; }));
     CHECK(scene.Differs([&] { CHECK(source.materials.TryPushBack(AssetId{})); }));
     CHECK(scene.Differs([&] { source.materials[0].value.low = 1; }));

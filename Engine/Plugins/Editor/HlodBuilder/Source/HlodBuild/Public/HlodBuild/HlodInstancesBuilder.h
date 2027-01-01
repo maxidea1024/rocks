@@ -1,5 +1,6 @@
 #pragma once
 
+#include <HlodBuild/HlodBuildPart.h>
 #include <HlodBuildInterface/HlodBuilder.h>
 
 namespace rocks {
@@ -13,11 +14,8 @@ namespace rocks {
 //   if (auto built = builder.Build(allocator, input, out); !built) { return built; }
 class ROCKS_HLODBUILD_API HlodInstancesBuilder final : public HlodBuilder {
 public:
-    // 표에 드는 이름이다. 층의 종류 Instances와 HlodBatching::Instances가 이것을 쓴다.
-    static constexpr StringView BuilderName = "Instances";
-
     StringView Name() const noexcept override {
-        return BuilderName;
+        return HlodInstancesBuilderName;
     }
 
     uint32 Version() const noexcept override {

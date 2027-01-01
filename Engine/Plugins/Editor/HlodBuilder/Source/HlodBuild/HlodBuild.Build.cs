@@ -9,10 +9,10 @@ public sealed class HlodBuild : PluginModuleRules
 
     protected override UnityMode Unity => UnityMode.On;
 
-    // HlodBuildInterface: the contract of source converters. LevelAssetsEditor: reading the size of assets that are not loaded. LevelMeshBatching: the record
+    // Hlod: the layer kinds and settings. HlodBuildInterface: the contract of source converters. LevelAssetsEditor: reading the size of assets that are not loaded. LevelMeshBatching: the record
     // of the draw settings that decides which meshes share a batch.
-    protected override string[] PublicDependencies => ["Core", "HlodBuildInterface", "LevelAssetsEditor", "LevelMeshBatching", "ObjectRuntime", "World"];
+    protected override string[] PublicDependencies => ["Core", "Hlod", "HlodBuildInterface", "LevelAssetsEditor", "LevelMeshBatching", "ObjectRuntime", "World"];
 
-    // AssetDatabase, Material, Mesh: the material slots of a mesh asset. ContentHashing, LevelAssets: level instances embedded in the cells. Hlod: the layer settings of the instances builder. ModuleLoader: the module object. AssetNugget, ObjectSerialization, Serialization, TargetProfiles: the key that decides whether to bake again. WorldIntegration: the mesh components.
-    protected override string[] PrivateDependencies => ["AssetDatabase", "AssetNugget", "ContentHashing", "Hlod", "LevelAssets", "Material", "Mesh", "ModuleLoader", "ObjectSerialization", "Serialization", "TargetProfiles", "WorldIntegration"];
+    // AssetDatabase, Material, Mesh: the material slots of a mesh asset. ContentHashing, LevelAssets: level instances embedded in the cells. ModuleLoader: the module object. AssetNugget, ObjectSerialization, Serialization, TargetProfiles: the key that decides whether to bake again. WorldIntegration: the mesh components.
+    protected override string[] PrivateDependencies => ["AssetDatabase", "AssetNugget", "ContentHashing", "LevelAssets", "Material", "Mesh", "ModuleLoader", "ObjectSerialization", "Serialization", "TargetProfiles", "WorldIntegration"];
 }

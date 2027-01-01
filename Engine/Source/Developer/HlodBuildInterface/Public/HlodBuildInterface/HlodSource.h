@@ -21,8 +21,8 @@ namespace rocks {
 // 다시 구울지 정하는 key에 든다.
 struct HlodSource {
     explicit HlodSource(Allocator& allocator) noexcept
-        : component(allocator), materials(allocator), settings(allocator), instances(allocator),
-          customData(allocator) {
+        : component(allocator), builder(allocator), materials(allocator), settings(allocator),
+          instances(allocator), customData(allocator) {
     }
 
     // --- 굽기가 채운다 ---
@@ -33,6 +33,8 @@ struct HlodSource {
     // Component의 클래스다.
     TypeId type;
     HlodBatching batching = HlodBatching::None;
+    // 층과 상관없이 이 소스를 구울 빌더다(HlodSourceConverter::Builder). 비면 층의 빌더다.
+    String builder;
 
     // --- 변환이 채운다 ---
 
