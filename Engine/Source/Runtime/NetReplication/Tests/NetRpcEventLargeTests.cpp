@@ -67,6 +67,7 @@ struct Recorder {
 struct Courier {
     Courier(RpcEventBed& target, Allocator& allocator, uint32 client = 0) noexcept
         : bed(&target), at(client), messages(allocator) {
+        messages.schemas = &bed->server;
     }
 
     void Send() noexcept {
@@ -115,6 +116,10 @@ public:
     NetMessageRoom MessageRoom() const noexcept override {
         return {.now = full ? 0 : NetMaxReliableMessageBytes,
                 .largest = NetMaxReliableMessageBytes};
+    }
+
+    bool WantsNotes() const noexcept override {
+        return messages_->WantsNotes();
     }
 
     bool full = false;
@@ -850,6 +855,7 @@ TEST(NetRpcLarge_RetryWithoutMemory) {
     };
     for (const Step step : {Step::Call, Step::Send, Step::Read}) {
         uint32 failures = 0;
+        uint32 cuts = 0;
         bool finished = false;
         for (uint64 attempt = 1; !finished && attempt < 200; ++attempt) {
             RpcEventBed bed(types);
@@ -882,9 +888,14 @@ TEST(NetRpcLarge_RetryWithoutMemory) {
             courier.Send();
             disarm(Step::Send);
             if (step == Step::Send && !finished) {
-                CHECK((courier.messages.Count() == 0 && bed.Sent(StatRpcLarge) == 0));
-                ++failures;
-                courier.Send();
+                if (courier.messages.Count() == 0) {
+                    CHECK(bed.Sent(StatRpcLarge) == 0);
+                    ++failures;
+                    courier.Send();
+                } else { // 잃은 것은 캡처의 쪽지뿐이다
+                    CHECK(courier.messages.IsFrontNoteCut());
+                    ++cuts;
+                }
             }
 
             REQUIRE(courier.messages.Count() == 1);
@@ -905,6 +916,7 @@ TEST(NetRpcLarge_RetryWithoutMemory) {
         }
 
         CHECK((finished && failures >= 2));
+        CHECK((cuts != 0) == (step == Step::Send));
     }
 }
 

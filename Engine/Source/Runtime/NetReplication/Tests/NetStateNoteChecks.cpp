@@ -3,7 +3,9 @@
 #include "../Private/NetRpcWire.h"
 #include "../Private/NetStateWire.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <NetReplication/NetReplicationMessages.h>
 #include <TestSupport/Test.h>
 #include <NetTransport/NetFrameReader.h>
 
@@ -139,6 +141,44 @@ uint32 CheckRpcNotes(const NetSchemaTable& table, Span<const uint8> content,
     CHECK(count != 0);
     CHECK(IsPadding(At(content, end)));
     return count;
+}
+
+void CheckMessageNotes(const NetSchemaTable& table, const NetSchemaNames& names,
+                       Span<const uint8> message, const NetMessageOptions& options) noexcept {
+    REQUIRE(!message.IsEmpty());
+    const usize bits = message.Size() * NetBitsPerByte;
+    NetStateNoteReader notes(options.note, bits);
+    NetStateNote item;
+    if (message[0] == NetLargeRecordMessageKind) {
+        REQUIRE(notes.Next(item));
+        CHECK((item.kind == NetNoteKind::Record && !notes.Next(item) && !notes.HasFailed()));
+        SystemAllocator allocator;
+        Array<uint8> whole(allocator);
+        REQUIRE((whole.TryAppend(options.note) && whole.TryAppend(options.firstNote)));
+        (void)CheckStateNotes(table, names, message, whole.View(), true);
+        return;
+    }
+
+    REQUIRE(message[0] == NetRpcMessageKind);
+    CHECK(options.firstNote.IsEmpty());
+    REQUIRE(notes.Next(item));
+    CHECK((item.kind == NetNoteKind::Rpc && item.isLoose && item.isReliable && !item.isEmpty));
+    CHECK((item.start == 0 && item.bits == bits && !notes.Next(item) && !notes.HasFailed()));
+    // 서버의 것에는 tick이 있다. 어느 쪽의 것인지는 메시지가 말하지 않는다.
+    bool isFound = false;
+    for (const bool isServer : {false, true}) {
+        NetBitReader reader(message);
+        reader.SkipBits(NetBitsPerByte);
+        const NetRpcHeader header = ReadRpcHeader(reader);
+        uint32 tick = 0;
+        const NetRpcItem rpc =
+            ReadRpcMessage(reader, header.indexBits, MaxObjects, isServer ? &tick : nullptr);
+        isFound = isFound || (!reader.HasFailed() && rpc.object == item.object &&
+                              rpc.number == item.number && rpc.part == item.part);
+    }
+
+    CHECK(isFound);
+    CheckRpcNumber(table, item);
 }
 
 void CheckPacketNotes(const NetSchemaTable& table, const NetSchemaNames& names,
