@@ -8,8 +8,6 @@ namespace rocks {
 // UI 렌더러가 머티리얼을 그리지 못하는 까닭이다(Docs/Design/UiToolkit 41.11절).
 enum class UiMaterialLimit : uint8 {
     None,
-    // 파라미터 컬렉션을 읽는다.
-    ParameterCollection,
     // 2D가 아닌 텍스처를 읽는다(cube, volume, array, sparse volume).
     TextureKind
 };

@@ -1553,7 +1553,7 @@
       "source": "The latest changes could not be shown. See the Output Log for details."
     },
     "MaterialEditor.Preview.ParameterCollection": {
-      "source": "User Interface materials cannot read parameter collections."
+      "source": "A parameter collection of the material is missing or has changed since the material was cooked."
     },
     "MaterialEditor.Preview.Plane": {
       "source": "Plane"

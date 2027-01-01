@@ -1429,6 +1429,8 @@ TEST(UiWorld_MakeUiMaterialDescChecksSlots) {
     render::RenderMaterialDesc source;
     source.referencedTextureCount = 2;
     source.parameterCollectionCount = 1;
+    const render::RenderMaterialCollection collection;
+    source.parameterCollections = Span<const render::RenderMaterialCollection>(&collection, 1);
     source.referencedSparseVolumeTextureCount = 3;
     const ui::UiTextureId one[] = {ui::NoUiTexture};
     ui::UiMaterialDesc out;
@@ -1439,6 +1441,7 @@ TEST(UiWorld_MakeUiMaterialDescChecksSlots) {
     const ui::UiTextureId two[] = {ui::NoUiTexture, ui::UiTextureId{3, 1}};
     REQUIRE(ui::MakeUiMaterialDesc(source, Span<const ui::UiTextureId>(two), out));
     CHECK(out.referencedTextureCount == 2 && out.parameterCollectionCount == 1);
+    CHECK(out.parameterCollections.Size() == 1 && out.parameterCollections.Data() == &collection);
     CHECK(out.referencedSparseVolumeTextureCount == 3);
     CHECK(out.textures.Size() == 2 && out.textures[1] == two[1]);
 }

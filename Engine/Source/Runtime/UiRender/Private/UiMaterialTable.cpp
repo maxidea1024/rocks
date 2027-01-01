@@ -17,6 +17,7 @@
 #include <MaterialSchema/ParameterKey.generated.h>
 #include <Object/ValueCopy.h>
 #include <Platform/Memory.h>
+#include <RenderData/RenderMaterialCollection.h>
 #include <ShaderCore/ShaderLibrary.h>
 #include <ShaderCore/ShaderType.h>
 #include <UiRender/UiShaderTypes.h>
@@ -103,6 +104,21 @@ UiMaterialChoice ChooseUiMaterial(const UiMaterialRow* own, const UiMaterialRow*
     return hasContext ? UiMaterialChoice::Tint : UiMaterialChoice::Wait;
 }
 
+const UiMaterialCollectionValues* UiMaterialCollectionAt(const UiMaterialRow& row,
+                                                         uint32 slot) noexcept {
+    const material::MaterialArtifact* const artifact = row.artifact;
+    const Array<UiMaterialCollectionValues>& collections = row.source.collections;
+    if (artifact == nullptr || slot >= artifact->collections.Size() ||
+        artifact->collections[slot] >= collections.Size()) {
+        return nullptr;
+    }
+
+    const UiMaterialCollectionValues& values = collections[artifact->collections[slot]];
+    return !values.collection.IsNull() && values.layout == artifact->collectionLayouts[slot]
+               ? &values
+               : nullptr;
+}
+
 const char* UiMaterialChoiceName(UiMaterialChoice choice) noexcept {
     switch (choice) {
     case UiMaterialChoice::Own:
@@ -147,6 +163,26 @@ Result<UiMaterialSource> UiMaterialSource::TryCopy(const UiMaterialDesc& desc,
     for (const material::MaterialFormatArtifact& format : desc.formatArtifacts) {
         (void)formats.TryEmplaceBack(allocator);
         if (auto copied = detail::TryCopyValue(formats.Last(), format, allocator); !copied) {
+            return Result<UiMaterialSource>::Failure(copied.Error());
+        }
+    }
+
+    if (!desc.parameterCollections.IsEmpty() &&
+        desc.parameterCollections.Size() != desc.parameterCollectionCount) {
+        return Result<UiMaterialSource>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto reserved = source.collections.TryEnsureCapacity(desc.parameterCollections.Size());
+        !reserved) {
+        return Result<UiMaterialSource>::Failure(reserved.Error());
+    }
+
+    for (const render::RenderMaterialCollection& collection : desc.parameterCollections) {
+        (void)source.collections.TryEmplaceBack(allocator);
+        UiMaterialCollectionValues& copy = source.collections.Last();
+        copy.collection = collection.collection;
+        copy.layout = collection.layout;
+        if (auto copied = copy.values.TryAppend(collection.values); !copied) {
             return Result<UiMaterialSource>::Failure(copied.Error());
         }
     }
@@ -536,9 +572,15 @@ void UiMaterialTable::Evaluate(uint32 index, bool texturesChanged) noexcept {
         return;
     }
 
-    if (artifact.collections.Size() != 0) {
+    bool hasCollections = true;
+    for (uint32 slot = 0; slot < artifact.collections.Size(); ++slot) {
+        hasCollections = hasCollections && UiMaterialCollectionAt(row, slot) != nullptr;
+    }
+
+    if (!hasCollections) {
         set(UiMaterialVerdict::Skip, UiMaterialReason::Collections,
-            "parameter collections are not supported");
+            "a parameter collection is missing or its layout changed after the material was "
+            "cooked");
     } else if (!UiMaterialPassShouldCompile(artifact.traits.View(), shader::NoVertexInputType, 0,
                                             context_.format)) {
         set(UiMaterialVerdict::Skip, UiMaterialReason::Unsupported,

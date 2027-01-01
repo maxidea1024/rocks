@@ -366,6 +366,22 @@ TEST(MaterialFlatImage_ExplainsLimits) {
     fakes.materials->reading.state = MaterialFlatState::Ready;
     CHECK(image.Update() && image.Problem() == MaterialFlatProblem::ParameterCollection);
 
+    // 배치가 맞는 값이 있으면 막지 않고, 다르면 까닭을 알린다.
+    render::RenderMaterialCollection collection;
+    collection.collection = FlatTexture;
+    REQUIRE(fakes.materials->artifacts[0].collectionLayouts.TryPushBack(ContentHash{}));
+    fakes.materials->desc.parameterCollectionCount = 1;
+    fakes.materials->desc.parameterCollections =
+        Span<const render::RenderMaterialCollection>(&collection, 1);
+    REQUIRE(fakes.materials->Finish(MaterialDomain::UserInterface, used));
+    (void)image.Update();
+    CHECK(image.Problem() == MaterialFlatProblem::None);
+    collection.layout.bytes[0] = 1;
+    REQUIRE(fakes.materials->Finish(MaterialDomain::UserInterface, used));
+    CHECK(image.Update() && image.Problem() == MaterialFlatProblem::ParameterCollection);
+    fakes.materials->desc.parameterCollectionCount = 0;
+    fakes.materials->desc.parameterCollections = {};
+
     fakes.materials->artifacts.Clear();
     auto cube = fakes.materials->artifacts.TryEmplaceBack(allocator);
     REQUIRE(cube);

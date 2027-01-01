@@ -8,6 +8,7 @@
 #include <MaterialSchema/MaterialShaderTraits.h>
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
+#include <RenderData/RenderMaterialCollection.h>
 #include <ShaderCore/ShaderFormatFacts.h>
 #include <TestSupport/Test.h>
 #include <UiRender/UiMaterialTable.h>
@@ -163,13 +164,17 @@ struct TestMaterial {
         }
     }
 
-    UiMaterialSource Source(Allocator& allocator) const noexcept {
+    // collections를 주지 않으면 컬렉션의 값이 없다.
+    UiMaterialSource
+    Source(Allocator& allocator,
+           Span<const render::RenderMaterialCollection> collections = {}) const noexcept {
         UiMaterialDesc desc;
         desc.parameters = parameters.View();
         desc.artifacts = artifacts.View();
         desc.formatArtifacts = formatArtifacts.View();
         desc.referencedTextureCount = referencedTextureCount;
         desc.parameterCollectionCount = collectionCount;
+        desc.parameterCollections = collections;
         desc.referencedSparseVolumeTextureCount = sparseVolumeCount;
         auto copied = UiMaterialSource::TryCopy(desc, allocator);
         if (!copied) {
@@ -284,6 +289,63 @@ struct CapturedLogs {
 };
 
 } // namespace
+
+// 컬렉션을 읽는 머티리얼은 쿠킹 때와 배치가 같은 값이 있을 때만 그린다. 값은 표의 사본이다.
+TEST(UiRender_MaterialTableCollections) {
+    SystemAllocator allocator;
+    TestContext context;
+    // AddArtifact가 적는 배치다.
+    constexpr ContentHash CookedLayout{};
+    ContentHash otherLayout;
+    otherLayout.bytes[0] = 1;
+    const AssetId weather{Guid{0x91, 1}};
+    const TestMaterial material(allocator, {.usesCollection = true});
+    REQUIRE(material.ready);
+
+    struct Case {
+        AssetId collection;
+        ContentHash layout;
+        UiMaterialVerdict verdict;
+        UiMaterialReason reason;
+    };
+
+    const Case cases[] = {
+        {weather, CookedLayout, UiMaterialVerdict::Draw, UiMaterialReason::None},
+        {weather, otherLayout, UiMaterialVerdict::Skip, UiMaterialReason::Collections},
+        {AssetId{}, CookedLayout, UiMaterialVerdict::Skip, UiMaterialReason::Collections},
+    };
+    for (const Case& entry : cases) {
+        Vec4 values[] = {Vec4(1.0f, 2.0f, 3.0f, 4.0f), Vec4(5.0f, 6.0f, 7.0f, 8.0f)};
+        const render::RenderMaterialCollection collection{entry.collection, entry.layout, values};
+        UiMaterialTable table(allocator);
+        table.SetContext(&context.context);
+        REQUIRE(table.Create(
+            MaterialA,
+            material.Source(allocator,
+                            Span<const render::RenderMaterialCollection>(&collection, 1)),
+            {}));
+        values[1] = Vec4(0.0f, 0.0f, 0.0f, 0.0f);
+        const UiMaterialRow* const row = table.Find(MaterialA);
+        CHECK(Is(row, entry.verdict, entry.reason));
+        REQUIRE(row != nullptr);
+        const UiMaterialCollectionValues* const held = UiMaterialCollectionAt(*row, 0);
+        CHECK((held != nullptr) == (entry.verdict == UiMaterialVerdict::Draw));
+        CHECK(UiMaterialCollectionAt(*row, 1) == nullptr);
+        if (held != nullptr) {
+            REQUIRE(held->values.Size() == 2);
+            CHECK(held->values[1] == Vec4(5.0f, 6.0f, 7.0f, 8.0f));
+        }
+    }
+
+    // 값의 수가 표의 크기와 다르면 받지 않는다.
+    const render::RenderMaterialCollection two[2] = {};
+    UiMaterialDesc desc;
+    desc.parameterCollectionCount = 1;
+    desc.parameterCollections = two;
+    auto copied = UiMaterialSource::TryCopy(desc, allocator);
+    REQUIRE(!copied);
+    CHECK(copied.Error() == ErrorCode::InvalidArgument);
+}
 
 TEST(UiRender_MaterialTableVerdictOrder) {
     SystemAllocator allocator;

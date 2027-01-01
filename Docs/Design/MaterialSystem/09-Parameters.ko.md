@@ -285,10 +285,9 @@ World 값(9.8절)을 머티리얼이 읽게 한다.
 
 | 이름 | 모듈 | 내용 |
 |---|---|---|
-| `UiMaterialCollection { UiAssetKey collection; ContentHash layout; Span<const Vec4> values; }` | UiCore | 기본값 하나와 갱신 하나가 함께 쓰는 꼴. UiCore는 `AssetId`를 모르므로 `UiAssetKey`를 쓴다 |
-| `UiMaterialDesc::parameterCollections` | UiCore | 기본값. 지금의 `parameterCollectionCount`를 이 span의 크기로 바꾼다 |
+| `UiMaterialDesc::parameterCollections` | UiCore | 기본값. 9.9절의 `RenderMaterialCollection`을 그대로 빌린다(UiCore는 전방 선언만 하고, UiRender는 MaterialSchema를 거쳐 정의를 안다). `RenderMaterialDesc`처럼 `parameterCollectionCount`와 함께 둔다 |
 | `UiValueScopeId` | UiCore | 값을 읽을 범위. 렌더러가 발급하는 slot과 세대이고, 기본값 없음은 "머티리얼의 기본값만" |
-| `UiRenderer::CreateValueScope`, `UpdateValueScope(scope, Span<const UiMaterialCollection>)`, `ReleaseValueScope` | UiCore, UiRender | World 하나에 범위 하나. 갱신은 `UpdateMaterial`과 같이 다음 프레임 기록 앞에 마지막 값만 보낸다 |
+| `UiRenderer::CreateValueScope`, `UpdateValueScope(scope, Span<const RenderMaterialCollection>)`, `ReleaseValueScope` | UiCore, UiRender | World 하나에 범위 하나. 갱신은 `UpdateMaterial`과 같이 다음 프레임 기록 앞에 마지막 값만 보낸다 |
 
 **범위를 거는 곳.** `Element`의 상속 그리기 상태다(픽셀 맞춤 `pixelSnap`과 같은 길). 게임 viewport 위젯, 월드 위젯의 뿌리, 위젯 디자이너가 자기 World의 범위를 속성으로 정한다. 그리기 목록의 스택만으로는 안 된다. 바뀐 요소만 다시 기록하는 `CacheRoot::Refresh`와 창 끝에서 그리는 `PaintDeferredEntry`는 조상의 그리기를 거치지 않아 범위를 잃는다.
 
@@ -309,7 +308,7 @@ World 값(9.8절)을 머티리얼이 읽게 한다.
 
 **판정과 그리기.** 표(`UiMaterialTable`)의 판정은 9.9절과 같다. artifact가 읽는 칸이 없거나 비었거나 서명이 다르면 `Collections`다. 그릴 때 범위에 키가 같은 값이 있으면 그 버퍼를, 아니면 머티리얼의 기본값 버퍼를 묶는다. 범위의 버퍼는 값이 바뀐 때만 새로 만들고 옛것은 프레임이 끝난 뒤 놓는다. 셰이더가 읽는 칸에 버퍼가 없으면 그리지 않고 색으로 대신한다(지금의 `Tint`).
 
-**노드 미리보기와 평면 미리보기.** 범위를 걸지 않으므로 기본값으로 그려진다(UE도 미리보기 World에 값을 쓰지 않는 한 같다). 번역 준비가 가진 컬렉션 원본을 `FlattenParameterCollection`으로 펴서 desc에 넣는다. 컬렉션을 고치면 기존의 참조 변경 경로로 미리보기를 다시 만든다. "User Interface materials cannot read parameter collections." 안내는 없앤다.
+**노드 미리보기와 평면 미리보기.** 범위를 걸지 않으므로 기본값으로 그려진다(UE도 미리보기 World에 값을 쓰지 않는 한 같다). 노드 그림의 값은 번역이 모은 참조(`MaterialCookSources::CollectionValues`)에서, 평면 그림의 값은 머티리얼 캐시에서 온다. 컬렉션을 고치면 기존의 참조 변경 경로로 미리보기를 다시 만든다. 노드 그림은 컬렉션 때문에 막히지 않는다. 평면 그림은 컬렉션이 없거나 쿠킹한 뒤 배치가 바뀐 때만 까닭을 보인다.
 
 **머티리얼 값 읽기.** `RequestMaterialValues`(픽셀을 읽어 오는 도구)는 범위를 인자로 받지 않고 기본값을 읽는다.
 
