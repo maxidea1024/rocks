@@ -2,6 +2,7 @@
 #include <ReflectionTestFixtures/PropertyBagFixture.generated.h>
 #include <ReflectionTestFixtures/ReplicatedFixture.generated.h>
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Object/PropertyBag.h>
 #include <Object/PropertyBagTypes.h>

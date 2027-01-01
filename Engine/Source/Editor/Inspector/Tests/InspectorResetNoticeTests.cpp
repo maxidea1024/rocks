@@ -64,12 +64,11 @@ TEST(Inspector_ResetFailureIsShown) {
     const ObjectHandle one[] = {probe};
     REQUIRE(source.SetTargets(fixture.Targets(one)).IsOk());
 
-    // 명령의 거부: 열린 편집이 있으면 쓰지 않는다.
-    auto opened = fixture.History().Begin("Open");
-    REQUIRE(opened);
+    // 명령의 거부: 다른 끌기가 문서를 잡고 있으면 쓰지 않는다.
+    REQUIRE(fixture.History().BeginExclusiveInteraction().IsOk());
     source.OnResetToDefault(source.FindKey(SpeedRow));
     CHECK(window.LastIs(1, SpeedFailed, "Another edit is still in progress."));
-    CHECK(fixture.History().Cancel(opened.Value()));
+    fixture.History().EndExclusiveInteraction();
 
     // 기본값 제공자의 실패다.
     RefusingDefaults defaults;

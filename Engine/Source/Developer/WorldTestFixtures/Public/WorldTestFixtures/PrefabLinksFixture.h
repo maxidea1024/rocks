@@ -32,7 +32,7 @@ public:
     }
 
     ROCKS_PROPERTY() int32 value = 0;
-    ROCKS_PROPERTY() Array<PrefabOverrideLink> links;
+    ROCKS_PROPERTY(Notify) Array<PrefabOverrideLink> links;
 };
 
 } // namespace rocks::world_fixture

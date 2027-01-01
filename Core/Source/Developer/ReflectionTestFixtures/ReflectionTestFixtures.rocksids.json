@@ -7286,6 +7286,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::WholeLimited::bytes",
+      "id": "19faf0828d964545bb158c5413d7b8cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::WholeLimited::few",
       "id": "6aff2fc590274092b7377f7b5ce91058",
       "aliases": [],

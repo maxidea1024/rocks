@@ -1,7 +1,9 @@
 #include <ReflectionTestFixtures/AssignFixture.generated.h>
+#include <ReflectionTestFixtures/BytesFixture.generated.h>
 #include <ReflectionTestFixtures/ClassDefaultsFixture.generated.h>
 #include <ReflectionTestFixtures/StructFixture.generated.h>
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Object/FieldNotifications.h>
@@ -17,6 +19,7 @@ namespace whole_value_revert_rule_tests_file {
 using namespace test::whole_value;
 using reflection_fixture::AssignHolder;
 using reflection_fixture::AssignTarget;
+using reflection_fixture::BytesHolder;
 using reflection_fixture::DefaultsRevert;
 using reflection_fixture::StructLeaf;
 
@@ -394,6 +397,68 @@ TEST(ClassDefaultsRevert_WholeValueRejections) {
         source.Reset();
         target.Reset();
         CHECK(world.objects.Shutdown(world.objects.OwnerAccess()));
+    }
+}
+
+// 바이트 배열도 지금 필드의 상한을 지킨다: 필드 자신과 InstancedStruct에 담긴 struct의 멤버다.
+// 상한이 더 큰 필드의 저장 값을 빌려, 저장한 뒤 상한을 낮춘 필드를 흉내 낸다.
+TEST(ClassDefaultsRevert_WholeValueByteArrayLimit) {
+    SystemAllocator allocator;
+    WholeWorld world(allocator, 11);
+    {
+        constexpr uint8 Bytes[] = {1, 2, 3, 4, 5, 6, 7, 8, 9};
+        auto source = world.New<BytesHolder>();
+        auto target = world.New<BytesHolder>();
+        auto holder = world.New<WholeHolder>();
+        const TypeId type = TypeIdOf<BytesHolder>();
+        const ObjectAccessContext access = world.objects.OwnerAccess();
+        const PropertyPathBuffer small = world.types.Path(type, "small");
+        // payload(상한 없음과 같다)에 count byte를 넣고 그 저장 값을 small(상한 8)의 기준으로 쓴다.
+        const auto plan = [&](usize count, RevertPlan& out) noexcept {
+            EditNative<BytesHolder>(
+                world.objects, source.Handle(), [&](BytesHolder& value) noexcept {
+                    value.payload.Clear();
+                    REQUIRE(value.payload.TryAppend(Span<const uint8>(Bytes, count)));
+                });
+            const SavedObject saved(allocator, world.objects, source.Handle());
+            const RecordUnit unit = saved.Unit(world.types.Path(type, "payload"));
+            return PlanRevertTo(world.objects, access, target.Handle(), small.View(),
+                                RevertBaseline{unit.wireType, unit.payload}, allocator, out);
+        };
+        RevertPlan refused(allocator);
+        const auto over = plan(sizeof(Bytes), refused);
+        CHECK(!over && over.Error() == ErrorCode::CapacityExceeded);
+        CHECK(refused.operations.IsEmpty());
+        RevertPlan fits(allocator);
+        REQUIRE(plan(sizeof(Bytes) - 1, fits));
+        REQUIRE(ApplyRevert(world.objects, access, fits));
+        EditNative<BytesHolder>(world.objects, target.Handle(), [&](BytesHolder& value) noexcept {
+            CHECK(test::graph::SameBytes(value.small.View(),
+                                         Span<const uint8>(Bytes, sizeof(Bytes) - 1)));
+        });
+
+        // 안쪽: WholeLimited::bytes(상한 2)에 8 byte를 담은 Record다.
+        const SavedObject saved(allocator, world.objects, source.Handle());
+        const RecordUnit eight = saved.Unit(world.types.Path(type, "payload"));
+        RecordBuilder limited(allocator, TypeIdOf<WholeLimited>(), 1);
+        REQUIRE(
+            limited.AddField(world.types.Path(TypeIdOf<WholeLimited>(), "bytes").steps[0].fieldId,
+                             eight.wireType, eight.payload));
+        auto inner = limited.Build();
+        REQUIRE(inner);
+        FillHolder(world, holder.Handle(), 1, 10);
+        const SavedObject held(allocator, world.objects, holder.Handle());
+        const PropertyPathBuffer payload = world.types.Path(TypeIdOf<WholeHolder>(), "payload");
+        RevertPlan nested(allocator);
+        const auto deep = PlanRevertTo(
+            world.objects, access, holder.Handle(), payload.View(),
+            RevertBaseline{held.Unit(payload).wireType, inner.Value().View()}, allocator, nested);
+        CHECK(!deep && deep.Error() == ErrorCode::CapacityExceeded);
+        CHECK(nested.operations.IsEmpty());
+        source.Reset();
+        target.Reset();
+        holder.Reset();
+        CHECK(world.objects.Shutdown(access));
     }
 }
 

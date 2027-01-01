@@ -101,10 +101,11 @@ ROCKS_STRUCT()
 struct WholeLimited {
     ROCKS_GENERATED_BODY()
 
-    explicit WholeLimited(Allocator& allocator) noexcept : few(allocator) {
+    explicit WholeLimited(Allocator& allocator) noexcept : few(allocator), bytes(allocator) {
     }
 
     ROCKS_PROPERTY(MaxElements = 2) Array<WholePoint> few;
+    ROCKS_PROPERTY(MaxElements = 2) Array<uint8> bytes;
 };
 
 ROCKS_CLASS()
@@ -138,7 +139,8 @@ public:
     ROCKS_PROPERTY(ReadOnly) Array<WholePoint> locked;
     ROCKS_PROPERTY(MaxElements = 2) Array<WholePoint> few;
     ROCKS_PROPERTY() Array<WholeLimited> limited;
-    ROCKS_PROPERTY() Array<WholePoint> seeded;
+    // 그래프의 기본 필드 수 한도를 넘는 배열도 담는다(LargeValue 시험).
+    ROCKS_PROPERTY(MaxElements = 400000) Array<WholePoint> seeded;
 };
 
 // points는 setter 필드(Apply 수를 센다), spots는 getter 필드다. 시험 실행 파일이 setter를 부르므로
