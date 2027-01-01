@@ -152,7 +152,8 @@ constexpr SpritesEmitter ManyEmitters[] = {
     {.name = "Cloud",
      .burstCount = 10000,
      .lifetime = 1000.0f,
-     .color = {0.2f, 1.0f, 0.3f, 0.6f},
+     // 어두운 초록: 밝은 색은 노출 EV100 0에서 벽처럼 흰색 가까이 눌려 구별되지 않는다(PUD550).
+     .color = {0.0f, 0.35f, 0.0f, 0.8f},
      .size = 4.0f,
      .sizeMax = 12.0f,
      .box = {300.0f, 300.0f, 300.0f},
