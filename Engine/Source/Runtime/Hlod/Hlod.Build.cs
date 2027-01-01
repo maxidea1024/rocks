@@ -8,6 +8,8 @@ using Rocks.Build.Rules;
 // spec is Hlod.rocksids.json.
 public sealed class Hlod : EngineModuleRules
 {
+    // Not ClientOnly, although dedicated servers never load HLOD cells: a connection is refused unless both sides have every actor class
+    // (Docs/Design/GameNetworking chapter 6g).
     protected override string ModuleName => "Hlod";
 
     protected override UnityMode Unity => UnityMode.On;

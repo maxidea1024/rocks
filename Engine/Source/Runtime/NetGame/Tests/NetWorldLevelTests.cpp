@@ -416,6 +416,50 @@ TEST(NetWorldLevel_InstancesAndCellsAreTheirOwnLevels) {
     CHECK(IsQuiet(logs));
 }
 
+// 클라이언트에만 있는 HLOD 셀은 key가 없어 서버에 보고하지 않는다. 보고하면 서버가 오지 않을
+// Level을 접속 내내 기다린다(Docs/Design/Hlod 7.5절).
+TEST(NetWorldLevel_LevelsWithoutAKeyAreNotReported) {
+    LevelLink link;
+    GameLogCounter logs(link.server.allocator);
+    link.OpenBoth();
+    link.Settle();
+    const auto& levels = link.client.receiver->Replication().Levels();
+    REQUIRE(levels.Count() == 1);
+
+    // 같은 World에 올리므로 Entity ID가 겹치지 않게 context를 다르게 준다.
+    SavedLevel stage(
+        link.server.allocator, link.server.types,
+        [](World& author, SavedLevel& saved, ObjectHandle) noexcept {
+            for (const uint32 member : {LevelPlain, LevelFlagged, LevelScored}) {
+                CHECK(author.With<Actor>(
+                    author.FindActorByEntityId(saved.entities[member]),
+                    [](Actor& actor) noexcept { return actor.SetReplicated(false); }));
+            }
+        },
+        nullptr, 2);
+    const auto openStage = [&](bool hasNetKey) noexcept {
+        return stage.Open(link.Client(), link.client.types, {.cell = 5, .hasNetKey = hasNetKey});
+    };
+    const ObjectHandle hidden = openStage(false);
+    REQUIRE(!hidden.IsNull());
+    CHECK(link.Client().GetLevelNetKey(hidden) == Guid{});
+    link.Settle();
+    CHECK(levels.Count() == 1);
+    CHECK(link.server.Server().Levels().IsReady(link.connection));
+    CHECK(link.server.Server().Levels().MismatchOf(link.connection) == nullptr);
+    CHECK(link.Follows(LevelPlain));
+
+    REQUIRE(link.Client().DestroyLevel(hidden));
+    link.Settle();
+    CHECK(levels.Count() == 1 && link.Follows(LevelPlain));
+    CHECK(IsQuiet(logs));
+
+    // 대조: key가 있으면 같은 Level을 보고한다.
+    REQUIRE(!openStage(true).IsNull());
+    link.Settle();
+    CHECK(levels.Count() == 2);
+}
+
 // 두 쪽의 레벨 내용이 다르면 그 연결을 닫아야 한다고 알린다. 아무것도 잇지 않는다.
 TEST(NetWorldLevel_DifferentContentIsNoticed) {
     LevelLink link(nullptr, [](World& author, SavedLevel& saved, ObjectHandle) noexcept {
