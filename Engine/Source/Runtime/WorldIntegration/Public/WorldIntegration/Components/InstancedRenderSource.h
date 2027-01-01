@@ -18,6 +18,8 @@ struct InstancedRenderSource {
     int32 randomSeed = 0;
     // slotCount는 Build가 ids에서 채운다.
     render::RenderInstanceGroupValues values;
+    // 인스턴스마다 준 random이다. 비었으면 randomSeed와 번호로 구한다.
+    Span<const float> randoms{};
 };
 
 } // namespace rocks

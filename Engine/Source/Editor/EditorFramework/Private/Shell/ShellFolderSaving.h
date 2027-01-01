@@ -40,6 +40,7 @@ public:
 
     bool HasDirtyUnder(Span<const StringView> folders) const noexcept override;
     bool SaveUnder(Span<const StringView> folders) noexcept override;
+    bool SaveAssets(Span<const AssetId> assets) noexcept override;
     void ConfirmSaveDirty(Continuation&& next) noexcept override;
 
     // ConfirmSaveDirty가 쓰는 저장 물음 사슬이다(null이면 뗀다).

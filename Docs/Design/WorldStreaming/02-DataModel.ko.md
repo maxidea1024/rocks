@@ -144,7 +144,7 @@ bounds 규칙:
 | `AssetBoundsData` | ObjectRuntime | 그 사본의 기반 형이다. 에셋마다 상자 하나로 답할 수 없는 타입이 파생한다(글꼴은 놓는 글에 따라 크기가 다르다). 에셋 객체를 가리키지 않아 패키지를 닫은 뒤에도 쓴다. World가 AssetRuntime을 모르므로 `AssetId` 옆에 둔다 |
 | `SceneComponent::TryBoundsFromAssets(world, source, bounds)` | World | virtual. 메시 정보를 기다리는 Component만 참이고, 지역 bounds를 source에 물어 `CalcBounds`와 같은 식으로 계산한다. 거짓이면 부르는 쪽이 `CalcBounds`를 쓴다. 기본 구현은 `TryLocalBoundsFromAssets`가 준 지역 bounds를 옮긴다 |
 | `SceneComponent::TryWorldBoundsFromAssets(source, bounds)` | World | 지금 자리의 `Bounds()`에 대응한다. 지역 bounds가 있는 Component(`TryLocalBoundsFromAssets`)는 월드 행렬로 옮기고, 없으면 `TryBoundsFromAssets`를 부른다 |
-| `AssetBoundsExtension` | AssetRuntime | 에셋 타입 확장(`AssetTypeHooks::extension`). 열린 편집용 대표 에셋에서 지역 bounds 상자를 구하는 함수다. `MeshTools`가 StaticMesh와 SkeletalMesh에 등록한다 |
+| `AssetBoundsExtension` | AssetRuntime | 에셋 타입 확장(`AssetTypeHooks::extension`). 열린 편집용 대표 에셋에서 지역 bounds 상자를 구하는 함수다. `MeshTools`가 StaticMesh와 SkeletalMesh에 등록한다. 메시를 가리키는 에셋은 자기 모듈이 등록하고 `ReadStaticMeshSourceBounds`(`MeshTools`)로 그 메시의 상자를 답한다(식생 타입 — Foliage 8.8절) |
 | `AssetBoundsDataExtension` | AssetRuntime | 에셋 타입 확장. 열린 대표 에셋에서 `AssetBoundsData` 사본을 만드는 함수다. `FontTools`가 Font에 등록한다([글꼴](../Font/18-TextRender.ko.md) 18.5절) |
 | `AssetBoundsReader` | LevelAssetsEditor | 위 source의 구현. 물은 에셋을 모으고 `Read(packages, hooks)`가 한 번에 읽는다. 에셋의 타입이 건 확장을 모두 부르고, 하나라도 답하면 읽은 것이다. `FindMissing`이 읽지 못한 수와 첫 에셋을 준다. 레벨 저장과 가상 텍스처 볼륨의 범위 맞추기(VirtualTexture 9.1.1절)가 쓴다 |
 

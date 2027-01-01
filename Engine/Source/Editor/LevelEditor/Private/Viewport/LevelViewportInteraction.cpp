@@ -308,6 +308,24 @@ void LevelViewportInteraction::OnPressLost() noexcept {
     NotifyModeInput(owner == PressOwner::Mode);
 }
 
+bool LevelViewportInteraction::OnWheel(const EditorViewportPointer& pointer,
+                                       float notches) noexcept {
+    // 휠로 바꾸는 값이 끄는 중인 gizmo의 편집에 섞이지 않는다.
+    if (press_ != PressOwner::None && press_ != PressOwner::Mode) {
+        return false;
+    }
+
+    bool isTaken = false;
+    WithMode([&](EditorMode* mode) noexcept {
+        isTaken = mode != nullptr && mode->OnWheel(view_, pointer, notches);
+    });
+    if (isTaken) {
+        NotifyModeInput(true);
+    }
+
+    return isTaken;
+}
+
 void LevelViewportInteraction::HoverMode(EditorMode* mode,
                                          const Optional<EditorViewportPointer>& pointer) noexcept {
     if (mode == nullptr || (!pointer && !isModeHovered_)) {
@@ -362,10 +380,10 @@ void LevelViewportInteraction::OnClick(const EditorViewportClick& click) noexcep
 }
 
 bool LevelViewportInteraction::OnPicked(const EditorViewportClick& click,
-                                        ObjectHandle component) noexcept {
+                                        const EditorPickedItem& item) noexcept {
     bool isTaken = false;
     WithMode([&](EditorMode* mode) noexcept {
-        isTaken = mode != nullptr && mode->OnPicked(view_, click, component);
+        isTaken = mode != nullptr && mode->OnPicked(view_, click, item);
     });
     NotifyModeInput(isTaken);
     return isTaken;

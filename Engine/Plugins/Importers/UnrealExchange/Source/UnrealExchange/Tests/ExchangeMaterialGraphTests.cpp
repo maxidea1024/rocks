@@ -2248,7 +2248,8 @@ TEST(UnrealExchange_MaterialGraphFonts) {
                     false);
             REQUIRE(attempt.error == ErrorCode::None);
             CHECK(CountWarnings(attempt, AssetDiagnosticCode::UntranslatedMaterialNode) == 0);
-            CHECK(CountWarnings(attempt, AssetDiagnosticCode::MissingUnrealDependency) ==
+            // 이번 임포트에 없는 참조는 그 칸만 버리고 칸마다 경고한다.
+            CHECK(CountWarnings(attempt, AssetDiagnosticCode::UnsupportedSetting) ==
                   (isKnown ? 0u : 2u));
             const nodegraph::GraphNode* const sample =
                 FindType(env, attempt, "Material.FontSample");

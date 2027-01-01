@@ -7,6 +7,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogContext.h>
 #include <Core/Math/MathUtility.h>
+#include <Object/ValueCopy.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
 #include <World/Component.generated.h>
@@ -751,7 +752,41 @@ void ClampBodyValues(BodySettings& settings) noexcept {
     settings.maxAngularVelocity = math::Max(settings.maxAngularVelocity, 0.0f);
 }
 
+bool HasFiniteBodyValues(const BodySettings& settings) noexcept {
+    return math::IsFinite(settings.massInKgOverride) && math::IsFinite(settings.massScale) &&
+           math::IsFinite(settings.linearDamping) && math::IsFinite(settings.angularDamping) &&
+           math::IsFinite(settings.maxAngularVelocity) &&
+           math::IsFinite(settings.walkableSlope.angleDegrees) &&
+           component_checks::FiniteVector(settings.centerOfMassOffset) &&
+           component_checks::FiniteVector(settings.inertiaTensorScale) &&
+           component_checks::FiniteVector(settings.customDofPlaneNormal);
+}
+
 } // namespace
+
+Result<void> PrimitiveComponent::SetBodySettings(const BodySettings& settings) noexcept {
+    if (!HasFiniteBodyValues(settings)) {
+        return component_checks::Invalid();
+    }
+
+    Allocator& allocator = collisionProfileName_.GetAllocator();
+    BodySettings next = detail::MakeAllocatedValue<BodySettings>(allocator);
+    if (auto copied = detail::TryCopyValue(next, settings, allocator); !copied) {
+        return copied;
+    }
+
+    ClampBodyValues(next);
+    HoldEditEffect(EditEffect::Rebuild);
+    auto assigned = AssignBodySettings(next);
+    // 쥔 것이 남아 있으면 Apply가 불리지 않았다: 값이 같거나 쓰지 못했다.
+    if (ConsumeEditEffectHold(EditEffect::Rebuild)) {
+        return assigned;
+    }
+
+    auto aligned = AlignOwnCollision();
+    RebuildEditedBody();
+    return assigned ? Move(aligned) : Move(assigned);
+}
 
 Result<void> PrimitiveComponent::SettleEditedField(Guid field) noexcept {
     using Type = GeneratedType<PrimitiveComponent>;
@@ -1681,6 +1716,14 @@ bool PrimitiveComponent::IsNavigationRelevant() const noexcept {
 
 void PrimitiveComponent::NotifyNavigationDataChanged() noexcept {
     SendNavigationElementChange(NavElementChange::DataChanged);
+}
+
+void PrimitiveComponent::NotifyNavigationGeometryReplaced() noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    if (HasWorld() && GetWorld().Kind() == WorldKind::Editor && IsNavigationGeometryPending()) {
+        NotifyNavigationDataChanged();
+    }
+#endif
 }
 
 void PrimitiveComponent::NotifyNavigationInstancesChanged(

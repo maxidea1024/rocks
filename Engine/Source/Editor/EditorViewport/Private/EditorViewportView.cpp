@@ -469,6 +469,10 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
             if (button && *button != interactionButton_) {
                 interaction_->OnOtherButtonDown(*button);
             }
+        } else if (event.type == ui::PointerEventType::Wheel) {
+            if (pointer) {
+                (void)interaction_->OnWheel(*pointer, event.wheel);
+            }
         } else if (event.type == ui::PointerEventType::Cancel) {
             LoseInteractionPress();
         }
@@ -682,6 +686,14 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
         if (marquee_ == MarqueeState::Active) {
             reply.handled = true;
             return reply;
+        }
+
+        if (interaction_ != nullptr && !pressOpen_) {
+            const Optional<EditorViewportPointer> pointer = PointerOf(event.position, event.userId);
+            if (pointer && interaction_->OnWheel(*pointer, event.wheel)) {
+                reply.handled = true;
+                return reply;
+            }
         }
 
         const Result<Box2<float>> bounds = GetGeometry().WindowBounds();

@@ -798,6 +798,8 @@ struct SettingsTable {
         REQUIRE(RegisterNetGameSettings(settings));
         // 배포 구성의 기본값은 거짓이다.
         Set("net.dev.trust_any_key", "true");
+        // 다른 빌드가 CPU를 다 쓰는 기계에서도 지표를 쓰는 스레드를 놓아두지 않는다.
+        Set("net.metrics.stop_timeout_ms", "60000");
     }
 
     void Set(StringView name, StringView value) noexcept {

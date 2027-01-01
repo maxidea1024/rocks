@@ -499,9 +499,8 @@ TEST(ShapeCommands_Rejections) {
 
 // 기본값 되돌리기(18.6절 명령 표, 29장 ST6c2 세부 3): 기준과 다른 대상만 노드 기준 값으로 쓰고
 // Transaction 하나("Reset to Default")다. undo가 앞 값으로 돌린다. 모두 기준과 같으면 기록이 없다.
-// InstancedStruct 필드는 빈 값으로 돌아간다. 선택자 있는 경로는 TypeMismatch(Unsupported)이고,
-// 계획할 수 없는 위치(InstancedStruct 원소 배열 — PlanRevertTo Unsupported)는 쓰기 전 Failed라
-// 기록이 없다.
+// InstancedStruct 필드는 빈 값으로 돌아가고, 컨테이너(InstancedStruct 원소 배열)도 통째로 돌아가며
+// undo·redo가 된다. 선택자 있는 경로는 TypeMismatch(Unsupported)다.
 TEST(ResetToDefault_TargetsUndoAndRejections) {
     Fixture fixture;
     REQUIRE(fixture.Start());
@@ -554,10 +553,13 @@ TEST(ResetToDefault_TargetsUndoAndRejections) {
     const usize added = fixture.History().UndoCount();
     CHECK(added == before + 1);
     auto container = fixture.commands.ResetToDefault(fixture.Header(), one, payloads.View());
-    CHECK(container.status == CommandStatus::Failed);
-    CHECK(container.error == ErrorCode::Unsupported);
-    CHECK(fixture.History().UndoCount() == added);
+    CHECK(container.IsSuccess() && container.outcome.written == 1);
+    CHECK(fixture.History().UndoCount() == added + 1);
+    CHECK(fixture.Snapshot(first).payloadCount == 0);
+    REQUIRE(fixture.commands.Undo(fixture.Header()).IsSuccess());
     CHECK(fixture.Snapshot(first).payloadCount == 1);
+    REQUIRE(fixture.commands.Redo(fixture.Header()).IsSuccess());
+    CHECK(fixture.Snapshot(first).payloadCount == 0);
 }
 
 } // namespace shape_command_tests_file

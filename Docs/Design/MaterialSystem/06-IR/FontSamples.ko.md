@@ -78,7 +78,7 @@ UE 근거(`Runtime/Engine/Private/Materials`):
 #### 8. Unreal 교환
 
 - 두 노드가 "번역하지 않는 노드"에서 빠지고 `Font`·`FontTexturePage`를 옮긴다. 인스턴스 값은 ObjectRef 경로 값이 된다.
-- 글꼴 에셋의 교환은 아직 없다. 그래서 참조한 Font는 지금 늘 이번 임포트에 없고, 텍스처와 같은 규칙으로 `MissingUnrealDependency` 경고를 남긴다. 노드는 4항 1번 오류로 컴파일되지 않고, 인스턴스 override는 버린다.
+- 글꼴 에셋의 교환은 아직 없다. 그래서 참조한 Font는 지금 늘 이번 임포트에 없다. 노드는 `Font` 칸만 버리고 `UnsupportedSetting`(detail = 노드 번호, key = `Font`) 경고를 남기며, 4항 1번 오류로 컴파일되지 않는다. 인스턴스 override는 버리고 `MissingUnrealDependency` 경고를 남긴다.
 - UE Offline 글꼴과 페이지의 임포트는 글꼴 교환 단계의 몫이다([Unreal 교환 14절](../../UnrealExchange/14-Stages.ko.md) UX16a·UX16b).
 
 #### 9. 함께 고칠 곳

@@ -503,6 +503,9 @@ TEST(NetWorldLevel_IncompleteLevelsAreNotJoined) {
         link.clientLevel = OpenWithPrefabs(link.saved, link.Client(), link.client.types, here);
         link.Settle();
         CHECK(link.server.Server().Levels().PublishedCount() == (onServer ? 0u : 1u));
+        NetLevelRoster listed;
+        REQUIRE(link.server.replication->TryListLevels(listed));
+        CHECK(listed.isComplete && listed.levels.Size() == (onServer ? 0u : 1u));
         CHECK(link.Remote(link.There(LevelPlain)).IsNull());
         CHECK(link.StateOf(1) ==
               (onServer ? NetClientLevelState::Waiting : NetClientLevelState::None));

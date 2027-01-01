@@ -29,6 +29,11 @@ inline constexpr StringView ShellPreviewLightingEntry = "PreviewLighting";
 inline constexpr StringView ShellFollowEditsEntry = "UpdateWhileEditing";
 inline constexpr StringView ShellLightingBarsEntry = "LightingProgressBars";
 inline constexpr StringView ShellCancelLightingEntry = "CancelLighting";
+// Build 메뉴의 navigation 묶음이다(Docs/Design/Navigation 15.7절 — UE "LevelEditorNavigation").
+inline constexpr StringView ShellBuildNavigationSection = "Navigation";
+inline constexpr StringView ShellBuildPathsEntry = "BuildPaths";
+inline constexpr StringView ShellCancelNavigationEntry = "CancelNavigation";
+inline constexpr StringView ShellUpdateNavigationEntry = "UpdateNavigation";
 inline constexpr StringView ShellHelpMenuName = "Shell.MainMenu.Help";
 // 막대의 Help 항목 이름이다(자리 대상 — 기능 모듈 막대 메뉴는 Before 이것으로 단다, UE
 // LevelEditor.MainMenu "Help").

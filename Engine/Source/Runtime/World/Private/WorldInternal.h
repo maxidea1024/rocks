@@ -139,6 +139,8 @@ struct ActorBatch {
     uint32 firstPosition = 0;
     // 끊거나 비운 항목 수다(LevelAdoption::droppedEntries).
     uint32 droppedEntries = 0;
+    // 그 가운데 null이 아닌데 끊은 연결 수다(LevelAdoption::brokenLinks).
+    uint32 brokenLinks = 0;
     // 모르는 타입이라 빈 원소가 된 Actor와 component의 수다(LevelRosterState::skippedObjects).
     uint32 skippedObjects = 0;
     // components에 LightComponent가 있다(World::LightRevision을 올린다).

@@ -89,7 +89,7 @@ World Subsystem은 맵을 읽기 전에 초기화되므로 `Initialize`는 맵 �
 
 **편집 World**는 Tick마다 비교하고, 바뀌면 `NavBoundsRebuildDelay`(0.5초)를 기다린 뒤 적용한다(배열을 고치는 중간 값에 전체를 다시 짓지 않게). 기다리는 동안 또 바뀌면 다시 센다. 적용은 비동기 질의와 tile job을 멈추고, 새로 꺼진 agent의 navmesh를 비우고, 전체 다시 짓기를 요청한다.
 - 갱신 방식은 늘 `Dynamic`이고 `dynamic_`을 유지한다. navigation을 끄면 색인만 끄고, 다시 켜면 `Rebuild`가 색인을 채운다. `strictlyStatic`과 `createOnClient`는 영향이 없다. 아직 한 번도 짓지 않은 편집 World(`built_` 거짓)는 값만 적용하고, 짓기는 원래 시작하는 쪽에 맡긴다.
-- `ExportLevelData`는 기다리지 않고 먼저 적용한다. 다시 짓기가 남아 있으면 그 자리에서 짓는다. 옛 agent 묶음으로 저장하거나 Tryout을 시작하지 않는다.
+- `ExportLevelData`는 기다리지 않고 먼저 적용한다. 다시 짓기가 남아 있으면 그 자리에서 짓는다. 옛 agent 묶음으로 저장하거나 Tryout을 시작하지 않는다. (NV15b부터 편집 World는 막고 짓지 않는다 — 15.6절.)
 
 ## 12.6 클라이언트 기본값
 

@@ -13,22 +13,24 @@
 | FL0c | 엔진(렌더 세션) | 플러그인 셰이더: 폴더 걸기, 타입 모으기, 프로젝트가 켠 것만 쿠킹 | — |
 | FL0d | 엔진(빌드, Sparks 세션) | 설치 SDK의 Game과 Server가 엔진 런타임을 싣고 엔진 플러그인을 켬. 그 뒤 새 프로젝트 틀에 `Foliage`를 적음 | — |
 | FL0e | 엔진 | 플러그인이 없는 레벨: 알림, 정리 명령, 쿠킹 대조 | — |
-| FL1 | Foliage | 플러그인 셋의 틀과 타깃 등록, 식생 타입, 칸 액터, 편집 자료의 저장, 식생 컴포넌트, 밀도 배율, 쿠킹, 스트리밍 | FL0b, FL0e |
-| FL2 | Foliage | 칠하기, 지우기, 채우기, 다시 적용의 계산(`FoliageTools`) | FL1 |
-| FL3 | Foliage | 식생 모드: 도구, 팔레트, 고르기, 되돌리기 단계 | FL0a, FL2 |
-| FL4 | Foliage | 바닥 따라가기: 액터 이동, 지형 높이 변경, 칸 옮기기 | FL2, 지형 `OnHeightsChanged` |
+| FL1 | Foliage | `Foliage` 플러그인의 틀과 타깃 등록, 식생 타입, 칸 액터, 편집 자료의 저장, 식생 컴포넌트, 밀도 배율, 쿠킹, 스트리밍. FL1a–FL1e로 나눈다([8장](08-Fl1Details.ko.md)) | FL0b, FL0e |
+| FL2 | Foliage | 칠하기, 지우기, 채우기, 다시 적용의 계산(`FoliageTools`), 액터 식생(`FoliageTypeActor`: 저장되는 보통 액터를 놓고, 칸이 `SoftEntityId` 표로 가리킨다). FL2a–FL2f로 나눈다([9장](09-Fl2Details.ko.md)) | FL1 |
+| FL3 | Foliage | 식생 모드: 도구, 팔레트, 고르기, 되돌리기 단계. FL3a1–FL3a8로 나눈다([11장](11-Fl3Details.ko.md)) | FL0a, FL2 |
+| FL3b | Foliage | 바로 칠해 볼 임시 묶음(CC0 모델)과 숲 레벨, 1060 측정([10.5절](10-Presets.ko.md)) | FL3 |
+| FL4 | Foliage | 바닥 따라가기: 액터 이동과 삭제, 지형 높이 변경, 칸 옮기기. FL4a–FL4d로 나눈다([12장](12-Fl4Details.ko.md)) | FL2, 지형 `OnHeightsChanged` |
 | FL5 | Foliage | 절차 배치: 모의, 볼륨, 막는 볼륨 | FL2 |
 | FL6 | Foliage | 닿으면 휘는 식생 | FL1 |
 | FL7 | PlantGraph | 식물 그래프 에셋, 도메인, 노드 틀, `PlantSkeleton`, 씨앗과 뼈대 고치기 노드 | FL0b |
 | FL8 | PlantGraph | 성장: 빛, 싹, 쇠퇴, 무게, 성장 설정 노드 | FL7 |
 | FL9 | PlantGraph | 줄기 메시, 잎 배치, 접붙이기, 본과 가중치, 펼친 정적·스킨 메시 내보내기, 다시 내보내기 | FL8 |
-| FL10 | PlantGraph | 식물 그래프 편집기와 자체 예제 | FL0a, FL9 |
+| FL10 | PlantGraph, Foliage | FL10a: 식물 그래프 편집기. FL10b: 프리셋, 고르는 창, 간단한 화면, 바로 쓰는 식생 라이브러리([10장](10-Presets.ko.md)) | FL0a, FL9, FL3 |
 | FL11 | PlantGraph | 메시와 그림에서 뼈대 뽑기, 손으로 고치기 | FL10 |
 | FL12 | 엔진 | `InstancedSkinnedMeshComponent`, `SkinnedInstancePoseSource`, 제공자 등록부, 머티리얼 usage, velocity, 그림자, 광선 장면과 Radia, `WindSourceComponent`(카탈로그 CM11) | 렌더 세션과 나눔. 그림자와 광선의 방침(5.5절)을 먼저 합의 |
 | FL13 | FoliageWind, Foliage, PlantGraph | 본 바람, 스킨 메시 식생 타입, 바람 자료 내보내기 | FL0c, FL12, FL3 |
 | FL14 | PlantGraph | 조립 메시로 내보내기, 숲 장면(가까운 나무가 자기에게 드리우는 그림자의 얼룩도 확인), 측정 | FL9, FL13, Polyte PY15f, 인스턴스 LOD |
+| FL15 | 엔진(Ignis와 나눔), Foliage | 굽기: 식생이 가리고 볼륨 라이트맵을 받음, 그다음 인스턴스마다의 표면 라이트맵(8.9절) | FL1 |
 
-권하는 차례는 FL0a·FL0b·FL0e → FL1–FL3 → FL7–FL10 → FL12 → FL13 → FL14이고, FL4, FL5, FL6, FL11은 사이에 넣는다. FL0d는 FL1과 함께 설계를 시작한다. 칠하기는 이미 있는 메시로 바로 쓸 수 있어 먼저 한다. FL12가 가장 큰 단계라 시작할 때 다시 나눈다.
+권하는 차례는 FL0a·FL0b·FL0e → FL1–FL3 → FL3b → FL7–FL10 → FL12 → FL13 → FL14이고, FL4, FL5, FL6, FL11, FL15는 사이에 넣는다. FL0d는 FL1과 함께 설계를 시작한다. 칠하기는 이미 있는 메시로 바로 쓸 수 있어 먼저 한다. FL12가 가장 큰 단계라 시작할 때 다시 나눈다.
 
 UE 교환(`FoliageType`, 칸 액터의 인스턴스, 바람 자료)과 Sparks에 내놓는 API는 각 단계가 끝난 뒤 맡은 문서에 단계를 더한다.
 
@@ -70,7 +72,7 @@ GTX 1060에서 재고, 넘으면 원인을 구간별로 잰 뒤 이 표를 고�
 | 셰이더 시스템 | FL0c(PS3) |
 | Polyte | PY15e(정적), PY15f(스킨) 조립 메시. FL14의 전제다 |
 | 렌더러 | 스킨 메시 인스턴스의 GPU Scene 자리와 자세 버퍼, velocity 표시, 멈춘 나무의 정적 그림자, 광선 장면과 Radia에서 종류마다 나눠 쓰는 BLAS와 카드(5.5절), 인스턴스 LOD |
-| 지형 | 바닥이 바뀐 알림은 지형 개정 313의 `TerrainWorldSubsystem::OnHeightsChanged()`가 준다. 더 요청할 것은 없다. layer 가중치는 `TerrainWorldEdit`의 `ReadMergedWeights`로 읽으므로 새 함수가 필요 없다 |
+| 지형 | 바닥이 바뀐 알림은 지형 개정 313의 `TerrainWorldSubsystem::OnHeightsChanged()`가 준다. 더 요청할 것은 없다. layer 가중치는 `TerrainWorldSubsystem::GetLayerWeightAt`으로 읽으므로 새 함수가 필요 없다 |
 | 머티리얼 | `Wind` 노드, 스킨 인스턴스 usage(`bUsedWithInstancedSkinnedMesh` 대응) |
 | 컴포넌트 카탈로그 | CR35의 "식생: 문서 없음"을 이 문서로 고침, CM11과 CM18의 선행 정리. CM18의 두 컴포넌트는 엔진이 아니라 `Foliage` 플러그인에 있다 |
 | HLOD(CR36) | 식생 타입의 `includeInHlod`를 읽는 것. HLOD가 생길 때 필드를 더한다 |
@@ -94,9 +96,17 @@ GTX 1060에서 재고, 넘으면 원인을 구간별로 잰 뒤 이 표를 고�
 | FLD13 | 식생은 플러그인 셋(`Foliage`, `FoliageWind`, `PlantGraph`)이다 | 사용자 결정. 배치, 바람, 생성기를 따로 켜고 끈다. UE는 배치를 엔진에 두지만 Rocks에서는 처음 만드는 기능이라 엔진에 기대는 코드가 없다 |
 | FLD14 | 엔진에는 다른 기능도 쓰는 것만 넣는다. 목록은 1.4절이다 | 사용자 결정. 엔진은 식생이라는 이름을 모르고 등록하는 자리만 준다 |
 | FLD15 | 바람 자료는 메시에 붙이지 않고 따로 둔 에셋이다 | `AssetUserData`를 들이지 않는다(CD9). 플러그인을 꺼도 메시가 열린다 |
-| FLD16 | UE의 분명한 결함 넷은 옮기지 않고 고친다: 잔 잡음의 정수 나눗셈(5.3절), 절차 배치의 `zOffset`(2.5절), 채우기의 올림(2.3절), `retentionRadius`의 반대 설명(3.4절) | 분명한 결함은 고치는 것이 프로젝트 규칙이다 |
+| FLD16 | UE의 분명한 결함은 옮기지 않고 고친다: 잔 잡음의 정수 나눗셈(5.3절), 절차 배치의 `zOffset`(2.5절), 채우기의 올림(2.3절), `retentionRadius`의 반대 설명(3.4절), 칠하기와 다시 적용의 여럿(9.4절, 9.5절, 9.8절) | 분명한 결함은 고치는 것이 프로젝트 규칙이다 |
 | FLD17 | 식생 번호를 따로 저장하고, 편집 자료는 `LevelAsset::componentData`에 둔다 | 컴포넌트의 안정 번호는 저장되지 않고, 리플렉션 배열은 획마다 전체가 기록된다 |
 | FLD18 | 자세 인스턴스는 광선 장면과 Radia에서 종류마다의 바인드 자세 하나를 나눠 쓴다 | 나무마다 BLAS를 만들면 숲을 그릴 수 없다. 흔들림은 간접광에서 거의 보이지 않는다 |
+| FLD19 | 칠하기의 계산은 `FoliageTools`에 두고 되돌리기는 sink로 넘긴다 | `StructuralStep`이 Editor 모듈에 있다. 명령과 시험도 같은 계산을 쓴다. 지형과 같은 방식이다 |
+| FLD20 | 정점 색은 충돌의 면 번호가 아니라 LOD0 삼각형을 다시 찾아 읽는다 | 충돌용 LOD, 충돌이 꺼진 section, Polyte 메시에서 번호가 LOD0과 다르다 |
+| FLD21 | 액터 식생의 액터는 Outliner에 없고 레벨 편집에서 고를 수 없다. 표에서 빼면 보통 액터가 된다 | 액터만 옮기거나 지워 칸의 표와 어긋나는 일이 없다. UE는 뷰포트에서 고를 수 있고 식생이 따라 고친다 |
+| FLD22 | 프리셋을 넉넉히 갖추고, 노드를 열지 않고 고르고 고쳐 숲에 쓰는 길을 둔다 | 사용자 요청. 처음 쓰는 사람이 바로 결과를 얻는다. UE는 샘플 셋과 노드 화면만 있다 |
+| FLD23 | 바로 쓰는 식생의 메시는 저장소에 넣지 않고 프리셋에서 만든다 | 저장소가 커지지 않고 프리셋과 결과가 어긋나지 않는다 |
+| FLD24 | 팔레트의 목록은 레벨의 편집기 전용 액터에 저장하고, 켜고 끈 것은 사용자마다의 설정에 둔다 | 팀이 같은 목록을 쓴다(UE와 같다). 켜고 끄는 것으로 레벨이 바뀌지 않는다 |
+| FLD25 | 메시를 끌어다 놓으면 늘 타입 에셋을 만든다. 레벨 안에만 있는 타입은 없다 | 레벨은 에셋 번호로 타입을 가리키고 쿠킹도 타입 에셋을 읽는다 |
+| FLD26 | 고른 인스턴스의 윤곽은 렌더러의 공용 기능으로 만든다. 고른 것의 사본을 따로 그리지 않는다 | 다른 인스턴스 메시도 쓴다. 바람에 흔들리는 나무와 사본이 어긋나지 않는다 |
 
 ## 7.6 아직 확인하지 않은 것
 

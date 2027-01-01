@@ -1,3 +1,5 @@
+#include "PlacedPrefabTestSupport.h"
+
 #include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
@@ -275,6 +277,48 @@ TEST(SimulationChanges_LeavesLockedObjects) {
         CHECK(probe.count == 12 && probe.settings.hidden == 9);
         return Result<void>::Success();
     }));
+}
+
+// 레벨에 놓은 prefab 인스턴스의 것은 옮기지 않고 수만 센다(Docs/Design/Prefab 16.45.16절).
+TEST(SimulationChanges_LeavesPlacedPrefabs) {
+    SimulationScene scene;
+    REQUIRE(scene.Start());
+    ObjectHandle editActors[2];
+    ObjectHandle gameActors[2];
+    ObjectHandle editProbes[2];
+    ObjectHandle gameProbes[2];
+    for (uint64 index = 0; index < 2; ++index) {
+        editActors[index] = scene.edit.Spawn(index + 1);
+        gameActors[index] = scene.game.Spawn(index + 1);
+        editProbes[index] = scene.edit.Add<CommandProbeComponent>(editActors[index]);
+        gameProbes[index] = scene.game.Add<CommandProbeComponent>(gameActors[index]);
+        REQUIRE(!editProbes[index].IsNull() && !gameProbes[index].IsNull());
+        REQUIRE(scene.game.Change(gameProbes[index], [](CommandProbeComponent& probe) noexcept {
+            probe.count = 12;
+            return Result<void>::Success();
+        }));
+    }
+
+    placed_prefab_test::PlacedPrefabMark mark(*scene.edit.world);
+    REQUIRE(mark.Place(editActors[0]));
+    scene.document->SetPlacedPrefabsLocked(true);
+
+    // 인스턴스만 고르면 옮길 것이 없다. 같은 Actor를 두 번 골라도 한 번만 센다.
+    const ObjectHandle placedOnly[] = {gameActors[0], gameProbes[0]};
+    CHECK(!scene.Has(placedOnly));
+    auto none = scene.Keep(placedOnly);
+    REQUIRE(none);
+    CHECK(none.Value().placedPrefabs == 1 && none.Value().actors == 0);
+    CHECK(scene.document->History().UndoCount() == 0);
+
+    // 섞어 고르면 나머지는 옮긴다.
+    CHECK(scene.Has(gameActors));
+    auto kept = scene.Keep(gameActors);
+    REQUIRE(kept);
+    CHECK(kept.Value().placedPrefabs == 1 && kept.Value().actors == 1);
+    CHECK(kept.Value().firstActor == editActors[1]);
+    CHECK(scene.edit.CountOf(editProbes[0]) == 0 && scene.edit.CountOf(editProbes[1]) == 12);
+    scene.document->SetPlacedPrefabsLocked(false);
 }
 
 // 같은 부모 아래면 상대 변환을, 부모가 다르면 월드 자리를 옮긴다. 붙이기는 옮기지 않는다.

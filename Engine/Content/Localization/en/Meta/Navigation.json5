@@ -408,6 +408,10 @@
       "source": "Obstacle Area",
       "context": "rocks::NavLinkCustomComponent::obstacleArea DisplayName"
     },
+    "6d136387-ef6e-e770-fedd-27cfe3c3114d": {
+      "source": "Editor Tile Collect Milliseconds",
+      "context": "rocks::NavigationSettings::editorTileCollectMilliseconds DisplayName"
+    },
     "6d7f7987-a704-2548-b40f-8522befccfb7": {
       "source": "Draw a line to the closest navmesh wall.",
       "context": "rocks::NavTestActor::showDistanceToWall Help"
@@ -471,6 +475,10 @@
     "77505c44-7448-1af0-cf09-3c4c94eda17f": {
       "source": "Seconds between navmesh checks of an agent.",
       "context": "rocks::NavCrowdSettings::navmeshCheckInterval Help"
+    },
+    "7a29d59a-fdd2-f287-6dd8-a9dad1e88e3b": {
+      "source": "Milliseconds per editor frame spent collecting geometry for navmesh tiles while the editor follows edits (0 sends one tile per frame).",
+      "context": "rocks::NavigationSettings::editorTileCollectMilliseconds Help"
     },
     "7b16be02-c828-0bce-8a76-338a2c3a9970": {
       "source": "Area name used by modifiers and filters.",

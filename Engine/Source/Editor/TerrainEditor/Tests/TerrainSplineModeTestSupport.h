@@ -125,7 +125,7 @@ struct SplineModeScene : SculptModeScene {
             click.pointer = pointer;
             EditorModeCall call(modes);
             isTaken =
-                call.Mode()->OnClick(*view, click) || call.Mode()->OnPicked(*view, click, picked);
+                call.Mode()->OnClick(*view, click) || call.Mode()->OnPicked(*view, click, {picked});
         }
 
         CHECK(Settle());

@@ -667,7 +667,7 @@ TEST(PrefabPlacement_SpawnOpensClosedPrefab) {
 // 펼친 노드 참조 행 왕복(14.8절 PF5f2): 직접 배치 Actor의 probe가 펼친 Actor·그 part를 가리킨 채
 // 저장이 성공하고 저장 뒤 Level 행은 빈다(편집 값 그대로). 새 편집 World로 열면 고아 없이 새 펼친
 // 객체를 가리키고 행이 비며, 그대로 다시 저장한 본문이 같다. 배치 hook 없는 편집 World로 열면 배치
-// 실패 1·고아 2이고 두 자리가 null이다(본문 weak Record null·행 둘).
+// 실패 1·고아 2이고 두 자리가 null이지만, 행을 보관하므로 고칠 수 있고 저장한 본문도 같다.
 TEST(PrefabPlacement_ExpandedReferencesRoundTrip) {
     PlacementScene scene("prefab-placement-expanded-refs");
     REQUIRE(scene.ready);
@@ -716,18 +716,23 @@ TEST(PrefabPlacement_ExpandedReferencesRoundTrip) {
         CHECK(SameBytes(once, again));
     }
 
-    // 배치 hook이 없으면 배치를 펼치지 못해 행 둘이 고아다(본문의 weak는 null — 배치 실패와 고아가
-    // 함께라 읽기 전용, Prefab 16.6a절).
+    // 배치 hook이 없으면 배치를 펼치지 못해 행 둘이 고아다(본문의 weak는 null). World가 행을
+    // 보관한다(Prefab 16.45.16절).
     UniquePtr<World> bare = scene.MakeWorld("PlacementBare", 14);
     REQUIRE(bare.Get() != nullptr);
     auto opened = OpenLevel(scene.env.allocator, *scene.set, *bare, FixedId(LevelId));
     REQUIRE(opened);
     CHECK(opened.Value().failedPlacements == 1 && opened.Value().orphanedReferences == 2 &&
-          opened.Value().readOnly);
+          opened.Value().keptReferences == 2 && !opened.Value().readOnly);
     const ObjectHandle probe = FindProbe(*bare, opened.Value().level);
     REQUIRE(!probe.IsNull());
     const ProbeView empty = ReadProbe(*bare, probe);
     CHECK(empty.single.IsNull() && empty.link.IsNull());
+    REQUIRE(SaveLevel(scene.env.allocator, *scene.set, scene.lock, *bare, opened.Value().level,
+                      FixedId(LevelId)));
+    Array<uint8> kept(scene.env.allocator);
+    REQUIRE(scene.Body(kept));
+    CHECK(SameBytes(once, kept));
     CHECK(bare->Shutdown());
 }
 

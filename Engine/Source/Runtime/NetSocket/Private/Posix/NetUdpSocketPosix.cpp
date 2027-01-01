@@ -258,6 +258,7 @@ private:
         ReceivedBatch result;
         result.any = true;
         uint64 bytes = 0;
+        uint64 headerBytes = 0;
         for (usize index = 0; index < static_cast<usize>(received); ++index) {
             uint32 total = 0;
             if (ReadOverflowTotal(messages[index], total)) {
@@ -282,11 +283,13 @@ private:
             slot.byteCount = static_cast<uint32>(sizes[index]);
             slot.receiveTimeNs = nowNs;
             bytes += sizes[index];
+            headerBytes += NetWireHeaderBytes(slot.address.Kind());
         }
 
         if (result.kept != 0) {
             stats.Add(StatSocketRecvDatagrams, result.kept);
             stats.Add(StatSocketRecvBytes, bytes);
+            stats.Add(StatSocketRecvWireBytes, bytes + headerBytes);
             stats.Record(StatSocketBatchSize, result.kept);
         }
 
@@ -341,12 +344,15 @@ private:
         }
 
         uint64 bytes = 0;
+        uint64 headerBytes = 0;
         for (usize index = 0; index < static_cast<usize>(sent); ++index) {
             bytes += datagrams[index].bytes.Size();
+            headerBytes += NetWireHeaderBytes(datagrams[index].address.Kind());
         }
 
         stats.Add(StatSocketSentDatagrams, static_cast<uint64>(sent));
         stats.Add(StatSocketSentBytes, bytes);
+        stats.Add(StatSocketSentWireBytes, bytes + headerBytes);
         stats.Record(StatSocketBatchSize, sent);
         return Result<uint32>::Success(static_cast<uint32>(sent));
     }

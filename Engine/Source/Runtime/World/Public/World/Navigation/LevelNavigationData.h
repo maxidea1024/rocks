@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -25,6 +26,9 @@ public:
 
     LevelNavigationData(LevelNavigationData&& other) noexcept
         : owned_(Move(other.owned_)), bytes_(other.bytes_) {
+#if ROCKS_WITH_EDITOR_DATA
+        outdated_ = other.outdated_;
+#endif
         other.Release();
     }
 
@@ -32,6 +36,9 @@ public:
         if (this != &other) {
             owned_ = Move(other.owned_);
             bytes_ = other.bytes_;
+#if ROCKS_WITH_EDITOR_DATA
+            outdated_ = other.outdated_;
+#endif
             other.Release();
         }
 
@@ -72,11 +79,29 @@ public:
     void Release() noexcept {
         owned_.Reset();
         bytes_ = {};
+#if ROCKS_WITH_EDITOR_DATA
+        outdated_ = false;
+#endif
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 저장할 때 이미 레벨보다 낡아 있던 데이터인지다(Docs/Design/Navigation 15.6절). 레벨을 여는
+    // 편집기가 정하고, 편집 World의 navigation system이 읽는다.
+    void SetOutdated(bool outdated) noexcept {
+        outdated_ = outdated;
+    }
+
+    bool IsOutdated() const noexcept {
+        return outdated_;
+    }
+#endif
 
 private:
     Optional<Array<uint8>> owned_;
     Span<const uint8> bytes_{};
+#if ROCKS_WITH_EDITOR_DATA
+    bool outdated_ = false;
+#endif
 };
 
 } // namespace rocks

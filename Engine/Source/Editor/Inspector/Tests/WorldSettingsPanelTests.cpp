@@ -8,6 +8,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../../EditorBackend/Tests/EditorLevelSessionTestSupport.h"
+#include "../../EditorBackend/Tests/SkippedLevelTestSupport.h"
 #include "../Private/InspectorActorLayout.h"
 #include "../Private/WorldSettingsPanel.h"
 #include "InspectorTestFixture.h"
@@ -45,8 +46,10 @@ using editor::InspectorPreferences;
 using editor::InspectorValueEditors;
 using editor::InspectorViewState;
 using editor::WorldSettingsPanel;
+using editor_level_session_test::ForeignLevelId;
 using editor_level_session_test::LevelScene;
 using editor_level_session_test::MainLevelId;
+using editor_level_session_test::MakeLevelWithFixtures;
 using editor_level_session_test::OtherLevelId;
 using inspector_test_fixture::InspectorTestShaper;
 
@@ -266,6 +269,34 @@ TEST(WorldSettingsPanel_ReadOnly) {
     CHECK(!set || !set.Value().IsSuccess());
     CHECK(PanelDirectorOf(world, panel.Target()) == TypeId{});
     CHECK(scene.levels->Document()->History().UndoCount() == 0u);
+    CHECK(scene.levels->Close(true));
+}
+
+// 뺀 객체를 버리기로 해 읽기 전용이 풀리면(BuildTargets 3.15절 BD65) 레벨을 다시 열지 않아도 행을
+// 고칠 수 있다.
+TEST(WorldSettingsPanel_ReadOnlyCleared) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Array<uint8> level(env.allocator);
+    REQUIRE(MakeLevelWithFixtures(level));
+    LevelScene scene(env);
+    scene.hasFixtures = false;
+    scene.foreignLevel = level.View();
+    REQUIRE(scene.Start(env));
+    PanelScene setup(env.allocator);
+    REQUIRE(setup.Make(env.allocator, *scene.levels));
+    WorldSettingsPanel& panel = *setup.panel;
+    REQUIRE(panel.Initialize());
+    REQUIRE(scene.levels->Open(FixedId(ForeignLevelId)));
+    REQUIRE(scene.levels->IsReadOnly());
+    FieldHandle director = panel.View()->FindField(PanelDirectorRow);
+    REQUIRE(director.IsValid());
+    CHECK(!director.IsEditable());
+
+    REQUIRE(scene.levels->RemoveSkippedObjects());
+    director = panel.View()->FindField(PanelDirectorRow);
+    REQUIRE(director.IsValid());
+    CHECK(director.IsEditable());
     CHECK(scene.levels->Close(true));
 }
 

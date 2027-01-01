@@ -35,6 +35,7 @@
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorFramework/Shell/ShellLightingState.h>
 #include <EditorFramework/Shell/ShellLightingViews.h>
+#include <EditorFramework/Shell/ShellNavigationState.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
 #include <EditorViewport/EditorViewportCommands.h>
 #include <EditorViewport/EditorViewportGizmoGuideView.h>
@@ -78,6 +79,9 @@ constexpr TextLiteral LevelViewportRebuildLightingText =
     Loc("LevelEditor.Viewport.RebuildLighting",
         "LIGHTING NEEDS TO BE REBUILT ({N, plural, one {# unbuilt object} other {# unbuilt "
         "objects}})");
+// navmesh가 낡았다는 알림이다(Docs/Design/Navigation 15.7절 — UE "NAVMESH NEEDS TO BE REBUILT").
+constexpr TextLiteral LevelViewportRebuildNavigationText =
+    Loc("LevelEditor.Viewport.RebuildNavigation", "NAVMESH NEEDS TO BE REBUILT");
 // 알림과 viewport 왼쪽 위 모서리 사이다.
 constexpr float LevelViewportNoticeMargin = 8.0f;
 // 알림 바탕 상자다. 격자선이나 밝은 장면 위에서도 글이 읽힌다(UE는 바탕 없이 글자만 그린다).
@@ -103,6 +107,35 @@ constexpr Guid LevelViewportShowFlags[] = {LevelEditorToggleNavigationCommand};
 // 왼쪽 위 원점 배치 변환이다(x, y만큼 옮긴다).
 ui::AffineTransform2D LevelViewportOffset(float x, float y) noexcept {
     return {1, 0, 0, 1, x, y};
+}
+
+// 왼쪽 위 알림 하나를 숨긴 채로 만든다.
+Result<void> MakeViewportNotice(Allocator& allocator, const SharedPtr<ui::TextShaper>& shaper,
+                                const TextLiteral& text, SharedPtr<ui::TextLabel>& label,
+                                SharedPtr<ui::Frame>& box) noexcept {
+    auto madeLabel = ui::MakePlainLabel(allocator, shaper, Text(text), ui::NormalFontSize);
+    if (!madeLabel) {
+        return Result<void>::Failure(madeLabel.Error());
+    }
+
+    auto madeBox = SharedPtr<ui::Frame>::TryMake(allocator, allocator);
+    if (!madeBox) {
+        return Result<void>::Failure(madeBox.Error());
+    }
+
+    label = Move(madeLabel.Value());
+    label->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::AccentRed));
+    box = Move(madeBox.Value());
+    if (auto built = box->Construct({.content = label, .padding = LevelViewportNoticePadding});
+        !built) {
+        return built;
+    }
+
+    box->SetVisibility(ui::Visibility::Collapsed);
+    ui::StyleBrush background =
+        ui::StyleBrush::RoundedBox(ui::ThemeSlot::Panel, LevelViewportNoticeRadius);
+    background.opacity = LevelViewportNoticeOpacity;
+    return box->SetStyleBrush(background);
 }
 
 } // namespace
@@ -162,6 +195,10 @@ LevelViewportPanel::~LevelViewportPanel() noexcept {
     if (args_.lightingViews != nullptr) {
         (void)args_.lightingViews->OnTexelStatesChanged().Remove(texelStatesChanged_);
         args_.lightingViews->RemoveViewport(this);
+    }
+
+    if (needsNavigationChanged_.IsValid()) {
+        (void)args_.navigation->OnNeedsRebuildChanged().Remove(needsNavigationChanged_);
     }
 
     registration_.Reset();
@@ -251,21 +288,15 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
         return Result<void>::Failure(hint.Error());
     }
 
-    auto lightingNotice = ui::MakePlainLabel(
-        allocator_, shaper_, Text(LevelViewportRebuildLightingText), ui::NormalFontSize);
-    if (!lightingNotice) {
-        return Result<void>::Failure(lightingNotice.Error());
+    Result<void> noticed = MakeViewportNotice(allocator_, shaper_, LevelViewportRebuildLightingText,
+                                              lightingNotice_, lightingNoticeBox_);
+    if (noticed) {
+        noticed = MakeViewportNotice(allocator_, shaper_, LevelViewportRebuildNavigationText,
+                                     navigationNotice_, navigationNoticeBox_);
     }
 
-    auto lightingNoticeBox = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
-    if (!lightingNoticeBox) {
-        return Result<void>::Failure(lightingNoticeBox.Error());
-    }
-
-    if (auto made = lightingNoticeBox.Value()->Construct(
-            {.content = lightingNotice.Value(), .padding = LevelViewportNoticePadding});
-        !made) {
-        return made;
+    if (!noticed) {
+        return noticed;
     }
 
     auto legend = SharedPtr<LevelViewportLegendView>::TryMake(allocator_, allocator_, shaper_);
@@ -319,8 +350,8 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
             picker->RequestMarqueePick(marquee);
         }));
     picking_.SetOnPicked(LevelViewportPickedHandler::CreateLambda(
-        [picker](const EditorViewportClick& click, ObjectHandle component) noexcept {
-            return picker->interaction_->OnPicked(click, component);
+        [picker](const EditorViewportClick& click, const EditorPickedItem& item) noexcept {
+            return picker->interaction_->OnPicked(click, item);
         }));
     if (args_.modes != nullptr) {
         interaction_->SetYieldQuery(LevelViewportInteraction::YieldQuery::CreateLambda(
@@ -368,16 +399,6 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     hint_ = Move(hint.Value());
     hint_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     hint_->SetVisibility(ui::Visibility::Collapsed);
-    lightingNotice_ = Move(lightingNotice.Value());
-    lightingNotice_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::AccentRed));
-    lightingNoticeBox_ = Move(lightingNoticeBox.Value());
-    lightingNoticeBox_->SetVisibility(ui::Visibility::Collapsed);
-    ui::StyleBrush noticeBackground =
-        ui::StyleBrush::RoundedBox(ui::ThemeSlot::Panel, LevelViewportNoticeRadius);
-    noticeBackground.opacity = LevelViewportNoticeOpacity;
-    if (auto styled = lightingNoticeBox_->SetStyleBrush(noticeBackground); !styled) {
-        return styled;
-    }
 
     // Realtime 초깃값은 처리기를 달기 전에 둔다(시작 값을 다시 저장하지 않는다 — STD197·STD203).
     if (args_.preferences != nullptr && args_.settings != nullptr) {
@@ -433,6 +454,16 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
         texelStatesChanged_ = watched.Value();
     }
 
+    if (args_.navigation != nullptr) {
+        auto watched = args_.navigation->OnNeedsRebuildChanged().TryAddLambda(
+            [self]() noexcept { self->UpdateNavigationNotice(); });
+        if (!watched) {
+            return Result<void>::Failure(watched.Error());
+        }
+
+        needsNavigationChanged_ = watched.Value();
+    }
+
     Result<void> built = BuildCommands();
     toolbarTarget_ = {.view = viewport_.Get(),
                       .commands = commands_.Get(),
@@ -468,6 +499,10 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
 
     if (built) {
         built = TryAddChild(lightingNoticeBox_);
+    }
+
+    if (built) {
+        built = TryAddChild(navigationNoticeBox_);
     }
 
     if (built) {
@@ -515,6 +550,7 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     ConnectSelection();
     UpdateHint();
     UpdateLightingNotice();
+    UpdateNavigationNotice();
     UpdateLightingView();
     if (args_.tryoutViewports != nullptr) {
         // 도는 Tryout의 화면이 자리를 기다리면 이 안에서 바로 끼운다.
@@ -875,6 +911,13 @@ Result<void> LevelViewportPanel::Arrange(const ui::Geometry& geometry) noexcept 
     if (arranged && lightingNoticeBox_->GetVisibility() != ui::Visibility::Collapsed) {
         const Vec2 size = lightingNoticeBox_->GetDesiredSize();
         arranged = lightingNoticeBox_->ArrangeIfNeeded(geometry.MakeChild(
+            size, LevelViewportOffset(LevelViewportNoticeMargin, noticeTop), {}, {}));
+        noticeTop += size.y + LevelViewportNoticeMargin;
+    }
+
+    if (arranged && navigationNoticeBox_->GetVisibility() != ui::Visibility::Collapsed) {
+        const Vec2 size = navigationNoticeBox_->GetDesiredSize();
+        arranged = navigationNoticeBox_->ArrangeIfNeeded(geometry.MakeChild(
             size, LevelViewportOffset(LevelViewportNoticeMargin, noticeTop), {}, {}));
         noticeTop += size.y + LevelViewportNoticeMargin;
     }
@@ -1653,6 +1696,28 @@ void LevelViewportPanel::UpdateLightingNotice() noexcept {
     // 누름은 viewport가 받는다.
     lightingNoticeBox_->SetVisibility(count != 0 ? ui::Visibility::HitTestInvisible
                                                  : ui::Visibility::Collapsed);
+    InvalidateLayout();
+}
+
+StringView LevelViewportPanel::NavigationNoticeText() const noexcept {
+    return navigationNoticeBox_->GetVisibility() != ui::Visibility::Collapsed
+               ? navigationNotice_->GetText()
+               : StringView();
+}
+
+const ui::Element* LevelViewportPanel::LightingNotice() const noexcept {
+    return lightingNoticeBox_.Get();
+}
+
+const ui::Element* LevelViewportPanel::NavigationNotice() const noexcept {
+    return navigationNoticeBox_.Get();
+}
+
+void LevelViewportPanel::UpdateNavigationNotice() noexcept {
+    const bool isShown = args_.navigation != nullptr && args_.navigation->NeedsRebuild();
+    // 누름은 viewport가 받는다.
+    navigationNoticeBox_->SetVisibility(isShown ? ui::Visibility::HitTestInvisible
+                                                : ui::Visibility::Collapsed);
     InvalidateLayout();
 }
 

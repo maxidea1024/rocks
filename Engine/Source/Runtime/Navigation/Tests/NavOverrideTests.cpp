@@ -645,6 +645,7 @@ TEST(NavOverride_EditorOnlyAddsAgents) {
     REQUIRE(TickTimes(fixture, SettingsDelayTicks + 2));
     CHECK(navigation.IsAgentEnabled(0));
     CHECK(navigation.IsAgentEnabled(1));
+    REQUIRE(FinishEditorBuild(navigation));
     CHECK(navigation.AgentNavMesh(0).IsValid());
     CHECK(navigation.AgentNavMesh(1).IsValid());
     CHECK(navigation.BuildCount() == 2u);
@@ -662,8 +663,9 @@ TEST(NavOverride_EditorOnlyAddsAgents) {
     REQUIRE(TickTimes(fixture, SettingsDelayTicks + 3));
     CHECK(!navigation.IsAgentEnabled(1));
     REQUIRE(edit("Runner"));
-    // 같은 프레임에 저장해도 고친 값이다.
+    // 같은 프레임에 짓고 저장해도 고친 값이다.
     Array<uint8> bytes(NavigationAllocator());
+    REQUIRE(FinishEditorBuild(navigation));
     REQUIRE(navigation.ExportLevelData(world.PersistentLevel(), {}, bytes));
     CHECK(navigation.IsAgentEnabled(1));
     REQUIRE(TickTimes(fixture, SettingsDelayTicks + 3));

@@ -593,12 +593,18 @@ struct LevelAdoption {
     uint32 failedActors = 0;
     // 정리한 null·root 밖·잘못된 부착 부모 원소 수다.
     uint32 droppedEntries = 0;
+    // droppedEntries 가운데 null이 아닌데 끊은 연결(컴포넌트 목록 밖의 root, 잘못된 부착 부모)의
+    // 수다. 나머지는 빈 원소라 잃는 값이 없다(건너뛴 노드의 자리 —
+    // Docs/Design/BuildTargets 3.15절).
+    uint32 brokenLinks = 0;
     // 펼치지 못한 배치 기록 원소 수다(World::SpawnLevelPlacements — World::AdoptLevel은 0이고 레벨
     // 본문 편입(LevelAssets AdoptLevelBody)이 채운다, Docs/Design/Prefab 14.7절).
     uint32 failedPlacements = 0;
     // 되살리지 못해 null로 둔 펼친 노드 참조 행 수다(World::ApplyLevelExpandedReferences —
     // World::AdoptLevel은 0이고 AdoptLevelBody가 채운다, Docs/Design/Prefab 14.8절).
     uint32 orphanedReferences = 0;
+    // orphanedReferences 가운데 World가 보관해 저장할 때 다시 내는 수다(편집 World만).
+    uint32 keptReferences = 0;
 };
 
 } // namespace rocks

@@ -10,6 +10,7 @@
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/WorldEditing/ActorAttachCheck.h>
 #include <EditorBackend/WorldEditing/ActorFolderSources.h>
+#include <EditorBackend/WorldEditing/PlacedPrefab.h>
 #include <World/Actor.generated.h>
 #include <World/World.h>
 
@@ -275,6 +276,11 @@ OutlinerFolderDropCheck OutlinerFolderActions::CheckDrop(Allocator& allocator, W
         // 지워졌거나 풀 수 없는 Actor다(끄는 사이 바뀜).
         if (!world.Resolve<Actor>(actors[index]) || world.IsPendingDestroy(actors[index])) {
             return {.issue = ActorFolderMoveIssue::UnknownFolder,
+                    .subject = static_cast<uint32>(index)};
+        }
+
+        if (IsPlacedPrefabObject(world, actors[index])) {
+            return {.issue = ActorFolderMoveIssue::PlacedPrefab,
                     .subject = static_cast<uint32>(index)};
         }
     }

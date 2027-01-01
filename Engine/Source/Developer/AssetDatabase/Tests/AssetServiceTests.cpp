@@ -390,7 +390,7 @@ TEST(AssetService_SetRecordsOverrides) {
 // Reset하면 기본값(0)으로 저장되고 그 override 단위가 지워진다(다시 연 서비스). 같은 단위의 Reset과
 // 대입은 InvalidArgument이고 아무것도 바꾸지 않는다. 다른 단위의 Reset과 대입은 둘 다
 // 적용된다(되돌리기 뒤 다시 준비하므로 Publish가 Busy가 아니다). 텍스트 묶음(asset-new 대입)에
-// Reset을 넣으면 InvalidArgument다. 컨테이너 경로 Reset은 Unsupported다(1차 범위).
+// Reset을 넣으면 InvalidArgument다. 강한 참조 배열(ObjectRefArray) Reset은 Unsupported다.
 TEST(AssetService_SetReset) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -478,7 +478,7 @@ TEST(AssetService_SetReset) {
     REQUIRE(ReadBack(env, scene.project, scene.hooks, "/Game/Leaf", lines));
     CHECK(Has(lines, "value=0\n") && Has(lines, "label=fresh\n"));
 
-    // 컨테이너 경로(ObjectRefArray)는 1차 범위 밖이라 Unsupported다.
+    // 강한 참조 배열은 분리된 값에 담지 못해 Unsupported다.
     const TextAssignment containers[] = {reset("hardList", 0)};
     auto refused = scene.service.Set(lock, "/Game/Leaf", Span<const TextAssignment>(containers),
                                      false, diagnostics);
@@ -489,6 +489,52 @@ TEST(AssetService_SetReset) {
     auto made = scene.service.New(lock, "TestAsset", "/Game/Fresh/Reset",
                                   Span<const TextAssignment>(fresh), diagnostics);
     CHECK(!made && made.Error() == ErrorCode::InvalidArgument);
+}
+
+// 컨테이너 필드의 Reset이다(Docs/Design/WholeValueRevert.ko.md 3.7절): struct 배열을 기본값(빈
+// 배열)으로 되돌려 저장한다. 그 배열 안쪽 대입을 함께 주면 같은 단위라 InvalidArgument이고 파일은
+// 그대로다.
+TEST(AssetService_ResetContainer) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    TempProject root("service-reset-container");
+    ServiceScene scene(env, sources, env.allocator, root);
+    REQUIRE(scene.ready);
+    AssetDatabaseLock lock;
+    REQUIRE(lock.Acquire(scene.project.layout, 0));
+    constexpr StringView AssetPath = "/Game/Fresh/Slots";
+    TextDiagnostics diagnostics(env.allocator);
+    Array<TextAssignment> filled(env.allocator);
+    const StringView filledTexts[] = {"kept=3", "slots[0]={}", "slots[0].kept=5", "slots[1]={}",
+                                      "slots[1].kept=6"};
+    REQUIRE(MakeAssignments(filledTexts, filled));
+    REQUIRE(scene.service.New(lock, "DuplicableAsset", AssetPath, filled.View(), diagnostics));
+    const auto hasSlots = [&](int32 count) noexcept {
+        String lines(env.allocator);
+        REQUIRE(ReadBack(env, scene.project, scene.hooks, AssetPath, lines));
+        CHECK(Has(lines, "kept=3\n"));
+        CHECK(Has(lines, "slots[0].kept=5\n") == (count > 0));
+        CHECK(Has(lines, "slots[1].kept=6\n") == (count > 1));
+    };
+    hasSlots(2);
+
+    TextAssignment reset;
+    reset.kind = reflection_text::AssignmentKind::Reset;
+    reset.path = "slots";
+    reset.sourceIndex = 1;
+    Array<TextAssignment> inside(env.allocator);
+    const StringView insideTexts[] = {"slots[1].kept=7"};
+    REQUIRE(MakeAssignments(insideTexts, inside));
+    REQUIRE(inside.TryPushBack(reset));
+    auto refused = scene.service.Set(lock, AssetPath, inside.View(), false, diagnostics);
+    CHECK(!refused && refused.Error() == ErrorCode::InvalidArgument);
+    hasSlots(2);
+
+    REQUIRE(scene.service.Set(lock, AssetPath, Span<const TextAssignment>(&reset, 1), false,
+                              diagnostics));
+    hasSlots(0);
 }
 
 namespace {

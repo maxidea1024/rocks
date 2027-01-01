@@ -489,6 +489,31 @@ private:
         return MixDerivedKeys(count);
     }
 
+    // 게임이 모르는 export 타입을 쓰고 있으면 참이다(BuildTargets 3.15절 BD66). 플러그인이 켜져
+    // 있을 때 게시한 결과를 끈 뒤에 검사 없이 다시 쓰지 않게 한다. 없으면 쓰지 않으므로 키가
+    // 그대로다. 본문 타입은 본문 처리기가 자기 유도 키에 넣는다.
+    bool WriteUnavailableTypes(NuggetKeyWriter& writer,
+                               const AssetIndexEntry& entry) const noexcept {
+        const Span<const CookUnavailableType> types = request_.processors->UnavailableTypes();
+        uint64 count = 0;
+        for (const TypeId& type : entry.exportTypes) {
+            count += FindCookUnavailableType(types, type) != nullptr ? 1 : 0;
+        }
+
+        if (count == 0) {
+            return false;
+        }
+
+        writer.WriteList(count);
+        for (const TypeId& type : entry.exportTypes) {
+            if (FindCookUnavailableType(types, type) != nullptr) {
+                writer.WriteGuid(type);
+            }
+        }
+
+        return true;
+    }
+
     // 처리기가 색인에서 유도한 입력(WriteDerivedKey — MaterialSystem 16절 MAS5)을 대상 자신의
     // cookKey에만 섞는다(Hard 전파 뒤 — 참조자는 바뀌지 않는다).
     Result<void> MixDerivedKeys(usize count) noexcept {
@@ -515,7 +540,8 @@ private:
                 return Result<void>::Failure(scripted.Error());
             }
 
-            if (!wrote.Value() && !scripted.Value()) {
+            const bool limited = WriteUnavailableTypes(derived, entry);
+            if (!wrote.Value() && !scripted.Value() && !limited) {
                 continue;
             }
 

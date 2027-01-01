@@ -10,6 +10,7 @@
 #include "StructuralEntry.h"
 
 #include <EditorBackend/WorldEditing/ComponentTypes.h>
+#include <EditorBackend/WorldEditing/PlacedPrefab.h>
 #include <EditorBackend/WorldEditing/WorldSettingsActorCheck.h>
 
 #include <Core/Containers/Array.h>
@@ -93,6 +94,10 @@ Result<ComponentDuplicateRefusal> CheckComponentDuplicate(World& world,
 
     if (settings.Value()) {
         return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (IsPlacedPrefabObject(world, owner)) {
+        return Out::Success(ComponentDuplicateRefusal::PrefabInstance);
     }
 
     auto lease = world.Objects().AcquireType(world.Access(), component);
