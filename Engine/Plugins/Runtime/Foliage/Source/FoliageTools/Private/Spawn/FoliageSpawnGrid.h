@@ -104,7 +104,7 @@ private:
         return static_cast<int64>(math::Floor(value / cell));
     }
 
-    usize BucketOf(uint32 level, int64 x, int64 y) const noexcept;
+    ROCKS_FOLIAGETOOLS_API usize BucketOf(uint32 level, int64 x, int64 y) const noexcept;
     Result<void> Rehash(usize buckets) noexcept;
 
     double finestCell_ = 1.0;

@@ -15,8 +15,8 @@ inline constexpr usize MaxPlantLeaves = 2000000;
 
 // 지금의 식물에 난 잎을 leaves 뒤에 더한다. 크기는 지난해까지의 나이로 정하므로 한 해를 시작하기
 // 전에 부른다. 오류: leaves가 maxLeaves를 넘으면 CapacityExceeded, 취소면 Cancelled, 할당 실패.
-Result<void> PlacePlantLeaves(const PlantGrowthStep& step, const PlantMesh& mesh,
-                              Array<PlantShadowMesh>& leaves, const CancelToken& cancel = {},
-                              usize maxLeaves = MaxPlantLeaves) noexcept;
+ROCKS_PLANTGRAPHTOOLS_API Result<void>
+PlacePlantLeaves(const PlantGrowthStep& step, const PlantMesh& mesh, Array<PlantShadowMesh>& leaves,
+                 const CancelToken& cancel = {}, usize maxLeaves = MaxPlantLeaves) noexcept;
 
 } // namespace rocks::plant

@@ -22,7 +22,7 @@ class World;
 class FoliageStrokeActors {
 public:
     explicit FoliageStrokeActors(World& world) noexcept;
-    ~FoliageStrokeActors() noexcept;
+    ROCKS_FOLIAGETOOLS_API ~FoliageStrokeActors() noexcept;
 
     FoliageStrokeActors(const FoliageStrokeActors&) = delete;
     FoliageStrokeActors& operator=(const FoliageStrokeActors&) = delete;
