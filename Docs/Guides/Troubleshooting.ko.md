@@ -1436,6 +1436,13 @@
 - **고침:** `SourceSnapshot.Capture`가 나란히 읽고 폴더를 한 번만 훑는다. 같은 트리에서 변경이 없을 때 50초가 약 3초로 줄었다. 이 고침을 받은 뒤에도 길면 백신이 켜져 있는지, 다른 빌드가 여럿 도는지 먼저 본다.
 - **스펙:** [BuildReuse 9.4절](../Design/BuildReuse/09-PlanReuse.ko.md)
 
+### 7.95 EngineTests와 Commandlet은 되는데 Sandbox만 `undefined symbol`로 링크되지 않는다
+
+- **증상:** 헤더에 선언이 있고 `.cpp`에 본문도 있는 함수가 Sandbox나 게임 타깃에서만 `undefined symbol`이다. 같은 모듈의 `.lib`에서 그 이름을 찾아도 없다.
+- **원인:** 본문이 `.cpp`의 `#if ROCKS_WITH_EDITOR_DATA` 안에 있다. 에디터, Commandlet, EngineTests는 이 값이 1이라 드러나지 않는다. 처음 나온 것은 `PrimitiveComponent::SetBodySettings`였다. 식생 플러그인이 런타임에서 부르기 시작하면서 드러났다.
+- **고침:** 본문과 그것만 쓰는 도우미를 `#if` 앞으로 옮긴다. 정말 에디터에서만 쓰는 함수면 헤더의 선언도 `#if` 안에 두어, 잘못 부르면 컴파일에서 걸리게 한다.
+- **미리 찾기:** 런타임 플러그인이나 컴포넌트에 공개 함수를 더했으면 Sandbox도 짓는다.
+
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
 - **원인:** 여백과 정렬은 자식 Element가 든다. 내용을 바꿀 때 새 자식에 슬롯의 배치를 넣지 않았다.
