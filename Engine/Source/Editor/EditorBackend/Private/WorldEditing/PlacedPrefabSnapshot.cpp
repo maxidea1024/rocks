@@ -13,6 +13,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Object/ObjectSlotHold.h>
 #include <Object/TypeLease.h>
+#include <Object/TypeRegistry.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
@@ -21,6 +22,26 @@
 #include <World/WorldCreationPermit.h>
 
 namespace rocks::editor::detail {
+
+namespace {
+
+// 스크립트 클래스는 native 부모와 같은 native 키를 쓴다. 그 키를 처음 쓴 형식이 native 형식이다.
+TypeId NearestNativeType(TypeRegistry& types, TypeId type) noexcept {
+    auto lease = types.Acquire(type);
+    while (lease && lease.Value().Schema().baseType != TypeId{}) {
+        auto base = types.Acquire(lease.Value().Schema().baseType);
+        if (!base || base.Value().Ops().nativeType != lease.Value().Ops().nativeType) {
+            break;
+        }
+
+        type = base.Value().Id();
+        lease = Move(base);
+    }
+
+    return type;
+}
+
+} // namespace
 
 PlacedPrefabSnapshot::PlacedPrefabSnapshot(Allocator& allocator) noexcept
     : allocator_(allocator), graph_(allocator), nativeData_(allocator), imports_(allocator),
@@ -84,7 +105,9 @@ Result<void> PlacedPrefabSnapshot::CaptureParts(World& world, Span<const ObjectH
     }
 
     for (const GraphExternal& external : externals) {
-        (void)imports_.TryPushBack(Import{external.target, external.type, !external.weakOnly});
+        const TypeId native = NearestNativeType(world.Objects().Types(), external.type);
+        (void)imports_.TryPushBack(
+            Import{external.target, external.type, native, !external.weakOnly});
     }
 
     if (auto ordered = orders_.Capture(world, nodes.View()); !ordered) {
@@ -129,6 +152,15 @@ Result<void> PlacedPrefabSnapshot::ResolveImports(World& world, Array<ObjectHand
             } else {
                 // weak는 handle을 그대로 둔다. 그 객체가 나중에 되살아나면 다시 풀린다.
                 type = {};
+            }
+        }
+
+        // 빈 참조에도 강한 참조는 필드와 맞는 형식이 있어야 한다.
+        if (target.IsNull()) {
+            if (!import.strong) {
+                type = {};
+            } else if (!world.Objects().Types().Acquire(type)) {
+                type = import.nativeType;
             }
         }
 

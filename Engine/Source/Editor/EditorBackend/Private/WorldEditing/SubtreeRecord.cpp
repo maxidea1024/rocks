@@ -745,6 +745,9 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
     }
 
     (void)BindDeferredEvents(world_.Objects(), world_.Access(), events.View(), true);
+    if (lateEvents_ && firstError == ErrorCode::None) {
+        lateEvents_->BindKept(world_);
+    }
 
     // 되살린 뒤 부착을 전 상태로 옮긴다(되살리지 못한 노드가 낀 항목은 항목별 실패다).
     const Result<void> reattached = attach_.MoveAll(false);

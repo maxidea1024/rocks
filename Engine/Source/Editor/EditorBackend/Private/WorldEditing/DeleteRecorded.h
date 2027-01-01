@@ -43,4 +43,10 @@ Result<void> DeleteRecorded(TransactionHistory& history, World& world,
                             Span<const ObjectHandle> roots, SubtreeRecord::Roots kind,
                             Span<const PlacedPrefabTarget> instances = {}) noexcept;
 
+// 기록 밖 Actor 삭제가 바꿀 부착 이웃(지울 부분 트리 노드의 부모·자식)의 패키지를 dirty로
+// 둔다(19.3절 — 보수적으로 같은 부분 트리 안 이웃도 넣는다). 할당 실패면 Warning으로 알리고 그
+// 이웃을 건너뛴다.
+void MarkAttachmentNeighbors(TransactionHistory& history, World& world,
+                             Span<const ObjectHandle> actors) noexcept;
+
 } // namespace rocks::editor::detail

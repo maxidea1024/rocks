@@ -1,10 +1,12 @@
 #pragma once
 
 #include "AttachRecord.h"
+#include "LateEventBindings.h"
 #include "PlacedPrefabLookup.h"
 #include "PlacedPrefabSnapshot.h"
 
 #include <Core/Containers/Array.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/Transactions/StructuralStep.h>
 #include <Object/InstancedStruct.h>
@@ -69,6 +71,12 @@ public:
         return attach_;
     }
 
+    // 삭제 한 번의 다른 기록과 나눠 쥘 이벤트 연결이다(LateEventBindings.h). 이 기록이 먼저
+    // 되살리며 남긴다.
+    void ShareLateEvents(const SharedPtr<LateEventBindings>& events) noexcept {
+        lateEvents_ = events;
+    }
+
     // 기록하지 않을 놓기를 취소한다. 항목의 인스턴스를 찍지 않고 모두 없앤 뒤 정리한다. 놓지 못한
     // 항목은 건너뛴다.
     void Discard() noexcept;
@@ -125,6 +133,8 @@ private:
     Array<ObjectHandle> objects_;
     Array<ObjectHandle> covered_;
     StructuralNativeData lastNative_;
+    // 혼자 하는 기록이면 비었다.
+    SharedPtr<LateEventBindings> lateEvents_;
     // 없앤 뒤 아직 회수하지 않았다.
     bool reclaimDue_ = false;
 };

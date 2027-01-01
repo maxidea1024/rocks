@@ -9,6 +9,7 @@
 #include <Prefab/PrefabSubsystem.h>
 #include <TestSupport/Test.h>
 #include <World/Component.generated.h>
+#include <WorldTestFixtures/PrefabFixture.generated.h>
 
 // 지운 prefab 인스턴스를 undo로 되살리는 시험이다(Docs/Design/Prefab/38-Pf10Stages.ko.md 16.45.17절
 // PF10b4): 들어오는 참조, 섞인 목록, 한 Transaction의 놓기와 지우기, 서로 가리키는 루트, 코드가
@@ -26,6 +27,7 @@ using editor::ListPlacedPrefabs;
 using editor::PlacePrefabsRecorded;
 using editor::RemovePlacedPrefabsRecorded;
 using editor::TransactionScope;
+using world_fixture::PrefabEventComponent;
 
 namespace {
 
@@ -140,6 +142,45 @@ TEST(PlacedPrefabRestore_MixedSelection) {
         CHECK(scene.IsAlive(placed) && scene.IsAlive(plain.Value()));
         CHECK(scene.Pointed(probe) == placed);
         CHECK(world.Objects().Stats().heldSlots == 0);
+        REQUIRE(history.Redo());
+    }
+}
+
+// 인스턴스가 먼저 되살아나도, 함께 지운 보통 Actor로 가는 이벤트 연결은 남는다.
+TEST(PlacedPrefabRestore_MixedSelectionKeepsEvents) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    EditScene scene(env);
+    REQUIRE(scene.Start());
+    World& world = scene.GetWorld();
+    TransactionHistory& history = scene.History();
+    const ObjectHandle placed = scene.expanded.Expanded();
+    auto plain = world.SpawnActor<SubobjectActor>();
+    REQUIRE(plain);
+    auto publisher = world.AddComponent<PrefabEventComponent>(placed);
+    auto listener = world.AddComponent<PrefabEventComponent>(plain.Value());
+    auto function =
+        world.Objects().Types().FindFunctionByName(ObjectTypeIdOf<PrefabEventComponent>(), "Add");
+    REQUIRE(publisher && listener && function);
+    const Guid id = function.Value().Schema().id;
+    auto bound = world.With<PrefabEventComponent>(
+        publisher.Value(), [&](PrefabEventComponent& value) noexcept {
+            return value.fired.TryBind(world.Objects(), world.Access(), listener.Value(), id)
+                .IsOk();
+        });
+    REQUIRE(bound && bound.Value());
+    {
+        TransactionScope scope(history, "Delete Both");
+        const ObjectHandle doomed[] = {placed, plain.Value()};
+        REQUIRE(DestroyActorsRecorded(history, world, doomed));
+    }
+
+    for (uint32 round = 0; round < 2; ++round) {
+        REQUIRE(history.Undo());
+        auto count = world.With<PrefabEventComponent>(
+            publisher.Value(),
+            [](PrefabEventComponent& value) noexcept { return value.fired.BindingCount(); });
+        CHECK(count && count.Value() == 1);
         REQUIRE(history.Redo());
     }
 }

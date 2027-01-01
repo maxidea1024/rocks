@@ -77,6 +77,8 @@ private:
         ObjectHandle target{};
         // 찍을 때의 타입이다(죽은 weak 대상이면 비었다).
         TypeId type{};
+        // type의 가장 가까운 native 형식이다. 스크립트 클래스는 reload로 사라질 수 있다.
+        TypeId nativeType{};
         bool strong = false;
     };
 

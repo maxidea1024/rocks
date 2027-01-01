@@ -370,6 +370,16 @@ Result<void> RecordedDelete::MakeRecords(Span<const ObjectHandle> roots,
 
     instances_ = made.Value().Get();
     instanceStep_ = Move(made.Value());
+    if (roots_ != nullptr) {
+        auto late = SharedPtr<LateEventBindings>::TryMake(allocator_, allocator_);
+        if (!late) {
+            return Result<void>::Failure(late.Error());
+        }
+
+        roots_->ShareLateEvents(late.Value());
+        instances_->ShareLateEvents(late.Value());
+    }
+
     for (const PlacedPrefabTarget& target : instances) {
         if (auto added = instances_->Add(target); !added) {
             return added;
@@ -572,6 +582,37 @@ Result<void> RecordedDelete::Run(Span<const ObjectHandle> roots,
 }
 
 } // namespace
+
+void MarkAttachmentNeighbors(TransactionHistory& history, World& world,
+                             Span<const ObjectHandle> actors) noexcept {
+    Allocator& allocator = history.GetAllocator();
+    Array<ObjectHandle> nodes(allocator);
+    Array<ObjectHandle> children(allocator);
+    for (const ObjectHandle actor : actors) {
+        nodes.Clear();
+        if (auto collected = world.CollectSubtree(actor, nodes); !collected) {
+            Log::Warning(LogEditorBackend,
+                         "Attachment neighbours of actor #{Slot} could not be listed ({Error}); "
+                         "their packages are not marked dirty",
+                         actor.slot, ErrorCodeName(collected.Error()));
+            continue;
+        }
+
+        for (const ObjectHandle node : nodes) {
+            auto parent = ReadHierarchy(world, node, children);
+            if (!parent) {
+                continue;
+            }
+
+            if (!parent.Value().IsNull()) {
+                const ObjectHandle one[] = {parent.Value()};
+                history.MarkPackages(one);
+            }
+
+            history.MarkPackages(children.View());
+        }
+    }
+}
 
 Result<void> DeleteRecorded(TransactionHistory& history, World& world,
                             Span<const ObjectHandle> roots, SubtreeRecord::Roots kind,

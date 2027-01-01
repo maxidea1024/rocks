@@ -1,4 +1,5 @@
 #include "PlacedPrefabRecord.h"
+#include "DeleteRecorded.h"
 
 #include "RemapHandles.h"
 #include "SubtreeRecord.h"
@@ -202,6 +203,11 @@ Result<void> PlacedPrefabRecord::RemoveAll() noexcept {
         return prepared;
     }
 
+    // 앞의 undo가 남긴 연결은 이제 새 스냅샷에 있다.
+    if (lateEvents_) {
+        lateEvents_->Clear();
+    }
+
     for (UniquePtr<PlacedPrefabEntry>& entry : entries_) {
         if (!entry->present) {
             continue;
@@ -351,7 +357,12 @@ Result<void> PlacedPrefabRecord::RestoreAll() noexcept {
         }
     }
 
-    (void)BindDeferredEvents(world_.Objects(), world_.Access(), events.View(), true);
+    if (lateEvents_) {
+        lateEvents_->BindOrKeep(world_, events.View());
+    } else {
+        (void)BindDeferredEvents(world_.Objects(), world_.Access(), events.View(), true);
+    }
+
     if (auto attached = attach_.MoveAll(false); !attached && firstError == ErrorCode::None) {
         firstError = attached.Error();
     }
@@ -554,6 +565,22 @@ Result<void> RemovePlacedUnrecorded(TransactionHistory& history, World& world,
     const PlacedPrefabServices services = FindPlacedPrefabServices(world);
     if (!targets.IsEmpty() && !services.IsValid()) {
         return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // World가 떼는 바깥 부모와 자식은 다른 레벨의 것일 수 있다. 지우기 전에 모든 루트로 찾는다.
+    for (const PlacedPrefabTarget& target : targets) {
+        const PrefabInstanceId id = services.prefabs->FindInstanceByGuid(target.key);
+        const PrefabInstanceRecord* record = services.prefabs->FindInstance(id);
+        if (record == nullptr) {
+            continue;
+        }
+
+        Array<ObjectHandle> actors(history.GetAllocator());
+        if (auto listed = AppendInstanceActors(world, id, *record, actors); !listed) {
+            return listed;
+        }
+
+        MarkAttachmentNeighbors(history, world, actors.View());
     }
 
     for (const PlacedPrefabTarget& target : targets) {

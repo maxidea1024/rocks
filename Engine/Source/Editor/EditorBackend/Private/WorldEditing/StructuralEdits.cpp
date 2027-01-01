@@ -179,40 +179,6 @@ Result<void> AssignRoot(World& world, ObjectHandle actor, ObjectHandle root) noe
         actor, [root](Actor& value) noexcept { return value.SetRootComponent(root); });
 }
 
-// 기록 밖 Actor 삭제가 바꿀 부착 이웃(지울 부분 트리 노드의 부모·자식)의 패키지를 dirty로
-// 둔다(19.3절 — 보수적으로 같은 부분 트리 안 이웃도 넣는다). 할당 실패면 Warning으로 알리고 그
-// 이웃을 건너뛴다.
-void MarkAttachmentNeighbors(TransactionHistory& history, World& world,
-                             Span<const ObjectHandle> actors) noexcept {
-    Allocator& allocator = history.GetAllocator();
-    Array<ObjectHandle> nodes(allocator);
-    Array<ObjectHandle> children(allocator);
-    for (const ObjectHandle actor : actors) {
-        nodes.Clear();
-        if (auto collected = world.CollectSubtree(actor, nodes); !collected) {
-            Log::Warning(LogEditorBackend,
-                         "Attachment neighbours of actor #{Slot} could not be listed ({Error}); "
-                         "their packages are not marked dirty",
-                         actor.slot, ErrorCodeName(collected.Error()));
-            continue;
-        }
-
-        for (const ObjectHandle node : nodes) {
-            auto parent = ReadHierarchy(world, node, children);
-            if (!parent) {
-                continue;
-            }
-
-            if (!parent.Value().IsNull()) {
-                const ObjectHandle one[] = {parent.Value()};
-                history.MarkPackages(one);
-            }
-
-            history.MarkPackages(children.View());
-        }
-    }
-}
-
 // 부착 하나를 바꾼다(AttachRecorded·DetachRecorded 공통). change가 기록에 항목을 더하며 바꾼다.
 template <class Change>
 Result<void> ChangeAttachment(TransactionHistory& history, World& world, ObjectHandle child,
@@ -677,7 +643,8 @@ Result<void> DestroyActorsRecorded(TransactionHistory& history, World& world,
         note.changed = true;
         history.MarkPackages(actors);
         // World::DestroyActor가 떼는 바깥 부모·자식(다른 Actor·Level일 수 있다)의 패키지도 둔다.
-        MarkAttachmentNeighbors(history, world, actors);
+        // 인스턴스의 이웃은 RemovePlacedUnrecorded가 둔다.
+        detail::MarkAttachmentNeighbors(history, world, plain.View());
         for (const ObjectHandle actor : plain) {
             if (auto destroyed = world.DestroyActor(actor); !destroyed) {
                 history.RefreshAllPins();
@@ -735,7 +702,7 @@ Result<ObjectHandle> SetLevelScriptRecorded(TransactionHistory& history, World& 
         }
     } else if (!previous.IsNull()) {
         history.MarkPackages(previousActor);
-        MarkAttachmentNeighbors(history, world, previousActor);
+        detail::MarkAttachmentNeighbors(history, world, previousActor);
     }
 
     if (!creates && entered.Value()) {

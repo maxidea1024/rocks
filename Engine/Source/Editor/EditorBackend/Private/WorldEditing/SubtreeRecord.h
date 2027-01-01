@@ -1,9 +1,11 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include "../Transactions/ImportPins.h"
 #include "AttachRecord.h"
+#include "LateEventBindings.h"
 #include "RootLinks.h"
 #include "SnapshotParts.h"
 
@@ -113,6 +115,12 @@ public:
     // 삭제의 부착 변경을 쥐는 기록이다(진입점이 떼기·승격을 여기에 기록하며 한다).
     AttachRecord& Attachments() noexcept {
         return attach_;
+    }
+
+    // 삭제 한 번의 다른 기록과 나눠 쥘 이벤트 연결이다(LateEventBindings.h). 이 기록이 나중에
+    // 되살리며 잇는다.
+    void ShareLateEvents(const SharedPtr<LateEventBindings>& events) noexcept {
+        lateEvents_ = events;
     }
 
     // 지금 있는 루트(Actor 또는 Component)를 항목으로 더한다(노드 목록은
@@ -246,6 +254,8 @@ private:
     Array<ObjectHandle> covered_;
     // 마지막 RestoreAll의 native 편집 데이터 결과다(40.6절 3 — Apply·RestoreAll이 처음에 비운다).
     StructuralNativeData lastNative_;
+    // 혼자 하는 기록이면 비었다.
+    SharedPtr<LateEventBindings> lateEvents_;
     // Detach가 없앤 뒤 아직 회수(Finish)하지 않았다.
     bool reclaimDue_ = false;
 };
