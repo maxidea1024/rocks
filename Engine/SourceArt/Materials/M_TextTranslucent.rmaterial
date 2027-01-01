@@ -1,0 +1,68 @@
+// World text with soft edges (Docs/Design/Font 18.8): Unlit, Translucent. Emissive = vertex color.
+// Opacity = saturate((alpha - 0.5) / max(|ddx alpha| + |ddy alpha|, 0.0001) + 0.5) * vertex alpha: the edge at alpha 0.5
+// is about one screen pixel wide at any distance. Made for distance field pages.
+//   asset-import /Engine/Materials/M_TextTranslucent <this file> --asset-id=c18e6b3d-7a40-4d95-b2f1-95e07c4a8d16
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "traits.blendMode": "Translucent",
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-0f18-0002-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-0f18-0002-000000000000",
+        "role": "Main",
+        "nodes": [
+          {"id": "00000000-0000-0f18-0002-000000000001", "type": "Material.Output", "typeVersion": 1, "layout": {"x": 0.0, "y": 0.0}},
+          {"id": "00000000-0000-0f18-0002-000000000002", "type": "Material.SurfaceUnlit", "typeVersion": 1, "layout": {"x": -300.0, "y": 0.0}},
+          {"id": "00000000-0000-0f18-0002-000000000003", "type": "Material.VertexColor", "typeVersion": 1, "layout": {"x": -560.0, "y": 0.0}},
+          {"id": "00000000-0000-0f18-0002-000000000004", "type": "Material.FontSampleParameter", "typeVersion": 1, "layout": {"x": -1700.0, "y": 260.0}, "properties": {"type": "FontSampleParameterProperties", "value": {"font": {"assetId": "fa1a5838-9f94-4e25-a360-0c6cb7957a31", "expectedClass": "Font"}, "fontTexturePage": 0, "parameterName": "Font", "parameterId": "0e5a94c7-d2b8-4361-8f1d-b46a7e920c53"}}},
+          {"id": "00000000-0000-0f18-0002-000000000005", "type": "Material.Ddx", "typeVersion": 1, "layout": {"x": -1440.0, "y": 420.0}},
+          {"id": "00000000-0000-0f18-0002-000000000006", "type": "Material.Ddy", "typeVersion": 1, "layout": {"x": -1440.0, "y": 560.0}},
+          {"id": "00000000-0000-0f18-0002-000000000007", "type": "Material.Abs", "typeVersion": 1, "layout": {"x": -1260.0, "y": 420.0}},
+          {"id": "00000000-0000-0f18-0002-000000000008", "type": "Material.Abs", "typeVersion": 1, "layout": {"x": -1260.0, "y": 560.0}},
+          {"id": "00000000-0000-0f18-0002-000000000009", "type": "Material.Add", "typeVersion": 1, "layout": {"x": -1080.0, "y": 460.0}},
+          {"id": "00000000-0000-0f18-0002-000000000010", "type": "Material.Constant", "typeVersion": 1, "layout": {"x": -1080.0, "y": 620.0}, "properties": {"type": "ConstantProperties", "value": {"r": 0.0001}}},
+          {"id": "00000000-0000-0f18-0002-000000000011", "type": "Material.Max", "typeVersion": 1, "layout": {"x": -900.0, "y": 500.0}},
+          {"id": "00000000-0000-0f18-0002-000000000012", "type": "Material.Constant", "typeVersion": 1, "layout": {"x": -1440.0, "y": 120.0}, "properties": {"type": "ConstantProperties", "value": {"r": 0.5}}},
+          {"id": "00000000-0000-0f18-0002-000000000013", "type": "Material.Subtract", "typeVersion": 1, "layout": {"x": -1260.0, "y": 220.0}},
+          {"id": "00000000-0000-0f18-0002-000000000014", "type": "Material.Divide", "typeVersion": 1, "layout": {"x": -740.0, "y": 300.0}},
+          {"id": "00000000-0000-0f18-0002-000000000015", "type": "Material.Add", "typeVersion": 1, "layout": {"x": -580.0, "y": 300.0}},
+          {"id": "00000000-0000-0f18-0002-000000000016", "type": "Material.Saturate", "typeVersion": 1, "layout": {"x": -440.0, "y": 300.0}},
+          {"id": "00000000-0000-0f18-0002-000000000017", "type": "Material.Multiply", "typeVersion": 1, "layout": {"x": -280.0, "y": 300.0}}
+        ],
+        "edges": [
+          {"from": ["00000000-0000-0f18-0002-000000000002", "Result"], "to": ["00000000-0000-0f18-0002-000000000001", "Surface"]},
+          {"from": ["00000000-0000-0f18-0002-000000000003", "Result"], "to": ["00000000-0000-0f18-0002-000000000002", "EmissiveColor"]},
+          {"from": ["00000000-0000-0f18-0002-000000000004", "A"], "to": ["00000000-0000-0f18-0002-000000000005", "Value"]},
+          {"from": ["00000000-0000-0f18-0002-000000000004", "A"], "to": ["00000000-0000-0f18-0002-000000000006", "Value"]},
+          {"from": ["00000000-0000-0f18-0002-000000000005", "Result"], "to": ["00000000-0000-0f18-0002-000000000007", "Input"]},
+          {"from": ["00000000-0000-0f18-0002-000000000006", "Result"], "to": ["00000000-0000-0f18-0002-000000000008", "Input"]},
+          {"from": ["00000000-0000-0f18-0002-000000000007", "Result"], "to": ["00000000-0000-0f18-0002-000000000009", "A"]},
+          {"from": ["00000000-0000-0f18-0002-000000000008", "Result"], "to": ["00000000-0000-0f18-0002-000000000009", "B"]},
+          {"from": ["00000000-0000-0f18-0002-000000000009", "Result"], "to": ["00000000-0000-0f18-0002-000000000011", "A"]},
+          {"from": ["00000000-0000-0f18-0002-000000000010", "Result"], "to": ["00000000-0000-0f18-0002-000000000011", "B"]},
+          {"from": ["00000000-0000-0f18-0002-000000000004", "A"], "to": ["00000000-0000-0f18-0002-000000000013", "A"]},
+          {"from": ["00000000-0000-0f18-0002-000000000012", "Result"], "to": ["00000000-0000-0f18-0002-000000000013", "B"]},
+          {"from": ["00000000-0000-0f18-0002-000000000013", "Result"], "to": ["00000000-0000-0f18-0002-000000000014", "A"]},
+          {"from": ["00000000-0000-0f18-0002-000000000011", "Result"], "to": ["00000000-0000-0f18-0002-000000000014", "B"]},
+          {"from": ["00000000-0000-0f18-0002-000000000014", "Result"], "to": ["00000000-0000-0f18-0002-000000000015", "A"]},
+          {"from": ["00000000-0000-0f18-0002-000000000012", "Result"], "to": ["00000000-0000-0f18-0002-000000000015", "B"]},
+          {"from": ["00000000-0000-0f18-0002-000000000015", "Result"], "to": ["00000000-0000-0f18-0002-000000000016", "Input"]},
+          {"from": ["00000000-0000-0f18-0002-000000000016", "Result"], "to": ["00000000-0000-0f18-0002-000000000017", "A"]},
+          {"from": ["00000000-0000-0f18-0002-000000000003", "A"], "to": ["00000000-0000-0f18-0002-000000000017", "B"]},
+          {"from": ["00000000-0000-0f18-0002-000000000017", "Result"], "to": ["00000000-0000-0f18-0002-000000000001", "Opacity"]}
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

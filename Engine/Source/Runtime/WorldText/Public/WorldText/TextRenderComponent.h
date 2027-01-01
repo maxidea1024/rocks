@@ -53,6 +53,7 @@ struct TextRenderPlacement;
 // 언어: 글은 World의 언어로 푼다(TextRenderSubsystem). 언어가 바뀌면 스스로 다시 놓는다.
 //
 // 머티리얼: 슬롯은 0번 하나다. SetMaterial(0, …)과 SetTextMaterial은 같다. 정점 색이 textColor다.
+// 정하지 않으면 EngineTextMaterialId로 그린다.
 //
 // 스레드: World의 게임 스레드 전용이다.
 // 슬롯이 하나라 슬롯마다의 overlay 칸은 숨긴다. overlayMaterial이 같은 일을 한다.
@@ -189,6 +190,8 @@ public:
 protected:
     Result<void> OnRegister() noexcept override;
     void OnUnregister() noexcept override;
+    // 머티리얼을 정하지 않은 슬롯 0의 엔진 머티리얼이다.
+    AssetId MeshSlotMaterial(uint32 slot) const noexcept override;
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
     bool TryLocalBoundsFromAssets(ComponentAssetBoundsSource& source,
                                   ComponentBounds& local) const noexcept override;
