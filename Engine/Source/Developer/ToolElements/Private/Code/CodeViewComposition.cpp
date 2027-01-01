@@ -73,7 +73,7 @@ CodePosition PositionIn(StringView text, usize line, usize offset) noexcept {
 } // namespace
 
 void CodeView::ActivateTextInput() noexcept {
-    textInput_ = FindTextInputService();
+    textInput_ = FindTextInputService(focusUser_);
     if (textInput_) {
         textInput_->Activate(*this);
     }

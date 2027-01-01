@@ -42,6 +42,12 @@ public:
         return label.SetShapedText(view.source, clusters.View(), {}, size + 4, false);
     }
 
+    // 글꼴 모양은 보지 않고 크기만 따른다(문맥 메뉴의 글자는 꾸민 글꼴을 쓴다).
+    Result<void> ShapeStyled(TextLabel& label, StringView resolved,
+                             const FontStyle& style) noexcept override {
+        return Shape(label, Text::FromValue(resolved), style.size);
+    }
+
     uint64 ShapingGeneration() const noexcept override {
         return generation;
     }

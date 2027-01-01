@@ -10,6 +10,7 @@
 #include <MaterialCompiler/MaterialDiagnosticCode.h>
 #include <MaterialCompiler/MaterialCollectionLayout.h>
 #include <MaterialCompiler/MaterialColorCurveSnapshot.h>
+#include <MaterialCompiler/MaterialFontFacts.h>
 #include <MaterialCompiler/MaterialSourceProvider.h>
 #include <MaterialCompiler/MaterialIrBuilder.h>
 #include <MaterialCompiler/MaterialStaticLayerWeight.h>
@@ -220,6 +221,9 @@ public:
     // 번역 입력의 런타임 가상 텍스처 사실이다(Docs/Design/VirtualTexture 7.6절). 없으면
     // nullptr이다.
     const MaterialVirtualTextureFacts* FindVirtualTexture(Guid asset) const noexcept;
+
+    // 번역 입력의 글꼴 사실이다(6.15절 2항). 없으면 nullptr이다.
+    const MaterialFontFacts* FindFont(Guid asset) const noexcept;
 
     // 번역 입력의 원본 공급이다(없으면 nullptr).
     const MaterialSourceProvider* Sources() const noexcept;

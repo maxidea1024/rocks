@@ -86,6 +86,7 @@ Core/Source/Runtime/Compression/   Compression.Build.cs  Public/Compression/  Pr
 | `notes` | 실험 API 고정 사유, 설정 매크로 근거 등 |
 | `rtti`(선택, code 전용) | `true`면 이 라이브러리의 C++ 번역 단위만 RTTI를 켜고 컴파일한다(3.3절 C++ 서드파티). 생략하면 `false`. C++ 번역 단위가 없는데 `true`면 manifest 오류 |
 | `exceptions`(선택, code 전용) | `true`면 이 라이브러리의 C++ 번역 단위만 C++ 예외를 켜고 컴파일한다. 내부 실패를 `throw`로 알리고 C API 경계에서 모두 잡는 라이브러리(Embree)에만 쓴다. 예외가 라이브러리 밖으로 나가면 안 된다. 규칙과 오류는 `rtti`와 같다([Ignis 14.10.2절](Ignis/14-Stages/14.10-IG5Details.ko.md), 결정 IGD69) |
+| `cStandard`(선택, code 전용) | `"c23"`이면 이 라이브러리의 C 번역 단위(`.c`)만 C23으로 컴파일한다(3.3절). 생략하면 C17이다. 다른 값을 적거나 `.c` 번역 단위가 없으면 manifest 오류다 |
 
 라이선스(`licenses`) 규칙:
 
@@ -112,6 +113,7 @@ Core/Source/Runtime/Compression/   Compression.Build.cs  Public/Compression/  Pr
   - Windows clang-cl: `/clang:-std=c17`과 `/TC`. C++ 전용 `/GR- /EHs-c- /Zc:__cplusplus /clang:-std=c++23 /TP`는 뺀다.
   - macOS·Android: compiler가 `clang++` driver이므로 소스 앞에 `-x c`를 둔다(없으면 C++로 처리하며 `-Werror`에서 실패).
     `-std=c17`을 쓰고 `-fno-rtti -fno-exceptions`는 뺀다.
+- 예외: manifest `cStandard: "c23"`인 라이브러리는 그 라이브러리의 `.c` 번역 단위만 C23으로 컴파일한다(`-std=c23`을 프로필의 `-std=c17` 뒤에 둔다. 마지막 인자가 이긴다). 표지(`NativeModuleInput.CStandard`)는 서드파티 모듈만 가질 수 있다. C23 표준 기능을 쓰는 원본에만 쓴다. 지금은 Open Image Denoise 하나다. 가중치 파일을 `#embed`로 넣는데, `#embed`는 C23의 기능이라 C17과 C++23에서는 확장 경고(`-Wc23-extensions`)가 난다([Ignis 14.15.5절](Ignis/14-Stages/14.15-IG7Details.ko.md), 결정 IGD155). 모든 C 원본을 C23으로 올리지 않는 것은 상류가 C23으로 시험하지 않은 라이브러리가 많고, `bool`이 키워드가 되는 등 뜻이 바뀌기 때문이다.
 - C++ 번역 단위의 인자는 이전과 byte 단위로 같다. action key가 인자를 포함하므로 바뀌면 모든 증분 빌드가 무효화된다.
   테스트가 C++ 인자 golden을 고정한다.
 - 증분 빌드의 header 추적에 `.c`를 포함한다(`lz4hc.c`가 `lz4.c`를 include).

@@ -6,6 +6,7 @@
   "globalState": true,
   "rtti": true,
   "exceptions": true,
+  "cStandard": "c23",
   "source": {
     "url": "https://github.com/RenderKit/oidn/releases/download/v2.5.1/oidn-2.5.1.src.tar.gz",
     "sha256": "e71fd043a70f1cc80e301d1b90df6c1f536098c4dd94baa612742f6db3369c36",
@@ -69,8 +70,8 @@
     "oidn-2.5.1/devices/cpu/cpu_pool.cpp",
     "oidn-2.5.1/devices/cpu/cpu_upsample.cpp",
     "oidn-2.5.1/devices/cpu/tasking.cpp",
-    "oidn-2.5.1/weights/rtlightmap_dir.cpp",
-    "oidn-2.5.1/weights/rtlightmap_hdr.cpp"
+    "oidn-2.5.1/weights/rtlightmap_dir.c",
+    "oidn-2.5.1/weights/rtlightmap_hdr.c"
   ],
   "ispcUnits": [
     "oidn-2.5.1/devices/cpu/color.ispc",
@@ -226,11 +227,11 @@
     "include/OpenImageDenoise/oidn.h": "ddc1d15aac1ae3632e1d101976799d7ef62eafcdff46ee2387e1c57a8ce26354",
     "include/OpenImageDenoise/oidn.hpp": "d6a3821153735619377875ef1e0f33cc72473b817074b622ab413fd8e12922d6",
     "weights/LICENSE.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
-    "weights/rtlightmap_dir.cpp": "99d4a1467bdab63c6c4796e334310493fd0bd7730cf9c59d6452ad48f6428ff8",
-    "weights/rtlightmap_dir.h": "de1d98d00631ddcc2d3c4df148e3695dd03be82a37c4c116ce315d493ed40a73",
+    "weights/rtlightmap_dir.c": "a020da4cfac3dcd9e4ba41c9753b3585b66dc9e308110ca64971cde0631db83e",
+    "weights/rtlightmap_dir.h": "67b45e2afe239906a09e430bfec5a9b5883bca328d6e783d8e6543e0883168af",
     "weights/rtlightmap_dir.tza": "3fa8be25ea8ef4db87d2db5b85df63cfb251ca736d1075b787c56a6cc9c8541c",
-    "weights/rtlightmap_hdr.cpp": "1e2ebc6d2025e5035da79e06bfedbe5ec4306ea5051970e7de7611d5ec24c5a9",
-    "weights/rtlightmap_hdr.h": "630622f60bc4adca70ee2b83e24a02c6b367433343c76a2496fe56acff779c02",
+    "weights/rtlightmap_hdr.c": "7d449e67cb35411b8bda9618630ea0019164ffa1dd9a678ade961b64f88fdf8f",
+    "weights/rtlightmap_hdr.h": "551e6b248dec65511e0b96fc7d075e92b03027276d67259a4614fe863d2005d7",
     "weights/rtlightmap_hdr.tza": "5f9757cb6a3d6c966cbd50dcd0cbffef88fe78f80cb7bf45ca99bcbd4ff1292d"
   },
   "pragmaDirectives": [
@@ -303,43 +304,13 @@
       "file": "devices/cpu/cpu_upsample.cpp",
       "line": 64,
       "text": "#pragma unroll(16)"
-    },
-    {
-      "file": "weights/rtlightmap_dir.cpp",
-      "line": 11,
-      "text": "#pragma clang diagnostic push"
-    },
-    {
-      "file": "weights/rtlightmap_dir.cpp",
-      "line": 12,
-      "text": "#pragma clang diagnostic ignored \"-Wc23-extensions\""
-    },
-    {
-      "file": "weights/rtlightmap_dir.cpp",
-      "line": 16,
-      "text": "#pragma clang diagnostic pop"
-    },
-    {
-      "file": "weights/rtlightmap_hdr.cpp",
-      "line": 11,
-      "text": "#pragma clang diagnostic push"
-    },
-    {
-      "file": "weights/rtlightmap_hdr.cpp",
-      "line": 12,
-      "text": "#pragma clang diagnostic ignored \"-Wc23-extensions\""
-    },
-    {
-      "file": "weights/rtlightmap_hdr.cpp",
-      "line": 16,
-      "text": "#pragma clang diagnostic pop"
     }
   ],
   "notes": [
     "Denoiser of the static lighting baker (Docs/Design/Ignis sections 14.15.5 and 14.15.6), the one UE GPU Lightmass uses. Only IgnisRunner calls it, so it is linked into the worker program and the tests.",
     "One instruction set per architecture (SSE4.2 or NEON) and vector width 8, so the result does not depend on the CPU or the thread count. The convolution assumes a vector width equal to the channel block (8) and adds negative offsets, so ispc asks for width 8 and 64 bit addressing (Docs/Design/BuildTargets section 3.12). The caller checks SSE4.2 before the first call.",
     "Every exception is caught at the C API: the library has no threads of its own and runs the work on the calling thread or in the caller's parallel loop.",
-    "weights/*.cpp embed the .tza files with #embed, which clang supports in C++23 as an extension; the pragmas of those two files allow it."
+    "weights/*.c embed the .tza files with #embed, a C23 feature, so cStandard selects C23 for the two C files. In C++23 and C17 it is an extension that clang warns about."
   ],
   "modifications": [
     {
@@ -523,7 +494,7 @@
       "reason": "Mark the anonymous structs, which are a language extension, with __extension__ (gnu-anonymous-struct and nested-anon-types warnings)."
     },
     {
-      "file": "weights/rtlightmap_dir.cpp",
+      "file": "weights/rtlightmap_dir.c",
       "upstreamSha256": null,
       "reason": "Added file: embeds rtlightmap_dir.tza in place of the array source the upstream build generates."
     },
@@ -533,7 +504,7 @@
       "reason": "Added file: declares the embedded weights."
     },
     {
-      "file": "weights/rtlightmap_hdr.cpp",
+      "file": "weights/rtlightmap_hdr.c",
       "upstreamSha256": null,
       "reason": "Added file: embeds rtlightmap_hdr.tza in place of the array source the upstream build generates."
     },

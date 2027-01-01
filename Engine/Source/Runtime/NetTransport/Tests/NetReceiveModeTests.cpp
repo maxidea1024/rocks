@@ -54,6 +54,10 @@ struct Party final : public NetConnectionClient {
 
     void OnStateChanged(NetConnection& connection, NetConnectionState state) noexcept override {
         opened += state == NetConnectionState::Open ? 1 : 0;
+        if (state == NetConnectionState::Open) {
+            connection.KeepCapturedMessages(); // 받은 메시지의 내용까지 견준다
+        }
+
         if (state == NetConnectionState::Closed) {
             ++closed;
             reason = connection.CloseReason();

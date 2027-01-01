@@ -6,7 +6,7 @@ ST5b(09장)의 기준이다. 셸의 Output Log 자리 패널(16.3절 4)을 실�
 
 | 사실 | 근거 | 설계에 주는 영향 |
 |---|---|---|
-| 로그 보기 부품 `OutputLog`(검색·Filters 메뉴 — 수준 묶음·분류, Mono 줄 목록, 경고·오류 색, 고르기·복사·Clear Log, 선택적 콘솔 입력)와 최근 로그 고리 `RingLogSink`(어느 스레드에서나 Write·Read, 판으로 다시 읽기)가 있다. 부품은 0.2초마다 판이 바뀌었을 때만 다시 읽는다 | `ToolElements/Logs/OutputLog.h`, `Core/Diagnostics/RingLogSink.h`, UI 툴킷 37장(OL1) | 셸은 연결만 한다(부품을 새로 만들지 않는다) |
+| 로그 보기 부품 `OutputLog`(검색·Filters 메뉴 — 수준 묶음·분류, Mono 줄 목록, 경고·오류 색, 고르기·복사·Clear Log, 선택적 콘솔 입력)와 최근 로그 고리 `RingLogSink`(어느 스레드에서나 Write·Read, 판으로 다시 읽기)가 있다. 부품은 0.2초마다 판이 바뀌었을 때만 다시 읽는다 | `ConsoleUi/OutputLog.h`(2027-01-01에 ToolElements에서 옮김 — [게임 안 콘솔](../GameConsole.ko.md) 2장), `Core/Diagnostics/RingLogSink.h`, UI 툴킷 37장(OL1) | 셸은 연결만 한다(부품을 새로 만들지 않는다) |
 | UiDemo는 도구 로그 시스템(`ApplicationContext::ToolLog`)에 고리 sink를 달고 Output Log 탭이 읽는다. 명령 해석(`help`·`clear`·`log`·CVar)은 앱 몫이다 | `Programs/UiDemo/Private/Main.cpp:237-260`, `OutputLogView.h` | Strata도 같은 길. Strata에는 아직 명령 체계가 없다 |
 | Strata 호스트는 `ToolLogging::Stderr`라 `ToolLog()`가 설치된 로그 시스템을 준다. 셸 인자 `EditorShellArgs`에는 로그 칸이 없다 | `Programs/RocksStrata/Private/Main.cpp:240-248`, `Launch/Application.h:181-183`, `EditorShellApi/EditorShell.h` | 호스트가 고리 sink를 만들어 셸에 넘긴다 |
 | `LogSystem::Flush`는 그때까지 넣은 기록이 sink에 닿을 때까지 기다린다(sink 콜백 밖) | `Core/Diagnostics/LogSystem.h:249` | self-test가 결정적으로 줄을 확인한다(시간 기다림 없음) |

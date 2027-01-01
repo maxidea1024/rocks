@@ -539,7 +539,7 @@ Result<void> MenuBar::RegisterAccelerators() noexcept {
     }
 
     if (added) {
-        added = (*app)->AddWindowCommands(list.Value());
+        added = (*app)->AddWindowAccelerators(list.Value());
     }
 
     if (added) {

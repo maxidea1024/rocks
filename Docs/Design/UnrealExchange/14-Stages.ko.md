@@ -50,6 +50,8 @@ ID는 이 문서가 부여한다(UX). 고정 구현 순서를 바꾸지 않으�
 | UX14b | Rocks | **구현(2026-12-28, 개정 94)** 스킨 메시 LOD 설정 에셋 임포트와 메시의 참조(27.2·27.3절 — `unreal_skeletal_mesh_lod_settings`). golden 시험은 UX14a의 묶음을 쓴다 | MeshAnimationAssets MA10c |
 | UX15a | UE | 물리 재질 마스크 추출(19.4절 — `PhysicalMaterialMask`, `data.mask`, 자기 시험 `RocksExport.PhysicalMaterialMaskExtraction`)과 golden 묶음 `GoldenMask.rxbundle` | UX9a |
 | UX15b | Rocks | 물리 재질 마스크 임포트(19.5절 — `unreal_physical_material_mask`), 머티리얼·인스턴스의 두 칸과 정적 메시의 표지(19.6절) | UX15a, 물리 PH15c |
+| UX16a | UE | 글꼴 추출: Offline `Font`의 글자 표·커닝·페이지 텍스처(이미 추출하는 `Texture2D`)와 Runtime 글꼴의 face 자료. 아직 설계 전 | UX2a |
+| UX16b | Rocks | 글꼴 임포트: UE 글꼴 → Rocks `Font`, 페이지는 머티리얼이 읽는 `<글꼴>_Page<n>` 패키지로 만든다([MaterialSystem 6.15](../MaterialSystem/06-IR/FontSamples.ko.md)). 끝나면 글꼴 노드와 인스턴스 글꼴 override가 `MissingUnrealDependency` 없이 이어진다. 아직 설계 전 | UX16a, UX4b |
 | IK7a, IK7b | 양쪽 | **구현(2026-12-28, 개정 91)** IK rig 추출, 설정 읽기 도구, 임포터 `unreal_ik_rig`(25.1절) | IkRig IK3 |
 | RTG9a, RTG9b | 양쪽 | **구현(2026-12-28, 개정 92)** 리타기터 추출, 임포터 `unreal_ik_retargeter`(26.1절) | IK7a, IK7b, PoseRetarget RTG6d |
 | IK7c | 양쪽 | **구현(2026-12-28, 개정 92)** golden 묶음 `GoldenRetarget.rxbundle`과 UE 자세 비교(12.3절, 26.7절) | IK7a, IK7b, RTG9a, RTG9b |

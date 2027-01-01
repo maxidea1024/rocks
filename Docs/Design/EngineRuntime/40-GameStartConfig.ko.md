@@ -183,6 +183,7 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
 |---|---|---|---|---|---|
 | `PhysicsWorldSubsystem`("Physics") | Physics | Inactive 외 | 없음 | 설정이 없으면 기본값 | 넣음 |
 | `BodyMaterialResolverSubsystem`("BodyMaterialResolver") | WorldIntegration | 소유자 기본 판정(16.4절) | `ComponentAssetLoader` 필수 | — | 넣음 |
+| `ParameterCollectionSubsystem`("ParameterCollections") | WorldIntegration | 기본 판정 | 없음 | 에셋 관리자가 없으면 쓰기와 읽기가 `Unsupported`다(MaterialSystem 9.8절) | 넣음 |
 | `RenderSceneSubsystem`("RenderScene") | WorldIntegration | 기본 판정 | 없음 | `RenderSceneEngineSubsystem`이 없으면 장면 연결 없이 돈다 | 넣음 |
 | `AudioWorldSubsystem`("Audio") | EngineAudio | 기본 판정 | 없음 | `AudioEngineSubsystem`이 없으면 빈 handle이다. 소리를 내려면 호스트가 `EngineConfig::subsystems`에 `AudioEngineSubsystem`을 둔다 | 넣음 |
 | `ComponentAssetLoader` | EngineAssets | 기본 판정 | 없음 | `EngineAssetsSubsystem`이 없으면 적재 없이 돈다 | 넣음 |

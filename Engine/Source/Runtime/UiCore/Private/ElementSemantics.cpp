@@ -248,6 +248,11 @@ SharedPtr<TextInputService> Element::FindTextInputService() const noexcept {
     return host ? host->TextInput() : SharedPtr<TextInputService>{};
 }
 
+SharedPtr<TextInputService> Element::FindTextInputService(uint32 user) const noexcept {
+    const UiHostServices* host = FindUiHostServices();
+    return host && host->AllowsTextInput(user) ? host->TextInput() : SharedPtr<TextInputService>{};
+}
+
 FrameTime Element::FindFrameTime() const noexcept {
     const UiHostServices* host = FindUiHostServices();
     return host ? host->Time() : FrameTime{};

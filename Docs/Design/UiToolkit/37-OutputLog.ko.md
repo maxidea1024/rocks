@@ -8,7 +8,7 @@
 | UE 5.8 | Rocks | 비고 |
 |---|---|---|
 | `FOutputLogHistory`(FOutputDevice — 최근 메시지 보관) | Core `RingLogSink`(Core/Diagnostics) | 어느 스레드의 로그든 받는다. 고리(가득 차면 가장 오래된 것부터 덮는다) |
-| `SOutputLog` | ToolElements `OutputLog`(ToolElements/Logs) | 위 줄(검색·Filters) + 목록 + 콘솔 입력 |
+| `SOutputLog` | ConsoleUi `OutputLog`(2027-01-01에 ToolElements에서 옮김 — [게임 안 콘솔](../GameConsole.ko.md)) | 위 줄(검색·Filters) + 목록 + 콘솔 입력 |
 | `SConsoleInputBox` | UiFramework `SuggestionTextBox`(31.7) | 제안·이력은 앱 콜백 |
 | `"Log.Normal"`·`"Log.Warning"`·`"Log.Error"`(StarshipCoreStyle.cpp 900–914행 — Mono 9, Foreground·Warning·Error) | `OutputLogStyle`(UiCore, 앱 스타일 키 "OutputLog") | 바탕 Recessed(UE "Log.TextBox") |
 | Filters 메뉴 — Verbosity(Messages·Warnings·Errors 줄마다 `SSegmentedControl` None·Filtered·All), Categories("Category Filters" 하위 메뉴: Show All 토글 + 이름순 분류 체크) | 같은 구성(MenuBuilder 위젯 줄 + `SegmentedControl`, 하위 메뉴·체크 항목) | SOutputLog.cpp 1944–2150행 |

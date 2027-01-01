@@ -29,6 +29,9 @@ constexpr AssetId MossTexture{Guid{0x5654, 4}};
 constexpr AssetId GoneTexture{Guid{0x5654, 5}};
 constexpr StringView MossText = "Texture2D'/Game/바위/T_이끼 \"젖음\"'";
 constexpr StringView RockText = "Texture2D'/Game/T_Rock'";
+constexpr AssetId CaptionFont{Guid{0x5654, 6}};
+// 페이지를 가르는 글자가 경로에도 있다.
+constexpr StringView CaptionText = "Font'/Game/F_Caption,FontPage=7)'";
 constexpr StringView WarmText = "ColorCurveAsset'/Game/C_Warm'";
 
 // 텍스처 하나와 커브 하나를 아는 글 바꾸기다.
@@ -39,6 +42,7 @@ MaterialInstanceAssetText KnownAssets() noexcept {
             return asset == GoneTexture ? Result<void>::Failure(ErrorCode::NotFound)
                                         : out.TryAppend(asset == RockTexture   ? RockText
                                                         : asset == MossTexture ? MossText
+                                                        : asset == CaptionFont ? CaptionText
                                                                                : WarmText);
         });
     assets.read = Delegate<Result<AssetId>(StringView, MaterialInstanceCell)>::CreateLambda(
@@ -46,6 +50,10 @@ MaterialInstanceAssetText KnownAssets() noexcept {
             const bool isMoss = text == MossText;
             const bool isTexture =
                 cell == MaterialInstanceCell::Texture && (isMoss || text == RockText);
+            if (cell == MaterialInstanceCell::Font && text == CaptionText) {
+                return Result<AssetId>::Success(CaptionFont);
+            }
+
             const bool isCurve = cell == MaterialInstanceCell::Curve && text == WarmText;
             return isTexture || isCurve
                        ? Result<AssetId>::Success(isTexture ? (isMoss ? MossTexture : RockTexture)
@@ -172,6 +180,45 @@ TEST(MaterialInstanceValueText_KeepsKorean) {
                                        KnownAssets(), read));
     REQUIRE(read.edits.Size() == 1 && read.unreadable == 0);
     CHECK(read.edits[0].value.value.asset == MossTexture.value);
+}
+
+// 글꼴은 에셋과 페이지를 함께 적고 읽는다. 하나라도 없으면 읽지 않는다.
+TEST(MaterialInstanceValueText_KeepsFontPages) {
+    SystemAllocator allocator;
+    ValueRows source(allocator);
+    REQUIRE(source.Add("Caption", MaterialInstanceCell::Font));
+    source.rows[0].own.value.asset = CaptionFont.value;
+    source.rows[0].own.value.fontPage = 2;
+    const String text = source.Write();
+    CHECK(text.View() == "Caption.Override=True,Caption.Value=\"(FontValue=Font\\'/Game/"
+                         "F_Caption,FontPage=7)\\',FontPage=2)\"");
+    source.rows[0].own.value = {};
+    MaterialInstanceValueEdits read(allocator);
+    REQUIRE(ReadMaterialInstanceValues(source.rows.View(), source.chosen.View(), text.View(),
+                                       KnownAssets(), read));
+    REQUIRE(read.edits.Size() == 1 && read.unreadable == 0);
+    CHECK(read.edits[0].value.value.asset == CaptionFont.value);
+    CHECK(read.edits[0].value.value.fontPage == 2);
+
+    const struct {
+        StringView value;
+        bool isRead;
+    } cases[] = {{"(FontValue=None,FontPage=1)", true},
+                 {"(FontValue=None)", false},
+                 {"(FontPage=1)", false},
+                 {"(FontValue=None,FontPage=x)", false},
+                 {"(FontValue=None,FontPage=1", false},
+                 {"None", false}};
+    for (const auto& item : cases) {
+        String written(allocator);
+        REQUIRE(written.TryAppend("Caption.Override=True,Caption.Value=\"") &&
+                written.TryAppend(item.value) && written.TryAppend("\""));
+        MaterialInstanceValueEdits result(allocator);
+        REQUIRE(ReadMaterialInstanceValues(source.rows.View(), source.chosen.View(), written.View(),
+                                           KnownAssets(), result));
+        CHECK(result.edits.Size() == (item.isRead ? 1u : 0u));
+        CHECK(result.unreadable == (item.isRead ? 0u : 1u));
+    }
 }
 
 // 지운 에셋의 줄은 빠지고 세어진다. 나머지 줄은 그대로 복사한다.

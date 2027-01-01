@@ -1,7 +1,6 @@
 #include "ShellDrawers.h"
 
 #include "../Console/ConsoleInput.h"
-#include "../Console/ShellConsole.h"
 #include "ShellPanelButton.h"
 
 #include <EditorFramework/Commands/GenericCommandIds.h>
@@ -9,10 +8,11 @@
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 
+#include <ConsoleUi/ConsoleSession.h>
+#include <ConsoleUi/OutputLog.h>
 #include <Core/Diagnostics/Log.h>
 #include <Localization/Loc.h>
 #include <ToolElements/Drawers/DrawerBar.h>
-#include <ToolElements/Logs/OutputLog.h>
 #include <UiCore/KeyChord.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/FontStyle.h>
@@ -80,7 +80,7 @@ ShellDrawers::~ShellDrawers() noexcept {
     }
 }
 
-Result<void> ShellDrawers::AddOutputLog(StringView panel, ShellConsole* console) noexcept {
+Result<void> ShellDrawers::AddOutputLog(StringView panel, ui::ConsoleSession* console) noexcept {
     console_ = console != nullptr && console->IsAvailable() ? console : nullptr;
     outputLog_ = PanelDrawer{.id = OutputLogDrawerId,
                              .buttonText = OutputLogDrawerText,
@@ -223,7 +223,8 @@ Result<void> ShellDrawers::ToggleAssets() noexcept {
     return bar_->Toggle(assets_->id.View());
 }
 
-Result<SharedPtr<ui::Element>> ShellDrawers::MakeConsoleInput(ShellConsole& console) noexcept {
+Result<SharedPtr<ui::Element>>
+ShellDrawers::MakeConsoleInput(ui::ConsoleSession& console) noexcept {
     auto input = SharedPtr<ConsoleInput>::TryMake(allocator_, allocator_);
     if (!input) {
         return Result<SharedPtr<ui::Element>>::Failure(input.Error());
