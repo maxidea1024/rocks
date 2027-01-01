@@ -30,6 +30,12 @@ struct VirtualShadowMap;
 ROCKS_RENDERER_API uint32 VirtualShadowMapsTouching(Span<const VirtualShadowMap> maps,
                                                     const Vec3d& center, double radius) noexcept;
 
+// 인스턴스 하나의 행 | 플래그를 맵 하나에 맞게 고친 것이다(9.7절). 셰이더의 같은 이름 함수
+// (VirtualShadowOverlap.rsh)의 기준 구현이고 시험이 쓴다. disableDistanceSquared는 GPU Scene
+// 항목의 GpuSceneWorldOffsetFloat4.y다.
+ROCKS_RENDERER_API uint32 VirtualShadowRowInMap(uint32 row, float disableDistanceSquared,
+                                                const VirtualShadowMap& map) noexcept;
+
 // 가상 그림자에 그리는 인스턴스 하나다. 광원마다 이 목록이 하나 있다.
 struct VirtualShadowCaster {
     // GPU Scene 행 | culling 후보의 플래그(Shared/PolyteCullLayout.h)다.
@@ -45,6 +51,8 @@ struct VirtualShadowMeshRow {
     uint32 first = 0;
     uint32 upright = 0;
     uint32 mirrored = 0;
+    // 행의 첫 GPU Scene 행이다. 묶음의 자리는 이만큼 뺀 값이다.
+    uint32 firstGpuRow = 0;
 };
 
 // 그림자를 드리우는 지형 component 하나다. 늘 인스턴스 하나다.
@@ -122,6 +130,11 @@ public:
         return terrainRows_.View();
     }
 
+    // 고른 것 가운데 제자리에서 늘 변하는 물체(VirtualShadowSceneState::Deforms)가 있는가다.
+    bool HasDeforming() const noexcept {
+        return hasDeforming_;
+    }
+
 private:
     struct Row {
         uint32 row = 0;
@@ -151,6 +164,7 @@ private:
     Array<VirtualShadowMeshRow> meshRows_;
     Array<VirtualShadowCaster> meshCasters_;
     Array<VirtualShadowTerrainRow> terrainRows_;
+    bool hasDeforming_ = false;
 };
 
 } // namespace rocks::render

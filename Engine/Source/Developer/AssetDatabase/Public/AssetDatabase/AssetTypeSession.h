@@ -98,6 +98,15 @@ inline constexpr StringView AssetTypeModules[] = {"Animation",
                                                   "Font",
                                                   "Hlod"};
 
+// 레벨에 놓는 타입을 가졌지만 에셋 타입 모듈(AssetTypeModules)만으로는 올라온다고 볼 수 없는
+// 모듈이다(Docs/Design/Ignis 14.16.5절, Docs/Design/Plume/10-Renderers/10.20-Pu6eSandboxScene.ko.md
+// PUD457). 레벨을 여는 호스트가 쓴다: 에셋 명령(AssetCommandlets StartLevelTypeModules)과 원천
+// 호스트의 프로젝트 세션(EditorAssetSourceProject). 레벨에 놓는 Actor나 Component를 가진 모듈을
+// 새로 만들면 여기와 두 모듈의 Build.cs 의존에 더한다. 빠지면 그 타입이 있는 레벨이 읽기 전용으로
+// 열려, 레벨을 여는 명령이 거절하고 원천 호스트는 레벨을 저장하지 못한다.
+inline constexpr StringView LevelTypeModules[] = {"Ai", "EnginePlume", "ScriptWorld",
+                                                  "WorldStreaming"};
+
 // 에셋 타입 등록 세션이다(ModuleLoader 3.11절): 에셋 타입 모듈(AssetTypeModules — AssetRuntime은 그
 // 의존)을 시작하고 이 TypeRegistry의 타입 등록기를 붙인다. Name pool도 둔다. 소멸이 등록기를 떼고
 // Registry·pool을 닫는다. 에셋 명령(AssetCommandlets)과 에디터 셸(EditorFramework)이 쓴다.

@@ -15,7 +15,9 @@ class ParticleAllocationEstimate;
 
 // 이미터 하나의 실행 설정이다(Docs/Design/Plume/08-Simulation/08.16-Pu5bSimulationCore.ko.md
 // 8.16.2절, PUD133). 자산 PlumeEmitterVersion의 같은 이름 필드에서 온다(변환은 PU5h).
-// - simTarget: PU5b는 Cpu만 돈다. Gpu면 그 이미터는 Disabled이고 경고 로그를 낸다(PUD136).
+// - simTarget: Cpu만 돈다(GPU 실행은 PU9c). Gpu면 그 이미터는 Disabled이고 경고 로그를 낸다
+//   (PUD136). 컴파일 결과의 GPU kernel 유무(hasGpuKernel)와 맞아야 한다 — 다르면 Disabled + 어긋남
+//   경고다(08.27.4절).
 // - interpolatedSpawn: 컴파일 결과 입자 생성 역할(ParticleSpawnInterpolated인가)과 맞아야 한다.
 //   다르면 Disabled + 경고다(08.18.4절 — PUD136의 보간 부분은 PU5d2에서 지웠다).
 // - localSpace·determinism: 엔진 값 Emitter.LocalSpace·Emitter.Determinism의 공급 값이다(단계

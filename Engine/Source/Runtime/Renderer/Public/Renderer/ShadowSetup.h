@@ -394,6 +394,10 @@ ROCKS_RENDERER_API void ApplyShadowResolution(const RenderLightDesc& light,
                                               const ShadowSettings& settings,
                                               ShadowViewSetup& setup) noexcept;
 
+// 구의 화면 반지름(픽셀)을 구할 때 (반지름 ÷ 카메라까지의 거리)에 곱하는 값이다(UE ScreenScale).
+// 직교 화면은 폭을 보지 않고 시야각 90°인 화면처럼 잰다. 그림자의 해상도와 fade를 정할 때만 쓴다.
+ROCKS_RENDERER_API double ShadowScreenScale(const RenderView& view) noexcept;
+
 // local 광원의 view 화면 반지름(픽셀)이다(UE GetEffectiveScreenRadius — spot은 원뿔 끝 내접 구,
 // point는 반경 구).
 ROCKS_RENDERER_API double LocalLightScreenRadius(const RenderView& view,

@@ -127,6 +127,7 @@ struct Bench {
                 Mat4d::Translation(Vec3d(1000.0, static_cast<double>(index) * 300.0 - 300.0, 0.0));
             desc.sectionMaterials = Span<const render::RenderMaterialId>(&Surface, 1);
             desc.flags |= render::RenderInstanceCastShadow | flags[index];
+            desc.worldPositionOffsetDisableDistance = worldOffsetDisableDistance;
             adds[index] = {render::RenderInstanceId{SlotHandle{index, 1}}, desc};
         }
 
@@ -218,6 +219,8 @@ struct Bench {
     uint64 frame = 0;
     RenderLightDesc lights[LightCount];
     uint32 flags[InstanceCount] = {};
+    // 물체의 WPO를 끄는 거리(cm)다. 0이면 끄지 않는다.
+    double worldOffsetDisableDistance = 0.0;
 };
 
 } // namespace rocks::virtual_shadow_renderer_bench

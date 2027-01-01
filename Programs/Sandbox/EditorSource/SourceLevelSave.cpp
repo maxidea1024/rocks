@@ -276,6 +276,11 @@ bool SaveSourceShowcaseLevel(Allocator& allocator, ModuleLoader& modules,
         return FailLevelSave(levelPath, "the showcase could not be created", made.Error());
     }
 
+    // 레벨이 참조할 쇼케이스 에셋을 먼저 저장한다(PUD451 — 실패하면 레벨을 쓰지 않는다).
+    if (auto assets = made.Value()->SaveAssets(lock); !assets) {
+        return FailLevelSave(levelPath, "the showcase assets could not be saved", assets.Error());
+    }
+
     auto worldSettings = ResolveSaveWorldSettings(project.Types(), settings, levelPath);
     if (!worldSettings) {
         return false;

@@ -45,13 +45,17 @@ Result<void> EventCheckAddIdMessage(PlumeCompiledSystem& result, PlumeCompileMes
     return EventCheckAddMessage(result, code, text.Value().View(), emitter);
 }
 
-// output이 handler의 처리기 출력 노드인지 본다(꺼지지 않은 Plume.Output, 역할 ParticleEvent,
-// stageId == handler — 꺼진 노드는 자산 요청처럼 없는 것으로 본다). 맞으면 빈 값, 아니면
-// OutputNodeMissing, 노드 property를 읽지 못하면(손상) InvalidNodeProperties다(조용히
-// OutputNodeMissing으로 바꾸지 않는다). 오류: OutOfMemory.
-Result<Optional<PlumeCompileMessageCode>> EventCheckOutput(const PlumeSystemCompileRequest& request,
-                                                           const nodegraph::GraphDocument& document,
-                                                           Guid output, Guid handler) noexcept {
+// 처리기 수 필드에 음수가 있는가.
+bool EventCheckHasNegativeCount(const PlumeSystemCompileEventHandler& handler) noexcept {
+    return handler.spawnNumber < 0 || handler.maxEventsPerFrame < 0 || handler.minSpawnNumber < 0;
+}
+
+} // namespace
+
+Result<Optional<PlumeCompileMessageCode>>
+PlumeCheckStageOutput(const PlumeSystemCompileRequest& request,
+                      const nodegraph::GraphDocument& document, Guid output, Guid stage,
+                      PlumeScriptRole role) noexcept {
     using Out = Result<Optional<PlumeCompileMessageCode>>;
     auto outputType = request.registry.Names().TryFind(PlumeNodeTypeName(PlumeNodeKind::Output));
     const nodegraph::GraphReadView view(document, request.registry);
@@ -71,29 +75,21 @@ Result<Optional<PlumeCompileMessageCode>> EventCheckOutput(const PlumeSystemComp
                    : Out::Success(PlumeCompileMessageCode::InvalidNodeProperties);
     }
 
-    auto role = reader.Value().ReadInteger("role", static_cast<int64>(PlumeScriptRole::Module));
+    auto nodeRole = reader.Value().ReadInteger("role", static_cast<int64>(PlumeScriptRole::Module));
     auto stageId = reader.Value().ReadGuid("stageId", Guid{});
-    if (!role || !stageId) {
-        const bool outOfMemory = (!role && role.Error() == ErrorCode::OutOfMemory) ||
+    if (!nodeRole || !stageId) {
+        const bool outOfMemory = (!nodeRole && nodeRole.Error() == ErrorCode::OutOfMemory) ||
                                  (!stageId && stageId.Error() == ErrorCode::OutOfMemory);
         return outOfMemory ? Out::Failure(ErrorCode::OutOfMemory)
                            : Out::Success(PlumeCompileMessageCode::InvalidNodeProperties);
     }
 
-    if (role.Value() != static_cast<int64>(PlumeScriptRole::ParticleEvent) ||
-        !(stageId.Value() == handler)) {
+    if (nodeRole.Value() != static_cast<int64>(role) || !(stageId.Value() == stage)) {
         return Out::Success(PlumeCompileMessageCode::OutputNodeMissing);
     }
 
     return Out::Success(Optional<PlumeCompileMessageCode>());
 }
-
-// 처리기 수 필드에 음수가 있는가.
-bool EventCheckHasNegativeCount(const PlumeSystemCompileEventHandler& handler) noexcept {
-    return handler.spawnNumber < 0 || handler.maxEventsPerFrame < 0 || handler.minSpawnNumber < 0;
-}
-
-} // namespace
 
 int32 PlumeEventSourceSlot(const PlumeSystemCompileRequest& request, usize emitterIndex,
                            const PlumeSystemCompileEventHandler& handler) noexcept {
@@ -136,7 +132,8 @@ Result<void> PlumeCheckEventHandlers(const PlumeSystemCompileRequest& request, u
 
         // 문서가 없는 활성 이미터는 이미터 검사가 이미 OutputNodeMissing을 냈다.
         if (emitter.document != nullptr) {
-            auto checked = EventCheckOutput(request, *emitter.document, handler.output, handler.id);
+            auto checked = PlumeCheckStageOutput(request, *emitter.document, handler.output,
+                                                 handler.id, PlumeScriptRole::ParticleEvent);
             if (!checked) {
                 return Result<void>::Failure(checked.Error());
             }

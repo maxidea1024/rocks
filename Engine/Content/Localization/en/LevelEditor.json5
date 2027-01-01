@@ -686,6 +686,9 @@
     "Outliner.CurrentFolder.Mark.ToolTip": {
       "source": "This is your current folder. New actors you create will appear here."
     },
+    "Outliner.CurrentFolder.Name.ToolTip": {
+      "source": "{Folder}\nThis is your current folder. New actors you create will appear here."
+    },
     "Outliner.Drag.Actors": {
       "source": "{Count, plural, one {# actor} other {# actors}}",
       "args": {

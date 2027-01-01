@@ -24,6 +24,8 @@ void UseVirtualShadowMaterialView(VirtualShadowWindow window) {
     MaterialPassInvRenderSize = (1.0 / size).xx;
     // SV_Position은 창의 화소다.
     MaterialPassViewRectMin = -float2(window.page * VirtualShadowPageTexels);
+    // 물체를 층에 나눈 culling과 같은 값이다.
+    MaterialPassWorldOffsetRange = LoadVirtualShadowMapFloat(window.map, VirtualShadowMapWorldOffsetRange);
 }
 
 // 이 mip에서 거리 1 cm(직교는 어디서나)에 있는 1 cm의 texel 수다.

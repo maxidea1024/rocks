@@ -145,7 +145,7 @@ void RenderScene::ApplyInstanceLods(const SceneChangeList& changes, RenderMeshTa
             MarkDirty(row, frame);
         }
 
-        shapeFrame_[row] = frame;
+        MarkRowShape(row, frame);
     }
 }
 

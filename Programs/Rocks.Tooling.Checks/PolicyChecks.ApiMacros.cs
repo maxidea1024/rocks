@@ -155,6 +155,25 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/WorldIntegration/Private/Rendering/TerrainTextureEdits.h",
         // 시험이 문화권 CVar를 직접 등록한다(EngineModular 링크).
         "Engine/Source/Runtime/TextCatalog/Private/TextCatalogSettings.h",
+        // 시험이 굽기의 가리는 모양을 쿠킹 함수로 만든 메시와 견준다(Ignis — EngineModular 링크).
+        "Engine/Source/Developer/MeshTools/Private/MeshDisplacementInput.h",
+        "Engine/Source/Developer/MeshTools/Private/StaticMeshCookReference.h",
+        // 시험이 화소 모양이 바뀌는 머티리얼을 IR에서 직접 가려낸다(VirtualShadows 9.7절 — EngineModular 링크).
+        "Engine/Source/Developer/MaterialCompiler/Private/Generation/PixelShapeQueries.h",
+        // 시험이 가상 그림자의 래스터 입력을 만들고 마스크를 쓰는 광원을 직접 고른다(VirtualShadows 6.1절 — EngineModular 링크).
+        "Engine/Source/Runtime/Renderer/Private/EngineComputeDispatch.h",
+        "Engine/Source/Runtime/Renderer/Private/PostPassHelpers.h",
+        "Engine/Source/Runtime/Renderer/Private/VirtualShadowMaskLights.h",
+        // NetWorldReplication.h의 inline 함수가 부른다(GameNetworking 7.28절 — EngineModular 링크).
+        "Engine/Source/Runtime/NetGame/Private/NetActorDependencies.h",
+        // 시험이 클립보드의 DIB를 OS 없이 바꿔 본다(EngineModular 링크).
+        "Engine/Source/Runtime/PlatformWindow/Private/Common/ClipboardDib.h",
+        // 시험이 복제 컨테이너의 같음을 세션 없이 견준다(ScriptRuntime 56장 — EngineModular 링크).
+        "Engine/Source/Runtime/SparksVm/Private/VmValues.h",
+        // 시험이 글꼴 페이지 머티리얼의 수명을 컴포넌트 없이 돌린다(Font 18.5절 — EngineModular 링크).
+        "Engine/Source/Runtime/WorldText/Private/TextRenderPageMaterials.h",
+        // 시험이 식생 타입의 에셋 hook을 모듈 로드 없이 건다(Foliage 8.8절 — EngineModular 링크).
+        "Engine/Plugins/Runtime/Foliage/Source/FoliageTools/Private/Cook/FoliageTypeHooks.h",
         // 시험이 임포터의 읽기 함수를 직접 부른다(EngineModular 링크).
         "Engine/Plugins/Importers/GltfImporter/Source/GltfImporter/Private/GltfDocument.h",
         "Engine/Plugins/Importers/GltfImporter/Source/GltfImporter/Private/GltfMeshReader.h",
@@ -437,6 +456,9 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/PlumeCompiler/Private/PlumeSystemCompileKeyBytes.h",
         // 시험이 너겟 위 컴파일 캐시를 쿠킹 처리기 없이 직접 만든다(Plume PU5h3b2 — 8.22.12절).
         "Engine/Source/Developer/PlumeCook/Private/PlumeNuggetCompileCache.h",
+        // 시험이 컬렉션 읽기 모으기와 미리 연 해석기를 직접 부른다(Plume PU11a1 — 12.11절, EngineModular 링크).
+        "Engine/Source/Developer/PlumeCook/Private/PlumeCookCollectionReads.h",
+        "Engine/Source/Developer/PlumeCook/Private/PlumeCookCollectionResolver.h",
         // 시험이 ParticleRead 실행 객체를 실패하는 할당자로 직접 만든다(Plume PU8f5 — 9.16.11절, EngineModular 링크).
         "Engine/Source/Runtime/Plume/Private/PlumeParticleReadPortRuntime.h",
         // 시험이 Camera 실행 객체를 실패하는 할당자로 직접 만든다(Plume PU8g1 — 9.18.10절, 위 ParticleRead와 같은 까닭).
@@ -525,8 +547,10 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/PolyteBuild/Private/PolyteWorkMesh.h",
         "Engine/Source/Runtime/NetGame/Private/NetComponentWriter.h",
         "Engine/Source/Runtime/PlumeRender/Private/PlumeRendererStates.h",
-        "Engine/Source/Runtime/PlumeRender/Private/PlumeSpriteFrameBuilder.h",
-        "Engine/Source/Runtime/PlumeRender/Private/PlumeSpriteMaterials.h",
+        "Engine/Source/Runtime/PlumeRender/Private/PlumeParticleFrameBuilder.h",
+        // 시험이 World 등록부 에셋 찾기와 Ribbon 정점 다시 만들기를 직접 부른다(Plume PU6 — 10.21절, EngineModular 링크).
+        "Engine/Source/Runtime/PlumeRender/Private/PlumeRegistryAssetLookup.h",
+        "Engine/Source/Runtime/PlumeRender/Private/PlumeRibbonVertexUpdate.h",
         "Engine/Source/Runtime/Renderer/Private/RendererVirtualShadowDraws.h",
         "Engine/Source/Runtime/TextLayoutBackend/Private/TextLibraries.h",
         "Engine/Source/Runtime/WebBrowserChromium/Private/ChromiumFactory.h",

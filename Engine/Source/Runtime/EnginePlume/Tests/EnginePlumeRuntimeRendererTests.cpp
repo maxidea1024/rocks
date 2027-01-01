@@ -18,6 +18,8 @@
 #include <Plume/PlumeBounds.h>
 #include <Plume/PlumeEmitterInstance.h>
 #include <Plume/PlumeLightRendererProperties.h>
+#include <Plume/PlumeMaterialScalarParameter.h>
+#include <Plume/PlumeMaterialStaticBoolParameter.h>
 #include <Plume/PlumeMeshRendererProperties.generated.h>
 #include <Plume/PlumeMeshRendererProperties.h>
 #include <Plume/PlumeMeshRendererSetup.h>
@@ -68,6 +70,13 @@ constexpr const char* RibbonCustomWarning =
 constexpr const char* RibbonTilingWarning =
     "Plume ribbon renderer {Renderer} UV{Channel} tiling length is 0; the channel uses a U scale "
     "of 1";
+constexpr int32 RibbonLateHint = 4;
+constexpr const char* RibbonParameterWarning =
+    "Plume ribbon renderer {Index} of {Label} binds slot {Slot} to non-particle {Name}; ribbons "
+    "read particle attributes only and the binding is ignored";
+constexpr const char* StaticBoolWarning =
+    "Plume {Kind} renderer {Renderer} has {Count} static bool material parameters; they need a "
+    "cooked material instance and are not applied yet";
 constexpr const char* NoMeshWarning =
     "Plume mesh renderer {Index} of {Label} has no mesh; it is not created";
 constexpr const char* PortWarning =
@@ -506,6 +515,95 @@ TEST(EnginePlume_RuntimeDataRibbonWarnings) {
     CHECK(logs.Count(RibbonTilingWarning) == 3);
 }
 
+// PU7e1b: Ribbon·Mesh 실행 설정은 그리기 설정·enabled 리더·머티리얼 덮어쓰기 사본을 가진다(Mesh는
+// material·User binding 없음). Ribbon의 입자가 아닌 binding은 binding마다 경고 한 번이고(PUD466),
+// static bool 목록은 렌더러마다 경고 한 번이다(PUD438). 그리기 순서 원소는 종류와 종류 목록 안
+// 번호를 가진다(10.21.2절).
+TEST(EnginePlume_RuntimeDataRibbonMeshCopies) {
+    BatchLogs logs;
+    LogInstallScope installed(logs.logs);
+    HandOptions options;
+    options.positions = true;
+    RuntimeSource source(options);
+    const StringView emitter = "A";
+    PlumeRibbonRendererProperties ribbon(TestAllocator());
+    ribbon.facingMode = PlumeRibbonFacingMode::CustomSideVector;
+    ribbon.drawDirection = PlumeRibbonDrawDirection::BackToFront;
+    ribbon.castShadows = false;
+    ribbon.useGeometryNormals = false;
+    ribbon.motionVectorSetting = PlumeRendererMotionVectorSetting::Disable;
+#if ROCKS_WITH_EDITOR_DATA
+    ribbon.includeInHitProxy = false;
+#endif
+    REQUIRE(PlumeSetBindingName(ribbon.colorBinding, "User.Tint",
+                                PlumeRendererSourceMode::Particles, emitter));
+    REQUIRE(PlumeSetBindingName(ribbon.enabledBinding, "User.State",
+                                PlumeRendererSourceMode::Particles, emitter));
+    PlumeMaterialScalarParameter scalar;
+    scalar.value = 2.0f;
+    REQUIRE(ribbon.materialParameters.scalarParameters.TryPushBack(scalar));
+    REQUIRE(ribbon.materialParameters.staticBoolParameters.TryPushBack(
+        PlumeMaterialStaticBoolParameter()));
+    ribbon.sortOrderHint = RibbonLateHint;
+    MeshRendererScene scene;
+    REQUIRE(scene.ready);
+    PlumeMeshRendererProperties& mesh = *scene.renderer;
+    mesh.motionVectorSetting = PlumeRendererMotionVectorSetting::Precise;
+#if ROCKS_WITH_EDITOR_DATA
+    mesh.includeInHitProxy = false;
+#endif
+    REQUIRE(PlumeSetBindingName(mesh.enabledBinding, "User.State",
+                                PlumeRendererSourceMode::Particles, emitter));
+    REQUIRE(mesh.materialParameters.scalarParameters.TryPushBack(scalar));
+    REQUIRE(mesh.materialParameters.scalarParameters.TryPushBack(scalar));
+    REQUIRE(mesh.materialParameters.staticBoolParameters.TryPushBack(
+        PlumeMaterialStaticBoolParameter()));
+    const PlumeRendererProperties* renderers[] = {&ribbon, &mesh};
+    PlumeSlotRenderers slots[1];
+    slots[0].renderers = renderers;
+    PlumeSystemRuntimeInput input = source.Input();
+    input.emitterRenderers = slots;
+    MissingLookup lookup;
+    input.meshBounds = &lookup;
+    auto made = MakePlumeSystemRuntimeData(source.Compiled(), input, TestAllocator());
+    REQUIRE(made);
+    const PlumeSystemRuntimeData& data = *made.Value();
+    REQUIRE(data.ribbonRenderers.Size() == 1);
+    REQUIRE(data.meshRenderers.Size() == 1);
+
+    const PlumeRuntimeRibbonRenderer& ribbonRuntime = data.ribbonRenderers[0];
+    CHECK(ribbonRuntime.draw.facingMode == PlumeRibbonFacingMode::CustomSideVector);
+    CHECK(ribbonRuntime.draw.drawDirection == PlumeRibbonDrawDirection::BackToFront);
+    CHECK(!ribbonRuntime.draw.castShadows);
+    CHECK(!ribbonRuntime.draw.useGeometryNormals);
+    CHECK(ribbonRuntime.draw.motionVectorSetting == PlumeRendererMotionVectorSetting::Disable);
+    CHECK(ribbonRuntime.draw.includeInHitProxy == !ROCKS_WITH_EDITOR_DATA);
+    CHECK(ribbonRuntime.enabled.Count() == 1);
+    REQUIRE(ribbonRuntime.material.entries.Size() == 1);
+    CHECK(ribbonRuntime.material.entries[0].kind == PlumeSpriteMaterialValueKind::Scalar);
+    CHECK(ribbonRuntime.material.entries[0].value.x == 2.0f);
+    CHECK(ribbonRuntime.material.user.Count() == 1);
+    CHECK(logs.Count(RibbonParameterWarning) == 1);
+
+    const PlumeRuntimeMeshRenderer& meshRuntime = data.meshRenderers[0];
+    CHECK(meshRuntime.settings.motionVectorSetting == PlumeRendererMotionVectorSetting::Precise);
+    CHECK(meshRuntime.settings.includeInHitProxy == !ROCKS_WITH_EDITOR_DATA);
+    CHECK(meshRuntime.enabled.Count() == 1);
+    CHECK(meshRuntime.material.material.IsNull());
+    CHECK(meshRuntime.material.userBinding.IsEmpty());
+    CHECK(meshRuntime.material.entries.Size() == 2);
+    CHECK(logs.Count(StaticBoolWarning) == 2);
+
+    // 그리기 순서: Mesh(hint 0)가 Ribbon(RibbonLateHint)보다 앞이다.
+    REQUIRE(data.rendererDrawOrder.Size() == 2);
+    CHECK(data.rendererDrawOrder[0].kind == PlumeRendererKind::Mesh);
+    CHECK(data.rendererDrawOrder[0].index == 0);
+    CHECK(data.rendererDrawOrder[0].renderer == 1);
+    CHECK(data.rendererDrawOrder[1].kind == PlumeRendererKind::Ribbon);
+    CHECK(data.rendererDrawOrder[1].index == 0);
+    CHECK(data.rendererDrawOrder[1].renderer == 0);
+}
+
 // PU7c: Light 렌더러는 모으기 설정(노출 혼합은 프로젝트 기본값)과 두 리더를 가진다. Emitter 소스
 // 모드의 이미터 이름(Emitter.X → A.X)은 인스턴스 layout에 이름·타입이 있으면 인스턴스 속성, 없으면
 // Default이고, System 속성·노출 User도 근원이다. enabled binding이 bool이 아니면 Zero 원소 하나,
@@ -687,7 +785,8 @@ TEST(EnginePlume_RuntimeDataMeshSettings) {
 }
 
 // Registry 메시 그리기 정보 찾기: null·StaticMesh 아님은 NotFound, LOD 없음은 NoRenderData, 있으면
-// LOD 수·minLod·섹션이 쓰는 슬롯(슬롯 밖 번호는 빈 머티리얼)이다. IsMaterial은 머티리얼만 참이다.
+// LOD 수·minLod·섹션이 쓰는 슬롯(슬롯 밖 번호는 빈 머티리얼)·LOD마다 화면 크기(10.21.5절)다.
+// IsMaterial은 머티리얼만, IsLiveMesh는 정적 메시만 참이다.
 TEST(EnginePlume_RegistryMeshRenderInfoLookup) {
     MeshRendererScene scene;
     REQUIRE(scene.ready);
@@ -714,6 +813,8 @@ TEST(EnginePlume_RegistryMeshRenderInfoLookup) {
     REQUIRE(mesh.renderData.lods[0].sections.TryPushBack(section));
     section.materialIndex = FarSlot;
     REQUIRE(mesh.renderData.lods[1].sections.TryPushBack(section));
+    mesh.renderData.lods[0].screenSize = 1.0f;
+    mesh.renderData.lods[1].screenSize = 0.25f;
     mesh.minLod.defaultValue = InfoMinLod;
     const bool slotted =
         asset_test::WithBorrow<StaticMesh>(registry, scene.mesh, [&](StaticMesh& owner) {
@@ -734,14 +835,27 @@ TEST(EnginePlume_RegistryMeshRenderInfoLookup) {
     REQUIRE(found.Value() == PlumeMeshRenderInfoStatus::Found);
     CHECK(info.lodCount == 2);
     CHECK(info.minLod == InfoMinLod);
+    REQUIRE(info.lodScreenSizes.Size() == 2);
+    CHECK(info.lodScreenSizes[0] == 1.0f);
+    CHECK(info.lodScreenSizes[1] == 0.25f);
     REQUIRE(info.slots.Size() == FarSlot + 1);
     CHECK(info.slots[0].used && info.slots[0].material == material);
     CHECK(!info.slots[1].used && info.slots[1].material.IsNull());
     // 번호 2는 메시 슬롯(두 개) 밖이라 기본 머티리얼(빈 handle)이다.
     CHECK(info.slots[FarSlot].used && info.slots[FarSlot].material.IsNull());
 
+    // 찾지 못하면 앞 값을 지운다.
+    found = lookup.Find(ObjectHandle{}, info);
+    REQUIRE(found);
+    CHECK(info.lodCount == 0);
+    CHECK(info.slots.IsEmpty());
+    CHECK(info.lodScreenSizes.IsEmpty());
+
     CHECK(lookup.IsMaterial(material));
     CHECK(!lookup.IsMaterial(scene.mesh));
+    CHECK(lookup.IsLiveMesh(scene.mesh));
+    CHECK(!lookup.IsLiveMesh(material));
+    CHECK(!lookup.IsLiveMesh(ObjectHandle{}));
     CHECK(!lookup.IsMaterial(ObjectHandle{}));
 }
 

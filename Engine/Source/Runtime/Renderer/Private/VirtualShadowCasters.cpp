@@ -56,6 +56,20 @@ uint32 VirtualShadowMapsTouching(Span<const VirtualShadowMap> maps, const Vec3d&
     return touched;
 }
 
+uint32 VirtualShadowRowInMap(uint32 row, float disableDistanceSquared,
+                             const VirtualShadowMap& map) noexcept {
+    if ((row & polyte_layout::PolyteOffsetByDistance) == 0) {
+        return row;
+    }
+
+    // 맵 자료에 들어가는 값과 견준다.
+    const bool stops = disableDistanceSquared > 0.0f &&
+                       disableDistanceSquared < static_cast<float>(map.worldOffsetRange);
+    const uint32 wrong = stops ? polyte_layout::PolyteDeforms | polyte_layout::PolyteAlwaysVisible
+                               : polyte_layout::PolyteDrawsStatic;
+    return row & ~(polyte_layout::PolyteOffsetByDistance | wrong);
+}
+
 VirtualShadowCasters::VirtualShadowCasters(Allocator& allocator, const RenderScene& scene,
                                            const PolyteRowSource& polyte,
                                            const VirtualShadowSceneState& state) noexcept
@@ -111,10 +125,12 @@ Result<void> VirtualShadowCasters::Append(const Row& entry) noexcept {
     const bool twoSided =
         entry.polyte && (scene_->Flags(row) & RenderInstanceCastShadowTwoSided) != 0;
     const uint32 flags =
+        (entry.polyte ? polyte_layout::PolyteDrawsShadow : 0u) |
         (twoSided ? polyte_layout::PolyteDrawsTwoSided : 0u) |
         (scene_->HasUnboundedWorldOffset(row) ? polyte_layout::PolyteAlwaysVisible : 0u) |
         (state_->IsStatic(row) ? polyte_layout::PolyteDrawsStatic : 0u) |
-        (state_->Deforms(row) ? polyte_layout::PolyteDeforms : 0u);
+        (state_->Deforms(row) ? polyte_layout::PolyteDeforms : 0u) |
+        (state_->IsOffsetByDistance(row) ? polyte_layout::PolyteOffsetByDistance : 0u);
     const VisibleInstanceGroup* const group = chunks_.Find(row);
     const auto append = [&](InstanceFacing facing) noexcept {
         const usize first = out.Size();
@@ -133,6 +149,8 @@ Result<void> VirtualShadowCasters::Append(const Row& entry) noexcept {
 
             (void)out.TryPushBack(VirtualShadowCaster{gpuRow | flags, maps});
         });
+        hasDeforming_ =
+            hasDeforming_ || (out.Size() != first && (flags & polyte_layout::PolyteDeforms) != 0);
         return static_cast<uint32>(out.Size() - first);
     };
     if (entry.polyte) {
@@ -143,6 +161,7 @@ Result<void> VirtualShadowCasters::Append(const Row& entry) noexcept {
     VirtualShadowMeshRow mesh;
     mesh.row = row;
     mesh.first = static_cast<uint32>(out.Size());
+    mesh.firstGpuRow = drawn.FirstRow();
     mesh.upright = append(InstanceFacing::Upright);
     mesh.mirrored = append(InstanceFacing::Mirrored);
     return mesh.upright + mesh.mirrored == 0 ? Result<void>::Success()
@@ -173,13 +192,15 @@ Result<void> VirtualShadowCasters::SelectTerrain(Span<const VirtualShadowMap> ma
 
         const uint32 flags =
             (table.HasUnboundedWorldOffset(row) ? polyte_layout::PolyteAlwaysVisible : 0u) |
-            (table.WorldOffsetActive(row) ? polyte_layout::PolyteDeforms
-                                          : polyte_layout::PolyteDrawsStatic);
+            (table.ShapeChanges(row) ? polyte_layout::PolyteDeforms
+                                     : polyte_layout::PolyteDrawsStatic);
         if (auto pushed = terrainRows_.TryPushBack(
                 VirtualShadowTerrainRow{row, {table.GpuRow(row) | flags, touched}});
             !pushed) {
             return pushed;
         }
+
+        hasDeforming_ = hasDeforming_ || (flags & polyte_layout::PolyteDeforms) != 0;
     }
 
     return Result<void>::Success();
@@ -196,6 +217,7 @@ Result<void> VirtualShadowCasters::Collect(Span<const VirtualShadowMap> maps,
     meshRows_.Clear();
     meshCasters_.Clear();
     terrainRows_.Clear();
+    hasDeforming_ = false;
     Result<void> status = SelectRows(maps, rules, rows);
     if (status) {
         status = SelectVirtualShadowInstances(*scene_, maps, rules.distanceViews, groupRows_.View(),

@@ -1,5 +1,6 @@
-#include "ShaderPreprocessorInternal.h"
+#include "ShaderLexedSource.h"
 
+#include <Base/PlacementNew.h>
 #include <Platform/Memory.h>
 
 // 매크로 정의와 전개다(C 표준 6.10.3). 재귀 금지는 숨김 집합으로 한다: 객체형 전개 결과의 집합은
@@ -13,8 +14,6 @@ constexpr StringView VariadicName("__VA_ARGS__");
 constexpr StringView DefinedName("defined");
 constexpr StringView LineName("__LINE__");
 constexpr StringView FileName("__FILE__");
-// 결정성을 깨는 내장 이름이다(SC3).
-constexpr StringView NondeterministicNames[] = {"__DATE__", "__TIME__", "__TIMESTAMP__"};
 // __LINE__ 값의 최대 자릿수(uint32)다.
 constexpr usize MaxLineDigits = 10;
 
@@ -22,18 +21,8 @@ bool IsReservedMacroName(StringView name) noexcept {
     return name == DefinedName || name == LineName || name == FileName || name == VariadicName;
 }
 
-bool IsNondeterministicName(StringView name) noexcept {
-    for (const StringView candidate : NondeterministicNames) {
-        if (name == candidate) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 // name이 매크로 인자 이름이면 그 색인, 아니면 IndexNone이다.
-usize ParameterIndex(const Macro& macro, const Token& token) noexcept {
+usize ParameterIndex(const MacroDefinition& macro, const Token& token) noexcept {
     if (macro.kind != MacroKind::Function || token.kind != TokenKind::Identifier) {
         return IndexNone;
     }
@@ -47,7 +36,11 @@ usize ParameterIndex(const Macro& macro, const Token& token) noexcept {
     return IndexNone;
 }
 
-bool SameDefinition(const Macro& left, const Macro& right) noexcept {
+bool SameDefinition(const MacroDefinition& left, const MacroDefinition& right) noexcept {
+    if (&left == &right) {
+        return true;
+    }
+
     if (left.kind != right.kind || left.variadic != right.variadic ||
         left.parameters.Size() != right.parameters.Size() ||
         left.body.Size() != right.body.Size()) {
@@ -114,7 +107,7 @@ bool AddArgument(Allocator& allocator, MacroArguments& arguments) noexcept {
 
 // tokens[open]이 '('인 호출의 인자를 모은다. close에 ')' 색인을 둔다.
 bool CollectArguments(Context& context, Array<Token>& tokens, usize open, TokenFeeder* feeder,
-                      const Macro& macro, const Token& name, MacroArguments& arguments,
+                      const MacroDefinition& macro, const Token& name, MacroArguments& arguments,
                       usize& close) noexcept {
     if (!AddArgument(context.allocator, arguments)) {
         return context.OutOfMemory(name.line);
@@ -237,12 +230,13 @@ bool Stringize(Context& context, Span<const Token> argument, uint32 line, Token&
     return true;
 }
 
-// '##': 두 토큰을 이어 토큰 하나를 만든다.
-bool Paste(Context& context, const Token& left, const Token& right, Token& out) noexcept {
+// '##': 두 토큰을 이어 토큰 하나를 만든다. line은 매크로를 부른 줄(오류 위치)이다.
+bool Paste(Context& context, const Token& left, const Token& right, uint32 line,
+           Token& out) noexcept {
     const usize bytes = left.text.ByteCount() + right.text.ByteCount();
     char* storage = static_cast<char*>(context.scratch.Allocate(bytes));
     if (storage == nullptr) {
-        return context.OutOfMemory(left.line);
+        return context.OutOfMemory(line);
     }
 
     usize used = 0;
@@ -251,13 +245,15 @@ bool Paste(Context& context, const Token& left, const Token& right, Token& out) 
     const StringView text(storage, used);
     TokenKind kind = TokenKind::Other;
     if (!IsSingleToken(text, kind)) {
-        return context.Fail(ShaderSourceError::InvalidPaste, left.line,
+        return context.Fail(ShaderSourceError::InvalidPaste, line,
                             "pasting does not form a valid preprocessing token", text);
     }
 
     out = left;
     out.text = text;
     out.kind = kind;
+    // 만든 이름은 왼쪽 토큰의 이름이 아니다. 표에 없으면 그 이름의 매크로도 없다.
+    out.symbol = kind == TokenKind::Identifier ? context.symbols.Find(text) : 0u;
     return true;
 }
 
@@ -302,9 +298,9 @@ bool AppendTokens(Array<Token>& out, Span<const Token> tokens, bool leadingSpace
 
 // 본문을 인자로 바꾸고(#·##·인자 미리 전개) 숨김 집합 hideSet을 단다. 결과의 첫 토큰은 이름 토큰의
 // 공백을 이어받고 모든 토큰의 줄은 호출 줄이다.
-bool Substitute(Context& context, const Macro& macro, MacroArguments* arguments, const Token& name,
-                uint32 hideSet, uint32 depth, Array<Token>& out) noexcept {
-    const Array<Token>& body = macro.body;
+bool Substitute(Context& context, const MacroDefinition& macro, MacroArguments* arguments,
+                const Token& name, uint32 hideSet, uint32 depth, Array<Token>& out) noexcept {
+    const Span<const Token> body = macro.body;
     for (usize index = 0; index < body.Size(); ++index) {
         const Token& token = body[index];
         const bool pasteNext = index + 1 < body.Size() && IsPunctuator(body[index + 1], "##");
@@ -351,7 +347,7 @@ bool Substitute(Context& context, const Macro& macro, MacroArguments* arguments,
             }
 
             Token pasted;
-            if (!Paste(context, out[out.Size() - 1], rightTokens[0], pasted)) {
+            if (!Paste(context, out[out.Size() - 1], rightTokens[0], name.line, pasted)) {
                 return false;
             }
 
@@ -414,6 +410,7 @@ bool Substitute(Context& context, const Macro& macro, MacroArguments* arguments,
 
         token.hideSet = merged;
         token.line = name.line;
+        token.serial = name.serial;
         token.space = StringView();
         bytes += token.text.ByteCount() + 1;
         out[kept++] = token;
@@ -456,6 +453,7 @@ bool LineToken(Context& context, const Token& name, Token& out) noexcept {
     out = name;
     out.text = StringView(storage, count);
     out.kind = TokenKind::Number;
+    out.symbol = 0;
     return true;
 }
 
@@ -473,30 +471,24 @@ bool FileToken(Context& context, const Token& name, Token& out) noexcept {
     storage[used++] = '"';
     out = name;
     out.text = StringView(storage, used);
+    out.symbol = 0;
     out.kind = TokenKind::String;
     return true;
 }
 
-// 매크로를 등록한다. 이미 같은 이름이 있으면 같은 내용일 때만 그대로 둔다.
-bool RegisterMacro(Context& context, Macro&& macro, uint32 line) noexcept {
-    if (const Macro* existing = context.FindMacro(macro.name)) {
-        if (SameDefinition(*existing, macro)) {
-            return true;
-        }
-
-        return context.Fail(ShaderSourceError::MacroRedefined, line,
-                            "macro redefined with a different definition", macro.name);
-    }
-
-    macro.id = static_cast<uint32>(context.macros.Size()) + 1;
-    const StringView name = macro.name;
-    if (!context.macros.TryPushBack(Move(macro)) ||
-        !context.macroIndex.InsertOrAssign(name, static_cast<uint32>(context.macros.Size() - 1))) {
-        return context.OutOfMemory(line);
-    }
-
-    return true;
-}
+// 내장 매크로의 정의다.
+constexpr MacroDefinition LineDefinition{.name = LineName,
+                                         .parameters = {},
+                                         .body = {},
+                                         .symbol = LineSymbol,
+                                         .kind = MacroKind::Line,
+                                         .variadic = false};
+constexpr MacroDefinition FileDefinition{.name = FileName,
+                                         .parameters = {},
+                                         .body = {},
+                                         .symbol = FileSymbol,
+                                         .kind = MacroKind::File,
+                                         .variadic = false};
 
 } // namespace preprocess_macro_detail
 
@@ -652,53 +644,92 @@ void HideSets::Reset() noexcept {
     sets_.Clear();
 }
 
-bool DefineBuiltins(Context& context) noexcept {
+bool RegisterMacro(Context& context, const MacroDefinition& definition, uint32 line) noexcept {
     using namespace preprocess_macro_detail;
-    Macro line(context.allocator);
-    line.name = LineName;
-    line.kind = MacroKind::Line;
-    Macro file(context.allocator);
-    file.name = FileName;
-    file.kind = MacroKind::File;
-    return RegisterMacro(context, Move(line), 0) && RegisterMacro(context, Move(file), 0);
-}
+    const uint32 symbol = definition.symbol;
+    if (const Macro* existing = context.FindMacro(symbol)) {
+        if (SameDefinition(*existing->definition, definition)) {
+            return true;
+        }
 
-bool DefineMacro(Context& context, Span<const Token> tokens, uint32 line) noexcept {
-    using namespace preprocess_macro_detail;
-    if (tokens.IsEmpty() || tokens[0].kind != TokenKind::Identifier) {
-        return context.Fail(ShaderSourceError::InvalidMacroDefinition, line,
-                            "macro name must be an identifier");
+        return context.Fail(ShaderSourceError::MacroRedefined, line,
+                            "macro redefined with a different definition", definition.name);
     }
 
-    if (IsReservedMacroName(tokens[0].text)) {
-        return context.Fail(ShaderSourceError::InvalidMacroDefinition, line,
-                            "this name cannot be defined as a macro", tokens[0].text);
+    const uint32 id = static_cast<uint32>(context.macros.Size()) + 1;
+    if (symbol >= context.macroBySymbol.Size()) {
+        const usize first = context.macroBySymbol.Size();
+        const usize needed = static_cast<usize>(symbol) + 1;
+        const usize grown = first * 2 > needed ? first * 2 : needed;
+        if (!context.macroBySymbol.TryResize(grown)) {
+            return context.OutOfMemory(line);
+        }
+
+        for (usize index = first; index < grown; ++index) {
+            context.macroBySymbol[index] = 0;
+        }
     }
 
-    Macro macro(context.allocator);
-    if (!context.persistent.Copy(tokens[0].text, macro.name)) {
+    if (!context.macros.TryPushBack(Macro{&definition, id})) {
         return context.OutOfMemory(line);
     }
 
+    context.macroBySymbol[symbol] = id;
+    return true;
+}
+
+bool DefineBuiltins(Context& context) noexcept {
+    using namespace preprocess_macro_detail;
+    return RegisterMacro(context, LineDefinition, 0) && RegisterMacro(context, FileDefinition, 0);
+}
+
+bool ParseMacroDefinition(Span<const Token> tokens, StringView path, uint32 line, TextArena& arena,
+                          MacroDefinition& out, ShaderSourceStatus& status) noexcept {
+    using namespace preprocess_macro_detail;
+    const auto fail = [&](ShaderSourceError code, StringView message,
+                          StringView detail = StringView()) noexcept {
+        status = source_detail::MakeSourceStatus(code, path, line, message, detail);
+        return false;
+    };
+    const auto outOfMemory = [&]() noexcept {
+        return fail(ShaderSourceError::OutOfMemory, "out of memory");
+    };
+    if (tokens.IsEmpty() || tokens[0].kind != TokenKind::Identifier) {
+        return fail(ShaderSourceError::InvalidMacroDefinition, "macro name must be an identifier");
+    }
+
+    if (IsReservedMacroName(tokens[0].text)) {
+        return fail(ShaderSourceError::InvalidMacroDefinition,
+                    "this name cannot be defined as a macro", tokens[0].text);
+    }
+
+    out = MacroDefinition{};
+    out.name = tokens[0].text;
+    out.symbol = tokens[0].symbol;
     usize index = 1;
     if (index < tokens.Size() && IsPunctuator(tokens[index], "(") && !tokens[index].leadingSpace) {
-        macro.kind = MacroKind::Function;
+        out.kind = MacroKind::Function;
         ++index;
+        // 인자의 수는 남은 토큰 수를 넘지 않는다.
+        StringView* parameters = static_cast<StringView*>(
+            arena.Allocate((tokens.Size() - index) * sizeof(StringView), alignof(StringView)));
+        if (parameters == nullptr) {
+            return outOfMemory();
+        }
+
+        usize count = 0;
         bool closed = false;
         bool expectName = true;
         while (index < tokens.Size()) {
             const Token& token = tokens[index++];
-            if (IsPunctuator(token, ")") && (!expectName || macro.parameters.IsEmpty())) {
+            if (IsPunctuator(token, ")") && (!expectName || count == 0)) {
                 closed = true;
                 break;
             }
 
             if (expectName && IsPunctuator(token, "...")) {
-                macro.variadic = true;
-                if (!macro.parameters.TryPushBack(VariadicName)) {
-                    return context.OutOfMemory(line);
-                }
-
+                out.variadic = true;
+                ::new (static_cast<void*>(parameters + count++)) StringView(VariadicName);
                 if (index < tokens.Size() && IsPunctuator(tokens[index], ")")) {
                     ++index;
                     closed = true;
@@ -708,19 +739,14 @@ bool DefineMacro(Context& context, Span<const Token> tokens, uint32 line) noexce
             }
 
             if (expectName && token.kind == TokenKind::Identifier && token.text != VariadicName) {
-                for (const StringView parameter : macro.parameters) {
-                    if (parameter == token.text) {
-                        return context.Fail(ShaderSourceError::InvalidMacroDefinition, line,
-                                            "duplicate macro parameter name", token.text);
+                for (usize known = 0; known < count; ++known) {
+                    if (parameters[known] == token.text) {
+                        return fail(ShaderSourceError::InvalidMacroDefinition,
+                                    "duplicate macro parameter name", token.text);
                     }
                 }
 
-                StringView name;
-                if (!context.persistent.Copy(token.text, name) ||
-                    !macro.parameters.TryPushBack(name)) {
-                    return context.OutOfMemory(line);
-                }
-
+                ::new (static_cast<void*>(parameters + count++)) StringView(token.text);
                 expectName = false;
                 continue;
             }
@@ -734,48 +760,49 @@ bool DefineMacro(Context& context, Span<const Token> tokens, uint32 line) noexce
         }
 
         if (!closed) {
-            return context.Fail(ShaderSourceError::InvalidMacroDefinition, line,
-                                "invalid macro parameter list", macro.name);
+            return fail(ShaderSourceError::InvalidMacroDefinition, "invalid macro parameter list",
+                        out.name);
         }
+
+        out.parameters = Span<const StringView>(parameters, count);
     }
 
-    for (; index < tokens.Size(); ++index) {
-        Token token = tokens[index];
-        if (!context.persistent.Copy(token.text, token.text)) {
-            return context.OutOfMemory(line);
-        }
+    const usize bodySize = tokens.Size() - index;
+    Token* body = static_cast<Token*>(arena.Allocate(bodySize * sizeof(Token), alignof(Token)));
+    if (body == nullptr) {
+        return outOfMemory();
+    }
 
+    for (usize position = 0; position < bodySize; ++position) {
+        Token token = tokens[index + position];
         token.space = StringView();
         token.hideSet = 0;
         token.line = 0;
-        if (!macro.body.TryPushBack(token)) {
-            return context.OutOfMemory(line);
-        }
+        token.serial = 0;
+        ::new (static_cast<void*>(body + position)) Token(token);
     }
 
-    const Array<Token>& body = macro.body;
-    if (!body.IsEmpty() &&
-        (IsPunctuator(body[0], "##") || IsPunctuator(body[body.Size() - 1], "##"))) {
-        return context.Fail(ShaderSourceError::InvalidMacroDefinition, line,
-                            "'##' cannot appear at either end of a macro expansion", macro.name);
+    out.body = Span<const Token>(body, bodySize);
+    if (bodySize != 0 && (IsPunctuator(body[0], "##") || IsPunctuator(body[bodySize - 1], "##"))) {
+        return fail(ShaderSourceError::InvalidMacroDefinition,
+                    "'##' cannot appear at either end of a macro expansion", out.name);
     }
 
-    for (usize position = 0; position < body.Size(); ++position) {
+    for (usize position = 0; position < bodySize; ++position) {
         const Token& token = body[position];
-        if (token.kind == TokenKind::Identifier && token.text == VariadicName && !macro.variadic) {
-            return context.Fail(ShaderSourceError::InvalidMacroDefinition, line,
-                                "__VA_ARGS__ can only appear in a variadic macro", macro.name);
+        if (token.kind == TokenKind::Identifier && token.text == VariadicName && !out.variadic) {
+            return fail(ShaderSourceError::InvalidMacroDefinition,
+                        "__VA_ARGS__ can only appear in a variadic macro", out.name);
         }
 
-        if (macro.kind == MacroKind::Function && IsPunctuator(token, "#") &&
-            (position + 1 >= body.Size() ||
-             ParameterIndex(macro, body[position + 1]) == IndexNone)) {
-            return context.Fail(ShaderSourceError::InvalidMacroDefinition, line,
-                                "'#' is not followed by a macro parameter", macro.name);
+        if (out.kind == MacroKind::Function && IsPunctuator(token, "#") &&
+            (position + 1 >= bodySize || ParameterIndex(out, body[position + 1]) == IndexNone)) {
+            return fail(ShaderSourceError::InvalidMacroDefinition,
+                        "'#' is not followed by a macro parameter", out.name);
         }
     }
 
-    return RegisterMacro(context, Move(macro), line);
+    return true;
 }
 
 bool DefinePredefined(Context& context, StringView name, StringView value) noexcept {
@@ -790,7 +817,12 @@ bool DefinePredefined(Context& context, StringView name, StringView value) noexc
                             "define name must be an identifier", name);
     }
 
-    if (context.FindMacro(name) != nullptr) {
+    uint32 symbol = 0;
+    if (!context.symbols.Intern(Span<const StringView>(&name, 1), Span<uint32>(&symbol, 1))) {
+        return context.OutOfMemory(0);
+    }
+
+    if (context.FindMacro(symbol) != nullptr) {
         return context.Fail(ShaderSourceError::DuplicateDefine, 0, "define is given twice", name);
     }
 
@@ -819,7 +851,22 @@ bool DefinePredefined(Context& context, StringView name, StringView value) noexc
         return context.Fail(ShaderSourceError::InvalidDefine, 0, "define value is not valid", name);
     }
 
-    if (!DefineMacro(context, tokens.View(), 0)) {
+    for (Token& token : tokens) {
+        if (token.kind == TokenKind::Identifier &&
+            !context.symbols.Intern(Span<const StringView>(&token.text, 1),
+                                    Span<uint32>(&token.symbol, 1))) {
+            return context.OutOfMemory(0);
+        }
+    }
+
+    void* memory = context.persistent.Allocate(sizeof(MacroDefinition), alignof(MacroDefinition));
+    if (memory == nullptr) {
+        return context.OutOfMemory(0);
+    }
+
+    MacroDefinition* definition = ::new (memory) MacroDefinition;
+    if (!ParseMacroDefinition(tokens.View(), context.path, 0, context.persistent, *definition,
+                              context.status)) {
         if (context.status.code == ShaderSourceError::InvalidMacroDefinition) {
             context.status.code = ShaderSourceError::InvalidDefine;
         }
@@ -827,7 +874,7 @@ bool DefinePredefined(Context& context, StringView name, StringView value) noexc
         return false;
     }
 
-    return true;
+    return RegisterMacro(context, *definition, 0);
 }
 
 bool UndefineMacro(Context& context, Span<const Token> tokens, uint32 line) noexcept {
@@ -842,7 +889,10 @@ bool UndefineMacro(Context& context, Span<const Token> tokens, uint32 line) noex
                             "this name cannot be undefined", tokens[0].text);
     }
 
-    (void)context.macroIndex.Erase(tokens[0].text);
+    if (tokens[0].symbol < context.macroBySymbol.Size()) {
+        context.macroBySymbol[tokens[0].symbol] = 0;
+    }
+
     return true;
 }
 
@@ -866,14 +916,14 @@ bool ExpandTokens(Context& context, Array<Token>& tokens, TokenSink& sink, Token
             continue;
         }
 
-        if (IsNondeterministicName(token.text)) {
+        if (token.symbol >= FirstNondeterministicSymbol &&
+            token.symbol <= LastNondeterministicSymbol) {
             return context.Fail(ShaderSourceError::NondeterministicMacro, token.line,
                                 "nondeterministic built-in macro is not supported", token.text);
         }
 
-        const uint32* found = context.macroIndex.Find(token.text);
-        const Macro* macro = found != nullptr ? &context.macros[*found] : nullptr;
-        if (macro == nullptr || context.hideSets.Contains(token.hideSet, macro->id)) {
+        const Macro* found = context.FindMacro(token.symbol);
+        if (found == nullptr || context.hideSets.Contains(token.hideSet, found->id)) {
             if (!sink.Put(token)) {
                 return context.status ? context.OutOfMemory(token.line) : false;
             }
@@ -882,6 +932,8 @@ bool ExpandTokens(Context& context, Array<Token>& tokens, TokenSink& sink, Token
             continue;
         }
 
+        const uint32 macroId = found->id;
+        const MacroDefinition* macro = found->definition;
         if (macro->kind == MacroKind::Line || macro->kind == MacroKind::File) {
             Token value;
             if (!(macro->kind == MacroKind::Line ? LineToken(context, token, value)
@@ -936,7 +988,7 @@ bool ExpandTokens(Context& context, Array<Token>& tokens, TokenSink& sink, Token
             hideSet = token.hideSet;
         }
 
-        if (!context.hideSets.Add(hideSet, macro->id, hideSet)) {
+        if (!context.hideSets.Add(hideSet, macroId, hideSet)) {
             return context.OutOfMemory(token.line);
         }
 

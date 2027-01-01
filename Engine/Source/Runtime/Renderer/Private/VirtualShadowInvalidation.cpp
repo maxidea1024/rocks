@@ -3,7 +3,6 @@
 #include <Core/Math/MathUtility.h>
 #include <Renderer/VirtualShadowCasters.h>
 #include <Renderer/VirtualShadowCoarsePages.h>
-#include <Shared/VirtualShadowPageLayout.h>
 #include <Task/ParallelFor.h>
 
 namespace rocks::render {
@@ -17,9 +16,8 @@ constexpr usize MinBatchChanges = 256;
 uint32 DynamicMapsOf(Span<const VirtualShadowMap> maps) noexcept {
     uint32 wanted = 0;
     for (usize index = 0; index < maps.Size(); ++index) {
-        const bool cached = maps[index].mask == virtual_shadow_layout::VirtualShadowNone ||
-                            HasVirtualShadowCoarsePages(maps[index]);
-        wanted |= cached ? 1u << index : 0u;
+        // 받는 곳 mask로 거르는 맵의 동적 층은 프레임마다 새로 그린다.
+        wanted |= CullsByVirtualShadowMask(maps[index]) ? 0u : 1u << index;
     }
 
     return wanted;
@@ -35,22 +33,40 @@ bool Applies(const VirtualShadowChange& change,
                                                      : (change.views >> light.viewSlot & 1u) != 0;
 }
 
-// 광원마다 맵 전체를 버리는 것 하나를 더한다.
-Result<void> AppendWholeMaps(Span<const VirtualShadowMap> maps,
-                             Span<const VirtualShadowInvalidationLight> lights, bool touchesStatic,
-                             Array<VirtualShadowInvalidation>& out) noexcept {
-    for (const VirtualShadowInvalidationLight& light : lights) {
-        VirtualShadowInvalidation whole;
-        whole.firstMap = light.firstMap;
-        whole.maps = touchesStatic ? AllMapsOf(light.mapCount)
-                                   : DynamicMapsOf(maps.Slice(light.firstMap, light.mapCount));
-        whole.touchesStatic = touchesStatic;
-        whole.wholeMaps = true;
-        if (whole.maps == 0) {
-            continue;
+bool AnyFillsHole(Span<const VirtualShadowChange> changes) noexcept {
+    for (const VirtualShadowChange& change : changes) {
+        if (change.fillsHole) {
+            return true;
         }
+    }
 
-        if (auto pushed = out.TryPushBack(whole); !pushed) {
+    return false;
+}
+
+// 광원 하나의 맵 전체를 버리는 것을 더한다.
+Result<void> AppendWholeMaps(Span<const VirtualShadowMap> maps,
+                             const VirtualShadowInvalidationLight& light, bool touchesStatic,
+                             Array<VirtualShadowInvalidation>& out) noexcept {
+    VirtualShadowInvalidation whole;
+    whole.firstMap = light.firstMap;
+    whole.maps = touchesStatic ? AllMapsOf(light.mapCount)
+                               : DynamicMapsOf(maps.Slice(light.firstMap, light.mapCount));
+    whole.touchesStatic = touchesStatic;
+    whole.wholeMaps = true;
+    return whole.maps != 0 ? out.TryPushBack(whole) : Result<void>::Success();
+}
+
+// 목록이 넘쳤다. 모든 광원의 맵 전체를 버린다. 변화를 미루는 광원은 빠진 물체가 있을 때만 버리고,
+// 아니면 미룬다.
+Result<void> AppendAllLights(Span<const VirtualShadowMap> maps,
+                             Span<const VirtualShadowInvalidationLight> lights, bool fillsHoles,
+                             Array<VirtualShadowInvalidation>& out,
+                             Array<uint32>& deferred) noexcept {
+    for (usize number = 0; number < lights.Size(); ++number) {
+        const bool waits = lights[number].frozen && !fillsHoles;
+        if (auto pushed = waits ? deferred.TryPushBack(static_cast<uint32>(number))
+                                : AppendWholeMaps(maps, lights[number], true, out);
+            !pushed) {
             return pushed;
         }
     }
@@ -64,13 +80,23 @@ Result<void> AppendVirtualShadowInvalidations(Span<const VirtualShadowMap> maps,
                                               Span<const VirtualShadowInvalidationLight> lights,
                                               Span<const VirtualShadowChange> changes,
                                               WorkerScheduler& scheduler,
-                                              Array<VirtualShadowInvalidation>& out) noexcept {
+                                              Array<VirtualShadowInvalidation>& out,
+                                              Array<uint32>& deferred) noexcept {
     using namespace virtual_shadow_invalidation;
+    const usize first = out.Size();
+    for (const VirtualShadowInvalidationLight& light : lights) {
+        if (light.redraws) {
+            if (auto added = AppendWholeMaps(maps, light, true, out); !added) {
+                return added;
+            }
+        }
+    }
+
     if (changes.IsEmpty()) {
         return Result<void>::Success();
     }
 
-    const usize first = out.Size();
+    const usize firstDeferred = deferred.Size();
     Allocator& allocator = out.GetAllocator();
     // 정적 층에 닿는 것은 out에 바로 넣고, 동적 층만 닿는 것은 따로 모아 뒤에 넣는다.
     Array<VirtualShadowInvalidation> moving(allocator);
@@ -80,7 +106,12 @@ Result<void> AppendVirtualShadowInvalidations(Span<const VirtualShadowMap> maps,
     }
 
     bool movingOverflows = false;
-    for (const VirtualShadowInvalidationLight& light : lights) {
+    for (usize number = 0; number < lights.Size(); ++number) {
+        const VirtualShadowInvalidationLight& light = lights[number];
+        if (light.redraws) {
+            continue;
+        }
+
         const Span<const VirtualShadowMap> lightMaps = maps.Slice(light.firstMap, light.mapCount);
         const uint32 dynamicMaps = DynamicMapsOf(lightMaps);
         const auto visit = [&](usize begin, usize end) noexcept {
@@ -108,13 +139,25 @@ Result<void> AppendVirtualShadowInvalidations(Span<const VirtualShadowMap> maps,
             return done;
         }
 
+        bool waits = false;
         for (usize index = 0; index < changes.Size(); ++index) {
             const VirtualShadowChange& change = changes[index];
-            if (touched[index] == 0 || (!change.touchesStatic && movingOverflows)) {
+            if (touched[index] == 0) {
                 continue;
             }
 
-            Array<VirtualShadowInvalidation>& target = change.touchesStatic ? out : moving;
+            if (light.frozen && !change.fillsHole) {
+                waits = true;
+                continue;
+            }
+
+            // 미루는 광원의 상자는 두 층을 함께 버리므로 넘쳐도 빼지 않는다.
+            const bool fixes = change.touchesStatic || light.frozen;
+            if (!fixes && movingOverflows) {
+                continue;
+            }
+
+            Array<VirtualShadowInvalidation>& target = fixes ? out : moving;
             if (auto pushed = target.TryPushBack(VirtualShadowInvalidation{
                     change.center, change.extent, light.firstMap, touched[index],
                     change.touchesStatic, change.unbounded});
@@ -128,15 +171,38 @@ Result<void> AppendVirtualShadowInvalidations(Span<const VirtualShadowMap> maps,
                     return trimmed;
                 }
 
-                return AppendWholeMaps(maps, lights, true, out);
+                if (auto trimmed = deferred.TryResize(firstDeferred); !trimmed) {
+                    return trimmed;
+                }
+
+                return AppendAllLights(maps, lights, AnyFillsHole(changes), out, deferred);
             }
 
             movingOverflows = fixed + moving.Size() > VirtualShadowMaxInvalidations;
         }
+
+        if (waits) {
+            if (auto pushed = deferred.TryPushBack(static_cast<uint32>(number)); !pushed) {
+                return pushed;
+            }
+        }
     }
 
-    return movingOverflows ? AppendWholeMaps(maps, lights, false, out)
-                           : out.TryAppend(moving.View());
+    if (!movingOverflows) {
+        return out.TryAppend(moving.View());
+    }
+
+    for (const VirtualShadowInvalidationLight& light : lights) {
+        if (light.frozen || light.redraws) {
+            continue;
+        }
+
+        if (auto added = AppendWholeMaps(maps, light, false, out); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks::render

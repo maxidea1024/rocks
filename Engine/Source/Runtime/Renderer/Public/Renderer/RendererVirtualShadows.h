@@ -17,6 +17,7 @@
 #include <Renderer/VirtualShadowMapList.h>
 #include <Renderer/VirtualShadowMeshDraws.h>
 #include <Renderer/VirtualShadowPageRun.h>
+#include <Renderer/VirtualShadowPoolPressure.h>
 #include <Renderer/VirtualShadowSceneState.h>
 #include <Renderer/VirtualShadowSettings.h>
 
@@ -26,6 +27,7 @@ class WorkerScheduler;
 
 namespace rocks::render {
 
+class InstanceLodSelection;
 class ParticleDrawTable;
 class PolyteRowSource;
 class RenderLightTable;
@@ -35,6 +37,7 @@ class TerrainPolyteChoice;
 struct LightShadowRule;
 struct RenderViewResult;
 struct ShadowSettings;
+struct VirtualShadowPageStats;
 
 // 이 화면이나 광원이 가상 그림자를 쓰지 않는다는 번호다.
 inline constexpr uint32 NoVirtualShadow = NumericLimits<uint32>::Max();
@@ -42,7 +45,8 @@ inline constexpr uint32 NoVirtualShadow = NumericLimits<uint32>::Max();
 // 화면 하나가 이 프레임에 가상 그림자에 그릴 것이다. GPU 쪽(RendererGpu)이 읽는다.
 struct VirtualShadowViewFrame {
     explicit VirtualShadowViewFrame(Allocator& allocator) noexcept
-        : draws(allocator), polyteLights(allocator), polyteBins(allocator), marks(allocator) {
+        : draws(allocator), polyteLights(allocator), polyteBins(allocator), marks(allocator),
+          cells(allocator) {
     }
 
     // Renderer::Views()의 번호다.
@@ -54,6 +58,8 @@ struct VirtualShadowViewFrame {
     Array<PolyteShadingBin> polyteBins;
     // 안개와 반투명이 읽을 거친 페이지다.
     Array<VirtualShadowPageMark> marks;
+    // 반투명 표면이 읽을 받는 곳 mask의 칸이다(10.10절).
+    Array<VirtualShadowCellMark> cells;
 };
 
 // RendererVirtualShadows::Build의 입력이다. 부르는 동안만 읽는다. 다만 views는 결과를 쓰는 동안
@@ -71,6 +77,9 @@ struct VirtualShadowBuildInputs {
     const ShadowSettings* shadows = nullptr;
     bool terrain = false;
     const TerrainPolyteChoice* terrainPolyte = nullptr;
+    // 지역 광원의 그림자가 쓰는 인스턴스 LOD다(화면들이 함께 쓴다 — Docs/Design/Renderer 55.6절).
+    // null이면 첫 LOD다. 방향광은 views의 것을 쓴다.
+    const InstanceLodSelection* localLods = nullptr;
     const RenderMaterialTable* materials = nullptr;
     ParticleDrawTable* particles = nullptr;
     WorkerScheduler* scheduler = nullptr;
@@ -113,6 +122,12 @@ public:
     // GPU 쪽이 셰이더를 다시 열었다.
     void MarkAvailable() noexcept {
         unavailable_ = false;
+    }
+
+    // MarkUnavailable 뒤로 MarkAvailable을 아직 부르지 않았는가다. 꺼 둔 기능이나 장치가 없는
+    // 기능은 실패가 아니다.
+    bool HasFailed() const noexcept {
+        return unavailable_;
     }
 
     // 설정, 장치, 앞선 실패를 모두 본 답이다.
@@ -165,6 +180,14 @@ public:
     Result<void> ReportUndrawnMeshes(usize number, Span<const uint32> draws) noexcept;
     // bins는 셰이딩 bin 번호의 오름차순이다(겹쳐도 된다). polyte는 Build에 준 장면의 것이다.
     void ReportUndrawnBins(const PolyteRowSource& polyte, Span<const uint32> bins) noexcept;
+    // GPU가 센 페이지 수다. 풀이 넘치면 다음 Build부터 그 장면의 그림자를 모두 조금 성기게
+    // 한다(13.2절). 같은 수를 여러 번 주어도 된다. 모르는 장면이면 무동작이다.
+    void ReportPages(RenderSceneId scene, const VirtualShadowPageStats& stats) noexcept;
+
+    // 이 프레임의 맵들에 더한 풀의 치우침(0–VirtualShadowMaxPoolBias)이다. Maps()가 null이면 0이다.
+    double PoolBias() const noexcept {
+        return poolBias_;
+    }
 
     // Renderer::Views()의 화면이 몇 번째 가상 그림자 화면인가다. 아니면 NoVirtualShadow다.
     uint32 NumberOf(usize viewIndex) const noexcept;
@@ -189,6 +212,7 @@ private:
         VirtualShadowMapList maps;
         // 풀에 그려 둔 물체의 상태다.
         VirtualShadowSceneState state;
+        VirtualShadowPoolPressure pressure;
     };
 
     // 화면이 읽는 광원 하나다. 맵 목록의 앞쪽 번호와 차례가 같다. 그 뒤의 쉬는 광원은 여기에 없다.
@@ -199,6 +223,8 @@ private:
         // 이 광원을 읽는 화면(화면 번호의 bit)이다.
         uint32 readers = 0;
         float fade = 1.0f;
+        // 방향광의 VirtualShadowStateView::worldOffsetShift다.
+        int32 worldOffsetShift = VirtualShadowNoDirectionalShift;
         // 이 광원의 물체(polyteCasters_의 범위)다.
         ElementRange casters;
     };
@@ -218,11 +244,13 @@ private:
     Result<void> UpdateState(const VirtualShadowBuildInputs& inputs,
                              const VirtualShadowMapList& maps,
                              VirtualShadowSceneState& state) const noexcept;
-    Result<void> CollectInvalidations(WorkerScheduler& scheduler, const VirtualShadowMapList& maps,
-                                      const VirtualShadowSceneState& state) noexcept;
+    // 둘은 아주 작은 광원에 미룬 변화가 있는지도 maps에 적는다(13.4절).
+    Result<void> CollectInvalidations(WorkerScheduler& scheduler,
+                                      const VirtualShadowSceneState& state,
+                                      VirtualShadowMapList& maps) noexcept;
     Result<void> CollectDraws(const VirtualShadowBuildInputs& inputs,
-                              const VirtualShadowMapList& maps,
-                              const VirtualShadowSceneState& state) noexcept;
+                              const VirtualShadowSceneState& state,
+                              VirtualShadowMapList& maps) noexcept;
     Result<SceneMaps*> MapsFor(RenderSceneId scene) noexcept;
     Result<void> BuildFrame(const VirtualShadowBuildInputs& inputs, SceneMaps& entry) noexcept;
     // 이 화면이 그 광원을 광선 추적 마스크로 읽는가다.
@@ -242,6 +270,7 @@ private:
     const VirtualShadowMapList* maps_ = nullptr;
     // maps_와 같은 장면의 것이다. maps_가 null이면 null이다.
     VirtualShadowSceneState* state_ = nullptr;
+    double poolBias_ = 0.0;
     Array<UniquePtr<VirtualShadowViewFrame>> views_;
     usize viewCount_ = 0;
     Array<Light> lights_;

@@ -51,6 +51,8 @@
 //   08.21.3절)다. 보간 생성 link 결과는 생성 쪽 뒤에 갱신 쪽을 다시 매긴 번호로 붙인다.
 // - eventsRead: 처리기 스크립트(ParticleEvent)의 Plume.ReadEvent 이벤트다(0개 또는 1개 — 있으면
 //   데이터셋 1).
+// - writesAlive: 커밋이 남김 mask(DataInstance.Alive)를 쓴 값으로 정했다(입자를 죽일 수 있다 —
+//   시뮬레이션 단계 결과 정보 writesAlive, 08.32.6절). 형식에 쓰지 않는다.
 // - staticVariablesWritten: 커밋한 맵 사슬이 주 데이터셋 이름(시스템·이미터 단계는 System.·
 //   풀린 이미터 이름, 입자 단계는 Particles.)에 static 타입 쓰기로 쓴 값이다(이름 byte 차례,
 //   이름마다 하나 — 10.17.2절). 한 이름에 값이 둘 이상이면 StaticVariableInconsistent Error다.
@@ -77,6 +79,7 @@ struct ROCKS_PLUMECOMPILER_API PlumeCompiledScript {
 
     PlumeScriptRole role = PlumeScriptRole::Function;
     bool succeeded = false;
+    bool writesAlive = false;
     PlumeIrScript ir;
     PlumeCompiledVmScript vm;
     PlumeIrOptimizeStats optimizeStats;

@@ -50,6 +50,12 @@ struct PlumeArrayFloatElement {
             context.SetOutputFloat(first + component, row, values[component]);
         }
     }
+
+    // GPU 포트 데이터 bit다(Write와 같은 차례의 float bit — 08.30.2절).
+    static void GpuBits(const T& value, uint32* out) noexcept {
+        static_assert(sizeof(T) == sizeof(uint32) * Count, "a float element has no padding");
+        platform::MemoryCopy(out, &value, sizeof(T));
+    }
 };
 
 template <>
@@ -120,6 +126,10 @@ struct PlumeArrayElement<int32> {
                       int32 value) noexcept {
         context.SetOutputInt(first, row, value);
     }
+
+    static void GpuBits(int32 value, uint32* out) noexcept {
+        out[0] = static_cast<uint32>(value);
+    }
 };
 
 // 쓰기는 int32의 아래 8 bit(UE (uint8) 변환), 읽기는 0–255다.
@@ -139,6 +149,10 @@ struct PlumeArrayElement<uint8> {
                       uint8 value) noexcept {
         context.SetOutputInt(first, row, static_cast<int32>(value));
     }
+
+    static void GpuBits(uint8 value, uint32* out) noexcept {
+        out[0] = value;
+    }
 };
 
 // 쓰기는 0이 아니면 참(UE FNiagaraBool::GetValue), 읽기는 VM bool이다.
@@ -157,6 +171,10 @@ struct PlumeArrayElement<bool> {
     static void Write(const PlumeVmExternalContext& context, uint32 first, int32 row,
                       bool value) noexcept {
         context.SetOutputInt(first, row, value ? PlumeArrayVmTrue : PlumeArrayVmFalse);
+    }
+
+    static void GpuBits(bool value, uint32* out) noexcept {
+        out[0] = static_cast<uint32>(value ? PlumeArrayVmTrue : PlumeArrayVmFalse);
     }
 };
 
@@ -179,6 +197,11 @@ struct PlumeArrayElement<PlumeParticleId> {
                       const PlumeParticleId& value) noexcept {
         context.SetOutputInt(first, row, value.index);
         context.SetOutputInt(first + 1, row, value.acquireTag);
+    }
+
+    static void GpuBits(const PlumeParticleId& value, uint32* out) noexcept {
+        out[0] = static_cast<uint32>(value.index);
+        out[1] = static_cast<uint32>(value.acquireTag);
     }
 };
 

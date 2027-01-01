@@ -8,6 +8,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/RandomStream.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <RenderBase/ShaderParameters.h>
@@ -59,6 +60,12 @@ public:
     VirtualShadowTestStage(PolyteTestLog& log, PolyteTestRenderer& renderer,
                            rocks::Allocator& allocator) noexcept;
 
+    // 카메라를 구들에서 offset(cm)만큼 뗀다. 아주 멀면 방향광의 맵이 구에 닿지 않는다. Open 앞에
+    // 부른다. 부르지 않으면 구들의 가운데다.
+    void SetCameraOffset(const rocks::Vec3d& offset) noexcept {
+        cameraOffset_ = offset;
+    }
+
     bool Open(rocks::render::ShaderSet& shaders) noexcept;
 
     // 이 프레임의 맵, 요청, 화면 상수를 만든다. 요청은 프레임마다 다르고 풀에 모두 들어간다.
@@ -70,7 +77,44 @@ public:
     bool EndPages(const rocks::render::SceneGpuFrame& frame) noexcept;
 
     // 풀을 읽어 페이지마다 구의 깊이와 견준다. 그래프를 실행한 뒤, 프레임을 끝내기 전에 부른다.
+    // 성기게 그렸다고 적힌 층은 견주지 않고 센다.
     void Compare(rocks::Span<const PolyteShadowSphere> spheres, PolyteShadowTally& tally) noexcept;
+
+    // 켜면 구마다, 그 구가 닿는 맵마다 페이지를 적어도 하나 요청한다. 처음에는 임의로만 고른다.
+    void SetCoversEachSphere(bool enabled) noexcept {
+        coversEachSphere_ = enabled;
+    }
+
+    // 켜면 Compare가 페이지의 모든 texel을 본다. 처음에는 일부만 본다. 이웃한 cluster 사이의 한
+    // texel짜리 틈을 찾을 때 켠다.
+    void SetDense(bool enabled) noexcept {
+        dense_ = enabled;
+    }
+
+    // 이 뒤로는 마지막 프레임과 같은 페이지를 요청한다. 맵이 더 움직이지 않을 때 부른다.
+    void HoldMarks() noexcept {
+        holdsMarks_ = true;
+    }
+
+    // 막는 물체의 HZB를 둔다(Docs/Design/VirtualShadows 11장). 처음에는 두지 않는다. 다음
+    // AddPages부터 따른다.
+    void SetOcclusion(bool enabled) noexcept {
+        occlusion_ = enabled;
+    }
+
+    // 프레임마다 모든 페이지를 다시 그리게 한다. 처음에는 아니다.
+    void SetRedrawsAll(bool enabled) noexcept {
+        redrawsAll_ = enabled;
+    }
+
+    // 페이지 관리다. 그리는 쪽에 넘긴다.
+    rocks::render::VirtualShadowPagesGpu& Pages() noexcept {
+        return pages_;
+    }
+
+    // 요청한 페이지 가운데 더 자세한 Polyte를 기다리는 것이 있는가다. 부르는 때는 Compare와 같고,
+    // 페이지의 기록만 읽는다. 읽지 못하면 실패로 적고 거짓이다.
+    bool WaitsForDetail() noexcept;
 
     // 풀을 읽어 페이지의 층마다 check를 부른다. 요청한 페이지가 모두 풀에 있는지도 본다. 부르는
     // 때는 Compare와 같다. 정적 층을 쓰지 않는 맵의 정적 층은 부르지 않는다. 쓰인 페이지의 수를
@@ -114,6 +158,15 @@ public:
         return marks_.View();
     }
 
+    // 이 프레임에 요청한 페이지에서 받는 곳 mask를 켠 칸의 bit(y × 8 + x)다. 거르지 않는 맵은 모두
+    // 켜진 값이고, 요청하지 않은 페이지는 0이다. map은 Maps().Maps()의 항목이다.
+    rocks::uint64 LitCells(const rocks::render::VirtualShadowMap& map, rocks::uint32 pageX,
+                           rocks::uint32 pageY) const noexcept;
+
+    // 맵의 texel과 그 이웃을 모두 켠 칸에서 읽는가다. map은 LitCells와 같다.
+    bool IsLit(const rocks::render::VirtualShadowMap& map,
+               const rocks::Vec2d& texel) const noexcept;
+
     // 맵 목록이 준 광원의 번호와 그 광원의 맵이다.
     rocks::uint32 LightNumber(rocks::uint32 light) const noexcept {
         return lights_[light];
@@ -126,7 +179,14 @@ public:
 private:
     bool BuildLights() noexcept;
     bool BuildMarks(rocks::Span<const PolyteShadowSphere> spheres) noexcept;
+    // 맵 number에서 구 target의 둘레를 한 변이 maxSide 페이지까지인 사각형으로 요청하고 그 수를
+    // pages에 더한다. 구가 맵에 닿지 않거나 고른 자리가 맵 밖이면 더하지 않는다. 거짓이면 할당
+    // 실패다.
+    bool AddMark(rocks::uint32 number, rocks::Span<const PolyteShadowSphere> spheres,
+                 rocks::uint32 target, rocks::uint32 maxSide, rocks::uint32& pages) noexcept;
+    bool AddCells(const rocks::render::VirtualShadowPageMark& mark) noexcept;
     bool CommitView() noexcept;
+    bool ReadRecords() noexcept;
 
     float Next(float low, float high) noexcept {
         return random_.NextFloatInRange(low, high);
@@ -144,8 +204,16 @@ private:
     rocks::RandomStream random_{9173};
     rocks::uint32 frames_ = 0;
     rocks::uint32 uncachedPages_ = 0;
+    bool holdsMarks_ = false;
+    bool occlusion_ = false;
+    bool redrawsAll_ = false;
+    bool dense_ = false;
+    bool coversEachSphere_ = false;
+    rocks::Vec3d cameraOffset_;
     rocks::uint32 lights_[VirtualShadowTestLightCount] = {};
     rocks::Array<rocks::render::VirtualShadowPageMark> marks_;
+    // 표시마다 켠 받는 곳 mask다. 거르는 맵의 것만 있다.
+    rocks::Array<rocks::render::VirtualShadowCellMark> cells_;
     rocks::Array<rocks::uint32> records_;
     rocks::Array<rocks::uint32> depths_;
 };

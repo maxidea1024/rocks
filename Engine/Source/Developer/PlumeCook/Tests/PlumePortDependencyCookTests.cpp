@@ -29,7 +29,8 @@
 // 컴파일하고(너겟 저장 수 둘), 이미터 실행 차례가 바뀐다. 의존 없음·판 의존과 겹침은 다시
 // 컴파일하지 않는다. 자기 의존은 빠지고, 모르는 이름은 Warning 뒤 건너뛰며, 순환은 8.21절
 // 규칙(Warning 한 번)이다. User 근원은 시스템 기본 객체를 보고, 시스템 스크립트(이미터 스크립트가
-// 합쳐지는 곳) 포트는 차례에 들어가지 않는다.
+// 합쳐지는 곳) 포트는 차례에 들어가지 않는다. GPU 이미터의 단계 스크립트 포트도 의존이다(PU10a2c —
+// 08.32.9.1절).
 namespace rocks::plume_port_dependency_cook_test {
 
 using namespace plume_compiler_test;
@@ -72,6 +73,8 @@ struct DependencyCase {
     StringView system;
     // 이미터 A 판 의존에 B를 둔다.
     bool versionDependsOnB = false;
+    // 이미터 A를 GPU로 두고 emitterA 의존을 입자 갱신 대신 단계 스크립트 포트에 둔다.
+    bool stage = false;
 };
 
 // 쿠킹 결과 이미터 차례의 최대 원소 수다(시험 시스템의 이미터 둘).
@@ -119,12 +122,14 @@ DependencyResult CookCase(const DependencyCase& settings) noexcept {
     DependencyResult result;
     SystemCookShape shape;
     shape.callScript = false;
-    shape.emitterPort = true;
+    shape.emitterPort = !settings.stage;
+    shape.stagePort = settings.stage;
     shape.secondEmitter = true;
     shape.userPort = !settings.user.IsEmpty();
     shape.systemPort = !settings.system.IsEmpty();
     scene.Build(shape);
-    AddDefault<PlumeEmitterVersion>(scene, scene.emitterVersion, scene.emitterPortNode,
+    AddDefault<PlumeEmitterVersion>(scene, scene.emitterVersion,
+                                    settings.stage ? scene.stagePortNode : scene.emitterPortNode,
                                     settings.emitterA);
     AddDefault<PlumeEmitterVersion>(scene, scene.secondEmitterVersion, scene.secondPortNode,
                                     settings.emitterB);
@@ -272,6 +277,30 @@ TEST(PlumeSystemCook_PortEmitterDependencySources) {
     REQUIRE(system.cooked);
     CHECK(system.stored == OneCompile);
     CHECK(OrderIs(system, SlotA, SlotB));
+}
+
+// GPU 이미터의 단계 스크립트 포트도 의존이다(08.32.9.1절 — UE는 GPU 합본 계산 스크립트에서 찾음,
+// NiagaraSystem.cpp:2329): 단계만 B를 읽어도 다시 컴파일 한 번과 B 먼저다.
+TEST(PlumeSystemCook_PortEmitterDependencyStage) {
+    const DependencyResult stage = CookCase(DependencyCase{.emitterA = SystemEmitterB,
+                                                           .emitterB = {},
+                                                           .user = {},
+                                                           .system = {},
+                                                           .versionDependsOnB = false,
+                                                           .stage = true});
+    REQUIRE(stage.cooked);
+    CHECK(stage.stored == TwoCompiles);
+    CHECK(OrderIs(stage, SlotB, SlotA));
+
+    const DependencyResult none = CookCase(DependencyCase{.emitterA = {},
+                                                          .emitterB = {},
+                                                          .user = {},
+                                                          .system = {},
+                                                          .versionDependsOnB = false,
+                                                          .stage = true});
+    REQUIRE(none.cooked);
+    CHECK(none.stored == OneCompile);
+    CHECK(OrderIs(none, SlotA, SlotB));
 }
 
 } // namespace rocks::plume_port_dependency_cook_test

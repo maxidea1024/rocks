@@ -62,12 +62,14 @@ UE Data Channel의 목적과 규칙(2.7절)을 따른다. 게임 코드·Sparks�
 | 요소 | 내용 |
 |---|---|
 | 채널 자산 | payload 변수 목록(이름·타입 — 게임 쪽은 LWC·`double` 허용), 처리기 종류와 설정, 기본 가시성(Game·CPU·GPU) |
-| 처리기 | Global(월드 하나), Islands(공간을 섬으로 나누고 섬마다 효과 하나를 자동 생성·관리), Map(키 → 데이터 묶음), GameplayBurst(짧은 폭발 이벤트용) — UE 처리기 넷 |
+| 처리기 | Global(월드 하나), Islands(공간을 섬으로 나누고 섬마다 효과 하나를 자동 생성·관리), GameplayBurst(짧은 폭발 이벤트용 — 격자 칸 키로 자료를 나누는 `MapBase` 위) — UE 5.8 구체 처리기 셋(Map은 추상 기반, 12.10.4절) |
 | 쓰기 | `PlumeChannelWriter`: `Write(index, name, value)`, 쓰기마다 Game·CPU·GPU 가시성 선택. 효과 쪽은 `ChannelWritePort` |
 | 읽기 | 효과는 `ChannelReadPort`(현재 프레임 — 지연 0, 쓰는 쪽 뒤에 tick 필요 / 이전 프레임 — 1프레임 지연, 순서 무관). 게임 쪽은 `PlumeChannelReader` |
 | 변환 | 게임 AoS(LWC) → 효과 SoA(LWC tile 상대) 변환은 처리기가 프레임마다 한 번 |
 | 순서 | 현재 프레임 읽기를 고르면 컴파일러·월드 관리자가 쓰는 쪽 tick 그룹 뒤로 읽는 효과를 미룬다. UE 머리 주석의 "프레임 의존은 다듬어야 함" 한계는 명시 tick 순서 gate로 해결(개선 — 메모리 "No timing dependence") |
 | 상한 | 프레임당 원소 수 상한(채널 설정), 넘으면 버리고 센다 |
+
+PU11 하위 단계·요청·결정은 [12.10절](12-GameplayIntegration/12.10-Pu11Plan.ko.md)에 있다. 쓰기·읽기 타입 이름(`PlumeChannelWriter`·`PlumeChannelReader`)은 PU11b1 세부가 UE 5.8 access context 모양으로 고친다.
 
 ## 12.5 매개변수 컬렉션
 
@@ -91,3 +93,9 @@ EIP 21절 그대로: 개별 입자를 복제하지 않는다. 복제 대상은 �
 ## 12.9 컷신·시간 제어
 
 컷신 재생기(SequencePlayer)가 효과를 시간 축에 올릴 때 `DesiredAge` 모드로 seek한다. 되감기는 reset 후 앞으로 시뮬레이션(최대 시간 제한), 또는 기록 재생(13장). 트랙 편집 UI는 컷신 편집기 문서가 정한다(PUR9).
+
+## 절 목록
+
+- [12.10 PU11 효과 채널·매개변수 컬렉션·등급 B 나머지 포트 계획](12-GameplayIntegration/12.10-Pu11Plan.ko.md)
+- [12.11 PU11a1 컬렉션 컴파일](12-GameplayIntegration/12.11-Pu11a1CollectionCompile.ko.md)
+- [12.12 PU11a2 컬렉션 런타임](12-GameplayIntegration/12.12-Pu11a2CollectionRuntime.ko.md)

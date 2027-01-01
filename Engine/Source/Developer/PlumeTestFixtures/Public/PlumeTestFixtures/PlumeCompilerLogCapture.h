@@ -2,6 +2,7 @@
 
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Text/StringView.h>
 #include <Platform/Fatal.h>
 
 // PlumeCompiler 시험의 로그 기록을 레벨·템플릿으로 센다(실패 경로가 원인을 남기는지 본다 — 조용한
@@ -12,6 +13,7 @@
 //   LogInstallScope installed(logs.logs);
 //   ...
 //   CHECK(logs.Count(LogLevel::Error, "Template {Value}") == 1);
+//   CHECK(logs.CountContaining(LogLevel::Warning, "has no static switch recipe") == 1);
 //   CHECK(logs.CountWith(LogLevel::Error, "Template {Value}", "Value=3;") == 1);
 namespace rocks::plume_compiler_test {
 
@@ -58,6 +60,25 @@ public:
         uint32 matches = 0;
         for (uint32 index = 0; index < count; ++index) {
             if (levels[index] == level && StringView(templates[index]) == text) {
+                ++matches;
+            }
+        }
+
+        return matches;
+    }
+
+    // 템플릿에 part가 든(대소문자 구분) 기록 수다. TextBytes보다 긴 템플릿은 앞 TextBytes − 1
+    // byte만 남으므로 part는 그 안에 있어야 한다. 빈 part는 계약 위반(Fatal)이다.
+    uint32 CountContaining(LogLevel level, StringView part) const noexcept {
+        NeedFits(part);
+        if (part.IsEmpty()) {
+            platform::Fatal("PlumeCompilerLogCapture part is empty");
+        }
+
+        uint32 matches = 0;
+        for (uint32 index = 0; index < count; ++index) {
+            if (levels[index] == level &&
+                StringView(templates[index]).Contains(part, StringComparison::CaseSensitive)) {
                 ++matches;
             }
         }

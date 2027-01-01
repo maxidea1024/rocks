@@ -194,6 +194,13 @@ public:
                    Help = "Whether the terrain casts shadows as if its material were two sided.")
     bool castShadowAsTwoSided = false;
 
+    // 무엇이 달라졌을 때 가상 그림자를 다시 그리는가다(UE ShadowCacheInvalidationBehavior —
+    // 덮어쓰기 가능). 지형에서 Static은 Rigid와 같다.
+    ROCKS_PROPERTY(Edit, Category = "Lighting", Advanced, EnableIf = "castShadow",
+                   Help = "What makes virtual shadows redraw the terrain. Rigid ignores world "
+                          "position offset.")
+    ShadowCacheBehavior shadowCacheBehavior = ShadowCacheBehavior::Auto;
+
     // distance field 조명·그림자에 기여하는지다(UE bAffectDistanceFieldLighting — 덮어쓰기 가능).
     ROCKS_PROPERTY(Edit, Category = "Lighting", Advanced,
                    Help = "Whether the terrain contributes to distance field lighting and shadows.")

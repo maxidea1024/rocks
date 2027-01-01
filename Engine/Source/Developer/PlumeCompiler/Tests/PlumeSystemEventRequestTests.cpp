@@ -209,7 +209,8 @@ TEST(PlumeCompiler_SystemEventHandlerChecks) {
         CHECK(compiled.messages[1].code == PlumeCompileMessageCode::UnsupportedFeature);
     }
 
-    // Gpu 이미터는 이미터 검사의 UnsupportedTarget 하나만 더해지고 처리기 검사는 그대로다.
+    // 처리기가 있는 Gpu 이미터는 이미터 검사의 UnsupportedTarget 하나만 더해지고(UE GPU 이미터도
+    // 처리기를 받지 않음 — 08.27.1절 1항) 처리기 검사는 그대로다.
     {
         const PlumeSystemCompileEventHandler handlers[] = {good};
         PlumeSystemCompileEmitter emitters[] = {base};

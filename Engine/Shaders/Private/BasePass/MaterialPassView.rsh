@@ -23,12 +23,15 @@ static float4x4 MaterialPassViewToTranslatedWorld = viewToTranslatedWorld;
 static float2 MaterialPassRenderSize = renderSize;
 static float2 MaterialPassInvRenderSize = invRenderSize;
 static float2 MaterialPassViewRectMin = viewRectMin;
+// WPO를 끄는 거리와 견줄 값(cm²)이다. 0이면 카메라까지의 거리로 끈다(GpuSceneEvaluatesWorldOffset).
+static float MaterialPassWorldOffsetRange = 0.0;
 #else
 #define MaterialPassTranslatedWorldToView translatedWorldToView
 #define MaterialPassViewToTranslatedWorld viewToTranslatedWorld
 #define MaterialPassRenderSize renderSize
 #define MaterialPassInvRenderSize invRenderSize
 #define MaterialPassViewRectMin viewRectMin
+#define MaterialPassWorldOffsetRange 0.0
 #endif
 
 // view가 보는 방향(카메라 상대 world)이다.
