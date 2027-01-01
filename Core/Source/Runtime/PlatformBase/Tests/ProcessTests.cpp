@@ -1036,6 +1036,56 @@ TEST(Process_PriorityIsApplied) {
     }
 }
 
+// 자식은 준 프로세서 안에서만 돌고, 쓴 CPU 시간은 끝난 뒤에도 읽는다.
+TEST(Process_ProcessorsAndCpuTime) {
+    Process process;
+    uint64 used = 7;
+    CHECK(!process.TryCpuTime(used) && used == 7);
+
+    Probe probe;
+    probe.Add("burn").Add("100");
+    ProcessStartInfo info = probe.Info();
+    info.output = ProcessStreamMode::Pipe;
+    info.processors = 1;
+    const FileStatus started = process.Start(info);
+    if (!IsWindows()) {
+        CHECK(started.code == FileCode::Unsupported);
+        return;
+    }
+
+    REQUIRE(started && process.Wait(ProbeWait) == WaitResult::Signaled);
+    ProcessExit exit;
+    CHECK((process.GetExit(exit) && exit.code == 0));
+    char output[32]{};
+    CHECK(process.Read(ProcessStream::Output, output, sizeof(output) - 1).status);
+    CHECK(strcmp(output, "1") == 0);
+    REQUIRE(process.TryCpuTime(used));
+    CHECK((used >= 100'000'000 && used < 60'000'000'000));
+    process.Close();
+    CHECK(!process.TryCpuTime(used));
+
+    // 고르지 않으면 부모와 같다.
+    info.processors = 0;
+    char all[32]{};
+    ProcessRunOptions options;
+    options.output = all;
+    options.outputCapacity = sizeof(all) - 1;
+    REQUIRE(RunProbe(info, options).status);
+    CHECK(strtoul(all, nullptr, 10) == LogicalProcessorCount());
+
+    // 없는 프로세서다. 논리 프로세서가 64개면 만들 수 없다.
+    if (LogicalProcessorCount() < 64) {
+        info.processors = uint64{1} << 63 | 1;
+        CHECK(process.Start(info).code == FileCode::InvalidArgument);
+        CHECK(!process.IsStarted());
+    }
+
+    DetachedProcess launched;
+    info.processors = 1;
+    info.output = ProcessStreamMode::Null;
+    CHECK(LaunchDetachedProcess(info, launched).code == FileCode::InvalidArgument);
+}
+
 TEST(Process_ParentHandlesAreNotInherited) {
     if (SkipBeforeFixtures()) {
         return;
