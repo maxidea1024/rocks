@@ -1,3 +1,4 @@
+#include "../Private/InspectorResetNotice.h"
 #include "InspectorNoticeWindow.h"
 #include "InspectorTestFixture.h"
 
@@ -83,6 +84,68 @@ TEST(Inspector_ResetFailureIsShown) {
     source.ReadValues();
     source.OnResetToDefault(source.FindKey(SpeedRow));
     CHECK(window.list->Count() == 2);
+
+    // 원본이 읽은 뒤 다른 쪽이 문서를 바꾸면 충돌이다. 새 값을 다시 읽어 보일 뿐 알리지 않는다.
+    SpoilSpeed(fixture, probe, 8);
+    source.ReadValues();
+    InspectorSource other(fixture.allocator);
+    REQUIRE(other.SetTargets(fixture.Targets(one)).IsOk());
+    other.OnResetToDefault(other.FindKey(SpeedRow));
+    SpoilSpeed(fixture, probe, 9);
+    source.OnResetToDefault(source.FindKey(SpeedRow));
+    fixture.WithProbe(probe,
+                      [](InspectorProbeComponent& value) noexcept { CHECK(value.speed == 9); });
+    CHECK(window.list->Count() == 2);
+}
+
+TEST(Inspector_ResetFailureText) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    auto shaper = SharedPtr<InspectorTestShaper>::TryMake(fixture.allocator, fixture.allocator);
+    REQUIRE(shaper);
+    NoticeWindow window(fixture.allocator, shaper.Value());
+    REQUIRE(window.ready);
+
+    const Text name = Text::FromValue("Speed");
+    auto notify = [&](const editor::CommandResult& result, usize targetCount) noexcept {
+        editor::NotifyFailedReset(fixture.allocator, &window.notifications, name, result,
+                                  targetCount);
+    };
+
+    // 일부만 되돌아갔으면 수를 적는다. 이미 기본값이던 객체도 되돌아간 쪽이다.
+    editor::CommandResult partly{.status = editor::CommandStatus::Failed,
+                                 .error = ErrorCode::InvalidArgument};
+    partly.outcome.written = 1;
+    partly.outcome.unchanged = 1;
+    partly.outcome.failed = 2;
+    partly.outcome.partial = 1;
+    notify(partly, 5);
+    CHECK(window.LastIs(1, "Reset Speed on 2 of 5 objects", "Error: InvalidArgument."));
+
+    // 하나도 쓰지 못했으면 실패 제목이다.
+    partly.outcome.written = 0;
+    notify(partly, 5);
+    CHECK(window.LastIs(2, SpeedFailed, "Error: InvalidArgument."));
+
+    notify({.status = editor::CommandStatus::Failed, .error = ErrorCode::Unsupported}, 1);
+    CHECK(window.LastIs(3, SpeedFailed, "This property does not support resetting its value."));
+
+    // 거부는 오류 코드가 아니라 이유를 적는다.
+    notify({.status = editor::CommandStatus::Rejected,
+            .issue = editor::CommandIssue::TypeMismatch,
+            .error = ErrorCode::Unsupported},
+           1);
+    CHECK(window.LastIs(4, SpeedFailed, "Error: TypeMismatch."));
+    notify({.status = editor::CommandStatus::Rejected, .issue = editor::CommandIssue::ReadOnly}, 1);
+    CHECK(window.LastIs(5, SpeedFailed, "The document is read-only."));
+
+    // 성공과 충돌은 알리지 않고, 알림 창구가 없으면 지나간다.
+    notify({}, 1);
+    notify({.status = editor::CommandStatus::Conflict}, 1);
+    editor::NotifyFailedReset(
+        fixture.allocator, nullptr, name,
+        {.status = editor::CommandStatus::Failed, .error = ErrorCode::IoError}, 1);
+    CHECK(window.list->Count() == 5);
 }
 
 } // namespace inspector_reset_notice_tests_file

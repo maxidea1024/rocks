@@ -1,21 +1,17 @@
 #include "InspectorButtonNotice.h"
 
 #include "InspectorLog.h"
+#include "InspectorNoticeText.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/Commands/ButtonPressResult.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
-#include <Localization/Loc.h>
 
 namespace rocks::editor {
 
 namespace {
 
 constexpr TextLiteral ButtonFailedText = Loc("Inspector.Buttons.Failed", "{Name} failed");
-constexpr TextLiteral ButtonBusyText =
-    Loc("Inspector.Buttons.Busy", "Another edit is still in progress.");
-constexpr TextLiteral ButtonReadOnlyText =
-    Loc("Inspector.Buttons.ReadOnly", "The document is read-only.");
 constexpr TextLiteral ButtonPackageText =
     Loc("Inspector.Buttons.Package", "An object the button uses or changes cannot be saved.");
 constexpr TextLiteral ButtonStructureText =
@@ -25,15 +21,8 @@ constexpr TextLiteral ButtonStoppedText =
     Loc("Inspector.Buttons.Stopped", "The function stopped with an error.");
 constexpr TextLiteral ButtonOpenEditText =
     Loc("Inspector.Buttons.OpenEdit", "The function left an edit open.");
-constexpr TextLiteral ButtonErrorText = Loc("Inspector.Buttons.Error", "Error: {Error}.");
 constexpr TextLiteral ButtonNotRevertedText =
     Loc("Inspector.Buttons.NotReverted", "{Cause} Some changed values could not be restored.");
-
-// 오류의 이름이다. 거부는 오류 코드 없이 이유만 있을 수 있다.
-StringView FailureName(const CommandResult& command) noexcept {
-    return command.status == CommandStatus::Rejected ? CommandIssueName(command.issue)
-                                                     : ErrorCodeName(command.error);
-}
 
 // 실패한 까닭 한 줄이다. 같은 오류라도 실패한 단계마다 뜻이 다르다. 함수가 스스로 돌려준 오류는
 // 이름만 보인다.
@@ -42,11 +31,11 @@ Text FailureCause(const ButtonPressResult& pressed) noexcept {
     switch (pressed.failure) {
     case ButtonPressFailure::Rejected:
         if (command.issue == CommandIssue::Busy) {
-            return Text(ButtonBusyText);
+            return Text(NoticeBusyText);
         }
 
         if (command.issue == CommandIssue::ReadOnly) {
-            return Text(ButtonReadOnlyText);
+            return Text(NoticeReadOnlyText);
         }
 
         break;
@@ -77,7 +66,7 @@ Text FailureCause(const ButtonPressResult& pressed) noexcept {
         break;
     }
 
-    return Text::Format(ButtonErrorText, {{"Error", Text::FromValue(FailureName(command))}});
+    return Text::Format(NoticeErrorText, {{"Error", Text::FromValue(CommandFailureName(command))}});
 }
 
 } // namespace
@@ -87,8 +76,8 @@ void NotifyFailedButton(Allocator& allocator, EditorNotifications* notifications
     Log::Warning(LogInspector,
                  "The editor button {Button} did not finish ({Status}, {Error}, reverted: "
                  "{Reverted})",
-                 title, CommandStatusName(pressed.command.status), FailureName(pressed.command),
-                 pressed.reverted);
+                 title, CommandStatusName(pressed.command.status),
+                 CommandFailureName(pressed.command), pressed.reverted);
     if (notifications == nullptr) {
         return;
     }

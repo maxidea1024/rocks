@@ -281,6 +281,19 @@
     "Inspector.Reference.UseSelectedAsset": {
       "source": "Use Selected Asset from the Asset Browser"
     },
+    "Inspector.Reset.Failed": {
+      "source": "Could not reset {Name} to its default"
+    },
+    "Inspector.Reset.Partly": {
+      "source": "Reset {Name} on {Done} of {Total} objects",
+      "args": {
+        "Done": "number",
+        "Total": "number"
+      }
+    },
+    "Inspector.Reset.Unsupported": {
+      "source": "This property does not support resetting its value."
+    },
     "Inspector.Rows.MoreElements": {
       "source": "{Count, plural, one {# more element} other {# more elements}}",
       "args": {
