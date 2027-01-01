@@ -123,7 +123,7 @@ Movable이라서 빠진 것과 변환이 없어서 빠진 종류는 굽기 보�
 
 `Foo_HlodData`라는 이름을 다른 형의 에셋이나 다른 레벨의 자료가 쓰고 있으면 `Foo_HlodData2`, `3`, … 차례로 찾는다. 폴더도 같은 번호를 붙인다. Ignis와 같은 규칙이다([14.16.1절](../Ignis/14-Stages/14.16-IG7PublishDetails.ko.md)).
 
-주 레벨은 `LevelAsset::hlodData`(`SoftObjectRef<LevelHlodData>`)로 자료를 가리키고, 저장할 때 에셋 색인 태그 `Hlod.LevelData`를 적는다. 이 칸은 편집 전용이 아니라 `ReadOnly`고, 쿠킹이 비운다. 닫힌 레벨은 태그로 찾는다. Ignis의 `lightingData`와 `LightBake.LevelData`가 같은 짝이다. 레벨을 복제하면 `hlodData`는 비운다(`lightingData`와 같다). 그러지 않으면 사본을 굽거나 `--delete`할 때 원본의 결과가 지워진다.
+주 레벨은 `LevelAsset::hlodData`(`SoftObjectRef<LevelHlodData>`)로 자료를 가리키고, 저장할 때 에셋 색인 태그 `Hlod.LevelData`를 적는다. 이 칸은 편집 전용이 아니라 `ReadOnly`고, 쿠킹이 비운다. 닫힌 레벨은 태그로 찾는다. Ignis의 `lightingData`와 `LightBake.LevelData`가 같은 짝이다. 레벨을 복제하면 `hlodData`는 비운다(`lightingData`와 같다). 그러지 않으면 사본을 쿠킹할 때마다 다른 레벨의 자료라는 경고가 난다(5.4절).
 
 ```cpp
 ROCKS_CLASS()
