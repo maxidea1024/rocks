@@ -608,6 +608,15 @@ uint32 VirtualShadowMapList::DeferredLights() const noexcept {
     return count;
 }
 
+uint32 VirtualShadowMapList::SmallLights() const noexcept {
+    uint32 count = 0;
+    for (const Light& light : lights_) {
+        count += light.IsSmall() ? 1u : 0u;
+    }
+
+    return count;
+}
+
 uint32 VirtualShadowMapList::FirstReadMapOf(const Light& light, uint32 blockCount) const noexcept {
     using namespace virtual_shadow_layout;
     static_assert(VirtualShadowBlockCells % VirtualShadowMapWords == 0);

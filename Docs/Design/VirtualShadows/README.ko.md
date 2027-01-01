@@ -1,6 +1,6 @@
 # 가상 그림자(Virtual Shadows) 설계
 
-기준일: 2027-01-01, 개정 43. 상태: **구현 중**(VS1–VS7과 VS8a–VS8d 끝, GPU 실행 확인 전). 단계는 [7장](07-StagesTests.ko.md)이다.
+기준일: 2027-01-01, 개정 44. 상태: **구현 중**(VS1–VS8 끝, GPU 실행 확인 전). 단계는 [7장](07-StagesTests.ko.md)이다.
 
 광원마다 16384 × 16384짜리 그림자 맵이 있는 것처럼 다루고, 화면이 실제로 읽는 128 × 128 조각(페이지)에만 메모리를 주고 그린다. 가까운 곳은 화소만큼 또렷하고 먼 곳은 성기며, 움직이지 않은 곳은 지난 프레임에 그린 것을 다시 쓴다. UE의 Virtual Shadow Maps에 해당한다.
 
@@ -67,3 +67,4 @@
 | 41 | 2027-01-01 | VS8b의 구현: `shadowCacheBehavior`(컴포넌트와 지형), 까닭을 가르는 `RenderScene::ShadowShapeFrame`, 넓혀서 기억하는 상자. 묶음의 LOD 목록을 바꿔도 캐시된 그림자가 남던 결함을 고침. 13.3절에 거리로 자르는 묶음과 절반 넘게 바꾼 묶음을 더함 |
 | 42 | 2027-01-01 | VS8c의 구현: 맵 플래그 `VirtualShadowMapFrozen`, `VirtualShadowMapList`의 `IsFrozen`·`Redraws`·`Defer`, 빠진 물체를 채우는 상자의 표시 `VirtualShadowChange::fillsHole`, 설정 `max_small_light_updates`. 13.4절에 작은 광원이 되는 화면 크기와 무효화 목록이 넘쳤을 때의 규칙을 더하고, 장면 VC에 작은 광원을 넣음 |
 | 43 | 2027-01-01 | VS8d의 구현: 품질 묶음 `quality.shadow`(13.5절). 기본값이 등급 3에 맞춰 바뀜: 볼륨 안개 격자 8화소 × 128장, 풀 4096쪽, 방향광 bias −1.5, 광선 8/4, `render.shadow.object.preshadow_resolution_factor` 1. 7.3절의 표도 고침 |
+| 44 | 2027-01-01 | VS8e의 구현(13.6절): 보기 모드 대신 `ViewDesc::virtualShadowVisualization`으로 두어 평소의 프레임을 그린 뒤 덮음, `RendererVirtualShadows::LightStats`, 편집기 메뉴. 가상 그림자를 끈 화면도 빈 풀 때문에 화면 마스크를 만들던 결함을 고침(그린 페이지 기록이 있는가로 판정) |

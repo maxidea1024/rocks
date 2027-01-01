@@ -756,4 +756,47 @@ void CheckVirtualShadowScene(VirtualShadowScenePart part, uint32 light,
     }
 }
 
+void CheckVirtualShadowSceneVisualization(const VirtualShadowSceneVisualizations& images,
+                                          VirtualShadowSceneCheck check) noexcept {
+    constexpr usize Channels = 4;
+    const usize pixels =
+        static_cast<usize>(VirtualShadowSceneSize.x) * static_cast<usize>(VirtualShadowSceneSize.y);
+    const bool isComplete = images.paged.Size() == pixels * Channels &&
+                            images.atlas.Size() == images.paged.Size() &&
+                            images.atlasPlain.Size() == images.paged.Size();
+    check(isComplete, "scene VS visualization images are complete");
+    if (!isComplete) {
+        return;
+    }
+
+    // 덮은 화면은 조명한 화면과 크게 다르다. 그대로 둔 화면은 표시할 때의 반올림만큼만 다를 수
+    // 있다.
+    constexpr int32 CoveredDifference = 40;
+    constexpr int32 Rounding = 1;
+    usize covered = 0;
+    usize changed = 0;
+    for (usize pixel = 0; pixel < pixels; ++pixel) {
+        int32 pagedDifference = 0;
+        int32 atlasDifference = 0;
+        for (usize channel = 0; channel < 3; ++channel) {
+            const usize at = pixel * Channels + channel;
+            const int32 plain = images.atlasPlain[at];
+            pagedDifference =
+                math::Max(pagedDifference, math::Abs(static_cast<int32>(images.paged[at]) - plain));
+            atlasDifference =
+                math::Max(atlasDifference, math::Abs(static_cast<int32>(images.atlas[at]) - plain));
+        }
+
+        covered += pagedDifference >= CoveredDifference ? 1u : 0u;
+        changed += atlasDifference > Rounding ? 1u : 0u;
+    }
+
+    printf("    scene VS visualization: of %zu pixels, %zu covered in the virtual shadow view and "
+           "%zu changed in the atlas view\n",
+           pixels, covered, changed);
+    check(covered >= pixels / 2,
+          "scene VS the visualization covers a view that reads virtual shadows");
+    check(changed == 0, "scene VS the visualization leaves a view that reads the atlas alone");
+}
+
 } // namespace sandbox

@@ -1,9 +1,7 @@
 #include <Renderer/VirtualShadowMaskGpu.h>
 
-#include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Renderer/RayShadowGpu.h>
-#include <Renderer/RendererLog.h>
 #include <RendererShaders/VirtualShadowShaderParameters.h>
 #include <RendererShaders/VirtualShadowShaderParameters.shaderparams.h>
 #include <RendererShaders/VirtualShadowShaderTypes.h>
@@ -11,6 +9,7 @@
 #include "EngineComputeDispatch.h"
 #include "PostPassHelpers.h"
 #include "RayShadowPasses.h"
+#include "VirtualShadowSharedPass.h"
 
 namespace rocks::render {
 
@@ -155,42 +154,13 @@ Result<GraphTexture> AddLocal(RenderGraph& graph, PipelineCache& cache, ShaderSe
     return Out::Success(mask.Value().texture);
 }
 
-// 셰이더 하나와 그 공유 상수의 자리를 연다.
-Result<void> OpenOne(Allocator& allocator, ShaderSet& shaders, const SharedConstantSlotTable& slots,
-                     const shader::ShaderTypeName& type,
-                     const shader::ShaderParameterLayout& layout,
-                     const graphics::PipelineBindingNames& names, PostShaderPass& outPass,
-                     SharedConstantSlotMap& outSlots) noexcept {
-    auto pass = post_pass::OpenPass(allocator, shaders, type, 0, layout, names);
-    if (!pass) {
-        return Result<void>::Failure(pass.Error());
-    }
-
-    if (!shaders.EntryFeaturesSupported(pass.Value().entry)) {
-        return Result<void>::Failure(ErrorCode::Unsupported);
-    }
-
-    const char* reason = nullptr;
-    const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(pass.Value().entry)};
-    auto slotMap = SharedConstantSlotMap::Build(slots, stages, &reason);
-    if (!slotMap) {
-        Log::Error(LogRenderer, "Virtual shadow mask shared constant map failed: {Reason}",
-                   reason != nullptr ? reason : "no reason");
-        return Result<void>::Failure(slotMap.Error());
-    }
-
-    outPass = Move(pass.Value());
-    outSlots = slotMap.Value();
-    return Result<void>::Success();
-}
-
 } // namespace virtual_shadow_mask_gpu
 
 Result<void> OpenVirtualShadowMask(Allocator& allocator, ShaderSet& shaders,
                                    const SharedConstantSlotTable& slots,
                                    VirtualShadowMaskShaders& out) noexcept {
     VirtualShadowMaskShaders opened;
-    if (auto directional = virtual_shadow_mask_gpu::OpenOne(
+    if (auto directional = OpenVirtualShadowSharedPass(
             allocator, shaders, slots, VirtualShadowDirectionalMaskComputeType,
             shader::ShaderParameterLayoutOf<VirtualShadowDirectionalMaskParameters>(),
             virtual_shadow_mask_gpu::DirectionalNames(), opened.directional,
@@ -199,7 +169,7 @@ Result<void> OpenVirtualShadowMask(Allocator& allocator, ShaderSet& shaders,
         return directional;
     }
 
-    if (auto local = virtual_shadow_mask_gpu::OpenOne(
+    if (auto local = OpenVirtualShadowSharedPass(
             allocator, shaders, slots, VirtualShadowLocalMaskComputeType,
             shader::ShaderParameterLayoutOf<VirtualShadowLocalMaskParameters>(),
             virtual_shadow_mask_gpu::LocalNames(), opened.local, opened.localSlots);

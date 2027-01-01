@@ -14,6 +14,7 @@
 #include <Renderer/VirtualShadowCaps.h>
 #include <Renderer/VirtualShadowCasters.h>
 #include <Renderer/VirtualShadowInvalidation.h>
+#include <Renderer/VirtualShadowLightStats.h>
 #include <Renderer/VirtualShadowMapList.h>
 #include <Renderer/VirtualShadowMeshDraws.h>
 #include <Renderer/VirtualShadowPageRun.h>
@@ -124,6 +125,12 @@ public:
         unavailable_ = false;
     }
 
+    // MarkUnavailable 뒤로 MarkAvailable을 아직 부르지 않았는가다. 꺼 둔 기능이나 장치가 없는 기능은
+    // 실패가 아니다.
+    bool HasFailed() const noexcept {
+        return unavailable_;
+    }
+
     // 설정, 장치, 앞선 실패를 모두 본 답이다.
     bool IsUsable() const noexcept {
         return settings_.enabled && caps_.supported && !unavailable_;
@@ -182,6 +189,13 @@ public:
     double PoolBias() const noexcept {
         return poolBias_;
     }
+
+    // 이 프레임의 광원을 센 것이다. Maps()가 null이면 모두 0이다.
+    //
+    // 사용 예(Build 뒤):
+    //   const VirtualShadowLightStats stats = virtualShadows.LightStats();
+    //   if (stats.loweredLights != 0) { ... 광원이 너무 많아 성기게 한 것이 있다 ... }
+    VirtualShadowLightStats LightStats() const noexcept;
 
     // Renderer::Views()의 화면이 몇 번째 가상 그림자 화면인가다. 아니면 NoVirtualShadow다.
     uint32 NumberOf(usize viewIndex) const noexcept;

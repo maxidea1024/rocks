@@ -5,6 +5,7 @@
 #include "PolyteBinDraws.h"
 #include "PostPassHelpers.h"
 #include "PowerOfTwo.h"
+#include "RadiaLightingPasses.h"
 #include "RendererGpuRayDecals.h"
 #include "RendererGpuRayHit.h"
 #include "RendererMaterialDraw.h"
@@ -1853,6 +1854,7 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     distanceFieldVisualize_ = Move(distanceFieldVisualize);
     distanceFieldVisualizeReported_ = false;
     polyteVisualizeReported_ = false;
+    virtualShadowVisualizeReported_ = false;
     // Deferred를 쿠킹하지 않았으면 NotFound이고 닫혀 있다.
     layeredVisualize_.Close();
     layeredVisualizeReported_ = false;
@@ -19555,6 +19557,41 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
+            // 가상 그림자 시각화(Docs/Design/VirtualShadows 13.6절)다. 값은 사슬을 넣는 동안만
+            // 읽힌다.
+            PostVirtualShadowVisualizationInputs virtualShadowVisualization;
+            if (view.view.virtualShadowVisualization != VirtualShadowVisualization::None &&
+                view.view.postProcessing && !view.skyLightCapture && !view.reflectionCapture) {
+                if (!viewVirtualShadowRecords.IsNull() && !output.gbufferA.IsNull()) {
+                    radia_lighting::GraphViews graphViews(graph);
+                    VirtualShadowVisualizeInputs& source = virtualShadowVisualization.source;
+                    source.mode = view.view.virtualShadowVisualization;
+                    source.reads = viewVirtualShadows;
+                    source.records = graphViews.Read(viewVirtualShadowRecords);
+                    source.bindings = &bindings;
+                    source.lightData = lightGridOutput.lightDataView;
+                    source.lightGrid = lightGridOutput.gridView;
+                    source.depth = output.depth;
+                    source.gbufferA = output.gbufferA;
+                    source.gbufferB = output.gbufferB;
+                    if (auto made = graphViews.Status(); !made) {
+                        return made;
+                    }
+
+                    virtualShadowVisualization.shaders = &virtualShadows_.Visualizer();
+                    virtualShadowVisualization.shaderSet = shaders_;
+                    virtualShadowVisualization.pages = VirtualShadowStatsOf(scene);
+                    virtualShadowVisualization.lights = renderer_->VirtualShadows().LightStats();
+                    post.virtualShadowVisualization = &virtualShadowVisualization;
+                } else if (!virtualShadowVisualizeReported_) {
+                    virtualShadowVisualizeReported_ = true;
+                    Log::Warning(LogRenderer,
+                                 "Virtual shadow maps cannot be visualized: the view does not read "
+                                 "them (it needs render.virtual_shadows.enable, the Deferred "
+                                 "render path and a lit view)");
+                }
+            }
+
             // 표면 저장 시각화(Docs/Design/LayeredSurface 13장)다. 값은 사슬을 넣는 동안만 읽힌다.
             PostLayeredVisualizationInputs layeredVisualization;
             if (view.view.layeredVisualization != LayeredVisualization::None &&
@@ -19910,7 +19947,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                  view.simpleElements.HasVertices(RenderSimpleElementCollection::Debug));
             distortionUses.sceneVisualization =
                 post.depthOfFieldVisualization != nullptr || post.motionVisualization != nullptr ||
-                post.polyteVisualization != nullptr || post.layeredVisualization != nullptr;
+                post.polyteVisualization != nullptr || post.virtualShadowVisualization != nullptr ||
+                post.layeredVisualization != nullptr;
             distortionUses.sceneMaterials =
                 drawsPostMaterials && postMaterials.ReadsSceneAfterUpscale();
             const bool distortsInUpscaler =

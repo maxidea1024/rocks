@@ -202,7 +202,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 가상 그림자의 화면 마스크를 만드는 CS 둘(VirtualShadows 10장)이 더해졌다.
     // 가상 그림자의 HZB를 만들 페이지를 고르는 CS와 만드는 CS(VirtualShadows 11장)가 더해졌다.
     // Polyte의 작은 삼각형을 가상 그림자에 채우는 CS(VirtualShadows 12장)가 더해졌다.
-    REQUIRE(types.Size() == 593);
+    REQUIRE(types.Size() == 594);
     CHECK(FindType("GlobalDistanceFieldTerrainPagesCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainCompositeCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainObjectsCompute") != nullptr);

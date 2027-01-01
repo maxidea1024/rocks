@@ -4943,6 +4943,7 @@ private:
     FullscreenPixelShader polyteListPixels_[PolyteListPassCount][PolyteListColumnCount];
     uint32 polyteListVertices_[PolyteListPassCount][PolyteListColumnCount] = {};
     bool polyteVisualizeReported_ = false;
+    bool virtualShadowVisualizeReported_ = false;
     // 메시마다의 BLAS와 view마다의 TLAS다(Docs/Design/RayScene 4장).
     RaySceneGpu rayScenes_;
     // 장면마다의 Radia 표다(37.5f절 4.1).

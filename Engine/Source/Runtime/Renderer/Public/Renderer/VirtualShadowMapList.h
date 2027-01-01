@@ -228,6 +228,9 @@ public:
     // 아직 그리지 않은 변화가 있는 광원의 수다. 0이면 모든 그림자가 지금의 장면과 같다.
     ROCKS_RENDERER_API uint32 DeferredLights() const noexcept;
 
+    // 화면에서 아주 작아 물체의 변화를 미룰 수 있는 광원의 수다. 쉬는 광원은 들지 않는다.
+    ROCKS_RENDERER_API uint32 SmallLights() const noexcept;
+
     // 방향광이 지난 프레임의 표에서 갖던 맵이다. 지역 광원은 늘 없음이다.
     //
     // 사용 예(화면 number의 앞쪽 pass):
