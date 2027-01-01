@@ -56,6 +56,12 @@ double BounceSign(double value, double side) noexcept {
     return value - period * math::Floor(value / period) > side ? -1.0 : 1.0;
 }
 
+// angle(rad)에서 원을 돌 때 가는 쪽을 보는 회전이다. 자리와 함께 바뀌므로 배치의 단위 둘이 간다.
+Quatd FacingAlongCircle(double angle) noexcept {
+    const double yaw = math::Fmod(angle * 180.0 / LoadPi + 90.0, 360.0);
+    return Rotator<double>(0.0, yaw, 0.0).ToQuaternion();
+}
+
 Result<void> SetVelocity(World& world, ObjectHandle component, const Vec3d& velocity) noexcept {
     return world.With<SceneComponent>(
         component, [&](SceneComponent& scene) noexcept { scene.SetComponentVelocity(velocity); });
@@ -290,8 +296,9 @@ Result<void> NetLoadField::MoveMixed(World& world, uint32 tick, uint32 number) n
         const double angle = seconds * LoadDeckSpeed / LoadDeckRadius;
         const Vec3d toward(math::Cos(angle), math::Sin(angle), 0.0);
         auto moved = world.With<SceneComponent>(root.Value(), [&](SceneComponent& scene) noexcept {
-            return scene.SetRelativeLocation(toward * LoadDeckRadius +
-                                             Vec3d(0.0, 0.0, LoadDeckHeight));
+            auto placed = scene.SetRelativeLocation(toward * LoadDeckRadius +
+                                                    Vec3d(0.0, 0.0, LoadDeckHeight));
+            return placed ? scene.SetRelativeRotation(FacingAlongCircle(angle)) : placed;
         });
         if (!moved) {
             return moved;
@@ -307,6 +314,13 @@ Result<void> NetLoadField::MoveMixed(World& world, uint32 tick, uint32 number) n
             MoveActor(world, actor, walker.start + toward * LoadCircleRadius, tick, number);
         if (!moved) {
             return moved;
+        }
+
+        auto turned = world.With<SceneComponent>(root.Value(), [&](SceneComponent& scene) noexcept {
+            return scene.SetRelativeRotation(FacingAlongCircle(angle));
+        });
+        if (!turned) {
+            return turned;
         }
 
         return SetVelocity(world, root.Value(), Vec3d(-toward.y, toward.x, 0.0) * LoadWalkSpeed);
