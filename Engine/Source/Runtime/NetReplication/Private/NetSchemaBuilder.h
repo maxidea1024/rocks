@@ -27,6 +27,8 @@ private:
     Result<void> CheckContainer(uint64 maxBits, bool holdsText) noexcept;
     Result<void> AddSourceField(const NetValueShape& shape, uint32 source) noexcept;
     Result<void> AddField(const FieldInput& input) noexcept;
+    // NetDelta 필드의 바로 아래 멤버를 단위로 묶는다(7.72절).
+    Result<void> AddUnits(NetSchemaField& field) noexcept;
     Result<uint8> FindOrAddGroup(StringView name) noexcept;
 
     // nodes_[index]를 채운다. 자식은 배열 끝에 이어 붙이므로 노드 참조를 들고 있지 않는다.
@@ -47,6 +49,7 @@ private:
     NetSchemaFailure& failure_;
     bool numberedObjects_ = false;
     bool arguments_ = false;
+    uint32 plainDeltas_ = 0;
 };
 
 } // namespace rocks::net

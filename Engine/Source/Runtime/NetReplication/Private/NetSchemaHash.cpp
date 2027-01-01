@@ -100,6 +100,7 @@ void HashField(SchemaHashWriter& writer, const NetSchema& schema,
                                                        : StringView());
     writer.Integer(static_cast<uint8>(field.predicted));
     writer.Integer(static_cast<uint8>(field.memberAddress != nullptr));
+    writer.Integer(field.unitCount);
     HashNode(writer, schema, schema.Nodes()[field.node]);
 }
 

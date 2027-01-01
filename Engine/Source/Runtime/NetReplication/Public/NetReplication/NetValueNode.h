@@ -101,6 +101,8 @@ struct NetValueNode {
     uint32 maxCount = 0;
     // 컨테이너 원소 칸 하나의 크기다(Map·KeyedMap은 키와 값).
     uint32 entrySize = 0;
+    // NetDelta 필드의 바로 아래 멤버면 그 단위의 번호다(NetSchemaField::unitCount).
+    uint8 unit = 0;
     uint32 firstChild = 0;
     uint32 childCount = 0;
     Guid id{};

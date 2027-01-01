@@ -19,6 +19,10 @@ extern ROCKS_NETREPLICATION_API constinit NetStat StatReplMissedDirty;
 // 보내는 쪽이다.
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplRecordsSent;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplOversize;
+// 갱신에 쓴 NetDelta 필드다(7.75절). 패킷에 들지 않아 되돌린 것도 센다.
+extern ROCKS_NETREPLICATION_API constinit NetStat StatDeltaPartial;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatDeltaWhole;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatDeltaUnitsSkipped;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplLargeRecords;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplLargeWaiting;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplDeferred;

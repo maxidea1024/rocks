@@ -45,6 +45,22 @@ constinit NetStat StatReplOversize{
     "net.repl.oversize", NetStatKind::Counter, NetStatScope::Host,
     NetStatAlways,       NetStatUnit::Count,   "Object records not sent, larger than a message"};
 
+constinit NetStat StatDeltaPartial{
+    "net.delta.partial", NetStatKind::Counter, NetStatScope::Host,
+    NetStatAlways,       NetStatUnit::Count,   "NetDelta fields written without some members"};
+
+constinit NetStat StatDeltaWhole{"net.delta.whole",  NetStatKind::Counter,
+                                 NetStatScope::Host, NetStatAlways,
+                                 NetStatUnit::Count, "NetDelta fields written whole in an update"};
+
+constinit NetStat StatDeltaUnitsSkipped{
+    "net.delta.units_skipped",
+    NetStatKind::Counter,
+    NetStatScope::Host,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Member groups of NetDelta fields left out because the client already has them"};
+
 constinit NetStat StatReplSlotsAwaitingReuse{"net.repl.slots_awaiting_reuse",
                                              NetStatKind::Gauge,
                                              NetStatScope::Host,
@@ -269,6 +285,9 @@ Result<void> TryRegisterNetReplicationStats() noexcept {
                               &StatReplMissedDirty,
                               &StatReplRecordsSent,
                               &StatReplOversize,
+                              &StatDeltaPartial,
+                              &StatDeltaWhole,
+                              &StatDeltaUnitsSkipped,
                               &StatReplSlotsAwaitingReuse,
                               &StatReplCreated,
                               &StatReplDestroyed,

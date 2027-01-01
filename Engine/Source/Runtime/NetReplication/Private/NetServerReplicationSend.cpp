@@ -395,7 +395,37 @@ NetServerReplication::WrittenPart NetServerReplication::PartToWrite(uint32 numbe
         }
     }
 
-    return WrittenPart{.state = state, .schema = &schema, .fields = fields, .since = since};
+    return WrittenPart{.state = state,
+                       .schema = &schema,
+                       .fields = fields,
+                       .since = since,
+                       .acked = isUnknown ? 0 : record.acked};
+}
+
+uint64 NetServerReplication::UnitsToWrite(const WrittenPart& part, uint32 field,
+                                          const NetValueContext& context) const noexcept {
+    const NetSchemaField& schemaField = part.schema->Fields()[field];
+    if (schemaField.unitCount == 0) {
+        return 0;
+    }
+
+    uint64 units = schemaField.Units();
+    if (part.acked != 0 && sendTable_.Settings().leavesOutKnownMembers) {
+        // 보낸 것(since)과 견주면 안 된다. 앞 레코드를 잃고 이것만 오면 새 위치와 옛 회전이 섞인
+        // 값이 된다. 확정되지 않은 단위는 확정될 때까지 다시 싣는다.
+        const Span<const uint32> revisions = store_.UnitRevisions(part.state, field);
+        for (usize unit = 0; unit < revisions.Size(); ++unit) {
+            units &= revisions[unit] > part.acked ? NetAllUnits : ~(uint64{1} << unit);
+        }
+    }
+
+    if (context.stats != nullptr) {
+        const uint32 written = platform::PlatformMath::PopCount64(units);
+        context.stats->Add(written == schemaField.unitCount ? StatDeltaWhole : StatDeltaPartial);
+        context.stats->Add(StatDeltaUnitsSkipped, schemaField.unitCount - written);
+    }
+
+    return units;
 }
 
 NetServerReplication::WriteOutcome NetServerReplication::WriteObject(
@@ -488,8 +518,15 @@ NetServerReplication::WriteOutcome NetServerReplication::WriteObject(
         for (uint32 field = 0; field < count && !bits.HasOverflowed(); ++field) {
             if (part.fields.Test(field)) {
                 const usize start = bits.BitPosition();
-                part.schema->WriteSince(field, store_.State(part.state), part.since, bits, audience,
-                                        context);
+                if (create) {
+                    part.schema->WriteSince(field, store_.State(part.state), part.since, bits,
+                                            audience, context);
+                } else {
+                    part.schema->WriteUpdate(field, store_.State(part.state),
+                                             UnitsToWrite(part, field, context), part.since, bits,
+                                             audience, context);
+                }
+
                 const NetObjectPart& place = slot.parts[at];
                 connection.traffic.AddField(
                     {.schema = place.schema,

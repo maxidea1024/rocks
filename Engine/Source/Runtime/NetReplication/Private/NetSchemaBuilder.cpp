@@ -22,7 +22,7 @@ bool HasValueSpecifier(const FieldNetMeta& meta) noexcept {
 
 bool HasFieldSpecifier(const FieldNetMeta& meta) noexcept {
     return meta.condition != NetFieldCondition::None || meta.predicted || meta.split ||
-           !meta.group.IsEmpty();
+           meta.delta || !meta.group.IsEmpty();
 }
 
 uint32 AlignUp(uint32 value, uint32 alignment) noexcept {
@@ -248,6 +248,10 @@ Result<void> NetSchemaBuilder::AddSourceField(const NetValueShape& shape, uint32
         return AddField(FieldInput{shape, meta, meta, source, nullptr});
     }
 
+    if (meta.delta) {
+        return Fail(ErrorCode::InvalidArgument, "NetDelta cannot be combined with NetSplit");
+    }
+
     if (shape.kind != ValueKind::Struct || FormOf(shape) != NetValueForm::Struct) {
         return Fail(ErrorCode::InvalidArgument, "NetSplit needs a struct with members");
     }
@@ -324,6 +328,12 @@ Result<void> NetSchemaBuilder::AddField(const FieldInput& input) noexcept {
         return Fail(ErrorCode::Unsupported, MissingReferenceWrite);
     }
 
+    if (input.meta.delta) {
+        if (auto added = AddUnits(field); !added) {
+            return added;
+        }
+    }
+
     NetValueNode& node = schema_.nodes_[field.node];
     node.stateOffset = AlignUp(static_cast<uint32>(schema_.stateSize_), node.stateAlignment);
     if (uint64{node.stateOffset} + node.stateSize > NetMaxStateBytes) {
@@ -332,11 +342,19 @@ Result<void> NetSchemaBuilder::AddField(const FieldInput& input) noexcept {
 
     schema_.stateSize_ = usize{node.stateOffset} + node.stateSize;
     const usize index = schema_.fields_.Size();
+    bool isPlain = node.isPlain && node.stateSize <= NetPlainStateBytes && index < 64;
+    if (isPlain && field.unitCount != 0) {
+        // 바뀐 단위를 나르는 자리가 정해져 있다.
+        isPlain = plainDeltas_ < NetMaxPlainDeltaFields;
+        field.plainDelta =
+            isPlain ? static_cast<uint8>(plainDeltas_++) : NetSchemaField::NoPlainDelta;
+    }
+
     if (auto added = schema_.fields_.TryPushBack(field); !added) {
         return added;
     }
 
-    if (node.isPlain && node.stateSize <= NetPlainStateBytes && index < 64) {
+    if (isPlain) {
         schema_.plainFields_ |= uint64{1} << index;
     }
 
@@ -360,6 +378,38 @@ Result<void> NetSchemaBuilder::AddField(const FieldInput& input) noexcept {
 
     if (field.group != NetSchemaField::NoGroup) {
         schema_.groupFields_[field.group].Set(index);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> NetSchemaBuilder::AddUnits(NetSchemaField& field) noexcept {
+    const NetValueNode& node = schema_.nodes_[field.node];
+    if (node.form != NetValueForm::Struct || node.math != NetMathType::None) {
+        return Fail(ErrorCode::InvalidArgument, "NetDelta needs a struct with members");
+    }
+
+    constexpr uint32 None = NetMaxDeltaUnits;
+    uint32 small = None;
+    uint32 count = 0;
+    // 상한을 넘으면 뒤의 것은 모두 마지막 단위다.
+    const auto next = [&count]() noexcept {
+        count += count < NetMaxDeltaUnits ? 1 : 0;
+        return count - 1;
+    };
+    for (uint32 child = 0; child < node.childCount; ++child) {
+        NetValueNode& member = schema_.nodes_[node.firstChild + child];
+        const bool isSmall = member.maxBits <= NetSmallMemberBits;
+        const uint32 unit = isSmall && small != None ? small : next();
+        small = isSmall ? unit : small;
+        member.unit = static_cast<uint8>(unit);
+    }
+
+    // 하나뿐이면 가를 것이 없다. 지정자가 없는 것과 같다.
+    if (count > 1) {
+        field.unitCount = static_cast<uint8>(count);
+        field.firstUnit = schema_.unitCount_;
+        schema_.unitCount_ += count;
     }
 
     return Result<void>::Success();
@@ -801,6 +851,7 @@ Result<void> NetSchemaBuilder::BuildContainer(uint32 index, const NetValueShape&
     elementMeta.group = {};
     elementMeta.predicted = false;
     elementMeta.split = false;
+    elementMeta.delta = false;
     elementMeta.maxCount = 0;
     elementMeta.maxElementBytes = 0;
 

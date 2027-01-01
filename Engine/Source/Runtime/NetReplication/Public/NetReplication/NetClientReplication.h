@@ -975,7 +975,7 @@ private:
     NetObjectHost* host_;
     const NetSchemaTable* table_;
     NetPlacedDirectory* placed_;
-    NetStateStore store_;
+    NetStateStore store_{NetStoreSide::Receiving};
     NetReferenceIndex uses_;
     // 지금 쓰는 필드의 대상이다.
     Array<NetReferenceTarget> targets_;

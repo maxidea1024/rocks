@@ -1285,7 +1285,13 @@ private:
         NetFieldMask fields{};
         // 이 순번 뒤에 바뀐 것만 싣는다. 0이면 처음부터다.
         uint32 since = 0;
+        // 상대가 확실히 가진 순번이다. NetDelta 필드의 단위는 이것과 견준다. 0이면 아는 것이 없다.
+        uint32 acked = 0;
     };
+
+    // 갱신에 실을 단위다. NetDelta 필드가 아니면 0이다.
+    uint64 UnitsToWrite(const WrittenPart& part, uint32 field,
+                        const NetValueContext& context) const noexcept;
 
     // 레코드 하나에 RPC를 싣는 자리다.
     struct RpcSpace {

@@ -27,6 +27,12 @@ struct NetStateRef {
 // 순번을 아직 정하지 않았다(NetStateStore::Creation).
 inline constexpr uint32 NetRevisionPending = NumericLimits<uint32>::Max();
 
+// 저장소의 상태를 보내는지 받는지다. 받는 쪽은 단위의 순번을 쓰지 않으므로 두지 않는다.
+enum class NetStoreSide : uint8 {
+    Sending,
+    Receiving
+};
+
 // 복제 객체의 양자화 상태를 게임 객체 밖에 모아 둔다(Docs/Design/GameNetworking 6.5·6.16절). 값만
 // 알고 Registry는 모른다. 서버에서는 NetStateCapture가 채우고, 클라이언트에서는 받은 값이 들어온다.
 //
@@ -48,7 +54,8 @@ class NetStateStore {
 public:
     static constexpr uint32 ChunkObjects = 64;
 
-    ROCKS_NETREPLICATION_API NetStateStore() noexcept;
+    ROCKS_NETREPLICATION_API explicit NetStateStore(
+        NetStoreSide side = NetStoreSide::Sending) noexcept;
     // 남은 상태의 블록을 돌려준다.
     ROCKS_NETREPLICATION_API ~NetStateStore();
     NetStateStore(const NetStateStore&) = delete;
@@ -102,6 +109,12 @@ public:
         return RevisionsOf(ref);
     }
 
+    // NetDelta 필드의 단위마다의 순번이다. 그 단위가 마지막으로 바뀐 패스이고, 가장 큰 것이 필드의
+    // 순번이다. 받는 쪽의 저장소와 단위가 없는 필드에서는 비었다.
+    Span<const uint32> UnitRevisions(NetStateRef ref, usize field) const noexcept {
+        return UnitsOf(ref, field);
+    }
+
     // 필드 순번 가운데 가장 큰 것이다.
     uint32 Revision(NetStateRef ref) const noexcept {
         return HeadOf(ref).revisions[ref.cell % ChunkObjects];
@@ -125,8 +138,14 @@ public:
         return pendingCreations_;
     }
 
-    // revision은 지금까지의 순번보다 작지 않아야 한다.
-    ROCKS_NETREPLICATION_API void SetFieldRevision(NetStateRef ref, usize field,
+    // revision은 지금까지의 순번보다 작지 않아야 한다. NetDelta 필드면 모든 단위의 순번도 적는다.
+    void SetFieldRevision(NetStateRef ref, usize field, uint32 revision) noexcept {
+        SetUnitRevisions(ref, field, NetAllUnits, revision);
+    }
+
+    // units에 든 단위만 바뀌었을 때다. 필드의 순번이 0이었으면 모든 단위를 적는다: 쿠킹된 값을 가진
+    // 상대의 상태는 그 값이 아니라 schema의 처음 값에서 시작한다.
+    ROCKS_NETREPLICATION_API void SetUnitRevisions(NetStateRef ref, usize field, uint64 units,
                                                    uint32 revision) noexcept;
 
     // 다시 양자화할 필드다. 필드가 없는 schema의 객체도 dirty일 수 있다(생성을 알려야 한다).
@@ -182,8 +201,8 @@ public:
     }
 
 private:
-    // chunk의 앞부분이다. 뒤에 객체마다의 dirty 필드(필드 64개마다 word 하나), 필드 순번, 상태가
-    // 차례로 이어진다.
+    // chunk의 앞부분이다. 뒤에 객체마다의 dirty 필드(필드 64개마다 word 하나), 필드 순번, 단위
+    // 순번, 상태가 차례로 이어진다.
     struct ChunkHead {
         uint64 used = 0;
         uint64 dirty = 0;
@@ -201,10 +220,12 @@ private:
         uint32 live = 0;
         uint32 fieldCount = 0;
         uint32 dirtyWords = 0;
+        uint32 unitCount = 0;
         // 이 번호 앞의 chunk는 모두 찼다.
         uint32 firstOpen = 0;
         usize stateSize = 0;
         usize revisionOffset = 0;
+        usize unitOffset = 0;
         usize stateOffset = 0;
         usize chunkBytes = 0;
     };
@@ -240,6 +261,25 @@ private:
                             pool.fieldCount);
     }
 
+    // 객체 하나의 모든 단위다.
+    Span<uint32> AllUnitsOf(NetStateRef ref) const noexcept {
+        const Pool& pool = PoolOf(ref);
+        auto* first =
+            reinterpret_cast<uint32*>(pool.chunks[ref.cell / ChunkObjects] + pool.unitOffset);
+        return Span<uint32>(first + usize{ref.cell % ChunkObjects} * pool.unitCount,
+                            pool.unitCount);
+    }
+
+    Span<uint32> UnitsOf(NetStateRef ref, usize field) const noexcept {
+        const Pool& pool = PoolOf(ref);
+        if (pool.unitCount == 0) {
+            return {};
+        }
+
+        const NetSchemaField& schema = pool.type->Schema().Fields()[field];
+        return AllUnitsOf(ref).Slice(schema.firstUnit, schema.unitCount);
+    }
+
     Span<uint8> StateOf(NetStateRef ref) const noexcept {
         const Pool& pool = PoolOf(ref);
         return Span<uint8>(pool.chunks[ref.cell / ChunkObjects] + pool.stateOffset +
@@ -257,6 +297,7 @@ private:
     HashMap<const NetTypeSchema*, uint32, TypeAddressHash> poolOf_;
     usize count_ = 0;
     usize pendingCreations_ = 0;
+    NetStoreSide side_;
 };
 
 } // namespace rocks::net
