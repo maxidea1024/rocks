@@ -1,4 +1,5 @@
 #include "../../LevelAssetsEditor/Tests/CookedLevelTestSupport.h"
+#include "PrefabLayeredTestScene.h"
 #include "PrefabLevelCookTestRig.h"
 
 #include <AssetRuntime/AssetDiagnosticCode.h>
@@ -200,8 +201,11 @@ TEST(PrefabStreamingCook_WarnsStalePlacements) {
             CookRig cook(scene.env.allocator, scene.env.types);
             REQUIRE(cook.ready);
             CookOutput out(scene.env.allocator);
+            layered_test::LogCount logged("recorded against an older revision of their asset");
+            REQUIRE(logged.started);
             REQUIRE(CookAsset(scene, cook.level, LevelId, out));
             CHECK(StaleWarnings(out) == (streaming ? 1 : 0));
+            CHECK(logged.Count() == (streaming ? 1 : 0));
         }
 
         {

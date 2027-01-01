@@ -199,11 +199,14 @@ void EditObservers::SetGuard(const EditGuard* guard) noexcept;
 
 **그대로 저장하면 같은 byte라는 기준의 범위.** 스트리밍 기술 행의 범위·참조·격자는 펼친 Actor에서 계산한다. 그래서 펼치지 않는 지금의 Strata가 마지막으로 저장했거나 그 뒤에 prefab이 바뀐 레벨은 처음 저장할 때 달라진다. 기준은 펼친 채 저장했고 prefab이 그대로인 레벨이며, 그 밖의 레벨은 한 번 저장한 뒤 다시 저장하면 같아야 한다.
 
-**낡은 배치의 경고.** PF10a에는 저장 동기화가 없어 저장해도 `baseRevision`이 그대로다. "레벨을 다시 저장할 때까지"라는 경고의 글이 틀리게 되므로 PF10b까지는 저장을 권하지 않는 글로 바꾼다. 값만 새로 적지 않는다. override를 함께 옮기지 않으면 낡았다는 표시만 사라진다.
+**낡은 배치의 경고.** PF10a에는 저장 동기화가 없어 저장해도 `baseRevision`이 그대로다. "레벨을 다시 저장할 때까지"라는 경고의 글이 틀리게 되므로 저장을 권하지 않는 글로 바꿨다(`StreamingPlacementStale`의 로그). 값만 새로 적지 않는다. override를 함께 옮기지 않으면 낡았다는 표시만 사라진다.
 
 **패키지의 수명.** 펼치면서 연 prefab 패키지는 레벨의 다른 의존과 같다. 레벨을 닫아도 열린 채 두고 에셋 세션이 끝날 때 닫는다. 열기가 실패하면 그 호출이 연 것을 지금처럼 닫는다.
 
+**`EditObjects` 밖의 쓰기.** 편집 World에서 편집기 서비스가 값을 바로 쓰는 곳을 확인했다.
+- 지형 도구는 높이와 칠을 component의 편집 데이터에 바로 쓴다. 지형의 주인이 배치한 Actor면 지형 모드가 `TerrainEditBlock::PlacedPrefab`으로 막고 까닭을 보인다. 고르기와 선택 영역은 된다. 명령 줄의 지형 명령도 같은 까닭으로 거부한다. 도구의 검사를 지나지 않은 쓰기는 기록기(`TerrainEditorChangeSink`)가 쓰기 전에 Error와 `Unsupported`로 막는다.
+- 메시 편집(`MeshEditTarget`)은 출처가 Propagation이라 문지기를 지나지만 에셋 문서만 고친다.
+- 나머지 편집기 서비스(가상 텍스처 볼륨 맞추기, 메시 묶기, Simulation 변경 지키기)는 `EditObjects`와 구조 편집 함수를 지나므로 위의 거부가 막는다. `EditObjects`를 부르는 곳을 모두 보았고, 사용자의 조작 없이 인스턴스의 값을 쓰는 곳은 찾지 못했다.
+
 **구현하며 확인할 것.**
-- 편집 World에서 편집기 서비스가 `EditObjects` 밖으로 인스턴스의 Component에 쓰는 곳(지형, 식생, 메시 데이터).
-- `EditObjects`로 쓰지만 사용자의 편집이 아닌 서비스가 문지기에 막히지 않는지.
 - 공급이 패키지 registry를 읽을 때 필요한 `ObjectAccessScope`. 레벨 쿠킹의 배치 부품은 따로 연다.

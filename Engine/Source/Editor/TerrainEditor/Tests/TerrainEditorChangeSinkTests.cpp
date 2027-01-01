@@ -6,6 +6,8 @@
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
+#include "../../EditorBackend/Tests/PlacedPrefabTestSupport.h"
+
 #include <Base/InitializerList.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <Terrain/World/TerrainInfo.h>
@@ -466,6 +468,30 @@ TEST(TerrainEditor_SinkRefusals) {
     CHECK(SameEntry(before, scene.Entry(scene.component, OpsBase)));
     CHECK(editor.History().UndoCount() == 0);
     CHECK(editor.EditorWarnings() == 0);
+}
+
+// 레벨에 놓은 prefab 인스턴스의 지형은 도구의 검사를 지나지 않은 쓰기도 기록기가 막는다.
+TEST(TerrainEditor_SinkRefusesPlacedPrefab) {
+    EditorScene editor;
+    REQUIRE(editor.ready);
+    OpsScene& scene = editor.scene;
+    const TerrainEditLayerData before = scene.Entry(scene.component, OpsBase);
+    TerrainEditorChangeSink sink(editor.History(), editor.GetWorld());
+    placed_prefab_test::PlacedPrefabMark mark(editor.GetWorld());
+    REQUIRE(mark.Place(scene.owner));
+    {
+        TransactionScope scope(editor.History(), "Sculpt");
+        REQUIRE(sink.BeginOperation());
+        auto written = editor.WriteHeights(sink, OpsBase, SinkCorner, SinkHeightA);
+        REQUIRE(!written);
+        CHECK(written.Error() == ErrorCode::Unsupported);
+        CHECK(editor.EditorErrors() == 1);
+        sink.EndOperation();
+    }
+
+    CHECK(SameEntry(before, scene.Entry(scene.component, OpsBase)));
+    CHECK(editor.History().UndoCount() == 0);
+    REQUIRE(mark.Release(scene.owner));
 }
 
 // 기록 예산은 기록부 예산이다.

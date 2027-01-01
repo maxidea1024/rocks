@@ -13,6 +13,7 @@
 #include <Core/Move.h>
 #include <EditorBackend/Transactions/StructuralStep.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
+#include <EditorBackend/WorldEditing/PlacedPrefab.h>
 #include <EditorBackend/WorldEditing/StructuralEdits.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
@@ -152,6 +153,15 @@ Result<void> TerrainEditorChangeSink::Append(ObjectHandle component,
                    "{Error}",
                    StringView(what), ErrorCodeName(owner.Error()));
         return Result<void>::Failure(owner.Error());
+    }
+
+    // 도구의 검사를 지나지 않은 쓰기다. 레벨이 저장하지 않아 조용히 사라지므로 쓰기 전에 막는다.
+    if (editor::IsPlacedPrefabObject(world_, owner.Value().actor)) {
+        Log::Error(LogTerrainEditor,
+                   "Terrain {Terrain} {What} was refused: the terrain belongs to a prefab instance "
+                   "placed in the level",
+                   owner.Value().terrainGuid, StringView(what));
+        return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
     // 같은 Transaction의 마지막 단계이고 기준 Actor가 같으면 그 단계에 붙인다.
