@@ -318,6 +318,7 @@ internal static class IncludeCheckTests
         async Task<NativeBuildResult> ChangeDuring(string changed)
         {
             string content = File.ReadAllText(changed);
+            project.Settle();
             NativeBuildResult result = await new NativeBuildEngine().BuildAsync(project.Request with
             {
                 IncludeCheck = NativeIncludeCheck.On,
@@ -472,6 +473,7 @@ internal static class IncludeCheckTests
         // 틀린 판정이 컴파일을 깨뜨리면 견줄 의존 기록이 없다. 실패 자체가 틀렸다는 증거다.
         Edit(cache, records => records.ForEach(record => (record["Includes"]?["Rivals"] as JsonArray)?.Add(earlier)));
         File.WriteAllText(earlier, "#error hidden\n");
+        project.Settle();
         NativeBuildResult broken = await new NativeBuildEngine().BuildAsync(project.Request with { IncludeCheck = NativeIncludeCheck.Shadow });
         Check(!broken.Succeeded && broken.IncludeCheck!.Differences.Values.Any(reason => reason.Contains("failed", StringComparison.Ordinal)),
             "shadow reports a rerun that fails: " + string.Join(", ", broken.IncludeCheck!.Differences));
@@ -520,7 +522,6 @@ internal static class IncludeCheckTests
             (index == 2 ? "#include <member.h>\n" : "") + $"int Unit{index}() noexcept {{ return IN_PCH{(index == 2 ? " + MEMBER" : "")}; }}\n"))];
         string single = files.Write("src/single.cpp", "int Single() noexcept { return IN_PCH; }\n");
         string main = files.Write("app/main.cpp", "int Unit2() noexcept;\nint Single() noexcept;\nint main() { return Unit2() * 10 + Single(); }\n");
-        files.Settle();
         var library = new NativeModuleInput
         {
             Name = "BatchLib",
@@ -541,6 +542,7 @@ internal static class IncludeCheckTests
             Targets = ["BatchApp"],
             IncludeCheck = NativeIncludeCheck.On
         };
+        files.Settle();
         NativeBuildResult first = await new NativeBuildEngine().BuildAsync(build);
         Check(first.Succeeded && first.UnityBatches == 1 && first.PchActions == 1, "batch and PCH fixture build: " + first.Failure +
             string.Join("\n", first.Actions.Where(action => !action.Succeeded).Select(action => action.StdOut + action.StdErr)));
@@ -610,19 +612,30 @@ internal static class IncludeCheckTests
             return path;
         }
 
-        // 빌드는 컴파일 시작과 50 ms 안에 쓰인 파일과 폴더를 도는 중에 바뀐 것으로 본다. 빠른 컴퓨터에서는 작은 빌드가 그 안에 컴파일을 시작하므로,
-        // 처음부터 있던 것으로 볼 파일을 다 쓴 뒤 앞선 시각을 적는다.
+        // 방금 쓴 파일과 폴더에 1초 앞선 시각을 적는다. 빌드를 시작하기 바로 앞에서 부른다. 빌드는 컴파일 시작과 50 ms 안에 바뀐 것을 도는 중에 바뀐
+        // 것으로 보는데, 빠른 컴퓨터에서는 작은 빌드가 그 안에 컴파일을 시작한다. 출력 폴더(out)의 파일은 빌드 기록의 것이라 그대로 둔다.
         public void Settle()
         {
-            DateTime written = DateTime.UtcNow.AddSeconds(-1);
-            foreach (string path in Directory.EnumerateFiles(At("."), "*", SearchOption.AllDirectories))
+            DateTime settled = DateTime.UtcNow.AddSeconds(-1);
+            // 빌드가 처음 만들면 그것을 품은 폴더의 시각이 바뀐다.
+            string output = Directory.CreateDirectory(At("out")).FullName;
+            var pending = new Stack<string>([At(".")]);
+            while (pending.TryPop(out string? directory))
             {
-                File.SetLastWriteTimeUtc(path, written);
-            }
+                foreach (string path in Directory.EnumerateFiles(directory).Where(path => File.GetLastWriteTimeUtc(path) > settled))
+                {
+                    File.SetLastWriteTimeUtc(path, settled);
+                }
 
-            foreach (string path in Directory.EnumerateDirectories(At("."), "*", SearchOption.AllDirectories).Append(At(".")))
-            {
-                Directory.SetLastWriteTimeUtc(path, written);
+                foreach (string child in Directory.EnumerateDirectories(directory).Where(child => child != output))
+                {
+                    pending.Push(child);
+                }
+
+                if (Directory.GetLastWriteTimeUtc(directory) > settled)
+                {
+                    Directory.SetLastWriteTimeUtc(directory, settled);
+                }
             }
         }
     }
@@ -636,6 +649,7 @@ internal static class IncludeCheckTests
 
         public async Task<NativeBuildResult> BuildAsync(NativeIncludeCheck mode)
         {
+            Settle();
             NativeBuildResult result = await engine.BuildAsync(Request with { IncludeCheck = mode });
             Check(result.Succeeded, "include check fixture build failed: " + result.Failure + "\n" +
                 string.Join("\n", result.Actions.Where(action => !action.Succeeded).Select(action => action.StdOut + action.StdErr)));
@@ -724,7 +738,6 @@ internal static class IncludeCheckTests
             string[] sources = [.. Sources.Select(source => Write($"src/{source.Name}.cpp", source.Text))];
             string main = Write("app/main.cpp", "#include <stdio.h>\n" + string.Concat(Sources.Select(source => $"int Read_{source.Name}() noexcept;\n")) + "int main()\n{\n    printf(\"" +
                 string.Join(' ', Sources.Select(source => source.Name + "=%d")) + "\", " + string.Join(", ", Sources.Select(source => $"Read_{source.Name}()")) + ");\n    return 0;\n}\n");
-            Settle();
             Request = template with
             {
                 RootDirectory = At("."),
@@ -757,7 +770,6 @@ internal static class IncludeCheckTests
             string beside = Write("src/beside.cpp", "#if __has_include(<beside.h>)\n#error found\n#endif\nint Read_beside() noexcept { return 3; }\n");
             string mixed = Write("src/mixed.cpp", "#define NAME <shared.h>\n#include NAME\n#include <../side.h>\n#if __has_include(<../absent.h>)\n#endif\nint Read_mixed() noexcept { return SHARED; }\n");
             string main = Write("app/main.cpp", "int Read_up() noexcept;\nint main() { return Read_up(); }\n");
-            Settle();
             Request = template with
             {
                 RootDirectory = At("."),

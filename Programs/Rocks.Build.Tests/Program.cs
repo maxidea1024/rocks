@@ -565,6 +565,7 @@ finally
     // 작업 시작 시 직접 만든 고유 임시 경로만 정리한다. 실패 시 원인 자료를 보존한다.
     if (allPassed && Directory.Exists(root))
     {
-        Directory.Delete(root, true);
+        // 백신이나 색인이 방금 만든 파일을 잠깐 열고 있을 수 있다.
+        SharingRetry.Run(root, () => Directory.Delete(root, true));
     }
 }
