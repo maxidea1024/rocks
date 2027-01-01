@@ -17,8 +17,9 @@
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
 #include <ModuleLoader/ModuleLoader.h>
-#include <Platform/PlatformMath.h>
 #include <Object/ObjectRegistry.h>
+#include <Platform/Memory.h>
+#include <Platform/PlatformMath.h>
 #include <Plume/PlumeLimits.h>
 #include <Plume/PlumeMakePortRuntime.h>
 #include <Plume/PlumePortBindInfo.h>
@@ -28,6 +29,7 @@
 #include <Plume/PlumeTypeRegistry.h>
 #include <PlumeMousePositionSample/MousePositionPort.generated.h>
 #include <PlumeMousePositionSample/MousePositionPortRegistration.h>
+#include <PlumeTestFixtures/PlumeCompilerTestLogs.h>
 #include <PlumeTestFixtures/PlumeScriptPortTestEnv.h>
 #include <PlumeVm/PlumeVmDataSetBinding.h>
 #include <PlumeVm/PlumeVmExecution.h>
@@ -270,7 +272,7 @@ TEST(PlumeMousePositionSample_Descriptor) {
     const PlumePortClassDesc& desc = MousePositionPortDesc();
     CHECK(desc.objectType == TypeIdOf<MousePositionPort>());
     CHECK(desc.memberPinName == "MousePosition interface");
-    CHECK(desc.targets == PlumePortTargets::Cpu);
+    CHECK(desc.targets == (PlumePortTargets::Cpu | PlumePortTargets::Gpu));
     CHECK(desc.upgrade == nullptr);
     CHECK(desc.instanceDataSize == sizeof(MousePositionInstance));
     CHECK(desc.instanceDataSize == 16);
@@ -278,12 +280,20 @@ TEST(PlumeMousePositionSample_Descriptor) {
     CHECK(desc.classFlags == PlumePortClassFlags::None);
     CHECK(desc.issueKinds.IsEmpty());
     CHECK(desc.collectIssues == nullptr);
+    // GPU 서술(08.29.3절): 플러그인 include, word 넷, 함수 하나.
+    REQUIRE(desc.gpu != nullptr);
+    CHECK(desc.gpu->include ==
+          "/Plugin/PlumeMousePositionSample/Private/PlumeMousePositionPort.rsh");
+    CHECK(desc.gpu->words == 4);
+    REQUIRE(desc.gpu->functions.Size() == 1);
+    CHECK(desc.gpu->functions[0].name == "GetMousePosition");
+    CHECK(desc.gpu->functions[0].hlsl == "PlumeMousePositionPort_GetMousePosition");
     REQUIRE(desc.functions.Size() == 1);
     const PlumePortFunction& function = desc.functions[0];
     CHECK(function.name == "GetMousePosition");
     CHECK(function.version == 0);
     CHECK(function.flags == PlumePortFunctionFlags::Member);
-    CHECK(function.targets == PlumePortTargets::Cpu);
+    CHECK(function.targets == (PlumePortTargets::Cpu | PlumePortTargets::Gpu));
     CHECK(function.description.source == "Returns the mouse position in screen space.");
     REQUIRE(function.inputs.Size() == 1);
     CHECK(function.inputs[0].name == "Normalized");
@@ -548,6 +558,56 @@ TEST(PlumeMousePositionSample_MakeRuntime) {
     CHECK(pixel == InsideCursor);
     CHECK(NearVec(normal, Vec2(0.25f, 0.25f)));
     runtime.DestroyInstance(storage, context);
+}
+
+TEST(PlumeMousePositionSample_GpuWords) {
+    // GPU word(08.29.3절 — PUD490): 커서 픽셀과 CPU가 계산한 정규화 값이 VM 함수 출력과 bit가
+    // 같다. 화면 크기 0이면 정규화 0이다. null 인스턴스·길이 다름은 InvalidArgument와 Error다.
+    plume_compiler_test::PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    SystemAllocator allocator;
+    const MousePositionPortRuntime runtime;
+    PlumePortBindInfo info;
+    info.function = names::GetMousePosition;
+    info.functionVersion = names::FunctionVersion;
+    info.inputCount = names::GetMousePositionInputs;
+    info.outputCount = names::GetMousePositionOutputs;
+    const MousePositionInstance states[] = {{InsideCursor, ScreenSize},
+                                            {OutsideCursor, IntVec2(0, 0)}};
+    for (const MousePositionInstance& state : states) {
+        MousePositionInstance storage = state;
+        auto bound = runtime.Bind(info, &storage);
+        REQUIRE(bound);
+        Vec2 pixel;
+        Vec2 normal;
+        REQUIRE(CallGetMousePosition(bound.Value(), pixel, normal));
+        uint32 words[4] = {};
+        Array<uint32> data(allocator);
+        REQUIRE(runtime.WriteGpuWords(&storage, Span<uint32>(words), data));
+        CHECK(data.IsEmpty());
+        CHECK(words[0] == platform::BitCast<uint32>(pixel.x));
+        CHECK(words[1] == platform::BitCast<uint32>(pixel.y));
+        CHECK(words[2] == platform::BitCast<uint32>(normal.x));
+        CHECK(words[3] == platform::BitCast<uint32>(normal.y));
+    }
+
+    MousePositionInstance zero{OutsideCursor, IntVec2(0, 0)};
+    uint32 zeroWords[4] = {};
+    Array<uint32> zeroData(allocator);
+    REQUIRE(runtime.WriteGpuWords(&zero, Span<uint32>(zeroWords), zeroData));
+    CHECK((zeroWords[2] == 0u && zeroWords[3] == 0u));
+
+    uint32 shortWords[3] = {};
+    Array<uint32> data(allocator);
+    auto noInstance = runtime.WriteGpuWords(nullptr, Span<uint32>(zeroWords), data);
+    CHECK((!noInstance && noInstance.Error() == ErrorCode::InvalidArgument));
+    auto wrongSize = runtime.WriteGpuWords(&zero, Span<uint32>(shortWords), data);
+    CHECK((!wrongSize && wrongSize.Error() == ErrorCode::InvalidArgument));
+    CHECK(logs.Count(LogLevel::Error,
+                     "Plume mouse position port has no instance data for GPU words") == 1);
+    CHECK(logs.CountWith(LogLevel::Error,
+                         "Plume mouse position port got {Count} GPU words instead of {Words}",
+                         "Count=3;Words=4;") == 1);
 }
 
 } // namespace plume_mouse_position_sample_tests_file

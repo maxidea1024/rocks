@@ -58,7 +58,8 @@ struct PortScene {
     bool registered = false;
 };
 
-// fixture 서술의 고칠 수 있는 사본이다(함수 테이블을 복사한다).
+// fixture 서술의 고칠 수 있는 사본이다(함수 테이블과 GPU 서술을 복사한다 — 앞 넷 Scale·Emit·
+// Tagged·Echo 가운데 GPU 함수는 Scale·Emit·Echo).
 struct DescCopy {
     DescCopy() noexcept {
         const PlumePortClassDesc& fixture = PlumeFixturePortDesc();
@@ -66,12 +67,23 @@ struct DescCopy {
             functions[index] = fixture.functions[index];
         }
 
+        gpuFunctions[0] = {"Scale", "PlumeFixturePort_Scale"};
+        gpuFunctions[1] = {"Emit", "PlumeFixturePort_Emit"};
+        gpuFunctions[2] = {"Echo", "PlumeFixturePort_Echo"};
+        gpuFunctions[3] = {"Tagged", "PlumeFixturePort_Tagged"};
+        gpu = *fixture.gpu;
+        gpu.functions = Span<const PlumePortGpuFunction>(gpuFunctions, GpuFunctionCount);
         desc = fixture;
         desc.functions = Span<const PlumePortFunction>(functions, FunctionCount);
+        desc.gpu = &gpu;
     }
 
     static constexpr usize FunctionCount = 4;
+    static constexpr usize GpuFunctionCount = 3;
     PlumePortFunction functions[FunctionCount];
+    // 넷째 칸은 함수 수가 어긋나는 시험이 쓴다.
+    PlumePortGpuFunction gpuFunctions[GpuFunctionCount + 1];
+    PlumePortGpuDesc gpu;
     PlumePortClassDesc desc;
 };
 
@@ -472,6 +484,155 @@ TEST(Plume_PortRegistryRejects) {
 
 namespace {
 
+constexpr StringView GpuClashTemplate =
+    "Plume port class {Port} uses a GPU HLSL function name of another port include";
+
+constexpr PlumePortArgument ClashGpuOutputs[] = {{"result", "float", {}, {}, {}}};
+const PlumePortFunction ClashGpuFunctions[] = {
+    {.name = "Read",
+     .inputs = {},
+     .outputs = ClashGpuOutputs,
+     .specifiers = {},
+     .description = {},
+     .experimentalMessage = {},
+     .version = 0,
+     .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
+     .roles = 0,
+     .flags = PlumePortFunctionFlags::Member}};
+
+// 다른 include인데 fixture의 HLSL 이름을 쓴다.
+constexpr PlumePortGpuFunction ClashGpuHlsl[] = {{"Read", "PlumeFixturePort_Scale"}};
+constexpr PlumePortGpuDesc ClashGpu{"/Engine/Private/Plume/Ports/Tests/PlumeClashPort.rsh", 1,
+                                    ClashGpuHlsl};
+
+} // namespace
+
+TEST(Plume_PortRegistryGpuDesc) {
+    // GPU 서술 등록 규칙(08.28-Pu9g1PortGpuFunctions.ko.md 8.28.1절, 8.28.7절 등록 줄).
+    (void)PlumeEnsureFixturePorts();
+    PortScene scene;
+    REQUIRE(scene.registered);
+    PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+
+    // 기본 대상은 Cpu다(PUD489 — GPU는 적어서만 연다).
+    CHECK(PlumePortFunction{}.targets == PlumePortTargets::Cpu);
+    REQUIRE(PlumeFixturePortDesc().gpu != nullptr);
+
+    {
+        DescCopy copy;
+        copy.desc.gpu = nullptr;
+        CHECK(Rejected(scene, logs, copy.desc,
+                       "Port=PlumeFixturePort;Function=Scale;Argument=;Problem=a GPU function "
+                       "needs the port GPU description;"));
+    }
+
+    {
+        DescCopy copy;
+        copy.functions[2].targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu;
+        CHECK(Rejected(scene, logs, copy.desc,
+                       "Port=PlumeFixturePort;Function=Tagged;Argument=;Problem=a GPU function "
+                       "cannot have specifiers yet;"));
+    }
+
+    {
+        DescCopy copy;
+        copy.gpu.functions = Span<const PlumePortGpuFunction>(copy.gpuFunctions, 2);
+        CHECK(Rejected(scene, logs, copy.desc,
+                       "Port=PlumeFixturePort;Function=Echo;Argument=;Problem=a GPU function must "
+                       "appear once in the port GPU description;"));
+    }
+
+    {
+        DescCopy copy;
+        copy.gpuFunctions[1].name = "Scale";
+        CHECK(Rejected(scene, logs, copy.desc,
+                       "Port=PlumeFixturePort;Function=Scale;Argument=;Problem=a GPU function must "
+                       "appear once in the port GPU description;"));
+    }
+
+    {
+        DescCopy copy;
+        copy.gpu.functions =
+            Span<const PlumePortGpuFunction>(copy.gpuFunctions, DescCopy::GpuFunctionCount + 1);
+        CHECK(Rejected(scene, logs, copy.desc,
+                       "Port=PlumeFixturePort;Function=;Argument=/Engine/Private/Plume/Ports/"
+                       "Tests/PlumeFixturePort.rsh;Problem=the port GPU description include, "
+                       "word count or function list is not valid;"));
+    }
+
+    {
+        // GPU 함수가 없는데 class에 Gpu bit.
+        DescCopy copy;
+        for (PlumePortFunction& function : copy.functions) {
+            function.targets = PlumePortTargets::Cpu;
+        }
+
+        copy.desc.gpu = nullptr;
+        CHECK(Rejected(scene, logs, copy.desc,
+                       "Port=PlumeFixturePort;Function=;Argument=;Problem=the port GPU target must "
+                       "match its GPU functions;"));
+    }
+
+    for (const StringView include : {StringView(""), StringView("Engine/Private/Ports.rsh")}) {
+        DescCopy copy;
+        copy.gpu.include = include;
+        const uint32 before = logs.Count(LogLevel::Error, RejectTemplate);
+        auto registered = PlumePortRegistry::Register(scene.types, copy.desc);
+        CHECK((!registered && registered.Error() == ErrorCode::InvalidArgument));
+        CHECK(logs.Count(LogLevel::Error, RejectTemplate) == before + 1);
+    }
+
+    for (const uint16 words : {uint16(0), uint16(PlumePortGpuMaxWords + 1)}) {
+        DescCopy copy;
+        copy.gpu.words = words;
+        CHECK(Rejected(scene, logs, copy.desc,
+                       "Port=PlumeFixturePort;Function=;Argument=/Engine/Private/Plume/Ports/"
+                       "Tests/PlumeFixturePort.rsh;Problem=the port GPU description include, "
+                       "word count or function list is not valid;"));
+    }
+
+    {
+        DescCopy copy;
+        copy.gpuFunctions[0].hlsl = StringView();
+        CHECK(Rejected(scene, logs, copy.desc,
+                       "Port=PlumeFixturePort;Function=Scale;Argument=;Problem=a GPU function HLSL "
+                       "name is empty;"));
+    }
+
+    // 상한 words는 받는다(같은 class에 다른 서술 — 검사를 지나 AlreadyExists).
+    {
+        DescCopy copy;
+        copy.gpu.words = PlumePortGpuMaxWords;
+        auto registered = PlumePortRegistry::Register(scene.types, copy.desc);
+        CHECK((!registered && registered.Error() == ErrorCode::AlreadyExists));
+    }
+
+    // 다른 include 서술과 HLSL 이름이 겹침: InvalidArgument, 등록되지 않는다.
+    {
+        const PlumePortClassDesc desc{.objectType = TypeIdOf<PlumeFixtureClashPort>(),
+                                      .memberPinName = "Clash",
+                                      .functions = ClashGpuFunctions,
+                                      .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
+                                      .upgrade = nullptr,
+                                      .instanceDataSize = 0,
+                                      .runtime = PlumePortRuntimeFlags::None,
+                                      .classFlags = PlumePortClassFlags::None,
+                                      .issueKinds = {},
+                                      .collectIssues = nullptr,
+                                      .gpu = &ClashGpu};
+        const uint32 before =
+            logs.CountWith(LogLevel::Error, GpuClashTemplate, "Port=PlumeFixtureClashPort;");
+        auto registered = PlumePortRegistry::Register(scene.types, desc);
+        CHECK((!registered && registered.Error() == ErrorCode::InvalidArgument));
+        CHECK(logs.CountWith(LogLevel::Error, GpuClashTemplate, "Port=PlumeFixtureClashPort;") ==
+              before + 1);
+        CHECK(!PlumePortRegistry::FindByObjectType(TypeIdOf<PlumeFixtureClashPort>()));
+    }
+}
+
+namespace {
+
 // gate로 엇갈리는 찾기 worker다.
 struct LateFindShared {
     platform::ManualResetEvent start;
@@ -508,17 +669,16 @@ void LateFindWorker(void* context) noexcept {
 }
 
 constexpr PlumePortArgument LateOutputs[] = {{"result", "int", {}, {}, {}}};
-const PlumePortFunction LateFunctions[] = {
-    {.name = "Read",
-     .inputs = {},
-     .outputs = LateOutputs,
-     .specifiers = {},
-     .description = {},
-     .experimentalMessage = {},
-     .version = 0,
-     .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
-     .roles = 0,
-     .flags = PlumePortFunctionFlags::Member}};
+const PlumePortFunction LateFunctions[] = {{.name = "Read",
+                                            .inputs = {},
+                                            .outputs = LateOutputs,
+                                            .specifiers = {},
+                                            .description = {},
+                                            .experimentalMessage = {},
+                                            .version = 0,
+                                            .targets = PlumePortTargets::Cpu,
+                                            .roles = 0,
+                                            .flags = PlumePortFunctionFlags::Member}};
 
 } // namespace
 
@@ -533,7 +693,7 @@ TEST(Plume_PortRegistryConcurrentFind) {
     static const PlumePortClassDesc desc{.objectType = TypeIdOf<PlumeFixtureLatePort>(),
                                          .memberPinName = "Late",
                                          .functions = LateFunctions,
-                                         .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
+                                         .targets = PlumePortTargets::Cpu,
                                          .upgrade = nullptr,
                                          .instanceDataSize = 0,
                                          .runtime = PlumePortRuntimeFlags::None,

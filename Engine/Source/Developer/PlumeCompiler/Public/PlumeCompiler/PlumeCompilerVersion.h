@@ -65,6 +65,19 @@ namespace rocks {
 // 27: 폐기 스크립트 호출 경고 ScriptDeprecated(09.21.14절 PUD393), 메시지 칸 detail·suggestion
 // (메시지 byte 판 3 — PUD397).
 // 28: 합친 static 변수 기록의 scriptsDiffer(10.19.4.3절 PU6d2 — 형식 판 11).
-inline constexpr uint32 PlumeCompilerVersion = 28;
+// 29: GPU 이미터 kernel(08.27절 PU9b1 — HLSL 백엔드 원문·thread uniform 표, 형식 판 12 GpuKernels
+// 구역), GPU 이미터의 UnsupportedTarget은 이벤트 처리기·백엔드 거부로 좁힘. HLSL 백엔드 원문이
+// 바뀌면 이 판을 함께 올린다.
+// 30: 포트 GPU 함수(08.28절 PU9g1 — 커브·curl noise 외부 호출, 원문 정의 PLUME_USES_PORTS·
+// PLUME_PORT_WORDS·포트 include, 형식 판 13 포트 구역, 컴파일 키에 포트 GPU 서술).
+// 31: 시뮬레이션 단계 요청(08.32절 PU10a1 — 이미터 요청 simStages·simStageLoops와 키 칸, 단계
+// 검사 메시지 code 다섯 더함).
+// 32: 시뮬레이션 단계 스크립트 번역·단계 결과 정보(08.32절 PU10a2a — 엔진 상수 넷, 단계 반복 정보
+//     함수, 메시지 code 셋).
+// 33: 시뮬레이션 단계 kernel·형식(08.32절 PU10a2b·PU10a2c — 단계 함수·퍼뮤테이션 블록 원문, 형식 판
+//     14 단계 스크립트·단계·묶음 구역, 단계 UnsupportedFeature 없앰, 묶음 binding 검사).
+// 34: 매개변수 컬렉션 컴파일(12.11절 PU11a1 — 결합 규칙 3a, 메시지 code 둘, 코드 노드의 컬렉션
+//     타입, 보간 대상, 포트 근원 Collection, 형식 판 15, 컴파일 키의 읽는 컬렉션).
+inline constexpr uint32 PlumeCompilerVersion = 34;
 
 } // namespace rocks

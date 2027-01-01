@@ -69,8 +69,12 @@ Result<UniquePtr<PlumePortRuntime>> MakeArrayPortRuntime(const Port& port, Strin
         return RuntimeResult::Failure(appended.Error());
     }
 
+    // UE FNiagaraUtilities::ShouldSyncCpuToGpu: SyncCpuToGpu·SyncBoth면 CPU 쪽 변경을 GPU에 보낸다
+    // (08.30.2절).
+    const bool syncCpuToGpu = port.gpuSyncMode == PlumeGpuSyncMode::SyncCpuToGpu ||
+                              port.gpuSyncMode == PlumeGpuSyncMode::SyncBoth;
     auto made = UniquePtr<detail::PlumeArrayPortRuntime<Element>>::TryMake(
-        allocator, allocator, Move(values), port.maxElements, typeName, atomics);
+        allocator, allocator, Move(values), port.maxElements, typeName, atomics, syncCpuToGpu);
     if (!made) {
         return RuntimeResult::Failure(made.Error());
     }

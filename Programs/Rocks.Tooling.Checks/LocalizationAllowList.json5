@@ -815,6 +815,7 @@
     {symbol: "PlumeModuleDependency", name: "requiredVersion", reason: "version constraint parsed by the module dependency check, not shown as text"},
     {symbol: "PlumeParameterBinding", name: "name", reason: "parameter name and type name the renderer binds (identifier, UE FNiagaraParameterBinding), not shown as translated text"},
     {symbol: "PlumeParameterBinding", name: "type", reason: "parameter name and type name the renderer binds (identifier, UE FNiagaraParameterBinding), not shown as translated text"},
+    {symbol: "PlumeSimulationStage", name: "dataPort", reason: "port parameter name the simulation stage iterates over (identifier, UE DataInterface binding), not shown as translated text"},
     {symbol: "PrebakedFontImportOptions", name: "characters", reason: "characters to bake into the font (import input), not shown as text"},
     {symbol: "PrefabRecordTag", name: "key", reason: "asset index tag data (search key and value), not shown as text"},
     {symbol: "PrefabRecordTag", name: "value", reason: "asset index tag data (search key and value), not shown as text"},

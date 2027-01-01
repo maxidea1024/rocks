@@ -125,8 +125,8 @@ private:
     Result<void> FollowAdded(const CookProcessor& processor,
                              const AssetIndexEntry& entry) noexcept {
         Array<AssetId> added(impl_.allocator);
-        if (auto collected =
-                CollectAddedCookDependencies(*impl_.config.processors, processor, entry, added);
+        if (auto collected = CollectAddedCookDependencies(*impl_.config.processors, processor,
+                                                          entry, *impl_.config.index, added);
             !collected) {
             return collected;
         }

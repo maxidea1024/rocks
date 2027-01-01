@@ -242,6 +242,10 @@ public:
     // 메시·머티리얼 추가가 렌더러에 갔거나 이번 BuildFrame에 실렸는가다(인스턴스 추가 조건 — null
     // 머티리얼은 참).
     bool IsMeshSendable(const RenderMeshKey& mesh) const noexcept;
+    // 사용자가 있는 메시 항목의 Empty(LOD 없음)를 처음 알릴 때 참이다(항목마다 한 번 — 입자 메시
+    // 칸이 Warning을 낼지 정한다, Plume 10.21.3절). 사용자가 없는 키면 참이다(기억하지 못하지만
+    // 조용히 넘기지 않는다).
+    bool ReportEmptyMeshOnce(const RenderMeshKey& mesh) noexcept;
     bool IsMaterialSendable(const SceneMaterialRef& material) const noexcept;
     // 사용자가 있는 머티리얼의 렌더 id다(없으면 null — 사용자 수는 그대로다).
     render::RenderMaterialId MaterialIdOf(const SceneMaterialRef& material) const noexcept;
@@ -634,6 +638,9 @@ private:
         bool profileFailureReported = false;
         // 머티리얼 SVT 목록 기록 실패를 알렸다(위와 같은 규칙).
         bool sparseVolumeFailureReported = false;
+        // 입자 메시 칸이 이 메시 항목의 Empty(LOD 없음)를 알렸다(항목마다 한 번 — Plume
+        // 10.21.3절 PUD464).
+        bool emptyReported = false;
         // 머티리얼이나 라이트맵 atlas의 내용이 바뀌어 렌더러에 다시 보내야 한다(added일 때만 —
         // 받아들여지면 지운다).
         bool replaceNeeded = false;

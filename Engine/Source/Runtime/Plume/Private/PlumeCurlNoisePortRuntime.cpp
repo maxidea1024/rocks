@@ -1,7 +1,10 @@
 #include "PlumeCurlNoisePortNames.h"
 #include "PlumeCurlNoisePortRuntime.h"
+#include "PlumeLog.h"
 #include "PlumeSimplexNoise.h"
 
+#include <Core/Diagnostics/Log.h>
+#include <Platform/Memory.h>
 #include <PlumeVm/PlumeVmExternal.h>
 
 // curl noise 포트 실행 객체와 VM 함수다(Docs/Design/Plume/09-DataPorts/09.12-Pu8fDataPorts.ko.md
@@ -46,6 +49,23 @@ Result<PlumeVmBoundExternal> PlumeCurlNoisePortRuntime::Bind(const PlumePortBind
 
     return Result<PlumeVmBoundExternal>::Success(
         PlumeVmBoundExternal{&SampleNoiseFieldRows, const_cast<PlumeCurlNoisePortRuntime*>(this)});
+}
+
+Result<void> PlumeCurlNoisePortRuntime::WriteGpuWords(const void* instanceData, Span<uint32> words,
+                                                      Array<uint32>& data) const noexcept {
+    (void)instanceData;
+    (void)data;
+    if (words.Size() != Axes) {
+        Log::Error(LogPlume, "Plume curl noise port got {Count} GPU words instead of {Words}",
+                   words.Size(), Axes);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (uint32 axis = 0; axis < Axes; ++axis) {
+        words[axis] = platform::BitCast<uint32>(offset_[axis]);
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks

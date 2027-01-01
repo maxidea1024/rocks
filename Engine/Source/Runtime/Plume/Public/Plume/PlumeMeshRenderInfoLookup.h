@@ -20,15 +20,20 @@ class PlumeMeshRenderInfoLookup {
 public:
     virtual ~PlumeMeshRenderInfoLookup() noexcept = default;
 
-    // mesh의 정보를 out에 채운다(먼저 lodCount·minLod 0, slots 빔으로 되돌린다). Found가 아니면
+    // mesh의 정보를 out에 채운다(먼저 out.Clear()로 되돌린다). Found가 아니면
     // out은 그 빈 상태다. 빈 handle은 NotFound다.
     // 오류: NotFound·StaleHandle·Destroyed·TypeMismatch 밖의 열기 오류(OutOfMemory·Busy·
-    // WrongThread 등), slots 할당 실패.
+    // WrongThread 등), slots·lodScreenSizes 할당 실패.
     virtual Result<PlumeMeshRenderInfoStatus> Find(ObjectHandle mesh,
                                                    PlumeMeshRenderInfo& out) const noexcept = 0;
 
     // object가 살아 있는 MaterialBase 파생 객체인가(빈 handle은 거짓).
     virtual bool IsMaterial(ObjectHandle object) const noexcept = 0;
+
+    // mesh가 살아 있는 정적 메시 객체인가(빈 handle은 거짓). 장면이 앞 풀이의 메시가 사라졌는지
+    // 볼 때 쓴다(다시 저장한 메시는 옛 handle이 죽는다
+    // — 10.21-Pu7eRenderConnection.ko.md 10.21.5절).
+    virtual bool IsLiveMesh(ObjectHandle mesh) const noexcept = 0;
 };
 
 } // namespace rocks

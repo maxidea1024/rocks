@@ -99,10 +99,12 @@ inline constexpr PlumePortArgument AtomicOutputs[] = {
      {}},
 };
 
+// 쓰기 함수는 CPU만이다(GPU 쓰기는 PU9g3b — 08.30절). 읽기 넷은 ReadFunction으로 CPU·GPU다.
 constexpr PlumePortFunction Function(StringView name, Span<const PlumePortArgument> inputs,
                                      Span<const PlumePortArgument> outputs,
                                      PlumePortText description, uint32 roles,
-                                     PlumePortFunctionFlags flags) noexcept {
+                                     PlumePortFunctionFlags flags,
+                                     PlumePortTargets targets = PlumePortTargets::Cpu) noexcept {
     return PlumePortFunction{.name = name,
                              .inputs = inputs,
                              .outputs = outputs,
@@ -110,9 +112,17 @@ constexpr PlumePortFunction Function(StringView name, Span<const PlumePortArgume
                              .description = description,
                              .experimentalMessage = {},
                              .version = names::FunctionVersion,
-                             .targets = PlumePortTargets::Cpu,
+                             .targets = targets,
                              .roles = roles,
                              .flags = flags};
+}
+
+// 읽기 함수(Length·IsValidIndex·LastIndex·Get — 08.30.1절)다: 멤버, 역할 0, CPU·GPU.
+constexpr PlumePortFunction ReadFunction(StringView name, Span<const PlumePortArgument> inputs,
+                                         Span<const PlumePortArgument> outputs,
+                                         PlumePortText description) noexcept {
+    return Function(name, inputs, outputs, description, 0, PlumePortFunctionFlags::Member,
+                    PlumePortTargets::Cpu | PlumePortTargets::Gpu);
 }
 
 // Value 타입 글 하나의 서명 테이블이다(원자 함수 없는 열 — Int32는 아래 Int32Functions).
@@ -153,21 +163,17 @@ struct ArraySignatures {
     };
 
     static constexpr PlumePortFunction Base[] = {
-        Function(names::Length, {}, LengthOutputs,
-                 {"Plume.ArrayPort.Length", "Gets the number of elements in the array."}, 0,
-                 PlumePortFunctionFlags::Member),
-        Function(names::IsValidIndex, IndexInputs, ValidOutputs,
-                 {"Plume.ArrayPort.IsValidIndex",
-                  "Tests to see if the index is valid and exists in the array."},
-                 0, PlumePortFunctionFlags::Member),
-        Function(names::LastIndex, {}, LastIndexOutputs,
-                 {"Plume.ArrayPort.LastIndex",
-                  "Returns the last valid index in the array, will be -1 if no elements."},
-                 0, PlumePortFunctionFlags::Member),
-        Function(
-            names::Get, IndexInputs, GetOutputs,
-            {"Plume.ArrayPort.Get", "Gets the value from the array at the given zero based index."},
-            0, PlumePortFunctionFlags::Member),
+        ReadFunction(names::Length, {}, LengthOutputs,
+                     {"Plume.ArrayPort.Length", "Gets the number of elements in the array."}),
+        ReadFunction(names::IsValidIndex, IndexInputs, ValidOutputs,
+                     {"Plume.ArrayPort.IsValidIndex",
+                      "Tests to see if the index is valid and exists in the array."}),
+        ReadFunction(names::LastIndex, {}, LastIndexOutputs,
+                     {"Plume.ArrayPort.LastIndex",
+                      "Returns the last valid index in the array, will be -1 if no elements."}),
+        ReadFunction(names::Get, IndexInputs, GetOutputs,
+                     {"Plume.ArrayPort.Get",
+                      "Gets the value from the array at the given zero based index."}),
         Function(names::Clear, {}, {},
                  {"Plume.ArrayPort.Clear", "Clears the array, removing all elements"},
                  EmitterAndSystemRoles, MutableFlags),

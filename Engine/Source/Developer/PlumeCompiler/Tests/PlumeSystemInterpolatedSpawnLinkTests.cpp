@@ -1,5 +1,6 @@
 #include "../Private/PlumeInterpolatedSpawnLink.h"
 
+#include <PlumeTestFixtures/PlumeCollectionTestTable.h>
 #include <PlumeTestFixtures/PlumeSystemTestEnv.h>
 
 #include <Base/InitializerList.h>
@@ -107,12 +108,14 @@ struct LkOptions {
     PlumeInterpolatedSpawnMode mode = PlumeInterpolatedSpawnMode::Interpolation;
     bool persistentIds = false;
     Span<const PlumeUserParameterDecl> users;
+    const PlumeCollectionResolver* collections = nullptr;
 };
 
 PlumeCompiledSystem LkCompile(ScriptEnv& env, SystemEmitterDoc& emitter,
                               const LkOptions& options) noexcept {
     SystemDoc system(env);
     system.userParameters = options.users;
+    system.collections = options.collections;
     PlumeSystemCompileEmitter emitters[] = {emitter.Entry(0, SystemEmitterA)};
     emitters[0].interpolatedSpawn = options.mode;
     emitters[0].persistentIds = options.persistentIds;
@@ -337,6 +340,33 @@ TEST(PlumeCompiler_InterpolatedSpawnSourceKinds) {
     REQUIRE(missing != nullptr);
     CHECK(missing->kind == PlumeUniformSourceKind::Unbound);
     CHECK(LkUniform(script, "PREV_User.Missing") == nullptr);
+}
+
+TEST(PlumeCompiler_InterpolatedSpawnCollectionPrevious) {
+    // 컬렉션 uniform도 보간 생성의 이전 값 대상이다(PUD532, UE ShouldInterpolateParameter):
+    // NPC.Wind.Speed의 PREV_ 짝은 같은 Collection 근원 번호에 previous다.
+    ScriptEnv env;
+    SystemEmitterDoc emitter(env);
+    LkEmitterChains(emitter);
+    const Guid front =
+        LkCopy(emitter, emitter.map, "Output", "NPC.Wind.Speed", "Particles.Speed", "float");
+    emitter.doc.Connect(front, "Dest", emitter.particleSpawn, "Source");
+    emitter.Pass(emitter.particleUpdate);
+    const PlumeUserParameterDecl wind[] = {{env.Intern("NPC.Wind.Speed"), PlumeTypes::Float}};
+    CollectionTestTable table;
+    table.Add("wind", CollectionTestAsset(1), env.Intern("Wind"), wind);
+    LkOptions options;
+    options.collections = &table;
+    const PlumeCompiledSystem compiled = LkCompile(env, emitter, options);
+    REQUIRE(compiled.succeeded);
+    const PlumeCompiledScript& script = compiled.emitters[0].particleSpawn;
+    const PlumeUniformSource* speed = LkSource(script, "NPC.Wind.Speed");
+    const PlumeUniformSource* before = LkSource(script, "PREV_NPC.Wind.Speed");
+    REQUIRE(speed != nullptr);
+    REQUIRE(before != nullptr);
+    CHECK(speed->kind == PlumeUniformSourceKind::Collection && !speed->previous);
+    CHECK(before->kind == PlumeUniformSourceKind::Collection && before->index == speed->index &&
+          before->previous);
 }
 
 TEST(PlumeCompiler_InterpolatedSpawnNoneContextReads) {

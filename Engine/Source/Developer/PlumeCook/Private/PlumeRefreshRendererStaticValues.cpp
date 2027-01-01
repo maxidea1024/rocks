@@ -3,10 +3,11 @@
 #include <PlumeCook/PlumeRefreshRendererStaticValues.h>
 
 #include <Object/ObjectRegistry.h>
+#include <Plume/PlumeMaterialStaticBoolParameter.h>
+#include <Plume/PlumeRendererMaterialAccess.h>
+#include <Plume/PlumeRendererMaterialParameters.h>
 #include <Plume/PlumeRendererProperties.generated.h>
 #include <Plume/PlumeRendererProperties.h>
-#include <Plume/PlumeSpriteRendererProperties.generated.h>
-#include <Plume/PlumeSpriteRendererProperties.h>
 #include <Plume/PlumeSystemRenderers.h>
 
 #include "PlumeReadRendererStaticState.h"
@@ -83,8 +84,9 @@ PlumeRefreshRendererStaticValues(ObjectRegistry& registry, const ObjectAccessCon
                 return Result<void>::Failure(value.Error());
             }
 
-            const PlumeSpriteRendererProperties* sprite = value.Value()->AsSprite();
-            const auto& bindings = sprite->materialParameters.staticBoolParameters;
+            // 칸이 있으면 머티리얼 매개변수가 있는 종류다(Sprite·Ribbon·Mesh).
+            const auto& bindings =
+                PlumeRendererMaterialParametersOf(*value.Value())->staticBoolParameters;
             for (usize index = 0; index < bindings.Size() && index < variables.Size(); ++index) {
                 if (bindings[index].resolvedStaticValue == variables[index]) {
                     continue;
@@ -115,16 +117,13 @@ PlumeRefreshRendererStaticValues(ObjectRegistry& registry, const ObjectAccessCon
         }
 
         PlumeRendererProperties& properties = *value.Value();
-        PlumeSpriteRendererProperties* sprite =
-            properties.AsSprite() != nullptr
-                ? static_cast<PlumeSpriteRendererProperties*>(&properties)
-                : nullptr;
+        PlumeRendererMaterialParameters* parameters = PlumeRendererMaterialParametersOf(properties);
         for (usize index = first; index < changes.Size(); ++index) {
             const PlumeRendererStaticValueChange& change = changes[index];
             if (change.binding < 0) {
                 properties.resolvedStaticEnabled = change.after;
-            } else if (sprite != nullptr) {
-                sprite->materialParameters.staticBoolParameters[static_cast<usize>(change.binding)]
+            } else if (parameters != nullptr) {
+                parameters->staticBoolParameters[static_cast<usize>(change.binding)]
                     .resolvedStaticValue = change.after;
             }
         }

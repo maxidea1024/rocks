@@ -27,6 +27,7 @@
 #include <Plume/PlumePortTargets.h>
 #include <Plume/PlumeTypeId.h>
 #include <Plume/PlumeTypeRegistry.h>
+#include <PlumeTestFixtures/PlumeCompilerTestLogs.h>
 #include <PlumeTestFixtures/PlumeFixturePorts.h>
 #include <PlumeVm/PlumeVmExecution.h>
 #include <PlumeVm/PlumeVmExternal.h>
@@ -364,6 +365,37 @@ TEST(PlumeCurlNoisePort_Field) {
     }
 }
 
+TEST(PlumeCurlNoisePort_GpuWords) {
+    // GPU 값(08.28.5절): word 0–2는 seed offset bit이고 data는 더하지 않는다. word 수가 셋이
+    // 아니면 InvalidArgument.
+    CurlScene scene;
+    REQUIRE(scene.ready);
+    ObjectHandle handle;
+    CurlNoisePort* port = scene.New("GpuWords", handle);
+    REQUIRE(port != nullptr);
+    Array<uint32> data(TestAllocator());
+    uint32 words[4] = {};
+    for (uint32 seedIndex = 0; seedIndex < golden::SeedCount; ++seedIndex) {
+        port->seed = golden::Seeds[seedIndex];
+        auto seeded = port->MakeRuntime(PlumePortRuntimeSource{});
+        REQUIRE(seeded.IsOk());
+        REQUIRE(seeded.Value()->WriteGpuWords(nullptr, Span<uint32>(words, Axes), data).IsOk());
+        for (uint32 axis = 0; axis < Axes; ++axis) {
+            CHECK(words[axis] == golden::Offsets[seedIndex][axis]);
+        }
+    }
+
+    CHECK(data.IsEmpty());
+    auto runtime = port->MakeRuntime(PlumePortRuntimeSource{});
+    REQUIRE(runtime.IsOk());
+    plume_compiler_test::PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    auto refused = runtime.Value()->WriteGpuWords(nullptr, Span<uint32>(words, 4), data);
+    CHECK((!refused && refused.Error() == ErrorCode::InvalidArgument));
+    CHECK(logs.Count(LogLevel::Error,
+                     "Plume curl noise port got {Count} GPU words instead of {Words}") == 1);
+}
+
 TEST(PlumeCurlNoisePort_Functions) {
     CurlScene scene;
     REQUIRE(scene.ready);
@@ -414,12 +446,20 @@ TEST(PlumeCurlNoisePort_Functions) {
     CHECK(desc->objectType == TypeIdOf<CurlNoisePort>());
     CHECK(desc->memberPinName == "NoiseField");
     CHECK(desc->instanceDataSize == 0);
-    CHECK(desc->targets == PlumePortTargets::Cpu);
+    CHECK(desc->targets == (PlumePortTargets::Cpu | PlumePortTargets::Gpu));
     CHECK(desc->runtime == PlumePortRuntimeFlags::RefreshInPlace); // 9.13.5절
     REQUIRE(desc->functions.Size() == 1);
     const PlumePortFunction& function = desc->functions[0];
     CHECK(function.name == "SampleNoiseField");
     CHECK(function.version == 0);
+    CHECK(function.targets == (PlumePortTargets::Cpu | PlumePortTargets::Gpu));
+    // GPU 서술(08.28.3절): include 하나, word 셋(offset), HLSL 함수 하나.
+    REQUIRE(desc->gpu != nullptr);
+    CHECK(desc->gpu->include == "/Engine/Private/Plume/Ports/PlumeCurlNoisePort.rsh");
+    CHECK(desc->gpu->words == 3);
+    REQUIRE(desc->gpu->functions.Size() == 1);
+    CHECK(desc->gpu->functions[0].name == "SampleNoiseField");
+    CHECK(desc->gpu->functions[0].hlsl == "PlumeCurlNoisePort_SampleNoiseField");
     CHECK(function.roles == 0);
     CHECK(function.flags == PlumePortFunctionFlags::Member);
     REQUIRE((function.inputs.Size() == 1 && function.outputs.Size() == 1));
