@@ -33,6 +33,12 @@ public:
     virtual Result<void> Bind(PrefabArchetypeCache& cache, TypeRegistry& types,
                               NamePool* names) noexcept = 0;
 
+    // asset을 배치할 수 있는지 열지 않고 본다(편집기가 에셋을 끌고 있는 동안 부른다). 성공해도
+    // Resolve는 실패할 수 있다. 기본은 늘 성공이다.
+    //
+    // 오류: 에셋이 없음 NotFound, prefab이 아님 TypeMismatch.
+    virtual Result<void> Check(AssetId asset) const noexcept;
+
     // asset의 원형이다(PrefabPlacementArchetypes::resolve와 같은 계약).
     virtual Result<PrefabPlacementSource> Resolve(AssetId asset,
                                                   AssetDiagnostic* failure) noexcept = 0;

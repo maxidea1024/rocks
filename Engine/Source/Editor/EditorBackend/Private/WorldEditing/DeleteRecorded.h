@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AttachRecord.h"
+#include "PlacedPrefabLookup.h"
 #include "SubtreeRecord.h"
 
 #include <Core/Containers/Array.h>
@@ -33,7 +34,13 @@ Result<void> PromoteForComponentDelete(World& world, Span<const ObjectHandle> co
 
 // 기록되는 삭제의 공통 경로다(17.3절 1–5단계, 17.11절 c3 삭제 순서): 삭제 집합 → 끊기(영수증) →
 // 확보 → 기록 만들기 → 기록하며 떼기·승격 → 없애기 → 기록(회수). roots는 검증을 마친 루트다.
+//
+// instances는 함께 지울 prefab 인스턴스다(Docs/Design/Prefab/38-Pf10Stages.ko.md 16.45.17절 —
+// kind가 Actor일 때만 준다). 참조는 목록 전체를 보고 한 번 끊고, 단계는 보통 Actor와 인스턴스가
+// 하나씩이다. 인스턴스가 있으면 하나라도 지우지 못했을 때 모두 되살리고 오류를 돌려준다. roots와
+// instances 가운데 하나는 비지 않는다.
 Result<void> DeleteRecorded(TransactionHistory& history, World& world,
-                            Span<const ObjectHandle> roots, SubtreeRecord::Roots kind) noexcept;
+                            Span<const ObjectHandle> roots, SubtreeRecord::Roots kind,
+                            Span<const PlacedPrefabTarget> instances = {}) noexcept;
 
 } // namespace rocks::editor::detail

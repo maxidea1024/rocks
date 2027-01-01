@@ -233,7 +233,7 @@ void EditObservers::SetGuard(const EditGuard* guard) noexcept;
 | 항목의 상태 | 쥐는 것 |
 |---|---|
 | 있음 | 열쇠, Level, 마지막으로 본 노드 목록 |
-| 없음 | 위에 더해 추적 항목(`PrefabRemovedInstance`), 그래프 스냅샷과 import 목록, 강한 import의 고정, native 편집 데이터, 자식 순서, Actor마다 숨김과 Entity ID, 슬롯 잡기(`ObjectSlotHold`) |
+| 없음 | 위에 더해 추적 항목(`PrefabRemovedInstance`. 앵커와 Entity ID가 들어 있다), 객체의 스냅샷(`PlacedPrefabSnapshot`: 그래프, import 목록, 강한 import의 고정, native 편집 데이터, 자식 순서, 숨긴 Actor), 슬롯 잡기(`ObjectSlotHold`) |
 | 없음(펼치지 못한 배치) | 열쇠, Level, 보관 원소와 그 자리 |
 
 - **적용할 때마다 열쇠로 찾는다.** 추적 인스턴스를 먼저, 없으면 보관한 배치를 찾고, 찾은 모양대로 없앤다. 펼치지 못한 배치가 그 사이 펼쳐지거나(`RetryFailedPrefabPlacements`) 그 반대여도 맞다. 루트 목록도 이때 다시 얻는다.
@@ -245,7 +245,7 @@ void EditObservers::SetGuard(const EditGuard* guard) noexcept;
 - 크기는 스냅샷에 추적 항목과 override 집합을 더한 것이다. 원형은 공유하므로 세지 않는다.
 
 없애기(삭제, 놓기의 undo):
-1. 항목마다 추적 항목을 찾고 자식 순서, 숨김, native 데이터, 앵커를 읽고 스냅샷을 찍는다. 모든 항목이 끝날 때까지 World는 그대로다.
+1. 항목마다 추적 항목을 찾고 스냅샷을 찍는다. 모든 항목이 끝날 때까지 World는 그대로다.
 2. 항목마다 `PrefabWorld::RemoveInstance`를 부른다.
 3. 정리와 회수는 `Finish`에서 한 번 한다.
 
@@ -253,8 +253,8 @@ void EditObservers::SetGuard(const EditGuard* guard) noexcept;
 1. 회수를 기다리는 노드가 있으면 먼저 회수한다.
 2. 같은 열쇠가 이미 있으면 Warning을 내고 마친 것으로 본다. 실패로 두면 undo가 그 자리에서 계속 막힌다.
 3. 그래프를 잡아 둔 handle에 만든다. `ScriptCreationScope` → 죽은 import를 null로 → 확인 → 만들기(`ReviveFrom`) → 값 → 필수 참조 → `World::PrepareActorCluster` → `Commit` → 이벤트 잇기다.
-4. native 데이터와 숨김을 넣고 `PrefabWorld::RestoreInstance`를 부른다.
-5. 앵커가 지울 때와 같은지 보고 슬롯 잡기를 놓는다. 놓지 않으면 다음 없애기가 같은 슬롯을 잡지 못한다.
+4. native 데이터를 넣고 `PrefabWorld::RestoreInstance`를 부른다. 앵커는 이 함수가 지울 때의 값으로 둔다. 그 뒤에 자식 순서와 숨김을 맞춘다.
+5. 슬롯 잡기를 놓는다. 놓지 않으면 다음 없애기가 같은 슬롯을 잡지 못한다.
 6. 선택과 Outliner 알림은 모든 항목 뒤에 낸다.
 
 인스턴스는 `SpawnedActors` 끝으로 돌아간다. 저장은 `instanceGuid` 순서라 파일의 순서는 그대로다.
@@ -269,7 +269,8 @@ void EditObservers::SetGuard(const EditGuard* guard) noexcept;
 
 - 인스턴스는 밖의 객체를 가리키지 못하므로(E8) undo에서 먼저 되살려도 빠진 대상이 없다. 보통 Actor는 인스턴스를 가리킬 수 있어 나중에 되살린다.
 - 끊기는 목록 전체를 보고 한 번 한다. 인스턴스의 모든 루트는 같은 루트 번호를 갖는다. 번호가 다르면 인스턴스 안의 참조까지 끊는다. 장부 필드 목록에 `Level.spawnedActors`를 더한다.
-- 기록 자리 둘을 먼저 잡고, 둘 다 없앤 뒤 이어서 기록한다. 인스턴스 쪽이 실패하면 보통 Actor를 기록 전 단계로 되살리고 끊기를 되돌린다. 지금의 지우기가 하는 방식이다.
+- 기록 자리 둘을 먼저 잡고, 둘 다 없앤 뒤 이어서 기록한다. 인스턴스가 있으면 하나라도 지우지 못했을 때 모두 되살리고 끊기를 되돌린다. 보통 Actor만이면 지금처럼 지운 것은 기록한다.
+- 보통 Actor의 기록까지 들어간 뒤 인스턴스의 기록이 실패할 수 있다(회수 중의 hook이 Transaction을 닫음). 기록한 단계는 뺄 수 없으므로 인스턴스만 되살리고 오류를 낸다. 끊은 참조는 그 Transaction의 undo가 되돌린다.
 - 인스턴스에 붙어 있는 바깥 Actor(코드가 붙인 것)는 없애기 전에 부착을 떼어 World 자리를 지킨다. 부모를 지울 때와 같다.
 
 **`PrefabWorld`와 `World`의 추가.**
@@ -379,7 +380,7 @@ public:
 
 **옮기기(E4).** 단계 `PlacedPrefabMoveRecord`는 열쇠와 앞뒤 World Transform을 쥔다. 여러 개를 옮겨도 하나다. 처음 편집에서 하나가 실패하면 앞서 옮긴 것을 되돌린다.
 - `PlacedPrefabMove`는 끄는 동안 `SetPrefabInstanceTransform`만 부르고 `Commit`에서 단계를 하나 더한다. 처음과 끝이 같으면 더하지 않는다.
-- 레벨 좌표로 바꿔 되곱한 값이 원래와 다르면(shear) 옮기기 전에 `Unsupported`다.
+- 옮겨 놓은 Level에서도 shear 검사는 필요 없다(37장 16.45.8절).
 - "Keep simulation changes"는 최상위 루트가 앵커에서 움직인 만큼을 배치의 Transform으로 바꾼다. 루트가 여럿이고 서로 다르게 움직였으면 옮기지 않고 뺀 수를 알린다. 지금은 `TargetIssue`에 기대어 인스턴스를 거르므로, 문지기를 좁히는 커밋에서 `IsPlacedPrefabObject`로 바꾼다.
 
 **이름과 폴더(E10).** `PrefabPlacement`에 EditorOnly `label`과 `folderId`를 더한다. `SpawnPrefabParams`, `PrefabInstanceRecord`, 수집, 보관 원소의 사본(`CopyPlacementValue`, `KeepPlacement`)도 나른다. 쿠킹에서는 빠진다. `SetPlacedPrefabLabelRecorded`와 `SetPlacedPrefabFolderRecorded`가 바꾸고 단계는 앞뒤 값을 쥔다. 폴더를 지우면 안의 인스턴스는 보통 Actor처럼 남은 가장 가까운 조상으로 옮긴다. 인스턴스 복제는 두 값을 그대로 옮기고(이름 규칙은 PF10d), 한 층 풀기로 남은 안쪽 인스턴스는 바깥 인스턴스의 폴더에 남는다.

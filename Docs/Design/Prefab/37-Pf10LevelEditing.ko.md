@@ -134,8 +134,8 @@ Result<void> PlacePrefabsRecorded(TransactionHistory& history, World& world, Obj
                                   PlacedPrefabFailure* failure = nullptr) noexcept;
 
 // prefab을 놓을 수 있는지다. 에셋을 열지 않고 색인만 본다(끌고 있는 동안 부른다). 원형까지 봐야
-// 아는 까닭(BrokenPrefab)은 놓을 때 나온다.
-PlacedPrefabRefusal CheckPrefabPlace(World& world, ObjectHandle level, AssetId prefab) noexcept;
+// 아는 까닭(BrokenPrefab)과 문서가 아는 까닭(ReadOnlyLevel)은 놓을 때 나온다.
+PlacedPrefabRefusal CheckPrefabPlace(const World& world, ObjectHandle level, AssetId prefab) noexcept;
 
 struct PlacedPrefab {
     Guid key;
@@ -235,12 +235,13 @@ Span<const PlacedPrefabIssue> LastPlacedPrefabIssues(const World& world) noexcep
 | 에셋이 없음, prefab이 아님 | `NotFound`, `TypeMismatch` |
 | 읽기 전용 레벨의 놓기·지우기·복제·옮기기 | `Unsupported`, `ReadOnlyLevel` |
 | 빈 목록, 크기가 다른 결과, 유한하지 않은 Transform | `InvalidArgument` |
-| 레벨 좌표로 바꾼 Transform이 shear | `Unsupported`. 성분마다 계산하는 지금의 역변환은 shear를 알리지 않으므로 되곱해 견주는 검사를 더한다 |
 | Tick이나 hook 안, 다른 편집 진행 중 | `Busy` |
 | 한 레벨의 배치 수 한도 | `CapacityExceeded`. 저장이 아니라 놓을 때 거부한다 |
 | 할당 실패 | `OutOfMemory` |
 
 실패하면 놓은 것을 모두 없애고 World를 부르기 전으로 되돌린다.
+
+옮겨 놓은 Level에서도 shear 오류는 없다. 배치는 레벨 좌표로 저장하지만, 펼치기가 씌우는 계산(`ApplyLevelTransformTo`)이 저장할 때의 계산(`RemoveLevelTransformFrom`)을 성분마다 정확히 되돌리므로 준 World 자리에 그대로 놓인다.
 
 #### 16.45.9 단계
 
@@ -284,7 +285,7 @@ EditorTests `PlacedPrefab_*`. 먼저 지금 코드에서 실패하는 것을 확
 | 만남 | 16.45.7절 표의 줄마다 하나 |
 | 등록 자리 | 되살릴 때 등록 hook이 앵커를 넣은 World 자리를 본다 |
 | 전파 | 제자리와 다시 펼침, 같은 prefab을 두 번 중첩, 사용자가 더한 노드, 기록과 선택이 이어짐, Transaction이 열린 동안 미룸, Tryout 동안 미룸, 사라진 노드를 참조하는 기록 |
-| 옮기기 | 기록 하나, 취소, 끄는 동안의 저장과 undo, override가 생기지 않음, 옮겨 놓은 Level, shear |
+| 옮기기 | 기록 하나, 취소, 끄는 동안의 저장과 undo, override가 생기지 않음, 옮겨 놓은 Level |
 | 복제 | 사본끼리의 참조, 명시 표지, 섞인 목록의 undo와 redo, `entityFrame`이 있는 인스턴스, 옮겨 놓은 Level |
 | 막기 | E8 표의 줄마다 거부와 까닭 |
 | Sparks 다시 올리기 | 지운 인스턴스가 기록에 있어도 undo가 된다 |

@@ -2,6 +2,7 @@
 
 #include "AttachRecord.h"
 #include "DeleteRecorded.h"
+#include "PlacedPrefabRecord.h"
 #include "ReservedRecord.h"
 #include "RootRecord.h"
 #include "StructuralEntry.h"
@@ -649,8 +650,18 @@ Result<void> DestroyActorsRecorded(TransactionHistory& history, World& world,
         }
     }
 
-    if (auto refused = RefusePlacedPrefab(world, actors, "deleted"); !refused) {
-        return refused;
+    // 인스턴스의 Actor는 인스턴스 전체를 지운다. 추적하지 않는 것은 거부한다.
+    Array<ObjectHandle> plain(allocator);
+    Array<detail::PlacedPrefabTarget> instances(allocator);
+    if (auto split = detail::SplitPlacedActors(world, actors, plain, instances); !split) {
+        return split;
+    }
+
+    for (const detail::PlacedPrefabTarget& instance : instances) {
+        if (PackageDirtyState state;
+            history.FindPackageState(instance.level, state) && state.readOnly) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
     }
 
     if (!entered.Value()) {
@@ -667,11 +678,17 @@ Result<void> DestroyActorsRecorded(TransactionHistory& history, World& world,
         history.MarkPackages(actors);
         // World::DestroyActor가 떼는 바깥 부모·자식(다른 Actor·Level일 수 있다)의 패키지도 둔다.
         MarkAttachmentNeighbors(history, world, actors);
-        for (const ObjectHandle actor : actors) {
+        for (const ObjectHandle actor : plain) {
             if (auto destroyed = world.DestroyActor(actor); !destroyed) {
                 history.RefreshAllPins();
                 return destroyed;
             }
+        }
+
+        if (auto removed = detail::RemovePlacedUnrecorded(history, world, instances.View());
+            !removed) {
+            history.RefreshAllPins();
+            return removed;
         }
 
         // 지운 Actor 아래 일반 하위 객체의 있음 고정을 놓는다(40.13절 3 — 자리가 없어졌다).
@@ -679,7 +696,8 @@ Result<void> DestroyActorsRecorded(TransactionHistory& history, World& world,
         return Result<void>::Success();
     }
 
-    return DeleteRecorded(history, world, actors, detail::SubtreeRecord::Roots::Actor);
+    return DeleteRecorded(history, world, plain.View(), detail::SubtreeRecord::Roots::Actor,
+                          instances.View());
 }
 
 Result<ObjectHandle> SetLevelScriptRecorded(TransactionHistory& history, World& world,
