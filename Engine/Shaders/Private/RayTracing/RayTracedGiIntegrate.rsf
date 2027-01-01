@@ -83,7 +83,7 @@ void RayTracedGiIntegrateCompute(uint3 threadId : SV_DispatchThreadID) {
             const float2 center = (float2(pixel) + 0.5) / float(RadiaProbeRoot.probeGrid.z);
             const int2 last = int2(RadiaProbeRoot.probeGrid.xy) - 1;
             const uint count = max(RadiaProbeRoot.probeGrid.w, 1u);
-            const float turn = SobolOwen2D(RayTracedGiFrame(), RayTracedGiSeed(pixel, 3u)).x * TwoPi;
+            const float turn = RayTracedGiRandom(pixel, 3u).x * TwoPi;
             RayTracedGiSums sums = (RayTracedGiSums)0;
             [loop]
             for (uint number = 0u; number < count; ++number) {

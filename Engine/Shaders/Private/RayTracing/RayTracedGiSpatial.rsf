@@ -16,7 +16,7 @@ GiReservoir LoadRayTracedGiReservoir(uint2 texel) {
                              rayTracedGiRadiance.Load(int3(int2(texel), 0)).rgb);
 }
 
-// 이웃의 표본을 이 표면에서 본 것이다. jacobian은 입체각이 달라지는 비율이다.
+// 이웃의 표본을 이 표면에서 본 것이다. jacobian은 입체각이 달라지는 비율이고, 0이면 쓸 수 없는 표본이다.
 GiReservoir ShiftRayTracedGiSample(RadiaProbeSurface surface, RadiaProbeSurface neighbor, GiReservoir reservoir,
                                    out float jacobian) {
     GiReservoir shifted = reservoir;
@@ -64,13 +64,13 @@ GiReservoir ResampleRayTracedGi(uint2 texel, RadiaProbeSurface surface) {
     const float4 limits = RadiaProbeRoot.probeScreen;
     const uint neighbors = min(RadiaProbeRoot.probeGrid.w, RAY_TRACED_GI_MAX_NEIGHBORS);
     const uint salt = 16u + RadiaProbeRoot.probeTrace.y * (RAY_TRACED_GI_MAX_NEIGHBORS + 1u);
-    const float2 random = SobolOwen2D(RayTracedGiFrame(), RayTracedGiSeed(texel, salt));
+    const float2 random = RayTracedGiRandom(texel, salt);
     const GiReservoir own = LoadRayTracedGiReservoir(texel);
     // 이웃마다 (위치, 센 수)와 (법선, 어느 쪽이든 만들 수 있음)이다.
     float4 places[RAY_TRACED_GI_MAX_NEIGHBORS];
     float4 normals[RAY_TRACED_GI_MAX_NEIGHBORS];
     GiReservoirChoice choice = StartGiReservoirChoice(own);
-    ConsiderGiReservoir(choice, own, GiReservoirTarget(own.radiance), 1.0, random.x);
+    ConsiderGiReservoir(choice, own, RayTracedGiTarget(surface, own), 1.0, random.x);
     [loop]
     for (uint number = 0u; number < neighbors; ++number) {
         places[number] = float4(0.0, 0.0, 0.0, 0.0);
@@ -86,11 +86,9 @@ GiReservoir ResampleRayTracedGi(uint2 texel, RadiaProbeSurface surface) {
                 const GiReservoir reservoir = LoadRayTracedGiReservoir(uint2(other));
                 float jacobian = 1.0;
                 const GiReservoir shifted = ShiftRayTracedGiSample(surface, neighbor, reservoir, jacobian);
-                const float target =
-                    RayTracedGiCovers(surface, shifted.direction) ? GiReservoirTarget(shifted.radiance) : 0.0;
-                const float pick = SobolOwen2D(RayTracedGiFrame(), RayTracedGiSeed(texel, salt + 1u + number)).x;
-                ConsiderGiReservoir(choice, shifted, target, jacobian, pick);
-                places[number] = float4(neighbor.position, reservoir.count);
+                const float pick = RayTracedGiRandom(texel, salt + 1u + number).x;
+                ConsiderGiReservoir(choice, shifted, RayTracedGiTarget(surface, shifted), jacobian, pick);
+                places[number] = float4(neighbor.position, jacobian > 0.0 ? reservoir.count : 0.0);
                 normals[number] = float4(neighbor.normal, neighbor.foliage ? 1.0 : 0.0);
             }
         }

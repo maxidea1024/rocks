@@ -9,9 +9,11 @@
 #include "/Engine/Private/RayTracing/RayHitRecord.rsh"
 #include "/Engine/Private/RayTracing/RayTracedGiCommon.rsh"
 
-// 지난 자리와 그 둘레를 찾는 횟수와, 가장 먼 것의 거리(texel)다.
+// 지난 자리와 그 둘레의 여덟 texel이다. 더 멀리서 가져오면 같은 표본이 덩어리로 퍼진다.
 static const uint RayTracedGiHistoryTries = 9u;
-static const float RayTracedGiHistoryReach = 4.0;
+static const int2 RayTracedGiHistoryOffsets[RayTracedGiHistoryTries] = {
+    int2(0, 0),   int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1),
+    int2(-1, -1), int2(1, 1), int2(1, -1), int2(-1, 1)};
 // 비스듬한 면에서 (NoV가 0일 때의 값)으로 나눠 늦추는 정도와, 잎에서 늦추는 배율이다.
 static const float RayTracedGiGrazingScale = 0.1;
 static const float RayTracedGiFoliageTolerance = 3.0;
@@ -32,7 +34,7 @@ GiReservoir RayTracedGiNewSample(uint2 texel, RadiaProbeSurface surface) {
 
     reservoir.radiance = traced * min(RadiaProbeRoot.probeScreen.x / max(brightest, 1.0e-6), 1.0);
     reservoir.count = 1.0;
-    reservoir.weight = RayTracedGiInversePdf(surface);
+    reservoir.weight = 1.0 / max(RayTracedGiPdf(surface, reservoir.direction), 1.0e-3);
     return reservoir;
 }
 
@@ -73,15 +75,10 @@ GiReservoir FindRayTracedGiHistory(uint2 texel, uint2 pixel, RadiaProbeSurface s
         const float tolerance = past.depth * RadiaProbeRoot.probeScreen.y *
                                 (surface.foliage ? RayTracedGiFoliageTolerance : 1.0) /
                                 lerp(RayTracedGiGrazingScale, 1.0, facing);
-        const float turn = SobolOwen2D(RayTracedGiFrame(), RayTracedGiSeed(texel, 1u)).x * TwoPi;
         bool found = false;
         [loop]
         for (uint attempt = 0u; attempt < RayTracedGiHistoryTries && !found; ++attempt) {
-            const float2 offset =
-                attempt == 0u ? float2(0.0, 0.0)
-                              : RayTracedGiSpiral(attempt - 1u, RayTracedGiHistoryTries - 1u, turn) *
-                                    RayTracedGiHistoryReach;
-            const int2 other = int2(floor(past.uv * size + offset));
+            const int2 other = int2(floor(past.uv * size)) + RayTracedGiHistoryOffsets[attempt];
             if (all(other >= 0) && all(other < int2(size))) {
                 const float4 stored = rayTracedGiPreviousRadiance.Load(int3(other, 0));
                 found = stored.w > 0.0 && abs(stored.w - past.depth) < tolerance;
@@ -110,10 +107,10 @@ void RayTracedGiTemporalCompute(uint3 threadId : SV_DispatchThreadID) {
         if (surface.valid) {
             const GiReservoir current = RayTracedGiNewSample(texel, surface);
             const GiReservoir history = FindRayTracedGiHistory(texel, pixel, surface);
-            const float2 random = SobolOwen2D(RayTracedGiFrame(), RayTracedGiSeed(texel, 2u));
+            const float2 random = RayTracedGiRandom(texel, 2u);
             GiReservoirChoice choice = StartGiReservoirChoice(current);
-            ConsiderGiReservoir(choice, current, GiReservoirTarget(current.radiance), 1.0, random.x);
-            ConsiderGiReservoir(choice, history, GiReservoirTarget(history.radiance), 1.0, random.y);
+            ConsiderGiReservoir(choice, current, RayTracedGiTarget(surface, current), 1.0, random.x);
+            ConsiderGiReservoir(choice, history, RayTracedGiTarget(surface, history), 1.0, random.y);
             kept = FinishGiReservoirChoice(choice, current.count + history.count);
         }
 

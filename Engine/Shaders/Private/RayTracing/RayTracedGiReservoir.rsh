@@ -5,8 +5,8 @@
 //
 // 사용 예(표본 둘 가운데 하나를 고르기):
 //   GiReservoirChoice choice = StartGiReservoirChoice(first);
-//   ConsiderGiReservoir(choice, first, GiReservoirTarget(first.radiance), 1.0, random.x);
-//   ConsiderGiReservoir(choice, second, GiReservoirTarget(second.radiance), jacobian, random.y);
+//   ConsiderGiReservoir(choice, first, RayTracedGiTarget(surface, first), 1.0, random.x);
+//   ConsiderGiReservoir(choice, second, RayTracedGiTarget(surface, second), jacobian, random.y);
 //   const GiReservoir kept = FinishGiReservoirChoice(choice, first.count + second.count);
 #pragma once
 
@@ -44,9 +44,8 @@ bool GiReservoirMissed(GiReservoir reservoir) {
     return reservoir.hitDistance >= RayTracedGiMissDistance;
 }
 
-// 표본을 고르는 기준이다.
-float GiReservoirTarget(float3 radiance) {
-    return Luminance(radiance);
+float GiReservoirBrightness(GiReservoir reservoir) {
+    return Luminance(reservoir.radiance);
 }
 
 uint4 EncodeGiReservoir(GiReservoir reservoir) {
@@ -72,6 +71,8 @@ GiReservoir DecodeGiReservoir(uint4 stored, float3 radiance) {
 
 struct GiReservoirChoice {
     GiReservoir chosen;
+    // 고른 표본의 기준이다.
+    float target;
     float sum;
     bool found;
 };
@@ -81,6 +82,7 @@ struct GiReservoirChoice {
 GiReservoirChoice StartGiReservoirChoice(GiReservoir dark) {
     GiReservoirChoice choice;
     choice.chosen = dark;
+    choice.target = 0.0;
     choice.sum = 0.0;
     choice.found = false;
     return choice;
@@ -97,6 +99,7 @@ bool ConsiderGiReservoir(inout GiReservoirChoice choice, GiReservoir candidate, 
         taken = random * choice.sum < share;
         if (taken) {
             choice.chosen = candidate;
+            choice.target = target;
             choice.found = true;
         }
     }
@@ -107,18 +110,18 @@ bool ConsiderGiReservoir(inout GiReservoirChoice choice, GiReservoir candidate, 
 // count는 고른 표본을 만들 수 있던 광선의 수다. 결과의 센 수도 이것이다.
 GiReservoir FinishGiReservoirChoice(GiReservoirChoice choice, float count) {
     GiReservoir kept = choice.chosen;
-    const float target = GiReservoirTarget(kept.radiance);
     kept.count = count;
-    kept.weight = choice.found ? choice.sum / max(target * count, 1.0e-20) : 0.0;
+    kept.weight = choice.found ? choice.sum / max(choice.target * count, 1.0e-20) : 0.0;
     return kept;
 }
 
 // 점 to에서 다시 본 표본의 입체각이 점 from에서 보던 것의 몇 배인가다. 둘은 맞은 자리에서 표면으로 가는 벡터다. 지나치게 크거나
-// 작은 값은 잡음이 되므로 자른다.
+// 작으면 0이다. 그런 표본은 쓰지 않는다(자르면 밝기가 치우친다).
 float GiReservoirJacobian(float3 hitNormal, float3 from, float3 to) {
     const float fromSquared = max(dot(from, from), 1.0e-4);
     const float toSquared = max(dot(to, to), 1.0e-4);
     const float fromCosine = abs(dot(hitNormal, from)) / sqrt(fromSquared);
     const float toCosine = abs(dot(hitNormal, to)) / sqrt(toSquared);
-    return clamp((toCosine * fromSquared) / max(fromCosine * toSquared, 1.0e-6), 0.1, 10.0);
+    const float ratio = (toCosine * fromSquared) / max(fromCosine * toSquared, 1.0e-6);
+    return ratio >= 0.1 && ratio <= 10.0 ? ratio : 0.0;
 }

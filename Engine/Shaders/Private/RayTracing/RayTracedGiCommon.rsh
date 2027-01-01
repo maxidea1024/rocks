@@ -9,6 +9,7 @@
 
 #include "/Engine/Private/Math/IntegerHash.rsh"
 #include "/Engine/Private/Math/LowDiscrepancy.rsh"
+#include "/Engine/Private/Math/MortonOrder.rsh"
 #include "/Engine/Private/Math/RandomNumbers.rsh"
 #include "/Engine/Private/Math/SampleWarping.rsh"
 #include "/Engine/Private/Math/VectorMath.rsh"
@@ -49,34 +50,53 @@ uint2 RayTracedGiPixel(uint2 texel) {
     return RayTracedGiPixelAt(texel, RayTracedGiFrame());
 }
 
-// texel과 salt마다 다른 난수의 씨다. 프레임은 SobolOwen2D의 번호로 넣는다.
-uint RayTracedGiSeed(uint2 texel, uint salt) {
-    return HashCombine(HashCombine(HashMix32(texel.x + 1u), texel.y), salt);
+// 이번 프레임의 salt번째 난수 둘이다. 화면에서 가까운 texel끼리 겹치지 않게 고른다(Ahmed, Wonka, "Screen-Space Blue-Noise
+// Diffusion of Monte Carlo Sampling Error via Hierarchical Ordering of Pixels", 2020). texel을 Morton 차례로 세어 수열 하나를
+// 나눠 가지므로, 2의 거듭제곱 크기의 칸마다 그 안의 난수가 구간을 고르게 채운다. 둘레의 표본을 섞을 때 얼룩이 남지 않는다.
+// 프레임 사이는 서로 상관이 없다.
+float2 RayTracedGiRandom(uint2 texel, uint salt) {
+    return SobolOwen2D(MortonEncode2D(texel), HashCombine(HashMix32(RayTracedGiFrame() + 1u), salt));
+}
+
+// 반구에서 방향을 고를 때 고른 분포로 고르는 몫이다. 나머지는 코사인 분포다. 0이면 면에 스치는 방향의 무게가 끝없이 커진다.
+static const float RayTracedGiUniformShare = 0.25;
+
+// 그 방향이 뽑힐 확률 밀도다. 표면이 만들 수 없는 방향은 0이다.
+float RayTracedGiPdf(RadiaProbeSurface surface, float3 direction) {
+    const float facing = dot(surface.normal, direction);
+    const float hemisphere =
+        facing > 0.0 ? lerp(CosineHemispherePdf(facing), UniformHemispherePdf(), RayTracedGiUniformShare) : 0.0;
+    return surface.foliage ? UniformSpherePdf() : hemisphere;
 }
 
 // texel이 쏘는 광선의 방향이다. 고르는 CS와 표본을 만드는 CS가 같은 값을 구한다.
 float3 RayTracedGiDirection(uint2 texel, RadiaProbeSurface surface) {
-    const float2 random = SobolOwen2D(RayTracedGiFrame(), RayTracedGiSeed(texel, 0u));
+    const float2 random = RayTracedGiRandom(texel, 0u);
     float3 direction = UniformSphere(random);
     if (!surface.foliage) {
         float3 tangent;
         float3 bitangent;
         BuildOrthonormalBasis(surface.normal, tangent, bitangent);
-        const float3 local = UniformHemisphere(random);
-        direction = local.x * tangent + local.y * bitangent + local.z * surface.normal;
+        // 높이 z의 누적 분포 (1 − s)z² + sz = random.x를 푼다. 난수 하나로 두 분포를 섞으므로 고르게 나눈 것이 남는다.
+        const float share = RayTracedGiUniformShare;
+        const float root = sqrt(share * share + 4.0 * (1.0 - share) * random.x);
+        const float height = (root - share) / (2.0 * (1.0 - share));
+        const float across = SafeSqrt(1.0 - height * height);
+        const float turn = TwoPi * random.y;
+        direction = (across * cos(turn)) * tangent + (across * sin(turn)) * bitangent + height * surface.normal;
     }
 
     return normalize(direction);
 }
 
-// 그 방향을 고른 확률의 역수다.
-float RayTracedGiInversePdf(RadiaProbeSurface surface) {
-    return surface.foliage ? 2.0 * TwoPi : TwoPi;
-}
-
 // 표면이 이 방향의 표본을 만들 수 있는가다.
 bool RayTracedGiCovers(RadiaProbeSurface surface, float3 direction) {
-    return surface.foliage || dot(surface.normal, direction) > 0.0;
+    return RayTracedGiPdf(surface, direction) > 0.0;
+}
+
+// 이 표면에서 표본을 고르는 기준이다. 방향이 조도에 주는 몫까지 넣어야 스치는 빛이 골라져 어두운 얼룩이 되지 않는다.
+float RayTracedGiTarget(RadiaProbeSurface surface, GiReservoir reservoir) {
+    return GiReservoirBrightness(reservoir) * RayTracedGiPdf(surface, reservoir.direction);
 }
 
 // 표본이 맞은 자리다. 빗나간 표본에는 뜻이 없다.

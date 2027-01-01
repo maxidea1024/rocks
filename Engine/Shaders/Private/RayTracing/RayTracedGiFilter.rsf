@@ -55,7 +55,7 @@ void RayTracedGiFilterCompute(uint3 threadId : SV_DispatchThreadID) {
                               RayTracedGiDeviation(int2(pixel)) > RayTracedGiFilterDeviation;
             const uint count = RadiaProbeRoot.probeGrid.w * (wide ? 2u : 1u);
             const float radius = RadiaProbeRoot.probeScreen.x * (wide ? 2.0 : 1.0);
-            const float turn = SobolOwen2D(RayTracedGiFrame(), RayTracedGiSeed(pixel, 4u)).x * TwoPi;
+            const float turn = RayTracedGiRandom(pixel, 4u).x * TwoPi;
             float sum = 1.0;
             [loop]
             for (uint number = 0u; number < count; ++number) {

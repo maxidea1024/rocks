@@ -58,7 +58,7 @@ TEST(RayTracedGiSettings_FromCVars) {
                                           {"render.ray_traced_gi.max_bounces", "3"},
                                           {"render.ray_traced_gi.max_ray_intensity", "50"},
                                           {"render.ray_traced_gi.temporal", "false"},
-                                          {"render.ray_traced_gi.temporal_history", "8"},
+                                          {"render.ray_traced_gi.temporal_history", "12"},
                                           {"render.ray_traced_gi.temporal_depth_threshold", "0.25"},
                                           {"render.ray_traced_gi.spatial_passes", "3"},
                                           {"render.ray_traced_gi.spatial_samples", "6"},
@@ -92,7 +92,7 @@ TEST(RayTracedGiSettings_FromCVars) {
     expected.downsample = 1;
     expected.maxBounces = 3;
     expected.maxRayIntensity = 50.0f;
-    expected.temporalHistory = 8;
+    expected.temporalHistory = 12;
     expected.temporalDepthThreshold = 0.25f;
     expected.spatialPasses = 3;
     expected.spatialSamples = 6;

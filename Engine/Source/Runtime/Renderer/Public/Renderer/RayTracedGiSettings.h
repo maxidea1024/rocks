@@ -25,7 +25,7 @@ struct RayTracedGiSettings {
     // 지난 프레임의 표본을 쓴다(TemporalResampling). 지난 표본이 세는 수의 상한과, 깊이 차이 ÷
     // 깊이의 상한이다(TemporalResampling.DistanceThreshold).
     bool temporal = true;
-    uint32 temporalHistory = 20;
+    uint32 temporalHistory = 8;
     float temporalDepthThreshold = 0.005f;
     // 이웃의 표본을 쓰는 되풀이와 한 번에 보는 이웃의 수(16까지), 화면 폭에 대한 반경이다
     // (SpatialResampling.NumPasses, .NumSamples, .KernelRadius).
