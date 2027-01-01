@@ -32,8 +32,15 @@ TryMakeNetCaptureNames(const NetSchemaTable& table) noexcept;
 struct NetNamedField {
     StringView name{};
     NetValueForm form = NetValueForm::None;
-    // 앞의 상태가 없어도 값을 풀 수 있는지다. 아니면 마디는 뜻이 없다.
+    // 앞의 상태가 없어도 값을 풀 수 있는지다. 아니면 마디는 뜻이 없다. struct면 멤버 가운데 풀 수
+    // 없는 것이 있어도 참이다.
     bool isReadable = false;
+    // struct의 멤버면 단위의 번호다(NetValueNode::unit).
+    uint8 unit = 0;
+    // NetDelta 필드의 단위 수다. 0이 아니면 갱신에는 실은 단위의 mask가 앞에 있다.
+    uint8 unitCount = 0;
+    // struct의 멤버다. struct가 아니면 비어 있다. 블록은 NetNamedType::members가 갖는다.
+    Span<const NetNamedField> members{};
     // 조종하는 연결에 쓰는 법과 나머지에 쓰는 법이다. 부호와 범위만 있고 열거자의 이름은 없다.
     NetValueNode controller{};
     NetValueNode observer{};
@@ -41,13 +48,14 @@ struct NetNamedField {
 
 struct NetNamedType {
     explicit NetNamedType(Allocator& allocator) noexcept
-        : fields(allocator), rpcs(allocator), choices(allocator) {
+        : fields(allocator), rpcs(allocator), choices(allocator), members(allocator) {
     }
 
     StringView name{};
-    Array<NetNamedField> fields; // NetSchema의 필드 번호 차례
-    Array<StringView> rpcs;      // RPC 번호 차례. "Door::Open"
-    Array<Array<int64>> choices; // 열거형 필드의 값 표. 필드의 마디가 가리킨다
+    Array<NetNamedField> fields;         // NetSchema의 필드 번호 차례
+    Array<StringView> rpcs;              // RPC 번호 차례. "Door::Open"
+    Array<Array<int64>> choices;         // 열거형 필드의 값 표. 필드의 마디가 가리킨다
+    Array<Array<NetNamedField>> members; // struct마다의 멤버. 필드와 멤버가 가리킨다
 };
 
 class ROCKS_NETREPLICATION_API NetSchemaNames {
@@ -73,7 +81,9 @@ private:
 
 // 쪽지가 가리키는 필드의 값을 글로 쓴다. content는 NetStateNote::start가 세는 내용이다. 풀 수
 // 없거나, 읽고 난 자리가 쪽지의 길이와 다르거나, 내용이 잘렸으면 앞의 64 bit를 16진수로
-// 쓴다("0x1f..."). 오류: out의 것.
+// 쓴다("0x1f..."). struct는 실린 멤버만 "{location: (1, 2, 3)}"으로 쓴다. 이 파일만으로 풀 수 없는
+// 멤버(비어 있지 않은 참조와 이름, 문자열, 컨테이너)를 만나면 거기서부터 16진수다. 오류: out의 것,
+// OutOfMemory.
 ROCKS_NETREPLICATION_API Result<void> DescribeNetNoteValue(const NetNamedField& field,
                                                            const NetStateNote& note,
                                                            Span<const uint8> content,

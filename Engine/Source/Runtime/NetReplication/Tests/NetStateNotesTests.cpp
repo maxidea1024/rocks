@@ -397,7 +397,8 @@ TEST(NetStateNotes_ValuesAreWhatTheClientRead) {
         StringBuilder<256> noted(system);
         if (!named.fields[field].isReadable ||
             named.fields[field].form == NetValueForm::Enumeration ||
-            !DescribeField(server, packet, schema.Fields()[field].name, noted)) {
+            !DescribeField(server, packet, schema.Fields()[field].name, noted) ||
+            noted.View().Contains("0x")) { // 풀지 않는 멤버가 있다
             continue;
         }
 
@@ -409,6 +410,45 @@ TEST(NetStateNotes_ValuesAreWhatTheClientRead) {
     }
 
     CHECK(compared >= 9);
+}
+
+// 갱신의 NetDelta 필드에서는 실린 멤버만 이름과 값이 나온다.
+TEST(NetStateNotes_PartialUpdatesShowTheirMembers) {
+    ReplicationTypes types;
+    ServerSide server(types);
+    ClientSide client(types);
+    const auto connection = server.replication.AddConnection(0);
+    REQUIRE(connection);
+    auto root = server.Make<ReplicatedMover>();
+    REQUIRE(server.replication.Register({.root = root.Handle()}, server.context));
+    server.Pass();
+    SystemAllocator system;
+    StringBuilder<256> text(system);
+    TestPacket packet;
+    WritePacket(server, connection.Value(), packet, FullPacket);
+    REQUIRE(ReadPacket(client, packet.Body()) == ErrorCode::None);
+    // 만들기에는 mask가 없고 모두 있다.
+    REQUIRE(DescribeField(server, packet, "step", text));
+    CHECK(text.View().StartsWith("{place: "));
+    CHECK(text.View().EndsWith(", count: 0}"));
+    Resolve(server, connection.Value(), packet, true);
+
+    const auto sent = [&](StringView field) noexcept {
+        server.Mark(root.Handle(), field);
+        server.Pass();
+        WritePacket(server, connection.Value(), packet, FullPacket);
+        REQUIRE(ReadPacket(client, packet.Body()) == ErrorCode::None);
+        Resolve(server, connection.Value(), packet, true);
+        REQUIRE(DescribeField(server, packet, field, text));
+    };
+    server.Get(root).step.count = 7;
+    sent("step");
+    CHECK(text.View() == StringView("{count: 7}"));
+    // 작은 단위는 선언한 차례로 모두 나오고, 문자열부터는 풀지 않는다.
+    server.Get(root).pose.mode = 3;
+    REQUIRE(server.Get(root).pose.label.TryAssign("a"));
+    sent("pose");
+    CHECK(text.View().StartsWith("{mode: 3, crouched: false, label: 0x"));
 }
 
 // 같은 타입의 부분 둘과 더한 부분을 번호로 가른다.
