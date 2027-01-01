@@ -485,7 +485,7 @@ constexpr Option Options[] = {
      TsrQualities, "render.anti_aliasing.method=4 render.temporal_upscaler=0"},
 
     {Tab::Lighting, "Global Illumination",
-     "Light that bounces between surfaces. Clearest inside the tunnel.", GlobalIllumination, "",
+     "Light that bounces between surfaces. Ray Traced is the slowest.", GlobalIllumination, "",
      Tab::RayTracing},
     {Tab::Lighting, "SVOTI Voxels", "Smaller voxels are sharper and reach less far.", VoxelSizes,
      "post.gi=1"},
