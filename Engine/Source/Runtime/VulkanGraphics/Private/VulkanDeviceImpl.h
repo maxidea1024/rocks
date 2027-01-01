@@ -834,6 +834,12 @@ private:
     // 실패 진단을 LastError(와 생성 중이면 report)에 남기고 오류를 돌려준다.
     Result<void> Fail(const char* stage, VkResult result) noexcept;
     Result<void> FailCode(const char* stage, ErrorCode code, const char* detail) noexcept;
+    // 지금 실패 문구를 적을 곳이다. 문맥이 걸린 파이프라인 만들기면 그 호출의 문구고, 아니면
+    // lastError_다.
+    String& ErrorText() noexcept {
+        return compiles_.ErrorText(lastError_);
+    }
+
     // 엔진 자체 상태 추적이 찾은 검증 오류를 센다(ValidationErrorCount, LastError). 처음
     // MaxLoggedTrackedValidationErrors개는 true를 돌려주어 부른 쪽이 원인을 Warning으로 남기게
     // 한다.
@@ -850,7 +856,8 @@ private:
     template <class T>
     Result<T> UnsupportedFormat(PixelFormat format) noexcept {
         auto failed = FailCode("pixel format", ErrorCode::Unsupported, PixelFormatName(format));
-        auto appended = lastError_.TryAppend(StringView(" is not supported by the Vulkan backend"));
+        auto appended =
+            ErrorText().TryAppend(StringView(" is not supported by the Vulkan backend"));
         (void)appended;
         return Result<T>::Failure(failed.Error());
     }
@@ -1240,8 +1247,8 @@ private:
     // 있으므로(concurrentResourceCreation) 자원 표·descriptor·명령 버퍼·업로드 기록·회수 목록을
     // 만지는 모든 호출이 잡는다. fence API는 잡지 않는다.
     mutable platform::Mutex gate_;
-    // 잠금을 놓고 드라이버를 부르는 중인 파이프라인 만들기의 수다(gate_가 지킨다).
-    uint32 pipelineCompiles_ = 0;
+    // 파이프라인을 만드는 동안의 상태다(gate_가 지킨다).
+    PipelineCompileState compiles_;
 
     // 프레임 기록.
     VkCommandBuffer frame_ = VK_NULL_HANDLE;

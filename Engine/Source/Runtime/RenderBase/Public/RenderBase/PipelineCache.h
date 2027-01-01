@@ -8,6 +8,10 @@
 #include <Core/Result.h>
 #include <Graphics/Device.h>
 #include <Platform/Sync.h>
+#include <RenderBase/PipelineFailureText.h>
+#include <RenderBase/PipelinePriority.h>
+#include <RenderBase/PipelineReadiness.h>
+#include <RenderBase/PipelineTicket.h>
 #include <RenderBase/ShaderSet.h>
 
 // 파이프라인 캐시(Docs/Design/RenderBase 9.7절 RB4의 SH2분, UE PipelineStateCache 대응)다.
@@ -40,7 +44,31 @@
 //   compute.state.drawConstantBytes = 16;
 //   compute.state.bindings.writableBuffers[0] = "Output";
 //   auto pipeline = cache.FindOrCreate(compute);
+//
+// 미리 만들기(Docs/Design/PipelinePrewarm 5.3절)는 PipelineCompiler를 받은 캐시만 한다.
+//
+// 사용 예(미리 만들기):
+//   render::PipelineCache cache(allocator, device, compiler);
+//   auto ticket = cache.Request(request, render::PipelinePriority::Required);
+//   ...
+//   // 프레임 경계에서. 번호가 그대로면 물어볼 것이 없다.
+//   if (const uint64 changes = cache.Collect(); changes != seen) {
+//       seen = changes;
+//       if (cache.Readiness(ticket.Value()) == render::PipelineReadiness::Ready) { Show(object); }
+//   }
+namespace rocks::platform {
+class Thread;
+}
+
 namespace rocks::render {
+
+class PipelineCompiler;
+class RemovedPipelines;
+struct PipelineCacheEntry;
+struct PipelineCacheKey;
+struct PipelineCacheUser;
+struct PipelineMakeResult;
+struct PipelineWork;
 
 // 그래픽 파이프라인 요청이다. state의 셰이더 handle 칸은 무시한다(캐시가 집합에서 채운다).
 // state의 정점 배치 Span은 호출 동안만 유효하면 된다(키에 복사한다). pixelSet은 PS를 찾을 집합이고
@@ -64,16 +92,22 @@ struct ComputePipelineRequest {
 
 class ROCKS_RENDERBASE_API PipelineCache {
 public:
-    PipelineCache(Allocator& allocator, graphics::Device& device) noexcept;
+    // compiler를 주면 미리 만들 수 있다. 캐시보다 오래 산다. 주지 않으면 Request가 Unsupported이고
+    // 나머지는 같다.
+    PipelineCache(Allocator& allocator, graphics::Device& device,
+                  PipelineCompiler* compiler = nullptr) noexcept;
     ~PipelineCache() noexcept;
     PipelineCache(const PipelineCache&) = delete;
     PipelineCache& operator=(const PipelineCache&) = delete;
 
     // 키가 같은 항목이 있으면 그 파이프라인(적중), 없으면 장치 셰이더(첫 사용 생성)와 장치
     // 파이프라인을 만들어 담는다(미적중). 스레드 안전(장치 생성 규칙은 호출자가 지킨다). 실패:
-    // 집합 없음·항목 번호 밖·단계가 VS·PS가 아님 InvalidArgument, VS·PS 연결 위반 InvalidArgument
-    // (LastLinkFailure), 집합 Ready 아님 NotReady·Retire됨 Destroyed, 장치 셰이더·파이프라인 생성
-    // 실패는 그 오류.
+    // 집합 없음·항목 번호 밖·단계가 VS·PS가 아님 InvalidArgument, VS·PS 연결 위반 InvalidArgument,
+    // 집합 Ready 아님 NotReady·Retire됨 Destroyed, 장치 셰이더·파이프라인 생성 실패는 그 오류.
+    // 까닭의 문구는 LastFailure다.
+    //
+    // 미리 만들어 달라고 한 것이 아직 차례를 기다리면 이 스레드가 바로 만들고, 만드는 중이면
+    // 끝나기를 기다린다.
     //
     // 장치가 거절한 것은 기억해 두고 다음부터는 장치를 부르지 않고 같은 오류를 돌려준다(적중으로
     // 세지 않는다). 셰이더 코드가 바뀌면 키가 달라져 다시 만든다. 나중에 저절로 풀릴 수 있는 실패
@@ -89,19 +123,43 @@ public:
     // Destroyed, 장치 셰이더·파이프라인 생성 실패는 그 오류(Device::CreateComputePipeline).
     Result<graphics::PipelineHandle> FindOrCreate(const ComputePipelineRequest& request) noexcept;
 
+    // 미리 만들어 달라고 한다. 기다리지 않는다. 같은 것이 이미 있으면 그 번호를 주고, 더 급한
+    // 차례로 청하면 앞으로 옮긴다. 정점 배치와 slot 이름은 베끼므로 호출 동안만 유효하면 된다.
+    //
+    // 실패하면 요청이 남지 않는다. 부르는 쪽은 그릴 때 FindOrCreate로 만든다: 컴파일러가 없거나,
+    // 장치나 설정이 미리 만들기를 하지 않음 Unsupported, 컴파일러가 닫힘 Destroyed, 메모리 부족
+    // OutOfMemory. 요청 자체의 잘못은 FindOrCreate와 같다.
+    Result<PipelineTicket> Request(const GraphicsPipelineRequest& request,
+                                   PipelinePriority priority) noexcept;
+    Result<PipelineTicket> Request(const ComputePipelineRequest& request,
+                                   PipelinePriority priority) noexcept;
+
+    // 요청한 것의 지금 상태다. 아무 스레드에서나 부른다. 많은 것을 기다린다면 Collect의 번호가 바뀐
+    // 프레임에만 묻는다.
+    PipelineReadiness Readiness(PipelineTicket ticket) const noexcept;
+
+    // 만드는 동안 쓰는 집합이 사라진 파이프라인을 회수하고 변화 번호를 돌려준다. 어느 번호든
+    // Readiness의 답이 바뀌면(끝남, 실패, 지워짐) 커진다. 프레임 경계에서 소유 스레드가 부른다.
+    uint64 Collect() noexcept;
+
+    // 기억한 실패를 지운다. 다음에 청하면 다시 만들어 본다. 그 번호들은 Missing이 된다.
+    void ForgetFailures() noexcept;
+
     // 집합 previous를 next로 바꾼다. previous의 코드(VS든 PS든)로 쓰던 항목 가운데 next에 같은
     // 코드가 있는 것은 next의 것으로 남기고, 나머지는 장치에 Retire한다. 다른 집합도 쓰는 항목은
-    // 남는다. 다른 스레드가 만드는 중인 항목은 기다리지 않고 버림으로 표시한다. 소유 스레드에서
-    // 부른다. 그 뒤로는 previous로 청하지 않는다. next는 Ready여야 하며(아니면 RetireSet과 같다) 두
-    // 집합은 이 호출 동안만 살아 있으면 된다.
-    void ReplaceSet(const ShaderSet& previous, const ShaderSet& next) noexcept;
+    // 남는다. 다른 스레드가 만드는 중인 항목은 기다리지 않고 버림으로 표시한다. 차례를 기다리는
+    // 요청은 next의 같은 셰이더로 옮기고(번호와 차례가 그대로다), 코드가 바뀌었으면 지운다. 소유
+    // 스레드에서 부른다. 그 뒤로는 previous로 청하지 않는다. next는 Ready여야 하며(아니면
+    // RetireSet과 같다) 두 집합은 이 호출 동안만 살아 있으면 된다.
+    void ReplaceSet(const ShaderSet& previous, ShaderSet& next) noexcept;
 
     // 집합 set을 없앤다. 이 집합만 쓰던 항목(VS 집합이든 PS 집합이든)을 모두 장치에 Retire한다.
     // 소유 스레드에서 부른다.
     void RetireSet(const ShaderSet& set) noexcept;
 
     // 모든 항목을 Retire한다(파괴자도 부른다). 다른 스레드가 만드는 중인 항목이 있으면 끝나기를
-    // 기다린다. 소유 스레드에서 부른다.
+    // 기다린다. 차례를 기다리는 요청은 만들지 않고 지운다. 같은 컴파일러를 쓰는 다른 캐시의 일은
+    // 기다리지 않는다. 소유 스레드에서 부른다.
     void Clear() noexcept;
 
     uint64 Hits() const noexcept;
@@ -114,55 +172,16 @@ public:
     // 기억해 둔 실패의 수다.
     usize FailedCount() const noexcept;
 
-    // 마지막 연결 검사 실패의 영어 이유다(정적 문구, 없으면 빈 문자열).
-    const char* LastLinkFailure() const noexcept;
+    // 마지막 FindOrCreate나 Request가 실패한 까닭의 영어 문구다(장치가 남긴 문구나 연결 검사의
+    // 까닭). 성공했으면 비어 있다. 여러 스레드가 함께 쓰는 캐시에서는 다른 스레드의 것일 수 있다.
+    PipelineFailureText LastFailure() const noexcept;
 
 private:
-    enum class EntryState : uint8 {
-        // 어느 스레드가 잠금을 놓고 만드는 중이다.
-        Compiling,
-        // 파이프라인이 있다.
-        Ready,
-        // 장치가 거절했다.
-        Failed
-    };
-
-    // 항목을 쓰는 집합의 쌍이다. 두 집합이 같거나 compute면 두 epoch가 같다.
-    struct User {
-        uint64 epoch = 0;
-        uint64 pixelEpoch = 0;
-
-        friend constexpr bool operator==(const User&, const User&) noexcept = default;
-    };
-
-    struct Key {
-        explicit Key(Allocator& allocator) noexcept : bytes(allocator) {
-        }
-
-        Array<uint8> bytes;
-        uint64 hash = 0;
-        // VS나 CS의 코드와 PS의 코드다(compute면 둘이 같다).
-        ContentHash code{};
-        ContentHash pixelCode{};
-    };
-
-    // 하나씩 할당해, 잠금을 놓고 만드는 동안 목록이 커져도 주소가 바뀌지 않는다.
-    struct Entry {
-        Entry(Allocator& allocator, Key&& source) noexcept : key(Move(source)), users(allocator) {
-        }
-
-        Key key;
-        Array<User> users;
-        EntryState state = EntryState::Compiling;
-        ErrorCode error = ErrorCode::None;
-        graphics::PipelineHandle pipeline;
-    };
+    friend class PipelineCompiler;
 
     // 찾기 표의 키다. 항목이 가진 키 byte를 빌린다.
     struct KeyView {
-        explicit KeyView(const Key& key) noexcept
-            : data(key.bytes.Data()), size(key.bytes.Size()), hash(key.hash) {
-        }
+        explicit KeyView(const PipelineCacheKey& key) noexcept;
 
         bool operator==(const KeyView& other) const noexcept;
 
@@ -177,38 +196,63 @@ private:
         }
     };
 
-    // 만들 것 하나다. 검사를 마친 항목 번호와 만드는 동안 lease를 잡을 집합이다.
-    struct Work {
-        ShaderSet* set = nullptr;
-        ShaderSet* pixelSet = nullptr;
-    };
+    // 요청을 검사하고 키를 만든다. 실패하면 까닭을 적는다.
+    Result<void> BuildWork(const GraphicsPipelineRequest& request, PipelineWork& work,
+                           PipelineCacheKey& key) noexcept;
+    Result<void> BuildWork(const ComputePipelineRequest& request, PipelineWork& work,
+                           PipelineCacheKey& key) noexcept;
+    Result<graphics::PipelineHandle> FindOrMake(const PipelineWork& work,
+                                                PipelineCacheKey&& key) noexcept;
+    // 컴파일러가 요청을 받을 수 있는가다. 잠금 밖에서 부른다.
+    Result<void> PrepareRequest() noexcept;
+    Result<PipelineTicket> Enqueue(const PipelineWork& work, PipelineCacheKey&& key,
+                                   PipelinePriority priority) noexcept;
 
-    // 잠금 안에서 키가 같은 항목을 찾는다(없으면 null).
-    Entry* FindLocked(const Key& key) const noexcept;
-    // 잠금 안에서 user가 항목을 쓰고 있는지 본다.
-    static bool IsUser(const Entry& entry, const User& user) noexcept;
-    // 잠금 안에서 user를 항목에 적는다(이미 있으면 그대로다).
-    static Result<void> AddUserLocked(Entry& entry, const User& user) noexcept;
-    // 잠금 안에서 entries_[index]를 찾기 표와 목록에서 뺀다. 파이프라인은 회수하지 않는다.
-    void RemoveLocked(usize index) noexcept;
-    // 키를 찾고, 없으면 check로 검사한 뒤 잠금을 놓고 create로 만들어 담는다.
-    template <class Check, class Create>
-    Result<graphics::PipelineHandle> FindOrMake(Key&& key, const Work& work, Check&& check,
-                                                Create&& create) noexcept;
+    // 아래는 모두 gate_를 쥐고 부른다.
+    // 까닭을 적고 error를 돌려준다.
+    ErrorCode RefuseLocked(ErrorCode error, StringView reason) noexcept;
+    PipelineCacheEntry* FindLocked(const PipelineCacheKey& key) const noexcept;
+    // 만드는 중인 새 항목을 표에 넣는다.
+    Result<PipelineCacheEntry*> AddLocked(PipelineCacheKey&& key,
+                                          const PipelineCacheUser& user) noexcept;
+    // 항목을 표와 목록과 큐에서 빼 removed에 넘긴다.
+    void RemoveLocked(PipelineCacheEntry& entry, RemovedPipelines& removed) noexcept;
+    // 만드는 중인 항목이 끝나기를 기다린다. 작업 스레드가 만들고 있으면 우선순위를 올린다. 돌아오면
+    // 항목이 사라졌을 수 있다.
+    void WaitLocked(PipelineCacheEntry& entry) noexcept;
+    // 만든 결과를 항목에 적고 기다리는 쪽을 깨운다. 실패를 기억하지 않을 것이면 항목을 지운다.
+    void SettleLocked(PipelineCacheEntry& entry, const PipelineMakeResult& made,
+                      RemovedPipelines& removed) noexcept;
+    void ForgetFailuresLocked(RemovedPipelines& removed) noexcept;
+    // 작업 스레드가 부른다. 만드는 동안 잠금을 놓는다.
+    void CompileQueued(PipelineCacheEntry& entry, platform::Thread& thread, bool lowersPriority,
+                       PipelineMakeResult& made, RemovedPipelines& removed) noexcept;
     // ReplaceSet과 RetireSet의 본체다. next가 null이면 남기지 않는다.
-    void DropUsers(const ShaderSet& previous, const ShaderSet* next) noexcept;
+    void DropUsers(const ShaderSet& previous, ShaderSet* next) noexcept;
 
     Allocator& allocator_;
     graphics::Device& device_;
-    mutable platform::Mutex gate_;
+    PipelineCompiler* compiler_ = nullptr;
+    // 컴파일러가 없을 때의 잠금이다.
+    mutable platform::Mutex ownGate_;
+    // 컴파일러의 잠금이나 ownGate_다.
+    platform::Mutex& gate_;
     // 만드는 중이던 항목이 끝날 때마다 알린다.
     platform::ConditionVariable finished_;
-    Array<UniquePtr<Entry>> entries_;
-    HashMap<KeyView, Entry*, KeyViewHash> index_;
+    Array<UniquePtr<PipelineCacheEntry>> entries_;
+    HashMap<KeyView, PipelineCacheEntry*, KeyViewHash> index_;
+    HashMap<uint64, PipelineCacheEntry*> serials_;
+    // 같은 컴파일러를 쓰는 캐시의 목록이다(PipelineCompiler::caches_).
+    PipelineCache* previousAttached_ = nullptr;
+    PipelineCache* nextAttached_ = nullptr;
+    uint64 lastSerial_ = 0;
+    uint64 changes_ = 0;
     uint64 hits_ = 0;
     uint64 misses_ = 0;
     uint64 waits_ = 0;
-    const char* linkFailure_ = "";
+    // 쓰는 집합이 없는 채로 만들기가 끝난 항목이 있는가다(Collect가 회수한다).
+    bool abandoned_ = false;
+    PipelineFailureText failure_;
 };
 
 } // namespace rocks::render

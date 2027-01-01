@@ -34,9 +34,13 @@ public:
     // 불러도 된다.
     void ApplySettings(const PipelineCreationSettings& settings) noexcept;
 
-    // 만들기 하나를 더한다. record.frame은 지금 프레임으로 채운다. 렌더 lane이 한도 이상 막혔으면
+    // 만들기 하나를 더한다. record.frame은 지금 프레임으로 채운다. 미리 만든 것(Prewarm)은 다른
+    // 스레드의 일이라 어느 프레임에도 넣지 않는다. 렌더 lane이 한도 이상 막혔으면
     // Warning을 남긴다(처음 8번은 모두, 그 뒤로는 60번에 한 번).
     void Add(const PipelineCreationRecord& record) noexcept;
+
+    // 미리 만든 파이프라인을 처음 그리는 데 썼음을 알린다. 캐시가 렌더 lane에서 부른다.
+    void NoteFirstUse() noexcept;
 
     // 렌더 lane이 프레임의 일을 시작하고 끝냈음을 알린다. 보통 PipelineCreationFrame이 부른다. 같은
     // 번호로 여러 번 열면 시간을 더하고, 다른 번호가 오면 앞 프레임을 통계에 넣는다. 안에 또 열면
@@ -72,6 +76,7 @@ private:
     uint64 frameNanoseconds_ = 0;
     uint64 frameBlocked_ = 0;
     uint32 frameRecords_ = 0;
+    uint32 frameFirstUses_ = 0;
     uint32 depth_ = 0;
     bool hasFrame_ = false;
 };

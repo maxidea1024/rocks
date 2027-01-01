@@ -1109,10 +1109,17 @@ private:
         return Result<T>::Failure(failed.Error());
     }
 
+    // 지금 실패 문구를 적을 곳이다. 문맥이 걸린 파이프라인 만들기면 그 호출의 문구고, 아니면
+    // lastError_다.
+    String& ErrorText() noexcept {
+        return compiles_.ErrorText(lastError_);
+    }
+
     // 인자·능력 실패를 code로 돌려주고 LastError에 message를 남긴다(API 실패가 아니다).
     template <class T>
     Result<T> FailCode(ErrorCode code, const char* message) noexcept {
-        auto assigned = lastError_.TryAssign(StringView(message, platform::CStringLength(message)));
+        auto assigned =
+            ErrorText().TryAssign(StringView(message, platform::CStringLength(message)));
         (void)assigned;
         return Result<T>::Failure(code);
     }
@@ -1124,9 +1131,9 @@ private:
         constexpr const char* Prefix = "pixel format ";
         constexpr const char* Suffix = " is not supported for this use by the D3D12 device";
         const char* name = PixelFormatName(format);
-        auto assigned = lastError_.TryAssign(StringView(Prefix, platform::CStringLength(Prefix)));
-        auto named = lastError_.TryAppend(StringView(name, platform::CStringLength(name)));
-        auto ended = lastError_.TryAppend(StringView(Suffix, platform::CStringLength(Suffix)));
+        auto assigned = ErrorText().TryAssign(StringView(Prefix, platform::CStringLength(Prefix)));
+        auto named = ErrorText().TryAppend(StringView(name, platform::CStringLength(name)));
+        auto ended = ErrorText().TryAppend(StringView(Suffix, platform::CStringLength(Suffix)));
         (void)assigned;
         (void)named;
         (void)ended;
@@ -1633,8 +1640,8 @@ private:
     // 있으므로(concurrentResourceCreation) 자원 표·descriptor·업로드 기록·회수 목록을 만지는 모든
     // 호출이 잡는다. fence API는 잡지 않는다.
     mutable platform::Mutex gate_;
-    // 잠금을 놓고 드라이버를 부르는 중인 파이프라인 만들기의 수다(gate_가 지킨다).
-    uint32 pipelineCompiles_ = 0;
+    // 파이프라인을 만드는 동안의 상태다(gate_가 지킨다).
+    PipelineCompileState compiles_;
     SlotArray<ReadbackRecord> readbacks_;
     UploadRingAllocator ring_;
     ComRef<ID3D12Resource> ringBuffer_;

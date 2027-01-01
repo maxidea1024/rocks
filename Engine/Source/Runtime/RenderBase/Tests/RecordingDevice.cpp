@@ -729,6 +729,7 @@ DeviceInfo RecordingDevice::Info() const noexcept {
     info.timestampFrequency = timestampsSupported_ ? TimestampFrequency : 0;
     info.clockCalibration = timestampsSupported_;
     info.debugMarkers = true;
+    info.pipelineCompile = pipelineCompileMode_;
     return info;
 }
 
@@ -1212,7 +1213,8 @@ bool RecordingDevice::HasPipeline(PipelineHandle pipeline) const noexcept {
     return pipelines_.IsValid(pipeline.slot);
 }
 
-Result<void> RecordingDevice::EnterPipelineCreation() noexcept {
+Result<void>
+RecordingDevice::EnterPipelineCreation(graphics::PipelineCompileContext* compile) noexcept {
     platform::ManualResetEvent* entered = nullptr;
     platform::ManualResetEvent* open = nullptr;
     ErrorCode error = ErrorCode::None;
@@ -1226,16 +1228,33 @@ Result<void> RecordingDevice::EnterPipelineCreation() noexcept {
         error = pipelineError_;
     }
 
+    // 실제 backend처럼 드라이버를 부르는 동안만 begin과 end 사이에 있다.
+    if (compile != nullptr && compile->begin != nullptr) {
+        compile->begin(compile->user);
+    }
+
     if (entered != nullptr) {
         entered->Signal();
         (void)open->Wait();
+    }
+
+    if (compile != nullptr && compile->end != nullptr) {
+        compile->end(compile->user);
+    }
+
+    if (compile != nullptr) {
+        static_assert(RefusedPipelineText.ByteCount() <
+                      graphics::PipelineCompileContext::ErrorBytes);
+        const usize bytes = error != ErrorCode::None ? RefusedPipelineText.ByteCount() : 0;
+        platform::MemoryCopy(compile->error, RefusedPipelineText.Data(), bytes);
+        compile->error[bytes] = '\0';
     }
 
     return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
 }
 
 Result<PipelineHandle> RecordingDevice::CreatePipeline(const PipelineDesc& desc) noexcept {
-    if (auto entered = EnterPipelineCreation(); !entered) {
+    if (auto entered = EnterPipelineCreation(desc.compile); !entered) {
         return Result<PipelineHandle>::Failure(entered.Error());
     }
 
@@ -1780,7 +1799,7 @@ void RecordingDevice::SetBufferView(uint32 slot, BufferViewHandle view) noexcept
 // compute 파이프라인은 그리기별 상수 크기만 기억한다(SetDrawConstants 검사, 그래픽과 같은 표).
 Result<PipelineHandle>
 RecordingDevice::CreateComputePipeline(const ComputePipelineDesc& desc) noexcept {
-    if (auto entered = EnterPipelineCreation(); !entered) {
+    if (auto entered = EnterPipelineCreation(desc.compile); !entered) {
         return Result<PipelineHandle>::Failure(entered.Error());
     }
 

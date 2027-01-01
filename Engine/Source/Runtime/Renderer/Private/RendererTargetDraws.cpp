@@ -549,10 +549,8 @@ Result<void> RendererGpu::AddTargetMaterialPass(TargetDrawFrame& frame,
     auto pipeline = frame.cache->FindOrCreate(pipelineRequest);
     if (!pipeline) {
         Log::Error(LogRenderer,
-                   "A render target draw pipeline could not be created: {Error} (device: {Device})",
-                   ErrorCodeName(pipeline.Error()),
-                   pipeline.Error() == ErrorCode::DependencyFailed ? device.LastError()
-                                                                   : StringView());
+                   "A render target draw pipeline could not be created: {Error} ({Reason})",
+                   ErrorCodeName(pipeline.Error()), frame.cache->LastFailure().View());
         return Added::Failure(pipeline.Error());
     }
 

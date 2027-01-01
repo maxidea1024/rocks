@@ -894,6 +894,7 @@ void MetalDevice::Retire(ShaderHandle shader) noexcept {
 // 쿠킹된 metallib(METAL_SM5)와 정규화 layout으로 만든다. 자원 slot은 layout의 Metal 인덱스다.
 Result<PipelineHandle> MetalDevice::CreatePipeline(const PipelineDesc& desc) noexcept {
     platform::LockGuard lock(gate_);
+    PipelineCompileCall call(compiles_, desc.compile, allocator_);
     if (!ValidatePipelineDesc(desc)) {
         return FailWith<PipelineHandle>("pipeline description breaks the pipeline rules").Error() ==
                        ErrorCode::None
@@ -1108,6 +1109,7 @@ Result<PipelineHandle> MetalDevice::CreatePipeline(const PipelineDesc& desc) noe
 Result<PipelineHandle>
 MetalDevice::CreateComputePipeline(const ComputePipelineDesc& desc) noexcept {
     platform::LockGuard lock(gate_);
+    PipelineCompileCall call(compiles_, desc.compile, allocator_);
     if (!ValidateComputePipelineDesc(desc)) {
         auto failed = Fail("compute pipeline needs valid drawConstantBytes");
         (void)failed;

@@ -8,8 +8,8 @@ namespace rocks::render {
 
 namespace pipeline_creation_timer_detail {
 
-void Describe(const ShaderSet& set, uint32 entry, usize index,
-              PipelineCreationRecord& record) noexcept {
+void DescribeStage(const ShaderSet& set, uint32 entry, usize index,
+                   PipelineCreationRecord& record) noexcept {
     const shader::ShaderLibraryEntry* found = set.Entry(entry);
     if (found == nullptr) {
         return;
@@ -46,6 +46,14 @@ PipelineCreationTimer::~PipelineCreationTimer() noexcept {
     log_->Add(record_);
 }
 
+void PipelineCreationTimer::Describe(const ShaderSet& set, uint32 entry, const ShaderSet* pixelSet,
+                                     uint32 pixelEntry, PipelineCreationRecord& record) noexcept {
+    pipeline_creation_timer_detail::DescribeStage(set, entry, 0, record);
+    if (pixelSet != nullptr) {
+        pipeline_creation_timer_detail::DescribeStage(*pixelSet, pixelEntry, 1, record);
+    }
+}
+
 void PipelineCreationTimer::Start(const ShaderSet& set, uint32 entry, const ShaderSet* pixelSet,
                                   uint32 pixelEntry) noexcept {
     log_ = set.PipelineLog();
@@ -53,11 +61,7 @@ void PipelineCreationTimer::Start(const ShaderSet& set, uint32 entry, const Shad
         return;
     }
 
-    pipeline_creation_timer_detail::Describe(set, entry, 0, record_);
-    if (pixelSet != nullptr) {
-        pipeline_creation_timer_detail::Describe(*pixelSet, pixelEntry, 1, record_);
-    }
-
+    Describe(set, entry, pixelSet, pixelEntry, record_);
     started_ = platform::MonotonicNanoseconds();
 }
 
@@ -67,7 +71,7 @@ void PipelineCreationTimer::Finish(bool created) noexcept {
     }
 
     record_.driverNanoseconds = platform::MonotonicNanoseconds() - started_;
-    // 미리 만들기가 없는 동안은 렌더 lane이 만들기가 끝날 때까지 기다린다.
+    // 이 객체를 쓰는 코드는 모두 lane에서 만든다. 미리 만드는 것은 캐시가 따로 적는다.
     record_.blockedNanoseconds = record_.driverNanoseconds;
     record_.created = created;
     finished_ = true;

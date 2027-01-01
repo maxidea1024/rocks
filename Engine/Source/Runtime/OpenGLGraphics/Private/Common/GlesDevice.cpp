@@ -825,6 +825,7 @@ Result<PipelineHandle> GlesDevice::CreatePipeline(const PipelineDesc& desc) noex
         return Result<PipelineHandle>::Failure(owner.Error());
     }
 
+    PipelineCompileCall call(compiles_, desc.compile, allocator_);
     if (!ValidatePipelineDesc(desc)) {
         Diagnostic message;
         message.Text("pipeline description breaks the pipeline rules");
@@ -1301,13 +1302,13 @@ Result<void> GlesDevice::Fail(const char* message) noexcept {
 
     // 실패는 호출자가 결과로 받는다. 로그는 결정하는 쪽이 남기고(LoggingSystem 13절), 장치는
     // present 실패와 장치 손실만 직접 남긴다.
-    auto assigned = lastError_.TryAssign(text.View());
+    auto assigned = ErrorText().TryAssign(text.View());
     (void)assigned;
     return Result<void>::Failure(ErrorCode::DependencyFailed);
 }
 
 Result<void> GlesDevice::Reject(const Diagnostic& message, ErrorCode error) noexcept {
-    auto assigned = lastError_.TryAssign(message.View());
+    auto assigned = ErrorText().TryAssign(message.View());
     (void)assigned;
     return Result<void>::Failure(error);
 }
@@ -1535,7 +1536,7 @@ GLuint GlesDevice::CreateColorFramebuffer(GLuint texture, GLenum target) noexcep
         gl_.DeleteFramebuffers(1, &framebuffer);
         Diagnostic message;
         message.Text("framebuffer status ").Hex(status);
-        auto assigned = lastError_.TryAssign(message.View());
+        auto assigned = ErrorText().TryAssign(message.View());
         (void)assigned;
         return 0;
     }
@@ -1873,7 +1874,7 @@ void GlesDevice::StoreLog(GLuint object, bool shader) noexcept {
 
     // 셰이더 컴파일 실패 로그는 파이프라인 생성을 결정하는 쪽이 이 LastError로 남긴다(LoggingSystem
     // 13절).
-    auto assigned = lastError_.TryAssign(StringView(log, static_cast<usize>(written)));
+    auto assigned = ErrorText().TryAssign(StringView(log, static_cast<usize>(written)));
     (void)assigned;
 }
 

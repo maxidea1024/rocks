@@ -39,7 +39,8 @@ void PipelineCreationLog::Add(const PipelineCreationRecord& added) noexcept {
     uint64 hitch = 0;
     {
         platform::LockGuard lock(gate_);
-        record.frame = depth_ != 0 ? frame_ : 0;
+        const bool inFrame = depth_ != 0 && record.cause != PipelineCreationCause::Prewarm;
+        record.frame = inFrame ? frame_ : 0;
         if (record.created) {
             ++stats_.created[static_cast<usize>(record.cause)];
         } else {
@@ -56,7 +57,7 @@ void PipelineCreationLog::Add(const PipelineCreationRecord& added) noexcept {
             stats_.blockedNanosecondsMax = record.blockedNanoseconds;
         }
 
-        if (depth_ != 0) {
+        if (inFrame) {
             ++frameRecords_;
             frameBlocked_ += record.blockedNanoseconds;
         }
@@ -104,6 +105,12 @@ void PipelineCreationLog::KeepSlowestLocked(const PipelineCreationRecord& record
     slowest_[place] = record;
 }
 
+void PipelineCreationLog::NoteFirstUse() noexcept {
+    platform::LockGuard lock(gate_);
+    ++stats_.firstUses;
+    frameFirstUses_ += depth_ != 0 ? 1 : 0;
+}
+
 void PipelineCreationLog::BeginFrame(uint64 frame) noexcept {
     platform::LockGuard lock(gate_);
     if (depth_++ != 0) {
@@ -132,6 +139,9 @@ void PipelineCreationLog::CloseFrameLocked() noexcept {
         ++stats_.creatingFrames;
         stats_.creatingFrameNanoseconds += frameNanoseconds_;
         stats_.creatingBlockedNanoseconds += frameBlocked_;
+    } else if (frameFirstUses_ != 0) {
+        ++stats_.firstUseFrames;
+        stats_.firstUseFrameNanoseconds += frameNanoseconds_;
     } else {
         ++stats_.quietFrames;
         stats_.quietFrameNanoseconds += frameNanoseconds_;
@@ -140,6 +150,7 @@ void PipelineCreationLog::CloseFrameLocked() noexcept {
     frameNanoseconds_ = 0;
     frameBlocked_ = 0;
     frameRecords_ = 0;
+    frameFirstUses_ = 0;
     hasFrame_ = false;
 }
 
@@ -183,8 +194,10 @@ void PipelineCreationLog::Report() const noexcept {
     ReportTotals();
     Log::Info(detail::LogPipelineCreation,
               "Frames that created pipelines: {Creating}, {Rest} us each without the blocked time; "
-              "other frames: {Quiet}, {QuietAverage} us each",
-              stats.creatingFrames, detail::Us(stats.CreatingFrameRest()), stats.quietFrames,
+              "frames that first used prewarmed ones: {FirstUse}, {FirstUseAverage} us each "
+              "({FirstUses} pipelines); other frames: {Quiet}, {QuietAverage} us each",
+              stats.creatingFrames, detail::Us(stats.CreatingFrameRest()), stats.firstUseFrames,
+              detail::Us(stats.FirstUseFrameAverage()), stats.firstUses, stats.quietFrames,
               detail::Us(stats.QuietFrameAverage()));
     for (usize index = 0; index < SlowestCount; ++index) {
         // 한 줄씩 베껴 로그를 쓰는 동안 잠금을 쥐지 않는다.
@@ -218,6 +231,7 @@ void PipelineCreationLog::Clear() noexcept {
     frameNanoseconds_ = 0;
     frameBlocked_ = 0;
     frameRecords_ = 0;
+    frameFirstUses_ = 0;
     // 열려 있는 프레임은 지금부터 잰 것만 남는다.
     hasFrame_ = depth_ != 0;
 }

@@ -585,7 +585,7 @@ Result<void> MetalDevice::Fail(const char* stage, NSError* error) noexcept {
         failureCode_ = 0;
     }
 
-    auto assigned = lastError_.TryAssign(StringView(message.CStr(), message.Length()));
+    auto assigned = ErrorText().TryAssign(StringView(message.CStr(), message.Length()));
     (void)assigned;
     failureTruncated_ = CopyTruncated(failureStage_, sizeof(failureStage_), stage);
     // 실패는 호출자가 결과·LastError로 받아 결정하는 쪽이 기록한다(LoggingSystem 13절).
@@ -594,7 +594,7 @@ Result<void> MetalDevice::Fail(const char* stage, NSError* error) noexcept {
 }
 
 Result<void> MetalDevice::Fail(const char* message) noexcept {
-    auto assigned = lastError_.TryAssign(StringView(message, platform::CStringLength(message)));
+    auto assigned = ErrorText().TryAssign(StringView(message, platform::CStringLength(message)));
     (void)assigned;
     failureTruncated_ = CopyTruncated(failureStage_, sizeof(failureStage_), message);
     failureCode_ = 0;
@@ -603,7 +603,7 @@ Result<void> MetalDevice::Fail(const char* message) noexcept {
 }
 
 Result<void> MetalDevice::Reject(const Diagnostic& message) noexcept {
-    auto assigned = lastError_.TryAssign(StringView(message.CStr(), message.Length()));
+    auto assigned = ErrorText().TryAssign(StringView(message.CStr(), message.Length()));
     (void)assigned;
     return Result<void>::Failure(ErrorCode::InvalidArgument);
 }

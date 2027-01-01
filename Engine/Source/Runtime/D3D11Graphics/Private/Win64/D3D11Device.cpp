@@ -61,7 +61,7 @@ D3D11Device::~D3D11Device() {
 
     {
         platform::LockGuard lock(gate_);
-        ROCKS_ASSERT(pipelineCompiles_ == 0);
+        ROCKS_ASSERT(compiles_.running == 0);
     }
 
     if (immediate_ && fence_ && fenceEvent_ != nullptr) {
@@ -376,6 +376,7 @@ DeviceInfo D3D11Device::Info() const noexcept {
     // 생성은 free-threaded 장치 호출이고 갱신은 내부 잠금 아래 업로드 기록에 쌓여 소유 스레드의
     // 다음 제출이 실행한다.
     info.concurrentResourceCreation = true;
+    info.pipelineCompile = PipelineCompileMode::Deferrable;
     info.validationEnabled = validation_;
     info.software = software_;
     // 프레임 slot마다 TIMESTAMP_DISJOINT로 감싸므로 끊김을 알아챈다. calibration은 GPU가 쉬는
@@ -580,7 +581,7 @@ Result<void> D3D11Device::Fail(const char* stage, HRESULT result) noexcept {
     DetectLost(result);
     Diagnostic message;
     message.Text(stage).Text(" failed (HRESULT ").Hex(static_cast<uint32>(result)).Text(")");
-    auto assigned = lastError_.TryAssign(StringView(message.CStr(), message.Length()));
+    auto assigned = ErrorText().TryAssign(StringView(message.CStr(), message.Length()));
     (void)assigned;
     failureTruncated_ = CopyTruncated(failureStage_, sizeof(failureStage_), stage);
     failureResult_ = result;
@@ -596,7 +597,7 @@ Result<void> D3D11Device::Fail(const char* stage, HRESULT result) noexcept {
 }
 
 Result<void> D3D11Device::Fail(const char* message) noexcept {
-    auto assigned = lastError_.TryAssign(StringView(message, platform::CStringLength(message)));
+    auto assigned = ErrorText().TryAssign(StringView(message, platform::CStringLength(message)));
     (void)assigned;
     failureTruncated_ = CopyTruncated(failureStage_, sizeof(failureStage_), message);
     failureResult_ = S_OK;
@@ -605,7 +606,7 @@ Result<void> D3D11Device::Fail(const char* message) noexcept {
 }
 
 Result<void> D3D11Device::Reject(const Diagnostic& message) noexcept {
-    auto assigned = lastError_.TryAssign(StringView(message.CStr(), message.Length()));
+    auto assigned = ErrorText().TryAssign(StringView(message.CStr(), message.Length()));
     (void)assigned;
     return Result<void>::Failure(ErrorCode::InvalidArgument);
 }

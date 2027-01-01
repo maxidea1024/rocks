@@ -81,6 +81,7 @@ Result<void> D3D12Device::CreateComputeObjects() noexcept {
 Result<PipelineHandle>
 D3D12Device::CreateComputePipeline(const ComputePipelineDesc& desc) noexcept {
     platform::LockGuard lock(gate_);
+    PipelineCompileCall call(compiles_, desc.compile, allocator_);
     if (!ValidateComputePipelineDesc(desc)) {
         return FailCode<PipelineHandle>(ErrorCode::InvalidArgument,
                                         "compute pipeline needs valid drawConstantBytes");
@@ -109,7 +110,7 @@ D3D12Device::CreateComputePipeline(const ComputePipelineDesc& desc) noexcept {
     PipelineRecord record;
     HRESULT created = S_OK;
     {
-        PipelineCompileScope compiling(gate_, pipelineCompiles_);
+        PipelineCompileScope compiling(gate_, compiles_);
         created = device_->CreateComputePipelineState(&state, IID_PPV_ARGS(record.state.Out()));
     }
 

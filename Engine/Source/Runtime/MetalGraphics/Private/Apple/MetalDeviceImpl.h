@@ -12,6 +12,7 @@
 #include <Graphics/DeviceOwnership.h>
 #include <Graphics/FenceTimeline.h>
 #include <Graphics/GraphicsLog.h>
+#include <Graphics/PipelineCompileState.h>
 #include <Graphics/SplitTransitionTracker.h>
 #include <Graphics/StagingPool.h>
 #include <Graphics/SubstituteTextures.h>
@@ -562,6 +563,12 @@ private:
         return Result<T>::Failure(failed.Error());
     }
 
+    // 지금 실패 문구를 적을 곳이다. 문맥이 걸린 파이프라인 만들기면 그 호출의 문구고, 아니면
+    // lastError_다.
+    String& ErrorText() noexcept {
+        return compiles_.ErrorText(lastError_);
+    }
+
     // 잘못된 인자를 남기고 InvalidArgument를 돌려준다.
     Result<void> Reject(const Diagnostic& message) noexcept;
     Result<void> RejectDrawConstantSize(bool pipelineBound, usize bytes,
@@ -573,7 +580,7 @@ private:
         message.Text("pixel format ")
             .Text(PixelFormatName(format))
             .Text(" is not supported for this use by the Metal device");
-        auto assigned = lastError_.TryAssign(StringView(message.CStr(), message.Length()));
+        auto assigned = ErrorText().TryAssign(StringView(message.CStr(), message.Length()));
         (void)assigned;
         return Result<T>::Failure(ErrorCode::Unsupported);
     }
@@ -738,6 +745,8 @@ private:
     DeviceOwnership ownership_;
     // 장치 내부 잠금이다(자원 표·업로드 기록·회수 목록). fence API는 잡지 않는다.
     mutable platform::Mutex gate_;
+    // 파이프라인을 만드는 동안의 상태다(gate_가 지킨다).
+    PipelineCompileState compiles_;
     UploadRingAllocator ring_;
     ObjRef<id<MTLBuffer>> ringBuffer_;
     uint8* ringData_ = nullptr;

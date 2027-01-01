@@ -38,7 +38,7 @@ D3D12Device::~D3D12Device() {
 
     {
         platform::LockGuard lock(gate_);
-        ROCKS_ASSERT(pipelineCompiles_ == 0);
+        ROCKS_ASSERT(compiles_.running == 0);
     }
 
     // 표시 스레드는 graphics fence를 기다리므로 관찰 스레드보다 먼저 끝낸다.
@@ -344,6 +344,7 @@ DeviceInfo D3D12Device::Info() const noexcept {
     info.deviceEpoch = timeline_.DeviceEpoch();
     // 생성·갱신은 내부 잠금 아래 업로드 기록에 쌓이고 소유 스레드의 다음 제출이 실행한다.
     info.concurrentResourceCreation = true;
+    info.pipelineCompile = PipelineCompileMode::Concurrent;
     info.validationEnabled = validation_;
     info.gpuValidationEnabled = gpuValidation_;
     info.software = software_;
@@ -581,7 +582,7 @@ uint64 D3D12Device::ValidationErrorCount() const noexcept {
 // 진단 문자열을 남기고 실패를 돌려준다. 장치가 손실되었으면 Destroyed다. 실패는 호출자가 결과로
 // 받아 결정하는 쪽이 기록한다(LoggingSystem 13절). 장치는 손실 전이만 직접 남긴다.
 Result<void> D3D12Device::Fail(const char* message) noexcept {
-    auto assigned = lastError_.TryAssign(StringView(message, platform::CStringLength(message)));
+    auto assigned = ErrorText().TryAssign(StringView(message, platform::CStringLength(message)));
     (void)assigned;
     failureTruncated_ = CopyStage(message);
     failureResult_ = S_OK;
@@ -596,7 +597,7 @@ Result<void> D3D12Device::Fail(const char* stage, HRESULT result) noexcept {
     char storage[FailureMessageBytes];
     FixedStringBuilder text{Span<char>(storage)};
     (void)text.TryAppendFormat("{} failed (HRESULT {:#x})", stage, static_cast<uint32>(result));
-    auto assigned = lastError_.TryAssign(text.View());
+    auto assigned = ErrorText().TryAssign(text.View());
     (void)assigned;
     failureTruncated_ = CopyStage(stage) || text.Truncated();
     failureResult_ = result;

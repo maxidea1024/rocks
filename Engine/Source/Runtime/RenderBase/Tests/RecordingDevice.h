@@ -6,6 +6,7 @@
 #include <Graphics/DeviceMemoryCounter.h>
 #include <Graphics/DeviceOwnership.h>
 #include <Graphics/FenceTimeline.h>
+#include <Graphics/PipelineCompileContext.h>
 #include <Graphics/SplitTransitionTracker.h>
 #include <Graphics/SubresourceStates.h>
 #include <Graphics/StagingPool.h>
@@ -707,6 +708,15 @@ public:
         pipelineError_ = fails ? error : ErrorCode::None;
     }
 
+    // 파이프라인 만들기의 능력이다(DeviceInfo::pipelineCompile, 기본 Concurrent). 장치를 쓰기 전에
+    // 부른다.
+    void SetPipelineCompileMode(graphics::PipelineCompileMode mode) noexcept {
+        pipelineCompileMode_ = mode;
+    }
+
+    // 문맥을 걸고 만든 파이프라인이 SetPipelineFailure로 실패했을 때 문맥의 error에 적는 문구다.
+    static constexpr StringView RefusedPipelineText = "the recording device refused the pipeline";
+
     // 다음 파이프라인 만들기 하나가 entered를 알린 뒤 open이 열릴 때까지 멈춘다. 드라이버가 만드는
     // 도중에 다른 스레드가 하는 일을 정해진 순서로 시험한다. 두 이벤트는 그 호출이 끝날 때까지
     // 산다.
@@ -1123,7 +1133,7 @@ private:
     void NoteDrawDepthState() noexcept;
     bool HasPipeline(graphics::PipelineHandle pipeline) const noexcept;
     // 호출을 세고, 걸어 둔 멈춤과 실패를 따른다.
-    Result<void> EnterPipelineCreation() noexcept;
+    Result<void> EnterPipelineCreation(graphics::PipelineCompileContext* compile) noexcept;
     // pass 시작 하나의 깊이 attachment를 넣고 지금 pass 상태를 바꾼다(PassDepthTargets).
     void NotePassDepthTarget(const PassDepthTarget& target) noexcept;
     Result<uint64> WriteTimestamp() noexcept override;
@@ -1174,6 +1184,7 @@ private:
     // pipelineFormats_, pipelineCreateCalls_를 이 잠금이 지킨다.
     mutable platform::Mutex pipelineGate_;
     ErrorCode pipelineError_ = ErrorCode::None;
+    graphics::PipelineCompileMode pipelineCompileMode_ = graphics::PipelineCompileMode::Concurrent;
     platform::ManualResetEvent* pipelineEntered_ = nullptr;
     platform::ManualResetEvent* pipelineOpen_ = nullptr;
     // BeginFrame 실패 주입이다(SetBeginFrameFailure).

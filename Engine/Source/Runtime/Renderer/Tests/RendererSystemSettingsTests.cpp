@@ -219,6 +219,9 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.graph.transient_aliasing", "0"));
     REQUIRE(Assign(context, "render.pipeline.hitch_threshold_ms", "7"));
     REQUIRE(Assign(context, "render.pipeline.report", "true"));
+    REQUIRE(Assign(context, "render.pipeline_prewarm", "false"));
+    REQUIRE(Assign(context, "render.pipeline_prewarm.threads", "3"));
+    REQUIRE(Assign(context, "render.pipeline_prewarm.retry_failed", "true"));
     REQUIRE(Assign(context, "render.volume_lightmap.max_upload_kib_per_frame", "64"));
     REQUIRE(Assign(context, "render.volume_lightmap.sample_radius_scale", "0.02"));
     REQUIRE(Assign(context, "render.volume_lightmap.sample_min_screen_fraction", "0.004"));
@@ -594,6 +597,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     CHECK(system.radia == radia);
     CHECK(!system.transientAliasing);
     CHECK(system.pipelineCreation.hitchThresholdMs == 7 && system.pipelineCreation.report);
+    CHECK((system.pipelinePrewarm == render::PipelinePrewarmSettings{false, 3, true}));
     CHECK(system.volumeLightmapMaxUploadKib == 64);
     CHECK(system.volumeLightmapSamples.radiusScale == 0.02f);
     CHECK(system.volumeLightmapSamples.minScreenFraction == 0.004f);

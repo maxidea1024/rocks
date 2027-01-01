@@ -576,7 +576,7 @@ TEST(PipelineCache_HitsMissesLinkAndRetire) {
         request.pixelEntry = TypedShader<SetTestPixel>::Find(linked).Value().Entry();
         const uint64 calls = device.PipelineCreateCalls();
         CHECK(cache.FindOrCreate(request).Error() == ErrorCode::InvalidArgument);
-        CHECK(cache.LastLinkFailure()[0] != '\0');
+        CHECK(!cache.LastFailure().View().IsEmpty());
         CHECK(device.PipelineCreateCalls() == calls && cache.Size() == 0);
         linked.Retire();
         CHECK(cache.FindOrCreate(request).Error() == ErrorCode::Destroyed);

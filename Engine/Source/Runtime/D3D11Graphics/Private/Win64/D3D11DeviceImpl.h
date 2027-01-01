@@ -561,6 +561,12 @@ private:
         return Result<T>::Failure(failed.Error());
     }
 
+    // 지금 실패 문구를 적을 곳이다. 문맥이 걸린 파이프라인 만들기면 그 호출의 문구고, 아니면
+    // lastError_다.
+    String& ErrorText() noexcept {
+        return compiles_.ErrorText(lastError_);
+    }
+
     // 정점 셰이더 입력 대조 실패를 남기고 InvalidArgument를 돌려준다.
     Result<void> Reject(const Diagnostic& message) noexcept;
 
@@ -575,7 +581,7 @@ private:
         message.Text("pixel format ")
             .Text(PixelFormatName(format))
             .Text(" is not supported for this use by the D3D11 device");
-        auto assigned = lastError_.TryAssign(StringView(message.CStr(), message.Length()));
+        auto assigned = ErrorText().TryAssign(StringView(message.CStr(), message.Length()));
         (void)assigned;
         return Result<T>::Failure(ErrorCode::Unsupported);
     }
@@ -844,8 +850,8 @@ private:
     // (concurrentResourceCreation) 자원 표·업로드 기록·회수 목록을 만지는 모든 호출이 잡는다. fence
     // API는 잡지 않는다.
     mutable platform::Mutex gate_;
-    // 잠금을 놓고 드라이버를 부르는 중인 파이프라인 만들기의 수다(gate_가 지킨다).
-    uint32 pipelineCompiles_ = 0;
+    // 파이프라인을 만드는 동안의 상태다(gate_가 지킨다).
+    PipelineCompileState compiles_;
     // 업로드 ring(GX8): 시스템 메모리 하나를 UploadRingAllocator가 나눠 준다.
     UploadRingAllocator ring_;
     uint8* ringData_ = nullptr;

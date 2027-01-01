@@ -28,6 +28,11 @@ public:
     PipelineCreationTimer(const PipelineCreationTimer&) = delete;
     PipelineCreationTimer& operator=(const PipelineCreationTimer&) = delete;
 
+    // 셰이더 이름, 머티리얼 묶음, 퍼뮤테이션을 record에 베낀다. entry는 VS나 CS의 항목 번호이고,
+    // compute면 pixelSet이 null이다.
+    static void Describe(const ShaderSet& set, uint32 entry, const ShaderSet* pixelSet,
+                         uint32 pixelEntry, PipelineCreationRecord& record) noexcept;
+
     // 재기 시작한다. entry는 VS나 CS의 항목 번호이고, compute면 pixelSet이 null이다. 이름은 여기서
     // 베끼므로 집합은 이 호출 동안만 살아 있으면 된다.
     void Start(const ShaderSet& set, uint32 entry, const ShaderSet* pixelSet = nullptr,

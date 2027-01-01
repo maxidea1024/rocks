@@ -11,6 +11,7 @@
 #include <Graphics/Device.h>
 #include <Platform/Sync.h>
 #include <RenderBase/BuiltinResources.h>
+#include <RenderBase/PipelineCompiler.h>
 #include <RenderBase/PipelineCreationLog.h>
 #include <RenderBase/ProjectBundlePublication.h>
 #include <RenderBase/ShaderSet.h>
@@ -334,6 +335,11 @@ public:
     // 오류: 준비 전 NotReady, 할당 실패.
     Result<PipelineCache*> UtilityPipelines() noexcept;
 
+    // 이 자원의 셰이더로 그리는 캐시들이 파이프라인을 미리 만들 때 쓰는 컴파일러다(처음 부를 때
+    // 만든다, Docs/Design/PipelinePrewarm 5.3절). 이것을 받은 캐시는 Retire보다 먼저 사라져야 한다.
+    // 장치 소유 스레드에서 부른다. 오류: 준비 전 NotReady, 할당 실패.
+    Result<PipelineCompiler*> Compiler() noexcept;
+
     // 이 자원의 셰이더로 파이프라인을 만든 기록이다(Docs/Design/PipelinePrewarm 4장). 연 집합에
     // 걸려 있으므로 그 집합으로 만드는 파이프라인은 모두 여기에 남는다. Retire가 합계를 로그에 적고
     // 비운다.
@@ -387,6 +393,8 @@ private:
     // 교체 — lease가 풀린 뒤에만 파괴한다).
     ShaderSetSlot projectSlot_;
     BuiltinResources builtins_;
+    // 캐시가 쓰므로 캐시보다 먼저 선언한다.
+    UniquePtr<PipelineCompiler> compiler_;
     UniquePtr<PipelineCache> utilityPipelines_;
     // 도우미 작업의 실패다(오래된 것이 앞).
     struct UtilityFailure {

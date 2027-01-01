@@ -192,6 +192,7 @@ Result<void> D3D11Device::CreatePipelineStates(const PipelineDesc& desc,
 Result<PipelineHandle>
 D3D11Device::CreateComputePipeline(const ComputePipelineDesc& desc) noexcept {
     platform::LockGuard lock(gate_);
+    PipelineCompileCall call(compiles_, desc.compile, allocator_);
     if (!ValidateComputePipelineDesc(desc)) {
         auto failed = Fail("compute pipeline needs valid drawConstantBytes");
         (void)failed;
@@ -224,7 +225,7 @@ D3D11Device::CreateComputePipeline(const ComputePipelineDesc& desc) noexcept {
     const SharedPtr<const DeviceShaderCode> shaderHold = shaders_.Share(desc.computeShader);
     HRESULT result = S_OK;
     {
-        PipelineCompileScope compiling(gate_, pipelineCompiles_);
+        PipelineCompileScope compiling(gate_, compiles_);
         result = device_->CreateComputeShader(shader->Code().Data(), shader->Code().Size(), nullptr,
                                               record.computeShader.Out());
     }

@@ -155,6 +155,7 @@ void D3D12Device::Retire(ShaderHandle shader) noexcept {
 // 컴파일하는 동안에는 잠금을 놓는다(PipelineCompileScope).
 Result<PipelineHandle> D3D12Device::CreatePipeline(const PipelineDesc& desc) noexcept {
     platform::LockGuard lock(gate_);
+    PipelineCompileCall call(compiles_, desc.compile, allocator_);
     if (!ValidatePipelineDesc(desc)) {
         return FailCode<PipelineHandle>(ErrorCode::InvalidArgument,
                                         "pipeline description breaks the pipeline rules");
@@ -300,7 +301,7 @@ Result<PipelineHandle> D3D12Device::CreatePipeline(const PipelineDesc& desc) noe
 
     HRESULT created = S_OK;
     {
-        PipelineCompileScope compiling(gate_, pipelineCompiles_);
+        PipelineCompileScope compiling(gate_, compiles_);
         created = device_->CreateGraphicsPipelineState(&state, IID_PPV_ARGS(record.state.Out()));
     }
 
@@ -339,7 +340,7 @@ Result<void> D3D12Device::RejectDrawConstantSize(bool pipelineBound, usize bytes
 
 Result<void> D3D12Device::Reject(const Diagnostic& message) noexcept {
     auto assigned =
-        lastError_.TryAssign(StringView(message.CStr(), platform::CStringLength(message.CStr())));
+        ErrorText().TryAssign(StringView(message.CStr(), platform::CStringLength(message.CStr())));
     (void)assigned;
     return Result<void>::Failure(ErrorCode::InvalidArgument);
 }
@@ -590,7 +591,7 @@ Result<ComRef<ID3D12RootSignature>> D3D12Device::RootSignatureFor(const Pipeline
     const char* stage = "D3D12SerializeRootSignature";
     HRESULT made = S_OK;
     {
-        PipelineCompileScope compiling(gate_, pipelineCompiles_);
+        PipelineCompileScope compiling(gate_, compiles_);
         made = D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, blob.Out(),
                                            errors.Out());
         if (SUCCEEDED(made)) {

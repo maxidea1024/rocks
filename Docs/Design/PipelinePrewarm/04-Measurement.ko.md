@@ -45,7 +45,7 @@ lane 렌더러(`SceneLaneRenderer`, `UiLaneRenderer`, 미리보기, Sandbox 화�
 - 만든 프레임의 평균에서 막힌 시간을 뺀 값: `(creatingFrameNanoseconds - creatingBlockedNanoseconds) / creatingFrames`
 - 조용한 프레임의 평균: `quietFrameNanoseconds / quietFrames`
 
-새 물체를 올리는 비용도 앞의 값에 들어가므로, 차이가 크면 같은 장면을 D3D12와 견준다. 미리 만든 파이프라인의 첫 사용 프레임은 PPW3에서 따로 센다.
+새 물체를 올리는 비용도 앞의 값에 들어가므로, 차이가 크면 같은 장면을 D3D12와 견준다. 미리 만든 파이프라인은 만든 때와 처음 쓰는 때가 다르다. 처음 쓴 프레임은 첫 사용 프레임으로 따로 세고(`firstUseFrames`), 그 평균을 조용한 프레임과 견준다. 한 프레임에 만들기와 첫 사용이 함께 있으면 만든 프레임이다.
 
 프레임 밖에서 만든 것(lane 시작, 도우미 작업)은 프레임 번호 0으로 적고 프레임 통계에 넣지 않는다.
 

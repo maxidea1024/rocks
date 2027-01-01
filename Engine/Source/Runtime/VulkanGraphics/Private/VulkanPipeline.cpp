@@ -342,7 +342,7 @@ Result<VkRenderPass> VulkanDevice::RenderPassFor(const RenderPassKey& key) noexc
 }
 
 Result<void> VulkanDevice::Reject(const char* message) noexcept {
-    auto assigned = lastError_.TryAssign(StringView(message));
+    auto assigned = ErrorText().TryAssign(StringView(message));
     (void)assigned;
     return Result<void>::Failure(ErrorCode::InvalidArgument);
 }
@@ -626,6 +626,7 @@ void VulkanDevice::Retire(ShaderHandle shader) noexcept {
 // 파이프라인을 만드는 동안에는 잠금을 놓는다(PipelineCompileScope).
 Result<PipelineHandle> VulkanDevice::CreatePipeline(const PipelineDesc& desc) noexcept {
     platform::LockGuard lock(gate_);
+    PipelineCompileCall call(compiles_, desc.compile, allocator_);
     if (!ValidatePipelineDesc(desc)) {
         auto failed = Reject("pipeline description breaks the pipeline rules");
         return Result<PipelineHandle>::Failure(failed.Error());
@@ -849,7 +850,7 @@ Result<PipelineHandle> VulkanDevice::CreatePipeline(const PipelineDesc& desc) no
     const char* step = "vkCreateShaderModule";
     VkResult result = VK_SUCCESS;
     {
-        PipelineCompileScope compiling(gate_, pipelineCompiles_);
+        PipelineCompileScope compiling(gate_, compiles_);
         result = CreateShaderModule(*vertex, stages[0].module);
         if (result == VK_SUCCESS) {
             result = CreateShaderModule(*pixel, stages[1].module);

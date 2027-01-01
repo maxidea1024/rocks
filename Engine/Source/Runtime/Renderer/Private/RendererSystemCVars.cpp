@@ -2,6 +2,7 @@
 
 #include <Config/CVar.h>
 #include <Core/Math/MathUtility.h>
+#include <RenderBase/PipelineCompiler.h>
 #include <Renderer/LightFunctionAtlas.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererGpu.h>
@@ -254,6 +255,24 @@ constinit CVar<bool> PipelineReportVar =
     cvar::Var("render.pipeline.report", false)
         .Help("Write the pipelines created so far, the time they blocked the render lane and the "
               "slowest ones to the log once. Turn it off and on again to repeat.");
+
+constinit CVar<bool> PipelinePrewarmVar =
+    cvar::Var("render.pipeline_prewarm", PipelinePrewarmSettings{}.enabled)
+        .Help("Create pipelines on worker threads before the objects that need them are first "
+              "drawn (UE r.PSOPrecaching).");
+
+constinit CVar<int32> PipelinePrewarmThreadsVar =
+    cvar::Var("render.pipeline_prewarm.threads",
+              static_cast<int32>(PipelinePrewarmSettings{}.threads))
+        .Help("Number of threads that create pipelines. 0 uses three quarters of the hardware "
+              "threads. Read when the first pipeline is requested (UE "
+              "r.pso.PrecompileThreadPoolSize).")
+        .Range(0, static_cast<int32>(PipelineCompiler::MaxThreads));
+
+constinit CVar<bool> PipelinePrewarmRetryFailedVar =
+    cvar::Var("render.pipeline_prewarm.retry_failed", PipelinePrewarmSettings{}.retryFailed)
+        .Help("Forget the pipelines that could not be created once, so that they are tried "
+              "again. Turn it off and on again to repeat.");
 
 constinit CVar<int32> TransientAliasingVar =
     cvar::Var("render.graph.transient_aliasing", 1)
@@ -814,10 +833,11 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         cvars::PolyteMaxCandidateClustersVar, cvars::PolyteMaxVisibleClustersVar,
         cvars::PolyteMaxMaterialClustersVar, cvars::PolyteSkinnedVar, cvars::PolyteTessellationVar,
         cvars::PolyteDicingRateVar, cvars::PolyteMaxPatchesVar, cvars::PolyteMaxMicroTrianglesVar,
-        cvars::PipelineHitchThresholdVar, cvars::PipelineReportVar, cvars::TransientAliasingVar,
-        cvars::VolumeLightmapMaxUploadVar, cvars::VolumeLightmapSampleRadiusVar,
-        cvars::VolumeLightmapSampleMinScreenVar, cvars::LightmapDensityIdealVar,
-        cvars::LightmapDensityMaxVar);
+        cvars::PipelineHitchThresholdVar, cvars::PipelineReportVar, cvars::PipelinePrewarmVar,
+        cvars::PipelinePrewarmThreadsVar, cvars::PipelinePrewarmRetryFailedVar,
+        cvars::TransientAliasingVar, cvars::VolumeLightmapMaxUploadVar,
+        cvars::VolumeLightmapSampleRadiusVar, cvars::VolumeLightmapSampleMinScreenVar,
+        cvars::LightmapDensityIdealVar, cvars::LightmapDensityMaxVar);
 }
 
 RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
@@ -907,6 +927,9 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
     settings.pipelineCreation.hitchThresholdMs =
         static_cast<uint32>(cvars::PipelineHitchThresholdVar.Get());
     settings.pipelineCreation.report = cvars::PipelineReportVar.Get();
+    settings.pipelinePrewarm.enabled = cvars::PipelinePrewarmVar.Get();
+    settings.pipelinePrewarm.threads = static_cast<uint32>(cvars::PipelinePrewarmThreadsVar.Get());
+    settings.pipelinePrewarm.retryFailed = cvars::PipelinePrewarmRetryFailedVar.Get();
     settings.lightmapDensity.ideal = cvars::LightmapDensityIdealVar.Get();
     settings.lightmapDensity.max = cvars::LightmapDensityMaxVar.Get();
     settings.volumeLightmapMaxUploadKib =

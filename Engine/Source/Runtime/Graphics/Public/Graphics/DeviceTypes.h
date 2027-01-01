@@ -1015,6 +1015,8 @@ Span<const uint8> DrawConstantBytes(const T& constants) noexcept {
     return Span<const uint8>(reinterpret_cast<const uint8*>(&constants), sizeof(T));
 }
 
+struct PipelineCompileContext;
+
 // 그리기 파이프라인 설정이다(ShaderSystem 16.1절 SSD18 — UE PSO 초기화자처럼 장치 셰이더 handle을
 // 받는다). 셰이더는 Device::CreateShader로 만든 VS·PS이고 단계 사이 연결(ShaderCore
 // CheckShaderStageLink)이 맞아야 한다. 자원은 셰이더 layout의 backend 위치에 묶인다. 상수 버퍼·
@@ -1078,6 +1080,9 @@ struct PipelineDesc {
     // 래스터 표본 수다(IsValidSampleCount). 그릴 패스 attachment의 표본 수와 같아야 한다(다르면
     // 검증 계층 오류이며 장치는 검사하지 않는다).
     uint32 sampleCount = 1;
+    // 이 호출에만 쓰는 함수와 실패 문구 칸이다(PipelineCompileContext.h). 파이프라인의 내용이
+    // 아니라 캐시 키에 들어가지 않는다. null이면 실패 문구를 Device::LastError에 적는다.
+    PipelineCompileContext* compile = nullptr;
 };
 
 // 장치와 무관한 파이프라인 상태 규칙이다(backend가 생성 전에 부른다). 위반은 InvalidArgument다:
@@ -1118,6 +1123,8 @@ struct ComputePipelineDesc {
     PipelineBindingNames bindings;
     // 그리기별 상수 byte 수다(0 = 없음, IsValidDrawConstantBytes).
     uint32 drawConstantBytes = 0;
+    // PipelineDesc::compile과 같다.
+    PipelineCompileContext* compile = nullptr;
 };
 
 // 장치와 무관한 compute 파이프라인 규칙이다(backend가 생성 전에 부른다). 위반은 InvalidArgument다:
@@ -1617,6 +1624,18 @@ inline constexpr usize MaxDebugMarkerNameBytes = 255;
 // marker를 기록하기 전에 쓴다. 잘못된 UTF-8은 검사하지 않는다.
 ROCKS_GRAPHICS_API StringView ClipDebugMarkerName(StringView name) noexcept;
 
+// 파이프라인 만들기를 작업 스레드에 맡길 수 있는지다(Docs/Design/PipelinePrewarm 5.3절).
+enum class PipelineCompileMode : uint8 {
+    // 장치 잠금을 쥔 채 컴파일하거나 소유 스레드에서만 만들 수 있다. 작업 스레드에 맡기면 렌더
+    // lane이 모든 장치 호출에서 함께 멈춘다(OpenGL ES, Metal).
+    Blocking,
+    // 잠금은 놓지만 드라이버가 실제 컴파일을 첫 그리기로 미룰 수 있다. 미리 만들어도 끊김이 남을
+    // 수 있다(D3D11).
+    Deferrable,
+    // 여러 스레드가 함께 컴파일하고, 돌아온 파이프라인은 그릴 준비가 끝났다(D3D12, Vulkan).
+    Concurrent,
+};
+
 // 장치 정보다. 문자열은 장치가 소유하며 장치 수명 동안 유효하다.
 struct DeviceInfo {
     Backend backend = Backend::D3D12;
@@ -1634,6 +1653,8 @@ struct DeviceInfo {
     // Vulkan도 true다(D3D12와 같은 업로드 기록 구조). OpenGL은 context가 소유 스레드에 묶여
     // false다.
     bool concurrentResourceCreation = false;
+    // 파이프라인을 작업 스레드에서 미리 만들 수 있는지다. Concurrent일 때만 미리 만든다.
+    PipelineCompileMode pipelineCompile = PipelineCompileMode::Blocking;
     // GPU timestamp를 기록할 수 있는지와 초당 tick 수다(GX9). false면 WriteTimestamp가
     // Unsupported이며 GPU 시간은 "없음"이다(추정값을 만들지 않는다). D3D12는 graphics queue
     // timestamp, OpenGL ES는 GL_EXT_disjoint_timer_query(Windows 미리보기의 데스크톱 core context는

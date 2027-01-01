@@ -11,6 +11,7 @@
 #include <Graphics/DeviceOwnership.h>
 #include <Graphics/ShaderBindings.h>
 #include <Graphics/FenceTimeline.h>
+#include <Graphics/PipelineCompileState.h>
 #include <Graphics/SplitTransitionTracker.h>
 #include <Graphics/StagingPool.h>
 #include <Graphics/SubstituteTextures.h>
@@ -535,6 +536,12 @@ private:
     static void DebugMessage(GLenum source, GLenum type, GLuint id, GLenum severity, GLsizei length,
                              const GLchar* message, const void* user);
 
+    // 지금 실패 문구를 적을 곳이다. 문맥이 걸린 파이프라인 만들기면 그 호출의 문구고, 아니면
+    // lastError_다.
+    String& ErrorText() noexcept {
+        return compiles_.ErrorText(lastError_);
+    }
+
     // message를 LastError에 두고 DependencyFailed로 실패한다. 직전 GL 오류가 있으면 그 이름과
     // 값을 덧붙인다(원본 오류 보존).
     Result<void> Fail(const char* message) noexcept;
@@ -687,6 +694,8 @@ private:
     // 상수 버퍼(9.11절): handle 표, 기록 명령 사본(기록마다 비우는 저장소와 (단계, slot)별 위치),
     // 묶음, identity 계수, 업로드 판단 계수다.
     Allocator& allocator_;
+    // 파이프라인을 만드는 동안의 상태다. 소유 스레드만 쓴다.
+    PipelineCompileState compiles_;
     SlotArray<ConstantBufferRecord> constantBuffers_;
     Array<uint8> transientConstants_;
     usize transientOffsets_[ConstantBufferStageCount][MaxConstantBufferSlots] = {};

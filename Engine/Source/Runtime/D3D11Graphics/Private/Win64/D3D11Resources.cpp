@@ -822,6 +822,7 @@ void D3D11Device::Retire(ShaderHandle shader) noexcept {
 // 놓는다(PipelineCompileScope).
 Result<PipelineHandle> D3D11Device::CreatePipeline(const PipelineDesc& desc) noexcept {
     platform::LockGuard lock(gate_);
+    PipelineCompileCall call(compiles_, desc.compile, allocator_);
     if (!ValidatePipelineDesc(desc)) {
         auto failed = Fail("pipeline description breaks the pipeline rules");
         (void)failed;
@@ -953,7 +954,7 @@ Result<PipelineHandle> D3D11Device::CreatePipeline(const PipelineDesc& desc) noe
     const char* stage = "CreateVertexShader";
     HRESULT result = S_OK;
     {
-        PipelineCompileScope compiling(gate_, pipelineCompiles_);
+        PipelineCompileScope compiling(gate_, compiles_);
         result = device_->CreateVertexShader(vertex->Code().Data(), vertex->Code().Size(), nullptr,
                                              record.vertexShader.Out());
         if (SUCCEEDED(result)) {
@@ -1053,7 +1054,7 @@ Result<void> D3D11Device::CheckVertexFormats(const VertexLayout& layout) noexcep
             message.Text("vertex format ")
                 .Text(VertexFormatName(attribute.format))
                 .Text(" is not supported as vertex input by this device");
-            auto assigned = lastError_.TryAssign(StringView(message.CStr(), message.Length()));
+            auto assigned = ErrorText().TryAssign(StringView(message.CStr(), message.Length()));
             (void)assigned;
             return Result<void>::Failure(ErrorCode::Unsupported);
         }

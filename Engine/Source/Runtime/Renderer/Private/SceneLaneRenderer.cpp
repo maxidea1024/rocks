@@ -20,12 +20,20 @@ Result<void> SceneLaneRenderer::Open(RenderLaneContext& context, ShaderSet& shad
                                      ShaderSet* projectShaders,
                                      const SharedConstantSlotTable& slots,
                                      const RendererGpuMaterialHooks& hooks) noexcept {
+    return OpenWith(context, shaders, projectShaders, slots, hooks, nullptr);
+}
+
+Result<void> SceneLaneRenderer::OpenWith(RenderLaneContext& context, ShaderSet& shaders,
+                                         ShaderSet* projectShaders,
+                                         const SharedConstantSlotTable& slots,
+                                         const RendererGpuMaterialHooks& hooks,
+                                         PipelineCompiler* compiler) noexcept {
     if (scenes_.IsOpen() || cache_ || pool_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
     graphics::Device& device = context.Device();
-    auto cache = UniquePtr<PipelineCache>::TryMake(allocator_, allocator_, device);
+    auto cache = UniquePtr<PipelineCache>::TryMake(allocator_, allocator_, device, compiler);
     if (!cache) {
         return Result<void>::Failure(cache.Error());
     }
@@ -60,8 +68,13 @@ Result<void> SceneLaneRenderer::Open(RenderLaneContext& context, EngineRenderRes
         withProvider.provider = resources.Provider();
     }
 
-    if (auto opened =
-            Open(context, *resources.Shaders(), resources.ProjectShaders(), slots, withProvider);
+    auto compiler = resources.Compiler();
+    if (!compiler) {
+        return Result<void>::Failure(compiler.Error());
+    }
+
+    if (auto opened = OpenWith(context, *resources.Shaders(), resources.ProjectShaders(), slots,
+                               withProvider, compiler.Value());
         !opened) {
         return opened;
     }
@@ -112,6 +125,11 @@ void SceneLaneRenderer::Render(RenderFrameContext& context,
         resources_->PipelineLog().ApplySettings(packet.settings.system.pipelineCreation);
         (void)resources_->ApplyShaderUpdates(nullptr);
         scenes_.FollowShaders(*cache_, resources_->Shaders(), resources_->ProjectShaders());
+        if (auto compiler = resources_->Compiler()) {
+            compiler.Value()->ApplySettings(packet.settings.system.pipelinePrewarm);
+        }
+
+        (void)cache_->Collect();
     }
 
     scenes_.SetSubsurfaceSamplingChannel(packet.settings.subsurfaceSamplingChannel);

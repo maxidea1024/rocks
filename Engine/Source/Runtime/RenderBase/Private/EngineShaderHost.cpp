@@ -222,6 +222,7 @@ EngineRenderResources::EngineRenderResources(Allocator& allocator) noexcept
 EngineRenderResources::~EngineRenderResources() noexcept {
     // 파이프라인이 셰이더 집합을 빌리므로 먼저 놓는다(보통은 Retire가 이미 비웠다).
     utilityPipelines_.Reset();
+    compiler_.Reset();
     projectSlot_.Abandon();
     slot_.Abandon();
 }
@@ -559,7 +560,13 @@ Result<PipelineCache*> EngineRenderResources::UtilityPipelines() noexcept {
     }
 
     if (!utilityPipelines_) {
-        auto made = UniquePtr<PipelineCache>::TryMake(allocator_, allocator_, *device_);
+        auto compiler = Compiler();
+        if (!compiler) {
+            return Result<PipelineCache*>::Failure(compiler.Error());
+        }
+
+        auto made =
+            UniquePtr<PipelineCache>::TryMake(allocator_, allocator_, *device_, compiler.Value());
         if (!made) {
             return Result<PipelineCache*>::Failure(made.Error());
         }
@@ -568,6 +575,23 @@ Result<PipelineCache*> EngineRenderResources::UtilityPipelines() noexcept {
     }
 
     return Result<PipelineCache*>::Success(utilityPipelines_.Get());
+}
+
+Result<PipelineCompiler*> EngineRenderResources::Compiler() noexcept {
+    if (!ready_) {
+        return Result<PipelineCompiler*>::Failure(ErrorCode::NotReady);
+    }
+
+    if (!compiler_) {
+        auto made = UniquePtr<PipelineCompiler>::TryMake(allocator_, allocator_, *device_);
+        if (!made) {
+            return Result<PipelineCompiler*>::Failure(made.Error());
+        }
+
+        compiler_ = Move(made.Value());
+    }
+
+    return Result<PipelineCompiler*>::Success(compiler_.Get());
 }
 
 bool EngineRenderResources::NoteUtilityResult(EngineUtilityWork work, RenderHandle target,
@@ -643,6 +667,8 @@ void EngineRenderResources::Retire(graphics::Device& device) noexcept {
         utilityPipelines_.Reset();
     }
 
+    // 기다리던 요청과 만드는 중이던 것이 집합과 기록을 쓰므로, 합계를 적고 집합을 놓기 전에 거둔다.
+    compiler_.Reset();
     utilityFailures_.Clear();
     pipelineLog_.ReportTotals();
     pipelineLog_.Clear();

@@ -23,6 +23,7 @@ constexpr VkAccessFlags BufferAccess =
 Result<PipelineHandle>
 VulkanDevice::CreateComputePipeline(const ComputePipelineDesc& desc) noexcept {
     platform::LockGuard lock(gate_);
+    PipelineCompileCall call(compiles_, desc.compile, allocator_);
     if (!ValidateComputePipelineDesc(desc)) {
         auto failed = Reject("compute pipeline needs valid drawConstantBytes");
         return Result<PipelineHandle>::Failure(failed.Error());
@@ -62,7 +63,7 @@ VulkanDevice::CreateComputePipeline(const ComputePipelineDesc& desc) noexcept {
     const char* step = "vkCreateShaderModule";
     VkResult result = VK_SUCCESS;
     {
-        PipelineCompileScope compiling(gate_, pipelineCompiles_);
+        PipelineCompileScope compiling(gate_, compiles_);
         result = CreateShaderModule(*shader, info.stage.module);
         if (result == VK_SUCCESS) {
             step = "vkCreateComputePipelines";

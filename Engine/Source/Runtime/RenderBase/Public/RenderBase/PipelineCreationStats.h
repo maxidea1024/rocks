@@ -22,7 +22,12 @@ struct PipelineCreationStats {
     uint64 creatingFrames = 0;
     uint64 creatingFrameNanoseconds = 0;
     uint64 creatingBlockedNanoseconds = 0;
-    // 하나도 만들지 않은 프레임의 수와 lane 시간 합이다.
+    // 미리 만든 것 가운데 그리는 데 쓴 수다.
+    uint64 firstUses = 0;
+    // 하나도 만들지 않았지만 미리 만든 것을 처음 쓴 프레임의 수와 lane 시간 합이다.
+    uint64 firstUseFrames = 0;
+    uint64 firstUseFrameNanoseconds = 0;
+    // 만들지도, 미리 만든 것을 처음 쓰지도 않은 프레임의 수와 lane 시간 합이다.
     uint64 quietFrames = 0;
     uint64 quietFrameNanoseconds = 0;
 
@@ -44,7 +49,13 @@ struct PipelineCreationStats {
                    : (creatingFrameNanoseconds - creatingBlockedNanoseconds) / creatingFrames;
     }
 
-    // 만들지 않은 프레임의 평균(ns)이다. 그런 프레임이 없으면 0이다.
+    // 미리 만든 것을 처음 쓴 프레임의 평균(ns)이다. 조용한 프레임보다 많이 길면 드라이버가 미리
+    // 만들 때 일을 끝내지 않은 것이다. 그런 프레임이 없으면 0이다.
+    uint64 FirstUseFrameAverage() const noexcept {
+        return firstUseFrames == 0 ? 0 : firstUseFrameNanoseconds / firstUseFrames;
+    }
+
+    // 조용한 프레임의 평균(ns)이다. 그런 프레임이 없으면 0이다.
     uint64 QuietFrameAverage() const noexcept {
         return quietFrames == 0 ? 0 : quietFrameNanoseconds / quietFrames;
     }
