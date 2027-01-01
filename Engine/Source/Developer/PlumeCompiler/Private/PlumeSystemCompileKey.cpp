@@ -416,7 +416,9 @@ private:
         bool deprecated = false;
         StringView deprecationNote;
         StringView deprecationRecommendation;
-        if (request_.scripts != nullptr) {
+        // 빈 script는 찾지 않는다: 포트 함수 호출은 script가 비어야 하고(9.8.5절), 모듈 호출의 빈
+        // script는 번역기가 InvalidNodeProperties로 알린다. 찾으면 해석기가 헛경고를 낸다.
+        if (request_.scripts != nullptr && script.Value() != Guid{}) {
             auto resolved =
                 request_.scripts->ResolveScript(AssetId{script.Value()}, version.Value());
             if (!resolved && resolved.Error() == ErrorCode::OutOfMemory) {
