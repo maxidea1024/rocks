@@ -19,7 +19,11 @@ constexpr double DimLight = 0.1;
 constexpr double AverageLight = 0.674108;
 // 되비친 광선이 같은 면을 다시 맞지 않게 띄우는 거리(cm)다.
 constexpr double BounceOffset = 1.0e-3;
-constexpr double ShortestLightMean = 1.0e-4;
+// 눈이 이만큼(cm) 안의 면에 있으면 면에 꼭 놓인 것이다.
+constexpr double RestingDistance = 1.0e-3;
+// 광선 64개의 합은 꼭 0이 아니라 평균의 길이가 0.003쯤이다. 그보다 짧으면 서로 지워진 것이다. 한
+// 방향만 열렸을 때의 길이(1 ÷ 63)보다는 짧아야 한다.
+constexpr double ShortestLightMean = 1.0e-2;
 // 이만큼의 눈마다 취소를 본다.
 constexpr usize BudsPerLightBatch = 16;
 
@@ -107,7 +111,8 @@ PlantBudExposure PlantLightField::Measure(const PlantLightBud& bud) const noexce
         LightRay ray{.direction = first};
         Vec3d origin = start;
         while (scene_ && ray.hits < MaxLightBounces) {
-            const Scene::Hit hit = scene_->Cast(origin, ray.direction, bud.branch);
+            const Scene::Hit hit = scene_->Cast(origin, ray.direction, bud.branch,
+                                                ray.hits == 0 ? RestingDistance : 0.0);
             if (!hit.found) {
                 break;
             }

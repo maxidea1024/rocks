@@ -26,7 +26,7 @@ struct PlantShadowSegment {
 
 // 빛을 가리는 메시 하나다. 잎이면 난 가지의 번호를, 장애물이면 0을 넣는다.
 struct PlantShadowMesh {
-    // PlantLightField보다 오래 산다.
+    // PlantLightField보다 오래 살고, 그동안 다시 만들지 않는다(범위를 미리 재 둔다).
     const PlantMesh* mesh = nullptr;
     Transform3d placement;
     uint32 branch = 0;
@@ -63,22 +63,24 @@ class PlantLightField {
 public:
     static constexpr uint32 RayCount = 64;
 
+    // allocator는 여러 스레드에서 써도 되는 것이어야 한다(ParallelFor.h).
     ROCKS_PLANTGRAPHTOOLS_API explicit PlantLightField(Allocator& allocator) noexcept;
     ROCKS_PLANTGRAPHTOOLS_API ~PlantLightField() noexcept;
     PlantLightField(const PlantLightField&) = delete;
     PlantLightField& operator=(const PlantLightField&) = delete;
 
     // 앞 내용을 버리고 만든다. 굵기나 길이가 0인 마디, 빈 메시, 크기의 축이 0인 메시는 가리지
-    // 않는다. 오류: 유한하지 않은 값이나 음수 굵기면 InvalidArgument, 할당 실패.
+    // 않는다. 오류: 유한하지 않거나 1e30 cm보다 먼 값, 음수 굵기면 InvalidArgument, 할당 실패.
+    // 실패하면 비어서 모든 눈이 트인 하늘을 본다.
     ROCKS_PLANTGRAPHTOOLS_API Result<void> Build(Span<const PlantShadowSegment> segments,
                                                  Span<const PlantShadowMesh> meshes) noexcept;
 
-    // 눈 하나를 잰다. 위치는 유한해야 한다.
+    // 눈 하나를 잰다. 위치는 유한해야 한다. 메시의 면에 꼭 놓인 눈은 그 면의 앞쪽에 있는 것이다.
     ROCKS_PLANTGRAPHTOOLS_API PlantBudExposure Measure(const PlantLightBud& bud) const noexcept;
 
     // 눈마다 재서 같은 자리의 exposures에 넣는다. scheduler가 있으면 나눠서 잰다. 그 scheduler의
     // worker에서 부르면 나뉘지 않는다(ParallelFor.h). 오류: 길이가 다르거나 유한하지 않은 위치면
-    // InvalidArgument, 취소되면 Cancelled, 할당 실패. 실패하면 exposures는 쓰다 만 것이다.
+    // InvalidArgument, 취소되면 Cancelled. 실패하면 exposures는 쓰다 만 것이다.
     ROCKS_PLANTGRAPHTOOLS_API Result<void> Measure(Span<const PlantLightBud> buds,
                                                    Span<PlantBudExposure> exposures,
                                                    WorkerScheduler* scheduler,

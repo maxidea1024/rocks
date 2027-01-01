@@ -27,8 +27,8 @@ public:
     }
 
     // 삼각형 목록을 복사해 만든다(앞 내용은 버린다). 삼각형이 없어도 된다. 오류: index의 수가 3의
-    // 배수가 아니거나, 정점의 수 이상이거나, 유한하지 않은 위치면 InvalidArgument, 할당 실패.
-    // 실패하면 빈 메시가 된다.
+    // 배수가 아니거나, 정점의 수 이상이거나, 삼각형이 쓰는 정점이 유한하지 않거나, 삼각형이 2^31개
+    // 이상이면 InvalidArgument, 할당 실패. 실패하면 빈 메시가 된다. 쓰이지 않는 정점은 보지 않는다.
     ROCKS_PLANTGRAPHTOOLS_API Result<void> Build(Span<const Vec3> positions,
                                                  Span<const uint32> indices) noexcept;
 

@@ -29,7 +29,8 @@ public:
     explicit PlantBoxTree(Allocator& allocator) noexcept : nodes_(allocator), items_(allocator) {
     }
 
-    // 앞 내용을 버리고 만든다. 상자는 유한해야 한다. 오류: 할당 실패.
+    // 앞 내용을 버리고 만든다. 상자는 float의 범위 안이어야 한다. 오류: 상자가
+    // 2^31개 이상이면 InvalidArgument, 할당 실패.
     Result<void> Build(Span<const PlantBox> boxes) noexcept;
 
     bool IsEmpty() const noexcept {

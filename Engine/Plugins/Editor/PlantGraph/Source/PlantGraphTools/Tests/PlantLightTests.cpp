@@ -1,4 +1,5 @@
 // 빛 계산의 시험이다(Docs/Design/Foliage 16.4절, 16.11절).
+#include "../Private/Growth/PlantBoxTree.h"
 #include "PlantEditTestSupport.h"
 
 #include <Base/InitializerList.h>
@@ -46,6 +47,14 @@ float OpenSky() noexcept {
 void BuildPlate(PlantMesh& mesh, float half) noexcept {
     const Vec3 positions[] = {Vec3(-half, -half, 0.0f), Vec3(half, -half, 0.0f),
                               Vec3(half, half, 0.0f), Vec3(-half, half, 0.0f)};
+    const uint32 indices[] = {0, 1, 2, 0, 2, 3};
+    REQUIRE(mesh.Build(positions, indices));
+}
+
+// x를 따라 높이가 오르는 기운 판이다. slope는 x가 1 늘 때 오르는 높이다.
+void BuildSlope(PlantMesh& mesh, float half, float slope) noexcept {
+    const Vec3 positions[] = {Vec3(-half, -half, -half * slope), Vec3(half, -half, half * slope),
+                              Vec3(half, half, half * slope), Vec3(-half, half, -half * slope)};
     const uint32 indices[] = {0, 1, 2, 0, 2, 3};
     REQUIRE(mesh.Build(positions, indices));
 }
@@ -158,7 +167,7 @@ TEST(PlantLight_OneOpenRayIsNotInside) {
     REQUIRE(field.Build(Span<const PlantShadowSegment>(&tube, 1), {}));
     const PlantBudExposure exposure = field.Measure(BudOn(1));
     CHECK(IsNear(exposure.available, AvailableOf(1.0 + 63 * 0.1), 1.0e-6f));
-    CHECK(exposure.optimal == UpVector);
+    CHECK(exposure.optimal == UpVector && exposure.suboptimal == UpVector);
 }
 
 TEST(PlantLight_InsideAClosedMeshIsDark) {
@@ -171,6 +180,8 @@ TEST(PlantLight_InsideAClosedMeshIsDark) {
     for (const Vec3& position : {Vec3(0.0f, 0.0f, 50.0f), Vec3(2.9f, 8.0f, 69.0f)}) {
         const PlantBudExposure inside = field.Measure({.position = position, .branch = 1});
         CHECK(inside.available == 0.0f && inside.optimal == UpVector);
+        // 모든 쪽이 막히면 어느 쪽으로도 기울지 않는다.
+        CHECK(inside.suboptimal == UpVector);
     }
 
     CHECK(field.Measure({.position = Vec3(0.0f, 0.0f, 71.0f), .branch = 1}).available > 0.0f);
@@ -235,6 +246,223 @@ TEST(PlantLight_SkipsWhatHasNoSize) {
         .mesh = &plate, .placement = At(Vec3d(platform::PlatformMath::QuietNaN<double>(), 0, 0))};
     CHECK(field.Build({}, Span<const PlantShadowMesh>(&lost, 1)).Error() ==
           ErrorCode::InvalidArgument);
+}
+
+TEST(PlantLight_ABudOnTheGroundSeesTheSky) {
+    // 땅의 면에 꼭 놓인 눈은 조금 띄운 눈과 같은 빛을 받는다.
+    PlantMesh plate(TestAllocator());
+    BuildPlate(plate, 100000.0f);
+    for (const double flip : {1.0, -1.0}) {
+        // 앞쪽은 뒤집은 크기에서도 위다: 판의 앞쪽(-z)을 반 바퀴 돌려 위로 놓는다.
+        PlantLightField field(TestAllocator());
+        const PlantShadowMesh ground{
+            .mesh = &plate,
+            .placement =
+                Transform3d(Quatd::FromUnitAxisAngle(Vec3d(1.0, 0.0, 0.0), math::Pi<double>),
+                            Vec3d(), Vec3d(flip, 1.0, 1.0))};
+        REQUIRE(field.Build({}, Span<const PlantShadowMesh>(&ground, 1)));
+        // 판의 꼭짓점이나 모서리가 아닌 자리와 대각선 위의 자리다.
+        for (const float x : {3.0f, 0.0f}) {
+            const PlantBudExposure resting = field.Measure({.position = Vec3(x, 1.0f, 0.0f)});
+            const PlantBudExposure above = field.Measure({.position = Vec3(x, 1.0f, 1.0f)});
+            CHECK(IsNear(resting.available, above.available, 1.0e-5f));
+            CHECK(resting.available > 0.9f);
+            CHECK(IsNear(resting.optimal, UpVector) && resting.suboptimal.z > 0.99f);
+        }
+    }
+}
+
+TEST(PlantLight_OnlyTheNearestCounts) {
+    PlantMesh near(TestAllocator());
+    BuildPlate(near, 100000.0f);
+    PlantMesh far(TestAllocator());
+    BuildSlope(far, 1000.0f, 0.3f);
+    const PlantShadowMesh roofs[] = {{.mesh = &near, .placement = At(Vec3d(0.0, 0.0, 10.0))},
+                                     {.mesh = &far, .placement = At(Vec3d(0.0, 0.0, 500.0))}};
+    const PlantShadowMesh turned[] = {roofs[1], roofs[0]};
+    PlantLightField one(TestAllocator());
+    PlantLightField both(TestAllocator());
+    PlantLightField other(TestAllocator());
+    REQUIRE(one.Build({}, Span<const PlantShadowMesh>(roofs, 1)));
+    REQUIRE(both.Build({}, roofs) && other.Build({}, turned));
+    const PlantBudExposure expected = one.Measure(BudOn(1));
+    CHECK(IsNear(both.Measure(BudOn(1)).available, expected.available, 1.0e-6f));
+    CHECK(both.Measure(BudOn(1)) == other.Measure(BudOn(1)));
+}
+
+TEST(PlantLight_TheFirstGivenWinsATie) {
+    // 꼭 위로 간 광선이 두 기운 판을 같은 자리에서 맞는다. 45도는 옆으로, 더 선 것은 위로 되비친다.
+    PlantMesh level(TestAllocator());
+    BuildSlope(level, 1.0f, 1.0f);
+    PlantMesh steep(TestAllocator());
+    BuildSlope(steep, 1.0f, 2.0f);
+    const PlantShadowMesh meshes[] = {{.mesh = &level, .placement = At(Vec3d(0.0, 0.0, 64.0))},
+                                      {.mesh = &steep, .placement = At(Vec3d(0.0, 0.0, 64.0))}};
+    const PlantShadowMesh turned[] = {meshes[1], meshes[0]};
+    PlantLightField a(TestAllocator());
+    PlantLightField b(TestAllocator());
+    REQUIRE(a.Build({}, meshes) && b.Build({}, turned));
+    // 기울기 2인 면의 법선은 (-2, 0, 1) ÷ √5이고 꼭 위쪽은 높이 1 - 2 ÷ 5로 되비친다.
+    const double open = static_cast<double>(OpenSky()) * 64.0 * ExpectedAverage - 1.0;
+    CHECK(
+        IsNear(a.Measure(BudOn(1)).available, AvailableOf(open + 0.1 + ExpectedSky(0.0)), 1.0e-5f));
+    CHECK(
+        IsNear(b.Measure(BudOn(1)).available, AvailableOf(open + 0.1 + ExpectedSky(0.6)), 1.0e-5f));
+}
+
+TEST(PlantLight_TwoBouncesShareTheLight) {
+    // 잠망경이다: 꼭 위로 간 광선이 옆으로, 다시 위로 나간다.
+    PlantMesh mirror(TestAllocator());
+    BuildSlope(mirror, 0.5f, 1.0f);
+    const PlantShadowMesh mirrors[] = {{.mesh = &mirror, .placement = At(Vec3d(0.1, 0.0, 50.1))},
+                                       {.mesh = &mirror, .placement = At(Vec3d(60.1, 0.0, 50.1))}};
+    PlantLightField field(TestAllocator());
+    REQUIRE(field.Build({}, mirrors));
+    const PlantBudExposure exposure = field.Measure(BudOn(1));
+    const double open = static_cast<double>(OpenSky()) * 64.0 * ExpectedAverage - 1.0;
+    CHECK(IsNear(exposure.available, AvailableOf(open + (0.2 + 1.0) / 2.0), 1.0e-5f));
+    CHECK(IsNear(exposure.optimal, Vec3(RayOf(1))));
+    CHECK(IsNear(exposure.suboptimal, Vec3(0.0f, 0.0f, -1.0f)));
+}
+
+TEST(PlantLight_AShortSegmentEnds) {
+    // 눈의 높이를 가운데로 위아래 4까지만 있는 원기둥이다.
+    const PlantShadowSegment stub{
+        .start = Vec3(10.0f, 0.0f, -4.0f), .end = Vec3(10.0f, 0.0f, 4.0f), .radius = 6.0f};
+    PlantLightField field(TestAllocator());
+    REQUIRE(field.Build(Span<const PlantShadowSegment>(&stub, 1), {}));
+    double total = 0.0;
+    uint32 hits = 0;
+    uint32 passes = 0;
+    for (uint32 index = 0; index < 64; ++index) {
+        const Vec3d ray = RayOf(index);
+        const double across = math::Sqrt(ray.x * ray.x + ray.y * ray.y);
+        const double sky = ExpectedSky(ray.z);
+        const double side = across > 1.0e-6 ? 10.0 * ray.y / across : 10.0;
+        const bool isToward = ray.x > 0.0 && math::Abs(side) < 6.0;
+        bool isHit = false;
+        if (isToward) {
+            const double distance = 10.0 * ray.x / across - math::Sqrt(36.0 - side * side);
+            isHit = math::Abs(distance * ray.z / across) <= 4.0;
+            ++(isHit ? hits : passes);
+        }
+
+        total += isHit ? math::Min(sky + 0.1, 1.0) : sky;
+    }
+
+    REQUIRE(hits >= 2 && passes >= 2);
+    CHECK(IsNear(field.Measure(BudOn(1)).available, AvailableOf(total), 1.0e-6f));
+}
+
+TEST(PlantLight_ARayEntersTheOpenEnd) {
+    // 내려가는 광선 하나가 통의 위로 들어가 안쪽 벽을 맞고 아래로 빠진다.
+    const Vec3d ray = RayOf(44);
+    const double across = math::Sqrt(ray.x * ray.x + ray.y * ray.y);
+    const Vec3d ahead(ray.x / across, ray.y / across, 0.0);
+    const Vec3d wall = ray * 60.0;
+    const Vec3d axis = wall - ahead * 2.0;
+    // 통을 가로지르는 동안 내려가는 높이의 반씩 위아래로 둔다.
+    const double half = 2.0 * -ray.z / across;
+    const PlantShadowSegment tube{.start = Vec3(axis - Vec3d(0.0, 0.0, half)),
+                                  .end = Vec3(axis + Vec3d(0.0, 0.0, half)),
+                                  .radius = 2.0f};
+    PlantLightField field(TestAllocator());
+    REQUIRE(field.Build(Span<const PlantShadowSegment>(&tube, 1), {}));
+    const PlantBudExposure exposure = field.Measure(BudOn(1));
+    CHECK(IsNear(exposure.suboptimal, Vec3(ray * -1.0), 1.0e-5f));
+    CHECK(IsNear(exposure.available,
+                 AvailableOf(static_cast<double>(OpenSky()) * 64.0 * ExpectedAverage + 0.1),
+                 1.0e-5f));
+}
+
+TEST(PlantLight_OwnLeavesDoNotShade) {
+    PlantMesh plate(TestAllocator());
+    BuildPlate(plate, 1000.0f);
+    const PlantShadowMesh leaf{.mesh = &plate, .placement = At(Vec3d(0.0, 0.0, 10.0)), .branch = 3};
+    PlantLightField field(TestAllocator());
+    REQUIRE(field.Build({}, Span<const PlantShadowMesh>(&leaf, 1)));
+    CHECK(IsNear(field.Measure(BudOn(3)).available, OpenSky(), 1.0e-6f));
+    CHECK(field.Measure(BudOn(4)).available < 0.3f && field.Measure(BudOn(0)).available < 0.3f);
+}
+
+TEST(PlantLight_RefusesWhatIsTooFar) {
+    PlantMesh plate(TestAllocator());
+    BuildPlate(plate, 1.0f);
+    PlantLightField field(TestAllocator());
+    const PlantShadowMesh lost{.mesh = &plate, .placement = At(Vec3d(1.0e39, 0.0, 0.0))};
+    CHECK(field.Build({}, Span<const PlantShadowMesh>(&lost, 1)).Error() ==
+          ErrorCode::InvalidArgument);
+    const PlantShadowSegment wide{
+        .start = Vec3(), .end = Vec3(0.0f, 0.0f, 3.0e38f), .radius = 1.0f};
+    CHECK(field.Build(Span<const PlantShadowSegment>(&wide, 1), {}).Error() ==
+          ErrorCode::InvalidArgument);
+}
+
+TEST(PlantBoxTree_MissesNoBoxOnTheWay) {
+    constexpr uint32 BoxCount = 500;
+    RandomStream random(99);
+    const auto place = [&](float size) noexcept {
+        return Vec3d(Vec3(random.NextFloatInRange(-size, size),
+                          random.NextFloatInRange(-size, size),
+                          random.NextFloatInRange(-size, size)));
+    };
+    Array<PlantBox> boxes(TestAllocator());
+    for (uint32 index = 0; index < BoxCount; ++index) {
+        // 열에 하나는 같은 자리에 겹친다.
+        const Vec3d center = index % 10 == 0 ? Vec3d(5.0, 5.0, 5.0) : place(100.0f);
+        const Vec3d half(random.NextDouble01() * 8.0, random.NextDouble01() * 8.0,
+                         random.NextDouble01() * 8.0);
+        REQUIRE(boxes.TryPushBack({center - half, center + half}));
+    }
+
+    PlantBoxTree tree(TestAllocator());
+    REQUIRE(tree.Build(boxes.View()));
+    uint32 crossed = 0;
+    uint32 skipped = 0;
+    Array<uint8> seen(TestAllocator());
+    REQUIRE(seen.TryResize(BoxCount));
+    for (uint32 round = 0; round < 300; ++round) {
+        const Vec3d origin = place(150.0f);
+        // 셋에 하나는 축과 나란하다.
+        const Vec3d direction = round % 3 == 0 ? Vec3d(0.0, 0.0, 300.0) : place(300.0f);
+        for (uint8& flag : seen) {
+            flag = 0;
+        }
+
+        const double limit = 1.0;
+        tree.VisitAlong(origin, direction, limit, [&](uint32 item) noexcept { ++seen[item]; });
+        const double from[3] = {origin.x, origin.y, origin.z};
+        const double along[3] = {direction.x, direction.y, direction.z};
+        for (uint32 index = 0; index < BoxCount; ++index) {
+            const PlantBox& box = boxes[index];
+            const double low[3] = {box.min.x, box.min.y, box.min.z};
+            const double high[3] = {box.max.x, box.max.y, box.max.z};
+            double enter = 0.0;
+            double leave = 1.0;
+            for (uint32 axis = 0; axis < 3; ++axis) {
+                if (along[axis] == 0.0) {
+                    leave = from[axis] < low[axis] || from[axis] > high[axis] ? -1.0 : leave;
+                    continue;
+                }
+
+                const double a = (low[axis] - from[axis]) / along[axis];
+                const double b = (high[axis] - from[axis]) / along[axis];
+                enter = math::Max(enter, math::Min(a, b));
+                leave = math::Min(leave, math::Max(a, b));
+            }
+
+            if (enter <= leave) {
+                ++crossed;
+                CHECK(seen[index] == 1);
+            } else {
+                CHECK(seen[index] <= 1);
+                skipped += seen[index] == 0 ? 1 : 0;
+            }
+        }
+    }
+
+    // 지나는 것이 있었고, 대부분의 상자는 보지 않았다.
+    CHECK(crossed > 300 && skipped > BoxCount * 300 / 2);
 }
 
 TEST(PlantMesh_RefusesBrokenTriangles) {
@@ -308,7 +536,7 @@ TEST(PlantLight_ResultDoesNotDependOnOrderOrThreads) {
     REQUIRE(scheduler.Start(config));
     REQUIRE(field.Measure(buds.View(), shared.View(), &scheduler, {}));
 
-    // 넣는 차례를 뒤집으면 나무의 안쪽 구조가 달라진다.
+    // 넣는 차례를 뒤집는다. 나무가 빠뜨리지 않는지는 PlantBoxTree의 시험이 본다.
     Array<PlantShadowSegment> lastSegments(TestAllocator());
     for (uint32 index = SegmentCount; index > 0; --index) {
         REQUIRE(lastSegments.TryPushBack(segments[index - 1]));

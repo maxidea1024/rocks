@@ -9,6 +9,14 @@ namespace {
 // 맞지 않았다는 거리다. 맞은 거리는 선분의 비율이라 1 이하다.
 constexpr double NoHitDistance = 2.0;
 constexpr uint32 NoShadowItem = NumericLimits<uint32>::Max();
+// 나무는 상자를 float로 담는다. 이보다 먼 것은 여유를 더하다 넘친다(cm).
+constexpr double FarthestShadow = 1.0e30;
+
+// NaN도 아니라고 답한다.
+bool IsInShadowRange(const Vec3d& point) noexcept {
+    return math::Abs(point.x) <= FarthestShadow && math::Abs(point.y) <= FarthestShadow &&
+           math::Abs(point.z) <= FarthestShadow;
+}
 
 PlantBox BoxAround(const Vec3d& a, const Vec3d& b, double margin) noexcept {
     return PlantBox{Vec3d(math::Min(a.x, b.x) - margin, math::Min(a.y, b.y) - margin,
@@ -53,6 +61,11 @@ Result<void> PlantLightField::Scene::AddSegments(Span<const PlantShadowSegment> 
         }
 
         const double radius = static_cast<double>(segment.radius);
+        const PlantBox box = BoxAround(start, end, radius);
+        if (!IsInShadowRange(box.min) || !IsInShadowRange(box.max)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
         if (auto pushed = segments_.TryPushBack({.start = start,
                                                  .axis = (end - start) / length,
                                                  .length = length,
@@ -62,7 +75,7 @@ Result<void> PlantLightField::Scene::AddSegments(Span<const PlantShadowSegment> 
             return pushed;
         }
 
-        if (auto pushed = boxes.TryPushBack(BoxAround(start, end, radius)); !pushed) {
+        if (auto pushed = boxes.TryPushBack(box); !pushed) {
             return pushed;
         }
     }
@@ -103,7 +116,7 @@ Result<void> PlantLightField::Scene::AddMeshes(Span<const PlantShadowMesh> meshe
             box = grown;
         }
 
-        if (!box.min.IsFinite() || !box.max.IsFinite() || !mesh.rows[0].IsFinite() ||
+        if (!IsInShadowRange(box.min) || !IsInShadowRange(box.max) || !mesh.rows[0].IsFinite() ||
             !mesh.rows[1].IsFinite() || !mesh.rows[2].IsFinite()) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
@@ -121,8 +134,8 @@ Result<void> PlantLightField::Scene::AddMeshes(Span<const PlantShadowMesh> meshe
 }
 
 PlantLightField::Scene::Hit PlantLightField::Scene::Cast(const Vec3d& origin,
-                                                         const Vec3d& direction,
-                                                         uint32 branch) const noexcept {
+                                                         const Vec3d& direction, uint32 branch,
+                                                         double resting) const noexcept {
     // 거리는 모든 상자를 지나치는 선분의 비율이다. 메시의 좌표로 옮겨도 비율은 그대로다.
     const double reach = tree_.ReachFrom(origin);
     const Vec3d whole = direction * reach;
@@ -172,14 +185,20 @@ PlantLightField::Scene::Hit PlantLightField::Scene::Cast(const Vec3d& origin,
                                 Dot(mesh.rows[2], from));
         const Vec3d localWhole(Dot(mesh.rows[0], whole), Dot(mesh.rows[1], whole),
                                Dot(mesh.rows[2], whole));
-        const TriangleBvhHit hit = mesh.mesh->Tree().ClosestHit(localOrigin, localWhole);
-        if (hit.triangle == TriangleBvhNoTriangle) {
-            return;
+        const TriangleBvh& triangles = mesh.mesh->Tree();
+        const auto normalOf = [&](uint32 triangle) noexcept {
+            const Vec3d facing = mesh.mesh->FacingOf(triangle);
+            return mesh.rows[0] * facing.x + mesh.rows[1] * facing.y + mesh.rows[2] * facing.z;
+        };
+        TriangleBvhHit hit = triangles.ClosestHit(localOrigin, localWhole);
+        if (hit.triangle != TriangleBvhNoTriangle && hit.distance * reach < resting &&
+            Dot(normalOf(hit.triangle), direction) > 0.0) {
+            hit = triangles.ClosestHitAfter(localOrigin, localWhole, resting / reach, hit.triangle);
         }
 
-        const Vec3d facing = mesh.mesh->FacingOf(hit.triangle);
-        take(item, hit.distance,
-             mesh.rows[0] * facing.x + mesh.rows[1] * facing.y + mesh.rows[2] * facing.z);
+        if (hit.triangle != TriangleBvhNoTriangle) {
+            take(item, hit.distance, normalOf(hit.triangle));
+        }
     };
 
     tree_.VisitAlong(origin, whole, limit, [&](uint32 item) noexcept {

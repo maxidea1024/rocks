@@ -5,6 +5,8 @@ namespace rocks::plant {
 namespace {
 
 constexpr uint32 BoxesPerLeaf = 4;
+// 마디는 상자의 두 배보다 적다. 마디의 번호가 uint32에 든다.
+constexpr usize MaxBoxes = usize{1} << 31;
 // float로 줄이며 잃는 것보다 넉넉한 여유다(cm, 그리고 좌표에 대한 비율).
 constexpr double BoxPadding = 1.0e-3;
 constexpr double BoxRelativePadding = 1.0e-6;
@@ -44,6 +46,10 @@ Result<void> PlantBoxTree::Build(Span<const PlantBox> boxes) noexcept {
     items_.Clear();
     if (boxes.IsEmpty()) {
         return Result<void>::Success();
+    }
+
+    if (boxes.Size() >= MaxBoxes) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     if (auto sized = items_.TryResize(boxes.Size()); !sized) {

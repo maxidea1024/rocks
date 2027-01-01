@@ -24,8 +24,10 @@ public:
     };
 
     // origin에서 단위 벡터 direction 쪽으로 처음 맞는 것이다. branch의 것은 지나친다. 거리가 같으면
-    // 먼저 넣은 것이다.
-    Hit Cast(const Vec3d& origin, const Vec3d& direction, uint32 branch) const noexcept;
+    // 먼저 넣은 것이다. 메시의 면이 origin에서 resting(cm) 안에 있으면 origin은 그 면의 앞쪽에 놓인
+    // 것이다: 앞쪽으로 나가는 광선은 그 면을 맞지 않는다.
+    Hit Cast(const Vec3d& origin, const Vec3d& direction, uint32 branch,
+             double resting) const noexcept;
 
 private:
     struct Segment {
