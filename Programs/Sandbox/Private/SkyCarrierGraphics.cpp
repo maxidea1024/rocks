@@ -1274,6 +1274,7 @@ void SkyCarrierGraphics::Load() noexcept {
     }
 
     const auto options = SkyCarrierGraphicsOptions();
+    const SkyCarrierGraphicsChoice* renamed = nullptr;
     for (usize option = 0; option < options.Size(); ++option) {
         const JsonValue saved = document.Root().Find(options[option].label);
         if (!saved.IsValid() || !saved.IsString()) {
@@ -1283,12 +1284,26 @@ void SkyCarrierGraphics::Load() noexcept {
         const auto choices = options[option].choices;
         for (usize index = 0; index < choices.Size(); ++index) {
             // 뽑은 모니터는 고르지 않은 것으로 본다.
-            const bool named = saved.GetString() == StringView(choices[index].label) ||
-                               (choices[index].formerLabel[0] != '\0' &&
-                                saved.GetString() == StringView(choices[index].formerLabel));
+            const bool former = choices[index].formerLabel[0] != '\0' &&
+                                saved.GetString() == StringView(choices[index].formerLabel);
+            const bool named = former || saved.GetString() == StringView(choices[index].label);
             if (named && IsConnected(option, index)) {
                 draft_[option] = static_cast<int32>(index);
+                renamed = former && options[option].tab == SkyCarrierGraphicsTab::Lighting
+                              ? &choices[index]
+                              : renamed;
             }
+        }
+    }
+
+    // 전의 Ray Traced는 Radia의 줄들과 상관이 없었다. 함께 저장된 Radia Hit Lighting이 지금의 Ray
+    // Traced를 Radia로 되돌리지 않게 맞춘다.
+    if (renamed != nullptr) {
+        StringView rest(renamed->companions);
+        StringView name;
+        StringView value;
+        while (NextSkyCarrierAssignment(rest, name, value)) {
+            DraftSingle(name, value);
         }
     }
 
