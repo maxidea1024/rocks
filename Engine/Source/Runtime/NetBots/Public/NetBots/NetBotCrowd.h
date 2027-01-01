@@ -43,6 +43,11 @@ struct NetBotCrowdDesc {
     // None이 아니면 FollowLevels로 온전한 명단을 주어야 봇이 시작한다. 주지 않으면 joining에
     // 머문다(NetBotCrowdStatus::waitingForLevels).
     NetBotLevels levels = NetBotLevels::None;
+    // 서버가 아직 월드를 열지 않아 거절하거나(Rejected) 멈춰서 답하지 않으면(Timeout) 시한 없이
+    // 다시 붙는다. 처음 붙는 봇도 그렇다. 서버와 한 프로세스에서 도는 무리가 쓴다. 서버가 살아 있는
+    // 것은 알지만 맵을 여는 동안은 답하지 않기 때문이다. 거짓이면 처음 붙는 봇은 한 번만 해 보고,
+    // Travel 뒤의 봇은 1분쯤 해 본다.
+    bool keepsTrying = false;
     NetSimulationConditions conditions = {};
     NetSocketDesc socket;
     NetConnectionSettings connection;
@@ -73,6 +78,8 @@ struct ROCKS_NETBOTS_API NetBotCrowdStatus {
 
     // Travel로 끊긴 횟수다.
     uint64 travels = 0;
+    // 거절되거나 답을 받지 못해 다시 붙기로 한 횟수다.
+    uint64 retries = 0;
     // failed의 까닭이다. 소켓이나 메모리 탓은 errors에 든다.
     uint32 reasons[NetCloseReasonCount] = {};
     uint32 errors = 0;

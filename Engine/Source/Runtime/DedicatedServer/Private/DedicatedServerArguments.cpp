@@ -4,6 +4,7 @@
 #include <Config/ConfigLoader.h>
 #include <Config/DeviceProfiles.h>
 #include <Core/Text/NumberText.h>
+#include <NetGame/NetGameSettings.h>
 
 namespace rocks {
 namespace {
@@ -50,6 +51,15 @@ Result<DedicatedServerArguments> ParseDedicatedServerArguments(Span<const String
             parsed.levelsPath = arguments[index + 1];
             ++index;
             continue;
+#if ROCKS_WITH_NET_BOTS
+        } else if (argument == StringView("--net-bots") && hasValue) {
+            const auto count = TryParseUInt64(arguments[index + 1]);
+            if (count && count.Value() <= net::NetMaxServerBots) {
+                parsed.bots = arguments[index + 1];
+                ++index;
+                continue;
+            }
+#endif
         } else if (IsBootArgument(argument)) {
             continue;
         }

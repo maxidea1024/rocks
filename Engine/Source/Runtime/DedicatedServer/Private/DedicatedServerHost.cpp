@@ -16,6 +16,7 @@
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <NetDiagnostics/NetMetricsWriter.h>
+#include <NetGame/NetGameSettings.h>
 #include <NetGame/NetInstanceSubsystem.h>
 #include <NetSession/NetSessionSettings.h>
 #include <Projects/EngineDirectory.h>
@@ -40,6 +41,12 @@ constexpr int ServerExitUsage = 2;
 constexpr uint32 ServerTraceFlushTimeoutMs = 2'000;
 constexpr usize ServerPathBytes = 4'096;
 constexpr StringView ServerTagFolder = "Config/Tags";
+
+#if ROCKS_WITH_NET_BOTS
+#define ROCKS_NET_BOTS_USAGE "[--net-bots <count>] "
+#else
+#define ROCKS_NET_BOTS_USAGE ""
+#endif
 
 // 부트가 찾은 폴더다. 프로젝트가 없으면 projectDirectory가 비어 있다.
 struct ServerDirectories {
@@ -386,8 +393,8 @@ int RunDedicatedServer(launch::ApplicationContext& context,
     if (!arguments) {
         Log::Error(LogDedicatedServer,
                    "Unknown or incomplete argument {Argument}. Usage: {Server} [--frames N] "
-                   "[--config <file>] [--net-metrics-file <file>] [--net-levels-file <file>] "
-                   "[--set=<target>=<value>]... "
+                   "[--config <file>] [--net-metrics-file <file>] [--net-levels-file "
+                   "<file>] " ROCKS_NET_BOTS_USAGE "[--set=<target>=<value>]... "
                    "[--device-profile=<name>] [--trace=<channels>]",
                    rejected, StringView(desc.name));
         return ServerExitUsage;
@@ -416,6 +423,7 @@ int RunDedicatedServer(launch::ApplicationContext& context,
     const char* configPath = arguments.Value().configPath;
     const StringView metricsPath = arguments.Value().metricsPath;
     const StringView levelsPath = arguments.Value().levelsPath;
+    const StringView bots = arguments.Value().bots;
     if (!settings->LoadFiles() ||
         (configPath != nullptr &&
          !settings->AddFile(config::ConfigLayer::Project, "Engine", configPath)) ||
@@ -424,6 +432,8 @@ int RunDedicatedServer(launch::ApplicationContext& context,
          !settings->AddSessionAssignment("--net-metrics-file", "net.metrics.file", metricsPath)) ||
         (!levelsPath.IsEmpty() &&
          !settings->AddSessionAssignment("--net-levels-file", "net.levels.file", levelsPath)) ||
+        (!bots.IsEmpty() &&
+         !settings->AddSessionAssignment("--net-bots", "net.bots.count", bots)) ||
         !settings->CompleteStartup()) {
         return ServerExitUsage;
     }

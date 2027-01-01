@@ -1,4 +1,6 @@
+#include <Base/InitializerList.h>
 #include <DedicatedServer/DedicatedServerHost.h>
+#include <NetGame/NetGameSettings.h>
 #include <TestSupport/Test.h>
 
 // 서버 실행 파일의 명령줄 시험이다(Docs/Design/BuildTargets 3.7절 BS7c).
@@ -11,6 +13,24 @@ TEST(DedicatedServerArguments_DefaultsRunUntilStopped) {
     REQUIRE(parsed);
     CHECK(parsed.Value().frames == 0 && parsed.Value().configPath == nullptr);
     CHECK(parsed.Value().metricsPath.IsEmpty() && parsed.Value().levelsPath.IsEmpty());
+    CHECK(parsed.Value().bots.IsEmpty());
+}
+
+// 배포한 서버는 이 인자를 모른다.
+TEST(DedicatedServerArguments_ReadsTheBots) {
+    for (const StringView count : {"0", "200", "10000", "10001", "-1", "x", ""}) {
+        const StringView arguments[] = {"--net-bots", count};
+        const bool isGood =
+            count == StringView("0") || count == StringView("200") || count == StringView("10000");
+        StringView rejected;
+        auto parsed = ParseDedicatedServerArguments(arguments, rejected);
+        CHECK(parsed.IsOk() == (isGood && ROCKS_WITH_NET_BOTS != 0));
+        CHECK(parsed ? parsed.Value().bots == count : rejected == StringView("--net-bots"));
+    }
+
+    const StringView alone[] = {"--net-bots"};
+    StringView rejected;
+    CHECK(!ParseDedicatedServerArguments(alone, rejected));
 }
 
 TEST(DedicatedServerArguments_ReadsKnownArguments) {

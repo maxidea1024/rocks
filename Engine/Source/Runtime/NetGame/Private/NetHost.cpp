@@ -142,7 +142,8 @@ Result<void> NetHost::TryConfigure(NetHostDesc desc) noexcept {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    if (desc.port > 65'535 || !IsNetSessionText(desc.serverName, NetMaxServerNameBytes) ||
+    if (desc.port > 65'535 || (desc.bindAddress.IsValid() && !desc.bindAddress.IsIp()) ||
+        !IsNetSessionText(desc.serverName, NetMaxServerNameBytes) ||
         !IsNetSessionText(desc.buildId, NetMaxBuildIdBytes)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }

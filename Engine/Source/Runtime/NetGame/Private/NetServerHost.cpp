@@ -11,6 +11,8 @@
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 #include <Crypto/KeyId.h>
@@ -118,6 +120,7 @@ NetServerHost::NetServerHost(NetHostShared& shared) noexcept : shared_(shared) {
 }
 
 NetServerHost::~NetServerHost() noexcept {
+    bots_.Stop();
     if (listening_) {
         metrics_.Finish(MetricsState());
         shared_.diagnostics.Remove(session_.Endpoint());
@@ -140,7 +143,16 @@ Result<void> NetServerHost::TryOpenWorld(World& world, const MapDesc& map) noexc
     world_ = &world;
     commands_.Attach(world);
     UpdateTick();
+    OpenBots();
     return opened;
+}
+
+void NetServerHost::OpenBots() noexcept {
+    if (shared_.settings != nullptr && shared_.dedicatedServer) {
+        bots_.OpenWorld(session_, {.count = NetServerBotsSetting(),
+                                   .tickRate = tickRate_,
+                                   .buildId = shared_.desc.buildId});
+    }
 }
 
 Result<void> NetServerHost::TryOpenReplication(World& world) noexcept {
@@ -292,8 +304,13 @@ Result<void> NetServerHost::TryListen(World& world, const MapDesc& map) noexcept
     desc.endpoint.socket.port = host.port >= 0                ? static_cast<uint16>(host.port)
                                 : shared_.settings != nullptr ? NetServerPortSetting()
                                                               : NetDefaultGamePort;
+    if (host.bindAddress.IsValid() && host.memoryNetwork == nullptr) {
+        desc.endpoint.socket.bindAddress = host.bindAddress.WithPort(desc.endpoint.socket.port);
+    }
+
     desc.describeMismatch = ROCKS_BUILD_RELEASE == 0;
     desc.tickRate = tickRate.Value();
+    tickRate_ = tickRate.Value();
     tickMs_ = 1'000.0 / tickRate.Value();
     const NetReplicationSettings settings = shared_.Replication();
     recordGuards_ = settings.recordGuards;
@@ -380,6 +397,8 @@ void NetServerHost::StartMetrics(StringView serverName, uint32 tickRate) noexcep
 NetMetricsState NetServerHost::MetricsState() noexcept {
     return {.world = world_ != nullptr ? world_->Name() : StringView(),
             .players = PlayerCount(),
+            // 봇의 수는 조금 묵은 것이다.
+            .bots = math::Min(bots_.PlayingCount(), PlayerCount()),
             .workers = workers_,
             .objects = replication_ ? replication_->Replication().ObjectCount() : 0};
 }
@@ -388,6 +407,10 @@ void NetServerHost::CloseWorld(GameInstance& game, World& world) noexcept {
     EndWorld();
     const Engine& engine = game.GetEngine();
     const bool ending = engine.State() != EngineState::Running || engine.IsExitRequested();
+    if (ending) {
+        bots_.Stop();
+    }
+
     session_.CloseAll(ending ? NetCloseReason::ServerShutdown : NetCloseReason::Travel);
     // 되풀이해 보내는 것은 새 tick이 아니다. 지금이나 다음 tick의 것에 함께 든다.
     const NetStageSpan span(session_.Endpoint().Stages(), NetStage::SendFinish);
@@ -725,10 +748,13 @@ void NetServerHost::Send() noexcept {
     AddAllocations(before, after);
     RecordStages(after);
     PostLevels();
+    bots_.Update(session_.Endpoint().NowNs());
 }
 
 void NetServerHost::PostLevels() noexcept {
-    if (!replication_ || !metrics_.WritesLevels() || !replication_->HaveLevelsChanged()) {
+    const bool isWritten = metrics_.WritesLevels();
+    if (!replication_ || (!isWritten && !bots_.WantsLevels()) ||
+        !replication_->HaveLevelsChanged()) {
         return;
     }
 
@@ -738,17 +764,24 @@ void NetServerHost::PostLevels() noexcept {
         return;
     }
 
-    auto made = UniquePtr<NetLevelsDocument>::TryMake(NetAllocator());
-    if (!made || !replication_->TryListLevels(made.Value()->roster)) {
+    // 쓰는 스레드와 봇의 스레드가 함께 읽는다. 읽고 나면 바뀐 것을 잊으므로 나머지를 먼저 만든다.
+    auto made = SharedPtr<NetLevelRoster>::TryMake(NetAllocator());
+    auto document = isWritten ? UniquePtr<NetLevelsDocument>::TryMake(NetAllocator())
+                              : Result<UniquePtr<NetLevelsDocument>>::Success({});
+    if (!made || !document || !replication_->TryListLevels(*made.Value())) {
         return; // 다음 tick에 다시 한다
     }
 
-    NetLevelRoster& roster = made.Value()->roster;
+    NetLevelRoster& roster = *made.Value();
     roster.run = session_.Instance();
     roster.worldNumber = session_.WorldNumber();
     roster.sequence = ++levelsSequence_;
     levelsPostedNs_ = nowNs;
-    metrics_.PostLevels(Move(made.Value()));
+    bots_.FollowLevels(made.Value());
+    if (isWritten) {
+        document.Value()->roster = Move(made.Value());
+        metrics_.PostLevels(Move(document.Value()));
+    }
 }
 
 void NetServerHost::SendOnce() noexcept {

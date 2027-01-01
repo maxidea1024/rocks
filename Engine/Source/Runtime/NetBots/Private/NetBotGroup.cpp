@@ -255,12 +255,16 @@ void NetBotGroup::Finish(Slot& slot, NetCloseReason reason, uint64 nowNs) noexce
     } else {
         // 월드를 아직 열지 않은 서버는 거절하고, 멈춘 서버는 답하지 않는다.
         const bool isNotReady =
-            slot.stage == Stage::Joining && slot.isReturning &&
+            slot.stage == Stage::Joining &&
             (reason == NetCloseReason::Rejected || reason == NetCloseReason::Timeout);
-        if (!isNotReady || IsOutOfReturns(slot, nowNs)) {
+        const bool triesAgain =
+            desc_.crowd->keepsTrying || (slot.isReturning && !IsOutOfReturns(slot, nowNs));
+        if (!isNotReady || !triesAgain) {
             Fail(slot, reason);
             return;
         }
+
+        ++totals_.retries;
     }
 
     slot.stage = Stage::Waiting;
