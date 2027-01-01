@@ -1,8 +1,8 @@
+#include "../../../Runtime/ConsoleUi/Tests/ConsoleTestScene.h"
 #include "../Private/Console/ConsoleInput.h"
 #include "ShellTestShaper.h"
 
 #include <ConsoleUi/ConsoleSession.h>
-#include <ConsoleUi/Tests/ConsoleTestScene.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/SuggestionTextBox.h>
