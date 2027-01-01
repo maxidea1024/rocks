@@ -678,7 +678,7 @@ public:
     //   const Vec2 size = child->MeasureInSlot(geometry.size.x, alignment == StackAlignment::Fill);
     Vec2 MeasureInSlot(float width, bool fillsWidth = true) noexcept;
     // MeasureForWidth(fillsWidth면 MeasureFillingWidth)의 값을 기억해 준다. slot은 보지 않는다. 이
-    // 하위 트리에 측정·배치 요청이 없었고 폭이 같으면 다시 재지 않는다.
+    // 하위 트리에 측정·배치 요청이 없었고 최근 두 폭 가운데 하나와 같으면 다시 재지 않는다.
     Vec2 MeasureToPlace(float width, bool fillsWidth) noexcept;
     // slot 여백·정렬을 적용해 area 안에 배치한다. 좌우 뒤집기는 부모 호스트의
     // SlotFlowDirection()을 따른다(Docs/Design/UiToolkit 47.3.2절).
@@ -984,10 +984,17 @@ private:
     bool volatile_ = false;
     bool forceVolatile_ = false;
     Geometry allotted_{};
-    // MeasureToPlace가 마지막으로 잰 폭(음수면 없음)과 그 크기다. 측정·배치 요청이 지운다.
-    float measuredWidth_ = -1;
-    bool measuredFilling_ = false;
-    Vec2 measuredSize_{};
+    // MeasureToPlace가 잰 폭(음수면 없음)과 그 크기다.
+    struct WidthMeasurement {
+        Vec2 size{};
+        float width = -1;
+        bool filling = false;
+    };
+
+    // 최근에 잰 둘이다(앞이 더 최근). 스크롤 막대의 칸을 두는 폭과 두지 않는 폭처럼 한 부모가 두
+    // 폭을 번갈아 재도 다시 재지 않는다. 측정·배치 요청이 지운다.
+    WidthMeasurement measurements_[2];
+    void ForgetMeasurements() noexcept;
     uint64 paintRevision_ = 0;
     uint64 subtreePaintRevision_ = 0;
     uint64 planRevision_ = 0;
