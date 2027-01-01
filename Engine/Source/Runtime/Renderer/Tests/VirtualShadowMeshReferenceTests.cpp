@@ -11,6 +11,8 @@
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/Renderer.h>
+#include <Renderer/VirtualShadowCoarsePages.h>
+#include <Renderer/VirtualShadowDetail.h>
 #include <Renderer/VirtualShadowMeshDraws.h>
 #include <Renderer/VirtualShadowMeshGpu.h>
 #include <Renderer/VirtualShadowMeshInputs.h>
@@ -48,7 +50,7 @@ constexpr uint32 InstanceCount = 4;
 struct ReferenceBench : CasterBench {
     ReferenceBench()
         : pages(scene.allocator, PoolPages), draws(scene.allocator), values(scene.allocator),
-          marks(scene.allocator), items(scene.allocator) {
+          marks(scene.allocator), cells(scene.allocator), items(scene.allocator) {
         runs.BeginFrame(1, 1000);
         ready = scene.ready && lights.ready;
         for (uint32 index = 0; index < InstanceCount; ++index) {
@@ -75,6 +77,7 @@ struct ReferenceBench : CasterBench {
     // 늘어서므로 그쪽을 넓게 잡는다.
     bool MarkAll(bool detail) noexcept {
         marks.Clear();
+        cells.Clear();
         for (uint32 number = 0; number < lights.maps.Maps().Size(); ++number) {
             const VirtualShadowMap& map = lights.maps.Maps()[number];
             const uint32 last = map.clipmap ? 0 : VirtualShadowMipCount - 1;
@@ -91,6 +94,12 @@ struct ReferenceBench : CasterBench {
                         {number, mip, detail, low(5), low(wide), high(5), high(wide)})) {
                     return false;
                 }
+
+                // 요청한 페이지의 칸을 화소가 모두 읽는 것으로 한다.
+                if (map.clipmap && !cells.TryPushBack({number, low(5) * 8, low(wide) * 8,
+                                                       high(5) * 8 + 7, high(wide) * 8 + 7})) {
+                    return false;
+                }
             }
         }
 
@@ -100,8 +109,9 @@ struct ReferenceBench : CasterBench {
     bool RunPages() noexcept {
         ++frame;
         runs.BeginFrame(1, 1000);
-        return pages.Run({&lights.maps, 0, marks.View(), runs.Next(), frame}).IsOk() &&
-               pages.FailedRequests() == 0;
+        VirtualShadowPageRun run{&lights.maps, 0, marks.View(), runs.Next(), frame};
+        run.cells = cells.View();
+        return pages.Run(run).IsOk() && pages.FailedRequests() == 0;
     }
 
     bool BuildDraws() noexcept {
@@ -144,6 +154,7 @@ struct ReferenceBench : CasterBench {
     VirtualShadowMeshDraws draws;
     Array<shader::ShaderFloat4> values;
     Array<VirtualShadowPageMark> marks;
+    Array<VirtualShadowCellMark> cells;
     Array<VirtualShadowMeshReferenceItem> items;
     uint32 frame = 0;
     bool ready = false;
@@ -310,13 +321,108 @@ TEST(VirtualShadowMeshReference_SkipsCachedPages) {
         return count;
     };
     REQUIRE(bench.Build());
-    const uint32 moving = countIn(VirtualShadowPoolDynamicLayer, true);
+    // 거친 페이지가 있는 마지막 단계는 동적 층도 남긴다.
+    uint32 moving = 0;
+    uint32 kept = 0;
+    for (const VirtualShadowMeshReferenceItem& item : bench.items) {
+        const VirtualShadowMap& map = bench.lights.maps.Maps()[item.map];
+        if (map.clipmap && PagesOf(item.window).layer == VirtualShadowPoolDynamicLayer) {
+            ++(CullsByVirtualShadowMask(map) ? moving : kept);
+        }
+    }
+
+    CHECK(kept != 0);
     CHECK(moving != 0 && countIn(VirtualShadowPoolDynamicLayer, false) != 0);
     CHECK(countIn(VirtualShadowPoolStaticLayer, true) != 0);
     CHECK(countIn(VirtualShadowPoolStaticLayer, false) != 0);
     // 다음 프레임이다. 맵이 그대로라 페이지가 남는다.
     REQUIRE(bench.lights.Build() && bench.RunPages() && bench.BuildDraws() && bench.Build());
     CHECK(bench.items.Size() == moving && countIn(VirtualShadowPoolDynamicLayer, true) == moving);
+}
+
+// 받는 곳 mask로 거르는 맵의 동적 층에는 켜진 칸에 닿는 물체만 그린다. 정적 층, 거친 페이지가 있는
+// 단계, 지역 광원은 mask를 보지 않는다(10.10절).
+TEST(VirtualShadowMeshReference_CullsByTheReceiverMask) {
+    ReferenceBench bench;
+    REQUIRE(bench.ready && bench.MarkAll(true) && bench.RunPages() && bench.BuildDraws() &&
+            bench.Build());
+    const Span<const VirtualShadowMap> maps = bench.lights.maps.Maps();
+    const auto isMasked = [&maps](const VirtualShadowMeshReferenceItem& item) noexcept {
+        return CullsByVirtualShadowMask(maps[item.map]) &&
+               PagesOf(item.window).layer == VirtualShadowPoolDynamicLayer;
+    };
+    Array<VirtualShadowMeshReferenceItem> all(bench.scene.allocator);
+    REQUIRE(all.TryAppend(bench.items.View()));
+    Array<uint32> flags(bench.scene.allocator);
+    REQUIRE(flags.TryAppend(bench.pages.Flags()));
+    VirtualShadowMeshReferenceInputs inputs = bench.Inputs();
+    inputs.flags = flags.View();
+    // 칸 하나만 켠 것을 견준다. cell이 음수면 하나도 켜지 않는다.
+    const auto buildWith = [&](const VirtualShadowMap& map, int32 cellX, int32 cellY) noexcept {
+        for (const VirtualShadowMap& other : maps) {
+            const usize words = VirtualShadowClipmapCells().mask * 2;
+            for (usize word = 0; other.clipmap && word < words; ++word) {
+                flags[other.mask + word] = 0;
+            }
+        }
+
+        uint32 place = map.mask;
+        for (uint32 level = 0; cellX >= 0 && level < VirtualShadowMipCount; ++level) {
+            const uint32 side = VirtualShadowMapPages >> level;
+            const uint32 x = static_cast<uint32>(cellX) >> level;
+            const uint32 y = static_cast<uint32>(cellY) >> level;
+            const uint32 bit = y % 8 * 8 + x % 8;
+            flags[place + (y / 8 * side + x / 8) * 2 + bit / 32] |= 1u << (bit % 32);
+            place += side * side * 2;
+        }
+
+        bench.items.Clear();
+        return BuildVirtualShadowMeshReference(inputs, bench.items).IsOk();
+    };
+    uint32 masked = 0;
+    for (const VirtualShadowMeshReferenceItem& item : all) {
+        masked += isMasked(item) ? 1u : 0u;
+    }
+
+    CHECK(masked != 0 && masked != all.Size());
+    REQUIRE(buildWith(maps[bench.lights.maps.FirstMap(bench.lights.sun)], -1, 0));
+    CHECK(bench.items.Size() == all.Size() - masked);
+    for (const VirtualShadowMeshReferenceItem& item : bench.items) {
+        CHECK(!isMasked(item));
+    }
+
+    // 물체의 가운데가 떨어지는 칸을 켜면 그 물체가 돌아온다. 먼 칸이면 돌아오지 않는다.
+    uint32 returned = 0;
+    for (uint32 row = 2; row < InstanceCount; ++row) {
+        const Vec3d center = bench.scene.scene.WorldBounds(row).origin;
+        const uint32 gpuRow = bench.scene.gpu.GpuRowOf(row);
+        for (uint32 number = 0; number < maps.Size(); ++number) {
+            const VirtualShadowMap& map = maps[number];
+            const auto countOf = [&](Span<const VirtualShadowMeshReferenceItem> items) noexcept {
+                uint32 count = 0;
+                for (const VirtualShadowMeshReferenceItem& item : items) {
+                    count += item.row == gpuRow && item.map == number && isMasked(item) ? 1u : 0u;
+                }
+
+                return count;
+            };
+            if (!CullsByVirtualShadowMask(map) || countOf(all.View()) == 0) {
+                continue;
+            }
+
+            const Vec2d texel = VirtualShadowTexelOf(VirtualShadowClipOf(map.projection, center));
+            const int32 cellX = math::FloorToInt32(texel.x / VirtualShadowMaskCellTexels);
+            const int32 cellY = math::FloorToInt32(texel.y / VirtualShadowMaskCellTexels);
+            REQUIRE(buildWith(map, cellX, cellY));
+            CHECK(countOf(bench.items.View()) == countOf(all.View()));
+            returned += countOf(bench.items.View());
+            // 맵 폭의 1/4이면 어느 물체의 상자도 닿지 않는다.
+            REQUIRE(buildWith(map, (cellX + 256) % 1024, cellY));
+            CHECK(countOf(bench.items.View()) == 0);
+        }
+    }
+
+    CHECK(returned != 0);
 }
 
 // 쉬지 않고 바뀌는 광원의 맵에서는 멈춘 물체도 읽는 층에 그리고, 정적 층에는 아무것도 없다. 덮는
@@ -415,6 +521,49 @@ TEST(VirtualShadowMeshReference_HonorsDrawDistance) {
         CHECK(seen[0] && seen[1]);
         CHECK(seen[2] == (viewed == 0));
     }
+}
+
+// WPO가 거리로 꺼지는 물체는 꺼지는 단계에서만 정적 층의 페이지에, 상자가 닿는 곳에만 그린다.
+TEST(VirtualShadowMeshReference_WorldOffsetsStopPerMap) {
+    ReferenceBench bench;
+    REQUIRE(bench.ready && bench.MarkAll(true) && bench.RunPages() && bench.BuildDraws());
+    // 단계 8–10의 문턱은 32, 64, 128 cm다. 마지막 단계에서만 꺼진다.
+    constexpr float DisableDistance = 100.0f;
+    bench.lights.maps.SetWorldOffsetShift(bench.lights.sun, VirtualShadowWorldOffsetShift(0.0));
+    for (uint32 row = 0; row < InstanceCount; ++row) {
+        bench.EntryOf(row)[GpuSceneWorldOffsetFloat4].y = DisableDistance * DisableDistance;
+    }
+
+    Array<VirtualShadowMeshCandidate> candidates(bench.scene.allocator);
+    // 단계마다, 상자로 고른 항목과 늘 보이는 물체의 항목 수다. 지역 광원은 마지막 칸이다.
+    uint32 counts[2][4] = {};
+    for (uint32 always = 0; always < 2; ++always) {
+        candidates.Clear();
+        for (const VirtualShadowMeshCandidate& candidate : bench.draws.Candidates()) {
+            VirtualShadowMeshCandidate waving = candidate;
+            waving.row = (candidate.row & polyte_layout::PolyteRowMask) |
+                         polyte_layout::PolyteDrawsStatic | polyte_layout::PolyteDeforms |
+                         polyte_layout::PolyteOffsetByDistance |
+                         (always != 0 ? polyte_layout::PolyteAlwaysVisible : 0u);
+            REQUIRE(candidates.TryPushBack(waving));
+        }
+
+        VirtualShadowMeshReferenceInputs inputs = bench.Inputs();
+        inputs.draws.candidates = candidates.View();
+        bench.items.Clear();
+        REQUIRE(BuildVirtualShadowMeshReference(inputs, bench.items));
+        for (const VirtualShadowMeshReferenceItem& item : bench.items) {
+            const VirtualShadowMap& map = bench.lights.maps.Maps()[item.map];
+            const bool stops = map.clipmap && map.level == 10;
+            CHECK(PagesOf(item.window).layer ==
+                  (stops ? VirtualShadowPoolStaticLayer : VirtualShadowPoolDynamicLayer));
+            ++counts[always][map.clipmap ? static_cast<uint32>(map.level - 8) : 3u];
+        }
+    }
+
+    CHECK(counts[0][0] != 0 && counts[0][2] != 0 && counts[0][3] != 0);
+    CHECK(counts[1][2] == counts[0][2]);
+    CHECK(counts[1][0] > counts[0][0]);
 }
 
 TEST(VirtualShadowMeshReference_SurvivesFailedAllocations) {

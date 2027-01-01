@@ -1269,6 +1269,10 @@ TEST(ShaderCompileCommand_ReportsJobsAndWritesOutputs) {
     CHECK(RunCommand(captured, context, 2, {"/Project/Test.rsf:CSMain:geometry"}));
     CHECK(RunCommand(captured, context, 2, {"--bogus=1", "/Project/Test.rsf:CSMain:compute"}));
     CHECK(RunCommand(captured, context, 2, {"--workers=0", "/Project/Test.rsf:CSMain:compute"}));
+    CHECK(RunCommand(
+        captured, context, 2,
+        {"--source-layout=short", "--format=D3D12_SM6", "/Project/Test.rsf:CSMain:compute"}));
+    CHECK(Contains(captured.error, "--source-layout is compact or lines"));
     CHECK(RunCommand(captured, context, 0, {"--help"}));
     CHECK(Contains(captured.out, "usage: shader-compile"));
 
@@ -1300,6 +1304,15 @@ TEST(ShaderCompileCommand_ReportsJobsAndWritesOutputs) {
                    {StringView(projectOption), "--format=D3D12_SM6", "--define=SCALE=2", compute}));
     CHECK(Contains(captured.out, " hit Success"));
     CHECK(Contains(captured.out, "cache-hits 1 workers 0 batches 0"));
+    // 기본 꼴은 compact이고, lines는 글이 달라 키가 다르다(16.10절 SSD124).
+    CHECK(RunCommand(captured, context, 0,
+                     {StringView(projectOption), "--format=D3D12_SM6", "--define=SCALE=2",
+                      "--source-layout=compact", compute}));
+    CHECK(Contains(captured.out, " hit Success"));
+    CHECK(RunCommand(captured, context, 0,
+                     {StringView(projectOption), "--format=D3D12_SM6", "--define=SCALE=2",
+                      "--source-layout=lines", compute}));
+    CHECK(Contains(captured.out, " miss Success"));
     char workRoot[ManagerPathBytes];
     bool exists = false;
     REQUIRE(test.fixture.Child("Project/Intermediate/ShaderWorkers", workRoot, sizeof(workRoot)));

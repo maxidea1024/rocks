@@ -189,15 +189,16 @@ Result<void> AddDispatch(RenderGraph& graph, PipelineCache& cache, ShaderSet& sh
 }
 
 // 공유 상수(View 등)도 읽는 엔진 CS 하나를 넣는다. slotMap은 그 CS의 것이고 bindings에 필요한
-// 상수가 모두 묶여 있어야 한다. 나머지는 AddDispatch와 같다.
+// 상수가 모두 묶여 있어야 한다. failures가 있으면 묶지 못해 건너뛴 수를 거기에 더한다(그래프를
+// 실행할 때까지 살아 있어야 한다). 나머지는 AddDispatch와 같다.
 template <typename Parameters, typename Constants>
-Result<void> AddSharedDispatch(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
-                               uint32 entry, const ShaderResourceMap& resourceMap,
-                               const graphics::PipelineBindingNames& names,
-                               const Parameters* parameters, const Constants& constants,
-                               const SharedConstantBindings& bindings,
-                               const SharedConstantSlotMap& slotMap, ComputeGroupCount groups,
-                               TraceScopeName& name, const IndirectGroups& indirect = {}) noexcept {
+Result<void>
+AddSharedDispatch(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders, uint32 entry,
+                  const ShaderResourceMap& resourceMap, const graphics::PipelineBindingNames& names,
+                  const Parameters* parameters, const Constants& constants,
+                  const SharedConstantBindings& bindings, const SharedConstantSlotMap& slotMap,
+                  ComputeGroupCount groups, TraceScopeName& name,
+                  const IndirectGroups& indirect = {}, uint32* failures = nullptr) noexcept {
     GraphPassAccesses accesses(graph);
     auto prepared = PrepareDispatch(graph, cache, shaders, entry, resourceMap, names, parameters,
                                     constants, groups, indirect, accesses);
@@ -205,7 +206,8 @@ Result<void> AddSharedDispatch(RenderGraph& graph, PipelineCache& cache, ShaderS
         return Result<void>::Failure(prepared.Error());
     }
 
-    const DispatchRecord<Parameters, Constants> record = prepared.Value();
+    DispatchRecord<Parameters, Constants> record = prepared.Value();
+    record.failures = failures != nullptr ? failures : record.failures;
     auto added = graph.AddPass(name, GraphPassKind::Compute, GraphPassFlags::None, accesses,
                                [record, bindings, slotMap](GraphPassContext& pass) noexcept {
                                    pass.Commands().SetPipeline(record.pipeline);

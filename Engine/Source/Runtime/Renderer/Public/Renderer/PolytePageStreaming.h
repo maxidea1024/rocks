@@ -136,6 +136,12 @@ public:
     // 행은 0이다.
     uint64 RevisionOf(uint32 row) const noexcept;
 
+    // 지금까지 준 RevisionOf의 번호 가운데 가장 큰 것이다. 이 값이 그대로면 어느 메시도 더
+    // 자세해지지 않았다.
+    uint64 Revision() const noexcept {
+        return revision_;
+    }
+
     // 행이 하나라도 있는가다.
     bool HasMeshes() const noexcept {
         return liveMeshes_ != 0;
@@ -272,7 +278,13 @@ private:
     Result<bool> FinishRead(Read& read, uint32& installed) noexcept;
     Result<void> IssueReads() noexcept;
     Result<void> StartRead(uint32 row, Mesh& mesh, uint32 page) noexcept;
-    void FailPage(Mesh& mesh, uint32 page, ErrorCode error) noexcept;
+    // page를 포기한다. 오류: 할당 실패(아무것도 바꾸지 않는다).
+    Result<void> FailPage(Mesh& mesh, uint32 page, ErrorCode error) noexcept;
+    // page에 든 묶음의 부모 cluster(PolytePlace 형식)마다 function을 부른다.
+    template <typename Function>
+    static void ForEachParent(const Mesh& mesh, uint32 page, const Function& function) noexcept;
+    // 올라와 있는 cluster parent가 더는 자세해지지 않는다고 적고, 그 word의 번호를 준다.
+    uint32 SetAbandoned(const Mesh& mesh, uint32 parent) noexcept;
     void RemoveRow(uint32 row) noexcept;
 
     Allocator* allocator_;

@@ -13,11 +13,13 @@
 #include <RenderData/RenderOverlapLight.h>
 #include <RenderData/RenderMaterialDesc.h>
 #include <RenderData/RenderMeshDesc.h>
+#include <RenderData/RenderOcclusionTest.h>
 #include <RenderData/RenderDecalDesc.h>
 #include <RenderData/RenderInstanceGroupUpdate.h>
 #include <RenderData/RenderInstanceLods.h>
 #include <RenderData/RenderInstanceMeshPrepare.h>
 #include <RenderData/RenderPrimitiveVirtualTexture.h>
+#include <RenderData/RenderShadowCacheBehavior.h>
 #include <RenderData/RenderHeterogeneousVolumeDesc.h>
 #include <RenderData/RenderSparseVolumeTextureDesc.h>
 #include <RenderData/RenderSplineMeshDesc.h>
@@ -224,6 +226,11 @@ struct RenderInstanceDesc {
     Color wireframeColor = Color(255, 255, 255, 255);
     // custom depth(Renderer 51.9.5절 PP6b)다. 바꾸려면 인스턴스를 다시 추가한다.
     RenderCustomDepthDesc customDepth;
+    // 가려졌을 때 그리기를 건너뛰는 방식(Renderer 27.10절)이다. 바꾸려면 인스턴스를 다시 추가한다.
+    RenderOcclusionTest occlusionTest = RenderOcclusionTest::Automatic;
+    // 무엇이 달라졌을 때 가상 그림자를 다시 그리는가다(Docs/Design/VirtualShadows 13.3절). 입자는
+    // 늘 달라지므로 읽지 않는다. 바꾸려면 인스턴스를 다시 추가한다.
+    RenderShadowCacheBehavior shadowCacheBehavior = RenderShadowCacheBehavior::Auto;
     // 런타임 가상 텍스처에 그리기와 주 pass에서 빼기다(Docs/Design/VirtualTexture 8장). 바꾸려면
     // 인스턴스를 다시 추가한다.
     RenderPrimitiveVirtualTextureDesc virtualTexture;

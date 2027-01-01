@@ -14,7 +14,7 @@ struct VirtualShadowScreen;
 //
 // 사용 예:
 //   uint32 words[virtual_shadow_layout::VirtualShadowMapWords];
-//   EncodeVirtualShadowMap(maps.Maps()[number], VirtualShadowScreenOf(view, normalBias), words);
+//   EncodeVirtualShadowMap(maps.Maps()[number], VirtualShadowScreenOf(view, settings), words);
 ROCKS_RENDERER_API void EncodeVirtualShadowMap(const VirtualShadowMap& map,
                                                const VirtualShadowScreen& screen,
                                                Span<uint32> out) noexcept;

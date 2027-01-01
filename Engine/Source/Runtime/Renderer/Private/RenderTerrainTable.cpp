@@ -124,6 +124,13 @@ const char* RenderTerrainTable::ValidateDesc(const TerrainRenderDesc& desc) noex
         return "terrain LOD index, forced LOD or LOD bias is out of range";
     }
 
+    // LOD의 짝마다 하나다. 읽는 쪽이 LOD 수로 자리를 구한다.
+    const usize lods = static_cast<usize>(TerrainMaxLodIndex(subsection)) + 1;
+    if (!desc.mipToMipMaxDeltas.IsEmpty() &&
+        desc.mipToMipMaxDeltas.Size() != lods * (lods - 1) / 2) {
+        return "terrain mip-to-mip height delta count does not match the LOD count";
+    }
+
     // UE 불변식: 분포 나눔수 ≥ 1.01이라 분포² > 1이고 LOD0² >
     // LOD1²다(LandscapeRender.cpp:1548·1559).
     if (desc.lod1ScreenSizeSquared < 0.0f ||
@@ -520,10 +527,12 @@ void RenderTerrainTable::UpdateWorldOffsets(const RenderMaterialTable& materials
         }
 
         bool active = false;
+        bool animated = false;
         bool bounded = true;
         float extent = 0.0f;
         for (const RenderMaterialId id : row.desc.materials) {
             const RenderMaterial* const material = id.IsNull() ? nullptr : materials.Find(id);
+            animated = animated || (material != nullptr && material->traits.animatesPixelShape);
             if (material == nullptr || !material->traits.usesWpo) {
                 continue;
             }
@@ -538,6 +547,7 @@ void RenderTerrainTable::UpdateWorldOffsets(const RenderMaterialTable& materials
         const bool changed = row.worldOffsetExtent != extent;
         row.worldOffsetActive = active;
         row.worldOffsetExtent = extent;
+        row.animatesPixelShape = animated;
         if (changed) {
             SyncGpuRow(row, gpuScene);
         }

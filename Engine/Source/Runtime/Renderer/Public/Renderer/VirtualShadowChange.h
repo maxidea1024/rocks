@@ -20,6 +20,9 @@ struct VirtualShadowChange {
     bool touchesStatic = false;
     // 물체가 상자 밖에도 그려질 수 있다. 맵 전체를 버린다.
     bool unbounded = false;
+    // 그리지 못했던 물체를 이제 그릴 수 있다. 그려 둔 페이지에 물체가 빠져 있을 수 있으므로 변화를
+    // 미루는 광원(VirtualShadowMapList::IsFrozen)도 바로 버린다.
+    bool fillsHole = false;
 };
 
 } // namespace rocks::render

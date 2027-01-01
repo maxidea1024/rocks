@@ -73,7 +73,7 @@
 float3 MeshPassLimitWorldOffset(GpuSceneInstance instance, float3 offset) {
     float3 limited = GpuSceneClampWorldOffset(instance, offset);
 #if !MATERIAL_ALWAYS_EVALUATE_WPO
-    limited = GpuSceneEvaluatesWorldOffset(instance) ? limited : float3(0.0, 0.0, 0.0);
+    limited = GpuSceneEvaluatesWorldOffset(instance, MaterialPassWorldOffsetRange) ? limited : float3(0.0, 0.0, 0.0);
 #endif
     return limited;
 }

@@ -1,0 +1,41 @@
+// HZB를 다시 만들 페이지를 모은다(엔진 셰이더 타입 VirtualShadowSelectHzbCompute — Docs/Design/VirtualShadows 11.4절). 풀의
+// 페이지를 모두 훑어, HZB를 만든 뒤 Polyte가 원본에 그린 것을 목록에 넣고 만드는 CS의 간접 인자를 센다. CPU 기준은
+// VirtualShadowPageReference::BuildHzbPages다.
+//
+// root 상수 VirtualShadowHzb: virtualShadowHzbRun = (풀의 페이지 수, 풀의 가로 페이지 수, 화면의 마지막 고르기면 1, 0)
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Shared/VirtualShadowPageLayout.h"
+#include "/Engine/Generated/RendererShaders/VirtualShadowHzbConstants.rsh"
+#include "/Engine/Generated/RendererShaders/VirtualShadowHzbParameters.rsh"
+
+[numthreads(64, 1, 1)]
+void VirtualShadowSelectHzbCompute(uint3 dispatchId : SV_DispatchThreadID) {
+    const uint page = dispatchId.x;
+    if (page == 0u) {
+        virtualShadowHzbState.Store(0u, VirtualShadowHzbTiles);
+        virtualShadowHzbState.Store(8u, 1u);
+    }
+
+    if (page >= VirtualShadowHzb.virtualShadowHzbRun.x) {
+        return;
+    }
+
+    const uint record = page * VirtualShadowRecordWords;
+    const uint map = virtualShadowRecords.Load((record + VirtualShadowRecordMap) * 4u);
+    if (map == VirtualShadowNone) {
+        return;
+    }
+
+    const uint hzb = virtualShadowRecords.Load((record + VirtualShadowRecordHzb) * 4u);
+    if ((hzb & VirtualShadowHzbChanged) != 0u) {
+        const uint flags = virtualShadowMaps.Load((map * VirtualShadowMapWords + VirtualShadowMapFlags) * 4u);
+        const uint layer = (flags & VirtualShadowMapStaticLayer) != 0u ? VirtualShadowPoolStaticLayer
+                                                                      : VirtualShadowPoolDynamicLayer;
+        uint place = 0u;
+        virtualShadowHzbState.InterlockedAdd(4u, 1u, place);
+        virtualShadowHzbPages.Store(place * 4u, page | (layer << VirtualShadowHzbLayerShift));
+    } else if (hzb == VirtualShadowHzbPrevious && VirtualShadowHzb.virtualShadowHzbRun.z != 0u) {
+        // 원본을 지운 뒤 Polyte를 그리지 않았다. 옛 HZB를 남기면 물체가 매 프레임 헛되이 미뤄진다.
+        virtualShadowRecords.Store((record + VirtualShadowRecordHzb) * 4u, 0u);
+    }
+}

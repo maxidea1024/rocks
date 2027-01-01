@@ -1344,9 +1344,9 @@ inline constexpr uint32 InstanceListGroupSize = 128;
 inline constexpr uint32 IndirectArgsGroupSize = 64;
 // 판정 후보의 늘 보임 비트(WPO 인스턴스 — 27.3절)다. 하위 비트는 GPU Scene 행이다.
 inline constexpr uint32 InstanceCullAlwaysVisibleBit = 0x80000000u;
-// 간접 인자 template(indexCount, firstIndex, 묶음 시작, 묶음 수)과
+// 간접 인자 template(indexCount, firstIndex, 묶음 시작, 묶음의 항목 수, 항목마다 인스턴스 수)과
 // 인자(DrawIndexedIndirectArguments)의 uint 수다.
-inline constexpr uint32 IndirectArgsTemplateUints = 4;
+inline constexpr uint32 IndirectArgsTemplateUints = 5;
 inline constexpr uint32 IndirectArgsUints = 5;
 
 // HZB 텍스처 형식 퍼뮤테이션 값이다(HZB_FORMAT — 결정 RA6).

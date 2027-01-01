@@ -82,6 +82,22 @@ const InstanceGroupLods* InstanceLodSelection::Find(uint32 row) const noexcept {
     return at < groups_.Size() && groups_[at].row == row ? &groups_[at] : nullptr;
 }
 
+uint32 InstanceLodSelection::OrderOf(const InstanceGroupLods& group, uint32 slot) const noexcept {
+    const uint32 value = chunks_[group.firstChunk + slot / InstanceChunkSlots];
+    if (value < FirstMixed) {
+        return value;
+    }
+
+    const uint64* const slots = mixed_[value - FirstMixed].slots;
+    const uint32 bit = slot % InstanceChunkSlots;
+    uint32 order = 0;
+    while (order + 1 < RenderMaxInstanceLods && (slots[order] >> bit & 1) == 0) {
+        ++order;
+    }
+
+    return order;
+}
+
 Result<void> InstanceLodSelection::Select(const RenderScene& scene,
                                           Span<const InstanceLodCamera> cameras, uint64 cameraKey,
                                           uint64 frame, WorkerScheduler& scheduler,

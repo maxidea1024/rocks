@@ -197,6 +197,44 @@ TEST(RenderMeshTable_ClothSectionsAreValidated) {
           mesh->clothSections[1].mappingsOffset == render::RenderClothMappingBytes);
 }
 
+// 천도 정점의 움직임이다. 캐시 방식이 Rigid면 가상 그림자가 보는 번호는 오르지 않는다. 메시가
+// 바뀌면 오른다(Docs/Design/VirtualShadows 13.3절).
+TEST(RenderScene_ClothMotionAndShadowCacheBehavior) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
+    ClothTestMesh clothMesh;
+    const RenderMeshAdd meshAdds[] = {{ClothMeshId(0), clothMesh.desc}};
+    RenderInstanceAdd adds[] = {{ClothInstance(0), ClothInstanceDesc(ClothMeshId(0))},
+                                {ClothInstance(1), ClothInstanceDesc(ClothMeshId(0))}};
+    adds[1].desc.shadowCacheBehavior = render::RenderShadowCacheBehavior::Rigid;
+    RendererFramePacket added = ClothPacket();
+    added.changes.meshAdds = meshAdds;
+    added.changes.adds = adds;
+    REQUIRE(renderer.ApplyFrame(added, renderer.FrameNumber() + 1));
+    const RenderScene* scene = renderer.FindScene(ClothScene);
+    REQUIRE(scene != nullptr && scene->ShadowShapeFrame(1) == scene->LastFrame());
+
+    const ClothValues values(10.0f);
+    const RenderClothData data[] = {values.Data()};
+    const RenderClothUpdate updates[] = {{ClothInstance(0), data}, {ClothInstance(1), data}};
+    RendererFramePacket moved = ClothPacket();
+    moved.changes.clothUpdates = updates;
+    REQUIRE(renderer.ApplyFrame(moved, renderer.FrameNumber() + 1));
+    CHECK(scene->ShapeFrame(0) == scene->LastFrame() && scene->ShapeFrame(1) == scene->LastFrame());
+    CHECK(scene->ShadowShapeFrame(0) == scene->LastFrame());
+    CHECK(scene->ShadowShapeFrame(1) == scene->LastFrame() - 1);
+
+    render::RenderInstanceMeshUpdate swap;
+    swap.id = ClothInstance(1);
+    swap.mesh = ClothMeshId(0);
+    swap.sectionMaterials = TwoNullMaterials;
+    RendererFramePacket swapped = ClothPacket();
+    swapped.changes.meshUpdates = Span<const render::RenderInstanceMeshUpdate>(&swap, 1);
+    REQUIRE(renderer.ApplyFrame(swapped, renderer.FrameNumber() + 1));
+    CHECK(scene->ShadowShapeFrame(1) == scene->LastFrame());
+}
+
 // 장면: 천 갱신은 skinned·천 섹션 메시에만, 자료마다 메시 천 섹션 dataIndex·중복 없음·같은 길이·
 // requiredSimVertices 이상·유한한 값이어야 한다(위반이면 갱신 전체 무시). 첫 자료·teleport·정점 수
 // 변경은 이전 = 현재, 이번 프레임 갱신이면 이전 = 직전 현재, 갱신 없는 프레임은 이전 = 현재,

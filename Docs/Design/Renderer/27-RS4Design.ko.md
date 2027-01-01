@@ -50,6 +50,7 @@
 | 10 | 간추리기 F | velocity·base 항목, 비트 0 ∨ 1 → F 목록·인자 |
 | 11 | velocity·base pass(간접) | 지금과 같다 |
 
+- 반투명과 입자도 F 목록을 읽는다(27.10절).
 - 그림자 view는 바꾸지 않는다(V5 CPU, 직접 draw — 5.3절).
 - **2차는 보류 목록을 만들지 않는다.** 후보 전체로 dispatch하고(후보 수는 CPU가 안다) 1차 보임은 바로 돌아간다 — 간접 dispatch·원자 연산이 필요 없다.
 - **prepass를 끈 view**는 occlusion 허용이 거짓이라 1차가 모두 보임이고 4–8은 없다(base pass가 깊이를 쓴다). 그리기 경로는 같은 간접 draw다(코드 경로 하나).
@@ -81,7 +82,7 @@
 ### 27.7 그리기 기록
 
 - `DrawBatch`에 간접 칸(인자 그래프 버퍼, 첫 인자 위치)을 더한다. 있으면 section마다 `DrawIndexedIndirect(인자, 위치 + section × 20)`이고 루트 상수 offset은 지금과 같다. pass 접근에 인자 버퍼 `IndirectArgs`와 목록 버퍼 SRV를 더한다.
-- view의 depth·머티리얼 depth·velocity·base 묶음은 모두 간접이다. 그림자·디버그·self-test 직접 draw는 그대로다.
+- view의 depth·머티리얼 depth·velocity·base 묶음은 모두 간접이다. 반투명 쪽은 27.10절이다. 그림자·디버그·self-test 직접 draw는 그대로다.
 
 ### 27.8 시험(RS4c)
 
@@ -101,3 +102,44 @@
 ### 27.9 남는 것
 
 - RS-T11(WPO bounds는 53.5절 FU5에서 끝남): 그림자 view GPU culling, 여러 view 한 dispatch·multi-draw indirect(backend 최적화 — 15.2절), 인스턴스 occlusion query(UE `InstanceOcclusionQueryMask`).
+
+### 27.10 반투명과 입자의 간접 그리기(개정 929)
+
+상태: 구현 끝(2026-12-31). 실제 GPU에서는 아직 돌리지 않았다. 엔진 셰이더 둘이 바뀌어 다시 쿠킹해야 한다. 요청은 Plume PUR22다.
+
+지금은 깊이를 쓰는 메시와 지형만 판정 결과를 쓴다. 입자와 반투명 메시는 벽 뒤에 있어도 정점과 화소 일을 모두 한다. UE는 primitive 단위로 반투명도 버린다(`SceneVisibility.cpp:3318`). 효과는 대부분 반투명이라 "가림 판정 제외" 같은 설정도 이 일이 있어야 뜻이 있다.
+
+**판정은 이미 있다.** 입자 행과 반투명 메시 행도 V1 후보이고 GPU Scene에 bounds가 있어 표지가 나온다. 빠진 것은 그리기가 표지를 읽는 길이다. 셰이더 타입은 늘지 않고 `InstanceListSelect.rsf`와 `IndirectArgsBuild.rsf` 둘이 바뀐다.
+
+| 그리기 | 지금 | 바뀐 뒤 |
+|---|---|---|
+| 불투명·마스크 입자의 depth·base·velocity | 직접, 1차 depth에만 | P1·P2·F 목록의 간접 |
+| 반투명(순서·DOF 단계 전부, Modulate, holdout 누적), 굴절, 반투명 velocity, 물, Radia 앞층 | 직접 | F 목록의 간접 |
+| 그림자, custom depth, 편집 pass, Wireframe, 볼륨 안개·반투명 조명 볼륨 표지, 물 깊이 | 직접 | 그대로 |
+
+- **입자 항목.** 입자 묶음은 색인 목록이 `particleData`에 있어 `InstanceIndices`를 읽지 않는다. 지형처럼 묶음마다 **항목 하나**를 목록에 둔다(`InstanceBatch::listEntry`). 항목이 뽑히면 입자 전부를, 아니면 0개를 그린다. 그래서 인자 template에 다섯째 칸 "항목마다 인스턴스 수"를 더한다. 메시와 지형은 1, 입자는 묶음의 입자 수다. 인자의 `instanceCount`는 뽑힌 수 × 이 값이다.
+- **반투명 항목.** 반투명·굴절·물 묶음의 항목에도 후보 번호와 최종 묶음(F) 비트를 적는다. 후보 번호는 `MeshRows()` 순서로 센다(후보 목록과 같은 순서). 반투명 목록들은 지형 항목 바로 뒤에 있으므로 view 항목 범위가 거기까지 늘어난다. custom depth부터는 범위 밖이다.
+- **늘 뽑는 항목.** 새 비트 `InstanceCandidateAlwaysSelected`(bit 30)가 있으면 표지를 읽지 않고 뽑는다. 쓰는 곳은 셋이다. (가) 깊이를 보지 않는 `AfterMotionBlur` 반투명: 벽 뒤에 있어도 보여야 한다. (나) 반투명·굴절·물 지형과 편집 덧그리기: 지형 판정은 base 항목의 머티리얼로만 정점 이동을 보므로(`AppendTerrainCullEntries`) 이 머티리얼들에는 쓸 수 없다. (다) `MeshRows()`에 없는 행. 목록 버퍼를 하나만 묶을 수 있어, 이 항목들도 간접으로 그리고 늘 뽑는다.
+- **지형의 묶음 시작.** 지형 그리기의 `instanceOffset`은 LOD 블록 번호라 목록 자리가 아니다. 그래서 반투명 쪽 지형도 `DrawBatch::listEntry`에 묶음의 목록 자리를 적는다. 인자 template은 그 값을 읽는다.
+- **후보가 없는 view.** 보이는 메시 없이 지형 덧그리기만 있는 Wireframe view에는 항목은 있고 후보는 없다. 표지 버퍼를 아무도 쓰지 않으면 그래프가 읽기를 거부하므로, 후보가 없으면 1 하나를 올린다.
+- **순서.** 간추리기는 CPU 목록 순서를 지키고 묶음끼리 섞지 않으므로 뒤 → 앞 순서가 그대로다.
+- **항목을 두는 pass.** 간접으로 그리는 pass의 입자만 항목을 둔다. 항목 자리가 없으면 그리지 않고 다른 묶음처럼 센다(Error). 직접 그리는 pass의 입자는 지금처럼 자리를 쓰지 않아 목록이 차도 그린다.
+- `DrawBatch::direct`는 쓰는 곳이 없어져 지운다. 입자도 2차 depth prepass에 들어가므로 1차에서 가린 입자가 드러나는 프레임에 빠지지 않는다.
+
+**가림 판정 방식.** `RenderInstanceDesc::occlusionTest`(`RenderOcclusionTest`)를 더한다. 바꾸려면 인스턴스를 다시 추가한다(UE도 프록시를 다시 만든다).
+
+| 값 | 뜻 | UE `ENiagaraOcclusionQueryMode` |
+|---|---|---|
+| `Automatic`(기본) | 27.3절 규칙: 변위 한도가 없는 WPO나 custom depth면 판정하지 않는다 | `Default` |
+| `Never` | 판정하지 않는다. 가려져도 늘 그린다 | `AlwaysDisabled` |
+| `Always` | 위 예외 없이 판정한다. 깊이를 보지 않는 반투명도 가려지면 그리지 않는다. bounds가 맞는지는 부른 쪽 책임이다 | `AlwaysEnabled` |
+
+- `RenderScene::OcclusionExempt`가 이 값을 먼저 본다. Polyte 후보(`PolyteAlwaysVisible`)도 같은 함수를 읽는다.
+- `RenderSceneSubsystem::AddParticlePrimitive`가 셋째 인자로 받는다. 컴포넌트의 값이 바뀌면 Plume이 행을 빼고 다시 넣는다.
+- UE의 `Default`는 깊이를 보지 않는 머티리얼을 아직 따지지 않는다(`NiagaraComponent.cpp:544`의 TODO). 가려지면 안 되는 효과가 사라지는 분명한 결함이라 여기서는 (가)로 막는다. 메시는 UE도 막는다(`SkeletalMeshSceneProxy.cpp:1458`). UE는 primitive 전체를 빼지만 여기서는 그 묶음만 뺀다.
+
+**남는 한계.** 판정은 V1과 같이 물체의 bounds 하나로 한다. 입자마다 따로 판정하지 않는다. occlusion을 허용하지 않은 view(27.5절)에서는 모두 그린다. `traits.disableDepthTest`는 렌더러가 아직 구현하지 않았다. 구현할 때 (가)에 더한다.
+
+**시험.**
+- CPU: 묶음마다 항목 하나와 template 다섯째 칸, 후보 번호(Polyte 행이 빠진 `MeshRows()`와 묶음 행이 섞인 경우), 항목 범위가 반투명 목록까지 이어짐, 늘 뽑는 항목 셋, 둘째 view의 지형 물, 후보 없는 Wireframe view, `occlusionTest` 셋 × (WPO·custom depth·보통) 표, 목록이 찼을 때 센 수. 기록 장치의 렌더러는 머티리얼 pass를 그리지 않으므로 반투명 pass의 간접 draw는 장면 PT가 본다.
+- GPU: `InstanceCullingSelfTest`의 합성 묶음에 항목마다 인스턴스 수가 1이 아닌 묶음과 늘 뽑는 항목을 더해 목록과 인자를 CPU 기대와 대조한다. 장면 PT에는 bounds만 벽 뒤에 있고 입자는 벽 앞에 있는 물체 둘(`Automatic`, `Never`)을 둔다. 물체마다 불투명 입자와 반투명 입자를 그린다. 첫 프레임은 지난 HZB가 없어 모두 보이고, 둘째 프레임은 `Automatic`의 둘만 사라져야 한다.

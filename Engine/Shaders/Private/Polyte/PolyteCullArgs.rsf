@@ -8,7 +8,8 @@ void PolyteCullArgsCompute() {
     const bool post = PolyteIsPost();
     uint threads = 0u;
     if (kind == PolyteArgsPostInstances) {
-        threads = polyteState.Load(PolyteStatePostInstances * 4u);
+        // 가상 그림자에서는 센 수가 목록의 용량을 넘을 수 있다.
+        threads = min(polyteState.Load(PolyteStatePostInstances * 4u), PolyteCull.polyteShadowPool.z);
         // 래스터는 Post에서 더해진 것만 다시 그린다.
         polyteState.Store2(PolyteStateMainSoftware * 4u, polyteState.Load2(PolyteStateSoftware * 4u));
         polyteState.Store(PolyteStateMainHardwareVoxels * 4u, polyteState.Load(PolyteStateHardwareVoxels * 4u));
