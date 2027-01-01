@@ -13,7 +13,7 @@ TEST(DedicatedServerArguments_DefaultsRunUntilStopped) {
     REQUIRE(parsed);
     CHECK(parsed.Value().frames == 0 && parsed.Value().configPath == nullptr);
     CHECK(parsed.Value().metricsPath.IsEmpty() && parsed.Value().levelsPath.IsEmpty());
-    CHECK(parsed.Value().bots.IsEmpty());
+    CHECK(parsed.Value().bots.IsEmpty() && !parsed.Value().exitsOnInputEnd);
 }
 
 // 배포한 서버는 이 인자를 모른다.
@@ -38,7 +38,7 @@ TEST(DedicatedServerArguments_ReadsKnownArguments) {
         "--set=net.tick.rate=30",  "--frames",           "120",
         "--trace=default",         "--config",           "Server.json5",
         "--device-profile=Server", "--net-metrics-file", "Saved/metrics.jsonl",
-        "--net-levels-file",       "Saved/levels.json"};
+        "--net-levels-file",       "Saved/levels.json",  "--exit-on-input-end"};
     StringView rejected;
     auto parsed = ParseDedicatedServerArguments(arguments, rejected);
     REQUIRE(parsed);
@@ -46,7 +46,7 @@ TEST(DedicatedServerArguments_ReadsKnownArguments) {
     CHECK(StringView(parsed.Value().configPath) == StringView("Server.json5"));
     CHECK(parsed.Value().metricsPath == StringView("Saved/metrics.jsonl"));
     CHECK(parsed.Value().levelsPath == StringView("Saved/levels.json"));
-    CHECK(rejected.IsEmpty());
+    CHECK(parsed.Value().exitsOnInputEnd && rejected.IsEmpty());
 }
 
 TEST(DedicatedServerArguments_RejectsUnknownAndIncomplete) {

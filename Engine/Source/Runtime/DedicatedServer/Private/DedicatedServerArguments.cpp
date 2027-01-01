@@ -60,6 +60,9 @@ Result<DedicatedServerArguments> ParseDedicatedServerArguments(Span<const String
                 continue;
             }
 #endif
+        } else if (argument == StringView("--exit-on-input-end")) {
+            parsed.exitsOnInputEnd = true;
+            continue;
         } else if (IsBootArgument(argument)) {
             continue;
         }
