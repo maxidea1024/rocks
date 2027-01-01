@@ -329,8 +329,8 @@ internal sealed class PortablePaths
     }
 }
 
-/// <summary>Prepare 결과다. Plan은 요청이 바뀌지 않았을 때(BuildInfo 대상 없음) 다시 세우지 않으려고 넘기는 1단계 계획이다.</summary>
-internal sealed record BuildInfoPreparation(NativeBuildRequest Request, NativePlan? Plan, FileDigests Digests,
+/// <summary>Prepare 결과다. Request는 BuildInfo 정의 TU를 더한 요청이고 Plan은 그 계획이다(BuildInfo 대상이 없으면 받은 요청과 그 계획이다).</summary>
+internal sealed record BuildInfoPreparation(NativeBuildRequest Request, NativePlan Plan, FileDigests Digests,
     string? ToolchainFingerprint, IReadOnlyDictionary<string, string> ToolBuildIds);
 
 /// <summary>
@@ -346,7 +346,8 @@ internal static class BuildInfoGenerator
 
     public static string DirectoryOf(string output) => Path.Combine(output, DirectoryName);
 
-    public static BuildInfoPreparation Prepare(NativeBuildRequest request)
+    /// <summary>phase가 있으면 안쪽 구간이 끝날 때마다 그 이름으로 부른다(빌드 증거의 구간별 시간).</summary>
+    public static BuildInfoPreparation Prepare(NativeBuildRequest request, Action<string>? phase = null)
     {
         string output = request.OutputDirectory;
         string directory = DirectoryOf(output);
@@ -368,7 +369,10 @@ internal static class BuildInfoGenerator
         }
 
         var digests = new FileDigests();
+        RememberPlanInputs(request, digests);
+        phase?.Invoke("build-info.inputs");
         NativePlan plan = ActionGraph.Create(request);
+        phase?.Invoke("build-info.graph");
         // 정의 헤더는 manifest의 입력(내용 해시)이다. 읽기 전에 쓴다 — 엔진도 최종 계획의 생성 파일을 다시 쓰고, 같으면 건드리지 않는다.
         foreach (PlannedFile file in plan.GeneratedFiles)
         {
@@ -401,20 +405,22 @@ internal static class BuildInfoGenerator
         byte[] fingerprint = SHA256.HashData(Encoding.UTF8.GetBytes(canonical));
         string fingerprintHex = Convert.ToHexStringLower(fingerprint);
         // 모든 manifest를 먼저 만든다. 입력을 읽지 못하면 아무 출력도 바꾸지 않는다.
-        var manifests = new SortedDictionary<string, byte[]>(StringComparer.Ordinal);
+        var manifests = new SortedDictionary<string, Utf8Content>(StringComparer.Ordinal);
         foreach (string target in targets)
         {
-            manifests.Add(target, Encoding.UTF8.GetBytes(Manifest(request, plan, target, fingerprintHex, digests)));
+            manifests.Add(target, Manifest(request, plan, target, fingerprintHex, digests));
         }
+
+        phase?.Invoke("build-info.manifest");
 
         // 쓰기 순서는 실행 파일마다 cpp → txt, 마지막에 ToolchainFingerprint.txt다. 중간에 실패해도(예외는 빌드를 멈춘다) 각 파일은
         // AtomicFile로 통째 교체되고, 다음 Prepare가 같은 입력에서 같은 내용을 다시 계산해 WriteIfChanged로 맞춘다. 생성 TU의 액션
         // key는 cpp 내용이므로 낡은 ID가 다음 빌드에 남지 않는다.
         var ids = new Dictionary<string, string>(StringComparer.Ordinal);
         var sources = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach ((string target, byte[] manifest) in manifests)
+        foreach ((string target, Utf8Content manifest) in manifests)
         {
-            byte[] id = SHA256.HashData(manifest);
+            byte[] id = manifest.Sha256();
             string source = Path.Combine(directory, target + ".BuildInfo.cpp");
             AtomicFile.WriteIfChanged(source, Encoding.ASCII.GetBytes(Source(target, fingerprint, id, engineVersion, request.Target,
                 request.ScriptPolicies, request.Configuration)));
@@ -443,12 +449,45 @@ internal static class BuildInfoGenerator
             sources = hosted;
         }
 
-        var injected = request with
+        phase?.Invoke("build-info.write");
+        // 정의 TU를 더한 모듈만 다시 계획한다(Docs/Design/BuildReuse 9.8절).
+        (NativeBuildRequest injected, NativePlan extended) = ActionGraph.AddSources(request, plan, sources);
+        return new(injected, extended, digests, fingerprintHex, ids);
+    }
+
+    // 계획이 읽는 소스의 해시와 include 디렉터리의 헤더 목록을 계획보다 먼저 읽어 둔다. 계획은 소스의 첫 #include 앞, 소스 크기, 헤더의 존재로 묶음과
+    // PCH를 정하고, 뒤에서 그 계획을 다시 쓴다(ActionGraph.AddSources). 계획이 읽은 뒤에 바뀐 파일은 빌드 끝의 값이 여기서 읽은 값과 달라
+    // "빌드 중 입력이 바뀌었다"로 실패한다. 읽지 못하는 파일은 두고, 계획이나 매니페스트가 까닭을 알린다.
+    private static void RememberPlanInputs(NativeBuildRequest request, FileDigests digests)
+    {
+        var modules = new Dictionary<string, NativeModuleInput>(StringComparer.OrdinalIgnoreCase);
+        foreach (NativeModuleInput module in request.Modules)
         {
-            Modules = request.Modules.Select(module => sources.TryGetValue(module.Name, out string? source)
-                ? module with { Sources = [.. module.Sources, source] } : module).ToArray()
-        };
-        return new(injected, null, digests, fingerprintHex, ids);
+            modules.TryAdd(module.Name, module);
+        }
+
+        foreach (string name in LinkClosure.Reachable(request.Targets.Count == 0 ? modules.Keys : request.Targets, modules))
+        {
+            NativeModuleInput module = modules[name];
+            foreach (string path in module.PublicIncludeDirectories.Concat(module.PrivateIncludeDirectories).Concat(module.Sources).Concat(module.ReflectionSources))
+            {
+                string full = DirectoryPath.Full(path, request.RootDirectory);
+                try
+                {
+                    if (File.Exists(full))
+                    {
+                        digests.Normalized(full);
+                    }
+                    else if (Directory.Exists(full))
+                    {
+                        digests.Tree(full, true, request.OutputDirectory, request.RootDirectory);
+                    }
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
+        }
     }
 
     /// <summary>
@@ -465,7 +504,7 @@ internal static class BuildInfoGenerator
     /// 실행 파일 하나의 manifest다(8.1절 형식). 액션은 (종류, Compile이면 소스 키·나머지는 모듈 이름)의 ordinal 순, 인자는 원래
     /// 순서, 입력은 키 ordinal 순(같은 키는 원래 경로 UTF-8 byte 순)·경로 중복 제거다.
     /// </summary>
-    internal static string Manifest(NativeBuildRequest request, NativePlan plan, string executable, string fingerprintHex,
+    internal static Utf8Content Manifest(NativeBuildRequest request, NativePlan plan, string executable, string fingerprintHex,
         FileDigests digests)
     {
         EngineVersion engineVersion = RequireEngineVersion(request);
@@ -499,11 +538,53 @@ internal static class BuildInfoGenerator
 
         string[] rootStrings = new[] { root, output, request.SdkDirectory }.Where(value => value is not null)
             .Select(value => Path.TrimEndingDirectorySeparator(DirectoryPath.Full(value!))).ToArray();
-        var blocks = new List<(string Kind, string Order, string Module, string Text)>();
-        void AddBlock(string kind, string id, string order, NativeModuleInput module, List<string> arguments)
+        void RequirePortable(string normalized, string id, string argument)
+        {
+            foreach (string rootString in rootStrings)
+            {
+                if (ContainsHostPath(normalized, rootString, OperatingSystem.IsWindows()))
+                {
+                    throw new InvalidOperationException($"BuildInfo: {id} argument '{argument}' still contains the host path {rootString} " +
+                        "after normalization; add the argument form to the BuildInfo path normalization.");
+                }
+            }
+        }
+
+        // 한 모듈의 논리 명령이 함께 쓰는 앞부분의 줄이다. 소스마다 다시 만들지 않는다 — include가 수백 개라 큰 타깃에서 이 줄만 백 MB를
+        // 넘는다(Docs/Design/BuildReuse 9.9절). 툴체인 인자가 앞부분 안에 다 있지 않거나 object 인자가 들어 있으면 null이고, 부르는 쪽이
+        // 명령 전체를 하나씩 적는다.
+        var sharedLines = new Dictionary<IReadOnlyList<string>, byte[]?>(ReferenceEqualityComparer.Instance);
+        byte[]? SharedLines(LogicalCompile compile, NativeModuleInput module, IReadOnlyList<string> common)
+        {
+            if (!sharedLines.TryGetValue(common, out byte[]? made))
+            {
+                int position = module.AdditionalCompileArguments.Count;
+                if (position + toolchain.CompileArguments.Count <= common.Count && !common.Any(objectSources.ContainsKey))
+                {
+                    List<string> arguments = [.. common];
+                    RemoveSubsequence(arguments, position, toolchain.CompileArguments, compile.Action);
+                    var text = new StringBuilder();
+                    foreach (string argument in arguments)
+                    {
+                        string normalized = NormalizeArgument(argument, paths);
+                        RequirePortable(normalized, compile.Action, argument);
+                        text.Append("arg: ").Append(normalized).Append('\n');
+                    }
+
+                    made = Encoding.UTF8.GetBytes(text.ToString());
+                }
+
+                sharedLines.Add(common, made);
+            }
+
+            return made;
+        }
+
+        // Shared는 머리 줄과 Text 사이에 드는 줄이다(앞부분을 함께 쓰는 논리 명령만).
+        var blocks = new List<(string Kind, string Order, string Module, byte[]? Shared, string Text)>();
+        void AddBlock(string kind, string id, string order, NativeModuleInput module, IReadOnlyList<string> arguments, byte[]? shared = null)
         {
             var text = new StringBuilder();
-            text.Append("action: ").Append(kind).Append(' ').Append(order).Append('\n');
             // archive·link의 object 인자는 원본 소스 키 목록(obj:<소스 키>, ordinal 순)으로 대신 적는다(8.7절). 묶음 object는 구성이
             // 바뀌면 이름과 개수가 바뀌므로, 물리 object가 아니라 그 object들이 담는 원본 소스의 집합을 적어야 유니티 모드와 묶음 구성이
             // ID를 바꾸지 않는다. 목록은 첫 object 인자의 자리에 둔다.
@@ -520,15 +601,7 @@ internal static class BuildInfoGenerator
                 }
 
                 string normalized = NormalizeArgument(argument, paths);
-                foreach (string rootString in rootStrings)
-                {
-                    if (ContainsHostPath(normalized, rootString, OperatingSystem.IsWindows()))
-                    {
-                        throw new InvalidOperationException($"BuildInfo: {id} argument '{argument}' still contains the host path {rootString} " +
-                            "after normalization; add the argument form to the BuildInfo path normalization.");
-                    }
-                }
-
+                RequirePortable(normalized, id, argument);
                 lines.Add(normalized);
             }
 
@@ -543,7 +616,7 @@ internal static class BuildInfoGenerator
                 text.Append("arg: ").Append(line).Append('\n');
             }
 
-            blocks.Add((kind, order, module.Name, text.ToString()));
+            blocks.Add((kind, order, module.Name, shared, text.ToString()));
         }
 
         // compile 부분은 물리 action이 아니라 원본 소스마다의 논리 명령으로 만든다(Docs/Design/UnityBuildPch.ko.md 8.7절 — 유니티 모드,
@@ -551,6 +624,12 @@ internal static class BuildInfoGenerator
         foreach (LogicalCompile compile in plan.LogicalCompiles.Where(compile => reached.Contains(compile.Module)))
         {
             NativeModuleInput module = modules[compile.Module];
+            if (compile.Arguments is SharedArguments joined && SharedLines(compile, module, joined.Common) is byte[] shared)
+            {
+                AddBlock("Compile", compile.Action, paths.Key(compile.Source), module, joined.Own, shared);
+                continue;
+            }
+
             List<string> arguments = compile.Arguments.ToList();
             RemoveSubsequence(arguments, module.AdditionalCompileArguments.Count, toolchain.CompileArguments, compile.Action);
             AddBlock("Compile", compile.Action, paths.Key(compile.Source), module, arguments);
@@ -690,18 +769,26 @@ internal static class BuildInfoGenerator
         manifest.Append("host-dependent: ").Append(paths.HostDependent ? "yes" : "no").Append('\n');
         manifest.Append("script-policy: eval=").Append(request.ScriptPolicies.AllowsEval(request.Configuration) ? "yes" : "no")
             .Append(";external-modules=").Append(request.ScriptPolicies.Access(request.Configuration)).Append('\n');
+        var content = new Utf8Content();
+        content.Append(manifest.ToString());
         foreach (var block in blocks.OrderBy(block => block.Kind, StringComparer.Ordinal).ThenBy(block => block.Order, StringComparer.Ordinal)
             .ThenBy(block => block.Module, StringComparer.Ordinal))
         {
-            manifest.Append(block.Text);
+            content.Append("action: " + block.Kind + " " + block.Order + "\n");
+            if (block.Shared is not null)
+            {
+                content.AppendShared(block.Shared);
+            }
+
+            content.Append(block.Text);
         }
 
         foreach (var line in lines)
         {
-            manifest.Append(line.Text);
+            content.Append(line.Text);
         }
 
-        return manifest.ToString();
+        return content;
     }
 
     /// <summary>

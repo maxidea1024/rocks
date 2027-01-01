@@ -284,7 +284,7 @@ internal static class PchTests
         Check(SourceWorkingSet.ParsePorcelain(porcelain).SequenceEqual(
                 ["src/a.cpp", "new file.cpp", "added.cpp", "renamed.cpp", "conflict.cpp", "type.cpp", "copy.cpp", "both.cpp"]) &&
             SourceWorkingSet.ParsePorcelain("").Count == 0, "porcelain status parsing");
-        foreach (string malformed in new[] { "M\0", "XYZ\0", " Mmissing-space\0" })
+        foreach (string malformed in new[] { "M\0", "XYZ\0", " Mmissing-space\0", "R  renamed.cpp\0" })
         {
             try
             {
@@ -337,6 +337,10 @@ internal static class PchTests
         Check(BatchMembers(ActionGraph.Create(Working(paired))).Contains(members[3]), "a paired header name that is not unique in the module must not separate its source");
         File.Delete(duplicate);
         Directory.Delete(Path.GetDirectoryName(duplicate)!);
+        // 출력 아래 파일은 작업 파일이 아니다. 출력과 이름이 비슷한 폴더는 그대로 센다.
+        string beside = Path.Combine(fixture, "output", "a.cpp");
+        Check(SourceWorkingSet.WithoutOutputs(new HashSet<string> { members[2], Path.Combine(build.OutputDirectory, "Generated", "a.h"), beside }, build.OutputDirectory)
+            .SetEquals([members[2], beside]), "build outputs are not working files");
         // 유니티를 끄면 작업 파일 집합은 쓰이지 않는다.
         Check(ActionGraph.Create(Working(members[2]) with { Unity = false }).AdaptiveSeparated == 0, "--unity off ignores the working set");
 
@@ -352,7 +356,7 @@ internal static class PchTests
                 File.WriteAllText(file.Path, file.Content);
             }
 
-            return BuildInfoGenerator.Manifest(input, plan, "AdaptApp", new string('0', 64), new FileDigests());
+            return BuildInfoGenerator.Manifest(input, plan, "AdaptApp", new string('0', 64), new FileDigests()).ToString();
         }
 
         Check(Manifest(versioned) == Manifest(versioned with { WorkingSet = new HashSet<string>(NativeToolchains.PathComparer) { members[2] } }),
@@ -386,6 +390,37 @@ internal static class PchTests
         string untracked = writeRepository("sub dir/untracked 파일.cpp", "int Untracked();\n");
         IReadOnlySet<string> found = await SourceWorkingSet.QueryAsync(repository, null, CancellationToken.None);
         Check(found.SetEquals([tracked, untracked]) && !found.Contains(clean), "git working files: " + string.Join(", ", found));
+        // 빌드 증거를 시작할 때 받은 status를 다시 쓴다. 그 뒤 메타 단계가 git이 무시하지 않는 출력 폴더에 파일을 만들고 바꿔도 다시 물은 것과 같은
+        // 작업 파일이다. 출력을 빼지 않으면 생성 앞뒤의 답이 다르다.
+        string generated = Path.Combine(repository, "out", "fixture");
+        string kept = writeRepository("out/fixture/Generated/kept.generated.h", "#pragma once\n");
+        BuildEvidence evidence = await BuildEvidence.StartAsync(repository, "fixture");
+        Check(evidence.GitStatusAtStart is not null, "the evidence must keep the git status of its start");
+        File.WriteAllText(kept, "#pragma once\n#define CHANGED 1\n");
+        string created = writeRepository("out/fixture/Generated/created.generated.h", "#pragma once\n");
+        IReadOnlySet<string> asked = await SourceWorkingSet.QueryAsync(repository, null, CancellationToken.None);
+        IReadOnlySet<string> atStart = await SourceWorkingSet.QueryAsync(repository, null, CancellationToken.None, status: evidence.GitStatusAtStart);
+        Check(asked.Contains(created) && !atStart.Contains(created) && atStart.Contains(kept) &&
+            SourceWorkingSet.WithoutOutputs(atStart, generated).SetEquals(SourceWorkingSet.WithoutOutputs(asked, generated)) &&
+            SourceWorkingSet.WithoutOutputs(atStart, generated).SetEquals([tracked, untracked]),
+            "the status of the start must give the same working files after the metadata step wrote its outputs");
+        // 받은 status가 있으면 엔진이 git을 부르지 않는다: 작업 사본이 깨끗해도 status에 적힌 소스를 분리한다.
+        string[] batched = [.. Enumerable.Range(0, 4).Select(index => writeRepository($"batch/part{index}.cpp", $"int Part{index}() noexcept {{ return {index}; }}\n"))];
+        NativeBuildRequest given = build with
+        {
+            RootDirectory = repository,
+            OutputDirectory = generated,
+            Modules = [new() { Name = "GivenLib", Sources = batched, Unity = UnityMode.On, UnityAnchorFiles = int.MaxValue }],
+            Targets = ["GivenLib"],
+            Adaptive = true,
+            PlanOnly = true
+        };
+        Check((await new NativeBuildEngine().BuildAsync(given with { WorkingCopyStatus = " M batch/part1.cpp\0" })).AdaptiveSeparated == 1 &&
+            (await new NativeBuildEngine().BuildAsync(given with { WorkingCopyStatus = "" })).AdaptiveSeparated == 0 &&
+            (await new NativeBuildEngine().BuildAsync(given)).AdaptiveSeparated == batched.Length, "the engine must use the given status and ask git without one");
+        // 아래 검사는 처음의 작업 파일 둘만 기대한다.
+        Directory.Delete(Path.Combine(repository, "out"), true);
+        Directory.Delete(Path.Combine(repository, "batch"), true);
         // symlink(Windows는 junction)를 거친 철자로 물어도 그 철자의 경로다. git --show-toplevel은 링크를 푼 실제 경로를 내므로
         // 그것을 루트로 쓰면 소스 철자와 갈린다(macOS 임시 폴더 /var → /private/var).
         string linked = Path.Combine(root, "adaptive git link");

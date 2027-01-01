@@ -30,7 +30,8 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
     public static bool VanishedDuringScan(Exception error, string directory) =>
         error is (DirectoryNotFoundException or UnauthorizedAccessException) && !Directory.Exists(directory);
 
-    public static SourceSnapshot Capture(string root)
+    /// <summary>저장소 입력의 snapshot을 찍는다. phase가 있으면 안쪽 구간이 끝날 때마다 그 이름(files·hashes)으로 부른다.</summary>
+    public static SourceSnapshot Capture(string root, Action<string>? phase = null)
     {
         root = Path.GetFullPath(root);
         if (!Directory.Exists(root))
@@ -61,6 +62,7 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
         VisitIdentities(root);
         files = files.DistinctBy(file => file.Path, OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
             .OrderBy(file => Relative(file.Path), StringComparer.Ordinal).ToList();
+        phase?.Invoke("files");
         // 파일 내용 해시는 정체(크기·수정 시각)가 같으면 기억한 값이다(FileHashCache.SourceSnapshots — 빌드마다 저장소 전체를 다시 읽던 비용).
         FileHashCache.SourceSnapshots.Attach(Path.Combine(root, "out", ".rocks-source-hashes.json"));
         using IncrementalHash digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -72,6 +74,7 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
             digest.AppendData(Convert.FromHexString(hash));
         }
 
+        phase?.Invoke("hashes");
         return new("sha256(path-NUL-sha256(file))", Convert.ToHexStringLower(digest.GetHashAndReset()), files.Count);
 
         void VisitIdentities(string directory)
@@ -253,11 +256,14 @@ public sealed class BuildEvidence
     private string? runnerReport;
     private long testsStartedUnixNs;
     private bool finished;
+    // 상태를 받지 못해도 빌드는 계속한다(증거에 까닭을 남긴다). 그래서 오래 기다리지 않는다.
+    private static readonly TimeSpan GitTimeout = TimeSpan.FromSeconds(30);
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true };
 
     private BuildEvidence(string root, string preset, IReadOnlyDictionary<string, string?>? environment,
-        SourceSnapshot source, GitSnapshot git)
+        SourceSnapshot source, GitSnapshot git, string? gitStatus)
     {
+        GitStatusAtStart = gitStatus;
         this.root = root;
         this.environment = environment;
         OutputDirectory = Path.Combine(root, "out", preset);
@@ -278,13 +284,20 @@ public sealed class BuildEvidence
     /// <summary>실행을 시작할 때 찍은 저장소 소스 snapshot이다(여러 빌드가 같은 입력으로 돌았는지 비교한다 — 다중 구성 SDK 내보내기).</summary>
     public SourceSnapshot SourceBefore => document.SourceBefore;
 
+    /// <summary>
+    /// 실행을 시작할 때 받은 <c>git status --porcelain=v1 -z --untracked-files=all</c> 출력이다. 받지 못했으면(git 작업 사본이 아님, 제한 시간 등)
+    /// null이다. 같은 실행이 작업 파일을 구할 때 git을 다시 부르지 않게 한다.
+    /// </summary>
+    public string? GitStatusAtStart { get; }
+
     /// <summary>있으면 <see cref="FinishAsync"/>가 구간별 시간을 한 줄로 알린다(<see cref="BuildPhases.Summary"/>).</summary>
     public BuildPhases? Phases { get; set; }
 
     public string EvidencePath => Path.Combine(OutputDirectory, "build-evidence.json");
 
+    // phases가 있으면 소스 snapshot의 안쪽 구간(prepare.source-snapshot.*)을 거기에 적는다.
     public static async Task<BuildEvidence> StartAsync(string root, string preset,
-        IReadOnlyDictionary<string, string?>? environment = null, CancellationToken cancellationToken = default)
+        IReadOnlyDictionary<string, string?>? environment = null, CancellationToken cancellationToken = default, BuildPhases? phases = null)
     {
         if (string.IsNullOrEmpty(preset) || Path.IsPathRooted(preset) ||
             preset.Replace('\\', '/').Split('/').Any(part => part is "" or "." or ".." ||
@@ -312,7 +325,7 @@ public sealed class BuildEvidence
             testsStatus = "NOT RUN",
             startedUnixNs = started
         }, Json));
-        SourceSnapshot source = SourceSnapshot.Capture(root);
+        SourceSnapshot source = SourceSnapshot.Capture(root, name => phases?.Mark("prepare.source-snapshot." + name));
         AtomicFile.WriteIfChanged(Path.Combine(output, "build-evidence.json"), JsonSerializer.SerializeToUtf8Bytes(new
         {
             schema = 2,
@@ -322,8 +335,9 @@ public sealed class BuildEvidence
             sourceBefore = source,
             startedUnixNs = started
         }, Json));
-        GitSnapshot git = await CaptureGitAsync(root, environment, cancellationToken);
-        return new(root, preset, environment, source, git);
+        (GitSnapshot git, string? gitStatus) = await CaptureGitAsync(root, environment, cancellationToken);
+        phases?.Mark("prepare.source-snapshot.git");
+        return new(root, preset, environment, source, git, gitStatus);
     }
 
     public void SetConfiguration(string configuration, string target, string? sanitizer,
@@ -429,10 +443,10 @@ public sealed class BuildEvidence
         EnsureOpen();
         finished = true;
         string? snapshotError = null;
-        long snapshotStart = Stopwatch.GetTimestamp();
+        Phases?.Skip();
         try
         {
-            document.SourceAfter = SourceSnapshot.Capture(root);
+            document.SourceAfter = SourceSnapshot.Capture(root, name => Phases?.Mark("finish.source-snapshot." + name));
             document.SourceStableDuringRun = document.SourceBefore == document.SourceAfter;
         }
         catch (Exception captureError) when (captureError is IOException or UnauthorizedAccessException)
@@ -441,11 +455,12 @@ public sealed class BuildEvidence
             snapshotError = "Cannot capture final source inputs: " + captureError.Message;
         }
 
-        document.GitAfter = await CaptureGitAsync(root, environment, cancellationToken);
+        (document.GitAfter, _) = await CaptureGitAsync(root, environment, cancellationToken);
         document.FinishedUnixNs = UnixNanoseconds(DateTime.UtcNow);
         if (Phases is not null)
         {
-            document.Steps.Add(new("finish.source-snapshot", ["finish.source-snapshot"], 0, Stopwatch.GetElapsedTime(snapshotStart).Ticks * 100, "PASS", false));
+            Phases.Mark("finish.source-snapshot.git");
+            document.Steps.AddRange(Phases.Take());
             Console.WriteLine(BuildPhases.Summary(Phases.Elapsed, document.Steps));
         }
 
@@ -519,53 +534,40 @@ public sealed class BuildEvidence
 
     private static long UnixNanoseconds(DateTime value) => checked((value.ToUniversalTime().Ticks - DateTime.UnixEpoch.Ticks) * 100);
 
-    private static async Task<GitSnapshot> CaptureGitAsync(string root,
+    // git 상태와, status를 받았으면 그 출력(-z)이다. 항목은 git이 -z 없이 내는 것과 같은 모양이되 경로를 따옴표로 감싸지 않는다(한글 경로를 읽을 수 있다).
+    private static async Task<(GitSnapshot Snapshot, string? Status)> CaptureGitAsync(string root,
         IReadOnlyDictionary<string, string?>? environment, CancellationToken cancellationToken)
     {
-        string? head = null, headError = null, statusError = null;
-        bool? dirty = null;
+        (string? head, string? headError) = await RunGitAsync(["rev-parse", "HEAD"]);
+        (string? status, string? statusError) = await RunGitAsync(["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
         string[] entries = [];
-        foreach (bool status in new[] { false, true })
+        if (status is not null)
         {
             try
             {
-                ProcessResult result = await ProcessRunner.RunAsync(new("git", status ?
-                    ["-C", root, "status", "--porcelain=v1", "--untracked-files=all"] : ["-C", root, "rev-parse", "HEAD"],
-                    root, environment, Timeout: TimeSpan.FromSeconds(30)), cancellationToken);
-                if (result.ExitCode != 0)
-                {
-                    if (status)
-                    {
-                        statusError = result.StdErr.Trim();
-                    }
-                    else
-                    {
-                        headError = result.StdErr.Trim();
-                    }
-                }
-                else if (status)
-                {
-                    entries = result.StdOut.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
-                    dirty = entries.Length != 0;
-                }
-                else
-                {
-                    head = result.StdOut.Trim();
-                }
+                entries = [.. GitStatus.Parse(status).Select(entry => $"{entry.Staged}{entry.Unstaged} " +
+                    (entry.OriginalPath is null ? entry.Path : $"{entry.OriginalPath} -> {entry.Path}"))];
             }
-            catch (Exception error) when (error is IOException or System.ComponentModel.Win32Exception or TimeoutException)
+            catch (InvalidDataException error)
             {
-                if (status)
-                {
-                    statusError = error.Message;
-                }
-                else
-                {
-                    headError = error.Message;
-                }
+                (status, statusError) = (null, error.Message);
             }
         }
 
-        return new(head, dirty, entries, headError, statusError);
+        return (new(head?.Trim(), status is null ? null : entries.Length != 0, entries, headError, statusError), status);
+
+        async Task<(string? Output, string? Error)> RunGitAsync(string[] arguments)
+        {
+            try
+            {
+                ProcessResult result = await ProcessRunner.RunAsync(new("git", ["-C", root, .. arguments], root, environment, Timeout: GitTimeout),
+                    cancellationToken);
+                return result.ExitCode == 0 ? (result.StdOut, null) : (null, result.StdErr.Trim());
+            }
+            catch (Exception error) when (error is IOException or System.ComponentModel.Win32Exception or TimeoutException)
+            {
+                return (null, error.Message);
+            }
+        }
     }
 }

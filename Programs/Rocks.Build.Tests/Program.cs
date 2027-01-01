@@ -160,6 +160,9 @@ try
             case "buildinfo":
                 await BuildInfoTests.RunAsync(request, root, Pass);
                 break;
+            case "plan-reuse":
+                PlanReuseTests.Run(request, root, Pass);
+                break;
             case "ispc":
                 await IspcTests.RunAsync(request, root, Pass);
                 break;
@@ -223,7 +226,7 @@ try
                 break;
             default:
                 throw new ArgumentException(
-                    $"Unknown test group '{group}'. Groups: core, dependency, step-records, file-identity, action-limits, unity, pch, dynamic, module-table, modular, buildinfo, ispc, plugins, ownership, action-order, record-checkpoints, include-check, publish, c-language, target-kinds, descriptors, unity-profile, windows-headers, ide-plan, project-files, windows-environment, android-package, ios-package.");
+                    $"Unknown test group '{group}'. Groups: core, dependency, step-records, file-identity, action-limits, unity, pch, dynamic, module-table, modular, buildinfo, plan-reuse, ispc, plugins, ownership, action-order, record-checkpoints, include-check, publish, c-language, target-kinds, descriptors, unity-profile, windows-headers, ide-plan, project-files, windows-environment, android-package, ios-package.");
         }
 
         if (!coreOnly)
@@ -461,6 +464,7 @@ try
         Pass("link actions get a longer time limit and a timeout fails the action by name");
         await ModularLinkTests.RunAsync(request, root, Pass);
         await ModularManifestTests.RunAsync(request, root, Pass);
+        PlanReuseTests.Run(request, root, Pass);
         await IncludeOwnershipTests.RunAsync(request, root, Pass);
         await ActionOrderTests.RunAsync(request, root, Pass);
         await RecordCheckpointTests.RunAsync(request, root, Pass);
