@@ -126,7 +126,7 @@ Vec2 Frame::MeasureForWidth(float width) noexcept {
     }
 
     const float inner = math::Max(0.0f, width - padding_.x - padding_.z);
-    const Vec2 measured = child->MeasureInSlot(inner);
+    const Vec2 measured = child->MeasureInSlot(inner, horizontal_ == StackAlignment::Fill);
     return {math::Max(measured.x + padding_.x + padding_.z, desiredSize_.Get().x),
             math::Max(measured.y + padding_.y + padding_.w, desiredSize_.Get().y)};
 }
@@ -179,7 +179,11 @@ Result<void> Frame::Arrange(const Geometry& geometry) noexcept {
 
         const Vec2 area(math::Max(0.0f, geometry.size.x - padding_.x - padding_.z),
                         math::Max(0.0f, geometry.size.y - padding_.y - padding_.w));
-        const Vec2 desired = child->SlotDesiredSize();
+        // 늘리지 않는 축이 있으면 이 폭에서 잰 크기로 놓는다(Docs/Design/UiToolkit 20.19절).
+        const bool fillsWidth = horizontal == StackAlignment::Fill;
+        const Vec2 desired = fillsWidth && vertical_ == StackAlignment::Fill
+                                 ? area
+                                 : child->MeasureInSlot(area.x, fillsWidth);
         Vec2 size;
         Vec2 start;
         PlaceAxis(horizontal, area.x, desired.x, left, right, size.x, start.x);

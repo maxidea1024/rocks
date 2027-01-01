@@ -578,7 +578,7 @@ float EditableText::MeasureContentHeight(float width) noexcept {
     }
 
     // Arrange와 같은 글자 폭으로 줄을 나눈다.
-    (void)label_->MeasureForWidth(math::Max(1.0f, width - padding_.x - padding_.z));
+    (void)label_->ArrangeForWidth(math::Max(1.0f, width - padding_.x - padding_.z));
     return label_->Layout().DesiredSize().y;
 }
 

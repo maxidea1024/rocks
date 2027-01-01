@@ -796,9 +796,12 @@ Result<void> TextLabel::TryAddChild(const SharedPtr<Element>&) noexcept {
 }
 
 Vec2 TextLabel::MeasureForWidth(float width) noexcept {
-    // 그 폭으로 줄을 다시 나눈 결과의 크기다. 실패하면(폭이 유한하지 않음 등) 지금 크기다.
-    (void)ArrangeForWidth(math::Max(0.0f, width));
-    return ComputeDesiredSize(1);
+    // 줄을 나누는 폭이 지금과 같으면 크기도 같다.
+    const float allotted = math::Max(0.0f, width);
+    return WrapLimit(wrapWidth_, autoWrap_, allotted) ==
+                   WrapLimit(wrapWidth_, autoWrap_, allottedWidth_)
+               ? ComputeDesiredSize(1)
+               : MeasureText(allotted);
 }
 
 Vec2 TextLabel::MeasureText(float width, Optional<text::TextWrapPolicy> policy) const noexcept {
